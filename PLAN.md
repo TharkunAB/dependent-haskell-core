@@ -380,11 +380,11 @@ the next steps:
 * A substitution keeps canonical forms (`substTy c s (reflect e) =
   reflect (substE c s e)`) only when its type replacement is the `reflect`
   of its expression replacement. For a type or a coercion variable it is
-  not, and an expression `EVar c` breaks the equation. A typed expression
-  does not mention such a variable as `EVar`, so the stability of `Step`
-  and `CoStep` under substitution is a lemma about typed expressions: the
-  substitution lemma for `Reflect` gives the equation. Under shift, `Step`
-  is stable without types.
+  not, and an expression `EVar c` breaks the equation. The kernel therefore
+  makes every substitution coherent: a type or a coercion variable gets the
+  expression replacement `ETy t`, a form without a typing rule, with
+  `reflect (ETy t) = t` (Note [Coherent replacements]). Then `Step` and
+  `CoStep` are stable under shift and substitution without types.
 * The side condition of `TyLam` and `TyLet`, and the first-order field
   types, use one judgment: no variable below a bound occurs free (for the
   three sorts).
@@ -420,8 +420,40 @@ syntactic part of step 3:
   consistency for function types and datatype types (`closedFun`,
   `closedCon`). Checkpoint 2 is closed.
 
-Next: the typing lemmas (weakening, substitution), progress with the push
-rules, preservation, the checker, the tests and the importer.
+Step 4 is done:
+
+* `DHCore.Dep.Context`, `DHCore.Dep.Weaken`: type reconstruction and
+  weakening; kinding, coercions and typing are mutually recursive.
+* `DHCore.Dep.Meta`: the type form of an index expression is well kinded
+  (`reflectKind`, with the flags), and the types of the alternatives of a
+  retained match.
+* `DHCore.Dep.Subst`: the substitution lemma, stated for coherent
+  replacements `cohRepl k0 e0`; the side condition of `TyLam` and `TyLet`
+  follows from `freshSubstTy`.
+* `DHCore.Dep.Preserve`: preservation. The push uses `closedCon` and the
+  agreement of `coRight` with the coercion judgment on closed coercions
+  (`coEndsOk`); each pushed field is a cast with `CField`, and its kind
+  follows from the kinds of the new arguments (`paramsKind`). The cast of a
+  lambda uses `closedFun`. A step of the scrutinee of a retained match
+  extends its coercion with `CStep`, because a stepping expression has the
+  form `TTm` (`stepReflect`).
+* `DHCore.Dep.Eval`, `DHCore.Dep.Run`: progress, and the fuel-bounded
+  evaluator whose type states preservation.
+
+Step 5:
+
+* `DHCore.Dep.Check`: a sound checker. The flags of the index datatypes are
+  a greatest fixed point, checked once; the freshness side condition and
+  syntactic equality are generated decisions (`DHCore.Dep.Fresh`,
+  `DHCore.Dep.Eq`); a step coercion is checked by computing the step
+  (`stepOf`).
+* `test/DepTests.hs`: `tag (double n)`, `tag` of a computed expression, and
+  a retained match on an ordinary variable are typed and evaluated.
+* The importer translates the source-table family `T:f` of a function of
+  the module (and `TermAppTy`) to `TTm` of the call, drops the index-term
+  limits, and gives a retained match the index `reflect` of its scrutinee
+  and the reflexive coercion. `importer/examples/DepLazy.hs` holds
+  `tagDouble`, `useInType`, `callComputed` and `fieldTag`.
 
 **Order and stop rule.** Risk first. With the simplified coercions,
 consistency is a small proof; the cost and the compiler risk are in the
