@@ -30,8 +30,8 @@ a datatype or a promoted constructor applied to first-order types. A
 parameter then occurs only at a position that the congruence coercions
 'CoCon' and 'CoPro' reach, so a coercion between two applications of a
 datatype lifts to its field types ('CoField'), and the consistency proof
-covers the lifting. The parameters are 'TVar' @0@ to @n - 1@, so the field
-type is also scoped.
+covers the lifting. The kinding of the field type in the parameters scopes
+it.
 -}
 
 {- | A datatype declaration: the kinds of the parameters, and for each
@@ -55,17 +55,17 @@ lookupUnique :: Lookup xs i x -> Lookup xs i y -> x :~: y
 lookupUnique Here Here = Refl
 lookupUnique (There p) (There q) = lookupUnique p q
 
-{- | @FoField n f@: @f@ is a first-order field type with parameters below
-@n@. See Note [First-order field types].
+{- | @FoField f@: @f@ is a first-order field type. See Note [First-order
+field types].
 -}
-type FoField :: Nat -> Ty -> Type
-data FoField n f where
-    FoVar :: Lt p n -> FoField n (TVar p)
-    FoCon :: FoFields n us -> FoField n (TCon d us)
-    FoPro :: FoFields n us -> FoField n (TPro d i us)
+type FoField :: Ty -> Type
+data FoField f where
+    FoVar :: FoField (TVar p)
+    FoCon :: FoFields us -> FoField (TCon d us)
+    FoPro :: FoFields us -> FoField (TPro d i us)
 
 -- | 'FoField' on each type of a list.
-type FoFields :: Nat -> List Ty -> Type
-data FoFields n us where
-    FoNil :: FoFields n []
-    FoCons :: FoField n u -> FoFields n us -> FoFields n (u : us)
+type FoFields :: List Ty -> Type
+data FoFields us where
+    FoNil :: FoFields []
+    FoCons :: FoField u -> FoFields us -> FoFields (u : us)

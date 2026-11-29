@@ -30,6 +30,8 @@ module DHCore.Dep.Syntax (
     substTys,
     instTy,
     instTm,
+    lowerTy,
+    instCo,
     reflectCon,
     shiftCo,
     shiftCos,
@@ -327,6 +329,17 @@ module, so that GHC certifies them (repros/UncalledNotCertified).
 -}
 instTy :: Ty -> Ty -> Ty
 instTy b t = substTy Zero (Repl t (CoRefl (TCon Zero [])) (ETy t)) b
+
+{- | Remove the bound variable of a body that does not mention it. The
+replacements are junk; see the rules 'DHCore.Dep.Typing.TyLam' and
+'DHCore.Dep.Typing.TyLet', which check that the variable is fresh.
+-}
+lowerTy :: Ty -> Ty
+lowerTy b = substTy Zero (Repl (TCon Zero []) (CoRefl (TCon Zero [])) (ETy (TCon Zero []))) b
+
+-- | Instantiate the bound coercion variable of a body with a coercion.
+instCo :: Ty -> Co -> Ty
+instCo b k = substTy Zero (Repl (TCon Zero []) k (ETy (TCon Zero []))) b
 
 {- | Instantiate the bound term variable of a body with an expression: its
 'reflect' at type positions, and the expression in expressions.
