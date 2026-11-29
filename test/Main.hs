@@ -11,6 +11,7 @@ import DHCore.Run (EvalResult (..), eval)
 import DHCore.Type (Ty (..))
 import DHCore.Typing (Sig)
 import Data.Nat.Dependent (natToInt)
+import DepTests (depTests)
 import Examples
 import Static ()
 import System.Exit (exitFailure)
@@ -143,7 +144,8 @@ main = do
     typeResults <- mapM runTest tests
     evalResults <- mapM runEvalTest evalTests
     holeResults <- runHoleTests
-    let results = typeResults ++ evalResults ++ holeResults
+    depResults <- depTests
+    let results = typeResults ++ evalResults ++ holeResults ++ depResults
     let failures = length (filter not results)
     putStrLn (show (length results - failures) ++ "/" ++ show (length results) ++ " passed")
     unless (failures == 0) exitFailure
