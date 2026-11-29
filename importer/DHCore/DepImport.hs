@@ -11,7 +11,7 @@ module DHCore.DepImport (
 
 import Control.Monad (forM, unless, when)
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), Ty (..), reflect, shiftE, shiftTy)
-import DHCore.Dep.Typing (Decl (..), Sig)
+import DHCore.Dep.Typing (Con (..), Decl (..), Sig)
 import Data.List (find, findIndex, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat)
@@ -279,7 +279,7 @@ tyExpr env t = case t of
         | Just dc <- isPromotedDataCon_maybe tc
         , null (dataConUnivTyVars dc) -> do
             d <- tyConIndex (dataConTyCon dc)
-            ECon (nat d) (nat (dataConTag dc - 1)) [] <$> mapM (tyExpr env) args
+            ECon (nat d) (nat (dataConTag dc - 1)) [] [] [] <$> mapM (tyExpr env) args
     _ -> failM ("unsupported term in a type: " ++ pp t)
   where
     var v = case indexOf v env of
@@ -293,7 +293,7 @@ trDecl tc = do
     ks <- mapM (trKind . tyVarKind) (tyConTyVars tc)
     cons <- forM (tyConDataCons tc) $ \dc ->
         mapM (trTy (map BVar (dataConUnivTyVars dc)) . R.scaledThing) (dataConOrigArgTys dc)
-    pure (MkDecl ks cons)
+    pure (MkDecl ks (map (MkCon [] []) cons))
 
 -- | Translate a coercion. Roles are not checked.
 trCo :: [Bnd] -> R.Coercion -> M Co
@@ -410,6 +410,8 @@ trConApp env dc tyArgs es = do
                 (nat d)
                 (nat (dataConTag dc - 1))
                 (map (\t -> iterate (shiftTy 0) t !! m) ts)
+                []
+                []
                 (map (\e -> iterate (shiftE 0) e !! m) es ++ [EVar (nat j) | j <- reverse [0 .. m - 1]])
     lams env missing (const (pure con))
 

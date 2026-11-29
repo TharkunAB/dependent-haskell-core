@@ -143,10 +143,11 @@ mutate expr = case expr of
     ETLam k b -> ETLam k <$> mutate b
     ETApp e t -> (\e' -> ETApp e' t) <$> mutate e
     ECoLam t1 t2 b -> ECoLam t1 t2 <$> mutate b
-    ECon d i ts es -> ECon d i ts <$> mutateList es
+    ECon d i ts xs kos es -> ECon d i ts xs kos <$> mutateList es
     ECase e r alts -> (\e' -> ECase e' r alts) <$> mutate e <|> ECase e r <$> mutateList alts
     ECaseR i e co r alts -> ECaseR i e co r <$> mutateList alts
     ETy _ -> Nothing
+    EAbsurd _ _ -> Nothing
     ELet a e b -> (\e' -> ELet a e' b) <$> mutate e <|> ELet a e <$> mutate b
     EFix a e -> EFix a <$> mutate e
   where

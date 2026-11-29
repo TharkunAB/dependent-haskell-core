@@ -10,7 +10,7 @@ import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Step (StepsTo (..))
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (Decl (..), Sig)
+import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig)
 import Data.Nat.Dependent (Nat (..))
 
 -- | The natural numbers @0@, @1@ and @2@, for indices and positions.
@@ -20,13 +20,21 @@ n1 = Succ n0
 n2 = Succ n1
 
 {- | The signature: @data Nat = Z | S Nat@ (0), @data Bool = True | False@
-(1), and @data Tag (n :: Nat) = MkTag Bool@ (2).
+(1), @data Tag (n :: Nat) = MkTag Bool@ (2), and the GADT (3)
+@data Vec (a :: Type) (n :: Nat) where VNil :: Vec a Z; VCons :: a -> Vec a m -> Vec a (S m)@.
+In the constructors of @Vec@, @a@ is @TVar 0@, @n@ is @TVar 1@ and the
+existential @m@ is @TVar 2@.
 -}
 sigTag :: Sig
 sigTag =
-    [ MkDecl [] [[], [TCon n0 []]]
-    , MkDecl [] [[], []]
-    , MkDecl [KIdx n0] [[TCon n1 []]]
+    [ MkDecl [] [MkCon [] [] [], MkCon [] [] [TCon n0 []]]
+    , MkDecl [] [MkCon [] [] [], MkCon [] [] []]
+    , MkDecl [KIdx n0] [MkCon [] [] [TCon n1 []]]
+    , MkDecl
+        [KType, KIdx n0]
+        [ MkCon [] [MkEqn (TVar n1) proZ] []
+        , MkCon [KIdx n0] [MkEqn (TVar n1) (proS (TVar n2))] [TVar n0, vecTy (TVar n0) (TVar n2)]
+        ]
     ]
 
 natTy, boolTy :: Ty
@@ -45,16 +53,16 @@ proS :: Ty -> Ty
 proS i = TPro n0 n1 [i]
 
 zeroE, trueE, falseE :: Expr
-zeroE = ECon n0 n0 [] []
-trueE = ECon n1 n0 [] []
-falseE = ECon n1 n1 [] []
+zeroE = ECon n0 n0 [] [] [] []
+trueE = ECon n1 n0 [] [] [] []
+falseE = ECon n1 n1 [] [] [] []
 
 succE :: Expr -> Expr
-succE n = ECon n0 n1 [] [n]
+succE n = ECon n0 n1 [] [] [] [n]
 
 -- | @MkTag \@i b@.
 mkTag :: Ty -> Expr -> Expr
-mkTag i b = ECon n2 n0 [i] [b]
+mkTag i b = ECon n2 n0 [i] [] [] [b]
 
 {- | @tag :: foreach (n :: Nat) -> Tag n@, with @tag Z = MkTag True@ and
 @tag (S _) = MkTag False@. Each alternative binds the coercion
@@ -118,6 +126,62 @@ idE = ELam natTy (EVar n0)
 fieldE :: Expr -> Expr
 fieldE t = ECase t boolTy [ELam boolTy (EVar n0)]
 
+n3 :: Nat
+n3 = Succ n2
+
+-- | @Vec a n@.
+vecTy :: Ty -> Ty -> Ty
+vecTy a n = TCon n3 [a, n]
+
+-- | @VNil \@a@: the equation @Z ~ Z@ holds by reflexivity.
+vnilE :: Ty -> Expr
+vnilE a = ECon n3 n0 [a, proZ] [] [CoRefl proZ] []
+
+-- | @VCons \@a \@(S m) \@m x xs@: the equation @S m ~ S m@ holds by reflexivity.
+vconsE :: Ty -> Ty -> Expr -> Expr -> Expr
+vconsE a m x xs = ECon n3 n1 [a, proS m] [m] [CoRefl (proS m)] [x, xs]
+
+{- | @headV :: forall a (n :: Nat). Vec a (S n) -> a@, with the alternative
+that GHC omits: @VNil@ would need @S n ~ Z@ ('EAbsurd'). In the body, 0 is
+the argument, 1 is @n@ and 2 is @a@.
+-}
+headVE :: Expr
+headVE = ETLam KType (ETLam (KIdx n0) (ELam (vecTy (TVar n1) (proS (TVar n0))) (ECase (EVar n0) (TVar n2) [altNil, altCons])))
+  where
+    altNil = ECoLam (proS (TVar n1)) proZ (EAbsurd (TVar n3) (CoVar n0))
+    altCons = ETLam (KIdx n0) (ECoLam (proS (TVar n2)) (proS (TVar n0)) (ELam (TVar (Succ n3)) (ELam (vecTy (TVar (Succ (Succ n3))) (TVar n2)) (EVar n1))))
+
+{- | @tailV :: forall a (n :: Nat). Vec a (S n) -> Vec a n@. The tail has the
+type @Vec a m@, and the decomposition of @co : S n ~ S m@ gives @n ~ m@
+('CoNth', GHC's @SelCo@).
+-}
+tailVE :: Expr
+tailVE = ETLam KType (ETLam (KIdx n0) (ELam (vecTy (TVar n1) (proS (TVar n0))) (ECase (EVar n0) (vecTy (TVar n2) (TVar n1)) [altNil, altCons])))
+  where
+    altNil = ECoLam (proS (TVar n1)) proZ (EAbsurd (vecTy (TVar n3) (TVar n2)) (CoVar n0))
+    altCons =
+        ETLam
+            (KIdx n0)
+            ( ECoLam
+                (proS (TVar n2))
+                (proS (TVar n0))
+                ( ELam
+                    (TVar (Succ n3))
+                    ( ELam
+                        (vecTy (TVar (Succ (Succ n3))) (TVar n2))
+                        (ECast (EVar n0) (CoCon n3 [CoRefl (TVar (Succ (Succ (Succ n3)))), CoSym (CoNth n0 (CoVar n2))]))
+                    )
+                )
+            )
+
+-- | @isNil :: Vec Bool Z -> Bool@, applied: a match on a vector of length zero.
+isNilE :: Expr -> Expr
+isNilE v = ECase v boolTy [ECoLam proZ proZ trueE, ETLam (KIdx n0) (ECoLam proZ (proS (TVar n0)) (ELam boolTy (ELam (vecTy boolTy (TVar n2)) falseE)))]
+
+-- | A vector of one element.
+oneE :: Expr
+oneE = vconsE boolTy proZ trueE (vnilE boolTy)
+
 -- | A type test: a name, an expression and the expected type.
 data TyTest = TyTest String Expr (Maybe Ty)
 
@@ -160,6 +224,22 @@ tyTests =
         "reject a retained match with a coercion to another index"
         (ELamR natTy (ECaseR (TVar n0) (EVar n0) (CoRefl proZ) boolTy [ECoLam (TVar n0) proZ trueE, ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))
         Nothing
+    , TyTest "VNil" (vnilE boolTy) (Just (vecTy boolTy proZ))
+    , TyTest "VCons" oneE (Just (vecTy boolTy (proS proZ)))
+    , TyTest "headV" headVE (Just (TAll KType (TAll (KIdx n0) (TArr (vecTy (TVar n1) (proS (TVar n0))) (TVar n1)))))
+    , TyTest "tailV" tailVE (Just (TAll KType (TAll (KIdx n0) (TArr (vecTy (TVar n1) (proS (TVar n0))) (vecTy (TVar n1) (TVar n0))))))
+    , TyTest
+        "reject VCons with a wrong equation coercion"
+        (ECon n3 n1 [boolTy, proS proZ] [proZ] [CoRefl proZ] [trueE, vnilE boolTy])
+        Nothing
+    , TyTest
+        "reject VCons with a wrong existential type"
+        (ECon n3 n1 [boolTy, proS proZ] [proS proZ] [CoRefl (proS proZ)] [trueE, vnilE boolTy])
+        Nothing
+    , TyTest
+        "reject EAbsurd without different heads"
+        (ETLam KType (ETLam (KIdx n0) (ELam (vecTy (TVar n1) (proS (TVar n0))) (ECase (EVar n0) (TVar n2) [ECoLam (proS (TVar n1)) proZ (EAbsurd (TVar n3) (CoRefl proZ)), ETLam (KIdx n0) (ECoLam (proS (TVar n2)) (proS (TVar n0)) (ELam (TVar (Succ n3)) (ELam (vecTy (TVar (Succ (Succ n3))) (TVar n2)) (EVar n1))))]))))
+        Nothing
     , TyTest
         "reject a step coercion with a wrong result"
         (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoStep (EApp idE zeroE) (succE zeroE)]))
@@ -196,6 +276,12 @@ evalTests =
     , EvalTest "eval the field of tag (id Z)" (fieldE (EApp tagE (EApp idE zeroE))) trueE
     , EvalTest "eval the field of tagDouble Z" (fieldE (EApp tagDoubleE zeroE)) trueE
     , EvalTest "eval the field of tagDouble (S Z)" (fieldE (EApp tagDoubleE (succE zeroE))) falseE
+    , EvalTest "eval headV of a vector" (EApp (ETApp (ETApp headVE boolTy) proZ) oneE) trueE
+    , EvalTest
+        "eval headV of a cast vector (the push into a GADT constructor)"
+        (EApp (ETApp (ETApp headVE boolTy) proZ) (ECast oneE (CoRefl (vecTy boolTy (proS proZ)))))
+        trueE
+    , EvalTest "eval isNil of tailV of a vector" (isNilE (EApp (ETApp (ETApp tailVE boolTy) proZ) oneE)) trueE
     , EvalTest "eval double (S Z)" (EApp doubleE (succE zeroE)) (succE (succE (EApp doubleE zeroE)))
     ]
 
