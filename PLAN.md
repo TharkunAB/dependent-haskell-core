@@ -544,6 +544,13 @@ consistency case. The importer translates `SelCo:Tc(k, _)` to `CoNth k`.
 2. The importer: `SelCo`, the wrapper constructors and `EAbsurd`, on
    `DepVec.hs` from real `-O0` Core.
 
+**Status.** Checkpoint 1 is done. The kernel types, checks and evaluates
+`VNil`, `VCons`, `headV` and `tailV` (`test/DepTests.hs`), with the omitted
+alternatives as `EAbsurd`, the decomposition of `tailV` as `CoNth`, and a
+cast of a vector pushed into its constructor. Preservation covers the
+push into a GADT constructor, and progress the closed `EAbsurd`. Checkpoint
+2 (the importer on `DepVec.hs`) is next.
+
 **Future work.** Equations at kind `Type` (`IntE :: Expr Int`). `KCoArr`
 and `TyCoLam` need an index kind, and the equation of `Vec` is at `Nat`.
 
