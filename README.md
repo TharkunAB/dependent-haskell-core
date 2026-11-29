@@ -28,9 +28,9 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Evaluator whose type states preservation (`eval`) | done |
 | Kernel checks at compile time, in the type checker (`accepts`) | done |
 | Importer that checks simplified GHC Core | done for a small subset, -O0 to -O2 |
-| Second kernel: dependent Core (`DepFunTy`, `TermVarTy`, promoted constructors, coercions, casts, retained matches) | done for index-disciplined Core: progress, preservation, a sound checker and an evaluator |
+| Second kernel: dependent Core (`DepFunTy`, `TermVarTy`, promoted constructors, coercions, casts, retained matches) | done, with any expression of an index datatype in types (Pico): progress, preservation with consistency, a sound checker and an evaluator |
 | Importer for the Core of `-XDependentTypes` modules | done for the same fragment, -O0 and -O1 |
-| GADTs, source-table families (`T:f`), `TermAppTy`, retained constructor fields | future (PLAN.md, slices 2 to 4) |
+| GADTs, the equations of source-table families (`T:f`), retained constructor fields | future (PLAN.md, slices 2 to 4) |
 | Literals, newtypes and representational coercions | future |
 
 ## Design
@@ -77,23 +77,27 @@ one de Bruijn namespace for type, term and coercion variables:
 * `DHCore.Dep.Syntax` and `DHCore.Dep.Typing`: kinds (`KType` and the index
   kinds `KIdx d`), types with `TPi` (`foreach`), `TCoArr` and promoted
   constructors `TPro`, coercions, expressions with retained lambdas
-  (`ELamR`), retained matches (`ECaseR`), casts and coercion arguments, and
-  the judgments `HasKind`, `CoHas`, `Reflect` (index terms) and `HasType`.
-  This is the specification.
+  (`ELamR`), retained matches (`ECaseR`), casts and coercion arguments,
+  expressions in types (`TTm`), and the mutually recursive judgments
+  `HasKind`, `CoHas` and `HasType`. With `DHCore.Dep.Step` (the step
+  relation, with the push of a cast into a constructor), this is the
+  specification.
+* `DHCore.Dep.Consistency` and `DHCore.Dep.Complete`: the rewrite relation,
+  its confluence, and consistency of closed coercions.
 * `DHCore.Dep.Weaken`, `DHCore.Dep.Subst` and `DHCore.Dep.Preserve`:
   weakening, one substitution lemma for type, term, retained and coercion
-  variables, and `preserve`. `DHCore.Dep.Eval` has `Step` and `progress`,
-  and `DHCore.Dep.Run` the typed evaluator.
+  variables, and `preserve`. `DHCore.Dep.Eval` has `progress`, and
+  `DHCore.Dep.Run` the typed evaluator.
 * `DHCore.Dep.Check`: a checker that returns a derivation or nothing.
 * `importer/DHCore/DepImport.hs` and `importer/DepMain.hs`
   (`scripts/import-dep.sh`): the importer for the Core of
   `-XDependentTypes` modules.
 
-The second kernel checks index-disciplined Core: only retained variables
-occur in types, and the argument of a retained function and the scrutinee
-of a retained match are index terms. PLAN.md explains the fragment, and its
-slice 1b removes the restriction as Pico does (Eisenberg's thesis, chapter
-5): any expression in types, with type safety through consistency.
+The second kernel follows Pico (Eisenberg's thesis, chapter 5): any
+expression of an index datatype can occur in a type, a cast of a
+constructor moves into its fields, and type safety rests on the consistency
+of closed coercions. PLAN.md (slice 1b) has the design, with the sections
+and lemmas of the thesis that each part follows.
 
 The totality caveat below applies to the second kernel too. Its checker
 returns `Just` only after the checks of all premises returned `Just`, and

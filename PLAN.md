@@ -125,10 +125,14 @@ fragment of Core. The second kernel checks this fragment, which we call
 * The kinding judgment enforces this: an ordinary variable has no kind as
   an index.
 
-Then the reduction only substitutes index terms into types. The importer
-reports Core outside the fragment (`callComputed`, `fieldTag`) as outside
-the subset, not as a kernel failure, until slice 1b. Calls of certified functions in
-arguments (`tagPlus`) come with the source-table families of slice 3.
+Then the reduction only substitutes index terms into types. Slice 1
+checked this fragment, and its importer reported Core outside the fragment
+(`callComputed`, `fieldTag`) as outside the subset. Slice 1b replaces the
+fragment with the design of Pico (below): any expression of an index
+datatype can occur in a type, and `callComputed`, `fieldTag` and
+`tagDouble` are in the subset (`importer/examples/DepLazy.hs`). The
+equations of source-table families (`tagPlus` reduced to a value) come
+with slice 3.
 
 **Decision: lazy expressions in types follow Pico.** The full Core lets a
 type mention a variable that is bound to a thunk. We follow Pico, the core
@@ -252,7 +256,8 @@ and lemma numbers of the thesis. It comes next, before slice 2. If its proof
 stalls, PLAN.md records where, and slice 2 follows under the cast removal of
 slice 1.
 
-**Acceptance case.** `tagDouble` of `importer/examples/DepOutside.hs`: a
+**Acceptance case.** `tagDouble` (in `importer/examples/DepOutside.hs`
+for slice 1, now in `importer/examples/DepLazy.hs`): a
 retained call with a computed argument, `tag (double n)`, which the -O0
 Core of the fork inlines to a lambda applied to `double n`. Its case binder
 has the type `Tag (T:double n)`: the importer translates an application of
@@ -273,8 +278,8 @@ equations). `callComputed` and `fieldTag` (above) are also targets.
   the same lemmas for expressions and coercions; the three sorts are
   mutually recursive.
 * The junk replacements are closed, so that shift and substitution keep
-  them: `TCon 0 []`, `CoRefl (TCon 0 [])` and `ECon 0 0 [] []` (slice 1 uses
-  `EVar 0` for the expression).
+  them: `TCon 0 []`, `CoRefl (TCon 0 [])` and `ETy (TCon 0 [])`, the
+  expression form of a type (slice 1 uses `EVar 0` for the expression).
 * Coercions: `CoStep e e'` relates `TTm e` and `reflect e'` when `e` takes a
   step, as in Pico, where equality includes beta reduction (section
   5.8.7). The step relation moves before the judgments, and its derivations
@@ -398,8 +403,7 @@ the next steps:
   well kinded (`reflectKind` in `DHCore.Dep.Meta`), so `Reflect` adds
   nothing to the typing of the argument and goes.
 
-**Progress on the branch `slice-1b`.** Steps 1 and 2 are done, and the
-syntactic part of step 3:
+**Status: done.** Slice 2 is next. The modules of the slice:
 
 * `DHCore.Dep.Syntax` and `DHCore.Dep.Lemmas` (generated): expressions in
   types, coherent replacements (`cohRepl`, with `ETy` for type and coercion
