@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Build the kernel and its tests at -O0 and -O2 with Core Lint and STG Lint,
+# and run the tests. Compile the compile-time kernel checks. Run the Core
+# importer on the demo module and on the module with bindings outside the
+# subset. Then check that each module in test/negative
+# and test/negative-ct fails to compile with the diagnostic code of its
+# "EXPECT-ERROR:" line. Exit with a failure when a build, a test, the
+# importer or a negative control fails.
+#
+# Usage: scripts/check.sh [O0|O2 ...]   (default: O0 O2)
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+levels=("$@")
+if [[ ${#levels[@]} -eq 0 ]]; then
+  levels=(O0 O2)
+fi
+for lvl in "${levels[@]}"; do
+  echo "=== -$lvl ==="
+  "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" -dcore-lint -dstg-lint -v0 \
+    "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" -o "$ROOT/_build/main-$lvl"
+  "$ROOT/_build/main-$lvl"
+done
+# The closed evaluator runs the kernel while GHC compiles this module. It
+# loads the dynamic objects of the kernel, so the build needs -dynamic-too.
+echo "=== compile-time checks ==="
+"$ROOT/scripts/ghc.sh" ct --make -O0 -dynamic-too -v0 "$ROOT/test/CompileTime.hs"
+echo "PASS CompileTime.hs"
+"$ROOT/scripts/import.sh" "$ROOT/importer/examples/Demo.hs" 0 1 2
+# Bindings outside the subset: a group with a call outside the subset stays
+# outside the subset, with its members.
+echo "=== Outside.hs at -O0 ==="
+outside=$("$ROOT/scripts/import.sh" "$ROOT/importer/examples/Outside.hs" 0)
+if grep -q "^SKIP pong+ping" <<<"$outside" &&
+  grep -q "^4 checked, 0 failed, 8 outside the subset" <<<"$outside"; then
+  echo "PASS Outside.hs"
+else
+  echo "FAIL Outside.hs"
+  echo "$outside"
+  exit 1
+fi
+echo "=== negative controls ==="
+fail=0
+# check_negative DIR FLAGS...: each module of DIR must fail with its code.
+check_negative() {
+  local dir=$1
+  shift
+  local neg expect out
+  for neg in "$dir"/*.hs; do
+    expect=$(awk '/^-- EXPECT-ERROR:/{print $3; exit}' "$neg")
+    if out=$("$ROOT/scripts/ghc.sh" "$@" "$neg" 2>&1); then
+      echo "FAIL $(basename "$neg"): compiled, expected $expect"
+      fail=1
+    elif ! grep -q "$expect" <<<"$out"; then
+      echo "FAIL $(basename "$neg"): wrong diagnostic, expected $expect"
+      echo "$out"
+      fail=1
+    else
+      echo "PASS $(basename "$neg"): rejected with $expect"
+    fi
+  done
+}
+check_negative "$ROOT/test/negative" neg --make -fno-code -v0
+check_negative "$ROOT/test/negative-ct" ct --make -O0 -dynamic-too -v0
+exit "$fail"

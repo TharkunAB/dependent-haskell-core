@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Run each repro with its documented command, and report whether the
+# documented behaviour still occurs: REPRODUCES when the marker text is in
+# the output, CHANGED when it is not (for example, after a compiler fix).
+#
+# Usage: repros/check-repros.sh   (uses DHCORE_GHC, default: ghc on PATH)
+#
+# The markers are diagnostic codes or ASCII text, so the result does not
+# depend on the locale (GHC prints other quotes in the C locale).
+set -uo pipefail
+DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+GHC=${DHCORE_GHC:-ghc}
+WORK=$(mktemp -d)
+trap 'rm -rf -- "$WORK"' EXIT
+
+# check NAME MARKER SUBDIR GHC-ARGUMENTS...: compile in SUBDIR and look for
+# MARKER in the output.
+check() {
+  local name=$1 marker=$2 sub=$3
+  shift 3
+  local out
+  out=$(cd "$DIR/$sub" && "$GHC" -package-env - -outputdir "$WORK/$name" "$@" 2>&1)
+  if grep -qF -- "$marker" <<<"$out"; then
+    echo "REPRODUCES $name"
+  else
+    echo "CHANGED    $name (no '$marker' in the output)"
+  fi
+}
+
+check PolyRecAccumNotCertified "GHC-68947" . -fno-code PolyRecAccumNotCertified.hs
+check NonRecIndexedNotCertified "GHC-70565" NonRecIndexedNotCertified --make -O0 Client.hs
+check PromotedRetainedField "GHC-83605" . -fno-code PromotedRetainedField.hs
+check UncalledNotCertified "GHC-70565" UncalledNotCertified --make -O0 Client.hs
+check WrapperNotCertified "GHC-70565" WrapperNotCertified --make -O0 WrapClient.hs
+check TopLevelConstantIndex "GHC-83605" TopLevelConstantIndex --make -fno-code ClientDep.hs
+check RetainedGivenCongruence "GHC-05617" . -fno-code RetainedGivenCongruence.hs
+check RetainedFieldOrderLint "Core Lint errors" . -O0 -c RetainedFieldOrderLint.hs
+check ClosedEvalNumeral "The operand has kind Natural" ClosedEvalNumeral --make -O0 -dynamic-too Client.hs
+check LocalClosedEval "U:addTwo" LocalClosedEval -O0 -dynamic-too -c Local.hs
+check KindPolyRetained "GHC-83605" . -fno-code KindPolyRetained.hs
+check GeneratedInaccessible "GHC-40564" . -fno-code GeneratedInaccessible.hs
+check TotalityVsCertification "unknown (mutual recursion)" TotalityVsCertification \
+  --make -fno-code -fwrite-interface -ddump-totality TotB.hs
+
+# This repro is a GHC API program: build it, then run it on Mod.hs.
+mkdir -p "$WORK/api"
+if (cd "$DIR/NoBackendDependentCore" &&
+  "$GHC" -package-env - -package ghc -outputdir "$WORK/api" -o "$WORK/api/Api" Api.hs >/dev/null 2>&1); then
+  out=$(cd "$DIR/NoBackendDependentCore" && "$WORK/api/Api" "$("$GHC" --print-libdir)" Mod.hs 2>&1)
+  if grep -qF "Native dependent Core cannot enter" <<<"$out"; then
+    echo "REPRODUCES NoBackendDependentCore"
+  else
+    echo "CHANGED    NoBackendDependentCore"
+  fi
+else
+  echo "CHANGED    NoBackendDependentCore (Api.hs does not build)"
+fi

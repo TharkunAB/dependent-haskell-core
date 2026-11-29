@@ -1,0 +1,225 @@
+# Notes
+
+What Dependent Haskell made easy, what was awkward, and the compiler
+limitations and bugs that this spike found. Compiler: the Dependent Haskell
+fork (TharkunAB/ghc, branch `dependent-haskell`, rev `6ba70ae659`, GHC 10.1).
+
+## Easy
+
+* **Intrinsic decision procedures.** `synth` returns either a type with a
+  typing derivation, or a refutation of all derivations. The code is the
+  same as an Agda checker: `foreach` arguments are the runtime values, and
+  the derivation is an ordinary GADT value. It compiled on the first attempt.
+* **Typing rules with term functions in indices.** The rule
+  `TyTApp :: WfTy sig n t -> HasType sig n g e (TAll b) -> HasType sig n g (ETApp e t) (instTy b t)`
+  uses the term function `instTy` directly. GHC certifies it as a source
+  equation, so `test/Static.hs` can state and check a derivation for a
+  concrete program at compile time.
+* **Uniqueness of types** (`typeUnique`) is one line for each typing rule.
+  GHC solves the equalities under `instTy` and `shiftTys` by congruence.
+* **Interoperability.** `test/Main.hs` is an ordinary `GHC2024` module (no
+  `-XDependentTypes`). It calls `synthClosed` and matches the retained field
+  of `Typed` without problems.
+* **Numerals.** `dependent-base` gives `Nat` a `Num` and a `FromNatural`
+  instance, so `TVar 0` works in terms and in types.
+* **Datatypes in the kernel.** Adding a signature, constructors, `case`,
+  `let` and `fix` to the judgment, the checker (still sound and complete) and
+  `progress` took one pass without compiler problems. Mutually recursive
+  term functions (`shiftTy` with `shiftTys` over `List Ty`) are certified.
+  The kind-polymorphic `LookupDec` with `foreach (x :: a)` works.
+* **Type safety for the kernel.** Progress and preservation for System F
+  with datatypes, `case`, `let` and `fix` are proved, and `eval` uses the
+  proof, so its type states that a result has the type of the input. The
+  certified source equations reduce on open terms in all lemmas, and the
+  proofs are as in Agda or Coq, with `case lemma of Refl ->` for rewriting.
+* **Proofs about de Bruijn operations.** `substShiftTy`
+  (`substTy c s (shiftTy c t) = t`) and `shiftShiftTy` (two shifts commute)
+  went through on the first attempt, with GHC reducing the certified
+  equations on open terms. A false lemma fails with GHC-05617
+  (`test/negative/NegBogusLemma.hs`).
+* **Progress with canonical forms.** `progress` refutes impossible cases by
+  `case d of {}` on a derivation whose indices conflict (a lambda at a
+  datatype type). The pattern-match checker accepts these, and
+  `-Werror=incomplete-patterns` stays on.
+* **The kernel as a compile-time checker.** `accepts sig e :~: True` in a
+  type makes GHC run the whole kernel (`synth` with its GADT derivations) in
+  the closed evaluator of the type checker. It needs `-dynamic-too` (the
+  evaluator loads `.dyn_o` files; without them: "cannot find object file"),
+  and the arguments must use explicit `Zero`/`Succ`: a numeral at kind `Nat`
+  is rejected (`repros/ClosedEvalNumeral/`). A false claim fails with
+  GHC-83865 (`test/negative-ct/`).
+* **Real Core as input.** The importer is ordinary Haskell against the GHC
+  API. It builds kernel values and calls `synth` and `eval` directly, with no
+  `-XDependentTypes`. On `importer/examples/Demo.hs` the kernel agrees with
+  GHC on all 18 binding types at -O1, and evaluates the data values.
+
+## Awkward
+
+* **Scope-indexed syntax does not certify.** The first design used
+  `Ty (n :: Nat)` with `TVar :: Fin n -> Ty n` and `TAll :: Ty (Succ n) -> Ty n`.
+  The operations `shiftTy :: Fin (Succ n) -> Ty n -> Ty (Succ n)` and
+  `substTy` did not get source tables, so the typing rules could not reduce in
+  types. Two causes:
+  1. Under `TAll`, the recursive call changes the type index (`n` to
+     `Succ n`) and also changes the cutoff (`c` to `FS c`). A recursive call
+     that passes the extra argument unchanged is certified; a changed one is
+     not. On a plain type, a changed accumulator is certified. See
+     `repros/PolyRecAccumNotCertified.hs`. Hypothesis (from a reading of
+     `GHC.Tc.Gen.SourceTable`, not tested): the general path requires that a
+     self call uses the same type arguments as the definition, and only the
+     structural "mapper" path allows a changed index, but without changed
+     extra arguments.
+  2. A non-recursive function that matches on a `Nat`-indexed datatype gets
+     no source table in the interface file. This holds for a nested type, a
+     regular indexed type and a GADT, but not for a plain parameterised type.
+     Other modules then cannot reduce the function in types at -O0. Our
+     helpers `thickSucc`, `substVar` and `instTy` have this form. See
+     `repros/NonRecIndexedNotCertified/`.
+
+  We changed to plain de Bruijn syntax (`TVar Nat`), with scope as a typing
+  premise (`WfTy`). This is also the design of the Lean 4 kernel. The cost is
+  that well-scopedness is a proof obligation of the rules, not a property of
+  the syntax.
+* **Promotion of a dependent pair.** A datatype declaration is naturally an
+  arity `k` with field types over `k` parameters:
+  `MkDecl :: foreach (k :: Nat) -> List (List (Ty k)) -> Decl`. GHC cannot
+  promote this constructor (GHC-83605), because the field type does not end
+  in `k`. See `repros/PromotedRetainedField.hs`. The plain design avoids the
+  problem.
+* **Totality is not checked.** Haskell is lazy and partial, so
+  `Typed a undefined` has the same type as a real result. "Sound by
+  construction" holds only if `synth` is total. `-ddump-totality` on the
+  current kernel gives:
+  * `checked-structural`: `thick`, `thickSucc`, `shiftVar`, `substVar`,
+    `nthTy`, `arrows`, `applyArgs`, `lookupUnique`, `typeUnique`,
+    `pickAlt`, and the lemmas `thickShiftVar` and `shiftVarShiftVar`;
+  * `unknown (mutual recursion)`: every function that is mutually recursive
+    with its list version (`shiftTy`/`shiftTys`, `substE`/`substEs`, ...),
+    `synth`/`check`/`checkArgs`/`checkAlts`, and the lemmas on lists. The
+    source-table certifier accepts the same mutual recursion (it uses
+    size-change termination), so the two checks disagree. In the System F
+    version, before the list functions, `shiftTy` and `substTy` were
+    `checked-structural`;
+  * `unknown (higher-order type)`: `decEqNat`, `lookupDec` (their results
+    contain refutation functions); `unknown (higher-order call)`: `decLt`;
+  * `unknown (imports external function)`: `appStep`, `tappStep`,
+    `lookupSize` and others that call a function of another module, although that function is
+    `checked-structural` there. The totality result does not cross module
+    boundaries.
+
+  The tests force every derivation with `derivSize`. See
+  Note [Forcing derivations] in `DHCore.Check` and
+  `repros/TotalityVsCertification/`.
+* **Source tables depend on the rest of the module.** `substE` and
+  `substTE` (three arguments, matching on the third) got no source table
+  until another function of the module called them. The same holds for a
+  match on any argument but the first of a function with three or more
+  arguments. The wrapper
+  `betaE b e = substE 0 e b` that we added as a caller then got no table
+  itself. The rules therefore use `substE` directly, and `betaE` stays as a
+  caller. See `repros/UncalledNotCertified/` and
+  `repros/WrapperNotCertified/` (not minimised: a smaller copy did not show
+  the problem). To find the cause, we compared the `SourceTable` lines of
+  `ghc --show-iface` across many variants; there is no flag that prints why
+  a function is not certified.
+* **Imported constants as indices.** `synthClosed sigBase e`, with the
+  signature `sigBase` from another module, fails with GHC-83605 ("cannot use
+  this expression as a retained index"), also at -O1. A lambda-bound
+  signature works, so the test driver takes the signature as a parameter.
+  See `repros/TopLevelConstantIndex/`.
+* **The GHC API and dependent Core.** `compileToCoreSimplified` with
+  `noBackend` stops with a "sorry" on a module with a retained argument and
+  an indexed result type; the bytecode backend ignores -O. The importer uses
+  the native backend with an output directory. See
+  `repros/NoBackendDependentCore/`.
+* **Optimised Core is less regular.** At -O2, specialisation makes a
+  mutually recursive group (`times` and `six_$stimes`). The importer encodes
+  a group as the fixed point of a tuple, so all bindings of the demo are in
+  the subset at -O0, -O1 and -O2.
+* **The signature is part of the trusted base.** The first version with
+  datatypes did not check the signature. A field type with a free type
+  variable (`MkDecl 0 [[TVar 0]]`) let a constructor hide a `Bool` and a
+  case give it back as a `Nat`: `synth` accepted the program, and the
+  checked preservation step of `eval` found the type change at the first
+  step. Now `WfSig` is a judgment, `checkClosed` decides it before it
+  checks the expression, and the importer checks the signature that it
+  builds. See Note [Well-formed signatures] in `DHCore.Typing`, and the
+  test "reject ill-formed signature".
+* **Retained Givens between two variables.** A variable case of a de Bruijn
+  lemma compares the variable `x` with the cutoff `c`, both retained. In the
+  case `x == c`, GHC does not use the Given `x ~ c` under a term function
+  (`thick c x`), and the proof fails with GHC-05617. With one erased side,
+  GHC uses the Given, so each variable case is a helper with `forall x.`
+  (Note [Erased variables in variable lemmas] in `DHCore.Lemmas`). See
+  `repros/RetainedGivenCongruence.hs`.
+* **Retained types in proofs.** The type lemmas recurse on types, so they
+  take `foreach` arguments, but the types in a typing derivation are erased
+  indices. The typing lemmas take the context and the expression as retained
+  arguments, and recover the other types with `synth` and `typeUnique`
+  (`allBodyOf`, `conArgsOf`). A kind-polymorphic `Is :: foreach (y :: a) ->
+  Is y` is rejected (GHC-83605: a retained field needs a closed index type),
+  so there is one copy for `Ty` and one for `List Ty`. See
+  `repros/KindPolyRetained.hs`.
+* **A retained constructor field and the order of parameters.** The first
+  `EvalResult sig a e` (fields `StepsTo e v` and `HasType sig 0 [] v a`)
+  failed Core Lint after desugaring, also without `-dcore-lint`. With the
+  parameters in the order of their first use in the fields
+  (`EvalResult e sig a`), it compiles. See
+  `repros/RetainedFieldOrderLint.hs`.
+* **Spurious warnings.** `preserve` matches nested constructors on the
+  retained expression. GHC expands the equations to case trees, and warns
+  (`-Winaccessible-code`) about generated alternatives, with generated names
+  such as `__ak7u` and the location of the first equation.
+  `DHCore.Preservation` turns the warning off. See
+  `repros/GeneratedInaccessible.hs`.
+* **Unbound names in types.** A term function that is not imported (for
+  example `substParamsList`) is an implicitly quantified type variable in a
+  signature, as in ordinary Haskell. The error then is a mismatch between
+  `substParamsList ts fs` and `DHCore.Type.substParamsList ts fs`, far from
+  the cause.
+* **Size of the proof.** The preservation proof is about 1100 lines: 18 type
+  lemmas with list versions in `DHCore.Lemmas`, order facts in
+  `DHCore.Arith`, and 4 typing lemmas and `preserve` in
+  `DHCore.Preservation`. It took less than an hour. Most lemmas went through
+  on the first or second attempt; the compiler problems above took most of
+  the time. Each lemma checks in a few seconds.
+* **The spec changed for the proof.** The rule `TyCase` got the premise
+  `WfArgs sig n ts k` (the type arguments of the scrutinee type are well
+  formed). The other premises imply it in a well-formed context, but the
+  proof needs the number of type arguments, and a regularity lemma would be
+  longer.
+* **List syntax.** `-XDependentTypes` implies `-XNoListTuplePuns`. Under it,
+  `'[x]` is an error (GHC-52943); a promoted list is `[x]`, and the list type
+  is `List a` from `GHC.List`. A module that wants `[a]` and `()` in types is
+  easiest as an ordinary module.
+* **Ambiguity check.** A signature such as
+  `forall t. instTy (TAll ...) t :~: TAll (... (shiftTy 0 t))` fails the
+  ordinary ambiguity check, because `shiftTy` is not injective. This is
+  standard GHC behaviour.
+
+## Compiler limitations and bugs
+
+`repros/check-repros.sh` runs every repro and reports whether it still
+shows the documented behaviour. All repros reproduce on rev `6ba70ae659`.
+
+| Repro | Kind | Summary |
+| --- | --- | --- |
+| `repros/PolyRecAccumNotCertified.hs` | limitation | A self call on a nested type that changes the index and another argument is not certified (GHC-68947). The error text says to pass other arguments unchanged, but plain types allow a changed accumulator. |
+| `repros/NonRecIndexedNotCertified/` | limitation | A non-recursive function on a `Nat`-indexed datatype has no source table in its interface; another module gets GHC-70565 at -O0. |
+| `repros/PromotedRetainedField.hs` | limitation | A retained constructor field `k` with a later field `List (Ty k)` cannot be promoted (GHC-83605). |
+| `repros/UncalledNotCertified/` | bug | A function with three or more arguments that matches on an argument other than the first gets a source table only when another function of the same module calls it; otherwise client modules get GHC-70565. |
+| `repros/WrapperNotCertified/` | bug (not minimised) | The wrapper `betaE b e = substE Zero e b` gets no source table, although `substE` gets one. |
+| `repros/TopLevelConstantIndex/` | limitation | An imported top-level constant cannot be a retained argument when the result type mentions it (GHC-83605), also at -O1. |
+| `repros/NoBackendDependentCore/` | limitation | GHC API `compileToCoreSimplified` with `noBackend` stops with a "sorry" on a module with a retained argument and an indexed result. |
+
+| `repros/RetainedGivenCongruence.hs` | bug | A Given `c ~ x` between two retained variables does not give `isZ x ~ isZ c` under a term function (GHC-05617). |
+| `repros/RetainedFieldOrderLint.hs` | bug (Core Lint) | A match on a constructor with a retained field fails Core Lint after desugaring when the fields mention the parameters in another order than the declaration; the module does not compile. |
+| `repros/ClosedEvalNumeral/` | limitation | The closed compile-time evaluator rejects a numeral argument at kind `Nat` ("The operand has kind Natural"), although numerals at kind `Nat` work in other types. |
+| `repros/KindPolyRetained.hs` | limitation | A retained field of a kind-variable type that appears in the result type (`Is :: foreach (y :: a) -> Is y`) is rejected (GHC-83605). |
+| `repros/GeneratedInaccessible.hs` | bug (diagnostics) | Nested constructor patterns on a retained argument give `-Winaccessible-code` warnings for generated case alternatives, with generated names. |
+| `repros/TotalityVsCertification/` | limitation | `-ddump-totality` reports mutual recursion and calls of imported functions as unknown, but the certifier accepts them. |
+| `repros/LocalClosedEval/` | limitation (diagnostics) | A type-level call of an uncertified function of the same module becomes the equationless family `U:addTwo` and fails with a type mismatch, without a hint. |
+
+No crash, STG Lint failure or wrong runtime result so far; one Core Lint
+failure (`RetainedFieldOrderLint`). All tests pass at -O0 and -O2 with
+`-dcore-lint -dstg-lint`.

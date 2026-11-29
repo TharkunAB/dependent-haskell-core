@@ -1,0 +1,182 @@
+# dependent-haskell-core
+
+A small trusted kernel for a subset of GHC Core, written in Dependent Haskell.
+
+The idea follows Lean4Lean: write the kernel of a language in a language with
+dependent types, so that the kernel has a specification and the
+implementation is checked against it. Here the language that is checked is
+GHC Core (at first, a small subset), and the language of the kernel is the
+Dependent Haskell fork of GHC (`-XDependentTypes`). The kernel is also one
+more consumer of the fork: it uses dependent pattern matching, retained
+`foreach` arguments, term functions in types, and decision procedures with
+evidence.
+
+This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
+[repros/](repros/) for the compiler limitations and bugs that we found.
+
+## Status
+
+| Part | State |
+| --- | --- |
+| System F types and expressions (de Bruijn) | done |
+| Algebraic datatypes, `case`, `let` and `fix` | done |
+| Typing judgment as a datatype (the specification) | done |
+| Sound and complete type synthesis (`synth`) | done |
+| Compile-time typing derivations and reduction traces | done |
+| Call-by-name reduction with a progress theorem | done |
+| Preservation theorem (`preserve`) | done |
+| Evaluator whose type states preservation (`eval`) | done |
+| Kernel checks at compile time, in the type checker (`accepts`) | done |
+| Importer that checks simplified GHC Core | done for a small subset, -O0 to -O2 |
+| Literals, newtypes and casts | future |
+| System FC coercions | future |
+| Dependent Core (`DepFunTy`, `TermVarTy`, matchability) | future |
+
+## Design
+
+* `DHCore.Type`: types `Ty` with `Nat` de Bruijn indices (type variables,
+  arrows, `forall`, and datatype applications `TCon d ts`), and the
+  first-order operations `shiftTy`, `substTy`, `instTy` and `substParams`.
+* `DHCore.Expr`: explicitly typed expressions `Expr`, as in GHC Core: every
+  term binder has a type, and type abstraction and application are explicit.
+  Saturated constructor applications, `case` (with one alternative for each
+  constructor, as a function of the fields), `let` and `fix`.
+* `DHCore.Typing`: the typing judgment `HasType sig n g e a` as a GADT.
+  Each constructor is one typing rule. `sig` is the list of datatype
+  declarations, and `WfSig sig` is the judgment that it is well formed.
+  This module is the specification and the trusted base.
+* `DHCore.Check`: `synth :: foreach sig n g e -> SynthDec sig n g e`. A
+  result is either a type with a derivation, or a refutation of all
+  derivations. Thus the checker is sound and complete by construction,
+  provided that it is total and that the signature is well formed (see the
+  caveats below). The entry point `checkClosed` decides `WfSig sig` first.
+* `DHCore.Subst` and `DHCore.Eval`: substitution on expressions, the
+  call-by-name relation `Step`, and `progress` for closed typed expressions.
+* `DHCore.Arith` and `DHCore.Lemmas`: order facts, and the de Bruijn lemmas
+  for shifts and substitutions on types (commutation, cancellation, field
+  instantiation, well-formedness).
+* `DHCore.Preservation`: term and type weakening, term and type
+  substitution for typing derivations, and
+  `preserve :: foreach sig -> WfSig sig -> foreach e -> HasType sig 0 [] e a -> Step e e' -> HasType sig 0 [] e' a`.
+* `DHCore.Run`: a fuel-bounded `eval` that records the reduction trace and
+  returns a typing derivation for the final expression. It takes each step
+  with `progress` and keeps the derivation with `preserve`.
+* `importer/`: `dhcore-import` compiles a Haskell module with the GHC API,
+  translates the simplified Core of each top-level binding, checks it with
+  the kernel, compares the kernel type with the GHC type, and evaluates the
+  data values. A mutually recursive group becomes the fixed point of a
+  tuple.
+* `test/CompileTime.hs`: a type that calls `accepts sig e` makes GHC run the
+  kernel in its type checker, so `accepts sig e :~: True` is a compile-time
+  check of an embedded program.
+
+The typing and reduction rules use term functions in their indices: the
+rule for type application gives the type `instTy b t`, and the beta rule
+gives the expression `substE 0 e b`. GHC certifies these functions as source
+equations, so the rules reduce in types, and a derivation or a reduction
+trace for a concrete program can be checked at compile time
+(`test/Static.hs`).
+
+**Caveat: totality.** Haskell is lazy and partial, so `Typed a undefined`
+has the same type as a real result. A derivation is evidence only when it is
+a total value. The tests force each derivation (`derivSize`). GHC's advisory
+totality check (`-ddump-totality`) cannot classify `synth`: it rejects
+mutual recursion and decision procedures that return refutation functions
+(NOTES.md lists the classifications). Thus the claim "sound by
+construction" depends on the totality of `synth`, which we check by review
+and by tests, not by the compiler. Lean4Lean has the same gap in another
+form: its checker is a `partial def`.
+
+**Caveat: signatures.** The typing rules do not check the signature. With a
+field type that has a free type variable, a constructor can hide a `Bool`
+and a case can give it back as a `Nat`. A derivation is evidence only
+together with `WfSig sig`; `checkClosed` and the importer check it (Note
+[Well-formed signatures] in `DHCore.Typing`).
+
+**Type safety.** `progress` and `preserve` are theorems for closed
+expressions in a well-formed signature, with the totality caveat above. The
+proofs use `synth` to recover the types that a lemma needs at runtime
+(Note [Retained types in typing lemmas] in `DHCore.Preservation`). An
+earlier version of `eval` re-ran `synth` after each step instead; with an
+unchecked, ill-formed signature, that check found the type change of the
+example in Note [Well-formed signatures] at the first step.
+
+## Example: checking real GHC Core
+
+```text
+$ scripts/import.sh importer/examples/Demo.hs 1
+=== Demo.hs at -O1 ===
+signature: 4 datatypes, well formed
+OK   identity :: (forall a. (a -> a))
+OK   compose :: (forall a. (forall b. (forall c. ((a -> b) -> ((c -> a) -> (c -> b))))))
+OK   not :: ((T0) -> (T0))
+...
+OK   six :: (T1)
+     six = (S (S (S (S (S (S Z))))))
+OK   sixIsEven :: (T0)
+     sixIsEven = True
+18 checked, 0 failed, 0 outside the subset
+=== Demo.hs at -O1, changed bindings ===
+...
+8 changed bindings rejected, 0 accepted, 10 not changed
+```
+
+`Tn` is datatype `n` of the signature. The second run changes the binder
+type of the first lambda of each binding, and checks that the kernel rejects
+the result. At -O2, all 21 bindings are in the subset (the specialisation of
+`times` makes a mutually recursive group). `importer/examples/Outside.hs`
+and `Dependent.hs` show the reports for bindings outside the subset
+(literals, newtypes, classes and retained arguments).
+
+## Target calculus and plan
+
+1. **System F** (done). The core of GHC Core without data and coercions.
+2. **System F with algebraic datatypes** (done): a signature of datatype
+   declarations, saturated constructors, `case`, `let` and `fix`. This is
+   GHC Core without casts, coercions and literals. Next: literals and
+   primitive types, mutual recursion (`letrec` with several bindings), and a
+   check of the signature itself.
+3. **Evaluation** (done): call-by-name reduction, progress and
+   preservation. Next: an evaluator with sharing (call by need), and a proof
+   that it agrees with `Step`.
+4. **Importer** (done for a small subset): `importer/`. Next: literals and
+   primitive types, and newtypes and casts, which need coercions.
+5. **System FC**: kinds, coercion types, `Cast`, coercion abstraction and
+   application, and the coercion forms that GADT matches use. The first
+   slice is newtypes and casts.
+6. **Dependent Core**: the constructs of the fork (`DepFunTy`, `TermVarTy`,
+   `TermAppTy`, `ExistsTy`, and `Matchability` on arrows), following the DC
+   calculus of Weirich et al. (ICFP 2017) and its successors.
+
+[PLAN.md](PLAN.md) describes steps 5 and 6 in detail: what changes in the
+syntax and the judgments, which parts of the proof grow, and which compiler
+limitations shape the design.
+
+## Prior art
+
+* **Lean4Lean** (Mario Carneiro, 2024): the Lean 4 kernel written again in
+  Lean, with a specification of the typing judgment and work towards a proof
+  that the checker is sound with respect to it.
+* **MetaCoq** and **"Coq Coq Correct!"** (Sozeau, Boulier, Forster, Tabareau
+  and Winterhalter, POPL 2020): a verified type checker and erasure for the
+  core calculus of Coq, in Coq.
+* **A Specification for Dependent Types in Haskell** (Weirich, Voizard,
+  de Amorim and Eisenberg, ICFP 2017): the DC and D calculi, with a Coq
+  mechanisation (github.com/sweirich/corespec, tag `icfp2017`). This is the
+  calculus that the Dependent Core of the fork follows.
+* **PLFA** (Wadler, Kokke and Siek): the chapters on de Bruijn terms and
+  bidirectional inference show the style of intrinsic typing and of decision
+  procedures with evidence that this kernel uses.
+
+## Build and test
+
+```sh
+scripts/check.sh          # -O0 and -O2 builds with -dcore-lint -dstg-lint, runs, negative controls
+scripts/ghc.sh O0 --make -fno-code test/Static.hs   # only the compile-time tests
+scripts/import.sh importer/examples/Demo.hs 0 1 2   # the Core importer
+```
+
+Set `DHCORE_GHC` to the `ghc` of the Dependent Haskell fork
+(TharkunAB/ghc, branch `dependent-haskell`). `scripts/ghc.sh` expects a
+checkout of TharkunAB/dependent-base next to this repository; set
+`DEPENDENT_BASE` to its `src/` directory to use another one.
