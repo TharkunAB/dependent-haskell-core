@@ -213,6 +213,7 @@ shows the documented behaviour. All repros reproduce on rev `6ba70ae659`.
 | `repros/NoBackendDependentCore/` | limitation | GHC API `compileToCoreSimplified` with `noBackend` stops with a "sorry" on a module with a retained argument and an indexed result. |
 
 | `repros/RetainedGivenCongruence.hs` | bug | A Given `c ~ x` between two retained variables does not give `isZ x ~ isZ c` under a term function (GHC-05617). |
+| `repros/RetainedNestedList.hs` | limitation | A retained constructor field of type `List E` is rejected (GHC-83605) when `E` contains a list of another type. |
 | `repros/RetainedFieldOrderLint.hs` | bug (Core Lint) | A match on a constructor with a retained field fails Core Lint after desugaring when the fields mention the parameters in another order than the declaration; the module does not compile. |
 | `repros/ClosedEvalNumeral/` | limitation | The closed compile-time evaluator rejects a numeral argument at kind `Nat` ("The operand has kind Natural"), although numerals at kind `Nat` work in other types. |
 | `repros/KindPolyRetained.hs` | limitation | A retained field of a kind-variable type that appears in the result type (`Is :: foreach (y :: a) -> Is y`) is rejected (GHC-83605). |

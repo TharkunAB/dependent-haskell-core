@@ -34,6 +34,7 @@ check UncalledNotCertified "GHC-70565" UncalledNotCertified --make -O0 Client.hs
 check WrapperNotCertified "GHC-70565" WrapperNotCertified --make -O0 WrapClient.hs
 check TopLevelConstantIndex "GHC-83605" TopLevelConstantIndex --make -fno-code ClientDep.hs
 check RetainedGivenCongruence "GHC-05617" . -fno-code RetainedGivenCongruence.hs
+check RetainedNestedList "GHC-83605" . -fno-code RetainedNestedList.hs
 check RetainedFieldOrderLint "Core Lint errors" . -O0 -c RetainedFieldOrderLint.hs
 check ClosedEvalNumeral "The operand has kind Natural" ClosedEvalNumeral --make -O0 -dynamic-too Client.hs
 check LocalClosedEval "U:addTwo" LocalClosedEval -O0 -dynamic-too -c Local.hs
