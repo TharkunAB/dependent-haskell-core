@@ -2,7 +2,7 @@
 # Build the kernels and their tests at -O0 and -O2 with Core Lint and STG
 # Lint, and run the tests. Compile the compile-time kernel checks. Run the
 # Core importer on the demo module and on the module with bindings outside
-# the subset, and the dependent importer on its two modules. Then check that
+# the subset, and the dependent importer on its three modules. Then check that
 # each module in test/negative and test/negative-ct fails to compile with
 # the diagnostic code of its "EXPECT-ERROR:" line. Exit with a failure when
 # a build, a test, an importer or a negative control fails.
@@ -51,13 +51,23 @@ else
   echo "FAIL DepTag.hs: expected 10 bindings in the subset at -O0"
   exit 1
 fi
+deplazy=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepLazy.hs" 0) || {
+  echo "$deplazy"
+  exit 1
+}
+echo "$deplazy"
+if grep -q "^9 checked, 0 failed, 0 outside the subset" <<<"$deplazy"; then
+  echo "PASS DepLazy.hs"
+else
+  echo "FAIL DepLazy.hs: expected 9 bindings in the subset at -O0"
+  exit 1
+fi
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
-if grep -q "^SKIP tagDouble" <<<"$depout" &&
-  grep -q "^SKIP vhead" <<<"$depout" &&
+if grep -q "^SKIP vhead" <<<"$depout" &&
   grep -q "^SKIP notIndex" <<<"$depout" &&
   grep -q "^SKIP tagHidden" <<<"$depout" &&
-  grep -q "^3 checked, 0 failed, 4 outside the subset" <<<"$depout"; then
+  grep -q "^2 checked, 0 failed, 3 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

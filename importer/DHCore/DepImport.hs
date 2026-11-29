@@ -12,14 +12,14 @@ module DHCore.DepImport (
 import Control.Monad (forM, unless, when)
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), Ty (..), reflect, shiftE, shiftTy)
 import DHCore.Dep.Typing (Decl (..), Sig)
-import Data.List (find, findIndex)
+import Data.List (find, findIndex, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (coVarTypes)
 import GHC.Core.DataCon (DataCon, dataConInstOrigArgTys, dataConName, dataConOrigArgTys, dataConTag, dataConTyCon, dataConUnivTyVars, isVanillaDataCon)
 import GHC.Core.FVs (exprsFreeVars)
-import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType)
+import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import GHC.Core.TyCon (TyCon, isAlgTyCon, isClassTyCon, isNewTyCon, isPromotedDataCon_maybe, tyConDataCons, tyConName, tyConTyVars)
 import GHC.Core.Type (coreView, isLiftedTypeKind, splitTyConApp_maybe)
@@ -28,7 +28,7 @@ import GHC.Data.Pair (Pair (..))
 import GHC.Types.Id (Id, idType, isDataConWorkId_maybe)
 import GHC.Types.Name (Name, getOccString)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isTyVar, tyVarKind, varType)
-import GHC.Types.Var.Set (VarSet, elemVarSet, emptyVarSet, unionVarSet, unionVarSets)
+import GHC.Types.Var.Set (elemVarSet)
 import GHC.Utils.Outputable (Outputable, ppr, showSDocUnsafe)
 
 {- Note [The dependent Core subset of the importer]
@@ -55,16 +55,17 @@ Supported:
 
 A lambda binder is retained ('ELamR') when GHC gives the lambda a
 'R.DepFunTy' type, so the kernel type of a binding is the GHC type, without
-a canonicalisation. A binder that occurs in a type of the body under an
-ordinary arrow (a retained match in @isZero :: foreach (n :: Nat) -> Bool@)
-is outside the subset: the kernel needs it retained, and a caller can give
-a computed argument. An argument of a function with a 'R.DepFunTy' type
-must be an index term (a variable or a constructor tree of index terms).
-Other arguments, retained matches on other scrutinees, retained values of
-types that are not index datatypes, 'R.TermAppTy', the cast 'R.DepFunCo'
-between the two visibilities of a retained function, type families, GADTs
-and newtypes are outside the subset. Slice 1b of PLAN.md removes the
-limits on computed arguments and on binders in types.
+a canonicalisation. As in Pico (slice 1b of PLAN.md), any expression of an
+index datatype can occur in a type: an ordinary binder can occur in the
+types of its body (the kernel checks that the type of the body does not
+mention it), the argument of a retained function and the scrutinee of a
+retained match can be any expression, and the call of a function @f@ of the
+module in a type (the source-table family @T:f@, or 'R.TermAppTy') becomes
+'TTm' of the call. A retained match gets the type form of its scrutinee
+('reflect') as its index, and the reflexive coercion. Retained values of
+types that are not index datatypes, the cast 'R.DepFunCo' between the two
+visibilities of a retained function, other type families, GADTs and
+newtypes are outside the subset.
 -}
 
 -- | The state of the importer, as in "DHCore.Import".
@@ -129,13 +130,6 @@ indexOf v = findIndex is
     is (BVar w) = w == v
     is (BRet w) = w == v
     is BAnon = False
-
--- | Whether a variable is a retained binder.
-isRetainedVar :: Var -> [Bnd] -> Bool
-isRetainedVar v = any is
-  where
-    is (BRet w) = w == v
-    is _ = False
 
 {- | Whether a datatype is an index datatype: without parameters, and with
 vanilla constructors whose fields are index datatypes. The kernel checks
@@ -217,6 +211,8 @@ trTy env t = case t of
         when (isCoVar v) $ failM ("forall over a coercion: " ++ pp t)
         k <- trKind (tyVarKind v)
         TAll k <$> trTy (BVar v : env) body
+    R.TyConApp tc _
+        | Just _ <- sourceFun env tc -> callTy env t
     R.TyConApp tc args
         | Just dc <- isPromotedDataCon_maybe tc -> do
             let dtc = dataConTyCon dc
@@ -227,11 +223,65 @@ trTy env t = case t of
             supportedTyCon tc
             d <- tyConIndex tc
             TCon (nat d) <$> mapM (trTy env) args
-    R.TermAppTy _ _ -> failM ("call in a type (TermAppTy): " ++ pp t)
+    R.TermAppTy _ _ -> callTy env t
+    R.AppTy f _
+        | isTermApp f -> callTy env t
     _ -> failM ("unsupported type: " ++ pp t)
   where
     var v = case indexOf v env of
         Just i -> pure (TVar (nat i))
+        Nothing -> failM ("free variable in a type: " ++ pp v)
+
+{- | The name of the function of a source-table family @T:f@, when @f@ is a
+binder in scope.
+-}
+sourceFun :: [Bnd] -> TyCon -> Maybe Var
+sourceFun env tc = do
+    name <- stripPrefix "T:" (getOccString (tyConName tc))
+    let named (BVar v) | getOccString v == name = Just v
+        named _ = Nothing
+    case [v | Just v <- map named env] of
+        v : _ -> Just v
+        [] -> Nothing
+
+-- | Whether a type is a call 'R.TermAppTy', with more arguments by 'R.AppTy'.
+isTermApp :: R.Type -> Bool
+isTermApp R.TermAppTy{} = True
+isTermApp (R.AppTy f _) = isTermApp f
+isTermApp _ = False
+
+{- | A call in a type: 'TTm' of the call. A call without arguments is the
+variable itself, the canonical form of 'reflect'.
+-}
+callTy :: [Bnd] -> R.Type -> M Ty
+callTy env t = do
+    e <- tyExpr env t
+    pure $ case e of
+        EVar x -> TVar x
+        _ -> TTm e
+
+-- | A term in a type, as an expression: a variable, a call or a constructor tree.
+tyExpr :: [Bnd] -> R.Type -> M Expr
+tyExpr env t
+    | Just t' <- coreView t = tyExpr env t'
+tyExpr env t = case t of
+    R.TermVarTy x -> var x
+    R.TyVarTy v -> var v
+    R.TermAppTy f a -> EApp <$> var f <*> tyExpr env a
+    R.AppTy f a
+        | isTermApp f -> EApp <$> tyExpr env f <*> tyExpr env a
+    R.TyConApp tc args
+        | Just f <- sourceFun env tc -> do
+            f' <- var f
+            foldl EApp f' <$> mapM (tyExpr env) args
+        | Just dc <- isPromotedDataCon_maybe tc
+        , null (dataConUnivTyVars dc) -> do
+            d <- tyConIndex (dataConTyCon dc)
+            ECon (nat d) (nat (dataConTag dc - 1)) [] <$> mapM (tyExpr env) args
+    _ -> failM ("unsupported term in a type: " ++ pp t)
+  where
+    var v = case indexOf v env of
+        Just i -> pure (EVar (nat i))
         Nothing -> failM ("free variable in a type: " ++ pp v)
 
 -- | Translate the declaration of a datatype. Parameter @j@ is @TVar j@.
@@ -264,31 +314,6 @@ trCo env co = case co of
             CoCon (nat d) <$> mapM (trCo env) cos
     _ -> failM ("unsupported coercion: " ++ pp co)
 
-{- | The variables that occur in the types of an expression: binder types,
-type and coercion arguments, case result types and casts.
--}
-typeOccs :: Core.CoreExpr -> VarSet
-typeOccs expr = case expr of
-    Core.Var _ -> emptyVarSet
-    Core.Lit _ -> emptyVarSet
-    Core.App f a -> typeOccs f `unionVarSet` typeOccs a
-    Core.Lam b body -> tyCoVarsOfType (varType b) `unionVarSet` typeOccs body
-    Core.Let (Core.NonRec b rhs) body ->
-        unionVarSets [tyCoVarsOfType (varType b), typeOccs rhs, typeOccs body]
-    Core.Let (Core.Rec prs) body ->
-        unionVarSets (typeOccs body : [tyCoVarsOfType (varType b) `unionVarSet` typeOccs rhs | (b, rhs) <- prs])
-    Core.Case s b ty alts ->
-        unionVarSets
-            ( typeOccs s
-                : tyCoVarsOfType (varType b)
-                : tyCoVarsOfType ty
-                : [unionVarSets (typeOccs rhs : map (tyCoVarsOfType . varType) bs) | Core.Alt _ bs rhs <- alts]
-            )
-    Core.Cast e co -> typeOccs e `unionVarSet` tyCoVarsOfCo co
-    Core.Tick _ e -> typeOccs e
-    Core.Type ty -> tyCoVarsOfType ty
-    Core.Coercion co -> tyCoVarsOfCo co
-
 {- | Whether a lambda binder is retained: GHC gives the lambda a
 'R.DepFunTy' type exactly when the binder occurs in the type of the body
 ('GHC.Core.Utils.mkLamType'). See Note [The dependent Core subset of the
@@ -296,22 +321,6 @@ importer].
 -}
 isRetained :: Id -> Core.CoreExpr -> Bool
 isRetained b body = b `elemVarSet` tyCoVarsOfType (exprType body)
-
--- | Whether a binder occurs in a type inside an expression.
-inTypes :: Id -> Core.CoreExpr -> Bool
-inTypes b body = b `elemVarSet` typeOccs body
-
-{- | Whether an expression is an index term: a retained variable or a
-constructor tree of index terms.
--}
-isIndexTerm :: [Bnd] -> Core.CoreExpr -> Bool
-isIndexTerm env e = case Core.collectArgs e of
-    (Core.Var v, args)
-        | Nothing <- indexOf v env
-        , Just _ <- isDataConWorkId_maybe v ->
-            all (isIndexTerm env) args
-        | null args -> isRetainedVar v env
-    _ -> False
 
 -- | Translate an expression.
 trExpr :: [Bnd] -> Core.CoreExpr -> M Expr
@@ -331,10 +340,8 @@ trExpr env expr = case expr of
         | isRetained b body -> do
             _ <- indexTyCon (idType b)
             ELamR <$> trTy env (idType b) <*> trExpr (BRet b : env) body
-        | inTypes b body -> failM ("binder in a type of the body, with an ordinary arrow type: " ++ pp b)
         | otherwise -> ELam <$> trTy env (idType b) <*> trExpr (BVar b : env) body
-    Core.Let (Core.NonRec b rhs) body -> do
-        when (isRetained b body || inTypes b body) $ failM ("let binder in a type: " ++ pp b)
+    Core.Let (Core.NonRec b rhs) body ->
         ELet <$> trTy env (idType b) <*> trExpr env rhs <*> trExpr (BVar b : env) body
     Core.Let (Core.Rec [(b, rhs)]) body -> do
         a <- trTy env (idType b)
@@ -355,9 +362,7 @@ trExpr env expr = case expr of
         [] -> False
     retainedAlt _ = False
 
-{- | Translate an application spine. An argument of a function with a
-'R.DepFunTy' type must be an index term.
--}
+-- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
 trApp env expr = case Core.collectArgs expr of
     (Core.Var v, args)
@@ -380,15 +385,8 @@ trApp env expr = case Core.collectArgs expr of
         acc' <- case a of
             Core.Type t -> ETApp acc <$> trTy env t
             Core.Coercion co -> ECoApp acc <$> trCo env co
-            _ -> do
-                when (isDepFun (exprType core) && not (isIndexTerm env a)) $
-                    failM ("computed argument of a retained function: " ++ pp a)
-                EApp acc <$> trExpr env a
+            _ -> EApp acc <$> trExpr env a
         go acc' (Core.App core a) rest
-    isDepFun ty
-        | Just ty' <- coreView ty = isDepFun ty'
-    isDepFun R.DepFunTy{} = True
-    isDepFun _ = False
 
 {- | Translate a constructor application. A partial application becomes a
 lambda for each missing field.
@@ -468,7 +466,6 @@ bind.
 -}
 trCaseR :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
 trCaseR env scrut b resTy alts = do
-    unless (isIndexTerm env scrut) $ failM ("retained match on a computed scrutinee: " ++ pp scrut)
     _ <- indexTyCon (idType b)
     when (b `elemVarSet` exprsFreeVars [rhs | Core.Alt _ _ rhs <- alts]) $
         failM ("used case binder of a retained match: " ++ pp b)
@@ -494,7 +491,7 @@ trCaseR env scrut b resTy alts = do
                 body <- trExpr (BAnon : anon ++ env) rhs
                 pure (foldr ELamR (ECoLam lhs (TPro (nat d) (nat (dataConTag dc - 1)) (fieldsFrom 0)) body) fs)
             _ -> failM ("no alternative for " ++ pp dc)
-    pure (ECaseR scrut' r alts')
+    pure (ECaseR (reflect scrut') scrut' (CoRefl (reflect scrut')) r alts')
 
 -- | Retained lambdas over the fields of an alternative of a retained match.
 retainedLams :: [Bnd] -> [Var] -> ([Bnd] -> M Expr) -> M Expr
