@@ -127,33 +127,29 @@ fragment of Core. The second kernel checks this fragment, which we call
 
 Then the reduction only substitutes index terms into types. The importer
 reports Core outside the fragment (`callComputed`, `fieldTag`) as outside
-the subset, not as a kernel failure. Calls of certified functions in
+the subset, not as a kernel failure, until slice 1b. Calls of certified functions in
 arguments (`tagPlus`) come with the source-table families of slice 3.
 
-**Open question: lazy thunks in types.** The full Core needs one of two
-semantics for variables that occur in types and are bound to thunks:
+**Decision: lazy expressions in types follow Pico.** The full Core lets a
+type mention a variable that is bound to a thunk. We follow Pico, the core
+calculus of Eisenberg's thesis (*Dependent Types in Haskell: Theory and
+Practice*, 2016, chapter 5): the reduction is call by name, any expression
+can occur in a type, and type safety holds through a consistency lemma for
+the coercions (section 5.10), not through a heap or deep-strict
+arguments. Slice 1 keeps index terms only. Slice 1b removes this
+restriction. In slice 1 the restriction is in two judgments, not in the
+syntax: `Reflect` (a premise of the rules for a dependent application and a
+retained match), and the kinding rules, which give a kind to a retained
+variable (`KVarR`) but not to an ordinary one.
 
-* A heap semantics (Launchbury style): an application allocates its
-  argument and substitutes the new location, so types mention locations, not
-  thunks. A match coercion `l ~ C fields` is then true because of the heap,
-  not by reflexivity, so "a coercion in an empty context relates equal
-  types" becomes "relates types that are equal after the heap's evaluated
-  locations are replaced by their values". Cast removal and the typing of
-  configurations need this heap equality.
-* Deep-strict index arguments: evaluate an argument for a type-occurring
-  binder to a normal form before the substitution. This keeps the
-  substitution proof, but it changes the semantics: in the fork, calling
-  `keep` does not force `b`.
-
-Matti decides which one; the heap semantics keeps the laziness of Core.
-
-**Coercions without push rules.** In slices 1 and 2, coercions are nominal
-and have no axioms. Then a coercion in an empty context relates two equal
-types (a lemma by induction on the coercion), and a cast reduces by removal
+**Coercions without push rules.** In slice 1, coercions are nominal and
+have no axioms. Then a coercion in an empty context relates two equal types
+(a lemma by induction on the coercion), and a cast reduces by removal
 (`ECast e co` steps to `e`). The reduction never meets a coercion variable
 in a closed term: a match substitutes `CoRefl` for the coercion of its
 alternative. This avoids the push rules of System FC. `Sub` is the identity
-while there are no newtypes.
+while there are no newtypes. Slice 1b adds reduction to equality, so it
+replaces cast removal by the push rules and the lemma by consistency.
 
 **Checker.** `synth` returns a derivation, so it is sound by construction.
 Completeness (a refutation of all derivations) is deferred: it needs
@@ -247,14 +243,73 @@ typed evaluator and a checker. Changes from the plan above:
   argument (`TermAppTy`), a GADT, a retained value of a type that is not an
   index datatype, and the `DepFunCo` cast of an invisible `foreach`.
 
+## Slice 1b: arbitrary expressions in types
+
+This slice follows Pico (Eisenberg's thesis, chapter 5), with the section
+and lemma numbers of the thesis.
+
+**Syntax and judgments.**
+
+* A type form `TTm e`: the type-level form of an arbitrary expression `e`
+  of an index datatype. The index terms keep their structural forms (`TVar`
+  and `TPro`). `Reflect` gets one more rule: any expression `e` with
+  `HasType sig g e (TCon d [])` has the form `TTm e`. Kinding and typing
+  then depend on each other, as in Pico, where types and terms are one
+  syntax (section 5.2).
+* An ordinary variable can then occur in a type, inside `TTm`, so the rules
+  `TyLam`, `TyLet` and `TyCoApp` lose the lowering by a junk substitution,
+  and the result type of a beta step substitutes the argument into the
+  types (section 5.7.2).
+* Equality includes beta reduction (section 5.8.7): a coercion form for a
+  reduction step of an expression in a type, with congruence.
+
+**Reduction.** A closed coercion no longer relates equal types, so cast
+removal is not type-correct. The steps become those of Pico: a cast of a
+value moves into the value with the push rules (section 5.7.4), and a
+retained match evaluates its scrutinee, then gives the alternative the
+coercion from the scrutinee to the constructor tree that it reduced to.
+
+**Proof.** Preservation follows appendix C.9; the substitution lemma
+extends to expressions inside types (appendix C.6). Progress (appendix
+C.11) needs consistency (section 5.10, appendix C.10):
+
+* Lemma C.74 (Consistency): a coercion in a context without coercion
+  variables relates compatible types (Figure 5.16, section 5.10.1). It
+  replaces "a coercion in an empty context relates equal types".
+* A parallel rewrite relation on types (section 5.10.2), with the
+  substitution lemma C.51.
+* Confluence of the rewrite relation, from the local diamond lemma C.54
+  (section 5.10.2.2).
+* Completeness (section 5.10.3, Lemma C.62): the two types of a coercion
+  are joinable under the rewrite relation. The case for transitivity uses
+  confluence.
+* From completeness to consistency (section 5.10.4): joinable types are
+  compatible (Lemma C.72), also after erasure of coercions (Lemma C.73).
+
+Pico has no roles (section 5.1.4), and the coercions of this slice are
+nominal, so the proof does not need roles. Its rule `S_KPush`
+(section 5.9) concerns kind casts, which the kernel does not have.
+
+**Importer.** After this slice the importer accepts lazy Core: a computed
+argument of a retained function (`callComputed`, `tagDouble`), a binder that
+occurs in a type of the body under an ordinary arrow, and a field that
+occurs in a type (`fieldTag`). Calls of retained function variables in
+types (`TermAppTy`) stay opaque, as in slice 4.
+
+**Size and stop rule.** The consistency proof is the largest part (about
+15 pages in appendix C.10). The stop rule of slice 1 applies: if
+consistency does not close, the slice stops with a written plan, and the
+kernel of slice 1 stays as it is.
+
 ## Slice 2: GADTs
 
 * Constructors with existential type variables and equality fields (the
   `eq_spec` of a GADT constructor). A construction passes coercions, and a
   match binds the existentials and the coercions.
-* Coercion decomposition (`SelCo`): from `T as ~ T bs`, derive `a_j ~ b_j`.
-  In an empty context, the lemma "closed coercions relate equal types" still
-  holds, so decomposition needs no push rule.
+* Coercion decomposition (`SelCo`): from `T as ~ T bs`, derive `a_j ~ b_j`
+  (Pico: section 5.8.6, "Equality can be decomposed"). The consistency
+  lemma of slice 1b and its rewrite relation cover the new coercion forms;
+  the push rule for a cast of a constructor value uses the decomposition.
 * Target: the `Vec` programs (`replicateV`, `headV`) above.
 
 ## Slice 3: source-table families
@@ -268,7 +323,8 @@ typed evaluator and a checker. Changes from the plan above:
   theorem holds for the normal forms that the normaliser finds.
 * Cast removal then needs "equal normal forms" instead of "equal types",
   and progress needs consistency: no closed coercion relates distinct
-  constructors.
+  constructors. The consistency proof of slice 1b extends to the axioms,
+  as the proof of Pico does (section 5.10).
 * `U:f` families have no equations: they stay opaque, and only reflexive
   coercions relate them.
 

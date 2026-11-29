@@ -63,8 +63,8 @@ must be an index term (a variable or a constructor tree of index terms).
 Other arguments, retained matches on other scrutinees, retained values of
 types that are not index datatypes, 'R.TermAppTy', the cast 'R.DepFunCo'
 between the two visibilities of a retained function, type families, GADTs
-and newtypes are outside the subset. See the open question
-of index-disciplined Core in PLAN.md.
+and newtypes are outside the subset. Slice 1b of PLAN.md removes the
+limits on computed arguments and on binders in types.
 -}
 
 -- | The state of the importer, as in "DHCore.Import".

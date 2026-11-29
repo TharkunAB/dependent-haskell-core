@@ -91,8 +91,9 @@ one de Bruijn namespace for type, term and coercion variables:
 
 The second kernel checks index-disciplined Core: only retained variables
 occur in types, and the argument of a retained function and the scrutinee
-of a retained match are index terms. PLAN.md explains the fragment and the
-open question about the rest of the Core of the fork.
+of a retained match are index terms. PLAN.md explains the fragment, and its
+slice 1b removes the restriction as Pico does (Eisenberg's thesis, chapter
+5): any expression in types, with type safety through consistency.
 
 The totality caveat below applies to the second kernel too. Its checker
 returns `Just` only after the checks of all premises returned `Just`, and
