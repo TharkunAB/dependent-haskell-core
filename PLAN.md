@@ -549,7 +549,16 @@ consistency case. The importer translates `SelCo:Tc(k, _)` to `CoNth k`.
 alternatives as `EAbsurd`, the decomposition of `tailV` as `CoNth`, and a
 cast of a vector pushed into its constructor. Preservation covers the
 push into a GADT constructor, and progress the closed `EAbsurd`. Checkpoint
-2 (the importer on `DepVec.hs`) is next.
+2 is done as well: the importer checks `importer/examples/DepVec.hs` from
+real Core, 6 bindings at -O0 and 7 at -O1 (`headV`, `tailV`, `replicateV`,
+`lengthV`, `noOne` and two closed values, which the evaluator runs through
+the push into `VCons`). It translates the `$W` wrappers to the workers with
+reflexive equation coercions, `SelCo:Tc(k, _)` to `CoNth k`, and the
+alternatives that GHC omits to `EAbsurd`. The coercion of `EAbsurd` comes
+from the coercion variable of the alternative, by decomposition when the
+contradiction is below the head (`noOne`: `S Z ~ S (S n)`). If no equation
+has a contradiction, the binding is outside the subset. A retained match is
+told from a GADT match by its one extra binder.
 
 **Future work.** Equations at kind `Type` (`IntE :: Expr Int`). `KCoArr`
 and `TyCoLam` need an index kind, and the equation of `Vec` is at `Nat`.

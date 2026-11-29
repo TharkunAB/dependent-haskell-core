@@ -1,4 +1,4 @@
-# Handoff (2026-11-30, 00:15)
+# Handoff (2026-11-30, 00:20)
 
 ## State
 
@@ -7,7 +7,7 @@ The branch `main` builds, and `scripts/check.sh` is green on the live compiler o
 - 67/67 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
-- the dependent importer on `DepTag.hs`, `DepLazy.hs` and `DepOutside.hs`;
+- the dependent importer on `DepTag.hs`, `DepLazy.hs`, `DepVec.hs` and `DepOutside.hs`;
 - the negative controls.
 
 - **Plain kernel** (`src/DHCore/*.hs`): System F with algebraic datatypes, `case`, `let` and `fix`. It has:
@@ -16,12 +16,13 @@ The branch `main` builds, and `scripts/check.sh` is green on the live compiler o
   - an evaluator whose type states preservation;
   - checks that run inside the type checker at compile time;
   - an importer for -O0 to -O2 Core (`importer/Main.hs`).
-- **Second kernel** (`src/DHCore/Dep/*.hs`): dependent Core of the fork. Slices 1 and 1b of PLAN.md are done, and checkpoint 1 of slice 2 (GADTs) is done.
+- **Second kernel** (`src/DHCore/Dep/*.hs`): dependent Core of the fork. Slices 1, 1b and 2 (GADTs) of PLAN.md are done.
   - Slice 1b follows Pico (Eisenberg's thesis, chapter 5): any expression of an index datatype can occur in a type (`TTm`).
   - A cast of a constructor moves into its fields (`SPush`, S_KPush).
   - Type safety rests on the consistency of closed coercions: `DHCore.Dep.Consistency` and `DHCore.Dep.Complete` (section 5.10, Lemma C.62).
   - It has weakening, substitution, preservation, progress, a typed evaluator, a sound checker, and the importer (`importer/DepMain.hs`).
   - The acceptance case `tagDouble`, and `useInType`, `callComputed` and `fieldTag`, are in the subset (`importer/examples/DepLazy.hs`).
+- **Slice 2, checkpoint 2:** the importer checks `importer/examples/DepVec.hs` from real Core (6 bindings at -O0, 7 at -O1): the `$W` wrappers become workers with reflexive equation coercions, `SelCo` becomes `CoNth`, and each omitted alternative becomes `EAbsurd` with a coercion built from its own equation variable (by `CoNth` when the contradiction is below the head); a retained match is told from a GADT match by its one extra binder.
 - **Slice 2, checkpoint 1:** constructors are telescopes (existential kinds, equations, fields), a match applies the alternative to all of them (`galtTy`, `applyGAlt`), the push into a GADT constructor rebuilds the equation coercions, and `EAbsurd` types the alternatives that GHC omits. Preservation and progress cover them, and the checker and the tests (`VNil`, `VCons`, `headV`, `tailV`) accept them. NOTES.md records the syntactic push (a documented deviation from Pico) and the consistency argument for `EAbsurd`.
 - **Slice 1b checkpoints:** all of them are closed.
   1. The commutation families over three mutually recursive sorts.
@@ -34,7 +35,7 @@ The branch `main` builds, and `scripts/check.sh` is green on the live compiler o
 
 ## Next, in the order of PLAN.md
 
-Slice 2, checkpoint 2: the importer on GADT Core (`importer/examples/DepVec.hs` with `headV`, `tailV`, `replicateV`, `lengthV`): the `$W` wrappers become workers with reflexive equation coercions, `SelCo` becomes `CoNth`, and each omitted alternative becomes `EAbsurd` when its coercion variable relates different promoted constructors (otherwise the binding is rejected). Then slice 3 (the equations of source-table families, for example `tagPlus`), slice 4 (the other dependent forms), and slice 5 (newtypes and representational coercions). The optional switch to scope-indexed syntax is described at the end of PLAN.md. Record new ideas as future work in PLAN.md.
+Slice 3 (the equations of source-table families, for example `tagPlus`), slice 4 (the other dependent forms), and slice 5 (newtypes and representational coercions). The optional switch to scope-indexed syntax is described at the end of PLAN.md. Record new ideas as future work in PLAN.md.
 
 ## How to run
 
