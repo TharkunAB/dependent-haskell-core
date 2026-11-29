@@ -36,6 +36,14 @@ module DHCore.Dep.Syntax (
     substTermE,
     substTypeE,
     substCoerE,
+    nthTy,
+    substParams,
+    substParamsList,
+    arrows,
+    snocTy,
+    appendTys,
+    altTy,
+    applyArgs,
 ) where
 
 import DHCore.Type (shiftVar, thick)
@@ -75,8 +83,9 @@ substitution function, one set of commutation lemmas and one substitution
 lemma for typing cover all binders.
 -}
 
--- | Kinds: the kind of types, and the kind of the values of an index
--- datatype (a datatype without parameters, such as @Nat@).
+{- | Kinds: the kind of types, and the kind of the values of an index
+datatype (a datatype without parameters, such as @Nat@).
+-}
 data Kind
     = KType
     | KIdx Nat
@@ -84,22 +93,25 @@ data Kind
 
 -- | Types and index terms.
 data Ty
-    = -- | A variable: a type variable, or a retained term variable
-      -- (@TermVarTy@).
+    = {- | A variable: a type variable, or a retained term variable
+      (@TermVarTy@).
+      -}
       TVar Nat
     | -- | An ordinary function type.
       TArr Ty Ty
     | -- | An erased universal type (@forall@). The body binds index 0.
       TAll Kind Ty
-    | -- | A dependent function type (@foreach@). The body binds index 0, a
-      -- retained term variable of the domain type.
+    | {- | A dependent function type (@foreach@). The body binds index 0, a
+      retained term variable of the domain type.
+      -}
       TPi Ty Ty
     | -- | A function of a coercion for @t1 ~ t2@. The body binds index 0.
       TCoArr Ty Ty Ty
     | -- | A datatype applied to its arguments (types and index terms).
       TCon Nat (List Ty)
-    | -- | A promoted constructor: the datatype, the constructor and the
-      -- index terms of the fields.
+    | {- | A promoted constructor: the datatype, the constructor and the
+      index terms of the fields.
+      -}
       TPro Nat Nat (List Ty)
     deriving (Eq, Show)
 
@@ -130,13 +142,15 @@ data Expr
       ECoLam Ty Ty Expr
     | ECoApp Expr Co
     | ECast Expr Co
-    | -- | A saturated constructor: datatype, constructor, type arguments
-      -- (types and index terms) and fields.
+    | {- | A saturated constructor: datatype, constructor, type arguments
+      (types and index terms) and fields.
+      -}
       ECon Nat Nat (List Ty) (List Expr)
     | -- | An ordinary match. Each alternative is a function of the fields.
       ECase Expr Ty (List Expr)
-    | -- | A retained match. Each alternative is a retained function of the
-      -- fields, then a function of the refinement coercion.
+    | {- | A retained match. Each alternative is a retained function of the
+      fields, then a function of the refinement coercion.
+      -}
       ECaseR Expr Ty (List Expr)
     | ELet Ty Expr Expr
     | EFix Ty Expr
@@ -162,8 +176,9 @@ substVar :: Ty -> Maybe Nat -> Ty
 substVar s Nothing = s
 substVar _ (Just y) = TVar y
 
--- | Substitute @s@ for the variable at position @c@ in a type, and remove
--- @c@ from the scope.
+{- | Substitute @s@ for the variable at position @c@ in a type, and remove
+@c@ from the scope.
+-}
 substTy :: Nat -> Ty -> Ty -> Ty
 substTy c s (TVar x) = substVar s (thick c x)
 substTy c s (TArr a b) = TArr (substTy c s a) (substTy c s b)
@@ -314,8 +329,9 @@ reflects :: List Expr -> List Ty
 reflects [] = []
 reflects (e : es) = reflect e : reflects es
 
--- | A replacement for a position that the substituted variable cannot have.
--- See Note [Substitution with three replacements].
+{- | A replacement for a position that the substituted variable cannot have.
+See Note [Substitution with three replacements].
+-}
 junkTy :: Ty
 junkTy = TCon Zero []
 
@@ -338,3 +354,61 @@ substTypeE c t e = substE c t junkCo junkE e
 -- | Substitute a coercion for the coercion variable at position @c@.
 substCoerE :: Nat -> Co -> Expr -> Expr
 substCoerE c k e = substE c junkTy k junkE e
+
+{- | The type at position @x@ of a list. A position out of range gives
+@TVar x@; the typing rules use 'nthTy' only on lists of the right length.
+-}
+nthTy :: List Ty -> Nat -> Ty
+nthTy [] x = TVar x
+nthTy (t : _) Zero = t
+nthTy (_ : ts) (Succ x) = nthTy ts x
+
+{- | Substitute the arguments of a datatype for its parameters in the type
+of a constructor field. Parameter @j@ is @TVar j@ in the field types. Under
+a binder, index 0 is the bound variable and the arguments move up by one.
+-}
+substParams :: List Ty -> Ty -> Ty
+substParams ts (TVar x) = nthTy ts x
+substParams ts (TArr a b) = TArr (substParams ts a) (substParams ts b)
+substParams ts (TAll k b) = TAll k (substParams (TVar Zero : shiftTys Zero ts) b)
+substParams ts (TPi a b) = TPi (substParams ts a) (substParams (TVar Zero : shiftTys Zero ts) b)
+substParams ts (TCoArr t1 t2 b) =
+    TCoArr (substParams ts t1) (substParams ts t2) (substParams (TVar Zero : shiftTys Zero ts) b)
+substParams ts (TCon d us) = TCon d (substParamsList ts us)
+substParams ts (TPro d i us) = TPro d i (substParamsList ts us)
+
+-- | 'substParams' on each type of a list.
+substParamsList :: List Ty -> List Ty -> List Ty
+substParamsList _ [] = []
+substParamsList ts (u : us) = substParams ts u : substParamsList ts us
+
+-- | @arrows [f1, .., fk] r@ is the type @f1 -> .. -> fk -> r@.
+arrows :: List Ty -> Ty -> Ty
+arrows [] r = r
+arrows (f : fs) r = TArr f (arrows fs r)
+
+-- | Add a type at the end of a list.
+snocTy :: List Ty -> Ty -> List Ty
+snocTy [] t = [t]
+snocTy (u : us) t = u : snocTy us t
+
+-- | Append two lists of types.
+appendTys :: List Ty -> List Ty -> List Ty
+appendTys [] ts = ts
+appendTys (u : us) ts = u : appendTys us ts
+
+{- | The type of an alternative of a retained match: a retained function of
+the fields, then a function of the coercion @i ~ C fields@, then the
+result. The fields @fs@ are closed types (index datatypes). @acc@ holds the
+index forms of the fields that the alternative has bound so far; at the
+top it is empty. See Note [Retained matches] in "DHCore.Dep.Typing".
+-}
+altTy :: List Ty -> Ty -> Nat -> Nat -> Ty -> List Ty -> Ty
+altTy [] i d j r acc = TCoArr i (TPro d j acc) (shiftTy Zero r)
+altTy (f : fs) i d j r acc =
+    TPi f (altTy fs (shiftTy Zero i) d j (shiftTy Zero r) (snocTy (shiftTys Zero acc) (TVar Zero)))
+
+-- | Apply a function to a list of arguments, from left to right.
+applyArgs :: Expr -> List Expr -> Expr
+applyArgs f [] = f
+applyArgs f (e : es) = applyArgs (EApp f e) es
