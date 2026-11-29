@@ -16,7 +16,6 @@ module DHCore.Dep.Weaken (
     shiftTysSnoc,
     shiftParams,
     shiftParamsList,
-    shiftParamsFields,
     arrowsShiftFields,
     shiftAltTy,
     kindWk,
@@ -130,10 +129,6 @@ shiftParamsList _ _ WfFieldsNil = Refl
 shiftParamsList ts sl (WfFieldsCons k wf) = case shiftParams @c ts sl k of
     Refl -> case shiftParamsList @c ts sl wf of
         Refl -> Refl
-
--- | The same as 'shiftParamsList'.
-shiftParamsFields :: forall c sig ctx fs. foreach (ts :: List Ty) -> SameLen ts ctx -> WfFields sig ctx fs -> shiftTys c (substParamsList ts fs) :~: substParamsList (shiftTys c ts) fs
-shiftParamsFields = shiftParamsList @c
 
 -- | A shift moves into a function type with many arguments.
 arrowsShiftFields ::
@@ -289,7 +284,7 @@ tyWk sig ws c g (ECoApp f _) ins (TyCoApp df dco) = case coArrBody (typeOfD sig 
 tyWk sig ws c g (ECast e co) ins (TyCast de dco kt) = case coEnds g co dco of
     IsTy2 _ t2 -> TyCast (tyWk sig ws c g e ins de) (coWk g ins dco) (kindWk g t2 ins kt)
 tyWk sig ws c g (ECon _ _ ts es) ins (TyCon l lc ka args) =
-    case shiftParamsFields @c ts (kargsSameLen ka) (wfConAt (wfDeclAt ws l) lc) of
+    case shiftParamsList @c ts (kargsSameLen ka) (wfConAt (wfDeclAt ws l) lc) of
         Refl -> TyCon l lc (kargsWk g ts ins ka) (argsWk sig ws c g es ins args)
 tyWk sig ws c g (ECase e r alts) ins (TyCase de l ka kr ok) = case conArgs (typeOfD sig g e de) of
     IsTys ts ->
@@ -339,7 +334,7 @@ altsWk ::
 altsWk _ _ _ _ [] _ _ _ _ _ AltsNil = AltsNil
 altsWk sig ws c g (alt : alts) ts r ins (WfConsCons wf wc) sl (AltsCons d ds) =
     case arrowsShiftFields @c @r @ts wf of
-        Refl -> case shiftParamsFields @c ts sl wf of
+        Refl -> case shiftParamsList @c ts sl wf of
             Refl -> AltsCons (tyWk sig ws c g alt ins d) (altsWk sig ws c g alts ts r ins wc sl ds)
 altsWk _ _ _ _ (_ : _) _ _ _ WfConsNil _ ok = case ok of {}
 

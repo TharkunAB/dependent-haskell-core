@@ -16,6 +16,7 @@ module DHCore.Dep.Eval (
     progress,
 ) where
 
+import DHCore.Dep.Context (IsTy (..), IsTys (..), lookupUnique)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Kind (Type)
@@ -251,21 +252,6 @@ pickAltR [] AltsRNil lc = case lc of {}
 pickAltR (alt : _) (AltsRCons _ _) Here = Picked alt Here
 pickAltR (_ : alts) (AltsRCons _ ok) (There lc) = case pickAltR alts ok lc of
     Picked a la -> Picked a (There la)
-
--- | A position of a list holds at most one element.
-lookupUnique :: Lookup xs i x -> Lookup xs i y -> x :~: y
-lookupUnique Here Here = Refl
-lookupUnique (There p) (There q) = lookupUnique p q
-
--- | A retained copy of an erased type.
-type IsTy :: Ty -> Type
-data IsTy t where
-    IsTy :: foreach (u :: Ty) -> IsTy u
-
--- | A retained copy of an erased list of types.
-type IsTys :: List Ty -> Type
-data IsTys ts where
-    IsTys :: foreach (us :: List Ty) -> IsTys us
 
 -- | The index form of an index term, as a retained value.
 reflectEVal :: foreach (e :: Expr) -> ReflectE e i -> IsTy i
