@@ -47,6 +47,7 @@ module DHCore.Dep.Context (
 
 import DHCore.Arith (Le (..))
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Sig (conSlots)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (shiftVar)
@@ -242,12 +243,13 @@ typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df)
     IsTy b -> IsTy (instCo b co)
 typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of
     IsTy2 _ t2 -> IsTy t2
-typeOfD _ _ (ECon d _ ts _) TyCon{} = IsTy (TCon d ts)
+typeOfD _ _ (ECon d _ ts _ _ _) TyCon{} = IsTy (TCon d ts)
 typeOfD _ _ (ECase _ r _) TyCase{} = IsTy r
 typeOfD _ _ (ECaseR _ _ _ r _) TyCaseR{} = IsTy r
 typeOfD sig g (ELet a _ b) (TyLet _ _ db _) = case typeOfD sig (ETerm a : g) b db of
     IsTy r -> IsTy (lowerTy r)
 typeOfD _ _ (EFix a _) TyFix{} = IsTy a
+typeOfD _ _ (EAbsurd r _) TyAbsurd{} = IsTy r
 typeOfD _ _ (ETy _) d = case d of {}
 
 -- | The two types of a coercion, from its derivation.
@@ -276,11 +278,11 @@ coEnds sig g (CoNth _ co) (CNthPro c l1 l2) = case coEnds sig g co c of
             IsTys ts2 Refl -> case lookupTyVal ts1 l1 of
                 IsTy t1 -> case lookupTyVal ts2 l2 of
                     IsTy t2 -> IsTy2 t1 t2
-coEnds sig g (CoField _ _ co) (CField c ld lc lf _) = case coEnds sig g co c of
+coEnds sig g (CoField _ _ xs co) (CField c ld lc lf _) = case coEnds sig g co c of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of
             IsTys ts2 Refl -> case fieldVal sig ld lc lf of
-                IsTy f -> IsTy2 (substParams ts1 f) (substParams ts2 f)
+                IsTy f -> IsTy2 (substParams (appendTys ts1 xs) f) (substParams (appendTys ts2 xs) f)
 
 -- | A retained copy of two erased lists of types.
 type IsTys2 :: List Ty -> List Ty -> Type
@@ -294,18 +296,18 @@ coEndsArgs sig g (co : kos) (CoArgsCons c cs) = case coEnds sig g co c of
     IsTy2 t1 t2 -> case coEndsArgs sig g kos cs of
         IsTys2 ts1 ts2 Refl Refl -> IsTys2 (t1 : ts1) (t2 : ts2) Refl Refl
 
--- | A field type from the signature, as a retained value.
+-- | A slot type from the signature, as a retained value.
 fieldVal ::
-    forall d ks cs j fs k f.
+    forall d ks cs j con k f.
     foreach (sig :: Sig) ->
     Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j fs ->
-    Lookup fs k f ->
+    Lookup cs j con ->
+    Lookup (conSlots con) k f ->
     IsTy f
 fieldVal sig ld lc lf = case lookupVal sig ld of
     Got decl Refl -> case decl of
         MkDecl _ cs' -> case lookupVal cs' lc of
-            Got fs' Refl -> lookupTyVal fs' lf
+            Got con Refl -> lookupTyVal (conSlots con) lf
 
 -- | The result of a function type, as a retained value.
 arrResult :: forall a b. IsTy (TArr a b) -> IsTy b
@@ -380,19 +382,19 @@ proArgs (IsTy t) = case t of
     TTm e -> case (Refl :: TPro d i ts :~: TTm e) of {}
 
 -- | The well-formedness of a declaration of a well-formed signature.
-wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig (paramCtx ks) cs
+wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig ks cs
 wfDeclAt WfDeclsNil l = case l of {}
 wfDeclAt (WfDeclsCons wc _) Here = wc
 wfDeclAt (WfDeclsCons _ wd) (There l) = wfDeclAt wd l
 
 -- | The well-formedness of the fields of a constructor.
-wfConAt :: WfCons sig ctx cs -> Lookup cs i fs -> WfFields sig ctx fs
+wfConAt :: WfCons sig ks cs -> Lookup cs i con -> WfCon sig ks con
 wfConAt WfConsNil l = case l of {}
 wfConAt (WfConsCons wf _) Here = wf
 wfConAt (WfConsCons _ wc) (There l) = wfConAt wc l
 
 -- | The constructors of an index datatype, with the flags of the signature.
-type IdxConsOf :: Sig -> List (List Ty) -> Type
+type IdxConsOf :: Sig -> List Con -> Type
 data IdxConsOf sig cs where
     IdxConsOf :: IdxFlags sig fl sig fl -> IdxCons sig fl cs -> IdxConsOf sig cs
 
@@ -415,7 +417,7 @@ flagsAt (IFIdx _ rest) (There ld) (There lf) = flagsAt rest ld lf
 flagsAt (IFNot rest) (There ld) (There lf) = flagsAt rest ld lf
 
 -- | The fields of a constructor of an index datatype.
-idxFieldsAt :: IdxCons sig fl cs -> Lookup cs j fs -> IdxFields sig fl fs
+idxFieldsAt :: IdxCons sig fl cs -> Lookup cs j (MkCon xks eqs fs) -> IdxFields sig fl fs
 idxFieldsAt IdxConsNil lc = case lc of {}
 idxFieldsAt (IdxConsCons fs _) Here = fs
 idxFieldsAt (IdxConsCons _ ic) (There lc) = idxFieldsAt ic lc

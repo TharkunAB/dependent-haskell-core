@@ -8,6 +8,8 @@ telescopes], Note [Expressions in types and their kinds], Note [Index
 datatypes] and Note [Retained matches].
 -}
 module DHCore.Dep.Typing (
+    Eqn (..),
+    Con (..),
     Decl (..),
     Sig,
     Lookup (..),
@@ -38,10 +40,15 @@ module DHCore.Dep.Typing (
     WfSig,
     WfDecls (..),
     WfCons (..),
+    WfCon (..),
+    WfKinds (..),
+    WfEqs (..),
+    EqArgs (..),
+    Apart (..),
     WfFields (..),
 ) where
 
-import DHCore.Dep.Fresh (FreshTy)
+import DHCore.Dep.Fresh (FreshTy, Neq)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (Step)
 import DHCore.Dep.Syntax
@@ -169,10 +176,10 @@ data IdxDecl sig d where
     MkIdxDecl :: IdxFlags sig fl sig fl -> Lookup fl d True -> IdxDecl sig d
 
 -- | The constructors of an index datatype.
-type IdxCons :: Sig -> List Bool -> List (List Ty) -> Type
+type IdxCons :: Sig -> List Bool -> List Con -> Type
 data IdxCons sig fl cs where
     IdxConsNil :: IdxCons sig fl []
-    IdxConsCons :: IdxFields sig fl fs -> IdxCons sig fl cs -> IdxCons sig fl (fs : cs)
+    IdxConsCons :: IdxFields sig fl fs -> IdxCons sig fl cs -> IdxCons sig fl (MkCon [] [] fs : cs)
 
 -- | The fields of a constructor of an index datatype: marked datatypes.
 type IdxFields :: Sig -> List Bool -> List Ty -> Type
@@ -209,7 +216,7 @@ data HasKind sig g t k where
     KCon :: Lookup sig d (MkDecl ks cs) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
     KPro ::
         Lookup sig d (MkDecl [] cs) ->
-        Lookup cs i fs ->
+        Lookup cs i (MkCon [] [] fs) ->
         KFields sig g ts fs ->
         HasKind sig g (TPro d i ts) (KIdx d)
     KTm :: HasType sig g e (TCon d []) -> IdxDecl sig d -> HasKind sig g (TTm e) (KIdx d)
@@ -254,16 +261,41 @@ data CoHas sig g co t1 t2 where
     CField ::
         CoHas sig g co (TCon d ts1) (TCon d ts2) ->
         Lookup sig d (MkDecl ks cs) ->
-        Lookup cs j fs ->
-        Lookup fs k f ->
+        Lookup cs j con ->
+        Lookup (conSlots con) k f ->
         FoField f ->
-        CoHas sig g (CoField j k co) (substParams ts1 f) (substParams ts2 f)
+        CoHas sig g (CoField j k xs co) (substParams (appendTys ts1 xs) f) (substParams (appendTys ts2 xs) f)
 
 -- | 'CoHas' on each coercion of a list.
 type CoArgs :: Sig -> List Entry -> List Co -> List Ty -> List Ty -> Type
 data CoArgs sig g kos ts1 ts2 where
     CoArgsNil :: CoArgs sig g [] [] []
     CoArgsCons :: CoHas sig g co t1 t2 -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g (co : kos) (t1 : ts1) (t2 : ts2)
+
+-- | The equation coercions of a construction, at the arguments @env@.
+type EqArgs :: Sig -> List Entry -> List Co -> List Eqn -> List Ty -> Type
+data EqArgs sig g kos eqs env where
+    EqArgsNil :: EqArgs sig g [] [] env
+    EqArgsCons ::
+        CoHas sig g k (substParams env l) (substParams env rt) ->
+        EqArgs sig g kos eqs env ->
+        EqArgs sig g (k : kos) (MkEqn l rt : eqs) env
+
+{- Note [Omitted alternatives]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC Core omits the alternatives of a match that the equations of a GADT
+make impossible. The kernel types such an alternative with 'EAbsurd':
+@EAbsurd r co@ has the type @r@ when @co@ relates two promoted constructors
+with different constructor indices ('Apart'). A closed 'EAbsurd' is not
+well typed: by consistency, a closed coercion relates two joinable types,
+and joinable promoted constructors have the same index. So 'EAbsurd' needs
+no step. NOTES.md has the argument.
+-}
+
+-- | Two types with different heads. See Note [Omitted alternatives].
+type Apart :: Ty -> Ty -> Type
+data Apart t1 t2 where
+    ApartPro :: Neq i j -> Apart (TPro d1 i ts1) (TPro d2 j ts2)
 
 -- | The typing judgment. See Note [Expressions in types and their kinds].
 type HasType :: Sig -> List Entry -> Expr -> Ty -> Type
@@ -289,10 +321,12 @@ data HasType sig g e a where
     TyCast :: HasType sig g e t1 -> CoHas sig g co t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECast e co) t2
     TyCon ::
         Lookup sig d (MkDecl ks cs) ->
-        Lookup cs i fs ->
+        Lookup cs i (MkCon xks eqs fs) ->
         KArgs sig g ts ks ->
-        ArgsOk sig g es (substParamsList ts fs) ->
-        HasType sig g (ECon d i ts es) (TCon d ts)
+        KArgs sig g xs xks ->
+        EqArgs sig g kos eqs (appendTys ts xs) ->
+        ArgsOk sig g es (substParamsList (appendTys ts xs) fs) ->
+        HasType sig g (ECon d i ts xs kos es) (TCon d ts)
     TyCase ::
         HasType sig g e (TCon d ts) ->
         Lookup sig d (MkDecl ks cs) ->
@@ -316,6 +350,7 @@ data HasType sig g e a where
         FreshTy Zero r ->
         HasType sig g (ELet a e b) (lowerTy r)
     TyFix :: HasKind sig g a KType -> HasType sig (ETerm a : g) e (shiftTy Zero a) -> HasType sig g (EFix a e) a
+    TyAbsurd :: CoHas sig g co t1 t2 -> Apart t1 t2 -> HasKind sig g r KType -> HasType sig g (EAbsurd r co) r
 
 -- | The fields of a constructor at their types.
 type ArgsOk :: Sig -> List Entry -> List Expr -> List Ty -> Type
@@ -324,26 +359,27 @@ data ArgsOk sig g es ts where
     ArgsCons :: HasType sig g e t -> ArgsOk sig g es ts -> ArgsOk sig g (e : es) (t : ts)
 
 {- | The alternatives of an ordinary match: one for each constructor, as a
-function of the instantiated fields.
+function of the existential types, the equations and the instantiated
+fields ('galtTy').
 -}
-type AltsOk :: Sig -> List Entry -> List Expr -> List (List Ty) -> List Ty -> Ty -> Type
+type AltsOk :: Sig -> List Entry -> List Expr -> List Con -> List Ty -> Ty -> Type
 data AltsOk sig g alts cs ts r where
     AltsNil :: AltsOk sig g [] [] ts r
     AltsCons ::
-        HasType sig g alt (arrows (substParamsList ts fs) r) ->
+        HasType sig g alt (galtTy xks eqs fs ts r) ->
         AltsOk sig g alts cs ts r ->
-        AltsOk sig g (alt : alts) (fs : cs) ts r
+        AltsOk sig g (alt : alts) (MkCon xks eqs fs : cs) ts r
 
 {- | The alternatives of a retained match on the index @i@ of datatype @d@,
 from constructor @j@ on. See Note [Retained matches].
 -}
-type AltsROk :: Sig -> List Entry -> List Expr -> List (List Ty) -> Ty -> Nat -> Nat -> Ty -> Type
+type AltsROk :: Sig -> List Entry -> List Expr -> List Con -> Ty -> Nat -> Nat -> Ty -> Type
 data AltsROk sig g alts cs i d j r where
     AltsRNil :: AltsROk sig g [] [] i d j r
     AltsRCons ::
         HasType sig g alt (altTy fs i d j r []) ->
         AltsROk sig g alts cs i d (Succ j) r ->
-        AltsROk sig g (alt : alts) (fs : cs) i d j r
+        AltsROk sig g (alt : alts) (MkCon [] [] fs : cs) i d j r
 
 {- | The context of the parameters of a declaration: parameter @j@ is a type
 variable at position @j@.
@@ -360,19 +396,52 @@ data WfFields sig ps fs where
     WfFieldsNil :: WfFields sig ps []
     WfFieldsCons :: HasKind sig ps f KType -> FoField f -> WfFields sig ps fs -> WfFields sig ps (f : fs)
 
--- | The fields of each constructor are well formed in the parameters.
-type WfCons :: Sig -> List Entry -> List (List Ty) -> Type
-data WfCons sig ps cs where
-    WfConsNil :: WfCons sig ps []
-    WfConsCons :: WfFields sig ps fs -> WfCons sig ps cs -> WfCons sig ps (fs : cs)
+-- | Each kind of a list is well formed.
+type WfKinds :: Sig -> List Kind -> Type
+data WfKinds sig ks where
+    WfKindsNil :: WfKinds sig []
+    WfKindsCons :: WfKind sig k -> WfKinds sig ks -> WfKinds sig (k : ks)
 
-{- | Each declaration is well formed: its field types are well formed with
+{- | @WfEqs sig ps eqs@: the sides of each equation are first-order types of
+the same index kind in @ps@.
+-}
+type WfEqs :: Sig -> List Entry -> List Eqn -> Type
+data WfEqs sig ps eqs where
+    WfEqsNil :: WfEqs sig ps []
+    WfEqsCons ::
+        HasKind sig ps l (KIdx d) ->
+        HasKind sig ps rt (KIdx d) ->
+        FoField l ->
+        FoField rt ->
+        WfEqs sig ps eqs ->
+        WfEqs sig ps (MkEqn l rt : eqs)
+
+{- | A constructor is well formed for the parameter kinds @ks@: its
+existential kinds are well formed, and its equations and fields are well
+formed in the parameters and the existentials. See Note [Constructor
+telescopes] in "DHCore.Dep.Sig".
+-}
+type WfCon :: Sig -> List Kind -> Con -> Type
+data WfCon sig ks con where
+    WfCon ::
+        WfKinds sig xks ->
+        WfEqs sig (paramCtx (appendKinds ks xks)) eqs ->
+        WfFields sig (paramCtx (appendKinds ks xks)) fs ->
+        WfCon sig ks (MkCon xks eqs fs)
+
+-- | Each constructor is well formed for the parameter kinds @ks@.
+type WfCons :: Sig -> List Kind -> List Con -> Type
+data WfCons sig ks cs where
+    WfConsNil :: WfCons sig ks []
+    WfConsCons :: WfCon sig ks con -> WfCons sig ks cs -> WfCons sig ks (con : cs)
+
+{- | Each declaration is well formed: its constructors are well formed with
 its parameters as type variables.
 -}
 type WfDecls :: Sig -> List Decl -> Type
 data WfDecls sig ds where
     WfDeclsNil :: WfDecls sig []
-    WfDeclsCons :: WfCons sig (paramCtx ks) cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
+    WfDeclsCons :: WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
 
 -- | A well-formed signature.
 type WfSig :: Sig -> Type

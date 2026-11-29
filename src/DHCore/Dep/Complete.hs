@@ -40,6 +40,7 @@ typedNotTy TyCase{} = Refl
 typedNotTy TyCaseR{} = Refl
 typedNotTy TyLet{} = Refl
 typedNotTy TyFix{} = Refl
+typedNotTy TyAbsurd{} = Refl
 
 {- | Completeness (Pico: section 5.10.3, Lemma C.62): the two types of a
 closed coercion are joinable under the rewrite relation.
@@ -57,13 +58,27 @@ complete (CoNth _ co) (CNthCon c l1 l2) = case joinCon (complete co c) of
 complete (CoNth _ co) (CNthPro c l1 l2) = case complete co c of
     jn -> case joinPro jn of
         JoinPro args -> joinNth args l1 l2
-complete (CoField _ _ co) (CField c _ _ _ fo) = case joinCon (complete co c) of
-    JoinCon args -> joinParams fo args
+complete (CoField _ _ xs co) (CField c _ _ _ fo) = case joinCon (complete co c) of
+    JoinCon args -> joinParams fo (joinArgsAppend xs args)
 
 -- | 'complete' on each coercion of a list.
 completeArgs :: foreach (kos :: List Co) -> CoArgs sig [] kos ts1 ts2 -> JoinArgs sig ts1 ts2
 completeArgs [] CoArgsNil = joinArgsNil
 completeArgs (co : kos) (CoArgsCons c cs) = joinArgsCons (complete co c) (completeArgs kos cs)
+
+-- | Joinable lists stay joinable with the same types appended.
+joinArgsAppend :: foreach (xs :: List Ty) -> JoinArgs sig ts1 ts2 -> JoinArgs sig (appendTys ts1 xs) (appendTys ts2 xs)
+joinArgsAppend _ (JoinArgs a b) = JoinArgs (starAppend a) (starAppend b)
+
+-- | 'joinArgsAppend' for many steps.
+starAppend :: RedStarArgs sig ts us -> RedStarArgs sig (appendTys ts xs) (appendTys us xs)
+starAppend RANone = RANone
+starAppend (RAMore r rest) = RAMore (redAppend r) (starAppend rest)
+
+-- | 'joinArgsAppend' for one step.
+redAppend :: RedArgs sig ts us -> RedArgs sig (appendTys ts xs) (appendTys us xs)
+redAppend (RHead r) = RHead r
+redAppend (RTail a) = RTail (redAppend a)
 
 -- | A first-order field type at joinable arguments gives joinable types.
 joinParams :: FoField f -> JoinArgs sig ts1 ts2 -> Joinable sig (substParams ts1 f) (substParams ts2 f)

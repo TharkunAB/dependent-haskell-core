@@ -81,12 +81,13 @@ isTyE (ETApp _ _) = False
 isTyE (ECoLam _ _ _) = False
 isTyE (ECoApp _ _) = False
 isTyE (ECast _ _) = False
-isTyE (ECon _ _ _ _) = False
+isTyE (ECon _ _ _ _ _ _) = False
 isTyE (ECase _ _ _) = False
 isTyE (ECaseR _ _ _ _ _) = False
 isTyE (ELet _ _ _) = False
 isTyE (EFix _ _) = False
 isTyE (ETy _) = True
+isTyE (EAbsurd _ _) = False
 
 -- | One rewrite step of a type. See Note [Consistency of the second kernel].
 type Red :: Sig -> Ty -> Ty -> Type
@@ -226,7 +227,7 @@ data ReflectForm t where
 -- | See 'ReflectForm'.
 reflectForm :: foreach (e :: Expr) -> isTyE e :~: False -> ReflectForm (reflect e)
 reflectForm (EVar _) _ = RFVar
-reflectForm (ECon d i ts es) _ = reflectConForm d i ts es
+reflectForm (ECon d i ts xs kos es) _ = reflectConForm d i ts xs kos es
 reflectForm (ELam _ _) _ = RFTm
 reflectForm (ELamR _ _) _ = RFTm
 reflectForm (EApp _ _) _ = RFTm
@@ -240,11 +241,16 @@ reflectForm (ECaseR _ _ _ _ _) _ = RFTm
 reflectForm (ELet _ _ _) _ = RFTm
 reflectForm (EFix _ _) _ = RFTm
 reflectForm (ETy _) eq = case eq of {}
+reflectForm (EAbsurd _ _) _ = RFTm
 
 -- | 'reflectForm' for a constructor.
-reflectConForm :: foreach (d :: Nat) (i :: Nat) (ts :: List Ty) (es :: List Expr) -> ReflectForm (reflectCon d i ts es)
-reflectConForm _ _ [] _ = RFPro
-reflectConForm _ _ (_ : _) _ = RFTm
+reflectConForm ::
+    foreach (d :: Nat) (i :: Nat) (ts :: List Ty) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    ReflectForm (reflectCon d i ts xs kos es)
+reflectConForm _ _ [] [] [] _ = RFPro
+reflectConForm _ _ (_ : _) _ _ _ = RFTm
+reflectConForm _ _ [] (_ : _) _ _ = RFTm
+reflectConForm _ _ [] [] (_ : _) _ = RFTm
 
 {- | The target of a step that a 'Red' derivation of a type form cannot
 reach. The step from 'TTm' needs the expression of its result, which is
