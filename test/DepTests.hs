@@ -1,13 +1,14 @@
 {- | Runtime tests for the second kernel. The examples follow the @-O0@ Core
 of the fork for a datatype with an index parameter (@Tag n@), a retained
 argument, retained matches with refinement coercions, casts, and dependent
-applications to variables and to constructor trees.
+applications to variables, to constructor trees and to computed
+expressions (@tag (double n)@, slice 1b).
 -}
 module DepTests (depTests) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)
-import DHCore.Dep.Eval (StepsTo (..))
 import DHCore.Dep.Run (EvalResult (..), eval)
+import DHCore.Dep.Step (StepsTo (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Decl (..), Sig)
 import Data.Nat.Dependent (Nat (..))
@@ -60,7 +61,7 @@ mkTag i b = ECon n2 n0 [i] [b]
 @n ~ C fields@ and casts the result with it, as in the Core of the fork.
 -}
 tagE :: Expr
-tagE = ELamR natTy (ECaseR (EVar n0) (tagTy (TVar n0)) [altZ, altS])
+tagE = ELamR natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (tagTy (TVar n0)) [altZ, altS])
   where
     altZ =
         ECoLam
@@ -84,7 +85,7 @@ tagSuccE = ELamR natTy (EApp tagE (succE (EVar n0)))
 whose alternatives return the argument at the refined type.
 -}
 keepE :: Expr
-keepE = ELamR natTy (ELam (tagTy (TVar n0)) (ECaseR (EVar n1) (tagTy (TVar n1)) [kZ, kS]))
+keepE = ELamR natTy (ELam (tagTy (TVar n0)) (ECaseR (TVar n1) (EVar n1) (CoRefl (TVar n1)) (tagTy (TVar n1)) [kZ, kS]))
   where
     kZ = ECoLam (TVar n1) proZ (EVar n1)
     kS = ELamR natTy (ECoLam (TVar n2) (proS (TVar n0)) (EVar n2))
@@ -92,6 +93,30 @@ keepE = ELamR natTy (ELam (tagTy (TVar n0)) (ECaseR (EVar n1) (tagTy (TVar n1)) 
 -- | @twice :: foreach (n :: Nat) -> Tag n@, @twice n = keep n (tag n)@.
 twiceE :: Expr
 twiceE = ELamR natTy (EApp (EApp keepE (EVar n0)) (EApp tagE (EVar n0)))
+
+{- | @double :: Nat -> Nat@, @double Z = Z@ and @double (S m) = S (S (double m))@.
+In the alternative, variable 0 is @m@, 1 is the argument and 2 is @double@.
+-}
+doubleE :: Expr
+doubleE =
+    EFix
+        (TArr natTy natTy)
+        (ELam natTy (ECase (EVar n0) natTy [zeroE, ELam natTy (succE (succE (EApp (EVar n2) (EVar n0))))]))
+
+{- | @tagDouble :: foreach (n :: Nat) -> Tag (double n)@, @tagDouble n = tag
+(double n)@: the type of the application substitutes the expression @double
+n@ (slice 1b).
+-}
+tagDoubleE :: Expr
+tagDoubleE = ELamR natTy (EApp tagE (EApp doubleE (EVar n0)))
+
+-- | @id :: Nat -> Nat@.
+idE :: Expr
+idE = ELam natTy (EVar n0)
+
+-- | The field of a @Tag@: @case t of MkTag b -> b@.
+fieldE :: Expr -> Expr
+fieldE t = ECase t boolTy [ELam boolTy (EVar n0)]
 
 -- | A type test: a name, an expression and the expected type.
 data TyTest = TyTest String Expr (Maybe Ty)
@@ -103,10 +128,13 @@ tyTests =
     , TyTest "tagSucc" tagSuccE (Just (TPi natTy (tagTy (proS (TVar n0)))))
     , TyTest "keep" keepE (Just (TPi natTy (TArr (tagTy (TVar n0)) (tagTy (TVar n0)))))
     , TyTest "twice" twiceE (Just (TPi natTy (tagTy (TVar n0))))
-    , TyTest "reject an ordinary variable in a type" (ELam natTy (mkTag (TVar n0) trueE)) Nothing
+    , TyTest "double" doubleE (Just (TArr natTy natTy))
+    , TyTest "tagDouble" tagDoubleE (Just (TPi natTy (tagTy (TTm (EApp doubleE (EVar n0))))))
+    , TyTest "tag (id Z)" (EApp tagE (EApp idE zeroE)) (Just (tagTy (TTm (EApp idE zeroE))))
+    , TyTest "field of tagDouble (S Z)" (fieldE (EApp tagDoubleE (succE zeroE))) (Just boolTy)
     , TyTest
-        "reject a computed argument of a retained function"
-        (EApp tagE (EApp (ELam natTy (EVar n0)) zeroE))
+        "reject an ordinary lambda whose body type mentions its binder"
+        (ELam natTy (mkTag (TVar n0) trueE))
         Nothing
     , TyTest
         "reject a cast between different index terms"
@@ -114,7 +142,7 @@ tyTests =
         Nothing
     , TyTest
         "reject an alternative without its cast"
-        (ELamR natTy (ECaseR (EVar n0) (tagTy (TVar n0)) [ECoLam (TVar n0) proZ (mkTag proZ trueE), ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) (mkTag (proS (TVar n1)) falseE))]))
+        (ELamR natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (tagTy (TVar n0)) [ECoLam (TVar n0) proZ (mkTag proZ trueE), ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) (mkTag (proS (TVar n1)) falseE))]))
         Nothing
     , TyTest
         "reject a coercion argument for other index terms"
@@ -125,8 +153,16 @@ tyTests =
         (ELamR (TArr natTy natTy) trueE)
         Nothing
     , TyTest
-        "reject a retained match on an ordinary variable"
-        (ELam natTy (ECaseR (EVar n0) boolTy [ECoLam (TVar n0) proZ trueE, ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))
+        "a retained match on an ordinary variable"
+        (ELam natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) boolTy [ECoLam (TVar n0) proZ trueE, ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))
+        (Just (TArr natTy boolTy))
+    , TyTest
+        "reject a retained match with a coercion to another index"
+        (ELamR natTy (ECaseR (TVar n0) (EVar n0) (CoRefl proZ) boolTy [ECoLam (TVar n0) proZ trueE, ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))
+        Nothing
+    , TyTest
+        "reject a step coercion with a wrong result"
+        (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoStep (EApp idE zeroE) (succE zeroE)]))
         Nothing
     ]
 
@@ -143,20 +179,28 @@ runTyTest (TyTest name e expected) = do
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "untypable" show actual)
     pure ok
 
--- | An evaluation test: a name, a closed expression and its expected value.
+{- | An evaluation test: a name, a closed expression and its expected value.
+The push of a cast into a constructor leaves a cast on each field, so the
+tests of a @Tag@ value evaluate its field ('fieldE'); the type of the
+result gives its index.
+-}
 data EvalTest = EvalTest String Expr Expr
 
 evalTests :: [EvalTest]
 evalTests =
-    [ EvalTest "eval tag Z" (EApp tagE zeroE) (mkTag proZ trueE)
-    , EvalTest "eval tag (S Z)" (EApp tagE (succE zeroE)) (mkTag (proS proZ) falseE)
-    , EvalTest "eval tagSucc Z" (EApp tagSuccE zeroE) (mkTag (proS proZ) falseE)
-    , EvalTest "eval twice (S (S Z))" (EApp twiceE (succE (succE zeroE))) (mkTag (proS (proS proZ)) falseE)
-    , EvalTest "eval twice Z" (EApp twiceE zeroE) (mkTag proZ trueE)
+    [ EvalTest "eval the field of tag Z" (fieldE (EApp tagE zeroE)) trueE
+    , EvalTest "eval the field of tag (S Z)" (fieldE (EApp tagE (succE zeroE))) falseE
+    , EvalTest "eval the field of tagSucc Z" (fieldE (EApp tagSuccE zeroE)) falseE
+    , EvalTest "eval the field of twice (S (S Z))" (fieldE (EApp twiceE (succE (succE zeroE)))) falseE
+    , EvalTest "eval the field of twice Z" (fieldE (EApp twiceE zeroE)) trueE
+    , EvalTest "eval the field of tag (id Z)" (fieldE (EApp tagE (EApp idE zeroE))) trueE
+    , EvalTest "eval the field of tagDouble Z" (fieldE (EApp tagDoubleE zeroE)) trueE
+    , EvalTest "eval the field of tagDouble (S Z)" (fieldE (EApp tagDoubleE (succE zeroE))) falseE
+    , EvalTest "eval double (S Z)" (EApp doubleE (succE zeroE)) (succE (succE (EApp doubleE zeroE)))
     ]
 
 -- | The number of steps in a reduction trace.
-traceLength :: StepsTo e e' -> Int
+traceLength :: StepsTo sig e e' -> Int
 traceLength StepsRefl = 0
 traceLength (StepsCons _ ss) = 1 + traceLength ss
 
