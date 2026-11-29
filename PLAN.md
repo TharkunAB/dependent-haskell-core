@@ -366,6 +366,27 @@ the lowering in `TyLam`, `TyLet` and `TyCoApp`; the step `SCast` and the
 lemma `coClosed` (replaced by consistency); the variable rules of kinding;
 and the place of the step relation in the module order.
 
+**Findings of checkpoint 1.** The syntax with expressions in types gets
+source tables for every function, and the five commutation families close
+for the three sorts. The replacements of a substitution are one record
+(`Repl`), so that each lemma has the statement of slice 1. Two facts shape
+the next steps:
+
+* A retained copy of a list of types (`IsTys us`) is rejected now that `Ty`
+  contains `List Expr` (repros/RetainedNestedList.hs); the copies use an
+  equality field (`ts :~: us`).
+* A substitution keeps canonical forms (`substTy c s (reflect e) =
+  reflect (substE c s e)`) only when its type replacement is the `reflect`
+  of its expression replacement. For a type or a coercion variable it is
+  not, and an expression `EVar c` breaks the equation. A typed expression
+  does not mention such a variable as `EVar`, so the stability of `Step`
+  and `CoStep` under substitution is a lemma about typed expressions: the
+  substitution lemma for `Reflect` gives the equation. Under shift, `Step`
+  is stable without types.
+* The side condition of `TyLam` and `TyLet`, and the first-order field
+  types, use one judgment: no variable below a bound occurs free (for the
+  three sorts).
+
 **Order and stop rule.** Risk first. With the simplified coercions,
 consistency is a small proof; the cost and the compiler risk are in the
 source tables of three mutually recursive sorts and in the commutation
