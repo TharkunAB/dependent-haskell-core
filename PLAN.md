@@ -80,18 +80,66 @@ and an expression), so that one set of commutation lemmas and one
 substitution lemma for typing cover all binders. The lemmas of
 `DHCore.Lemmas` carry over, with cases for the new constructors.
 
-**Relevance.** Only retained variables can occur in types. The kinding
-judgment enforces this: an ordinary variable (bound by `->`, `let`, `fix`
-or an ordinary match) has no kind as an index. This is the rule of the
-source language, and it is what makes a call-by-name semantics with
-substitution sound: the reduction only substitutes index terms into types.
+**Which variables occur in types.** In the fork's Core, any local term
+variable can occur in a type, as a rigid skolem. Real `-O0` Core shows this:
 
-* A dependent application needs a reflectable argument: a judgment
-  `Reflect g e i` relates an index term `e` (a retained variable or a
-  constructor tree of index terms) to its type-level form `i`.
-* A retained match needs a reflectable scrutinee. Its fields are retained,
-  and each alternative gets the coercion `i ~ C fields`.
-* An ordinary lambda, `let` and ordinary match bind ordinary variables.
+```text
+useInType :: Nat -> Bool                  -- an ordinary arrow
+useInType = \ (n :: Nat) -> untag @n (tag n)
+callComputed = \ (m :: Nat) -> (\ (n :: Nat) -> untag @n (tag n)) (plus1 m m)
+tagPlus = \ (n :: Nat) (m :: Nat) -> tag (plus n m)   -- :: Tag (T:plus n m)
+fieldTag = \ (ds :: Maybe Nat) -> case ds of { Nothing -> True; Just k -> untag @k (tag k) }
+```
+
+`mkDepFunTy` turns a `foreach` binder that does not occur in the result into
+an ordinary arrow, so the arrow does not tell whether a binder occurs in a
+type. A caller can pass any expression (`plus1 m m`), and an ordinary match
+binds lazy fields that occur in types (`k`). Core Lint never substitutes
+such an argument into a type: it substitutes only at a dependent
+application, whose argument must be an index term (a variable, a
+constructor tree, or a call of a certified function, as `T:plus n m`).
+
+A typed small-step semantics substitutes arguments into the body, also into
+the types in the body. Substitution of `plus1 m m` for `n` puts a thunk into
+a type. Thus progress and preservation by substitution hold only for a
+fragment of Core. The second kernel checks this fragment, which we call
+**index-disciplined Core**:
+
+* A binder that occurs in a type is retained: the kernel uses `ELamR` and
+  `TPi` for it, also where GHC prints `->`. The importer compares the kernel
+  type with the GHC type modulo this canonicalisation (`TPi a b`, where `b`
+  does not mention the binder, is `a -> b`).
+* An application of a retained function needs an index term as its
+  argument: a judgment `Reflect g e i` relates an index term `e` (a retained
+  variable or a constructor tree of index terms) to its type-level form `i`.
+* A match whose fields occur in types needs an index term as its scrutinee
+  (a retained match). Its fields are retained, and each alternative gets the
+  coercion `i ~ C fields`. The fields of an ordinary match, and the binders
+  of `let` and `fix`, cannot occur in types.
+* The kinding judgment enforces this: an ordinary variable has no kind as
+  an index.
+
+Then the reduction only substitutes index terms into types. The importer
+reports Core outside the fragment (`callComputed`, `fieldTag`) as outside
+the subset, not as a kernel failure. Calls of certified functions in
+arguments (`tagPlus`) come with the source-table families of slice 3.
+
+**Open question: lazy thunks in types.** The full Core needs one of two
+semantics for variables that occur in types and are bound to thunks:
+
+* A heap semantics (Launchbury style): an application allocates its
+  argument and substitutes the new location, so types mention locations, not
+  thunks. A match coercion `l ~ C fields` is then true because of the heap,
+  not by reflexivity, so "a coercion in an empty context relates equal
+  types" becomes "relates types that are equal after the heap's evaluated
+  locations are replaced by their values". Cast removal and the typing of
+  configurations need this heap equality.
+* Deep-strict index arguments: evaluate an argument for a type-occurring
+  binder to a normal form before the substitution. This keeps the
+  substitution proof, but it changes the semantics: in the fork, calling
+  `keep` does not force `b`.
+
+Matti decides which one; the heap semantics keeps the laziness of Core.
 
 **Coercions without push rules.** In slices 1 and 2, coercions are nominal
 and have no axioms. Then a coercion in an empty context relates two equal
@@ -103,7 +151,11 @@ while there are no newtypes.
 
 **Checker.** `synth` returns a derivation, so it is sound by construction.
 Completeness (a refutation of all derivations) is deferred: it needs
-uniqueness lemmas for kinds and coercion types, and doubles the checker.
+uniqueness lemmas for kinds and coercion types, and doubles the checker. The
+first proof recovers erased types with `synth` and its refutations
+(`allBodyOf`, `conArgsOf`); without completeness, the second proof uses a
+type reconstruction by recursion on the derivation, with the context and
+the expression as retained arguments.
 
 **Modules.** The second kernel is a new module tree, `DHCore.Dep.*`. The
 first kernel stays as it is, with its tests, until the second kernel covers
@@ -148,8 +200,15 @@ position 0 does not mention it), stability of `HasKind`, `CoHas` and
 **Importer.** Read `-O0` Core of `-XDependentTypes` modules: `DepFunTy`
 (both visibilities), `TermVarTy`, promoted constructors of index datatypes,
 retained matches with their coercion binders, casts with `Refl`, `Sym`,
-`Trans`, `Sub`, coercion variables and `TyConAppCo`. Modules such as the
-`Tag` example above are in the subset. GADTs are not (slice 2).
+`Trans`, `Sub`, coercion variables and `TyConAppCo`. A lambda binder that
+occurs in a type becomes `ELamR`. Modules such as the `Tag` example above
+are in the subset. GADTs are not (slice 2), and Core outside
+index-disciplined Core is reported as outside the subset.
+
+**Order.** First the syntax with its shift and substitution functions,
+with a check that each one gets a source table. Then two probes: "a
+coercion in an empty context relates equal types", and the retained match
+step through the type of an alternative. Then the rest.
 
 **Size.** About as large as the first kernel and its proof together
 (an estimate of 2500 to 3500 lines). Stop rule: if preservation does not
