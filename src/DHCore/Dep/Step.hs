@@ -89,7 +89,9 @@ data Step sig e e' where
     SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
     SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
     SCastLam :: LamValue v -> Step sig (ECast v co) v
-    SPush :: coRight sig co :~: Just (TCon d ts') -> Step sig (ECast (ECon d j ts es) co) (ECon d j ts' (pushAll j co es))
+    SPush ::
+        coRight sig co :~: Just (TCon d ts') ->
+        Step sig (ECast (ECon d j ts es) co) (ECon d j ts' (pushFields j co Zero es))
     SCase :: Lookup alts i alt -> Step sig (ECase (ECon d i ts es) r alts) (applyArgs alt es)
     SCaseScrut :: Step sig e e' -> Step sig (ECase e r alts) (ECase e' r alts)
     SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j [] es) co r alts) (ECoApp (applyArgs alt es) co)
