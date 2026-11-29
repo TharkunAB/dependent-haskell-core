@@ -190,6 +190,7 @@ prettyTy t = case t of
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d ts -> "(T" ++ show (natToInt d) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
     TPro d i ts -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
+    TTm _ -> "{expression}"
   where
     prettyKind KType = "Type"
     prettyKind (KIdx d) = "T" ++ show (natToInt d)
