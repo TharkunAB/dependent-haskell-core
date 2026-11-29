@@ -298,9 +298,10 @@ alternative, because its equation would be `S n ~ Z`. Pico requires
 exhaustive alternatives (`Ty_Case`, section 5.6.5). The kernel gets the
 form `EAbsurd r co`, of type `r`, when `co` relates two promoted
 constructors with different constructor indices (`Apart` in
-`DHCore.Dep.Typing`). The importer fills an omitted alternative with it
-only when the coercion variable of the alternative has such a type. If it
-does not, the importer rejects the binding.
+`DHCore.Dep.Typing`). The importer (checkpoint 2 of slice 2) fills an
+omitted alternative with it only when the coercion variable of the
+alternative has such a type. If it does not, the importer rejects the
+binding.
 
 `EAbsurd` has no step, and it adds no axiom. Progress for a closed
 `EAbsurd` uses consistency: by completeness (Lemma C.62) the two types of a

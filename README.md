@@ -28,9 +28,10 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Evaluator whose type states preservation (`eval`) | done |
 | Kernel checks at compile time, in the type checker (`accepts`) | done |
 | Importer that checks simplified GHC Core | done for a small subset, -O0 to -O2 |
-| Second kernel: dependent Core (`DepFunTy`, `TermVarTy`, promoted constructors, coercions, casts, retained matches) | done, with any expression of an index datatype in types (Pico): progress, preservation with consistency, a sound checker and an evaluator |
+| Second kernel: dependent Core (`DepFunTy`, `TermVarTy`, promoted constructors, coercions, casts, retained matches, GADTs) | done, with any expression of an index datatype in types (Pico): progress, preservation with consistency, a sound checker and an evaluator |
 | Importer for the Core of `-XDependentTypes` modules | done for the same fragment, -O0 and -O1 |
-| GADTs, the equations of source-table families (`T:f`), retained constructor fields | future (PLAN.md, slices 2 to 4) |
+| Importer for GADT Core (`$W` wrappers, `SelCo`, omitted alternatives) | next (PLAN.md, slice 2, checkpoint 2) |
+| The equations of source-table families (`T:f`), retained constructor fields | future (PLAN.md, slices 3 and 4) |
 | Literals, newtypes and representational coercions | future |
 
 ## Design

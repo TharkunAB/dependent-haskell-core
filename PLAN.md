@@ -483,7 +483,7 @@ lines, most of it the lemmas over three mutually recursive sorts).
 
 ## Slice 2: GADTs
 
-The target is the `-O0` Core of GADT code, for example `importer/examples/DepVec.hs`:
+The target is the `-O0` Core of GADT code (checkpoint 2 adds it as `importer/examples/DepVec.hs`):
 
 ```text
 headV = \ (@a) (@(n :: Nat)) (ds :: Vec a (S n)) -> case ds of { VCons @n1 co x _ -> x }
