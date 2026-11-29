@@ -14,6 +14,17 @@ module DHCore.Dep.Ends (
     coRight,
     coLefts,
     coRights,
+    consEnd,
+    consJust,
+    conEnd,
+    proEnd,
+    nthEnd,
+    nthArg,
+    fieldEnd,
+    fieldArg,
+    paramsEnd,
+    consField,
+    fieldAtCon,
 ) where
 
 import DHCore.Dep.Sig
