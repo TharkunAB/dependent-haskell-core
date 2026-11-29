@@ -304,8 +304,10 @@ equations). `callComputed` and `fieldTag` (above) are also targets.
 
 **Judgments.** Any variable of an index datatype type can occur in a type,
 and `TTm e` has kind `KIdx d` when `e` has the type `TCon d []`, so kinding
-and typing depend on each other, as in Pico (section 5.2). `Reflect` gets a
-rule for any expression with its form `TTm e`. The rules `TyLam` and
+and typing depend on each other, as in Pico (section 5.2). The judgment
+`Reflect` of slice 1 goes: the argument of a dependent application is any
+expression of an index datatype type, and its type form is `reflect e`. The
+rules `TyLam` and
 `TyLet` get a premise that the body type does not mention the binder (GHC
 gives the lambda a `DepFunTy` otherwise, and the importer uses `ELamR`);
 `TyCoApp` substitutes the coercion argument into the body type, because an
@@ -392,6 +394,9 @@ the next steps:
   gets flags that a check confirms once (`IdxFlags`), and `IdxDecl` is that
   check and the flag of one datatype (Note [Index datatypes]). The variable
   rules of kinding and the rule for `TTm` require `IdxDecl`.
+* With `IdxFlags`, the type form of any expression of an index datatype is
+  well kinded (`reflectKind` in `DHCore.Dep.Meta`), so `Reflect` adds
+  nothing to the typing of the argument and goes.
 
 **Progress on the branch `slice-1b`.** Steps 1 and 2 are done, and the
 syntactic part of step 3:

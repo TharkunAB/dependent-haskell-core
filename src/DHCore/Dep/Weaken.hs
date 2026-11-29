@@ -7,8 +7,8 @@
 
 {- | Weakening for the judgments of the second kernel: a derivation stays
 valid with one more entry in the context, for the shifted syntax. In slice
-1b kinding, coercions, index terms and typing depend on each other, so the
-lemmas are mutually recursive.
+1b kinding, coercions and typing depend on each other, so the lemmas are
+mutually recursive.
 -}
 module DHCore.Dep.Weaken (
     shiftTysSnoc,
@@ -18,8 +18,6 @@ module DHCore.Dep.Weaken (
     consVal,
     kindWk,
     coWk,
-    reflWk,
-    reflsWk,
     tyWk,
 ) where
 
@@ -158,61 +156,6 @@ coArgsWk ::
 coArgsWk _ _ _ [] _ CoArgsNil = CoArgsNil
 coArgsWk sig c g (co : kos) ins (CoArgsCons k ks) = CoArgsCons (coWk sig c g co ins k) (coArgsWk sig c g kos ins ks)
 
--- | Weakening for index terms.
-reflWk ::
-    forall en g' i d.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
-    Insert c en g g' ->
-    Reflect sig g e i d ->
-    Reflect sig g' (shiftE c e) (shiftTy c i) d
-reflWk _ _ g (EVar _) ins (RVar l) = RVar (lookupWk g ins l)
-reflWk _ _ g (EVar _) ins (RVarO l) = RVarO (lookupWk g ins l)
-reflWk sig c g (ECon _ _ [] es) ins (RCon l lc rs) = RCon l lc (reflsWk sig c g es ins rs)
-reflWk sig c g (EVar x) ins (RTm de eq) = reflTmWk sig c g (EVar x) ins de eq
-reflWk sig c g (ELam a b) ins (RTm de eq) = reflTmWk sig c g (ELam a b) ins de eq
-reflWk sig c g (ELamR a b) ins (RTm de eq) = reflTmWk sig c g (ELamR a b) ins de eq
-reflWk sig c g (EApp f x) ins (RTm de eq) = reflTmWk sig c g (EApp f x) ins de eq
-reflWk sig c g (ETLam k b) ins (RTm de eq) = reflTmWk sig c g (ETLam k b) ins de eq
-reflWk sig c g (ETApp f t) ins (RTm de eq) = reflTmWk sig c g (ETApp f t) ins de eq
-reflWk sig c g (ECoLam t1 t2 b) ins (RTm de eq) = reflTmWk sig c g (ECoLam t1 t2 b) ins de eq
-reflWk sig c g (ECoApp f co) ins (RTm de eq) = reflTmWk sig c g (ECoApp f co) ins de eq
-reflWk sig c g (ECast x co) ins (RTm de eq) = reflTmWk sig c g (ECast x co) ins de eq
-reflWk sig c g (ECon d j [] es) ins (RTm de eq) = reflTmWk sig c g (ECon d j [] es) ins de eq
-reflWk sig c g (ECon d j (t : ts) es) ins (RTm de eq) = reflTmWk sig c g (ECon d j (t : ts) es) ins de eq
-reflWk sig c g (ECase x r alts) ins (RTm de eq) = reflTmWk sig c g (ECase x r alts) ins de eq
-reflWk sig c g (ECaseR i x co r alts) ins (RTm de eq) = reflTmWk sig c g (ECaseR i x co r alts) ins de eq
-reflWk sig c g (ELet a x b) ins (RTm de eq) = reflTmWk sig c g (ELet a x b) ins de eq
-reflWk sig c g (EFix a x) ins (RTm de eq) = reflTmWk sig c g (EFix a x) ins de eq
-reflWk sig c g (ETy t) ins (RTm de eq) = reflTmWk sig c g (ETy t) ins de eq
-
-{- | 'reflWk' for 'RTm', with a generic expression. See Note [Retained subterms
-in the step lemmas] in "DHCore.Dep.StepLemmas".
--}
-reflTmWk ::
-    forall en g' d.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
-    Insert c en g g' ->
-    HasType sig g e (TCon d []) ->
-    reflect e :~: TTm e ->
-    Reflect sig g' (shiftE c e) (TTm (shiftE c e)) d
-reflTmWk sig c g e ins de eq = case eq of
-    Refl -> case shiftReflect c e of
-        Refl -> RTm (tyWk sig c g e ins de) Refl
-
--- | 'reflWk' on each expression of a list.
-reflsWk ::
-    forall en g' is fs.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (es :: List Expr) ->
-    Insert c en g g' ->
-    Reflects sig g es is fs ->
-    Reflects sig g' (shiftEs c es) (shiftTys c is) fs
-reflsWk _ _ _ [] _ RNil = RNil
-reflsWk sig c g (e : es) ins (RCons r rs) = RCons (reflWk sig c g e ins r) (reflsWk sig c g es ins rs)
-
--- | The junk replacements of 'lowerTy' and of a coercion instantiation.
-lowerRepl :: Repl
-lowerRepl = Repl (TCon Zero []) (CoRefl (TCon Zero [])) (ETy (TCon Zero []))
-
 -- | Weakening for typing.
 tyWk ::
     forall en g' r.
@@ -243,7 +186,7 @@ tyWk sig c g (EApp f e) ins (TyApp df de) = TyApp (tyWk sig c g f ins df) (tyWk 
 tyWk sig c g (EApp f e) ins (TyAppR df re) = case piBody (typeOfD sig g f df) of
     IsTy b -> case shiftInstTy Zero c LeZero (termRepl e) b of
         Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) e of
-            Refl -> TyAppR (tyWk sig c g f ins df) (reflWk sig c g e ins re)
+            Refl -> TyAppR (tyWk sig c g f ins df) (tyWk sig c g e ins re)
 tyWk sig c g (ETLam k body) ins (TyTLam wk db) = TyTLam wk (tyWk sig (Succ c) (EType k : g) body (InsS ins) db)
 tyWk sig c g (ETApp e t) ins (TyTApp de kt) = case allBody (typeOfD sig g e de) of
     IsTy b -> case shiftInstTy Zero c LeZero (typeRepl t) b of

@@ -30,8 +30,6 @@ module DHCore.Dep.Typing (
     KFields (..),
     CoHas (..),
     CoArgs (..),
-    Reflect (..),
-    Reflects (..),
     HasType (..),
     ArgsOk (..),
     AltsOk (..),
@@ -70,12 +68,11 @@ its datatype ('KVarR' for a retained variable, 'KVarO' for an ordinary one),
 and 'TTm' @e@ has the kind @KIdx d@ when @e@ has the type @TCon d []@
 ('KTm'). So kinding and typing depend on each other.
 
-'Reflect' relates an expression to its type form: a variable, a constructor
-tree, or 'TTm' of another expression ('RTm', with the condition that
-'reflect' gives 'TTm'). The rule for a dependent application gives the body
-type with the argument ('instTm'), and a retained match types its
-alternatives against an index and a coercion from that index to the form of
-its scrutinee.
+The type form of an expression is 'reflect': a variable, a constructor tree,
+or 'TTm' of the expression. The argument of a dependent application is any
+expression of an index datatype, and the rule gives the body type with the
+argument ('instTm'). A retained match types its alternatives against an
+index and a coercion from that index to the form of its scrutinee.
 
 The rules for an ordinary lambda and a @let@ remove the binder from the
 body type ('lowerTy'), so they check that the binder does not occur in it
@@ -268,26 +265,6 @@ data CoArgs sig g kos ts1 ts2 where
     CoArgsNil :: CoArgs sig g [] [] []
     CoArgsCons :: CoHas sig g co t1 t2 -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g (co : kos) (t1 : ts1) (t2 : ts2)
 
-{- | @Reflect sig g e i d@: @e@ is an expression of the index datatype @d@
-with the type form @i@. See Note [Expressions in types and their kinds].
--}
-type Reflect :: Sig -> List Entry -> Expr -> Ty -> Nat -> Type
-data Reflect sig g e i d where
-    RVar :: LookupEntry g x (ERet (TCon d [])) -> Reflect sig g (EVar x) (TVar x) d
-    RVarO :: LookupEntry g x (ETerm (TCon d [])) -> Reflect sig g (EVar x) (TVar x) d
-    RCon ::
-        Lookup sig d (MkDecl [] cs) ->
-        Lookup cs j fs ->
-        Reflects sig g es is fs ->
-        Reflect sig g (ECon d j [] es) (TPro d j is) d
-    RTm :: HasType sig g e (TCon d []) -> reflect e :~: TTm e -> Reflect sig g e (TTm e) d
-
--- | 'Reflect' on the fields of a constructor, with the field types @fs@.
-type Reflects :: Sig -> List Entry -> List Expr -> List Ty -> List Ty -> Type
-data Reflects sig g es is fs where
-    RNil :: Reflects sig g [] [] []
-    RCons :: Reflect sig g e i d -> Reflects sig g es is fs -> Reflects sig g (e : es) (i : is) (TCon d [] : fs)
-
 -- | The typing judgment. See Note [Expressions in types and their kinds].
 type HasType :: Sig -> List Entry -> Expr -> Ty -> Type
 data HasType sig g e a where
@@ -300,7 +277,7 @@ data HasType sig g e a where
         HasType sig g (ELam a e) (TArr a (lowerTy b))
     TyLamR :: IdxDecl sig d -> HasType sig (ERet (TCon d []) : g) e b -> HasType sig g (ELamR (TCon d []) e) (TPi (TCon d []) b)
     TyApp :: HasType sig g f (TArr a b) -> HasType sig g e a -> HasType sig g (EApp f e) b
-    TyAppR :: HasType sig g f (TPi (TCon d []) b) -> Reflect sig g e i d -> HasType sig g (EApp f e) (instTm b e)
+    TyAppR :: HasType sig g f (TPi (TCon d []) b) -> HasType sig g e (TCon d []) -> HasType sig g (EApp f e) (instTm b e)
     TyTLam :: WfKind sig k -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll k b)
     TyTApp :: HasType sig g e (TAll k b) -> HasKind sig g t k -> HasType sig g (ETApp e t) (instTy b t)
     TyCoLam ::
