@@ -49,7 +49,7 @@ Slice 2 (GADTs; `CoNth` is already there), then slice 3 (the equations of source
   - `scripts/gen-dep-fresh.py eq > src/DHCore/Dep/Eq.hs`.
 
   Format each generated module after you write it.
-- Formatting: fourmolu, built against the fork. That fourmolu cannot parse `f (..)` for a variable, so for modules with such exports: remove the ` (..)` of the lowercase export items, format, and put the suffix back. Fourmolu needs a rebuild against the new parser.
+- Formatting: `fourmolu --mode inplace`, built against the fork. It formats `f (..)` exports.
 
 ## Compiler findings that shape the code
 
