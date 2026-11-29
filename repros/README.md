@@ -21,3 +21,4 @@ Run each one with the compiler of `scripts/ghc.sh` and `-fno-code`, or with
 | `GeneratedInaccessible.hs` | bug (diagnostics) | Nested constructor patterns on a retained argument give `-Winaccessible-code` warnings for generated case alternatives, with generated names. |
 | `TotalityVsCertification/` | limitation | `-ddump-totality` reports mutual recursion and calls of imported functions as unknown, but the source-table certifier accepts the same functions. |
 | `LocalClosedEval/` | limitation (diagnostics) | A type-level call of an uncertified function of the same module becomes the equationless family `U:addTwo` and fails with a type mismatch, without a hint; from another module, the closed evaluator runs it. |
+| `ConstantInRhsNotCertified/` | limitation | A function whose right-hand side uses a top-level constant (`viaConstant A = c`) gets no source table; with the constant written out, it gets one. |

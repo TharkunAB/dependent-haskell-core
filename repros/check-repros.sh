@@ -38,6 +38,7 @@ check RetainedFieldOrderLint "Core Lint errors" . -O0 -c RetainedFieldOrderLint.
 check ClosedEvalNumeral "The operand has kind Natural" ClosedEvalNumeral --make -O0 -dynamic-too Client.hs
 check LocalClosedEval "U:addTwo" LocalClosedEval -O0 -dynamic-too -c Local.hs
 check KindPolyRetained "GHC-83605" . -fno-code KindPolyRetained.hs
+check ConstantInRhsNotCertified "GHC-70565" ConstantInRhsNotCertified --make -O0 Client.hs
 check GeneratedInaccessible "GHC-40564" . -fno-code GeneratedInaccessible.hs
 check TotalityVsCertification "unknown (mutual recursion)" TotalityVsCertification \
   --make -fno-code -fwrite-interface -ddump-totality TotB.hs
