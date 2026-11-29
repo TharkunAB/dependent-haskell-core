@@ -557,7 +557,12 @@ reflexive equation coercions, `SelCo:Tc(k, _)` to `CoNth k`, and the
 alternatives that GHC omits to `EAbsurd`. The coercion of `EAbsurd` comes
 from the coercion variable of the alternative, by decomposition when the
 contradiction is below the head (`noOne`: `S Z ~ S (S n)`). If no equation
-has a contradiction, the binding is outside the subset. A retained match is
+has a contradiction, the binding is outside the subset. GHC Core omits an
+alternative only when one equation alone has a contradiction, so the test
+of this rejection (`importer/examples/DepReject.hs`) is hand-made Core: the
+`omit` mode of the driver drops the alternatives that fail with
+`patError`, and the importer must reject `noW`, whose equations
+`S Z ~ S x` and `S (S Z) ~ S x` have no common solution. A retained match is
 told from a GADT match by its one extra binder.
 
 **Future work.** Equations at kind `Type` (`IntE :: Expr Int`). `KCoArr`

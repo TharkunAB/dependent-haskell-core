@@ -2,7 +2,8 @@
 # Build the kernels and their tests at -O0 and -O2 with Core Lint and STG
 # Lint, and run the tests. Compile the compile-time kernel checks. Run the
 # Core importer on the demo module and on the module with bindings outside
-# the subset, and the dependent importer on its four modules. Then check that
+# the subset, and the dependent importer on its four modules and, with the
+# failing alternatives dropped, on DepReject.hs. Then check that
 # each module in test/negative and test/negative-ct fails to compile with
 # the diagnostic code of its "EXPECT-ERROR:" line. Exit with a failure when
 # a build, a test, an importer or a negative control fails.
@@ -72,6 +73,16 @@ if grep -q "^6 checked, 0 failed, 0 outside the subset" <<<"$depvec" &&
   echo "PASS DepVec.hs"
 else
   echo "FAIL DepVec.hs: expected 6 bindings at -O0 and 7 at -O1 in the subset"
+  exit 1
+fi
+echo "=== DepReject.hs at -O0, failing alternatives dropped ==="
+depreject=$("$ROOT/_build/dhcore-import-dep" "$("${DHCORE_GHC:-ghc}" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepReject.hs" omit)
+if grep -q "^SKIP noW .*omitted alternative without a contradictory equation" <<<"$depreject" &&
+  grep -q "^0 checked, 0 failed, 1 outside the subset" <<<"$depreject"; then
+  echo "PASS DepReject.hs"
+else
+  echo "FAIL DepReject.hs"
+  echo "$depreject"
   exit 1
 fi
 echo "=== DepOutside.hs at -O0 ==="

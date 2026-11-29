@@ -26,8 +26,10 @@ import DHCore.Dep.Typing (Entry (..), Sig)
 import DHCore.DepImport
 import Data.Nat.Dependent (Nat (..), natToInt)
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
+import qualified GHC.Core as Core
 import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), gopt_set)
 import GHC.Driver.Session (updOptLevel)
+import GHC.Types.Name (getOccString)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.FilePath (takeDirectory)
@@ -36,8 +38,10 @@ import System.FilePath (takeDirectory)
 data Outcome = Passed | Failed | Skipped
     deriving (Eq)
 
--- | Check the bindings as they are, or check changed bindings.
-data Mode = Plain | Mutate
+{- | Check the bindings as they are, check changed bindings, or check the
+bindings with the failing alternatives dropped ('omitFailing').
+-}
+data Mode = Plain | Mutate | Omit
     deriving (Eq)
 
 main :: IO ()
@@ -46,7 +50,8 @@ main = do
     (libdir, out, opt, file, mode) <- case args of
         [l, d, o, f] -> pure (l, d, read o, f, Plain)
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
-        _ -> putStrLn "usage: dhcore-import-dep LIBDIR OUTDIR OPTLEVEL FILE [mutate]" >> exitFailure
+        [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
+        _ -> putStrLn "usage: dhcore-import-dep LIBDIR OUTDIR OPTLEVEL FILE [mutate|omit]" >> exitFailure
     -- See "Main" of the first importer for the backend settings.
     cm <- runGhc (Just libdir) $ do
         dflags <- getSessionDynFlags
@@ -57,7 +62,8 @@ main = do
                     [Opt_NoTypeableBinds, Opt_DoCoreLinting]
         _ <- setSessionDynFlags dflags'
         compileToCoreSimplified file
-    imp <- case importBinds (cm_binds cm) of
+    let binds = if mode == Omit then map omitBind (cm_binds cm) else cm_binds cm
+    imp <- case importBinds binds of
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
         Right imp -> pure imp
     let sig = importedSig imp
@@ -70,8 +76,8 @@ main = do
     (_, _, outcomes) <- foldM (checkBinding mode sig) ([], [], []) (importedBindings imp)
     let count o = length (filter (== o) outcomes)
     putStrLn $ case mode of
-        Plain -> show (count Passed) ++ " checked, " ++ show (count Failed) ++ " failed, " ++ show (count Skipped) ++ " outside the subset"
         Mutate -> show (count Passed) ++ " changed bindings rejected, " ++ show (count Failed) ++ " accepted, " ++ show (count Skipped) ++ " not changed"
+        _ -> show (count Passed) ++ " checked, " ++ show (count Failed) ++ " failed, " ++ show (count Skipped) ++ " outside the subset"
     unless (count Failed == 0) exitFailure
 
 {- | Check one binding. The state is the kernel context of the earlier
@@ -99,7 +105,7 @@ checkBinding Mutate sig (g, prev, outs) (Binding name (Right ty) (Right e)) = do
 checkBinding Mutate _ (g, prev, outs) (Binding _ tyRes _) = case tyRes of
     Right ty -> pure (ETerm ty : g, Nothing : prev, Skipped : outs)
     Left _ -> pure (g, prev, Skipped : outs)
-checkBinding Plain sig (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
+checkBinding _ sig (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
     (Left err, _) -> do
         putStrLn ("SKIP " ++ name ++ ": " ++ err)
         pure (g, prev, Skipped : outs)
@@ -187,3 +193,29 @@ prettyTy t = case t of
   where
     prettyKind KType = "Type"
     prettyKind (KIdx d) = "T" ++ show (natToInt d)
+
+{- | Drop the alternatives whose right-hand side is a pattern-match failure
+(@patError@), as GHC drops the alternatives that it proves impossible. This
+makes hand-made Core with omitted alternatives from real Core, for the test
+of the importer's rejection of an omission without a contradiction.
+-}
+omitBind :: Core.CoreBind -> Core.CoreBind
+omitBind (Core.NonRec b e) = Core.NonRec b (omitFailing e)
+omitBind (Core.Rec prs) = Core.Rec [(b, omitFailing e) | (b, e) <- prs]
+
+-- | See 'omitBind'.
+omitFailing :: Core.CoreExpr -> Core.CoreExpr
+omitFailing expr = case expr of
+    Core.App f a -> Core.App (omitFailing f) (omitFailing a)
+    Core.Lam b e -> Core.Lam b (omitFailing e)
+    Core.Let bind e -> Core.Let (omitBind bind) (omitFailing e)
+    Core.Case s b t alts ->
+        Core.Case (omitFailing s) b t [Core.Alt c bs (omitFailing rhs) | Core.Alt c bs rhs <- alts, not (failing rhs)]
+    Core.Cast e co -> Core.Cast (omitFailing e) co
+    Core.Tick t e -> Core.Tick t (omitFailing e)
+    _ -> expr
+  where
+    failing (Core.Case s _ _ []) = case Core.collectArgs s of
+        (Core.Var v, _) -> getOccString v == "patError"
+        _ -> False
+    failing _ = False
