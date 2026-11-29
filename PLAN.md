@@ -1,168 +1,219 @@
-# Plan: from System F with datatypes to System FC and Dependent Core
+# Plan: a kernel for the Dependent Core of the fork
 
-The kernel checks System F with algebraic datatypes, `case`, `let` and
-`fix`, and has a proof of progress and preservation. GHC Core is System FC:
-it adds kinds, type-level functions, coercions and casts. The Dependent Core
-of the fork adds term variables in types. This document describes the next
-steps, what each step changes in the kernel, which parts of the proof grow,
-and which compiler limitations of [NOTES.md](NOTES.md) constrain the design.
+The first kernel (`DHCore.*`) checks System F with algebraic datatypes,
+`case`, `let` and `fix`, and has a proof of progress and preservation. The
+target is the Core that the fork produces for `-XDependentTypes` modules.
+This document describes that Core, the design of a second kernel for it,
+and the slices in which the kernel grows. Each slice comes with its proof.
+A slice that cannot be finished with its proof stays a written plan.
 
-## Step 1: newtypes and casts (a small part of System FC)
+## The target: the Core of the fork
 
-Most real Core that the importer cannot read today has casts from newtypes
-and from single-method classes. A cast needs a coercion.
+`GHC.Core.TyCo.Rep` and `docs/dependent-haskell/CORE.md` in the fork
+describe the representation. Real `-O0` Core of small modules shows the
+forms that a kernel must check:
+
+```text
+tag :: foreach (n :: Nat) -> Tag n                  -- DepFunTy, TermVarTy n
+tag = \ (n :: Nat) ->
+  case n of {                                       -- a retained match
+    Z co   -> (MkTag @Z True) `cast` (Sub (Sym (Tag co)_N) :: Tag Z ~R# Tag n);
+    S _ co -> (MkTag @(S _) False) `cast` (...)     -- co :: n ~# S _
+  }
+
+replicateV = \ (@a) (n :: Nat) (ds :: a) ->
+  case n of {
+    Z co    -> ($WVNil @a) `cast` (Sub (Sym (Vec <a>_N co)_N) :: Vec a Z ~R# Vec a n);
+    S n1 co -> ($WVCons @a @n1 ds (replicateV @a n1 ds)) `cast` (...)
+  }
+headV = \ (@a) (n :: Nat) (ds :: Vec a (S n)) ->
+  case ds of { VCons @n1 co x _ -> x }              -- a GADT match: n1 :: Nat, co :: S n ~# S n1
+```
+
+The forms, and what they mean for a kernel:
+
+* **`DepFunTy flag b t`** (`foreach (b :: a) -> t`, visible or invisible).
+  The binder `b` is a runtime value, and `t` can mention it. `forall` binders
+  are erased and are `ForAllTy`. A binder that does not occur in `t` becomes
+  an ordinary arrow.
+* **`TermVarTy x`**: a local runtime variable in a type. Its kind is the type
+  of `x`. Only variables with a retained role occur: `foreach` binders and
+  the fields of retained matches.
+* **Promoted constructors** (`'Z`, `'S (TermVarTy k)`) build index terms.
+  An argument of a dependent application is an index term: a variable or a
+  constructor tree (`replicateV @Bool (S n) True`). Core binds a computed
+  argument to a name first.
+* **Retained matches**: a `case` on a retained scrutinee binds, in each
+  alternative, a trailing coercion variable `co :: scrut ~# C fields`.
+* **GADT matches** bind existential type variables (of index kinds such as
+  `Nat`) and the equality coercions of the constructor.
+* **Casts and coercions**: nominal `Refl`, `Sym`, `Trans`, variables,
+  congruence (`TyConAppCo`, also through promoted constructors), `Sub`
+  (nominal to representational), and decomposition (`SelCo`) in GADT code.
+  `DepFunCo` and `TermAppCo` are congruences for the new type forms.
+* **Source-table families** `T:f` (closed type families with the certified
+  equations of a term function `f`) and `U:f` (equationless families for an
+  uncertified `f` when a plugin is active). Their axioms occur in casts.
+* **`TermAppTy f arg`**: an opaque call of a local function value in a type.
+  The fork does not evaluate it: "This rule does not add an evaluator to
+  type equality" (Note [Opaque native call indices]).
+* **Retained constructor fields** (`MkT :: foreach (n :: Nat) -> Vec a n -> T`)
+  bind earlier fields in the types of later fields (Note [Retained
+  constructor field telescopes] in `GHC.Core.DataCon`).
+* `ExistsTy` (erased existentials) and matchability flags on arrows.
+
+The central fact: **type equality in Core is syntactic.** Every refinement
+goes through a coercion in a cast. A kernel for this Core needs coercion
+checking, but no conversion checker (no evaluator in type equality), until
+it must justify axioms in closed coercions (slice 3).
+
+## Design of the second kernel
+
+**One namespace.** Types mention term variables, so the kernel uses one
+de Bruijn namespace for type variables, term variables and coercion
+variables, as GHC Core and DC do. A context is a telescope of entries: a
+type variable with its kind, an ordinary term variable, a retained term
+variable, or a coercion variable with its two endpoints. One shift and one
+substitution function on each syntax category serve all kinds of variables.
+The substitution takes a replacement for each position (a type, a coercion
+and an expression), so that one set of commutation lemmas and one
+substitution lemma for typing cover all binders. The lemmas of
+`DHCore.Lemmas` carry over, with cases for the new constructors.
+
+**Relevance.** Only retained variables can occur in types. The kinding
+judgment enforces this: an ordinary variable (bound by `->`, `let`, `fix`
+or an ordinary match) has no kind as an index. This is the rule of the
+source language, and it is what makes a call-by-name semantics with
+substitution sound: the reduction only substitutes index terms into types.
+
+* A dependent application needs a reflectable argument: a judgment
+  `Reflect g e i` relates an index term `e` (a retained variable or a
+  constructor tree of index terms) to its type-level form `i`.
+* A retained match needs a reflectable scrutinee. Its fields are retained,
+  and each alternative gets the coercion `i ~ C fields`.
+* An ordinary lambda, `let` and ordinary match bind ordinary variables.
+
+**Coercions without push rules.** In slices 1 and 2, coercions are nominal
+and have no axioms. Then a coercion in an empty context relates two equal
+types (a lemma by induction on the coercion), and a cast reduces by removal
+(`ECast e co` steps to `e`). The reduction never meets a coercion variable
+in a closed term: a match substitutes `CoRefl` for the coercion of its
+alternative. This avoids the push rules of System FC. `Sub` is the identity
+while there are no newtypes.
+
+**Checker.** `synth` returns a derivation, so it is sound by construction.
+Completeness (a refutation of all derivations) is deferred: it needs
+uniqueness lemmas for kinds and coercion types, and doubles the checker.
+
+**Modules.** The second kernel is a new module tree, `DHCore.Dep.*`. The
+first kernel stays as it is, with its tests, until the second kernel covers
+its subset.
+
+## Slice 1: dependent functions, retained matches and casts
 
 **Syntax.**
 
-* `Decl` gets a second form for a newtype: an arity and a representation
-  type over the parameters. `TCon` refers to a newtype as to a datatype.
-* A new datatype `Co` for coercions, with plain de Bruijn indices as in
-  `Ty`: `CoRefl Ty`, `CoSym Co`, `CoTrans Co Co`, `CoArr Co Co`,
-  `CoAll Co`, `CoCon Nat (List Co)` and `CoAxiom Nat (List Ty)` (the axiom
-  of newtype `d` at the given arguments). The slice has only
-  representational coercions, so it has no roles.
-* `Expr` gets `ECast Expr Co`.
+* Kinds: `KType`, and `KIdx d` (the values of an index datatype `d`: a
+  datatype without parameters whose fields are index datatypes, such as
+  `Nat` and `Bool`).
+* Types: variables, ordinary arrows, `TAll k t` (erased, of kind `KType` or
+  `KIdx d`, as in `forall (n :: Nat).`), `TPi a t` (`foreach`, with `a` an
+  index datatype),
+  `TCoArr t1 t2 t` (a coercion argument, for the alternatives of retained
+  matches), `TCon d args` (datatypes with parameters of both kinds, such as
+  `Tag (n :: Nat)`), and `TPro d i args` (a promoted constructor).
+* Coercions: `CoVar`, `CoRefl`, `CoSym`, `CoTrans`, `CoCon` and `CoPro`
+  (congruence through a datatype and through a promoted constructor).
+* Expressions: the forms of the first kernel, and `ELamR` (a `foreach`
+  lambda), `ECaseR` (a retained match), `ECast`, `ECoLam` and `ECoApp`.
 
-**Typing.** A new judgment `CoHas sig n co t1 t2` (the coercion `co` proves
-`t1 ~R t2`), with one rule for each constructor of `Co`, and the rule
-`TyCast :: HasType sig n g e t1 -> CoHas sig n co t1 t2 -> HasType sig n g (ECast e co) t2`.
-The checker gets `synthCo :: foreach sig n co -> CoDec sig n co` that
-synthesizes both sides. Uniqueness of coercion types gives completeness, as
-`typeUnique` does for expressions.
+**Judgments.** `HasKind sig g t k`, `CoHas sig g co t1 t2`, `Reflect g e i`,
+`HasType sig g e t`, and `WfSig sig`. The rule for a dependent application
+gives `substTy 0 i b`, and the rule for a retained match types each
+alternative as a function of its fields and of the coercion
+`i ~ C fields`.
 
-**Reduction.** GHC erases casts. A typed small-step semantics instead needs
-the "push" rules of System FC:
+**Reduction.** Call by name, as in the first kernel, with the new steps:
+a `foreach` beta step, a coercion beta step, cast removal, and a retained
+match on a constructor tree, which applies the alternative to the fields and
+to `CoRefl`.
 
-* A value is a plain value or one cast over a plain value. A cast of a cast
-  merges: `ECast (ECast v c1) c2` steps to `ECast v (CoTrans c1 c2)`.
-* An application of a cast function moves the cast to the argument and the
-  result. This needs decomposition forms in `Co`: `CoArg` and `CoRes` (for
-  the argument and the result of a coercion between two function types),
-  and `CoInst` (for the body of a coercion between two universal types).
-* A case of a cast constructor value (the "KPush" rule) casts each field.
-  The coercion for a field of type `f[ts']` to `f[ts]` comes from the
-  coercions between the type arguments `ts'` and `ts` (decomposition
-  `CoNthArg`) by the lifting lemma: a function `liftCo` that substitutes
-  coercions for the parameters of a type, with a typing lemma. With newtypes
-  and no type families, all parameters have the representational role, so
-  this decomposition is sound.
-* These rules need a consistency theorem: no coercion proves
-  `TArr a b ~R TCon d ts`, or `TCon d ts ~R TCon d' ts'` for distinct
-  datatypes `d` and `d'`. With newtypes only, consistency follows from the
-  head of a type after the unfolding of newtypes at the head: two related
-  types have the same head. A newtype can be recursive
-  (`newtype N = N (N -> Int)`), so the head unfolding needs fuel, and the
-  theorem needs a bound on the depth of newtype unfolding.
+**Proof.** Progress and preservation, as in the first kernel. The new
+lemmas: the commutation lemmas for the new type and coercion constructors,
+strengthening (a type that is well kinded with an ordinary variable at
+position 0 does not mention it), stability of `HasKind`, `CoHas` and
+`Reflect` under weakening and substitution, the generic typing lemmas, and
+"a coercion in an empty context relates equal types".
 
-`progress` uses the consistency theorem in the cases that are now
-`case d of {}`.
+**Importer.** Read `-O0` Core of `-XDependentTypes` modules: `DepFunTy`
+(both visibilities), `TermVarTy`, promoted constructors of index datatypes,
+retained matches with their coercion binders, casts with `Refl`, `Sym`,
+`Trans`, `Sub`, coercion variables and `TyConAppCo`. Modules such as the
+`Tag` example above are in the subset. GADTs are not (slice 2).
 
-**What multiplies in the proof.**
+**Size.** About as large as the first kernel and its proof together
+(an estimate of 2500 to 3500 lines). Stop rule: if preservation does not
+close, keep the checker and the importer, write down where the proof stuck,
+and do not commit a partial proof.
 
-* Each function on `Expr` (`shiftE`, `shiftTE`, `substE`, `substTE`) gets a
-  case for `ECast`, and `shiftTy`/`substTy` get versions on `Co`
-  (`shiftCo`, `substCo`).
-* Each type lemma of `DHCore.Lemmas` gets a version on coercions, but only
-  for the forms that the typing lemmas use: `CoHas` must be stable under
-  `shiftTy` and `substTy` (two new lemmas with list versions).
-* Each typing lemma (`tyShift`, `tySubst`, `termWeaken`, `termSubst`) gets a
-  case for `TyCast`; the coercion premise needs the two new lemmas.
-* `preserve` gets cases for the push rules, and each push rule needs an
-  inversion lemma for `CoHas` (for example, a coercion between two function
-  types gives coercions between the arguments and between the results).
-* The lifting lemma for `liftCo` is new, with list versions.
-* The consistency theorem is new: a head-unfolding function on types (with
-  fuel) and a lemma that `CoHas sig n co t1 t2` implies equal heads.
+## Slice 2: GADTs
 
-**Compiler limitations that shape the design.**
+* Constructors with existential type variables and equality fields (the
+  `eq_spec` of a GADT constructor). A construction passes coercions, and a
+  match binds the existentials and the coercions.
+* Coercion decomposition (`SelCo`): from `T as ~ T bs`, derive `a_j ~ b_j`.
+  In an empty context, the lemma "closed coercions relate equal types" still
+  holds, so decomposition needs no push rule.
+* Target: the `Vec` programs (`replicateV`, `headV`) above.
 
-* Keep `Co` plain, without a scope index
-  (`repros/PolyRecAccumNotCertified.hs`, `repros/NonRecIndexedNotCertified/`).
-* Functions on `Co` with three or more arguments that do not match on the
-  first argument need a caller in their module
-  (`repros/UncalledNotCertified/`).
-* Variable cases of the new lemmas need the helper with an erased variable
+## Slice 3: source-table families
+
+* The signature gets the certified equations of `T:f` families, and
+  coercions get axioms.
+* A closed coercion with an axiom relates two types with the same normal
+  form under the equations. The kernel needs a normaliser for the families
+  in types, with fuel; the fork certifies that the equations terminate
+  (size-change termination), but the kernel cannot use that fact, so the
+  theorem holds for the normal forms that the normaliser finds.
+* Cast removal then needs "equal normal forms" instead of "equal types",
+  and progress needs consistency: no closed coercion relates distinct
+  constructors.
+* `U:f` families have no equations: they stay opaque, and only reflexive
+  coercions relate them.
+
+## Slice 4: the other dependent forms
+
+* `TermAppTy`: an opaque call of a retained function variable in a type,
+  with `TermAppCo`. No evaluation and no injectivity.
+* Retained constructor fields (dependent records such as `Sigma`).
+* `DepFunTy` visibility casts, `DepFunCo`, `ExistsTy`, and matchability.
+
+## Slice 5: newtypes and representational coercions
+
+* Newtype axioms, roles, and the push rules of System FC (casts of
+  functions and of constructors, with coercion decomposition, the lifting
+  lemma, and consistency with fuel for recursive newtypes).
+
+## Compiler limitations that shape the design
+
+* Plain de Bruijn syntax (`repros/PolyRecAccumNotCertified.hs`,
+  `repros/NonRecIndexedNotCertified/`).
+* A caller for each function with three or more arguments that does not
+  match on the first argument (`repros/UncalledNotCertified/`).
+* Helpers with an erased variable in variable cases
   (`repros/RetainedGivenCongruence.hs`).
-* New GADTs with retained fields must declare their parameters in the
-  order of first use in the fields (`repros/RetainedFieldOrderLint.hs`).
-
-## Step 2: kinds and type-level functions (System Fω, then type families)
-
-Real Core has higher kinds (`Maybe :: Type -> Type`, `forall (f :: Type -> Type)`)
-and type families. This step comes before full FC because coercions over
-type families need kinds.
-
-* `Ty` gets type-level application `TApp Ty Ty` and type-level lambdas
-  only if type synonyms are not expanded by the importer (GHC Core has no
-  type lambdas, so `TApp` and `TCon` with a kind are enough).
-* A kinding judgment `HasKind sig n k t` replaces `WfTy sig n t`. Type
-  variables get kinds, so the type context becomes a list of kinds.
-* Type families need axioms in the signature and `CoAxiom` for them;
-  consistency then needs confluence of the axioms, which is a real
-  theorem (closed type families with apartness checks).
-* Every lemma that mentions `WfTy` moves to `HasKind`. The commutation
-  lemmas do not change, because `TApp` is structural.
-
-## Step 3: Dependent Core
-
-The fork extends Core with `DepFunTy` (`foreach (x :: a) -> b`, where `b`
-mentions the term variable `x`), `TermVarTy` (a term variable in a type),
-`TermAppTy` (an application of a term function in a type), `ExistsTy`, and
-matchability on arrows. The calculus is DC (Weirich et al., ICFP 2017).
-
-**What changes.**
-
-* Types contain terms. In DC, types and terms are one syntax with
-  relevance annotations. The kernel would merge `Ty` and `Expr`, or make
-  them mutually recursive, so that `TermVarTy` is a term index in a type.
-* Type equality is no longer syntactic: `TermAppTy f e` reduces when `f` is
-  a top-level function with certified equations. The kernel needs a
-  conversion checker (definitional equality), as the Lean 4 kernel has. The
-  signature then holds the equations of the top-level functions that may
-  appear in types (the fork publishes them as `T:f` axioms).
-* Application of a `DepFunTy` function substitutes a term into a type, so
-  term substitution reaches into types.
-* Matchability: an arrow kind is matchable or unmatchable, and only
-  matchable applications decompose (`f a ~ g b` gives `f ~ g`). This is a
-  flag on arrow kinds after step 2, and a premise of the decomposition
-  rules of coercions.
-
-**What multiplies in the proof.** Subject reduction now needs that
-conversion is preserved by substitution and by reduction (confluence of
-the type-level reduction, the Church–Rosser property). This is the part of
-MetaCoq and Lean4Lean that takes the most work. Termination of conversion
-checking needs fuel or the structural recursion that the fork certifies.
-
-**Compiler limitations that shape the design.**
-
-* Totality: the kernel cannot rely on `-ddump-totality`
-  (`repros/TotalityVsCertification/`), so conversion checking needs explicit
-  fuel and a statement of what a result means when the fuel runs out.
-* Generic retained copies are not possible (`repros/KindPolyRetained.hs`),
-  so the merged syntax needs one copy for each kind.
-* Constants in types: the signature of a program in a test must be passed
-  as an argument, not imported (`repros/TopLevelConstantIndex/`).
-
-## Order and stop rules
-
-1. Newtypes and casts, with consistency for newtypes. This is larger than
-   the step to datatypes: the coercion syntax with four decomposition forms,
-   the coercion judgment and its decision procedure, the lifting lemma, the
-   consistency theorem with fuel, four push rules, and the coercion versions
-   of the shift and substitution lemmas. A first part that stands alone is
-   the coercion judgment, the checker and the importer for casts, without
-   reduction of casts; the proof then follows in a second part.
-2. Literals and primitive types (`Int#` and a few primitive operations),
-   which have no binders and add only structural proof cases.
-3. Kinds and type families.
-4. Dependent Core, after a separate design note for the conversion checker.
+* Parameters of new GADTs with retained fields in the order of their first
+  use (`repros/RetainedFieldOrderLint.hs`).
+* One retained copy for each kind (`repros/KindPolyRetained.hs`).
 
 ## Switching to scope-indexed syntax
 
 The kernel uses plain de Bruijn indices because GHC does not certify the
 operations on a scope-indexed syntax (Note [Plain de Bruijn syntax] in
 `DHCore.Type`). When the compiler certifies them, the switch below makes
-scope a property of the syntax, and removes the scope judgments.
+scope a property of the syntax, and removes the scope judgments. The text
+below describes the first kernel, with two namespaces. For the second
+kernel, the same steps apply with one index: the length of the telescope.
 
 **Prerequisites.** Run `repros/check-repros.sh`. The switch needs both of
 these to print `CHANGED`:
