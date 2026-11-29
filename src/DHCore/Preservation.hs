@@ -15,18 +15,18 @@ See Note [Retained types in typing lemmas].
 -}
 module DHCore.Preservation (
     Insert (..),
-    termWeaken,
-    applyArgsTyping,
+    termWeaken (..),
+    applyArgsTyping (..),
     Is (..),
     IsTys (..),
-    allBodyOf,
-    conArgsOf,
-    wfDeclAt,
-    wfConAt,
-    tyShift,
-    tySubst,
-    termSubst,
-    preserve,
+    allBodyOf (..),
+    conArgsOf (..),
+    wfDeclAt (..),
+    wfConAt (..),
+    tyShift (..),
+    tySubst (..),
+    termSubst (..),
+    preserve (..),
 ) where
 
 import DHCore.Arith (Le (..))

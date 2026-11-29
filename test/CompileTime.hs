@@ -9,10 +9,10 @@ The arguments use explicit 'Zero' and 'Succ': the closed evaluator does not
 accept numerals at kind 'Nat' (repros/ClosedEvalNumeral).
 -}
 module CompileTime (
-    notTrueAccepted,
-    badConRejected,
-    selfAppAccepted,
-    badAppRejected,
+    notTrueAccepted (..),
+    badConRejected (..),
+    selfAppAccepted (..),
+    badAppRejected (..),
 ) where
 
 import DHCore.Check (accepts)

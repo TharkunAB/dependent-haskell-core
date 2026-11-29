@@ -5,13 +5,13 @@ compiles this module. Each derivation needs the type operations of
 "DHCore.Type" to reduce in types.
 -}
 module Static (
-    derivId,
-    derivSelfApp,
-    derivConst,
-    traceSelfApp,
+    derivId (..),
+    derivSelfApp (..),
+    derivConst (..),
+    traceSelfApp (..),
     BoolSig,
-    derivNotTrue,
-    stepCaseTrue,
+    derivNotTrue (..),
+    stepCaseTrue (..),
 ) where
 
 import DHCore.Eval (Step (..), StepsTo (..))

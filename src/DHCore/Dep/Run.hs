@@ -8,7 +8,7 @@ derivation with 'DHCore.Dep.Preserve.preserve'.
 -}
 module DHCore.Dep.Run (
     EvalResult (..),
-    eval,
+    eval (..),
 ) where
 
 import DHCore.Dep.Eval (Progress (..), Step, StepsTo (..), Value, progress)

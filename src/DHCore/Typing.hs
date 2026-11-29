@@ -17,7 +17,7 @@ module DHCore.Typing (
     WfCons (..),
     WfDecls (..),
     WfSig,
-    arrows,
+    arrows (..),
     HasType (..),
     ArgsOk (..),
     AltsOk (..),

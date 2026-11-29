@@ -9,16 +9,16 @@ the new constructors. See Note [Variable lemmas by comparison] in
 "DHCore.Lemmas".
 -}
 module DHCore.Dep.Lemmas (
-    substShiftTy,
-    substShiftTys,
-    shiftShiftTy,
-    shiftShiftTys,
-    shiftSubstTy,
-    shiftSubstTys,
-    shiftInstTy,
-    shiftInstTys,
-    substSubstTy,
-    substSubstTys,
+    substShiftTy (..),
+    substShiftTys (..),
+    shiftShiftTy (..),
+    shiftShiftTys (..),
+    shiftSubstTy (..),
+    shiftSubstTys (..),
+    shiftInstTy (..),
+    shiftInstTys (..),
+    substSubstTy (..),
+    substSubstTys (..),
 ) where
 
 import DHCore.Arith

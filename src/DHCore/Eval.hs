@@ -11,9 +11,9 @@ module DHCore.Eval (
     Step (..),
     StepsTo (..),
     Progress (..),
-    progress,
+    progress (..),
     Picked (..),
-    pickAlt,
+    pickAlt (..),
 ) where
 
 import DHCore.Check (lookupUnique)

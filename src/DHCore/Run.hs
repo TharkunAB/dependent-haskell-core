@@ -8,7 +8,7 @@ that the result has the type of the input: the evaluator takes a step with
 -}
 module DHCore.Run (
     EvalResult (..),
-    eval,
+    eval (..),
 ) where
 
 import DHCore.Eval (Progress (..), Step, StepsTo (..), Value, progress)

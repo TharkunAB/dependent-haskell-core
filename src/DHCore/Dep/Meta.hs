@@ -6,15 +6,15 @@
 proof uses.
 -}
 module DHCore.Dep.Meta (
-    coClosed,
-    coClosedArgs,
-    substTysSnoc,
-    appendNil,
-    appendSnoc,
-    substAltTy,
-    reflectEq,
-    reflectsEq,
-    applyAlt,
+    coClosed (..),
+    coClosedArgs (..),
+    substTysSnoc (..),
+    appendNil (..),
+    appendSnoc (..),
+    substAltTy (..),
+    reflectEq (..),
+    reflectsEq (..),
+    applyAlt (..),
 ) where
 
 import DHCore.Arith (Le (..))

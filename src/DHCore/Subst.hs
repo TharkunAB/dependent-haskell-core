@@ -6,18 +6,18 @@ operations are first-order, so GHC certifies them and the reduction rules
 in "DHCore.Eval" can use them in their indices.
 -}
 module DHCore.Subst (
-    shiftE,
-    shiftEs,
-    shiftTE,
-    shiftTEs,
-    substEVar,
-    substE,
-    substEs,
-    substTE,
-    substTEs,
-    betaE,
-    tbetaE,
-    applyArgs,
+    shiftE (..),
+    shiftEs (..),
+    shiftTE (..),
+    shiftTEs (..),
+    substEVar (..),
+    substE (..),
+    substEs (..),
+    substTE (..),
+    substTEs (..),
+    betaE (..),
+    tbetaE (..),
+    applyArgs (..),
 ) where
 
 import DHCore.Expr (Expr (..))

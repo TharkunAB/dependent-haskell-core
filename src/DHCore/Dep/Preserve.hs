@@ -10,7 +10,7 @@ the type of a closed expression. With 'DHCore.Dep.Eval.progress', this gives
 type safety for closed index-disciplined Core in a well-formed signature.
 -}
 module DHCore.Dep.Preserve (
-    preserve,
+    preserve (..),
 ) where
 
 import DHCore.Dep.Context

@@ -10,19 +10,19 @@ valid with one more entry in the context, for the shifted syntax.
 -}
 module DHCore.Dep.Weaken (
     SameLen (..),
-    sameLenShift,
-    sameLenSubst,
-    kargsSameLen,
-    shiftTysSnoc,
-    shiftParams,
-    shiftParamsList,
-    arrowsShiftFields,
-    shiftAltTy,
-    kindWk,
-    coWk,
-    reflWk,
-    reflsWk,
-    tyWk,
+    sameLenShift (..),
+    sameLenSubst (..),
+    kargsSameLen (..),
+    shiftTysSnoc (..),
+    shiftParams (..),
+    shiftParamsList (..),
+    arrowsShiftFields (..),
+    shiftAltTy (..),
+    kindWk (..),
+    coWk (..),
+    reflWk (..),
+    reflsWk (..),
+    tyWk (..),
 ) where
 
 import DHCore.Arith (Le (..))

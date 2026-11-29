@@ -9,24 +9,24 @@ success carries a derivation of "DHCore.Dep.Typing". It is not complete:
 a failure carries no refutation. See Note [A sound checker].
 -}
 module DHCore.Dep.Check (
-    eqTy,
+    eqTy (..),
     Found (..),
-    lookupAt,
+    lookupAt (..),
     FoundEntry (..),
-    lookupEntry,
-    wfKind,
-    idxDecl,
-    checkKind,
+    lookupEntry (..),
+    wfKind (..),
+    idxDecl (..),
+    checkKind (..),
     CoSynth (..),
-    coSynth,
+    coSynth (..),
     ReflSynth (..),
-    reflSynth,
+    reflSynth (..),
     Synth (..),
-    synth,
-    check,
-    wfSig,
+    synth (..),
+    check (..),
+    wfSig (..),
     Checked (..),
-    checkClosed,
+    checkClosed (..),
 ) where
 
 import DHCore.Dep.Syntax

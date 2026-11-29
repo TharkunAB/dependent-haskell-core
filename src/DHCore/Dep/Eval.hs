@@ -8,12 +8,12 @@ See Note [Reduction in index-disciplined Core].
 module DHCore.Dep.Eval (
     ReflectE (..),
     ReflectEs (..),
-    reflectToE,
+    reflectToE (..),
     Value (..),
     Step (..),
     StepsTo (..),
     Progress (..),
-    progress,
+    progress (..),
 ) where
 
 import DHCore.Dep.Context (IsTy (..), IsTys (..), lookupUnique)
