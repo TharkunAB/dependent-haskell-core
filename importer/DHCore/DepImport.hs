@@ -10,22 +10,24 @@ module DHCore.DepImport (
 ) where
 
 import Control.Monad (forM, unless, when)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), Ty (..), reflect, shiftE, shiftTy)
-import DHCore.Dep.Typing (Con (..), Decl (..), Sig)
+import DHCore.Dep.Sig (galtTy)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), Ty (..), reflect, shiftCo, shiftE, shiftTy)
+import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig)
 import Data.List (find, findIndex, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (coVarTypes)
-import GHC.Core.DataCon (DataCon, dataConInstOrigArgTys, dataConName, dataConOrigArgTys, dataConTag, dataConTyCon, dataConUnivTyVars, isVanillaDataCon)
+import GHC.Core.DataCon (DataCon, dataConFullSig, dataConInstOrigArgTys, dataConName, dataConOrigArgTys, dataConTag, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
 import GHC.Core.FVs (exprsFreeVars)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import qualified GHC.Core.TyCo.Rep as R
+import qualified GHC.Core.TyCo.Subst as TySubst
 import GHC.Core.TyCon (TyCon, isAlgTyCon, isClassTyCon, isNewTyCon, isPromotedDataCon_maybe, tyConDataCons, tyConName, tyConTyVars)
 import GHC.Core.Type (coreView, isLiftedTypeKind, splitTyConApp_maybe)
 import GHC.Core.Utils (exprType)
 import GHC.Data.Pair (Pair (..))
-import GHC.Types.Id (Id, idType, isDataConWorkId_maybe)
+import GHC.Types.Id (Id, idType, isDataConWorkId_maybe, isDataConWrapId_maybe)
 import GHC.Types.Name (Name, getOccString)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isTyVar, tyVarKind, varType)
 import GHC.Types.Var.Set (elemVarSet)
@@ -180,8 +182,6 @@ supportedTyCon tc = do
     unless (isAlgTyCon tc) $ failM ("not an algebraic datatype: " ++ pp tc)
     when (isClassTyCon tc) $ failM ("type class: " ++ pp tc)
     when (isNewTyCon tc) $ failM ("newtype: " ++ pp tc)
-    unless (all isVanillaDataCon (tyConDataCons tc)) $
-        failM ("GADT or existential constructor: " ++ pp tc)
 
 -- | Translate the kind of a type variable: 'Type' or an index datatype.
 trKind :: R.Type -> M Kind
@@ -291,9 +291,23 @@ trDecl :: TyCon -> M Decl
 trDecl tc = do
     supportedTyCon tc
     ks <- mapM (trKind . tyVarKind) (tyConTyVars tc)
-    cons <- forM (tyConDataCons tc) $ \dc ->
-        mapM (trTy (map BVar (dataConUnivTyVars dc)) . R.scaledThing) (dataConOrigArgTys dc)
-    pure (MkDecl ks (map (MkCon [] []) cons))
+    cons <- forM (tyConDataCons tc) trCon
+    pure (MkDecl ks cons)
+
+{- | Translate a constructor: the kinds of its existential types, its
+equations and its fields, over the parameters and then the existentials
+(Note [Constructor telescopes] in "DHCore.Dep.Sig").
+-}
+trCon :: DataCon -> M Con
+trCon dc = do
+    let (univ, exs, eqSpec, theta, args, _) = dataConFullSig dc
+        env = map BVar (univ ++ exs)
+    unless (null theta) $ failM ("constructor with a constraint: " ++ pp dc)
+    when (any isCoVar exs) $ failM ("constructor with a coercion field: " ++ pp dc)
+    xks <- mapM (trKind . tyVarKind) exs
+    eqs <- forM eqSpec $ \eq -> MkEqn <$> trTy env (R.TyVarTy (eqSpecTyVar eq)) <*> trTy env (eqSpecType eq)
+    fs <- mapM (trTy env . R.scaledThing) args
+    pure (MkCon xks eqs fs)
 
 -- | Translate a coercion. Roles are not checked.
 trCo :: [Bnd] -> R.Coercion -> M Co
@@ -303,6 +317,7 @@ trCo env co = case co of
     R.SymCo c -> CoSym <$> trCo env c
     R.TransCo c1 c2 -> CoTrans <$> trCo env c1 <*> trCo env c2
     R.SubCo c -> trCo env c
+    R.SelCo (R.SelTyCon k _) c -> CoNth (nat k) <$> trCo env c
     R.CoVarCo cv -> case indexOf cv env of
         Just i -> pure (CoVar (nat i))
         Nothing -> failM ("free coercion variable: " ++ pp cv)
@@ -329,7 +344,8 @@ trExpr :: [Bnd] -> Core.CoreExpr -> M Expr
 trExpr env expr = case expr of
     Core.Var v
         | Just i <- indexOf v env -> pure (EVar (nat i))
-        | Just dc <- isDataConWorkId_maybe v -> trConApp env dc [] []
+        | Just dc <- isDataConWorkId_maybe v -> workerApp env dc [] [] []
+        | Just dc <- isDataConWrapId_maybe v -> wrapperApp env dc [] []
         | otherwise -> failM ("free or imported variable: " ++ pp v)
     Core.App{} -> trApp env expr
     Core.Lam b body
@@ -359,9 +375,13 @@ trExpr env expr = case expr of
     Core.Type t -> failM ("type in expression position: " ++ pp t)
     Core.Coercion co -> failM ("coercion in expression position: " ++ pp co)
   where
-    retainedAlt (Core.Alt (Core.DataAlt _) bs _) = case reverse bs of
-        co : _ -> isCoVar co
-        [] -> False
+    -- A retained match binds one coercion after the binders of the
+    -- constructor (its existentials, equation coercions and fields).
+    retainedAlt (Core.Alt (Core.DataAlt dc) bs _) =
+        let (_, exs, eqSpec, _, args, _) = dataConFullSig dc
+         in case reverse bs of
+                co : _ -> isCoVar co && length bs == length exs + length eqSpec + length args + 1
+                [] -> False
     retainedAlt _ = False
 
 -- | Translate an application spine.
@@ -370,10 +390,18 @@ trApp env expr = case Core.collectArgs expr of
     (Core.Var v, args)
         | Nothing <- indexOf v env
         , Just dc <- isDataConWorkId_maybe v -> do
+            let (tyArgs, rest) = span isTypeArg args
+                (coArgs, valArgs) = span isCoArg rest
+            ts <- mapM typeArg tyArgs
+            kos <- mapM coArg coArgs
+            es <- mapM (trExpr env) valArgs
+            workerApp env dc ts kos es
+        | Nothing <- indexOf v env
+        , Just dc <- isDataConWrapId_maybe v -> do
             let (tyArgs, valArgs) = span isTypeArg args
             ts <- mapM typeArg tyArgs
             es <- mapM (trExpr env) valArgs
-            trConApp env dc ts es
+            wrapperApp env dc ts es
     (f, args) -> do
         f' <- trExpr env f
         go f' f args
@@ -382,6 +410,10 @@ trApp env expr = case Core.collectArgs expr of
     isTypeArg _ = False
     typeArg (Core.Type t) = pure t
     typeArg _ = failM "expected a type argument"
+    isCoArg (Core.Coercion _) = True
+    isCoArg _ = False
+    coArg (Core.Coercion co) = pure co
+    coArg _ = failM "expected a coercion argument"
     go acc _ [] = pure acc
     go acc core (a : rest) = do
         acc' <- case a of
@@ -390,29 +422,63 @@ trApp env expr = case Core.collectArgs expr of
             _ -> EApp acc <$> trExpr env a
         go acc' (Core.App core a) rest
 
-{- | Translate a constructor application. A partial application becomes a
-lambda for each missing field.
+{- | Translate an application of a constructor worker: the parameter types
+and the existential types, a coercion for each equation, and the fields.
 -}
-trConApp :: [Bnd] -> DataCon -> [R.Type] -> [Expr] -> M Expr
-trConApp env dc tyArgs es = do
+workerApp :: [Bnd] -> DataCon -> [R.Type] -> [R.Coercion] -> [Expr] -> M Expr
+workerApp env dc tyArgs cos es = do
+    let (univ, exs, eqSpec, _, _, _) = dataConFullSig dc
+    unless (length tyArgs == length univ + length exs) $
+        failM ("constructor without all type arguments: " ++ pp dc)
+    unless (length cos == length eqSpec) $
+        failM ("constructor without all equation coercions: " ++ pp dc)
+    kos <- mapM (trCo env) cos
+    trConApp env dc tyArgs kos es
+
+{- | Translate an application of a constructor wrapper (@$WVCons@). It takes
+the type variables of the source signature. The worker gets the parameter
+types from the equation spec, and a reflexive coercion for each equation.
+-}
+wrapperApp :: [Bnd] -> DataCon -> [R.Type] -> [Expr] -> M Expr
+wrapperApp env dc tyArgs es = do
+    let (univ, exs, eqSpec, _, _, _) = dataConFullSig dc
+        user = dataConUserTyVars dc
+    unless (length tyArgs == length user) $
+        failM ("constructor wrapper without all type arguments: " ++ pp dc)
+    let subst = TySubst.zipTvSubst user tyArgs
+        param tv = case find ((== tv) . eqSpecTyVar) eqSpec of
+            Just eq -> TySubst.substTy subst (eqSpecType eq)
+            Nothing -> TySubst.substTy subst (R.TyVarTy tv)
+        workerTys = map param univ ++ map (TySubst.substTy subst . R.TyVarTy) exs
+    kos <- mapM (fmap CoRefl . trTy env . TySubst.substTy subst . eqSpecType) eqSpec
+    trConApp env dc workerTys kos es
+
+{- | Translate a constructor application, with the parameter types and the
+existential types. A partial application becomes a lambda for each missing
+field.
+-}
+trConApp :: [Bnd] -> DataCon -> [R.Type] -> [Co] -> [Expr] -> M Expr
+trConApp env dc tyArgs kos es = do
     let tc = dataConTyCon dc
+        nParams = length (dataConUnivTyVars dc)
     supportedTyCon tc
     d <- tyConIndex tc
-    unless (length tyArgs == length (dataConUnivTyVars dc)) $
-        failM ("constructor without all type arguments: " ++ pp dc)
     let fieldTys = map R.scaledThing (dataConInstOrigArgTys dc tyArgs)
     when (length es > length fieldTys) $ failM ("constructor with too many arguments: " ++ pp dc)
     let missing = drop (length es) fieldTys
         m = length missing
-    ts <- mapM (trTy env) tyArgs
-    let con =
+        shifted :: (Int -> a -> a) -> a -> a
+        shifted f x = iterate (f 0) x !! m
+    tys <- mapM (trTy env) tyArgs
+    let (ts, xs) = splitAt nParams tys
+        con =
             ECon
                 (nat d)
                 (nat (dataConTag dc - 1))
-                (map (\t -> iterate (shiftTy 0) t !! m) ts)
-                []
-                []
-                (map (\e -> iterate (shiftE 0) e !! m) es ++ [EVar (nat j) | j <- reverse [0 .. m - 1]])
+                (map (shifted (shiftTy . nat)) ts)
+                (map (shifted (shiftTy . nat)) xs)
+                (map (shifted (shiftCo . nat)) kos)
+                (map (shifted (shiftE . nat)) es ++ [EVar (nat j) | j <- reverse [0 .. m - 1]])
     lams env missing (const (pure con))
 
 {- | Lambdas over binders with the given GHC types, one binder at a time:
@@ -430,30 +496,88 @@ caseTyCon b = case splitTyConApp_maybe (idType b) of
 
 {- | Translate an ordinary case expression. The case binder becomes a
 @let@, as in "DHCore.Import", and each alternative becomes a function of
-its fields. A @DEFAULT@ alternative is expanded to each missing
-constructor.
+the existential types, the equations and the fields of its constructor. A
+@DEFAULT@ alternative is expanded to each missing constructor. An
+alternative that GHC omits becomes 'EAbsurd' when one of its equations
+relates two promoted constructors with different indices; otherwise the
+binding is outside the subset. See Note [Omitted alternatives] in
+"DHCore.Dep.Typing".
 -}
 trCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
 trCase env scrut b resTy alts = do
     (tc, tyArgs) <- caseTyCon b
     supportedTyCon tc
+    d <- tyConIndex tc
     bTy <- trTy env (idType b)
     scrut' <- trExpr env scrut
     let inner = BVar b : env
     r <- trTy inner resTy
-    alts' <- forM (tyConDataCons tc) $ \dc -> case findAlt dc alts of
-        Just (Core.Alt _ bs rhs) -> do
-            when (any isTyVar bs || any isCoVar bs) $ failM ("type or coercion binder in an alternative: " ++ pp dc)
-            fieldLams inner bs (\env' -> trExpr env' rhs)
-        Nothing -> case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
-            [rhs] -> lams inner (map R.scaledThing (dataConInstOrigArgTys dc tyArgs)) (\env' -> trExpr env' rhs)
-            _ -> failM ("no alternative for " ++ pp dc)
+    ts <- mapM (trTy inner) tyArgs
+    decl <- M (\s -> Right (fmap fst (Map.lookup d (stDecls s)), s))
+    cons <- case decl of
+        Just (MkDecl _ cs) -> pure cs
+        Nothing -> failM ("declaration in progress: " ++ pp tc)
+    alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon xks eqs fs) -> case findAlt dc alts of
+        Just (Core.Alt _ bs rhs) -> altLams inner bs (\env' -> trExpr env' rhs)
+        Nothing ->
+            let ty = galtTy xks eqs fs ts r
+             in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
+                    [rhs] -> defaultAlt inner (length xks) (length eqs) (length fs) ty (\env' -> trExpr env' rhs)
+                    _ -> absurdAlt dc (length xks) (length eqs) ty
     pure (ELet bTy scrut' (ECase (EVar 0) r alts'))
 
--- | Lambdas over the field binders of an alternative.
-fieldLams :: [Bnd] -> [Var] -> ([Bnd] -> M Expr) -> M Expr
-fieldLams env [] k = k env
-fieldLams env (x : xs) k = ELam <$> trTy env (varType x) <*> fieldLams (BVar x : env) xs k
+{- | Lambdas over the binders of an alternative: existential type variables,
+coercion variables and fields.
+-}
+altLams :: [Bnd] -> [Var] -> ([Bnd] -> M Expr) -> M Expr
+altLams env [] k = k env
+altLams env (x : xs) k
+    | isTyVar x = ETLam <$> trKind (tyVarKind x) <*> altLams (BVar x : env) xs k
+    | isCoVar x =
+        let Pair t1 t2 = coVarTypes x
+         in ECoLam <$> trTy env t1 <*> trTy env t2 <*> altLams (BVar x : env) xs k
+    | otherwise = ELam <$> trTy env (varType x) <*> altLams (BVar x : env) xs k
+
+{- | The expansion of a @DEFAULT@ alternative for a constructor with @nx@
+existentials, @ne@ equations and @nf@ fields: binders that follow the
+type @ty@ of the alternative ('galtTy').
+-}
+defaultAlt :: [Bnd] -> Int -> Int -> Int -> Ty -> ([Bnd] -> M Expr) -> M Expr
+defaultAlt env 0 0 0 _ k = k env
+defaultAlt env nx ne nf ty k = case (nx, ne, ty) of
+    (_, _, TAll kd b) | nx > 0 -> ETLam kd <$> defaultAlt (BAnon : env) (nx - 1) ne nf b k
+    (0, _, TCoArr t1 t2 b) | ne > 0 -> ECoLam t1 t2 <$> defaultAlt (BAnon : env) 0 (ne - 1) nf b k
+    (0, 0, TArr a b) | nf > 0 -> ELam a <$> defaultAlt (BAnon : env) 0 0 (nf - 1) b k
+    _ -> failM "importer bug: an alternative type does not match its constructor"
+
+{- | An omitted alternative: binders for the existentials and the equations,
+then 'EAbsurd'. Its coercion comes from the coercion variable of the first
+equation whose sides contain promoted constructors with different indices
+at the same position, by decomposition ('CoNth').
+-}
+absurdAlt :: DataCon -> Int -> Int -> Ty -> M Expr
+absurdAlt dc nx ne ty = go nx [] ty
+  where
+    go n sides t = case t of
+        TAll kd b | n > 0 -> ETLam kd <$> go (n - 1) sides b
+        TCoArr t1 t2 b | n == 0, length sides < ne -> ECoLam t1 t2 <$> go 0 (sides ++ [(t1, t2)]) b
+        _
+            | n == 0
+            , length sides == ne -> case [(m, f) | (m, (t1, t2)) <- zip [0 ..] sides, Just f <- [apartCo t1 t2]] of
+                (m, f) : _ -> pure (EAbsurd t (f (CoVar (nat (ne - 1 - m)))))
+                [] -> failM ("omitted alternative without a contradictory equation: " ++ pp dc)
+        _ -> failM "importer bug: an alternative type does not match its constructor"
+
+{- | A decomposition of a coercion between two types to a coercion between
+promoted constructors with different indices, if there is one.
+-}
+apartCo :: Ty -> Ty -> Maybe (Co -> Co)
+apartCo (TPro _ i ts) (TPro _ j us)
+    | i /= j = Just id
+    | otherwise = case [f . CoNth (nat k) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us), Just f <- [apartCo t u]] of
+        f : _ -> Just f
+        [] -> Nothing
+apartCo _ _ = Nothing
 
 -- | The alternative of a constructor.
 findAlt :: DataCon -> [Core.CoreAlt] -> Maybe Core.CoreAlt

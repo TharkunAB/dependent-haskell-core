@@ -1,9 +1,8 @@
 {-# LANGUAGE DependentTypes #-}
 
-{- | Dependent Core outside the subset of the second kernel: a GADT match
-binds equality coercions, a retained value of a type that is not an index
-datatype, and the cast between the two visibilities of a retained function
-('DepFunCo').
+{- | Dependent Core outside the subset of the second kernel: a retained
+value of a type that is not an index datatype, and the cast between the two
+visibilities of a retained function ('DepFunCo').
 -}
 module DepOutside where
 
@@ -14,14 +13,6 @@ data Tag (n :: Nat) = MkTag Bool
 tag :: foreach (n :: Nat) -> Tag n
 tag Z = MkTag True
 tag (S _) = MkTag False
-
-data Vec (n :: Nat) where
-    VNil :: Vec Z
-    VCons :: Bool -> Vec n -> Vec (S n)
-
--- | Outside the subset: a GADT.
-vhead :: Vec (S n) -> Bool
-vhead (VCons b _) = b
 
 data M = MkM (Maybe Nat)
 
