@@ -223,12 +223,20 @@ data Reflects g es is where
     RNil :: Reflects g [] []
     RCons :: Reflect g e i -> Reflects g es is -> Reflects g (e : es) (i : is)
 
--- | The typing judgment.
+{- | The typing judgment.
+
+The body type of an ordinary binder ('TyLam', 'TyLet' and 'TyCoApp') is in
+the context with the binder. The rule removes the binder from it with a
+substitution of 'junkTy': an ordinary variable or a coercion variable has no
+kind, so it does not occur in a well-kinded type, and the substitution only
+lowers the indices. A substitution, not a match with @shiftTy 0 b@, keeps
+the result type computable from the derivation.
+-}
 type HasType :: Sig -> List Entry -> Expr -> Ty -> Type
 data HasType sig g e a where
     TyVar :: LookupEntry g x (ETerm a) -> HasType sig g (EVar x) a
     TyVarR :: LookupEntry g x (ERet a) -> HasType sig g (EVar x) a
-    TyLam :: HasKind sig g a KType -> HasType sig (ETerm a : g) e (shiftTy Zero b) -> HasType sig g (ELam a e) (TArr a b)
+    TyLam :: HasKind sig g a KType -> HasType sig (ETerm a : g) e b -> HasType sig g (ELam a e) (TArr a (substTy Zero (TCon Zero []) b))
     TyLamR :: IdxDecl sig d -> HasType sig (ERet (TCon d []) : g) e b -> HasType sig g (ELamR (TCon d []) e) (TPi (TCon d []) b)
     TyApp :: HasType sig g f (TArr a b) -> HasType sig g e a -> HasType sig g (EApp f e) b
     TyAppR :: HasType sig g f (TPi a b) -> HasType sig g e a -> Reflect g e i -> HasType sig g (EApp f e) (substTy Zero i b)
@@ -268,8 +276,8 @@ data HasType sig g e a where
     TyLet ::
         HasKind sig g a KType ->
         HasType sig g e a ->
-        HasType sig (ETerm a : g) b (shiftTy Zero r) ->
-        HasType sig g (ELet a e b) r
+        HasType sig (ETerm a : g) b r ->
+        HasType sig g (ELet a e b) (substTy Zero (TCon Zero []) r)
     TyFix :: HasKind sig g a KType -> HasType sig (ETerm a : g) e (shiftTy Zero a) -> HasType sig g (EFix a e) a
 
 -- | Each expression has the type at its position.
