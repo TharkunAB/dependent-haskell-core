@@ -11,8 +11,9 @@ module DHCore.Dep.Run (
     eval (..),
 ) where
 
-import DHCore.Dep.Eval (Progress (..), Step, StepsTo (..), Value, progress)
+import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Preserve (preserve)
+import DHCore.Dep.Step (Step, StepsTo (..), Value)
 import DHCore.Dep.Syntax (Expr, Ty)
 import DHCore.Dep.Typing (HasType, Sig, WfSig)
 import Data.Nat.Dependent (Nat (..))
@@ -24,16 +25,16 @@ The parameters are in the order of their first use in the fields. In
 another order, a match on a constructor fails Core Lint
 (repros/RetainedFieldOrderLint.hs).
 -}
-data EvalResult (e :: Expr) (sig :: Sig) (a :: Ty) where
+data EvalResult (sig :: Sig) (e :: Expr) (a :: Ty) where
     -- | Evaluation reached a value.
     Evaluated ::
-        foreach (v :: Expr) -> StepsTo e v -> Value v -> HasType sig [] v a -> EvalResult e sig a
+        foreach (v :: Expr) -> StepsTo sig e v -> Value v -> HasType sig [] v a -> EvalResult sig e a
     -- | The fuel ran out.
     OutOfFuel ::
-        foreach (e' :: Expr) -> StepsTo e e' -> HasType sig [] e' a -> EvalResult e sig a
+        foreach (e' :: Expr) -> StepsTo sig e e' -> HasType sig [] e' a -> EvalResult sig e a
 
 -- | Add a first step to a result.
-consResult :: Step e e1 -> EvalResult e1 sig a -> EvalResult e sig a
+consResult :: Step sig e e1 -> EvalResult sig e1 a -> EvalResult sig e a
 consResult s (Evaluated v ss val d) = Evaluated v (StepsCons s ss) val d
 consResult s (OutOfFuel e' ss d) = OutOfFuel e' (StepsCons s ss) d
 
@@ -45,8 +46,8 @@ eval ::
     Nat ->
     foreach (e :: Expr) ->
     HasType sig [] e a ->
-    EvalResult e sig a
+    EvalResult sig e a
 eval _ _ Zero e d = OutOfFuel e StepsRefl d
-eval sig ws (Succ fuel) e d = case progress e d of
+eval sig ws (Succ fuel) e d = case progress sig e d of
     Done v -> Evaluated e StepsRefl v d
     Next e' s -> consResult s (eval sig ws fuel e' (preserve sig ws e d s))

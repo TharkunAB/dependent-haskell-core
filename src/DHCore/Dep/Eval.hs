@@ -1,22 +1,26 @@
 {-# LANGUAGE DependentTypes #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+-- A dependent case must list every constructor, also the ones that the types
+-- exclude, and GHC warns about these alternatives.
+{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
-{- | Call-by-name reduction and progress for the second kernel.
-
-See Note [Reduction in index-disciplined Core].
+{- | Progress for the second kernel: a closed typed expression is a value or
+takes a step. The step relation is in "DHCore.Dep.Step". The push of a cast
+into a constructor needs consistency ('DHCore.Dep.Complete.closedCon'): the
+right type of the coercion is a datatype type, and 'coRight' computes it.
 -}
 module DHCore.Dep.Eval (
-    ReflectE (..),
-    ReflectEs (..),
-    reflectToE (..),
-    Value (..),
-    Step (..),
-    StepsTo (..),
     Progress (..),
     progress (..),
 ) where
 
-import DHCore.Dep.Context (IsTy (..), IsTys (..), lookupUnique)
+import DHCore.Dep.Complete (closedCon)
+import DHCore.Dep.Consistency (JoinCon (..))
+import DHCore.Dep.Context
+import DHCore.Dep.Ends (coRight)
+import DHCore.Dep.Preserve (CoEndsOk (..), coEndsOk)
+import DHCore.Dep.Sig (lookupUnique)
+import DHCore.Dep.Step
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Kind (Type)
@@ -24,117 +28,47 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
-{- Note [Reduction in index-disciplined Core]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-The reduction is call by name, as in "DHCore.Eval", on closed expressions.
-A beta step substitutes with 'substE' and the replacements of Note
-[Substitution with three replacements] in "DHCore.Dep.Syntax": a retained
-beta step puts the index form of the argument into the types; an ordinary
-beta step, a @let@ and a @fix@ put 'junkTy' there, because an ordinary
-variable does not occur in types.
-
-A cast steps to its body: in a closed expression, its coercion relates two
-equal types ('DHCore.Dep.Meta.coClosed'). A retained match on a constructor
-tree applies the alternative to the fields and to the reflexive coercion of
-the tree. The scrutinee of a retained match is an index term, so in a closed
-expression it is already a constructor tree, and no rule reduces it.
-
-The rules write 'junkTy' and 'junkCo' out, so that the indices contain no
-top-level constant (repros/ConstantInRhsNotCertified).
+{- | A closed typed expression is a value or takes a step. The parameters are
+in the order of their first use in the fields
+(repros/RetainedFieldOrderLint.hs).
 -}
-
-{- | @ReflectE e i@: @e@ is an index term with index form @i@ (without a
-context).
--}
-type ReflectE :: Expr -> Ty -> Type
-data ReflectE e i where
-    REVar :: ReflectE (EVar x) (TVar x)
-    RECon :: ReflectEs es is -> ReflectE (ECon d j [] es) (TPro d j is)
-
--- | 'ReflectE' on each expression of a list.
-type ReflectEs :: List Expr -> List Ty -> Type
-data ReflectEs es is where
-    RENil :: ReflectEs [] []
-    RECons :: ReflectE e i -> ReflectEs es is -> ReflectEs (e : es) (i : is)
-
--- | Forget the context of an index term.
-reflectToE :: Reflect sig g e i d -> ReflectE e i
-reflectToE (RVar _) = REVar
-reflectToE (RCon _ _ rs) = RECon (reflectsToE rs)
-
--- | 'reflectToE' on each expression of a list.
-reflectsToE :: Reflects sig g es is fs -> ReflectEs es is
-reflectsToE RNil = RENil
-reflectsToE (RCons r rs) = RECons (reflectToE r) (reflectsToE rs)
-
--- | Closed values.
-type Value :: Expr -> Type
-data Value e where
-    VLam :: Value (ELam a b)
-    VLamR :: Value (ELamR a b)
-    VTLam :: Value (ETLam k b)
-    VCoLam :: Value (ECoLam t1 t2 b)
-    VCon :: Value (ECon d i ts es)
-
--- | One call-by-name step. See Note [Reduction in index-disciplined Core].
-type Step :: Expr -> Expr -> Type
-data Step e e' where
-    SBeta :: Step (EApp (ELam a b) e) (substE Zero (TCon Zero []) (CoRefl (TCon Zero [])) e b)
-    SBetaR :: ReflectE e i -> Step (EApp (ELamR a b) e) (substE Zero i (CoRefl (TCon Zero [])) e b)
-    STBeta :: Step (ETApp (ETLam k b) t) (substE Zero t (CoRefl (TCon Zero [])) (EVar Zero) b)
-    SCoBeta :: Step (ECoApp (ECoLam t1 t2 b) co) (substE Zero (TCon Zero []) co (EVar Zero) b)
-    SCast :: Step (ECast e co) e
-    SAppL :: Step f f' -> Step (EApp f e) (EApp f' e)
-    STAppL :: Step e e' -> Step (ETApp e t) (ETApp e' t)
-    SCoAppL :: Step f f' -> Step (ECoApp f co) (ECoApp f' co)
-    SCase :: Lookup alts i alt -> Step (ECase (ECon d i ts es) r alts) (applyArgs alt es)
-    SCaseScrut :: Step e e' -> Step (ECase e r alts) (ECase e' r alts)
-    SCaseR ::
-        Lookup alts j alt ->
-        ReflectEs es is ->
-        Step (ECaseR (ECon d j [] es) r alts) (ECoApp (applyArgs alt es) (CoRefl (TPro d j is)))
-    SLet :: Step (ELet a e b) (substE Zero (TCon Zero []) (CoRefl (TCon Zero [])) e b)
-    SFix :: Step (EFix a e) (substE Zero (TCon Zero []) (CoRefl (TCon Zero [])) (EFix a e) e)
-
--- | The reflexive and transitive closure of 'Step'.
-type StepsTo :: Expr -> Expr -> Type
-data StepsTo e e' where
-    StepsRefl :: StepsTo e e
-    StepsCons :: Step e e1 -> StepsTo e1 e2 -> StepsTo e e2
-
--- | A closed typed expression is a value or takes a step.
-data Progress (e :: Expr) where
-    Done :: Value e -> Progress e
-    Next :: foreach (e' :: Expr) -> Step e e' -> Progress e
+data Progress (sig :: Sig) (e :: Expr) where
+    Done :: Value e -> Progress sig e
+    Next :: foreach (e' :: Expr) -> Step sig e e' -> Progress sig e
 
 -- | Progress for closed well-typed expressions.
-progress :: forall sig a. foreach (e :: Expr) -> HasType sig [] e a -> Progress e
-progress (EVar _) (TyVar l) = case l of {}
-progress (EVar _) (TyVarR l) = case l of {}
-progress (ELam _ _) _ = Done VLam
-progress (ELamR _ _) _ = Done VLamR
-progress (ETLam _ _) _ = Done VTLam
-progress (ECoLam _ _ _) _ = Done VCoLam
-progress (ECon _ _ _ _) _ = Done VCon
-progress (EApp f e) (TyApp df _) = case progress f df of
+progress :: forall a. foreach (sig :: Sig) (e :: Expr) -> HasType sig [] e a -> Progress sig e
+progress _ (EVar _) (TyVar l) = case l of {}
+progress _ (EVar _) (TyVarR l) = case l of {}
+progress _ (ELam _ _) _ = Done VLam
+progress _ (ELamR _ _) _ = Done VLamR
+progress _ (ETLam _ _) _ = Done VTLam
+progress _ (ECoLam _ _ _) _ = Done VCoLam
+progress _ (ECon _ _ _ _) _ = Done VCon
+progress sig (EApp f e) (TyApp df _) = case progress sig f df of
     Next f' s -> Next (EApp f' e) (SAppL s)
     Done v -> appStep f e v df
-progress (EApp f e) (TyAppR df re) = case progress f df of
+progress sig (EApp f e) (TyAppR df _) = case progress sig f df of
     Next f' s -> Next (EApp f' e) (SAppL s)
-    Done v -> appStepR f e v df (reflectToE re)
-progress (ETApp e t) (TyTApp de _) = case progress e de of
+    Done v -> appStepR f e v df
+progress sig (ETApp e t) (TyTApp de _) = case progress sig e de of
     Next e' s -> Next (ETApp e' t) (STAppL s)
     Done v -> tappStep e t v de
-progress (ECoApp f co) (TyCoApp df _) = case progress f df of
+progress sig (ECoApp f co) (TyCoApp df _) = case progress sig f df of
     Next f' s -> Next (ECoApp f' co) (SCoAppL s)
     Done v -> coappStep f co v df
-progress (ECast e _) _ = Next e SCast
-progress (ECase e r alts) (TyCase de l _ _ ok) = case progress e de of
+progress sig (ECast e co) (TyCast de dco _) = case progress sig e de of
+    Next e' s -> Next (ECast e' co) (SCastCong s)
+    Done v -> castStep sig e co v de dco
+progress sig (ECase e r alts) (TyCase de l _ _ ok) = case progress sig e de of
     Next e' s -> Next (ECase e' r alts) (SCaseScrut s)
     Done v -> caseStep e r alts v de l ok
-progress (ECaseR e r alts) (TyCaseR re _ l _ ok) = caseRStep e r alts l re ok
-progress (ELet _ e b) _ = Next (substE Zero (TCon Zero []) (CoRefl (TCon Zero [])) e b) SLet
-progress (EFix a e) _ = Next (substE Zero (TCon Zero []) (CoRefl (TCon Zero [])) (EFix a e) e) SFix
+progress sig (ECaseR i e co r alts) (TyCaseR de _ _ _ l _ ok) = case progress sig e de of
+    Next e' s -> Next (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut s)
+    Done v -> caseRStep i e co r alts v de l ok
+progress _ (ELet _ e b) _ = Next (substE Zero (termRepl e) b) SLet
+progress _ (EFix a e) _ = Next (substE Zero (termRepl (EFix a e)) e) SFix
+progress _ (ETy _) d = case d of {}
 
 -- | Canonical forms at an ordinary function type.
 appStep ::
@@ -142,8 +76,8 @@ appStep ::
     foreach (f :: Expr) (e :: Expr) ->
     Value f ->
     HasType sig [] f (TArr a b) ->
-    Progress (EApp f e)
-appStep (ELam _ body) e VLam _ = Next (substE Zero (TCon Zero []) (CoRefl (TCon Zero [])) e body) SBeta
+    Progress sig (EApp f e)
+appStep (ELam _ body) e VLam _ = Next (substE Zero (termRepl e) body) SBeta
 appStep (ELamR _ _) _ VLamR d = case d of {}
 appStep (ETLam _ _) _ VTLam d = case d of {}
 appStep (ECoLam _ _ _) _ VCoLam d = case d of {}
@@ -151,18 +85,16 @@ appStep (ECon _ _ _ _) _ VCon d = case d of {}
 
 -- | Canonical forms at a dependent function type.
 appStepR ::
-    forall sig a b i.
+    forall sig a b.
     foreach (f :: Expr) (e :: Expr) ->
     Value f ->
     HasType sig [] f (TPi a b) ->
-    ReflectE e i ->
-    Progress (EApp f e)
-appStepR (ELamR _ body) e VLamR _ re = case reflectEVal e re of
-    IsTy i -> Next (substE Zero i (CoRefl (TCon Zero [])) e body) (SBetaR re)
-appStepR (ELam _ _) _ VLam d _ = case d of {}
-appStepR (ETLam _ _) _ VTLam d _ = case d of {}
-appStepR (ECoLam _ _ _) _ VCoLam d _ = case d of {}
-appStepR (ECon _ _ _ _) _ VCon d _ = case d of {}
+    Progress sig (EApp f e)
+appStepR (ELamR _ body) e VLamR _ = Next (substE Zero (termRepl e) body) SBetaR
+appStepR (ELam _ _) _ VLam d = case d of {}
+appStepR (ETLam _ _) _ VTLam d = case d of {}
+appStepR (ECoLam _ _ _) _ VCoLam d = case d of {}
+appStepR (ECon _ _ _ _) _ VCon d = case d of {}
 
 -- | Canonical forms at a universal type.
 tappStep ::
@@ -170,8 +102,8 @@ tappStep ::
     foreach (e :: Expr) (t :: Ty) ->
     Value e ->
     HasType sig [] e (TAll k b) ->
-    Progress (ETApp e t)
-tappStep (ETLam _ body) t VTLam _ = Next (substE Zero t (CoRefl (TCon Zero [])) (EVar Zero) body) STBeta
+    Progress sig (ETApp e t)
+tappStep (ETLam _ body) t VTLam _ = Next (substE Zero (typeRepl t) body) STBeta
 tappStep (ELam _ _) _ VLam d = case d of {}
 tappStep (ELamR _ _) _ VLamR d = case d of {}
 tappStep (ECoLam _ _ _) _ VCoLam d = case d of {}
@@ -183,12 +115,65 @@ coappStep ::
     foreach (f :: Expr) (co :: Co) ->
     Value f ->
     HasType sig [] f (TCoArr t1 t2 b) ->
-    Progress (ECoApp f co)
-coappStep (ECoLam _ _ body) co VCoLam _ = Next (substE Zero (TCon Zero []) co (EVar Zero) body) SCoBeta
+    Progress sig (ECoApp f co)
+coappStep (ECoLam _ _ body) co VCoLam _ = Next (substE Zero (coerRepl co) body) SCoBeta
 coappStep (ELam _ _) _ VLam d = case d of {}
 coappStep (ELamR _ _) _ VLamR d = case d of {}
 coappStep (ETLam _ _) _ VTLam d = case d of {}
 coappStep (ECon _ _ _ _) _ VCon d = case d of {}
+
+{- | A cast of a value: a lambda loses the cast, and a constructor takes the
+cast into its fields.
+-}
+castStep ::
+    forall t1 t2.
+    foreach (sig :: Sig) (v :: Expr) (co :: Co) ->
+    Value v ->
+    HasType sig [] v t1 ->
+    CoHas sig [] co t1 t2 ->
+    Progress sig (ECast v co)
+castStep _ (ELam a b) _ VLam _ _ = Next (ELam a b) (SCastLam LVLam)
+castStep _ (ELamR a b) _ VLamR _ _ = Next (ELamR a b) (SCastLam LVLamR)
+castStep _ (ETLam k b) _ VTLam _ _ = Next (ETLam k b) (SCastLam LVTLam)
+castStep _ (ECoLam t1 t2 b) _ VCoLam _ _ = Next (ECoLam t1 t2 b) (SCastLam LVCoLam)
+castStep sig (ECon d j _ es) co VCon TyCon{} dco = case coEnds sig [] co dco of
+    IsTy2 _ u2 -> case coEndsOk dco of
+        CoEndsOk _ eq -> pushStep d j es co u2 eq (conOf (closedCon co dco))
+castStep _ (EVar _) _ v _ _ = case v of {}
+castStep _ (EApp _ _) _ v _ _ = case v of {}
+castStep _ (ETApp _ _) _ v _ _ = case v of {}
+castStep _ (ECoApp _ _) _ v _ _ = case v of {}
+castStep _ (ECast _ _) _ v _ _ = case v of {}
+castStep _ (ECase _ _ _) _ v _ _ = case v of {}
+castStep _ (ECaseR _ _ _ _ _) _ v _ _ = case v of {}
+castStep _ (ELet _ _ _) _ v _ _ = case v of {}
+castStep _ (EFix _ _) _ v _ _ = case v of {}
+castStep _ (ETy _) _ v _ _ = case v of {}
+
+-- | The right type of a coercion from a datatype type is a datatype type.
+type IsCon :: Nat -> Ty -> Type
+data IsCon d t where
+    IsCon :: IsCon d (TCon d ts)
+
+-- | See 'IsCon'.
+conOf :: JoinCon sig d ts t -> IsCon d t
+conOf (JoinCon _) = IsCon
+
+-- | The push of a cast into a constructor, at the computed right type.
+pushStep ::
+    forall sig ts.
+    foreach (d :: Nat) (j :: Nat) (es :: List Expr) (co :: Co) (u :: Ty) ->
+    coRight sig co :~: Just u ->
+    IsCon d u ->
+    Progress sig (ECast (ECon d j ts es) co)
+pushStep d j es co (TCon _ ts') eq IsCon = Next (ECon d j ts' (pushFields j co Zero es)) (SPush eq)
+pushStep _ _ _ _ (TVar _) _ ic = case ic of {}
+pushStep _ _ _ _ (TArr _ _) _ ic = case ic of {}
+pushStep _ _ _ _ (TAll _ _) _ ic = case ic of {}
+pushStep _ _ _ _ (TPi _ _) _ ic = case ic of {}
+pushStep _ _ _ _ (TCoArr _ _ _) _ ic = case ic of {}
+pushStep _ _ _ _ (TPro _ _ _) _ ic = case ic of {}
+pushStep _ _ _ _ (TTm _) _ ic = case ic of {}
 
 {- | Canonical forms at a datatype: an ordinary match takes the alternative
 of the constructor.
@@ -200,7 +185,7 @@ caseStep ::
     HasType sig g e (TCon d ts) ->
     Lookup sig d (MkDecl ks cs) ->
     AltsOk sig g alts cs ts r ->
-    Progress (ECase e r alts)
+    Progress sig (ECase e r alts)
 caseStep (ECon _ _ _ es) _ alts VCon (TyCon l' lc _ _) l ok = case lookupUnique l l' of
     Refl -> case pickAlt alts ok lc of
         Picked alt la -> Next (applyArgs alt es) (SCase la)
@@ -209,21 +194,35 @@ caseStep (ELamR _ _) _ _ VLamR d _ _ = case d of {}
 caseStep (ETLam _ _) _ _ VTLam d _ _ = case d of {}
 caseStep (ECoLam _ _ _) _ _ VCoLam d _ _ = case d of {}
 
-{- | A retained match on a closed index term: the term is a constructor
-tree, so the match takes the alternative of its constructor.
+{- | Canonical forms at an index datatype: a retained match takes the
+alternative of the constructor.
 -}
 caseRStep ::
-    forall sig d cs i r0 j0 g.
-    foreach (e :: Expr) (r :: Ty) (alts :: List Expr) ->
+    forall sig d cs j0 g.
+    foreach (i :: Ty) (e :: Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
+    Value e ->
+    HasType sig g e (TCon d []) ->
     Lookup sig d (MkDecl [] cs) ->
-    Reflect sig [] e i d ->
-    AltsROk sig g alts cs i d j0 r0 ->
-    Progress (ECaseR e r alts)
-caseRStep (ECon d j _ es) _ alts l (RCon l' lc rs) ok = case lookupUnique l l' of
+    AltsROk sig g alts cs i d j0 r ->
+    Progress sig (ECaseR i e co r alts)
+caseRStep i (ECon d j [] es) co r alts VCon (TyCon l' lc _ _) l ok = case lookupUnique l l' of
     Refl -> case pickAltR alts ok lc of
-        Picked alt la -> case reflectEsVal es (reflectsToE rs) of
-            IsTys is -> Next (ECoApp (applyArgs alt es) (CoRefl (TPro d j is))) (SCaseR la (reflectsToE rs))
-caseRStep (EVar _) _ _ _ (RVar l) _ = case l of {}
+        Picked alt la -> Next (ECoApp (applyArgs alt es) co) (SCaseR la)
+caseRStep _ (ECon _ _ (_ : _) _) _ _ _ VCon d _ _ = case d of {}
+caseRStep _ (ELam _ _) _ _ _ VLam d _ _ = case d of {}
+caseRStep _ (ELamR _ _) _ _ _ VLamR d _ _ = case d of {}
+caseRStep _ (ETLam _ _) _ _ _ VTLam d _ _ = case d of {}
+caseRStep _ (ECoLam _ _ _) _ _ _ VCoLam d _ _ = case d of {}
+caseRStep _ (EVar _) _ _ _ v _ _ _ = case v of {}
+caseRStep _ (EApp _ _) _ _ _ v _ _ _ = case v of {}
+caseRStep _ (ETApp _ _) _ _ _ v _ _ _ = case v of {}
+caseRStep _ (ECoApp _ _) _ _ _ v _ _ _ = case v of {}
+caseRStep _ (ECast _ _) _ _ _ v _ _ _ = case v of {}
+caseRStep _ (ECase _ _ _) _ _ _ v _ _ _ = case v of {}
+caseRStep _ (ECaseR _ _ _ _ _) _ _ _ v _ _ _ = case v of {}
+caseRStep _ (ELet _ _ _) _ _ _ v _ _ _ = case v of {}
+caseRStep _ (EFix _ _) _ _ _ v _ _ _ = case v of {}
+caseRStep _ (ETy _) _ _ _ v _ _ _ = case v of {}
 
 -- | An alternative at a known position.
 data Picked (alts :: List Expr) (i :: Nat) where
@@ -252,16 +251,3 @@ pickAltR [] AltsRNil lc = case lc of {}
 pickAltR (alt : _) (AltsRCons _ _) Here = Picked alt Here
 pickAltR (_ : alts) (AltsRCons _ ok) (There lc) = case pickAltR alts ok lc of
     Picked a la -> Picked a (There la)
-
--- | The index form of an index term, as a retained value.
-reflectEVal :: foreach (e :: Expr) -> ReflectE e i -> IsTy i
-reflectEVal (EVar x) REVar = IsTy (TVar x)
-reflectEVal (ECon d j _ es) (RECon rs) = case reflectEsVal es rs of
-    IsTys is -> IsTy (TPro d j is)
-
--- | 'reflectEVal' on each expression of a list.
-reflectEsVal :: foreach (es :: List Expr) -> ReflectEs es is -> IsTys is
-reflectEsVal [] RENil = IsTys []
-reflectEsVal (e : es) (RECons r rs) = case reflectEVal e r of
-    IsTy i -> case reflectEsVal es rs of
-        IsTys is -> IsTys (i : is)

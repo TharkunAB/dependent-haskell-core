@@ -12,13 +12,10 @@ section 5.9) and the removal of a cast from a lambda use consistency
 -}
 module DHCore.Dep.Preserve (
     CoEndsOk (..),
-    coEndsOk,
-    lamRigid,
-    stepReflect,
-    Picked (..),
-    pickAlt,
-    pickAltR,
-    preserve,
+    coEndsOk (..),
+    lamRigid (..),
+    stepReflect (..),
+    preserve (..),
 ) where
 
 import DHCore.Dep.Complete (closedCon, closedFun)
@@ -272,25 +269,6 @@ applyArgsTyping ::
     HasType sig g (applyArgs f es) r
 applyArgsTyping d ArgsNil = d
 applyArgsTyping d (ArgsCons a as) = applyArgsTyping (TyApp d a) as
-
--- | An alternative at a position.
-type Picked :: List Expr -> Nat -> Type
-data Picked alts i where
-    Picked :: Lookup alts i alt -> Picked alts i
-
--- | A typed ordinary match has an alternative for each constructor.
-pickAlt :: AltsOk sig g alts cs ts r -> Lookup cs i fs -> Picked alts i
-pickAlt AltsNil lc = case lc of {}
-pickAlt (AltsCons _ _) Here = Picked Here
-pickAlt (AltsCons _ ok) (There lc) = case pickAlt ok lc of
-    Picked la -> Picked (There la)
-
--- | A typed retained match has an alternative for each constructor.
-pickAltR :: AltsROk sig g alts cs i d j r -> Lookup cs n fs -> Picked alts n
-pickAltR AltsRNil lc = case lc of {}
-pickAltR (AltsRCons _ _) Here = Picked Here
-pickAltR (AltsRCons _ ok) (There lc) = case pickAltR ok lc of
-    Picked la -> Picked (There la)
 
 -- | Preservation: a step keeps the type of a closed expression.
 preserve ::
