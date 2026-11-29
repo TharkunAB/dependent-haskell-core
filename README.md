@@ -94,6 +94,12 @@ occur in types, and the argument of a retained function and the scrutinee
 of a retained match are index terms. PLAN.md explains the fragment and the
 open question about the rest of the Core of the fork.
 
+The totality caveat below applies to the second kernel too. Its checker
+returns `Just` only after the checks of all premises returned `Just`, and
+builds the derivation from their results, but its tests do not force the
+derivations as the tests of the first kernel do. The second kernel has no
+compile-time tests yet (as `test/Static.hs` for the first kernel).
+
 The typing and reduction rules use term functions in their indices: the
 rule for type application gives the type `instTy b t`, and the beta rule
 gives the expression `substE 0 e b`. GHC certifies these functions as source
