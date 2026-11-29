@@ -150,8 +150,8 @@ have no axioms. Then a coercion in an empty context relates two equal types
 in a closed term: a match substitutes `CoRefl` for the coercion of its
 alternative. This avoids the push rules of System FC. `Sub` is the identity
 while there are no newtypes. Slice 1b adds reduction to equality, so it
-replaces cast removal by the push rules and the lemma by consistency. The
-plan does not yet fix whether slice 1b comes before or after slice 2.
+replaces cast removal by the push rules and the lemma by consistency.
+Slice 1b comes before slice 2.
 
 **Checker.** `synth` returns a derivation, so it is sound by construction.
 Completeness (a refutation of all derivations) is deferred: it needs
@@ -248,81 +248,145 @@ typed evaluator and a checker. Changes from the plan above:
 ## Slice 1b: arbitrary expressions in types
 
 This slice follows Pico (Eisenberg's thesis, chapter 5), with the section
-and lemma numbers of the thesis.
+and lemma numbers of the thesis. It comes next, before slice 2. If its proof
+stalls, PLAN.md records where, and slice 2 follows under the cast removal of
+slice 1.
 
-**Syntax and judgments.**
+**Acceptance case.** `tagDouble` of `importer/examples/DepOutside.hs`: a
+retained call with a computed argument, `tag (double n)`, which the -O0
+Core of the fork inlines to a lambda applied to `double n`. Its case binder
+has the type `Tag (T:double n)`: the importer translates an application of
+the source-table family of a function `f` of the module to the call of `f`,
+so this case needs no normaliser for the family (slice 3 adds the
+equations). `callComputed` and `fieldTag` (above) are also targets.
 
-* A type form `TTm e`: the type-level form of an arbitrary expression `e`
-  of an index datatype. The index terms keep their structural forms (`TVar`
-  and `TPro`). `Reflect` gets one more rule: any expression `e` with
-  `HasType sig g e (TCon d [])` has the form `TTm e`. Kinding and typing
-  then depend on each other, as in Pico, where types and terms are one
-  syntax (section 5.2).
-* An ordinary variable can then occur in a type, inside `TTm`, so the rules
-  `TyLam`, `TyLet` and `TyCoApp` lose the lowering by a junk substitution,
-  and the result type of a beta step substitutes the argument into the
-  types (section 5.7.2).
-* Equality includes beta reduction (section 5.8.7): a coercion form for a
-  reduction step of an expression in a type, with congruence.
+**Syntax.**
 
-**Reduction.** A closed coercion no longer relates equal types, so cast
-removal is not type-correct. The steps become those of Pico: a cast of a
-value moves into the value with the push rules (section 5.7.4), and a
-retained match evaluates its scrutinee, then gives the alternative the
-coercion from the scrutinee to the constructor tree that it reduced to.
+* A type form `TTm e`: an expression `e` of an index datatype in a type,
+  when `e` is not an index term. Index terms keep their forms (`TVar` for a
+  variable, `TPro` for a constructor tree), and `reflect` gives the
+  canonical form of every expression (`TTm e` for the others). A
+  substitution keeps canonical forms when its type replacement is the
+  `reflect` of its expression replacement.
+* `substTy` gets the coercion and expression replacements too, because a
+  type can contain an expression. The commutation lemmas of types then need
+  the same lemmas for expressions and coercions; the three sorts are
+  mutually recursive.
+* The junk replacements are closed, so that shift and substitution keep
+  them: `TCon 0 []`, `CoRefl (TCon 0 [])` and `ECon 0 0 [] []` (slice 1 uses
+  `EVar 0` for the expression).
+* Coercions: `CoStep e e'` relates `TTm e` and `reflect e'` when `e` takes a
+  step, as in Pico, where equality includes beta reduction (section
+  5.8.7). The step relation moves before the judgments, and its derivations
+  are stable under shift and substitution (a lemma, from the commutation
+  lemmas), because the alternative of a match gets a coercion that can
+  contain `CoStep` and moves under binders. `CoNth k co` decomposes a
+  coercion between two applications of the same datatype or promoted
+  constructor (section 5.8.6, "Equality can be decomposed"); slice 2 uses it
+  for GADTs. `CoField j k co` relates the field types `k` of constructor `j`
+  at the two type arguments of `co`; it is the analogue of Pico's
+  `build_kpush_co` (section 5.9), and its rule reads the field type from the
+  signature. GHC does not produce these three forms: only the reduction
+  makes them.
+* A retained match `ECaseR i e co r alts` carries the index `i` against
+  which its alternatives are typed, and a coercion `co : i ~ reflect e`. The
+  importer and the checker give `i = reflect e` and `co = CoRefl i`. A step
+  of the scrutinee extends the coercion with `CoStep`, and the match on a
+  constructor tree gives `co` to the alternative.
 
-**Proof.** Preservation follows appendix C.9; the substitution lemma
-extends to expressions inside types (appendix C.6). The thesis names one
-hard case of preservation: `S_KPush` (section 5.9), the push rule for a
-`case` whose scrutinee is a constructor value under a cast. It moves the
-cast into the fields with the coercions of `build_kpush_co`, without the
-lifting lemma of earlier System FC proofs. Slice 1b needs it for `ECase`
-and `ECaseR`. Progress (appendix C.11) needs consistency (section 5.10,
-appendix C.10):
+  This differs from Pico. Pico types an alternative against the scrutinee
+  `τ0` (rule `Alt_Match`, section 5.6.5 and appendix B.2), and the step
+  `S_Case_Cong` (section 5.7.3) changes the scrutinee but not the
+  alternatives, whose types mention `τ0`. The preservation proof treats
+  `S_Case_Cong` "by induction" (appendix C.9), which does not account for
+  the alternatives. We have not found where the thesis handles this; the
+  explicit coercion avoids the question.
 
-* Lemma C.74 (Consistency): a coercion in a context of only irrelevant
-  type variables relates compatible types (Figure 5.16, section 5.10.1).
-  It replaces "a coercion in an empty context relates equal types".
-* A parallel rewrite relation on types (section 5.10.2), with the
-  substitution lemma C.51.
-* Confluence of the rewrite relation, from the local diamond lemma C.54
-  (section 5.10.2.2).
-* Completeness (section 5.10.3, Lemma C.62): the two types of a coercion
-  are joinable under the rewrite relation. The case for transitivity uses
-  confluence.
-* From completeness to consistency (section 5.10.4): joinable types are
-  compatible (Lemma C.72), also after erasure of coercions (Lemma C.73).
+**Judgments.** Any variable of an index datatype type can occur in a type,
+and `TTm e` has kind `KIdx d` when `e` has the type `TCon d []`, so kinding
+and typing depend on each other, as in Pico (section 5.2). `Reflect` gets a
+rule for any expression with its form `TTm e`. The rules `TyLam` and
+`TyLet` get a premise that the body type does not mention the binder (GHC
+gives the lambda a `DepFunTy` otherwise, and the importer uses `ELamR`);
+`TyCoApp` substitutes the coercion argument into the body type, because an
+expression in a type can mention a coercion variable. The kinds of field
+types stay first order: a parameter occurs only as a field or as an
+argument of a datatype or a promoted constructor (this keeps the lifting of
+a coercion through a field type to `CoCon` and `CoPro`; newtypes and slice
+5 lift it).
 
-Pico has no roles (section 5.1.4), and the coercions of this slice are
-nominal, so the proof does not need roles.
+**Reduction.** The steps of slice 1 stay, with these changes. A beta step,
+a `let` and a `fix` put `reflect` of the argument into the types, also for
+an ordinary binder, because any variable of an index datatype type can now
+occur in a type. A cast of a lambda, a type lambda or a coercion lambda steps
+to its body, as in slice 1. A cast of a constructor value moves into the
+fields (`S_KPush`, section 5.9): `ECast (ECon d j ts es) co` steps to
+`ECon d j ts' es'`, where `ts'` are the arguments of the right type of `co`
+(a function on closed coercions, which agrees with the coercion judgment)
+and field `k` is cast with `CoField j k co`. The three cast steps are
+disjoint, so the step relation stays deterministic. A retained match steps
+its scrutinee (`S_Case_Cong`) and extends its coercion. The pushed fields
+need the kinding of the field types at `ts'`: an instantiation lemma for
+`substParams`.
 
-**What changes in slice 1.** The syntax and the judgments `HasKind`,
-`CoHas` and `Reflect` stay; `Reflect` and the kinding get new rules. These
-parts of slice 1 assume the restriction and change:
+**Consistency.** Progress needs consistency (section 5.10): a closed
+coercion relates compatible types (Lemma C.74 and Figure 5.16; the context
+of C.74 has only irrelevant type variables, and ours is empty). The proof
+follows the structure of section 5.10, simplified for the coercions of this
+kernel, which have no axioms, no kind coercions and no congruence under
+binders:
 
-* the junk type replacement of the beta, `let` and `fix` steps (`SBeta`,
-  `SLet`, `SFix`): the replacement becomes the type form of the argument;
-* the lowering of the body type in `TyLam`, `TyLet` and `TyCoApp`, and the
-  non-binding arrow `TArr`: the result type of an ordinary function can
-  mention its binder, so every binder needs a binding function type, as in
-  Pico, where each binder of a function type has a relevance annotation
-  (section 5.3);
-* the step `SCast` and the lemma `coClosed`: push rules and consistency
-  (above);
-* the weakening and substitution lemmas and `preserve`, for these rules.
+* The rewrite relation (section 5.10.2): a step of the expression of a
+  `TTm` at a position that the congruences `CoCon` and `CoPro` reach. The
+  step relation is deterministic, and two positions are equal or disjoint,
+  so the relation has the diamond property and is confluent. This replaces
+  the parallel rewrite relation of the thesis and its local diamond lemma
+  (Lemma C.54).
+* Completeness (section 5.10.3, Lemma C.62): the two types of a closed
+  coercion are joinable under the rewrite relation. The cases for
+  transitivity and for `CoNth` use confluence.
+* From completeness to consistency (section 5.10.4, Lemma C.72): the
+  rewrite relation keeps the head of every type except `TTm`, so joinable
+  types with heads have the same head; a type without a position (a
+  function type) is joinable only with itself. Thus a closed coercion from
+  a function type relates equal types, and a closed coercion between
+  datatype types relates the same datatype, with joinable arguments.
 
-**Importer.** After this slice the importer accepts lazy Core: a computed
-argument of a retained function (`callComputed`), a binder that occurs in a
-type of the body under an ordinary arrow, and a field that occurs in a type
-(`fieldTag`). `tagDouble` of `importer/examples/DepOutside.hs` also needs
-slice 3: its case binder has the type `Tag (T:double n)`, a source-table
-family. Calls of retained function variables in types (`TermAppTy`) stay
-opaque, as in slice 4.
+**Proof.** Preservation follows appendix C.9, with the substitution lemma
+for expressions inside types (appendix C.6) and the `S_KPush` case (the one
+hard case of the thesis, section 5.10). Progress follows appendix C.11 with
+the consistency lemma. Pico has no roles (section 5.1.4), and the
+coercions of this slice are nominal.
 
-**Size and stop rule.** The consistency proof (about 15 pages in appendix
-C.10) and `S_KPush` are the largest parts. The stop rule of slice 1 applies: if
-consistency does not close, the slice stops with a written plan, and the
-kernel of slice 1 stays as it is.
+**What changes in slice 1.** The judgments and the steps change as
+described above; the lemmas of slice 1 get the new cases. In particular:
+the representation of retained matches; the junk values; the type
+replacements of `SBeta`, `SLet`, `SFix` and of the substitution base cases;
+the lowering in `TyLam`, `TyLet` and `TyCoApp`; the step `SCast` and the
+lemma `coClosed` (replaced by consistency); the variable rules of kinding;
+and the place of the step relation in the module order.
+
+**Order and stop rule.** Risk first. With the simplified coercions,
+consistency is a small proof; the cost and the compiler risk are in the
+source tables of three mutually recursive sorts and in the commutation
+lemmas across them.
+
+1. The syntax with `TTm`, `CoStep`, `CoNth` and `CoField`, the closed junk
+   values, the substitution functions with three replacements in all sorts,
+   and a check that each function gets a source table. Then one
+   commutation family (`substSubst`) end to end for the three sorts. This is
+   the first checkpoint: if it does not close, the slice stops here with a
+   written plan, and slice 2 follows under cast removal.
+2. The other commutation families, and the stability of `Step` under shift
+   and substitution.
+3. Consistency: the rewrite relation, its confluence, completeness and the
+   compatibility of joinable types (second checkpoint).
+4. The judgments, weakening, substitution, progress with the push rules,
+   and preservation.
+5. The checker, the tests, and the importer with `tagDouble`.
+
+The size is probably larger than slice 1 (an estimate of 3000 to 5000
+lines, most of it the lemmas over three mutually recursive sorts).
 
 ## Slice 2: GADTs
 
@@ -331,9 +395,9 @@ kernel of slice 1 stays as it is.
   match binds the existentials and the coercions.
 * Coercion decomposition (`SelCo`): from `T as ~ T bs`, derive `a_j ~ b_j`.
   In an empty context, the lemma "closed coercions relate equal types" still
-  holds, so decomposition needs no push rule. If slice 1b comes first, the
-  consistency proof covers `SelCo` too (Pico: section 5.8.6, "Equality can
-  be decomposed").
+  holds, so decomposition needs no push rule. Slice 1b comes first and
+  adds `CoNth` (Pico: section 5.8.6, "Equality can be decomposed"), so slice
+  2 uses it, its consistency proof and its push rules.
 * Target: the `Vec` programs (`replicateV`, `headV`) above.
 
 ## Slice 3: source-table families
