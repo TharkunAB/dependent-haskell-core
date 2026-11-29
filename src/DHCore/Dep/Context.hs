@@ -16,6 +16,8 @@ module DHCore.Dep.Context (
     IsTys (..),
     IsEntry (..),
     IsTy2 (..),
+    IsCo (..),
+    IsExpr (..),
     Got (..),
     lookupVal,
     lookupTyVal,
@@ -84,6 +86,16 @@ data IsEntry en where
 type IsTy2 :: Ty -> Ty -> Type
 data IsTy2 t1 t2 where
     IsTy2 :: foreach (u1 :: Ty) (u2 :: Ty) -> IsTy2 u1 u2
+
+-- | A retained copy of an erased coercion.
+type IsCo :: Co -> Type
+data IsCo k where
+    IsCo :: foreach (k' :: Co) -> IsCo k'
+
+-- | A retained copy of an erased expression.
+type IsExpr :: Expr -> Type
+data IsExpr e where
+    IsExpr :: foreach (e' :: Expr) -> IsExpr e'
 
 -- | A retained copy of an erased value of any type.
 type Got :: forall a. a -> Type
