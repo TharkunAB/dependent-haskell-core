@@ -61,6 +61,16 @@ neqThick (NeqGt LtZero) = Thicked Refl
 neqThick (NeqGt (LtSucc p)) = case neqThick (NeqGt p) of
     Thicked Refl -> Thicked Refl
 
+-- | Decide whether two variables are different.
+neqDec :: foreach (x :: Nat) (y :: Nat) -> Maybe (Neq x y)
+neqDec Zero Zero = Nothing
+neqDec Zero (Succ _) = Just (NeqGt LtZero)
+neqDec (Succ _) Zero = Just (NeqLt LtZero)
+neqDec (Succ x) (Succ y) = case neqDec x y of
+    Just (NeqLt p) -> Just (NeqLt (LtSucc p))
+    Just (NeqGt p) -> Just (NeqGt (LtSucc p))
+    Nothing -> Nothing
+
 -- | Two different variables, one level down.
 neqPred :: Neq (Succ x) (Succ y) -> Neq x y
 neqPred (NeqLt (LtSucc p)) = NeqLt p
@@ -468,3 +478,183 @@ freshSubstE c (ETy a0) lt fr (FEETy p0) = FEETy (freshSubstTy c a0 lt fr p0)
 freshSubstEs :: forall x s. foreach (c :: Nat) (t :: List Expr) -> Lt x c -> FreshRepl x s -> FreshEs x t -> FreshEs x (substEs c s t)
 freshSubstEs _ [] _ _ EsNil = EsNil
 freshSubstEs c (a : as) lt fr (EsCons p q) = EsCons (freshSubstE c a lt fr p) (freshSubstEs c as lt fr q)
+
+-- | Decide whether a variable is fresh.
+freshDecTy :: foreach (x :: Nat) (t :: Ty) -> Maybe (FreshTy x t)
+freshDecTy x (TVar y) = case neqDec x y of
+    Just n -> Just (FTyVar n)
+    Nothing -> Nothing
+freshDecTy x (TArr a0 a1) = case freshDecTy x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> Just (FTyTArr p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecTy x (TAll _ a1) = case freshDecTy (Succ x) a1 of
+    Just p1 -> Just (FTyTAll p1)
+    Nothing -> Nothing
+freshDecTy x (TPi a0 a1) = case freshDecTy x a0 of
+    Just p0 -> case freshDecTy (Succ x) a1 of
+        Just p1 -> Just (FTyTPi p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecTy x (TCoArr a0 a1 a2) = case freshDecTy x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> case freshDecTy (Succ x) a2 of
+            Just p2 -> Just (FTyTCoArr p0 p1 p2)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecTy x (TCon _ a1) = case freshDecTys x a1 of
+    Just p1 -> Just (FTyTCon p1)
+    Nothing -> Nothing
+freshDecTy x (TPro _ _ a2) = case freshDecTys x a2 of
+    Just p2 -> Just (FTyTPro p2)
+    Nothing -> Nothing
+freshDecTy x (TTm a0) = case freshDecE x a0 of
+    Just p0 -> Just (FTyTTm p0)
+    Nothing -> Nothing
+
+-- | 'freshDecTy' for List Ty.
+freshDecTys :: foreach (x :: Nat) (t :: List Ty) -> Maybe (FreshTys x t)
+freshDecTys _ [] = Just TysNil
+freshDecTys x (a : as) = case freshDecTy x a of
+    Just p -> case freshDecTys x as of
+        Just q -> Just (TysCons p q)
+        Nothing -> Nothing
+    Nothing -> Nothing
+
+-- | 'freshDecTy' for Co.
+freshDecCo :: foreach (x :: Nat) (t :: Co) -> Maybe (FreshCo x t)
+freshDecCo x (CoVar y) = case neqDec x y of
+    Just n -> Just (FCoVar n)
+    Nothing -> Nothing
+freshDecCo x (CoRefl a0) = case freshDecTy x a0 of
+    Just p0 -> Just (FCoCoRefl p0)
+    Nothing -> Nothing
+freshDecCo x (CoSym a0) = case freshDecCo x a0 of
+    Just p0 -> Just (FCoCoSym p0)
+    Nothing -> Nothing
+freshDecCo x (CoTrans a0 a1) = case freshDecCo x a0 of
+    Just p0 -> case freshDecCo x a1 of
+        Just p1 -> Just (FCoCoTrans p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecCo x (CoCon _ a1) = case freshDecCos x a1 of
+    Just p1 -> Just (FCoCoCon p1)
+    Nothing -> Nothing
+freshDecCo x (CoPro _ _ a2) = case freshDecCos x a2 of
+    Just p2 -> Just (FCoCoPro p2)
+    Nothing -> Nothing
+freshDecCo x (CoStep a0 a1) = case freshDecE x a0 of
+    Just p0 -> case freshDecE x a1 of
+        Just p1 -> Just (FCoCoStep p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecCo x (CoNth _ a1) = case freshDecCo x a1 of
+    Just p1 -> Just (FCoCoNth p1)
+    Nothing -> Nothing
+freshDecCo x (CoField _ _ a2) = case freshDecCo x a2 of
+    Just p2 -> Just (FCoCoField p2)
+    Nothing -> Nothing
+
+-- | 'freshDecTy' for List Co.
+freshDecCos :: foreach (x :: Nat) (t :: List Co) -> Maybe (FreshCos x t)
+freshDecCos _ [] = Just CosNil
+freshDecCos x (a : as) = case freshDecCo x a of
+    Just p -> case freshDecCos x as of
+        Just q -> Just (CosCons p q)
+        Nothing -> Nothing
+    Nothing -> Nothing
+
+-- | 'freshDecTy' for Expr.
+freshDecE :: foreach (x :: Nat) (t :: Expr) -> Maybe (FreshE x t)
+freshDecE x (EVar y) = case neqDec x y of
+    Just n -> Just (FEVar n)
+    Nothing -> Nothing
+freshDecE x (ELam a0 a1) = case freshDecTy x a0 of
+    Just p0 -> case freshDecE (Succ x) a1 of
+        Just p1 -> Just (FEELam p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ELamR a0 a1) = case freshDecTy x a0 of
+    Just p0 -> case freshDecE (Succ x) a1 of
+        Just p1 -> Just (FEELamR p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (EApp a0 a1) = case freshDecE x a0 of
+    Just p0 -> case freshDecE x a1 of
+        Just p1 -> Just (FEEApp p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ETLam _ a1) = case freshDecE (Succ x) a1 of
+    Just p1 -> Just (FEETLam p1)
+    Nothing -> Nothing
+freshDecE x (ETApp a0 a1) = case freshDecE x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> Just (FEETApp p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ECoLam a0 a1 a2) = case freshDecTy x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> case freshDecE (Succ x) a2 of
+            Just p2 -> Just (FEECoLam p0 p1 p2)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ECoApp a0 a1) = case freshDecE x a0 of
+    Just p0 -> case freshDecCo x a1 of
+        Just p1 -> Just (FEECoApp p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ECast a0 a1) = case freshDecE x a0 of
+    Just p0 -> case freshDecCo x a1 of
+        Just p1 -> Just (FEECast p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ECon _ _ a2 a3) = case freshDecTys x a2 of
+    Just p2 -> case freshDecEs x a3 of
+        Just p3 -> Just (FEECon p2 p3)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ECase a0 a1 a2) = case freshDecE x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> case freshDecEs x a2 of
+            Just p2 -> Just (FEECase p0 p1 p2)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ECaseR a0 a1 a2 a3 a4) = case freshDecTy x a0 of
+    Just p0 -> case freshDecE x a1 of
+        Just p1 -> case freshDecCo x a2 of
+            Just p2 -> case freshDecTy x a3 of
+                Just p3 -> case freshDecEs x a4 of
+                    Just p4 -> Just (FEECaseR p0 p1 p2 p3 p4)
+                    Nothing -> Nothing
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ELet a0 a1 a2) = case freshDecTy x a0 of
+    Just p0 -> case freshDecE x a1 of
+        Just p1 -> case freshDecE (Succ x) a2 of
+            Just p2 -> Just (FEELet p0 p1 p2)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (EFix a0 a1) = case freshDecTy x a0 of
+    Just p0 -> case freshDecE (Succ x) a1 of
+        Just p1 -> Just (FEEFix p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (ETy a0) = case freshDecTy x a0 of
+    Just p0 -> Just (FEETy p0)
+    Nothing -> Nothing
+
+-- | 'freshDecTy' for List Expr.
+freshDecEs :: foreach (x :: Nat) (t :: List Expr) -> Maybe (FreshEs x t)
+freshDecEs _ [] = Just EsNil
+freshDecEs x (a : as) = case freshDecE x a of
+    Just p -> case freshDecEs x as of
+        Just q -> Just (EsCons p q)
+        Nothing -> Nothing
+    Nothing -> Nothing

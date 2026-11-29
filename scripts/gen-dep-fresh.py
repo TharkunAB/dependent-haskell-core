@@ -6,7 +6,8 @@ and its lemmas.
 The constructor table (CTORS) must follow the datatypes of DHCore.Dep.Syntax.
 
 Usage: scripts/gen-dep-fresh.py > src/DHCore/Dep/Fresh.hs
-       then run fourmolu on the file.
+       scripts/gen-dep-fresh.py eq > src/DHCore/Dep/Eq.hs
+       then run fourmolu on the files.
 """
 SORTS = {'Ty': ('shiftTy', 'substTy', 'TVar', 'substVar', 'Ty'),
          'Co': ('shiftCo', 'substCo', 'CoVar', 'substCoVar', 'Co'),
@@ -95,6 +96,16 @@ neqThick (NeqLt (LtSucc p)) = case neqThick (NeqLt p) of
 neqThick (NeqGt LtZero) = Thicked Refl
 neqThick (NeqGt (LtSucc p)) = case neqThick (NeqGt p) of
     Thicked Refl -> Thicked Refl
+
+-- | Decide whether two variables are different.
+neqDec :: foreach (x :: Nat) (y :: Nat) -> Maybe (Neq x y)
+neqDec Zero Zero = Nothing
+neqDec Zero (Succ _) = Just (NeqGt LtZero)
+neqDec (Succ _) Zero = Just (NeqLt LtZero)
+neqDec (Succ x) (Succ y) = case neqDec x y of
+    Just (NeqLt p) -> Just (NeqLt (LtSucc p))
+    Just (NeqGt p) -> Just (NeqGt (LtSucc p))
+    Nothing -> Nothing
 
 -- | Two different variables, one level down.
 neqPred :: Neq (Succ x) (Succ y) -> Neq x y
@@ -283,4 +294,104 @@ for sort in ALL:
         out.append(f"freshSubst{sort} _ [] _ _ {sort}Nil = {sort}Nil")
         out.append(f"freshSubst{sort} c (a : as) lt fr ({sort}Cons p q) = {sort}Cons (freshSubst{el} c a lt fr p) (freshSubst{sort} c as lt fr q)")
     out.append("")
-print(HEADER + "\n".join(out))
+def nest(calls, final, depth=1):
+    """Nested matches on Maybe results: each call must give Just."""
+    if not calls:
+        return final
+    ind = '    ' * depth
+    call, pat = calls[0]
+    return f"case {call} of\n{ind}Just {pat} -> {nest(calls[1:], final, depth + 1)}\n{ind}Nothing -> Nothing"
+# freshDec: decide the judgment
+for sort in ALL:
+    X = TYPE[sort]
+    out.append(f"-- | {'Decide whether a variable is fresh.' if sort=='Ty' else chr(39)+'freshDecTy'+chr(39)+' for '+X+'.'}")
+    out.append(f"freshDec{sort} :: foreach (x :: Nat) (t :: {X}) -> Maybe (Fresh{sort} x t)")
+    if sort in SORTS:
+        V = SORTS[sort][2]
+        out.append(f"freshDec{sort} x ({V} y) = " + nest([("neqDec x y", "n")], f"Just ({PFX[sort]}Var n)"))
+        for ctor, fields in CTORS[sort]:
+            args = []; calls = []; ps = []
+            for k, (fs, b) in enumerate(fields):
+                if fs in ('N', 'K'):
+                    args.append('_'); continue
+                args.append(f"a{k}"); ps.append(f"p{k}")
+                calls.append((f"freshDec{fs} {'(Succ x)' if b else 'x'} a{k}", f"p{k}"))
+            out.append(f"freshDec{sort} x ({ctor} {' '.join(args)}) = " + nest(calls, f"Just ({PFX[sort]}{ctor} {' '.join(ps)})"))
+    else:
+        el = LISTS[sort][0]
+        out.append(f"freshDec{sort} _ [] = Just {sort}Nil")
+        out.append(f"freshDec{sort} x (a : as) = " + nest([(f"freshDec{el} x a", "p"), (f"freshDec{sort} x as", "q")], f"Just ({sort}Cons p q)"))
+    out.append("")
+
+EQ_HEADER = r"""{-# LANGUAGE DependentTypes #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
+{- | Syntactic equality of the kinds, types, coercions and expressions of the
+second kernel, with evidence. The checker of "DHCore.Dep.Check" uses it.
+
+scripts/gen-dep-fresh.py generates this module (argument @eq@) from the
+table of the constructors.
+-}
+module DHCore.Dep.Eq (
+    eqKind,
+    eqTy,
+    eqTys,
+    eqCo,
+    eqCos,
+    eqE,
+    eqEs,
+) where
+
+import DHCore.Dep.Syntax
+import DHCore.Type (decEqNat)
+import Data.Decision (Dec (..))
+import Data.Type.Equality ((:~:) (Refl))
+import GHC.List (List)
+
+-- | Syntactic equality of kinds.
+eqKind :: foreach (a :: Kind) (b :: Kind) -> Maybe (a :~: b)
+eqKind KType KType = Just Refl
+eqKind (KIdx d1) (KIdx d2) = case decEqNat d1 d2 of
+    Yes Refl -> Just Refl
+    No _ -> Nothing
+eqKind _ _ = Nothing
+
+"""
+def eq_module():
+    res = []
+    def eqcall(fs, a, b):
+        if fs == 'N':
+            return None
+        return f"eq{fs} {a} {b}"
+    def nest_eq(fields, depth=1):
+        if not fields:
+            return "Just Refl"
+        ind = '    ' * depth
+        fs, a, b = fields[0]
+        if fs == 'N':
+            return f"case decEqNat {a} {b} of\n{ind}Yes Refl -> {nest_eq(fields[1:], depth + 1)}\n{ind}No _ -> Nothing"
+        fn = 'eqKind' if fs == 'K' else f"eq{fs}"
+        return f"case {fn} {a} {b} of\n{ind}Just Refl -> {nest_eq(fields[1:], depth + 1)}\n{ind}Nothing -> Nothing"
+    for sort in ALL:
+        X = TYPE[sort]
+        res.append(f"-- | {'Syntactic equality of types.' if sort=='Ty' else chr(39)+'eqTy'+chr(39)+' for '+X+'.'}")
+        res.append(f"eq{sort} :: foreach (a :: {X}) (b :: {X}) -> Maybe (a :~: b)")
+        if sort in SORTS:
+            V = SORTS[sort][2]
+            res.append(f"eq{sort} ({V} x) ({V} y) = " + nest_eq([('N', 'x', 'y')]))
+            for ctor, fields in CTORS[sort]:
+                xs = [f"a{k}" for k in range(len(fields))]; ys = [f"b{k}" for k in range(len(fields))]
+                res.append(f"eq{sort} ({ctor} {' '.join(xs)}) ({ctor} {' '.join(ys)}) = " + nest_eq([(fs, xs[k], ys[k]) for k, (fs, _) in enumerate(fields)]))
+            res.append(f"eq{sort} _ _ = Nothing")
+        else:
+            el = LISTS[sort][0]
+            res.append(f"eq{sort} [] [] = Just Refl")
+            res.append(f"eq{sort} (a : as) (b : bs) = " + nest_eq([(el, 'a', 'b'), (sort, 'as', 'bs')]))
+            res.append(f"eq{sort} _ _ = Nothing")
+        res.append("")
+    return EQ_HEADER + "\n".join(res)
+import sys
+if sys.argv[1:] == ['eq']:
+    print(eq_module())
+else:
+    print(HEADER + "\n".join(out))
