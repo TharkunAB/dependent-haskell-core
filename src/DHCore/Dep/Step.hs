@@ -9,8 +9,9 @@ See Note [Reduction with expressions in types].
 module DHCore.Dep.Step (
     Value (..),
     LamValue (..),
+    eqOffset (..),
+    pushEqs (..),
     pushFields (..),
-    pushAll (..),
     Step (..),
     StepsTo (..),
     valueNoStep (..),
@@ -39,8 +40,9 @@ contains 'CoStep' relates two different types. The cast steps are:
   * 'SCastLam': the body is a lambda value. A closed coercion from a
     function type relates equal types (consistency), so the cast can go;
   * 'SPush': the body is a constructor. The cast moves into the fields
-    ('CoField'), as in the rule @S_KPush@ of Pico (section 5.9). The
-    target type arguments come from the coercion ('CoEnds').
+    and the equation coercions ('CoField'), as in the rule @S_KPush@ of
+    Pico (section 5.9). The target type arguments come from the coercion
+    ('coRight'). See Note [The push into a GADT constructor].
 
 A match on a cast scrutinee steps the scrutinee first, so the push rule
 also covers @S_KPush@ for matches. A retained match keeps the index of its
@@ -55,7 +57,7 @@ data Value e where
     VLamR :: Value (ELamR a b)
     VTLam :: Value (ETLam k b)
     VCoLam :: Value (ECoLam t1 t2 b)
-    VCon :: Value (ECon d i ts es)
+    VCon :: Value (ECon d i ts xs kos es)
 
 -- | The values at function types.
 type LamValue :: Expr -> Type
@@ -65,17 +67,36 @@ data LamValue e where
     LVTLam :: LamValue (ETLam k b)
     LVCoLam :: LamValue (ECoLam t1 t2 b)
 
--- | The fields of a pushed constructor: field @k@ is cast with @CoField j k co@.
-pushFields :: Nat -> Co -> Nat -> List Expr -> List Expr
-pushFields _ _ _ [] = []
-pushFields j co k (e : es) = ECast e (CoField j k co) : pushFields j co (Succ k) es
-
-{- | The fields of a pushed constructor, from field 0. A caller of
-'pushFields' in this module, so that GHC certifies it
-(repros/UncalledNotCertified).
+{- Note [The push into a GADT constructor]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A cast @co : TCon d ts ~ TCon d ts'@ of a constructor @ECon d j ts xs kos
+es@ moves into the constructor. The existential types @xs@ do not change,
+because their kinds are closed. Slot @k@ of the constructor (Note
+[Constructor telescopes] in "DHCore.Dep.Sig") has the coercion
+@CoField j k xs co@ between its types at @ts ++ xs@ and at @ts' ++ xs@. So
+a field becomes a cast of the field, and the coercion @c@ of an equation
+@l ~ r@ becomes @Sym (CoField l) ; c ; CoField r@, as @cast_kpush_arg@ of
+Pico does (section 5.9, Figure 5.14). NOTES.md explains why the kernel
+keeps 'CoField' symbolic.
 -}
-pushAll :: Nat -> Co -> List Expr -> List Expr
-pushAll j co es = pushFields j co Zero es
+
+-- | The slot of the first field: two slots for each equation.
+eqOffset :: List Co -> Nat
+eqOffset [] = Zero
+eqOffset (_ : kos) = Succ (Succ (eqOffset kos))
+
+{- | The equation coercions of a pushed constructor, from slot @k@ on. See
+Note [The push into a GADT constructor].
+-}
+pushEqs :: Nat -> Co -> List Ty -> Nat -> List Co -> List Co
+pushEqs _ _ _ _ [] = []
+pushEqs j co xs k (c : kos) =
+    CoTrans (CoSym (CoField j k xs co)) (CoTrans c (CoField j (Succ k) xs co)) : pushEqs j co xs (Succ (Succ k)) kos
+
+-- | The fields of a pushed constructor: the field at slot @k@ is cast with @CoField j k xs co@.
+pushFields :: Nat -> Co -> List Ty -> Nat -> List Expr -> List Expr
+pushFields _ _ _ _ [] = []
+pushFields j co xs k (e : es) = ECast e (CoField j k xs co) : pushFields j co xs (Succ k) es
 
 -- | One call-by-name step. See Note [Reduction with expressions in types].
 type Step :: Sig -> Expr -> Expr -> Type
@@ -91,10 +112,13 @@ data Step sig e e' where
     SCastLam :: LamValue v -> Step sig (ECast v co) v
     SPush ::
         coRight sig co :~: Just (TCon d ts') ->
-        Step sig (ECast (ECon d j ts es) co) (ECon d j ts' (pushFields j co Zero es))
-    SCase :: Lookup alts i alt -> Step sig (ECase (ECon d i ts es) r alts) (applyArgs alt es)
+        Step
+            sig
+            (ECast (ECon d j ts xs kos es) co)
+            (ECon d j ts' xs (pushEqs j co xs Zero kos) (pushFields j co xs (eqOffset kos) es))
+    SCase :: Lookup alts i alt -> Step sig (ECase (ECon d i ts xs kos es) r alts) (applyArgs (applyCos (applyTys alt xs) kos) es)
     SCaseScrut :: Step sig e e' -> Step sig (ECase e r alts) (ECase e' r alts)
-    SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j [] es) co r alts) (ECoApp (applyArgs alt es) co)
+    SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j [] [] [] es) co r alts) (ECoApp (applyArgs alt es) co)
     SCaseRScrut :: Step sig e e' -> Step sig (ECaseR i e co r alts) (ECaseR i e' (CoTrans co (CoStep e e')) r alts)
     SLet :: Step sig (ELet a e b) (substE Zero (termRepl e) b)
     SFix :: Step sig (EFix a e) (substE Zero (termRepl (EFix a e)) e)

@@ -59,6 +59,8 @@ module DHCore.Dep.Syntax (
     appendTys (..),
     altTy (..),
     applyArgs (..),
+    applyTys (..),
+    applyCos (..),
 ) where
 
 import DHCore.Type (shiftVar, thick)
@@ -184,10 +186,12 @@ data Co
       or of a promoted constructor.
       -}
       CoNth Nat Co
-    | {- | The coercion between the types of field @k@ of constructor @j@, at
-      the two type arguments of a coercion between datatype types.
+    | {- | The coercion between the types of slot @k@ of constructor @j@ (the
+      sides of its equations, then its fields), at the existential types
+      @xs@ and the two type arguments of a coercion between datatype types.
+      See Note [The push into a GADT constructor] in "DHCore.Dep.Step".
       -}
-      CoField Nat Nat Co
+      CoField Nat Nat (List Ty) Co
     deriving (Eq, Show)
 
 -- | Expressions.
@@ -206,10 +210,13 @@ data Expr
     | ECoApp Expr Co
     | ECast Expr Co
     | {- | A saturated constructor: datatype, constructor, type arguments
-      (types and index terms) and fields.
+      (types and index terms), existential types, a coercion for each
+      equation, and fields.
       -}
-      ECon Nat Nat (List Ty) (List Expr)
-    | -- | An ordinary match. Each alternative is a function of the fields.
+      ECon Nat Nat (List Ty) (List Ty) (List Co) (List Expr)
+    | {- | An ordinary match. Each alternative is a function of the
+      existential types, the equations and the fields.
+      -}
       ECase Expr Ty (List Expr)
     | {- | A retained match: the index @i@ of the alternatives, the scrutinee,
       a coercion @i ~ reflect scrutinee@, the result type and the
@@ -225,6 +232,11 @@ data Expr
       [Coherent replacements].
       -}
       ETy Ty
+    | {- | An omitted alternative: the type @r@, with a coercion between two
+      promoted constructors with different constructor indices. See Note
+      [Omitted alternatives] in "DHCore.Dep.Typing".
+      -}
+      EAbsurd Ty Co
     deriving (Eq, Show)
 
 {- | The replacements of a substitution: one for type positions, one for
@@ -357,7 +369,7 @@ shiftCo c (CoCon d ks) = CoCon d (shiftCos c ks)
 shiftCo c (CoPro d i ks) = CoPro d i (shiftCos c ks)
 shiftCo c (CoStep e e') = CoStep (shiftE c e) (shiftE c e')
 shiftCo c (CoNth k co) = CoNth k (shiftCo c co)
-shiftCo c (CoField j k co) = CoField j k (shiftCo c co)
+shiftCo c (CoField j k xs co) = CoField j k (shiftTys c xs) (shiftCo c co)
 
 -- | 'shiftCo' on each coercion of a list.
 shiftCos :: Nat -> List Co -> List Co
@@ -379,7 +391,7 @@ substCo c s (CoCon d ks) = CoCon d (substCos c s ks)
 substCo c s (CoPro d i ks) = CoPro d i (substCos c s ks)
 substCo c s (CoStep e e') = CoStep (substE c s e) (substE c s e')
 substCo c s (CoNth k co) = CoNth k (substCo c s co)
-substCo c s (CoField j k co) = CoField j k (substCo c s co)
+substCo c s (CoField j k xs co) = CoField j k (substTys c s xs) (substCo c s co)
 
 -- | 'substCo' on each coercion of a list.
 substCos :: Nat -> Repl -> List Co -> List Co
@@ -397,12 +409,13 @@ shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
 shiftE c (ECoLam t1 t2 b) = ECoLam (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (ECoApp e k) = ECoApp (shiftE c e) (shiftCo c k)
 shiftE c (ECast e k) = ECast (shiftE c e) (shiftCo c k)
-shiftE c (ECon d i ts es) = ECon d i (shiftTys c ts) (shiftEs c es)
+shiftE c (ECon d i ts xs kos es) = ECon d i (shiftTys c ts) (shiftTys c xs) (shiftCos c kos) (shiftEs c es)
 shiftE c (ECase e r alts) = ECase (shiftE c e) (shiftTy c r) (shiftEs c alts)
 shiftE c (ECaseR i e co r alts) = ECaseR (shiftTy c i) (shiftE c e) (shiftCo c co) (shiftTy c r) (shiftEs c alts)
 shiftE c (ELet a e b) = ELet (shiftTy c a) (shiftE c e) (shiftE (Succ c) b)
 shiftE c (EFix a e) = EFix (shiftTy c a) (shiftE (Succ c) e)
 shiftE c (ETy t) = ETy (shiftTy c t)
+shiftE c (EAbsurd r co) = EAbsurd (shiftTy c r) (shiftCo c co)
 
 -- | 'shiftE' on each expression of a list.
 shiftEs :: Nat -> List Expr -> List Expr
@@ -432,7 +445,7 @@ substE c s (ECoLam t1 t2 b) =
         (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (ECoApp e k) = ECoApp (substE c s e) (substCo c s k)
 substE c s (ECast e k) = ECast (substE c s e) (substCo c s k)
-substE c s (ECon d i ts es) = ECon d i (substTys c s ts) (substEs c s es)
+substE c s (ECon d i ts xs kos es) = ECon d i (substTys c s ts) (substTys c s xs) (substCos c s kos) (substEs c s es)
 substE c s (ECase e r alts) =
     ECase (substE c s e) (substTy c s r) (substEs c s alts)
 substE c s (ECaseR i e co r alts) =
@@ -450,6 +463,7 @@ substE c s (ELet a e b) =
 substE c s (EFix a e) =
     EFix (substTy c s a) (substE (Succ c) (shiftRepl Zero s) e)
 substE c s (ETy t) = ETy (substTy c s t)
+substE c s (EAbsurd r co) = EAbsurd (substTy c s r) (substCo c s co)
 
 -- | 'substE' on each expression of a list.
 substEs :: Nat -> Repl -> List Expr -> List Expr
@@ -457,13 +471,14 @@ substEs _ _ [] = []
 substEs c s (e : es) = substE c s e : substEs c s es
 
 {- | The type form of an expression: a variable becomes a type variable
-(@TermVarTy@), and a constructor without type arguments becomes a promoted
-constructor of the forms of its fields. Every other expression is 'TTm'.
+(@TermVarTy@), and a vanilla constructor without type arguments becomes a
+promoted constructor of the forms of its fields. Every other expression is
+'TTm'.
 See Note [Expressions in types].
 -}
 reflect :: Expr -> Ty
 reflect (EVar x) = TVar x
-reflect (ECon d i ts es) = reflectCon d i ts es
+reflect (ECon d i ts xs kos es) = reflectCon d i ts xs kos es
 reflect (ELam a b) = TTm (ELam a b)
 reflect (ELamR a b) = TTm (ELamR a b)
 reflect (EApp f e) = TTm (EApp f e)
@@ -477,11 +492,14 @@ reflect (ECaseR i e co r alts) = TTm (ECaseR i e co r alts)
 reflect (ELet a e b) = TTm (ELet a e b)
 reflect (EFix a e) = TTm (EFix a e)
 reflect (ETy t) = t
+reflect (EAbsurd r co) = TTm (EAbsurd r co)
 
 -- | 'reflect' on a constructor.
-reflectCon :: Nat -> Nat -> List Ty -> List Expr -> Ty
-reflectCon d i [] es = TPro d i (reflects es)
-reflectCon d i (t : ts) es = TTm (ECon d i (t : ts) es)
+reflectCon :: Nat -> Nat -> List Ty -> List Ty -> List Co -> List Expr -> Ty
+reflectCon d i [] [] [] es = TPro d i (reflects es)
+reflectCon d i (t : ts) xs kos es = TTm (ECon d i (t : ts) xs kos es)
+reflectCon d i [] (x : xs) kos es = TTm (ECon d i [] (x : xs) kos es)
+reflectCon d i [] [] (k : kos) es = TTm (ECon d i [] [] (k : kos) es)
 
 -- | 'reflect' on each expression of a list.
 reflects :: List Expr -> List Ty
@@ -572,3 +590,13 @@ altTy (f : fs) i d j r acc =
 applyArgs :: Expr -> List Expr -> Expr
 applyArgs f [] = f
 applyArgs f (e : es) = applyArgs (EApp f e) es
+
+-- | Apply a function to a list of types, from left to right.
+applyTys :: Expr -> List Ty -> Expr
+applyTys f [] = f
+applyTys f (t : ts) = applyTys (ETApp f t) ts
+
+-- | Apply a function to a list of coercions, from left to right.
+applyCos :: Expr -> List Co -> Expr
+applyCos f [] = f
+applyCos f (k : kos) = applyCos (ECoApp f k) kos

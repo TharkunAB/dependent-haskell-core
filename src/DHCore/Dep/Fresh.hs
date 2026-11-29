@@ -160,7 +160,7 @@ data FreshCo x t where
     FCoCoPro :: FreshCos x a2 -> FreshCo x (CoPro a0 a1 a2)
     FCoCoStep :: FreshE x a0 -> FreshE x a1 -> FreshCo x (CoStep a0 a1)
     FCoCoNth :: FreshCo x a1 -> FreshCo x (CoNth a0 a1)
-    FCoCoField :: FreshCo x a2 -> FreshCo x (CoField a0 a1 a2)
+    FCoCoField :: FreshTys x a2 -> FreshCo x a3 -> FreshCo x (CoField a0 a1 a2 a3)
 
 -- | See 'FreshTy'.
 type FreshCos :: Nat -> List Co -> Type
@@ -180,12 +180,13 @@ data FreshE x t where
     FEECoLam :: FreshTy x a0 -> FreshTy x a1 -> FreshE (Succ x) a2 -> FreshE x (ECoLam a0 a1 a2)
     FEECoApp :: FreshE x a0 -> FreshCo x a1 -> FreshE x (ECoApp a0 a1)
     FEECast :: FreshE x a0 -> FreshCo x a1 -> FreshE x (ECast a0 a1)
-    FEECon :: FreshTys x a2 -> FreshEs x a3 -> FreshE x (ECon a0 a1 a2 a3)
+    FEECon :: FreshTys x a2 -> FreshTys x a3 -> FreshCos x a4 -> FreshEs x a5 -> FreshE x (ECon a0 a1 a2 a3 a4 a5)
     FEECase :: FreshE x a0 -> FreshTy x a1 -> FreshEs x a2 -> FreshE x (ECase a0 a1 a2)
     FEECaseR :: FreshTy x a0 -> FreshE x a1 -> FreshCo x a2 -> FreshTy x a3 -> FreshEs x a4 -> FreshE x (ECaseR a0 a1 a2 a3 a4)
     FEELet :: FreshTy x a0 -> FreshE x a1 -> FreshE (Succ x) a2 -> FreshE x (ELet a0 a1 a2)
     FEEFix :: FreshTy x a0 -> FreshE (Succ x) a1 -> FreshE x (EFix a0 a1)
     FEETy :: FreshTy x a0 -> FreshE x (ETy a0)
+    FEEAbsurd :: FreshTy x a0 -> FreshCo x a1 -> FreshE x (EAbsurd a0 a1)
 
 -- | See 'FreshTy'.
 type FreshEs :: Nat -> List Expr -> Type
@@ -219,7 +220,7 @@ freshShiftCo c (FCoCoCon p1) = FCoCoCon (freshShiftCos c p1)
 freshShiftCo c (FCoCoPro p2) = FCoCoPro (freshShiftCos c p2)
 freshShiftCo c (FCoCoStep p0 p1) = FCoCoStep (freshShiftE c p0) (freshShiftE c p1)
 freshShiftCo c (FCoCoNth p1) = FCoCoNth (freshShiftCo c p1)
-freshShiftCo c (FCoCoField p2) = FCoCoField (freshShiftCo c p2)
+freshShiftCo c (FCoCoField p2 p3) = FCoCoField (freshShiftTys c p2) (freshShiftCo c p3)
 
 -- | 'freshShiftTy' for List Co.
 freshShiftCos :: forall x t. foreach (c :: Nat) -> FreshCos x t -> FreshCos (shiftVar c x) (shiftCos c t)
@@ -237,12 +238,13 @@ freshShiftE c (FEETApp p0 p1) = FEETApp (freshShiftE c p0) (freshShiftTy c p1)
 freshShiftE c (FEECoLam p0 p1 p2) = FEECoLam (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE (Succ c) p2)
 freshShiftE c (FEECoApp p0 p1) = FEECoApp (freshShiftE c p0) (freshShiftCo c p1)
 freshShiftE c (FEECast p0 p1) = FEECast (freshShiftE c p0) (freshShiftCo c p1)
-freshShiftE c (FEECon p2 p3) = FEECon (freshShiftTys c p2) (freshShiftEs c p3)
+freshShiftE c (FEECon p2 p3 p4 p5) = FEECon (freshShiftTys c p2) (freshShiftTys c p3) (freshShiftCos c p4) (freshShiftEs c p5)
 freshShiftE c (FEECase p0 p1 p2) = FEECase (freshShiftE c p0) (freshShiftTy c p1) (freshShiftEs c p2)
 freshShiftE c (FEECaseR p0 p1 p2 p3 p4) = FEECaseR (freshShiftTy c p0) (freshShiftE c p1) (freshShiftCo c p2) (freshShiftTy c p3) (freshShiftEs c p4)
 freshShiftE c (FEELet p0 p1 p2) = FEELet (freshShiftTy c p0) (freshShiftE c p1) (freshShiftE (Succ c) p2)
 freshShiftE c (FEEFix p0 p1) = FEEFix (freshShiftTy c p0) (freshShiftE (Succ c) p1)
 freshShiftE c (FEETy p0) = FEETy (freshShiftTy c p0)
+freshShiftE c (FEEAbsurd p0 p1) = FEEAbsurd (freshShiftTy c p0) (freshShiftCo c p1)
 
 -- | 'freshShiftTy' for List Expr.
 freshShiftEs :: forall x t. foreach (c :: Nat) -> FreshEs x t -> FreshEs (shiftVar c x) (shiftEs c t)
@@ -299,8 +301,9 @@ freshIndepCo (FCoCoStep p0 p1) = case freshIndepE @s @s' p0 of
         Refl -> Refl
 freshIndepCo (FCoCoNth p1) = case freshIndepCo @s @s' p1 of
     Refl -> Refl
-freshIndepCo (FCoCoField p2) = case freshIndepCo @s @s' p2 of
-    Refl -> Refl
+freshIndepCo (FCoCoField p2 p3) = case freshIndepTys @s @s' p2 of
+    Refl -> case freshIndepCo @s @s' p3 of
+        Refl -> Refl
 
 -- | 'freshIndepTy' for List Co.
 freshIndepCos :: forall s s' c t. FreshCos c t -> substCos c s t :~: substCos c s' t
@@ -337,9 +340,11 @@ freshIndepE (FEECoApp p0 p1) = case freshIndepE @s @s' p0 of
 freshIndepE (FEECast p0 p1) = case freshIndepE @s @s' p0 of
     Refl -> case freshIndepCo @s @s' p1 of
         Refl -> Refl
-freshIndepE (FEECon p2 p3) = case freshIndepTys @s @s' p2 of
-    Refl -> case freshIndepEs @s @s' p3 of
-        Refl -> Refl
+freshIndepE (FEECon p2 p3 p4 p5) = case freshIndepTys @s @s' p2 of
+    Refl -> case freshIndepTys @s @s' p3 of
+        Refl -> case freshIndepCos @s @s' p4 of
+            Refl -> case freshIndepEs @s @s' p5 of
+                Refl -> Refl
 freshIndepE (FEECase p0 p1 p2) = case freshIndepE @s @s' p0 of
     Refl -> case freshIndepTy @s @s' p1 of
         Refl -> case freshIndepEs @s @s' p2 of
@@ -359,6 +364,9 @@ freshIndepE (FEEFix p0 p1) = case freshIndepTy @s @s' p0 of
         Refl -> Refl
 freshIndepE (FEETy p0) = case freshIndepTy @s @s' p0 of
     Refl -> Refl
+freshIndepE (FEEAbsurd p0 p1) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepCo @s @s' p1 of
+        Refl -> Refl
 
 -- | 'freshIndepTy' for List Expr.
 freshIndepEs :: forall s s' c t. FreshEs c t -> substEs c s t :~: substEs c s' t
@@ -393,7 +401,7 @@ freshShiftedCo c (CoCon _ a1) = FCoCoCon (freshShiftedCos c a1)
 freshShiftedCo c (CoPro _ _ a2) = FCoCoPro (freshShiftedCos c a2)
 freshShiftedCo c (CoStep a0 a1) = FCoCoStep (freshShiftedE c a0) (freshShiftedE c a1)
 freshShiftedCo c (CoNth _ a1) = FCoCoNth (freshShiftedCo c a1)
-freshShiftedCo c (CoField _ _ a2) = FCoCoField (freshShiftedCo c a2)
+freshShiftedCo c (CoField _ _ a2 a3) = FCoCoField (freshShiftedTys c a2) (freshShiftedCo c a3)
 
 -- | 'freshShiftedTy' for List Co.
 freshShiftedCos :: foreach (c :: Nat) (t :: List Co) -> FreshCos c (shiftCos c t)
@@ -411,12 +419,13 @@ freshShiftedE c (ETApp a0 a1) = FEETApp (freshShiftedE c a0) (freshShiftedTy c a
 freshShiftedE c (ECoLam a0 a1 a2) = FEECoLam (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE (Succ c) a2)
 freshShiftedE c (ECoApp a0 a1) = FEECoApp (freshShiftedE c a0) (freshShiftedCo c a1)
 freshShiftedE c (ECast a0 a1) = FEECast (freshShiftedE c a0) (freshShiftedCo c a1)
-freshShiftedE c (ECon _ _ a2 a3) = FEECon (freshShiftedTys c a2) (freshShiftedEs c a3)
+freshShiftedE c (ECon _ _ a2 a3 a4 a5) = FEECon (freshShiftedTys c a2) (freshShiftedTys c a3) (freshShiftedCos c a4) (freshShiftedEs c a5)
 freshShiftedE c (ECase a0 a1 a2) = FEECase (freshShiftedE c a0) (freshShiftedTy c a1) (freshShiftedEs c a2)
 freshShiftedE c (ECaseR a0 a1 a2 a3 a4) = FEECaseR (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedCo c a2) (freshShiftedTy c a3) (freshShiftedEs c a4)
 freshShiftedE c (ELet a0 a1 a2) = FEELet (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedE (Succ c) a2)
 freshShiftedE c (EFix a0 a1) = FEEFix (freshShiftedTy c a0) (freshShiftedE (Succ c) a1)
 freshShiftedE c (ETy a0) = FEETy (freshShiftedTy c a0)
+freshShiftedE c (EAbsurd a0 a1) = FEEAbsurd (freshShiftedTy c a0) (freshShiftedCo c a1)
 
 -- | 'freshShiftedTy' for List Expr.
 freshShiftedEs :: foreach (c :: Nat) (t :: List Expr) -> FreshEs c (shiftEs c t)
@@ -449,7 +458,7 @@ freshSubstCo c (CoCon _ a1) lt fr (FCoCoCon p1) = FCoCoCon (freshSubstCos c a1 l
 freshSubstCo c (CoPro _ _ a2) lt fr (FCoCoPro p2) = FCoCoPro (freshSubstCos c a2 lt fr p2)
 freshSubstCo c (CoStep a0 a1) lt fr (FCoCoStep p0 p1) = FCoCoStep (freshSubstE c a0 lt fr p0) (freshSubstE c a1 lt fr p1)
 freshSubstCo c (CoNth _ a1) lt fr (FCoCoNth p1) = FCoCoNth (freshSubstCo c a1 lt fr p1)
-freshSubstCo c (CoField _ _ a2) lt fr (FCoCoField p2) = FCoCoField (freshSubstCo c a2 lt fr p2)
+freshSubstCo c (CoField _ _ a2 a3) lt fr (FCoCoField p2 p3) = FCoCoField (freshSubstTys c a2 lt fr p2) (freshSubstCo c a3 lt fr p3)
 
 -- | 'freshSubstTy' for List Co.
 freshSubstCos :: forall x s. foreach (c :: Nat) (t :: List Co) -> Lt x c -> FreshRepl x s -> FreshCos x t -> FreshCos x (substCos c s t)
@@ -467,12 +476,13 @@ freshSubstE c (ETApp a0 a1) lt fr (FEETApp p0 p1) = FEETApp (freshSubstE c a0 lt
 freshSubstE c (ECoLam a0 a1 a2) lt fr (FEECoLam p0 p1 p2) = FEECoLam (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE (Succ c) a2 (LtSucc lt) (freshShiftRepl fr) p2)
 freshSubstE c (ECoApp a0 a1) lt fr (FEECoApp p0 p1) = FEECoApp (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
 freshSubstE c (ECast a0 a1) lt fr (FEECast p0 p1) = FEECast (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
-freshSubstE c (ECon _ _ a2 a3) lt fr (FEECon p2 p3) = FEECon (freshSubstTys c a2 lt fr p2) (freshSubstEs c a3 lt fr p3)
+freshSubstE c (ECon _ _ a2 a3 a4 a5) lt fr (FEECon p2 p3 p4 p5) = FEECon (freshSubstTys c a2 lt fr p2) (freshSubstTys c a3 lt fr p3) (freshSubstCos c a4 lt fr p4) (freshSubstEs c a5 lt fr p5)
 freshSubstE c (ECase a0 a1 a2) lt fr (FEECase p0 p1 p2) = FEECase (freshSubstE c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstEs c a2 lt fr p2)
 freshSubstE c (ECaseR a0 a1 a2 a3 a4) lt fr (FEECaseR p0 p1 p2 p3 p4) = FEECaseR (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstCo c a2 lt fr p2) (freshSubstTy c a3 lt fr p3) (freshSubstEs c a4 lt fr p4)
 freshSubstE c (ELet a0 a1 a2) lt fr (FEELet p0 p1 p2) = FEELet (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstE (Succ c) a2 (LtSucc lt) (freshShiftRepl fr) p2)
 freshSubstE c (EFix a0 a1) lt fr (FEEFix p0 p1) = FEEFix (freshSubstTy c a0 lt fr p0) (freshSubstE (Succ c) a1 (LtSucc lt) (freshShiftRepl fr) p1)
 freshSubstE c (ETy a0) lt fr (FEETy p0) = FEETy (freshSubstTy c a0 lt fr p0)
+freshSubstE c (EAbsurd a0 a1) lt fr (FEEAbsurd p0 p1) = FEEAbsurd (freshSubstTy c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
 
 -- | 'freshSubstTy' for List Expr.
 freshSubstEs :: forall x s. foreach (c :: Nat) (t :: List Expr) -> Lt x c -> FreshRepl x s -> FreshEs x t -> FreshEs x (substEs c s t)
@@ -553,8 +563,10 @@ freshDecCo x (CoStep a0 a1) = case freshDecE x a0 of
 freshDecCo x (CoNth _ a1) = case freshDecCo x a1 of
     Just p1 -> Just (FCoCoNth p1)
     Nothing -> Nothing
-freshDecCo x (CoField _ _ a2) = case freshDecCo x a2 of
-    Just p2 -> Just (FCoCoField p2)
+freshDecCo x (CoField _ _ a2 a3) = case freshDecTys x a2 of
+    Just p2 -> case freshDecCo x a3 of
+        Just p3 -> Just (FCoCoField p2 p3)
+        Nothing -> Nothing
     Nothing -> Nothing
 
 -- | 'freshDecTy' for List Co.
@@ -611,9 +623,13 @@ freshDecE x (ECast a0 a1) = case freshDecE x a0 of
         Just p1 -> Just (FEECast p0 p1)
         Nothing -> Nothing
     Nothing -> Nothing
-freshDecE x (ECon _ _ a2 a3) = case freshDecTys x a2 of
-    Just p2 -> case freshDecEs x a3 of
-        Just p3 -> Just (FEECon p2 p3)
+freshDecE x (ECon _ _ a2 a3 a4 a5) = case freshDecTys x a2 of
+    Just p2 -> case freshDecTys x a3 of
+        Just p3 -> case freshDecCos x a4 of
+            Just p4 -> case freshDecEs x a5 of
+                Just p5 -> Just (FEECon p2 p3 p4 p5)
+                Nothing -> Nothing
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 freshDecE x (ECase a0 a1 a2) = case freshDecE x a0 of
@@ -648,6 +664,11 @@ freshDecE x (EFix a0 a1) = case freshDecTy x a0 of
     Nothing -> Nothing
 freshDecE x (ETy a0) = case freshDecTy x a0 of
     Just p0 -> Just (FEETy p0)
+    Nothing -> Nothing
+freshDecE x (EAbsurd a0 a1) = case freshDecTy x a0 of
+    Just p0 -> case freshDecCo x a1 of
+        Just p1 -> Just (FEEAbsurd p0 p1)
+        Nothing -> Nothing
     Nothing -> Nothing
 
 -- | 'freshDecTy' for List Expr.

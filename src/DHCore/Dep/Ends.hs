@@ -38,7 +38,9 @@ nthMay [] _ = Nothing
 nthMay (x : _) Zero = Just x
 nthMay (_ : xs) (Succ k) = nthMay xs k
 
--- | The type of field @k@ of constructor @j@ of datatype @d@.
+{- | The type of slot @k@ of constructor @j@ of datatype @d@. See Note
+[Constructor telescopes] in "DHCore.Dep.Sig".
+-}
 fieldOf :: Sig -> Nat -> Nat -> Nat -> Maybe Ty
 fieldOf sig d j k = consField (nthMay sig d) j k
 
@@ -48,9 +50,9 @@ consField Nothing _ _ = Nothing
 consField (Just (MkDecl _ cs)) j k = fieldAtCon (nthMay cs j) k
 
 -- | See 'fieldOf'.
-fieldAtCon :: Maybe (List Ty) -> Nat -> Maybe Ty
+fieldAtCon :: Maybe Con -> Nat -> Maybe Ty
 fieldAtCon Nothing _ = Nothing
-fieldAtCon (Just fs) k = nthMay fs k
+fieldAtCon (Just con) k = nthMay (conSlots con) k
 
 {- | The types of a coercion, computed from its form, if it has no coercion
 variable on its spine and each decomposition meets an application. The rule
@@ -66,7 +68,7 @@ coLeft sig (CoCon d kos) = conEnd d (coLefts sig kos)
 coLeft sig (CoPro d i kos) = proEnd d i (coLefts sig kos)
 coLeft _ (CoStep e _) = Just (TTm e)
 coLeft sig (CoNth k co) = nthEnd k (coLeft sig co)
-coLeft sig (CoField j k co) = fieldEnd sig j k (coLeft sig co)
+coLeft sig (CoField j k xs co) = fieldEnd sig j k xs (coLeft sig co)
 
 -- | See 'coLeft'.
 coRight :: Sig -> Co -> Maybe Ty
@@ -78,7 +80,7 @@ coRight sig (CoCon d kos) = conEnd d (coRights sig kos)
 coRight sig (CoPro d i kos) = proEnd d i (coRights sig kos)
 coRight _ (CoStep _ e') = Just (reflect e')
 coRight sig (CoNth k co) = nthEnd k (coRight sig co)
-coRight sig (CoField j k co) = fieldEnd sig j k (coRight sig co)
+coRight sig (CoField j k xs co) = fieldEnd sig j k xs (coRight sig co)
 
 -- | 'coLeft' on each coercion of a list.
 coLefts :: Sig -> List Co -> Maybe (List Ty)
@@ -126,21 +128,23 @@ nthArg _ (TPi _ _) = Nothing
 nthArg _ (TCoArr _ _ _) = Nothing
 nthArg _ (TTm _) = Nothing
 
--- | The type of field @k@ of constructor @j@ at the arguments of a datatype type.
-fieldEnd :: Sig -> Nat -> Nat -> Maybe Ty -> Maybe Ty
-fieldEnd _ _ _ Nothing = Nothing
-fieldEnd sig j k (Just t) = fieldArg sig j k t
+{- | The type of slot @k@ of constructor @j@ at the arguments of a datatype
+type and the existential types @xs@.
+-}
+fieldEnd :: Sig -> Nat -> Nat -> List Ty -> Maybe Ty -> Maybe Ty
+fieldEnd _ _ _ _ Nothing = Nothing
+fieldEnd sig j k xs (Just t) = fieldArg sig j k xs t
 
 -- | See 'fieldEnd'.
-fieldArg :: Sig -> Nat -> Nat -> Ty -> Maybe Ty
-fieldArg sig j k (TCon d ts) = paramsEnd ts (fieldOf sig d j k)
-fieldArg _ _ _ (TVar _) = Nothing
-fieldArg _ _ _ (TArr _ _) = Nothing
-fieldArg _ _ _ (TAll _ _) = Nothing
-fieldArg _ _ _ (TPi _ _) = Nothing
-fieldArg _ _ _ (TCoArr _ _ _) = Nothing
-fieldArg _ _ _ (TPro _ _ _) = Nothing
-fieldArg _ _ _ (TTm _) = Nothing
+fieldArg :: Sig -> Nat -> Nat -> List Ty -> Ty -> Maybe Ty
+fieldArg sig j k xs (TCon d ts) = paramsEnd (appendTys ts xs) (fieldOf sig d j k)
+fieldArg _ _ _ _ (TVar _) = Nothing
+fieldArg _ _ _ _ (TArr _ _) = Nothing
+fieldArg _ _ _ _ (TAll _ _) = Nothing
+fieldArg _ _ _ _ (TPi _ _) = Nothing
+fieldArg _ _ _ _ (TCoArr _ _ _) = Nothing
+fieldArg _ _ _ _ (TPro _ _ _) = Nothing
+fieldArg _ _ _ _ (TTm _) = Nothing
 
 -- | A field type at the arguments of its datatype, if the field exists.
 paramsEnd :: List Ty -> Maybe Ty -> Maybe Ty
