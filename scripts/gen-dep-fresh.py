@@ -41,7 +41,8 @@ HEADER = r"""{-# LANGUAGE AllowAmbiguousTypes #-}
 coercions and expressions of the second kernel. The rules 'TyLam' and
 'TyLet' of "DHCore.Dep.Typing" use it: in slice 1b a variable of an index
 datatype type can occur in a type, and the body type of an ordinary
-function must not mention its binder.
+function must not mention its binder. The substitution lemma keeps this
+side condition with 'freshSubstTy'.
 
 scripts/gen-dep-fresh.py generates this module from a table of the
 constructors.
@@ -94,6 +95,66 @@ neqThick (NeqLt (LtSucc p)) = case neqThick (NeqLt p) of
 neqThick (NeqGt LtZero) = Thicked Refl
 neqThick (NeqGt (LtSucc p)) = case neqThick (NeqGt p) of
     Thicked Refl -> Thicked Refl
+
+-- | Two different variables, one level down.
+neqPred :: Neq (Succ x) (Succ y) -> Neq x y
+neqPred (NeqLt (LtSucc p)) = NeqLt p
+neqPred (NeqGt (LtSucc p)) = NeqGt p
+
+{- | The result of 'thick' at a variable different from @x@: the substituted
+variable, or a variable different from @x@.
+-}
+type ThickNeq :: Nat -> Maybe Nat -> Type
+data ThickNeq x r where
+    TNNothing :: ThickNeq x Nothing
+    TNJust :: Neq x z -> ThickNeq x (Just z)
+
+-- | 'thickSucc' never gives the variable zero.
+thickNeqZero :: foreach (r :: Maybe Nat) -> ThickNeq Zero (thickSucc r)
+thickNeqZero Nothing = TNNothing
+thickNeqZero (Just _) = TNJust (NeqGt LtZero)
+
+-- | 'ThickNeq' one level up.
+thickNeqSucc :: ThickNeq x r -> ThickNeq (Succ x) (thickSucc r)
+thickNeqSucc TNNothing = TNNothing
+thickNeqSucc (TNJust (NeqLt p)) = TNJust (NeqLt (LtSucc p))
+thickNeqSucc (TNJust (NeqGt p)) = TNJust (NeqGt (LtSucc p))
+
+-- | A substitution at @c@ above @x@ keeps a variable different from @x@.
+thickNeq :: forall x. foreach (c :: Nat) (y :: Nat) -> Lt x c -> Neq x y -> ThickNeq x (thick c y)
+thickNeq Zero Zero lt _ = case lt of {}
+thickNeq Zero (Succ _) lt _ = case lt of {}
+thickNeq (Succ _) Zero _ n = TNJust n
+thickNeq (Succ c) (Succ y) LtZero _ = thickNeqZero (thick c y)
+thickNeq (Succ c) (Succ y) (LtSucc lt) n = thickNeqSucc (thickNeq c y lt (neqPred n))
+
+-- | The replacements of a substitution do not mention the variable @x@.
+type FreshRepl :: Nat -> Repl -> Type
+data FreshRepl x s where
+    FreshRepl :: FreshTy x t -> FreshCo x k -> FreshE x e -> FreshRepl x ('Repl t k e)
+
+-- | 'freshShiftTy' for replacements, at the cutoff zero.
+freshShiftRepl :: FreshRepl x s -> FreshRepl (Succ x) (shiftRepl Zero s)
+freshShiftRepl (FreshRepl p q r) = FreshRepl (freshShiftTy Zero p) (freshShiftCo Zero q) (freshShiftE Zero r)
+
+-- | 'freshShiftedTy' for replacements, at the cutoff zero.
+freshShiftedRepl :: foreach (s :: Repl) -> FreshRepl Zero (shiftRepl Zero s)
+freshShiftedRepl (Repl t k e) = FreshRepl (freshShiftedTy Zero t) (freshShiftedCo Zero k) (freshShiftedE Zero e)
+
+-- | The variable case of 'freshSubstTy'.
+freshVarTy :: FreshRepl x s -> ThickNeq x r -> FreshTy x (substVar s r)
+freshVarTy (FreshRepl p _ _) TNNothing = p
+freshVarTy _ (TNJust n) = FTyVar n
+
+-- | The variable case of 'freshSubstCo'.
+freshVarCo :: FreshRepl x s -> ThickNeq x r -> FreshCo x (substCoVar s r)
+freshVarCo (FreshRepl _ p _) TNNothing = p
+freshVarCo _ (TNJust n) = FCoVar n
+
+-- | The variable case of 'freshSubstE'.
+freshVarE :: FreshRepl x s -> ThickNeq x r -> FreshE x (substEVar s r)
+freshVarE (FreshRepl _ _ p) TNNothing = p
+freshVarE _ (TNJust n) = FEVar n
 
 """
 out = []
@@ -197,5 +258,29 @@ for sort in ALL:
         el = LISTS[sort][0]
         out.append(f"freshShifted{sort} _ [] = {sort}Nil")
         out.append(f"freshShifted{sort} c (a : as) = {sort}Cons (freshShifted{el} c a) (freshShifted{sort} c as)")
+    out.append("")
+# freshSubst: a substitution above x with replacements fresh at x keeps x fresh
+for sort in ALL:
+    su = fn(sort, 'subst'); X = TYPE[sort]
+    out.append(f"-- | {'A substitution above @x@ with replacements that do not mention @x@ keeps @x@ fresh.' if sort=='Ty' else chr(39)+'freshSubstTy'+chr(39)+' for '+X+'.'}")
+    out.append(f"freshSubst{sort} :: forall x s. foreach (c :: Nat) (t :: {X}) -> Lt x c -> FreshRepl x s -> Fresh{sort} x t -> Fresh{sort} x ({su} c s t)")
+    if sort in SORTS:
+        V = SORTS[sort][2]
+        out.append(f"freshSubst{sort} c ({V} y) lt fr ({PFX[sort]}Var n) = freshVar{sort} fr (thickNeq c y lt n)")
+        for ctor, fields in CTORS[sort]:
+            args = []; pn = []; calls = []
+            for k, (fs, b) in enumerate(fields):
+                if fs in ('N', 'K'):
+                    args.append('_'); continue
+                v = f"a{k}"; args.append(v); pn.append(f"p{k}")
+                if b:
+                    calls.append(f"freshSubst{fs} (Succ c) {v} (LtSucc lt) (freshShiftRepl fr) p{k}")
+                else:
+                    calls.append(f"freshSubst{fs} c {v} lt fr p{k}")
+            out.append(f"freshSubst{sort} c ({ctor} {' '.join(args)}) lt fr ({PFX[sort]}{ctor} {' '.join(pn)}) = {PFX[sort]}{ctor}" + "".join(f" ({cl})" for cl in calls))
+    else:
+        el = LISTS[sort][0]
+        out.append(f"freshSubst{sort} _ [] _ _ {sort}Nil = {sort}Nil")
+        out.append(f"freshSubst{sort} c (a : as) lt fr ({sort}Cons p q) = {sort}Cons (freshSubst{el} c a lt fr p) (freshSubst{sort} c as lt fr q)")
     out.append("")
 print(HEADER + "\n".join(out))

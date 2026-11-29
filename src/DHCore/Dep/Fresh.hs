@@ -6,7 +6,8 @@
 coercions and expressions of the second kernel. The rules 'TyLam' and
 'TyLet' of "DHCore.Dep.Typing" use it: in slice 1b a variable of an index
 datatype type can occur in a type, and the body type of an ordinary
-function must not mention its binder.
+function must not mention its binder. The substitution lemma keeps this
+side condition with 'freshSubstTy'.
 
 scripts/gen-dep-fresh.py generates this module from a table of the
 constructors.
@@ -59,6 +60,66 @@ neqThick (NeqLt (LtSucc p)) = case neqThick (NeqLt p) of
 neqThick (NeqGt LtZero) = Thicked Refl
 neqThick (NeqGt (LtSucc p)) = case neqThick (NeqGt p) of
     Thicked Refl -> Thicked Refl
+
+-- | Two different variables, one level down.
+neqPred :: Neq (Succ x) (Succ y) -> Neq x y
+neqPred (NeqLt (LtSucc p)) = NeqLt p
+neqPred (NeqGt (LtSucc p)) = NeqGt p
+
+{- | The result of 'thick' at a variable different from @x@: the substituted
+variable, or a variable different from @x@.
+-}
+type ThickNeq :: Nat -> Maybe Nat -> Type
+data ThickNeq x r where
+    TNNothing :: ThickNeq x Nothing
+    TNJust :: Neq x z -> ThickNeq x (Just z)
+
+-- | 'thickSucc' never gives the variable zero.
+thickNeqZero :: foreach (r :: Maybe Nat) -> ThickNeq Zero (thickSucc r)
+thickNeqZero Nothing = TNNothing
+thickNeqZero (Just _) = TNJust (NeqGt LtZero)
+
+-- | 'ThickNeq' one level up.
+thickNeqSucc :: ThickNeq x r -> ThickNeq (Succ x) (thickSucc r)
+thickNeqSucc TNNothing = TNNothing
+thickNeqSucc (TNJust (NeqLt p)) = TNJust (NeqLt (LtSucc p))
+thickNeqSucc (TNJust (NeqGt p)) = TNJust (NeqGt (LtSucc p))
+
+-- | A substitution at @c@ above @x@ keeps a variable different from @x@.
+thickNeq :: forall x. foreach (c :: Nat) (y :: Nat) -> Lt x c -> Neq x y -> ThickNeq x (thick c y)
+thickNeq Zero Zero lt _ = case lt of {}
+thickNeq Zero (Succ _) lt _ = case lt of {}
+thickNeq (Succ _) Zero _ n = TNJust n
+thickNeq (Succ c) (Succ y) LtZero _ = thickNeqZero (thick c y)
+thickNeq (Succ c) (Succ y) (LtSucc lt) n = thickNeqSucc (thickNeq c y lt (neqPred n))
+
+-- | The replacements of a substitution do not mention the variable @x@.
+type FreshRepl :: Nat -> Repl -> Type
+data FreshRepl x s where
+    FreshRepl :: FreshTy x t -> FreshCo x k -> FreshE x e -> FreshRepl x ('Repl t k e)
+
+-- | 'freshShiftTy' for replacements, at the cutoff zero.
+freshShiftRepl :: FreshRepl x s -> FreshRepl (Succ x) (shiftRepl Zero s)
+freshShiftRepl (FreshRepl p q r) = FreshRepl (freshShiftTy Zero p) (freshShiftCo Zero q) (freshShiftE Zero r)
+
+-- | 'freshShiftedTy' for replacements, at the cutoff zero.
+freshShiftedRepl :: foreach (s :: Repl) -> FreshRepl Zero (shiftRepl Zero s)
+freshShiftedRepl (Repl t k e) = FreshRepl (freshShiftedTy Zero t) (freshShiftedCo Zero k) (freshShiftedE Zero e)
+
+-- | The variable case of 'freshSubstTy'.
+freshVarTy :: FreshRepl x s -> ThickNeq x r -> FreshTy x (substVar s r)
+freshVarTy (FreshRepl p _ _) TNNothing = p
+freshVarTy _ (TNJust n) = FTyVar n
+
+-- | The variable case of 'freshSubstCo'.
+freshVarCo :: FreshRepl x s -> ThickNeq x r -> FreshCo x (substCoVar s r)
+freshVarCo (FreshRepl _ p _) TNNothing = p
+freshVarCo _ (TNJust n) = FCoVar n
+
+-- | The variable case of 'freshSubstE'.
+freshVarE :: FreshRepl x s -> ThickNeq x r -> FreshE x (substEVar s r)
+freshVarE (FreshRepl _ _ p) TNNothing = p
+freshVarE _ (TNJust n) = FEVar n
 
 -- | @FreshTy x t@: the variable @x@ does not occur free in @t@.
 type FreshTy :: Nat -> Ty -> Type
@@ -351,3 +412,59 @@ freshShiftedE c (ETy a0) = FEETy (freshShiftedTy c a0)
 freshShiftedEs :: foreach (c :: Nat) (t :: List Expr) -> FreshEs c (shiftEs c t)
 freshShiftedEs _ [] = EsNil
 freshShiftedEs c (a : as) = EsCons (freshShiftedE c a) (freshShiftedEs c as)
+
+-- | A substitution above @x@ with replacements that do not mention @x@ keeps @x@ fresh.
+freshSubstTy :: forall x s. foreach (c :: Nat) (t :: Ty) -> Lt x c -> FreshRepl x s -> FreshTy x t -> FreshTy x (substTy c s t)
+freshSubstTy c (TVar y) lt fr (FTyVar n) = freshVarTy fr (thickNeq c y lt n)
+freshSubstTy c (TArr a0 a1) lt fr (FTyTArr p0 p1) = FTyTArr (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
+freshSubstTy c (TAll _ a1) lt fr (FTyTAll p1) = FTyTAll (freshSubstTy (Succ c) a1 (LtSucc lt) (freshShiftRepl fr) p1)
+freshSubstTy c (TPi a0 a1) lt fr (FTyTPi p0 p1) = FTyTPi (freshSubstTy c a0 lt fr p0) (freshSubstTy (Succ c) a1 (LtSucc lt) (freshShiftRepl fr) p1)
+freshSubstTy c (TCoArr a0 a1 a2) lt fr (FTyTCoArr p0 p1 p2) = FTyTCoArr (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstTy (Succ c) a2 (LtSucc lt) (freshShiftRepl fr) p2)
+freshSubstTy c (TCon _ a1) lt fr (FTyTCon p1) = FTyTCon (freshSubstTys c a1 lt fr p1)
+freshSubstTy c (TPro _ _ a2) lt fr (FTyTPro p2) = FTyTPro (freshSubstTys c a2 lt fr p2)
+freshSubstTy c (TTm a0) lt fr (FTyTTm p0) = FTyTTm (freshSubstE c a0 lt fr p0)
+
+-- | 'freshSubstTy' for List Ty.
+freshSubstTys :: forall x s. foreach (c :: Nat) (t :: List Ty) -> Lt x c -> FreshRepl x s -> FreshTys x t -> FreshTys x (substTys c s t)
+freshSubstTys _ [] _ _ TysNil = TysNil
+freshSubstTys c (a : as) lt fr (TysCons p q) = TysCons (freshSubstTy c a lt fr p) (freshSubstTys c as lt fr q)
+
+-- | 'freshSubstTy' for Co.
+freshSubstCo :: forall x s. foreach (c :: Nat) (t :: Co) -> Lt x c -> FreshRepl x s -> FreshCo x t -> FreshCo x (substCo c s t)
+freshSubstCo c (CoVar y) lt fr (FCoVar n) = freshVarCo fr (thickNeq c y lt n)
+freshSubstCo c (CoRefl a0) lt fr (FCoCoRefl p0) = FCoCoRefl (freshSubstTy c a0 lt fr p0)
+freshSubstCo c (CoSym a0) lt fr (FCoCoSym p0) = FCoCoSym (freshSubstCo c a0 lt fr p0)
+freshSubstCo c (CoTrans a0 a1) lt fr (FCoCoTrans p0 p1) = FCoCoTrans (freshSubstCo c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
+freshSubstCo c (CoCon _ a1) lt fr (FCoCoCon p1) = FCoCoCon (freshSubstCos c a1 lt fr p1)
+freshSubstCo c (CoPro _ _ a2) lt fr (FCoCoPro p2) = FCoCoPro (freshSubstCos c a2 lt fr p2)
+freshSubstCo c (CoStep a0 a1) lt fr (FCoCoStep p0 p1) = FCoCoStep (freshSubstE c a0 lt fr p0) (freshSubstE c a1 lt fr p1)
+freshSubstCo c (CoNth _ a1) lt fr (FCoCoNth p1) = FCoCoNth (freshSubstCo c a1 lt fr p1)
+freshSubstCo c (CoField _ _ a2) lt fr (FCoCoField p2) = FCoCoField (freshSubstCo c a2 lt fr p2)
+
+-- | 'freshSubstTy' for List Co.
+freshSubstCos :: forall x s. foreach (c :: Nat) (t :: List Co) -> Lt x c -> FreshRepl x s -> FreshCos x t -> FreshCos x (substCos c s t)
+freshSubstCos _ [] _ _ CosNil = CosNil
+freshSubstCos c (a : as) lt fr (CosCons p q) = CosCons (freshSubstCo c a lt fr p) (freshSubstCos c as lt fr q)
+
+-- | 'freshSubstTy' for Expr.
+freshSubstE :: forall x s. foreach (c :: Nat) (t :: Expr) -> Lt x c -> FreshRepl x s -> FreshE x t -> FreshE x (substE c s t)
+freshSubstE c (EVar y) lt fr (FEVar n) = freshVarE fr (thickNeq c y lt n)
+freshSubstE c (ELam a0 a1) lt fr (FEELam p0 p1) = FEELam (freshSubstTy c a0 lt fr p0) (freshSubstE (Succ c) a1 (LtSucc lt) (freshShiftRepl fr) p1)
+freshSubstE c (ELamR a0 a1) lt fr (FEELamR p0 p1) = FEELamR (freshSubstTy c a0 lt fr p0) (freshSubstE (Succ c) a1 (LtSucc lt) (freshShiftRepl fr) p1)
+freshSubstE c (EApp a0 a1) lt fr (FEEApp p0 p1) = FEEApp (freshSubstE c a0 lt fr p0) (freshSubstE c a1 lt fr p1)
+freshSubstE c (ETLam _ a1) lt fr (FEETLam p1) = FEETLam (freshSubstE (Succ c) a1 (LtSucc lt) (freshShiftRepl fr) p1)
+freshSubstE c (ETApp a0 a1) lt fr (FEETApp p0 p1) = FEETApp (freshSubstE c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
+freshSubstE c (ECoLam a0 a1 a2) lt fr (FEECoLam p0 p1 p2) = FEECoLam (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE (Succ c) a2 (LtSucc lt) (freshShiftRepl fr) p2)
+freshSubstE c (ECoApp a0 a1) lt fr (FEECoApp p0 p1) = FEECoApp (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
+freshSubstE c (ECast a0 a1) lt fr (FEECast p0 p1) = FEECast (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
+freshSubstE c (ECon _ _ a2 a3) lt fr (FEECon p2 p3) = FEECon (freshSubstTys c a2 lt fr p2) (freshSubstEs c a3 lt fr p3)
+freshSubstE c (ECase a0 a1 a2) lt fr (FEECase p0 p1 p2) = FEECase (freshSubstE c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstEs c a2 lt fr p2)
+freshSubstE c (ECaseR a0 a1 a2 a3 a4) lt fr (FEECaseR p0 p1 p2 p3 p4) = FEECaseR (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstCo c a2 lt fr p2) (freshSubstTy c a3 lt fr p3) (freshSubstEs c a4 lt fr p4)
+freshSubstE c (ELet a0 a1 a2) lt fr (FEELet p0 p1 p2) = FEELet (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstE (Succ c) a2 (LtSucc lt) (freshShiftRepl fr) p2)
+freshSubstE c (EFix a0 a1) lt fr (FEEFix p0 p1) = FEEFix (freshSubstTy c a0 lt fr p0) (freshSubstE (Succ c) a1 (LtSucc lt) (freshShiftRepl fr) p1)
+freshSubstE c (ETy a0) lt fr (FEETy p0) = FEETy (freshSubstTy c a0 lt fr p0)
+
+-- | 'freshSubstTy' for List Expr.
+freshSubstEs :: forall x s. foreach (c :: Nat) (t :: List Expr) -> Lt x c -> FreshRepl x s -> FreshEs x t -> FreshEs x (substEs c s t)
+freshSubstEs _ [] _ _ EsNil = EsNil
+freshSubstEs c (a : as) lt fr (EsCons p q) = EsCons (freshSubstE c a lt fr p) (freshSubstEs c as lt fr q)
