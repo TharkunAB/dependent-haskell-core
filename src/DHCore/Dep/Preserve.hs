@@ -24,8 +24,8 @@ import DHCore.Dep.Context
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (freshIndepTy)
 import DHCore.Dep.Lemmas (substShiftTy)
-import DHCore.Dep.Meta (applyAlt)
-import DHCore.Dep.Sig (lookupUnique)
+import DHCore.Dep.Meta (applyAlt, applyArgsTyping, applyGAlt)
+import DHCore.Dep.Sig (appendKinds, conSlots, eqSides, galtTy, lookupUnique)
 import DHCore.Dep.Step
 import DHCore.Dep.Subst
 import DHCore.Dep.Syntax
@@ -174,21 +174,51 @@ dropNext (DS d) = DS (dropNext d)
 
 -- | The pushed fields of a constructor. See Note [Preservation of the push].
 pushOk ::
-    forall sig d ts ts2 cs j fsAll co k fs es.
-    foreach (ks :: List Kind) ->
+    forall sig d ts ts2 ks cs j con co xs k fs es.
+    foreach (pks :: List Kind) ->
     CoHas sig [] co (TCon d ts) (TCon d ts2) ->
     Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j fsAll ->
-    KArgs sig [] ts2 ks ->
-    Drop k fsAll fs ->
-    WfFields sig (paramCtx ks) fs ->
-    ArgsOk sig [] es (substParamsList ts fs) ->
-    ArgsOk sig [] (pushFields j co k es) (substParamsList ts2 fs)
+    Lookup cs j con ->
+    KArgs sig [] (appendTys ts2 xs) pks ->
+    Drop k (conSlots con) fs ->
+    WfFields sig (paramCtx pks) fs ->
+    ArgsOk sig [] es (substParamsList (appendTys ts xs) fs) ->
+    ArgsOk sig [] (pushFields j co xs k es) (substParamsList (appendTys ts2 xs) fs)
 pushOk _ _ _ _ _ _ WfFieldsNil ArgsNil = ArgsNil
-pushOk ks dco ld lc ka dr (WfFieldsCons kf fo wf) (ArgsCons de des) =
+pushOk pks dco ld lc ka dr (WfFieldsCons kf fo wf) (ArgsCons de des) =
     ArgsCons
-        (TyCast de (CField dco ld lc (dropLookup dr) fo) (paramsKind ks ka fo kf))
-        (pushOk ks dco ld lc ka (dropNext dr) wf des)
+        (TyCast de (CField dco ld lc (dropLookup dr) fo) (paramsKind pks ka fo kf))
+        (pushOk pks dco ld lc ka (dropNext dr) wf des)
+
+-- | The pushed equation coercions. See Note [Preservation of the push].
+pushEqsOk ::
+    forall sig d ts ts2 ks cs j con co xs k eqs kos ps.
+    foreach (fs :: List Ty) ->
+    CoHas sig [] co (TCon d ts) (TCon d ts2) ->
+    Lookup sig d (MkDecl ks cs) ->
+    Lookup cs j con ->
+    Drop k (conSlots con) (appendTys (eqSides eqs) fs) ->
+    WfEqs sig ps eqs ->
+    EqArgs sig [] kos eqs (appendTys ts xs) ->
+    EqArgs sig [] (pushEqs j co xs k kos) eqs (appendTys ts2 xs)
+pushEqsOk _ _ _ _ _ WfEqsNil EqArgsNil = EqArgsNil
+pushEqsOk fs dco ld lc dr (WfEqsCons _ _ fol for weqs) (EqArgsCons dk dks) =
+    EqArgsCons
+        ( CTrans
+            (CSym (CField dco ld lc (dropLookup dr) fol))
+            (CTrans dk (CField dco ld lc (dropLookup (dropNext dr)) for))
+        )
+        (pushEqsOk fs dco ld lc (dropNext (dropNext dr)) weqs dks)
+
+-- | The fields follow the sides of the equations in the slots.
+dropEqs :: EqArgs sig g kos eqs env -> Drop (eqOffset kos) (appendTys (eqSides eqs) fs) fs
+dropEqs EqArgsNil = DZ
+dropEqs (EqArgsCons _ dks) = DS (DS (dropEqs dks))
+
+-- | The kinds of the parameters and then of the existentials.
+kargsAppend :: KArgs sig g ts ks -> KArgs sig g xs xks -> KArgs sig g (appendTys ts xs) (appendKinds ks xks)
+kargsAppend KArgsNil kx = kx
+kargsAppend (KArgsCons k ka) kx = KArgsCons k (kargsAppend ka kx)
 
 -- | The parameter kinds of a declaration, as a retained value.
 kindsVal :: forall d ks cs. foreach (sig :: Sig) -> Lookup sig d (MkDecl ks cs) -> Got ks
@@ -208,7 +238,8 @@ its type form is 'TTm'.
 -}
 stepReflect :: forall sig e'. foreach (e :: Expr) -> Step sig e e' -> reflect e :~: TTm e
 stepReflect (EVar _) st = case st of {}
-stepReflect (ECon _ _ _ _) st = case st of {}
+stepReflect (ECon _ _ _ _ _ _) st = case st of {}
+stepReflect (EAbsurd _ _) st = absurdNoStep st
 stepReflect (ETy _) st = case st of {}
 stepReflect (ELam _ _) _ = Refl
 stepReflect (ELamR _ _) _ = Refl
@@ -242,9 +273,9 @@ plusZeroR (There l) = PlusS (plusSuccR (plusZeroR l))
 -- | The alternative of constructor @i@ of an ordinary match.
 altAt ::
     AltsOk sig g alts cs ts r ->
-    Lookup cs i fs ->
+    Lookup cs i (MkCon xks eqs fs) ->
     Lookup alts i alt ->
-    HasType sig g alt (arrows (substParamsList ts fs) r)
+    HasType sig g alt (galtTy xks eqs fs ts r)
 altAt AltsNil lc _ = case lc of {}
 altAt (AltsCons d _) Here Here = d
 altAt (AltsCons _ ok) (There lc) (There la) = altAt ok lc la
@@ -255,20 +286,22 @@ start at constructor @j0@: it is the alternative of constructor @n + j0@.
 altRAt ::
     AltsROk sig g alts cs i d j0 r ->
     Lookup alts n alt ->
-    Lookup cs n fs ->
+    Lookup cs n (MkCon [] [] fs) ->
     Plus n j0 j ->
     HasType sig g alt (altTy fs i d j r [])
 altRAt AltsRNil la _ _ = case la of {}
 altRAt (AltsRCons d _) Here Here PlusZ = d
 altRAt (AltsRCons _ ok) (There la) (There lc) (PlusS p) = altRAt ok la lc p
 
--- | An application to the arguments of a function type with many arguments.
-applyArgsTyping ::
-    HasType sig g f (arrows ts r) ->
-    ArgsOk sig g es ts ->
-    HasType sig g (applyArgs f es) r
-applyArgsTyping d ArgsNil = d
-applyArgsTyping d (ArgsCons a as) = applyArgsTyping (TyApp d a) as
+-- | 'EAbsurd' does not step. See Note [Omitted alternatives] in "DHCore.Dep.Typing".
+absurdNoStep :: Step sig (EAbsurd r co) e' -> a
+absurdNoStep st = case st of {}
+
+-- | A constructor of a declaration, as a retained value.
+conVal :: forall d ks cs j con. foreach (sig :: Sig) -> Lookup sig d (MkDecl ks cs) -> Lookup cs j con -> Got con
+conVal sig ld lc = case lookupVal sig ld of
+    Got decl Refl -> case decl of
+        MkDecl _ cs' -> lookupVal cs' lc
 
 -- | Preservation: a step keeps the type of a closed expression.
 preserve ::
@@ -306,20 +339,33 @@ preserve sig ws (ECoApp f _) (TyCoApp df dco) (SCoAppL st) = TyCoApp (preserve s
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve _ _ (ECast _ co) (TyCast dv dco _) (SCastLam lv) = case closedFun co dco (lamRigid lv dv) of
     Refl -> dv
-preserve sig ws (ECast (ECon _ _ _ _) co) (TyCast (TyCon l lc _ args) dco kt) (SPush eq) =
+preserve sig ws (ECast (ECon _ _ _ _ _ _) co) (TyCast (TyCon l lc _ kx deq args) dco kt) (SPush eq) =
     case closedCon co dco of
         JoinCon _ -> case coEndsOk dco of
             CoEndsOk _ Refl -> case eq of
                 Refl -> case kt of
                     KCon l' ka2 -> case lookupUnique l l' of
                         Refl -> case kindsVal sig l of
-                            Got ks Refl -> TyCon l lc ka2 (pushOk ks dco l lc ka2 DZ (wfConAt (wfDeclAt ws l) lc) args)
-preserve _ _ (ECase (ECon _ _ _ _) _ _) (TyCase (TyCon l' lc _ args) l _ _ ok) (SCase la) =
+                            Got ks Refl -> case conVal sig l lc of
+                                Got con Refl -> case con of
+                                    MkCon xks _ fs -> case wfConAt (wfDeclAt ws l) lc of
+                                        WfCon _ weqs wfs ->
+                                            TyCon
+                                                l
+                                                lc
+                                                ka2
+                                                kx
+                                                (pushEqsOk fs dco l lc DZ weqs deq)
+                                                (pushOk (appendKinds ks xks) dco l lc (kargsAppend ka2 kx) (dropEqs deq) wfs args)
+preserve sig _ (ECase (ECon _ _ ts xs kos _) r alts) (TyCase (TyCon l' lc _ kx deq args) l _ _ ok) (SCase la) =
     case lookupUnique l l' of
-        Refl -> applyArgsTyping (altAt ok lc la) args
+        Refl -> case lookupVal alts la of
+            Got alt Refl -> case conVal sig l lc of
+                Got con Refl -> case con of
+                    MkCon xks eqs fs -> applyGAlt alt xs xks eqs fs ts r (altAt ok lc la) kx kos Refl deq args
 preserve sig ws (ECase e _ _) (TyCase de l ka kr ok) (SCaseScrut st) =
     TyCase (preserve sig ws e de st) l ka kr ok
-preserve _ _ (ECaseR i (ECon d j [] es) co r alts) (TyCaseR (TyCon l' lc KArgsNil args) _ dco idx l _ ok) (SCaseR la) =
+preserve _ _ (ECaseR i (ECon d j [] [] [] es) co r alts) (TyCaseR (TyCon l' lc KArgsNil KArgsNil EqArgsNil args) _ dco idx l _ ok) (SCaseR la) =
     case lookupUnique l l' of
         Refl -> case lookupVal alts la of
             Got alt Refl -> case idxConsOf idx l of
@@ -353,8 +399,11 @@ preserve sig ws (ECaseR _ (ELet a x b) _ _ _) (TyCaseR de ki dco idx l kr ok) (S
 preserve sig ws (ECaseR _ (EFix a x) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
     caseRScrut sig ws (EFix a x) st de ki dco idx l kr ok
 preserve _ _ (ECaseR _ (EVar _) _ _ _) _ (SCaseRScrut st) = case st of {}
-preserve _ _ (ECaseR _ (ECon _ _ [] _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
-preserve _ _ (ECaseR _ (ECon _ _ (_ : _) _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
+preserve _ _ (ECaseR _ (ECon _ _ [] [] [] _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
+preserve _ _ (ECaseR _ (ECon _ _ (_ : _) _ _ _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
+preserve _ _ (ECaseR _ (ECon _ _ [] (_ : _) _ _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
+preserve _ _ (ECaseR _ (ECon _ _ [] [] (_ : _) _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
+preserve _ _ (ECaseR _ (EAbsurd _ _) _ _ _) _ (SCaseRScrut st) = absurdNoStep st
 preserve _ _ (ECaseR _ (ETy _) _ _ _) _ (SCaseRScrut st) = case st of {}
 preserve sig _ (ELet a e b) (TyLet _ de db fr) SLet =
     case freshIndepTy @(termRepl e) @('Repl (TCon Zero []) (CoRefl (TCon Zero [])) (ETy (TCon Zero []))) fr of
@@ -376,7 +425,8 @@ preserve _ _ (ELam _ _) _ st = case st of {}
 preserve _ _ (ELamR _ _) _ st = case st of {}
 preserve _ _ (ETLam _ _) _ st = case st of {}
 preserve _ _ (ECoLam _ _ _) _ st = case st of {}
-preserve _ _ (ECon _ _ _ _) _ st = case st of {}
+preserve _ _ (ECon _ _ _ _ _ _) _ st = case st of {}
+preserve _ _ (EAbsurd _ _) _ st = absurdNoStep st
 preserve _ _ (ETy _) d _ = case d of {}
 
 {- | Preservation for a step of the scrutinee of a retained match, with a
