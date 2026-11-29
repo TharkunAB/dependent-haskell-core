@@ -27,8 +27,7 @@ import DHCore.Arith (Le (..), thickEq)
 import DHCore.Dep.Context
 import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Meta (arrowsSubst, reflectKind, substAltTy, substGAltTy)
-import DHCore.Dep.Sig (galtTy)
+import DHCore.Dep.Meta (reflectKind, substAltTy, substGAltTy)
 import DHCore.Dep.StepLemmas (shiftCohRepl, stepSubst, substAppendTys, substParamsListU, substParamsU, substReflect)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing

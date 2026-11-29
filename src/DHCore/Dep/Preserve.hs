@@ -38,14 +38,17 @@ import GHC.List (List)
 {- Note [Preservation of the push]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The step 'SPush' takes a cast with a closed coercion @co@ from a
-constructor @ECon d j ts es@ to the constructor at the right type of @co@,
-with each field cast by @CoField j k co@. Consistency ('closedCon') gives
-that the right type of @co@ is a datatype type @TCon d ts2@, and
-'coEndsOk' gives that 'coRight' computes it, so the step gives the
-constructor the arguments @ts2@. Each field type is first order in the
-parameters (Note [First-order field types] in "DHCore.Dep.Sig"), so
-'CField' types the cast of each field, and 'paramsKind' gives the kind of
-the field type at @ts2@ from the kinds of @ts2@.
+constructor @ECon d j ts xs kos es@ to the constructor at the right type of
+@co@ (Note [The push into a GADT constructor] in "DHCore.Dep.Step").
+Consistency ('closedCon') gives that the right type of @co@ is a datatype
+type @TCon d ts2@, and 'coEndsOk' gives that 'coRight' computes it, so the
+step gives the constructor the arguments @ts2@ and the same existential
+types @xs@. Each slot type is first order in the parameters and the
+existentials (Note [First-order field types] in "DHCore.Dep.Sig"), so
+'CField' types the coercion of each slot. 'pushOk' types the cast of each
+field, and 'paramsKind' gives the kind of the field type at @ts2 ++ xs@.
+'pushEqsOk' types each rebuilt equation coercion. 'dropEqs' gives the
+position of the first field among the slots.
 -}
 
 -- | The position of a lookup, as the result of 'nthMay'.
