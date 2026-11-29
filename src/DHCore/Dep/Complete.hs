@@ -9,10 +9,10 @@ consistency lemmas that progress and preservation use. See Note
 [Consistency of the second kernel] in "DHCore.Dep.Consistency".
 -}
 module DHCore.Dep.Complete (
-    typedNotTy,
-    complete,
-    closedFun,
-    closedCon,
+    typedNotTy (..),
+    complete (..),
+    closedFun (..),
+    closedCon (..),
 ) where
 
 import DHCore.Dep.Consistency

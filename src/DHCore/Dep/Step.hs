@@ -9,12 +9,12 @@ See Note [Reduction with expressions in types].
 module DHCore.Dep.Step (
     Value (..),
     LamValue (..),
-    pushFields,
-    pushAll,
+    pushFields (..),
+    pushAll (..),
     Step (..),
     StepsTo (..),
-    valueNoStep,
-    stepUnique,
+    valueNoStep (..),
+    stepUnique (..),
 ) where
 
 import DHCore.Dep.Ends

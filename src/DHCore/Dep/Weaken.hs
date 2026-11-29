@@ -11,14 +11,14 @@ valid with one more entry in the context, for the shifted syntax. In slice
 mutually recursive.
 -}
 module DHCore.Dep.Weaken (
-    shiftTysSnoc,
-    shiftAltTy,
-    arrowsShift,
-    lookupShiftTy,
-    consVal,
-    kindWk,
-    coWk,
-    tyWk,
+    shiftTysSnoc (..),
+    shiftAltTy (..),
+    arrowsShift (..),
+    lookupShiftTy (..),
+    consVal (..),
+    kindWk (..),
+    coWk (..),
+    tyWk (..),
 ) where
 
 import DHCore.Arith (Le (..))

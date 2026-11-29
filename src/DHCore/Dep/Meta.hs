@@ -10,12 +10,12 @@ and preservation proofs use: the kind of the type form of an expression,
 and the types of the alternatives of a retained match.
 -}
 module DHCore.Dep.Meta (
-    reflectKind,
-    substTysSnoc,
-    appendNil,
-    appendSnoc,
-    substAltTy,
-    applyAlt,
+    reflectKind (..),
+    substTysSnoc (..),
+    appendNil (..),
+    appendSnoc (..),
+    substAltTy (..),
+    applyAlt (..),
 ) where
 
 import DHCore.Arith (Le (..))

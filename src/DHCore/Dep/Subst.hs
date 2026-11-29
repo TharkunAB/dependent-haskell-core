@@ -11,16 +11,16 @@ See Note [Substitution derivations].
 -}
 module DHCore.Dep.Subst (
     Thick (..),
-    thickOf,
+    thickOf (..),
     Hit (..),
     SubstAt (..),
-    hitOf,
+    hitOf (..),
     LookupSub (..),
-    lookupSubst,
-    under,
-    kindSubst,
-    coSubst,
-    tySubst,
+    lookupSubst (..),
+    under (..),
+    kindSubst (..),
+    coSubst (..),
+    tySubst (..),
 ) where
 
 import DHCore.Arith (Le (..), thickEq)

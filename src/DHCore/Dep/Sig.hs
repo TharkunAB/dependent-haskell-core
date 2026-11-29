@@ -10,7 +10,7 @@ module DHCore.Dep.Sig (
     Decl (..),
     Sig,
     Lookup (..),
-    lookupUnique,
+    lookupUnique (..),
     Lt (..),
     FoField (..),
     FoFields (..),
