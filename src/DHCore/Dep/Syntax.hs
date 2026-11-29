@@ -12,38 +12,49 @@ module DHCore.Dep.Syntax (
     Ty (..),
     Co (..),
     Expr (..),
-    shiftTy (..),
-    shiftTys (..),
-    substVar (..),
-    substTy (..),
-    substTys (..),
-    instTy (..),
-    shiftCo (..),
-    shiftCos (..),
-    substCoVar (..),
-    substCo (..),
-    substCos (..),
-    shiftE (..),
-    shiftEs (..),
-    substEVar (..),
-    substE (..),
-    substEs (..),
-    reflect (..),
-    reflects (..),
-    junkTy (..),
-    junkCo (..),
-    junkE (..),
-    substTermE (..),
-    substTypeE (..),
-    substCoerE (..),
-    nthTy (..),
-    substParams (..),
-    substParamsList (..),
-    arrows (..),
-    snocTy (..),
-    appendTys (..),
-    altTy (..),
-    applyArgs (..),
+    Repl (..),
+    replTy,
+    replCo,
+    replE,
+    shiftRepl,
+    substRepl,
+    typeRepl,
+    termRepl,
+    coerRepl,
+    shiftTy,
+    shiftTys,
+    substVar,
+    substTy,
+    substTys,
+    instTy,
+    instTm,
+    reflectCon,
+    shiftCo,
+    shiftCos,
+    substCoVar,
+    substCo,
+    substCos,
+    shiftE,
+    shiftEs,
+    substEVar,
+    substE,
+    substEs,
+    reflect,
+    reflects,
+    junkTy,
+    junkCo,
+    junkE,
+    substTermE,
+    substTypeE,
+    substCoerE,
+    nthTy,
+    substParams,
+    substParamsList,
+    arrows,
+    snocTy,
+    appendTys,
+    altTy,
+    applyArgs,
 ) where
 
 import DHCore.Type (shiftVar, thick)
@@ -68,19 +79,23 @@ variable may occur where.
 {- Note [Substitution with three replacements]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A variable can occur in a type position ('TVar'), in a coercion position
-('CoVar') and in an expression position ('EVar'). 'substE' therefore takes
-one replacement for each position. The callers give the replacements that
-fit the kind of the variable:
+('CoVar') and in an expression position ('EVar'). Types contain
+expressions ('TTm') and coercions contain types and expressions, so every
+substitution function takes one replacement for each position, as a
+'Repl'. The callers give the replacements that fit the kind of the
+variable:
 
-  * a type variable: the type, 'junkCo' and 'junkE' ('substTypeE');
-  * a term variable: its index form ('reflect'), 'junkCo' and the
-    expression ('substTermE');
-  * a coercion variable: 'junkTy', the coercion and 'junkE' ('substCoerE').
+  * a type variable: the type, and junk for the others ('typeRepl');
+  * a term variable: its type form ('reflect') and the expression
+    ('termRepl');
+  * a coercion variable: the coercion, and junk for the others
+    ('coerRepl').
 
 The typing rules ensure that a variable occurs only in the positions of its
-kind, so the junk replacements never occur in a well-typed result. With one
-substitution function, one set of commutation lemmas and one substitution
-lemma for typing cover all binders.
+kind, so the junk replacements never occur in a well-typed result. The junk
+values are closed, so that shift and substitution keep them. With one
+substitution function for each sort, one set of commutation lemmas and one
+substitution lemma for typing cover all binders.
 -}
 
 {- | Kinds: the kind of types, and the kind of the values of an index
@@ -113,6 +128,10 @@ data Ty
       index terms of the fields.
       -}
       TPro Nat Nat (List Ty)
+    | {- | An expression of an index datatype that is not an index term. See
+      Note [Expressions in types].
+      -}
+      TTm Expr
     deriving (Eq, Show)
 
 -- | Nominal coercions.
@@ -125,6 +144,18 @@ data Co
       CoCon Nat (List Co)
     | -- | Congruence through a promoted constructor.
       CoPro Nat Nat (List Co)
+    | {- | A reduction step of an expression in a type: @TTm e ~ reflect e'@
+      when @e@ steps to @e'@.
+      -}
+      CoStep Expr Expr
+    | {- | Argument @k@ of a coercion between two applications of a datatype
+      or of a promoted constructor.
+      -}
+      CoNth Nat Co
+    | {- | The coercion between the types of field @k@ of constructor @j@, at
+      the two type arguments of a coercion between datatype types.
+      -}
+      CoField Nat Nat Co
     deriving (Eq, Show)
 
 -- | Expressions.
@@ -148,13 +179,60 @@ data Expr
       ECon Nat Nat (List Ty) (List Expr)
     | -- | An ordinary match. Each alternative is a function of the fields.
       ECase Expr Ty (List Expr)
-    | {- | A retained match. Each alternative is a retained function of the
-      fields, then a function of the refinement coercion.
+    | {- | A retained match: the index @i@ of the alternatives, the scrutinee,
+      a coercion @i ~ reflect scrutinee@, the result type and the
+      alternatives. Each alternative is a retained function of the fields,
+      then a function of the refinement coercion. See Note [Retained
+      matches] in "DHCore.Dep.Typing".
       -}
-      ECaseR Expr Ty (List Expr)
+      ECaseR Ty Expr Co Ty (List Expr)
     | ELet Ty Expr Expr
     | EFix Ty Expr
     deriving (Eq, Show)
+
+{- | The replacements of a substitution: one for type positions, one for
+coercion positions and one for expression positions. See Note
+[Substitution with three replacements].
+-}
+data Repl = Repl Ty Co Expr
+    deriving (Eq, Show)
+
+{- | The replacement for type positions. The substitution functions match
+on the variable before the replacement, so that a substitution at another
+variable reduces also for an unknown replacement.
+-}
+replTy :: Repl -> Ty
+replTy (Repl t _ _) = t
+
+-- | The replacement for coercion positions.
+replCo :: Repl -> Co
+replCo (Repl _ k _) = k
+
+-- | The replacement for expression positions.
+replE :: Repl -> Expr
+replE (Repl _ _ e) = e
+
+-- | Shift each replacement.
+shiftRepl :: Nat -> Repl -> Repl
+shiftRepl c (Repl t k e) = Repl (shiftTy c t) (shiftCo c k) (shiftE c e)
+
+-- | Substitute into each replacement.
+substRepl :: Nat -> Repl -> Repl -> Repl
+substRepl c s (Repl t k e) = Repl (substTy c s t) (substCo c s k) (substE c s e)
+
+{- | The replacements for a type variable: the type, and junk values for the
+other positions (written out, see repros/ConstantInRhsNotCertified).
+-}
+typeRepl :: Ty -> Repl
+typeRepl t = Repl t (CoRefl (TCon Zero [])) (ECon Zero Zero [] [])
+
+-- | The replacements for a term variable: its 'reflect' and the expression.
+termRepl :: Expr -> Repl
+termRepl e = Repl (reflect e) (CoRefl (TCon Zero [])) e
+
+-- | The replacements for a coercion variable.
+coerRepl :: Co -> Repl
+coerRepl k = Repl (TCon Zero []) k (ECon Zero Zero [] [])
 
 -- | Make a gap for a new variable at position @c@ in a type.
 shiftTy :: Nat -> Ty -> Ty
@@ -165,6 +243,7 @@ shiftTy c (TPi a b) = TPi (shiftTy c a) (shiftTy (Succ c) b)
 shiftTy c (TCoArr t1 t2 b) = TCoArr (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
 shiftTy c (TCon d ts) = TCon d (shiftTys c ts)
 shiftTy c (TPro d i ts) = TPro d i (shiftTys c ts)
+shiftTy c (TTm e) = TTm (shiftE c e)
 
 -- | 'shiftTy' on each type of a list.
 shiftTys :: Nat -> List Ty -> List Ty
@@ -172,34 +251,46 @@ shiftTys _ [] = []
 shiftTys c (t : ts) = shiftTy c t : shiftTys c ts
 
 -- | The result of a substitution at one variable occurrence.
-substVar :: Ty -> Maybe Nat -> Ty
-substVar s Nothing = s
+substVar :: Repl -> Maybe Nat -> Ty
 substVar _ (Just y) = TVar y
+substVar s Nothing = replTy s
 
-{- | Substitute @s@ for the variable at position @c@ in a type, and remove
-@c@ from the scope.
+{- | Substitute the replacements @s@ for the variable at position @c@ in a
+type, and remove @c@ from the scope. See Note [Substitution with three
+replacements].
 -}
-substTy :: Nat -> Ty -> Ty -> Ty
+substTy :: Nat -> Repl -> Ty -> Ty
 substTy c s (TVar x) = substVar s (thick c x)
 substTy c s (TArr a b) = TArr (substTy c s a) (substTy c s b)
-substTy c s (TAll k b) = TAll k (substTy (Succ c) (shiftTy Zero s) b)
-substTy c s (TPi a b) = TPi (substTy c s a) (substTy (Succ c) (shiftTy Zero s) b)
+substTy c s (TAll k b) = TAll k (substTy (Succ c) (shiftRepl Zero s) b)
+substTy c s (TPi a b) =
+    TPi (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TCoArr t1 t2 b) =
-    TCoArr (substTy c s t1) (substTy c s t2) (substTy (Succ c) (shiftTy Zero s) b)
+    TCoArr
+        (substTy c s t1)
+        (substTy c s t2)
+        (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TCon d ts) = TCon d (substTys c s ts)
 substTy c s (TPro d i ts) = TPro d i (substTys c s ts)
+substTy c s (TTm e) = TTm (substE c s e)
 
 -- | 'substTy' on each type of a list.
-substTys :: Nat -> Ty -> List Ty -> List Ty
+substTys :: Nat -> Repl -> List Ty -> List Ty
 substTys _ _ [] = []
 substTys c s (t : ts) = substTy c s t : substTys c s ts
 
-{- | Instantiate the bound variable of a body: @instTy b s@ is @b@ with @s@
-for index 0. A caller of 'substTy' and 'substTys' in this module, so that
-GHC certifies them (repros/UncalledNotCertified).
+{- | Instantiate the bound type variable of a body: @instTy b s@ is @b@
+with the type @s@ for index 0. A caller of 'substTy' and 'substTys' in this
+module, so that GHC certifies them (repros/UncalledNotCertified).
 -}
 instTy :: Ty -> Ty -> Ty
-instTy b s = substTy Zero s b
+instTy b t = substTy Zero (Repl t (CoRefl (TCon Zero [])) (ECon Zero Zero [] [])) b
+
+{- | Instantiate the bound term variable of a body with an expression: its
+'reflect' at type positions, and the expression in expressions.
+-}
+instTm :: Ty -> Expr -> Ty
+instTm b e = substTy Zero (Repl (reflect e) (CoRefl (TCon Zero [])) e) b
 
 -- | Make a gap for a new variable at position @c@ in a coercion.
 shiftCo :: Nat -> Co -> Co
@@ -209,6 +300,9 @@ shiftCo c (CoSym k) = CoSym (shiftCo c k)
 shiftCo c (CoTrans k1 k2) = CoTrans (shiftCo c k1) (shiftCo c k2)
 shiftCo c (CoCon d ks) = CoCon d (shiftCos c ks)
 shiftCo c (CoPro d i ks) = CoPro d i (shiftCos c ks)
+shiftCo c (CoStep e e') = CoStep (shiftE c e) (shiftE c e')
+shiftCo c (CoNth k co) = CoNth k (shiftCo c co)
+shiftCo c (CoField j k co) = CoField j k (shiftCo c co)
 
 -- | 'shiftCo' on each coercion of a list.
 shiftCos :: Nat -> List Co -> List Co
@@ -216,26 +310,26 @@ shiftCos _ [] = []
 shiftCos c (k : ks) = shiftCo c k : shiftCos c ks
 
 -- | The result of a substitution at one coercion variable occurrence.
-substCoVar :: Co -> Maybe Nat -> Co
-substCoVar s Nothing = s
+substCoVar :: Repl -> Maybe Nat -> Co
 substCoVar _ (Just y) = CoVar y
+substCoVar s Nothing = replCo s
 
-{- | Substitute for the variable at position @c@ in a coercion: @sTy@ in
-types and @sCo@ at coercion variables. See Note [Substitution with three
-replacements].
--}
-substCo :: Nat -> Ty -> Co -> Co -> Co
-substCo c _ sCo (CoVar x) = substCoVar sCo (thick c x)
-substCo c sTy _ (CoRefl t) = CoRefl (substTy c sTy t)
-substCo c sTy sCo (CoSym k) = CoSym (substCo c sTy sCo k)
-substCo c sTy sCo (CoTrans k1 k2) = CoTrans (substCo c sTy sCo k1) (substCo c sTy sCo k2)
-substCo c sTy sCo (CoCon d ks) = CoCon d (substCos c sTy sCo ks)
-substCo c sTy sCo (CoPro d i ks) = CoPro d i (substCos c sTy sCo ks)
+-- | 'substTy' for a coercion.
+substCo :: Nat -> Repl -> Co -> Co
+substCo c s (CoVar x) = substCoVar s (thick c x)
+substCo c s (CoRefl t) = CoRefl (substTy c s t)
+substCo c s (CoSym k) = CoSym (substCo c s k)
+substCo c s (CoTrans k1 k2) = CoTrans (substCo c s k1) (substCo c s k2)
+substCo c s (CoCon d ks) = CoCon d (substCos c s ks)
+substCo c s (CoPro d i ks) = CoPro d i (substCos c s ks)
+substCo c s (CoStep e e') = CoStep (substE c s e) (substE c s e')
+substCo c s (CoNth k co) = CoNth k (substCo c s co)
+substCo c s (CoField j k co) = CoField j k (substCo c s co)
 
 -- | 'substCo' on each coercion of a list.
-substCos :: Nat -> Ty -> Co -> List Co -> List Co
-substCos _ _ _ [] = []
-substCos c sTy sCo (k : ks) = substCo c sTy sCo k : substCos c sTy sCo ks
+substCos :: Nat -> Repl -> List Co -> List Co
+substCos _ _ [] = []
+substCos c s (k : ks) = substCo c s k : substCos c s ks
 
 -- | Make a gap for a new variable at position @c@ in an expression.
 shiftE :: Nat -> Expr -> Expr
@@ -250,7 +344,7 @@ shiftE c (ECoApp e k) = ECoApp (shiftE c e) (shiftCo c k)
 shiftE c (ECast e k) = ECast (shiftE c e) (shiftCo c k)
 shiftE c (ECon d i ts es) = ECon d i (shiftTys c ts) (shiftEs c es)
 shiftE c (ECase e r alts) = ECase (shiftE c e) (shiftTy c r) (shiftEs c alts)
-shiftE c (ECaseR e r alts) = ECaseR (shiftE c e) (shiftTy c r) (shiftEs c alts)
+shiftE c (ECaseR i e co r alts) = ECaseR (shiftTy c i) (shiftE c e) (shiftCo c co) (shiftTy c r) (shiftEs c alts)
 shiftE c (ELet a e b) = ELet (shiftTy c a) (shiftE c e) (shiftE (Succ c) b)
 shiftE c (EFix a e) = EFix (shiftTy c a) (shiftE (Succ c) e)
 
@@ -260,69 +354,76 @@ shiftEs _ [] = []
 shiftEs c (e : es) = shiftE c e : shiftEs c es
 
 -- | The result of a substitution at one term variable occurrence.
-substEVar :: Expr -> Maybe Nat -> Expr
-substEVar s Nothing = s
+substEVar :: Repl -> Maybe Nat -> Expr
 substEVar _ (Just y) = EVar y
+substEVar s Nothing = replE s
 
-{- | Substitute for the variable at position @c@ in an expression: @sTy@ in
-types, @sCo@ at coercion variables and @sE@ at term variables. See Note
-[Substitution with three replacements].
--}
-substE :: Nat -> Ty -> Co -> Expr -> Expr -> Expr
-substE c _ _ sE (EVar x) = substEVar sE (thick c x)
-substE c sTy sCo sE (ELam a b) =
-    ELam (substTy c sTy a) (substE (Succ c) (shiftTy Zero sTy) (shiftCo Zero sCo) (shiftE Zero sE) b)
-substE c sTy sCo sE (ELamR a b) =
-    ELamR (substTy c sTy a) (substE (Succ c) (shiftTy Zero sTy) (shiftCo Zero sCo) (shiftE Zero sE) b)
-substE c sTy sCo sE (EApp f e) = EApp (substE c sTy sCo sE f) (substE c sTy sCo sE e)
-substE c sTy sCo sE (ETLam k b) =
-    ETLam k (substE (Succ c) (shiftTy Zero sTy) (shiftCo Zero sCo) (shiftE Zero sE) b)
-substE c sTy sCo sE (ETApp e t) = ETApp (substE c sTy sCo sE e) (substTy c sTy t)
-substE c sTy sCo sE (ECoLam t1 t2 b) =
+-- | 'substTy' for an expression.
+substE :: Nat -> Repl -> Expr -> Expr
+substE c s (EVar x) = substEVar s (thick c x)
+substE c s (ELam a b) =
+    ELam (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (ELamR a b) =
+    ELamR (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (EApp f e) = EApp (substE c s f) (substE c s e)
+substE c s (ETLam k b) =
+    ETLam k (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (ETApp e t) = ETApp (substE c s e) (substTy c s t)
+substE c s (ECoLam t1 t2 b) =
     ECoLam
-        (substTy c sTy t1)
-        (substTy c sTy t2)
-        (substE (Succ c) (shiftTy Zero sTy) (shiftCo Zero sCo) (shiftE Zero sE) b)
-substE c sTy sCo sE (ECoApp e k) = ECoApp (substE c sTy sCo sE e) (substCo c sTy sCo k)
-substE c sTy sCo sE (ECast e k) = ECast (substE c sTy sCo sE e) (substCo c sTy sCo k)
-substE c sTy sCo sE (ECon d i ts es) = ECon d i (substTys c sTy ts) (substEs c sTy sCo sE es)
-substE c sTy sCo sE (ECase e r alts) =
-    ECase (substE c sTy sCo sE e) (substTy c sTy r) (substEs c sTy sCo sE alts)
-substE c sTy sCo sE (ECaseR e r alts) =
-    ECaseR (substE c sTy sCo sE e) (substTy c sTy r) (substEs c sTy sCo sE alts)
-substE c sTy sCo sE (ELet a e b) =
+        (substTy c s t1)
+        (substTy c s t2)
+        (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (ECoApp e k) = ECoApp (substE c s e) (substCo c s k)
+substE c s (ECast e k) = ECast (substE c s e) (substCo c s k)
+substE c s (ECon d i ts es) = ECon d i (substTys c s ts) (substEs c s es)
+substE c s (ECase e r alts) =
+    ECase (substE c s e) (substTy c s r) (substEs c s alts)
+substE c s (ECaseR i e co r alts) =
+    ECaseR
+        (substTy c s i)
+        (substE c s e)
+        (substCo c s co)
+        (substTy c s r)
+        (substEs c s alts)
+substE c s (ELet a e b) =
     ELet
-        (substTy c sTy a)
-        (substE c sTy sCo sE e)
-        (substE (Succ c) (shiftTy Zero sTy) (shiftCo Zero sCo) (shiftE Zero sE) b)
-substE c sTy sCo sE (EFix a e) =
-    EFix (substTy c sTy a) (substE (Succ c) (shiftTy Zero sTy) (shiftCo Zero sCo) (shiftE Zero sE) e)
+        (substTy c s a)
+        (substE c s e)
+        (substE (Succ c) (shiftRepl Zero s) b)
+substE c s (EFix a e) =
+    EFix (substTy c s a) (substE (Succ c) (shiftRepl Zero s) e)
 
 -- | 'substE' on each expression of a list.
-substEs :: Nat -> Ty -> Co -> Expr -> List Expr -> List Expr
-substEs _ _ _ _ [] = []
-substEs c sTy sCo sE (e : es) = substE c sTy sCo sE e : substEs c sTy sCo sE es
+substEs :: Nat -> Repl -> List Expr -> List Expr
+substEs _ _ [] = []
+substEs c s (e : es) = substE c s e : substEs c s es
 
-{- | The index form of an expression: a variable becomes a type variable
-(@TermVarTy@), and a constructor becomes a promoted constructor. Other
-expressions are not index terms; their result is 'junkTy' (written out, so
-that GHC certifies the function), and the typing rules do not use it. See the judgment 'DHCore.Dep.Typing.Reflect'.
+{- | The type form of an expression: a variable becomes a type variable
+(@TermVarTy@), and a constructor without type arguments becomes a promoted
+constructor of the forms of its fields. Every other expression is 'TTm'.
+See Note [Expressions in types].
 -}
 reflect :: Expr -> Ty
 reflect (EVar x) = TVar x
-reflect (ECon d i _ es) = TPro d i (reflects es)
-reflect (ELam _ _) = TCon Zero []
-reflect (ELamR _ _) = TCon Zero []
-reflect (EApp _ _) = TCon Zero []
-reflect (ETLam _ _) = TCon Zero []
-reflect (ETApp _ _) = TCon Zero []
-reflect (ECoLam _ _ _) = TCon Zero []
-reflect (ECoApp _ _) = TCon Zero []
-reflect (ECast _ _) = TCon Zero []
-reflect (ECase _ _ _) = TCon Zero []
-reflect (ECaseR _ _ _) = TCon Zero []
-reflect (ELet _ _ _) = TCon Zero []
-reflect (EFix _ _) = TCon Zero []
+reflect (ECon d i ts es) = reflectCon d i ts es
+reflect (ELam a b) = TTm (ELam a b)
+reflect (ELamR a b) = TTm (ELamR a b)
+reflect (EApp f e) = TTm (EApp f e)
+reflect (ETLam k b) = TTm (ETLam k b)
+reflect (ETApp e t) = TTm (ETApp e t)
+reflect (ECoLam t1 t2 b) = TTm (ECoLam t1 t2 b)
+reflect (ECoApp e co) = TTm (ECoApp e co)
+reflect (ECast e co) = TTm (ECast e co)
+reflect (ECase e r alts) = TTm (ECase e r alts)
+reflect (ECaseR i e co r alts) = TTm (ECaseR i e co r alts)
+reflect (ELet a e b) = TTm (ELet a e b)
+reflect (EFix a e) = TTm (EFix a e)
+
+-- | 'reflect' on a constructor.
+reflectCon :: Nat -> Nat -> List Ty -> List Expr -> Ty
+reflectCon d i [] es = TPro d i (reflects es)
+reflectCon d i (t : ts) es = TTm (ECon d i (t : ts) es)
 
 -- | 'reflect' on each expression of a list.
 reflects :: List Expr -> List Ty
@@ -339,21 +440,21 @@ junkTy = TCon Zero []
 junkCo :: Co
 junkCo = CoRefl junkTy
 
--- | See 'junkTy'.
+-- | See 'junkTy'. It is closed, so that shift and substitution keep it.
 junkE :: Expr
-junkE = EVar Zero
+junkE = ECon Zero Zero [] []
 
 -- | Substitute an expression for the term variable at position @c@.
 substTermE :: Nat -> Expr -> Expr -> Expr
-substTermE c s e = substE c (reflect s) junkCo s e
+substTermE c s e = substE c (termRepl s) e
 
 -- | Substitute a type for the type variable at position @c@.
 substTypeE :: Nat -> Ty -> Expr -> Expr
-substTypeE c t e = substE c t junkCo junkE e
+substTypeE c t e = substE c (typeRepl t) e
 
 -- | Substitute a coercion for the coercion variable at position @c@.
 substCoerE :: Nat -> Co -> Expr -> Expr
-substCoerE c k e = substE c junkTy k junkE e
+substCoerE c k e = substE c (coerRepl k) e
 
 {- | The type at position @x@ of a list. A position out of range gives
 @TVar x@; the typing rules use 'nthTy' only on lists of the right length.
@@ -376,6 +477,7 @@ substParams ts (TCoArr t1 t2 b) =
     TCoArr (substParams ts t1) (substParams ts t2) (substParams (TVar Zero : shiftTys Zero ts) b)
 substParams ts (TCon d us) = TCon d (substParamsList ts us)
 substParams ts (TPro d i us) = TPro d i (substParamsList ts us)
+substParams _ (TTm e) = TTm e
 
 -- | 'substParams' on each type of a list.
 substParamsList :: List Ty -> List Ty -> List Ty
