@@ -30,7 +30,7 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Importer that checks simplified GHC Core | done for a small subset, -O0 to -O2 |
 | Second kernel: dependent Core (`DepFunTy`, `TermVarTy`, promoted constructors, coercions, casts, retained matches, GADTs) | done, with any expression of an index datatype in types (Pico): progress, preservation with consistency, a sound checker and an evaluator |
 | Importer for the Core of `-XDependentTypes` modules | done for the same fragment, -O0 and -O1 |
-| Importer for GADT Core (`$W` wrappers, `SelCo`, omitted alternatives) | done for `importer/examples/DepVec.hs`, -O0 and -O1 |
+| Importer for GADT Core (`$W` wrappers, `SelCo`, omitted alternatives) | done for `importer/examples/DepVec.hs`, -O0 and -O1; rejection of an omission without a contradiction tested on hand-made Core (`DepReject.hs`) |
 | The equations of source-table families (`T:f`), retained constructor fields | future (PLAN.md, slices 3 and 4) |
 | Literals, newtypes and representational coercions | future |
 

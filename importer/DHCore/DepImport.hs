@@ -305,7 +305,10 @@ trCon dc = do
     unless (null theta) $ failM ("constructor with a constraint: " ++ pp dc)
     when (any isCoVar exs) $ failM ("constructor with a coercion field: " ++ pp dc)
     xks <- mapM (trKind . tyVarKind) exs
-    eqs <- forM eqSpec $ \eq -> MkEqn <$> trTy env (R.TyVarTy (eqSpecTyVar eq)) <*> trTy env (eqSpecType eq)
+    eqs <- forM eqSpec $ \eq -> do
+        k <- trKind (tyVarKind (eqSpecTyVar eq))
+        when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
+        MkEqn <$> trTy env (R.TyVarTy (eqSpecTyVar eq)) <*> trTy env (eqSpecType eq)
     fs <- mapM (trTy env . R.scaledThing) args
     pure (MkCon xks eqs fs)
 

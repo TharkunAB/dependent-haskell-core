@@ -89,7 +89,8 @@ echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP notIndex" <<<"$depout" &&
   grep -q "^SKIP tagHidden" <<<"$depout" &&
-  grep -q "^2 checked, 0 failed, 2 outside the subset" <<<"$depout"; then
+  grep -q "^SKIP useTB" <<<"$depout" &&
+  grep -q "^2 checked, 0 failed, 3 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"
