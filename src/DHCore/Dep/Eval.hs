@@ -57,12 +57,12 @@ data ReflectEs es is where
     RECons :: ReflectE e i -> ReflectEs es is -> ReflectEs (e : es) (i : is)
 
 -- | Forget the context of an index term.
-reflectToE :: Reflect g e i -> ReflectE e i
+reflectToE :: Reflect sig g e i d -> ReflectE e i
 reflectToE (RVar _) = REVar
-reflectToE (RCon rs) = RECon (reflectsToE rs)
+reflectToE (RCon _ _ rs) = RECon (reflectsToE rs)
 
 -- | 'reflectToE' on each expression of a list.
-reflectsToE :: Reflects g es is -> ReflectEs es is
+reflectsToE :: Reflects sig g es is fs -> ReflectEs es is
 reflectsToE RNil = RENil
 reflectsToE (RCons r rs) = RECons (reflectToE r) (reflectsToE rs)
 
@@ -118,7 +118,7 @@ progress (ECon _ _ _ _) _ = Done VCon
 progress (EApp f e) (TyApp df _) = case progress f df of
     Next f' s -> Next (EApp f' e) (SAppL s)
     Done v -> appStep f e v df
-progress (EApp f e) (TyAppR df _ re) = case progress f df of
+progress (EApp f e) (TyAppR df re) = case progress f df of
     Next f' s -> Next (EApp f' e) (SAppL s)
     Done v -> appStepR f e v df (reflectToE re)
 progress (ETApp e t) (TyTApp de _) = case progress e de of
@@ -131,7 +131,7 @@ progress (ECast e _) _ = Next e SCast
 progress (ECase e r alts) (TyCase de l _ _ ok) = case progress e de of
     Next e' s -> Next (ECase e' r alts) (SCaseScrut s)
     Done v -> caseStep e r alts v de l ok
-progress (ECaseR e r alts) (TyCaseR de _ l re _ ok) = caseRStep e r alts de l re ok
+progress (ECaseR e r alts) (TyCaseR re _ l _ ok) = caseRStep e r alts l re ok
 progress (ELet _ e b) _ = Next (substE Zero (TCon Zero []) (CoRefl (TCon Zero [])) e b) SLet
 progress (EFix a e) _ = Next (substE Zero (TCon Zero []) (CoRefl (TCon Zero [])) (EFix a e) e) SFix
 
@@ -214,16 +214,15 @@ tree, so the match takes the alternative of its constructor.
 caseRStep ::
     forall sig d cs i r0 j0 g.
     foreach (e :: Expr) (r :: Ty) (alts :: List Expr) ->
-    HasType sig g e (TCon d []) ->
     Lookup sig d (MkDecl [] cs) ->
-    Reflect [] e i ->
+    Reflect sig [] e i d ->
     AltsROk sig g alts cs i d j0 r0 ->
     Progress (ECaseR e r alts)
-caseRStep (ECon d j _ es) _ alts (TyCon l' lc _ _) l (RCon rs) ok = case lookupUnique l l' of
+caseRStep (ECon d j _ es) _ alts l (RCon l' lc rs) ok = case lookupUnique l l' of
     Refl -> case pickAltR alts ok lc of
         Picked alt la -> case reflectEsVal es (reflectsToE rs) of
             IsTys is -> Next (ECoApp (applyArgs alt es) (CoRefl (TPro d j is))) (SCaseR la (reflectsToE rs))
-caseRStep (EVar _) _ _ _ _ (RVar l) _ = case l of {}
+caseRStep (EVar _) _ _ _ (RVar l) _ = case l of {}
 
 -- | An alternative at a known position.
 data Picked (alts :: List Expr) (i :: Nat) where

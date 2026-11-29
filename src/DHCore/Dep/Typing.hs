@@ -61,6 +61,11 @@ or by a field of a retained match ('ECaseR'). An argument of a retained
 function and the scrutinee of a retained match are index terms ('Reflect').
 Thus a reduction step substitutes only index terms into types. This is the
 fragment of Core that we call index-disciplined Core; see PLAN.md.
+
+A derivation of 'Reflect' contains the typing of the index term and the
+kinding of its index form ('DHCore.Dep.Subst.reflectTyped' and
+'DHCore.Dep.Subst.reflectKind'), so the rules of retained terms do not
+have a separate typing premise for it.
 -}
 
 {- Note [Retained matches]
@@ -209,19 +214,24 @@ data CoArgs sig g kos ts1 ts2 where
     CoArgsNil :: CoArgs sig g [] [] []
     CoArgsCons :: CoHas sig g co t1 t2 -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g (co : kos) (t1 : ts1) (t2 : ts2)
 
-{- | @Reflect g e i@: @e@ is an index term (a retained variable or a
-constructor tree of index terms), and @i@ is its type-level form.
+{- | @Reflect sig g e i d@: @e@ is an index term of the index datatype @d@
+(a retained variable or a constructor tree of index terms), and @i@ is its
+type-level form. See Note [Relevance].
 -}
-type Reflect :: List Entry -> Expr -> Ty -> Type
-data Reflect g e i where
-    RVar :: LookupEntry g x (ERet a) -> Reflect g (EVar x) (TVar x)
-    RCon :: Reflects g es is -> Reflect g (ECon d i [] es) (TPro d i is)
+type Reflect :: Sig -> List Entry -> Expr -> Ty -> Nat -> Type
+data Reflect sig g e i d where
+    RVar :: LookupEntry g x (ERet (TCon d [])) -> Reflect sig g (EVar x) (TVar x) d
+    RCon ::
+        Lookup sig d (MkDecl [] cs) ->
+        Lookup cs j fs ->
+        Reflects sig g es is fs ->
+        Reflect sig g (ECon d j [] es) (TPro d j is) d
 
--- | 'Reflect' on each expression of a list.
-type Reflects :: List Entry -> List Expr -> List Ty -> Type
-data Reflects g es is where
-    RNil :: Reflects g [] []
-    RCons :: Reflect g e i -> Reflects g es is -> Reflects g (e : es) (i : is)
+-- | 'Reflect' on the fields of a constructor, with the field types @fs@.
+type Reflects :: Sig -> List Entry -> List Expr -> List Ty -> List Ty -> Type
+data Reflects sig g es is fs where
+    RNil :: Reflects sig g [] [] []
+    RCons :: Reflect sig g e i d -> Reflects sig g es is fs -> Reflects sig g (e : es) (i : is) (TCon d [] : fs)
 
 {- | The typing judgment.
 
@@ -239,7 +249,7 @@ data HasType sig g e a where
     TyLam :: HasKind sig g a KType -> HasType sig (ETerm a : g) e b -> HasType sig g (ELam a e) (TArr a (substTy Zero (TCon Zero []) b))
     TyLamR :: IdxDecl sig d -> HasType sig (ERet (TCon d []) : g) e b -> HasType sig g (ELamR (TCon d []) e) (TPi (TCon d []) b)
     TyApp :: HasType sig g f (TArr a b) -> HasType sig g e a -> HasType sig g (EApp f e) b
-    TyAppR :: HasType sig g f (TPi a b) -> HasType sig g e a -> Reflect g e i -> HasType sig g (EApp f e) (substTy Zero i b)
+    TyAppR :: HasType sig g f (TPi (TCon d []) b) -> Reflect sig g e i d -> HasType sig g (EApp f e) (substTy Zero i b)
     TyTLam :: WfKind sig k -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll k b)
     TyTApp :: HasType sig g e (TAll k b) -> HasKind sig g t k -> HasType sig g (ETApp e t) (substTy Zero t b)
     TyCoLam ::
@@ -266,10 +276,9 @@ data HasType sig g e a where
         AltsOk sig g alts cs ts r ->
         HasType sig g (ECase e r alts) r
     TyCaseR ::
-        HasType sig g e (TCon d []) ->
+        Reflect sig g e i d ->
         IdxDecl sig d ->
         Lookup sig d (MkDecl [] cs) ->
-        Reflect g e i ->
         HasKind sig g r KType ->
         AltsROk sig g alts cs i d Zero r ->
         HasType sig g (ECaseR e r alts) r

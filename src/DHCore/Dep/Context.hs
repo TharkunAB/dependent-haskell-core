@@ -184,7 +184,7 @@ typeOfD sig g (ELam a body) (TyLam _ d) = case typeOfD sig (ETerm a : g) body d 
 typeOfD sig g (ELamR a body) (TyLamR _ d) = case typeOfD sig (ERet a : g) body d of
     IsTy b -> IsTy (TPi a b)
 typeOfD sig g (EApp f _) (TyApp df _) = arrResult (typeOfD sig g f df)
-typeOfD sig g (EApp f e) (TyAppR df _ re) = case piBody (typeOfD sig g f df) of
+typeOfD sig g (EApp f e) (TyAppR df re) = case piBody (typeOfD sig g f df) of
     IsTy b -> case reflectEq re of
         Refl -> IsTy (substTy Zero (reflect e) b)
 typeOfD sig g (ETLam k body) (TyTLam _ d) = case typeOfD sig (EType k : g) body d of

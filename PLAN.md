@@ -110,8 +110,10 @@ fragment of Core. The second kernel checks this fragment, which we call
   type with the GHC type modulo this canonicalisation (`TPi a b`, where `b`
   does not mention the binder, is `a -> b`).
 * An application of a retained function needs an index term as its
-  argument: a judgment `Reflect g e i` relates an index term `e` (a retained
-  variable or a constructor tree of index terms) to its type-level form `i`.
+  argument: a judgment `Reflect sig g e i d` relates an index term `e` of
+  the index datatype `d` (a retained variable or a constructor tree of
+  index terms) to its type-level form `i`. A derivation of it contains the
+  typing of `e` and the kinding of `i`.
 * A match whose fields occur in types needs an index term as its scrutinee
   (a retained match). Its fields are retained, and each alternative gets the
   coercion `i ~ C fields`. The fields of an ordinary match, and the binders
@@ -179,7 +181,7 @@ its subset.
 * Expressions: the forms of the first kernel, and `ELamR` (a `foreach`
   lambda), `ECaseR` (a retained match), `ECast`, `ECoLam` and `ECoApp`.
 
-**Judgments.** `HasKind sig g t k`, `CoHas sig g co t1 t2`, `Reflect g e i`,
+**Judgments.** `HasKind sig g t k`, `CoHas sig g co t1 t2`, `Reflect sig g e i d`,
 `HasType sig g e t`, and `WfSig sig`. The rule for a dependent application
 gives `substTy 0 i b`, and the rule for a retained match types each
 alternative as a function of its fields and of the coercion

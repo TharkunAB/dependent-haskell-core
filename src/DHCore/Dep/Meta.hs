@@ -97,13 +97,13 @@ substAltTy c s (IdxFieldsCons _ fs) i r acc =
                         Refl -> Refl
 
 -- | The index form of an index term is the result of 'reflect'.
-reflectEq :: Reflect g e i -> i :~: reflect e
+reflectEq :: Reflect sig g e i d -> i :~: reflect e
 reflectEq (RVar _) = Refl
-reflectEq (RCon rs) = case reflectsEq rs of
+reflectEq (RCon _ _ rs) = case reflectsEq rs of
     Refl -> Refl
 
 -- | 'reflectEq' on each expression of a list.
-reflectsEq :: Reflects g es is -> is :~: reflects es
+reflectsEq :: Reflects sig g es is fs -> is :~: reflects es
 reflectsEq RNil = Refl
 reflectsEq (RCons r rs) = case reflectEq r of
     Refl -> case reflectsEq rs of
@@ -118,15 +118,14 @@ applyAlt ::
     IdxFields sig fs ->
     foreach (alt :: Expr) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) (acc :: List Ty) ->
     HasType sig g alt (altTy fs i d j r acc) ->
-    ArgsOk sig g es fs ->
-    Reflects g es is ->
+    Reflects sig g es is fs ->
     foreach (es' :: List Expr) ->
     es :~: es' ->
     HasType sig g (applyArgs alt es) (TCoArr i (TPro d j (appendTys acc is)) (shiftTy Zero r))
-applyAlt IdxFieldsNil _ _ _ _ _ acc dalt ArgsNil RNil _ Refl = case appendNil acc of
+applyAlt IdxFieldsNil _ _ _ _ _ acc dalt RNil _ Refl = case appendNil acc of
     Refl -> dalt
-applyAlt (IdxFieldsCons _ _) _ _ _ _ _ _ _ (ArgsCons _ _) (RCons _ _) [] eq = case eq of {}
-applyAlt (IdxFieldsCons _ fs) alt i d j r acc dalt (ArgsCons de des) (RCons re res) (e : es) Refl =
+applyAlt (IdxFieldsCons _ _) _ _ _ _ _ _ _ (RCons _ _) [] eq = case eq of {}
+applyAlt (IdxFieldsCons _ fs) alt i d j r acc dalt (RCons re res) (e : es) Refl =
     case reflectEq re of
         Refl -> case substAltTy @d @j
             Zero
@@ -150,8 +149,7 @@ applyAlt (IdxFieldsCons _ fs) alt i d j r acc dalt (ArgsCons de des) (RCons re r
                                             j
                                             r
                                             (snocTy acc (reflect e))
-                                            (TyAppR dalt de re)
-                                            des
+                                            (TyAppR dalt re)
                                             res
                                             es
                                             Refl

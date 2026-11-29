@@ -231,21 +231,21 @@ coArgsWk g ins (CoArgsCons k ks) = CoArgsCons (coWk g ins k) (coArgsWk g ins ks)
 
 -- | Weakening for index terms.
 reflWk ::
-    forall c en g' e i.
+    forall c en g' e i d sig.
     foreach (g :: List Entry) ->
     Insert c en g g' ->
-    Reflect g e i ->
-    Reflect g' (shiftE c e) (shiftTy c i)
+    Reflect sig g e i d ->
+    Reflect sig g' (shiftE c e) (shiftTy c i) d
 reflWk g ins (RVar l) = RVar (lookupWk g ins l)
-reflWk g ins (RCon rs) = RCon (reflsWk g ins rs)
+reflWk g ins (RCon l lc rs) = RCon l lc (reflsWk g ins rs)
 
 -- | 'reflWk' on each expression of a list.
 reflsWk ::
-    forall c en g' es is.
+    forall c en g' es is fs sig.
     foreach (g :: List Entry) ->
     Insert c en g g' ->
-    Reflects g es is ->
-    Reflects g' (shiftEs c es) (shiftTys c is)
+    Reflects sig g es is fs ->
+    Reflects sig g' (shiftEs c es) (shiftTys c is) fs
 reflsWk _ _ RNil = RNil
 reflsWk g ins (RCons r rs) = RCons (reflWk g ins r) (reflsWk g ins rs)
 
@@ -273,10 +273,10 @@ tyWk _ _ _ _ (ELamR (TPi _ _) _) _ der = case der of {}
 tyWk _ _ _ _ (ELamR (TCoArr _ _ _) _) _ der = case der of {}
 tyWk _ _ _ _ (ELamR (TPro _ _ _) _) _ der = case der of {}
 tyWk sig ws c g (EApp f e) ins (TyApp df de) = TyApp (tyWk sig ws c g f ins df) (tyWk sig ws c g e ins de)
-tyWk sig ws c g (EApp f e) ins (TyAppR df de re) = case piBody (typeOfD sig g f df) of
+tyWk sig ws c g (EApp f e) ins (TyAppR df re) = case piBody (typeOfD sig g f df) of
     IsTy b -> case reflectEq re of
         Refl -> case shiftInstTy Zero c LeZero (reflect e) b of
-            Refl -> TyAppR (tyWk sig ws c g f ins df) (tyWk sig ws c g e ins de) (reflWk g ins re)
+            Refl -> TyAppR (tyWk sig ws c g f ins df) (reflWk g ins re)
 tyWk sig ws c g (ETLam k body) ins (TyTLam wk db) = TyTLam wk (tyWk sig ws (Succ c) (EType k : g) body (InsS ins) db)
 tyWk sig ws c g (ETApp e t) ins (TyTApp de kt) = case allBody (typeOfD sig g e de) of
     IsTy b -> case shiftInstTy Zero c LeZero t b of
@@ -299,13 +299,12 @@ tyWk sig ws c g (ECase e r alts) ins (TyCase de l ka kr ok) = case conArgs (type
             (kargsWk g ts ins ka)
             (kindWk g r ins kr)
             (altsWk sig ws c g alts ts r ins (wfDeclAt ws l) (kargsSameLen ka) ok)
-tyWk sig ws c g (ECaseR e r alts) ins (TyCaseR de idx l re kr ok) = case reflectEq re of
+tyWk sig ws c g (ECaseR e r alts) ins (TyCaseR re idx l kr ok) = case reflectEq re of
     Refl ->
         TyCaseR
-            (tyWk sig ws c g e ins de)
+            (reflWk g ins re)
             idx
             l
-            (reflWk g ins re)
             (kindWk g r ins kr)
             (altsRWk sig ws c g alts (reflect e) r ins (idxConsOf idx l) ok)
 tyWk sig ws c g (ELet a e b) ins (TyLet ka de db) = case typeOfD sig (ETerm a : g) b db of
