@@ -387,6 +387,25 @@ the next steps:
   types, use one judgment: no variable below a bound occurs free (for the
   three sorts).
 
+**Progress on the branch `slice-1b`.** Steps 1 and 2 are done, and the
+syntactic part of step 3:
+
+* `DHCore.Dep.Syntax` and `DHCore.Dep.Lemmas` (generated): expressions in
+  types, coherent replacements (`cohRepl`, with `ETy` for type and coercion
+  variables), and the five commutation families for the three sorts.
+* `DHCore.Dep.Ends`, `DHCore.Dep.Step`: the types of a coercion as
+  functions that can fail (`coLeft`, `coRight`), and the deterministic step
+  relation with the push rule.
+* `DHCore.Dep.StepLemmas`: steps are stable under shift and coherent
+  substitution.
+* `DHCore.Dep.Consistency`: the rewrite relation (with `ReflectForm`
+  evidence, so that a step never gives a function type or a datatype type),
+  the diamond lemma, confluence, transitivity of joinability, and the
+  compatibility lemmas (`joinRigid`, `joinCon`, `joinPro`, `joinNth`).
+
+Next: the judgments of slice 1b, completeness of closed coercions, the
+typing lemmas, progress and preservation.
+
 **Order and stop rule.** Risk first. With the simplified coercions,
 consistency is a small proof; the cost and the compiler risk are in the
 source tables of three mutually recursive sorts and in the commutation
