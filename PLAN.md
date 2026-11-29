@@ -137,10 +137,11 @@ Practice*, 2016, chapter 5): the reduction is call by name, any expression
 can occur in a type, and type safety holds through a consistency lemma for
 the coercions (section 5.10), not through a heap or deep-strict
 arguments. Slice 1 keeps index terms only. Slice 1b removes this
-restriction. In slice 1 the restriction is in two judgments, not in the
-syntax: `Reflect` (a premise of the rules for a dependent application and a
-retained match), and the kinding rules, which give a kind to a retained
-variable (`KVarR`) but not to an ordinary one.
+restriction. The syntax of slice 1 has no restriction: it is in the
+judgments `Reflect` (a premise of the rules for a dependent application and
+a retained match) and in the kinding rules, which give a kind to a retained
+variable (`KVarR`) but not to an ordinary one. Some rules and steps of
+slice 1 also depend on it; slice 1b lists them.
 
 **Coercions without push rules.** In slice 1, coercions are nominal and
 have no axioms. Then a coercion in an empty context relates two equal types
@@ -149,7 +150,8 @@ have no axioms. Then a coercion in an empty context relates two equal types
 in a closed term: a match substitutes `CoRefl` for the coercion of its
 alternative. This avoids the push rules of System FC. `Sub` is the identity
 while there are no newtypes. Slice 1b adds reduction to equality, so it
-replaces cast removal by the push rules and the lemma by consistency.
+replaces cast removal by the push rules and the lemma by consistency. The
+plan does not yet fix whether slice 1b comes before or after slice 2.
 
 **Checker.** `synth` returns a derivation, so it is sound by construction.
 Completeness (a refutation of all derivations) is deferred: it needs
@@ -270,12 +272,17 @@ retained match evaluates its scrutinee, then gives the alternative the
 coercion from the scrutinee to the constructor tree that it reduced to.
 
 **Proof.** Preservation follows appendix C.9; the substitution lemma
-extends to expressions inside types (appendix C.6). Progress (appendix
-C.11) needs consistency (section 5.10, appendix C.10):
+extends to expressions inside types (appendix C.6). The thesis names one
+hard case of preservation: `S_KPush` (section 5.9), the push rule for a
+`case` whose scrutinee is a constructor value under a cast. It moves the
+cast into the fields with the coercions of `build_kpush_co`, without the
+lifting lemma of earlier System FC proofs. Slice 1b needs it for `ECase`
+and `ECaseR`. Progress (appendix C.11) needs consistency (section 5.10,
+appendix C.10):
 
-* Lemma C.74 (Consistency): a coercion in a context without coercion
-  variables relates compatible types (Figure 5.16, section 5.10.1). It
-  replaces "a coercion in an empty context relates equal types".
+* Lemma C.74 (Consistency): a coercion in a context of only irrelevant
+  type variables relates compatible types (Figure 5.16, section 5.10.1).
+  It replaces "a coercion in an empty context relates equal types".
 * A parallel rewrite relation on types (section 5.10.2), with the
   substitution lemma C.51.
 * Confluence of the rewrite relation, from the local diamond lemma C.54
@@ -287,17 +294,33 @@ C.11) needs consistency (section 5.10, appendix C.10):
   compatible (Lemma C.72), also after erasure of coercions (Lemma C.73).
 
 Pico has no roles (section 5.1.4), and the coercions of this slice are
-nominal, so the proof does not need roles. Its rule `S_KPush`
-(section 5.9) concerns kind casts, which the kernel does not have.
+nominal, so the proof does not need roles.
+
+**What changes in slice 1.** The syntax and the judgments `HasKind`,
+`CoHas` and `Reflect` stay; `Reflect` and the kinding get new rules. These
+parts of slice 1 assume the restriction and change:
+
+* the junk type replacement of the beta, `let` and `fix` steps (`SBeta`,
+  `SLet`, `SFix`): the replacement becomes the type form of the argument;
+* the lowering of the body type in `TyLam`, `TyLet` and `TyCoApp`, and the
+  non-binding arrow `TArr`: the result type of an ordinary function can
+  mention its binder, so every binder needs a binding function type, as in
+  Pico, where each binder of a function type has a relevance annotation
+  (section 5.3);
+* the step `SCast` and the lemma `coClosed`: push rules and consistency
+  (above);
+* the weakening and substitution lemmas and `preserve`, for these rules.
 
 **Importer.** After this slice the importer accepts lazy Core: a computed
-argument of a retained function (`callComputed`, `tagDouble`), a binder that
-occurs in a type of the body under an ordinary arrow, and a field that
-occurs in a type (`fieldTag`). Calls of retained function variables in
-types (`TermAppTy`) stay opaque, as in slice 4.
+argument of a retained function (`callComputed`), a binder that occurs in a
+type of the body under an ordinary arrow, and a field that occurs in a type
+(`fieldTag`). `tagDouble` of `importer/examples/DepOutside.hs` also needs
+slice 3: its case binder has the type `Tag (T:double n)`, a source-table
+family. Calls of retained function variables in types (`TermAppTy`) stay
+opaque, as in slice 4.
 
-**Size and stop rule.** The consistency proof is the largest part (about
-15 pages in appendix C.10). The stop rule of slice 1 applies: if
+**Size and stop rule.** The consistency proof (about 15 pages in appendix
+C.10) and `S_KPush` are the largest parts. The stop rule of slice 1 applies: if
 consistency does not close, the slice stops with a written plan, and the
 kernel of slice 1 stays as it is.
 
@@ -306,10 +329,11 @@ kernel of slice 1 stays as it is.
 * Constructors with existential type variables and equality fields (the
   `eq_spec` of a GADT constructor). A construction passes coercions, and a
   match binds the existentials and the coercions.
-* Coercion decomposition (`SelCo`): from `T as ~ T bs`, derive `a_j ~ b_j`
-  (Pico: section 5.8.6, "Equality can be decomposed"). The consistency
-  lemma of slice 1b and its rewrite relation cover the new coercion forms;
-  the push rule for a cast of a constructor value uses the decomposition.
+* Coercion decomposition (`SelCo`): from `T as ~ T bs`, derive `a_j ~ b_j`.
+  In an empty context, the lemma "closed coercions relate equal types" still
+  holds, so decomposition needs no push rule. If slice 1b comes first, the
+  consistency proof covers `SelCo` too (Pico: section 5.8.6, "Equality can
+  be decomposed").
 * Target: the `Vec` programs (`replicateV`, `headV`) above.
 
 ## Slice 3: source-table families
