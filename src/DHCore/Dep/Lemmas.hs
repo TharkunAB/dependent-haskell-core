@@ -170,6 +170,8 @@ substShiftE c s (ELet a0 a1 a2) = case substShiftTy c s a0 of
 substShiftE c s (EFix a0 a1) = case substShiftTy c s a0 of
     Refl -> case substShiftE (Succ c) (shiftRepl Zero s) a1 of
         Refl -> Refl
+substShiftE c s (ETy a0) = case substShiftTy c s a0 of
+    Refl -> Refl
 
 -- | 'substShiftTy' for List Expr.
 substShiftEs ::
@@ -315,6 +317,8 @@ shiftShiftE le (ELet a0 a1 a2) = case shiftShiftTy le a0 of
 shiftShiftE le (EFix a0 a1) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftE (LeSucc le) a1 of
         Refl -> Refl
+shiftShiftE le (ETy a0) = case shiftShiftTy le a0 of
+    Refl -> Refl
 
 -- | 'shiftShiftTy' for List Expr.
 shiftShiftEs ::
@@ -472,6 +476,8 @@ shiftSubstE i c le s (EFix a0 a1) = case shiftShiftRepl (LeZero :: Le Zero i) s 
     Refl -> case shiftSubstTy i c le s a0 of
         Refl -> case shiftSubstE (Succ i) (Succ c) (LeSucc le) (shiftRepl Zero s) a1 of
             Refl -> Refl
+shiftSubstE i c le s (ETy a0) = case shiftSubstTy i c le s a0 of
+    Refl -> Refl
 
 -- | 'shiftSubstTy' for List Expr.
 shiftSubstEs ::
@@ -629,6 +635,8 @@ shiftInstE j c le t (EFix a0 a1) = case shiftShiftRepl (LeZero :: Le Zero c) t o
     Refl -> case shiftInstTy j c le t a0 of
         Refl -> case shiftInstE (Succ j) (Succ c) (LeSucc le) (shiftRepl Zero t) a1 of
             Refl -> Refl
+shiftInstE j c le t (ETy a0) = case shiftInstTy j c le t a0 of
+    Refl -> Refl
 
 -- | 'shiftInstTy' for List Expr.
 shiftInstEs ::
@@ -795,6 +803,8 @@ substSubstE j c le s t (EFix a0 a1) = case shiftSubstRepl Zero c LeZero s t of
         Refl -> case substSubstTy j c le s t a0 of
             Refl -> case substSubstE (Succ j) (Succ c) (LeSucc le) (shiftRepl Zero s) (shiftRepl Zero t) a1 of
                 Refl -> Refl
+substSubstE j c le s t (ETy a0) = case substSubstTy j c le s t a0 of
+    Refl -> Refl
 
 -- | 'substSubstTy' for List Expr.
 substSubstEs ::

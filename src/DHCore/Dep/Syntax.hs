@@ -5,7 +5,8 @@
 expressions of index-disciplined Dependent Core, with one de Bruijn
 namespace for all variables.
 
-See Note [One namespace] and Note [Substitution with three replacements].
+See Note [One namespace], Note [Substitution with three replacements],
+Note [Expressions in types] and Note [Coherent replacements].
 -}
 module DHCore.Dep.Syntax (
     Kind (..),
@@ -18,6 +19,7 @@ module DHCore.Dep.Syntax (
     replE,
     shiftRepl,
     substRepl,
+    cohRepl,
     typeRepl,
     termRepl,
     coerRepl,
@@ -96,6 +98,34 @@ kind, so the junk replacements never occur in a well-typed result. The junk
 values are closed, so that shift and substitution keep them. With one
 substitution function for each sort, one set of commutation lemmas and one
 substitution lemma for typing cover all binders.
+-}
+
+{- Note [Expressions in types]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+As in Pico (Eisenberg's thesis, chapter 5), any expression of an index
+datatype can occur in a type. An index term keeps its structural form: a
+variable is 'TVar', and a constructor tree is 'TPro' of the forms of its
+fields. Every other expression @e@ is 'TTm' @e@. 'reflect' computes this
+canonical form.
+
+A field type of a datatype does not contain 'TTm' (field types are first
+order, see Note [First-order field types] in "DHCore.Dep.Sig"), so
+'substParams' gives junk for it, and also for a parameter out of range
+('nthTy'). The junk is closed, so the lemmas about 'substParams' hold
+without a scoping premise.
+-}
+
+{- Note [Coherent replacements]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A substitution keeps canonical forms, @substTy c s (reflect e) = reflect
+(substE c s e)@, when its replacements are coherent: the type replacement
+is the 'reflect' of the expression replacement. 'termRepl' is coherent by
+definition. A type or a coercion variable has no expression, so its
+expression replacement is 'ETy' of its type replacement ('typeRepl',
+'coerRepl'), and @reflect (ETy t) = t@. 'ETy' has no typing rule, so it
+does not occur in a well-typed result. Thus every substitution of the
+kernel is coherent, and the step relation is stable under substitution
+without a typing argument.
 -}
 
 {- | Kinds: the kind of types, and the kind of the values of an index
@@ -188,6 +218,11 @@ data Expr
       ECaseR Ty Expr Co Ty (List Expr)
     | ELet Ty Expr Expr
     | EFix Ty Expr
+    | {- | A type in an expression position. It has no typing rule; it is the
+      expression replacement of a type or coercion variable. See Note
+      [Coherent replacements].
+      -}
+      ETy Ty
     deriving (Eq, Show)
 
 {- | The replacements of a substitution: one for type positions, one for
@@ -224,7 +259,14 @@ substRepl c s (Repl t k e) = Repl (substTy c s t) (substCo c s k) (substE c s e)
 other positions (written out, see repros/ConstantInRhsNotCertified).
 -}
 typeRepl :: Ty -> Repl
-typeRepl t = Repl t (CoRefl (TCon Zero [])) (ECon Zero Zero [] [])
+typeRepl t = Repl t (CoRefl (TCon Zero [])) (ETy t)
+
+{- | Coherent replacements: the 'reflect' of an expression at type
+positions. 'termRepl', 'typeRepl' and 'coerRepl' have this form, by
+definition. See Note [Coherent replacements].
+-}
+cohRepl :: Co -> Expr -> Repl
+cohRepl k e = Repl (reflect e) k e
 
 -- | The replacements for a term variable: its 'reflect' and the expression.
 termRepl :: Expr -> Repl
@@ -232,7 +274,7 @@ termRepl e = Repl (reflect e) (CoRefl (TCon Zero [])) e
 
 -- | The replacements for a coercion variable.
 coerRepl :: Co -> Repl
-coerRepl k = Repl (TCon Zero []) k (ECon Zero Zero [] [])
+coerRepl k = Repl (TCon Zero []) k (ETy (TCon Zero []))
 
 -- | Make a gap for a new variable at position @c@ in a type.
 shiftTy :: Nat -> Ty -> Ty
@@ -284,7 +326,7 @@ with the type @s@ for index 0. A caller of 'substTy' and 'substTys' in this
 module, so that GHC certifies them (repros/UncalledNotCertified).
 -}
 instTy :: Ty -> Ty -> Ty
-instTy b t = substTy Zero (Repl t (CoRefl (TCon Zero [])) (ECon Zero Zero [] [])) b
+instTy b t = substTy Zero (Repl t (CoRefl (TCon Zero [])) (ETy t)) b
 
 {- | Instantiate the bound term variable of a body with an expression: its
 'reflect' at type positions, and the expression in expressions.
@@ -347,6 +389,7 @@ shiftE c (ECase e r alts) = ECase (shiftE c e) (shiftTy c r) (shiftEs c alts)
 shiftE c (ECaseR i e co r alts) = ECaseR (shiftTy c i) (shiftE c e) (shiftCo c co) (shiftTy c r) (shiftEs c alts)
 shiftE c (ELet a e b) = ELet (shiftTy c a) (shiftE c e) (shiftE (Succ c) b)
 shiftE c (EFix a e) = EFix (shiftTy c a) (shiftE (Succ c) e)
+shiftE c (ETy t) = ETy (shiftTy c t)
 
 -- | 'shiftE' on each expression of a list.
 shiftEs :: Nat -> List Expr -> List Expr
@@ -393,6 +436,7 @@ substE c s (ELet a e b) =
         (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (EFix a e) =
     EFix (substTy c s a) (substE (Succ c) (shiftRepl Zero s) e)
+substE c s (ETy t) = ETy (substTy c s t)
 
 -- | 'substE' on each expression of a list.
 substEs :: Nat -> Repl -> List Expr -> List Expr
@@ -419,6 +463,7 @@ reflect (ECase e r alts) = TTm (ECase e r alts)
 reflect (ECaseR i e co r alts) = TTm (ECaseR i e co r alts)
 reflect (ELet a e b) = TTm (ELet a e b)
 reflect (EFix a e) = TTm (EFix a e)
+reflect (ETy t) = t
 
 -- | 'reflect' on a constructor.
 reflectCon :: Nat -> Nat -> List Ty -> List Expr -> Ty
@@ -442,7 +487,7 @@ junkCo = CoRefl junkTy
 
 -- | See 'junkTy'. It is closed, so that shift and substitution keep it.
 junkE :: Expr
-junkE = ECon Zero Zero [] []
+junkE = ETy (TCon Zero [])
 
 -- | Substitute an expression for the term variable at position @c@.
 substTermE :: Nat -> Expr -> Expr -> Expr
@@ -460,7 +505,7 @@ substCoerE c k e = substE c (coerRepl k) e
 @TVar x@; the typing rules use 'nthTy' only on lists of the right length.
 -}
 nthTy :: List Ty -> Nat -> Ty
-nthTy [] x = TVar x
+nthTy [] _ = TCon Zero []
 nthTy (t : _) Zero = t
 nthTy (_ : ts) (Succ x) = nthTy ts x
 
@@ -477,7 +522,7 @@ substParams ts (TCoArr t1 t2 b) =
     TCoArr (substParams ts t1) (substParams ts t2) (substParams (TVar Zero : shiftTys Zero ts) b)
 substParams ts (TCon d us) = TCon d (substParamsList ts us)
 substParams ts (TPro d i us) = TPro d i (substParamsList ts us)
-substParams _ (TTm e) = TTm e
+substParams _ (TTm _) = TCon Zero []
 
 -- | 'substParams' on each type of a list.
 substParamsList :: List Ty -> List Ty -> List Ty
