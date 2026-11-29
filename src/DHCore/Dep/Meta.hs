@@ -16,11 +16,17 @@ module DHCore.Dep.Meta (
     appendSnoc (..),
     substAltTy (..),
     applyAlt (..),
+    arrowsSubst (..),
+    substGAltTy (..),
+    applyArgsTyping (..),
+    applyGAlt (..),
 ) where
 
 import DHCore.Arith (Le (..))
 import DHCore.Dep.Context (IdxConsOf (..), idxConsOf, idxFieldsAt)
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Sig (galtTy)
+import DHCore.Dep.StepLemmas (substParamsListU, substParamsU)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -39,9 +45,12 @@ reflectKind ::
     HasKind sig g (reflect e) (KIdx d)
 reflectKind _ _ (EVar _) (TyVar l) idx = KVarO l idx
 reflectKind _ _ (EVar _) (TyVarR l) idx = KVarR l idx
-reflectKind sig g (ECon _ _ [] es) (TyCon ld lc KArgsNil args) idx = case idxConsOf idx ld of
+reflectKind sig g (ECon _ _ [] [] [] es) (TyCon ld lc KArgsNil KArgsNil EqArgsNil args) idx = case idxConsOf idx ld of
     IdxConsOf flags ic -> KPro ld lc (reflectsKind sig g es flags (idxFieldsAt ic lc) args)
-reflectKind _ _ (ECon _ _ (_ : _) _) de idx = KTm de idx
+reflectKind _ _ (ECon _ _ (_ : _) _ _ _) de idx = KTm de idx
+reflectKind _ _ (ECon _ _ [] (_ : _) _ _) de idx = KTm de idx
+reflectKind _ _ (ECon _ _ [] [] (_ : _) _) de idx = KTm de idx
+reflectKind _ _ (EAbsurd _ _) de idx = KTm de idx
 reflectKind _ _ (ELam _ _) de idx = KTm de idx
 reflectKind _ _ (ELamR _ _) de idx = KTm de idx
 reflectKind _ _ (EApp _ _) de idx = KTm de idx
@@ -159,3 +168,78 @@ applyAlt (IdxFieldsCons _ _ fs) alt i d j r acc dalt (ArgsCons de des) (e : es) 
                                     des
                                     es
                                     Refl
+
+-- | A substitution moves into a function type with many arguments.
+arrowsSubst :: foreach (c :: Nat) (s :: Repl) (us :: List Ty) (r :: Ty) -> substTy c s (arrows us r) :~: arrows (substTys c s us) (substTy c s r)
+arrowsSubst _ _ [] _ = Refl
+arrowsSubst c s (_ : us) r = case arrowsSubst c s us r of
+    Refl -> Refl
+
+-- | A substitution moves into the type of an alternative of an ordinary match.
+substGAltTy ::
+    foreach (c :: Nat) (s :: Repl) (xks :: List Kind) (eqs :: List Eqn) (fs :: List Ty) (env :: List Ty) (r :: Ty) ->
+    substTy c s (galtTy xks eqs fs env r) :~: galtTy xks eqs fs (substTys c s env) (substTy c s r)
+substGAltTy c s (_ : xks) eqs fs env r =
+    case substGAltTy (Succ c) (shiftRepl Zero s) xks eqs fs (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
+        Refl -> case substTysSnoc (Succ c) (shiftRepl Zero s) (shiftTys Zero env) (TVar Zero) of
+            Refl -> case shiftSubstTys Zero c LeZero s env of
+                Refl -> case shiftSubstTy Zero c LeZero s r of
+                    Refl -> Refl
+substGAltTy c s [] (MkEqn l rt : eqs) fs env r =
+    case substGAltTy (Succ c) (shiftRepl Zero s) [] eqs fs (shiftTys Zero env) (shiftTy Zero r) of
+        Refl -> case shiftSubstTys Zero c LeZero s env of
+            Refl -> case shiftSubstTy Zero c LeZero s r of
+                Refl -> case substParamsU c s env l of
+                    Refl -> case substParamsU c s env rt of
+                        Refl -> Refl
+substGAltTy c s [] [] fs env r = case arrowsSubst c s (substParamsList env fs) r of
+    Refl -> case substParamsListU c s env fs of
+        Refl -> Refl
+
+-- | An application to the arguments of a function type with many arguments.
+applyArgsTyping :: HasType sig g f (arrows ts r) -> ArgsOk sig g es ts -> HasType sig g (applyArgs f es) r
+applyArgsTyping d ArgsNil = d
+applyArgsTyping d (ArgsCons a as) = applyArgsTyping (TyApp d a) as
+
+-- | An alternative applied to the equation coercions and the fields.
+applyEqs ::
+    forall sig g es.
+    foreach (alt :: Expr) (kos :: List Co) (eqs :: List Eqn) (fs :: List Ty) (env :: List Ty) (r :: Ty) ->
+    HasType sig g alt (galtTy [] eqs fs env r) ->
+    EqArgs sig g kos eqs env ->
+    ArgsOk sig g es (substParamsList env fs) ->
+    HasType sig g (applyArgs (applyCos alt kos) es) r
+applyEqs _ [] [] _ _ _ dalt EqArgsNil args = applyArgsTyping dalt args
+applyEqs alt (k : kos) (MkEqn _ _ : eqs) fs env r dalt (EqArgsCons dk dks) args =
+    case substGAltTy Zero (coerRepl k) [] eqs fs (shiftTys Zero env) (shiftTy Zero r) of
+        Refl -> case substShiftTys Zero (coerRepl k) env of
+            Refl -> case substShiftTy Zero (coerRepl k) r of
+                Refl -> applyEqs (ECoApp alt k) kos eqs fs env r (TyCoApp dalt dk) dks args
+applyEqs _ [] (_ : _) _ _ _ _ dks _ = case dks of {}
+applyEqs _ (_ : _) [] _ _ _ _ dks _ = case dks of {}
+
+{- | An alternative of an ordinary match, applied to the existential types,
+the equation coercions and the fields of a constructor, has the result type
+of the match. See Note [Constructor telescopes] in "DHCore.Dep.Sig".
+-}
+applyGAlt ::
+    forall sig g kos es.
+    foreach (alt :: Expr) (xs :: List Ty) (xks :: List Kind) (eqs :: List Eqn) (fs :: List Ty) (env :: List Ty) (r :: Ty) ->
+    HasType sig g alt (galtTy xks eqs fs env r) ->
+    KArgs sig g xs xks ->
+    foreach (kos' :: List Co) ->
+    kos :~: kos' ->
+    EqArgs sig g kos eqs (appendTys env xs) ->
+    ArgsOk sig g es (substParamsList (appendTys env xs) fs) ->
+    HasType sig g (applyArgs (applyCos (applyTys alt xs) kos) es) r
+applyGAlt alt [] [] eqs fs env r dalt KArgsNil kos' Refl dks args = case appendNil env of
+    Refl -> applyEqs alt kos' eqs fs env r dalt dks args
+applyGAlt alt (x : xs) (_ : xks) eqs fs env r dalt (KArgsCons kx kxs) kos' Refl dks args =
+    case substGAltTy Zero (typeRepl x) xks eqs fs (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
+        Refl -> case substTysSnoc Zero (typeRepl x) (shiftTys Zero env) (TVar Zero) of
+            Refl -> case substShiftTys Zero (typeRepl x) env of
+                Refl -> case substShiftTy Zero (typeRepl x) r of
+                    Refl -> case appendSnoc env x xs of
+                        Refl -> applyGAlt (ETApp alt x) xs xks eqs fs (snocTy env x) r (TyTApp dalt kx) kxs kos' Refl dks args
+applyGAlt _ [] (_ : _) _ _ _ _ _ ka _ _ _ _ = case ka of {}
+applyGAlt _ (_ : _) [] _ _ _ _ _ ka _ _ _ _ = case ka of {}

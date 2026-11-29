@@ -13,6 +13,9 @@ mutually recursive.
 module DHCore.Dep.Weaken (
     shiftTysSnoc (..),
     shiftAltTy (..),
+    shiftGAltTy (..),
+    eqArgsWk (..),
+    apartShift (..),
     arrowsShift (..),
     lookupShiftTy (..),
     consVal (..),
@@ -25,7 +28,8 @@ import DHCore.Arith (Le (..))
 import DHCore.Dep.Context
 import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
-import DHCore.Dep.StepLemmas (shiftCohRepl, shiftParamsListU, shiftParamsU, shiftReflect, stepShift)
+import DHCore.Dep.Sig (galtTy)
+import DHCore.Dep.StepLemmas (shiftAppendTys, shiftCohRepl, shiftParamsListU, shiftParamsU, shiftReflect, stepShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -138,13 +142,15 @@ coWk sig c g (CoStep e e') ins (CStep st de') = case shiftReflect c e' of
     Refl -> CStep (stepShift sig c e st) (tyWk sig c g e' ins de')
 coWk sig c g (CoNth _ co) ins (CNthCon k l1 l2) = CNthCon (coWk sig c g co ins k) (lookupShiftTy c l1) (lookupShiftTy c l2)
 coWk sig c g (CoNth _ co) ins (CNthPro k l1 l2) = CNthPro (coWk sig c g co ins k) (lookupShiftTy c l1) (lookupShiftTy c l2)
-coWk sig c g (CoField _ _ co) ins (CField k ld lc lf fo) = case coEnds sig g co k of
+coWk sig c g (CoField _ _ xs co) ins (CField k ld lc lf fo) = case coEnds sig g co k of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of
             IsTys ts2 Refl -> case fieldVal sig ld lc lf of
-                IsTy f -> case shiftParamsU c ts1 f of
-                    Refl -> case shiftParamsU c ts2 f of
-                        Refl -> CField (coWk sig c g co ins k) ld lc lf fo
+                IsTy f -> case shiftParamsU c (appendTys ts1 xs) f of
+                    Refl -> case shiftParamsU c (appendTys ts2 xs) f of
+                        Refl -> case shiftAppendTys c ts1 xs of
+                            Refl -> case shiftAppendTys c ts2 xs of
+                                Refl -> CField (coWk sig c g co ins k) ld lc lf fo
 
 -- | 'coWk' on each coercion of a list.
 coArgsWk ::
@@ -198,10 +204,19 @@ tyWk sig c g (ECoApp f co) ins (TyCoApp df dco) = case coArrBody (typeOfD sig g 
         Refl -> TyCoApp (tyWk sig c g f ins df) (coWk sig c g co ins dco)
 tyWk sig c g (ECast e co) ins (TyCast de dco kt) = case coEnds sig g co dco of
     IsTy2 _ t2 -> TyCast (tyWk sig c g e ins de) (coWk sig c g co ins dco) (kindWk sig c g t2 ins kt)
-tyWk sig c g (ECon _ _ ts es) ins (TyCon l lc ka args) = case consVal sig l of
+tyWk sig c g (ECon _ _ ts xs kos es) ins (TyCon l lc ka kx deq args) = case consVal sig l of
     Got cs Refl -> case lookupVal cs lc of
-        Got fs Refl -> case shiftParamsListU c ts fs of
-            Refl -> TyCon l lc (kargsWk sig c g ts ins ka) (argsWk sig c g es ins args)
+        Got con Refl -> case con of
+            MkCon _ eqs fs -> case shiftParamsListU c (appendTys ts xs) fs of
+                Refl -> case shiftAppendTys c ts xs of
+                    Refl ->
+                        TyCon
+                            l
+                            lc
+                            (kargsWk sig c g ts ins ka)
+                            (kargsWk sig c g xs ins kx)
+                            (eqArgsWk sig c g kos eqs (appendTys ts xs) ins deq)
+                            (argsWk sig c g es ins args)
 tyWk sig c g (ECase e r alts) ins (TyCase de l ka kr ok) = case conArgs (typeOfD sig g e de) of
     IsTys ts Refl -> case consVal sig l of
         Got cs Refl ->
@@ -232,6 +247,7 @@ tyWk sig c g (ELet a e b) ins (TyLet ka de db fr) = case typeOfD sig (ETerm a : 
                 (freshShiftTy (Succ c) fr)
 tyWk sig c g (EFix a e) ins (TyFix ka de) = case shiftShiftTy (LeZero :: Le Zero c) a of
     Refl -> TyFix (kindWk sig c g a ins ka) (tyWk sig (Succ c) (ETerm a : g) e (InsS ins) de)
+tyWk sig c g (EAbsurd r co) ins (TyAbsurd dco ap kr) = TyAbsurd (coWk sig c g co ins dco) (apartShift c ap) (kindWk sig c g r ins kr)
 tyWk _ _ _ (ETy _) _ der = case der of {}
 
 -- | 'tyWk' on the arguments of a constructor.
@@ -247,15 +263,14 @@ argsWk sig c g (e : es) ins (ArgsCons d ds) = ArgsCons (tyWk sig c g e ins d) (a
 -- | 'tyWk' on the alternatives of an ordinary match.
 altsWk ::
     forall en g'.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (alts :: List Expr) (cs :: List (List Ty)) (ts :: List Ty) (r :: Ty) ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
     Insert c en g g' ->
     AltsOk sig g alts cs ts r ->
     AltsOk sig g' (shiftEs c alts) cs (shiftTys c ts) (shiftTy c r)
 altsWk _ _ _ [] _ _ _ _ AltsNil = AltsNil
-altsWk sig c g (alt : alts) (fs : cs) ts r ins (AltsCons d ds) =
-    case arrowsShift c (substParamsList ts fs) r of
-        Refl -> case shiftParamsListU c ts fs of
-            Refl -> AltsCons (tyWk sig c g alt ins d) (altsWk sig c g alts cs ts r ins ds)
+altsWk sig c g (alt : alts) (MkCon xks eqs fs : cs) ts r ins (AltsCons d ds) =
+    case shiftGAltTy c xks eqs fs ts r of
+        Refl -> AltsCons (tyWk sig c g alt ins d) (altsWk sig c g alts cs ts r ins ds)
 altsWk _ _ _ (_ : _) [] _ _ _ ok = case ok of {}
 
 -- | 'tyWk' on the alternatives of a retained match.
@@ -271,3 +286,43 @@ altsRWk sig c g (alt : alts) i r ins (IdxConsCons fs ic) (AltsRCons d ds) =
     case shiftAltTy @d @j c fs i r [] of
         Refl -> AltsRCons (tyWk sig c g alt ins d) (altsRWk sig c g alts i r ins ic ds)
 altsRWk _ _ _ (_ : _) _ _ _ IdxConsNil ok = case ok of {}
+
+-- | 'coWk' on the equation coercions of a construction.
+eqArgsWk ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (kos :: List Co) (eqs :: List Eqn) (env :: List Ty) ->
+    Insert c en g g' ->
+    EqArgs sig g kos eqs env ->
+    EqArgs sig g' (shiftCos c kos) eqs (shiftTys c env)
+eqArgsWk _ _ _ [] [] _ _ EqArgsNil = EqArgsNil
+eqArgsWk sig c g (k : kos) (MkEqn l rt : eqs) env ins (EqArgsCons dk dks) =
+    case shiftParamsU c env l of
+        Refl -> case shiftParamsU c env rt of
+            Refl -> EqArgsCons (coWk sig c g k ins dk) (eqArgsWk sig c g kos eqs env ins dks)
+eqArgsWk _ _ _ [] (_ : _) _ _ deq = case deq of {}
+eqArgsWk _ _ _ (_ : _) [] _ _ deq = case deq of {}
+
+-- | A shift keeps two types with different heads apart.
+apartShift :: foreach (c :: Nat) -> Apart t1 t2 -> Apart (shiftTy c t1) (shiftTy c t2)
+apartShift _ (ApartPro n) = ApartPro n
+
+-- | A shift moves into the type of an alternative of an ordinary match.
+shiftGAltTy ::
+    foreach (c :: Nat) (xks :: List Kind) (eqs :: List Eqn) (fs :: List Ty) (env :: List Ty) (r :: Ty) ->
+    shiftTy c (galtTy xks eqs fs env r) :~: galtTy xks eqs fs (shiftTys c env) (shiftTy c r)
+shiftGAltTy c (_ : xks) eqs fs env r =
+    case shiftGAltTy (Succ c) xks eqs fs (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
+        Refl -> case shiftTysSnoc (Succ c) (shiftTys Zero env) (TVar Zero) of
+            Refl -> case shiftShiftTys (LeZero :: Le Zero c) env of
+                Refl -> case shiftShiftTy (LeZero :: Le Zero c) r of
+                    Refl -> Refl
+shiftGAltTy c [] (MkEqn l rt : eqs) fs env r =
+    case shiftGAltTy (Succ c) [] eqs fs (shiftTys Zero env) (shiftTy Zero r) of
+        Refl -> case shiftShiftTys (LeZero :: Le Zero c) env of
+            Refl -> case shiftShiftTy (LeZero :: Le Zero c) r of
+                Refl -> case shiftParamsU c env l of
+                    Refl -> case shiftParamsU c env rt of
+                        Refl -> Refl
+shiftGAltTy c [] [] fs env r = case arrowsShift c (substParamsList env fs) r of
+    Refl -> case shiftParamsListU c env fs of
+        Refl -> Refl

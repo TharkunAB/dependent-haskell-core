@@ -27,8 +27,9 @@ import DHCore.Arith (Le (..), thickEq)
 import DHCore.Dep.Context
 import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Meta (reflectKind, substAltTy)
-import DHCore.Dep.StepLemmas (shiftCohRepl, stepSubst, substParamsListU, substParamsU, substReflect)
+import DHCore.Dep.Meta (arrowsSubst, reflectKind, substAltTy, substGAltTy)
+import DHCore.Dep.Sig (galtTy)
+import DHCore.Dep.StepLemmas (shiftCohRepl, stepSubst, substAppendTys, substParamsListU, substParamsU, substReflect)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
@@ -276,12 +277,6 @@ lookupSubstTy :: foreach (c :: Nat) (s :: Repl) -> Lookup ts k t -> Lookup (subs
 lookupSubstTy _ _ Here = Here
 lookupSubstTy c s (There l) = There (lookupSubstTy c s l)
 
--- | A substitution moves into a function type with many arguments.
-arrowsSubst :: foreach (c :: Nat) (s :: Repl) (us :: List Ty) (r :: Ty) -> substTy c s (arrows us r) :~: arrows (substTys c s us) (substTy c s r)
-arrowsSubst _ _ [] _ = Refl
-arrowsSubst c s (_ : us) r = case arrowsSubst c s us r of
-    Refl -> Refl
-
 -- | Substitution for kinding.
 kindSubst ::
     forall h k.
@@ -394,13 +389,15 @@ coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthCon k l1 l2) =
     CNthCon (coSubst sig c g g' k0 e0 co sub k) (lookupSubstTy c (cohRepl k0 e0) l1) (lookupSubstTy c (cohRepl k0 e0) l2)
 coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthPro k l1 l2) =
     CNthPro (coSubst sig c g g' k0 e0 co sub k) (lookupSubstTy c (cohRepl k0 e0) l1) (lookupSubstTy c (cohRepl k0 e0) l2)
-coSubst sig c g g' k0 e0 (CoField _ _ co) sub (CField k ld lc lf fo) = case coEnds sig g co k of
+coSubst sig c g g' k0 e0 (CoField _ _ xs co) sub (CField k ld lc lf fo) = case coEnds sig g co k of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of
             IsTys ts2 Refl -> case fieldVal sig ld lc lf of
-                IsTy f -> case substParamsU c (cohRepl k0 e0) ts1 f of
-                    Refl -> case substParamsU c (cohRepl k0 e0) ts2 f of
-                        Refl -> CField (coSubst sig c g g' k0 e0 co sub k) ld lc lf fo
+                IsTy f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 xs) f of
+                    Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 xs) f of
+                        Refl -> case substAppendTys c (cohRepl k0 e0) ts1 xs of
+                            Refl -> case substAppendTys c (cohRepl k0 e0) ts2 xs of
+                                Refl -> CField (coSubst sig c g g' k0 e0 co sub k) ld lc lf fo
 
 -- | 'coSubst' on each coercion of a list.
 coArgsSubst ::
@@ -512,10 +509,19 @@ tySubst sig c g g' k0 e0 (ECast e co) sub (TyCast de dco kt) = case coEnds sig g
             (tySubst sig c g g' k0 e0 e sub de)
             (coSubst sig c g g' k0 e0 co sub dco)
             (kindSubst sig c g g' k0 e0 t2 sub kt)
-tySubst sig c g g' k0 e0 (ECon _ _ ts es) sub (TyCon l lc ka args) = case consVal sig l of
+tySubst sig c g g' k0 e0 (ECon _ _ ts xs kos es) sub (TyCon l lc ka kx deq args) = case consVal sig l of
     Got cs Refl -> case lookupVal cs lc of
-        Got fs Refl -> case substParamsListU c (cohRepl k0 e0) ts fs of
-            Refl -> TyCon l lc (kargsSubst sig c g g' k0 e0 ts sub ka) (argsSubst sig c g g' k0 e0 es sub args)
+        Got con Refl -> case con of
+            MkCon _ eqs fs -> case substParamsListU c (cohRepl k0 e0) (appendTys ts xs) fs of
+                Refl -> case substAppendTys c (cohRepl k0 e0) ts xs of
+                    Refl ->
+                        TyCon
+                            l
+                            lc
+                            (kargsSubst sig c g g' k0 e0 ts sub ka)
+                            (kargsSubst sig c g g' k0 e0 xs sub kx)
+                            (eqArgsSubst sig c g g' k0 e0 kos eqs (appendTys ts xs) sub deq)
+                            (argsSubst sig c g g' k0 e0 es sub args)
 tySubst sig c g g' k0 e0 (ECase e r alts) sub (TyCase de l ka kr ok) = case conArgs (typeOfD sig g e de) of
     IsTys ts Refl -> case consVal sig l of
         Got cs Refl ->
@@ -571,6 +577,8 @@ tySubst sig c g g' k0 e0 (EFix a e) sub (TyFix ka de) = case shiftSubstTy Zero c
                     (under sig c g' sub)
                     de
                 )
+tySubst sig c g g' k0 e0 (EAbsurd r co) sub (TyAbsurd dco ap kr) =
+    TyAbsurd (coSubst sig c g g' k0 e0 co sub dco) (apartSubst c (cohRepl k0 e0) ap) (kindSubst sig c g g' k0 e0 r sub kr)
 tySubst _ _ _ _ _ _ (ETy _) _ der = case der of {}
 
 -- | 'tySubst' on the arguments of a constructor.
@@ -588,15 +596,14 @@ argsSubst sig c g g' k0 e0 (e : es) sub (ArgsCons d ds) =
 altsSubst ::
     forall h.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) ->
-    foreach (alts :: List Expr) (cs :: List (List Ty)) (ts :: List Ty) (r :: Ty) ->
+    foreach (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
     SubstAt sig c g g' k0 e0 h ->
     AltsOk sig g alts cs ts r ->
     AltsOk sig g' (substEs c (cohRepl k0 e0) alts) cs (substTys c (cohRepl k0 e0) ts) (substTy c (cohRepl k0 e0) r)
 altsSubst _ _ _ _ _ _ [] _ _ _ _ AltsNil = AltsNil
-altsSubst sig c g g' k0 e0 (alt : alts) (fs : cs) ts r sub (AltsCons d ds) =
-    case arrowsSubst c (cohRepl k0 e0) (substParamsList ts fs) r of
-        Refl -> case substParamsListU c (cohRepl k0 e0) ts fs of
-            Refl -> AltsCons (tySubst sig c g g' k0 e0 alt sub d) (altsSubst sig c g g' k0 e0 alts cs ts r sub ds)
+altsSubst sig c g g' k0 e0 (alt : alts) (MkCon xks eqs fs : cs) ts r sub (AltsCons d ds) =
+    case substGAltTy c (cohRepl k0 e0) xks eqs fs ts r of
+        Refl -> AltsCons (tySubst sig c g g' k0 e0 alt sub d) (altsSubst sig c g g' k0 e0 alts cs ts r sub ds)
 altsSubst _ _ _ _ _ _ (_ : _) [] _ _ _ ok = case ok of {}
 
 -- | 'tySubst' on the alternatives of a retained match.
@@ -613,3 +620,23 @@ altsRSubst sig c g g' k0 e0 (alt : alts) i r sub (IdxConsCons fs ic) (AltsRCons 
     case substAltTy @d @j c (cohRepl k0 e0) fs i r [] of
         Refl -> AltsRCons (tySubst sig c g g' k0 e0 alt sub d) (altsRSubst sig c g g' k0 e0 alts i r sub ic ds)
 altsRSubst _ _ _ _ _ _ (_ : _) _ _ _ IdxConsNil ok = case ok of {}
+
+-- | 'coSubst' on the equation coercions of a construction.
+eqArgsSubst ::
+    forall h.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) ->
+    foreach (kos :: List Co) (eqs :: List Eqn) (env :: List Ty) ->
+    SubstAt sig c g g' k0 e0 h ->
+    EqArgs sig g kos eqs env ->
+    EqArgs sig g' (substCos c (cohRepl k0 e0) kos) eqs (substTys c (cohRepl k0 e0) env)
+eqArgsSubst _ _ _ _ _ _ [] [] _ _ EqArgsNil = EqArgsNil
+eqArgsSubst sig c g g' k0 e0 (k : kos) (MkEqn l rt : eqs) env sub (EqArgsCons dk dks) =
+    case substParamsU c (cohRepl k0 e0) env l of
+        Refl -> case substParamsU c (cohRepl k0 e0) env rt of
+            Refl -> EqArgsCons (coSubst sig c g g' k0 e0 k sub dk) (eqArgsSubst sig c g g' k0 e0 kos eqs env sub dks)
+eqArgsSubst _ _ _ _ _ _ [] (_ : _) _ _ deq = case deq of {}
+eqArgsSubst _ _ _ _ _ _ (_ : _) [] _ _ deq = case deq of {}
+
+-- | A substitution keeps two types with different heads apart.
+apartSubst :: foreach (c :: Nat) (s :: Repl) -> Apart t1 t2 -> Apart (substTy c s t1) (substTy c s t2)
+apartSubst _ _ (ApartPro n) = ApartPro n
