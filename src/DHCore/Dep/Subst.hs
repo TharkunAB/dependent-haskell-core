@@ -56,8 +56,8 @@ matches on a 'SubstAt' and gets the inner cutoff and type replacement of
 'SS' from its fields 'IsNat' and 'IsTy': these values cannot be computed
 back from the shifted outer values. (A retained field of a GADT constructor
 must occur directly in the result type, so the fields are retained copies.
-A retained copy of a context is not possible, see
-repros/RetainedNestedList.hs; for this reason each level holds its weakened
+A retained copy of a context in the form of 'IsTy' is not possible
+(repros/RetainedNestedList.hs). Thus each level holds its weakened
 derivation, and 'lookupSubst' does not weaken.)
 -}
 

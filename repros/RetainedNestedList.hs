@@ -1,7 +1,10 @@
 {-# LANGUAGE DependentTypes #-}
--- A retained constructor field of type 'List E' is rejected when 'E'
--- contains a list of another type. 'List T', 'E' and 'List Bit' are
--- accepted, and a retained function argument of type 'List E' is accepted.
+-- A retained constructor field of type 'List E' cannot be the result index
+-- of its constructor when 'E' contains a list of another type ('IsEs',
+-- 'IsTss'). As a result index, 'List T', 'E' and 'List Bit' are accepted.
+-- A field of type 'List E' is also accepted when it does not occur in the
+-- result type ('SomeEs'), or when an equality field relates it to the index
+-- ('SomeEqEs'), and as a retained function argument ('lengthE').
 --
 -- Expected: the module compiles.
 -- Actual:   GHC-83605 at 'IsEs' and 'IsTss': "Each retained field must
@@ -11,6 +14,7 @@
 module RetainedNestedList where
 
 import Data.Kind (Type)
+import Data.Type.Equality ((:~:))
 import GHC.List (List)
 
 data Bit = O | I
@@ -38,6 +42,13 @@ data IsEs es where
 type IsTss :: List (List T) -> Type
 data IsTss tss where
   IsTss :: foreach (h :: List (List T)) -> IsTss h
+
+data SomeEs where
+  SomeEs :: foreach (h :: List E) -> SomeEs
+
+type SomeEqEs :: List E -> Type
+data SomeEqEs es where
+  SomeEqEs :: foreach (h :: List E) -> es :~: h -> SomeEqEs es
 
 lengthE :: foreach (h :: List E) -> Int
 lengthE [] = 0

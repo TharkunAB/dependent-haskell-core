@@ -207,12 +207,14 @@ of PLAN.md).
   other result arguments must be unchanged parameters (GHC-83605). A
   derivation such as `SubstAt` therefore holds retained copies (`IsTy u`,
   `IsNat m`) as ordinary fields, not `foreach` fields.
-* **A list of nested lists.** A retained field of type `List Entry` is
-  rejected, although `List Ty`, `List Kind` and `Entry` are accepted
-  (`repros/RetainedNestedList.hs`). The substitution lemma needs the
-  context of each level, so each level of `SubstAt` holds the derivation of
-  its replacement, weakened by the caller (Note [Substitution derivations]
-  in `DHCore.Dep.Subst`).
+* **A list of nested lists.** A retained field of type `List Entry` cannot
+  be the result index of its constructor (`IsCtx h`), although `List Ty`,
+  `List Kind` and `Entry` can (`repros/RetainedNestedList.hs`). The same
+  field with an equality to the index (`g :~: h`) is accepted, but we found
+  that only later. The substitution lemma needs the context of each level,
+  so each level of `SubstAt` holds the derivation of its replacement,
+  weakened by the caller (Note [Substitution derivations] in
+  `DHCore.Dep.Subst`).
 * **Givens on retained variables.** Three forms occur in the proofs:
   1. Between two retained variables, a Given rewrites a derivation, but not
      a term function application (`repros/RetainedGivenCongruence.hs`).
@@ -270,7 +272,7 @@ of the fork.
 | `repros/NoBackendDependentCore/` | limitation | GHC API `compileToCoreSimplified` with `noBackend` stops with a "sorry" on a module with a retained argument and an indexed result. |
 | `repros/ConstantInRhsNotCertified/` | limitation | A function whose right-hand side uses a top-level constant gets no source table; with the constant written out, it gets one. |
 | `repros/RetainedGivenCongruence.hs` | bug | A Given `c ~ x` between two retained variables does not give `isZ x ~ isZ c` under a term function (GHC-05617). The same holds for the Given `x ~ S m` of a GADT match on evidence for a retained index. |
-| `repros/RetainedNestedList.hs` | limitation | A retained constructor field of type `List E` is rejected (GHC-83605) when `E` contains a list of another type. |
+| `repros/RetainedNestedList.hs` | limitation | A retained constructor field of type `List E` cannot be the result index of its constructor (GHC-83605) when `E` contains a list of another type. |
 | `repros/EmptyCaseExpansion.hs` | bug (diagnostics) | An empty case in an equation with a wildcard for a retained argument gives `-Wincomplete-patterns` in the expansions where the equation cannot match. |
 | `repros/RetainedReflGiven.hs` | bug | A Given `k ~ KB b` from a `Refl` between a retained variable and a constructor term is not used, also without a term function (GHC-05617). |
 | `repros/RetainedFieldOrderLint.hs` | bug (Core Lint) | A match on a constructor with a retained field fails Core Lint after desugaring when the fields mention the parameters in another order than the declaration; the module does not compile. |
