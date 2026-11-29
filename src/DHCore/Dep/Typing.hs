@@ -14,6 +14,7 @@ module DHCore.Dep.Typing (
     Lt (..),
     FoField (..),
     FoFields (..),
+    IsNat (..),
     Entry (..),
     shiftEntry,
     substEntry,

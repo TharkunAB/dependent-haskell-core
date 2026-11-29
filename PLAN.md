@@ -403,8 +403,14 @@ syntactic part of step 3:
   the diamond lemma, confluence, transitivity of joinability, and the
   compatibility lemmas (`joinRigid`, `joinCon`, `joinPro`, `joinNth`).
 
-Next: the judgments of slice 1b, completeness of closed coercions, the
-typing lemmas, progress and preservation.
+* `DHCore.Dep.Fresh` (generated): the freshness judgment and its lemmas.
+* `DHCore.Dep.Typing`: the judgments of slice 1b.
+* `DHCore.Dep.Complete`: completeness of closed coercions (Lemma C.62), and
+  consistency for function types and datatype types (`closedFun`,
+  `closedCon`). Checkpoint 2 is closed.
+
+Next: the typing lemmas (weakening, substitution), progress with the push
+rules, preservation, the checker, the tests and the importer.
 
 **Order and stop rule.** Risk first. With the simplified coercions,
 consistency is a small proof; the cost and the compiler risk are in the

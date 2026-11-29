@@ -91,9 +91,9 @@ isTyE (ETy _) = True
 -- | One rewrite step of a type. See Note [Consistency of the second kernel].
 type Red :: Sig -> Ty -> Ty -> Type
 data Red sig t t' where
-    RTm :: Step sig e e' -> ReflectForm (reflect e') -> Red sig (TTm e) (reflect e')
-    RCon :: RedArgs sig ts ts' -> Red sig (TCon d ts) (TCon d ts')
-    RPro :: RedArgs sig ts ts' -> Red sig (TPro d i ts) (TPro d i ts')
+    RedTm :: Step sig e e' -> ReflectForm (reflect e') -> Red sig (TTm e) (reflect e')
+    RedCon :: RedArgs sig ts ts' -> Red sig (TCon d ts) (TCon d ts')
+    RedPro :: RedArgs sig ts ts' -> Red sig (TPro d i ts) (TPro d i ts')
 
 -- | One rewrite step in one argument of a list.
 type RedArgs :: Sig -> List Ty -> List Ty -> Type
@@ -151,14 +151,14 @@ data DiamondArgs sig ts1 ts2 where
 
 -- | Two rewrite steps of a type end in the same type or meet in one step.
 redDiamond :: Red sig t t1 -> Red sig t t2 -> Diamond sig t1 t2
-redDiamond (RTm s1 _) (RTm s2 _) = case stepUnique s1 s2 of
+redDiamond (RedTm s1 _) (RedTm s2 _) = case stepUnique s1 s2 of
     Refl -> DSame
-redDiamond (RCon a1) (RCon a2) = case argsDiamond a1 a2 of
+redDiamond (RedCon a1) (RedCon a2) = case argsDiamond a1 a2 of
     DASame -> DSame
-    DAJoin x y -> DJoin (RCon x) (RCon y)
-redDiamond (RPro a1) (RPro a2) = case argsDiamond a1 a2 of
+    DAJoin x y -> DJoin (RedCon x) (RedCon y)
+redDiamond (RedPro a1) (RedPro a2) = case argsDiamond a1 a2 of
     DASame -> DSame
-    DAJoin x y -> DJoin (RPro x) (RPro y)
+    DAJoin x y -> DJoin (RedPro x) (RedPro y)
 
 -- | 'redDiamond' for lists.
 argsDiamond :: RedArgs sig ts ts1 -> RedArgs sig ts ts2 -> DiamondArgs sig ts1 ts2
@@ -273,9 +273,9 @@ rigidNoRed RigCoArr r = case r of {}
 
 -- | No rewrite step ends in a rigid type.
 rigidNoTarget :: Rigid u -> Red sig t u -> a
-rigidNoTarget rg (RTm _ rf) = formNotFrom rf (rigidNotFrom rg)
-rigidNoTarget rg (RCon _) = case rg of {}
-rigidNoTarget rg (RPro _) = case rg of {}
+rigidNoTarget rg (RedTm _ rf) = formNotFrom rf (rigidNotFrom rg)
+rigidNoTarget rg (RedCon _) = case rg of {}
+rigidNoTarget rg (RedPro _) = case rg of {}
 
 -- | A rigid type is a function type.
 rigidNotFrom :: Rigid t -> NotFrom t
@@ -308,7 +308,7 @@ data FromCon sig d ts u where
 -- | See 'FromCon'.
 starFromCon :: RedStar sig (TCon d ts) u -> FromCon sig d ts u
 starFromCon RNone = FromCon RANone
-starFromCon (RMore (RCon a) rest) = case starFromCon rest of
+starFromCon (RMore (RedCon a) rest) = case starFromCon rest of
     FromCon as -> FromCon (RAMore a as)
 
 -- | Many steps to a datatype type: from the same datatype.
@@ -321,8 +321,8 @@ starToCon :: RedStar sig t (TCon d us) -> ToCon sig t d us
 starToCon RNone = ToCon RANone
 starToCon (RMore r rest) = case starToCon rest of
     ToCon as -> case r of
-        RCon a -> ToCon (RAMore a as)
-        RTm _ rf -> formNotFrom rf NotFromCon
+        RedCon a -> ToCon (RAMore a as)
+        RedTm _ rf -> formNotFrom rf NotFromCon
 
 -- | Many steps from a promoted constructor.
 type FromPro :: Sig -> Nat -> Nat -> List Ty -> Ty -> Type
@@ -332,7 +332,7 @@ data FromPro sig d i ts u where
 -- | See 'FromPro'.
 starFromPro :: RedStar sig (TPro d i ts) u -> FromPro sig d i ts u
 starFromPro RNone = FromPro RANone
-starFromPro (RMore (RPro a) rest) = case starFromPro rest of
+starFromPro (RMore (RedPro a) rest) = case starFromPro rest of
     FromPro as -> FromPro (RAMore a as)
 
 -- | The result of 'joinCon': the same datatype, with joinable arguments.
@@ -363,12 +363,12 @@ joinPro (Join a b) = case starFromPro a of
 -- | Lift steps of the arguments to steps of a datatype type.
 liftCon :: RedStarArgs sig ts us -> RedStar sig (TCon d ts) (TCon d us)
 liftCon RANone = RNone
-liftCon (RAMore a rest) = RMore (RCon a) (liftCon rest)
+liftCon (RAMore a rest) = RMore (RedCon a) (liftCon rest)
 
 -- | Lift steps of the arguments to steps of a promoted constructor.
 liftPro :: RedStarArgs sig ts us -> RedStar sig (TPro d i ts) (TPro d i us)
 liftPro RANone = RNone
-liftPro (RAMore a rest) = RMore (RPro a) (liftPro rest)
+liftPro (RAMore a rest) = RMore (RedPro a) (liftPro rest)
 
 -- | Joinable arguments give joinable datatype types.
 joinConArgs :: JoinArgs sig ts1 ts2 -> Joinable sig (TCon d ts1) (TCon d ts2)

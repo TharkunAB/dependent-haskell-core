@@ -14,6 +14,7 @@ module DHCore.Dep.Sig (
     Lt (..),
     FoField (..),
     FoFields (..),
+    IsNat (..),
 ) where
 
 import DHCore.Dep.Syntax
@@ -50,6 +51,11 @@ data Lookup xs i x where
     Here :: Lookup (x : xs) Zero x
     There :: Lookup xs i x -> Lookup (y : xs) (Succ i) x
 
+-- | A retained copy of an erased number.
+type IsNat :: Nat -> Type
+data IsNat n where
+    IsNat :: foreach (m :: Nat) -> IsNat m
+
 -- | A position of a list holds at most one element.
 lookupUnique :: Lookup xs i x -> Lookup xs i y -> x :~: y
 lookupUnique Here Here = Refl
@@ -60,7 +66,7 @@ field types].
 -}
 type FoField :: Ty -> Type
 data FoField f where
-    FoVar :: FoField (TVar p)
+    FoVar :: IsNat p -> FoField (TVar p)
     FoCon :: FoFields us -> FoField (TCon d us)
     FoPro :: FoFields us -> FoField (TPro d i us)
 
