@@ -40,12 +40,24 @@ else
 fi
 # The second kernel on the Core of -XDependentTypes modules. The script
 # fails when the kernel rejects a translation or accepts a changed binding.
-"$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTag.hs" 0 1
+deptag=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTag.hs" 0 1) || {
+  echo "$deptag"
+  exit 1
+}
+echo "$deptag"
+if grep -q "^10 checked, 0 failed, 0 outside the subset" <<<"$deptag"; then
+  echo "PASS DepTag.hs"
+else
+  echo "FAIL DepTag.hs: expected 10 bindings in the subset at -O0"
+  exit 1
+fi
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP tagDouble" <<<"$depout" &&
   grep -q "^SKIP vhead" <<<"$depout" &&
-  grep -q "^2 checked, 0 failed, 2 outside the subset" <<<"$depout"; then
+  grep -q "^SKIP notIndex" <<<"$depout" &&
+  grep -q "^SKIP tagHidden" <<<"$depout" &&
+  grep -q "^3 checked, 0 failed, 4 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

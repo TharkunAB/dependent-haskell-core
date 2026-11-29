@@ -41,8 +41,9 @@ the kernel type of each binding with the type that GHC gives the binder.
 Supported:
   * types: type variables of kind 'Type' or of an index datatype, function
     arrows, @forall@ over such variables, 'R.DepFunTy' (retained
-    functions, visible or invisible), 'R.TermVarTy', applications of
-    algebraic datatypes, and promoted constructors;
+    functions over an index datatype, visible or invisible; the kernel does
+    not distinguish the two), 'R.TermVarTy', applications of algebraic
+    datatypes, and promoted constructors;
   * coercions: reflexivity, symmetry, transitivity, 'R.SubCo' (roles are
     not checked), coercion variables, and congruence through a datatype or
     a promoted constructor;
@@ -59,8 +60,10 @@ ordinary arrow (a retained match in @isZero :: foreach (n :: Nat) -> Bool@)
 is outside the subset: the kernel needs it retained, and a caller can give
 a computed argument. An argument of a function with a 'R.DepFunTy' type
 must be an index term (a variable or a constructor tree of index terms).
-Other arguments, retained matches on other scrutinees, 'R.TermAppTy', type
-families, GADTs and newtypes are outside the subset. See the open question
+Other arguments, retained matches on other scrutinees, retained values of
+types that are not index datatypes, 'R.TermAppTy', the cast 'R.DepFunCo'
+between the two visibilities of a retained function, type families, GADTs
+and newtypes are outside the subset. See the open question
 of index-disciplined Core in PLAN.md.
 -}
 
@@ -113,17 +116,54 @@ nat :: Int -> Nat
 nat = fromIntegral
 
 {- | The binders in scope, most recent first: one de Bruijn namespace, as in
-the second kernel. 'BAnon' is a binder that the source cannot mention (a
+the second kernel. 'BRet' is a retained binder ('ELamR' or a field of a
+retained match). 'BAnon' is a binder that the source cannot mention (a
 field of an expanded @DEFAULT@ alternative).
 -}
-data Bnd = BVar Var | BAnon
+data Bnd = BVar Var | BRet Id | BAnon
 
 -- | The de Bruijn index of a binder.
 indexOf :: Var -> [Bnd] -> Maybe Int
 indexOf v = findIndex is
   where
     is (BVar w) = w == v
+    is (BRet w) = w == v
     is BAnon = False
+
+-- | Whether a variable is a retained binder.
+isRetainedVar :: Var -> [Bnd] -> Bool
+isRetainedVar v = any is
+  where
+    is (BRet w) = w == v
+    is _ = False
+
+{- | Whether a datatype is an index datatype: without parameters, and with
+vanilla constructors whose fields are index datatypes. The kernel checks
+the same ('DHCore.Dep.Typing.IdxDecl'); the importer checks it to report a
+retained value of another type as outside the subset.
+-}
+isIndexTyCon :: TyCon -> Bool
+isIndexTyCon = go []
+  where
+    go seen tc
+        | tyConName tc `elem` seen = True
+        | otherwise =
+            isAlgTyCon tc
+                && not (isClassTyCon tc)
+                && not (isNewTyCon tc)
+                && null (tyConTyVars tc)
+                && all isVanillaDataCon (tyConDataCons tc)
+                && all (field (tyConName tc : seen)) (concatMap (map R.scaledThing . dataConOrigArgTys) (tyConDataCons tc))
+    field seen t = case splitTyConApp_maybe t of
+        Just (tc, []) -> go seen tc
+        _ -> False
+
+-- | The signature index of an index datatype type @TCon d []@.
+indexTyCon :: R.Type -> M Int
+indexTyCon t = case splitTyConApp_maybe t of
+    Just (tc, [])
+        | isIndexTyCon tc -> tyConIndex tc
+    _ -> failM ("retained value of a type that is not an index datatype: " ++ pp t)
 
 -- | The signature index of a datatype, as in "DHCore.Import".
 tyConIndex :: TyCon -> M Int
@@ -153,10 +193,10 @@ supportedTyCon tc = do
 trKind :: R.Type -> M Kind
 trKind k
     | isLiftedTypeKind k = pure KType
-    | otherwise = case k of
-        R.TyConApp tc []
-            | Nothing <- isPromotedDataCon_maybe tc -> do
-                supportedTyCon tc
+    | otherwise = case splitTyConApp_maybe k of
+        Just (tc, [])
+            | Nothing <- isPromotedDataCon_maybe tc
+            , isIndexTyCon tc ->
                 KIdx . nat <$> tyConIndex tc
         _ -> failM ("kind other than Type or an index datatype: " ++ pp k)
 
@@ -170,7 +210,9 @@ trTy env t = case t of
     R.FunTy af _ _ a r -> do
         unless (af == R.FTF_T_T) $ failM ("constraint arrow: " ++ pp t)
         TArr <$> trTy env a <*> trTy env r
-    R.DepFunTy _ b body -> TPi <$> trTy env (idType b) <*> trTy (BVar b : env) body
+    R.DepFunTy _ b body -> do
+        _ <- indexTyCon (idType b)
+        TPi <$> trTy env (idType b) <*> trTy (BRet b : env) body
     R.ForAllTy _ (Bndr v _) body -> do
         when (isCoVar v) $ failM ("forall over a coercion: " ++ pp t)
         k <- trKind (tyVarKind v)
@@ -259,14 +301,16 @@ isRetained b body = b `elemVarSet` tyCoVarsOfType (exprType body)
 inTypes :: Id -> Core.CoreExpr -> Bool
 inTypes b body = b `elemVarSet` typeOccs body
 
-{- | Whether an expression is an index term: a variable or a constructor
-tree of index terms.
+{- | Whether an expression is an index term: a retained variable or a
+constructor tree of index terms.
 -}
-isIndexTerm :: Core.CoreExpr -> Bool
-isIndexTerm e = case Core.collectArgs e of
+isIndexTerm :: [Bnd] -> Core.CoreExpr -> Bool
+isIndexTerm env e = case Core.collectArgs e of
     (Core.Var v, args)
-        | Just _ <- isDataConWorkId_maybe v -> all isIndexTerm args
-        | null args -> True
+        | Nothing <- indexOf v env
+        , Just _ <- isDataConWorkId_maybe v ->
+            all (isIndexTerm env) args
+        | null args -> isRetainedVar v env
     _ -> False
 
 -- | Translate an expression.
@@ -284,7 +328,9 @@ trExpr env expr = case expr of
         | isCoVar b -> do
             let Pair t1 t2 = coVarTypes b
             ECoLam <$> trTy env t1 <*> trTy env t2 <*> trExpr (BVar b : env) body
-        | isRetained b body -> ELamR <$> trTy env (idType b) <*> trExpr (BVar b : env) body
+        | isRetained b body -> do
+            _ <- indexTyCon (idType b)
+            ELamR <$> trTy env (idType b) <*> trExpr (BRet b : env) body
         | inTypes b body -> failM ("binder in a type of the body, with an ordinary arrow type: " ++ pp b)
         | otherwise -> ELam <$> trTy env (idType b) <*> trExpr (BVar b : env) body
     Core.Let (Core.NonRec b rhs) body -> do
@@ -335,7 +381,7 @@ trApp env expr = case Core.collectArgs expr of
             Core.Type t -> ETApp acc <$> trTy env t
             Core.Coercion co -> ECoApp acc <$> trCo env co
             _ -> do
-                when (isDepFun (exprType core) && not (isIndexTerm a)) $
+                when (isDepFun (exprType core) && not (isIndexTerm env a)) $
                     failM ("computed argument of a retained function: " ++ pp a)
                 EApp acc <$> trExpr env a
         go acc' (Core.App core a) rest
@@ -422,7 +468,8 @@ bind.
 -}
 trCaseR :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
 trCaseR env scrut b resTy alts = do
-    unless (isIndexTerm scrut) $ failM ("retained match on a computed scrutinee: " ++ pp scrut)
+    unless (isIndexTerm env scrut) $ failM ("retained match on a computed scrutinee: " ++ pp scrut)
+    _ <- indexTyCon (idType b)
     when (b `elemVarSet` exprsFreeVars [rhs | Core.Alt _ _ rhs <- alts]) $
         failM ("used case binder of a retained match: " ++ pp b)
     (tc, _) <- caseTyCon b
@@ -452,7 +499,7 @@ trCaseR env scrut b resTy alts = do
 -- | Retained lambdas over the fields of an alternative of a retained match.
 retainedLams :: [Bnd] -> [Var] -> ([Bnd] -> M Expr) -> M Expr
 retainedLams env [] k = k env
-retainedLams env (x : xs) k = ELamR <$> trTy env (varType x) <*> retainedLams (BVar x : env) xs k
+retainedLams env (x : xs) k = ELamR <$> trTy env (varType x) <*> retainedLams (BRet x : env) xs k
 
 {- | One translated top-level binding: its name, its kernel type (from the
 GHC type of the binder), and its kernel expression. Each part is either a

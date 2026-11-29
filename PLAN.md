@@ -206,7 +206,8 @@ the body type with a substitution of a junk type (`TyLam`, `TyLet`,
 no kind, and the substitution only lowers the indices.
 
 **Importer.** Read `-O0` Core of `-XDependentTypes` modules: `DepFunTy`
-(both visibilities), `TermVarTy`, promoted constructors of index datatypes,
+(both visibilities, as one `TPi`; the cast `DepFunCo` between them is in
+slice 4), `TermVarTy`, promoted constructors of index datatypes,
 retained matches with their coercion binders, casts with `Refl`, `Sym`,
 `Trans`, `Sub`, coercion variables and `TyConAppCo`. A lambda binder with a
 `DepFunTy` type becomes `ELamR`. Modules such as the `Tag` example above
@@ -243,7 +244,8 @@ typed evaluator and a checker. Changes from the plan above:
   function has a levity-polymorphic kind). A mutation mode changes the
   first cast or lambda of each binding, and the kernel rejects each change.
   `importer/examples/DepOutside.hs` shows the reports for a computed
-  argument (`TermAppTy`) and for a GADT.
+  argument (`TermAppTy`), a GADT, a retained value of a type that is not an
+  index datatype, and the `DepFunCo` cast of an invisible `foreach`.
 
 ## Slice 2: GADTs
 
