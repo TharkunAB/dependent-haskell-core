@@ -4,8 +4,8 @@
 {- | The judgments of the second kernel: kinding, coercions, index terms and
 typing for the Dependent Core of the fork, with expressions in types (slice
 1b of PLAN.md). This module is the specification. See Note [Contexts are
-telescopes], Note [Expressions in types and their kinds] and Note [Retained
-matches].
+telescopes], Note [Expressions in types and their kinds], Note [Index
+datatypes] and Note [Retained matches].
 -}
 module DHCore.Dep.Typing (
     Decl (..),
@@ -20,6 +20,7 @@ module DHCore.Dep.Typing (
     substEntry,
     substEntryAt0,
     LookupEntry (..),
+    IdxFlags (..),
     IdxDecl (..),
     IdxCons (..),
     IdxFields (..),
@@ -142,25 +143,49 @@ data LookupEntry g x en where
     EHere :: LookupEntry (en : g) Zero (shiftEntry Zero en)
     EThere :: LookupEntry g x en -> LookupEntry (b : g) (Succ x) (shiftEntry Zero en)
 
-{- | @IdxDecl sig d@: datatype @d@ is an index datatype: it has no
-parameters, and each field of each constructor is an index datatype
-without parameters.
+{- Note [Index datatypes]
+~~~~~~~~~~~~~~~~~~~~~~~~
+An index datatype has no parameters, and each field of each constructor is
+an index datatype. The definition is recursive (@Nat@ has a field of type
+@Nat@), so the signature gets flags: 'IdxFlags' checks, once, that each
+marked declaration has no parameters and that its fields are marked
+datatypes. 'IdxDecl' is this check and the mark of one datatype. A
+substitution can put any expression of an index datatype into a type, and
+its type form must be well kinded: for a constructor tree this needs the
+index evidence of the datatypes of its fields, at every depth, which the
+flags give.
 -}
+
+{- | @IdxFlags sig fl ds fs@: the flags @fs@ for the declarations @ds@ are
+correct for the flags @fl@ of the whole signature @sig@. See Note [Index
+datatypes].
+-}
+type IdxFlags :: Sig -> List Bool -> List Decl -> List Bool -> Type
+data IdxFlags sig fl ds fs where
+    IFNil :: IdxFlags sig fl [] []
+    IFIdx :: IdxCons sig fl cs -> IdxFlags sig fl ds rest -> IdxFlags sig fl (MkDecl [] cs : ds) (True : rest)
+    IFNot :: IdxFlags sig fl ds rest -> IdxFlags sig fl (decl : ds) (False : rest)
+
+-- | @IdxDecl sig d@: datatype @d@ is an index datatype. See Note [Index datatypes].
 type IdxDecl :: Sig -> Nat -> Type
 data IdxDecl sig d where
-    MkIdxDecl :: Lookup sig d (MkDecl [] cs) -> IdxCons sig cs -> IdxDecl sig d
+    MkIdxDecl :: IdxFlags sig fl sig fl -> Lookup fl d True -> IdxDecl sig d
 
 -- | The constructors of an index datatype.
-type IdxCons :: Sig -> List (List Ty) -> Type
-data IdxCons sig cs where
-    IdxConsNil :: IdxCons sig []
-    IdxConsCons :: IdxFields sig fs -> IdxCons sig cs -> IdxCons sig (fs : cs)
+type IdxCons :: Sig -> List Bool -> List (List Ty) -> Type
+data IdxCons sig fl cs where
+    IdxConsNil :: IdxCons sig fl []
+    IdxConsCons :: IdxFields sig fl fs -> IdxCons sig fl cs -> IdxCons sig fl (fs : cs)
 
--- | The fields of a constructor of an index datatype.
-type IdxFields :: Sig -> List Ty -> Type
-data IdxFields sig fs where
-    IdxFieldsNil :: IdxFields sig []
-    IdxFieldsCons :: Lookup sig d (MkDecl [] cs) -> IdxFields sig fs -> IdxFields sig (TCon d [] : fs)
+-- | The fields of a constructor of an index datatype: marked datatypes.
+type IdxFields :: Sig -> List Bool -> List Ty -> Type
+data IdxFields sig fl fs where
+    IdxFieldsNil :: IdxFields sig fl []
+    IdxFieldsCons ::
+        Lookup sig d (MkDecl [] cs) ->
+        Lookup fl d True ->
+        IdxFields sig fl fs ->
+        IdxFields sig fl (TCon d [] : fs)
 
 -- | A well-formed kind.
 type WfKind :: Sig -> Kind -> Type
@@ -174,8 +199,8 @@ a dependent function type is an index datatype.
 type HasKind :: Sig -> List Entry -> Ty -> Kind -> Type
 data HasKind sig g t k where
     KVarT :: LookupEntry g x (EType k) -> HasKind sig g (TVar x) k
-    KVarR :: LookupEntry g x (ERet (TCon d [])) -> HasKind sig g (TVar x) (KIdx d)
-    KVarO :: LookupEntry g x (ETerm (TCon d [])) -> HasKind sig g (TVar x) (KIdx d)
+    KVarR :: LookupEntry g x (ERet (TCon d [])) -> IdxDecl sig d -> HasKind sig g (TVar x) (KIdx d)
+    KVarO :: LookupEntry g x (ETerm (TCon d [])) -> IdxDecl sig d -> HasKind sig g (TVar x) (KIdx d)
     KArr :: HasKind sig g a KType -> HasKind sig g b KType -> HasKind sig g (TArr a b) KType
     KAll :: WfKind sig k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TAll k b) KType
     KPi :: IdxDecl sig d -> HasKind sig (ERet (TCon d []) : g) b KType -> HasKind sig g (TPi (TCon d []) b) KType
@@ -190,7 +215,7 @@ data HasKind sig g t k where
         Lookup cs i fs ->
         KFields sig g ts fs ->
         HasKind sig g (TPro d i ts) (KIdx d)
-    KTm :: HasType sig g e (TCon d []) -> HasKind sig g (TTm e) (KIdx d)
+    KTm :: HasType sig g e (TCon d []) -> IdxDecl sig d -> HasKind sig g (TTm e) (KIdx d)
 
 -- | The arguments of a datatype at its parameter kinds.
 type KArgs :: Sig -> List Entry -> List Ty -> List Kind -> Type

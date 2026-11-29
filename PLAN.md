@@ -386,6 +386,12 @@ the next steps:
 * The side condition of `TyLam` and `TyLet`, and the first-order field
   types, use one judgment: no variable below a bound occurs free (for the
   three sorts).
+* A substitution can put any expression of an index datatype into a type,
+  so the type form of a constructor tree must be well kinded at every
+  depth. Index datatypes are therefore closed under fields: the signature
+  gets flags that a check confirms once (`IdxFlags`), and `IdxDecl` is that
+  check and the flag of one datatype (Note [Index datatypes]). The variable
+  rules of kinding and the rule for `TTm` require `IdxDecl`.
 
 **Progress on the branch `slice-1b`.** Steps 1 and 2 are done, and the
 syntactic part of step 3:
