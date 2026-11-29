@@ -1,0 +1,176 @@
+{- | Check the Core of a @-XDependentTypes@ module with the second kernel.
+
+Usage: dhcore-import-dep LIBDIR OUTDIR OPTLEVEL FILE [mutate]
+
+The program compiles FILE to Core with the GHC API (with Core Lint, and with
+build products in OUTDIR), translates each top-level binding with
+"DHCore.DepImport", checks it with the second kernel in the context of the
+earlier bindings, and compares the kernel type with the GHC type of the
+binder. It then evaluates each closed binding of a datatype
+type with the kernel evaluator. It exits with a failure when the kernel
+rejects a translated binding or gives it another type.
+
+With @mutate@, the program changes each binding before the check
+('mutate'), and exits with a failure when the kernel accepts a changed
+binding with the GHC type. This mode tests that the kernel finds errors in
+real dependent Core.
+-}
+module Main (main) where
+
+import Control.Applicative ((<|>))
+import Control.Monad (foldM, unless)
+import DHCore.Dep.Check (Checked (..), Synth (..), checkClosed, synth, wfSig)
+import DHCore.Dep.Run (EvalResult (..), eval)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), Ty (..))
+import DHCore.Dep.Typing (Entry (..), Sig)
+import DHCore.DepImport
+import Data.Nat.Dependent (Nat (..), natToInt)
+import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
+import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), gopt_set)
+import GHC.Driver.Session (updOptLevel)
+import System.Environment (getArgs)
+import System.Exit (exitFailure)
+import System.FilePath (takeDirectory)
+
+-- | The outcome of one binding.
+data Outcome = Passed | Failed | Skipped
+    deriving (Eq)
+
+-- | Check the bindings as they are, or check changed bindings.
+data Mode = Plain | Mutate
+    deriving (Eq)
+
+main :: IO ()
+main = do
+    args <- getArgs
+    (libdir, out, opt, file, mode) <- case args of
+        [l, d, o, f] -> pure (l, d, read o, f, Plain)
+        [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
+        _ -> putStrLn "usage: dhcore-import-dep LIBDIR OUTDIR OPTLEVEL FILE [mutate]" >> exitFailure
+    -- See "Main" of the first importer for the backend settings.
+    cm <- runGhc (Just libdir) $ do
+        dflags <- getSessionDynFlags
+        let dflags' =
+                foldl
+                    gopt_set
+                    (updOptLevel opt dflags{packageEnv = Just "-", ghcLink = NoLink, objectDir = Just out, hiDir = Just out, importPaths = [takeDirectory file]})
+                    [Opt_NoTypeableBinds, Opt_DoCoreLinting]
+        _ <- setSessionDynFlags dflags'
+        compileToCoreSimplified file
+    imp <- case importBinds (cm_binds cm) of
+        Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
+        Right imp -> pure imp
+    let sig = importedSig imp
+    case wfSig sig of
+        Just _ -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed")
+        Nothing -> putStrLn "importer bug: the kernel rejects the signature" >> exitFailure
+    (_, _, outcomes) <- foldM (checkBinding mode sig) ([], [], []) (importedBindings imp)
+    let count o = length (filter (== o) outcomes)
+    putStrLn $ case mode of
+        Plain -> show (count Passed) ++ " checked, " ++ show (count Failed) ++ " failed, " ++ show (count Skipped) ++ " outside the subset"
+        Mutate -> show (count Passed) ++ " changed bindings rejected, " ++ show (count Failed) ++ " accepted, " ++ show (count Skipped) ++ " not changed"
+    unless (count Failed == 0) exitFailure
+
+{- | Check one binding. The state is the kernel context of the earlier
+binders, the earlier bindings with their kernel types and expressions (most
+recent first; 'Nothing' for a binding outside the subset), and the outcomes
+so far.
+-}
+checkBinding ::
+    Mode ->
+    Sig ->
+    ([Entry], [Maybe (Ty, Expr)], [Outcome]) ->
+    Binding ->
+    IO ([Entry], [Maybe (Ty, Expr)], [Outcome])
+checkBinding Mutate sig (g, prev, outs) (Binding name (Right ty) (Right e)) = do
+    outcome <- case mutate e of
+        Nothing -> pure Skipped
+        Just e' -> case synth sig g e' of
+            Just (Synth a _) | a == ty -> do
+                putStrLn ("MISS " ++ name ++ ": the kernel accepts the changed binding")
+                pure Failed
+            _ -> do
+                putStrLn ("OK   " ++ name ++ ": the kernel rejects the changed binding")
+                pure Passed
+    pure (ETerm ty : g, Just (ty, e) : prev, outcome : outs)
+checkBinding Mutate _ (g, prev, outs) (Binding _ tyRes _) = case tyRes of
+    Right ty -> pure (ETerm ty : g, Nothing : prev, Skipped : outs)
+    Left _ -> pure (g, prev, Skipped : outs)
+checkBinding Plain sig (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
+    (Left err, _) -> do
+        putStrLn ("SKIP " ++ name ++ ": " ++ err)
+        pure (g, prev, Skipped : outs)
+    (Right ty, Left err) -> do
+        putStrLn ("SKIP " ++ name ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ err)
+        pure (ETerm ty : g, Nothing : prev, Skipped : outs)
+    (Right ty, Right e) -> case synth sig g e of
+        Nothing -> do
+            putStrLn ("FAIL " ++ name ++ ": the kernel rejects the translation")
+            pure (ETerm ty : g, Nothing : prev, Failed : outs)
+        Just (Synth a _)
+            | a == ty -> do
+                putStrLn ("OK   " ++ name ++ " :: " ++ prettyTy a)
+                evalBinding sig name a e prev
+                pure (ETerm ty : g, Just (ty, e) : prev, Passed : outs)
+            | otherwise -> do
+                putStrLn ("FAIL " ++ name ++ ": kernel type " ++ prettyTy a ++ ", GHC type " ++ prettyTy ty)
+                pure (ETerm ty : g, Nothing : prev, Failed : outs)
+
+{- | Change the first cast, coercion application or ordinary lambda, in
+pre-order: a coercion becomes its symmetric coercion, and a lambda binder
+type becomes @forall a. a@. A cast in real Core is not reflexive, so the
+change gives a type error.
+-}
+mutate :: Expr -> Maybe Expr
+mutate expr = case expr of
+    ECast e co -> Just (ECast e (CoSym co))
+    ECoApp f co -> Just (ECoApp f (CoSym co))
+    ELam _ b -> Just (ELam (TAll KType (TVar Zero)) b)
+    EVar _ -> Nothing
+    ELamR a b -> ELamR a <$> mutate b
+    EApp f e -> (\f' -> EApp f' e) <$> mutate f <|> EApp f <$> mutate e
+    ETLam k b -> ETLam k <$> mutate b
+    ETApp e t -> (\e' -> ETApp e' t) <$> mutate e
+    ECoLam t1 t2 b -> ECoLam t1 t2 <$> mutate b
+    ECon d i ts es -> ECon d i ts <$> mutateList es
+    ECase e r alts -> (\e' -> ECase e' r alts) <$> mutate e <|> ECase e r <$> mutateList alts
+    ECaseR e r alts -> ECaseR e r <$> mutateList alts
+    ELet a e b -> (\e' -> ELet a e' b) <$> mutate e <|> ELet a e <$> mutate b
+    EFix a e -> EFix a <$> mutate e
+  where
+    mutateList [] = Nothing
+    mutateList (x : xs) = (: xs) <$> mutate x <|> (x :) <$> mutateList xs
+
+{- | Evaluate a binding of a datatype type, when all earlier bindings are in
+the subset. The earlier bindings become an outer chain of 'ELet'.
+-}
+evalBinding :: Sig -> String -> Ty -> Expr -> [Maybe (Ty, Expr)] -> IO ()
+evalBinding sig name ty e prev = case (ty, sequence prev) of
+    (TCon _ _, Just earlier) -> do
+        let closed = foldl (\body (t, ex) -> ELet t ex body) e earlier
+        putStrLn ("     " ++ name ++ " = " ++ evalClosed sig closed)
+    _ -> pure ()
+
+-- | Type check and evaluate a closed expression to a value.
+evalClosed :: Sig -> Expr -> String
+evalClosed sig e = case checkClosed sig e of
+    Nothing -> "not evaluated: the kernel rejects the closed expression"
+    Just (Checked ws _ d) -> case eval sig ws fuel e d of
+        OutOfFuel _ _ _ -> "out of fuel"
+        Evaluated v _ _ _ -> show v
+  where
+    fuel = iterate Succ Zero !! 10000
+
+-- | Print a type with de Bruijn indices.
+prettyTy :: Ty -> String
+prettyTy t = case t of
+    TVar x -> "#" ++ show (natToInt x)
+    TArr a b -> "(" ++ prettyTy a ++ " -> " ++ prettyTy b ++ ")"
+    TAll k b -> "(forall " ++ prettyKind k ++ ". " ++ prettyTy b ++ ")"
+    TPi a b -> "(foreach " ++ prettyTy a ++ ". " ++ prettyTy b ++ ")"
+    TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
+    TCon d ts -> "(T" ++ show (natToInt d) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
+    TPro d i ts -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
+  where
+    prettyKind KType = "Type"
+    prettyKind (KIdx d) = "T" ++ show (natToInt d)

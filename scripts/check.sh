@@ -2,7 +2,7 @@
 # Build the kernel and its tests at -O0 and -O2 with Core Lint and STG Lint,
 # and run the tests. Compile the compile-time kernel checks. Run the Core
 # importer on the demo module and on the module with bindings outside the
-# subset. Then check that each module in test/negative
+# subset, and the dependent importer on its two modules. Then check that each module in test/negative
 # and test/negative-ct fails to compile with the diagnostic code of its
 # "EXPECT-ERROR:" line. Exit with a failure when a build, a test, the
 # importer or a negative control fails.
@@ -36,6 +36,20 @@ if grep -q "^SKIP pong+ping" <<<"$outside" &&
 else
   echo "FAIL Outside.hs"
   echo "$outside"
+  exit 1
+fi
+# The second kernel on the Core of -XDependentTypes modules. The script
+# fails when the kernel rejects a translation or accepts a changed binding.
+"$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTag.hs" 0 1
+echo "=== DepOutside.hs at -O0 ==="
+depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
+if grep -q "^SKIP tagDouble" <<<"$depout" &&
+  grep -q "^SKIP vhead" <<<"$depout" &&
+  grep -q "^2 checked, 0 failed, 2 outside the subset" <<<"$depout"; then
+  echo "PASS DepOutside.hs"
+else
+  echo "FAIL DepOutside.hs"
+  echo "$depout"
   exit 1
 fi
 echo "=== negative controls ==="
