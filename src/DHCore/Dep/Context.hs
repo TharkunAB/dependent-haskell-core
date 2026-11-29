@@ -30,6 +30,9 @@ module DHCore.Dep.Context (
     allBody,
     coArrBody,
     conArgs,
+    wfDeclAt,
+    wfConAt,
+    idxConsOf,
 ) where
 
 import DHCore.Arith (Le (..))
@@ -295,3 +298,20 @@ coEndsArgs _ [] CoArgsNil = IsTys2 [] []
 coEndsArgs g (co : kos) (CoArgsCons c cs) = case coEnds g co c of
     IsTy2 t1 t2 -> case coEndsArgs g kos cs of
         IsTys2 ts1 ts2 -> IsTys2 (t1 : ts1) (t2 : ts2)
+
+-- | The well-formedness of a declaration of a well-formed signature.
+wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig (paramCtx ks) cs
+wfDeclAt WfDeclsNil l = case l of {}
+wfDeclAt (WfDeclsCons wc _) Here = wc
+wfDeclAt (WfDeclsCons _ wd) (There l) = wfDeclAt wd l
+
+-- | The well-formedness of the fields of a constructor.
+wfConAt :: WfCons sig ctx cs -> Lookup cs i fs -> WfFields sig ctx fs
+wfConAt WfConsNil l = case l of {}
+wfConAt (WfConsCons wf _) Here = wf
+wfConAt (WfConsCons _ wc) (There l) = wfConAt wc l
+
+-- | The constructors of an index datatype have index fields.
+idxConsOf :: IdxDecl sig d -> Lookup sig d (MkDecl [] cs) -> IdxCons sig cs
+idxConsOf (MkIdxDecl l' ic) l = case lookupUnique l l' of
+    Refl -> ic

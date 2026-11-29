@@ -5,10 +5,15 @@
 -- same proof with an ordinary closed type family, a type constructor or a
 -- promoted constructor in place of 'isZ' also compiles.
 --
--- Expected: 'okErased', 'okMixed' and 'badRetained' compile.
--- Actual:   'okErased' and 'okMixed' compile. 'badRetained' fails with
---           GHC-05617: "Could not deduce 'isZ x ~ isZ c' from the context:
---           c ~ x".
+-- The same holds for the Given of a GADT match on a retained index:
+-- 'badGadt' gets 'x ~ S m' from 'MkIsSucc' and cannot use it under 'isZ'.
+-- This is the usual pattern of a match on evidence for a retained index.
+--
+-- Expected: all five signatures compile.
+-- Actual:   'okErased', 'okMixed' and 'okGadtErased' compile. 'badRetained'
+--           and 'badGadt' fail with GHC-05617: "Could not deduce
+--           'isZ x ~ isZ c' from the context: c ~ x" and "Could not deduce
+--           'isZ x ~ False'".
 module RetainedGivenCongruence where
 
 import Data.Type.Equality ((:~:) (Refl))
@@ -30,3 +35,12 @@ okMixed _ SameP = Refl
 
 badRetained :: foreach (x :: Nat) (c :: Nat) -> Same x c -> isZ x :~: isZ c
 badRetained _ _ SameP = Refl
+
+data IsSucc (n :: Nat) where
+  MkIsSucc :: IsSucc (S m)
+
+okGadtErased :: forall (x :: Nat). IsSucc x -> isZ x :~: False
+okGadtErased MkIsSucc = Refl
+
+badGadt :: foreach (x :: Nat) -> IsSucc x -> isZ x :~: False
+badGadt _ MkIsSucc = Refl

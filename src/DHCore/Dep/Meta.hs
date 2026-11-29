@@ -75,21 +75,19 @@ appendSnoc (_ : us) t ts = case appendSnoc us t ts of
 match. The fields are closed (index datatypes), so they do not change.
 -}
 substAltTy ::
-    forall sig fs.
+    forall d j sig fs.
     foreach (c :: Nat) (s :: Ty) ->
     IdxFields sig fs ->
-    foreach (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) (acc :: List Ty) ->
+    foreach (i :: Ty) (r :: Ty) (acc :: List Ty) ->
     substTy c s (altTy fs i d j r acc) :~: altTy fs (substTy c s i) d j (substTy c s r) (substTys c s acc)
-substAltTy c s IdxFieldsNil _ _ _ r _ = case shiftSubstTy Zero c LeZero s r of
+substAltTy c s IdxFieldsNil _ r _ = case shiftSubstTy Zero c LeZero s r of
     Refl -> Refl
-substAltTy c s (IdxFieldsCons _ fs) i d j r acc =
-    case substAltTy
+substAltTy c s (IdxFieldsCons _ fs) i r acc =
+    case substAltTy @d @j
         (Succ c)
         (shiftTy Zero s)
         fs
         (shiftTy Zero i)
-        d
-        j
         (shiftTy Zero r)
         (snocTy (shiftTys Zero acc) (TVar Zero)) of
         Refl -> case shiftSubstTy Zero c LeZero s i of
@@ -130,13 +128,11 @@ applyAlt IdxFieldsNil _ _ _ _ _ acc dalt ArgsNil RNil _ Refl = case appendNil ac
 applyAlt (IdxFieldsCons _ _) _ _ _ _ _ _ _ (ArgsCons _ _) (RCons _ _) [] eq = case eq of {}
 applyAlt (IdxFieldsCons _ fs) alt i d j r acc dalt (ArgsCons de des) (RCons re res) (e : es) Refl =
     case reflectEq re of
-        Refl -> case substAltTy
+        Refl -> case substAltTy @d @j
             Zero
             (reflect e)
             fs
             (shiftTy Zero i)
-            d
-            j
             (shiftTy Zero r)
             (snocTy (shiftTys Zero acc) (TVar Zero)) of
             Refl -> case substShiftTy Zero (reflect e) i of
