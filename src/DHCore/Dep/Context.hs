@@ -6,8 +6,8 @@
 {-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | Context operations for the metatheory of the second kernel: retained
-copies of erased entries and types, lemmas on entries, the insertion of an
-entry, and type reconstruction from a derivation.
+copies of erased values, lemmas on entries, the insertion of an entry,
+lookups in the signature, and type reconstruction from a derivation.
 
 See Note [Type reconstruction].
 -}
@@ -15,29 +15,36 @@ module DHCore.Dep.Context (
     IsTy (..),
     IsTys (..),
     IsEntry (..),
-    entryAt (..),
-    shiftShiftEntry (..),
-    substShiftEntry (..),
-    shiftSubstEntry (..),
-    Insert (..),
-    lookupWk (..),
-    lookupUnique (..),
-    typeOfD (..),
     IsTy2 (..),
-    coEnds (..),
-    arrResult (..),
-    piBody (..),
-    allBody (..),
-    coArrBody (..),
-    conArgs (..),
-    wfDeclAt (..),
-    wfConAt (..),
-    idxConsOf (..),
+    Got (..),
+    lookupVal,
+    lookupTyVal,
+    entryAt,
+    shiftShiftEntry,
+    substShiftEntry,
+    shiftSubstEntry,
+    Insert (..),
+    lookupWk,
+    typeOfD,
+    coEnds,
+    fieldVal,
+    IsTys2 (..),
+    arrResult,
+    piBody,
+    allBody,
+    coArrBody,
+    conArgs,
+    proArgs,
+    wfDeclAt,
+    wfConAt,
+    IdxConsOf (..),
+    idxConsOf,
+    idxFieldsAt,
+    idxField,
 ) where
 
 import DHCore.Arith (Le (..))
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Meta (reflectEq)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (shiftVar)
@@ -49,12 +56,13 @@ import GHC.List (List)
 {- Note [Type reconstruction]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The lemmas of "DHCore.Dep.Lemmas" recurse on types, so they take types as
-retained arguments, but the types in a derivation are erased indices. The
-first kernel recovers them with its complete checker. The checker of the
-second kernel is not complete, so 'typeOfD' computes the type of an
-expression from its derivation, with the context and the expression as
-retained arguments. Each rule gives its result from the types of its
-premises.
+retained arguments, but the types in a derivation are erased indices.
+'typeOfD' computes the type of an expression from its derivation, with the
+context and the expression as retained arguments, and 'coEnds' computes the
+two types of a coercion. Each rule gives its result from the types of its
+premises. A retained copy of a list of types has an equality field, because
+GHC rejects a retained field of type @List Ty@ as a result index
+(repros/RetainedNestedList.hs).
 -}
 
 -- | A retained copy of an erased type.
@@ -65,12 +73,34 @@ data IsTy t where
 -- | A retained copy of an erased list of types.
 type IsTys :: List Ty -> Type
 data IsTys ts where
-    IsTys :: foreach (us :: List Ty) -> IsTys us
+    IsTys :: foreach (us :: List Ty) -> ts :~: us -> IsTys ts
 
 -- | A retained copy of an erased entry.
 type IsEntry :: Entry -> Type
 data IsEntry en where
     IsEntry :: foreach (en' :: Entry) -> IsEntry en'
+
+-- | A retained copy of two erased types.
+type IsTy2 :: Ty -> Ty -> Type
+data IsTy2 t1 t2 where
+    IsTy2 :: foreach (u1 :: Ty) (u2 :: Ty) -> IsTy2 u1 u2
+
+-- | A retained copy of an erased value of any type.
+type Got :: forall a. a -> Type
+data Got x where
+    Got :: foreach (y :: a) -> x :~: y -> Got x
+
+-- | The element at a position of a list, as a retained value.
+lookupVal :: forall a i (x :: a). foreach (xs :: List a) -> Lookup xs i x -> Got x
+lookupVal (y : _) Here = Got y Refl
+lookupVal (_ : ys) (There l) = lookupVal ys l
+lookupVal [] l = case l of {}
+
+-- | The type at a position of a list of types, as a retained value.
+lookupTyVal :: foreach (ts :: List Ty) -> Lookup ts k t -> IsTy t
+lookupTyVal (u : _) Here = IsTy u
+lookupTyVal (_ : us) (There l) = lookupTyVal us l
+lookupTyVal [] l = case l of {}
 
 -- | The entry of a lookup, as a retained value.
 entryAt :: foreach (g :: List Entry) -> LookupEntry g x en -> IsEntry en
@@ -96,7 +126,7 @@ shiftShiftEntry le (ECoer t1 t2) = case shiftShiftTy le t1 of
 
 -- | 'substShiftTy' on an entry.
 substShiftEntry ::
-    foreach (c :: Nat) (s :: Ty) (en :: Entry) ->
+    foreach (c :: Nat) (s :: Repl) (en :: Entry) ->
     substEntry c s (shiftEntry c en) :~: en
 substShiftEntry _ _ (EType _) = Refl
 substShiftEntry c s (ETerm a) = case substShiftTy c s a of
@@ -111,8 +141,8 @@ substShiftEntry c s (ECoer t1 t2) = case substShiftTy c s t1 of
 shiftSubstEntry ::
     foreach (i :: Nat) (c :: Nat) ->
     Le i c ->
-    foreach (s :: Ty) (en :: Entry) ->
-    substEntry (Succ c) (shiftTy i s) (shiftEntry i en) :~: shiftEntry i (substEntry c s en)
+    foreach (s :: Repl) (en :: Entry) ->
+    substEntry (Succ c) (shiftRepl i s) (shiftEntry i en) :~: shiftEntry i (substEntry c s en)
 shiftSubstEntry _ _ _ _ (EType _) = Refl
 shiftSubstEntry i c le s (ETerm a) = case shiftSubstTy i c le s a of
     Refl -> Refl
@@ -150,11 +180,6 @@ lookupWk g ins l = case ins of
                     Refl -> EThere (lookupWk g1 ins' l')
         [] -> case l of {}
 
--- | A position of a list holds at most one element.
-lookupUnique :: Lookup xs i x -> Lookup xs i y -> x :~: y
-lookupUnique Here Here = Refl
-lookupUnique (There p) (There q) = lookupUnique p q
-
 -- | The type of a term variable, as a retained value.
 termTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ETerm a) -> IsTy a
 termTypeAt g l = case entryAt g l of
@@ -173,36 +198,102 @@ retTypeAt g l = case entryAt g l of
         ETerm b -> case (Refl :: ERet a :~: ETerm b) of {}
         ECoer t1 t2 -> case (Refl :: ERet a :~: ECoer t1 t2) of {}
 
+-- | The two types of a coercion variable, as retained values.
+coVarEnds :: forall x t1 t2. foreach (g :: List Entry) -> LookupEntry g x (ECoer t1 t2) -> IsTy2 t1 t2
+coVarEnds g l = case entryAt g l of
+    IsEntry en -> case en of
+        ECoer u1 u2 -> IsTy2 u1 u2
+        EType k -> case (Refl :: ECoer t1 t2 :~: EType k) of {}
+        ETerm b -> case (Refl :: ECoer t1 t2 :~: ETerm b) of {}
+        ERet b -> case (Refl :: ECoer t1 t2 :~: ERet b) of {}
+
 {- | The type of an expression, from its derivation. See Note [Type
 reconstruction].
 -}
 typeOfD :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e a -> IsTy a
 typeOfD _ g (EVar _) (TyVar l) = termTypeAt g l
 typeOfD _ g (EVar _) (TyVarR l) = retTypeAt g l
-typeOfD sig g (ELam a body) (TyLam _ d) = case typeOfD sig (ETerm a : g) body d of
-    IsTy b -> IsTy (TArr a (substTy Zero (TCon Zero []) b))
+typeOfD sig g (ELam a body) (TyLam _ d _) = case typeOfD sig (ETerm a : g) body d of
+    IsTy b -> IsTy (TArr a (lowerTy b))
 typeOfD sig g (ELamR a body) (TyLamR _ d) = case typeOfD sig (ERet a : g) body d of
     IsTy b -> IsTy (TPi a b)
 typeOfD sig g (EApp f _) (TyApp df _) = arrResult (typeOfD sig g f df)
-typeOfD sig g (EApp f e) (TyAppR df re) = case piBody (typeOfD sig g f df) of
-    IsTy b -> case reflectEq re of
-        Refl -> IsTy (substTy Zero (reflect e) b)
+typeOfD sig g (EApp f e) (TyAppR df _) = case piBody (typeOfD sig g f df) of
+    IsTy b -> IsTy (instTm b e)
 typeOfD sig g (ETLam k body) (TyTLam _ d) = case typeOfD sig (EType k : g) body d of
     IsTy b -> IsTy (TAll k b)
 typeOfD sig g (ETApp e t) (TyTApp de _) = case allBody (typeOfD sig g e de) of
-    IsTy b -> IsTy (substTy Zero t b)
+    IsTy b -> IsTy (instTy b t)
 typeOfD sig g (ECoLam t1 t2 body) (TyCoLam _ _ d) = case typeOfD sig (ECoer t1 t2 : g) body d of
     IsTy b -> IsTy (TCoArr t1 t2 b)
-typeOfD sig g (ECoApp f _) (TyCoApp df _) = case coArrBody (typeOfD sig g f df) of
-    IsTy b -> IsTy (substTy Zero (TCon Zero []) b)
-typeOfD _ g (ECast _ co) (TyCast _ c _) = case coEnds g co c of
+typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df) of
+    IsTy b -> IsTy (instCo b co)
+typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of
     IsTy2 _ t2 -> IsTy t2
-typeOfD _ _ (ECon d _ ts _) (TyCon{}) = IsTy (TCon d ts)
-typeOfD _ _ (ECase _ r _) (TyCase{}) = IsTy r
-typeOfD _ _ (ECaseR _ r _) (TyCaseR{}) = IsTy r
-typeOfD sig g (ELet a _ b) (TyLet _ _ db) = case typeOfD sig (ETerm a : g) b db of
-    IsTy r -> IsTy (substTy Zero (TCon Zero []) r)
-typeOfD _ _ (EFix a _) (TyFix{}) = IsTy a
+typeOfD _ _ (ECon d _ ts _) TyCon{} = IsTy (TCon d ts)
+typeOfD _ _ (ECase _ r _) TyCase{} = IsTy r
+typeOfD _ _ (ECaseR _ _ _ r _) TyCaseR{} = IsTy r
+typeOfD sig g (ELet a _ b) (TyLet _ _ db _) = case typeOfD sig (ETerm a : g) b db of
+    IsTy r -> IsTy (lowerTy r)
+typeOfD _ _ (EFix a _) TyFix{} = IsTy a
+typeOfD _ _ (ETy _) d = case d of {}
+
+-- | The two types of a coercion, from its derivation.
+coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> IsTy2 t1 t2
+coEnds _ _ (CoRefl t) CRefl = IsTy2 t t
+coEnds sig g (CoSym co) (CSym c) = case coEnds sig g co c of
+    IsTy2 t1 t2 -> IsTy2 t2 t1
+coEnds sig g (CoTrans co1 co2) (CTrans c1 c2) = case coEnds sig g co1 c1 of
+    IsTy2 t1 _ -> case coEnds sig g co2 c2 of
+        IsTy2 _ t3 -> IsTy2 t1 t3
+coEnds _ g (CoVar _) (CVar l) = coVarEnds g l
+coEnds sig g (CoCon d kos) (CCon cs) = case coEndsArgs sig g kos cs of
+    IsTys2 ts1 ts2 Refl Refl -> IsTy2 (TCon d ts1) (TCon d ts2)
+coEnds sig g (CoPro d i kos) (CPro cs) = case coEndsArgs sig g kos cs of
+    IsTys2 ts1 ts2 Refl Refl -> IsTy2 (TPro d i ts1) (TPro d i ts2)
+coEnds _ _ (CoStep e e') (CStep _ _) = IsTy2 (TTm e) (reflect e')
+coEnds sig g (CoNth _ co) (CNthCon c l1 l2) = case coEnds sig g co c of
+    IsTy2 u1 u2 -> case conArgs (IsTy u1) of
+        IsTys ts1 Refl -> case conArgs (IsTy u2) of
+            IsTys ts2 Refl -> case lookupTyVal ts1 l1 of
+                IsTy t1 -> case lookupTyVal ts2 l2 of
+                    IsTy t2 -> IsTy2 t1 t2
+coEnds sig g (CoNth _ co) (CNthPro c l1 l2) = case coEnds sig g co c of
+    IsTy2 u1 u2 -> case proArgs (IsTy u1) of
+        IsTys ts1 Refl -> case proArgs (IsTy u2) of
+            IsTys ts2 Refl -> case lookupTyVal ts1 l1 of
+                IsTy t1 -> case lookupTyVal ts2 l2 of
+                    IsTy t2 -> IsTy2 t1 t2
+coEnds sig g (CoField _ _ co) (CField c ld lc lf _) = case coEnds sig g co c of
+    IsTy2 u1 u2 -> case conArgs (IsTy u1) of
+        IsTys ts1 Refl -> case conArgs (IsTy u2) of
+            IsTys ts2 Refl -> case fieldVal sig ld lc lf of
+                IsTy f -> IsTy2 (substParams ts1 f) (substParams ts2 f)
+
+-- | A retained copy of two erased lists of types.
+type IsTys2 :: List Ty -> List Ty -> Type
+data IsTys2 ts1 ts2 where
+    IsTys2 :: foreach (us1 :: List Ty) (us2 :: List Ty) -> ts1 :~: us1 -> ts2 :~: us2 -> IsTys2 ts1 ts2
+
+-- | 'coEnds' on each coercion of a list.
+coEndsArgs :: foreach (sig :: Sig) (g :: List Entry) (kos :: List Co) -> CoArgs sig g kos ts1 ts2 -> IsTys2 ts1 ts2
+coEndsArgs _ _ [] CoArgsNil = IsTys2 [] [] Refl Refl
+coEndsArgs sig g (co : kos) (CoArgsCons c cs) = case coEnds sig g co c of
+    IsTy2 t1 t2 -> case coEndsArgs sig g kos cs of
+        IsTys2 ts1 ts2 Refl Refl -> IsTys2 (t1 : ts1) (t2 : ts2) Refl Refl
+
+-- | A field type from the signature, as a retained value.
+fieldVal ::
+    forall d ks cs j fs k f.
+    foreach (sig :: Sig) ->
+    Lookup sig d (MkDecl ks cs) ->
+    Lookup cs j fs ->
+    Lookup fs k f ->
+    IsTy f
+fieldVal sig ld lc lf = case lookupVal sig ld of
+    Got decl Refl -> case decl of
+        MkDecl _ cs' -> case lookupVal cs' lc of
+            Got fs' Refl -> lookupTyVal fs' lf
 
 -- | The result of a function type, as a retained value.
 arrResult :: forall a b. IsTy (TArr a b) -> IsTy b
@@ -214,6 +305,7 @@ arrResult (IsTy t) = case t of
     TCoArr u v w -> case (Refl :: TArr a b :~: TCoArr u v w) of {}
     TCon d us -> case (Refl :: TArr a b :~: TCon d us) of {}
     TPro d i us -> case (Refl :: TArr a b :~: TPro d i us) of {}
+    TTm e -> case (Refl :: TArr a b :~: TTm e) of {}
 
 -- | The body of a dependent function type, as a retained value.
 piBody :: forall a b. IsTy (TPi a b) -> IsTy b
@@ -225,6 +317,7 @@ piBody (IsTy t) = case t of
     TCoArr u v w -> case (Refl :: TPi a b :~: TCoArr u v w) of {}
     TCon d us -> case (Refl :: TPi a b :~: TCon d us) of {}
     TPro d i us -> case (Refl :: TPi a b :~: TPro d i us) of {}
+    TTm e -> case (Refl :: TPi a b :~: TTm e) of {}
 
 -- | The body of a universal type, as a retained value.
 allBody :: forall k b. IsTy (TAll k b) -> IsTy b
@@ -236,6 +329,7 @@ allBody (IsTy t) = case t of
     TCoArr u v w -> case (Refl :: TAll k b :~: TCoArr u v w) of {}
     TCon d us -> case (Refl :: TAll k b :~: TCon d us) of {}
     TPro d i us -> case (Refl :: TAll k b :~: TPro d i us) of {}
+    TTm e -> case (Refl :: TAll k b :~: TTm e) of {}
 
 -- | The body of a coercion function type, as a retained value.
 coArrBody :: forall t1 t2 b. IsTy (TCoArr t1 t2 b) -> IsTy b
@@ -247,57 +341,31 @@ coArrBody (IsTy t) = case t of
     TPi u v -> case (Refl :: TCoArr t1 t2 b :~: TPi u v) of {}
     TCon d us -> case (Refl :: TCoArr t1 t2 b :~: TCon d us) of {}
     TPro d i us -> case (Refl :: TCoArr t1 t2 b :~: TPro d i us) of {}
+    TTm e -> case (Refl :: TCoArr t1 t2 b :~: TTm e) of {}
 
 -- | The arguments of a datatype type, as a retained value.
 conArgs :: forall d ts. IsTy (TCon d ts) -> IsTys ts
 conArgs (IsTy t) = case t of
-    TCon _ ts' -> IsTys ts'
+    TCon _ ts' -> IsTys ts' Refl
     TVar x -> case (Refl :: TCon d ts :~: TVar x) of {}
     TArr u v -> case (Refl :: TCon d ts :~: TArr u v) of {}
     TAll k u -> case (Refl :: TCon d ts :~: TAll k u) of {}
     TPi u v -> case (Refl :: TCon d ts :~: TPi u v) of {}
     TCoArr u v w -> case (Refl :: TCon d ts :~: TCoArr u v w) of {}
     TPro d' i us -> case (Refl :: TCon d ts :~: TPro d' i us) of {}
+    TTm e -> case (Refl :: TCon d ts :~: TTm e) of {}
 
--- | A retained copy of two erased types.
-type IsTy2 :: Ty -> Ty -> Type
-data IsTy2 t1 t2 where
-    IsTy2 :: foreach (u1 :: Ty) (u2 :: Ty) -> IsTy2 u1 u2
-
--- | A retained copy of two erased lists of types.
-type IsTys2 :: List Ty -> List Ty -> Type
-data IsTys2 ts1 ts2 where
-    IsTys2 :: foreach (us1 :: List Ty) (us2 :: List Ty) -> IsTys2 us1 us2
-
--- | The endpoints of a coercion, from its derivation.
-coEnds :: foreach (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> IsTy2 t1 t2
-coEnds _ (CoRefl t) CRefl = IsTy2 t t
-coEnds g (CoSym co) (CSym c) = case coEnds g co c of
-    IsTy2 t1 t2 -> IsTy2 t2 t1
-coEnds g (CoTrans co1 co2) (CTrans c1 c2) = case coEnds g co1 c1 of
-    IsTy2 t1 _ -> case coEnds g co2 c2 of
-        IsTy2 _ t3 -> IsTy2 t1 t3
-coEnds g (CoVar _) (CVar l) = coVarEnds g l
-coEnds g (CoCon d kos) (CCon cs) = case coEndsArgs g kos cs of
-    IsTys2 ts1 ts2 -> IsTy2 (TCon d ts1) (TCon d ts2)
-coEnds g (CoPro d i kos) (CPro cs) = case coEndsArgs g kos cs of
-    IsTys2 ts1 ts2 -> IsTy2 (TPro d i ts1) (TPro d i ts2)
-
--- | The endpoints of a coercion variable, as retained values.
-coVarEnds :: forall x t1 t2. foreach (g :: List Entry) -> LookupEntry g x (ECoer t1 t2) -> IsTy2 t1 t2
-coVarEnds g l = case entryAt g l of
-    IsEntry en -> case en of
-        ECoer u1 u2 -> IsTy2 u1 u2
-        EType k -> case (Refl :: ECoer t1 t2 :~: EType k) of {}
-        ETerm b -> case (Refl :: ECoer t1 t2 :~: ETerm b) of {}
-        ERet b -> case (Refl :: ECoer t1 t2 :~: ERet b) of {}
-
--- | 'coEnds' on each coercion of a list.
-coEndsArgs :: foreach (g :: List Entry) (kos :: List Co) -> CoArgs sig g kos ts1 ts2 -> IsTys2 ts1 ts2
-coEndsArgs _ [] CoArgsNil = IsTys2 [] []
-coEndsArgs g (co : kos) (CoArgsCons c cs) = case coEnds g co c of
-    IsTy2 t1 t2 -> case coEndsArgs g kos cs of
-        IsTys2 ts1 ts2 -> IsTys2 (t1 : ts1) (t2 : ts2)
+-- | The arguments of a promoted constructor, as a retained value.
+proArgs :: forall d i ts. IsTy (TPro d i ts) -> IsTys ts
+proArgs (IsTy t) = case t of
+    TPro _ _ ts' -> IsTys ts' Refl
+    TVar x -> case (Refl :: TPro d i ts :~: TVar x) of {}
+    TArr u v -> case (Refl :: TPro d i ts :~: TArr u v) of {}
+    TAll k u -> case (Refl :: TPro d i ts :~: TAll k u) of {}
+    TPi u v -> case (Refl :: TPro d i ts :~: TPi u v) of {}
+    TCoArr u v w -> case (Refl :: TPro d i ts :~: TCoArr u v w) of {}
+    TCon d' us -> case (Refl :: TPro d i ts :~: TCon d' us) of {}
+    TTm e -> case (Refl :: TPro d i ts :~: TTm e) of {}
 
 -- | The well-formedness of a declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig (paramCtx ks) cs
@@ -311,7 +379,37 @@ wfConAt WfConsNil l = case l of {}
 wfConAt (WfConsCons wf _) Here = wf
 wfConAt (WfConsCons _ wc) (There l) = wfConAt wc l
 
--- | The constructors of an index datatype have index fields.
-idxConsOf :: IdxDecl sig d -> Lookup sig d (MkDecl [] cs) -> IdxCons sig cs
-idxConsOf (MkIdxDecl l' ic) l = case lookupUnique l l' of
-    Refl -> ic
+-- | The constructors of an index datatype, with the flags of the signature.
+type IdxConsOf :: Sig -> List (List Ty) -> Type
+data IdxConsOf sig cs where
+    IdxConsOf :: IdxFlags sig fl sig fl -> IdxCons sig fl cs -> IdxConsOf sig cs
+
+-- | The constructors of an index datatype are index constructors.
+idxConsOf :: IdxDecl sig d -> Lookup sig d (MkDecl ks cs) -> IdxConsOf sig cs
+idxConsOf (MkIdxDecl flags lf) ld = case flagsAt flags ld lf of
+    FlagIdx ic -> IdxConsOf flags ic
+
+-- | The declaration at a marked position.
+type FlagAt :: Sig -> List Bool -> Decl -> Type
+data FlagAt sig fl decl where
+    FlagIdx :: IdxCons sig fl cs -> FlagAt sig fl (MkDecl [] cs)
+
+-- | A marked declaration is an index declaration.
+flagsAt :: IdxFlags sig fl ds fs -> Lookup ds d decl -> Lookup fs d True -> FlagAt sig fl decl
+flagsAt IFNil ld _ = case ld of {}
+flagsAt (IFIdx ic _) Here Here = FlagIdx ic
+flagsAt (IFNot _) Here lf = case lf of {}
+flagsAt (IFIdx _ rest) (There ld) (There lf) = flagsAt rest ld lf
+flagsAt (IFNot rest) (There ld) (There lf) = flagsAt rest ld lf
+
+-- | The fields of a constructor of an index datatype.
+idxFieldsAt :: IdxCons sig fl cs -> Lookup cs j fs -> IdxFields sig fl fs
+idxFieldsAt IdxConsNil lc = case lc of {}
+idxFieldsAt (IdxConsCons fs _) Here = fs
+idxFieldsAt (IdxConsCons _ ic) (There lc) = idxFieldsAt ic lc
+
+-- | The datatype of a field of an index constructor is an index datatype.
+idxField :: IdxFlags sig fl sig fl -> IdxFields sig fl fs -> Lookup fs k (TCon d' us) -> IdxDecl sig d'
+idxField _ IdxFieldsNil lk = case lk of {}
+idxField flags (IdxFieldsCons _ lfl _) Here = MkIdxDecl flags lfl
+idxField flags (IdxFieldsCons _ _ rest) (There lk) = idxField flags rest lk
