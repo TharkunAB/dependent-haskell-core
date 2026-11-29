@@ -262,8 +262,8 @@ retained call with a computed argument, `tag (double n)`, which the -O0
 Core of the fork inlines to a lambda applied to `double n`. Its case binder
 has the type `Tag (T:double n)`: the importer translates an application of
 the source-table family of a function `f` of the module to the call of `f`,
-so this case needs no normaliser for the family (slice 3 adds the
-equations). `callComputed` and `fieldTag` (above) are also targets.
+so this case needs no normaliser for the family (slice 3 replaces the
+reference with the definition of `f`). `callComputed` and `fieldTag` (above) are also targets.
 
 **Syntax.**
 
@@ -570,19 +570,83 @@ and `TyCoLam` need an index kind, and the equation of `Vec` is at `Nat`.
 
 ## Slice 3: source-table families
 
-* The signature gets the certified equations of `T:f` families, and
-  coercions get axioms.
-* A closed coercion with an axiom relates two types with the same normal
-  form under the equations. The kernel needs a normaliser for the families
-  in types, with fuel; the fork certifies that the equations terminate
-  (size-change termination), but the kernel cannot use that fact, so the
-  theorem holds for the normal forms that the normaliser finds.
-* Cast removal then needs "equal normal forms" instead of "equal types",
-  and progress needs consistency: no closed coercion relates distinct
-  constructors. The consistency proof of slice 1b extends to the axioms,
-  as the proof of Pico does (section 5.10).
-* `U:f` families have no equations: they stay opaque, and only reflexive
-  coercions relate them.
+The fork certifies a top-level function `f` and gives it a source-table
+family `T:f`, with an axiom `D:T:f` that has one equation for each clause.
+Core uses `T:f` for the calls of `f` in types, and casts by instances of the
+axiom (`D:T:plus[1] <n1> <m>`). The term call `plus n m` has the type form
+`T:plus n m` without a cast: a retained application `(\n1 -> ...) (plus n
+m)` has the type `Tag (T:plus n m)`.
+
+**Design: functions, not axioms.** Eisenberg's thesis, section 8.1.2:
+"Both Gundry's and my treatments favor λ-abstractions and case expressions
+over type families. In my case, I would support type families via
+compilation into those more primitive forms." Section 8.1.3: "Pico, in
+contrast, has no built-in support for axioms. One could try adding axioms
+as global coercion variables available in every context, but that would
+interfere with the current consistency proof (Section 5.10)". So the kernel
+gets no family, no equation and no axiom:
+
+* Each reference to a function with a source table, in an expression or as
+  `T:f` in a type, becomes the definition of the function, an `EFix` of its
+  right-hand side, translated in the scope of the reference. The term and
+  the type references translate the same way, so the type form of a call
+  is the translation of the family application.
+* Each axiom instance becomes a chain of `CoStep` coercions under the
+  congruences: the importer steps both sides with the step of the kernel,
+  at most 1000 steps from each side, until they meet. The kernel checks
+  each step. `D:T:half[2] <Z>` takes 6 steps, `D:T:plus[1] <n1> <m>` 5.
+* An axiom with a non-reflexive argument, and a group of mutually recursive
+  functions, are outside the subset.
+
+**Why.** The fork certifies the equations, and the kernel does not trust the
+fork. A kernel that takes the equations as input does not check them
+against the body of the function, and Core identifies the call with the
+family application: with a wrong equation `T:plus Z m = Z`, a retained match
+on `plus Z m` relates `m` and `Z`. With this design the kernel derives each
+equation that the program uses from the body. So the kernel also checks the
+certification of the fork, and no normaliser with fuel is in the trusted
+base. This replaces an earlier plan with equations in the signature and a
+normaliser in the kernel.
+
+**Checkpoints.**
+
+1. The importer only, without a kernel change: inlined definitions and
+   axiom chains (`importer/examples/DepPlus.hs`). Calls over retained,
+   ordinary or closed arguments.
+2. Index-kinded type variables in expressions. `T:plus n m` over `forall`
+   variables needs `EVar` of a type variable, which has no typing rule
+   (`TyVar` and `TyVarR` need `ETerm` and `ERet` entries). In Pico, `Ty_Var`
+   needs a relevant binder, and the judgments of types and coercions reset
+   the context with `Rel(Γ)`, which marks all variables relevant (section
+   5.3: "all premises involving coercions use Rel(Γ)"). The kernel types the
+   expression of `KTm` and of `CStep` in `Rel(g)`, where an entry `EType
+   (KIdx d)` becomes a retained entry at `TCon d []`. A substitution of a
+   type for such a variable then needs an expression with that type form as
+   its expression replacement, in place of `ETy`.
+3. Congruence into calls. In `append`, `(T:plus co <m>) ; D:T:plus[0] <m>`
+   rewrites an argument of a call with a coercion variable of a GADT match.
+   Pico has congruences for applications and matches (`Co_AppRel`,
+   `Co_AppIrrel`, `Co_Case`, section 5.8). The confluence of slice 1b uses
+   a deterministic step at the positions of the congruences of datatypes and
+   promoted constructors. A congruence into an expression needs the
+   parallel reduction of the thesis (Lemmas C.51 and C.54), which replaces
+   that argument.
+
+**Status.** Checkpoint 1 is done: `DepPlus.hs` has 9 bindings in the subset
+at -O0 and at -O1. At -O1, GHC gives the cast of `tagSucc` as a phantom
+`UnivCo` (`Tag` has a phantom parameter), which is outside the subset until
+slice 5 (roles).
+
+## Interleaved constructor telescopes (before slice 4)
+
+Slice 2 puts the equations of a constructor before its fields
+(`MkCon xks eqs fs`). The compiler will give equations after the fields of
+a constructor, in the order of Pico (thesis, chapter 5): first trailing
+equations after the fields, then full interleaved telescopes, where an
+equation can mention a retained field before it. Before slice 4, `MkCon`
+becomes an interleaved telescope of existential binders, equations and
+fields in any order, so that the kernel can check that Core when the
+compiler produces it.
 
 ## Slice 4: the other dependent forms
 
@@ -596,6 +660,8 @@ and `TyCoLam` need an index kind, and the equation of `Vec` is at `Nat`.
 * Newtype axioms, roles, and the push rules of System FC (casts of
   functions and of constructors, with coercion decomposition, the lifting
   lemma, and consistency with fuel for recursive newtypes).
+* Phantom coercions: at -O1, GHC gives a cast through a phantom parameter
+  as a phantom `UnivCo` (`tagSucc` in `importer/examples/DepPlus.hs`).
 
 ## Compiler limitations that shape the design
 

@@ -309,6 +309,28 @@ closed coercion are joinable. Joinable promoted constructors have the same
 constructor index (`joinPro` in `DHCore.Dep.Consistency`, the compatibility
 of section 5.10.4, Lemma C.72). So no closed `EAbsurd` is well typed.
 
+### Source-table families as functions, without axioms
+
+The fork gives a certified top-level function `f` a closed family `T:f`
+and an axiom `D:T:f`, and Core casts by the axiom instances. The thesis does
+not use families or axioms in Pico. Section 8.1.2: "In my case, I would
+support type families via compilation into those more primitive forms"
+(λ-abstractions and case expressions). Section 8.1.3: "Pico, in contrast,
+has no built-in support for axioms. One could try adding axioms as global
+coercion variables available in every context, but that would interfere
+with the current consistency proof (Section 5.10)".
+
+So the importer translates `T:f` and each term reference of `f` to the
+definition of `f` (an `EFix`), and each axiom instance to a chain of
+`CoStep` coercions that it finds with fuel. The kernel checks each step.
+The kernel thus derives each equation that the program uses from the body of
+the function. This also checks the certification of the fork: an equation
+that does not follow from the body gives no chain, and the binding is
+outside the subset. An equation as a trusted input would not be safe,
+because Core identifies a call with its family application (the type of
+`(\n1 -> ...) (plus n m)` is `Tag (T:plus n m)`), so a wrong equation
+`T:plus Z m = Z` with a retained match on `plus Z m` relates `m` and `Z`.
+
 ### A possible gap in the preservation proof of Pico
 
 This is a possible gap, not a confirmed error. We found neither a
