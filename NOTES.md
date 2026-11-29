@@ -197,10 +197,66 @@ fork (TharkunAB/ghc, branch `dependent-haskell`, rev `6ba70ae659`, GHC 10.1).
   ordinary ambiguity check, because `shiftTy` is not injective. This is
   standard GHC behaviour.
 
+## The second kernel
+
+These notes are about `DHCore.Dep.*`, the kernel for dependent Core (slice 1
+of PLAN.md).
+
+* **Retained fields of GADT constructors.** A retained field must occur
+  directly, or under one promoted constructor, in a result argument, and the
+  other result arguments must be unchanged parameters (GHC-83605). A
+  derivation such as `SubstAt` therefore holds retained copies (`IsTy u`,
+  `IsNat m`) as ordinary fields, not `foreach` fields.
+* **A list of nested lists.** A retained field of type `List Entry` is
+  rejected, although `List Ty`, `List Kind` and `Entry` are accepted
+  (`repros/RetainedNestedList.hs`). The substitution lemma needs the
+  context of each level, so each level of `SubstAt` holds the derivation of
+  its replacement, weakened by the caller (Note [Substitution derivations]
+  in `DHCore.Dep.Subst`).
+* **Givens on retained variables.** Three forms occur in the proofs:
+  1. Between two retained variables, a Given rewrites a derivation, but not
+     a term function application (`repros/RetainedGivenCongruence.hs`).
+  2. Between a retained variable and a constructor term (`t ~ TArr a b`,
+     `k ~ KIdx d`, from a `Refl` of an equality test or of a view), GHC does
+     not use the Given at all, also outside a term function.
+  3. A match on a retained value in an equation or a dependent case refines
+     the types of the other arguments correctly.
+  Thus the checker splits a retained type with helpers such as `appHead`,
+  which match on the type and return the derivation at the refined type.
+  The variable cases of the substitution lemma are helpers with an erased
+  variable. Views that return an equality `:~:` do not work.
+* **Dependent case on a retained value.** A `case` on a retained value
+  must have one alternative for each constructor, with variables as
+  fields. In equations, a wildcard pattern for a retained argument expands
+  to all constructors, and `case x of {}` in such an equation is copied
+  into each expansion; it then gives `-Wincomplete-patterns` errors for the
+  expansions where `x` is inhabited. Naming the constructor in the equation
+  avoids this.
+* **Junk values.** The substitution of the kernel has three replacements
+  (Note [Substitution with three replacements] in `DHCore.Dep.Syntax`), and
+  the unused ones are junk. A right-hand side cannot use a top-level
+  constant for the junk (`repros/ConstantInRhsNotCertified/`), so the
+  functions and the step rules write `TCon Zero []` out.
+* **Names in types.** Under `-XDependentTypes`, a lowercase type variable
+  with the name of a term in scope is that term: `cos` in a GADT signature
+  is the `cos` of the Prelude (GHC-68947). The coercion lists are `kos`.
+* **The Core of the fork at -O0.** Small retained functions are inlined:
+  `tagSucc n = tag (S n)` becomes a retained match on the constructor tree
+  `S n`, and `tagDouble n = ... tag (double n)` becomes a lambda applied to
+  a computed argument, with the call `double n` in a type (`TermAppTy`).
+  A function such as `isZero :: foreach (n :: Nat) -> Bool`, whose binder
+  is not in the result type, gets an ordinary arrow and an ordinary case.
+* **Size.** The second kernel is about 3,900 lines: syntax and judgments
+  760, type lemmas 460, contexts and type reconstruction 320, weakening 360,
+  substitution 740, progress, preservation and the evaluator 530, and the
+  checker 760. The dependent importer and its driver are 680 lines. Most
+  compile errors came from the Given forms above, not from the proofs.
+
 ## Compiler limitations and bugs
 
 `repros/check-repros.sh` runs every repro and reports whether it still
-shows the documented behaviour. All repros reproduce on rev `6ba70ae659`.
+shows the documented behaviour. All repros reproduce on rev `6ba70ae659`
+of the fork.
 
 | Repro | Kind | Summary |
 | --- | --- | --- |
@@ -211,8 +267,8 @@ shows the documented behaviour. All repros reproduce on rev `6ba70ae659`.
 | `repros/WrapperNotCertified/` | bug (not minimised) | The wrapper `betaE b e = substE Zero e b` gets no source table, although `substE` gets one. |
 | `repros/TopLevelConstantIndex/` | limitation | An imported top-level constant cannot be a retained argument when the result type mentions it (GHC-83605), also at -O1. |
 | `repros/NoBackendDependentCore/` | limitation | GHC API `compileToCoreSimplified` with `noBackend` stops with a "sorry" on a module with a retained argument and an indexed result. |
-
-| `repros/RetainedGivenCongruence.hs` | bug | A Given `c ~ x` between two retained variables does not give `isZ x ~ isZ c` under a term function (GHC-05617). |
+| `repros/ConstantInRhsNotCertified/` | limitation | A function whose right-hand side uses a top-level constant gets no source table; with the constant written out, it gets one. |
+| `repros/RetainedGivenCongruence.hs` | bug | A Given `c ~ x` between two retained variables does not give `isZ x ~ isZ c` under a term function (GHC-05617). The same holds for the Given `x ~ S m` of a GADT match on evidence for a retained index. |
 | `repros/RetainedNestedList.hs` | limitation | A retained constructor field of type `List E` is rejected (GHC-83605) when `E` contains a list of another type. |
 | `repros/RetainedFieldOrderLint.hs` | bug (Core Lint) | A match on a constructor with a retained field fails Core Lint after desugaring when the fields mention the parameters in another order than the declaration; the module does not compile. |
 | `repros/ClosedEvalNumeral/` | limitation | The closed compile-time evaluator rejects a numeral argument at kind `Nat` ("The operand has kind Natural"), although numerals at kind `Nat` work in other types. |

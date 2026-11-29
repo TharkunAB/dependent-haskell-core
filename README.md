@@ -28,9 +28,10 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Evaluator whose type states preservation (`eval`) | done |
 | Kernel checks at compile time, in the type checker (`accepts`) | done |
 | Importer that checks simplified GHC Core | done for a small subset, -O0 to -O2 |
-| Literals, newtypes and casts | future |
-| System FC coercions | future |
-| Dependent Core (`DepFunTy`, `TermVarTy`, matchability) | future |
+| Second kernel: dependent Core (`DepFunTy`, `TermVarTy`, promoted constructors, coercions, casts, retained matches) | done for index-disciplined Core: progress, preservation, a sound checker and an evaluator |
+| Importer for the Core of `-XDependentTypes` modules | done for the same fragment, -O0 and -O1 |
+| GADTs, source-table families (`T:f`), `TermAppTy`, retained constructor fields | future (PLAN.md, slices 2 to 4) |
+| Literals, newtypes and representational coercions | future |
 
 ## Design
 
@@ -69,6 +70,29 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 * `test/CompileTime.hs`: a type that calls `accepts sig e` makes GHC run the
   kernel in its type checker, so `accepts sig e :~: True` is a compile-time
   check of an embedded program.
+
+The second kernel, `DHCore.Dep.*`, checks the dependent Core of the fork in
+one de Bruijn namespace for type, term and coercion variables:
+
+* `DHCore.Dep.Syntax` and `DHCore.Dep.Typing`: kinds (`KType` and the index
+  kinds `KIdx d`), types with `TPi` (`foreach`), `TCoArr` and promoted
+  constructors `TPro`, coercions, expressions with retained lambdas
+  (`ELamR`), retained matches (`ECaseR`), casts and coercion arguments, and
+  the judgments `HasKind`, `CoHas`, `Reflect` (index terms) and `HasType`.
+  This is the specification.
+* `DHCore.Dep.Weaken`, `DHCore.Dep.Subst` and `DHCore.Dep.Preserve`:
+  weakening, one substitution lemma for type, term, retained and coercion
+  variables, and `preserve`. `DHCore.Dep.Eval` has `Step` and `progress`,
+  and `DHCore.Dep.Run` the typed evaluator.
+* `DHCore.Dep.Check`: a checker that returns a derivation or nothing.
+* `importer/DHCore/DepImport.hs` and `importer/DepMain.hs`
+  (`scripts/import-dep.sh`): the importer for the Core of
+  `-XDependentTypes` modules.
+
+The second kernel checks index-disciplined Core: only retained variables
+occur in types, and the argument of a retained function and the scrutinee
+of a retained match are index terms. PLAN.md explains the fragment and the
+open question about the rest of the Core of the fork.
 
 The typing and reduction rules use term functions in their indices: the
 rule for type application gives the type `instTy b t`, and the beta rule
@@ -123,7 +147,29 @@ OK   sixIsEven :: (T0)
 
 `Tn` is datatype `n` of the signature. The second run changes the binder
 type of the first lambda of each binding, and checks that the kernel rejects
-the result. At -O2, all 21 bindings are in the subset (the specialisation of
+the result.
+
+The second kernel on dependent Core:
+
+```text
+$ scripts/import-dep.sh importer/examples/DepTag.hs 0
+=== DepTag.hs at -O0 (second kernel) ===
+signature: 3 datatypes, well formed
+OK   tag :: (foreach (T0). (T1 #0))
+OK   tagSucc :: (foreach (T0). (T1 ('C0_1 #0)))
+...
+OK   deep :: (foreach (T0). (T1 #0))
+OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
+     deepTwo = ECon (Succ Zero) Zero [...] [ECon (Succ (Succ Zero)) (Succ Zero) [] []]
+10 checked, 0 failed, 0 outside the subset
+=== DepTag.hs at -O0 (second kernel), changed bindings ===
+...
+7 changed bindings rejected, 0 accepted, 3 not changed
+```
+
+`#i` is the variable with de Bruijn index `i`, and `'Cd_j` is constructor
+`j` of datatype `d`, promoted. The changed bindings have a reversed cast
+coercion or a wrong lambda binder type. At -O2, all 21 bindings are in the subset (the specialisation of
 `times` makes a mutually recursive group). `importer/examples/Outside.hs`
 and `Dependent.hs` show the reports for bindings outside the subset
 (literals, newtypes, classes and retained arguments).
@@ -146,7 +192,9 @@ and `Dependent.hs` show the reports for bindings outside the subset
    slice is newtypes and casts.
 6. **Dependent Core**: the constructs of the fork (`DepFunTy`, `TermVarTy`,
    `TermAppTy`, `ExistsTy`, and `Matchability` on arrows), following the DC
-   calculus of Weirich et al. (ICFP 2017) and its successors.
+   calculus of Weirich et al. (ICFP 2017) and its successors. Slice 1 (done)
+   is the second kernel: retained functions, retained matches, coercions
+   and casts, with progress and preservation.
 
 [PLAN.md](PLAN.md) describes steps 5 and 6 in detail: what changes in the
 syntax and the judgments, which parts of the proof grow, and which compiler
@@ -174,6 +222,7 @@ limitations shape the design.
 scripts/check.sh          # -O0 and -O2 builds with -dcore-lint -dstg-lint, runs, negative controls
 scripts/ghc.sh O0 --make -fno-code test/Static.hs   # only the compile-time tests
 scripts/import.sh importer/examples/Demo.hs 0 1 2   # the Core importer
+scripts/import-dep.sh importer/examples/DepTag.hs 0 1   # the dependent Core importer
 ```
 
 Set `DHCORE_GHC` to the `ghc` of the Dependent Haskell fork

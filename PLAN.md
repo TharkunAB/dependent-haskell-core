@@ -105,10 +105,14 @@ a type. Thus progress and preservation by substitution hold only for a
 fragment of Core. The second kernel checks this fragment, which we call
 **index-disciplined Core**:
 
-* A binder that occurs in a type is retained: the kernel uses `ELamR` and
-  `TPi` for it, also where GHC prints `->`. The importer compares the kernel
-  type with the GHC type modulo this canonicalisation (`TPi a b`, where `b`
-  does not mention the binder, is `a -> b`).
+* A binder is retained (`ELamR` and `TPi`) when GHC gives its lambda a
+  `DepFunTy` type, that is, when the binder occurs in the type of the body.
+  The kernel type of a binding is then the GHC type. A binder that occurs
+  only in a type inside the body, under an ordinary arrow, is outside the
+  fragment: the kernel needs it retained, but a caller can give a computed
+  argument. (A canonicalisation `TPi a b = a -> b`, where `b` does not
+  mention the binder, would accept such callers, and that is not a kernel
+  judgment.)
 * An application of a retained function needs an index term as its
   argument: a judgment `Reflect sig g e i d` relates an index term `e` of
   the index datatype `d` (a retained variable or a constructor tree of
@@ -194,16 +198,18 @@ to `CoRefl`.
 
 **Proof.** Progress and preservation, as in the first kernel. The new
 lemmas: the commutation lemmas for the new type and coercion constructors,
-strengthening (a type that is well kinded with an ordinary variable at
-position 0 does not mention it), stability of `HasKind`, `CoHas` and
-`Reflect` under weakening and substitution, the generic typing lemmas, and
-"a coercion in an empty context relates equal types".
+stability of `HasKind`, `CoHas` and `Reflect` under weakening and
+substitution, the generic typing lemmas, and "a coercion in an empty context
+relates equal types". A rule for an ordinary binder removes the binder from
+the body type with a substitution of a junk type (`TyLam`, `TyLet`,
+`TyCoApp`), so no strengthening lemma is necessary: an ordinary variable has
+no kind, and the substitution only lowers the indices.
 
 **Importer.** Read `-O0` Core of `-XDependentTypes` modules: `DepFunTy`
 (both visibilities), `TermVarTy`, promoted constructors of index datatypes,
 retained matches with their coercion binders, casts with `Refl`, `Sym`,
-`Trans`, `Sub`, coercion variables and `TyConAppCo`. A lambda binder that
-occurs in a type becomes `ELamR`. Modules such as the `Tag` example above
+`Trans`, `Sub`, coercion variables and `TyConAppCo`. A lambda binder with a
+`DepFunTy` type becomes `ELamR`. Modules such as the `Tag` example above
 are in the subset. GADTs are not (slice 2), and Core outside
 index-disciplined Core is reported as outside the subset.
 
@@ -216,6 +222,28 @@ step through the type of an alternative. Then the rest.
 (an estimate of 2500 to 3500 lines). Stop rule: if preservation does not
 close, keep the checker and the importer, write down where the proof stuck,
 and do not commit a partial proof.
+
+**Status: done.** `src/DHCore/Dep/` (about 3,900 lines) has the syntax, the
+judgments, weakening, the substitution lemma, progress, preservation, a
+typed evaluator and a checker. Changes from the plan above:
+
+* `Reflect sig g e i d` records the datatype of the index term and, for a
+  constructor tree, the constructor and its field types. Then a derivation
+  gives the typing of the term and the kinding of its index form, which the
+  substitution lemma needs at a retained variable. The rules for a
+  dependent application and a retained match have no separate typing
+  premise for the index term.
+* The checker is sound by construction (it returns a derivation or
+  nothing), not complete. Completeness needs uniqueness lemmas for each
+  judgment and adds no trust. The lemmas recover types from derivations
+  (`typeOfD`), not from the checker.
+* The importer (`importer/DHCore/DepImport.hs`) checks
+  `importer/examples/DepTag.hs` at -O0 (10 bindings, with evaluation of the
+  closed values) and at -O1 (9 bindings; the worker of a recursive
+  function has a levity-polymorphic kind). A mutation mode changes the
+  first cast or lambda of each binding, and the kernel rejects each change.
+  `importer/examples/DepOutside.hs` shows the reports for a computed
+  argument (`TermAppTy`) and for a GADT.
 
 ## Slice 2: GADTs
 

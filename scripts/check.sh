@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build the kernel and its tests at -O0 and -O2 with Core Lint and STG Lint,
-# and run the tests. Compile the compile-time kernel checks. Run the Core
-# importer on the demo module and on the module with bindings outside the
-# subset, and the dependent importer on its two modules. Then check that each module in test/negative
-# and test/negative-ct fails to compile with the diagnostic code of its
-# "EXPECT-ERROR:" line. Exit with a failure when a build, a test, the
-# importer or a negative control fails.
+# Build the kernels and their tests at -O0 and -O2 with Core Lint and STG
+# Lint, and run the tests. Compile the compile-time kernel checks. Run the
+# Core importer on the demo module and on the module with bindings outside
+# the subset, and the dependent importer on its two modules. Then check that
+# each module in test/negative and test/negative-ct fails to compile with
+# the diagnostic code of its "EXPECT-ERROR:" line. Exit with a failure when
+# a build, a test, an importer or a negative control fails.
 #
 # Usage: scripts/check.sh [O0|O2 ...]   (default: O0 O2)
 set -euo pipefail
