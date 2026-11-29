@@ -218,7 +218,8 @@ of PLAN.md).
      a term function application (`repros/RetainedGivenCongruence.hs`).
   2. Between a retained variable and a constructor term (`t ~ TArr a b`,
      `k ~ KIdx d`, from a `Refl` of an equality test or of a view), GHC does
-     not use the Given at all, also outside a term function.
+     not use the Given at all, also outside a term function
+     (`repros/RetainedReflGiven.hs`).
   3. A match on a retained value in an equation or a dependent case refines
      the types of the other arguments correctly.
   Thus the checker splits a retained type with helpers such as `appHead`,
@@ -230,8 +231,8 @@ of PLAN.md).
   fields. In equations, a wildcard pattern for a retained argument expands
   to all constructors, and `case x of {}` in such an equation is copied
   into each expansion; it then gives `-Wincomplete-patterns` errors for the
-  expansions where `x` is inhabited. Naming the constructor in the equation
-  avoids this.
+  expansions where `x` is inhabited (`repros/EmptyCaseExpansion.hs`).
+  Naming the constructor in the equation avoids this.
 * **Junk values.** The substitution of the kernel has three replacements
   (Note [Substitution with three replacements] in `DHCore.Dep.Syntax`), and
   the unused ones are junk. A right-hand side cannot use a top-level
@@ -270,6 +271,8 @@ of the fork.
 | `repros/ConstantInRhsNotCertified/` | limitation | A function whose right-hand side uses a top-level constant gets no source table; with the constant written out, it gets one. |
 | `repros/RetainedGivenCongruence.hs` | bug | A Given `c ~ x` between two retained variables does not give `isZ x ~ isZ c` under a term function (GHC-05617). The same holds for the Given `x ~ S m` of a GADT match on evidence for a retained index. |
 | `repros/RetainedNestedList.hs` | limitation | A retained constructor field of type `List E` is rejected (GHC-83605) when `E` contains a list of another type. |
+| `repros/EmptyCaseExpansion.hs` | bug (diagnostics) | An empty case in an equation with a wildcard for a retained argument gives `-Wincomplete-patterns` in the expansions where the equation cannot match. |
+| `repros/RetainedReflGiven.hs` | bug | A Given `k ~ KB b` from a `Refl` between a retained variable and a constructor term is not used, also without a term function (GHC-05617). |
 | `repros/RetainedFieldOrderLint.hs` | bug (Core Lint) | A match on a constructor with a retained field fails Core Lint after desugaring when the fields mention the parameters in another order than the declaration; the module does not compile. |
 | `repros/ClosedEvalNumeral/` | limitation | The closed compile-time evaluator rejects a numeral argument at kind `Nat` ("The operand has kind Natural"), although numerals at kind `Nat` work in other types. |
 | `repros/KindPolyRetained.hs` | limitation | A retained field of a kind-variable type that appears in the result type (`Is :: foreach (y :: a) -> Is y`) is rejected (GHC-83605). |
