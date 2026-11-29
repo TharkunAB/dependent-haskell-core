@@ -13,11 +13,12 @@ import Control.Monad (forM, unless, when)
 import DHCore.Dep.Sig (galtTy)
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), Ty (..), reflect, shiftCo, shiftE, shiftTy)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig)
+import DHCore.DepStep (stepExpr)
 import Data.List (find, findIndex, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat)
 import qualified GHC.Core as Core
-import GHC.Core.Coercion (coVarTypes)
+import GHC.Core.Coercion (coVarTypes, coercionKind, isReflCo)
 import GHC.Core.DataCon (DataCon, dataConFullSig, dataConInstOrigArgTys, dataConName, dataConOrigArgTys, dataConTag, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
 import GHC.Core.FVs (exprsFreeVars)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType)
@@ -27,7 +28,7 @@ import GHC.Core.TyCon (TyCon, isAlgTyCon, isClassTyCon, isNewTyCon, isPromotedDa
 import GHC.Core.Type (coreView, isLiftedTypeKind, splitTyConApp_maybe)
 import GHC.Core.Utils (exprType)
 import GHC.Data.Pair (Pair (..))
-import GHC.Types.Id (Id, idType, isDataConWorkId_maybe, isDataConWrapId_maybe)
+import GHC.Types.Id (Id, idType, isDataConWorkId_maybe, isDataConWrapId_maybe, sourceTableId_maybe)
 import GHC.Types.Name (Name, getOccString)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isTyVar, tyVarKind, varType)
 import GHC.Types.Var.Set (elemVarSet)
@@ -47,8 +48,9 @@ Supported:
     not distinguish the two), 'R.TermVarTy', applications of algebraic
     datatypes, and promoted constructors;
   * coercions: reflexivity, symmetry, transitivity, 'R.SubCo' (roles are
-    not checked), coercion variables, and congruence through a datatype or
-    a promoted constructor;
+    not checked), coercion variables, congruence through a datatype or a
+    promoted constructor, and an axiom of a source table with reflexive
+    arguments (Note [Axioms as reductions]);
   * expressions: the forms of the first importer, casts, coercion
     lambdas and applications, and retained matches. A retained match is a
     @case@ whose alternatives bind a trailing coercion variable
@@ -63,11 +65,55 @@ types of its body (the kernel checks that the type of the body does not
 mention it), the argument of a retained function and the scrutinee of a
 retained match can be any expression, and the call of a function @f@ of the
 module in a type (the source-table family @T:f@, or 'R.TermAppTy') becomes
-'TTm' of the call. A retained match gets the type form of its scrutinee
-('reflect') as its index, and the reflexive coercion. Retained values of
-types that are not index datatypes, the cast 'R.DepFunCo' between the two
-visibilities of a retained function, other type families, GADTs and
+the type form ('reflect') of the call. A retained match gets the type form
+of its scrutinee as its index, and the reflexive coercion. Retained values
+of types that are not index datatypes, the cast 'R.DepFunCo' between the
+two visibilities of a retained function, other type families, an erased
+variable in an expression in a type, a congruence into a call, and
 newtypes are outside the subset.
+-}
+
+{- Note [Functions with source tables]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The fork gives a top-level function @f@ that it certifies a source-table
+family @T:f@ with an axiom @D:T:f@ ('sourceTableId_maybe'). Eisenberg's
+thesis, section 8.1.2, supports type families "via compilation into those
+more primitive forms" (lambda and case), and Pico has no axioms (section
+8.1.3). So the importer does not use the family or its equations. Each
+reference to @f@, in an expression or as @T:f@ in a type, becomes the
+definition of @f@: its right-hand side, under 'EFix' when @f@ is recursive,
+translated in the scope of the reference ('inlineDef'). The binder of @f@
+is 'BDef' in the scope, so that the de Bruijn indices of the kernel context
+stay the same.
+
+The term and the type references of @f@ translate the same way, so the type
+form of a call in an expression is the translation of the family
+application in its GHC type. A recursive reference inside the definition is
+the 'EFix' binder, and the fix step replaces it with the same 'EFix', so the
+reduct of a call has the same calls as the right-hand side of an equation
+(Note [Axioms as reductions]).
+
+A group of mutually recursive functions is outside the subset.
+-}
+
+{- Note [Axioms as reductions]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An instance @D:T:f[i] <ts>@ of an axiom relates two types of the kernel,
+the translations of the two sides of its kind. The importer finds a common
+reduct of the two types ('joinTys'): it steps the expressions of 'TTm' at
+the positions of the congruences ('stepTy', with the step of the kernel
+'stepExpr'), at most 'fuel' steps from each side. The coercion is the chain
+of 'CoStep' coercions from one side, then the symmetric chain from the
+other side. The kernel checks each step, so the importer and the fork are
+not trusted: the kernel derives each equation that the program uses from
+the definition of the function. When no common reduct is found within the
+fuel, or an argument of the axiom is not reflexive, the binding is outside
+the subset.
+
+The step needs the signature only for the datatypes that occur in the
+expression. The importer registers a datatype before it translates an
+expression that mentions it, so the signature so far ('currentSig') is
+enough.
 -}
 
 -- | The state of the importer, as in "DHCore.Import".
@@ -123,7 +169,7 @@ the second kernel. 'BRet' is a retained binder ('ELamR' or a field of a
 retained match). 'BAnon' is a binder that the source cannot mention (a
 field of an expanded @DEFAULT@ alternative).
 -}
-data Bnd = BVar Var | BRet Id | BAnon
+data Bnd = BVar Var | BRet Id | BAnon | BDef Id Core.CoreExpr Bool
 
 -- | The de Bruijn index of a binder.
 indexOf :: Var -> [Bnd] -> Maybe Int
@@ -131,7 +177,33 @@ indexOf v = findIndex is
   where
     is (BVar w) = w == v
     is (BRet w) = w == v
+    is (BDef w _ _) = w == v
     is BAnon = False
+
+{- | The binder of a variable, the first in scope. See Note [Functions with
+source tables].
+-}
+bndOf :: Var -> [Bnd] -> Maybe (Int, Bnd)
+bndOf v env = do
+    i <- indexOf v env
+    pure (i, env !! i)
+
+{- | A reference to a variable: its de Bruijn index, or the definition of a
+function with a source table. See Note [Functions with source tables].
+-}
+varRef :: [Bnd] -> Var -> M Expr
+varRef env v = case bndOf v env of
+    Just (_, BDef f rhs isRec) -> inlineDef env f rhs isRec
+    Just (i, _) -> pure (EVar (nat i))
+    Nothing -> failM ("free or imported variable: " ++ pp v)
+
+-- | The definition of a function with a source table, in the scope of its use.
+inlineDef :: [Bnd] -> Id -> Core.CoreExpr -> Bool -> M Expr
+inlineDef env f rhs isRec
+    | isRec = do
+        a <- trTy env (idType f)
+        EFix a <$> trExpr (BVar f : env) rhs
+    | otherwise = trExpr env rhs
 
 {- | Whether a datatype is an index datatype: without parameters, and with
 vanilla constructors whose fields are index datatypes. The kernel checks
@@ -241,6 +313,7 @@ sourceFun :: [Bnd] -> TyCon -> Maybe Var
 sourceFun env tc = do
     name <- stripPrefix "T:" (getOccString (tyConName tc))
     let named (BVar v) | getOccString v == name = Just v
+        named (BDef v _ _) | getOccString v == name = Just v
         named _ = Nothing
     case reverse [v | Just v <- map named env] of
         v : _ -> Just v
@@ -256,11 +329,7 @@ isTermApp _ = False
 variable itself, the canonical form of 'reflect'.
 -}
 callTy :: [Bnd] -> R.Type -> M Ty
-callTy env t = do
-    e <- tyExpr env t
-    pure $ case e of
-        EVar x -> TVar x
-        _ -> TTm e
+callTy env t = reflect <$> tyExpr env t
 
 -- | A term in a type, as an expression: a variable, a call or a constructor tree.
 tyExpr :: [Bnd] -> R.Type -> M Expr
@@ -274,7 +343,7 @@ tyExpr env t = case t of
         | isTermApp f -> EApp <$> tyExpr env f <*> tyExpr env a
     R.TyConApp tc args
         | Just f <- sourceFun env tc -> do
-            f' <- var f
+            f' <- varRef env f
             foldl EApp f' <$> mapM (tyExpr env) args
         | Just dc <- isPromotedDataCon_maybe tc
         , null (dataConUnivTyVars dc) -> do
@@ -282,9 +351,9 @@ tyExpr env t = case t of
             ECon (nat d) (nat (dataConTag dc - 1)) [] [] [] <$> mapM (tyExpr env) args
     _ -> failM ("unsupported term in a type: " ++ pp t)
   where
-    var v = case indexOf v env of
-        Just i -> pure (EVar (nat i))
-        Nothing -> failM ("free variable in a type: " ++ pp v)
+    var v
+        | isTyVar v = failM ("an erased variable in an expression in a type (slice 3, checkpoint 2): " ++ pp v)
+        | otherwise = varRef env v
 
 -- | Translate the declaration of a datatype. Parameter @j@ is @TVar j@.
 trDecl :: TyCon -> M Decl
@@ -324,6 +393,21 @@ trCo env co = case co of
     R.CoVarCo cv -> case indexOf cv env of
         Just i -> pure (CoVar (nat i))
         Nothing -> failM ("free coercion variable: " ++ pp cv)
+    R.AxiomCo _ cos
+        | all isReflCo cos -> do
+            let Pair l r = coercionKind co
+            t1 <- trTy env l
+            t2 <- trTy env r
+            sig <- currentSig
+            case joinTys sig t1 t2 of
+                Just c -> pure c
+                Nothing -> failM ("no reduction for the axiom: " ++ pp co)
+        | otherwise -> failM ("an axiom with a non-reflexive argument: " ++ pp co)
+    R.TyConAppCo _ tc _
+        | Just _ <- sourceFun env tc ->
+            if isReflCo co
+                then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
+                else failM ("a congruence into a call (slice 3, checkpoint 3): " ++ pp co)
     R.TyConAppCo _ tc cos
         | Just dc <- isPromotedDataCon_maybe tc -> do
             d <- tyConIndex (dataConTyCon dc)
@@ -346,7 +430,7 @@ isRetained b body = b `elemVarSet` tyCoVarsOfType (exprType body)
 trExpr :: [Bnd] -> Core.CoreExpr -> M Expr
 trExpr env expr = case expr of
     Core.Var v
-        | Just i <- indexOf v env -> pure (EVar (nat i))
+        | Just _ <- indexOf v env -> varRef env v
         | Just dc <- isDataConWorkId_maybe v -> workerApp env dc [] [] []
         | Just dc <- isDataConWrapId_maybe v -> wrapperApp env dc [] []
         | otherwise -> failM ("free or imported variable: " ++ pp v)
@@ -663,20 +747,76 @@ importBinds binds = case m (St Map.empty Map.empty 0) of
         pure (bs, sn)
     go _ [] = pure []
     go env (Core.NonRec v rhs : rest) = do
-        ty <- tryM (trTy [] (idType v))
+        ty <- tryM (trTy env (idType v))
         e <- tryM (trExpr env rhs)
-        (Binding (getOccString v) ty e :) <$> go (push v ty env) rest
+        (Binding (getOccString v) ty e :) <$> go (push v rhs False ty env) rest
     go env (Core.Rec [(v, rhs)] : rest) = do
-        ty <- tryM (trTy [] (idType v))
-        let env' = push v ty env
+        ty <- tryM (trTy env (idType v))
+        let env' = push v rhs True ty env
         e <- case ty of
             Left err -> pure (Left err)
-            Right a -> tryM (EFix a <$> trExpr env' rhs)
+            Right a -> tryM (EFix a <$> trExpr (BVar v : env) rhs)
         (Binding (getOccString v) ty e :) <$> go env' rest
     go env (Core.Rec pairs : rest) = do
         let here = [Binding (getOccString v) (Left "mutually recursive group") (Left "mutually recursive group") | (v, _) <- pairs]
         (here ++) <$> go env rest
     -- A binder enters the scope of later bindings only when its type is in
     -- the subset, so that the kernel context has a type for each entry.
-    push v (Right _) env = BVar v : env
-    push _ (Left _) env = env
+    push v rhs isRec (Right _) env
+        | Just _ <- sourceTableId_maybe v = BDef v rhs isRec : env
+        | otherwise = BVar v : env
+    push _ _ _ (Left _) env = env
+
+-- | The signature so far. See Note [Axioms as reductions].
+currentSig :: M Sig
+currentSig = M (\s -> Right (map fst (Map.elems (stDecls s)), s))
+
+-- | The most steps that 'joinTys' takes from each side.
+fuel :: Int
+fuel = 1000
+
+{- | One step of a type at the first position that steps: the expression of
+a 'TTm', under the congruences of datatypes and promoted constructors.
+-}
+stepTy :: Sig -> Ty -> Maybe (Co, Ty)
+stepTy sig t = case t of
+    TTm e -> do
+        e' <- stepExpr sig e
+        pure (CoStep e e', reflect e')
+    TCon d ts -> do
+        (cos, ts') <- stepArgs ts
+        pure (CoCon d cos, TCon d ts')
+    TPro d i ts -> do
+        (cos, ts') <- stepArgs ts
+        pure (CoPro d i cos, TPro d i ts')
+    _ -> Nothing
+  where
+    stepArgs [] = Nothing
+    stepArgs (u : us) = case stepTy sig u of
+        Just (c, u') -> Just (c : map CoRefl us, u' : us)
+        Nothing -> do
+            (cs, us') <- stepArgs us
+            pure (CoRefl u : cs, u : us')
+
+-- | The types that a type reaches, with a coercion from it to each.
+reducts :: Sig -> Ty -> [(Ty, Co)]
+reducts sig t0 = (t0, CoRefl t0) : go fuel t0 Nothing
+  where
+    go n t c = case stepTy sig t of
+        Just (c1, t1)
+            | n > 0 ->
+                let c' = maybe c1 (`CoTrans` c1) c
+                 in (t1, c') : go (n - 1 :: Int) t1 (Just c')
+        _ -> []
+
+{- | A coercion between two types from a common reduct. See Note [Axioms as
+reductions].
+-}
+joinTys :: Sig -> Ty -> Ty -> Maybe Co
+joinTys sig t1 t2 =
+    let rs2 = reducts sig t2
+     in case [(c1, c2) | (u, c1) <- reducts sig t1, Just c2 <- [lookup u rs2]] of
+            (c1, c2) : _
+                | c2 == CoRefl t2 -> Just c1
+                | otherwise -> Just (CoTrans c1 (CoSym c2))
+            [] -> Nothing

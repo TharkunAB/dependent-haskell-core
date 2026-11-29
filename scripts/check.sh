@@ -2,7 +2,7 @@
 # Build the kernels and their tests at -O0 and -O2 with Core Lint and STG
 # Lint, and run the tests. Compile the compile-time kernel checks. Run the
 # Core importer on the demo module and on the module with bindings outside
-# the subset, and the dependent importer on its four modules and, with the
+# the subset, and the dependent importer on its five modules and, with the
 # failing alternatives dropped, on DepReject.hs. Then check that
 # each module in test/negative and test/negative-ct fails to compile with
 # the diagnostic code of its "EXPECT-ERROR:" line. Exit with a failure when
@@ -73,6 +73,19 @@ if grep -q "^6 checked, 0 failed, 0 outside the subset" <<<"$depvec" &&
   echo "PASS DepVec.hs"
 else
   echo "FAIL DepVec.hs: expected 6 bindings at -O0 and 7 at -O1 in the subset"
+  exit 1
+fi
+depplus=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepPlus.hs" 0 1) || {
+  echo "$depplus"
+  exit 1
+}
+echo "$depplus"
+if grep -q "^SKIP append: an erased variable in an expression in a type" <<<"$depplus" &&
+  grep -q "^9 checked, 0 failed, 1 outside the subset" <<<"$depplus" &&
+  grep -q "^9 checked, 0 failed, 3 outside the subset" <<<"$depplus"; then
+  echo "PASS DepPlus.hs"
+else
+  echo "FAIL DepPlus.hs: expected 9 bindings at -O0 and at -O1 in the subset"
   exit 1
 fi
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="
