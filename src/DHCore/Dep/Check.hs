@@ -14,7 +14,6 @@ module DHCore.Dep.Check (
     lookupAt (..),
     FoundEntry (..),
     lookupEntry (..),
-    sigFlags (..),
     Flags (..),
     flagsOf (..),
     wfKind (..),
@@ -60,10 +59,15 @@ constructor term does not refine the derivation: GHC does not use such a
 Given (repros/RetainedReflGiven.hs).
 
 The flags of the index datatypes (Note [Index datatypes] in
-"DHCore.Dep.Typing") come from 'sigFlags', a greatest fixed point: a
-datatype is an index datatype when it has no parameters and each field is
-an index datatype. 'checkFlags' then checks the flags once, and the
-checker passes the result ('Flags') to each rule that needs 'IdxDecl'.
+"DHCore.Dep.Typing") are a greatest fixed point: a datatype is an index
+datatype when it has no parameters and each field is an index datatype.
+'iterFlags' refines all flags set ('allFlags'); each refinement clears a
+flag or changes nothing, so @n + 1@ refinements reach the fixed point for
+@n@ declarations ('sigSize'). 'flagsOf' writes this expression out, because
+GHC certifies no wrapper of it for a retained argument
+(repros/WrapperNotCertified). 'checkFlags' then checks the flags once, and
+the checker passes the result ('Flags') to each rule that needs
+'IdxDecl'.
 
 'CoStep' needs the step of its expression: 'stepOf' computes it with its
 derivation, and the checker compares the result with the second
@@ -142,7 +146,7 @@ iterFlags :: Nat -> List Bool -> Sig -> List Bool
 iterFlags Zero fl _ = fl
 iterFlags (Succ n) fl sig = iterFlags n (refineFlags fl sig) sig
 
--- | All flags set, and the number of declarations plus one.
+-- | A set flag for each declaration.
 allFlags :: List Decl -> List Bool
 allFlags [] = []
 allFlags (_ : ds) = True : allFlags ds
@@ -151,13 +155,6 @@ allFlags (_ : ds) = True : allFlags ds
 sigSize :: List Decl -> Nat
 sigSize [] = Succ Zero
 sigSize (_ : ds) = Succ (sigSize ds)
-
-{- | The flags of the index datatypes of a signature: a greatest fixed point.
-Each refinement clears a flag or changes nothing, so @n + 1@ refinements
-reach the fixed point for @n@ declarations. See Note [A sound checker].
--}
-sigFlags :: Sig -> List Bool
-sigFlags sig = iterFlags (sigSize sig) (allFlags sig) sig
 
 -- | The position of a set flag.
 flagLookup :: foreach (fl :: List Bool) (d :: Nat) -> Maybe (Lookup fl d True)
@@ -242,7 +239,7 @@ idxFieldCheck _ _ (TTm _) _ = Nothing
 data Flags (sig :: Sig) where
     Flags :: foreach (fl :: List Bool) -> IdxFlags sig fl sig fl -> Flags sig
 
--- | Compute and check the flags of a signature.
+-- | Compute and check the flags of a signature. See Note [A sound checker].
 flagsOf :: foreach (sig :: Sig) -> Maybe (Flags sig)
 flagsOf sig = case checkFlags sig (iterFlags (sigSize sig) (allFlags sig) sig) sig (iterFlags (sigSize sig) (allFlags sig) sig) of
     Just flags -> Just (Flags (iterFlags (sigSize sig) (allFlags sig) sig) flags)
