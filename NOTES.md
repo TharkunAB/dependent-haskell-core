@@ -255,6 +255,59 @@ of PLAN.md).
   checker 760. The dependent importer and its driver are 680 lines. Most
   compile errors came from the Given forms above, not from the proofs.
 
+### The push into a GADT constructor (a deviation from Pico)
+
+Pico's `S_KPush` (section 5.9, Figures 5.7 and 5.14) builds the coercion for
+each argument of the constructor. It instantiates the type of the
+constructor with the coercion of the cast: `build_kpush_co(κ@(nths η); ψ)`.
+The argument kind of the result (`argk`) casts each argument. A coercion
+argument `γ` becomes `sym (argk1 η) # γ # argk2 η`
+(`cast_kpush_arg`).
+
+The kernel keeps the step syntactic. `CoField j k xs co` stands for the
+coercion of slot `k` of constructor `j`, at the existential types `xs`. The
+slots are the sides of each equation, then the fields. Its rule `CField`
+relates the slot type at the parameters of the left side of `co` to the
+slot type at the parameters of the right side. The step casts each field
+with its slot, and rebuilds each equation coercion `c` as
+`Sym (CoField l) ; c ; CoField r`, as `cast_kpush_arg` does. The
+existential types do not change, because their kinds are closed. In Pico
+they can mention the parameters.
+
+The reason is size. A structural coercion needs the constructor from the
+signature in the step. That is a second premise of `SPush`, and
+`stepShift`, `stepSubst`, `stepUnique` and progress would all have to carry
+it. The symbolic form needs nothing from the signature in the step, only in
+the typing rule.
+
+The two forms are equivalent in strength, for these reasons. The slot types
+are first order: a parameter occurs only as a slot or as an argument of a
+datatype or a promoted constructor. So the nth chain of Pico builds a
+coercion from `CoNth` of `co`, congruences and reflexivity, with the same
+two types as `CField`. In both forms the typing needs no consistency. In
+both forms progress needs consistency to know that the right type of `co`
+is the same datatype (`closedCon`). Completeness (Lemma C.62) treats
+`CoField` as the nth chain: a slot type at joinable arguments gives
+joinable types (`joinParams` in `DHCore.Dep.Complete`).
+
+### Omitted alternatives (EAbsurd)
+
+GHC Core allows a `case` without the alternatives that the equations of a
+GADT make impossible. For example, `headV :: Vec a (S n) -> a` has no `VNil`
+alternative, because its equation would be `S n ~ Z`. Pico requires
+exhaustive alternatives (`Ty_Case`, section 5.6.5). The kernel gets the
+form `EAbsurd r co`, of type `r`, when `co` relates two promoted
+constructors with different constructor indices (`Apart` in
+`DHCore.Dep.Typing`). The importer fills an omitted alternative with it
+only when the coercion variable of the alternative has such a type. If it
+does not, the importer rejects the binding.
+
+`EAbsurd` has no step, and it adds no axiom. Progress for a closed
+`EAbsurd` uses consistency: by completeness (Lemma C.62) the two types of a
+closed coercion are joinable. Joinable promoted constructors have the same
+constructor index (`joinPro` in `DHCore.Dep.Consistency`, the compatibility
+of section 5.10.4, Lemma C.72). So no closed `EAbsurd` is well typed.
+
 ### A possible gap in the preservation proof of Pico
 
 This is a possible gap, not a confirmed error. We found neither a

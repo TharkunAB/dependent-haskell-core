@@ -483,15 +483,69 @@ lines, most of it the lemmas over three mutually recursive sorts).
 
 ## Slice 2: GADTs
 
-* Constructors with existential type variables and equality fields (the
-  `eq_spec` of a GADT constructor). A construction passes coercions, and a
-  match binds the existentials and the coercions.
-* Coercion decomposition (`SelCo`): from `T as ~ T bs`, derive `a_j ~ b_j`.
-  In an empty context, the lemma "closed coercions relate equal types" still
-  holds, so decomposition needs no push rule. Slice 1b comes first and
-  adds `CoNth` (Pico: section 5.8.6, "Equality can be decomposed"), so slice
-  2 uses it, its consistency proof and its push rules.
-* Target: the `Vec` programs (`replicateV`, `headV`) above.
+The target is the `-O0` Core of GADT code, for example `importer/examples/DepVec.hs`:
+
+```text
+headV = \ (@a) (@(n :: Nat)) (ds :: Vec a (S n)) -> case ds of { VCons @n1 co x _ -> x }
+tailV = ... case ds of { VCons @n1 co _ xs -> xs `cast` (Sub (Vec <a>_N (Sym (SelCo:Tc(0,N) co)))_N) }
+replicateV = ... S m co -> ($WVCons @a @m ds (replicateV @a m ds)) `cast` (...)
+```
+
+**Syntax.**
+
+* A constructor is a telescope, `MkCon xks eqs fs`. It has the kinds of its
+  existential type variables, its equations `l ~ r`, and its fields. The
+  equations and the fields are first-order types over the parameters and
+  then the existentials. Thus parameter `p` is `TVar p`, and existential `i`
+  is `TVar (n + i)` for `n` parameters. A vanilla constructor has no
+  existentials and no equations.
+* Construction gives all of the telescope: `ECon d j ts xs cs es`, with the
+  parameter types, the existential types, a coercion for each equation, and
+  the fields. Core builds GADT values with the wrapper (`$WVCons @a @m x xs`).
+  The importer gives the worker the parameters from the equation spec of the
+  constructor, and reflexive coercions.
+* Index datatypes (the promotable ones) stay vanilla. `reflect` gives `TPro`
+  only for a vanilla constructor without type arguments.
+
+**Judgments.** A construction needs the kinds of the existential types, a
+coercion for each equation at the parameter types and the existential
+types, and the fields at the same types. An alternative of an ordinary
+match is a function of the existentials (`TAll`), then of the equations
+(`TCoArr`), then of the fields, as Core binds them (`VCons @n1 co x _`). The
+index of the scrutinee is on the left of each equation. For a vanilla
+constructor this is the type of slice 1, `arrows` of the fields.
+
+**Reduction.** A match on a constructor applies the alternative to the
+existential types, the coercions and the fields. The push of a cast into a
+constructor (`S_KPush`, section 5.9) stays syntactic. `CoField j k xs co`
+gets the existential types, and its index `k` selects a slot of the
+constructor: the sides of each equation, then the fields. The step casts
+each field with `CoField`. It rebuilds each equation coercion `c` as
+`Sym (CoField l) ; c ; CoField r`. The existential types do not change,
+because their kinds are closed (in Pico, `build_kpush_co` also casts the
+existentials, because their kinds can mention the parameters).
+
+**Omitted alternatives.** GHC omits the alternatives that the equations make
+impossible (`headV` has no `VNil` alternative). The importer fills each one
+with `EAbsurd r co`, a new expression form. It has the type `r` when `co`
+relates two types whose heads differ, for example `'S n` and `'Z`. It does
+not step. Progress needs consistency: a closed coercion does not relate two
+types with different heads (`joinPro` keeps the constructor index).
+
+**Decomposition** (`SelCo`, section 5.8.6) is `CoNth` of slice 1b, with its
+consistency case. The importer translates `SelCo:Tc(k, _)` to `CoNth k`.
+
+**Checkpoints.**
+
+1. The telescope syntax, its typing, and progress and preservation with the
+   push into a GADT constructor, then the checker and the kernel tests.
+   The type of an alternative and the lemma that applies it
+   (`galtTy`, `applyGAlt`) were probed first against slice 1b: they check.
+2. The importer: `SelCo`, the wrapper constructors and `EAbsurd`, on
+   `DepVec.hs` from real `-O0` Core.
+
+**Future work.** Equations at kind `Type` (`IntE :: Expr Int`). `KCoArr`
+and `TyCoLam` need an index kind, and the equation of `Vec` is at `Nat`.
 
 ## Slice 3: source-table families
 
