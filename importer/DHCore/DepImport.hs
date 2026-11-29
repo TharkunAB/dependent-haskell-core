@@ -233,14 +233,16 @@ trTy env t = case t of
         Nothing -> failM ("free variable in a type: " ++ pp v)
 
 {- | The name of the function of a source-table family @T:f@, when @f@ is a
-binder in scope.
+top-level binder in scope. The top-level binders are the last entries of the
+scope, so the last binder with the name is the function, also when a local
+binder has the same name.
 -}
 sourceFun :: [Bnd] -> TyCon -> Maybe Var
 sourceFun env tc = do
     name <- stripPrefix "T:" (getOccString (tyConName tc))
     let named (BVar v) | getOccString v == name = Just v
         named _ = Nothing
-    case [v | Just v <- map named env] of
+    case reverse [v | Just v <- map named env] of
         v : _ -> Just v
         [] -> Nothing
 
