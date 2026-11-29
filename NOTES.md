@@ -255,6 +255,41 @@ of PLAN.md).
   checker 760. The dependent importer and its driver are 680 lines. Most
   compile errors came from the Given forms above, not from the proofs.
 
+### A possible gap in the preservation proof of Pico
+
+This is a possible gap, not a confirmed error. We found neither a
+counterexample nor the argument that closes it. The quotes come from a text
+extraction of the thesis (Eisenberg, *Dependent Types in Haskell: Theory and
+Practice*), so the symbols are approximate.
+
+* `Ty_Case` (section 5.6.5, Figure 5.6) types the alternatives against the
+  scrutinee: the premises are "Σ; Γ ⊢ty τ : σ" and "∀i, Σ; Γ; σ ⊢^τ_alt
+  alt_i : κ", and the conclusion is "Σ; Γ ⊢ty case_κ τ of alt : κ". The
+  superscript τ is the scrutinee.
+* `Alt_Match` (section 5.6.5, appendix B.2) types the body of an
+  alternative at "Π∆3, c:τ0 ∼ H{σ} dom(∆3). κ", where τ0 is the scrutinee.
+  So the type of the coercion argument of an alternative mentions the
+  scrutinee.
+* `S_Case_Cong` (section 5.7.3) steps the scrutinee and keeps the
+  alternatives: "Σ; Γ ⊢s σ −→ σ′" gives "Σ; Γ ⊢s case_τ σ of alt −→ case_τ σ′
+  of alt".
+* The proof of preservation (Theorem C.46, appendix C.9) says only "Case
+  S_Case_Cong: By induction."
+
+The induction hypothesis gives the type of σ′. The alternatives were
+checked against σ, but after the step they must check against σ′. That needs
+a lemma that the alternative judgment stays valid when the scrutinee steps:
+a coercion σ′ ∼ σ must be composed into each `c`. We have not found where
+the thesis states or proves such a lemma.
+
+The kernel avoids the question. A retained match `ECaseR i e co r alts`
+types its alternatives against an index `i`, and carries a coercion
+`co : i ~ reflect e` (`TyCaseR` in `DHCore.Dep.Typing`). The step of the
+scrutinee (`SCaseRScrut` in `DHCore.Dep.Step`) extends the coercion to
+`CoTrans co (CoStep e e')`, so the alternatives and `i` do not change. The
+preservation case is `caseRScrut` in `DHCore.Dep.Preserve`. The importer and
+the checker give `i = reflect e` and `co = CoRefl i`.
+
 ## Compiler limitations and bugs
 
 `repros/check-repros.sh` runs every repro and reports whether it still
