@@ -10,7 +10,7 @@ module DHCore.DepImport (
 ) where
 
 import Control.Monad (forM, unless, when)
-import DHCore.Dep.Sig (galtTy, slotOrder)
+import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), SlotTag (..), Ty (..), reflect, shiftCo, shiftE, shiftTy)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.DepStep (stepExpr)
@@ -277,9 +277,12 @@ trTy env t
 trTy env t = case t of
     R.TyVarTy v -> var v
     R.TermVarTy x -> var x
-    R.FunTy af _ _ a r -> do
-        unless (af == R.FTF_T_T) $ failM ("constraint arrow: " ++ pp t)
-        TArr <$> trTy env a <*> trTy env r
+    R.FunTy af _ _ a r
+        | af == R.FTF_T_T -> TArr <$> trTy env a <*> trTy env r
+        | af == R.FTF_C_T
+        , Just (l, rt) <- eqSides a ->
+            TCoArr <$> trTy env l <*> trTy env rt <*> trTy (BAnon : env) r
+        | otherwise -> failM ("constraint arrow: " ++ pp t)
     R.DepFunTy _ b body -> do
         _ <- indexTyCon (idType b)
         TPi <$> trTy env (idType b) <*> trTy (BRet b : env) body
@@ -313,6 +316,21 @@ top-level binder in scope. The top-level binders are the last entries of the
 scope, so the last binder with the name is the function, also when a local
 binder has the same name.
 -}
+
+{- | The sides of a nominal equality predicate: the primitive equality
+('getEqPredTys_maybe'), or a boxed equality @(~)@ or @(~~)@, whose last
+two arguments are its sides.
+-}
+eqSides :: R.Type -> Maybe (R.Type, R.Type)
+eqSides t = case getEqPredTys_maybe t of
+    Just (R.Nominal, l, r) -> Just (l, r)
+    _ -> case splitTyConApp_maybe t of
+        Just (tc, args)
+            | getOccString (tyConName tc) == "~" || getOccString (tyConName tc) == "~~"
+            , l : r : [] <- drop (length args - 2) args ->
+                Just (l, r)
+        _ -> Nothing
+
 sourceFun :: [Bnd] -> TyCon -> Maybe Var
 sourceFun env tc = do
     name <- stripPrefix "T:" (getOccString (tyConName tc))
@@ -597,7 +615,7 @@ workerApp env dc tyArgs args = do
         failM ("constructor without all type arguments: " ++ pp dc)
     slots <- trSlots dc
     (kos, es) <- takeSlotArgs dc env slots [] args
-    unless (length kos == length [() | SEq _ <- slots]) $
+    unless (retainedTele dc || length kos == length [() | SEq _ <- slots]) $
         failM ("constructor without all equation coercions: " ++ pp dc)
     trConApp env dc tyArgs kos es
 
@@ -652,52 +670,107 @@ wrapperApp env dc tyArgs args = do
     eqKos <- mapM (fmap CoRefl . trTy env . TySubst.substTy subst . eqSpecType) eqSpec
     slots <- trSlots dc
     (kos, es) <- takeSlotArgs dc env slots eqKos args
-    unless (length kos == length [() | SEq _ <- slots]) $
+    unless (retainedTele dc || length kos == length [() | SEq _ <- slots]) $
         failM ("constructor wrapper without all arguments: " ++ pp dc)
     trConApp env dc workerTys kos es
 
 {- | Translate a constructor application, with the parameter types and the
-existential types. A partial application becomes a lambda for each missing
-field.
+existential types. A partial application of an ordinary constructor
+becomes a lambda for each missing field. An application of a retained
+constructor becomes a telescope of lambdas over its remaining slots
+('teleLams'), for a partial application too: the instantiated field
+types mention the retained fields, so 'dataConInstOrigArgTys' does not
+support them. A partial application as a binding still needs the
+dictionary form of its equation arguments, which is outside the
+subset.
 -}
 trConApp :: [Bnd] -> DataCon -> [R.Type] -> [Co] -> [Expr] -> M Expr
-trConApp env dc tyArgs kos es = do
+trConApp env dc tyArgs kos es
+    | retainedTele dc = trConAppTele env dc tyArgs kos es
+    | otherwise = do
+        let tc = dataConTyCon dc
+            nParams = length (dataConUnivTyVars dc)
+        supportedTyCon tc
+        d <- tyConIndex tc
+        slots <- trSlots dc
+        let fieldTys = map R.scaledThing (dataConInstOrigArgTys dc tyArgs)
+        when (length es > length fieldTys) $ failM ("constructor with too many arguments: " ++ pp dc)
+        let missing = drop (length es) fieldTys
+            m = length missing
+            shifted :: (Int -> a -> a) -> a -> a
+            shifted f x = iterate (f 0) x !! m
+        tys <- mapM (trTy env) tyArgs
+        let (ts, xs) = splitAt nParams tys
+            ord = slotOrder slots
+            con =
+                ECon
+                    (nat d)
+                    (nat (dataConTag dc - 1))
+                    (map (shifted (shiftTy . nat)) ts)
+                    ord
+                    (map (shifted (shiftTy . nat)) xs)
+                    (map (shifted (shiftCo . nat)) kos)
+                    (map (shifted (shiftE . nat)) es ++ [EVar (nat j) | j <- reverse [0 .. m - 1]])
+        lams env missing (const (pure con))
+
+{- | A constructor application of a retained constructor, possibly
+partial: the construction at the given arguments, under a lambda for
+each remaining slot. The types of the lambdas are the telescope types
+at the given arguments ('galtTy' at the environment so far), and the
+missing coercions and fields of the construction are the variables of
+those lambdas.
+-}
+trConAppTele :: [Bnd] -> DataCon -> [R.Type] -> [Co] -> [Expr] -> M Expr
+trConAppTele env dc tyArgs kos es = do
     let tc = dataConTyCon dc
         nParams = length (dataConUnivTyVars dc)
     supportedTyCon tc
     d <- tyConIndex tc
     slots <- trSlots dc
-    let nFields = length [() | SField _ <- slots] + length [() | SRField _ <- slots]
-    missing <-
-        if retainedTele dc
-            then do
-                -- The instantiated field types of a retained constructor
-                -- mention its retained fields, so 'dataConInstOrigArgTys'
-                -- does not support it. A partial application is outside
-                -- the subset for now.
-                unless (length es == nFields) $
-                    failM ("partial application of a retained constructor: " ++ pp dc)
-                pure []
-            else do
-                let fieldTys = map R.scaledThing (dataConInstOrigArgTys dc tyArgs)
-                when (length es > length fieldTys) $ failM ("constructor with too many arguments: " ++ pp dc)
-                pure (drop (length es) fieldTys)
-    let m = length missing
-        shifted :: (Int -> a -> a) -> a -> a
-        shifted f x = iterate (f 0) x !! m
     tys <- mapM (trTy env) tyArgs
     let (ts, xs) = splitAt nParams tys
-        ord = slotOrder slots
+        (pfx, remSlots) = splitSlots slots (length kos) (length es)
+        m = length remSlots
+        shifted :: (Int -> a -> a) -> a -> a
+        shifted f x = iterate (f 0) x !! m
+        fullEnv = envTysFrom ts pfx xs es
+        gty = galtTy remSlots fullEnv (TCon (nat d) ts)
+        posOf i = nat (m - 1 - i)
+        fillKos = [CoVar (posOf i) | (i, SEq _) <- zip [0 ..] remSlots]
+        fillEs = [EVar (posOf i) | (i, s) <- zip [0 ..] remSlots, isField s]
+        isField (SField _) = True
+        isField (SRField _) = True
+        isField _ = False
         con =
             ECon
                 (nat d)
                 (nat (dataConTag dc - 1))
                 (map (shifted (shiftTy . nat)) ts)
-                ord
+                (slotOrder slots)
                 (map (shifted (shiftTy . nat)) xs)
-                (map (shifted (shiftCo . nat)) kos)
-                (map (shifted (shiftE . nat)) es ++ [EVar (nat j) | j <- reverse [0 .. m - 1]])
-    lams env missing (const (pure con))
+                (map (shifted (shiftCo . nat)) kos ++ fillKos)
+                (map (shifted (shiftE . nat)) es ++ fillEs)
+    teleLams dc remSlots gty con
+
+-- | The prefix of a telescope consumed by the given coercions and fields.
+splitSlots :: [Slot] -> Int -> Int -> ([Slot], [Slot])
+splitSlots [] _ _ = ([], [])
+splitSlots (s@(SEx _) : ss) nk ne = let (a, b) = splitSlots ss nk ne in (s : a, b)
+splitSlots slots@(s@(SEq _) : ss) nk ne
+    | nk > 0 = let (a, b) = splitSlots ss (nk - 1) ne in (s : a, b)
+    | otherwise = ([], slots)
+splitSlots slots@(s : ss) nk ne
+    | ne > 0 = let (a, b) = splitSlots ss nk (ne - 1) in (s : a, b)
+    | otherwise = ([], slots)
+
+-- | Lambdas over the remaining slots of a partial retained application.
+teleLams :: DataCon -> [Slot] -> Ty -> Expr -> M Expr
+teleLams _ [] _ e = pure e
+teleLams dc (SEx _ : ss) (TAll kd b) e = ETLam kd <$> teleLams dc ss b e
+teleLams dc (SEq _ : ss) (TCoArr t1 t2 b) e = ECoLam t1 t2 <$> teleLams dc ss b e
+teleLams dc (SField _ : ss) (TArr a b) e = ELam a <$> teleLams dc ss b e
+teleLams dc (SRField _ : ss) (TPi a b) e = ELamR a <$> teleLams dc ss b e
+teleLams dc _ _ _ = failM ("importer bug: a partial application does not match its telescope: " ++ pp dc)
 
 {- | Lambdas over binders with the given GHC types, one binder at a time:
 each type is translated in the scope of the binders before it.

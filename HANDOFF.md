@@ -44,6 +44,8 @@ fork (`802864c67f`, `_build/current`). The last green results are:
 Telescope checkpoint 2 is done (89/89 tests, full `check.sh` green on
 flip 6, pushed at `8663c63`).
 
+**Slice 4, step 5: applications of a retained constructor go through the telescope (`trConAppTele`), and an equality constraint arrow in a type becomes `TCoArr`; full check.sh green. A partial retained application as a binding still needs the dictionary form of its equation arguments (outside the subset).
+
 **Slice 4, step 4: slot-driven expansions for missing and DEFAULT alternatives of an interleaved constructor; full check.sh green (DepTele 11/12 (plain/omit), the omitted interleaved alternative included in the omit mode). GHC keeps a patError alternative there, so the plain mode reports that binding outside the subset.
 
 **Slice 4, step 3: a visibility-only
