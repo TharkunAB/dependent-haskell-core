@@ -26,6 +26,7 @@ import GHC.List (List)
 typedNotTy :: HasType sig g e a -> isTyE e :~: False
 typedNotTy (TyVar _) = Refl
 typedNotTy (TyVarR _) = Refl
+typedNotTy (TyVarTR _) = Refl
 typedNotTy TyLam{} = Refl
 typedNotTy TyLamR{} = Refl
 typedNotTy TyApp{} = Refl

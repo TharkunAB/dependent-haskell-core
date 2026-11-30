@@ -244,6 +244,14 @@ tyTests =
         "reject a step coercion with a wrong result"
         (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoStep (EApp idE zeroE) (succE zeroE)]))
         Nothing
+    , TyTest
+        "an erased variable in an expression in a type (Rel)"
+        (ETLam (KIdx n0) (ELam (tagTy (TTm (EApp idE (EVar n0)))) trueE))
+        (Just (TAll (KIdx n0) (TArr (tagTy (TTm (EApp idE (EVar n0)))) boolTy)))
+    , TyTest
+        "reject an erased variable as an expression"
+        (ETLam (KIdx n0) (EVar n0))
+        Nothing
     ]
 
 -- | The type that the kernel gives a closed expression in a signature.

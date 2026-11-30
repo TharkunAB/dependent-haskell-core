@@ -41,6 +41,7 @@ data Progress (sig :: Sig) (e :: Expr) where
 progress :: forall a. foreach (sig :: Sig) (e :: Expr) -> HasType sig [] e a -> Progress sig e
 progress _ (EVar _) (TyVar l) = case l of {}
 progress _ (EVar _) (TyVarR l) = case l of {}
+progress _ (EVar _) (TyVarTR l) = case l of {}
 progress _ (ELam _ _) _ = Done VLam
 progress _ (ELamR _ _) _ = Done VLamR
 progress _ (ETLam _ _) _ = Done VTLam

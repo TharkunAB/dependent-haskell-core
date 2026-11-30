@@ -12,6 +12,7 @@ and the types of the alternatives of a retained match.
 module DHCore.Dep.Meta (
     reflectKind (..),
     kindedCanon (..),
+    unreflectTyping (..),
     typedCanon (..),
     substTysSnoc (..),
     appendNil (..),
@@ -25,8 +26,9 @@ module DHCore.Dep.Meta (
 ) where
 
 import DHCore.Arith (Le (..))
-import DHCore.Dep.Context (IdxConsOf (..), idxConsOf, idxFieldsAt)
+import DHCore.Dep.Context (IdxConsOf (..), idxConsOf, idxFieldsAt, lookupRel)
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Rel (relWk)
 import DHCore.Dep.Sig (galtTy)
 import DHCore.Dep.StepLemmas (substParamsListU, substParamsU)
 import DHCore.Dep.Syntax
@@ -47,24 +49,25 @@ reflectKind ::
     HasKind sig g (reflect e) (KIdx d)
 reflectKind _ _ (EVar _) (TyVar l) idx = KVarO l idx
 reflectKind _ _ (EVar _) (TyVarR l) idx = KVarR l idx
+reflectKind _ _ (EVar _) (TyVarTR l) _ = KVarTR l
 reflectKind sig g (ECon _ _ [] [] [] es) (TyCon ld lc KArgsNil KArgsNil EqArgsNil args) idx = case idxConsOf idx ld of
     IdxConsOf flags ic -> KPro ld lc (reflectsKind sig g es flags (idxFieldsAt ic lc) args)
-reflectKind _ _ (ECon _ _ (_ : _) _ _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ECon _ _ [] (_ : _) _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ECon _ _ [] [] (_ : _) _) de idx = KTm de idx Refl
-reflectKind _ _ (EAbsurd _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ELam _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ELamR _ _) de idx = KTm de idx Refl
-reflectKind _ _ (EApp _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ETLam _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ETApp _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ECoLam _ _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ECoApp _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ECast _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ECase _ _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ECaseR _ _ _ _ _) de idx = KTm de idx Refl
-reflectKind _ _ (ELet _ _ _) de idx = KTm de idx Refl
-reflectKind _ _ (EFix _ _) de idx = KTm de idx Refl
+reflectKind _ g (ECon _ _ (_ : _) _ _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ECon _ _ [] (_ : _) _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ECon _ _ [] [] (_ : _) _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (EAbsurd _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ELam _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ELamR _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (EApp _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ETLam _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ETApp _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ECoLam _ _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ECoApp _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ECast _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ECase _ _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ECaseR _ _ _ _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (ELet _ _ _) de idx = KTm (relWk g de) idx Refl
+reflectKind _ g (EFix _ _) de idx = KTm (relWk g de) idx Refl
 reflectKind _ _ (ETy _) de _ = case de of {}
 
 {- | A kinded type is canonical: it is the type form of its canonical
@@ -87,6 +90,31 @@ kindedCanons [] KFieldsNil = Refl
 kindedCanons (t : ts) (KFieldsCons k kfs) = case kindedCanon t k of
     Refl -> case kindedCanons ts kfs of
         Refl -> Refl
+
+{- | The canonical expression of a type of an index kind has the datatype as
+its type, in @Rel(Γ)@: a type variable is then relevant. See Note [Relevance
+in types] in "DHCore.Dep.Typing".
+-}
+unreflectTyping :: foreach (g :: List Entry) (t :: Ty) -> HasKind sig g t (KIdx d) -> HasType sig (relCtx g) (unreflect t) (TCon d [])
+unreflectTyping g (TVar _) (KVarT l) = TyVarTR (lookupRel g l)
+unreflectTyping g (TVar _) (KVarTR l) = TyVarTR (lookupRel g l)
+unreflectTyping g (TVar _) (KVarR l _) = TyVarR (lookupRel g l)
+unreflectTyping g (TVar _) (KVarO l _) = TyVar (lookupRel g l)
+unreflectTyping g (TPro _ _ ts) (KPro ld lc kfs) = TyCon ld lc KArgsNil KArgsNil EqArgsNil (unreflectsTyping g ts kfs)
+unreflectTyping _ (TTm _) (KTm de _ _) = de
+unreflectTyping _ (TArr _ _) k = case k of {}
+unreflectTyping _ (TAll _ _) k = case k of {}
+unreflectTyping _ (TPi _ _) k = case k of {}
+unreflectTyping _ (TCoArr _ _ _) k = case k of {}
+unreflectTyping _ (TCon _ _) k = case k of {}
+
+-- | 'unreflectTyping' on the index terms of a promoted constructor.
+unreflectsTyping ::
+    foreach (g :: List Entry) (ts :: List Ty) ->
+    KFields sig g ts fs ->
+    ArgsOk sig (relCtx g) (unreflects ts) (substParamsList [] fs)
+unreflectsTyping _ [] KFieldsNil = ArgsNil
+unreflectsTyping g (t : ts) (KFieldsCons k ks) = ArgsCons (unreflectTyping g t k) (unreflectsTyping g ts ks)
 
 {- | A typed expression is the canonical expression of its type form: it is
 not 'ETy', and neither is a field of a vanilla constructor.

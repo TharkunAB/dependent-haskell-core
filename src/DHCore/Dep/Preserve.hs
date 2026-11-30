@@ -133,6 +133,7 @@ paramsKind ::
 paramsKind ks ka (FoVar _) (KVarT l) = case lookupParam ks l of
     ParamAt lk -> kargsAt ka lk
 paramsKind ks _ (FoVar _) (KVarR l _) = case lookupParam ks l of {}
+paramsKind ks _ (FoVar _) (KVarTR l) = case lookupParam ks l of {}
 paramsKind ks _ (FoVar _) (KVarO l _) = case lookupParam ks l of {}
 paramsKind ks ka (FoCon fos) (KCon l ka') = KCon l (paramsKArgs ks ka fos ka')
 paramsKind ks ka (FoPro fos) (KPro l lc kf) = KPro l lc (paramsKFields ks ka fos kf)

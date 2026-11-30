@@ -86,6 +86,7 @@ kindWk ::
     HasKind sig g t k ->
     HasKind sig g' (shiftTy c t) k
 kindWk _ _ g (TVar _) ins (KVarT l) = KVarT (lookupWk g ins l)
+kindWk _ _ g (TVar _) ins (KVarTR l) = KVarTR (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarR l idx) = KVarR (lookupWk g ins l) idx
 kindWk _ _ g (TVar _) ins (KVarO l idx) = KVarO (lookupWk g ins l) idx
 kindWk sig c g (TArr a b) ins (KArr ka kb) = KArr (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
@@ -103,7 +104,7 @@ kindWk sig c g (TCoArr t1 t2 b) ins (KCoArr k1 k2 kb) =
     KCoArr (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
 kindWk sig c g (TCon _ ts) ins (KCon l ka) = KCon l (kargsWk sig c g ts ins ka)
 kindWk sig c g (TPro _ _ ts) ins (KPro l lc kf) = KPro l lc (kfieldsWk sig c g ts ins kf)
-kindWk sig c g (TTm e) ins (KTm de idx eq) = KTm (tyWk sig c g e ins de) idx (shiftCanonTm c e eq)
+kindWk sig c g (TTm e) ins (KTm de idx eq) = KTm (tyWk sig c (relCtx g) e (insertRel g ins) de) idx (shiftCanonTm c e eq)
 
 -- | 'kindWk' on the arguments of a datatype.
 kargsWk ::
@@ -139,7 +140,7 @@ coWk _ _ g (CoVar _) ins (CVar l) = CVar (lookupWk g ins l)
 coWk sig c g (CoCon _ kos) ins (CCon ks) = CCon (coArgsWk sig c g kos ins ks)
 coWk sig c g (CoPro _ _ kos) ins (CPro ks) = CPro (coArgsWk sig c g kos ins ks)
 coWk sig c g (CoStep e e') ins (CStep st de') = case shiftReflect c e' of
-    Refl -> CStep (stepShift sig c e st) (tyWk sig c g e' ins de')
+    Refl -> CStep (stepShift sig c e st) (tyWk sig c (relCtx g) e' (insertRel g ins) de')
 coWk sig c g (CoNth _ co) ins (CNthCon k l1 l2) = CNthCon (coWk sig c g co ins k) (lookupShiftTy c l1) (lookupShiftTy c l2)
 coWk sig c g (CoNth _ co) ins (CNthPro k l1 l2) = CNthPro (coWk sig c g co ins k) (lookupShiftTy c l1) (lookupShiftTy c l2)
 coWk sig c g (CoField _ _ xs co) ins (CField k ld lc lf fo) = case coEnds sig g co k of
@@ -171,6 +172,7 @@ tyWk ::
     HasType sig g' (shiftE c e) (shiftTy c r)
 tyWk _ _ g (EVar _) ins (TyVar l) = TyVar (lookupWk g ins l)
 tyWk _ _ g (EVar _) ins (TyVarR l) = TyVarR (lookupWk g ins l)
+tyWk _ _ g (EVar _) ins (TyVarTR l) = TyVarTR (lookupWk g ins l)
 tyWk sig c g (ELam a body) ins (TyLam ka db fr) = case typeOfD sig (ETerm a : g) body db of
     IsTy b -> case shiftInstTy Zero c LeZero (Repl (TCon Zero []) (CoRefl (TCon Zero [])) (ETy (TCon Zero []))) b of
         Refl ->

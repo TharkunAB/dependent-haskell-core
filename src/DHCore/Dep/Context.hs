@@ -27,6 +27,15 @@ module DHCore.Dep.Context (
     shiftSubstEntry (..),
     Insert (..),
     lookupWk (..),
+    relShiftEntry (..),
+    relSubstEntry (..),
+    lookupRel (..),
+    insertRel (..),
+    Relax (..),
+    relaxAll (..),
+    relaxRel (..),
+    RelaxLookup (..),
+    lookupRelax (..),
     typeOfD (..),
     coEnds (..),
     fieldVal (..),
@@ -136,6 +145,7 @@ shiftShiftEntry le (ERet a) = case shiftShiftTy le a of
 shiftShiftEntry le (ECoer t1 t2) = case shiftShiftTy le t1 of
     Refl -> case shiftShiftTy le t2 of
         Refl -> Refl
+shiftShiftEntry _ (ETypeR _) = Refl
 
 -- | 'substShiftTy' on an entry.
 substShiftEntry ::
@@ -149,6 +159,7 @@ substShiftEntry c s (ERet a) = case substShiftTy c s a of
 substShiftEntry c s (ECoer t1 t2) = case substShiftTy c s t1 of
     Refl -> case substShiftTy c s t2 of
         Refl -> Refl
+substShiftEntry _ _ (ETypeR _) = Refl
 
 -- | 'shiftSubstTy' on an entry.
 shiftSubstEntry ::
@@ -164,6 +175,7 @@ shiftSubstEntry i c le s (ERet a) = case shiftSubstTy i c le s a of
 shiftSubstEntry i c le s (ECoer t1 t2) = case shiftSubstTy i c le s t1 of
     Refl -> case shiftSubstTy i c le s t2 of
         Refl -> Refl
+shiftSubstEntry _ _ _ _ (ETypeR _) = Refl
 
 {- | @Insert c en g g'@: @g'@ is @g@ with the entry @en@ at position @c@. The
 types of @en@ are relative to the entries of @g@ below position @c@; the
@@ -193,6 +205,90 @@ lookupWk g ins l = case ins of
                     Refl -> EThere (lookupWk g1 ins' l')
         [] -> case l of {}
 
+-- | 'relEntry' commutes with a shift. See Note [Relevance in types] in "DHCore.Dep.Typing".
+relShiftEntry :: forall (c :: Nat). foreach (en :: Entry) -> relEntry (shiftEntry c en) :~: shiftEntry c (relEntry en)
+relShiftEntry (EType KType) = Refl
+relShiftEntry (EType (KIdx _)) = Refl
+relShiftEntry (ETerm _) = Refl
+relShiftEntry (ERet _) = Refl
+relShiftEntry (ECoer _ _) = Refl
+relShiftEntry (ETypeR _) = Refl
+
+-- | 'relEntry' commutes with a substitution.
+relSubstEntry :: foreach (c :: Nat) (s :: Repl) (en :: Entry) -> relEntry (substEntry c s en) :~: substEntry c s (relEntry en)
+relSubstEntry _ _ (EType KType) = Refl
+relSubstEntry _ _ (EType (KIdx _)) = Refl
+relSubstEntry _ _ (ETerm _) = Refl
+relSubstEntry _ _ (ERet _) = Refl
+relSubstEntry _ _ (ECoer _ _) = Refl
+relSubstEntry _ _ (ETypeR _) = Refl
+
+-- | A lookup in @Rel(Γ)@ finds the relevant form of the entry.
+lookupRel :: foreach (g :: List Entry) -> LookupEntry g x en -> LookupEntry (relCtx g) x (relEntry en)
+lookupRel (b : _) EHere = case relShiftEntry @Zero b of
+    Refl -> EHere
+lookupRel (_ : g) (EThere l) = case entryAt g l of
+    IsEntry en -> case relShiftEntry @Zero en of
+        Refl -> EThere (lookupRel g l)
+lookupRel [] l = case l of {}
+
+-- | An insertion in @Rel(Γ)@ inserts the relevant form of the entry.
+insertRel :: forall c en g'. foreach (g :: List Entry) -> Insert c en g g' -> Insert c (relEntry en) (relCtx g) (relCtx g')
+insertRel g ins = case ins of
+    InsZ -> InsZ
+    InsS (ins' :: Insert c0 en g0 g0') -> case g of
+        b : g1 -> case relShiftEntry @c0 b of
+            Refl -> InsS (insertRel g1 ins')
+        [] -> case ins of {}
+
+{- | @Relax g g'@: @g'@ is @g@ with some type variables of index kinds in
+their relevant form. A derivation in @g@ holds in @g'@ ('relWk' in
+"DHCore.Dep.Rel"). The relation is more general than @g' = relCtx g@,
+because the binders of the derivation stay irrelevant.
+-}
+type Relax :: List Entry -> List Entry -> Type
+data Relax g g' where
+    RNil :: Relax [] []
+    RSame :: Relax g g' -> Relax (en : g) (en : g')
+    RRel :: Relax g g' -> Relax (EType (KIdx d) : g) (ETypeR d : g')
+
+-- | A context relaxes to its relevant form.
+relaxAll :: foreach (g :: List Entry) -> Relax g (relCtx g)
+relaxAll [] = RNil
+relaxAll (EType KType : g) = RSame (relaxAll g)
+relaxAll (EType (KIdx _) : g) = RRel (relaxAll g)
+relaxAll (ETerm _ : g) = RSame (relaxAll g)
+relaxAll (ERet _ : g) = RSame (relaxAll g)
+relaxAll (ECoer _ _ : g) = RSame (relaxAll g)
+relaxAll (ETypeR _ : g) = RSame (relaxAll g)
+
+-- | Two related contexts have the same relevant form.
+relaxRel :: Relax g g' -> relCtx g :~: relCtx g'
+relaxRel RNil = Refl
+relaxRel (RSame r) = case relaxRel r of
+    Refl -> Refl
+relaxRel (RRel r) = case relaxRel r of
+    Refl -> Refl
+
+-- | A lookup in a relaxed context: the same entry, or its relevant form.
+type RelaxLookup :: List Entry -> Nat -> Entry -> Type
+data RelaxLookup g' x en where
+    RLSame :: LookupEntry g' x en -> RelaxLookup g' x en
+    RLRel :: LookupEntry g' x (ETypeR d) -> RelaxLookup g' x (EType (KIdx d))
+
+-- | A lookup moves to a relaxed context.
+lookupRelax :: Relax g g' -> LookupEntry g x en -> RelaxLookup g' x en
+lookupRelax (RSame _) EHere = RLSame EHere
+lookupRelax (RRel _) EHere = RLRel EHere
+lookupRelax (RSame r) (EThere l) = there (lookupRelax r l)
+lookupRelax (RRel r) (EThere l) = there (lookupRelax r l)
+lookupRelax RNil l = case l of {}
+
+-- | 'lookupRelax' past one more entry.
+there :: RelaxLookup g' x en -> RelaxLookup (b : g') (Succ x) (shiftEntry Zero en)
+there (RLSame l) = RLSame (EThere l)
+there (RLRel l) = RLRel (EThere l)
+
 -- | The type of a term variable, as a retained value.
 termTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ETerm a) -> IsTy a
 termTypeAt g l = case entryAt g l of
@@ -201,6 +297,7 @@ termTypeAt g l = case entryAt g l of
         EType k -> case (Refl :: ETerm a :~: EType k) of {}
         ERet b -> case (Refl :: ETerm a :~: ERet b) of {}
         ECoer t1 t2 -> case (Refl :: ETerm a :~: ECoer t1 t2) of {}
+        ETypeR d -> case (Refl :: ETerm a :~: ETypeR d) of {}
 
 -- | The type of a retained variable, as a retained value.
 retTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ERet a) -> IsTy a
@@ -210,6 +307,7 @@ retTypeAt g l = case entryAt g l of
         EType k -> case (Refl :: ERet a :~: EType k) of {}
         ETerm b -> case (Refl :: ERet a :~: ETerm b) of {}
         ECoer t1 t2 -> case (Refl :: ERet a :~: ECoer t1 t2) of {}
+        ETypeR d -> case (Refl :: ERet a :~: ETypeR d) of {}
 
 -- | The two types of a coercion variable, as retained values.
 coVarEnds :: forall x t1 t2. foreach (g :: List Entry) -> LookupEntry g x (ECoer t1 t2) -> IsTy2 t1 t2
@@ -219,6 +317,17 @@ coVarEnds g l = case entryAt g l of
         EType k -> case (Refl :: ECoer t1 t2 :~: EType k) of {}
         ETerm b -> case (Refl :: ECoer t1 t2 :~: ETerm b) of {}
         ERet b -> case (Refl :: ECoer t1 t2 :~: ERet b) of {}
+        ETypeR d -> case (Refl :: ECoer t1 t2 :~: ETypeR d) of {}
+
+-- | The datatype of a relevant type variable, as a retained value.
+relTypeAt :: forall x d. foreach (g :: List Entry) -> LookupEntry g x (ETypeR d) -> IsTy (TCon d [])
+relTypeAt g l = case entryAt g l of
+    IsEntry en -> case en of
+        ETypeR d' -> IsTy (TCon d' [])
+        EType k -> case (Refl :: ETypeR d :~: EType k) of {}
+        ETerm b -> case (Refl :: ETypeR d :~: ETerm b) of {}
+        ERet b -> case (Refl :: ETypeR d :~: ERet b) of {}
+        ECoer t1 t2 -> case (Refl :: ETypeR d :~: ECoer t1 t2) of {}
 
 {- | The type of an expression, from its derivation. See Note [Type
 reconstruction].
@@ -226,6 +335,7 @@ reconstruction].
 typeOfD :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e a -> IsTy a
 typeOfD _ g (EVar _) (TyVar l) = termTypeAt g l
 typeOfD _ g (EVar _) (TyVarR l) = retTypeAt g l
+typeOfD _ g (EVar _) (TyVarTR l) = relTypeAt g l
 typeOfD sig g (ELam a body) (TyLam _ d _) = case typeOfD sig (ETerm a : g) body d of
     IsTy b -> IsTy (TArr a (lowerTy b))
 typeOfD sig g (ELamR a body) (TyLamR _ d) = case typeOfD sig (ERet a : g) body d of

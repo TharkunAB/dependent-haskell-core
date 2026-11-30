@@ -21,6 +21,8 @@ module DHCore.Dep.Typing (
     shiftEntry (..),
     substEntry (..),
     substEntryAt0 (..),
+    relEntry (..),
+    relCtx (..),
     LookupEntry (..),
     IdxFlags (..),
     IdxDecl (..),
@@ -73,7 +75,8 @@ datatype can occur in a type (Note [Expressions in types] in
 "DHCore.Dep.Syntax"). A variable of an index datatype type has the kind of
 its datatype ('KVarR' for a retained variable, 'KVarO' for an ordinary one),
 and 'TTm' @e@ has the kind @KIdx d@ when @e@ has the type @TCon d []@
-and 'TTm' @e@ is its canonical form ('KTm'). So kinding and typing depend
+and 'TTm' @e@ is its canonical form ('KTm'), with @e@ checked in @Rel(Γ)@
+(Note [Relevance in types]). So kinding and typing depend
 on each other, and a kinded type is canonical (Note [Type variables in
 expressions] in "DHCore.Dep.Syntax").
 
@@ -118,6 +121,11 @@ data Entry
       ERet Ty
     | -- | A coercion variable for @t1 ~ t2@.
       ECoer Ty Ty
+    | {- | A type variable of the kind @KIdx d@, relevant: the variable can
+      occur in expressions. Only 'relCtx' makes it. See Note [Relevance in
+      types].
+      -}
+      ETypeR Nat
     deriving (Eq, Show)
 
 -- | Make a gap at position @c@ in the types of an entry.
@@ -126,6 +134,7 @@ shiftEntry _ (EType k) = EType k
 shiftEntry c (ETerm a) = ETerm (shiftTy c a)
 shiftEntry c (ERet a) = ERet (shiftTy c a)
 shiftEntry c (ECoer t1 t2) = ECoer (shiftTy c t1) (shiftTy c t2)
+shiftEntry _ (ETypeR d) = ETypeR d
 
 -- | Substitute at position @c@ in the types of an entry.
 substEntry :: Nat -> Repl -> Entry -> Entry
@@ -133,12 +142,53 @@ substEntry _ _ (EType k) = EType k
 substEntry c s (ETerm a) = ETerm (substTy c s a)
 substEntry c s (ERet a) = ERet (substTy c s a)
 substEntry c s (ECoer t1 t2) = ECoer (substTy c s t1) (substTy c s t2)
+substEntry _ _ (ETypeR d) = ETypeR d
 
 {- | Substitute at position 0 in an entry. This caller makes GHC certify
 'substEntry' (repros/UncalledNotCertified).
 -}
 substEntryAt0 :: Repl -> Entry -> Entry
 substEntryAt0 s en = substEntry Zero s en
+
+{- Note [Relevance in types]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+As in Pico (Eisenberg's thesis, section 5.3), only a relevant variable can
+occur in an expression ('Ty_Var' needs "a:Rel κ ∈ Γ"). A type variable is
+irrelevant: it does not exist at run time. A type and the premises of a
+coercion do not exist at run time either, so Pico checks them in @Rel(Γ)@,
+"marking all variables relevant": "all premises involving coercions use
+Rel(Γ), as all coercions are erased and are thus irrelevant".
+
+The kernel checks the expression of a type ('KTm') and the reduct of a
+reduction coercion ('CStep') in 'relCtx' @g@, where a type variable of the
+kind @KIdx d@ becomes 'ETypeR' @d@. Such a variable has the kind @KIdx d@
+('KVarTR') and, as an expression, the type @TCon d []@ ('TyVarTR'). Other
+entries do not change: a type variable of kind 'Type' has no expression,
+and a coercion premise mentions expressions only through types and
+'CStep'. So @forall n m. Tag (plus n m)@ is well kinded, but the body of
+@forall n. ...@ cannot use @n@ as an expression.
+
+'ETypeR' carries no evidence that @d@ is an index datatype. Its variable
+rules do not need it: a substitution for an 'ETypeR' variable gives a kinded
+type and its typed canonical expression ('HitTypeR' in "DHCore.Dep.Subst"),
+so the substitution lemma needs no 'reflectKind' for it. NOTES.md records
+why the kernel has this entry form and not a well-formedness invariant of
+the context.
+-}
+
+-- | The relevant form of an entry. See Note [Relevance in types].
+relEntry :: Entry -> Entry
+relEntry (EType KType) = EType KType
+relEntry (EType (KIdx d)) = ETypeR d
+relEntry (ETerm a) = ETerm a
+relEntry (ERet a) = ERet a
+relEntry (ECoer t1 t2) = ECoer t1 t2
+relEntry (ETypeR d) = ETypeR d
+
+-- | @Rel(Γ)@: every entry in its relevant form. See Note [Relevance in types].
+relCtx :: List Entry -> List Entry
+relCtx [] = []
+relCtx (en : g) = relEntry en : relCtx g
 
 {- | @LookupEntry g x en@: the entry at position @x@ of the context @g@ is
 @en@, with its types relative to the whole context. See Note [Contexts are
@@ -205,6 +255,7 @@ a dependent function type is an index datatype.
 type HasKind :: Sig -> List Entry -> Ty -> Kind -> Type
 data HasKind sig g t k where
     KVarT :: LookupEntry g x (EType k) -> HasKind sig g (TVar x) k
+    KVarTR :: LookupEntry g x (ETypeR d) -> HasKind sig g (TVar x) (KIdx d)
     KVarR :: LookupEntry g x (ERet (TCon d [])) -> IdxDecl sig d -> HasKind sig g (TVar x) (KIdx d)
     KVarO :: LookupEntry g x (ETerm (TCon d [])) -> IdxDecl sig d -> HasKind sig g (TVar x) (KIdx d)
     KArr :: HasKind sig g a KType -> HasKind sig g b KType -> HasKind sig g (TArr a b) KType
@@ -221,7 +272,7 @@ data HasKind sig g t k where
         Lookup cs i (MkCon [] [] fs) ->
         KFields sig g ts fs ->
         HasKind sig g (TPro d i ts) (KIdx d)
-    KTm :: HasType sig g e (TCon d []) -> IdxDecl sig d -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KIdx d)
+    KTm :: HasType sig (relCtx g) e (TCon d []) -> IdxDecl sig d -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KIdx d)
 
 -- | The arguments of a datatype at its parameter kinds.
 type KArgs :: Sig -> List Entry -> List Ty -> List Kind -> Type
@@ -249,7 +300,7 @@ data CoHas sig g co t1 t2 where
     CVar :: LookupEntry g x (ECoer t1 t2) -> CoHas sig g (CoVar x) t1 t2
     CCon :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCon d kos) (TCon d ts1) (TCon d ts2)
     CPro :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoPro d i kos) (TPro d i ts1) (TPro d i ts2)
-    CStep :: Step sig e e' -> HasType sig g e' (TCon d []) -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
+    CStep :: Step sig e e' -> HasType sig (relCtx g) e' (TCon d []) -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
     CNthCon ::
         CoHas sig g co (TCon d1 ts1) (TCon d2 ts2) ->
         Lookup ts1 k t1 ->
@@ -304,6 +355,7 @@ type HasType :: Sig -> List Entry -> Expr -> Ty -> Type
 data HasType sig g e a where
     TyVar :: LookupEntry g x (ETerm a) -> HasType sig g (EVar x) a
     TyVarR :: LookupEntry g x (ERet a) -> HasType sig g (EVar x) a
+    TyVarTR :: LookupEntry g x (ETypeR d) -> HasType sig g (EVar x) (TCon d [])
     TyLam ::
         HasKind sig g a KType ->
         HasType sig (ETerm a : g) e b ->

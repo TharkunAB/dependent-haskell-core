@@ -331,6 +331,31 @@ because Core identifies a call with its family application (the type of
 `(\n1 -> ...) (plus n m)` is `Tag (T:plus n m)`), so a wrong equation
 `T:plus Z m = Z` with a retained match on `plus Z m` relates `m` and `Z`.
 
+### Relevance in types: an entry form, not a context invariant
+
+Pico checks the expressions of types and the premises of coercions in
+`Rel(Γ)` (thesis, section 5.3), so a type variable can occur in an
+expression only there. The kernel types the expression of `KTm` and the
+reduct of `CStep` in `relCtx g`. `relCtx` turns a type variable of the kind
+`KIdx d` into a new entry form `ETypeR d`, with its own variable rules
+(`KVarTR`, `TyVarTR`).
+
+The alternative was to turn it into a retained entry `ERet (TCon d [])`.
+Then relevance weakening (`relWk`: a derivation in `g` holds in
+`relCtx g`) must turn `KVarT` into `KVarR`, which needs `IdxDecl sig d`, and
+a lookup does not carry it. That needs a well-formedness invariant of the
+context (each index kind in it is an index datatype), and the substitution
+lemma would thread it through every case. The entry form needs no evidence:
+a substitution for an `ETypeR` variable carries the kinding of its type and
+the typing of its canonical expression (`HitTypeR`), so the lemma needs no
+`reflectKind` there. The cost is one more case in each function on entries.
+
+Relevance weakening goes under binders, and a binder of the derivation
+stays irrelevant, so the lemma is stated for a relation `Relax g g'` (some
+type variables of index kinds in their relevant form), not only for
+`g' = relCtx g`. Two related contexts have the same `relCtx`, which gives
+the cases of `KTm` and `CStep`.
+
 ### A possible gap in the preservation proof of Pico
 
 This is a possible gap, not a confirmed error. We found neither a

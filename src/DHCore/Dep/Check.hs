@@ -429,11 +429,12 @@ idxKind _ fls g (TVar x) = case lookupEntry g x of
             Just iv -> varKind fls iv
             Nothing -> Nothing
         ECoer _ _ -> Nothing
+        ETypeR d -> Just (IdxKind d (KVarTR l))
     Nothing -> Nothing
 idxKind sig fls g (TPro d i ts) = case proKind sig fls g d i ts of
     Just k -> Just (IdxKind d k)
     Nothing -> Nothing
-idxKind sig fls g (TTm e) = case synth sig fls g e of
+idxKind sig fls g (TTm e) = case synth sig fls (relCtx g) e of
     Just (Synth a de0) -> case idxTyped a de0 of
         Just (IdxTyped d de) -> case idxDecl fls d of
             Just idx -> case eqTy (reflect e) (TTm e) of
@@ -532,6 +533,7 @@ checkKind sig fls g (TVar x) k = case lookupEntry g x of
             Nothing -> Nothing
         ERet _ -> withIdx sig fls g (TVar x) k
         ETerm _ -> withIdx sig fls g (TVar x) k
+        ETypeR _ -> withIdx sig fls g (TVar x) k
         ECoer _ _ -> Nothing
     Nothing -> Nothing
 checkKind sig fls g (TPro d i ts) k = withIdx sig fls g (TPro d i ts) k
@@ -734,6 +736,7 @@ coSynth _ _ g (CoVar x) = case lookupEntry g x of
         EType _ -> Nothing
         ETerm _ -> Nothing
         ERet _ -> Nothing
+        ETypeR _ -> Nothing
     Nothing -> Nothing
 coSynth sig fls g (CoCon d kos) = case coArgsSynth sig fls g kos of
     Just (CoArgsSynth ts1 ts2 ks) -> Just (CoSynth (TCon d ts1) (TCon d ts2) (CCon ks))
@@ -743,7 +746,7 @@ coSynth sig fls g (CoPro d i kos) = case coArgsSynth sig fls g kos of
     Nothing -> Nothing
 coSynth sig fls g (CoStep e e') = case stepOf sig e of
     Just (Stepped e'' st) -> case eqE e'' e' of
-        Just Refl -> case synth sig fls g e' of
+        Just Refl -> case synth sig fls (relCtx g) e' of
             Just (Synth a de0) -> case idxTyped a de0 of
                 Just (IdxTyped _ de) -> Just (CoSynth (TTm e) (reflect e') (CStep st de))
                 Nothing -> Nothing
@@ -843,6 +846,7 @@ synth _ _ g (EVar x) = case lookupEntry g x of
     Just (FoundEntry en l) -> case en of
         ETerm a -> Just (Synth a (TyVar l))
         ERet a -> Just (Synth a (TyVarR l))
+        ETypeR d -> Just (Synth (TCon d []) (TyVarTR l))
         EType _ -> Nothing
         ECoer _ _ -> Nothing
     Nothing -> Nothing

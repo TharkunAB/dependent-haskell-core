@@ -614,15 +614,17 @@ normaliser in the kernel.
    axiom chains (`importer/examples/DepPlus.hs`). Calls over retained,
    ordinary or closed arguments.
 2. Index-kinded type variables in expressions. `T:plus n m` over `forall`
-   variables needs `EVar` of a type variable, which has no typing rule
-   (`TyVar` and `TyVarR` need `ETerm` and `ERet` entries). In Pico, `Ty_Var`
-   needs a relevant binder, and the judgments of types and coercions reset
-   the context with `Rel(Γ)`, which marks all variables relevant (section
-   5.3: "all premises involving coercions use Rel(Γ)"). The kernel types the
-   expression of `KTm` and of `CStep` in `Rel(g)`, where an entry `EType
-   (KIdx d)` becomes a retained entry at `TCon d []`. A substitution of a
-   type for such a variable then needs an expression with that type form as
-   its expression replacement, in place of `ETy`.
+   variables needs `EVar` of a type variable. In Pico, `Ty_Var` needs a
+   relevant binder, and the judgments of types and coercions reset the
+   context with `Rel(Γ)`, which marks all variables relevant (section 5.3:
+   "all premises involving coercions use Rel(Γ)"). The kernel types the
+   expression of `KTm` and the reduct of `CStep` in `relCtx g`, where an
+   entry `EType (KIdx d)` becomes the relevant entry `ETypeR d`, with the
+   variable rules `KVarTR` and `TyVarTR`. A type variable is replaced by the
+   canonical expression of its type (`unreflect`), so that after `f @t` the
+   kernel type is the translation of the instantiated GHC type, and the
+   rule of `TTm` needs the canonical form. NOTES.md records why the kernel
+   has a new entry form and not a well-formedness invariant of the context.
 3. Congruence into calls. In `append`, `(T:plus co <m>) ; D:T:plus[0] <m>`
    rewrites an argument of a call with a coercion variable of a GADT match.
    Pico has congruences for applications and matches (`Co_AppRel`,
@@ -632,10 +634,18 @@ normaliser in the kernel.
    parallel reduction of the thesis (Lemmas C.51 and C.54), which replaces
    that argument.
 
-**Status.** Checkpoint 1 is done: `DepPlus.hs` has 9 bindings in the subset
-at -O0 and at -O1. At -O1, GHC gives the cast of `tagSucc` as a phantom
+**Status.** Checkpoints 1 and 2 are done: `DepPlus.hs` has 12 bindings in
+the subset at -O0 and at -O1, among them `tagSuccE` (an axiom over erased
+variables) and its instantiations at constructor trees (`useCon`) and at a
+call (`useCall`). At -O1, GHC gives the cast of `tagSucc` as a phantom
 `UnivCo` (`Tag` has a phantom parameter), which is outside the subset until
 slice 5 (roles).
+
+**Future: an erasure theorem.** With relevance in the typing judgment
+(checkpoint 2), an erasure theorem is possible: a well-typed expression
+does not use a type variable at run time, so the erased expression
+evaluates as the expression does (thesis, section 5.11). It is not planned
+for a slice yet.
 
 ## Interleaved constructor telescopes (before slice 4)
 
