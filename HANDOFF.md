@@ -68,13 +68,17 @@ The findings, with minimal repros, are in the findings log of the compiler sweep
 - **No top-level constants in a right-hand side or a retained index** (`ConstantInRhsNotCertified/`): write the junk values out (`TCon Zero []`, `CoRefl (TCon Zero [])`, `ETy (TCon Zero [])`).
 - **In types, a promoted constructor whose name is also a type needs a tick:** `'Repl`.
 - **A non-dependent module (tests, drivers)** can call `foreach` functions, but its signatures cannot mention term values. Wrap such a call, as `synthTy` in `importer/DepMain.hs` does.
+- **A list literal in a recursive function does not reduce in types at -O1 and above** (`repros/ListLitCert.hs`): write lists with `(:)` (`eraseTy`).
+- **A dependent case on the head of an application under a GADT match** reports an empty case in an impossible alternative as non-exhaustive (`repros/DepMatchApp.hs`): match the head with one equation for each constructor (`Par.hs`).
+- **`-ddump-totality` reports mutual recursion as unknown**: it does not show that the lemmas terminate. Check each recursion by hand, and never write a lemma as a loop.
 - **Status of `check-repros.sh` on 1bf5e5c152:**
   - Still reproduce: `TopLevelConstantIndex`, `KindPolyRetained`, `EmptyCaseExpansion` and `TotalityVsCertification`. `LocalClosedEval` still fails, with a new message (the marker of the script is stale).
   - Fixed (they compile): `PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`, `PromotedRetainedField`, `UncalledNotCertified`, `RetainedGivenCongruence`, `RetainedReflGiven`, `RetainedNestedList`, `RetainedFieldOrderLint`, `ConstantInRhsNotCertified`, `GeneratedInaccessible` and `ClosedEvalNumeral`. Some workarounds in the kernel (the `ts :~: us` fields of `IsTys`, evidence GADTs for Givens) can go in a later change.
-  - `WrapperNotCertified` now fails with GHC-25897, probably because of the export rule (its export lists have no `(..)`). `NoBackendDependentCore` is not triaged.
+  - `WrapperNotCertified` now fails with GHC-25897, probably because of the export rule (its export lists have no `(..)`). `NoBackendDependentCore` and `GeneratedInaccessible` print CHANGED and are not triaged. `ListLitCert` and `DepMatchApp` reproduce.
 
 ## Gotchas
 
 - `main` is public. Push only fast-forward and never force. The author is Matthias Pall Gissurarson <mpg@mpg.is>. Commits and files must not contain local paths, workspace names, or any mention of an assistant.
 - Report compiler bugs in the findings log of the compiler sweep. Do not change other repositories.
-- `-XDependentTypes` implies `NoListTuplePuns`: write `List a` in types.
+- `-XDependentTypes` implies `NoListTuplePuns`: write `List a` in types. A coming compiler change drops the implication; modules that write list or tuple literals as values in types will then need `{-# LANGUAGE NoListTuplePuns #-}`.
+- A change to the constructors of `Ty`, `Co` or `Expr` needs the generators: `scripts/gen-dep-lemmas.py`, `scripts/gen-dep-fresh.py` (and its `eq` mode), and `scripts/gen-dep-untyped.py` for the erased terms.
