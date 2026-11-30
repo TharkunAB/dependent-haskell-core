@@ -552,7 +552,7 @@ trExpr env expr = case expr of
     retainedAlt (Core.Alt (Core.DataAlt dc) bs _) =
         let (_, exs, eqSpec, _, args, _) = dataConFullSig dc
          in case reverse bs of
-                co : _ -> isCoVar co && length bs == length exs + length eqSpec + length args + 1
+                co : _ -> isCoVar co && length bs == length exs + length eqSpec + length (dataConTeleBndrs dc) + length args + 1
                 [] -> False
     retainedAlt _ = False
 
@@ -737,33 +737,12 @@ trCase env scrut b resTy alts = do
         Nothing -> failM ("declaration in progress: " ++ pp tc)
     alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
         Just (Core.Alt _ bs rhs) -> altLams inner dc slots bs (\env' -> trExpr env' rhs)
-        Nothing
-            | groupedSlots slots ->
-                let ty = galtTy slots ts r
-                    nx = length [() | SEx _ <- slots]
-                    ne = length [() | SEq _ <- slots]
-                    nf = length [() | SField _ <- slots]
-                 in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
-                        [rhs] -> defaultAlt inner nx ne nf ty (\env' -> trExpr env' rhs)
-                        _ -> absurdAlt dc nx ne ty
-            | otherwise -> failM ("missing alternative of an interleaved constructor: " ++ pp dc)
+        Nothing ->
+            let ty = galtTy slots ts r
+             in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
+                    [rhs] -> defaultAlt inner dc slots ty (\env' -> trExpr env' rhs)
+                    _ -> absurdAlt dc slots ty
     pure (ELet bTy scrut' (ECase (EVar 0) r alts'))
-
-{- | Whether a telescope is in the grouped order (existentials, equations,
-fields) of 'dataConFullSig'. The expansion of a missing alternative uses
-it for now; an interleaved telescope there is outside the subset.
--}
-groupedSlots :: [Slot] -> Bool
-groupedSlots slots = not (any isRet slots) && go 0 slots
-  where
-    isRet (SRField _) = True
-    isRet _ = False
-    go _ [] = True
-    go n (s : ss) = rank s >= n && go (rank s) ss
-    rank (SEx _) = 0 :: Int
-    rank (SEq _) = 1
-    rank (SField _) = 2
-    rank (SRField _) = 3
 
 {- | Lambdas over the binders of an alternative, in telescope order: a
 type lambda at an existential slot, a coercion lambda at an equation
@@ -784,35 +763,35 @@ altLams env dc (SField _ : slots) (x : xs) k
     | not (isTyVar x) && not (isCoVar x) = ELam <$> trTy env (varType x) <*> altLams (BVar x : env) dc slots xs k
 altLams _ dc _ _ _ = failM ("alternative binders do not match their constructor: " ++ pp dc)
 
-{- | The expansion of a @DEFAULT@ alternative for a constructor with @nx@
-existentials, @ne@ equations and @nf@ fields: binders that follow the
-type @ty@ of the alternative ('galtTy').
+{- | The expansion of a @DEFAULT@ alternative: binders that follow the
+slots of the constructor and the type @ty@ of the alternative
+('galtTy').
 -}
-defaultAlt :: [Bnd] -> Int -> Int -> Int -> Ty -> ([Bnd] -> M Expr) -> M Expr
-defaultAlt env 0 0 0 _ k = k env
-defaultAlt env nx ne nf ty k = case (nx, ne, ty) of
-    (_, _, TAll kd b) | nx > 0 -> ETLam kd <$> defaultAlt (BAnon : env) (nx - 1) ne nf b k
-    (0, _, TCoArr t1 t2 b) | ne > 0 -> ECoLam t1 t2 <$> defaultAlt (BAnon : env) 0 (ne - 1) nf b k
-    (0, 0, TArr a b) | nf > 0 -> ELam a <$> defaultAlt (BAnon : env) 0 0 (nf - 1) b k
-    _ -> failM "importer bug: an alternative type does not match its constructor"
+defaultAlt :: [Bnd] -> DataCon -> [Slot] -> Ty -> ([Bnd] -> M Expr) -> M Expr
+defaultAlt env _ [] _ k = k env
+defaultAlt env dc (SEx _ : slots) (TAll kd b) k = ETLam kd <$> defaultAlt (BAnon : env) dc slots b k
+defaultAlt env dc (SEq _ : slots) (TCoArr t1 t2 b) k = ECoLam t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
+defaultAlt env dc (SField _ : slots) (TArr a b) k = ELam a <$> defaultAlt (BAnon : env) dc slots b k
+defaultAlt env dc (SRField _ : slots) (TPi a b) k = ELamR a <$> defaultAlt (BAnon : env) dc slots b k
+defaultAlt _ dc _ _ _ = failM ("importer bug: an alternative type does not match its constructor: " ++ pp dc)
 
-{- | An omitted alternative: binders for the existentials and the equations,
-then 'EAbsurd'. Its coercion comes from the coercion variable of the first
-equation whose sides contain promoted constructors with different indices
-at the same position, by decomposition ('CoNth').
+{- | An omitted alternative: binders along the telescope, up to the first
+equation whose sides contain promoted constructors with different
+indices at the same position, then 'EAbsurd' at the coercion variable of
+that equation (by decomposition, 'CoNth'). The remaining type of the
+alternative is the type of the 'EAbsurd'.
 -}
-absurdAlt :: DataCon -> Int -> Int -> Ty -> M Expr
-absurdAlt dc nx ne ty = go nx [] ty
+absurdAlt :: DataCon -> [Slot] -> Ty -> M Expr
+absurdAlt dc slots ty = go slots ty
   where
-    go n sides t = case t of
-        TAll kd b | n > 0 -> ETLam kd <$> go (n - 1) sides b
-        TCoArr t1 t2 b | n == 0, length sides < ne -> ECoLam t1 t2 <$> go 0 (sides ++ [(t1, t2)]) b
-        _
-            | n == 0
-            , length sides == ne -> case [(m, f) | (m, (t1, t2)) <- zip [0 ..] sides, Just f <- [apartCo t1 t2]] of
-                (m, f) : _ -> pure (EAbsurd t (f (CoVar (nat (ne - 1 - m)))))
-                [] -> failM ("omitted alternative without a contradictory equation: " ++ pp dc)
-        _ -> failM "importer bug: an alternative type does not match its constructor"
+    go (SEx _ : ss) (TAll kd b) = ETLam kd <$> go ss b
+    go (SEq _ : ss) (TCoArr t1 t2 b) = case apartCo t1 t2 of
+        Just f -> pure (ECoLam t1 t2 (EAbsurd b (f (CoVar (nat 0)))))
+        Nothing -> ECoLam t1 t2 <$> go ss b
+    go (SField _ : ss) (TArr a b) = ELam a <$> go ss b
+    go (SRField _ : ss) (TPi a b) = ELamR a <$> go ss b
+    go [] _ = failM ("omitted alternative without a contradictory equation: " ++ pp dc)
+    go _ _ = failM "importer bug: an alternative type does not match its constructor"
 
 {- | A decomposition of a coercion between two types to a coercion between
 promoted constructors with different indices, if there is one.

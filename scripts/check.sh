@@ -94,10 +94,14 @@ deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) 
   exit 1
 }
 echo "$deptele"
-if grep -q "^9 checked, 0 failed, 0 outside the subset" <<<"$deptele"; then
+depteleomit=$("$ROOT/_build/dhcore-import-dep" "$("${DHCORE_GHC:-ghc}" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepTele.hs" omit)
+if grep -q "^SKIP isZero2 .*free or imported variable: patError" <<<"$deptele" &&
+  grep -q "^11 checked, 0 failed, 1 outside the subset" <<<"$deptele" &&
+  grep -q "^OK   isZero2" <<<"$depteleomit" &&
+  grep -q "^12 checked, 0 failed, 0 outside the subset" <<<"$depteleomit"; then
   echo "PASS DepTele.hs"
 else
-  echo "FAIL DepTele.hs: expected 9 bindings in the subset at -O0"
+  echo "FAIL DepTele.hs: expected 11 bindings in the subset at -O0, and 12 in the omit mode"
   exit 1
 fi
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="

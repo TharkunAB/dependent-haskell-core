@@ -44,3 +44,22 @@ pairTag (MkSigma _ (MkTag b)) = b
 
 pairB :: Bool
 pairB = pairTag pairOne
+
+{- | Two constructors over one index: at a successor the second is
+impossible, and at zero the first (its contradictory equation sits
+after its retained field) is. GHC omits the second alternative and
+keeps a @patError@ alternative for the first, so @isZero2@ checks in
+the omit mode of the importer.
+-}
+data C2 (n :: Nat) where
+    MkSucc :: foreach (z :: Nat) -> (n ~ S z) => C2 n
+    MkZero2 :: C2 Z
+
+isSucc2 :: C2 (S Z) -> Bool
+isSucc2 (MkSucc _) = True
+
+isZero2 :: C2 Z -> Bool
+isZero2 MkZero2 = True
+
+anyLt :: Cmp n -> Bool
+anyLt _ = True
