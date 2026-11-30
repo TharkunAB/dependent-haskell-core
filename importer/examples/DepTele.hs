@@ -11,6 +11,13 @@ data Nat = Z | S Nat
 
 data Tag (n :: Nat) = MkTag Bool
 
+{- | GHC casts the visible function to the invisible type ('DepFunCo').
+The kernel has one retained function type, so the cast checks.
+-}
+tagHidden :: forall. foreach (n :: Nat). Tag n
+tagHidden @Z = MkTag True
+tagHidden @(S _) = MkTag False
+
 data Cmp (n :: Nat) where
     MkLt :: foreach (z :: Nat) -> (n ~ S z) => Bool -> Cmp n
 

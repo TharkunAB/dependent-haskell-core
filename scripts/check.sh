@@ -94,10 +94,10 @@ deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) 
   exit 1
 }
 echo "$deptele"
-if grep -q "^7 checked, 0 failed, 0 outside the subset" <<<"$deptele"; then
+if grep -q "^9 checked, 0 failed, 0 outside the subset" <<<"$deptele"; then
   echo "PASS DepTele.hs"
 else
-  echo "FAIL DepTele.hs: expected 7 bindings in the subset at -O0"
+  echo "FAIL DepTele.hs: expected 9 bindings in the subset at -O0"
   exit 1
 fi
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="
@@ -113,9 +113,8 @@ fi
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP notIndex" <<<"$depout" &&
-  grep -q "^SKIP tagHidden" <<<"$depout" &&
   grep -q "^SKIP useTB" <<<"$depout" &&
-  grep -q "^2 checked, 0 failed, 3 outside the subset" <<<"$depout"; then
+  grep -q "^1 checked, 0 failed, 2 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

@@ -135,11 +135,14 @@ synthTy sig g e = case flagsOf sig of
 
 {- | Change the first cast, coercion application or ordinary lambda, in
 pre-order: a coercion becomes its symmetric coercion, and a lambda binder
-type becomes @forall a. a@. A cast in real Core is not reflexive, so the
-change gives a type error.
+type becomes @forall a. a@. A reflexive cast is passed over (its symmetric
+coercion is well typed), for example the translation of a visibility
+cast. Any other cast in real Core is not reflexive, so the change gives
+a type error.
 -}
 mutate :: Expr -> Maybe Expr
 mutate expr = case expr of
+    ECast e co@(CoRefl _) -> (\e' -> ECast e' co) <$> mutate e
     ECast e co -> Just (ECast e (CoSym co))
     ECoApp f co -> Just (ECoApp f (CoSym co))
     ELam _ b -> Just (ELam (TAll KType (TVar Zero)) b)

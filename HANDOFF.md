@@ -44,6 +44,10 @@ fork (`802864c67f`, `_build/current`). The last green results are:
 Telescope checkpoint 2 is done (89/89 tests, full `check.sh` green on
 flip 6, pushed at `8663c63`).
 
+**Slice 4, step 3: a visibility-only
+`DepFunCo` in the importer becomes `CoRefl` when its two ends
+translate to the same kernel `TPi`; full check.sh green (`tagHidden` moved to DepTele.hs, 9 bindings).**
+
 **Slice 4, step 2: a dependent record
 (`Sigma`) through the importer (in DepTele.hs, 7 bindings checked), full check.sh green.**
 

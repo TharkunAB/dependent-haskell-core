@@ -69,8 +69,9 @@ retained match can be any expression, and the call of a function @f@ of the
 module in a type (the source-table family @T:f@, or 'R.TermAppTy') becomes
 the type form ('reflect') of the call. A retained match gets the type form
 of its scrutinee as its index, and the reflexive coercion. Retained values
-of types that are not index datatypes, the cast 'R.DepFunCo' between the
-two visibilities of a retained function, other type families, a type
+of types that are not index datatypes, a cast 'R.DepFunCo' with a change
+under its binder (a change of visibility only is the reflexive
+coercion), other type families, a type
 variable of kind 'Type' in a call, and newtypes are outside the subset. An erased type
 variable can occur in an expression in a type: the kernel checks such an
 expression in @Rel(Γ)@ (Note [Relevance in types] in "DHCore.Dep.Typing").
@@ -459,6 +460,17 @@ trCo env co = case co of
     R.CoVarCo cv -> case indexOf cv env of
         Just i -> pure (CoVar (nat i))
         Nothing -> failM ("free coercion variable: " ++ pp cv)
+    -- The kernel has one retained function type, without a visibility.
+    -- A DepFunCo whose two ends translate to the same kernel type (a
+    -- change of visibility, with no change under the binder) is the
+    -- reflexive coercion; any other DepFunCo is outside the subset.
+    R.DepFunCo{} -> do
+        let Pair l r = coercionKind co
+        u1 <- trTy env l
+        u2 <- trTy env r
+        if u1 == u2
+            then pure (CoRefl u1)
+            else failM ("a DepFunCo with a change under its binder: " ++ pp co)
     R.AxiomCo _ cos
         | all isReflCo cos -> do
             let Pair l r = coercionKind co
