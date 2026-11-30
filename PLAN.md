@@ -681,6 +681,46 @@ becomes an interleaved telescope of existential binders, equations and
 fields in any order, so that the kernel can check that Core when the
 compiler produces it.
 
+**Syntax.** `MkCon slots`, with `data Slot = SEx Kind | SEq Eqn | SField
+Ty`. A slot type gives each parameter and each existential (`SEx`) slot a
+position, in order, as in slice 2: parameter `p` is `TVar p`, and the
+existential slots follow. Equation and field slots have no position in
+checkpoint 1, so a slot type mentions only parameters and existentials.
+`ECon d i ts xs kos es` does not change: `xs`, `kos` and `es` give the
+`SEx`, `SEq` and `SField` slots in telescope order. The slots of
+`conSlots` (for `CoField`) follow the telescope: an `SEq` slot gives its
+two sides, an `SField` slot gives its type, an `SEx` slot gives nothing.
+Index datatypes keep only `SField` slots.
+
+**Judgments.** One recursion over the slots replaces the three lists.
+`TyCon` checks the slots in order at an environment that starts as the
+parameter types and grows by each existential type (`snocTy`). `galtTy`
+is the same fold for an alternative: `TAll` for an `SEx` slot, `TCoArr`
+for an `SEq` slot, `TArr` for an `SField` slot. `WfCon` checks each slot
+in the parameter context extended by the `SEx` slots before it. For
+`SEx`, `SEq`, `SField` in slice-2 order, each rule is the rule of slice 2.
+
+**Reduction.** A match applies its alternative in telescope order, and
+the push casts each field and rebuilds each equation coercion in
+telescope order. Both read the telescope from the signature
+(`slotsAt sig d j`), because `ECon` does not carry the order. A lookup
+lemma gives the telescope from the `Lookup` evidence of `TyCon`.
+
+**Checkpoints.**
+
+1. Interleaved order: the syntax and the judgments above, the step and
+   the push, preservation and progress, the checker, the importer (it
+   gives slice-2 order), and the tests. A new test has an equation after
+   a field.
+2. Mentions of a retained field: an `SField` slot with an index type
+   `TCon d []` gets a position, the environment entry is the `reflect` of
+   the field, `galtTy` binds the field with `TPi`, and `CoField` and the
+   push carry the field prefix, as `build_kpush_co` of Pico (thesis,
+   section 5.9) transports later slots over the casts of earlier ones.
+   The acceptance example has the form of `Stepped` (thesis, section
+   3.1): a retained field, then an equation that mentions it. Slice 4
+   (retained constructor fields, `Sigma`) uses the same positions.
+
 ## Slice 4: the other dependent forms
 
 * `TermAppTy`: an opaque call of a retained function variable in a type,
