@@ -436,7 +436,9 @@ idxKind sig fls g (TPro d i ts) = case proKind sig fls g d i ts of
 idxKind sig fls g (TTm e) = case synth sig fls g e of
     Just (Synth a de0) -> case idxTyped a de0 of
         Just (IdxTyped d de) -> case idxDecl fls d of
-            Just idx -> Just (IdxKind d (KTm de idx))
+            Just idx -> case eqTy (reflect e) (TTm e) of
+                Just eq -> Just (IdxKind d (KTm de idx eq))
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing

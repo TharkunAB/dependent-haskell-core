@@ -325,7 +325,7 @@ preserve _ _ (EApp (ELamR _ _) _) (TyApp df _) SBetaR = case df of {}
 preserve sig ws (EApp f _) (TyApp df de) (SAppL st) = TyApp (preserve sig ws f df st) de
 preserve sig ws (EApp f _) (TyAppR df de) (SAppL st) = TyAppR (preserve sig ws f df st) de
 preserve sig _ (ETApp (ETLam k body) t) (TyTApp (TyTLam _ db) kt) STBeta =
-    tySubst sig Zero [EType k] [] (CoRefl (TCon Zero [])) (ETy t) body (SZ (IsEntry (EType k)) (HitType (IsTy t) kt)) db
+    tySubst sig Zero [EType k] [] (CoRefl (TCon Zero [])) (unreflect t) body (SZ (IsEntry (EType k)) (HitType (IsTy t) kt)) db
 preserve sig ws (ETApp e _) (TyTApp de kt) (STAppL st) = TyTApp (preserve sig ws e de st) kt
 preserve sig _ (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ db) dco) SCoBeta =
     tySubst

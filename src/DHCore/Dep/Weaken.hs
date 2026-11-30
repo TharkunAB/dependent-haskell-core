@@ -29,7 +29,7 @@ import DHCore.Dep.Context
 import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Sig (galtTy)
-import DHCore.Dep.StepLemmas (shiftAppendTys, shiftCohRepl, shiftParamsListU, shiftParamsU, shiftReflect, stepShift)
+import DHCore.Dep.StepLemmas (shiftAppendTys, shiftCanonTm, shiftCohRepl, shiftParamsListU, shiftParamsU, shiftReflect, shiftUnreflect, stepShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -103,7 +103,7 @@ kindWk sig c g (TCoArr t1 t2 b) ins (KCoArr k1 k2 kb) =
     KCoArr (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
 kindWk sig c g (TCon _ ts) ins (KCon l ka) = KCon l (kargsWk sig c g ts ins ka)
 kindWk sig c g (TPro _ _ ts) ins (KPro l lc kf) = KPro l lc (kfieldsWk sig c g ts ins kf)
-kindWk sig c g (TTm e) ins (KTm de idx) = KTm (tyWk sig c g e ins de) idx
+kindWk sig c g (TTm e) ins (KTm de idx eq) = KTm (tyWk sig c g e ins de) idx (shiftCanonTm c e eq)
 
 -- | 'kindWk' on the arguments of a datatype.
 kargsWk ::
@@ -196,7 +196,9 @@ tyWk sig c g (EApp f e) ins (TyAppR df re) = case piBody (typeOfD sig g f df) of
 tyWk sig c g (ETLam k body) ins (TyTLam wk db) = TyTLam wk (tyWk sig (Succ c) (EType k : g) body (InsS ins) db)
 tyWk sig c g (ETApp e t) ins (TyTApp de kt) = case allBody (typeOfD sig g e de) of
     IsTy b -> case shiftInstTy Zero c LeZero (typeRepl t) b of
-        Refl -> TyTApp (tyWk sig c g e ins de) (kindWk sig c g t ins kt)
+        Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (unreflect t) of
+            Refl -> case shiftUnreflect c t of
+                Refl -> TyTApp (tyWk sig c g e ins de) (kindWk sig c g t ins kt)
 tyWk sig c g (ECoLam t1 t2 body) ins (TyCoLam k1 k2 db) =
     TyCoLam (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (tyWk sig (Succ c) (ECoer t1 t2 : g) body (InsS ins) db)
 tyWk sig c g (ECoApp f co) ins (TyCoApp df dco) = case coArrBody (typeOfD sig g f df) of

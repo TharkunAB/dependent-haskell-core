@@ -73,7 +73,9 @@ datatype can occur in a type (Note [Expressions in types] in
 "DHCore.Dep.Syntax"). A variable of an index datatype type has the kind of
 its datatype ('KVarR' for a retained variable, 'KVarO' for an ordinary one),
 and 'TTm' @e@ has the kind @KIdx d@ when @e@ has the type @TCon d []@
-('KTm'). So kinding and typing depend on each other.
+and 'TTm' @e@ is its canonical form ('KTm'). So kinding and typing depend
+on each other, and a kinded type is canonical (Note [Type variables in
+expressions] in "DHCore.Dep.Syntax").
 
 The type form of an expression is 'reflect': a variable, a constructor tree,
 or 'TTm' of the expression. The argument of a dependent application is any
@@ -219,7 +221,7 @@ data HasKind sig g t k where
         Lookup cs i (MkCon [] [] fs) ->
         KFields sig g ts fs ->
         HasKind sig g (TPro d i ts) (KIdx d)
-    KTm :: HasType sig g e (TCon d []) -> IdxDecl sig d -> HasKind sig g (TTm e) (KIdx d)
+    KTm :: HasType sig g e (TCon d []) -> IdxDecl sig d -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KIdx d)
 
 -- | The arguments of a datatype at its parameter kinds.
 type KArgs :: Sig -> List Entry -> List Ty -> List Kind -> Type

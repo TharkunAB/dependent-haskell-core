@@ -18,6 +18,10 @@ module DHCore.Dep.StepLemmas (
     substReflects (..),
     shiftCohRepl (..),
     substCohRepl (..),
+    shiftUnreflect (..),
+    substUnreflect (..),
+    shiftCanonTm (..),
+    substCanonTm (..),
     shiftApplyArgs (..),
     substApplyArgs (..),
     shiftApplyTys (..),
@@ -166,6 +170,77 @@ substCohRepl ::
         :~: cohRepl (substCo c (cohRepl k0 e0) k) (substE c (cohRepl k0 e0) e)
 substCohRepl c k0 e0 _ e = case substReflect c k0 e0 e of
     Refl -> Refl
+
+-- | A shift moves into the canonical expression of a type.
+shiftUnreflect :: foreach (c :: Nat) (t :: Ty) -> shiftE c (unreflect t) :~: unreflect (shiftTy c t)
+shiftUnreflect _ (TVar _) = Refl
+shiftUnreflect c (TPro _ _ ts) = case shiftUnreflects c ts of
+    Refl -> Refl
+shiftUnreflect _ (TTm _) = Refl
+shiftUnreflect _ (TArr _ _) = Refl
+shiftUnreflect _ (TAll _ _) = Refl
+shiftUnreflect _ (TPi _ _) = Refl
+shiftUnreflect _ (TCoArr _ _ _) = Refl
+shiftUnreflect _ (TCon _ _) = Refl
+
+-- | 'shiftUnreflect' on each type of a list.
+shiftUnreflects :: foreach (c :: Nat) (ts :: List Ty) -> shiftEs c (unreflects ts) :~: unreflects (shiftTys c ts)
+shiftUnreflects _ [] = Refl
+shiftUnreflects c (t : ts) = case shiftUnreflect c t of
+    Refl -> case shiftUnreflects c ts of
+        Refl -> Refl
+
+{- | A coherent substitution moves into the canonical expression of a type,
+when the substituted expression is the canonical expression of its type
+form. See Note [Coherent replacements] in "DHCore.Dep.Syntax".
+-}
+substUnreflect ::
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (t :: Ty) ->
+    unreflect (reflect e0) :~: e0 ->
+    substE c (cohRepl k0 e0) (unreflect t) :~: unreflect (substTy c (cohRepl k0 e0) t)
+substUnreflect c k0 e0 (TVar x) ur = unreflectVar k0 e0 (thick c x) ur
+substUnreflect c k0 e0 (TPro _ _ ts) ur = case substUnreflects c k0 e0 ts ur of
+    Refl -> Refl
+substUnreflect _ _ _ (TTm _) _ = Refl
+substUnreflect _ _ _ (TArr _ _) _ = Refl
+substUnreflect _ _ _ (TAll _ _) _ = Refl
+substUnreflect _ _ _ (TPi _ _) _ = Refl
+substUnreflect _ _ _ (TCoArr _ _ _) _ = Refl
+substUnreflect _ _ _ (TCon _ _) _ = Refl
+
+-- | The variable case of 'substUnreflect'.
+unreflectVar ::
+    foreach (k0 :: Co) (e0 :: Expr) (m :: Maybe Nat) ->
+    unreflect (reflect e0) :~: e0 ->
+    substEVar (cohRepl k0 e0) m :~: unreflect (substVar (cohRepl k0 e0) m)
+unreflectVar _ _ Nothing ur = case ur of
+    Refl -> Refl
+unreflectVar _ _ (Just _) _ = Refl
+
+-- | 'substUnreflect' on each type of a list.
+substUnreflects ::
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (ts :: List Ty) ->
+    unreflect (reflect e0) :~: e0 ->
+    substEs c (cohRepl k0 e0) (unreflects ts) :~: unreflects (substTys c (cohRepl k0 e0) ts)
+substUnreflects _ _ _ [] _ = Refl
+substUnreflects c k0 e0 (t : ts) ur = case substUnreflect c k0 e0 t ur of
+    Refl -> case substUnreflects c k0 e0 ts ur of
+        Refl -> Refl
+
+-- | A shift keeps the canonical form of a 'TTm'.
+shiftCanonTm :: foreach (c :: Nat) (e :: Expr) -> reflect e :~: TTm e -> reflect (shiftE c e) :~: TTm (shiftE c e)
+shiftCanonTm c e eq = case shiftReflect c e of
+    Refl -> case eq of
+        Refl -> Refl
+
+-- | A coherent substitution keeps the canonical form of a 'TTm'.
+substCanonTm ::
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (e :: Expr) ->
+    reflect e :~: TTm e ->
+    reflect (substE c (cohRepl k0 e0) e) :~: TTm (substE c (cohRepl k0 e0) e)
+substCanonTm c k0 e0 e eq = case substReflect c k0 e0 e of
+    Refl -> case eq of
+        Refl -> Refl
 
 -- | A shift moves into an application to many arguments.
 shiftApplyArgs ::
@@ -862,7 +937,9 @@ tbetaShift ::
     TAppBeta f t e' ->
     Step sig (shiftE c (ETApp f t)) (shiftE c e')
 tbetaShift c (ETLam _ b) t ATBeta = case shiftInstE Zero c LeZero (typeRepl t) b of
-    Refl -> STBeta
+    Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (unreflect t) of
+        Refl -> case shiftUnreflect c t of
+            Refl -> STBeta
 tbetaShift _ (EVar _) _ ev = case ev of {}
 tbetaShift _ (ELam _ _) _ ev = case ev of {}
 tbetaShift _ (ELamR _ _) _ ev = case ev of {}
@@ -983,47 +1060,50 @@ caseRShift _ _ (EFix _ _) _ _ _ ev = case ev of {}
 caseRShift _ _ (ETy _) _ _ _ ev = case ev of {}
 caseRShift _ _ (EAbsurd _ _) _ _ _ ev = case ev of {}
 
-{- | A coherent substitution keeps a step. See Note [Retained subterms in
-the step lemmas].
+{- | A coherent substitution keeps a step, when the substituted expression
+is the canonical expression of its type form (for the step of a type
+application). See Note [Retained subterms in the step lemmas].
 -}
 stepSubst ::
     forall e'.
-    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) (e :: Expr) ->
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (e :: Expr) ->
     Step sig e e' ->
     Step sig (substE c (cohRepl k0 e0) e) (substE c (cohRepl k0 e0) e')
-stepSubst sig c k0 e0 (EApp f a) st = case st of
-    SAppL st' -> SAppL (stepSubst sig c k0 e0 f st')
+stepSubst sig c k0 e0 ur (EApp f a) st = case st of
+    SAppL st' -> SAppL (stepSubst sig c k0 e0 ur f st')
     SBeta -> betaSubst c k0 e0 f a ABeta
     SBetaR -> betaSubst c k0 e0 f a ABetaR
-stepSubst sig c k0 e0 (ETApp e t) st = case st of
-    STAppL st' -> STAppL (stepSubst sig c k0 e0 e st')
-    STBeta -> tbetaSubst c k0 e0 e t ATBeta
-stepSubst sig c k0 e0 (ECoApp f co) st = case st of
-    SCoAppL st' -> SCoAppL (stepSubst sig c k0 e0 f st')
+stepSubst sig c k0 e0 ur (ETApp e t) st = case st of
+    STAppL st' -> STAppL (stepSubst sig c k0 e0 ur e st')
+    STBeta -> tbetaSubst c k0 e0 ur e t ATBeta
+stepSubst sig c k0 e0 ur (ECoApp f co) st = case st of
+    SCoAppL st' -> SCoAppL (stepSubst sig c k0 e0 ur f st')
     SCoBeta -> cobetaSubst c k0 e0 f co ACoBeta
-stepSubst sig c k0 e0 (ECast e co) st = case st of
-    SCastCong st' -> SCastCong (stepSubst sig c k0 e0 e st')
+stepSubst sig c k0 e0 ur (ECast e co) st = case st of
+    SCastCong st' -> SCastCong (stepSubst sig c k0 e0 ur e st')
     SCastLam lv -> SCastLam (lamSubst c (cohRepl k0 e0) lv)
     SPush eq -> pushSubst sig c k0 e0 e co (APush eq)
-stepSubst sig c k0 e0 (ECase e r alts) st = case st of
-    SCaseScrut st' -> SCaseScrut (stepSubst sig c k0 e0 e st')
+stepSubst sig c k0 e0 ur (ECase e r alts) st = case st of
+    SCaseScrut st' -> SCaseScrut (stepSubst sig c k0 e0 ur e st')
     SCase l -> caseSubst c k0 e0 e r alts (ACase l)
-stepSubst sig c k0 e0 (ECaseR i e co r alts) st = case st of
-    SCaseRScrut st' -> SCaseRScrut (stepSubst sig c k0 e0 e st')
+stepSubst sig c k0 e0 ur (ECaseR i e co r alts) st = case st of
+    SCaseRScrut st' -> SCaseRScrut (stepSubst sig c k0 e0 ur e st')
     SCaseR l -> caseRSubst c k0 e0 i e co r alts (ACaseR l)
-stepSubst _ c k0 e0 (ELet _ a b) SLet = case substSubstE Zero c LeZero (cohRepl k0 e0) (termRepl a) b of
+stepSubst _ c k0 e0 _ (ELet _ a b) SLet = case substSubstE Zero c LeZero (cohRepl k0 e0) (termRepl a) b of
     Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) a of
         Refl -> SLet
-stepSubst _ c k0 e0 (EFix t e) SFix = case substSubstE Zero c LeZero (cohRepl k0 e0) (termRepl (EFix t e)) e of
+stepSubst _ c k0 e0 _ (EFix t e) SFix = case substSubstE Zero c LeZero (cohRepl k0 e0) (termRepl (EFix t e)) e of
     Refl -> SFix
-stepSubst _ _ _ _ (EVar _) st = case st of {}
-stepSubst _ _ _ _ (ELam _ _) st = case st of {}
-stepSubst _ _ _ _ (ELamR _ _) st = case st of {}
-stepSubst _ _ _ _ (ETLam _ _) st = case st of {}
-stepSubst _ _ _ _ (ECoLam _ _ _) st = case st of {}
-stepSubst _ _ _ _ (ECon _ _ _ _ _ _) st = case st of {}
-stepSubst _ _ _ _ (ETy _) st = case st of {}
-stepSubst _ _ _ _ (EAbsurd _ _) st = case st of {}
+stepSubst _ _ _ _ _ (EVar _) st = case st of {}
+stepSubst _ _ _ _ _ (ELam _ _) st = case st of {}
+stepSubst _ _ _ _ _ (ELamR _ _) st = case st of {}
+stepSubst _ _ _ _ _ (ETLam _ _) st = case st of {}
+stepSubst _ _ _ _ _ (ECoLam _ _ _) st = case st of {}
+stepSubst _ _ _ _ _ (ECon _ _ _ _ _ _) st = case st of {}
+stepSubst _ _ _ _ _ (ETy _) st = case st of {}
+stepSubst _ _ _ _ _ (EAbsurd _ _) st = case st of {}
 
 -- | The beta steps of 'stepSubst'.
 betaSubst ::
@@ -1055,26 +1135,30 @@ betaSubst _ _ _ (EAbsurd _ _) _ ev = case ev of {}
 -- | The beta step of 'stepSubst' for a type application.
 tbetaSubst ::
     forall sig e'.
-    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (f :: Expr) (t :: Ty) ->
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (f :: Expr) (t :: Ty) ->
     TAppBeta f t e' ->
     Step sig (substE c (cohRepl k0 e0) (ETApp f t)) (substE c (cohRepl k0 e0) e')
-tbetaSubst c k0 e0 (ETLam _ b) t ATBeta = case substSubstE Zero c LeZero (cohRepl k0 e0) (typeRepl t) b of
-    Refl -> STBeta
-tbetaSubst _ _ _ (EVar _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ELam _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ELamR _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (EApp _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ETApp _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ECoLam _ _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ECoApp _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ECast _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ECon _ _ _ _ _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ECase _ _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ELet _ _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (EFix _ _) _ ev = case ev of {}
-tbetaSubst _ _ _ (ETy _) _ ev = case ev of {}
-tbetaSubst _ _ _ (EAbsurd _ _) _ ev = case ev of {}
+tbetaSubst c k0 e0 ur (ETLam _ b) t ATBeta = case substSubstE Zero c LeZero (cohRepl k0 e0) (typeRepl t) b of
+    Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
+        Refl -> case substUnreflect c k0 e0 t ur of
+            Refl -> STBeta
+tbetaSubst _ _ _ _ (EVar _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ELam _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ELamR _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (EApp _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ETApp _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ECoLam _ _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ECoApp _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ECast _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ECon _ _ _ _ _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ECase _ _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ELet _ _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (EFix _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ETy _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (EAbsurd _ _) _ ev = case ev of {}
 
 -- | The beta step of 'stepSubst' for a coercion application.
 cobetaSubst ::

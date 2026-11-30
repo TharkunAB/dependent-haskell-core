@@ -45,6 +45,8 @@ module DHCore.Dep.Syntax (
     substEs (..),
     reflect (..),
     reflects (..),
+    unreflect (..),
+    unreflects (..),
     junkTy (..),
     junkCo (..),
     junkE (..),
@@ -124,12 +126,35 @@ without a scoping premise.
 A substitution keeps canonical forms, @substTy c s (reflect e) = reflect
 (substE c s e)@, when its replacements are coherent: the type replacement
 is the 'reflect' of the expression replacement. 'termRepl' is coherent by
-definition. A type or a coercion variable has no expression, so its
-expression replacement is 'ETy' of its type replacement ('typeRepl',
-'coerRepl'), and @reflect (ETy t) = t@. 'ETy' has no typing rule, so it
+definition. A type variable can occur in the expressions of types (Note
+[Type variables in expressions]), so its expression replacement is the
+canonical expression of its type ('unreflect'), and its type replacement is
+the 'reflect' of that expression ('typeRepl'). A coercion variable has no
+expression, so its expression replacement is 'ETy' of its type replacement
+('coerRepl'), and @reflect (ETy t) = t@. 'ETy' has no typing rule, so it
 does not occur in a well-typed result. Thus every substitution of the
-kernel is coherent, and the step relation is stable under substitution
-without a typing argument.
+kernel is coherent, and the step relation is stable under substitution.
+The step of a type application needs one more fact: the substituted
+expression @e0@ is the canonical expression of its type form, @unreflect
+(reflect e0) = e0@ ('stepSubst' in "DHCore.Dep.StepLemmas").
+-}
+
+{- Note [Type variables in expressions]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A call in a type can have an erased variable as an argument: in
+@forall n m. Tag (plus n m)@, the type is 'TTm' of a call whose arguments
+are 'EVar' of the type variables @n@ and @m@. In Pico (Eisenberg's thesis,
+section 5.3), a type and the premises of a coercion are checked in
+@Rel(Γ)@, where every variable is relevant. When @f \@t@ instantiates such a
+variable, the kernel type of the result must be the translation of the
+instantiated GHC type, so the expression replacement of a type variable is
+the canonical expression of the type: 'unreflect' gives a variable for a
+variable, a constructor for a promoted constructor, and the expression of a
+'TTm'. A type that has no expression gives 'ETy'.
+
+For a type in canonical form ('reflect' gives each 'TTm' back),
+@reflect (unreflect t) = t@. A kinded type is canonical, because the rule
+for 'TTm' needs @reflect e = TTm e@.
 -}
 
 {- | Kinds: the kind of types, and the kind of the values of an index
@@ -269,11 +294,13 @@ shiftRepl c (Repl t k e) = Repl (shiftTy c t) (shiftCo c k) (shiftE c e)
 substRepl :: Nat -> Repl -> Repl -> Repl
 substRepl c s (Repl t k e) = Repl (substTy c s t) (substCo c s k) (substE c s e)
 
-{- | The replacements for a type variable: the type, and junk values for the
-other positions (written out, see repros/ConstantInRhsNotCertified).
+{- | The replacements for a type variable: the canonical expression of the
+type, its 'reflect' at type positions, and a junk coercion (written out, see
+repros/ConstantInRhsNotCertified). It is @cohRepl junkCo (unreflect t)@. See
+Note [Type variables in expressions].
 -}
 typeRepl :: Ty -> Repl
-typeRepl t = Repl t (CoRefl (TCon Zero [])) (ETy t)
+typeRepl t = Repl (reflect (unreflect t)) (CoRefl (TCon Zero [])) (unreflect t)
 
 {- | Coherent replacements: the 'reflect' of an expression at type
 positions. 'termRepl', 'typeRepl' and 'coerRepl' have this form, by
@@ -336,11 +363,12 @@ substTys _ _ [] = []
 substTys c s (t : ts) = substTy c s t : substTys c s ts
 
 {- | Instantiate the bound type variable of a body: @instTy b s@ is @b@
-with the type @s@ for index 0. A caller of 'substTy' and 'substTys' in this
-module, so that GHC certifies them (repros/UncalledNotCertified).
+with the type @s@ for index 0, with the replacements of 'typeRepl'. A caller
+of 'substTy' and 'substTys' in this module, so that GHC certifies them
+(repros/UncalledNotCertified).
 -}
 instTy :: Ty -> Ty -> Ty
-instTy b t = substTy Zero (Repl t (CoRefl (TCon Zero [])) (ETy t)) b
+instTy b t = substTy Zero (Repl (reflect (unreflect t)) (CoRefl (TCon Zero [])) (unreflect t)) b
 
 {- | Remove the bound variable of a body that does not mention it. The
 replacements are junk; see the rules 'DHCore.Dep.Typing.TyLam' and
@@ -505,6 +533,26 @@ reflectCon d i [] [] (k : kos) es = TTm (ECon d i [] [] (k : kos) es)
 reflects :: List Expr -> List Ty
 reflects [] = []
 reflects (e : es) = reflect e : reflects es
+
+{- | The canonical expression of a type: a variable for a variable, a vanilla
+constructor for a promoted constructor, and the expression of a 'TTm'. A
+type without an expression gives 'ETy'. See Note [Type variables in
+expressions].
+-}
+unreflect :: Ty -> Expr
+unreflect (TVar x) = EVar x
+unreflect (TPro d i ts) = ECon d i [] [] [] (unreflects ts)
+unreflect (TTm e) = e
+unreflect (TArr a b) = ETy (TArr a b)
+unreflect (TAll k b) = ETy (TAll k b)
+unreflect (TPi a b) = ETy (TPi a b)
+unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
+unreflect (TCon d ts) = ETy (TCon d ts)
+
+-- | 'unreflect' on each type of a list.
+unreflects :: List Ty -> List Expr
+unreflects [] = []
+unreflects (t : ts) = unreflect t : unreflects ts
 
 {- | A replacement for a position that the substituted variable cannot have.
 See Note [Substitution with three replacements].

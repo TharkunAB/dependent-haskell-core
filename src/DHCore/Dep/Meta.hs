@@ -11,6 +11,8 @@ and the types of the alternatives of a retained match.
 -}
 module DHCore.Dep.Meta (
     reflectKind (..),
+    kindedCanon (..),
+    typedCanon (..),
     substTysSnoc (..),
     appendNil (..),
     appendSnoc (..),
@@ -47,23 +49,83 @@ reflectKind _ _ (EVar _) (TyVar l) idx = KVarO l idx
 reflectKind _ _ (EVar _) (TyVarR l) idx = KVarR l idx
 reflectKind sig g (ECon _ _ [] [] [] es) (TyCon ld lc KArgsNil KArgsNil EqArgsNil args) idx = case idxConsOf idx ld of
     IdxConsOf flags ic -> KPro ld lc (reflectsKind sig g es flags (idxFieldsAt ic lc) args)
-reflectKind _ _ (ECon _ _ (_ : _) _ _ _) de idx = KTm de idx
-reflectKind _ _ (ECon _ _ [] (_ : _) _ _) de idx = KTm de idx
-reflectKind _ _ (ECon _ _ [] [] (_ : _) _) de idx = KTm de idx
-reflectKind _ _ (EAbsurd _ _) de idx = KTm de idx
-reflectKind _ _ (ELam _ _) de idx = KTm de idx
-reflectKind _ _ (ELamR _ _) de idx = KTm de idx
-reflectKind _ _ (EApp _ _) de idx = KTm de idx
-reflectKind _ _ (ETLam _ _) de idx = KTm de idx
-reflectKind _ _ (ETApp _ _) de idx = KTm de idx
-reflectKind _ _ (ECoLam _ _ _) de idx = KTm de idx
-reflectKind _ _ (ECoApp _ _) de idx = KTm de idx
-reflectKind _ _ (ECast _ _) de idx = KTm de idx
-reflectKind _ _ (ECase _ _ _) de idx = KTm de idx
-reflectKind _ _ (ECaseR _ _ _ _ _) de idx = KTm de idx
-reflectKind _ _ (ELet _ _ _) de idx = KTm de idx
-reflectKind _ _ (EFix _ _) de idx = KTm de idx
+reflectKind _ _ (ECon _ _ (_ : _) _ _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ECon _ _ [] (_ : _) _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ECon _ _ [] [] (_ : _) _) de idx = KTm de idx Refl
+reflectKind _ _ (EAbsurd _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ELam _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ELamR _ _) de idx = KTm de idx Refl
+reflectKind _ _ (EApp _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ETLam _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ETApp _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ECoLam _ _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ECoApp _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ECast _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ECase _ _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ECaseR _ _ _ _ _) de idx = KTm de idx Refl
+reflectKind _ _ (ELet _ _ _) de idx = KTm de idx Refl
+reflectKind _ _ (EFix _ _) de idx = KTm de idx Refl
 reflectKind _ _ (ETy _) de _ = case de of {}
+
+{- | A kinded type is canonical: it is the type form of its canonical
+expression. See Note [Type variables in expressions] in "DHCore.Dep.Syntax".
+-}
+kindedCanon :: foreach (t :: Ty) -> HasKind sig g t k -> reflect (unreflect t) :~: t
+kindedCanon (TVar _) _ = Refl
+kindedCanon (TPro _ _ ts) (KPro _ _ kfs) = case kindedCanons ts kfs of
+    Refl -> Refl
+kindedCanon (TTm _) (KTm _ _ eq) = eq
+kindedCanon (TArr _ _) _ = Refl
+kindedCanon (TAll _ _) _ = Refl
+kindedCanon (TPi _ _) _ = Refl
+kindedCanon (TCoArr _ _ _) _ = Refl
+kindedCanon (TCon _ _) _ = Refl
+
+-- | 'kindedCanon' on the index terms of a promoted constructor.
+kindedCanons :: foreach (ts :: List Ty) -> KFields sig g ts fs -> reflects (unreflects ts) :~: ts
+kindedCanons [] KFieldsNil = Refl
+kindedCanons (t : ts) (KFieldsCons k kfs) = case kindedCanon t k of
+    Refl -> case kindedCanons ts kfs of
+        Refl -> Refl
+
+{- | A typed expression is the canonical expression of its type form: it is
+not 'ETy', and neither is a field of a vanilla constructor.
+-}
+typedCanon :: foreach (e :: Expr) -> HasType sig g e a -> unreflect (reflect e) :~: e
+typedCanon (EVar _) _ = Refl
+typedCanon (ECon d i ts xs kos es) (TyCon _ _ _ _ _ args) = typedCanonCon d i ts xs kos es args
+typedCanon (ELam _ _) _ = Refl
+typedCanon (ELamR _ _) _ = Refl
+typedCanon (EApp _ _) _ = Refl
+typedCanon (ETLam _ _) _ = Refl
+typedCanon (ETApp _ _) _ = Refl
+typedCanon (ECoLam _ _ _) _ = Refl
+typedCanon (ECoApp _ _) _ = Refl
+typedCanon (ECast _ _) _ = Refl
+typedCanon (ECase _ _ _) _ = Refl
+typedCanon (ECaseR _ _ _ _ _) _ = Refl
+typedCanon (ELet _ _ _) _ = Refl
+typedCanon (EFix _ _) _ = Refl
+typedCanon (ETy _) d = case d of {}
+typedCanon (EAbsurd _ _) _ = Refl
+
+-- | 'typedCanon' for a constructor.
+typedCanonCon ::
+    foreach (d :: Nat) (i :: Nat) (ts :: List Ty) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    ArgsOk sig g es fs ->
+    unreflect (reflectCon d i ts xs kos es) :~: ECon d i ts xs kos es
+typedCanonCon _ _ [] [] [] es args = case typedCanons es args of
+    Refl -> Refl
+typedCanonCon _ _ (_ : _) _ _ _ _ = Refl
+typedCanonCon _ _ [] (_ : _) _ _ _ = Refl
+typedCanonCon _ _ [] [] (_ : _) _ _ = Refl
+
+-- | 'typedCanon' on the fields of a constructor.
+typedCanons :: foreach (es :: List Expr) -> ArgsOk sig g es fs -> unreflects (reflects es) :~: es
+typedCanons [] ArgsNil = Refl
+typedCanons (e : es) (ArgsCons d ds) = case typedCanon e d of
+    Refl -> case typedCanons es ds of
+        Refl -> Refl
 
 -- | 'reflectKind' on the fields of a constructor of an index datatype.
 reflectsKind ::
@@ -234,12 +296,13 @@ applyGAlt ::
     HasType sig g (applyArgs (applyCos (applyTys alt xs) kos) es) r
 applyGAlt alt [] [] eqs fs env r dalt KArgsNil kos' Refl dks args = case appendNil env of
     Refl -> applyEqs alt kos' eqs fs env r dalt dks args
-applyGAlt alt (x : xs) (_ : xks) eqs fs env r dalt (KArgsCons kx kxs) kos' Refl dks args =
-    case substGAltTy Zero (typeRepl x) xks eqs fs (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
-        Refl -> case substTysSnoc Zero (typeRepl x) (shiftTys Zero env) (TVar Zero) of
-            Refl -> case substShiftTys Zero (typeRepl x) env of
-                Refl -> case substShiftTy Zero (typeRepl x) r of
-                    Refl -> case appendSnoc env x xs of
-                        Refl -> applyGAlt (ETApp alt x) xs xks eqs fs (snocTy env x) r (TyTApp dalt kx) kxs kos' Refl dks args
+applyGAlt alt (x : xs) (_ : xks) eqs fs env r dalt (KArgsCons kx kxs) kos' Refl dks args = case kindedCanon x kx of
+    Refl ->
+        case substGAltTy Zero (typeRepl x) xks eqs fs (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
+            Refl -> case substTysSnoc Zero (typeRepl x) (shiftTys Zero env) (TVar Zero) of
+                Refl -> case substShiftTys Zero (typeRepl x) env of
+                    Refl -> case substShiftTy Zero (typeRepl x) r of
+                        Refl -> case appendSnoc env x xs of
+                            Refl -> applyGAlt (ETApp alt x) xs xks eqs fs (snocTy env x) r (TyTApp dalt kx) kxs kos' Refl dks args
 applyGAlt _ [] (_ : _) _ _ _ _ _ ka _ _ _ _ = case ka of {}
 applyGAlt _ (_ : _) [] _ _ _ _ _ ka _ _ _ _ = case ka of {}
