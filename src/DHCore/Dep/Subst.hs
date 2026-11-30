@@ -169,8 +169,6 @@ relSub g g' sub = case sub of
                     IsKE k e -> case relSubstEntry c0 (cohRepl k e) b of
                         Refl -> case relShiftEntry @Zero h of
                             Refl -> SS (IsNat c0) (relHit (shiftEntry Zero h) (b' : g0') hit) (relSub g0 g0' sub')
-            [] -> case sub of {}
-        [] -> case sub of {}
 
 -- | The derivation of the replacement at the level of a substitution.
 hitOf :: SubstAt sig c g g' k0 e0 h -> Hit sig g' k0 e0 h

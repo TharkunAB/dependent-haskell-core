@@ -240,7 +240,6 @@ insertRel g ins = case ins of
     InsS (ins' :: Insert c0 en g0 g0') -> case g of
         b : g1 -> case relShiftEntry @c0 b of
             Refl -> InsS (insertRel g1 ins')
-        [] -> case ins of {}
 
 {- | @Relax g g'@: @g'@ is @g@ with some type variables of index kinds in
 their relevant form. A derivation in @g@ holds in @g'@ ('relWk' in
