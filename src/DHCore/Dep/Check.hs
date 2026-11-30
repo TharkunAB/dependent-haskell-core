@@ -32,10 +32,10 @@ module DHCore.Dep.Check (
     checkClosed (..),
 ) where
 
-import DHCore.Dep.Ends (coRight)
+import DHCore.Dep.Ends (coRight, pushEsOrd (..))
 import DHCore.Dep.Eq
 import DHCore.Dep.Fresh (freshDecTy, neqDec)
-import DHCore.Dep.Sig (conSlots, galtTy (..), slotOrder (..))
+import DHCore.Dep.Sig (conSlots, envTys (..), galtTy (..), slotOrder (..))
 import DHCore.Dep.Step
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -143,6 +143,7 @@ slotsFlag _ [] = True
 slotsFlag fl (SField f : slots) = andB (fieldFlag fl f) (slotsFlag fl slots)
 slotsFlag _ (SEx _ : _) = False
 slotsFlag _ (SEq _ : _) = False
+slotsFlag _ (SRField _ : _) = False
 
 -- | The flag of a declaration, from the flags of its field datatypes.
 declFlag :: List Bool -> Decl -> Bool
@@ -227,6 +228,7 @@ idxSlotsCheck sig fl (SField f : slots) = case idxSlotsCheck sig fl slots of
     Nothing -> Nothing
 idxSlotsCheck _ _ (SEx _ : _) = Nothing
 idxSlotsCheck _ _ (SEq _ : _) = Nothing
+idxSlotsCheck _ _ (SRField _ : _) = Nothing
 
 -- | Check that each constructor has index fields.
 idxConsCheck :: foreach (sig :: Sig) (fl :: List Bool) (cs :: List Con) -> Maybe (IdxCons sig fl cs)
@@ -495,6 +497,7 @@ fieldsOfCheck (SField f : slots) = case fieldsOfCheck slots of
     Nothing -> Nothing
 fieldsOfCheck (SEx _ : _) = Nothing
 fieldsOfCheck (SEq _ : _) = Nothing
+fieldsOfCheck (SRField _ : _) = Nothing
 
 -- | The kind of a dependent function type.
 piKind ::
@@ -731,7 +734,7 @@ pushTo ::
     Maybe (Stepped sig (ECast (ECon d j ts ord xs kos es) co))
 pushTo d j ord xs kos es co (TCon d' ts') eq = case decEqNat d d' of
     Yes Refl -> case eq of
-        Refl -> Just (Stepped (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es) (pushEsOrd ord j co xs Zero kos es)) (SPush Refl))
+        Refl -> Just (Stepped (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es)) (SPush Refl))
     No _ -> Nothing
 pushTo _ _ _ _ _ _ _ (TVar _) _ = Nothing
 pushTo _ _ _ _ _ _ _ (TArr _ _) _ = Nothing
@@ -787,8 +790,8 @@ coSynth sig fls g (CoNth k co) = case coSynth sig fls g co of
 coSynth sig fls g (CoCall f kos) = case coArgsSynth sig fls g kos of
     Just (CoArgsSynth ts1 ts2 ks) -> Just (CoSynth (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2))) (CCall ks))
     Nothing -> Nothing
-coSynth sig fls g (CoField j k xs co) = case coSynth sig fls g co of
-    Just (CoSynth t1 t2 dco) -> fieldSynth sig j k xs t1 t2 dco
+coSynth sig fls g (CoField j k xs kos es co) = case coSynth sig fls g co of
+    Just (CoSynth t1 t2 dco) -> fieldSynth sig fls j k xs kos es co g t1 t2 dco
     Nothing -> Nothing
 
 -- | The types of a decomposition: the arguments at a position.
@@ -807,28 +810,33 @@ nthSynth _ _ _ _ = Nothing
 
 -- | The types of a field coercion: the field type at the two arguments.
 fieldSynth ::
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (sig :: Sig) ->
+    Flags sig ->
+    foreach (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (g :: List Entry) (t1 :: Ty) (t2 :: Ty) ->
     CoHas sig g co t1 t2 ->
-    Maybe (CoSynth sig g (CoField j k xs co))
-fieldSynth sig j k xs (TCon d1 ts1) (TCon d2 ts2) dco = case decEqNat d1 d2 of
+    Maybe (CoSynth sig g (CoField j k xs kos es co))
+fieldSynth sig fls j k xs kos es co g (TCon d1 ts1) (TCon d2 ts2) dco = case decEqNat d1 d2 of
     Yes Refl -> case lookupAt sig d1 of
         Just (Found decl ld) -> case decl of
             MkDecl _ cs -> case lookupAt cs j of
-                Just (Found con lc) -> case lookupAt (conSlots con) k of
-                    Just (Found f lf) -> case foFieldDec f of
-                        Just fo ->
-                            Just
-                                ( CoSynth
-                                    (substParams (appendTys ts1 xs) f)
-                                    (substParams (appendTys ts2 xs) f)
-                                    (CField dco ld lc lf fo)
-                                )
+                Just (Found con lc) -> case con of
+                    MkCon slots -> case lookupAt (conSlots con) k of
+                        Just (Found f lf) -> case foFieldDec f of
+                            Just fo -> case checkSlots sig fls g slots xs kos es ts1 of
+                                Just ok ->
+                                    Just
+                                        ( CoSynth
+                                            (substParams (appendTys ts1 (envTys slots xs es)) f)
+                                            (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
+                                            (CField dco ld lc lf fo ok)
+                                        )
+                                Nothing -> Nothing
+                            Nothing -> Nothing
                         Nothing -> Nothing
-                    Nothing -> Nothing
                 Nothing -> Nothing
         Nothing -> Nothing
     No _ -> Nothing
-fieldSynth _ _ _ _ _ _ _ = Nothing
+fieldSynth _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | A list of coercions with their types.
 data CoArgsSynth (sig :: Sig) (g :: List Entry) (kos :: List Co) where
@@ -1108,6 +1116,14 @@ wfSlots sig fls ps (SField f : slots) = case checkKind sig fls ps f KType of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
+wfSlots sig fls ps (SRField (TCon d []) : slots) = case idxDecl fls d of
+    Just idx -> case checkKind sig fls ps (TCon d []) KType of
+        Just k -> case wfSlots sig fls (snocEntry ps (ERet (TCon d []))) slots of
+            Just ws -> Just (WfSlotsFieldR idx k (FoCon FoNil) ws)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+wfSlots _ _ _ (SRField _ : _) = Nothing
 
 -- | Check the kinds of the parameters of a declaration.
 wfKinds :: Flags sig -> foreach (ks :: List Kind) -> Maybe (WfKinds sig ks)
@@ -1142,6 +1158,11 @@ checkSlots sig fls g (SEq (MkEqn l rt) : slots) xs (k : kos) es env = case coSyn
 checkSlots sig fls g (SField f : slots) xs kos (e : es) env = case check sig fls g e (substParams env f) of
     Just d -> case checkSlots sig fls g slots xs kos es env of
         Just rest -> Just (SlotsField d rest)
+        Nothing -> Nothing
+    Nothing -> Nothing
+checkSlots sig fls g (SRField (TCon d []) : slots) xs kos (e : es) env = case check sig fls g e (TCon d []) of
+    Just de -> case checkSlots sig fls g slots xs kos es (snocTy env (reflect e)) of
+        Just rest -> Just (SlotsFieldR de rest)
         Nothing -> Nothing
     Nothing -> Nothing
 checkSlots _ _ _ _ _ _ _ _ = Nothing

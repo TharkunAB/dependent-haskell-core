@@ -26,12 +26,13 @@ module DHCore.Dep.Subst (
 
 import DHCore.Arith (Le (..), thickEq)
 import DHCore.Dep.Context
+import DHCore.Dep.Ends (pushEsOrd (..))
 import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, substTysSnoc, typedCanon, unreflectTyping)
 import DHCore.Dep.Rel (relWk, relWkCo, relWkKind)
-import DHCore.Dep.Sig (fieldsOfUnique)
-import DHCore.Dep.StepLemmas (shiftCohRepl, shiftUnreflect, stepSubst, substAppendTys, substCall, substCanonTm, substCohRepl, substParamsListU, substParamsU, substReflect, substUnreflect)
+import DHCore.Dep.Sig (envTys (..), fieldsOfUnique, slotOrder (..))
+import DHCore.Dep.StepLemmas (shiftCohRepl, shiftUnreflect, stepSubst, substAppendTys, substCall, substCanonTm, substCohRepl, substEnvTys, substParamsListU, substParamsU, substPushEsOrd, substReflect, substUnreflect)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
@@ -486,15 +487,22 @@ coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks) = case coEndsArgs sig g k
     IsTys2 ts1 ts2 Refl Refl -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
         Refl -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
             Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks)
-coSubst sig c g g' k0 e0 (CoField _ _ xs co) sub (CField k ld lc lf fo) = case coEnds sig g co k of
+coSubst sig c g g' k0 e0 (CoField j _ xs kos es co) sub (CField k ld lc lf fo ok) = case coEnds sig g co k of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of
             IsTys ts2 Refl -> case fieldVal sig ld lc lf of
-                IsTy f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 xs) f of
-                    Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 xs) f of
-                        Refl -> case substAppendTys c (cohRepl k0 e0) ts1 xs of
-                            Refl -> case substAppendTys c (cohRepl k0 e0) ts2 xs of
-                                Refl -> CField (coSubst sig c g g' k0 e0 co sub k) ld lc lf fo
+                IsTy f -> case lookupVal sig ld of
+                    Got decl Refl -> case decl of
+                        MkDecl _ cs' -> case lookupVal cs' lc of
+                            Got con Refl -> case con of
+                                MkCon slots -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
+                                    Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f of
+                                        Refl -> case substAppendTys c (cohRepl k0 e0) ts1 (envTys slots xs es) of
+                                            Refl -> case substAppendTys c (cohRepl k0 e0) ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)) of
+                                                Refl -> case substEnvTys c k0 e0 slots xs es of
+                                                    Refl -> case substPushEsOrd c (cohRepl k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
+                                                        Refl -> case substEnvTys c k0 e0 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
+                                                            Refl -> CField (coSubst sig c g g' k0 e0 co sub k) ld lc lf fo (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts1 sub ok)
 
 -- | 'coSubst' on each coercion of a list.
 coArgsSubst ::
@@ -734,6 +742,7 @@ slotsOkSubst sig c g g' k0 e0 (s0 : slots) xs kos es env sub ok = case s0 of
     SEx k0' -> slotsSubstEx sig c g g' k0 e0 k0' slots xs kos es env sub ok
     SEq (MkEqn l0 rt0) -> slotsSubstEq sig c g g' k0 e0 l0 rt0 slots xs kos es env sub ok
     SField f0 -> slotsSubstField sig c g g' k0 e0 f0 slots xs kos es env sub ok
+    SRField f0 -> slotsSubstFieldR sig c g g' k0 e0 f0 slots xs kos es env sub ok
 
 -- | 'slotsOkSubst' at an existential slot.
 slotsSubstEx ::
@@ -771,6 +780,19 @@ slotsSubstField ::
 slotsSubstField sig c g g' k0 e0 f slots xs kos (e : es) env sub (SlotsField de rest) =
     case substParamsU c (cohRepl k0 e0) env f of
         Refl -> SlotsField (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
+
+-- | 'slotsOkSubst' at a retained field slot.
+slotsSubstFieldR ::
+    forall h.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) ->
+    foreach (f :: Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) ->
+    SubstAt sig c g g' k0 e0 h ->
+    SlotsOk sig g (SRField f : slots) xs kos es env ->
+    SlotsOk sig g' (SRField f : slots) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es) (substTys c (cohRepl k0 e0) env)
+slotsSubstFieldR sig c g g' k0 e0 _ slots xs kos (e : es) env sub (SlotsFieldR de rest) =
+    case substTysSnoc c (cohRepl k0 e0) env (reflect e) of
+        Refl -> case substReflect c k0 e0 e of
+            Refl -> SlotsFieldR (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (snocTy env (reflect e)) sub rest)
 
 -- | A substitution keeps two types with different heads apart.
 apartSubst :: foreach (c :: Nat) (s :: Repl) -> Apart t1 t2 -> Apart (substTy c s t1) (substTy c s t2)

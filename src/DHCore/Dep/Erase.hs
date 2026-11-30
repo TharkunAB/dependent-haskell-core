@@ -466,36 +466,36 @@ eraseLookup [] l = case l of {}
 
 -- | The pushed coercions at no coercions are no coercions.
 pushKosOrdNil ::
-    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (es :: List Expr) ->
-    pushKosOrd ord j co xs k [] es :~: []
-pushKosOrdNil [] _ _ _ _ _ = Refl
-pushKosOrdNil (TagTy : ord) j co xs k es = pushKosOrdNil ord j co xs k es
-pushKosOrdNil (TagCo : ord) j co xs k es = pushKosOrdNil ord j co xs (Succ (Succ k)) es
-pushKosOrdNil (TagTm : ord) j co xs k (_ : es) = pushKosOrdNil ord j co xs (Succ k) es
-pushKosOrdNil (TagTm : ord) j co xs k [] = pushKosOrdNil ord j co xs (Succ k) []
+    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    pushKosOrd ord j co xs k [] es kos0 es0 :~: []
+pushKosOrdNil [] _ _ _ _ _ _ _ = Refl
+pushKosOrdNil (TagTy : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs k es kos0 es0
+pushKosOrdNil (TagCo : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs (Succ (Succ k)) es kos0 es0
+pushKosOrdNil (TagTm : ord) j co xs k (_ : es) kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
+pushKosOrdNil (TagTm : ord) j co xs k [] kos0 es0 = pushKosOrdNil ord j co xs (Succ k) [] kos0 es0
 
 -- | The pushed fields at no fields are no fields.
 pushEsOrdNil ::
-    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) ->
-    pushEsOrd ord j co xs k kos [] :~: []
-pushEsOrdNil [] _ _ _ _ _ = Refl
-pushEsOrdNil (TagTy : ord) j co xs k kos = pushEsOrdNil ord j co xs k kos
-pushEsOrdNil (TagCo : ord) j co xs k (_ : kos) = pushEsOrdNil ord j co xs (Succ (Succ k)) kos
-pushEsOrdNil (TagCo : ord) j co xs k [] = pushEsOrdNil ord j co xs (Succ (Succ k)) []
-pushEsOrdNil (TagTm : ord) j co xs k kos = pushEsOrdNil ord j co xs (Succ k) kos
+    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (kos0 :: List Co) (es0 :: List Expr) ->
+    pushEsOrd ord j co xs k kos [] kos0 es0 :~: []
+pushEsOrdNil [] _ _ _ _ _ _ _ = Refl
+pushEsOrdNil (TagTy : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs k kos kos0 es0
+pushEsOrdNil (TagCo : ord) j co xs k (_ : kos) kos0 es0 = pushEsOrdNil ord j co xs (Succ (Succ k)) kos kos0 es0
+pushEsOrdNil (TagCo : ord) j co xs k [] kos0 es0 = pushEsOrdNil ord j co xs (Succ (Succ k)) [] kos0 es0
+pushEsOrdNil (TagTm : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
 
 -- | The pushed arguments of a constructor are parallel steps of its arguments.
 parsConArgsUOrdPush ::
-    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xsAll :: List Ty) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    Pars (conArgsUOrd ord xs kos es) (conArgsUOrd ord xs (pushKosOrd ord j co xsAll k kos es) (pushEsOrd ord j co xsAll k kos es))
-parsConArgsUOrdPush [] _ _ _ _ _ _ _ = PNil
-parsConArgsUOrdPush (TagTy : ord) j co xsAll (x : xs) k kos es = PCons (parRefl (eraseTy x)) (parsConArgsUOrdPush ord j co xsAll xs k kos es)
-parsConArgsUOrdPush (TagTy : _) _ _ _ [] _ _ _ = PNil
-parsConArgsUOrdPush (TagCo : ord) j co xsAll xs k (_ : kos) es = PCons (parRefl (UNode Zero Zero [])) (parsConArgsUOrdPush ord j co xsAll xs (Succ (Succ k)) kos es)
-parsConArgsUOrdPush (TagCo : ord) j co xsAll xs k [] es = case pushKosOrdNil ord j co xsAll (Succ (Succ k)) es of
+    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
+    Pars (conArgsUOrd ord xs kos es) (conArgsUOrd ord xs (pushKosOrd ord j co xsAll k kos es kosAll esAll) (pushEsOrd ord j co xsAll k kos es kosAll esAll))
+parsConArgsUOrdPush [] _ _ _ _ _ _ _ _ _ = PNil
+parsConArgsUOrdPush (TagTy : ord) j co xsAll kosAll esAll (x : xs) k kos es = PCons (parRefl (eraseTy x)) (parsConArgsUOrdPush ord j co xsAll kosAll esAll xs k kos es)
+parsConArgsUOrdPush (TagTy : _) _ _ _ _ _ [] _ _ _ = PNil
+parsConArgsUOrdPush (TagCo : ord) j co xsAll kosAll esAll xs k (_ : kos) es = PCons (parRefl (UNode Zero Zero [])) (parsConArgsUOrdPush ord j co xsAll kosAll esAll xs (Succ (Succ k)) kos es)
+parsConArgsUOrdPush (TagCo : ord) j co xsAll kosAll esAll xs k [] es = case pushKosOrdNil ord j co xsAll (Succ (Succ k)) es kosAll esAll of
     Refl -> PNil
-parsConArgsUOrdPush (TagTm : ord) j co xsAll xs k kos (e : es) = PCons (parRefl (eraseE e)) (parsConArgsUOrdPush ord j co xsAll xs (Succ k) kos es)
-parsConArgsUOrdPush (TagTm : ord) j co xsAll xs k kos [] = case pushEsOrdNil ord j co xsAll (Succ k) kos of
+parsConArgsUOrdPush (TagTm : ord) j co xsAll kosAll esAll xs k kos (e : es) = PCons (parRefl (eraseE e)) (parsConArgsUOrdPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
+parsConArgsUOrdPush (TagTm : ord) j co xsAll kosAll esAll xs k kos [] = case pushEsOrdNil ord j co xsAll (Succ k) kos kosAll esAll of
     Refl -> PNil
 
 -- | The erasure of the tagged application of an alternative.
@@ -611,7 +611,7 @@ cobetaPar (EAbsurd _ _) _ ev = case ev of {}
 
 -- | The push step of 'stepPar': the erasure does not change.
 pushPar :: forall e'. foreach (sig :: Sig) (e :: Expr) (co :: Co) -> CastPush sig e co e' -> Par (eraseE (ECast e co)) (eraseE e')
-pushPar _ (ECon d j _ ord xs kos es) co (APush _) = PCon (parsConArgsUOrdPush ord j co xs xs Zero kos es)
+pushPar _ (ECon d j _ ord xs kos es) co (APush _) = PCon (parsConArgsUOrdPush ord j co xs kos es xs Zero kos es)
 pushPar _ (EVar _) _ ev = case ev of {}
 pushPar _ (ELam _ _) _ ev = case ev of {}
 pushPar _ (ELamR _ _) _ ev = case ev of {}

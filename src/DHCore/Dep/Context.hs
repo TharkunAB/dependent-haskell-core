@@ -55,12 +55,16 @@ module DHCore.Dep.Context (
     IdxFieldsOf (..),
     idxFieldsOfAt (..),
     reflectFieldsOk (..),
+    entryKindAt (..),
+    entryKindsParamCtx (..),
+    entryKindsSnoc (..),
     idxField (..),
 ) where
 
 import DHCore.Arith (Le (..))
+import DHCore.Dep.Ends (pushEsOrd (..))
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Sig (conSlots, slotOrder (..))
+import DHCore.Dep.Sig (appendKinds, conSlots, envTys (..), slotOrder (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (shiftVar)
@@ -393,11 +397,18 @@ coEnds sig g (CoNth _ co) (CNthPro c l1 l2) = case coEnds sig g co c of
             IsTys ts2 Refl -> case lookupTyVal ts1 l1 of
                 IsTy t1 -> case lookupTyVal ts2 l2 of
                     IsTy t2 -> IsTy2 t1 t2
-coEnds sig g (CoField _ _ xs co) (CField c ld lc lf _) = case coEnds sig g co c of
+coEnds sig g (CoField j _ xs kos es co) (CField c ld lc lf _ _) = case coEnds sig g co c of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of
             IsTys ts2 Refl -> case fieldVal sig ld lc lf of
-                IsTy f -> IsTy2 (substParams (appendTys ts1 xs) f) (substParams (appendTys ts2 xs) f)
+                IsTy f -> case lookupVal sig ld of
+                    Got decl Refl -> case decl of
+                        MkDecl _ cs' -> case lookupVal cs' lc of
+                            Got con Refl -> case con of
+                                MkCon slots ->
+                                    IsTy2
+                                        (substParams (appendTys ts1 (envTys slots xs es)) f)
+                                        (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
 
 -- | A retained copy of two erased lists of types.
 type IsTys2 :: List Ty -> List Ty -> Type
@@ -542,6 +553,53 @@ idxFieldsOfAt IdxConsNil lc = case lc of {}
 idxFieldsOfAt (IdxConsCons fo fs _) Here = IdxFieldsOf fo fs
 idxFieldsOfAt (IdxConsCons _ _ ic) (There lc) = idxFieldsOfAt ic lc
 
+-- | A shift keeps the kind of an entry.
+entryKindShift :: foreach (c :: Nat) (en :: Entry) -> entryKind (shiftEntry c en) :~: entryKind en
+entryKindShift _ (EType _) = Refl
+entryKindShift _ (ETypeR _) = Refl
+entryKindShift _ (ETerm (TCon _ [])) = Refl
+entryKindShift _ (ETerm (TCon _ (_ : _))) = Refl
+entryKindShift _ (ETerm (TVar _)) = Refl
+entryKindShift _ (ETerm (TArr _ _)) = Refl
+entryKindShift _ (ETerm (TAll _ _)) = Refl
+entryKindShift _ (ETerm (TPi _ _)) = Refl
+entryKindShift _ (ETerm (TCoArr _ _ _)) = Refl
+entryKindShift _ (ETerm (TPro _ _ _)) = Refl
+entryKindShift _ (ETerm (TTm _)) = Refl
+entryKindShift _ (ERet (TCon _ [])) = Refl
+entryKindShift _ (ERet (TCon _ (_ : _))) = Refl
+entryKindShift _ (ERet (TVar _)) = Refl
+entryKindShift _ (ERet (TArr _ _)) = Refl
+entryKindShift _ (ERet (TAll _ _)) = Refl
+entryKindShift _ (ERet (TPi _ _)) = Refl
+entryKindShift _ (ERet (TCoArr _ _ _)) = Refl
+entryKindShift _ (ERet (TPro _ _ _)) = Refl
+entryKindShift _ (ERet (TTm _)) = Refl
+entryKindShift _ (ECoer _ _) = Refl
+
+-- | The kind of the entry at a position is at that position of the entry kinds.
+entryKindAt :: foreach (ps :: List Entry) -> LookupEntry ps x en -> Lookup (entryKinds ps) x (entryKind en)
+entryKindAt (en : _) EHere = case entryKindShift Zero en of
+    Refl -> Here
+entryKindAt (_ : g) (EThere l) = case entryAt g l of
+    IsEntry en' -> case entryKindShift Zero en' of
+        Refl -> There (entryKindAt g l)
+entryKindAt [] l = case l of {}
+
+-- | The entry kinds of a parameter context are its kinds.
+entryKindsParamCtx :: foreach (ks :: List Kind) -> entryKinds (paramCtx ks) :~: ks
+entryKindsParamCtx [] = Refl
+entryKindsParamCtx (_ : ks) = case entryKindsParamCtx ks of
+    Refl -> Refl
+
+-- | The entry kinds of a context with one more entry at the end.
+entryKindsSnoc ::
+    foreach (ps :: List Entry) (en :: Entry) ->
+    entryKinds (snocEntry ps en) :~: appendKinds (entryKinds ps) (entryKind en : [])
+entryKindsSnoc [] _ = Refl
+entryKindsSnoc (_ : ps) en = case entryKindsSnoc ps en of
+    Refl -> Refl
+
 -- | The datatype of a field of an index constructor is an index datatype.
 idxField :: IdxFlags sig fl sig fl -> IdxFields sig fl fs -> Lookup fs k (TCon d' us) -> IdxDecl sig d'
 idxField _ IdxFieldsNil lk = case lk of {}
@@ -561,15 +619,21 @@ reflectFieldsOk [] [] SlotsNil Refl = Refl
 reflectFieldsOk (TagTm : ord) (e : es) (SlotsField _ rest) Refl =
     case reflectFieldsOk ord es rest Refl of
         Refl -> Refl
+reflectFieldsOk (TagTm : ord) (e : es) (SlotsFieldR _ rest) Refl =
+    case reflectFieldsOk ord es rest Refl of
+        Refl -> Refl
 reflectFieldsOk [] (_ : _) ok eq = case ok of
     SlotsField _ _ -> case eq of {}
+    SlotsFieldR _ _ -> case eq of {}
 reflectFieldsOk (TagTy : _) [] ok eq = case ok of
     SlotsNil -> case eq of {}
 reflectFieldsOk (TagTy : _) (_ : _) ok eq = case ok of
     SlotsField _ _ -> case eq of {}
+    SlotsFieldR _ _ -> case eq of {}
 reflectFieldsOk (TagCo : _) [] ok eq = case ok of
     SlotsNil -> case eq of {}
 reflectFieldsOk (TagCo : _) (_ : _) ok eq = case ok of
     SlotsField _ _ -> case eq of {}
+    SlotsFieldR _ _ -> case eq of {}
 reflectFieldsOk (TagTm : _) [] ok eq = case ok of
     SlotsNil -> case eq of {}

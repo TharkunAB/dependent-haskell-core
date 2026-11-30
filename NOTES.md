@@ -318,6 +318,20 @@ slots from the counts of `dataConFullSig`, in its grouped order. When it
 reads the binders in source order from `dcTeleBndrs` (flip 6), the slots
 follow it and `ord` is `slotOrder` of the result.
 
+A retained field slot (`SRField (TCon d [])`) also gets a position. A
+later slot type mentions the field through that position, as in Pico,
+where the telescope binds each retained argument for the types after it.
+The environment of a slot type holds the parameters, the existential
+types and the forms of the retained fields before the slot (`envTys` in
+`DHCore.Dep.Sig`, with `envTysFrom` for the same entries grown one at a
+time). An alternative binds a retained field with `TPi`. `CoField`
+carries the full coercions and fields of its construction and their
+`SlotsOk` derivation, so its right type can use the forms of the pushed
+fields, and the consistency proof gets the form of each retained field
+from its typing (`reflectIdx`). The push is Pico's `build_kpush_co`
+(section 5.9) in this form: each later slot is transported over the
+casts of the earlier fields by its own `CoField` coercion.
+
 ### Omitted alternatives (EAbsurd)
 
 GHC Core allows a `case` without the alternatives that the equations of a
@@ -422,6 +436,11 @@ Pico's application congruence (`Co_AppRel`, `Co_AppIrrel`, section 5.8)
 iterated over the arguments, with a reflexive function. Its completeness
 case needs only the congruence of application in the parallel rewrite
 relation (`joinApply`), and its `Agree` case is two index forms.
+
+The importer refuses a reflexive `Type`-kinded argument of a
+`TyConAppCo` on `T:f` (the binding is reported as SKIP with that
+reason): a shape with no argument form in `CoCall`, whose arguments are
+coercions at index kinds.
 
 The kernel has no `Co_Case` (a congruence for matches) and no general
 lifting through an expression context, because GHC Core does not produce

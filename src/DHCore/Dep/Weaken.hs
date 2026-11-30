@@ -26,10 +26,11 @@ module DHCore.Dep.Weaken (
 
 import DHCore.Arith (Le (..))
 import DHCore.Dep.Context
+import DHCore.Dep.Ends (pushEsOrd (..))
 import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Sig (fieldsOfUnique, galtTy)
-import DHCore.Dep.StepLemmas (shiftAppendTys, shiftCall, shiftCanonTm, shiftCohRepl, shiftParamsListU, shiftParamsU, shiftReflect, shiftUnreflect, stepShift)
+import DHCore.Dep.Sig (envTys (..), fieldsOfUnique, galtTy, slotOrder (..))
+import DHCore.Dep.StepLemmas (shiftAppendTys, shiftCall, shiftCanonTm, shiftCohRepl, shiftEnvTys, shiftParamsListU, shiftParamsU, shiftPushEsOrd, shiftReflect, shiftUnreflect, stepShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -147,15 +148,22 @@ coWk sig c g (CoCall f kos) ins (CCall ks) = case coEndsArgs sig g kos ks of
     IsTys2 ts1 ts2 Refl Refl -> case shiftCall c f ts1 of
         Refl -> case shiftCall c f ts2 of
             Refl -> CCall (coArgsWk sig c g kos ins ks)
-coWk sig c g (CoField _ _ xs co) ins (CField k ld lc lf fo) = case coEnds sig g co k of
+coWk sig c g (CoField j _ xs kos es co) ins (CField k ld lc lf fo ok) = case coEnds sig g co k of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of
             IsTys ts2 Refl -> case fieldVal sig ld lc lf of
-                IsTy f -> case shiftParamsU c (appendTys ts1 xs) f of
-                    Refl -> case shiftParamsU c (appendTys ts2 xs) f of
-                        Refl -> case shiftAppendTys c ts1 xs of
-                            Refl -> case shiftAppendTys c ts2 xs of
-                                Refl -> CField (coWk sig c g co ins k) ld lc lf fo
+                IsTy f -> case lookupVal sig ld of
+                    Got decl Refl -> case decl of
+                        MkDecl _ cs' -> case lookupVal cs' lc of
+                            Got con Refl -> case con of
+                                MkCon slots -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
+                                    Refl -> case shiftParamsU c (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f of
+                                        Refl -> case shiftAppendTys c ts1 (envTys slots xs es) of
+                                            Refl -> case shiftAppendTys c ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)) of
+                                                Refl -> case shiftEnvTys c slots xs es of
+                                                    Refl -> case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
+                                                        Refl -> case shiftEnvTys c slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
+                                                            Refl -> CField (coWk sig c g co ins k) ld lc lf fo (slotsOkWk sig c g slots xs kos es ts1 ins ok)
 
 -- | 'coWk' on each coercion of a list.
 coArgsWk ::
@@ -307,6 +315,7 @@ slotsOkWk sig c g (s0 : slots) xs kos es env ins ok = case s0 of
     SEx k0 -> slotsWkEx sig c g k0 slots xs kos es env ins ok
     SEq (MkEqn l0 rt0) -> slotsWkEq sig c g l0 rt0 slots xs kos es env ins ok
     SField f0 -> slotsWkField sig c g f0 slots xs kos es env ins ok
+    SRField f0 -> slotsWkFieldR sig c g f0 slots xs kos es env ins ok
 
 -- | 'slotsOkWk' at an existential slot.
 slotsWkEx ::
@@ -342,6 +351,18 @@ slotsWkField sig c g f slots xs kos (e : es) env ins (SlotsField de rest) =
     case shiftParamsU c env f of
         Refl -> SlotsField (tyWk sig c g e ins de) (slotsOkWk sig c g slots xs kos es env ins rest)
 
+-- | 'slotsOkWk' at a retained field slot.
+slotsWkFieldR ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (f :: Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) ->
+    Insert c en g g' ->
+    SlotsOk sig g (SRField f : slots) xs kos es env ->
+    SlotsOk sig g' (SRField f : slots) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftTys c env)
+slotsWkFieldR sig c g _ slots xs kos (e : es) env ins (SlotsFieldR de rest) =
+    case shiftTysSnoc c env (reflect e) of
+        Refl -> case shiftReflect c e of
+            Refl -> SlotsFieldR (tyWk sig c g e ins de) (slotsOkWk sig c g slots xs kos es (snocTy env (reflect e)) ins rest)
+
 -- | A shift keeps two types with different heads apart.
 apartShift :: foreach (c :: Nat) -> Apart t1 t2 -> Apart (shiftTy c t1) (shiftTy c t2)
 apartShift _ (ApartPro n) = ApartPro n
@@ -368,3 +389,10 @@ shiftGAltTy c (SField f : slots) env r =
     case shiftGAltTy c slots env r of
         Refl -> case shiftParamsU c env f of
             Refl -> Refl
+shiftGAltTy c (SRField f : slots) env r =
+    case shiftGAltTy (Succ c) slots (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
+        Refl -> case shiftTysSnoc (Succ c) (shiftTys Zero env) (TVar Zero) of
+            Refl -> case shiftShiftTys (LeZero :: Le Zero c) env of
+                Refl -> case shiftShiftTy (LeZero :: Le Zero c) r of
+                    Refl -> case shiftParamsU c env f of
+                        Refl -> Refl

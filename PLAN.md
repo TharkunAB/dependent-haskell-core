@@ -720,14 +720,19 @@ telescope order. Both follow the tags of the construction.
    its first field (`MkIx`). The importer builds `ord` from the counts
    of `dataConFullSig`; it reads `dcTeleBndrs` when it translates
    interleaved `DataCon`s (next step, with slice 4 importer work).
-2. Mentions of a retained field: an `SField` slot with an index type
+2. Mentions of a retained field: an `SRField` slot with an index type
    `TCon d []` gets a position, the environment entry is the `reflect` of
    the field, `galtTy` binds the field with `TPi`, and `CoField` and the
-   push carry the field prefix, as `build_kpush_co` of Pico (thesis,
+   push carry the full construction, as `build_kpush_co` of Pico (thesis,
    section 5.9) transports later slots over the casts of earlier ones.
-   The acceptance example has the form of `Stepped` (thesis, section
-   3.1): a retained field, then an equation that mentions it. Slice 4
-   (retained constructor fields, `Sigma`) uses the same positions.
+   Status: done. The tests have the form of `Stepped` (thesis, section
+   3.1): a retained field, then an equation over its promoted successor,
+   checked, matched, and pushed through a cast. Slice 4 (retained
+   constructor fields, `Sigma`) uses the same positions, and its first
+   importer step (reading `dcTeleBndrs`, marking retained binders as
+   `SRField`) uses them on real `DataCon`s. A call over a retained field
+   in an equation (`plus m (S z)`) is outside the first-order slot types
+   ("First-order field types" in NOTES.md) and stays a strict extension.
 
 ## Slice 4: the other dependent forms
 

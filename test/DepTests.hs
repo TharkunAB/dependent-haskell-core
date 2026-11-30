@@ -23,13 +23,19 @@ n4, n5 :: Nat
 n4 = Succ n3
 n5 = Succ n4
 
+n6 :: Nat
+n6 = Succ n5
+
 {- | The signature: @data Nat = Z | S Nat@ (0), @data Bool = True | False@
 (1), @data Tag (n :: Nat) = MkTag Bool@ (2), the GADT (3)
 @data Vec (a :: Type) (n :: Nat) where VNil :: Vec a Z; VCons :: a -> Vec a m -> Vec a (S m)@,
 and (4) @data Box (n :: Nat) where MkBox :: Nat -> (n ~ S m) => Bool -> Box n@,
-whose equation sits after its first field, and (5) @data Ix where
+whose equation sits after its first field, (5) @data Ix where
 MkIx :: Nat -> forall (m :: Nat). Tag m -> Ix@, whose existential binder
-sits after its first field.
+sits after its first field, and (6) @data Cmp (n :: Nat) where
+MkLt :: foreach (z :: Nat) -> (n ~ S z) => Bool -> Cmp n@, whose equation
+mentions the retained field before it. In @MkLt@, @n@ is @TVar 0@ and the
+retained field @z@ is @TVar 1@.
 In the constructors of @Vec@, @a@ is @TVar 0@, @n@ is @TVar 1@ and the
 existential @m@ is @TVar 2@.
 -}
@@ -45,6 +51,7 @@ sigTag =
         ]
     , MkDecl [KIdx n0] [MkCon [SEx (KIdx n0), SField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
     , MkDecl [] [MkCon [SField (TCon n0 []), SEx (KIdx n0), SField (tagTy (TVar n0))]]
+    , MkDecl [KIdx n0] [MkCon [SRField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
     ]
 
 natTy, boolTy :: Ty
@@ -162,6 +169,28 @@ boxE = ECon n4 n0 [proS proZ] [TagTy, TagTm, TagCo, TagTm] [proZ] [CoRefl (proS 
 -- | @MkIx (S Z) \@Z (MkTag True)@: its existential binder sits after its first field.
 mkIxE :: Expr
 mkIxE = ECon n5 n0 [] [TagTm, TagTy, TagTm] [proZ] [] [succE zeroE, mkTag proZ trueE]
+
+-- | @Cmp n@.
+cmpTy :: Ty -> Ty
+cmpTy n = TCon n6 [n]
+
+{- | @MkLt \@(S Z) Z True@: the equation @S Z ~ S Z@ mentions the retained
+field @Z@ before it, by its form.
+-}
+ltE :: Expr
+ltE = ECon n6 n0 [proS proZ] [TagTm, TagCo, TagTm] [] [CoRefl (proS proZ)] [zeroE, trueE]
+
+{- | The boolean of a @Cmp@: the alternative binds the retained field, then
+the equation over its successor.
+-}
+unLtE :: Expr -> Expr
+unLtE e = ECase e boolTy [ELamR natTy (ECoLam (proS proZ) (proS (TVar n0)) (ELam boolTy (EVar n0)))]
+
+{- | Is the first field of an @Ix@ a successor? The alternative binds a
+type after a field, and the match on the field forces the push into it.
+-}
+unIxE :: Expr -> Expr
+unIxE e = ECase e boolTy [ELam natTy (ETLam (KIdx n0) (ELam (tagTy (TVar n0)) (ECase (EVar n2) boolTy [falseE, ELam natTy trueE])))]
 
 -- | The second field of a @Box@: the boolean after the equation.
 unboxE :: Expr
@@ -300,7 +329,22 @@ tyTests =
         (ECon n4 n0 [proS proZ] [TagTy, TagTm, TagCo, TagTm] [proZ] [CoRefl proZ] [succE zeroE, trueE])
         Nothing
     , TyTest "unbox a box" unboxE (Just boolTy)
+    , TyTest
+        "reject a box whose tags are in grouped order"
+        (ECon n4 n0 [proS proZ] [TagTy, TagCo, TagTm, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE])
+        Nothing
+    , TyTest
+        "reject a box whose tags are too short"
+        (ECon n4 n0 [proS proZ] [TagTy, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE])
+        Nothing
     , TyTest "a constructor with a type binder after a field" mkIxE (Just (TCon n5 []))
+    , TyTest "match on a constructor with a type binder after a field" (unIxE mkIxE) (Just boolTy)
+    , TyTest "an equation over the successor of a retained field" ltE (Just (cmpTy (proS proZ)))
+    , TyTest
+        "reject an equation over a retained field with a wrong coercion"
+        (ECon n6 n0 [proS proZ] [TagTm, TagCo, TagTm] [] [CoRefl proZ] [zeroE, trueE])
+        Nothing
+    , TyTest "match on an equation over a retained field" (unLtE ltE) (Just boolTy)
     ]
 
 -- | The type that the kernel gives a closed expression in a signature.
@@ -345,6 +389,16 @@ evalTests =
         trueE
     , EvalTest "eval double (S Z)" (EApp doubleE (succE zeroE)) (succE (succE (EApp doubleE zeroE)))
     , EvalTest "eval unbox a box" unboxE trueE
+    , EvalTest "eval a match on a constructor with a type binder after a field" (unIxE mkIxE) trueE
+    , EvalTest
+        "eval a match on a cast constructor with a type binder after a field (the push)"
+        (unIxE (ECast mkIxE (CoRefl (TCon n5 []))))
+        trueE
+    , EvalTest "eval a match on an equation over a retained field" (unLtE ltE) trueE
+    , EvalTest
+        "eval a match on a cast equation over a retained field (the push)"
+        (unLtE (ECast ltE (CoRefl (cmpTy (proS proZ)))))
+        trueE
     , EvalTest
         "eval unbox a cast box (the push into an interleaved constructor)"
         (ECase (ECast boxE (CoRefl (boxTy (proS proZ)))) boolTy [ETLam (KIdx n0) (ELam natTy (ECoLam (proS proZ) (proS (TVar n1)) (ELam boolTy (EVar n0))))])

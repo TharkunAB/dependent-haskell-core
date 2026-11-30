@@ -77,7 +77,7 @@ rxCo r (CStep st de) = case relaxRel r of
     Refl -> CStep st de
 rxCo r (CNthCon c l1 l2) = CNthCon (rxCo r c) l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
-rxCo r (CField c ld lc lk fo) = CField (rxCo r c) ld lc lk fo
+rxCo r (CField c ld lc lk fo ok) = CField (rxCo r c) ld lc lk fo (rxSlotsOk r ok)
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
 
 -- | 'rxCo' on each coercion of a list.
@@ -91,6 +91,7 @@ rxSlotsOk _ SlotsNil = SlotsNil
 rxSlotsOk r (SlotsEx kx rest) = SlotsEx (rxKind r kx) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsEq dk rest) = SlotsEq (rxCo r dk) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsField de rest) = SlotsField (rxTy r de) (rxSlotsOk r rest)
+rxSlotsOk r (SlotsFieldR de rest) = SlotsFieldR (rxTy r de) (rxSlotsOk r rest)
 
 -- | Typing in a relaxed context.
 rxTy :: Relax g g' -> HasType sig g e a -> HasType sig g' e a

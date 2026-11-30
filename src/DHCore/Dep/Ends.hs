@@ -9,7 +9,9 @@ its functions.
 -}
 module DHCore.Dep.Ends (
     nthMay (..),
-    fieldOf (..),
+    conOf (..),
+    fieldEnd (..),
+    fieldEndR (..),
     coLeft (..),
     coRight (..),
     coLefts (..),
@@ -20,11 +22,17 @@ module DHCore.Dep.Ends (
     proEnd (..),
     nthEnd (..),
     nthArg (..),
-    fieldEnd (..),
+    pushKosOrd (..),
+    pushEsOrd (..),
+    fieldOf (..),
+    envTysOf (..),
+    envTysCons (..),
+    envTysROf (..),
+    envTysRCons (..),
+    consCon (..),
     fieldArg (..),
+    fieldArgR (..),
     paramsEnd (..),
-    consField (..),
-    fieldAtCon (..),
     callEnd (..),
 ) where
 
@@ -39,21 +47,37 @@ nthMay [] _ = Nothing
 nthMay (x : _) Zero = Just x
 nthMay (_ : xs) (Succ k) = nthMay xs k
 
-{- | The type of slot @k@ of constructor @j@ of datatype @d@. See Note
-[Constructor telescopes] in "DHCore.Dep.Sig".
+-- | Constructor @j@ of datatype @d@.
+conOf :: Sig -> Nat -> Nat -> Maybe Con
+conOf sig d j = consCon (nthMay sig d) j
+
+-- | See 'conOf'.
+consCon :: Maybe Decl -> Nat -> Maybe Con
+consCon Nothing _ = Nothing
+consCon (Just (MkDecl _ cs)) j = nthMay cs j
+
+{- | The equation coercions of a pushed constructor, by its tags: walk the
+tags from slot type @k@ on. The last two lists are the full coercions and
+fields, for the 'CoField' terms. See Note [The push into a GADT
+constructor] in "DHCore.Dep.Step".
 -}
-fieldOf :: Sig -> Nat -> Nat -> Nat -> Maybe Ty
-fieldOf sig d j k = consField (nthMay sig d) j k
+pushKosOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
+pushKosOrd [] _ _ _ _ _ _ _ _ = []
+pushKosOrd (TagTy : ord) j co xs k kos es kos0 es0 = pushKosOrd ord j co xs k kos es kos0 es0
+pushKosOrd (TagCo : ord) j co xs k (c : kos) es kos0 es0 =
+    CoTrans (CoSym (CoField j k xs kos0 es0 co)) (CoTrans c (CoField j (Succ k) xs kos0 es0 co)) : pushKosOrd ord j co xs (Succ (Succ k)) kos es kos0 es0
+pushKosOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushKosOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
+pushKosOrd (TagTm : ord) j co xs k kos (_ : es) kos0 es0 = pushKosOrd ord j co xs (Succ k) kos es kos0 es0
+pushKosOrd (TagTm : ord) j co xs k kos [] kos0 es0 = pushKosOrd ord j co xs (Succ k) kos [] kos0 es0
 
--- | See 'fieldOf'.
-consField :: Maybe Decl -> Nat -> Nat -> Maybe Ty
-consField Nothing _ _ = Nothing
-consField (Just (MkDecl _ cs)) j k = fieldAtCon (nthMay cs j) k
-
--- | See 'fieldOf'.
-fieldAtCon :: Maybe Con -> Nat -> Maybe Ty
-fieldAtCon Nothing _ = Nothing
-fieldAtCon (Just con) k = nthMay (conSlots con) k
+-- | The fields of a pushed constructor, by its tags. See 'pushKosOrd'.
+pushEsOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
+pushEsOrd [] _ _ _ _ _ _ _ _ = []
+pushEsOrd (TagTy : ord) j co xs k kos es kos0 es0 = pushEsOrd ord j co xs k kos es kos0 es0
+pushEsOrd (TagCo : ord) j co xs k (_ : kos) es kos0 es0 = pushEsOrd ord j co xs (Succ (Succ k)) kos es kos0 es0
+pushEsOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushEsOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
+pushEsOrd (TagTm : ord) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
+pushEsOrd (TagTm : ord) j co xs k kos [] kos0 es0 = pushEsOrd ord j co xs (Succ k) kos [] kos0 es0
 
 {- | The types of a coercion, computed from its form, if it has no coercion
 variable on its spine and each decomposition meets an application. The rule
@@ -69,7 +93,7 @@ coLeft sig (CoCon d kos) = conEnd d (coLefts sig kos)
 coLeft sig (CoPro d i kos) = proEnd d i (coLefts sig kos)
 coLeft _ (CoStep e _) = Just (TTm e)
 coLeft sig (CoNth k co) = nthEnd k (coLeft sig co)
-coLeft sig (CoField j k xs co) = fieldEnd sig j k xs (coLeft sig co)
+coLeft sig (CoField j k xs _ es co) = fieldEnd sig j k xs es (coLeft sig co)
 coLeft sig (CoCall f kos) = callEnd f (coLefts sig kos)
 
 -- | See 'coLeft'.
@@ -82,7 +106,7 @@ coRight sig (CoCon d kos) = conEnd d (coRights sig kos)
 coRight sig (CoPro d i kos) = proEnd d i (coRights sig kos)
 coRight _ (CoStep _ e') = Just (reflect e')
 coRight sig (CoNth k co) = nthEnd k (coRight sig co)
-coRight sig (CoField j k xs co) = fieldEnd sig j k xs (coRight sig co)
+coRight sig (CoField j k xs kos es co) = fieldEndR sig j k co xs kos es (coRight sig co)
 coRight sig (CoCall f kos) = callEnd f (coRights sig kos)
 
 -- | The type of a call at the types of its arguments, if they exist.
@@ -136,23 +160,80 @@ nthArg _ (TPi _ _) = Nothing
 nthArg _ (TCoArr _ _ _) = Nothing
 nthArg _ (TTm _) = Nothing
 
-{- | The type of slot @k@ of constructor @j@ at the arguments of a datatype
-type and the existential types @xs@.
+{- | The left type of slot @k@ of constructor @j@ at the arguments of a
+datatype type, the existential types @xs@ and the fields @es@: the slot
+type at the parameters and the environment entries of the telescope
+('envTys').
 -}
-fieldEnd :: Sig -> Nat -> Nat -> List Ty -> Maybe Ty -> Maybe Ty
-fieldEnd _ _ _ _ Nothing = Nothing
-fieldEnd sig j k xs (Just t) = fieldArg sig j k xs t
+fieldEnd :: Sig -> Nat -> Nat -> List Ty -> List Expr -> Maybe Ty -> Maybe Ty
+fieldEnd _ _ _ _ _ Nothing = Nothing
+fieldEnd sig j k xs es (Just t) = fieldArg sig j k xs es t
 
 -- | See 'fieldEnd'.
-fieldArg :: Sig -> Nat -> Nat -> List Ty -> Ty -> Maybe Ty
-fieldArg sig j k xs (TCon d ts) = paramsEnd (appendTys ts xs) (fieldOf sig d j k)
-fieldArg _ _ _ _ (TVar _) = Nothing
-fieldArg _ _ _ _ (TArr _ _) = Nothing
-fieldArg _ _ _ _ (TAll _ _) = Nothing
-fieldArg _ _ _ _ (TPi _ _) = Nothing
-fieldArg _ _ _ _ (TCoArr _ _ _) = Nothing
-fieldArg _ _ _ _ (TPro _ _ _) = Nothing
-fieldArg _ _ _ _ (TTm _) = Nothing
+fieldArg :: Sig -> Nat -> Nat -> List Ty -> List Expr -> Ty -> Maybe Ty
+fieldArg sig j k xs es (TCon d ts) = paramsEnd (appendTys ts (envTysOf sig d j xs es)) (fieldOf sig d j k)
+fieldArg _ _ _ _ _ (TVar _) = Nothing
+fieldArg _ _ _ _ _ (TArr _ _) = Nothing
+fieldArg _ _ _ _ _ (TAll _ _) = Nothing
+fieldArg _ _ _ _ _ (TPi _ _) = Nothing
+fieldArg _ _ _ _ _ (TCoArr _ _ _) = Nothing
+fieldArg _ _ _ _ _ (TPro _ _ _) = Nothing
+fieldArg _ _ _ _ _ (TTm _) = Nothing
+
+{- | The environment entries of the telescope of constructor @j@ of
+datatype @d@ at the existential types and the fields.
+-}
+envTysOf :: Sig -> Nat -> Nat -> List Ty -> List Expr -> List Ty
+envTysOf [] _ _ _ _ = []
+envTysOf (MkDecl _ cs : _) Zero j xs es = envTysCons cs j xs es
+envTysOf (_ : sig) (Succ d) j xs es = envTysOf sig d j xs es
+
+-- | See 'envTysOf'.
+envTysCons :: List Con -> Nat -> List Ty -> List Expr -> List Ty
+envTysCons [] _ _ _ = []
+envTysCons (MkCon slots : _) Zero xs es = envTys slots xs es
+envTysCons (_ : cs) (Succ j) xs es = envTysCons cs j xs es
+
+{- | The type of slot @k@ of constructor @j@ of datatype @d@. See Note
+[Constructor telescopes] in "DHCore.Dep.Sig".
+-}
+fieldOf :: Sig -> Nat -> Nat -> Nat -> Maybe Ty
+fieldOf sig d j k = fieldAtCon (conOf sig d j) k
+
+-- | See 'fieldOf'.
+fieldAtCon :: Maybe Con -> Nat -> Maybe Ty
+fieldAtCon Nothing _ = Nothing
+fieldAtCon (Just con) k = nthMay (conSlots con) k
+
+{- | The right type of slot @k@ of constructor @j@: the slot type at the
+new parameters and at the forms of the pushed fields ('pushEsOrd').
+-}
+fieldEndR :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> Maybe Ty -> Maybe Ty
+fieldEndR _ _ _ _ _ _ _ Nothing = Nothing
+fieldEndR sig j k co xs kos es (Just t) = fieldArgR sig j k co xs kos es t
+
+-- | See 'fieldEndR'.
+fieldArgR :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> Ty -> Maybe Ty
+fieldArgR sig j k co xs kos es (TCon d ts) = paramsEnd (appendTys ts (envTysROf sig d j co xs kos es)) (fieldOf sig d j k)
+fieldArgR _ _ _ _ _ _ _ (TVar _) = Nothing
+fieldArgR _ _ _ _ _ _ _ (TArr _ _) = Nothing
+fieldArgR _ _ _ _ _ _ _ (TAll _ _) = Nothing
+fieldArgR _ _ _ _ _ _ _ (TPi _ _) = Nothing
+fieldArgR _ _ _ _ _ _ _ (TCoArr _ _ _) = Nothing
+fieldArgR _ _ _ _ _ _ _ (TPro _ _ _) = Nothing
+fieldArgR _ _ _ _ _ _ _ (TTm _) = Nothing
+
+-- | The environment entries at the pushed fields. See 'envTysOf'.
+envTysROf :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> List Ty
+envTysROf [] _ _ _ _ _ _ = []
+envTysROf (MkDecl _ cs : _) Zero j co xs kos es = envTysRCons cs Zero j co xs kos es
+envTysROf (_ : sig) (Succ d) j co xs kos es = envTysROf sig d j co xs kos es
+
+-- | See 'envTysROf'.
+envTysRCons :: List Con -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> List Ty
+envTysRCons [] _ _ _ _ _ _ = []
+envTysRCons (MkCon slots : _) j Zero co xs kos es = envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+envTysRCons (_ : cs) j (Succ i) co xs kos es = envTysRCons cs (Succ j) i co xs kos es
 
 -- | A field type at the arguments of its datatype, if the field exists.
 paramsEnd :: List Ty -> Maybe Ty -> Maybe Ty

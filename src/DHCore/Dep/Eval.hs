@@ -141,8 +141,8 @@ castStep _ (ELamR a b) _ VLamR _ _ = Next (ELamR a b) (SCastLam LVLamR)
 castStep _ (ETLam k b) _ VTLam _ _ = Next (ETLam k b) (SCastLam LVTLam)
 castStep _ (ECoLam t1 t2 b) _ VCoLam _ _ = Next (ECoLam t1 t2 b) (SCastLam LVCoLam)
 castStep sig (ECon d j _ ord xs kos es) co VCon TyCon{} dco = case coEnds sig [] co dco of
-    IsTy2 _ u2 -> case coEndsOk dco of
-        CoEndsOk _ eq -> pushStep d j ord xs kos es co u2 eq (conOf (closedCon co dco))
+    IsTy2 _ u2 -> case coEndsOk sig co dco of
+        CoEndsOk _ eq -> pushStep d j ord xs kos es co u2 eq (conOf (closedCon sig co dco))
 castStep _ (EVar _) _ v _ _ = case v of {}
 castStep _ (EApp _ _) _ v _ _ = case v of {}
 castStep _ (ETApp _ _) _ v _ _ = case v of {}
@@ -172,7 +172,7 @@ pushStep ::
     IsCon d u ->
     Progress sig (ECast (ECon d j ts ord xs kos es) co)
 pushStep d j ord xs kos es co (TCon _ ts') eq IsCon =
-    Next (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es) (pushEsOrd ord j co xs Zero kos es)) (SPush eq)
+    Next (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es)) (SPush eq)
 pushStep _ _ _ _ _ _ _ (TVar _) _ ic = case ic of {}
 pushStep _ _ _ _ _ _ _ (TArr _ _) _ ic = case ic of {}
 pushStep _ _ _ _ _ _ _ (TAll _ _) _ ic = case ic of {}

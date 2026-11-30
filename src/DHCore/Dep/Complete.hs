@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- A dependent case must list every constructor, also the ones that the types
 -- exclude, and GHC warns about these alternatives.
@@ -16,10 +17,12 @@ module DHCore.Dep.Complete (
     proIndex (..),
 ) where
 
-import DHCore.Dep.Context (IsTy (..), IsTy2 (..), IsTys (..), IsTys2 (..), coEnds, coEndsArgs, conArgs, fieldVal, proArgs)
+import DHCore.Dep.Agree (envTysFromAppend)
+import DHCore.Dep.Context (Got (..), IsTy (..), IsTy2 (..), IsTys (..), IsTys2 (..), coEnds, coEndsArgs, conArgs, fieldVal, lookupVal, proArgs)
+import DHCore.Dep.Ends (pushEsOrd (..))
 import DHCore.Dep.Erase
 import DHCore.Dep.Par
-import DHCore.Dep.Sig (FoField (..), FoFields (..))
+import DHCore.Dep.Sig (FoField (..), FoFields (..), envTysFrom (..), slotOrder (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Untyped
@@ -64,12 +67,24 @@ complete sig (CoCall f kos) (CCall cs) = case coEndsArgs sig [] kos cs of
     IsTys2 ts1 ts2 Refl Refl -> case callErase f ts1 of
         Refl -> case callErase f ts2 of
             Refl -> joinApply (eraseE f) (eraseTys ts1) (eraseTys ts2) (completeArgs sig kos cs)
-complete sig (CoField _ _ xs co) (CField c ld lc lf fo) = case coEnds sig [] co c of
+complete sig (CoField j _ xs kos es co) (CField c ld lc lf fo ok) = case coEnds sig [] co c of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of
             IsTys ts2 Refl -> case nodeJoin (eraseTys ts1) (eraseTys ts2) (complete sig co c) of
                 NodeJoin ja -> case fieldVal sig ld lc lf of
-                    IsTy f -> joinParams (appendTys ts1 xs) (appendTys ts2 xs) f fo (joinAppendTys ts1 ts2 xs ja)
+                    IsTy f -> case lookupVal sig ld of
+                        Got decl Refl -> case decl of
+                            MkDecl _ cs' -> case lookupVal cs' lc of
+                                Got con Refl -> case con of
+                                    MkCon slots -> case envTysFromAppend ts1 slots xs es of
+                                        Refl -> case envTysFromAppend ts2 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
+                                            Refl ->
+                                                joinParams
+                                                    (envTysFrom ts1 slots xs es)
+                                                    (envTysFrom ts2 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))
+                                                    f
+                                                    fo
+                                                    (joinEnvTys j co xs Zero kos es slots xs kos es ts1 ts2 ok ja)
 
 -- | The erasure of the type of a call at the canonical expressions of types.
 callErase :: foreach (f :: Expr) (ts :: List Ty) -> eraseTy (reflect (applyArgs f (unreflects ts))) :~: applyU (eraseE f) (eraseTys ts)
@@ -103,6 +118,94 @@ joinAppendTys [] [] xs JANil = joinArgsRefl (eraseTys xs)
 joinAppendTys (_ : ts1) (_ : ts2) xs (JACons j ja) = JACons j (joinAppendTys ts1 ts2 xs ja)
 joinAppendTys [] (_ : _) _ ja = case ja of {}
 joinAppendTys (_ : _) [] _ ja = case ja of {}
+
+-- | Joinable lists, with joinable types at the end, are joinable.
+joinSnoc ::
+    foreach (ts1 :: List Ty) (ts2 :: List Ty) (t1 :: Ty) (t2 :: Ty) ->
+    JoinArgs (eraseTys ts1) (eraseTys ts2) ->
+    Join (eraseTy t1) (eraseTy t2) ->
+    JoinArgs (eraseTys (snocTy ts1 t1)) (eraseTys (snocTy ts2 t2))
+joinSnoc [] [] _ _ JANil j = JACons j JANil
+joinSnoc (_ : ts1) (_ : ts2) t1 t2 (JACons j ja) j' = JACons j (joinSnoc ts1 ts2 t1 t2 ja j')
+joinSnoc [] (_ : _) _ _ ja _ = case ja of {}
+joinSnoc (_ : _) [] _ _ ja _ = case ja of {}
+
+{- | The arguments of a slot type join before and after the push. The
+entries of a telescope before the push join with the entries at the pushed
+fields: an existential entry does not change, and a retained entry has
+the erasure of its field on both sides ('eraseReflect'). The lists @xs0@,
+@kos0@ and @es0@ are the full lists of the 'CoField' terms of the push.
+-}
+joinEnvTys ::
+    foreach (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos0 :: List Co) (es0 :: List Expr) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env1 :: List Ty) (env2 :: List Ty) ->
+    SlotsOk sig [] slots xs kos es env1 ->
+    JoinArgs (eraseTys env1) (eraseTys env2) ->
+    JoinArgs (eraseTys (envTysFrom env1 slots xs es)) (eraseTys (envTysFrom env2 slots xs (pushEsOrd (slotOrder slots) j co xs0 k kos es kos0 es0)))
+joinEnvTys _ _ _ _ _ _ [] [] [] [] _ _ SlotsNil ja = ja
+joinEnvTys _ _ _ _ _ _ [] (_ : _) _ _ _ _ ok _ = case ok of {}
+joinEnvTys _ _ _ _ _ _ [] [] (_ : _) _ _ _ ok _ = case ok of {}
+joinEnvTys _ _ _ _ _ _ [] [] [] (_ : _) _ _ ok _ = case ok of {}
+joinEnvTys j co xs0 k kos0 es0 (s0 : slots) xs kos es env1 env2 ok ja = case s0 of
+    SEx k0 -> joinEnvEx j co xs0 k kos0 es0 k0 slots xs kos es env1 env2 ok ja
+    SEq (MkEqn l0 rt0) -> joinEnvEq j co xs0 k kos0 es0 l0 rt0 slots xs kos es env1 env2 ok ja
+    SField f0 -> joinEnvField j co xs0 k kos0 es0 f0 slots xs kos es env1 env2 ok ja
+    SRField f0 -> joinEnvFieldR j co xs0 k kos0 es0 f0 slots xs kos es env1 env2 ok ja
+
+-- | 'joinEnvTys' at an existential slot.
+joinEnvEx ::
+    foreach (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos0 :: List Co) (es0 :: List Expr) (k0 :: Kind) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env1 :: List Ty) (env2 :: List Ty) ->
+    SlotsOk sig [] (SEx k0 : slots) xs kos es env1 ->
+    JoinArgs (eraseTys env1) (eraseTys env2) ->
+    JoinArgs (eraseTys (envTysFrom env1 (SEx k0 : slots) xs es)) (eraseTys (envTysFrom env2 (SEx k0 : slots) xs (pushEsOrd (slotOrder (SEx k0 : slots)) j co xs0 k kos es kos0 es0)))
+joinEnvEx j co xs0 k kos0 es0 _ slots (x : xs) kos es env1 env2 (SlotsEx _ rest) ja =
+    joinEnvTys j co xs0 k kos0 es0 slots xs kos es (snocTy env1 x) (snocTy env2 x) rest (joinSnoc env1 env2 x x ja joinRefl)
+
+-- | 'joinEnvTys' at an equation slot.
+joinEnvEq ::
+    foreach (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos0 :: List Co) (es0 :: List Expr) (l0 :: Ty) (rt0 :: Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env1 :: List Ty) (env2 :: List Ty) ->
+    SlotsOk sig [] (SEq (MkEqn l0 rt0) : slots) xs kos es env1 ->
+    JoinArgs (eraseTys env1) (eraseTys env2) ->
+    JoinArgs (eraseTys (envTysFrom env1 (SEq (MkEqn l0 rt0) : slots) xs es)) (eraseTys (envTysFrom env2 (SEq (MkEqn l0 rt0) : slots) xs (pushEsOrd (slotOrder (SEq (MkEqn l0 rt0) : slots)) j co xs0 k kos es kos0 es0)))
+joinEnvEq j co xs0 k kos0 es0 _ _ slots xs (_ : kos) es env1 env2 (SlotsEq _ rest) ja =
+    joinEnvTys j co xs0 (Succ (Succ k)) kos0 es0 slots xs kos es env1 env2 rest ja
+
+-- | 'joinEnvTys' at a field slot.
+joinEnvField ::
+    foreach (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos0 :: List Co) (es0 :: List Expr) (f0 :: Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env1 :: List Ty) (env2 :: List Ty) ->
+    SlotsOk sig [] (SField f0 : slots) xs kos es env1 ->
+    JoinArgs (eraseTys env1) (eraseTys env2) ->
+    JoinArgs (eraseTys (envTysFrom env1 (SField f0 : slots) xs es)) (eraseTys (envTysFrom env2 (SField f0 : slots) xs (pushEsOrd (slotOrder (SField f0 : slots)) j co xs0 k kos es kos0 es0)))
+joinEnvField j co xs0 k kos0 es0 _ slots xs kos (_ : es) env1 env2 (SlotsField _ rest) ja =
+    joinEnvTys j co xs0 (Succ k) kos0 es0 slots xs kos es env1 env2 rest ja
+
+-- | 'joinEnvTys' at a retained field slot.
+joinEnvFieldR ::
+    foreach (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos0 :: List Co) (es0 :: List Expr) (f0 :: Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env1 :: List Ty) (env2 :: List Ty) ->
+    SlotsOk sig [] (SRField f0 : slots) xs kos es env1 ->
+    JoinArgs (eraseTys env1) (eraseTys env2) ->
+    JoinArgs (eraseTys (envTysFrom env1 (SRField f0 : slots) xs es)) (eraseTys (envTysFrom env2 (SRField f0 : slots) xs (pushEsOrd (slotOrder (SRField f0 : slots)) j co xs0 k kos es kos0 es0)))
+joinEnvFieldR j co xs0 k kos0 es0 _ slots xs kos (e : es) env1 env2 (SlotsFieldR _ rest) ja =
+    joinEnvTys
+        j
+        co
+        xs0
+        (Succ k)
+        kos0
+        es0
+        slots
+        xs
+        kos
+        es
+        (snocTy env1 (reflect e))
+        (snocTy env2 (reflect (ECast e (CoField j k xs0 kos0 es0 co))))
+        rest
+        (joinSnoc env1 env2 (reflect e) (reflect (ECast e (CoField j k xs0 kos0 es0 co))) ja (joinCastReflect e (CoField j k xs0 kos0 es0 co)))
+
+-- | A retained entry joins with the cast of its field: both erase to the field.
+joinCastReflect :: foreach (e :: Expr) (c :: Co) -> Join (eraseTy (reflect e)) (eraseTy (reflect (ECast e c)))
+joinCastReflect e c = case eraseReflect e of
+    Refl -> case eraseReflect (ECast e c) of
+        Refl -> joinRefl
 
 -- | A first-order field type at joinable arguments gives joinable types.
 joinParams ::

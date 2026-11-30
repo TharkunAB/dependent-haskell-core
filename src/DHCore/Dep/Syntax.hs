@@ -219,7 +219,7 @@ data Co
       @xs@ and the two type arguments of a coercion between datatype types.
       See Note [The push into a GADT constructor] in "DHCore.Dep.Step".
       -}
-      CoField Nat Nat (List Ty) Co
+      CoField Nat Nat (List Ty) (List Co) (List Expr) Co
     | {- | Congruence into a call: a coercion for each argument of the
       function @f@. It relates @f@ applied to the canonical expressions of
       the left types and of the right types of the coercions (Pico's
@@ -426,7 +426,7 @@ shiftCo c (CoCon d ks) = CoCon d (shiftCos c ks)
 shiftCo c (CoPro d i ks) = CoPro d i (shiftCos c ks)
 shiftCo c (CoStep e e') = CoStep (shiftE c e) (shiftE c e')
 shiftCo c (CoNth k co) = CoNth k (shiftCo c co)
-shiftCo c (CoField j k xs co) = CoField j k (shiftTys c xs) (shiftCo c co)
+shiftCo c (CoField j k xs kos es co) = CoField j k (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftCo c co)
 shiftCo c (CoCall f ks) = CoCall (shiftE c f) (shiftCos c ks)
 
 -- | 'shiftCo' on each coercion of a list.
@@ -449,7 +449,7 @@ substCo c s (CoCon d ks) = CoCon d (substCos c s ks)
 substCo c s (CoPro d i ks) = CoPro d i (substCos c s ks)
 substCo c s (CoStep e e') = CoStep (substE c s e) (substE c s e')
 substCo c s (CoNth k co) = CoNth k (substCo c s co)
-substCo c s (CoField j k xs co) = CoField j k (substTys c s xs) (substCo c s co)
+substCo c s (CoField j k xs kos es co) = CoField j k (substTys c s xs) (substCos c s kos) (substEs c s es) (substCo c s co)
 substCo c s (CoCall f ks) = CoCall (substE c s f) (substCos c s ks)
 
 -- | 'substCo' on each coercion of a list.

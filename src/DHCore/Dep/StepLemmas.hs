@@ -36,6 +36,8 @@ module DHCore.Dep.StepLemmas (
     shiftPushEs (..),
     substPushEs (..),
     shiftPushKos (..),
+    shiftEnvTys (..),
+    substEnvTys (..),
     substPushKos (..),
     shiftApplyOrd (..),
     substApplyOrd (..),
@@ -366,6 +368,9 @@ shiftApplySlots _ (SEq _ : _) _ _ [] _ = Refl
 shiftApplySlots c (SField _ : slots) f xs kos (e : es) = case shiftApplySlots c slots (EApp f e) xs kos es of
     Refl -> Refl
 shiftApplySlots _ (SField _ : _) _ _ _ [] = Refl
+shiftApplySlots c (SRField _ : slots) f xs kos (e : es) = case shiftApplySlots c slots (EApp f e) xs kos es of
+    Refl -> Refl
+shiftApplySlots _ (SRField _ : _) _ _ _ [] = Refl
 
 -- | A substitution moves into the application of an alternative to a constructor.
 substApplySlots ::
@@ -382,69 +387,88 @@ substApplySlots _ _ (SEq _ : _) _ _ [] _ = Refl
 substApplySlots c s (SField _ : slots) f xs kos (e : es) = case substApplySlots c s slots (EApp f e) xs kos es of
     Refl -> Refl
 substApplySlots _ _ (SField _ : _) _ _ _ [] = Refl
+substApplySlots c s (SRField _ : slots) f xs kos (e : es) = case substApplySlots c s slots (EApp f e) xs kos es of
+    Refl -> Refl
+substApplySlots _ _ (SRField _ : _) _ _ _ [] = Refl
 
 -- | A shift moves into the fields of a pushed constructor.
 shiftPushEs ::
-    foreach (c :: Nat) (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    shiftEs c (pushEs slots j co xs k kos es) :~: pushEs slots j (shiftCo c co) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es)
-shiftPushEs _ [] _ _ _ _ _ _ = Refl
-shiftPushEs c (SEx _ : slots) j co xs k kos es = case shiftPushEs c slots j co xs k kos es of
+    foreach (c :: Nat) (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    shiftEs c (pushEs slots j co xs k kos es kos0 es0) :~: pushEs slots j (shiftCo c co) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es) (shiftCos c kos0) (shiftEs c es0)
+shiftPushEs _ [] _ _ _ _ _ _ _ _ = Refl
+shiftPushEs c (SEx _ : slots) j co xs k kos es kos0 es0 = case shiftPushEs c slots j co xs k kos es kos0 es0 of
     Refl -> Refl
-shiftPushEs c (SEq _ : slots) j co xs k (_ : kos) es = case shiftPushEs c slots j co xs (Succ (Succ k)) kos es of
+shiftPushEs c (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = case shiftPushEs c slots j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-shiftPushEs c (SEq _ : slots) j co xs k [] es = case shiftPushEs c slots j co xs (Succ (Succ k)) [] es of
+shiftPushEs c (SEq _ : slots) j co xs k [] es kos0 es0 = case shiftPushEs c slots j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-shiftPushEs c (SField _ : slots) j co xs k kos (_ : es) = case shiftPushEs c slots j co xs (Succ k) kos es of
+shiftPushEs c (SField _ : slots) j co xs k kos (_ : es) kos0 es0 = case shiftPushEs c slots j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-shiftPushEs c (SField _ : slots) j co xs k kos [] = case shiftPushEs c slots j co xs (Succ k) kos [] of
+shiftPushEs c (SField _ : slots) j co xs k kos [] kos0 es0 = case shiftPushEs c slots j co xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+shiftPushEs c (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = case shiftPushEs c slots j co xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+shiftPushEs c (SRField _ : slots) j co xs k kos [] kos0 es0 = case shiftPushEs c slots j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A substitution moves into the fields of a pushed constructor.
 substPushEs ::
-    foreach (c :: Nat) (s :: Repl) (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    substEs c s (pushEs slots j co xs k kos es) :~: pushEs slots j (substCo c s co) (substTys c s xs) k (substCos c s kos) (substEs c s es)
-substPushEs _ _ [] _ _ _ _ _ _ = Refl
-substPushEs c s (SEx _ : slots) j co xs k kos es = case substPushEs c s slots j co xs k kos es of
+    foreach (c :: Nat) (s :: Repl) (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    substEs c s (pushEs slots j co xs k kos es kos0 es0) :~: pushEs slots j (substCo c s co) (substTys c s xs) k (substCos c s kos) (substEs c s es) (substCos c s kos0) (substEs c s es0)
+substPushEs _ _ [] _ _ _ _ _ _ _ _ = Refl
+substPushEs c s (SEx _ : slots) j co xs k kos es kos0 es0 = case substPushEs c s slots j co xs k kos es kos0 es0 of
     Refl -> Refl
-substPushEs c s (SEq _ : slots) j co xs k (_ : kos) es = case substPushEs c s slots j co xs (Succ (Succ k)) kos es of
+substPushEs c s (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = case substPushEs c s slots j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-substPushEs c s (SEq _ : slots) j co xs k [] es = case substPushEs c s slots j co xs (Succ (Succ k)) [] es of
+substPushEs c s (SEq _ : slots) j co xs k [] es kos0 es0 = case substPushEs c s slots j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-substPushEs c s (SField _ : slots) j co xs k kos (_ : es) = case substPushEs c s slots j co xs (Succ k) kos es of
+substPushEs c s (SField _ : slots) j co xs k kos (_ : es) kos0 es0 = case substPushEs c s slots j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-substPushEs c s (SField _ : slots) j co xs k kos [] = case substPushEs c s slots j co xs (Succ k) kos [] of
+substPushEs c s (SField _ : slots) j co xs k kos [] kos0 es0 = case substPushEs c s slots j co xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+substPushEs c s (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = case substPushEs c s slots j co xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+substPushEs c s (SRField _ : slots) j co xs k kos [] kos0 es0 = case substPushEs c s slots j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A shift moves into the equation coercions of a pushed constructor.
 shiftPushKos ::
-    foreach (c :: Nat) (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    shiftCos c (pushKos slots j co xs k kos es) :~: pushKos slots j (shiftCo c co) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es)
-shiftPushKos _ [] _ _ _ _ _ _ = Refl
-shiftPushKos c (SEx _ : slots) j co xs k kos es = case shiftPushKos c slots j co xs k kos es of
+    foreach (c :: Nat) (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    shiftCos c (pushKos slots j co xs k kos es kos0 es0) :~: pushKos slots j (shiftCo c co) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es) (shiftCos c kos0) (shiftEs c es0)
+shiftPushKos _ [] _ _ _ _ _ _ _ _ = Refl
+shiftPushKos c (SEx _ : slots) j co xs k kos es kos0 es0 = case shiftPushKos c slots j co xs k kos es kos0 es0 of
     Refl -> Refl
-shiftPushKos c (SEq _ : slots) j co xs k (_ : kos) es = case shiftPushKos c slots j co xs (Succ (Succ k)) kos es of
+shiftPushKos c (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = case shiftPushKos c slots j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-shiftPushKos c (SEq _ : slots) j co xs k [] es = case shiftPushKos c slots j co xs (Succ (Succ k)) [] es of
+shiftPushKos c (SEq _ : slots) j co xs k [] es kos0 es0 = case shiftPushKos c slots j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-shiftPushKos c (SField _ : slots) j co xs k kos (_ : es) = case shiftPushKos c slots j co xs (Succ k) kos es of
+shiftPushKos c (SField _ : slots) j co xs k kos (_ : es) kos0 es0 = case shiftPushKos c slots j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-shiftPushKos c (SField _ : slots) j co xs k kos [] = case shiftPushKos c slots j co xs (Succ k) kos [] of
+shiftPushKos c (SField _ : slots) j co xs k kos [] kos0 es0 = case shiftPushKos c slots j co xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+shiftPushKos c (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = case shiftPushKos c slots j co xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+shiftPushKos c (SRField _ : slots) j co xs k kos [] kos0 es0 = case shiftPushKos c slots j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A substitution moves into the equation coercions of a pushed constructor.
 substPushKos ::
-    foreach (c :: Nat) (s :: Repl) (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    substCos c s (pushKos slots j co xs k kos es) :~: pushKos slots j (substCo c s co) (substTys c s xs) k (substCos c s kos) (substEs c s es)
-substPushKos _ _ [] _ _ _ _ _ _ = Refl
-substPushKos c s (SEx _ : slots) j co xs k kos es = case substPushKos c s slots j co xs k kos es of
+    foreach (c :: Nat) (s :: Repl) (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    substCos c s (pushKos slots j co xs k kos es kos0 es0) :~: pushKos slots j (substCo c s co) (substTys c s xs) k (substCos c s kos) (substEs c s es) (substCos c s kos0) (substEs c s es0)
+substPushKos _ _ [] _ _ _ _ _ _ _ _ = Refl
+substPushKos c s (SEx _ : slots) j co xs k kos es kos0 es0 = case substPushKos c s slots j co xs k kos es kos0 es0 of
     Refl -> Refl
-substPushKos c s (SEq _ : slots) j co xs k (_ : kos) es = case substPushKos c s slots j co xs (Succ (Succ k)) kos es of
+substPushKos c s (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = case substPushKos c s slots j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-substPushKos c s (SEq _ : slots) j co xs k [] es = case substPushKos c s slots j co xs (Succ (Succ k)) [] es of
+substPushKos c s (SEq _ : slots) j co xs k [] es kos0 es0 = case substPushKos c s slots j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-substPushKos c s (SField _ : slots) j co xs k kos (_ : es) = case substPushKos c s slots j co xs (Succ k) kos es of
+substPushKos c s (SField _ : slots) j co xs k kos (_ : es) kos0 es0 = case substPushKos c s slots j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-substPushKos c s (SField _ : slots) j co xs k kos [] = case substPushKos c s slots j co xs (Succ k) kos [] of
+substPushKos c s (SField _ : slots) j co xs k kos [] kos0 es0 = case substPushKos c s slots j co xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+substPushKos c s (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = case substPushKos c s slots j co xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+substPushKos c s (SRField _ : slots) j co xs k kos [] kos0 es0 = case substPushKos c s slots j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A shift moves into the tagged application of an alternative.
@@ -481,66 +505,66 @@ substApplyOrd _ _ (TagTm : _) _ _ _ [] = Refl
 
 -- | A shift moves into the tagged fields of a pushed constructor.
 shiftPushEsOrd ::
-    foreach (c :: Nat) (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    shiftEs c (pushEsOrd ord j co xs k kos es) :~: pushEsOrd ord j (shiftCo c co) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es)
-shiftPushEsOrd _ [] _ _ _ _ _ _ = Refl
-shiftPushEsOrd c (TagTy : ord) j co xs k kos es = case shiftPushEsOrd c ord j co xs k kos es of
+    foreach (c :: Nat) (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    shiftEs c (pushEsOrd ord j co xs k kos es kos0 es0) :~: pushEsOrd ord j (shiftCo c co) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es) (shiftCos c kos0) (shiftEs c es0)
+shiftPushEsOrd _ [] _ _ _ _ _ _ _ _ = Refl
+shiftPushEsOrd c (TagTy : ord) j co xs k kos es kos0 es0 = case shiftPushEsOrd c ord j co xs k kos es kos0 es0 of
     Refl -> Refl
-shiftPushEsOrd c (TagCo : ord) j co xs k (_ : kos) es = case shiftPushEsOrd c ord j co xs (Succ (Succ k)) kos es of
+shiftPushEsOrd c (TagCo : ord) j co xs k (_ : kos) es kos0 es0 = case shiftPushEsOrd c ord j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-shiftPushEsOrd c (TagCo : ord) j co xs k [] es = case shiftPushEsOrd c ord j co xs (Succ (Succ k)) [] es of
+shiftPushEsOrd c (TagCo : ord) j co xs k [] es kos0 es0 = case shiftPushEsOrd c ord j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-shiftPushEsOrd c (TagTm : ord) j co xs k kos (_ : es) = case shiftPushEsOrd c ord j co xs (Succ k) kos es of
+shiftPushEsOrd c (TagTm : ord) j co xs k kos (_ : es) kos0 es0 = case shiftPushEsOrd c ord j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-shiftPushEsOrd c (TagTm : ord) j co xs k kos [] = case shiftPushEsOrd c ord j co xs (Succ k) kos [] of
+shiftPushEsOrd c (TagTm : ord) j co xs k kos [] kos0 es0 = case shiftPushEsOrd c ord j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A substitution moves into the tagged fields of a pushed constructor.
 substPushEsOrd ::
-    foreach (c :: Nat) (s :: Repl) (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    substEs c s (pushEsOrd ord j co xs k kos es) :~: pushEsOrd ord j (substCo c s co) (substTys c s xs) k (substCos c s kos) (substEs c s es)
-substPushEsOrd _ _ [] _ _ _ _ _ _ = Refl
-substPushEsOrd c s (TagTy : ord) j co xs k kos es = case substPushEsOrd c s ord j co xs k kos es of
+    foreach (c :: Nat) (s :: Repl) (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    substEs c s (pushEsOrd ord j co xs k kos es kos0 es0) :~: pushEsOrd ord j (substCo c s co) (substTys c s xs) k (substCos c s kos) (substEs c s es) (substCos c s kos0) (substEs c s es0)
+substPushEsOrd _ _ [] _ _ _ _ _ _ _ _ = Refl
+substPushEsOrd c s (TagTy : ord) j co xs k kos es kos0 es0 = case substPushEsOrd c s ord j co xs k kos es kos0 es0 of
     Refl -> Refl
-substPushEsOrd c s (TagCo : ord) j co xs k (_ : kos) es = case substPushEsOrd c s ord j co xs (Succ (Succ k)) kos es of
+substPushEsOrd c s (TagCo : ord) j co xs k (_ : kos) es kos0 es0 = case substPushEsOrd c s ord j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-substPushEsOrd c s (TagCo : ord) j co xs k [] es = case substPushEsOrd c s ord j co xs (Succ (Succ k)) [] es of
+substPushEsOrd c s (TagCo : ord) j co xs k [] es kos0 es0 = case substPushEsOrd c s ord j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-substPushEsOrd c s (TagTm : ord) j co xs k kos (_ : es) = case substPushEsOrd c s ord j co xs (Succ k) kos es of
+substPushEsOrd c s (TagTm : ord) j co xs k kos (_ : es) kos0 es0 = case substPushEsOrd c s ord j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-substPushEsOrd c s (TagTm : ord) j co xs k kos [] = case substPushEsOrd c s ord j co xs (Succ k) kos [] of
+substPushEsOrd c s (TagTm : ord) j co xs k kos [] kos0 es0 = case substPushEsOrd c s ord j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A shift moves into the tagged equation coercions of a pushed constructor.
 shiftPushKosOrd ::
-    foreach (c :: Nat) (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    shiftCos c (pushKosOrd ord j co xs k kos es) :~: pushKosOrd ord j (shiftCo c co) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es)
-shiftPushKosOrd _ [] _ _ _ _ _ _ = Refl
-shiftPushKosOrd c (TagTy : ord) j co xs k kos es = case shiftPushKosOrd c ord j co xs k kos es of
+    foreach (c :: Nat) (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    shiftCos c (pushKosOrd ord j co xs k kos es kos0 es0) :~: pushKosOrd ord j (shiftCo c co) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es) (shiftCos c kos0) (shiftEs c es0)
+shiftPushKosOrd _ [] _ _ _ _ _ _ _ _ = Refl
+shiftPushKosOrd c (TagTy : ord) j co xs k kos es kos0 es0 = case shiftPushKosOrd c ord j co xs k kos es kos0 es0 of
     Refl -> Refl
-shiftPushKosOrd c (TagCo : ord) j co xs k (_ : kos) es = case shiftPushKosOrd c ord j co xs (Succ (Succ k)) kos es of
+shiftPushKosOrd c (TagCo : ord) j co xs k (_ : kos) es kos0 es0 = case shiftPushKosOrd c ord j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-shiftPushKosOrd c (TagCo : ord) j co xs k [] es = case shiftPushKosOrd c ord j co xs (Succ (Succ k)) [] es of
+shiftPushKosOrd c (TagCo : ord) j co xs k [] es kos0 es0 = case shiftPushKosOrd c ord j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-shiftPushKosOrd c (TagTm : ord) j co xs k kos (_ : es) = case shiftPushKosOrd c ord j co xs (Succ k) kos es of
+shiftPushKosOrd c (TagTm : ord) j co xs k kos (_ : es) kos0 es0 = case shiftPushKosOrd c ord j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-shiftPushKosOrd c (TagTm : ord) j co xs k kos [] = case shiftPushKosOrd c ord j co xs (Succ k) kos [] of
+shiftPushKosOrd c (TagTm : ord) j co xs k kos [] kos0 es0 = case shiftPushKosOrd c ord j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A substitution moves into the tagged equation coercions of a pushed constructor.
 substPushKosOrd ::
-    foreach (c :: Nat) (s :: Repl) (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    substCos c s (pushKosOrd ord j co xs k kos es) :~: pushKosOrd ord j (substCo c s co) (substTys c s xs) k (substCos c s kos) (substEs c s es)
-substPushKosOrd _ _ [] _ _ _ _ _ _ = Refl
-substPushKosOrd c s (TagTy : ord) j co xs k kos es = case substPushKosOrd c s ord j co xs k kos es of
+    foreach (c :: Nat) (s :: Repl) (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    substCos c s (pushKosOrd ord j co xs k kos es kos0 es0) :~: pushKosOrd ord j (substCo c s co) (substTys c s xs) k (substCos c s kos) (substEs c s es) (substCos c s kos0) (substEs c s es0)
+substPushKosOrd _ _ [] _ _ _ _ _ _ _ _ = Refl
+substPushKosOrd c s (TagTy : ord) j co xs k kos es kos0 es0 = case substPushKosOrd c s ord j co xs k kos es kos0 es0 of
     Refl -> Refl
-substPushKosOrd c s (TagCo : ord) j co xs k (_ : kos) es = case substPushKosOrd c s ord j co xs (Succ (Succ k)) kos es of
+substPushKosOrd c s (TagCo : ord) j co xs k (_ : kos) es kos0 es0 = case substPushKosOrd c s ord j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-substPushKosOrd c s (TagCo : ord) j co xs k [] es = case substPushKosOrd c s ord j co xs (Succ (Succ k)) [] es of
+substPushKosOrd c s (TagCo : ord) j co xs k [] es kos0 es0 = case substPushKosOrd c s ord j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-substPushKosOrd c s (TagTm : ord) j co xs k kos (_ : es) = case substPushKosOrd c s ord j co xs (Succ k) kos es of
+substPushKosOrd c s (TagTm : ord) j co xs k kos (_ : es) kos0 es0 = case substPushKosOrd c s ord j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-substPushKosOrd c s (TagTm : ord) j co xs k kos [] = case substPushKosOrd c s ord j co xs (Succ k) kos [] of
+substPushKosOrd c s (TagTm : ord) j co xs k kos [] kos0 es0 = case substPushKosOrd c s ord j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | The tagged application at the tags of a telescope is its application.
@@ -554,6 +578,8 @@ applyOrdSlotOrder (SEq _ : slots) f xs (k : kos) es = applyOrdSlotOrder slots (E
 applyOrdSlotOrder (SEq _ : _) _ _ [] _ = Refl
 applyOrdSlotOrder (SField _ : slots) f xs kos (e : es) = applyOrdSlotOrder slots (EApp f e) xs kos es
 applyOrdSlotOrder (SField _ : _) _ _ _ [] = Refl
+applyOrdSlotOrder (SRField _ : slots) f xs kos (e : es) = applyOrdSlotOrder slots (EApp f e) xs kos es
+applyOrdSlotOrder (SRField _ : _) _ _ _ [] = Refl
 
 -- | The application at an all-fields telescope is the application to its fields.
 applySlotsFields ::
@@ -562,39 +588,49 @@ applySlotsFields ::
     applySlots slots f [] [] es :~: applyArgs f es
 applySlotsFields [] _ [] SlotsNil = Refl
 applySlotsFields (SField _ : slots) f (e : es) (SlotsField _ rest) = applySlotsFields slots (EApp f e) es rest
+applySlotsFields (SRField _ : slots) f (e : es) (SlotsFieldR _ rest) = applySlotsFields slots (EApp f e) es rest
 applySlotsFields [] _ (_ : _) ok = case ok of {}
 applySlotsFields (SEx _ : _) _ _ ok = case ok of {}
 applySlotsFields (SEq _ : _) _ _ ok = case ok of {}
 applySlotsFields (SField _ : _) _ [] ok = case ok of {}
+applySlotsFields (SRField _ : _) _ [] ok = case ok of {}
 
 -- | The tagged pushed coercions at the tags of a telescope are its pushed coercions.
 pushKosOrdSlotOrder ::
-    foreach (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    pushKosOrd (slotOrder slots) j co xs k kos es :~: pushKos slots j co xs k kos es
-pushKosOrdSlotOrder [] _ _ _ _ _ _ = Refl
-pushKosOrdSlotOrder (SEx _ : slots) j co xs k kos es = pushKosOrdSlotOrder slots j co xs k kos es
-pushKosOrdSlotOrder (SEq _ : slots) j co xs k (_ : kos) es = case pushKosOrdSlotOrder slots j co xs (Succ (Succ k)) kos es of
+    foreach (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    pushKosOrd (slotOrder slots) j co xs k kos es kos0 es0 :~: pushKos slots j co xs k kos es kos0 es0
+pushKosOrdSlotOrder [] _ _ _ _ _ _ _ _ = Refl
+pushKosOrdSlotOrder (SEx _ : slots) j co xs k kos es kos0 es0 = pushKosOrdSlotOrder slots j co xs k kos es kos0 es0
+pushKosOrdSlotOrder (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = case pushKosOrdSlotOrder slots j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-pushKosOrdSlotOrder (SEq _ : slots) j co xs k [] es = case pushKosOrdSlotOrder slots j co xs (Succ (Succ k)) [] es of
+pushKosOrdSlotOrder (SEq _ : slots) j co xs k [] es kos0 es0 = case pushKosOrdSlotOrder slots j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-pushKosOrdSlotOrder (SField _ : slots) j co xs k kos (_ : es) = case pushKosOrdSlotOrder slots j co xs (Succ k) kos es of
+pushKosOrdSlotOrder (SField _ : slots) j co xs k kos (_ : es) kos0 es0 = case pushKosOrdSlotOrder slots j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-pushKosOrdSlotOrder (SField _ : slots) j co xs k kos [] = case pushKosOrdSlotOrder slots j co xs (Succ k) kos [] of
+pushKosOrdSlotOrder (SField _ : slots) j co xs k kos [] kos0 es0 = case pushKosOrdSlotOrder slots j co xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+pushKosOrdSlotOrder (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = case pushKosOrdSlotOrder slots j co xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+pushKosOrdSlotOrder (SRField _ : slots) j co xs k kos [] kos0 es0 = case pushKosOrdSlotOrder slots j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | The tagged pushed fields at the tags of a telescope are its pushed fields.
 pushEsOrdSlotOrder ::
-    foreach (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    pushEsOrd (slotOrder slots) j co xs k kos es :~: pushEs slots j co xs k kos es
-pushEsOrdSlotOrder [] _ _ _ _ _ _ = Refl
-pushEsOrdSlotOrder (SEx _ : slots) j co xs k kos es = pushEsOrdSlotOrder slots j co xs k kos es
-pushEsOrdSlotOrder (SEq _ : slots) j co xs k (_ : kos) es = case pushEsOrdSlotOrder slots j co xs (Succ (Succ k)) kos es of
+    foreach (slots :: List Slot) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    pushEsOrd (slotOrder slots) j co xs k kos es kos0 es0 :~: pushEs slots j co xs k kos es kos0 es0
+pushEsOrdSlotOrder [] _ _ _ _ _ _ _ _ = Refl
+pushEsOrdSlotOrder (SEx _ : slots) j co xs k kos es kos0 es0 = pushEsOrdSlotOrder slots j co xs k kos es kos0 es0
+pushEsOrdSlotOrder (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = case pushEsOrdSlotOrder slots j co xs (Succ (Succ k)) kos es kos0 es0 of
     Refl -> Refl
-pushEsOrdSlotOrder (SEq _ : slots) j co xs k [] es = case pushEsOrdSlotOrder slots j co xs (Succ (Succ k)) [] es of
+pushEsOrdSlotOrder (SEq _ : slots) j co xs k [] es kos0 es0 = case pushEsOrdSlotOrder slots j co xs (Succ (Succ k)) [] es kos0 es0 of
     Refl -> Refl
-pushEsOrdSlotOrder (SField _ : slots) j co xs k kos (_ : es) = case pushEsOrdSlotOrder slots j co xs (Succ k) kos es of
+pushEsOrdSlotOrder (SField _ : slots) j co xs k kos (_ : es) kos0 es0 = case pushEsOrdSlotOrder slots j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
-pushEsOrdSlotOrder (SField _ : slots) j co xs k kos [] = case pushEsOrdSlotOrder slots j co xs (Succ k) kos [] of
+pushEsOrdSlotOrder (SField _ : slots) j co xs k kos [] kos0 es0 = case pushEsOrdSlotOrder slots j co xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+pushEsOrdSlotOrder (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = case pushEsOrdSlotOrder slots j co xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+pushEsOrdSlotOrder (SRField _ : slots) j co xs k kos [] kos0 es0 = case pushEsOrdSlotOrder slots j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A shift moves into an append of types.
@@ -738,7 +774,7 @@ shiftCoLeft sig c (CoCon d kos) eq = shiftConEnd d c (coLefts sig kos) (shiftCoL
 shiftCoLeft sig c (CoPro d i kos) eq = shiftProEnd d i c (coLefts sig kos) (shiftCoLefts sig c kos) eq
 shiftCoLeft _ _ (CoStep _ _) Refl = Refl
 shiftCoLeft sig c (CoNth k co) eq = shiftNthEnd c k (coLeft sig co) (shiftCoLeft sig c co) eq
-shiftCoLeft sig c (CoField j k xs co) eq = shiftFieldEnd sig j k xs c (coLeft sig co) (shiftCoLeft sig c co) eq
+shiftCoLeft sig c (CoField j k xs kos es co) eq = shiftFieldEnd sig j k xs es c (coLeft sig co) (shiftCoLeft sig c co) eq
 shiftCoLeft sig c (CoCall f kos) eq = shiftCallEnd f c (coLefts sig kos) (shiftCoLefts sig c kos) eq
 
 -- | See 'shiftCoLeft'.
@@ -756,7 +792,7 @@ shiftCoRight sig c (CoPro d i kos) eq = shiftProEnd d i c (coRights sig kos) (sh
 shiftCoRight _ c (CoStep _ e') Refl = case shiftReflect c e' of
     Refl -> Refl
 shiftCoRight sig c (CoNth k co) eq = shiftNthEnd c k (coRight sig co) (shiftCoRight sig c co) eq
-shiftCoRight sig c (CoField j k xs co) eq = shiftFieldEnd sig j k xs c (coRight sig co) (shiftCoRight sig c co) eq
+shiftCoRight sig c (CoField j k xs kos es co) eq = shiftFieldEndR sig j k co xs kos es c (coRight sig co) (shiftCoRight sig c co) eq
 shiftCoRight sig c (CoCall f kos) eq = shiftCallEnd f c (coRights sig kos) (shiftCoRights sig c kos) eq
 
 -- | 'shiftCoLeft' on each coercion of a list.
@@ -878,34 +914,23 @@ shiftNthArg _ _ (TPi _ _) eq = case eq of {}
 shiftNthArg _ _ (TCoArr _ _ _) eq = case eq of {}
 shiftNthArg _ _ (TTm _) eq = case eq of {}
 
--- | The field case of the shift lemmas.
-shiftFieldEnd ::
-    forall m' t.
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (c :: Nat) (m :: Maybe Ty) ->
-    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
-    fieldEnd sig j k xs m :~: Just t ->
-    fieldEnd sig j k (shiftTys c xs) m' :~: Just (shiftTy c t)
-shiftFieldEnd _ _ _ _ _ Nothing _ eq = case eq of {}
-shiftFieldEnd sig j k xs c (Just u) f eq = case f Refl of
-    Refl -> shiftFieldArg sig j k xs c u eq
+-- | A shift moves into the environment entries of a telescope.
+shiftEnvTys ::
+    foreach (c :: Nat) (slots :: List Slot) (xs :: List Ty) (es :: List Expr) ->
+    envTys slots (shiftTys c xs) (shiftEs c es) :~: shiftTys c (envTys slots xs es)
+shiftEnvTys _ [] _ _ = Refl
+shiftEnvTys c (SEx _ : slots) (_ : xs) es = case shiftEnvTys c slots xs es of
+    Refl -> Refl
+shiftEnvTys _ (SEx _ : _) [] _ = Refl
+shiftEnvTys c (SEq _ : slots) xs es = shiftEnvTys c slots xs es
+shiftEnvTys c (SRField _ : slots) xs (e : es) = case shiftReflect c e of
+    Refl -> case shiftEnvTys c slots xs es of
+        Refl -> Refl
+shiftEnvTys _ (SRField _ : _) _ [] = Refl
+shiftEnvTys c (SField _ : slots) xs (_ : es) = shiftEnvTys c slots xs es
+shiftEnvTys _ (SField _ : _) _ [] = Refl
 
--- | See 'shiftFieldEnd'.
-shiftFieldArg ::
-    forall t.
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (c :: Nat) (u :: Ty) ->
-    fieldArg sig j k xs u :~: Just t ->
-    fieldArg sig j k (shiftTys c xs) (shiftTy c u) :~: Just (shiftTy c t)
-shiftFieldArg sig j k xs c (TCon d ts) eq = case shiftAppendTys c ts xs of
-    Refl -> shiftParamsEnd c (appendTys ts xs) (fieldOf sig d j k) eq
-shiftFieldArg _ _ _ _ _ (TVar _) eq = case eq of {}
-shiftFieldArg _ _ _ _ _ (TArr _ _) eq = case eq of {}
-shiftFieldArg _ _ _ _ _ (TAll _ _) eq = case eq of {}
-shiftFieldArg _ _ _ _ _ (TPi _ _) eq = case eq of {}
-shiftFieldArg _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
-shiftFieldArg _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
-shiftFieldArg _ _ _ _ _ (TTm _) eq = case eq of {}
-
--- | See 'shiftFieldEnd'.
+-- | A shift moves into a field type at arguments.
 shiftParamsEnd ::
     forall t.
     foreach (c :: Nat) (ts :: List Ty) (m :: Maybe Ty) ->
@@ -914,6 +939,112 @@ shiftParamsEnd ::
 shiftParamsEnd _ _ Nothing eq = case eq of {}
 shiftParamsEnd c ts (Just f) Refl = case shiftParamsU c ts f of
     Refl -> Refl
+
+-- | A shift moves into the environment entries of a constructor.
+shiftEnvTysOf ::
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (c :: Nat) (xs :: List Ty) (es :: List Expr) ->
+    envTysOf sig d j (shiftTys c xs) (shiftEs c es) :~: shiftTys c (envTysOf sig d j xs es)
+shiftEnvTysOf [] _ _ _ _ _ = Refl
+shiftEnvTysOf (MkDecl _ cs : _) Zero j c xs es = shiftEnvTysCons cs j c xs es
+shiftEnvTysOf (MkDecl _ _ : sig) (Succ d) j c xs es = shiftEnvTysOf sig d j c xs es
+
+-- | See 'shiftEnvTysOf'.
+shiftEnvTysCons ::
+    foreach (cs :: List Con) (j :: Nat) (c :: Nat) (xs :: List Ty) (es :: List Expr) ->
+    envTysCons cs j (shiftTys c xs) (shiftEs c es) :~: shiftTys c (envTysCons cs j xs es)
+shiftEnvTysCons [] _ _ _ _ = Refl
+shiftEnvTysCons (MkCon slots : _) Zero c xs es = shiftEnvTys c slots xs es
+shiftEnvTysCons (MkCon _ : cs) (Succ j) c xs es = shiftEnvTysCons cs j c xs es
+
+-- | A shift moves into the environment entries at the pushed fields.
+shiftEnvTysROf ::
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (c :: Nat) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    envTysROf sig d j (shiftCo c co) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) :~: shiftTys c (envTysROf sig d j co xs kos es)
+shiftEnvTysROf [] _ _ _ _ _ _ _ = Refl
+shiftEnvTysROf (MkDecl _ cs : _) Zero j c co xs kos es = shiftEnvTysRCons cs Zero j c co xs kos es
+shiftEnvTysROf (MkDecl _ _ : sig) (Succ d) j c co xs kos es = shiftEnvTysROf sig d j c co xs kos es
+
+-- | See 'shiftEnvTysROf'.
+shiftEnvTysRCons ::
+    foreach (cs :: List Con) (j :: Nat) (i :: Nat) (c :: Nat) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    envTysRCons cs j i (shiftCo c co) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) :~: shiftTys c (envTysRCons cs j i co xs kos es)
+shiftEnvTysRCons [] _ _ _ _ _ _ _ = Refl
+shiftEnvTysRCons (MkCon slots : _) j Zero c co xs kos es = case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
+    Refl -> case shiftEnvTys c slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
+        Refl -> Refl
+shiftEnvTysRCons (MkCon _ : cs) j (Succ i) c co xs kos es = shiftEnvTysRCons cs (Succ j) i c co xs kos es
+
+-- | The field case of the shift lemmas.
+shiftFieldEnd ::
+    forall m' t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (es :: List Expr) (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    fieldEnd sig j k xs es m :~: Just t ->
+    fieldEnd sig j k (shiftTys c xs) (shiftEs c es) m' :~: Just (shiftTy c t)
+shiftFieldEnd _ _ _ _ _ _ Nothing _ eq = case eq of {}
+shiftFieldEnd sig j k xs es c (Just u) f eq = case f Refl of
+    Refl -> shiftFieldArg sig j k xs es c u eq
+
+-- | See 'shiftFieldEnd'.
+shiftFieldArg ::
+    forall t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (es :: List Expr) (c :: Nat) (u :: Ty) ->
+    fieldArg sig j k xs es u :~: Just t ->
+    fieldArg sig j k (shiftTys c xs) (shiftEs c es) (shiftTy c u) :~: Just (shiftTy c t)
+shiftFieldArg sig j k xs es c (TCon d ts) eq = case shiftAppendTys c ts (envTysOf sig d j xs es) of
+    Refl -> case shiftEnvTysOf sig d j c xs es of
+        Refl -> shiftParamsEnd c (appendTys ts (envTysOf sig d j xs es)) (fieldOf sig d j k) eq
+shiftFieldArg _ _ _ _ _ _ (TVar _) eq = case eq of {}
+shiftFieldArg _ _ _ _ _ _ (TArr _ _) eq = case eq of {}
+shiftFieldArg _ _ _ _ _ _ (TAll _ _) eq = case eq of {}
+shiftFieldArg _ _ _ _ _ _ (TPi _ _) eq = case eq of {}
+shiftFieldArg _ _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
+shiftFieldArg _ _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
+shiftFieldArg _ _ _ _ _ _ (TTm _) eq = case eq of {}
+
+-- | The right field case of the shift lemmas.
+shiftFieldEndR ::
+    forall m' t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    fieldEndR sig j k co xs kos es m :~: Just t ->
+    fieldEndR sig j k (shiftCo c co) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) m' :~: Just (shiftTy c t)
+shiftFieldEndR _ _ _ _ _ _ _ _ Nothing _ eq = case eq of {}
+shiftFieldEndR sig j k co xs kos es c (Just u) f eq = case f Refl of
+    Refl -> shiftFieldArgR sig j k co xs kos es c u eq
+
+-- | See 'shiftFieldEndR'.
+shiftFieldArgR ::
+    forall t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (c :: Nat) (u :: Ty) ->
+    fieldArgR sig j k co xs kos es u :~: Just t ->
+    fieldArgR sig j k (shiftCo c co) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftTy c u) :~: Just (shiftTy c t)
+shiftFieldArgR sig j k co xs kos es c (TCon d ts) eq = case shiftAppendTys c ts (envTysROf sig d j co xs kos es) of
+    Refl -> case shiftEnvTysROf sig d j c co xs kos es of
+        Refl -> shiftParamsEnd c (appendTys ts (envTysROf sig d j co xs kos es)) (fieldOf sig d j k) eq
+shiftFieldArgR _ _ _ _ _ _ _ _ (TVar _) eq = case eq of {}
+shiftFieldArgR _ _ _ _ _ _ _ _ (TArr _ _) eq = case eq of {}
+shiftFieldArgR _ _ _ _ _ _ _ _ (TAll _ _) eq = case eq of {}
+shiftFieldArgR _ _ _ _ _ _ _ _ (TPi _ _) eq = case eq of {}
+shiftFieldArgR _ _ _ _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
+shiftFieldArgR _ _ _ _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
+shiftFieldArgR _ _ _ _ _ _ _ _ (TTm _) eq = case eq of {}
+
+-- | A substitution moves into the environment entries of a telescope.
+substEnvTys ::
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (slots :: List Slot) (xs :: List Ty) (es :: List Expr) ->
+    envTys slots (substTys c (cohRepl k0 e0) xs) (substEs c (cohRepl k0 e0) es) :~: substTys c (cohRepl k0 e0) (envTys slots xs es)
+substEnvTys _ _ _ [] _ _ = Refl
+substEnvTys c k0 e0 (SEx _ : slots) (_ : xs) es = case substEnvTys c k0 e0 slots xs es of
+    Refl -> Refl
+substEnvTys _ _ _ (SEx _ : _) [] _ = Refl
+substEnvTys c k0 e0 (SEq _ : slots) xs es = substEnvTys c k0 e0 slots xs es
+substEnvTys c k0 e0 (SRField _ : slots) xs (e : es) = case substReflect c k0 e0 e of
+    Refl -> case substEnvTys c k0 e0 slots xs es of
+        Refl -> Refl
+substEnvTys _ _ _ (SRField _ : _) _ [] = Refl
+substEnvTys c k0 e0 (SField _ : slots) xs (_ : es) = substEnvTys c k0 e0 slots xs es
+substEnvTys _ _ _ (SField _ : _) _ [] = Refl
 
 {- | A coherent substitution moves into the left type of a coercion, when it exists. The
 lemmas on 'coLeft' and 'coRight' take the computed results as retained
@@ -934,7 +1065,7 @@ substCoLeft sig c k0 e0 ur (CoCon d kos) eq = substConEnd d c k0 e0 (coLefts sig
 substCoLeft sig c k0 e0 ur (CoPro d i kos) eq = substProEnd d i c k0 e0 (coLefts sig kos) (substCoLefts sig c k0 e0 ur kos) eq
 substCoLeft _ _ _ _ _ (CoStep _ _) Refl = Refl
 substCoLeft sig c k0 e0 ur (CoNth k co) eq = substNthEnd c k0 e0 k (coLeft sig co) (substCoLeft sig c k0 e0 ur co) eq
-substCoLeft sig c k0 e0 ur (CoField j k xs co) eq = substFieldEnd sig j k xs c k0 e0 (coLeft sig co) (substCoLeft sig c k0 e0 ur co) eq
+substCoLeft sig c k0 e0 ur (CoField j k xs kos es co) eq = substFieldEnd sig j k xs es c k0 e0 (coLeft sig co) (substCoLeft sig c k0 e0 ur co) eq
 substCoLeft sig c k0 e0 ur (CoCall f kos) eq = substCallEnd f c k0 e0 ur (coLefts sig kos) (substCoLefts sig c k0 e0 ur kos) eq
 
 -- | See 'substCoLeft'.
@@ -954,7 +1085,7 @@ substCoRight sig c k0 e0 ur (CoPro d i kos) eq = substProEnd d i c k0 e0 (coRigh
 substCoRight _ c k0 e0 ur (CoStep _ e') Refl = case substReflect c k0 e0 e' of
     Refl -> Refl
 substCoRight sig c k0 e0 ur (CoNth k co) eq = substNthEnd c k0 e0 k (coRight sig co) (substCoRight sig c k0 e0 ur co) eq
-substCoRight sig c k0 e0 ur (CoField j k xs co) eq = substFieldEnd sig j k xs c k0 e0 (coRight sig co) (substCoRight sig c k0 e0 ur co) eq
+substCoRight sig c k0 e0 ur (CoField j k xs kos es co) eq = substFieldEndR sig j k co xs kos es c k0 e0 (coRight sig co) (substCoRight sig c k0 e0 ur co) eq
 substCoRight sig c k0 e0 ur (CoCall f kos) eq = substCallEnd f c k0 e0 ur (coRights sig kos) (substCoRights sig c k0 e0 ur kos) eq
 
 -- | 'substCoLeft' on each coercion of a list.
@@ -1061,32 +1192,97 @@ substNthArg _ _ _ _ (TPi _ _) eq = case eq of {}
 substNthArg _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
 substNthArg _ _ _ _ (TTm _) eq = case eq of {}
 
+-- | A substitution moves into the environment entries of a constructor.
+substEnvTysOf ::
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) (xs :: List Ty) (es :: List Expr) ->
+    envTysOf sig d j (substTys c (cohRepl k0 e0) xs) (substEs c (cohRepl k0 e0) es) :~: substTys c (cohRepl k0 e0) (envTysOf sig d j xs es)
+substEnvTysOf [] _ _ _ _ _ _ _ = Refl
+substEnvTysOf (MkDecl _ cs : _) Zero j c k0 e0 xs es = substEnvTysCons cs j c k0 e0 xs es
+substEnvTysOf (MkDecl _ _ : sig) (Succ d) j c k0 e0 xs es = substEnvTysOf sig d j c k0 e0 xs es
+
+-- | See 'substEnvTysOf'.
+substEnvTysCons ::
+    foreach (cs :: List Con) (j :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) (xs :: List Ty) (es :: List Expr) ->
+    envTysCons cs j (substTys c (cohRepl k0 e0) xs) (substEs c (cohRepl k0 e0) es) :~: substTys c (cohRepl k0 e0) (envTysCons cs j xs es)
+substEnvTysCons [] _ _ _ _ _ _ = Refl
+substEnvTysCons (MkCon slots : _) Zero c k0 e0 xs es = substEnvTys c k0 e0 slots xs es
+substEnvTysCons (MkCon _ : cs) (Succ j) c k0 e0 xs es = substEnvTysCons cs j c k0 e0 xs es
+
+-- | A substitution moves into the environment entries at the pushed fields.
+substEnvTysROf ::
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    envTysROf sig d j (substCo c (cohRepl k0 e0) co) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es)
+        :~: substTys c (cohRepl k0 e0) (envTysROf sig d j co xs kos es)
+substEnvTysROf [] _ _ _ _ _ _ _ _ _ = Refl
+substEnvTysROf (MkDecl _ cs : _) Zero j c k0 e0 co xs kos es = substEnvTysRCons cs Zero j c k0 e0 co xs kos es
+substEnvTysROf (MkDecl _ _ : sig) (Succ d) j c k0 e0 co xs kos es = substEnvTysROf sig d j c k0 e0 co xs kos es
+
+-- | See 'substEnvTysROf'.
+substEnvTysRCons ::
+    foreach (cs :: List Con) (j :: Nat) (i :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    envTysRCons cs j i (substCo c (cohRepl k0 e0) co) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es)
+        :~: substTys c (cohRepl k0 e0) (envTysRCons cs j i co xs kos es)
+substEnvTysRCons [] _ _ _ _ _ _ _ _ _ = Refl
+substEnvTysRCons (MkCon slots : _) j Zero c k0 e0 co xs kos es = case substPushEsOrd c (cohRepl k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
+    Refl -> case substEnvTys c k0 e0 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
+        Refl -> Refl
+substEnvTysRCons (MkCon _ : cs) j (Succ i) c k0 e0 co xs kos es = substEnvTysRCons cs (Succ j) i c k0 e0 co xs kos es
+
 -- | The field case of the substitution lemmas.
 substFieldEnd ::
     forall m' t.
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (es :: List Expr) (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
     (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
-    fieldEnd sig j k xs m :~: Just t ->
-    fieldEnd sig j k (substTys c (cohRepl k0 e0) xs) m' :~: Just (substTy c (cohRepl k0 e0) t)
-substFieldEnd _ _ _ _ _ _ _ Nothing _ eq = case eq of {}
-substFieldEnd sig j k xs c k0 e0 (Just u) f eq = case f Refl of
-    Refl -> substFieldArg sig j k xs c k0 e0 u eq
+    fieldEnd sig j k xs es m :~: Just t ->
+    fieldEnd sig j k (substTys c (cohRepl k0 e0) xs) (substEs c (cohRepl k0 e0) es) m' :~: Just (substTy c (cohRepl k0 e0) t)
+substFieldEnd _ _ _ _ _ _ _ _ Nothing _ eq = case eq of {}
+substFieldEnd sig j k xs es c k0 e0 (Just u) f eq = case f Refl of
+    Refl -> substFieldArg sig j k xs es c k0 e0 u eq
 
 -- | See 'substFieldEnd'.
 substFieldArg ::
     forall t.
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (c :: Nat) (k0 :: Co) (e0 :: Expr) (u :: Ty) ->
-    fieldArg sig j k xs u :~: Just t ->
-    fieldArg sig j k (substTys c (cohRepl k0 e0) xs) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
-substFieldArg sig j k xs c k0 e0 (TCon d ts) eq = case substAppendTys c (cohRepl k0 e0) ts xs of
-    Refl -> substParamsEnd c k0 e0 (appendTys ts xs) (fieldOf sig d j k) eq
-substFieldArg _ _ _ _ _ _ _ (TVar _) eq = case eq of {}
-substFieldArg _ _ _ _ _ _ _ (TArr _ _) eq = case eq of {}
-substFieldArg _ _ _ _ _ _ _ (TAll _ _) eq = case eq of {}
-substFieldArg _ _ _ _ _ _ _ (TPi _ _) eq = case eq of {}
-substFieldArg _ _ _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
-substFieldArg _ _ _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
-substFieldArg _ _ _ _ _ _ _ (TTm _) eq = case eq of {}
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (es :: List Expr) (c :: Nat) (k0 :: Co) (e0 :: Expr) (u :: Ty) ->
+    fieldArg sig j k xs es u :~: Just t ->
+    fieldArg sig j k (substTys c (cohRepl k0 e0) xs) (substEs c (cohRepl k0 e0) es) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substFieldArg sig j k xs es c k0 e0 (TCon d ts) eq = case substAppendTys c (cohRepl k0 e0) ts (envTysOf sig d j xs es) of
+    Refl -> case substEnvTysOf sig d j c k0 e0 xs es of
+        Refl -> substParamsEnd c k0 e0 (appendTys ts (envTysOf sig d j xs es)) (fieldOf sig d j k) eq
+substFieldArg _ _ _ _ _ _ _ _ (TVar _) eq = case eq of {}
+substFieldArg _ _ _ _ _ _ _ _ (TArr _ _) eq = case eq of {}
+substFieldArg _ _ _ _ _ _ _ _ (TAll _ _) eq = case eq of {}
+substFieldArg _ _ _ _ _ _ _ _ (TPi _ _) eq = case eq of {}
+substFieldArg _ _ _ _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
+substFieldArg _ _ _ _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
+substFieldArg _ _ _ _ _ _ _ _ (TTm _) eq = case eq of {}
+
+-- | The right field case of the substitution lemmas.
+substFieldEndR ::
+    forall m' t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    fieldEndR sig j k co xs kos es m :~: Just t ->
+    fieldEndR sig j k (substCo c (cohRepl k0 e0) co) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es) m' :~: Just (substTy c (cohRepl k0 e0) t)
+substFieldEndR _ _ _ _ _ _ _ _ _ _ Nothing _ eq = case eq of {}
+substFieldEndR sig j k co xs kos es c k0 e0 (Just u) f eq = case f Refl of
+    Refl -> substFieldArgR sig j k co xs kos es c k0 e0 u eq
+
+-- | See 'substFieldEndR'.
+substFieldArgR ::
+    forall t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (c :: Nat) (k0 :: Co) (e0 :: Expr) (u :: Ty) ->
+    fieldArgR sig j k co xs kos es u :~: Just t ->
+    fieldArgR sig j k (substCo c (cohRepl k0 e0) co) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substFieldArgR sig j k co xs kos es c k0 e0 (TCon d ts) eq = case substAppendTys c (cohRepl k0 e0) ts (envTysROf sig d j co xs kos es) of
+    Refl -> case substEnvTysROf sig d j c k0 e0 co xs kos es of
+        Refl -> substParamsEnd c k0 e0 (appendTys ts (envTysROf sig d j co xs kos es)) (fieldOf sig d j k) eq
+substFieldArgR _ _ _ _ _ _ _ _ _ _ (TVar _) eq = case eq of {}
+substFieldArgR _ _ _ _ _ _ _ _ _ _ (TArr _ _) eq = case eq of {}
+substFieldArgR _ _ _ _ _ _ _ _ _ _ (TAll _ _) eq = case eq of {}
+substFieldArgR _ _ _ _ _ _ _ _ _ _ (TPi _ _) eq = case eq of {}
+substFieldArgR _ _ _ _ _ _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
+substFieldArgR _ _ _ _ _ _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
+substFieldArgR _ _ _ _ _ _ _ _ _ _ (TTm _) eq = case eq of {}
 
 -- | See 'substFieldEnd'.
 substParamsEnd ::
@@ -1157,7 +1353,7 @@ type CastPush :: Sig -> Expr -> Co -> Expr -> Type
 data CastPush sig e co e' where
     APush ::
         coRight sig co :~: Just (TCon d ts') ->
-        CastPush sig (ECon d j ts ord xs kos es) co (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es) (pushEsOrd ord j co xs Zero kos es))
+        CastPush sig (ECon d j ts ord xs kos es) co (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
 
 -- | The match step of an ordinary match.
 type CaseHit :: Expr -> List Expr -> Expr -> Type
@@ -1293,8 +1489,8 @@ pushShift ::
     CastPush sig e co e' ->
     Step sig (shiftE c (ECast e co)) (shiftE c e')
 pushShift sig c (ECon _ j _ ord xs kos es) co (APush eq) = case shiftCoRight sig c co eq of
-    Refl -> case shiftPushEsOrd c ord j co xs Zero kos es of
-        Refl -> case shiftPushKosOrd c ord j co xs Zero kos es of
+    Refl -> case shiftPushEsOrd c ord j co xs Zero kos es kos es of
+        Refl -> case shiftPushKosOrd c ord j co xs Zero kos es kos es of
             Refl -> SPush Refl
 pushShift _ _ (EVar _) _ ev = case ev of {}
 pushShift _ _ (ELam _ _) _ ev = case ev of {}
@@ -1498,8 +1694,8 @@ pushSubst ::
     CastPush sig e co e' ->
     Step sig (substE c (cohRepl k0 e0) (ECast e co)) (substE c (cohRepl k0 e0) e')
 pushSubst sig c k0 e0 ur (ECon _ j _ ord xs kos es) co (APush eq) = case substCoRight sig c k0 e0 ur co eq of
-    Refl -> case substPushEsOrd c (cohRepl k0 e0) ord j co xs Zero kos es of
-        Refl -> case substPushKosOrd c (cohRepl k0 e0) ord j co xs Zero kos es of
+    Refl -> case substPushEsOrd c (cohRepl k0 e0) ord j co xs Zero kos es kos es of
+        Refl -> case substPushKosOrd c (cohRepl k0 e0) ord j co xs Zero kos es kos es of
             Refl -> SPush Refl
 pushSubst _ _ _ _ _ (EVar _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (ELam _ _) _ ev = case ev of {}

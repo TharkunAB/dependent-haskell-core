@@ -44,6 +44,8 @@ module DHCore.Dep.Typing (
     AltsROk (..),
     paramCtx (..),
     snocEntry (..),
+    entryKind (..),
+    entryKinds (..),
     WfSig,
     WfDecls (..),
     WfCons (..),
@@ -55,7 +57,7 @@ module DHCore.Dep.Typing (
 
 import DHCore.Dep.Fresh (FreshTy, Neq)
 import DHCore.Dep.Sig
-import DHCore.Dep.Step (Step)
+import DHCore.Dep.Step (Step, pushEsOrd)
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -318,10 +320,16 @@ data CoHas sig g co t1 t2 where
     CField ::
         CoHas sig g co (TCon d ts1) (TCon d ts2) ->
         Lookup sig d (MkDecl ks cs) ->
-        Lookup cs j con ->
-        Lookup (conSlots con) k f ->
+        Lookup cs j (MkCon slots) ->
+        Lookup (slotsTys slots) k f ->
         FoField f ->
-        CoHas sig g (CoField j k xs co) (substParams (appendTys ts1 xs) f) (substParams (appendTys ts2 xs) f)
+        SlotsOk sig g slots xs kos es ts1 ->
+        CoHas
+            sig
+            g
+            (CoField j k xs kos es co)
+            (substParams (appendTys ts1 (envTys slots xs es)) f)
+            (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
     CCall :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCall f kos) (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
 
 -- | 'CoHas' on each coercion of a list.
@@ -332,8 +340,9 @@ data CoArgs sig g kos ts1 ts2 where
 
 {- | The arguments of a construction at a telescope: the existential types
 @xs@, the equation coercions @kos@ and the fields @es@, checked in
-telescope order. The environment @env@ holds the types of the parameters
-and of the existential slots before the current slot. See Note
+telescope order. The environment @env@ holds the types of the parameters,
+of the existential slots and of the retained fields before the current
+slot: a retained field gives the form 'reflect' of its value. See Note
 [Constructor telescopes] in "DHCore.Dep.Sig".
 -}
 type SlotsOk :: Sig -> List Entry -> List Slot -> List Ty -> List Co -> List Expr -> List Ty -> Type
@@ -351,6 +360,10 @@ data SlotsOk sig g slots xs kos es env where
         HasType sig g e (substParams env f) ->
         SlotsOk sig g slots xs kos es env ->
         SlotsOk sig g (SField f : slots) xs kos (e : es) env
+    SlotsFieldR ::
+        HasType sig g e (TCon d []) ->
+        SlotsOk sig g slots xs kos es (snocTy env (reflect e)) ->
+        SlotsOk sig g (SRField (TCon d []) : slots) xs kos (e : es) env
 
 {- Note [Congruence into calls]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -476,6 +489,35 @@ snocEntry :: List Entry -> Entry -> List Entry
 snocEntry [] en = en : []
 snocEntry (e : ps) en = e : snocEntry ps en
 
+{- | The kind of the type at an entry, for the entries that a slot type can
+mention: a type variable entry gives its kind, a retained entry and an
+ordinary entry of an index type give the index kind, and every other entry
+gives 'KType' (no first-order slot type is kinded by such an entry).
+-}
+entryKind :: Entry -> Kind
+entryKind (EType k) = k
+entryKind (ETypeR d) = KIdx d
+entryKind (ETerm t) = tyEntryKind t
+entryKind (ERet t) = tyEntryKind t
+entryKind (ECoer _ _) = KType
+
+-- | The kind at a term entry of the given type. See 'entryKind'.
+tyEntryKind :: Ty -> Kind
+tyEntryKind (TCon d []) = KIdx d
+tyEntryKind (TCon _ (_ : _)) = KType
+tyEntryKind (TVar _) = KType
+tyEntryKind (TArr _ _) = KType
+tyEntryKind (TAll _ _) = KType
+tyEntryKind (TPi _ _) = KType
+tyEntryKind (TCoArr _ _ _) = KType
+tyEntryKind (TPro _ _ _) = KType
+tyEntryKind (TTm _) = KType
+
+-- | The kinds of the entries of a context. See 'entryKind'.
+entryKinds :: List Entry -> List Kind
+entryKinds [] = []
+entryKinds (en : ps) = entryKind en : entryKinds ps
+
 -- | Each kind of a list is well formed.
 type WfKinds :: Sig -> List Kind -> Type
 data WfKinds sig ks where
@@ -508,6 +550,12 @@ data WfSlots sig ps slots where
         FoField f ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SField f : slots)
+    WfSlotsFieldR ::
+        IdxDecl sig d ->
+        HasKind sig ps (TCon d []) KType ->
+        FoField (TCon d []) ->
+        WfSlots sig (snocEntry ps (ERet (TCon d []))) slots ->
+        WfSlots sig ps (SRField (TCon d []) : slots)
 
 {- | A constructor is well formed for the parameter kinds @ks@: its
 telescope is well formed in the parameters. See Note [Constructor

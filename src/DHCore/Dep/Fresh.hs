@@ -161,7 +161,7 @@ data FreshCo x t where
     FCoCoPro :: FreshCos x a2 -> FreshCo x (CoPro a0 a1 a2)
     FCoCoStep :: FreshE x a0 -> FreshE x a1 -> FreshCo x (CoStep a0 a1)
     FCoCoNth :: FreshCo x a1 -> FreshCo x (CoNth a0 a1)
-    FCoCoField :: FreshTys x a2 -> FreshCo x a3 -> FreshCo x (CoField a0 a1 a2 a3)
+    FCoCoField :: FreshTys x a2 -> FreshCos x a3 -> FreshEs x a4 -> FreshCo x a5 -> FreshCo x (CoField a0 a1 a2 a3 a4 a5)
     FCoCoCall :: FreshE x a0 -> FreshCos x a1 -> FreshCo x (CoCall a0 a1)
 
 -- | See 'FreshTy'.
@@ -222,7 +222,7 @@ freshShiftCo c (FCoCoCon p1) = FCoCoCon (freshShiftCos c p1)
 freshShiftCo c (FCoCoPro p2) = FCoCoPro (freshShiftCos c p2)
 freshShiftCo c (FCoCoStep p0 p1) = FCoCoStep (freshShiftE c p0) (freshShiftE c p1)
 freshShiftCo c (FCoCoNth p1) = FCoCoNth (freshShiftCo c p1)
-freshShiftCo c (FCoCoField p2 p3) = FCoCoField (freshShiftTys c p2) (freshShiftCo c p3)
+freshShiftCo c (FCoCoField p2 p3 p4 p5) = FCoCoField (freshShiftTys c p2) (freshShiftCos c p3) (freshShiftEs c p4) (freshShiftCo c p5)
 freshShiftCo c (FCoCoCall p0 p1) = FCoCoCall (freshShiftE c p0) (freshShiftCos c p1)
 
 -- | 'freshShiftTy' for List Co.
@@ -304,9 +304,11 @@ freshIndepCo (FCoCoStep p0 p1) = case freshIndepE @s @s' p0 of
         Refl -> Refl
 freshIndepCo (FCoCoNth p1) = case freshIndepCo @s @s' p1 of
     Refl -> Refl
-freshIndepCo (FCoCoField p2 p3) = case freshIndepTys @s @s' p2 of
-    Refl -> case freshIndepCo @s @s' p3 of
-        Refl -> Refl
+freshIndepCo (FCoCoField p2 p3 p4 p5) = case freshIndepTys @s @s' p2 of
+    Refl -> case freshIndepCos @s @s' p3 of
+        Refl -> case freshIndepEs @s @s' p4 of
+            Refl -> case freshIndepCo @s @s' p5 of
+                Refl -> Refl
 freshIndepCo (FCoCoCall p0 p1) = case freshIndepE @s @s' p0 of
     Refl -> case freshIndepCos @s @s' p1 of
         Refl -> Refl
@@ -407,7 +409,7 @@ freshShiftedCo c (CoCon _ a1) = FCoCoCon (freshShiftedCos c a1)
 freshShiftedCo c (CoPro _ _ a2) = FCoCoPro (freshShiftedCos c a2)
 freshShiftedCo c (CoStep a0 a1) = FCoCoStep (freshShiftedE c a0) (freshShiftedE c a1)
 freshShiftedCo c (CoNth _ a1) = FCoCoNth (freshShiftedCo c a1)
-freshShiftedCo c (CoField _ _ a2 a3) = FCoCoField (freshShiftedTys c a2) (freshShiftedCo c a3)
+freshShiftedCo c (CoField _ _ a2 a3 a4 a5) = FCoCoField (freshShiftedTys c a2) (freshShiftedCos c a3) (freshShiftedEs c a4) (freshShiftedCo c a5)
 freshShiftedCo c (CoCall a0 a1) = FCoCoCall (freshShiftedE c a0) (freshShiftedCos c a1)
 
 -- | 'freshShiftedTy' for List Co.
@@ -465,7 +467,7 @@ freshSubstCo c (CoCon _ a1) lt fr (FCoCoCon p1) = FCoCoCon (freshSubstCos c a1 l
 freshSubstCo c (CoPro _ _ a2) lt fr (FCoCoPro p2) = FCoCoPro (freshSubstCos c a2 lt fr p2)
 freshSubstCo c (CoStep a0 a1) lt fr (FCoCoStep p0 p1) = FCoCoStep (freshSubstE c a0 lt fr p0) (freshSubstE c a1 lt fr p1)
 freshSubstCo c (CoNth _ a1) lt fr (FCoCoNth p1) = FCoCoNth (freshSubstCo c a1 lt fr p1)
-freshSubstCo c (CoField _ _ a2 a3) lt fr (FCoCoField p2 p3) = FCoCoField (freshSubstTys c a2 lt fr p2) (freshSubstCo c a3 lt fr p3)
+freshSubstCo c (CoField _ _ a2 a3 a4 a5) lt fr (FCoCoField p2 p3 p4 p5) = FCoCoField (freshSubstTys c a2 lt fr p2) (freshSubstCos c a3 lt fr p3) (freshSubstEs c a4 lt fr p4) (freshSubstCo c a5 lt fr p5)
 freshSubstCo c (CoCall a0 a1) lt fr (FCoCoCall p0 p1) = FCoCoCall (freshSubstE c a0 lt fr p0) (freshSubstCos c a1 lt fr p1)
 
 -- | 'freshSubstTy' for List Co.
@@ -571,9 +573,13 @@ freshDecCo x (CoStep a0 a1) = case freshDecE x a0 of
 freshDecCo x (CoNth _ a1) = case freshDecCo x a1 of
     Just p1 -> Just (FCoCoNth p1)
     Nothing -> Nothing
-freshDecCo x (CoField _ _ a2 a3) = case freshDecTys x a2 of
-    Just p2 -> case freshDecCo x a3 of
-        Just p3 -> Just (FCoCoField p2 p3)
+freshDecCo x (CoField _ _ a2 a3 a4 a5) = case freshDecTys x a2 of
+    Just p2 -> case freshDecCos x a3 of
+        Just p3 -> case freshDecEs x a4 of
+            Just p4 -> case freshDecCo x a5 of
+                Just p5 -> Just (FCoCoField p2 p3 p4 p5)
+                Nothing -> Nothing
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 freshDecCo x (CoCall a0 a1) = case freshDecE x a0 of

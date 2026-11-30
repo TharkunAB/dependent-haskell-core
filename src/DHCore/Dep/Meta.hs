@@ -197,6 +197,9 @@ slotsCanons _ [] SlotsNil = Refl
 slotsCanons sig (e : es) (SlotsField d ds) = case typedCanon sig e d of
     Refl -> case slotsCanons sig es ds of
         Refl -> Refl
+slotsCanons sig (e : es) (SlotsFieldR d ds) = case typedCanon sig e d of
+    Refl -> case slotsCanons sig es ds of
+        Refl -> Refl
 
 -- | 'reflectKind' on the fields of a constructor of an index datatype.
 reflectsKind ::
@@ -330,6 +333,13 @@ substGAltTy c s (SField f : slots) env r =
     case substGAltTy c s slots env r of
         Refl -> case substParamsU c s env f of
             Refl -> Refl
+substGAltTy c s (SRField f : slots) env r =
+    case substGAltTy (Succ c) (shiftRepl Zero s) slots (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
+        Refl -> case substTysSnoc (Succ c) (shiftRepl Zero s) (shiftTys Zero env) (TVar Zero) of
+            Refl -> case shiftSubstTys Zero c LeZero s env of
+                Refl -> case shiftSubstTy Zero c LeZero s r of
+                    Refl -> case substParamsU c s env f of
+                        Refl -> Refl
 
 -- | An application to the arguments of a function type with many arguments.
 applyArgsTyping :: HasType sig g f (arrows ts r) -> ArgsOk sig g es ts -> HasType sig g (applyArgs f es) r
@@ -367,6 +377,8 @@ slotsOkTags ::
 slotsOkTags [] SlotsNil = Refl
 slotsOkTags (_ : es) (SlotsField _ rest) = case slotsOkTags es rest of
     Refl -> Refl
+slotsOkTags (_ : es) (SlotsFieldR _ rest) = case slotsOkTags es rest of
+    Refl -> Refl
 
 {- | An alternative of an ordinary match, applied to the arguments of a
 construction in telescope order, has the result type of the match. See
@@ -387,6 +399,7 @@ applyGAlt alt (s0 : slots) xs kos es env r dalt ok = case s0 of
     SEx k0 -> applyGAltEx alt k0 slots xs kos es env r dalt ok
     SEq (MkEqn l0 rt0) -> applyGAltEq alt l0 rt0 slots xs kos es env r dalt ok
     SField f0 -> applyGAltField alt f0 slots xs kos es env r dalt ok
+    SRField f0 -> applyGAltRField alt f0 slots xs kos es env r dalt ok
 
 -- | 'applyGAlt' at an existential slot.
 applyGAltEx ::
@@ -425,3 +438,17 @@ applyGAltField ::
     HasType sig g (applySlots (SField f : slots) alt xs kos es) r
 applyGAltField alt _ slots xs kos (e : es) env r dalt (SlotsField de rest) =
     applyGAlt (EApp alt e) slots xs kos es env r (TyApp dalt de) rest
+
+-- | 'applyGAlt' at a retained field slot.
+applyGAltRField ::
+    forall sig g.
+    foreach (alt :: Expr) (f :: Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (r :: Ty) ->
+    HasType sig g alt (galtTy (SRField f : slots) env r) ->
+    SlotsOk sig g (SRField f : slots) xs kos es env ->
+    HasType sig g (applySlots (SRField f : slots) alt xs kos es) r
+applyGAltRField alt _ slots xs kos (e : es) env r dalt (SlotsFieldR de rest) =
+    case substGAltTy Zero (termRepl e) slots (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
+        Refl -> case substTysSnoc Zero (termRepl e) (shiftTys Zero env) (TVar Zero) of
+            Refl -> case substShiftTys Zero (termRepl e) env of
+                Refl -> case substShiftTy Zero (termRepl e) r of
+                    Refl -> applyGAlt (EApp alt e) slots xs kos es (snocTy env (reflect e)) r (TyAppR dalt de) rest

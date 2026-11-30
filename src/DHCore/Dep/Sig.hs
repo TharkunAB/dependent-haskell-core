@@ -13,6 +13,8 @@ module DHCore.Dep.Sig (
     Con (..),
     Decl (..),
     slotsTys (..),
+    envTys (..),
+    envTysFrom (..),
     slotOrder (..),
     conSlots (..),
     FieldsOf (..),
@@ -84,6 +86,11 @@ data Slot
       SEq Eqn
     | -- | A field of the given type.
       SField Ty
+    | {- | A retained field: of an index type @TCon d []@. It has a position
+      after the slots before it, and later slot types can mention the
+      field value at that position.
+      -}
+      SRField Ty
     deriving (Eq, Show)
 
 -- | A constructor: its telescope. See Note [Constructor telescopes].
@@ -100,6 +107,7 @@ slotsTys [] = []
 slotsTys (SEx _ : slots) = slotsTys slots
 slotsTys (SEq (MkEqn l r) : slots) = l : r : slotsTys slots
 slotsTys (SField f : slots) = f : slotsTys slots
+slotsTys (SRField f : slots) = f : slotsTys slots
 
 -- | The slot types of a constructor. See Note [Constructor telescopes].
 conSlots :: Con -> List Ty
@@ -111,6 +119,37 @@ slotOrder [] = []
 slotOrder (SEx _ : slots) = TagTy : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
 slotOrder (SField _ : slots) = TagTm : slotOrder slots
+slotOrder (SRField _ : slots) = TagTm : slotOrder slots
+
+{- | The environment entries of a telescope at existential types and
+fields: the type of each existential slot and the form ('reflect') of
+each retained field, in telescope order. The full arguments of a slot
+type are the parameters and then these entries.
+-}
+envTys :: List Slot -> List Ty -> List Expr -> List Ty
+envTys [] _ _ = []
+envTys (SEx _ : slots) (x : xs) es = x : envTys slots xs es
+envTys (SEx _ : _) [] _ = []
+envTys (SEq _ : slots) xs es = envTys slots xs es
+envTys (SRField _ : slots) xs (e : es) = reflect e : envTys slots xs es
+envTys (SRField _ : _) _ [] = []
+envTys (SField _ : slots) xs (_ : es) = envTys slots xs es
+envTys (SField _ : _) _ [] = []
+
+{- | The entries of a telescope added at the end of a list of types, in
+one pass: at a well-formed telescope, @envTysFrom env slots xs es@ is
+@env@ with the entries of 'envTys' appended. The lemmas on the push use
+this form, because 'SlotsOk' grows its environment one entry at a time.
+-}
+envTysFrom :: List Ty -> List Slot -> List Ty -> List Expr -> List Ty
+envTysFrom env [] _ _ = env
+envTysFrom env (SEx _ : slots) (x : xs) es = envTysFrom (snocTy env x) slots xs es
+envTysFrom env (SEx _ : _) [] _ = env
+envTysFrom env (SEq _ : slots) xs es = envTysFrom env slots xs es
+envTysFrom env (SRField _ : slots) xs (e : es) = envTysFrom (snocTy env (reflect e)) slots xs es
+envTysFrom env (SRField _ : _) _ [] = env
+envTysFrom env (SField _ : slots) xs (_ : es) = envTysFrom env slots xs es
+envTysFrom env (SField _ : _) _ [] = env
 
 {- | @FieldsOf slots fs@: every slot is a field, with the field types @fs@.
 The promoted constructors, the index datatypes and the retained matches
@@ -178,3 +217,4 @@ galtTy (SEx k : slots) env r = TAll k (galtTy slots (snocTy (shiftTys Zero env) 
 galtTy (SEq (MkEqn l rt) : slots) env r =
     TCoArr (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
 galtTy (SField f : slots) env r = TArr (substParams env f) (galtTy slots env r)
+galtTy (SRField f : slots) env r = TPi (substParams env f) (galtTy slots (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r))

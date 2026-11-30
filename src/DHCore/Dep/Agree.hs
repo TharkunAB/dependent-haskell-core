@@ -17,14 +17,17 @@ module DHCore.Dep.Agree (
     Agree (..),
     AgreeArgs (..),
     reflectIdx (..),
+    envTysFromAppend (..),
     closedAgree (..),
     JoinCon (..),
     closedFun (..),
     closedCon (..),
 ) where
 
-import DHCore.Dep.Context (reflectFieldsOk)
-import DHCore.Dep.Sig (FoField (..), FoFields (..), slotOrder)
+import DHCore.Dep.Context (Got (..), IsTy (..), IsTy2 (..), IsTys (..), coEnds, conArgs, lookupVal, reflectFieldsOk)
+import DHCore.Dep.Ends (pushEsOrd (..))
+import DHCore.Dep.Meta (appendNil, appendSnoc)
+import DHCore.Dep.Sig (FoField (..), FoFields (..), envTys (..), envTysFrom (..), slotOrder (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Kind (Type)
@@ -179,28 +182,38 @@ reflectIdxCon _ _ [] _ [] (_ : _) _ _ _ = IxTm
 reflectIdxSlots :: foreach (es :: List Expr) -> SlotsOk sig g slots [] [] es env -> IdxForms (reflects es)
 reflectIdxSlots [] SlotsNil = IxNil
 reflectIdxSlots (e : es) (SlotsField d ds) = IxCons (reflectIdx e d) (reflectIdxSlots es ds)
+reflectIdxSlots (e : es) (SlotsFieldR d ds) = IxCons (reflectIdx e d) (reflectIdxSlots es ds)
 
 -- | The two types of a closed coercion agree. See Note [Agreement of closed coercions].
-closedAgree :: foreach (co :: Co) -> CoHas sig [] co t1 t2 -> Agree t1 t2
-closedAgree (CoRefl t) CRefl = agreeRefl t
-closedAgree (CoSym co) (CSym c) = agreeSym (closedAgree co c)
-closedAgree (CoTrans c1 c2) (CTrans d1 d2) = agreeTrans (closedAgree c1 d1) (closedAgree c2 d2)
-closedAgree (CoVar _) (CVar l) = case l of {}
-closedAgree (CoCon _ kos) (CCon cs) = AgCon (closedAgrees kos cs)
-closedAgree (CoPro _ _ kos) (CPro cs) = AgPro (closedAgrees kos cs)
-closedAgree (CoStep _ e') (CStep _ de') = AgIdx IxTm (reflectIdx e' de')
-closedAgree (CoNth k co) (CNthCon c l1 l2) = case closedAgree co c of
+closedAgree :: foreach (sig :: Sig) (co :: Co) -> CoHas sig [] co t1 t2 -> Agree t1 t2
+closedAgree sig (CoRefl t) CRefl = agreeRefl t
+closedAgree sig (CoSym co) (CSym c) = agreeSym (closedAgree sig co c)
+closedAgree sig (CoTrans c1 c2) (CTrans d1 d2) = agreeTrans (closedAgree sig c1 d1) (closedAgree sig c2 d2)
+closedAgree sig (CoVar _) (CVar l) = case l of {}
+closedAgree sig (CoCon _ kos) (CCon cs) = AgCon (closedAgrees sig kos cs)
+closedAgree sig (CoPro _ _ kos) (CPro cs) = AgPro (closedAgrees sig kos cs)
+closedAgree sig (CoStep _ e') (CStep _ de') = AgIdx IxTm (reflectIdx e' de')
+closedAgree sig (CoNth k co) (CNthCon c l1 l2) = case closedAgree sig co c of
     AgCon as -> agreeAt as l1 l2
     AgIdx f _ -> case f of {}
     AgRigid r -> case r of {}
-closedAgree (CoNth k co) (CNthPro c l1 l2) = case closedAgree co c of
+closedAgree sig (CoNth k co) (CNthPro c l1 l2) = case closedAgree sig co c of
     AgPro as -> agreeAt as l1 l2
     AgIdx (IxPro fs1) (IxPro fs2) -> AgIdx (idxAt fs1 l1) (idxAt fs2 l2)
     AgRigid r -> case r of {}
-closedAgree (CoCall f []) (CCall CoArgsNil) = agreeRefl (reflect f)
-closedAgree (CoCall f (_ : _)) (CCall (CoArgsCons c cs)) = callAgree @f c cs
-closedAgree (CoField _ _ xs co) (CField c _ _ _ fo) = case closedAgree co c of
-    AgCon as -> agreeParams fo (agreeAppend xs as)
+closedAgree sig (CoCall f []) (CCall CoArgsNil) = agreeRefl (reflect f)
+closedAgree sig (CoCall f (_ : _)) (CCall (CoArgsCons c cs)) = callAgree @f c cs
+closedAgree sig (CoField j _ xs kos es co) (CField c ld lc _ fo ok) = case closedAgree sig co c of
+    AgCon as -> case coEnds sig [] co c of
+        IsTy2 u1 u2 -> case conArgs (IsTy u1) of
+            IsTys ts1 Refl -> case conArgs (IsTy u2) of
+                IsTys ts2 Refl -> case lookupVal sig ld of
+                    Got decl Refl -> case decl of
+                        MkDecl _ cs' -> case lookupVal cs' lc of
+                            Got con Refl -> case con of
+                                MkCon slots -> case envTysFromAppend ts1 slots xs es of
+                                    Refl -> case envTysFromAppend ts2 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
+                                        Refl -> agreeParams fo (agreeEnvTys j co xs Zero kos es es ok as)
     AgIdx f _ -> case f of {}
     AgRigid r -> case r of {}
 
@@ -223,9 +236,9 @@ callIdxR CoArgsNil = IxTm
 callIdxR (CoArgsCons (_ :: CoHas sig g k u1 u2) cs) = callIdxR @(EApp f e) @(unreflect u2) cs
 
 -- | 'closedAgree' on each coercion of a list.
-closedAgrees :: foreach (kos :: List Co) -> CoArgs sig [] kos ts1 ts2 -> AgreeArgs ts1 ts2
-closedAgrees [] CoArgsNil = AgNil
-closedAgrees (co : kos) (CoArgsCons c cs) = AgCons (closedAgree co c) (closedAgrees kos cs)
+closedAgrees :: foreach (sig :: Sig) (kos :: List Co) -> CoArgs sig [] kos ts1 ts2 -> AgreeArgs ts1 ts2
+closedAgrees sig [] CoArgsNil = AgNil
+closedAgrees sig (co : kos) (CoArgsCons c cs) = AgCons (closedAgree sig co c) (closedAgrees sig kos cs)
 
 -- | The types at a position of two agreeing lists agree.
 agreeAt :: AgreeArgs ts1 ts2 -> Lookup ts1 k t1 -> Lookup ts2 k t2 -> Agree t1 t2
@@ -243,6 +256,80 @@ idxAt (IxCons _ fs) (There l) = idxAt fs l
 agreeAppend :: foreach (xs :: List Ty) -> AgreeArgs ts1 ts2 -> AgreeArgs (appendTys ts1 xs) (appendTys ts2 xs)
 agreeAppend xs AgNil = agreeRefls xs
 agreeAppend xs (AgCons a as) = AgCons a (agreeAppend xs as)
+
+-- | A kinded type agrees with itself.
+kindRefl :: HasKind sig g t k -> Agree t t
+kindRefl (KVarT _) = AgIdx IxVar IxVar
+kindRefl (KVarTR _) = AgIdx IxVar IxVar
+kindRefl (KVarR _ _) = AgIdx IxVar IxVar
+kindRefl (KVarO _ _) = AgIdx IxVar IxVar
+kindRefl (KArr _ _) = AgRigid RigArr
+kindRefl (KAll _ _) = AgRigid RigAll
+kindRefl (KPi _ _) = AgRigid RigPi
+kindRefl (KCoArr _ _ _) = AgRigid RigCoArr
+kindRefl (KCon _ ka) = AgCon (kindRefls ka)
+kindRefl (KPro _ _ _ kf) = AgPro (kindReflFields kf)
+kindRefl (KTm _ _ _) = AgIdx IxTm IxTm
+
+-- | 'kindRefl' on the arguments of a datatype.
+kindRefls :: KArgs sig g ts ks -> AgreeArgs ts ts
+kindRefls KArgsNil = AgNil
+kindRefls (KArgsCons k ka) = AgCons (kindRefl k) (kindRefls ka)
+
+-- | 'kindRefl' on the index terms of a promoted constructor.
+kindReflFields :: KFields sig g ts fs -> AgreeArgs ts ts
+kindReflFields KFieldsNil = AgNil
+kindReflFields (KFieldsCons k kf) = AgCons (kindRefl k) (kindReflFields kf)
+
+-- | Agreeing lists, with agreeing types at the end, agree.
+agreeSnoc :: AgreeArgs ts1 ts2 -> Agree t1 t2 -> AgreeArgs (snocTy ts1 t1) (snocTy ts2 t2)
+agreeSnoc AgNil a = AgCons a AgNil
+agreeSnoc (AgCons a as) a' = AgCons a (agreeSnoc as a')
+
+{- | The entries that a telescope adds at the end of a list, as an append.
+See 'envTysFrom' in "DHCore.Dep.Sig".
+-}
+envTysFromAppend ::
+    foreach (env :: List Ty) (slots :: List Slot) (xs :: List Ty) (es :: List Expr) ->
+    envTysFrom env slots xs es :~: appendTys env (envTys slots xs es)
+envTysFromAppend env [] _ _ = case appendNil env of
+    Refl -> Refl
+envTysFromAppend env (SEx _ : slots) (x : xs) es = case envTysFromAppend (snocTy env x) slots xs es of
+    Refl -> case appendSnoc env x (envTys slots xs es) of
+        Refl -> Refl
+envTysFromAppend env (SEx _ : _) [] _ = case appendNil env of
+    Refl -> Refl
+envTysFromAppend env (SEq _ : slots) xs es = envTysFromAppend env slots xs es
+envTysFromAppend env (SRField _ : slots) xs (e : es) = case envTysFromAppend (snocTy env (reflect e)) slots xs es of
+    Refl -> case appendSnoc env (reflect e) (envTys slots xs es) of
+        Refl -> Refl
+envTysFromAppend env (SRField _ : _) _ [] = case appendNil env of
+    Refl -> Refl
+envTysFromAppend env (SField _ : slots) xs (_ : es) = envTysFromAppend env slots xs es
+envTysFromAppend env (SField _ : _) _ [] = case appendNil env of
+    Refl -> Refl
+
+{- | The arguments of a slot type agree before and after the push. The
+environment entries of a telescope before the push agree with the entries
+at the pushed fields: an existential entry does not change, and a retained
+entry agrees with the cast of its field by its form ('reflectIdx'). The
+lists @xs0@, @kos0@ and @es0@ are the full lists of the 'CoField' terms of
+the push.
+-}
+agreeEnvTys ::
+    foreach (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos0 :: List Co) (es0 :: List Expr) (es :: List Expr) ->
+    SlotsOk sig [] slots xs kos es env ->
+    AgreeArgs env env2 ->
+    AgreeArgs (envTysFrom env slots xs es) (envTysFrom env2 slots xs (pushEsOrd (slotOrder slots) j co xs0 k kos es kos0 es0))
+agreeEnvTys _ _ _ _ _ _ [] SlotsNil as = as
+agreeEnvTys j co xs0 k kos0 es0 es (SlotsEx kx rest) as = agreeEnvTys j co xs0 k kos0 es0 es rest (agreeSnoc as (kindRefl kx))
+agreeEnvTys j co xs0 k kos0 es0 es (SlotsEq _ rest) as = agreeEnvTys j co xs0 (Succ (Succ k)) kos0 es0 es rest as
+agreeEnvTys j co xs0 k kos0 es0 (_ : es) (SlotsField _ rest) as = agreeEnvTys j co xs0 (Succ k) kos0 es0 es rest as
+agreeEnvTys j co xs0 k kos0 es0 (e : es) (SlotsFieldR de rest) as = agreeEnvTys j co xs0 (Succ k) kos0 es0 es rest (agreeSnoc as (agreeCastTm e (CoField j k xs0 kos0 es0 co) (reflectIdx e de)))
+
+-- | A retained entry agrees with the cast of its field, by its form.
+agreeCastTm :: foreach (e :: Expr) (c :: Co) -> IdxForm (reflect e) -> Agree (reflect e) (reflect (ECast e c))
+agreeCastTm _ _ f = AgIdx f IxTm
 
 -- | A first-order field type at agreeing arguments gives agreeing types.
 agreeParams :: FoField f -> AgreeArgs ts1 ts2 -> Agree (substParams ts1 f) (substParams ts2 f)
@@ -271,8 +358,8 @@ data JoinCon d ts1 t2 where
 {- | Consistency for function types: a closed coercion from a function type
 relates equal types. See Note [Agreement of closed coercions].
 -}
-closedFun :: foreach (co :: Co) -> CoHas sig [] co t1 t2 -> Rigid t1 -> t2 :~: t1
-closedFun co c rg = case closedAgree co c of
+closedFun :: foreach (sig :: Sig) (co :: Co) -> CoHas sig [] co t1 t2 -> Rigid t1 -> t2 :~: t1
+closedFun sig co c rg = case closedAgree sig co c of
     AgRigid _ -> Refl
     AgCon _ -> case rg of {}
     AgPro _ -> case rg of {}
@@ -288,8 +375,8 @@ rigidIdx RigCoArr f = case f of {}
 {- | Consistency for datatype types: a closed coercion from a datatype type
 relates it to the same datatype.
 -}
-closedCon :: foreach (co :: Co) -> CoHas sig [] co (TCon d ts1) t2 -> JoinCon d ts1 t2
-closedCon co c = case closedAgree co c of
+closedCon :: foreach (sig :: Sig) (co :: Co) -> CoHas sig [] co (TCon d ts1) t2 -> JoinCon d ts1 t2
+closedCon sig co c = case closedAgree sig co c of
     AgCon as -> JoinCon as
     AgIdx f _ -> case f of {}
     AgRigid r -> case r of {}

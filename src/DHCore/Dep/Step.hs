@@ -89,25 +89,29 @@ keeps 'CoField' symbolic.
 {- | The equation coercions of a pushed constructor: walk the telescope
 from slot type @k@ on. See Note [The push into a GADT constructor].
 -}
-pushKos :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co
-pushKos [] _ _ _ _ _ _ = []
-pushKos (SEx _ : slots) j co xs k kos es = pushKos slots j co xs k kos es
-pushKos (SEq _ : slots) j co xs k (c : kos) es =
-    CoTrans (CoSym (CoField j k xs co)) (CoTrans c (CoField j (Succ k) xs co)) : pushKos slots j co xs (Succ (Succ k)) kos es
-pushKos (SEq _ : slots) j co xs k [] es = pushKos slots j co xs (Succ (Succ k)) [] es
-pushKos (SField _ : slots) j co xs k kos (_ : es) = pushKos slots j co xs (Succ k) kos es
-pushKos (SField _ : slots) j co xs k kos [] = pushKos slots j co xs (Succ k) kos []
+pushKos :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
+pushKos [] _ _ _ _ _ _ _ _ = []
+pushKos (SEx _ : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
+pushKos (SEq _ : slots) j co xs k (c : kos) es kos0 es0 =
+    CoTrans (CoSym (CoField j k xs kos0 es0 co)) (CoTrans c (CoField j (Succ k) xs kos0 es0 co)) : pushKos slots j co xs (Succ (Succ k)) kos es kos0 es0
+pushKos (SEq _ : slots) j co xs k [] es kos0 es0 = pushKos slots j co xs (Succ (Succ k)) [] es kos0 es0
+pushKos (SField _ : slots) j co xs k kos (_ : es) kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
+pushKos (SField _ : slots) j co xs k kos [] kos0 es0 = pushKos slots j co xs (Succ k) kos [] kos0 es0
+pushKos (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
+pushKos (SRField _ : slots) j co xs k kos [] kos0 es0 = pushKos slots j co xs (Succ k) kos [] kos0 es0
 
 {- | The fields of a pushed constructor: walk the telescope from slot type
 @k@ on. The field at slot type @k@ is cast with @CoField j k xs co@.
 -}
-pushEs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Expr
-pushEs [] _ _ _ _ _ _ = []
-pushEs (SEx _ : slots) j co xs k kos es = pushEs slots j co xs k kos es
-pushEs (SEq _ : slots) j co xs k (_ : kos) es = pushEs slots j co xs (Succ (Succ k)) kos es
-pushEs (SEq _ : slots) j co xs k [] es = pushEs slots j co xs (Succ (Succ k)) [] es
-pushEs (SField _ : slots) j co xs k kos (e : es) = ECast e (CoField j k xs co) : pushEs slots j co xs (Succ k) kos es
-pushEs (SField _ : slots) j co xs k kos [] = pushEs slots j co xs (Succ k) kos []
+pushEs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
+pushEs [] _ _ _ _ _ _ _ _ = []
+pushEs (SEx _ : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
+pushEs (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) kos es kos0 es0
+pushEs (SEq _ : slots) j co xs k [] es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) [] es kos0 es0
+pushEs (SField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
+pushEs (SField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
+pushEs (SRField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
+pushEs (SRField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
 
 {- | Apply an alternative to the existential types, the equation coercions
 and the fields of a construction, in telescope order.
@@ -120,25 +124,8 @@ applySlots (SEq _ : slots) f xs (c : kos) es = applySlots slots (ECoApp f c) xs 
 applySlots (SEq _ : _) f _ [] _ = f
 applySlots (SField _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
 applySlots (SField _ : _) f _ _ [] = f
-
--- | 'pushKos' on the tags of a telescope. See 'SlotTag'.
-pushKosOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co
-pushKosOrd [] _ _ _ _ _ _ = []
-pushKosOrd (TagTy : ord) j co xs k kos es = pushKosOrd ord j co xs k kos es
-pushKosOrd (TagCo : ord) j co xs k (c : kos) es =
-    CoTrans (CoSym (CoField j k xs co)) (CoTrans c (CoField j (Succ k) xs co)) : pushKosOrd ord j co xs (Succ (Succ k)) kos es
-pushKosOrd (TagCo : ord) j co xs k [] es = pushKosOrd ord j co xs (Succ (Succ k)) [] es
-pushKosOrd (TagTm : ord) j co xs k kos (_ : es) = pushKosOrd ord j co xs (Succ k) kos es
-pushKosOrd (TagTm : ord) j co xs k kos [] = pushKosOrd ord j co xs (Succ k) kos []
-
--- | 'pushEs' on the tags of a telescope. See 'SlotTag'.
-pushEsOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Expr
-pushEsOrd [] _ _ _ _ _ _ = []
-pushEsOrd (TagTy : ord) j co xs k kos es = pushEsOrd ord j co xs k kos es
-pushEsOrd (TagCo : ord) j co xs k (_ : kos) es = pushEsOrd ord j co xs (Succ (Succ k)) kos es
-pushEsOrd (TagCo : ord) j co xs k [] es = pushEsOrd ord j co xs (Succ (Succ k)) [] es
-pushEsOrd (TagTm : ord) j co xs k kos (e : es) = ECast e (CoField j k xs co) : pushEsOrd ord j co xs (Succ k) kos es
-pushEsOrd (TagTm : ord) j co xs k kos [] = pushEsOrd ord j co xs (Succ k) kos []
+applySlots (SRField _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
+applySlots (SRField _ : _) f _ _ [] = f
 
 -- | 'applySlots' on the tags of a telescope. See 'SlotTag'.
 applyOrd :: List SlotTag -> Expr -> List Ty -> List Co -> List Expr -> Expr
@@ -167,7 +154,7 @@ data Step sig e e' where
         Step
             sig
             (ECast (ECon d j ts ord xs kos es) co)
-            (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es) (pushEsOrd ord j co xs Zero kos es))
+            (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
     SCase :: Lookup alts i alt -> Step sig (ECase (ECon d i ts ord xs kos es) r alts) (applyOrd ord alt xs kos es)
     SCaseScrut :: Step sig e e' -> Step sig (ECase e r alts) (ECase e' r alts)
     SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j [] ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
