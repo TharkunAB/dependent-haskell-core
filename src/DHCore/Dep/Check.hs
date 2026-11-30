@@ -756,6 +756,9 @@ coSynth sig fls g (CoStep e e') = case stepOf sig e of
 coSynth sig fls g (CoNth k co) = case coSynth sig fls g co of
     Just (CoSynth t1 t2 dco) -> nthSynth k t1 t2 dco
     Nothing -> Nothing
+coSynth sig fls g (CoCall f kos) = case coArgsSynth sig fls g kos of
+    Just (CoArgsSynth ts1 ts2 ks) -> Just (CoSynth (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2))) (CCall ks))
+    Nothing -> Nothing
 coSynth sig fls g (CoField j k xs co) = case coSynth sig fls g co of
     Just (CoSynth t1 t2 dco) -> fieldSynth sig j k xs t1 t2 dco
     Nothing -> Nothing

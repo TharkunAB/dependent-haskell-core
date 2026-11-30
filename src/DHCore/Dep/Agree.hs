@@ -193,10 +193,30 @@ closedAgree (CoNth k co) (CNthPro c l1 l2) = case closedAgree co c of
     AgPro as -> agreeAt as l1 l2
     AgIdx (IxPro fs1) (IxPro fs2) -> AgIdx (idxAt fs1 l1) (idxAt fs2 l2)
     AgRigid r -> case r of {}
+closedAgree (CoCall f []) (CCall CoArgsNil) = agreeRefl (reflect f)
+closedAgree (CoCall f (_ : _)) (CCall (CoArgsCons c cs)) = callAgree @f c cs
 closedAgree (CoField _ _ xs co) (CField c _ _ _ fo) = case closedAgree co c of
     AgCon as -> agreeParams fo (agreeAppend xs as)
     AgIdx f _ -> case f of {}
     AgRigid r -> case r of {}
+
+-- | Two calls with at least one argument are index forms.
+callAgree ::
+    forall f t1 t2 sig g k ks ts1 ts2.
+    CoHas sig g k t1 t2 ->
+    CoArgs sig g ks ts1 ts2 ->
+    Agree (reflect (applyArgs f (unreflects (t1 : ts1)))) (reflect (applyArgs f (unreflects (t2 : ts2))))
+callAgree _ cs = AgIdx (callIdxL @f @(unreflect t1) cs) (callIdxR @f @(unreflect t2) cs)
+
+-- | A call with at least one argument, at the left types of coercions, is an expression form.
+callIdxL :: forall f e sig g ks ts1 ts2. CoArgs sig g ks ts1 ts2 -> IdxForm (reflect (applyArgs (EApp f e) (unreflects ts1)))
+callIdxL CoArgsNil = IxTm
+callIdxL (CoArgsCons (_ :: CoHas sig g k u1 u2) cs) = callIdxL @(EApp f e) @(unreflect u1) cs
+
+-- | See 'callIdxL', at the right types.
+callIdxR :: forall f e sig g ks ts1 ts2. CoArgs sig g ks ts1 ts2 -> IdxForm (reflect (applyArgs (EApp f e) (unreflects ts2)))
+callIdxR CoArgsNil = IxTm
+callIdxR (CoArgsCons (_ :: CoHas sig g k u1 u2) cs) = callIdxR @(EApp f e) @(unreflect u2) cs
 
 -- | 'closedAgree' on each coercion of a list.
 closedAgrees :: foreach (kos :: List Co) -> CoArgs sig [] kos ts1 ts2 -> AgreeArgs ts1 ts2

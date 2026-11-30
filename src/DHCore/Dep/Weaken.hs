@@ -29,7 +29,7 @@ import DHCore.Dep.Context
 import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Sig (galtTy)
-import DHCore.Dep.StepLemmas (shiftAppendTys, shiftCanonTm, shiftCohRepl, shiftParamsListU, shiftParamsU, shiftReflect, shiftUnreflect, stepShift)
+import DHCore.Dep.StepLemmas (shiftAppendTys, shiftCall, shiftCanonTm, shiftCohRepl, shiftParamsListU, shiftParamsU, shiftReflect, shiftUnreflect, stepShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -143,6 +143,10 @@ coWk sig c g (CoStep e e') ins (CStep st de') = case shiftReflect c e' of
     Refl -> CStep (stepShift sig c e st) (tyWk sig c (relCtx g) e' (insertRel g ins) de')
 coWk sig c g (CoNth _ co) ins (CNthCon k l1 l2) = CNthCon (coWk sig c g co ins k) (lookupShiftTy c l1) (lookupShiftTy c l2)
 coWk sig c g (CoNth _ co) ins (CNthPro k l1 l2) = CNthPro (coWk sig c g co ins k) (lookupShiftTy c l1) (lookupShiftTy c l2)
+coWk sig c g (CoCall f kos) ins (CCall ks) = case coEndsArgs sig g kos ks of
+    IsTys2 ts1 ts2 Refl Refl -> case shiftCall c f ts1 of
+        Refl -> case shiftCall c f ts2 of
+            Refl -> CCall (coArgsWk sig c g kos ins ks)
 coWk sig c g (CoField _ _ xs co) ins (CField k ld lc lf fo) = case coEnds sig g co k of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of

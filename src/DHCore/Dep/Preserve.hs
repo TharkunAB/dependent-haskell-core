@@ -80,6 +80,8 @@ coEndsOk (CCon cs) = case coEndsArgsOk cs of
 coEndsOk (CPro cs) = case coEndsArgsOk cs of
     CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk (CStep _ _) = CoEndsOk Refl Refl
+coEndsOk (CCall cs) = case coEndsArgsOk cs of
+    CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk (CNthCon c l1 l2) = case coEndsOk c of
     CoEndsOk Refl Refl -> case lookupNthMay l1 of
         Refl -> case lookupNthMay l2 of

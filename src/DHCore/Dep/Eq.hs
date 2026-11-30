@@ -132,6 +132,11 @@ eqCo (CoField a0 a1 a2 a3) (CoField b0 b1 b2 b3) = case decEqNat a0 b0 of
             Nothing -> Nothing
         No _ -> Nothing
     No _ -> Nothing
+eqCo (CoCall a0 a1) (CoCall b0 b1) = case eqE a0 b0 of
+    Just Refl -> case eqCos a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqCo _ _ = Nothing
 
 -- | 'eqTy' for List Co.

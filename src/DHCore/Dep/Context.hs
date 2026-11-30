@@ -38,6 +38,7 @@ module DHCore.Dep.Context (
     lookupRelax (..),
     typeOfD (..),
     coEnds (..),
+    coEndsArgs (..),
     fieldVal (..),
     IsTys2 (..),
     arrResult (..),
@@ -376,6 +377,8 @@ coEnds sig g (CoCon d kos) (CCon cs) = case coEndsArgs sig g kos cs of
 coEnds sig g (CoPro d i kos) (CPro cs) = case coEndsArgs sig g kos cs of
     IsTys2 ts1 ts2 Refl Refl -> IsTy2 (TPro d i ts1) (TPro d i ts2)
 coEnds _ _ (CoStep e e') (CStep _ _) = IsTy2 (TTm e) (reflect e')
+coEnds sig g (CoCall f kos) (CCall cs) = case coEndsArgs sig g kos cs of
+    IsTys2 ts1 ts2 Refl Refl -> IsTy2 (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
 coEnds sig g (CoNth _ co) (CNthCon c l1 l2) = case coEnds sig g co c of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of

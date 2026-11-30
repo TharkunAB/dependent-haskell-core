@@ -318,6 +318,7 @@ data CoHas sig g co t1 t2 where
         Lookup (conSlots con) k f ->
         FoField f ->
         CoHas sig g (CoField j k xs co) (substParams (appendTys ts1 xs) f) (substParams (appendTys ts2 xs) f)
+    CCall :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCall f kos) (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
 
 -- | 'CoHas' on each coercion of a list.
 type CoArgs :: Sig -> List Entry -> List Co -> List Ty -> List Ty -> Type
@@ -333,6 +334,19 @@ data EqArgs sig g kos eqs env where
         CoHas sig g k (substParams env l) (substParams env rt) ->
         EqArgs sig g kos eqs env ->
         EqArgs sig g (k : kos) (MkEqn l rt : eqs) env
+
+{- Note [Congruence into calls]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC Core rewrites an argument of a call in a type with a coercion, for
+example @T:plus co <m>@ with @co : n ~ Z@ from a GADT match. The coercion
+'CoCall' @f cos@ relates the call of @f@ at the canonical expressions of
+the left types of @cos@ to the call at their right types ('CCall'). It is
+Pico's application congruence (@Co_AppRel@, @Co_AppIrrel@, section 5.8)
+iterated over the arguments, with a reflexive function. Pico also has a
+congruence for matches (@Co_Case@) and congruences under binders; Core does
+not produce them, and each is a strict extension for later. The rule needs
+no kinds, as 'CCon'; the rules that use a coercion check them.
+-}
 
 {- Note [Omitted alternatives]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

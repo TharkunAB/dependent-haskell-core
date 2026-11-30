@@ -29,7 +29,7 @@ import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, typedCanon, unreflectTyping)
 import DHCore.Dep.Rel (relWk, relWkCo, relWkKind)
-import DHCore.Dep.StepLemmas (shiftCohRepl, shiftUnreflect, stepSubst, substAppendTys, substCanonTm, substCohRepl, substParamsListU, substParamsU, substReflect, substUnreflect)
+import DHCore.Dep.StepLemmas (shiftCohRepl, shiftUnreflect, stepSubst, substAppendTys, substCall, substCanonTm, substCohRepl, substParamsListU, substParamsU, substReflect, substUnreflect)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
@@ -482,6 +482,10 @@ coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthCon k l1 l2) =
     CNthCon (coSubst sig c g g' k0 e0 co sub k) (lookupSubstTy c (cohRepl k0 e0) l1) (lookupSubstTy c (cohRepl k0 e0) l2)
 coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthPro k l1 l2) =
     CNthPro (coSubst sig c g g' k0 e0 co sub k) (lookupSubstTy c (cohRepl k0 e0) l1) (lookupSubstTy c (cohRepl k0 e0) l2)
+coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks) = case coEndsArgs sig g kos ks of
+    IsTys2 ts1 ts2 Refl Refl -> case substCall c k0 e0 (hitCanon (hitOf sub)) f ts1 of
+        Refl -> case substCall c k0 e0 (hitCanon (hitOf sub)) f ts2 of
+            Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks)
 coSubst sig c g g' k0 e0 (CoField _ _ xs co) sub (CField k ld lc lf fo) = case coEnds sig g co k of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of

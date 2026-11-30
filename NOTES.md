@@ -348,6 +348,13 @@ parts differ from the thesis.
   push, which is a premise of Pico's step. The kernel's step is untyped
   (`coRight`), so it has no such premise; without the type arguments, a
   push step does not change the erasure.
+  Erasure keeps every binder (one namespace), drops casts, and makes each
+  coercion the constant `bullet`. So `erase (reflect e) = erase e`
+  (`eraseReflect`: a vanilla constructor and its promoted constructor erase
+  to the same `UCon`, and `ETy t` erases to `erase t`) and
+  `erase (unreflect t) = erase t` (`eraseUnreflect`), by the definitions.
+  The step of a type application substitutes `unreflect t`, so the second
+  identity gives the parallel beta step.
 * The cast of a lambda steps to the lambda (`SCastLam`), so preservation
   needs a closed coercion between function types to relate equal types.
   The parallel rewrite relation has congruences under function types
@@ -357,7 +364,42 @@ parts differ from the thesis.
   (`Agree` in `DHCore.Dep.Agree`): function types agree only with
   themselves, datatype types agree with the same datatype at agreeing
   arguments, and promoted constructors agree pointwise or as index forms.
-  Each coercion rule keeps the invariant.
+  Each coercion rule keeps the invariant (`closedAgree`):
+
+  | Rule | Why the two types agree |
+  | --- | --- |
+  | `CRefl` | every type agrees with itself (`agreeRefl`) |
+  | `CSym` | agreement is symmetric |
+  | `CTrans` | agreement is transitive; the only mixed case is a pointwise `TPro` and an index form, and a type that agrees with an index form is an index form (`idxFrom`) |
+  | `CVar` | impossible in the empty context |
+  | `CCon`, `CPro` | pointwise, by induction |
+  | `CStep` | `TTm e` and the type form of a typed expression are index forms (`reflectIdx`) |
+  | `CNthCon` | the datatype case is pointwise; the other cases are impossible for `TCon` |
+  | `CNthPro` | pointwise, or both index forms, whose arguments are index forms |
+  | `CField` | the field type is first order, so substituting agreeing arguments gives agreeing types (`agreeParams`) |
+  | `CCall` | with no arguments both types are `reflect f`; with arguments both are `TTm` |
+
+  `closedFun` and `closedCon` read the result: a function type agrees only
+  through `AgRigid`, so the types are equal, and a datatype type only
+  through `AgCon`.
+
+### Congruence into calls: application congruence only
+
+GHC Core rewrites an argument of a call in a type with `TyConAppCo` on the
+family `T:f` (for example `T:plus co <m>` in `append`, also with two
+non-reflexive arguments and with nested calls). The kernel's coercion
+`CoCall f cos` relates the call of `f` at the canonical expressions of the
+left types of `cos` to the call at their right types (`CCall`). It is
+Pico's application congruence (`Co_AppRel`, `Co_AppIrrel`, section 5.8)
+iterated over the arguments, with a reflexive function. Its completeness
+case needs only the congruence of application in the parallel rewrite
+relation (`joinApply`), and its `Agree` case is two index forms.
+
+The kernel has no `Co_Case` (a congruence for matches) and no general
+lifting through an expression context, because GHC Core does not produce
+them. Each one is a strict extension for later: a new coercion form with
+its rule, its completeness case (a congruence of the parallel rewrite
+relation) and its `Agree` case.
 
 ### Relevance in types: an entry form, not a context invariant
 

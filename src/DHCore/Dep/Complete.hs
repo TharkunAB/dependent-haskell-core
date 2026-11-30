@@ -16,7 +16,7 @@ module DHCore.Dep.Complete (
     proIndex (..),
 ) where
 
-import DHCore.Dep.Context (IsTy (..), IsTy2 (..), IsTys (..), coEnds, conArgs, fieldVal, proArgs)
+import DHCore.Dep.Context (IsTy (..), IsTy2 (..), IsTys (..), IsTys2 (..), coEnds, coEndsArgs, conArgs, fieldVal, proArgs)
 import DHCore.Dep.Erase
 import DHCore.Dep.Par
 import DHCore.Dep.Sig (FoField (..), FoFields (..))
@@ -60,12 +60,23 @@ complete sig (CoNth k co) (CNthPro c l1 l2) = case coEnds sig [] co c of
                 ConJoin ja -> case lookupErase l1 of
                     Refl -> case lookupErase l2 of
                         Refl -> joinNth ja k
+complete sig (CoCall f kos) (CCall cs) = case coEndsArgs sig [] kos cs of
+    IsTys2 ts1 ts2 Refl Refl -> case callErase f ts1 of
+        Refl -> case callErase f ts2 of
+            Refl -> joinApply (eraseE f) (eraseTys ts1) (eraseTys ts2) (completeArgs sig kos cs)
 complete sig (CoField _ _ xs co) (CField c ld lc lf fo) = case coEnds sig [] co c of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
         IsTys ts1 Refl -> case conArgs (IsTy u2) of
             IsTys ts2 Refl -> case nodeJoin (eraseTys ts1) (eraseTys ts2) (complete sig co c) of
                 NodeJoin ja -> case fieldVal sig ld lc lf of
                     IsTy f -> joinParams (appendTys ts1 xs) (appendTys ts2 xs) f fo (joinAppendTys ts1 ts2 xs ja)
+
+-- | The erasure of the type of a call at the canonical expressions of types.
+callErase :: foreach (f :: Expr) (ts :: List Ty) -> eraseTy (reflect (applyArgs f (unreflects ts))) :~: applyU (eraseE f) (eraseTys ts)
+callErase f ts = case eraseReflect (applyArgs f (unreflects ts)) of
+    Refl -> case eraseApplyArgs f (unreflects ts) of
+        Refl -> case eraseUnreflects ts of
+            Refl -> Refl
 
 -- | 'complete' on each coercion of a list.
 completeArgs :: foreach (sig :: Sig) (kos :: List Co) -> CoArgs sig [] kos ts1 ts2 -> JoinArgs (eraseTys ts1) (eraseTys ts2)

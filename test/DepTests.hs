@@ -252,6 +252,18 @@ tyTests =
         "reject an erased variable as an expression"
         (ETLam (KIdx n0) (EVar n0))
         Nothing
+    , TyTest
+        "a congruence into a call by an equation"
+        (ETLam (KIdx n0) (ECoLam (TVar n0) proZ (ELam (tagTy (TTm (EApp idE (EVar n1)))) (ECast (EVar n0) (CoCon n2 [CoCall idE [CoVar n1]])))))
+        (Just (TAll (KIdx n0) (TCoArr (TVar n0) proZ (TArr (tagTy (TTm (EApp idE (EVar n1)))) (tagTy (TTm (EApp idE zeroE)))))))
+    , TyTest
+        "a closed congruence into a call"
+        (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoCall idE [CoRefl proZ]]))
+        (Just (tagTy (TTm (EApp idE zeroE))))
+    , TyTest
+        "reject a congruence into a call at other arguments"
+        (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoCall idE [CoRefl (proS proZ)]]))
+        Nothing
     ]
 
 -- | The type that the kernel gives a closed expression in a signature.
@@ -290,6 +302,10 @@ evalTests =
         (EApp (ETApp (ETApp headVE boolTy) proZ) (ECast oneE (CoRefl (vecTy boolTy (proS proZ)))))
         trueE
     , EvalTest "eval isNil of tailV of a vector" (isNilE (EApp (ETApp (ETApp tailVE boolTy) proZ) oneE)) trueE
+    , EvalTest
+        "eval the field of a cast by a congruence into a call (the push)"
+        (fieldE (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoCall idE [CoRefl proZ]])))
+        trueE
     , EvalTest "eval double (S Z)" (EApp doubleE (succE zeroE)) (succE (succE (EApp doubleE zeroE)))
     ]
 

@@ -114,6 +114,9 @@ substShiftCo c s (CoNth _ a1) = case substShiftCo c s a1 of
 substShiftCo c s (CoField _ _ a2 a3) = case substShiftTys c s a2 of
     Refl -> case substShiftCo c s a3 of
         Refl -> Refl
+substShiftCo c s (CoCall a0 a1) = case substShiftE c s a0 of
+    Refl -> case substShiftCos c s a1 of
+        Refl -> Refl
 
 -- | 'substShiftTy' for List Co.
 substShiftCos ::
@@ -259,6 +262,9 @@ shiftShiftCo le (CoNth _ a1) = case shiftShiftCo le a1 of
     Refl -> Refl
 shiftShiftCo le (CoField _ _ a2 a3) = case shiftShiftTys le a2 of
     Refl -> case shiftShiftCo le a3 of
+        Refl -> Refl
+shiftShiftCo le (CoCall a0 a1) = case shiftShiftE le a0 of
+    Refl -> case shiftShiftCos le a1 of
         Refl -> Refl
 
 -- | 'shiftShiftTy' for List Co.
@@ -419,6 +425,9 @@ shiftSubstCo i c le s (CoNth _ a1) = case shiftSubstCo i c le s a1 of
     Refl -> Refl
 shiftSubstCo i c le s (CoField _ _ a2 a3) = case shiftSubstTys i c le s a2 of
     Refl -> case shiftSubstCo i c le s a3 of
+        Refl -> Refl
+shiftSubstCo i c le s (CoCall a0 a1) = case shiftSubstE i c le s a0 of
+    Refl -> case shiftSubstCos i c le s a1 of
         Refl -> Refl
 
 -- | 'shiftSubstTy' for List Co.
@@ -584,6 +593,9 @@ shiftInstCo j c le t (CoNth _ a1) = case shiftInstCo j c le t a1 of
     Refl -> Refl
 shiftInstCo j c le t (CoField _ _ a2 a3) = case shiftInstTys j c le t a2 of
     Refl -> case shiftInstCo j c le t a3 of
+        Refl -> Refl
+shiftInstCo j c le t (CoCall a0 a1) = case shiftInstE j c le t a0 of
+    Refl -> case shiftInstCos j c le t a1 of
         Refl -> Refl
 
 -- | 'shiftInstTy' for List Co.
@@ -752,6 +764,9 @@ substSubstCo j c le s t (CoNth _ a1) = case substSubstCo j c le s t a1 of
     Refl -> Refl
 substSubstCo j c le s t (CoField _ _ a2 a3) = case substSubstTys j c le s t a2 of
     Refl -> case substSubstCo j c le s t a3 of
+        Refl -> Refl
+substSubstCo j c le s t (CoCall a0 a1) = case substSubstE j c le s t a0 of
+    Refl -> case substSubstCos j c le s t a1 of
         Refl -> Refl
 
 -- | 'substSubstTy' for List Co.

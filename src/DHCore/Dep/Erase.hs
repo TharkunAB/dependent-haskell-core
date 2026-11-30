@@ -16,6 +16,8 @@ module DHCore.Dep.Erase (
     bullets (..),
     eraseReflect (..),
     eraseUnreflect (..),
+    eraseUnreflects (..),
+    eraseApplyArgs (..),
     eraseShiftE (..),
     eraseSubstTy (..),
     eraseSubstE (..),

@@ -161,6 +161,7 @@ data FreshCo x t where
     FCoCoStep :: FreshE x a0 -> FreshE x a1 -> FreshCo x (CoStep a0 a1)
     FCoCoNth :: FreshCo x a1 -> FreshCo x (CoNth a0 a1)
     FCoCoField :: FreshTys x a2 -> FreshCo x a3 -> FreshCo x (CoField a0 a1 a2 a3)
+    FCoCoCall :: FreshE x a0 -> FreshCos x a1 -> FreshCo x (CoCall a0 a1)
 
 -- | See 'FreshTy'.
 type FreshCos :: Nat -> List Co -> Type
@@ -221,6 +222,7 @@ freshShiftCo c (FCoCoPro p2) = FCoCoPro (freshShiftCos c p2)
 freshShiftCo c (FCoCoStep p0 p1) = FCoCoStep (freshShiftE c p0) (freshShiftE c p1)
 freshShiftCo c (FCoCoNth p1) = FCoCoNth (freshShiftCo c p1)
 freshShiftCo c (FCoCoField p2 p3) = FCoCoField (freshShiftTys c p2) (freshShiftCo c p3)
+freshShiftCo c (FCoCoCall p0 p1) = FCoCoCall (freshShiftE c p0) (freshShiftCos c p1)
 
 -- | 'freshShiftTy' for List Co.
 freshShiftCos :: forall x t. foreach (c :: Nat) -> FreshCos x t -> FreshCos (shiftVar c x) (shiftCos c t)
@@ -303,6 +305,9 @@ freshIndepCo (FCoCoNth p1) = case freshIndepCo @s @s' p1 of
     Refl -> Refl
 freshIndepCo (FCoCoField p2 p3) = case freshIndepTys @s @s' p2 of
     Refl -> case freshIndepCo @s @s' p3 of
+        Refl -> Refl
+freshIndepCo (FCoCoCall p0 p1) = case freshIndepE @s @s' p0 of
+    Refl -> case freshIndepCos @s @s' p1 of
         Refl -> Refl
 
 -- | 'freshIndepTy' for List Co.
@@ -402,6 +407,7 @@ freshShiftedCo c (CoPro _ _ a2) = FCoCoPro (freshShiftedCos c a2)
 freshShiftedCo c (CoStep a0 a1) = FCoCoStep (freshShiftedE c a0) (freshShiftedE c a1)
 freshShiftedCo c (CoNth _ a1) = FCoCoNth (freshShiftedCo c a1)
 freshShiftedCo c (CoField _ _ a2 a3) = FCoCoField (freshShiftedTys c a2) (freshShiftedCo c a3)
+freshShiftedCo c (CoCall a0 a1) = FCoCoCall (freshShiftedE c a0) (freshShiftedCos c a1)
 
 -- | 'freshShiftedTy' for List Co.
 freshShiftedCos :: foreach (c :: Nat) (t :: List Co) -> FreshCos c (shiftCos c t)
@@ -459,6 +465,7 @@ freshSubstCo c (CoPro _ _ a2) lt fr (FCoCoPro p2) = FCoCoPro (freshSubstCos c a2
 freshSubstCo c (CoStep a0 a1) lt fr (FCoCoStep p0 p1) = FCoCoStep (freshSubstE c a0 lt fr p0) (freshSubstE c a1 lt fr p1)
 freshSubstCo c (CoNth _ a1) lt fr (FCoCoNth p1) = FCoCoNth (freshSubstCo c a1 lt fr p1)
 freshSubstCo c (CoField _ _ a2 a3) lt fr (FCoCoField p2 p3) = FCoCoField (freshSubstTys c a2 lt fr p2) (freshSubstCo c a3 lt fr p3)
+freshSubstCo c (CoCall a0 a1) lt fr (FCoCoCall p0 p1) = FCoCoCall (freshSubstE c a0 lt fr p0) (freshSubstCos c a1 lt fr p1)
 
 -- | 'freshSubstTy' for List Co.
 freshSubstCos :: forall x s. foreach (c :: Nat) (t :: List Co) -> Lt x c -> FreshRepl x s -> FreshCos x t -> FreshCos x (substCos c s t)
@@ -566,6 +573,11 @@ freshDecCo x (CoNth _ a1) = case freshDecCo x a1 of
 freshDecCo x (CoField _ _ a2 a3) = case freshDecTys x a2 of
     Just p2 -> case freshDecCo x a3 of
         Just p3 -> Just (FCoCoField p2 p3)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecCo x (CoCall a0 a1) = case freshDecE x a0 of
+    Just p0 -> case freshDecCos x a1 of
+        Just p1 -> Just (FCoCoCall p0 p1)
         Nothing -> Nothing
     Nothing -> Nothing
 

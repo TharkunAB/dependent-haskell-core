@@ -78,6 +78,7 @@ rxCo r (CStep st de) = case relaxRel r of
 rxCo r (CNthCon c l1 l2) = CNthCon (rxCo r c) l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
 rxCo r (CField c ld lc lk fo) = CField (rxCo r c) ld lc lk fo
+rxCo r (CCall cs) = CCall (rxCoArgs r cs)
 
 -- | 'rxCo' on each coercion of a list.
 rxCoArgs :: Relax g g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2

@@ -25,6 +25,7 @@ module DHCore.Dep.Ends (
     paramsEnd (..),
     consField (..),
     fieldAtCon (..),
+    callEnd (..),
 ) where
 
 import DHCore.Dep.Sig
@@ -69,6 +70,7 @@ coLeft sig (CoPro d i kos) = proEnd d i (coLefts sig kos)
 coLeft _ (CoStep e _) = Just (TTm e)
 coLeft sig (CoNth k co) = nthEnd k (coLeft sig co)
 coLeft sig (CoField j k xs co) = fieldEnd sig j k xs (coLeft sig co)
+coLeft sig (CoCall f kos) = callEnd f (coLefts sig kos)
 
 -- | See 'coLeft'.
 coRight :: Sig -> Co -> Maybe Ty
@@ -81,6 +83,12 @@ coRight sig (CoPro d i kos) = proEnd d i (coRights sig kos)
 coRight _ (CoStep _ e') = Just (reflect e')
 coRight sig (CoNth k co) = nthEnd k (coRight sig co)
 coRight sig (CoField j k xs co) = fieldEnd sig j k xs (coRight sig co)
+coRight sig (CoCall f kos) = callEnd f (coRights sig kos)
+
+-- | The type of a call at the types of its arguments, if they exist.
+callEnd :: Expr -> Maybe (List Ty) -> Maybe Ty
+callEnd _ Nothing = Nothing
+callEnd f (Just ts) = Just (reflect (applyArgs f (unreflects ts)))
 
 -- | 'coLeft' on each coercion of a list.
 coLefts :: Sig -> List Co -> Maybe (List Ty)
