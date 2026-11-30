@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 
 {- | Compile-time kernel checks. Each signature calls 'accepts' in a type, and
 GHC runs the kernel in its type checker (the closed evaluator) while it

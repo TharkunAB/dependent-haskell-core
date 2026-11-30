@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- A dependent case must list every constructor, also the ones that the types
 -- exclude, and GHC warns about these alternatives.

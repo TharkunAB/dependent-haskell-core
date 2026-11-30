@@ -1,4 +1,4 @@
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 
 {- | Compile-time tests: typing derivations that GHC checks while it
 compiles this module. Each derivation needs the type operations of

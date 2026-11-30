@@ -35,7 +35,7 @@ def fn(sort, op):
     return LISTS[sort][1 if op == 'shift' else 2]
 PFX = {'Ty': 'FTy', 'Co': 'FCo', 'E': 'FE'}
 HEADER = r"""{-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | The judgment that a variable does not occur free, for the types,
