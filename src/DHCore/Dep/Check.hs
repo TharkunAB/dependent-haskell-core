@@ -149,6 +149,7 @@ slotsFlag _ (SRField _ : _) = False
 declFlag :: List Bool -> Decl -> Bool
 declFlag fl (MkDecl [] cs) = consFlag fl cs
 declFlag _ (MkDecl (_ : _) _) = False
+declFlag _ (MkNewDecl _ _ _) = False
 
 -- | One refinement of the flags.
 refineFlags :: List Bool -> List Decl -> List Bool

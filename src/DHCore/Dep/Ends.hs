@@ -55,6 +55,8 @@ conOf sig d j = consCon (nthMay sig d) j
 consCon :: Maybe Decl -> Nat -> Maybe Con
 consCon Nothing _ = Nothing
 consCon (Just (MkDecl _ cs)) j = nthMay cs j
+consCon (Just (MkNewDecl _ con _)) Zero = Just con
+consCon (Just (MkNewDecl _ _ _)) (Succ _) = Nothing
 
 {- | The equation coercions of a pushed constructor, by its tags: walk the
 tags from slot type @k@ on. The last two lists are the full coercions and
@@ -186,6 +188,7 @@ datatype @d@ at the existential types and the fields.
 envTysOf :: Sig -> Nat -> Nat -> List Ty -> List Expr -> List Ty
 envTysOf [] _ _ _ _ = []
 envTysOf (MkDecl _ cs : _) Zero j xs es = envTysCons cs j xs es
+envTysOf (MkNewDecl _ con _ : _) Zero j xs es = envTysCons (con : []) j xs es
 envTysOf (_ : sig) (Succ d) j xs es = envTysOf sig d j xs es
 
 -- | See 'envTysOf'.
@@ -227,6 +230,7 @@ fieldArgR _ _ _ _ _ _ _ (TTm _) = Nothing
 envTysROf :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> List Ty
 envTysROf [] _ _ _ _ _ _ = []
 envTysROf (MkDecl _ cs : _) Zero j co xs kos es = envTysRCons cs Zero j co xs kos es
+envTysROf (MkNewDecl _ con _ : _) Zero j co xs kos es = envTysRCons (con : []) Zero j co xs kos es
 envTysROf (_ : sig) (Succ d) j co xs kos es = envTysROf sig d j co xs kos es
 
 -- | See 'envTysROf'.

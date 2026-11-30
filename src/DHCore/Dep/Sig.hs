@@ -97,8 +97,14 @@ data Slot
 data Con = MkCon (List Slot)
     deriving (Eq, Show)
 
--- | A datatype declaration: the kinds of the parameters, and the constructors.
-data Decl = MkDecl (List Kind) (List Con)
+-- | A declaration: a datatype, or a newtype with its sole constructor and
+-- representation type.
+data Decl
+    = -- | A datatype declaration: the kinds of the parameters, and the constructors.
+      MkDecl (List Kind) (List Con)
+    | -- | A newtype declaration: the kinds of the parameters, the sole
+      -- constructor, and the representation type over the parameters.
+      MkNewDecl (List Kind) Con Ty
     deriving (Eq, Show)
 
 -- | The slot types of a telescope. See Note [Constructor telescopes].

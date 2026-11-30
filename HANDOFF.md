@@ -2,9 +2,11 @@
 
 ## State
 
-The branch `main` builds, and `scripts/check.sh` is green on the current
-compiler of the fork (`e2901780fa`, `_build/current`; the previous flip,
-`731be1e30c`, was green too). The last green results are:
+The committed branch `main` builds, and `scripts/check.sh` is green on
+the current compiler of the fork (`e2901780fa`, `_build/current`; the
+previous flip, `731be1e30c`, was green too). The working tree also has
+the uncommitted slice 5 work in progress described under Next; it does
+not compile yet. The last green committed results are:
 
 - 89/89 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
@@ -42,25 +44,62 @@ compiler of the fork (`e2901780fa`, `_build/current`; the previous flip,
 
 ## Next, in the order of PLAN.md
 
-Telescope checkpoint 2 is done (89/89 tests, full `check.sh` green,
-pushed at `8663c63`), and slice 4 has five importer steps on top of it
-(each green and pushed): the importer reads a retained constructor's
-telescope in source order (`trSlots`), a dependent record (`Sigma`)
-checks, a visibility-only `DepFunCo` becomes `CoRefl`, missing and
-DEFAULT alternatives of an interleaved constructor expand, and
-applications go through the telescope (`trConAppTele`). One compiler
-finding is closed by flip 7 as a checked API (FINDINGS.md, 20:36 and
-22:03 entries). Open limits: existentials in a retained telescope, a
-partial retained application as a binding (dictionary-form equation
-arguments), and the slice-4 forms that need a kernel decision.
+**Slice 5 checkpoint 1 is in progress in the working tree and does not
+compile yet. Do not commit it as a checkpoint until the items below are
+done.** Slice 4 is otherwise complete on `main` through `70fc55f`, and
+the -O2 list-literal fixes are recorded through `cb47409`.
 
-**Slice 5 is next, and its first move is a design question.** PLAN.md
-("Slice 5") has checkpoints and the open decision (how the role of a
-coercion is tracked); FINDINGS.md has the open QUESTIONs. Do not
-change a typing rule for slice 5, or for the open slice-4 forms
-(`TermAppTy` with a variable head, `ExistsTy`, matchability), until
-the coordinator answers. The optional switch to scope-indexed syntax
-is described at the end of PLAN.md.
+Design direction from the source comparison (record the final choice
+in NOTES.md once implemented): Pico has no roles; System DR (the
+dependent-roles paper cited by proposal #378) and the current fork use
+one role-indexed equality/coercion family. Keep today's `CoHas` as the
+nominal fragment of that family; do not let a representational
+coercion feed nominal consumers (`CoNth` at an index, `Apart`, or a
+retained-match refinement). For declarations, the work below uses a
+distinct `MkNewDecl` form (parameter kinds, sole constructor,
+representation type), analogous to GHC's distinct `NewTyCon`
+right-hand side, rather than a flag on an ordinary datatype.
+
+Already changed locally (uncommitted):
+
+- `src/DHCore/Dep/Sig.hs`: `Decl` gained
+  `MkNewDecl (List Kind) Con Ty`.
+- `src/DHCore/Dep/Typing.hs`: `WfNewDecl` requires the sole constructor
+  to be `MkCon [SField rep]` and well formed; `WfDecls` gained
+  `WfDeclsNew`.
+- `src/DHCore/Dep/Ends.hs`: `consCon`, `envTysOf` and `envTysROf`
+  handle the sole newtype constructor.
+- `src/DHCore/Dep/Check.hs`: only `declFlag` handles `MkNewDecl`
+  (as not an index datatype). Signature checking for a newtype is not
+  implemented yet.
+
+Verification so far: `DHCore.Dep.Typing` compiled after the `Ends`
+cases (Pueue job 9417). `DHCore.Dep.Check` then failed with two
+certification errors (job 9418): no checked source equations for
+`iterFlags` in `flagsOf`, and for `coRight` in `stepOf`. The
+`declFlag` case and the `con : []` spellings in `Ends` were added
+after that run and have not been recompiled.
+
+Next actions, in order:
+
+1. Recompile `DHCore.Dep.Check`; if certification still fails, follow
+   `iterFlags -> refineFlags -> declFlag` and
+   `coRight -> fieldEndR -> envTysROf/consCon` before changing other
+   code.
+2. Add checker support for `WfNewDecl` and Declaration cases in
+   `wfDecls`, `noParams`, `flagOne`, `typeKind`, `fieldSynth`, and
+   `synth` for `ECon`/`ECase`. In this checkpoint a newtype type or
+   constructor use can still be outside the subset, but every pattern
+   must be exhaustive and reject it cleanly.
+3. Add any missing `MkNewDecl` traversal cases in `StepLemmas`,
+   `Preserve`, `Context` (`wfDeclAt`), and the importer declaration
+   match. Keep ordinary `MkDecl` lookup proofs unchanged.
+4. Add tests with an appended valid newtype declaration and an invalid
+   one (representation mismatch), run the full gate, then commit and
+   push this checkpoint.
+5. Only then start the role-indexed coercion judgment and the newtype
+   axiom (PLAN.md slice 5 checkpoints 2-4). The older open slice-4
+   kernel questions remain in FINDINGS.md.
 
 ## How to run
 

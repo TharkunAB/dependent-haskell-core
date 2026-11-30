@@ -48,6 +48,7 @@ module DHCore.Dep.Typing (
     entryKinds (..),
     WfSig,
     WfDecls (..),
+    WfNewDecl (..),
     WfCons (..),
     WfCon (..),
     WfKinds (..),
@@ -573,6 +574,17 @@ data WfCons sig ks cs where
     WfConsNil :: WfCons sig ks []
     WfConsCons :: WfCon sig ks con -> WfCons sig ks cs -> WfCons sig ks (con : cs)
 
+{- | A newtype declaration is well formed when its sole constructor is
+well formed and its only field has the representation type. The
+representation type is a first-order field type over the parameters, as
+for every constructor field in this kernel.
+-}
+type WfNewDecl :: Sig -> List Kind -> Con -> Ty -> Type
+data WfNewDecl sig ks con rep where
+    WfNewDecl ::
+        WfCon sig ks (MkCon [SField rep]) ->
+        WfNewDecl sig ks (MkCon [SField rep]) rep
+
 {- | Each declaration is well formed: its constructors are well formed with
 its parameters as type variables.
 -}
@@ -580,6 +592,7 @@ type WfDecls :: Sig -> List Decl -> Type
 data WfDecls sig ds where
     WfDeclsNil :: WfDecls sig []
     WfDeclsCons :: WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
+    WfDeclsNew :: WfNewDecl sig ks con rep -> WfDecls sig ds -> WfDecls sig (MkNewDecl ks con rep : ds)
 
 -- | A well-formed signature.
 type WfSig :: Sig -> Type
