@@ -304,10 +304,11 @@ alternative, directly or by decomposition (`CoNth`). If it cannot, the
 binding is outside the subset.
 
 `EAbsurd` has no step, and it adds no axiom. Progress for a closed
-`EAbsurd` uses consistency: by completeness (Lemma C.62) the two types of a
-closed coercion are joinable. Joinable promoted constructors have the same
-constructor index (`joinPro` in `DHCore.Dep.Consistency`, the compatibility
-of section 5.10.4, Lemma C.72). So no closed `EAbsurd` is well typed.
+`EAbsurd` uses consistency: by completeness (Lemma C.62) the erasures of
+the two types of a closed coercion are joinable. Joinable promoted
+constructors have the same constructor index (`proIndex` in
+`DHCore.Dep.Complete`, the compatibility of section 5.10.4, Lemma C.72). So
+no closed `EAbsurd` is well typed.
 
 ### Source-table families as functions, without axioms
 
@@ -330,6 +331,33 @@ outside the subset. An equation as a trusted input would not be safe,
 because Core identifies a call with its family application (the type of
 `(\n1 -> ...) (plus n m)` is `Tag (T:plus n m)`), so a wrong equation
 `T:plus Z m = Z` with a retained match on `plus Z m` relates `m` and `Z`.
+
+### Consistency: the thesis proof, with two changes
+
+Slice 3 adds a congruence into function calls, so the confluence argument
+of slice 1b (a deterministic step at the positions of the congruences) no
+longer applies. The kernel now follows section 5.10 of the thesis:
+coercion erasure (`DHCore.Dep.Erase`), the parallel rewrite relation and
+its confluence (`DHCore.Dep.Par`, Lemmas C.51 and C.54, by the complete
+development), and completeness (`DHCore.Dep.Complete`, Lemma C.62). Two
+parts differ from the thesis.
+
+* Erasure also drops the type arguments of a constructor. Definition C.47
+  keeps them, and the case S_KPush of Lemma C.62 relates the old and the
+  new type arguments by the induction hypothesis on the coercion of the
+  push, which is a premise of Pico's step. The kernel's step is untyped
+  (`coRight`), so it has no such premise; without the type arguments, a
+  push step does not change the erasure.
+* The cast of a lambda steps to the lambda (`SCastLam`), so preservation
+  needs a closed coercion between function types to relate equal types.
+  The parallel rewrite relation has congruences under function types
+  (`R_Pi`), so joinability does not give equality. Pico does not need it,
+  because it has push rules for functions (`S_PushRel`) instead. The
+  kernel proves equality with a separate invariant of closed coercions
+  (`Agree` in `DHCore.Dep.Agree`): function types agree only with
+  themselves, datatype types agree with the same datatype at agreeing
+  arguments, and promoted constructors agree pointwise or as index forms.
+  Each coercion rule keeps the invariant.
 
 ### Relevance in types: an entry form, not a context invariant
 

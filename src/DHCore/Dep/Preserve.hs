@@ -18,8 +18,7 @@ module DHCore.Dep.Preserve (
     preserve (..),
 ) where
 
-import DHCore.Dep.Complete (closedCon, closedFun)
-import DHCore.Dep.Consistency (JoinCon (..), Rigid (..))
+import DHCore.Dep.Agree (JoinCon (..), Rigid (..), closedCon, closedFun)
 import DHCore.Dep.Context
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (freshIndepTy)

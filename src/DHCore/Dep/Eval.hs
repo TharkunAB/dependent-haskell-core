@@ -6,7 +6,7 @@
 
 {- | Progress for the second kernel: a closed typed expression is a value or
 takes a step. The step relation is in "DHCore.Dep.Step". The push of a cast
-into a constructor needs consistency ('DHCore.Dep.Complete.closedCon'): the
+into a constructor needs consistency ('DHCore.Dep.Agree.closedCon'): the
 right type of the coercion is a datatype type, and 'coRight' computes it.
 -}
 module DHCore.Dep.Eval (
@@ -14,8 +14,8 @@ module DHCore.Dep.Eval (
     progress (..),
 ) where
 
-import DHCore.Dep.Complete (closedCon, complete)
-import DHCore.Dep.Consistency (JoinCon (..), JoinPro (..), joinPro)
+import DHCore.Dep.Agree (JoinCon (..), closedCon)
+import DHCore.Dep.Complete (proIndex)
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (coRight)
 import DHCore.Dep.Fresh (Neq (..))
@@ -70,7 +70,7 @@ progress sig (ECaseR i e co r alts) (TyCaseR de _ _ idx l _ ok) = case progress 
     Done v -> caseRStep i e co r alts v de idx l ok
 progress _ (ELet _ e b) _ = Next (substE Zero (termRepl e) b) SLet
 progress _ (EFix a e) _ = Next (substE Zero (termRepl (EFix a e)) e) SFix
-progress _ (EAbsurd _ co) (TyAbsurd dco ap _) = absurdClosed co dco ap
+progress sig (EAbsurd _ co) (TyAbsurd dco ap _) = absurdClosed sig co dco ap
 progress _ (ETy _) d = case d of {}
 
 -- | Canonical forms at an ordinary function type.
@@ -160,7 +160,7 @@ data IsCon d t where
     IsCon :: IsCon d (TCon d ts)
 
 -- | See 'IsCon'.
-conOf :: JoinCon sig d ts t -> IsCon d t
+conOf :: JoinCon d ts t -> IsCon d t
 conOf (JoinCon _) = IsCon
 
 -- | The push of a cast into a constructor, at the computed right type.
@@ -253,9 +253,9 @@ vanillaAt (IdxConsCons _ ic) (There lc) = vanillaAt ic lc
 {- | A closed 'EAbsurd' is not well typed: consistency. See Note [Omitted
 alternatives] in "DHCore.Dep.Typing".
 -}
-absurdClosed :: foreach (co :: Co) -> CoHas sig [] co t1 t2 -> Apart t1 t2 -> a
-absurdClosed co dco (ApartPro n) = case joinPro (complete co dco) of
-    JoinPro _ -> neqIrrefl n
+absurdClosed :: foreach (sig :: Sig) (co :: Co) -> CoHas sig [] co t1 t2 -> Apart t1 t2 -> a
+absurdClosed sig co dco (ApartPro n) = case proIndex sig co dco of
+    Refl -> neqIrrefl n
 
 -- | No variable is different from itself.
 neqIrrefl :: Neq i i -> a

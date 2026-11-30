@@ -84,8 +84,11 @@ one de Bruijn namespace for type, term and coercion variables:
   `HasKind`, `CoHas` and `HasType`. With `DHCore.Dep.Step` (the step
   relation, with the push of a cast into a constructor), this is the
   specification.
-* `DHCore.Dep.Consistency` and `DHCore.Dep.Complete`: the rewrite relation,
-  its confluence, and consistency of closed coercions.
+* `DHCore.Dep.Untyped`, `DHCore.Dep.Erase`, `DHCore.Dep.Par` and
+  `DHCore.Dep.Complete`: consistency of closed coercions as in the thesis
+  (section 5.10): coercion erasure, the parallel rewrite relation and its
+  confluence (complete development), and completeness. `DHCore.Dep.Agree`:
+  closed coercions relate equal function types and the same datatype.
 * `DHCore.Dep.Weaken`, `DHCore.Dep.Subst` and `DHCore.Dep.Preserve`:
   weakening, one substitution lemma for type, term, retained and coercion
   variables, and `preserve`. `DHCore.Dep.Eval` has `progress`, and
