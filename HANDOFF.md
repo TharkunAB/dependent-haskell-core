@@ -2,9 +2,11 @@
 
 ## State
 
-The branch `main` builds, and `scripts/check.sh` is green on the live compiler of the fork (`1bf5e5c152`, built at -O1; it exports function bodies only through `f (..)`). The results are:
+The branch `main` builds, and `scripts/check.sh` is green on flip 6 of the
+fork (`802864c67f`, `_build/current`). The worktree carries the uncommitted
+checkpoint 2 below. The last green results on `main` are:
 
-- 73/73 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
+- 79/79 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
 - the dependent importer on `DepTag.hs`, `DepLazy.hs`, `DepVec.hs`, `DepPlus.hs` and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs`;
@@ -22,6 +24,7 @@ The branch `main` builds, and `scripts/check.sh` is green on the live compiler o
   - Type safety rests on the consistency of closed coercions, as in the thesis (section 5.10): coercion erasure (`DHCore.Dep.Erase`), the parallel rewrite relation and its confluence (`DHCore.Dep.Par`), completeness (`DHCore.Dep.Complete`, Lemma C.62), and an invariant for function and datatype types (`DHCore.Dep.Agree`). NOTES.md records the two changes from the thesis.
   - It has weakening, substitution, preservation, progress, a typed evaluator, a sound checker, and the importer (`importer/DepMain.hs`).
   - The acceptance case `tagDouble`, and `useInType`, `callComputed` and `fieldTag`, are in the subset (`importer/examples/DepLazy.hs`).
+- **Interleaved constructor telescopes, checkpoint 1** (`1de813a`): a constructor is a telescope (`List Slot`: `SEx`/`SEq`/`SField`) in source order, and `ECon` carries its tags (`ord`, tied to the telescope by `slotOrder` in `TyCon`) so the step and erasure apply arguments in telescope order without the signature. One `SlotsOk` judgment checks a construction in telescope order; preservation keeps the syntactic push (`substParamsAppend` moves a slot type from the arguments before the slot to the full arguments of `CField`). Tests: a box whose equation sits after its first field, and a constructor whose existential binder sits after its first field. NOTES.md, "Constructor arguments carry their telescope order (tags)", gives the map to Pico's argument vector.
 - **Slice 3, checkpoint 3:** congruence into calls. The consistency proof follows the thesis (section 5.10): coercion erasure, the parallel rewrite relation and its confluence by the complete development, and completeness; `Agree` gives equal function types for the cast of a lambda. The coercion `CoCall f cos` (application congruence with a reflexive function) is the translation of `TyConAppCo` on `T:f`. `append`, and `both` and `nest` (two arguments, a nested call), are in the subset; `DepPlus.hs` has 15 bindings at -O0 and 13 at -O1.
 - **Slice 3, checkpoint 2:** relevance in types, as Pico's `Rel(Γ)` (thesis 5.3). The expression of `KTm` and the reduct of `CStep` are typed in `relCtx g`, where a type variable of the kind `KIdx d` becomes the relevant entry `ETypeR d` (`KVarTR`, `TyVarTR`); `DHCore.Dep.Rel` proves relevance weakening over every rule. A type variable is replaced by the canonical expression of its type (`unreflect`), and the rule of `TTm` needs the canonical form. `DepPlus.hs` has 12 bindings in the subset (`tagSuccE`, `useCon`, `useCall` are new); `append` waits for checkpoint 3.
 - **Slice 3, checkpoint 1:** a function with a source table is a function, not a family (thesis 8.1.2 and 8.1.3). Each reference to it, in a term or as `T:f`, becomes its definition (`EFix`), and each axiom instance becomes a chain of `CoStep` coercions that the importer finds with the kernel's step (fuel 1000) and the kernel checks. So the kernel derives each equation from the body. `importer/examples/DepPlus.hs` has 9 bindings in the subset at -O0 and -O1; `append` waits for checkpoint 2 (erased variables in expressions, `Rel(Γ)`) and checkpoint 3 (congruence into calls, parallel reduction). The translation of `tagDouble`, `useInType`, `callComputed` and `fieldTag` in `DepLazy.hs` changed (inlined definitions).
@@ -38,7 +41,57 @@ The branch `main` builds, and `scripts/check.sh` is green on the live compiler o
 
 ## Next, in the order of PLAN.md
 
-The interleaved constructor telescopes (PLAN.md), slice 4 (the other dependent forms), and slice 5 (newtypes and representational coercions). The optional switch to scope-indexed syntax is described at the end of PLAN.md. Record new ideas as future work in PLAN.md.
+**Telescope checkpoint 2 is in progress in the worktree (uncommitted).**
+Retained fields get positions so later slot types can mention the field
+value (PLAN.md, checkpoint 2; the `Stepped` form is the acceptance case).
+Design so far:
+
+- `Slot` gained `SRField Ty`, used only at `TCon d []`
+  (`WfSlotsFieldR` carries `IdxDecl sig d`; `SlotsFieldR` extends the
+  environment with `reflect e`; `galtTy` gives `TPi`).
+- `envTys` in `DHCore.Dep.Sig` gives the environment entries of a
+  telescope; `substParams (appendTys ts (envTys slots xs es))` is the
+  full arguments form in `CField`, `Ends.fieldEnd`/`fieldEndR` and the
+  push invariant.
+- `CoField` carries the full `kos` and `es` lists. Its right type needs
+  the forms of the pushed fields, so `pushEsOrd` and `pushKosOrd` moved
+  to `DHCore.Dep.Ends` and take the full lists as extra arguments.
+
+Compiles and is proved so far (at -O0, in dependency order): `Sig`,
+`Syntax`, the generated modules, `Ends`, `Step`, `Typing`,
+`Context` (with `entryKind`/`entryKinds`: `KArgs` over entries with
+`ERet`), `StepLemmas`, `Rel`, `Weaken`, `Meta`, `Subst`.
+What remains, in order:
+
+1. `CField` gains a `SlotsOk sig g slots xs kos es ts1` premise, so a
+   retained field's form in agreement (`DHCore.Dep.Agree`, its
+   `formOfReflect` can then go) uses `reflectIdx` like the thesis. Thread the premise through `Typing` (the rule), `Context.coEnds`,
+   `Weaken.coWk`, `Subst.coSubst`, `Rel.rxCo`, `Check.coSynth` (build it
+   with `checkSlots`), `Preserve.pushSlotsOk` (pass the full construction
+   along) and `Agree.agreeEnvTysEntries` (thread the `SlotsOk` and use
+   `reflectIdx` at retained slots). `Agree` does not compile yet: its
+   `CField` case also needs its `lookupVal` dance replaced by the slots
+   of the premise.
+2. `Preserve.pushSlotsOk`: restate over an abstract context `ps` with
+   `KArgs` at `entryKinds ps` (see `substParamsAppend` and `paramsKind`,
+   which must be restated the same way), carry the full lists and the
+   append invariants, and add the retained-field case (kind by
+   `reflectKind` with the `IdxDecl` from `WfSlotsFieldR`).
+3. `Complete`: the `CField` case joins the environment entries
+   (`joinEnvTys`, by analogy with `agreeEnvTysEntries`; the retained
+   entry joins by `eraseReflect`).
+4. `Check`: `checkSlots` and `wfSlots` cases at `SRField (TCon d [])`
+   (the other shapes are rejected), and the premise in `fieldSynth`.
+5. Tests: `LTNat`-shaped (equation over the promoted successor of a
+   retained field) and a `Stepped`-shaped case in `test/DepTests.hs`,
+   each accepted, plus evaluation through `SCase` and a cast (`SPush`).
+   Call sides in types (`plus m (S z)`) stay outside the first-order
+   subset (`FoField`); the promoted form covers the thesis shape here.
+6. The importer reads `dcTeleBndrs` for the slots and `ord`, and marks
+   a field retained exactly when the binder is. That is the first step
+   of slice 4 and makes real interleaved `DataCon`s checkable.
+
+Then slice 4 (the other dependent forms), and slice 5 (newtypes and representational coercions). The optional switch to scope-indexed syntax is described at the end of PLAN.md. Record new ideas as future work in PLAN.md.
 
 ## How to run
 
@@ -80,5 +133,5 @@ The findings, with minimal repros, are in the findings log of the compiler sweep
 
 - `main` is public. Push only fast-forward and never force. The author is Matthias Pall Gissurarson <mpg@mpg.is>. Commits and files must not contain local paths, workspace names, or any mention of an assistant.
 - Report compiler bugs in the findings log of the compiler sweep. Do not change other repositories.
-- `-XDependentTypes` implies `NoListTuplePuns`: write `List a` in types. A coming compiler change drops the implication; modules that write list or tuple literals as values in types will then need `{-# LANGUAGE NoListTuplePuns #-}`.
+- Flip 6 dropped the implication from `-XDependentTypes` to `NoListTuplePuns` (`c6af0de`): modules that write list or tuple values in types carry `{-# LANGUAGE NoListTuplePuns #-}` on the `DependentTypes` line. New modules that do need it too (`Erase` got it for its empty lists in types). Promoted `[]` at a known kind only elaborates with an explicit kind annotation: write `[]` as a value-level pattern and `'[] @a` as a promotion.
 - A change to the constructors of `Ty`, `Co` or `Expr` needs the generators: `scripts/gen-dep-lemmas.py`, `scripts/gen-dep-fresh.py` (and its `eq` mode), and `scripts/gen-dep-untyped.py` for the erased terms.
