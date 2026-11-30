@@ -4,7 +4,7 @@
 
 The branch `main` builds, and `scripts/check.sh` is green on the live compiler of the fork (`1bf5e5c152`, built at -O1; it exports function bodies only through `f (..)`). The results are:
 
-- 67/67 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
+- 73/73 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
 - the dependent importer on `DepTag.hs`, `DepLazy.hs`, `DepVec.hs`, `DepPlus.hs` and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs`;
@@ -16,7 +16,7 @@ The branch `main` builds, and `scripts/check.sh` is green on the live compiler o
   - an evaluator whose type states preservation;
   - checks that run inside the type checker at compile time;
   - an importer for -O0 to -O2 Core (`importer/Main.hs`).
-- **Second kernel** (`src/DHCore/Dep/*.hs`): dependent Core of the fork. Slices 1, 1b and 2 (GADTs) of PLAN.md are done.
+- **Second kernel** (`src/DHCore/Dep/*.hs`): dependent Core of the fork. Slices 1, 1b, 2 (GADTs) and 3 (source-table families) of PLAN.md are done.
   - Slice 1b follows Pico (Eisenberg's thesis, chapter 5): any expression of an index datatype can occur in a type (`TTm`).
   - A cast of a constructor moves into its fields (`SPush`, S_KPush).
   - Type safety rests on the consistency of closed coercions, as in the thesis (section 5.10): coercion erasure (`DHCore.Dep.Erase`), the parallel rewrite relation and its confluence (`DHCore.Dep.Par`), completeness (`DHCore.Dep.Complete`, Lemma C.62), and an invariant for function and datatype types (`DHCore.Dep.Agree`). NOTES.md records the two changes from the thesis.

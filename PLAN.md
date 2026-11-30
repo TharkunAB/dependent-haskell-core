@@ -665,6 +665,11 @@ does not use a type variable at run time, so the erased expression
 evaluates as the expression does (thesis, section 5.11). It is not planned
 for a slice yet.
 
+**Future: more congruences.** `Co_Case` (a congruence for matches) and
+general lifting through an expression context are strict extensions of
+`CoCall` (NOTES.md, "Congruence into calls"). GHC Core does not produce
+them yet.
+
 ## Interleaved constructor telescopes (before slice 4)
 
 Slice 2 puts the equations of a constructor before its fields

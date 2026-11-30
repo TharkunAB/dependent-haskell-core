@@ -69,8 +69,8 @@ the erasure. Each step is one parallel step of the erasure ('stepPar').
 -}
 
 {- | The erasure of a type. See Note [Erased terms]. The lists are written
-with '(:)': at -O1 and above, GHC desugars a list literal with 'build', and
-the equations of the function are then not certified.
+with '(:)': with a list literal, the equations of the function do not
+reduce in types at -O1 and above (repros/ListLitCert.hs).
 -}
 eraseTy :: Ty -> U
 eraseTy (TVar x) = UVar x

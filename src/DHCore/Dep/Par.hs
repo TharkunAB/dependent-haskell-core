@@ -454,9 +454,10 @@ triangle (UFix b) (PFix p) = PUnroll (triangle b p)
 triangle (UFix b) (PUnroll p) = case parTarget b p of
     IsU b' -> parSubst Zero (UFix b') (PFix (triangle b p)) b' (triangle b p)
 
-{- | 'triangle' for an application. A dependent match on the head of the
-application needs one equation for each constructor
-(repros/RetainedGivenCongruence.hs).
+{- | 'triangle' for an application. The helper matches the head of the
+application with one equation for each constructor: a dependent case on
+the head does not compile with the impossible alternatives
+(repros/DepMatchApp.hs).
 -}
 triangleApp :: foreach (f :: U) (a :: U) -> Par (UApp f a) b -> Par b (devApp f (dev a))
 triangleApp (ULam b) a (PApp pf pa) = case pf of

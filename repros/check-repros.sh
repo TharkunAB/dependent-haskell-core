@@ -38,6 +38,8 @@ check RetainedNestedList "GHC-83605" . -fno-code RetainedNestedList.hs
 check EmptyCaseExpansion "GHC-62161" . -fno-code EmptyCaseExpansion.hs
 check RetainedReflGiven "GHC-05617" . -fno-code RetainedReflGiven.hs
 check RetainedFieldOrderLint "Core Lint errors" . -O0 -c RetainedFieldOrderLint.hs
+check ListLitCert "GHC-83865" . -O1 -c ListLitCert.hs
+check DepMatchApp "GHC-62161" . -fno-code DepMatchApp.hs
 check ClosedEvalNumeral "The operand has kind Natural" ClosedEvalNumeral --make -O0 -dynamic-too Client.hs
 check LocalClosedEval "U:addTwo" LocalClosedEval -O0 -dynamic-too -c Local.hs
 check KindPolyRetained "GHC-83605" . -fno-code KindPolyRetained.hs
