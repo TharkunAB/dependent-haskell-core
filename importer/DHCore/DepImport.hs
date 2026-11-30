@@ -48,9 +48,10 @@ Supported:
     not distinguish the two), 'R.TermVarTy', applications of algebraic
     datatypes, and promoted constructors;
   * coercions: reflexivity, symmetry, transitivity, 'R.SubCo' (roles are
-    not checked), coercion variables, congruence through a datatype or a
-    promoted constructor, and an axiom of a source table with reflexive
-    arguments (Note [Axioms as reductions]);
+    not checked), coercion variables, congruence through a datatype, a
+    promoted constructor or a call of a function with a source table
+    ('CoCall'), and an axiom of a source table with reflexive arguments
+    (Note [Axioms as reductions]);
   * expressions: the forms of the first importer, casts, coercion
     lambdas and applications, and retained matches. A retained match is a
     @case@ whose alternatives bind a trailing coercion variable
@@ -68,8 +69,8 @@ module in a type (the source-table family @T:f@, or 'R.TermAppTy') becomes
 the type form ('reflect') of the call. A retained match gets the type form
 of its scrutinee as its index, and the reflexive coercion. Retained values
 of types that are not index datatypes, the cast 'R.DepFunCo' between the
-two visibilities of a retained function, other type families, a
-congruence into a call, and newtypes are outside the subset. An erased type
+two visibilities of a retained function, other type families, a type
+variable of kind 'Type' in a call, and newtypes are outside the subset. An erased type
 variable can occur in an expression in a type: the kernel checks such an
 expression in @Rel(Γ)@ (Note [Relevance in types] in "DHCore.Dep.Typing").
 -}
@@ -352,7 +353,12 @@ tyExpr env t = case t of
             ECon (nat d) (nat (dataConTag dc - 1)) [] [] [] <$> mapM (tyExpr env) args
     _ -> failM ("unsupported term in a type: " ++ pp t)
   where
-    var v = varRef env v
+    var v
+        | isTyVar v = do
+            k <- trKind (tyVarKind v)
+            when (k == KType) $ failM ("a type variable of kind Type in a call: " ++ pp v)
+            varRef env v
+        | otherwise = varRef env v
 
 -- | Translate the declaration of a datatype. Parameter @j@ is @TVar j@.
 trDecl :: TyCon -> M Decl
@@ -402,11 +408,11 @@ trCo env co = case co of
                 Just c -> pure c
                 Nothing -> failM ("no reduction for the axiom: " ++ pp co)
         | otherwise -> failM ("an axiom with a non-reflexive argument: " ++ pp co)
-    R.TyConAppCo _ tc _
-        | Just _ <- sourceFun env tc ->
+    R.TyConAppCo _ tc cos
+        | Just f <- sourceFun env tc ->
             if isReflCo co
                 then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
-                else failM ("a congruence into a call (slice 3, checkpoint 3): " ++ pp co)
+                else CoCall <$> varRef env f <*> mapM (trCo env) cos
     R.TyConAppCo _ tc cos
         | Just dc <- isPromotedDataCon_maybe tc -> do
             d <- tyConIndex (dataConTyCon dc)

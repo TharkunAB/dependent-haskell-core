@@ -31,7 +31,7 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Second kernel: dependent Core (`DepFunTy`, `TermVarTy`, promoted constructors, coercions, casts, retained matches, GADTs) | done, with any expression of an index datatype in types (Pico): progress, preservation with consistency, a sound checker and an evaluator |
 | Importer for the Core of `-XDependentTypes` modules | done for the same fragment, -O0 and -O1 |
 | Importer for GADT Core (`$W` wrappers, `SelCo`, omitted alternatives) | done for `importer/examples/DepVec.hs`, -O0 and -O1; rejection of an omission without a contradiction tested on hand-made Core (`DepReject.hs`) |
-| Source-table families (`T:f` and their axioms) as calls of the definitions, axiom instances as checked reduction chains | done for calls over retained, ordinary, erased (`Rel(Γ)`) and closed arguments (`importer/examples/DepPlus.hs`, -O0 and -O1); congruence into calls is future (PLAN.md, slice 3) |
+| Source-table families (`T:f` and their axioms) as calls of the definitions, axiom instances as checked reduction chains | done (`importer/examples/DepPlus.hs`, -O0 and -O1): calls over retained, ordinary, erased (`Rel(Γ)`) and closed arguments, and congruence into calls (`CoCall`), for example `append` |
 | Retained constructor fields | future (PLAN.md, slice 4) |
 | Literals, newtypes and representational coercions | future |
 

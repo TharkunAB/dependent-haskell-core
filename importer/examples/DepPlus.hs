@@ -5,9 +5,9 @@
 in types, and casts by their axioms. The importer translates each reference
 to a function with a source table into its definition, and each axiom into
 a chain of reduction steps that the kernel checks. A call over erased
-variables is checked in @Rel(Γ)@ (checkpoint 2 of slice 3). @append@ is
-outside the subset until checkpoint 3: its casts rewrite an argument of a
-call with a GADT equation.
+variables is checked in @Rel(Γ)@ (checkpoint 2 of slice 3), and a cast that
+rewrites an argument of a call with a GADT equation is a congruence into
+the call (checkpoint 3).
 -}
 module DepPlus where
 
@@ -69,3 +69,13 @@ useCon = tagSuccE @(S Z) @Z
 -- | An instantiation of an erased variable at a call.
 useCall :: foreach (a :: Nat) (b :: Nat) -> Tag (plus (S (plus a b)) Z) -> Bool
 useCall a b = tagSuccE @(plus a b) @Z
+
+-- | A congruence into a call at two arguments: @T:plus co co1@.
+both :: Vec a n -> Vec a m -> Tag (plus n m) -> Bool
+both VNil VNil t = retag @Z t
+both _ _ _ = False
+
+-- | A congruence into a nested call, with an axiom inside the argument.
+nest :: Vec a n -> Tag (plus (plus n n) Z) -> Bool
+nest VNil t = retag @Z t
+nest _ _ = False
