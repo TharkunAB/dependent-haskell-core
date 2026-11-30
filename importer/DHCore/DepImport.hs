@@ -19,7 +19,7 @@ import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (coVarTypes, coercionKind, isReflCo)
-import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConInstOrigArgTys, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
+import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConInstOrigArgTys_maybe, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
 import GHC.Core.FVs (exprsFreeVars)
 import GHC.Core.Predicate (getEqPredTys_maybe)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType)
@@ -676,13 +676,13 @@ wrapperApp env dc tyArgs args = do
 
 {- | Translate a constructor application, with the parameter types and the
 existential types. A partial application of an ordinary constructor
-becomes a lambda for each missing field. An application of a retained
+becomes a lambda for each missing field, at its flat instantiated field
+types ('dataConInstOrigArgTys_maybe'). An application of a retained
 constructor becomes a telescope of lambdas over its remaining slots
-('teleLams'), for a partial application too: the instantiated field
-types mention the retained fields, so 'dataConInstOrigArgTys' does not
-support them. A partial application as a binding still needs the
-dictionary form of its equation arguments, which is outside the
-subset.
+('teleLams'), for a partial application too: its later field types
+mention the retained fields, so it has no flat field types in general.
+A partial application as a binding still needs the dictionary form of
+its equation arguments, which is outside the subset.
 -}
 trConApp :: [Bnd] -> DataCon -> [R.Type] -> [Co] -> [Expr] -> M Expr
 trConApp env dc tyArgs kos es
@@ -693,7 +693,9 @@ trConApp env dc tyArgs kos es
         supportedTyCon tc
         d <- tyConIndex tc
         slots <- trSlots dc
-        let fieldTys = map R.scaledThing (dataConInstOrigArgTys dc tyArgs)
+        fieldTys <- case map R.scaledThing <$> dataConInstOrigArgTys_maybe dc tyArgs of
+            Just tys -> pure tys
+            Nothing -> failM ("constructor without flat field types: " ++ pp dc)
         when (length es > length fieldTys) $ failM ("constructor with too many arguments: " ++ pp dc)
         let missing = drop (length es) fieldTys
             m = length missing
