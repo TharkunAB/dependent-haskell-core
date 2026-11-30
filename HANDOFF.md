@@ -2,8 +2,9 @@
 
 ## State
 
-The branch `main` builds, and `scripts/check.sh` is green on flip 7 of the
-fork (`731be1e30c`, `_build/current`). The last green results are:
+The branch `main` builds, and `scripts/check.sh` is green on the current
+compiler of the fork (`e2901780fa`, `_build/current`; the previous flip,
+`731be1e30c`, was green too). The last green results are:
 
 - 89/89 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
