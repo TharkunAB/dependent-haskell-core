@@ -4,9 +4,9 @@
 
 The committed branch `main` builds, and `scripts/check.sh` is green on
 the current compiler of the fork (`e2901780fa`, `_build/current`; the
-previous flip, `731be1e30c`, was green too). The working tree also has
-the uncommitted slice 5 work in progress described under Next; it does
-not compile yet. The last green committed results are:
+previous flip, `731be1e30c`, was green too). This `wip-slice5` branch
+also has the slice 5 work in progress described under Next; it does not
+compile yet. The last green committed results on `main` are:
 
 - 89/89 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
@@ -44,9 +44,9 @@ not compile yet. The last green committed results are:
 
 ## Next, in the order of PLAN.md
 
-**Slice 5 checkpoint 1 is in progress in the working tree and does not
-compile yet. Do not commit it as a checkpoint until the items below are
-done.** Slice 4 is otherwise complete on `main` through `70fc55f`, and
+**Slice 5 checkpoint 1 is in progress on the `wip-slice5` branch and
+does not compile yet. Do not merge it as a checkpoint until the items
+below are done.** Slice 4 is otherwise complete on `main` through `70fc55f`, and
 the -O2 list-literal fixes are recorded through `cb47409`.
 
 Design direction from the source comparison (record the final choice
@@ -60,7 +60,7 @@ distinct `MkNewDecl` form (parameter kinds, sole constructor,
 representation type), analogous to GHC's distinct `NewTyCon`
 right-hand side, rather than a flag on an ordinary datatype.
 
-Already changed locally (uncommitted):
+Already changed on this branch:
 
 - `src/DHCore/Dep/Sig.hs`: `Decl` gained
   `MkNewDecl (List Kind) Con Ty`.
