@@ -51,6 +51,12 @@ module DHCore.Dep.StepLemmas (
     substCoLeft (..),
     substCoRight (..),
     stepShift (..),
+    AppBeta (..),
+    TAppBeta (..),
+    CoAppBeta (..),
+    CastPush (..),
+    CaseHit (..),
+    CaseRHit (..),
     stepSubst (..),
 ) where
 
