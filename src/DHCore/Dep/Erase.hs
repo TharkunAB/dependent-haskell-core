@@ -71,8 +71,9 @@ the erasure. Each step is one parallel step of the erasure ('stepPar').
 -}
 
 {- | The erasure of a type. See Note [Erased terms]. The lists are written
-with '(:)': with a list literal, the equations of the function do not
-reduce in types at -O1 and above (repros/ListLitCert.hs).
+with '(:)'. A list literal formerly stopped the equations of the function
+from reducing in types at -O1 and above; that bug is fixed in the current
+compiler (repros/ListLitCert.hs).
 -}
 eraseTy :: Ty -> U
 eraseTy (TVar x) = UVar x

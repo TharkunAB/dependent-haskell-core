@@ -1,8 +1,12 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 
 -- A list literal in a recursive function body: the equations of the
 -- function reduce in types at -O0, but not at -O1 (GHC-83865). The same
 -- body with (:) reduces at every level.
+--
+-- Status: fixed in e2901780fa. Verified 2026-11-30 on the promoted
+-- compiler: this module compiles at -O0, -O1 and -O2.
 module ListLitCert where
 
 import Data.Type.Equality ((:~:) (Refl))
