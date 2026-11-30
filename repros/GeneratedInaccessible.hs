@@ -9,6 +9,9 @@
 -- Actual:   8 warnings [GHC-40564] at the first equation (line 23), for the
 --           patterns TVar, TLam and TApp in generated alternatives such as
 --           "TVar -> case __aCM of AppL s -> 1 + steps __aCN __aCU s".
+--
+-- Status:   fixed in 06c5df8c9a. Verified 2026-11-30 on the promoted
+--           flip-6 compiler: compiles with no warnings.
 module GeneratedInaccessible where
 
 import Data.Kind (Type)

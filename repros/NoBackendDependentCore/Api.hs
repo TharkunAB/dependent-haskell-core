@@ -12,6 +12,13 @@
 --           object or bytecode backend." The same module compiles with
 --           "ghc -fno-code". With the bytecode backend, the call works
 --           but ignores -O.
+--
+-- Status:   fixed in 06c5df8c9a (26e31082ed). Verified 2026-11-30 on the
+--           promoted flip-6 compiler: the call now fails with the proper
+--           diagnostic GHC-47213 ("A module with retained dependent
+--           types does not support compilation without an object or
+--           bytecode backend") instead of the "sorry!" message, and
+--           "ghc -fno-code" on Mod.hs works.
 module Main (main) where
 
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
