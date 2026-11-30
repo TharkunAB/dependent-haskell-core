@@ -1,11 +1,13 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 
 {- | Dependent Core with source tables (slice 3): calls of @plus@ and @half@
 in types, and casts by their axioms. The importer translates each reference
 to a function with a source table into its definition, and each axiom into
-a chain of reduction steps that the kernel checks. @append@ is outside the
-subset until checkpoint 2 of slice 3: its type has a call over erased
-variables.
+a chain of reduction steps that the kernel checks. A call over erased
+variables is checked in @Rel(Γ)@ (checkpoint 2 of slice 3). @append@ is
+outside the subset until checkpoint 3: its casts rewrite an argument of a
+call with a GADT equation.
 -}
 module DepPlus where
 
@@ -55,3 +57,15 @@ tagSucc n m t = retag @(S (plus n m)) t
 -- | A closed use, for the evaluator.
 tagSuccOne :: Bool
 tagSuccOne = tagSucc Z (S Z) (tag (plus (S Z) (S Z)))
+
+-- | A cast by an axiom of @plus@ over erased variables.
+tagSuccE :: forall (n :: Nat) (m :: Nat). Tag (plus (S n) m) -> Bool
+tagSuccE t = retag @(S (plus n m)) t
+
+-- | An instantiation of erased variables at constructor trees.
+useCon :: Tag (plus (S (S Z)) Z) -> Bool
+useCon = tagSuccE @(S Z) @Z
+
+-- | An instantiation of an erased variable at a call.
+useCall :: foreach (a :: Nat) (b :: Nat) -> Tag (plus (S (plus a b)) Z) -> Bool
+useCall a b = tagSuccE @(plus a b) @Z

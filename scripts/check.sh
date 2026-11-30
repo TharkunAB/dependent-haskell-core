@@ -80,12 +80,13 @@ depplus=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepPlus.hs" 0 1
   exit 1
 }
 echo "$depplus"
-if grep -q "^SKIP append: an erased variable in an expression in a type" <<<"$depplus" &&
-  grep -q "^9 checked, 0 failed, 1 outside the subset" <<<"$depplus" &&
-  grep -q "^9 checked, 0 failed, 3 outside the subset" <<<"$depplus"; then
+if grep -q "^SKIP append .*a congruence into a call" <<<"$depplus" &&
+  grep -q "^OK   useCall " <<<"$depplus" &&
+  grep -q "^12 checked, 0 failed, 1 outside the subset" <<<"$depplus" &&
+  grep -q "^12 checked, 0 failed, 3 outside the subset" <<<"$depplus"; then
   echo "PASS DepPlus.hs"
 else
-  echo "FAIL DepPlus.hs: expected 9 bindings at -O0 and at -O1 in the subset"
+  echo "FAIL DepPlus.hs: expected 12 bindings at -O0 and at -O1 in the subset"
   exit 1
 fi
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="

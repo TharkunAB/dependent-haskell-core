@@ -68,9 +68,10 @@ module in a type (the source-table family @T:f@, or 'R.TermAppTy') becomes
 the type form ('reflect') of the call. A retained match gets the type form
 of its scrutinee as its index, and the reflexive coercion. Retained values
 of types that are not index datatypes, the cast 'R.DepFunCo' between the
-two visibilities of a retained function, other type families, an erased
-variable in an expression in a type, a congruence into a call, and
-newtypes are outside the subset.
+two visibilities of a retained function, other type families, a
+congruence into a call, and newtypes are outside the subset. An erased type
+variable can occur in an expression in a type: the kernel checks such an
+expression in @Rel(Γ)@ (Note [Relevance in types] in "DHCore.Dep.Typing").
 -}
 
 {- Note [Functions with source tables]
@@ -351,9 +352,7 @@ tyExpr env t = case t of
             ECon (nat d) (nat (dataConTag dc - 1)) [] [] [] <$> mapM (tyExpr env) args
     _ -> failM ("unsupported term in a type: " ++ pp t)
   where
-    var v
-        | isTyVar v = failM ("an erased variable in an expression in a type (slice 3, checkpoint 2): " ++ pp v)
-        | otherwise = varRef env v
+    var v = varRef env v
 
 -- | Translate the declaration of a datatype. Parameter @j@ is @TVar j@.
 trDecl :: TyCon -> M Decl
