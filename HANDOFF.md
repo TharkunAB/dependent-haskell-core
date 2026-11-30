@@ -42,11 +42,26 @@ fork (`802864c67f`, `_build/current`). The last green results are:
 ## Next, in the order of PLAN.md
 
 Telescope checkpoint 2 is done (89/89 tests, full `check.sh` green on
-flip 6). What comes next is slice 4. Its first importer step is to read
-`dcTeleBndrs` for the slots and `ord`, and to mark a field retained
-exactly when its binder is, so that real interleaved `DataCon`s check;
-retained constructor fields (`Sigma`) use the `SRField` positions of
-checkpoint 2.
+flip 6, pushed at `8663c63`).
+
+**Slice 4, step 1: done (full `check.sh` green, including the new
+`DepTele.hs`).** The importer reads a retained constructor's telescope
+from `dataConRepArgBinders` and `dataConTeleBndrs` (`trSlots` in
+`importer/DHCore/DepImport.hs`):
+a retained field is an `SRField`, a telescope coercion is an `SEq` at
+its recorded field position, and the result equations come last.
+Worker and wrapper arguments are consumed in telescope order
+(`takeSlotArgs`), alternatives bind in telescope order (`ELamR` at a
+retained field), and `importer/examples/DepTele.hs` (the `MkLt`
+shape) checks at -O0 and is wired into `scripts/check.sh`. Ordinary
+constructors keep the grouped translation. Limits of this step: no
+existentials in a retained telescope, no partial application of a
+retained constructor, and no missing or `DEFAULT` alternative of an
+interleaved constructor. One compiler finding came out of it
+(FINDINGS.md, 2026-11-30 20:36): `dataConInstOrigArgTys` panics on a
+retained telescope. Next in slice 4: the rest of the dependent forms
+(PLAN.md); retained constructor fields (`Sigma`) build on the same
+positions.
 
 Then slice 4 (the other dependent forms), and slice 5 (newtypes and representational coercions). The optional switch to scope-indexed syntax is described at the end of PLAN.md. Record new ideas as future work in PLAN.md.
 

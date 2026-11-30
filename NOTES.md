@@ -313,10 +313,15 @@ Mismatched tags truncate in the step and in erasure alike, so
 `stepPar`, completeness and `proIndex` need no premise that ties `ord`
 to the lengths of the lists. With one `List CArg` instead of three
 lists and tags there would be no such terms; the tags keep the argument
-sorts separate, as in the fork's Core. The importer builds `ord` and the
-slots from the counts of `dataConFullSig`, in its grouped order. When it
-reads the binders in source order from `dcTeleBndrs` (flip 6), the slots
-follow it and `ord` is `slotOrder` of the result.
+sorts separate, as in the fork's Core. The importer builds the slots of
+an ordinary constructor from `dataConFullSig`, in its grouped order.
+For a retained constructor it reads the retained field binders
+(`dataConRepArgBinders`) and the telescope coercions (`dcTeleBndrs`,
+flip 6) instead, so the slots follow the source order; in both cases
+`ord` is `slotOrder` of the result, and the worker and alternative
+arguments are consumed in that order. A partial application of a
+retained constructor is outside the subset for now (its missing field
+types mention the retained fields before them).
 
 A retained field slot (`SRField (TCon d [])`) also gets a position. A
 later slot type mentions the field through that position, as in Pico,

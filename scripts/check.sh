@@ -2,7 +2,7 @@
 # Build the kernels and their tests at -O0 and -O2 with Core Lint and STG
 # Lint, and run the tests. Compile the compile-time kernel checks. Run the
 # Core importer on the demo module and on the module with bindings outside
-# the subset, and the dependent importer on its five modules and, with the
+# the subset, and the dependent importer on its six modules and, with the
 # failing alternatives dropped, on DepReject.hs. Then check that
 # each module in test/negative and test/negative-ct fails to compile with
 # the diagnostic code of its "EXPECT-ERROR:" line. Exit with a failure when
@@ -87,6 +87,17 @@ if grep -q "^OK   append " <<<"$depplus" &&
   echo "PASS DepPlus.hs"
 else
   echo "FAIL DepPlus.hs: expected 15 bindings at -O0 and 13 at -O1 in the subset"
+  exit 1
+fi
+deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) || {
+  echo "$deptele"
+  exit 1
+}
+echo "$deptele"
+if grep -q "^3 checked, 0 failed, 0 outside the subset" <<<"$deptele"; then
+  echo "PASS DepTele.hs"
+else
+  echo "FAIL DepTele.hs: expected 3 bindings in the subset at -O0"
   exit 1
 fi
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="
