@@ -10,31 +10,41 @@ import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Step (StepsTo (..))
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig)
+import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import Data.Nat.Dependent (Nat (..))
 
--- | The natural numbers @0@, @1@ and @2@, for indices and positions.
+-- | The natural numbers @0@, @1@, @2@, @3@ and @4@, for indices and positions.
 n0, n1, n2 :: Nat
 n0 = Zero
 n1 = Succ n0
 n2 = Succ n1
 
+n4, n5 :: Nat
+n4 = Succ n3
+n5 = Succ n4
+
 {- | The signature: @data Nat = Z | S Nat@ (0), @data Bool = True | False@
-(1), @data Tag (n :: Nat) = MkTag Bool@ (2), and the GADT (3)
-@data Vec (a :: Type) (n :: Nat) where VNil :: Vec a Z; VCons :: a -> Vec a m -> Vec a (S m)@.
+(1), @data Tag (n :: Nat) = MkTag Bool@ (2), the GADT (3)
+@data Vec (a :: Type) (n :: Nat) where VNil :: Vec a Z; VCons :: a -> Vec a m -> Vec a (S m)@,
+and (4) @data Box (n :: Nat) where MkBox :: Nat -> (n ~ S m) => Bool -> Box n@,
+whose equation sits after its first field, and (5) @data Ix where
+MkIx :: Nat -> forall (m :: Nat). Tag m -> Ix@, whose existential binder
+sits after its first field.
 In the constructors of @Vec@, @a@ is @TVar 0@, @n@ is @TVar 1@ and the
 existential @m@ is @TVar 2@.
 -}
 sigTag :: Sig
 sigTag =
-    [ MkDecl [] [MkCon [] [] [], MkCon [] [] [TCon n0 []]]
-    , MkDecl [] [MkCon [] [] [], MkCon [] [] []]
-    , MkDecl [KIdx n0] [MkCon [] [] [TCon n1 []]]
+    [ MkDecl [] [MkCon [], MkCon [SField (TCon n0 [])]]
+    , MkDecl [] [MkCon [], MkCon []]
+    , MkDecl [KIdx n0] [MkCon [SField (TCon n1 [])]]
     , MkDecl
         [KType, KIdx n0]
-        [ MkCon [] [MkEqn (TVar n1) proZ] []
-        , MkCon [KIdx n0] [MkEqn (TVar n1) (proS (TVar n2))] [TVar n0, vecTy (TVar n0) (TVar n2)]
+        [ MkCon [SEq (MkEqn (TVar n1) proZ)]
+        , MkCon [SEx (KIdx n0), SEq (MkEqn (TVar n1) (proS (TVar n2))), SField (TVar n0), SField (vecTy (TVar n0) (TVar n2))]
         ]
+    , MkDecl [KIdx n0] [MkCon [SEx (KIdx n0), SField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
+    , MkDecl [] [MkCon [SField (TCon n0 []), SEx (KIdx n0), SField (tagTy (TVar n0))]]
     ]
 
 natTy, boolTy :: Ty
@@ -53,16 +63,16 @@ proS :: Ty -> Ty
 proS i = TPro n0 n1 [i]
 
 zeroE, trueE, falseE :: Expr
-zeroE = ECon n0 n0 [] [] [] []
-trueE = ECon n1 n0 [] [] [] []
-falseE = ECon n1 n1 [] [] [] []
+zeroE = ECon n0 n0 [] [] [] [] []
+trueE = ECon n1 n0 [] [] [] [] []
+falseE = ECon n1 n1 [] [] [] [] []
 
 succE :: Expr -> Expr
-succE n = ECon n0 n1 [] [] [] [n]
+succE n = ECon n0 n1 [] [TagTm] [] [] [n]
 
 -- | @MkTag \@i b@.
 mkTag :: Ty -> Expr -> Expr
-mkTag i b = ECon n2 n0 [i] [] [] [b]
+mkTag i b = ECon n2 n0 [i] [TagTm] [] [] [b]
 
 {- | @tag :: foreach (n :: Nat) -> Tag n@, with @tag Z = MkTag True@ and
 @tag (S _) = MkTag False@. Each alternative binds the coercion
@@ -135,11 +145,31 @@ vecTy a n = TCon n3 [a, n]
 
 -- | @VNil \@a@: the equation @Z ~ Z@ holds by reflexivity.
 vnilE :: Ty -> Expr
-vnilE a = ECon n3 n0 [a, proZ] [] [CoRefl proZ] []
+vnilE a = ECon n3 n0 [a, proZ] [TagCo] [] [CoRefl proZ] []
 
 -- | @VCons \@a \@(S m) \@m x xs@: the equation @S m ~ S m@ holds by reflexivity.
 vconsE :: Ty -> Ty -> Expr -> Expr -> Expr
-vconsE a m x xs = ECon n3 n1 [a, proS m] [m] [CoRefl (proS m)] [x, xs]
+vconsE a m x xs = ECon n3 n1 [a, proS m] [TagTy, TagCo, TagTm, TagTm] [m] [CoRefl (proS m)] [x, xs]
+
+-- | @Box n@.
+boxTy :: Ty -> Ty
+boxTy n = TCon n4 [n]
+
+-- | @MkBox \@(S Z) \@Z (S Z) True@: its equation sits after its first field.
+boxE :: Expr
+boxE = ECon n4 n0 [proS proZ] [TagTy, TagTm, TagCo, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE]
+
+-- | @MkIx (S Z) \@Z (MkTag True)@: its existential binder sits after its first field.
+mkIxE :: Expr
+mkIxE = ECon n5 n0 [] [TagTm, TagTy, TagTm] [proZ] [] [succE zeroE, mkTag proZ trueE]
+
+-- | The second field of a @Box@: the boolean after the equation.
+unboxE :: Expr
+unboxE =
+    ECase
+        boxE
+        boolTy
+        [ETLam (KIdx n0) (ELam natTy (ECoLam (proS proZ) (proS (TVar n1)) (ELam boolTy (EVar n0))))]
 
 {- | @headV :: forall a (n :: Nat). Vec a (S n) -> a@, with the alternative
 that GHC omits: @VNil@ would need @S n ~ Z@ ('EAbsurd'). In the body, 0 is
@@ -230,11 +260,11 @@ tyTests =
     , TyTest "tailV" tailVE (Just (TAll KType (TAll (KIdx n0) (TArr (vecTy (TVar n1) (proS (TVar n0))) (vecTy (TVar n1) (TVar n0))))))
     , TyTest
         "reject VCons with a wrong equation coercion"
-        (ECon n3 n1 [boolTy, proS proZ] [proZ] [CoRefl proZ] [trueE, vnilE boolTy])
+        (ECon n3 n1 [boolTy, proS proZ] [TagTy, TagCo, TagTm, TagTm] [proZ] [CoRefl proZ] [trueE, vnilE boolTy])
         Nothing
     , TyTest
         "reject VCons with a wrong existential type"
-        (ECon n3 n1 [boolTy, proS proZ] [proS proZ] [CoRefl (proS proZ)] [trueE, vnilE boolTy])
+        (ECon n3 n1 [boolTy, proS proZ] [TagTy, TagCo, TagTm, TagTm] [proS proZ] [CoRefl (proS proZ)] [trueE, vnilE boolTy])
         Nothing
     , TyTest
         "reject EAbsurd without different heads"
@@ -264,6 +294,13 @@ tyTests =
         "reject a congruence into a call at other arguments"
         (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoCall idE [CoRefl (proS proZ)]]))
         Nothing
+    , TyTest "a box with an equation after a field" boxE (Just (boxTy (proS proZ)))
+    , TyTest
+        "reject a box with a wrong equation coercion"
+        (ECon n4 n0 [proS proZ] [TagTy, TagTm, TagCo, TagTm] [proZ] [CoRefl proZ] [succE zeroE, trueE])
+        Nothing
+    , TyTest "unbox a box" unboxE (Just boolTy)
+    , TyTest "a constructor with a type binder after a field" mkIxE (Just (TCon n5 []))
     ]
 
 -- | The type that the kernel gives a closed expression in a signature.
@@ -307,6 +344,11 @@ evalTests =
         (fieldE (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoCall idE [CoRefl proZ]])))
         trueE
     , EvalTest "eval double (S Z)" (EApp doubleE (succE zeroE)) (succE (succE (EApp doubleE zeroE)))
+    , EvalTest "eval unbox a box" unboxE trueE
+    , EvalTest
+        "eval unbox a cast box (the push into an interleaved constructor)"
+        (ECase (ECast boxE (CoRefl (boxTy (proS proZ)))) boolTy [ETLam (KIdx n0) (ELam natTy (ECoLam (proS proZ) (proS (TVar n1)) (ELam boolTy (EVar n0))))])
+        trueE
     ]
 
 -- | The number of steps in a reduction trace.

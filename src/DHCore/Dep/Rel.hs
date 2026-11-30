@@ -50,7 +50,7 @@ rxKind r (KAll wk kb) = KAll wk (rxKind (RSame r) kb)
 rxKind r (KPi idx kb) = KPi idx (rxKind (RSame r) kb)
 rxKind r (KCoArr k1 k2 kb) = KCoArr (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
 rxKind r (KCon ld kas) = KCon ld (rxKArgs r kas)
-rxKind r (KPro ld lc kfs) = KPro ld lc (rxKFields r kfs)
+rxKind r (KPro ld lc fo kfs) = KPro ld lc fo (rxKFields r kfs)
 rxKind r (KTm de idx eq) = case relaxRel r of
     Refl -> KTm de idx eq
 
@@ -85,10 +85,12 @@ rxCoArgs :: Relax g g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2
 rxCoArgs _ CoArgsNil = CoArgsNil
 rxCoArgs r (CoArgsCons c cs) = CoArgsCons (rxCo r c) (rxCoArgs r cs)
 
--- | 'rxCo' on the equation coercions of a construction.
-rxEqArgs :: Relax g g' -> EqArgs sig g kos eqs env -> EqArgs sig g' kos eqs env
-rxEqArgs _ EqArgsNil = EqArgsNil
-rxEqArgs r (EqArgsCons c cs) = EqArgsCons (rxCo r c) (rxEqArgs r cs)
+-- | The arguments of a construction in a relaxed context.
+rxSlotsOk :: Relax g g' -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g' slots xs kos es env
+rxSlotsOk _ SlotsNil = SlotsNil
+rxSlotsOk r (SlotsEx kx rest) = SlotsEx (rxKind r kx) (rxSlotsOk r rest)
+rxSlotsOk r (SlotsEq dk rest) = SlotsEq (rxCo r dk) (rxSlotsOk r rest)
+rxSlotsOk r (SlotsField de rest) = SlotsField (rxTy r de) (rxSlotsOk r rest)
 
 -- | Typing in a relaxed context.
 rxTy :: Relax g g' -> HasType sig g e a -> HasType sig g' e a
@@ -107,7 +109,7 @@ rxTy r (TyTApp de kt) = TyTApp (rxTy r de) (rxKind r kt)
 rxTy r (TyCoLam k1 k2 de) = TyCoLam (rxKind r k1) (rxKind r k2) (rxTy (RSame r) de)
 rxTy r (TyCoApp df dco) = TyCoApp (rxTy r df) (rxCo r dco)
 rxTy r (TyCast de c kt) = TyCast (rxTy r de) (rxCo r c) (rxKind r kt)
-rxTy r (TyCon ld lc kts kxs eqa args) = TyCon ld lc (rxKArgs r kts) (rxKArgs r kxs) (rxEqArgs r eqa) (rxArgs r args)
+rxTy r (TyCon ld lc kts slotsOk) = TyCon ld lc (rxKArgs r kts) (rxSlotsOk r slotsOk)
 rxTy r (TyCase de ld kts kr alts) = TyCase (rxTy r de) ld (rxKArgs r kts) (rxKind r kr) (rxAlts r alts)
 rxTy r (TyCaseR de ki co idx ld kr alts) = TyCaseR (rxTy r de) (rxKind r ki) (rxCo r co) idx ld (rxKind r kr) (rxAltsR r alts)
 rxTy r (TyLet ka de db fr) = TyLet (rxKind r ka) (rxTy r de) (rxTy (RSame r) db) fr
@@ -127,4 +129,4 @@ rxAlts r (AltsCons dx dxs) = AltsCons (rxTy r dx) (rxAlts r dxs)
 -- | 'rxTy' on the alternatives of a retained match.
 rxAltsR :: Relax g g' -> AltsROk sig g alts cs i d j res -> AltsROk sig g' alts cs i d j res
 rxAltsR _ AltsRNil = AltsRNil
-rxAltsR r (AltsRCons dx dxs) = AltsRCons (rxTy r dx) (rxAltsR r dxs)
+rxAltsR r (AltsRCons fo dx dxs) = AltsRCons fo (rxTy r dx) (rxAltsR r dxs)

@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- A dependent case must list every constructor, also the ones that the types
 -- exclude, and GHC warns about these alternatives.
@@ -23,9 +24,10 @@ import DHCore.Dep.Context
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (freshIndepTy)
 import DHCore.Dep.Lemmas (substShiftTy)
-import DHCore.Dep.Meta (applyAlt, applyArgsTyping, applyGAlt)
-import DHCore.Dep.Sig (appendKinds, conSlots, eqSides, galtTy, lookupUnique)
+import DHCore.Dep.Meta (appendSnoc, applyAlt, applyArgsTyping, applyGAlt, slotsOkArgs)
+import DHCore.Dep.Sig (appendKinds, fieldsOfUnique, galtTy, lookupUnique, slotOrder (..), slotsTys)
 import DHCore.Dep.Step
+import DHCore.Dep.StepLemmas (applyOrdSlotOrder, applySlotsFields, pushEsOrdSlotOrder, pushKosOrdSlotOrder)
 import DHCore.Dep.Subst
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -37,17 +39,19 @@ import GHC.List (List)
 {- Note [Preservation of the push]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The step 'SPush' takes a cast with a closed coercion @co@ from a
-constructor @ECon d j ts xs kos es@ to the constructor at the right type of
-@co@ (Note [The push into a GADT constructor] in "DHCore.Dep.Step").
-Consistency ('closedCon') gives that the right type of @co@ is a datatype
-type @TCon d ts2@, and 'coEndsOk' gives that 'coRight' computes it, so the
-step gives the constructor the arguments @ts2@ and the same existential
-types @xs@. Each slot type is first order in the parameters and the
-existentials (Note [First-order field types] in "DHCore.Dep.Sig"), so
-'CField' types the coercion of each slot. 'pushOk' types the cast of each
-field, and 'paramsKind' gives the kind of the field type at @ts2 ++ xs@.
-'pushEqsOk' types each rebuilt equation coercion. 'dropEqs' gives the
-position of the first field among the slots.
+constructor @ECon d j ts ord xs kos es@ to the constructor at the right
+type of @co@ (Note [The push into a GADT constructor] in
+"DHCore.Dep.Step"). Consistency ('closedCon') gives that the right type of
+@co@ is a datatype type @TCon d ts2@, and 'coEndsOk' gives that 'coRight'
+computes it, so the step gives the constructor the arguments @ts2@ and
+the same existential types @xs@. Each slot type is first order in the
+parameters and the existential slots before it (Note [First-order field
+types] in "DHCore.Dep.Sig"), so 'CField' types the coercion of each slot
+at the full arguments, and 'substParamsAppend' takes it to the arguments
+before the slot. 'pushSlotsOk' walks the telescope once. It casts each
+field, with 'paramsKind' for the kind of its type at the new arguments,
+and it rebuilds each equation coercion. A 'Drop' gives the position of
+each slot type.
 -}
 
 -- | The position of a lookup, as the result of 'nthMay'.
@@ -137,7 +141,7 @@ paramsKind ks _ (FoVar _) (KVarR l _) = case lookupParam ks l of {}
 paramsKind ks _ (FoVar _) (KVarTR l) = case lookupParam ks l of {}
 paramsKind ks _ (FoVar _) (KVarO l _) = case lookupParam ks l of {}
 paramsKind ks ka (FoCon fos) (KCon l ka') = KCon l (paramsKArgs ks ka fos ka')
-paramsKind ks ka (FoPro fos) (KPro l lc kf) = KPro l lc (paramsKFields ks ka fos kf)
+paramsKind ks ka (FoPro fos) (KPro l lc fo kf) = KPro l lc fo (paramsKFields ks ka fos kf)
 
 -- | 'paramsKind' on the arguments of a datatype.
 paramsKArgs ::
@@ -177,48 +181,217 @@ dropNext :: Drop k xs (y : ys) -> Drop (Succ k) xs ys
 dropNext DZ = DS DZ
 dropNext (DS d) = DS (dropNext d)
 
--- | The pushed fields of a constructor. See Note [Preservation of the push].
-pushOk ::
-    forall sig d ts ts2 ks cs j con co xs k fs es.
-    foreach (pks :: List Kind) ->
+-- | The element at a kinded position does not change under an append.
+nthAppendKArgs ::
+    foreach (env :: List Ty) (rest :: List Ty) ->
+    KArgs sig g env ks ->
+    Lookup ks p k ->
+    nthTy env p :~: nthTy (appendTys env rest) p
+nthAppendKArgs (_ : _) _ (KArgsCons _ _) Here = Refl
+nthAppendKArgs (_ : env) rest (KArgsCons _ ka) (There l) = nthAppendKArgs env rest ka l
+nthAppendKArgs _ _ KArgsNil l = case l of {}
+
+{- | A first-order slot type does not change when the environment grows at
+the end: it mentions only the parameters and the existential slots before
+it. See Note [Preservation of the push].
+-}
+substParamsAppend ::
+    foreach (ks :: List Kind) (env :: List Ty) (rest :: List Ty) (f :: Ty) ->
+    KArgs sig g env ks ->
+    FoField f ->
+    HasKind sig (paramCtx ks) f k ->
+    substParams env f :~: substParams (appendTys env rest) f
+substParamsAppend ks env rest (TVar _) ka (FoVar _) (KVarT l) = case lookupParam ks l of
+    ParamAt lk -> nthAppendKArgs env rest ka lk
+substParamsAppend ks _ _ (TVar _) _ (FoVar _) (KVarR l _) = case lookupParam ks l of {}
+substParamsAppend ks _ _ (TVar _) _ (FoVar _) (KVarTR l) = case lookupParam ks l of {}
+substParamsAppend ks _ _ (TVar _) _ (FoVar _) (KVarO l _) = case lookupParam ks l of {}
+substParamsAppend ks env rest (TCon _ us) ka (FoCon fos) (KCon _ ka') =
+    case substParamsListAppend ks env rest us ka fos ka' of
+        Refl -> Refl
+substParamsAppend ks env rest (TPro _ _ us) ka (FoPro fos) (KPro _ _ _ kf) =
+    case substParamsFieldsAppend ks env rest us ka fos kf of
+        Refl -> Refl
+
+-- | 'substParamsAppend' on the arguments of a datatype.
+substParamsListAppend ::
+    foreach (ks :: List Kind) (env :: List Ty) (rest :: List Ty) (us :: List Ty) ->
+    KArgs sig g env ks ->
+    FoFields us ->
+    KArgs sig (paramCtx ks) us ks' ->
+    substParamsList env us :~: substParamsList (appendTys env rest) us
+substParamsListAppend _ _ _ [] _ FoNil KArgsNil = Refl
+substParamsListAppend ks env rest (u : us) ka (FoCons fo fos) (KArgsCons k ka') =
+    case substParamsAppend ks env rest u ka fo k of
+        Refl -> case substParamsListAppend ks env rest us ka fos ka' of
+            Refl -> Refl
+
+-- | 'substParamsAppend' on the index terms of a promoted constructor.
+substParamsFieldsAppend ::
+    foreach (ks :: List Kind) (env :: List Ty) (rest :: List Ty) (us :: List Ty) ->
+    KArgs sig g env ks ->
+    FoFields us ->
+    KFields sig (paramCtx ks) us fs ->
+    substParamsList env us :~: substParamsList (appendTys env rest) us
+substParamsFieldsAppend _ _ _ [] _ FoNil KFieldsNil = Refl
+substParamsFieldsAppend ks env rest (u : us) ka (FoCons fo fos) (KFieldsCons k kf) =
+    case substParamsAppend ks env rest u ka fo k of
+        Refl -> case substParamsFieldsAppend ks env rest us ka fos kf of
+            Refl -> Refl
+
+-- | The parameter context of kinds with one more kind at the end.
+paramCtxSnoc ::
+    foreach (ks :: List Kind) (k :: Kind) ->
+    paramCtx (appendKinds ks (k : [])) :~: snocEntry (paramCtx ks) (EType k)
+paramCtxSnoc [] _ = Refl
+paramCtxSnoc (_ : ks) k = case paramCtxSnoc ks k of
+    Refl -> Refl
+
+-- | The arguments at kinds with one more kind at the end.
+kargsSnocAppend ::
+    foreach (ts :: List Ty) ->
+    KArgs sig g ts ks ->
+    foreach (t :: Ty) (k :: Kind) ->
+    HasKind sig g t k ->
+    KArgs sig g (snocTy ts t) (appendKinds ks (k : []))
+kargsSnocAppend [] KArgsNil _ _ kt = KArgsCons kt KArgsNil
+kargsSnocAppend (_ : ts) (KArgsCons ku ka) t k kt = KArgsCons ku (kargsSnocAppend ts ka t k kt)
+
+-- | An append equality at one more type at the end of the first list.
+snocAppendEq ::
+    foreach (env :: List Ty) (x :: Ty) (rest :: List Ty) ->
+    appendTys env (x : rest) :~: full ->
+    appendTys (snocTy env x) rest :~: full
+snocAppendEq env x rest eq = case appendSnoc env x rest of
+    Refl -> eq
+
+{- | The pushed arguments of a constructor. See Note [Preservation of the
+push]. The environments @env@ and @env2@ hold the types of the parameters
+and of the existential slots before the current slot, at the old and at
+the new type arguments. A slot type is first order in them, so
+'substParamsAppend' takes its instantiations to the full environments of
+'CField'.
+-}
+pushSlotsOk ::
+    forall sig d ts ts2 ks cs j co.
+    foreach (allSlots :: List Slot) (slots :: List Slot) (xsAll :: List Ty) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (pks :: List Kind) (k :: Nat) ->
     CoHas sig [] co (TCon d ts) (TCon d ts2) ->
     Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j con ->
-    KArgs sig [] (appendTys ts2 xs) pks ->
-    Drop k (conSlots con) fs ->
-    WfFields sig (paramCtx pks) fs ->
-    ArgsOk sig [] es (substParamsList (appendTys ts xs) fs) ->
-    ArgsOk sig [] (pushFields j co xs k es) (substParamsList (appendTys ts2 xs) fs)
-pushOk _ _ _ _ _ _ WfFieldsNil ArgsNil = ArgsNil
-pushOk pks dco ld lc ka dr (WfFieldsCons kf fo wf) (ArgsCons de des) =
-    ArgsCons
-        (TyCast de (CField dco ld lc (dropLookup dr) fo) (paramsKind pks ka fo kf))
-        (pushOk pks dco ld lc ka (dropNext dr) wf des)
+    Lookup cs j (MkCon allSlots) ->
+    Drop k (slotsTys allSlots) (slotsTys slots) ->
+    appendTys env xs :~: appendTys ts xsAll ->
+    appendTys env2 xs :~: appendTys ts2 xsAll ->
+    KArgs sig [] env pks ->
+    KArgs sig [] env2 pks ->
+    WfSlots sig (paramCtx pks) slots ->
+    SlotsOk sig [] slots xs kos es env ->
+    SlotsOk sig [] slots xs (pushKos slots j co xsAll k kos es) (pushEs slots j co xsAll k kos es) env2
+pushSlotsOk _ [] _ [] [] [] _ _ _ _ _ _ _ _ _ _ _ _ WfSlotsNil SlotsNil = SlotsNil
+pushSlotsOk _ [] _ (_ : _) kos es env env2 pks k dco ld lc dr eq eq2 ka ka2 wf ok = case ok of {}
+pushSlotsOk _ [] _ [] (_ : _) es env env2 pks k dco ld lc dr eq eq2 ka ka2 wf ok = case ok of {}
+pushSlotsOk _ [] _ [] [] (_ : _) env env2 pks k dco ld lc dr eq eq2 ka ka2 wf ok = case ok of {}
+pushSlotsOk allSlots (s0 : slots) xsAll xs kos es env env2 pks k dco ld lc dr eq eq2 ka ka2 wf ok = case s0 of
+    SEx k0 -> pushEx allSlots k0 slots xsAll xs kos es env env2 pks k dco ld lc dr eq eq2 ka ka2 wf ok
+    SEq (MkEqn l0 rt0) -> pushEq allSlots l0 rt0 slots xsAll xs kos es env env2 pks k dco ld lc dr eq eq2 ka ka2 wf ok
+    SField f0 -> pushField allSlots f0 slots xsAll xs kos es env env2 pks k dco ld lc dr eq eq2 ka ka2 wf ok
 
--- | The pushed equation coercions. See Note [Preservation of the push].
-pushEqsOk ::
-    forall sig d ts ts2 ks cs j con co xs k eqs kos ps.
-    foreach (fs :: List Ty) ->
+-- | 'pushSlotsOk' at an existential slot: the existential types do not change.
+pushEx ::
+    forall sig d ts ts2 ks cs j co.
+    foreach (allSlots :: List Slot) (k0 :: Kind) (slots :: List Slot) (xsAll :: List Ty) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (pks :: List Kind) (k :: Nat) ->
     CoHas sig [] co (TCon d ts) (TCon d ts2) ->
     Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j con ->
-    Drop k (conSlots con) (appendTys (eqSides eqs) fs) ->
-    WfEqs sig ps eqs ->
-    EqArgs sig [] kos eqs (appendTys ts xs) ->
-    EqArgs sig [] (pushEqs j co xs k kos) eqs (appendTys ts2 xs)
-pushEqsOk _ _ _ _ _ WfEqsNil EqArgsNil = EqArgsNil
-pushEqsOk fs dco ld lc dr (WfEqsCons _ _ fol for weqs) (EqArgsCons dk dks) =
-    EqArgsCons
-        ( CTrans
-            (CSym (CField dco ld lc (dropLookup dr) fol))
-            (CTrans dk (CField dco ld lc (dropLookup (dropNext dr)) for))
-        )
-        (pushEqsOk fs dco ld lc (dropNext (dropNext dr)) weqs dks)
+    Lookup cs j (MkCon allSlots) ->
+    Drop k (slotsTys allSlots) (slotsTys (SEx k0 : slots)) ->
+    appendTys env xs :~: appendTys ts xsAll ->
+    appendTys env2 xs :~: appendTys ts2 xsAll ->
+    KArgs sig [] env pks ->
+    KArgs sig [] env2 pks ->
+    WfSlots sig (paramCtx pks) (SEx k0 : slots) ->
+    SlotsOk sig [] (SEx k0 : slots) xs kos es env ->
+    SlotsOk sig [] (SEx k0 : slots) xs (pushKos (SEx k0 : slots) j co xsAll k kos es) (pushEs (SEx k0 : slots) j co xsAll k kos es) env2
+pushEx allSlots k0 slots xsAll (x : xs) kos es env env2 pks k dco ld lc dr eq eq2 ka ka2 (WfSlotsEx _ wf) (SlotsEx kx rest) =
+    case paramCtxSnoc pks k0 of
+        Refl ->
+            SlotsEx
+                kx
+                ( pushSlotsOk
+                    allSlots
+                    slots
+                    xsAll
+                    xs
+                    kos
+                    es
+                    (snocTy env x)
+                    (snocTy env2 x)
+                    (appendKinds pks (k0 : []))
+                    k
+                    dco
+                    ld
+                    lc
+                    dr
+                    (snocAppendEq env x xs eq)
+                    (snocAppendEq env2 x xs eq2)
+                    (kargsSnocAppend env ka x k0 kx)
+                    (kargsSnocAppend env2 ka2 x k0 kx)
+                    wf
+                    rest
+                )
 
--- | The fields follow the sides of the equations in the slots.
-dropEqs :: EqArgs sig g kos eqs env -> Drop (eqOffset kos) (appendTys (eqSides eqs) fs) fs
-dropEqs EqArgsNil = DZ
-dropEqs (EqArgsCons _ dks) = DS (DS (dropEqs dks))
+-- | 'pushSlotsOk' at an equation slot.
+pushEq ::
+    forall sig d ts ts2 ks cs j co.
+    foreach (allSlots :: List Slot) (l0 :: Ty) (rt0 :: Ty) (slots :: List Slot) (xsAll :: List Ty) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (pks :: List Kind) (k :: Nat) ->
+    CoHas sig [] co (TCon d ts) (TCon d ts2) ->
+    Lookup sig d (MkDecl ks cs) ->
+    Lookup cs j (MkCon allSlots) ->
+    Drop k (slotsTys allSlots) (slotsTys (SEq (MkEqn l0 rt0) : slots)) ->
+    appendTys env xs :~: appendTys ts xsAll ->
+    appendTys env2 xs :~: appendTys ts2 xsAll ->
+    KArgs sig [] env pks ->
+    KArgs sig [] env2 pks ->
+    WfSlots sig (paramCtx pks) (SEq (MkEqn l0 rt0) : slots) ->
+    SlotsOk sig [] (SEq (MkEqn l0 rt0) : slots) xs kos es env ->
+    SlotsOk sig [] (SEq (MkEqn l0 rt0) : slots) xs (pushKos (SEq (MkEqn l0 rt0) : slots) j co xsAll k kos es) (pushEs (SEq (MkEqn l0 rt0) : slots) j co xsAll k kos es) env2
+pushEq allSlots l rt slots xsAll xs (ko : kos) es env env2 pks k dco ld lc dr eq eq2 ka ka2 (WfSlotsEq kl kr fol for wf) (SlotsEq dk rest) =
+    case substParamsAppend pks env xs l ka fol kl of
+        Refl -> case substParamsAppend pks env xs rt ka for kr of
+            Refl -> case substParamsAppend pks env2 xs l ka2 fol kl of
+                Refl -> case substParamsAppend pks env2 xs rt ka2 for kr of
+                    Refl -> case eq of
+                        Refl -> case eq2 of
+                            Refl ->
+                                SlotsEq
+                                    ( CTrans
+                                        (CSym (CField dco ld lc (dropLookup dr) fol))
+                                        (CTrans dk (CField dco ld lc (dropLookup (dropNext dr)) for))
+                                    )
+                                    (pushSlotsOk allSlots slots xsAll xs kos es env env2 pks (Succ (Succ k)) dco ld lc (dropNext (dropNext dr)) eq eq2 ka ka2 wf rest)
+
+-- | 'pushSlotsOk' at a field slot.
+pushField ::
+    forall sig d ts ts2 ks cs j co.
+    foreach (allSlots :: List Slot) (f0 :: Ty) (slots :: List Slot) (xsAll :: List Ty) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (pks :: List Kind) (k :: Nat) ->
+    CoHas sig [] co (TCon d ts) (TCon d ts2) ->
+    Lookup sig d (MkDecl ks cs) ->
+    Lookup cs j (MkCon allSlots) ->
+    Drop k (slotsTys allSlots) (slotsTys (SField f0 : slots)) ->
+    appendTys env xs :~: appendTys ts xsAll ->
+    appendTys env2 xs :~: appendTys ts2 xsAll ->
+    KArgs sig [] env pks ->
+    KArgs sig [] env2 pks ->
+    WfSlots sig (paramCtx pks) (SField f0 : slots) ->
+    SlotsOk sig [] (SField f0 : slots) xs kos es env ->
+    SlotsOk sig [] (SField f0 : slots) xs (pushKos (SField f0 : slots) j co xsAll k kos es) (pushEs (SField f0 : slots) j co xsAll k kos es) env2
+pushField allSlots f slots xsAll xs kos (e : es) env env2 pks k dco ld lc dr eq eq2 ka ka2 (WfSlotsField kf fo wf) (SlotsField de rest) =
+    case substParamsAppend pks env xs f ka fo kf of
+        Refl -> case substParamsAppend pks env2 xs f ka2 fo kf of
+            Refl -> case eq of
+                Refl -> case eq2 of
+                    Refl ->
+                        SlotsField
+                            (TyCast de (CField dco ld lc (dropLookup dr) fo) (paramsKind pks ka2 fo kf))
+                            (pushSlotsOk allSlots slots xsAll xs kos es env env2 pks (Succ k) dco ld lc (dropNext dr) eq eq2 ka ka2 wf rest)
 
 -- | The kinds of the parameters and then of the existentials.
 kargsAppend :: KArgs sig g ts ks -> KArgs sig g xs xks -> KArgs sig g (appendTys ts xs) (appendKinds ks xks)
@@ -243,7 +416,7 @@ its type form is 'TTm'.
 -}
 stepReflect :: forall sig e'. foreach (e :: Expr) -> Step sig e e' -> reflect e :~: TTm e
 stepReflect (EVar _) st = case st of {}
-stepReflect (ECon _ _ _ _ _ _) st = case st of {}
+stepReflect (ECon _ _ _ _ _ _ _) st = case st of {}
 stepReflect (EAbsurd _ _) st = absurdNoStep st
 stepReflect (ETy _) st = case st of {}
 stepReflect (ELam _ _) _ = Refl
@@ -278,12 +451,17 @@ plusZeroR (There l) = PlusS (plusSuccR (plusZeroR l))
 -- | The alternative of constructor @i@ of an ordinary match.
 altAt ::
     AltsOk sig g alts cs ts r ->
-    Lookup cs i (MkCon xks eqs fs) ->
+    Lookup cs i (MkCon slots) ->
     Lookup alts i alt ->
-    HasType sig g alt (galtTy xks eqs fs ts r)
+    HasType sig g alt (galtTy slots ts r)
 altAt AltsNil lc _ = case lc of {}
 altAt (AltsCons d _) Here Here = d
 altAt (AltsCons _ ok) (There lc) (There la) = altAt ok lc la
+
+-- | The alternative of a retained match, with the fields of its constructor.
+type AltRHit :: Sig -> List Entry -> Expr -> Ty -> Nat -> Nat -> Ty -> List Slot -> Type
+data AltRHit sig g alt i d j r slots where
+    AltRHit :: FieldsOf slots fs -> HasType sig g alt (altTy fs i d j r []) -> AltRHit sig g alt i d j r slots
 
 {- | The alternative at position @n@ of a retained match whose alternatives
 start at constructor @j0@: it is the alternative of constructor @n + j0@.
@@ -291,12 +469,12 @@ start at constructor @j0@: it is the alternative of constructor @n + j0@.
 altRAt ::
     AltsROk sig g alts cs i d j0 r ->
     Lookup alts n alt ->
-    Lookup cs n (MkCon [] [] fs) ->
+    Lookup cs n (MkCon slots) ->
     Plus n j0 j ->
-    HasType sig g alt (altTy fs i d j r [])
+    AltRHit sig g alt i d j r slots
 altRAt AltsRNil la _ _ = case la of {}
-altRAt (AltsRCons d _) Here Here PlusZ = d
-altRAt (AltsRCons _ ok) (There la) (There lc) (PlusS p) = altRAt ok la lc p
+altRAt (AltsRCons fo d _) Here Here PlusZ = AltRHit fo d
+altRAt (AltsRCons _ _ ok) (There la) (There lc) (PlusS p) = altRAt ok la lc p
 
 -- | 'EAbsurd' does not step. See Note [Omitted alternatives] in "DHCore.Dep.Typing".
 absurdNoStep :: Step sig (EAbsurd r co) e' -> a
@@ -344,41 +522,39 @@ preserve sig ws (ECoApp f _) (TyCoApp df dco) (SCoAppL st) = TyCoApp (preserve s
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve _ _ (ECast _ co) (TyCast dv dco _) (SCastLam lv) = case closedFun co dco (lamRigid lv dv) of
     Refl -> dv
-preserve sig ws (ECast (ECon _ _ _ _ _ _) co) (TyCast (TyCon l lc _ kx deq args) dco kt) (SPush eq) =
+preserve sig ws (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc ka0 slotsOk) dco kt) (SPush eq) =
     case closedCon co dco of
-        JoinCon _ -> case coEndsOk dco of
-            CoEndsOk _ Refl -> case eq of
-                Refl -> case kt of
-                    KCon l' ka2 -> case lookupUnique l l' of
-                        Refl -> case kindsVal sig l of
-                            Got ks Refl -> case conVal sig l lc of
-                                Got con Refl -> case con of
-                                    MkCon xks _ fs -> case wfConAt (wfDeclAt ws l) lc of
-                                        WfCon _ weqs wfs ->
-                                            TyCon
-                                                l
-                                                lc
-                                                ka2
-                                                kx
-                                                (pushEqsOk fs dco l lc DZ weqs deq)
-                                                (pushOk (appendKinds ks xks) dco l lc (kargsAppend ka2 kx) (dropEqs deq) wfs args)
-preserve sig _ (ECase (ECon _ _ ts xs kos _) r alts) (TyCase (TyCon l' lc _ kx deq args) l _ _ ok) (SCase la) =
+        JoinCon _ -> case conArgs (typeOfD sig [] (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc ka0 slotsOk) dco kt)) of
+            IsTys ts2 Refl -> case coEndsOk dco of
+                CoEndsOk _ Refl -> case eq of
+                    Refl -> case kt of
+                        KCon l' ka2 -> case lookupUnique l l' of
+                            Refl -> case kindsVal sig l of
+                                Got ks Refl -> case conVal sig l lc of
+                                    Got con Refl -> case con of
+                                        MkCon slots -> case pushKosOrdSlotOrder slots j co xs Zero kos es of
+                                            Refl -> case pushEsOrdSlotOrder slots j co xs Zero kos es of
+                                                Refl -> case wfConAt (wfDeclAt ws l) lc of
+                                                    WfCon wf ->
+                                                        TyCon
+                                                            l
+                                                            lc
+                                                            ka2
+                                                            (pushSlotsOk slots slots xs xs kos es ts ts2 ks Zero dco l lc DZ Refl Refl ka0 ka2 wf slotsOk)
+preserve sig _ (ECase (ECon d i ts ord xs kos es) r alts) (TyCase (TyCon l' lc _ slotsOk) l _ _ ok) (SCase la) =
     case lookupUnique l l' of
         Refl -> case lookupVal alts la of
             Got alt Refl -> case conVal sig l lc of
                 Got con Refl -> case con of
-                    MkCon xks eqs fs -> applyGAlt alt xs xks eqs fs ts r (altAt ok lc la) kx kos Refl deq args
+                    MkCon slots -> case applyOrdSlotOrder slots alt xs kos es of
+                        Refl -> applyGAlt alt slots xs kos es ts r (altAt ok lc la) slotsOk
 preserve sig ws (ECase e _ _) (TyCase de l ka kr ok) (SCaseScrut st) =
     TyCase (preserve sig ws e de st) l ka kr ok
-preserve _ _ (ECaseR i (ECon d j [] [] [] es) co r alts) (TyCaseR (TyCon l' lc KArgsNil KArgsNil EqArgsNil args) _ dco idx l _ ok) (SCaseR la) =
+preserve sig _ (ECaseR i (ECon d j [] ord [] [] es) co r alts) (TyCaseR (TyCon l' lc KArgsNil slotsOk) _ dco idx l _ ok) (SCaseR la) =
     case lookupUnique l l' of
-        Refl -> case lookupVal alts la of
-            Got alt Refl -> case idxConsOf idx l of
-                IdxConsOf _ ic -> case substShiftTy Zero (coerRepl co) r of
-                    Refl ->
-                        TyCoApp
-                            (applyAlt (idxFieldsAt ic lc) alt i d j r [] (altRAt ok la lc (plusZeroR la)) args es Refl)
-                            dco
+        Refl -> case conVal sig l lc of
+            Got con Refl -> case con of
+                MkCon slots -> caseRPres sig i d j ord slots es co r alts slotsOk Refl dco idx l lc ok la
 preserve sig ws (ECaseR _ (ELam a b) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
     caseRScrut sig ws (ELam a b) st de ki dco idx l kr ok
 preserve sig ws (ECaseR _ (ELamR a b) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
@@ -404,10 +580,10 @@ preserve sig ws (ECaseR _ (ELet a x b) _ _ _) (TyCaseR de ki dco idx l kr ok) (S
 preserve sig ws (ECaseR _ (EFix a x) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
     caseRScrut sig ws (EFix a x) st de ki dco idx l kr ok
 preserve _ _ (ECaseR _ (EVar _) _ _ _) _ (SCaseRScrut st) = case st of {}
-preserve _ _ (ECaseR _ (ECon _ _ [] [] [] _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
-preserve _ _ (ECaseR _ (ECon _ _ (_ : _) _ _ _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
-preserve _ _ (ECaseR _ (ECon _ _ [] (_ : _) _ _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
-preserve _ _ (ECaseR _ (ECon _ _ [] [] (_ : _) _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
+preserve _ _ (ECaseR _ (ECon _ _ [] _ [] [] _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
+preserve _ _ (ECaseR _ (ECon _ _ (_ : _) _ _ _ _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
+preserve _ _ (ECaseR _ (ECon _ _ [] _ (_ : _) _ _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
+preserve _ _ (ECaseR _ (ECon _ _ [] _ [] (_ : _) _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
 preserve _ _ (ECaseR _ (EAbsurd _ _) _ _ _) _ (SCaseRScrut st) = absurdNoStep st
 preserve _ _ (ECaseR _ (ETy _) _ _ _) _ (SCaseRScrut st) = case st of {}
 preserve sig _ (ELet a e b) (TyLet _ de db fr) SLet =
@@ -430,9 +606,40 @@ preserve _ _ (ELam _ _) _ st = case st of {}
 preserve _ _ (ELamR _ _) _ st = case st of {}
 preserve _ _ (ETLam _ _) _ st = case st of {}
 preserve _ _ (ECoLam _ _ _) _ st = case st of {}
-preserve _ _ (ECon _ _ _ _ _ _) _ st = case st of {}
+preserve _ _ (ECon _ _ _ _ _ _ _) _ st = case st of {}
 preserve _ _ (EAbsurd _ _) _ st = absurdNoStep st
 preserve _ _ (ETy _) d _ = case d of {}
+
+{- | Preservation for the match step of a retained match, with a generic
+scrutinee. See Note [Retained subterms in the step lemmas] in
+"DHCore.Dep.StepLemmas".
+-}
+caseRPres ::
+    forall cs alt.
+    foreach (sig :: Sig) (i :: Ty) (d :: Nat) (j :: Nat) (ord :: List SlotTag) (slots :: List Slot) (es :: List Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
+    SlotsOk sig [] slots [] [] es [] ->
+    ord :~: slotOrder slots ->
+    CoHas sig [] co i (reflect (ECon d j [] ord [] [] es)) ->
+    IdxDecl sig d ->
+    Lookup sig d (MkDecl [] cs) ->
+    Lookup cs j (MkCon slots) ->
+    AltsROk sig [] alts cs i d Zero r ->
+    Lookup alts j alt ->
+    HasType sig [] (ECoApp (applyOrd ord alt [] [] es) co) r
+caseRPres sig i d j ord slots es co r alts slotsOk Refl dco idx l lc ok la =
+    case reflectFieldsOk ord es slotsOk Refl of
+        Refl -> case lookupVal alts la of
+            Got alt Refl -> case idxConsOf idx l of
+                IdxConsOf _ ic -> case idxFieldsOfAt ic lc of
+                    IdxFieldsOf foI ifs -> case altRAt ok la lc (plusZeroR la) of
+                        AltRHit fo dalt -> case fieldsOfUnique fo foI of
+                            Refl -> case applyOrdSlotOrder slots alt [] [] es of
+                                Refl -> case applySlotsFields slots alt es slotsOk of
+                                    Refl -> case substShiftTy Zero (coerRepl co) r of
+                                        Refl ->
+                                            TyCoApp
+                                                (applyAlt ifs alt i d j r [] dalt (slotsOkArgs es fo slotsOk) es Refl)
+                                                dco
 
 {- | Preservation for a step of the scrutinee of a retained match, with a
 generic scrutinee. The step coercion extends the coercion of the match. See

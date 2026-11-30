@@ -265,8 +265,9 @@ argument `γ` becomes `sym (argk1 η) # γ # argk2 η`
 (`cast_kpush_arg`).
 
 The kernel keeps the step syntactic. `CoField j k xs co` stands for the
-coercion of slot `k` of constructor `j`, at the existential types `xs`. The
-slots are the sides of each equation, then the fields. Its rule `CField`
+coercion of slot type `k` of constructor `j`, at the existential types
+`xs`. The slot types follow the telescope: an equation gives its two
+sides, a field gives its type, and an existential gives nothing. Its rule `CField`
 relates the slot type at the parameters of the left side of `co` to the
 slot type at the parameters of the right side. The step casts each field
 with its slot, and rebuilds each equation coercion `c` as
@@ -289,6 +290,33 @@ both forms progress needs consistency to know that the right type of `co`
 is the same datatype (`closedCon`). Completeness (Lemma C.62) treats
 `CoField` as the nth chain: a slot type at joinable arguments gives
 joinable types (`joinParams` in `DHCore.Dep.Complete`).
+
+### Constructor arguments carry their telescope order (tags)
+
+A constructor of the second kernel is a telescope (`List Slot` in
+`DHCore.Dep.Sig`): existential types, equations and fields in source
+order, as in Pico. A construction `ECon d i ts ord xs kos es` gives the
+three argument lists in that order and carries the tags of the telescope
+(`ord`, a `List SlotTag`). The map to Pico's argument vector `psi` of
+`K tau psi` is the interleave by `ord`: take the next element of `xs` at
+`TagTy`, of `kos` at `TagCo`, and of `es` at `TagTm`. The typing rule
+ties `ord` to the telescope (`slotOrder`), so typed constructions cannot
+disagree with it.
+
+The tags are in the term because coercion erasure for consistency
+(section 5.10) is untyped and has no signature: the match step and the
+push apply the arguments in telescope order, so the erasure must see
+that order without the signature. With three grouped lists and no tags,
+a match would apply its alternative in telescope order but erase it in
+grouped order, and the parallel step for a match would not hold.
+Mismatched tags truncate in the step and in erasure alike, so
+`stepPar`, completeness and `proIndex` need no premise that ties `ord`
+to the lengths of the lists. With one `List CArg` instead of three
+lists and tags there would be no such terms; the tags keep the argument
+sorts separate, as in the fork's Core. The importer builds `ord` and the
+slots from the counts of `dataConFullSig`, in its grouped order. When it
+reads the binders in source order from `dcTeleBndrs` (flip 6), the slots
+follow it and `ord` is `slotOrder` of the result.
 
 ### Omitted alternatives (EAbsurd)
 

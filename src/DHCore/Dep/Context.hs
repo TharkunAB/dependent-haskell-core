@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- A dependent case must list every constructor, also the ones that the types
 -- exclude, and GHC warns about these alternatives.
@@ -51,13 +52,15 @@ module DHCore.Dep.Context (
     wfConAt (..),
     IdxConsOf (..),
     idxConsOf (..),
-    idxFieldsAt (..),
+    IdxFieldsOf (..),
+    idxFieldsOfAt (..),
+    reflectFieldsOk (..),
     idxField (..),
 ) where
 
 import DHCore.Arith (Le (..))
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Sig (conSlots)
+import DHCore.Dep.Sig (conSlots, slotOrder (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (shiftVar)
@@ -353,7 +356,7 @@ typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df)
     IsTy b -> IsTy (instCo b co)
 typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of
     IsTy2 _ t2 -> IsTy t2
-typeOfD _ _ (ECon d _ ts _ _ _) TyCon{} = IsTy (TCon d ts)
+typeOfD _ _ (ECon d _ ts _ _ _ _) TyCon{} = IsTy (TCon d ts)
 typeOfD _ _ (ECase _ r _) TyCase{} = IsTy r
 typeOfD _ _ (ECaseR _ _ _ r _) TyCaseR{} = IsTy r
 typeOfD sig g (ELet a _ b) (TyLet _ _ db _) = case typeOfD sig (ETerm a : g) b db of
@@ -528,14 +531,45 @@ flagsAt (IFNot _) Here lf = case lf of {}
 flagsAt (IFIdx _ rest) (There ld) (There lf) = flagsAt rest ld lf
 flagsAt (IFNot rest) (There ld) (There lf) = flagsAt rest ld lf
 
--- | The fields of a constructor of an index datatype.
-idxFieldsAt :: IdxCons sig fl cs -> Lookup cs j (MkCon xks eqs fs) -> IdxFields sig fl fs
-idxFieldsAt IdxConsNil lc = case lc of {}
-idxFieldsAt (IdxConsCons fs _) Here = fs
-idxFieldsAt (IdxConsCons _ ic) (There lc) = idxFieldsAt ic lc
+-- | The fields of a constructor of an index datatype, with their telescope.
+type IdxFieldsOf :: Sig -> List Bool -> List Slot -> Type
+data IdxFieldsOf sig fl slots where
+    IdxFieldsOf :: FieldsOf slots fs -> IdxFields sig fl fs -> IdxFieldsOf sig fl slots
+
+-- | The fields of a constructor of an index datatype. See 'IdxFieldsOf'.
+idxFieldsOfAt :: IdxCons sig fl cs -> Lookup cs j (MkCon slots) -> IdxFieldsOf sig fl slots
+idxFieldsOfAt IdxConsNil lc = case lc of {}
+idxFieldsOfAt (IdxConsCons fo fs _) Here = IdxFieldsOf fo fs
+idxFieldsOfAt (IdxConsCons _ _ ic) (There lc) = idxFieldsOfAt ic lc
 
 -- | The datatype of a field of an index constructor is an index datatype.
 idxField :: IdxFlags sig fl sig fl -> IdxFields sig fl fs -> Lookup fs k (TCon d' us) -> IdxDecl sig d'
 idxField _ IdxFieldsNil lk = case lk of {}
 idxField flags (IdxFieldsCons _ lfl _) Here = MkIdxDecl flags lfl
 idxField flags (IdxFieldsCons _ _ rest) (There lk) = idxField flags rest lk
+
+{- | At a construction with no existential types and no coercions, the forms
+at its tags are the forms of its fields.
+-}
+reflectFieldsOk ::
+    forall sig g slots env.
+    foreach (ord :: List SlotTag) (es :: List Expr) ->
+    SlotsOk sig g slots [] [] es env ->
+    ord :~: slotOrder slots ->
+    reflectFields ord es :~: reflects es
+reflectFieldsOk [] [] SlotsNil Refl = Refl
+reflectFieldsOk (TagTm : ord) (e : es) (SlotsField _ rest) Refl =
+    case reflectFieldsOk ord es rest Refl of
+        Refl -> Refl
+reflectFieldsOk [] (_ : _) ok eq = case ok of
+    SlotsField _ _ -> case eq of {}
+reflectFieldsOk (TagTy : _) [] ok eq = case ok of
+    SlotsNil -> case eq of {}
+reflectFieldsOk (TagTy : _) (_ : _) ok eq = case ok of
+    SlotsField _ _ -> case eq of {}
+reflectFieldsOk (TagCo : _) [] ok eq = case ok of
+    SlotsNil -> case eq of {}
+reflectFieldsOk (TagCo : _) (_ : _) ok eq = case ok of
+    SlotsField _ _ -> case eq of {}
+reflectFieldsOk (TagTm : _) [] ok eq = case ok of
+    SlotsNil -> case eq of {}

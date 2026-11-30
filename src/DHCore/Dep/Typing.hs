@@ -1,4 +1,5 @@
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | The judgments of the second kernel: kinding, coercions, index terms and
@@ -9,6 +10,7 @@ datatypes] and Note [Retained matches].
 -}
 module DHCore.Dep.Typing (
     Eqn (..),
+    Slot (..),
     Con (..),
     Decl (..),
     Sig,
@@ -16,6 +18,7 @@ module DHCore.Dep.Typing (
     Lt (..),
     FoField (..),
     FoFields (..),
+    FieldsOf (..),
     IsNat (..),
     Entry (..),
     shiftEntry (..),
@@ -35,19 +38,19 @@ module DHCore.Dep.Typing (
     CoHas (..),
     CoArgs (..),
     HasType (..),
+    SlotsOk (..),
     ArgsOk (..),
     AltsOk (..),
     AltsROk (..),
     paramCtx (..),
+    snocEntry (..),
     WfSig,
     WfDecls (..),
     WfCons (..),
     WfCon (..),
     WfKinds (..),
-    WfEqs (..),
-    EqArgs (..),
+    WfSlots (..),
     Apart (..),
-    WfFields (..),
 ) where
 
 import DHCore.Dep.Fresh (FreshTy, Neq)
@@ -231,7 +234,7 @@ data IdxDecl sig d where
 type IdxCons :: Sig -> List Bool -> List Con -> Type
 data IdxCons sig fl cs where
     IdxConsNil :: IdxCons sig fl []
-    IdxConsCons :: IdxFields sig fl fs -> IdxCons sig fl cs -> IdxCons sig fl (MkCon [] [] fs : cs)
+    IdxConsCons :: FieldsOf slots fs -> IdxFields sig fl fs -> IdxCons sig fl cs -> IdxCons sig fl (MkCon slots : cs)
 
 -- | The fields of a constructor of an index datatype: marked datatypes.
 type IdxFields :: Sig -> List Bool -> List Ty -> Type
@@ -269,7 +272,8 @@ data HasKind sig g t k where
     KCon :: Lookup sig d (MkDecl ks cs) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
     KPro ::
         Lookup sig d (MkDecl [] cs) ->
-        Lookup cs i (MkCon [] [] fs) ->
+        Lookup cs i (MkCon slots) ->
+        FieldsOf slots fs ->
         KFields sig g ts fs ->
         HasKind sig g (TPro d i ts) (KIdx d)
     KTm :: HasType sig (relCtx g) e (TCon d []) -> IdxDecl sig d -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KIdx d)
@@ -326,14 +330,27 @@ data CoArgs sig g kos ts1 ts2 where
     CoArgsNil :: CoArgs sig g [] [] []
     CoArgsCons :: CoHas sig g co t1 t2 -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g (co : kos) (t1 : ts1) (t2 : ts2)
 
--- | The equation coercions of a construction, at the arguments @env@.
-type EqArgs :: Sig -> List Entry -> List Co -> List Eqn -> List Ty -> Type
-data EqArgs sig g kos eqs env where
-    EqArgsNil :: EqArgs sig g [] [] env
-    EqArgsCons ::
-        CoHas sig g k (substParams env l) (substParams env rt) ->
-        EqArgs sig g kos eqs env ->
-        EqArgs sig g (k : kos) (MkEqn l rt : eqs) env
+{- | The arguments of a construction at a telescope: the existential types
+@xs@, the equation coercions @kos@ and the fields @es@, checked in
+telescope order. The environment @env@ holds the types of the parameters
+and of the existential slots before the current slot. See Note
+[Constructor telescopes] in "DHCore.Dep.Sig".
+-}
+type SlotsOk :: Sig -> List Entry -> List Slot -> List Ty -> List Co -> List Expr -> List Ty -> Type
+data SlotsOk sig g slots xs kos es env where
+    SlotsNil :: SlotsOk sig g [] [] [] [] env
+    SlotsEx ::
+        HasKind sig g x k ->
+        SlotsOk sig g slots xs kos es (snocTy env x) ->
+        SlotsOk sig g (SEx k : slots) (x : xs) kos es env
+    SlotsEq ::
+        CoHas sig g ko (substParams env l) (substParams env rt) ->
+        SlotsOk sig g slots xs kos es env ->
+        SlotsOk sig g (SEq (MkEqn l rt) : slots) xs (ko : kos) es env
+    SlotsField ::
+        HasType sig g e (substParams env f) ->
+        SlotsOk sig g slots xs kos es env ->
+        SlotsOk sig g (SField f : slots) xs kos (e : es) env
 
 {- Note [Congruence into calls]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -389,12 +406,10 @@ data HasType sig g e a where
     TyCast :: HasType sig g e t1 -> CoHas sig g co t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECast e co) t2
     TyCon ::
         Lookup sig d (MkDecl ks cs) ->
-        Lookup cs i (MkCon xks eqs fs) ->
+        Lookup cs i (MkCon slots) ->
         KArgs sig g ts ks ->
-        KArgs sig g xs xks ->
-        EqArgs sig g kos eqs (appendTys ts xs) ->
-        ArgsOk sig g es (substParamsList (appendTys ts xs) fs) ->
-        HasType sig g (ECon d i ts xs kos es) (TCon d ts)
+        SlotsOk sig g slots xs kos es ts ->
+        HasType sig g (ECon d i ts (slotOrder slots) xs kos es) (TCon d ts)
     TyCase ::
         HasType sig g e (TCon d ts) ->
         Lookup sig d (MkDecl ks cs) ->
@@ -427,16 +442,15 @@ data ArgsOk sig g es ts where
     ArgsCons :: HasType sig g e t -> ArgsOk sig g es ts -> ArgsOk sig g (e : es) (t : ts)
 
 {- | The alternatives of an ordinary match: one for each constructor, as a
-function of the existential types, the equations and the instantiated
-fields ('galtTy').
+function of its telescope ('galtTy').
 -}
 type AltsOk :: Sig -> List Entry -> List Expr -> List Con -> List Ty -> Ty -> Type
 data AltsOk sig g alts cs ts r where
     AltsNil :: AltsOk sig g [] [] ts r
     AltsCons ::
-        HasType sig g alt (galtTy xks eqs fs ts r) ->
+        HasType sig g alt (galtTy slots ts r) ->
         AltsOk sig g alts cs ts r ->
-        AltsOk sig g (alt : alts) (MkCon xks eqs fs : cs) ts r
+        AltsOk sig g (alt : alts) (MkCon slots : cs) ts r
 
 {- | The alternatives of a retained match on the index @i@ of datatype @d@,
 from constructor @j@ on. See Note [Retained matches].
@@ -445,9 +459,10 @@ type AltsROk :: Sig -> List Entry -> List Expr -> List Con -> Ty -> Nat -> Nat -
 data AltsROk sig g alts cs i d j r where
     AltsRNil :: AltsROk sig g [] [] i d j r
     AltsRCons ::
+        FieldsOf slots fs ->
         HasType sig g alt (altTy fs i d j r []) ->
         AltsROk sig g alts cs i d (Succ j) r ->
-        AltsROk sig g (alt : alts) (MkCon [] [] fs : cs) i d j r
+        AltsROk sig g (alt : alts) (MkCon slots : cs) i d j r
 
 {- | The context of the parameters of a declaration: parameter @j@ is a type
 variable at position @j@.
@@ -456,13 +471,10 @@ paramCtx :: List Kind -> List Entry
 paramCtx [] = []
 paramCtx (k : ks) = EType k : paramCtx ks
 
-{- | @WfFields sig ps fs@: each field type is a first-order type in the
-parameters @ps@ (Note [First-order field types] in "DHCore.Dep.Sig").
--}
-type WfFields :: Sig -> List Entry -> List Ty -> Type
-data WfFields sig ps fs where
-    WfFieldsNil :: WfFields sig ps []
-    WfFieldsCons :: HasKind sig ps f KType -> FoField f -> WfFields sig ps fs -> WfFields sig ps (f : fs)
+-- | Add an entry at the end of a context. The positions do not change.
+snocEntry :: List Entry -> Entry -> List Entry
+snocEntry [] en = en : []
+snocEntry (e : ps) en = e : snocEntry ps en
 
 -- | Each kind of a list is well formed.
 type WfKinds :: Sig -> List Kind -> Type
@@ -470,32 +482,42 @@ data WfKinds sig ks where
     WfKindsNil :: WfKinds sig []
     WfKindsCons :: WfKind sig k -> WfKinds sig ks -> WfKinds sig (k : ks)
 
-{- | @WfEqs sig ps eqs@: the sides of each equation are first-order types of
-the same index kind in @ps@.
+{- | @WfSlots sig ps slots@: each slot is well formed in @ps@. An 'SEx'
+slot adds its variable at the end of @ps@, so a slot type mentions only
+the parameters and the 'SEx' slots before it (Note [Constructor
+telescopes] in "DHCore.Dep.Sig"). The sides of an equation are
+first-order types of the same index kind, and a field type is a
+first-order type (Note [First-order field types] in "DHCore.Dep.Sig").
 -}
-type WfEqs :: Sig -> List Entry -> List Eqn -> Type
-data WfEqs sig ps eqs where
-    WfEqsNil :: WfEqs sig ps []
-    WfEqsCons ::
+type WfSlots :: Sig -> List Entry -> List Slot -> Type
+data WfSlots sig ps slots where
+    WfSlotsNil :: WfSlots sig ps []
+    WfSlotsEx ::
+        WfKind sig k ->
+        WfSlots sig (snocEntry ps (EType k)) slots ->
+        WfSlots sig ps (SEx k : slots)
+    WfSlotsEq ::
         HasKind sig ps l (KIdx d) ->
         HasKind sig ps rt (KIdx d) ->
         FoField l ->
         FoField rt ->
-        WfEqs sig ps eqs ->
-        WfEqs sig ps (MkEqn l rt : eqs)
+        WfSlots sig ps slots ->
+        WfSlots sig ps (SEq (MkEqn l rt) : slots)
+    WfSlotsField ::
+        HasKind sig ps f KType ->
+        FoField f ->
+        WfSlots sig ps slots ->
+        WfSlots sig ps (SField f : slots)
 
 {- | A constructor is well formed for the parameter kinds @ks@: its
-existential kinds are well formed, and its equations and fields are well
-formed in the parameters and the existentials. See Note [Constructor
+telescope is well formed in the parameters. See Note [Constructor
 telescopes] in "DHCore.Dep.Sig".
 -}
 type WfCon :: Sig -> List Kind -> Con -> Type
 data WfCon sig ks con where
     WfCon ::
-        WfKinds sig xks ->
-        WfEqs sig (paramCtx (appendKinds ks xks)) eqs ->
-        WfFields sig (paramCtx (appendKinds ks xks)) fs ->
-        WfCon sig ks (MkCon xks eqs fs)
+        WfSlots sig (paramCtx ks) slots ->
+        WfCon sig ks (MkCon slots)
 
 -- | Each constructor is well formed for the parameter kinds @ks@.
 type WfCons :: Sig -> List Kind -> List Con -> Type

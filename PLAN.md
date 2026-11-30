@@ -686,11 +686,17 @@ Ty`. A slot type gives each parameter and each existential (`SEx`) slot a
 position, in order, as in slice 2: parameter `p` is `TVar p`, and the
 existential slots follow. Equation and field slots have no position in
 checkpoint 1, so a slot type mentions only parameters and existentials.
-`ECon d i ts xs kos es` does not change: `xs`, `kos` and `es` give the
-`SEx`, `SEq` and `SField` slots in telescope order. The slots of
-`conSlots` (for `CoField`) follow the telescope: an `SEq` slot gives its
-two sides, an `SField` slot gives its type, an `SEx` slot gives nothing.
-Index datatypes keep only `SField` slots.
+`ECon d i ts ord xs kos es` gains the tags of the telescope (`ord`, a list
+of `SlotTag` in telescope order; the typing rule ties it to the telescope
+with `slotOrder`): `xs`, `kos` and `es` give the `SEx`, `SEq` and `SField`
+slots in telescope order, so the step relation and erasure apply the
+arguments in telescope order without the signature. Erasure for
+consistency is untyped and has no signature, so the order must be in the
+term: with three grouped lists and no tags, a match would apply its
+alternative in telescope order but its erasure in grouped order. The
+slots of `conSlots` (for `CoField`) follow the telescope: an `SEq` slot
+gives its two sides, an `SField` slot gives its type, an `SEx` slot gives
+nothing. Index datatypes keep only `SField` slots.
 
 **Judgments.** One recursion over the slots replaces the three lists.
 `TyCon` checks the slots in order at an environment that starts as the
@@ -702,16 +708,18 @@ in the parameter context extended by the `SEx` slots before it. For
 
 **Reduction.** A match applies its alternative in telescope order, and
 the push casts each field and rebuilds each equation coercion in
-telescope order. Both read the telescope from the signature
-(`slotsAt sig d j`), because `ECon` does not carry the order. A lookup
-lemma gives the telescope from the `Lookup` evidence of `TyCon`.
+telescope order. Both follow the tags of the construction.
 
 **Checkpoints.**
 
 1. Interleaved order: the syntax and the judgments above, the step and
    the push, preservation and progress, the checker, the importer (it
    gives slice-2 order), and the tests. A new test has an equation after
-   a field.
+   a field. Status: done. The tests add a box whose equation sits after
+   its first field and a constructor whose existential binder sits after
+   its first field (`MkIx`). The importer builds `ord` from the counts
+   of `dataConFullSig`; it reads `dcTeleBndrs` when it translates
+   interleaved `DataCon`s (next step, with slice 4 importer work).
 2. Mentions of a retained field: an `SField` slot with an index type
    `TCon d []` gets a position, the environment entry is the `reflect` of
    the field, `galtTy` binds the field with `TPi`, and `CoField` and the

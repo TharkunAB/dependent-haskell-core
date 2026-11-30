@@ -1,4 +1,5 @@
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Call-by-name reduction of the second kernel, with values and
@@ -9,9 +10,12 @@ See Note [Reduction with expressions in types].
 module DHCore.Dep.Step (
     Value (..),
     LamValue (..),
-    eqOffset (..),
-    pushEqs (..),
-    pushFields (..),
+    pushKos (..),
+    pushEs (..),
+    pushKosOrd (..),
+    pushEsOrd (..),
+    applySlots (..),
+    applyOrd (..),
     Step (..),
     StepsTo (..),
     valueNoStep (..),
@@ -57,7 +61,7 @@ data Value e where
     VLamR :: Value (ELamR a b)
     VTLam :: Value (ETLam k b)
     VCoLam :: Value (ECoLam t1 t2 b)
-    VCon :: Value (ECon d i ts xs kos es)
+    VCon :: Value (ECon d i ts ord xs kos es)
 
 -- | The values at function types.
 type LamValue :: Expr -> Type
@@ -69,34 +73,82 @@ data LamValue e where
 
 {- Note [The push into a GADT constructor]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A cast @co : TCon d ts ~ TCon d ts'@ of a constructor @ECon d j ts xs kos
-es@ moves into the constructor. The existential types @xs@ do not change,
-because their kinds are closed. Slot @k@ of the constructor (Note
-[Constructor telescopes] in "DHCore.Dep.Sig") has the coercion
+A cast @co : TCon d ts ~ TCon d ts'@ of a constructor @ECon d j ts ord xs
+kos es@ moves into the constructor. The existential types @xs@ do not
+change, because their kinds are closed. Slot type @k@ of the constructor
+(Note [Constructor telescopes] in "DHCore.Dep.Sig") has the coercion
 @CoField j k xs co@ between its types at @ts ++ xs@ and at @ts' ++ xs@. So
 a field becomes a cast of the field, and the coercion @c@ of an equation
 @l ~ r@ becomes @Sym (CoField l) ; c ; CoField r@, as @cast_kpush_arg@ of
-Pico does (section 5.9, Figure 5.14). NOTES.md explains why the kernel
+Pico does (section 5.9, Figure 5.14). The walks 'pushKosOrd' and
+'pushEsOrd' follow the tags @ord@ of the telescope, because @ECon@ gives
+its coercions and fields in two lists. NOTES.md explains why the kernel
 keeps 'CoField' symbolic.
 -}
 
--- | The slot of the first field: two slots for each equation.
-eqOffset :: List Co -> Nat
-eqOffset [] = Zero
-eqOffset (_ : kos) = Succ (Succ (eqOffset kos))
-
-{- | The equation coercions of a pushed constructor, from slot @k@ on. See
-Note [The push into a GADT constructor].
+{- | The equation coercions of a pushed constructor: walk the telescope
+from slot type @k@ on. See Note [The push into a GADT constructor].
 -}
-pushEqs :: Nat -> Co -> List Ty -> Nat -> List Co -> List Co
-pushEqs _ _ _ _ [] = []
-pushEqs j co xs k (c : kos) =
-    CoTrans (CoSym (CoField j k xs co)) (CoTrans c (CoField j (Succ k) xs co)) : pushEqs j co xs (Succ (Succ k)) kos
+pushKos :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co
+pushKos [] _ _ _ _ _ _ = []
+pushKos (SEx _ : slots) j co xs k kos es = pushKos slots j co xs k kos es
+pushKos (SEq _ : slots) j co xs k (c : kos) es =
+    CoTrans (CoSym (CoField j k xs co)) (CoTrans c (CoField j (Succ k) xs co)) : pushKos slots j co xs (Succ (Succ k)) kos es
+pushKos (SEq _ : slots) j co xs k [] es = pushKos slots j co xs (Succ (Succ k)) [] es
+pushKos (SField _ : slots) j co xs k kos (_ : es) = pushKos slots j co xs (Succ k) kos es
+pushKos (SField _ : slots) j co xs k kos [] = pushKos slots j co xs (Succ k) kos []
 
--- | The fields of a pushed constructor: the field at slot @k@ is cast with @CoField j k xs co@.
-pushFields :: Nat -> Co -> List Ty -> Nat -> List Expr -> List Expr
-pushFields _ _ _ _ [] = []
-pushFields j co xs k (e : es) = ECast e (CoField j k xs co) : pushFields j co xs (Succ k) es
+{- | The fields of a pushed constructor: walk the telescope from slot type
+@k@ on. The field at slot type @k@ is cast with @CoField j k xs co@.
+-}
+pushEs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Expr
+pushEs [] _ _ _ _ _ _ = []
+pushEs (SEx _ : slots) j co xs k kos es = pushEs slots j co xs k kos es
+pushEs (SEq _ : slots) j co xs k (_ : kos) es = pushEs slots j co xs (Succ (Succ k)) kos es
+pushEs (SEq _ : slots) j co xs k [] es = pushEs slots j co xs (Succ (Succ k)) [] es
+pushEs (SField _ : slots) j co xs k kos (e : es) = ECast e (CoField j k xs co) : pushEs slots j co xs (Succ k) kos es
+pushEs (SField _ : slots) j co xs k kos [] = pushEs slots j co xs (Succ k) kos []
+
+{- | Apply an alternative to the existential types, the equation coercions
+and the fields of a construction, in telescope order.
+-}
+applySlots :: List Slot -> Expr -> List Ty -> List Co -> List Expr -> Expr
+applySlots [] f _ _ _ = f
+applySlots (SEx _ : slots) f (x : xs) kos es = applySlots slots (ETApp f x) xs kos es
+applySlots (SEx _ : _) f [] _ _ = f
+applySlots (SEq _ : slots) f xs (c : kos) es = applySlots slots (ECoApp f c) xs kos es
+applySlots (SEq _ : _) f _ [] _ = f
+applySlots (SField _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
+applySlots (SField _ : _) f _ _ [] = f
+
+-- | 'pushKos' on the tags of a telescope. See 'SlotTag'.
+pushKosOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co
+pushKosOrd [] _ _ _ _ _ _ = []
+pushKosOrd (TagTy : ord) j co xs k kos es = pushKosOrd ord j co xs k kos es
+pushKosOrd (TagCo : ord) j co xs k (c : kos) es =
+    CoTrans (CoSym (CoField j k xs co)) (CoTrans c (CoField j (Succ k) xs co)) : pushKosOrd ord j co xs (Succ (Succ k)) kos es
+pushKosOrd (TagCo : ord) j co xs k [] es = pushKosOrd ord j co xs (Succ (Succ k)) [] es
+pushKosOrd (TagTm : ord) j co xs k kos (_ : es) = pushKosOrd ord j co xs (Succ k) kos es
+pushKosOrd (TagTm : ord) j co xs k kos [] = pushKosOrd ord j co xs (Succ k) kos []
+
+-- | 'pushEs' on the tags of a telescope. See 'SlotTag'.
+pushEsOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Expr
+pushEsOrd [] _ _ _ _ _ _ = []
+pushEsOrd (TagTy : ord) j co xs k kos es = pushEsOrd ord j co xs k kos es
+pushEsOrd (TagCo : ord) j co xs k (_ : kos) es = pushEsOrd ord j co xs (Succ (Succ k)) kos es
+pushEsOrd (TagCo : ord) j co xs k [] es = pushEsOrd ord j co xs (Succ (Succ k)) [] es
+pushEsOrd (TagTm : ord) j co xs k kos (e : es) = ECast e (CoField j k xs co) : pushEsOrd ord j co xs (Succ k) kos es
+pushEsOrd (TagTm : ord) j co xs k kos [] = pushEsOrd ord j co xs (Succ k) kos []
+
+-- | 'applySlots' on the tags of a telescope. See 'SlotTag'.
+applyOrd :: List SlotTag -> Expr -> List Ty -> List Co -> List Expr -> Expr
+applyOrd [] f _ _ _ = f
+applyOrd (TagTy : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
+applyOrd (TagTy : _) f [] _ _ = f
+applyOrd (TagCo : ord) f xs (c : kos) es = applyOrd ord (ECoApp f c) xs kos es
+applyOrd (TagCo : _) f _ [] _ = f
+applyOrd (TagTm : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
+applyOrd (TagTm : _) f _ _ [] = f
 
 -- | One call-by-name step. See Note [Reduction with expressions in types].
 type Step :: Sig -> Expr -> Expr -> Type
@@ -114,11 +166,11 @@ data Step sig e e' where
         coRight sig co :~: Just (TCon d ts') ->
         Step
             sig
-            (ECast (ECon d j ts xs kos es) co)
-            (ECon d j ts' xs (pushEqs j co xs Zero kos) (pushFields j co xs (eqOffset kos) es))
-    SCase :: Lookup alts i alt -> Step sig (ECase (ECon d i ts xs kos es) r alts) (applyArgs (applyCos (applyTys alt xs) kos) es)
+            (ECast (ECon d j ts ord xs kos es) co)
+            (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es) (pushEsOrd ord j co xs Zero kos es))
+    SCase :: Lookup alts i alt -> Step sig (ECase (ECon d i ts ord xs kos es) r alts) (applyOrd ord alt xs kos es)
     SCaseScrut :: Step sig e e' -> Step sig (ECase e r alts) (ECase e' r alts)
-    SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j [] [] [] es) co r alts) (ECoApp (applyArgs alt es) co)
+    SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j [] ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
     SCaseRScrut :: Step sig e e' -> Step sig (ECaseR i e co r alts) (ECaseR i e' (CoTrans co (CoStep e e')) r alts)
     SLet :: Step sig (ELet a e b) (substE Zero (termRepl e) b)
     SFix :: Step sig (EFix a e) (substE Zero (termRepl (EFix a e)) e)

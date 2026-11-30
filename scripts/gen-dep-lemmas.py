@@ -30,7 +30,7 @@ CTORS = {
         ('CoField',[('N',0),('N',0),('Tys',0),('Co',0)]), ('CoCall',[('E',0),('Cos',0)])],
  'E': [('ELam',[('Ty',0),('E',1)]), ('ELamR',[('Ty',0),('E',1)]), ('EApp',[('E',0),('E',0)]), ('ETLam',[('K',0),('E',1)]),
        ('ETApp',[('E',0),('Ty',0)]), ('ECoLam',[('Ty',0),('Ty',0),('E',1)]), ('ECoApp',[('E',0),('Co',0)]),
-       ('ECast',[('E',0),('Co',0)]), ('ECon',[('N',0),('N',0),('Tys',0),('Tys',0),('Cos',0),('Es',0)]), ('ECase',[('E',0),('Ty',0),('Es',0)]),
+       ('ECast',[('E',0),('Co',0)]), ('ECon',[('N',0),('N',0),('Tys',0),('Tags',0),('Tys',0),('Cos',0),('Es',0)]), ('ECase',[('E',0),('Ty',0),('Es',0)]),
        ('ECaseR',[('Ty',0),('E',0),('Co',0),('Ty',0),('Es',0)]), ('ELet',[('Ty',0),('E',0),('E',1)]), ('EFix',[('Ty',0),('E',1)]), ('ETy',[('Ty',0)]), ('EAbsurd',[('Ty',0),('Co',0)])],
 }
 ALL = ['Ty','Tys','Co','Cos','E','Es']
@@ -94,7 +94,7 @@ def gen_eq(fam, sort, ctor, fields):
     n=lname(fam,sort)
     names=[]; calls=[]; anyb=False
     for idx,(fs,b) in enumerate(fields):
-        if fs in ('N','K'): names.append('_'); continue
+        if fs in ('N','K','Tags'): names.append('_'); continue
         v=f"a{idx}"; names.append(v)
         calls.append(call(fam,fs,v,b))
         anyb = anyb or b

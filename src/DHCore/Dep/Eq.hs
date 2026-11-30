@@ -9,6 +9,7 @@ table of the constructors.
 -}
 module DHCore.Dep.Eq (
     eqKind,
+    eqTags,
     eqTy,
     eqTys,
     eqCo,
@@ -30,6 +31,23 @@ eqKind (KIdx d1) (KIdx d2) = case decEqNat d1 d2 of
     Yes Refl -> Just Refl
     No _ -> Nothing
 eqKind _ _ = Nothing
+
+-- | Syntactic equality of slot tags.
+eqTag :: foreach (a :: SlotTag) (b :: SlotTag) -> Maybe (a :~: b)
+eqTag TagTy TagTy = Just Refl
+eqTag TagCo TagCo = Just Refl
+eqTag TagTm TagTm = Just Refl
+eqTag _ _ = Nothing
+
+-- | Syntactic equality of slot tag lists.
+eqTags :: foreach (a :: List SlotTag) (b :: List SlotTag) -> Maybe (a :~: b)
+eqTags [] [] = Just Refl
+eqTags (a : as) (b : bs) = case eqTag a b of
+    Just Refl -> case eqTags as bs of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTags _ _ = Nothing
 
 -- | Syntactic equality of types.
 eqTy :: foreach (a :: Ty) (b :: Ty) -> Maybe (a :~: b)
@@ -196,13 +214,15 @@ eqE (ECast a0 a1) (ECast b0 b1) = case eqE a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (ECon a0 a1 a2 a3 a4 a5) (ECon b0 b1 b2 b3 b4 b5) = case decEqNat a0 b0 of
+eqE (ECon a0 a1 a2 a3 a4 a5 a6) (ECon b0 b1 b2 b3 b4 b5 b6) = case decEqNat a0 b0 of
     Yes Refl -> case decEqNat a1 b1 of
         Yes Refl -> case eqTys a2 b2 of
-            Just Refl -> case eqTys a3 b3 of
-                Just Refl -> case eqCos a4 b4 of
-                    Just Refl -> case eqEs a5 b5 of
-                        Just Refl -> Just Refl
+            Just Refl -> case eqTags a3 b3 of
+                Just Refl -> case eqTys a4 b4 of
+                    Just Refl -> case eqCos a5 b5 of
+                        Just Refl -> case eqEs a6 b6 of
+                            Just Refl -> Just Refl
+                            Nothing -> Nothing
                         Nothing -> Nothing
                     Nothing -> Nothing
                 Nothing -> Nothing

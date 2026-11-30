@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- A dependent case must list every constructor, also the ones that the types
 -- exclude, and GHC warns about these alternatives.
@@ -34,7 +35,7 @@ module DHCore.Dep.Check (
 import DHCore.Dep.Ends (coRight)
 import DHCore.Dep.Eq
 import DHCore.Dep.Fresh (freshDecTy, neqDec)
-import DHCore.Dep.Sig (appendKinds, conSlots, galtTy)
+import DHCore.Dep.Sig (conSlots, galtTy (..), slotOrder (..))
 import DHCore.Dep.Step
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -134,9 +135,14 @@ consFlag fl (con : cs) = andB (conFlag fl con) (consFlag fl cs)
 
 -- | A constructor of an index datatype is vanilla, with index fields.
 conFlag :: List Bool -> Con -> Bool
-conFlag fl (MkCon [] [] fs) = fieldsFlag fl fs
-conFlag _ (MkCon (_ : _) _ _) = False
-conFlag _ (MkCon [] (_ : _) _) = False
+conFlag fl (MkCon slots) = slotsFlag fl slots
+
+-- | 'conFlag' on the slots of a telescope.
+slotsFlag :: List Bool -> List Slot -> Bool
+slotsFlag _ [] = True
+slotsFlag fl (SField f : slots) = andB (fieldFlag fl f) (slotsFlag fl slots)
+slotsFlag _ (SEx _ : _) = False
+slotsFlag _ (SEq _ : _) = False
 
 -- | The flag of a declaration, from the flags of its field datatypes.
 declFlag :: List Bool -> Decl -> Bool
@@ -207,19 +213,30 @@ flagOne sig fl decl True r = case decl of
             Nothing -> Nothing
         _ : _ -> Nothing
 
+-- | The fields of an all-fields telescope, checked.
+data IdxSlotsChecked (sig :: Sig) (fl :: List Bool) (slots :: List Slot) where
+    IdxSlotsChecked :: FieldsOf slots fs -> IdxFields sig fl fs -> IdxSlotsChecked sig fl slots
+
+-- | Check that a telescope has only index fields.
+idxSlotsCheck :: foreach (sig :: Sig) (fl :: List Bool) (slots :: List Slot) -> Maybe (IdxSlotsChecked sig fl slots)
+idxSlotsCheck _ _ [] = Just (IdxSlotsChecked FieldsOfNil IdxFieldsNil)
+idxSlotsCheck sig fl (SField f : slots) = case idxSlotsCheck sig fl slots of
+    Just (IdxSlotsChecked fo ifs) -> case idxFieldCheck sig fl f ifs of
+        Just ifs' -> Just (IdxSlotsChecked (FieldsOfCons fo) ifs')
+        Nothing -> Nothing
+    Nothing -> Nothing
+idxSlotsCheck _ _ (SEx _ : _) = Nothing
+idxSlotsCheck _ _ (SEq _ : _) = Nothing
+
 -- | Check that each constructor has index fields.
 idxConsCheck :: foreach (sig :: Sig) (fl :: List Bool) (cs :: List Con) -> Maybe (IdxCons sig fl cs)
 idxConsCheck _ _ [] = Just IdxConsNil
 idxConsCheck sig fl (con : cs) = case con of
-    MkCon xks eqs fs -> case xks of
-        [] -> case eqs of
-            [] -> case idxFieldsCheck sig fl fs of
-                Just ifs -> case idxConsCheck sig fl cs of
-                    Just ic -> Just (IdxConsCons ifs ic)
-                    Nothing -> Nothing
-                Nothing -> Nothing
-            _ : _ -> Nothing
-        _ : _ -> Nothing
+    MkCon slots -> case idxSlotsCheck sig fl slots of
+        Just (IdxSlotsChecked fo ifs) -> case idxConsCheck sig fl cs of
+            Just ic -> Just (IdxConsCons fo ifs ic)
+            Nothing -> Nothing
+        Nothing -> Nothing
 
 -- | Check that each field is a flagged datatype without parameters.
 idxFieldsCheck :: foreach (sig :: Sig) (fl :: List Bool) (fs :: List Ty) -> Maybe (IdxFields sig fl fs)
@@ -458,15 +475,26 @@ proKind ::
 proKind sig fls g d i ts = case noParams sig d of
     Just (NoParams cs l) -> case lookupAt cs i of
         Just (Found con lc) -> case con of
-            MkCon xks eqs fs -> case xks of
-                [] -> case eqs of
-                    [] -> case checkKFields sig fls g ts fs of
-                        Just kf -> Just (KPro l lc kf)
-                        Nothing -> Nothing
-                    _ : _ -> Nothing
-                _ : _ -> Nothing
+            MkCon slots -> case fieldsOfCheck slots of
+                Just (ConFields fs fo) -> case checkKFields sig fls g ts fs of
+                    Just kf -> Just (KPro l lc fo kf)
+                    Nothing -> Nothing
+                Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
+
+-- | The field types of a telescope, when every slot is a field.
+data ConFields (slots :: List Slot) where
+    ConFields :: foreach (fs :: List Ty) -> FieldsOf slots fs -> ConFields slots
+
+-- | Check that every slot of a telescope is a field.
+fieldsOfCheck :: foreach (slots :: List Slot) -> Maybe (ConFields slots)
+fieldsOfCheck [] = Just (ConFields [] FieldsOfNil)
+fieldsOfCheck (SField f : slots) = case fieldsOfCheck slots of
+    Just (ConFields fs fo) -> Just (ConFields (f : fs) (FieldsOfCons fo))
+    Nothing -> Nothing
+fieldsOfCheck (SEx _ : _) = Nothing
+fieldsOfCheck (SEq _ : _) = Nothing
 
 -- | The kind of a dependent function type.
 piKind ::
@@ -626,12 +654,12 @@ stepOf _ (ECast (ELam a b) _) = Just (Stepped (ELam a b) (SCastLam LVLam))
 stepOf _ (ECast (ELamR a b) _) = Just (Stepped (ELamR a b) (SCastLam LVLamR))
 stepOf _ (ECast (ETLam k b) _) = Just (Stepped (ETLam k b) (SCastLam LVTLam))
 stepOf _ (ECast (ECoLam t1 t2 b) _) = Just (Stepped (ECoLam t1 t2 b) (SCastLam LVCoLam))
-stepOf sig (ECast (ECon d j _ xs kos es) co) = pushOf sig d j xs kos es co (coRight sig co) Refl
+stepOf sig (ECast (ECon d j _ ord xs kos es) co) = pushOf sig d j ord xs kos es co (coRight sig co) Refl
 stepOf sig (ECast e co) = case stepOf sig e of
     Just (Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
     Nothing -> Nothing
-stepOf _ (ECase (ECon _ i _ xs kos es) _ alts) = case lookupAt alts i of
-    Just (Found alt la) -> Just (Stepped (applyArgs (applyCos (applyTys alt xs) kos) es) (SCase la))
+stepOf _ (ECase (ECon _ i _ ord xs kos es) _ alts) = case lookupAt alts i of
+    Just (Found alt la) -> Just (Stepped (applyOrd ord alt xs kos es) (SCase la))
     Nothing -> Nothing
 stepOf sig (ECase e r alts) = case stepOf sig e of
     Just (Stepped e' st) -> Just (Stepped (ECase e' r alts) (SCaseScrut st))
@@ -644,7 +672,7 @@ stepOf _ (ELam _ _) = Nothing
 stepOf _ (ELamR _ _) = Nothing
 stepOf _ (ETLam _ _) = Nothing
 stepOf _ (ECoLam _ _ _) = Nothing
-stepOf _ (ECon _ _ _ _ _ _) = Nothing
+stepOf _ (ECon _ _ _ _ _ _ _) = Nothing
 stepOf _ (ETy _) = Nothing
 stepOf _ (EAbsurd _ _) = Nothing
 
@@ -652,12 +680,12 @@ stepOf _ (EAbsurd _ _) = Nothing
 caseRStepOf ::
     foreach (sig :: Sig) (i :: Ty) (e :: Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
     Maybe (Stepped sig (ECaseR i e co r alts))
-caseRStepOf _ _ (ECon _ j [] [] [] es) co _ alts = case lookupAt alts j of
-    Just (Found alt la) -> Just (Stepped (ECoApp (applyArgs alt es) co) (SCaseR la))
+caseRStepOf _ _ (ECon _ j [] ord [] [] es) co _ alts = case lookupAt alts j of
+    Just (Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR la))
     Nothing -> Nothing
-caseRStepOf _ _ (ECon _ _ (_ : _) _ _ _) _ _ _ = Nothing
-caseRStepOf _ _ (ECon _ _ [] (_ : _) _ _) _ _ _ = Nothing
-caseRStepOf _ _ (ECon _ _ [] [] (_ : _) _) _ _ _ = Nothing
+caseRStepOf _ _ (ECon _ _ (_ : _) _ _ _ _) _ _ _ = Nothing
+caseRStepOf _ _ (ECon _ _ [] _ (_ : _) _ _) _ _ _ = Nothing
+caseRStepOf _ _ (ECon _ _ [] _ [] (_ : _) _) _ _ _ = Nothing
 caseRStepOf _ _ (EAbsurd _ _) _ _ _ = Nothing
 caseRStepOf _ _ (EVar _) _ _ _ = Nothing
 caseRStepOf _ _ (ELam _ _) _ _ _ = Nothing
@@ -689,29 +717,29 @@ the coercion.
 -}
 pushOf ::
     forall ts.
-    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (r :: Maybe Ty) ->
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (r :: Maybe Ty) ->
     r :~: coRight sig co ->
-    Maybe (Stepped sig (ECast (ECon d j ts xs kos es) co))
-pushOf _ d j xs kos es co (Just t) eq = pushTo d j xs kos es co t eq
-pushOf _ _ _ _ _ _ _ Nothing _ = Nothing
+    Maybe (Stepped sig (ECast (ECon d j ts ord xs kos es) co))
+pushOf _ d j ord xs kos es co (Just t) eq = pushTo d j ord xs kos es co t eq
+pushOf _ _ _ _ _ _ _ _ Nothing _ = Nothing
 
 -- | See 'pushOf'.
 pushTo ::
     forall sig ts.
-    foreach (d :: Nat) (j :: Nat) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (t :: Ty) ->
+    foreach (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (t :: Ty) ->
     Just t :~: coRight sig co ->
-    Maybe (Stepped sig (ECast (ECon d j ts xs kos es) co))
-pushTo d j xs kos es co (TCon d' ts') eq = case decEqNat d d' of
+    Maybe (Stepped sig (ECast (ECon d j ts ord xs kos es) co))
+pushTo d j ord xs kos es co (TCon d' ts') eq = case decEqNat d d' of
     Yes Refl -> case eq of
-        Refl -> Just (Stepped (ECon d j ts' xs (pushEqs j co xs Zero kos) (pushFields j co xs (eqOffset kos) es)) (SPush Refl))
+        Refl -> Just (Stepped (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es) (pushEsOrd ord j co xs Zero kos es)) (SPush Refl))
     No _ -> Nothing
-pushTo _ _ _ _ _ _ (TVar _) _ = Nothing
-pushTo _ _ _ _ _ _ (TArr _ _) _ = Nothing
-pushTo _ _ _ _ _ _ (TAll _ _) _ = Nothing
-pushTo _ _ _ _ _ _ (TPi _ _) _ = Nothing
-pushTo _ _ _ _ _ _ (TCoArr _ _ _) _ = Nothing
-pushTo _ _ _ _ _ _ (TPro _ _ _) _ = Nothing
-pushTo _ _ _ _ _ _ (TTm _) _ = Nothing
+pushTo _ _ _ _ _ _ _ (TVar _) _ = Nothing
+pushTo _ _ _ _ _ _ _ (TArr _ _) _ = Nothing
+pushTo _ _ _ _ _ _ _ (TAll _ _) _ = Nothing
+pushTo _ _ _ _ _ _ _ (TPi _ _) _ = Nothing
+pushTo _ _ _ _ _ _ _ (TCoArr _ _ _) _ = Nothing
+pushTo _ _ _ _ _ _ _ (TPro _ _ _) _ = Nothing
+pushTo _ _ _ _ _ _ _ (TTm _) _ = Nothing
 
 -- | A coercion with its two types.
 data CoSynth (sig :: Sig) (g :: List Entry) (co :: Co) where
@@ -910,16 +938,14 @@ synth sig fls g (ECast e co) = case synth sig fls g e of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-synth sig fls g (ECon d i ts xs kos es) = case lookupAt sig d of
+synth sig fls g (ECon d i ts ord xs kos es) = case lookupAt sig d of
     Just (Found decl l) -> case decl of
         MkDecl ks cs -> case lookupAt cs i of
             Just (Found con lc) -> case con of
-                MkCon xks eqs fs -> case checkKArgs sig fls g ts ks of
-                    Just ka -> case checkKArgs sig fls g xs xks of
-                        Just kx -> case checkEqArgs sig fls g kos eqs (appendTys ts xs) of
-                            Just deq -> case checkArgs sig fls g es (substParamsList (appendTys ts xs) fs) of
-                                Just args -> Just (Synth (TCon d ts) (TyCon l lc ka kx deq args))
-                                Nothing -> Nothing
+                MkCon slots -> case checkKArgs sig fls g ts ks of
+                    Just ka -> case checkSlots sig fls g slots xs kos es ts of
+                        Just slotsOk -> case eqTags ord (slotOrder slots) of
+                            Just Refl -> Just (Synth (TCon d ts) (TyCon l lc ka slotsOk))
                             Nothing -> Nothing
                         Nothing -> Nothing
                     Nothing -> Nothing
@@ -1031,7 +1057,7 @@ checkAlts ::
     Maybe (AltsOk sig g alts cs ts r)
 checkAlts _ _ _ [] [] _ _ = Just AltsNil
 checkAlts sig fls g (alt : alts) (con : cs) ts r = case con of
-    MkCon xks eqs fs -> case check sig fls g alt (galtTy xks eqs fs ts r) of
+    MkCon slots -> case check sig fls g alt (galtTy slots ts r) of
         Just d -> case checkAlts sig fls g alts cs ts r of
             Just ds -> Just (AltsCons d ds)
             Nothing -> Nothing
@@ -1047,29 +1073,43 @@ checkAltsR ::
     Maybe (AltsROk sig g alts cs i d j r)
 checkAltsR _ _ _ [] [] _ _ _ _ = Just AltsRNil
 checkAltsR sig fls g (alt : alts) (con : cs) i d j r = case con of
-    MkCon xks eqs fs -> case xks of
-        [] -> case eqs of
-            [] -> case check sig fls g alt (altTy fs i d j r []) of
-                Just da -> case checkAltsR sig fls g alts cs i d (Succ j) r of
-                    Just ds -> Just (AltsRCons da ds)
-                    Nothing -> Nothing
+    MkCon slots -> case fieldsOfCheck slots of
+        Just (ConFields fs fo) -> case check sig fls g alt (altTy fs i d j r []) of
+            Just da -> case checkAltsR sig fls g alts cs i d (Succ j) r of
+                Just ds -> Just (AltsRCons fo da ds)
                 Nothing -> Nothing
-            _ : _ -> Nothing
-        _ : _ -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
 checkAltsR _ _ _ _ _ _ _ _ _ = Nothing
 
--- | Check that the field types of a constructor are first-order types.
-wfFields :: foreach (sig :: Sig) -> Flags sig -> foreach (ps :: List Entry) (fs :: List Ty) -> Maybe (WfFields sig ps fs)
-wfFields _ _ _ [] = Just WfFieldsNil
-wfFields sig fls ps (f : fs) = case checkKind sig fls ps f KType of
+-- | Check that the slots of a telescope are well formed.
+wfSlots :: foreach (sig :: Sig) -> Flags sig -> foreach (ps :: List Entry) (slots :: List Slot) -> Maybe (WfSlots sig ps slots)
+wfSlots _ _ _ [] = Just WfSlotsNil
+wfSlots sig fls ps (SEx k : slots) = case wfKind fls k of
+    Just wk -> case wfSlots sig fls (snocEntry ps (EType k)) slots of
+        Just ws -> Just (WfSlotsEx wk ws)
+        Nothing -> Nothing
+    Nothing -> Nothing
+wfSlots sig fls ps (SEq (MkEqn l rt) : slots) = case idxKind sig fls ps l of
+    Just (IdxKind d kl) -> case checkKind sig fls ps rt (KIdx d) of
+        Just kr -> case foFieldDec l of
+            Just fol -> case foFieldDec rt of
+                Just for -> case wfSlots sig fls ps slots of
+                    Just ws -> Just (WfSlotsEq kl kr fol for ws)
+                    Nothing -> Nothing
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+wfSlots sig fls ps (SField f : slots) = case checkKind sig fls ps f KType of
     Just k -> case foFieldDec f of
-        Just fo -> case wfFields sig fls ps fs of
-            Just wf -> Just (WfFieldsCons k fo wf)
+        Just fo -> case wfSlots sig fls ps slots of
+            Just ws -> Just (WfSlotsField k fo ws)
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 
--- | Check that the kinds of the existentials are well formed.
+-- | Check the kinds of the parameters of a declaration.
 wfKinds :: Flags sig -> foreach (ks :: List Kind) -> Maybe (WfKinds sig ks)
 wfKinds _ [] = Just WfKindsNil
 wfKinds fls (k : ks) = case wfKind fls k of
@@ -1078,38 +1118,33 @@ wfKinds fls (k : ks) = case wfKind fls k of
         Nothing -> Nothing
     Nothing -> Nothing
 
--- | Check that the sides of each equation are first-order types of one index kind.
-wfEqs :: foreach (sig :: Sig) -> Flags sig -> foreach (ps :: List Entry) (eqs :: List Eqn) -> Maybe (WfEqs sig ps eqs)
-wfEqs _ _ _ [] = Just WfEqsNil
-wfEqs sig fls ps (MkEqn l rt : eqs) = case idxKind sig fls ps l of
-    Just (IdxKind d kl) -> case checkKind sig fls ps rt (KIdx d) of
-        Just kr -> case foFieldDec l of
-            Just fol -> case foFieldDec rt of
-                Just for -> case wfEqs sig fls ps eqs of
-                    Just we -> Just (WfEqsCons kl kr fol for we)
-                    Nothing -> Nothing
-                Nothing -> Nothing
-            Nothing -> Nothing
-        Nothing -> Nothing
-    Nothing -> Nothing
-
--- | Check the equation coercions of a construction.
-checkEqArgs ::
+-- | Check the arguments of a construction at a telescope.
+checkSlots ::
     foreach (sig :: Sig) ->
     Flags sig ->
-    foreach (g :: List Entry) (kos :: List Co) (eqs :: List Eqn) (env :: List Ty) ->
-    Maybe (EqArgs sig g kos eqs env)
-checkEqArgs _ _ _ [] [] _ = Just EqArgsNil
-checkEqArgs sig fls g (k : kos) (MkEqn l rt : eqs) env = case coSynth sig fls g k of
+    foreach (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) ->
+    Maybe (SlotsOk sig g slots xs kos es env)
+checkSlots _ _ _ [] [] [] [] _ = Just SlotsNil
+checkSlots sig fls g (SEx k : slots) (x : xs) kos es env = case checkKind sig fls g x k of
+    Just kx -> case checkSlots sig fls g slots xs kos es (snocTy env x) of
+        Just rest -> Just (SlotsEx kx rest)
+        Nothing -> Nothing
+    Nothing -> Nothing
+checkSlots sig fls g (SEq (MkEqn l rt) : slots) xs (k : kos) es env = case coSynth sig fls g k of
     Just (CoSynth u1 u2 dk) -> case eqTy u1 (substParams env l) of
         Just Refl -> case eqTy u2 (substParams env rt) of
-            Just Refl -> case checkEqArgs sig fls g kos eqs env of
-                Just dks -> Just (EqArgsCons dk dks)
+            Just Refl -> case checkSlots sig fls g slots xs kos es env of
+                Just rest -> Just (SlotsEq dk rest)
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-checkEqArgs _ _ _ _ _ _ = Nothing
+checkSlots sig fls g (SField f : slots) xs kos (e : es) env = case check sig fls g e (substParams env f) of
+    Just d -> case checkSlots sig fls g slots xs kos es env of
+        Just rest -> Just (SlotsField d rest)
+        Nothing -> Nothing
+    Nothing -> Nothing
+checkSlots _ _ _ _ _ _ _ _ = Nothing
 
 -- | Decide that two types are promoted constructors with different indices.
 apartDec :: foreach (t1 :: Ty) (t2 :: Ty) -> Maybe (Apart t1 t2)
@@ -1122,13 +1157,9 @@ apartDec _ _ = Nothing
 wfCons :: foreach (sig :: Sig) -> Flags sig -> foreach (ks :: List Kind) (cs :: List Con) -> Maybe (WfCons sig ks cs)
 wfCons _ _ _ [] = Just WfConsNil
 wfCons sig fls ks (con : cs) = case con of
-    MkCon xks eqs fs -> case wfKinds fls xks of
-        Just wks -> case wfEqs sig fls (paramCtx (appendKinds ks xks)) eqs of
-            Just we -> case wfFields sig fls (paramCtx (appendKinds ks xks)) fs of
-                Just wf -> case wfCons sig fls ks cs of
-                    Just wc -> Just (WfConsCons (WfCon wks we wf) wc)
-                    Nothing -> Nothing
-                Nothing -> Nothing
+    MkCon slots -> case wfSlots sig fls (paramCtx ks) slots of
+        Just ws -> case wfCons sig fls ks cs of
+            Just wc -> Just (WfConsCons (WfCon ws) wc)
             Nothing -> Nothing
         Nothing -> Nothing
 

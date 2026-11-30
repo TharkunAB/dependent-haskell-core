@@ -12,6 +12,8 @@ module DHCore.Dep.Syntax (
     Kind (..),
     Ty (..),
     Co (..),
+    SlotTag (..),
+    tagsTmTys (..),
     Expr (..),
     Repl (..),
     replTy (..),
@@ -33,6 +35,7 @@ module DHCore.Dep.Syntax (
     lowerTy (..),
     instCo (..),
     reflectCon (..),
+    reflectFields (..),
     shiftCo (..),
     shiftCos (..),
     substCoVar (..),
@@ -226,6 +229,24 @@ data Co
       CoCall Expr (List Co)
     deriving (Eq, Show)
 
+{- | The kind of one argument of a constructor, in telescope order: an
+existential type, an equation coercion, or a field. A construction carries
+the list of its tags, so that the step relation and erasure apply its
+arguments in telescope order without the signature. The typing rule ties
+the tags to the telescope of the constructor ('slotOrder' in
+"DHCore.Dep.Sig").
+-}
+data SlotTag
+    = TagTy
+    | TagCo
+    | TagTm
+    deriving (Eq, Show)
+
+-- | A field tag for each type of a list.
+tagsTmTys :: List Ty -> List SlotTag
+tagsTmTys [] = []
+tagsTmTys (_ : ts) = TagTm : tagsTmTys ts
+
 -- | Expressions.
 data Expr
     = EVar Nat
@@ -242,12 +263,13 @@ data Expr
     | ECoApp Expr Co
     | ECast Expr Co
     | {- | A saturated constructor: datatype, constructor, type arguments
-      (types and index terms), existential types, a coercion for each
-      equation, and fields.
+      (types and index terms), the tags of the telescope in order,
+      existential types, a coercion for each equation, and fields. The
+      three lists give the tagged slots in telescope order.
       -}
-      ECon Nat Nat (List Ty) (List Ty) (List Co) (List Expr)
-    | {- | An ordinary match. Each alternative is a function of the
-      existential types, the equations and the fields.
+      ECon Nat Nat (List Ty) (List SlotTag) (List Ty) (List Co) (List Expr)
+    | {- | An ordinary match. Each alternative is a function of the slots
+      of the telescope in order.
       -}
       ECase Expr Ty (List Expr)
     | {- | A retained match: the index @i@ of the alternatives, the scrutinee,
@@ -446,7 +468,7 @@ shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
 shiftE c (ECoLam t1 t2 b) = ECoLam (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (ECoApp e k) = ECoApp (shiftE c e) (shiftCo c k)
 shiftE c (ECast e k) = ECast (shiftE c e) (shiftCo c k)
-shiftE c (ECon d i ts xs kos es) = ECon d i (shiftTys c ts) (shiftTys c xs) (shiftCos c kos) (shiftEs c es)
+shiftE c (ECon d i ts ord xs kos es) = ECon d i (shiftTys c ts) ord (shiftTys c xs) (shiftCos c kos) (shiftEs c es)
 shiftE c (ECase e r alts) = ECase (shiftE c e) (shiftTy c r) (shiftEs c alts)
 shiftE c (ECaseR i e co r alts) = ECaseR (shiftTy c i) (shiftE c e) (shiftCo c co) (shiftTy c r) (shiftEs c alts)
 shiftE c (ELet a e b) = ELet (shiftTy c a) (shiftE c e) (shiftE (Succ c) b)
@@ -482,7 +504,7 @@ substE c s (ECoLam t1 t2 b) =
         (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (ECoApp e k) = ECoApp (substE c s e) (substCo c s k)
 substE c s (ECast e k) = ECast (substE c s e) (substCo c s k)
-substE c s (ECon d i ts xs kos es) = ECon d i (substTys c s ts) (substTys c s xs) (substCos c s kos) (substEs c s es)
+substE c s (ECon d i ts ord xs kos es) = ECon d i (substTys c s ts) ord (substTys c s xs) (substCos c s kos) (substEs c s es)
 substE c s (ECase e r alts) =
     ECase (substE c s e) (substTy c s r) (substEs c s alts)
 substE c s (ECaseR i e co r alts) =
@@ -515,7 +537,7 @@ See Note [Expressions in types].
 -}
 reflect :: Expr -> Ty
 reflect (EVar x) = TVar x
-reflect (ECon d i ts xs kos es) = reflectCon d i ts xs kos es
+reflect (ECon d i ts ord xs kos es) = reflectCon d i ts ord xs kos es
 reflect (ELam a b) = TTm (ELam a b)
 reflect (ELamR a b) = TTm (ELamR a b)
 reflect (EApp f e) = TTm (EApp f e)
@@ -532,11 +554,25 @@ reflect (ETy t) = t
 reflect (EAbsurd r co) = TTm (EAbsurd r co)
 
 -- | 'reflect' on a constructor.
-reflectCon :: Nat -> Nat -> List Ty -> List Ty -> List Co -> List Expr -> Ty
-reflectCon d i [] [] [] es = TPro d i (reflects es)
-reflectCon d i (t : ts) xs kos es = TTm (ECon d i (t : ts) xs kos es)
-reflectCon d i [] (x : xs) kos es = TTm (ECon d i [] (x : xs) kos es)
-reflectCon d i [] [] (k : kos) es = TTm (ECon d i [] [] (k : kos) es)
+reflectCon :: Nat -> Nat -> List Ty -> List SlotTag -> List Ty -> List Co -> List Expr -> Ty
+reflectCon d i [] ord [] [] es = TPro d i (reflectFields ord es)
+reflectCon d i (t : ts) ord xs kos es = TTm (ECon d i (t : ts) ord xs kos es)
+reflectCon d i [] ord (x : xs) kos es = TTm (ECon d i [] ord (x : xs) kos es)
+reflectCon d i [] ord [] (k : kos) es = TTm (ECon d i [] ord [] (k : kos) es)
+
+{- | The forms of the fields at the field tags of a telescope. At a typed
+construction with no type arguments, no existential types and no
+coercions, every slot is a field and it gives 'reflects' of the fields.
+At other tags it gives no more forms: 'reflect' is only linked to the
+promoted constructor by the typing of the construction.
+-}
+reflectFields :: List SlotTag -> List Expr -> List Ty
+reflectFields [] [] = []
+reflectFields [] (_ : _) = []
+reflectFields (TagTy : _) _ = []
+reflectFields (TagCo : _) _ = []
+reflectFields (TagTm : _) [] = []
+reflectFields (TagTm : ord) (e : es) = reflect e : reflectFields ord es
 
 -- | 'reflect' on each expression of a list.
 reflects :: List Expr -> List Ty
@@ -550,7 +586,7 @@ expressions].
 -}
 unreflect :: Ty -> Expr
 unreflect (TVar x) = EVar x
-unreflect (TPro d i ts) = ECon d i [] [] [] (unreflects ts)
+unreflect (TPro d i ts) = ECon d i [] (tagsTmTys ts) [] [] (unreflects ts)
 unreflect (TTm e) = e
 unreflect (TArr a b) = ETy (TArr a b)
 unreflect (TAll k b) = ETy (TAll k b)

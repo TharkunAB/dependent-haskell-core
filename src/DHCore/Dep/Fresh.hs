@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | The judgment that a variable does not occur free, for the types,
@@ -181,7 +182,7 @@ data FreshE x t where
     FEECoLam :: FreshTy x a0 -> FreshTy x a1 -> FreshE (Succ x) a2 -> FreshE x (ECoLam a0 a1 a2)
     FEECoApp :: FreshE x a0 -> FreshCo x a1 -> FreshE x (ECoApp a0 a1)
     FEECast :: FreshE x a0 -> FreshCo x a1 -> FreshE x (ECast a0 a1)
-    FEECon :: FreshTys x a2 -> FreshTys x a3 -> FreshCos x a4 -> FreshEs x a5 -> FreshE x (ECon a0 a1 a2 a3 a4 a5)
+    FEECon :: FreshTys x a2 -> FreshTys x a4 -> FreshCos x a5 -> FreshEs x a6 -> FreshE x (ECon a0 a1 a2 a3 a4 a5 a6)
     FEECase :: FreshE x a0 -> FreshTy x a1 -> FreshEs x a2 -> FreshE x (ECase a0 a1 a2)
     FEECaseR :: FreshTy x a0 -> FreshE x a1 -> FreshCo x a2 -> FreshTy x a3 -> FreshEs x a4 -> FreshE x (ECaseR a0 a1 a2 a3 a4)
     FEELet :: FreshTy x a0 -> FreshE x a1 -> FreshE (Succ x) a2 -> FreshE x (ELet a0 a1 a2)
@@ -240,7 +241,7 @@ freshShiftE c (FEETApp p0 p1) = FEETApp (freshShiftE c p0) (freshShiftTy c p1)
 freshShiftE c (FEECoLam p0 p1 p2) = FEECoLam (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE (Succ c) p2)
 freshShiftE c (FEECoApp p0 p1) = FEECoApp (freshShiftE c p0) (freshShiftCo c p1)
 freshShiftE c (FEECast p0 p1) = FEECast (freshShiftE c p0) (freshShiftCo c p1)
-freshShiftE c (FEECon p2 p3 p4 p5) = FEECon (freshShiftTys c p2) (freshShiftTys c p3) (freshShiftCos c p4) (freshShiftEs c p5)
+freshShiftE c (FEECon p2 p4 p5 p6) = FEECon (freshShiftTys c p2) (freshShiftTys c p4) (freshShiftCos c p5) (freshShiftEs c p6)
 freshShiftE c (FEECase p0 p1 p2) = FEECase (freshShiftE c p0) (freshShiftTy c p1) (freshShiftEs c p2)
 freshShiftE c (FEECaseR p0 p1 p2 p3 p4) = FEECaseR (freshShiftTy c p0) (freshShiftE c p1) (freshShiftCo c p2) (freshShiftTy c p3) (freshShiftEs c p4)
 freshShiftE c (FEELet p0 p1 p2) = FEELet (freshShiftTy c p0) (freshShiftE c p1) (freshShiftE (Succ c) p2)
@@ -345,10 +346,10 @@ freshIndepE (FEECoApp p0 p1) = case freshIndepE @s @s' p0 of
 freshIndepE (FEECast p0 p1) = case freshIndepE @s @s' p0 of
     Refl -> case freshIndepCo @s @s' p1 of
         Refl -> Refl
-freshIndepE (FEECon p2 p3 p4 p5) = case freshIndepTys @s @s' p2 of
-    Refl -> case freshIndepTys @s @s' p3 of
-        Refl -> case freshIndepCos @s @s' p4 of
-            Refl -> case freshIndepEs @s @s' p5 of
+freshIndepE (FEECon p2 p4 p5 p6) = case freshIndepTys @s @s' p2 of
+    Refl -> case freshIndepTys @s @s' p4 of
+        Refl -> case freshIndepCos @s @s' p5 of
+            Refl -> case freshIndepEs @s @s' p6 of
                 Refl -> Refl
 freshIndepE (FEECase p0 p1 p2) = case freshIndepE @s @s' p0 of
     Refl -> case freshIndepTy @s @s' p1 of
@@ -425,7 +426,7 @@ freshShiftedE c (ETApp a0 a1) = FEETApp (freshShiftedE c a0) (freshShiftedTy c a
 freshShiftedE c (ECoLam a0 a1 a2) = FEECoLam (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE (Succ c) a2)
 freshShiftedE c (ECoApp a0 a1) = FEECoApp (freshShiftedE c a0) (freshShiftedCo c a1)
 freshShiftedE c (ECast a0 a1) = FEECast (freshShiftedE c a0) (freshShiftedCo c a1)
-freshShiftedE c (ECon _ _ a2 a3 a4 a5) = FEECon (freshShiftedTys c a2) (freshShiftedTys c a3) (freshShiftedCos c a4) (freshShiftedEs c a5)
+freshShiftedE c (ECon _ _ a2 _ a4 a5 a6) = FEECon (freshShiftedTys c a2) (freshShiftedTys c a4) (freshShiftedCos c a5) (freshShiftedEs c a6)
 freshShiftedE c (ECase a0 a1 a2) = FEECase (freshShiftedE c a0) (freshShiftedTy c a1) (freshShiftedEs c a2)
 freshShiftedE c (ECaseR a0 a1 a2 a3 a4) = FEECaseR (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedCo c a2) (freshShiftedTy c a3) (freshShiftedEs c a4)
 freshShiftedE c (ELet a0 a1 a2) = FEELet (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedE (Succ c) a2)
@@ -483,7 +484,7 @@ freshSubstE c (ETApp a0 a1) lt fr (FEETApp p0 p1) = FEETApp (freshSubstE c a0 lt
 freshSubstE c (ECoLam a0 a1 a2) lt fr (FEECoLam p0 p1 p2) = FEECoLam (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE (Succ c) a2 (LtSucc lt) (freshShiftRepl fr) p2)
 freshSubstE c (ECoApp a0 a1) lt fr (FEECoApp p0 p1) = FEECoApp (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
 freshSubstE c (ECast a0 a1) lt fr (FEECast p0 p1) = FEECast (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
-freshSubstE c (ECon _ _ a2 a3 a4 a5) lt fr (FEECon p2 p3 p4 p5) = FEECon (freshSubstTys c a2 lt fr p2) (freshSubstTys c a3 lt fr p3) (freshSubstCos c a4 lt fr p4) (freshSubstEs c a5 lt fr p5)
+freshSubstE c (ECon _ _ a2 _ a4 a5 a6) lt fr (FEECon p2 p4 p5 p6) = FEECon (freshSubstTys c a2 lt fr p2) (freshSubstTys c a4 lt fr p4) (freshSubstCos c a5 lt fr p5) (freshSubstEs c a6 lt fr p6)
 freshSubstE c (ECase a0 a1 a2) lt fr (FEECase p0 p1 p2) = FEECase (freshSubstE c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstEs c a2 lt fr p2)
 freshSubstE c (ECaseR a0 a1 a2 a3 a4) lt fr (FEECaseR p0 p1 p2 p3 p4) = FEECaseR (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstCo c a2 lt fr p2) (freshSubstTy c a3 lt fr p3) (freshSubstEs c a4 lt fr p4)
 freshSubstE c (ELet a0 a1 a2) lt fr (FEELet p0 p1 p2) = FEELet (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstE (Succ c) a2 (LtSucc lt) (freshShiftRepl fr) p2)
@@ -635,11 +636,11 @@ freshDecE x (ECast a0 a1) = case freshDecE x a0 of
         Just p1 -> Just (FEECast p0 p1)
         Nothing -> Nothing
     Nothing -> Nothing
-freshDecE x (ECon _ _ a2 a3 a4 a5) = case freshDecTys x a2 of
-    Just p2 -> case freshDecTys x a3 of
-        Just p3 -> case freshDecCos x a4 of
-            Just p4 -> case freshDecEs x a5 of
-                Just p5 -> Just (FEECon p2 p3 p4 p5)
+freshDecE x (ECon _ _ a2 _ a4 a5 a6) = case freshDecTys x a2 of
+    Just p2 -> case freshDecTys x a4 of
+        Just p4 -> case freshDecCos x a5 of
+            Just p5 -> case freshDecEs x a6 of
+                Just p6 -> Just (FEECon p2 p4 p5 p6)
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing

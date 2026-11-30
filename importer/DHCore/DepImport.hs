@@ -11,8 +11,8 @@ module DHCore.DepImport (
 
 import Control.Monad (forM, unless, when)
 import DHCore.Dep.Sig (galtTy)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), Ty (..), reflect, shiftCo, shiftE, shiftTy)
-import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), SlotTag (..), Ty (..), reflect, shiftCo, shiftE, shiftTy)
+import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.DepStep (stepExpr)
 import Data.List (find, findIndex, stripPrefix)
 import qualified Data.Map.Strict as Map
@@ -25,7 +25,7 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
 import GHC.Core.TyCon (TyCon, isAlgTyCon, isClassTyCon, isNewTyCon, isPromotedDataCon_maybe, tyConDataCons, tyConName, tyConTyVars)
-import GHC.Core.Type (coreView, isLiftedTypeKind, splitTyConApp_maybe)
+import GHC.Core.Type (coreView, isLiftedTypeKind, splitTyConApp_maybe, typeKind)
 import GHC.Core.Utils (exprType)
 import GHC.Data.Pair (Pair (..))
 import GHC.Types.Id (Id, idType, isDataConWorkId_maybe, isDataConWrapId_maybe, sourceTableId_maybe)
@@ -350,7 +350,7 @@ tyExpr env t = case t of
         | Just dc <- isPromotedDataCon_maybe tc
         , null (dataConUnivTyVars dc) -> do
             d <- tyConIndex (dataConTyCon dc)
-            ECon (nat d) (nat (dataConTag dc - 1)) [] [] [] <$> mapM (tyExpr env) args
+            ECon (nat d) (nat (dataConTag dc - 1)) [] (map (const TagTm) args) [] [] <$> mapM (tyExpr env) args
     _ -> failM ("unsupported term in a type: " ++ pp t)
   where
     var v
@@ -370,7 +370,10 @@ trDecl tc = do
 
 {- | Translate a constructor: the kinds of its existential types, its
 equations and its fields, over the parameters and then the existentials
-(Note [Constructor telescopes] in "DHCore.Dep.Sig").
+(Note [Constructor telescopes] in "DHCore.Dep.Sig"). The slots are in
+this grouped order: the current compiler gives 'dataConFullSig' in it.
+When it carries the binders in source order (@dcTeleBndrs@), the slots
+follow it instead.
 -}
 trCon :: DataCon -> M Con
 trCon dc = do
@@ -384,7 +387,7 @@ trCon dc = do
         when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
         MkEqn <$> trTy env (R.TyVarTy (eqSpecTyVar eq)) <*> trTy env (eqSpecType eq)
     fs <- mapM (trTy env . R.scaledThing) args
-    pure (MkCon xks eqs fs)
+    pure (MkCon (map SEx xks ++ map SEq eqs ++ map SField fs))
 
 -- | Translate a coercion. Roles are not checked.
 trCo :: [Bnd] -> R.Coercion -> M Co
@@ -412,7 +415,10 @@ trCo env co = case co of
         | Just f <- sourceFun env tc ->
             if isReflCo co
                 then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
-                else CoCall <$> varRef env f <*> mapM (trCo env) cos
+                else
+                    if any isReflTypeArg cos
+                        then failM ("a reflexive Type-kinded argument of a function coercion: " ++ pp co)
+                        else CoCall <$> varRef env f <*> mapM (trCo env) cos
     R.TyConAppCo _ tc cos
         | Just dc <- isPromotedDataCon_maybe tc -> do
             d <- tyConIndex (dataConTyCon dc)
@@ -422,6 +428,10 @@ trCo env co = case co of
             d <- tyConIndex tc
             CoCon (nat d) <$> mapM (trCo env) cos
     _ -> failM ("unsupported coercion: " ++ pp co)
+
+-- | A reflexive coercion at kind @Type@: no kernel coercion argument form.
+isReflTypeArg :: R.Coercion -> Bool
+isReflTypeArg c = isReflCo c && isLiftedTypeKind (typeKind (let Pair l _ = coercionKind c in l))
 
 {- | Whether a lambda binder is retained: GHC gives the lambda a
 'R.DepFunTy' type exactly when the binder occurs in the type of the body
@@ -563,11 +573,14 @@ trConApp env dc tyArgs kos es = do
         shifted f x = iterate (f 0) x !! m
     tys <- mapM (trTy env) tyArgs
     let (ts, xs) = splitAt nParams tys
+        (_, exs, eqSpec, _, _, _) = dataConFullSig dc
+        ord = replicate (length exs) TagTy ++ replicate (length eqSpec) TagCo ++ replicate (length fieldTys) TagTm
         con =
             ECon
                 (nat d)
                 (nat (dataConTag dc - 1))
                 (map (shifted (shiftTy . nat)) ts)
+                ord
                 (map (shifted (shiftTy . nat)) xs)
                 (map (shifted (shiftCo . nat)) kos)
                 (map (shifted (shiftE . nat)) es ++ [EVar (nat j) | j <- reverse [0 .. m - 1]])
@@ -609,13 +622,16 @@ trCase env scrut b resTy alts = do
     cons <- case decl of
         Just (MkDecl _ cs) -> pure cs
         Nothing -> failM ("declaration in progress: " ++ pp tc)
-    alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon xks eqs fs) -> case findAlt dc alts of
+    alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
         Just (Core.Alt _ bs rhs) -> altLams inner bs (\env' -> trExpr env' rhs)
         Nothing ->
-            let ty = galtTy xks eqs fs ts r
+            let ty = galtTy slots ts r
+                nx = length [() | SEx _ <- slots]
+                ne = length [() | SEq _ <- slots]
+                nf = length [() | SField _ <- slots]
              in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
-                    [rhs] -> defaultAlt inner (length xks) (length eqs) (length fs) ty (\env' -> trExpr env' rhs)
-                    _ -> absurdAlt dc (length xks) (length eqs) ty
+                    [rhs] -> defaultAlt inner nx ne nf ty (\env' -> trExpr env' rhs)
+                    _ -> absurdAlt dc nx ne ty
     pure (ELet bTy scrut' (ECase (EVar 0) r alts'))
 
 {- | Lambdas over the binders of an alternative: existential type variables,

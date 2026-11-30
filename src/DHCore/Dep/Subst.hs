@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- A dependent case must list every constructor, also the ones that the types
 -- exclude, and GHC warns about these alternatives.
@@ -27,8 +28,9 @@ import DHCore.Arith (Le (..), thickEq)
 import DHCore.Dep.Context
 import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, typedCanon, unreflectTyping)
+import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, substTysSnoc, typedCanon, unreflectTyping)
 import DHCore.Dep.Rel (relWk, relWkCo, relWkKind)
+import DHCore.Dep.Sig (fieldsOfUnique)
 import DHCore.Dep.StepLemmas (shiftCohRepl, shiftUnreflect, stepSubst, substAppendTys, substCall, substCanonTm, substCohRepl, substParamsListU, substParamsU, substReflect, substUnreflect)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -109,13 +111,13 @@ hitKE (HitTypeR (IsTy t) _ _) = IsKE (CoRefl (TCon Zero [])) (unreflect t)
 {- | The replacement of a 'Hit' is the canonical expression of its type form
 (the premise of 'stepSubst').
 -}
-hitCanon :: Hit sig g k0 e0 en -> unreflect (reflect e0) :~: e0
-hitCanon (HitType (IsTy t) k) = case kindedCanon t k of
+hitCanon :: foreach (sig :: Sig) -> Hit sig g k0 e0 en -> unreflect (reflect e0) :~: e0
+hitCanon _ (HitType (IsTy t) k) = case kindedCanon t k of
     Refl -> Refl
-hitCanon (HitTerm (IsExpr e) d) = typedCanon e d
-hitCanon (HitRet (IsExpr e) d) = typedCanon e d
-hitCanon (HitCoer _ _) = Refl
-hitCanon (HitTypeR (IsTy t) k _) = case kindedCanon t k of
+hitCanon sig (HitTerm (IsExpr e) d) = typedCanon sig e d
+hitCanon sig (HitRet (IsExpr e) d) = typedCanon sig e d
+hitCanon _ (HitCoer _ _) = Refl
+hitCanon _ (HitTypeR (IsTy t) k _) = case kindedCanon t k of
     Refl -> Refl
 
 {- | The 'Hit' of a substitution in @Rel(Γ)@. See Note [Relevance in types] in
@@ -435,7 +437,7 @@ kindSubst sig c g g' k0 e0 (TCoArr t1 t2 b) sub (KCoArr k1 k2 kb) = case shiftCo
                 kb
             )
 kindSubst sig c g g' k0 e0 (TCon _ ts) sub (KCon l ka) = KCon l (kargsSubst sig c g g' k0 e0 ts sub ka)
-kindSubst sig c g g' k0 e0 (TPro _ _ ts) sub (KPro l lc kf) = KPro l lc (kfieldsSubst sig c g g' k0 e0 ts sub kf)
+kindSubst sig c g g' k0 e0 (TPro _ _ ts) sub (KPro l lc fo kf) = KPro l lc fo (kfieldsSubst sig c g g' k0 e0 ts sub kf)
 kindSubst sig c g g' k0 e0 (TTm e) sub (KTm de idx eq) = KTm (tySubst sig c (relCtx g) (relCtx g') k0 e0 e (relSub g g' sub) de) idx (substCanonTm c k0 e0 e eq)
 
 -- | 'kindSubst' on the arguments of a datatype.
@@ -475,14 +477,14 @@ coSubst _ c g _ _ _ (CoVar _) sub (CVar l) = coVar c g sub l
 coSubst sig c g g' k0 e0 (CoCon _ kos) sub (CCon ks) = CCon (coArgsSubst sig c g g' k0 e0 kos sub ks)
 coSubst sig c g g' k0 e0 (CoPro _ _ kos) sub (CPro ks) = CPro (coArgsSubst sig c g g' k0 e0 kos sub ks)
 coSubst sig c g g' k0 e0 (CoStep e e') sub (CStep st de') = case substReflect c k0 e0 e' of
-    Refl -> CStep (stepSubst sig c k0 e0 (hitCanon (hitOf sub)) e st) (tySubst sig c (relCtx g) (relCtx g') k0 e0 e' (relSub g g' sub) de')
+    Refl -> CStep (stepSubst sig c k0 e0 (hitCanon sig (hitOf sub)) e st) (tySubst sig c (relCtx g) (relCtx g') k0 e0 e' (relSub g g' sub) de')
 coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthCon k l1 l2) =
     CNthCon (coSubst sig c g g' k0 e0 co sub k) (lookupSubstTy c (cohRepl k0 e0) l1) (lookupSubstTy c (cohRepl k0 e0) l2)
 coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthPro k l1 l2) =
     CNthPro (coSubst sig c g g' k0 e0 co sub k) (lookupSubstTy c (cohRepl k0 e0) l1) (lookupSubstTy c (cohRepl k0 e0) l2)
 coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks) = case coEndsArgs sig g kos ks of
-    IsTys2 ts1 ts2 Refl Refl -> case substCall c k0 e0 (hitCanon (hitOf sub)) f ts1 of
-        Refl -> case substCall c k0 e0 (hitCanon (hitOf sub)) f ts2 of
+    IsTys2 ts1 ts2 Refl Refl -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
+        Refl -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
             Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks)
 coSubst sig c g g' k0 e0 (CoField _ _ xs co) sub (CField k ld lc lf fo) = case coEnds sig g co k of
     IsTy2 u1 u2 -> case conArgs (IsTy u1) of
@@ -580,7 +582,7 @@ tySubst sig c g g' k0 e0 (ETLam k body) sub (TyTLam wk db) = case shiftCohRepl Z
 tySubst sig c g g' k0 e0 (ETApp e t) sub (TyTApp de kt) = case allBody (typeOfD sig g e de) of
     IsTy b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b of
         Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
-            Refl -> case substUnreflect c k0 e0 t (hitCanon (hitOf sub)) of
+            Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
                 Refl -> TyTApp (tySubst sig c g g' k0 e0 e sub de) (kindSubst sig c g g' k0 e0 t sub kt)
 tySubst sig c g g' k0 e0 (ECoLam t1 t2 body) sub (TyCoLam k1 k2 db) = case shiftCohRepl Zero k0 e0 of
     Refl ->
@@ -607,19 +609,15 @@ tySubst sig c g g' k0 e0 (ECast e co) sub (TyCast de dco kt) = case coEnds sig g
             (tySubst sig c g g' k0 e0 e sub de)
             (coSubst sig c g g' k0 e0 co sub dco)
             (kindSubst sig c g g' k0 e0 t2 sub kt)
-tySubst sig c g g' k0 e0 (ECon _ _ ts xs kos es) sub (TyCon l lc ka kx deq args) = case consVal sig l of
+tySubst sig c g g' k0 e0 (ECon _ _ ts _ xs kos es) sub (TyCon l lc ka slotsOk) = case consVal sig l of
     Got cs Refl -> case lookupVal cs lc of
         Got con Refl -> case con of
-            MkCon _ eqs fs -> case substParamsListU c (cohRepl k0 e0) (appendTys ts xs) fs of
-                Refl -> case substAppendTys c (cohRepl k0 e0) ts xs of
-                    Refl ->
-                        TyCon
-                            l
-                            lc
-                            (kargsSubst sig c g g' k0 e0 ts sub ka)
-                            (kargsSubst sig c g g' k0 e0 xs sub kx)
-                            (eqArgsSubst sig c g g' k0 e0 kos eqs (appendTys ts xs) sub deq)
-                            (argsSubst sig c g g' k0 e0 es sub args)
+            MkCon slots ->
+                TyCon
+                    l
+                    lc
+                    (kargsSubst sig c g g' k0 e0 ts sub ka)
+                    (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts sub slotsOk)
 tySubst sig c g g' k0 e0 (ECase e r alts) sub (TyCase de l ka kr ok) = case conArgs (typeOfD sig g e de) of
     IsTys ts Refl -> case consVal sig l of
         Got cs Refl ->
@@ -699,8 +697,8 @@ altsSubst ::
     AltsOk sig g alts cs ts r ->
     AltsOk sig g' (substEs c (cohRepl k0 e0) alts) cs (substTys c (cohRepl k0 e0) ts) (substTy c (cohRepl k0 e0) r)
 altsSubst _ _ _ _ _ _ [] _ _ _ _ AltsNil = AltsNil
-altsSubst sig c g g' k0 e0 (alt : alts) (MkCon xks eqs fs : cs) ts r sub (AltsCons d ds) =
-    case substGAltTy c (cohRepl k0 e0) xks eqs fs ts r of
+altsSubst sig c g g' k0 e0 (alt : alts) (MkCon slots : cs) ts r sub (AltsCons d ds) =
+    case substGAltTy c (cohRepl k0 e0) slots ts r of
         Refl -> AltsCons (tySubst sig c g g' k0 e0 alt sub d) (altsSubst sig c g g' k0 e0 alts cs ts r sub ds)
 altsSubst _ _ _ _ _ _ (_ : _) [] _ _ _ ok = case ok of {}
 
@@ -714,26 +712,65 @@ altsRSubst ::
     AltsROk sig g alts cs i d j r ->
     AltsROk sig g' (substEs c (cohRepl k0 e0) alts) cs (substTy c (cohRepl k0 e0) i) d j (substTy c (cohRepl k0 e0) r)
 altsRSubst _ _ _ _ _ _ [] _ _ _ _ AltsRNil = AltsRNil
-altsRSubst sig c g g' k0 e0 (alt : alts) i r sub (IdxConsCons fs ic) (AltsRCons d ds) =
-    case substAltTy @d @j c (cohRepl k0 e0) fs i r [] of
-        Refl -> AltsRCons (tySubst sig c g g' k0 e0 alt sub d) (altsRSubst sig c g g' k0 e0 alts i r sub ic ds)
+altsRSubst sig c g g' k0 e0 (alt : alts) i r sub (IdxConsCons foI ifs ic) (AltsRCons fo d ds) =
+    case fieldsOfUnique foI fo of
+        Refl -> case substAltTy @d @j c (cohRepl k0 e0) ifs i r [] of
+            Refl -> AltsRCons fo (tySubst sig c g g' k0 e0 alt sub d) (altsRSubst sig c g g' k0 e0 alts i r sub ic ds)
 altsRSubst _ _ _ _ _ _ (_ : _) _ _ _ IdxConsNil ok = case ok of {}
 
--- | 'coSubst' on the equation coercions of a construction.
-eqArgsSubst ::
+-- | Substitution on the arguments of a construction.
+slotsOkSubst ::
     forall h.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) ->
-    foreach (kos :: List Co) (eqs :: List Eqn) (env :: List Ty) ->
+    foreach (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) ->
     SubstAt sig c g g' k0 e0 h ->
-    EqArgs sig g kos eqs env ->
-    EqArgs sig g' (substCos c (cohRepl k0 e0) kos) eqs (substTys c (cohRepl k0 e0) env)
-eqArgsSubst _ _ _ _ _ _ [] [] _ _ EqArgsNil = EqArgsNil
-eqArgsSubst sig c g g' k0 e0 (k : kos) (MkEqn l rt : eqs) env sub (EqArgsCons dk dks) =
+    SlotsOk sig g slots xs kos es env ->
+    SlotsOk sig g' slots (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es) (substTys c (cohRepl k0 e0) env)
+slotsOkSubst _ _ _ _ _ _ [] [] [] [] _ _ SlotsNil = SlotsNil
+slotsOkSubst _ _ _ _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
+slotsOkSubst _ _ _ _ _ _ [] [] (_ : _) _ _ _ ok = case ok of {}
+slotsOkSubst _ _ _ _ _ _ [] [] [] (_ : _) _ _ ok = case ok of {}
+slotsOkSubst sig c g g' k0 e0 (s0 : slots) xs kos es env sub ok = case s0 of
+    SEx k0' -> slotsSubstEx sig c g g' k0 e0 k0' slots xs kos es env sub ok
+    SEq (MkEqn l0 rt0) -> slotsSubstEq sig c g g' k0 e0 l0 rt0 slots xs kos es env sub ok
+    SField f0 -> slotsSubstField sig c g g' k0 e0 f0 slots xs kos es env sub ok
+
+-- | 'slotsOkSubst' at an existential slot.
+slotsSubstEx ::
+    forall h.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) ->
+    foreach (k :: Kind) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) ->
+    SubstAt sig c g g' k0 e0 h ->
+    SlotsOk sig g (SEx k : slots) xs kos es env ->
+    SlotsOk sig g' (SEx k : slots) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es) (substTys c (cohRepl k0 e0) env)
+slotsSubstEx sig c g g' k0 e0 _ slots (x : xs) kos es env sub (SlotsEx kx rest) =
+    case substTysSnoc c (cohRepl k0 e0) env x of
+        Refl -> SlotsEx (kindSubst sig c g g' k0 e0 x sub kx) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (snocTy env x) sub rest)
+
+-- | 'slotsOkSubst' at an equation slot.
+slotsSubstEq ::
+    forall h.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) ->
+    foreach (l :: Ty) (rt :: Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) ->
+    SubstAt sig c g g' k0 e0 h ->
+    SlotsOk sig g (SEq (MkEqn l rt) : slots) xs kos es env ->
+    SlotsOk sig g' (SEq (MkEqn l rt) : slots) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es) (substTys c (cohRepl k0 e0) env)
+slotsSubstEq sig c g g' k0 e0 l rt slots xs (k : kos) es env sub (SlotsEq dk rest) =
     case substParamsU c (cohRepl k0 e0) env l of
         Refl -> case substParamsU c (cohRepl k0 e0) env rt of
-            Refl -> EqArgsCons (coSubst sig c g g' k0 e0 k sub dk) (eqArgsSubst sig c g g' k0 e0 kos eqs env sub dks)
-eqArgsSubst _ _ _ _ _ _ [] (_ : _) _ _ deq = case deq of {}
-eqArgsSubst _ _ _ _ _ _ (_ : _) [] _ _ deq = case deq of {}
+            Refl -> SlotsEq (coSubst sig c g g' k0 e0 k sub dk) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
+
+-- | 'slotsOkSubst' at a field slot.
+slotsSubstField ::
+    forall h.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) ->
+    foreach (f :: Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) ->
+    SubstAt sig c g g' k0 e0 h ->
+    SlotsOk sig g (SField f : slots) xs kos es env ->
+    SlotsOk sig g' (SField f : slots) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es) (substTys c (cohRepl k0 e0) env)
+slotsSubstField sig c g g' k0 e0 f slots xs kos (e : es) env sub (SlotsField de rest) =
+    case substParamsU c (cohRepl k0 e0) env f of
+        Refl -> SlotsField (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
 
 -- | A substitution keeps two types with different heads apart.
 apartSubst :: foreach (c :: Nat) (s :: Repl) -> Apart t1 t2 -> Apart (substTy c s t1) (substTy c s t2)

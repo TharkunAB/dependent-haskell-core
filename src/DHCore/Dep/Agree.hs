@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- A dependent case must list every constructor, also the ones that the types
 -- exclude, and GHC warns about these alternatives.
@@ -22,7 +23,8 @@ module DHCore.Dep.Agree (
     closedCon (..),
 ) where
 
-import DHCore.Dep.Sig (FoField (..), FoFields (..))
+import DHCore.Dep.Context (reflectFieldsOk)
+import DHCore.Dep.Sig (FoField (..), FoFields (..), slotOrder)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Kind (Type)
@@ -145,7 +147,7 @@ agreeTranss (AgCons a as) (AgCons b bs) = AgCons (agreeTrans a b) (agreeTranss a
 -- | The type form of a typed expression is an index form.
 reflectIdx :: foreach (e :: Expr) -> HasType sig g e a -> IdxForm (reflect e)
 reflectIdx (EVar _) _ = IxVar
-reflectIdx (ECon d i ts xs kos es) (TyCon _ _ _ _ _ args) = reflectIdxCon d i ts xs kos es args
+reflectIdx (ECon d i ts ord xs kos es) (TyCon _ _ _ slotsOk) = reflectIdxCon d i ts ord xs kos es slotsOk Refl
 reflectIdx (ELam _ _) _ = IxTm
 reflectIdx (ELamR _ _) _ = IxTm
 reflectIdx (EApp _ _) _ = IxTm
@@ -163,18 +165,20 @@ reflectIdx (EAbsurd _ _) _ = IxTm
 
 -- | 'reflectIdx' for a constructor.
 reflectIdxCon ::
-    foreach (d :: Nat) (i :: Nat) (ts :: List Ty) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
-    ArgsOk sig g es fs ->
-    IdxForm (reflectCon d i ts xs kos es)
-reflectIdxCon _ _ [] [] [] es args = IxPro (reflectIdxs es args)
-reflectIdxCon _ _ (_ : _) _ _ _ _ = IxTm
-reflectIdxCon _ _ [] (_ : _) _ _ _ = IxTm
-reflectIdxCon _ _ [] [] (_ : _) _ _ = IxTm
+    foreach (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    SlotsOk sig g slots xs kos es ts ->
+    ord :~: slotOrder slots ->
+    IdxForm (reflectCon d i ts ord xs kos es)
+reflectIdxCon _ _ [] ord [] [] es ok eq = case reflectFieldsOk ord es ok eq of
+    Refl -> IxPro (reflectIdxSlots es ok)
+reflectIdxCon _ _ (_ : _) _ _ _ _ _ _ = IxTm
+reflectIdxCon _ _ [] _ (_ : _) _ _ _ _ = IxTm
+reflectIdxCon _ _ [] _ [] (_ : _) _ _ _ = IxTm
 
--- | 'reflectIdx' on the fields of a constructor.
-reflectIdxs :: foreach (es :: List Expr) -> ArgsOk sig g es fs -> IdxForms (reflects es)
-reflectIdxs [] ArgsNil = IxNil
-reflectIdxs (e : es) (ArgsCons d ds) = IxCons (reflectIdx e d) (reflectIdxs es ds)
+-- | 'reflectIdx' on the fields of a vanilla constructor.
+reflectIdxSlots :: foreach (es :: List Expr) -> SlotsOk sig g slots [] [] es env -> IdxForms (reflects es)
+reflectIdxSlots [] SlotsNil = IxNil
+reflectIdxSlots (e : es) (SlotsField d ds) = IxCons (reflectIdx e d) (reflectIdxSlots es ds)
 
 -- | The two types of a closed coercion agree. See Note [Agreement of closed coercions].
 closedAgree :: foreach (co :: Co) -> CoHas sig [] co t1 t2 -> Agree t1 t2

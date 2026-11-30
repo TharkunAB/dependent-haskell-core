@@ -24,7 +24,7 @@ CTORS = {
         ('CoField', [('N', 0), ('N', 0), ('Tys', 0), ('Co', 0)]), ('CoCall', [('E', 0), ('Cos', 0)])],
  'E': [('ELam', [('Ty', 0), ('E', 1)]), ('ELamR', [('Ty', 0), ('E', 1)]), ('EApp', [('E', 0), ('E', 0)]), ('ETLam', [('K', 0), ('E', 1)]),
        ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('ECoApp', [('E', 0), ('Co', 0)]),
-       ('ECast', [('E', 0), ('Co', 0)]), ('ECon', [('N', 0), ('N', 0), ('Tys', 0), ('Tys', 0), ('Cos', 0), ('Es', 0)]), ('ECase', [('E', 0), ('Ty', 0), ('Es', 0)]),
+       ('ECast', [('E', 0), ('Co', 0)]), ('ECon', [('N', 0), ('N', 0), ('Tys', 0), ('Tags', 0), ('Tys', 0), ('Cos', 0), ('Es', 0)]), ('ECase', [('E', 0), ('Ty', 0), ('Es', 0)]),
        ('ECaseR', [('Ty', 0), ('E', 0), ('Co', 0), ('Ty', 0), ('Es', 0)]), ('ELet', [('Ty', 0), ('E', 0), ('E', 1)]), ('EFix', [('Ty', 0), ('E', 1)]),
        ('ETy', [('Ty', 0)]), ('EAbsurd', [('Ty', 0), ('Co', 0)])],
 }
@@ -182,7 +182,7 @@ for sort in ALL:
             args = []; prem = []
             for k, (fs, b) in enumerate(fields):
                 v = f"a{k}"; args.append(v)
-                if fs in ('N', 'K'): continue
+                if fs in ('N', 'K', 'Tags'): continue
                 prem.append(f"Fresh{fs} {'(Succ x)' if b else 'x'} {v}")
             pat = f"({ctor} {' '.join(args)})" if args else ctor
             out.append(f"    {PFX[sort]}{ctor} :: " + " -> ".join(prem + [f"{J} x {pat}"]))
@@ -199,7 +199,7 @@ def eqs(lemma, sort, rhs_of, head, varcase):
         for ctor, fields in CTORS[sort]:
             pnames = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K'): continue
+                if fs in ('N', 'K', 'Tags'): continue
                 p = f"p{k}"; pnames.append(p); calls.append(rhs_of(fs, b, p))
             pat = f"({PFX[sort]}{ctor} {' '.join(pnames)})" if pnames else f"{PFX[sort]}{ctor}"
             res.append(f"{lemma}{sort} {head} {pat} = " + (f"{PFX[sort]}{ctor} " + " ".join(f"({c})" for c in calls) if calls else f"{PFX[sort]}{ctor}"))
@@ -230,7 +230,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             pnames = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K'): continue
+                if fs in ('N', 'K', 'Tags'): continue
                 p = f"p{k}"; pnames.append(p)
                 calls.append(f"freshIndep{fs} @{'(shiftRepl Zero s)' if b else 's'} @{chr(40)+'shiftRepl Zero s'+chr(39)+chr(41) if b else 's'+chr(39)} {p}")
             pat = f"({PFX[sort]}{ctor} {' '.join(pnames)})" if pnames else f"{PFX[sort]}{ctor}"
@@ -259,7 +259,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             args = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K'):
+                if fs in ('N', 'K', 'Tags'):
                     args.append('_'); continue
                 v = f"a{k}"; args.append(v)
                 calls.append(f"freshShifted{fs} {'(Succ c)' if b else 'c'} {v}")
@@ -281,7 +281,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             args = []; pn = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K'):
+                if fs in ('N', 'K', 'Tags'):
                     args.append('_'); continue
                 v = f"a{k}"; args.append(v); pn.append(f"p{k}")
                 if b:
@@ -312,7 +312,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             args = []; calls = []; ps = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K'):
+                if fs in ('N', 'K', 'Tags'):
                     args.append('_'); continue
                 args.append(f"a{k}"); ps.append(f"p{k}")
                 calls.append((f"freshDec{fs} {'(Succ x)' if b else 'x'} a{k}", f"p{k}"))
@@ -334,6 +334,7 @@ table of the constructors.
 -}
 module DHCore.Dep.Eq (
     eqKind,
+    eqTags,
     eqTy,
     eqTys,
     eqCo,
@@ -355,6 +356,23 @@ eqKind (KIdx d1) (KIdx d2) = case decEqNat d1 d2 of
     Yes Refl -> Just Refl
     No _ -> Nothing
 eqKind _ _ = Nothing
+
+-- | Syntactic equality of slot tags.
+eqTag :: foreach (a :: SlotTag) (b :: SlotTag) -> Maybe (a :~: b)
+eqTag TagTy TagTy = Just Refl
+eqTag TagCo TagCo = Just Refl
+eqTag TagTm TagTm = Just Refl
+eqTag _ _ = Nothing
+
+-- | Syntactic equality of slot tag lists.
+eqTags :: foreach (a :: List SlotTag) (b :: List SlotTag) -> Maybe (a :~: b)
+eqTags [] [] = Just Refl
+eqTags (a : as) (b : bs) = case eqTag a b of
+    Just Refl -> case eqTags as bs of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTags _ _ = Nothing
 
 """
 def eq_module():
