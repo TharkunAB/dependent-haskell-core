@@ -94,10 +94,10 @@ deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) 
   exit 1
 }
 echo "$deptele"
-if grep -q "^3 checked, 0 failed, 0 outside the subset" <<<"$deptele"; then
+if grep -q "^7 checked, 0 failed, 0 outside the subset" <<<"$deptele"; then
   echo "PASS DepTele.hs"
 else
-  echo "FAIL DepTele.hs: expected 3 bindings in the subset at -O0"
+  echo "FAIL DepTele.hs: expected 7 bindings in the subset at -O0"
   exit 1
 fi
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="

@@ -9,6 +9,8 @@ module DepTele where
 
 data Nat = Z | S Nat
 
+data Tag (n :: Nat) = MkTag Bool
+
 data Cmp (n :: Nat) where
     MkLt :: foreach (z :: Nat) -> (n ~ S z) => Bool -> Cmp n
 
@@ -20,3 +22,18 @@ unLt (MkLt _ b) = b
 
 oneB :: Bool
 oneB = unLt mkOne
+
+{- | A dependent record: the second field has the index of the retained
+first field.
+-}
+data Sigma where
+    MkSigma :: foreach (n :: Nat) -> Tag n -> Sigma
+
+pairOne :: Sigma
+pairOne = MkSigma (S Z) (MkTag True)
+
+pairTag :: Sigma -> Bool
+pairTag (MkSigma _ (MkTag b)) = b
+
+pairB :: Bool
+pairB = pairTag pairOne

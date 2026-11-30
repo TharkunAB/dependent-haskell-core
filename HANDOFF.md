@@ -44,6 +44,9 @@ fork (`802864c67f`, `_build/current`). The last green results are:
 Telescope checkpoint 2 is done (89/89 tests, full `check.sh` green on
 flip 6, pushed at `8663c63`).
 
+**Slice 4, step 2: a dependent record
+(`Sigma`) through the importer (in DepTele.hs, 7 bindings checked), full check.sh green.**
+
 **Slice 4, step 1: done (full `check.sh` green, including the new
 `DepTele.hs`).** The importer reads a retained constructor's telescope
 from `dataConRepArgBinders` and `dataConTeleBndrs` (`trSlots` in
