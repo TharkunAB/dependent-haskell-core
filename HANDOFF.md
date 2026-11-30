@@ -2,13 +2,13 @@
 
 ## State
 
-The branch `main` builds, and `scripts/check.sh` is green on flip 6 of the
-fork (`802864c67f`, `_build/current`). The last green results are:
+The branch `main` builds, and `scripts/check.sh` is green on flip 7 of the
+fork (`731be1e30c`, `_build/current`). The last green results are:
 
 - 89/89 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
-- the dependent importer on `DepTag.hs`, `DepLazy.hs`, `DepVec.hs`, `DepPlus.hs` and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs`;
+- the dependent importer on `DepTag.hs`, `DepLazy.hs`, `DepVec.hs`, `DepPlus.hs`, `DepTele.hs` and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
 - the negative controls.
 
 - **Plain kernel** (`src/DHCore/*.hs`): System F with algebraic datatypes, `case`, `let` and `fix`. It has:
@@ -41,40 +41,25 @@ fork (`802864c67f`, `_build/current`). The last green results are:
 
 ## Next, in the order of PLAN.md
 
-Telescope checkpoint 2 is done (89/89 tests, full `check.sh` green on
-flip 6, pushed at `8663c63`).
+Telescope checkpoint 2 is done (89/89 tests, full `check.sh` green,
+pushed at `8663c63`), and slice 4 has five importer steps on top of it
+(each green and pushed): the importer reads a retained constructor's
+telescope in source order (`trSlots`), a dependent record (`Sigma`)
+checks, a visibility-only `DepFunCo` becomes `CoRefl`, missing and
+DEFAULT alternatives of an interleaved constructor expand, and
+applications go through the telescope (`trConAppTele`). One compiler
+finding is closed by flip 7 as a checked API (FINDINGS.md, 20:36 and
+22:03 entries). Open limits: existentials in a retained telescope, a
+partial retained application as a binding (dictionary-form equation
+arguments), and the slice-4 forms that need a kernel decision.
 
-**Slice 4, step 5: applications of a retained constructor go through the telescope (`trConAppTele`), and an equality constraint arrow in a type becomes `TCoArr`; full check.sh green. A partial retained application as a binding still needs the dictionary form of its equation arguments (outside the subset).
-
-**Slice 4, step 4: slot-driven expansions for missing and DEFAULT alternatives of an interleaved constructor; full check.sh green (DepTele 11/12 (plain/omit), the omitted interleaved alternative included in the omit mode). GHC keeps a patError alternative there, so the plain mode reports that binding outside the subset.
-
-**Slice 4, step 3: a visibility-only
-`DepFunCo` in the importer becomes `CoRefl` when its two ends
-translate to the same kernel `TPi`; full check.sh green (`tagHidden` moved to DepTele.hs, 9 bindings).**
-
-**Slice 4, step 2: a dependent record
-(`Sigma`) through the importer (in DepTele.hs, 7 bindings checked), full check.sh green.**
-
-**Slice 4, step 1: done (full `check.sh` green, including the new
-`DepTele.hs`).** The importer reads a retained constructor's telescope
-from `dataConRepArgBinders` and `dataConTeleBndrs` (`trSlots` in
-`importer/DHCore/DepImport.hs`):
-a retained field is an `SRField`, a telescope coercion is an `SEq` at
-its recorded field position, and the result equations come last.
-Worker and wrapper arguments are consumed in telescope order
-(`takeSlotArgs`), alternatives bind in telescope order (`ELamR` at a
-retained field), and `importer/examples/DepTele.hs` (the `MkLt`
-shape) checks at -O0 and is wired into `scripts/check.sh`. Ordinary
-constructors keep the grouped translation. Limits of this step: no
-existentials in a retained telescope, no partial application of a
-retained constructor, and no missing or `DEFAULT` alternative of an
-interleaved constructor. One compiler finding came out of it
-(FINDINGS.md, 2026-11-30 20:36): `dataConInstOrigArgTys` panics on a
-retained telescope. Next in slice 4: the rest of the dependent forms
-(PLAN.md); retained constructor fields (`Sigma`) build on the same
-positions.
-
-Then slice 4 (the other dependent forms), and slice 5 (newtypes and representational coercions). The optional switch to scope-indexed syntax is described at the end of PLAN.md. Record new ideas as future work in PLAN.md.
+**Slice 5 is next, and its first move is a design question.** PLAN.md
+("Slice 5") has checkpoints and the open decision (how the role of a
+coercion is tracked); FINDINGS.md has the open QUESTIONs. Do not
+change a typing rule for slice 5, or for the open slice-4 forms
+(`TermAppTy` with a variable head, `ExistsTy`, matchability), until
+the coordinator answers. The optional switch to scope-indexed syntax
+is described at the end of PLAN.md.
 
 ## How to run
 

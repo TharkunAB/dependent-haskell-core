@@ -737,9 +737,15 @@ telescope order. Both follow the tags of the construction.
 ## Slice 4: the other dependent forms
 
 * `TermAppTy`: an opaque call of a retained function variable in a type,
-  with `TermAppCo`. No evaluation and no injectivity.
+  with `TermAppCo`. No evaluation and no injectivity. Open: the kernel
+  `TPi` binds only index types today (FINDINGS.md, QUESTION of
+  2026-11-30 21:06).
 * Retained constructor fields (dependent records such as `Sigma`).
+  Status: done (telescope checkpoint 2 in the kernel, `DepTele.hs`
+  through the importer).
 * `DepFunTy` visibility casts, `DepFunCo`, `ExistsTy`, and matchability.
+  Status: a visibility-only `DepFunCo` is done in the importer; the
+  rest is open.
 
 ## Slice 5: newtypes and representational coercions
 
@@ -748,6 +754,41 @@ telescope order. Both follow the tags of the construction.
   lemma, and consistency with fuel for recursive newtypes).
 * Phantom coercions: at -O1, GHC gives a cast through a phantom parameter
   as a phantom `UnivCo` (`tagSucc` in `importer/examples/DepPlus.hs`).
+
+Pico omits roles on purpose (thesis, section 5.1.4) and makes the
+simplifying assumption that every coercion used in a type has nominal
+role (section 4.4.3). Its candidate for more is two kinds of cast,
+nominal and representational, tracked separately. The kernel today
+has only nominal coercions: `Agree` (a function type agrees only with
+itself) and `Apart` (different promoted constructors) are nominal
+facts, and a representational coercion must never feed them. So
+slice 5 starts with a design decision, in this order of authority
+(thesis ch. 5, then System FC as in ICFP 2017 for the part Pico omits):
+
+1. Whether the role lives on the coercion judgment (one `CoHas` with
+   a role) or in a second judgment for representational coercions
+   only. A representational coercion is usable in a cast, and under
+   congruence at representational positions, but not where a nominal
+   equality is consumed (`CoNth` at an index argument, `Apart`, the
+   refinement of a retained match).
+2. How consistency goes through: the erasure unfolds a newtype
+   application to its representation, with fuel for a recursive
+   newtype, so a representational cast is joinable for the same
+   reason a step is; a nominal cast never unfolds.
+
+**Checkpoints** (after the decision):
+
+1. Newtype declarations in the signature and their well-formedness;
+   no coercion form uses them yet.
+2. The axiom coercion and its erasure: completeness with fuel,
+   agreement unchanged (nominal only).
+3. The push rules for a cast of a constructor (and of a function, if
+   Core gives one) through a newtype, with decomposition only at
+   nominal positions.
+4. Phantom coercions (`UnivCo` at phantom role), and the importer:
+   newtype declarations, `AxiomCo`/`InstCo` instances of a newtype
+   axiom, and a phantom `UnivCo`. `DepPlus.hs` at -O1 then checks
+   fully (13 of 17 today, with `Univ(phantom ...)` the only reason).
 
 ## Compiler limitations that shape the design
 
