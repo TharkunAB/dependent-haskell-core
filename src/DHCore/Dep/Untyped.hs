@@ -30,6 +30,12 @@ module DHCore.Dep.Untyped (
     shiftAppendU (..),
     substAppendU (..),
     applyAppendU (..),
+    substParamsU (..),
+    substParamsUs (..),
+    shiftParamsU (..),
+    shiftParamsUs (..),
+    substSubstParamsU (..),
+    substSubstParamsUs (..),
     substShiftU (..),
     substShiftUs (..),
     shiftShiftU (..),
@@ -184,6 +190,89 @@ substAppendU c s (_ : as) bs = case substAppendU c s as bs of
 applyAppendU :: foreach (f :: U) (as :: List U) (bs :: List U) -> applyU f (appendU as bs) :~: applyU (applyU f as) bs
 applyAppendU _ [] _ = Refl
 applyAppendU f (a : as) bs = applyAppendU (UApp f a) as bs
+
+-- | Simultaneous parameter substitution on erased terms, for newtype unfolding.
+substParamsU :: List U -> U -> U
+substParamsU us (UVar x) = nthU us x
+substParamsU us (ULam b) = ULam (substParamsU (UVar Zero : shiftUs Zero us) b)
+substParamsU us (UApp f a) = UApp (substParamsU us f) (substParamsU us a)
+substParamsU us (UCon d i as) = UCon d i (substParamsUs us as)
+substParamsU us (UNode t d as) = UNode t d (substParamsUs us as)
+substParamsU us (UBind b) = UBind (substParamsU (UVar Zero : shiftUs Zero us) b)
+substParamsU us (UCase s alts) = UCase (substParamsU us s) (substParamsUs us alts)
+substParamsU us (UCaseR s alts) = UCaseR (substParamsU us s) (substParamsUs us alts)
+substParamsU us (UFix b) = UFix (substParamsU (UVar Zero : shiftUs Zero us) b)
+
+-- | 'substParamsU' on each term of a list.
+substParamsUs :: List U -> List U -> List U
+substParamsUs _ [] = []
+substParamsUs us (a : as) = substParamsU us a : substParamsUs us as
+
+-- | A shift moves into parameter substitution on erased terms.
+shiftParamsU :: foreach (c :: Nat) (us :: List U) (u :: U) -> shiftU c (substParamsU us u) :~: substParamsU (shiftUs c us) u
+shiftParamsU c us (UVar x) = shiftNthU c us x
+shiftParamsU c us (ULam b) = case shiftShiftUs (LeZero :: Le Zero c) us of
+    Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
+        Refl -> Refl
+shiftParamsU c us (UApp f a) = case shiftParamsU c us f of
+    Refl -> case shiftParamsU c us a of
+        Refl -> Refl
+shiftParamsU c us (UCon _ _ as) = case shiftParamsUs c us as of
+    Refl -> Refl
+shiftParamsU c us (UNode _ _ as) = case shiftParamsUs c us as of
+    Refl -> Refl
+shiftParamsU c us (UBind b) = case shiftShiftUs (LeZero :: Le Zero c) us of
+    Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
+        Refl -> Refl
+shiftParamsU c us (UCase s alts) = case shiftParamsU c us s of
+    Refl -> case shiftParamsUs c us alts of
+        Refl -> Refl
+shiftParamsU c us (UCaseR s alts) = case shiftParamsU c us s of
+    Refl -> case shiftParamsUs c us alts of
+        Refl -> Refl
+shiftParamsU c us (UFix b) = case shiftShiftUs (LeZero :: Le Zero c) us of
+    Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
+        Refl -> Refl
+
+-- | 'shiftParamsU' on each term of a list.
+shiftParamsUs :: foreach (c :: Nat) (us :: List U) (as :: List U) -> shiftUs c (substParamsUs us as) :~: substParamsUs (shiftUs c us) as
+shiftParamsUs _ _ [] = Refl
+shiftParamsUs c us (a : as) = case shiftParamsU c us a of
+    Refl -> case shiftParamsUs c us as of
+        Refl -> Refl
+
+-- | A substitution moves into parameter substitution on erased terms.
+substSubstParamsU :: foreach (c :: Nat) (s :: U) (us :: List U) (u :: U) -> substU c s (substParamsU us u) :~: substParamsU (substUs c s us) u
+substSubstParamsU c s us (UVar x) = substNthU c s us x
+substSubstParamsU c s us (ULam b) = case shiftSubstUs Zero c LeZero s us of
+    Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
+        Refl -> Refl
+substSubstParamsU c s us (UApp f a) = case substSubstParamsU c s us f of
+    Refl -> case substSubstParamsU c s us a of
+        Refl -> Refl
+substSubstParamsU c s us (UCon _ _ as) = case substSubstParamsUs c s us as of
+    Refl -> Refl
+substSubstParamsU c s us (UNode _ _ as) = case substSubstParamsUs c s us as of
+    Refl -> Refl
+substSubstParamsU c s us (UBind b) = case shiftSubstUs Zero c LeZero s us of
+    Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
+        Refl -> Refl
+substSubstParamsU c s us (UCase s0 alts) = case substSubstParamsU c s us s0 of
+    Refl -> case substSubstParamsUs c s us alts of
+        Refl -> Refl
+substSubstParamsU c s us (UCaseR s0 alts) = case substSubstParamsU c s us s0 of
+    Refl -> case substSubstParamsUs c s us alts of
+        Refl -> Refl
+substSubstParamsU c s us (UFix b) = case shiftSubstUs Zero c LeZero s us of
+    Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
+        Refl -> Refl
+
+-- | 'substSubstParamsU' on each term of a list.
+substSubstParamsUs :: foreach (c :: Nat) (s :: U) (us :: List U) (as :: List U) -> substUs c s (substParamsUs us as) :~: substParamsUs (substUs c s us) as
+substSubstParamsUs _ _ _ [] = Refl
+substSubstParamsUs c s us (a : as) = case substSubstParamsU c s us a of
+    Refl -> case substSubstParamsUs c s us as of
+        Refl -> Refl
 
 -- | A substitution at a fresh variable cancels a shift.
 substShiftU :: foreach (c :: Nat) (s :: U) (t :: U) -> substU c s (shiftU c t) :~: t

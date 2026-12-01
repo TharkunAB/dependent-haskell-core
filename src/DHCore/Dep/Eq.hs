@@ -14,6 +14,9 @@ module DHCore.Dep.Eq (
     eqTys,
     eqCo,
     eqCos,
+    eqRCo,
+    eqRArg,
+    eqRArgs,
     eqE,
     eqEs,
 ) where
@@ -170,6 +173,88 @@ eqCos (a : as) (b : bs) = case eqCo a b of
         Nothing -> Nothing
     Nothing -> Nothing
 eqCos _ _ = Nothing
+
+-- | 'eqTy' for RCo.
+eqRCo :: foreach (a :: RCo) (b :: RCo) -> Maybe (a :~: b)
+eqRCo (RCoRefl a0) (RCoRefl b0) = case eqTy a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRCo (RCoSym a0) (RCoSym b0) = case eqRCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRCo (RCoTrans a0 a1) (RCoTrans b0 b1) = case eqRCo a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRCo (RCoSub a0) (RCoSub b0) = case eqCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRCo (RCoNew a0 a1) (RCoNew b0 b1) = case decEqNat a0 b0 of
+    Yes Refl -> case eqTys a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    No _ -> Nothing
+eqRCo (RCoArr a0 a1) (RCoArr b0 b1) = case eqRCo a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRCo (RCoAll a0 a1) (RCoAll b0 b1) = case eqKind a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRCo (RCoPi a0 a1) (RCoPi b0 b1) = case eqTy a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRCo (RCoCon a0 a1) (RCoCon b0 b1) = case decEqNat a0 b0 of
+    Yes Refl -> case eqRArgs a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    No _ -> Nothing
+eqRCo (RCoDom a0) (RCoDom b0) = case eqRCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRCo (RCoCod a0) (RCoCod b0) = case eqRCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRCo (RCoInst a0 a1) (RCoInst b0 b1) = case eqRCo a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRCo (RCoPiDom a0) (RCoPiDom b0) = case eqRCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRCo _ _ = Nothing
+
+-- | 'eqTy' for RArg.
+eqRArg :: foreach (a :: RArg) (b :: RArg) -> Maybe (a :~: b)
+eqRArg (RANom a0) (RANom b0) = case eqCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRArg (RARep a0) (RARep b0) = case eqRCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRArg (RAPhant a0 a1) (RAPhant b0 b1) = case eqTy a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRArg _ _ = Nothing
+
+-- | 'eqTy' for List RArg.
+eqRArgs :: foreach (a :: List RArg) (b :: List RArg) -> Maybe (a :~: b)
+eqRArgs [] [] = Just Refl
+eqRArgs (a : as) (b : bs) = case eqRArg a b of
+    Just Refl -> case eqRArgs as bs of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRArgs _ _ = Nothing
 
 -- | 'eqTy' for Expr.
 eqE :: foreach (a :: Expr) (b :: Expr) -> Maybe (a :~: b)

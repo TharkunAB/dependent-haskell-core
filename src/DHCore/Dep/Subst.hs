@@ -21,6 +21,8 @@ module DHCore.Dep.Subst (
     under (..),
     kindSubst (..),
     coSubst (..),
+    rcoSubst (..),
+    rcoArgsSubst (..),
     tySubst (..),
 ) where
 
@@ -507,6 +509,83 @@ coArgsSubst ::
 coArgsSubst _ _ _ _ _ _ [] _ CoArgsNil = CoArgsNil
 coArgsSubst sig c g g' k0 e0 (co : kos) sub (CoArgsCons k ks) =
     CoArgsCons (coSubst sig c g g' k0 e0 co sub k) (coArgsSubst sig c g g' k0 e0 kos sub ks)
+
+-- | Substitution for representational coercions.
+rcoSubst ::
+    forall h t1 t2.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) (rco :: RCo) ->
+    SubstAt sig c g g' k0 e0 h ->
+    RCoHas sig g rco t1 t2 ->
+    RCoHas sig g' (substRCo c (cohRepl k0 e0) rco) (substTy c (cohRepl k0 e0) t1) (substTy c (cohRepl k0 e0) t2)
+rcoSubst _ _ _ _ _ _ (RCoRefl _) _ RCRefl = RCRefl
+rcoSubst sig c g g' k0 e0 (RCoSym r) sub (RCSym d) = RCSym (rcoSubst sig c g g' k0 e0 r sub d)
+rcoSubst sig c g g' k0 e0 (RCoTrans r1 r2) sub (RCTrans d1 d2) =
+    RCTrans (rcoSubst sig c g g' k0 e0 r1 sub d1) (rcoSubst sig c g g' k0 e0 r2 sub d2)
+rcoSubst sig c g g' k0 e0 (RCoSub co) sub (RCSub d) = RCSub (coSubst sig c g g' k0 e0 co sub d)
+rcoSubst sig c g g' k0 e0 (RCoNew _ ts) sub (RCNew ld ka) = case lookupVal sig ld of
+    Got decl Refl -> case decl of
+        MkNewDecl _ rep -> case substParamsU c (cohRepl k0 e0) ts rep of
+            Refl -> RCNew ld (kargsSubst sig c g g' k0 e0 ts sub ka)
+rcoSubst sig c g g' k0 e0 (RCoArr r1 r2) sub (RCArr d1 d2) =
+    RCArr (rcoSubst sig c g g' k0 e0 r1 sub d1) (rcoSubst sig c g g' k0 e0 r2 sub d2)
+rcoSubst sig c g g' k0 e0 (RCoAll k r) sub (RCAll wk d) = case shiftCohRepl Zero k0 e0 of
+    Refl ->
+        RCAll
+            wk
+            ( rcoSubst
+                sig
+                (Succ c)
+                (EType k : g)
+                (EType k : g')
+                (shiftCo Zero k0)
+                (shiftE Zero e0)
+                r
+                (under sig c g' sub)
+                d
+            )
+rcoSubst sig c g g' k0 e0 (RCoPi a r) sub (RCPi ka d) = case shiftCohRepl Zero k0 e0 of
+    Refl ->
+        RCPi
+            (kindSubst sig c g g' k0 e0 a sub ka)
+            ( rcoSubst
+                sig
+                (Succ c)
+                (ERet a : g)
+                (ERet (substTy c (cohRepl k0 e0) a) : g')
+                (shiftCo Zero k0)
+                (shiftE Zero e0)
+                r
+                (under sig c g' sub)
+                d
+            )
+rcoSubst sig c g g' k0 e0 (RCoCon _ rargs) sub (RCCon rsig lr drs) =
+    RCCon rsig lr (rcoArgsSubst sig c g g' k0 e0 rargs sub drs)
+rcoSubst sig c g g' k0 e0 (RCoDom r) sub (RCDom d) = RCDom (rcoSubst sig c g g' k0 e0 r sub d)
+rcoSubst sig c g g' k0 e0 (RCoCod r) sub (RCCod d) = RCCod (rcoSubst sig c g g' k0 e0 r sub d)
+rcoSubst sig c g g' k0 e0 (RCoInst r t) sub (RCInst d kt) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case allBody (IsTy u1) of
+        IsTy b1 -> case allBody (IsTy u2) of
+            IsTy b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b1 of
+                Refl -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b2 of
+                    Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
+                        Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
+                            Refl -> RCInst (rcoSubst sig c g g' k0 e0 r sub d) (kindSubst sig c g g' k0 e0 t sub kt)
+rcoSubst sig c g g' k0 e0 (RCoPiDom r) sub (RCPiDom d) = RCPiDom (rcoSubst sig c g g' k0 e0 r sub d)
+
+-- | 'rcoSubst' on the role-tagged arguments of 'RCoCon'.
+rcoArgsSubst ::
+    forall h rs ts1 ts2.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) (rargs :: List RArg) ->
+    SubstAt sig c g g' k0 e0 h ->
+    RCoArgs sig g rargs rs ts1 ts2 ->
+    RCoArgs sig g' (substRArgs c (cohRepl k0 e0) rargs) rs (substTys c (cohRepl k0 e0) ts1) (substTys c (cohRepl k0 e0) ts2)
+rcoArgsSubst _ _ _ _ _ _ [] _ RCoArgsNil = RCoArgsNil
+rcoArgsSubst sig c g g' k0 e0 (RANom co : rargs) sub (RCoArgsNom d rest) =
+    RCoArgsNom (coSubst sig c g g' k0 e0 co sub d) (rcoArgsSubst sig c g g' k0 e0 rargs sub rest)
+rcoArgsSubst sig c g g' k0 e0 (RARep r : rargs) sub (RCoArgsRep d rest) =
+    RCoArgsRep (rcoSubst sig c g g' k0 e0 r sub d) (rcoArgsSubst sig c g g' k0 e0 rargs sub rest)
+rcoArgsSubst sig c g g' k0 e0 (RAPhant _ _ : rargs) sub (RCoArgsPhant rest) =
+    RCoArgsPhant (rcoArgsSubst sig c g g' k0 e0 rargs sub rest)
 
 -- | Substitution for typing.
 tySubst ::

@@ -5,7 +5,7 @@
 This tree builds, and `scripts/check.sh` is green on the current compiler
 of the fork (`79e8d2325e`, `_build/current`). The last green results are:
 
-- 111/111 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
+- 141/141 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
 - the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs`, `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`) and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
@@ -65,10 +65,29 @@ second judgment", records the decision and the thesis citations.
   can hold newtype types (`paramsKind`/`substParamsAppend` handle `KNew`).
   Added repro `repros/NestedPatternFailJoinNotCertified.hs` (factoring
   `envTysDecl`/`envTysRDecl` in `Ends.hs` keeps source tables).
-- **Next:** Slice 5, checkpoint 2 (roles, representational coercion syntax
-  and judgment, and consistency). The optional switch to scope-indexed
-  syntax is described at the end of PLAN.md. Plan it after slice 5.
-  The prerequisites in that section are met on the current compiler.
+- **Slice 5, checkpoint 2 (done):** added roles (`Role`, `RoleTable`,
+  `composeRole`, `RoleTy`/`RolesSig`), representational coercions (`RCo`,
+  `RArg`, `RCoHas`/`RCoArgs` with all 13 forms including `RCoNew`,
+  `RCoSub`, `RCoArr`, `RCoAll`, `RCoPi`, `RCoCon`, `RCoDom`, `RCoCod`,
+  `RCoInst`, `RCoPiDom`), shift/substitution lemmas, weakening, relevance,
+  and substitution preservation (`Syntax.hs`, `Sig.hs`, `Lemmas.hs`,
+  `Fresh.hs`, `Eq.hs`, `Untyped.hs`, `Typing.hs`, `Context.hs`,
+  `Weaken.hs`, `Rel.hs`, `Subst.hs`). Added `DHCore.Dep.Roles`
+  (constructive least-fixed-point role inference `inferLeastRoles` with
+  soundness and minimality proofs), fuel-free parallel newtype unfolding
+  `PNew` in `DHCore.Dep.Par`, phantom-erasing `DHCore.Dep.Erase` with
+  `eraseSubstParams`, `NomJoin` + `completeN` + `completeR` +
+  head-consistency corollaries in `DHCore.Dep.Complete`, `rcoSynth` /
+  `checkRCoClosed` in `DHCore.Dep.Check`, and 30 new role/RCo tests in
+  `test/DepTests.hs` (141/141 passing). Added 3 compiler repros:
+  `SameModuleWrapperNotCertified.hs`, `SimplifierFloatRetainedArgLint.hs`,
+  and `FloatOutBottomCoercionOrderLint.hs`.
+- **Next:** Slice 5, checkpoint 3 (`ECastR`, push rules for functions and
+  constructors, preservation, progress, evaluator, checker, and tests).
+  Then Slice 5, checkpoint 4 (importer for newtypes and phantom `UnivCo`,
+  `DepPlus.hs -O1` 17/17). The optional switch to scope-indexed syntax is
+  described at the end of PLAN.md. Plan it after slice 5. The
+  prerequisites in that section are met on the current compiler.
 
 ## How to run
 
@@ -103,7 +122,7 @@ The findings, with minimal repros, are in the findings log of the compiler sweep
 - **`-ddump-totality` reports mutual recursion as unknown**: it does not show that the lemmas terminate. Check each recursion by hand, and never write a lemma as a loop.
 - **Status of `check-repros.sh` on `79e8d2325e`:**
   - See `repros/README.md` for the full table. Of the original 20 repros, 17 print `CHANGED` (including `PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`, `TotalityVsCertification`, and `ListLitCert`) and 3 still reproduce (`TopLevelConstantIndex`, `KindPolyRetained`, `DepMatchApp`).
-  - Three new repros reproduce on `79e8d2325e`: `TotalityListIndexNonPositive.hs` (strictly positive GADTs indexed by `List`-containing datatypes are flagged non-positive, GHC-92841), `WriteTotalityUnexportedPanic.hs` (`-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` when an exported function's totality reason names an unexported helper), and `NestedPatternFailJoinNotCertified.hs` (nested multi-constructor match in column 1 with `Zero` in column 2 followed by wildcard + `Succ` desugars with a `fail` join point calling `patError` and drops its source table, GHC-83605).
+  - Six new repros reproduce on `79e8d2325e`: `TotalityListIndexNonPositive.hs` (strictly positive GADTs indexed by `List`-containing datatypes are flagged non-positive, GHC-92841), `WriteTotalityUnexportedPanic.hs` (`-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` when an exported function's totality reason names an unexported helper), `NestedPatternFailJoinNotCertified.hs` (nested multi-constructor match in column 1 with `Zero` in column 2 followed by wildcard + `Succ` desugars with a `fail` join point calling `patError` and drops its source table, GHC-83605), `SameModuleWrapperNotCertified.hs` (a non-recursive wrapper `f x y = g x y` gets no source equations in its own module even when exported with `f (..)`, GHC-83605), `SimplifierFloatRetainedArgLint.hs` (at -O2, the Simplifier floats a retained function-call argument before a case split without casting the dependent argument, failing Core Lint), and `FloatOutBottomCoercionOrderLint.hs` (at -O2, FloatOut floats a bottoming expression from under a GADT match and puts coercion binders before the retained term binder they mention, failing Core Lint with `Invalid runtime index`).
   - `-ddump-totality` over `src/DHCore/Dep`: `unknown (mutual recursion)` dropped to 0 (371 total / 529 unknown with `-fno-code`; 522 total / 378 unknown with `-fwrite-totality` before the `DHCore.Dep.Check` panic, with 35 strictly positive GADTs flagged non-positive by `kindHoldsTypes`).
 
 ## Gotchas

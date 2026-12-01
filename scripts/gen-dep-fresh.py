@@ -12,8 +12,11 @@ Usage: scripts/gen-dep-fresh.py > src/DHCore/Dep/Fresh.hs
 SORTS = {'Ty': ('shiftTy', 'substTy', 'TVar', 'substVar', 'Ty'),
          'Co': ('shiftCo', 'substCo', 'CoVar', 'substCoVar', 'Co'),
          'E': ('shiftE', 'substE', 'EVar', 'substEVar', 'Expr')}
+NOVAR_SORTS = {'RCo': ('shiftRCo', 'substRCo', 'RCo'),
+               'RArg': ('shiftRArg', 'substRArg', 'RArg')}
 LISTS = {'Tys': ('Ty', 'shiftTys', 'substTys', 'List Ty'),
          'Cos': ('Co', 'shiftCos', 'substCos', 'List Co'),
+         'RArgs': ('RArg', 'shiftRArgs', 'substRArgs', 'List RArg'),
          'Es': ('E', 'shiftEs', 'substEs', 'List Expr')}
 CTORS = {
  'Ty': [('TArr', [('Ty', 0), ('Ty', 0)]), ('TAll', [('K', 0), ('Ty', 1)]), ('TPi', [('Ty', 0), ('Ty', 1)]),
@@ -22,18 +25,25 @@ CTORS = {
  'Co': [('CoRefl', [('Ty', 0)]), ('CoSym', [('Co', 0)]), ('CoTrans', [('Co', 0), ('Co', 0)]), ('CoCon', [('N', 0), ('Cos', 0)]),
         ('CoPro', [('N', 0), ('N', 0), ('Cos', 0)]), ('CoStep', [('E', 0), ('E', 0)]), ('CoNth', [('N', 0), ('Co', 0)]),
         ('CoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('Co', 0)]), ('CoCall', [('E', 0), ('Cos', 0)])],
+ 'RCo': [('RCoRefl', [('Ty', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
+         ('RCoSub', [('Co', 0)]), ('RCoNew', [('N', 0), ('Tys', 0)]), ('RCoArr', [('RCo', 0), ('RCo', 0)]),
+         ('RCoAll', [('K', 0), ('RCo', 1)]), ('RCoPi', [('Ty', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
+         ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]), ('RCoInst', [('RCo', 0), ('Ty', 0)]),
+         ('RCoPiDom', [('RCo', 0)])],
+ 'RArg': [('RANom', [('Co', 0)]), ('RARep', [('RCo', 0)]), ('RAPhant', [('Ty', 0), ('Ty', 0)])],
  'E': [('ELam', [('Ty', 0), ('E', 1)]), ('ELamR', [('Ty', 0), ('E', 1)]), ('EApp', [('E', 0), ('E', 0)]), ('ETLam', [('K', 0), ('E', 1)]),
        ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('ECoApp', [('E', 0), ('Co', 0)]),
        ('ECast', [('E', 0), ('Co', 0)]), ('ECon', [('N', 0), ('N', 0), ('Tys', 0), ('Tags', 0), ('Tys', 0), ('Cos', 0), ('Es', 0)]), ('ECase', [('E', 0), ('Ty', 0), ('Es', 0)]),
        ('ECaseR', [('Ty', 0), ('E', 0), ('Co', 0), ('Ty', 0), ('Es', 0)]), ('ELet', [('Ty', 0), ('E', 0), ('E', 1)]), ('EFix', [('Ty', 0), ('E', 1)]),
        ('ETy', [('Ty', 0)]), ('EAbsurd', [('Ty', 0), ('Co', 0)])],
 }
-ALL = ['Ty', 'Tys', 'Co', 'Cos', 'E', 'Es']
-TYPE = {'Ty': 'Ty', 'Co': 'Co', 'E': 'Expr', 'Tys': 'List Ty', 'Cos': 'List Co', 'Es': 'List Expr'}
+ALL = ['Ty', 'Tys', 'Co', 'Cos', 'RCo', 'RArg', 'RArgs', 'E', 'Es']
+TYPE = {'Ty': 'Ty', 'Co': 'Co', 'RCo': 'RCo', 'RArg': 'RArg', 'E': 'Expr', 'Tys': 'List Ty', 'Cos': 'List Co', 'RArgs': 'List RArg', 'Es': 'List Expr'}
 def fn(sort, op):
     if sort in SORTS: return SORTS[sort][0 if op == 'shift' else 1]
+    if sort in NOVAR_SORTS: return NOVAR_SORTS[sort][0 if op == 'shift' else 1]
     return LISTS[sort][1 if op == 'shift' else 2]
-PFX = {'Ty': 'FTy', 'Co': 'FCo', 'E': 'FE'}
+PFX = {'Ty': 'FTy', 'Co': 'FCo', 'RCo': 'FRCo', 'RArg': 'FRArg', 'E': 'FE'}
 HEADER = r"""{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
@@ -175,9 +185,10 @@ for sort in ALL:
     out.append(f"-- | {'@Fresh'+sort+' x t@: the variable @x@ does not occur free in @t@.' if sort=='Ty' else 'See '+chr(39)+'FreshTy'+chr(39)+'.'}")
     out.append(f"type {J} :: Nat -> {TYPE[sort]} -> Type")
     out.append(f"data {J} x t where")
-    if sort in SORTS:
-        V = SORTS[sort][2]
-        out.append(f"    {PFX[sort]}Var :: Neq x y -> {J} x ({V} y)")
+    if sort in SORTS or sort in NOVAR_SORTS:
+        if sort in SORTS:
+            V = SORTS[sort][2]
+            out.append(f"    {PFX[sort]}Var :: Neq x y -> {J} x ({V} y)")
         for ctor, fields in CTORS[sort]:
             args = []; prem = []
             for k, (fs, b) in enumerate(fields):
@@ -194,8 +205,9 @@ for sort in ALL:
 def eqs(lemma, sort, rhs_of, head, varcase):
     """Generate the equations of a derivation-directed lemma."""
     res = []
-    if sort in SORTS:
-        res.append(varcase)
+    if sort in SORTS or sort in NOVAR_SORTS:
+        if sort in SORTS:
+            res.append(varcase)
         for ctor, fields in CTORS[sort]:
             pnames = []; calls = []
             for k, (fs, b) in enumerate(fields):
@@ -224,9 +236,9 @@ for sort in ALL:
     out.append(f"-- | {'A substitution at a fresh variable does not depend on the replacements.' if sort=='Ty' else chr(39)+'freshIndepTy'+chr(39)+' for '+X+'.'}")
     out.append(f"freshIndep{sort} :: forall s s' c t. Fresh{sort} c t -> {su} c s t :~: {su} c s' t")
     lines = []
-    if sort in SORTS:
-        V = SORTS[sort][2]
-        lines.append(f"freshIndep{sort} ({PFX[sort]}Var n) = case neqThick n of\n    Thicked Refl -> Refl")
+    if sort in SORTS or sort in NOVAR_SORTS:
+        if sort in SORTS:
+            lines.append(f"freshIndep{sort} ({PFX[sort]}Var n) = case neqThick n of\n    Thicked Refl -> Refl")
         for ctor, fields in CTORS[sort]:
             pnames = []; calls = []
             for k, (fs, b) in enumerate(fields):
@@ -253,9 +265,10 @@ for sort in ALL:
     sh = fn(sort, 'shift'); X = TYPE[sort]
     out.append(f"-- | {'A shift at @c@ leaves the variable @c@ fresh.' if sort=='Ty' else chr(39)+'freshShiftedTy'+chr(39)+' for '+X+'.'}")
     out.append(f"freshShifted{sort} :: foreach (c :: Nat) (t :: {X}) -> Fresh{sort} c ({sh} c t)")
-    if sort in SORTS:
-        V = SORTS[sort][2]
-        out.append(f"freshShifted{sort} c ({V} y) = {PFX[sort]}Var (neqShifted c y)")
+    if sort in SORTS or sort in NOVAR_SORTS:
+        if sort in SORTS:
+            V = SORTS[sort][2]
+            out.append(f"freshShifted{sort} c ({V} y) = {PFX[sort]}Var (neqShifted c y)")
         for ctor, fields in CTORS[sort]:
             args = []; calls = []
             for k, (fs, b) in enumerate(fields):
@@ -275,9 +288,10 @@ for sort in ALL:
     su = fn(sort, 'subst'); X = TYPE[sort]
     out.append(f"-- | {'A substitution above @x@ with replacements that do not mention @x@ keeps @x@ fresh.' if sort=='Ty' else chr(39)+'freshSubstTy'+chr(39)+' for '+X+'.'}")
     out.append(f"freshSubst{sort} :: forall x s. foreach (c :: Nat) (t :: {X}) -> Lt x c -> FreshRepl x s -> Fresh{sort} x t -> Fresh{sort} x ({su} c s t)")
-    if sort in SORTS:
-        V = SORTS[sort][2]
-        out.append(f"freshSubst{sort} c ({V} y) lt fr ({PFX[sort]}Var n) = freshVar{sort} fr (thickNeq c y lt n)")
+    if sort in SORTS or sort in NOVAR_SORTS:
+        if sort in SORTS:
+            V = SORTS[sort][2]
+            out.append(f"freshSubst{sort} c ({V} y) lt fr ({PFX[sort]}Var n) = freshVar{sort} fr (thickNeq c y lt n)")
         for ctor, fields in CTORS[sort]:
             args = []; pn = []; calls = []
             for k, (fs, b) in enumerate(fields):
@@ -306,9 +320,10 @@ for sort in ALL:
     X = TYPE[sort]
     out.append(f"-- | {'Decide whether a variable is fresh.' if sort=='Ty' else chr(39)+'freshDecTy'+chr(39)+' for '+X+'.'}")
     out.append(f"freshDec{sort} :: foreach (x :: Nat) (t :: {X}) -> Maybe (Fresh{sort} x t)")
-    if sort in SORTS:
-        V = SORTS[sort][2]
-        out.append(f"freshDec{sort} x ({V} y) = " + nest([("neqDec x y", "n")], f"Just ({PFX[sort]}Var n)"))
+    if sort in SORTS or sort in NOVAR_SORTS:
+        if sort in SORTS:
+            V = SORTS[sort][2]
+            out.append(f"freshDec{sort} x ({V} y) = " + nest([("neqDec x y", "n")], f"Just ({PFX[sort]}Var n)"))
         for ctor, fields in CTORS[sort]:
             args = []; calls = []; ps = []
             for k, (fs, b) in enumerate(fields):
@@ -339,6 +354,9 @@ module DHCore.Dep.Eq (
     eqTys,
     eqCo,
     eqCos,
+    eqRCo,
+    eqRArg,
+    eqRArgs,
     eqE,
     eqEs,
 ) where
@@ -394,9 +412,10 @@ def eq_module():
         X = TYPE[sort]
         res.append(f"-- | {'Syntactic equality of types.' if sort=='Ty' else chr(39)+'eqTy'+chr(39)+' for '+X+'.'}")
         res.append(f"eq{sort} :: foreach (a :: {X}) (b :: {X}) -> Maybe (a :~: b)")
-        if sort in SORTS:
-            V = SORTS[sort][2]
-            res.append(f"eq{sort} ({V} x) ({V} y) = " + nest_eq([('N', 'x', 'y')]))
+        if sort in SORTS or sort in NOVAR_SORTS:
+            if sort in SORTS:
+                V = SORTS[sort][2]
+                res.append(f"eq{sort} ({V} x) ({V} y) = " + nest_eq([('N', 'x', 'y')]))
             for ctor, fields in CTORS[sort]:
                 xs = [f"a{k}" for k in range(len(fields))]; ys = [f"b{k}" for k in range(len(fields))]
                 res.append(f"eq{sort} ({ctor} {' '.join(xs)}) ({ctor} {' '.join(ys)}) = " + nest_eq([(fs, xs[k], ys[k]) for k, (fs, _) in enumerate(fields)]))

@@ -21,6 +21,8 @@ module DHCore.Dep.Weaken (
     consVal (..),
     kindWk (..),
     coWk (..),
+    rcoWk (..),
+    rcoArgsWk (..),
     tyWk (..),
 ) where
 
@@ -168,6 +170,52 @@ coArgsWk ::
     CoArgs sig g' (shiftCos c kos) (shiftTys c ts1) (shiftTys c ts2)
 coArgsWk _ _ _ [] _ CoArgsNil = CoArgsNil
 coArgsWk sig c g (co : kos) ins (CoArgsCons k ks) = CoArgsCons (coWk sig c g co ins k) (coArgsWk sig c g kos ins ks)
+
+-- | Weakening for representational coercions.
+rcoWk ::
+    forall en g' t1 t2.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (rco :: RCo) ->
+    Insert c en g g' ->
+    RCoHas sig g rco t1 t2 ->
+    RCoHas sig g' (shiftRCo c rco) (shiftTy c t1) (shiftTy c t2)
+rcoWk _ _ _ (RCoRefl _) _ RCRefl = RCRefl
+rcoWk sig c g (RCoSym r) ins (RCSym d) = RCSym (rcoWk sig c g r ins d)
+rcoWk sig c g (RCoTrans r1 r2) ins (RCTrans d1 d2) = RCTrans (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
+rcoWk sig c g (RCoSub co) ins (RCSub d) = RCSub (coWk sig c g co ins d)
+rcoWk sig c g (RCoNew _ ts) ins (RCNew ld ka) = case lookupVal sig ld of
+    Got decl Refl -> case decl of
+        MkNewDecl _ rep -> case shiftParamsU c ts rep of
+            Refl -> RCNew ld (kargsWk sig c g ts ins ka)
+rcoWk sig c g (RCoArr r1 r2) ins (RCArr d1 d2) = RCArr (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
+rcoWk sig c g (RCoAll k r) ins (RCAll wk d) = RCAll wk (rcoWk sig (Succ c) (EType k : g) r (InsS ins) d)
+rcoWk sig c g (RCoPi a r) ins (RCPi ka d) = RCPi (kindWk sig c g a ins ka) (rcoWk sig (Succ c) (ERet a : g) r (InsS ins) d)
+rcoWk sig c g (RCoCon _ rargs) ins (RCCon rsig lr drs) = RCCon rsig lr (rcoArgsWk sig c g rargs ins drs)
+rcoWk sig c g (RCoDom r) ins (RCDom d) = RCDom (rcoWk sig c g r ins d)
+rcoWk sig c g (RCoCod r) ins (RCCod d) = RCCod (rcoWk sig c g r ins d)
+rcoWk sig c g (RCoInst r t) ins (RCInst d kt) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case allBody (IsTy u1) of
+        IsTy b1 -> case allBody (IsTy u2) of
+            IsTy b2 -> case shiftInstTy Zero c LeZero (typeRepl t) b1 of
+                Refl -> case shiftInstTy Zero c LeZero (typeRepl t) b2 of
+                    Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (unreflect t) of
+                        Refl -> case shiftUnreflect c t of
+                            Refl -> RCInst (rcoWk sig c g r ins d) (kindWk sig c g t ins kt)
+rcoWk sig c g (RCoPiDom r) ins (RCPiDom d) = RCPiDom (rcoWk sig c g r ins d)
+
+-- | 'rcoWk' on the role-tagged arguments of 'RCoCon'.
+rcoArgsWk ::
+    forall en g' rs ts1 ts2.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (rargs :: List RArg) ->
+    Insert c en g g' ->
+    RCoArgs sig g rargs rs ts1 ts2 ->
+    RCoArgs sig g' (shiftRArgs c rargs) rs (shiftTys c ts1) (shiftTys c ts2)
+rcoArgsWk _ _ _ [] _ RCoArgsNil = RCoArgsNil
+rcoArgsWk sig c g (RANom co : rargs) ins (RCoArgsNom d rest) =
+    RCoArgsNom (coWk sig c g co ins d) (rcoArgsWk sig c g rargs ins rest)
+rcoArgsWk sig c g (RARep r : rargs) ins (RCoArgsRep d rest) =
+    RCoArgsRep (rcoWk sig c g r ins d) (rcoArgsWk sig c g rargs ins rest)
+rcoArgsWk sig c g (RAPhant _ _ : rargs) ins (RCoArgsPhant rest) =
+    RCoArgsPhant (rcoArgsWk sig c g rargs ins rest)
 
 -- | Weakening for typing.
 tyWk ::

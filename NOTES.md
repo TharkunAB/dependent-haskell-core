@@ -527,13 +527,38 @@ Pico omits roles (thesis, section 5.1.4) and assumes that every coercion
 used in a type is nominal (section 4.4.3). Its candidate is two kinds of
 cast, tracked separately. `CoHas` stays the nominal judgment, unchanged,
 so `Agree`, `Apart` and the existing proofs keep their statements. A
-representational judgment gets the newtype axiom, reflexivity, symmetry,
-transitivity, congruence at representational positions, and a cast form
-that no nominal consumer accepts: not `CoNth` at an index argument, not
-`Apart`, and not the refinement of a retained match. Erasure unfolds a
-newtype application, with fuel for a recursive newtype, so completeness
-stays the joinability argument of section 5.10. This ranks above a
-role-indexed judgment of the System FC kind for this kernel.
+representational judgment (`RCoHas`) gets the newtype axiom (`RCNew`),
+reflexivity, symmetry, transitivity, nominal lifting (`RCSub`),
+congruence under function formers (`RCArr`, `RCAll`, `RCPi`) and at type
+constructor roles (`RCCon` with `RANom`, `RARep`, `RAPhant`), arrow and
+dependent-function decomposition (`RCDom`, `RCCod`, `RCInst`, `RCPiDom`),
+and a cast form that no nominal consumer accepts: not `CoNth` at an index
+argument, not `Apart`, and not the refinement of a retained match. This
+ranks above a role-indexed judgment of the System FC kind for this
+kernel.
+
+Two metatheory choices improve on the initial sketch:
+
+* **Fuel-free confluence for recursive newtypes (`DHCore.Dep.Par`).**
+  Instead of unfolding newtypes with fuel during erasure, the parallel
+  rewrite relation `Par defs` takes the erased newtype bodies
+  (`NewDefs`) and adds one parallel unfolding rule `PNew`. The complete
+  development `dev` unfolds one layer of each newtype redex in parallel
+  without recursing into the unfolded body, so `dev` terminates
+  unconditionally even for recursive newtypes (`Rec = Rec -> Bool`,
+  `Loop a = Loop a`), satisfies the Takahashi triangle property, and
+  gives confluence with no fuel bound.
+* **Phantom erasure, `NomJoin`, and the least sound role table.**
+  `eraseTy` takes a `RoleTable` and erases phantom arguments of `TCon` to
+  a dedicated tag (tag 6) that never triggers `PNew`. Because nominal
+  `CNthCon` still decomposes phantom parameters and newtype parameters,
+  `completeN` proves `NomJoin` (combining head structure with `Join` on
+  index forms) and converts to `Join` via `njToJoin` for `RCSub`. Because
+  `RCCon` existentially packs a sound role table `RolesSig sig rt`,
+  `DHCore.Dep.Roles.inferLeastRoles` constructively infers the unique
+  least sound role table of any `WfSig sig` (bounded by total slack to
+  all-nominal) together with its soundness and minimality proofs, so
+  `completeR` handles derivations that mix arbitrary sound role tables.
 
 ## Compiler limitations and bugs
 

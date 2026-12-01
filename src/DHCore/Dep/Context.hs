@@ -18,8 +18,11 @@ module DHCore.Dep.Context (
     IsEntry (..),
     IsTy2 (..),
     IsCo (..),
+    IsRCo (..),
     IsExpr (..),
     Got (..),
+    NoCoer (..),
+    noCoerLookup (..),
     lookupVal (..),
     lookupTyVal (..),
     entryAt (..),
@@ -40,9 +43,13 @@ module DHCore.Dep.Context (
     typeOfD (..),
     coEnds (..),
     coEndsArgs (..),
+    rcoEnds (..),
+    rcoArgsEnds (..),
     fieldVal (..),
     IsTys2 (..),
+    arrDom (..),
     arrResult (..),
+    piDom (..),
     piBody (..),
     allBody (..),
     coArrBody (..),
@@ -51,6 +58,10 @@ module DHCore.Dep.Context (
     wfDeclAt (..),
     wfNewAt (..),
     wfConAt (..),
+    RolesDeclAt (..),
+    rolesDeclAt (..),
+    RolesNewAt (..),
+    rolesNewAt (..),
     IdxConsOf (..),
     idxConsOf (..),
     IdxFieldsOf (..),
@@ -111,10 +122,40 @@ type IsCo :: Co -> Type
 data IsCo k where
     IsCo :: foreach (k' :: Co) -> IsCo k'
 
+-- | A retained copy of an erased representational coercion.
+type IsRCo :: RCo -> Type
+data IsRCo r where
+    IsRCo :: foreach (r' :: RCo) -> IsRCo r'
+
 -- | A retained copy of an erased expression.
 type IsExpr :: Expr -> Type
 data IsExpr e where
     IsExpr :: foreach (e' :: Expr) -> IsExpr e'
+
+-- | A context with no coercion variable entries ('ECoer').
+type NoCoer :: List Entry -> Type
+data NoCoer g where
+    NCNil :: NoCoer []
+    NCType :: NoCoer g -> NoCoer (EType k : g)
+    NCTerm :: NoCoer g -> NoCoer (ETerm a : g)
+    NCRet :: NoCoer g -> NoCoer (ERet a : g)
+    NCTypeR :: NoCoer g -> NoCoer (ETypeR d : g)
+
+-- | A context with no 'ECoer' entries cannot satisfy a coercion lookup.
+noCoerLookup ::
+    foreach (g :: List Entry) ->
+    NoCoer g ->
+    LookupEntry g x (ECoer t1 t2) ->
+    a
+noCoerLookup [] NCNil l = case l of {}
+noCoerLookup (_ : g') (NCType nc) (EThere l') = case entryAt g' l' of
+    IsEntry (ECoer _ _) -> noCoerLookup g' nc l'
+noCoerLookup (_ : g') (NCTerm nc) (EThere l') = case entryAt g' l' of
+    IsEntry (ECoer _ _) -> noCoerLookup g' nc l'
+noCoerLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
+    IsEntry (ECoer _ _) -> noCoerLookup g' nc l'
+noCoerLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
+    IsEntry (ECoer _ _) -> noCoerLookup g' nc l'
 
 -- | A retained copy of an erased value of any type.
 type Got :: forall a. a -> Type
@@ -423,6 +464,56 @@ coEndsArgs sig g (co : kos) (CoArgsCons c cs) = case coEnds sig g co c of
     IsTy2 t1 t2 -> case coEndsArgs sig g kos cs of
         IsTys2 ts1 ts2 Refl Refl -> IsTys2 (t1 : ts1) (t2 : ts2) Refl Refl
 
+-- | The two types of a representational coercion, from its derivation.
+rcoEnds :: foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) -> RCoHas sig g rco t1 t2 -> IsTy2 t1 t2
+rcoEnds _ _ (RCoRefl t) RCRefl = IsTy2 t t
+rcoEnds sig g (RCoSym r) (RCSym d) = case rcoEnds sig g r d of
+    IsTy2 t1 t2 -> IsTy2 t2 t1
+rcoEnds sig g (RCoTrans r1 r2) (RCTrans d1 d2) = case rcoEnds sig g r1 d1 of
+    IsTy2 t1 _ -> case rcoEnds sig g r2 d2 of
+        IsTy2 _ t3 -> IsTy2 t1 t3
+rcoEnds sig g (RCoSub co) (RCSub d) = coEnds sig g co d
+rcoEnds sig _ (RCoNew d ts) (RCNew ld _) = case lookupVal sig ld of
+    Got decl Refl -> case decl of
+        MkNewDecl _ rep -> IsTy2 (TCon d ts) (substParams ts rep)
+rcoEnds sig g (RCoArr r1 r2) (RCArr d1 d2) = case rcoEnds sig g r1 d1 of
+    IsTy2 a1 a2 -> case rcoEnds sig g r2 d2 of
+        IsTy2 b1 b2 -> IsTy2 (TArr a1 b1) (TArr a2 b2)
+rcoEnds sig g (RCoAll k r) (RCAll _ d) = case rcoEnds sig (EType k : g) r d of
+    IsTy2 b1 b2 -> IsTy2 (TAll k b1) (TAll k b2)
+rcoEnds sig g (RCoPi a r) (RCPi _ d) = case rcoEnds sig (ERet a : g) r d of
+    IsTy2 b1 b2 -> IsTy2 (TPi a b1) (TPi a b2)
+rcoEnds sig g (RCoCon d rargs) (RCCon _ _ drs) = case rcoArgsEnds sig g rargs drs of
+    IsTys2 ts1 ts2 Refl Refl -> IsTy2 (TCon d ts1) (TCon d ts2)
+rcoEnds sig g (RCoDom r) (RCDom d) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case arrDom (IsTy u1) of
+        IsTy a1 -> case arrDom (IsTy u2) of
+            IsTy a2 -> IsTy2 a1 a2
+rcoEnds sig g (RCoCod r) (RCCod d) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case arrResult (IsTy u1) of
+        IsTy b1 -> case arrResult (IsTy u2) of
+            IsTy b2 -> IsTy2 b1 b2
+rcoEnds sig g (RCoInst r t) (RCInst d _) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case allBody (IsTy u1) of
+        IsTy b1 -> case allBody (IsTy u2) of
+            IsTy b2 -> IsTy2 (instTy b1 t) (instTy b2 t)
+rcoEnds sig g (RCoPiDom r) (RCPiDom d) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case piDom (IsTy u1) of
+        IsTy a1 -> case piDom (IsTy u2) of
+            IsTy a2 -> IsTy2 a1 a2
+
+-- | 'rcoEnds' on the arguments of 'RCoCon'.
+rcoArgsEnds :: foreach (sig :: Sig) (g :: List Entry) (rargs :: List RArg) -> RCoArgs sig g rargs rs ts1 ts2 -> IsTys2 ts1 ts2
+rcoArgsEnds _ _ [] RCoArgsNil = IsTys2 [] [] Refl Refl
+rcoArgsEnds sig g (RANom co : rargs) (RCoArgsNom c rest) = case coEnds sig g co c of
+    IsTy2 t1 t2 -> case rcoArgsEnds sig g rargs rest of
+        IsTys2 ts1 ts2 Refl Refl -> IsTys2 (t1 : ts1) (t2 : ts2) Refl Refl
+rcoArgsEnds sig g (RARep r : rargs) (RCoArgsRep d rest) = case rcoEnds sig g r d of
+    IsTy2 t1 t2 -> case rcoArgsEnds sig g rargs rest of
+        IsTys2 ts1 ts2 Refl Refl -> IsTys2 (t1 : ts1) (t2 : ts2) Refl Refl
+rcoArgsEnds sig g (RAPhant t1 t2 : rargs) (RCoArgsPhant rest) = case rcoArgsEnds sig g rargs rest of
+    IsTys2 ts1 ts2 Refl Refl -> IsTys2 (t1 : ts1) (t2 : ts2) Refl Refl
+
 -- | A slot type from the signature, as a retained value.
 fieldVal ::
     forall d ks cs j con k f.
@@ -436,6 +527,18 @@ fieldVal sig ld lc lf = case lookupVal sig ld of
         MkDecl _ cs' -> case lookupVal cs' lc of
             Got con Refl -> lookupTyVal (conSlots con) lf
 
+-- | The domain of a function type, as a retained value.
+arrDom :: forall a b. IsTy (TArr a b) -> IsTy a
+arrDom (IsTy t) = case t of
+    TArr a' _ -> IsTy a'
+    TVar x -> case (Refl :: TArr a b :~: TVar x) of {}
+    TAll k u -> case (Refl :: TArr a b :~: TAll k u) of {}
+    TPi u v -> case (Refl :: TArr a b :~: TPi u v) of {}
+    TCoArr u v w -> case (Refl :: TArr a b :~: TCoArr u v w) of {}
+    TCon d us -> case (Refl :: TArr a b :~: TCon d us) of {}
+    TPro d i us -> case (Refl :: TArr a b :~: TPro d i us) of {}
+    TTm e -> case (Refl :: TArr a b :~: TTm e) of {}
+
 -- | The result of a function type, as a retained value.
 arrResult :: forall a b. IsTy (TArr a b) -> IsTy b
 arrResult (IsTy t) = case t of
@@ -447,6 +550,18 @@ arrResult (IsTy t) = case t of
     TCon d us -> case (Refl :: TArr a b :~: TCon d us) of {}
     TPro d i us -> case (Refl :: TArr a b :~: TPro d i us) of {}
     TTm e -> case (Refl :: TArr a b :~: TTm e) of {}
+
+-- | The domain of a dependent function type, as a retained value.
+piDom :: forall a b. IsTy (TPi a b) -> IsTy a
+piDom (IsTy t) = case t of
+    TPi a' _ -> IsTy a'
+    TVar x -> case (Refl :: TPi a b :~: TVar x) of {}
+    TArr u v -> case (Refl :: TPi a b :~: TArr u v) of {}
+    TAll k u -> case (Refl :: TPi a b :~: TAll k u) of {}
+    TCoArr u v w -> case (Refl :: TPi a b :~: TCoArr u v w) of {}
+    TCon d us -> case (Refl :: TPi a b :~: TCon d us) of {}
+    TPro d i us -> case (Refl :: TPi a b :~: TPro d i us) of {}
+    TTm e -> case (Refl :: TPi a b :~: TTm e) of {}
 
 -- | The body of a dependent function type, as a retained value.
 piBody :: forall a b. IsTy (TPi a b) -> IsTy b
@@ -521,6 +636,34 @@ wfNewAt WfDeclsNil l = case l of {}
 wfNewAt (WfDeclsCons _ wd) (There l) = wfNewAt wd l
 wfNewAt (WfDeclsNew wn _) Here = wn
 wfNewAt (WfDeclsNew _ wd) (There l) = wfNewAt wd l
+
+-- | Role evidence for an algebraic datatype declaration in a role-checked signature.
+type RolesDeclAt :: RoleTable -> RoleTable -> Nat -> List Kind -> List Con -> Type
+data RolesDeclAt rt rts d ks cs where
+    RolesDeclAt :: Lookup rts d rs -> RoleLen ks rs -> RoleCons rt rs cs -> RolesDeclAt rt rts d ks cs
+
+-- | Extract role evidence for a datatype declaration.
+rolesDeclAt :: RolesOk sig rt ds rts -> Lookup ds d (MkDecl ks cs) -> RolesDeclAt rt rts d ks cs
+rolesDeclAt RolesNil l = case l of {}
+rolesDeclAt (RolesDecl rl rc _) Here = RolesDeclAt Here rl rc
+rolesDeclAt (RolesDecl _ _ rest) (There l) = case rolesDeclAt rest l of
+    RolesDeclAt lr rl rc -> RolesDeclAt (There lr) rl rc
+rolesDeclAt (RolesNew _ _ rest) (There l) = case rolesDeclAt rest l of
+    RolesDeclAt lr rl rc -> RolesDeclAt (There lr) rl rc
+
+-- | Role evidence for a newtype declaration in a role-checked signature.
+type RolesNewAt :: RoleTable -> RoleTable -> Nat -> List Kind -> Ty -> Type
+data RolesNewAt rt rts d ks rep where
+    RolesNewAt :: Lookup rts d rs -> RoleLen ks rs -> RoleTy rt rs rep RRep -> RolesNewAt rt rts d ks rep
+
+-- | Extract role evidence for a newtype declaration.
+rolesNewAt :: RolesOk sig rt ds rts -> Lookup ds d (MkNewDecl ks rep) -> RolesNewAt rt rts d ks rep
+rolesNewAt RolesNil l = case l of {}
+rolesNewAt (RolesDecl _ _ rest) (There l) = case rolesNewAt rest l of
+    RolesNewAt lr rl rrep -> RolesNewAt (There lr) rl rrep
+rolesNewAt (RolesNew rl rrep _) Here = RolesNewAt Here rl rrep
+rolesNewAt (RolesNew _ _ rest) (There l) = case rolesNewAt rest l of
+    RolesNewAt lr rl rrep -> RolesNewAt (There lr) rl rrep
 
 -- | The well-formedness of the fields of a constructor.
 wfConAt :: WfCons sig ks cs -> Lookup cs i con -> WfCon sig ks con

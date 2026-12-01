@@ -22,6 +22,10 @@ module DHCore.Dep.Check (
     checkKind (..),
     CoSynth (..),
     coSynth (..),
+    RCoSynth (..),
+    rcoSynth (..),
+    RCoChecked (..),
+    checkRCoClosed (..),
     Stepped (..),
     stepOf (..),
     Synth (..),
@@ -35,6 +39,7 @@ module DHCore.Dep.Check (
 import DHCore.Dep.Ends (coRight, pushEsOrd (..))
 import DHCore.Dep.Eq
 import DHCore.Dep.Fresh (freshDecTy, neqDec)
+import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Sig (conSlots, envTys (..), galtTy (..), slotOrder (..))
 import DHCore.Dep.Step
 import DHCore.Dep.Syntax
@@ -1237,5 +1242,152 @@ checkClosed sig e = case flagsOf sig of
         Just ws -> case synth sig fls [] e of
             Just (Synth a d) -> Just (Checked ws a d)
             Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+
+-- | A representational coercion with its two types.
+data RCoSynth (sig :: Sig) (g :: List Entry) (rco :: RCo) where
+    RCoSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> RCoHas sig g rco t1 t2 -> RCoSynth sig g rco
+
+-- | Synthesize the two types of a representational coercion.
+rcoSynth ::
+    foreach (sig :: Sig) ->
+    Flags sig ->
+    foreach (rt :: RoleTable) ->
+    RolesSig sig rt ->
+    foreach (g :: List Entry) (rco :: RCo) ->
+    Maybe (RCoSynth sig g rco)
+rcoSynth _ _ _ _ _ (RCoRefl t) = Just (RCoSynth t t RCRefl)
+rcoSynth sig fls rt rsig g (RCoSym rco) = case rcoSynth sig fls rt rsig g rco of
+    Just (RCoSynth t1 t2 d) -> Just (RCoSynth t2 t1 (RCSym d))
+    Nothing -> Nothing
+rcoSynth sig fls rt rsig g (RCoTrans r1 r2) = case rcoSynth sig fls rt rsig g r1 of
+    Just (RCoSynth t1 t2 d1) -> case rcoSynth sig fls rt rsig g r2 of
+        Just (RCoSynth u1 u2 d2) -> case eqTy t2 u1 of
+            Just Refl -> Just (RCoSynth t1 u2 (RCTrans d1 d2))
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+rcoSynth sig fls _ _ g (RCoSub co) = case coSynth sig fls g co of
+    Just (CoSynth t1 t2 d) -> Just (RCoSynth t1 t2 (RCSub d))
+    Nothing -> Nothing
+rcoSynth sig fls _ _ g (RCoNew d ts) = case lookupAt sig d of
+    Just (Found decl ld) -> case decl of
+        MkNewDecl ks rep -> case checkKArgs sig fls g ts ks of
+            Just kargs -> Just (RCoSynth (TCon d ts) (substParams ts rep) (RCNew ld kargs))
+            Nothing -> Nothing
+        MkDecl _ _ -> Nothing
+    Nothing -> Nothing
+rcoSynth sig fls rt rsig g (RCoArr r1 r2) = case rcoSynth sig fls rt rsig g r1 of
+    Just (RCoSynth a1 a2 d1) -> case rcoSynth sig fls rt rsig g r2 of
+        Just (RCoSynth b1 b2 d2) -> Just (RCoSynth (TArr a1 b1) (TArr a2 b2) (RCArr d1 d2))
+        Nothing -> Nothing
+    Nothing -> Nothing
+rcoSynth sig fls rt rsig g (RCoAll k r) = case wfKind fls k of
+    Just wk -> case rcoSynth sig fls rt rsig (EType k : g) r of
+        Just (RCoSynth b1 b2 d) -> Just (RCoSynth (TAll k b1) (TAll k b2) (RCAll wk d))
+        Nothing -> Nothing
+    Nothing -> Nothing
+rcoSynth sig fls rt rsig g (RCoPi a r) = case checkKind sig fls g a KType of
+    Just ka -> case rcoSynth sig fls rt rsig (ERet a : g) r of
+        Just (RCoSynth b1 b2 d) -> Just (RCoSynth (TPi a b1) (TPi a b2) (RCPi ka d))
+        Nothing -> Nothing
+    Nothing -> Nothing
+rcoSynth sig fls rt rsig g (RCoCon d rargs) = case lookupAt rt d of
+    Just (Found rs lrs) -> case rcoArgsSynth sig fls rt rsig g rargs rs of
+        Just (RCoArgsSynth ts1 ts2 args) -> Just (RCoSynth (TCon d ts1) (TCon d ts2) (RCCon rsig lrs args))
+        Nothing -> Nothing
+    Nothing -> Nothing
+rcoSynth sig fls rt rsig g (RCoDom rco) = case rcoSynth sig fls rt rsig g rco of
+    Just (RCoSynth t1 t2 d) -> rcoDomSynth t1 t2 d
+    Nothing -> Nothing
+rcoSynth sig fls rt rsig g (RCoCod rco) = case rcoSynth sig fls rt rsig g rco of
+    Just (RCoSynth t1 t2 d) -> rcoCodSynth t1 t2 d
+    Nothing -> Nothing
+rcoSynth sig fls rt rsig g (RCoInst rco t) = case rcoSynth sig fls rt rsig g rco of
+    Just (RCoSynth t1 t2 d) -> rcoInstSynth sig fls g t t1 t2 d
+    Nothing -> Nothing
+rcoSynth sig fls rt rsig g (RCoPiDom rco) = case rcoSynth sig fls rt rsig g rco of
+    Just (RCoSynth t1 t2 d) -> rcoPiDomSynth t1 t2 d
+    Nothing -> Nothing
+
+-- | The two type lists of the role-tagged arguments of 'RCoCon'.
+data RCoArgsSynth (sig :: Sig) (g :: List Entry) (rargs :: List RArg) (rs :: List Role) where
+    RCoArgsSynth ::
+        foreach (ts1 :: List Ty) (ts2 :: List Ty) ->
+        RCoArgs sig g rargs rs ts1 ts2 ->
+        RCoArgsSynth sig g rargs rs
+
+-- | Synthesize the argument coercions of 'RCoCon' against declared roles.
+rcoArgsSynth ::
+    foreach (sig :: Sig) ->
+    Flags sig ->
+    foreach (rt :: RoleTable) ->
+    RolesSig sig rt ->
+    foreach (g :: List Entry) (rargs :: List RArg) (rs :: List Role) ->
+    Maybe (RCoArgsSynth sig g rargs rs)
+rcoArgsSynth _ _ _ _ _ [] [] = Just (RCoArgsSynth [] [] RCoArgsNil)
+rcoArgsSynth sig fls rt rsig g (RANom co : rargs) (RNom : rs) = case coSynth sig fls g co of
+    Just (CoSynth t1 t2 c) -> case rcoArgsSynth sig fls rt rsig g rargs rs of
+        Just (RCoArgsSynth ts1 ts2 rest) -> Just (RCoArgsSynth (t1 : ts1) (t2 : ts2) (RCoArgsNom c rest))
+        Nothing -> Nothing
+    Nothing -> Nothing
+rcoArgsSynth sig fls rt rsig g (RARep rco : rargs) (RRep : rs) = case rcoSynth sig fls rt rsig g rco of
+    Just (RCoSynth t1 t2 r) -> case rcoArgsSynth sig fls rt rsig g rargs rs of
+        Just (RCoArgsSynth ts1 ts2 rest) -> Just (RCoArgsSynth (t1 : ts1) (t2 : ts2) (RCoArgsRep r rest))
+        Nothing -> Nothing
+    Nothing -> Nothing
+rcoArgsSynth sig fls rt rsig g (RAPhant t1 t2 : rargs) (RPhant : rs) = case rcoArgsSynth sig fls rt rsig g rargs rs of
+    Just (RCoArgsSynth ts1 ts2 rest) -> Just (RCoArgsSynth (t1 : ts1) (t2 : ts2) (RCoArgsPhant rest))
+    Nothing -> Nothing
+rcoArgsSynth _ _ _ _ _ _ _ = Nothing
+
+-- | Domain decomposition of an arrow representational coercion.
+rcoDomSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> RCoHas sig g rco t1 t2 -> Maybe (RCoSynth sig g (RCoDom rco))
+rcoDomSynth (TArr a1 _) (TArr a2 _) d = Just (RCoSynth a1 a2 (RCDom d))
+rcoDomSynth _ _ _ = Nothing
+
+-- | Codomain decomposition of an arrow representational coercion.
+rcoCodSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> RCoHas sig g rco t1 t2 -> Maybe (RCoSynth sig g (RCoCod rco))
+rcoCodSynth (TArr _ b1) (TArr _ b2) d = Just (RCoSynth b1 b2 (RCCod d))
+rcoCodSynth _ _ _ = Nothing
+
+-- | Instantiation of a universal representational coercion.
+rcoInstSynth ::
+    foreach (sig :: Sig) ->
+    Flags sig ->
+    foreach (g :: List Entry) (t :: Ty) (t1 :: Ty) (t2 :: Ty) ->
+    RCoHas sig g rco t1 t2 ->
+    Maybe (RCoSynth sig g (RCoInst rco t))
+rcoInstSynth sig fls g t (TAll k1 b1) (TAll k2 b2) d = case eqKind k1 k2 of
+    Just Refl -> case checkKind sig fls g t k1 of
+        Just kt -> Just (RCoSynth (instTy b1 t) (instTy b2 t) (RCInst d kt))
+        Nothing -> Nothing
+    Nothing -> Nothing
+rcoInstSynth _ _ _ _ _ _ _ = Nothing
+
+-- | Domain decomposition of a dependent function representational coercion.
+rcoPiDomSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> RCoHas sig g rco t1 t2 -> Maybe (RCoSynth sig g (RCoPiDom rco))
+rcoPiDomSynth (TPi a1 _) (TPi a2 _) d = Just (RCoSynth a1 a2 (RCPiDom d))
+rcoPiDomSynth _ _ _ = Nothing
+
+-- | A closed representational coercion with its least role table and endpoints.
+data RCoChecked (sig :: Sig) (rco :: RCo) where
+    RCoChecked ::
+        WfSig sig ->
+        foreach (rt :: RoleTable) ->
+        LeastRoles sig rt ->
+        foreach (t1 :: Ty) (t2 :: Ty) ->
+        RCoHas sig [] rco t1 t2 ->
+        RCoChecked sig rco
+
+-- | Check a signature, infer its least sound role table, and synthesize a closed representational coercion.
+checkRCoClosed :: foreach (sig :: Sig) (rco :: RCo) -> Maybe (RCoChecked sig rco)
+checkRCoClosed sig rco = case flagsOf sig of
+    Just fls -> case wfSig sig fls of
+        Just ws -> case inferLeastRoles sig ws of
+            HasLeastRoles rt lr@(MkLeastRoles rsig _) -> case rcoSynth sig fls rt rsig [] rco of
+                Just (RCoSynth t1 t2 d) -> Just (RCoChecked ws rt lr t1 t2 d)
+                Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing

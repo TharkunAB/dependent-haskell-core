@@ -13,8 +13,10 @@ module DHCore.Dep.Rel (
     relWk (..),
     relWkKind (..),
     relWkCo (..),
+    relWkRCo (..),
     rxTy (..),
     rxKind (..),
+    rxRCo (..),
 ) where
 
 import DHCore.Dep.Context (Relax (..), RelaxLookup (..), lookupRelax, relaxAll, relaxRel)
@@ -33,6 +35,10 @@ relWkKind g d = rxKind (relaxAll g) d
 -- | A coercion derivation holds in @Rel(Γ)@.
 relWkCo :: foreach (g :: List Entry) -> CoHas sig g co t1 t2 -> CoHas sig (relCtx g) co t1 t2
 relWkCo g d = rxCo (relaxAll g) d
+
+-- | A representational coercion derivation holds in @Rel(Γ)@.
+relWkRCo :: foreach (g :: List Entry) -> RCoHas sig g rco t1 t2 -> RCoHas sig (relCtx g) rco t1 t2
+relWkRCo g d = rxRCo (relaxAll g) d
 
 -- | Kinding in a relaxed context.
 rxKind :: Relax g g' -> HasKind sig g t k -> HasKind sig g' t k
@@ -85,6 +91,29 @@ rxCo r (CCall cs) = CCall (rxCoArgs r cs)
 rxCoArgs :: Relax g g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2
 rxCoArgs _ CoArgsNil = CoArgsNil
 rxCoArgs r (CoArgsCons c cs) = CoArgsCons (rxCo r c) (rxCoArgs r cs)
+
+-- | Representational coercions in a relaxed context.
+rxRCo :: Relax g g' -> RCoHas sig g rco t1 t2 -> RCoHas sig g' rco t1 t2
+rxRCo _ RCRefl = RCRefl
+rxRCo r (RCSym d) = RCSym (rxRCo r d)
+rxRCo r (RCTrans d1 d2) = RCTrans (rxRCo r d1) (rxRCo r d2)
+rxRCo r (RCSub d) = RCSub (rxCo r d)
+rxRCo r (RCNew ld ka) = RCNew ld (rxKArgs r ka)
+rxRCo r (RCArr d1 d2) = RCArr (rxRCo r d1) (rxRCo r d2)
+rxRCo r (RCAll wk d) = RCAll wk (rxRCo (RSame r) d)
+rxRCo r (RCPi ka d) = RCPi (rxKind r ka) (rxRCo (RSame r) d)
+rxRCo r (RCCon rsig lr drs) = RCCon rsig lr (rxRCoArgs r drs)
+rxRCo r (RCDom d) = RCDom (rxRCo r d)
+rxRCo r (RCCod d) = RCCod (rxRCo r d)
+rxRCo r (RCInst d kt) = RCInst (rxRCo r d) (rxKind r kt)
+rxRCo r (RCPiDom d) = RCPiDom (rxRCo r d)
+
+-- | 'rxRCo' on the arguments of 'RCoCon'.
+rxRCoArgs :: Relax g g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2
+rxRCoArgs _ RCoArgsNil = RCoArgsNil
+rxRCoArgs r (RCoArgsNom d rest) = RCoArgsNom (rxCo r d) (rxRCoArgs r rest)
+rxRCoArgs r (RCoArgsRep d rest) = RCoArgsRep (rxRCo r d) (rxRCoArgs r rest)
+rxRCoArgs r (RCoArgsPhant rest) = RCoArgsPhant (rxRCoArgs r rest)
 
 -- | The arguments of a construction in a relaxed context.
 rxSlotsOk :: Relax g g' -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g' slots xs kos es env

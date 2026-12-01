@@ -16,10 +16,15 @@ SORTS = {
  'Co': ('shiftCo','substCo','CoVar','substCoVar'),
  'E':  ('shiftE','substE','EVar','substEVar'),
 }
+NOVAR_SORTS = {
+ 'RCo': ('shiftRCo','substRCo'),
+ 'RArg': ('shiftRArg','substRArg'),
+}
 LISTS = {'Tys':('Ty','shiftTys','substTys','List Ty'),
          'Cos':('Co','shiftCos','substCos','List Co'),
+         'RArgs':('RArg','shiftRArgs','substRArgs','List RArg'),
          'Es':('E','shiftEs','substEs','List Expr')}
-TYPE = {'Ty':'Ty','Co':'Co','E':'Expr','Tys':'List Ty','Cos':'List Co','Es':'List Expr'}
+TYPE = {'Ty':'Ty','Co':'Co','RCo':'RCo','RArg':'RArg','E':'Expr','Tys':'List Ty','Cos':'List Co','RArgs':'List RArg','Es':'List Expr'}
 # constructors: name, fields; field = (sort or 'N'/'K', binder?)
 CTORS = {
  'Ty': [('TArr',[('Ty',0),('Ty',0)]), ('TAll',[('K',0),('Ty',1)]), ('TPi',[('Ty',0),('Ty',1)]),
@@ -28,14 +33,21 @@ CTORS = {
  'Co': [('CoRefl',[('Ty',0)]), ('CoSym',[('Co',0)]), ('CoTrans',[('Co',0),('Co',0)]), ('CoCon',[('N',0),('Cos',0)]),
         ('CoPro',[('N',0),('N',0),('Cos',0)]), ('CoStep',[('E',0),('E',0)]), ('CoNth',[('N',0),('Co',0)]),
         ('CoField',[('N',0),('N',0),('Tys',0),('Cos',0),('Es',0),('Co',0)]), ('CoCall',[('E',0),('Cos',0)])],
+ 'RCo': [('RCoRefl',[('Ty',0)]), ('RCoSym',[('RCo',0)]), ('RCoTrans',[('RCo',0),('RCo',0)]),
+         ('RCoSub',[('Co',0)]), ('RCoNew',[('N',0),('Tys',0)]), ('RCoArr',[('RCo',0),('RCo',0)]),
+         ('RCoAll',[('K',0),('RCo',1)]), ('RCoPi',[('Ty',0),('RCo',1)]), ('RCoCon',[('N',0),('RArgs',0)]),
+         ('RCoDom',[('RCo',0)]), ('RCoCod',[('RCo',0)]), ('RCoInst',[('RCo',0),('Ty',0)]),
+         ('RCoPiDom',[('RCo',0)])],
+ 'RArg': [('RANom',[('Co',0)]), ('RARep',[('RCo',0)]), ('RAPhant',[('Ty',0),('Ty',0)])],
  'E': [('ELam',[('Ty',0),('E',1)]), ('ELamR',[('Ty',0),('E',1)]), ('EApp',[('E',0),('E',0)]), ('ETLam',[('K',0),('E',1)]),
        ('ETApp',[('E',0),('Ty',0)]), ('ECoLam',[('Ty',0),('Ty',0),('E',1)]), ('ECoApp',[('E',0),('Co',0)]),
        ('ECast',[('E',0),('Co',0)]), ('ECon',[('N',0),('N',0),('Tys',0),('Tags',0),('Tys',0),('Cos',0),('Es',0)]), ('ECase',[('E',0),('Ty',0),('Es',0)]),
        ('ECaseR',[('Ty',0),('E',0),('Co',0),('Ty',0),('Es',0)]), ('ELet',[('Ty',0),('E',0),('E',1)]), ('EFix',[('Ty',0),('E',1)]), ('ETy',[('Ty',0)]), ('EAbsurd',[('Ty',0),('Co',0)])],
 }
-ALL = ['Ty','Tys','Co','Cos','E','Es']
+ALL = ['Ty','Tys','Co','Cos','RCo','RArg','RArgs','E','Es']
 def fn(sort, op):  # op in shift/subst
     if sort in SORTS: return SORTS[sort][0 if op=='shift' else 1]
+    if sort in NOVAR_SORTS: return NOVAR_SORTS[sort][0 if op=='shift' else 1]
     return LISTS[sort][1 if op=='shift' else 2]
 def lname(fam, sort): return fam + sort
 
@@ -128,6 +140,9 @@ for fam in ['substShift','shiftShift','shiftSubst','shiftInst','substSubst']:
         out.append(f"{n} ::\n    {s}" if '\n' in s or len(s)>80 else f"{n} :: {s}")
         if sort in SORTS:
             out.append(varcase(fam,sort))
+            for ctor,fields in CTORS[sort]:
+                out.append(gen_eq(fam,sort,ctor,fields))
+        elif sort in NOVAR_SORTS:
             for ctor,fields in CTORS[sort]:
                 out.append(gen_eq(fam,sort,ctor,fields))
         else:
@@ -276,6 +291,9 @@ module DHCore.Dep.Lemmas (
     substShiftTys (..),
     substShiftCo (..),
     substShiftCos (..),
+    substShiftRCo (..),
+    substShiftRArg (..),
+    substShiftRArgs (..),
     substShiftE (..),
     substShiftEs (..),
     substShiftRepl (..),
@@ -283,6 +301,9 @@ module DHCore.Dep.Lemmas (
     shiftShiftTys (..),
     shiftShiftCo (..),
     shiftShiftCos (..),
+    shiftShiftRCo (..),
+    shiftShiftRArg (..),
+    shiftShiftRArgs (..),
     shiftShiftE (..),
     shiftShiftEs (..),
     shiftShiftRepl (..),
@@ -290,6 +311,9 @@ module DHCore.Dep.Lemmas (
     shiftSubstTys (..),
     shiftSubstCo (..),
     shiftSubstCos (..),
+    shiftSubstRCo (..),
+    shiftSubstRArg (..),
+    shiftSubstRArgs (..),
     shiftSubstE (..),
     shiftSubstEs (..),
     shiftSubstRepl (..),
@@ -297,6 +321,9 @@ module DHCore.Dep.Lemmas (
     shiftInstTys (..),
     shiftInstCo (..),
     shiftInstCos (..),
+    shiftInstRCo (..),
+    shiftInstRArg (..),
+    shiftInstRArgs (..),
     shiftInstE (..),
     shiftInstEs (..),
     shiftInstRepl (..),
@@ -304,6 +331,9 @@ module DHCore.Dep.Lemmas (
     substSubstTys (..),
     substSubstCo (..),
     substSubstCos (..),
+    substSubstRCo (..),
+    substSubstRArg (..),
+    substSubstRArgs (..),
     substSubstE (..),
     substSubstEs (..),
     substSubstRepl (..),

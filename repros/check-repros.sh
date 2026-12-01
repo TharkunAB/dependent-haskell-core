@@ -53,6 +53,12 @@ check WriteTotalityUnexportedPanic "urk! lookup local fingerprint" . \
   -O0 -fno-code -fwrite-interface -fwrite-totality WriteTotalityUnexportedPanic.hs
 check NestedPatternFailJoinNotCertified "GHC-83605" . \
   -fno-code NestedPatternFailJoinNotCertified.hs
+check SameModuleWrapperNotCertified "GHC-83605" . \
+  -fno-code SameModuleWrapperNotCertified.hs
+check SimplifierFloatRetainedArgLint "Core Lint errors" . \
+  -O2 -dcore-lint -c SimplifierFloatRetainedArgLint.hs
+check FloatOutBottomCoercionOrderLint "Core Lint errors" . \
+  -O2 -dcore-lint -c FloatOutBottomCoercionOrderLint.hs
 
 # This repro is a GHC API program: build it, then run it on Mod.hs.
 mkdir -p "$WORK/api"

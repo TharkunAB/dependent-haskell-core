@@ -29,6 +29,11 @@ module DHCore.Dep.Sig (
     FoFields (..),
     NoTmTy (..),
     NoTmTys (..),
+    Role (..),
+    RoleTable,
+    composeRole (..),
+    rolesOf (..),
+    snocRole (..),
     IsNat (..),
 ) where
 
@@ -231,6 +236,37 @@ type NoTmTys :: List Ty -> Type
 data NoTmTys us where
     NoTmNil :: NoTmTys []
     NoTmCons :: NoTmTy u -> NoTmTys us -> NoTmTys (u : us)
+
+-- | The role of a type parameter: phantom, representational, or nominal.
+data Role
+    = RPhant
+    | RRep
+    | RNom
+    deriving (Eq, Show)
+
+-- | The parameter roles of every declaration in a signature.
+type RoleTable = List (List Role)
+
+{- | Compose an outer role demand with a parameter role of a type constructor.
+Inside a nominal demand every argument is nominal; inside a representational
+demand each parameter keeps its declared role; inside a phantom demand every
+argument is phantom.
+-}
+composeRole :: Role -> Role -> Role
+composeRole RPhant _ = RPhant
+composeRole RRep r = r
+composeRole RNom _ = RNom
+
+-- | The parameter roles of declaration @d@, or empty out of range.
+rolesOf :: RoleTable -> Nat -> List Role
+rolesOf [] _ = []
+rolesOf (rs : _) Zero = rs
+rolesOf (_ : rt) (Succ d) = rolesOf rt d
+
+-- | Add a role at the end of a list of roles.
+snocRole :: List Role -> Role -> List Role
+snocRole [] r = r : []
+snocRole (x : rs) r = x : snocRole rs r
 
 {- | The type of an alternative of an ordinary match on a constructor with
 the telescope @slots@, when the scrutinee has the type arguments @env@ and

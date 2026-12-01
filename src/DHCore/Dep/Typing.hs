@@ -20,6 +20,11 @@ module DHCore.Dep.Typing (
     FoFields (..),
     NoTmTy (..),
     NoTmTys (..),
+    Role (..),
+    RoleTable,
+    composeRole (..),
+    rolesOf (..),
+    snocRole (..),
     FieldsOf (..),
     IsNat (..),
     Entry (..),
@@ -39,6 +44,17 @@ module DHCore.Dep.Typing (
     KFields (..),
     CoHas (..),
     CoArgs (..),
+    RoleGe (..),
+    RoleTy (..),
+    RoleTys (..),
+    RoleArgs (..),
+    RoleLen (..),
+    RoleSlots (..),
+    RoleCons (..),
+    RolesOk (..),
+    RolesSig,
+    RCoHas (..),
+    RCoArgs (..),
     HasType (..),
     SlotsOk (..),
     ArgsOk (..),
@@ -344,6 +360,172 @@ type CoArgs :: Sig -> List Entry -> List Co -> List Ty -> List Ty -> Type
 data CoArgs sig g kos ts1 ts2 where
     CoArgsNil :: CoArgs sig g [] [] []
     CoArgsCons :: CoHas sig g co t1 t2 -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g (co : kos) (t1 : ts1) (t2 : ts2)
+
+{- Note [Representational coercions]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Representational coercions ('RCoHas') form a second judgment, separate from
+nominal coercions ('CoHas'). No nominal consumer ('CoNth' on promoted
+constructors, 'Apart', 'TyCaseR') accepts a representational coercion.
+
+Each declaration in the signature has a list of parameter roles ('Role':
+phantom, representational, or nominal). 'RolesSig' checks that a role table
+is sound for the whole signature: every equation slot demands 'RNom', every
+field slot and every newtype representation type demands 'RRep', and type
+constructor arguments compose the outer demand with their declared roles
+('composeRole'). Under 'RCoHas', 'RCCon' requires nominal coercions at
+'RNom' parameters, representational coercions at 'RRep' parameters, and any
+two types at 'RPhant' parameters.
+-}
+
+-- | @RoleGe r req@: a parameter of role @r@ satisfies a demand @req@.
+type RoleGe :: Role -> Role -> Type
+data RoleGe r req where
+    RGPhant :: RoleGe r RPhant
+    RGRep :: RoleGe RRep RRep
+    RGNom :: RoleGe RNom req
+
+-- | @RoleTy rt rs t req@: @t@ respects role demand @req@ in parameter roles @rs@.
+type RoleTy :: RoleTable -> List Role -> Ty -> Role -> Type
+data RoleTy rt rs t req where
+    RTPhant :: RoleTy rt rs t RPhant
+    RTVar :: Lookup rs x r -> RoleGe r req -> RoleTy rt rs (TVar x) req
+    RTArr :: RoleTy rt rs a req -> RoleTy rt rs b req -> RoleTy rt rs (TArr a b) req
+    RTAll :: RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TAll k b) req
+    RTPi :: RoleTy rt rs a RNom -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TPi a b) req
+    RTCoArr ::
+        RoleTy rt rs t1 RNom ->
+        RoleTy rt rs t2 RNom ->
+        RoleTy rt (RNom : rs) b req ->
+        RoleTy rt rs (TCoArr t1 t2 b) req
+    RTCon ::
+        Lookup rt d drs ->
+        RoleArgs rt rs us drs req ->
+        RoleTy rt rs (TCon d us) req
+    RTPro :: RoleTys rt rs us RNom -> RoleTy rt rs (TPro d i us) req
+
+-- | 'RoleTy' on each argument of a type constructor against its declared roles.
+type RoleArgs :: RoleTable -> List Role -> List Ty -> List Role -> Role -> Type
+data RoleArgs rt rs us drs req where
+    RANil :: RoleArgs rt rs [] [] req
+    RACons ::
+        RoleTy rt rs u (composeRole req r) ->
+        RoleArgs rt rs us drs req ->
+        RoleArgs rt rs (u : us) (r : drs) req
+
+-- | 'RoleTy' on each type of a list at one demand.
+type RoleTys :: RoleTable -> List Role -> List Ty -> Role -> Type
+data RoleTys rt rs us req where
+    RTysNil :: RoleTys rt rs [] req
+    RTysCons :: RoleTy rt rs u req -> RoleTys rt rs us req -> RoleTys rt rs (u : us) req
+
+-- | A role list has the same length as a parameter kind list.
+type RoleLen :: List Kind -> List Role -> Type
+data RoleLen ks rs where
+    RLNil :: RoleLen [] []
+    RLCons :: RoleLen ks rs -> RoleLen (k : ks) (r : rs)
+
+-- | Role checking on the slots of a constructor telescope.
+type RoleSlots :: RoleTable -> List Role -> List Slot -> Type
+data RoleSlots rt rs slots where
+    RSNil :: RoleSlots rt rs []
+    RSEx :: RoleSlots rt (snocRole rs RNom) slots -> RoleSlots rt rs (SEx k : slots)
+    RSEq ::
+        RoleTy rt rs l RNom ->
+        RoleTy rt rs r RNom ->
+        RoleSlots rt rs slots ->
+        RoleSlots rt rs (SEq (MkEqn l r) : slots)
+    RSField ::
+        RoleTy rt rs f RRep ->
+        RoleSlots rt rs slots ->
+        RoleSlots rt rs (SField f : slots)
+    RSFieldR ::
+        RoleSlots rt (snocRole rs RNom) slots ->
+        RoleSlots rt rs (SRField (TCon d []) : slots)
+
+-- | Role checking on each constructor of a datatype.
+type RoleCons :: RoleTable -> List Role -> List Con -> Type
+data RoleCons rt rs cs where
+    RCNil :: RoleCons rt rs []
+    RCCons :: RoleSlots rt rs slots -> RoleCons rt rs cs -> RoleCons rt rs (MkCon slots : cs)
+
+-- | Role checking on a list of declarations against the role table @rt@.
+type RolesOk :: Sig -> RoleTable -> List Decl -> RoleTable -> Type
+data RolesOk sig rt ds rts where
+    RolesNil :: RolesOk sig rt [] []
+    RolesDecl ::
+        RoleLen ks rs ->
+        RoleCons rt rs cs ->
+        RolesOk sig rt ds rts ->
+        RolesOk sig rt (MkDecl ks cs : ds) (rs : rts)
+    RolesNew ::
+        RoleLen ks rs ->
+        RoleTy rt rs rep RRep ->
+        RolesOk sig rt ds rts ->
+        RolesOk sig rt (MkNewDecl ks rep : ds) (rs : rts)
+
+-- | A sound role table for the whole signature. See Note [Representational coercions].
+type RolesSig :: Sig -> RoleTable -> Type
+type RolesSig sig rt = RolesOk sig rt sig rt
+
+{- | Representational coercions: @RCoHas sig g rco t1 t2@ says that @rco@
+shows @t1 ~R t2@. See Note [Representational coercions].
+-}
+type RCoHas :: Sig -> List Entry -> RCo -> Ty -> Ty -> Type
+data RCoHas sig g rco t1 t2 where
+    RCRefl :: RCoHas sig g (RCoRefl t) t t
+    RCSym :: RCoHas sig g rco t1 t2 -> RCoHas sig g (RCoSym rco) t2 t1
+    RCTrans :: RCoHas sig g r1 t1 t2 -> RCoHas sig g r2 t2 t3 -> RCoHas sig g (RCoTrans r1 r2) t1 t3
+    RCSub :: CoHas sig g co t1 t2 -> RCoHas sig g (RCoSub co) t1 t2
+    RCNew ::
+        Lookup sig d (MkNewDecl ks rep) ->
+        KArgs sig g ts ks ->
+        RCoHas sig g (RCoNew d ts) (TCon d ts) (substParams ts rep)
+    RCArr ::
+        RCoHas sig g r1 a1 a2 ->
+        RCoHas sig g r2 b1 b2 ->
+        RCoHas sig g (RCoArr r1 r2) (TArr a1 b1) (TArr a2 b2)
+    RCAll ::
+        WfKind sig k ->
+        RCoHas sig (EType k : g) r b1 b2 ->
+        RCoHas sig g (RCoAll k r) (TAll k b1) (TAll k b2)
+    RCPi ::
+        HasKind sig g a KType ->
+        RCoHas sig (ERet a : g) r b1 b2 ->
+        RCoHas sig g (RCoPi a r) (TPi a b1) (TPi a b2)
+    RCCon ::
+        RolesSig sig rt ->
+        Lookup rt d rs ->
+        RCoArgs sig g rargs rs ts1 ts2 ->
+        RCoHas sig g (RCoCon d rargs) (TCon d ts1) (TCon d ts2)
+    RCDom ::
+        RCoHas sig g rco (TArr a1 b1) (TArr a2 b2) ->
+        RCoHas sig g (RCoDom rco) a1 a2
+    RCCod ::
+        RCoHas sig g rco (TArr a1 b1) (TArr a2 b2) ->
+        RCoHas sig g (RCoCod rco) b1 b2
+    RCInst ::
+        RCoHas sig g rco (TAll k b1) (TAll k b2) ->
+        HasKind sig g t k ->
+        RCoHas sig g (RCoInst rco t) (instTy b1 t) (instTy b2 t)
+    RCPiDom ::
+        RCoHas sig g rco (TPi a1 b1) (TPi a2 b2) ->
+        RCoHas sig g (RCoPiDom rco) a1 a2
+
+-- | 'RCoHas' on the role-tagged arguments of 'RCoCon'.
+type RCoArgs :: Sig -> List Entry -> List RArg -> List Role -> List Ty -> List Ty -> Type
+data RCoArgs sig g rargs rs ts1 ts2 where
+    RCoArgsNil :: RCoArgs sig g [] [] [] []
+    RCoArgsNom ::
+        CoHas sig g co t1 t2 ->
+        RCoArgs sig g rargs rs ts1 ts2 ->
+        RCoArgs sig g (RANom co : rargs) (RNom : rs) (t1 : ts1) (t2 : ts2)
+    RCoArgsRep ::
+        RCoHas sig g rco t1 t2 ->
+        RCoArgs sig g rargs rs ts1 ts2 ->
+        RCoArgs sig g (RARep rco : rargs) (RRep : rs) (t1 : ts1) (t2 : ts2)
+    RCoArgsPhant ::
+        RCoArgs sig g rargs rs ts1 ts2 ->
+        RCoArgs sig g (RAPhant t1 t2 : rargs) (RPhant : rs) (t1 : ts1) (t2 : ts2)
 
 {- | The arguments of a construction at a telescope: the existential types
 @xs@, the equation coercions @kos@ and the fields @es@, checked in

@@ -171,6 +171,36 @@ data FreshCos x t where
     CosCons :: FreshCo x a -> FreshCos x as -> FreshCos x (a : as)
 
 -- | See 'FreshTy'.
+type FreshRCo :: Nat -> RCo -> Type
+data FreshRCo x t where
+    FRCoRCoRefl :: FreshTy x a0 -> FreshRCo x (RCoRefl a0)
+    FRCoRCoSym :: FreshRCo x a0 -> FreshRCo x (RCoSym a0)
+    FRCoRCoTrans :: FreshRCo x a0 -> FreshRCo x a1 -> FreshRCo x (RCoTrans a0 a1)
+    FRCoRCoSub :: FreshCo x a0 -> FreshRCo x (RCoSub a0)
+    FRCoRCoNew :: FreshTys x a1 -> FreshRCo x (RCoNew a0 a1)
+    FRCoRCoArr :: FreshRCo x a0 -> FreshRCo x a1 -> FreshRCo x (RCoArr a0 a1)
+    FRCoRCoAll :: FreshRCo (Succ x) a1 -> FreshRCo x (RCoAll a0 a1)
+    FRCoRCoPi :: FreshTy x a0 -> FreshRCo (Succ x) a1 -> FreshRCo x (RCoPi a0 a1)
+    FRCoRCoCon :: FreshRArgs x a1 -> FreshRCo x (RCoCon a0 a1)
+    FRCoRCoDom :: FreshRCo x a0 -> FreshRCo x (RCoDom a0)
+    FRCoRCoCod :: FreshRCo x a0 -> FreshRCo x (RCoCod a0)
+    FRCoRCoInst :: FreshRCo x a0 -> FreshTy x a1 -> FreshRCo x (RCoInst a0 a1)
+    FRCoRCoPiDom :: FreshRCo x a0 -> FreshRCo x (RCoPiDom a0)
+
+-- | See 'FreshTy'.
+type FreshRArg :: Nat -> RArg -> Type
+data FreshRArg x t where
+    FRArgRANom :: FreshCo x a0 -> FreshRArg x (RANom a0)
+    FRArgRARep :: FreshRCo x a0 -> FreshRArg x (RARep a0)
+    FRArgRAPhant :: FreshTy x a0 -> FreshTy x a1 -> FreshRArg x (RAPhant a0 a1)
+
+-- | See 'FreshTy'.
+type FreshRArgs :: Nat -> List RArg -> Type
+data FreshRArgs x t where
+    RArgsNil :: FreshRArgs x []
+    RArgsCons :: FreshRArg x a -> FreshRArgs x as -> FreshRArgs x (a : as)
+
+-- | See 'FreshTy'.
 type FreshE :: Nat -> Expr -> Type
 data FreshE x t where
     FEVar :: Neq x y -> FreshE x (EVar y)
@@ -229,6 +259,33 @@ freshShiftCo c (FCoCoCall p0 p1) = FCoCoCall (freshShiftE c p0) (freshShiftCos c
 freshShiftCos :: forall x t. foreach (c :: Nat) -> FreshCos x t -> FreshCos (shiftVar c x) (shiftCos c t)
 freshShiftCos c CosNil = CosNil
 freshShiftCos c (CosCons p q) = CosCons (freshShiftCo c p) (freshShiftCos c q)
+
+-- | 'freshShiftTy' for RCo.
+freshShiftRCo :: forall x t. foreach (c :: Nat) -> FreshRCo x t -> FreshRCo (shiftVar c x) (shiftRCo c t)
+freshShiftRCo c (FRCoRCoRefl p0) = FRCoRCoRefl (freshShiftTy c p0)
+freshShiftRCo c (FRCoRCoSym p0) = FRCoRCoSym (freshShiftRCo c p0)
+freshShiftRCo c (FRCoRCoTrans p0 p1) = FRCoRCoTrans (freshShiftRCo c p0) (freshShiftRCo c p1)
+freshShiftRCo c (FRCoRCoSub p0) = FRCoRCoSub (freshShiftCo c p0)
+freshShiftRCo c (FRCoRCoNew p1) = FRCoRCoNew (freshShiftTys c p1)
+freshShiftRCo c (FRCoRCoArr p0 p1) = FRCoRCoArr (freshShiftRCo c p0) (freshShiftRCo c p1)
+freshShiftRCo c (FRCoRCoAll p1) = FRCoRCoAll (freshShiftRCo (Succ c) p1)
+freshShiftRCo c (FRCoRCoPi p0 p1) = FRCoRCoPi (freshShiftTy c p0) (freshShiftRCo (Succ c) p1)
+freshShiftRCo c (FRCoRCoCon p1) = FRCoRCoCon (freshShiftRArgs c p1)
+freshShiftRCo c (FRCoRCoDom p0) = FRCoRCoDom (freshShiftRCo c p0)
+freshShiftRCo c (FRCoRCoCod p0) = FRCoRCoCod (freshShiftRCo c p0)
+freshShiftRCo c (FRCoRCoInst p0 p1) = FRCoRCoInst (freshShiftRCo c p0) (freshShiftTy c p1)
+freshShiftRCo c (FRCoRCoPiDom p0) = FRCoRCoPiDom (freshShiftRCo c p0)
+
+-- | 'freshShiftTy' for RArg.
+freshShiftRArg :: forall x t. foreach (c :: Nat) -> FreshRArg x t -> FreshRArg (shiftVar c x) (shiftRArg c t)
+freshShiftRArg c (FRArgRANom p0) = FRArgRANom (freshShiftCo c p0)
+freshShiftRArg c (FRArgRARep p0) = FRArgRARep (freshShiftRCo c p0)
+freshShiftRArg c (FRArgRAPhant p0 p1) = FRArgRAPhant (freshShiftTy c p0) (freshShiftTy c p1)
+
+-- | 'freshShiftTy' for List RArg.
+freshShiftRArgs :: forall x t. foreach (c :: Nat) -> FreshRArgs x t -> FreshRArgs (shiftVar c x) (shiftRArgs c t)
+freshShiftRArgs c RArgsNil = RArgsNil
+freshShiftRArgs c (RArgsCons p q) = RArgsCons (freshShiftRArg c p) (freshShiftRArgs c q)
 
 -- | 'freshShiftTy' for Expr.
 freshShiftE :: forall x t. foreach (c :: Nat) -> FreshE x t -> FreshE (shiftVar c x) (shiftE c t)
@@ -318,6 +375,56 @@ freshIndepCos :: forall s s' c t. FreshCos c t -> substCos c s t :~: substCos c 
 freshIndepCos CosNil = Refl
 freshIndepCos (CosCons p q) = case freshIndepCo @s @s' p of
     Refl -> case freshIndepCos @s @s' q of
+        Refl -> Refl
+
+-- | 'freshIndepTy' for RCo.
+freshIndepRCo :: forall s s' c t. FreshRCo c t -> substRCo c s t :~: substRCo c s' t
+freshIndepRCo (FRCoRCoRefl p0) = case freshIndepTy @s @s' p0 of
+    Refl -> Refl
+freshIndepRCo (FRCoRCoSym p0) = case freshIndepRCo @s @s' p0 of
+    Refl -> Refl
+freshIndepRCo (FRCoRCoTrans p0 p1) = case freshIndepRCo @s @s' p0 of
+    Refl -> case freshIndepRCo @s @s' p1 of
+        Refl -> Refl
+freshIndepRCo (FRCoRCoSub p0) = case freshIndepCo @s @s' p0 of
+    Refl -> Refl
+freshIndepRCo (FRCoRCoNew p1) = case freshIndepTys @s @s' p1 of
+    Refl -> Refl
+freshIndepRCo (FRCoRCoArr p0 p1) = case freshIndepRCo @s @s' p0 of
+    Refl -> case freshIndepRCo @s @s' p1 of
+        Refl -> Refl
+freshIndepRCo (FRCoRCoAll p1) = case freshIndepRCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
+    Refl -> Refl
+freshIndepRCo (FRCoRCoPi p0 p1) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepRCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
+        Refl -> Refl
+freshIndepRCo (FRCoRCoCon p1) = case freshIndepRArgs @s @s' p1 of
+    Refl -> Refl
+freshIndepRCo (FRCoRCoDom p0) = case freshIndepRCo @s @s' p0 of
+    Refl -> Refl
+freshIndepRCo (FRCoRCoCod p0) = case freshIndepRCo @s @s' p0 of
+    Refl -> Refl
+freshIndepRCo (FRCoRCoInst p0 p1) = case freshIndepRCo @s @s' p0 of
+    Refl -> case freshIndepTy @s @s' p1 of
+        Refl -> Refl
+freshIndepRCo (FRCoRCoPiDom p0) = case freshIndepRCo @s @s' p0 of
+    Refl -> Refl
+
+-- | 'freshIndepTy' for RArg.
+freshIndepRArg :: forall s s' c t. FreshRArg c t -> substRArg c s t :~: substRArg c s' t
+freshIndepRArg (FRArgRANom p0) = case freshIndepCo @s @s' p0 of
+    Refl -> Refl
+freshIndepRArg (FRArgRARep p0) = case freshIndepRCo @s @s' p0 of
+    Refl -> Refl
+freshIndepRArg (FRArgRAPhant p0 p1) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepTy @s @s' p1 of
+        Refl -> Refl
+
+-- | 'freshIndepTy' for List RArg.
+freshIndepRArgs :: forall s s' c t. FreshRArgs c t -> substRArgs c s t :~: substRArgs c s' t
+freshIndepRArgs RArgsNil = Refl
+freshIndepRArgs (RArgsCons p q) = case freshIndepRArg @s @s' p of
+    Refl -> case freshIndepRArgs @s @s' q of
         Refl -> Refl
 
 -- | 'freshIndepTy' for Expr.
@@ -417,6 +524,33 @@ freshShiftedCos :: foreach (c :: Nat) (t :: List Co) -> FreshCos c (shiftCos c t
 freshShiftedCos _ [] = CosNil
 freshShiftedCos c (a : as) = CosCons (freshShiftedCo c a) (freshShiftedCos c as)
 
+-- | 'freshShiftedTy' for RCo.
+freshShiftedRCo :: foreach (c :: Nat) (t :: RCo) -> FreshRCo c (shiftRCo c t)
+freshShiftedRCo c (RCoRefl a0) = FRCoRCoRefl (freshShiftedTy c a0)
+freshShiftedRCo c (RCoSym a0) = FRCoRCoSym (freshShiftedRCo c a0)
+freshShiftedRCo c (RCoTrans a0 a1) = FRCoRCoTrans (freshShiftedRCo c a0) (freshShiftedRCo c a1)
+freshShiftedRCo c (RCoSub a0) = FRCoRCoSub (freshShiftedCo c a0)
+freshShiftedRCo c (RCoNew _ a1) = FRCoRCoNew (freshShiftedTys c a1)
+freshShiftedRCo c (RCoArr a0 a1) = FRCoRCoArr (freshShiftedRCo c a0) (freshShiftedRCo c a1)
+freshShiftedRCo c (RCoAll _ a1) = FRCoRCoAll (freshShiftedRCo (Succ c) a1)
+freshShiftedRCo c (RCoPi a0 a1) = FRCoRCoPi (freshShiftedTy c a0) (freshShiftedRCo (Succ c) a1)
+freshShiftedRCo c (RCoCon _ a1) = FRCoRCoCon (freshShiftedRArgs c a1)
+freshShiftedRCo c (RCoDom a0) = FRCoRCoDom (freshShiftedRCo c a0)
+freshShiftedRCo c (RCoCod a0) = FRCoRCoCod (freshShiftedRCo c a0)
+freshShiftedRCo c (RCoInst a0 a1) = FRCoRCoInst (freshShiftedRCo c a0) (freshShiftedTy c a1)
+freshShiftedRCo c (RCoPiDom a0) = FRCoRCoPiDom (freshShiftedRCo c a0)
+
+-- | 'freshShiftedTy' for RArg.
+freshShiftedRArg :: foreach (c :: Nat) (t :: RArg) -> FreshRArg c (shiftRArg c t)
+freshShiftedRArg c (RANom a0) = FRArgRANom (freshShiftedCo c a0)
+freshShiftedRArg c (RARep a0) = FRArgRARep (freshShiftedRCo c a0)
+freshShiftedRArg c (RAPhant a0 a1) = FRArgRAPhant (freshShiftedTy c a0) (freshShiftedTy c a1)
+
+-- | 'freshShiftedTy' for List RArg.
+freshShiftedRArgs :: foreach (c :: Nat) (t :: List RArg) -> FreshRArgs c (shiftRArgs c t)
+freshShiftedRArgs _ [] = RArgsNil
+freshShiftedRArgs c (a : as) = RArgsCons (freshShiftedRArg c a) (freshShiftedRArgs c as)
+
 -- | 'freshShiftedTy' for Expr.
 freshShiftedE :: foreach (c :: Nat) (t :: Expr) -> FreshE c (shiftE c t)
 freshShiftedE c (EVar y) = FEVar (neqShifted c y)
@@ -474,6 +608,33 @@ freshSubstCo c (CoCall a0 a1) lt fr (FCoCoCall p0 p1) = FCoCoCall (freshSubstE c
 freshSubstCos :: forall x s. foreach (c :: Nat) (t :: List Co) -> Lt x c -> FreshRepl x s -> FreshCos x t -> FreshCos x (substCos c s t)
 freshSubstCos _ [] _ _ CosNil = CosNil
 freshSubstCos c (a : as) lt fr (CosCons p q) = CosCons (freshSubstCo c a lt fr p) (freshSubstCos c as lt fr q)
+
+-- | 'freshSubstTy' for RCo.
+freshSubstRCo :: forall x s. foreach (c :: Nat) (t :: RCo) -> Lt x c -> FreshRepl x s -> FreshRCo x t -> FreshRCo x (substRCo c s t)
+freshSubstRCo c (RCoRefl a0) lt fr (FRCoRCoRefl p0) = FRCoRCoRefl (freshSubstTy c a0 lt fr p0)
+freshSubstRCo c (RCoSym a0) lt fr (FRCoRCoSym p0) = FRCoRCoSym (freshSubstRCo c a0 lt fr p0)
+freshSubstRCo c (RCoTrans a0 a1) lt fr (FRCoRCoTrans p0 p1) = FRCoRCoTrans (freshSubstRCo c a0 lt fr p0) (freshSubstRCo c a1 lt fr p1)
+freshSubstRCo c (RCoSub a0) lt fr (FRCoRCoSub p0) = FRCoRCoSub (freshSubstCo c a0 lt fr p0)
+freshSubstRCo c (RCoNew _ a1) lt fr (FRCoRCoNew p1) = FRCoRCoNew (freshSubstTys c a1 lt fr p1)
+freshSubstRCo c (RCoArr a0 a1) lt fr (FRCoRCoArr p0 p1) = FRCoRCoArr (freshSubstRCo c a0 lt fr p0) (freshSubstRCo c a1 lt fr p1)
+freshSubstRCo c (RCoAll _ a1) lt fr (FRCoRCoAll p1) = FRCoRCoAll (freshSubstRCo (Succ c) a1 (LtSucc lt) (freshShiftRepl fr) p1)
+freshSubstRCo c (RCoPi a0 a1) lt fr (FRCoRCoPi p0 p1) = FRCoRCoPi (freshSubstTy c a0 lt fr p0) (freshSubstRCo (Succ c) a1 (LtSucc lt) (freshShiftRepl fr) p1)
+freshSubstRCo c (RCoCon _ a1) lt fr (FRCoRCoCon p1) = FRCoRCoCon (freshSubstRArgs c a1 lt fr p1)
+freshSubstRCo c (RCoDom a0) lt fr (FRCoRCoDom p0) = FRCoRCoDom (freshSubstRCo c a0 lt fr p0)
+freshSubstRCo c (RCoCod a0) lt fr (FRCoRCoCod p0) = FRCoRCoCod (freshSubstRCo c a0 lt fr p0)
+freshSubstRCo c (RCoInst a0 a1) lt fr (FRCoRCoInst p0 p1) = FRCoRCoInst (freshSubstRCo c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
+freshSubstRCo c (RCoPiDom a0) lt fr (FRCoRCoPiDom p0) = FRCoRCoPiDom (freshSubstRCo c a0 lt fr p0)
+
+-- | 'freshSubstTy' for RArg.
+freshSubstRArg :: forall x s. foreach (c :: Nat) (t :: RArg) -> Lt x c -> FreshRepl x s -> FreshRArg x t -> FreshRArg x (substRArg c s t)
+freshSubstRArg c (RANom a0) lt fr (FRArgRANom p0) = FRArgRANom (freshSubstCo c a0 lt fr p0)
+freshSubstRArg c (RARep a0) lt fr (FRArgRARep p0) = FRArgRARep (freshSubstRCo c a0 lt fr p0)
+freshSubstRArg c (RAPhant a0 a1) lt fr (FRArgRAPhant p0 p1) = FRArgRAPhant (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
+
+-- | 'freshSubstTy' for List RArg.
+freshSubstRArgs :: forall x s. foreach (c :: Nat) (t :: List RArg) -> Lt x c -> FreshRepl x s -> FreshRArgs x t -> FreshRArgs x (substRArgs c s t)
+freshSubstRArgs _ [] _ _ RArgsNil = RArgsNil
+freshSubstRArgs c (a : as) lt fr (RArgsCons p q) = RArgsCons (freshSubstRArg c a lt fr p) (freshSubstRArgs c as lt fr q)
 
 -- | 'freshSubstTy' for Expr.
 freshSubstE :: forall x s. foreach (c :: Nat) (t :: Expr) -> Lt x c -> FreshRepl x s -> FreshE x t -> FreshE x (substE c s t)
@@ -594,6 +755,79 @@ freshDecCos _ [] = Just CosNil
 freshDecCos x (a : as) = case freshDecCo x a of
     Just p -> case freshDecCos x as of
         Just q -> Just (CosCons p q)
+        Nothing -> Nothing
+    Nothing -> Nothing
+
+-- | 'freshDecTy' for RCo.
+freshDecRCo :: foreach (x :: Nat) (t :: RCo) -> Maybe (FreshRCo x t)
+freshDecRCo x (RCoRefl a0) = case freshDecTy x a0 of
+    Just p0 -> Just (FRCoRCoRefl p0)
+    Nothing -> Nothing
+freshDecRCo x (RCoSym a0) = case freshDecRCo x a0 of
+    Just p0 -> Just (FRCoRCoSym p0)
+    Nothing -> Nothing
+freshDecRCo x (RCoTrans a0 a1) = case freshDecRCo x a0 of
+    Just p0 -> case freshDecRCo x a1 of
+        Just p1 -> Just (FRCoRCoTrans p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecRCo x (RCoSub a0) = case freshDecCo x a0 of
+    Just p0 -> Just (FRCoRCoSub p0)
+    Nothing -> Nothing
+freshDecRCo x (RCoNew _ a1) = case freshDecTys x a1 of
+    Just p1 -> Just (FRCoRCoNew p1)
+    Nothing -> Nothing
+freshDecRCo x (RCoArr a0 a1) = case freshDecRCo x a0 of
+    Just p0 -> case freshDecRCo x a1 of
+        Just p1 -> Just (FRCoRCoArr p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecRCo x (RCoAll _ a1) = case freshDecRCo (Succ x) a1 of
+    Just p1 -> Just (FRCoRCoAll p1)
+    Nothing -> Nothing
+freshDecRCo x (RCoPi a0 a1) = case freshDecTy x a0 of
+    Just p0 -> case freshDecRCo (Succ x) a1 of
+        Just p1 -> Just (FRCoRCoPi p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecRCo x (RCoCon _ a1) = case freshDecRArgs x a1 of
+    Just p1 -> Just (FRCoRCoCon p1)
+    Nothing -> Nothing
+freshDecRCo x (RCoDom a0) = case freshDecRCo x a0 of
+    Just p0 -> Just (FRCoRCoDom p0)
+    Nothing -> Nothing
+freshDecRCo x (RCoCod a0) = case freshDecRCo x a0 of
+    Just p0 -> Just (FRCoRCoCod p0)
+    Nothing -> Nothing
+freshDecRCo x (RCoInst a0 a1) = case freshDecRCo x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> Just (FRCoRCoInst p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecRCo x (RCoPiDom a0) = case freshDecRCo x a0 of
+    Just p0 -> Just (FRCoRCoPiDom p0)
+    Nothing -> Nothing
+
+-- | 'freshDecTy' for RArg.
+freshDecRArg :: foreach (x :: Nat) (t :: RArg) -> Maybe (FreshRArg x t)
+freshDecRArg x (RANom a0) = case freshDecCo x a0 of
+    Just p0 -> Just (FRArgRANom p0)
+    Nothing -> Nothing
+freshDecRArg x (RARep a0) = case freshDecRCo x a0 of
+    Just p0 -> Just (FRArgRARep p0)
+    Nothing -> Nothing
+freshDecRArg x (RAPhant a0 a1) = case freshDecTy x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> Just (FRArgRAPhant p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+
+-- | 'freshDecTy' for List RArg.
+freshDecRArgs :: foreach (x :: Nat) (t :: List RArg) -> Maybe (FreshRArgs x t)
+freshDecRArgs _ [] = Just RArgsNil
+freshDecRArgs x (a : as) = case freshDecRArg x a of
+    Just p -> case freshDecRArgs x as of
+        Just q -> Just (RArgsCons p q)
         Nothing -> Nothing
     Nothing -> Nothing
 

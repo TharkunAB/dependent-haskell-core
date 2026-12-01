@@ -5,7 +5,7 @@ that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
 Status below is on rev `79e8d2325e` (GHC 10.1.20261115.1; `e2901780fa` had the
-same results on the first 20 repros): 6 reproduce, 17 changed.
+same results on the first 20 repros): 9 reproduce, 17 changed.
 
 | Repro | Kind | Status (`79e8d2325e`) | Summary |
 | --- | --- | --- | --- |
@@ -32,3 +32,6 @@ same results on the first 20 repros): 6 reproduce, 17 changed.
 | `TotalityListIndexNonPositive.hs` | bug (totality) | **reproduces** | A strictly positive GADT indexed by a first-order datatype that contains `List` is reported non-positive (GHC-92841), because `kindHoldsTypes` inspects the uninstantiated `a :: Type` field of `List`. |
 | `WriteTotalityUnexportedPanic.hs` | bug (panic) | **reproduces** | Compiling with `-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` (`urk! lookup local fingerprint`) when an exported function's totality reason names an unexported helper. |
 | `NestedPatternFailJoinNotCertified.hs` | limitation (certification) | **reproduces** | A total, exhaustive function matching a nested 2-constructor pattern in column 1 with `Z` in column 2, followed by a wildcard in column 1 with `S n` in column 2, desugars with a `fail` join point calling `patError` and gets no source table (GHC-83605). |
+| `SameModuleWrapperNotCertified.hs` | limitation (certification) | **reproduces** | A non-recursive wrapper `f x y = g x y` around a certified recursive function `g` gets no checked source equations in its own module (GHC-83605 in retained arguments, GHC-83865 in equalities), even when exported with `f (..)`, whereas importing `f (..)` from another module reduces. |
+| `SimplifierFloatRetainedArgLint.hs` | bug (Core Lint, -O2) | **reproduces** | At -O2, the Simplifier floats a retained function-call argument (`flipB b`) into `let arg = flipB b` before a case split and passes `arg` to `foreach (x :: B) -> P x -> P x`, while the dependent argument keeps type `P (T:flipB b)` instead of `P arg` (Core Lint application error). |
+| `FloatOutBottomCoercionOrderLint.hs` | bug (Core Lint, -O2) | **reproduces** | At -O2, FloatOut floats a bottoming expression from under a GADT match (`IsB x` binding `b ~# x`) to the top level, ordering the coercion binder `(b ~# x)` before the retained term binder `(x :: B)` (Core Lint: `Invalid runtime index`). |

@@ -808,8 +808,24 @@ slice 5 starts with a design decision, in this order of authority
    recursive newtypes, a datatype constructor with a newtype field, and
    rejection of `ECon`, `ECase`, `KIdx`, and ill-formed newtype
    declarations.
-2. The axiom coercion and its erasure: completeness with fuel,
-   agreement unchanged (nominal only).
+2. The axiom coercion and its erasure: completeness without fuel,
+   agreement unchanged (nominal only). **Status: done.** Added `RCo`,
+   `RArg`, `Role`, `RoleTable`, `composeRole`, `RoleTy`/`RolesSig`, and
+   `RCoHas`/`RCoArgs` (13 representational coercion forms, including
+   `RCoNew`, `RCoSub`, `RCoArr`, `RCoAll`, `RCoPi`, `RCoCon` with
+   `RANom`/`RARep`/`RAPhant`, `RCoDom`, `RCoCod`, `RCoInst`, `RCoPiDom`)
+   with shift/substitution lemmas and weakening/relevance/substitution
+   preservation. `DHCore.Dep.Roles` constructively infers the unique
+   least sound role table for any `WfSig sig` with soundness and
+   minimality proofs (`inferLeastRoles`). `DHCore.Dep.Par` adds parallel
+   one-layer newtype unfolding (`PNew`) over `NewDefs` and proves
+   fuel-free confluence even for recursive newtypes (`Rec`, `Loop`).
+   `DHCore.Dep.Erase` erases phantom parameters to tag 6 and proves
+   `eraseSubstParams`; `DHCore.Dep.Complete` proves `completeN`
+   (`NomJoin`) and `completeR` (`Join`) plus head-consistency
+   corollaries. `DHCore.Dep.Check` adds `rcoSynth` / `checkRCoClosed`,
+   and `test/DepTests.hs` covers role inference and 28 positive/negative
+   `RCo` tests (141/141 passing).
 3. The push rules for a cast of a constructor (and of a function, if
    Core gives one) through a newtype, with decomposition only at
    nominal positions.

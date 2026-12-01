@@ -6,11 +6,15 @@ expressions (@tag (double n)@, slice 1b).
 -}
 module DepTests (depTests) where
 
-import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Check (Checked (..), RCoChecked (..), checkClosed, checkRCoClosed, flagsOf, wfSig)
+import DHCore.Dep.Complete (completeR)
+import DHCore.Dep.Context (NoCoer (..))
+import DHCore.Dep.Par (Join (..))
+import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Step (StepsTo (..))
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
+import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Role (..), RoleTable, Sig, Slot (..))
 import Data.Nat.Dependent (Nat (..))
 
 -- | The natural numbers @0@, @1@, @2@, @3@ and @4@, for indices and positions.
@@ -546,10 +550,162 @@ runEvalTest (EvalTest name e expected) = do
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ shown)
     pure ok
 
+-- | A role-inference test: a name, a signature, and the expected least role table.
+data RoleTest = RoleTest String Sig RoleTable
+
+-- | Signature with mutually recursive newtypes and a phantom loop newtype.
+sigMutNew :: Sig
+sigMutNew =
+    sigTag
+        ++ [ MkNewDecl [KType] (TCon n13 [TVar n0])
+           , MkNewDecl [KType] (vecTy (TVar n0) proZ)
+           , MkNewDecl [KType] (TCon n14 [TVar n0])
+           ]
+  where
+    n13 = Succ (Succ n11)
+    n14 = Succ n13
+
+roleTests :: [RoleTest]
+roleTests =
+    [ RoleTest
+        "infer least roles on sigTag"
+        sigTag
+        [ []
+        , []
+        , [RPhant]
+        , [RRep, RNom]
+        , [RNom]
+        , []
+        , [RNom]
+        , []
+        , [RRep]
+        , [RPhant]
+        , []
+        , []
+        ]
+    , RoleTest
+        "infer least roles on mutually recursive and looping newtypes"
+        sigMutNew
+        [ []
+        , []
+        , [RPhant]
+        , [RRep, RNom]
+        , [RNom]
+        , []
+        , [RNom]
+        , []
+        , [RRep]
+        , [RPhant]
+        , []
+        , []
+        , [RRep]
+        , [RRep]
+        , [RPhant]
+        ]
+    ]
+
+runRoleTest :: RoleTest -> IO Bool
+runRoleTest (RoleTest name sig expected) = do
+    let actual = case flagsOf sig of
+            Just fls -> case wfSig sig fls of
+                Just ws -> case inferLeastRoles sig ws of
+                    HasLeastRoles rt _ -> Just rt
+                Nothing -> Nothing
+            Nothing -> Nothing
+        ok = actual == Just expected
+    putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "ill-formed" show actual)
+    pure ok
+
+-- | A representational coercion test: a name, an RCo, and its expected endpoint pair.
+data RCoTest = RCoTest String RCo (Maybe (Ty, Ty))
+
+rcoTests :: [RCoTest]
+rcoTests =
+    [ RCoTest "newtype axiom Age ~R Nat" (RCoNew n7 []) (Just (ageTy, natTy))
+    , RCoTest "symmetric newtype axiom Nat ~R Age" (RCoSym (RCoNew n7 [])) (Just (natTy, ageTy))
+    , RCoTest "parameterized newtype axiom Endo Age ~R (Age -> Age)" (RCoNew n8 [ageTy]) (Just (endoTy ageTy, TArr ageTy ageTy))
+    , RCoTest
+        "newtype transitivity Endo Age ~R (Nat -> Nat)"
+        (RCoTrans (RCoNew n8 [ageTy]) (RCoArr (RCoNew n7 []) (RCoNew n7 [])))
+        (Just (endoTy ageTy, TArr natTy natTy))
+    , RCoTest
+        "newtype congruence Endo Age ~R Endo Nat"
+        (RCoCon n8 [RARep (RCoNew n7 [])])
+        (Just (endoTy ageTy, endoTy natTy))
+    , RCoTest
+        "phantom parameter congruence Tag Z ~R Tag (S Z)"
+        (RCoCon n2 [RAPhant proZ (proS proZ)])
+        (Just (tagTy proZ, tagTy (proS proZ)))
+    , RCoTest
+        "newtype wrapping phantom parameter TagW Z ~R TagW (S Z)"
+        (RCoCon n9 [RAPhant proZ (proS proZ)])
+        (Just (tagWTy proZ, tagWTy (proS proZ)))
+    , RCoTest "recursive newtype axiom Rec ~R (Rec -> Bool)" (RCoNew n10 []) (Just (recTy, TArr recTy boolTy))
+    , RCoTest
+        "two unfoldings of recursive newtype Rec ~R ((Rec -> Bool) -> Bool)"
+        (RCoTrans (RCoNew n10 []) (RCoArr (RCoNew n10 []) (RCoRefl boolTy)))
+        (Just (recTy, TArr (TArr recTy boolTy) boolTy))
+    , RCoTest
+        "mixed role congruence Vec Age Z ~R Vec Nat Z"
+        (RCoCon n3 [RARep (RCoNew n7 []), RANom (CoRefl proZ)])
+        (Just (vecTy ageTy proZ, vecTy natTy proZ))
+    , RCoTest
+        "lift nominal step coercion via RCoSub"
+        (RCoSub (CoCon n3 [CoRefl boolTy, CoStep (EApp idE zeroE) zeroE]))
+        (Just (vecTy boolTy (TTm (EApp idE zeroE)), vecTy boolTy proZ))
+    , RCoTest
+        "arrow domain decomposition RCoDom"
+        (RCoDom (RCoTrans (RCoSym (RCoNew n8 [ageTy])) (RCoTrans (RCoCon n8 [RARep (RCoNew n7 [])]) (RCoNew n8 [natTy]))))
+        (Just (ageTy, natTy))
+    , RCoTest
+        "arrow codomain decomposition RCoCod"
+        (RCoCod (RCoTrans (RCoSym (RCoNew n8 [ageTy])) (RCoTrans (RCoCon n8 [RARep (RCoNew n7 [])]) (RCoNew n8 [natTy]))))
+        (Just (ageTy, natTy))
+    , RCoTest
+        "universal congruence RCoAll"
+        (RCoAll KType (RCoArr (RCoRefl (TVar n0)) (RCoNew n7 [])))
+        (Just (TAll KType (TArr (TVar n0) ageTy), TAll KType (TArr (TVar n0) natTy)))
+    , RCoTest
+        "universal instantiation RCoInst"
+        (RCoInst (RCoAll KType (RCoArr (RCoRefl (TVar n0)) (RCoNew n7 []))) boolTy)
+        (Just (TArr boolTy ageTy, TArr boolTy natTy))
+    , RCoTest
+        "dependent function congruence RCoPi"
+        (RCoPi natTy (RCoCon n2 [RAPhant (TVar n0) proZ]))
+        (Just (TPi natTy (tagTy (TVar n0)), TPi natTy (tagTy proZ)))
+    , RCoTest
+        "dependent function domain decomposition RCoPiDom"
+        (RCoPiDom (RCoPi natTy (RCoCon n2 [RAPhant (TVar n0) proZ])))
+        (Just (natTy, natTy))
+    , RCoTest "reject RCoNew on algebraic datatype Nat" (RCoNew n0 []) Nothing
+    , RCoTest "reject RCoNew with wrong arity on Endo" (RCoNew n8 []) Nothing
+    , RCoTest "reject RCoNew with wrong parameter kind on TagW" (RCoNew n9 [boolTy]) Nothing
+    , RCoTest "reject phantom coercion at nominal parameter of Vec" (RCoCon n3 [RARep (RCoNew n7 []), RAPhant proZ (proS proZ)]) Nothing
+    , RCoTest "reject representational coercion at nominal parameter of Vec" (RCoCon n3 [RARep (RCoNew n7 []), RARep (RCoRefl proZ)]) Nothing
+    , RCoTest "reject phantom coercion at representational parameter of Vec" (RCoCon n3 [RAPhant ageTy natTy, RANom (CoRefl proZ)]) Nothing
+    , RCoTest "reject phantom coercion at representational parameter of Endo" (RCoCon n8 [RAPhant ageTy natTy]) Nothing
+    , RCoTest "reject phantom coercion at nominal parameter of Box" (RCoCon n4 [RAPhant proZ (proS proZ)]) Nothing
+    , RCoTest "reject RCoDom on non-arrow" (RCoDom (RCoNew n7 [])) Nothing
+    , RCoTest "reject RCoInst on non-universal" (RCoInst (RCoNew n7 []) boolTy) Nothing
+    , RCoTest "reject RCoInst with wrong argument kind" (RCoInst (RCoAll KType (RCoRefl (TVar n0))) proZ) Nothing
+    ]
+
+runRCoTest :: RCoTest -> IO Bool
+runRCoTest (RCoTest name rco expected) = do
+    let actual = case checkRCoClosed sigTag rco of
+            Just (RCoChecked _ rt lr t1 t2 d) -> case completeR sigTag rt [] rco lr NCNil d of
+                Join _ _ -> Just (t1, t2)
+            Nothing -> Nothing
+        ok = actual == expected
+    putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "rejected" show actual)
+    pure ok
+
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
     ty <- mapM runTyTest tyTests
     sg <- mapM runSigTest sigTests
+    rl <- mapM runRoleTest roleTests
+    rc <- mapM runRCoTest rcoTests
     ev <- mapM runEvalTest evalTests
-    pure (ty ++ sg ++ ev)
+    pure (ty ++ sg ++ rl ++ rc ++ ev)

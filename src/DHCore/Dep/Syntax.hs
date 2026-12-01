@@ -12,6 +12,8 @@ module DHCore.Dep.Syntax (
     Kind (..),
     Ty (..),
     Co (..),
+    RCo (..),
+    RArg (..),
     SlotTag (..),
     tagsTmTys (..),
     Expr (..),
@@ -41,6 +43,13 @@ module DHCore.Dep.Syntax (
     substCoVar (..),
     substCo (..),
     substCos (..),
+    shiftRCo (..),
+    shiftRArg (..),
+    shiftRArgs (..),
+    substRCo (..),
+    substRArg (..),
+    substRArgs (..),
+    instRCo (..),
     shiftE (..),
     shiftEs (..),
     substEVar (..),
@@ -227,6 +236,46 @@ data Co
       [Congruence into calls] in "DHCore.Dep.Typing".
       -}
       CoCall Expr (List Co)
+    deriving (Eq, Show)
+
+{- | Representational coercions: relate types with the same runtime
+representation. Separate from nominal 'Co' so that no nominal consumer
+accepts a representational coercion.
+-}
+data RCo
+    = RCoRefl Ty
+    | RCoSym RCo
+    | RCoTrans RCo RCo
+    | -- | Lift a nominal coercion to a representational coercion.
+      RCoSub Co
+    | -- | Newtype axiom: @TCon d ts ~R substParams ts rep@.
+      RCoNew Nat (List Ty)
+    | -- | Congruence of an ordinary arrow.
+      RCoArr RCo RCo
+    | -- | Congruence under a universal quantifier.
+      RCoAll Kind RCo
+    | -- | Congruence under a dependent function binder (fixed domain).
+      RCoPi Ty RCo
+    | -- | Congruence of a type constructor at its parameter roles.
+      RCoCon Nat (List RArg)
+    | -- | Domain decomposition of an arrow coercion.
+      RCoDom RCo
+    | -- | Codomain decomposition of an arrow coercion.
+      RCoCod RCo
+    | -- | Instantiation of a universal coercion at a type.
+      RCoInst RCo Ty
+    | -- | Domain decomposition of a dependent function coercion.
+      RCoPiDom RCo
+    deriving (Eq, Show)
+
+-- | One argument of 'RCoCon', tagged by its role.
+data RArg
+    = -- | Nominal parameter: a nominal coercion.
+      RANom Co
+    | -- | Representational parameter: a representational coercion.
+      RARep RCo
+    | -- | Phantom parameter: any two types.
+      RAPhant Ty Ty
     deriving (Eq, Show)
 
 {- | The kind of one argument of a constructor, in telescope order: an
@@ -456,6 +505,66 @@ substCo c s (CoCall f ks) = CoCall (substE c s f) (substCos c s ks)
 substCos :: Nat -> Repl -> List Co -> List Co
 substCos _ _ [] = []
 substCos c s (k : ks) = substCo c s k : substCos c s ks
+
+-- | Make a gap for a new variable at position @c@ in a representational coercion.
+shiftRCo :: Nat -> RCo -> RCo
+shiftRCo c (RCoRefl t) = RCoRefl (shiftTy c t)
+shiftRCo c (RCoSym r) = RCoSym (shiftRCo c r)
+shiftRCo c (RCoTrans r1 r2) = RCoTrans (shiftRCo c r1) (shiftRCo c r2)
+shiftRCo c (RCoSub co) = RCoSub (shiftCo c co)
+shiftRCo c (RCoNew d ts) = RCoNew d (shiftTys c ts)
+shiftRCo c (RCoArr r1 r2) = RCoArr (shiftRCo c r1) (shiftRCo c r2)
+shiftRCo c (RCoAll k r) = RCoAll k (shiftRCo (Succ c) r)
+shiftRCo c (RCoPi a r) = RCoPi (shiftTy c a) (shiftRCo (Succ c) r)
+shiftRCo c (RCoCon d rargs) = RCoCon d (shiftRArgs c rargs)
+shiftRCo c (RCoDom r) = RCoDom (shiftRCo c r)
+shiftRCo c (RCoCod r) = RCoCod (shiftRCo c r)
+shiftRCo c (RCoInst r t) = RCoInst (shiftRCo c r) (shiftTy c t)
+shiftRCo c (RCoPiDom r) = RCoPiDom (shiftRCo c r)
+
+-- | 'shiftRCo' for one argument of 'RCoCon'.
+shiftRArg :: Nat -> RArg -> RArg
+shiftRArg c (RANom co) = RANom (shiftCo c co)
+shiftRArg c (RARep r) = RARep (shiftRCo c r)
+shiftRArg c (RAPhant t1 t2) = RAPhant (shiftTy c t1) (shiftTy c t2)
+
+-- | 'shiftRArg' on each argument of a list.
+shiftRArgs :: Nat -> List RArg -> List RArg
+shiftRArgs _ [] = []
+shiftRArgs c (a : as) = shiftRArg c a : shiftRArgs c as
+
+-- | 'substTy' for a representational coercion.
+substRCo :: Nat -> Repl -> RCo -> RCo
+substRCo c s (RCoRefl t) = RCoRefl (substTy c s t)
+substRCo c s (RCoSym r) = RCoSym (substRCo c s r)
+substRCo c s (RCoTrans r1 r2) = RCoTrans (substRCo c s r1) (substRCo c s r2)
+substRCo c s (RCoSub co) = RCoSub (substCo c s co)
+substRCo c s (RCoNew d ts) = RCoNew d (substTys c s ts)
+substRCo c s (RCoArr r1 r2) = RCoArr (substRCo c s r1) (substRCo c s r2)
+substRCo c s (RCoAll k r) = RCoAll k (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoPi a r) = RCoPi (substTy c s a) (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoCon d rargs) = RCoCon d (substRArgs c s rargs)
+substRCo c s (RCoDom r) = RCoDom (substRCo c s r)
+substRCo c s (RCoCod r) = RCoCod (substRCo c s r)
+substRCo c s (RCoInst r t) = RCoInst (substRCo c s r) (substTy c s t)
+substRCo c s (RCoPiDom r) = RCoPiDom (substRCo c s r)
+
+-- | 'substRCo' for one argument of 'RCoCon'.
+substRArg :: Nat -> Repl -> RArg -> RArg
+substRArg c s (RANom co) = RANom (substCo c s co)
+substRArg c s (RARep r) = RARep (substRCo c s r)
+substRArg c s (RAPhant t1 t2) = RAPhant (substTy c s t1) (substTy c s t2)
+
+-- | 'substRArg' on each argument of a list.
+substRArgs :: Nat -> Repl -> List RArg -> List RArg
+substRArgs _ _ [] = []
+substRArgs c s (a : as) = substRArg c s a : substRArgs c s as
+
+{- | Instantiate a representational coercion at a type. A caller of
+'substRCo' in this module (repros/UncalledNotCertified).
+-}
+instRCo :: RCo -> Ty -> RCo
+instRCo r t = substRCo Zero (Repl (reflect (unreflect t)) (CoRefl (TCon Zero [])) (unreflect t)) r
 
 -- | Make a gap for a new variable at position @c@ in an expression.
 shiftE :: Nat -> Expr -> Expr
