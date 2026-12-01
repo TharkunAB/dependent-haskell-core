@@ -4,7 +4,7 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-Status below is on rev `6f2f019a75` (GHC 10.1.20261115.1): 5 reproduce, 27 changed.
+Status below is on rev `6f2f019a75` (GHC 10.1.20261115.1): 4 open fork limitations, 1 stock GHC (`#15450`), 27 changed.
 
 | Repro | Kind | Status (`6f2f019a75`) | Summary |
 | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ Status below is on rev `6f2f019a75` (GHC 10.1.20261115.1): 5 reproduce, 27 chang
 | `LocalClosedEval/` | limitation (diagnostics) | changed (still fails GHC-83865, without `U:` prefix) | A type-level call of an uncertified function of the same module fails with a type mismatch, without a hint. |
 | `ConstantInRhsNotCertified/` | limitation | fixed (compiles) | A function whose right-hand side uses a top-level constant (`viaConstant A = c`) gets no source table. |
 | `ListLitCert.hs` | bug | fixed (`e2901780fa`, compiles at -O0/-O1/-O2) | A list literal of two or more elements in a recursive function stops the equations of the function from reducing in types at -O1 and above (GHC-83865). |
-| `DepMatchApp.hs` | bug (diagnostics) | **reproduces** | Under a GADT match that fixes the head of a retained application, a dependent case on the head reports the impossible alternatives as inaccessible, and an empty case in them as non-exhaustive (GHC-62161). |
+| `DepMatchApp.hs` | bug (diagnostics) | closed (stock GHC `#15450`) | Under a GADT match that fixes the head of a retained application, a dependent case on the head reports the impossible alternatives as inaccessible, and an empty case in them as non-exhaustive (GHC-62161); stock GHC `getLdiNablas` intentionally resets uninhabited ambient `Nablas` (`T15450`). |
 | `TotalityListIndexNonPositive.hs` | bug (totality) | fixed (`3c28c3d0e6`) | A strictly positive GADT indexed by a first-order datatype that contains `List` is reported non-positive (GHC-92841), because `kindHoldsTypes` inspects the uninstantiated `a :: Type` field of `List`. |
 | `WriteTotalityUnexportedPanic.hs` | bug (panic) | fixed (`3c28c3d0e6`) | Compiling with `-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` (`urk! lookup local fingerprint`) when an exported function's totality reason names an unexported helper. |
 | `NestedPatternFailJoinNotCertified.hs` | limitation (certification) | fixed (`ffd3996308`) | A total, exhaustive function matching a nested 2-constructor pattern in column 1 with `Z` in column 2, followed by a wildcard in column 1 with `S n` in column 2, desugars with a `fail` join point calling `patError` and gets no source table (GHC-83605). |

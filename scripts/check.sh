@@ -149,13 +149,40 @@ else
   echo "$depreject"
   exit 1
 fi
+depeq=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepEq.hs" 0 1 2) || {
+  echo "$depeq"
+  exit 1
+}
+echo "$depeq"
+if grep -q "^OK   plusZero " <<<"$depeq" &&
+  grep -q "^OK   checkPlusZero2 " <<<"$depeq" &&
+  grep -q "^OK   plusSucc " <<<"$depeq" &&
+  grep -q "^OK   plusAssoc " <<<"$depeq" &&
+  grep -q "^OK   notInvolutive " <<<"$depeq" &&
+  grep -q "^OK   congSucc " <<<"$depeq" &&
+  grep -q "^OK   succInjective " <<<"$depeq" &&
+  grep -q "^OK   symNat " <<<"$depeq" &&
+  grep -q "^OK   transNat " <<<"$depeq" &&
+  grep -q "^OK   useBoxedEq " <<<"$depeq" &&
+  grep -q "^OK   mkBoxedEq " <<<"$depeq" &&
+  grep -q "^OK   partialWitness " <<<"$depeq" &&
+  grep -q "^OK   partialWitness1 " <<<"$depeq" &&
+  grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depeq" &&
+  grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depeq"; then
+  echo "PASS DepEq.hs"
+else
+  echo "FAIL DepEq.hs: expected 16 bindings at -O0 and 17 at -O1/-O2 in the subset"
+  exit 1
+fi
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP notIndex" <<<"$depout" &&
   grep -q "^SKIP useTB" <<<"$depout" &&
   grep -q "^SKIP useFunBox" <<<"$depout" &&
   grep -q "^SKIP useBadRet" <<<"$depout" &&
-  grep -q "^1 checked, 0 failed, 4 outside the subset" <<<"$depout"; then
+  grep -q "^SKIP eqAtType" <<<"$depout" &&
+  grep -q "^SKIP boxedEqAtType" <<<"$depout" &&
+  grep -q "^1 checked, 0 failed, 6 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

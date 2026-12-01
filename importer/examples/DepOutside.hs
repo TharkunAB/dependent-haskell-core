@@ -1,4 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE TypeOperators #-}
 
 {- | Dependent Core outside the subset of the second kernel: a retained
 value of a type that is not an index datatype, and a GADT with an
@@ -7,6 +8,7 @@ equation at kind 'Type'.
 module DepOutside where
 
 import Data.Kind (Type)
+import Data.Type.Equality ((:~:))
 
 data Nat = Z | S Nat
 
@@ -43,3 +45,11 @@ data BadRet where
 -- | Outside the subset: retained constructor field of non-index datatype 'M'.
 useBadRet :: BadRet -> Bool
 useBadRet (MkBadRet _) = True
+
+-- | Outside the subset: '(:~:)' at kind 'Type' has an equation at kind 'Type'.
+eqAtType :: Bool :~: Bool -> Bool
+eqAtType _ = True
+
+-- | Outside the subset: boxed equality @(~)@ at kind 'Type'.
+boxedEqAtType :: (Bool ~ Bool) => Bool
+boxedEqAtType = True

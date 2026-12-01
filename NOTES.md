@@ -596,22 +596,47 @@ depend on erased `EType` or `ECoer` binders at run time, `eraseStep` /
 expression redexes (Lemma C.84), and `typesDoNotBlock` proves that types do
 not prevent evaluation (Theorem C.86).
 
+### Importer kind-monomorphisation and `-fno-zap-coercions`
+
+The second kernel is monomorphic in kind parameters (`Kind` has only
+`KType` and `KIdx d`). To check standard propositional equality
+(`Data.Type.Equality.:~:`) and wired-in boxed equality (`(~)`) at index
+kinds without changing the kernel rules, `importer/DHCore/DepImport.hs`
+monomorphises any datatype or newtype whose leading `Type`-kinded type
+variables appear in the kinds of later parameters at each concrete index
+kind `KIdx d` (`stIndex` keys declarations by `(Name, [Maybe Int])`).
+Wired-in `(~)` at `KIdx d` translates to a single-constructor GADT with
+one equation slot (`MkDecl [KIdx d, KIdx d] [MkCon [SEq (MkEqn (TVar 0)
+(TVar 1))]]`), `Eq#` builds that constructor, and `case eq_sel dict of
+{ DEFAULT -> rhs }` eliminates it as `ECase`. Both `(:~:)` and `(~)` at
+kind `Type` remain outside the subset (`DepOutside.hs`).
+
+GHC 10.1 enables `-fzap-coercions` (`Opt_ZapCoercions`) by default,
+which erases coercion proofs in inductive `(:~:)` lemmas into opaque
+`UnivCo ZappedProv`. `importer/DepMain.hs` unsets `Opt_ZapCoercions`
+before compiling modules to Core so GHC emits explicit checkable
+coercions (`importer/examples/DepEq.hs`).
+
 ## Compiler limitations and bugs
 
 `repros/check-repros.sh` runs every repro and reports whether it still
 shows the documented behaviour. See `repros/README.md` for the complete
 table of all 32 repros and their current status on rev `6f2f019a75`
-(5 reproducing, 27 changed).
+(4 open fork limitations, 1 stock GHC `#15450`, 27 changed).
 
-In summary, the 5 open compiler limitations on `6f2f019a75` are:
+In summary, the 4 open fork compiler limitations on `6f2f019a75` are:
 
 * **Scope-indexed syntax (`PLAN.md`):** mutually recursive indexed
   functions (`MutRecIndexedNotCertified`) and recursive functions with a
   dependent `foreach` parameter (`RetainedArgNotCertified`, GHC-70565).
 * **Type checking and certification:** imported top-level constants in
-  retained index positions (`TopLevelConstantIndex`), kind-polymorphic
-  retained wrappers (`KindPolyRetained`), and dependent cases on the head
-  of an application under a GADT match (`DepMatchApp`).
+  retained index positions (`TopLevelConstantIndex`) and kind-polymorphic
+  retained wrappers (`KindPolyRetained`).
+
+(`DepMatchApp` was triaged as stock GHC `#15450`: `GHC.HsToCore.Pmc.getLdiNablas`
+deliberately resets uninhabited ambient `Nablas` to `initNablas` so nested
+matches in unreachable branches still warn; omitting unreachable alternatives
+compiles with zero warnings in both stock GHC and the fork.)
 
 All 10 earlier flip-8a issues (`SimplifierFloatRetainedArgLint`,
 `FloatOutBottomCoercionOrderLint`, `TotalityListIndexNonPositive`,

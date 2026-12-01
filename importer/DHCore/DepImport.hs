@@ -11,13 +11,15 @@ module DHCore.DepImport (
 
 import Control.Monad (forM, unless, when, zipWithM)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), SlotTag (..), Ty (..), reflect, shiftCo, shiftE, shiftTy)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), SlotTag (..), Ty (..), reflect, shiftCo, shiftE, shiftTy, substTy, termRepl)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.DepStep (stepExpr)
 import Data.List (find, findIndex, stripPrefix)
 import qualified Data.Map.Strict as Map
-import Data.Nat.Dependent (Nat)
+import Data.Nat.Dependent (Nat, natToInt)
+import GHC.Builtin.WiredIn.Types (eqClass, eqDataCon, eqTyCon)
 import qualified GHC.Core as Core
+import GHC.Core.Class (classAllSelIds)
 import GHC.Core.Coercion (coVarTypes, coercionKind, coercionRole, isReflCo, isReflMCo, isReflexiveCo)
 import GHC.Core.Coercion.Axiom (CoAxiom (co_ax_tc), CoAxiomRule (UnbranchedAxiom))
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
@@ -48,7 +50,9 @@ Supported:
     arrows, @forall@ over such variables, 'R.DepFunTy' (retained
     functions over a type of kind 'Type', visible or invisible; the kernel
     does not distinguish the two), 'R.TermVarTy', applications of algebraic
-    datatypes and newtypes, and promoted constructors;
+    datatypes and newtypes (including kind-polymorphic datatypes such as
+    @Data.Type.Equality.:~:@ and wired-in boxed equality @(~)@ monomorphised
+    at concrete index kinds), and promoted constructors;
   * coercions: nominal coercions (reflexivity, symmetry, transitivity,
     coercion variables, 'R.SelCo' at nominal role, congruence through a
     datatype, newtype, promoted constructor, or a call of a function with a
@@ -57,10 +61,11 @@ Supported:
     symmetry, transitivity, 'R.SubCo', newtype axioms including eta-reduced
     axioms under 'R.AppCo', congruence under arrows, @forall@, 'R.DepFunCo'
     with reflexive domain, and type constructors at their GHC roles,
-    including phantom 'R.UnivCo' at phantom parameters, plus arrow and
-    universal decomposition);
+    including phantom 'R.UnivCo' at phantom parameters, sub-multiplicity
+    casts, and arrow and universal decomposition);
   * expressions: the forms of the first importer, nominal casts ('ECast')
-    and representational casts ('ECastR'), newtype constructors, coercion
+    and representational casts ('ECastR'), newtype constructors, boxed
+    equality introduction (@Eq#@) and elimination (@eq_sel@), coercion
     lambdas and applications, and retained matches. A retained match is a
     @case@ whose alternatives bind a trailing coercion variable
     @scrut ~# C fields@ (Note [Branch-Local Refinement Coercions] in
@@ -128,12 +133,17 @@ expression that mentions it, so the signature so far ('currentSig') is
 enough.
 -}
 
--- | The state of the importer, as in "DHCore.Import".
+-- | The state of the importer, as in "DHCore.Import", keyed by type constructor and monomorphised kind arguments.
 data St = St
-    { stIndex :: Map.Map Name Int
+    { stIndex :: Map.Map (Name, [Maybe Int]) Int
     , stDecls :: Map.Map Int Decl
     , stNext :: Int
     }
+
+-- | Comparable key for a kernel 'Kind'.
+kindKey :: Kind -> Maybe Int
+kindKey KType = Nothing
+kindKey (KIdx d) = Just (natToInt d)
 
 -- | The importer monad: state and failure with a message.
 newtype M a = M (St -> Either String (a, St))
@@ -243,27 +253,60 @@ indexTyCon t = case splitTyConApp_maybe t of
         | isIndexTyCon tc -> (\d -> (tc, d)) <$> tyConIndex tc
     _ -> failM ("retained value of a type that is not an index datatype: " ++ pp t)
 
--- | The signature index of a datatype, as in "DHCore.Import".
+-- | Whether a type constructor is GHC's wired-in boxed equality @(~)@.
+isBoxedEqTyCon :: TyCon -> Bool
+isBoxedEqTyCon tc = tc == eqTyCon
+
+-- | Whether an identifier is GHC's wired-in boxed-equality selector @eq_sel@.
+isEqSelId :: Id -> Bool
+isEqSelId v = v `elem` classAllSelIds eqClass
+
+{- | Split leading kind parameters (of kind 'Type' and referenced in the kind
+of a later type parameter) from the remaining parameters of a type
+constructor.
+-}
+splitKindTyVars :: TyCon -> ([Var], [Var])
+splitKindTyVars tc = go (tyConTyVars tc)
+  where
+    go [] = ([], [])
+    go (v : vs)
+        | isLiftedTypeKind (tyVarKind v)
+        , any (elemVarSet v . tyCoVarsOfType . tyVarKind) vs =
+            let (ks, rs) = go vs in (v : ks, rs)
+        | otherwise = ([], v : vs)
+
+-- | The signature index of a non-kind-polymorphic datatype, as in "DHCore.Import".
 tyConIndex :: TyCon -> M Int
-tyConIndex tc = do
-    known <- M (\s -> Right (Map.lookup (tyConName tc) (stIndex s), s))
+tyConIndex tc = tyConIndexAt tc []
+
+{- | The signature index of a datatype or newtype monomorphised at concrete
+leading kind arguments @kGhcArgs@.
+-}
+tyConIndexAt :: TyCon -> [R.Type] -> M Int
+tyConIndexAt tc kGhcArgs = do
+    let (kindTvs, _) = splitKindTyVars tc
+    unless (length kGhcArgs == length kindTvs) $
+        failM ("kind argument count mismatch for " ++ pp tc)
+    ks <- mapM trKind kGhcArgs
+    let key = (tyConName tc, map kindKey ks)
+    known <- M (\s -> Right (Map.lookup key (stIndex s), s))
     case known of
         Just i -> pure i
         Nothing -> do
             i <- M $ \s ->
                 let i = stNext s
-                 in Right (i, s{stIndex = Map.insert (tyConName tc) i (stIndex s), stNext = i + 1})
-            decl <- trDecl tc
+                 in Right (i, s{stIndex = Map.insert key i (stIndex s), stNext = i + 1})
+            decl <- trDeclAt tc kGhcArgs ks
             M (\s -> Right ((), s{stDecls = Map.insert i decl (stDecls s)}))
             pure i
 
--- | Check that a datatype or newtype is in the subset.
+-- | Check that a datatype, newtype, or boxed equality is in the subset.
 supportedTyCon :: TyCon -> M ()
 supportedTyCon tc = do
     unless (isAlgTyCon tc) $ failM ("not an algebraic datatype: " ++ pp tc)
-    when (isClassTyCon tc) $ failM ("type class: " ++ pp tc)
+    when (isClassTyCon tc && not (isBoxedEqTyCon tc)) $ failM ("type class: " ++ pp tc)
 
--- | Check that a type constructor is an algebraic datatype (not a newtype).
+-- | Check that a type constructor is an algebraic datatype or boxed equality (not a newtype).
 supportedAlgTyCon :: TyCon -> M ()
 supportedAlgTyCon tc = do
     supportedTyCon tc
@@ -294,6 +337,10 @@ trTy env t = case t of
             k <- trKind (typeKind l)
             when (k == KType) $ failM ("equation at kind Type: " ++ pp t)
             TCoArr <$> trTy env l <*> trTy env rt <*> trTy (BAnon : env) r
+        | af == R.FTF_C_T
+        , Just (tc, [_, _, _]) <- splitTyConApp_maybe a
+        , isBoxedEqTyCon tc ->
+            TArr <$> trTy env a <*> trTy env r
         | otherwise -> failM ("constraint arrow: " ++ pp t)
     R.DepFunTy _ b body ->
         TPi <$> trTy env (idType b) <*> trTy (BVar b : env) body
@@ -311,8 +358,10 @@ trTy env t = case t of
             TPro (nat d) (nat (dataConTag dc - 1)) <$> mapM (trTy env) args
         | otherwise -> do
             supportedTyCon tc
-            d <- tyConIndex tc
-            TCon (nat d) <$> mapM (trTy env) args
+            let (kindTvs, _) = splitKindTyVars tc
+                (kGhcArgs, valArgs) = splitAt (length kindTvs) args
+            d <- tyConIndexAt tc kGhcArgs
+            TCon (nat d) <$> mapM (trTy env) valArgs
     R.TermAppTy _ _ -> callTy env t
     R.AppTy f _
         | isTermApp f -> callTy env t
@@ -386,21 +435,29 @@ tyExpr env t = case t of
             varRef env v
         | otherwise = varRef env v
 
--- | Translate the declaration of a datatype or newtype. Parameter @j@ is @TVar j@.
-trDecl :: TyCon -> M Decl
-trDecl tc = do
-    supportedTyCon tc
-    let tvs = tyConTyVars tc
-    ks <- mapM (trKind . tyVarKind) tvs
-    if isNewTyCon tc
-        then do
-            let repTy = newTyConInstRhs tc (map R.TyVarTy tvs)
-            rep <- trTy (map BVar tvs) repTy
-            when (hasTmTy rep) $ failM ("newtype representation contains a type-level expression: " ++ pp tc)
-            pure (MkNewDecl ks rep)
-        else do
-            cons <- forM (tyConDataCons tc) trCon
-            pure (MkDecl ks cons)
+{- | Translate the declaration of a datatype, newtype, or boxed equality
+monomorphised at concrete leading kind arguments @kGhcArgs@. Parameter @j@
+of the monomorphised declaration is @TVar j@.
+-}
+trDeclAt :: TyCon -> [R.Type] -> [Kind] -> M Decl
+trDeclAt tc kGhcArgs ks
+    | isBoxedEqTyCon tc = case ks of
+        [KIdx d] -> pure (MkDecl [KIdx d, KIdx d] [MkCon [SEq (MkEqn (TVar 0) (TVar 1))]])
+        _ -> failM ("boxed equality at kind other than an index datatype: " ++ pp tc)
+    | otherwise = do
+        supportedTyCon tc
+        let (kindTvs, valTvs) = splitKindTyVars tc
+            kSubst = TySubst.zipTvSubst kindTvs kGhcArgs
+        valKs <- mapM (trKind . TySubst.substTy kSubst . tyVarKind) valTvs
+        if isNewTyCon tc
+            then do
+                let repTy = newTyConInstRhs tc (kGhcArgs ++ map R.TyVarTy valTvs)
+                rep <- trTy (map BVar valTvs) repTy
+                when (hasTmTy rep) $ failM ("newtype representation contains a type-level expression: " ++ pp tc)
+                pure (MkNewDecl valKs rep)
+            else do
+                cons <- forM (tyConDataCons tc) (trConAt kGhcArgs)
+                pure (MkDecl valKs cons)
 
 -- | Whether a kernel type is a first-order field type ('DHCore.Dep.Sig.FoField').
 isFoField :: Ty -> Bool
@@ -421,33 +478,28 @@ hasTmTy t = case t of
     TPro _ _ ts -> any hasTmTy ts
     TTm _ -> True
 
-{- | Translate a constructor to its telescope (Note [Constructor
-telescopes] in "DHCore.Dep.Sig"). An ordinary constructor gives the
-grouped slots of 'dataConFullSig': existentials, equations, fields. A
-retained constructor (flip 6/7: retained field binders in
-'dataConRepArgBinders', telescope binders in 'dataConTeleBndrs') gives
-any leading existentials, then its fields and telescope binders
-(existential type variables and nominal equalities) in source order,
-with the result equations last; a retained field is an 'SRField' slot,
-and the existentials and retained fields before a slot are in the scope
-of its type.
+{- | Translate a constructor monomorphised at concrete leading kind arguments
+@kGhcArgs@ to its telescope (Note [Constructor telescopes] in
+"DHCore.Dep.Sig").
 -}
-trCon :: DataCon -> M Con
-trCon dc = MkCon <$> trSlots dc
+trConAt :: [R.Type] -> DataCon -> M Con
+trConAt kGhcArgs dc = MkCon <$> trSlotsAt kGhcArgs dc
 
--- | The telescope slots of a constructor. See 'trCon'.
-trSlots :: DataCon -> M [Slot]
-trSlots dc = do
+-- | The telescope slots of a constructor monomorphised at @kGhcArgs@. See 'trConAt'.
+trSlotsAt :: [R.Type] -> DataCon -> M [Slot]
+trSlotsAt kGhcArgs dc = do
     let (univ, exs, eqSpec, theta, args, _) = dataConFullSig dc
+        (univKindTvs, univValTvs) = splitAt (length kGhcArgs) univ
+        kSubst = TySubst.zipTvSubst univKindTvs kGhcArgs
     unless (null theta) $ failM ("constructor with a constraint: " ++ pp dc)
     when (any isCoVar exs) $ failM ("constructor with a coercion field: " ++ pp dc)
     if retainedTele dc
-        then trTeleSlots dc univ exs eqSpec args
+        then trTeleSlotsAt dc kSubst univValTvs exs eqSpec args
         else do
-            let env = map BVar (univ ++ exs)
-            xks <- mapM (trKind . tyVarKind) exs
-            eqs <- mapM (trEqSpec dc env) eqSpec
-            fs <- mapM (trTy env . R.scaledThing) args
+            let env = map BVar (univValTvs ++ exs)
+            xks <- mapM (trKind . TySubst.substTy kSubst . tyVarKind) exs
+            eqs <- mapM (trEqSpecAt dc kSubst env) eqSpec
+            fs <- mapM (trTy env . TySubst.substTy kSubst . R.scaledThing) args
             unless (all isFoField fs) $ failM ("higher-order or expression field type in constructor: " ++ pp dc)
             pure (map SEx xks ++ map SEq eqs ++ map SField fs)
 
@@ -455,37 +507,34 @@ trSlots dc = do
 retainedTele :: DataCon -> Bool
 retainedTele dc = not (null (dataConTeleBndrs dc)) || any (/= Nothing) (dataConRepArgBinders dc)
 
--- | One result equation of a constructor, at an index kind.
-trEqSpec :: DataCon -> [Bnd] -> EqSpec -> M Eqn
-trEqSpec dc env eq = do
-    k <- trKind (tyVarKind (eqSpecTyVar eq))
+-- | One result equation of a constructor, at an index kind under kind substitution @kSubst@.
+trEqSpecAt :: DataCon -> TySubst.Subst -> [Bnd] -> EqSpec -> M Eqn
+trEqSpecAt dc kSubst env eq = do
+    k <- trKind (TySubst.substTy kSubst (tyVarKind (eqSpecTyVar eq)))
     when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
-    l <- trTy env (R.TyVarTy (eqSpecTyVar eq))
-    r <- trTy env (eqSpecType eq)
+    l <- trTy env (TySubst.substTy kSubst (R.TyVarTy (eqSpecTyVar eq)))
+    r <- trTy env (TySubst.substTy kSubst (eqSpecType eq))
     unless (isFoField l && isFoField r) $ failM ("non-first-order equation in constructor: " ++ pp dc)
     pure (MkEqn l r)
 
-{- | The slots of a retained constructor: any leading existentials, then
-its fields in order (a retained field as 'SRField'), with each telescope
-binder (an existential type variable or a nominal equality) after the
-fields before it, and the result equations last. The scope of a slot
-type is the parameters, the existentials and the retained fields before
-it.
+{- | The slots of a retained constructor under kind substitution @kSubst@.
+The scope of a slot type is the value parameters, the existentials and the
+retained fields before it.
 -}
-trTeleSlots :: DataCon -> [Var] -> [Var] -> [EqSpec] -> [R.Scaled R.Type] -> M [Slot]
-trTeleSlots dc univ exs eqSpec args = do
+trTeleSlotsAt :: DataCon -> TySubst.Subst -> [Var] -> [Var] -> [EqSpec] -> [R.Scaled R.Type] -> M [Slot]
+trTeleSlotsAt dc kSubst univVal exs eqSpec args = do
     let rbs = dataConRepArgBinders dc
     unless (length rbs == length args) $ failM ("retained field binders do not match the fields: " ++ pp dc)
-    leadEx <- mapM (trKind . tyVarKind) exs
-    rest <- go (map BVar (univ ++ exs)) 0 (zip rbs args) (dataConTeleBndrs dc)
+    leadEx <- mapM (trKind . TySubst.substTy kSubst . tyVarKind) exs
+    rest <- go (map BVar (univVal ++ exs)) 0 (zip rbs args) (dataConTeleBndrs dc)
     pure (map SEx leadEx ++ rest)
   where
     go env i fields tele = do
         (eslots, env1, tele') <- teleAt env i tele
         case fields of
-            [] -> (eslots ++) <$> mapM (fmap SEq . trEqSpec dc env1) eqSpec
+            [] -> (eslots ++) <$> mapM (fmap SEq . trEqSpecAt dc kSubst env1) eqSpec
             (mb, a) : rest -> do
-                let ghcTy = R.scaledThing a
+                let ghcTy = TySubst.substTy kSubst (R.scaledThing a)
                 f <- trTy env1 ghcTy
                 unless (isFoField f) $ failM ("higher-order or expression field type in constructor: " ++ pp dc)
                 (slot, env2) <- case mb of
@@ -504,9 +553,9 @@ trTeleSlots dc univ exs eqSpec args = do
     teleAt env _ [] = pure ([], env, [])
     teleSlot env b
         | isTyVar (ctb_var b) = do
-            k <- trKind (tyVarKind (ctb_var b))
+            k <- trKind (TySubst.substTy kSubst (tyVarKind (ctb_var b)))
             pure (SEx k, env ++ [BVar (ctb_var b)])
-        | otherwise = case getEqPredTys_maybe (varType (ctb_var b)) of
+        | otherwise = case getEqPredTys_maybe (TySubst.substTy kSubst (varType (ctb_var b))) of
             Just (R.Nominal, l, r) -> do
                 k <- trKind (typeKind l)
                 when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
@@ -523,7 +572,10 @@ trCo env co = case co of
     R.GRefl R.Nominal t R.MRefl -> CoRefl <$> trTy env t
     R.SymCo c -> CoSym <$> trCo env c
     R.TransCo c1 c2 -> CoTrans <$> trCo env c1 <*> trCo env c2
-    R.SelCo (R.SelTyCon k R.Nominal) c -> CoNth (nat k) <$> trCo env c
+    R.SelCo (R.SelTyCon k R.Nominal) c -> do
+        let nk = kindParamDrop c
+        when (k < nk) $ failM ("SelCo selecting a kind parameter: " ++ pp co)
+        CoNth (nat (k - nk)) <$> trCo env c
     R.CoVarCo cv -> case indexOf cv env of
         Just i -> pure (CoVar (nat i))
         Nothing -> failM ("free coercion variable: " ++ pp cv)
@@ -573,9 +625,26 @@ trCo env co = case co of
             CoPro (nat d) (nat (dataConTag dc - 1)) <$> mapM (trCo env) cos
         | otherwise -> do
             supportedTyCon tc
-            d <- tyConIndex tc
-            CoCon (nat d) <$> mapM (trCo env) cos
+            let (kindTvs, _) = splitKindTyVars tc
+                (kCos, valCos) = splitAt (length kindTvs) cos
+            unless (length kCos == length kindTvs && all isReflCo kCos) $
+                failM ("non-reflexive kind argument in coercion: " ++ pp co)
+            let kGhcArgs = [l | c <- kCos, let Pair l _ = coercionKind c]
+            d <- tyConIndexAt tc kGhcArgs
+            CoCon (nat d) <$> mapM (trCo env) valCos
     _ -> failM ("unsupported nominal coercion: " ++ pp co)
+
+-- | Number of leading kind arguments dropped for the head type constructor of @c@.
+kindParamDrop :: R.Coercion -> Int
+kindParamDrop c = case splitTyConApp_maybe (let Pair l _ = coercionKind c in l) of
+    Just (tc, _) | Nothing <- isPromotedDataCon_maybe tc -> length (fst (splitKindTyVars tc))
+    _ -> 0
+
+-- | Whether a coercion relates boxed equality types @a ~ b@.
+isBoxedEqCo :: R.Coercion -> Bool
+isBoxedEqCo c = case splitTyConApp_maybe (let Pair l _ = coercionKind c in l) of
+    Just (tc, [_, _, _]) -> isBoxedEqTyCon tc
+    _ -> False
 
 -- | Whether a multiplicity coercion is reflexive or a linear-to-many sub-multiplicity cast.
 isReflOrSubMult :: R.Coercion -> Bool
@@ -615,8 +684,10 @@ trRCo env co = case co of
         if u1 == u2
             then pure (RCoRefl u1)
             else failM ("sub-multiplicity cast with different kernel types: " ++ pp co)
-    R.FunCo R.Representational R.FTF_T_T R.FTF_T_T ma mult cArg cRes
-        | isReflCo ma && isReflOrSubMult mult -> do
+    R.FunCo R.Representational af1 af2 ma mult cArg cRes
+        | ((af1 == R.FTF_T_T && af2 == R.FTF_T_T) || (af1 == R.FTF_C_T && af2 == R.FTF_C_T && isBoxedEqCo cArg))
+            && isReflCo ma
+            && isReflOrSubMult mult -> do
             rArg <- trRCo env cArg
             rRes <- trRCo env cRes
             pure $ case (rArg, rRes) of
@@ -639,10 +710,16 @@ trRCo env co = case co of
     R.TyConAppCo R.Representational tc cos
         | Nothing <- isPromotedDataCon_maybe tc -> do
             supportedTyCon tc
-            d <- tyConIndex tc
-            let roles = tyConRoles tc
-            unless (length roles == length cos) $ failM ("tycon role arity mismatch: " ++ pp co)
-            RCoCon (nat d) <$> zipWithM (trRArg env) roles cos
+            let (kindTvs, _) = splitKindTyVars tc
+                nk = length kindTvs
+                (kCos, valCos) = splitAt nk cos
+            unless (length kCos == nk && all isReflCo kCos) $
+                failM ("non-reflexive kind argument in representational coercion: " ++ pp co)
+            let kGhcArgs = [l | c <- kCos, let Pair l _ = coercionKind c]
+            d <- tyConIndexAt tc kGhcArgs
+            let roles = drop nk (tyConRoles tc)
+            unless (length roles == length valCos) $ failM ("tycon role arity mismatch: " ++ pp co)
+            RCoCon (nat d) <$> zipWithM (trRArg env) roles valCos
     R.AxiomCo (UnbranchedAxiom ax) cos
         | let tc = co_ax_tc ax
         , isNewTyCon tc ->
@@ -688,18 +765,22 @@ collectNewAx = go False []
 trNewAx :: [Bnd] -> R.Coercion -> Bool -> TyCon -> [R.Coercion] -> M RCo
 trNewAx env whole isSym tc args = do
     supportedTyCon tc
-    let roles = tyConRoles tc
-    unless (length args == length (tyConTyVars tc) && length roles == length args) $
+    let (kindTvs, _) = splitKindTyVars tc
+        nk = length kindTvs
+        roles = drop nk (tyConRoles tc)
+        (kCos, valArgs) = splitAt nk args
+    unless (length args == length (tyConTyVars tc) && all isReflCo kCos && length roles == length valArgs) $
         failM ("unsaturated newtype axiom: " ++ pp whole)
-    d <- tyConIndex tc
+    let kGhcArgs = [l | c <- kCos, let Pair l _ = coercionKind c]
+    d <- tyConIndexAt tc kGhcArgs
     rco <-
-        if all isReflCo args
+        if all isReflCo valArgs
             then do
-                ls <- mapM (trTy env . (\(Pair l _) -> l) . coercionKind) args
+                ls <- mapM (trTy env . (\(Pair l _) -> l) . coercionKind) valArgs
                 pure (RCoNew (nat d) ls)
             else do
-                rargs <- zipWithM (trRArg env) roles args
-                rs <- mapM (trTy env . (\(Pair _ r) -> r) . coercionKind) args
+                rargs <- zipWithM (trRArg env) roles valArgs
+                rs <- mapM (trTy env . (\(Pair _ r) -> r) . coercionKind) valArgs
                 pure (RCoTrans (RCoCon (nat d) rargs) (RCoNew (nat d) rs))
     pure (if isSym then RCoSym rco else rco)
 
@@ -815,12 +896,27 @@ equation slot, a value at a field slot).
 -}
 workerApp :: [Bnd] -> DataCon -> [R.Type] -> [Core.CoreExpr] -> M Expr
 workerApp env dc tyArgs args
+    | dc == eqDataCon = case tyArgs of
+        [kGhc, t1, t2] -> do
+            d <- tyConIndexAt eqTyCon [kGhc]
+            t1' <- trTy env t1
+            t2' <- trTy env t2
+            case args of
+                [Core.Coercion co] -> do
+                    co' <- trCo env co
+                    pure (ECon (nat d) 0 [t1', t2'] [TagCo] [] [co'] [])
+                [] ->
+                    pure (ECoLam t1' t2' (ECon (nat d) 0 [shiftTy 0 t1', shiftTy 0 t2'] [TagCo] [] [CoVar 0] []))
+                _ -> failM ("boxed equality constructor with unexpected arguments: " ++ pp dc)
+        _ -> failM ("boxed equality constructor without kind and type arguments: " ++ pp dc)
     | isNewTyCon (dataConTyCon dc) = newtypeConApp env dc tyArgs args
     | otherwise = do
         let (univ, exs, _, _, _, _) = dataConFullSig dc
+            (kindTvs, _) = splitKindTyVars (dataConTyCon dc)
+            (kGhcArgs, _) = splitAt (length kindTvs) tyArgs
         unless (length tyArgs == length univ + length exs) $
             failM ("constructor without all type arguments: " ++ pp dc)
-        slots <- trSlots dc
+        slots <- trSlotsAt kGhcArgs dc
         (xsTele, kos, es) <- takeSlotArgs dc env slots (length exs) [] args
         unless (retainedTele dc || length kos == length [() | SEq _ <- slots]) $
             failM ("constructor without all equation coercions: " ++ pp dc)
@@ -830,19 +926,23 @@ workerApp env dc tyArgs args
 newtypeConApp :: [Bnd] -> DataCon -> [R.Type] -> [Core.CoreExpr] -> M Expr
 newtypeConApp env dc tyArgs args = do
     let tc = dataConTyCon dc
-        tvs = tyConTyVars tc
+        (kindTvs, valTvs) = splitKindTyVars tc
+        nk = length kindTvs
     supportedTyCon tc
-    d <- tyConIndex tc
-    when (length tyArgs > length tvs) $ failM ("newtype constructor with too many type arguments: " ++ pp dc)
-    let missingTvs = drop (length tyArgs) tvs
+    when (length tyArgs < nk || length tyArgs > nk + length valTvs) $
+        failM ("newtype constructor with invalid type argument count: " ++ pp dc)
+    let (kGhcArgs, valTyArgs) = splitAt nk tyArgs
+        kSubst = TySubst.zipTvSubst kindTvs kGhcArgs
+    d <- tyConIndexAt tc kGhcArgs
+    let missingTvs = drop (length valTyArgs) valTvs
         nMissing = length missingTvs
         tyEnv = foldl (\e tv -> BVar tv : e) env missingTvs
     unless (null missingTvs || null args) $ failM ("newtype constructor with missing type arguments: " ++ pp dc)
-    tsGiven <- mapM (trTy env) tyArgs
+    tsGiven <- mapM (trTy env) valTyArgs
     let shifted :: Int -> Ty -> Ty
         shifted k x = iterate (shiftTy 0) x !! k
         tsShifted = map (shifted nMissing) tsGiven ++ [TVar (nat i) | i <- reverse [0 .. nMissing - 1]]
-        allGhcTys = tyArgs ++ map R.TyVarTy missingTvs
+        allGhcTys = kGhcArgs ++ valTyArgs ++ map R.TyVarTy missingTvs
     body <- case args of
         [a] -> do
             e <- trExpr env a
@@ -851,7 +951,7 @@ newtypeConApp env dc tyArgs args = do
             repTy <- trTy tyEnv (newTyConInstRhs tc allGhcTys)
             pure (ELam repTy (ECastR (EVar 0) (RCoSym (RCoNew (nat d) (map (shiftTy 0) tsShifted)))))
         _ -> failM ("newtype constructor with too many arguments: " ++ pp dc)
-    foldr (\tv acc -> ETLam <$> trKind (tyVarKind tv) <*> acc) (pure body) missingTvs
+    foldr (\tv acc -> ETLam <$> trKind (TySubst.substTy kSubst (tyVarKind tv)) <*> acc) (pure body) missingTvs
 
 {- | Consume the arguments of a constructor application in telescope
 order. The integer argument is the number of leading existential slots
@@ -906,38 +1006,75 @@ wrapperApp env dc tyArgs args
     | otherwise = do
         let (univ, exs, eqSpec, _, _, _) = dataConFullSig dc
             user = dataConUserTyVars dc
+            rbs = dataConRepArgBinders dc
+            valArgs = [a | a <- args, not (isTyOrCoArg a)]
         unless (length tyArgs == length user) $
             failM ("constructor wrapper without all type arguments: " ++ pp dc)
+        retPairs <- sequence [(\e -> (rb, e)) <$> trExpr env a | (Just rb, a) <- zip rbs valArgs]
         let subst = TySubst.zipTvSubst user tyArgs
             param tv = case find ((== tv) . eqSpecTyVar) eqSpec of
                 Just eq -> TySubst.substTy subst (eqSpecType eq)
                 Nothing -> TySubst.substTy subst (R.TyVarTy tv)
             workerTys = map param univ ++ map (TySubst.substTy subst . R.TyVarTy) exs
-        eqKos <- mapM (fmap CoRefl . trTy env . TySubst.substTy subst . eqSpecType) eqSpec
-        slots <- trSlots dc
+            (kindTvs, _) = splitKindTyVars (dataConTyCon dc)
+            (kGhcArgs, restWorkerTys) = splitAt (length kindTvs) workerTys
+        tys <- mapM (trTySubstRet env retPairs) restWorkerTys
+        eqKos <- mapM (fmap CoRefl . trTySubstRet env retPairs . TySubst.substTy subst . eqSpecType) eqSpec
+        slots <- trSlotsAt kGhcArgs dc
         (xsTele, kos, es) <- takeSlotArgs dc env slots (length exs) eqKos args
-        unless ((retainedTele dc && null eqSpec) || length kos == length [() | SEq _ <- slots]) $
+        let totalEq = length [() | SEq _ <- slots]
+            tailKos
+                | retainedTele dc && length kos + length eqKos == totalEq && not (null eqKos) = eqKos
+                | otherwise = []
+        unless ((retainedTele dc && null eqSpec) || length kos + length tailKos == totalEq) $
             failM ("constructor wrapper without all arguments: " ++ pp dc)
-        trConApp env dc workerTys xsTele kos es
+        trConAppWithTail dc kGhcArgs tys xsTele kos es tailKos
+  where
+    isTyOrCoArg Core.Type{} = True
+    isTyOrCoArg Core.Coercion{} = True
+    isTyOrCoArg _ = False
+
+{- | Translate a GHC type while substituting supplied retained field binders
+by their translated argument expressions via 'termRepl'.
+-}
+trTySubstRet :: [Bnd] -> [(Var, Expr)] -> R.Type -> M Ty
+trTySubstRet env retPairs ty = do
+    t <- trTy (map (BVar . fst) retPairs ++ env) ty
+    pure (applyRets (map snd retPairs) t)
+  where
+    applyRets [] u = u
+    applyRets (e : es) u =
+        let e' = iterate (shiftE 0) e !! length es
+         in applyRets es (substTy 0 (termRepl e') u)
 
 {- | Translate a constructor application (saturated or partial) into 'ECon'
-under a lambda for each remaining telescope slot ('teleLams'). The types of
-the lambdas are the telescope types at the given arguments ('galtTy' at the
-environment so far), and the missing types, coercions and fields of the
-construction are the variables of those lambdas.
+under a lambda for each remaining telescope slot ('teleLams').
 -}
 trConApp :: [Bnd] -> DataCon -> [R.Type] -> [Ty] -> [Co] -> [Expr] -> M Expr
 trConApp env dc tyArgs xsTele kos es = do
+    let (kindTvs, _) = splitKindTyVars (dataConTyCon dc)
+        (kGhcArgs, restTyArgs) = splitAt (length kindTvs) tyArgs
+    tys <- mapM (trTy env) restTyArgs
+    trConAppWithTail dc kGhcArgs tys xsTele kos es []
+
+-- | 'trConApp' with pre-translated value types and trailing synthesized result-equation coercions.
+trConAppWithTail :: DataCon -> [R.Type] -> [Ty] -> [Ty] -> [Co] -> [Expr] -> [Co] -> M Expr
+trConAppWithTail dc kGhcArgs tys xsTele kos es tailKos = do
     let tc = dataConTyCon dc
-        nParams = length (dataConUnivTyVars dc)
+        nParams = length (dataConUnivTyVars dc) - length kGhcArgs
     supportedAlgTyCon tc
-    d <- tyConIndex tc
-    slots <- trSlots dc
-    tys <- mapM (trTy env) tyArgs
+    d <- tyConIndexAt tc kGhcArgs
+    slots <- trSlotsAt kGhcArgs dc
     let (ts, xsLead) = splitAt nParams tys
         xs = xsLead ++ xsTele
-        (pfx, remSlots) = splitSlots slots (length xs) (length kos) (length es)
-        m = length remSlots
+        (pfx, remSlots0) = splitSlots slots (length xs) (length kos) (length es)
+        nTail = length tailKos
+        (remSlots, tailSlots) = splitAt (length remSlots0 - nTail) remSlots0
+        isEqSlot (SEq _) = True
+        isEqSlot _ = False
+    unless (nTail <= length remSlots0 && all isEqSlot tailSlots) $
+        failM ("importer bug: trailing wrapper equations do not match telescope: " ++ pp dc)
+    let m = length remSlots
         shifted :: (Int -> a -> a) -> a -> a
         shifted f x = iterate (f 0) x !! m
         fullEnv = envTysFrom ts pfx xs es
@@ -956,7 +1093,7 @@ trConApp env dc tyArgs xsTele kos es = do
                 (map (shifted (shiftTy . nat)) ts)
                 (slotOrder slots)
                 (map (shifted (shiftTy . nat)) xs ++ fillXs)
-                (map (shifted (shiftCo . nat)) kos ++ fillKos)
+                (map (shifted (shiftCo . nat)) kos ++ fillKos ++ map (shifted (shiftCo . nat)) tailKos)
                 (map (shifted (shiftE . nat)) es ++ fillEs)
     teleLams dc remSlots gty con
 
@@ -1002,30 +1139,44 @@ binding is outside the subset. See Note [Omitted alternatives] in
 "DHCore.Dep.Typing".
 -}
 trCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
-trCase env scrut b resTy alts = do
-    (tc, tyArgs) <- caseTyCon b
-    supportedTyCon tc
-    d <- tyConIndex tc
-    bTy <- trTy env (idType b)
-    scrut' <- trExpr env scrut
-    let inner = BVar b : env
-    r <- trTy inner resTy
-    ts <- mapM (trTy inner) tyArgs
-    decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
-    case decl of
-        Just (MkNewDecl _ _) -> case alts of
-            [Core.Alt Core.DEFAULT [] rhs] -> ELet bTy scrut' <$> trExpr inner rhs
-            _ -> failM ("case on newtype: " ++ pp tc)
-        Just (MkDecl _ cons) -> do
-            alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
-                Just (Core.Alt _ bs rhs) -> altLams inner dc slots bs (\env' -> trExpr env' rhs)
-                Nothing ->
-                    let ty = galtTy slots ts r
-                     in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
-                            [rhs] -> defaultAlt inner dc slots ty (\env' -> trExpr env' rhs)
-                            _ -> absurdAlt dc slots ty
-            pure (ELet bTy scrut' (ECase (EVar 0) r alts'))
-        Nothing -> failM ("declaration in progress: " ++ pp tc)
+trCase env scrut b resTy alts = case Core.collectArgs scrut of
+    (Core.Var sel, [Core.Type kGhc, Core.Type t1, Core.Type t2, dict])
+        | isEqSelId sel
+        , isCoVar b
+        , [Core.Alt Core.DEFAULT [] rhs] <- alts -> do
+            _ <- tyConIndexAt eqTyCon [kGhc]
+            dict' <- trExpr env dict
+            t1' <- trTy env t1
+            t2' <- trTy env t2
+            r <- trTy env resTy
+            rhs' <- trExpr (BVar b : env) rhs
+            pure (ECase dict' r [ECoLam t1' t2' rhs'])
+    _ -> do
+        (tc, tyArgs) <- caseTyCon b
+        supportedTyCon tc
+        let (kindTvs, _) = splitKindTyVars tc
+            (kGhcArgs, valArgs) = splitAt (length kindTvs) tyArgs
+        d <- tyConIndexAt tc kGhcArgs
+        bTy <- trTy env (idType b)
+        scrut' <- trExpr env scrut
+        let inner = BVar b : env
+        r <- trTy inner resTy
+        ts <- mapM (trTy inner) valArgs
+        decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
+        case decl of
+            Just (MkNewDecl _ _) -> case alts of
+                [Core.Alt Core.DEFAULT [] rhs] -> ELet bTy scrut' <$> trExpr inner rhs
+                _ -> failM ("case on newtype: " ++ pp tc)
+            Just (MkDecl _ cons) -> do
+                alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
+                    Just (Core.Alt _ bs rhs) -> altLams inner dc slots bs (\env' -> trExpr env' rhs)
+                    Nothing ->
+                        let ty = galtTy slots ts r
+                         in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
+                                [rhs] -> defaultAlt inner dc slots ty (\env' -> trExpr env' rhs)
+                                _ -> absurdAlt dc slots ty
+                pure (ELet bTy scrut' (ECase (EVar 0) r alts'))
+            Nothing -> failM ("declaration in progress: " ++ pp tc)
 
 {- | Lambdas over the binders of an alternative, in telescope order: a
 type lambda at an existential slot, a coercion lambda at an equation

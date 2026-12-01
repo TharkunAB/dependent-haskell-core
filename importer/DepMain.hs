@@ -31,7 +31,7 @@ import DHCore.DepImport
 import Data.Nat.Dependent (Nat (..), natToInt)
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
 import qualified GHC.Core as Core
-import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), gopt_set)
+import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), gopt_set, gopt_unset)
 import GHC.Driver.Session (updOptLevel)
 import GHC.Types.Name (getOccString)
 import System.Environment (getArgs)
@@ -60,10 +60,13 @@ main = do
     cm <- runGhc (Just libdir) $ do
         dflags <- getSessionDynFlags
         let dflags' =
-                foldl
-                    gopt_set
-                    (updOptLevel opt dflags{packageEnv = Just "-", ghcLink = NoLink, objectDir = Just out, hiDir = Just out, importPaths = [takeDirectory file]})
-                    [Opt_NoTypeableBinds, Opt_DoCoreLinting]
+                gopt_unset
+                    ( foldl
+                        gopt_set
+                        (updOptLevel opt dflags{packageEnv = Just "-", ghcLink = NoLink, objectDir = Just out, hiDir = Just out, importPaths = [takeDirectory file]})
+                        [Opt_NoTypeableBinds, Opt_DoCoreLinting]
+                    )
+                    Opt_ZapCoercions
         _ <- setSessionDynFlags dflags'
         compileToCoreSimplified file
     let binds = if mode == Omit then map omitBind (cm_binds cm) else cm_binds cm

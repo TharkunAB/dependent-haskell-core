@@ -8,7 +8,7 @@ of the fork (`6f2f019a75`). The last green results are:
 - 186/186 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
 - the compile-time checks (`test/Static.hs`, `test/DepStatic.hs`, and `test/CompileTime.hs` for both kernels);
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
-- the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (51/51 at -O0, 50/50 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`) and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
+- the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (53/53 at -O0, 52/52 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`), `DepEq.hs` (16/16 at -O0, 17/17 at -O1 and -O2, including `(:~:)` induction proofs, boxed `(~)`, and partial retained wrappers) and `DepOutside.hs` (1/7 checked, 6/7 cleanly skipped), and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
 - 10/10 negative controls (first and second kernel, runtime and compile-time).
 
 - **Plain kernel** (`src/DHCore/*.hs`): System F with algebraic datatypes, `case`, `let` and `fix`. It has:
@@ -126,8 +126,7 @@ second judgment", records the decision and the thesis citations.
     blockers remain: `MutRecIndexedNotCertified` (mutually recursive
     functions on a `Nat`-indexed GADT) and `RetainedArgNotCertified`
     (recursive functions with a dependent `foreach (n :: Nat)` parameter).
-  - **Strict extensions** (`PLAN.md`): kind-monomorphization for `(:~:)` /
-    boxed `(~)`, `ExistsTy`, matchability flags, `Co_Case`, and literals.
+  - **Strict extensions** (`PLAN.md`): `ExistsTy`, matchability flags, `Co_Case`, and literals. (Importer-side kind-monomorphization for `(:~:)` and wired-in boxed `(~)` at index kinds, plus `-fno-zap-coercions`, is done in `DepImport.hs` / `DepMain.hs` / `DepEq.hs`.)
 
 ## How to run
 
@@ -145,7 +144,7 @@ second judgment", records the decision and the thesis citations.
 
 ## Compiler findings that shape the code
 
-The repros in `repros/` record compiler limitations and bugs found by this project. On `6f2f019a75`, 27 of 32 repros are fixed or changed and 5 still reproduce (`repros/README.md`). Workarounds still active in the code:
+The repros in `repros/` record compiler limitations and bugs found by this project. On `6f2f019a75`, 27 of 32 repros are fixed or changed, 1 (`DepMatchApp.hs`) is stock GHC `#15450`, and 4 fork limitations remain open (`repros/README.md`). Workarounds still active in the code:
 
 - **Export rule:** each exported function of a dependent module is written `f (..)`, so that importers can reduce it in types.
 - **No-change rebuilds with `-fno-code` recompile everything** ("[Missing bytecode]"): after a compiler promotion, delete `_build/`.
@@ -153,11 +152,11 @@ The repros in `repros/` record compiler limitations and bugs found by this proje
 - **A dependent case on an application does not refine:** pass the result as a retained argument `r` with `r :~: f x`, and match `r` by equations (`pushOf`, `pushROf`, `castRValNew` in `DHCore.Dep.Check`).
 - **Imported top-level constants in retained index positions** (`repros/TopLevelConstantIndex/`): write inline constructors (`TCon Zero []`, `CoRefl (TCon Zero [])`, `ETy (TCon Zero [])`, `UNode Zero Zero []`) in retained `foreach` arguments instead of imported 0-ary constants.
 - **Kind-polymorphic retained wrapper** (`repros/KindPolyRetained.hs`): use monomorphic retained wrappers (`IsTy`, `IsTys`, `IsEntry`, `IsCo`, `IsExpr`, `IsU`, `IsUs`) or carry an equality (`Got`).
-- **A dependent case on the head of an application under a GADT match** (`repros/DepMatchApp.hs`): reports an empty case in an impossible alternative as non-exhaustive; match the head with one equation per constructor (`triangleApp`, `triangleCase`, `triangleCaseR` in `DHCore.Dep.Par`).
+- **A dependent case on the head of an application under a GADT match** (`repros/DepMatchApp.hs`, stock GHC `#15450`): reports an empty case in an impossible alternative as non-exhaustive; match the head with one equation per constructor (`triangleApp`, `triangleCase`, `triangleCaseR` in `DHCore.Dep.Par`).
 - **Scope-indexed syntax blockers** (`repros/MutRecIndexedNotCertified/`, `repros/RetainedArgNotCertified/`): keep plain de Bruijn syntax until mutually recursive indexed functions and recursive functions with dependent `foreach` parameters are certified.
 - **In types, a promoted constructor whose name is also a type needs a tick:** `'Repl`.
 - **A non-dependent module (tests, drivers)** can call `foreach` functions, but its signatures cannot mention term values. Wrap such a call, as `synthTy` in `importer/DepMain.hs` does.
-- **Status of `check-repros.sh` on `6f2f019a75`:** 27 `CHANGED`, 5 `REPRODUCES` (`TopLevelConstantIndex`, `KindPolyRetained`, `DepMatchApp`, `MutRecIndexedNotCertified`, `RetainedArgNotCertified`). All earlier workarounds for fixed bugs (`SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
+- **Status of `check-repros.sh` on `6f2f019a75`:** 27 `CHANGED`, 4 open fork limitations (`TopLevelConstantIndex`, `KindPolyRetained`, `MutRecIndexedNotCertified`, `RetainedArgNotCertified`), and 1 stock GHC `#15450` (`DepMatchApp`). All earlier workarounds for fixed bugs (`SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
 
 ## Gotchas
 
