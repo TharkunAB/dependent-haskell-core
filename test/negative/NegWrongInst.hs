@@ -9,7 +9,7 @@ import DHCore.Type (Ty (..))
 import DHCore.Typing
 
 idDeriv :: HasType sig 0 [] (ETLam (ELam (TVar 0) (EVar 0))) (TAll (TArr (TVar 0) (TVar 0)))
-idDeriv = TyTLam (TyLam (WfVar LtZero) (TyVar Here))
+idDeriv = TyTLam (TyLam (WfVar ltZeroSucc) (TyVar Here))
 
 wrong ::
     HasType
@@ -18,4 +18,4 @@ wrong ::
         []
         (ETApp (ETLam (ELam (TVar 0) (EVar 0))) (TAll (TVar 0)))
         (TArr (TAll (TVar 0)) (TVar 0))
-wrong = TyTApp (WfAll (WfVar LtZero)) idDeriv
+wrong = TyTApp (WfAll (WfVar ltZeroSucc)) idDeriv

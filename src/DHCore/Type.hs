@@ -10,7 +10,7 @@ See Note [Plain de Bruijn syntax].
 module DHCore.Type (
     Ty (..),
     thick (..),
-    thickSucc (..),
+    maybeSucc (..),
     shiftVar (..),
     shiftTy (..),
     shiftTys (..),
@@ -27,6 +27,7 @@ module DHCore.Type (
 ) where
 
 import Data.Decision (Dec (..))
+import Data.List.Thinning.Dependent.Internal (maybeSucc (..), shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -67,27 +68,6 @@ data Ty
       -}
       TCon Nat (List Ty)
     deriving (Eq, Show)
-
--- | Move a successful 'thick' result past one more variable.
-thickSucc :: Maybe Nat -> Maybe Nat
-thickSucc Nothing = Nothing
-thickSucc (Just y) = Just (Succ y)
-
-{- | Remove variable @c@ from the scope. The result is 'Nothing' when
-@x == c@. Otherwise it is the new index of @x@: @x@ when @x < c@, and
-@x - 1@ when @x > c@.
--}
-thick :: Nat -> Nat -> Maybe Nat
-thick Zero Zero = Nothing
-thick Zero (Succ x) = Just x
-thick (Succ _) Zero = Just Zero
-thick (Succ c) (Succ x) = thickSucc (thick c x)
-
--- | Make a gap at position @c@: @x@ when @x < c@, and @x + 1@ otherwise.
-shiftVar :: Nat -> Nat -> Nat
-shiftVar Zero x = Succ x
-shiftVar (Succ _) Zero = Zero
-shiftVar (Succ c) (Succ x) = Succ (shiftVar c x)
 
 -- | Make a gap for a new type variable at position @c@.
 shiftTy :: Nat -> Ty -> Ty

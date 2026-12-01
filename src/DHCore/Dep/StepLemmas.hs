@@ -62,7 +62,7 @@ module DHCore.Dep.StepLemmas (
     stepSubst (..),
 ) where
 
-import DHCore.Arith (Le (..))
+import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Sig
@@ -601,16 +601,16 @@ shiftParamsU c ts (TVar x) = shiftNthTy c ts x
 shiftParamsU c ts (TArr a b) = case shiftParamsU c ts a of
     Refl -> case shiftParamsU c ts b of
         Refl -> Refl
-shiftParamsU c ts (TAll _ b) = case shiftShiftTys (LeZero :: Le Zero c) ts of
+shiftParamsU c ts (TAll _ b) = case shiftShiftTys (LEZero :: LE Zero c) ts of
     Refl -> case shiftParamsU (Succ c) (TVar Zero : shiftTys Zero ts) b of
         Refl -> Refl
 shiftParamsU c ts (TPi a b) = case shiftParamsU c ts a of
-    Refl -> case shiftShiftTys (LeZero :: Le Zero c) ts of
+    Refl -> case shiftShiftTys (LEZero :: LE Zero c) ts of
         Refl -> case shiftParamsU (Succ c) (TVar Zero : shiftTys Zero ts) b of
             Refl -> Refl
 shiftParamsU c ts (TCoArr t1 t2 b) = case shiftParamsU c ts t1 of
     Refl -> case shiftParamsU c ts t2 of
-        Refl -> case shiftShiftTys (LeZero :: Le Zero c) ts of
+        Refl -> case shiftShiftTys (LEZero :: LE Zero c) ts of
             Refl -> case shiftParamsU (Succ c) (TVar Zero : shiftTys Zero ts) b of
                 Refl -> Refl
 shiftParamsU c ts (TCon _ us) = case shiftParamsListU c ts us of
@@ -636,16 +636,16 @@ substParamsU c s ts (TVar x) = substNthTy c s ts x
 substParamsU c s ts (TArr a b) = case substParamsU c s ts a of
     Refl -> case substParamsU c s ts b of
         Refl -> Refl
-substParamsU c s ts (TAll _ b) = case shiftSubstTys Zero c LeZero s ts of
+substParamsU c s ts (TAll _ b) = case shiftSubstTys Zero c LEZero s ts of
     Refl -> case substParamsU (Succ c) (shiftRepl Zero s) (TVar Zero : shiftTys Zero ts) b of
         Refl -> Refl
 substParamsU c s ts (TPi a b) = case substParamsU c s ts a of
-    Refl -> case shiftSubstTys Zero c LeZero s ts of
+    Refl -> case shiftSubstTys Zero c LEZero s ts of
         Refl -> case substParamsU (Succ c) (shiftRepl Zero s) (TVar Zero : shiftTys Zero ts) b of
             Refl -> Refl
 substParamsU c s ts (TCoArr t1 t2 b) = case substParamsU c s ts t1 of
     Refl -> case substParamsU c s ts t2 of
-        Refl -> case shiftSubstTys Zero c LeZero s ts of
+        Refl -> case shiftSubstTys Zero c LEZero s ts of
             Refl -> case substParamsU (Succ c) (shiftRepl Zero s) (TVar Zero : shiftTys Zero ts) b of
                 Refl -> Refl
 substParamsU c s ts (TCon _ us) = case substParamsListU c s ts us of
@@ -929,7 +929,7 @@ shiftInstArg ::
     foreach (c :: Nat) (arg :: Ty) (u :: Ty) ->
     instArg arg u :~: Just t ->
     instArg (shiftTy c arg) (shiftTy c u) :~: Just (shiftTy c t)
-shiftInstArg c arg (TAll _ b) Refl = case shiftInstTy Zero c LeZero (typeRepl arg) b of
+shiftInstArg c arg (TAll _ b) Refl = case shiftInstTy Zero c LEZero (typeRepl arg) b of
     Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (unreflect arg) of
         Refl -> case shiftUnreflect c arg of
             Refl -> Refl
@@ -985,7 +985,7 @@ shiftInstRLeftArg ::
     instRLeftArg r e u :~: Just t ->
     instRLeftArg (shiftRCo c r) (shiftE c e) (shiftTy c u) :~: Just (shiftTy c t)
 shiftInstRLeftArg c r e (TPi _ b) Refl =
-    case shiftInstTy Zero c LeZero (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b of
+    case shiftInstTy Zero c LEZero (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b of
         Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (ECastR e (RCoSym (RCoPiDom r))) of
             Refl -> Refl
 shiftInstRLeftArg _ _ _ (TVar _) eq = case eq of {}
@@ -1013,7 +1013,7 @@ shiftInstRRightArg ::
     foreach (c :: Nat) (e :: Expr) (u :: Ty) ->
     instRRightArg e u :~: Just t ->
     instRRightArg (shiftE c e) (shiftTy c u) :~: Just (shiftTy c t)
-shiftInstRRightArg c e (TPi _ b) Refl = case shiftInstTy Zero c LeZero (termRepl e) b of
+shiftInstRRightArg c e (TPi _ b) Refl = case shiftInstTy Zero c LEZero (termRepl e) b of
     Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) e of
         Refl -> Refl
 shiftInstRRightArg _ _ (TVar _) eq = case eq of {}
@@ -1042,7 +1042,7 @@ shiftCoInstLeftArg ::
     coInstLeftArg r co u :~: Just t ->
     coInstLeftArg (shiftRCo c r) (shiftCo c co) (shiftTy c u) :~: Just (shiftTy c t)
 shiftCoInstLeftArg c r co (TCoArr _ _ b) Refl =
-    case shiftInstTy Zero c LeZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b of
+    case shiftInstTy Zero c LEZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b of
         Refl -> Refl
 shiftCoInstLeftArg _ _ _ (TVar _) eq = case eq of {}
 shiftCoInstLeftArg _ _ _ (TArr _ _) eq = case eq of {}
@@ -1069,7 +1069,7 @@ shiftCoInstRightArg ::
     foreach (c :: Nat) (co :: Co) (u :: Ty) ->
     coInstRightArg co u :~: Just t ->
     coInstRightArg (shiftCo c co) (shiftTy c u) :~: Just (shiftTy c t)
-shiftCoInstRightArg c co (TCoArr _ _ b) Refl = case shiftInstTy Zero c LeZero (coerRepl co) b of
+shiftCoInstRightArg c co (TCoArr _ _ b) Refl = case shiftInstTy Zero c LEZero (coerRepl co) b of
     Refl -> Refl
 shiftCoInstRightArg _ _ (TVar _) eq = case eq of {}
 shiftCoInstRightArg _ _ (TArr _ _) eq = case eq of {}
@@ -1714,7 +1714,7 @@ substInstArg ::
     foreach (arg :: Ty) (u :: Ty) ->
     instArg arg u :~: Just t ->
     instArg (substTy c (cohRepl k0 e0) arg) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
-substInstArg c k0 e0 ur arg (TAll _ b) Refl = case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl arg) b of
+substInstArg c k0 e0 ur arg (TAll _ b) Refl = case substSubstTy Zero c LEZero (cohRepl k0 e0) (typeRepl arg) b of
     Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect arg) of
         Refl -> case substUnreflect c k0 e0 arg ur of
             Refl -> Refl
@@ -1770,7 +1770,7 @@ substInstRLeftArg ::
     instRLeftArg r e u :~: Just t ->
     instRLeftArg (substRCo c (cohRepl k0 e0) r) (substE c (cohRepl k0 e0) e) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
 substInstRLeftArg c k0 e0 r e (TPi _ b) Refl =
-    case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b of
+    case substSubstTy Zero c LEZero (cohRepl k0 e0) (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b of
         Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (ECastR e (RCoSym (RCoPiDom r))) of
             Refl -> Refl
 substInstRLeftArg _ _ _ _ _ (TVar _) eq = case eq of {}
@@ -1798,7 +1798,7 @@ substInstRRightArg ::
     foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (e :: Expr) (u :: Ty) ->
     instRRightArg e u :~: Just t ->
     instRRightArg (substE c (cohRepl k0 e0) e) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
-substInstRRightArg c k0 e0 e (TPi _ b) Refl = case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl e) b of
+substInstRRightArg c k0 e0 e (TPi _ b) Refl = case substSubstTy Zero c LEZero (cohRepl k0 e0) (termRepl e) b of
     Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) e of
         Refl -> Refl
 substInstRRightArg _ _ _ _ (TVar _) eq = case eq of {}
@@ -1827,7 +1827,7 @@ substCoInstLeftArg ::
     coInstLeftArg r co u :~: Just t ->
     coInstLeftArg (substRCo c (cohRepl k0 e0) r) (substCo c (cohRepl k0 e0) co) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
 substCoInstLeftArg c k0 e0 r co (TCoArr _ _ b) Refl =
-    case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b of
+    case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b of
         Refl -> Refl
 substCoInstLeftArg _ _ _ _ _ (TVar _) eq = case eq of {}
 substCoInstLeftArg _ _ _ _ _ (TArr _ _) eq = case eq of {}
@@ -1854,7 +1854,7 @@ substCoInstRightArg ::
     foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (co :: Co) (u :: Ty) ->
     coInstRightArg co u :~: Just t ->
     coInstRightArg (substCo c (cohRepl k0 e0) co) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
-substCoInstRightArg c k0 e0 co (TCoArr _ _ b) Refl = case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl co) b of
+substCoInstRightArg c k0 e0 co (TCoArr _ _ b) Refl = case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl co) b of
     Refl -> Refl
 substCoInstRightArg _ _ _ _ (TVar _) eq = case eq of {}
 substCoInstRightArg _ _ _ _ (TArr _ _) eq = case eq of {}
@@ -2216,20 +2216,20 @@ stepShift ::
     Step sig (shiftE c e) (shiftE c e')
 stepShift sig c e st = case st of
     SBeta -> case e of
-        EApp (ELam _ b) a -> case shiftInstE Zero c LeZero (termRepl a) b of
+        EApp (ELam _ b) a -> case shiftInstE Zero c LEZero (termRepl a) b of
             Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) a of
                 Refl -> SBeta
     SBetaR -> case e of
-        EApp (ELamR _ b) a -> case shiftInstE Zero c LeZero (termRepl a) b of
+        EApp (ELamR _ b) a -> case shiftInstE Zero c LEZero (termRepl a) b of
             Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) a of
                 Refl -> SBetaR
     STBeta -> case e of
-        ETApp (ETLam _ b) t -> case shiftInstE Zero c LeZero (typeRepl t) b of
+        ETApp (ETLam _ b) t -> case shiftInstE Zero c LEZero (typeRepl t) b of
             Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (unreflect t) of
                 Refl -> case shiftUnreflect c t of
                     Refl -> STBeta
     SCoBeta -> case e of
-        ECoApp (ECoLam _ _ b) co -> case shiftInstE Zero c LeZero (coerRepl co) b of
+        ECoApp (ECoLam _ _ b) co -> case shiftInstE Zero c LEZero (coerRepl co) b of
             Refl -> SCoBeta
     SAppL st' -> case e of
         EApp f _ -> SAppL (stepShift sig c f st')
@@ -2278,11 +2278,11 @@ stepShift sig c e st = case st of
             Is alt -> case shiftApplyOrd c ord alt [] [] es of
                 Refl -> SCaseR (lookupShiftE c l)
     SLet -> case e of
-        ELet _ a b -> case shiftInstE Zero c LeZero (termRepl a) b of
+        ELet _ a b -> case shiftInstE Zero c LEZero (termRepl a) b of
             Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) a of
                 Refl -> SLet
     SFix -> case e of
-        EFix t e0 -> case shiftInstE Zero c LeZero (termRepl (EFix t e0)) e0 of
+        EFix t e0 -> case shiftInstE Zero c LEZero (termRepl (EFix t e0)) e0 of
             Refl -> SFix
 
 {- | A coherent substitution keeps a step, when the substituted expression
@@ -2298,20 +2298,20 @@ stepSubst ::
     Step sig (substE c (cohRepl k0 e0) e) (substE c (cohRepl k0 e0) e')
 stepSubst sig c k0 e0 ur e st = case st of
     SBeta -> case e of
-        EApp (ELam _ b) a -> case substSubstE Zero c LeZero (cohRepl k0 e0) (termRepl a) b of
+        EApp (ELam _ b) a -> case substSubstE Zero c LEZero (cohRepl k0 e0) (termRepl a) b of
             Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) a of
                 Refl -> SBeta
     SBetaR -> case e of
-        EApp (ELamR _ b) a -> case substSubstE Zero c LeZero (cohRepl k0 e0) (termRepl a) b of
+        EApp (ELamR _ b) a -> case substSubstE Zero c LEZero (cohRepl k0 e0) (termRepl a) b of
             Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) a of
                 Refl -> SBetaR
     STBeta -> case e of
-        ETApp (ETLam _ b) t -> case substSubstE Zero c LeZero (cohRepl k0 e0) (typeRepl t) b of
+        ETApp (ETLam _ b) t -> case substSubstE Zero c LEZero (cohRepl k0 e0) (typeRepl t) b of
             Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
                 Refl -> case substUnreflect c k0 e0 t ur of
                     Refl -> STBeta
     SCoBeta -> case e of
-        ECoApp (ECoLam _ _ b) co -> case substSubstE Zero c LeZero (cohRepl k0 e0) (coerRepl co) b of
+        ECoApp (ECoLam _ _ b) co -> case substSubstE Zero c LEZero (cohRepl k0 e0) (coerRepl co) b of
             Refl -> SCoBeta
     SAppL st' -> case e of
         EApp f _ -> SAppL (stepSubst sig c k0 e0 ur f st')
@@ -2360,9 +2360,9 @@ stepSubst sig c k0 e0 ur e st = case st of
             Is alt -> case substApplyOrd c (cohRepl k0 e0) ord alt [] [] es of
                 Refl -> SCaseR (lookupSubstE c (cohRepl k0 e0) l)
     SLet -> case e of
-        ELet _ a b -> case substSubstE Zero c LeZero (cohRepl k0 e0) (termRepl a) b of
+        ELet _ a b -> case substSubstE Zero c LEZero (cohRepl k0 e0) (termRepl a) b of
             Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) a of
                 Refl -> SLet
     SFix -> case e of
-        EFix t e1 -> case substSubstE Zero c LeZero (cohRepl k0 e0) (termRepl (EFix t e1)) e1 of
+        EFix t e1 -> case substSubstE Zero c LEZero (cohRepl k0 e0) (termRepl (EFix t e1)) e1 of
             Refl -> SFix

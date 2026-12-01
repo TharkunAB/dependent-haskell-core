@@ -1,4 +1,5 @@
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | The typing rules of the kernel language. This module is the
@@ -9,7 +10,9 @@ See Note [Typing rules as the trusted base].
 module DHCore.Typing (
     Decl (..),
     Sig,
-    Lt (..),
+    LE (..),
+    LTNat,
+    ltZeroSucc,
     Lookup (..),
     WfTy (..),
     WfArgs (..),
@@ -26,7 +29,8 @@ module DHCore.Typing (
 import DHCore.Expr (Expr (..))
 import DHCore.Type (Ty (..), instTy, shiftTys, substParamsList)
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
+import Data.Nat.Order.Dependent (ltZeroSucc)
 import GHC.List (List)
 
 {- Note [Typing rules as the trusted base]
@@ -69,12 +73,6 @@ by its position.
 -}
 type Sig = List Decl
 
--- | @Lt x n@ is evidence that @x < n@.
-type Lt :: Nat -> Nat -> Type
-data Lt x n where
-    LtZero :: Lt Zero (Succ n)
-    LtSucc :: Lt x n -> Lt (Succ x) (Succ n)
-
 -- | @Lookup xs i x@ is evidence that @x@ is at position @i@ of @xs@.
 type Lookup :: forall a. List a -> Nat -> a -> Type
 data Lookup xs i x where
@@ -87,7 +85,7 @@ the right number of type arguments.
 -}
 type WfTy :: Sig -> Nat -> Ty -> Type
 data WfTy sig n t where
-    WfVar :: Lt x n -> WfTy sig n (TVar x)
+    WfVar :: LTNat x n -> WfTy sig n (TVar x)
     WfArr :: WfTy sig n a -> WfTy sig n b -> WfTy sig n (TArr a b)
     WfAll :: WfTy sig (Succ n) b -> WfTy sig n (TAll b)
     WfCon :: Lookup sig d (MkDecl k cs) -> WfArgs sig n ts k -> WfTy sig n (TCon d ts)

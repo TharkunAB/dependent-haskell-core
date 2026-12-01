@@ -21,7 +21,7 @@ module DHCore.Dep.Meta (
     applyGAlt (..),
 ) where
 
-import DHCore.Arith (Le (..))
+import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (IdxConsOf (..), IdxFieldsOf (..), idxConsOf, idxFieldsOfAt, lookupRel, reflectFieldsOk)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Rel (relWk)
@@ -220,7 +220,7 @@ substAltTy ::
     IdxFields sig fl fs ->
     foreach (i :: Ty) (r :: Ty) (acc :: List Ty) ->
     substTy c s (altTy fs i d j r acc) :~: altTy fs (substTy c s i) d j (substTy c s r) (substTys c s acc)
-substAltTy c s IdxFieldsNil _ r _ = case shiftSubstTy Zero c LeZero s r of
+substAltTy c s IdxFieldsNil _ r _ = case shiftSubstTy Zero c LEZero s r of
     Refl -> Refl
 substAltTy c s (IdxFieldsCons _ _ fs) i r acc =
     case substAltTy @d @j
@@ -230,10 +230,10 @@ substAltTy c s (IdxFieldsCons _ _ fs) i r acc =
         (shiftTy Zero i)
         (shiftTy Zero r)
         (snocTy (shiftTys Zero acc) (TVar Zero)) of
-        Refl -> case shiftSubstTy Zero c LeZero s i of
-            Refl -> case shiftSubstTy Zero c LeZero s r of
+        Refl -> case shiftSubstTy Zero c LEZero s i of
+            Refl -> case shiftSubstTy Zero c LEZero s r of
                 Refl -> case substTysSnoc (Succ c) (shiftRepl Zero s) (shiftTys Zero acc) (TVar Zero) of
-                    Refl -> case shiftSubstTys Zero c LeZero s acc of
+                    Refl -> case shiftSubstTys Zero c LEZero s acc of
                         Refl -> Refl
 
 {- | An alternative of a retained match, applied to the fields of a
@@ -285,13 +285,13 @@ substGAltTy _ _ [] _ _ = Refl
 substGAltTy c s (SEx _ : slots) env r =
     case substGAltTy (Succ c) (shiftRepl Zero s) slots (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
         Refl -> case substTysSnoc (Succ c) (shiftRepl Zero s) (shiftTys Zero env) (TVar Zero) of
-            Refl -> case shiftSubstTys Zero c LeZero s env of
-                Refl -> case shiftSubstTy Zero c LeZero s r of
+            Refl -> case shiftSubstTys Zero c LEZero s env of
+                Refl -> case shiftSubstTy Zero c LEZero s r of
                     Refl -> Refl
 substGAltTy c s (SEq (MkEqn l rt) : slots) env r =
     case substGAltTy (Succ c) (shiftRepl Zero s) slots (shiftTys Zero env) (shiftTy Zero r) of
-        Refl -> case shiftSubstTys Zero c LeZero s env of
-            Refl -> case shiftSubstTy Zero c LeZero s r of
+        Refl -> case shiftSubstTys Zero c LEZero s env of
+            Refl -> case shiftSubstTy Zero c LEZero s r of
                 Refl -> case substParamsU c s env l of
                     Refl -> case substParamsU c s env rt of
                         Refl -> Refl
@@ -302,8 +302,8 @@ substGAltTy c s (SField f : slots) env r =
 substGAltTy c s (SRField f : slots) env r =
     case substGAltTy (Succ c) (shiftRepl Zero s) slots (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r) of
         Refl -> case substTysSnoc (Succ c) (shiftRepl Zero s) (shiftTys Zero env) (TVar Zero) of
-            Refl -> case shiftSubstTys Zero c LeZero s env of
-                Refl -> case shiftSubstTy Zero c LeZero s r of
+            Refl -> case shiftSubstTys Zero c LEZero s env of
+                Refl -> case shiftSubstTy Zero c LEZero s r of
                     Refl -> case substParamsU c s env f of
                         Refl -> Refl
 

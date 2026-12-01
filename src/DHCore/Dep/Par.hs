@@ -1,3 +1,4 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
@@ -14,9 +15,11 @@ module DHCore.Dep.Par (
     parTargets (..),
     parRefl (..),
     parRefls (..),
-    ParStar (..),
+    Star (..),
+    ParStar,
     StarArgs (..),
-    Join (..),
+    ParJoin,
+    Join,
     JoinArgs (..),
     starTarget (..),
     starAppend (..),
@@ -46,14 +49,16 @@ module DHCore.Dep.Par (
     joinApply (..),
 ) where
 
-import DHCore.Arith (Le (..))
+import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends (lookupNthMay, nthMay (..))
 import DHCore.Dep.Sig (Is (..), Lookup (..), lookupUnique)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
-import Data.Type.Equality ((:~:) (Refl))
+import Data.Relation.Rewriting.Dependent (Star (..), joinTransR, starImage, starSingle, starTrans, triangleToConfluentR)
+import qualified Data.Relation.Rewriting.Dependent as Rew
+import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import GHC.List (List)
 
 {- Note [Parallel reduction]
@@ -230,7 +235,7 @@ parShift defs c a p = case p of
     PBeta pb pa -> case a of
         UApp (ULam b) x -> case parTarget defs b pb of
             Is b' -> case parTarget defs x pa of
-                Is x' -> case shiftInstU Zero c LeZero x' b' of
+                Is x' -> case shiftInstU Zero c LEZero x' b' of
                     Refl -> PBeta (parShift defs (Succ c) b pb) (parShift defs c x pa)
     PMatch pas palts -> case a of
         UCase (UCon _ i as) alts -> case parTargets defs as pas of
@@ -246,7 +251,7 @@ parShift defs c a p = case p of
                         Refl -> PMatchR (parShifts defs c as pas) (parShifts defs c alts palts)
     PUnroll pb -> case a of
         UFix b -> case parTarget defs b pb of
-            Is b' -> case shiftInstU Zero c LeZero (UFix b') b' of
+            Is b' -> case shiftInstU Zero c LEZero (UFix b') b' of
                 Refl -> PUnroll (parShift defs (Succ c) b pb)
 
 -- | 'parShift' on a list.
@@ -287,7 +292,7 @@ parSubst defs c s ps a p = case p of
         UApp (ULam b) x -> case parTarget defs s ps of
             Is s' -> case parTarget defs b pb of
                 Is b' -> case parTarget defs x pa of
-                    Is x' -> case substSubstU Zero c LeZero s' x' b' of
+                    Is x' -> case substSubstU Zero c LEZero s' x' b' of
                         Refl -> PBeta (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb) (parSubst defs c s ps x pa)
     PMatch pas palts -> case a of
         UCase (UCon _ i as) alts -> case parTarget defs s ps of
@@ -306,7 +311,7 @@ parSubst defs c s ps a p = case p of
     PUnroll pb -> case a of
         UFix b -> case parTarget defs s ps of
             Is s' -> case parTarget defs b pb of
-                Is b' -> case substSubstU Zero c LeZero s' (UFix b') b' of
+                Is b' -> case substSubstU Zero c LEZero s' (UFix b') b' of
                     Refl -> PUnroll (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb)
 
 -- | The variable case of 'parSubst'.
@@ -505,10 +510,7 @@ triangles _ [] PNil = PNil
 triangles defs (a : as) (PCons p ps) = PCons (triangle defs a p) (triangles defs as ps)
 
 -- | Many reduction steps.
-type ParStar :: NewDefs -> U -> U -> Type
-data ParStar defs a b where
-    PSNone :: ParStar defs a a
-    PSMore :: Par defs a b -> ParStar defs b c -> ParStar defs a c
+type ParStar defs = Star (Par defs)
 
 -- | Many reduction steps of each term of a list.
 type StarArgs :: NewDefs -> List U -> List U -> Type
@@ -516,10 +518,11 @@ data StarArgs defs as bs where
     SANil :: StarArgs defs [] []
     SACons :: ParStar defs a b -> StarArgs defs as bs -> StarArgs defs (a : as) (b : bs)
 
--- | Two terms with a common reduct.
-type Join :: NewDefs -> U -> U -> Type
-data Join defs a b where
-    Join :: ParStar defs a u -> ParStar defs b u -> Join defs a b
+-- | Two terms with a common reduct under 'Par'.
+type ParJoin defs = Rew.Join (Par defs)
+
+-- | Alias for 'ParJoin'.
+type Join defs = ParJoin defs
 
 -- | Two lists with a common reduct, term by term.
 type JoinArgs :: NewDefs -> List U -> List U -> Type
@@ -529,88 +532,65 @@ data JoinArgs defs as bs where
 
 -- | The target of many steps.
 starTarget :: foreach (defs :: NewDefs) (a :: U) -> ParStar defs a b -> Is b
-starTarget _ a PSNone = Is a
-starTarget defs a (PSMore p rest) = case parTarget defs a p of
+starTarget _ a StarRefl = Is a
+starTarget defs a (StarStep p rest) = case parTarget defs a p of
     Is b -> starTarget defs b rest
 
 -- | Steps, then more steps.
 starAppend :: ParStar defs a b -> ParStar defs b c -> ParStar defs a c
-starAppend PSNone s = s
-starAppend (PSMore p rest) s = PSMore p (starAppend rest s)
+starAppend = starTrans
 
--- | The result of 'strip'.
-type Strip :: NewDefs -> U -> U -> Type
-data Strip defs b c where
-    Strip :: ParStar defs b d -> Par defs c d -> Strip defs b c
-
--- | One step against many steps (the strip lemma).
-strip :: foreach (defs :: NewDefs) (a :: U) -> Par defs a b -> ParStar defs a c -> Strip defs b c
-strip _ _ p PSNone = Strip PSNone p
-strip defs a p (PSMore q rest) = case parTarget defs a q of
-    Is a1 -> case strip defs a1 (triangle defs a q) rest of
-        Strip s r -> Strip (PSMore (triangle defs a p) s) r
+-- | Target recovery in 'Inspect' form for 'triangleToConfluentR'.
+parTargetInspect :: foreach (defs :: NewDefs) (a :: U) -> Par defs a b -> Inspect b
+parTargetInspect defs a p = case parTarget defs a p of
+    Is b -> Reveal b Refl
 
 -- | Confluence: two sequences of steps from a term meet.
 confluence :: foreach (defs :: NewDefs) (a :: U) -> ParStar defs a b -> ParStar defs a c -> Join defs b c
-confluence _ _ PSNone q = Join q PSNone
-confluence defs a (PSMore p rest) q = case parTarget defs a p of
-    Is a1 -> case strip defs a p q of
-        Strip s r -> case confluence defs a1 rest s of
-            Join x y -> Join x (PSMore r y)
+confluence defs = triangleToConfluentR @(dev defs) (parTargetInspect defs) (triangle defs)
 
 -- | Every term joins itself.
 joinRefl :: Join defs a a
-joinRefl = Join PSNone PSNone
+joinRefl = Rew.joinRefl
 
 -- | Joinability is symmetric.
 joinSym :: Join defs a b -> Join defs b a
-joinSym (Join x y) = Join y x
+joinSym = Rew.joinSym
 
 -- | Joinability is transitive, by confluence at the middle term.
 joinTrans :: foreach (defs :: NewDefs) (b :: U) -> Join defs a b -> Join defs b c -> Join defs a c
-joinTrans defs b (Join x y) (Join z w) = case confluence defs b y z of
-    Join p q -> Join (starAppend x p) (starAppend w q)
+joinTrans defs = joinTransR (confluence defs)
 
 -- | A term joins its reduct.
 joinStep :: Par defs a b -> Join defs a b
-joinStep p = Join (PSMore p PSNone) PSNone
+joinStep p = Rew.MkJoin (starSingle p) StarRefl
 
 -- | Many parallel steps on a list of terms.
-type ParsStar :: NewDefs -> List U -> List U -> Type
-data ParsStar defs as bs where
-    PSSNone :: ParsStar defs as as
-    PSSMore :: Pars defs as bs -> ParsStar defs bs cs -> ParsStar defs as cs
-
--- | Append two list-reduction sequences.
-parsStarAppend :: ParsStar defs as bs -> ParsStar defs bs cs -> ParsStar defs as cs
-parsStarAppend PSSNone s = s
-parsStarAppend (PSSMore p rest) s = PSSMore p (parsStarAppend rest s)
+type ParsStar defs = Star (Pars defs)
 
 -- | Steps of the head of a list.
 parsStarHead :: foreach (as :: List U) -> ParStar defs a b -> ParsStar defs (a : as) (b : as)
-parsStarHead _ PSNone = PSSNone
-parsStarHead as (PSMore p rest) = PSSMore (PCons p (parRefls as)) (parsStarHead as rest)
+parsStarHead _ StarRefl = StarRefl
+parsStarHead as (StarStep p rest) = StarStep (PCons p (parRefls as)) (parsStarHead as rest)
 
 -- | Steps of the tail of a list.
 parsStarTail :: foreach (b :: U) -> ParsStar defs as bs -> ParsStar defs (b : as) (b : bs)
-parsStarTail _ PSSNone = PSSNone
-parsStarTail b (PSSMore ps rest) = PSSMore (PCons (parRefl b) ps) (parsStarTail b rest)
+parsStarTail _ StarRefl = StarRefl
+parsStarTail b (StarStep ps rest) = StarStep (PCons (parRefl b) ps) (parsStarTail b rest)
 
 -- | Combine element-wise reductions into a list reduction.
 starArgsToPars :: foreach (defs :: NewDefs) (as :: List U) -> StarArgs defs as bs -> ParsStar defs as bs
-starArgsToPars _ [] SANil = PSSNone
+starArgsToPars _ [] SANil = StarRefl
 starArgsToPars defs (a : as) (SACons s ss) = case starTarget defs a s of
-    Is b -> parsStarAppend (parsStarHead as s) (parsStarTail b (starArgsToPars defs as ss))
+    Is b -> starTrans (parsStarHead as s) (parsStarTail b (starArgsToPars defs as ss))
 
 -- | Lift a list reduction to a former.
-parsStarNode :: ParsStar defs as bs -> ParStar defs (UNode t d as) (UNode t d bs)
-parsStarNode PSSNone = PSNone
-parsStarNode (PSSMore ps rest) = PSMore (PNode ps) (parsStarNode rest)
+parsStarNode :: forall defs t d as bs. ParsStar defs as bs -> ParStar defs (UNode t d as) (UNode t d bs)
+parsStarNode = starImage @(UNode t d) PNode
 
 -- | Lift a list reduction to a constructor.
-parsStarCon :: ParsStar defs as bs -> ParStar defs (UCon d i as) (UCon d i bs)
-parsStarCon PSSNone = PSNone
-parsStarCon (PSSMore ps rest) = PSMore (PCon ps) (parsStarCon rest)
+parsStarCon :: forall defs d i as bs. ParsStar defs as bs -> ParStar defs (UCon d i as) (UCon d i bs)
+parsStarCon = starImage @(UCon d i) PCon
 
 -- | Steps of the arguments of a former.
 liftNode :: foreach (defs :: NewDefs) (t :: Nat) (d :: Nat) (as :: List U) -> StarArgs defs as bs -> ParStar defs (UNode t d as) (UNode t d bs)
@@ -622,38 +602,37 @@ liftCon defs _ _ as ss = parsStarCon (starArgsToPars defs as ss)
 
 -- | Steps under a binder.
 liftBind :: ParStar defs a b -> ParStar defs (UBind a) (UBind b)
-liftBind PSNone = PSNone
-liftBind (PSMore p rest) = PSMore (PBind p) (liftBind rest)
+liftBind = starImage @UBind PBind
 
 -- | Joinable arguments give a joinable former.
 joinNode :: foreach (defs :: NewDefs) (t :: Nat) (d :: Nat) (as :: List U) (bs :: List U) -> JoinArgs defs as bs -> Join defs (UNode t d as) (UNode t d bs)
 joinNode defs t d as bs ja = case splitJoin as bs ja of
-    SplitJoin sa sb -> Join (liftNode defs t d as sa) (liftNode defs t d bs sb)
+    SplitJoin sa sb -> Rew.MkJoin (liftNode defs t d as sa) (liftNode defs t d bs sb)
 
 -- | Joinable arguments give a joinable constructor.
 joinConArgs :: foreach (defs :: NewDefs) (d :: Nat) (i :: Nat) (as :: List U) (bs :: List U) -> JoinArgs defs as bs -> Join defs (UCon d i as) (UCon d i bs)
 joinConArgs defs d i as bs ja = case splitJoin as bs ja of
-    SplitJoin sa sb -> Join (liftCon defs d i as sa) (liftCon defs d i bs sb)
+    SplitJoin sa sb -> Rew.MkJoin (liftCon defs d i as sa) (liftCon defs d i bs sb)
 
 -- | Joinable bodies give a joinable binder.
 joinBind :: Join defs a b -> Join defs (UBind a) (UBind b)
-joinBind (Join x y) = Join (liftBind x) (liftBind y)
+joinBind (Rew.MkJoin x y) = Rew.MkJoin (liftBind x) (liftBind y)
 
 -- | Many steps under a shift.
 starShift ::
     foreach (defs :: NewDefs) (c :: Nat) (a :: U) ->
     ParStar defs a b ->
     ParStar defs (shiftU c a) (shiftU c b)
-starShift _ _ _ PSNone = PSNone
-starShift defs c a (PSMore p rest) = case parTarget defs a p of
-    Is a1 -> PSMore (parShift defs c a p) (starShift defs c a1 rest)
+starShift _ _ _ StarRefl = StarRefl
+starShift defs c a (StarStep p rest) = case parTarget defs a p of
+    Is a1 -> StarStep (parShift defs c a p) (starShift defs c a1 rest)
 
 -- | Joinability is preserved under shifting both sides.
 joinShift ::
     foreach (defs :: NewDefs) (c :: Nat) (a :: U) (b :: U) ->
     Join defs a b ->
     Join defs (shiftU c a) (shiftU c b)
-joinShift defs c a b (Join x y) = Join (starShift defs c a x) (starShift defs c b y)
+joinShift defs c a b (Rew.MkJoin x y) = Rew.MkJoin (starShift defs c a x) (starShift defs c b y)
 
 -- | 'joinShift' on lists.
 joinArgsShift ::
@@ -670,16 +649,16 @@ starSubst ::
     foreach (defs :: NewDefs) (c :: Nat) (s :: U) (a :: U) ->
     ParStar defs a b ->
     ParStar defs (substU c s a) (substU c s b)
-starSubst _ _ _ _ PSNone = PSNone
-starSubst defs c s a (PSMore p rest) = case parTarget defs a p of
-    Is a1 -> PSMore (parSubst defs c s (parRefl s) a p) (starSubst defs c s a1 rest)
+starSubst _ _ _ _ StarRefl = StarRefl
+starSubst defs c s a (StarStep p rest) = case parTarget defs a p of
+    Is a1 -> StarStep (parSubst defs c s (parRefl s) a p) (starSubst defs c s a1 rest)
 
 -- | Joinability is preserved under substitution into both sides.
 joinSubst ::
     foreach (defs :: NewDefs) (c :: Nat) (s :: U) (a :: U) (b :: U) ->
     Join defs a b ->
     Join defs (substU c s a) (substU c s b)
-joinSubst defs c s a b (Join x y) = Join (starSubst defs c s a x) (starSubst defs c s b y)
+joinSubst defs c s a b (Rew.MkJoin x y) = Rew.MkJoin (starSubst defs c s a x) (starSubst defs c s b y)
 
 -- | The common reducts of joinable lists, term by term.
 data SplitJoin (defs :: NewDefs) (as :: List U) (bs :: List U) where
@@ -688,7 +667,7 @@ data SplitJoin (defs :: NewDefs) (as :: List U) (bs :: List U) where
 -- | See 'SplitJoin'.
 splitJoin :: foreach (as :: List U) (bs :: List U) -> JoinArgs defs as bs -> SplitJoin defs as bs
 splitJoin [] [] JANil = SplitJoin SANil SANil
-splitJoin (_ : as) (_ : bs) (JACons (Join x y) ja) = case splitJoin as bs ja of
+splitJoin (_ : as) (_ : bs) (JACons (Rew.MkJoin x y) ja) = case splitJoin as bs ja of
     SplitJoin sa sb -> SplitJoin (SACons x sa) (SACons y sb)
 splitJoin [] (_ : _) ja = case ja of {}
 splitJoin (_ : _) [] ja = case ja of {}
@@ -704,8 +683,8 @@ data FromNode (defs :: NewDefs) (t :: Nat) (d :: Nat) (as :: List U) (u :: U) wh
 
 -- | Steps from a former with a non-zero tag keep its head.
 fromNodeSucc :: foreach (defs :: NewDefs) (as :: List U) -> ParStar defs (UNode (Succ t) d as) u -> FromNode defs (Succ t) d as u
-fromNodeSucc _ as PSNone = FromNode (starArgsRefl as)
-fromNodeSucc defs as (PSMore (PNode ps) rest) = case parTargets defs as ps of
+fromNodeSucc _ as StarRefl = FromNode (starArgsRefl as)
+fromNodeSucc defs as (StarStep (PNode ps) rest) = case parTargets defs as ps of
     Is bs -> case fromNodeSucc defs bs rest of
         FromNode ss -> FromNode (starArgsCons ps ss)
 
@@ -715,21 +694,21 @@ fromNodeData ::
     Lookup defs d Nothing ->
     ParStar defs (UNode Zero d as) u ->
     FromNode defs Zero d as u
-fromNodeData _ as _ PSNone = FromNode (starArgsRefl as)
-fromNodeData defs as ld (PSMore (PNode ps) rest) = case parTargets defs as ps of
+fromNodeData _ as _ StarRefl = FromNode (starArgsRefl as)
+fromNodeData defs as ld (StarStep (PNode ps) rest) = case parTargets defs as ps of
     Is bs -> case fromNodeData defs bs ld rest of
         FromNode ss -> FromNode (starArgsCons ps ss)
-fromNodeData _ _ ld (PSMore (PNew l _) _) = case lookupUnique ld l of {}
+fromNodeData _ _ ld (StarStep (PNew l _) _) = case lookupUnique ld l of {}
 
 -- | No steps of each term.
 starArgsRefl :: foreach (as :: List U) -> StarArgs defs as as
 starArgsRefl [] = SANil
-starArgsRefl (_ : as) = SACons PSNone (starArgsRefl as)
+starArgsRefl (_ : as) = SACons StarRefl (starArgsRefl as)
 
 -- | One step of each term, then more steps.
 starArgsCons :: Pars defs as bs -> StarArgs defs bs cs -> StarArgs defs as cs
 starArgsCons PNil SANil = SANil
-starArgsCons (PCons p ps) (SACons s ss) = SACons (PSMore p s) (starArgsCons ps ss)
+starArgsCons (PCons p ps) (SACons s ss) = SACons (StarStep p s) (starArgsCons ps ss)
 
 -- | The result of 'nodeJoinSucc' and 'nodeJoinData'.
 data NodeJoin (defs :: NewDefs) (t1 :: Nat) (d1 :: Nat) (as :: List U) (b :: U) where
@@ -740,7 +719,7 @@ nodeJoinSucc ::
     foreach (defs :: NewDefs) (as :: List U) (bs :: List U) ->
     Join defs (UNode (Succ t1) d1 as) (UNode (Succ t2) d2 bs) ->
     NodeJoin defs (Succ t1) d1 as (UNode (Succ t2) d2 bs)
-nodeJoinSucc defs as bs (Join x y) = case fromNodeSucc defs as x of
+nodeJoinSucc defs as bs (Rew.MkJoin x y) = case fromNodeSucc defs as x of
     FromNode sa -> case fromNodeSucc defs bs y of
         FromNode sb -> NodeJoin (meetArgs sa sb)
 
@@ -751,7 +730,7 @@ nodeJoinData ::
     Lookup defs d2 Nothing ->
     Join defs (UNode Zero d1 as) (UNode Zero d2 bs) ->
     NodeJoin defs Zero d1 as (UNode Zero d2 bs)
-nodeJoinData defs as bs l1 l2 (Join x y) = case fromNodeData defs as l1 x of
+nodeJoinData defs as bs l1 l2 (Rew.MkJoin x y) = case fromNodeData defs as l1 x of
     FromNode sa -> case fromNodeData defs bs l2 y of
         FromNode sb -> NodeJoin (meetArgs sa sb)
 
@@ -761,7 +740,7 @@ nodeJoinDataSucc ::
     Lookup defs d1 Nothing ->
     Join defs (UNode Zero d1 as) (UNode (Succ t2) d2 bs) ->
     a
-nodeJoinDataSucc defs as bs l1 (Join x y) = case fromNodeData defs as l1 x of
+nodeJoinDataSucc defs as bs l1 (Rew.MkJoin x y) = case fromNodeData defs as l1 x of
     FromNode _ -> case fromNodeSucc defs bs y of {}
 
 -- | Steps from a binder keep the binder.
@@ -770,20 +749,20 @@ data FromBind (defs :: NewDefs) (a :: U) (u :: U) where
 
 -- | See 'FromBind'.
 fromBind :: ParStar defs (UBind a) u -> FromBind defs a u
-fromBind PSNone = FromBind PSNone
-fromBind (PSMore (PBind p) rest) = case fromBind rest of
-    FromBind s -> FromBind (PSMore p s)
+fromBind StarRefl = FromBind StarRefl
+fromBind (StarStep (PBind p) rest) = case fromBind rest of
+    FromBind s -> FromBind (StarStep p s)
 
 -- | Two joinable binders have joinable bodies.
 bindJoin :: Join defs (UBind a) (UBind b) -> Join defs a b
-bindJoin (Join x y) = case fromBind x of
+bindJoin (Rew.MkJoin x y) = case fromBind x of
     FromBind sa -> case fromBind y of
-        FromBind sb -> Join sa sb
+        FromBind sb -> Rew.MkJoin sa sb
 
 -- | Two lists with a common reduct are joinable term by term.
 meetArgs :: StarArgs defs as us -> StarArgs defs bs us -> JoinArgs defs as bs
 meetArgs SANil SANil = JANil
-meetArgs (SACons x sa) (SACons y sb) = JACons (Join x y) (meetArgs sa sb)
+meetArgs (SACons x sa) (SACons y sb) = JACons (Rew.MkJoin x y) (meetArgs sa sb)
 
 -- | Steps from a constructor keep its head.
 data FromCon (defs :: NewDefs) (d :: Nat) (i :: Nat) (as :: List U) (u :: U) where
@@ -791,8 +770,8 @@ data FromCon (defs :: NewDefs) (d :: Nat) (i :: Nat) (as :: List U) (u :: U) whe
 
 -- | See 'FromCon'.
 fromCon :: foreach (defs :: NewDefs) (as :: List U) -> ParStar defs (UCon d i as) u -> FromCon defs d i as u
-fromCon _ as PSNone = FromCon (starArgsRefl as)
-fromCon defs as (PSMore (PCon ps) rest) = case parTargets defs as ps of
+fromCon _ as StarRefl = FromCon (starArgsRefl as)
+fromCon defs as (StarStep (PCon ps) rest) = case parTargets defs as ps of
     Is bs -> case fromCon defs bs rest of
         FromCon ss -> FromCon (starArgsCons ps ss)
 
@@ -804,7 +783,7 @@ data ConJoin (defs :: NewDefs) (d1 :: Nat) (i1 :: Nat) (as :: List U) (b :: U) w
 arguments (Lemma C.72 of the thesis).
 -}
 conJoin :: foreach (defs :: NewDefs) (as :: List U) (bs :: List U) -> Join defs (UCon d1 i1 as) (UCon d2 i2 bs) -> ConJoin defs d1 i1 as (UCon d2 i2 bs)
-conJoin defs as bs (Join x y) = case fromCon defs as x of
+conJoin defs as bs (Rew.MkJoin x y) = case fromCon defs as x of
     FromCon sa -> case fromCon defs bs y of
         FromCon sb -> ConJoin (meetArgs sa sb)
 
@@ -817,13 +796,13 @@ joinNth (JACons _ ja) (Succ k) = joinNth ja k
 -- | Joinable arguments of an application give a joinable application.
 joinApply :: foreach (defs :: NewDefs) (f :: U) (as :: List U) (bs :: List U) -> JoinArgs defs as bs -> Join defs (applyU f as) (applyU f bs)
 joinApply _ _ [] [] JANil = joinRefl
-joinApply defs f (a : as) (_ : bs) (JACons (Join x y) ja) = case starTarget defs a x of
+joinApply defs f (a : as) (_ : bs) (JACons (Rew.MkJoin x y) ja) = case starTarget defs a x of
     Is u -> case joinApply defs (UApp f u) as bs ja of
-        Join p q -> Join (starAppend (applyStar f as x) p) (starAppend (applyStar f bs y) q)
+        Rew.MkJoin p q -> Rew.MkJoin (starTrans (applyStar f as x) p) (starTrans (applyStar f bs y) q)
 joinApply _ _ [] (_ : _) ja = case ja of {}
 joinApply _ _ (_ : _) [] ja = case ja of {}
 
 -- | Steps of the first argument of an application to many arguments.
 applyStar :: foreach (f :: U) (as :: List U) -> ParStar defs a b -> ParStar defs (applyU (UApp f a) as) (applyU (UApp f b) as)
-applyStar _ _ PSNone = PSNone
-applyStar f as (PSMore p rest) = PSMore (parApply (PApp (parRefl f) p) (parRefls as)) (applyStar f as rest)
+applyStar _ _ StarRefl = StarRefl
+applyStar f as (StarStep p rest) = StarStep (parApply (PApp (parRefl f) p) (parRefls as)) (applyStar f as rest)

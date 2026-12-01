@@ -24,7 +24,7 @@ module DHCore.Preservation (
     preserve (..),
 ) where
 
-import DHCore.Arith (Le (..))
+import DHCore.Arith (LE (..))
 import DHCore.Check (SynthDec (..), lookupUnique, synth, typeUnique)
 import DHCore.Eval (Step (..))
 import DHCore.Expr (Expr (..))
@@ -170,7 +170,7 @@ tyShift ::
     foreach (sig :: Sig) ->
     WfSig sig ->
     foreach (n :: Nat) (c :: Nat) (g :: List Ty) (e :: Expr) ->
-    Le c n ->
+    LE c n ->
     HasType sig n g e r ->
     HasType sig (Succ n) (shiftTys c g) (shiftTE c e) (shiftTy c r)
 tyShift _ _ _ c _ (EVar _) _ (TyVar p) = TyVar (lookupShift @c p)
@@ -178,10 +178,10 @@ tyShift sig ws n c g (ELam a body) le (TyLam wa d) =
     TyLam (wfShift c a le wa) (tyShift sig ws n c (a : g) body le d)
 tyShift sig ws n c g (EApp f e) le (TyApp df de) =
     TyApp (tyShift sig ws n c g f le df) (tyShift sig ws n c g e le de)
-tyShift sig ws n c g (ETLam body) le (TyTLam d) = case shiftShiftTys (LeZero :: Le Zero c) g of
-    Refl -> TyTLam (tyShift sig ws (Succ n) (Succ c) (shiftTys Zero g) body (LeSucc le) d)
+tyShift sig ws n c g (ETLam body) le (TyTLam d) = case shiftShiftTys (LEZero :: LE Zero c) g of
+    Refl -> TyTLam (tyShift sig ws (Succ n) (Succ c) (shiftTys Zero g) body (LESucc le) d)
 tyShift sig ws n c g (ETApp e t) le (TyTApp wt d) = case allBodyOf sig n g e d of
-    Is b -> case shiftInstTy Zero c LeZero t b of
+    Is b -> case shiftInstTy Zero c LEZero t b of
         Refl -> TyTApp (wfShift c t le wt) (tyShift sig ws n c g e le d)
 tyShift sig ws n c g (ECon _ _ ts es) le (TyCon l lc wa args) =
     case shiftParamsFields @c ts (wfArgsLen wa) (wfConAt (wfDeclAt ws l) lc) of
@@ -205,7 +205,7 @@ argsShift ::
     foreach (sig :: Sig) ->
     WfSig sig ->
     foreach (n :: Nat) (c :: Nat) (g :: List Ty) (es :: List Expr) ->
-    Le c n ->
+    LE c n ->
     ArgsOk sig n g es ts ->
     ArgsOk sig (Succ n) (shiftTys c g) (shiftTEs c es) (shiftTys c ts)
 argsShift _ _ _ _ _ [] _ ArgsNil = ArgsNil
@@ -218,7 +218,7 @@ altsShift ::
     foreach (sig :: Sig) ->
     WfSig sig ->
     foreach (n :: Nat) (c :: Nat) (g :: List Ty) (alts :: List Expr) (ts :: List Ty) (r :: Ty) ->
-    Le c n ->
+    LE c n ->
     WfCons sig k cs ->
     Len ts k ->
     AltsOk sig n g alts cs ts r ->
@@ -243,7 +243,7 @@ tySubst ::
     foreach (sig :: Sig) ->
     WfSig sig ->
     foreach (n :: Nat) (c :: Nat) (s :: Ty) (g :: List Ty) (e :: Expr) ->
-    Le c n ->
+    LE c n ->
     WfTy sig n s ->
     HasType sig (Succ n) g e r ->
     HasType sig n (substTys c s g) (substTE c s e) (substTy c s r)
@@ -252,12 +252,12 @@ tySubst sig ws n c s g (ELam a body) le w (TyLam wa d) =
     TyLam (wfSubst c s a le w wa) (tySubst sig ws n c s (a : g) body le w d)
 tySubst sig ws n c s g (EApp f e) le w (TyApp df de) =
     TyApp (tySubst sig ws n c s g f le w df) (tySubst sig ws n c s g e le w de)
-tySubst sig ws n c s g (ETLam body) le w (TyTLam d) = case shiftSubstTys Zero c LeZero s g of
+tySubst sig ws n c s g (ETLam body) le w (TyTLam d) = case shiftSubstTys Zero c LEZero s g of
     Refl ->
         TyTLam
-            (tySubst sig ws (Succ n) (Succ c) (shiftTy Zero s) (shiftTys Zero g) body (LeSucc le) (wfShift Zero s LeZero w) d)
+            (tySubst sig ws (Succ n) (Succ c) (shiftTy Zero s) (shiftTys Zero g) body (LESucc le) (wfShift Zero s LEZero w) d)
 tySubst sig ws n c s g (ETApp e t) le w (TyTApp wt d) = case allBodyOf sig (Succ n) g e d of
-    Is b -> case substSubstTy Zero c LeZero s t b of
+    Is b -> case substSubstTy Zero c LEZero s t b of
         Refl -> TyTApp (wfSubst c s t le w wt) (tySubst sig ws n c s g e le w d)
 tySubst sig ws n c s g (ECon _ _ ts es) le w (TyCon l lc wa args) =
     case substParamsSubstFields c s ts (wfArgsLen wa) (wfConAt (wfDeclAt ws l) lc) of
@@ -281,7 +281,7 @@ argsSubstT ::
     foreach (sig :: Sig) ->
     WfSig sig ->
     foreach (n :: Nat) (c :: Nat) (s :: Ty) (g :: List Ty) (es :: List Expr) ->
-    Le c n ->
+    LE c n ->
     WfTy sig n s ->
     ArgsOk sig (Succ n) g es ts ->
     ArgsOk sig n (substTys c s g) (substTEs c s es) (substTys c s ts)
@@ -295,7 +295,7 @@ altsSubstT ::
     foreach (sig :: Sig) ->
     WfSig sig ->
     foreach (n :: Nat) (c :: Nat) (s :: Ty) (g :: List Ty) (alts :: List Expr) (ts :: List Ty) (r :: Ty) ->
-    Le c n ->
+    LE c n ->
     WfTy sig n s ->
     WfCons sig k cs ->
     Len ts k ->
@@ -338,7 +338,7 @@ termSubst sig ws n g s (ETLam body) ins ds (TyTLam d) =
             (shiftTE Zero s)
             body
             (insertShift @Zero ins)
-            (tyShift sig ws n Zero g s LeZero ds)
+            (tyShift sig ws n Zero g s LEZero ds)
             d
         )
 termSubst sig ws n g s (ETApp e _) ins ds (TyTApp wt d) = TyTApp wt (termSubst sig ws n g s e ins ds d)
@@ -405,7 +405,7 @@ preserve sig ws (EApp (ELam _ body) e) (TyApp (TyLam _ db) de) SBeta =
     termSubst sig ws Zero [] e body InsZ de db
 preserve sig ws (EApp f e) (TyApp df de) (SAppL st) = TyApp (preserve sig ws f df st) de
 preserve sig ws (ETApp (ETLam body) t) (TyTApp wt (TyTLam db)) STBeta =
-    tySubst sig ws Zero Zero t [] body LeZero wt db
+    tySubst sig ws Zero Zero t [] body LEZero wt db
 preserve sig ws (ETApp e _) (TyTApp wt d) (STAppL st) = TyTApp wt (preserve sig ws e d st)
 preserve _ _ (ECase (ECon _ _ _ _) _ _) (TyCase (TyCon l' lc _ args) l _ _ ok) (SCase la) =
     case lookupUnique l l' of

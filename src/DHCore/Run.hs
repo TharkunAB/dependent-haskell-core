@@ -12,7 +12,7 @@ module DHCore.Run (
     eval (..),
 ) where
 
-import DHCore.Eval (Progress (..), Step, StepsTo (..), Value, progress)
+import DHCore.Eval (Progress (..), Star (..), Step, StepsTo, Value, progress)
 import DHCore.Expr (Expr)
 import DHCore.Preservation (preserve)
 import DHCore.Type (Ty)
@@ -32,8 +32,8 @@ data EvalResult (e :: Expr) (sig :: Sig) (a :: Ty) where
 
 -- | Add a first step to a result.
 consResult :: Step e e1 -> EvalResult e1 sig a -> EvalResult e sig a
-consResult s (Evaluated v ss val d) = Evaluated v (StepsCons s ss) val d
-consResult s (OutOfFuel e' ss d) = OutOfFuel e' (StepsCons s ss) d
+consResult s (Evaluated v ss val d) = Evaluated v (StarStep s ss) val d
+consResult s (OutOfFuel e' ss d) = OutOfFuel e' (StarStep s ss) d
 
 -- | Evaluate a closed typed expression for at most @fuel@ steps.
 eval ::
@@ -44,7 +44,7 @@ eval ::
     foreach (e :: Expr) ->
     HasType sig Zero [] e a ->
     EvalResult e sig a
-eval _ _ Zero e d = OutOfFuel e StepsRefl d
+eval _ _ Zero e d = OutOfFuel e StarRefl d
 eval sig ws (Succ fuel) e d = case progress e d of
-    Done v -> Evaluated e StepsRefl v d
+    Done v -> Evaluated e StarRefl v d
     Next e' s -> consResult s (eval sig ws fuel e' (preserve sig ws e d s))

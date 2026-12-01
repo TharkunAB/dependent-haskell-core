@@ -1,5 +1,6 @@
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | The kernel type checker. It decides the judgment of "DHCore.Typing".
@@ -34,16 +35,13 @@ import DHCore.Type (Ty (..), decEqTy, instTy, shiftTys, substParamsList)
 import DHCore.Typing
 import Data.Decision (Dec (..), Not)
 import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Order.Dependent (decLT)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | Decide @x < n@.
-decLt :: foreach (x :: Nat) (n :: Nat) -> Dec (Lt x n)
-decLt _ Zero = No (\case {})
-decLt Zero (Succ _) = Yes LtZero
-decLt (Succ x) (Succ n) = case decLt x n of
-    Yes p -> Yes (LtSucc p)
-    No np -> No (\case LtSucc p -> np p)
+decLt :: foreach (x :: Nat) (n :: Nat) -> Dec (LTNat x n)
+decLt = decLT
 
 {- | The result of a list lookup: an element with evidence, or a refutation
 for every element.
@@ -368,7 +366,7 @@ altsSize (AltsCons d ds) = 1 + derivSize d + altsSize ds
 
 -- | The size of a well-formedness derivation.
 wfSize :: WfTy sig n t -> Int
-wfSize (WfVar p) = 1 + ltSize p
+wfSize (WfVar p) = 1 + leSize p
 wfSize (WfArr a b) = 1 + wfSize a + wfSize b
 wfSize (WfAll b) = 1 + wfSize b
 wfSize (WfCon l wa) = 1 + lookupSize l + wfArgsSize wa
@@ -384,6 +382,6 @@ lookupSize Here = 1
 lookupSize (There p) = 1 + lookupSize p
 
 -- | The size of an order derivation.
-ltSize :: Lt x n -> Int
-ltSize LtZero = 1
-ltSize (LtSucc p) = 1 + ltSize p
+leSize :: LE x n -> Int
+leSize LEZero = 1
+leSize (LESucc p) = 1 + leSize p

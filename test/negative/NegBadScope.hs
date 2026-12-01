@@ -8,4 +8,4 @@ import DHCore.Type (Ty (..))
 import DHCore.Typing
 
 wrong :: WfTy sig 1 (TVar 1)
-wrong = WfVar LtZero
+wrong = WfVar ltZeroSucc

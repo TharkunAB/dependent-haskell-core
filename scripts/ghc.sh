@@ -5,14 +5,18 @@
 #
 # Environment:
 #   DHCORE_GHC        Path to the Dependent Haskell ghc (default: ghc on PATH).
-#   DEPENDENT_BASE    Path to the dependent-base src/ directory (default: a
-#                     dependent-base checkout next to this repository).
+#   DEPENDENT_BASE    Path to the dependent-base src/ directory (default:
+#                     dependent-base/src inside a dependent-libraries checkout
+#                     next to this repository).
+#   DEPENDENT_MATH    Path to the dependent-math src/ directory (default:
+#                     dependent-math/src inside the dependent-libraries checkout).
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 GHC=${DHCORE_GHC:-ghc}
-DEPENDENT_BASE=${DEPENDENT_BASE:-$ROOT/../dependent-base/src}
+DEPENDENT_BASE=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
+DEPENDENT_MATH=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
 tag=$1
 shift
 exec "$GHC" -package-env - -package base -package ghc-experimental -package ghc-internal \
-  -i -i"$DEPENDENT_BASE" -i"$ROOT/src" -i"$ROOT/test" \
+  -i -i"$DEPENDENT_BASE" -i"$DEPENDENT_MATH" -i"$ROOT/src" -i"$ROOT/test" \
   -outputdir "$ROOT/_build/$tag" "$@"

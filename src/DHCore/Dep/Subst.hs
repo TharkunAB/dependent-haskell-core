@@ -23,7 +23,7 @@ module DHCore.Dep.Subst (
     tySubst (..),
 ) where
 
-import DHCore.Arith (Le (..), thickEq)
+import DHCore.Arith (LE (..), ltZeroSucc, thickEq)
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..))
 import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
@@ -234,10 +234,10 @@ lookupSubst g sub l = case sub of
         IsKE k e -> case shiftCohRepl Zero k e of
             Refl -> case g of
                 b : g0 -> case l of
-                    EHere -> case shiftSubstEntry Zero c0 LeZero (cohRepl k e) b of
+                    EHere -> case shiftSubstEntry Zero c0 LEZero (cohRepl k e) b of
                         Refl -> LSMiss ThS0 EHere
                     EThere l' -> case entryAt g0 l' of
-                        Is en0 -> case shiftSubstEntry Zero c0 LeZero (cohRepl k e) en0 of
+                        Is en0 -> case shiftSubstEntry Zero c0 LEZero (cohRepl k e) en0 of
                             Refl -> case lookupSubst g0 sub' l' of
                                 LSMiss th l'' -> LSMiss (ThSS th) (EThere l'')
                                 LSHit Refl -> LSHit Refl
@@ -496,8 +496,8 @@ rcoSubst sig c g g' k0 e0 (RCoCod r) sub (RCCod d) = RCCod (rcoSubst sig c g g' 
 rcoSubst sig c g g' k0 e0 (RCoInst r t) sub (RCInst d kt) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case allBody (Is u1) of
         Is b1 -> case allBody (Is u2) of
-            Is b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b1 of
-                Refl -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b2 of
+            Is b2 -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (typeRepl t) b1 of
+                Refl -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (typeRepl t) b2 of
                     Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
                         Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
                             Refl -> RCInst (rcoSubst sig c g g' k0 e0 r sub d) (kindSubst sig c g g' k0 e0 t sub kt)
@@ -505,16 +505,16 @@ rcoSubst sig c g g' k0 e0 (RCoPiDom r) sub (RCPiDom d) = RCPiDom (rcoSubst sig c
 rcoSubst sig c g g' k0 e0 (RCoInstR r e) sub (RCInstR d de) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case piBody (Is u1) of
         Is b1 -> case piBody (Is u2) of
-            Is b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b1 of
-                Refl -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl e) b2 of
+            Is b2 -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b1 of
+                Refl -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (termRepl e) b2 of
                     Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (ECastR e (RCoSym (RCoPiDom r))) of
                         Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) e of
                             Refl -> RCInstR (rcoSubst sig c g g' k0 e0 r sub d) (tySubst sig c g g' k0 e0 e sub de)
 rcoSubst sig c g g' k0 e0 (RCoCoInst r co) sub (RCCoInst d dco) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case coArrBody (Is u1) of
         Is b1 -> case coArrBody (Is u2) of
-            Is b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
-                Refl -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl co) b2 of
+            Is b2 -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
+                Refl -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl co) b2 of
                     Refl -> RCCoInst (rcoSubst sig c g g' k0 e0 r sub d) (coSubst sig c g g' k0 e0 co sub dco)
 rcoSubst sig c g g' k0 e0 (RCoField j _ xs kos es r) sub (RCField d ld lc lf fo ok) = case rcoEnds sig g r d of
     Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
@@ -568,7 +568,7 @@ tySubst _ c g _ _ _ (EVar _) sub (TyVarTR l) = case lookupSubst g sub l of
         Refl -> case hitOf sub of
             HitTypeR _ _ d -> d
 tySubst sig c g g' k0 e0 (ELam a body) sub (TyLam ka db fr) = case typeOfD sig (ETerm a : g) body db of
-    Is b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoRefl (TCon Zero []))) b of
+    Is b -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl (CoRefl (TCon Zero []))) b of
         Refl -> case shiftCohRepl Zero k0 e0 of
             Refl ->
                 TyLam
@@ -584,7 +584,7 @@ tySubst sig c g g' k0 e0 (ELam a body) sub (TyLam ka db fr) = case typeOfD sig (
                         (under sig c g' sub)
                         db
                     )
-                    (freshSubstTy (Succ c) b LtZero (freshShiftedRepl (cohRepl k0 e0)) fr)
+                    (freshSubstTy (Succ c) b ltZeroSucc (freshShiftedRepl (cohRepl k0 e0)) fr)
 tySubst sig c g g' k0 e0 (ELamR a body) sub (TyLamR ka db) = case shiftCohRepl Zero k0 e0 of
     Refl ->
         TyLamR
@@ -603,7 +603,7 @@ tySubst sig c g g' k0 e0 (ELamR a body) sub (TyLamR ka db) = case shiftCohRepl Z
 tySubst sig c g g' k0 e0 (EApp f e) sub (TyApp df de) =
     TyApp (tySubst sig c g g' k0 e0 f sub df) (tySubst sig c g g' k0 e0 e sub de)
 tySubst sig c g g' k0 e0 (EApp f e) sub (TyAppR df de) = case piBody (typeOfD sig g f df) of
-    Is b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl e) b of
+    Is b -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (termRepl e) b of
         Refl -> case substReflect c k0 e0 e of
             Refl -> TyAppR (tySubst sig c g g' k0 e0 f sub df) (tySubst sig c g g' k0 e0 e sub de)
 tySubst sig c g g' k0 e0 (ETLam k body) sub (TyTLam wk db) = case shiftCohRepl Zero k0 e0 of
@@ -622,7 +622,7 @@ tySubst sig c g g' k0 e0 (ETLam k body) sub (TyTLam wk db) = case shiftCohRepl Z
                 db
             )
 tySubst sig c g g' k0 e0 (ETApp e t) sub (TyTApp de kt) = case allBody (typeOfD sig g e de) of
-    Is b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b of
+    Is b -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (typeRepl t) b of
         Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
             Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
                 Refl -> TyTApp (tySubst sig c g g' k0 e0 e sub de) (kindSubst sig c g g' k0 e0 t sub kt)
@@ -643,7 +643,7 @@ tySubst sig c g g' k0 e0 (ECoLam t1 t2 body) sub (TyCoLam k1 k2 db) = case shift
                 db
             )
 tySubst sig c g g' k0 e0 (ECoApp f co) sub (TyCoApp df dco) = case coArrBody (typeOfD sig g f df) of
-    Is b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl co) b of
+    Is b -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl co) b of
         Refl -> TyCoApp (tySubst sig c g g' k0 e0 f sub df) (coSubst sig c g g' k0 e0 co sub dco)
 tySubst sig c g g' k0 e0 (ECast e co) sub (TyCast de dco kt) = case coEnds sig g co dco of
     Is2 _ t2 ->
@@ -686,7 +686,7 @@ tySubst sig c g g' k0 e0 (ECaseR i e co r alts) sub (TyCaseR de ki dco idx l kr 
                 (kindSubst sig c g g' k0 e0 r sub kr)
                 (altsRSubst sig c g g' k0 e0 alts i r sub ic ok)
 tySubst sig c g g' k0 e0 (ELet a e b) sub (TyLet ka de db fr) = case typeOfD sig (ETerm a : g) b db of
-    Is r -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoRefl (TCon Zero []))) r of
+    Is r -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl (CoRefl (TCon Zero []))) r of
         Refl -> case shiftCohRepl Zero k0 e0 of
             Refl ->
                 TyLet
@@ -703,8 +703,8 @@ tySubst sig c g g' k0 e0 (ELet a e b) sub (TyLet ka de db fr) = case typeOfD sig
                         (under sig c g' sub)
                         db
                     )
-                    (freshSubstTy (Succ c) r LtZero (freshShiftedRepl (cohRepl k0 e0)) fr)
-tySubst sig c g g' k0 e0 (EFix a e) sub (TyFix ka de) = case shiftSubstTy Zero c LeZero (cohRepl k0 e0) a of
+                    (freshSubstTy (Succ c) r ltZeroSucc (freshShiftedRepl (cohRepl k0 e0)) fr)
+tySubst sig c g g' k0 e0 (EFix a e) sub (TyFix ka de) = case shiftSubstTy Zero c LEZero (cohRepl k0 e0) a of
     Refl -> case shiftCohRepl Zero k0 e0 of
         Refl ->
             TyFix

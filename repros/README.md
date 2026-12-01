@@ -4,9 +4,9 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-Status below is on rev `3909483fb5` (GHC 10.1.20261115.1): 2 open fork issues, 1 stock GHC (`#15450`), 30 changed.
+Status below is on rev `b894f8af5a` (GHC 10.1.20261115.1): 1 open fork limitation, 1 stock GHC (`#15450`), 31 changed.
 
-| Repro | Kind | Status (`3909483fb5`) | Summary |
+| Repro | Kind | Status (`b894f8af5a`) | Summary |
 | --- | --- | --- | --- |
 | `PolyRecAccumNotCertified.hs` | limitation | fixed (compiles) | A recursive call on a nested type that changes the index and also changes another argument is not certified (GHC-68947). |
 | `NonRecIndexedNotCertified/` | limitation | fixed (compiles) | A non-recursive function on a `Nat`-indexed datatype gets no source table, so other modules cannot reduce it in types at -O0. |
@@ -40,4 +40,4 @@ Status below is on rev `3909483fb5` (GHC 10.1.20261115.1): 2 open fork issues, 1
 | `SameModuleIndexedHelperNotCertified/` | limitation (certification) | fixed (`3587937971`) | A recursive function on an indexed GADT (`SNat n -> Nat`) that calls a certified helper defined in the same module gets no source table (GHC-83865 in clients), whereas calling the identical helper imported from another module is certified. |
 | `PromotedRetainedGadtTypeable.hs` | bug (Typeable) | fixed (`43ae6aa3da`) | Promoting a constructor with a retained field (`MkDecl :: foreach (k :: Nat) -> Ty k -> Decl`) inside a GADT constructor index (`PMk :: P (MkDecl k t)`) fails `Typeable` binding generation with GHC-45510 (`Term variable '...$tc'MkDecl' cannot be used here`) unless `-dno-typeable-binds` is passed. |
 | `ClosedEvalRetainedCtor/` | limitation (closed eval) | fixed (`5694aaa51b`) | GHC's compile-time closed evaluator (`-dynamic-too`) evaluates calls on an indexed GADT (`Expr Z`), but fails to reduce calls whose argument contains a constructor with a retained field (`MkDecl Z ...`, GHC-83865). |
-| `TopLevelConstantTypeMismatch/` | bug (type checker) | **reproduces** | Passing an imported 0-ary constant `Def.c` to a retained argument `useB :: foreach (b :: Def.B) -> b :~: Def.c -> Def.B` fails with GHC-83865 (`Couldn't match type 'Def.c' with 'Def.c'`), because the opaque retained-value representation does not unify with the type-level `Def.c` reference. |
+| `TopLevelConstantTypeMismatch/` | bug (type checker) | fixed (`b894f8af5a`, compiles) | Passing an imported 0-ary constant `Def.c` to a retained argument `useB :: foreach (b :: Def.B) -> b :~: Def.c -> Def.B` fails with GHC-83865 (`Couldn't match type 'Def.c' with 'Def.c'`), because the opaque retained-value representation does not unify with the type-level `Def.c` reference. |

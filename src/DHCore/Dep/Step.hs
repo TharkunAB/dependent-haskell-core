@@ -22,7 +22,8 @@ module DHCore.Dep.Step (
     applySlots (..),
     applyOrd (..),
     Step (..),
-    StepsTo (..),
+    Star (..),
+    StepsTo,
     valueNoStep (..),
     stepUnique (..),
 ) where
@@ -33,6 +34,7 @@ import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -246,10 +248,7 @@ data Step sig e e' where
     SFix :: Step sig (EFix a e) (substE Zero (termRepl (EFix a e)) e)
 
 -- | The reflexive and transitive closure of 'Step'.
-type StepsTo :: Sig -> Expr -> Expr -> Type
-data StepsTo sig e e' where
-    StepsRefl :: StepsTo sig e e
-    StepsCons :: Step sig e e1 -> StepsTo sig e1 e2 -> StepsTo sig e e2
+type StepsTo sig = Star (Step sig)
 
 -- | A value does not step.
 valueNoStep :: Value sig e -> Step sig e e' -> a

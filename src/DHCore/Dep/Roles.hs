@@ -1,4 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
@@ -22,14 +24,15 @@ module DHCore.Dep.Roles (
     inferLeastRoles (..),
 ) where
 
-import DHCore.Arith (Le (..), leSuccR, leToLtSucc, ltLeTrans, ltSuccR)
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
-import DHCore.Typing (Lt (..))
+import Data.Decision (Dec (..), Not, absurd)
 import Data.Kind (Type)
+import Data.Lattice.FixedPoint.Dependent (ListLE (..), listDecEqLe, listSlack (..), listSlackLe, listSlackStrict)
 import Data.Nat.Dependent (Nat (..))
-import Data.Type.Equality ((:~:) (Refl))
+import Data.Nat.Order.Dependent (LE (..), LTNat, leRefl, ltLeTrans, ltSuccToLe, notLtZero)
+import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import GHC.List (List)
 
 {- Note [Least sound role table]
@@ -614,12 +617,6 @@ data AllNomRoles rs where
     ANRNil :: AllNomRoles []
     ANRCons :: AllNomRoles rs -> AllNomRoles (RNom : rs)
 
--- | Every entry in a role table is 'RNom'.
-type AllNomTable :: RoleTable -> Type
-data AllNomTable rt where
-    ANTNil :: AllNomTable []
-    ANTCons :: AllNomRoles rs -> AllNomTable rts -> AllNomTable (rs : rts)
-
 -- | Appending 'RNom' keeps 'AllNomRoles'.
 anrSnoc :: AllNomRoles rs -> AllNomRoles (snocRole rs RNom)
 anrSnoc ANRNil = ANRCons ANRNil
@@ -865,231 +862,56 @@ stepDeclsOk rt (MkNewDecl _ rep : ds) (rs : rts) sh (SDNew rl shRest) (WfDeclsNe
         (bumpTyOk rt Zero rep RRep rs sh (snRefl rs) (paramCtxLen rl) hrep nt le)
         (stepDeclsOk rt ds rts sh shRest wds restLe)
 
--- | Addition on natural numbers.
-addNat :: Nat -> Nat -> Nat
-addNat Zero n = n
-addNat (Succ m) n = Succ (addNat m n)
+-- | Preorder view of 'RoleGe' (@RoleLe a b@ means @a <= b@).
+type RoleLe :: Role -> Role -> Type
+data RoleLe a b where
+    MkRoleLe :: RoleGe b a -> RoleLe a b
 
--- | Distance of one role to 'RNom'.
-roleSlack :: Role -> Nat
-roleSlack RPhant = Succ (Succ Zero)
-roleSlack RRep = Succ Zero
-roleSlack RNom = Zero
+-- | Convert 'RolesLe' to pointwise 'ListLE'.
+rolesToListLE :: RolesLe as bs -> ListLE RoleLe as bs
+rolesToListLE RLENil = ListLENil
+rolesToListLE (RLECons g rest) = ListLECons (MkRoleLe g) (rolesToListLE rest)
 
--- | Total slack of a role list.
-rolesSlack :: List Role -> Nat
-rolesSlack [] = Zero
-rolesSlack (r : rs) = addNat (roleSlack r) (rolesSlack rs)
+-- | Convert 'RoleTableLe' to nested pointwise 'ListLE'.
+tableToListLE :: RoleTableLe as bs -> ListLE (ListLE RoleLe) as bs
+tableToListLE RTLENil = ListLENil
+tableToListLE (RTLECons le rest) = ListLECons (rolesToListLE le) (tableToListLE rest)
 
--- | Total slack of a role table.
-tableSlack :: RoleTable -> Nat
-tableSlack [] = Zero
-tableSlack (rs : rts) = addNat (rolesSlack rs) (tableSlack rts)
-
--- | Reflexivity of 'Le'.
-leRefl :: foreach (n :: Nat) -> Le n n
-leRefl Zero = LeZero
-leRefl (Succ n) = LeSucc (leRefl n)
-
--- | @a < b + 1@ gives @a <= b@.
-ltSuccToLe :: Lt a (Succ b) -> Le a b
-ltSuccToLe LtZero = LeZero
-ltSuccToLe (LtSucc LtZero) = LeSucc LeZero
-ltSuccToLe (LtSucc (LtSucc p)) = LeSucc (ltSuccToLe (LtSucc p))
-
--- | Monotonicity of 'addNat' for 'Le'.
-addLe :: foreach (b :: Nat) -> Le a b -> Le c d -> Le (addNat a c) (addNat b d)
-addLe Zero LeZero lcd = lcd
-addLe (Succ b) LeZero lcd = leAddR (Succ b) lcd
-addLe (Succ b) (LeSucc lab) lcd = LeSucc (addLe b lab lcd)
-
--- | @c <= d@ gives @c <= b + d@.
-leAddR :: foreach (b :: Nat) -> Le c d -> Le c (addNat b d)
-leAddR Zero lcd = lcd
-leAddR (Succ b) lcd = leSuccR (leAddR b lcd)
-
--- | Strict monotonicity of 'addNat' in its first argument.
-addLtL :: foreach (b :: Nat) -> Lt a b -> Le c d -> Lt (addNat a c) (addNat b d)
-addLtL Zero lt _ = case lt of {}
-addLtL (Succ b) LtZero lcd = ltAddR b lcd
-addLtL (Succ b) (LtSucc p) lcd = LtSucc (addLtL b p lcd)
-
--- | @c <= d@ gives @c < Succ (b + d)@.
-ltAddR :: foreach (b :: Nat) -> Le c d -> Lt c (Succ (addNat b d))
-ltAddR Zero lcd = leToLtSucc lcd
-ltAddR (Succ b) lcd = ltSuccR (ltAddR b lcd)
-
--- | Strict monotonicity of 'addNat' in its second argument.
-addLtR :: foreach (b :: Nat) -> Le a b -> Lt c d -> Lt (addNat a c) (addNat b d)
-addLtR Zero LeZero ltcd = ltcd
-addLtR (Succ b) LeZero ltcd = ltAddR2 (Succ b) ltcd
-addLtR (Succ b) (LeSucc lab) ltcd = LtSucc (addLtR b lab ltcd)
-
--- | @c < d@ gives @c < b + d@.
-ltAddR2 :: foreach (b :: Nat) -> Lt c d -> Lt c (addNat b d)
-ltAddR2 Zero ltcd = ltcd
-ltAddR2 (Succ b) ltcd = ltSuccR (ltAddR2 b ltcd)
-
--- | @addNat m n = Zero@ gives @m = Zero@.
-addZeroL :: foreach (m :: Nat) (n :: Nat) -> addNat m n :~: Zero -> m :~: Zero
-addZeroL Zero _ _ = Refl
-addZeroL (Succ _) _ eq = case eq of {}
-
--- | @addNat m n = Zero@ gives @n = Zero@.
-addZeroR :: foreach (m :: Nat) -> addNat m n :~: Zero -> n :~: Zero
-addZeroR Zero eq = eq
-addZeroR (Succ _) eq = case eq of {}
-
--- | Zero slack on a role forces 'RNom'.
-roleSlackZero :: foreach (r :: Role) -> roleSlack r :~: Zero -> r :~: RNom
-roleSlackZero RNom Refl = Refl
-roleSlackZero RPhant eq = case eq of {}
-roleSlackZero RRep eq = case eq of {}
-
--- | Zero slack on a role list gives 'AllNomRoles'.
-rolesSlackZero :: foreach (rs :: List Role) -> rolesSlack rs :~: Zero -> AllNomRoles rs
-rolesSlackZero [] _ = ANRNil
-rolesSlackZero (r : rs) eq = case roleSlackZero r (addZeroL (roleSlack r) (rolesSlack rs) eq) of
-    Refl -> ANRCons (rolesSlackZero rs (addZeroR (roleSlack r) eq))
-
--- | Zero slack on a role table gives 'AllNomTable'.
-tableSlackZero :: foreach (rt :: RoleTable) -> tableSlack rt :~: Zero -> AllNomTable rt
-tableSlackZero [] _ = ANTNil
-tableSlackZero (rs : rt) eq =
-    ANTCons
-        (rolesSlackZero rs (addZeroL (rolesSlack rs) (tableSlack rt) eq))
-        (tableSlackZero rt (addZeroR (rolesSlack rs) eq))
-
--- | An all-'RNom' list is above any list of the same shape.
-allNomRolesGe :: RoleLen ks rs' -> RoleLen ks rs -> AllNomRoles rs -> RolesLe rs' rs
-allNomRolesGe RLNil RLNil ANRNil = RLENil
-allNomRolesGe (RLCons rl') (RLCons rl) (ANRCons anr) = RLECons RGNom (allNomRolesGe rl' rl anr)
-
--- | An all-'RNom' table is above any table of the same shape.
-allNomTableGe :: ShapeDecls ds rt' -> ShapeDecls ds rt -> AllNomTable rt -> RoleTableLe rt' rt
-allNomTableGe SDNil SDNil ANTNil = RTLENil
-allNomTableGe (SDDecl rl' s') (SDDecl rl s) (ANTCons anr ant) =
-    RTLECons (allNomRolesGe rl' rl anr) (allNomTableGe s' s ant)
-allNomTableGe (SDNew rl' s') (SDNew rl s) (ANTCons anr ant) =
-    RTLECons (allNomRolesGe rl' rl anr) (allNomTableGe s' s ant)
-
--- | Inequality witness on roles.
-type NeqRole :: Role -> Role -> Type
-data NeqRole a b where
-    NRPhantRep :: NeqRole RPhant RRep
-    NRPhantNom :: NeqRole RPhant RNom
-    NRRepPhant :: NeqRole RRep RPhant
-    NRRepNom :: NeqRole RRep RNom
-    NRNomPhant :: NeqRole RNom RPhant
-    NRNomRep :: NeqRole RNom RRep
-
--- | Decidable equality on roles.
-type DecEqRole :: Role -> Role -> Type
-data DecEqRole a b where
-    EqRole :: DecEqRole r r
-    DiffRole :: NeqRole a b -> DecEqRole a b
-
--- | Decide equality of two roles.
-decEqRole :: foreach (a :: Role) (b :: Role) -> DecEqRole a b
-decEqRole RPhant RPhant = EqRole
-decEqRole RPhant RRep = DiffRole NRPhantRep
-decEqRole RPhant RNom = DiffRole NRPhantNom
-decEqRole RRep RPhant = DiffRole NRRepPhant
-decEqRole RRep RRep = EqRole
-decEqRole RRep RNom = DiffRole NRRepNom
-decEqRole RNom RPhant = DiffRole NRNomPhant
-decEqRole RNom RRep = DiffRole NRNomRep
-decEqRole RNom RNom = EqRole
-
--- | Inequality witness on role lists of matching length.
-type NeqRoles :: List Role -> List Role -> Type
-data NeqRoles as bs where
-    NRsHead :: NeqRole a b -> NeqRoles (a : as) (b : bs)
-    NRsTail :: NeqRoles as bs -> NeqRoles (a : as) (b : bs)
-
--- | Decidable equality on role lists of the same shape.
-type DecEqRoles :: List Role -> List Role -> Type
-data DecEqRoles as bs where
-    EqRoles :: DecEqRoles as as
-    DiffRoles :: NeqRoles as bs -> DecEqRoles as bs
-
--- | Decide equality of two role lists related by 'RolesLe'.
-decEqRoles :: foreach (as :: List Role) (bs :: List Role) -> RolesLe as bs -> DecEqRoles as bs
-decEqRoles [] [] RLENil = EqRoles
-decEqRoles (a : as) (b : bs) (RLECons _ rest) = case decEqRole a b of
-    DiffRole neq -> DiffRoles (NRsHead neq)
-    EqRole -> case decEqRoles as bs rest of
-        EqRoles -> EqRoles
-        DiffRoles neqs -> DiffRoles (NRsTail neqs)
-
--- | Inequality witness on role tables of matching shape.
-type NeqRoleTable :: RoleTable -> RoleTable -> Type
-data NeqRoleTable as bs where
-    NRTHd :: NeqRoles a b -> NeqRoleTable (a : as) (b : bs)
-    NRTTl :: NeqRoleTable as bs -> NeqRoleTable (a : as) (b : bs)
-
--- | Decidable equality on role tables of the same shape.
-type DecEqRoleTable :: RoleTable -> RoleTable -> Type
-data DecEqRoleTable as bs where
-    EqRoleTable :: DecEqRoleTable as as
-    DiffRoleTable :: NeqRoleTable as bs -> DecEqRoleTable as bs
-
--- | Decide equality of two role tables related by 'RoleTableLe'.
-decEqRoleTable :: foreach (as :: RoleTable) (bs :: RoleTable) -> RoleTableLe as bs -> DecEqRoleTable as bs
-decEqRoleTable [] [] RTLENil = EqRoleTable
-decEqRoleTable (a : as) (b : bs) (RTLECons le rest) = case decEqRoles a b le of
-    DiffRoles neq -> DiffRoleTable (NRTHd neq)
-    EqRoles -> case decEqRoleTable as bs rest of
-        EqRoleTable -> EqRoleTable
-        DiffRoleTable neqs -> DiffRoleTable (NRTTl neqs)
+-- | Decide equality of two comparable roles.
+decEqRoleLe :: foreach (a :: Role) (b :: Role) -> RoleLe a b -> Dec (a :~: b)
+decEqRoleLe RPhant RPhant _ = Yes Refl
+decEqRoleLe RPhant RRep _ = No (\case {})
+decEqRoleLe RPhant RNom _ = No (\case {})
+decEqRoleLe RRep RRep _ = Yes Refl
+decEqRoleLe RRep RNom _ = No (\case {})
+decEqRoleLe RNom RNom _ = Yes Refl
+decEqRoleLe RRep RPhant (MkRoleLe g) = case g of {}
+decEqRoleLe RNom RPhant (MkRoleLe g) = case g of {}
+decEqRoleLe RNom RRep (MkRoleLe g) = case g of {}
 
 -- | Higher roles have less or equal slack.
-roleGeSlack :: foreach (b :: Role) -> RoleGe b a -> Le (roleSlack b) (roleSlack a)
-roleGeSlack RPhant RGPhant = LeSucc (LeSucc LeZero)
-roleGeSlack RRep RGPhant = LeSucc LeZero
-roleGeSlack RNom RGPhant = LeZero
-roleGeSlack RRep RGRep = LeSucc LeZero
-roleGeSlack RNom RGNom = LeZero
+roleSlackLe :: foreach (a :: Role) (b :: Role) -> RoleLe a b -> LE (roleSlack b) (roleSlack a)
+roleSlackLe RPhant RPhant _ = LESucc (LESucc LEZero)
+roleSlackLe RPhant RRep _ = LESucc LEZero
+roleSlackLe RPhant RNom _ = LEZero
+roleSlackLe RRep RRep _ = LESucc LEZero
+roleSlackLe RRep RNom _ = LEZero
+roleSlackLe RNom RNom _ = LEZero
+roleSlackLe RRep RPhant (MkRoleLe g) = case g of {}
+roleSlackLe RNom RPhant (MkRoleLe g) = case g of {}
+roleSlackLe RNom RRep (MkRoleLe g) = case g of {}
 
 -- | Strictly higher roles have strictly smaller slack.
-roleStrictSlack :: RoleGe b a -> NeqRole a b -> Lt (roleSlack b) (roleSlack a)
-roleStrictSlack RGPhant NRPhantRep = LtSucc LtZero
-roleStrictSlack RGPhant NRPhantNom = LtZero
-roleStrictSlack RGRep neq = case neq of {}
-roleStrictSlack RGNom NRPhantNom = LtZero
-roleStrictSlack RGNom NRRepNom = LtZero
-
--- | 'RolesLe' decreases or keeps 'rolesSlack'.
-rolesGeSlack :: foreach (as :: List Role) (bs :: List Role) -> RolesLe as bs -> Le (rolesSlack bs) (rolesSlack as)
-rolesGeSlack [] [] RLENil = LeZero
-rolesGeSlack (a : as) (b : bs) (RLECons g rest) = addLe (roleSlack a) (roleGeSlack b g) (rolesGeSlack as bs rest)
-
--- | A strict 'RolesLe' step strictly decreases 'rolesSlack'.
-rolesStrictSlack ::
-    foreach (as :: List Role) (bs :: List Role) ->
-    RolesLe as bs ->
-    NeqRoles as bs ->
-    Lt (rolesSlack bs) (rolesSlack as)
-rolesStrictSlack (a : as) (b : bs) (RLECons g rest) (NRsHead neq) =
-    addLtL (roleSlack a) (roleStrictSlack g neq) (rolesGeSlack as bs rest)
-rolesStrictSlack (a : as) (b : bs) (RLECons g rest) (NRsTail neqs) =
-    addLtR (roleSlack a) (roleGeSlack b g) (rolesStrictSlack as bs rest neqs)
-
--- | 'RoleTableLe' decreases or keeps 'tableSlack'.
-tableGeSlack :: foreach (as :: RoleTable) (bs :: RoleTable) -> RoleTableLe as bs -> Le (tableSlack bs) (tableSlack as)
-tableGeSlack [] [] RTLENil = LeZero
-tableGeSlack (a : as) (b : bs) (RTLECons le rest) = addLe (rolesSlack a) (rolesGeSlack a b le) (tableGeSlack as bs rest)
-
--- | A strict 'RoleTableLe' step strictly decreases 'tableSlack'.
-tableStrictSlack ::
-    foreach (as :: RoleTable) (bs :: RoleTable) ->
-    RoleTableLe as bs ->
-    NeqRoleTable as bs ->
-    Lt (tableSlack bs) (tableSlack as)
-tableStrictSlack (a : as) (b : bs) (RTLECons le rest) (NRTHd neq) =
-    addLtL (rolesSlack a) (rolesStrictSlack a b le neq) (tableGeSlack as bs rest)
-tableStrictSlack (a : as) (b : bs) (RTLECons le rest) (NRTTl neqs) =
-    addLtR (rolesSlack a) (rolesGeSlack a b le) (tableStrictSlack as bs rest neqs)
+roleSlackStrict :: foreach (a :: Role) (b :: Role) -> RoleLe a b -> Not (a :~: b) -> LTNat (roleSlack b) (roleSlack a)
+roleSlackStrict RPhant RPhant _ neq = absurd (neq Refl)
+roleSlackStrict RPhant RRep _ _ = LESucc (LESucc LEZero)
+roleSlackStrict RPhant RNom _ _ = LESucc LEZero
+roleSlackStrict RRep RRep _ neq = absurd (neq Refl)
+roleSlackStrict RRep RNom _ _ = LESucc LEZero
+roleSlackStrict RNom RNom _ neq = absurd (neq Refl)
+roleSlackStrict RRep RPhant (MkRoleLe g) _ = case g of {}
+roleSlackStrict RNom RPhant (MkRoleLe g) _ = case g of {}
+roleSlackStrict RNom RRep (MkRoleLe g) _ = case g of {}
 
 -- | Bounded least-fixed-point iteration for role inference.
 inferLoop ::
@@ -1098,27 +920,37 @@ inferLoop ::
     foreach (fuel :: Nat) (rt :: RoleTable) ->
     ShapeDecls sig rt ->
     (forall rt'. RolesSig sig rt' -> RoleTableLe rt rt') ->
-    Le (tableSlack rt) fuel ->
+    LE (listSlack (listSlack roleSlack) rt) fuel ->
     HasLeastRoles sig
-inferLoop sig ws Zero rt sh isLe le0 = case le0 of
-    LeZero ->
-        let ant = tableSlackZero rt Refl
-            mono = stepDeclsMono rt sig rt sh
-            sh' = shapeLe sh mono
-            leBack = allNomTableGe sh' sh ant
-         in HasLeastRoles rt (MkLeastRoles (stepDeclsOk rt sig rt sh sh ws leBack) isLe)
-inferLoop sig ws (Succ fuel) rt sh isLe le =
+inferLoop sig ws fuel rt sh isLe bound =
     let mono = stepDeclsMono rt sig rt sh
-     in case decEqRoleTable rt (stepDecls rt sig rt) mono of
-            EqRoleTable ->
+        monoLE = tableToListLE mono
+     in case listDecEqLe (listDecEqLe decEqRoleLe) rt (stepDecls rt sig rt) monoLE of
+            Yes Refl ->
                 HasLeastRoles rt (MkLeastRoles (stepDeclsOk rt sig rt sh sh ws (roleTableLeRefl rt)) isLe)
-            DiffRoleTable neq ->
-                let lt = tableStrictSlack rt (stepDecls rt sig rt) mono neq
-                    le' = ltSuccToLe (ltLeTrans lt le)
-                    sh' = shapeLe sh mono
-                    isLe' :: forall rt'. RolesSig sig rt' -> RoleTableLe (stepDecls rt sig rt) rt'
-                    isLe' ok' = stepDeclsLe rt sig rt (isLe ok') (isLe ok') ok'
-                 in inferLoop sig ws fuel (stepDecls rt sig rt) sh' isLe' le'
+            No neq ->
+                let ltFuel :: LTNat (listSlack (listSlack roleSlack) (stepDecls rt sig rt)) fuel
+                    ltFuel =
+                        ltLeTrans
+                            ( listSlackStrict
+                                (listSlack roleSlack)
+                                (\rs -> Reveal (listSlack roleSlack rs) Refl)
+                                (listDecEqLe decEqRoleLe)
+                                (listSlackLe roleSlack (\r -> Reveal (roleSlack r) Refl) roleSlackLe)
+                                (listSlackStrict roleSlack (\r -> Reveal (roleSlack r) Refl) decEqRoleLe roleSlackLe roleSlackStrict)
+                                rt
+                                (stepDecls rt sig rt)
+                                monoLE
+                                neq
+                            )
+                            bound
+                 in case fuel of
+                        Zero -> absurd (notLtZero ltFuel)
+                        Succ fuel' ->
+                            let sh' = shapeLe sh mono
+                                isLe' :: forall rt'. RolesSig sig rt' -> RoleTableLe (stepDecls rt sig rt) rt'
+                                isLe' ok' = stepDeclsLe rt sig rt (isLe ok') (isLe ok') ok'
+                             in inferLoop sig ws fuel' (stepDecls rt sig rt) sh' isLe' (ltSuccToLe ltFuel)
 
 {- | Infer the least sound role table for a well-formed signature, together
 with its soundness and minimality proofs. See Note [Least sound role table].
@@ -1129,4 +961,4 @@ inferLeastRoles sig ws =
         sh0 = initRolesShape sig
         isLe0 :: forall rt'. RolesSig sig rt' -> RoleTableLe (initRoles sig) rt'
         isLe0 ok' = initRolesLe sig ok'
-     in inferLoop sig ws (tableSlack rt0) rt0 sh0 isLe0 (leRefl (tableSlack rt0))
+     in inferLoop sig ws (listSlack (listSlack roleSlack) rt0) rt0 sh0 isLe0 (leRefl (listSlack (listSlack roleSlack) rt0))

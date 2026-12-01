@@ -37,7 +37,7 @@ import DHCore.Dep.Sig (FieldsOf (..), NoTmTy (..), NoTmTys (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..))
 import DHCore.Dep.Syntax (Expr)
 import DHCore.Dep.Typing
-import DHCore.Typing (Lt (..))
+import Data.Nat.Dependent (LE (..))
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | Whether the second kernel accepts a closed expression, forcing both derivations.
@@ -405,9 +405,9 @@ entrySize EHere = 1
 entrySize (EThere l) = 1 + entrySize l
 
 neqSize :: Neq x y -> Int
-neqSize (NeqLt p) = 1 + ltSize p
-neqSize (NeqGt p) = 1 + ltSize p
+neqSize (NeqLt p) = 1 + leSize p
+neqSize (NeqGt p) = 1 + leSize p
 
-ltSize :: Lt x y -> Int
-ltSize LtZero = 1
-ltSize (LtSucc p) = 1 + ltSize p
+leSize :: LE x y -> Int
+leSize LEZero = 1
+leSize (LESucc p) = 1 + leSize p

@@ -3,7 +3,7 @@
 ## State
 
 This tree builds, and `scripts/check.sh` is green on the current compiler
-of the fork (`3909483fb5`, flip 8c). The last green results are:
+of the fork (`b894f8af5a`, Wave 9a). The last green results are:
 
 - 193/193 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
 - the compile-time checks (`test/Static.hs`, `test/DepStatic.hs`, and `test/CompileTime.hs` for both kernels);
@@ -145,17 +145,17 @@ second judgment", records the decision and the thesis citations.
 
 ## Compiler findings that shape the code
 
-The repros in `repros/` record compiler limitations and bugs found by this project. On `3909483fb5`, 30 of 33 repros are fixed or changed, 1 (`DepMatchApp.hs`) is stock GHC `#15450`, and 2 fork issues remain open (`repros/README.md`). Workarounds still active in the code:
+The repros in `repros/` record compiler limitations and bugs found by this project. On `b894f8af5a`, 31 of 33 repros are fixed or changed, 1 (`DepMatchApp.hs`) is stock GHC `#15450`, and 1 fork limitation remains open (`repros/README.md`). Workarounds still active in the code:
 
 - **Export rule:** each exported function of a dependent module is written `f (..)`, so that importers can reduce it in types.
 - **No-change rebuilds with `-fno-code` recompile everything** ("[Missing bytecode]"): after a compiler promotion, delete `_build/`.
 - **A function name that is not in scope in a signature becomes a type variable** (`TyVarTrap`), without a diagnostic. Import every function that a signature names. Check with `--show-iface` for quantified variables whose kind contains `->`; the kernel has none.
 - **A dependent case on an application does not refine:** pass the result as a retained argument `r` with `r :~: f x`, and match `r` by equations (`pushOf`, `pushROf`, `castRValNew` in `DHCore.Dep.Check`).
-- **Imported top-level constants in equality/reduction positions** (`repros/TopLevelConstantTypeMismatch/`): `TopLevelConstantIndex` is fixed on `86a68b2fbc`, so imported constants are accepted as retained arguments, but their opaque retained representation does not unify with type-level `Def.c` in equalities (`GHC-83865`) and 0-ary constants receive no `T:c` source table. Keep inline constructors (`TCon Zero []`, `CoRefl (TCon Zero [])`, `ETy (TCon Zero [])`, `UNode Zero Zero []`) at call sites.
+- **Imported 0-ary top-level constant unfolding:** `TopLevelConstantIndex` (`f6670ee449`) and `TopLevelConstantTypeMismatch` (`b894f8af5a`) are fixed, so imported constants work in retained arguments and equalities, while 0-ary `T:c` body unfolding (so `shiftCo Zero junkCo` reduces) awaits Wave 9b. Keep inline constructors (`TCon Zero []`, `CoRefl (TCon Zero [])`, `ETy (TCon Zero [])`, `UNode Zero Zero []`) at call sites where reduction is needed.
 - **A dependent case on the head of an application under a GADT match** (`repros/DepMatchApp.hs`, stock GHC `#15450`): reports an empty case in an impossible alternative as non-exhaustive; match the head with one equation per constructor (`triangleApp`, `triangleCase`, `triangleCaseR` in `DHCore.Dep.Par`).
 - **In types, a promoted constructor whose name is also a type needs a tick:** `'Repl`.
 - **A non-dependent module (tests, drivers)** can call `foreach` functions, but its signatures cannot mention term values. Wrap such a call, as `synthTy` in `importer/DepMain.hs` does.
-- **Status of `check-repros.sh` on `3909483fb5`:** 30 `CHANGED`, 2 open fork issues (`RetainedArgNotCertified`, `TopLevelConstantTypeMismatch`), and 1 stock GHC `#15450` (`DepMatchApp`). Earlier workarounds for fixed bugs (monomorphic `Is*`/`Got`/`SlotVal` wrappers, `SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
+- **Status of `check-repros.sh` on `b894f8af5a`:** 31 `CHANGED`, 1 open fork limitation (`RetainedArgNotCertified`), and 1 stock GHC `#15450` (`DepMatchApp`). Earlier workarounds for fixed bugs (monomorphic `Is*`/`Got`/`SlotVal` wrappers, `SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
 
 ## Gotchas
 

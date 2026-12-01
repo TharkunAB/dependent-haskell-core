@@ -24,7 +24,8 @@ module DHCore.Dep.Sig (
     Sig,
     Lookup (..),
     lookupUnique (..),
-    Lt (..),
+    LE (..),
+    LTNat,
     NoTmTy (..),
     NoTmTys (..),
     Role (..),
@@ -32,15 +33,15 @@ module DHCore.Dep.Sig (
     composeRole (..),
     rolesOf (..),
     snocRole (..),
+    roleSlack (..),
     Is (..),
     Is2 (..),
     lookupVal (..),
 ) where
 
 import DHCore.Dep.Syntax
-import DHCore.Typing (Lt (..))
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -264,6 +265,12 @@ rolesOf (_ : rt) (Succ d) = rolesOf rt d
 snocRole :: List Role -> Role -> List Role
 snocRole [] r = [r]
 snocRole (x : rs) r = x : snocRole rs r
+
+-- | Distance of one role to 'RNom', for fixed-point termination.
+roleSlack :: Role -> Nat
+roleSlack RPhant = Succ (Succ Zero)
+roleSlack RRep = Succ Zero
+roleSlack RNom = Zero
 
 {- | The type of an alternative of an ordinary match on a constructor with
 the telescope @slots@, when the scrutinee has the type arguments @env@ and

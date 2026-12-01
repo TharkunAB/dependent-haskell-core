@@ -8,8 +8,8 @@ module NegDepWrongType where
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..))
 import DHCore.Dep.Typing
-import DHCore.Typing (Lt (..))
 import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Order.Dependent (ltZeroSucc)
 
 wrong ::
     HasType
@@ -23,5 +23,5 @@ wrong =
         ( TyLam
             (KVarT EHere)
             (TyVar EHere :: HasType sig [ETerm (TVar Zero), EType KType] (EVar Zero) (TVar (Succ Zero)))
-            (FTyVar (NeqGt LtZero))
+            (FTyVar (NeqLt ltZeroSucc))
         )

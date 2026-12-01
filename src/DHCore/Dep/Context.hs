@@ -76,7 +76,7 @@ module DHCore.Dep.Context (
     entryKindsSnoc (..),
 ) where
 
-import DHCore.Arith (Le (..))
+import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Sig (appendKinds (..), conSlots (..), envTys (..), slotOrder (..), slotsTys (..))
@@ -133,7 +133,7 @@ entryAt [] l = case l of {}
 -- | 'shiftShiftTy' on an entry.
 shiftShiftEntry ::
     forall (i :: Nat) (c :: Nat).
-    Le i c ->
+    LE i c ->
     foreach (en :: Entry) ->
     shiftEntry (Succ c) (shiftEntry i en) :~: shiftEntry i (shiftEntry c en)
 shiftShiftEntry _ (EType _) = Refl
@@ -163,7 +163,7 @@ substShiftEntry _ _ (ETypeR _) = Refl
 -- | 'shiftSubstTy' on an entry.
 shiftSubstEntry ::
     foreach (i :: Nat) (c :: Nat) ->
-    Le i c ->
+    LE i c ->
     foreach (s :: Repl) (en :: Entry) ->
     substEntry (Succ c) (shiftRepl i s) (shiftEntry i en) :~: shiftEntry i (substEntry c s en)
 shiftSubstEntry _ _ _ _ (EType _) = Refl
@@ -197,10 +197,10 @@ lookupWk g ins l = case ins of
     InsZ -> EThere l
     InsS (ins' :: Insert c0 en g0 g0') -> case g of
         b : g1 -> case l of
-            EHere -> case shiftShiftEntry (LeZero :: Le Zero c0) b of
+            EHere -> case shiftShiftEntry (LEZero :: LE Zero c0) b of
                 Refl -> EHere
             EThere l' -> case entryAt g1 l' of
-                Is e0 -> case shiftShiftEntry (LeZero :: Le Zero c0) e0 of
+                Is e0 -> case shiftShiftEntry (LEZero :: LE Zero c0) e0 of
                     Refl -> EThere (lookupWk g1 ins' l')
 
 -- | 'relEntry' commutes with a shift. See Note [Relevance in types] in "DHCore.Dep.Typing".

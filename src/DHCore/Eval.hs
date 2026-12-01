@@ -9,7 +9,8 @@ See Note [Call-by-name reduction].
 module DHCore.Eval (
     Value (..),
     Step (..),
-    StepsTo (..),
+    Star (..),
+    StepsTo,
     Progress (..),
     progress (..),
     Picked (..),
@@ -23,6 +24,7 @@ import DHCore.Type (Ty (..))
 import DHCore.Typing (AltsOk (..), Decl (..), HasType (..), Lookup (..), Sig)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -66,10 +68,7 @@ data Step e e' where
     SFix :: Step (EFix a e) (substE Zero (EFix a e) e)
 
 -- | The reflexive and transitive closure of 'Step'.
-type StepsTo :: Expr -> Expr -> Type
-data StepsTo e e' where
-    StepsRefl :: StepsTo e e
-    StepsCons :: Step e e1 -> StepsTo e1 e2 -> StepsTo e e2
+type StepsTo = Star Step
 
 -- | A closed typed expression is a value or takes a step.
 data Progress (e :: Expr) where

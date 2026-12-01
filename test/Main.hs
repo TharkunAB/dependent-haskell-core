@@ -5,7 +5,7 @@ module Main (main) where
 
 import Control.Monad (unless)
 import DHCore.Check (Checked (..), SynthDec (..), checkClosed, derivSize, wfDeclsSize)
-import DHCore.Eval (StepsTo (..))
+import DHCore.Eval (Star (..), StepsTo)
 import DHCore.Expr (Expr (..))
 import DHCore.Run (EvalResult (..), eval)
 import DHCore.Type (Ty (..))
@@ -100,8 +100,8 @@ evalTests =
 
 -- | The number of steps in a reduction trace.
 traceLength :: StepsTo e e' -> Int
-traceLength StepsRefl = 0
-traceLength (StepsCons _ ss) = 1 + traceLength ss
+traceLength StarRefl = 0
+traceLength (StarStep _ ss) = 1 + traceLength ss
 
 {- | Type check and evaluate a closed expression to a normal form of
 constructors: evaluate to a value, then evaluate each constructor field.

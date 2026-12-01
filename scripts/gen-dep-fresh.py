@@ -60,41 +60,30 @@ side condition with 'freshSubstTy'.
 scripts/gen-dep-fresh.py generates this module from a table of the
 constructors.
 -}
-module DHCore.Dep.Fresh where
+module DHCore.Dep.Fresh (
+    module DHCore.Dep.Fresh,
+    Neq (..),
+) where
 
 import DHCore.Dep.Syntax
-import DHCore.Type (shiftVar (..), thick (..), thickSucc (..))
-import DHCore.Typing (Lt (..))
+import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))
+import Data.Decision (Dec (..), absurd)
 import Data.Kind (Type)
-import Data.Nat.Dependent (Nat (..))
+import Data.List.Thinning.Dependent (shiftVarMonoLtE)
+import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
+import Data.Nat.Order.Dependent (Neq (..), decNeq, invLTSucc, ltZeroSucc)
+import qualified Data.Nat.Order.Dependent as Ord
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
--- | Two different variables.
-type Neq :: Nat -> Nat -> Type
-data Neq x y where
-    NeqLt :: Lt y x -> Neq x y
-    NeqGt :: Lt x y -> Neq x y
-
--- | Irreflexivity of 'Lt'.
-ltIrrefl :: Lt x x -> a
-ltIrrefl (LtSucc p) = ltIrrefl p
-
--- | Irreflexivity of 'Neq'.
+-- | Irreflexivity of 'Neq', polymorphic in the result type.
 neqIrrefl :: Neq x x -> a
-neqIrrefl (NeqLt p) = ltIrrefl p
-neqIrrefl (NeqGt p) = ltIrrefl p
-
--- | A shift keeps the order of variables.
-ltShift :: foreach (c :: Nat) -> Lt a b -> Lt (shiftVar c a) (shiftVar c b)
-ltShift Zero p = LtSucc p
-ltShift (Succ _) LtZero = LtZero
-ltShift (Succ c) (LtSucc p) = LtSucc (ltShift c p)
+neqIrrefl p = absurd (Ord.neqIrrefl p)
 
 -- | A shift keeps two variables different.
 neqShift :: foreach (c :: Nat) -> Neq x y -> Neq (shiftVar c x) (shiftVar c y)
-neqShift c (NeqLt p) = NeqLt (ltShift c p)
-neqShift c (NeqGt p) = NeqGt (ltShift c p)
+neqShift c (NeqLt p) = NeqLt (shiftVarMonoLtE c p)
+neqShift c (NeqGt p) = NeqGt (shiftVarMonoLtE c p)
 
 -- | The result of 'thick' at another variable.
 type Thicked :: Nat -> Nat -> Type
@@ -103,35 +92,31 @@ data Thicked c y where
 
 -- | A shift at @c@ moves every variable away from @c@.
 neqShifted :: foreach (c :: Nat) (y :: Nat) -> Neq c (shiftVar c y)
-neqShifted Zero _ = NeqGt LtZero
-neqShifted (Succ _) Zero = NeqLt LtZero
+neqShifted Zero _ = NeqLt ltZeroSucc
+neqShifted (Succ _) Zero = NeqGt ltZeroSucc
 neqShifted (Succ c) (Succ y) = case neqShifted c y of
-    NeqLt p -> NeqLt (LtSucc p)
-    NeqGt p -> NeqGt (LtSucc p)
+    NeqLt p -> NeqLt (LESucc p)
+    NeqGt p -> NeqGt (LESucc p)
 
 -- | 'thick' keeps a variable that is not the cutoff.
 neqThick :: Neq c y -> Thicked c y
-neqThick (NeqLt LtZero) = Thicked Refl
-neqThick (NeqLt (LtSucc p)) = case neqThick (NeqLt p) of
+neqThick (NeqLt (LESucc LEZero)) = Thicked Refl
+neqThick (NeqLt (LESucc (LESucc p))) = case neqThick (NeqLt (LESucc p)) of
     Thicked Refl -> Thicked Refl
-neqThick (NeqGt LtZero) = Thicked Refl
-neqThick (NeqGt (LtSucc p)) = case neqThick (NeqGt p) of
+neqThick (NeqGt (LESucc LEZero)) = Thicked Refl
+neqThick (NeqGt (LESucc (LESucc p))) = case neqThick (NeqGt (LESucc p)) of
     Thicked Refl -> Thicked Refl
 
 -- | Decide whether two variables are different.
 neqDec :: foreach (x :: Nat) (y :: Nat) -> Maybe (Neq x y)
-neqDec Zero Zero = Nothing
-neqDec Zero (Succ _) = Just (NeqGt LtZero)
-neqDec (Succ _) Zero = Just (NeqLt LtZero)
-neqDec (Succ x) (Succ y) = case neqDec x y of
-    Just (NeqLt p) -> Just (NeqLt (LtSucc p))
-    Just (NeqGt p) -> Just (NeqGt (LtSucc p))
-    Nothing -> Nothing
+neqDec x y = case decNeq x y of
+    Yes n -> Just n
+    No _ -> Nothing
 
 -- | Two different variables, one level down.
 neqPred :: Neq (Succ x) (Succ y) -> Neq x y
-neqPred (NeqLt (LtSucc p)) = NeqLt p
-neqPred (NeqGt (LtSucc p)) = NeqGt p
+neqPred (NeqLt p) = NeqLt (invLTSucc p)
+neqPred (NeqGt p) = NeqGt (invLTSucc p)
 
 {- | The result of 'thick' at a variable different from @x@: the substituted
 variable, or a variable different from @x@.
@@ -141,23 +126,23 @@ data ThickNeq x r where
     TNNothing :: ThickNeq x Nothing
     TNJust :: Neq x z -> ThickNeq x (Just z)
 
--- | 'thickSucc' never gives the variable zero.
-thickNeqZero :: foreach (r :: Maybe Nat) -> ThickNeq Zero (thickSucc r)
+-- | 'maybeSucc' never gives the variable zero.
+thickNeqZero :: foreach (r :: Maybe Nat) -> ThickNeq Zero (maybeSucc r)
 thickNeqZero Nothing = TNNothing
-thickNeqZero (Just _) = TNJust (NeqGt LtZero)
+thickNeqZero (Just _) = TNJust (NeqLt ltZeroSucc)
 
 -- | 'ThickNeq' one level up.
-thickNeqSucc :: ThickNeq x r -> ThickNeq (Succ x) (thickSucc r)
+thickNeqSucc :: ThickNeq x r -> ThickNeq (Succ x) (maybeSucc r)
 thickNeqSucc TNNothing = TNNothing
-thickNeqSucc (TNJust (NeqLt p)) = TNJust (NeqLt (LtSucc p))
-thickNeqSucc (TNJust (NeqGt p)) = TNJust (NeqGt (LtSucc p))
+thickNeqSucc (TNJust (NeqLt p)) = TNJust (NeqLt (LESucc p))
+thickNeqSucc (TNJust (NeqGt p)) = TNJust (NeqGt (LESucc p))
 
 -- | A substitution at @c@ above @x@ keeps a variable different from @x@.
-thickNeq :: forall x. foreach (c :: Nat) (y :: Nat) -> Lt x c -> Neq x y -> ThickNeq x (thick c y)
+thickNeq :: forall x. foreach (c :: Nat) (y :: Nat) -> LTNat x c -> Neq x y -> ThickNeq x (thick c y)
 thickNeq Zero _ lt _ = case lt of {}
 thickNeq (Succ _) Zero _ n = TNJust n
-thickNeq (Succ c) (Succ y) LtZero _ = thickNeqZero (thick c y)
-thickNeq (Succ c) (Succ y) (LtSucc lt) n = thickNeqSucc (thickNeq c y lt (neqPred n))
+thickNeq (Succ c) (Succ y) (LESucc LEZero) _ = thickNeqZero (thick c y)
+thickNeq (Succ c) (Succ y) (LESucc (LESucc lt)) n = thickNeqSucc (thickNeq c y (LESucc lt) (neqPred n))
 
 -- | The replacements of a substitution do not mention the variable @x@.
 type FreshRepl :: Nat -> Repl -> Type
@@ -297,7 +282,7 @@ for sort in ALL:
 for sort in ALL:
     su = fn(sort, 'subst'); X = TYPE[sort]
     out.append(f"-- | {'A substitution above @x@ with replacements that do not mention @x@ keeps @x@ fresh.' if sort=='Ty' else chr(39)+'freshSubstTy'+chr(39)+' for '+X+'.'}")
-    out.append(f"freshSubst{sort} :: forall x s. foreach (c :: Nat) (t :: {X}) -> Lt x c -> FreshRepl x s -> Fresh{sort} x t -> Fresh{sort} x ({su} c s t)")
+    out.append(f"freshSubst{sort} :: forall x s. foreach (c :: Nat) (t :: {X}) -> LTNat x c -> FreshRepl x s -> Fresh{sort} x t -> Fresh{sort} x ({su} c s t)")
     if sort in SORTS or sort in NOVAR_SORTS:
         if sort in SORTS:
             V = SORTS[sort][2]
@@ -309,7 +294,7 @@ for sort in ALL:
                     args.append('_'); continue
                 v = f"a{k}"; args.append(v); pn.append(f"p{k}")
                 if b:
-                    calls.append(f"freshSubst{fs} (Succ c) {v} (LtSucc lt) (freshShiftRepl fr) p{k}")
+                    calls.append(f"freshSubst{fs} (Succ c) {v} (LESucc lt) (freshShiftRepl fr) p{k}")
                 else:
                     calls.append(f"freshSubst{fs} c {v} lt fr p{k}")
             out.append(f"freshSubst{sort} c ({ctor} {' '.join(args)}) lt fr ({PFX[sort]}{ctor} {' '.join(pn)}) = {PFX[sort]}{ctor}" + "".join(f" ({cl})" for cl in calls))

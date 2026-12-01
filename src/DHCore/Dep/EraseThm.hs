@@ -32,9 +32,11 @@ module DHCore.Dep.EraseThm (
     rApplyOrd (..),
     RValue (..),
     RStep (..),
-    RStepsTo (..),
+    Star (..),
+    RStepsTo,
     AtIrrel (..),
-    SimStep (..),
+    OptStep (..),
+    SimStep,
     ReflectStep (..),
     eraseShift (..),
     eraseShiftEs (..),
@@ -57,7 +59,7 @@ import DHCore.Dep.Ends (coRight (..), nthMay (..), pushEsOrd (..), pushEsOrdR (.
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Preserve (preserve)
 import DHCore.Dep.Sig (lookupUnique, slotOrder (..))
-import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..), StepsTo (..), Value (..), applyOrd (..))
+import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..), StepsTo, Value (..), applyOrd (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
@@ -87,9 +89,10 @@ import DHCore.Dep.Typing (
     SlotsOk (..),
     WfSig,
  )
-import DHCore.Type (shiftVar (..), thick (..), thickSucc (..))
+import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -231,10 +234,7 @@ data RStep r r' where
     RSFix :: RStep (RFix e) (substRTerm Zero (RFix e) e)
 
 -- | Reflexive-transitive closure of 'RStep'.
-type RStepsTo :: RTerm -> RTerm -> Type
-data RStepsTo r r' where
-    RStepsRefl :: RStepsTo r r
-    RStepsCons :: RStep r r1 -> RStepsTo r1 r2 -> RStepsTo r r2
+type RStepsTo = Star RStep
 
 -- | Evidence that position @c@ of context @g@ is an irrelevant binder ('EType' or 'ECoer').
 type AtIrrel :: List Entry -> Nat -> Type
@@ -385,11 +385,11 @@ data Absurd
 -- | If @thick c x = Nothing@, then @c = x@.
 thickNothingEq :: foreach (c :: Nat) (x :: Nat) -> thick c x :~: Nothing -> c :~: x
 thickNothingEq Zero Zero Refl = Refl
-thickNothingEq (Succ c) (Succ x) eq = case thickSuccNothing (thick c x) eq of
+thickNothingEq (Succ c) (Succ x) eq = case maybeSuccNothing (thick c x) eq of
     eq' -> case thickNothingEq c x eq' of Refl -> Refl
   where
-    thickSuccNothing :: foreach (m :: Maybe Nat) -> thickSucc m :~: Nothing -> m :~: Nothing
-    thickSuccNothing Nothing Refl = Refl
+    maybeSuccNothing :: foreach (m :: Maybe Nat) -> maybeSucc m :~: Nothing -> m :~: Nothing
+    maybeSuccNothing Nothing Refl = Refl
 
 -- | Uniqueness of context entry lookup at the same index.
 lookupEntryUnique :: LookupEntry g x e1 -> LookupEntry g x e2 -> e1 :~: e2
@@ -564,10 +564,7 @@ rStepUnique RSLet RSLet = Refl
 rStepUnique RSFix RSFix = Refl
 
 -- | Outcome of simulating one typed step in the erased calculus.
-type SimStep :: Expr -> Expr -> Type
-data SimStep e e' where
-    SimZero :: eraseTerm e :~: eraseTerm e' -> SimStep e e'
-    SimOne :: RStep (eraseTerm e) (eraseTerm e') -> SimStep e e'
+type SimStep e e' = OptStep RStep (eraseTerm e) (eraseTerm e')
 
 {- | Theorem C.83 (Type erasure / simulation): every step of a well-typed
 expression either takes one step in the erased calculus or erases to the
@@ -582,87 +579,87 @@ eraseStep ::
 eraseStep e d st = case st of
     SBeta -> case e of
         EApp (ELam _ b) arg -> case eraseSubst Zero (termRepl arg) b of
-            Refl -> SimOne RSBeta
+            Refl -> OptOne RSBeta
     SBetaR -> case e of
         EApp (ELamR _ b) arg -> case eraseSubst Zero (termRepl arg) b of
-            Refl -> SimOne RSBeta
+            Refl -> OptOne RSBeta
     STBeta -> case e of
         ETApp (ETLam _ b) t -> case d of
             TyTApp (TyTLam _ db) _ -> case eraseSubst Zero (typeRepl t) b of
                 Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) b (AtIrrelType EHere) db of
-                    Refl -> SimOne RSUnbox
+                    Refl -> OptOne RSUnbox
     SCoBeta -> case e of
         ECoApp (ECoLam _ _ b) co -> case eraseSubst Zero (coerRepl co) b of
-            Refl -> SimOne RSCoBeta
+            Refl -> OptOne RSCoBeta
     SAppL st' -> case e of
         EApp f _ -> case d of
             TyApp df _ -> case eraseStep f df st' of
-                SimZero Refl -> SimZero Refl
-                SimOne rs -> SimOne (RSAppL rs)
+                OptZero -> OptZero
+                OptOne rs -> OptOne (RSAppL rs)
             TyAppR df _ -> case eraseStep f df st' of
-                SimZero Refl -> SimZero Refl
-                SimOne rs -> SimOne (RSAppL rs)
+                OptZero -> OptZero
+                OptOne rs -> OptOne (RSAppL rs)
     STAppL st' -> case e of
         ETApp e0 _ -> case d of
             TyTApp de _ -> case eraseStep e0 de st' of
-                SimZero Refl -> SimZero Refl
-                SimOne rs -> SimOne (RSUnboxCong rs)
+                OptZero -> OptZero
+                OptOne rs -> OptOne (RSUnboxCong rs)
     SCoAppL st' -> case e of
         ECoApp f _ -> case d of
             TyCoApp df _ -> case eraseStep f df st' of
-                SimZero Refl -> SimZero Refl
-                SimOne rs -> SimOne (RSCoAppCong rs)
+                OptZero -> OptZero
+                OptOne rs -> OptOne (RSCoAppCong rs)
     SCastCong st' -> case e of
         ECast e0 _ -> case d of
             TyCast de _ _ -> case eraseStep e0 de st' of
-                SimZero Refl -> SimZero Refl
-                SimOne rs -> SimOne rs
-    SCastLam _ -> SimZero Refl
+                OptZero -> OptZero
+                OptOne rs -> OptOne rs
+    SCastLam _ -> OptZero
     SPush _ -> case e of
         ECast (ECon _ j _ _ xs kos es) co -> case d of
             TyCast (TyCon _ _ _ slotsOk) _ _ ->
-                case erasePushEsOrd j co xs Zero kos es kos es slotsOk of Refl -> SimZero Refl
-    SCastNomR _ -> SimZero Refl
+                case erasePushEsOrd j co xs Zero kos es kos es slotsOk of Refl -> OptZero
+    SCastNomR _ -> OptZero
     SCastRCong st' -> case e of
         ECastR e0 _ -> case d of
             TyCastR de _ _ -> case eraseStep e0 de st' of
-                SimZero Refl -> SimZero Refl
-                SimOne rs -> SimOne rs
-    SCastRTrans _ -> SimZero Refl
+                OptZero -> OptZero
+                OptOne rs -> OptOne rs
+    SCastRTrans _ -> OptZero
     SPushRCon _ -> case e of
         ECastR (ECon _ j _ _ xs kos es) rco -> case d of
             TyCastR (TyCon _ _ _ slotsOk) _ _ ->
-                case erasePushEsOrdR j rco xs Zero kos es kos es slotsOk of Refl -> SimZero Refl
-    SPushRApp -> SimZero Refl
-    SPushRAppR -> SimZero Refl
-    SPushRTApp -> SimZero Refl
-    SPushRCoApp -> SimZero Refl
+                case erasePushEsOrdR j rco xs Zero kos es kos es slotsOk of Refl -> OptZero
+    SPushRApp -> OptZero
+    SPushRAppR -> OptZero
+    SPushRTApp -> OptZero
+    SPushRCoApp -> OptZero
     SCaseScrut st' -> case e of
         ECase e0 _ _ -> case d of
             TyCase de _ _ _ _ -> case eraseStep e0 de st' of
-                SimZero Refl -> SimZero Refl
-                SimOne rs -> SimOne (RSCaseScrut rs)
+                OptZero -> OptZero
+                OptOne rs -> OptOne (RSCaseScrut rs)
     SCase la -> case e of
         ECase (ECon _ _ _ _ xs kos es) _ alts -> case d of
             TyCase (TyCon _ _ _ slotsOk) _ _ _ _ -> case lookupVal alts la of
                 Is alt -> case eraseApplyOrd alt xs kos es slotsOk of
-                    Refl -> SimOne (RSCase (eraseLookup alts la))
+                    Refl -> OptOne (RSCase (eraseLookup alts la))
     SCaseRScrut st' -> case e of
         ECaseR _ e0 _ _ _ -> case d of
             TyCaseR de _ _ _ _ _ _ -> case eraseStep e0 de st' of
-                SimZero Refl -> SimZero Refl
-                SimOne rs -> SimOne (RSCaseRScrut rs)
+                OptZero -> OptZero
+                OptOne rs -> OptOne (RSCaseRScrut rs)
     SCaseR la -> case e of
         ECaseR _ (ECon _ _ [] _ [] [] es) _ _ alts -> case d of
             TyCaseR (TyCon _ _ _ slotsOk) _ _ _ _ _ _ -> case lookupVal alts la of
                 Is alt -> case eraseApplyOrd alt [] [] es slotsOk of
-                    Refl -> SimOne (RSCaseR (eraseLookup alts la))
+                    Refl -> OptOne (RSCaseR (eraseLookup alts la))
     SLet -> case e of
         ELet _ e0 b -> case eraseSubst Zero (termRepl e0) b of
-            Refl -> SimOne RSLet
+            Refl -> OptOne RSLet
     SFix -> case e of
         EFix a e0 -> case eraseSubst Zero (termRepl (EFix a e0)) e0 of
-            Refl -> SimOne RSFix
+            Refl -> OptOne RSFix
 
 -- | Recover the retained target expression of a single 'Step'.
 stepTarget :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> Is e'
@@ -731,12 +728,12 @@ eraseSteps ::
     HasType sig [] e a ->
     StepsTo sig e e' ->
     RStepsTo (eraseTerm e) (eraseTerm e')
-eraseSteps _ _ _ _ StepsRefl = RStepsRefl
-eraseSteps sig ws e de (StepsCons st rest) = case stepTarget sig e st of
+eraseSteps _ _ _ _ StarRefl = StarRefl
+eraseSteps sig ws e de (StarStep st rest) = case stepTarget sig e st of
     Is e1 -> case preserve sig ws e de st of
         de1 -> case eraseStep e de st of
-            SimZero Refl -> eraseSteps sig ws e1 de1 rest
-            SimOne rs -> RStepsCons rs (eraseSteps sig ws e1 de1 rest)
+            OptZero -> eraseSteps sig ws e1 de1 rest
+            OptOne rs -> StarStep rs (eraseSteps sig ws e1 de1 rest)
 
 -- | Lemma C.84 (Expression redexes): if the erased term steps, the typed expression is not a value.
 rStepNotValue ::
@@ -750,10 +747,6 @@ type ReflectStep :: Sig -> Expr -> RTerm -> Type
 data ReflectStep sig e r' where
     ReflectZero :: foreach (e' :: Expr) -> Step sig e e' -> eraseTerm e' :~: eraseTerm e -> ReflectStep sig e r'
     ReflectOne :: foreach (e' :: Expr) -> Step sig e e' -> eraseTerm e' :~: r' -> ReflectStep sig e r'
-
--- | Symmetry of propositional equality.
-symEq :: a :~: b -> b :~: a
-symEq Refl = Refl
 
 {- | Theorem C.86 (Types do not prevent evaluation): if a closed well-typed
 expression erases to a term that steps to @r'@, then the typed expression
@@ -770,8 +763,8 @@ typesDoNotBlock ::
 typesDoNotBlock sig ws e d rs = case progress sig ws e d of
     Done v -> case rStepNotValue rs v of {}
     Next e' st -> case eraseStep e d st of
-        SimZero eq -> ReflectZero e' st (symEq eq)
-        SimOne rs' -> case rStepUnique rs' rs of
+        OptZero -> ReflectZero e' st Refl
+        OptOne rs' -> case rStepUnique rs' rs of
             Refl -> ReflectOne e' st Refl
 
 -- | Executable single-step runtime evaluator for testing against the typed evaluator.

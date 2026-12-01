@@ -37,9 +37,9 @@ import DHCore.Dep.Sig (FieldsOf (..), RoleTable, lookupUnique)
 import DHCore.Dep.Step
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
-import DHCore.Typing (Lt (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Order.Dependent (Tri (..), tri, triGtToLt)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -47,21 +47,6 @@ import GHC.List (List)
 data Progress (sig :: Sig) (e :: Expr) where
     Done :: Value sig e -> Progress sig e
     Next :: foreach (e' :: Expr) -> Step sig e e' -> Progress sig e
-
--- | Comparison of two natural numbers with equality or inequality evidence.
-data CmpNat (x :: Nat) (y :: Nat) where
-    CmpEq :: CmpNat x x
-    CmpNeq :: Neq x y -> CmpNat x y
-
--- | Decide equality or inequality of two natural numbers.
-cmpNat :: foreach (x :: Nat) (y :: Nat) -> CmpNat x y
-cmpNat Zero Zero = CmpEq
-cmpNat Zero (Succ _) = CmpNeq (NeqGt LtZero)
-cmpNat (Succ _) Zero = CmpNeq (NeqLt LtZero)
-cmpNat (Succ x) (Succ y) = case cmpNat x y of
-    CmpEq -> CmpEq
-    CmpNeq (NeqLt p) -> CmpNeq (NeqLt (LtSucc p))
-    CmpNeq (NeqGt p) -> CmpNeq (NeqGt (LtSucc p))
 
 -- | Progress for closed well-typed expressions.
 progress ::
@@ -373,9 +358,10 @@ castRConStep sig rt lr d j ts ord xs kos es rco (TCon d2 ts2) eq l drco (KCon l2
                 (ECon d j ts2 ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
                 (SPushRCon eq)
 castRConStep _ _ _ d _ _ _ _ _ _ _ (TCon d2 _) eq l _ (KNew l2 _) =
-    case cmpNat d d2 of
-        CmpEq -> case lookupUnique l l2 of {}
-        CmpNeq neq -> Done (VCastR (CRVNew neq eq))
+    case tri d d2 of
+        TriEq Refl -> case lookupUnique l l2 of {}
+        TriLt lt -> Done (VCastR (CRVNew (NeqLt lt) eq))
+        TriGt _ eqD le -> Done (VCastR (CRVNew (NeqGt (triGtToLt eqD le)) eq))
 castRConStep sig rt lr d _ ts _ _ _ _ rco (TArr a b) _ l drco (KArr _ _) =
     rClosedDataNotArr sig rt rco d ts a b lr l drco
 castRConStep sig rt lr d _ ts _ _ _ _ rco (TAll _ b) _ l drco (KAll _ _) =

@@ -1,4 +1,5 @@
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 
 {- | Compile-time tests: typing derivations that GHC checks while it
 compiles this module. Each derivation needs the type operations of
@@ -14,7 +15,7 @@ module Static (
     stepCaseTrue (..),
 ) where
 
-import DHCore.Eval (Step (..), StepsTo (..))
+import DHCore.Eval (Star (..), Step (..), StepsTo)
 import DHCore.Expr (Expr (..))
 import DHCore.Type (Ty (..))
 import DHCore.Typing
@@ -24,7 +25,7 @@ abstraction needs @shiftTys 0 []@ to reduce to @[]@.
 -}
 derivId ::
     HasType sig 0 [] (ETLam (ELam (TVar 0) (EVar 0))) (TAll (TArr (TVar 0) (TVar 0)))
-derivId = TyTLam (TyLam (WfVar LtZero) (TyVar Here))
+derivId = TyTLam (TyLam (WfVar ltZeroSucc) (TyVar Here))
 
 {- | @id \@(forall a. a -> a) id@. The rule for type application needs
 'DHCore.Type.instTy' to reduce on a concrete type.
@@ -36,7 +37,7 @@ derivSelfApp ::
         []
         (EApp (ETApp (ETLam (ELam (TVar 0) (EVar 0))) (TAll (TArr (TVar 0) (TVar 0)))) (ETLam (ELam (TVar 0) (EVar 0))))
         (TAll (TArr (TVar 0) (TVar 0)))
-derivSelfApp = TyApp (TyTApp (WfAll (WfArr (WfVar LtZero) (WfVar LtZero))) derivId) derivId
+derivSelfApp = TyApp (TyTApp (WfAll (WfArr (WfVar ltZeroSucc) (WfVar ltZeroSucc))) derivId) derivId
 
 {- | @/\a b. \(x :: a) (y :: b). x@, in a context with one term variable.
 The rule for type abstraction shifts the context type twice.
@@ -49,7 +50,7 @@ derivConst ::
         (ETLam (ETLam (ELam (TVar 1) (ELam (TVar 0) (EVar 1)))))
         (TAll (TAll (TArr (TVar 1) (TArr (TVar 0) (TVar 1)))))
 derivConst =
-    TyTLam (TyTLam (TyLam (WfVar (LtSucc LtZero)) (TyLam (WfVar LtZero) (TyVar (There Here)))))
+    TyTLam (TyTLam (TyLam (WfVar (LESucc ltZeroSucc)) (TyLam (WfVar ltZeroSucc) (TyVar (There Here)))))
 
 {- | @id \@(forall a. a -> a) id@ reduces to @id@ in two steps: a type beta
 step under the application, then a beta step. Each step needs
@@ -60,7 +61,7 @@ traceSelfApp ::
     StepsTo
         (EApp (ETApp (ETLam (ELam (TVar 0) (EVar 0))) (TAll (TArr (TVar 0) (TVar 0)))) (ETLam (ELam (TVar 0) (EVar 0))))
         (ETLam (ELam (TVar 0) (EVar 0)))
-traceSelfApp = StepsCons (SAppL STBeta) (StepsCons SBeta StepsRefl)
+traceSelfApp = StarStep (SAppL STBeta) (StarStep SBeta StarRefl)
 
 -- | A signature with one datatype: @data Bool = False | True@.
 type BoolSig = [MkDecl 0 [[], []]]

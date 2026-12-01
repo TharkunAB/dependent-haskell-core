@@ -94,16 +94,16 @@ HEAD = {'substShift': 'c s', 'shiftShift': 'le', 'shiftSubst': 'i c le s', 'shif
 WILD = {'substShift': '_ _', 'shiftShift': '_', 'shiftSubst': '_ _ _ _', 'shiftInst': '_ _ _ _', 'substSubst': '_ _ _ _ _'}
 SIG = {
     'substShift': ("foreach (c :: Nat) (s :: U) (t :: {X}) -> {su} c s ({sh} c t) :~: t"),
-    'shiftShift': ("forall (i :: Nat) (c :: Nat).\n    Le i c ->\n    foreach (t :: {X}) ->\n    {sh} (Succ c) ({sh} i t) :~: {sh} i ({sh} c t)"),
-    'shiftSubst': ("foreach (i :: Nat) (c :: Nat) ->\n    Le i c ->\n    foreach (s :: U) (t :: {X}) ->\n    {su} (Succ c) (shiftU i s) ({sh} i t) :~: {sh} i ({su} c s t)"),
-    'shiftInst': ("foreach (j :: Nat) (c :: Nat) ->\n    Le j c ->\n    foreach (t :: U) (b :: {X}) ->\n    {sh} c ({su} j t b) :~: {su} j (shiftU c t) ({sh} (Succ c) b)"),
-    'substSubst': ("foreach (j :: Nat) (c :: Nat) ->\n    Le j c ->\n    foreach (s :: U) (t :: U) (b :: {X}) ->\n    {su} c s ({su} j t b) :~: {su} j (substU c s t) ({su} (Succ c) (shiftU j s) b)"),
+    'shiftShift': ("forall (i :: Nat) (c :: Nat).\n    LE i c ->\n    foreach (t :: {X}) ->\n    {sh} (Succ c) ({sh} i t) :~: {sh} i ({sh} c t)"),
+    'shiftSubst': ("foreach (i :: Nat) (c :: Nat) ->\n    LE i c ->\n    foreach (s :: U) (t :: {X}) ->\n    {su} (Succ c) (shiftU i s) ({sh} i t) :~: {sh} i ({su} c s t)"),
+    'shiftInst': ("foreach (j :: Nat) (c :: Nat) ->\n    LE j c ->\n    foreach (t :: U) (b :: {X}) ->\n    {sh} c ({su} j t b) :~: {su} j (shiftU c t) ({sh} (Succ c) b)"),
+    'substSubst': ("foreach (j :: Nat) (c :: Nat) ->\n    LE j c ->\n    foreach (s :: U) (t :: U) (b :: {X}) ->\n    {su} c s ({su} j t b) :~: {su} j (substU c s t) ({su} (Succ c) (shiftU j s) b)"),
 }
 PREFIX = {
     'substShift': [], 'shiftShift': [],
-    'shiftSubst': ["shiftShiftU (LeZero :: Le Zero i) s"],
-    'shiftInst': ["shiftShiftU (LeZero :: Le Zero c) t"],
-    'substSubst': ["shiftSubstU Zero c LeZero s t", "shiftShiftU (LeZero :: Le Zero j) s"],
+    'shiftSubst': ["shiftShiftU (LEZero :: LE Zero i) s"],
+    'shiftInst': ["shiftShiftU (LEZero :: LE Zero c) t"],
+    'substSubst': ["shiftSubstU Zero c LEZero s t", "shiftShiftU (LEZero :: LE Zero j) s"],
 }
 DOC = {
     'substShift': "A substitution at a fresh variable cancels a shift.",
@@ -114,10 +114,10 @@ DOC = {
 }
 VARCASE = {
     'substShift': "substShiftU c _ (UVar x) = case thickShiftVar c x of\n    Refl -> Refl",
-    'shiftShift': "shiftShiftU le (UVar x) = case shiftVarShiftVar le x of\n    Refl -> Refl",
-    'shiftSubst': "shiftSubstU i c le s (UVar x) = shiftSubstVarU i c le s (tri x c) (dich x i)",
-    'shiftInst': "shiftInstU j c le t (UVar x) = shiftInstVarU j c le t (tri x j)",
-    'substSubst': "substSubstU j c le s t (UVar x) = substSubstVarU j c le s t (tri x j)",
+    'shiftShift': "shiftShiftU le (UVar x) = case shiftVarShiftVarE le x of\n    Refl -> Refl",
+    'shiftSubst': "shiftSubstU i c le s (UVar x) = shiftSubstVarU x i c le s (tri x c) (dich i x)",
+    'shiftInst': "shiftInstU j c le t (UVar x) = shiftInstVarU x j c le t (tri x j)",
+    'substSubst': "substSubstU j c le s t (UVar x) = substSubstVarU x j c le s t (tri x j)",
 }
 
 
@@ -127,10 +127,10 @@ def call(fam, f, v):
         return f"{n} {HEAD[fam]} {v}"
     return {
         'substShift': f"{n} (Succ c) (shiftU Zero s) {v}",
-        'shiftShift': f"{n} (LeSucc le) {v}",
-        'shiftSubst': f"{n} (Succ i) (Succ c) (LeSucc le) (shiftU Zero s) {v}",
-        'shiftInst': f"{n} (Succ j) (Succ c) (LeSucc le) (shiftU Zero t) {v}",
-        'substSubst': f"{n} (Succ j) (Succ c) (LeSucc le) (shiftU Zero s) (shiftU Zero t) {v}",
+        'shiftShift': f"{n} (LESucc le) {v}",
+        'shiftSubst': f"{n} (Succ i) (Succ c) (LESucc le) (shiftU Zero s) {v}",
+        'shiftInst': f"{n} (Succ j) (Succ c) (LESucc le) (shiftU Zero t) {v}",
+        'substSubst': f"{n} (Succ j) (Succ c) (LESucc le) (shiftU Zero s) (shiftU Zero t) {v}",
     }[fam]
 
 
@@ -177,92 +177,86 @@ def families():
 
 VARS = r'''-- | The variable case of 'shiftSubstU'.
 shiftSubstVarU ::
-    forall (x :: Nat).
-    foreach (i :: Nat) (c :: Nat) ->
-    Le i c ->
+    foreach (x :: Nat) (i :: Nat) (c :: Nat) ->
+    LE i c ->
     foreach (s :: U) ->
     Tri x c ->
-    Dich x i ->
+    Dich i x ->
     substVarU (shiftU i s) (thick (Succ c) (shiftVar i x)) :~: shiftU i (substVarU s (thick c x))
-shiftSubstVarU _ _ _ _ (TriLt xc) (Below xi) = case thickLt xc of
-    Refl -> case shiftVarLt xi of
-        Refl -> case thickLt (ltSuccR xc) of
+shiftSubstVarU x i c _ _ (TriLt xc) (DichGt xi) = case thickLt c x xc of
+    Refl -> case shiftVarLt i x xi of
+        Refl -> case thickLt (Succ c) x (ltSuccR xc) of
             Refl -> Refl
-shiftSubstVarU _ _ _ _ (TriLt xc) (AtOrAbove ix) = case thickLt xc of
-    Refl -> case shiftVarGe ix of
-        Refl -> case thickLt (LtSucc xc) of
+shiftSubstVarU x i c _ _ (TriLt xc) (DichLe ix) = case thickLt c x xc of
+    Refl -> case shiftVarGe i x ix of
+        Refl -> case thickLt (Succ c) (Succ x) (LESucc xc) of
             Refl -> Refl
-shiftSubstVarU _ c le _ TriEq _ = case thickEq c of
-    Refl -> case shiftVarGe le of
+shiftSubstVarU _ i c le _ (TriEq Refl) _ = case thickEq c of
+    Refl -> case shiftVarGe i c le of
         Refl -> case thickEq (Succ c) of
             Refl -> Refl
-shiftSubstVarU _ _ le _ (TriGt _ cy) _ = case thickGt cy of
-    Refl -> case shiftVarGe (leTrans le cy) of
-        Refl -> case shiftVarGe (leSuccR (leTrans le cy)) of
-            Refl -> case thickGt (LeSucc cy) of
+shiftSubstVarU _ i c le _ (TriGt y Refl cy) _ = case thickGt c y cy of
+    Refl -> case shiftVarGe i y (leTrans le cy) of
+        Refl -> case shiftVarGe i (Succ y) (leSuccR (leTrans le cy)) of
+            Refl -> case thickGt (Succ c) (Succ y) (LESucc cy) of
                 Refl -> Refl
 
 -- | The variable case of 'shiftInstU'.
 shiftInstVarU ::
-    forall (x :: Nat).
-    foreach (j :: Nat) (c :: Nat) ->
-    Le j c ->
+    foreach (x :: Nat) (j :: Nat) (c :: Nat) ->
+    LE j c ->
     foreach (t :: U) ->
     Tri x j ->
     shiftU c (substVarU t (thick j x)) :~: substVarU (shiftU c t) (thick j (shiftVar (Succ c) x))
-shiftInstVarU _ _ le _ (TriLt xj) = case thickLt xj of
-    Refl -> case shiftVarLt (ltLeTrans xj le) of
-        Refl -> case shiftVarLt (ltSuccR (ltLeTrans xj le)) of
+shiftInstVarU x j c le _ (TriLt xj) = case thickLt j x xj of
+    Refl -> case shiftVarLt c x (ltLeTrans xj le) of
+        Refl -> case shiftVarLt (Succ c) x (ltSuccR (ltLeTrans xj le)) of
             Refl -> Refl
-shiftInstVarU j _ le _ TriEq = case thickEq j of
-    Refl -> case shiftVarLt (leToLtSucc le) of
+shiftInstVarU _ j c le _ (TriEq Refl) = case thickEq j of
+    Refl -> case shiftVarLt (Succ c) j (leToLtSucc le) of
         Refl -> Refl
-shiftInstVarU _ c _ _ (TriGt y jy) = case thickGt jy of
-    Refl -> case thickGt (leTrans jy (leShiftVar c y)) of
+shiftInstVarU _ j c _ _ (TriGt y Refl jy) = case thickGt j y jy of
+    Refl -> case thickGt j (shiftVar c y) (leTrans jy (leShiftVar c y)) of
         Refl -> Refl
 
 -- | The variable case of 'substSubstU'.
 substSubstVarU ::
-    forall (x :: Nat).
-    foreach (j :: Nat) (c :: Nat) ->
-    Le j c ->
+    foreach (x :: Nat) (j :: Nat) (c :: Nat) ->
+    LE j c ->
     foreach (s :: U) (t :: U) ->
     Tri x j ->
     substU c s (substVarU t (thick j x))
         :~: substU j (substU c s t) (substVarU (shiftU j s) (thick (Succ c) x))
-substSubstVarU _ _ le _ _ (TriLt xj) = case thickLt xj of
-    Refl -> case thickLt (ltLeTrans xj le) of
-        Refl -> case thickLt (ltSuccR (ltLeTrans xj le)) of
+substSubstVarU x j c le _ _ (TriLt xj) = case thickLt j x xj of
+    Refl -> case thickLt c x (ltLeTrans xj le) of
+        Refl -> case thickLt (Succ c) x (ltSuccR (ltLeTrans xj le)) of
             Refl -> Refl
-substSubstVarU j _ le _ _ TriEq = case thickEq j of
-    Refl -> case thickLt (leToLtSucc le) of
+substSubstVarU _ j c le _ _ (TriEq Refl) = case thickEq j of
+    Refl -> case thickLt (Succ c) j (leToLtSucc le) of
         Refl -> Refl
-substSubstVarU j c le s t (TriGt y jy) = case thickGt jy of
-    Refl -> substSubstAboveU j c le s t jy (tri y c)
+substSubstVarU _ j c le s t (TriGt y Refl jy) = case thickGt j y jy of
+    Refl -> substSubstAboveU y j c le s t jy (tri y c)
 
-{- | The case @x = y + 1@ with @j <= y@ of 'substSubstVarU'. The variable @y@
-is erased here.
--}
+{- | The case @x = y + 1@ with @j <= y@ of 'substSubstVarU'. -}
 substSubstAboveU ::
-    forall (y :: Nat).
-    foreach (j :: Nat) (c :: Nat) ->
-    Le j c ->
+    foreach (y :: Nat) (j :: Nat) (c :: Nat) ->
+    LE j c ->
     foreach (s :: U) (t :: U) ->
-    Le j y ->
+    LE j y ->
     Tri y c ->
     substU c s (UVar y)
         :~: substU j (substU c s t) (substVarU (shiftU j s) (thick (Succ c) (Succ y)))
-substSubstAboveU _ _ _ _ _ jy (TriLt yc) = case thickLt yc of
-    Refl -> case thickLt (LtSucc yc) of
-        Refl -> case thickGt jy of
+substSubstAboveU y j c _ _ _ jy (TriLt yc) = case thickLt c y yc of
+    Refl -> case thickLt (Succ c) (Succ y) (LESucc yc) of
+        Refl -> case thickGt j y jy of
             Refl -> Refl
-substSubstAboveU j c _ s t _ TriEq = case thickEq c of
+substSubstAboveU _ j c _ s t _ (TriEq Refl) = case thickEq c of
     Refl -> case thickEq (Succ c) of
         Refl -> case substShiftU j (substU c s t) s of
             Refl -> Refl
-substSubstAboveU _ _ le _ _ _ (TriGt _ cz) = case thickGt cz of
-    Refl -> case thickGt (LeSucc cz) of
-        Refl -> case thickGt (leTrans le cz) of
+substSubstAboveU _ j c le _ _ _ (TriGt z Refl cz) = case thickGt c z cz of
+    Refl -> case thickGt (Succ c) (Succ z) (LESucc cz) of
+        Refl -> case thickGt j z (leTrans le cz) of
             Refl -> Refl
 '''
 
@@ -321,7 +315,7 @@ substParamsUs us (a : as) = substParamsU us a : substParamsUs us as
 -- | A shift moves into parameter substitution on erased terms.
 shiftParamsU :: foreach (c :: Nat) (us :: List U) (u :: U) -> shiftU c (substParamsU us u) :~: substParamsU (shiftUs c us) u
 shiftParamsU c us (UVar x) = shiftNthU c us x
-shiftParamsU c us (ULam b) = case shiftShiftUs (LeZero :: Le Zero c) us of
+shiftParamsU c us (ULam b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
 shiftParamsU c us (UApp f a) = case shiftParamsU c us f of
@@ -331,7 +325,7 @@ shiftParamsU c us (UCon _ _ as) = case shiftParamsUs c us as of
     Refl -> Refl
 shiftParamsU c us (UNode _ _ as) = case shiftParamsUs c us as of
     Refl -> Refl
-shiftParamsU c us (UBind b) = case shiftShiftUs (LeZero :: Le Zero c) us of
+shiftParamsU c us (UBind b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
 shiftParamsU c us (UCase s alts) = case shiftParamsU c us s of
@@ -340,7 +334,7 @@ shiftParamsU c us (UCase s alts) = case shiftParamsU c us s of
 shiftParamsU c us (UCaseR s alts) = case shiftParamsU c us s of
     Refl -> case shiftParamsUs c us alts of
         Refl -> Refl
-shiftParamsU c us (UFix b) = case shiftShiftUs (LeZero :: Le Zero c) us of
+shiftParamsU c us (UFix b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
 
@@ -354,7 +348,7 @@ shiftParamsUs c us (a : as) = case shiftParamsU c us a of
 -- | A substitution moves into parameter substitution on erased terms.
 substSubstParamsU :: foreach (c :: Nat) (s :: U) (us :: List U) (u :: U) -> substU c s (substParamsU us u) :~: substParamsU (substUs c s us) u
 substSubstParamsU c s us (UVar x) = substNthU c s us x
-substSubstParamsU c s us (ULam b) = case shiftSubstUs Zero c LeZero s us of
+substSubstParamsU c s us (ULam b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
 substSubstParamsU c s us (UApp f a) = case substSubstParamsU c s us f of
@@ -364,7 +358,7 @@ substSubstParamsU c s us (UCon _ _ as) = case substSubstParamsUs c s us as of
     Refl -> Refl
 substSubstParamsU c s us (UNode _ _ as) = case substSubstParamsUs c s us as of
     Refl -> Refl
-substSubstParamsU c s us (UBind b) = case shiftSubstUs Zero c LeZero s us of
+substSubstParamsU c s us (UBind b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
 substSubstParamsU c s us (UCase s0 alts) = case substSubstParamsU c s us s0 of
@@ -373,7 +367,7 @@ substSubstParamsU c s us (UCase s0 alts) = case substSubstParamsU c s us s0 of
 substSubstParamsU c s us (UCaseR s0 alts) = case substSubstParamsU c s us s0 of
     Refl -> case substSubstParamsUs c s us alts of
         Refl -> Refl
-substSubstParamsU c s us (UFix b) = case shiftSubstUs Zero c LeZero s us of
+substSubstParamsU c s us (UFix b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
 
@@ -410,9 +404,7 @@ module DHCore.Dep.Untyped (
 ''' + "".join(f"    {n},\n" for n in NAMES) + ''') where
 
 import DHCore.Arith
-import DHCore.Lemmas (shiftVarShiftVar, thickShiftVar)
 import DHCore.Type (shiftVar (..), thick (..))
-import DHCore.Typing (Lt (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
