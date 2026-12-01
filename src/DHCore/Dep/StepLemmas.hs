@@ -946,7 +946,9 @@ shiftEnvTysOf ::
     envTysOf sig d j (shiftTys c xs) (shiftEs c es) :~: shiftTys c (envTysOf sig d j xs es)
 shiftEnvTysOf [] _ _ _ _ _ = Refl
 shiftEnvTysOf (MkDecl _ cs : _) Zero j c xs es = shiftEnvTysCons cs j c xs es
+shiftEnvTysOf (MkNewDecl _ _ : _) Zero _ _ _ _ = Refl
 shiftEnvTysOf (MkDecl _ _ : sig) (Succ d) j c xs es = shiftEnvTysOf sig d j c xs es
+shiftEnvTysOf (MkNewDecl _ _ : sig) (Succ d) j c xs es = shiftEnvTysOf sig d j c xs es
 
 -- | See 'shiftEnvTysOf'.
 shiftEnvTysCons ::
@@ -962,7 +964,9 @@ shiftEnvTysROf ::
     envTysROf sig d j (shiftCo c co) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) :~: shiftTys c (envTysROf sig d j co xs kos es)
 shiftEnvTysROf [] _ _ _ _ _ _ _ = Refl
 shiftEnvTysROf (MkDecl _ cs : _) Zero j c co xs kos es = shiftEnvTysRCons cs Zero j c co xs kos es
+shiftEnvTysROf (MkNewDecl _ _ : _) Zero _ _ _ _ _ _ = Refl
 shiftEnvTysROf (MkDecl _ _ : sig) (Succ d) j c co xs kos es = shiftEnvTysROf sig d j c co xs kos es
+shiftEnvTysROf (MkNewDecl _ _ : sig) (Succ d) j c co xs kos es = shiftEnvTysROf sig d j c co xs kos es
 
 -- | See 'shiftEnvTysROf'.
 shiftEnvTysRCons ::
@@ -1198,7 +1202,9 @@ substEnvTysOf ::
     envTysOf sig d j (substTys c (cohRepl k0 e0) xs) (substEs c (cohRepl k0 e0) es) :~: substTys c (cohRepl k0 e0) (envTysOf sig d j xs es)
 substEnvTysOf [] _ _ _ _ _ _ _ = Refl
 substEnvTysOf (MkDecl _ cs : _) Zero j c k0 e0 xs es = substEnvTysCons cs j c k0 e0 xs es
+substEnvTysOf (MkNewDecl _ _ : _) Zero _ _ _ _ _ _ = Refl
 substEnvTysOf (MkDecl _ _ : sig) (Succ d) j c k0 e0 xs es = substEnvTysOf sig d j c k0 e0 xs es
+substEnvTysOf (MkNewDecl _ _ : sig) (Succ d) j c k0 e0 xs es = substEnvTysOf sig d j c k0 e0 xs es
 
 -- | See 'substEnvTysOf'.
 substEnvTysCons ::
@@ -1215,7 +1221,9 @@ substEnvTysROf ::
         :~: substTys c (cohRepl k0 e0) (envTysROf sig d j co xs kos es)
 substEnvTysROf [] _ _ _ _ _ _ _ _ _ = Refl
 substEnvTysROf (MkDecl _ cs : _) Zero j c k0 e0 co xs kos es = substEnvTysRCons cs Zero j c k0 e0 co xs kos es
+substEnvTysROf (MkNewDecl _ _ : _) Zero _ _ _ _ _ _ _ _ = Refl
 substEnvTysROf (MkDecl _ _ : sig) (Succ d) j c k0 e0 co xs kos es = substEnvTysROf sig d j c k0 e0 co xs kos es
+substEnvTysROf (MkNewDecl _ _ : sig) (Succ d) j c k0 e0 co xs kos es = substEnvTysROf sig d j c k0 e0 co xs kos es
 
 -- | See 'substEnvTysROf'.
 substEnvTysRCons ::

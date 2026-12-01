@@ -430,6 +430,7 @@ kindSubst sig c g g' k0 e0 (TCoArr t1 t2 b) sub (KCoArr k1 k2 kb) = case shiftCo
                 kb
             )
 kindSubst sig c g g' k0 e0 (TCon _ ts) sub (KCon l ka) = KCon l (kargsSubst sig c g g' k0 e0 ts sub ka)
+kindSubst sig c g g' k0 e0 (TCon _ ts) sub (KNew l ka) = KNew l (kargsSubst sig c g g' k0 e0 ts sub ka)
 kindSubst sig c g g' k0 e0 (TPro _ _ ts) sub (KPro l lc fo kf) = KPro l lc fo (kfieldsSubst sig c g g' k0 e0 ts sub kf)
 kindSubst sig c g g' k0 e0 (TTm e) sub (KTm de idx eq) = KTm (tySubst sig c (relCtx g) (relCtx g') k0 e0 e (relSub g g' sub) de) idx (substCanonTm c k0 e0 e eq)
 

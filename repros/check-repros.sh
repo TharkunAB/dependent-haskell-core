@@ -51,6 +51,8 @@ check TotalityListIndexNonPositive "GHC-92841" . \
   -O0 -fno-code -ddump-totality -Wnon-positive-datatypes TotalityListIndexNonPositive.hs
 check WriteTotalityUnexportedPanic "urk! lookup local fingerprint" . \
   -O0 -fno-code -fwrite-interface -fwrite-totality WriteTotalityUnexportedPanic.hs
+check NestedPatternFailJoinNotCertified "GHC-83605" . \
+  -fno-code NestedPatternFailJoinNotCertified.hs
 
 # This repro is a GHC API program: build it, then run it on Mod.hs.
 mkdir -p "$WORK/api"

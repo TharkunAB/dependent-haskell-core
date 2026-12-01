@@ -797,7 +797,17 @@ slice 5 starts with a design decision, in this order of authority
 **Checkpoints** (after the decision):
 
 1. Newtype declarations in the signature and their well-formedness;
-   no coercion form uses them yet.
+   no coercion form uses them yet. **Status: done.** `Decl` gains
+   `MkNewDecl (List Kind) Ty` with `NoTmTy` (no `TTm` in the
+   representation type), `KNew` for kinding, and `WfNew` / `WfDeclsNew`
+   for signature well-formedness (checking parameter kinds, `KType`
+   representation kinding, and `NoTmTy`; recursive newtypes are well
+   formed). Algebraic-datatype rules (`TyCon`, `TyCase`, `TyCaseR`,
+   `CField`, `KPro`, `IdxFlags`) keep `MkDecl` and reject newtypes.
+   Tests cover zero-arg, type-parameterized, index-parameterized, and
+   recursive newtypes, a datatype constructor with a newtype field, and
+   rejection of `ECon`, `ECase`, `KIdx`, and ill-formed newtype
+   declarations.
 2. The axiom coercion and its erasure: completeness with fuel,
    agreement unchanged (nominal only).
 3. The push rules for a cast of a constructor (and of a function, if

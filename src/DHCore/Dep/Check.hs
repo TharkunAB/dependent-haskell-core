@@ -149,6 +149,7 @@ slotsFlag _ (SRField _ : _) = False
 declFlag :: List Bool -> Decl -> Bool
 declFlag fl (MkDecl [] cs) = consFlag fl cs
 declFlag _ (MkDecl (_ : _) _) = False
+declFlag _ (MkNewDecl _ _) = False
 
 -- | One refinement of the flags.
 refineFlags :: List Bool -> List Decl -> List Bool
@@ -189,6 +190,7 @@ noParams sig d = case lookupAt sig d of
         MkDecl ks cs -> case ks of
             [] -> Just (NoParams cs l)
             _ : _ -> Nothing
+        MkNewDecl _ _ -> Nothing
     Nothing -> Nothing
 
 -- | Check the flags of a list of declarations.
@@ -213,6 +215,7 @@ flagOne sig fl decl True r = case decl of
             Just ic -> Just (IFIdx ic r)
             Nothing -> Nothing
         _ : _ -> Nothing
+    MkNewDecl _ _ -> Nothing
 
 -- | The fields of an all-fields telescope, checked.
 data IdxSlotsChecked (sig :: Sig) (fl :: List Bool) (slots :: List Slot) where
@@ -526,6 +529,9 @@ typeKind sig fls g (TCon d ts) = case lookupAt sig d of
         MkDecl ks _ -> case checkKArgs sig fls g ts ks of
             Just ka -> Just (KCon l ka)
             Nothing -> Nothing
+        MkNewDecl ks _ -> case checkKArgs sig fls g ts ks of
+            Just ka -> Just (KNew l ka)
+            Nothing -> Nothing
     Nothing -> Nothing
 typeKind _ _ _ (TVar _) = Nothing
 typeKind _ _ _ (TPro _ _ _) = Nothing
@@ -814,6 +820,7 @@ fieldSynth sig fls j k xs kos es co g (TCon d1 ts1) (TCon d2 ts2) dco = case dec
                             Nothing -> Nothing
                         Nothing -> Nothing
                 Nothing -> Nothing
+            MkNewDecl _ _ -> Nothing
         Nothing -> Nothing
     No _ -> Nothing
 fieldSynth _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
@@ -852,6 +859,46 @@ foFieldsDec [] = Just FoNil
 foFieldsDec (u : us) = case foFieldDec u of
     Just fo -> case foFieldsDec us of
         Just fos -> Just (FoCons fo fos)
+        Nothing -> Nothing
+    Nothing -> Nothing
+
+-- | Decide that a type contains no 'TTm'.
+noTmDec :: foreach (t :: Ty) -> Maybe (NoTmTy t)
+noTmDec (TVar _) = Just NoTmVar
+noTmDec (TArr a b) = case noTmDec a of
+    Just na -> case noTmDec b of
+        Just nb -> Just (NoTmArr na nb)
+        Nothing -> Nothing
+    Nothing -> Nothing
+noTmDec (TAll _ b) = case noTmDec b of
+    Just nb -> Just (NoTmAll nb)
+    Nothing -> Nothing
+noTmDec (TPi a b) = case noTmDec a of
+    Just na -> case noTmDec b of
+        Just nb -> Just (NoTmPi na nb)
+        Nothing -> Nothing
+    Nothing -> Nothing
+noTmDec (TCoArr t1 t2 b) = case noTmDec t1 of
+    Just n1 -> case noTmDec t2 of
+        Just n2 -> case noTmDec b of
+            Just nb -> Just (NoTmCoArr n1 n2 nb)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+noTmDec (TCon _ us) = case noTmTysDec us of
+    Just nus -> Just (NoTmCon nus)
+    Nothing -> Nothing
+noTmDec (TPro _ _ us) = case noTmTysDec us of
+    Just nus -> Just (NoTmPro nus)
+    Nothing -> Nothing
+noTmDec (TTm _) = Nothing
+
+-- | 'noTmDec' on each type of a list.
+noTmTysDec :: foreach (us :: List Ty) -> Maybe (NoTmTys us)
+noTmTysDec [] = Just NoTmNil
+noTmTysDec (u : us) = case noTmDec u of
+    Just nu -> case noTmTysDec us of
+        Just nus -> Just (NoTmCons nu nus)
         Nothing -> Nothing
     Nothing -> Nothing
 
@@ -938,6 +985,7 @@ synth sig fls g (ECon d i ts ord xs kos es) = case lookupAt sig d of
                         Nothing -> Nothing
                     Nothing -> Nothing
             Nothing -> Nothing
+        MkNewDecl _ _ -> Nothing
     Nothing -> Nothing
 synth sig fls g (ECase e r alts) = case synth sig fls g e of
     Just (Synth te de0) -> case conHead te de0 of
@@ -950,6 +998,7 @@ synth sig fls g (ECase e r alts) = case synth sig fls g e of
                             Nothing -> Nothing
                         Nothing -> Nothing
                     Nothing -> Nothing
+                MkNewDecl _ _ -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
@@ -1154,13 +1203,22 @@ wfCons sig fls ks (con : cs) = case con of
             Nothing -> Nothing
         Nothing -> Nothing
 
--- | 'wfCons' on each declaration.
+-- | Check that each declaration of a list is well formed.
 wfDecls :: foreach (sig :: Sig) -> Flags sig -> foreach (ds :: List Decl) -> Maybe (WfDecls sig ds)
 wfDecls _ _ [] = Just WfDeclsNil
 wfDecls sig fls (decl : ds) = case decl of
     MkDecl ks cs -> case wfCons sig fls ks cs of
         Just wc -> case wfDecls sig fls ds of
             Just wd -> Just (WfDeclsCons wc wd)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    MkNewDecl ks rep -> case wfKinds fls ks of
+        Just wks -> case checkKind sig fls (paramCtx ks) rep KType of
+            Just krep -> case noTmDec rep of
+                Just nt -> case wfDecls sig fls ds of
+                    Just wd -> Just (WfDeclsNew (WfNew wks krep nt) wd)
+                    Nothing -> Nothing
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
 

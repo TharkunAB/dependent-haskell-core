@@ -268,6 +268,7 @@ kindRefl (KAll _ _) = AgRigid RigAll
 kindRefl (KPi _ _) = AgRigid RigPi
 kindRefl (KCoArr _ _ _) = AgRigid RigCoArr
 kindRefl (KCon _ ka) = AgCon (kindRefls ka)
+kindRefl (KNew _ ka) = AgCon (kindRefls ka)
 kindRefl (KPro _ _ _ kf) = AgPro (kindReflFields kf)
 kindRefl (KTm _ _ _) = AgIdx IxTm IxTm
 

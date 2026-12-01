@@ -27,6 +27,8 @@ module DHCore.Dep.Sig (
     Lt (..),
     FoField (..),
     FoFields (..),
+    NoTmTy (..),
+    NoTmTys (..),
     IsNat (..),
 ) where
 
@@ -97,8 +99,12 @@ data Slot
 data Con = MkCon (List Slot)
     deriving (Eq, Show)
 
--- | A datatype declaration: the kinds of the parameters, and the constructors.
-data Decl = MkDecl (List Kind) (List Con)
+-- | A type declaration: an algebraic datatype or a newtype.
+data Decl
+    = -- | An algebraic datatype: the kinds of the parameters, and the constructors.
+      MkDecl (List Kind) (List Con)
+    | -- | A newtype: the kinds of the parameters, and the representation type.
+      MkNewDecl (List Kind) Ty
     deriving (Eq, Show)
 
 -- | The slot types of a telescope. See Note [Constructor telescopes].
@@ -204,6 +210,27 @@ type FoFields :: List Ty -> Type
 data FoFields us where
     FoNil :: FoFields []
     FoCons :: FoField u -> FoFields us -> FoFields (u : us)
+
+{- | @NoTmTy t@: @t@ contains no expression form ('TTm'). A newtype
+representation type satisfies this predicate so that 'substParams'
+instantiates its parameters without dropping terms. See Note [Newtype
+declarations] in "DHCore.Dep.Typing".
+-}
+type NoTmTy :: Ty -> Type
+data NoTmTy t where
+    NoTmVar :: NoTmTy (TVar x)
+    NoTmArr :: NoTmTy a -> NoTmTy b -> NoTmTy (TArr a b)
+    NoTmAll :: NoTmTy b -> NoTmTy (TAll k b)
+    NoTmPi :: NoTmTy a -> NoTmTy b -> NoTmTy (TPi a b)
+    NoTmCoArr :: NoTmTy t1 -> NoTmTy t2 -> NoTmTy b -> NoTmTy (TCoArr t1 t2 b)
+    NoTmCon :: NoTmTys us -> NoTmTy (TCon d us)
+    NoTmPro :: NoTmTys us -> NoTmTy (TPro d i us)
+
+-- | 'NoTmTy' on each type of a list.
+type NoTmTys :: List Ty -> Type
+data NoTmTys us where
+    NoTmNil :: NoTmTys []
+    NoTmCons :: NoTmTy u -> NoTmTys us -> NoTmTys (u : us)
 
 {- | The type of an alternative of an ordinary match on a constructor with
 the telescope @slots@, when the scrutinee has the type arguments @env@ and

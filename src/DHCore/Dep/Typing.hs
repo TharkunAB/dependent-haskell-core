@@ -18,6 +18,8 @@ module DHCore.Dep.Typing (
     Lt (..),
     FoField (..),
     FoFields (..),
+    NoTmTy (..),
+    NoTmTys (..),
     FieldsOf (..),
     IsNat (..),
     Entry (..),
@@ -48,6 +50,7 @@ module DHCore.Dep.Typing (
     entryKinds (..),
     WfSig,
     WfDecls (..),
+    WfNew (..),
     WfCons (..),
     WfCon (..),
     WfKinds (..),
@@ -275,6 +278,7 @@ data HasKind sig g t k where
         HasKind sig (ECoer t1 t2 : g) b KType ->
         HasKind sig g (TCoArr t1 t2 b) KType
     KCon :: Lookup sig d (MkDecl ks cs) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
+    KNew :: Lookup sig d (MkNewDecl ks rep) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
     KPro ::
         Lookup sig d (MkDecl [] cs) ->
         Lookup cs i (MkCon slots) ->
@@ -576,13 +580,42 @@ data WfCons sig ks cs where
     WfConsNil :: WfCons sig ks []
     WfConsCons :: WfCon sig ks con -> WfCons sig ks cs -> WfCons sig ks (con : cs)
 
-{- | Each declaration is well formed: its constructors are well formed with
-its parameters as type variables.
+{- Note [Newtype declarations]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A newtype declaration @MkNewDecl ks rep@ introduces a type constructor of
+parameter kinds @ks@ and representation type @rep@. Unlike an algebraic
+datatype ('MkDecl'), it has no runtime constructors: 'TyCon', 'TyCase',
+'TyCaseR', 'CField', 'KPro' and 'IdxFlags' all require 'MkDecl'. Only
+'KNew' kinds an application of a newtype.
+
+Well-formedness ('WfNew') checks that each parameter kind is well formed,
+that @rep@ has kind 'KType' in @paramCtx ks@, and that @rep@ satisfies
+'NoTmTy' (it contains no 'TTm'). Because 'substParams' drops 'TTm',
+'NoTmTy' ensures that parameter instantiation preserves the representation
+type. Recursive newtypes are well formed because @rep@ is checked against
+the whole signature @sig@.
+-}
+
+{- | A newtype declaration is well formed for the parameter kinds @ks@. See
+Note [Newtype declarations].
+-}
+type WfNew :: Sig -> List Kind -> Ty -> Type
+data WfNew sig ks rep where
+    WfNew ::
+        WfKinds sig ks ->
+        HasKind sig (paramCtx ks) rep KType ->
+        NoTmTy rep ->
+        WfNew sig ks rep
+
+{- | Each declaration is well formed: each datatype checks its constructors
+with its parameters as type variables, and each newtype checks its
+parameter kinds and representation type.
 -}
 type WfDecls :: Sig -> List Decl -> Type
 data WfDecls sig ds where
     WfDeclsNil :: WfDecls sig []
     WfDeclsCons :: WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
+    WfDeclsNew :: WfNew sig ks rep -> WfDecls sig ds -> WfDecls sig (MkNewDecl ks rep : ds)
 
 -- | A well-formed signature.
 type WfSig :: Sig -> Type

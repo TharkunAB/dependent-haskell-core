@@ -5,7 +5,7 @@
 This tree builds, and `scripts/check.sh` is green on the current compiler
 of the fork (`79e8d2325e`, `_build/current`). The last green results are:
 
-- 96/96 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
+- 111/111 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
 - the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs`, `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`) and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
@@ -53,13 +53,22 @@ Open limit from earlier importer steps: a partial retained application as
 a binding (dictionary-form equation arguments, or linear multiplicity
 `sub-mult` `UnivCo`).
 
-**Slice 5 is next.** The role of a coercion is a second judgment.
+**Slice 5 is in progress.** The role of a coercion is a second judgment.
 `CoHas` stays nominal. NOTES.md, "Representational coercions are a
 second judgment", records the decision and the thesis citations.
-Checkpoint 1 is newtype declarations and their well-formedness. No
-coercion form uses them yet. The optional switch to scope-indexed
-syntax is described at the end of PLAN.md. Plan it after slice 5.
-The prerequisites in that section are met on the current compiler.
+- **Slice 5, checkpoint 1 (done):** `Decl` gains `MkNewDecl (List Kind) Ty`,
+  with `NoTmTy` (no `TTm` in the representation type), `KNew`, `WfNew`,
+  and `WfDeclsNew` (`src/DHCore/Dep/Sig.hs`, `Typing.hs`, `Context.hs`,
+  `Weaken.hs`, `Rel.hs`, `Subst.hs`, `Agree.hs`, `Preserve.hs`, `Ends.hs`,
+  `StepLemmas.hs`, `Check.hs`). Datatype rules (`TyCon`, `TyCase`,
+  `TyCaseR`, `CField`, `KPro`, `IdxFlags`) reject newtypes; datatype fields
+  can hold newtype types (`paramsKind`/`substParamsAppend` handle `KNew`).
+  Added repro `repros/NestedPatternFailJoinNotCertified.hs` (factoring
+  `envTysDecl`/`envTysRDecl` in `Ends.hs` keeps source tables).
+- **Next:** Slice 5, checkpoint 2 (roles, representational coercion syntax
+  and judgment, and consistency). The optional switch to scope-indexed
+  syntax is described at the end of PLAN.md. Plan it after slice 5.
+  The prerequisites in that section are met on the current compiler.
 
 ## How to run
 
@@ -94,7 +103,7 @@ The findings, with minimal repros, are in the findings log of the compiler sweep
 - **`-ddump-totality` reports mutual recursion as unknown**: it does not show that the lemmas terminate. Check each recursion by hand, and never write a lemma as a loop.
 - **Status of `check-repros.sh` on `79e8d2325e`:**
   - See `repros/README.md` for the full table. Of the original 20 repros, 17 print `CHANGED` (including `PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`, `TotalityVsCertification`, and `ListLitCert`) and 3 still reproduce (`TopLevelConstantIndex`, `KindPolyRetained`, `DepMatchApp`).
-  - Two new totality repros reproduce on `79e8d2325e`: `TotalityListIndexNonPositive.hs` (strictly positive GADTs indexed by `List`-containing datatypes are flagged non-positive, GHC-92841) and `WriteTotalityUnexportedPanic.hs` (`-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` when an exported function's totality reason names an unexported helper).
+  - Three new repros reproduce on `79e8d2325e`: `TotalityListIndexNonPositive.hs` (strictly positive GADTs indexed by `List`-containing datatypes are flagged non-positive, GHC-92841), `WriteTotalityUnexportedPanic.hs` (`-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` when an exported function's totality reason names an unexported helper), and `NestedPatternFailJoinNotCertified.hs` (nested multi-constructor match in column 1 with `Zero` in column 2 followed by wildcard + `Succ` desugars with a `fail` join point calling `patError` and drops its source table, GHC-83605).
   - `-ddump-totality` over `src/DHCore/Dep`: `unknown (mutual recursion)` dropped to 0 (371 total / 529 unknown with `-fno-code`; 522 total / 378 unknown with `-fwrite-totality` before the `DHCore.Dep.Check` panic, with 35 strictly positive GADTs flagged non-positive by `kindHoldsTypes`).
 
 ## Gotchas

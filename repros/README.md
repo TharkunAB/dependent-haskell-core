@@ -5,7 +5,7 @@ that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
 Status below is on rev `79e8d2325e` (GHC 10.1.20261115.1; `e2901780fa` had the
-same results on the first 20 repros): 5 reproduce, 17 changed.
+same results on the first 20 repros): 6 reproduce, 17 changed.
 
 | Repro | Kind | Status (`79e8d2325e`) | Summary |
 | --- | --- | --- | --- |
@@ -31,3 +31,4 @@ same results on the first 20 repros): 5 reproduce, 17 changed.
 | `DepMatchApp.hs` | bug (diagnostics) | **reproduces** | Under a GADT match that fixes the head of a retained application, a dependent case on the head reports the impossible alternatives as inaccessible, and an empty case in them as non-exhaustive (GHC-62161). |
 | `TotalityListIndexNonPositive.hs` | bug (totality) | **reproduces** | A strictly positive GADT indexed by a first-order datatype that contains `List` is reported non-positive (GHC-92841), because `kindHoldsTypes` inspects the uninstantiated `a :: Type` field of `List`. |
 | `WriteTotalityUnexportedPanic.hs` | bug (panic) | **reproduces** | Compiling with `-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` (`urk! lookup local fingerprint`) when an exported function's totality reason names an unexported helper. |
+| `NestedPatternFailJoinNotCertified.hs` | limitation (certification) | **reproduces** | A total, exhaustive function matching a nested 2-constructor pattern in column 1 with `Z` in column 2, followed by a wildcard in column 1 with `S n` in column 2, desugars with a `fail` join point calling `patError` and gets no source table (GHC-83605). |

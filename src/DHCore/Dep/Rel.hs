@@ -50,6 +50,7 @@ rxKind r (KAll wk kb) = KAll wk (rxKind (RSame r) kb)
 rxKind r (KPi ka kb) = KPi (rxKind r ka) (rxKind (RSame r) kb)
 rxKind r (KCoArr k1 k2 kb) = KCoArr (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
 rxKind r (KCon ld kas) = KCon ld (rxKArgs r kas)
+rxKind r (KNew ld kas) = KNew ld (rxKArgs r kas)
 rxKind r (KPro ld lc fo kfs) = KPro ld lc fo (rxKFields r kfs)
 rxKind r (KTm de idx eq) = case relaxRel r of
     Refl -> KTm de idx eq

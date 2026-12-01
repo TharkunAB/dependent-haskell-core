@@ -49,6 +49,7 @@ module DHCore.Dep.Context (
     conArgs (..),
     proArgs (..),
     wfDeclAt (..),
+    wfNewAt (..),
     wfConAt (..),
     IdxConsOf (..),
     idxConsOf (..),
@@ -507,11 +508,19 @@ proArgs (IsTy t) = case t of
     TCon d' us -> case (Refl :: TPro d i ts :~: TCon d' us) of {}
     TTm e -> case (Refl :: TPro d i ts :~: TTm e) of {}
 
--- | The well-formedness of a declaration of a well-formed signature.
+-- | The well-formedness of a datatype declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig ks cs
 wfDeclAt WfDeclsNil l = case l of {}
 wfDeclAt (WfDeclsCons wc _) Here = wc
 wfDeclAt (WfDeclsCons _ wd) (There l) = wfDeclAt wd l
+wfDeclAt (WfDeclsNew _ wd) (There l) = wfDeclAt wd l
+
+-- | The well-formedness of a newtype declaration of a well-formed signature.
+wfNewAt :: WfDecls sig ds -> Lookup ds d (MkNewDecl ks rep) -> WfNew sig ks rep
+wfNewAt WfDeclsNil l = case l of {}
+wfNewAt (WfDeclsCons _ wd) (There l) = wfNewAt wd l
+wfNewAt (WfDeclsNew wn _) Here = wn
+wfNewAt (WfDeclsNew _ wd) (There l) = wfNewAt wd l
 
 -- | The well-formedness of the fields of a constructor.
 wfConAt :: WfCons sig ks cs -> Lookup cs i con -> WfCon sig ks con

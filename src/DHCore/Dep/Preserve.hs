@@ -94,6 +94,7 @@ envTysOfLookup ::
     envTysOf sig d j xs es :~: envTys slots xs es
 envTysOfLookup (MkDecl _ cs : _) j xs es Here lc = envTysConsLookup cs j xs es lc
 envTysOfLookup (MkDecl _ _ : sig) j xs es (There ld) lc = envTysOfLookup sig j xs es ld lc
+envTysOfLookup (MkNewDecl _ _ : sig) j xs es (There ld) lc = envTysOfLookup sig j xs es ld lc
 envTysOfLookup [] _ _ _ ld _ = case ld of {}
 
 {- | The environment entries at the pushed fields of a looked-up
@@ -118,6 +119,7 @@ envTysROfLookup ::
     envTysROf sig d j co xs kos es :~: envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
 envTysROfLookup (MkDecl _ cs : _) j co xs kos es Here lc = envTysRConsLookup cs Zero j co xs kos es lc
 envTysROfLookup (MkDecl _ _ : sig) j co xs kos es (There ld) lc = envTysROfLookup sig j co xs kos es ld lc
+envTysROfLookup (MkNewDecl _ _ : sig) j co xs kos es (There ld) lc = envTysROfLookup sig j co xs kos es ld lc
 envTysROfLookup [] _ _ _ _ _ ld _ = case ld of {}
 
 -- | 'coLeft' and 'coRight' compute the types of a closed coercion.
@@ -193,6 +195,7 @@ paramsKind ps ka (FoVar _) (KVarTR l) = kargsAt ka (entryKindAt ps l)
 paramsKind ps ka (FoVar _) (KVarR l _) = kargsAt ka (entryKindAt ps l)
 paramsKind ps ka (FoVar _) (KVarO l _) = kargsAt ka (entryKindAt ps l)
 paramsKind ps ka (FoCon fos) (KCon l ka') = KCon l (paramsKArgs ps ka fos ka')
+paramsKind ps ka (FoCon fos) (KNew l ka') = KNew l (paramsKArgs ps ka fos ka')
 paramsKind ps ka (FoPro fos) (KPro l lc fo kf) = KPro l lc fo (paramsKFields ps ka fos kf)
 
 -- | 'paramsKind' on the arguments of a datatype.
@@ -258,6 +261,9 @@ substParamsAppend ps env rest (TVar _) ka (FoVar _) (KVarTR l) = nthAppendKArgs 
 substParamsAppend ps env rest (TVar _) ka (FoVar _) (KVarR l _) = nthAppendKArgs env rest ka (entryKindAt ps l)
 substParamsAppend ps env rest (TVar _) ka (FoVar _) (KVarO l _) = nthAppendKArgs env rest ka (entryKindAt ps l)
 substParamsAppend ps env rest (TCon _ us) ka (FoCon fos) (KCon _ ka') =
+    case substParamsListAppend ps env rest us ka fos ka' of
+        Refl -> Refl
+substParamsAppend ps env rest (TCon _ us) ka (FoCon fos) (KNew _ ka') =
     case substParamsListAppend ps env rest us ka fos ka' of
         Refl -> Refl
 substParamsAppend ps env rest (TPro _ _ us) ka (FoPro fos) (KPro _ _ _ kf) =
@@ -651,6 +657,7 @@ preserve sig ws (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc ka0 s
             IsTys ts2 Refl -> case coEndsOk sig co dco of
                 CoEndsOk _ Refl -> case eq of
                     Refl -> case kt of
+                        KNew l' _ -> case lookupUnique l l' of {}
                         KCon l' ka2 -> case lookupUnique l l' of
                             Refl -> case kindsVal sig l of
                                 Got ks Refl -> case conVal sig l lc of

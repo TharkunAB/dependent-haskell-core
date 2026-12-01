@@ -23,19 +23,28 @@ n4, n5 :: Nat
 n4 = Succ n3
 n5 = Succ n4
 
-n6 :: Nat
+n6, n7, n8, n9, n10, n11 :: Nat
 n6 = Succ n5
+n7 = Succ n6
+n8 = Succ n7
+n9 = Succ n8
+n10 = Succ n9
+n11 = Succ n10
 
 {- | The signature: @data Nat = Z | S Nat@ (0), @data Bool = True | False@
 (1), @data Tag (n :: Nat) = MkTag Bool@ (2), the GADT (3)
 @data Vec (a :: Type) (n :: Nat) where VNil :: Vec a Z; VCons :: a -> Vec a m -> Vec a (S m)@,
-and (4) @data Box (n :: Nat) where MkBox :: Nat -> (n ~ S m) => Bool -> Box n@,
+(4) @data Box (n :: Nat) where MkBox :: Nat -> (n ~ S m) => Bool -> Box n@,
 whose equation sits after its first field, (5) @data Ix where
 MkIx :: Nat -> forall (m :: Nat). Tag m -> Ix@, whose existential binder
-sits after its first field, and (6) @data Cmp (n :: Nat) where
+sits after its first field, (6) @data Cmp (n :: Nat) where
 MkLt :: foreach (z :: Nat) -> (n ~ S z) => Bool -> Cmp n@, whose equation
-mentions the retained field before it. In @MkLt@, @n@ is @TVar 0@ and the
-retained field @z@ is @TVar 1@.
+mentions the retained field before it, (7) @newtype Age = MkAge Nat@,
+(8) @newtype Endo a = MkEndo (a -> a)@,
+(9) @newtype TagW (n :: Nat) = MkTagW (Tag n)@,
+(10) @newtype Rec = MkRec (Rec -> Bool)@, and
+(11) @data AgeBox = MkAgeBox Age@.
+In @MkLt@, @n@ is @TVar 0@ and the retained field @z@ is @TVar 1@.
 In the constructors of @Vec@, @a@ is @TVar 0@, @n@ is @TVar 1@ and the
 existential @m@ is @TVar 2@.
 -}
@@ -52,11 +61,27 @@ sigTag =
     , MkDecl [KIdx n0] [MkCon [SEx (KIdx n0), SField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
     , MkDecl [] [MkCon [SField (TCon n0 []), SEx (KIdx n0), SField (tagTy (TVar n0))]]
     , MkDecl [KIdx n0] [MkCon [SRField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
+    , MkNewDecl [] natTy
+    , MkNewDecl [KType] (TArr (TVar n0) (TVar n0))
+    , MkNewDecl [KIdx n0] (tagTy (TVar n0))
+    , MkNewDecl [] (TArr (TCon n10 []) boolTy)
+    , MkDecl [] [MkCon [SField (TCon n7 [])]]
     ]
 
-natTy, boolTy :: Ty
+natTy, boolTy, ageTy, recTy, ageBoxTy :: Ty
 natTy = TCon n0 []
 boolTy = TCon n1 []
+ageTy = TCon n7 []
+recTy = TCon n10 []
+ageBoxTy = TCon n11 []
+
+-- | @Endo a@.
+endoTy :: Ty -> Ty
+endoTy a = TCon n8 [a]
+
+-- | @TagW i@.
+tagWTy :: Ty -> Ty
+tagWTy i = TCon n9 [i]
 
 -- | @Tag i@.
 tagTy :: Ty -> Ty
@@ -400,7 +425,42 @@ tyTests =
         (ECon n6 n0 [proS proZ] [TagTm, TagCo, TagTm] [] [CoRefl proZ] [zeroE, trueE])
         Nothing
     , TyTest "match on an equation over a retained field" (unLtE ltE) (Just boolTy)
+    , TyTest "newtype identity (Age)" (ELam ageTy (EVar n0)) (Just (TArr ageTy ageTy))
+    , TyTest "parameterized newtype (Endo Bool)" (ELam (endoTy boolTy) (EVar n0)) (Just (TArr (endoTy boolTy) (endoTy boolTy)))
+    , TyTest "index-parameterized newtype (TagW Z)" (ELam (tagWTy proZ) (EVar n0)) (Just (TArr (tagWTy proZ) (tagWTy proZ)))
+    , TyTest "recursive newtype (Rec)" (ELam recTy (EVar n0)) (Just (TArr recTy recTy))
+    , TyTest "retained binder of a newtype type" (ELamR ageTy trueE) (Just (TPi ageTy boolTy))
+    , TyTest
+        "constructor holding a newtype field"
+        (ELam ageTy (ECon n11 n0 [] [TagTm] [] [] [EVar n0]))
+        (Just (TArr ageTy ageBoxTy))
+    , TyTest "reject ECon on a newtype" (ECon n7 n0 [] [TagTm] [] [] [zeroE]) Nothing
+    , TyTest
+        "reject ECase on a newtype"
+        (ELam ageTy (ECase (EVar n0) natTy [ELam natTy (EVar n0)]))
+        Nothing
+    , TyTest "reject a newtype as an index kind" (ETLam (KIdx n7) trueE) Nothing
+    , TyTest "reject a newtype with wrong parameter kind" (ELam (tagWTy boolTy) trueE) Nothing
+    , TyTest "reject a newtype with wrong arity" (ELam (TCon n8 []) trueE) Nothing
     ]
+
+-- | A signature well-formedness test: a name, a signature, an expression, and the expected type.
+data SigTest = SigTest String Sig Expr (Maybe Ty)
+
+sigTests :: [SigTest]
+sigTests =
+    [ SigTest "reject newtype with free type variable" (sigTag ++ [MkNewDecl [] (TVar n0)]) trueE Nothing
+    , SigTest "reject newtype with index-kinded rep" (sigTag ++ [MkNewDecl [] proZ]) trueE Nothing
+    , SigTest "reject newtype with TTm in rep" (sigTag ++ [MkNewDecl [] (tagTy (TTm (EApp doubleE zeroE)))]) trueE Nothing
+    , SigTest "reject newtype with non-index parameter kind" (sigTag ++ [MkNewDecl [KIdx n7] boolTy]) trueE Nothing
+    ]
+
+runSigTest :: SigTest -> IO Bool
+runSigTest (SigTest name sig e expected) = do
+    let actual = kernelType sig e
+        ok = actual == expected
+    putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "untypable" show actual)
+    pure ok
 
 -- | The type that the kernel gives a closed expression in a signature.
 kernelType :: Sig -> Expr -> Maybe Ty
@@ -490,5 +550,6 @@ runEvalTest (EvalTest name e expected) = do
 depTests :: IO [Bool]
 depTests = do
     ty <- mapM runTyTest tyTests
+    sg <- mapM runSigTest sigTests
     ev <- mapM runEvalTest evalTests
-    pure (ty ++ ev)
+    pure (ty ++ sg ++ ev)

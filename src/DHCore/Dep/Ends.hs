@@ -26,8 +26,10 @@ module DHCore.Dep.Ends (
     pushEsOrd (..),
     fieldOf (..),
     envTysOf (..),
+    envTysDecl (..),
     envTysCons (..),
     envTysROf (..),
+    envTysRDecl (..),
     envTysRCons (..),
     consCon (..),
     fieldArg (..),
@@ -55,6 +57,7 @@ conOf sig d j = consCon (nthMay sig d) j
 consCon :: Maybe Decl -> Nat -> Maybe Con
 consCon Nothing _ = Nothing
 consCon (Just (MkDecl _ cs)) j = nthMay cs j
+consCon (Just (MkNewDecl _ _)) _ = Nothing
 
 {- | The equation coercions of a pushed constructor, by its tags: walk the
 tags from slot type @k@ on. The last two lists are the full coercions and
@@ -185,8 +188,13 @@ datatype @d@ at the existential types and the fields.
 -}
 envTysOf :: Sig -> Nat -> Nat -> List Ty -> List Expr -> List Ty
 envTysOf [] _ _ _ _ = []
-envTysOf (MkDecl _ cs : _) Zero j xs es = envTysCons cs j xs es
+envTysOf (decl : _) Zero j xs es = envTysDecl decl j xs es
 envTysOf (_ : sig) (Succ d) j xs es = envTysOf sig d j xs es
+
+-- | See 'envTysOf'.
+envTysDecl :: Decl -> Nat -> List Ty -> List Expr -> List Ty
+envTysDecl (MkDecl _ cs) j xs es = envTysCons cs j xs es
+envTysDecl (MkNewDecl _ _) _ _ _ = []
 
 -- | See 'envTysOf'.
 envTysCons :: List Con -> Nat -> List Ty -> List Expr -> List Ty
@@ -226,8 +234,13 @@ fieldArgR _ _ _ _ _ _ _ (TTm _) = Nothing
 -- | The environment entries at the pushed fields. See 'envTysOf'.
 envTysROf :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> List Ty
 envTysROf [] _ _ _ _ _ _ = []
-envTysROf (MkDecl _ cs : _) Zero j co xs kos es = envTysRCons cs Zero j co xs kos es
+envTysROf (decl : _) Zero j co xs kos es = envTysRDecl decl j co xs kos es
 envTysROf (_ : sig) (Succ d) j co xs kos es = envTysROf sig d j co xs kos es
+
+-- | See 'envTysROf'.
+envTysRDecl :: Decl -> Nat -> Co -> List Ty -> List Co -> List Expr -> List Ty
+envTysRDecl (MkDecl _ cs) j co xs kos es = envTysRCons cs Zero j co xs kos es
+envTysRDecl (MkNewDecl _ _) _ _ _ _ _ = []
 
 -- | See 'envTysROf'.
 envTysRCons :: List Con -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> List Ty

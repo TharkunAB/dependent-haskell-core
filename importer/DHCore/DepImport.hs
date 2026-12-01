@@ -863,6 +863,7 @@ trCase env scrut b resTy alts = do
     decl <- M (\s -> Right (fmap fst (Map.lookup d (stDecls s)), s))
     cons <- case decl of
         Just (MkDecl _ cs) -> pure cs
+        Just (MkNewDecl _ _) -> failM ("case on newtype: " ++ pp tc)
         Nothing -> failM ("declaration in progress: " ++ pp tc)
     alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
         Just (Core.Alt _ bs rhs) -> altLams inner dc slots bs (\env' -> trExpr env' rhs)
