@@ -247,6 +247,6 @@ scripts/import-dep.sh importer/examples/DepTag.hs 0 1   # the dependent Core imp
 ```
 
 Set `DHCORE_GHC` to the `ghc` of the Dependent Haskell fork
-(TharkunAB/ghc, branch `dependent-haskell`). `scripts/ghc.sh` expects a
+(TharkunAB/dependent-ghc, branch `dependent-haskell`). `scripts/ghc.sh` expects a
 checkout of TharkunAB/dependent-base next to this repository; set
 `DEPENDENT_BASE` to its `src/` directory to use another one.

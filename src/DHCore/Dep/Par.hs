@@ -10,8 +10,6 @@ module DHCore.Dep.Par (
     NewDefs,
     Par (..),
     Pars (..),
-    IsU (..),
-    IsUs (..),
     parTarget (..),
     parTargets (..),
     parRefl (..),
@@ -50,7 +48,7 @@ module DHCore.Dep.Par (
 
 import DHCore.Arith (Le (..))
 import DHCore.Dep.Ends (lookupNthMay, nthMay (..))
-import DHCore.Dep.Sig (Lookup (..), lookupUnique)
+import DHCore.Dep.Sig (Is (..), Lookup (..), lookupUnique)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
@@ -110,80 +108,70 @@ data Pars defs as bs where
     PNil :: Pars defs [] []
     PCons :: Par defs a b -> Pars defs as bs -> Pars defs (a : as) (b : bs)
 
--- | A retained copy of an erased term.
-type IsU :: U -> Type
-data IsU u where
-    IsU :: foreach (v :: U) -> IsU v
-
--- | A retained copy of an erased list of terms.
-type IsUs :: List U -> Type
-data IsUs us where
-    IsUs :: foreach (vs :: List U) -> IsUs vs
-
 -- | Look up a newtype body as a retained erased term.
-lookupDefU :: foreach (defs :: NewDefs) -> Lookup defs d (Just body) -> IsU body
-lookupDefU (Just body : _) Here = IsU body
+lookupDefU :: foreach (defs :: NewDefs) -> Lookup defs d (Just body) -> Is body
+lookupDefU (Just body : _) Here = Is body
 lookupDefU (_ : defs) (There l) = lookupDefU defs l
 lookupDefU [] l = case l of {}
 
 -- | The target of a reduction, from its source and derivation.
-parTarget :: foreach (defs :: NewDefs) (a :: U) -> Par defs a b -> IsU b
+parTarget :: foreach (defs :: NewDefs) (a :: U) -> Par defs a b -> Is b
 parTarget defs a p = case p of
     PVar -> case a of
-        UVar x -> IsU (UVar x)
+        UVar x -> Is (UVar x)
     PLam pb -> case a of
         ULam b -> case parTarget defs b pb of
-            IsU b' -> IsU (ULam b')
+            Is b' -> Is (ULam b')
     PApp pf pa -> case a of
         UApp f x -> case parTarget defs f pf of
-            IsU f' -> case parTarget defs x pa of
-                IsU x' -> IsU (UApp f' x')
+            Is f' -> case parTarget defs x pa of
+                Is x' -> Is (UApp f' x')
     PCon ps -> case a of
         UCon d i as -> case parTargets defs as ps of
-            IsUs bs -> IsU (UCon d i bs)
+            Is bs -> Is (UCon d i bs)
     PNode ps -> case a of
         UNode t d as -> case parTargets defs as ps of
-            IsUs bs -> IsU (UNode t d bs)
+            Is bs -> Is (UNode t d bs)
     PNew l ps -> case a of
         UNode Zero _ as -> case lookupDefU defs l of
-            IsU body -> case parTargets defs as ps of
-                IsUs as' -> IsU (substParamsU as' body)
+            Is body -> case parTargets defs as ps of
+                Is as' -> Is (substParamsU as' body)
     PBind pb -> case a of
         UBind b -> case parTarget defs b pb of
-            IsU b' -> IsU (UBind b')
+            Is b' -> Is (UBind b')
     PCase ps palts -> case a of
         UCase s alts -> case parTarget defs s ps of
-            IsU s' -> case parTargets defs alts palts of
-                IsUs alts' -> IsU (UCase s' alts')
+            Is s' -> case parTargets defs alts palts of
+                Is alts' -> Is (UCase s' alts')
     PCaseR ps palts -> case a of
         UCaseR s alts -> case parTarget defs s ps of
-            IsU s' -> case parTargets defs alts palts of
-                IsUs alts' -> IsU (UCaseR s' alts')
+            Is s' -> case parTargets defs alts palts of
+                Is alts' -> Is (UCaseR s' alts')
     PFix pb -> case a of
         UFix b -> case parTarget defs b pb of
-            IsU b' -> IsU (UFix b')
+            Is b' -> Is (UFix b')
     PBeta pb pa -> case a of
         UApp (ULam b) x -> case parTarget defs b pb of
-            IsU b' -> case parTarget defs x pa of
-                IsU x' -> IsU (substU Zero x' b')
+            Is b' -> case parTarget defs x pa of
+                Is x' -> Is (substU Zero x' b')
     PMatch pas palts -> case a of
         UCase (UCon _ i as) alts -> case parTargets defs as pas of
-            IsUs as' -> case parTargets defs alts palts of
-                IsUs alts' -> IsU (applyU (nthU alts' i) as')
+            Is as' -> case parTargets defs alts palts of
+                Is alts' -> Is (applyU (nthU alts' i) as')
     PMatchR pas palts -> case a of
         UCaseR (UCon _ i as) alts -> case parTargets defs as pas of
-            IsUs as' -> case parTargets defs alts palts of
-                IsUs alts' -> IsU (UApp (applyU (nthU alts' i) as') (UNode Zero Zero []))
+            Is as' -> case parTargets defs alts palts of
+                Is alts' -> Is (UApp (applyU (nthU alts' i) as') (UNode Zero Zero []))
     PUnroll pb -> case a of
         UFix b -> case parTarget defs b pb of
-            IsU b' -> IsU (substU Zero (UFix b') b')
+            Is b' -> Is (substU Zero (UFix b') b')
 
 -- | 'parTarget' on a list.
-parTargets :: foreach (defs :: NewDefs) (as :: List U) -> Pars defs as bs -> IsUs bs
-parTargets _ [] PNil = IsUs []
+parTargets :: foreach (defs :: NewDefs) (as :: List U) -> Pars defs as bs -> Is bs
+parTargets _ [] PNil = Is []
 parTargets defs (a : as) (PCons p ps) = case parTarget defs a p of
-    IsU b -> case parTargets defs as ps of
-        IsUs bs -> IsUs (b : bs)
+    Is b -> case parTargets defs as ps of
+        Is bs -> Is (b : bs)
 
 -- | Every term reduces to itself.
 parRefl :: foreach (a :: U) -> Par defs a a
@@ -228,8 +216,8 @@ parShift defs c a p = case p of
         UNode _ _ as -> PNode (parShifts defs c as ps)
     PNew l ps -> case a of
         UNode Zero _ as -> case lookupDefU defs l of
-            IsU body -> case parTargets defs as ps of
-                IsUs as' -> case shiftParamsU c as' body of
+            Is body -> case parTargets defs as ps of
+                Is as' -> case shiftParamsU c as' body of
                     Refl -> PNew l (parShifts defs c as ps)
     PBind pb -> case a of
         UBind b -> PBind (parShift defs (Succ c) b pb)
@@ -241,24 +229,24 @@ parShift defs c a p = case p of
         UFix b -> PFix (parShift defs (Succ c) b pb)
     PBeta pb pa -> case a of
         UApp (ULam b) x -> case parTarget defs b pb of
-            IsU b' -> case parTarget defs x pa of
-                IsU x' -> case shiftInstU Zero c LeZero x' b' of
+            Is b' -> case parTarget defs x pa of
+                Is x' -> case shiftInstU Zero c LeZero x' b' of
                     Refl -> PBeta (parShift defs (Succ c) b pb) (parShift defs c x pa)
     PMatch pas palts -> case a of
         UCase (UCon _ i as) alts -> case parTargets defs as pas of
-            IsUs as' -> case parTargets defs alts palts of
-                IsUs alts' -> case shiftApplyU c (nthU alts' i) as' of
+            Is as' -> case parTargets defs alts palts of
+                Is alts' -> case shiftApplyU c (nthU alts' i) as' of
                     Refl -> case shiftNthU c alts' i of
                         Refl -> PMatch (parShifts defs c as pas) (parShifts defs c alts palts)
     PMatchR pas palts -> case a of
         UCaseR (UCon _ i as) alts -> case parTargets defs as pas of
-            IsUs as' -> case parTargets defs alts palts of
-                IsUs alts' -> case shiftApplyU c (nthU alts' i) as' of
+            Is as' -> case parTargets defs alts palts of
+                Is alts' -> case shiftApplyU c (nthU alts' i) as' of
                     Refl -> case shiftNthU c alts' i of
                         Refl -> PMatchR (parShifts defs c as pas) (parShifts defs c alts palts)
     PUnroll pb -> case a of
         UFix b -> case parTarget defs b pb of
-            IsU b' -> case shiftInstU Zero c LeZero (UFix b') b' of
+            Is b' -> case shiftInstU Zero c LeZero (UFix b') b' of
                 Refl -> PUnroll (parShift defs (Succ c) b pb)
 
 -- | 'parShift' on a list.
@@ -283,9 +271,9 @@ parSubst defs c s ps a p = case p of
         UNode _ _ as -> PNode (parSubsts defs c s ps as pas)
     PNew l pas -> case a of
         UNode Zero _ as -> case lookupDefU defs l of
-            IsU body -> case parTarget defs s ps of
-                IsU s' -> case parTargets defs as pas of
-                    IsUs as' -> case substSubstParamsU c s' as' body of
+            Is body -> case parTarget defs s ps of
+                Is s' -> case parTargets defs as pas of
+                    Is as' -> case substSubstParamsU c s' as' body of
                         Refl -> PNew l (parSubsts defs c s ps as pas)
     PBind pb -> case a of
         UBind b -> PBind (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb)
@@ -297,28 +285,28 @@ parSubst defs c s ps a p = case p of
         UFix b -> PFix (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb)
     PBeta pb pa -> case a of
         UApp (ULam b) x -> case parTarget defs s ps of
-            IsU s' -> case parTarget defs b pb of
-                IsU b' -> case parTarget defs x pa of
-                    IsU x' -> case substSubstU Zero c LeZero s' x' b' of
+            Is s' -> case parTarget defs b pb of
+                Is b' -> case parTarget defs x pa of
+                    Is x' -> case substSubstU Zero c LeZero s' x' b' of
                         Refl -> PBeta (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb) (parSubst defs c s ps x pa)
     PMatch pas palts -> case a of
         UCase (UCon _ i as) alts -> case parTarget defs s ps of
-            IsU s' -> case parTargets defs as pas of
-                IsUs as' -> case parTargets defs alts palts of
-                    IsUs alts' -> case substApplyU c s' (nthU alts' i) as' of
+            Is s' -> case parTargets defs as pas of
+                Is as' -> case parTargets defs alts palts of
+                    Is alts' -> case substApplyU c s' (nthU alts' i) as' of
                         Refl -> case substNthU c s' alts' i of
                             Refl -> PMatch (parSubsts defs c s ps as pas) (parSubsts defs c s ps alts palts)
     PMatchR pas palts -> case a of
         UCaseR (UCon _ i as) alts -> case parTarget defs s ps of
-            IsU s' -> case parTargets defs as pas of
-                IsUs as' -> case parTargets defs alts palts of
-                    IsUs alts' -> case substApplyU c s' (nthU alts' i) as' of
+            Is s' -> case parTargets defs as pas of
+                Is as' -> case parTargets defs alts palts of
+                    Is alts' -> case substApplyU c s' (nthU alts' i) as' of
                         Refl -> case substNthU c s' alts' i of
                             Refl -> PMatchR (parSubsts defs c s ps as pas) (parSubsts defs c s ps alts palts)
     PUnroll pb -> case a of
         UFix b -> case parTarget defs s ps of
-            IsU s' -> case parTarget defs b pb of
-                IsU b' -> case substSubstU Zero c LeZero s' (UFix b') b' of
+            Is s' -> case parTarget defs b pb of
+                Is b' -> case substSubstU Zero c LeZero s' (UFix b') b' of
                     Refl -> PUnroll (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb)
 
 -- | The variable case of 'parSubst'.
@@ -449,7 +437,7 @@ triangle defs (UCase s alts) p = triangleCase defs s alts p
 triangle defs (UCaseR s alts) p = triangleCaseR defs s alts p
 triangle defs (UFix b) (PFix p) = PUnroll (triangle defs b p)
 triangle defs (UFix b) (PUnroll p) = case parTarget defs b p of
-    IsU b' -> parSubst defs Zero (UFix b') (PFix (triangle defs b p)) b' (triangle defs b p)
+    Is b' -> parSubst defs Zero (UFix b') (PFix (triangle defs b p)) b' (triangle defs b p)
 
 -- | 'triangle' for a 'UNode'.
 triangleNode :: foreach (defs :: NewDefs) (t :: Nat) (d :: Nat) (as :: List U) -> Par defs (UNode t d as) b -> Par defs b (devTag defs t d as)
@@ -458,9 +446,9 @@ triangleNode defs Zero d as (PNode ps) = case defAt defs d of
     DefData _ Refl -> PNode (triangles defs as ps)
     DefNew _ l Refl -> PNew l (triangles defs as ps)
 triangleNode defs Zero _ as (PNew l ps) = case lookupDefU defs l of
-    IsU body -> case lookupNthMay l of
+    Is body -> case lookupNthMay l of
         Refl -> case parTargets defs as ps of
-            IsUs as' -> parSubstParamsU defs as' (triangles defs as ps) body
+            Is as' -> parSubstParamsU defs as' (triangles defs as ps) body
 triangleNode defs (Succ _) _ as (PNode ps) = PNode (triangles defs as ps)
 
 {- | 'triangle' for an application. The helper matches the head of the
@@ -472,8 +460,8 @@ triangleApp :: foreach (defs :: NewDefs) (f :: U) (a :: U) -> Par defs (UApp f a
 triangleApp defs (ULam b) a (PApp pf pa) = case pf of
     PLam pb -> PBeta (triangle defs b pb) (triangle defs a pa)
 triangleApp defs (ULam b) a (PBeta pb pa) = case parTarget defs a pa of
-    IsU a' -> case parTarget defs b pb of
-        IsU b' -> parSubst defs Zero a' (triangle defs a pa) b' (triangle defs b pb)
+    Is a' -> case parTarget defs b pb of
+        Is b' -> parSubst defs Zero a' (triangle defs a pa) b' (triangle defs b pb)
 triangleApp defs (UVar x) a (PApp pf pa) = PApp (triangle defs (UVar x) pf) (triangle defs a pa)
 triangleApp defs (UApp g h) a (PApp pf pa) = PApp (triangle defs (UApp g h) pf) (triangle defs a pa)
 triangleApp defs (UCon d i as) a (PApp pf pa) = PApp (triangle defs (UCon d i as) pf) (triangle defs a pa)
@@ -540,10 +528,10 @@ data JoinArgs defs as bs where
     JACons :: Join defs a b -> JoinArgs defs as bs -> JoinArgs defs (a : as) (b : bs)
 
 -- | The target of many steps.
-starTarget :: foreach (defs :: NewDefs) (a :: U) -> ParStar defs a b -> IsU b
-starTarget _ a PSNone = IsU a
+starTarget :: foreach (defs :: NewDefs) (a :: U) -> ParStar defs a b -> Is b
+starTarget _ a PSNone = Is a
 starTarget defs a (PSMore p rest) = case parTarget defs a p of
-    IsU b -> starTarget defs b rest
+    Is b -> starTarget defs b rest
 
 -- | Steps, then more steps.
 starAppend :: ParStar defs a b -> ParStar defs b c -> ParStar defs a c
@@ -559,14 +547,14 @@ data Strip defs b c where
 strip :: foreach (defs :: NewDefs) (a :: U) -> Par defs a b -> ParStar defs a c -> Strip defs b c
 strip _ _ p PSNone = Strip PSNone p
 strip defs a p (PSMore q rest) = case parTarget defs a q of
-    IsU a1 -> case strip defs a1 (triangle defs a q) rest of
+    Is a1 -> case strip defs a1 (triangle defs a q) rest of
         Strip s r -> Strip (PSMore (triangle defs a p) s) r
 
 -- | Confluence: two sequences of steps from a term meet.
 confluence :: foreach (defs :: NewDefs) (a :: U) -> ParStar defs a b -> ParStar defs a c -> Join defs b c
 confluence _ _ PSNone q = Join q PSNone
 confluence defs a (PSMore p rest) q = case parTarget defs a p of
-    IsU a1 -> case strip defs a p q of
+    Is a1 -> case strip defs a p q of
         Strip s r -> case confluence defs a1 rest s of
             Join x y -> Join x (PSMore r y)
 
@@ -612,7 +600,7 @@ parsStarTail b (PSSMore ps rest) = PSSMore (PCons (parRefl b) ps) (parsStarTail 
 starArgsToPars :: foreach (defs :: NewDefs) (as :: List U) -> StarArgs defs as bs -> ParsStar defs as bs
 starArgsToPars _ [] SANil = PSSNone
 starArgsToPars defs (a : as) (SACons s ss) = case starTarget defs a s of
-    IsU b -> parsStarAppend (parsStarHead as s) (parsStarTail b (starArgsToPars defs as ss))
+    Is b -> parsStarAppend (parsStarHead as s) (parsStarTail b (starArgsToPars defs as ss))
 
 -- | Lift a list reduction to a former.
 parsStarNode :: ParsStar defs as bs -> ParStar defs (UNode t d as) (UNode t d bs)
@@ -658,7 +646,7 @@ starShift ::
     ParStar defs (shiftU c a) (shiftU c b)
 starShift _ _ _ PSNone = PSNone
 starShift defs c a (PSMore p rest) = case parTarget defs a p of
-    IsU a1 -> PSMore (parShift defs c a p) (starShift defs c a1 rest)
+    Is a1 -> PSMore (parShift defs c a p) (starShift defs c a1 rest)
 
 -- | Joinability is preserved under shifting both sides.
 joinShift ::
@@ -684,7 +672,7 @@ starSubst ::
     ParStar defs (substU c s a) (substU c s b)
 starSubst _ _ _ _ PSNone = PSNone
 starSubst defs c s a (PSMore p rest) = case parTarget defs a p of
-    IsU a1 -> PSMore (parSubst defs c s (parRefl s) a p) (starSubst defs c s a1 rest)
+    Is a1 -> PSMore (parSubst defs c s (parRefl s) a p) (starSubst defs c s a1 rest)
 
 -- | Joinability is preserved under substitution into both sides.
 joinSubst ::
@@ -718,7 +706,7 @@ data FromNode (defs :: NewDefs) (t :: Nat) (d :: Nat) (as :: List U) (u :: U) wh
 fromNodeSucc :: foreach (defs :: NewDefs) (as :: List U) -> ParStar defs (UNode (Succ t) d as) u -> FromNode defs (Succ t) d as u
 fromNodeSucc _ as PSNone = FromNode (starArgsRefl as)
 fromNodeSucc defs as (PSMore (PNode ps) rest) = case parTargets defs as ps of
-    IsUs bs -> case fromNodeSucc defs bs rest of
+    Is bs -> case fromNodeSucc defs bs rest of
         FromNode ss -> FromNode (starArgsCons ps ss)
 
 -- | Steps from a tag-0 former that is an algebraic datatype keep its head.
@@ -729,7 +717,7 @@ fromNodeData ::
     FromNode defs Zero d as u
 fromNodeData _ as _ PSNone = FromNode (starArgsRefl as)
 fromNodeData defs as ld (PSMore (PNode ps) rest) = case parTargets defs as ps of
-    IsUs bs -> case fromNodeData defs bs ld rest of
+    Is bs -> case fromNodeData defs bs ld rest of
         FromNode ss -> FromNode (starArgsCons ps ss)
 fromNodeData _ _ ld (PSMore (PNew l _) _) = case lookupUnique ld l of {}
 
@@ -805,7 +793,7 @@ data FromCon (defs :: NewDefs) (d :: Nat) (i :: Nat) (as :: List U) (u :: U) whe
 fromCon :: foreach (defs :: NewDefs) (as :: List U) -> ParStar defs (UCon d i as) u -> FromCon defs d i as u
 fromCon _ as PSNone = FromCon (starArgsRefl as)
 fromCon defs as (PSMore (PCon ps) rest) = case parTargets defs as ps of
-    IsUs bs -> case fromCon defs bs rest of
+    Is bs -> case fromCon defs bs rest of
         FromCon ss -> FromCon (starArgsCons ps ss)
 
 -- | The result of 'conJoin'.
@@ -830,7 +818,7 @@ joinNth (JACons _ ja) (Succ k) = joinNth ja k
 joinApply :: foreach (defs :: NewDefs) (f :: U) (as :: List U) (bs :: List U) -> JoinArgs defs as bs -> Join defs (applyU f as) (applyU f bs)
 joinApply _ _ [] [] JANil = joinRefl
 joinApply defs f (a : as) (_ : bs) (JACons (Join x y) ja) = case starTarget defs a x of
-    IsU u -> case joinApply defs (UApp f u) as bs ja of
+    Is u -> case joinApply defs (UApp f u) as bs ja of
         Join p q -> Join (starAppend (applyStar f as x) p) (starAppend (applyStar f bs y) q)
 joinApply _ _ [] (_ : _) ja = case ja of {}
 joinApply _ _ (_ : _) [] ja = case ja of {}

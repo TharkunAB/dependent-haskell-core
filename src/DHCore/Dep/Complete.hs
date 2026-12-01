@@ -36,11 +36,8 @@ import DHCore.Dep.Context (
     ArrParts (..),
     CoArrParts (..),
     ConParts (..),
-    Got (..),
-    IsTy (..),
-    IsTy2 (..),
-    IsTys (..),
-    IsTys2 (..),
+    Is (..),
+    Is2 (..),
     NoCoer (..),
     PiParts (..),
     ProParts (..),
@@ -174,8 +171,8 @@ njToJoin ::
     NomJoin defs rt t1 t2 ->
     Join defs (eraseTy rt t1) (eraseTy rt t2)
 njToJoin defs rt t1 t2 nj = case nj of
-    NJArr ja jb -> case arrParts (IsTy t1) of
-        ArrParts a1 b1 -> case arrParts (IsTy t2) of
+    NJArr ja jb -> case arrParts (Is t1) of
+        ArrParts a1 b1 -> case arrParts (Is t2) of
             ArrParts a2 b2 ->
                 joinNode
                     defs
@@ -184,9 +181,9 @@ njToJoin defs rt t1 t2 nj = case nj of
                     [eraseTy rt a1, eraseTy rt b1]
                     [eraseTy rt a2, eraseTy rt b2]
                     (JACons (njToJoin defs rt a1 a2 ja) (JACons (njToJoin defs rt b1 b2 jb) JANil))
-    NJAll jb -> case allParts (IsTy t1) of
-        AllParts k b1 -> case allBody (IsTy t2) of
-            IsTy b2 ->
+    NJAll jb -> case allParts (Is t1) of
+        AllParts k b1 -> case allBody (Is t2) of
+            Is b2 ->
                 joinNode
                     defs
                     (Succ (Succ Zero))
@@ -194,8 +191,8 @@ njToJoin defs rt t1 t2 nj = case nj of
                     [UBind (eraseTy rt b1)]
                     [UBind (eraseTy rt b2)]
                     (JACons (joinBind (njToJoin defs rt b1 b2 jb)) JANil)
-    NJPi ja jb -> case piParts (IsTy t1) of
-        PiParts a1 b1 -> case piParts (IsTy t2) of
+    NJPi ja jb -> case piParts (Is t1) of
+        PiParts a1 b1 -> case piParts (Is t2) of
             PiParts a2 b2 ->
                 joinNode
                     defs
@@ -204,8 +201,8 @@ njToJoin defs rt t1 t2 nj = case nj of
                     [eraseTy rt a1, UBind (eraseTy rt b1)]
                     [eraseTy rt a2, UBind (eraseTy rt b2)]
                     (JACons (njToJoin defs rt a1 a2 ja) (JACons (joinBind (njToJoin defs rt b1 b2 jb)) JANil))
-    NJCoArr j1 j2 jb -> case coArrParts (IsTy t1) of
-        CoArrParts u1 v1 b1 -> case coArrParts (IsTy t2) of
+    NJCoArr j1 j2 jb -> case coArrParts (Is t1) of
+        CoArrParts u1 v1 b1 -> case coArrParts (Is t2) of
             CoArrParts u2 v2 b2 ->
                 joinNode
                     defs
@@ -217,9 +214,9 @@ njToJoin defs rt t1 t2 nj = case nj of
                         (njToJoin defs rt u1 u2 j1)
                         (JACons (njToJoin defs rt v1 v2 j2) (JACons (joinBind (njToJoin defs rt b1 b2 jb)) JANil))
                     )
-    NJCon as -> case conParts (IsTy t1) of
-        ConParts d ts1 -> case conArgs (IsTy t2) of
-            IsTys ts2 ->
+    NJCon as -> case conParts (Is t1) of
+        ConParts d ts1 -> case conArgs (Is t2) of
+            Is ts2 ->
                 joinNode
                     defs
                     Zero
@@ -227,9 +224,9 @@ njToJoin defs rt t1 t2 nj = case nj of
                     (eraseRoleArgs rt (rolesOf rt d) ts1)
                     (eraseRoleArgs rt (rolesOf rt d) ts2)
                     (njArgsToRoleJoin defs rt (rolesOf rt d) ts1 ts2 as)
-    NJPro as -> case proParts (IsTy t1) of
-        ProParts d i ts1 -> case proArgs (IsTy t2) of
-            IsTys ts2 ->
+    NJPro as -> case proParts (Is t1) of
+        ProParts d i ts1 -> case proArgs (Is t2) of
+            Is ts2 ->
                 joinConArgs defs d i (eraseTys rt ts1) (eraseTys rt ts2) (njArgsToJoin defs rt ts1 ts2 as)
     NJIdx _ _ j -> j
 
@@ -290,16 +287,16 @@ njTrans defs rt t1 t2 t3 nj1 nj2 = case nj1 of
                         NJCoArr (njTrans defs rt l1 l2 l3 u1 u2) (njTrans defs rt r1 r2 r3 v1 v2) (njTrans defs rt y1 y2 y3 b1 b2)
         NJIdx f _ _ -> case f of {}
     NJCon as -> case nj2 of
-        NJCon bs -> case conArgs (IsTy t1) of
-            IsTys ts1 -> case conArgs (IsTy t2) of
-                IsTys ts2 -> case conArgs (IsTy t3) of
-                    IsTys ts3 -> NJCon (njArgsTrans defs rt ts1 ts2 ts3 as bs)
+        NJCon bs -> case conArgs (Is t1) of
+            Is ts1 -> case conArgs (Is t2) of
+                Is ts2 -> case conArgs (Is t3) of
+                    Is ts3 -> NJCon (njArgsTrans defs rt ts1 ts2 ts3 as bs)
         NJIdx f _ _ -> case f of {}
     NJPro as -> case nj2 of
-        NJPro bs -> case proArgs (IsTy t1) of
-            IsTys ts1 -> case proArgs (IsTy t2) of
-                IsTys ts2 -> case proArgs (IsTy t3) of
-                    IsTys ts3 -> NJPro (njArgsTrans defs rt ts1 ts2 ts3 as bs)
+        NJPro bs -> case proArgs (Is t1) of
+            Is ts1 -> case proArgs (Is t2) of
+                Is ts2 -> case proArgs (Is t3) of
+                    Is ts3 -> NJPro (njArgsTrans defs rt ts1 ts2 ts3 as bs)
         NJIdx f2 f3 j2 ->
             NJIdx (njIdxFrom (NJPro as) f2) f3 (joinTrans defs (eraseTy rt t2) (njToJoin defs rt t1 t2 (NJPro as)) j2)
     NJIdx f1 f2 j1 -> case nj2 of
@@ -491,8 +488,8 @@ completeN ::
 completeN _ _ _ (CoRefl t) _ _ CRefl = njRefl t
 completeN sig rt g (CoSym co) lr nc (CSym c) = njSym (completeN sig rt g co lr nc c)
 completeN sig rt g (CoTrans c1 c2) lr nc (CTrans d1 d2) = case coEnds sig g c1 d1 of
-    IsTy2 u1 m -> case coEnds sig g c2 d2 of
-        IsTy2 _ u3 -> njTrans (newDefs sig rt) rt u1 m u3 (completeN sig rt g c1 lr nc d1) (completeN sig rt g c2 lr nc d2)
+    Is2 u1 m -> case coEnds sig g c2 d2 of
+        Is2 _ u3 -> njTrans (newDefs sig rt) rt u1 m u3 (completeN sig rt g c1 lr nc d1) (completeN sig rt g c2 lr nc d2)
 completeN _ _ g (CoVar _) _ nc (CVar l) = noCoerLookup g nc l
 completeN sig rt g (CoCon _ kos) lr nc (CCon cs) = NJCon (completeNArgs sig rt g kos lr nc cs)
 completeN sig rt g (CoPro _ _ kos) lr nc (CPro cs) = NJPro (completeNArgs sig rt g kos lr nc cs)
@@ -504,9 +501,9 @@ completeN sig rt g (CoNth _ co) lr nc (CNthCon c l1 l2) = case completeN sig rt 
 completeN sig rt g (CoNth k co) lr nc (CNthPro c l1 l2) = case completeN sig rt g co lr nc c of
     NJPro as -> njAt as l1 l2
     NJIdx (IxPro fs1) (IxPro fs2) j -> case coEnds sig g co c of
-        IsTy2 u1 u2 -> case proArgs (IsTy u1) of
-            IsTys ts1 -> case proArgs (IsTy u2) of
-                IsTys ts2 -> case conJoin (newDefs sig rt) (eraseTys rt ts1) (eraseTys rt ts2) j of
+        Is2 u1 u2 -> case proArgs (Is u1) of
+            Is ts1 -> case proArgs (Is u2) of
+                Is ts2 -> case conJoin (newDefs sig rt) (eraseTys rt ts1) (eraseTys rt ts2) j of
                     ConJoin ja -> case lookupErase rt l1 of
                         Refl -> case lookupErase rt l2 of
                             Refl -> NJIdx (idxAt fs1 l1) (idxAt fs2 l2) (joinNth ja k)
@@ -515,13 +512,13 @@ completeN sig rt g (CoCall f (co : kos)) lr nc (CCall (CoArgsCons c cs)) =
     callNomJoin sig rt g f co kos lr nc c cs
 completeN sig rt g (CoField j _ xs kos es co) lr nc (CField c ld lc lf nt ok) = case completeN sig rt g co lr nc c of
     NJCon as -> case coEnds sig g co c of
-        IsTy2 u1 u2 -> case conArgs (IsTy u1) of
-            IsTys ts1 -> case conArgs (IsTy u2) of
-                IsTys ts2 -> case fieldVal sig ld lc lf of
-                    IsTy f -> case lookupVal sig ld of
-                        Got decl Refl -> case decl of
+        Is2 u1 u2 -> case conArgs (Is u1) of
+            Is ts1 -> case conArgs (Is u2) of
+                Is ts2 -> case fieldVal sig ld lc lf of
+                    Is f -> case lookupVal sig ld of
+                        Is decl -> case decl of
                             MkDecl _ cs' -> case lookupVal cs' lc of
-                                Got con Refl -> case con of
+                                Is con -> case con of
                                     MkCon slots -> case envTysFromAppend ts1 slots xs es of
                                         Refl -> case envTysFromAppend ts2 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
                                             Refl ->
@@ -537,8 +534,8 @@ completeN sig rt g (CoField j _ xs kos es co) lr nc (CField c ld lc lf nt ok) = 
 completeN sig rt g (CoFieldR j _ xs kos es rco) lr nc (CFieldR r ld lc eqs _ _ k1 k2) =
     NJIdx (kindIdx k1) (kindIdx k2) (completeFieldR sig rt g j xs kos es rco lr nc r ld lc (eqSlotLookup eqs))
 completeN sig rt g (CoCoArrL rco) lr nc (CCoArrL r k1 k2) = case rcoEnds sig g rco r of
-    IsTy2 u1 u2 -> case coArrParts (IsTy u1) of
-        CoArrParts t1 t2 b1 -> case coArrParts (IsTy u2) of
+    Is2 u1 u2 -> case coArrParts (Is u1) of
+        CoArrParts t1 t2 b1 -> case coArrParts (Is u2) of
             CoArrParts v1 v2 b2 ->
                 case nodeJoinSucc
                     (newDefs sig rt)
@@ -547,8 +544,8 @@ completeN sig rt g (CoCoArrL rco) lr nc (CCoArrL r k1 k2) = case rcoEnds sig g r
                     (completeR sig rt g rco lr nc r) of
                     NodeJoin (JACons j1 _) -> NJIdx (kindIdx k1) (kindIdx k2) j1
 completeN sig rt g (CoCoArrR rco) lr nc (CCoArrR r k1 k2) = case rcoEnds sig g rco r of
-    IsTy2 u1 u2 -> case coArrParts (IsTy u1) of
-        CoArrParts t1 t2 b1 -> case coArrParts (IsTy u2) of
+    Is2 u1 u2 -> case coArrParts (Is u1) of
+        CoArrParts t1 t2 b1 -> case coArrParts (Is u2) of
             CoArrParts v1 v2 b2 ->
                 case nodeJoinSucc
                     (newDefs sig rt)
@@ -568,7 +565,7 @@ callNomJoin ::
     NomJoin (newDefs sig rt) rt (reflect (applyArgs f (unreflects (t1 : ts1)))) (reflect (applyArgs f (unreflects (t2 : ts2))))
 callNomJoin sig rt g f co kos lr nc c cs =
     case coEndsArgs sig g (co : kos) (CoArgsCons c cs) of
-        IsTys2 us1 us2 -> case callErase rt f us1 of
+        Is2 us1 us2 -> case callErase rt f us1 of
             Refl -> case callErase rt f us2 of
                 Refl ->
                     NJIdx
@@ -907,13 +904,13 @@ completeFieldR ::
         (eraseTy rt (substParams (appendTys ts1 (envTys slots xs es)) f))
         (eraseTy rt (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f))
 completeFieldR sig rt g j xs kos es rco lr@(MkLeastRoles rsig _) nc d ld lc lf = case rcoEnds sig g rco d of
-    IsTy2 u1 u2 -> case conParts (IsTy u1) of
-        ConParts d' ts1 -> case conArgs (IsTy u2) of
-            IsTys ts2 -> case fieldVal sig ld lc lf of
-                IsTy f -> case lookupVal sig ld of
-                    Got decl Refl -> case decl of
+    Is2 u1 u2 -> case conParts (Is u1) of
+        ConParts d' ts1 -> case conArgs (Is u2) of
+            Is ts2 -> case fieldVal sig ld lc lf of
+                Is f -> case lookupVal sig ld of
+                    Is decl -> case decl of
                         MkDecl _ cs' -> case lookupVal cs' lc of
-                            Got con Refl -> case con of
+                            Is con -> case con of
                                 MkCon slots -> case rolesDeclAt rsig ld of
                                     RolesDeclAt lrs _ rcons -> case rolesOfLookup rt lrs of
                                         Refl ->
@@ -973,22 +970,22 @@ completeR ::
 completeR _ _ _ (RCoRefl _) _ _ RCRefl = joinRefl
 completeR sig rt g (RCoSym rco) lr nc (RCSym c) = joinSym (completeR sig rt g rco lr nc c)
 completeR sig rt g (RCoTrans r1 r2) lr nc (RCTrans d1 d2) = case rcoEnds sig g r1 d1 of
-    IsTy2 _ m -> joinTrans (newDefs sig rt) (eraseTy rt m) (completeR sig rt g r1 lr nc d1) (completeR sig rt g r2 lr nc d2)
+    Is2 _ m -> joinTrans (newDefs sig rt) (eraseTy rt m) (completeR sig rt g r1 lr nc d1) (completeR sig rt g r2 lr nc d2)
 completeR sig rt g (RCoSub co) lr nc (RCSub c) = case coEnds sig g co c of
-    IsTy2 u1 u2 -> njToJoin (newDefs sig rt) rt u1 u2 (completeN sig rt g co lr nc c)
+    Is2 u1 u2 -> njToJoin (newDefs sig rt) rt u1 u2 (completeN sig rt g co lr nc c)
 completeR sig rt _ (RCoNew d ts) (MkLeastRoles rsig _) _ (RCNew ld kargs) =
     case rolesNewAt rsig ld of
         RolesNewAt lrs rl rty -> case rolesOfLookup rt lrs of
             Refl -> case lookupVal sig ld of
-                Got decl Refl -> case decl of
+                Is decl -> case decl of
                     MkNewDecl _ rep ->
                         case eraseSubstParams rt (rolesOf rt d) ts rep (kargsRoleLen kargs rl) NPRep rty of
                             Refl ->
                                 joinStep
                                     (PNew (lookupNewDef sig rt ld) (parRefls (eraseRoleArgs rt (rolesOf rt d) ts)))
 completeR sig rt g (RCoArr r1 r2) lr nc (RCArr d1 d2) = case rcoEnds sig g r1 d1 of
-    IsTy2 a1 a2 -> case rcoEnds sig g r2 d2 of
-        IsTy2 b1 b2 ->
+    Is2 a1 a2 -> case rcoEnds sig g r2 d2 of
+        Is2 b1 b2 ->
             joinNode
                 (newDefs sig rt)
                 (Succ Zero)
@@ -997,7 +994,7 @@ completeR sig rt g (RCoArr r1 r2) lr nc (RCArr d1 d2) = case rcoEnds sig g r1 d1
                 [eraseTy rt a2, eraseTy rt b2]
                 (JACons (completeR sig rt g r1 lr nc d1) (JACons (completeR sig rt g r2 lr nc d2) JANil))
 completeR sig rt g (RCoAll k r) lr nc (RCAll _ d) = case rcoEnds sig (EType k : g) r d of
-    IsTy2 b1 b2 ->
+    Is2 b1 b2 ->
         joinNode
             (newDefs sig rt)
             (Succ (Succ Zero))
@@ -1006,7 +1003,7 @@ completeR sig rt g (RCoAll k r) lr nc (RCAll _ d) = case rcoEnds sig (EType k : 
             [UBind (eraseTy rt b2)]
             (JACons (joinBind (completeR sig rt (EType k : g) r lr (NCType nc) d)) JANil)
 completeR sig rt g (RCoPi a r) lr nc (RCPi _ d) = case rcoEnds sig (ERet a : g) r d of
-    IsTy2 b1 b2 ->
+    Is2 b1 b2 ->
         joinNode
             (newDefs sig rt)
             (Succ (Succ (Succ Zero)))
@@ -1016,7 +1013,7 @@ completeR sig rt g (RCoPi a r) lr nc (RCPi _ d) = case rcoEnds sig (ERet a : g) 
             (JACons joinRefl (JACons (joinBind (completeR sig rt (ERet a : g) r lr (NCRet nc) d)) JANil))
 completeR sig rt g (RCoCon d rargs) lr@(MkLeastRoles _ rmin) nc (RCCon rsig' l' args) =
     case rcoArgsEnds sig g rargs args of
-        IsTys2 ts1 ts2 ->
+        Is2 ts1 ts2 ->
             joinNode
                 (newDefs sig rt)
                 Zero
@@ -1025,8 +1022,8 @@ completeR sig rt g (RCoCon d rargs) lr@(MkLeastRoles _ rmin) nc (RCCon rsig' l' 
                 (eraseRoleArgs rt (rolesOf rt d) ts2)
                 (completeRArgs sig rt g (rolesOf rt d) rargs lr nc (roleTableLeLookup rt d (rmin rsig') l') args)
 completeR sig rt g (RCoDom rco) lr nc (RCDom c) = case rcoEnds sig g rco c of
-    IsTy2 u1 u2 -> case arrParts (IsTy u1) of
-        ArrParts a1 b1 -> case arrParts (IsTy u2) of
+    Is2 u1 u2 -> case arrParts (Is u1) of
+        ArrParts a1 b1 -> case arrParts (Is u2) of
             ArrParts a2 b2 ->
                 case nodeJoinSucc
                     (newDefs sig rt)
@@ -1035,8 +1032,8 @@ completeR sig rt g (RCoDom rco) lr nc (RCDom c) = case rcoEnds sig g rco c of
                     (completeR sig rt g rco lr nc c) of
                     NodeJoin (JACons j1 _) -> j1
 completeR sig rt g (RCoCod rco) lr nc (RCCod c) = case rcoEnds sig g rco c of
-    IsTy2 u1 u2 -> case arrParts (IsTy u1) of
-        ArrParts a1 b1 -> case arrParts (IsTy u2) of
+    Is2 u1 u2 -> case arrParts (Is u1) of
+        ArrParts a1 b1 -> case arrParts (Is u2) of
             ArrParts a2 b2 ->
                 case nodeJoinSucc
                     (newDefs sig rt)
@@ -1045,9 +1042,9 @@ completeR sig rt g (RCoCod rco) lr nc (RCCod c) = case rcoEnds sig g rco c of
                     (completeR sig rt g rco lr nc c) of
                     NodeJoin (JACons _ (JACons j2 _)) -> j2
 completeR sig rt g (RCoInst rco t) lr nc (RCInst c _) = case rcoEnds sig g rco c of
-    IsTy2 u1 u2 -> case allBody (IsTy u1) of
-        IsTy b1 -> case allBody (IsTy u2) of
-            IsTy b2 ->
+    Is2 u1 u2 -> case allBody (Is u1) of
+        Is b1 -> case allBody (Is u2) of
+            Is b2 ->
                 case nodeJoinSucc
                     (newDefs sig rt)
                     [UBind (eraseTy rt b1)]
@@ -1065,8 +1062,8 @@ completeR sig rt g (RCoInst rco t) lr nc (RCInst c _) = case rcoEnds sig g rco c
                                         (eraseTy rt b2)
                                         (bindJoin jb)
 completeR sig rt g (RCoPiDom rco) lr nc (RCPiDom c) = case rcoEnds sig g rco c of
-    IsTy2 u1 u2 -> case piParts (IsTy u1) of
-        PiParts a1 b1 -> case piParts (IsTy u2) of
+    Is2 u1 u2 -> case piParts (Is u1) of
+        PiParts a1 b1 -> case piParts (Is u2) of
             PiParts a2 b2 ->
                 case nodeJoinSucc
                     (newDefs sig rt)
@@ -1075,8 +1072,8 @@ completeR sig rt g (RCoPiDom rco) lr nc (RCPiDom c) = case rcoEnds sig g rco c o
                     (completeR sig rt g rco lr nc c) of
                     NodeJoin (JACons j1 _) -> j1
 completeR sig rt g (RCoInstR rco e) lr nc (RCInstR c _) = case rcoEnds sig g rco c of
-    IsTy2 u1 u2 -> case piParts (IsTy u1) of
-        PiParts a1 b1 -> case piParts (IsTy u2) of
+    Is2 u1 u2 -> case piParts (Is u1) of
+        PiParts a1 b1 -> case piParts (Is u2) of
             PiParts a2 b2 ->
                 case nodeJoinSucc
                     (newDefs sig rt)
@@ -1095,8 +1092,8 @@ completeR sig rt g (RCoInstR rco e) lr nc (RCInstR c _) = case rcoEnds sig g rco
                                         (eraseTy rt b2)
                                         (bindJoin jb)
 completeR sig rt g (RCoCoInst rco co) lr nc (RCCoInst c _) = case rcoEnds sig g rco c of
-    IsTy2 u1 u2 -> case coArrParts (IsTy u1) of
-        CoArrParts t1 t2 b1 -> case coArrParts (IsTy u2) of
+    Is2 u1 u2 -> case coArrParts (Is u1) of
+        CoArrParts t1 t2 b1 -> case coArrParts (Is u2) of
             CoArrParts v1 v2 b2 ->
                 case nodeJoinSucc
                     (newDefs sig rt)
@@ -1133,7 +1130,7 @@ completeRArgs sig rt g (RPhant : rs) (_ : rargs) lr nc (RLECons _ restLe) args =
 completeRArgs sig rt g (RRep : rs) (rarg : rargs) lr nc (RLECons ge restLe) args = case args of
     RCoArgsNom c rest -> case rarg of
         RANom co -> case coEnds sig g co c of
-            IsTy2 u1 u2 ->
+            Is2 u1 u2 ->
                 JACons
                     (njToJoin (newDefs sig rt) rt u1 u2 (completeN sig rt g co lr nc c))
                     (completeRArgs sig rt g rs rargs lr nc restLe rest)
@@ -1146,7 +1143,7 @@ completeRArgs sig rt g (RRep : rs) (rarg : rargs) lr nc (RLECons ge restLe) args
 completeRArgs sig rt g (RNom : rs) (rarg : rargs) lr nc (RLECons ge restLe) args = case args of
     RCoArgsNom c rest -> case rarg of
         RANom co -> case coEnds sig g co c of
-            IsTy2 u1 u2 ->
+            Is2 u1 u2 ->
                 JACons
                     (njToJoin (newDefs sig rt) rt u1 u2 (completeN sig rt g co lr nc c))
                     (completeRArgs sig rt g rs rargs lr nc restLe rest)
@@ -1166,9 +1163,9 @@ proIndex sig ws co c = case inferLeastRoles sig ws of
     HasLeastRoles rt lr -> case completeN sig rt [] co lr NCNil c of
         NJPro _ -> Refl
         NJIdx _ _ j -> case coEnds sig [] co c of
-            IsTy2 u1 u2 -> case proArgs (IsTy u1) of
-                IsTys ts1 -> case proArgs (IsTy u2) of
-                    IsTys ts2 -> case conJoin (newDefs sig rt) (eraseTys rt ts1) (eraseTys rt ts2) j of
+            Is2 u1 u2 -> case proArgs (Is u1) of
+                Is ts1 -> case proArgs (Is u2) of
+                    Is ts2 -> case conJoin (newDefs sig rt) (eraseTys rt ts1) (eraseTys rt ts2) j of
                         ConJoin _ -> Refl
 
 -- | A closed representational coercion between two 'TAll' types equates their kinds.
@@ -1178,8 +1175,8 @@ rClosedAllKind ::
     RCoHas sig [] rco (TAll k1 b1) (TAll k2 b2) ->
     k1 :~: k2
 rClosedAllKind sig rt rco lr c = case rcoEnds sig [] rco c of
-    IsTy2 u1 u2 -> case allParts (IsTy u1) of
-        AllParts k1 b1 -> case allParts (IsTy u2) of
+    Is2 u1 u2 -> case allParts (Is u1) of
+        AllParts k1 b1 -> case allParts (Is u2) of
             AllParts k2 b2 ->
                 case nodeJoinSucc
                     (newDefs sig rt)
@@ -1197,8 +1194,8 @@ rClosedDataEq ::
     RCoHas sig [] rco (TCon d1 ts1) (TCon d2 ts2) ->
     d1 :~: d2
 rClosedDataEq sig rt rco lr l1 l2 c = case rcoEnds sig [] rco c of
-    IsTy2 u1 u2 -> case conParts (IsTy u1) of
-        ConParts d1 ts1 -> case conParts (IsTy u2) of
+    Is2 u1 u2 -> case conParts (Is u1) of
+        ConParts d1 ts1 -> case conParts (Is u2) of
             ConParts d2 ts2 ->
                 case nodeJoinData
                     (newDefs sig rt)

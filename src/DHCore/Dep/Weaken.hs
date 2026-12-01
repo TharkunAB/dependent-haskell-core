@@ -66,10 +66,10 @@ lookupShiftTy Here = Here
 lookupShiftTy (There l) = There (lookupShiftTy @c l)
 
 -- | The constructors of a declaration, as a retained value.
-consVal :: forall d ks cs. foreach (sig :: Sig) -> Lookup sig d (MkDecl ks cs) -> Got cs
+consVal :: forall d ks cs. foreach (sig :: Sig) -> Lookup sig d (MkDecl ks cs) -> Is cs
 consVal sig ld = case lookupVal sig ld of
-    Got decl Refl -> case decl of
-        MkDecl _ cs' -> Got cs' Refl
+    Is decl -> case decl of
+        MkDecl _ cs' -> Is cs'
 
 -- | Weakening for kinding.
 kindWk ::
@@ -131,12 +131,12 @@ coWk sig c g (CoStep e e') ins (CStep st de') = case shiftReflect c e' of
 coWk sig c g (CoNth _ co) ins (CNthCon k l1 l2) = CNthCon (coWk sig c g co ins k) (lookupShiftTy @c l1) (lookupShiftTy @c l2)
 coWk sig c g (CoNth _ co) ins (CNthPro k l1 l2) = CNthPro (coWk sig c g co ins k) (lookupShiftTy @c l1) (lookupShiftTy @c l2)
 coWk sig c g (CoCall f kos) ins (CCall ks) = case coEndsArgs sig g kos ks of
-    IsTys2 ts1 ts2 -> case shiftCall c f ts1 of
+    Is2 ts1 ts2 -> case shiftCall c f ts1 of
         Refl -> case shiftCall c f ts2 of
             Refl -> CCall (coArgsWk sig c g kos ins ks)
 coWk sig c g (CoField j _ xs kos es co) ins (CField k ld lc lf fo ok) = case coEnds sig g co k of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        SlotVal slots f -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
+        Is2 slots f -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
             Refl -> case shiftParamsU c (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f of
                 Refl -> case shiftAppendTys c ts1 (envTys slots xs es) of
                     Refl -> case shiftAppendTys c ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)) of
@@ -145,8 +145,8 @@ coWk sig c g (CoField j _ xs kos es co) ins (CField k ld lc lf fo ok) = case coE
                                 Refl -> case shiftEnvTys c slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
                                     Refl -> CField (coWk sig c g co ins k) ld lc lf fo (slotsOkWk sig c g slots xs kos es ts1 ins ok)
 coWk sig c g (CoFieldR j _ xs kos es rco) ins (CFieldR r ld lc eqs fo ok k1 k2) = case rcoEnds sig g rco r of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
-        SlotVal slots f -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
+        Is2 slots f -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
             Refl -> case shiftParamsU c (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f of
                 Refl -> case shiftAppendTys c ts1 (envTys slots xs es) of
                     Refl -> case shiftAppendTys c ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)) of
@@ -164,9 +164,9 @@ coWk sig c g (CoFieldR j _ xs kos es rco) ins (CFieldR r ld lc eqs fo ok k1 k2) 
                                             (kindWk sig c g (substParams (appendTys ts1 (envTys slots xs es)) f) ins k1)
                                             (kindWk sig c g (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f) ins k2)
 coWk sig c g (CoCoArrL rco) ins (CCoArrL r k1 k2) = case rcoEnds sig g rco r of
-    IsTy2 (TCoArr t1 _ _) (TCoArr t2 _ _) -> CCoArrL (rcoWk sig c g rco ins r) (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2)
+    Is2 (TCoArr t1 _ _) (TCoArr t2 _ _) -> CCoArrL (rcoWk sig c g rco ins r) (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2)
 coWk sig c g (CoCoArrR rco) ins (CCoArrR r k1 k2) = case rcoEnds sig g rco r of
-    IsTy2 (TCoArr _ t1 _) (TCoArr _ t2 _) -> CCoArrR (rcoWk sig c g rco ins r) (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2)
+    Is2 (TCoArr _ t1 _) (TCoArr _ t2 _) -> CCoArrR (rcoWk sig c g rco ins r) (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2)
 
 -- | 'coWk' on each coercion of a list.
 coArgsWk ::
@@ -190,7 +190,7 @@ rcoWk sig c g (RCoSym r) ins (RCSym d) = RCSym (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoTrans r1 r2) ins (RCTrans d1 d2) = RCTrans (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
 rcoWk sig c g (RCoSub co) ins (RCSub d) = RCSub (coWk sig c g co ins d)
 rcoWk sig c g (RCoNew _ ts) ins (RCNew ld ka) = case lookupVal sig ld of
-    Got decl Refl -> case decl of
+    Is decl -> case decl of
         MkNewDecl _ rep -> case shiftParamsU c ts rep of
             Refl -> RCNew ld (kargsWk sig c g ts ins ka)
 rcoWk sig c g (RCoArr r1 r2) ins (RCArr d1 d2) = RCArr (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
@@ -200,25 +200,25 @@ rcoWk sig c g (RCoCon _ rargs) ins (RCCon rsig lr drs) = RCCon rsig lr (rcoArgsW
 rcoWk sig c g (RCoDom r) ins (RCDom d) = RCDom (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoCod r) ins (RCCod d) = RCCod (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoInst r t) ins (RCInst d kt) = case rcoEnds sig g r d of
-    IsTy2 (TAll _ b1) (TAll _ b2) -> case shiftInstTy Zero c LeZero (typeRepl t) b1 of
+    Is2 (TAll _ b1) (TAll _ b2) -> case shiftInstTy Zero c LeZero (typeRepl t) b1 of
         Refl -> case shiftInstTy Zero c LeZero (typeRepl t) b2 of
             Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (unreflect t) of
                 Refl -> case shiftUnreflect c t of
                     Refl -> RCInst (rcoWk sig c g r ins d) (kindWk sig c g t ins kt)
 rcoWk sig c g (RCoPiDom r) ins (RCPiDom d) = RCPiDom (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoInstR r e) ins (RCInstR d de) = case rcoEnds sig g r d of
-    IsTy2 (TPi _ b1) (TPi _ b2) -> case shiftInstTy Zero c LeZero (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b1 of
+    Is2 (TPi _ b1) (TPi _ b2) -> case shiftInstTy Zero c LeZero (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b1 of
         Refl -> case shiftInstTy Zero c LeZero (termRepl e) b2 of
             Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (ECastR e (RCoSym (RCoPiDom r))) of
                 Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) e of
                     Refl -> RCInstR (rcoWk sig c g r ins d) (tyWk sig c g e ins de)
 rcoWk sig c g (RCoCoInst r co) ins (RCCoInst d dco) = case rcoEnds sig g r d of
-    IsTy2 (TCoArr _ _ b1) (TCoArr _ _ b2) -> case shiftInstTy Zero c LeZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
+    Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) -> case shiftInstTy Zero c LeZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
         Refl -> case shiftInstTy Zero c LeZero (coerRepl co) b2 of
             Refl -> RCCoInst (rcoWk sig c g r ins d) (coWk sig c g co ins dco)
 rcoWk sig c g (RCoField j _ xs kos es r) ins (RCField d ld lc lf fo ok) = case rcoEnds sig g r d of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        SlotVal slots f -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
+        Is2 slots f -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
             Refl -> case shiftParamsU c (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es))) f of
                 Refl -> case shiftAppendTys c ts1 (envTys slots xs es) of
                     Refl -> case shiftAppendTys c ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)) of
@@ -253,7 +253,7 @@ tyWk _ _ g (EVar _) ins (TyVar l) = TyVar (lookupWk g ins l)
 tyWk _ _ g (EVar _) ins (TyVarR l) = TyVarR (lookupWk g ins l)
 tyWk _ _ g (EVar _) ins (TyVarTR l) = TyVarTR (lookupWk g ins l)
 tyWk sig c g (ELam a body) ins (TyLam ka db fr) = case typeOfD sig (ETerm a : g) body db of
-    IsTy b -> case shiftInstTy Zero c LeZero (coerRepl (CoRefl (TCon Zero []))) b of
+    Is b -> case shiftInstTy Zero c LeZero (coerRepl (CoRefl (TCon Zero []))) b of
         Refl ->
             TyLam
                 (kindWk sig c g a ins ka)
@@ -263,35 +263,35 @@ tyWk sig c g (ELamR a body) ins (TyLamR ka db) =
     TyLamR (kindWk sig c g a ins ka) (tyWk sig (Succ c) (ERet a : g) body (InsS ins) db)
 tyWk sig c g (EApp f e) ins (TyApp df de) = TyApp (tyWk sig c g f ins df) (tyWk sig c g e ins de)
 tyWk sig c g (EApp f e) ins (TyAppR df re) = case piBody (typeOfD sig g f df) of
-    IsTy b -> case shiftInstTy Zero c LeZero (termRepl e) b of
+    Is b -> case shiftInstTy Zero c LeZero (termRepl e) b of
         Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) e of
             Refl -> TyAppR (tyWk sig c g f ins df) (tyWk sig c g e ins re)
 tyWk sig c g (ETLam k body) ins (TyTLam wk db) = TyTLam wk (tyWk sig (Succ c) (EType k : g) body (InsS ins) db)
 tyWk sig c g (ETApp e t) ins (TyTApp de kt) = case allBody (typeOfD sig g e de) of
-    IsTy b -> case shiftInstTy Zero c LeZero (typeRepl t) b of
+    Is b -> case shiftInstTy Zero c LeZero (typeRepl t) b of
         Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (unreflect t) of
             Refl -> case shiftUnreflect c t of
                 Refl -> TyTApp (tyWk sig c g e ins de) (kindWk sig c g t ins kt)
 tyWk sig c g (ECoLam t1 t2 body) ins (TyCoLam k1 k2 db) =
     TyCoLam (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (tyWk sig (Succ c) (ECoer t1 t2 : g) body (InsS ins) db)
 tyWk sig c g (ECoApp f co) ins (TyCoApp df dco) = case coArrBody (typeOfD sig g f df) of
-    IsTy b -> case shiftInstTy Zero c LeZero (coerRepl co) b of
+    Is b -> case shiftInstTy Zero c LeZero (coerRepl co) b of
         Refl -> TyCoApp (tyWk sig c g f ins df) (coWk sig c g co ins dco)
 tyWk sig c g (ECast e co) ins (TyCast de dco kt) = case coEnds sig g co dco of
-    IsTy2 _ t2 -> TyCast (tyWk sig c g e ins de) (coWk sig c g co ins dco) (kindWk sig c g t2 ins kt)
+    Is2 _ t2 -> TyCast (tyWk sig c g e ins de) (coWk sig c g co ins dco) (kindWk sig c g t2 ins kt)
 tyWk sig c g (ECastR e rco) ins (TyCastR de drco kt) = case rcoEnds sig g rco drco of
-    IsTy2 _ t2 -> TyCastR (tyWk sig c g e ins de) (rcoWk sig c g rco ins drco) (kindWk sig c g t2 ins kt)
+    Is2 _ t2 -> TyCastR (tyWk sig c g e ins de) (rcoWk sig c g rco ins drco) (kindWk sig c g t2 ins kt)
 tyWk sig c g (ECon _ _ ts _ xs kos es) ins (TyCon l lc ka slotsOk) = case consVal sig l of
-    Got cs Refl -> case lookupVal cs lc of
-        Got (MkCon slots) Refl ->
+    Is cs -> case lookupVal cs lc of
+        Is (MkCon slots) ->
             TyCon
                 l
                 lc
                 (kargsWk sig c g ts ins ka)
                 (slotsOkWk sig c g slots xs kos es ts ins slotsOk)
 tyWk sig c g (ECase e r alts) ins (TyCase de l ka kr ok) = case conArgs (typeOfD sig g e de) of
-    IsTys ts -> case consVal sig l of
-        Got cs Refl ->
+    Is ts -> case consVal sig l of
+        Is cs ->
             TyCase
                 (tyWk sig c g e ins de)
                 l
@@ -310,7 +310,7 @@ tyWk sig c g (ECaseR i e co r alts) ins (TyCaseR de ki dco idx l kr ok) = case s
                 (kindWk sig c g r ins kr)
                 (altsRWk sig c g alts i r ins ic ok)
 tyWk sig c g (ELet a e b) ins (TyLet ka de db fr) = case typeOfD sig (ETerm a : g) b db of
-    IsTy r -> case shiftInstTy Zero c LeZero (coerRepl (CoRefl (TCon Zero []))) r of
+    Is r -> case shiftInstTy Zero c LeZero (coerRepl (CoRefl (TCon Zero []))) r of
         Refl ->
             TyLet
                 (kindWk sig c g a ins ka)

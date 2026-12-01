@@ -3,7 +3,7 @@
 ## State
 
 This tree builds, and `scripts/check.sh` is green on the current compiler
-of the fork (`6f2f019a75`). The last green results are:
+of the fork (`3909483fb5`, flip 8c). The last green results are:
 
 - 193/193 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
 - the compile-time checks (`test/Static.hs`, `test/DepStatic.hs`, and `test/CompileTime.hs` for both kernels);
@@ -119,13 +119,14 @@ second judgment", records the decision and the thesis citations.
   `test/CompileTime.hs`, and `test/negative-ct/NegDepAcceptsWrong.hs`
   (186/186 tests passing at `-O0` and `-O2`, 0 `TyVarTrap` hits).
 - **Next:** the remaining items in `PLAN.md`:
-  - **Switching to scope-indexed syntax** (`PLAN.md`, end): four of the six
+  - **Switching to scope-indexed syntax** (`PLAN.md`, end): five of the six
     blockers found earlier (`NonRecPolyAppIndexNotCertified`,
     `SameModuleIndexedHelperNotCertified`, `PromotedRetainedGadtTypeable`,
-    and `ClosedEvalRetainedCtor`) are now fixed on `6f2f019a75`. Two
-    blockers remain: `MutRecIndexedNotCertified` (mutually recursive
-    functions on a `Nat`-indexed GADT) and `RetainedArgNotCertified`
-    (recursive functions with a dependent `foreach (n :: Nat)` parameter).
+    `ClosedEvalRetainedCtor`, and `MutRecIndexedNotCertified`) are now fixed
+    on `86a68b2fbc`. The remaining blocker `RetainedArgNotCertified` can be
+    avoided by pattern-matching `Fin` without a `foreach (n :: Nat)` argument
+    (as in `dependent-math`'s `thickFin`), so scope-indexed syntax is now
+    unblocked.
   - **Strict extensions** (`PLAN.md`): `ExistsTy`, matchability flags, `Co_Case`, and literals. (Importer-side kind-monomorphization for `(:~:)` and wired-in boxed `(~)` at index kinds, plus `-fno-zap-coercions`, is done in `DepImport.hs` / `DepMain.hs` / `DepEq.hs`.)
 
 ## How to run
@@ -144,19 +145,17 @@ second judgment", records the decision and the thesis citations.
 
 ## Compiler findings that shape the code
 
-The repros in `repros/` record compiler limitations and bugs found by this project. On `6f2f019a75`, 27 of 32 repros are fixed or changed, 1 (`DepMatchApp.hs`) is stock GHC `#15450`, and 4 fork limitations remain open (`repros/README.md`). Workarounds still active in the code:
+The repros in `repros/` record compiler limitations and bugs found by this project. On `3909483fb5`, 30 of 33 repros are fixed or changed, 1 (`DepMatchApp.hs`) is stock GHC `#15450`, and 2 fork issues remain open (`repros/README.md`). Workarounds still active in the code:
 
 - **Export rule:** each exported function of a dependent module is written `f (..)`, so that importers can reduce it in types.
 - **No-change rebuilds with `-fno-code` recompile everything** ("[Missing bytecode]"): after a compiler promotion, delete `_build/`.
 - **A function name that is not in scope in a signature becomes a type variable** (`TyVarTrap`), without a diagnostic. Import every function that a signature names. Check with `--show-iface` for quantified variables whose kind contains `->`; the kernel has none.
 - **A dependent case on an application does not refine:** pass the result as a retained argument `r` with `r :~: f x`, and match `r` by equations (`pushOf`, `pushROf`, `castRValNew` in `DHCore.Dep.Check`).
-- **Imported top-level constants in retained index positions** (`repros/TopLevelConstantIndex/`): write inline constructors (`TCon Zero []`, `CoRefl (TCon Zero [])`, `ETy (TCon Zero [])`, `UNode Zero Zero []`) in retained `foreach` arguments instead of imported 0-ary constants.
-- **Kind-polymorphic retained wrapper** (`repros/KindPolyRetained.hs`): use monomorphic retained wrappers (`IsTy`, `IsTys`, `IsEntry`, `IsCo`, `IsExpr`, `IsU`, `IsUs`) or carry an equality (`Got`).
+- **Imported top-level constants in equality/reduction positions** (`repros/TopLevelConstantTypeMismatch/`): `TopLevelConstantIndex` is fixed on `86a68b2fbc`, so imported constants are accepted as retained arguments, but their opaque retained representation does not unify with type-level `Def.c` in equalities (`GHC-83865`) and 0-ary constants receive no `T:c` source table. Keep inline constructors (`TCon Zero []`, `CoRefl (TCon Zero [])`, `ETy (TCon Zero [])`, `UNode Zero Zero []`) at call sites.
 - **A dependent case on the head of an application under a GADT match** (`repros/DepMatchApp.hs`, stock GHC `#15450`): reports an empty case in an impossible alternative as non-exhaustive; match the head with one equation per constructor (`triangleApp`, `triangleCase`, `triangleCaseR` in `DHCore.Dep.Par`).
-- **Scope-indexed syntax blockers** (`repros/MutRecIndexedNotCertified/`, `repros/RetainedArgNotCertified/`): keep plain de Bruijn syntax until mutually recursive indexed functions and recursive functions with dependent `foreach` parameters are certified.
 - **In types, a promoted constructor whose name is also a type needs a tick:** `'Repl`.
 - **A non-dependent module (tests, drivers)** can call `foreach` functions, but its signatures cannot mention term values. Wrap such a call, as `synthTy` in `importer/DepMain.hs` does.
-- **Status of `check-repros.sh` on `6f2f019a75`:** 27 `CHANGED`, 4 open fork limitations (`TopLevelConstantIndex`, `KindPolyRetained`, `MutRecIndexedNotCertified`, `RetainedArgNotCertified`), and 1 stock GHC `#15450` (`DepMatchApp`). All earlier workarounds for fixed bugs (`SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
+- **Status of `check-repros.sh` on `3909483fb5`:** 30 `CHANGED`, 2 open fork issues (`RetainedArgNotCertified`, `TopLevelConstantTypeMismatch`), and 1 stock GHC `#15450` (`DepMatchApp`). Earlier workarounds for fixed bugs (monomorphic `Is*`/`Got`/`SlotVal` wrappers, `SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
 
 ## Gotchas
 

@@ -70,7 +70,6 @@ import DHCore.Dep.Step
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (SlotsOk (..))
 import DHCore.Type (thick)
-import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -2209,17 +2208,6 @@ castRValSubst ::
 castRValSubst _ c k0 e0 _ _ (CRVLam lv) = CRVLam (lamSubst c (cohRepl k0 e0) lv)
 castRValSubst sig c k0 e0 ur rco (CRVNew neq eq) = CRVNew neq (substRCoRight sig c k0 e0 ur rco eq)
 
--- | A retained copy of an erased expression.
-type IsExpr :: Expr -> Type
-data IsExpr e where
-    IsExpr :: foreach (f :: Expr) -> IsExpr f
-
--- | The element at a position of a list of expressions, as a retained value.
-lookupExpr :: foreach (xs :: List Expr) -> Lookup xs j x -> IsExpr x
-lookupExpr (y : _) Here = IsExpr y
-lookupExpr (_ : ys) (There l) = lookupExpr ys l
-lookupExpr [] l = case l of {}
-
 -- | A shift keeps a step.
 stepShift ::
     forall e'.
@@ -2280,14 +2268,14 @@ stepShift sig c e st = case st of
     SCaseScrut st' -> case e of
         ECase e0 _ _ -> SCaseScrut (stepShift sig c e0 st')
     SCase l -> case e of
-        ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupExpr alts l of
-            IsExpr alt -> case shiftApplyOrd c ord alt xs kos es of
+        ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts l of
+            Is alt -> case shiftApplyOrd c ord alt xs kos es of
                 Refl -> SCase (lookupShiftE c l)
     SCaseRScrut st' -> case e of
         ECaseR _ e0 _ _ _ -> SCaseRScrut (stepShift sig c e0 st')
     SCaseR l -> case e of
-        ECaseR _ (ECon _ _ [] ord [] [] es) _ _ alts -> case lookupExpr alts l of
-            IsExpr alt -> case shiftApplyOrd c ord alt [] [] es of
+        ECaseR _ (ECon _ _ [] ord [] [] es) _ _ alts -> case lookupVal alts l of
+            Is alt -> case shiftApplyOrd c ord alt [] [] es of
                 Refl -> SCaseR (lookupShiftE c l)
     SLet -> case e of
         ELet _ a b -> case shiftInstE Zero c LeZero (termRepl a) b of
@@ -2362,14 +2350,14 @@ stepSubst sig c k0 e0 ur e st = case st of
     SCaseScrut st' -> case e of
         ECase e1 _ _ -> SCaseScrut (stepSubst sig c k0 e0 ur e1 st')
     SCase l -> case e of
-        ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupExpr alts l of
-            IsExpr alt -> case substApplyOrd c (cohRepl k0 e0) ord alt xs kos es of
+        ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts l of
+            Is alt -> case substApplyOrd c (cohRepl k0 e0) ord alt xs kos es of
                 Refl -> SCase (lookupSubstE c (cohRepl k0 e0) l)
     SCaseRScrut st' -> case e of
         ECaseR _ e1 _ _ _ -> SCaseRScrut (stepSubst sig c k0 e0 ur e1 st')
     SCaseR l -> case e of
-        ECaseR _ (ECon _ _ [] ord [] [] es) _ _ alts -> case lookupExpr alts l of
-            IsExpr alt -> case substApplyOrd c (cohRepl k0 e0) ord alt [] [] es of
+        ECaseR _ (ECon _ _ [] ord [] [] es) _ _ alts -> case lookupVal alts l of
+            Is alt -> case substApplyOrd c (cohRepl k0 e0) ord alt [] [] es of
                 Refl -> SCaseR (lookupSubstE c (cohRepl k0 e0) l)
     SLet -> case e of
         ELet _ a b -> case substSubstE Zero c LeZero (cohRepl k0 e0) (termRepl a) b of

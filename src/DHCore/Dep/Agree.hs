@@ -24,7 +24,7 @@ module DHCore.Dep.Agree (
     closedCon (..),
 ) where
 
-import DHCore.Dep.Context (Got (..), IsTy (..), IsTy2 (..), IsTys (..), coEnds, conArgs, fieldVal, lookupVal, reflectFieldsOk)
+import DHCore.Dep.Context (Is (..), Is2 (..), coEnds, conArgs, fieldVal, lookupVal, reflectFieldsOk)
 import DHCore.Dep.Ends (pushEsOrd (..))
 import DHCore.Dep.Meta (appendNil, appendSnoc)
 import DHCore.Dep.Sig (NoTmTy (..), NoTmTys (..), envTys (..), envTysFrom (..), slotOrder (..))
@@ -222,13 +222,13 @@ closedAgree sig (CoCall f []) (CCall CoArgsNil) = agreeRefl (reflect f)
 closedAgree sig (CoCall f (_ : _)) (CCall (CoArgsCons c cs)) = callAgree @f c cs
 closedAgree sig (CoField j _ xs kos es co) (CField c ld lc lf nt ok) = case closedAgree sig co c of
     AgCon as -> case coEnds sig [] co c of
-        IsTy2 u1 u2 -> case conArgs (IsTy u1) of
-            IsTys ts1 -> case conArgs (IsTy u2) of
-                IsTys ts2 -> case fieldVal sig ld lc lf of
-                    IsTy f -> case lookupVal sig ld of
-                        Got decl Refl -> case decl of
+        Is2 u1 u2 -> case conArgs (Is u1) of
+            Is ts1 -> case conArgs (Is u2) of
+                Is ts2 -> case fieldVal sig ld lc lf of
+                    Is f -> case lookupVal sig ld of
+                        Is decl -> case decl of
                             MkDecl _ cs' -> case lookupVal cs' lc of
-                                Got con Refl -> case con of
+                                Is con -> case con of
                                     MkCon slots -> case envTysFromAppend ts1 slots xs es of
                                         Refl -> case envTysFromAppend ts2 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
                                             Refl -> agreeParams f nt (agreeEnvTys j co xs Zero kos es es ok as)

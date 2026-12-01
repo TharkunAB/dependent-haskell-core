@@ -55,9 +55,8 @@ in @g'@, and each level holds the derivation of the replacement for @h@
 derivation that the caller gives; 'SS' moves the substitution under one more
 entry and holds the weakened derivation ('under').
 
-'lookupSubst' matches on a 'SubstAt' and gets the inner cutoff from the
-field 'IsNat' and the inner replacements from the 'Hit': these values cannot
-be computed back from the shifted outer values. Under a binder, the shifted
+'lookupSubst' matches on a 'SubstAt' and gets the inner cutoff and the
+inner replacements from the 'Hit': these values cannot be computed back from the shifted outer values. Under a binder, the shifted
 replacements @cohRepl (shiftCo Zero k0) (shiftE Zero e0)@ are the shift of
 the coherent replacements ('shiftCohRepl').
 -}
@@ -81,16 +80,16 @@ retained copies of the replacements.
 -}
 type Hit :: Sig -> List Entry -> Co -> Expr -> Entry -> Type
 data Hit sig g k0 e0 en where
-    HitType :: IsTy t -> HasKind sig g t k -> Hit sig g (CoRefl (TCon Zero [])) (unreflect t) (EType k)
-    HitTerm :: IsExpr e -> HasType sig g e a -> Hit sig g (CoRefl (TCon Zero [])) e (ETerm a)
-    HitRet :: IsExpr e -> HasType sig g e a -> Hit sig g (CoRefl (TCon Zero [])) e (ERet a)
-    HitCoer :: IsCo k -> CoHas sig g k t1 t2 -> Hit sig g k (ETy (TCon Zero [])) (ECoer t1 t2)
+    HitType :: Is t -> HasKind sig g t k -> Hit sig g (CoRefl (TCon Zero [])) (unreflect t) (EType k)
+    HitTerm :: Is e -> HasType sig g e a -> Hit sig g (CoRefl (TCon Zero [])) e (ETerm a)
+    HitRet :: Is e -> HasType sig g e a -> Hit sig g (CoRefl (TCon Zero [])) e (ERet a)
+    HitCoer :: Is k -> CoHas sig g k t1 t2 -> Hit sig g k (ETy (TCon Zero [])) (ECoer t1 t2)
     {- | A relevant type variable (Note [Relevance in types] in
     "DHCore.Dep.Typing"): the type, and the typing of its canonical
     expression.
     -}
     HitTypeR ::
-        IsTy t ->
+        Is t ->
         HasKind sig g t (KIdx d) ->
         HasType sig g (unreflect t) (TCon d []) ->
         Hit sig g (CoRefl (TCon Zero [])) (unreflect t) (ETypeR d)
@@ -102,22 +101,22 @@ data IsKE k0 e0 where
 
 -- | The replacements of a 'Hit', as retained values.
 hitKE :: Hit sig g k0 e0 en -> IsKE k0 e0
-hitKE (HitType (IsTy t) _) = IsKE (CoRefl (TCon Zero [])) (unreflect t)
-hitKE (HitTerm (IsExpr e) _) = IsKE (CoRefl (TCon Zero [])) e
-hitKE (HitRet (IsExpr e) _) = IsKE (CoRefl (TCon Zero [])) e
-hitKE (HitCoer (IsCo k) _) = IsKE k (ETy (TCon Zero []))
-hitKE (HitTypeR (IsTy t) _ _) = IsKE (CoRefl (TCon Zero [])) (unreflect t)
+hitKE (HitType (Is t) _) = IsKE (CoRefl (TCon Zero [])) (unreflect t)
+hitKE (HitTerm (Is e) _) = IsKE (CoRefl (TCon Zero [])) e
+hitKE (HitRet (Is e) _) = IsKE (CoRefl (TCon Zero [])) e
+hitKE (HitCoer (Is k) _) = IsKE k (ETy (TCon Zero []))
+hitKE (HitTypeR (Is t) _ _) = IsKE (CoRefl (TCon Zero [])) (unreflect t)
 
 {- | The replacement of a 'Hit' is the canonical expression of its type form
 (the premise of 'stepSubst').
 -}
 hitCanon :: foreach (sig :: Sig) -> Hit sig g k0 e0 en -> unreflect (reflect e0) :~: e0
-hitCanon _ (HitType (IsTy t) k) = case kindedCanon t k of
+hitCanon _ (HitType (Is t) k) = case kindedCanon t k of
     Refl -> Refl
-hitCanon sig (HitTerm (IsExpr e) d) = typedCanon sig e d
-hitCanon sig (HitRet (IsExpr e) d) = typedCanon sig e d
+hitCanon sig (HitTerm (Is e) d) = typedCanon sig e d
+hitCanon sig (HitRet (Is e) d) = typedCanon sig e d
 hitCanon _ (HitCoer _ _) = Refl
-hitCanon _ (HitTypeR (IsTy t) k _) = case kindedCanon t k of
+hitCanon _ (HitTypeR (Is t) k _) = case kindedCanon t k of
     Refl -> Refl
 
 {- | The 'Hit' of a substitution in @Rel(Γ)@. See Note [Relevance in types] in
@@ -125,7 +124,7 @@ hitCanon _ (HitTypeR (IsTy t) k _) = case kindedCanon t k of
 -}
 relHit :: foreach (en :: Entry) (g :: List Entry) -> Hit sig g k0 e0 en -> Hit sig (relCtx g) k0 e0 (relEntry en)
 relHit (EType KType) g (HitType it k) = HitType it (relWkKind g k)
-relHit (EType (KIdx _)) g (HitType (IsTy t) k) = HitTypeR (IsTy t) (relWkKind g k) (unreflectTyping g t k)
+relHit (EType (KIdx _)) g (HitType (Is t) k) = HitTypeR (Is t) (relWkKind g k) (unreflectTyping g t k)
 relHit (ETerm _) g (HitTerm ie d) = HitTerm ie (relWk g d)
 relHit (ERet _) g (HitRet ie d) = HitRet ie (relWk g d)
 relHit (ECoer _ _) g (HitCoer ic d) = HitCoer ic (relWkCo g d)
@@ -134,9 +133,9 @@ relHit (ETypeR _) g (HitTypeR it k d) = HitTypeR it (relWkKind g k) (relWk g d)
 -- | A substitution at position @c@. See Note [Substitution derivations].
 type SubstAt :: Sig -> Nat -> List Entry -> List Entry -> Co -> Expr -> Entry -> Type
 data SubstAt sig c g g' k0 e0 h where
-    SZ :: IsEntry h -> Hit sig g k0 e0 h -> SubstAt sig Zero (h : g) g k0 e0 h
+    SZ :: Is h -> Hit sig g k0 e0 h -> SubstAt sig Zero (h : g) g k0 e0 h
     SS ::
-        IsNat c ->
+        Is c ->
         Hit sig (substEntry c (cohRepl k0 e0) b : g') (shiftCo Zero k0) (shiftE Zero e0) (shiftEntry Zero h) ->
         SubstAt sig c g g' k0 e0 h ->
         SubstAt
@@ -149,10 +148,10 @@ data SubstAt sig c g g' k0 e0 h where
             (shiftEntry Zero h)
 
 -- | The substituted entry of a substitution, as a retained value.
-subEntry :: SubstAt sig c g g' k0 e0 h -> IsEntry h
+subEntry :: SubstAt sig c g g' k0 e0 h -> Is h
 subEntry (SZ ie _) = ie
 subEntry (SS _ _ sub) = case subEntry sub of
-    IsEntry h -> IsEntry (shiftEntry Zero h)
+    Is h -> Is (shiftEntry Zero h)
 
 {- | A substitution in @Rel(Γ)@: the same replacements, with the 'Hit' of
 each level in @Rel(Γ)@ ('relHit'). See Note [Relevance in types] in
@@ -163,14 +162,14 @@ relSub ::
     SubstAt sig c g g' k0 e0 h ->
     SubstAt sig c (relCtx g) (relCtx g') k0 e0 (relEntry h)
 relSub g g' sub = case sub of
-    SZ (IsEntry h) hit -> SZ (IsEntry (relEntry h)) (relHit h g' hit)
-    SS (IsNat c0) hit sub' -> case g of
+    SZ (Is h) hit -> SZ (Is (relEntry h)) (relHit h g' hit)
+    SS (Is c0) hit sub' -> case g of
         b : g0 -> case g' of
             b' : g0' -> case subEntry sub' of
-                IsEntry h -> case hitKE (hitOf sub') of
+                Is h -> case hitKE (hitOf sub') of
                     IsKE k e -> case relSubstEntry c0 (cohRepl k e) b of
                         Refl -> case relShiftEntry @Zero h of
-                            Refl -> SS (IsNat c0) (relHit (shiftEntry Zero h) (b' : g0') hit) (relSub g0 g0' sub')
+                            Refl -> SS (Is c0) (relHit (shiftEntry Zero h) (b' : g0') hit) (relSub g0 g0' sub')
 
 -- | The derivation of the replacement at the level of a substitution.
 hitOf :: SubstAt sig c g g' k0 e0 h -> Hit sig g' k0 e0 h
@@ -190,13 +189,13 @@ hitWk ::
     Hit sig g k0 e0 en ->
     Hit sig (b : g) (shiftCo Zero k0) (shiftE Zero e0) (shiftEntry Zero en)
 hitWk sig g hit = case hit of
-    HitType (IsTy t) k -> case shiftUnreflect Zero t of
-        Refl -> HitType (IsTy (shiftTy Zero t)) (kindWk sig Zero g t InsZ k)
-    HitTerm (IsExpr e) d -> HitTerm (IsExpr (shiftE Zero e)) (tyWk sig Zero g e InsZ d)
-    HitRet (IsExpr e) d -> HitRet (IsExpr (shiftE Zero e)) (tyWk sig Zero g e InsZ d)
-    HitCoer (IsCo k) d -> HitCoer (IsCo (shiftCo Zero k)) (coWk sig Zero g k InsZ d)
-    HitTypeR (IsTy t) k d -> case shiftUnreflect Zero t of
-        Refl -> HitTypeR (IsTy (shiftTy Zero t)) (kindWk sig Zero g t InsZ k) (tyWk sig Zero g (unreflect t) InsZ d)
+    HitType (Is t) k -> case shiftUnreflect Zero t of
+        Refl -> HitType (Is (shiftTy Zero t)) (kindWk sig Zero g t InsZ k)
+    HitTerm (Is e) d -> HitTerm (Is (shiftE Zero e)) (tyWk sig Zero g e InsZ d)
+    HitRet (Is e) d -> HitRet (Is (shiftE Zero e)) (tyWk sig Zero g e InsZ d)
+    HitCoer (Is k) d -> HitCoer (Is (shiftCo Zero k)) (coWk sig Zero g k InsZ d)
+    HitTypeR (Is t) k d -> case shiftUnreflect Zero t of
+        Refl -> HitTypeR (Is (shiftTy Zero t)) (kindWk sig Zero g t InsZ k) (tyWk sig Zero g (unreflect t) InsZ d)
 
 -- | Move a substitution under one more entry.
 under ::
@@ -211,7 +210,7 @@ under ::
         (shiftCo Zero k0)
         (shiftE Zero e0)
         (shiftEntry Zero h)
-under sig c g' sub = SS (IsNat c) (hitWk sig g' (hitOf sub)) sub
+under sig c g' sub = SS (Is c) (hitWk sig g' (hitOf sub)) sub
 
 {- | A lookup in the context of a substitution. See Note [Substitution
 derivations].
@@ -223,22 +222,22 @@ lookupSubst ::
     LookupEntry g x en ->
     LookupSub c (cohRepl k0 e0) h g' x en
 lookupSubst g sub l = case sub of
-    SZ (IsEntry h) hit -> case hitKE hit of
+    SZ (Is h) hit -> case hitKE hit of
         IsKE k e -> case l of
             EHere -> case substShiftEntry Zero (cohRepl k e) h of
                 Refl -> LSHit Refl
             EThere l' -> case g of
                 _ : g0 -> case entryAt g0 l' of
-                    IsEntry en0 -> case substShiftEntry Zero (cohRepl k e) en0 of
+                    Is en0 -> case substShiftEntry Zero (cohRepl k e) en0 of
                         Refl -> LSMiss ThZ l'
-    SS (IsNat c0) _ sub' -> case hitKE (hitOf sub') of
+    SS (Is c0) _ sub' -> case hitKE (hitOf sub') of
         IsKE k e -> case shiftCohRepl Zero k e of
             Refl -> case g of
                 b : g0 -> case l of
                     EHere -> case shiftSubstEntry Zero c0 LeZero (cohRepl k e) b of
                         Refl -> LSMiss ThS0 EHere
                     EThere l' -> case entryAt g0 l' of
-                        IsEntry en0 -> case shiftSubstEntry Zero c0 LeZero (cohRepl k e) en0 of
+                        Is en0 -> case shiftSubstEntry Zero c0 LeZero (cohRepl k e) en0 of
                             Refl -> case lookupSubst g0 sub' l' of
                                 LSMiss th l'' -> LSMiss (ThSS th) (EThere l'')
                                 LSHit Refl -> LSHit Refl
@@ -260,27 +259,27 @@ kindSubst _ c g _ _ _ (TVar _) sub (KVarT l) = case lookupSubst g sub l of
         Refl -> KVarT l'
     LSHit Refl -> case thickEq c of
         Refl -> case hitOf sub of
-            HitType (IsTy u) ku -> case kindedCanon u ku of
+            HitType (Is u) ku -> case kindedCanon u ku of
                 Refl -> ku
 kindSubst _ c g _ _ _ (TVar _) sub (KVarTR l) = case lookupSubst g sub l of
     LSMiss th l' -> case thickOf th of
         Refl -> KVarTR l'
     LSHit Refl -> case thickEq c of
         Refl -> case hitOf sub of
-            HitTypeR (IsTy u) ku _ -> case kindedCanon u ku of
+            HitTypeR (Is u) ku _ -> case kindedCanon u ku of
                 Refl -> ku
 kindSubst sig c g g' _ _ (TVar _) sub (KVarR l idx) = case lookupSubst g sub l of
     LSMiss th l' -> case thickOf th of
         Refl -> KVarR l' idx
     LSHit Refl -> case thickEq c of
         Refl -> case hitOf sub of
-            HitRet (IsExpr e) de -> reflectKind sig g' e de idx
+            HitRet (Is e) de -> reflectKind sig g' e de idx
 kindSubst sig c g g' _ _ (TVar _) sub (KVarO l idx) = case lookupSubst g sub l of
     LSMiss th l' -> case thickOf th of
         Refl -> KVarO l' idx
     LSHit Refl -> case thickEq c of
         Refl -> case hitOf sub of
-            HitTerm (IsExpr e) de -> reflectKind sig g' e de idx
+            HitTerm (Is e) de -> reflectKind sig g' e de idx
 kindSubst sig c g g' k0 e0 (TArr a b) sub (KArr ka kb) =
     KArr (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb)
 kindSubst sig c g g' k0 e0 (TAll k b) sub (KAll wk kb) = case shiftCohRepl Zero k0 e0 of
@@ -382,12 +381,12 @@ coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthCon k l1 l2) =
 coSubst sig c g g' k0 e0 (CoNth _ co) sub (CNthPro k l1 l2) =
     CNthPro (coSubst sig c g g' k0 e0 co sub k) (lookupSubstTy @c @(cohRepl k0 e0) l1) (lookupSubstTy @c @(cohRepl k0 e0) l2)
 coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks) = case coEndsArgs sig g kos ks of
-    IsTys2 ts1 ts2 -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
+    Is2 ts1 ts2 -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
         Refl -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
             Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks)
 coSubst sig c g g' k0 e0 (CoField j _ xs kos es co) sub (CField k ld lc lf fo ok) = case coEnds sig g co k of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        SlotVal slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
+        Is2 slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
             Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f of
                 Refl -> case substAppendTys c (cohRepl k0 e0) ts1 (envTys slots xs es) of
                     Refl -> case substAppendTys c (cohRepl k0 e0) ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)) of
@@ -396,8 +395,8 @@ coSubst sig c g g' k0 e0 (CoField j _ xs kos es co) sub (CField k ld lc lf fo ok
                                 Refl -> case substEnvTys c k0 e0 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
                                     Refl -> CField (coSubst sig c g g' k0 e0 co sub k) ld lc lf fo (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts1 sub ok)
 coSubst sig c g g' k0 e0 (CoFieldR j _ xs kos es rco) sub (CFieldR r ld lc eqs fo ok k1 k2) = case rcoEnds sig g rco r of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
-        SlotVal slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
+        Is2 slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
             Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f of
                 Refl -> case substAppendTys c (cohRepl k0 e0) ts1 (envTys slots xs es) of
                     Refl -> case substAppendTys c (cohRepl k0 e0) ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)) of
@@ -415,17 +414,17 @@ coSubst sig c g g' k0 e0 (CoFieldR j _ xs kos es rco) sub (CFieldR r ld lc eqs f
                                             (kindSubst sig c g g' k0 e0 (substParams (appendTys ts1 (envTys slots xs es)) f) sub k1)
                                             (kindSubst sig c g g' k0 e0 (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f) sub k2)
 coSubst sig c g g' k0 e0 (CoCoArrL rco) sub (CCoArrL r k1 k2) = case rcoEnds sig g rco r of
-    IsTy2 u1 u2 -> case coArrL (IsTy u1) of
-        IsTy t1 -> case coArrL (IsTy u2) of
-            IsTy t2 ->
+    Is2 u1 u2 -> case coArrL (Is u1) of
+        Is t1 -> case coArrL (Is u2) of
+            Is t2 ->
                 CCoArrL
                     (rcoSubst sig c g g' k0 e0 rco sub r)
                     (kindSubst sig c g g' k0 e0 t1 sub k1)
                     (kindSubst sig c g g' k0 e0 t2 sub k2)
 coSubst sig c g g' k0 e0 (CoCoArrR rco) sub (CCoArrR r k1 k2) = case rcoEnds sig g rco r of
-    IsTy2 u1 u2 -> case coArrR (IsTy u1) of
-        IsTy t1 -> case coArrR (IsTy u2) of
-            IsTy t2 ->
+    Is2 u1 u2 -> case coArrR (Is u1) of
+        Is t1 -> case coArrR (Is u2) of
+            Is t2 ->
                 CCoArrR
                     (rcoSubst sig c g g' k0 e0 rco sub r)
                     (kindSubst sig c g g' k0 e0 t1 sub k1)
@@ -455,7 +454,7 @@ rcoSubst sig c g g' k0 e0 (RCoTrans r1 r2) sub (RCTrans d1 d2) =
     RCTrans (rcoSubst sig c g g' k0 e0 r1 sub d1) (rcoSubst sig c g g' k0 e0 r2 sub d2)
 rcoSubst sig c g g' k0 e0 (RCoSub co) sub (RCSub d) = RCSub (coSubst sig c g g' k0 e0 co sub d)
 rcoSubst sig c g g' k0 e0 (RCoNew _ ts) sub (RCNew ld ka) = case lookupVal sig ld of
-    Got decl Refl -> case decl of
+    Is decl -> case decl of
         MkNewDecl _ rep -> case substParamsU c (cohRepl k0 e0) ts rep of
             Refl -> RCNew ld (kargsSubst sig c g g' k0 e0 ts sub ka)
 rcoSubst sig c g g' k0 e0 (RCoArr r1 r2) sub (RCArr d1 d2) =
@@ -495,31 +494,31 @@ rcoSubst sig c g g' k0 e0 (RCoCon _ rargs) sub (RCCon rsig lr drs) =
 rcoSubst sig c g g' k0 e0 (RCoDom r) sub (RCDom d) = RCDom (rcoSubst sig c g g' k0 e0 r sub d)
 rcoSubst sig c g g' k0 e0 (RCoCod r) sub (RCCod d) = RCCod (rcoSubst sig c g g' k0 e0 r sub d)
 rcoSubst sig c g g' k0 e0 (RCoInst r t) sub (RCInst d kt) = case rcoEnds sig g r d of
-    IsTy2 u1 u2 -> case allBody (IsTy u1) of
-        IsTy b1 -> case allBody (IsTy u2) of
-            IsTy b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b1 of
+    Is2 u1 u2 -> case allBody (Is u1) of
+        Is b1 -> case allBody (Is u2) of
+            Is b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b1 of
                 Refl -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b2 of
                     Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
                         Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
                             Refl -> RCInst (rcoSubst sig c g g' k0 e0 r sub d) (kindSubst sig c g g' k0 e0 t sub kt)
 rcoSubst sig c g g' k0 e0 (RCoPiDom r) sub (RCPiDom d) = RCPiDom (rcoSubst sig c g g' k0 e0 r sub d)
 rcoSubst sig c g g' k0 e0 (RCoInstR r e) sub (RCInstR d de) = case rcoEnds sig g r d of
-    IsTy2 u1 u2 -> case piBody (IsTy u1) of
-        IsTy b1 -> case piBody (IsTy u2) of
-            IsTy b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b1 of
+    Is2 u1 u2 -> case piBody (Is u1) of
+        Is b1 -> case piBody (Is u2) of
+            Is b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b1 of
                 Refl -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl e) b2 of
                     Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (ECastR e (RCoSym (RCoPiDom r))) of
                         Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) e of
                             Refl -> RCInstR (rcoSubst sig c g g' k0 e0 r sub d) (tySubst sig c g g' k0 e0 e sub de)
 rcoSubst sig c g g' k0 e0 (RCoCoInst r co) sub (RCCoInst d dco) = case rcoEnds sig g r d of
-    IsTy2 u1 u2 -> case coArrBody (IsTy u1) of
-        IsTy b1 -> case coArrBody (IsTy u2) of
-            IsTy b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
+    Is2 u1 u2 -> case coArrBody (Is u1) of
+        Is b1 -> case coArrBody (Is u2) of
+            Is b2 -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
                 Refl -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl co) b2 of
                     Refl -> RCCoInst (rcoSubst sig c g g' k0 e0 r sub d) (coSubst sig c g g' k0 e0 co sub dco)
 rcoSubst sig c g g' k0 e0 (RCoField j _ xs kos es r) sub (RCField d ld lc lf fo ok) = case rcoEnds sig g r d of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        SlotVal slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
+        Is2 slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
             Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es))) f of
                 Refl -> case substAppendTys c (cohRepl k0 e0) ts1 (envTys slots xs es) of
                     Refl -> case substAppendTys c (cohRepl k0 e0) ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)) of
@@ -569,7 +568,7 @@ tySubst _ c g _ _ _ (EVar _) sub (TyVarTR l) = case lookupSubst g sub l of
         Refl -> case hitOf sub of
             HitTypeR _ _ d -> d
 tySubst sig c g g' k0 e0 (ELam a body) sub (TyLam ka db fr) = case typeOfD sig (ETerm a : g) body db of
-    IsTy b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoRefl (TCon Zero []))) b of
+    Is b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoRefl (TCon Zero []))) b of
         Refl -> case shiftCohRepl Zero k0 e0 of
             Refl ->
                 TyLam
@@ -604,7 +603,7 @@ tySubst sig c g g' k0 e0 (ELamR a body) sub (TyLamR ka db) = case shiftCohRepl Z
 tySubst sig c g g' k0 e0 (EApp f e) sub (TyApp df de) =
     TyApp (tySubst sig c g g' k0 e0 f sub df) (tySubst sig c g g' k0 e0 e sub de)
 tySubst sig c g g' k0 e0 (EApp f e) sub (TyAppR df de) = case piBody (typeOfD sig g f df) of
-    IsTy b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl e) b of
+    Is b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl e) b of
         Refl -> case substReflect c k0 e0 e of
             Refl -> TyAppR (tySubst sig c g g' k0 e0 f sub df) (tySubst sig c g g' k0 e0 e sub de)
 tySubst sig c g g' k0 e0 (ETLam k body) sub (TyTLam wk db) = case shiftCohRepl Zero k0 e0 of
@@ -623,7 +622,7 @@ tySubst sig c g g' k0 e0 (ETLam k body) sub (TyTLam wk db) = case shiftCohRepl Z
                 db
             )
 tySubst sig c g g' k0 e0 (ETApp e t) sub (TyTApp de kt) = case allBody (typeOfD sig g e de) of
-    IsTy b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b of
+    Is b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl t) b of
         Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
             Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
                 Refl -> TyTApp (tySubst sig c g g' k0 e0 e sub de) (kindSubst sig c g g' k0 e0 t sub kt)
@@ -644,31 +643,31 @@ tySubst sig c g g' k0 e0 (ECoLam t1 t2 body) sub (TyCoLam k1 k2 db) = case shift
                 db
             )
 tySubst sig c g g' k0 e0 (ECoApp f co) sub (TyCoApp df dco) = case coArrBody (typeOfD sig g f df) of
-    IsTy b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl co) b of
+    Is b -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl co) b of
         Refl -> TyCoApp (tySubst sig c g g' k0 e0 f sub df) (coSubst sig c g g' k0 e0 co sub dco)
 tySubst sig c g g' k0 e0 (ECast e co) sub (TyCast de dco kt) = case coEnds sig g co dco of
-    IsTy2 _ t2 ->
+    Is2 _ t2 ->
         TyCast
             (tySubst sig c g g' k0 e0 e sub de)
             (coSubst sig c g g' k0 e0 co sub dco)
             (kindSubst sig c g g' k0 e0 t2 sub kt)
 tySubst sig c g g' k0 e0 (ECastR e rco) sub (TyCastR de drco kt) = case rcoEnds sig g rco drco of
-    IsTy2 _ t2 ->
+    Is2 _ t2 ->
         TyCastR
             (tySubst sig c g g' k0 e0 e sub de)
             (rcoSubst sig c g g' k0 e0 rco sub drco)
             (kindSubst sig c g g' k0 e0 t2 sub kt)
 tySubst sig c g g' k0 e0 (ECon _ _ ts _ xs kos es) sub (TyCon l lc ka slotsOk) = case consVal sig l of
-    Got cs Refl -> case lookupVal cs lc of
-        Got (MkCon slots) Refl ->
+    Is cs -> case lookupVal cs lc of
+        Is (MkCon slots) ->
             TyCon
                 l
                 lc
                 (kargsSubst sig c g g' k0 e0 ts sub ka)
                 (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts sub slotsOk)
 tySubst sig c g g' k0 e0 (ECase e r alts) sub (TyCase de l ka kr ok) = case conArgs (typeOfD sig g e de) of
-    IsTys ts -> case consVal sig l of
-        Got cs Refl ->
+    Is ts -> case consVal sig l of
+        Is cs ->
             TyCase
                 (tySubst sig c g g' k0 e0 e sub de)
                 l
@@ -687,7 +686,7 @@ tySubst sig c g g' k0 e0 (ECaseR i e co r alts) sub (TyCaseR de ki dco idx l kr 
                 (kindSubst sig c g g' k0 e0 r sub kr)
                 (altsRSubst sig c g g' k0 e0 alts i r sub ic ok)
 tySubst sig c g g' k0 e0 (ELet a e b) sub (TyLet ka de db fr) = case typeOfD sig (ETerm a : g) b db of
-    IsTy r -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoRefl (TCon Zero []))) r of
+    Is r -> case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoRefl (TCon Zero []))) r of
         Refl -> case shiftCohRepl Zero k0 e0 of
             Refl ->
                 TyLet

@@ -14,7 +14,6 @@ module DHCore.Preservation (
     termWeaken (..),
     applyArgsTyping (..),
     Is (..),
-    IsTys (..),
     allBodyOf (..),
     conArgsOf (..),
     wfDeclAt (..),
@@ -115,17 +114,10 @@ applyArgsTyping ::
 applyArgsTyping d ArgsNil = d
 applyArgsTyping d (ArgsCons a as) = applyArgsTyping (TyApp d a) as
 
-{- | A retained copy of an erased type. A kind-polymorphic version is not
-possible: a retained constructor field needs a closed index type.
--}
-type Is :: Ty -> Type
-data Is t where
-    Is :: foreach (u :: Ty) -> Is u
-
--- | A retained copy of an erased list of types.
-type IsTys :: List Ty -> Type
-data IsTys ts where
-    IsTys :: foreach (us :: List Ty) -> IsTys us
+-- | A retained copy of an erased value of any type.
+type Is :: forall a. a -> Type
+data Is x where
+    Is :: foreach (y :: a) -> Is y
 
 {- | The body of the universal type of a typed expression, as a retained
 value. See Note [Retained types in typing lemmas].
@@ -146,12 +138,12 @@ retained value.
 conArgsOf ::
     foreach (sig :: Sig) (n :: Nat) (g :: List Ty) (e :: Expr) ->
     HasType sig n g e (TCon d ts) ->
-    IsTys ts
+    Is ts
 conArgsOf sig n g e d = case synth sig n g e of
     Untypable ne -> absurd (ne d)
     Typed te d' -> case typeUnique d' d of
         Refl -> case Is te of
-            Is (TCon _ ts') -> IsTys ts'
+            Is (TCon _ ts') -> Is ts'
 
 -- | The well-formedness of a declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl k cs) -> WfCons sig k cs
@@ -195,7 +187,7 @@ tyShift sig ws n c g (ECon _ _ ts es) le (TyCon l lc wa args) =
     case shiftParamsFields @c ts (wfArgsLen wa) (wfConAt (wfDeclAt ws l) lc) of
         Refl -> TyCon l lc (wfShiftArgs c ts le wa) (argsShift sig ws n c g es le args)
 tyShift sig ws n c g (ECase e r alts) le (TyCase de l wa wr ok) = case conArgsOf sig n g e de of
-    IsTys ts ->
+    Is ts ->
         TyCase
             (tyShift sig ws n c g e le de)
             l
@@ -271,7 +263,7 @@ tySubst sig ws n c s g (ECon _ _ ts es) le w (TyCon l lc wa args) =
     case substParamsSubstFields c s ts (wfArgsLen wa) (wfConAt (wfDeclAt ws l) lc) of
         Refl -> TyCon l lc (wfSubstArgs c s ts le w wa) (argsSubstT sig ws n c s g es le w args)
 tySubst sig ws n c s g (ECase e r alts) le w (TyCase de l wa wr ok) = case conArgsOf sig (Succ n) g e de of
-    IsTys ts ->
+    Is ts ->
         TyCase
             (tySubst sig ws n c s g e le w de)
             l

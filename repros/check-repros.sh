@@ -71,6 +71,8 @@ check PromotedRetainedGadtTypeable "GHC-45510" . \
   -O0 -c PromotedRetainedGadtTypeable.hs
 check ClosedEvalRetainedCtor "GHC-83865" ClosedEvalRetainedCtor \
   --make -O0 -dynamic-too Client.hs
+check TopLevelConstantTypeMismatch "GHC-83865" TopLevelConstantTypeMismatch \
+  --make -fno-code Client.hs
 
 # This repro is a GHC API program: build it, then run it on Mod.hs.
 mkdir -p "$WORK/api"

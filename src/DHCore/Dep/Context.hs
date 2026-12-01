@@ -10,17 +10,11 @@ lookups in the signature, and type reconstruction from a derivation.
 See Note [Type reconstruction].
 -}
 module DHCore.Dep.Context (
-    IsTy (..),
-    IsTys (..),
-    IsEntry (..),
-    IsTy2 (..),
-    IsCo (..),
-    IsExpr (..),
-    Got (..),
+    Is (..),
+    Is2 (..),
     NoCoer (..),
     noCoerLookup (..),
     lookupVal (..),
-    lookupTyVal (..),
     entryAt (..),
     shiftShiftEntry (..),
     substShiftEntry (..),
@@ -43,9 +37,7 @@ module DHCore.Dep.Context (
     rcoArgsEnds (..),
     eqSlotLookup (..),
     fieldVal (..),
-    SlotVal (..),
     slotVal (..),
-    IsTys2 (..),
     ArrParts (..),
     arrParts (..),
     PiParts (..),
@@ -106,36 +98,6 @@ two types of a coercion. Each rule gives its result from the types of its
 premises.
 -}
 
--- | A retained copy of an erased type.
-type IsTy :: Ty -> Type
-data IsTy t where
-    IsTy :: foreach (u :: Ty) -> IsTy u
-
--- | A retained copy of an erased list of types.
-type IsTys :: List Ty -> Type
-data IsTys ts where
-    IsTys :: foreach (us :: List Ty) -> IsTys us
-
--- | A retained copy of an erased entry.
-type IsEntry :: Entry -> Type
-data IsEntry en where
-    IsEntry :: foreach (en' :: Entry) -> IsEntry en'
-
--- | A retained copy of two erased types.
-type IsTy2 :: Ty -> Ty -> Type
-data IsTy2 t1 t2 where
-    IsTy2 :: foreach (u1 :: Ty) (u2 :: Ty) -> IsTy2 u1 u2
-
--- | A retained copy of an erased coercion.
-type IsCo :: Co -> Type
-data IsCo k where
-    IsCo :: foreach (k' :: Co) -> IsCo k'
-
--- | A retained copy of an erased expression.
-type IsExpr :: Expr -> Type
-data IsExpr e where
-    IsExpr :: foreach (e' :: Expr) -> IsExpr e'
-
 -- | A context with no coercion variable entries ('ECoer').
 type NoCoer :: List Entry -> Type
 data NoCoer g where
@@ -153,36 +115,19 @@ noCoerLookup ::
     a
 noCoerLookup [] NCNil l = case l of {}
 noCoerLookup (_ : g') (NCType nc) (EThere l') = case entryAt g' l' of
-    IsEntry (ECoer _ _) -> noCoerLookup g' nc l'
+    Is (ECoer _ _) -> noCoerLookup g' nc l'
 noCoerLookup (_ : g') (NCTerm nc) (EThere l') = case entryAt g' l' of
-    IsEntry (ECoer _ _) -> noCoerLookup g' nc l'
+    Is (ECoer _ _) -> noCoerLookup g' nc l'
 noCoerLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
-    IsEntry (ECoer _ _) -> noCoerLookup g' nc l'
+    Is (ECoer _ _) -> noCoerLookup g' nc l'
 noCoerLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
-    IsEntry (ECoer _ _) -> noCoerLookup g' nc l'
-
--- | A retained copy of an erased value of any type.
-type Got :: forall a. a -> Type
-data Got x where
-    Got :: foreach (y :: a) -> x :~: y -> Got x
-
--- | The element at a position of a list, as a retained value.
-lookupVal :: forall a i (x :: a). foreach (xs :: List a) -> Lookup xs i x -> Got x
-lookupVal (y : _) Here = Got y Refl
-lookupVal (_ : ys) (There l) = lookupVal ys l
-lookupVal [] l = case l of {}
-
--- | The type at a position of a list of types, as a retained value.
-lookupTyVal :: foreach (ts :: List Ty) -> Lookup ts k t -> IsTy t
-lookupTyVal (u : _) Here = IsTy u
-lookupTyVal (_ : us) (There l) = lookupTyVal us l
-lookupTyVal [] l = case l of {}
+    Is (ECoer _ _) -> noCoerLookup g' nc l'
 
 -- | The entry of a lookup, as a retained value.
-entryAt :: foreach (g :: List Entry) -> LookupEntry g x en -> IsEntry en
-entryAt (b : _) EHere = IsEntry (shiftEntry Zero b)
+entryAt :: foreach (g :: List Entry) -> LookupEntry g x en -> Is en
+entryAt (b : _) EHere = Is (shiftEntry Zero b)
 entryAt (_ : g) (EThere l) = case entryAt g l of
-    IsEntry en -> IsEntry (shiftEntry Zero en)
+    Is en -> Is (shiftEntry Zero en)
 entryAt [] l = case l of {}
 
 -- | 'shiftShiftTy' on an entry.
@@ -255,7 +200,7 @@ lookupWk g ins l = case ins of
             EHere -> case shiftShiftEntry (LeZero :: Le Zero c0) b of
                 Refl -> EHere
             EThere l' -> case entryAt g1 l' of
-                IsEntry e0 -> case shiftShiftEntry (LeZero :: Le Zero c0) e0 of
+                Is e0 -> case shiftShiftEntry (LeZero :: Le Zero c0) e0 of
                     Refl -> EThere (lookupWk g1 ins' l')
 
 -- | 'relEntry' commutes with a shift. See Note [Relevance in types] in "DHCore.Dep.Typing".
@@ -281,7 +226,7 @@ lookupRel :: foreach (g :: List Entry) -> LookupEntry g x en -> LookupEntry (rel
 lookupRel (b : _) EHere = case relShiftEntry @Zero b of
     Refl -> EHere
 lookupRel (_ : g) (EThere l) = case entryAt g l of
-    IsEntry en -> case relShiftEntry @Zero en of
+    Is en -> case relShiftEntry @Zero en of
         Refl -> EThere (lookupRel g l)
 lookupRel [] l = case l of {}
 
@@ -342,58 +287,58 @@ there (RLSame l) = RLSame (EThere l)
 there (RLRel l) = RLRel (EThere l)
 
 -- | The type of a term variable, as a retained value.
-termTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ETerm a) -> IsTy a
+termTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ETerm a) -> Is a
 termTypeAt g l = case entryAt g l of
-    IsEntry (ETerm a') -> IsTy a'
+    Is (ETerm a') -> Is a'
 
 -- | The type of a retained variable, as a retained value.
-retTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ERet a) -> IsTy a
+retTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ERet a) -> Is a
 retTypeAt g l = case entryAt g l of
-    IsEntry (ERet a') -> IsTy a'
+    Is (ERet a') -> Is a'
 
 -- | The two types of a coercion variable, as retained values.
-coVarEnds :: forall x t1 t2. foreach (g :: List Entry) -> LookupEntry g x (ECoer t1 t2) -> IsTy2 t1 t2
+coVarEnds :: forall x t1 t2. foreach (g :: List Entry) -> LookupEntry g x (ECoer t1 t2) -> Is2 t1 t2
 coVarEnds g l = case entryAt g l of
-    IsEntry (ECoer u1 u2) -> IsTy2 u1 u2
+    Is (ECoer u1 u2) -> Is2 u1 u2
 
 -- | The datatype of a relevant type variable, as a retained value.
-relTypeAt :: forall x d. foreach (g :: List Entry) -> LookupEntry g x (ETypeR d) -> IsTy (TCon d [])
+relTypeAt :: forall x d. foreach (g :: List Entry) -> LookupEntry g x (ETypeR d) -> Is (TCon d [])
 relTypeAt g l = case entryAt g l of
-    IsEntry (ETypeR d') -> IsTy (TCon d' [])
+    Is (ETypeR d') -> Is (TCon d' [])
 
 {- | The type of an expression, from its derivation. See Note [Type
 reconstruction].
 -}
-typeOfD :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e a -> IsTy a
+typeOfD :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e a -> Is a
 typeOfD _ g (EVar _) (TyVar l) = termTypeAt g l
 typeOfD _ g (EVar _) (TyVarR l) = retTypeAt g l
 typeOfD _ g (EVar _) (TyVarTR l) = relTypeAt g l
 typeOfD sig g (ELam a body) (TyLam _ d _) = case typeOfD sig (ETerm a : g) body d of
-    IsTy b -> IsTy (TArr a (lowerTy b))
+    Is b -> Is (TArr a (lowerTy b))
 typeOfD sig g (ELamR a body) (TyLamR _ d) = case typeOfD sig (ERet a : g) body d of
-    IsTy b -> IsTy (TPi a b)
+    Is b -> Is (TPi a b)
 typeOfD sig g (EApp f _) (TyApp df _) = arrResult (typeOfD sig g f df)
 typeOfD sig g (EApp f e) (TyAppR df _) = case piBody (typeOfD sig g f df) of
-    IsTy b -> IsTy (instTm b e)
+    Is b -> Is (instTm b e)
 typeOfD sig g (ETLam k body) (TyTLam _ d) = case typeOfD sig (EType k : g) body d of
-    IsTy b -> IsTy (TAll k b)
+    Is b -> Is (TAll k b)
 typeOfD sig g (ETApp e t) (TyTApp de _) = case allBody (typeOfD sig g e de) of
-    IsTy b -> IsTy (instTy b t)
+    Is b -> Is (instTy b t)
 typeOfD sig g (ECoLam t1 t2 body) (TyCoLam _ _ d) = case typeOfD sig (ECoer t1 t2 : g) body d of
-    IsTy b -> IsTy (TCoArr t1 t2 b)
+    Is b -> Is (TCoArr t1 t2 b)
 typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df) of
-    IsTy b -> IsTy (instCo b co)
+    Is b -> Is (instCo b co)
 typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of
-    IsTy2 _ t2 -> IsTy t2
+    Is2 _ t2 -> Is t2
 typeOfD sig g (ECastR _ rco) (TyCastR _ r _) = case rcoEnds sig g rco r of
-    IsTy2 _ t2 -> IsTy t2
-typeOfD _ _ (ECon d _ ts _ _ _ _) TyCon{} = IsTy (TCon d ts)
-typeOfD _ _ (ECase _ r _) TyCase{} = IsTy r
-typeOfD _ _ (ECaseR _ _ _ r _) TyCaseR{} = IsTy r
+    Is2 _ t2 -> Is t2
+typeOfD _ _ (ECon d _ ts _ _ _ _) TyCon{} = Is (TCon d ts)
+typeOfD _ _ (ECase _ r _) TyCase{} = Is r
+typeOfD _ _ (ECaseR _ _ _ r _) TyCaseR{} = Is r
 typeOfD sig g (ELet a _ b) (TyLet _ _ db _) = case typeOfD sig (ETerm a : g) b db of
-    IsTy r -> IsTy (lowerTy r)
-typeOfD _ _ (EFix a _) TyFix{} = IsTy a
-typeOfD _ _ (EAbsurd r _) TyAbsurd{} = IsTy r
+    Is r -> Is (lowerTy r)
+typeOfD _ _ (EFix a _) TyFix{} = Is a
+typeOfD _ _ (EAbsurd r _) TyAbsurd{} = Is r
 typeOfD _ _ (ETy _) d = case d of {}
 
 -- | An equation slot position is a slot-type lookup.
@@ -406,117 +351,107 @@ eqSlotLookup (EqSlotSkipField e) = There (eqSlotLookup e)
 eqSlotLookup (EqSlotSkipFieldR e) = There (eqSlotLookup e)
 
 -- | The two types of a coercion, from its derivation.
-coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> IsTy2 t1 t2
-coEnds _ _ (CoRefl t) CRefl = IsTy2 t t
+coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> Is2 t1 t2
+coEnds _ _ (CoRefl t) CRefl = Is2 t t
 coEnds sig g (CoSym co) (CSym c) = case coEnds sig g co c of
-    IsTy2 t1 t2 -> IsTy2 t2 t1
+    Is2 t1 t2 -> Is2 t2 t1
 coEnds sig g (CoTrans co1 co2) (CTrans c1 c2) = case coEnds sig g co1 c1 of
-    IsTy2 t1 _ -> case coEnds sig g co2 c2 of
-        IsTy2 _ t3 -> IsTy2 t1 t3
+    Is2 t1 _ -> case coEnds sig g co2 c2 of
+        Is2 _ t3 -> Is2 t1 t3
 coEnds _ g (CoVar _) (CVar l) = coVarEnds g l
 coEnds sig g (CoCon d kos) (CCon cs) = case coEndsArgs sig g kos cs of
-    IsTys2 ts1 ts2 -> IsTy2 (TCon d ts1) (TCon d ts2)
+    Is2 ts1 ts2 -> Is2 (TCon d ts1) (TCon d ts2)
 coEnds sig g (CoPro d i kos) (CPro cs) = case coEndsArgs sig g kos cs of
-    IsTys2 ts1 ts2 -> IsTy2 (TPro d i ts1) (TPro d i ts2)
-coEnds _ _ (CoStep e e') (CStep _ _) = IsTy2 (TTm e) (reflect e')
+    Is2 ts1 ts2 -> Is2 (TPro d i ts1) (TPro d i ts2)
+coEnds _ _ (CoStep e e') (CStep _ _) = Is2 (TTm e) (reflect e')
 coEnds sig g (CoCall f kos) (CCall cs) = case coEndsArgs sig g kos cs of
-    IsTys2 ts1 ts2 -> IsTy2 (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
+    Is2 ts1 ts2 -> Is2 (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
 coEnds sig g (CoNth _ co) (CNthCon c l1 l2) = case coEnds sig g co c of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case lookupTyVal ts1 l1 of
-        IsTy t1 -> case lookupTyVal ts2 l2 of
-            IsTy t2 -> IsTy2 t1 t2
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case lookupVal ts1 l1 of
+        Is t1 -> case lookupVal ts2 l2 of
+            Is t2 -> Is2 t1 t2
 coEnds sig g (CoNth _ co) (CNthPro c l1 l2) = case coEnds sig g co c of
-    IsTy2 (TPro _ _ ts1) (TPro _ _ ts2) -> case lookupTyVal ts1 l1 of
-        IsTy t1 -> case lookupTyVal ts2 l2 of
-            IsTy t2 -> IsTy2 t1 t2
+    Is2 (TPro _ _ ts1) (TPro _ _ ts2) -> case lookupVal ts1 l1 of
+        Is t1 -> case lookupVal ts2 l2 of
+            Is t2 -> Is2 t1 t2
 coEnds sig g (CoField j _ xs kos es co) (CField c ld lc lf _ _) = case coEnds sig g co c of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        SlotVal slots f ->
-            IsTy2
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
+        Is2 slots f ->
+            Is2
                 (substParams (appendTys ts1 (envTys slots xs es)) f)
                 (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
 coEnds sig g (CoFieldR j _ xs kos es rco) (CFieldR r ld lc eqs _ _ _ _) = case rcoEnds sig g rco r of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
-        SlotVal slots f ->
-            IsTy2
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
+        Is2 slots f ->
+            Is2
                 (substParams (appendTys ts1 (envTys slots xs es)) f)
                 (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
 coEnds sig g (CoCoArrL rco) (CCoArrL r _ _) = case rcoEnds sig g rco r of
-    IsTy2 (TCoArr t1 _ _) (TCoArr t2 _ _) -> IsTy2 t1 t2
+    Is2 (TCoArr t1 _ _) (TCoArr t2 _ _) -> Is2 t1 t2
 coEnds sig g (CoCoArrR rco) (CCoArrR r _ _) = case rcoEnds sig g rco r of
-    IsTy2 (TCoArr _ t1 _) (TCoArr _ t2 _) -> IsTy2 t1 t2
-
--- | A retained copy of two erased lists of types.
-type IsTys2 :: List Ty -> List Ty -> Type
-data IsTys2 ts1 ts2 where
-    IsTys2 :: foreach (us1 :: List Ty) (us2 :: List Ty) -> IsTys2 us1 us2
+    Is2 (TCoArr _ t1 _) (TCoArr _ t2 _) -> Is2 t1 t2
 
 -- | 'coEnds' on each coercion of a list.
-coEndsArgs :: foreach (sig :: Sig) (g :: List Entry) (kos :: List Co) -> CoArgs sig g kos ts1 ts2 -> IsTys2 ts1 ts2
-coEndsArgs _ _ [] CoArgsNil = IsTys2 [] []
+coEndsArgs :: foreach (sig :: Sig) (g :: List Entry) (kos :: List Co) -> CoArgs sig g kos ts1 ts2 -> Is2 ts1 ts2
+coEndsArgs _ _ [] CoArgsNil = Is2 [] []
 coEndsArgs sig g (co : kos) (CoArgsCons c cs) = case coEnds sig g co c of
-    IsTy2 t1 t2 -> case coEndsArgs sig g kos cs of
-        IsTys2 ts1 ts2 -> IsTys2 (t1 : ts1) (t2 : ts2)
+    Is2 t1 t2 -> case coEndsArgs sig g kos cs of
+        Is2 ts1 ts2 -> Is2 (t1 : ts1) (t2 : ts2)
 
 -- | The two types of a representational coercion, from its derivation.
-rcoEnds :: foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) -> RCoHas sig g rco t1 t2 -> IsTy2 t1 t2
-rcoEnds _ _ (RCoRefl t) RCRefl = IsTy2 t t
+rcoEnds :: foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) -> RCoHas sig g rco t1 t2 -> Is2 t1 t2
+rcoEnds _ _ (RCoRefl t) RCRefl = Is2 t t
 rcoEnds sig g (RCoSym r) (RCSym d) = case rcoEnds sig g r d of
-    IsTy2 t1 t2 -> IsTy2 t2 t1
+    Is2 t1 t2 -> Is2 t2 t1
 rcoEnds sig g (RCoTrans r1 r2) (RCTrans d1 d2) = case rcoEnds sig g r1 d1 of
-    IsTy2 t1 _ -> case rcoEnds sig g r2 d2 of
-        IsTy2 _ t3 -> IsTy2 t1 t3
+    Is2 t1 _ -> case rcoEnds sig g r2 d2 of
+        Is2 _ t3 -> Is2 t1 t3
 rcoEnds sig g (RCoSub co) (RCSub d) = coEnds sig g co d
 rcoEnds sig _ (RCoNew d ts) (RCNew ld _) = case lookupVal sig ld of
-    Got decl Refl -> case decl of
-        MkNewDecl _ rep -> IsTy2 (TCon d ts) (substParams ts rep)
+    Is decl -> case decl of
+        MkNewDecl _ rep -> Is2 (TCon d ts) (substParams ts rep)
 rcoEnds sig g (RCoArr r1 r2) (RCArr d1 d2) = case rcoEnds sig g r1 d1 of
-    IsTy2 a1 a2 -> case rcoEnds sig g r2 d2 of
-        IsTy2 b1 b2 -> IsTy2 (TArr a1 b1) (TArr a2 b2)
+    Is2 a1 a2 -> case rcoEnds sig g r2 d2 of
+        Is2 b1 b2 -> Is2 (TArr a1 b1) (TArr a2 b2)
 rcoEnds sig g (RCoAll k r) (RCAll _ d) = case rcoEnds sig (EType k : g) r d of
-    IsTy2 b1 b2 -> IsTy2 (TAll k b1) (TAll k b2)
+    Is2 b1 b2 -> Is2 (TAll k b1) (TAll k b2)
 rcoEnds sig g (RCoPi a r) (RCPi _ d) = case rcoEnds sig (ERet a : g) r d of
-    IsTy2 b1 b2 -> IsTy2 (TPi a b1) (TPi a b2)
+    Is2 b1 b2 -> Is2 (TPi a b1) (TPi a b2)
 rcoEnds sig g (RCoCon d rargs) (RCCon _ _ drs) = case rcoArgsEnds sig g rargs drs of
-    IsTys2 ts1 ts2 -> IsTy2 (TCon d ts1) (TCon d ts2)
+    Is2 ts1 ts2 -> Is2 (TCon d ts1) (TCon d ts2)
 rcoEnds sig g (RCoDom r) (RCDom d) = case rcoEnds sig g r d of
-    IsTy2 (TArr a1 _) (TArr a2 _) -> IsTy2 a1 a2
+    Is2 (TArr a1 _) (TArr a2 _) -> Is2 a1 a2
 rcoEnds sig g (RCoCod r) (RCCod d) = case rcoEnds sig g r d of
-    IsTy2 (TArr _ b1) (TArr _ b2) -> IsTy2 b1 b2
+    Is2 (TArr _ b1) (TArr _ b2) -> Is2 b1 b2
 rcoEnds sig g (RCoInst r t) (RCInst d _) = case rcoEnds sig g r d of
-    IsTy2 (TAll _ b1) (TAll _ b2) -> IsTy2 (instTy b1 t) (instTy b2 t)
+    Is2 (TAll _ b1) (TAll _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
 rcoEnds sig g (RCoPiDom r) (RCPiDom d) = case rcoEnds sig g r d of
-    IsTy2 (TPi a1 _) (TPi a2 _) -> IsTy2 a1 a2
+    Is2 (TPi a1 _) (TPi a2 _) -> Is2 a1 a2
 rcoEnds sig g (RCoInstR r e) (RCInstR d _) = case rcoEnds sig g r d of
-    IsTy2 (TPi _ b1) (TPi _ b2) -> IsTy2 (instTm b1 (ECastR e (RCoSym (RCoPiDom r)))) (instTm b2 e)
+    Is2 (TPi _ b1) (TPi _ b2) -> Is2 (instTm b1 (ECastR e (RCoSym (RCoPiDom r)))) (instTm b2 e)
 rcoEnds sig g (RCoCoInst r co) (RCCoInst d _) = case rcoEnds sig g r d of
-    IsTy2 (TCoArr _ _ b1) (TCoArr _ _ b2) ->
-        IsTy2
+    Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) ->
+        Is2
             (instCo b1 (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r)))))
             (instCo b2 co)
 rcoEnds sig g (RCoField j _ xs kos es r) (RCField d ld lc lf _ _) = case rcoEnds sig g r d of
-    IsTy2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        SlotVal slots f ->
-            IsTy2
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
+        Is2 slots f ->
+            Is2
                 (substParams (appendTys ts1 (envTys slots xs es)) f)
                 (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es))) f)
 
 -- | 'rcoEnds' on the arguments of 'RCoCon'.
-rcoArgsEnds :: foreach (sig :: Sig) (g :: List Entry) (rargs :: List RArg) -> RCoArgs sig g rargs rs ts1 ts2 -> IsTys2 ts1 ts2
-rcoArgsEnds _ _ [] RCoArgsNil = IsTys2 [] []
+rcoArgsEnds :: foreach (sig :: Sig) (g :: List Entry) (rargs :: List RArg) -> RCoArgs sig g rargs rs ts1 ts2 -> Is2 ts1 ts2
+rcoArgsEnds _ _ [] RCoArgsNil = Is2 [] []
 rcoArgsEnds sig g (RANom co : rargs) (RCoArgsNom c rest) = case coEnds sig g co c of
-    IsTy2 t1 t2 -> case rcoArgsEnds sig g rargs rest of
-        IsTys2 ts1 ts2 -> IsTys2 (t1 : ts1) (t2 : ts2)
+    Is2 t1 t2 -> case rcoArgsEnds sig g rargs rest of
+        Is2 ts1 ts2 -> Is2 (t1 : ts1) (t2 : ts2)
 rcoArgsEnds sig g (RARep r : rargs) (RCoArgsRep d rest) = case rcoEnds sig g r d of
-    IsTy2 t1 t2 -> case rcoArgsEnds sig g rargs rest of
-        IsTys2 ts1 ts2 -> IsTys2 (t1 : ts1) (t2 : ts2)
+    Is2 t1 t2 -> case rcoArgsEnds sig g rargs rest of
+        Is2 ts1 ts2 -> Is2 (t1 : ts1) (t2 : ts2)
 rcoArgsEnds sig g (RAPhant t1 t2 : rargs) (RCoArgsPhant rest) = case rcoArgsEnds sig g rargs rest of
-    IsTys2 ts1 ts2 -> IsTys2 (t1 : ts1) (t2 : ts2)
-
--- | A constructor telescope and one of its slot types, as retained values.
-type SlotVal :: List Slot -> Ty -> Type
-data SlotVal slots f where
-    SlotVal :: foreach (ss :: List Slot) (u :: Ty) -> SlotVal ss u
+    Is2 ts1 ts2 -> Is2 (t1 : ts1) (t2 : ts2)
 
 -- | Look up a constructor telescope and one slot type from the signature.
 slotVal ::
@@ -525,13 +460,13 @@ slotVal ::
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     Lookup (slotsTys slots) k f ->
-    SlotVal slots f
+    Is2 slots f
 slotVal sig ld lc lf = case lookupVal sig ld of
-    Got decl Refl -> case decl of
+    Is decl -> case decl of
         MkDecl _ cs' -> case lookupVal cs' lc of
-            Got con Refl -> case con of
-                MkCon ss -> case lookupTyVal (slotsTys ss) lf of
-                    IsTy u -> SlotVal ss u
+            Is con -> case con of
+                MkCon ss -> case lookupVal (slotsTys ss) lf of
+                    Is u -> Is2 ss u
 
 -- | A slot type from the signature, as a retained value.
 fieldVal ::
@@ -540,11 +475,11 @@ fieldVal ::
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j con ->
     Lookup (conSlots con) k f ->
-    IsTy f
+    Is f
 fieldVal sig ld lc lf = case lookupVal sig ld of
-    Got decl Refl -> case decl of
+    Is decl -> case decl of
         MkDecl _ cs' -> case lookupVal cs' lc of
-            Got con Refl -> lookupTyVal (conSlots con) lf
+            Is con -> lookupVal (conSlots con) lf
 
 -- | Retained parts of @TArr a b@.
 type ArrParts :: Ty -> Type
@@ -552,8 +487,8 @@ data ArrParts t where
     ArrParts :: foreach (a :: Ty) (b :: Ty) -> ArrParts (TArr a b)
 
 -- | Extract @a@ and @b@ of @TArr a b@.
-arrParts :: IsTy (TArr a b) -> ArrParts (TArr a b)
-arrParts (IsTy (TArr a b)) = ArrParts a b
+arrParts :: Is (TArr a b) -> ArrParts (TArr a b)
+arrParts (Is (TArr a b)) = ArrParts a b
 
 -- | Retained parts of @TPi a b@.
 type PiParts :: Ty -> Type
@@ -561,8 +496,8 @@ data PiParts t where
     PiParts :: foreach (a :: Ty) (b :: Ty) -> PiParts (TPi a b)
 
 -- | Extract @a@ and @b@ of @TPi a b@.
-piParts :: IsTy (TPi a b) -> PiParts (TPi a b)
-piParts (IsTy (TPi a b)) = PiParts a b
+piParts :: Is (TPi a b) -> PiParts (TPi a b)
+piParts (Is (TPi a b)) = PiParts a b
 
 -- | Retained parts of @TAll k b@.
 type AllParts :: Ty -> Type
@@ -570,8 +505,8 @@ data AllParts t where
     AllParts :: foreach (k :: Kind) (b :: Ty) -> AllParts (TAll k b)
 
 -- | Extract @k@ and @b@ of @TAll k b@.
-allParts :: IsTy (TAll k b) -> AllParts (TAll k b)
-allParts (IsTy (TAll k b)) = AllParts k b
+allParts :: Is (TAll k b) -> AllParts (TAll k b)
+allParts (Is (TAll k b)) = AllParts k b
 
 -- | Retained parts of @TCoArr t1 t2 b@.
 type CoArrParts :: Ty -> Type
@@ -579,8 +514,8 @@ data CoArrParts t where
     CoArrParts :: foreach (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> CoArrParts (TCoArr t1 t2 b)
 
 -- | Extract @t1@, @t2@ and @b@ of @TCoArr t1 t2 b@.
-coArrParts :: IsTy (TCoArr t1 t2 b) -> CoArrParts (TCoArr t1 t2 b)
-coArrParts (IsTy (TCoArr t1 t2 b)) = CoArrParts t1 t2 b
+coArrParts :: Is (TCoArr t1 t2 b) -> CoArrParts (TCoArr t1 t2 b)
+coArrParts (Is (TCoArr t1 t2 b)) = CoArrParts t1 t2 b
 
 -- | Retained parts of @TCon d ts@.
 type ConParts :: Ty -> Type
@@ -588,8 +523,8 @@ data ConParts t where
     ConParts :: foreach (d :: Nat) (ts :: List Ty) -> ConParts (TCon d ts)
 
 -- | Extract @d@ and @ts@ of @TCon d ts@.
-conParts :: IsTy (TCon d ts) -> ConParts (TCon d ts)
-conParts (IsTy (TCon d ts)) = ConParts d ts
+conParts :: Is (TCon d ts) -> ConParts (TCon d ts)
+conParts (Is (TCon d ts)) = ConParts d ts
 
 -- | Retained parts of @TPro d i ts@.
 type ProParts :: Ty -> Type
@@ -597,48 +532,48 @@ data ProParts t where
     ProParts :: foreach (d :: Nat) (i :: Nat) (ts :: List Ty) -> ProParts (TPro d i ts)
 
 -- | Extract @d@, @i@ and @ts@ of @TPro d i ts@.
-proParts :: IsTy (TPro d i ts) -> ProParts (TPro d i ts)
-proParts (IsTy (TPro d i ts)) = ProParts d i ts
+proParts :: Is (TPro d i ts) -> ProParts (TPro d i ts)
+proParts (Is (TPro d i ts)) = ProParts d i ts
 
 -- | The domain of a function type, as a retained value.
-arrDom :: IsTy (TArr a b) -> IsTy a
-arrDom (IsTy (TArr a _)) = IsTy a
+arrDom :: Is (TArr a b) -> Is a
+arrDom (Is (TArr a _)) = Is a
 
 -- | The result of a function type, as a retained value.
-arrResult :: IsTy (TArr a b) -> IsTy b
-arrResult (IsTy (TArr _ b)) = IsTy b
+arrResult :: Is (TArr a b) -> Is b
+arrResult (Is (TArr _ b)) = Is b
 
 -- | The domain of a dependent function type, as a retained value.
-piDom :: IsTy (TPi a b) -> IsTy a
-piDom (IsTy (TPi a _)) = IsTy a
+piDom :: Is (TPi a b) -> Is a
+piDom (Is (TPi a _)) = Is a
 
 -- | The body of a dependent function type, as a retained value.
-piBody :: IsTy (TPi a b) -> IsTy b
-piBody (IsTy (TPi _ b)) = IsTy b
+piBody :: Is (TPi a b) -> Is b
+piBody (Is (TPi _ b)) = Is b
 
 -- | The body of a universal type, as a retained value.
-allBody :: IsTy (TAll k b) -> IsTy b
-allBody (IsTy (TAll _ b)) = IsTy b
+allBody :: Is (TAll k b) -> Is b
+allBody (Is (TAll _ b)) = Is b
 
 -- | The left index type of a coercion function type, as a retained value.
-coArrL :: IsTy (TCoArr t1 t2 b) -> IsTy t1
-coArrL (IsTy (TCoArr t1 _ _)) = IsTy t1
+coArrL :: Is (TCoArr t1 t2 b) -> Is t1
+coArrL (Is (TCoArr t1 _ _)) = Is t1
 
 -- | The right index type of a coercion function type, as a retained value.
-coArrR :: IsTy (TCoArr t1 t2 b) -> IsTy t2
-coArrR (IsTy (TCoArr _ t2 _)) = IsTy t2
+coArrR :: Is (TCoArr t1 t2 b) -> Is t2
+coArrR (Is (TCoArr _ t2 _)) = Is t2
 
 -- | The body of a coercion function type, as a retained value.
-coArrBody :: IsTy (TCoArr t1 t2 b) -> IsTy b
-coArrBody (IsTy (TCoArr _ _ b)) = IsTy b
+coArrBody :: Is (TCoArr t1 t2 b) -> Is b
+coArrBody (Is (TCoArr _ _ b)) = Is b
 
 -- | The arguments of a datatype type, as a retained value.
-conArgs :: IsTy (TCon d ts) -> IsTys ts
-conArgs (IsTy (TCon _ ts)) = IsTys ts
+conArgs :: Is (TCon d ts) -> Is ts
+conArgs (Is (TCon _ ts)) = Is ts
 
 -- | The arguments of a promoted constructor, as a retained value.
-proArgs :: IsTy (TPro d i ts) -> IsTys ts
-proArgs (IsTy (TPro _ _ ts)) = IsTys ts
+proArgs :: Is (TPro d i ts) -> Is ts
+proArgs (Is (TPro _ _ ts)) = Is ts
 
 -- | The well-formedness of a datatype declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig ks cs
@@ -740,7 +675,7 @@ entryKindAt :: foreach (ps :: List Entry) -> LookupEntry ps x en -> Lookup (entr
 entryKindAt (en : _) EHere = case entryKindShift @Zero en of
     Refl -> Here
 entryKindAt (_ : g) (EThere l) = case entryAt g l of
-    IsEntry en' -> case entryKindShift @Zero en' of
+    Is en' -> case entryKindShift @Zero en' of
         Refl -> There (entryKindAt g l)
 entryKindAt [] l = case l of {}
 

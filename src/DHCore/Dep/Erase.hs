@@ -38,7 +38,7 @@ module DHCore.Dep.Erase (
     stepPar (..),
 ) where
 
-import DHCore.Dep.Context (Got (..), lookupVal)
+import DHCore.Dep.Context (Is (..), lookupVal)
 import DHCore.Dep.Par
 import DHCore.Dep.Roles (NotPhant (..), notPhantGe, rolesOfLookup)
 import DHCore.Dep.Sig (Decl (..), Role (..), RoleTable, composeRole (..), rolesOf (..))
@@ -773,14 +773,14 @@ stepPar rt sig e st = case st of
         ECase e0 _ alts -> PCase (stepPar rt sig e0 st') (parRefls (eraseEs rt alts))
     SCase l -> case e of
         ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts l of
-            Got alt Refl -> case eraseApplyOrd rt ord alt xs kos es of
+            Is alt -> case eraseApplyOrd rt ord alt xs kos es of
                 Refl -> case eraseLookup rt alts l of
                     Refl -> PMatch (parRefls (conArgsUOrd rt ord xs kos es)) (parRefls (eraseEs rt alts))
     SCaseRScrut st' -> case e of
         ECaseR _ e0 _ _ alts -> PCaseR (stepPar rt sig e0 st') (parRefls (eraseEs rt alts))
     SCaseR l -> case e of
         ECaseR _ (ECon _ _ [] ord [] [] es) _ _ alts -> case lookupVal alts l of
-            Got alt Refl -> case eraseApplyOrd rt ord alt [] [] es of
+            Is alt -> case eraseApplyOrd rt ord alt [] [] es of
                 Refl -> case eraseLookup rt alts l of
                     Refl -> PMatchR (parRefls (conArgsUOrd rt ord [] [] es)) (parRefls (eraseEs rt alts))
     SLet -> case e of

@@ -52,7 +52,7 @@ module DHCore.Dep.EraseThm (
     evalRTerm (..),
 ) where
 
-import DHCore.Dep.Context (Got (..), IsExpr (..), IsTys (..), lookupVal)
+import DHCore.Dep.Context (Is (..), lookupVal)
 import DHCore.Dep.Ends (coRight (..), nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), rcoRight (..))
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Preserve (preserve)
@@ -645,7 +645,7 @@ eraseStep e d st = case st of
     SCase la -> case e of
         ECase (ECon _ _ _ _ xs kos es) _ alts -> case d of
             TyCase (TyCon _ _ _ slotsOk) _ _ _ _ -> case lookupVal alts la of
-                Got alt Refl -> case eraseApplyOrd alt xs kos es slotsOk of
+                Is alt -> case eraseApplyOrd alt xs kos es slotsOk of
                     Refl -> SimOne (RSCase (eraseLookup alts la))
     SCaseRScrut st' -> case e of
         ECaseR _ e0 _ _ _ -> case d of
@@ -655,7 +655,7 @@ eraseStep e d st = case st of
     SCaseR la -> case e of
         ECaseR _ (ECon _ _ [] _ [] [] es) _ _ alts -> case d of
             TyCaseR (TyCon _ _ _ slotsOk) _ _ _ _ _ _ -> case lookupVal alts la of
-                Got alt Refl -> case eraseApplyOrd alt [] [] es slotsOk of
+                Is alt -> case eraseApplyOrd alt [] [] es slotsOk of
                     Refl -> SimOne (RSCaseR (eraseLookup alts la))
     SLet -> case e of
         ELet _ e0 b -> case eraseSubst Zero (termRepl e0) b of
@@ -665,62 +665,62 @@ eraseStep e d st = case st of
             Refl -> SimOne RSFix
 
 -- | Recover the retained target expression of a single 'Step'.
-stepTarget :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> IsExpr e'
+stepTarget :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> Is e'
 stepTarget sig e st = case st of
-    SBeta -> case e of EApp (ELam _ b) arg -> IsExpr (substE Zero (termRepl arg) b)
-    SBetaR -> case e of EApp (ELamR _ b) arg -> IsExpr (substE Zero (termRepl arg) b)
-    STBeta -> case e of ETApp (ETLam _ b) t -> IsExpr (substE Zero (typeRepl t) b)
-    SCoBeta -> case e of ECoApp (ECoLam _ _ b) co -> IsExpr (substE Zero (coerRepl co) b)
+    SBeta -> case e of EApp (ELam _ b) arg -> Is (substE Zero (termRepl arg) b)
+    SBetaR -> case e of EApp (ELamR _ b) arg -> Is (substE Zero (termRepl arg) b)
+    STBeta -> case e of ETApp (ETLam _ b) t -> Is (substE Zero (typeRepl t) b)
+    SCoBeta -> case e of ECoApp (ECoLam _ _ b) co -> Is (substE Zero (coerRepl co) b)
     SAppL st' -> case e of
         EApp f arg -> case stepTarget sig f st' of
-            IsExpr f' -> IsExpr (EApp f' arg)
+            Is f' -> Is (EApp f' arg)
     STAppL st' -> case e of
         ETApp e0 t -> case stepTarget sig e0 st' of
-            IsExpr e' -> IsExpr (ETApp e' t)
+            Is e' -> Is (ETApp e' t)
     SCoAppL st' -> case e of
         ECoApp f co -> case stepTarget sig f st' of
-            IsExpr f' -> IsExpr (ECoApp f' co)
+            Is f' -> Is (ECoApp f' co)
     SCastCong st' -> case e of
         ECast e0 co -> case stepTarget sig e0 st' of
-            IsExpr e' -> IsExpr (ECast e' co)
-    SCastLam _ -> case e of ECast v co -> IsExpr (ECastR v (RCoSub co))
+            Is e' -> Is (ECast e' co)
+    SCastLam _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SPush eq -> case e of
         ECast (ECon d j _ ord xs kos es) co -> case coRightTarget (coRight sig co) eq of
-            IsTys ts2 -> IsExpr (ECon d j ts2 ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
-    SCastNomR _ -> case e of ECast (ECastR v rco) co -> IsExpr (ECastR v (RCoTrans rco (RCoSub co)))
+            Is ts2 -> Is (ECon d j ts2 ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
+    SCastNomR _ -> case e of ECast (ECastR v rco) co -> Is (ECastR v (RCoTrans rco (RCoSub co)))
     SCastRCong st' -> case e of
         ECastR e0 rco -> case stepTarget sig e0 st' of
-            IsExpr e' -> IsExpr (ECastR e' rco)
-    SCastRTrans _ -> case e of ECastR (ECastR v r1) r2 -> IsExpr (ECastR v (RCoTrans r1 r2))
+            Is e' -> Is (ECastR e' rco)
+    SCastRTrans _ -> case e of ECastR (ECastR v r1) r2 -> Is (ECastR v (RCoTrans r1 r2))
     SPushRCon eq -> case e of
         ECastR (ECon d j _ ord xs kos es) rco -> case coRightTarget (rcoRight sig rco) eq of
-            IsTys ts2 -> IsExpr (ECon d j ts2 ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+            Is ts2 -> Is (ECon d j ts2 ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
     SPushRApp -> case e of
-        EApp (ECastR v rco) arg -> IsExpr (ECastR (EApp v (ECastR arg (RCoSym (RCoDom rco)))) (RCoCod rco))
+        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoDom rco)))) (RCoCod rco))
     SPushRAppR -> case e of
-        EApp (ECastR v rco) arg -> IsExpr (ECastR (EApp v (ECastR arg (RCoSym (RCoPiDom rco)))) (RCoInstR rco arg))
+        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoPiDom rco)))) (RCoInstR rco arg))
     SPushRTApp -> case e of
-        ETApp (ECastR v rco) t -> IsExpr (ECastR (ETApp v t) (RCoInst rco t))
+        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v t) (RCoInst rco t))
     SPushRCoApp -> case e of
-        ECoApp (ECastR v rco) co -> IsExpr (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
+        ECoApp (ECastR v rco) co -> Is (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
     SCaseScrut st' -> case e of
         ECase e0 r alts -> case stepTarget sig e0 st' of
-            IsExpr e' -> IsExpr (ECase e' r alts)
+            Is e' -> Is (ECase e' r alts)
     SCase la -> case e of
         ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts la of
-            Got alt Refl -> IsExpr (applyOrd ord alt xs kos es)
+            Is alt -> Is (applyOrd ord alt xs kos es)
     SCaseRScrut st' -> case e of
         ECaseR i e0 co r alts -> case stepTarget sig e0 st' of
-            IsExpr e' -> IsExpr (ECaseR i e' (CoTrans co (CoStep e0 e')) r alts)
+            Is e' -> Is (ECaseR i e' (CoTrans co (CoStep e0 e')) r alts)
     SCaseR la -> case e of
         ECaseR _ (ECon _ _ [] ord [] [] es) co _ alts -> case lookupVal alts la of
-            Got alt Refl -> IsExpr (ECoApp (applyOrd ord alt [] [] es) co)
-    SLet -> case e of ELet _ e0 b -> IsExpr (substE Zero (termRepl e0) b)
-    SFix -> case e of EFix a e0 -> IsExpr (substE Zero (termRepl (EFix a e0)) e0)
+            Is alt -> Is (ECoApp (applyOrd ord alt [] [] es) co)
+    SLet -> case e of ELet _ e0 b -> Is (substE Zero (termRepl e0) b)
+    SFix -> case e of EFix a e0 -> Is (substE Zero (termRepl (EFix a e0)) e0)
 
 -- | Recover the retained argument list from @m :~: Just (TCon d ts)@.
-coRightTarget :: forall d ts. foreach (m :: Maybe Ty) -> m :~: Just (TCon d ts) -> IsTys ts
-coRightTarget (Just (TCon _ ts')) Refl = IsTys ts'
+coRightTarget :: forall d ts. foreach (m :: Maybe Ty) -> m :~: Just (TCon d ts) -> Is ts
+coRightTarget (Just (TCon _ ts')) Refl = Is ts'
 
 -- | Multi-step simulation: a typed reduction sequence erases to a runtime reduction sequence.
 eraseSteps ::
@@ -733,7 +733,7 @@ eraseSteps ::
     RStepsTo (eraseTerm e) (eraseTerm e')
 eraseSteps _ _ _ _ StepsRefl = RStepsRefl
 eraseSteps sig ws e de (StepsCons st rest) = case stepTarget sig e st of
-    IsExpr e1 -> case preserve sig ws e de st of
+    Is e1 -> case preserve sig ws e de st of
         de1 -> case eraseStep e de st of
             SimZero Refl -> eraseSteps sig ws e1 de1 rest
             SimOne rs -> RStepsCons rs (eraseSteps sig ws e1 de1 rest)

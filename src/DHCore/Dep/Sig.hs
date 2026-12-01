@@ -32,7 +32,9 @@ module DHCore.Dep.Sig (
     composeRole (..),
     rolesOf (..),
     snocRole (..),
-    IsNat (..),
+    Is (..),
+    Is2 (..),
+    lookupVal (..),
 ) where
 
 import DHCore.Dep.Syntax
@@ -190,10 +192,21 @@ data Lookup xs i x where
     Here :: Lookup (x : xs) Zero x
     There :: Lookup xs i x -> Lookup (y : xs) (Succ i) x
 
--- | A retained copy of an erased number.
-type IsNat :: Nat -> Type
-data IsNat n where
-    IsNat :: foreach (m :: Nat) -> IsNat m
+-- | A retained copy of an erased value of any type.
+type Is :: forall a. a -> Type
+data Is x where
+    Is :: foreach (y :: a) -> Is y
+
+-- | A retained copy of two erased values.
+type Is2 :: forall a b. a -> b -> Type
+data Is2 x y where
+    Is2 :: foreach (u :: a) (v :: b) -> Is2 u v
+
+-- | The element at a position of a list, as a retained value.
+lookupVal :: forall a i (x :: a). foreach (xs :: List a) -> Lookup xs i x -> Is x
+lookupVal (y : _) Here = Is y
+lookupVal (_ : ys) (There l) = lookupVal ys l
+lookupVal [] l = case l of {}
 
 -- | A position of a list holds at most one element.
 lookupUnique :: Lookup xs i x -> Lookup xs i y -> x :~: y
