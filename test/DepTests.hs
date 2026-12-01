@@ -9,6 +9,8 @@ module DepTests (depTests) where
 import DHCore.Dep.Check (Checked (..), RCoChecked (..), checkClosed, checkRCoClosed, flagsOf, wfSig)
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
+import DHCore.Dep.EraseThm (RStepsTo (..), eraseSteps, eraseTerm, evalRTerm)
+import DHCore.Dep.Force (derivSize, rcoSize, wfSigSize)
 import DHCore.Dep.Par (Join (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
@@ -585,10 +587,10 @@ runSigTest (SigTest name sig e expected) = do
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "untypable" show actual)
     pure ok
 
--- | The type that the kernel gives a closed expression in a signature.
+-- | The type that the kernel gives a closed expression in a signature (forcing derivations).
 kernelType :: Sig -> Expr -> Maybe Ty
 kernelType sig e = case checkClosed sig e of
-    Just (Checked _ a _) -> Just a
+    Just (Checked ws a d) -> wfSigSize ws `seq` derivSize d `seq` Just a
     Nothing -> Nothing
 
 runTyTest :: TyTest -> IO Bool
@@ -667,13 +669,28 @@ traceLength :: StepsTo sig e e' -> Int
 traceLength StepsRefl = 0
 traceLength (StepsCons _ ss) = 1 + traceLength ss
 
--- | Type check and evaluate a closed expression to a value.
-evalClosed :: Sig -> Expr -> Either String (Expr, Ty, Int)
+-- | The number of steps in an erased runtime reduction trace.
+rTraceLength :: RStepsTo r r' -> Int
+rTraceLength RStepsRefl = 0
+rTraceLength (RStepsCons _ ss) = 1 + rTraceLength ss
+
+{- | Type check and evaluate a closed expression to a value, forcing its
+derivations and verifying multi-step type erasure ('eraseSteps' and 'evalRTerm').
+-}
+evalClosed :: Sig -> Expr -> Either String (Expr, Ty, Int, Int)
 evalClosed sig e = case checkClosed sig e of
     Nothing -> Left "untypable"
-    Just (Checked ws a d) -> case eval sig ws n100 e d of
-        OutOfFuel _ ss _ -> Left ("out of fuel after " ++ show (traceLength ss) ++ " steps")
-        Evaluated v ss _ _ -> Right (v, a, traceLength ss)
+    Just (Checked ws a d) ->
+        wfSigSize ws `seq` derivSize d `seq` case eval sig ws n100 e d of
+            OutOfFuel _ ss _ -> Left ("out of fuel after " ++ show (traceLength ss) ++ " steps")
+            Evaluated v ss _ dv ->
+                derivSize dv `seq`
+                    let rss = eraseSteps sig ws e d ss
+                        rsteps = rTraceLength rss
+                     in case evalRTerm n100 (eraseTerm e) of
+                            Just rv | rv == eraseTerm v -> rsteps `seq` Right (v, a, traceLength ss, rsteps)
+                            Just rv -> Left ("erased evaluator mismatch: got " ++ show rv ++ ", expected " ++ show (eraseTerm v))
+                            Nothing -> Left "erased evaluator out of fuel"
   where
     n100 = iterate Succ Zero !! 100
 
@@ -681,8 +698,26 @@ runEvalTest :: EvalTest -> IO Bool
 runEvalTest (EvalTest name e expected) = do
     let (ok, shown) = case evalClosed sigTag e of
             Left err -> (False, err)
-            Right (v, a, steps) ->
-                (v == expected, show v ++ " : " ++ show a ++ " after " ++ show steps ++ " steps")
+            Right (v, a, steps, rsteps) ->
+                (v == expected, show v ++ " : " ++ show a ++ " after " ++ show steps ++ " steps (" ++ show rsteps ++ " erased)")
+    putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ shown)
+    pure ok
+
+-- | Check that cast-only reductions erase to zero runtime steps.
+eraseZeroTests :: [(String, Expr)]
+eraseZeroTests =
+    [ ("newtype wrap/unwrap erases to 0 steps", unAgeE (mkAgeE zeroE))
+    , ("phantom cast Tag Z -> Tag (S Z) erases to 0 steps", ECastR (mkTag proZ trueE) (RCoCon n2 [RAPhant proZ (proS proZ)]))
+    , ("coerced Vec Age -> Vec Nat erases to 0 steps", oneAgeToNatE)
+    , ("nominal cast around newtype value erases to 0 steps", ECast (mkAgeE zeroE) (CoRefl ageTy))
+    ]
+
+runEraseZeroTest :: (String, Expr) -> IO Bool
+runEraseZeroTest (name, e) = do
+    let (ok, shown) = case evalClosed sigTag e of
+            Left err -> (False, err)
+            Right (_, _, steps, rsteps) ->
+                (steps > 0 && rsteps == 0, show steps ++ " typed steps -> " ++ show rsteps ++ " erased steps")
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ shown)
     pure ok
 
@@ -846,8 +881,9 @@ rcoTests =
 runRCoTest :: RCoTest -> IO Bool
 runRCoTest (RCoTest name rco expected) = do
     let actual = case checkRCoClosed sigTag rco of
-            Just (RCoChecked _ rt lr t1 t2 d) -> case completeR sigTag rt [] rco lr NCNil d of
-                Join _ _ -> Just (t1, t2)
+            Just (RCoChecked ws rt lr t1 t2 d) ->
+                wfSigSize ws `seq` rcoSize d `seq` case completeR sigTag rt [] rco lr NCNil d of
+                    Join _ _ -> Just (t1, t2)
             Nothing -> Nothing
         ok = actual == expected
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "rejected" show actual)
@@ -861,4 +897,5 @@ depTests = do
     rl <- mapM runRoleTest roleTests
     rc <- mapM runRCoTest rcoTests
     ev <- mapM runEvalTest evalTests
-    pure (ty ++ sg ++ rl ++ rc ++ ev)
+    ez <- mapM runEraseZeroTest eraseZeroTests
+    pure (ty ++ sg ++ rl ++ rc ++ ev ++ ez)

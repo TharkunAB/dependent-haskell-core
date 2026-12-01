@@ -659,11 +659,17 @@ call (`useCall`). At -O1, GHC gives the cast of `tagSucc` as a phantom
 `UnivCo` (`Tag` has a phantom parameter), which is outside the subset until
 slice 5 (roles).
 
-**Future: an erasure theorem.** With relevance in the typing judgment
-(checkpoint 2), an erasure theorem is possible: a well-typed expression
-does not use a type variable at run time, so the erased expression
-evaluates as the expression does (thesis, section 5.11). It is not planned
-for a slice yet.
+**Type erasure theorem (thesis, section 5.11).** **Status: done.**
+With relevance in the typing judgment (checkpoint 2), `DHCore.Dep.EraseThm`
+defines the untyped runtime calculus (`RTerm`), erases all types, coercions,
+nominal casts (`ECast`), and representational/newtype casts (`ECastR`), and
+proves variable irrelevance (`irrelSubst`), single-step and multi-step
+simulation (`eraseStep`, Theorem C.83; `eraseSteps`), expression redexes
+(`rStepNotValue`, Lemma C.84), and that types do not prevent evaluation
+(`typesDoNotBlock`, Theorem C.86). `DHCore.Dep.Force` forces second-kernel
+derivations (`derivSize`, `wfSigSize`, `rcoSize`) and provides `accepts`
+for compile-time checks (`test/DepStatic.hs`, `test/CompileTime.hs`,
+`test/negative-ct/NegDepAcceptsWrong.hs`).
 
 **Future: more congruences.** `Co_Case` (a congruence for matches) and
 general lifting through an expression context are strict extensions of

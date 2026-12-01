@@ -579,6 +579,23 @@ Two metatheory choices improve on the initial sketch:
   `WithRoles` via `inferLeastRoles` for closed expression and coercion
   checking) so signatures need no role table before well-formedness.
 
+### Type erasure with value type lambdas (thesis 5.11)
+
+In Pico (Eisenberg's thesis, section 5.11), irrelevant lambdas step under
+their binder, so Figure 5.19 erases irrelevant abstractions completely and
+retains coercion abstractions as 0-bit markers (`λ•. e` and `e •`). The
+second kernel keeps `ETLam` as a value (`VTLam`), matching lazy GHC Core
+type abstractions. `DHCore.Dep.EraseThm` therefore erases `ETLam`/`ETApp`
+to 0-bit markers `RBox`/`RUnbox` with no type payload (the same treatment
+as `ECoLam`/`ECoApp` -> `RCoLam`/`RCoApp`), while erasing all types, type
+arguments, coercions, nominal casts (`ECast`), and representational casts
+(`ECastR`) completely. Every cast and push rule erases to zero runtime
+steps (`SimZero`), `irrelSubst` proves that well-typed expressions do not
+depend on erased `EType` or `ECoer` binders at run time, `eraseStep` /
+`eraseSteps` prove simulation (Theorem C.83), `rStepNotValue` proves
+expression redexes (Lemma C.84), and `typesDoNotBlock` proves that types do
+not prevent evaluation (Theorem C.86).
+
 ## Compiler limitations and bugs
 
 `repros/check-repros.sh` runs every repro and reports whether it still

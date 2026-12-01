@@ -5,8 +5,8 @@
 This tree builds, and `scripts/check.sh` is green on the current compiler
 of the fork (`79e8d2325e`, `_build/current`). The last green results are:
 
-- 182/182 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
-- the compile-time checks;
+- 186/186 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
+- the compile-time checks (`test/Static.hs`, `test/DepStatic.hs`, and `test/CompileTime.hs` for both kernels);
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
 - the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (51/51 at -O0, 50/50 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`) and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
 - the negative controls.
@@ -109,12 +109,23 @@ second judgment", records the decision and the thesis citations.
   (0 skipped, 14 mutated rejected). Added `importer/examples/DepNewtype.hs`
   (51/51 at `-O0`, 50/50 at `-O1` and `-O2`, 39 mutated rejected) and wired
   it into `scripts/check.sh`.
+- **Type erasure theorem (thesis 5.11), derivation forcing, and compile-time
+  checks (done):** added `src/DHCore/Dep/EraseThm.hs` (proving `irrelSubst`,
+  `eraseStep` / Theorem C.83, `eraseSteps`, `rStepNotValue` / Lemma C.84,
+  and `typesDoNotBlock` / Theorem C.86, with `evalRTerm` showing zero
+  runtime steps for all nominal/representational casts and newtype
+  wrap/unwrap), `src/DHCore/Dep/Force.hs` (`derivSize`, `wfSigSize`,
+  `rcoSize`, `accepts`), `test/DepStatic.hs`, second-kernel checks in
+  `test/CompileTime.hs`, and `test/negative-ct/NegDepAcceptsWrong.hs`
+  (186/186 tests passing at `-O0` and `-O2`, 0 `TyVarTrap` hits).
 - **Next:** the remaining items in `PLAN.md`:
-  - **Switching to scope-indexed syntax** (`PLAN.md`, end): all
-    prerequisites (`PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`)
-    are met on the current compiler (`79e8d2325e`).
-  - **Strict extensions** (`PLAN.md` & `INSTRUCTIONS.md`): erasure theorem
-    (thesis 5.11), `ExistsTy`, matchability flags, `Co_Case`, and literals.
+  - **Switching to scope-indexed syntax** (`PLAN.md`, end): starting with
+    the first kernel (`DHCore.*`), whose prerequisites
+    (`PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`) are met on
+    the current compiler (`79e8d2325e`).
+  - **Strict extensions** (`PLAN.md` & `FINDINGS.md` QUESTION): `ExistsTy`,
+    matchability flags, `Co_Case`, literals, and whether to also switch
+    `DHCore.Dep.*` to scope-indexed syntax after `DHCore.*`.
 
 ## How to run
 

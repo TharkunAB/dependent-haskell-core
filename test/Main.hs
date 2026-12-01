@@ -11,6 +11,7 @@ import DHCore.Run (EvalResult (..), eval)
 import DHCore.Type (Ty (..))
 import DHCore.Typing (Sig)
 import Data.Nat.Dependent (natToInt)
+import DepStatic ()
 import DepTests (depTests)
 import Examples
 import Static ()

@@ -35,6 +35,7 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Retained constructor fields and interleaved constructor telescopes | done (`importer/examples/DepTele.hs`, including `Sigma`, `IxR`, and `BeforeR`) |
 | Opaque calls of retained function variables (`TermAppTy`, `TermAppCo`) | done (`importer/examples/DepLazy.hs`: `useF`, `congF`, `congF2`, `congF2b`) |
 | Newtypes, roles, representational coercions, and phantom `UnivCo` | done (least-role inference, fuel-free parallel unfolding, `ECastR` push rules, type safety; `importer/examples/DepNewtype.hs` -O0 to -O2 and `DepPlus.hs -O1` 17/17) |
+| Type erasure theorem (thesis 5.11), derivation forcing, and second-kernel compile-time checks | done (`DHCore.Dep.EraseThm`, `DHCore.Dep.Force`, `test/DepStatic.hs`, `test/CompileTime.hs`) |
 | Literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
 
 ## Design
@@ -108,9 +109,11 @@ and lemmas of the thesis that each part follows.
 
 The totality caveat below applies to the second kernel too. Its checker
 returns `Just` only after the checks of all premises returned `Just`, and
-builds the derivation from their results, but its tests do not force the
-derivations as the tests of the first kernel do. The second kernel has no
-compile-time tests yet (as `test/Static.hs` for the first kernel).
+builds the derivation from their results. The tests force every derivation
+with `DHCore.Dep.Force` (`wfSigSize`, `derivSize`, `rcoSize`), verify
+multi-step type erasure (`DHCore.Dep.EraseThm.eraseSteps` and `evalRTerm`),
+and include compile-time checks (`test/DepStatic.hs`, `test/CompileTime.hs`,
+`test/negative-ct/NegDepAcceptsWrong.hs`).
 
 The typing and reduction rules use term functions in their indices: the
 rule for type application gives the type `instTy b t`, and the beta rule
