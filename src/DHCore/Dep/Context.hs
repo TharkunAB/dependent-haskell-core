@@ -45,6 +45,7 @@ module DHCore.Dep.Context (
     coEndsArgs (..),
     rcoEnds (..),
     rcoArgsEnds (..),
+    eqSlotLookup (..),
     fieldVal (..),
     IsTys2 (..),
     arrDom (..),
@@ -52,6 +53,8 @@ module DHCore.Dep.Context (
     piDom (..),
     piBody (..),
     allBody (..),
+    coArrL (..),
+    coArrR (..),
     coArrBody (..),
     conArgs (..),
     proArgs (..),
@@ -74,9 +77,9 @@ module DHCore.Dep.Context (
 ) where
 
 import DHCore.Arith (Le (..))
-import DHCore.Dep.Ends (pushEsOrd (..))
+import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..))
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Sig (appendKinds, conSlots, envTys (..), slotOrder (..))
+import DHCore.Dep.Sig (appendKinds, conSlots, envTys (..), slotOrder (..), slotsTys (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (shiftVar)
@@ -402,6 +405,8 @@ typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df)
     IsTy b -> IsTy (instCo b co)
 typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of
     IsTy2 _ t2 -> IsTy t2
+typeOfD sig g (ECastR _ rco) (TyCastR _ r _) = case rcoEnds sig g rco r of
+    IsTy2 _ t2 -> IsTy t2
 typeOfD _ _ (ECon d _ ts _ _ _ _) TyCon{} = IsTy (TCon d ts)
 typeOfD _ _ (ECase _ r _) TyCase{} = IsTy r
 typeOfD _ _ (ECaseR _ _ _ r _) TyCaseR{} = IsTy r
@@ -410,6 +415,15 @@ typeOfD sig g (ELet a _ b) (TyLet _ _ db _) = case typeOfD sig (ETerm a : g) b d
 typeOfD _ _ (EFix a _) TyFix{} = IsTy a
 typeOfD _ _ (EAbsurd r _) TyAbsurd{} = IsTy r
 typeOfD _ _ (ETy _) d = case d of {}
+
+-- | An equation slot position is a slot-type lookup.
+eqSlotLookup :: EqSlotAt slots k f -> Lookup (slotsTys slots) k f
+eqSlotLookup EqSlotL = Here
+eqSlotLookup EqSlotR = There Here
+eqSlotLookup (EqSlotSkipEx e) = eqSlotLookup e
+eqSlotLookup (EqSlotSkipEq e) = There (There (eqSlotLookup e))
+eqSlotLookup (EqSlotSkipField e) = There (eqSlotLookup e)
+eqSlotLookup (EqSlotSkipFieldR e) = There (eqSlotLookup e)
 
 -- | The two types of a coercion, from its derivation.
 coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> IsTy2 t1 t2
@@ -451,6 +465,26 @@ coEnds sig g (CoField j _ xs kos es co) (CField c ld lc lf _ _) = case coEnds si
                                     IsTy2
                                         (substParams (appendTys ts1 (envTys slots xs es)) f)
                                         (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
+coEnds sig g (CoFieldR j _ xs kos es rco) (CFieldR r ld lc eqs _ _ _ _) = case rcoEnds sig g rco r of
+    IsTy2 u1 u2 -> case conArgs (IsTy u1) of
+        IsTys ts1 Refl -> case conArgs (IsTy u2) of
+            IsTys ts2 Refl -> case fieldVal sig ld lc (eqSlotLookup eqs) of
+                IsTy f -> case lookupVal sig ld of
+                    Got decl Refl -> case decl of
+                        MkDecl _ cs' -> case lookupVal cs' lc of
+                            Got con Refl -> case con of
+                                MkCon slots ->
+                                    IsTy2
+                                        (substParams (appendTys ts1 (envTys slots xs es)) f)
+                                        (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
+coEnds sig g (CoCoArrL rco) (CCoArrL r _ _) = case rcoEnds sig g rco r of
+    IsTy2 u1 u2 -> case coArrL (IsTy u1) of
+        IsTy t1 -> case coArrL (IsTy u2) of
+            IsTy t2 -> IsTy2 t1 t2
+coEnds sig g (CoCoArrR rco) (CCoArrR r _ _) = case rcoEnds sig g rco r of
+    IsTy2 u1 u2 -> case coArrR (IsTy u1) of
+        IsTy t1 -> case coArrR (IsTy u2) of
+            IsTy t2 -> IsTy2 t1 t2
 
 -- | A retained copy of two erased lists of types.
 type IsTys2 :: List Ty -> List Ty -> Type
@@ -501,6 +535,29 @@ rcoEnds sig g (RCoPiDom r) (RCPiDom d) = case rcoEnds sig g r d of
     IsTy2 u1 u2 -> case piDom (IsTy u1) of
         IsTy a1 -> case piDom (IsTy u2) of
             IsTy a2 -> IsTy2 a1 a2
+rcoEnds sig g (RCoInstR r e) (RCInstR d _) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case piBody (IsTy u1) of
+        IsTy b1 -> case piBody (IsTy u2) of
+            IsTy b2 -> IsTy2 (instTm b1 (ECastR e (RCoSym (RCoPiDom r)))) (instTm b2 e)
+rcoEnds sig g (RCoCoInst r co) (RCCoInst d _) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case coArrBody (IsTy u1) of
+        IsTy b1 -> case coArrBody (IsTy u2) of
+            IsTy b2 ->
+                IsTy2
+                    (instCo b1 (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r)))))
+                    (instCo b2 co)
+rcoEnds sig g (RCoField j _ xs kos es r) (RCField d ld lc lf _ _) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case conArgs (IsTy u1) of
+        IsTys ts1 Refl -> case conArgs (IsTy u2) of
+            IsTys ts2 Refl -> case fieldVal sig ld lc lf of
+                IsTy f -> case lookupVal sig ld of
+                    Got decl Refl -> case decl of
+                        MkDecl _ cs' -> case lookupVal cs' lc of
+                            Got con Refl -> case con of
+                                MkCon slots ->
+                                    IsTy2
+                                        (substParams (appendTys ts1 (envTys slots xs es)) f)
+                                        (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es))) f)
 
 -- | 'rcoEnds' on the arguments of 'RCoCon'.
 rcoArgsEnds :: foreach (sig :: Sig) (g :: List Entry) (rargs :: List RArg) -> RCoArgs sig g rargs rs ts1 ts2 -> IsTys2 ts1 ts2
@@ -586,6 +643,30 @@ allBody (IsTy t) = case t of
     TCon d us -> case (Refl :: TAll k b :~: TCon d us) of {}
     TPro d i us -> case (Refl :: TAll k b :~: TPro d i us) of {}
     TTm e -> case (Refl :: TAll k b :~: TTm e) of {}
+
+-- | The left index type of a coercion function type, as a retained value.
+coArrL :: forall t1 t2 b. IsTy (TCoArr t1 t2 b) -> IsTy t1
+coArrL (IsTy t) = case t of
+    TCoArr t1' _ _ -> IsTy t1'
+    TVar x -> case (Refl :: TCoArr t1 t2 b :~: TVar x) of {}
+    TArr u v -> case (Refl :: TCoArr t1 t2 b :~: TArr u v) of {}
+    TAll k u -> case (Refl :: TCoArr t1 t2 b :~: TAll k u) of {}
+    TPi u v -> case (Refl :: TCoArr t1 t2 b :~: TPi u v) of {}
+    TCon d us -> case (Refl :: TCoArr t1 t2 b :~: TCon d us) of {}
+    TPro d i us -> case (Refl :: TCoArr t1 t2 b :~: TPro d i us) of {}
+    TTm e -> case (Refl :: TCoArr t1 t2 b :~: TTm e) of {}
+
+-- | The right index type of a coercion function type, as a retained value.
+coArrR :: forall t1 t2 b. IsTy (TCoArr t1 t2 b) -> IsTy t2
+coArrR (IsTy t) = case t of
+    TCoArr _ t2' _ -> IsTy t2'
+    TVar x -> case (Refl :: TCoArr t1 t2 b :~: TVar x) of {}
+    TArr u v -> case (Refl :: TCoArr t1 t2 b :~: TArr u v) of {}
+    TAll k u -> case (Refl :: TCoArr t1 t2 b :~: TAll k u) of {}
+    TPi u v -> case (Refl :: TCoArr t1 t2 b :~: TPi u v) of {}
+    TCon d us -> case (Refl :: TCoArr t1 t2 b :~: TCon d us) of {}
+    TPro d i us -> case (Refl :: TCoArr t1 t2 b :~: TPro d i us) of {}
+    TTm e -> case (Refl :: TCoArr t1 t2 b :~: TTm e) of {}
 
 -- | The body of a coercion function type, as a retained value.
 coArrBody :: forall t1 t2 b. IsTy (TCoArr t1 t2 b) -> IsTy b

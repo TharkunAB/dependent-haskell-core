@@ -10,10 +10,15 @@ See Note [Reduction with expressions in types].
 module DHCore.Dep.Step (
     Value (..),
     LamValue (..),
+    CastRValue (..),
     pushKos (..),
     pushEs (..),
     pushKosOrd (..),
     pushEsOrd (..),
+    pushKosR (..),
+    pushEsR (..),
+    pushKosOrdR (..),
+    pushEsOrdR (..),
     applySlots (..),
     applyOrd (..),
     Step (..),
@@ -23,8 +28,10 @@ module DHCore.Dep.Step (
 ) where
 
 import DHCore.Dep.Ends
+import DHCore.Dep.Fresh (Neq (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
+import DHCore.Typing (Lt (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -38,30 +45,30 @@ The reduction is call by name, as in Pico (Eisenberg's thesis, section
 index datatype type can occur in a type.
 
 A cast does not step to its body in general, because a coercion that
-contains 'CoStep' relates two different types. The cast steps are:
+contains 'CoStep' relates two different types. The nominal cast steps are:
 
   * 'SCastCong': the body steps;
-  * 'SCastLam': the body is a lambda value. A closed coercion from a
-    function type relates equal types (consistency), so the cast can go;
+  * 'SCastLam': the body is a lambda value. A closed nominal coercion from
+    a function type relates equal types (consistency), so the cast can go;
+  * 'SCastNomR': the body is a representational-cast value. The nominal
+    cast collapses into the representational cast via 'RCoSub';
   * 'SPush': the body is a constructor. The cast moves into the fields
     and the equation coercions ('CoField'), as in the rule @S_KPush@ of
     Pico (section 5.9). The target type arguments come from the coercion
     ('coRight'). See Note [The push into a GADT constructor].
+
+Representational casts ('ECastR') keep a value on lambdas ('CRVLam') and
+on constructors whose target type is a different type constructor (a
+newtype, 'CRVNew'). Nested representational casts compose ('SCastRTrans'),
+a cast of a constructor targeting the same datatype pushes into its slots
+('SPushRCon'), and elimination of a cast lambda pushes the cast through
+the application ('SPushRApp', 'SPushRAppR', 'SPushRTApp', 'SPushRCoApp').
 
 A match on a cast scrutinee steps the scrutinee first, so the push rule
 also covers @S_KPush@ for matches. A retained match keeps the index of its
 alternatives and extends its coercion with 'CoStep' when its scrutinee
 steps ('SCaseRScrut'); see Note [Retained matches] in "DHCore.Dep.Typing".
 -}
-
--- | Closed values.
-type Value :: Expr -> Type
-data Value e where
-    VLam :: Value (ELam a b)
-    VLamR :: Value (ELamR a b)
-    VTLam :: Value (ETLam k b)
-    VCoLam :: Value (ECoLam t1 t2 b)
-    VCon :: Value (ECon d i ts ord xs kos es)
 
 -- | The values at function types.
 type LamValue :: Expr -> Type
@@ -70,6 +77,25 @@ data LamValue e where
     LVLamR :: LamValue (ELamR a b)
     LVTLam :: LamValue (ETLam k b)
     LVCoLam :: LamValue (ECoLam t1 t2 b)
+
+-- | A representational cast that is itself a value (does not step).
+type CastRValue :: Sig -> Expr -> RCo -> Type
+data CastRValue sig v rco where
+    CRVLam :: LamValue v -> CastRValue sig v rco
+    CRVNew ::
+        Neq d d' ->
+        rcoRight sig rco :~: Just (TCon d' ts') ->
+        CastRValue sig (ECon d j ts ord xs kos es) rco
+
+-- | Closed values.
+type Value :: Sig -> Expr -> Type
+data Value sig e where
+    VLam :: Value sig (ELam a b)
+    VLamR :: Value sig (ELamR a b)
+    VTLam :: Value sig (ETLam k b)
+    VCoLam :: Value sig (ECoLam t1 t2 b)
+    VCon :: Value sig (ECon d i ts ord xs kos es)
+    VCastR :: CastRValue sig v rco -> Value sig (ECastR v rco)
 
 {- Note [The push into a GADT constructor]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -84,6 +110,11 @@ Pico does (section 5.9, Figure 5.14). The walks 'pushKosOrd' and
 'pushEsOrd' follow the tags @ord@ of the telescope, because @ECon@ gives
 its coercions and fields in two lists. NOTES.md explains why the kernel
 keeps 'CoField' symbolic.
+
+A representational cast @rco : TCon d ts ~R TCon d ts'@ pushes in the same
+way ('pushKosOrdR', 'pushEsOrdR'): equation coercions use nominal
+'CoFieldR' (sound because equation slots demand 'RNom' and have index
+kinds) and fields use representational 'ECastR' with 'RCoField'.
 -}
 
 {- | The equation coercions of a pushed constructor: walk the telescope
@@ -112,6 +143,29 @@ pushEs (SField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k
 pushEs (SField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
 pushEs (SRField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SRField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
+
+-- | The equation coercions of a constructor pushed through a representational cast.
+pushKosR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
+pushKosR [] _ _ _ _ _ _ _ _ = []
+pushKosR (SEx _ : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
+pushKosR (SEq _ : slots) j rco xs k (c : kos) es kos0 es0 =
+    CoTrans (CoSym (CoFieldR j k xs kos0 es0 rco)) (CoTrans c (CoFieldR j (Succ k) xs kos0 es0 rco)) : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
+pushKosR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
+pushKosR (SField _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
+pushKosR (SField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
+pushKosR (SRField _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
+pushKosR (SRField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
+
+-- | The fields of a constructor pushed through a representational cast.
+pushEsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
+pushEsR [] _ _ _ _ _ _ _ _ = []
+pushEsR (SEx _ : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
+pushEsR (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
+pushEsR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
+pushEsR (SField _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
+pushEsR (SField _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs (Succ k) kos [] kos0 es0
+pushEsR (SRField _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
+pushEsR (SRField _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs (Succ k) kos [] kos0 es0
 
 {- | Apply an alternative to the existential types, the equation coercions
 and the fields of a construction, in telescope order.
@@ -149,12 +203,41 @@ data Step sig e e' where
     SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
     SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
     SCastLam :: LamValue v -> Step sig (ECast v co) v
+    SCastNomR :: CastRValue sig v rco -> Step sig (ECast (ECastR v rco) co) (ECastR v (RCoTrans rco (RCoSub co)))
     SPush ::
         coRight sig co :~: Just (TCon d ts') ->
         Step
             sig
             (ECast (ECon d j ts ord xs kos es) co)
             (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
+    SCastRCong :: Step sig e e' -> Step sig (ECastR e rco) (ECastR e' rco)
+    SCastRTrans :: CastRValue sig v r1 -> Step sig (ECastR (ECastR v r1) r2) (ECastR v (RCoTrans r1 r2))
+    SPushRCon ::
+        rcoRight sig rco :~: Just (TCon d ts') ->
+        Step
+            sig
+            (ECastR (ECon d j ts ord xs kos es) rco)
+            (ECon d j ts' ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+    SPushRApp ::
+        Step
+            sig
+            (EApp (ECastR (ELam a b) rco) e)
+            (ECastR (EApp (ELam a b) (ECastR e (RCoSym (RCoDom rco)))) (RCoCod rco))
+    SPushRAppR ::
+        Step
+            sig
+            (EApp (ECastR (ELamR a b) rco) e)
+            (ECastR (EApp (ELamR a b) (ECastR e (RCoSym (RCoPiDom rco)))) (RCoInstR rco e))
+    SPushRTApp ::
+        Step
+            sig
+            (ETApp (ECastR (ETLam k b) rco) t)
+            (ECastR (ETApp (ETLam k b) t) (RCoInst rco t))
+    SPushRCoApp ::
+        Step
+            sig
+            (ECoApp (ECastR (ECoLam t1 t2 b) rco) co)
+            (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
     SCase :: Lookup alts i alt -> Step sig (ECase (ECon d i ts ord xs kos es) r alts) (applyOrd ord alt xs kos es)
     SCaseScrut :: Step sig e e' -> Step sig (ECase e r alts) (ECase e' r alts)
     SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j [] ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
@@ -168,13 +251,29 @@ data StepsTo sig e e' where
     StepsRefl :: StepsTo sig e e
     StepsCons :: Step sig e e1 -> StepsTo sig e1 e2 -> StepsTo sig e e2
 
+-- | Irreflexivity of 'Lt'.
+ltIrrefl :: Lt x x -> a
+ltIrrefl (LtSucc p) = ltIrrefl p
+
+-- | Irreflexivity of 'Neq'.
+neqIrrefl :: Neq x x -> a
+neqIrrefl (NeqLt p) = ltIrrefl p
+neqIrrefl (NeqGt p) = ltIrrefl p
+
 -- | A value does not step.
-valueNoStep :: Value e -> Step sig e e' -> a
+valueNoStep :: Value sig e -> Step sig e e' -> a
 valueNoStep VLam s = case s of {}
 valueNoStep VLamR s = case s of {}
 valueNoStep VTLam s = case s of {}
 valueNoStep VCoLam s = case s of {}
 valueNoStep VCon s = case s of {}
+valueNoStep (VCastR (CRVLam lv)) (SCastRCong s) = lamNoStep lv s
+valueNoStep (VCastR (CRVLam lv)) (SCastRTrans _) = case lv of {}
+valueNoStep (VCastR (CRVLam lv)) (SPushRCon _) = case lv of {}
+valueNoStep (VCastR (CRVNew _ _)) (SCastRCong s) = case s of {}
+valueNoStep (VCastR (CRVNew neq eq1)) (SPushRCon eq2) = case eq1 of
+    Refl -> case eq2 of
+        Refl -> neqIrrefl neq
 
 -- | A lambda value does not step.
 lamNoStep :: LamValue e -> Step sig e e' -> a
@@ -191,28 +290,53 @@ stepUnique (SAppL s) SBeta = valueNoStep VLam s
 stepUnique SBetaR SBetaR = Refl
 stepUnique SBetaR (SAppL s) = valueNoStep VLamR s
 stepUnique (SAppL s) SBetaR = valueNoStep VLamR s
+stepUnique SPushRApp SPushRApp = Refl
+stepUnique SPushRApp (SAppL s) = valueNoStep (VCastR (CRVLam LVLam)) s
+stepUnique (SAppL s) SPushRApp = valueNoStep (VCastR (CRVLam LVLam)) s
+stepUnique SPushRAppR SPushRAppR = Refl
+stepUnique SPushRAppR (SAppL s) = valueNoStep (VCastR (CRVLam LVLamR)) s
+stepUnique (SAppL s) SPushRAppR = valueNoStep (VCastR (CRVLam LVLamR)) s
 stepUnique (SAppL s) (SAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique STBeta STBeta = Refl
 stepUnique STBeta (STAppL s) = valueNoStep VTLam s
 stepUnique (STAppL s) STBeta = valueNoStep VTLam s
+stepUnique SPushRTApp SPushRTApp = Refl
+stepUnique SPushRTApp (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (STAppL s) SPushRTApp = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) (STAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SCoBeta SCoBeta = Refl
 stepUnique SCoBeta (SCoAppL s) = valueNoStep VCoLam s
 stepUnique (SCoAppL s) SCoBeta = valueNoStep VCoLam s
+stepUnique SPushRCoApp SPushRCoApp = Refl
+stepUnique SPushRCoApp (SCoAppL s) = valueNoStep (VCastR (CRVLam LVCoLam)) s
+stepUnique (SCoAppL s) SPushRCoApp = valueNoStep (VCastR (CRVLam LVCoLam)) s
 stepUnique (SCoAppL s) (SCoAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCastCong s) (SCastCong t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCastCong s) (SCastLam v) = lamNoStep v s
 stepUnique (SCastLam v) (SCastCong s) = lamNoStep v s
+stepUnique (SCastCong s) (SCastNomR crv) = valueNoStep (VCastR crv) s
+stepUnique (SCastNomR crv) (SCastCong s) = valueNoStep (VCastR crv) s
 stepUnique (SCastCong s) (SPush _) = valueNoStep VCon s
 stepUnique (SPush _) (SCastCong s) = valueNoStep VCon s
 stepUnique (SCastLam _) (SCastLam _) = Refl
+stepUnique (SCastLam v) (SCastNomR _) = case v of {}
+stepUnique (SCastNomR _) (SCastLam v) = case v of {}
 stepUnique (SCastLam v) (SPush _) = case v of {}
 stepUnique (SPush _) (SCastLam v) = case v of {}
+stepUnique (SCastNomR _) (SCastNomR _) = Refl
 stepUnique (SPush Refl) (SPush Refl) = Refl
+stepUnique (SCastRCong s) (SCastRCong t) = case stepUnique s t of
+    Refl -> Refl
+stepUnique (SCastRCong s) (SCastRTrans crv) = valueNoStep (VCastR crv) s
+stepUnique (SCastRTrans crv) (SCastRCong s) = valueNoStep (VCastR crv) s
+stepUnique (SCastRCong s) (SPushRCon _) = valueNoStep VCon s
+stepUnique (SPushRCon _) (SCastRCong s) = valueNoStep VCon s
+stepUnique (SCastRTrans _) (SCastRTrans _) = Refl
+stepUnique (SPushRCon Refl) (SPushRCon Refl) = Refl
 stepUnique (SCase l) (SCase m) = case lookupUnique l m of
     Refl -> Refl
 stepUnique (SCase _) (SCaseScrut s) = valueNoStep VCon s

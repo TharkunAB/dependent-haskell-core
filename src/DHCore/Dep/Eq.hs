@@ -162,6 +162,25 @@ eqCo (CoCall a0 a1) (CoCall b0 b1) = case eqE a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+eqCo (CoFieldR a0 a1 a2 a3 a4 a5) (CoFieldR b0 b1 b2 b3 b4 b5) = case decEqNat a0 b0 of
+    Yes Refl -> case decEqNat a1 b1 of
+        Yes Refl -> case eqTys a2 b2 of
+            Just Refl -> case eqCos a3 b3 of
+                Just Refl -> case eqEs a4 b4 of
+                    Just Refl -> case eqRCo a5 b5 of
+                        Just Refl -> Just Refl
+                        Nothing -> Nothing
+                    Nothing -> Nothing
+                Nothing -> Nothing
+            Nothing -> Nothing
+        No _ -> Nothing
+    No _ -> Nothing
+eqCo (CoCoArrL a0) (CoCoArrL b0) = case eqRCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqCo (CoCoArrR a0) (CoCoArrR b0) = case eqRCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqCo _ _ = Nothing
 
 -- | 'eqTy' for List Co.
@@ -229,6 +248,29 @@ eqRCo (RCoInst a0 a1) (RCoInst b0 b1) = case eqRCo a0 b0 of
 eqRCo (RCoPiDom a0) (RCoPiDom b0) = case eqRCo a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqRCo (RCoInstR a0 a1) (RCoInstR b0 b1) = case eqRCo a0 b0 of
+    Just Refl -> case eqE a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRCo (RCoCoInst a0 a1) (RCoCoInst b0 b1) = case eqRCo a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRCo (RCoField a0 a1 a2 a3 a4 a5) (RCoField b0 b1 b2 b3 b4 b5) = case decEqNat a0 b0 of
+    Yes Refl -> case decEqNat a1 b1 of
+        Yes Refl -> case eqTys a2 b2 of
+            Just Refl -> case eqCos a3 b3 of
+                Just Refl -> case eqEs a4 b4 of
+                    Just Refl -> case eqRCo a5 b5 of
+                        Just Refl -> Just Refl
+                        Nothing -> Nothing
+                    Nothing -> Nothing
+                Nothing -> Nothing
+            Nothing -> Nothing
+        No _ -> Nothing
+    No _ -> Nothing
 eqRCo _ _ = Nothing
 
 -- | 'eqTy' for RArg.
@@ -300,6 +342,11 @@ eqE (ECoApp a0 a1) (ECoApp b0 b1) = case eqE a0 b0 of
     Nothing -> Nothing
 eqE (ECast a0 a1) (ECast b0 b1) = case eqE a0 b0 of
     Just Refl -> case eqCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ECastR a0 a1) (ECastR b0 b1) = case eqE a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing

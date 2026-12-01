@@ -45,10 +45,16 @@ module DHCore.Dep.StepLemmas (
     substPushEsOrd (..),
     shiftPushKosOrd (..),
     substPushKosOrd (..),
+    shiftPushEsOrdR (..),
+    substPushEsOrdR (..),
+    shiftPushKosOrdR (..),
+    substPushKosOrdR (..),
     applyOrdSlotOrder (..),
     applySlotsFields (..),
     pushKosOrdSlotOrder (..),
     pushEsOrdSlotOrder (..),
+    pushKosOrdRSlotOrder (..),
+    pushEsOrdRSlotOrder (..),
     shiftAppendTys (..),
     substAppendTys (..),
     lookupShiftE (..),
@@ -61,13 +67,20 @@ module DHCore.Dep.StepLemmas (
     substParamsListU (..),
     shiftCoLeft (..),
     shiftCoRight (..),
+    shiftRCoLeft (..),
+    shiftRCoRight (..),
     substCoLeft (..),
     substCoRight (..),
+    substRCoLeft (..),
+    substRCoRight (..),
     stepShift (..),
     AppBeta (..),
     TAppBeta (..),
     CoAppBeta (..),
     CastPush (..),
+    CastNomR (..),
+    CastRTrans (..),
+    CastRPush (..),
     CaseHit (..),
     CaseRHit (..),
     stepSubst (..),
@@ -98,6 +111,7 @@ shiftReflect _ (ETApp _ _) = Refl
 shiftReflect _ (ECoLam _ _ _) = Refl
 shiftReflect _ (ECoApp _ _) = Refl
 shiftReflect _ (ECast _ _) = Refl
+shiftReflect _ (ECastR _ _) = Refl
 shiftReflect _ (ECase _ _ _) = Refl
 shiftReflect _ (ECaseR _ _ _ _ _) = Refl
 shiftReflect _ (ELet _ _ _) = Refl
@@ -151,6 +165,7 @@ substReflect _ _ _ (ETApp _ _) = Refl
 substReflect _ _ _ (ECoLam _ _ _) = Refl
 substReflect _ _ _ (ECoApp _ _) = Refl
 substReflect _ _ _ (ECast _ _) = Refl
+substReflect _ _ _ (ECastR _ _) = Refl
 substReflect _ _ _ (ECase _ _ _) = Refl
 substReflect _ _ _ (ECaseR _ _ _ _ _) = Refl
 substReflect _ _ _ (ELet _ _ _) = Refl
@@ -567,6 +582,70 @@ substPushKosOrd c s (TagTm : ord) j co xs k kos (_ : es) kos0 es0 = case substPu
 substPushKosOrd c s (TagTm : ord) j co xs k kos [] kos0 es0 = case substPushKosOrd c s ord j co xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
+-- | A shift moves into the tagged fields of a representationally pushed constructor.
+shiftPushEsOrdR ::
+    foreach (c :: Nat) (ord :: List SlotTag) (j :: Nat) (rco :: RCo) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    shiftEs c (pushEsOrdR ord j rco xs k kos es kos0 es0) :~: pushEsOrdR ord j (shiftRCo c rco) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es) (shiftCos c kos0) (shiftEs c es0)
+shiftPushEsOrdR _ [] _ _ _ _ _ _ _ _ = Refl
+shiftPushEsOrdR c (TagTy : ord) j rco xs k kos es kos0 es0 = case shiftPushEsOrdR c ord j rco xs k kos es kos0 es0 of
+    Refl -> Refl
+shiftPushEsOrdR c (TagCo : ord) j rco xs k (_ : kos) es kos0 es0 = case shiftPushEsOrdR c ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
+shiftPushEsOrdR c (TagCo : ord) j rco xs k [] es kos0 es0 = case shiftPushEsOrdR c ord j rco xs (Succ (Succ k)) [] es kos0 es0 of
+    Refl -> Refl
+shiftPushEsOrdR c (TagTm : ord) j rco xs k kos (_ : es) kos0 es0 = case shiftPushEsOrdR c ord j rco xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+shiftPushEsOrdR c (TagTm : ord) j rco xs k kos [] kos0 es0 = case shiftPushEsOrdR c ord j rco xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+
+-- | A substitution moves into the tagged fields of a representationally pushed constructor.
+substPushEsOrdR ::
+    foreach (c :: Nat) (s :: Repl) (ord :: List SlotTag) (j :: Nat) (rco :: RCo) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    substEs c s (pushEsOrdR ord j rco xs k kos es kos0 es0) :~: pushEsOrdR ord j (substRCo c s rco) (substTys c s xs) k (substCos c s kos) (substEs c s es) (substCos c s kos0) (substEs c s es0)
+substPushEsOrdR _ _ [] _ _ _ _ _ _ _ _ = Refl
+substPushEsOrdR c s (TagTy : ord) j rco xs k kos es kos0 es0 = case substPushEsOrdR c s ord j rco xs k kos es kos0 es0 of
+    Refl -> Refl
+substPushEsOrdR c s (TagCo : ord) j rco xs k (_ : kos) es kos0 es0 = case substPushEsOrdR c s ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
+substPushEsOrdR c s (TagCo : ord) j rco xs k [] es kos0 es0 = case substPushEsOrdR c s ord j rco xs (Succ (Succ k)) [] es kos0 es0 of
+    Refl -> Refl
+substPushEsOrdR c s (TagTm : ord) j rco xs k kos (_ : es) kos0 es0 = case substPushEsOrdR c s ord j rco xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+substPushEsOrdR c s (TagTm : ord) j rco xs k kos [] kos0 es0 = case substPushEsOrdR c s ord j rco xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+
+-- | A shift moves into the tagged equation coercions of a representationally pushed constructor.
+shiftPushKosOrdR ::
+    foreach (c :: Nat) (ord :: List SlotTag) (j :: Nat) (rco :: RCo) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    shiftCos c (pushKosOrdR ord j rco xs k kos es kos0 es0) :~: pushKosOrdR ord j (shiftRCo c rco) (shiftTys c xs) k (shiftCos c kos) (shiftEs c es) (shiftCos c kos0) (shiftEs c es0)
+shiftPushKosOrdR _ [] _ _ _ _ _ _ _ _ = Refl
+shiftPushKosOrdR c (TagTy : ord) j rco xs k kos es kos0 es0 = case shiftPushKosOrdR c ord j rco xs k kos es kos0 es0 of
+    Refl -> Refl
+shiftPushKosOrdR c (TagCo : ord) j rco xs k (_ : kos) es kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
+shiftPushKosOrdR c (TagCo : ord) j rco xs k [] es kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ (Succ k)) [] es kos0 es0 of
+    Refl -> Refl
+shiftPushKosOrdR c (TagTm : ord) j rco xs k kos (_ : es) kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+shiftPushKosOrdR c (TagTm : ord) j rco xs k kos [] kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+
+-- | A substitution moves into the tagged equation coercions of a representationally pushed constructor.
+substPushKosOrdR ::
+    foreach (c :: Nat) (s :: Repl) (ord :: List SlotTag) (j :: Nat) (rco :: RCo) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    substCos c s (pushKosOrdR ord j rco xs k kos es kos0 es0) :~: pushKosOrdR ord j (substRCo c s rco) (substTys c s xs) k (substCos c s kos) (substEs c s es) (substCos c s kos0) (substEs c s es0)
+substPushKosOrdR _ _ [] _ _ _ _ _ _ _ _ = Refl
+substPushKosOrdR c s (TagTy : ord) j rco xs k kos es kos0 es0 = case substPushKosOrdR c s ord j rco xs k kos es kos0 es0 of
+    Refl -> Refl
+substPushKosOrdR c s (TagCo : ord) j rco xs k (_ : kos) es kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
+substPushKosOrdR c s (TagCo : ord) j rco xs k [] es kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ (Succ k)) [] es kos0 es0 of
+    Refl -> Refl
+substPushKosOrdR c s (TagTm : ord) j rco xs k kos (_ : es) kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+substPushKosOrdR c s (TagTm : ord) j rco xs k kos [] kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+
 -- | The tagged application at the tags of a telescope is its application.
 applyOrdSlotOrder ::
     foreach (slots :: List Slot) (f :: Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
@@ -631,6 +710,44 @@ pushEsOrdSlotOrder (SField _ : slots) j co xs k kos [] kos0 es0 = case pushEsOrd
 pushEsOrdSlotOrder (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = case pushEsOrdSlotOrder slots j co xs (Succ k) kos es kos0 es0 of
     Refl -> Refl
 pushEsOrdSlotOrder (SRField _ : slots) j co xs k kos [] kos0 es0 = case pushEsOrdSlotOrder slots j co xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+
+-- | The tagged representationally pushed coercions at the tags of a telescope are its pushed coercions.
+pushKosOrdRSlotOrder ::
+    foreach (slots :: List Slot) (j :: Nat) (rco :: RCo) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    pushKosOrdR (slotOrder slots) j rco xs k kos es kos0 es0 :~: pushKosR slots j rco xs k kos es kos0 es0
+pushKosOrdRSlotOrder [] _ _ _ _ _ _ _ _ = Refl
+pushKosOrdRSlotOrder (SEx _ : slots) j rco xs k kos es kos0 es0 = pushKosOrdRSlotOrder slots j rco xs k kos es kos0 es0
+pushKosOrdRSlotOrder (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
+pushKosOrdRSlotOrder (SEq _ : slots) j rco xs k [] es kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ (Succ k)) [] es kos0 es0 of
+    Refl -> Refl
+pushKosOrdRSlotOrder (SField _ : slots) j rco xs k kos (_ : es) kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+pushKosOrdRSlotOrder (SField _ : slots) j rco xs k kos [] kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+pushKosOrdRSlotOrder (SRField _ : slots) j rco xs k kos (_ : es) kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+pushKosOrdRSlotOrder (SRField _ : slots) j rco xs k kos [] kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+
+-- | The tagged representationally pushed fields at the tags of a telescope are its pushed fields.
+pushEsOrdRSlotOrder ::
+    foreach (slots :: List Slot) (j :: Nat) (rco :: RCo) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    pushEsOrdR (slotOrder slots) j rco xs k kos es kos0 es0 :~: pushEsR slots j rco xs k kos es kos0 es0
+pushEsOrdRSlotOrder [] _ _ _ _ _ _ _ _ = Refl
+pushEsOrdRSlotOrder (SEx _ : slots) j rco xs k kos es kos0 es0 = pushEsOrdRSlotOrder slots j rco xs k kos es kos0 es0
+pushEsOrdRSlotOrder (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ (Succ k)) kos es kos0 es0 of
+    Refl -> Refl
+pushEsOrdRSlotOrder (SEq _ : slots) j rco xs k [] es kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ (Succ k)) [] es kos0 es0 of
+    Refl -> Refl
+pushEsOrdRSlotOrder (SField _ : slots) j rco xs k kos (_ : es) kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+pushEsOrdRSlotOrder (SField _ : slots) j rco xs k kos [] kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ k) kos [] kos0 es0 of
+    Refl -> Refl
+pushEsOrdRSlotOrder (SRField _ : slots) j rco xs k kos (_ : es) kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0 of
+    Refl -> Refl
+pushEsOrdRSlotOrder (SRField _ : slots) j rco xs k kos [] kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A shift moves into an append of types.
@@ -776,6 +893,9 @@ shiftCoLeft _ _ (CoStep _ _) Refl = Refl
 shiftCoLeft sig c (CoNth k co) eq = shiftNthEnd c k (coLeft sig co) (shiftCoLeft sig c co) eq
 shiftCoLeft sig c (CoField j k xs kos es co) eq = shiftFieldEnd sig j k xs es c (coLeft sig co) (shiftCoLeft sig c co) eq
 shiftCoLeft sig c (CoCall f kos) eq = shiftCallEnd f c (coLefts sig kos) (shiftCoLefts sig c kos) eq
+shiftCoLeft sig c (CoFieldR j k xs _ es rco) eq = shiftFieldEnd sig j k xs es c (rcoLeft sig rco) (shiftRCoLeft sig c rco) eq
+shiftCoLeft sig c (CoCoArrL rco) eq = shiftCoArrEndL c (rcoLeft sig rco) (shiftRCoLeft sig c rco) eq
+shiftCoLeft sig c (CoCoArrR rco) eq = shiftCoArrEndR c (rcoLeft sig rco) (shiftRCoLeft sig c rco) eq
 
 -- | See 'shiftCoLeft'.
 shiftCoRight ::
@@ -794,6 +914,413 @@ shiftCoRight _ c (CoStep _ e') Refl = case shiftReflect c e' of
 shiftCoRight sig c (CoNth k co) eq = shiftNthEnd c k (coRight sig co) (shiftCoRight sig c co) eq
 shiftCoRight sig c (CoField j k xs kos es co) eq = shiftFieldEndR sig j k co xs kos es c (coRight sig co) (shiftCoRight sig c co) eq
 shiftCoRight sig c (CoCall f kos) eq = shiftCallEnd f c (coRights sig kos) (shiftCoRights sig c kos) eq
+shiftCoRight sig c (CoFieldR j k xs kos es rco) eq = shiftFieldEndRR sig j k rco xs kos es c (rcoRight sig rco) (shiftRCoRight sig c rco) eq
+shiftCoRight sig c (CoCoArrL rco) eq = shiftCoArrEndL c (rcoRight sig rco) (shiftRCoRight sig c rco) eq
+shiftCoRight sig c (CoCoArrR rco) eq = shiftCoArrEndR c (rcoRight sig rco) (shiftRCoRight sig c rco) eq
+
+-- | A shift moves into the left type of a representational coercion.
+shiftRCoLeft ::
+    forall t.
+    foreach (sig :: Sig) (c :: Nat) (rco :: RCo) ->
+    rcoLeft sig rco :~: Just t ->
+    rcoLeft sig (shiftRCo c rco) :~: Just (shiftTy c t)
+shiftRCoLeft _ _ (RCoRefl _) Refl = Refl
+shiftRCoLeft sig c (RCoSym r) eq = shiftRCoRight sig c r eq
+shiftRCoLeft sig c (RCoTrans r1 _) eq = shiftRCoLeft sig c r1 eq
+shiftRCoLeft sig c (RCoSub co) eq = shiftCoLeft sig c co eq
+shiftRCoLeft _ _ (RCoNew _ _) Refl = Refl
+shiftRCoLeft sig c (RCoArr r1 r2) eq = shiftArrEnd c (rcoLeft sig r1) (rcoLeft sig r2) (shiftRCoLeft sig c r1) (shiftRCoLeft sig c r2) eq
+shiftRCoLeft sig c (RCoAll k r) eq = shiftAllEnd k c (rcoLeft sig r) (shiftRCoLeft sig (Succ c) r) eq
+shiftRCoLeft sig c (RCoPi a r) eq = shiftPiEnd a c (rcoLeft sig r) (shiftRCoLeft sig (Succ c) r) eq
+shiftRCoLeft sig c (RCoCon d rargs) eq = shiftConEnd d c (rcoArgLefts sig rargs) (shiftRCoArgLefts sig c rargs) eq
+shiftRCoLeft sig c (RCoDom r) eq = shiftDomEnd c (rcoLeft sig r) (shiftRCoLeft sig c r) eq
+shiftRCoLeft sig c (RCoCod r) eq = shiftCodEnd c (rcoLeft sig r) (shiftRCoLeft sig c r) eq
+shiftRCoLeft sig c (RCoInst r t) eq = shiftInstEnd c t (rcoLeft sig r) (shiftRCoLeft sig c r) eq
+shiftRCoLeft sig c (RCoPiDom r) eq = shiftPiDomEnd c (rcoLeft sig r) (shiftRCoLeft sig c r) eq
+shiftRCoLeft sig c (RCoInstR r e) eq = shiftInstRLeftEnd c r e (rcoLeft sig r) (shiftRCoLeft sig c r) eq
+shiftRCoLeft sig c (RCoCoInst r co) eq = shiftCoInstLeftEnd c r co (rcoLeft sig r) (shiftRCoLeft sig c r) eq
+shiftRCoLeft sig c (RCoField j k xs _ es r) eq = shiftFieldEnd sig j k xs es c (rcoLeft sig r) (shiftRCoLeft sig c r) eq
+
+-- | A shift moves into the right type of a representational coercion.
+shiftRCoRight ::
+    forall t.
+    foreach (sig :: Sig) (c :: Nat) (rco :: RCo) ->
+    rcoRight sig rco :~: Just t ->
+    rcoRight sig (shiftRCo c rco) :~: Just (shiftTy c t)
+shiftRCoRight _ _ (RCoRefl _) Refl = Refl
+shiftRCoRight sig c (RCoSym r) eq = shiftRCoLeft sig c r eq
+shiftRCoRight sig c (RCoTrans _ r2) eq = shiftRCoRight sig c r2 eq
+shiftRCoRight sig c (RCoSub co) eq = shiftCoRight sig c co eq
+shiftRCoRight sig c (RCoNew d ts) eq = shiftNewRepDecl c ts (nthMay sig d) eq
+shiftRCoRight sig c (RCoArr r1 r2) eq = shiftArrEnd c (rcoRight sig r1) (rcoRight sig r2) (shiftRCoRight sig c r1) (shiftRCoRight sig c r2) eq
+shiftRCoRight sig c (RCoAll k r) eq = shiftAllEnd k c (rcoRight sig r) (shiftRCoRight sig (Succ c) r) eq
+shiftRCoRight sig c (RCoPi a r) eq = shiftPiEnd a c (rcoRight sig r) (shiftRCoRight sig (Succ c) r) eq
+shiftRCoRight sig c (RCoCon d rargs) eq = shiftConEnd d c (rcoArgRights sig rargs) (shiftRCoArgRights sig c rargs) eq
+shiftRCoRight sig c (RCoDom r) eq = shiftDomEnd c (rcoRight sig r) (shiftRCoRight sig c r) eq
+shiftRCoRight sig c (RCoCod r) eq = shiftCodEnd c (rcoRight sig r) (shiftRCoRight sig c r) eq
+shiftRCoRight sig c (RCoInst r t) eq = shiftInstEnd c t (rcoRight sig r) (shiftRCoRight sig c r) eq
+shiftRCoRight sig c (RCoPiDom r) eq = shiftPiDomEnd c (rcoRight sig r) (shiftRCoRight sig c r) eq
+shiftRCoRight sig c (RCoInstR r e) eq = shiftInstRRightEnd c e (rcoRight sig r) (shiftRCoRight sig c r) eq
+shiftRCoRight sig c (RCoCoInst r co) eq = shiftCoInstRightEnd c co (rcoRight sig r) (shiftRCoRight sig c r) eq
+shiftRCoRight sig c (RCoField j k xs kos es r) eq = shiftFieldEndRR sig j k r xs kos es c (rcoRight sig r) (shiftRCoRight sig c r) eq
+
+-- | 'shiftRCoLeft' on one 'RArg'.
+shiftRCoArgLeft ::
+    forall t.
+    foreach (sig :: Sig) (c :: Nat) (a :: RArg) ->
+    rcoArgLeft sig a :~: Just t ->
+    rcoArgLeft sig (shiftRArg c a) :~: Just (shiftTy c t)
+shiftRCoArgLeft sig c (RANom co) eq = shiftCoLeft sig c co eq
+shiftRCoArgLeft sig c (RARep r) eq = shiftRCoLeft sig c r eq
+shiftRCoArgLeft _ _ (RAPhant _ _) Refl = Refl
+
+-- | 'shiftRCoRight' on one 'RArg'.
+shiftRCoArgRight ::
+    forall t.
+    foreach (sig :: Sig) (c :: Nat) (a :: RArg) ->
+    rcoArgRight sig a :~: Just t ->
+    rcoArgRight sig (shiftRArg c a) :~: Just (shiftTy c t)
+shiftRCoArgRight sig c (RANom co) eq = shiftCoRight sig c co eq
+shiftRCoArgRight sig c (RARep r) eq = shiftRCoRight sig c r eq
+shiftRCoArgRight _ _ (RAPhant _ _) Refl = Refl
+
+-- | 'shiftRCoArgLeft' on a list.
+shiftRCoArgLefts ::
+    forall ts.
+    foreach (sig :: Sig) (c :: Nat) (as :: List RArg) ->
+    rcoArgLefts sig as :~: Just ts ->
+    rcoArgLefts sig (shiftRArgs c as) :~: Just (shiftTys c ts)
+shiftRCoArgLefts _ _ [] Refl = Refl
+shiftRCoArgLefts sig c (a : as) eq =
+    shiftConsEnd c (rcoArgLeft sig a) (rcoArgLefts sig as) (shiftRCoArgLeft sig c a) (shiftRCoArgLefts sig c as) eq
+
+-- | 'shiftRCoArgRight' on a list.
+shiftRCoArgRights ::
+    forall ts.
+    foreach (sig :: Sig) (c :: Nat) (as :: List RArg) ->
+    rcoArgRights sig as :~: Just ts ->
+    rcoArgRights sig (shiftRArgs c as) :~: Just (shiftTys c ts)
+shiftRCoArgRights _ _ [] Refl = Refl
+shiftRCoArgRights sig c (a : as) eq =
+    shiftConsEnd c (rcoArgRight sig a) (rcoArgRights sig as) (shiftRCoArgRight sig c a) (shiftRCoArgRights sig c as) eq
+
+-- | Newtype representation case of 'shiftRCoRight'.
+shiftNewRepDecl ::
+    forall t.
+    foreach (c :: Nat) (ts :: List Ty) (m :: Maybe Decl) ->
+    newRepDecl m ts :~: Just t ->
+    newRepDecl m (shiftTys c ts) :~: Just (shiftTy c t)
+shiftNewRepDecl _ _ Nothing eq = case eq of {}
+shiftNewRepDecl _ _ (Just (MkDecl _ _)) eq = case eq of {}
+shiftNewRepDecl c ts (Just (MkNewDecl _ rep)) Refl = case shiftParamsU c ts rep of
+    Refl -> Refl
+
+-- | Arrow case of the shift lemmas.
+shiftArrEnd ::
+    forall m1' m2' t.
+    foreach (c :: Nat) (m1 :: Maybe Ty) (m2 :: Maybe Ty) ->
+    (forall u. m1 :~: Just u -> m1' :~: Just (shiftTy c u)) ->
+    (forall v. m2 :~: Just v -> m2' :~: Just (shiftTy c v)) ->
+    arrEnd m1 m2 :~: Just t ->
+    arrEnd m1' m2' :~: Just (shiftTy c t)
+shiftArrEnd _ Nothing _ _ _ eq = case eq of {}
+shiftArrEnd _ (Just _) Nothing _ _ eq = case eq of {}
+shiftArrEnd _ (Just _) (Just _) f g Refl = case f Refl of
+    Refl -> case g Refl of
+        Refl -> Refl
+
+-- | Universal case of the shift lemmas.
+shiftAllEnd ::
+    forall m' t.
+    foreach (k :: Kind) (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy (Succ c) u)) ->
+    allEnd k m :~: Just t ->
+    allEnd k m' :~: Just (shiftTy c t)
+shiftAllEnd _ _ Nothing _ eq = case eq of {}
+shiftAllEnd _ _ (Just _) f Refl = case f Refl of
+    Refl -> Refl
+
+-- | Dependent function case of the shift lemmas.
+shiftPiEnd ::
+    forall m' t.
+    foreach (a :: Ty) (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy (Succ c) u)) ->
+    piEnd a m :~: Just t ->
+    piEnd (shiftTy c a) m' :~: Just (shiftTy c t)
+shiftPiEnd _ _ Nothing _ eq = case eq of {}
+shiftPiEnd _ _ (Just _) f Refl = case f Refl of
+    Refl -> Refl
+
+-- | Domain case of the shift lemmas.
+shiftDomEnd ::
+    forall m' t.
+    foreach (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    domEnd m :~: Just t ->
+    domEnd m' :~: Just (shiftTy c t)
+shiftDomEnd _ Nothing _ eq = case eq of {}
+shiftDomEnd c (Just u) f eq = case f Refl of
+    Refl -> shiftDomArg c u eq
+
+-- | See 'shiftDomEnd'.
+shiftDomArg ::
+    forall t.
+    foreach (c :: Nat) (u :: Ty) ->
+    domArg u :~: Just t ->
+    domArg (shiftTy c u) :~: Just (shiftTy c t)
+shiftDomArg _ (TArr _ _) Refl = Refl
+shiftDomArg _ (TVar _) eq = case eq of {}
+shiftDomArg _ (TAll _ _) eq = case eq of {}
+shiftDomArg _ (TPi _ _) eq = case eq of {}
+shiftDomArg _ (TCoArr _ _ _) eq = case eq of {}
+shiftDomArg _ (TCon _ _) eq = case eq of {}
+shiftDomArg _ (TPro _ _ _) eq = case eq of {}
+shiftDomArg _ (TTm _) eq = case eq of {}
+
+-- | Codomain case of the shift lemmas.
+shiftCodEnd ::
+    forall m' t.
+    foreach (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    codEnd m :~: Just t ->
+    codEnd m' :~: Just (shiftTy c t)
+shiftCodEnd _ Nothing _ eq = case eq of {}
+shiftCodEnd c (Just u) f eq = case f Refl of
+    Refl -> shiftCodArg c u eq
+
+-- | See 'shiftCodEnd'.
+shiftCodArg ::
+    forall t.
+    foreach (c :: Nat) (u :: Ty) ->
+    codArg u :~: Just t ->
+    codArg (shiftTy c u) :~: Just (shiftTy c t)
+shiftCodArg _ (TArr _ _) Refl = Refl
+shiftCodArg _ (TVar _) eq = case eq of {}
+shiftCodArg _ (TAll _ _) eq = case eq of {}
+shiftCodArg _ (TPi _ _) eq = case eq of {}
+shiftCodArg _ (TCoArr _ _ _) eq = case eq of {}
+shiftCodArg _ (TCon _ _) eq = case eq of {}
+shiftCodArg _ (TPro _ _ _) eq = case eq of {}
+shiftCodArg _ (TTm _) eq = case eq of {}
+
+-- | Instantiation case of the shift lemmas.
+shiftInstEnd ::
+    forall m' t.
+    foreach (c :: Nat) (arg :: Ty) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    instEnd arg m :~: Just t ->
+    instEnd (shiftTy c arg) m' :~: Just (shiftTy c t)
+shiftInstEnd _ _ Nothing _ eq = case eq of {}
+shiftInstEnd c arg (Just u) f eq = case f Refl of
+    Refl -> shiftInstArg c arg u eq
+
+-- | See 'shiftInstEnd'.
+shiftInstArg ::
+    forall t.
+    foreach (c :: Nat) (arg :: Ty) (u :: Ty) ->
+    instArg arg u :~: Just t ->
+    instArg (shiftTy c arg) (shiftTy c u) :~: Just (shiftTy c t)
+shiftInstArg c arg (TAll _ b) Refl = case shiftInstTy Zero c LeZero (typeRepl arg) b of
+    Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (unreflect arg) of
+        Refl -> case shiftUnreflect c arg of
+            Refl -> Refl
+shiftInstArg _ _ (TVar _) eq = case eq of {}
+shiftInstArg _ _ (TArr _ _) eq = case eq of {}
+shiftInstArg _ _ (TPi _ _) eq = case eq of {}
+shiftInstArg _ _ (TCoArr _ _ _) eq = case eq of {}
+shiftInstArg _ _ (TCon _ _) eq = case eq of {}
+shiftInstArg _ _ (TPro _ _ _) eq = case eq of {}
+shiftInstArg _ _ (TTm _) eq = case eq of {}
+
+-- | Dependent function domain case of the shift lemmas.
+shiftPiDomEnd ::
+    forall m' t.
+    foreach (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    piDomEnd m :~: Just t ->
+    piDomEnd m' :~: Just (shiftTy c t)
+shiftPiDomEnd _ Nothing _ eq = case eq of {}
+shiftPiDomEnd c (Just u) f eq = case f Refl of
+    Refl -> shiftPiDomArg c u eq
+
+-- | See 'shiftPiDomEnd'.
+shiftPiDomArg ::
+    forall t.
+    foreach (c :: Nat) (u :: Ty) ->
+    piDomArg u :~: Just t ->
+    piDomArg (shiftTy c u) :~: Just (shiftTy c t)
+shiftPiDomArg _ (TPi _ _) Refl = Refl
+shiftPiDomArg _ (TVar _) eq = case eq of {}
+shiftPiDomArg _ (TArr _ _) eq = case eq of {}
+shiftPiDomArg _ (TAll _ _) eq = case eq of {}
+shiftPiDomArg _ (TCoArr _ _ _) eq = case eq of {}
+shiftPiDomArg _ (TCon _ _) eq = case eq of {}
+shiftPiDomArg _ (TPro _ _ _) eq = case eq of {}
+shiftPiDomArg _ (TTm _) eq = case eq of {}
+
+-- | Left dependent instantiation case of the shift lemmas.
+shiftInstRLeftEnd ::
+    forall m' t.
+    foreach (c :: Nat) (r :: RCo) (e :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    instRLeftEnd r e m :~: Just t ->
+    instRLeftEnd (shiftRCo c r) (shiftE c e) m' :~: Just (shiftTy c t)
+shiftInstRLeftEnd _ _ _ Nothing _ eq = case eq of {}
+shiftInstRLeftEnd c r e (Just u) f eq = case f Refl of
+    Refl -> shiftInstRLeftArg c r e u eq
+
+-- | See 'shiftInstRLeftEnd'.
+shiftInstRLeftArg ::
+    forall t.
+    foreach (c :: Nat) (r :: RCo) (e :: Expr) (u :: Ty) ->
+    instRLeftArg r e u :~: Just t ->
+    instRLeftArg (shiftRCo c r) (shiftE c e) (shiftTy c u) :~: Just (shiftTy c t)
+shiftInstRLeftArg c r e (TPi _ b) Refl =
+    case shiftInstTy Zero c LeZero (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b of
+        Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (ECastR e (RCoSym (RCoPiDom r))) of
+            Refl -> Refl
+shiftInstRLeftArg _ _ _ (TVar _) eq = case eq of {}
+shiftInstRLeftArg _ _ _ (TArr _ _) eq = case eq of {}
+shiftInstRLeftArg _ _ _ (TAll _ _) eq = case eq of {}
+shiftInstRLeftArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
+shiftInstRLeftArg _ _ _ (TCon _ _) eq = case eq of {}
+shiftInstRLeftArg _ _ _ (TPro _ _ _) eq = case eq of {}
+shiftInstRLeftArg _ _ _ (TTm _) eq = case eq of {}
+
+-- | Right dependent instantiation case of the shift lemmas.
+shiftInstRRightEnd ::
+    forall m' t.
+    foreach (c :: Nat) (e :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    instRRightEnd e m :~: Just t ->
+    instRRightEnd (shiftE c e) m' :~: Just (shiftTy c t)
+shiftInstRRightEnd _ _ Nothing _ eq = case eq of {}
+shiftInstRRightEnd c e (Just u) f eq = case f Refl of
+    Refl -> shiftInstRRightArg c e u eq
+
+-- | See 'shiftInstRRightEnd'.
+shiftInstRRightArg ::
+    forall t.
+    foreach (c :: Nat) (e :: Expr) (u :: Ty) ->
+    instRRightArg e u :~: Just t ->
+    instRRightArg (shiftE c e) (shiftTy c u) :~: Just (shiftTy c t)
+shiftInstRRightArg c e (TPi _ b) Refl = case shiftInstTy Zero c LeZero (termRepl e) b of
+    Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) e of
+        Refl -> Refl
+shiftInstRRightArg _ _ (TVar _) eq = case eq of {}
+shiftInstRRightArg _ _ (TArr _ _) eq = case eq of {}
+shiftInstRRightArg _ _ (TAll _ _) eq = case eq of {}
+shiftInstRRightArg _ _ (TCoArr _ _ _) eq = case eq of {}
+shiftInstRRightArg _ _ (TCon _ _) eq = case eq of {}
+shiftInstRRightArg _ _ (TPro _ _ _) eq = case eq of {}
+shiftInstRRightArg _ _ (TTm _) eq = case eq of {}
+
+-- | Left coercion instantiation case of the shift lemmas.
+shiftCoInstLeftEnd ::
+    forall m' t.
+    foreach (c :: Nat) (r :: RCo) (co :: Co) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    coInstLeftEnd r co m :~: Just t ->
+    coInstLeftEnd (shiftRCo c r) (shiftCo c co) m' :~: Just (shiftTy c t)
+shiftCoInstLeftEnd _ _ _ Nothing _ eq = case eq of {}
+shiftCoInstLeftEnd c r co (Just u) f eq = case f Refl of
+    Refl -> shiftCoInstLeftArg c r co u eq
+
+-- | See 'shiftCoInstLeftEnd'.
+shiftCoInstLeftArg ::
+    forall t.
+    foreach (c :: Nat) (r :: RCo) (co :: Co) (u :: Ty) ->
+    coInstLeftArg r co u :~: Just t ->
+    coInstLeftArg (shiftRCo c r) (shiftCo c co) (shiftTy c u) :~: Just (shiftTy c t)
+shiftCoInstLeftArg c r co (TCoArr _ _ b) Refl =
+    case shiftInstTy Zero c LeZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b of
+        Refl -> Refl
+shiftCoInstLeftArg _ _ _ (TVar _) eq = case eq of {}
+shiftCoInstLeftArg _ _ _ (TArr _ _) eq = case eq of {}
+shiftCoInstLeftArg _ _ _ (TAll _ _) eq = case eq of {}
+shiftCoInstLeftArg _ _ _ (TPi _ _) eq = case eq of {}
+shiftCoInstLeftArg _ _ _ (TCon _ _) eq = case eq of {}
+shiftCoInstLeftArg _ _ _ (TPro _ _ _) eq = case eq of {}
+shiftCoInstLeftArg _ _ _ (TTm _) eq = case eq of {}
+
+-- | Right coercion instantiation case of the shift lemmas.
+shiftCoInstRightEnd ::
+    forall m' t.
+    foreach (c :: Nat) (co :: Co) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    coInstRightEnd co m :~: Just t ->
+    coInstRightEnd (shiftCo c co) m' :~: Just (shiftTy c t)
+shiftCoInstRightEnd _ _ Nothing _ eq = case eq of {}
+shiftCoInstRightEnd c co (Just u) f eq = case f Refl of
+    Refl -> shiftCoInstRightArg c co u eq
+
+-- | See 'shiftCoInstRightEnd'.
+shiftCoInstRightArg ::
+    forall t.
+    foreach (c :: Nat) (co :: Co) (u :: Ty) ->
+    coInstRightArg co u :~: Just t ->
+    coInstRightArg (shiftCo c co) (shiftTy c u) :~: Just (shiftTy c t)
+shiftCoInstRightArg c co (TCoArr _ _ b) Refl = case shiftInstTy Zero c LeZero (coerRepl co) b of
+    Refl -> Refl
+shiftCoInstRightArg _ _ (TVar _) eq = case eq of {}
+shiftCoInstRightArg _ _ (TArr _ _) eq = case eq of {}
+shiftCoInstRightArg _ _ (TAll _ _) eq = case eq of {}
+shiftCoInstRightArg _ _ (TPi _ _) eq = case eq of {}
+shiftCoInstRightArg _ _ (TCon _ _) eq = case eq of {}
+shiftCoInstRightArg _ _ (TPro _ _ _) eq = case eq of {}
+shiftCoInstRightArg _ _ (TTm _) eq = case eq of {}
+
+-- | Left coercion-arrow endpoint case of the shift lemmas.
+shiftCoArrEndL ::
+    forall m' t.
+    foreach (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    coArrEndL m :~: Just t ->
+    coArrEndL m' :~: Just (shiftTy c t)
+shiftCoArrEndL _ Nothing _ eq = case eq of {}
+shiftCoArrEndL c (Just u) f eq = case f Refl of
+    Refl -> shiftCoArrArgL c u eq
+
+-- | See 'shiftCoArrEndL'.
+shiftCoArrArgL ::
+    forall t.
+    foreach (c :: Nat) (u :: Ty) ->
+    coArrArgL u :~: Just t ->
+    coArrArgL (shiftTy c u) :~: Just (shiftTy c t)
+shiftCoArrArgL _ (TCoArr _ _ _) Refl = Refl
+shiftCoArrArgL _ (TVar _) eq = case eq of {}
+shiftCoArrArgL _ (TArr _ _) eq = case eq of {}
+shiftCoArrArgL _ (TAll _ _) eq = case eq of {}
+shiftCoArrArgL _ (TPi _ _) eq = case eq of {}
+shiftCoArrArgL _ (TCon _ _) eq = case eq of {}
+shiftCoArrArgL _ (TPro _ _ _) eq = case eq of {}
+shiftCoArrArgL _ (TTm _) eq = case eq of {}
+
+-- | Right coercion-arrow endpoint case of the shift lemmas.
+shiftCoArrEndR ::
+    forall m' t.
+    foreach (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    coArrEndR m :~: Just t ->
+    coArrEndR m' :~: Just (shiftTy c t)
+shiftCoArrEndR _ Nothing _ eq = case eq of {}
+shiftCoArrEndR c (Just u) f eq = case f Refl of
+    Refl -> shiftCoArrArgR c u eq
+
+-- | See 'shiftCoArrEndR'.
+shiftCoArrArgR ::
+    forall t.
+    foreach (c :: Nat) (u :: Ty) ->
+    coArrArgR u :~: Just t ->
+    coArrArgR (shiftTy c u) :~: Just (shiftTy c t)
+shiftCoArrArgR _ (TCoArr _ _ _) Refl = Refl
+shiftCoArrArgR _ (TVar _) eq = case eq of {}
+shiftCoArrArgR _ (TArr _ _) eq = case eq of {}
+shiftCoArrArgR _ (TAll _ _) eq = case eq of {}
+shiftCoArrArgR _ (TPi _ _) eq = case eq of {}
+shiftCoArrArgR _ (TCon _ _) eq = case eq of {}
+shiftCoArrArgR _ (TPro _ _ _) eq = case eq of {}
+shiftCoArrArgR _ (TTm _) eq = case eq of {}
 
 -- | 'shiftCoLeft' on each coercion of a list.
 shiftCoLefts ::
@@ -1034,6 +1561,54 @@ shiftFieldArgR _ _ _ _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
 shiftFieldArgR _ _ _ _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
 shiftFieldArgR _ _ _ _ _ _ _ _ (TTm _) eq = case eq of {}
 
+-- | A shift moves into the environment entries at the representationally pushed fields.
+shiftEnvTysRROf ::
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (c :: Nat) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    envTysRROf sig d j (shiftRCo c rco) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) :~: shiftTys c (envTysRROf sig d j rco xs kos es)
+shiftEnvTysRROf [] _ _ _ _ _ _ _ = Refl
+shiftEnvTysRROf (MkDecl _ cs : _) Zero j c rco xs kos es = shiftEnvTysRRCons cs Zero j c rco xs kos es
+shiftEnvTysRROf (MkNewDecl _ _ : _) Zero _ _ _ _ _ _ = Refl
+shiftEnvTysRROf (MkDecl _ _ : sig) (Succ d) j c rco xs kos es = shiftEnvTysRROf sig d j c rco xs kos es
+shiftEnvTysRROf (MkNewDecl _ _ : sig) (Succ d) j c rco xs kos es = shiftEnvTysRROf sig d j c rco xs kos es
+
+-- | See 'shiftEnvTysRROf'.
+shiftEnvTysRRCons ::
+    foreach (cs :: List Con) (j :: Nat) (i :: Nat) (c :: Nat) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    envTysRRCons cs j i (shiftRCo c rco) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) :~: shiftTys c (envTysRRCons cs j i rco xs kos es)
+shiftEnvTysRRCons [] _ _ _ _ _ _ _ = Refl
+shiftEnvTysRRCons (MkCon slots : _) j Zero c rco xs kos es = case shiftPushEsOrdR c (slotOrder slots) j rco xs Zero kos es kos es of
+    Refl -> case shiftEnvTys c slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es) of
+        Refl -> Refl
+shiftEnvTysRRCons (MkCon _ : cs) j (Succ i) c rco xs kos es = shiftEnvTysRRCons cs (Succ j) i c rco xs kos es
+
+-- | The representational right field case of the shift lemmas.
+shiftFieldEndRR ::
+    forall m' t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (c :: Nat) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (shiftTy c u)) ->
+    fieldEndRR sig j k rco xs kos es m :~: Just t ->
+    fieldEndRR sig j k (shiftRCo c rco) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) m' :~: Just (shiftTy c t)
+shiftFieldEndRR _ _ _ _ _ _ _ _ Nothing _ eq = case eq of {}
+shiftFieldEndRR sig j k rco xs kos es c (Just u) f eq = case f Refl of
+    Refl -> shiftFieldArgRR sig j k rco xs kos es c u eq
+
+-- | See 'shiftFieldEndRR'.
+shiftFieldArgRR ::
+    forall t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (c :: Nat) (u :: Ty) ->
+    fieldArgRR sig j k rco xs kos es u :~: Just t ->
+    fieldArgRR sig j k (shiftRCo c rco) (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftTy c u) :~: Just (shiftTy c t)
+shiftFieldArgRR sig j k rco xs kos es c (TCon d ts) eq = case shiftAppendTys c ts (envTysRROf sig d j rco xs kos es) of
+    Refl -> case shiftEnvTysRROf sig d j c rco xs kos es of
+        Refl -> shiftParamsEnd c (appendTys ts (envTysRROf sig d j rco xs kos es)) (fieldOf sig d j k) eq
+shiftFieldArgRR _ _ _ _ _ _ _ _ (TVar _) eq = case eq of {}
+shiftFieldArgRR _ _ _ _ _ _ _ _ (TArr _ _) eq = case eq of {}
+shiftFieldArgRR _ _ _ _ _ _ _ _ (TAll _ _) eq = case eq of {}
+shiftFieldArgRR _ _ _ _ _ _ _ _ (TPi _ _) eq = case eq of {}
+shiftFieldArgRR _ _ _ _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
+shiftFieldArgRR _ _ _ _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
+shiftFieldArgRR _ _ _ _ _ _ _ _ (TTm _) eq = case eq of {}
+
 -- | A substitution moves into the environment entries of a telescope.
 substEnvTys ::
     foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (slots :: List Slot) (xs :: List Ty) (es :: List Expr) ->
@@ -1071,6 +1646,9 @@ substCoLeft _ _ _ _ _ (CoStep _ _) Refl = Refl
 substCoLeft sig c k0 e0 ur (CoNth k co) eq = substNthEnd c k0 e0 k (coLeft sig co) (substCoLeft sig c k0 e0 ur co) eq
 substCoLeft sig c k0 e0 ur (CoField j k xs kos es co) eq = substFieldEnd sig j k xs es c k0 e0 (coLeft sig co) (substCoLeft sig c k0 e0 ur co) eq
 substCoLeft sig c k0 e0 ur (CoCall f kos) eq = substCallEnd f c k0 e0 ur (coLefts sig kos) (substCoLefts sig c k0 e0 ur kos) eq
+substCoLeft sig c k0 e0 ur (CoFieldR j k xs _ es rco) eq = substFieldEnd sig j k xs es c k0 e0 (rcoLeft sig rco) (substRCoLeft sig c k0 e0 ur rco) eq
+substCoLeft sig c k0 e0 ur (CoCoArrL rco) eq = substCoArrEndL c k0 e0 (rcoLeft sig rco) (substRCoLeft sig c k0 e0 ur rco) eq
+substCoLeft sig c k0 e0 ur (CoCoArrR rco) eq = substCoArrEndR c k0 e0 (rcoLeft sig rco) (substRCoLeft sig c k0 e0 ur rco) eq
 
 -- | See 'substCoLeft'.
 substCoRight ::
@@ -1091,6 +1669,443 @@ substCoRight _ c k0 e0 ur (CoStep _ e') Refl = case substReflect c k0 e0 e' of
 substCoRight sig c k0 e0 ur (CoNth k co) eq = substNthEnd c k0 e0 k (coRight sig co) (substCoRight sig c k0 e0 ur co) eq
 substCoRight sig c k0 e0 ur (CoField j k xs kos es co) eq = substFieldEndR sig j k co xs kos es c k0 e0 (coRight sig co) (substCoRight sig c k0 e0 ur co) eq
 substCoRight sig c k0 e0 ur (CoCall f kos) eq = substCallEnd f c k0 e0 ur (coRights sig kos) (substCoRights sig c k0 e0 ur kos) eq
+substCoRight sig c k0 e0 ur (CoFieldR j k xs kos es rco) eq = substFieldEndRR sig j k rco xs kos es c k0 e0 (rcoRight sig rco) (substRCoRight sig c k0 e0 ur rco) eq
+substCoRight sig c k0 e0 ur (CoCoArrL rco) eq = substCoArrEndL c k0 e0 (rcoRight sig rco) (substRCoRight sig c k0 e0 ur rco) eq
+substCoRight sig c k0 e0 ur (CoCoArrR rco) eq = substCoArrEndR c k0 e0 (rcoRight sig rco) (substRCoRight sig c k0 e0 ur rco) eq
+
+-- | Shifting preserves canonical unreflection.
+shiftUR ::
+    foreach (c :: Nat) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    unreflect (reflect (shiftE c e0)) :~: shiftE c e0
+shiftUR c e0 ur = case shiftReflect c e0 of
+    Refl -> case shiftUnreflect c (reflect e0) of
+        Refl -> case ur of
+            Refl -> Refl
+
+-- | A coherent substitution moves into the left type of a representational coercion.
+substRCoLeft ::
+    forall t.
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (rco :: RCo) ->
+    rcoLeft sig rco :~: Just t ->
+    rcoLeft sig (substRCo c (cohRepl k0 e0) rco) :~: Just (substTy c (cohRepl k0 e0) t)
+substRCoLeft _ _ _ _ _ (RCoRefl _) Refl = Refl
+substRCoLeft sig c k0 e0 ur (RCoSym r) eq = substRCoRight sig c k0 e0 ur r eq
+substRCoLeft sig c k0 e0 ur (RCoTrans r1 _) eq = substRCoLeft sig c k0 e0 ur r1 eq
+substRCoLeft sig c k0 e0 ur (RCoSub co) eq = substCoLeft sig c k0 e0 ur co eq
+substRCoLeft _ _ _ _ _ (RCoNew _ _) Refl = Refl
+substRCoLeft sig c k0 e0 ur (RCoArr r1 r2) eq = substArrEnd c k0 e0 (rcoLeft sig r1) (rcoLeft sig r2) (substRCoLeft sig c k0 e0 ur r1) (substRCoLeft sig c k0 e0 ur r2) eq
+substRCoLeft sig c k0 e0 ur (RCoAll k r) eq = case shiftCohRepl Zero k0 e0 of
+    Refl -> substAllEnd k c k0 e0 (rcoLeft sig r) (substRCoLeft sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) r) eq
+substRCoLeft sig c k0 e0 ur (RCoPi a r) eq = case shiftCohRepl Zero k0 e0 of
+    Refl -> substPiEnd a c k0 e0 (rcoLeft sig r) (substRCoLeft sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) r) eq
+substRCoLeft sig c k0 e0 ur (RCoCon d rargs) eq = substConEnd d c k0 e0 (rcoArgLefts sig rargs) (substRCoArgLefts sig c k0 e0 ur rargs) eq
+substRCoLeft sig c k0 e0 ur (RCoDom r) eq = substDomEnd c k0 e0 (rcoLeft sig r) (substRCoLeft sig c k0 e0 ur r) eq
+substRCoLeft sig c k0 e0 ur (RCoCod r) eq = substCodEnd c k0 e0 (rcoLeft sig r) (substRCoLeft sig c k0 e0 ur r) eq
+substRCoLeft sig c k0 e0 ur (RCoInst r t) eq = substInstEnd c k0 e0 ur t (rcoLeft sig r) (substRCoLeft sig c k0 e0 ur r) eq
+substRCoLeft sig c k0 e0 ur (RCoPiDom r) eq = substPiDomEnd c k0 e0 (rcoLeft sig r) (substRCoLeft sig c k0 e0 ur r) eq
+substRCoLeft sig c k0 e0 ur (RCoInstR r e) eq = substInstRLeftEnd c k0 e0 r e (rcoLeft sig r) (substRCoLeft sig c k0 e0 ur r) eq
+substRCoLeft sig c k0 e0 ur (RCoCoInst r co) eq = substCoInstLeftEnd c k0 e0 r co (rcoLeft sig r) (substRCoLeft sig c k0 e0 ur r) eq
+substRCoLeft sig c k0 e0 ur (RCoField j k xs _ es r) eq = substFieldEnd sig j k xs es c k0 e0 (rcoLeft sig r) (substRCoLeft sig c k0 e0 ur r) eq
+
+-- | A coherent substitution moves into the right type of a representational coercion.
+substRCoRight ::
+    forall t.
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (rco :: RCo) ->
+    rcoRight sig rco :~: Just t ->
+    rcoRight sig (substRCo c (cohRepl k0 e0) rco) :~: Just (substTy c (cohRepl k0 e0) t)
+substRCoRight _ _ _ _ _ (RCoRefl _) Refl = Refl
+substRCoRight sig c k0 e0 ur (RCoSym r) eq = substRCoLeft sig c k0 e0 ur r eq
+substRCoRight sig c k0 e0 ur (RCoTrans _ r2) eq = substRCoRight sig c k0 e0 ur r2 eq
+substRCoRight sig c k0 e0 ur (RCoSub co) eq = substCoRight sig c k0 e0 ur co eq
+substRCoRight sig c k0 e0 _ (RCoNew d ts) eq = substNewRepDecl c k0 e0 ts (nthMay sig d) eq
+substRCoRight sig c k0 e0 ur (RCoArr r1 r2) eq = substArrEnd c k0 e0 (rcoRight sig r1) (rcoRight sig r2) (substRCoRight sig c k0 e0 ur r1) (substRCoRight sig c k0 e0 ur r2) eq
+substRCoRight sig c k0 e0 ur (RCoAll k r) eq = case shiftCohRepl Zero k0 e0 of
+    Refl -> substAllEnd k c k0 e0 (rcoRight sig r) (substRCoRight sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) r) eq
+substRCoRight sig c k0 e0 ur (RCoPi a r) eq = case shiftCohRepl Zero k0 e0 of
+    Refl -> substPiEnd a c k0 e0 (rcoRight sig r) (substRCoRight sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) r) eq
+substRCoRight sig c k0 e0 ur (RCoCon d rargs) eq = substConEnd d c k0 e0 (rcoArgRights sig rargs) (substRCoArgRights sig c k0 e0 ur rargs) eq
+substRCoRight sig c k0 e0 ur (RCoDom r) eq = substDomEnd c k0 e0 (rcoRight sig r) (substRCoRight sig c k0 e0 ur r) eq
+substRCoRight sig c k0 e0 ur (RCoCod r) eq = substCodEnd c k0 e0 (rcoRight sig r) (substRCoRight sig c k0 e0 ur r) eq
+substRCoRight sig c k0 e0 ur (RCoInst r t) eq = substInstEnd c k0 e0 ur t (rcoRight sig r) (substRCoRight sig c k0 e0 ur r) eq
+substRCoRight sig c k0 e0 ur (RCoPiDom r) eq = substPiDomEnd c k0 e0 (rcoRight sig r) (substRCoRight sig c k0 e0 ur r) eq
+substRCoRight sig c k0 e0 ur (RCoInstR r e) eq = substInstRRightEnd c k0 e0 e (rcoRight sig r) (substRCoRight sig c k0 e0 ur r) eq
+substRCoRight sig c k0 e0 ur (RCoCoInst r co) eq = substCoInstRightEnd c k0 e0 co (rcoRight sig r) (substRCoRight sig c k0 e0 ur r) eq
+substRCoRight sig c k0 e0 ur (RCoField j k xs kos es r) eq = substFieldEndRR sig j k r xs kos es c k0 e0 (rcoRight sig r) (substRCoRight sig c k0 e0 ur r) eq
+
+-- | 'substRCoLeft' on one 'RArg'.
+substRCoArgLeft ::
+    forall t.
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (a :: RArg) ->
+    rcoArgLeft sig a :~: Just t ->
+    rcoArgLeft sig (substRArg c (cohRepl k0 e0) a) :~: Just (substTy c (cohRepl k0 e0) t)
+substRCoArgLeft sig c k0 e0 ur (RANom co) eq = substCoLeft sig c k0 e0 ur co eq
+substRCoArgLeft sig c k0 e0 ur (RARep r) eq = substRCoLeft sig c k0 e0 ur r eq
+substRCoArgLeft _ _ _ _ _ (RAPhant _ _) Refl = Refl
+
+-- | 'substRCoRight' on one 'RArg'.
+substRCoArgRight ::
+    forall t.
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (a :: RArg) ->
+    rcoArgRight sig a :~: Just t ->
+    rcoArgRight sig (substRArg c (cohRepl k0 e0) a) :~: Just (substTy c (cohRepl k0 e0) t)
+substRCoArgRight sig c k0 e0 ur (RANom co) eq = substCoRight sig c k0 e0 ur co eq
+substRCoArgRight sig c k0 e0 ur (RARep r) eq = substRCoRight sig c k0 e0 ur r eq
+substRCoArgRight _ _ _ _ _ (RAPhant _ _) Refl = Refl
+
+-- | 'substRCoArgLeft' on a list.
+substRCoArgLefts ::
+    forall ts.
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (as :: List RArg) ->
+    rcoArgLefts sig as :~: Just ts ->
+    rcoArgLefts sig (substRArgs c (cohRepl k0 e0) as) :~: Just (substTys c (cohRepl k0 e0) ts)
+substRCoArgLefts _ _ _ _ _ [] Refl = Refl
+substRCoArgLefts sig c k0 e0 ur (a : as) eq =
+    substConsEnd c k0 e0 (rcoArgLeft sig a) (rcoArgLefts sig as) (substRCoArgLeft sig c k0 e0 ur a) (substRCoArgLefts sig c k0 e0 ur as) eq
+
+-- | 'substRCoArgRight' on a list.
+substRCoArgRights ::
+    forall ts.
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (as :: List RArg) ->
+    rcoArgRights sig as :~: Just ts ->
+    rcoArgRights sig (substRArgs c (cohRepl k0 e0) as) :~: Just (substTys c (cohRepl k0 e0) ts)
+substRCoArgRights _ _ _ _ _ [] Refl = Refl
+substRCoArgRights sig c k0 e0 ur (a : as) eq =
+    substConsEnd c k0 e0 (rcoArgRight sig a) (rcoArgRights sig as) (substRCoArgRight sig c k0 e0 ur a) (substRCoArgRights sig c k0 e0 ur as) eq
+
+-- | Newtype representation case of 'substRCoRight'.
+substNewRepDecl ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (ts :: List Ty) (m :: Maybe Decl) ->
+    newRepDecl m ts :~: Just t ->
+    newRepDecl m (substTys c (cohRepl k0 e0) ts) :~: Just (substTy c (cohRepl k0 e0) t)
+substNewRepDecl _ _ _ _ Nothing eq = case eq of {}
+substNewRepDecl _ _ _ _ (Just (MkDecl _ _)) eq = case eq of {}
+substNewRepDecl c k0 e0 ts (Just (MkNewDecl _ rep)) Refl = case substParamsU c (cohRepl k0 e0) ts rep of
+    Refl -> Refl
+
+-- | Arrow case of the substitution lemmas.
+substArrEnd ::
+    forall m1' m2' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (m1 :: Maybe Ty) (m2 :: Maybe Ty) ->
+    (forall u. m1 :~: Just u -> m1' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    (forall v. m2 :~: Just v -> m2' :~: Just (substTy c (cohRepl k0 e0) v)) ->
+    arrEnd m1 m2 :~: Just t ->
+    arrEnd m1' m2' :~: Just (substTy c (cohRepl k0 e0) t)
+substArrEnd _ _ _ Nothing _ _ _ eq = case eq of {}
+substArrEnd _ _ _ (Just _) Nothing _ _ eq = case eq of {}
+substArrEnd _ _ _ (Just _) (Just _) f g Refl = case f Refl of
+    Refl -> case g Refl of
+        Refl -> Refl
+
+-- | Universal case of the substitution lemmas.
+substAllEnd ::
+    forall m' t.
+    foreach (k :: Kind) (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy (Succ c) (shiftRepl Zero (cohRepl k0 e0)) u)) ->
+    allEnd k m :~: Just t ->
+    allEnd k m' :~: Just (substTy c (cohRepl k0 e0) t)
+substAllEnd _ _ _ _ Nothing _ eq = case eq of {}
+substAllEnd _ _ _ _ (Just _) f Refl = case f Refl of
+    Refl -> Refl
+
+-- | Dependent function case of the substitution lemmas.
+substPiEnd ::
+    forall m' t.
+    foreach (a :: Ty) (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy (Succ c) (shiftRepl Zero (cohRepl k0 e0)) u)) ->
+    piEnd a m :~: Just t ->
+    piEnd (substTy c (cohRepl k0 e0) a) m' :~: Just (substTy c (cohRepl k0 e0) t)
+substPiEnd _ _ _ _ Nothing _ eq = case eq of {}
+substPiEnd _ _ _ _ (Just _) f Refl = case f Refl of
+    Refl -> Refl
+
+-- | Domain case of the substitution lemmas.
+substDomEnd ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    domEnd m :~: Just t ->
+    domEnd m' :~: Just (substTy c (cohRepl k0 e0) t)
+substDomEnd _ _ _ Nothing _ eq = case eq of {}
+substDomEnd c k0 e0 (Just u) f eq = case f Refl of
+    Refl -> substDomArg c k0 e0 u eq
+
+-- | See 'substDomEnd'.
+substDomArg ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (u :: Ty) ->
+    domArg u :~: Just t ->
+    domArg (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substDomArg _ _ _ (TArr _ _) Refl = Refl
+substDomArg _ _ _ (TVar _) eq = case eq of {}
+substDomArg _ _ _ (TAll _ _) eq = case eq of {}
+substDomArg _ _ _ (TPi _ _) eq = case eq of {}
+substDomArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
+substDomArg _ _ _ (TCon _ _) eq = case eq of {}
+substDomArg _ _ _ (TPro _ _ _) eq = case eq of {}
+substDomArg _ _ _ (TTm _) eq = case eq of {}
+
+-- | Codomain case of the substitution lemmas.
+substCodEnd ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    codEnd m :~: Just t ->
+    codEnd m' :~: Just (substTy c (cohRepl k0 e0) t)
+substCodEnd _ _ _ Nothing _ eq = case eq of {}
+substCodEnd c k0 e0 (Just u) f eq = case f Refl of
+    Refl -> substCodArg c k0 e0 u eq
+
+-- | See 'substCodEnd'.
+substCodArg ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (u :: Ty) ->
+    codArg u :~: Just t ->
+    codArg (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substCodArg _ _ _ (TArr _ _) Refl = Refl
+substCodArg _ _ _ (TVar _) eq = case eq of {}
+substCodArg _ _ _ (TAll _ _) eq = case eq of {}
+substCodArg _ _ _ (TPi _ _) eq = case eq of {}
+substCodArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
+substCodArg _ _ _ (TCon _ _) eq = case eq of {}
+substCodArg _ _ _ (TPro _ _ _) eq = case eq of {}
+substCodArg _ _ _ (TTm _) eq = case eq of {}
+
+-- | Instantiation case of the substitution lemmas.
+substInstEnd ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (arg :: Ty) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    instEnd arg m :~: Just t ->
+    instEnd (substTy c (cohRepl k0 e0) arg) m' :~: Just (substTy c (cohRepl k0 e0) t)
+substInstEnd _ _ _ _ _ Nothing _ eq = case eq of {}
+substInstEnd c k0 e0 ur arg (Just u) f eq = case f Refl of
+    Refl -> substInstArg c k0 e0 ur arg u eq
+
+-- | See 'substInstEnd'.
+substInstArg ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (arg :: Ty) (u :: Ty) ->
+    instArg arg u :~: Just t ->
+    instArg (substTy c (cohRepl k0 e0) arg) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substInstArg c k0 e0 ur arg (TAll _ b) Refl = case substSubstTy Zero c LeZero (cohRepl k0 e0) (typeRepl arg) b of
+    Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect arg) of
+        Refl -> case substUnreflect c k0 e0 arg ur of
+            Refl -> Refl
+substInstArg _ _ _ _ _ (TVar _) eq = case eq of {}
+substInstArg _ _ _ _ _ (TArr _ _) eq = case eq of {}
+substInstArg _ _ _ _ _ (TPi _ _) eq = case eq of {}
+substInstArg _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
+substInstArg _ _ _ _ _ (TCon _ _) eq = case eq of {}
+substInstArg _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
+substInstArg _ _ _ _ _ (TTm _) eq = case eq of {}
+
+-- | Dependent function domain case of the substitution lemmas.
+substPiDomEnd ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    piDomEnd m :~: Just t ->
+    piDomEnd m' :~: Just (substTy c (cohRepl k0 e0) t)
+substPiDomEnd _ _ _ Nothing _ eq = case eq of {}
+substPiDomEnd c k0 e0 (Just u) f eq = case f Refl of
+    Refl -> substPiDomArg c k0 e0 u eq
+
+-- | See 'substPiDomEnd'.
+substPiDomArg ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (u :: Ty) ->
+    piDomArg u :~: Just t ->
+    piDomArg (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substPiDomArg _ _ _ (TPi _ _) Refl = Refl
+substPiDomArg _ _ _ (TVar _) eq = case eq of {}
+substPiDomArg _ _ _ (TArr _ _) eq = case eq of {}
+substPiDomArg _ _ _ (TAll _ _) eq = case eq of {}
+substPiDomArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
+substPiDomArg _ _ _ (TCon _ _) eq = case eq of {}
+substPiDomArg _ _ _ (TPro _ _ _) eq = case eq of {}
+substPiDomArg _ _ _ (TTm _) eq = case eq of {}
+
+-- | Left dependent instantiation case of the substitution lemmas.
+substInstRLeftEnd ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (r :: RCo) (e :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    instRLeftEnd r e m :~: Just t ->
+    instRLeftEnd (substRCo c (cohRepl k0 e0) r) (substE c (cohRepl k0 e0) e) m' :~: Just (substTy c (cohRepl k0 e0) t)
+substInstRLeftEnd _ _ _ _ _ Nothing _ eq = case eq of {}
+substInstRLeftEnd c k0 e0 r e (Just u) f eq = case f Refl of
+    Refl -> substInstRLeftArg c k0 e0 r e u eq
+
+-- | See 'substInstRLeftEnd'.
+substInstRLeftArg ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (r :: RCo) (e :: Expr) (u :: Ty) ->
+    instRLeftArg r e u :~: Just t ->
+    instRLeftArg (substRCo c (cohRepl k0 e0) r) (substE c (cohRepl k0 e0) e) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substInstRLeftArg c k0 e0 r e (TPi _ b) Refl =
+    case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b of
+        Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (ECastR e (RCoSym (RCoPiDom r))) of
+            Refl -> Refl
+substInstRLeftArg _ _ _ _ _ (TVar _) eq = case eq of {}
+substInstRLeftArg _ _ _ _ _ (TArr _ _) eq = case eq of {}
+substInstRLeftArg _ _ _ _ _ (TAll _ _) eq = case eq of {}
+substInstRLeftArg _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
+substInstRLeftArg _ _ _ _ _ (TCon _ _) eq = case eq of {}
+substInstRLeftArg _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
+substInstRLeftArg _ _ _ _ _ (TTm _) eq = case eq of {}
+
+-- | Right dependent instantiation case of the substitution lemmas.
+substInstRRightEnd ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (e :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    instRRightEnd e m :~: Just t ->
+    instRRightEnd (substE c (cohRepl k0 e0) e) m' :~: Just (substTy c (cohRepl k0 e0) t)
+substInstRRightEnd _ _ _ _ Nothing _ eq = case eq of {}
+substInstRRightEnd c k0 e0 e (Just u) f eq = case f Refl of
+    Refl -> substInstRRightArg c k0 e0 e u eq
+
+-- | See 'substInstRRightEnd'.
+substInstRRightArg ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (e :: Expr) (u :: Ty) ->
+    instRRightArg e u :~: Just t ->
+    instRRightArg (substE c (cohRepl k0 e0) e) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substInstRRightArg c k0 e0 e (TPi _ b) Refl = case substSubstTy Zero c LeZero (cohRepl k0 e0) (termRepl e) b of
+    Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) e of
+        Refl -> Refl
+substInstRRightArg _ _ _ _ (TVar _) eq = case eq of {}
+substInstRRightArg _ _ _ _ (TArr _ _) eq = case eq of {}
+substInstRRightArg _ _ _ _ (TAll _ _) eq = case eq of {}
+substInstRRightArg _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
+substInstRRightArg _ _ _ _ (TCon _ _) eq = case eq of {}
+substInstRRightArg _ _ _ _ (TPro _ _ _) eq = case eq of {}
+substInstRRightArg _ _ _ _ (TTm _) eq = case eq of {}
+
+-- | Left coercion instantiation case of the substitution lemmas.
+substCoInstLeftEnd ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (r :: RCo) (co :: Co) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    coInstLeftEnd r co m :~: Just t ->
+    coInstLeftEnd (substRCo c (cohRepl k0 e0) r) (substCo c (cohRepl k0 e0) co) m' :~: Just (substTy c (cohRepl k0 e0) t)
+substCoInstLeftEnd _ _ _ _ _ Nothing _ eq = case eq of {}
+substCoInstLeftEnd c k0 e0 r co (Just u) f eq = case f Refl of
+    Refl -> substCoInstLeftArg c k0 e0 r co u eq
+
+-- | See 'substCoInstLeftEnd'.
+substCoInstLeftArg ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (r :: RCo) (co :: Co) (u :: Ty) ->
+    coInstLeftArg r co u :~: Just t ->
+    coInstLeftArg (substRCo c (cohRepl k0 e0) r) (substCo c (cohRepl k0 e0) co) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substCoInstLeftArg c k0 e0 r co (TCoArr _ _ b) Refl =
+    case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b of
+        Refl -> Refl
+substCoInstLeftArg _ _ _ _ _ (TVar _) eq = case eq of {}
+substCoInstLeftArg _ _ _ _ _ (TArr _ _) eq = case eq of {}
+substCoInstLeftArg _ _ _ _ _ (TAll _ _) eq = case eq of {}
+substCoInstLeftArg _ _ _ _ _ (TPi _ _) eq = case eq of {}
+substCoInstLeftArg _ _ _ _ _ (TCon _ _) eq = case eq of {}
+substCoInstLeftArg _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
+substCoInstLeftArg _ _ _ _ _ (TTm _) eq = case eq of {}
+
+-- | Right coercion instantiation case of the substitution lemmas.
+substCoInstRightEnd ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (co :: Co) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    coInstRightEnd co m :~: Just t ->
+    coInstRightEnd (substCo c (cohRepl k0 e0) co) m' :~: Just (substTy c (cohRepl k0 e0) t)
+substCoInstRightEnd _ _ _ _ Nothing _ eq = case eq of {}
+substCoInstRightEnd c k0 e0 co (Just u) f eq = case f Refl of
+    Refl -> substCoInstRightArg c k0 e0 co u eq
+
+-- | See 'substCoInstRightEnd'.
+substCoInstRightArg ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (co :: Co) (u :: Ty) ->
+    coInstRightArg co u :~: Just t ->
+    coInstRightArg (substCo c (cohRepl k0 e0) co) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substCoInstRightArg c k0 e0 co (TCoArr _ _ b) Refl = case substSubstTy Zero c LeZero (cohRepl k0 e0) (coerRepl co) b of
+    Refl -> Refl
+substCoInstRightArg _ _ _ _ (TVar _) eq = case eq of {}
+substCoInstRightArg _ _ _ _ (TArr _ _) eq = case eq of {}
+substCoInstRightArg _ _ _ _ (TAll _ _) eq = case eq of {}
+substCoInstRightArg _ _ _ _ (TPi _ _) eq = case eq of {}
+substCoInstRightArg _ _ _ _ (TCon _ _) eq = case eq of {}
+substCoInstRightArg _ _ _ _ (TPro _ _ _) eq = case eq of {}
+substCoInstRightArg _ _ _ _ (TTm _) eq = case eq of {}
+
+-- | Left coercion-arrow endpoint case of the substitution lemmas.
+substCoArrEndL ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    coArrEndL m :~: Just t ->
+    coArrEndL m' :~: Just (substTy c (cohRepl k0 e0) t)
+substCoArrEndL _ _ _ Nothing _ eq = case eq of {}
+substCoArrEndL c k0 e0 (Just u) f eq = case f Refl of
+    Refl -> substCoArrArgL c k0 e0 u eq
+
+-- | See 'substCoArrEndL'.
+substCoArrArgL ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (u :: Ty) ->
+    coArrArgL u :~: Just t ->
+    coArrArgL (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substCoArrArgL _ _ _ (TCoArr _ _ _) Refl = Refl
+substCoArrArgL _ _ _ (TVar _) eq = case eq of {}
+substCoArrArgL _ _ _ (TArr _ _) eq = case eq of {}
+substCoArrArgL _ _ _ (TAll _ _) eq = case eq of {}
+substCoArrArgL _ _ _ (TPi _ _) eq = case eq of {}
+substCoArrArgL _ _ _ (TCon _ _) eq = case eq of {}
+substCoArrArgL _ _ _ (TPro _ _ _) eq = case eq of {}
+substCoArrArgL _ _ _ (TTm _) eq = case eq of {}
+
+-- | Right coercion-arrow endpoint case of the substitution lemmas.
+substCoArrEndR ::
+    forall m' t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    coArrEndR m :~: Just t ->
+    coArrEndR m' :~: Just (substTy c (cohRepl k0 e0) t)
+substCoArrEndR _ _ _ Nothing _ eq = case eq of {}
+substCoArrEndR c k0 e0 (Just u) f eq = case f Refl of
+    Refl -> substCoArrArgR c k0 e0 u eq
+
+-- | See 'substCoArrEndR'.
+substCoArrArgR ::
+    forall t.
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (u :: Ty) ->
+    coArrArgR u :~: Just t ->
+    coArrArgR (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substCoArrArgR _ _ _ (TCoArr _ _ _) Refl = Refl
+substCoArrArgR _ _ _ (TVar _) eq = case eq of {}
+substCoArrArgR _ _ _ (TArr _ _) eq = case eq of {}
+substCoArrArgR _ _ _ (TAll _ _) eq = case eq of {}
+substCoArrArgR _ _ _ (TPi _ _) eq = case eq of {}
+substCoArrArgR _ _ _ (TCon _ _) eq = case eq of {}
+substCoArrArgR _ _ _ (TPro _ _ _) eq = case eq of {}
+substCoArrArgR _ _ _ (TTm _) eq = case eq of {}
 
 -- | 'substCoLeft' on each coercion of a list.
 substCoLefts ::
@@ -1292,6 +2307,56 @@ substFieldArgR _ _ _ _ _ _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
 substFieldArgR _ _ _ _ _ _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
 substFieldArgR _ _ _ _ _ _ _ _ _ _ (TTm _) eq = case eq of {}
 
+-- | A substitution moves into the environment entries at the representationally pushed fields.
+substEnvTysRROf ::
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    envTysRROf sig d j (substRCo c (cohRepl k0 e0) rco) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es)
+        :~: substTys c (cohRepl k0 e0) (envTysRROf sig d j rco xs kos es)
+substEnvTysRROf [] _ _ _ _ _ _ _ _ _ = Refl
+substEnvTysRROf (MkDecl _ cs : _) Zero j c k0 e0 rco xs kos es = substEnvTysRRCons cs Zero j c k0 e0 rco xs kos es
+substEnvTysRROf (MkNewDecl _ _ : _) Zero _ _ _ _ _ _ _ _ = Refl
+substEnvTysRROf (MkDecl _ _ : sig) (Succ d) j c k0 e0 rco xs kos es = substEnvTysRROf sig d j c k0 e0 rco xs kos es
+substEnvTysRROf (MkNewDecl _ _ : sig) (Succ d) j c k0 e0 rco xs kos es = substEnvTysRROf sig d j c k0 e0 rco xs kos es
+
+-- | See 'substEnvTysRROf'.
+substEnvTysRRCons ::
+    foreach (cs :: List Con) (j :: Nat) (i :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    envTysRRCons cs j i (substRCo c (cohRepl k0 e0) rco) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es)
+        :~: substTys c (cohRepl k0 e0) (envTysRRCons cs j i rco xs kos es)
+substEnvTysRRCons [] _ _ _ _ _ _ _ _ _ = Refl
+substEnvTysRRCons (MkCon slots : _) j Zero c k0 e0 rco xs kos es = case substPushEsOrdR c (cohRepl k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
+    Refl -> case substEnvTys c k0 e0 slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es) of
+        Refl -> Refl
+substEnvTysRRCons (MkCon _ : cs) j (Succ i) c k0 e0 rco xs kos es = substEnvTysRRCons cs (Succ j) i c k0 e0 rco xs kos es
+
+-- | The representational right field case of the substitution lemmas.
+substFieldEndRR ::
+    forall m' t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (c :: Nat) (k0 :: Co) (e0 :: Expr) (m :: Maybe Ty) ->
+    (forall u. m :~: Just u -> m' :~: Just (substTy c (cohRepl k0 e0) u)) ->
+    fieldEndRR sig j k rco xs kos es m :~: Just t ->
+    fieldEndRR sig j k (substRCo c (cohRepl k0 e0) rco) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es) m' :~: Just (substTy c (cohRepl k0 e0) t)
+substFieldEndRR _ _ _ _ _ _ _ _ _ _ Nothing _ eq = case eq of {}
+substFieldEndRR sig j k rco xs kos es c k0 e0 (Just u) f eq = case f Refl of
+    Refl -> substFieldArgRR sig j k rco xs kos es c k0 e0 u eq
+
+-- | See 'substFieldEndRR'.
+substFieldArgRR ::
+    forall t.
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (c :: Nat) (k0 :: Co) (e0 :: Expr) (u :: Ty) ->
+    fieldArgRR sig j k rco xs kos es u :~: Just t ->
+    fieldArgRR sig j k (substRCo c (cohRepl k0 e0) rco) (substTys c (cohRepl k0 e0) xs) (substCos c (cohRepl k0 e0) kos) (substEs c (cohRepl k0 e0) es) (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
+substFieldArgRR sig j k rco xs kos es c k0 e0 (TCon d ts) eq = case substAppendTys c (cohRepl k0 e0) ts (envTysRROf sig d j rco xs kos es) of
+    Refl -> case substEnvTysRROf sig d j c k0 e0 rco xs kos es of
+        Refl -> substParamsEnd c k0 e0 (appendTys ts (envTysRROf sig d j rco xs kos es)) (fieldOf sig d j k) eq
+substFieldArgRR _ _ _ _ _ _ _ _ _ _ (TVar _) eq = case eq of {}
+substFieldArgRR _ _ _ _ _ _ _ _ _ _ (TArr _ _) eq = case eq of {}
+substFieldArgRR _ _ _ _ _ _ _ _ _ _ (TAll _ _) eq = case eq of {}
+substFieldArgRR _ _ _ _ _ _ _ _ _ _ (TPi _ _) eq = case eq of {}
+substFieldArgRR _ _ _ _ _ _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
+substFieldArgRR _ _ _ _ _ _ _ _ _ _ (TPro _ _ _) eq = case eq of {}
+substFieldArgRR _ _ _ _ _ _ _ _ _ _ (TTm _) eq = case eq of {}
+
 -- | See 'substFieldEnd'.
 substParamsEnd ::
     forall t.
@@ -1315,6 +2380,24 @@ lamSubst _ _ LVLam = LVLam
 lamSubst _ _ LVLamR = LVLamR
 lamSubst _ _ LVTLam = LVTLam
 lamSubst _ _ LVCoLam = LVCoLam
+
+-- | A shift keeps a representational-cast value.
+castRValShift ::
+    foreach (sig :: Sig) (c :: Nat) (rco :: RCo) ->
+    CastRValue sig v rco ->
+    CastRValue sig (shiftE c v) (shiftRCo c rco)
+castRValShift _ c _ (CRVLam lv) = CRVLam (lamShift c lv)
+castRValShift sig c rco (CRVNew neq eq) = CRVNew neq (shiftRCoRight sig c rco eq)
+
+-- | A coherent substitution keeps a representational-cast value.
+castRValSubst ::
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (rco :: RCo) ->
+    CastRValue sig v rco ->
+    CastRValue sig (substE c (cohRepl k0 e0) v) (substRCo c (cohRepl k0 e0) rco)
+castRValSubst _ c k0 e0 _ _ (CRVLam lv) = CRVLam (lamSubst c (cohRepl k0 e0) lv)
+castRValSubst sig c k0 e0 ur rco (CRVNew neq eq) = CRVNew neq (substRCoRight sig c k0 e0 ur rco eq)
 
 -- | A retained copy of an erased expression.
 type IsExpr :: Expr -> Type
@@ -1363,6 +2446,27 @@ data CastPush sig e co e' where
         coRight sig co :~: Just (TCon d ts') ->
         CastPush sig (ECon d j ts ord xs kos es) co (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
 
+-- | The collapse step of a nominal cast around a representational cast.
+type CastNomR :: Sig -> Expr -> Co -> Expr -> Type
+data CastNomR sig e co e' where
+    ANomR ::
+        CastRValue sig v rco ->
+        CastNomR sig (ECastR v rco) co (ECastR v (RCoTrans rco (RCoSub co)))
+
+-- | The composition step of nested representational casts.
+type CastRTrans :: Sig -> Expr -> RCo -> Expr -> Type
+data CastRTrans sig e r2 e' where
+    ARTrans ::
+        CastRValue sig v r1 ->
+        CastRTrans sig (ECastR v r1) r2 (ECastR v (RCoTrans r1 r2))
+
+-- | The push step of a representational cast into a constructor.
+type CastRPush :: Sig -> Expr -> RCo -> Expr -> Type
+data CastRPush sig e rco e' where
+    ARPush ::
+        rcoRight sig rco :~: Just (TCon d ts') ->
+        CastRPush sig (ECon d j ts ord xs kos es) rco (ECon d j ts' ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+
 -- | The match step of an ordinary match.
 type CaseHit :: Expr -> List Expr -> Expr -> Type
 data CaseHit e alts e' where
@@ -1383,16 +2487,25 @@ stepShift sig c (EApp f a) st = case st of
     SAppL st' -> SAppL (stepShift sig c f st')
     SBeta -> betaShift c f a ABeta
     SBetaR -> betaShift c f a ABetaR
+    SPushRApp -> SPushRApp
+    SPushRAppR -> SPushRAppR
 stepShift sig c (ETApp e t) st = case st of
     STAppL st' -> STAppL (stepShift sig c e st')
     STBeta -> tbetaShift c e t ATBeta
+    SPushRTApp -> SPushRTApp
 stepShift sig c (ECoApp f co) st = case st of
     SCoAppL st' -> SCoAppL (stepShift sig c f st')
     SCoBeta -> cobetaShift c f co ACoBeta
+    SPushRCoApp -> SPushRCoApp
 stepShift sig c (ECast e co) st = case st of
     SCastCong st' -> SCastCong (stepShift sig c e st')
     SCastLam lv -> SCastLam (lamShift c lv)
+    SCastNomR crv -> castNomRShift sig c e co (ANomR crv)
     SPush eq -> pushShift sig c e co (APush eq)
+stepShift sig c (ECastR e rco) st = case st of
+    SCastRCong st' -> SCastRCong (stepShift sig c e st')
+    SCastRTrans crv -> castRTransShift sig c e rco (ARTrans crv)
+    SPushRCon eq -> pushRShift sig c e rco (ARPush eq)
 stepShift sig c (ECase e r alts) st = case st of
     SCaseScrut st' -> SCaseScrut (stepShift sig c e st')
     SCase l -> caseShift sig c e r alts (ACase l)
@@ -1432,6 +2545,7 @@ betaShift _ (ETApp _ _) _ ev = case ev of {}
 betaShift _ (ECoLam _ _ _) _ ev = case ev of {}
 betaShift _ (ECoApp _ _) _ ev = case ev of {}
 betaShift _ (ECast _ _) _ ev = case ev of {}
+betaShift _ (ECastR _ _) _ ev = case ev of {}
 betaShift _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
 betaShift _ (ECase _ _ _) _ ev = case ev of {}
 betaShift _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
@@ -1458,6 +2572,7 @@ tbetaShift _ (ETApp _ _) _ ev = case ev of {}
 tbetaShift _ (ECoLam _ _ _) _ ev = case ev of {}
 tbetaShift _ (ECoApp _ _) _ ev = case ev of {}
 tbetaShift _ (ECast _ _) _ ev = case ev of {}
+tbetaShift _ (ECastR _ _) _ ev = case ev of {}
 tbetaShift _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
 tbetaShift _ (ECase _ _ _) _ ev = case ev of {}
 tbetaShift _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
@@ -1482,6 +2597,7 @@ cobetaShift _ (ETLam _ _) _ ev = case ev of {}
 cobetaShift _ (ETApp _ _) _ ev = case ev of {}
 cobetaShift _ (ECoApp _ _) _ ev = case ev of {}
 cobetaShift _ (ECast _ _) _ ev = case ev of {}
+cobetaShift _ (ECastR _ _) _ ev = case ev of {}
 cobetaShift _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
 cobetaShift _ (ECase _ _ _) _ ev = case ev of {}
 cobetaShift _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
@@ -1509,12 +2625,88 @@ pushShift _ _ (ETApp _ _) _ ev = case ev of {}
 pushShift _ _ (ECoLam _ _ _) _ ev = case ev of {}
 pushShift _ _ (ECoApp _ _) _ ev = case ev of {}
 pushShift _ _ (ECast _ _) _ ev = case ev of {}
+pushShift _ _ (ECastR _ _) _ ev = case ev of {}
 pushShift _ _ (ECase _ _ _) _ ev = case ev of {}
 pushShift _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
 pushShift _ _ (ELet _ _ _) _ ev = case ev of {}
 pushShift _ _ (EFix _ _) _ ev = case ev of {}
 pushShift _ _ (ETy _) _ ev = case ev of {}
 pushShift _ _ (EAbsurd _ _) _ ev = case ev of {}
+
+-- | The nominal-around-representational cast step of 'stepShift'.
+castNomRShift ::
+    forall e'.
+    foreach (sig :: Sig) (c :: Nat) (e :: Expr) (co :: Co) ->
+    CastNomR sig e co e' ->
+    Step sig (shiftE c (ECast e co)) (shiftE c e')
+castNomRShift sig c (ECastR _ rco) _ (ANomR crv) = SCastNomR (castRValShift sig c rco crv)
+castNomRShift _ _ (EVar _) _ ev = case ev of {}
+castNomRShift _ _ (ELam _ _) _ ev = case ev of {}
+castNomRShift _ _ (ELamR _ _) _ ev = case ev of {}
+castNomRShift _ _ (EApp _ _) _ ev = case ev of {}
+castNomRShift _ _ (ETLam _ _) _ ev = case ev of {}
+castNomRShift _ _ (ETApp _ _) _ ev = case ev of {}
+castNomRShift _ _ (ECoLam _ _ _) _ ev = case ev of {}
+castNomRShift _ _ (ECoApp _ _) _ ev = case ev of {}
+castNomRShift _ _ (ECast _ _) _ ev = case ev of {}
+castNomRShift _ _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
+castNomRShift _ _ (ECase _ _ _) _ ev = case ev of {}
+castNomRShift _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
+castNomRShift _ _ (ELet _ _ _) _ ev = case ev of {}
+castNomRShift _ _ (EFix _ _) _ ev = case ev of {}
+castNomRShift _ _ (ETy _) _ ev = case ev of {}
+castNomRShift _ _ (EAbsurd _ _) _ ev = case ev of {}
+
+-- | The nested representational cast step of 'stepShift'.
+castRTransShift ::
+    forall e'.
+    foreach (sig :: Sig) (c :: Nat) (e :: Expr) (r2 :: RCo) ->
+    CastRTrans sig e r2 e' ->
+    Step sig (shiftE c (ECastR e r2)) (shiftE c e')
+castRTransShift sig c (ECastR _ r1) _ (ARTrans crv) = SCastRTrans (castRValShift sig c r1 crv)
+castRTransShift _ _ (EVar _) _ ev = case ev of {}
+castRTransShift _ _ (ELam _ _) _ ev = case ev of {}
+castRTransShift _ _ (ELamR _ _) _ ev = case ev of {}
+castRTransShift _ _ (EApp _ _) _ ev = case ev of {}
+castRTransShift _ _ (ETLam _ _) _ ev = case ev of {}
+castRTransShift _ _ (ETApp _ _) _ ev = case ev of {}
+castRTransShift _ _ (ECoLam _ _ _) _ ev = case ev of {}
+castRTransShift _ _ (ECoApp _ _) _ ev = case ev of {}
+castRTransShift _ _ (ECast _ _) _ ev = case ev of {}
+castRTransShift _ _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
+castRTransShift _ _ (ECase _ _ _) _ ev = case ev of {}
+castRTransShift _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
+castRTransShift _ _ (ELet _ _ _) _ ev = case ev of {}
+castRTransShift _ _ (EFix _ _) _ ev = case ev of {}
+castRTransShift _ _ (ETy _) _ ev = case ev of {}
+castRTransShift _ _ (EAbsurd _ _) _ ev = case ev of {}
+
+-- | The representational push step of 'stepShift'.
+pushRShift ::
+    forall e'.
+    foreach (sig :: Sig) (c :: Nat) (e :: Expr) (rco :: RCo) ->
+    CastRPush sig e rco e' ->
+    Step sig (shiftE c (ECastR e rco)) (shiftE c e')
+pushRShift sig c (ECon _ j _ ord xs kos es) rco (ARPush eq) = case shiftRCoRight sig c rco eq of
+    Refl -> case shiftPushEsOrdR c ord j rco xs Zero kos es kos es of
+        Refl -> case shiftPushKosOrdR c ord j rco xs Zero kos es kos es of
+            Refl -> SPushRCon Refl
+pushRShift _ _ (EVar _) _ ev = case ev of {}
+pushRShift _ _ (ELam _ _) _ ev = case ev of {}
+pushRShift _ _ (ELamR _ _) _ ev = case ev of {}
+pushRShift _ _ (EApp _ _) _ ev = case ev of {}
+pushRShift _ _ (ETLam _ _) _ ev = case ev of {}
+pushRShift _ _ (ETApp _ _) _ ev = case ev of {}
+pushRShift _ _ (ECoLam _ _ _) _ ev = case ev of {}
+pushRShift _ _ (ECoApp _ _) _ ev = case ev of {}
+pushRShift _ _ (ECast _ _) _ ev = case ev of {}
+pushRShift _ _ (ECastR _ _) _ ev = case ev of {}
+pushRShift _ _ (ECase _ _ _) _ ev = case ev of {}
+pushRShift _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
+pushRShift _ _ (ELet _ _ _) _ ev = case ev of {}
+pushRShift _ _ (EFix _ _) _ ev = case ev of {}
+pushRShift _ _ (ETy _) _ ev = case ev of {}
+pushRShift _ _ (EAbsurd _ _) _ ev = case ev of {}
 
 -- | The match step of 'stepShift' for an ordinary match.
 caseShift ::
@@ -1534,6 +2726,7 @@ caseShift _ _ (ETApp _ _) _ _ ev = case ev of {}
 caseShift _ _ (ECoLam _ _ _) _ _ ev = case ev of {}
 caseShift _ _ (ECoApp _ _) _ _ ev = case ev of {}
 caseShift _ _ (ECast _ _) _ _ ev = case ev of {}
+caseShift _ _ (ECastR _ _) _ _ ev = case ev of {}
 caseShift _ _ (ECase _ _ _) _ _ ev = case ev of {}
 caseShift _ _ (ECaseR _ _ _ _ _) _ _ ev = case ev of {}
 caseShift _ _ (ELet _ _ _) _ _ ev = case ev of {}
@@ -1562,6 +2755,7 @@ caseRShift _ _ (ETApp _ _) _ _ _ ev = case ev of {}
 caseRShift _ _ (ECoLam _ _ _) _ _ _ ev = case ev of {}
 caseRShift _ _ (ECoApp _ _) _ _ _ ev = case ev of {}
 caseRShift _ _ (ECast _ _) _ _ _ ev = case ev of {}
+caseRShift _ _ (ECastR _ _) _ _ _ ev = case ev of {}
 caseRShift _ _ (ECase _ _ _) _ _ _ ev = case ev of {}
 caseRShift _ _ (ECaseR _ _ _ _ _) _ _ _ ev = case ev of {}
 caseRShift _ _ (ELet _ _ _) _ _ _ ev = case ev of {}
@@ -1584,16 +2778,25 @@ stepSubst sig c k0 e0 ur (EApp f a) st = case st of
     SAppL st' -> SAppL (stepSubst sig c k0 e0 ur f st')
     SBeta -> betaSubst c k0 e0 f a ABeta
     SBetaR -> betaSubst c k0 e0 f a ABetaR
+    SPushRApp -> SPushRApp
+    SPushRAppR -> SPushRAppR
 stepSubst sig c k0 e0 ur (ETApp e t) st = case st of
     STAppL st' -> STAppL (stepSubst sig c k0 e0 ur e st')
     STBeta -> tbetaSubst c k0 e0 ur e t ATBeta
+    SPushRTApp -> SPushRTApp
 stepSubst sig c k0 e0 ur (ECoApp f co) st = case st of
     SCoAppL st' -> SCoAppL (stepSubst sig c k0 e0 ur f st')
     SCoBeta -> cobetaSubst c k0 e0 f co ACoBeta
+    SPushRCoApp -> SPushRCoApp
 stepSubst sig c k0 e0 ur (ECast e co) st = case st of
     SCastCong st' -> SCastCong (stepSubst sig c k0 e0 ur e st')
     SCastLam lv -> SCastLam (lamSubst c (cohRepl k0 e0) lv)
+    SCastNomR crv -> castNomRSubst sig c k0 e0 ur e co (ANomR crv)
     SPush eq -> pushSubst sig c k0 e0 ur e co (APush eq)
+stepSubst sig c k0 e0 ur (ECastR e rco) st = case st of
+    SCastRCong st' -> SCastRCong (stepSubst sig c k0 e0 ur e st')
+    SCastRTrans crv -> castRTransSubst sig c k0 e0 ur e rco (ARTrans crv)
+    SPushRCon eq -> pushRSubst sig c k0 e0 ur e rco (ARPush eq)
 stepSubst sig c k0 e0 ur (ECase e r alts) st = case st of
     SCaseScrut st' -> SCaseScrut (stepSubst sig c k0 e0 ur e st')
     SCase l -> caseSubst sig c k0 e0 e r alts (ACase l)
@@ -1633,6 +2836,7 @@ betaSubst _ _ _ (ETApp _ _) _ ev = case ev of {}
 betaSubst _ _ _ (ECoLam _ _ _) _ ev = case ev of {}
 betaSubst _ _ _ (ECoApp _ _) _ ev = case ev of {}
 betaSubst _ _ _ (ECast _ _) _ ev = case ev of {}
+betaSubst _ _ _ (ECastR _ _) _ ev = case ev of {}
 betaSubst _ _ _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
 betaSubst _ _ _ (ECase _ _ _) _ ev = case ev of {}
 betaSubst _ _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
@@ -1661,6 +2865,7 @@ tbetaSubst _ _ _ _ (ETApp _ _) _ ev = case ev of {}
 tbetaSubst _ _ _ _ (ECoLam _ _ _) _ ev = case ev of {}
 tbetaSubst _ _ _ _ (ECoApp _ _) _ ev = case ev of {}
 tbetaSubst _ _ _ _ (ECast _ _) _ ev = case ev of {}
+tbetaSubst _ _ _ _ (ECastR _ _) _ ev = case ev of {}
 tbetaSubst _ _ _ _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
 tbetaSubst _ _ _ _ (ECase _ _ _) _ ev = case ev of {}
 tbetaSubst _ _ _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
@@ -1685,6 +2890,7 @@ cobetaSubst _ _ _ (ETLam _ _) _ ev = case ev of {}
 cobetaSubst _ _ _ (ETApp _ _) _ ev = case ev of {}
 cobetaSubst _ _ _ (ECoApp _ _) _ ev = case ev of {}
 cobetaSubst _ _ _ (ECast _ _) _ ev = case ev of {}
+cobetaSubst _ _ _ (ECastR _ _) _ ev = case ev of {}
 cobetaSubst _ _ _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
 cobetaSubst _ _ _ (ECase _ _ _) _ ev = case ev of {}
 cobetaSubst _ _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
@@ -1714,12 +2920,94 @@ pushSubst _ _ _ _ _ (ETApp _ _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (ECoLam _ _ _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (ECoApp _ _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (ECast _ _) _ ev = case ev of {}
+pushSubst _ _ _ _ _ (ECastR _ _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (ECase _ _ _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (ELet _ _ _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (EFix _ _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (ETy _) _ ev = case ev of {}
 pushSubst _ _ _ _ _ (EAbsurd _ _) _ ev = case ev of {}
+
+-- | The nominal-around-representational cast step of 'stepSubst'.
+castNomRSubst ::
+    forall e'.
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (e :: Expr) (co :: Co) ->
+    CastNomR sig e co e' ->
+    Step sig (substE c (cohRepl k0 e0) (ECast e co)) (substE c (cohRepl k0 e0) e')
+castNomRSubst sig c k0 e0 ur (ECastR _ rco) _ (ANomR crv) = SCastNomR (castRValSubst sig c k0 e0 ur rco crv)
+castNomRSubst _ _ _ _ _ (EVar _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ELam _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ELamR _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (EApp _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ETLam _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ETApp _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ECoLam _ _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ECoApp _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ECast _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ECase _ _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ELet _ _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (EFix _ _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (ETy _) _ ev = case ev of {}
+castNomRSubst _ _ _ _ _ (EAbsurd _ _) _ ev = case ev of {}
+
+-- | The nested representational cast step of 'stepSubst'.
+castRTransSubst ::
+    forall e'.
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (e :: Expr) (r2 :: RCo) ->
+    CastRTrans sig e r2 e' ->
+    Step sig (substE c (cohRepl k0 e0) (ECastR e r2)) (substE c (cohRepl k0 e0) e')
+castRTransSubst sig c k0 e0 ur (ECastR _ r1) _ (ARTrans crv) = SCastRTrans (castRValSubst sig c k0 e0 ur r1 crv)
+castRTransSubst _ _ _ _ _ (EVar _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ELam _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ELamR _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (EApp _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ETLam _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ETApp _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ECoLam _ _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ECoApp _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ECast _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ECase _ _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ELet _ _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (EFix _ _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (ETy _) _ ev = case ev of {}
+castRTransSubst _ _ _ _ _ (EAbsurd _ _) _ ev = case ev of {}
+
+-- | The representational push step of 'stepSubst'.
+pushRSubst ::
+    forall e'.
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (e :: Expr) (rco :: RCo) ->
+    CastRPush sig e rco e' ->
+    Step sig (substE c (cohRepl k0 e0) (ECastR e rco)) (substE c (cohRepl k0 e0) e')
+pushRSubst sig c k0 e0 ur (ECon _ j _ ord xs kos es) rco (ARPush eq) = case substRCoRight sig c k0 e0 ur rco eq of
+    Refl -> case substPushEsOrdR c (cohRepl k0 e0) ord j rco xs Zero kos es kos es of
+        Refl -> case substPushKosOrdR c (cohRepl k0 e0) ord j rco xs Zero kos es kos es of
+            Refl -> SPushRCon Refl
+pushRSubst _ _ _ _ _ (EVar _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ELam _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ELamR _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (EApp _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ETLam _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ETApp _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ECoLam _ _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ECoApp _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ECast _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ECastR _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ECase _ _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ELet _ _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (EFix _ _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (ETy _) _ ev = case ev of {}
+pushRSubst _ _ _ _ _ (EAbsurd _ _) _ ev = case ev of {}
 
 -- | The match step of 'stepSubst' for an ordinary match.
 caseSubst ::
@@ -1739,6 +3027,7 @@ caseSubst _ _ _ _ (ETApp _ _) _ _ ev = case ev of {}
 caseSubst _ _ _ _ (ECoLam _ _ _) _ _ ev = case ev of {}
 caseSubst _ _ _ _ (ECoApp _ _) _ _ ev = case ev of {}
 caseSubst _ _ _ _ (ECast _ _) _ _ ev = case ev of {}
+caseSubst _ _ _ _ (ECastR _ _) _ _ ev = case ev of {}
 caseSubst _ _ _ _ (ECase _ _ _) _ _ ev = case ev of {}
 caseSubst _ _ _ _ (ECaseR _ _ _ _ _) _ _ ev = case ev of {}
 caseSubst _ _ _ _ (ELet _ _ _) _ _ ev = case ev of {}
@@ -1767,6 +3056,7 @@ caseRSubst _ _ _ _ (ETApp _ _) _ _ _ ev = case ev of {}
 caseRSubst _ _ _ _ (ECoLam _ _ _) _ _ _ ev = case ev of {}
 caseRSubst _ _ _ _ (ECoApp _ _) _ _ _ ev = case ev of {}
 caseRSubst _ _ _ _ (ECast _ _) _ _ _ ev = case ev of {}
+caseRSubst _ _ _ _ (ECastR _ _) _ _ _ ev = case ev of {}
 caseRSubst _ _ _ _ (ECase _ _ _) _ _ _ ev = case ev of {}
 caseRSubst _ _ _ _ (ECaseR _ _ _ _ _) _ _ _ ev = case ev of {}
 caseRSubst _ _ _ _ (ELet _ _ _) _ _ _ ev = case ev of {}

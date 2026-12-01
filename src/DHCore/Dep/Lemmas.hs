@@ -134,6 +134,15 @@ substShiftCo c s (CoField _ _ a2 a3 a4 a5) = case substShiftTys c s a2 of
 substShiftCo c s (CoCall a0 a1) = case substShiftE c s a0 of
     Refl -> case substShiftCos c s a1 of
         Refl -> Refl
+substShiftCo c s (CoFieldR _ _ a2 a3 a4 a5) = case substShiftTys c s a2 of
+    Refl -> case substShiftCos c s a3 of
+        Refl -> case substShiftEs c s a4 of
+            Refl -> case substShiftRCo c s a5 of
+                Refl -> Refl
+substShiftCo c s (CoCoArrL a0) = case substShiftRCo c s a0 of
+    Refl -> Refl
+substShiftCo c s (CoCoArrR a0) = case substShiftRCo c s a0 of
+    Refl -> Refl
 
 -- | 'substShiftTy' for List Co.
 substShiftCos ::
@@ -175,6 +184,17 @@ substShiftRCo c s (RCoInst a0 a1) = case substShiftRCo c s a0 of
         Refl -> Refl
 substShiftRCo c s (RCoPiDom a0) = case substShiftRCo c s a0 of
     Refl -> Refl
+substShiftRCo c s (RCoInstR a0 a1) = case substShiftRCo c s a0 of
+    Refl -> case substShiftE c s a1 of
+        Refl -> Refl
+substShiftRCo c s (RCoCoInst a0 a1) = case substShiftRCo c s a0 of
+    Refl -> case substShiftCo c s a1 of
+        Refl -> Refl
+substShiftRCo c s (RCoField _ _ a2 a3 a4 a5) = case substShiftTys c s a2 of
+    Refl -> case substShiftCos c s a3 of
+        Refl -> case substShiftEs c s a4 of
+            Refl -> case substShiftRCo c s a5 of
+                Refl -> Refl
 
 -- | 'substShiftTy' for RArg.
 substShiftRArg ::
@@ -222,6 +242,9 @@ substShiftE c s (ECoApp a0 a1) = case substShiftE c s a0 of
         Refl -> Refl
 substShiftE c s (ECast a0 a1) = case substShiftE c s a0 of
     Refl -> case substShiftCo c s a1 of
+        Refl -> Refl
+substShiftE c s (ECastR a0 a1) = case substShiftE c s a0 of
+    Refl -> case substShiftRCo c s a1 of
         Refl -> Refl
 substShiftE c s (ECon _ _ a2 _ a4 a5 a6) = case substShiftTys c s a2 of
     Refl -> case substShiftTys c s a4 of
@@ -337,6 +360,15 @@ shiftShiftCo le (CoField _ _ a2 a3 a4 a5) = case shiftShiftTys le a2 of
 shiftShiftCo le (CoCall a0 a1) = case shiftShiftE le a0 of
     Refl -> case shiftShiftCos le a1 of
         Refl -> Refl
+shiftShiftCo le (CoFieldR _ _ a2 a3 a4 a5) = case shiftShiftTys le a2 of
+    Refl -> case shiftShiftCos le a3 of
+        Refl -> case shiftShiftEs le a4 of
+            Refl -> case shiftShiftRCo le a5 of
+                Refl -> Refl
+shiftShiftCo le (CoCoArrL a0) = case shiftShiftRCo le a0 of
+    Refl -> Refl
+shiftShiftCo le (CoCoArrR a0) = case shiftShiftRCo le a0 of
+    Refl -> Refl
 
 -- | 'shiftShiftTy' for List Co.
 shiftShiftCos ::
@@ -385,6 +417,17 @@ shiftShiftRCo le (RCoInst a0 a1) = case shiftShiftRCo le a0 of
         Refl -> Refl
 shiftShiftRCo le (RCoPiDom a0) = case shiftShiftRCo le a0 of
     Refl -> Refl
+shiftShiftRCo le (RCoInstR a0 a1) = case shiftShiftRCo le a0 of
+    Refl -> case shiftShiftE le a1 of
+        Refl -> Refl
+shiftShiftRCo le (RCoCoInst a0 a1) = case shiftShiftRCo le a0 of
+    Refl -> case shiftShiftCo le a1 of
+        Refl -> Refl
+shiftShiftRCo le (RCoField _ _ a2 a3 a4 a5) = case shiftShiftTys le a2 of
+    Refl -> case shiftShiftCos le a3 of
+        Refl -> case shiftShiftEs le a4 of
+            Refl -> case shiftShiftRCo le a5 of
+                Refl -> Refl
 
 -- | 'shiftShiftTy' for RArg.
 shiftShiftRArg ::
@@ -442,6 +485,9 @@ shiftShiftE le (ECoApp a0 a1) = case shiftShiftE le a0 of
         Refl -> Refl
 shiftShiftE le (ECast a0 a1) = case shiftShiftE le a0 of
     Refl -> case shiftShiftCo le a1 of
+        Refl -> Refl
+shiftShiftE le (ECastR a0 a1) = case shiftShiftE le a0 of
+    Refl -> case shiftShiftRCo le a1 of
         Refl -> Refl
 shiftShiftE le (ECon _ _ a2 _ a4 a5 a6) = case shiftShiftTys le a2 of
     Refl -> case shiftShiftTys le a4 of
@@ -564,6 +610,15 @@ shiftSubstCo i c le s (CoField _ _ a2 a3 a4 a5) = case shiftSubstTys i c le s a2
 shiftSubstCo i c le s (CoCall a0 a1) = case shiftSubstE i c le s a0 of
     Refl -> case shiftSubstCos i c le s a1 of
         Refl -> Refl
+shiftSubstCo i c le s (CoFieldR _ _ a2 a3 a4 a5) = case shiftSubstTys i c le s a2 of
+    Refl -> case shiftSubstCos i c le s a3 of
+        Refl -> case shiftSubstEs i c le s a4 of
+            Refl -> case shiftSubstRCo i c le s a5 of
+                Refl -> Refl
+shiftSubstCo i c le s (CoCoArrL a0) = case shiftSubstRCo i c le s a0 of
+    Refl -> Refl
+shiftSubstCo i c le s (CoCoArrR a0) = case shiftSubstRCo i c le s a0 of
+    Refl -> Refl
 
 -- | 'shiftSubstTy' for List Co.
 shiftSubstCos ::
@@ -614,6 +669,17 @@ shiftSubstRCo i c le s (RCoInst a0 a1) = case shiftSubstRCo i c le s a0 of
         Refl -> Refl
 shiftSubstRCo i c le s (RCoPiDom a0) = case shiftSubstRCo i c le s a0 of
     Refl -> Refl
+shiftSubstRCo i c le s (RCoInstR a0 a1) = case shiftSubstRCo i c le s a0 of
+    Refl -> case shiftSubstE i c le s a1 of
+        Refl -> Refl
+shiftSubstRCo i c le s (RCoCoInst a0 a1) = case shiftSubstRCo i c le s a0 of
+    Refl -> case shiftSubstCo i c le s a1 of
+        Refl -> Refl
+shiftSubstRCo i c le s (RCoField _ _ a2 a3 a4 a5) = case shiftSubstTys i c le s a2 of
+    Refl -> case shiftSubstCos i c le s a3 of
+        Refl -> case shiftSubstEs i c le s a4 of
+            Refl -> case shiftSubstRCo i c le s a5 of
+                Refl -> Refl
 
 -- | 'shiftSubstTy' for RArg.
 shiftSubstRArg ::
@@ -674,6 +740,9 @@ shiftSubstE i c le s (ECoApp a0 a1) = case shiftSubstE i c le s a0 of
         Refl -> Refl
 shiftSubstE i c le s (ECast a0 a1) = case shiftSubstE i c le s a0 of
     Refl -> case shiftSubstCo i c le s a1 of
+        Refl -> Refl
+shiftSubstE i c le s (ECastR a0 a1) = case shiftSubstE i c le s a0 of
+    Refl -> case shiftSubstRCo i c le s a1 of
         Refl -> Refl
 shiftSubstE i c le s (ECon _ _ a2 _ a4 a5 a6) = case shiftSubstTys i c le s a2 of
     Refl -> case shiftSubstTys i c le s a4 of
@@ -798,6 +867,15 @@ shiftInstCo j c le t (CoField _ _ a2 a3 a4 a5) = case shiftInstTys j c le t a2 o
 shiftInstCo j c le t (CoCall a0 a1) = case shiftInstE j c le t a0 of
     Refl -> case shiftInstCos j c le t a1 of
         Refl -> Refl
+shiftInstCo j c le t (CoFieldR _ _ a2 a3 a4 a5) = case shiftInstTys j c le t a2 of
+    Refl -> case shiftInstCos j c le t a3 of
+        Refl -> case shiftInstEs j c le t a4 of
+            Refl -> case shiftInstRCo j c le t a5 of
+                Refl -> Refl
+shiftInstCo j c le t (CoCoArrL a0) = case shiftInstRCo j c le t a0 of
+    Refl -> Refl
+shiftInstCo j c le t (CoCoArrR a0) = case shiftInstRCo j c le t a0 of
+    Refl -> Refl
 
 -- | 'shiftInstTy' for List Co.
 shiftInstCos ::
@@ -848,6 +926,17 @@ shiftInstRCo j c le t (RCoInst a0 a1) = case shiftInstRCo j c le t a0 of
         Refl -> Refl
 shiftInstRCo j c le t (RCoPiDom a0) = case shiftInstRCo j c le t a0 of
     Refl -> Refl
+shiftInstRCo j c le t (RCoInstR a0 a1) = case shiftInstRCo j c le t a0 of
+    Refl -> case shiftInstE j c le t a1 of
+        Refl -> Refl
+shiftInstRCo j c le t (RCoCoInst a0 a1) = case shiftInstRCo j c le t a0 of
+    Refl -> case shiftInstCo j c le t a1 of
+        Refl -> Refl
+shiftInstRCo j c le t (RCoField _ _ a2 a3 a4 a5) = case shiftInstTys j c le t a2 of
+    Refl -> case shiftInstCos j c le t a3 of
+        Refl -> case shiftInstEs j c le t a4 of
+            Refl -> case shiftInstRCo j c le t a5 of
+                Refl -> Refl
 
 -- | 'shiftInstTy' for RArg.
 shiftInstRArg ::
@@ -908,6 +997,9 @@ shiftInstE j c le t (ECoApp a0 a1) = case shiftInstE j c le t a0 of
         Refl -> Refl
 shiftInstE j c le t (ECast a0 a1) = case shiftInstE j c le t a0 of
     Refl -> case shiftInstCo j c le t a1 of
+        Refl -> Refl
+shiftInstE j c le t (ECastR a0 a1) = case shiftInstE j c le t a0 of
+    Refl -> case shiftInstRCo j c le t a1 of
         Refl -> Refl
 shiftInstE j c le t (ECon _ _ a2 _ a4 a5 a6) = case shiftInstTys j c le t a2 of
     Refl -> case shiftInstTys j c le t a4 of
@@ -1035,6 +1127,15 @@ substSubstCo j c le s t (CoField _ _ a2 a3 a4 a5) = case substSubstTys j c le s 
 substSubstCo j c le s t (CoCall a0 a1) = case substSubstE j c le s t a0 of
     Refl -> case substSubstCos j c le s t a1 of
         Refl -> Refl
+substSubstCo j c le s t (CoFieldR _ _ a2 a3 a4 a5) = case substSubstTys j c le s t a2 of
+    Refl -> case substSubstCos j c le s t a3 of
+        Refl -> case substSubstEs j c le s t a4 of
+            Refl -> case substSubstRCo j c le s t a5 of
+                Refl -> Refl
+substSubstCo j c le s t (CoCoArrL a0) = case substSubstRCo j c le s t a0 of
+    Refl -> Refl
+substSubstCo j c le s t (CoCoArrR a0) = case substSubstRCo j c le s t a0 of
+    Refl -> Refl
 
 -- | 'substSubstTy' for List Co.
 substSubstCos ::
@@ -1087,6 +1188,17 @@ substSubstRCo j c le s t (RCoInst a0 a1) = case substSubstRCo j c le s t a0 of
         Refl -> Refl
 substSubstRCo j c le s t (RCoPiDom a0) = case substSubstRCo j c le s t a0 of
     Refl -> Refl
+substSubstRCo j c le s t (RCoInstR a0 a1) = case substSubstRCo j c le s t a0 of
+    Refl -> case substSubstE j c le s t a1 of
+        Refl -> Refl
+substSubstRCo j c le s t (RCoCoInst a0 a1) = case substSubstRCo j c le s t a0 of
+    Refl -> case substSubstCo j c le s t a1 of
+        Refl -> Refl
+substSubstRCo j c le s t (RCoField _ _ a2 a3 a4 a5) = case substSubstTys j c le s t a2 of
+    Refl -> case substSubstCos j c le s t a3 of
+        Refl -> case substSubstEs j c le s t a4 of
+            Refl -> case substSubstRCo j c le s t a5 of
+                Refl -> Refl
 
 -- | 'substSubstTy' for RArg.
 substSubstRArg ::
@@ -1151,6 +1263,9 @@ substSubstE j c le s t (ECoApp a0 a1) = case substSubstE j c le s t a0 of
         Refl -> Refl
 substSubstE j c le s t (ECast a0 a1) = case substSubstE j c le s t a0 of
     Refl -> case substSubstCo j c le s t a1 of
+        Refl -> Refl
+substSubstE j c le s t (ECastR a0 a1) = case substSubstE j c le s t a0 of
+    Refl -> case substSubstRCo j c le s t a1 of
         Refl -> Refl
 substSubstE j c le s t (ECon _ _ a2 _ a4 a5 a6) = case substSubstTys j c le s t a2 of
     Refl -> case substSubstTys j c le s t a4 of

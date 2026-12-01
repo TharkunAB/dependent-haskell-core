@@ -1,4 +1,5 @@
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | A fuel-bounded evaluator for closed typed expressions of the second
@@ -28,7 +29,7 @@ another order, a match on a constructor fails Core Lint
 data EvalResult (sig :: Sig) (e :: Expr) (a :: Ty) where
     -- | Evaluation reached a value.
     Evaluated ::
-        foreach (v :: Expr) -> StepsTo sig e v -> Value v -> HasType sig [] v a -> EvalResult sig e a
+        foreach (v :: Expr) -> StepsTo sig e v -> Value sig v -> HasType sig [] v a -> EvalResult sig e a
     -- | The fuel ran out.
     OutOfFuel ::
         foreach (e' :: Expr) -> StepsTo sig e e' -> HasType sig [] e' a -> EvalResult sig e a
@@ -48,6 +49,6 @@ eval ::
     HasType sig [] e a ->
     EvalResult sig e a
 eval _ _ Zero e d = OutOfFuel e StepsRefl d
-eval sig ws (Succ fuel) e d = case progress sig e d of
+eval sig ws (Succ fuel) e d = case progress sig ws e d of
     Done v -> Evaluated e StepsRefl v d
     Next e' s -> consResult s (eval sig ws fuel e' (preserve sig ws e d s))

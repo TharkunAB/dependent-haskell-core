@@ -559,6 +559,25 @@ Two metatheory choices improve on the initial sketch:
   least sound role table of any `WfSig sig` (bounded by total slack to
   all-nominal) together with its soundness and minimality proofs, so
   `completeR` handles derivations that mix arbitrary sound role tables.
+* **Representational casts, values, and push rules (`ECastR`).**
+  A representational cast `ECastR v rco` is a value (`VCastR`) when `v`
+  is a lambda (`CRVLam`) or when `v` is a constructor of datatype `d`
+  cast to a different type constructor `d'` (a newtype, `CRVNew`). Two
+  stacked representational casts compose (`SCastRTrans`), and a nominal
+  cast outside a `CastRValue` folds into it via `RCoSub` (`SCastNomR`).
+  When an `ECastR` of a constructor targets the same algebraic datatype
+  `d`, `SPushRCon` pushes `RCoField` into fields and `CoFieldR` into
+  equation slots (`EqSlotAt` restricts `CFieldR` to index-kinded
+  equation slots only). Eliminations of a cast lambda push the cast
+  through the application (`SPushRApp`, `SPushRAppR`, `SPushRTApp`,
+  `SPushRCoApp`), using `CoCoArrL` and `CoCoArrR` to project the
+  index-kinded endpoints of a `TCoArr` coercion. `completeN` and
+  `completeR` are mutually recursive because `CFieldR`, `CCoArrL`, and
+  `CCoArrR` extract nominal index equalities from representational
+  coercions, while `RCSub` lifts nominal coercions to representational
+  ones. `Check.hs` threads `CheckRoles sig` (`NoRoles` during `wfSig`,
+  `WithRoles` via `inferLeastRoles` for closed expression and coercion
+  checking) so signatures need no role table before well-formedness.
 
 ## Compiler limitations and bugs
 

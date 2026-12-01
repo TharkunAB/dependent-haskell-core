@@ -28,11 +28,11 @@ module DHCore.Dep.Weaken (
 
 import DHCore.Arith (Le (..))
 import DHCore.Dep.Context
-import DHCore.Dep.Ends (pushEsOrd (..))
+import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..))
 import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Sig (envTys (..), fieldsOfUnique, galtTy, slotOrder (..))
-import DHCore.Dep.StepLemmas (shiftAppendTys, shiftCall, shiftCanonTm, shiftCohRepl, shiftEnvTys, shiftParamsListU, shiftParamsU, shiftPushEsOrd, shiftReflect, shiftUnreflect, stepShift)
+import DHCore.Dep.StepLemmas (shiftAppendTys, shiftCall, shiftCanonTm, shiftCohRepl, shiftEnvTys, shiftParamsListU, shiftParamsU, shiftPushEsOrd, shiftPushEsOrdR, shiftReflect, shiftUnreflect, stepShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -160,6 +160,39 @@ coWk sig c g (CoField j _ xs kos es co) ins (CField k ld lc lf fo ok) = case coE
                                                     Refl -> case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
                                                         Refl -> case shiftEnvTys c slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
                                                             Refl -> CField (coWk sig c g co ins k) ld lc lf fo (slotsOkWk sig c g slots xs kos es ts1 ins ok)
+coWk sig c g (CoFieldR j _ xs kos es rco) ins (CFieldR r ld lc eqs fo ok k1 k2) = case rcoEnds sig g rco r of
+    IsTy2 u1 u2 -> case conArgs (IsTy u1) of
+        IsTys ts1 Refl -> case conArgs (IsTy u2) of
+            IsTys ts2 Refl -> case fieldVal sig ld lc (eqSlotLookup eqs) of
+                IsTy f -> case lookupVal sig ld of
+                    Got decl Refl -> case decl of
+                        MkDecl _ cs' -> case lookupVal cs' lc of
+                            Got con Refl -> case con of
+                                MkCon slots -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
+                                    Refl -> case shiftParamsU c (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f of
+                                        Refl -> case shiftAppendTys c ts1 (envTys slots xs es) of
+                                            Refl -> case shiftAppendTys c ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)) of
+                                                Refl -> case shiftEnvTys c slots xs es of
+                                                    Refl -> case shiftPushEsOrdR c (slotOrder slots) j rco xs Zero kos es kos es of
+                                                        Refl -> case shiftEnvTys c slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es) of
+                                                            Refl ->
+                                                                CFieldR
+                                                                    (rcoWk sig c g rco ins r)
+                                                                    ld
+                                                                    lc
+                                                                    eqs
+                                                                    fo
+                                                                    (slotsOkWk sig c g slots xs kos es ts1 ins ok)
+                                                                    (kindWk sig c g (substParams (appendTys ts1 (envTys slots xs es)) f) ins k1)
+                                                                    (kindWk sig c g (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f) ins k2)
+coWk sig c g (CoCoArrL rco) ins (CCoArrL r k1 k2) = case rcoEnds sig g rco r of
+    IsTy2 u1 u2 -> case coArrL (IsTy u1) of
+        IsTy t1 -> case coArrL (IsTy u2) of
+            IsTy t2 -> CCoArrL (rcoWk sig c g rco ins r) (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2)
+coWk sig c g (CoCoArrR rco) ins (CCoArrR r k1 k2) = case rcoEnds sig g rco r of
+    IsTy2 u1 u2 -> case coArrR (IsTy u1) of
+        IsTy t1 -> case coArrR (IsTy u2) of
+            IsTy t2 -> CCoArrR (rcoWk sig c g rco ins r) (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2)
 
 -- | 'coWk' on each coercion of a list.
 coArgsWk ::
@@ -201,6 +234,36 @@ rcoWk sig c g (RCoInst r t) ins (RCInst d kt) = case rcoEnds sig g r d of
                         Refl -> case shiftUnreflect c t of
                             Refl -> RCInst (rcoWk sig c g r ins d) (kindWk sig c g t ins kt)
 rcoWk sig c g (RCoPiDom r) ins (RCPiDom d) = RCPiDom (rcoWk sig c g r ins d)
+rcoWk sig c g (RCoInstR r e) ins (RCInstR d de) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case piBody (IsTy u1) of
+        IsTy b1 -> case piBody (IsTy u2) of
+            IsTy b2 -> case shiftInstTy Zero c LeZero (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b1 of
+                Refl -> case shiftInstTy Zero c LeZero (termRepl e) b2 of
+                    Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (ECastR e (RCoSym (RCoPiDom r))) of
+                        Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) e of
+                            Refl -> RCInstR (rcoWk sig c g r ins d) (tyWk sig c g e ins de)
+rcoWk sig c g (RCoCoInst r co) ins (RCCoInst d dco) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case coArrBody (IsTy u1) of
+        IsTy b1 -> case coArrBody (IsTy u2) of
+            IsTy b2 -> case shiftInstTy Zero c LeZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
+                Refl -> case shiftInstTy Zero c LeZero (coerRepl co) b2 of
+                    Refl -> RCCoInst (rcoWk sig c g r ins d) (coWk sig c g co ins dco)
+rcoWk sig c g (RCoField j _ xs kos es r) ins (RCField d ld lc lf fo ok) = case rcoEnds sig g r d of
+    IsTy2 u1 u2 -> case conArgs (IsTy u1) of
+        IsTys ts1 Refl -> case conArgs (IsTy u2) of
+            IsTys ts2 Refl -> case fieldVal sig ld lc lf of
+                IsTy f -> case lookupVal sig ld of
+                    Got decl Refl -> case decl of
+                        MkDecl _ cs' -> case lookupVal cs' lc of
+                            Got con Refl -> case con of
+                                MkCon slots -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
+                                    Refl -> case shiftParamsU c (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es))) f of
+                                        Refl -> case shiftAppendTys c ts1 (envTys slots xs es) of
+                                            Refl -> case shiftAppendTys c ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)) of
+                                                Refl -> case shiftEnvTys c slots xs es of
+                                                    Refl -> case shiftPushEsOrdR c (slotOrder slots) j r xs Zero kos es kos es of
+                                                        Refl -> case shiftEnvTys c slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es) of
+                                                            Refl -> RCField (rcoWk sig c g r ins d) ld lc lf fo (slotsOkWk sig c g slots xs kos es ts1 ins ok)
 
 -- | 'rcoWk' on the role-tagged arguments of 'RCoCon'.
 rcoArgsWk ::
@@ -254,6 +317,8 @@ tyWk sig c g (ECoApp f co) ins (TyCoApp df dco) = case coArrBody (typeOfD sig g 
         Refl -> TyCoApp (tyWk sig c g f ins df) (coWk sig c g co ins dco)
 tyWk sig c g (ECast e co) ins (TyCast de dco kt) = case coEnds sig g co dco of
     IsTy2 _ t2 -> TyCast (tyWk sig c g e ins de) (coWk sig c g co ins dco) (kindWk sig c g t2 ins kt)
+tyWk sig c g (ECastR e rco) ins (TyCastR de drco kt) = case rcoEnds sig g rco drco of
+    IsTy2 _ t2 -> TyCastR (tyWk sig c g e ins de) (rcoWk sig c g rco ins drco) (kindWk sig c g t2 ins kt)
 tyWk sig c g (ECon _ _ ts _ xs kos es) ins (TyCon l lc ka slotsOk) = case consVal sig l of
     Got cs Refl -> case lookupVal cs lc of
         Got con Refl -> case con of

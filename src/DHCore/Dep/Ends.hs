@@ -2,20 +2,53 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | The types of a coercion, computed from its form. The step that pushes a
-cast into a constructor uses them ('DHCore.Dep.Step.SPush'). They are in a
-module of their own, because a constructor type of the step relation
-mentions them, and GHC checks the datatypes of a module before it certifies
-its functions.
+cast into a constructor uses them ('DHCore.Dep.Step.SPush',
+'DHCore.Dep.Step.SPushRCon'). They are in a module of their own, because a
+constructor type of the step relation mentions them, and GHC checks the
+datatypes of a module before it certifies its functions.
 -}
 module DHCore.Dep.Ends (
     nthMay (..),
     conOf (..),
     fieldEnd (..),
     fieldEndR (..),
+    fieldEndRR (..),
     coLeft (..),
     coRight (..),
     coLefts (..),
     coRights (..),
+    rcoLeft (..),
+    rcoRight (..),
+    rcoArgLeft (..),
+    rcoArgRight (..),
+    rcoArgLefts (..),
+    rcoArgRights (..),
+    newRepEnd (..),
+    newRepDecl (..),
+    arrEnd (..),
+    arrJust (..),
+    allEnd (..),
+    piEnd (..),
+    domEnd (..),
+    domArg (..),
+    codEnd (..),
+    codArg (..),
+    instEnd (..),
+    instArg (..),
+    piDomEnd (..),
+    piDomArg (..),
+    instRLeftEnd (..),
+    instRLeftArg (..),
+    instRRightEnd (..),
+    instRRightArg (..),
+    coInstLeftEnd (..),
+    coInstLeftArg (..),
+    coInstRightEnd (..),
+    coInstRightArg (..),
+    coArrEndL (..),
+    coArrArgL (..),
+    coArrEndR (..),
+    coArrArgR (..),
     consEnd (..),
     consJust (..),
     conEnd (..),
@@ -24,6 +57,8 @@ module DHCore.Dep.Ends (
     nthArg (..),
     pushKosOrd (..),
     pushEsOrd (..),
+    pushKosOrdR (..),
+    pushEsOrdR (..),
     fieldOf (..),
     envTysOf (..),
     envTysDecl (..),
@@ -31,9 +66,13 @@ module DHCore.Dep.Ends (
     envTysROf (..),
     envTysRDecl (..),
     envTysRCons (..),
+    envTysRROf (..),
+    envTysRRDecl (..),
+    envTysRRCons (..),
     consCon (..),
     fieldArg (..),
     fieldArgR (..),
+    fieldArgRR (..),
     paramsEnd (..),
     callEnd (..),
 ) where
@@ -82,6 +121,25 @@ pushEsOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushEsOrd ord j co xs (Succ (
 pushEsOrd (TagTm : ord) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
 pushEsOrd (TagTm : ord) j co xs k kos [] kos0 es0 = pushEsOrd ord j co xs (Succ k) kos [] kos0 es0
 
+-- | The equation coercions of a constructor pushed through a representational cast.
+pushKosOrdR :: List SlotTag -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
+pushKosOrdR [] _ _ _ _ _ _ _ _ = []
+pushKosOrdR (TagTy : ord) j rco xs k kos es kos0 es0 = pushKosOrdR ord j rco xs k kos es kos0 es0
+pushKosOrdR (TagCo : ord) j rco xs k (c : kos) es kos0 es0 =
+    CoTrans (CoSym (CoFieldR j k xs kos0 es0 rco)) (CoTrans c (CoFieldR j (Succ k) xs kos0 es0 rco)) : pushKosOrdR ord j rco xs (Succ (Succ k)) kos es kos0 es0
+pushKosOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushKosOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
+pushKosOrdR (TagTm : ord) j rco xs k kos (_ : es) kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos es kos0 es0
+pushKosOrdR (TagTm : ord) j rco xs k kos [] kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos [] kos0 es0
+
+-- | The fields of a constructor pushed through a representational cast.
+pushEsOrdR :: List SlotTag -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
+pushEsOrdR [] _ _ _ _ _ _ _ _ = []
+pushEsOrdR (TagTy : ord) j rco xs k kos es kos0 es0 = pushEsOrdR ord j rco xs k kos es kos0 es0
+pushEsOrdR (TagCo : ord) j rco xs k (_ : kos) es kos0 es0 = pushEsOrdR ord j rco xs (Succ (Succ k)) kos es kos0 es0
+pushEsOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushEsOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
+pushEsOrdR (TagTm : ord) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
+pushEsOrdR (TagTm : ord) j rco xs k kos [] kos0 es0 = pushEsOrdR ord j rco xs (Succ k) kos [] kos0 es0
+
 {- | The types of a coercion, computed from its form, if it has no coercion
 variable on its spine and each decomposition meets an application. The rule
 for 'CoTrans' does not compare the middle types; the coercion judgment does.
@@ -98,6 +156,9 @@ coLeft _ (CoStep e _) = Just (TTm e)
 coLeft sig (CoNth k co) = nthEnd k (coLeft sig co)
 coLeft sig (CoField j k xs _ es co) = fieldEnd sig j k xs es (coLeft sig co)
 coLeft sig (CoCall f kos) = callEnd f (coLefts sig kos)
+coLeft sig (CoFieldR j k xs _ es rco) = fieldEnd sig j k xs es (rcoLeft sig rco)
+coLeft sig (CoCoArrL rco) = coArrEndL (rcoLeft sig rco)
+coLeft sig (CoCoArrR rco) = coArrEndR (rcoLeft sig rco)
 
 -- | See 'coLeft'.
 coRight :: Sig -> Co -> Maybe Ty
@@ -111,6 +172,260 @@ coRight _ (CoStep _ e') = Just (reflect e')
 coRight sig (CoNth k co) = nthEnd k (coRight sig co)
 coRight sig (CoField j k xs kos es co) = fieldEndR sig j k co xs kos es (coRight sig co)
 coRight sig (CoCall f kos) = callEnd f (coRights sig kos)
+coRight sig (CoFieldR j k xs kos es rco) = fieldEndRR sig j k rco xs kos es (rcoRight sig rco)
+coRight sig (CoCoArrL rco) = coArrEndL (rcoRight sig rco)
+coRight sig (CoCoArrR rco) = coArrEndR (rcoRight sig rco)
+
+-- | The left type of a representational coercion, computed from its form.
+rcoLeft :: Sig -> RCo -> Maybe Ty
+rcoLeft _ (RCoRefl t) = Just t
+rcoLeft sig (RCoSym r) = rcoRight sig r
+rcoLeft sig (RCoTrans r1 _) = rcoLeft sig r1
+rcoLeft sig (RCoSub co) = coLeft sig co
+rcoLeft _ (RCoNew d ts) = Just (TCon d ts)
+rcoLeft sig (RCoArr r1 r2) = arrEnd (rcoLeft sig r1) (rcoLeft sig r2)
+rcoLeft sig (RCoAll k r) = allEnd k (rcoLeft sig r)
+rcoLeft sig (RCoPi a r) = piEnd a (rcoLeft sig r)
+rcoLeft sig (RCoCon d rargs) = conEnd d (rcoArgLefts sig rargs)
+rcoLeft sig (RCoDom r) = domEnd (rcoLeft sig r)
+rcoLeft sig (RCoCod r) = codEnd (rcoLeft sig r)
+rcoLeft sig (RCoInst r t) = instEnd t (rcoLeft sig r)
+rcoLeft sig (RCoPiDom r) = piDomEnd (rcoLeft sig r)
+rcoLeft sig (RCoInstR r e) = instRLeftEnd r e (rcoLeft sig r)
+rcoLeft sig (RCoCoInst r co) = coInstLeftEnd r co (rcoLeft sig r)
+rcoLeft sig (RCoField j k xs _ es r) = fieldEnd sig j k xs es (rcoLeft sig r)
+
+-- | The right type of a representational coercion, computed from its form.
+rcoRight :: Sig -> RCo -> Maybe Ty
+rcoRight _ (RCoRefl t) = Just t
+rcoRight sig (RCoSym r) = rcoLeft sig r
+rcoRight sig (RCoTrans _ r2) = rcoRight sig r2
+rcoRight sig (RCoSub co) = coRight sig co
+rcoRight sig (RCoNew d ts) = newRepEnd sig d ts
+rcoRight sig (RCoArr r1 r2) = arrEnd (rcoRight sig r1) (rcoRight sig r2)
+rcoRight sig (RCoAll k r) = allEnd k (rcoRight sig r)
+rcoRight sig (RCoPi a r) = piEnd a (rcoRight sig r)
+rcoRight sig (RCoCon d rargs) = conEnd d (rcoArgRights sig rargs)
+rcoRight sig (RCoDom r) = domEnd (rcoRight sig r)
+rcoRight sig (RCoCod r) = codEnd (rcoRight sig r)
+rcoRight sig (RCoInst r t) = instEnd t (rcoRight sig r)
+rcoRight sig (RCoPiDom r) = piDomEnd (rcoRight sig r)
+rcoRight sig (RCoInstR r e) = instRRightEnd e (rcoRight sig r)
+rcoRight sig (RCoCoInst r co) = coInstRightEnd co (rcoRight sig r)
+rcoRight sig (RCoField j k xs kos es r) = fieldEndRR sig j k r xs kos es (rcoRight sig r)
+
+-- | Left type of one 'RArg'.
+rcoArgLeft :: Sig -> RArg -> Maybe Ty
+rcoArgLeft sig (RANom co) = coLeft sig co
+rcoArgLeft sig (RARep r) = rcoLeft sig r
+rcoArgLeft _ (RAPhant t1 _) = Just t1
+
+-- | Right type of one 'RArg'.
+rcoArgRight :: Sig -> RArg -> Maybe Ty
+rcoArgRight sig (RANom co) = coRight sig co
+rcoArgRight sig (RARep r) = rcoRight sig r
+rcoArgRight _ (RAPhant _ t2) = Just t2
+
+-- | 'rcoArgLeft' on a list.
+rcoArgLefts :: Sig -> List RArg -> Maybe (List Ty)
+rcoArgLefts _ [] = Just []
+rcoArgLefts sig (a : as) = consEnd (rcoArgLeft sig a) (rcoArgLefts sig as)
+
+-- | 'rcoArgRight' on a list.
+rcoArgRights :: Sig -> List RArg -> Maybe (List Ty)
+rcoArgRights _ [] = Just []
+rcoArgRights sig (a : as) = consEnd (rcoArgRight sig a) (rcoArgRights sig as)
+
+-- | Instantiated representation type of a newtype declaration.
+newRepEnd :: Sig -> Nat -> List Ty -> Maybe Ty
+newRepEnd sig d ts = newRepDecl (nthMay sig d) ts
+
+-- | See 'newRepEnd'.
+newRepDecl :: Maybe Decl -> List Ty -> Maybe Ty
+newRepDecl Nothing _ = Nothing
+newRepDecl (Just (MkDecl _ _)) _ = Nothing
+newRepDecl (Just (MkNewDecl _ rep)) ts = Just (substParams ts rep)
+
+-- | Arrow type from two optional types.
+arrEnd :: Maybe Ty -> Maybe Ty -> Maybe Ty
+arrEnd Nothing _ = Nothing
+arrEnd (Just a) mb = arrJust a mb
+
+-- | See 'arrEnd'.
+arrJust :: Ty -> Maybe Ty -> Maybe Ty
+arrJust _ Nothing = Nothing
+arrJust a (Just b) = Just (TArr a b)
+
+-- | Universal type from an optional body.
+allEnd :: Kind -> Maybe Ty -> Maybe Ty
+allEnd _ Nothing = Nothing
+allEnd k (Just b) = Just (TAll k b)
+
+-- | Dependent function type from an optional body.
+piEnd :: Ty -> Maybe Ty -> Maybe Ty
+piEnd _ Nothing = Nothing
+piEnd a (Just b) = Just (TPi a b)
+
+-- | Domain of an optional arrow type.
+domEnd :: Maybe Ty -> Maybe Ty
+domEnd Nothing = Nothing
+domEnd (Just t) = domArg t
+
+-- | See 'domEnd'.
+domArg :: Ty -> Maybe Ty
+domArg (TArr a _) = Just a
+domArg (TVar _) = Nothing
+domArg (TAll _ _) = Nothing
+domArg (TPi _ _) = Nothing
+domArg (TCoArr _ _ _) = Nothing
+domArg (TCon _ _) = Nothing
+domArg (TPro _ _ _) = Nothing
+domArg (TTm _) = Nothing
+
+-- | Codomain of an optional arrow type.
+codEnd :: Maybe Ty -> Maybe Ty
+codEnd Nothing = Nothing
+codEnd (Just t) = codArg t
+
+-- | See 'codEnd'.
+codArg :: Ty -> Maybe Ty
+codArg (TArr _ b) = Just b
+codArg (TVar _) = Nothing
+codArg (TAll _ _) = Nothing
+codArg (TPi _ _) = Nothing
+codArg (TCoArr _ _ _) = Nothing
+codArg (TCon _ _) = Nothing
+codArg (TPro _ _ _) = Nothing
+codArg (TTm _) = Nothing
+
+-- | Instantiation of an optional universal type.
+instEnd :: Ty -> Maybe Ty -> Maybe Ty
+instEnd _ Nothing = Nothing
+instEnd t (Just u) = instArg t u
+
+-- | See 'instEnd'.
+instArg :: Ty -> Ty -> Maybe Ty
+instArg t (TAll _ b) = Just (instTy b t)
+instArg _ (TVar _) = Nothing
+instArg _ (TArr _ _) = Nothing
+instArg _ (TPi _ _) = Nothing
+instArg _ (TCoArr _ _ _) = Nothing
+instArg _ (TCon _ _) = Nothing
+instArg _ (TPro _ _ _) = Nothing
+instArg _ (TTm _) = Nothing
+
+-- | Domain of an optional dependent function type.
+piDomEnd :: Maybe Ty -> Maybe Ty
+piDomEnd Nothing = Nothing
+piDomEnd (Just t) = piDomArg t
+
+-- | See 'piDomEnd'.
+piDomArg :: Ty -> Maybe Ty
+piDomArg (TPi a _) = Just a
+piDomArg (TVar _) = Nothing
+piDomArg (TArr _ _) = Nothing
+piDomArg (TAll _ _) = Nothing
+piDomArg (TCoArr _ _ _) = Nothing
+piDomArg (TCon _ _) = Nothing
+piDomArg (TPro _ _ _) = Nothing
+piDomArg (TTm _) = Nothing
+
+-- | Left endpoint of 'RCoInstR'.
+instRLeftEnd :: RCo -> Expr -> Maybe Ty -> Maybe Ty
+instRLeftEnd _ _ Nothing = Nothing
+instRLeftEnd r e (Just t) = instRLeftArg r e t
+
+-- | See 'instRLeftEnd'.
+instRLeftArg :: RCo -> Expr -> Ty -> Maybe Ty
+instRLeftArg r e (TPi _ b) = Just (instTm b (ECastR e (RCoSym (RCoPiDom r))))
+instRLeftArg _ _ (TVar _) = Nothing
+instRLeftArg _ _ (TArr _ _) = Nothing
+instRLeftArg _ _ (TAll _ _) = Nothing
+instRLeftArg _ _ (TCoArr _ _ _) = Nothing
+instRLeftArg _ _ (TCon _ _) = Nothing
+instRLeftArg _ _ (TPro _ _ _) = Nothing
+instRLeftArg _ _ (TTm _) = Nothing
+
+-- | Right endpoint of 'RCoInstR'.
+instRRightEnd :: Expr -> Maybe Ty -> Maybe Ty
+instRRightEnd _ Nothing = Nothing
+instRRightEnd e (Just t) = instRRightArg e t
+
+-- | See 'instRRightEnd'.
+instRRightArg :: Expr -> Ty -> Maybe Ty
+instRRightArg e (TPi _ b) = Just (instTm b e)
+instRRightArg _ (TVar _) = Nothing
+instRRightArg _ (TArr _ _) = Nothing
+instRRightArg _ (TAll _ _) = Nothing
+instRRightArg _ (TCoArr _ _ _) = Nothing
+instRRightArg _ (TCon _ _) = Nothing
+instRRightArg _ (TPro _ _ _) = Nothing
+instRRightArg _ (TTm _) = Nothing
+
+-- | Left endpoint of 'RCoCoInst'.
+coInstLeftEnd :: RCo -> Co -> Maybe Ty -> Maybe Ty
+coInstLeftEnd _ _ Nothing = Nothing
+coInstLeftEnd r co (Just t) = coInstLeftArg r co t
+
+-- | See 'coInstLeftEnd'.
+coInstLeftArg :: RCo -> Co -> Ty -> Maybe Ty
+coInstLeftArg r co (TCoArr _ _ b) =
+    Just (instCo b (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r)))))
+coInstLeftArg _ _ (TVar _) = Nothing
+coInstLeftArg _ _ (TArr _ _) = Nothing
+coInstLeftArg _ _ (TAll _ _) = Nothing
+coInstLeftArg _ _ (TPi _ _) = Nothing
+coInstLeftArg _ _ (TCon _ _) = Nothing
+coInstLeftArg _ _ (TPro _ _ _) = Nothing
+coInstLeftArg _ _ (TTm _) = Nothing
+
+-- | Right endpoint of 'RCoCoInst'.
+coInstRightEnd :: Co -> Maybe Ty -> Maybe Ty
+coInstRightEnd _ Nothing = Nothing
+coInstRightEnd co (Just t) = coInstRightArg co t
+
+-- | See 'coInstRightEnd'.
+coInstRightArg :: Co -> Ty -> Maybe Ty
+coInstRightArg co (TCoArr _ _ b) = Just (instCo b co)
+coInstRightArg _ (TVar _) = Nothing
+coInstRightArg _ (TArr _ _) = Nothing
+coInstRightArg _ (TAll _ _) = Nothing
+coInstRightArg _ (TPi _ _) = Nothing
+coInstRightArg _ (TCon _ _) = Nothing
+coInstRightArg _ (TPro _ _ _) = Nothing
+coInstRightArg _ (TTm _) = Nothing
+
+-- | Left index endpoint of an optional 'TCoArr'.
+coArrEndL :: Maybe Ty -> Maybe Ty
+coArrEndL Nothing = Nothing
+coArrEndL (Just t) = coArrArgL t
+
+-- | See 'coArrEndL'.
+coArrArgL :: Ty -> Maybe Ty
+coArrArgL (TCoArr t1 _ _) = Just t1
+coArrArgL (TVar _) = Nothing
+coArrArgL (TArr _ _) = Nothing
+coArrArgL (TAll _ _) = Nothing
+coArrArgL (TPi _ _) = Nothing
+coArrArgL (TCon _ _) = Nothing
+coArrArgL (TPro _ _ _) = Nothing
+coArrArgL (TTm _) = Nothing
+
+-- | Right index endpoint of an optional 'TCoArr'.
+coArrEndR :: Maybe Ty -> Maybe Ty
+coArrEndR Nothing = Nothing
+coArrEndR (Just t) = coArrArgR t
+
+-- | See 'coArrEndR'.
+coArrArgR :: Ty -> Maybe Ty
+coArrArgR (TCoArr _ t2 _) = Just t2
+coArrArgR (TVar _) = Nothing
+coArrArgR (TArr _ _) = Nothing
+coArrArgR (TAll _ _) = Nothing
+coArrArgR (TPi _ _) = Nothing
+coArrArgR (TCon _ _) = Nothing
+coArrArgR (TPro _ _ _) = Nothing
+coArrArgR (TTm _) = Nothing
 
 -- | The type of a call at the types of its arguments, if they exist.
 callEnd :: Expr -> Maybe (List Ty) -> Maybe Ty
@@ -248,7 +563,40 @@ envTysRCons [] _ _ _ _ _ _ = []
 envTysRCons (MkCon slots : _) j Zero co xs kos es = envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
 envTysRCons (_ : cs) j (Succ i) co xs kos es = envTysRCons cs (Succ j) i co xs kos es
 
--- | A field type at the arguments of its datatype, if the field exists.
+-- | The right type of slot @k@ of constructor @j@ under a representational push.
+fieldEndRR :: Sig -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> Maybe Ty -> Maybe Ty
+fieldEndRR _ _ _ _ _ _ _ Nothing = Nothing
+fieldEndRR sig j k rco xs kos es (Just t) = fieldArgRR sig j k rco xs kos es t
+
+-- | See 'fieldEndRR'.
+fieldArgRR :: Sig -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> Ty -> Maybe Ty
+fieldArgRR sig j k rco xs kos es (TCon d ts) = paramsEnd (appendTys ts (envTysRROf sig d j rco xs kos es)) (fieldOf sig d j k)
+fieldArgRR _ _ _ _ _ _ _ (TVar _) = Nothing
+fieldArgRR _ _ _ _ _ _ _ (TArr _ _) = Nothing
+fieldArgRR _ _ _ _ _ _ _ (TAll _ _) = Nothing
+fieldArgRR _ _ _ _ _ _ _ (TPi _ _) = Nothing
+fieldArgRR _ _ _ _ _ _ _ (TCoArr _ _ _) = Nothing
+fieldArgRR _ _ _ _ _ _ _ (TPro _ _ _) = Nothing
+fieldArgRR _ _ _ _ _ _ _ (TTm _) = Nothing
+
+-- | The environment entries at the fields pushed through a representational cast.
+envTysRROf :: Sig -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> List Ty
+envTysRROf [] _ _ _ _ _ _ = []
+envTysRROf (decl : _) Zero j rco xs kos es = envTysRRDecl decl j rco xs kos es
+envTysRROf (_ : sig) (Succ d) j rco xs kos es = envTysRROf sig d j rco xs kos es
+
+-- | See 'envTysRROf'.
+envTysRRDecl :: Decl -> Nat -> RCo -> List Ty -> List Co -> List Expr -> List Ty
+envTysRRDecl (MkDecl _ cs) j rco xs kos es = envTysRRCons cs Zero j rco xs kos es
+envTysRRDecl (MkNewDecl _ _) _ _ _ _ _ = []
+
+-- | See 'envTysRROf'.
+envTysRRCons :: List Con -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> List Ty
+envTysRRCons [] _ _ _ _ _ _ = []
+envTysRRCons (MkCon slots : _) j Zero rco xs kos es = envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+envTysRRCons (_ : cs) j (Succ i) rco xs kos es = envTysRRCons cs (Succ j) i rco xs kos es
+
+-- | Instantiate a field type, if it exists.
 paramsEnd :: List Ty -> Maybe Ty -> Maybe Ty
 paramsEnd _ Nothing = Nothing
 paramsEnd ts (Just f) = Just (substParams ts f)

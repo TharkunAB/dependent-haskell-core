@@ -19,9 +19,9 @@ module Main (main) where
 
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless)
-import DHCore.Dep.Check (Checked (..), Synth (..), checkClosed, flagsOf, synth, wfSig)
+import DHCore.Dep.Check (Checked (..), Synth (..), checkClosed, checkRolesOf, flagsOf, synth, wfSig)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RCo (..), Ty (..))
 import DHCore.Dep.Typing (Entry (..), Sig)
 import DHCore.DepImport
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -70,10 +70,14 @@ main = do
     fls <- case flagsOf sig of
         Just fls -> pure fls
         Nothing -> putStrLn "importer bug: the kernel rejects the index datatypes" >> exitFailure
-    case wfSig sig fls of
-        Just _ -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed")
+    ws <- case wfSig sig fls of
+        Just ws -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure ws
         Nothing -> putStrLn "importer bug: the kernel rejects the signature" >> exitFailure
-    (_, _, outcomes) <- foldM (checkBinding mode sig) ([], [], []) (importedBindings imp)
+    let cr = checkRolesOf sig ws
+    let synthTy g e = case synth sig fls cr g e of
+            Just (Synth a _) -> Just a
+            Nothing -> Nothing
+    (_, _, outcomes) <- foldM (checkBinding mode sig synthTy) ([], [], []) (importedBindings imp)
     let count o = length (filter (== o) outcomes)
     putStrLn $ case mode of
         Mutate -> show (count Passed) ++ " changed bindings rejected, " ++ show (count Failed) ++ " accepted, " ++ show (count Skipped) ++ " not changed"
@@ -88,13 +92,14 @@ so far.
 checkBinding ::
     Mode ->
     Sig ->
+    ([Entry] -> Expr -> Maybe Ty) ->
     ([Entry], [Maybe (Ty, Expr)], [Outcome]) ->
     Binding ->
     IO ([Entry], [Maybe (Ty, Expr)], [Outcome])
-checkBinding Mutate sig (g, prev, outs) (Binding name (Right ty) (Right e)) = do
+checkBinding Mutate _ synthTy (g, prev, outs) (Binding name (Right ty) (Right e)) = do
     outcome <- case mutate e of
         Nothing -> pure Skipped
-        Just e' -> case synthTy sig g e' of
+        Just e' -> case synthTy g e' of
             Just a | a == ty -> do
                 putStrLn ("MISS " ++ name ++ ": the kernel accepts the changed binding")
                 pure Failed
@@ -102,17 +107,17 @@ checkBinding Mutate sig (g, prev, outs) (Binding name (Right ty) (Right e)) = do
                 putStrLn ("OK   " ++ name ++ ": the kernel rejects the changed binding")
                 pure Passed
     pure (ETerm ty : g, Just (ty, e) : prev, outcome : outs)
-checkBinding Mutate _ (g, prev, outs) (Binding _ tyRes _) = case tyRes of
+checkBinding Mutate _ _ (g, prev, outs) (Binding _ tyRes _) = case tyRes of
     Right ty -> pure (ETerm ty : g, Nothing : prev, Skipped : outs)
     Left _ -> pure (g, prev, Skipped : outs)
-checkBinding _ sig (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
+checkBinding _ sig synthTy (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
     (Left err, _) -> do
         putStrLn ("SKIP " ++ name ++ ": " ++ err)
         pure (g, prev, Skipped : outs)
     (Right ty, Left err) -> do
         putStrLn ("SKIP " ++ name ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ err)
         pure (ETerm ty : g, Nothing : prev, Skipped : outs)
-    (Right ty, Right e) -> case synthTy sig g e of
+    (Right ty, Right e) -> case synthTy g e of
         Nothing -> do
             putStrLn ("FAIL " ++ name ++ ": the kernel rejects the translation")
             pure (ETerm ty : g, Nothing : prev, Failed : outs)
@@ -125,14 +130,6 @@ checkBinding _ sig (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, e
                 putStrLn ("FAIL " ++ name ++ ": kernel type " ++ prettyTy a ++ ", GHC type " ++ prettyTy ty)
                 pure (ETerm ty : g, Nothing : prev, Failed : outs)
 
--- | The kernel type of an expression in a context, with the flags of the signature.
-synthTy :: Sig -> [Entry] -> Expr -> Maybe Ty
-synthTy sig g e = case flagsOf sig of
-    Just fls -> case synth sig fls g e of
-        Just (Synth a _) -> Just a
-        Nothing -> Nothing
-    Nothing -> Nothing
-
 {- | Change the first cast, coercion application or ordinary lambda, in
 pre-order: a coercion becomes its symmetric coercion, and a lambda binder
 type becomes @forall a. a@. A reflexive cast is passed over (its symmetric
@@ -144,6 +141,8 @@ mutate :: Expr -> Maybe Expr
 mutate expr = case expr of
     ECast e co@(CoRefl _) -> (\e' -> ECast e' co) <$> mutate e
     ECast e co -> Just (ECast e (CoSym co))
+    ECastR e rco@(RCoRefl _) -> (\e' -> ECastR e' rco) <$> mutate e
+    ECastR e rco -> Just (ECastR e (RCoSym rco))
     ECoApp f co -> Just (ECoApp f (CoSym co))
     ELam _ b -> Just (ELam (TAll KType (TVar Zero)) b)
     EVar _ -> Nothing

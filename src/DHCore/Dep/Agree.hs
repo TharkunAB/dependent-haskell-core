@@ -17,6 +17,7 @@ module DHCore.Dep.Agree (
     Agree (..),
     AgreeArgs (..),
     reflectIdx (..),
+    kindIdx (..),
     envTysFromAppend (..),
     closedAgree (..),
     JoinCon (..),
@@ -159,6 +160,7 @@ reflectIdx (ETApp _ _) _ = IxTm
 reflectIdx (ECoLam _ _ _) _ = IxTm
 reflectIdx (ECoApp _ _) _ = IxTm
 reflectIdx (ECast _ _) _ = IxTm
+reflectIdx (ECastR _ _) _ = IxTm
 reflectIdx (ECase _ _ _) _ = IxTm
 reflectIdx (ECaseR _ _ _ _ _) _ = IxTm
 reflectIdx (ELet _ _ _) _ = IxTm
@@ -216,6 +218,23 @@ closedAgree sig (CoField j _ xs kos es co) (CField c ld lc _ fo ok) = case close
                                         Refl -> agreeParams fo (agreeEnvTys j co xs Zero kos es es ok as)
     AgIdx f _ -> case f of {}
     AgRigid r -> case r of {}
+closedAgree _ (CoFieldR _ _ _ _ _ _) (CFieldR _ _ _ _ _ _ k1 k2) = AgIdx (kindIdx k1) (kindIdx k2)
+closedAgree _ (CoCoArrL _) (CCoArrL _ k1 k2) = AgIdx (kindIdx k1) (kindIdx k2)
+closedAgree _ (CoCoArrR _) (CCoArrR _ k1 k2) = AgIdx (kindIdx k1) (kindIdx k2)
+
+-- | A type of an index kind is an index form.
+kindIdx :: HasKind sig g t (KIdx d) -> IdxForm t
+kindIdx (KVarT _) = IxVar
+kindIdx (KVarTR _) = IxVar
+kindIdx (KVarR _ _) = IxVar
+kindIdx (KVarO _ _) = IxVar
+kindIdx (KPro _ _ _ kfs) = IxPro (kfieldsIdx kfs)
+kindIdx (KTm _ _ _) = IxTm
+
+-- | 'kindIdx' on the index terms of a promoted constructor.
+kfieldsIdx :: KFields sig g ts fs -> IdxForms ts
+kfieldsIdx KFieldsNil = IxNil
+kfieldsIdx (KFieldsCons k kfs) = IxCons (kindIdx k) (kfieldsIdx kfs)
 
 -- | Two calls with at least one argument are index forms.
 callAgree ::

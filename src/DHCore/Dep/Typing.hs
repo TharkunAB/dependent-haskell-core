@@ -44,6 +44,7 @@ module DHCore.Dep.Typing (
     KFields (..),
     CoHas (..),
     CoArgs (..),
+    EqSlotAt (..),
     RoleGe (..),
     RoleTy (..),
     RoleTys (..),
@@ -76,7 +77,7 @@ module DHCore.Dep.Typing (
 
 import DHCore.Dep.Fresh (FreshTy, Neq)
 import DHCore.Dep.Sig
-import DHCore.Dep.Step (Step, pushEsOrd)
+import DHCore.Dep.Step (Step, pushEsOrd, pushEsOrdR)
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -354,6 +355,41 @@ data CoHas sig g co t1 t2 where
             (substParams (appendTys ts1 (envTys slots xs es)) f)
             (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
     CCall :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCall f kos) (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
+    CFieldR ::
+        RCoHas sig g rco (TCon d ts1) (TCon d ts2) ->
+        Lookup sig d (MkDecl ks cs) ->
+        Lookup cs j (MkCon slots) ->
+        EqSlotAt slots k f ->
+        FoField f ->
+        SlotsOk sig g slots xs kos es ts1 ->
+        HasKind sig g (substParams (appendTys ts1 (envTys slots xs es)) f) (KIdx d1) ->
+        HasKind sig g (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f) (KIdx d2) ->
+        CoHas
+            sig
+            g
+            (CoFieldR j k xs kos es rco)
+            (substParams (appendTys ts1 (envTys slots xs es)) f)
+            (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
+    CCoArrL ::
+        RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        HasKind sig g t1 (KIdx d1) ->
+        HasKind sig g u1 (KIdx d2) ->
+        CoHas sig g (CoCoArrL rco) t1 u1
+    CCoArrR ::
+        RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        HasKind sig g t2 (KIdx d1) ->
+        HasKind sig g u2 (KIdx d2) ->
+        CoHas sig g (CoCoArrR rco) t2 u2
+
+-- | Witness that slot position @k@ of @slotsTys slots@ is one side of an equation slot.
+type EqSlotAt :: List Slot -> Nat -> Ty -> Type
+data EqSlotAt slots k f where
+    EqSlotL :: EqSlotAt (SEq (MkEqn l r) : slots) Zero l
+    EqSlotR :: EqSlotAt (SEq (MkEqn l r) : slots) (Succ Zero) r
+    EqSlotSkipEx :: EqSlotAt slots k f -> EqSlotAt (SEx kd : slots) k f
+    EqSlotSkipEq :: EqSlotAt slots k f -> EqSlotAt (SEq (MkEqn l r) : slots) (Succ (Succ k)) f
+    EqSlotSkipField :: EqSlotAt slots k f -> EqSlotAt (SField t : slots) (Succ k) f
+    EqSlotSkipFieldR :: EqSlotAt slots k f -> EqSlotAt (SRField t : slots) (Succ k) f
 
 -- | 'CoHas' on each coercion of a list.
 type CoArgs :: Sig -> List Entry -> List Co -> List Ty -> List Ty -> Type
@@ -510,6 +546,32 @@ data RCoHas sig g rco t1 t2 where
     RCPiDom ::
         RCoHas sig g rco (TPi a1 b1) (TPi a2 b2) ->
         RCoHas sig g (RCoPiDom rco) a1 a2
+    RCInstR ::
+        RCoHas sig g rco (TPi a1 b1) (TPi a2 b2) ->
+        HasType sig g e a2 ->
+        RCoHas sig g (RCoInstR rco e) (instTm b1 (ECastR e (RCoSym (RCoPiDom rco)))) (instTm b2 e)
+    RCCoInst ::
+        RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
+        CoHas sig g co u1 u2 ->
+        RCoHas
+            sig
+            g
+            (RCoCoInst rco co)
+            (instCo b1 (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco)))))
+            (instCo b2 co)
+    RCField ::
+        RCoHas sig g rco (TCon d ts1) (TCon d ts2) ->
+        Lookup sig d (MkDecl ks cs) ->
+        Lookup cs j (MkCon slots) ->
+        Lookup (slotsTys slots) k f ->
+        FoField f ->
+        SlotsOk sig g slots xs kos es ts1 ->
+        RCoHas
+            sig
+            g
+            (RCoField j k xs kos es rco)
+            (substParams (appendTys ts1 (envTys slots xs es)) f)
+            (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
 
 -- | 'RCoHas' on the role-tagged arguments of 'RCoCon'.
 type RCoArgs :: Sig -> List Entry -> List RArg -> List Role -> List Ty -> List Ty -> Type
@@ -606,6 +668,7 @@ data HasType sig g e a where
         HasType sig g (ECoLam t1 t2 e) (TCoArr t1 t2 b)
     TyCoApp :: HasType sig g f (TCoArr t1 t2 b) -> CoHas sig g co t1 t2 -> HasType sig g (ECoApp f co) (instCo b co)
     TyCast :: HasType sig g e t1 -> CoHas sig g co t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECast e co) t2
+    TyCastR :: HasType sig g e t1 -> RCoHas sig g rco t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECastR e rco) t2
     TyCon ::
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs i (MkCon slots) ->

@@ -5,7 +5,7 @@
 This tree builds, and `scripts/check.sh` is green on the current compiler
 of the fork (`79e8d2325e`, `_build/current`). The last green results are:
 
-- 141/141 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
+- 182/182 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
 - the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs`, `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`) and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
@@ -82,12 +82,27 @@ second judgment", records the decision and the thesis citations.
   `test/DepTests.hs` (141/141 passing). Added 3 compiler repros:
   `SameModuleWrapperNotCertified.hs`, `SimplifierFloatRetainedArgLint.hs`,
   and `FloatOutBottomCoercionOrderLint.hs`.
-- **Next:** Slice 5, checkpoint 3 (`ECastR`, push rules for functions and
-  constructors, preservation, progress, evaluator, checker, and tests).
-  Then Slice 5, checkpoint 4 (importer for newtypes and phantom `UnivCo`,
-  `DepPlus.hs -O1` 17/17). The optional switch to scope-indexed syntax is
-  described at the end of PLAN.md. Plan it after slice 5. The
-  prerequisites in that section are met on the current compiler.
+- **Slice 5, checkpoint 3 (done):** added representational casts
+  (`ECastR`), push coercions (`CoFieldR`, `CoCoArrL`, `CoCoArrR`,
+  `RCoInstR`, `RCoCoInst`, `RCoField`), `CastRValue` (`CRVLam`, `CRVNew`)
+  in `Value sig`, and the 8 new reduction rules (`SCastNomR`,
+  `SCastRCong`, `SCastRTrans`, `SPushRCon`, `SPushRApp`, `SPushRAppR`,
+  `SPushRTApp`, `SPushRCoApp`) across `Syntax.hs`, `Lemmas.hs`,
+  `Fresh.hs`, `Eq.hs`, `Ends.hs`, `Step.hs`, `Typing.hs`, `StepLemmas.hs`,
+  `Context.hs`, `Weaken.hs`, `Rel.hs`, `Meta.hs`, `Subst.hs`, `Agree.hs`,
+  `Par.hs`, `Erase.hs`, `Complete.hs`, `Preserve.hs`, `Eval.hs`, `Run.hs`,
+  `Check.hs`, and `importer/DepMain.hs`. Mutually recursive `completeN`
+  and `completeR` prove consistency; `Preserve.hs`, `Eval.hs`, and
+  `Run.hs` prove type safety and progress for all push rules (including
+  `FloatOutBottomCoercionOrderLint` workaround in `Eval.hs`: monomorphic
+  `Progress sig e` return type on `castRNotData`). Added 41 typing,
+  `RCo`, evaluation, and negative control tests in `test/DepTests.hs`
+  (182/182 passing at `-O0` and `-O2`, 0 `TyVarTrap` hits).
+- **Next:** Slice 5, checkpoint 4 (importer for newtypes and phantom
+  `UnivCo`, `importer/examples/DepNewtype.hs`, `DepPlus.hs -O1` 17/17).
+  The optional switch to scope-indexed syntax is described at the end of
+  PLAN.md. Plan it after slice 5. The prerequisites in that section are
+  met on the current compiler.
 
 ## How to run
 

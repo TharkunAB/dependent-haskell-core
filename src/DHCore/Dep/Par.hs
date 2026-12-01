@@ -37,6 +37,8 @@ module DHCore.Dep.Par (
     joinNode (..),
     joinConArgs (..),
     joinBind (..),
+    joinShift (..),
+    joinArgsShift (..),
     joinSubst (..),
     NodeJoin (..),
     nodeJoinSucc (..),
@@ -749,6 +751,32 @@ joinConArgs defs d i as bs ja = case splitJoin as bs ja of
 -- | Joinable bodies give a joinable binder.
 joinBind :: Join defs a b -> Join defs (UBind a) (UBind b)
 joinBind (Join x y) = Join (liftBind x) (liftBind y)
+
+-- | Many steps under a shift.
+starShift ::
+    foreach (defs :: NewDefs) (c :: Nat) (a :: U) ->
+    ParStar defs a b ->
+    ParStar defs (shiftU c a) (shiftU c b)
+starShift _ _ _ PSNone = PSNone
+starShift defs c a (PSMore p rest) = case parTarget defs a p of
+    IsU a1 -> PSMore (parShift defs c a p) (starShift defs c a1 rest)
+
+-- | Joinability is preserved under shifting both sides.
+joinShift ::
+    foreach (defs :: NewDefs) (c :: Nat) (a :: U) (b :: U) ->
+    Join defs a b ->
+    Join defs (shiftU c a) (shiftU c b)
+joinShift defs c a b (Join x y) = Join (starShift defs c a x) (starShift defs c b y)
+
+-- | 'joinShift' on lists.
+joinArgsShift ::
+    foreach (defs :: NewDefs) (c :: Nat) (as :: List U) (bs :: List U) ->
+    JoinArgs defs as bs ->
+    JoinArgs defs (shiftUs c as) (shiftUs c bs)
+joinArgsShift _ _ [] [] JANil = JANil
+joinArgsShift defs c (a : as) (b : bs) (JACons j ja) = JACons (joinShift defs c a b j) (joinArgsShift defs c as bs ja)
+joinArgsShift _ _ [] (_ : _) ja = case ja of {}
+joinArgsShift _ _ (_ : _) [] ja = case ja of {}
 
 -- | Many steps under a substitution.
 starSubst ::

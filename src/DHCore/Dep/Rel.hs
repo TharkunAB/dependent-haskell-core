@@ -86,6 +86,9 @@ rxCo r (CNthCon c l1 l2) = CNthCon (rxCo r c) l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
 rxCo r (CField c ld lc lk fo ok) = CField (rxCo r c) ld lc lk fo (rxSlotsOk r ok)
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
+rxCo r (CFieldR d ld lc eqs fo ok k1 k2) = CFieldR (rxRCo r d) ld lc eqs fo (rxSlotsOk r ok) (rxKind r k1) (rxKind r k2)
+rxCo r (CCoArrL d k1 k2) = CCoArrL (rxRCo r d) (rxKind r k1) (rxKind r k2)
+rxCo r (CCoArrR d k1 k2) = CCoArrR (rxRCo r d) (rxKind r k1) (rxKind r k2)
 
 -- | 'rxCo' on each coercion of a list.
 rxCoArgs :: Relax g g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2
@@ -107,6 +110,9 @@ rxRCo r (RCDom d) = RCDom (rxRCo r d)
 rxRCo r (RCCod d) = RCCod (rxRCo r d)
 rxRCo r (RCInst d kt) = RCInst (rxRCo r d) (rxKind r kt)
 rxRCo r (RCPiDom d) = RCPiDom (rxRCo r d)
+rxRCo r (RCInstR d de) = RCInstR (rxRCo r d) (rxTy r de)
+rxRCo r (RCCoInst d dco) = RCCoInst (rxRCo r d) (rxCo r dco)
+rxRCo r (RCField d ld lc lk fo ok) = RCField (rxRCo r d) ld lc lk fo (rxSlotsOk r ok)
 
 -- | 'rxRCo' on the arguments of 'RCoCon'.
 rxRCoArgs :: Relax g g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2
@@ -140,6 +146,7 @@ rxTy r (TyTApp de kt) = TyTApp (rxTy r de) (rxKind r kt)
 rxTy r (TyCoLam k1 k2 de) = TyCoLam (rxKind r k1) (rxKind r k2) (rxTy (RSame r) de)
 rxTy r (TyCoApp df dco) = TyCoApp (rxTy r df) (rxCo r dco)
 rxTy r (TyCast de c kt) = TyCast (rxTy r de) (rxCo r c) (rxKind r kt)
+rxTy r (TyCastR de d kt) = TyCastR (rxTy r de) (rxRCo r d) (rxKind r kt)
 rxTy r (TyCon ld lc kts slotsOk) = TyCon ld lc (rxKArgs r kts) (rxSlotsOk r slotsOk)
 rxTy r (TyCase de ld kts kr alts) = TyCase (rxTy r de) ld (rxKArgs r kts) (rxKind r kr) (rxAlts r alts)
 rxTy r (TyCaseR de ki co idx ld kr alts) = TyCaseR (rxTy r de) (rxKind r ki) (rxCo r co) idx ld (rxKind r kr) (rxAltsR r alts)

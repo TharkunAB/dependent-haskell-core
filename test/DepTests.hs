@@ -272,13 +272,99 @@ tailVE = ETLam KType (ETLam (KIdx n0) (ELam (vecTy (TVar n1) (proS (TVar n0))) (
                 )
             )
 
+-- | @isNil :: Vec a Z -> Bool@, applied: a match on a vector of length zero.
+isNilAtE :: Ty -> Expr -> Expr
+isNilAtE a v = ECase v boolTy [ECoLam proZ proZ trueE, ETLam (KIdx n0) (ECoLam proZ (proS (TVar n0)) (ELam a (ELam (vecTy a (TVar n2)) falseE)))]
+
 -- | @isNil :: Vec Bool Z -> Bool@, applied: a match on a vector of length zero.
 isNilE :: Expr -> Expr
-isNilE v = ECase v boolTy [ECoLam proZ proZ trueE, ETLam (KIdx n0) (ECoLam proZ (proS (TVar n0)) (ELam boolTy (ELam (vecTy boolTy (TVar n2)) falseE)))]
+isNilE = isNilAtE boolTy
 
 -- | A vector of one element.
 oneE :: Expr
 oneE = vconsE boolTy proZ trueE (vnilE boolTy)
+
+-- | Wrap a @Nat@ as an @Age@.
+mkAgeE :: Expr -> Expr
+mkAgeE e = ECastR e (RCoSym (RCoNew n7 []))
+
+-- | Unwrap an @Age@ to a @Nat@.
+unAgeE :: Expr -> Expr
+unAgeE e = ECastR e (RCoNew n7 [])
+
+-- | Check whether a @Nat@ is zero.
+isZeroE :: Expr -> Expr
+isZeroE e = ECase e boolTy [trueE, ELam natTy falseE]
+
+-- | Predecessor of a @Nat@ (zero maps to zero).
+predE :: Expr -> Expr
+predE e = ECase e natTy [zeroE, ELam natTy (EVar n0)]
+
+-- | Increment on @Nat@.
+incNatE :: Expr
+incNatE = ELam natTy (succE (EVar n0))
+
+-- | Increment coerced to @Age -> Age@.
+incAgeE :: Expr
+incAgeE = ECastR incNatE (RCoArr (RCoSym (RCoNew n7 [])) (RCoSym (RCoNew n7 [])))
+
+-- | @Endo Age@ wrapping @incAgeE@, coerced to @Endo Nat@ and unwrapped to @Nat -> Nat@.
+endoIncNatE :: Expr
+endoIncNatE =
+    ECastR
+        ( ECastR
+            (ECastR incAgeE (RCoSym (RCoNew n8 [ageTy])))
+            (RCoCon n8 [RARep (RCoNew n7 [])])
+        )
+        (RCoNew n8 [natTy])
+
+-- | @tagE@ coerced to return @TagW n@ via @RCoPi@.
+tagWE :: Expr
+tagWE = ECastR tagE (RCoPi natTy (RCoSym (RCoNew n9 [TVar n0])))
+
+-- | Polymorphic constant @forall a. a -> Nat@ coerced to @forall a. a -> Age@ via @RCoAll@.
+polyAgeE :: Expr
+polyAgeE =
+    ECastR
+        (ETLam KType (ELam (TVar n0) zeroE))
+        (RCoAll KType (RCoArr (RCoRefl (TVar n0)) (RCoSym (RCoNew n7 []))))
+
+-- | Coercion-abstracted expression coerced via @RCoSub@.
+coFunCastE :: Expr
+coFunCastE =
+    ECastR
+        (ECoLam proZ proZ zeroE)
+        (RCoSub (CoRefl (TCoArr proZ proZ natTy)))
+
+-- | A vector of one @Age@ element coerced to @Vec Nat (S Z)@.
+oneAgeToNatE :: Expr
+oneAgeToNatE =
+    ECastR
+        (vconsE ageTy proZ (mkAgeE zeroE) (vnilE ageTy))
+        (RCoCon n3 [RARep (RCoNew n7 []), RANom (CoRefl (proS proZ))])
+
+-- | Recursive newtype value @MkRec (\_ -> True) :: Rec@.
+constRecE :: Expr
+constRecE = ECastR (ELam recTy trueE) (RCoSym (RCoNew n10 []))
+
+-- | Unwrapping @MkAge Z@ reduces in two steps to @Z@ inside a type index.
+ageStepTagE :: Expr
+ageStepTagE =
+    let e0 = unAgeE (mkAgeE zeroE)
+        e1 = ECastR zeroE (RCoTrans (RCoSym (RCoNew n7 [])) (RCoNew n7 []))
+     in ECast
+            (mkTag (TTm e0) trueE)
+            (CoCon n2 [CoTrans (CoStep e0 e1) (CoStep e1 zeroE)])
+
+-- | Nominal cast around a representational-cast newtype value (@SCastNomR@).
+nomAroundRepTagWE :: Expr
+nomAroundRepTagWE =
+    ECastR
+        ( ECast
+            (ECastR (mkTag proZ trueE) (RCoSym (RCoNew n9 [proZ])))
+            (CoCon n9 [CoSym (CoStep (EApp idE zeroE) zeroE)])
+        )
+        (RCoNew n9 [TTm (EApp idE zeroE)])
 
 -- | A type test: a name, an expression and the expected type.
 data TyTest = TyTest String Expr (Maybe Ty)
@@ -446,6 +532,39 @@ tyTests =
     , TyTest "reject a newtype as an index kind" (ETLam (KIdx n7) trueE) Nothing
     , TyTest "reject a newtype with wrong parameter kind" (ELam (tagWTy boolTy) trueE) Nothing
     , TyTest "reject a newtype with wrong arity" (ELam (TCon n8 []) trueE) Nothing
+    , TyTest "wrap Nat into Age via ECastR" (mkAgeE zeroE) (Just ageTy)
+    , TyTest "unwrap Age into Nat via ECastR" (unAgeE (mkAgeE zeroE)) (Just natTy)
+    , TyTest "coerce function Nat -> Nat to Age -> Age" incAgeE (Just (TArr ageTy ageTy))
+    , TyTest "coerce Endo Age to Endo Nat and unwrap" endoIncNatE (Just (TArr natTy natTy))
+    , TyTest "coerce dependent function via RCoPi" tagWE (Just (TPi natTy (tagWTy (TVar n0))))
+    , TyTest "coerce polymorphic function via RCoAll" polyAgeE (Just (TAll KType (TArr (TVar n0) ageTy)))
+    , TyTest "coerce coercion lambda via RCoSub" coFunCastE (Just (TCoArr proZ proZ natTy))
+    , TyTest "coerce Vec Age (S Z) to Vec Nat (S Z)" oneAgeToNatE (Just (vecTy natTy (proS proZ)))
+    , TyTest "recursive newtype self-application" (EApp (ECastR constRecE (RCoNew n10 [])) constRecE) (Just boolTy)
+    , TyTest "CoStep through representational cast in a type index" ageStepTagE (Just (tagTy proZ))
+    , TyTest "nominal cast around representational newtype cast" nomAroundRepTagWE (Just (tagTy (TTm (EApp idE zeroE))))
+    , TyTest "phantom cast Tag Z -> Tag (S Z)" (ECastR (mkTag proZ trueE) (RCoCon n2 [RAPhant proZ (proS proZ)])) (Just (tagTy (proS proZ)))
+    , TyTest "reject ECastR with wrong source type" (ECastR zeroE (RCoNew n7 [])) Nothing
+    , TyTest
+        "reject ECastR with role violation at nominal GADT index"
+        (ECastR (vconsE ageTy proZ (mkAgeE zeroE) (vnilE ageTy)) (RCoCon n3 [RARep (RCoNew n7 []), RAPhant (proS proZ) proZ]))
+        Nothing
+    , TyTest
+        "reject ECase directly on a newtype-wrapped value"
+        (ECase (mkAgeE zeroE) natTy [ELam natTy (EVar n0)])
+        Nothing
+    , TyTest
+        "reject CoCoArrL on a non-coercion-arrow RCo"
+        (ECoApp (ECoLam proZ (proS proZ) trueE) (CoCoArrL (RCoNew n7 [])))
+        Nothing
+    , TyTest
+        "reject CoFieldR on a newtype RCo"
+        (ECast (mkTag proZ trueE) (CoCon n2 [CoFieldR n0 n0 [] [] [] (RCoNew n7 [])]))
+        Nothing
+    , TyTest
+        "reject CoFieldR on a non-equation field slot"
+        (ECast zeroE (CoFieldR n0 n0 [] [] [trueE] (RCoCon n2 [RAPhant proZ (proS proZ)])))
+        Nothing
     ]
 
 -- | A signature well-formedness test: a name, a signature, an expression, and the expected type.
@@ -524,6 +643,23 @@ evalTests =
         "eval unbox a cast box (the push into an interleaved constructor)"
         (ECase (ECast boxE (CoRefl (boxTy (proS proZ)))) boolTy [ETLam (KIdx n0) (ELam natTy (ECoLam (proS proZ) (proS (TVar n1)) (ELam boolTy (EVar n0))))])
         trueE
+    , EvalTest "eval newtype wrap is a CRVNew value" (mkAgeE zeroE) (mkAgeE zeroE)
+    , EvalTest "eval unwrap of wrapped Age Z" (unAgeE (mkAgeE zeroE)) zeroE
+    , EvalTest "eval isZero of unwrap of wrapped Age (S Z)" (isZeroE (unAgeE (mkAgeE (succE zeroE)))) falseE
+    , EvalTest "eval pred of unwrap of wrapped Age (S Z) (RCoField push)" (isZeroE (predE (unAgeE (mkAgeE (succE zeroE))))) trueE
+    , EvalTest "eval coerced function incAge on MkAge Z (SPushRApp)" (isZeroE (predE (unAgeE (EApp incAgeE (mkAgeE zeroE))))) trueE
+    , EvalTest "eval coerced Endo Age -> Endo Nat applied to Z" (isZeroE (predE (EApp endoIncNatE zeroE))) trueE
+    , EvalTest "eval coerced dependent function tagWE Z (SPushRAppR)" (fieldE (ECastR (EApp tagWE zeroE) (RCoNew n9 [proZ]))) trueE
+    , EvalTest "eval coerced dependent function tagWE (S Z) (SPushRAppR)" (fieldE (ECastR (EApp tagWE (succE zeroE)) (RCoNew n9 [proS proZ]))) falseE
+    , EvalTest "eval coerced polymorphic function polyAgeE (SPushRTApp)" (unAgeE (EApp (ETApp polyAgeE boolTy) trueE)) zeroE
+    , EvalTest "eval coerced coercion lambda coFunCastE (SPushRCoApp)" (ECoApp coFunCastE (CoRefl proZ)) zeroE
+    , EvalTest "eval phantom cast Tag Z -> Tag (S Z) (SPushRCon)" (fieldE (ECastR (mkTag proZ trueE) (RCoCon n2 [RAPhant proZ (proS proZ)]))) trueE
+    , EvalTest "eval headV of coerced Vec Age (S Z) -> Vec Nat (S Z) (SPushRCon + CoFieldR + RCoField)" (EApp (ETApp (ETApp headVE natTy) proZ) oneAgeToNatE) zeroE
+    , EvalTest "eval isNil of tailV of coerced Vec Age (S Z) -> Vec Nat (S Z)" (isNilAtE natTy (EApp (ETApp (ETApp tailVE natTy) proZ) oneAgeToNatE)) trueE
+    , EvalTest "eval recursive newtype self-application (Rec)" (EApp (ECastR constRecE (RCoNew n10 [])) constRecE) trueE
+    , EvalTest "eval nominal cast around representational newtype value (SCastNomR)" (fieldE nomAroundRepTagWE) trueE
+    , EvalTest "eval nominal cast around representational lambda value (SCastNomR)" (isZeroE (predE (unAgeE (EApp (ECast incAgeE (CoRefl (TArr ageTy ageTy))) (mkAgeE zeroE))))) trueE
+    , EvalTest "eval field of ageStepTagE (CoStep through ECastR)" (fieldE ageStepTagE) trueE
     ]
 
 -- | The number of steps in a reduction trace.
@@ -677,6 +813,20 @@ rcoTests =
         "dependent function domain decomposition RCoPiDom"
         (RCoPiDom (RCoPi natTy (RCoCon n2 [RAPhant (TVar n0) proZ])))
         (Just (natTy, natTy))
+    , RCoTest
+        "dependent function instantiation RCoInstR"
+        (RCoInstR (RCoPi natTy (RCoSym (RCoNew n9 [TVar n0]))) (succE zeroE))
+        ( let rco = RCoPi natTy (RCoSym (RCoNew n9 [TVar n0]))
+           in Just (tagTy (TTm (ECastR (succE zeroE) (RCoSym (RCoPiDom rco)))), tagWTy (proS proZ))
+        )
+    , RCoTest
+        "coercion function instantiation RCoCoInst"
+        (RCoCoInst (RCoSub (CoRefl (TCoArr proZ proZ natTy))) (CoRefl proZ))
+        (Just (natTy, natTy))
+    , RCoTest
+        "constructor field projection RCoField on Vec Age -> Vec Nat"
+        (RCoField n1 n2 [proZ] [CoRefl (proS proZ)] [mkAgeE zeroE, vnilE ageTy] (RCoCon n3 [RARep (RCoNew n7 []), RANom (CoRefl (proS proZ))]))
+        (Just (ageTy, natTy))
     , RCoTest "reject RCoNew on algebraic datatype Nat" (RCoNew n0 []) Nothing
     , RCoTest "reject RCoNew with wrong arity on Endo" (RCoNew n8 []) Nothing
     , RCoTest "reject RCoNew with wrong parameter kind on TagW" (RCoNew n9 [boolTy]) Nothing
@@ -688,6 +838,9 @@ rcoTests =
     , RCoTest "reject RCoDom on non-arrow" (RCoDom (RCoNew n7 [])) Nothing
     , RCoTest "reject RCoInst on non-universal" (RCoInst (RCoNew n7 []) boolTy) Nothing
     , RCoTest "reject RCoInst with wrong argument kind" (RCoInst (RCoAll KType (RCoRefl (TVar n0))) proZ) Nothing
+    , RCoTest "reject RCoInstR on non-dependent function" (RCoInstR (RCoNew n7 []) zeroE) Nothing
+    , RCoTest "reject RCoCoInst on non-coercion-arrow" (RCoCoInst (RCoNew n7 []) (CoRefl proZ)) Nothing
+    , RCoTest "reject RCoField on a newtype RCo" (RCoField n0 n0 [] [] [] (RCoNew n7 [])) Nothing
     ]
 
 runRCoTest :: RCoTest -> IO Bool

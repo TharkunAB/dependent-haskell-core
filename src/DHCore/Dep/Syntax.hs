@@ -236,6 +236,12 @@ data Co
       [Congruence into calls] in "DHCore.Dep.Typing".
       -}
       CoCall Expr (List Co)
+    | -- | Nominal equation-slot coercion extracted from pushing a representational coercion into a constructor.
+      CoFieldR Nat Nat (List Ty) (List Co) (List Expr) RCo
+    | -- | Nominal left-endpoint projection of a representational coercion on 'TCoArr'.
+      CoCoArrL RCo
+    | -- | Nominal right-endpoint projection of a representational coercion on 'TCoArr'.
+      CoCoArrR RCo
     deriving (Eq, Show)
 
 {- | Representational coercions: relate types with the same runtime
@@ -266,6 +272,12 @@ data RCo
       RCoInst RCo Ty
     | -- | Domain decomposition of a dependent function coercion.
       RCoPiDom RCo
+    | -- | Instantiation of a dependent function coercion at an expression.
+      RCoInstR RCo Expr
+    | -- | Instantiation of a coercion arrow coercion at a nominal coercion.
+      RCoCoInst RCo Co
+    | -- | Representational field coercion extracted from pushing a representational coercion into a constructor.
+      RCoField Nat Nat (List Ty) (List Co) (List Expr) RCo
     deriving (Eq, Show)
 
 -- | One argument of 'RCoCon', tagged by its role.
@@ -311,6 +323,8 @@ data Expr
       ECoLam Ty Ty Expr
     | ECoApp Expr Co
     | ECast Expr Co
+    | -- | Representational cast.
+      ECastR Expr RCo
     | {- | A saturated constructor: datatype, constructor, type arguments
       (types and index terms), the tags of the telescope in order,
       existential types, a coercion for each equation, and fields. The
@@ -477,6 +491,9 @@ shiftCo c (CoStep e e') = CoStep (shiftE c e) (shiftE c e')
 shiftCo c (CoNth k co) = CoNth k (shiftCo c co)
 shiftCo c (CoField j k xs kos es co) = CoField j k (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftCo c co)
 shiftCo c (CoCall f ks) = CoCall (shiftE c f) (shiftCos c ks)
+shiftCo c (CoFieldR j k xs kos es rco) = CoFieldR j k (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftRCo c rco)
+shiftCo c (CoCoArrL rco) = CoCoArrL (shiftRCo c rco)
+shiftCo c (CoCoArrR rco) = CoCoArrR (shiftRCo c rco)
 
 -- | 'shiftCo' on each coercion of a list.
 shiftCos :: Nat -> List Co -> List Co
@@ -500,6 +517,9 @@ substCo c s (CoStep e e') = CoStep (substE c s e) (substE c s e')
 substCo c s (CoNth k co) = CoNth k (substCo c s co)
 substCo c s (CoField j k xs kos es co) = CoField j k (substTys c s xs) (substCos c s kos) (substEs c s es) (substCo c s co)
 substCo c s (CoCall f ks) = CoCall (substE c s f) (substCos c s ks)
+substCo c s (CoFieldR j k xs kos es rco) = CoFieldR j k (substTys c s xs) (substCos c s kos) (substEs c s es) (substRCo c s rco)
+substCo c s (CoCoArrL rco) = CoCoArrL (substRCo c s rco)
+substCo c s (CoCoArrR rco) = CoCoArrR (substRCo c s rco)
 
 -- | 'substCo' on each coercion of a list.
 substCos :: Nat -> Repl -> List Co -> List Co
@@ -521,6 +541,9 @@ shiftRCo c (RCoDom r) = RCoDom (shiftRCo c r)
 shiftRCo c (RCoCod r) = RCoCod (shiftRCo c r)
 shiftRCo c (RCoInst r t) = RCoInst (shiftRCo c r) (shiftTy c t)
 shiftRCo c (RCoPiDom r) = RCoPiDom (shiftRCo c r)
+shiftRCo c (RCoInstR r e) = RCoInstR (shiftRCo c r) (shiftE c e)
+shiftRCo c (RCoCoInst r co) = RCoCoInst (shiftRCo c r) (shiftCo c co)
+shiftRCo c (RCoField j k xs kos es r) = RCoField j k (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftRCo c r)
 
 -- | 'shiftRCo' for one argument of 'RCoCon'.
 shiftRArg :: Nat -> RArg -> RArg
@@ -548,6 +571,9 @@ substRCo c s (RCoDom r) = RCoDom (substRCo c s r)
 substRCo c s (RCoCod r) = RCoCod (substRCo c s r)
 substRCo c s (RCoInst r t) = RCoInst (substRCo c s r) (substTy c s t)
 substRCo c s (RCoPiDom r) = RCoPiDom (substRCo c s r)
+substRCo c s (RCoInstR r e) = RCoInstR (substRCo c s r) (substE c s e)
+substRCo c s (RCoCoInst r co) = RCoCoInst (substRCo c s r) (substCo c s co)
+substRCo c s (RCoField j k xs kos es r) = RCoField j k (substTys c s xs) (substCos c s kos) (substEs c s es) (substRCo c s r)
 
 -- | 'substRCo' for one argument of 'RCoCon'.
 substRArg :: Nat -> Repl -> RArg -> RArg
@@ -577,6 +603,7 @@ shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
 shiftE c (ECoLam t1 t2 b) = ECoLam (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (ECoApp e k) = ECoApp (shiftE c e) (shiftCo c k)
 shiftE c (ECast e k) = ECast (shiftE c e) (shiftCo c k)
+shiftE c (ECastR e r) = ECastR (shiftE c e) (shiftRCo c r)
 shiftE c (ECon d i ts ord xs kos es) = ECon d i (shiftTys c ts) ord (shiftTys c xs) (shiftCos c kos) (shiftEs c es)
 shiftE c (ECase e r alts) = ECase (shiftE c e) (shiftTy c r) (shiftEs c alts)
 shiftE c (ECaseR i e co r alts) = ECaseR (shiftTy c i) (shiftE c e) (shiftCo c co) (shiftTy c r) (shiftEs c alts)
@@ -613,6 +640,7 @@ substE c s (ECoLam t1 t2 b) =
         (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (ECoApp e k) = ECoApp (substE c s e) (substCo c s k)
 substE c s (ECast e k) = ECast (substE c s e) (substCo c s k)
+substE c s (ECastR e r) = ECastR (substE c s e) (substRCo c s r)
 substE c s (ECon d i ts ord xs kos es) = ECon d i (substTys c s ts) ord (substTys c s xs) (substCos c s kos) (substEs c s es)
 substE c s (ECase e r alts) =
     ECase (substE c s e) (substTy c s r) (substEs c s alts)
@@ -655,6 +683,7 @@ reflect (ETApp e t) = TTm (ETApp e t)
 reflect (ECoLam t1 t2 b) = TTm (ECoLam t1 t2 b)
 reflect (ECoApp e co) = TTm (ECoApp e co)
 reflect (ECast e co) = TTm (ECast e co)
+reflect (ECastR e rco) = TTm (ECastR e rco)
 reflect (ECase e r alts) = TTm (ECase e r alts)
 reflect (ECaseR i e co r alts) = TTm (ECaseR i e co r alts)
 reflect (ELet a e b) = TTm (ELet a e b)

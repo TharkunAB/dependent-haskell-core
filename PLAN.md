@@ -828,7 +828,23 @@ slice 5 starts with a design decision, in this order of authority
    `RCo` tests (141/141 passing).
 3. The push rules for a cast of a constructor (and of a function, if
    Core gives one) through a newtype, with decomposition only at
-   nominal positions.
+   nominal positions. **Status: done.** Added `ECastR` to `Expr`,
+   `CoFieldR`, `CoCoArrL`, and `CoCoArrR` to `Co`, and `RCoInstR`,
+   `RCoCoInst`, and `RCoField` to `RCo` (`Syntax.hs`, `Lemmas.hs`,
+   `Fresh.hs`, `Eq.hs`, `Ends.hs`). `Value sig e` gains `VCastR` with
+   `CastRValue` (`CRVLam` on lambdas, `CRVNew` on constructors cast to a
+   different type constructor), and `Step` gains `SCastNomR`,
+   `SCastRCong`, `SCastRTrans`, `SPushRCon`, `SPushRApp`, `SPushRAppR`,
+   `SPushRTApp`, and `SPushRCoApp` (`Step.hs`, `StepLemmas.hs`).
+   `Typing.hs` adds `EqSlotAt`, `CFieldR`, `CCoArrL`, `CCoArrR`,
+   `RCInstR`, `RCCoInst`, `RCField`, and `TyCastR`, with nominal
+   decomposition restricted to index-kinded equation slots (`EqSlotAt`)
+   and coercion-arrow endpoints (`CCoArrL`/`CCoArrR`). `Complete.hs`
+   makes `completeN` and `completeR` mutually recursive; `Preserve.hs`
+   proves preservation for all new steps; `Eval.hs` and `Run.hs` prove
+   progress and update the typed evaluator; `Check.hs` adds `CheckRoles`
+   and checks all new forms; `DepTests.hs` adds 41 positive, evaluation,
+   and negative tests (182/182 passing at `-O0` and `-O2`).
 4. Phantom coercions (`UnivCo` at phantom role), and the importer:
    newtype declarations, `AxiomCo`/`InstCo` instances of a newtype
    axiom, and a phantom `UnivCo`. `DepPlus.hs` at -O1 then checks
