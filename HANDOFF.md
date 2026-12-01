@@ -3,14 +3,12 @@
 ## State
 
 This tree builds, and `scripts/check.sh` is green on the current compiler
-of the fork (`e2901780fa`, `_build/current`; the previous flip,
-`731be1e30c`, was green on the parent commit too). The last green results
-are:
+of the fork (`79e8d2325e`, `_build/current`). The last green results are:
 
-- 91/91 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
+- 96/96 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
-- the dependent importer on `DepTag.hs`, `DepLazy.hs`, `DepVec.hs`, `DepPlus.hs`, `DepTele.hs` and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
+- the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs`, `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`) and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
 - the negative controls.
 
 - **Plain kernel** (`src/DHCore/*.hs`): System F with algebraic datatypes, `case`, `let` and `fix`. It has:
@@ -45,11 +43,15 @@ are:
 
 Slice 4 is done. `TPi` and `ELamR` bind a term of any type of kind
 `Type`. A use of that term as an index still needs an index datatype.
-`useF` in `importer/examples/DepLazy.hs` is the acceptance case.
+`useF`, `congF`, `congF2` and `congF2b` in `importer/examples/DepLazy.hs`
+cover `TermAppTy`, `TermAppCo`, and curried `AppCo`. `DepTele.hs` covers
+retained records (`Sigma`), interleaved equations, existentials after a
+retained field (`IxR`, flip 7 C1.2), and ordinary fields before a
+retained field in `DEFAULT` and omitted alternatives (`BeforeR`).
 `ExistsTy` and matchability flags are strict extensions (PLAN.md).
-Open limits from earlier importer steps stay: existentials in a
-retained telescope, and a partial retained application as a binding
-(dictionary-form equation arguments).
+Open limit from earlier importer steps: a partial retained application as
+a binding (dictionary-form equation arguments, or linear multiplicity
+`sub-mult` `UnivCo`).
 
 **Slice 5 is next.** The role of a coercion is a second judgment.
 `CoHas` stays nominal. NOTES.md, "Representational coercions are a
@@ -90,11 +92,10 @@ The findings, with minimal repros, are in the findings log of the compiler sweep
 - **Fixed in `e2901780fa`: a list literal in a recursive function did not reduce in types at -O1 and above** (`repros/ListLitCert.hs`). The `(:)` spelling in `eraseTy` is retained.
 - **A dependent case on the head of an application under a GADT match** reports an empty case in an impossible alternative as non-exhaustive (`repros/DepMatchApp.hs`): match the head with one equation for each constructor (`Par.hs`).
 - **`-ddump-totality` reports mutual recursion as unknown**: it does not show that the lemmas terminate. Check each recursion by hand, and never write a lemma as a loop.
-- **Status of `check-repros.sh` on 1bf5e5c152:**
-  - Still reproduce: `TopLevelConstantIndex`, `KindPolyRetained`, `EmptyCaseExpansion` and `TotalityVsCertification`. `LocalClosedEval` still fails, with a new message (the marker of the script is stale).
-  - Fixed (they compile): `PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`, `PromotedRetainedField`, `UncalledNotCertified`, `RetainedGivenCongruence`, `RetainedReflGiven`, `RetainedNestedList`, `RetainedFieldOrderLint`, `ConstantInRhsNotCertified`, `GeneratedInaccessible` and `ClosedEvalNumeral`. Some workarounds in the kernel (the `ts :~: us` fields of `IsTys`, evidence GADTs for Givens) can go in a later change.
-  - Later, `ListLitCert` was fixed in `e2901780fa` and verified at -O0, -O1 and -O2.
-  - `WrapperNotCertified` now fails with GHC-25897, probably because of the export rule (its export lists have no `(..)`). `NoBackendDependentCore` and `GeneratedInaccessible` print CHANGED and are not triaged. `DepMatchApp` reproduces.
+- **Status of `check-repros.sh` on `79e8d2325e`:**
+  - See `repros/README.md` for the full table. Of the original 20 repros, 17 print `CHANGED` (including `PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`, `TotalityVsCertification`, and `ListLitCert`) and 3 still reproduce (`TopLevelConstantIndex`, `KindPolyRetained`, `DepMatchApp`).
+  - Two new totality repros reproduce on `79e8d2325e`: `TotalityListIndexNonPositive.hs` (strictly positive GADTs indexed by `List`-containing datatypes are flagged non-positive, GHC-92841) and `WriteTotalityUnexportedPanic.hs` (`-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` when an exported function's totality reason names an unexported helper).
+  - `-ddump-totality` over `src/DHCore/Dep`: `unknown (mutual recursion)` dropped to 0 (371 total / 529 unknown with `-fno-code`; 522 total / 378 unknown with `-fwrite-totality` before the `DHCore.Dep.Check` panic, with 35 strictly positive GADTs flagged non-positive by `kindHoldsTypes`).
 
 ## Gotchas
 

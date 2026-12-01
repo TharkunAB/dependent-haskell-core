@@ -47,6 +47,10 @@ check ConstantInRhsNotCertified "GHC-70565" ConstantInRhsNotCertified --make -O0
 check GeneratedInaccessible "GHC-40564" . -fno-code GeneratedInaccessible.hs
 check TotalityVsCertification "unknown (mutual recursion)" TotalityVsCertification \
   --make -fno-code -fwrite-interface -ddump-totality TotB.hs
+check TotalityListIndexNonPositive "GHC-92841" . \
+  -O0 -fno-code -ddump-totality -Wnon-positive-datatypes TotalityListIndexNonPositive.hs
+check WriteTotalityUnexportedPanic "urk! lookup local fingerprint" . \
+  -O0 -fno-code -fwrite-interface -fwrite-totality WriteTotalityUnexportedPanic.hs
 
 # This repro is a GHC API program: build it, then run it on Mod.hs.
 mkdir -p "$WORK/api"
