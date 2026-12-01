@@ -767,6 +767,8 @@ telescope order. Both follow the tags of the construction.
 
 ## Slice 5: newtypes and representational coercions
 
+**Status: done.**
+
 * Newtype axioms, roles, and the push rules of System FC (casts of
   functions and of constructors, with coercion decomposition, the lifting
   lemma, and consistency with fuel for recursive newtypes).
@@ -849,6 +851,19 @@ slice 5 starts with a design decision, in this order of authority
    newtype declarations, `AxiomCo`/`InstCo` instances of a newtype
    axiom, and a phantom `UnivCo`. `DepPlus.hs` at -O1 then checks
    fully (13 of 17 today, with `Univ(phantom ...)` the only reason).
+   **Status: done.** `DepImport.hs` translates newtype declarations
+   (`MkNewDecl` via `newTyConInstRhs`, rejecting `TTm` in the
+   representation), newtype constructors (`newtypeConApp` for saturated
+   and partial applications), `Core.Cast` by `coercionRole` (`ECast` for
+   nominal, `ECastR` for representational), representational coercions
+   (`trRCo`: `RCoSub`, `RCoNew`, eta-reduced newtype axioms under
+   `AppCo`/`TransCo`/`SymCo`, `RCoArr`, `RCoAll`, `RCoPi` for `DepFunCo`
+   with reflexive domain, `RCoCon` at `tyConRoles` including phantom
+   `UnivCo` as `RAPhant`, `RCoInst`, `RCoDom`, `RCoCod`), and
+   `DEFAULT`-only `case` on newtypes. `DepPlus.hs -O1` now checks 17/17
+   (0 skipped, 14 mutated bindings rejected). Added
+   `importer/examples/DepNewtype.hs` (51/51 at `-O0`, 50/50 at `-O1` and
+   `-O2`, 39 mutated bindings rejected) and wired it into `scripts/check.sh`.
 
 ## Compiler limitations that shape the design
 

@@ -8,7 +8,7 @@ of the fork (`79e8d2325e`, `_build/current`). The last green results are:
 - 182/182 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
-- the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs`, `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`) and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
+- the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (51/51 at -O0, 50/50 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`) and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
 - the negative controls.
 
 - **Plain kernel** (`src/DHCore/*.hs`): System F with algebraic datatypes, `case`, `let` and `fix`. It has:
@@ -53,7 +53,7 @@ Open limit from earlier importer steps: a partial retained application as
 a binding (dictionary-form equation arguments, or linear multiplicity
 `sub-mult` `UnivCo`).
 
-**Slice 5 is in progress.** The role of a coercion is a second judgment.
+**Slice 5 is done.** The role of a coercion is a second judgment.
 `CoHas` stays nominal. NOTES.md, "Representational coercions are a
 second judgment", records the decision and the thesis citations.
 - **Slice 5, checkpoint 1 (done):** `Decl` gains `MkNewDecl (List Kind) Ty`,
@@ -98,11 +98,23 @@ second judgment", records the decision and the thesis citations.
   `Progress sig e` return type on `castRNotData`). Added 41 typing,
   `RCo`, evaluation, and negative control tests in `test/DepTests.hs`
   (182/182 passing at `-O0` and `-O2`, 0 `TyVarTrap` hits).
-- **Next:** Slice 5, checkpoint 4 (importer for newtypes and phantom
-  `UnivCo`, `importer/examples/DepNewtype.hs`, `DepPlus.hs -O1` 17/17).
-  The optional switch to scope-indexed syntax is described at the end of
-  PLAN.md. Plan it after slice 5. The prerequisites in that section are
-  met on the current compiler.
+- **Slice 5, checkpoint 4 (done):** extended `importer/DHCore/DepImport.hs`
+  for newtype declarations (`MkNewDecl` via `newTyConInstRhs`, rejecting
+  `TTm` in representations), newtype constructors (`newtypeConApp`),
+  role-dispatched `Core.Cast` (`ECast` vs `ECastR`), representational
+  coercions (`trRCo`, including eta-reduced newtype axioms under
+  `AppCo`/`TransCo`/`SymCo`, `DepFunCo` with reflexive domain, and
+  phantom `UnivCo` at `tyConRoles` phantom slots as `RAPhant`), and
+  `DEFAULT`-only `case` on newtypes. `DepPlus.hs -O1` now checks 17/17
+  (0 skipped, 14 mutated rejected). Added `importer/examples/DepNewtype.hs`
+  (51/51 at `-O0`, 50/50 at `-O1` and `-O2`, 39 mutated rejected) and wired
+  it into `scripts/check.sh`.
+- **Next:** the remaining items in `PLAN.md`:
+  - **Switching to scope-indexed syntax** (`PLAN.md`, end): all
+    prerequisites (`PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`)
+    are met on the current compiler (`79e8d2325e`).
+  - **Strict extensions** (`PLAN.md` & `INSTRUCTIONS.md`): erasure theorem
+    (thesis 5.11), `ExistsTy`, matchability flags, `Co_Case`, and literals.
 
 ## How to run
 

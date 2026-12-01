@@ -32,8 +32,10 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Importer for the Core of `-XDependentTypes` modules | done for the same fragment, -O0 and -O1 |
 | Importer for GADT Core (`$W` wrappers, `SelCo`, omitted alternatives) | done for `importer/examples/DepVec.hs`, -O0 and -O1; rejection of an omission without a contradiction tested on hand-made Core (`DepReject.hs`) |
 | Source-table families (`T:f` and their axioms) as calls of the definitions, axiom instances as checked reduction chains | done (`importer/examples/DepPlus.hs`, -O0 and -O1): calls over retained, ordinary, erased (`Rel(Γ)`) and closed arguments, and congruence into calls (`CoCall`), for example `append` |
-| Retained constructor fields | future (PLAN.md, slice 4) |
-| Literals, newtypes and representational coercions | future |
+| Retained constructor fields and interleaved constructor telescopes | done (`importer/examples/DepTele.hs`, including `Sigma`, `IxR`, and `BeforeR`) |
+| Opaque calls of retained function variables (`TermAppTy`, `TermAppCo`) | done (`importer/examples/DepLazy.hs`: `useF`, `congF`, `congF2`, `congF2b`) |
+| Newtypes, roles, representational coercions, and phantom `UnivCo` | done (least-role inference, fuel-free parallel unfolding, `ECastR` push rules, type safety; `importer/examples/DepNewtype.hs` -O0 to -O2 and `DepPlus.hs -O1` 17/17) |
+| Literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
 
 ## Design
 

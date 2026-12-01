@@ -2,7 +2,7 @@
 # Build the kernels and their tests at -O0 and -O2 with Core Lint and STG
 # Lint, and run the tests. Compile the compile-time kernel checks. Run the
 # Core importer on the demo module and on the module with bindings outside
-# the subset, and the dependent importer on its six modules and, with the
+# the subset, and the dependent importer on its seven modules and, with the
 # failing alternatives dropped, on DepReject.hs. Then check that
 # each module in test/negative and test/negative-ct fails to compile with
 # the diagnostic code of its "EXPECT-ERROR:" line. Exit with a failure when
@@ -86,11 +86,35 @@ depplus=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepPlus.hs" 0 1
 echo "$depplus"
 if grep -q "^OK   append " <<<"$depplus" &&
   grep -q "^OK   useCall " <<<"$depplus" &&
+  grep -q "^OK   nest " <<<"$depplus" &&
+  grep -q "^OK   both " <<<"$depplus" &&
+  grep -q "^OK   tagSucc " <<<"$depplus" &&
+  grep -q "^OK   tagSuccOne " <<<"$depplus" &&
   grep -q "^15 checked, 0 failed, 0 outside the subset" <<<"$depplus" &&
-  grep -q "^13 checked, 0 failed, 4 outside the subset" <<<"$depplus"; then
+  grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depplus"; then
   echo "PASS DepPlus.hs"
 else
-  echo "FAIL DepPlus.hs: expected 15 bindings at -O0 and 13 at -O1 in the subset"
+  echo "FAIL DepPlus.hs: expected 15 bindings at -O0 and 17 at -O1 in the subset"
+  exit 1
+fi
+depnewtype=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepNewtype.hs" 0 1 2) || {
+  echo "$depnewtype"
+  exit 1
+}
+echo "$depnewtype"
+if grep -q "^OK   unAge " <<<"$depnewtype" &&
+  grep -q "^OK   endoAge " <<<"$depnewtype" &&
+  grep -q "^OK   coerceVec " <<<"$depnewtype" &&
+  grep -q "^OK   coerceTag " <<<"$depnewtype" &&
+  grep -q "^OK   coerceTagW2 " <<<"$depnewtype" &&
+  grep -q "^OK   coerceWrapPoly " <<<"$depnewtype" &&
+  grep -q "^OK   coerceDepFn " <<<"$depnewtype" &&
+  grep -q "^OK   applyRec " <<<"$depnewtype" &&
+  grep -q "^51 checked, 0 failed, 0 outside the subset" <<<"$depnewtype" &&
+  grep -q "^50 checked, 0 failed, 0 outside the subset" <<<"$depnewtype"; then
+  echo "PASS DepNewtype.hs"
+else
+  echo "FAIL DepNewtype.hs: expected 51 bindings at -O0 and 50 at -O1/-O2 in the subset"
   exit 1
 fi
 deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) || {
