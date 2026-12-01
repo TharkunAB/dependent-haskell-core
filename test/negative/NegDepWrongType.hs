@@ -1,0 +1,27 @@
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
+
+-- EXPECT-ERROR: GHC-83865
+-- A second-kernel derivation that gives @/\(a :: Type). \(x :: a). x@ a wrong type.
+module NegDepWrongType where
+
+import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..))
+import DHCore.Dep.Typing
+import DHCore.Typing (Lt (..))
+import Data.Nat.Dependent (Nat (..))
+
+wrong ::
+    HasType
+        sig
+        []
+        (ETLam KType (ELam (TVar Zero) (EVar Zero)))
+        (TAll KType (TArr (TVar Zero) (TAll KType (TVar Zero))))
+wrong =
+    TyTLam
+        WfKType
+        ( TyLam
+            (KVarT EHere)
+            (TyVar EHere :: HasType sig [ETerm (TVar Zero), EType KType] (EVar Zero) (TVar (Succ Zero)))
+            (FTyVar (NeqGt LtZero))
+        )

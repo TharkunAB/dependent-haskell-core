@@ -17,6 +17,7 @@ module DHCore.Dep.Force (
     coSize (..),
     rcoSize (..),
     kindSize (..),
+    rolesOkSize (..),
 ) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)

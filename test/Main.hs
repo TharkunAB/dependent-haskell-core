@@ -105,8 +105,6 @@ traceLength (StepsCons _ ss) = 1 + traceLength ss
 
 {- | Type check and evaluate a closed expression to a normal form of
 constructors: evaluate to a value, then evaluate each constructor field.
-Each step re-runs the checker on the new expression; see Note [Checked
-preservation] in "DHCore.Eval".
 -}
 deepEval :: Sig -> Expr -> Either String (Expr, Int)
 deepEval sig e = case checkClosed sig e of

@@ -17,7 +17,7 @@ import Data.List (elemIndex, find, intercalate)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat)
 import qualified GHC.Core as Core
-import GHC.Core.DataCon (DataCon, dataConInstOrigArgTys, dataConName, dataConOrigArgTys, dataConTag, dataConTyCon, dataConUnivTyVars, isVanillaDataCon)
+import GHC.Core.DataCon (DataCon, dataConInstOrigArgTys, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTyCon, dataConUnivTyVars, isVanillaDataCon)
 import GHC.Core.TyCo.Rep (scaledThing)
 import qualified GHC.Core.TyCo.Rep as GHC (Type)
 import GHC.Core.TyCon (TyCon, isAlgTyCon, isClassTyCon, isNewTyCon, tyConDataCons, tyConName, tyConTyVars)
@@ -151,8 +151,8 @@ supportedTyCon tc = do
     when (isNewTyCon tc) $ failM ("newtype: " ++ pp tc)
     unless (all (isLiftedTypeKind . tyVarKind) (tyConTyVars tc)) $
         failM ("parameter of a kind other than Type: " ++ pp tc)
-    unless (all isVanillaDataCon (tyConDataCons tc)) $
-        failM ("GADT or existential constructor: " ++ pp tc)
+    unless (all (\dc -> isVanillaDataCon dc && null (dataConRepArgBinders dc)) (tyConDataCons tc)) $
+        failM ("GADT, existential, or retained constructor: " ++ pp tc)
 
 {- | Translate a type. The list holds the type variables in scope; index 0 is
 the most recent one.
@@ -203,7 +203,7 @@ datatype. See Note [Mutually recursive groups].
 -}
 data Entry
     = EntVar (Maybe Id)
-    | EntGroup Int [(Id, Ty)]
+    | EntGroup [(Id, Ty)]
 
 -- | The translation of a variable: an index, or a projection from a group.
 lookupVar :: Id -> TermEnv -> Maybe Expr
@@ -214,15 +214,15 @@ lookupVar v = go 0
         | w == v = Just (EVar (nat i))
         | otherwise = go (i + 1) rest
     go i (EntVar Nothing : rest) = go (i + 1) rest
-    go i (EntGroup d members : rest) = case elemIndex v (map fst members) of
-        Just j -> Just (groupProj i d (map snd members) j)
+    go i (EntGroup members : rest) = case elemIndex v (map fst members) of
+        Just j -> Just (groupProj i (map snd members) j)
         Nothing -> go (i + 1) rest
 
 {- | Member @j@ of the group value at index @i@: a case with one alternative
 that returns field @j@.
 -}
-groupProj :: Int -> Int -> [Ty] -> Int -> Expr
-groupProj i d tys j =
+groupProj :: Int -> [Ty] -> Int -> Expr
+groupProj i tys j =
     ECase (EVar (nat i)) (tys !! j) [foldr ELam (EVar (nat (length tys - 1 - j))) tys]
 
 -- | Translate an expression.
@@ -230,7 +230,7 @@ trExpr :: [TyVar] -> TermEnv -> Core.CoreExpr -> M Expr
 trExpr tys tms expr = case expr of
     Core.Var v
         | Just e <- lookupVar v tms -> pure e
-        | Just dc <- isDataConWorkId_maybe v -> trConApp tys tms dc [] []
+        | Just dc <- isDataConWorkId_maybe v -> trConApp tys dc [] []
         | otherwise -> failM ("free or imported variable: " ++ pp v)
     Core.App{} -> trApp tys tms expr
     Core.Lam b body
@@ -261,7 +261,7 @@ trApp tys tms expr = case Core.collectArgs expr of
             let (tyArgs, valArgs) = span isTypeArg args
             ts <- mapM typeArg tyArgs
             es <- mapM (trExpr tys tms) valArgs
-            trConApp tys tms dc ts es
+            trConApp tys dc ts es
     (f, args) -> do
         f' <- trExpr tys tms f
         foldlM' f' args
@@ -281,8 +281,8 @@ trApp tys tms expr = case Core.collectArgs expr of
 {- | Translate a constructor application. A partial application becomes a
 lambda for each missing field.
 -}
-trConApp :: [TyVar] -> TermEnv -> DataCon -> [GHC.Type] -> [Expr] -> M Expr
-trConApp tys _ dc tyArgs es = do
+trConApp :: [TyVar] -> DataCon -> [GHC.Type] -> [Expr] -> M Expr
+trConApp tys dc tyArgs es = do
     let tc = dataConTyCon dc
     supportedTyCon tc
     d <- tyConIndex tc
@@ -380,24 +380,25 @@ importBinds binds = case m (St Map.empty Map.empty 0) of
                     env' = foldl (\acc (v, ty) -> push v ty acc) env (zip vs tys)
                 (here ++) <$> go env' rest
             Right tys' -> do
-                d <- newDecl (MkDecl 0 [tys']) ["group"]
                 let members = zip vs tys'
-                    groupTy = TCon (nat d) []
                     groupName = intercalate "+" (map getOccString vs)
-                rhss <- tryM (mapM (trExpr [] (EntGroup d members : env) . snd) pairs)
-                let groupE = EFix groupTy . ECon (nat d) 0 [] <$> rhss
-                    -- A member of a group outside the subset is outside
-                    -- the subset too; its type stays in scope as an
-                    -- assumption.
-                    projExpr j = case rhss of
-                        Left _ -> Left ("member of the group " ++ groupName)
-                        Right _ -> Right (groupProj j d tys' j)
-                    projs =
-                        [ Binding (getOccString v) (Right ty) (projExpr j)
-                        | (j, (v, ty)) <- zip [0 ..] members
-                        ]
-                    env' = foldl (\acc v -> EntVar (Just v) : acc) (EntVar Nothing : env) vs
-                ((Binding groupName (Right groupTy) groupE : projs) ++) <$> go env' rest
+                groupRes <- tryM $ do
+                    d <- newDecl (MkDecl 0 [tys']) ["group"]
+                    let groupTy = TCon (nat d) []
+                    rhss <- mapM (trExpr [] (EntGroup members : env) . snd) pairs
+                    pure (groupTy, EFix groupTy (ECon (nat d) 0 [] rhss))
+                case groupRes of
+                    Left err -> do
+                        let here = [Binding (getOccString v) (Right ty) (Left ("member of the group " ++ groupName)) | (v, ty) <- members]
+                            env' = foldl (\acc v -> EntVar (Just v) : acc) env vs
+                        ((Binding groupName (Left err) (Left err) : here) ++) <$> go env' rest
+                    Right (groupTy, groupE) -> do
+                        let projs =
+                                [ Binding (getOccString v) (Right ty) (Right (groupProj j tys' j))
+                                | (j, (v, ty)) <- zip [0 ..] members
+                                ]
+                            env' = foldl (\acc v -> EntVar (Just v) : acc) (EntVar Nothing : env) vs
+                        ((Binding groupName (Right groupTy) (Right groupE) : projs) ++) <$> go env' rest
     -- A binder enters the scope of later bindings only when its type is in
     -- the subset, so that the kernel context has a type for each entry.
     push v (Right _) env = EntVar (Just v) : env

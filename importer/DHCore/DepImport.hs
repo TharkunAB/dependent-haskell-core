@@ -18,9 +18,9 @@ import Data.List (find, findIndex, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat)
 import qualified GHC.Core as Core
-import GHC.Core.Coercion (coVarTypes, coercionKind, coercionRole, isReflCo, isReflMCo)
+import GHC.Core.Coercion (coVarTypes, coercionKind, coercionRole, isReflCo, isReflMCo, isReflexiveCo)
 import GHC.Core.Coercion.Axiom (CoAxiom (co_ax_tc), CoAxiomRule (UnbranchedAxiom))
-import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConInstOrigArgTys_maybe, dataConName, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
+import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
 import GHC.Core.FVs (exprsFreeVars)
 import GHC.Core.Predicate (getEqPredTys_maybe)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType)
@@ -131,7 +131,7 @@ enough.
 -- | The state of the importer, as in "DHCore.Import".
 data St = St
     { stIndex :: Map.Map Name Int
-    , stDecls :: Map.Map Int (Decl, [String])
+    , stDecls :: Map.Map Int Decl
     , stNext :: Int
     }
 
@@ -177,18 +177,16 @@ nat :: Int -> Nat
 nat = fromIntegral
 
 {- | The binders in scope, most recent first: one de Bruijn namespace, as in
-the second kernel. 'BRet' is a retained binder ('ELamR' or a field of a
-retained match). 'BAnon' is a binder that the source cannot mention (a
+the second kernel. 'BAnon' is a binder that the source cannot mention (a
 field of an expanded @DEFAULT@ alternative).
 -}
-data Bnd = BVar Var | BRet Id | BAnon | BDef Id Core.CoreExpr Bool
+data Bnd = BVar Var | BAnon | BDef Id Core.CoreExpr Bool
 
 -- | The de Bruijn index of a binder.
 indexOf :: Var -> [Bnd] -> Maybe Int
 indexOf v = findIndex is
   where
     is (BVar w) = w == v
-    is (BRet w) = w == v
     is (BDef w _ _) = w == v
     is BAnon = False
 
@@ -232,17 +230,17 @@ isIndexTyCon = go []
                 && not (isClassTyCon tc)
                 && not (isNewTyCon tc)
                 && null (tyConTyVars tc)
-                && all isVanillaDataCon (tyConDataCons tc)
+                && all (\dc -> isVanillaDataCon dc && not (retainedTele dc)) (tyConDataCons tc)
                 && all (field (tyConName tc : seen)) (concatMap (map R.scaledThing . dataConOrigArgTys) (tyConDataCons tc))
     field seen t = case splitTyConApp_maybe t of
         Just (tc, []) -> go seen tc
         _ -> False
 
--- | The signature index of an index datatype type @TCon d []@.
-indexTyCon :: R.Type -> M Int
+-- | The signature index and type constructor of an index datatype type @TCon d []@.
+indexTyCon :: R.Type -> M (TyCon, Int)
 indexTyCon t = case splitTyConApp_maybe t of
     Just (tc, [])
-        | isIndexTyCon tc -> tyConIndex tc
+        | isIndexTyCon tc -> (\d -> (tc, d)) <$> tyConIndex tc
     _ -> failM ("retained value of a type that is not an index datatype: " ++ pp t)
 
 -- | The signature index of a datatype, as in "DHCore.Import".
@@ -256,8 +254,7 @@ tyConIndex tc = do
                 let i = stNext s
                  in Right (i, s{stIndex = Map.insert (tyConName tc) i (stIndex s), stNext = i + 1})
             decl <- trDecl tc
-            let names = map (getOccString . dataConName) (tyConDataCons tc)
-            M (\s -> Right ((), s{stDecls = Map.insert i (decl, names) (stDecls s)}))
+            M (\s -> Right ((), s{stDecls = Map.insert i decl (stDecls s)}))
             pure i
 
 -- | Check that a datatype or newtype is in the subset.
@@ -293,11 +290,13 @@ trTy env t = case t of
     R.FunTy af _ _ a r
         | af == R.FTF_T_T -> TArr <$> trTy env a <*> trTy env r
         | af == R.FTF_C_T
-        , Just (l, rt) <- eqSides a ->
+        , Just (l, rt) <- eqSides a -> do
+            k <- trKind (typeKind l)
+            when (k == KType) $ failM ("equation at kind Type: " ++ pp t)
             TCoArr <$> trTy env l <*> trTy env rt <*> trTy (BAnon : env) r
         | otherwise -> failM ("constraint arrow: " ++ pp t)
     R.DepFunTy _ b body ->
-        TPi <$> trTy env (idType b) <*> trTy (BRet b : env) body
+        TPi <$> trTy env (idType b) <*> trTy (BVar b : env) body
     R.ForAllTy _ (Bndr v _) body -> do
         when (isCoVar v) $ failM ("forall over a coercion: " ++ pp t)
         k <- trKind (tyVarKind v)
@@ -323,26 +322,17 @@ trTy env t = case t of
         Just i -> pure (TVar (nat i))
         Nothing -> failM ("free variable in a type: " ++ pp v)
 
+-- | The sides of a primitive nominal equality predicate ('getEqPredTys_maybe').
+eqSides :: R.Type -> Maybe (R.Type, R.Type)
+eqSides t = case getEqPredTys_maybe t of
+    Just (R.Nominal, l, r) -> Just (l, r)
+    _ -> Nothing
+
 {- | The name of the function of a source-table family @T:f@, when @f@ is a
 top-level binder in scope. The top-level binders are the last entries of the
 scope, so the last binder with the name is the function, also when a local
 binder has the same name.
 -}
-
-{- | The sides of a nominal equality predicate: the primitive equality
-('getEqPredTys_maybe'), or a boxed equality @(~)@ or @(~~)@, whose last
-two arguments are its sides.
--}
-eqSides :: R.Type -> Maybe (R.Type, R.Type)
-eqSides t = case getEqPredTys_maybe t of
-    Just (R.Nominal, l, r) -> Just (l, r)
-    _ -> case splitTyConApp_maybe t of
-        Just (tc, args)
-            | getOccString (tyConName tc) == "~" || getOccString (tyConName tc) == "~~"
-            , l : r : [] <- drop (length args - 2) args ->
-                Just (l, r)
-        _ -> Nothing
-
 sourceFun :: [Bnd] -> TyCon -> Maybe Var
 sourceFun env tc = do
     name <- stripPrefix "T:" (getOccString (tyConName tc))
@@ -381,8 +371,11 @@ tyExpr env t = case t of
             foldl EApp f' <$> mapM (tyExpr env) args
         | Just dc <- isPromotedDataCon_maybe tc
         , null (dataConUnivTyVars dc)
-        , isVanillaDataCon dc -> do
-            d <- tyConIndex (dataConTyCon dc)
+        , isVanillaDataCon dc
+        , not (retainedTele dc) -> do
+            let dtc = dataConTyCon dc
+            supportedAlgTyCon dtc
+            d <- tyConIndex dtc
             ECon (nat d) (nat (dataConTag dc - 1)) [] (map (const TagTm) args) [] [] <$> mapM (tyExpr env) args
     _ -> failM ("unsupported term in a type: " ++ pp t)
   where
@@ -408,6 +401,13 @@ trDecl tc = do
         else do
             cons <- forM (tyConDataCons tc) trCon
             pure (MkDecl ks cons)
+
+-- | Whether a kernel type is a first-order field type ('DHCore.Dep.Sig.FoField').
+isFoField :: Ty -> Bool
+isFoField (TVar _) = True
+isFoField (TCon _ us) = all isFoField us
+isFoField (TPro _ _ us) = all isFoField us
+isFoField _ = False
 
 -- | Whether a kernel type contains a 'TTm' node.
 hasTmTy :: Ty -> Bool
@@ -448,6 +448,7 @@ trSlots dc = do
             xks <- mapM (trKind . tyVarKind) exs
             eqs <- mapM (trEqSpec dc env) eqSpec
             fs <- mapM (trTy env . R.scaledThing) args
+            unless (all isFoField fs) $ failM ("higher-order or expression field type in constructor: " ++ pp dc)
             pure (map SEx xks ++ map SEq eqs ++ map SField fs)
 
 -- | Whether a constructor has retained fields or telescope binders.
@@ -459,7 +460,10 @@ trEqSpec :: DataCon -> [Bnd] -> EqSpec -> M Eqn
 trEqSpec dc env eq = do
     k <- trKind (tyVarKind (eqSpecTyVar eq))
     when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
-    MkEqn <$> trTy env (R.TyVarTy (eqSpecTyVar eq)) <*> trTy env (eqSpecType eq)
+    l <- trTy env (R.TyVarTy (eqSpecTyVar eq))
+    r <- trTy env (eqSpecType eq)
+    unless (isFoField l && isFoField r) $ failM ("non-first-order equation in constructor: " ++ pp dc)
+    pure (MkEqn l r)
 
 {- | The slots of a retained constructor: any leading existentials, then
 its fields in order (a retained field as 'SRField'), with each telescope
@@ -481,12 +485,14 @@ trTeleSlots dc univ exs eqSpec args = do
         case fields of
             [] -> (eslots ++) <$> mapM (fmap SEq . trEqSpec dc env1) eqSpec
             (mb, a) : rest -> do
-                f <- trTy env1 (R.scaledThing a)
+                let ghcTy = R.scaledThing a
+                f <- trTy env1 ghcTy
+                unless (isFoField f) $ failM ("higher-order or expression field type in constructor: " ++ pp dc)
                 (slot, env2) <- case mb of
                     Nothing -> pure (SField f, env1)
-                    Just b -> case f of
-                        TCon _ [] -> pure (SRField f, env1 ++ [BRet b])
-                        _ -> failM ("retained field of a type that is not an index datatype: " ++ pp dc)
+                    Just b -> do
+                        _ <- indexTyCon ghcTy
+                        pure (SRField f, env1 ++ [BVar b])
                 slots <- go env2 (i + 1) rest tele'
                 pure (eslots ++ slot : slots)
     teleAt env i (b : bs)
@@ -504,8 +510,10 @@ trTeleSlots dc univ exs eqSpec args = do
             Just (R.Nominal, l, r) -> do
                 k <- trKind (typeKind l)
                 when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
-                eq <- MkEqn <$> trTy env l <*> trTy env r
-                pure (SEq eq, env)
+                l' <- trTy env l
+                r' <- trTy env r
+                unless (isFoField l' && isFoField r') $ failM ("non-first-order equation in constructor: " ++ pp dc)
+                pure (SEq (MkEqn l' r'), env)
             _ -> failM ("telescope binder that is not a type variable or a nominal equality: " ++ pp dc)
 
 -- | Translate a nominal coercion.
@@ -542,19 +550,19 @@ trCo env co = case co of
         | otherwise -> failM ("an axiom with a non-reflexive argument: " ++ pp co)
     R.TyConAppCo R.Nominal tc cos
         | Just f <- sourceFun env tc ->
-            if isReflCo co
+            if all isReflCo cos
                 then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                 else
                     if any isReflTypeArg cos
                         then failM ("a reflexive Type-kinded argument of a function coercion: " ++ pp co)
                         else CoCall <$> varRef env f <*> mapM (trCo env) cos
     R.TermAppCo f c ->
-        if isReflCo co
+        if isReflCo c
             then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
             else trTermAppCo env co (Left f) [c]
     R.AppCo c1 c2
         | Just (hd, args) <- collectTermAppCo c1 [c2] ->
-            if isReflCo co
+            if isReflexiveCo co
                 then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                 else trTermAppCo env co hd args
     R.TyConAppCo R.Nominal tc cos
@@ -569,18 +577,51 @@ trCo env co = case co of
             CoCon (nat d) <$> mapM (trCo env) cos
     _ -> failM ("unsupported nominal coercion: " ++ pp co)
 
+-- | Whether a multiplicity coercion is reflexive or a linear-to-many sub-multiplicity cast.
+isReflOrSubMult :: R.Coercion -> Bool
+isReflOrSubMult c = isReflCo c || isSubMultCo c
+  where
+    isSubMultCo (R.UnivCo{R.uco_prov = R.SubMultProv}) = True
+    isSubMultCo (R.SubCo c') = isSubMultCo c'
+    isSubMultCo (R.SymCo c') = isSubMultCo c'
+    isSubMultCo _ = False
+
+-- | Distribute an outer 'R.AppCo' through nested 'R.TransCo' and 'R.SymCo' layers.
+distAppCo :: R.Coercion -> R.Coercion -> R.Coercion
+distAppCo (R.TransCo a b) c2 =
+    let Pair l _ = coercionKind c2
+     in R.TransCo (distAppCo a (R.Refl l)) (distAppCo b c2)
+distAppCo (R.SymCo c) c2 = R.SymCo (distAppCo c (R.SymCo c2))
+distAppCo (R.AppCo a b) c2 = case distAppCo a b of
+    R.TransCo x y -> distAppCo (R.TransCo x y) c2
+    R.SymCo x -> R.SymCo (distAppCo x (R.SymCo c2))
+    ab -> R.AppCo ab c2
+distAppCo c1 c2 = R.AppCo c1 c2
+
 -- | Translate a representational coercion (or lift a nominal coercion via 'RCoSub').
 trRCo :: [Bnd] -> R.Coercion -> M RCo
+trRCo env (R.Refl t) = RCoRefl <$> trTy env t
+trRCo env (R.GRefl _ t R.MRefl) = RCoRefl <$> trTy env t
 trRCo env co
     | coercionRole co == R.Nominal = RCoSub <$> trCo env co
 trRCo env co = case co of
-    R.Refl t -> RCoRefl <$> trTy env t
-    R.GRefl R.Representational t R.MRefl -> RCoRefl <$> trTy env t
     R.SubCo c -> RCoSub <$> trCo env c
     R.SymCo c -> RCoSym <$> trRCo env c
     R.TransCo c1 c2 -> RCoTrans <$> trRCo env c1 <*> trRCo env c2
+    R.UnivCo{R.uco_prov = R.SubMultProv} -> do
+        let Pair l r = coercionKind co
+        u1 <- trTy env l
+        u2 <- trTy env r
+        if u1 == u2
+            then pure (RCoRefl u1)
+            else failM ("sub-multiplicity cast with different kernel types: " ++ pp co)
     R.FunCo R.Representational R.FTF_T_T R.FTF_T_T ma mult cArg cRes
-        | isReflCo ma && isReflCo mult -> RCoArr <$> trRCo env cArg <*> trRCo env cRes
+        | isReflCo ma && isReflOrSubMult mult -> do
+            rArg <- trRCo env cArg
+            rRes <- trRCo env cRes
+            pure $ case (rArg, rRes) of
+                (RCoRefl a, RCoRefl b) -> RCoRefl (TArr a b)
+                _ -> RCoArr rArg rRes
     R.ForAllCo tv _ _ ma kindCo bodyCo
         | not (isCoVar tv) && isReflCo ma && isReflMCo kindCo -> do
             k <- trKind (tyVarKind tv)
@@ -593,7 +634,7 @@ trRCo env co = case co of
             then pure (RCoRefl u1)
             else
                 if isReflMCo domMCo
-                    then RCoPi <$> trTy env (idType b) <*> trRCo (BRet b : env) bodyCo
+                    then RCoPi <$> trTy env (idType b) <*> trRCo (BVar b : env) bodyCo
                     else failM ("a DepFunCo with a non-reflexive domain coercion: " ++ pp co)
     R.TyConAppCo R.Representational tc cos
         | Nothing <- isPromotedDataCon_maybe tc -> do
@@ -606,15 +647,13 @@ trRCo env co = case co of
         | let tc = co_ax_tc ax
         , isNewTyCon tc ->
             trNewAx env co False tc cos
-    R.AppCo c1 c2 -> case c1 of
-        R.TransCo a b -> do
-            let Pair l _ = coercionKind c2
-            trRCo env (R.TransCo (R.AppCo a (R.Refl l)) (R.AppCo b c2))
-        R.SymCo c -> RCoSym <$> trRCo env (R.AppCo c (R.SymCo c2))
-        _ -> case collectNewAx co of
+    R.AppCo c1 c2 -> case distAppCo c1 c2 of
+        R.TransCo a b -> RCoTrans <$> trRCo env a <*> trRCo env b
+        R.SymCo c -> RCoSym <$> trRCo env c
+        co' -> case collectNewAx co' of
             Just (isSym, tc, args) -> trNewAx env co isSym tc args
             Nothing
-                | isReflCo co -> RCoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
+                | isReflexiveCo co -> RCoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                 | otherwise -> failM ("unsupported representational coercion: " ++ pp co)
     R.InstCo c argCo
         | isReflCo argCo -> do
@@ -622,8 +661,6 @@ trRCo env co = case co of
             RCoInst <$> trRCo env c <*> trTy env l
     R.SelCo (R.SelFun R.SelArg) c -> RCoDom <$> trRCo env c
     R.SelCo (R.SelFun R.SelRes) c -> RCoCod <$> trRCo env c
-    R.SelCo (R.SelTyCon k R.Nominal) c
-        | coercionRole c == R.Nominal -> RCoSub . CoNth (nat k) <$> trCo env c
     _ -> failM ("unsupported representational coercion: " ++ pp co)
 
 -- | Translate one argument coercion of a representational 'TyConAppCo' or newtype axiom at its GHC role.
@@ -712,7 +749,7 @@ trExpr env expr = case expr of
             let Pair t1 t2 = coVarTypes b
             ECoLam <$> trTy env t1 <*> trTy env t2 <*> trExpr (BVar b : env) body
         | isRetained b body ->
-            ELamR <$> trTy env (idType b) <*> trExpr (BRet b : env) body
+            ELamR <$> trTy env (idType b) <*> trExpr (BVar b : env) body
         | otherwise -> ELam <$> trTy env (idType b) <*> trExpr (BVar b : env) body
     Core.Let (Core.NonRec b rhs) body ->
         ELet <$> trTy env (idType b) <*> trExpr env rhs <*> trExpr (BVar b : env) body
@@ -734,11 +771,11 @@ trExpr env expr = case expr of
     Core.Coercion co -> failM ("coercion in expression position: " ++ pp co)
   where
     -- A retained match binds one coercion after the binders of the
-    -- constructor (its existentials, equation coercions and fields).
+    -- constructor (its existentials, equation coercions, theta, and fields).
     retainedAlt (Core.Alt (Core.DataAlt dc) bs _) =
-        let (_, exs, eqSpec, _, args, _) = dataConFullSig dc
+        let (_, exs, eqSpec, theta, args, _) = dataConFullSig dc
          in case reverse bs of
-                co : _ -> isCoVar co && length bs == length exs + length eqSpec + length (dataConTeleBndrs dc) + length args + 1
+                co : _ -> isCoVar co && length bs == length exs + length eqSpec + length theta + length (dataConTeleBndrs dc) + length args + 1
                 [] -> False
     retainedAlt _ = False
 
@@ -759,17 +796,17 @@ trApp env expr = case Core.collectArgs expr of
             wrapperApp env dc ts rest
     (f, args) -> do
         f' <- trExpr env f
-        go f' f args
+        go f' args
   where
     typeArg (Core.Type t) = pure t
     typeArg _ = failM "expected a type argument"
-    go acc _ [] = pure acc
-    go acc core (a : rest) = do
+    go acc [] = pure acc
+    go acc (a : rest) = do
         acc' <- case a of
             Core.Type t -> ETApp acc <$> trTy env t
             Core.Coercion co -> ECoApp acc <$> trCo env co
             _ -> EApp acc <$> trExpr env a
-        go acc' (Core.App core a) rest
+        go acc' rest
 
 {- | Translate an application of a constructor worker: the parameter types
 and any leading existential types, then the arguments of the telescope in
@@ -879,63 +916,21 @@ wrapperApp env dc tyArgs args
         eqKos <- mapM (fmap CoRefl . trTy env . TySubst.substTy subst . eqSpecType) eqSpec
         slots <- trSlots dc
         (xsTele, kos, es) <- takeSlotArgs dc env slots (length exs) eqKos args
-        unless (retainedTele dc || length kos == length [() | SEq _ <- slots]) $
+        unless ((retainedTele dc && null eqSpec) || length kos == length [() | SEq _ <- slots]) $
             failM ("constructor wrapper without all arguments: " ++ pp dc)
         trConApp env dc workerTys xsTele kos es
 
-{- | Translate a constructor application, with the parameter types and the
-existential types. A partial application of an ordinary constructor
-becomes a lambda for each missing field, at its flat instantiated field
-types ('dataConInstOrigArgTys_maybe'). An application of a retained
-constructor becomes a telescope of lambdas over its remaining slots
-('teleLams'), for a partial application too: its later field types
-mention the retained fields, so it has no flat field types in general.
-A partial application as a binding still needs the dictionary form of
-its equation arguments, which is outside the subset.
+{- | Translate a constructor application (saturated or partial) into 'ECon'
+under a lambda for each remaining telescope slot ('teleLams'). The types of
+the lambdas are the telescope types at the given arguments ('galtTy' at the
+environment so far), and the missing types, coercions and fields of the
+construction are the variables of those lambdas.
 -}
 trConApp :: [Bnd] -> DataCon -> [R.Type] -> [Ty] -> [Co] -> [Expr] -> M Expr
-trConApp env dc tyArgs xsTele kos es
-    | retainedTele dc = trConAppTele env dc tyArgs xsTele kos es
-    | otherwise = do
-        let tc = dataConTyCon dc
-            nParams = length (dataConUnivTyVars dc)
-        supportedTyCon tc
-        d <- tyConIndex tc
-        slots <- trSlots dc
-        fieldTys <- case map R.scaledThing <$> dataConInstOrigArgTys_maybe dc tyArgs of
-            Just tys -> pure tys
-            Nothing -> failM ("constructor without flat field types: " ++ pp dc)
-        when (length es > length fieldTys) $ failM ("constructor with too many arguments: " ++ pp dc)
-        let missing = drop (length es) fieldTys
-            m = length missing
-            shifted :: (Int -> a -> a) -> a -> a
-            shifted f x = iterate (f 0) x !! m
-        tys <- mapM (trTy env) tyArgs
-        let (ts, xs) = splitAt nParams tys
-            ord = slotOrder slots
-            con =
-                ECon
-                    (nat d)
-                    (nat (dataConTag dc - 1))
-                    (map (shifted (shiftTy . nat)) ts)
-                    ord
-                    (map (shifted (shiftTy . nat)) xs)
-                    (map (shifted (shiftCo . nat)) kos)
-                    (map (shifted (shiftE . nat)) es ++ [EVar (nat j) | j <- reverse [0 .. m - 1]])
-        lams env missing (const (pure con))
-
-{- | A constructor application of a retained constructor, possibly
-partial: the construction at the given arguments, under a lambda for
-each remaining slot. The types of the lambdas are the telescope types
-at the given arguments ('galtTy' at the environment so far), and the
-missing types, coercions and fields of the construction are the
-variables of those lambdas.
--}
-trConAppTele :: [Bnd] -> DataCon -> [R.Type] -> [Ty] -> [Co] -> [Expr] -> M Expr
-trConAppTele env dc tyArgs xsTele kos es = do
+trConApp env dc tyArgs xsTele kos es = do
     let tc = dataConTyCon dc
         nParams = length (dataConUnivTyVars dc)
-    supportedTyCon tc
+    supportedAlgTyCon tc
     d <- tyConIndex tc
     slots <- trSlots dc
     tys <- mapM (trTy env) tyArgs
@@ -991,13 +986,6 @@ teleLams dc (SField _ : ss) (TArr a b) e = ELam a <$> teleLams dc ss (shiftTy 0 
 teleLams dc (SRField _ : ss) (TPi a b) e = ELamR a <$> teleLams dc ss b e
 teleLams dc _ _ _ = failM ("importer bug: a partial application does not match its telescope: " ++ pp dc)
 
-{- | Lambdas over binders with the given GHC types, one binder at a time:
-each type is translated in the scope of the binders before it.
--}
-lams :: [Bnd] -> [R.Type] -> ([Bnd] -> M Expr) -> M Expr
-lams env [] k = k env
-lams env (t : ts) k = ELam <$> trTy env t <*> lams (BAnon : env) ts k
-
 -- | The datatype and its arguments of a case binder.
 caseTyCon :: Id -> M (TyCon, [R.Type])
 caseTyCon b = case splitTyConApp_maybe (idType b) of
@@ -1023,7 +1011,7 @@ trCase env scrut b resTy alts = do
     let inner = BVar b : env
     r <- trTy inner resTy
     ts <- mapM (trTy inner) tyArgs
-    decl <- M (\s -> Right (fmap fst (Map.lookup d (stDecls s)), s))
+    decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
     case decl of
         Just (MkNewDecl _ _) -> case alts of
             [Core.Alt Core.DEFAULT [] rhs] -> ELet bTy scrut' <$> trExpr inner rhs
@@ -1053,7 +1041,7 @@ altLams env dc (SEq _ : slots) (x : xs) k
         let Pair t1 t2 = coVarTypes x
          in ECoLam <$> trTy env t1 <*> trTy env t2 <*> altLams (BVar x : env) dc slots xs k
 altLams env dc (SRField _ : slots) (x : xs) k
-    | not (isTyVar x) && not (isCoVar x) = ELamR <$> trTy env (varType x) <*> altLams (BRet x : env) dc slots xs k
+    | not (isTyVar x) && not (isCoVar x) = ELamR <$> trTy env (varType x) <*> altLams (BVar x : env) dc slots xs k
 altLams env dc (SField _ : slots) (x : xs) k
     | not (isTyVar x) && not (isCoVar x) = ELam <$> trTy env (varType x) <*> altLams (BVar x : env) dc slots xs k
 altLams _ dc _ _ _ = failM ("alternative binders do not match their constructor: " ++ pp dc)
@@ -1116,12 +1104,9 @@ bind.
 -}
 trCaseR :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
 trCaseR env scrut b resTy alts = do
-    _ <- indexTyCon (idType b)
+    (tc, d) <- indexTyCon (idType b)
     when (b `elemVarSet` exprsFreeVars [rhs | Core.Alt _ _ rhs <- alts]) $
         failM ("used case binder of a retained match: " ++ pp b)
-    (tc, _) <- caseTyCon b
-    supportedTyCon tc
-    d <- tyConIndex tc
     scrut' <- trExpr env scrut
     r <- trTy env resTy
     alts' <- forM (tyConDataCons tc) $ \dc -> case findAlt dc alts of
@@ -1136,17 +1121,17 @@ trCaseR env scrut b resTy alts = do
                     k = length fieldTys
                 fs <- mapM (trTy []) fieldTys
                 let anon = replicate k BAnon
-                    fieldsFrom j = [TVar (nat i) | i <- reverse [j .. j + k - 1]]
+                    fields = [TVar (nat i) | i <- reverse [0 .. k - 1]]
                     lhs = iterate (shiftTy 0) (reflect scrut') !! k
                 body <- trExpr (BAnon : anon ++ env) rhs
-                pure (foldr ELamR (ECoLam lhs (TPro (nat d) (nat (dataConTag dc - 1)) (fieldsFrom 0)) body) fs)
+                pure (foldr ELamR (ECoLam lhs (TPro (nat d) (nat (dataConTag dc - 1)) fields) body) fs)
             _ -> failM ("no alternative for " ++ pp dc)
     pure (ECaseR (reflect scrut') scrut' (CoRefl (reflect scrut')) r alts')
 
 -- | Retained lambdas over the fields of an alternative of a retained match.
 retainedLams :: [Bnd] -> [Var] -> ([Bnd] -> M Expr) -> M Expr
 retainedLams env [] k = k env
-retainedLams env (x : xs) k = ELamR <$> trTy env (varType x) <*> retainedLams (BRet x : env) xs k
+retainedLams env (x : xs) k = ELamR <$> trTy env (varType x) <*> retainedLams (BVar x : env) xs k
 
 {- | One translated top-level binding: its name, its kernel type (from the
 GHC type of the binder), and its kernel expression. Each part is either a
@@ -1158,12 +1143,9 @@ data Binding = Binding
     , bindingExpr :: Either String Expr
     }
 
-{- | The result of the importer: the signature, the constructor names of each
-datatype (for printing), and the bindings in order.
--}
+-- | The result of the importer: the signature and the bindings in order.
 data Imported = Imported
     { importedSig :: Sig
-    , importedConNames :: [[String]]
     , importedBindings :: [Binding]
     }
 
@@ -1174,12 +1156,12 @@ one binding becomes a fixed point; larger groups are outside the subset.
 importBinds :: [Core.CoreBind] -> Either String Imported
 importBinds binds = case m (St Map.empty Map.empty 0) of
     Left err -> Left err
-    Right ((bs, (sig, names)), _) -> Right (Imported sig names bs)
+    Right ((bs, sig), _) -> Right (Imported sig bs)
   where
     M m = do
         bs <- go [] binds
-        sn <- M (\s -> Right (unzip (Map.elems (stDecls s)), s))
-        pure (bs, sn)
+        sig <- currentSig
+        pure (bs, sig)
     go _ [] = pure []
     go env (Core.NonRec v rhs : rest) = do
         ty <- tryM (trTy env (idType v))
@@ -1204,7 +1186,7 @@ importBinds binds = case m (St Map.empty Map.empty 0) of
 
 -- | The signature so far. See Note [Axioms as reductions].
 currentSig :: M Sig
-currentSig = M (\s -> Right (map fst (Map.elems (stDecls s)), s))
+currentSig = M (\s -> Right (Map.elems (stDecls s), s))
 
 -- | The most steps that 'joinTys' takes from each side.
 fuel :: Int
@@ -1253,5 +1235,6 @@ joinTys sig t1 t2 =
      in case [(c1, c2) | (u, c1) <- reducts sig t1, Just c2 <- [lookup u rs2]] of
             (c1, c2) : _
                 | c2 == CoRefl t2 -> Just c1
+                | c1 == CoRefl t1 -> Just (CoSym c2)
                 | otherwise -> Just (CoTrans c1 (CoSym c2))
             [] -> Nothing

@@ -30,3 +30,16 @@ data TB (a :: Type) where
 -- | Outside the subset: the equation of 'MkTB' is at kind 'Type'.
 useTB :: TB Bool -> Bool
 useTB MkTB = True
+
+data FunBox = MkFunBox (Nat -> Nat)
+
+-- | Outside the subset: higher-order constructor field (violates 'FoField').
+useFunBox :: FunBox -> Nat
+useFunBox (MkFunBox f) = f Z
+
+data BadRet where
+    MkBadRet :: foreach (m :: M) -> BadRet
+
+-- | Outside the subset: retained constructor field of non-index datatype 'M'.
+useBadRet :: BadRet -> Bool
+useBadRet (MkBadRet _) = True

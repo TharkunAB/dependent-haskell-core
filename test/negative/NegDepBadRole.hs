@@ -1,0 +1,20 @@
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
+
+-- EXPECT-ERROR: GHC-83865
+-- A representational coercion cannot use 'RCoArgsRep' at a nominal ('RNom') parameter.
+module NegDepBadRole where
+
+import DHCore.Dep.Syntax (RArg (..), RCo (..), Ty (..))
+import DHCore.Dep.Typing
+import Data.Nat.Dependent (Nat (..))
+
+wrong ::
+    RCoArgs
+        sig
+        []
+        [RARep (RCoRefl (TCon Zero []))]
+        [RNom]
+        [TCon Zero []]
+        [TCon Zero []]
+wrong = RCoArgsRep RCRefl RCoArgsNil

@@ -20,7 +20,7 @@ import DHCore.Dep.Ends (rcoRight (..))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo (..), eraseTerm (..))
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import DHCore.Dep.Step (CastRValue (..), Step (..), StepsTo (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RCo (..), SlotTag (..), Ty (..), lowerTy (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..))
 import DHCore.Dep.Typing
 import DHCore.Typing (Lt (..))
 import Data.Nat.Dependent (Nat (..))

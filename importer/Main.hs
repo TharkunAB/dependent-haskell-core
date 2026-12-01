@@ -48,10 +48,8 @@ main = do
         [l, d, o, f] -> pure (l, d, read o, f, Plain)
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         _ -> putStrLn "usage: dhcore-import LIBDIR OUTDIR OPTLEVEL FILE [mutate]" >> exitFailure
-    -- The native backend writes its products to OUTDIR. With 'noBackend', GHC
-    -- stops with "Native dependent Core cannot enter module compilation
-    -- without an object or bytecode backend" on a module with dependent
-    -- types, and the bytecode backend ignores -O (see NOTES.md).
+    -- The native backend writes its products to OUTDIR (the bytecode backend
+    -- ignores -O; see NOTES.md).
     cm <- runGhc (Just libdir) $ do
         dflags <- getSessionDynFlags
         let dflags' =
@@ -112,7 +110,10 @@ checkBinding Mutate sig _ (g, prev, outs) (Binding name (Right ty) (Right e)) = 
                 putStrLn ("OK   " ++ name ++ ": the kernel rejects the changed binding")
                 pure Checked
     pure (ty : g, Just (ty, e) : prev, outcome : outs)
-checkBinding sig_mode sig names (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
+checkBinding Mutate sig _ (g, prev, outs) (Binding name tyRes _) = case tyRes of
+    Right ty -> pure (ty : g, Nothing : prev, Skipped : outs)
+    Left _ -> pure (g, prev, Skipped : outs)
+checkBinding Plain sig names (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
     (Left err, _) -> do
         putStrLn ("SKIP " ++ name ++ ": " ++ err)
         pure (g, prev, Skipped : outs)
@@ -127,7 +128,7 @@ checkBinding sig_mode sig names (g, prev, outs) (Binding name tyRes exprRes) = c
             Typed a d
                 | derivSize d > 0 && a == ty -> do
                     putStrLn ("OK   " ++ name ++ " :: " ++ prettyTy a)
-                    unless (sig_mode == Mutate) (evalBinding sig names name ty e prev)
+                    evalBinding sig names name ty e prev
                     pure Checked
                 | otherwise -> do
                     putStrLn ("FAIL " ++ name ++ ": kernel type " ++ prettyTy a ++ ", GHC type " ++ prettyTy ty)

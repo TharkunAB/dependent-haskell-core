@@ -44,6 +44,12 @@ apply f x = f x
 wrapViaApply :: Nat -> Age
 wrapViaApply = apply MkAge
 
+succViaApply :: Nat
+succViaApply = apply S Z
+
+consViaApply :: Vec Bool (S Z)
+consViaApply = apply (VCons True) VNil
+
 ageTwo :: Age
 ageTwo = incAge (MkAge (S Z))
 

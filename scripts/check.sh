@@ -15,6 +15,7 @@ levels=("$@")
 if [[ ${#levels[@]} -eq 0 ]]; then
   levels=(O0 O2)
 fi
+mkdir -p "$ROOT/_build"
 for lvl in "${levels[@]}"; do
   echo "=== -$lvl ==="
   "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" -dcore-lint -dstg-lint -v0 \
@@ -103,6 +104,8 @@ depnewtype=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepNewtype.h
 }
 echo "$depnewtype"
 if grep -q "^OK   unAge " <<<"$depnewtype" &&
+  grep -q "^OK   succViaApply " <<<"$depnewtype" &&
+  grep -q "^OK   consViaApply " <<<"$depnewtype" &&
   grep -q "^OK   endoAge " <<<"$depnewtype" &&
   grep -q "^OK   coerceVec " <<<"$depnewtype" &&
   grep -q "^OK   coerceTag " <<<"$depnewtype" &&
@@ -110,11 +113,11 @@ if grep -q "^OK   unAge " <<<"$depnewtype" &&
   grep -q "^OK   coerceWrapPoly " <<<"$depnewtype" &&
   grep -q "^OK   coerceDepFn " <<<"$depnewtype" &&
   grep -q "^OK   applyRec " <<<"$depnewtype" &&
-  grep -q "^51 checked, 0 failed, 0 outside the subset" <<<"$depnewtype" &&
-  grep -q "^50 checked, 0 failed, 0 outside the subset" <<<"$depnewtype"; then
+  grep -q "^53 checked, 0 failed, 0 outside the subset" <<<"$depnewtype" &&
+  grep -q "^52 checked, 0 failed, 0 outside the subset" <<<"$depnewtype"; then
   echo "PASS DepNewtype.hs"
 else
-  echo "FAIL DepNewtype.hs: expected 51 bindings at -O0 and 50 at -O1/-O2 in the subset"
+  echo "FAIL DepNewtype.hs: expected 53 bindings at -O0 and 52 at -O1/-O2 in the subset"
   exit 1
 fi
 deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) || {
@@ -150,7 +153,9 @@ echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP notIndex" <<<"$depout" &&
   grep -q "^SKIP useTB" <<<"$depout" &&
-  grep -q "^1 checked, 0 failed, 2 outside the subset" <<<"$depout"; then
+  grep -q "^SKIP useFunBox" <<<"$depout" &&
+  grep -q "^SKIP useBadRet" <<<"$depout" &&
+  grep -q "^1 checked, 0 failed, 4 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

@@ -10,26 +10,23 @@ import DHCore.Dep.Check (Checked (..), RCoChecked (..), checkClosed, checkRCoClo
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.EraseThm (RStepsTo (..), eraseSteps, eraseTerm, evalRTerm)
-import DHCore.Dep.Force (derivSize, rcoSize, wfSigSize)
+import DHCore.Dep.Force (derivSize, rcoSize, rolesOkSize, wfSigSize)
 import DHCore.Dep.Par (Join (..))
-import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
+import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Step (StepsTo (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Role (..), RoleTable, Sig, Slot (..))
 import Data.Nat.Dependent (Nat (..))
 
--- | The natural numbers @0@, @1@, @2@, @3@ and @4@, for indices and positions.
-n0, n1, n2 :: Nat
+-- | The natural numbers @0@ through @11@, for indices and positions.
+n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11 :: Nat
 n0 = Zero
 n1 = Succ n0
 n2 = Succ n1
-
-n4, n5 :: Nat
+n3 = Succ n2
 n4 = Succ n3
 n5 = Succ n4
-
-n6, n7, n8, n9, n10, n11 :: Nat
 n6 = Succ n5
 n7 = Succ n6
 n8 = Succ n7
@@ -183,9 +180,6 @@ useFE = ELamR funTy (EApp tagE (EApp (EVar n0) zeroE))
 -- | The field of a @Tag@: @case t of MkTag b -> b@.
 fieldE :: Expr -> Expr
 fieldE t = ECase t boolTy [ELam boolTy (EVar n0)]
-
-n3 :: Nat
-n3 = Succ n2
 
 -- | @Vec a n@.
 vecTy :: Ty -> Ty -> Ty
@@ -780,7 +774,7 @@ runRoleTest (RoleTest name sig expected) = do
     let actual = case flagsOf sig of
             Just fls -> case wfSig sig fls of
                 Just ws -> case inferLeastRoles sig ws of
-                    HasLeastRoles rt _ -> Just rt
+                    HasLeastRoles rt (MkLeastRoles ok _) -> wfSigSize ws `seq` rolesOkSize ok `seq` Just rt
                 Nothing -> Nothing
             Nothing -> Nothing
         ok = actual == Just expected

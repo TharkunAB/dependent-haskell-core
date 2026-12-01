@@ -1,6 +1,6 @@
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
-Usage: dhcore-import-dep LIBDIR OUTDIR OPTLEVEL FILE [mutate]
+Usage: dhcore-import-dep LIBDIR OUTDIR OPTLEVEL FILE [mutate|omit]
 
 The program compiles FILE to Core with the GHC API (with Core Lint, and with
 build products in OUTDIR), translates each top-level binding with
@@ -14,14 +14,18 @@ With @mutate@, the program changes each binding before the check
 ('mutate'), and exits with a failure when the kernel accepts a changed
 binding with the GHC type. This mode tests that the kernel finds errors in
 real dependent Core.
+
+With @omit@, the program drops failing (@patError@) alternatives before
+translation to exercise omitted-alternative checking.
 -}
 module Main (main) where
 
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless)
 import DHCore.Dep.Check (Checked (..), Synth (..), checkClosed, checkRolesOf, flagsOf, synth, wfSig)
+import DHCore.Dep.Force (derivSize, wfSigSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RCo (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..))
 import DHCore.Dep.Typing (Entry (..), Sig)
 import DHCore.DepImport
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -71,12 +75,12 @@ main = do
         Just fls -> pure fls
         Nothing -> putStrLn "importer bug: the kernel rejects the index datatypes" >> exitFailure
     ws <- case wfSig sig fls of
-        Just ws -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure ws
-        Nothing -> putStrLn "importer bug: the kernel rejects the signature" >> exitFailure
+        Just ws | wfSigSize ws > 0 -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure ws
+        _ -> putStrLn "importer bug: the kernel rejects the signature" >> exitFailure
     let cr = checkRolesOf sig ws
     let synthTy g e = case synth sig fls cr g e of
-            Just (Synth a _) -> Just a
-            Nothing -> Nothing
+            Just (Synth a d) | derivSize d > 0 -> Just a
+            _ -> Nothing
     (_, _, outcomes) <- foldM (checkBinding mode sig synthTy) ([], [], []) (importedBindings imp)
     let count o = length (filter (== o) outcomes)
     putStrLn $ case mode of
@@ -130,32 +134,67 @@ checkBinding _ sig synthTy (g, prev, outs) (Binding name tyRes exprRes) = case (
                 putStrLn ("FAIL " ++ name ++ ": kernel type " ++ prettyTy a ++ ", GHC type " ++ prettyTy ty)
                 pure (ETerm ty : g, Nothing : prev, Failed : outs)
 
-{- | Change the first cast, coercion application or ordinary lambda, in
+{- | Whether a nominal coercion is structurally reflexive (so flipping it with
+'CoSym' preserves its type).
+-}
+isReflKernelCo :: Co -> Bool
+isReflKernelCo co = case co of
+    CoRefl _ -> True
+    CoSym c -> isReflKernelCo c
+    CoTrans c1 c2 -> isReflKernelCo c1 && isReflKernelCo c2
+    CoCon _ cs -> all isReflKernelCo cs
+    CoPro _ _ cs -> all isReflKernelCo cs
+    CoCall _ cs -> all isReflKernelCo cs
+    _ -> False
+
+{- | Whether a representational coercion is structurally reflexive (so flipping
+it with 'RCoSym' preserves its type).
+-}
+isReflKernelRCo :: RCo -> Bool
+isReflKernelRCo rco = case rco of
+    RCoRefl _ -> True
+    RCoSub c -> isReflKernelCo c
+    RCoSym c -> isReflKernelRCo c
+    RCoTrans c1 c2 -> isReflKernelRCo c1 && isReflKernelRCo c2
+    RCoArr c1 c2 -> isReflKernelRCo c1 && isReflKernelRCo c2
+    RCoAll _ c -> isReflKernelRCo c
+    RCoPi _ c -> isReflKernelRCo c
+    RCoCon _ rargs -> all isReflRArg rargs
+    _ -> False
+  where
+    isReflRArg (RANom c) = isReflKernelCo c
+    isReflRArg (RARep c) = isReflKernelRCo c
+    isReflRArg (RAPhant t1 t2) = t1 == t2
+
+{- | Change the first non-reflexive cast, coercion application or lambda, in
 pre-order: a coercion becomes its symmetric coercion, and a lambda binder
-type becomes @forall a. a@. A reflexive cast is passed over (its symmetric
-coercion is well typed), for example the translation of a visibility
-cast. Any other cast in real Core is not reflexive, so the change gives
-a type error.
+type becomes @forall a. a@. Structurally reflexive coercions are passed over
+(their symmetric coercions stay well typed). Any other cast in real Core is
+not reflexive, so the change gives a type error.
 -}
 mutate :: Expr -> Maybe Expr
 mutate expr = case expr of
-    ECast e co@(CoRefl _) -> (\e' -> ECast e' co) <$> mutate e
-    ECast e co -> Just (ECast e (CoSym co))
-    ECastR e rco@(RCoRefl _) -> (\e' -> ECastR e' rco) <$> mutate e
-    ECastR e rco -> Just (ECastR e (RCoSym rco))
-    ECoApp f co -> Just (ECoApp f (CoSym co))
+    ECast e co
+        | isReflKernelCo co -> (\e' -> ECast e' co) <$> mutate e
+        | otherwise -> Just (ECast e (CoSym co))
+    ECastR e rco
+        | isReflKernelRCo rco -> (\e' -> ECastR e' rco) <$> mutate e
+        | otherwise -> Just (ECastR e (RCoSym rco))
+    ECoApp f co
+        | isReflKernelCo co -> (\f' -> ECoApp f' co) <$> mutate f
+        | otherwise -> Just (ECoApp f (CoSym co))
     ELam _ b -> Just (ELam (TAll KType (TVar Zero)) b)
     EVar _ -> Nothing
-    ELamR a b -> ELamR a <$> mutate b
+    ELamR _ b -> Just (ELamR (TAll KType (TVar Zero)) b)
     EApp f e -> (\f' -> EApp f' e) <$> mutate f <|> EApp f <$> mutate e
     ETLam k b -> ETLam k <$> mutate b
     ETApp e t -> (\e' -> ETApp e' t) <$> mutate e
     ECoLam t1 t2 b -> ECoLam t1 t2 <$> mutate b
     ECon d i ts ord xs kos es -> ECon d i ts ord xs kos <$> mutateList es
     ECase e r alts -> (\e' -> ECase e' r alts) <$> mutate e <|> ECase e r <$> mutateList alts
-    ECaseR i e co r alts -> ECaseR i e co r <$> mutateList alts
+    ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> mutate e <|> ECaseR i e co r <$> mutateList alts
     ETy _ -> Nothing
-    EAbsurd _ _ -> Nothing
+    EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero [])))
     ELet a e b -> (\e' -> ELet a e' b) <$> mutate e <|> ELet a e <$> mutate b
     EFix a e -> EFix a <$> mutate e
   where
@@ -176,9 +215,12 @@ evalBinding sig name ty e prev = case (ty, sequence prev) of
 evalClosed :: Sig -> Expr -> String
 evalClosed sig e = case checkClosed sig e of
     Nothing -> "not evaluated: the kernel rejects the closed expression"
-    Just (Checked ws _ d) -> case eval sig ws fuel e d of
-        OutOfFuel _ _ _ -> "out of fuel"
-        Evaluated v _ _ _ -> show v
+    Just (Checked ws _ d) ->
+        wfSigSize ws `seq`
+            derivSize d `seq`
+                case eval sig ws fuel e d of
+                    OutOfFuel _ _ _ -> "out of fuel"
+                    Evaluated v _ _ dv -> derivSize dv `seq` show v
   where
     fuel = iterate Succ Zero !! 10000
 

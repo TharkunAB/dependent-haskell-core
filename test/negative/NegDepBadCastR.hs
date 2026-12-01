@@ -1,0 +1,27 @@
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
+
+-- EXPECT-ERROR: GHC-83865
+-- A representational cast cannot supply a nominal coercion to 'TyCast'.
+module NegDepBadCastR where
+
+import DHCore.Dep.Syntax (Expr (..), RCo (..), Ty (..))
+import DHCore.Dep.Typing
+import Data.Nat.Dependent (Nat (..))
+
+type AgeSig =
+    [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero [])]]
+    , MkNewDecl [] (TCon Zero [])
+    ]
+
+wrong ::
+    HasType
+        AgeSig
+        []
+        (ECast (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) [])))
+        (TCon (Succ Zero) [])
+wrong =
+    TyCast
+        (TyCon Here Here KArgsNil SlotsNil)
+        (RCSym (RCNew (There Here) KArgsNil))
+        (KNew (There Here) KArgsNil)
