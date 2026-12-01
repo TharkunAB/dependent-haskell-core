@@ -267,8 +267,48 @@ tyTests =
     , TyTest "useF" useFE (Just (TPi funTy (tagTy (TTm (EApp (EVar n0) zeroE)))))
     , TyTest
         "reject a retained function variable used directly as an index"
-        (ELamR funTy (mkTag (TTm (EVar n0)) trueE))
+        (ELamR funTy (mkTag (TVar n0) trueE))
         Nothing
+    , TyTest
+        "reject a non-index call expression used as an index"
+        (ELamR (TArr natTy funTy) (mkTag (TTm (EApp (EVar n0) zeroE)) trueE))
+        Nothing
+    , TyTest
+        "reject a non-canonical TTm variable"
+        (ELamR natTy (mkTag (TTm (EVar n0)) trueE))
+        Nothing
+    , TyTest
+        "a congruence into a call of a retained function variable"
+        ( ETLam
+            (KIdx n0)
+            ( ELamR
+                funTy
+                ( ECoLam
+                    (TVar n1)
+                    proZ
+                    ( ELam
+                        (tagTy (TTm (EApp (EVar n1) (EVar n2))))
+                        (ECast (EVar n0) (CoCon n2 [CoCall (EVar n2) [CoVar n1]]))
+                    )
+                )
+            )
+        )
+        ( Just
+            ( TAll
+                (KIdx n0)
+                ( TPi
+                    funTy
+                    ( TCoArr
+                        (TVar n1)
+                        proZ
+                        ( TArr
+                            (tagTy (TTm (EApp (EVar n1) (EVar n2))))
+                            (tagTy (TTm (EApp (EVar n1) zeroE)))
+                        )
+                    )
+                )
+            )
+        )
     , TyTest "field of tagDouble (S Z)" (fieldE (EApp tagDoubleE (succE zeroE))) (Just boolTy)
     , TyTest
         "reject an ordinary lambda whose body type mentions its binder"
@@ -392,6 +432,8 @@ evalTests =
     , EvalTest "eval the field of tag (id Z)" (fieldE (EApp tagE (EApp idE zeroE))) trueE
     , EvalTest "eval the field of tagDouble Z" (fieldE (EApp tagDoubleE zeroE)) trueE
     , EvalTest "eval the field of tagDouble (S Z)" (fieldE (EApp tagDoubleE (succE zeroE))) falseE
+    , EvalTest "eval the field of useF double" (fieldE (EApp useFE doubleE)) trueE
+    , EvalTest "eval the field of useF succ" (fieldE (EApp useFE (ELam natTy (succE (EVar n0))))) falseE
     , EvalTest "eval headV of a vector" (EApp (ETApp (ETApp headVE boolTy) proZ) oneE) trueE
     , EvalTest
         "eval headV of a cast vector (the push into a GADT constructor)"

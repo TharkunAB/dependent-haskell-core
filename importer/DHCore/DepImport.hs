@@ -50,8 +50,9 @@ Supported:
     datatypes, and promoted constructors;
   * coercions: reflexivity, symmetry, transitivity, 'R.SubCo' (roles are
     not checked), coercion variables, congruence through a datatype, a
-    promoted constructor or a call of a function with a source table
-    ('CoCall'), and an axiom of a source table with reflexive arguments
+    promoted constructor or a call of a function with a source table or a
+    retained function variable ('R.TermAppCo', curried 'R.AppCo', translated
+    as 'CoCall'), and an axiom of a source table with reflexive arguments
     (Note [Axioms as reductions]);
   * expressions: the forms of the first importer, casts, coercion
     lambdas and applications, and retained matches. A retained match is a
@@ -368,7 +369,8 @@ tyExpr env t = case t of
             f' <- varRef env f
             foldl EApp f' <$> mapM (tyExpr env) args
         | Just dc <- isPromotedDataCon_maybe tc
-        , null (dataConUnivTyVars dc) -> do
+        , null (dataConUnivTyVars dc)
+        , isVanillaDataCon dc -> do
             d <- tyConIndex (dataConTyCon dc)
             ECon (nat d) (nat (dataConTag dc - 1)) [] (map (const TagTm) args) [] [] <$> mapM (tyExpr env) args
     _ -> failM ("unsupported term in a type: " ++ pp t)
@@ -391,12 +393,13 @@ trDecl tc = do
 {- | Translate a constructor to its telescope (Note [Constructor
 telescopes] in "DHCore.Dep.Sig"). An ordinary constructor gives the
 grouped slots of 'dataConFullSig': existentials, equations, fields. A
-retained constructor (flip 6: retained field binders in
-'dataConRepArgBinders', telescope coercions in 'dataConTeleBndrs')
-gives its fields and telescope equations in source order, with the
-result equations last; a retained field is an 'SRField' slot, and the
-retained fields before a slot are in the scope of its type. Existentials
-in a retained telescope are outside the subset for now.
+retained constructor (flip 6/7: retained field binders in
+'dataConRepArgBinders', telescope binders in 'dataConTeleBndrs') gives
+any leading existentials, then its fields and telescope binders
+(existential type variables and nominal equalities) in source order,
+with the result equations last; a retained field is an 'SRField' slot,
+and the existentials and retained fields before a slot are in the scope
+of its type.
 -}
 trCon :: DataCon -> M Con
 trCon dc = MkCon <$> trSlots dc
@@ -416,7 +419,7 @@ trSlots dc = do
             fs <- mapM (trTy env . R.scaledThing) args
             pure (map SEx xks ++ map SEq eqs ++ map SField fs)
 
--- | Whether a constructor has retained fields or telescope coercions.
+-- | Whether a constructor has retained fields or telescope binders.
 retainedTele :: DataCon -> Bool
 retainedTele dc = not (null (dataConTeleBndrs dc)) || any (/= Nothing) (dataConRepArgBinders dc)
 
@@ -427,44 +430,52 @@ trEqSpec dc env eq = do
     when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
     MkEqn <$> trTy env (R.TyVarTy (eqSpecTyVar eq)) <*> trTy env (eqSpecType eq)
 
-{- | The slots of a retained constructor: its fields in order, a retained
-field as 'SRField', a telescope coercion after the fields before it, and
-the result equations last. The scope of a slot type is the parameters
-and the retained fields before it.
+{- | The slots of a retained constructor: any leading existentials, then
+its fields in order (a retained field as 'SRField'), with each telescope
+binder (an existential type variable or a nominal equality) after the
+fields before it, and the result equations last. The scope of a slot
+type is the parameters, the existentials and the retained fields before
+it.
 -}
 trTeleSlots :: DataCon -> [Var] -> [Var] -> [EqSpec] -> [R.Scaled R.Type] -> M [Slot]
 trTeleSlots dc univ exs eqSpec args = do
-    unless (null exs) $ failM ("existential in a retained constructor telescope: " ++ pp dc)
     let rbs = dataConRepArgBinders dc
     unless (length rbs == length args) $ failM ("retained field binders do not match the fields: " ++ pp dc)
-    go (map BVar univ) 0 (zip rbs args) (dataConTeleBndrs dc)
+    leadEx <- mapM (trKind . tyVarKind) exs
+    rest <- go (map BVar (univ ++ exs)) 0 (zip rbs args) (dataConTeleBndrs dc)
+    pure (map SEx leadEx ++ rest)
   where
     go env i fields tele = do
-        (eslots, tele') <- teleAt env i tele
+        (eslots, env1, tele') <- teleAt env i tele
         case fields of
-            [] -> (eslots ++) <$> mapM (fmap SEq . trEqSpec dc env) eqSpec
+            [] -> (eslots ++) <$> mapM (fmap SEq . trEqSpec dc env1) eqSpec
             (mb, a) : rest -> do
-                f <- trTy env (R.scaledThing a)
-                (slot, env') <- case mb of
-                    Nothing -> pure (SField f, env)
+                f <- trTy env1 (R.scaledThing a)
+                (slot, env2) <- case mb of
+                    Nothing -> pure (SField f, env1)
                     Just b -> case f of
-                        TCon _ [] -> pure (SRField f, env ++ [BRet b])
+                        TCon _ [] -> pure (SRField f, env1 ++ [BRet b])
                         _ -> failM ("retained field of a type that is not an index datatype: " ++ pp dc)
-                slots <- go env' (i + 1) rest tele'
+                slots <- go env2 (i + 1) rest tele'
                 pure (eslots ++ slot : slots)
     teleAt env i (b : bs)
         | ctb_after b <= i = do
-            s <- teleSlot env b
-            (ss, bs') <- teleAt env i bs
-            pure (s : ss, bs')
-        | otherwise = pure ([], b : bs)
-    teleAt _ _ [] = pure ([], [])
-    teleSlot env b = case getEqPredTys_maybe (varType (ctb_var b)) of
-        Just (R.Nominal, l, r) -> do
-            k <- trKind (typeKind l)
-            when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
-            SEq <$> (MkEqn <$> trTy env l <*> trTy env r)
-        _ -> failM ("telescope binder that is not a nominal equality: " ++ pp dc)
+            (s, env') <- teleSlot env b
+            (ss, env'', bs') <- teleAt env' i bs
+            pure (s : ss, env'', bs')
+        | otherwise = pure ([], env, b : bs)
+    teleAt env _ [] = pure ([], env, [])
+    teleSlot env b
+        | isTyVar (ctb_var b) = do
+            k <- trKind (tyVarKind (ctb_var b))
+            pure (SEx k, env ++ [BVar (ctb_var b)])
+        | otherwise = case getEqPredTys_maybe (varType (ctb_var b)) of
+            Just (R.Nominal, l, r) -> do
+                k <- trKind (typeKind l)
+                when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
+                eq <- MkEqn <$> trTy env l <*> trTy env r
+                pure (SEq eq, env)
+            _ -> failM ("telescope binder that is not a type variable or a nominal equality: " ++ pp dc)
 
 -- | Translate a coercion. Roles are not checked.
 trCo :: [Bnd] -> R.Coercion -> M Co
@@ -507,6 +518,15 @@ trCo env co = case co of
                     if any isReflTypeArg cos
                         then failM ("a reflexive Type-kinded argument of a function coercion: " ++ pp co)
                         else CoCall <$> varRef env f <*> mapM (trCo env) cos
+    R.TermAppCo f c ->
+        if isReflCo co
+            then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
+            else trTermAppCo env co (Left f) [c]
+    R.AppCo c1 c2
+        | Just (hd, args) <- collectTermAppCo c1 [c2] ->
+            if isReflCo co
+                then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
+                else trTermAppCo env co hd args
     R.TyConAppCo _ tc cos
         | Just dc <- isPromotedDataCon_maybe tc -> do
             d <- tyConIndex (dataConTyCon dc)
@@ -516,6 +536,23 @@ trCo env co = case co of
             d <- tyConIndex tc
             CoCon (nat d) <$> mapM (trCo env) cos
     _ -> failM ("unsupported coercion: " ++ pp co)
+
+-- | Split a curried coercion over a 'R.TermAppCo' or a reflexive 'R.TermAppTy'.
+collectTermAppCo :: R.Coercion -> [R.Coercion] -> Maybe (Either Id R.Type, [R.Coercion])
+collectTermAppCo c acc = case c of
+    R.TermAppCo f arg -> Just (Left f, arg : acc)
+    R.AppCo c1 c2 -> collectTermAppCo c1 (c2 : acc)
+    R.Refl t | isTermApp t -> Just (Right t, acc)
+    R.GRefl _ t R.MRefl | isTermApp t -> Just (Right t, acc)
+    _ -> Nothing
+
+-- | Translate a 'R.TermAppCo' or curried 'R.AppCo' into 'CoCall'.
+trTermAppCo :: [Bnd] -> R.Coercion -> Either Id R.Type -> [R.Coercion] -> M Co
+trTermAppCo env whole hd args
+    | any isReflTypeArg args = failM ("a reflexive Type-kinded argument of a function coercion: " ++ pp whole)
+    | otherwise = do
+        f <- either (varRef env) (tyExpr env) hd
+        CoCall f <$> mapM (trCo env) args
 
 -- | A reflexive coercion at kind @Type@: no kernel coercion argument form.
 isReflTypeArg :: R.Coercion -> Bool
@@ -579,20 +616,19 @@ trApp env expr = case Core.collectArgs expr of
     (Core.Var v, args)
         | Nothing <- indexOf v env
         , Just dc <- isDataConWorkId_maybe v -> do
-            let (tyArgs, rest) = span isTypeArg args
+            let (univ, exs, _, _, _, _) = dataConFullSig dc
+                (tyArgs, rest) = splitAt (length univ + length exs) args
             ts <- mapM typeArg tyArgs
             workerApp env dc ts rest
         | Nothing <- indexOf v env
         , Just dc <- isDataConWrapId_maybe v -> do
-            let (tyArgs, rest) = span isTypeArg args
+            let (tyArgs, rest) = splitAt (length (dataConUserTyVars dc)) args
             ts <- mapM typeArg tyArgs
             wrapperApp env dc ts rest
     (f, args) -> do
         f' <- trExpr env f
         go f' f args
   where
-    isTypeArg (Core.Type _) = True
-    isTypeArg _ = False
     typeArg (Core.Type t) = pure t
     typeArg _ = failM "expected a type argument"
     go acc _ [] = pure acc
@@ -604,8 +640,9 @@ trApp env expr = case Core.collectArgs expr of
         go acc' (Core.App core a) rest
 
 {- | Translate an application of a constructor worker: the parameter types
-and the existential types, then the arguments of the telescope in its
-order (a coercion at an equation slot, a value at a field slot).
+and any leading existential types, then the arguments of the telescope in
+its order (a type at an interleaved existential slot, a coercion at an
+equation slot, a value at a field slot).
 -}
 workerApp :: [Bnd] -> DataCon -> [R.Type] -> [Core.CoreExpr] -> M Expr
 workerApp env dc tyArgs args = do
@@ -613,43 +650,53 @@ workerApp env dc tyArgs args = do
     unless (length tyArgs == length univ + length exs) $
         failM ("constructor without all type arguments: " ++ pp dc)
     slots <- trSlots dc
-    (kos, es) <- takeSlotArgs dc env slots [] args
+    (xsTele, kos, es) <- takeSlotArgs dc env slots (length exs) [] args
     unless (retainedTele dc || length kos == length [() | SEq _ <- slots]) $
         failM ("constructor without all equation coercions: " ++ pp dc)
-    trConApp env dc tyArgs kos es
+    trConApp env dc tyArgs xsTele kos es
 
 {- | Consume the arguments of a constructor application in telescope
-order. The first list argument holds the coercions that the caller
-supplies from the signature (the result equations of a wrapper); they
-fill the last equation slots. Consumption stops at the first field with
-no argument left, for a partial application.
+order. The integer argument is the number of leading existential slots
+already supplied in @tyArgs@. The coercion list holds the coercions that
+the caller supplies from the signature (the result equations of a
+wrapper); they fill the last equation slots. Consumption stops when no
+arguments remain, for a partial application.
 -}
-takeSlotArgs :: DataCon -> [Bnd] -> [Slot] -> [Co] -> [Core.CoreExpr] -> M ([Co], [Expr])
-takeSlotArgs dc env slots synth = go 0 slots
+takeSlotArgs :: DataCon -> [Bnd] -> [Slot] -> Int -> [Co] -> [Core.CoreExpr] -> M ([Ty], [Co], [Expr])
+takeSlotArgs dc env slots nLeadEx synth = go 0 0 slots
   where
     totalEq = length [() | SEq _ <- slots]
     synthFrom = totalEq - length synth
-    go _ [] [] = pure ([], [])
-    go _ [] _ = failM ("constructor with too many arguments: " ++ pp dc)
-    go i (SEx _ : ss) as = go i ss as
-    go i (SEq _ : ss) as
-        | i >= synthFrom = do
-            (kos, es) <- go (i + 1) ss as
-            pure (synth !! (i - synthFrom) : kos, es)
+    go _ _ [] [] = pure ([], [], [])
+    go _ _ [] _ = failM ("constructor with too many arguments: " ++ pp dc)
+    go ix ie (SEx _ : ss) as
+        | ix < nLeadEx = go (ix + 1) ie ss as
+        | otherwise = case as of
+            Core.Type t : as' -> do
+                x <- trTy env t
+                (xs, kos, es) <- go (ix + 1) ie ss as'
+                pure (x : xs, kos, es)
+            [] -> pure ([], [], [])
+            _ -> failM ("expected a type argument in constructor telescope: " ++ pp dc)
+    go ix ie (SEq _ : ss) as
+        | ie >= synthFrom = do
+            (xs, kos, es) <- go ix (ie + 1) ss as
+            pure (xs, synth !! (ie - synthFrom) : kos, es)
         | otherwise = case as of
             Core.Coercion co : as' -> do
                 ko <- trCo env co
-                (kos, es) <- go (i + 1) ss as'
-                pure (ko : kos, es)
-            _ -> pure ([], [])
-    go i (_ : ss) as = case as of
-        [] -> pure ([], [])
-        Core.Type _ : _ -> pure ([], [])
-        Core.Coercion _ : _ -> pure ([], [])
+                (xs, kos, es) <- go ix (ie + 1) ss as'
+                pure (xs, ko : kos, es)
+            [] -> pure ([], [], [])
+            _ -> failM ("expected a coercion argument in constructor telescope: " ++ pp dc)
+    go ix ie (_ : ss) as = case as of
+        [] -> pure ([], [], [])
+        Core.Type _ : _ -> failM ("unexpected type argument in constructor telescope: " ++ pp dc)
+        Core.Coercion _ : _ -> failM ("unexpected coercion argument in constructor telescope: " ++ pp dc)
         a : as' -> do
             e <- trExpr env a
-            (kos, es) <- go i ss as'
-            pure (kos, e : es)
+            (xs, kos, es) <- go ix ie ss as'
+            pure (xs, kos, e : es)
 
 {- | Translate an application of a constructor wrapper (@$WVCons@). It takes
 the type variables of the source signature. The worker gets the parameter
@@ -668,10 +715,10 @@ wrapperApp env dc tyArgs args = do
         workerTys = map param univ ++ map (TySubst.substTy subst . R.TyVarTy) exs
     eqKos <- mapM (fmap CoRefl . trTy env . TySubst.substTy subst . eqSpecType) eqSpec
     slots <- trSlots dc
-    (kos, es) <- takeSlotArgs dc env slots eqKos args
+    (xsTele, kos, es) <- takeSlotArgs dc env slots (length exs) eqKos args
     unless (retainedTele dc || length kos == length [() | SEq _ <- slots]) $
         failM ("constructor wrapper without all arguments: " ++ pp dc)
-    trConApp env dc workerTys kos es
+    trConApp env dc workerTys xsTele kos es
 
 {- | Translate a constructor application, with the parameter types and the
 existential types. A partial application of an ordinary constructor
@@ -683,9 +730,9 @@ mention the retained fields, so it has no flat field types in general.
 A partial application as a binding still needs the dictionary form of
 its equation arguments, which is outside the subset.
 -}
-trConApp :: [Bnd] -> DataCon -> [R.Type] -> [Co] -> [Expr] -> M Expr
-trConApp env dc tyArgs kos es
-    | retainedTele dc = trConAppTele env dc tyArgs kos es
+trConApp :: [Bnd] -> DataCon -> [R.Type] -> [Ty] -> [Co] -> [Expr] -> M Expr
+trConApp env dc tyArgs xsTele kos es
+    | retainedTele dc = trConAppTele env dc tyArgs xsTele kos es
     | otherwise = do
         let tc = dataConTyCon dc
             nParams = length (dataConUnivTyVars dc)
@@ -718,25 +765,27 @@ trConApp env dc tyArgs kos es
 partial: the construction at the given arguments, under a lambda for
 each remaining slot. The types of the lambdas are the telescope types
 at the given arguments ('galtTy' at the environment so far), and the
-missing coercions and fields of the construction are the variables of
-those lambdas.
+missing types, coercions and fields of the construction are the
+variables of those lambdas.
 -}
-trConAppTele :: [Bnd] -> DataCon -> [R.Type] -> [Co] -> [Expr] -> M Expr
-trConAppTele env dc tyArgs kos es = do
+trConAppTele :: [Bnd] -> DataCon -> [R.Type] -> [Ty] -> [Co] -> [Expr] -> M Expr
+trConAppTele env dc tyArgs xsTele kos es = do
     let tc = dataConTyCon dc
         nParams = length (dataConUnivTyVars dc)
     supportedTyCon tc
     d <- tyConIndex tc
     slots <- trSlots dc
     tys <- mapM (trTy env) tyArgs
-    let (ts, xs) = splitAt nParams tys
-        (pfx, remSlots) = splitSlots slots (length kos) (length es)
+    let (ts, xsLead) = splitAt nParams tys
+        xs = xsLead ++ xsTele
+        (pfx, remSlots) = splitSlots slots (length xs) (length kos) (length es)
         m = length remSlots
         shifted :: (Int -> a -> a) -> a -> a
         shifted f x = iterate (f 0) x !! m
         fullEnv = envTysFrom ts pfx xs es
         gty = galtTy remSlots fullEnv (TCon (nat d) ts)
         posOf i = nat (m - 1 - i)
+        fillXs = [TVar (posOf i) | (i, SEx _) <- zip [0 ..] remSlots]
         fillKos = [CoVar (posOf i) | (i, SEq _) <- zip [0 ..] remSlots]
         fillEs = [EVar (posOf i) | (i, s) <- zip [0 ..] remSlots, isField s]
         isField (SField _) = True
@@ -748,28 +797,34 @@ trConAppTele env dc tyArgs kos es = do
                 (nat (dataConTag dc - 1))
                 (map (shifted (shiftTy . nat)) ts)
                 (slotOrder slots)
-                (map (shifted (shiftTy . nat)) xs)
+                (map (shifted (shiftTy . nat)) xs ++ fillXs)
                 (map (shifted (shiftCo . nat)) kos ++ fillKos)
                 (map (shifted (shiftE . nat)) es ++ fillEs)
     teleLams dc remSlots gty con
 
--- | The prefix of a telescope consumed by the given coercions and fields.
-splitSlots :: [Slot] -> Int -> Int -> ([Slot], [Slot])
-splitSlots [] _ _ = ([], [])
-splitSlots (s@(SEx _) : ss) nk ne = let (a, b) = splitSlots ss nk ne in (s : a, b)
-splitSlots slots@(s@(SEq _) : ss) nk ne
-    | nk > 0 = let (a, b) = splitSlots ss (nk - 1) ne in (s : a, b)
+-- | The prefix of a telescope consumed by the given types, coercions and fields.
+splitSlots :: [Slot] -> Int -> Int -> Int -> ([Slot], [Slot])
+splitSlots [] _ _ _ = ([], [])
+splitSlots slots@(s@(SEx _) : ss) nx nk ne
+    | nx > 0 = let (a, b) = splitSlots ss (nx - 1) nk ne in (s : a, b)
     | otherwise = ([], slots)
-splitSlots slots@(s : ss) nk ne
-    | ne > 0 = let (a, b) = splitSlots ss nk (ne - 1) in (s : a, b)
+splitSlots slots@(s@(SEq _) : ss) nx nk ne
+    | nk > 0 = let (a, b) = splitSlots ss nx (nk - 1) ne in (s : a, b)
+    | otherwise = ([], slots)
+splitSlots slots@(s : ss) nx nk ne
+    | ne > 0 = let (a, b) = splitSlots ss nx nk (ne - 1) in (s : a, b)
     | otherwise = ([], slots)
 
--- | Lambdas over the remaining slots of a partial retained application.
+{- | Lambdas over the remaining slots of a partial retained application.
+'TArr' does not bind a variable in 'Ty', while 'ELam' binds index 0 in
+'Expr', so an 'SField' slot shifts the remaining type @b@ under the
+binder.
+-}
 teleLams :: DataCon -> [Slot] -> Ty -> Expr -> M Expr
 teleLams _ [] _ e = pure e
 teleLams dc (SEx _ : ss) (TAll kd b) e = ETLam kd <$> teleLams dc ss b e
 teleLams dc (SEq _ : ss) (TCoArr t1 t2 b) e = ECoLam t1 t2 <$> teleLams dc ss b e
-teleLams dc (SField _ : ss) (TArr a b) e = ELam a <$> teleLams dc ss b e
+teleLams dc (SField _ : ss) (TArr a b) e = ELam a <$> teleLams dc ss (shiftTy 0 b) e
 teleLams dc (SRField _ : ss) (TPi a b) e = ELamR a <$> teleLams dc ss b e
 teleLams dc _ _ _ = failM ("importer bug: a partial application does not match its telescope: " ++ pp dc)
 
@@ -839,13 +894,14 @@ altLams _ dc _ _ _ = failM ("alternative binders do not match their constructor:
 
 {- | The expansion of a @DEFAULT@ alternative: binders that follow the
 slots of the constructor and the type @ty@ of the alternative
-('galtTy').
+('galtTy'). An 'SField' slot shifts @b@ under 'ELam', because 'TArr'
+does not bind a variable in 'Ty'.
 -}
 defaultAlt :: [Bnd] -> DataCon -> [Slot] -> Ty -> ([Bnd] -> M Expr) -> M Expr
 defaultAlt env _ [] _ k = k env
 defaultAlt env dc (SEx _ : slots) (TAll kd b) k = ETLam kd <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt env dc (SEq _ : slots) (TCoArr t1 t2 b) k = ECoLam t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
-defaultAlt env dc (SField _ : slots) (TArr a b) k = ELam a <$> defaultAlt (BAnon : env) dc slots b k
+defaultAlt env dc (SField _ : slots) (TArr a b) k = ELam a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
 defaultAlt env dc (SRField _ : slots) (TPi a b) k = ELamR a <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt _ dc _ _ _ = failM ("importer bug: an alternative type does not match its constructor: " ++ pp dc)
 
@@ -853,7 +909,8 @@ defaultAlt _ dc _ _ _ = failM ("importer bug: an alternative type does not match
 equation whose sides contain promoted constructors with different
 indices at the same position, then 'EAbsurd' at the coercion variable of
 that equation (by decomposition, 'CoNth'). The remaining type of the
-alternative is the type of the 'EAbsurd'.
+alternative is the type of the 'EAbsurd'. An 'SField' slot shifts @b@
+under 'ELam', because 'TArr' does not bind a variable in 'Ty'.
 -}
 absurdAlt :: DataCon -> [Slot] -> Ty -> M Expr
 absurdAlt dc slots ty = go slots ty
@@ -862,7 +919,7 @@ absurdAlt dc slots ty = go slots ty
     go (SEq _ : ss) (TCoArr t1 t2 b) = case apartCo t1 t2 of
         Just f -> pure (ECoLam t1 t2 (EAbsurd b (f (CoVar (nat 0)))))
         Nothing -> ECoLam t1 t2 <$> go ss b
-    go (SField _ : ss) (TArr a b) = ELam a <$> go ss b
+    go (SField _ : ss) (TArr a b) = ELam a <$> go ss (shiftTy 0 b)
     go (SRField _ : ss) (TPi a b) = ELamR a <$> go ss b
     go [] _ = failM ("omitted alternative without a contradictory equation: " ++ pp dc)
     go _ _ = failM "importer bug: an alternative type does not match its constructor"

@@ -63,3 +63,36 @@ isZero2 MkZero2 = True
 
 anyLt :: Cmp n -> Bool
 anyLt _ = True
+
+{- | An existential binder after a retained field (flip 7 C1.2: a type
+variable in @dcTeleBndrs@).
+-}
+data IxR where
+    MkIxR :: foreach (n :: Nat) -> forall (i :: Nat). Tag n -> Tag i -> IxR
+
+mkIxR :: IxR
+mkIxR = MkIxR Z @Z (MkTag True) (MkTag False)
+
+unIxR :: IxR -> Bool
+unIxR (MkIxR _ (MkTag b) _) = b
+
+ixB :: Bool
+ixB = unIxR mkIxR
+
+{- | An ordinary field before a retained field and an equation: exercises
+shifting under 'ELam' in @DEFAULT@ and omitted alternatives.
+-}
+data BeforeR (n :: Nat) where
+    MkBR :: Bool -> foreach (z :: Nat) -> (n ~ S z) => Tag z -> BeforeR n
+    MkBRZ :: BeforeR Z
+    MkBRZ2 :: BeforeR Z
+
+anyBR :: forall (n :: Nat). BeforeR n -> Tag n -> Tag n
+anyBR x t = case x of
+    MkBRZ -> t
+    _ -> t
+
+onlyBRZ :: forall (n :: Nat). BeforeR Z -> Tag n -> Tag n
+onlyBRZ x t = case x of
+    MkBRZ -> t
+    MkBRZ2 -> t

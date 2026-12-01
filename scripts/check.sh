@@ -58,10 +58,13 @@ deplazy=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepLazy.hs" 0) 
 }
 echo "$deplazy"
 if grep -q "^OK   useF " <<<"$deplazy" &&
-  grep -q "^10 checked, 0 failed, 0 outside the subset" <<<"$deplazy"; then
+  grep -q "^OK   congF " <<<"$deplazy" &&
+  grep -q "^OK   congF2 " <<<"$deplazy" &&
+  grep -q "^OK   congF2b " <<<"$deplazy" &&
+  grep -q "^13 checked, 0 failed, 0 outside the subset" <<<"$deplazy"; then
   echo "PASS DepLazy.hs"
 else
-  echo "FAIL DepLazy.hs: expected 10 bindings in the subset at -O0, including useF"
+  echo "FAIL DepLazy.hs: expected 13 bindings in the subset at -O0, including useF and congF*"
   exit 1
 fi
 depvec=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepVec.hs" 0 1) || {
@@ -97,12 +100,16 @@ deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) 
 echo "$deptele"
 depteleomit=$("$ROOT/_build/dhcore-import-dep" "$("${DHCORE_GHC:-ghc}" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepTele.hs" omit)
 if grep -q "^SKIP isZero2 .*free or imported variable: patError" <<<"$deptele" &&
-  grep -q "^11 checked, 0 failed, 1 outside the subset" <<<"$deptele" &&
+  grep -q "^SKIP onlyBRZ .*free or imported variable: patError" <<<"$deptele" &&
+  grep -q "^OK   anyBR " <<<"$deptele" &&
+  grep -q "^OK   mkIxR " <<<"$deptele" &&
+  grep -q "^17 checked, 0 failed, 2 outside the subset" <<<"$deptele" &&
   grep -q "^OK   isZero2" <<<"$depteleomit" &&
-  grep -q "^12 checked, 0 failed, 0 outside the subset" <<<"$depteleomit"; then
+  grep -q "^OK   onlyBRZ" <<<"$depteleomit" &&
+  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depteleomit"; then
   echo "PASS DepTele.hs"
 else
-  echo "FAIL DepTele.hs: expected 11 bindings in the subset at -O0, and 12 in the omit mode"
+  echo "FAIL DepTele.hs: expected 17 bindings in the subset at -O0, and 19 in the omit mode"
   exit 1
 fi
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="

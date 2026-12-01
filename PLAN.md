@@ -739,18 +739,24 @@ telescope order. Both follow the tags of the construction.
 **Status: done.** `ExistsTy` and matchability flags are strict extensions
 (below).
 
-* `TermAppTy`: an opaque call of a retained function variable in a type.
-  `TPi` and `ELamR` bind a term of any type of kind `Type` (`KPi` and
-  `TyLamR` kind the domain at `KType`; there is no `IdxDecl` premise).
-  A use of that term as an index still needs an index datatype (`KTm`,
-  `KVarR`). A call with a variable head is `TTm` of the call. `CoCall`
-  and the `Agree` case for two index forms cover it. There is no new
-  judgment and no evaluation. `useF` in `importer/examples/DepLazy.hs`
-  is the acceptance case. The negative control is a retained variable of
-  function type used directly as an index: the checker rejects it.
-* Retained constructor fields (dependent records such as `Sigma`).
-  Status: done (telescope checkpoint 2 in the kernel, `DepTele.hs`
-  through the importer).
+* `TermAppTy` and `TermAppCo`: an opaque call of a retained function
+  variable in a type, and argument congruence through it. `TPi` and
+  `ELamR` bind a term of any type of kind `Type` (`KPi` and `TyLamR`
+  kind the domain at `KType`; there is no `IdxDecl` premise). A use of
+  that term as an index still needs an index datatype (`KTm`, `KVarR`).
+  A call with a variable head is `TTm` of the call; `TermAppCo` and
+  curried `AppCo` over `TermAppCo` or reflexive `TermAppTy` translate to
+  `CoCall`, and the `Agree` case for two index forms covers it. There is
+  no new judgment and no evaluation. `useF`, `congF`, `congF2` and
+  `congF2b` in `importer/examples/DepLazy.hs` are the acceptance cases.
+  The negative controls reject a retained function variable (`TVar`)
+  used directly as an index and a function-typed `TTm` application.
+* Retained constructor fields (dependent records such as `Sigma`) and
+  existentials in a retained telescope (flip 7 C1.2: `TyVar` entries in
+  `dcTeleBndrs`). Status: done (telescope checkpoint 2 in the kernel;
+  `DepTele.hs` through the importer, including `IxR` and constructors
+  with an ordinary field before a retained field in `DEFAULT` and
+  omitted alternatives).
 * `DepFunTy` visibility casts and `DepFunCo`. A visibility-only
   `DepFunCo` is `CoRefl` in the importer. A `DepFunCo` that changes the
   type under its binder is a representational coercion. It waits for
