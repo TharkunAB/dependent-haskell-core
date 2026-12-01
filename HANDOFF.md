@@ -1,12 +1,13 @@
-# Handoff (2026-11-30)
+# Handoff (2026-12-01)
 
 ## State
 
-The branch `main` builds, and `scripts/check.sh` is green on the current
-compiler of the fork (`e2901780fa`, `_build/current`; the previous flip,
-`731be1e30c`, was green too). The last green results are:
+This tree builds, and `scripts/check.sh` is green on the current compiler
+of the fork (`e2901780fa`, `_build/current`; the previous flip,
+`731be1e30c`, was green on the parent commit too). The last green results
+are:
 
-- 89/89 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
+- 91/91 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint`;
 - the compile-time checks;
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
 - the dependent importer on `DepTag.hs`, `DepLazy.hs`, `DepVec.hs`, `DepPlus.hs`, `DepTele.hs` and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
@@ -23,7 +24,7 @@ compiler of the fork (`e2901780fa`, `_build/current`; the previous flip,
   - A cast of a constructor moves into its fields (`SPush`, S_KPush).
   - Type safety rests on the consistency of closed coercions, as in the thesis (section 5.10): coercion erasure (`DHCore.Dep.Erase`), the parallel rewrite relation and its confluence (`DHCore.Dep.Par`), completeness (`DHCore.Dep.Complete`, Lemma C.62), and an invariant for function and datatype types (`DHCore.Dep.Agree`). NOTES.md records the two changes from the thesis.
   - It has weakening, substitution, preservation, progress, a typed evaluator, a sound checker, and the importer (`importer/DepMain.hs`).
-  - The acceptance case `tagDouble`, and `useInType`, `callComputed` and `fieldTag`, are in the subset (`importer/examples/DepLazy.hs`).
+  - The acceptance cases `tagDouble`, `useInType`, `callComputed`, `fieldTag` and `useF` are in the subset (`importer/examples/DepLazy.hs`). `useF` is a retained function of type `Nat -> Nat`.
 - **Interleaved constructor telescopes, checkpoint 1** (`1de813a`): a constructor is a telescope (`List Slot`: `SEx`/`SEq`/`SField`) in source order, and `ECon` carries its tags (`ord`, tied to the telescope by `slotOrder` in `TyCon`) so the step and erasure apply arguments in telescope order without the signature. One `SlotsOk` judgment checks a construction in telescope order; preservation keeps the syntactic push (`substParamsAppend` moves a slot type from the arguments before the slot to the full arguments of `CField`). Tests: a box whose equation sits after its first field, and a constructor whose existential binder sits after its first field. NOTES.md, "Constructor arguments carry their telescope order (tags)", gives the map to Pico's argument vector.
 - **Interleaved constructor telescopes, checkpoint 2:** a retained field slot (`SRField (TCon d [])`) has a position, so later slot types mention the field value by its form (`envTys`/`envTysFrom` in `DHCore.Dep.Sig`); the alternative binds it with `TPi`. `CoField` carries the full coercions and fields of its construction, and `CField` carries their `SlotsOk` derivation, so the form of a retained field in the consistency proof comes from its typing (`reflectIdx` in `DHCore.Dep.Agree`; the untyped `formOfReflect` is gone). Preservation restates `pushSlotsOk` over an abstract telescope context with `KArgs` at `entryKinds`. Tests: an equation over the promoted successor of a retained field (`MkLt`), matched and pushed through a cast; a match on `MkIx` and its push; negative tag controls.
 - **Slice 3, checkpoint 3:** congruence into calls. The consistency proof follows the thesis (section 5.10): coercion erasure, the parallel rewrite relation and its confluence by the complete development, and completeness; `Agree` gives equal function types for the cast of a lambda. The coercion `CoCall f cos` (application congruence with a reflexive function) is the translation of `TyConAppCo` on `T:f`. `append`, and `both` and `nest` (two arguments, a nested call), are in the subset; `DepPlus.hs` has 15 bindings at -O0 and 13 at -O1.
@@ -42,25 +43,21 @@ compiler of the fork (`e2901780fa`, `_build/current`; the previous flip,
 
 ## Next, in the order of PLAN.md
 
-Telescope checkpoint 2 is done (89/89 tests, full `check.sh` green,
-pushed at `8663c63`), and slice 4 has five importer steps on top of it
-(each green and pushed): the importer reads a retained constructor's
-telescope in source order (`trSlots`), a dependent record (`Sigma`)
-checks, a visibility-only `DepFunCo` becomes `CoRefl`, missing and
-DEFAULT alternatives of an interleaved constructor expand, and
-applications go through the telescope (`trConAppTele`). One compiler
-finding is closed by flip 7 as a checked API (FINDINGS.md, 20:36 and
-22:03 entries). Open limits: existentials in a retained telescope, a
-partial retained application as a binding (dictionary-form equation
-arguments), and the slice-4 forms that need a kernel decision.
+Slice 4 is done. `TPi` and `ELamR` bind a term of any type of kind
+`Type`. A use of that term as an index still needs an index datatype.
+`useF` in `importer/examples/DepLazy.hs` is the acceptance case.
+`ExistsTy` and matchability flags are strict extensions (PLAN.md).
+Open limits from earlier importer steps stay: existentials in a
+retained telescope, and a partial retained application as a binding
+(dictionary-form equation arguments).
 
-**Slice 5 is next, and its first move is a design question.** PLAN.md
-("Slice 5") has checkpoints and the open decision (how the role of a
-coercion is tracked); FINDINGS.md has the open QUESTIONs. Do not
-change a typing rule for slice 5, or for the open slice-4 forms
-(`TermAppTy` with a variable head, `ExistsTy`, matchability), until
-the coordinator answers. The optional switch to scope-indexed syntax
-is described at the end of PLAN.md.
+**Slice 5 is next.** The role of a coercion is a second judgment.
+`CoHas` stays nominal. NOTES.md, "Representational coercions are a
+second judgment", records the decision and the thesis citations.
+Checkpoint 1 is newtype declarations and their well-formedness. No
+coercion form uses them yet. The optional switch to scope-indexed
+syntax is described at the end of PLAN.md. Plan it after slice 5.
+The prerequisites in that section are met on the current compiler.
 
 ## How to run
 

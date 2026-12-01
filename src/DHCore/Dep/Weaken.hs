@@ -92,15 +92,8 @@ kindWk _ _ g (TVar _) ins (KVarR l idx) = KVarR (lookupWk g ins l) idx
 kindWk _ _ g (TVar _) ins (KVarO l idx) = KVarO (lookupWk g ins l) idx
 kindWk sig c g (TArr a b) ins (KArr ka kb) = KArr (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
 kindWk sig c g (TAll k b) ins (KAll wk kb) = KAll wk (kindWk sig (Succ c) (EType k : g) b (InsS ins) kb)
-kindWk sig c g (TPi (TCon d []) b) ins (KPi idx kb) = KPi idx (kindWk sig (Succ c) (ERet (TCon d []) : g) b (InsS ins) kb)
-kindWk _ _ _ (TPi (TCon _ (_ : _)) _) _ k = case k of {}
-kindWk _ _ _ (TPi (TVar _) _) _ k = case k of {}
-kindWk _ _ _ (TPi (TArr _ _) _) _ k = case k of {}
-kindWk _ _ _ (TPi (TAll _ _) _) _ k = case k of {}
-kindWk _ _ _ (TPi (TPi _ _) _) _ k = case k of {}
-kindWk _ _ _ (TPi (TCoArr _ _ _) _) _ k = case k of {}
-kindWk _ _ _ (TPi (TPro _ _ _) _) _ k = case k of {}
-kindWk _ _ _ (TPi (TTm _) _) _ k = case k of {}
+kindWk sig c g (TPi a b) ins (KPi ka kb) =
+    KPi (kindWk sig c g a ins ka) (kindWk sig (Succ c) (ERet a : g) b (InsS ins) kb)
 kindWk sig c g (TCoArr t1 t2 b) ins (KCoArr k1 k2 kb) =
     KCoArr (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
 kindWk sig c g (TCon _ ts) ins (KCon l ka) = KCon l (kargsWk sig c g ts ins ka)
@@ -192,16 +185,8 @@ tyWk sig c g (ELam a body) ins (TyLam ka db fr) = case typeOfD sig (ETerm a : g)
                 (kindWk sig c g a ins ka)
                 (tyWk sig (Succ c) (ETerm a : g) body (InsS ins) db)
                 (freshShiftTy (Succ c) fr)
-tyWk sig c g (ELamR (TCon d []) body) ins (TyLamR idx db) =
-    TyLamR idx (tyWk sig (Succ c) (ERet (TCon d []) : g) body (InsS ins) db)
-tyWk _ _ _ (ELamR (TCon _ (_ : _)) _) _ der = case der of {}
-tyWk _ _ _ (ELamR (TVar _) _) _ der = case der of {}
-tyWk _ _ _ (ELamR (TArr _ _) _) _ der = case der of {}
-tyWk _ _ _ (ELamR (TAll _ _) _) _ der = case der of {}
-tyWk _ _ _ (ELamR (TPi _ _) _) _ der = case der of {}
-tyWk _ _ _ (ELamR (TCoArr _ _ _) _) _ der = case der of {}
-tyWk _ _ _ (ELamR (TPro _ _ _) _) _ der = case der of {}
-tyWk _ _ _ (ELamR (TTm _) _) _ der = case der of {}
+tyWk sig c g (ELamR a body) ins (TyLamR ka db) =
+    TyLamR (kindWk sig c g a ins ka) (tyWk sig (Succ c) (ERet a : g) body (InsS ins) db)
 tyWk sig c g (EApp f e) ins (TyApp df de) = TyApp (tyWk sig c g f ins df) (tyWk sig c g e ins de)
 tyWk sig c g (EApp f e) ins (TyAppR df re) = case piBody (typeOfD sig g f df) of
     IsTy b -> case shiftInstTy Zero c LeZero (termRepl e) b of

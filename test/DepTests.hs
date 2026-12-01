@@ -139,6 +139,16 @@ tagDoubleE = ELamR natTy (EApp tagE (EApp doubleE (EVar n0)))
 idE :: Expr
 idE = ELam natTy (EVar n0)
 
+-- | @Nat -> Nat@.
+funTy :: Ty
+funTy = TArr natTy natTy
+
+{- | @useF :: foreach (f :: Nat -> Nat) -> Tag (f Z)@, @useF f = tag (f Z)@.
+The binder has a function type. The call @f Z@ is the index.
+-}
+useFE :: Expr
+useFE = ELamR funTy (EApp tagE (EApp (EVar n0) zeroE))
+
 -- | The field of a @Tag@: @case t of MkTag b -> b@.
 fieldE :: Expr -> Expr
 fieldE t = ECase t boolTy [ELam boolTy (EVar n0)]
@@ -254,6 +264,11 @@ tyTests =
     , TyTest "double" doubleE (Just (TArr natTy natTy))
     , TyTest "tagDouble" tagDoubleE (Just (TPi natTy (tagTy (TTm (EApp doubleE (EVar n0))))))
     , TyTest "tag (id Z)" (EApp tagE (EApp idE zeroE)) (Just (tagTy (TTm (EApp idE zeroE))))
+    , TyTest "useF" useFE (Just (TPi funTy (tagTy (TTm (EApp (EVar n0) zeroE)))))
+    , TyTest
+        "reject a retained function variable used directly as an index"
+        (ELamR funTy (mkTag (TTm (EVar n0)) trueE))
+        Nothing
     , TyTest "field of tagDouble (S Z)" (fieldE (EApp tagDoubleE (succE zeroE))) (Just boolTy)
     , TyTest
         "reject an ordinary lambda whose body type mentions its binder"
@@ -272,9 +287,9 @@ tyTests =
         (ECoApp (ECoLam proZ (proS proZ) trueE) (CoRefl proZ))
         Nothing
     , TyTest
-        "reject a retained lambda at a non-index type"
-        (ELamR (TArr natTy natTy) trueE)
-        Nothing
+        "a retained lambda at a function type"
+        (ELamR funTy trueE)
+        (Just (TPi funTy boolTy))
     , TyTest
         "a retained match on an ordinary variable"
         (ELam natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) boolTy [ECoLam (TVar n0) proZ trueE, ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))

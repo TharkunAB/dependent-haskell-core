@@ -86,10 +86,13 @@ on each other, and a kinded type is canonical (Note [Type variables in
 expressions] in "DHCore.Dep.Syntax").
 
 The type form of an expression is 'reflect': a variable, a constructor tree,
-or 'TTm' of the expression. The argument of a dependent application is any
-expression of an index datatype, and the rule gives the body type with the
-argument ('instTm'). A retained match types its alternatives against an
-index and a coercion from that index to the form of its scrutinee.
+or 'TTm' of the expression. A retained function binds a term of any type
+of kind 'KType' ('KPi', 'TyLamR'). Only an expression used as an index
+needs an index datatype type ('KTm', 'KVarR', 'KVarO'). The argument of a
+dependent application has the domain type, and the rule gives the body
+type with the argument ('instTm'). A retained match types its alternatives
+against an index and a coercion from that index to the form of its
+scrutinee.
 
 The rules for an ordinary lambda and a @let@ remove the binder from the
 body type ('lowerTy'), so they check that the binder does not occur in it
@@ -255,7 +258,7 @@ data WfKind sig k where
     WfKIdx :: IdxDecl sig d -> WfKind sig (KIdx d)
 
 {- | Kinding. See Note [Expressions in types and their kinds]. The domain of
-a dependent function type is an index datatype.
+a dependent function type has kind 'KType'.
 -}
 type HasKind :: Sig -> List Entry -> Ty -> Kind -> Type
 data HasKind sig g t k where
@@ -265,7 +268,7 @@ data HasKind sig g t k where
     KVarO :: LookupEntry g x (ETerm (TCon d [])) -> IdxDecl sig d -> HasKind sig g (TVar x) (KIdx d)
     KArr :: HasKind sig g a KType -> HasKind sig g b KType -> HasKind sig g (TArr a b) KType
     KAll :: WfKind sig k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TAll k b) KType
-    KPi :: IdxDecl sig d -> HasKind sig (ERet (TCon d []) : g) b KType -> HasKind sig g (TPi (TCon d []) b) KType
+    KPi :: HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasKind sig g (TPi a b) KType
     KCoArr ::
         HasKind sig g t1 (KIdx d) ->
         HasKind sig g t2 (KIdx d) ->
@@ -405,9 +408,9 @@ data HasType sig g e a where
         HasType sig (ETerm a : g) e b ->
         FreshTy Zero b ->
         HasType sig g (ELam a e) (TArr a (lowerTy b))
-    TyLamR :: IdxDecl sig d -> HasType sig (ERet (TCon d []) : g) e b -> HasType sig g (ELamR (TCon d []) e) (TPi (TCon d []) b)
+    TyLamR :: HasKind sig g a KType -> HasType sig (ERet a : g) e b -> HasType sig g (ELamR a e) (TPi a b)
     TyApp :: HasType sig g f (TArr a b) -> HasType sig g e a -> HasType sig g (EApp f e) b
-    TyAppR :: HasType sig g f (TPi (TCon d []) b) -> HasType sig g e (TCon d []) -> HasType sig g (EApp f e) (instTm b e)
+    TyAppR :: HasType sig g f (TPi a b) -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
     TyTLam :: WfKind sig k -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll k b)
     TyTApp :: HasType sig g e (TAll k b) -> HasKind sig g t k -> HasType sig g (ETApp e t) (instTy b t)
     TyCoLam ::

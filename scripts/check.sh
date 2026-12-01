@@ -57,10 +57,11 @@ deplazy=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepLazy.hs" 0) 
   exit 1
 }
 echo "$deplazy"
-if grep -q "^9 checked, 0 failed, 0 outside the subset" <<<"$deplazy"; then
+if grep -q "^OK   useF " <<<"$deplazy" &&
+  grep -q "^10 checked, 0 failed, 0 outside the subset" <<<"$deplazy"; then
   echo "PASS DepLazy.hs"
 else
-  echo "FAIL DepLazy.hs: expected 9 bindings in the subset at -O0"
+  echo "FAIL DepLazy.hs: expected 10 bindings in the subset at -O0, including useF"
   exit 1
 fi
 depvec=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepVec.hs" 0 1) || {

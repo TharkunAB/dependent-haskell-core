@@ -46,6 +46,10 @@ fieldTag :: Maybe Nat -> Bool
 fieldTag Nothing = True
 fieldTag (Just k) = untag @k (tag k)
 
+-- | A retained function variable, applied, in a type.
+useF :: foreach (f :: Nat -> Nat) -> Tag (f Z)
+useF f = tag (f Z)
+
 -- | A closed value, for the evaluator.
 tagDoubleOne :: Bool
 tagDoubleOne = tagDouble (S Z)

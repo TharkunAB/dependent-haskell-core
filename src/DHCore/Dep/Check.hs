@@ -337,30 +337,18 @@ idxTyped (TTm _) _ = Nothing
 -- | The derivation of a function at a function type.
 data AppHead (sig :: Sig) (g :: List Entry) (f :: Expr) where
     HeadArr :: foreach (a :: Ty) (b :: Ty) -> HasType sig g f (TArr a b) -> AppHead sig g f
-    HeadPi :: foreach (d :: Nat) (b :: Ty) -> HasType sig g f (TPi (TCon d []) b) -> AppHead sig g f
+    HeadPi :: foreach (a :: Ty) (b :: Ty) -> HasType sig g f (TPi a b) -> AppHead sig g f
 
 -- | See 'AppHead'.
 appHead :: foreach (t :: Ty) -> HasType sig g f t -> Maybe (AppHead sig g f)
 appHead (TArr a b) df = Just (HeadArr a b df)
-appHead (TPi a b) df = piHead a b df
+appHead (TPi a b) df = Just (HeadPi a b df)
 appHead (TVar _) _ = Nothing
 appHead (TAll _ _) _ = Nothing
 appHead (TCoArr _ _ _) _ = Nothing
 appHead (TCon _ _) _ = Nothing
 appHead (TPro _ _ _) _ = Nothing
 appHead (TTm _) _ = Nothing
-
--- | See 'AppHead'.
-piHead :: foreach (a :: Ty) (b :: Ty) -> HasType sig g f (TPi a b) -> Maybe (AppHead sig g f)
-piHead (TCon d []) b df = Just (HeadPi d b df)
-piHead (TCon _ (_ : _)) _ _ = Nothing
-piHead (TVar _) _ _ = Nothing
-piHead (TArr _ _) _ _ = Nothing
-piHead (TAll _ _) _ _ = Nothing
-piHead (TPi _ _) _ _ = Nothing
-piHead (TCoArr _ _ _) _ _ = Nothing
-piHead (TPro _ _ _) _ _ = Nothing
-piHead (TTm _) _ _ = Nothing
 
 -- | The derivation of an expression at a universal type.
 data AllHead (sig :: Sig) (g :: List Entry) (e :: Expr) where
@@ -499,25 +487,17 @@ fieldsOfCheck (SEx _ : _) = Nothing
 fieldsOfCheck (SEq _ : _) = Nothing
 fieldsOfCheck (SRField _ : _) = Nothing
 
--- | The kind of a dependent function type.
+-- | The kind of a dependent function type. The domain has kind 'KType'.
 piKind ::
     foreach (sig :: Sig) ->
     Flags sig ->
     foreach (g :: List Entry) (a :: Ty) (b :: Ty) ->
     Maybe (HasKind sig g (TPi a b) KType)
-piKind sig fls g (TCon d []) b = case idxDecl fls d of
-    Just idx -> case checkKind sig fls (ERet (TCon d []) : g) b KType of
-        Just kb -> Just (KPi idx kb)
+piKind sig fls g a b = case checkKind sig fls g a KType of
+    Just ka -> case checkKind sig fls (ERet a : g) b KType of
+        Just kb -> Just (KPi ka kb)
         Nothing -> Nothing
     Nothing -> Nothing
-piKind _ _ _ (TCon _ (_ : _)) _ = Nothing
-piKind _ _ _ (TVar _) _ = Nothing
-piKind _ _ _ (TArr _ _) _ = Nothing
-piKind _ _ _ (TAll _ _) _ = Nothing
-piKind _ _ _ (TPi _ _) _ = Nothing
-piKind _ _ _ (TCoArr _ _ _) _ = Nothing
-piKind _ _ _ (TPro _ _ _) _ = Nothing
-piKind _ _ _ (TTm _) _ = Nothing
 
 {- | Find the kind 'KType' of a type that is not a variable, a promoted
 constructor or an expression.
@@ -902,7 +882,7 @@ synth sig fls g (EApp f e) = case synth sig fls g f of
         Just (HeadArr a b df) -> case check sig fls g e a of
             Just de -> Just (Synth b (TyApp df de))
             Nothing -> Nothing
-        Just (HeadPi d b df) -> case check sig fls g e (TCon d []) of
+        Just (HeadPi a b df) -> case check sig fls g e a of
             Just de -> Just (Synth (instTm b e) (TyAppR df de))
             Nothing -> Nothing
         Nothing -> Nothing
@@ -1017,23 +997,13 @@ synth sig fls g (EAbsurd r co) = case coSynth sig fls g co of
     Nothing -> Nothing
 synth _ _ _ (ETy _) = Nothing
 
-{- | Synthesize the type of a retained lambda. Its binder has an index
-datatype type.
--}
+-- | Synthesize the type of a retained lambda. Its binder has kind 'KType'.
 lamR :: foreach (sig :: Sig) -> Flags sig -> foreach (g :: List Entry) (a :: Ty) (body :: Expr) -> Maybe (Synth sig g (ELamR a body))
-lamR sig fls g (TCon d []) body = case idxDecl fls d of
-    Just idx -> case synth sig fls (ERet (TCon d []) : g) body of
-        Just (Synth b db) -> Just (Synth (TPi (TCon d []) b) (TyLamR idx db))
+lamR sig fls g a body = case checkKind sig fls g a KType of
+    Just ka -> case synth sig fls (ERet a : g) body of
+        Just (Synth b db) -> Just (Synth (TPi a b) (TyLamR ka db))
         Nothing -> Nothing
     Nothing -> Nothing
-lamR _ _ _ (TCon _ (_ : _)) _ = Nothing
-lamR _ _ _ (TVar _) _ = Nothing
-lamR _ _ _ (TArr _ _) _ = Nothing
-lamR _ _ _ (TAll _ _) _ = Nothing
-lamR _ _ _ (TPi _ _) _ = Nothing
-lamR _ _ _ (TCoArr _ _ _) _ = Nothing
-lamR _ _ _ (TPro _ _ _) _ = Nothing
-lamR _ _ _ (TTm _) _ = Nothing
 
 -- | Check an expression against a type.
 check :: foreach (sig :: Sig) -> Flags sig -> foreach (g :: List Entry) (e :: Expr) (a :: Ty) -> Maybe (HasType sig g e a)

@@ -47,7 +47,7 @@ rxKind r (KVarO l idx) = case lookupRelax r l of
     RLSame l' -> KVarO l' idx
 rxKind r (KArr ka kb) = KArr (rxKind r ka) (rxKind r kb)
 rxKind r (KAll wk kb) = KAll wk (rxKind (RSame r) kb)
-rxKind r (KPi idx kb) = KPi idx (rxKind (RSame r) kb)
+rxKind r (KPi ka kb) = KPi (rxKind r ka) (rxKind (RSame r) kb)
 rxKind r (KCoArr k1 k2 kb) = KCoArr (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
 rxKind r (KCon ld kas) = KCon ld (rxKArgs r kas)
 rxKind r (KPro ld lc fo kfs) = KPro ld lc fo (rxKFields r kfs)
@@ -102,7 +102,7 @@ rxTy r (TyVarR l) = case lookupRelax r l of
 rxTy r (TyVarTR l) = case lookupRelax r l of
     RLSame l' -> TyVarTR l'
 rxTy r (TyLam ka de fr) = TyLam (rxKind r ka) (rxTy (RSame r) de) fr
-rxTy r (TyLamR idx de) = TyLamR idx (rxTy (RSame r) de)
+rxTy r (TyLamR ka de) = TyLamR (rxKind r ka) (rxTy (RSame r) de)
 rxTy r (TyApp df de) = TyApp (rxTy r df) (rxTy r de)
 rxTy r (TyAppR df de) = TyAppR (rxTy r df) (rxTy r de)
 rxTy r (TyTLam wk de) = TyTLam wk (rxTy (RSame r) de)

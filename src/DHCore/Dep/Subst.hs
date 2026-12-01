@@ -398,29 +398,21 @@ kindSubst sig c g g' k0 e0 (TAll k b) sub (KAll wk kb) = case shiftCohRepl Zero 
                 (under sig c g' sub)
                 kb
             )
-kindSubst sig c g g' k0 e0 (TPi (TCon d []) b) sub (KPi idx kb) = case shiftCohRepl Zero k0 e0 of
+kindSubst sig c g g' k0 e0 (TPi a b) sub (KPi ka kb) = case shiftCohRepl Zero k0 e0 of
     Refl ->
         KPi
-            idx
+            (kindSubst sig c g g' k0 e0 a sub ka)
             ( kindSubst
                 sig
                 (Succ c)
-                (ERet (TCon d []) : g)
-                (ERet (TCon d []) : g')
+                (ERet a : g)
+                (ERet (substTy c (cohRepl k0 e0) a) : g')
                 (shiftCo Zero k0)
                 (shiftE Zero e0)
                 b
                 (under sig c g' sub)
                 kb
             )
-kindSubst _ _ _ _ _ _ (TPi (TCon _ (_ : _)) _) _ k = case k of {}
-kindSubst _ _ _ _ _ _ (TPi (TVar _) _) _ k = case k of {}
-kindSubst _ _ _ _ _ _ (TPi (TArr _ _) _) _ k = case k of {}
-kindSubst _ _ _ _ _ _ (TPi (TAll _ _) _) _ k = case k of {}
-kindSubst _ _ _ _ _ _ (TPi (TPi _ _) _) _ k = case k of {}
-kindSubst _ _ _ _ _ _ (TPi (TCoArr _ _ _) _) _ k = case k of {}
-kindSubst _ _ _ _ _ _ (TPi (TPro _ _ _) _) _ k = case k of {}
-kindSubst _ _ _ _ _ _ (TPi (TTm _) _) _ k = case k of {}
 kindSubst sig c g g' k0 e0 (TCoArr t1 t2 b) sub (KCoArr k1 k2 kb) = case shiftCohRepl Zero k0 e0 of
     Refl ->
         KCoArr
@@ -543,29 +535,21 @@ tySubst sig c g g' k0 e0 (ELam a body) sub (TyLam ka db fr) = case typeOfD sig (
                         db
                     )
                     (freshSubstTy (Succ c) b LtZero (freshShiftedRepl (cohRepl k0 e0)) fr)
-tySubst sig c g g' k0 e0 (ELamR (TCon d []) body) sub (TyLamR idx db) = case shiftCohRepl Zero k0 e0 of
+tySubst sig c g g' k0 e0 (ELamR a body) sub (TyLamR ka db) = case shiftCohRepl Zero k0 e0 of
     Refl ->
         TyLamR
-            idx
+            (kindSubst sig c g g' k0 e0 a sub ka)
             ( tySubst
                 sig
                 (Succ c)
-                (ERet (TCon d []) : g)
-                (ERet (TCon d []) : g')
+                (ERet a : g)
+                (ERet (substTy c (cohRepl k0 e0) a) : g')
                 (shiftCo Zero k0)
                 (shiftE Zero e0)
                 body
                 (under sig c g' sub)
                 db
             )
-tySubst _ _ _ _ _ _ (ELamR (TCon _ (_ : _)) _) _ der = case der of {}
-tySubst _ _ _ _ _ _ (ELamR (TVar _) _) _ der = case der of {}
-tySubst _ _ _ _ _ _ (ELamR (TArr _ _) _) _ der = case der of {}
-tySubst _ _ _ _ _ _ (ELamR (TAll _ _) _) _ der = case der of {}
-tySubst _ _ _ _ _ _ (ELamR (TPi _ _) _) _ der = case der of {}
-tySubst _ _ _ _ _ _ (ELamR (TCoArr _ _ _) _) _ der = case der of {}
-tySubst _ _ _ _ _ _ (ELamR (TPro _ _ _) _) _ der = case der of {}
-tySubst _ _ _ _ _ _ (ELamR (TTm _) _) _ der = case der of {}
 tySubst sig c g g' k0 e0 (EApp f e) sub (TyApp df de) =
     TyApp (tySubst sig c g g' k0 e0 f sub df) (tySubst sig c g g' k0 e0 e sub de)
 tySubst sig c g g' k0 e0 (EApp f e) sub (TyAppR df de) = case piBody (typeOfD sig g f df) of

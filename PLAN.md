@@ -736,16 +736,28 @@ telescope order. Both follow the tags of the construction.
 
 ## Slice 4: the other dependent forms
 
-* `TermAppTy`: an opaque call of a retained function variable in a type,
-  with `TermAppCo`. No evaluation and no injectivity. Open: the kernel
-  `TPi` binds only index types today (FINDINGS.md, QUESTION of
-  2026-11-30 21:06).
+**Status: done.** `ExistsTy` and matchability flags are strict extensions
+(below).
+
+* `TermAppTy`: an opaque call of a retained function variable in a type.
+  `TPi` and `ELamR` bind a term of any type of kind `Type` (`KPi` and
+  `TyLamR` kind the domain at `KType`; there is no `IdxDecl` premise).
+  A use of that term as an index still needs an index datatype (`KTm`,
+  `KVarR`). A call with a variable head is `TTm` of the call. `CoCall`
+  and the `Agree` case for two index forms cover it. There is no new
+  judgment and no evaluation. `useF` in `importer/examples/DepLazy.hs`
+  is the acceptance case. The negative control is a retained variable of
+  function type used directly as an index: the checker rejects it.
 * Retained constructor fields (dependent records such as `Sigma`).
   Status: done (telescope checkpoint 2 in the kernel, `DepTele.hs`
   through the importer).
-* `DepFunTy` visibility casts, `DepFunCo`, `ExistsTy`, and matchability.
-  Status: a visibility-only `DepFunCo` is done in the importer; the
-  rest is open.
+* `DepFunTy` visibility casts and `DepFunCo`. A visibility-only
+  `DepFunCo` is `CoRefl` in the importer. A `DepFunCo` that changes the
+  type under its binder is a representational coercion. It waits for
+  slice 5.
+* `ExistsTy` and matchability flags on arrows. Pico has neither. The
+  acceptance modules do not use them. The importer rejects the forms.
+  Each is a strict extension.
 
 ## Slice 5: newtypes and representational coercions
 

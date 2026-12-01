@@ -45,8 +45,8 @@ the kernel type of each binding with the type that GHC gives the binder.
 Supported:
   * types: type variables of kind 'Type' or of an index datatype, function
     arrows, @forall@ over such variables, 'R.DepFunTy' (retained
-    functions over an index datatype, visible or invisible; the kernel does
-    not distinguish the two), 'R.TermVarTy', applications of algebraic
+    functions over a type of kind 'Type', visible or invisible; the kernel
+    does not distinguish the two), 'R.TermVarTy', applications of algebraic
     datatypes, and promoted constructors;
   * coercions: reflexivity, symmetry, transitivity, 'R.SubCo' (roles are
     not checked), coercion variables, congruence through a datatype, a
@@ -61,18 +61,19 @@ Supported:
 
 A lambda binder is retained ('ELamR') when GHC gives the lambda a
 'R.DepFunTy' type, so the kernel type of a binding is the GHC type, without
-a canonicalisation. As in Pico (slice 1b of PLAN.md), any expression of an
-index datatype can occur in a type: an ordinary binder can occur in the
-types of its body (the kernel checks that the type of the body does not
-mention it), the argument of a retained function and the scrutinee of a
-retained match can be any expression, and the call of a function @f@ of the
-module in a type (the source-table family @T:f@, or 'R.TermAppTy') becomes
-the type form ('reflect') of the call. A retained match gets the type form
-of its scrutinee as its index, and the reflexive coercion. Retained values
-of types that are not index datatypes, a cast 'R.DepFunCo' with a change
-under its binder (a change of visibility only is the reflexive
-coercion), other type families, a type
-variable of kind 'Type' in a call, and newtypes are outside the subset. An erased type
+a canonicalisation. As in Pico, a retained function binds a term of any
+type of kind 'Type', and any expression of an index datatype can occur in
+a type. An ordinary binder can occur in the types of its body (the kernel
+checks that the type of the body does not mention it). The scrutinee of a
+retained match can be any expression of an index datatype. The call of a
+function @f@ of the module in a type (the source-table family @T:f@, or
+'R.TermAppTy') becomes the type form ('reflect') of the call. A retained
+match gets the type form of its scrutinee as its index, and the reflexive
+coercion. A retained variable used directly as an index still needs an
+index datatype: the kernel rejects any other use ('KTm', 'KVarR'). A cast
+'R.DepFunCo' with a change under its binder (a change of visibility only
+is the reflexive coercion), other type families, a type variable of kind
+'Type' in a call, and newtypes are outside the subset. An erased type
 variable can occur in an expression in a type: the kernel checks such an
 expression in @Rel(Γ)@ (Note [Relevance in types] in "DHCore.Dep.Typing").
 -}
@@ -283,8 +284,7 @@ trTy env t = case t of
         , Just (l, rt) <- eqSides a ->
             TCoArr <$> trTy env l <*> trTy env rt <*> trTy (BAnon : env) r
         | otherwise -> failM ("constraint arrow: " ++ pp t)
-    R.DepFunTy _ b body -> do
-        _ <- indexTyCon (idType b)
+    R.DepFunTy _ b body ->
         TPi <$> trTy env (idType b) <*> trTy (BRet b : env) body
     R.ForAllTy _ (Bndr v _) body -> do
         when (isCoVar v) $ failM ("forall over a coercion: " ++ pp t)
@@ -545,8 +545,7 @@ trExpr env expr = case expr of
         | isCoVar b -> do
             let Pair t1 t2 = coVarTypes b
             ECoLam <$> trTy env t1 <*> trTy env t2 <*> trExpr (BVar b : env) body
-        | isRetained b body -> do
-            _ <- indexTyCon (idType b)
+        | isRetained b body ->
             ELamR <$> trTy env (idType b) <*> trExpr (BRet b : env) body
         | otherwise -> ELam <$> trTy env (idType b) <*> trExpr (BVar b : env) body
     Core.Let (Core.NonRec b rhs) body ->

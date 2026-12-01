@@ -243,6 +243,14 @@ of PLAN.md).
 * **Names in types.** Under `-XDependentTypes`, a lowercase type variable
   with the name of a term in scope is that term: `cos` in a GADT signature
   is the `cos` of the Prelude (GHC-68947). The coercion lists are `kos`.
+* **A retained binder has any type of kind `Type`.** Pico's relevant
+  Pi binds a term of any type of kind `Type`. Only a use of a term as an
+  index needs an index datatype (`KTm`, and `KVarR` for a variable).
+  `KPi` and `TyLamR` kind the domain at `KType` and have no `IdxDecl`
+  premise. A call with a variable head is `TTm` of the call, so `CoCall`
+  covers it. `useF` in `importer/examples/DepLazy.hs` is the acceptance
+  case. A retained variable of function type used directly as an index
+  is rejected.
 * **The Core of the fork at -O0.** Small retained functions are inlined:
   `tagSucc n = tag (S n)` becomes a retained match on the constructor tree
   `S n`, and `tagDouble n = ... tag (double n)` becomes a lambda applied to
@@ -512,6 +520,20 @@ scrutinee (`SCaseRScrut` in `DHCore.Dep.Step`) extends the coercion to
 `CoTrans co (CoStep e e')`, so the alternatives and `i` do not change. The
 preservation case is `caseRScrut` in `DHCore.Dep.Preserve`. The importer and
 the checker give `i = reflect e` and `co = CoRefl i`.
+
+### Representational coercions are a second judgment
+
+Pico omits roles (thesis, section 5.1.4) and assumes that every coercion
+used in a type is nominal (section 4.4.3). Its candidate is two kinds of
+cast, tracked separately. `CoHas` stays the nominal judgment, unchanged,
+so `Agree`, `Apart` and the existing proofs keep their statements. A
+representational judgment gets the newtype axiom, reflexivity, symmetry,
+transitivity, congruence at representational positions, and a cast form
+that no nominal consumer accepts: not `CoNth` at an index argument, not
+`Apart`, and not the refinement of a retained match. Erasure unfolds a
+newtype application, with fuel for a recursive newtype, so completeness
+stays the joinability argument of section 5.10. This ranks above a
+role-indexed judgment of the System FC kind for this kernel.
 
 ## Compiler limitations and bugs
 
