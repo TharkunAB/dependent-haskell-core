@@ -772,7 +772,7 @@ bumpTyActOk rt d (TCon dc us) req rs sh sn cl hk (NoTmCon nus) le = case hk of
     KNew ld kargs -> case shapeLookupNew sh ld of
         ShapeLookup lr rl -> case rolesOfLookup rt lr of
             Refl -> RTCon lr (bumpArgsOk rt d us (rolesOf rt dc) req rs sh sn cl kargs rl nus le)
-bumpTyActOk rt d (TPro _ _ us) _ rs sh sn cl (KPro _ _ _ kfields) (NoTmPro nus) le =
+bumpTyActOk rt d (TPro _ _ us) _ rs sh sn cl (KPro _ _ _ _ kfields) (NoTmPro nus) le =
     RTPro (bumpTysOk rt d us RNom rs sh sn cl kfields nus le)
 bumpTyActOk _ _ (TTm _) _ _ _ _ _ _ nt _ = case nt of {}
 
@@ -868,7 +868,7 @@ stepDeclsOk ::
     RoleTableLe (stepDecls rt ds rts) rts ->
     RolesOk sig rt ds rts
 stepDeclsOk _ [] [] _ SDNil WfDeclsNil RTLENil = RolesNil
-stepDeclsOk rt (MkDecl _ cs : ds) (rs : rts) sh (SDDecl rl shRest) (WfDeclsCons wcs wds) (RTLECons le restLe) =
+stepDeclsOk rt (MkDecl _ cs : ds) (rs : rts) sh (SDDecl rl shRest) (WfDeclsCons _ wcs wds) (RTLECons le restLe) =
     RolesDecl rl (bumpConsOk rt cs rs rs sh rl wcs le) (stepDeclsOk rt ds rts sh shRest wds restLe)
 stepDeclsOk rt (MkNewDecl _ rep : ds) (rs : rts) sh (SDNew rl shRest) (WfDeclsNew (WfNew _ hrep nt) wds) (RTLECons le restLe) =
     RolesNew

@@ -227,7 +227,7 @@ kindIdx (KVarT _) = IxVar
 kindIdx (KVarTR _) = IxVar
 kindIdx (KVarR _ _) = IxVar
 kindIdx (KVarO _ _) = IxVar
-kindIdx (KPro _ _ _ kfs) = IxPro (kfieldsIdx kfs)
+kindIdx (KPro _ _ _ _ kfs) = IxPro (kfieldsIdx kfs)
 kindIdx (KTm _ _ _) = IxTm
 
 -- | 'kindIdx' on the index terms of a promoted constructor.
@@ -282,7 +282,7 @@ kindRefl (KPi _ _) = AgRigid RigPi
 kindRefl (KCoArr _ _ _) = AgRigid RigCoArr
 kindRefl (KCon _ ka) = AgCon (kindRefls ka)
 kindRefl (KNew _ ka) = AgCon (kindRefls ka)
-kindRefl (KPro _ _ _ kf) = AgPro (kindReflFields kf)
+kindRefl (KPro _ _ _ _ kf) = AgPro (kindReflFields kf)
 kindRefl (KTm _ _ _) = AgIdx IxTm IxTm
 
 -- | 'kindRefl' on the arguments of a datatype.

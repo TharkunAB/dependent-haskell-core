@@ -5,7 +5,7 @@
 This tree builds, and `scripts/check.sh` is green on the current compiler
 of the fork (`6f2f019a75`). The last green results are:
 
-- 186/186 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
+- 188/188 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
 - the compile-time checks (`test/Static.hs`, `test/DepStatic.hs`, and `test/CompileTime.hs` for both kernels);
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
 - the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (53/53 at -O0, 52/52 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`), `DepEq.hs` (16/16 at -O0, 17/17 at -O1 and -O2, including `(:~:)` induction proofs, boxed `(~)`, and partial retained wrappers) and `DepOutside.hs` (1/7 checked, 6/7 cleanly skipped), and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;

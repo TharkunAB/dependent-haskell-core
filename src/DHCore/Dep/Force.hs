@@ -76,7 +76,7 @@ wfSigSize = wfDeclsSize
 
 wfDeclsSize :: WfDecls sig ds -> Int
 wfDeclsSize WfDeclsNil = 1
-wfDeclsSize (WfDeclsCons cs ds) = 1 + wfConsSize cs + wfDeclsSize ds
+wfDeclsSize (WfDeclsCons wks cs ds) = 1 + wfKindsSize wks + wfConsSize cs + wfDeclsSize ds
 wfDeclsSize (WfDeclsNew nw ds) = 1 + wfNewSize nw + wfDeclsSize ds
 
 wfNewSize :: WfNew sig ks rep -> Int
@@ -112,7 +112,7 @@ kindSize (KPi a b) = 1 + kindSize a + kindSize b
 kindSize (KCoArr k1 k2 b) = 1 + kindSize k1 + kindSize k2 + kindSize b
 kindSize (KCon l ka) = 1 + lookupSize l + kargsSize ka
 kindSize (KNew l ka) = 1 + lookupSize l + kargsSize ka
-kindSize (KPro ld lc fo kf) = 1 + lookupSize ld + lookupSize lc + fieldsOfSize fo + kfieldsSize kf
+kindSize (KPro idx ld lc fo kf) = 1 + idxDeclSize idx + lookupSize ld + lookupSize lc + fieldsOfSize fo + kfieldsSize kf
 kindSize (KTm de idx Refl) = 1 + derivSize de + idxDeclSize idx
 
 kargsSize :: KArgs sig g ts ks -> Int

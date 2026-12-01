@@ -287,7 +287,7 @@ paramsKind ps ka (FoVar _) (KVarR l _) = kargsAt ka (entryKindAt ps l)
 paramsKind ps ka (FoVar _) (KVarO l _) = kargsAt ka (entryKindAt ps l)
 paramsKind ps ka (FoCon fos) (KCon l ka') = KCon l (paramsKArgs ps ka fos ka')
 paramsKind ps ka (FoCon fos) (KNew l ka') = KNew l (paramsKArgs ps ka fos ka')
-paramsKind ps ka (FoPro fos) (KPro l lc fo kf) = KPro l lc fo (paramsKFields ps ka fos kf)
+paramsKind ps ka (FoPro fos) (KPro idx l lc fo kf) = KPro idx l lc fo (paramsKFields ps ka fos kf)
 
 -- | 'paramsKind' on the arguments of a datatype.
 paramsKArgs ::
@@ -357,7 +357,7 @@ substParamsAppend ps env rest (TCon _ us) ka (FoCon fos) (KCon _ ka') =
 substParamsAppend ps env rest (TCon _ us) ka (FoCon fos) (KNew _ ka') =
     case substParamsListAppend ps env rest us ka fos ka' of
         Refl -> Refl
-substParamsAppend ps env rest (TPro _ _ us) ka (FoPro fos) (KPro _ _ _ kf) =
+substParamsAppend ps env rest (TPro _ _ us) ka (FoPro fos) (KPro _ _ _ _ kf) =
     case substParamsFieldsAppend ps env rest us ka fos kf of
         Refl -> Refl
 

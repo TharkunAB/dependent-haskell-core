@@ -643,8 +643,8 @@ proArgs (IsTy (TPro _ _ ts)) = IsTys ts
 -- | The well-formedness of a datatype declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig ks cs
 wfDeclAt WfDeclsNil l = case l of {}
-wfDeclAt (WfDeclsCons wc _) Here = wc
-wfDeclAt (WfDeclsCons _ wd) (There l) = wfDeclAt wd l
+wfDeclAt (WfDeclsCons _ wc _) Here = wc
+wfDeclAt (WfDeclsCons _ _ wd) (There l) = wfDeclAt wd l
 wfDeclAt (WfDeclsNew _ wd) (There l) = wfDeclAt wd l
 
 -- | Role evidence for an algebraic datatype declaration in a role-checked signature.

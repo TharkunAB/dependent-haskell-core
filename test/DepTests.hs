@@ -572,6 +572,12 @@ sigTests =
     , SigTest "reject newtype with index-kinded rep" (sigTag ++ [MkNewDecl [] proZ]) trueE Nothing
     , SigTest "reject newtype with TTm in rep" (sigTag ++ [MkNewDecl [] (tagTy (TTm (EApp doubleE zeroE)))]) trueE Nothing
     , SigTest "reject newtype with non-index parameter kind" (sigTag ++ [MkNewDecl [KIdx n7] boolTy]) trueE Nothing
+    , SigTest "reject datatype with non-index parameter kind" (sigTag ++ [MkDecl [KIdx n7] [MkCon []]]) trueE Nothing
+    , SigTest
+        "reject promoted constructor of non-index datatype"
+        (sigTag ++ [MkDecl [] [MkCon [], MkCon [SField ageTy]]])
+        (ECoLam (TPro (Succ n11) n0 []) (TPro (Succ n11) n0 []) trueE)
+        Nothing
     ]
 
 runSigTest :: SigTest -> IO Bool

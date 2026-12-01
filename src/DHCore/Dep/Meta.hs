@@ -51,7 +51,7 @@ reflectKind sig g (ECon _ _ [] _ [] [] es) (TyCon ld lc KArgsNil slotsOk) idx =
     case idxConsOf idx ld of
         IdxConsOf flags ic -> case idxFieldsOfAt ic lc of
             IdxFieldsOf fo ifs -> case reflectFieldsOk slotsOk of
-                Refl -> KPro ld lc fo (reflectsKind sig g es flags fo ifs slotsOk)
+                Refl -> KPro idx ld lc fo (reflectsKind sig g es flags fo ifs slotsOk)
 reflectKind _ g (ECon _ _ (_ : _) _ _ _ _) de idx = KTm (relWk g de) idx Refl
 reflectKind _ g (ECon _ _ [] _ (_ : _) _ _) de idx = KTm (relWk g de) idx Refl
 reflectKind _ g (ECon _ _ [] _ [] (_ : _) _) de idx = KTm (relWk g de) idx Refl
@@ -76,7 +76,7 @@ expression. See Note [Type variables in expressions] in "DHCore.Dep.Syntax".
 -}
 kindedCanon :: foreach (t :: Ty) -> HasKind sig g t k -> reflect (unreflect t) :~: t
 kindedCanon (TVar _) _ = Refl
-kindedCanon (TPro _ _ ts) (KPro _ _ _ kfs) = case reflectFieldsTagsTm ts kfs of
+kindedCanon (TPro _ _ ts) (KPro _ _ _ _ kfs) = case reflectFieldsTagsTm ts kfs of
     Refl -> Refl
 kindedCanon (TTm _) (KTm _ _ eq) = eq
 kindedCanon (TArr _ _) _ = Refl
@@ -116,7 +116,7 @@ unreflectTyping g (TVar _) (KVarT l) = TyVarTR (lookupRel g l)
 unreflectTyping g (TVar _) (KVarTR l) = TyVarTR (lookupRel g l)
 unreflectTyping g (TVar _) (KVarR l _) = TyVarR (lookupRel g l)
 unreflectTyping g (TVar _) (KVarO l _) = TyVar (lookupRel g l)
-unreflectTyping g (TPro _ _ ts) (KPro ld lc fo kfs) = case fieldsOfTagsT fo kfs of
+unreflectTyping g (TPro _ _ ts) (KPro _ ld lc fo kfs) = case fieldsOfTagsT fo kfs of
     Refl -> TyCon ld lc KArgsNil (unreflectsTyping g ts fo kfs)
 unreflectTyping _ (TTm _) (KTm de _ _) = de
 

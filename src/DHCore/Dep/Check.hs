@@ -467,14 +467,16 @@ proKind ::
     CheckRoles sig ->
     foreach (g :: List Entry) (d :: Nat) (i :: Nat) (ts :: List Ty) ->
     Maybe (HasKind sig g (TPro d i ts) (KIdx d))
-proKind sig fls cr g d i ts = case noParams sig d of
-    Just (NoParams cs l) -> case lookupAt cs i of
-        Just (Found con lc) -> case con of
-            MkCon slots -> case fieldsOfCheck slots of
-                Just (ConFields fs fo) -> case checkKFields sig fls cr g ts fs of
-                    Just kf -> Just (KPro l lc fo kf)
+proKind sig fls cr g d i ts = case idxDecl fls d of
+    Just idx -> case noParams sig d of
+        Just (NoParams cs l) -> case lookupAt cs i of
+            Just (Found con lc) -> case con of
+                MkCon slots -> case fieldsOfCheck slots of
+                    Just (ConFields fs fo) -> case checkKFields sig fls cr g ts fs of
+                        Just kf -> Just (KPro idx l lc fo kf)
+                        Nothing -> Nothing
                     Nothing -> Nothing
-                Nothing -> Nothing
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 
@@ -1376,9 +1378,11 @@ wfCons sig fls ks (con : cs) = case con of
 wfDecls :: foreach (sig :: Sig) -> Flags sig -> foreach (ds :: List Decl) -> Maybe (WfDecls sig ds)
 wfDecls _ _ [] = Just WfDeclsNil
 wfDecls sig fls (decl : ds) = case decl of
-    MkDecl ks cs -> case wfCons sig fls ks cs of
-        Just wc -> case wfDecls sig fls ds of
-            Just wd -> Just (WfDeclsCons wc wd)
+    MkDecl ks cs -> case wfKinds fls ks of
+        Just wks -> case wfCons sig fls ks cs of
+            Just wc -> case wfDecls sig fls ds of
+                Just wd -> Just (WfDeclsCons wks wc wd)
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     MkNewDecl ks rep -> case wfKinds fls ks of

@@ -90,7 +90,7 @@ kindWk sig c g (TCoArr t1 t2 b) ins (KCoArr k1 k2 kb) =
     KCoArr (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
 kindWk sig c g (TCon _ ts) ins (KCon l ka) = KCon l (kargsWk sig c g ts ins ka)
 kindWk sig c g (TCon _ ts) ins (KNew l ka) = KNew l (kargsWk sig c g ts ins ka)
-kindWk sig c g (TPro _ _ ts) ins (KPro l lc fo kf) = KPro l lc fo (kfieldsWk sig c g ts ins kf)
+kindWk sig c g (TPro _ _ ts) ins (KPro idx l lc fo kf) = KPro idx l lc fo (kfieldsWk sig c g ts ins kf)
 kindWk sig c g (TTm e) ins (KTm de idx eq) = KTm (tyWk sig c (relCtx g) e (insertRel g ins) de) idx (shiftCanonTm c e eq)
 
 -- | 'kindWk' on the arguments of a datatype.

@@ -290,6 +290,7 @@ data HasKind sig g t k where
     KCon :: Lookup sig d (MkDecl ks cs) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
     KNew :: Lookup sig d (MkNewDecl ks rep) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
     KPro ::
+        IdxDecl sig d ->
         Lookup sig d (MkDecl [] cs) ->
         Lookup cs i (MkCon slots) ->
         FieldsOf slots fs ->
@@ -839,14 +840,14 @@ data WfNew sig ks rep where
         NoTmTy rep ->
         WfNew sig ks rep
 
-{- | Each declaration is well formed: each datatype checks its constructors
-with its parameters as type variables, and each newtype checks its
-parameter kinds and representation type.
+{- | Each declaration is well formed: each datatype checks its parameter
+kinds and its constructors with its parameters as type variables, and each
+newtype checks its parameter kinds and representation type.
 -}
 type WfDecls :: Sig -> List Decl -> Type
 data WfDecls sig ds where
     WfDeclsNil :: WfDecls sig []
-    WfDeclsCons :: WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
+    WfDeclsCons :: WfKinds sig ks -> WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
     WfDeclsNew :: WfNew sig ks rep -> WfDecls sig ds -> WfDecls sig (MkNewDecl ks rep : ds)
 
 -- | A well-formed signature.

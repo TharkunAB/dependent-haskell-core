@@ -596,6 +596,14 @@ depend on erased `EType` or `ECoer` binders at run time, `eraseStep` /
 expression redexes (Lemma C.84), and `typesDoNotBlock` proves that types do
 not prevent evaluation (Theorem C.86).
 
+### Tightened datatype parameter kinds and promoted constructor kinding
+
+`WfDeclsCons` checks `WfKinds sig ks` for every algebraic datatype
+declaration, matching `WfNew` and Pico's `Sig_ADT` rule (Eisenberg's
+thesis, section 5.4.1). `KPro` requires `IdxDecl sig d`, making the
+index-datatype invariant uniform across `WfKIdx`, `KVarR`, `KVarO`,
+`KTm`, and `KPro`.
+
 ### Importer kind-monomorphisation and `-fno-zap-coercions`
 
 The second kernel is monomorphic in kind parameters (`Kind` has only
