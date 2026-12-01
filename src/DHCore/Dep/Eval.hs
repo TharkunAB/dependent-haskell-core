@@ -1,9 +1,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- A dependent case must list every constructor, also the ones that the types
--- exclude, and GHC warns about these alternatives.
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | Progress for the second kernel: a closed typed expression is a value or
 takes a step. The step relation is in "DHCore.Dep.Step". The push of a cast
@@ -33,7 +30,7 @@ import DHCore.Dep.Complete (
  )
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (coRight, rcoRight)
-import DHCore.Dep.Fresh (Neq (..))
+import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Preserve (CoEndsOk (..), RCoEndsOk (..), coEndsOk, rcoEndsOk)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
 import DHCore.Dep.Sig (FieldsOf (..), RoleTable, lookupUnique)
@@ -46,10 +43,7 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
-{- | A closed typed expression is a value or takes a step. The parameters are
-in the order of their first use in the fields
-(repros/RetainedFieldOrderLint.hs).
--}
+-- | A closed typed expression is a value or takes a step.
 data Progress (sig :: Sig) (e :: Expr) where
     Done :: Value sig e -> Progress sig e
     Next :: foreach (e' :: Expr) -> Step sig e e' -> Progress sig e
@@ -136,23 +130,14 @@ appStep ::
     Value sig f ->
     HasType sig [] f (TArr a b) ->
     Progress sig (EApp f e)
-appStep _ _ _ (ELam _ body) e VLam _ = Next (substE Zero (termRepl e) body) SBeta
-appStep _ _ _ (ELamR _ _) _ VLamR d = case d of {}
-appStep _ _ _ (ETLam _ _) _ VTLam d = case d of {}
-appStep _ _ _ (ECoLam _ _ _) _ VCoLam d = case d of {}
-appStep _ _ _ (ECon _ _ _ _ _ _ _) _ VCon d = case d of {}
-appStep sig rt lr (ECastR v rco) e (VCastR crv) (TyCastR dv drco _) = appCastRStep sig rt lr v rco e crv dv drco
-appStep _ _ _ (EVar _) _ v _ = case v of {}
-appStep _ _ _ (EApp _ _) _ v _ = case v of {}
-appStep _ _ _ (ETApp _ _) _ v _ = case v of {}
-appStep _ _ _ (ECoApp _ _) _ v _ = case v of {}
-appStep _ _ _ (ECast _ _) _ v _ = case v of {}
-appStep _ _ _ (ECase _ _ _) _ v _ = case v of {}
-appStep _ _ _ (ECaseR _ _ _ _ _) _ v _ = case v of {}
-appStep _ _ _ (ELet _ _ _) _ v _ = case v of {}
-appStep _ _ _ (EFix _ _) _ v _ = case v of {}
-appStep _ _ _ (ETy _) _ v _ = case v of {}
-appStep _ _ _ (EAbsurd _ _) _ v _ = case v of {}
+appStep _ _ _ f e VLam _ = case f of
+    ELam _ body -> Next (substE Zero (termRepl e) body) SBeta
+appStep _ _ _ _ _ VLamR d = case d of {}
+appStep _ _ _ _ _ VTLam d = case d of {}
+appStep _ _ _ _ _ VCoLam d = case d of {}
+appStep _ _ _ _ _ VCon d = case d of {}
+appStep sig rt lr f e (VCastR crv) (TyCastR dv drco _) = case f of
+    ECastR v rco -> appCastRStep sig rt lr v rco e crv dv drco
 
 -- | Application of a representational-cast value at an arrow type.
 appCastRStep ::
@@ -167,28 +152,21 @@ appCastRStep ::
 appCastRStep _ _ _ v rco e (CRVLam LVLam) _ _ =
     Next (ECastR (EApp v (ECastR e (RCoSym (RCoDom rco)))) (RCoCod rco)) SPushRApp
 appCastRStep sig rt lr _ rco _ (CRVLam LVLamR) TyLamR{} drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case piDom (IsTy u1) of
-        IsTy a1 -> case piBody (IsTy u1) of
-            IsTy b1 -> case arrDom (IsTy u2) of
-                IsTy a2 -> case arrResult (IsTy u2) of
-                    IsTy b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a1 b1 lr (RCSym drco)
+    IsTy2 u1 u2 -> case piParts (IsTy u1) of
+        PiParts a1 b1 -> case arrParts (IsTy u2) of
+            ArrParts a2 b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a1 b1 lr (RCSym drco)
 appCastRStep sig rt lr _ rco _ (CRVLam LVTLam) TyTLam{} drco = case rcoEnds sig [] rco drco of
     IsTy2 u1 u2 -> case allBody (IsTy u1) of
-        IsTy b1 -> case arrDom (IsTy u2) of
-            IsTy a2 -> case arrResult (IsTy u2) of
-                IsTy b2 -> rClosedArrNotAll sig rt (RCoSym rco) a2 b2 b1 lr (RCSym drco)
+        IsTy b1 -> case arrParts (IsTy u2) of
+            ArrParts a2 b2 -> rClosedArrNotAll sig rt (RCoSym rco) a2 b2 b1 lr (RCSym drco)
 appCastRStep sig rt lr _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case coArrL (IsTy u1) of
-        IsTy t1' -> case coArrR (IsTy u1) of
-            IsTy t2' -> case coArrBody (IsTy u1) of
-                IsTy b1 -> case arrDom (IsTy u2) of
-                    IsTy a2 -> case arrResult (IsTy u2) of
-                        IsTy b2 -> rClosedArrNotCoArr sig rt (RCoSym rco) a2 b2 t1' t2' b1 lr (RCSym drco)
+    IsTy2 u1 u2 -> case coArrParts (IsTy u1) of
+        CoArrParts t1' t2' b1 -> case arrParts (IsTy u2) of
+            ArrParts a2 b2 -> rClosedArrNotCoArr sig rt (RCoSym rco) a2 b2 t1' t2' b1 lr (RCSym drco)
 appCastRStep sig rt lr _ rco _ (CRVNew _ _) (TyCon l _ _ _) drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case conPartsE (IsTy u1) of
-        ConPartsE d0 ts0 Refl -> case arrDom (IsTy u2) of
-            IsTy a2 -> case arrResult (IsTy u2) of
-                IsTy b2 -> rClosedDataNotArr sig rt rco d0 ts0 a2 b2 lr l drco
+    IsTy2 u1 u2 -> case conParts (IsTy u1) of
+        ConParts d0 ts0 -> case arrParts (IsTy u2) of
+            ArrParts a2 b2 -> rClosedDataNotArr sig rt rco d0 ts0 a2 b2 lr l drco
 
 -- | Canonical forms at a dependent function type.
 appStepR ::
@@ -199,23 +177,14 @@ appStepR ::
     Value sig f ->
     HasType sig [] f (TPi a b) ->
     Progress sig (EApp f e)
-appStepR _ _ _ (ELamR _ body) e VLamR _ = Next (substE Zero (termRepl e) body) SBetaR
-appStepR _ _ _ (ELam _ _) _ VLam d = case d of {}
-appStepR _ _ _ (ETLam _ _) _ VTLam d = case d of {}
-appStepR _ _ _ (ECoLam _ _ _) _ VCoLam d = case d of {}
-appStepR _ _ _ (ECon _ _ _ _ _ _ _) _ VCon d = case d of {}
-appStepR sig rt lr (ECastR v rco) e (VCastR crv) (TyCastR dv drco _) = appRCastRStep sig rt lr v rco e crv dv drco
-appStepR _ _ _ (EVar _) _ v _ = case v of {}
-appStepR _ _ _ (EApp _ _) _ v _ = case v of {}
-appStepR _ _ _ (ETApp _ _) _ v _ = case v of {}
-appStepR _ _ _ (ECoApp _ _) _ v _ = case v of {}
-appStepR _ _ _ (ECast _ _) _ v _ = case v of {}
-appStepR _ _ _ (ECase _ _ _) _ v _ = case v of {}
-appStepR _ _ _ (ECaseR _ _ _ _ _) _ v _ = case v of {}
-appStepR _ _ _ (ELet _ _ _) _ v _ = case v of {}
-appStepR _ _ _ (EFix _ _) _ v _ = case v of {}
-appStepR _ _ _ (ETy _) _ v _ = case v of {}
-appStepR _ _ _ (EAbsurd _ _) _ v _ = case v of {}
+appStepR _ _ _ f e VLamR _ = case f of
+    ELamR _ body -> Next (substE Zero (termRepl e) body) SBetaR
+appStepR _ _ _ _ _ VLam d = case d of {}
+appStepR _ _ _ _ _ VTLam d = case d of {}
+appStepR _ _ _ _ _ VCoLam d = case d of {}
+appStepR _ _ _ _ _ VCon d = case d of {}
+appStepR sig rt lr f e (VCastR crv) (TyCastR dv drco _) = case f of
+    ECastR v rco -> appRCastRStep sig rt lr v rco e crv dv drco
 
 -- | Application of a representational-cast value at a dependent function type.
 appRCastRStep ::
@@ -230,28 +199,21 @@ appRCastRStep ::
 appRCastRStep _ _ _ v rco e (CRVLam LVLamR) _ _ =
     Next (ECastR (EApp v (ECastR e (RCoSym (RCoPiDom rco)))) (RCoInstR rco e)) SPushRAppR
 appRCastRStep sig rt lr _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case arrDom (IsTy u1) of
-        IsTy a1 -> case arrResult (IsTy u1) of
-            IsTy b1 -> case piDom (IsTy u2) of
-                IsTy a2 -> case piBody (IsTy u2) of
-                    IsTy b2 -> rClosedArrNotPi sig rt rco a1 b1 a2 b2 lr drco
+    IsTy2 u1 u2 -> case arrParts (IsTy u1) of
+        ArrParts a1 b1 -> case piParts (IsTy u2) of
+            PiParts a2 b2 -> rClosedArrNotPi sig rt rco a1 b1 a2 b2 lr drco
 appRCastRStep sig rt lr _ rco _ (CRVLam LVTLam) TyTLam{} drco = case rcoEnds sig [] rco drco of
     IsTy2 u1 u2 -> case allBody (IsTy u1) of
-        IsTy b1 -> case piDom (IsTy u2) of
-            IsTy a2 -> case piBody (IsTy u2) of
-                IsTy b2 -> rClosedAllNotPi sig rt rco b1 a2 b2 lr drco
+        IsTy b1 -> case piParts (IsTy u2) of
+            PiParts a2 b2 -> rClosedAllNotPi sig rt rco b1 a2 b2 lr drco
 appRCastRStep sig rt lr _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case coArrL (IsTy u1) of
-        IsTy t1' -> case coArrR (IsTy u1) of
-            IsTy t2' -> case coArrBody (IsTy u1) of
-                IsTy b1 -> case piDom (IsTy u2) of
-                    IsTy a2 -> case piBody (IsTy u2) of
-                        IsTy b2 -> rClosedPiNotCoArr sig rt (RCoSym rco) a2 b2 t1' t2' b1 lr (RCSym drco)
+    IsTy2 u1 u2 -> case coArrParts (IsTy u1) of
+        CoArrParts t1' t2' b1 -> case piParts (IsTy u2) of
+            PiParts a2 b2 -> rClosedPiNotCoArr sig rt (RCoSym rco) a2 b2 t1' t2' b1 lr (RCSym drco)
 appRCastRStep sig rt lr _ rco _ (CRVNew _ _) (TyCon l _ _ _) drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case conPartsE (IsTy u1) of
-        ConPartsE d0 ts0 Refl -> case piDom (IsTy u2) of
-            IsTy a2 -> case piBody (IsTy u2) of
-                IsTy b2 -> rClosedDataNotPi sig rt rco d0 ts0 a2 b2 lr l drco
+    IsTy2 u1 u2 -> case conParts (IsTy u1) of
+        ConParts d0 ts0 -> case piParts (IsTy u2) of
+            PiParts a2 b2 -> rClosedDataNotPi sig rt rco d0 ts0 a2 b2 lr l drco
 
 -- | Canonical forms at a universal type.
 tappStep ::
@@ -262,23 +224,14 @@ tappStep ::
     Value sig e ->
     HasType sig [] e (TAll k b) ->
     Progress sig (ETApp e t)
-tappStep _ _ _ (ETLam _ body) t VTLam _ = Next (substE Zero (typeRepl t) body) STBeta
-tappStep _ _ _ (ELam _ _) _ VLam d = case d of {}
-tappStep _ _ _ (ELamR _ _) _ VLamR d = case d of {}
-tappStep _ _ _ (ECoLam _ _ _) _ VCoLam d = case d of {}
-tappStep _ _ _ (ECon _ _ _ _ _ _ _) _ VCon d = case d of {}
-tappStep sig rt lr (ECastR v rco) t (VCastR crv) (TyCastR dv drco _) = tappCastRStep sig rt lr v rco t crv dv drco
-tappStep _ _ _ (EVar _) _ v _ = case v of {}
-tappStep _ _ _ (EApp _ _) _ v _ = case v of {}
-tappStep _ _ _ (ETApp _ _) _ v _ = case v of {}
-tappStep _ _ _ (ECoApp _ _) _ v _ = case v of {}
-tappStep _ _ _ (ECast _ _) _ v _ = case v of {}
-tappStep _ _ _ (ECase _ _ _) _ v _ = case v of {}
-tappStep _ _ _ (ECaseR _ _ _ _ _) _ v _ = case v of {}
-tappStep _ _ _ (ELet _ _ _) _ v _ = case v of {}
-tappStep _ _ _ (EFix _ _) _ v _ = case v of {}
-tappStep _ _ _ (ETy _) _ v _ = case v of {}
-tappStep _ _ _ (EAbsurd _ _) _ v _ = case v of {}
+tappStep _ _ _ e t VTLam _ = case e of
+    ETLam _ body -> Next (substE Zero (typeRepl t) body) STBeta
+tappStep _ _ _ _ _ VLam d = case d of {}
+tappStep _ _ _ _ _ VLamR d = case d of {}
+tappStep _ _ _ _ _ VCoLam d = case d of {}
+tappStep _ _ _ _ _ VCon d = case d of {}
+tappStep sig rt lr e t (VCastR crv) (TyCastR dv drco _) = case e of
+    ECastR v rco -> tappCastRStep sig rt lr v rco t crv dv drco
 
 -- | Type application of a representational-cast value at a universal type.
 tappCastRStep ::
@@ -293,24 +246,20 @@ tappCastRStep ::
 tappCastRStep _ _ _ v rco t (CRVLam LVTLam) _ _ =
     Next (ECastR (ETApp v t) (RCoInst rco t)) SPushRTApp
 tappCastRStep sig rt lr _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case arrDom (IsTy u1) of
-        IsTy a1 -> case arrResult (IsTy u1) of
-            IsTy b1 -> case allBody (IsTy u2) of
-                IsTy b2 -> rClosedArrNotAll sig rt rco a1 b1 b2 lr drco
+    IsTy2 u1 u2 -> case arrParts (IsTy u1) of
+        ArrParts a1 b1 -> case allBody (IsTy u2) of
+            IsTy b2 -> rClosedArrNotAll sig rt rco a1 b1 b2 lr drco
 tappCastRStep sig rt lr _ rco _ (CRVLam LVLamR) TyLamR{} drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case piDom (IsTy u1) of
-        IsTy a1 -> case piBody (IsTy u1) of
-            IsTy b1 -> case allBody (IsTy u2) of
-                IsTy b2 -> rClosedAllNotPi sig rt (RCoSym rco) b2 a1 b1 lr (RCSym drco)
+    IsTy2 u1 u2 -> case piParts (IsTy u1) of
+        PiParts a1 b1 -> case allBody (IsTy u2) of
+            IsTy b2 -> rClosedAllNotPi sig rt (RCoSym rco) b2 a1 b1 lr (RCSym drco)
 tappCastRStep sig rt lr _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case coArrL (IsTy u1) of
-        IsTy t1' -> case coArrR (IsTy u1) of
-            IsTy t2' -> case coArrBody (IsTy u1) of
-                IsTy b1 -> case allBody (IsTy u2) of
-                    IsTy b2 -> rClosedAllNotCoArr sig rt (RCoSym rco) b2 t1' t2' b1 lr (RCSym drco)
+    IsTy2 u1 u2 -> case coArrParts (IsTy u1) of
+        CoArrParts t1' t2' b1 -> case allBody (IsTy u2) of
+            IsTy b2 -> rClosedAllNotCoArr sig rt (RCoSym rco) b2 t1' t2' b1 lr (RCSym drco)
 tappCastRStep sig rt lr _ rco _ (CRVNew _ _) (TyCon l _ _ _) drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case conPartsE (IsTy u1) of
-        ConPartsE d0 ts0 Refl -> case allBody (IsTy u2) of
+    IsTy2 u1 u2 -> case conParts (IsTy u1) of
+        ConParts d0 ts0 -> case allBody (IsTy u2) of
             IsTy b2 -> rClosedDataNotAll sig rt rco d0 ts0 b2 lr l drco
 
 -- | Canonical forms at a coercion function type.
@@ -322,23 +271,14 @@ coappStep ::
     Value sig f ->
     HasType sig [] f (TCoArr t1 t2 b) ->
     Progress sig (ECoApp f co)
-coappStep _ _ _ (ECoLam _ _ body) co VCoLam _ = Next (substE Zero (coerRepl co) body) SCoBeta
-coappStep _ _ _ (ELam _ _) _ VLam d = case d of {}
-coappStep _ _ _ (ELamR _ _) _ VLamR d = case d of {}
-coappStep _ _ _ (ETLam _ _) _ VTLam d = case d of {}
-coappStep _ _ _ (ECon _ _ _ _ _ _ _) _ VCon d = case d of {}
-coappStep sig rt lr (ECastR v rco) co (VCastR crv) (TyCastR dv drco _) = coappCastRStep sig rt lr v rco co crv dv drco
-coappStep _ _ _ (EVar _) _ v _ = case v of {}
-coappStep _ _ _ (EApp _ _) _ v _ = case v of {}
-coappStep _ _ _ (ETApp _ _) _ v _ = case v of {}
-coappStep _ _ _ (ECoApp _ _) _ v _ = case v of {}
-coappStep _ _ _ (ECast _ _) _ v _ = case v of {}
-coappStep _ _ _ (ECase _ _ _) _ v _ = case v of {}
-coappStep _ _ _ (ECaseR _ _ _ _ _) _ v _ = case v of {}
-coappStep _ _ _ (ELet _ _ _) _ v _ = case v of {}
-coappStep _ _ _ (EFix _ _) _ v _ = case v of {}
-coappStep _ _ _ (ETy _) _ v _ = case v of {}
-coappStep _ _ _ (EAbsurd _ _) _ v _ = case v of {}
+coappStep _ _ _ f co VCoLam _ = case f of
+    ECoLam _ _ body -> Next (substE Zero (coerRepl co) body) SCoBeta
+coappStep _ _ _ _ _ VLam d = case d of {}
+coappStep _ _ _ _ _ VLamR d = case d of {}
+coappStep _ _ _ _ _ VTLam d = case d of {}
+coappStep _ _ _ _ _ VCon d = case d of {}
+coappStep sig rt lr f co (VCastR crv) (TyCastR dv drco _) = case f of
+    ECastR v rco -> coappCastRStep sig rt lr v rco co crv dv drco
 
 -- | Coercion application of a representational-cast value at a coercion function type.
 coappCastRStep ::
@@ -355,31 +295,21 @@ coappCastRStep _ _ _ v rco co (CRVLam LVCoLam) _ _ =
         (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
         SPushRCoApp
 coappCastRStep sig rt lr _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case arrDom (IsTy u1) of
-        IsTy a1 -> case arrResult (IsTy u1) of
-            IsTy b1 -> case coArrL (IsTy u2) of
-                IsTy v1 -> case coArrR (IsTy u2) of
-                    IsTy v2 -> case coArrBody (IsTy u2) of
-                        IsTy b2 -> rClosedArrNotCoArr sig rt rco a1 b1 v1 v2 b2 lr drco
+    IsTy2 u1 u2 -> case arrParts (IsTy u1) of
+        ArrParts a1 b1 -> case coArrParts (IsTy u2) of
+            CoArrParts v1 v2 b2 -> rClosedArrNotCoArr sig rt rco a1 b1 v1 v2 b2 lr drco
 coappCastRStep sig rt lr _ rco _ (CRVLam LVLamR) TyLamR{} drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case piDom (IsTy u1) of
-        IsTy a1 -> case piBody (IsTy u1) of
-            IsTy b1 -> case coArrL (IsTy u2) of
-                IsTy v1 -> case coArrR (IsTy u2) of
-                    IsTy v2 -> case coArrBody (IsTy u2) of
-                        IsTy b2 -> rClosedPiNotCoArr sig rt rco a1 b1 v1 v2 b2 lr drco
+    IsTy2 u1 u2 -> case piParts (IsTy u1) of
+        PiParts a1 b1 -> case coArrParts (IsTy u2) of
+            CoArrParts v1 v2 b2 -> rClosedPiNotCoArr sig rt rco a1 b1 v1 v2 b2 lr drco
 coappCastRStep sig rt lr _ rco _ (CRVLam LVTLam) TyTLam{} drco = case rcoEnds sig [] rco drco of
     IsTy2 u1 u2 -> case allBody (IsTy u1) of
-        IsTy b1 -> case coArrL (IsTy u2) of
-            IsTy v1 -> case coArrR (IsTy u2) of
-                IsTy v2 -> case coArrBody (IsTy u2) of
-                    IsTy b2 -> rClosedAllNotCoArr sig rt rco b1 v1 v2 b2 lr drco
+        IsTy b1 -> case coArrParts (IsTy u2) of
+            CoArrParts v1 v2 b2 -> rClosedAllNotCoArr sig rt rco b1 v1 v2 b2 lr drco
 coappCastRStep sig rt lr _ rco _ (CRVNew _ _) (TyCon l _ _ _) drco = case rcoEnds sig [] rco drco of
-    IsTy2 u1 u2 -> case conPartsE (IsTy u1) of
-        ConPartsE d0 ts0 Refl -> case coArrL (IsTy u2) of
-            IsTy v1 -> case coArrR (IsTy u2) of
-                IsTy v2 -> case coArrBody (IsTy u2) of
-                    IsTy b2 -> rClosedDataNotCoArr sig rt rco d0 ts0 v1 v2 b2 lr l drco
+    IsTy2 u1 u2 -> case conParts (IsTy u1) of
+        ConParts d0 ts0 -> case coArrParts (IsTy u2) of
+            CoArrParts v1 v2 b2 -> rClosedDataNotCoArr sig rt rco d0 ts0 v1 v2 b2 lr l drco
 
 {- | A nominal cast of a value: a lambda loses the cast, a representational
 cast collapses, and a constructor takes the cast into its fields.
@@ -391,25 +321,16 @@ castStep ::
     HasType sig [] v t1 ->
     CoHas sig [] co t1 t2 ->
     Progress sig (ECast v co)
-castStep _ (ELam a b) _ VLam _ _ = Next (ELam a b) (SCastLam LVLam)
-castStep _ (ELamR a b) _ VLamR _ _ = Next (ELamR a b) (SCastLam LVLamR)
-castStep _ (ETLam k b) _ VTLam _ _ = Next (ETLam k b) (SCastLam LVTLam)
-castStep _ (ECoLam t1 t2 b) _ VCoLam _ _ = Next (ECoLam t1 t2 b) (SCastLam LVCoLam)
-castStep _ (ECastR v0 rco) co (VCastR crv) _ _ = Next (ECastR v0 (RCoTrans rco (RCoSub co))) (SCastNomR crv)
-castStep sig (ECon d j _ ord xs kos es) co VCon TyCon{} dco = case coEnds sig [] co dco of
-    IsTy2 _ u2 -> case coEndsOk sig [] co NCNil dco of
-        CoEndsOk _ eq -> pushStep d j ord xs kos es co u2 eq (conOf (closedCon sig co dco))
-castStep _ (EVar _) _ v _ _ = case v of {}
-castStep _ (EApp _ _) _ v _ _ = case v of {}
-castStep _ (ETApp _ _) _ v _ _ = case v of {}
-castStep _ (ECoApp _ _) _ v _ _ = case v of {}
-castStep _ (ECast _ _) _ v _ _ = case v of {}
-castStep _ (ECase _ _ _) _ v _ _ = case v of {}
-castStep _ (ECaseR _ _ _ _ _) _ v _ _ = case v of {}
-castStep _ (ELet _ _ _) _ v _ _ = case v of {}
-castStep _ (EFix _ _) _ v _ _ = case v of {}
-castStep _ (ETy _) _ v _ _ = case v of {}
-castStep _ (EAbsurd _ _) _ v _ _ = case v of {}
+castStep _ v _ VLam _ _ = Next v (SCastLam LVLam)
+castStep _ v _ VLamR _ _ = Next v (SCastLam LVLamR)
+castStep _ v _ VTLam _ _ = Next v (SCastLam LVTLam)
+castStep _ v _ VCoLam _ _ = Next v (SCastLam LVCoLam)
+castStep _ v co (VCastR crv) _ _ = case v of
+    ECastR v0 rco -> Next (ECastR v0 (RCoTrans rco (RCoSub co))) (SCastNomR crv)
+castStep sig v co VCon TyCon{} dco = case v of
+    ECon d j _ ord xs kos es -> case coEnds sig [] co dco of
+        IsTy2 _ u2 -> case coEndsOk sig [] co NCNil dco of
+            CoEndsOk _ eq -> pushStep d j ord xs kos es co u2 eq (conOf (closedCon sig co dco))
 
 -- | A representational cast of a value.
 castRStep ::
@@ -422,26 +343,16 @@ castRStep ::
     RCoHas sig [] rco t1 t2 ->
     HasKind sig [] t2 KType ->
     Progress sig (ECastR v rco)
-castRStep _ _ _ (ELam _ _) _ VLam _ _ _ = Done (VCastR (CRVLam LVLam))
-castRStep _ _ _ (ELamR _ _) _ VLamR _ _ _ = Done (VCastR (CRVLam LVLamR))
-castRStep _ _ _ (ETLam _ _) _ VTLam _ _ _ = Done (VCastR (CRVLam LVTLam))
-castRStep _ _ _ (ECoLam _ _ _) _ VCoLam _ _ _ = Done (VCastR (CRVLam LVCoLam))
-castRStep _ _ _ (ECastR v0 r1) r2 (VCastR crv) _ _ _ = Next (ECastR v0 (RCoTrans r1 r2)) (SCastRTrans crv)
-castRStep sig rt lr (ECon d j ts ord xs kos es) rco VCon (TyCon l _ _ _) drco kt =
-    case rcoEnds sig [] rco drco of
+castRStep _ _ _ _ _ VLam _ _ _ = Done (VCastR (CRVLam LVLam))
+castRStep _ _ _ _ _ VLamR _ _ _ = Done (VCastR (CRVLam LVLamR))
+castRStep _ _ _ _ _ VTLam _ _ _ = Done (VCastR (CRVLam LVTLam))
+castRStep _ _ _ _ _ VCoLam _ _ _ = Done (VCastR (CRVLam LVCoLam))
+castRStep _ _ _ v r2 (VCastR crv) _ _ _ = case v of
+    ECastR v0 r1 -> Next (ECastR v0 (RCoTrans r1 r2)) (SCastRTrans crv)
+castRStep sig rt lr v rco VCon (TyCon l _ _ _) drco kt = case v of
+    ECon d j ts ord xs kos es -> case rcoEnds sig [] rco drco of
         IsTy2 _ u2 -> case rcoEndsOk sig [] rco NCNil drco of
             RCoEndsOk _ eq -> castRConStep sig rt lr d j ts ord xs kos es rco u2 eq l drco kt
-castRStep _ _ _ (EVar _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (EApp _ _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (ETApp _ _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (ECoApp _ _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (ECast _ _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (ECase _ _ _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (ECaseR _ _ _ _ _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (ELet _ _ _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (EFix _ _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (ETy _) _ v _ _ _ = case v of {}
-castRStep _ _ _ (EAbsurd _ _) _ v _ _ _ = case v of {}
 
 -- | Representational cast of a constructor: push into same datatype, or keep as a newtype value.
 castRConStep ::
@@ -492,15 +403,8 @@ pushStep ::
     coRight sig co :~: Just u ->
     IsCon d u ->
     Progress sig (ECast (ECon d j ts ord xs kos es) co)
-pushStep d j ord xs kos es co (TCon _ ts') eq IsCon =
-    Next (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es)) (SPush eq)
-pushStep _ _ _ _ _ _ _ (TVar _) _ ic = case ic of {}
-pushStep _ _ _ _ _ _ _ (TArr _ _) _ ic = case ic of {}
-pushStep _ _ _ _ _ _ _ (TAll _ _) _ ic = case ic of {}
-pushStep _ _ _ _ _ _ _ (TPi _ _) _ ic = case ic of {}
-pushStep _ _ _ _ _ _ _ (TCoArr _ _ _) _ ic = case ic of {}
-pushStep _ _ _ _ _ _ _ (TPro _ _ _) _ ic = case ic of {}
-pushStep _ _ _ _ _ _ _ (TTm _) _ ic = case ic of {}
+pushStep d j ord xs kos es co u eq IsCon = case u of
+    TCon _ ts' -> Next (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es)) (SPush eq)
 
 -- | Evidence that a type is an algebraic datatype application.
 data IsDataTy (sig :: Sig) (t :: Ty) where
@@ -517,54 +421,26 @@ castRNotData ::
     RCoHas sig [] rco u1 u2 ->
     IsDataTy sig u2 ->
     Progress sig e
-castRNotData sig rt lr _ rco (TArr a1 b1) (TCon d2 ts2) _ _ drco (IsDataTy l) =
-    rClosedDataNotArr sig rt (RCoSym rco) d2 ts2 a1 b1 lr l (RCSym drco)
-castRNotData sig rt lr _ rco (TPi a1 b1) (TCon d2 ts2) _ _ drco (IsDataTy l) =
-    rClosedDataNotPi sig rt (RCoSym rco) d2 ts2 a1 b1 lr l (RCSym drco)
-castRNotData sig rt lr _ rco (TAll _ b1) (TCon d2 ts2) _ _ drco (IsDataTy l) =
-    rClosedDataNotAll sig rt (RCoSym rco) d2 ts2 b1 lr l (RCSym drco)
-castRNotData sig rt lr _ rco (TCoArr t1' t2' b1) (TCon d2 ts2) _ _ drco (IsDataTy l) =
-    rClosedDataNotCoArr sig rt (RCoSym rco) d2 ts2 t1' t2' b1 lr l (RCSym drco)
-castRNotData sig rt lr _ rco (TCon _ _) (TCon _ _) (CRVNew neq eq1) (TyCon l0 _ _ _) drco (IsDataTy l) =
-    case rcoEndsOk sig [] rco NCNil drco of
-        RCoEndsOk _ eq2 -> case eq1 of
-            Refl -> case eq2 of
-                Refl -> case rClosedDataEq sig rt rco lr l0 l drco of
-                    Refl -> neqIrrefl neq
-castRNotData _ _ _ _ _ (TCon _ _) (TCon _ _) (CRVLam LVLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TCon _ _) (TCon _ _) (CRVLam LVLamR) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TCon _ _) (TCon _ _) (CRVLam LVTLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TCon _ _) (TCon _ _) (CRVLam LVCoLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TVar _) (TCon _ _) (CRVLam LVLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TVar _) (TCon _ _) (CRVLam LVLamR) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TVar _) (TCon _ _) (CRVLam LVTLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TVar _) (TCon _ _) (CRVLam LVCoLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TVar _) (TCon _ _) (CRVNew _ _) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TPro _ _ _) (TCon _ _) (CRVLam LVLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TPro _ _ _) (TCon _ _) (CRVLam LVLamR) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TPro _ _ _) (TCon _ _) (CRVLam LVTLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TPro _ _ _) (TCon _ _) (CRVLam LVCoLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TPro _ _ _) (TCon _ _) (CRVNew _ _) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TTm _) (TCon _ _) (CRVLam LVLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TTm _) (TCon _ _) (CRVLam LVLamR) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TTm _) (TCon _ _) (CRVLam LVTLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TTm _) (TCon _ _) (CRVLam LVCoLam) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ (TTm _) (TCon _ _) (CRVNew _ _) dv _ _ = case dv of {}
-castRNotData _ _ _ _ _ _ (TVar _) _ _ _ dt = case dt of {}
-castRNotData _ _ _ _ _ _ (TArr _ _) _ _ _ dt = case dt of {}
-castRNotData _ _ _ _ _ _ (TAll _ _) _ _ _ dt = case dt of {}
-castRNotData _ _ _ _ _ _ (TPi _ _) _ _ _ dt = case dt of {}
-castRNotData _ _ _ _ _ _ (TCoArr _ _ _) _ _ _ dt = case dt of {}
-castRNotData _ _ _ _ _ _ (TPro _ _ _) _ _ _ dt = case dt of {}
-castRNotData _ _ _ _ _ _ (TTm _) _ _ _ dt = case dt of {}
-
--- | Retained datatype index and arguments of @TCon d ts@.
-data ConPartsE (t :: Ty) where
-    ConPartsE :: foreach (d :: Nat) (ts :: List Ty) -> t :~: TCon d ts -> ConPartsE t
-
--- | Extract @d@ and @ts@ from @IsTy (TCon d ts)@.
-conPartsE :: forall d ts. IsTy (TCon d ts) -> ConPartsE (TCon d ts)
-conPartsE (IsTy (TCon d' ts')) = ConPartsE d' ts' Refl
+castRNotData sig rt lr _ rco u1 u2 crv dv drco (IsDataTy l) = case u2 of
+    TCon d2 ts2 -> case crv of
+        CRVLam LVLam -> case dv of
+            TyLam{} -> case u1 of
+                TArr a1 b1 -> rClosedDataNotArr sig rt (RCoSym rco) d2 ts2 a1 b1 lr l (RCSym drco)
+        CRVLam LVLamR -> case dv of
+            TyLamR{} -> case u1 of
+                TPi a1 b1 -> rClosedDataNotPi sig rt (RCoSym rco) d2 ts2 a1 b1 lr l (RCSym drco)
+        CRVLam LVTLam -> case dv of
+            TyTLam{} -> case u1 of
+                TAll _ b1 -> rClosedDataNotAll sig rt (RCoSym rco) d2 ts2 b1 lr l (RCSym drco)
+        CRVLam LVCoLam -> case dv of
+            TyCoLam{} -> case u1 of
+                TCoArr t1' t2' b1 -> rClosedDataNotCoArr sig rt (RCoSym rco) d2 ts2 t1' t2' b1 lr l (RCSym drco)
+        CRVNew neq eq1 -> case dv of
+            TyCon l0 _ _ _ -> case rcoEndsOk sig [] rco NCNil drco of
+                RCoEndsOk _ eq2 -> case eq1 of
+                    Refl -> case eq2 of
+                        Refl -> case rClosedDataEq sig rt rco lr l0 l drco of
+                            Refl -> neqIrrefl neq
 
 {- | Canonical forms at a datatype: an ordinary match takes the alternative
 of the constructor.
@@ -579,27 +455,17 @@ caseStep ::
     Lookup sig d (MkDecl ks cs) ->
     AltsOk sig [] alts cs ts r ->
     Progress sig (ECase e r alts)
-caseStep _ _ _ (ECon _ _ _ ord xs kos es) _ alts VCon (TyCon l' lc _ _) l ok = case lookupUnique l l' of
-    Refl -> case pickAlt alts ok lc of
-        Picked alt la -> Next (applyOrd ord alt xs kos es) (SCase la)
-caseStep sig rt lr (ECastR v rco) _ _ (VCastR crv) (TyCastR dv drco _) l _ =
-    case rcoEnds sig [] rco drco of
+caseStep _ _ _ e _ alts VCon (TyCon l' lc _ _) l ok = case e of
+    ECon _ _ _ ord xs kos es -> case lookupUnique l l' of
+        Refl -> case pickAlt alts ok lc of
+            Picked alt la -> Next (applyOrd ord alt xs kos es) (SCase la)
+caseStep sig rt lr e _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
+    ECastR v rco -> case rcoEnds sig [] rco drco of
         IsTy2 u1 u2 -> castRNotData sig rt lr v rco u1 u2 crv dv drco (IsDataTy l)
-caseStep _ _ _ (ELam _ _) _ _ VLam d _ _ = case d of {}
-caseStep _ _ _ (ELamR _ _) _ _ VLamR d _ _ = case d of {}
-caseStep _ _ _ (ETLam _ _) _ _ VTLam d _ _ = case d of {}
-caseStep _ _ _ (ECoLam _ _ _) _ _ VCoLam d _ _ = case d of {}
-caseStep _ _ _ (EVar _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (EApp _ _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (ETApp _ _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (ECoApp _ _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (ECast _ _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (ECase _ _ _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (ECaseR _ _ _ _ _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (ELet _ _ _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (EFix _ _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (ETy _) _ _ v _ _ _ = case v of {}
-caseStep _ _ _ (EAbsurd _ _) _ _ v _ _ _ = case v of {}
+caseStep _ _ _ _ _ _ VLam d _ _ = case d of {}
+caseStep _ _ _ _ _ _ VLamR d _ _ = case d of {}
+caseStep _ _ _ _ _ _ VTLam d _ _ = case d of {}
+caseStep _ _ _ _ _ _ VCoLam d _ _ = case d of {}
 
 {- | Canonical forms at an index datatype: a retained match takes the
 alternative of the constructor.
@@ -615,36 +481,29 @@ caseRStep ::
     Lookup sig d (MkDecl [] cs) ->
     AltsROk sig [] alts cs i d j0 r ->
     Progress sig (ECaseR i e co r alts)
-caseRStep _ _ _ _ (ECon _ _ [] ord [] [] es) co _ alts VCon (TyCon l' lc _ _) _ l ok = case lookupUnique l l' of
-    Refl -> case pickAltR alts ok lc of
-        Picked alt la -> Next (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR la)
-caseRStep _ _ _ _ (ECon _ _ (_ : _) _ _ _ _) _ _ _ VCon d _ _ _ = case d of {}
-caseRStep _ _ _ _ (ECon _ _ [] _ (_ : _) _ _) _ _ _ VCon (TyCon l' lc _ slotsOk) idx l _ = case lookupUnique l l' of
-    Refl -> case idxConsOf idx l of
-        IdxConsOf _ ic -> case vanillaAt ic lc of
-            IsVanilla fo -> slotsNoEx fo slotsOk
-caseRStep _ _ _ _ (ECon _ _ [] _ [] (_ : _) _) _ _ _ VCon (TyCon l' lc _ slotsOk) idx l _ = case lookupUnique l l' of
-    Refl -> case idxConsOf idx l of
-        IdxConsOf _ ic -> case vanillaAt ic lc of
-            IsVanilla fo -> slotsNoEq fo slotsOk
-caseRStep sig rt lr _ (ECastR v rco) _ _ _ (VCastR crv) (TyCastR dv drco _) _ l _ =
-    case rcoEnds sig [] rco drco of
+caseRStep _ _ _ _ e co _ alts VCon d idx l ok = case e of
+    ECon _ _ [] ord [] [] es -> case d of
+        TyCon l' lc _ _ -> case lookupUnique l l' of
+            Refl -> case pickAltR alts ok lc of
+                Picked alt la -> Next (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR la)
+    ECon _ _ (_ : _) _ _ _ _ -> case d of {}
+    ECon _ _ [] _ (_ : _) _ _ -> case d of
+        TyCon l' lc _ slotsOk -> case lookupUnique l l' of
+            Refl -> case idxConsOf idx l of
+                IdxConsOf _ ic -> case vanillaAt ic lc of
+                    IsVanilla fo -> slotsNoEx fo slotsOk
+    ECon _ _ [] _ [] (_ : _) _ -> case d of
+        TyCon l' lc _ slotsOk -> case lookupUnique l l' of
+            Refl -> case idxConsOf idx l of
+                IdxConsOf _ ic -> case vanillaAt ic lc of
+                    IsVanilla fo -> slotsNoEq fo slotsOk
+caseRStep sig rt lr _ e _ _ _ (VCastR crv) (TyCastR dv drco _) _ l _ = case e of
+    ECastR v rco -> case rcoEnds sig [] rco drco of
         IsTy2 u1 u2 -> castRNotData sig rt lr v rco u1 u2 crv dv drco (IsDataTy l)
-caseRStep _ _ _ _ (ELam _ _) _ _ _ VLam d _ _ _ = case d of {}
-caseRStep _ _ _ _ (ELamR _ _) _ _ _ VLamR d _ _ _ = case d of {}
-caseRStep _ _ _ _ (ETLam _ _) _ _ _ VTLam d _ _ _ = case d of {}
-caseRStep _ _ _ _ (ECoLam _ _ _) _ _ _ VCoLam d _ _ _ = case d of {}
-caseRStep _ _ _ _ (EVar _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (EApp _ _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (ETApp _ _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (ECoApp _ _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (ECast _ _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (ECase _ _ _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (ECaseR _ _ _ _ _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (ELet _ _ _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (EFix _ _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (ETy _) _ _ _ v _ _ _ _ = case v of {}
-caseRStep _ _ _ _ (EAbsurd _ _) _ _ _ v _ _ _ _ = case v of {}
+caseRStep _ _ _ _ _ _ _ _ VLam d _ _ _ = case d of {}
+caseRStep _ _ _ _ _ _ _ _ VLamR d _ _ _ = case d of {}
+caseRStep _ _ _ _ _ _ _ _ VTLam d _ _ _ = case d of {}
+caseRStep _ _ _ _ _ _ _ _ VCoLam d _ _ _ = case d of {}
 
 -- | A vanilla constructor: no existentials and no equations.
 type IsVanilla :: Con -> Type
@@ -679,15 +538,6 @@ absurdClosed ::
     a
 absurdClosed sig ws co dco (ApartPro n) = case proIndex sig ws co dco of
     Refl -> neqIrrefl n
-
--- | No variable is different from itself.
-neqIrrefl :: Neq i i -> a
-neqIrrefl (NeqLt p) = ltIrrefl p
-neqIrrefl (NeqGt p) = ltIrrefl p
-
--- | No variable is below itself.
-ltIrrefl :: Lt i i -> a
-ltIrrefl (LtSucc p) = ltIrrefl p
 
 -- | An alternative at a known position.
 data Picked (alts :: List Expr) (i :: Nat) where

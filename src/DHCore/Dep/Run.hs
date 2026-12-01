@@ -21,10 +21,6 @@ import Data.Nat.Dependent (Nat (..))
 
 {- | The result of evaluation, with the trace of reduction steps and a
 typing derivation for the final expression.
-
-The parameters are in the order of their first use in the fields. In
-another order, a match on a constructor fails Core Lint
-(repros/RetainedFieldOrderLint.hs).
 -}
 data EvalResult (sig :: Sig) (e :: Expr) (a :: Ty) where
     -- | Evaluation reached a value.

@@ -2,7 +2,6 @@
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | Type erasure for the second kernel (Eisenberg's thesis, section 5.11).
 
@@ -23,7 +22,6 @@ See Note [Type erasure with value type lambdas].
 -}
 module DHCore.Dep.EraseThm (
     RTerm (..),
-    replExpr (..),
     eraseTerm (..),
     eraseTerms (..),
     shiftRTerm (..),
@@ -54,20 +52,21 @@ module DHCore.Dep.EraseThm (
     evalRTerm (..),
 ) where
 
-import DHCore.Dep.Ends (coRight (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), rcoRight (..))
+import DHCore.Dep.Context (Got (..), IsExpr (..), IsTys (..), lookupVal)
+import DHCore.Dep.Ends (coRight (..), nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), rcoRight (..))
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Preserve (preserve)
-import DHCore.Dep.Sig (slotOrder (..))
+import DHCore.Dep.Sig (lookupUnique, slotOrder (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..), StepsTo (..), Value (..), applyOrd (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
-    Kind (..),
     RCo (..),
     Repl (..),
     SlotTag (..),
     Ty (..),
     coerRepl (..),
+    replE (..),
     shiftE (..),
     shiftEs (..),
     shiftRepl (..),
@@ -85,7 +84,6 @@ import DHCore.Dep.Typing (
     Lookup (..),
     LookupEntry (..),
     Sig,
-    Slot (..),
     SlotsOk (..),
     WfSig,
  )
@@ -280,18 +278,14 @@ eraseShiftEs c (e : es) = case eraseShift c e of
     Refl -> case eraseShiftEs c es of Refl -> Refl
 
 -- | Helper for variable substitution under erasure.
-eraseSubstVar :: foreach (r :: Repl) (m :: Maybe Nat) -> eraseTerm (substEVar r m) :~: substRVar (eraseTerm (replExpr r)) m
+eraseSubstVar :: foreach (r :: Repl) (m :: Maybe Nat) -> eraseTerm (substEVar r m) :~: substRVar (eraseTerm (replE r)) m
 eraseSubstVar (Repl _ _ _) Nothing = Refl
 eraseSubstVar _ (Just _) = Refl
-
--- | Extract the expression component of a substitution replacement.
-replExpr :: Repl -> Expr
-replExpr (Repl _ _ e) = e
 
 -- | Erasure commutes with substitution on expressions for any replacement.
 eraseSubst ::
     foreach (c :: Nat) (r :: Repl) (e :: Expr) ->
-    eraseTerm (substE c r e) :~: substRTerm c (eraseTerm (replExpr r)) (eraseTerm e)
+    eraseTerm (substE c r e) :~: substRTerm c (eraseTerm (replE r)) (eraseTerm e)
 eraseSubst c r (EVar x) = eraseSubstVar r (thick c x)
 eraseSubst c (Repl rt rc re) (ELam _ b) = case eraseSubst (Succ c) (shiftRepl Zero (Repl rt rc re)) b of
     Refl -> case eraseShift Zero re of Refl -> Refl
@@ -323,7 +317,7 @@ eraseSubst _ _ (EAbsurd _ _) = Refl
 -- | Erasure commutes with substitution on lists of expressions.
 eraseSubstEs ::
     foreach (c :: Nat) (r :: Repl) (es :: List Expr) ->
-    eraseTerms (substEs c r es) :~: substRTerms c (eraseTerm (replExpr r)) (eraseTerms es)
+    eraseTerms (substEs c r es) :~: substRTerms c (eraseTerm (replE r)) (eraseTerms es)
 eraseSubstEs _ _ [] = Refl
 eraseSubstEs c r (e : es) = case eraseSubst c r e of
     Refl -> case eraseSubstEs c r es of Refl -> Refl
@@ -544,11 +538,6 @@ rValueNoStep RVBox st = case st of {}
 rValueNoStep RVCoLam st = case st of {}
 rValueNoStep RVCon st = case st of {}
 
--- | Lookup uniqueness on runtime alternatives.
-rLookupUnique :: Lookup xs i a -> Lookup xs i b -> a :~: b
-rLookupUnique Here Here = Refl
-rLookupUnique (There l1) (There l2) = rLookupUnique l1 l2
-
 -- | Determinism of the runtime step relation.
 rStepUnique :: RStep r r1 -> RStep r r2 -> r1 :~: r2
 rStepUnique RSBeta RSBeta = Refl
@@ -566,11 +555,11 @@ rStepUnique (RSCoAppCong s1) (RSCoAppCong s2) = case rStepUnique s1 s2 of Refl -
 rStepUnique (RSCaseScrut s1) (RSCaseScrut s2) = case rStepUnique s1 s2 of Refl -> Refl
 rStepUnique (RSCase _) (RSCaseScrut st) = case rValueNoStep RVCon st of {}
 rStepUnique (RSCaseScrut st) (RSCase _) = case rValueNoStep RVCon st of {}
-rStepUnique (RSCase l1) (RSCase l2) = case rLookupUnique l1 l2 of Refl -> Refl
+rStepUnique (RSCase l1) (RSCase l2) = case lookupUnique l1 l2 of Refl -> Refl
 rStepUnique (RSCaseRScrut s1) (RSCaseRScrut s2) = case rStepUnique s1 s2 of Refl -> Refl
 rStepUnique (RSCaseR _) (RSCaseRScrut st) = case rValueNoStep RVCon st of {}
 rStepUnique (RSCaseRScrut st) (RSCaseR _) = case rValueNoStep RVCon st of {}
-rStepUnique (RSCaseR l1) (RSCaseR l2) = case rLookupUnique l1 l2 of Refl -> Refl
+rStepUnique (RSCaseR l1) (RSCaseR l2) = case lookupUnique l1 l2 of Refl -> Refl
 rStepUnique RSLet RSLet = Refl
 rStepUnique RSFix RSFix = Refl
 
@@ -600,7 +589,7 @@ eraseStep e d st = case st of
     STBeta -> case e of
         ETApp (ETLam _ b) t -> case d of
             TyTApp (TyTLam _ db) _ -> case eraseSubst Zero (typeRepl t) b of
-                Refl -> case irrelSubst Zero (eraseTerm (replExpr (typeRepl t))) b (AtIrrelType EHere) db of
+                Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) b (AtIrrelType EHere) db of
                     Refl -> SimOne RSUnbox
     SCoBeta -> case e of
         ECoApp (ECoLam _ _ b) co -> case eraseSubst Zero (coerRepl co) b of
@@ -655,8 +644,8 @@ eraseStep e d st = case st of
                 SimOne rs -> SimOne (RSCaseScrut rs)
     SCase la -> case e of
         ECase (ECon _ _ _ _ xs kos es) _ alts -> case d of
-            TyCase (TyCon _ _ _ slotsOk) _ _ _ _ -> case lookupAltOf alts la of
-                AltFound alt -> case eraseApplyOrd alt xs kos es slotsOk of
+            TyCase (TyCon _ _ _ slotsOk) _ _ _ _ -> case lookupVal alts la of
+                Got alt Refl -> case eraseApplyOrd alt xs kos es slotsOk of
                     Refl -> SimOne (RSCase (eraseLookup alts la))
     SCaseRScrut st' -> case e of
         ECaseR _ e0 _ _ _ -> case d of
@@ -665,8 +654,8 @@ eraseStep e d st = case st of
                 SimOne rs -> SimOne (RSCaseRScrut rs)
     SCaseR la -> case e of
         ECaseR _ (ECon _ _ [] _ [] [] es) _ _ alts -> case d of
-            TyCaseR (TyCon _ _ _ slotsOk) _ _ _ _ _ _ -> case lookupAltOf alts la of
-                AltFound alt -> case eraseApplyOrd alt [] [] es slotsOk of
+            TyCaseR (TyCon _ _ _ slotsOk) _ _ _ _ _ _ -> case lookupVal alts la of
+                Got alt Refl -> case eraseApplyOrd alt [] [] es slotsOk of
                     Refl -> SimOne (RSCaseR (eraseLookup alts la))
     SLet -> case e of
         ELet _ e0 b -> case eraseSubst Zero (termRepl e0) b of
@@ -675,76 +664,63 @@ eraseStep e d st = case st of
         EFix a e0 -> case eraseSubst Zero (termRepl (EFix a e0)) e0 of
             Refl -> SimOne RSFix
 
--- | Extract a retained copy of an element from a list lookup.
-data AltFound (alt :: Expr) where
-    AltFound :: foreach (x :: Expr) -> AltFound x
-
--- | Recover the retained alternative from a 'Lookup' into a retained list.
-lookupAltOf :: forall i alt. foreach (alts :: List Expr) -> Lookup alts i alt -> AltFound alt
-lookupAltOf (a : _) Here = AltFound a
-lookupAltOf (_ : as) (There l) = lookupAltOf as l
-
 -- | Recover the retained target expression of a single 'Step'.
-stepTarget :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> AltFound e'
+stepTarget :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> IsExpr e'
 stepTarget sig e st = case st of
-    SBeta -> case e of EApp (ELam _ b) arg -> AltFound (substE Zero (termRepl arg) b)
-    SBetaR -> case e of EApp (ELamR _ b) arg -> AltFound (substE Zero (termRepl arg) b)
-    STBeta -> case e of ETApp (ETLam _ b) t -> AltFound (substE Zero (typeRepl t) b)
-    SCoBeta -> case e of ECoApp (ECoLam _ _ b) co -> AltFound (substE Zero (coerRepl co) b)
+    SBeta -> case e of EApp (ELam _ b) arg -> IsExpr (substE Zero (termRepl arg) b)
+    SBetaR -> case e of EApp (ELamR _ b) arg -> IsExpr (substE Zero (termRepl arg) b)
+    STBeta -> case e of ETApp (ETLam _ b) t -> IsExpr (substE Zero (typeRepl t) b)
+    SCoBeta -> case e of ECoApp (ECoLam _ _ b) co -> IsExpr (substE Zero (coerRepl co) b)
     SAppL st' -> case e of
         EApp f arg -> case stepTarget sig f st' of
-            AltFound f' -> AltFound (EApp f' arg)
+            IsExpr f' -> IsExpr (EApp f' arg)
     STAppL st' -> case e of
         ETApp e0 t -> case stepTarget sig e0 st' of
-            AltFound e' -> AltFound (ETApp e' t)
+            IsExpr e' -> IsExpr (ETApp e' t)
     SCoAppL st' -> case e of
         ECoApp f co -> case stepTarget sig f st' of
-            AltFound f' -> AltFound (ECoApp f' co)
+            IsExpr f' -> IsExpr (ECoApp f' co)
     SCastCong st' -> case e of
         ECast e0 co -> case stepTarget sig e0 st' of
-            AltFound e' -> AltFound (ECast e' co)
-    SCastLam _ -> case e of ECast v _ -> AltFound v
+            IsExpr e' -> IsExpr (ECast e' co)
+    SCastLam _ -> case e of ECast v _ -> IsExpr v
     SPush eq -> case e of
         ECast (ECon d j _ ord xs kos es) co -> case coRightTarget (coRight sig co) eq of
-            TyArgsFound ts2 -> AltFound (ECon d j ts2 ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
-    SCastNomR _ -> case e of ECast (ECastR v rco) co -> AltFound (ECastR v (RCoTrans rco (RCoSub co)))
+            IsTys ts2 -> IsExpr (ECon d j ts2 ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
+    SCastNomR _ -> case e of ECast (ECastR v rco) co -> IsExpr (ECastR v (RCoTrans rco (RCoSub co)))
     SCastRCong st' -> case e of
         ECastR e0 rco -> case stepTarget sig e0 st' of
-            AltFound e' -> AltFound (ECastR e' rco)
-    SCastRTrans _ -> case e of ECastR (ECastR v r1) r2 -> AltFound (ECastR v (RCoTrans r1 r2))
+            IsExpr e' -> IsExpr (ECastR e' rco)
+    SCastRTrans _ -> case e of ECastR (ECastR v r1) r2 -> IsExpr (ECastR v (RCoTrans r1 r2))
     SPushRCon eq -> case e of
         ECastR (ECon d j _ ord xs kos es) rco -> case coRightTarget (rcoRight sig rco) eq of
-            TyArgsFound ts2 -> AltFound (ECon d j ts2 ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+            IsTys ts2 -> IsExpr (ECon d j ts2 ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
     SPushRApp -> case e of
-        EApp (ECastR v rco) arg -> AltFound (ECastR (EApp v (ECastR arg (RCoSym (RCoDom rco)))) (RCoCod rco))
+        EApp (ECastR v rco) arg -> IsExpr (ECastR (EApp v (ECastR arg (RCoSym (RCoDom rco)))) (RCoCod rco))
     SPushRAppR -> case e of
-        EApp (ECastR v rco) arg -> AltFound (ECastR (EApp v (ECastR arg (RCoSym (RCoPiDom rco)))) (RCoInstR rco arg))
+        EApp (ECastR v rco) arg -> IsExpr (ECastR (EApp v (ECastR arg (RCoSym (RCoPiDom rco)))) (RCoInstR rco arg))
     SPushRTApp -> case e of
-        ETApp (ECastR v rco) t -> AltFound (ECastR (ETApp v t) (RCoInst rco t))
+        ETApp (ECastR v rco) t -> IsExpr (ECastR (ETApp v t) (RCoInst rco t))
     SPushRCoApp -> case e of
-        ECoApp (ECastR v rco) co -> AltFound (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
+        ECoApp (ECastR v rco) co -> IsExpr (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
     SCaseScrut st' -> case e of
         ECase e0 r alts -> case stepTarget sig e0 st' of
-            AltFound e' -> AltFound (ECase e' r alts)
+            IsExpr e' -> IsExpr (ECase e' r alts)
     SCase la -> case e of
-        ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupAltOf alts la of
-            AltFound alt -> AltFound (applyOrd ord alt xs kos es)
+        ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts la of
+            Got alt Refl -> IsExpr (applyOrd ord alt xs kos es)
     SCaseRScrut st' -> case e of
         ECaseR i e0 co r alts -> case stepTarget sig e0 st' of
-            AltFound e' -> AltFound (ECaseR i e' (CoTrans co (CoStep e0 e')) r alts)
+            IsExpr e' -> IsExpr (ECaseR i e' (CoTrans co (CoStep e0 e')) r alts)
     SCaseR la -> case e of
-        ECaseR _ (ECon _ _ [] ord [] [] es) co _ alts -> case lookupAltOf alts la of
-            AltFound alt -> AltFound (ECoApp (applyOrd ord alt [] [] es) co)
-    SLet -> case e of ELet _ e0 b -> AltFound (substE Zero (termRepl e0) b)
-    SFix -> case e of EFix a e0 -> AltFound (substE Zero (termRepl (EFix a e0)) e0)
-
--- | Retained type-argument list extracted from @Just (TCon d ts)@.
-data TyArgsFound (ts :: List Ty) where
-    TyArgsFound :: foreach (ts' :: List Ty) -> TyArgsFound ts'
+        ECaseR _ (ECon _ _ [] ord [] [] es) co _ alts -> case lookupVal alts la of
+            Got alt Refl -> IsExpr (ECoApp (applyOrd ord alt [] [] es) co)
+    SLet -> case e of ELet _ e0 b -> IsExpr (substE Zero (termRepl e0) b)
+    SFix -> case e of EFix a e0 -> IsExpr (substE Zero (termRepl (EFix a e0)) e0)
 
 -- | Recover the retained argument list from @m :~: Just (TCon d ts)@.
-coRightTarget :: forall d ts. foreach (m :: Maybe Ty) -> m :~: Just (TCon d ts) -> TyArgsFound ts
-coRightTarget (Just (TCon _ ts')) Refl = TyArgsFound ts'
+coRightTarget :: forall d ts. foreach (m :: Maybe Ty) -> m :~: Just (TCon d ts) -> IsTys ts
+coRightTarget (Just (TCon _ ts')) Refl = IsTys ts'
 
 -- | Multi-step simulation: a typed reduction sequence erases to a runtime reduction sequence.
 eraseSteps ::
@@ -757,7 +733,7 @@ eraseSteps ::
     RStepsTo (eraseTerm e) (eraseTerm e')
 eraseSteps _ _ _ _ StepsRefl = RStepsRefl
 eraseSteps sig ws e de (StepsCons st rest) = case stepTarget sig e st of
-    AltFound e1 -> case preserve sig ws e de st of
+    IsExpr e1 -> case preserve sig ws e de st of
         de1 -> case eraseStep e de st of
             SimZero Refl -> eraseSteps sig ws e1 de1 rest
             SimOne rs -> RStepsCons rs (eraseSteps sig ws e1 de1 rest)
@@ -812,13 +788,13 @@ rStepOf (RCoApp (RCoLam b)) = Just (substRTerm Zero RAbsurd b)
 rStepOf (RCoApp f) = case rStepOf f of
     Just f' -> Just (RCoApp f')
     Nothing -> Nothing
-rStepOf (RCase (RCon _ i ord es) alts) = case nthRTerm alts i of
+rStepOf (RCase (RCon _ i ord es) alts) = case nthMay alts i of
     Just alt -> Just (rApplyOrd ord alt es)
     Nothing -> Nothing
 rStepOf (RCase e alts) = case rStepOf e of
     Just e' -> Just (RCase e' alts)
     Nothing -> Nothing
-rStepOf (RCaseR (RCon _ i ord es) alts) = case nthRTerm alts i of
+rStepOf (RCaseR (RCon _ i ord es) alts) = case nthMay alts i of
     Just alt -> Just (RCoApp (rApplyOrd ord alt es))
     Nothing -> Nothing
 rStepOf (RCaseR e alts) = case rStepOf e of
@@ -832,12 +808,6 @@ rStepOf (RBox _) = Nothing
 rStepOf (RCoLam _) = Nothing
 rStepOf (RCon _ _ _ _) = Nothing
 rStepOf RAbsurd = Nothing
-
--- | Look up an alternative at position @i@ in a list of runtime terms.
-nthRTerm :: List RTerm -> Nat -> Maybe RTerm
-nthRTerm [] _ = Nothing
-nthRTerm (a : _) Zero = Just a
-nthRTerm (_ : as) (Succ i) = nthRTerm as i
 
 -- | Fuel-bounded runtime evaluator on erased terms.
 evalRTerm :: Nat -> RTerm -> Maybe RTerm

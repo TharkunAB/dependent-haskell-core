@@ -1,11 +1,7 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
-{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- The equations of 'preserve' match nested constructors on the retained
--- expression. GHC expands them to case trees with alternatives that cannot
--- match, and warns about these generated alternatives.
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | Weakening and substitution lemmas for the typing judgment, and the
 preservation theorem for 'DHCore.Eval.Step'. With 'DHCore.Eval.progress',
@@ -34,8 +30,8 @@ import DHCore.Check (SynthDec (..), lookupUnique, synth, typeUnique)
 import DHCore.Eval (Step (..))
 import DHCore.Expr (Expr (..))
 import DHCore.Lemmas
-import DHCore.Subst (applyArgs, shiftE, shiftEs, shiftTE, shiftTEs, substE, substEs, substTE, substTEs)
-import DHCore.Type (Ty (..), shiftTy, shiftTys, shiftVar, substParamsList, substTy, substTys, thick)
+import DHCore.Subst (applyArgs (..), shiftE (..), shiftEs (..), shiftTE (..), shiftTEs (..), substE (..), substEs (..), substTE (..), substTEs (..))
+import DHCore.Type (Ty (..), shiftTy (..), shiftTys (..), shiftVar (..), substParamsList (..), substTy (..), substTys (..), thick (..))
 import DHCore.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -140,12 +136,9 @@ allBodyOf ::
     Is b
 allBodyOf sig n g e d = case synth sig n g e of
     Untypable ne -> absurd (ne d)
-    Typed te d' -> case te of
-        TAll b' -> case typeUnique d' d of
-            Refl -> Is b'
-        TVar _ -> case typeUnique d' d of {}
-        TArr _ _ -> case typeUnique d' d of {}
-        TCon _ _ -> case typeUnique d' d of {}
+    Typed te d' -> case typeUnique d' d of
+        Refl -> case Is te of
+            Is (TAll b') -> Is b'
 
 {- | The type arguments of the datatype type of a typed expression, as a
 retained value.
@@ -156,12 +149,9 @@ conArgsOf ::
     IsTys ts
 conArgsOf sig n g e d = case synth sig n g e of
     Untypable ne -> absurd (ne d)
-    Typed te d' -> case te of
-        TCon _ ts' -> case typeUnique d' d of
-            Refl -> IsTys ts'
-        TVar _ -> case typeUnique d' d of {}
-        TArr _ _ -> case typeUnique d' d of {}
-        TAll _ -> case typeUnique d' d of {}
+    Typed te d' -> case typeUnique d' d of
+        Refl -> case Is te of
+            Is (TCon _ ts') -> IsTys ts'
 
 -- | The well-formedness of a declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl k cs) -> WfCons sig k cs

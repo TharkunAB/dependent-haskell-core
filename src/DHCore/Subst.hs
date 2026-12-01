@@ -15,8 +15,6 @@ module DHCore.Subst (
     substEs (..),
     substTE (..),
     substTEs (..),
-    betaE (..),
-    tbetaE (..),
     applyArgs (..),
 ) where
 
@@ -104,20 +102,6 @@ substTE c s (EFix a e) = EFix (substTy c s a) (substTE c s e)
 substTEs :: Nat -> Ty -> List Expr -> List Expr
 substTEs _ _ [] = []
 substTEs c s (e : es) = substTE c s e : substTEs c s es
-
-{- | The result of a beta step: the body @b@ with @e@ for term index 0.
-
-GHC certifies 'substE' and 'substTE' only because these callers exist in
-this module (repros/UncalledNotCertified). GHC does not certify 'betaE'
-and 'tbetaE' themselves (repros/WrapperNotCertified), so the rules in
-"DHCore.Eval" use 'substE' and 'substTE' directly.
--}
-betaE :: Expr -> Expr -> Expr
-betaE b e = substE Zero e b
-
--- | The result of a type beta step: the body @b@ with @t@ for type index 0.
-tbetaE :: Expr -> Ty -> Expr
-tbetaE b t = substTE Zero t b
 
 -- | Apply a function to a list of arguments, from left to right.
 applyArgs :: Expr -> List Expr -> Expr

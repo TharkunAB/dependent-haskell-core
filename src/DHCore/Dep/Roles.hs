@@ -1,10 +1,6 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- A dependent case must list every constructor, also the ones that the types
--- exclude, and GHC warns about these alternatives.
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | Least sound role inference for signatures of the second kernel. See
 Note [Least sound role table].
@@ -26,7 +22,7 @@ module DHCore.Dep.Roles (
     inferLeastRoles (..),
 ) where
 
-import DHCore.Arith (Le (..), ltLeTrans)
+import DHCore.Arith (Le (..), leSuccR, leToLtSucc, ltLeTrans, ltSuccR)
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -495,52 +491,26 @@ bumpTyActLe ::
     RoleGe req' req ->
     RoleTy rt' (prependNom d full) t req' ->
     RolesLe (bumpTyAct rt d t req rs) rs'
-bumpTyActLe _ d (TVar x) req rs np _ le pe greq ok = case notPhantGe np greq of
-    NPRep -> case ok of
-        RTVar l g -> bumpVarLe d x req rs le pe l (roleGeTrans g greq)
-    NPNom -> case ok of
-        RTVar l g -> bumpVarLe d x req rs le pe l (roleGeTrans g greq)
-bumpTyActLe rt d (TArr a b) req rs np rtle le pe greq ok = case notPhantGe np greq of
-    NPRep -> case ok of
-        RTArr ra rb -> bumpTyLe rt d b req (bumpTy rt d a req rs) rtle (bumpTyLe rt d a req rs rtle le pe greq ra) pe greq rb
-    NPNom -> case ok of
-        RTArr ra rb -> bumpTyLe rt d b req (bumpTy rt d a req rs) rtle (bumpTyLe rt d a req rs rtle le pe greq ra) pe greq rb
-bumpTyActLe rt d (TAll _ b) req rs np rtle le pe greq ok = case notPhantGe np greq of
-    NPRep -> case ok of
-        RTAll rb -> bumpTyLe rt (Succ d) b req rs rtle le pe greq rb
-    NPNom -> case ok of
-        RTAll rb -> bumpTyLe rt (Succ d) b req rs rtle le pe greq rb
-bumpTyActLe rt d (TPi a b) req rs np rtle le pe greq ok = case notPhantGe np greq of
-    NPRep -> case ok of
-        RTPi ra rb -> bumpTyLe rt (Succ d) b req (bumpTy rt d a RNom rs) rtle (bumpTyLe rt d a RNom rs rtle le pe RGNom ra) pe greq rb
-    NPNom -> case ok of
-        RTPi ra rb -> bumpTyLe rt (Succ d) b req (bumpTy rt d a RNom rs) rtle (bumpTyLe rt d a RNom rs rtle le pe RGNom ra) pe greq rb
-bumpTyActLe rt d (TCoArr t1 t2 b) req rs np rtle le pe greq ok = case notPhantGe np greq of
-    NPRep -> case ok of
-        RTCoArr r1 r2 rb ->
+bumpTyActLe rt d t req rs np rtle le pe greq ok = case ok of
+    RTPhant -> case notPhantGe np greq of {}
+    RTVar l g -> case t of
+        TVar x -> bumpVarLe d x req rs le pe l (roleGeTrans g greq)
+    RTArr ra rb -> case t of
+        TArr a b -> bumpTyLe rt d b req (bumpTy rt d a req rs) rtle (bumpTyLe rt d a req rs rtle le pe greq ra) pe greq rb
+    RTAll rb -> case t of
+        TAll _ b -> bumpTyLe rt (Succ d) b req rs rtle le pe greq rb
+    RTPi ra rb -> case t of
+        TPi a b -> bumpTyLe rt (Succ d) b req (bumpTy rt d a RNom rs) rtle (bumpTyLe rt d a RNom rs rtle le pe RGNom ra) pe greq rb
+    RTCoArr r1 r2 rb -> case t of
+        TCoArr t1 t2 b ->
             let le1 = bumpTyLe rt d t1 RNom rs rtle le pe RGNom r1
                 rs1 = bumpTy rt d t1 RNom rs
                 le2 = bumpTyLe rt d t2 RNom rs1 rtle le1 pe RGNom r2
              in bumpTyLe rt (Succ d) b req (bumpTy rt d t2 RNom rs1) rtle le2 pe greq rb
-    NPNom -> case ok of
-        RTCoArr r1 r2 rb ->
-            let le1 = bumpTyLe rt d t1 RNom rs rtle le pe RGNom r1
-                rs1 = bumpTy rt d t1 RNom rs
-                le2 = bumpTyLe rt d t2 RNom rs1 rtle le1 pe RGNom r2
-             in bumpTyLe rt (Succ d) b req (bumpTy rt d t2 RNom rs1) rtle le2 pe greq rb
-bumpTyActLe rt d (TCon dc us) req rs np rtle le pe greq ok = case notPhantGe np greq of
-    NPRep -> case ok of
-        RTCon l rargs -> bumpArgsLe rt d us (rolesOf rt dc) req rs rtle le pe greq (roleTableLeLookup rt dc rtle l) rargs
-    NPNom -> case ok of
-        RTCon l rargs -> bumpArgsLe rt d us (rolesOf rt dc) req rs rtle le pe greq (roleTableLeLookup rt dc rtle l) rargs
-bumpTyActLe rt d (TPro _ _ us) _ rs np rtle le pe greq ok = case notPhantGe np greq of
-    NPRep -> case ok of
-        RTPro rtys -> bumpTysLe rt d us RNom rs rtle le pe RGNom rtys
-    NPNom -> case ok of
-        RTPro rtys -> bumpTysLe rt d us RNom rs rtle le pe RGNom rtys
-bumpTyActLe _ _ (TTm _) _ _ np _ _ _ greq ok = case notPhantGe np greq of
-    NPRep -> case ok of {}
-    NPNom -> case ok of {}
+    RTCon l rargs -> case t of
+        TCon dc us -> bumpArgsLe rt d us (rolesOf rt dc) req rs rtle le pe greq (roleTableLeLookup rt dc rtle l) rargs
+    RTPro rtys -> case t of
+        TPro _ _ us -> bumpTysLe rt d us RNom rs rtle le pe RGNom rtys
 
 -- | 'bumpArgs' stays below any sound role table.
 bumpArgsLe ::
@@ -938,75 +908,38 @@ ltSuccToLe LtZero = LeZero
 ltSuccToLe (LtSucc LtZero) = LeSucc LeZero
 ltSuccToLe (LtSucc (LtSucc p)) = LeSucc (ltSuccToLe (LtSucc p))
 
--- | Non-retained singleton for 'Nat', avoiding retained function-call args at -O2.
-type SNat :: Nat -> Type
-data SNat n where
-    SZ :: SNat Zero
-    SS :: SNat n -> SNat (Succ n)
-
--- | Addition on 'SNat'.
-sAdd :: SNat m -> SNat n -> SNat (addNat m n)
-sAdd SZ n = n
-sAdd (SS m) n = SS (sAdd m n)
-
--- | Singleton for 'roleSlack'.
-sRoleSlack :: foreach (r :: Role) -> SNat (roleSlack r)
-sRoleSlack RPhant = SS (SS SZ)
-sRoleSlack RRep = SS SZ
-sRoleSlack RNom = SZ
-
--- | Singleton for 'rolesSlack'.
-sRolesSlack :: foreach (rs :: List Role) -> SNat (rolesSlack rs)
-sRolesSlack [] = SZ
-sRolesSlack (r : rs) = sAdd (sRoleSlack r) (sRolesSlack rs)
-
 -- | Monotonicity of 'addNat' for 'Le'.
-addLe :: SNat b -> Le a b -> Le c d -> Le (addNat a c) (addNat b d)
-addLe SZ LeZero lcd = lcd
-addLe (SS b) LeZero lcd = leAddR (SS b) lcd
-addLe (SS b) (LeSucc lab) lcd = LeSucc (addLe b lab lcd)
+addLe :: foreach (b :: Nat) -> Le a b -> Le c d -> Le (addNat a c) (addNat b d)
+addLe Zero LeZero lcd = lcd
+addLe (Succ b) LeZero lcd = leAddR (Succ b) lcd
+addLe (Succ b) (LeSucc lab) lcd = LeSucc (addLe b lab lcd)
 
 -- | @c <= d@ gives @c <= b + d@.
-leAddR :: SNat b -> Le c d -> Le c (addNat b d)
-leAddR SZ lcd = lcd
-leAddR (SS b) lcd = leSuccRight (leAddR b lcd)
-
--- | @x <= y@ gives @x <= Succ y@.
-leSuccRight :: Le x y -> Le x (Succ y)
-leSuccRight LeZero = LeZero
-leSuccRight (LeSucc p) = LeSucc (leSuccRight p)
+leAddR :: foreach (b :: Nat) -> Le c d -> Le c (addNat b d)
+leAddR Zero lcd = lcd
+leAddR (Succ b) lcd = leSuccR (leAddR b lcd)
 
 -- | Strict monotonicity of 'addNat' in its first argument.
-addLtL :: SNat b -> Lt a b -> Le c d -> Lt (addNat a c) (addNat b d)
-addLtL SZ lt _ = case lt of {}
-addLtL (SS b) LtZero lcd = ltAddR b lcd
-addLtL (SS b) (LtSucc p) lcd = LtSucc (addLtL b p lcd)
+addLtL :: foreach (b :: Nat) -> Lt a b -> Le c d -> Lt (addNat a c) (addNat b d)
+addLtL Zero lt _ = case lt of {}
+addLtL (Succ b) LtZero lcd = ltAddR b lcd
+addLtL (Succ b) (LtSucc p) lcd = LtSucc (addLtL b p lcd)
 
 -- | @c <= d@ gives @c < Succ (b + d)@.
-ltAddR :: SNat b -> Le c d -> Lt c (Succ (addNat b d))
-ltAddR SZ lcd = leToLt lcd
-ltAddR (SS b) lcd = ltSuccRight (ltAddR b lcd)
-
--- | @x <= y@ gives @x < Succ y@.
-leToLt :: Le x y -> Lt x (Succ y)
-leToLt LeZero = LtZero
-leToLt (LeSucc p) = LtSucc (leToLt p)
-
--- | @x < y@ gives @x < Succ y@.
-ltSuccRight :: Lt x y -> Lt x (Succ y)
-ltSuccRight LtZero = LtZero
-ltSuccRight (LtSucc p) = LtSucc (ltSuccRight p)
+ltAddR :: foreach (b :: Nat) -> Le c d -> Lt c (Succ (addNat b d))
+ltAddR Zero lcd = leToLtSucc lcd
+ltAddR (Succ b) lcd = ltSuccR (ltAddR b lcd)
 
 -- | Strict monotonicity of 'addNat' in its second argument.
-addLtR :: SNat b -> Le a b -> Lt c d -> Lt (addNat a c) (addNat b d)
-addLtR SZ LeZero ltcd = ltcd
-addLtR (SS b) LeZero ltcd = ltAddR2 (SS b) ltcd
-addLtR (SS b) (LeSucc lab) ltcd = LtSucc (addLtR b lab ltcd)
+addLtR :: foreach (b :: Nat) -> Le a b -> Lt c d -> Lt (addNat a c) (addNat b d)
+addLtR Zero LeZero ltcd = ltcd
+addLtR (Succ b) LeZero ltcd = ltAddR2 (Succ b) ltcd
+addLtR (Succ b) (LeSucc lab) ltcd = LtSucc (addLtR b lab ltcd)
 
 -- | @c < d@ gives @c < b + d@.
-ltAddR2 :: SNat b -> Lt c d -> Lt c (addNat b d)
-ltAddR2 SZ ltcd = ltcd
-ltAddR2 (SS b) ltcd = ltSuccRight (ltAddR2 b ltcd)
+ltAddR2 :: foreach (b :: Nat) -> Lt c d -> Lt c (addNat b d)
+ltAddR2 Zero ltcd = ltcd
+ltAddR2 (Succ b) ltcd = ltSuccR (ltAddR2 b ltcd)
 
 -- | @addNat m n = Zero@ gives @m = Zero@.
 addZeroL :: foreach (m :: Nat) (n :: Nat) -> addNat m n :~: Zero -> m :~: Zero
@@ -1014,9 +947,9 @@ addZeroL Zero _ _ = Refl
 addZeroL (Succ _) _ eq = case eq of {}
 
 -- | @addNat m n = Zero@ gives @n = Zero@.
-addZeroR :: foreach (m :: Nat) (n :: Nat) -> addNat m n :~: Zero -> n :~: Zero
-addZeroR Zero _ eq = eq
-addZeroR (Succ _) _ eq = case eq of {}
+addZeroR :: foreach (m :: Nat) -> addNat m n :~: Zero -> n :~: Zero
+addZeroR Zero eq = eq
+addZeroR (Succ _) eq = case eq of {}
 
 -- | Zero slack on a role forces 'RNom'.
 roleSlackZero :: foreach (r :: Role) -> roleSlack r :~: Zero -> r :~: RNom
@@ -1027,9 +960,8 @@ roleSlackZero RRep eq = case eq of {}
 -- | Zero slack on a role list gives 'AllNomRoles'.
 rolesSlackZero :: foreach (rs :: List Role) -> rolesSlack rs :~: Zero -> AllNomRoles rs
 rolesSlackZero [] _ = ANRNil
-rolesSlackZero (r : rs) eq = case addZeroL (roleSlack r) (rolesSlack rs) eq of
-    er -> case roleSlackZero r er of
-        Refl -> ANRCons (rolesSlackZero rs (addZeroR (roleSlack r) (rolesSlack rs) eq))
+rolesSlackZero (r : rs) eq = case roleSlackZero r (addZeroL (roleSlack r) (rolesSlack rs) eq) of
+    Refl -> ANRCons (rolesSlackZero rs (addZeroR (roleSlack r) eq))
 
 -- | Zero slack on a role table gives 'AllNomTable'.
 tableSlackZero :: foreach (rt :: RoleTable) -> tableSlack rt :~: Zero -> AllNomTable rt
@@ -1037,7 +969,7 @@ tableSlackZero [] _ = ANTNil
 tableSlackZero (rs : rt) eq =
     ANTCons
         (rolesSlackZero rs (addZeroL (rolesSlack rs) (tableSlack rt) eq))
-        (tableSlackZero rt (addZeroR (rolesSlack rs) (tableSlack rt) eq))
+        (tableSlackZero rt (addZeroR (rolesSlack rs) eq))
 
 -- | An all-'RNom' list is above any list of the same shape.
 allNomRolesGe :: RoleLen ks rs' -> RoleLen ks rs -> AllNomRoles rs -> RolesLe rs' rs
@@ -1123,14 +1055,12 @@ decEqRoleTable (a : as) (b : bs) (RTLECons le rest) = case decEqRoles a b le of
         DiffRoleTable neqs -> DiffRoleTable (NRTTl neqs)
 
 -- | Higher roles have less or equal slack.
-roleGeSlack :: foreach (a :: Role) (b :: Role) -> RoleGe b a -> Le (roleSlack b) (roleSlack a)
-roleGeSlack RPhant RPhant RGPhant = LeSucc (LeSucc LeZero)
-roleGeSlack RPhant RRep RGPhant = LeSucc LeZero
-roleGeSlack RPhant RNom RGPhant = LeZero
-roleGeSlack RPhant RNom RGNom = LeZero
-roleGeSlack RRep RRep RGRep = LeSucc LeZero
-roleGeSlack RRep RNom RGNom = LeZero
-roleGeSlack RNom RNom RGNom = LeZero
+roleGeSlack :: foreach (b :: Role) -> RoleGe b a -> Le (roleSlack b) (roleSlack a)
+roleGeSlack RPhant RGPhant = LeSucc (LeSucc LeZero)
+roleGeSlack RRep RGPhant = LeSucc LeZero
+roleGeSlack RNom RGPhant = LeZero
+roleGeSlack RRep RGRep = LeSucc LeZero
+roleGeSlack RNom RGNom = LeZero
 
 -- | Strictly higher roles have strictly smaller slack.
 roleStrictSlack :: RoleGe b a -> NeqRole a b -> Lt (roleSlack b) (roleSlack a)
@@ -1143,7 +1073,7 @@ roleStrictSlack RGNom NRRepNom = LtZero
 -- | 'RolesLe' decreases or keeps 'rolesSlack'.
 rolesGeSlack :: foreach (as :: List Role) (bs :: List Role) -> RolesLe as bs -> Le (rolesSlack bs) (rolesSlack as)
 rolesGeSlack [] [] RLENil = LeZero
-rolesGeSlack (a : as) (b : bs) (RLECons g rest) = addLe (sRoleSlack a) (roleGeSlack a b g) (rolesGeSlack as bs rest)
+rolesGeSlack (a : as) (b : bs) (RLECons g rest) = addLe (roleSlack a) (roleGeSlack b g) (rolesGeSlack as bs rest)
 
 -- | A strict 'RolesLe' step strictly decreases 'rolesSlack'.
 rolesStrictSlack ::
@@ -1152,14 +1082,14 @@ rolesStrictSlack ::
     NeqRoles as bs ->
     Lt (rolesSlack bs) (rolesSlack as)
 rolesStrictSlack (a : as) (b : bs) (RLECons g rest) (NRsHead neq) =
-    addLtL (sRoleSlack a) (roleStrictSlack g neq) (rolesGeSlack as bs rest)
+    addLtL (roleSlack a) (roleStrictSlack g neq) (rolesGeSlack as bs rest)
 rolesStrictSlack (a : as) (b : bs) (RLECons g rest) (NRsTail neqs) =
-    addLtR (sRoleSlack a) (roleGeSlack a b g) (rolesStrictSlack as bs rest neqs)
+    addLtR (roleSlack a) (roleGeSlack b g) (rolesStrictSlack as bs rest neqs)
 
 -- | 'RoleTableLe' decreases or keeps 'tableSlack'.
 tableGeSlack :: foreach (as :: RoleTable) (bs :: RoleTable) -> RoleTableLe as bs -> Le (tableSlack bs) (tableSlack as)
 tableGeSlack [] [] RTLENil = LeZero
-tableGeSlack (a : as) (b : bs) (RTLECons le rest) = addLe (sRolesSlack a) (rolesGeSlack a b le) (tableGeSlack as bs rest)
+tableGeSlack (a : as) (b : bs) (RTLECons le rest) = addLe (rolesSlack a) (rolesGeSlack a b le) (tableGeSlack as bs rest)
 
 -- | A strict 'RoleTableLe' step strictly decreases 'tableSlack'.
 tableStrictSlack ::
@@ -1168,9 +1098,9 @@ tableStrictSlack ::
     NeqRoleTable as bs ->
     Lt (tableSlack bs) (tableSlack as)
 tableStrictSlack (a : as) (b : bs) (RTLECons le rest) (NRTHd neq) =
-    addLtL (sRolesSlack a) (rolesStrictSlack a b le neq) (tableGeSlack as bs rest)
+    addLtL (rolesSlack a) (rolesStrictSlack a b le neq) (tableGeSlack as bs rest)
 tableStrictSlack (a : as) (b : bs) (RTLECons le rest) (NRTTl neqs) =
-    addLtR (sRolesSlack a) (rolesGeSlack a b le) (tableStrictSlack as bs rest neqs)
+    addLtR (rolesSlack a) (rolesGeSlack a b le) (tableStrictSlack as bs rest neqs)
 
 -- | Bounded least-fixed-point iteration for role inference.
 inferLoop ::

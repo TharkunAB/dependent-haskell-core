@@ -49,7 +49,6 @@ module DHCore.Dep.Syntax (
     substRCo (..),
     substRArg (..),
     substRArgs (..),
-    instRCo (..),
     shiftE (..),
     shiftEs (..),
     substEVar (..),
@@ -59,22 +58,13 @@ module DHCore.Dep.Syntax (
     reflects (..),
     unreflect (..),
     unreflects (..),
-    junkTy (..),
-    junkCo (..),
-    junkE (..),
-    substTermE (..),
-    substTypeE (..),
-    substCoerE (..),
     nthTy (..),
     substParams (..),
     substParamsList (..),
-    arrows (..),
     snocTy (..),
     appendTys (..),
     altTy (..),
     applyArgs (..),
-    applyTys (..),
-    applyCos (..),
 ) where
 
 import DHCore.Type (shiftVar, thick)
@@ -387,9 +377,8 @@ substRepl :: Nat -> Repl -> Repl -> Repl
 substRepl c s (Repl t k e) = Repl (substTy c s t) (substCo c s k) (substE c s e)
 
 {- | The replacements for a type variable: the canonical expression of the
-type, its 'reflect' at type positions, and a junk coercion (written out, see
-repros/ConstantInRhsNotCertified). It is @cohRepl junkCo (unreflect t)@. See
-Note [Type variables in expressions].
+type, its 'reflect' at type positions, and a dummy coercion. See Note [Type
+variables in expressions].
 -}
 typeRepl :: Ty -> Repl
 typeRepl t = Repl (reflect (unreflect t)) (CoRefl (TCon Zero [])) (unreflect t)
@@ -455,9 +444,7 @@ substTys _ _ [] = []
 substTys c s (t : ts) = substTy c s t : substTys c s ts
 
 {- | Instantiate the bound type variable of a body: @instTy b s@ is @b@
-with the type @s@ for index 0, with the replacements of 'typeRepl'. A caller
-of 'substTy' and 'substTys' in this module, so that GHC certifies them
-(repros/UncalledNotCertified).
+with the type @s@ for index 0, with the replacements of 'typeRepl'.
 -}
 instTy :: Ty -> Ty -> Ty
 instTy b t = substTy Zero (Repl (reflect (unreflect t)) (CoRefl (TCon Zero [])) (unreflect t)) b
@@ -585,12 +572,6 @@ substRArg c s (RAPhant t1 t2) = RAPhant (substTy c s t1) (substTy c s t2)
 substRArgs :: Nat -> Repl -> List RArg -> List RArg
 substRArgs _ _ [] = []
 substRArgs c s (a : as) = substRArg c s a : substRArgs c s as
-
-{- | Instantiate a representational coercion at a type. A caller of
-'substRCo' in this module (repros/UncalledNotCertified).
--}
-instRCo :: RCo -> Ty -> RCo
-instRCo r t = substRCo Zero (Repl (reflect (unreflect t)) (CoRefl (TCon Zero [])) (unreflect t)) r
 
 -- | Make a gap for a new variable at position @c@ in an expression.
 shiftE :: Nat -> Expr -> Expr
@@ -737,34 +718,9 @@ unreflects :: List Ty -> List Expr
 unreflects [] = []
 unreflects (t : ts) = unreflect t : unreflects ts
 
-{- | A replacement for a position that the substituted variable cannot have.
-See Note [Substitution with three replacements].
--}
-junkTy :: Ty
-junkTy = TCon Zero []
-
--- | See 'junkTy'.
-junkCo :: Co
-junkCo = CoRefl junkTy
-
--- | See 'junkTy'. It is closed, so that shift and substitution keep it.
-junkE :: Expr
-junkE = ETy (TCon Zero [])
-
--- | Substitute an expression for the term variable at position @c@.
-substTermE :: Nat -> Expr -> Expr -> Expr
-substTermE c s e = substE c (termRepl s) e
-
--- | Substitute a type for the type variable at position @c@.
-substTypeE :: Nat -> Ty -> Expr -> Expr
-substTypeE c t e = substE c (typeRepl t) e
-
--- | Substitute a coercion for the coercion variable at position @c@.
-substCoerE :: Nat -> Co -> Expr -> Expr
-substCoerE c k e = substE c (coerRepl k) e
-
 {- | The type at position @x@ of a list. A position out of range gives
-@TVar x@; the typing rules use 'nthTy' only on lists of the right length.
+@TCon Zero []@; the typing rules use 'nthTy' only on lists of the right
+length.
 -}
 nthTy :: List Ty -> Nat -> Ty
 nthTy [] _ = TCon Zero []
@@ -791,11 +747,6 @@ substParamsList :: List Ty -> List Ty -> List Ty
 substParamsList _ [] = []
 substParamsList ts (u : us) = substParams ts u : substParamsList ts us
 
--- | @arrows [f1, .., fk] r@ is the type @f1 -> .. -> fk -> r@.
-arrows :: List Ty -> Ty -> Ty
-arrows [] r = r
-arrows (f : fs) r = TArr f (arrows fs r)
-
 -- | Add a type at the end of a list.
 snocTy :: List Ty -> Ty -> List Ty
 snocTy [] t = [t]
@@ -821,13 +772,3 @@ altTy (f : fs) i d j r acc =
 applyArgs :: Expr -> List Expr -> Expr
 applyArgs f [] = f
 applyArgs f (e : es) = applyArgs (EApp f e) es
-
--- | Apply a function to a list of types, from left to right.
-applyTys :: Expr -> List Ty -> Expr
-applyTys f [] = f
-applyTys f (t : ts) = applyTys (ETApp f t) ts
-
--- | Apply a function to a list of coercions, from left to right.
-applyCos :: Expr -> List Co -> Expr
-applyCos f [] = f
-applyCos f (k : kos) = applyCos (ECoApp f k) kos

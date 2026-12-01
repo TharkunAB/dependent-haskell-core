@@ -86,13 +86,6 @@ substU c s (UVar x) = substVarU s (thick c x)""")
 substUs :: Nat -> U -> List U -> List U
 substUs _ _ [] = []
 substUs c s (t : ts) = substU c s t : substUs c s ts
-
-{- | Instantiate the bound variable of a body. A caller of 'substU' and
-'substUs' in this module, so that GHC certifies them
-(repros/UncalledNotCertified).
--}
-instU :: U -> U -> U
-instU b a = substU Zero a b
 """)
     return "\n".join(out)
 
@@ -182,9 +175,7 @@ def families():
     return "\n".join(out)
 
 
-VARS = r'''{- | The variable case of 'shiftSubstU'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+VARS = r'''-- | The variable case of 'shiftSubstU'.
 shiftSubstVarU ::
     forall (x :: Nat).
     foreach (i :: Nat) (c :: Nat) ->
@@ -211,9 +202,7 @@ shiftSubstVarU _ _ le _ (TriGt _ cy) _ = case thickGt cy of
             Refl -> case thickGt (LeSucc cy) of
                 Refl -> Refl
 
-{- | The variable case of 'shiftInstU'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'shiftInstU'.
 shiftInstVarU ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->
@@ -232,9 +221,7 @@ shiftInstVarU _ c _ _ (TriGt y jy) = case thickGt jy of
     Refl -> case thickGt (leTrans jy (leShiftVar c y)) of
         Refl -> Refl
 
-{- | The variable case of 'substSubstU'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'substSubstU'.
 substSubstVarU ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->
@@ -279,21 +266,12 @@ substSubstAboveU _ _ le _ _ _ (TriGt _ cz) = case thickGt cz of
             Refl -> Refl
 '''
 
-OPS = r'''-- | The constant for an erased coercion: the erasure of 'junkTy'.
-bullet :: U
-bullet = UNode Zero Zero []
-
--- | Two lists, one after the other.
-appendU :: List U -> List U -> List U
-appendU [] bs = bs
-appendU (a : as) bs = a : appendU as bs
-
--- | An application to many arguments.
+OPS = r'''-- | An application to many arguments.
 applyU :: U -> List U -> U
 applyU f [] = f
 applyU f (a : as) = applyU (UApp f a) as
 
--- | The term at a position of a list, or 'bullet' (written out) when the list is too short.
+-- | The term at a position of a list, or the constant node when the list is too short.
 nthU :: List U -> Nat -> U
 nthU [] _ = UNode Zero Zero []
 nthU (a : _) Zero = a
@@ -322,23 +300,6 @@ substNthU :: foreach (c :: Nat) (s :: U) (as :: List U) (i :: Nat) -> substU c s
 substNthU _ _ [] _ = Refl
 substNthU _ _ (_ : _) Zero = Refl
 substNthU c s (_ : as) (Succ i) = substNthU c s as i
-
--- | A shift moves into two lists.
-shiftAppendU :: foreach (c :: Nat) (as :: List U) (bs :: List U) -> shiftUs c (appendU as bs) :~: appendU (shiftUs c as) (shiftUs c bs)
-shiftAppendU _ [] _ = Refl
-shiftAppendU c (_ : as) bs = case shiftAppendU c as bs of
-    Refl -> Refl
-
--- | A substitution moves into two lists.
-substAppendU :: foreach (c :: Nat) (s :: U) (as :: List U) (bs :: List U) -> substUs c s (appendU as bs) :~: appendU (substUs c s as) (substUs c s bs)
-substAppendU _ _ [] _ = Refl
-substAppendU c s (_ : as) bs = case substAppendU c s as bs of
-    Refl -> Refl
-
--- | An application to two lists of arguments.
-applyAppendU :: foreach (f :: U) (as :: List U) (bs :: List U) -> applyU f (appendU as bs) :~: applyU (applyU f as) bs
-applyAppendU _ [] _ = Refl
-applyAppendU f (a : as) bs = applyAppendU (UApp f a) as bs
 
 -- | Simultaneous parameter substitution on erased terms, for newtype unfolding.
 substParamsU :: List U -> U -> U
@@ -424,9 +385,9 @@ substSubstParamsUs c s us (a : as) = case substSubstParamsU c s us a of
         Refl -> Refl
 '''
 
-NAMES = ['U (..)', 'shiftU (..)', 'shiftUs (..)', 'substVarU (..)', 'substU (..)', 'substUs (..)', 'instU (..)',
-         'bullet (..)', 'appendU (..)', 'applyU (..)', 'nthU (..)', 'shiftApplyU (..)', 'substApplyU (..)', 'shiftNthU (..)',
-         'substNthU (..)', 'shiftAppendU (..)', 'substAppendU (..)', 'applyAppendU (..)',
+NAMES = ['U (..)', 'shiftU (..)', 'shiftUs (..)', 'substVarU (..)', 'substU (..)', 'substUs (..)',
+         'applyU (..)', 'nthU (..)', 'shiftApplyU (..)', 'substApplyU (..)', 'shiftNthU (..)',
+         'substNthU (..)',
          'substParamsU (..)', 'substParamsUs (..)', 'shiftParamsU (..)', 'shiftParamsUs (..)',
          'substSubstParamsU (..)', 'substSubstParamsUs (..)']
 for fam in ['substShift', 'shiftShift', 'shiftSubst', 'shiftInst', 'substSubst']:
@@ -450,7 +411,7 @@ module DHCore.Dep.Untyped (
 
 import DHCore.Arith
 import DHCore.Lemmas (shiftVarShiftVar, thickShiftVar)
-import DHCore.Type (shiftVar, thick)
+import DHCore.Type (shiftVar (..), thick (..))
 import DHCore.Typing (Lt (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))

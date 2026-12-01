@@ -9,6 +9,7 @@ datatypes of a module before it certifies its functions.
 -}
 module DHCore.Dep.Ends (
     nthMay (..),
+    lookupNthMay (..),
     conOf (..),
     fieldEnd (..),
     fieldEndR (..),
@@ -60,6 +61,7 @@ module DHCore.Dep.Ends (
     pushKosOrdR (..),
     pushEsOrdR (..),
     fieldOf (..),
+    fieldAtCon (..),
     envTysOf (..),
     envTysDecl (..),
     envTysCons (..),
@@ -80,6 +82,7 @@ module DHCore.Dep.Ends (
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
 import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | The element at a position of a list, if the list is long enough.
@@ -87,6 +90,12 @@ nthMay :: List a -> Nat -> Maybe a
 nthMay [] _ = Nothing
 nthMay (x : _) Zero = Just x
 nthMay (_ : xs) (Succ k) = nthMay xs k
+
+-- | The position of a lookup agrees with 'nthMay'.
+lookupNthMay :: Lookup xs k x -> nthMay xs k :~: Just x
+lookupNthMay Here = Refl
+lookupNthMay (There l) = case lookupNthMay l of
+    Refl -> Refl
 
 -- | Constructor @j@ of datatype @d@.
 conOf :: Sig -> Nat -> Nat -> Maybe Con

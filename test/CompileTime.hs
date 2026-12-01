@@ -18,7 +18,7 @@ module CompileTime (
     depCaseNewtypeRejected (..),
 ) where
 
-import DHCore.Check (accepts)
+import DHCore.Check (accepts (..))
 import qualified DHCore.Dep.Force as Dep
 import qualified DHCore.Dep.Syntax as D
 import qualified DHCore.Dep.Typing as DT

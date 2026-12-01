@@ -1,5 +1,4 @@
 {-# LANGUAGE DependentTypes #-}
-{-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Order facts on natural numbers, and the behaviour of 'thick' and
@@ -13,8 +12,6 @@ module DHCore.Arith (
     leSuccR (..),
     leTrans (..),
     ltLeTrans (..),
-    leLtTrans (..),
-    ltToLe (..),
     leToLtSucc (..),
     leShiftVar (..),
     Tri (..),
@@ -28,7 +25,7 @@ module DHCore.Arith (
     shiftVarGe (..),
 ) where
 
-import DHCore.Type (shiftVar, thick)
+import DHCore.Type (shiftVar (..), thick (..))
 import DHCore.Typing (Lt (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -71,17 +68,6 @@ leTrans (LeSucc p) (LeSucc q) = LeSucc (leTrans p q)
 ltLeTrans :: Lt x j -> Le j c -> Lt x c
 ltLeTrans LtZero (LeSucc _) = LtZero
 ltLeTrans (LtSucc p) (LeSucc q) = LtSucc (ltLeTrans p q)
-
--- | @x <= y@ and @y < z@ give @x < z@.
-leLtTrans :: Le x y -> Lt y z -> Lt x z
-leLtTrans LeZero LtZero = LtZero
-leLtTrans LeZero (LtSucc _) = LtZero
-leLtTrans (LeSucc p) (LtSucc q) = LtSucc (leLtTrans p q)
-
--- | @x < y@ gives @x <= y@.
-ltToLe :: Lt x y -> Le x y
-ltToLe LtZero = LeZero
-ltToLe (LtSucc p) = LeSucc (ltToLe p)
 
 -- | @x <= y@ gives @x < y + 1@.
 leToLtSucc :: Le x y -> Lt x (Succ y)

@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Equational lemmas about the type operations of "DHCore.Type".
@@ -21,14 +22,11 @@ module DHCore.Lemmas (
     substSubstTys (..),
     Len (..),
     lenShiftTys (..),
-    lenSubstTys (..),
     wfArgsLen (..),
     shiftParams (..),
     shiftParamsList (..),
     substParamsSubst (..),
     substParamsSubstList (..),
-    arrowsShift (..),
-    arrowsSubst (..),
     ltPred (..),
     wfShift (..),
     wfShiftArgs (..),
@@ -42,22 +40,11 @@ module DHCore.Lemmas (
 
 import DHCore.Arith
 import DHCore.Type
-import DHCore.Typing (Lt (..), WfArgs (..), WfFields (..), WfTy (..), arrows)
+import DHCore.Typing (Lt (..), WfArgs (..), WfFields (..), WfTy (..), arrows (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-
-{- Note [Erased variables in variable lemmas]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A variable case compares the variable @x@ with a cutoff @c@ ('tri'). Both
-are retained, because 'tri' computes with them. In the case @x == c@, the
-match gives the Given @x ~ c@ between two retained variables, and GHC does
-not use such a Given under a term function such as 'thick'
-(repros/RetainedGivenCongruence.hs). Therefore the lemma computes the
-comparison, and a helper with an erased @x@ (@forall x.@) matches on it. With
-one erased side, GHC uses the Given.
--}
 
 -- | Removing the gap that 'shiftVar' made gives back the variable.
 thickShiftVar :: foreach (c :: Nat) (x :: Nat) -> thick c (shiftVar c x) :~: Just x
@@ -138,7 +125,24 @@ shiftSubstTy ::
     Le i c ->
     foreach (s :: Ty) (t :: Ty) ->
     substTy (Succ c) (shiftTy i s) (shiftTy i t) :~: shiftTy i (substTy c s t)
-shiftSubstTy i c le s (TVar x) = shiftSubstVar i c le s (tri x c) (dich x i)
+shiftSubstTy i c le _ (TVar x) = case tri x c of
+    TriLt xc -> case thickLt xc of
+        Refl -> case dich x i of
+            Below xi -> case shiftVarLt xi of
+                Refl -> case thickLt (ltSuccR xc) of
+                    Refl -> Refl
+            AtOrAbove ix -> case shiftVarGe ix of
+                Refl -> case thickLt (LtSucc xc) of
+                    Refl -> Refl
+    TriEq -> case thickEq c of
+        Refl -> case shiftVarGe le of
+            Refl -> case thickEq (Succ c) of
+                Refl -> Refl
+    TriGt _ cy -> case thickGt cy of
+        Refl -> case shiftVarGe (leTrans le cy) of
+            Refl -> case shiftVarGe (leSuccR (leTrans le cy)) of
+                Refl -> case thickGt (LeSucc cy) of
+                    Refl -> Refl
 shiftSubstTy i c le s (TArr a b) = case shiftSubstTy i c le s a of
     Refl -> case shiftSubstTy i c le s b of
         Refl -> Refl
@@ -167,7 +171,17 @@ shiftInstTy ::
     Le j c ->
     foreach (t :: Ty) (b :: Ty) ->
     shiftTy c (substTy j t b) :~: substTy j (shiftTy c t) (shiftTy (Succ c) b)
-shiftInstTy j c le t (TVar x) = shiftInstVar j c le t (tri x j)
+shiftInstTy j c le _ (TVar x) = case tri x j of
+    TriLt xj -> case thickLt xj of
+        Refl -> case shiftVarLt (ltLeTrans xj le) of
+            Refl -> case shiftVarLt (ltSuccR (ltLeTrans xj le)) of
+                Refl -> Refl
+    TriEq -> case thickEq j of
+        Refl -> case shiftVarLt (leToLtSucc le) of
+            Refl -> Refl
+    TriGt y jy -> case thickGt jy of
+        Refl -> case thickGt (leTrans jy (leShiftVar c y)) of
+            Refl -> Refl
 shiftInstTy j c le t (TArr a b) = case shiftInstTy j c le t a of
     Refl -> case shiftInstTy j c le t b of
         Refl -> Refl
@@ -197,7 +211,28 @@ substSubstTy ::
     Le j c ->
     foreach (s :: Ty) (t :: Ty) (b :: Ty) ->
     substTy c s (substTy j t b) :~: substTy j (substTy c s t) (substTy (Succ c) (shiftTy j s) b)
-substSubstTy j c le s t (TVar x) = substSubstVar j c le s t (tri x j)
+substSubstTy j c le s t (TVar x) = case tri x j of
+    TriLt xj -> case thickLt xj of
+        Refl -> case thickLt (ltLeTrans xj le) of
+            Refl -> case thickLt (ltSuccR (ltLeTrans xj le)) of
+                Refl -> Refl
+    TriEq -> case thickEq j of
+        Refl -> case thickLt (leToLtSucc le) of
+            Refl -> Refl
+    TriGt y jy -> case thickGt jy of
+        Refl -> case tri y c of
+            TriLt yc -> case thickLt yc of
+                Refl -> case thickLt (LtSucc yc) of
+                    Refl -> case thickGt jy of
+                        Refl -> Refl
+            TriEq -> case thickEq c of
+                Refl -> case thickEq (Succ c) of
+                    Refl -> case substShiftTy j (substTy c s t) s of
+                        Refl -> Refl
+            TriGt _ cz -> case thickGt cz of
+                Refl -> case thickGt (LeSucc cz) of
+                    Refl -> case thickGt (leTrans le cz) of
+                        Refl -> Refl
 substSubstTy j c le s t (TArr a b) = case substSubstTy j c le s t a of
     Refl -> case substSubstTy j c le s t b of
         Refl -> Refl
@@ -219,102 +254,6 @@ substSubstTys j c le s t (b : bs) = case substSubstTy j c le s t b of
     Refl -> case substSubstTys j c le s t bs of
         Refl -> Refl
 
-{- | The variable case of 'shiftSubstTy'. See Note [Erased variables in
-variable lemmas].
--}
-shiftSubstVar ::
-    forall (x :: Nat).
-    foreach (i :: Nat) (c :: Nat) ->
-    Le i c ->
-    foreach (s :: Ty) ->
-    Tri x c ->
-    Dich x i ->
-    substVar (shiftTy i s) (thick (Succ c) (shiftVar i x)) :~: shiftTy i (substVar s (thick c x))
-shiftSubstVar _ _ _ _ (TriLt xc) (Below xi) = case thickLt xc of
-    Refl -> case shiftVarLt xi of
-        Refl -> case thickLt (ltSuccR xc) of
-            Refl -> Refl
-shiftSubstVar _ _ _ _ (TriLt xc) (AtOrAbove ix) = case thickLt xc of
-    Refl -> case shiftVarGe ix of
-        Refl -> case thickLt (LtSucc xc) of
-            Refl -> Refl
-shiftSubstVar _ c le _ TriEq _ = case thickEq c of
-    Refl -> case shiftVarGe le of
-        Refl -> case thickEq (Succ c) of
-            Refl -> Refl
-shiftSubstVar _ _ le _ (TriGt _ cy) _ = case thickGt cy of
-    Refl -> case shiftVarGe (leTrans le cy) of
-        Refl -> case shiftVarGe (leSuccR (leTrans le cy)) of
-            Refl -> case thickGt (LeSucc cy) of
-                Refl -> Refl
-
-{- | The variable case of 'shiftInstTy'. See Note [Erased variables in
-variable lemmas].
--}
-shiftInstVar ::
-    forall (x :: Nat).
-    foreach (j :: Nat) (c :: Nat) ->
-    Le j c ->
-    foreach (t :: Ty) ->
-    Tri x j ->
-    shiftTy c (substVar t (thick j x)) :~: substVar (shiftTy c t) (thick j (shiftVar (Succ c) x))
-shiftInstVar _ _ le _ (TriLt xj) = case thickLt xj of
-    Refl -> case shiftVarLt (ltLeTrans xj le) of
-        Refl -> case shiftVarLt (ltSuccR (ltLeTrans xj le)) of
-            Refl -> Refl
-shiftInstVar j _ le _ TriEq = case thickEq j of
-    Refl -> case shiftVarLt (leToLtSucc le) of
-        Refl -> Refl
-shiftInstVar _ c _ _ (TriGt y jy) = case thickGt jy of
-    Refl -> case thickGt (leTrans jy (leShiftVar c y)) of
-        Refl -> Refl
-
-{- | The variable case of 'substSubstTy'. See Note [Erased variables in
-variable lemmas].
--}
-substSubstVar ::
-    forall (x :: Nat).
-    foreach (j :: Nat) (c :: Nat) ->
-    Le j c ->
-    foreach (s :: Ty) (t :: Ty) ->
-    Tri x j ->
-    substTy c s (substVar t (thick j x))
-        :~: substTy j (substTy c s t) (substVar (shiftTy j s) (thick (Succ c) x))
-substSubstVar _ _ le _ _ (TriLt xj) = case thickLt xj of
-    Refl -> case thickLt (ltLeTrans xj le) of
-        Refl -> case thickLt (ltSuccR (ltLeTrans xj le)) of
-            Refl -> Refl
-substSubstVar j _ le _ _ TriEq = case thickEq j of
-    Refl -> case thickLt (leToLtSucc le) of
-        Refl -> Refl
-substSubstVar j c le s t (TriGt y jy) = case thickGt jy of
-    Refl -> substSubstAbove j c le s t jy (tri y c)
-
-{- | The case @x = y + 1@ with @j <= y@ of 'substSubstVar'. The variable @y@
-is erased here. See Note [Erased variables in variable lemmas].
--}
-substSubstAbove ::
-    forall (y :: Nat).
-    foreach (j :: Nat) (c :: Nat) ->
-    Le j c ->
-    foreach (s :: Ty) (t :: Ty) ->
-    Le j y ->
-    Tri y c ->
-    substTy c s (TVar y)
-        :~: substTy j (substTy c s t) (substVar (shiftTy j s) (thick (Succ c) (Succ y)))
-substSubstAbove _ _ _ _ _ jy (TriLt yc) = case thickLt yc of
-    Refl -> case thickLt (LtSucc yc) of
-        Refl -> case thickGt jy of
-            Refl -> Refl
-substSubstAbove j c _ s t _ TriEq = case thickEq c of
-    Refl -> case thickEq (Succ c) of
-        Refl -> case substShiftTy j (substTy c s t) s of
-            Refl -> Refl
-substSubstAbove _ _ le _ _ _ (TriGt _ cz) = case thickGt cz of
-    Refl -> case thickGt (LeSucc cz) of
-        Refl -> case thickGt (leTrans le cz) of
-            Refl -> Refl
-
 -- | @Len xs k@ is evidence that @xs@ has @k@ elements.
 type Len :: forall a. List a -> Nat -> Type
 data Len xs k where
@@ -325,11 +264,6 @@ data Len xs k where
 lenShiftTys :: forall c ts k. Len ts k -> Len (shiftTys c ts) k
 lenShiftTys LenNil = LenNil
 lenShiftTys (LenCons l) = LenCons (lenShiftTys @c l)
-
--- | A substitution keeps the length of a list.
-lenSubstTys :: forall c s ts k. Len ts k -> Len (substTys c s ts) k
-lenSubstTys LenNil = LenNil
-lenSubstTys (LenCons l) = LenCons (lenSubstTys @c @s l)
 
 -- | Well-formed type arguments have the expected length.
 wfArgsLen :: WfArgs sig n ts k -> Len ts k
@@ -407,18 +341,6 @@ substParamsSubstList c s ts l (WfCons w ws) = case substParamsSubst c s ts l w o
     Refl -> case substParamsSubstList c s ts l ws of
         Refl -> Refl
 
--- | A shift moves into a function type with many arguments.
-arrowsShift :: forall c r. foreach (fs :: List Ty) -> shiftTy c (arrows fs r) :~: arrows (shiftTys c fs) (shiftTy c r)
-arrowsShift [] = Refl
-arrowsShift (_ : fs) = case arrowsShift @c @r fs of
-    Refl -> Refl
-
--- | A substitution moves into a function type with many arguments.
-arrowsSubst :: forall c s r. foreach (fs :: List Ty) -> substTy c s (arrows fs r) :~: arrows (substTys c s fs) (substTy c s r)
-arrowsSubst [] = Refl
-arrowsSubst (_ : fs) = case arrowsSubst @c @s @r fs of
-    Refl -> Refl
-
 -- | @x + 1 < n + 1@ gives @x < n@.
 ltPred :: Lt (Succ x) (Succ n) -> Lt x n
 ltPred (LtSucc p) = p
@@ -456,29 +378,17 @@ wfSubst ::
     WfTy sig n s ->
     WfTy sig (Succ n) t ->
     WfTy sig n (substTy c s t)
-wfSubst c s (TVar x) le ws (WfVar p) = wfSubstVar c s le ws p (tri x c)
+wfSubst c _ (TVar x) le ws (WfVar p) = case tri x c of
+    TriLt xc -> case thickLt xc of
+        Refl -> WfVar (ltLeTrans xc le)
+    TriEq -> case thickEq c of
+        Refl -> ws
+    TriGt _ cy -> case thickGt cy of
+        Refl -> WfVar (ltPred p)
 wfSubst c s (TArr a b) le ws (WfArr wa wb) = WfArr (wfSubst c s a le ws wa) (wfSubst c s b le ws wb)
 wfSubst c s (TAll b) le ws (WfAll wb) =
     WfAll (wfSubst (Succ c) (shiftTy Zero s) b (LeSucc le) (wfShift Zero s LeZero ws) wb)
 wfSubst c s (TCon _ ts) le ws (WfCon l wa) = WfCon l (wfSubstArgs c s ts le ws wa)
-
-{- | The variable case of 'wfSubst'. See Note [Erased variables in variable
-lemmas].
--}
-wfSubstVar ::
-    forall (x :: Nat) n sig.
-    foreach (c :: Nat) (s :: Ty) ->
-    Le c n ->
-    WfTy sig n s ->
-    Lt x (Succ n) ->
-    Tri x c ->
-    WfTy sig n (substVar s (thick c x))
-wfSubstVar _ _ le _ _ (TriLt xc) = case thickLt xc of
-    Refl -> WfVar (ltLeTrans xc le)
-wfSubstVar c _ _ ws _ TriEq = case thickEq c of
-    Refl -> ws
-wfSubstVar _ _ _ _ p (TriGt _ cy) = case thickGt cy of
-    Refl -> WfVar (ltPred p)
 
 -- | 'wfSubst' on each type of a list.
 wfSubstArgs ::

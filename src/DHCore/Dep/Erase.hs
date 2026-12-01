@@ -1,10 +1,6 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- A dependent case must list every constructor, also the ones that the types
--- exclude, and GHC warns about these alternatives.
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | Coercion and phantom-argument erasure for the consistency proof of the
 second kernel. See Note [Erased terms].
@@ -18,7 +14,6 @@ module DHCore.Dep.Erase (
     eraseTys (..),
     eraseE (..),
     eraseEs (..),
-    bullets (..),
     newDefDecl (..),
     newDefs (..),
     lookupNewDef (..),
@@ -48,7 +43,7 @@ import DHCore.Dep.Par
 import DHCore.Dep.Roles (NotPhant (..), notPhantGe, rolesOfLookup)
 import DHCore.Dep.Sig (Decl (..), Role (..), RoleTable, composeRole (..), rolesOf (..))
 import DHCore.Dep.Step
-import DHCore.Dep.StepLemmas (AppBeta (..), CaseHit (..), CaseRHit (..), CastPush (..), CastRPush (..), CoAppBeta (..), TAppBeta (..), shiftCohRepl)
+import DHCore.Dep.StepLemmas (shiftCohRepl)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (KArgs (..), Lookup (..), RoleArgs (..), RoleLen (..), RoleTy (..), RoleTys (..), Sig)
 import DHCore.Dep.Untyped
@@ -122,10 +117,10 @@ eraseRoleArgs rt (r : rs) (t : ts) = eraseRoleArg rt r t : eraseRoleArgs rt rs t
 -- | The erasure of a type under role table @rt@. See Note [Erased terms].
 eraseTy :: RoleTable -> Ty -> U
 eraseTy _ (TVar x) = UVar x
-eraseTy rt (TArr a b) = UNode (Succ Zero) Zero (eraseTy rt a : eraseTy rt b : [])
-eraseTy rt (TAll k b) = UNode (Succ (Succ Zero)) (kindTag k) (UBind (eraseTy rt b) : [])
-eraseTy rt (TPi a b) = UNode (Succ (Succ (Succ Zero))) Zero (eraseTy rt a : UBind (eraseTy rt b) : [])
-eraseTy rt (TCoArr t1 t2 b) = UNode (Succ (Succ (Succ (Succ Zero)))) Zero (eraseTy rt t1 : eraseTy rt t2 : UBind (eraseTy rt b) : [])
+eraseTy rt (TArr a b) = UNode (Succ Zero) Zero [eraseTy rt a, eraseTy rt b]
+eraseTy rt (TAll k b) = UNode (Succ (Succ Zero)) (kindTag k) [UBind (eraseTy rt b)]
+eraseTy rt (TPi a b) = UNode (Succ (Succ (Succ Zero))) Zero [eraseTy rt a, UBind (eraseTy rt b)]
+eraseTy rt (TCoArr t1 t2 b) = UNode (Succ (Succ (Succ (Succ Zero)))) Zero [eraseTy rt t1, eraseTy rt t2, UBind (eraseTy rt b)]
 eraseTy rt (TCon d ts) = UNode Zero d (eraseRoleArgs rt (rolesOf rt d) ts)
 eraseTy rt (TPro d i ts) = UCon d i (eraseTys rt ts)
 eraseTy rt (TTm e) = eraseE rt e
@@ -159,11 +154,6 @@ eraseE _ (EAbsurd _ _) = UNode (Succ (Succ (Succ (Succ (Succ Zero))))) Zero []
 eraseEs :: RoleTable -> List Expr -> List U
 eraseEs _ [] = []
 eraseEs rt (e : es) = eraseE rt e : eraseEs rt es
-
--- | A 'bullet' for each coercion of a list.
-bullets :: List Co -> List U
-bullets [] = []
-bullets (_ : kos) = UNode Zero Zero [] : bullets kos
 
 -- | Erased newtype body for one declaration: @Just@ for a newtype, @Nothing@ for a datatype.
 newDefDecl :: RoleTable -> Decl -> Maybe U
@@ -248,13 +238,6 @@ eraseReflectFieldsU _ (TagCo : _) _ = Refl
 eraseReflectFieldsU _ (TagTm : _) [] = Refl
 eraseReflectFieldsU rt (TagTm : ord) (e : es) = case eraseReflect rt e of
     Refl -> case eraseReflectFieldsU rt ord es of
-        Refl -> Refl
-
--- | 'eraseReflect' on each expression of a list.
-eraseReflects :: foreach (rt :: RoleTable) (es :: List Expr) -> eraseTys rt (reflects es) :~: eraseEs rt es
-eraseReflects _ [] = Refl
-eraseReflects rt (e : es) = case eraseReflect rt e of
-    Refl -> case eraseReflects rt es of
         Refl -> Refl
 
 -- | The erasure of the canonical expression of a type is its erasure.
@@ -587,72 +570,36 @@ eraseSubstParams ::
     NotPhant req ->
     RoleTy rt rs t req ->
     eraseTy rt (substParams ts t) :~: substParamsU (eraseRoleArgs rt rs ts) (eraseTy rt t)
-eraseSubstParams rt rs ts (TVar p) trl np rty = case np of
-    NPRep -> case rty of
-        RTVar l ge -> nthEraseRole rt rs ts p l (notPhantGe NPRep ge) trl
-    NPNom -> case rty of
-        RTVar l ge -> nthEraseRole rt rs ts p l (notPhantGe NPNom ge) trl
-eraseSubstParams rt rs ts (TArr a b) trl np rty = case np of
-    NPRep -> case rty of
-        RTArr ra rb -> case eraseSubstParams rt rs ts a trl NPRep ra of
-            Refl -> case eraseSubstParams rt rs ts b trl NPRep rb of
+eraseSubstParams rt rs ts t trl np rty = case rty of
+    RTPhant -> case np of {}
+    RTVar l ge -> case t of
+        TVar p -> nthEraseRole rt rs ts p l (notPhantGe np ge) trl
+    RTArr ra rb -> case t of
+        TArr a b -> case eraseSubstParams rt rs ts a trl np ra of
+            Refl -> case eraseSubstParams rt rs ts b trl np rb of
                 Refl -> Refl
-    NPNom -> case rty of
-        RTArr ra rb -> case eraseSubstParams rt rs ts a trl NPNom ra of
-            Refl -> case eraseSubstParams rt rs ts b trl NPNom rb of
-                Refl -> Refl
-eraseSubstParams rt rs ts (TAll _ b) trl np rty = case np of
-    NPRep -> case rty of
-        RTAll rb -> case eraseSubstParams rt (RNom : rs) (TVar Zero : shiftTys Zero ts) b (TRLCons (trlShift Zero ts trl)) NPRep rb of
+    RTAll rb -> case t of
+        TAll _ b -> case eraseSubstParams rt (RNom : rs) (TVar Zero : shiftTys Zero ts) b (TRLCons (trlShift Zero ts trl)) np rb of
             Refl -> case eraseShiftRoleArgs rt Zero rs ts of
                 Refl -> Refl
-    NPNom -> case rty of
-        RTAll rb -> case eraseSubstParams rt (RNom : rs) (TVar Zero : shiftTys Zero ts) b (TRLCons (trlShift Zero ts trl)) NPNom rb of
-            Refl -> case eraseShiftRoleArgs rt Zero rs ts of
-                Refl -> Refl
-eraseSubstParams rt rs ts (TPi a b) trl np rty = case np of
-    NPRep -> case rty of
-        RTPi ra rb -> case eraseSubstParams rt rs ts a trl NPNom ra of
-            Refl -> case eraseSubstParams rt (RNom : rs) (TVar Zero : shiftTys Zero ts) b (TRLCons (trlShift Zero ts trl)) NPRep rb of
+    RTPi ra rb -> case t of
+        TPi a b -> case eraseSubstParams rt rs ts a trl NPNom ra of
+            Refl -> case eraseSubstParams rt (RNom : rs) (TVar Zero : shiftTys Zero ts) b (TRLCons (trlShift Zero ts trl)) np rb of
                 Refl -> case eraseShiftRoleArgs rt Zero rs ts of
                     Refl -> Refl
-    NPNom -> case rty of
-        RTPi ra rb -> case eraseSubstParams rt rs ts a trl NPNom ra of
-            Refl -> case eraseSubstParams rt (RNom : rs) (TVar Zero : shiftTys Zero ts) b (TRLCons (trlShift Zero ts trl)) NPNom rb of
-                Refl -> case eraseShiftRoleArgs rt Zero rs ts of
-                    Refl -> Refl
-eraseSubstParams rt rs ts (TCoArr t1 t2 b) trl np rty = case np of
-    NPRep -> case rty of
-        RTCoArr r1 r2 rb -> case eraseSubstParams rt rs ts t1 trl NPNom r1 of
+    RTCoArr r1 r2 rb -> case t of
+        TCoArr t1 t2 b -> case eraseSubstParams rt rs ts t1 trl NPNom r1 of
             Refl -> case eraseSubstParams rt rs ts t2 trl NPNom r2 of
-                Refl -> case eraseSubstParams rt (RNom : rs) (TVar Zero : shiftTys Zero ts) b (TRLCons (trlShift Zero ts trl)) NPRep rb of
+                Refl -> case eraseSubstParams rt (RNom : rs) (TVar Zero : shiftTys Zero ts) b (TRLCons (trlShift Zero ts trl)) np rb of
                     Refl -> case eraseShiftRoleArgs rt Zero rs ts of
                         Refl -> Refl
-    NPNom -> case rty of
-        RTCoArr r1 r2 rb -> case eraseSubstParams rt rs ts t1 trl NPNom r1 of
-            Refl -> case eraseSubstParams rt rs ts t2 trl NPNom r2 of
-                Refl -> case eraseSubstParams rt (RNom : rs) (TVar Zero : shiftTys Zero ts) b (TRLCons (trlShift Zero ts trl)) NPNom rb of
-                    Refl -> case eraseShiftRoleArgs rt Zero rs ts of
-                        Refl -> Refl
-eraseSubstParams rt rs ts (TCon d us) trl np rty = case np of
-    NPRep -> case rty of
-        RTCon l rargs -> case rolesOfLookup rt l of
-            Refl -> case eraseSubstParamsArgs rt rs ts us (rolesOf rt d) trl NPRep rargs of
+    RTCon l rargs -> case t of
+        TCon d us -> case rolesOfLookup rt l of
+            Refl -> case eraseSubstParamsArgs rt rs ts us (rolesOf rt d) trl np rargs of
                 Refl -> Refl
-    NPNom -> case rty of
-        RTCon l rargs -> case rolesOfLookup rt l of
-            Refl -> case eraseSubstParamsArgs rt rs ts us (rolesOf rt d) trl NPNom rargs of
-                Refl -> Refl
-eraseSubstParams rt rs ts (TPro _ _ us) trl np rty = case np of
-    NPRep -> case rty of
-        RTPro rtys -> case eraseSubstParamsTys rt rs ts us trl NPNom rtys of
+    RTPro rtys -> case t of
+        TPro _ _ us -> case eraseSubstParamsTys rt rs ts us trl NPNom rtys of
             Refl -> Refl
-    NPNom -> case rty of
-        RTPro rtys -> case eraseSubstParamsTys rt rs ts us trl NPNom rtys of
-            Refl -> Refl
-eraseSubstParams _ _ _ (TTm _) _ np rty = case np of
-    NPRep -> case rty of {}
-    NPNom -> case rty of {}
 
 -- | 'eraseSubstParams' on role-tagged type constructor arguments.
 eraseSubstParamsArgs ::
@@ -782,206 +729,63 @@ eraseApplyOrd _ (TagCo : _) _ _ [] _ = Refl
 eraseApplyOrd rt (TagTm : ord) f xs kos (e : es) = eraseApplyOrd rt ord (EApp f e) xs kos es
 eraseApplyOrd _ (TagTm : _) _ _ _ [] = Refl
 
-{- | A step is one parallel step of the erasure. See Note [Erased terms] and
-Note [Retained subterms in the step lemmas] in "DHCore.Dep.StepLemmas".
--}
+-- | A step is one parallel step of the erasure. See Note [Erased terms].
 stepPar :: forall defs e'. foreach (rt :: RoleTable) (sig :: Sig) (e :: Expr) -> Step sig e e' -> Par defs (eraseE rt e) (eraseE rt e')
-stepPar rt sig (EApp f a) st = case st of
-    SAppL st' -> PApp (stepPar rt sig f st') (parRefl (eraseE rt a))
-    SBeta -> betaPar rt f a ABeta
-    SBetaR -> betaPar rt f a ABetaR
-    SPushRApp -> parRefl (eraseE rt (EApp f a))
-    SPushRAppR -> parRefl (eraseE rt (EApp f a))
-stepPar rt sig (ETApp e t) st = case st of
-    STAppL st' -> PApp (stepPar rt sig e st') (parRefl (eraseTy rt t))
-    STBeta -> tbetaPar rt e t ATBeta
-    SPushRTApp -> parRefl (eraseE rt (ETApp e t))
-stepPar rt sig (ECoApp f co) st = case st of
-    SCoAppL st' -> PApp (stepPar rt sig f st') (PNode PNil)
-    SCoBeta -> cobetaPar rt f co ACoBeta
-    SPushRCoApp -> parRefl (eraseE rt (ECoApp f co))
-stepPar rt sig (ECast e co) st = case st of
-    SCastCong st' -> stepPar rt sig e st'
-    SCastLam _ -> parRefl (eraseE rt e)
-    SCastNomR _ -> parRefl (eraseE rt e)
-    SPush eq -> pushPar rt sig e co (APush eq)
-stepPar rt sig (ECastR e rco) st = case st of
-    SCastRCong st' -> stepPar rt sig e st'
-    SCastRTrans _ -> parRefl (eraseE rt e)
-    SPushRCon eq -> pushRPar rt sig e rco (ARPush eq)
-stepPar rt sig (ECase e _ alts) st = case st of
-    SCaseScrut st' -> PCase (stepPar rt sig e st') (parRefls (eraseEs rt alts))
-    SCase l -> casePar rt e alts (ACase l)
-stepPar rt sig (ECaseR _ e co _ alts) st = case st of
-    SCaseRScrut st' -> PCaseR (stepPar rt sig e st') (parRefls (eraseEs rt alts))
-    SCaseR l -> caseRPar rt e co alts (ACaseR l)
-stepPar rt _ (ELet _ a b) SLet = case eraseSubstE rt Zero (CoRefl (TCon Zero [])) a b of
-    Refl -> PBeta (parRefl (eraseE rt b)) (parRefl (eraseE rt a))
-stepPar rt _ (EFix t e) SFix = case eraseSubstE rt Zero (CoRefl (TCon Zero [])) (EFix t e) e of
-    Refl -> PUnroll (parRefl (eraseE rt e))
-stepPar _ _ (EVar _) st = case st of {}
-stepPar _ _ (ELam _ _) st = case st of {}
-stepPar _ _ (ELamR _ _) st = case st of {}
-stepPar _ _ (ETLam _ _) st = case st of {}
-stepPar _ _ (ECoLam _ _ _) st = case st of {}
-stepPar _ _ (ECon _ _ _ _ _ _ _) st = case st of {}
-stepPar _ _ (ETy _) st = case st of {}
-stepPar _ _ (EAbsurd _ _) st = case st of {}
-
--- | The beta steps of 'stepPar'.
-betaPar :: forall defs e'. foreach (rt :: RoleTable) (f :: Expr) (a :: Expr) -> AppBeta f a e' -> Par defs (eraseE rt (EApp f a)) (eraseE rt e')
-betaPar rt (ELam _ b) a ABeta = case eraseSubstE rt Zero (CoRefl (TCon Zero [])) a b of
-    Refl -> PBeta (parRefl (eraseE rt b)) (parRefl (eraseE rt a))
-betaPar rt (ELamR _ b) a ABetaR = case eraseSubstE rt Zero (CoRefl (TCon Zero [])) a b of
-    Refl -> PBeta (parRefl (eraseE rt b)) (parRefl (eraseE rt a))
-betaPar _ (EVar _) _ ev = case ev of {}
-betaPar _ (EApp _ _) _ ev = case ev of {}
-betaPar _ (ETLam _ _) _ ev = case ev of {}
-betaPar _ (ETApp _ _) _ ev = case ev of {}
-betaPar _ (ECoLam _ _ _) _ ev = case ev of {}
-betaPar _ (ECoApp _ _) _ ev = case ev of {}
-betaPar _ (ECast _ _) _ ev = case ev of {}
-betaPar _ (ECastR _ _) _ ev = case ev of {}
-betaPar _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
-betaPar _ (ECase _ _ _) _ ev = case ev of {}
-betaPar _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
-betaPar _ (ELet _ _ _) _ ev = case ev of {}
-betaPar _ (EFix _ _) _ ev = case ev of {}
-betaPar _ (ETy _) _ ev = case ev of {}
-betaPar _ (EAbsurd _ _) _ ev = case ev of {}
-
--- | The beta step of 'stepPar' for a type application.
-tbetaPar :: forall defs e'. foreach (rt :: RoleTable) (f :: Expr) (t :: Ty) -> TAppBeta f t e' -> Par defs (eraseE rt (ETApp f t)) (eraseE rt e')
-tbetaPar rt (ETLam _ b) t ATBeta = case eraseSubstE rt Zero (CoRefl (TCon Zero [])) (unreflect t) b of
-    Refl -> case eraseUnreflect rt t of
-        Refl -> PBeta (parRefl (eraseE rt b)) (parRefl (eraseTy rt t))
-tbetaPar _ (EVar _) _ ev = case ev of {}
-tbetaPar _ (ELam _ _) _ ev = case ev of {}
-tbetaPar _ (ELamR _ _) _ ev = case ev of {}
-tbetaPar _ (EApp _ _) _ ev = case ev of {}
-tbetaPar _ (ETApp _ _) _ ev = case ev of {}
-tbetaPar _ (ECoLam _ _ _) _ ev = case ev of {}
-tbetaPar _ (ECoApp _ _) _ ev = case ev of {}
-tbetaPar _ (ECast _ _) _ ev = case ev of {}
-tbetaPar _ (ECastR _ _) _ ev = case ev of {}
-tbetaPar _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
-tbetaPar _ (ECase _ _ _) _ ev = case ev of {}
-tbetaPar _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
-tbetaPar _ (ELet _ _ _) _ ev = case ev of {}
-tbetaPar _ (EFix _ _) _ ev = case ev of {}
-tbetaPar _ (ETy _) _ ev = case ev of {}
-tbetaPar _ (EAbsurd _ _) _ ev = case ev of {}
-
--- | The beta step of 'stepPar' for a coercion application.
-cobetaPar :: forall defs e'. foreach (rt :: RoleTable) (f :: Expr) (co :: Co) -> CoAppBeta f co e' -> Par defs (eraseE rt (ECoApp f co)) (eraseE rt e')
-cobetaPar rt (ECoLam _ _ b) co ACoBeta = case eraseSubstE rt Zero co (ETy (TCon Zero [])) b of
-    Refl -> PBeta (parRefl (eraseE rt b)) (PNode PNil)
-cobetaPar _ (EVar _) _ ev = case ev of {}
-cobetaPar _ (ELam _ _) _ ev = case ev of {}
-cobetaPar _ (ELamR _ _) _ ev = case ev of {}
-cobetaPar _ (EApp _ _) _ ev = case ev of {}
-cobetaPar _ (ETLam _ _) _ ev = case ev of {}
-cobetaPar _ (ETApp _ _) _ ev = case ev of {}
-cobetaPar _ (ECoApp _ _) _ ev = case ev of {}
-cobetaPar _ (ECast _ _) _ ev = case ev of {}
-cobetaPar _ (ECastR _ _) _ ev = case ev of {}
-cobetaPar _ (ECon _ _ _ _ _ _ _) _ ev = case ev of {}
-cobetaPar _ (ECase _ _ _) _ ev = case ev of {}
-cobetaPar _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
-cobetaPar _ (ELet _ _ _) _ ev = case ev of {}
-cobetaPar _ (EFix _ _) _ ev = case ev of {}
-cobetaPar _ (ETy _) _ ev = case ev of {}
-cobetaPar _ (EAbsurd _ _) _ ev = case ev of {}
-
--- | The push step of 'stepPar': the erasure does not change.
-pushPar :: forall defs e'. foreach (rt :: RoleTable) (sig :: Sig) (e :: Expr) (co :: Co) -> CastPush sig e co e' -> Par defs (eraseE rt (ECast e co)) (eraseE rt e')
-pushPar rt _ (ECon _ j _ ord xs kos es) co (APush _) = PCon (parsConArgsUOrdPush rt ord j co xs kos es xs Zero kos es)
-pushPar _ _ (EVar _) _ ev = case ev of {}
-pushPar _ _ (ELam _ _) _ ev = case ev of {}
-pushPar _ _ (ELamR _ _) _ ev = case ev of {}
-pushPar _ _ (EApp _ _) _ ev = case ev of {}
-pushPar _ _ (ETLam _ _) _ ev = case ev of {}
-pushPar _ _ (ETApp _ _) _ ev = case ev of {}
-pushPar _ _ (ECoLam _ _ _) _ ev = case ev of {}
-pushPar _ _ (ECoApp _ _) _ ev = case ev of {}
-pushPar _ _ (ECast _ _) _ ev = case ev of {}
-pushPar _ _ (ECastR _ _) _ ev = case ev of {}
-pushPar _ _ (ECase _ _ _) _ ev = case ev of {}
-pushPar _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
-pushPar _ _ (ELet _ _ _) _ ev = case ev of {}
-pushPar _ _ (EFix _ _) _ ev = case ev of {}
-pushPar _ _ (ETy _) _ ev = case ev of {}
-pushPar _ _ (EAbsurd _ _) _ ev = case ev of {}
-
--- | The representational push step of 'stepPar': the erasure does not change.
-pushRPar :: forall defs e'. foreach (rt :: RoleTable) (sig :: Sig) (e :: Expr) (rco :: RCo) -> CastRPush sig e rco e' -> Par defs (eraseE rt (ECastR e rco)) (eraseE rt e')
-pushRPar rt _ (ECon _ j _ ord xs kos es) rco (ARPush _) = PCon (parsConArgsUOrdPushR rt ord j rco xs kos es xs Zero kos es)
-pushRPar _ _ (EVar _) _ ev = case ev of {}
-pushRPar _ _ (ELam _ _) _ ev = case ev of {}
-pushRPar _ _ (ELamR _ _) _ ev = case ev of {}
-pushRPar _ _ (EApp _ _) _ ev = case ev of {}
-pushRPar _ _ (ETLam _ _) _ ev = case ev of {}
-pushRPar _ _ (ETApp _ _) _ ev = case ev of {}
-pushRPar _ _ (ECoLam _ _ _) _ ev = case ev of {}
-pushRPar _ _ (ECoApp _ _) _ ev = case ev of {}
-pushRPar _ _ (ECast _ _) _ ev = case ev of {}
-pushRPar _ _ (ECastR _ _) _ ev = case ev of {}
-pushRPar _ _ (ECase _ _ _) _ ev = case ev of {}
-pushRPar _ _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
-pushRPar _ _ (ELet _ _ _) _ ev = case ev of {}
-pushRPar _ _ (EFix _ _) _ ev = case ev of {}
-pushRPar _ _ (ETy _) _ ev = case ev of {}
-pushRPar _ _ (EAbsurd _ _) _ ev = case ev of {}
-
--- | The match step of 'stepPar' for an ordinary match.
-casePar :: forall defs e'. foreach (rt :: RoleTable) (e :: Expr) (alts :: List Expr) -> CaseHit e alts e' -> Par defs (UCase (eraseE rt e) (eraseEs rt alts)) (eraseE rt e')
-casePar rt (ECon _ _ _ ord xs kos es) alts (ACase l) = case lookupVal alts l of
-    Got alt Refl -> case eraseApplyOrd rt ord alt xs kos es of
-        Refl -> case eraseLookup rt alts l of
-            Refl -> PMatch (parRefls (conArgsUOrd rt ord xs kos es)) (parRefls (eraseEs rt alts))
-casePar _ (EVar _) _ ev = case ev of {}
-casePar _ (ELam _ _) _ ev = case ev of {}
-casePar _ (ELamR _ _) _ ev = case ev of {}
-casePar _ (EApp _ _) _ ev = case ev of {}
-casePar _ (ETLam _ _) _ ev = case ev of {}
-casePar _ (ETApp _ _) _ ev = case ev of {}
-casePar _ (ECoLam _ _ _) _ ev = case ev of {}
-casePar _ (ECoApp _ _) _ ev = case ev of {}
-casePar _ (ECast _ _) _ ev = case ev of {}
-casePar _ (ECastR _ _) _ ev = case ev of {}
-casePar _ (ECase _ _ _) _ ev = case ev of {}
-casePar _ (ECaseR _ _ _ _ _) _ ev = case ev of {}
-casePar _ (ELet _ _ _) _ ev = case ev of {}
-casePar _ (EFix _ _) _ ev = case ev of {}
-casePar _ (ETy _) _ ev = case ev of {}
-casePar _ (EAbsurd _ _) _ ev = case ev of {}
-
--- | The match step of 'stepPar' for a retained match.
-caseRPar ::
-    forall defs e'.
-    foreach (rt :: RoleTable) (e :: Expr) (co :: Co) (alts :: List Expr) ->
-    CaseRHit e co alts e' ->
-    Par defs (UCaseR (eraseE rt e) (eraseEs rt alts)) (eraseE rt e')
-caseRPar rt (ECon _ _ [] ord [] [] es) _ alts (ACaseR l) = case lookupVal alts l of
-    Got alt Refl -> case eraseApplyOrd rt ord alt [] [] es of
-        Refl -> case eraseLookup rt alts l of
-            Refl -> PMatchR (parRefls (conArgsUOrd rt ord [] [] es)) (parRefls (eraseEs rt alts))
-caseRPar _ (ECon _ _ (_ : _) _ _ _ _) _ _ ev = case ev of {}
-caseRPar _ (ECon _ _ [] _ (_ : _) _ _) _ _ ev = case ev of {}
-caseRPar _ (ECon _ _ [] _ [] (_ : _) _) _ _ ev = case ev of {}
-caseRPar _ (EVar _) _ _ ev = case ev of {}
-caseRPar _ (ELam _ _) _ _ ev = case ev of {}
-caseRPar _ (ELamR _ _) _ _ ev = case ev of {}
-caseRPar _ (EApp _ _) _ _ ev = case ev of {}
-caseRPar _ (ETLam _ _) _ _ ev = case ev of {}
-caseRPar _ (ETApp _ _) _ _ ev = case ev of {}
-caseRPar _ (ECoLam _ _ _) _ _ ev = case ev of {}
-caseRPar _ (ECoApp _ _) _ _ ev = case ev of {}
-caseRPar _ (ECast _ _) _ _ ev = case ev of {}
-caseRPar _ (ECastR _ _) _ _ ev = case ev of {}
-caseRPar _ (ECase _ _ _) _ _ ev = case ev of {}
-caseRPar _ (ECaseR _ _ _ _ _) _ _ ev = case ev of {}
-caseRPar _ (ELet _ _ _) _ _ ev = case ev of {}
-caseRPar _ (EFix _ _) _ _ ev = case ev of {}
-caseRPar _ (ETy _) _ _ ev = case ev of {}
-caseRPar _ (EAbsurd _ _) _ _ ev = case ev of {}
+stepPar rt sig e st = case st of
+    SBeta -> case e of
+        EApp (ELam _ b) a -> case eraseSubstE rt Zero (CoRefl (TCon Zero [])) a b of
+            Refl -> PBeta (parRefl (eraseE rt b)) (parRefl (eraseE rt a))
+    SBetaR -> case e of
+        EApp (ELamR _ b) a -> case eraseSubstE rt Zero (CoRefl (TCon Zero [])) a b of
+            Refl -> PBeta (parRefl (eraseE rt b)) (parRefl (eraseE rt a))
+    STBeta -> case e of
+        ETApp (ETLam _ b) t -> case eraseSubstE rt Zero (CoRefl (TCon Zero [])) (unreflect t) b of
+            Refl -> case eraseUnreflect rt t of
+                Refl -> PBeta (parRefl (eraseE rt b)) (parRefl (eraseTy rt t))
+    SCoBeta -> case e of
+        ECoApp (ECoLam _ _ b) co -> case eraseSubstE rt Zero co (ETy (TCon Zero [])) b of
+            Refl -> PBeta (parRefl (eraseE rt b)) (PNode PNil)
+    SAppL st' -> case e of
+        EApp f a -> PApp (stepPar rt sig f st') (parRefl (eraseE rt a))
+    STAppL st' -> case e of
+        ETApp e0 t -> PApp (stepPar rt sig e0 st') (parRefl (eraseTy rt t))
+    SCoAppL st' -> case e of
+        ECoApp f _ -> PApp (stepPar rt sig f st') (PNode PNil)
+    SCastCong st' -> case e of
+        ECast e0 _ -> stepPar rt sig e0 st'
+    SCastLam _ -> case e of
+        ECast e0 _ -> parRefl (eraseE rt e0)
+    SPush _ -> case e of
+        ECast (ECon _ j _ ord xs kos es) co -> PCon (parsConArgsUOrdPush rt ord j co xs kos es xs Zero kos es)
+    SCastNomR _ -> case e of
+        ECast e0 _ -> parRefl (eraseE rt e0)
+    SCastRCong st' -> case e of
+        ECastR e0 _ -> stepPar rt sig e0 st'
+    SCastRTrans _ -> case e of
+        ECastR e0 _ -> parRefl (eraseE rt e0)
+    SPushRCon _ -> case e of
+        ECastR (ECon _ j _ ord xs kos es) rco -> PCon (parsConArgsUOrdPushR rt ord j rco xs kos es xs Zero kos es)
+    SPushRApp -> parRefl (eraseE rt e)
+    SPushRAppR -> parRefl (eraseE rt e)
+    SPushRTApp -> parRefl (eraseE rt e)
+    SPushRCoApp -> parRefl (eraseE rt e)
+    SCaseScrut st' -> case e of
+        ECase e0 _ alts -> PCase (stepPar rt sig e0 st') (parRefls (eraseEs rt alts))
+    SCase l -> case e of
+        ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts l of
+            Got alt Refl -> case eraseApplyOrd rt ord alt xs kos es of
+                Refl -> case eraseLookup rt alts l of
+                    Refl -> PMatch (parRefls (conArgsUOrd rt ord xs kos es)) (parRefls (eraseEs rt alts))
+    SCaseRScrut st' -> case e of
+        ECaseR _ e0 _ _ alts -> PCaseR (stepPar rt sig e0 st') (parRefls (eraseEs rt alts))
+    SCaseR l -> case e of
+        ECaseR _ (ECon _ _ [] ord [] [] es) _ _ alts -> case lookupVal alts l of
+            Got alt Refl -> case eraseApplyOrd rt ord alt [] [] es of
+                Refl -> case eraseLookup rt alts l of
+                    Refl -> PMatchR (parRefls (conArgsUOrd rt ord [] [] es)) (parRefls (eraseEs rt alts))
+    SLet -> case e of
+        ELet _ a b -> case eraseSubstE rt Zero (CoRefl (TCon Zero [])) a b of
+            Refl -> PBeta (parRefl (eraseE rt b)) (parRefl (eraseE rt a))
+    SFix -> case e of
+        EFix t e0 -> case eraseSubstE rt Zero (CoRefl (TCon Zero [])) (EFix t e0) e0 of
+            Refl -> PUnroll (parRefl (eraseE rt e0))

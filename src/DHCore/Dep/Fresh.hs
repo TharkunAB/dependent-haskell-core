@@ -16,7 +16,7 @@ constructors.
 module DHCore.Dep.Fresh where
 
 import DHCore.Dep.Syntax
-import DHCore.Type (shiftVar, thick, thickSucc)
+import DHCore.Type (shiftVar (..), thick (..), thickSucc (..))
 import DHCore.Typing (Lt (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -28,6 +28,15 @@ type Neq :: Nat -> Nat -> Type
 data Neq x y where
     NeqLt :: Lt y x -> Neq x y
     NeqGt :: Lt x y -> Neq x y
+
+-- | Irreflexivity of 'Lt'.
+ltIrrefl :: Lt x x -> a
+ltIrrefl (LtSucc p) = ltIrrefl p
+
+-- | Irreflexivity of 'Neq'.
+neqIrrefl :: Neq x x -> a
+neqIrrefl (NeqLt p) = ltIrrefl p
+neqIrrefl (NeqGt p) = ltIrrefl p
 
 -- | A shift keeps the order of variables.
 ltShift :: foreach (c :: Nat) -> Lt a b -> Lt (shiftVar c a) (shiftVar c b)
@@ -98,8 +107,7 @@ thickNeqSucc (TNJust (NeqGt p)) = TNJust (NeqGt (LtSucc p))
 
 -- | A substitution at @c@ above @x@ keeps a variable different from @x@.
 thickNeq :: forall x. foreach (c :: Nat) (y :: Nat) -> Lt x c -> Neq x y -> ThickNeq x (thick c y)
-thickNeq Zero Zero lt _ = case lt of {}
-thickNeq Zero (Succ _) lt _ = case lt of {}
+thickNeq Zero _ lt _ = case lt of {}
 thickNeq (Succ _) Zero _ n = TNJust n
 thickNeq (Succ c) (Succ y) LtZero _ = thickNeqZero (thick c y)
 thickNeq (Succ c) (Succ y) (LtSucc lt) n = thickNeqSucc (thickNeq c y lt (neqPred n))

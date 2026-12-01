@@ -46,39 +46,42 @@ import GHC.List (List)
 
 {- Note [First-order field types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-In slice 1b, a field type of a constructor is first order: a parameter, or
-a datatype or a promoted constructor applied to first-order types. A
-parameter then occurs only at a position that the congruence coercions
-'CoCon' and 'CoPro' reach, so a coercion between two applications of a
-datatype lifts to its field types ('CoField'), and the consistency proof
-covers the lifting. The kinding of the field type in the parameters scopes
-it.
+A field type or equation side of an algebraic datatype constructor is first
+order ('FoField'): a parameter, or a datatype or a promoted constructor
+applied to first-order types. A parameter then occurs only at a position
+that the congruence coercions 'CoCon' and 'CoPro' reach, so a coercion
+between two applications of a datatype lifts to its slot types ('CoField',
+'CoFieldR', 'RCoField'), and the consistency proof covers the lifting.
+Newtype representations allow higher-order types without 'TTm' ('NoTmTy').
+The kinding of each slot type or representation type in its parameter context
+scopes it.
 
 A constructor is a telescope (Note [Constructor telescopes]). The sides of
-its equations and its fields are first-order types over the parameters and
-the existential slots before them.
+its equations and its fields are first-order types over the parameters, the
+existential slots and the retained fields before them.
 -}
 
 {- Note [Constructor telescopes]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A constructor is a telescope of slots in source order, as in Pico
 (Eisenberg's thesis, chapter 5): existential type variables ('SEx'),
-equations ('SEq') and fields ('SField') in any order. @VCons :: forall a
-n m. (n ~ S m) => a -> Vec a m -> Vec a n@ has the existential @m@, the
-equation @n ~ S m@ and two fields. In the types of a constructor,
-parameter @p@ is @TVar p@, and the @i@-th 'SEx' slot is @TVar (n + i)@ for
-@n@ parameters. A slot type mentions only the parameters and the 'SEx'
-slots before it. A vanilla constructor has only fields.
+equations ('SEq'), ordinary fields ('SField') and retained fields ('SRField')
+in any order. @VCons :: forall a n m. (n ~ S m) => a -> Vec a m -> Vec a n@
+has the existential @m@, the equation @n ~ S m@ and two fields. In the types
+of a constructor, parameter @p@ is @TVar p@, and each 'SEx' or 'SRField' slot
+adds the next variable to the scope. A slot type mentions only the
+parameters, 'SEx' slots and 'SRField' slots before it. A vanilla constructor
+has only 'SField' slots.
 
 The slot types of a constructor ('conSlots') follow the telescope: an
-'SEq' slot gives its two sides, an 'SField' slot gives its type, and an
-'SEx' slot gives nothing. The coercion 'CoField' and the push of a cast
-into a constructor address the slot types by position. A construction
-@ECon d i ts ord xs kos es@ gives the 'SEx', 'SEq' and 'SField' slots in
-telescope order in its three lists, with @ord@ the tags of the telescope
-('slotOrder'), so the step relation and erasure apply the arguments in
-telescope order without the signature. The typing rule ties @ord@ to the
-telescope of the constructor.
+'SEq' slot gives its two sides, an 'SField' or 'SRField' slot gives its type,
+and an 'SEx' slot gives nothing. The coercions 'CoField', 'CoFieldR' and
+'RCoField' and the push of a cast into a constructor address the slot types
+by position. A construction @ECon d i ts ord xs kos es@ gives the 'SEx',
+'SEq' and field slots in telescope order in its three lists, with @ord@ the
+tags of the telescope ('slotOrder'), so the step relation and erasure apply
+the arguments in telescope order without the signature. The typing rule ties
+@ord@ to the telescope of the constructor.
 -}
 
 -- | An equation @l ~ r@ of a constructor.
@@ -265,14 +268,13 @@ rolesOf (_ : rt) (Succ d) = rolesOf rt d
 
 -- | Add a role at the end of a list of roles.
 snocRole :: List Role -> Role -> List Role
-snocRole [] r = r : []
+snocRole [] r = [r]
 snocRole (x : rs) r = x : snocRole rs r
 
 {- | The type of an alternative of an ordinary match on a constructor with
 the telescope @slots@, when the scrutinee has the type arguments @env@ and
 the match has the result type @r@: a function of the slots in telescope
-order. Each existential binder adds a variable to @env@. For a vanilla
-constructor it is @arrows@ of the instantiated fields.
+order. Each existential or retained-field binder adds a variable to @env@.
 -}
 galtTy :: List Slot -> List Ty -> Ty -> Ty
 galtTy [] _ r = r

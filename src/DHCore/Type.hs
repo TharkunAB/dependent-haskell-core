@@ -42,11 +42,9 @@ was the first design. It does not work well with the compiler:
 
   * The typing rules apply 'shiftTy' and 'substTy' in their indices, so GHC
     must certify these functions as source equations.
-  * On a scope-indexed type, the recursive call under 'TAll' changes the type
-    index and also changes the cutoff argument. GHC does not certify such a
-    function. See repros/PolyRecAccumNotCertified.hs.
-  * GHC also does not certify a non-recursive function on a scope-indexed
-    type for use in other modules. See repros/NestedNonRecNotCertified.
+  * On a scope-indexed type, mutually recursive indexed traversals and
+    recursive helpers with retained scope binders do not yet get source tables.
+    See repros/MutRecIndexedNotCertified and repros/RetainedArgNotCertified.
 
 The plain design is also the design of the Lean 4 kernel, which uses "loose"
 de Bruijn indices in its expressions and checks scope separately.

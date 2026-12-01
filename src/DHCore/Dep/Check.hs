@@ -1,10 +1,6 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- A dependent case must list every constructor, also the ones that the types
--- exclude, and GHC warns about these alternatives.
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | The checker of the second kernel. It is sound by construction: a
 success carries a derivation of "DHCore.Dep.Typing". It is not complete:
@@ -63,20 +59,16 @@ a completeness bug, not a soundness bug. The checker therefore returns
 
 The checker splits a retained type with helpers such as 'appHead': a match
 on the retained type in an equation refines the type of the derivation
-argument. An equality @t :~: TArr a b@ between a retained variable and a
-constructor term does not refine the derivation: GHC does not use such a
-Given (repros/RetainedReflGiven.hs).
+argument.
 
 The flags of the index datatypes (Note [Index datatypes] in
 "DHCore.Dep.Typing") are a greatest fixed point: a datatype is an index
 datatype when it has no parameters and each field is an index datatype.
-'iterFlags' refines all flags set ('allFlags'); each refinement clears a
-flag or changes nothing, so @n + 1@ refinements reach the fixed point for
-@n@ declarations ('sigSize'). 'flagsOf' writes this expression out, because
-GHC certifies no wrapper of it for a retained argument
-(repros/WrapperNotCertified). 'checkFlags' then checks the flags once, and
-the checker passes the result ('Flags') to each rule that needs
-'IdxDecl'.
+'sigFlags' iterates 'refineFlags' from all flags set ('allFlags'); each
+refinement clears a flag or changes nothing, so @n + 1@ refinements reach
+the fixed point for @n@ declarations ('sigSize'). 'checkFlags' then checks
+the flags once, and the checker passes the result ('Flags') to each rule
+that needs 'IdxDecl'.
 
 'CoStep' needs the step of its expression: 'stepOf' computes it with its
 derivation, and the checker compares the result with the second
@@ -130,12 +122,7 @@ fieldFlag _ (TCoArr _ _ _) = False
 fieldFlag _ (TPro _ _ _) = False
 fieldFlag _ (TTm _) = False
 
--- | 'fieldFlag' on each field.
-fieldsFlag :: List Bool -> List Ty -> Bool
-fieldsFlag _ [] = True
-fieldsFlag fl (f : fs) = andB (fieldFlag fl f) (fieldsFlag fl fs)
-
--- | 'fieldsFlag' on each constructor.
+-- | 'conFlag' on each constructor.
 consFlag :: List Bool -> List Con -> Bool
 consFlag _ [] = True
 consFlag fl (con : cs) = andB (conFlag fl con) (consFlag fl cs)
@@ -250,14 +237,7 @@ idxConsCheck sig fl (con : cs) = case con of
             Nothing -> Nothing
         Nothing -> Nothing
 
--- | Check that each field is a flagged datatype without parameters.
-idxFieldsCheck :: foreach (sig :: Sig) (fl :: List Bool) (fs :: List Ty) -> Maybe (IdxFields sig fl fs)
-idxFieldsCheck _ _ [] = Just IdxFieldsNil
-idxFieldsCheck sig fl (f : fs) = case idxFieldsCheck sig fl fs of
-    Just ifs -> idxFieldCheck sig fl f ifs
-    Nothing -> Nothing
-
--- | Check one field of 'idxFieldsCheck'.
+-- | Check one field of 'idxSlotsCheck'.
 idxFieldCheck ::
     foreach (sig :: Sig) (fl :: List Bool) (f :: Ty) ->
     IdxFields sig fl fs ->
@@ -290,10 +270,14 @@ checkRolesOf :: foreach (sig :: Sig) -> WfSig sig -> CheckRoles sig
 checkRolesOf sig ws = case inferLeastRoles sig ws of
     HasLeastRoles rt (MkLeastRoles rsig _) -> WithRoles rt rsig
 
+-- | Compute the index-datatype flags of a signature.
+sigFlags :: Sig -> List Bool
+sigFlags sig = iterFlags (sigSize sig) (allFlags sig) sig
+
 -- | Compute and check the flags of a signature. See Note [A sound checker].
 flagsOf :: foreach (sig :: Sig) -> Maybe (Flags sig)
-flagsOf sig = case checkFlags sig (iterFlags (sigSize sig) (allFlags sig) sig) sig (iterFlags (sigSize sig) (allFlags sig) sig) of
-    Just flags -> Just (Flags (iterFlags (sigSize sig) (allFlags sig) sig) flags)
+flagsOf sig = case checkFlags sig (sigFlags sig) sig (sigFlags sig) of
+    Just flags -> Just (Flags (sigFlags sig) flags)
     Nothing -> Nothing
 
 -- | Check that a datatype is an index datatype.
@@ -568,9 +552,17 @@ checkKind sig fls cr g (TVar x) k = case lookupEntry g x of
         EType k' -> case eqKind k k' of
             Just Refl -> Just (KVarT l)
             Nothing -> Nothing
-        ERet _ -> withIdx sig fls cr g (TVar x) k
-        ETerm _ -> withIdx sig fls cr g (TVar x) k
-        ETypeR _ -> withIdx sig fls cr g (TVar x) k
+        ERet a -> case idxVarR a l of
+            Just iv -> case varKind fls iv of
+                Just (IdxKind d kt) -> atIdx k d kt
+                Nothing -> Nothing
+            Nothing -> Nothing
+        ETerm a -> case idxVarO a l of
+            Just iv -> case varKind fls iv of
+                Just (IdxKind d kt) -> atIdx k d kt
+                Nothing -> Nothing
+            Nothing -> Nothing
+        ETypeR d -> atIdx k d (KVarTR l)
         ECoer _ _ -> Nothing
     Nothing -> Nothing
 checkKind sig fls cr g (TPro d i ts) k = withIdx sig fls cr g (TPro d i ts) k
@@ -734,7 +726,12 @@ stepOf _ (ECase (ECon _ i _ ord xs kos es) _ alts) = case lookupAt alts i of
 stepOf sig (ECase e r alts) = case stepOf sig e of
     Just (Stepped e' st) -> Just (Stepped (ECase e' r alts) (SCaseScrut st))
     Nothing -> Nothing
-stepOf sig (ECaseR i e co r alts) = caseRStepOf sig i e co r alts
+stepOf _ (ECaseR _ (ECon _ j [] ord [] [] es) co _ alts) = case lookupAt alts j of
+    Just (Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR la))
+    Nothing -> Nothing
+stepOf sig (ECaseR i e co r alts) = case stepOf sig e of
+    Just (Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
+    Nothing -> Nothing
 stepOf _ (ELet _ e b) = Just (Stepped (substE Zero (termRepl e) b) SLet)
 stepOf _ (EFix a e) = Just (Stepped (substE Zero (termRepl (EFix a e)) e) SFix)
 stepOf _ (EVar _) = Nothing
@@ -745,43 +742,6 @@ stepOf _ (ECoLam _ _ _) = Nothing
 stepOf _ (ECon _ _ _ _ _ _ _) = Nothing
 stepOf _ (ETy _) = Nothing
 stepOf _ (EAbsurd _ _) = Nothing
-
--- | 'stepOf' for a retained match, by the form of its scrutinee.
-caseRStepOf ::
-    foreach (sig :: Sig) (i :: Ty) (e :: Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
-    Maybe (Stepped sig (ECaseR i e co r alts))
-caseRStepOf _ _ (ECon _ j [] ord [] [] es) co _ alts = case lookupAt alts j of
-    Just (Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR la))
-    Nothing -> Nothing
-caseRStepOf _ _ (ECon _ _ (_ : _) _ _ _ _) _ _ _ = Nothing
-caseRStepOf _ _ (ECon _ _ [] _ (_ : _) _ _) _ _ _ = Nothing
-caseRStepOf _ _ (ECon _ _ [] _ [] (_ : _) _) _ _ _ = Nothing
-caseRStepOf _ _ (EAbsurd _ _) _ _ _ = Nothing
-caseRStepOf _ _ (EVar _) _ _ _ = Nothing
-caseRStepOf _ _ (ELam _ _) _ _ _ = Nothing
-caseRStepOf _ _ (ELamR _ _) _ _ _ = Nothing
-caseRStepOf _ _ (ETLam _ _) _ _ _ = Nothing
-caseRStepOf _ _ (ECoLam _ _ _) _ _ _ = Nothing
-caseRStepOf _ _ (ETy _) _ _ _ = Nothing
-caseRStepOf sig i (EApp f x) co r alts = scrutStepR sig i (EApp f x) co r alts
-caseRStepOf sig i (ETApp f t) co r alts = scrutStepR sig i (ETApp f t) co r alts
-caseRStepOf sig i (ECoApp f k) co r alts = scrutStepR sig i (ECoApp f k) co r alts
-caseRStepOf sig i (ECast x k) co r alts = scrutStepR sig i (ECast x k) co r alts
-caseRStepOf sig i (ECastR x rco) co r alts = scrutStepR sig i (ECastR x rco) co r alts
-caseRStepOf sig i (ECase x r' xs) co r alts = scrutStepR sig i (ECase x r' xs) co r alts
-caseRStepOf sig i (ECaseR i' x k r' xs) co r alts = scrutStepR sig i (ECaseR i' x k r' xs) co r alts
-caseRStepOf sig i (ELet a x b) co r alts = scrutStepR sig i (ELet a x b) co r alts
-caseRStepOf sig i (EFix a x) co r alts = scrutStepR sig i (EFix a x) co r alts
-
-{- | A step of the scrutinee of a retained match, with a generic scrutinee.
-The step coercion extends the coercion of the match.
--}
-scrutStepR ::
-    foreach (sig :: Sig) (i :: Ty) (e :: Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
-    Maybe (Stepped sig (ECaseR i e co r alts))
-scrutStepR sig i e co r alts = case stepOf sig e of
-    Just (Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
-    Nothing -> Nothing
 
 {- | The push of a cast into a constructor, at the computed right type @r@ of
 the coercion.
@@ -1281,21 +1241,6 @@ check sig fls cr g e a = case synth sig fls cr g e of
         Just Refl -> Just d
         Nothing -> Nothing
     Nothing -> Nothing
-
--- | Check a list of expressions against a list of types.
-checkArgs ::
-    foreach (sig :: Sig) ->
-    Flags sig ->
-    CheckRoles sig ->
-    foreach (g :: List Entry) (es :: List Expr) (ts :: List Ty) ->
-    Maybe (ArgsOk sig g es ts)
-checkArgs _ _ _ _ [] [] = Just ArgsNil
-checkArgs sig fls cr g (e : es) (t : ts) = case check sig fls cr g e t of
-    Just d -> case checkArgs sig fls cr g es ts of
-        Just ds -> Just (ArgsCons d ds)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkArgs _ _ _ _ _ _ = Nothing
 
 -- | Check the alternatives of an ordinary match.
 checkAlts ::

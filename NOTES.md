@@ -600,32 +600,24 @@ not prevent evaluation (Theorem C.86).
 
 `repros/check-repros.sh` runs every repro and reports whether it still
 shows the documented behaviour. See `repros/README.md` for the complete
-table of all 32 repros and their current status on rev `79e8d2325e`
-(15 reproducing, 17 changed).
+table of all 32 repros and their current status on rev `6f2f019a75`
+(5 reproducing, 27 changed).
 
-In summary, the open compiler limitations that shape or block the kernels on
-`79e8d2325e` are:
+In summary, the 5 open compiler limitations on `6f2f019a75` are:
 
-* **Scope-indexed syntax (`PLAN.md`):** single-function polymorphic recursion
-  (`PolyRecAccumNotCertified`) and simple non-recursive indexed functions
-  (`NonRecIndexedNotCertified`) now certify, but four certification gaps
-  still block `DHCore.*` from switching cleanly to `Ty n` / `Expr n m`:
-  mutually recursive indexed functions (`MutRecIndexedNotCertified`),
-  non-recursive functions on polymorphic containers of indexed types
-  (`NonRecPolyAppIndexNotCertified`), recursive functions with a dependent
-  `foreach` parameter (`RetainedArgNotCertified`), and recursive indexed
-  functions calling same-module helpers
-  (`SameModuleIndexedHelperNotCertified`). Putting `Ty k` directly in
-  `MkDecl` is also blocked by `Typeable` binding generation
-  (`PromotedRetainedGadtTypeable`, GHC-45510) and the closed evaluator
-  (`ClosedEvalRetainedCtor`).
-* **Type checking and certification:** `TopLevelConstantIndex`,
-  `KindPolyRetained`, `DepMatchApp`, `NestedPatternFailJoinNotCertified`,
-  and `SameModuleWrapperNotCertified`.
-* **Totality checking:** `TotalityListIndexNonPositive` (GHC-92841) and
-  `WriteTotalityUnexportedPanic`.
-* **Optimiser Core Lint (`-O2`):** `SimplifierFloatRetainedArgLint` and
-  `FloatOutBottomCoercionOrderLint`.
+* **Scope-indexed syntax (`PLAN.md`):** mutually recursive indexed
+  functions (`MutRecIndexedNotCertified`) and recursive functions with a
+  dependent `foreach` parameter (`RetainedArgNotCertified`, GHC-70565).
+* **Type checking and certification:** imported top-level constants in
+  retained index positions (`TopLevelConstantIndex`), kind-polymorphic
+  retained wrappers (`KindPolyRetained`), and dependent cases on the head
+  of an application under a GADT match (`DepMatchApp`).
 
-All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint` under the
-documented workarounds.
+All 10 earlier flip-8a issues (`SimplifierFloatRetainedArgLint`,
+`FloatOutBottomCoercionOrderLint`, `TotalityListIndexNonPositive`,
+`WriteTotalityUnexportedPanic`, `PromotedRetainedGadtTypeable`,
+`ClosedEvalRetainedCtor`, `SameModuleIndexedHelperNotCertified`,
+`NonRecPolyAppIndexNotCertified`, `NestedPatternFailJoinNotCertified`, and
+`SameModuleWrapperNotCertified`) are fixed on `6f2f019a75`, and their
+workarounds in the kernel (including `SNat` in `DHCore.Dep.Roles`) have
+been removed. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.

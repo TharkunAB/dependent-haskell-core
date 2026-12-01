@@ -7,8 +7,7 @@
 The three sorts are mutually recursive, because a type can contain an
 expression ('TTm'). The lemmas have the statements of "DHCore.Lemmas",
 with replacements ('Repl') for the substituted variable. See Note
-[Variable lemmas by comparison] in "DHCore.Arith" and Note [Erased variables
-in variable lemmas] in "DHCore.Lemmas".
+[Variable lemmas by comparison] in "DHCore.Arith".
 
 scripts/gen-dep-lemmas.py generates this module from a table of the
 constructors.
@@ -69,7 +68,7 @@ module DHCore.Dep.Lemmas (
 import DHCore.Arith
 import DHCore.Dep.Syntax
 import DHCore.Lemmas (shiftVarShiftVar, thickShiftVar)
-import DHCore.Type (shiftVar, thick)
+import DHCore.Type (shiftVar (..), thick (..))
 import DHCore.Typing (Lt (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -1321,9 +1320,7 @@ substSubstRepl j c le s t (Repl a0 a1 a2) = case substSubstTy j c le s t a0 of
         Refl -> case substSubstE j c le s t a2 of
             Refl -> Refl
 
-{- | The variable case of 'shiftSubstTy'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'shiftSubstTy'.
 shiftSubstVarTy ::
     forall (x :: Nat).
     foreach (i :: Nat) (c :: Nat) ->
@@ -1351,9 +1348,7 @@ shiftSubstVarTy _ _ le _ (TriGt _ cy) _ = case thickGt cy of
             Refl -> case thickGt (LeSucc cy) of
                 Refl -> Refl
 
-{- | The variable case of 'shiftInstTy'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'shiftInstTy'.
 shiftInstVarTy ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->
@@ -1373,9 +1368,7 @@ shiftInstVarTy _ c _ _ (TriGt y jy) = case thickGt jy of
     Refl -> case thickGt (leTrans jy (leShiftVar c y)) of
         Refl -> Refl
 
-{- | The variable case of 'substSubstTy'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'substSubstTy'.
 substSubstVarTy ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->
@@ -1421,9 +1414,7 @@ substSubstAboveTy _ _ le _ _ _ (TriGt _ cz) = case thickGt cz of
         Refl -> case thickGt (leTrans le cz) of
             Refl -> Refl
 
-{- | The variable case of 'shiftSubstCo'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'shiftSubstCo'.
 shiftSubstVarCo ::
     forall (x :: Nat).
     foreach (i :: Nat) (c :: Nat) ->
@@ -1451,9 +1442,7 @@ shiftSubstVarCo _ _ le _ (TriGt _ cy) _ = case thickGt cy of
             Refl -> case thickGt (LeSucc cy) of
                 Refl -> Refl
 
-{- | The variable case of 'shiftInstCo'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'shiftInstCo'.
 shiftInstVarCo ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->
@@ -1473,9 +1462,7 @@ shiftInstVarCo _ c _ _ (TriGt y jy) = case thickGt jy of
     Refl -> case thickGt (leTrans jy (leShiftVar c y)) of
         Refl -> Refl
 
-{- | The variable case of 'substSubstCo'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'substSubstCo'.
 substSubstVarCo ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->
@@ -1521,9 +1508,7 @@ substSubstAboveCo _ _ le _ _ _ (TriGt _ cz) = case thickGt cz of
         Refl -> case thickGt (leTrans le cz) of
             Refl -> Refl
 
-{- | The variable case of 'shiftSubstE'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'shiftSubstE'.
 shiftSubstVarE ::
     forall (x :: Nat).
     foreach (i :: Nat) (c :: Nat) ->
@@ -1551,9 +1536,7 @@ shiftSubstVarE _ _ le _ (TriGt _ cy) _ = case thickGt cy of
             Refl -> case thickGt (LeSucc cy) of
                 Refl -> Refl
 
-{- | The variable case of 'shiftInstE'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'shiftInstE'.
 shiftInstVarE ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->
@@ -1573,9 +1556,7 @@ shiftInstVarE _ c _ _ (TriGt y jy) = case thickGt jy of
     Refl -> case thickGt (leTrans jy (leShiftVar c y)) of
         Refl -> Refl
 
-{- | The variable case of 'substSubstE'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'substSubstE'.
 substSubstVarE ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->

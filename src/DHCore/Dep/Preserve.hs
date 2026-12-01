@@ -2,9 +2,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- A dependent case must list every constructor, also the ones that the types
--- exclude, and GHC warns about these alternatives.
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | Preservation for the second kernel: a step keeps the type of a closed
 expression. The push of a cast into a constructor (Pico: @S_KPush@,
@@ -27,7 +24,7 @@ import DHCore.Dep.Context
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (freshIndepTy)
 import DHCore.Dep.Lemmas (substShiftTy)
-import DHCore.Dep.Meta (applyAlt, applyArgsTyping, applyGAlt, reflectKind, slotsOkArgs)
+import DHCore.Dep.Meta (applyAlt, applyGAlt, reflectKind)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Sig (appendKinds (..), envTys (..), envTysFrom (..), fieldsOfUnique, galtTy, lookupUnique, slotOrder (..), slotsTys (..))
 import DHCore.Dep.Step
@@ -57,12 +54,6 @@ field, with 'paramsKind' for the kind of its type at the new arguments,
 and it rebuilds each equation coercion. A 'Drop' gives the position of
 each slot type.
 -}
-
--- | The position of a lookup, as the result of 'nthMay'.
-lookupNthMay :: Lookup xs k x -> nthMay xs k :~: Just x
-lookupNthMay Here = Refl
-lookupNthMay (There l) = case lookupNthMay l of
-    Refl -> Refl
 
 -- | Addition of positions, for the counter of 'envTysRCons'.
 addNat :: Nat -> Nat -> Nat
@@ -402,7 +393,7 @@ kargsSnocAppend ::
     KArgs sig g ts ks ->
     foreach (t :: Ty) (k :: Kind) ->
     HasKind sig g t k ->
-    KArgs sig g (snocTy ts t) (appendKinds ks (k : []))
+    KArgs sig g (snocTy ts t) (appendKinds ks [k])
 kargsSnocAppend [] KArgsNil _ _ kt = KArgsCons kt KArgsNil
 kargsSnocAppend (_ : ts) (KArgsCons ku ka) t k kt = KArgsCons ku (kargsSnocAppend ts ka t k kt)
 
@@ -430,32 +421,7 @@ pushSlotsOk ::
     SlotsOk sig [] slots xs kos es env ->
     SlotsOk sig [] slots xs (pushKos slots j co xsAll k kos es kosAll esAll) (pushEs slots j co xsAll k kos es kosAll esAll) env2
 pushSlotsOk _ _ [] _ _ _ [] [] [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ WfSlotsNil SlotsNil = SlotsNil
-pushSlotsOk _ _ [] _ _ _ (_ : _) kos es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 wf ok = case ok of {}
-pushSlotsOk _ _ [] _ _ _ [] (_ : _) es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 wf ok = case ok of {}
-pushSlotsOk _ _ [] _ _ _ [] [] (_ : _) env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 wf ok = case ok of {}
-pushSlotsOk sig allSlots (s0 : slots) xsAll kosAll esAll xs kos es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 wf ok = case s0 of
-    SEx k0 -> pushEx sig allSlots k0 slots xsAll kosAll esAll xs kos es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 wf ok
-    SEq (MkEqn l0 rt0) -> pushEq sig allSlots l0 rt0 slots xsAll kosAll esAll xs kos es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 wf ok
-    SField f0 -> pushField sig allSlots f0 slots xsAll kosAll esAll xs kos es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 wf ok
-    SRField f0 -> pushFieldR sig allSlots f0 slots xsAll kosAll esAll xs kos es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 wf ok
-
--- | 'pushSlotsOk' at an existential slot: the existential types do not change.
-pushEx ::
-    forall d ks cs.
-    foreach (sig :: Sig) (allSlots :: List Slot) (k0 :: Kind) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (co :: Co) (j :: Nat) ->
-    SlotsOk sig [] allSlots xsAll kosAll esAll ts ->
-    CoHas sig [] co (TCon d ts) (TCon d ts2) ->
-    Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j (MkCon allSlots) ->
-    Drop k (slotsTys allSlots) (slotsTys (SEx k0 : slots)) ->
-    envTysFrom env (SEx k0 : slots) xs es :~: envTysFrom ts allSlots xsAll esAll ->
-    envTysFrom env2 (SEx k0 : slots) xs (pushEs (SEx k0 : slots) j co xsAll k kos es kosAll esAll) :~: envTysFrom ts2 allSlots xsAll (pushEs allSlots j co xsAll Zero kosAll esAll kosAll esAll) ->
-    KArgs sig [] env (entryKinds ps) ->
-    KArgs sig [] env2 (entryKinds ps) ->
-    WfSlots sig ps (SEx k0 : slots) ->
-    SlotsOk sig [] (SEx k0 : slots) xs kos es env ->
-    SlotsOk sig [] (SEx k0 : slots) xs (pushKos (SEx k0 : slots) j co xsAll k kos es kosAll esAll) (pushEs (SEx k0 : slots) j co xsAll k kos es kosAll esAll) env2
-pushEx sig allSlots k0 slots xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 (WfSlotsEx _ wf) (SlotsEx kx rest) =
+pushSlotsOk sig allSlots (SEx k0 : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 (WfSlotsEx _ wf) (SlotsEx kx rest) =
     case entryKindsSnoc ps (EType k0) of
         Refl ->
             SlotsEx
@@ -490,24 +456,7 @@ pushEx sig allSlots k0 slots xsAll kosAll esAll (x : xs) kos es env env2 ps k ts
                     wf
                     rest
                 )
-
--- | 'pushSlotsOk' at an equation slot.
-pushEq ::
-    forall d ks cs.
-    foreach (sig :: Sig) (allSlots :: List Slot) (l0 :: Ty) (rt0 :: Ty) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (co :: Co) (j :: Nat) ->
-    SlotsOk sig [] allSlots xsAll kosAll esAll ts ->
-    CoHas sig [] co (TCon d ts) (TCon d ts2) ->
-    Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j (MkCon allSlots) ->
-    Drop k (slotsTys allSlots) (slotsTys (SEq (MkEqn l0 rt0) : slots)) ->
-    envTysFrom env (SEq (MkEqn l0 rt0) : slots) xs es :~: envTysFrom ts allSlots xsAll esAll ->
-    envTysFrom env2 (SEq (MkEqn l0 rt0) : slots) xs (pushEs (SEq (MkEqn l0 rt0) : slots) j co xsAll k kos es kosAll esAll) :~: envTysFrom ts2 allSlots xsAll (pushEs allSlots j co xsAll Zero kosAll esAll kosAll esAll) ->
-    KArgs sig [] env (entryKinds ps) ->
-    KArgs sig [] env2 (entryKinds ps) ->
-    WfSlots sig ps (SEq (MkEqn l0 rt0) : slots) ->
-    SlotsOk sig [] (SEq (MkEqn l0 rt0) : slots) xs kos es env ->
-    SlotsOk sig [] (SEq (MkEqn l0 rt0) : slots) xs (pushKos (SEq (MkEqn l0 rt0) : slots) j co xsAll k kos es kosAll esAll) (pushEs (SEq (MkEqn l0 rt0) : slots) j co xsAll k kos es kosAll esAll) env2
-pushEq sig allSlots l rt slots xsAll kosAll esAll xs (ko : kos) es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 (WfSlotsEq kl kr fol for wf) (SlotsEq dk rest) =
+pushSlotsOk sig allSlots (SEq (MkEqn l rt) : slots) xsAll kosAll esAll xs (ko : kos) es env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 (WfSlotsEq kl kr fol for wf) (SlotsEq dk rest) =
     case substParamsAppend ps env (envTys slots xs es) l ka fol kl of
         Refl -> case substParamsAppend ps env (envTys slots xs es) rt ka for kr of
             Refl -> case substParamsAppend ps env2 (envTys slots xs (pushEs slots j co xsAll (Succ (Succ k)) kos es kosAll esAll)) l ka2 fol kl of
@@ -526,24 +475,7 @@ pushEq sig allSlots l rt slots xsAll kosAll esAll xs (ko : kos) es env env2 ps k
                                                             (CTrans dk (CField dco ld lc (dropLookup (dropNext dr)) for okAll))
                                                         )
                                                         (pushSlotsOk sig allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 co j okAll dco ld lc (dropNext (dropNext dr)) eq eq2 ka ka2 wf rest)
-
--- | 'pushSlotsOk' at a field slot.
-pushField ::
-    forall d ks cs.
-    foreach (sig :: Sig) (allSlots :: List Slot) (f0 :: Ty) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (co :: Co) (j :: Nat) ->
-    SlotsOk sig [] allSlots xsAll kosAll esAll ts ->
-    CoHas sig [] co (TCon d ts) (TCon d ts2) ->
-    Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j (MkCon allSlots) ->
-    Drop k (slotsTys allSlots) (slotsTys (SField f0 : slots)) ->
-    envTysFrom env (SField f0 : slots) xs es :~: envTysFrom ts allSlots xsAll esAll ->
-    envTysFrom env2 (SField f0 : slots) xs (pushEs (SField f0 : slots) j co xsAll k kos es kosAll esAll) :~: envTysFrom ts2 allSlots xsAll (pushEs allSlots j co xsAll Zero kosAll esAll kosAll esAll) ->
-    KArgs sig [] env (entryKinds ps) ->
-    KArgs sig [] env2 (entryKinds ps) ->
-    WfSlots sig ps (SField f0 : slots) ->
-    SlotsOk sig [] (SField f0 : slots) xs kos es env ->
-    SlotsOk sig [] (SField f0 : slots) xs (pushKos (SField f0 : slots) j co xsAll k kos es kosAll esAll) (pushEs (SField f0 : slots) j co xsAll k kos es kosAll esAll) env2
-pushField sig allSlots f slots xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 (WfSlotsField kf fo wf) (SlotsField de rest) =
+pushSlotsOk sig allSlots (SField f : slots) xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 (WfSlotsField kf fo wf) (SlotsField de rest) =
     case substParamsAppend ps env (envTys slots xs es) f ka fo kf of
         Refl -> case substParamsAppend ps env2 (envTys slots xs (pushEs slots j co xsAll (Succ k) kos es kosAll esAll)) f ka2 fo kf of
             Refl -> case envTysFromAppend env (SField f : slots) xs (e : es) of
@@ -557,27 +489,7 @@ pushField sig allSlots f slots xsAll kosAll esAll xs kos (e : es) env env2 ps k 
                                             SlotsField
                                                 (TyCast de (CField dco ld lc (dropLookup dr) fo okAll) (paramsKind ps ka2 fo kf))
                                                 (pushSlotsOk sig allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ k) ts ts2 co j okAll dco ld lc (dropNext dr) eq eq2 ka ka2 wf rest)
-
-{- | 'pushSlotsOk' at a retained field slot. The field is cast as at an
-ordinary field, and the entries of the form of the field, before and after
-the cast, kind the later slot types at the index kind ('reflectKind').
--}
-pushFieldR ::
-    forall d ks cs.
-    foreach (sig :: Sig) (allSlots :: List Slot) (f0 :: Ty) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (co :: Co) (j :: Nat) ->
-    SlotsOk sig [] allSlots xsAll kosAll esAll ts ->
-    CoHas sig [] co (TCon d ts) (TCon d ts2) ->
-    Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j (MkCon allSlots) ->
-    Drop k (slotsTys allSlots) (slotsTys (SRField f0 : slots)) ->
-    envTysFrom env (SRField f0 : slots) xs es :~: envTysFrom ts allSlots xsAll esAll ->
-    envTysFrom env2 (SRField f0 : slots) xs (pushEs (SRField f0 : slots) j co xsAll k kos es kosAll esAll) :~: envTysFrom ts2 allSlots xsAll (pushEs allSlots j co xsAll Zero kosAll esAll kosAll esAll) ->
-    KArgs sig [] env (entryKinds ps) ->
-    KArgs sig [] env2 (entryKinds ps) ->
-    WfSlots sig ps (SRField f0 : slots) ->
-    SlotsOk sig [] (SRField f0 : slots) xs kos es env ->
-    SlotsOk sig [] (SRField f0 : slots) xs (pushKos (SRField f0 : slots) j co xsAll k kos es kosAll esAll) (pushEs (SRField f0 : slots) j co xsAll k kos es kosAll esAll) env2
-pushFieldR sig allSlots f slots xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 (WfSlotsFieldR idx kf fo wf) (SlotsFieldR de rest) =
+pushSlotsOk sig allSlots (SRField f : slots) xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 co j okAll dco ld lc dr eq eq2 ka ka2 (WfSlotsFieldR idx kf fo wf) (SlotsFieldR de rest) =
     case substParamsAppend ps env (envTys slots xs es) f ka fo kf of
         Refl -> case substParamsAppend ps env2 (envTys slots xs (pushEs slots j co xsAll (Succ k) kos es kosAll esAll)) f ka2 fo kf of
             Refl -> case envTysFromAppend env (SRField f : slots) xs (e : es) of
@@ -704,32 +616,7 @@ pushSlotsOkR ::
     SlotsOk sig [] slots xs kos es env ->
     SlotsOk sig [] slots xs (pushKosR slots j rco xsAll k kos es kosAll esAll) (pushEsR slots j rco xsAll k kos es kosAll esAll) env2
 pushSlotsOkR _ _ [] _ _ _ [] [] [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ WfSlotsNil SlotsNil = SlotsNil
-pushSlotsOkR _ _ [] _ _ _ (_ : _) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ok = case ok of {}
-pushSlotsOkR _ _ [] _ _ _ [] (_ : _) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ok = case ok of {}
-pushSlotsOkR _ _ [] _ _ _ [] [] (_ : _) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ok = case ok of {}
-pushSlotsOkR sig allSlots (s0 : slots) xsAll kosAll esAll xs kos es env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 wf ok = case s0 of
-    SEx k0 -> pushExR sig allSlots k0 slots xsAll kosAll esAll xs kos es env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 wf ok
-    SEq (MkEqn l0 rt0) -> pushEqR sig allSlots l0 rt0 slots xsAll kosAll esAll xs kos es env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 wf ok
-    SField f0 -> pushFieldR' sig allSlots f0 slots xsAll kosAll esAll xs kos es env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 wf ok
-    SRField f0 -> pushFieldRR sig allSlots f0 slots xsAll kosAll esAll xs kos es env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 wf ok
-
--- | 'pushSlotsOkR' at an existential slot.
-pushExR ::
-    forall d ks cs.
-    foreach (sig :: Sig) (allSlots :: List Slot) (k0 :: Kind) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (rco :: RCo) (j :: Nat) ->
-    SlotsOk sig [] allSlots xsAll kosAll esAll ts ->
-    RCoHas sig [] rco (TCon d ts) (TCon d ts2) ->
-    Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j (MkCon allSlots) ->
-    SlotDrop k allSlots (SEx k0 : slots) ->
-    envTysFrom env (SEx k0 : slots) xs es :~: envTysFrom ts allSlots xsAll esAll ->
-    envTysFrom env2 (SEx k0 : slots) xs (pushEsR (SEx k0 : slots) j rco xsAll k kos es kosAll esAll) :~: envTysFrom ts2 allSlots xsAll (pushEsR allSlots j rco xsAll Zero kosAll esAll kosAll esAll) ->
-    KArgs sig [] env (entryKinds ps) ->
-    KArgs sig [] env2 (entryKinds ps) ->
-    WfSlots sig ps (SEx k0 : slots) ->
-    SlotsOk sig [] (SEx k0 : slots) xs kos es env ->
-    SlotsOk sig [] (SEx k0 : slots) xs (pushKosR (SEx k0 : slots) j rco xsAll k kos es kosAll esAll) (pushEsR (SEx k0 : slots) j rco xsAll k kos es kosAll esAll) env2
-pushExR sig allSlots k0 slots xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 (WfSlotsEx _ wf) (SlotsEx kx rest) =
+pushSlotsOkR sig allSlots (SEx k0 : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 (WfSlotsEx _ wf) (SlotsEx kx rest) =
     case entryKindsSnoc ps (EType k0) of
         Refl ->
             SlotsEx
@@ -764,24 +651,7 @@ pushExR sig allSlots k0 slots xsAll kosAll esAll (x : xs) kos es env env2 ps k t
                     wf
                     rest
                 )
-
--- | 'pushSlotsOkR' at an equation slot.
-pushEqR ::
-    forall d ks cs.
-    foreach (sig :: Sig) (allSlots :: List Slot) (l0 :: Ty) (rt0 :: Ty) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (rco :: RCo) (j :: Nat) ->
-    SlotsOk sig [] allSlots xsAll kosAll esAll ts ->
-    RCoHas sig [] rco (TCon d ts) (TCon d ts2) ->
-    Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j (MkCon allSlots) ->
-    SlotDrop k allSlots (SEq (MkEqn l0 rt0) : slots) ->
-    envTysFrom env (SEq (MkEqn l0 rt0) : slots) xs es :~: envTysFrom ts allSlots xsAll esAll ->
-    envTysFrom env2 (SEq (MkEqn l0 rt0) : slots) xs (pushEsR (SEq (MkEqn l0 rt0) : slots) j rco xsAll k kos es kosAll esAll) :~: envTysFrom ts2 allSlots xsAll (pushEsR allSlots j rco xsAll Zero kosAll esAll kosAll esAll) ->
-    KArgs sig [] env (entryKinds ps) ->
-    KArgs sig [] env2 (entryKinds ps) ->
-    WfSlots sig ps (SEq (MkEqn l0 rt0) : slots) ->
-    SlotsOk sig [] (SEq (MkEqn l0 rt0) : slots) xs kos es env ->
-    SlotsOk sig [] (SEq (MkEqn l0 rt0) : slots) xs (pushKosR (SEq (MkEqn l0 rt0) : slots) j rco xsAll k kos es kosAll esAll) (pushEsR (SEq (MkEqn l0 rt0) : slots) j rco xsAll k kos es kosAll esAll) env2
-pushEqR sig allSlots l rt slots xsAll kosAll esAll xs (ko : kos) es env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 (WfSlotsEq kl kr fol for wf) (SlotsEq dk rest) =
+pushSlotsOkR sig allSlots (SEq (MkEqn l rt) : slots) xsAll kosAll esAll xs (ko : kos) es env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 (WfSlotsEq kl kr fol for wf) (SlotsEq dk rest) =
     case substParamsAppend ps env (envTys slots xs es) l ka fol kl of
         Refl -> case substParamsAppend ps env (envTys slots xs es) rt ka for kr of
             Refl -> case substParamsAppend ps env2 (envTys slots xs (pushEsR slots j rco xsAll (Succ (Succ k)) kos es kosAll esAll)) l ka2 fol kl of
@@ -800,24 +670,7 @@ pushEqR sig allSlots l rt slots xsAll kosAll esAll xs (ko : kos) es env env2 ps 
                                                             (CTrans dk (CFieldR drco ld lc (sdEqR sdr) for okAll (paramsKind ps ka for kr) (paramsKind ps ka2 for kr)))
                                                         )
                                                         (pushSlotsOkR sig allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 rco j okAll drco ld lc (sdStepEq sdr) eq eq2 ka ka2 wf rest)
-
--- | 'pushSlotsOkR' at a field slot.
-pushFieldR' ::
-    forall d ks cs.
-    foreach (sig :: Sig) (allSlots :: List Slot) (f0 :: Ty) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (rco :: RCo) (j :: Nat) ->
-    SlotsOk sig [] allSlots xsAll kosAll esAll ts ->
-    RCoHas sig [] rco (TCon d ts) (TCon d ts2) ->
-    Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j (MkCon allSlots) ->
-    SlotDrop k allSlots (SField f0 : slots) ->
-    envTysFrom env (SField f0 : slots) xs es :~: envTysFrom ts allSlots xsAll esAll ->
-    envTysFrom env2 (SField f0 : slots) xs (pushEsR (SField f0 : slots) j rco xsAll k kos es kosAll esAll) :~: envTysFrom ts2 allSlots xsAll (pushEsR allSlots j rco xsAll Zero kosAll esAll kosAll esAll) ->
-    KArgs sig [] env (entryKinds ps) ->
-    KArgs sig [] env2 (entryKinds ps) ->
-    WfSlots sig ps (SField f0 : slots) ->
-    SlotsOk sig [] (SField f0 : slots) xs kos es env ->
-    SlotsOk sig [] (SField f0 : slots) xs (pushKosR (SField f0 : slots) j rco xsAll k kos es kosAll esAll) (pushEsR (SField f0 : slots) j rco xsAll k kos es kosAll esAll) env2
-pushFieldR' sig allSlots f slots xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 (WfSlotsField kf fo wf) (SlotsField de rest) =
+pushSlotsOkR sig allSlots (SField f : slots) xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 (WfSlotsField kf fo wf) (SlotsField de rest) =
     case substParamsAppend ps env (envTys slots xs es) f ka fo kf of
         Refl -> case substParamsAppend ps env2 (envTys slots xs (pushEsR slots j rco xsAll (Succ k) kos es kosAll esAll)) f ka2 fo kf of
             Refl -> case envTysFromAppend env (SField f : slots) xs (e : es) of
@@ -831,24 +684,7 @@ pushFieldR' sig allSlots f slots xsAll kosAll esAll xs kos (e : es) env env2 ps 
                                             SlotsField
                                                 (TyCastR de (RCField drco ld lc (dropLookup (sdToDrop sdr)) fo okAll) (paramsKind ps ka2 fo kf))
                                                 (pushSlotsOkR sig allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ k) ts ts2 rco j okAll drco ld lc (sdStepField sdr) eq eq2 ka ka2 wf rest)
-
--- | 'pushSlotsOkR' at a retained field slot.
-pushFieldRR ::
-    forall d ks cs.
-    foreach (sig :: Sig) (allSlots :: List Slot) (f0 :: Ty) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (rco :: RCo) (j :: Nat) ->
-    SlotsOk sig [] allSlots xsAll kosAll esAll ts ->
-    RCoHas sig [] rco (TCon d ts) (TCon d ts2) ->
-    Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j (MkCon allSlots) ->
-    SlotDrop k allSlots (SRField f0 : slots) ->
-    envTysFrom env (SRField f0 : slots) xs es :~: envTysFrom ts allSlots xsAll esAll ->
-    envTysFrom env2 (SRField f0 : slots) xs (pushEsR (SRField f0 : slots) j rco xsAll k kos es kosAll esAll) :~: envTysFrom ts2 allSlots xsAll (pushEsR allSlots j rco xsAll Zero kosAll esAll kosAll esAll) ->
-    KArgs sig [] env (entryKinds ps) ->
-    KArgs sig [] env2 (entryKinds ps) ->
-    WfSlots sig ps (SRField f0 : slots) ->
-    SlotsOk sig [] (SRField f0 : slots) xs kos es env ->
-    SlotsOk sig [] (SRField f0 : slots) xs (pushKosR (SRField f0 : slots) j rco xsAll k kos es kosAll esAll) (pushEsR (SRField f0 : slots) j rco xsAll k kos es kosAll esAll) env2
-pushFieldRR sig allSlots f slots xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 (WfSlotsFieldR idx kf fo wf) (SlotsFieldR de rest) =
+pushSlotsOkR sig allSlots (SRField f : slots) xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 (WfSlotsFieldR idx kf fo wf) (SlotsFieldR de rest) =
     case substParamsAppend ps env (envTys slots xs es) f ka fo kf of
         Refl -> case substParamsAppend ps env2 (envTys slots xs (pushEsR slots j rco xsAll (Succ k) kos es kosAll esAll)) f ka2 fo kf of
             Refl -> case envTysFromAppend env (SRField f : slots) xs (e : es) of
@@ -892,11 +728,6 @@ pushFieldRR sig allSlots f slots xsAll kosAll esAll xs kos (e : es) env env2 ps 
                                                         wf
                                                         rest
                                                     )
-
--- | The kinds of the parameters and then of the existentials.
-kargsAppend :: KArgs sig g ts ks -> KArgs sig g xs xks -> KArgs sig g (appendTys ts xs) (appendKinds ks xks)
-kargsAppend KArgsNil kx = kx
-kargsAppend (KArgsCons k ka) kx = KArgsCons k (kargsAppend ka kx)
 
 -- | The parameter kinds of a declaration, as a retained value.
 kindsVal :: forall d ks cs. foreach (sig :: Sig) -> Lookup sig d (MkDecl ks cs) -> Got ks
@@ -1009,25 +840,22 @@ preserve sig ws (EApp (ECastR (ELam a body) rco) _) (TyAppR (TyCastR (TyLam _ db
     case inferLeastRoles sig ws of
         HasLeastRoles rt lr -> case typeOfD sig [ETerm a] body db of
             IsTy b1 -> case rcoEnds sig [] rco drco of
-                IsTy2 _ u2 -> case piDom (IsTy u2) of
-                    IsTy a2 -> case piBody (IsTy u2) of
-                        IsTy b2 -> rClosedArrNotPi sig rt rco a (lowerTy b1) a2 b2 lr drco
+                IsTy2 _ u2 -> case piParts (IsTy u2) of
+                    PiParts a2 b2 -> rClosedArrNotPi sig rt rco a (lowerTy b1) a2 b2 lr drco
 preserve sig _ (EApp (ECastR (ELamR _ _) rco) e) (TyAppR (TyCastR (TyLamR ka db) drco (KPi _ kb2)) de) SPushRAppR =
     case rcoEnds sig [] rco drco of
-        IsTy2 _ u2 -> case piDom (IsTy u2) of
-            IsTy a2 -> case piBody (IsTy u2) of
-                IsTy b2 ->
-                    TyCastR
-                        (TyAppR (TyLamR ka db) (TyCastR de (RCSym (RCPiDom drco)) ka))
-                        (RCInstR drco de)
-                        (kindSubst sig Zero [ERet a2] [] (CoRefl (TCon Zero [])) e b2 (SZ (IsEntry (ERet a2)) (HitRet (IsExpr e) de)) kb2)
+        IsTy2 _ u2 -> case piParts (IsTy u2) of
+            PiParts a2 b2 ->
+                TyCastR
+                    (TyAppR (TyLamR ka db) (TyCastR de (RCSym (RCPiDom drco)) ka))
+                    (RCInstR drco de)
+                    (kindSubst sig Zero [ERet a2] [] (CoRefl (TCon Zero [])) e b2 (SZ (IsEntry (ERet a2)) (HitRet (IsExpr e) de)) kb2)
 preserve sig ws (EApp (ECastR (ELamR a body) rco) _) (TyApp (TyCastR (TyLamR _ db) drco _) _) SPushRAppR =
     case inferLeastRoles sig ws of
         HasLeastRoles rt lr -> case typeOfD sig [ERet a] body db of
             IsTy b1 -> case rcoEnds sig [] rco drco of
-                IsTy2 _ u2 -> case arrDom (IsTy u2) of
-                    IsTy a2 -> case arrResult (IsTy u2) of
-                        IsTy b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a b1 lr (RCSym drco)
+                IsTy2 _ u2 -> case arrParts (IsTy u2) of
+                    ArrParts a2 b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a b1 lr (RCSym drco)
 preserve sig ws (EApp f _) (TyApp df de) (SAppL st) = TyApp (preserve sig ws f df st) de
 preserve sig ws (EApp f _) (TyAppR df de) (SAppL st) = TyAppR (preserve sig ws f df st) de
 preserve sig _ (ETApp (ETLam k body) t) (TyTApp (TyTLam _ db) kt) STBeta =
@@ -1056,14 +884,12 @@ preserve sig _ (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ db) dco) SC
         db
 preserve sig _ (ECoApp (ECastR (ECoLam _ _ _) rco) co) (TyCoApp (TyCastR (TyCoLam k1 k2 db) drco (KCoArr ku1 ku2 kb2)) dco) SPushRCoApp =
     case rcoEnds sig [] rco drco of
-        IsTy2 _ u2 -> case coArrL (IsTy u2) of
-            IsTy v1 -> case coArrR (IsTy u2) of
-                IsTy v2 -> case coArrBody (IsTy u2) of
-                    IsTy b2 ->
-                        TyCastR
-                            (TyCoApp (TyCoLam k1 k2 db) (CTrans (CCoArrL drco k1 ku1) (CTrans dco (CSym (CCoArrR drco k2 ku2)))))
-                            (RCCoInst drco dco)
-                            (kindSubst sig Zero [ECoer v1 v2] [] co (ETy (TCon Zero [])) b2 (SZ (IsEntry (ECoer v1 v2)) (HitCoer (IsCo co) dco)) kb2)
+        IsTy2 _ u2 -> case coArrParts (IsTy u2) of
+            CoArrParts v1 v2 b2 ->
+                TyCastR
+                    (TyCoApp (TyCoLam k1 k2 db) (CTrans (CCoArrL drco k1 ku1) (CTrans dco (CSym (CCoArrR drco k2 ku2)))))
+                    (RCCoInst drco dco)
+                    (kindSubst sig Zero [ECoer v1 v2] [] co (ETy (TCon Zero [])) b2 (SZ (IsEntry (ECoer v1 v2)) (HitCoer (IsCo co) dco)) kb2)
 preserve sig ws (ECoApp f _) (TyCoApp df dco) (SCoAppL st) = TyCoApp (preserve sig ws f df st) dco
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve sig _ (ECast _ co) (TyCast dv dco _) (SCastLam lv) = case closedFun sig co dco (lamRigid lv dv) of
@@ -1072,25 +898,26 @@ preserve _ _ (ECast (ECastR _ _) _) (TyCast (TyCastR dv drco _) dco kt) (SCastNo
     TyCastR dv (RCTrans drco (RCSub dco)) kt
 preserve sig ws (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc ka0 slotsOk) dco kt) (SPush eq) =
     case closedCon sig co dco of
-        JoinCon _ -> case conArgs (typeOfD sig [] (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc ka0 slotsOk) dco kt)) of
-            IsTys ts2 Refl -> case coEndsOk sig [] co NCNil dco of
-                CoEndsOk _ Refl -> case eq of
-                    Refl -> case kt of
-                        KNew l' _ -> case lookupUnique l l' of {}
-                        KCon l' ka2 -> case lookupUnique l l' of
-                            Refl -> case kindsVal sig l of
-                                Got ks Refl -> case conVal sig l lc of
-                                    Got con Refl -> case con of
-                                        MkCon slots -> case pushKosOrdSlotOrder slots j co xs Zero kos es kos es of
-                                            Refl -> case pushEsOrdSlotOrder slots j co xs Zero kos es kos es of
-                                                Refl -> case entryKindsParamCtx ks of
-                                                    Refl -> case wfConAt (wfDeclAt ws l) lc of
-                                                        WfCon wf ->
-                                                            TyCon
-                                                                l
-                                                                lc
-                                                                ka2
-                                                                (pushSlotsOk sig slots slots xs kos es xs kos es ts ts2 (paramCtx ks) Zero ts ts2 co j slotsOk dco l lc DZ Refl Refl ka0 ka2 wf slotsOk)
+        JoinCon _ -> case coEnds sig [] co dco of
+            IsTy2 _ u2 -> case conArgs (IsTy u2) of
+                IsTys ts2 -> case coEndsOk sig [] co NCNil dco of
+                    CoEndsOk _ Refl -> case eq of
+                        Refl -> case kt of
+                            KNew l' _ -> case lookupUnique l l' of {}
+                            KCon l' ka2 -> case lookupUnique l l' of
+                                Refl -> case kindsVal sig l of
+                                    Got ks Refl -> case conVal sig l lc of
+                                        Got con Refl -> case con of
+                                            MkCon slots -> case pushKosOrdSlotOrder slots j co xs Zero kos es kos es of
+                                                Refl -> case pushEsOrdSlotOrder slots j co xs Zero kos es kos es of
+                                                    Refl -> case entryKindsParamCtx ks of
+                                                        Refl -> case wfConAt (wfDeclAt ws l) lc of
+                                                            WfCon wf ->
+                                                                TyCon
+                                                                    l
+                                                                    lc
+                                                                    ka2
+                                                                    (pushSlotsOk sig slots slots xs kos es xs kos es ts ts2 (paramCtx ks) Zero ts ts2 co j slotsOk dco l lc DZ Refl Refl ka0 ka2 wf slotsOk)
 preserve sig ws (ECastR e _) (TyCastR de drco kt) (SCastRCong st) = TyCastR (preserve sig ws e de st) drco kt
 preserve _ _ (ECastR (ECastR _ _) _) (TyCastR (TyCastR dv dr1 _) dr2 kt) (SCastRTrans _) =
     TyCastR dv (RCTrans dr1 dr2) kt
@@ -1099,7 +926,7 @@ preserve sig ws (ECastR (ECon d j ts ord xs kos es) rco) (TyCastR (TyCon l lc ka
         RCoEndsOk _ Refl -> case eq of
             Refl -> case rcoEnds sig [] rco drco of
                 IsTy2 _ u2 -> case conArgs (IsTy u2) of
-                    IsTys ts2 Refl -> case kt of
+                    IsTys ts2 -> case kt of
                         KNew l' _ -> case lookupUnique l l' of {}
                         KCon l' ka2 -> case lookupUnique l l' of
                             Refl -> case kindsVal sig l of
@@ -1129,39 +956,11 @@ preserve sig _ (ECaseR i (ECon d j [] ord [] [] es) co r alts) (TyCaseR (TyCon l
         Refl -> case conVal sig l lc of
             Got con Refl -> case con of
                 MkCon slots -> caseRPres sig i d j ord slots es co r alts slotsOk Refl dco idx l lc ok la
-preserve sig ws (ECaseR _ (ELam a b) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ELam a b) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ELamR a b) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ELamR a b) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (EApp f x) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (EApp f x) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ETLam k b) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ETLam k b) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ETApp f t) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ETApp f t) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ECoLam t1 t2 b) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ECoLam t1 t2 b) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ECoApp f k) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ECoApp f k) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ECast x k) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ECast x k) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ECastR x r) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ECastR x r) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ECase x r' xs) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ECase x r' xs) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ECaseR i' x k r' xs) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ECaseR i' x k r' xs) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (ELet a x b) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (ELet a x b) st de ki dco idx l kr ok
-preserve sig ws (ECaseR _ (EFix a x) _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
-    caseRScrut sig ws (EFix a x) st de ki dco idx l kr ok
-preserve _ _ (ECaseR _ (EVar _) _ _ _) _ (SCaseRScrut st) = case st of {}
-preserve _ _ (ECaseR _ (ECon _ _ [] _ [] [] _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
-preserve _ _ (ECaseR _ (ECon _ _ (_ : _) _ _ _ _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
-preserve _ _ (ECaseR _ (ECon _ _ [] _ (_ : _) _ _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
-preserve _ _ (ECaseR _ (ECon _ _ [] _ [] (_ : _) _) _ _ _) _ (SCaseRScrut st) = valueNoStep VCon st
-preserve _ _ (ECaseR _ (EAbsurd _ _) _ _ _) _ (SCaseRScrut st) = absurdNoStep st
-preserve _ _ (ECaseR _ (ETy _) _ _ _) _ (SCaseRScrut st) = case st of {}
+preserve sig ws (ECaseR _ e _ _ _) (TyCaseR de ki dco idx l kr ok) (SCaseRScrut st) =
+    case stepReflect e st of
+        Refl ->
+            let de' = preserve sig ws e de st
+             in TyCaseR de' ki (CTrans dco (CStep st de')) idx l kr ok
 preserve sig _ (ELet a e b) (TyLet _ de db fr) SLet =
     case freshIndepTy @(termRepl e) @('Repl (TCon Zero []) (CoRefl (TCon Zero [])) (ETy (TCon Zero []))) fr of
         Refl -> tySubst sig Zero [ETerm a] [] (CoRefl (TCon Zero [])) e b (SZ (IsEntry (ETerm a)) (HitTerm (IsExpr e) de)) db
@@ -1186,10 +985,7 @@ preserve _ _ (ECon _ _ _ _ _ _ _) _ st = case st of {}
 preserve _ _ (EAbsurd _ _) _ st = absurdNoStep st
 preserve _ _ (ETy _) d _ = case d of {}
 
-{- | Preservation for the match step of a retained match, with a generic
-scrutinee. See Note [Retained subterms in the step lemmas] in
-"DHCore.Dep.StepLemmas".
--}
+-- | Preservation for the match step of a retained match.
 caseRPres ::
     forall cs alt.
     foreach (sig :: Sig) (i :: Ty) (d :: Nat) (j :: Nat) (ord :: List SlotTag) (slots :: List Slot) (es :: List Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
@@ -1202,8 +998,8 @@ caseRPres ::
     AltsROk sig [] alts cs i d Zero r ->
     Lookup alts j alt ->
     HasType sig [] (ECoApp (applyOrd ord alt [] [] es) co) r
-caseRPres sig i d j ord slots es co r alts slotsOk Refl dco idx l lc ok la =
-    case reflectFieldsOk ord es slotsOk Refl of
+caseRPres sig i d j _ slots es co r alts slotsOk Refl dco idx l lc ok la =
+    case reflectFieldsOk slotsOk of
         Refl -> case lookupVal alts la of
             Got alt Refl -> case idxConsOf idx l of
                 IdxConsOf _ ic -> case idxFieldsOfAt ic lc of
@@ -1214,28 +1010,5 @@ caseRPres sig i d j ord slots es co r alts slotsOk Refl dco idx l lc ok la =
                                     Refl -> case substShiftTy Zero (coerRepl co) r of
                                         Refl ->
                                             TyCoApp
-                                                (applyAlt ifs alt i d j r [] dalt (slotsOkArgs es fo slotsOk) es Refl)
+                                                (applyAlt fo ifs alt i d j r [] es dalt slotsOk)
                                                 dco
-
-{- | Preservation for a step of the scrutinee of a retained match, with a
-generic scrutinee. The step coercion extends the coercion of the match. See
-Note [Retained subterms in the step lemmas] in "DHCore.Dep.StepLemmas".
--}
-caseRScrut ::
-    forall e1 i co d cs r alts.
-    foreach (sig :: Sig) ->
-    WfSig sig ->
-    foreach (e :: Expr) ->
-    Step sig e e1 ->
-    HasType sig [] e (TCon d []) ->
-    HasKind sig [] i (KIdx d) ->
-    CoHas sig [] co i (reflect e) ->
-    IdxDecl sig d ->
-    Lookup sig d (MkDecl [] cs) ->
-    HasKind sig [] r KType ->
-    AltsROk sig [] alts cs i d Zero r ->
-    HasType sig [] (ECaseR i e1 (CoTrans co (CoStep e e1)) r alts) r
-caseRScrut sig ws e st de ki dco idx l kr ok = case stepReflect e st of
-    Refl ->
-        let de' = preserve sig ws e de st
-         in TyCaseR de' ki (CTrans dco (CStep st de')) idx l kr ok

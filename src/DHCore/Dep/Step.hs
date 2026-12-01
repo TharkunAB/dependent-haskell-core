@@ -28,10 +28,9 @@ module DHCore.Dep.Step (
 ) where
 
 import DHCore.Dep.Ends
-import DHCore.Dep.Fresh (Neq (..))
+import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
-import DHCore.Typing (Lt (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -250,15 +249,6 @@ type StepsTo :: Sig -> Expr -> Expr -> Type
 data StepsTo sig e e' where
     StepsRefl :: StepsTo sig e e
     StepsCons :: Step sig e e1 -> StepsTo sig e1 e2 -> StepsTo sig e e2
-
--- | Irreflexivity of 'Lt'.
-ltIrrefl :: Lt x x -> a
-ltIrrefl (LtSucc p) = ltIrrefl p
-
--- | Irreflexivity of 'Neq'.
-neqIrrefl :: Neq x x -> a
-neqIrrefl (NeqLt p) = ltIrrefl p
-neqIrrefl (NeqGt p) = ltIrrefl p
 
 -- | A value does not step.
 valueNoStep :: Value sig e -> Step sig e e' -> a

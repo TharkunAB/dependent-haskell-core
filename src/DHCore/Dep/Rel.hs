@@ -1,9 +1,5 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- A dependent case must list every constructor, also the ones that the types
--- exclude, and GHC warns about these alternatives.
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | Relevance weakening: a derivation in a context holds in the context with
 type variables of index kinds in their relevant form ('relCtx'). See Note
@@ -153,11 +149,6 @@ rxTy r (TyCaseR de ki co idx ld kr alts) = TyCaseR (rxTy r de) (rxKind r ki) (rx
 rxTy r (TyLet ka de db fr) = TyLet (rxKind r ka) (rxTy r de) (rxTy (RSame r) db) fr
 rxTy r (TyFix ka de) = TyFix (rxKind r ka) (rxTy (RSame r) de)
 rxTy r (TyAbsurd c ap kr) = TyAbsurd (rxCo r c) ap (rxKind r kr)
-
--- | 'rxTy' on the fields of a constructor.
-rxArgs :: Relax g g' -> ArgsOk sig g es ts -> ArgsOk sig g' es ts
-rxArgs _ ArgsNil = ArgsNil
-rxArgs r (ArgsCons dx dxs) = ArgsCons (rxTy r dx) (rxArgs r dxs)
 
 -- | 'rxTy' on the alternatives of an ordinary match.
 rxAlts :: Relax g g' -> AltsOk sig g alts cs ts res -> AltsOk sig g' alts cs ts res

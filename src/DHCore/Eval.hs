@@ -1,5 +1,5 @@
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
-{-# LANGUAGE LambdaCase #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Call-by-name reduction and progress. The evaluator is in "DHCore.Run".

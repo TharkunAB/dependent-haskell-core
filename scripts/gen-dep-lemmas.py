@@ -10,7 +10,6 @@ Usage: scripts/gen-dep-lemmas.py > src/DHCore/Dep/Lemmas.hs
        then run fourmolu on the file.
 """
 # Generate the commutation lemma families of the second kernel (slice 1b).
-import sys
 SORTS = {
  'Ty': ('shiftTy','substTy','TVar','substVar'),
  'Co': ('shiftCo','substCo','CoVar','substCoVar'),
@@ -53,7 +52,6 @@ def fn(sort, op):  # op in shift/subst
     return LISTS[sort][1 if op=='shift' else 2]
 def lname(fam, sort): return fam + sort
 
-FAMS = {}
 # family: (signature template, args pattern for equation head, field call nonbinder, field call binder, binder prefix, var case)
 def sig(fam, sort):
     X=TYPE[sort]; sh=fn(sort,'shift'); su=fn(sort,'subst')
@@ -100,7 +98,6 @@ def chain(calls, indent=1):
     if not calls: return "Refl"
     out=""
     for k,cl in enumerate(calls):
-        pad="    "*(indent+k-1) if k>0 else ""
         out+= (("\n"+"    "*(indent+k-1)+"    Refl -> ") if k>0 else "") + f"case {cl} of"
     out+="\n"+"    "*(indent+len(calls)-1)+"    Refl -> Refl"
     return out
@@ -167,9 +164,7 @@ SORTSV = {'Ty':('shiftTy','substTy','TVar','substVar'),
          'Co':('shiftCo','substCo','CoVar','substCoVar'),
          'E':('shiftE','substE','EVar','substEVar')}
 T = r'''
-{- | The variable case of 'shiftSubst@Y@'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'shiftSubst@Y@'.
 shiftSubstVar@Y@ ::
     forall (x :: Nat).
     foreach (i :: Nat) (c :: Nat) ->
@@ -197,9 +192,7 @@ shiftSubstVar@Y@ _ _ le _ (TriGt _ cy) _ = case thickGt cy of
             Refl -> case thickGt (LeSucc cy) of
                 Refl -> Refl
 
-{- | The variable case of 'shiftInst@Y@'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'shiftInst@Y@'.
 shiftInstVar@Y@ ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->
@@ -219,9 +212,7 @@ shiftInstVar@Y@ _ c _ _ (TriGt y jy) = case thickGt jy of
     Refl -> case thickGt (leTrans jy (leShiftVar c y)) of
         Refl -> Refl
 
-{- | The variable case of 'substSubst@Y@'. See Note [Erased variables in
-variable lemmas] in "DHCore.Lemmas".
--}
+-- | The variable case of 'substSubst@Y@'.
 substSubstVar@Y@ ::
     forall (x :: Nat).
     foreach (j :: Nat) (c :: Nat) ->
@@ -282,8 +273,7 @@ HEADER = r'''{-# LANGUAGE AllowAmbiguousTypes #-}
 The three sorts are mutually recursive, because a type can contain an
 expression ('TTm'). The lemmas have the statements of "DHCore.Lemmas",
 with replacements ('Repl') for the substituted variable. See Note
-[Variable lemmas by comparison] in "DHCore.Arith" and Note [Erased variables
-in variable lemmas] in "DHCore.Lemmas".
+[Variable lemmas by comparison] in "DHCore.Arith".
 
 scripts/gen-dep-lemmas.py generates this module from a table of the
 constructors.
@@ -344,7 +334,7 @@ module DHCore.Dep.Lemmas (
 import DHCore.Arith
 import DHCore.Dep.Syntax
 import DHCore.Lemmas (shiftVarShiftVar, thickShiftVar)
-import DHCore.Type (shiftVar, thick)
+import DHCore.Type (shiftVar (..), thick (..))
 import DHCore.Typing (Lt (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))

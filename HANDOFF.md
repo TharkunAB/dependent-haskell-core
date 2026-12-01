@@ -3,13 +3,13 @@
 ## State
 
 This tree builds, and `scripts/check.sh` is green on the current compiler
-of the fork (`79e8d2325e`, `_build/current`). The last green results are:
+of the fork (`6f2f019a75`). The last green results are:
 
 - 186/186 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
 - the compile-time checks (`test/Static.hs`, `test/DepStatic.hs`, and `test/CompileTime.hs` for both kernels);
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
 - the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (51/51 at -O0, 50/50 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`) and `DepOutside.hs`, and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
-- the negative controls.
+- 10/10 negative controls (first and second kernel, runtime and compile-time).
 
 - **Plain kernel** (`src/DHCore/*.hs`): System F with algebraic datatypes, `case`, `let` and `fix`. It has:
   - a sound and complete checker;
@@ -119,18 +119,15 @@ second judgment", records the decision and the thesis citations.
   `test/CompileTime.hs`, and `test/negative-ct/NegDepAcceptsWrong.hs`
   (186/186 tests passing at `-O0` and `-O2`, 0 `TyVarTrap` hits).
 - **Next:** the remaining items in `PLAN.md`:
-  - **Switching to scope-indexed syntax** (`PLAN.md`, end): prototyping
-    scope-indexed `DHCore.*` on `79e8d2325e` showed that although
-    `PolyRecAccumNotCertified` and `NonRecIndexedNotCertified` are fixed,
-    six further compiler gaps still block a clean switch without distorting
-    the syntax into tagged unions and singleton witnesses:
-    `MutRecIndexedNotCertified`, `NonRecPolyAppIndexNotCertified`,
-    `RetainedArgNotCertified`, `SameModuleIndexedHelperNotCertified`,
-    `PromotedRetainedGadtTypeable` (GHC-45510), and `ClosedEvalRetainedCtor`.
-    Minimal self-contained repros for all six are in `repros/`.
-  - **Strict extensions** (`PLAN.md` & `FINDINGS.md` QUESTION): `ExistsTy`,
-    matchability flags, `Co_Case`, literals, and whether to wait for the
-    certification fixes above before converting `DHCore.*` / `DHCore.Dep.*`.
+  - **Switching to scope-indexed syntax** (`PLAN.md`, end): four of the six
+    blockers found earlier (`NonRecPolyAppIndexNotCertified`,
+    `SameModuleIndexedHelperNotCertified`, `PromotedRetainedGadtTypeable`,
+    and `ClosedEvalRetainedCtor`) are now fixed on `6f2f019a75`. Two
+    blockers remain: `MutRecIndexedNotCertified` (mutually recursive
+    functions on a `Nat`-indexed GADT) and `RetainedArgNotCertified`
+    (recursive functions with a dependent `foreach (n :: Nat)` parameter).
+  - **Strict extensions** (`PLAN.md`): kind-monomorphization for `(:~:)` /
+    boxed `(~)`, `ExistsTy`, matchability flags, `Co_Case`, and literals.
 
 ## How to run
 
@@ -148,25 +145,19 @@ second judgment", records the decision and the thesis citations.
 
 ## Compiler findings that shape the code
 
-The findings, with minimal repros, are in the findings log of the compiler sweep. The repros in `repros/` are older. Workarounds in the code:
+The repros in `repros/` record compiler limitations and bugs found by this project. On `6f2f019a75`, 27 of 32 repros are fixed or changed and 5 still reproduce (`repros/README.md`). Workarounds still active in the code:
 
-- **Export rule (795ddff):** each exported function of a dependent module is written `f (..)`, so that importers can reduce it in types.
-- **No-change rebuilds with `-fno-code` recompile everything** ("[Missing bytecode]"): repro `MissingBytecodeRecomp/run.sh`. Code builds are fixed on 1bf5e5c152. After a compiler promotion, delete `_build/<tag>`. Stale interfaces gave false errors in dependent-base.
-- **A one-line wrapper has no source equations for a retained argument** (`WrapRetained.hs`): write the body out. `flagsOf` writes out the fixed point.
-- **A function name that is not in scope in a signature becomes a type variable** (`TyVarTrap.hs`), without a diagnostic. A rule that mentions the function then says less than intended. Import every function that a signature names. Check with `--show-iface` for quantified variables whose kind contains `->`; the kernel has none.
-- **A dependent case on an application does not refine** (`CaseApp.hs`): pass the result as a retained argument `r` with `r :~: f x`, and match `r` by equations (`pushOf` in `DHCore.Dep.Check`).
-- **A Given between a retained variable and a constructor term is unused** (`RetainedReflGiven.hs`): match the retained value with equations, use evidence GADTs, or pass a retained copy (`IsTy`, `Got`).
-- **A variable pattern for a retained argument expands to all constructors** (`EmptyCaseExpansion.hs`). Under term functions this fails, so name the constructors, and route each one to a helper with a generic argument (`reflTmWk`, `caseRScrut`, `caseRStepOf`). A nested pattern in a retained match needs every constructor listed.
-- **No top-level constants in a right-hand side or a retained index** (`ConstantInRhsNotCertified/`): write the junk values out (`TCon Zero []`, `CoRefl (TCon Zero [])`, `ETy (TCon Zero [])`).
+- **Export rule:** each exported function of a dependent module is written `f (..)`, so that importers can reduce it in types.
+- **No-change rebuilds with `-fno-code` recompile everything** ("[Missing bytecode]"): after a compiler promotion, delete `_build/`.
+- **A function name that is not in scope in a signature becomes a type variable** (`TyVarTrap`), without a diagnostic. Import every function that a signature names. Check with `--show-iface` for quantified variables whose kind contains `->`; the kernel has none.
+- **A dependent case on an application does not refine:** pass the result as a retained argument `r` with `r :~: f x`, and match `r` by equations (`pushOf`, `pushROf`, `castRValNew` in `DHCore.Dep.Check`).
+- **Imported top-level constants in retained index positions** (`repros/TopLevelConstantIndex/`): write inline constructors (`TCon Zero []`, `CoRefl (TCon Zero [])`, `ETy (TCon Zero [])`, `UNode Zero Zero []`) in retained `foreach` arguments instead of imported 0-ary constants.
+- **Kind-polymorphic retained wrapper** (`repros/KindPolyRetained.hs`): use monomorphic retained wrappers (`IsTy`, `IsTys`, `IsEntry`, `IsCo`, `IsExpr`, `IsU`, `IsUs`) or carry an equality (`Got`).
+- **A dependent case on the head of an application under a GADT match** (`repros/DepMatchApp.hs`): reports an empty case in an impossible alternative as non-exhaustive; match the head with one equation per constructor (`triangleApp`, `triangleCase`, `triangleCaseR` in `DHCore.Dep.Par`).
+- **Scope-indexed syntax blockers** (`repros/MutRecIndexedNotCertified/`, `repros/RetainedArgNotCertified/`): keep plain de Bruijn syntax until mutually recursive indexed functions and recursive functions with dependent `foreach` parameters are certified.
 - **In types, a promoted constructor whose name is also a type needs a tick:** `'Repl`.
 - **A non-dependent module (tests, drivers)** can call `foreach` functions, but its signatures cannot mention term values. Wrap such a call, as `synthTy` in `importer/DepMain.hs` does.
-- **Fixed in `e2901780fa`: a list literal in a recursive function did not reduce in types at -O1 and above** (`repros/ListLitCert.hs`). The `(:)` spelling in `eraseTy` is retained.
-- **A dependent case on the head of an application under a GADT match** reports an empty case in an impossible alternative as non-exhaustive (`repros/DepMatchApp.hs`): match the head with one equation for each constructor (`Par.hs`).
-- **`-ddump-totality` reports mutual recursion as unknown**: it does not show that the lemmas terminate. Check each recursion by hand, and never write a lemma as a loop.
-- **Status of `check-repros.sh` on `79e8d2325e`:**
-  - See `repros/README.md` for the full table. Of the original 20 repros, 17 print `CHANGED` (including `PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`, `TotalityVsCertification`, and `ListLitCert`) and 3 still reproduce (`TopLevelConstantIndex`, `KindPolyRetained`, `DepMatchApp`).
-  - Twelve new repros reproduce on `79e8d2325e`: `TotalityListIndexNonPositive.hs` (strictly positive GADTs indexed by `List`-containing datatypes are flagged non-positive, GHC-92841), `WriteTotalityUnexportedPanic.hs` (`-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` when an exported function's totality reason names an unexported helper), `NestedPatternFailJoinNotCertified.hs` (nested multi-constructor match in column 1 with `Zero` in column 2 followed by wildcard + `Succ` desugars with a `fail` join point calling `patError` and drops its source table, GHC-83605), `SameModuleWrapperNotCertified.hs` (a non-recursive wrapper `f x y = g x y` gets no source equations in its own module even when exported with `f (..)`, GHC-83605), `SimplifierFloatRetainedArgLint.hs` (at -O2, the Simplifier floats a retained function-call argument before a case split without casting the dependent argument, failing Core Lint), `FloatOutBottomCoercionOrderLint.hs` (at -O2, FloatOut floats a bottoming expression from under a GADT match and puts coercion binders before the retained term binder they mention, failing Core Lint with `Invalid runtime index`), `MutRecIndexedNotCertified/` (mutually recursive functions on a `Nat`-indexed GADT get no source table), `NonRecPolyAppIndexNotCertified/` (non-recursive functions on `Maybe (Fin n)` get no source table), `RetainedArgNotCertified/` (recursive functions with a dependent `foreach (n :: Nat)` argument get no source table, GHC-70565), `SameModuleIndexedHelperNotCertified/` (recursive indexed functions calling a same-module helper get no source table), `PromotedRetainedGadtTypeable.hs` (promoting a retained-field constructor in a GADT constructor index fails `Typeable` with GHC-45510), and `ClosedEvalRetainedCtor/` (the closed evaluator does not reduce calls taking a retained-field constructor).
-  - `-ddump-totality` over `src/DHCore/Dep`: `unknown (mutual recursion)` dropped to 0 (371 total / 529 unknown with `-fno-code`; 522 total / 378 unknown with `-fwrite-totality` before the `DHCore.Dep.Check` panic, with 35 strictly positive GADTs flagged non-positive by `kindHoldsTypes`).
+- **Status of `check-repros.sh` on `6f2f019a75`:** 27 `CHANGED`, 5 `REPRODUCES` (`TopLevelConstantIndex`, `KindPolyRetained`, `DepMatchApp`, `MutRecIndexedNotCertified`, `RetainedArgNotCertified`). All earlier workarounds for fixed bugs (`SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
 
 ## Gotchas
 

@@ -2,9 +2,6 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- A dependent case must list every constructor, also the ones that the types
--- exclude, and GHC warns about these alternatives.
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | The structure of the two types of a closed coercion: function types are
 equal, and datatype types have the same datatype. See Note [Agreement of
@@ -18,6 +15,9 @@ module DHCore.Dep.Agree (
     AgreeArgs (..),
     reflectIdx (..),
     kindIdx (..),
+    callIdxL (..),
+    callIdxR (..),
+    idxAt (..),
     envTysFromAppend (..),
     closedAgree (..),
     JoinCon (..),
@@ -151,7 +151,7 @@ agreeTranss (AgCons a as) (AgCons b bs) = AgCons (agreeTrans a b) (agreeTranss a
 -- | The type form of a typed expression is an index form.
 reflectIdx :: foreach (e :: Expr) -> HasType sig g e a -> IdxForm (reflect e)
 reflectIdx (EVar _) _ = IxVar
-reflectIdx (ECon d i ts ord xs kos es) (TyCon _ _ _ slotsOk) = reflectIdxCon d i ts ord xs kos es slotsOk Refl
+reflectIdx (ECon d i ts _ xs kos es) (TyCon _ _ _ slotsOk) = reflectIdxCon d i ts xs kos es slotsOk
 reflectIdx (ELam _ _) _ = IxTm
 reflectIdx (ELamR _ _) _ = IxTm
 reflectIdx (EApp _ _) _ = IxTm
@@ -170,15 +170,14 @@ reflectIdx (EAbsurd _ _) _ = IxTm
 
 -- | 'reflectIdx' for a constructor.
 reflectIdxCon ::
-    foreach (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    foreach (d :: Nat) (i :: Nat) (ts :: List Ty) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
     SlotsOk sig g slots xs kos es ts ->
-    ord :~: slotOrder slots ->
-    IdxForm (reflectCon d i ts ord xs kos es)
-reflectIdxCon _ _ [] ord [] [] es ok eq = case reflectFieldsOk ord es ok eq of
+    IdxForm (reflectCon d i ts (slotOrder slots) xs kos es)
+reflectIdxCon _ _ [] [] [] es ok = case reflectFieldsOk ok of
     Refl -> IxPro (reflectIdxSlots es ok)
-reflectIdxCon _ _ (_ : _) _ _ _ _ _ _ = IxTm
-reflectIdxCon _ _ [] _ (_ : _) _ _ _ _ = IxTm
-reflectIdxCon _ _ [] _ [] (_ : _) _ _ _ = IxTm
+reflectIdxCon _ _ (_ : _) _ _ _ _ = IxTm
+reflectIdxCon _ _ [] (_ : _) _ _ _ = IxTm
+reflectIdxCon _ _ [] [] (_ : _) _ _ = IxTm
 
 -- | 'reflectIdx' on the fields of a vanilla constructor.
 reflectIdxSlots :: foreach (es :: List Expr) -> SlotsOk sig g slots [] [] es env -> IdxForms (reflects es)
@@ -208,8 +207,8 @@ closedAgree sig (CoCall f (_ : _)) (CCall (CoArgsCons c cs)) = callAgree @f c cs
 closedAgree sig (CoField j _ xs kos es co) (CField c ld lc _ fo ok) = case closedAgree sig co c of
     AgCon as -> case coEnds sig [] co c of
         IsTy2 u1 u2 -> case conArgs (IsTy u1) of
-            IsTys ts1 Refl -> case conArgs (IsTy u2) of
-                IsTys ts2 Refl -> case lookupVal sig ld of
+            IsTys ts1 -> case conArgs (IsTy u2) of
+                IsTys ts2 -> case lookupVal sig ld of
                     Got decl Refl -> case decl of
                         MkDecl _ cs' -> case lookupVal cs' lc of
                             Got con Refl -> case con of
@@ -270,11 +269,6 @@ idxAt :: IdxForms ts -> Lookup ts k t -> IdxForm t
 idxAt (IxCons f _) Here = f
 idxAt IxNil l = case l of {}
 idxAt (IxCons _ fs) (There l) = idxAt fs l
-
--- | Agreeing lists, with the same types appended, agree.
-agreeAppend :: foreach (xs :: List Ty) -> AgreeArgs ts1 ts2 -> AgreeArgs (appendTys ts1 xs) (appendTys ts2 xs)
-agreeAppend xs AgNil = agreeRefls xs
-agreeAppend xs (AgCons a as) = AgCons a (agreeAppend xs as)
 
 -- | A kinded type agrees with itself.
 kindRefl :: HasKind sig g t k -> Agree t t

@@ -1,4 +1,5 @@
-{-# LANGUAGE DependentTypes, NoListTuplePuns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | A fuel-bounded evaluator for closed typed expressions. Its type states
@@ -20,10 +21,6 @@ import Data.Nat.Dependent (Nat (..))
 
 {- | The result of evaluation, with the trace of reduction steps and a
 typing derivation for the final expression.
-
-The parameters are in the order of their first use in the fields. In
-another order, a match on a constructor fails Core Lint
-(repros/RetainedFieldOrderLint.hs).
 -}
 data EvalResult (e :: Expr) (sig :: Sig) (a :: Ty) where
     -- | Evaluation reached a value.

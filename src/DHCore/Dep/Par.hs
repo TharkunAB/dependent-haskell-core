@@ -1,10 +1,6 @@
-{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
--- A dependent case must list every constructor, also the ones that the types
--- exclude, and GHC warns about these alternatives.
-{-# OPTIONS_GHC -Wno-inaccessible-code #-}
 
 {- | The parallel rewrite relation on erased terms (Eisenberg's thesis,
 section 5.10.2), extended with parallel newtype unfolding, and its
@@ -44,7 +40,6 @@ module DHCore.Dep.Par (
     nodeJoinSucc (..),
     nodeJoinData (..),
     nodeJoinDataSucc (..),
-    BindJoin (..),
     bindJoin (..),
     ConJoin (..),
     conJoin (..),
@@ -54,7 +49,7 @@ module DHCore.Dep.Par (
 ) where
 
 import DHCore.Arith (Le (..))
-import DHCore.Dep.Ends (nthMay (..))
+import DHCore.Dep.Ends (lookupNthMay, nthMay (..))
 import DHCore.Dep.Sig (Lookup (..), lookupUnique)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
@@ -123,7 +118,7 @@ data IsU u where
 -- | A retained copy of an erased list of terms.
 type IsUs :: List U -> Type
 data IsUs us where
-    IsUs :: foreach (vs :: List U) -> us :~: vs -> IsUs us
+    IsUs :: foreach (vs :: List U) -> IsUs vs
 
 -- | Look up a newtype body as a retained erased term.
 lookupDefU :: foreach (defs :: NewDefs) -> Lookup defs d (Just body) -> IsU body
@@ -131,103 +126,64 @@ lookupDefU (Just body : _) Here = IsU body
 lookupDefU (_ : defs) (There l) = lookupDefU defs l
 lookupDefU [] l = case l of {}
 
--- | The position of a lookup agrees with 'nthMay'.
-lookupNthMay :: Lookup xs k x -> nthMay xs k :~: Just x
-lookupNthMay Here = Refl
-lookupNthMay (There l) = case lookupNthMay l of
-    Refl -> Refl
-
 -- | The target of a reduction, from its source and derivation.
 parTarget :: foreach (defs :: NewDefs) (a :: U) -> Par defs a b -> IsU b
-parTarget _ (UVar x) PVar = IsU (UVar x)
-parTarget defs (ULam b) (PLam p) = case parTarget defs b p of
-    IsU b' -> IsU (ULam b')
-parTarget defs (UApp f a) p = targetApp defs f a p
-parTarget defs (UCon d i as) (PCon ps) = case parTargets defs as ps of
-    IsUs bs Refl -> IsU (UCon d i bs)
-parTarget defs (UNode t d as) (PNode ps) = case parTargets defs as ps of
-    IsUs bs Refl -> IsU (UNode t d bs)
-parTarget defs (UNode Zero _ as) (PNew l ps) = case lookupDefU defs l of
-    IsU body -> case parTargets defs as ps of
-        IsUs as' Refl -> IsU (substParamsU as' body)
-parTarget defs (UBind b) (PBind p) = case parTarget defs b p of
-    IsU b' -> IsU (UBind b')
-parTarget defs (UCase s alts) p = targetCase defs s alts p
-parTarget defs (UCaseR s alts) p = targetCaseR defs s alts p
-parTarget defs (UFix b) (PFix p) = case parTarget defs b p of
-    IsU b' -> IsU (UFix b')
-parTarget defs (UFix b) (PUnroll p) = case parTarget defs b p of
-    IsU b' -> IsU (substU Zero (UFix b') b')
-
--- | 'parTarget' for an application. A helper for each head, see 'triangleApp'.
-targetApp :: foreach (defs :: NewDefs) (f :: U) (a :: U) -> Par defs (UApp f a) b -> IsU b
-targetApp defs (ULam b) a (PBeta pb pa) = case parTarget defs b pb of
-    IsU b' -> case parTarget defs a pa of
-        IsU a' -> IsU (substU Zero a' b')
-targetApp defs (ULam b) a (PApp pf pa) = appTarget defs (ULam b) a pf pa
-targetApp defs (UVar x) a (PApp pf pa) = appTarget defs (UVar x) a pf pa
-targetApp defs (UApp g h) a (PApp pf pa) = appTarget defs (UApp g h) a pf pa
-targetApp defs (UCon d i as) a (PApp pf pa) = appTarget defs (UCon d i as) a pf pa
-targetApp defs (UNode t d as) a (PApp pf pa) = appTarget defs (UNode t d as) a pf pa
-targetApp defs (UBind b) a (PApp pf pa) = appTarget defs (UBind b) a pf pa
-targetApp defs (UCase s alts) a (PApp pf pa) = appTarget defs (UCase s alts) a pf pa
-targetApp defs (UCaseR s alts) a (PApp pf pa) = appTarget defs (UCaseR s alts) a pf pa
-targetApp defs (UFix b) a (PApp pf pa) = appTarget defs (UFix b) a pf pa
-
--- | The congruence case of 'targetApp'.
-appTarget :: foreach (defs :: NewDefs) (f :: U) (a :: U) -> Par defs f f' -> Par defs a a' -> IsU (UApp f' a')
-appTarget defs f a pf pa = case parTarget defs f pf of
-    IsU f' -> case parTarget defs a pa of
-        IsU a' -> IsU (UApp f' a')
-
--- | 'parTarget' for a match.
-targetCase :: foreach (defs :: NewDefs) (s :: U) (alts :: List U) -> Par defs (UCase s alts) b -> IsU b
-targetCase defs (UCon d i as) alts (PMatch pas palts) = case parTargets defs as pas of
-    IsUs as' Refl -> case parTargets defs alts palts of
-        IsUs alts' Refl -> IsU (applyU (nthU alts' i) as')
-targetCase defs (UCon d i as) alts (PCase ps palts) = caseTarget defs (UCon d i as) alts ps palts
-targetCase defs (UVar x) alts (PCase ps palts) = caseTarget defs (UVar x) alts ps palts
-targetCase defs (ULam b) alts (PCase ps palts) = caseTarget defs (ULam b) alts ps palts
-targetCase defs (UApp f a) alts (PCase ps palts) = caseTarget defs (UApp f a) alts ps palts
-targetCase defs (UNode t d as) alts (PCase ps palts) = caseTarget defs (UNode t d as) alts ps palts
-targetCase defs (UBind b) alts (PCase ps palts) = caseTarget defs (UBind b) alts ps palts
-targetCase defs (UCase s' alts') alts (PCase ps palts) = caseTarget defs (UCase s' alts') alts ps palts
-targetCase defs (UCaseR s' alts') alts (PCase ps palts) = caseTarget defs (UCaseR s' alts') alts ps palts
-targetCase defs (UFix b) alts (PCase ps palts) = caseTarget defs (UFix b) alts ps palts
-
--- | The congruence case of 'targetCase'.
-caseTarget :: foreach (defs :: NewDefs) (s :: U) (alts :: List U) -> Par defs s s' -> Pars defs alts alts' -> IsU (UCase s' alts')
-caseTarget defs s alts ps palts = case parTarget defs s ps of
-    IsU s' -> case parTargets defs alts palts of
-        IsUs alts' Refl -> IsU (UCase s' alts')
-
--- | 'parTarget' for a retained match.
-targetCaseR :: foreach (defs :: NewDefs) (s :: U) (alts :: List U) -> Par defs (UCaseR s alts) b -> IsU b
-targetCaseR defs (UCon d i as) alts (PMatchR pas palts) = case parTargets defs as pas of
-    IsUs as' Refl -> case parTargets defs alts palts of
-        IsUs alts' Refl -> IsU (UApp (applyU (nthU alts' i) as') (UNode Zero Zero []))
-targetCaseR defs (UCon d i as) alts (PCaseR ps palts) = caseRTarget defs (UCon d i as) alts ps palts
-targetCaseR defs (UVar x) alts (PCaseR ps palts) = caseRTarget defs (UVar x) alts ps palts
-targetCaseR defs (ULam b) alts (PCaseR ps palts) = caseRTarget defs (ULam b) alts ps palts
-targetCaseR defs (UApp f a) alts (PCaseR ps palts) = caseRTarget defs (UApp f a) alts ps palts
-targetCaseR defs (UNode t d as) alts (PCaseR ps palts) = caseRTarget defs (UNode t d as) alts ps palts
-targetCaseR defs (UBind b) alts (PCaseR ps palts) = caseRTarget defs (UBind b) alts ps palts
-targetCaseR defs (UCase s' alts') alts (PCaseR ps palts) = caseRTarget defs (UCase s' alts') alts ps palts
-targetCaseR defs (UCaseR s' alts') alts (PCaseR ps palts) = caseRTarget defs (UCaseR s' alts') alts ps palts
-targetCaseR defs (UFix b) alts (PCaseR ps palts) = caseRTarget defs (UFix b) alts ps palts
-
--- | The congruence case of 'targetCaseR'.
-caseRTarget :: foreach (defs :: NewDefs) (s :: U) (alts :: List U) -> Par defs s s' -> Pars defs alts alts' -> IsU (UCaseR s' alts')
-caseRTarget defs s alts ps palts = case parTarget defs s ps of
-    IsU s' -> case parTargets defs alts palts of
-        IsUs alts' Refl -> IsU (UCaseR s' alts')
+parTarget defs a p = case p of
+    PVar -> case a of
+        UVar x -> IsU (UVar x)
+    PLam pb -> case a of
+        ULam b -> case parTarget defs b pb of
+            IsU b' -> IsU (ULam b')
+    PApp pf pa -> case a of
+        UApp f x -> case parTarget defs f pf of
+            IsU f' -> case parTarget defs x pa of
+                IsU x' -> IsU (UApp f' x')
+    PCon ps -> case a of
+        UCon d i as -> case parTargets defs as ps of
+            IsUs bs -> IsU (UCon d i bs)
+    PNode ps -> case a of
+        UNode t d as -> case parTargets defs as ps of
+            IsUs bs -> IsU (UNode t d bs)
+    PNew l ps -> case a of
+        UNode Zero _ as -> case lookupDefU defs l of
+            IsU body -> case parTargets defs as ps of
+                IsUs as' -> IsU (substParamsU as' body)
+    PBind pb -> case a of
+        UBind b -> case parTarget defs b pb of
+            IsU b' -> IsU (UBind b')
+    PCase ps palts -> case a of
+        UCase s alts -> case parTarget defs s ps of
+            IsU s' -> case parTargets defs alts palts of
+                IsUs alts' -> IsU (UCase s' alts')
+    PCaseR ps palts -> case a of
+        UCaseR s alts -> case parTarget defs s ps of
+            IsU s' -> case parTargets defs alts palts of
+                IsUs alts' -> IsU (UCaseR s' alts')
+    PFix pb -> case a of
+        UFix b -> case parTarget defs b pb of
+            IsU b' -> IsU (UFix b')
+    PBeta pb pa -> case a of
+        UApp (ULam b) x -> case parTarget defs b pb of
+            IsU b' -> case parTarget defs x pa of
+                IsU x' -> IsU (substU Zero x' b')
+    PMatch pas palts -> case a of
+        UCase (UCon _ i as) alts -> case parTargets defs as pas of
+            IsUs as' -> case parTargets defs alts palts of
+                IsUs alts' -> IsU (applyU (nthU alts' i) as')
+    PMatchR pas palts -> case a of
+        UCaseR (UCon _ i as) alts -> case parTargets defs as pas of
+            IsUs as' -> case parTargets defs alts palts of
+                IsUs alts' -> IsU (UApp (applyU (nthU alts' i) as') (UNode Zero Zero []))
+    PUnroll pb -> case a of
+        UFix b -> case parTarget defs b pb of
+            IsU b' -> IsU (substU Zero (UFix b') b')
 
 -- | 'parTarget' on a list.
 parTargets :: foreach (defs :: NewDefs) (as :: List U) -> Pars defs as bs -> IsUs bs
-parTargets _ [] PNil = IsUs [] Refl
+parTargets _ [] PNil = IsUs []
 parTargets defs (a : as) (PCons p ps) = case parTarget defs a p of
     IsU b -> case parTargets defs as ps of
-        IsUs bs Refl -> IsUs (b : bs) Refl
+        IsUs bs -> IsUs (b : bs)
 
 -- | Every term reduces to itself.
 parRefl :: foreach (a :: U) -> Par defs a a
@@ -259,72 +215,51 @@ parNth (PCons _ ps) (Succ i) = parNth ps i
 
 -- | A shift keeps a reduction.
 parShift :: foreach (defs :: NewDefs) (c :: Nat) (a :: U) -> Par defs a b -> Par defs (shiftU c a) (shiftU c b)
-parShift _ _ (UVar _) PVar = PVar
-parShift defs c (ULam b) (PLam p) = PLam (parShift defs (Succ c) b p)
-parShift defs c (UApp f a) p = shiftApp defs c f a p
-parShift defs c (UCon _ _ as) (PCon ps) = PCon (parShifts defs c as ps)
-parShift defs c (UNode _ _ as) (PNode ps) = PNode (parShifts defs c as ps)
-parShift defs c (UNode Zero _ as) (PNew l ps) = case lookupDefU defs l of
-    IsU body -> case parTargets defs as ps of
-        IsUs as' Refl -> case shiftParamsU c as' body of
-            Refl -> PNew l (parShifts defs c as ps)
-parShift defs c (UBind b) (PBind p) = PBind (parShift defs (Succ c) b p)
-parShift defs c (UCase s alts) p = shiftCase defs c s alts p
-parShift defs c (UCaseR s alts) p = shiftCaseR defs c s alts p
-parShift defs c (UFix b) (PFix p) = PFix (parShift defs (Succ c) b p)
-parShift defs c (UFix b) (PUnroll p) = case parTarget defs b p of
-    IsU b' -> case shiftInstU Zero c LeZero (UFix b') b' of
-        Refl -> PUnroll (parShift defs (Succ c) b p)
-
--- | 'parShift' for an application.
-shiftApp :: foreach (defs :: NewDefs) (c :: Nat) (f :: U) (a :: U) -> Par defs (UApp f a) b -> Par defs (shiftU c (UApp f a)) (shiftU c b)
-shiftApp defs c (ULam b) a (PBeta pb pa) = case parTarget defs b pb of
-    IsU b' -> case parTarget defs a pa of
-        IsU a' -> case shiftInstU Zero c LeZero a' b' of
-            Refl -> PBeta (parShift defs (Succ c) b pb) (parShift defs c a pa)
-shiftApp defs c (ULam b) a (PApp pf pa) = PApp (parShift defs c (ULam b) pf) (parShift defs c a pa)
-shiftApp defs c (UVar x) a (PApp pf pa) = PApp (parShift defs c (UVar x) pf) (parShift defs c a pa)
-shiftApp defs c (UApp g h) a (PApp pf pa) = PApp (parShift defs c (UApp g h) pf) (parShift defs c a pa)
-shiftApp defs c (UCon d i as) a (PApp pf pa) = PApp (parShift defs c (UCon d i as) pf) (parShift defs c a pa)
-shiftApp defs c (UNode t d as) a (PApp pf pa) = PApp (parShift defs c (UNode t d as) pf) (parShift defs c a pa)
-shiftApp defs c (UBind b) a (PApp pf pa) = PApp (parShift defs c (UBind b) pf) (parShift defs c a pa)
-shiftApp defs c (UCase s alts) a (PApp pf pa) = PApp (parShift defs c (UCase s alts) pf) (parShift defs c a pa)
-shiftApp defs c (UCaseR s alts) a (PApp pf pa) = PApp (parShift defs c (UCaseR s alts) pf) (parShift defs c a pa)
-shiftApp defs c (UFix b) a (PApp pf pa) = PApp (parShift defs c (UFix b) pf) (parShift defs c a pa)
-
--- | 'parShift' for a match.
-shiftCase :: foreach (defs :: NewDefs) (c :: Nat) (s :: U) (alts :: List U) -> Par defs (UCase s alts) b -> Par defs (shiftU c (UCase s alts)) (shiftU c b)
-shiftCase defs c (UCon d i as) alts (PMatch pas palts) = case parTargets defs as pas of
-    IsUs as' Refl -> case parTargets defs alts palts of
-        IsUs alts' Refl -> case shiftApplyU c (nthU alts' i) as' of
-            Refl -> case shiftNthU c alts' i of
-                Refl -> PMatch (parShifts defs c as pas) (parShifts defs c alts palts)
-shiftCase defs c (UCon d i as) alts (PCase ps palts) = PCase (parShift defs c (UCon d i as) ps) (parShifts defs c alts palts)
-shiftCase defs c (UVar x) alts (PCase ps palts) = PCase (parShift defs c (UVar x) ps) (parShifts defs c alts palts)
-shiftCase defs c (ULam b) alts (PCase ps palts) = PCase (parShift defs c (ULam b) ps) (parShifts defs c alts palts)
-shiftCase defs c (UApp f a) alts (PCase ps palts) = PCase (parShift defs c (UApp f a) ps) (parShifts defs c alts palts)
-shiftCase defs c (UNode t d as) alts (PCase ps palts) = PCase (parShift defs c (UNode t d as) ps) (parShifts defs c alts palts)
-shiftCase defs c (UBind b) alts (PCase ps palts) = PCase (parShift defs c (UBind b) ps) (parShifts defs c alts palts)
-shiftCase defs c (UCase s' alts') alts (PCase ps palts) = PCase (parShift defs c (UCase s' alts') ps) (parShifts defs c alts palts)
-shiftCase defs c (UCaseR s' alts') alts (PCase ps palts) = PCase (parShift defs c (UCaseR s' alts') ps) (parShifts defs c alts palts)
-shiftCase defs c (UFix b) alts (PCase ps palts) = PCase (parShift defs c (UFix b) ps) (parShifts defs c alts palts)
-
--- | 'parShift' for a retained match.
-shiftCaseR :: foreach (defs :: NewDefs) (c :: Nat) (s :: U) (alts :: List U) -> Par defs (UCaseR s alts) b -> Par defs (shiftU c (UCaseR s alts)) (shiftU c b)
-shiftCaseR defs c (UCon d i as) alts (PMatchR pas palts) = case parTargets defs as pas of
-    IsUs as' Refl -> case parTargets defs alts palts of
-        IsUs alts' Refl -> case shiftApplyU c (nthU alts' i) as' of
-            Refl -> case shiftNthU c alts' i of
-                Refl -> PMatchR (parShifts defs c as pas) (parShifts defs c alts palts)
-shiftCaseR defs c (UCon d i as) alts (PCaseR ps palts) = PCaseR (parShift defs c (UCon d i as) ps) (parShifts defs c alts palts)
-shiftCaseR defs c (UVar x) alts (PCaseR ps palts) = PCaseR (parShift defs c (UVar x) ps) (parShifts defs c alts palts)
-shiftCaseR defs c (ULam b) alts (PCaseR ps palts) = PCaseR (parShift defs c (ULam b) ps) (parShifts defs c alts palts)
-shiftCaseR defs c (UApp f a) alts (PCaseR ps palts) = PCaseR (parShift defs c (UApp f a) ps) (parShifts defs c alts palts)
-shiftCaseR defs c (UNode t d as) alts (PCaseR ps palts) = PCaseR (parShift defs c (UNode t d as) ps) (parShifts defs c alts palts)
-shiftCaseR defs c (UBind b) alts (PCaseR ps palts) = PCaseR (parShift defs c (UBind b) ps) (parShifts defs c alts palts)
-shiftCaseR defs c (UCase s' alts') alts (PCaseR ps palts) = PCaseR (parShift defs c (UCase s' alts') ps) (parShifts defs c alts palts)
-shiftCaseR defs c (UCaseR s' alts') alts (PCaseR ps palts) = PCaseR (parShift defs c (UCaseR s' alts') ps) (parShifts defs c alts palts)
-shiftCaseR defs c (UFix b) alts (PCaseR ps palts) = PCaseR (parShift defs c (UFix b) ps) (parShifts defs c alts palts)
+parShift defs c a p = case p of
+    PVar -> case a of
+        UVar _ -> PVar
+    PLam pb -> case a of
+        ULam b -> PLam (parShift defs (Succ c) b pb)
+    PApp pf pa -> case a of
+        UApp f x -> PApp (parShift defs c f pf) (parShift defs c x pa)
+    PCon ps -> case a of
+        UCon _ _ as -> PCon (parShifts defs c as ps)
+    PNode ps -> case a of
+        UNode _ _ as -> PNode (parShifts defs c as ps)
+    PNew l ps -> case a of
+        UNode Zero _ as -> case lookupDefU defs l of
+            IsU body -> case parTargets defs as ps of
+                IsUs as' -> case shiftParamsU c as' body of
+                    Refl -> PNew l (parShifts defs c as ps)
+    PBind pb -> case a of
+        UBind b -> PBind (parShift defs (Succ c) b pb)
+    PCase ps palts -> case a of
+        UCase s alts -> PCase (parShift defs c s ps) (parShifts defs c alts palts)
+    PCaseR ps palts -> case a of
+        UCaseR s alts -> PCaseR (parShift defs c s ps) (parShifts defs c alts palts)
+    PFix pb -> case a of
+        UFix b -> PFix (parShift defs (Succ c) b pb)
+    PBeta pb pa -> case a of
+        UApp (ULam b) x -> case parTarget defs b pb of
+            IsU b' -> case parTarget defs x pa of
+                IsU x' -> case shiftInstU Zero c LeZero x' b' of
+                    Refl -> PBeta (parShift defs (Succ c) b pb) (parShift defs c x pa)
+    PMatch pas palts -> case a of
+        UCase (UCon _ i as) alts -> case parTargets defs as pas of
+            IsUs as' -> case parTargets defs alts palts of
+                IsUs alts' -> case shiftApplyU c (nthU alts' i) as' of
+                    Refl -> case shiftNthU c alts' i of
+                        Refl -> PMatch (parShifts defs c as pas) (parShifts defs c alts palts)
+    PMatchR pas palts -> case a of
+        UCaseR (UCon _ i as) alts -> case parTargets defs as pas of
+            IsUs as' -> case parTargets defs alts palts of
+                IsUs alts' -> case shiftApplyU c (nthU alts' i) as' of
+                    Refl -> case shiftNthU c alts' i of
+                        Refl -> PMatchR (parShifts defs c as pas) (parShifts defs c alts palts)
+    PUnroll pb -> case a of
+        UFix b -> case parTarget defs b pb of
+            IsU b' -> case shiftInstU Zero c LeZero (UFix b') b' of
+                Refl -> PUnroll (parShift defs (Succ c) b pb)
 
 -- | 'parShift' on a list.
 parShifts :: foreach (defs :: NewDefs) (c :: Nat) (as :: List U) -> Pars defs as bs -> Pars defs (shiftUs c as) (shiftUs c bs)
@@ -335,97 +270,61 @@ parShifts defs c (a : as) (PCons p ps) = PCons (parShift defs c a p) (parShifts 
 replacement and of the term give a reduction of the substitution.
 -}
 parSubst :: foreach (defs :: NewDefs) (c :: Nat) (s :: U) -> Par defs s s' -> foreach (a :: U) -> Par defs a a' -> Par defs (substU c s a) (substU c s' a')
-parSubst _ c s ps (UVar x) PVar = parVar s ps (thick c x)
-parSubst defs c s ps (ULam b) (PLam p) = PLam (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b p)
-parSubst defs c s ps (UApp f a) p = substApp defs c s ps f a p
-parSubst defs c s ps (UCon _ _ as) (PCon pas) = PCon (parSubsts defs c s ps as pas)
-parSubst defs c s ps (UNode _ _ as) (PNode pas) = PNode (parSubsts defs c s ps as pas)
-parSubst defs c s ps (UNode Zero _ as) (PNew l pas) = case lookupDefU defs l of
-    IsU body -> case parTarget defs s ps of
-        IsU s' -> case parTargets defs as pas of
-            IsUs as' Refl -> case substSubstParamsU c s' as' body of
-                Refl -> PNew l (parSubsts defs c s ps as pas)
-parSubst defs c s ps (UBind b) (PBind p) = PBind (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b p)
-parSubst defs c s ps (UCase s0 alts) p = substCase defs c s ps s0 alts p
-parSubst defs c s ps (UCaseR s0 alts) p = substCaseR defs c s ps s0 alts p
-parSubst defs c s ps (UFix b) (PFix p) = PFix (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b p)
-parSubst defs c s ps (UFix b) (PUnroll p) = case parTarget defs s ps of
-    IsU s' -> case parTarget defs b p of
-        IsU b' -> case substSubstU Zero c LeZero s' (UFix b') b' of
-            Refl -> PUnroll (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b p)
+parSubst defs c s ps a p = case p of
+    PVar -> case a of
+        UVar x -> parVar s ps (thick c x)
+    PLam pb -> case a of
+        ULam b -> PLam (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb)
+    PApp pf pa -> case a of
+        UApp f x -> PApp (parSubst defs c s ps f pf) (parSubst defs c s ps x pa)
+    PCon pas -> case a of
+        UCon _ _ as -> PCon (parSubsts defs c s ps as pas)
+    PNode pas -> case a of
+        UNode _ _ as -> PNode (parSubsts defs c s ps as pas)
+    PNew l pas -> case a of
+        UNode Zero _ as -> case lookupDefU defs l of
+            IsU body -> case parTarget defs s ps of
+                IsU s' -> case parTargets defs as pas of
+                    IsUs as' -> case substSubstParamsU c s' as' body of
+                        Refl -> PNew l (parSubsts defs c s ps as pas)
+    PBind pb -> case a of
+        UBind b -> PBind (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb)
+    PCase p0 palts -> case a of
+        UCase s0 alts -> PCase (parSubst defs c s ps s0 p0) (parSubsts defs c s ps alts palts)
+    PCaseR p0 palts -> case a of
+        UCaseR s0 alts -> PCaseR (parSubst defs c s ps s0 p0) (parSubsts defs c s ps alts palts)
+    PFix pb -> case a of
+        UFix b -> PFix (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb)
+    PBeta pb pa -> case a of
+        UApp (ULam b) x -> case parTarget defs s ps of
+            IsU s' -> case parTarget defs b pb of
+                IsU b' -> case parTarget defs x pa of
+                    IsU x' -> case substSubstU Zero c LeZero s' x' b' of
+                        Refl -> PBeta (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb) (parSubst defs c s ps x pa)
+    PMatch pas palts -> case a of
+        UCase (UCon _ i as) alts -> case parTarget defs s ps of
+            IsU s' -> case parTargets defs as pas of
+                IsUs as' -> case parTargets defs alts palts of
+                    IsUs alts' -> case substApplyU c s' (nthU alts' i) as' of
+                        Refl -> case substNthU c s' alts' i of
+                            Refl -> PMatch (parSubsts defs c s ps as pas) (parSubsts defs c s ps alts palts)
+    PMatchR pas palts -> case a of
+        UCaseR (UCon _ i as) alts -> case parTarget defs s ps of
+            IsU s' -> case parTargets defs as pas of
+                IsUs as' -> case parTargets defs alts palts of
+                    IsUs alts' -> case substApplyU c s' (nthU alts' i) as' of
+                        Refl -> case substNthU c s' alts' i of
+                            Refl -> PMatchR (parSubsts defs c s ps as pas) (parSubsts defs c s ps alts palts)
+    PUnroll pb -> case a of
+        UFix b -> case parTarget defs s ps of
+            IsU s' -> case parTarget defs b pb of
+                IsU b' -> case substSubstU Zero c LeZero s' (UFix b') b' of
+                    Refl -> PUnroll (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb)
 
 -- | The variable case of 'parSubst'.
 parVar :: foreach (s :: U) -> Par defs s s' -> foreach (m :: Maybe Nat) -> Par defs (substVarU s m) (substVarU s' m)
 parVar _ ps Nothing = ps
 parVar _ _ (Just _) = PVar
-
--- | 'parSubst' for an application.
-substApp ::
-    foreach (defs :: NewDefs) (c :: Nat) (s :: U) ->
-    Par defs s s' ->
-    foreach (f :: U) (a :: U) ->
-    Par defs (UApp f a) b ->
-    Par defs (substU c s (UApp f a)) (substU c s' b)
-substApp defs c s ps (ULam b) a (PBeta pb pa) = case parTarget defs s ps of
-    IsU s' -> case parTarget defs b pb of
-        IsU b' -> case parTarget defs a pa of
-            IsU a' -> case substSubstU Zero c LeZero s' a' b' of
-                Refl -> PBeta (parSubst defs (Succ c) (shiftU Zero s) (parShift defs Zero s ps) b pb) (parSubst defs c s ps a pa)
-substApp defs c s ps (ULam b) a (PApp pf pa) = PApp (parSubst defs c s ps (ULam b) pf) (parSubst defs c s ps a pa)
-substApp defs c s ps (UVar x) a (PApp pf pa) = PApp (parSubst defs c s ps (UVar x) pf) (parSubst defs c s ps a pa)
-substApp defs c s ps (UApp g h) a (PApp pf pa) = PApp (parSubst defs c s ps (UApp g h) pf) (parSubst defs c s ps a pa)
-substApp defs c s ps (UCon d i as) a (PApp pf pa) = PApp (parSubst defs c s ps (UCon d i as) pf) (parSubst defs c s ps a pa)
-substApp defs c s ps (UNode t d as) a (PApp pf pa) = PApp (parSubst defs c s ps (UNode t d as) pf) (parSubst defs c s ps a pa)
-substApp defs c s ps (UBind b) a (PApp pf pa) = PApp (parSubst defs c s ps (UBind b) pf) (parSubst defs c s ps a pa)
-substApp defs c s ps (UCase s0 alts) a (PApp pf pa) = PApp (parSubst defs c s ps (UCase s0 alts) pf) (parSubst defs c s ps a pa)
-substApp defs c s ps (UCaseR s0 alts) a (PApp pf pa) = PApp (parSubst defs c s ps (UCaseR s0 alts) pf) (parSubst defs c s ps a pa)
-substApp defs c s ps (UFix b) a (PApp pf pa) = PApp (parSubst defs c s ps (UFix b) pf) (parSubst defs c s ps a pa)
-
--- | 'parSubst' for a match.
-substCase ::
-    foreach (defs :: NewDefs) (c :: Nat) (s :: U) ->
-    Par defs s s' ->
-    foreach (s0 :: U) (alts :: List U) ->
-    Par defs (UCase s0 alts) b ->
-    Par defs (substU c s (UCase s0 alts)) (substU c s' b)
-substCase defs c s ps (UCon d i as) alts (PMatch pas palts) = case parTarget defs s ps of
-    IsU s' -> case parTargets defs as pas of
-        IsUs as' Refl -> case parTargets defs alts palts of
-            IsUs alts' Refl -> case substApplyU c s' (nthU alts' i) as' of
-                Refl -> case substNthU c s' alts' i of
-                    Refl -> PMatch (parSubsts defs c s ps as pas) (parSubsts defs c s ps alts palts)
-substCase defs c s ps (UCon d i as) alts (PCase p palts) = PCase (parSubst defs c s ps (UCon d i as) p) (parSubsts defs c s ps alts palts)
-substCase defs c s ps (UVar x) alts (PCase p palts) = PCase (parSubst defs c s ps (UVar x) p) (parSubsts defs c s ps alts palts)
-substCase defs c s ps (ULam b) alts (PCase p palts) = PCase (parSubst defs c s ps (ULam b) p) (parSubsts defs c s ps alts palts)
-substCase defs c s ps (UApp f a) alts (PCase p palts) = PCase (parSubst defs c s ps (UApp f a) p) (parSubsts defs c s ps alts palts)
-substCase defs c s ps (UNode t d as) alts (PCase p palts) = PCase (parSubst defs c s ps (UNode t d as) p) (parSubsts defs c s ps alts palts)
-substCase defs c s ps (UBind b) alts (PCase p palts) = PCase (parSubst defs c s ps (UBind b) p) (parSubsts defs c s ps alts palts)
-substCase defs c s ps (UCase s1 alts1) alts (PCase p palts) = PCase (parSubst defs c s ps (UCase s1 alts1) p) (parSubsts defs c s ps alts palts)
-substCase defs c s ps (UCaseR s1 alts1) alts (PCase p palts) = PCase (parSubst defs c s ps (UCaseR s1 alts1) p) (parSubsts defs c s ps alts palts)
-substCase defs c s ps (UFix b) alts (PCase p palts) = PCase (parSubst defs c s ps (UFix b) p) (parSubsts defs c s ps alts palts)
-
--- | 'parSubst' for a retained match.
-substCaseR ::
-    foreach (defs :: NewDefs) (c :: Nat) (s :: U) ->
-    Par defs s s' ->
-    foreach (s0 :: U) (alts :: List U) ->
-    Par defs (UCaseR s0 alts) b ->
-    Par defs (substU c s (UCaseR s0 alts)) (substU c s' b)
-substCaseR defs c s ps (UCon d i as) alts (PMatchR pas palts) = case parTarget defs s ps of
-    IsU s' -> case parTargets defs as pas of
-        IsUs as' Refl -> case parTargets defs alts palts of
-            IsUs alts' Refl -> case substApplyU c s' (nthU alts' i) as' of
-                Refl -> case substNthU c s' alts' i of
-                    Refl -> PMatchR (parSubsts defs c s ps as pas) (parSubsts defs c s ps alts palts)
-substCaseR defs c s ps (UCon d i as) alts (PCaseR p palts) = PCaseR (parSubst defs c s ps (UCon d i as) p) (parSubsts defs c s ps alts palts)
-substCaseR defs c s ps (UVar x) alts (PCaseR p palts) = PCaseR (parSubst defs c s ps (UVar x) p) (parSubsts defs c s ps alts palts)
-substCaseR defs c s ps (ULam b) alts (PCaseR p palts) = PCaseR (parSubst defs c s ps (ULam b) p) (parSubsts defs c s ps alts palts)
-substCaseR defs c s ps (UApp f a) alts (PCaseR p palts) = PCaseR (parSubst defs c s ps (UApp f a) p) (parSubsts defs c s ps alts palts)
-substCaseR defs c s ps (UNode t d as) alts (PCaseR p palts) = PCaseR (parSubst defs c s ps (UNode t d as) p) (parSubsts defs c s ps alts palts)
-substCaseR defs c s ps (UBind b) alts (PCaseR p palts) = PCaseR (parSubst defs c s ps (UBind b) p) (parSubsts defs c s ps alts palts)
-substCaseR defs c s ps (UCase s1 alts1) alts (PCaseR p palts) = PCaseR (parSubst defs c s ps (UCase s1 alts1) p) (parSubsts defs c s ps alts palts)
-substCaseR defs c s ps (UCaseR s1 alts1) alts (PCaseR p palts) = PCaseR (parSubst defs c s ps (UCaseR s1 alts1) p) (parSubsts defs c s ps alts palts)
-substCaseR defs c s ps (UFix b) alts (PCaseR p palts) = PCaseR (parSubst defs c s ps (UFix b) p) (parSubsts defs c s ps alts palts)
 
 -- | 'parSubst' on a list.
 parSubsts :: foreach (defs :: NewDefs) (c :: Nat) (s :: U) -> Par defs s s' -> foreach (as :: List U) -> Pars defs as as' -> Pars defs (substUs c s as) (substUs c s' as')
@@ -561,7 +460,7 @@ triangleNode defs Zero d as (PNode ps) = case defAt defs d of
 triangleNode defs Zero _ as (PNew l ps) = case lookupDefU defs l of
     IsU body -> case lookupNthMay l of
         Refl -> case parTargets defs as ps of
-            IsUs as' Refl -> parSubstParamsU defs as' (triangles defs as ps) body
+            IsUs as' -> parSubstParamsU defs as' (triangles defs as ps) body
 triangleNode defs (Succ _) _ as (PNode ps) = PNode (triangles defs as ps)
 
 {- | 'triangle' for an application. The helper matches the head of the
@@ -819,7 +718,7 @@ data FromNode (defs :: NewDefs) (t :: Nat) (d :: Nat) (as :: List U) (u :: U) wh
 fromNodeSucc :: foreach (defs :: NewDefs) (as :: List U) -> ParStar defs (UNode (Succ t) d as) u -> FromNode defs (Succ t) d as u
 fromNodeSucc _ as PSNone = FromNode (starArgsRefl as)
 fromNodeSucc defs as (PSMore (PNode ps) rest) = case parTargets defs as ps of
-    IsUs bs Refl -> case fromNodeSucc defs bs rest of
+    IsUs bs -> case fromNodeSucc defs bs rest of
         FromNode ss -> FromNode (starArgsCons ps ss)
 
 -- | Steps from a tag-0 former that is an algebraic datatype keep its head.
@@ -830,7 +729,7 @@ fromNodeData ::
     FromNode defs Zero d as u
 fromNodeData _ as _ PSNone = FromNode (starArgsRefl as)
 fromNodeData defs as ld (PSMore (PNode ps) rest) = case parTargets defs as ps of
-    IsUs bs Refl -> case fromNodeData defs bs ld rest of
+    IsUs bs -> case fromNodeData defs bs ld rest of
         FromNode ss -> FromNode (starArgsCons ps ss)
 fromNodeData _ _ ld (PSMore (PNew l _) _) = case lookupUnique ld l of {}
 
@@ -887,10 +786,6 @@ fromBind PSNone = FromBind PSNone
 fromBind (PSMore (PBind p) rest) = case fromBind rest of
     FromBind s -> FromBind (PSMore p s)
 
--- | The result of 'bindJoin'.
-data BindJoin (defs :: NewDefs) (a :: U) (u :: U) where
-    BindJoin :: Join defs a b -> BindJoin defs a (UBind b)
-
 -- | Two joinable binders have joinable bodies.
 bindJoin :: Join defs (UBind a) (UBind b) -> Join defs a b
 bindJoin (Join x y) = case fromBind x of
@@ -910,7 +805,7 @@ data FromCon (defs :: NewDefs) (d :: Nat) (i :: Nat) (as :: List U) (u :: U) whe
 fromCon :: foreach (defs :: NewDefs) (as :: List U) -> ParStar defs (UCon d i as) u -> FromCon defs d i as u
 fromCon _ as PSNone = FromCon (starArgsRefl as)
 fromCon defs as (PSMore (PCon ps) rest) = case parTargets defs as ps of
-    IsUs bs Refl -> case fromCon defs bs rest of
+    IsUs bs -> case fromCon defs bs rest of
         FromCon ss -> FromCon (starArgsCons ps ss)
 
 -- | The result of 'conJoin'.

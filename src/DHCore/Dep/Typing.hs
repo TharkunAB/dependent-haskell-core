@@ -30,7 +30,6 @@ module DHCore.Dep.Typing (
     Entry (..),
     shiftEntry (..),
     substEntry (..),
-    substEntryAt0 (..),
     relEntry (..),
     relCtx (..),
     LookupEntry (..),
@@ -58,12 +57,12 @@ module DHCore.Dep.Typing (
     RCoArgs (..),
     HasType (..),
     SlotsOk (..),
-    ArgsOk (..),
     AltsOk (..),
     AltsROk (..),
     paramCtx (..),
     snocEntry (..),
     entryKind (..),
+    tyEntryKind (..),
     entryKinds (..),
     WfSig,
     WfDecls (..),
@@ -171,12 +170,6 @@ substEntry c s (ETerm a) = ETerm (substTy c s a)
 substEntry c s (ERet a) = ERet (substTy c s a)
 substEntry c s (ECoer t1 t2) = ECoer (substTy c s t1) (substTy c s t2)
 substEntry _ _ (ETypeR d) = ETypeR d
-
-{- | Substitute at position 0 in an entry. This caller makes GHC certify
-'substEntry' (repros/UncalledNotCertified).
--}
-substEntryAt0 :: Repl -> Entry -> Entry
-substEntryAt0 s en = substEntry Zero s en
 
 {- Note [Relevance in types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -700,12 +693,6 @@ data HasType sig g e a where
     TyFix :: HasKind sig g a KType -> HasType sig (ETerm a : g) e (shiftTy Zero a) -> HasType sig g (EFix a e) a
     TyAbsurd :: CoHas sig g co t1 t2 -> Apart t1 t2 -> HasKind sig g r KType -> HasType sig g (EAbsurd r co) r
 
--- | The fields of a constructor at their types.
-type ArgsOk :: Sig -> List Entry -> List Expr -> List Ty -> Type
-data ArgsOk sig g es ts where
-    ArgsNil :: ArgsOk sig g [] []
-    ArgsCons :: HasType sig g e t -> ArgsOk sig g es ts -> ArgsOk sig g (e : es) (t : ts)
-
 {- | The alternatives of an ordinary match: one for each constructor, as a
 function of its telescope ('galtTy').
 -}
@@ -738,7 +725,7 @@ paramCtx (k : ks) = EType k : paramCtx ks
 
 -- | Add an entry at the end of a context. The positions do not change.
 snocEntry :: List Entry -> Entry -> List Entry
-snocEntry [] en = en : []
+snocEntry [] en = [en]
 snocEntry (e : ps) en = e : snocEntry ps en
 
 {- | The kind of the type at an entry, for the entries that a slot type can
