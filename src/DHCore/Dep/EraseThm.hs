@@ -683,7 +683,7 @@ stepTarget sig e st = case st of
     SCastCong st' -> case e of
         ECast e0 co -> case stepTarget sig e0 st' of
             IsExpr e' -> IsExpr (ECast e' co)
-    SCastLam _ -> case e of ECast v _ -> IsExpr v
+    SCastLam _ -> case e of ECast v co -> IsExpr (ECastR v (RCoSub co))
     SPush eq -> case e of
         ECast (ECon d j _ ord xs kos es) co -> case coRightTarget (coRight sig co) eq of
             IsTys ts2 -> IsExpr (ECon d j ts2 ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))

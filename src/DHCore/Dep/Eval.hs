@@ -311,8 +311,9 @@ coappCastRStep sig rt lr _ rco _ (CRVNew _ _) (TyCon l _ _ _) drco = case rcoEnd
         ConParts d0 ts0 -> case coArrParts (IsTy u2) of
             CoArrParts v1 v2 b2 -> rClosedDataNotCoArr sig rt rco d0 ts0 v1 v2 b2 lr l drco
 
-{- | A nominal cast of a value: a lambda loses the cast, a representational
-cast collapses, and a constructor takes the cast into its fields.
+{- | A nominal cast of a value: a lambda downgrades to a representational
+cast via 'RCoSub', a representational cast collapses, and a constructor
+takes the cast into its fields.
 -}
 castStep ::
     forall t1 t2.
@@ -321,10 +322,10 @@ castStep ::
     HasType sig [] v t1 ->
     CoHas sig [] co t1 t2 ->
     Progress sig (ECast v co)
-castStep _ v _ VLam _ _ = Next v (SCastLam LVLam)
-castStep _ v _ VLamR _ _ = Next v (SCastLam LVLamR)
-castStep _ v _ VTLam _ _ = Next v (SCastLam LVTLam)
-castStep _ v _ VCoLam _ _ = Next v (SCastLam LVCoLam)
+castStep _ v co VLam _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVLam)
+castStep _ v co VLamR _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVLamR)
+castStep _ v co VTLam _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVTLam)
+castStep _ v co VCoLam _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVCoLam)
 castStep _ v co (VCastR crv) _ _ = case v of
     ECastR v0 rco -> Next (ECastR v0 (RCoTrans rco (RCoSub co))) (SCastNomR crv)
 castStep sig v co VCon TyCon{} dco = case v of

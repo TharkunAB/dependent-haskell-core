@@ -578,7 +578,46 @@ sigTests =
         (sigTag ++ [MkDecl [] [MkCon [], MkCon [SField ageTy]]])
         (ECoLam (TPro (Succ n11) n0 []) (TPro (Succ n11) n0 []) trueE)
         Nothing
+    , SigTest
+        "reject datatype with TTm in constructor field"
+        (sigTag ++ [MkDecl [] [MkCon [SField (tagTy (TTm (EApp idE zeroE)))]]])
+        trueE
+        Nothing
+    , SigTest
+        "accept datatype with higher-order (TArr, TAll, TPi, TCoArr) fields"
+        ( sigTag
+            ++ [ MkDecl
+                    [KType, KIdx n0]
+                    [ MkCon
+                        [ SField (TArr (TVar n0) (tagTy (TVar n1)))
+                        , SField (TAll KType (TArr (TVar n0) (TVar n1)))
+                        , SField (TPi natTy (tagTy (TVar n0)))
+                        , SField (TCoArr (TVar n1) proZ boolTy)
+                        ]
+                    ]
+               ]
+        )
+        trueE
+        (Just boolTy)
+    , SigTest
+        "nominal cast on higher-order indexed datatype (HOBox)"
+        sigHOBox
+        hoBoxCastApplyE
+        (Just boolTy)
     ]
+
+-- | @sigTag@ extended with @data HOBox (n :: Nat) = MkHOBox (Tag n -> Bool)@ (12).
+sigHOBox :: Sig
+sigHOBox = sigTag ++ [MkDecl [KIdx n0] [MkCon [SField (TArr (tagTy (TVar n0)) boolTy)]]]
+
+-- | Cast @MkHOBox (\\t -> field t) :: HOBox (id Z)@ to @HOBox Z@, extract the function, and apply it to @MkTag Z True@.
+hoBoxCastApplyE :: Expr
+hoBoxCastApplyE =
+    let n12 = Succ n11
+        idZero = TTm (EApp idE zeroE)
+        mkBox = ECon n12 n0 [idZero] [TagTm] [] [] [ELam (tagTy idZero) (fieldE (EVar n0))]
+        castBox = ECast mkBox (CoCon n12 [CoStep (EApp idE zeroE) zeroE])
+     in ECase castBox boolTy [ELam (TArr (tagTy proZ) boolTy) (EApp (EVar n0) (mkTag proZ trueE))]
 
 runSigTest :: SigTest -> IO Bool
 runSigTest (SigTest name sig e expected) = do
@@ -694,14 +733,17 @@ evalClosed sig e = case checkClosed sig e of
   where
     n100 = iterate Succ Zero !! 100
 
-runEvalTest :: EvalTest -> IO Bool
-runEvalTest (EvalTest name e expected) = do
-    let (ok, shown) = case evalClosed sigTag e of
+runEvalSigTest :: Sig -> EvalTest -> IO Bool
+runEvalSigTest sig (EvalTest name e expected) = do
+    let (ok, shown) = case evalClosed sig e of
             Left err -> (False, err)
             Right (v, a, steps, rsteps) ->
                 (v == expected, show v ++ " : " ++ show a ++ " after " ++ show steps ++ " steps (" ++ show rsteps ++ " erased)")
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ shown)
     pure ok
+
+runEvalTest :: EvalTest -> IO Bool
+runEvalTest = runEvalSigTest sigTag
 
 -- | Check that cast-only reductions erase to zero runtime steps.
 eraseZeroTests :: [(String, Expr)]
@@ -710,6 +752,7 @@ eraseZeroTests =
     , ("phantom cast Tag Z -> Tag (S Z) erases to 0 steps", ECastR (mkTag proZ trueE) (RCoCon n2 [RAPhant proZ (proS proZ)]))
     , ("coerced Vec Age -> Vec Nat erases to 0 steps", oneAgeToNatE)
     , ("nominal cast around newtype value erases to 0 steps", ECast (mkAgeE zeroE) (CoRefl ageTy))
+    , ("nominal cast on lambda downgrades via SCastLam in 0 erased steps", ECast (ELam natTy (EVar n0)) (CoRefl (TArr natTy natTy)))
     ]
 
 runEraseZeroTest :: (String, Expr) -> IO Bool
@@ -897,5 +940,6 @@ depTests = do
     rl <- mapM runRoleTest roleTests
     rc <- mapM runRCoTest rcoTests
     ev <- mapM runEvalTest evalTests
+    evHO <- runEvalSigTest sigHOBox (EvalTest "eval nominal cast on HOBox (SPush + SCastLam + SPushRApp)" hoBoxCastApplyE trueE)
     ez <- mapM runEraseZeroTest eraseZeroTests
-    pure (ty ++ sg ++ rl ++ rc ++ ev ++ ez)
+    pure (ty ++ sg ++ rl ++ rc ++ ev ++ [evHO] ++ ez)

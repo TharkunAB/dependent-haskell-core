@@ -3,14 +3,14 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | The structure of the two types of a closed coercion: function types are
-equal, and datatype types have the same datatype. See Note [Agreement of
-closed coercions].
+{- | The structure of the two types of a closed nominal coercion: datatype
+types have the same datatype, function types have the same head, and index
+forms stay index forms. See Note [Agreement of closed coercions].
 -}
 module DHCore.Dep.Agree (
-    Rigid (..),
     IdxForm (..),
     IdxForms (..),
+    idxShift (..),
     Agree (..),
     AgreeArgs (..),
     reflectIdx (..),
@@ -21,14 +21,13 @@ module DHCore.Dep.Agree (
     envTysFromAppend (..),
     closedAgree (..),
     JoinCon (..),
-    closedFun (..),
     closedCon (..),
 ) where
 
-import DHCore.Dep.Context (Got (..), IsTy (..), IsTy2 (..), IsTys (..), coEnds, conArgs, lookupVal, reflectFieldsOk)
+import DHCore.Dep.Context (Got (..), IsTy (..), IsTy2 (..), IsTys (..), coEnds, conArgs, fieldVal, lookupVal, reflectFieldsOk)
 import DHCore.Dep.Ends (pushEsOrd (..))
 import DHCore.Dep.Meta (appendNil, appendSnoc)
-import DHCore.Dep.Sig (FoField (..), FoFields (..), envTys (..), envTysFrom (..), slotOrder (..))
+import DHCore.Dep.Sig (NoTmTy (..), NoTmTys (..), envTys (..), envTysFrom (..), slotOrder (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Kind (Type)
@@ -38,31 +37,20 @@ import GHC.List (List)
 
 {- Note [Agreement of closed coercions]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-The cast of a lambda value steps to the value ('SCastLam'), so preservation
-needs the two types of a closed coercion between function types to be
-equal ('closedFun'). Pico has push rules for functions instead
-(@S_PushRel@, section 5.7), so its consistency lemma gives only compatible
-types (Lemma C.74), and the parallel rewrite relation has congruences under
-function types (@R_Pi@). So the kernel has its own invariant 'Agree' for
-closed coercions ('closedAgree'): a rigid type (a function type) agrees
-only with itself, a datatype type agrees with the same datatype at
-agreeing arguments, and a promoted constructor agrees with the same
-constructor at agreeing arguments, or two index forms ('IdxForm') agree.
-No coercion form relates a function type to another type, so the
-invariant holds by induction on the derivation.
+Pushing a closed nominal coercion into a constructor ('SPush') needs the
+target of a coercion from a datatype type to be the same datatype
+('closedCon'). 'Agree' is a structural invariant of closed nominal
+coercions ('closedAgree'): function types agree structurally under their
+binders, a datatype type agrees with the same datatype at agreeing
+arguments, and a promoted constructor agrees with the same constructor at
+agreeing arguments, or two index forms ('IdxForm') agree. Because
+constructor slots are 'TTm'-free ('NoTmTy'), 'CField' preserves 'Agree'
+by structural recursion ('agreeParams').
 
 The constructor index of a promoted constructor needs the parallel rewrite
 relation ('DHCore.Dep.Complete'), because a reduction can make a promoted
 constructor from an expression.
 -}
-
--- | The function types. See Note [Agreement of closed coercions].
-type Rigid :: Ty -> Type
-data Rigid t where
-    RigArr :: Rigid (TArr a b)
-    RigAll :: Rigid (TAll k b)
-    RigPi :: Rigid (TPi a b)
-    RigCoArr :: Rigid (TCoArr t1 t2 b)
 
 -- | The index forms: a variable, an expression, or a constructor tree of them.
 type IdxForm :: Ty -> Type
@@ -77,10 +65,24 @@ data IdxForms ts where
     IxNil :: IdxForms []
     IxCons :: IdxForm t -> IdxForms ts -> IdxForms (t : ts)
 
+-- | Shifting preserves index forms.
+idxShift :: foreach (c :: Nat) -> IdxForm t -> IdxForm (shiftTy c t)
+idxShift _ IxVar = IxVar
+idxShift _ IxTm = IxTm
+idxShift c (IxPro fs) = IxPro (idxShifts c fs)
+
+-- | 'idxShift' on each type of a list.
+idxShifts :: foreach (c :: Nat) -> IdxForms ts -> IdxForms (shiftTys c ts)
+idxShifts _ IxNil = IxNil
+idxShifts c (IxCons f fs) = IxCons (idxShift c f) (idxShifts c fs)
+
 -- | The invariant of closed coercions. See Note [Agreement of closed coercions].
 type Agree :: Ty -> Ty -> Type
 data Agree t1 t2 where
-    AgRigid :: Rigid t -> Agree t t
+    AgArr :: Agree a1 a2 -> Agree b1 b2 -> Agree (TArr a1 b1) (TArr a2 b2)
+    AgAll :: Agree b1 b2 -> Agree (TAll k b1) (TAll k b2)
+    AgPi :: Agree a1 a2 -> Agree b1 b2 -> Agree (TPi a1 b1) (TPi a2 b2)
+    AgCoArr :: Agree t1 u1 -> Agree t2 u2 -> Agree b1 b2 -> Agree (TCoArr t1 t2 b1) (TCoArr u1 u2 b2)
     AgCon :: AgreeArgs ts1 ts2 -> Agree (TCon d ts1) (TCon d ts2)
     AgPro :: AgreeArgs ts1 ts2 -> Agree (TPro d i ts1) (TPro d i ts2)
     AgIdx :: IdxForm t1 -> IdxForm t2 -> Agree t1 t2
@@ -94,10 +96,10 @@ data AgreeArgs ts1 ts2 where
 -- | Every type agrees with itself.
 agreeRefl :: foreach (t :: Ty) -> Agree t t
 agreeRefl (TVar _) = AgIdx IxVar IxVar
-agreeRefl (TArr _ _) = AgRigid RigArr
-agreeRefl (TAll _ _) = AgRigid RigAll
-agreeRefl (TPi _ _) = AgRigid RigPi
-agreeRefl (TCoArr _ _ _) = AgRigid RigCoArr
+agreeRefl (TArr a b) = AgArr (agreeRefl a) (agreeRefl b)
+agreeRefl (TAll _ b) = AgAll (agreeRefl b)
+agreeRefl (TPi a b) = AgPi (agreeRefl a) (agreeRefl b)
+agreeRefl (TCoArr t1 t2 b) = AgCoArr (agreeRefl t1) (agreeRefl t2) (agreeRefl b)
 agreeRefl (TCon _ ts) = AgCon (agreeRefls ts)
 agreeRefl (TPro _ _ ts) = AgPro (agreeRefls ts)
 agreeRefl (TTm _) = AgIdx IxTm IxTm
@@ -109,7 +111,10 @@ agreeRefls (t : ts) = AgCons (agreeRefl t) (agreeRefls ts)
 
 -- | Agreement is symmetric.
 agreeSym :: Agree t1 t2 -> Agree t2 t1
-agreeSym (AgRigid r) = AgRigid r
+agreeSym (AgArr a b) = AgArr (agreeSym a) (agreeSym b)
+agreeSym (AgAll b) = AgAll (agreeSym b)
+agreeSym (AgPi a b) = AgPi (agreeSym a) (agreeSym b)
+agreeSym (AgCoArr u v b) = AgCoArr (agreeSym u) (agreeSym v) (agreeSym b)
 agreeSym (AgCon as) = AgCon (agreeSyms as)
 agreeSym (AgPro as) = AgPro (agreeSyms as)
 agreeSym (AgIdx f1 f2) = AgIdx f2 f1
@@ -121,7 +126,10 @@ agreeSyms (AgCons a as) = AgCons (agreeSym a) (agreeSyms as)
 
 -- | A type that agrees with an index form is an index form.
 idxFrom :: Agree t1 t2 -> IdxForm t2 -> IdxForm t1
-idxFrom (AgRigid _) f = f
+idxFrom (AgArr _ _) f = case f of {}
+idxFrom (AgAll _) f = case f of {}
+idxFrom (AgPi _ _) f = case f of {}
+idxFrom (AgCoArr _ _ _) f = case f of {}
 idxFrom (AgCon _) f = case f of {}
 idxFrom (AgPro as) (IxPro fs) = IxPro (idxFroms as fs)
 idxFrom (AgIdx f1 _) _ = f1
@@ -133,13 +141,23 @@ idxFroms (AgCons a as) (IxCons f fs) = IxCons (idxFrom a f) (idxFroms as fs)
 
 -- | Agreement is transitive.
 agreeTrans :: Agree t1 t2 -> Agree t2 t3 -> Agree t1 t3
-agreeTrans (AgRigid _) b = b
-agreeTrans a (AgRigid _) = a
+agreeTrans (AgArr a1 b1) (AgArr a2 b2) = AgArr (agreeTrans a1 a2) (agreeTrans b1 b2)
+agreeTrans (AgAll b1) (AgAll b2) = AgAll (agreeTrans b1 b2)
+agreeTrans (AgPi a1 b1) (AgPi a2 b2) = AgPi (agreeTrans a1 a2) (agreeTrans b1 b2)
+agreeTrans (AgCoArr u1 v1 b1) (AgCoArr u2 v2 b2) = AgCoArr (agreeTrans u1 u2) (agreeTrans v1 v2) (agreeTrans b1 b2)
 agreeTrans (AgCon as) (AgCon bs) = AgCon (agreeTranss as bs)
 agreeTrans (AgPro as) (AgPro bs) = AgPro (agreeTranss as bs)
 agreeTrans (AgPro as) (AgIdx f2 f3) = AgIdx (idxFrom (AgPro as) f2) f3
 agreeTrans (AgIdx f1 f2) (AgPro bs) = AgIdx f1 (idxFrom (agreeSym (AgPro bs)) f2)
 agreeTrans (AgIdx f1 _) (AgIdx _ f3) = AgIdx f1 f3
+agreeTrans (AgArr _ _) (AgIdx f _) = case f of {}
+agreeTrans (AgIdx _ f) (AgArr _ _) = case f of {}
+agreeTrans (AgAll _) (AgIdx f _) = case f of {}
+agreeTrans (AgIdx _ f) (AgAll _) = case f of {}
+agreeTrans (AgPi _ _) (AgIdx f _) = case f of {}
+agreeTrans (AgIdx _ f) (AgPi _ _) = case f of {}
+agreeTrans (AgCoArr _ _ _) (AgIdx f _) = case f of {}
+agreeTrans (AgIdx _ f) (AgCoArr _ _ _) = case f of {}
 agreeTrans (AgCon _) (AgIdx f _) = case f of {}
 agreeTrans (AgIdx _ f) (AgCon _) = case f of {}
 
@@ -197,26 +215,24 @@ closedAgree sig (CoStep _ e') (CStep _ de') = AgIdx IxTm (reflectIdx e' de')
 closedAgree sig (CoNth k co) (CNthCon c l1 l2) = case closedAgree sig co c of
     AgCon as -> agreeAt as l1 l2
     AgIdx f _ -> case f of {}
-    AgRigid r -> case r of {}
 closedAgree sig (CoNth k co) (CNthPro c l1 l2) = case closedAgree sig co c of
     AgPro as -> agreeAt as l1 l2
     AgIdx (IxPro fs1) (IxPro fs2) -> AgIdx (idxAt fs1 l1) (idxAt fs2 l2)
-    AgRigid r -> case r of {}
 closedAgree sig (CoCall f []) (CCall CoArgsNil) = agreeRefl (reflect f)
 closedAgree sig (CoCall f (_ : _)) (CCall (CoArgsCons c cs)) = callAgree @f c cs
-closedAgree sig (CoField j _ xs kos es co) (CField c ld lc _ fo ok) = case closedAgree sig co c of
+closedAgree sig (CoField j _ xs kos es co) (CField c ld lc lf nt ok) = case closedAgree sig co c of
     AgCon as -> case coEnds sig [] co c of
         IsTy2 u1 u2 -> case conArgs (IsTy u1) of
             IsTys ts1 -> case conArgs (IsTy u2) of
-                IsTys ts2 -> case lookupVal sig ld of
-                    Got decl Refl -> case decl of
-                        MkDecl _ cs' -> case lookupVal cs' lc of
-                            Got con Refl -> case con of
-                                MkCon slots -> case envTysFromAppend ts1 slots xs es of
-                                    Refl -> case envTysFromAppend ts2 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
-                                        Refl -> agreeParams fo (agreeEnvTys j co xs Zero kos es es ok as)
+                IsTys ts2 -> case fieldVal sig ld lc lf of
+                    IsTy f -> case lookupVal sig ld of
+                        Got decl Refl -> case decl of
+                            MkDecl _ cs' -> case lookupVal cs' lc of
+                                Got con Refl -> case con of
+                                    MkCon slots -> case envTysFromAppend ts1 slots xs es of
+                                        Refl -> case envTysFromAppend ts2 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
+                                            Refl -> agreeParams f nt (agreeEnvTys j co xs Zero kos es es ok as)
     AgIdx f _ -> case f of {}
-    AgRigid r -> case r of {}
 closedAgree _ (CoFieldR _ _ _ _ _ _) (CFieldR _ _ _ _ _ _ k1 k2) = AgIdx (kindIdx k1) (kindIdx k2)
 closedAgree _ (CoCoArrL _) (CCoArrL _ k1 k2) = AgIdx (kindIdx k1) (kindIdx k2)
 closedAgree _ (CoCoArrR _) (CCoArrR _ k1 k2) = AgIdx (kindIdx k1) (kindIdx k2)
@@ -276,10 +292,10 @@ kindRefl (KVarT _) = AgIdx IxVar IxVar
 kindRefl (KVarTR _) = AgIdx IxVar IxVar
 kindRefl (KVarR _ _) = AgIdx IxVar IxVar
 kindRefl (KVarO _ _) = AgIdx IxVar IxVar
-kindRefl (KArr _ _) = AgRigid RigArr
-kindRefl (KAll _ _) = AgRigid RigAll
-kindRefl (KPi _ _) = AgRigid RigPi
-kindRefl (KCoArr _ _ _) = AgRigid RigCoArr
+kindRefl (KArr ka kb) = AgArr (kindRefl ka) (kindRefl kb)
+kindRefl (KAll _ kb) = AgAll (kindRefl kb)
+kindRefl (KPi ka kb) = AgPi (kindRefl ka) (kindRefl kb)
+kindRefl (KCoArr k1 k2 kb) = AgCoArr (kindRefl k1) (kindRefl k2) (kindRefl kb)
 kindRefl (KCon _ ka) = AgCon (kindRefls ka)
 kindRefl (KNew _ ka) = AgCon (kindRefls ka)
 kindRefl (KPro _ _ _ _ kf) = AgPro (kindReflFields kf)
@@ -345,16 +361,40 @@ agreeEnvTys j co xs0 k kos0 es0 (e : es) (SlotsFieldR de rest) as = agreeEnvTys 
 agreeCastTm :: foreach (e :: Expr) (c :: Co) -> IdxForm (reflect e) -> Agree (reflect e) (reflect (ECast e c))
 agreeCastTm _ _ f = AgIdx f IxTm
 
--- | A first-order field type at agreeing arguments gives agreeing types.
-agreeParams :: FoField f -> AgreeArgs ts1 ts2 -> Agree (substParams ts1 f) (substParams ts2 f)
-agreeParams (FoVar (IsNat p)) as = agreeNth p as
-agreeParams (FoCon fos) as = AgCon (agreeParamsList fos as)
-agreeParams (FoPro fos) as = AgPro (agreeParamsList fos as)
+-- | Shifting preserves agreement.
+agreeShift :: foreach (c :: Nat) -> Agree t1 t2 -> Agree (shiftTy c t1) (shiftTy c t2)
+agreeShift c (AgArr a b) = AgArr (agreeShift c a) (agreeShift c b)
+agreeShift c (AgAll b) = AgAll (agreeShift (Succ c) b)
+agreeShift c (AgPi a b) = AgPi (agreeShift c a) (agreeShift (Succ c) b)
+agreeShift c (AgCoArr u v b) = AgCoArr (agreeShift c u) (agreeShift c v) (agreeShift (Succ c) b)
+agreeShift c (AgCon as) = AgCon (agreeArgsShift c as)
+agreeShift c (AgPro as) = AgPro (agreeArgsShift c as)
+agreeShift c (AgIdx f1 f2) = AgIdx (idxShift c f1) (idxShift c f2)
+
+-- | 'agreeShift' on each pair of a list.
+agreeArgsShift :: foreach (c :: Nat) -> AgreeArgs ts1 ts2 -> AgreeArgs (shiftTys c ts1) (shiftTys c ts2)
+agreeArgsShift _ AgNil = AgNil
+agreeArgsShift c (AgCons a as) = AgCons (agreeShift c a) (agreeArgsShift c as)
+
+-- | A 'TTm'-free slot type at agreeing arguments gives agreeing types.
+agreeParams :: foreach (f :: Ty) -> NoTmTy f -> AgreeArgs ts1 ts2 -> Agree (substParams ts1 f) (substParams ts2 f)
+agreeParams (TVar p) NoTmVar as = agreeNth p as
+agreeParams (TArr a b) (NoTmArr na nb) as = AgArr (agreeParams a na as) (agreeParams b nb as)
+agreeParams (TAll _ b) (NoTmAll nb) as = AgAll (agreeParams b nb (AgCons (agreeRefl (TVar Zero)) (agreeArgsShift Zero as)))
+agreeParams (TPi a b) (NoTmPi na nb) as =
+    AgPi (agreeParams a na as) (agreeParams b nb (AgCons (agreeRefl (TVar Zero)) (agreeArgsShift Zero as)))
+agreeParams (TCoArr t1 t2 b) (NoTmCoArr n1 n2 nb) as =
+    AgCoArr
+        (agreeParams t1 n1 as)
+        (agreeParams t2 n2 as)
+        (agreeParams b nb (AgCons (agreeRefl (TVar Zero)) (agreeArgsShift Zero as)))
+agreeParams (TCon _ us) (NoTmCon nus) as = AgCon (agreeParamsList us nus as)
+agreeParams (TPro _ _ us) (NoTmPro nus) as = AgPro (agreeParamsList us nus as)
 
 -- | 'agreeParams' on each type of a list.
-agreeParamsList :: FoFields us -> AgreeArgs ts1 ts2 -> AgreeArgs (substParamsList ts1 us) (substParamsList ts2 us)
-agreeParamsList FoNil _ = AgNil
-agreeParamsList (FoCons fo fos) as = AgCons (agreeParams fo as) (agreeParamsList fos as)
+agreeParamsList :: foreach (us :: List Ty) -> NoTmTys us -> AgreeArgs ts1 ts2 -> AgreeArgs (substParamsList ts1 us) (substParamsList ts2 us)
+agreeParamsList [] NoTmNil _ = AgNil
+agreeParamsList (u : us) (NoTmCons nu nus) as = AgCons (agreeParams u nu as) (agreeParamsList us nus as)
 
 -- | The types at a position of two agreeing lists agree, also out of range.
 agreeNth :: foreach (p :: Nat) -> AgreeArgs ts1 ts2 -> Agree (nthTy ts1 p) (nthTy ts2 p)
@@ -369,23 +409,6 @@ type JoinCon :: Nat -> List Ty -> Ty -> Type
 data JoinCon d ts1 t2 where
     JoinCon :: AgreeArgs ts1 ts2 -> JoinCon d ts1 (TCon d ts2)
 
-{- | Consistency for function types: a closed coercion from a function type
-relates equal types. See Note [Agreement of closed coercions].
--}
-closedFun :: foreach (sig :: Sig) (co :: Co) -> CoHas sig [] co t1 t2 -> Rigid t1 -> t2 :~: t1
-closedFun sig co c rg = case closedAgree sig co c of
-    AgRigid _ -> Refl
-    AgCon _ -> case rg of {}
-    AgPro _ -> case rg of {}
-    AgIdx f _ -> rigidIdx rg f
-
--- | A function type is not an index form.
-rigidIdx :: Rigid t -> IdxForm t -> a
-rigidIdx RigArr f = case f of {}
-rigidIdx RigAll f = case f of {}
-rigidIdx RigPi f = case f of {}
-rigidIdx RigCoArr f = case f of {}
-
 {- | Consistency for datatype types: a closed coercion from a datatype type
 relates it to the same datatype.
 -}
@@ -393,4 +416,3 @@ closedCon :: foreach (sig :: Sig) (co :: Co) -> CoHas sig [] co (TCon d ts1) t2 
 closedCon sig co c = case closedAgree sig co c of
     AgCon as -> JoinCon as
     AgIdx f _ -> case f of {}
-    AgRigid r -> case r of {}

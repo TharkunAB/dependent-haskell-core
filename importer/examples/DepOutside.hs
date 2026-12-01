@@ -33,11 +33,15 @@ data TB (a :: Type) where
 useTB :: TB Bool -> Bool
 useTB MkTB = True
 
-data FunBox = MkFunBox (Nat -> Nat)
+plus :: Nat -> Nat -> Nat
+plus Z y = y
+plus (S x) y = S (plus x y)
 
--- | Outside the subset: higher-order constructor field (violates 'FoField').
-useFunBox :: FunBox -> Nat
-useFunBox (MkFunBox f) = f Z
+data TmBox (n :: Nat) = MkTmBox (Tag (plus n Z))
+
+-- | Outside the subset: expression ('TTm') in constructor field type (violates 'NoTmTy').
+useTmBox :: forall (n :: Nat). TmBox n -> Bool
+useTmBox (MkTmBox (MkTag b)) = b
 
 data BadRet where
     MkBadRet :: foreach (m :: M) -> BadRet

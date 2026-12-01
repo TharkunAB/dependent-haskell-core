@@ -698,17 +698,6 @@ lookupBumpAt (Succ p) req (_ : rs) (SNCons sn) (CLCons cl) (EThere l) (RLECons _
     case lookupBumpAt p req rs sn cl l le of
         ExRoleGe l' g -> ExRoleGe (There l') g
 
--- | A first-order type contains no 'TTm'.
-foNoTm :: FoField t -> NoTmTy t
-foNoTm (FoVar _) = NoTmVar
-foNoTm (FoCon fs) = NoTmCon (fosNoTm fs)
-foNoTm (FoPro fs) = NoTmPro (fosNoTm fs)
-
--- | 'foNoTm' on a list.
-fosNoTm :: FoFields ts -> NoTmTys ts
-fosNoTm FoNil = NoTmNil
-fosNoTm (FoCons f fs) = NoTmCons (foNoTm f) (fosNoTm fs)
-
 -- | Soundness of 'bumpTy' at a fixed point.
 bumpTyOk ::
     foreach (rt :: RoleTable) (d :: Nat) (t :: Ty) (req :: Role) (rs :: List Role) ->
@@ -825,22 +814,22 @@ bumpSlotsOk ::
 bumpSlotsOk _ [] _ _ _ _ WfSlotsNil _ = RSNil
 bumpSlotsOk rt (SEx _ : slots) rs sh sn cl (WfSlotsEx _ rest) le =
     RSEx (bumpSlotsOk rt slots rs sh (snSnoc sn) (ctxLenSnoc cl) rest le)
-bumpSlotsOk rt (SEq (MkEqn l r) : slots) rs sh sn cl (WfSlotsEq hl hr fol for rest) le =
+bumpSlotsOk rt (SEq (MkEqn l r) : slots) rs sh sn cl (WfSlotsEq hl hr nl nr rest) le =
     let rs1 = bumpTy rt Zero l RNom rs
         rs2 = bumpTy rt Zero r RNom rs1
         le2 = rolesLeTrans (bumpSlotsMono rt slots rs2) le
         le1 = rolesLeTrans (bumpTyMono rt Zero r RNom rs1) le2
      in RSEq
-            (bumpTyOk rt Zero l RNom rs sh sn cl hl (foNoTm fol) le1)
-            (bumpTyOk rt Zero r RNom rs1 sh sn cl hr (foNoTm for) le2)
+            (bumpTyOk rt Zero l RNom rs sh sn cl hl nl le1)
+            (bumpTyOk rt Zero r RNom rs1 sh sn cl hr nr le2)
             (bumpSlotsOk rt slots rs2 sh sn cl rest le)
-bumpSlotsOk rt (SField f : slots) rs sh sn cl (WfSlotsField hf fof rest) le =
+bumpSlotsOk rt (SField f : slots) rs sh sn cl (WfSlotsField hf nf rest) le =
     let rs1 = bumpTy rt Zero f RRep rs
         le1 = rolesLeTrans (bumpSlotsMono rt slots rs1) le
      in RSField
-            (bumpTyOk rt Zero f RRep rs sh sn cl hf (foNoTm fof) le1)
+            (bumpTyOk rt Zero f RRep rs sh sn cl hf nf le1)
             (bumpSlotsOk rt slots rs1 sh sn cl rest le)
-bumpSlotsOk rt (SRField _ : slots) rs sh sn cl (WfSlotsFieldR _ _ _ rest) le =
+bumpSlotsOk rt (SRField _ : slots) rs sh sn cl (WfSlotsFieldR _ _ rest) le =
     RSFieldR (bumpSlotsOk rt slots rs sh (snSnoc sn) (ctxLenSnoc cl) rest le)
 
 -- | Soundness of 'bumpCons' at a fixed point.

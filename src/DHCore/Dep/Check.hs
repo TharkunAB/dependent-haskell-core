@@ -700,10 +700,10 @@ stepOf _ (ECoApp (ECastR (ECoLam t1 t2 b) rco) co) =
 stepOf sig (ECoApp f co) = case stepOf sig f of
     Just (Stepped f' st) -> Just (Stepped (ECoApp f' co) (SCoAppL st))
     Nothing -> Nothing
-stepOf _ (ECast (ELam a b) _) = Just (Stepped (ELam a b) (SCastLam LVLam))
-stepOf _ (ECast (ELamR a b) _) = Just (Stepped (ELamR a b) (SCastLam LVLamR))
-stepOf _ (ECast (ETLam k b) _) = Just (Stepped (ETLam k b) (SCastLam LVTLam))
-stepOf _ (ECast (ECoLam t1 t2 b) _) = Just (Stepped (ECoLam t1 t2 b) (SCastLam LVCoLam))
+stepOf _ (ECast (ELam a b) co) = Just (Stepped (ECastR (ELam a b) (RCoSub co)) (SCastLam LVLam))
+stepOf _ (ECast (ELamR a b) co) = Just (Stepped (ECastR (ELamR a b) (RCoSub co)) (SCastLam LVLamR))
+stepOf _ (ECast (ETLam k b) co) = Just (Stepped (ECastR (ETLam k b) (RCoSub co)) (SCastLam LVTLam))
+stepOf _ (ECast (ECoLam t1 t2 b) co) = Just (Stepped (ECastR (ECoLam t1 t2 b) (RCoSub co)) (SCastLam LVCoLam))
 stepOf sig (ECast (ECastR v rco) co) = case castRValOf sig v rco of
     Just crv -> Just (Stepped (ECastR v (RCoTrans rco (RCoSub co))) (SCastNomR crv))
     Nothing -> case stepOf sig (ECastR v rco) of
@@ -912,14 +912,14 @@ fieldSynth sig fls cr j k xs kos es co g (TCon d1 ts1) (TCon d2 ts2) dco = case 
             MkDecl _ cs -> case lookupAt cs j of
                 Just (Found con lc) -> case con of
                     MkCon slots -> case lookupAt (conSlots con) k of
-                        Just (Found f lf) -> case foFieldDec f of
-                            Just fo -> case checkSlots sig fls cr g slots xs kos es ts1 of
+                        Just (Found f lf) -> case noTmDec f of
+                            Just nt -> case checkSlots sig fls cr g slots xs kos es ts1 of
                                 Just ok ->
                                     Just
                                         ( CoSynth
                                             (substParams (appendTys ts1 (envTys slots xs es)) f)
                                             (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
-                                            (CField dco ld lc lf fo ok)
+                                            (CField dco ld lc lf nt ok)
                                         )
                                 Nothing -> Nothing
                             Nothing -> Nothing
@@ -944,8 +944,8 @@ fieldRSynth sig fls cr j k xs kos es rco g (TCon d1 ts1) (TCon d2 ts2) drco = ca
             MkDecl _ cs -> case lookupAt cs j of
                 Just (Found con lc) -> case con of
                     MkCon slots -> case findEqSlot slots k of
-                        Just (FoundEqSlot f eqs) -> case foFieldDec f of
-                            Just fo -> case checkSlots sig fls cr g slots xs kos es ts1 of
+                        Just (FoundEqSlot f eqs) -> case noTmDec f of
+                            Just nt -> case checkSlots sig fls cr g slots xs kos es ts1 of
                                 Just ok ->
                                     case idxKind sig fls cr g (substParams (appendTys ts1 (envTys slots xs es)) f) of
                                         Just (IdxKind _ k1) ->
@@ -955,7 +955,7 @@ fieldRSynth sig fls cr j k xs kos es rco g (TCon d1 ts1) (TCon d2 ts2) drco = ca
                                                         ( CoSynth
                                                             (substParams (appendTys ts1 (envTys slots xs es)) f)
                                                             (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
-                                                            (CFieldR drco ld lc eqs fo ok k1 k2)
+                                                            (CFieldR drco ld lc eqs nt ok k1 k2)
                                                         )
                                                 Nothing -> Nothing
                                         Nothing -> Nothing
@@ -1008,30 +1008,6 @@ coArgsSynth _ _ _ _ [] = Just (CoArgsSynth [] [] CoArgsNil)
 coArgsSynth sig fls cr g (co : kos) = case coSynth sig fls cr g co of
     Just (CoSynth t1 t2 k) -> case coArgsSynth sig fls cr g kos of
         Just (CoArgsSynth ts1 ts2 ks) -> Just (CoArgsSynth (t1 : ts1) (t2 : ts2) (CoArgsCons k ks))
-        Nothing -> Nothing
-    Nothing -> Nothing
-
--- | Decide that a field type is first order.
-foFieldDec :: foreach (f :: Ty) -> Maybe (FoField f)
-foFieldDec (TVar p) = Just (FoVar (IsNat p))
-foFieldDec (TCon _ us) = case foFieldsDec us of
-    Just fos -> Just (FoCon fos)
-    Nothing -> Nothing
-foFieldDec (TPro _ _ us) = case foFieldsDec us of
-    Just fos -> Just (FoPro fos)
-    Nothing -> Nothing
-foFieldDec (TArr _ _) = Nothing
-foFieldDec (TAll _ _) = Nothing
-foFieldDec (TPi _ _) = Nothing
-foFieldDec (TCoArr _ _ _) = Nothing
-foFieldDec (TTm _) = Nothing
-
--- | 'foFieldDec' on each type of a list.
-foFieldsDec :: foreach (us :: List Ty) -> Maybe (FoFields us)
-foFieldsDec [] = Just FoNil
-foFieldsDec (u : us) = case foFieldDec u of
-    Just fo -> case foFieldsDec us of
-        Just fos -> Just (FoCons fo fos)
         Nothing -> Nothing
     Nothing -> Nothing
 
@@ -1289,26 +1265,26 @@ wfSlots sig fls ps (SEx k : slots) = case wfKind fls k of
     Nothing -> Nothing
 wfSlots sig fls ps (SEq (MkEqn l rt) : slots) = case idxKind sig fls NoRoles ps l of
     Just (IdxKind d kl) -> case checkKind sig fls NoRoles ps rt (KIdx d) of
-        Just kr -> case foFieldDec l of
-            Just fol -> case foFieldDec rt of
-                Just for -> case wfSlots sig fls ps slots of
-                    Just ws -> Just (WfSlotsEq kl kr fol for ws)
+        Just kr -> case noTmDec l of
+            Just nl -> case noTmDec rt of
+                Just nr -> case wfSlots sig fls ps slots of
+                    Just ws -> Just (WfSlotsEq kl kr nl nr ws)
                     Nothing -> Nothing
                 Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 wfSlots sig fls ps (SField f : slots) = case checkKind sig fls NoRoles ps f KType of
-    Just k -> case foFieldDec f of
-        Just fo -> case wfSlots sig fls ps slots of
-            Just ws -> Just (WfSlotsField k fo ws)
+    Just k -> case noTmDec f of
+        Just nf -> case wfSlots sig fls ps slots of
+            Just ws -> Just (WfSlotsField k nf ws)
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 wfSlots sig fls ps (SRField (TCon d []) : slots) = case idxDecl fls d of
     Just idx -> case checkKind sig fls NoRoles ps (TCon d []) KType of
         Just k -> case wfSlots sig fls (snocEntry ps (ERet (TCon d []))) slots of
-            Just ws -> Just (WfSlotsFieldR idx k (FoCon FoNil) ws)
+            Just ws -> Just (WfSlotsFieldR idx k ws)
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
@@ -1599,14 +1575,14 @@ rcoFieldSynth sig fls cr j k xs kos es rco g (TCon d1 ts1) (TCon d2 ts2) drco = 
             MkDecl _ cs -> case lookupAt cs j of
                 Just (Found con lc) -> case con of
                     MkCon slots -> case lookupAt (conSlots con) k of
-                        Just (Found f lf) -> case foFieldDec f of
-                            Just fo -> case checkSlots sig fls cr g slots xs kos es ts1 of
+                        Just (Found f lf) -> case noTmDec f of
+                            Just nt -> case checkSlots sig fls cr g slots xs kos es ts1 of
                                 Just ok ->
                                     Just
                                         ( RCoSynth
                                             (substParams (appendTys ts1 (envTys slots xs es)) f)
                                             (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
-                                            (RCField drco ld lc lf fo ok)
+                                            (RCField drco ld lc lf nt ok)
                                         )
                                 Nothing -> Nothing
                             Nothing -> Nothing

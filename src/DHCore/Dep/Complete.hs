@@ -30,7 +30,7 @@ module DHCore.Dep.Complete (
     rClosedPiNotCoArr (..),
 ) where
 
-import DHCore.Dep.Agree (IdxForm (..), IdxForms (..), Rigid (..), callIdxL, callIdxR, envTysFromAppend, idxAt, kindIdx, reflectIdx)
+import DHCore.Dep.Agree (IdxForm (..), IdxForms (..), callIdxL, callIdxR, envTysFromAppend, idxAt, idxShift, kindIdx, reflectIdx)
 import DHCore.Dep.Context (
     AllParts (..),
     ArrParts (..),
@@ -70,7 +70,7 @@ import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..))
 import DHCore.Dep.Erase
 import DHCore.Dep.Par
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), NotPhant (..), RolesLe (..), inferLeastRoles, notPhantGe, roleTableLeLookup, rolesOfLookup)
-import DHCore.Dep.Sig (Decl (..), FoField (..), FoFields (..), Role (..), RoleTable, envTys (..), envTysFrom (..), rolesOf (..), slotOrder (..), slotsTys (..), snocRole (..))
+import DHCore.Dep.Sig (Decl (..), NoTmTy (..), NoTmTys (..), Role (..), RoleTable, envTys (..), envTysFrom (..), rolesOf (..), slotOrder (..), slotsTys (..), snocRole (..))
 import DHCore.Dep.StepLemmas (shiftAppendTys)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -89,8 +89,9 @@ decompose a newtype application. Nominal coercions ('CoHas') still admit
 parameters and newtypes) and 'CField' at every algebraic datatype.
 
 'NomJoin' combines the head structure of 'DHCore.Dep.Agree.Agree' with 'Join'
-on index forms ('NJIdx'): rigid types stay identical, 'TCon' and 'TPro'
-relate pointwise on all arguments ('NJCon', 'NJPro'), and index forms carry a
+on index forms ('NJIdx'): function types relate structurally under their
+binders ('NJArr', 'NJAll', 'NJPi', 'NJCoArr'), 'TCon' and 'TPro' relate
+pointwise on all arguments ('NJCon', 'NJPro'), and index forms carry a
 'Join' proof of their erasures. Converting 'NomJoin' to 'Join' ('njToJoin')
 feeds 'RCSub' into 'completeR', while 'CNthCon' and 'CField' project directly
 out of 'NJCon'.
@@ -99,7 +100,14 @@ out of 'NJCon'.
 -- | Structural agreement with 'Join' on index forms. See Note [Nominal joinability].
 type NomJoin :: NewDefs -> RoleTable -> Ty -> Ty -> Type
 data NomJoin defs rt t1 t2 where
-    NJRigid :: Rigid t -> NomJoin defs rt t t
+    NJArr :: NomJoin defs rt a1 a2 -> NomJoin defs rt b1 b2 -> NomJoin defs rt (TArr a1 b1) (TArr a2 b2)
+    NJAll :: NomJoin defs rt b1 b2 -> NomJoin defs rt (TAll k b1) (TAll k b2)
+    NJPi :: NomJoin defs rt a1 a2 -> NomJoin defs rt b1 b2 -> NomJoin defs rt (TPi a1 b1) (TPi a2 b2)
+    NJCoArr ::
+        NomJoin defs rt t1 u1 ->
+        NomJoin defs rt t2 u2 ->
+        NomJoin defs rt b1 b2 ->
+        NomJoin defs rt (TCoArr t1 t2 b1) (TCoArr u1 u2 b2)
     NJCon :: NomJoinArgs defs rt ts1 ts2 -> NomJoin defs rt (TCon d ts1) (TCon d ts2)
     NJPro :: NomJoinArgs defs rt ts1 ts2 -> NomJoin defs rt (TPro d i ts1) (TPro d i ts2)
     NJIdx ::
@@ -117,10 +125,10 @@ data NomJoinArgs defs rt ts1 ts2 where
 -- | Reflexivity of 'NomJoin'.
 njRefl :: foreach (t :: Ty) -> NomJoin defs rt t t
 njRefl (TVar _) = NJIdx IxVar IxVar joinRefl
-njRefl (TArr _ _) = NJRigid RigArr
-njRefl (TAll _ _) = NJRigid RigAll
-njRefl (TPi _ _) = NJRigid RigPi
-njRefl (TCoArr _ _ _) = NJRigid RigCoArr
+njRefl (TArr a b) = NJArr (njRefl a) (njRefl b)
+njRefl (TAll _ b) = NJAll (njRefl b)
+njRefl (TPi a b) = NJPi (njRefl a) (njRefl b)
+njRefl (TCoArr t1 t2 b) = NJCoArr (njRefl t1) (njRefl t2) (njRefl b)
 njRefl (TCon _ ts) = NJCon (njArgsRefl ts)
 njRefl (TPro _ _ ts) = NJPro (njArgsRefl ts)
 njRefl (TTm _) = NJIdx IxTm IxTm joinRefl
@@ -132,7 +140,10 @@ njArgsRefl (t : ts) = NJACons (njRefl t) (njArgsRefl ts)
 
 -- | Symmetry of 'NomJoin'.
 njSym :: NomJoin defs rt t1 t2 -> NomJoin defs rt t2 t1
-njSym (NJRigid r) = NJRigid r
+njSym (NJArr a b) = NJArr (njSym a) (njSym b)
+njSym (NJAll b) = NJAll (njSym b)
+njSym (NJPi a b) = NJPi (njSym a) (njSym b)
+njSym (NJCoArr u v b) = NJCoArr (njSym u) (njSym v) (njSym b)
 njSym (NJCon as) = NJCon (njArgsSym as)
 njSym (NJPro as) = NJPro (njArgsSym as)
 njSym (NJIdx f1 f2 j) = NJIdx f2 f1 (joinSym j)
@@ -144,7 +155,10 @@ njArgsSym (NJACons a as) = NJACons (njSym a) (njArgsSym as)
 
 -- | A type related by 'NomJoin' to an index form is an index form.
 njIdxFrom :: NomJoin defs rt t1 t2 -> IdxForm t2 -> IdxForm t1
-njIdxFrom (NJRigid _) f = f
+njIdxFrom (NJArr _ _) f = case f of {}
+njIdxFrom (NJAll _) f = case f of {}
+njIdxFrom (NJPi _ _) f = case f of {}
+njIdxFrom (NJCoArr _ _ _) f = case f of {}
 njIdxFrom (NJCon _) f = case f of {}
 njIdxFrom (NJPro as) (IxPro fs) = IxPro (njIdxFroms as fs)
 njIdxFrom (NJIdx f1 _ _) _ = f1
@@ -160,7 +174,49 @@ njToJoin ::
     NomJoin defs rt t1 t2 ->
     Join defs (eraseTy rt t1) (eraseTy rt t2)
 njToJoin defs rt t1 t2 nj = case nj of
-    NJRigid _ -> joinRefl
+    NJArr ja jb -> case arrParts (IsTy t1) of
+        ArrParts a1 b1 -> case arrParts (IsTy t2) of
+            ArrParts a2 b2 ->
+                joinNode
+                    defs
+                    (Succ Zero)
+                    Zero
+                    [eraseTy rt a1, eraseTy rt b1]
+                    [eraseTy rt a2, eraseTy rt b2]
+                    (JACons (njToJoin defs rt a1 a2 ja) (JACons (njToJoin defs rt b1 b2 jb) JANil))
+    NJAll jb -> case allParts (IsTy t1) of
+        AllParts k b1 -> case allBody (IsTy t2) of
+            IsTy b2 ->
+                joinNode
+                    defs
+                    (Succ (Succ Zero))
+                    (kindTag k)
+                    [UBind (eraseTy rt b1)]
+                    [UBind (eraseTy rt b2)]
+                    (JACons (joinBind (njToJoin defs rt b1 b2 jb)) JANil)
+    NJPi ja jb -> case piParts (IsTy t1) of
+        PiParts a1 b1 -> case piParts (IsTy t2) of
+            PiParts a2 b2 ->
+                joinNode
+                    defs
+                    (Succ (Succ (Succ Zero)))
+                    Zero
+                    [eraseTy rt a1, UBind (eraseTy rt b1)]
+                    [eraseTy rt a2, UBind (eraseTy rt b2)]
+                    (JACons (njToJoin defs rt a1 a2 ja) (JACons (joinBind (njToJoin defs rt b1 b2 jb)) JANil))
+    NJCoArr j1 j2 jb -> case coArrParts (IsTy t1) of
+        CoArrParts u1 v1 b1 -> case coArrParts (IsTy t2) of
+            CoArrParts u2 v2 b2 ->
+                joinNode
+                    defs
+                    (Succ (Succ (Succ (Succ Zero))))
+                    Zero
+                    [eraseTy rt u1, eraseTy rt v1, UBind (eraseTy rt b1)]
+                    [eraseTy rt u2, eraseTy rt v2, UBind (eraseTy rt b2)]
+                    ( JACons
+                        (njToJoin defs rt u1 u2 j1)
+                        (JACons (njToJoin defs rt v1 v2 j2) (JACons (joinBind (njToJoin defs rt b1 b2 jb)) JANil))
+                    )
     NJCon as -> case conParts (IsTy t1) of
         ConParts d ts1 -> case conArgs (IsTy t2) of
             IsTys ts2 ->
@@ -208,14 +264,37 @@ njTrans ::
     NomJoin defs rt t2 t3 ->
     NomJoin defs rt t1 t3
 njTrans defs rt t1 t2 t3 nj1 nj2 = case nj1 of
-    NJRigid _ -> nj2
+    NJArr a1 b1 -> case nj2 of
+        NJArr a2 b2 -> case t1 of
+            TArr x1 y1 -> case t2 of
+                TArr x2 y2 -> case t3 of
+                    TArr x3 y3 -> NJArr (njTrans defs rt x1 x2 x3 a1 a2) (njTrans defs rt y1 y2 y3 b1 b2)
+        NJIdx f _ _ -> case f of {}
+    NJAll b1 -> case nj2 of
+        NJAll b2 -> case t1 of
+            TAll _ y1 -> case t2 of
+                TAll _ y2 -> case t3 of
+                    TAll _ y3 -> NJAll (njTrans defs rt y1 y2 y3 b1 b2)
+        NJIdx f _ _ -> case f of {}
+    NJPi a1 b1 -> case nj2 of
+        NJPi a2 b2 -> case t1 of
+            TPi x1 y1 -> case t2 of
+                TPi x2 y2 -> case t3 of
+                    TPi x3 y3 -> NJPi (njTrans defs rt x1 x2 x3 a1 a2) (njTrans defs rt y1 y2 y3 b1 b2)
+        NJIdx f _ _ -> case f of {}
+    NJCoArr u1 v1 b1 -> case nj2 of
+        NJCoArr u2 v2 b2 -> case t1 of
+            TCoArr l1 r1 y1 -> case t2 of
+                TCoArr l2 r2 y2 -> case t3 of
+                    TCoArr l3 r3 y3 ->
+                        NJCoArr (njTrans defs rt l1 l2 l3 u1 u2) (njTrans defs rt r1 r2 r3 v1 v2) (njTrans defs rt y1 y2 y3 b1 b2)
+        NJIdx f _ _ -> case f of {}
     NJCon as -> case nj2 of
         NJCon bs -> case conArgs (IsTy t1) of
             IsTys ts1 -> case conArgs (IsTy t2) of
                 IsTys ts2 -> case conArgs (IsTy t3) of
                     IsTys ts3 -> NJCon (njArgsTrans defs rt ts1 ts2 ts3 as bs)
         NJIdx f _ _ -> case f of {}
-        NJRigid r -> case r of {}
     NJPro as -> case nj2 of
         NJPro bs -> case proArgs (IsTy t1) of
             IsTys ts1 -> case proArgs (IsTy t2) of
@@ -223,9 +302,11 @@ njTrans defs rt t1 t2 t3 nj1 nj2 = case nj1 of
                     IsTys ts3 -> NJPro (njArgsTrans defs rt ts1 ts2 ts3 as bs)
         NJIdx f2 f3 j2 ->
             NJIdx (njIdxFrom (NJPro as) f2) f3 (joinTrans defs (eraseTy rt t2) (njToJoin defs rt t1 t2 (NJPro as)) j2)
-        NJRigid r -> case r of {}
     NJIdx f1 f2 j1 -> case nj2 of
-        NJRigid _ -> nj1
+        NJArr _ _ -> case f2 of {}
+        NJAll _ -> case f2 of {}
+        NJPi _ _ -> case f2 of {}
+        NJCoArr _ _ _ -> case f2 of {}
         NJPro bs ->
             NJIdx f1 (njIdxFrom (njSym (NJPro bs)) f2) (joinTrans defs (eraseTy rt t2) j1 (njToJoin defs rt t2 t3 (NJPro bs)))
         NJIdx _ f3 j2 ->
@@ -285,29 +366,101 @@ njCastReflect rt e c de = case eraseReflect rt e of
     Refl -> case eraseReflect rt (ECast e c) of
         Refl -> NJIdx (reflectIdx e de) IxTm joinRefl
 
--- | A first-order field type at 'NomJoinArgs' environments gives 'NomJoin'.
+-- | Shifting preserves 'NomJoin'.
+njShift ::
+    foreach (defs :: NewDefs) (rt :: RoleTable) (c :: Nat) (t1 :: Ty) (t2 :: Ty) ->
+    NomJoin defs rt t1 t2 ->
+    NomJoin defs rt (shiftTy c t1) (shiftTy c t2)
+njShift defs rt c t1 t2 nj = case nj of
+    NJArr a b -> case t1 of
+        TArr a1 b1 -> case t2 of
+            TArr a2 b2 -> NJArr (njShift defs rt c a1 a2 a) (njShift defs rt c b1 b2 b)
+    NJAll b -> case t1 of
+        TAll _ b1 -> case t2 of
+            TAll _ b2 -> NJAll (njShift defs rt (Succ c) b1 b2 b)
+    NJPi a b -> case t1 of
+        TPi a1 b1 -> case t2 of
+            TPi a2 b2 -> NJPi (njShift defs rt c a1 a2 a) (njShift defs rt (Succ c) b1 b2 b)
+    NJCoArr u v b -> case t1 of
+        TCoArr u1 v1 b1 -> case t2 of
+            TCoArr u2 v2 b2 ->
+                NJCoArr (njShift defs rt c u1 u2 u) (njShift defs rt c v1 v2 v) (njShift defs rt (Succ c) b1 b2 b)
+    NJCon as -> case t1 of
+        TCon _ ts1 -> case t2 of
+            TCon _ ts2 -> NJCon (njArgsShift defs rt c ts1 ts2 as)
+    NJPro as -> case t1 of
+        TPro _ _ ts1 -> case t2 of
+            TPro _ _ ts2 -> NJPro (njArgsShift defs rt c ts1 ts2 as)
+    NJIdx f1 f2 j -> case eraseShiftTy rt c t1 of
+        Refl -> case eraseShiftTy rt c t2 of
+            Refl -> NJIdx (idxShift c f1) (idxShift c f2) (joinShift defs c (eraseTy rt t1) (eraseTy rt t2) j)
+
+-- | 'njShift' on lists.
+njArgsShift ::
+    foreach (defs :: NewDefs) (rt :: RoleTable) (c :: Nat) (ts1 :: List Ty) (ts2 :: List Ty) ->
+    NomJoinArgs defs rt ts1 ts2 ->
+    NomJoinArgs defs rt (shiftTys c ts1) (shiftTys c ts2)
+njArgsShift _ _ _ [] [] NJANil = NJANil
+njArgsShift defs rt c (t1 : ts1) (t2 : ts2) (NJACons a as) =
+    NJACons (njShift defs rt c t1 t2 a) (njArgsShift defs rt c ts1 ts2 as)
+
+-- | A 'TTm'-free slot type at 'NomJoinArgs' environments gives 'NomJoin'.
 njParams ::
-    foreach (f :: Ty) ->
-    FoField f ->
+    foreach (defs :: NewDefs) (rt :: RoleTable) (env1 :: List Ty) (env2 :: List Ty) (f :: Ty) ->
+    NoTmTy f ->
     NomJoinArgs defs rt env1 env2 ->
     NomJoin defs rt (substParams env1 f) (substParams env2 f)
-njParams (TVar p) (FoVar _) as = njNth as p
-njParams (TCon _ us) (FoCon fos) as = NJCon (njParamsList us fos as)
-njParams (TPro _ _ us) (FoPro fos) as = NJPro (njParamsList us fos as)
-njParams (TArr _ _) fo _ = case fo of {}
-njParams (TAll _ _) fo _ = case fo of {}
-njParams (TPi _ _) fo _ = case fo of {}
-njParams (TCoArr _ _ _) fo _ = case fo of {}
-njParams (TTm _) fo _ = case fo of {}
+njParams _ _ _ _ (TVar p) NoTmVar as = njNth as p
+njParams defs rt env1 env2 (TArr a b) (NoTmArr na nb) as =
+    NJArr (njParams defs rt env1 env2 a na as) (njParams defs rt env1 env2 b nb as)
+njParams defs rt env1 env2 (TAll _ b) (NoTmAll nb) as =
+    NJAll
+        ( njParams
+            defs
+            rt
+            (TVar Zero : shiftTys Zero env1)
+            (TVar Zero : shiftTys Zero env2)
+            b
+            nb
+            (NJACons (njRefl (TVar Zero)) (njArgsShift defs rt Zero env1 env2 as))
+        )
+njParams defs rt env1 env2 (TPi a b) (NoTmPi na nb) as =
+    NJPi
+        (njParams defs rt env1 env2 a na as)
+        ( njParams
+            defs
+            rt
+            (TVar Zero : shiftTys Zero env1)
+            (TVar Zero : shiftTys Zero env2)
+            b
+            nb
+            (NJACons (njRefl (TVar Zero)) (njArgsShift defs rt Zero env1 env2 as))
+        )
+njParams defs rt env1 env2 (TCoArr t1 t2 b) (NoTmCoArr n1 n2 nb) as =
+    NJCoArr
+        (njParams defs rt env1 env2 t1 n1 as)
+        (njParams defs rt env1 env2 t2 n2 as)
+        ( njParams
+            defs
+            rt
+            (TVar Zero : shiftTys Zero env1)
+            (TVar Zero : shiftTys Zero env2)
+            b
+            nb
+            (NJACons (njRefl (TVar Zero)) (njArgsShift defs rt Zero env1 env2 as))
+        )
+njParams defs rt env1 env2 (TCon _ us) (NoTmCon nus) as = NJCon (njParamsList defs rt env1 env2 us nus as)
+njParams defs rt env1 env2 (TPro _ _ us) (NoTmPro nus) as = NJPro (njParamsList defs rt env1 env2 us nus as)
 
 -- | 'njParams' on a list.
 njParamsList ::
-    foreach (us :: List Ty) ->
-    FoFields us ->
+    foreach (defs :: NewDefs) (rt :: RoleTable) (env1 :: List Ty) (env2 :: List Ty) (us :: List Ty) ->
+    NoTmTys us ->
     NomJoinArgs defs rt env1 env2 ->
     NomJoinArgs defs rt (substParamsList env1 us) (substParamsList env2 us)
-njParamsList [] FoNil _ = NJANil
-njParamsList (u : us) (FoCons fo fos) as = NJACons (njParams u fo as) (njParamsList us fos as)
+njParamsList _ _ _ _ [] NoTmNil _ = NJANil
+njParamsList defs rt env1 env2 (u : us) (NoTmCons nu nus) as =
+    NJACons (njParams defs rt env1 env2 u nu as) (njParamsList defs rt env1 env2 us nus as)
 
 -- | The telescope environments before and after a push satisfy 'NomJoinArgs'.
 njEnvTys ::
@@ -348,7 +501,6 @@ completeN sig rt _ (CoStep e e') _ _ (CStep st de') = case eraseReflect rt e' of
 completeN sig rt g (CoNth _ co) lr nc (CNthCon c l1 l2) = case completeN sig rt g co lr nc c of
     NJCon as -> njAt as l1 l2
     NJIdx f _ _ -> case f of {}
-    NJRigid r -> case r of {}
 completeN sig rt g (CoNth k co) lr nc (CNthPro c l1 l2) = case completeN sig rt g co lr nc c of
     NJPro as -> njAt as l1 l2
     NJIdx (IxPro fs1) (IxPro fs2) j -> case coEnds sig g co c of
@@ -358,11 +510,10 @@ completeN sig rt g (CoNth k co) lr nc (CNthPro c l1 l2) = case completeN sig rt 
                     ConJoin ja -> case lookupErase rt l1 of
                         Refl -> case lookupErase rt l2 of
                             Refl -> NJIdx (idxAt fs1 l1) (idxAt fs2 l2) (joinNth ja k)
-    NJRigid r -> case r of {}
 completeN _ _ _ (CoCall f []) _ _ (CCall CoArgsNil) = njRefl (reflect f)
 completeN sig rt g (CoCall f (co : kos)) lr nc (CCall (CoArgsCons c cs)) =
     callNomJoin sig rt g f co kos lr nc c cs
-completeN sig rt g (CoField j _ xs kos es co) lr nc (CField c ld lc lf fo ok) = case completeN sig rt g co lr nc c of
+completeN sig rt g (CoField j _ xs kos es co) lr nc (CField c ld lc lf nt ok) = case completeN sig rt g co lr nc c of
     NJCon as -> case coEnds sig g co c of
         IsTy2 u1 u2 -> case conArgs (IsTy u1) of
             IsTys ts1 -> case conArgs (IsTy u2) of
@@ -373,9 +524,16 @@ completeN sig rt g (CoField j _ xs kos es co) lr nc (CField c ld lc lf fo ok) = 
                                 Got con Refl -> case con of
                                     MkCon slots -> case envTysFromAppend ts1 slots xs es of
                                         Refl -> case envTysFromAppend ts2 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
-                                            Refl -> njParams f fo (njEnvTys rt j co xs Zero kos es slots xs kos es ok as)
+                                            Refl ->
+                                                njParams
+                                                    (newDefs sig rt)
+                                                    rt
+                                                    (envTysFrom ts1 slots xs es)
+                                                    (envTysFrom ts2 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))
+                                                    f
+                                                    nt
+                                                    (njEnvTys rt j co xs Zero kos es slots xs kos es ok as)
     NJIdx f _ _ -> case f of {}
-    NJRigid r -> case r of {}
 completeN sig rt g (CoFieldR j _ xs kos es rco) lr nc (CFieldR r ld lc eqs _ _ k1 k2) =
     NJIdx (kindIdx k1) (kindIdx k2) (completeFieldR sig rt g j xs kos es rco lr nc r ld lc (eqSlotLookup eqs))
 completeN sig rt g (CoCoArrL rco) lr nc (CCoArrL r k1 k2) = case rcoEnds sig g rco r of
@@ -1012,7 +1170,6 @@ proIndex sig ws co c = case inferLeastRoles sig ws of
                 IsTys ts1 -> case proArgs (IsTy u2) of
                     IsTys ts2 -> case conJoin (newDefs sig rt) (eraseTys rt ts1) (eraseTys rt ts2) j of
                         ConJoin _ -> Refl
-        NJRigid r -> case r of {}
 
 -- | A closed representational coercion between two 'TAll' types equates their kinds.
 rClosedAllKind ::

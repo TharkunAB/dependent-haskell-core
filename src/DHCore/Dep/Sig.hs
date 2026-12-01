@@ -3,9 +3,9 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Signatures of the second kernel: datatype declarations, list lookups,
-and first-order field types.
+and 'TTm'-free slot and representation types.
 
-See Note [First-order field types].
+See Note [Slot and representation types].
 -}
 module DHCore.Dep.Sig (
     Eqn (..),
@@ -25,8 +25,6 @@ module DHCore.Dep.Sig (
     Lookup (..),
     lookupUnique (..),
     Lt (..),
-    FoField (..),
-    FoFields (..),
     NoTmTy (..),
     NoTmTys (..),
     Role (..),
@@ -44,20 +42,18 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
-{- Note [First-order field types]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A field type or equation side of an algebraic datatype constructor is first
-order ('FoField'): a parameter, or a datatype or a promoted constructor
-applied to first-order types. A parameter then occurs only at a position
-that the congruence coercions 'CoCon' and 'CoPro' reach, so a coercion
-between two applications of a datatype lifts to its slot types ('CoField',
-'CoFieldR', 'RCoField'), and the consistency proof covers the lifting.
-Newtype representations allow higher-order types without 'TTm' ('NoTmTy').
-The kinding of each slot type or representation type in its parameter context
-scopes it.
+{- Note [Slot and representation types]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A constructor slot type (equation side or field type) or a newtype
+representation type contains no expression form ('NoTmTy', no 'TTm').
+Because 'substParams' drops 'TTm', 'NoTmTy' ensures that parameter
+instantiation preserves kinding, agreement, and joinability on every
+slot and representation type, including higher-order function fields
+('TArr', 'TAll', 'TPi', 'TCoArr'). The kinding of each slot type or
+representation type in its parameter context scopes it.
 
 A constructor is a telescope (Note [Constructor telescopes]). The sides of
-its equations and its fields are first-order types over the parameters, the
+its equations and its fields are 'TTm'-free types over the parameters, the
 existential slots and the retained fields before them.
 -}
 
@@ -204,25 +200,10 @@ lookupUnique :: Lookup xs i x -> Lookup xs i y -> x :~: y
 lookupUnique Here Here = Refl
 lookupUnique (There p) (There q) = lookupUnique p q
 
-{- | @FoField f@: @f@ is a first-order field type. See Note [First-order
-field types].
--}
-type FoField :: Ty -> Type
-data FoField f where
-    FoVar :: IsNat p -> FoField (TVar p)
-    FoCon :: FoFields us -> FoField (TCon d us)
-    FoPro :: FoFields us -> FoField (TPro d i us)
-
--- | 'FoField' on each type of a list.
-type FoFields :: List Ty -> Type
-data FoFields us where
-    FoNil :: FoFields []
-    FoCons :: FoField u -> FoFields us -> FoFields (u : us)
-
-{- | @NoTmTy t@: @t@ contains no expression form ('TTm'). A newtype
-representation type satisfies this predicate so that 'substParams'
-instantiates its parameters without dropping terms. See Note [Newtype
-declarations] in "DHCore.Dep.Typing".
+{- | @NoTmTy t@: @t@ contains no expression form ('TTm'). Constructor slot
+types and newtype representation types satisfy this predicate so that
+'substParams' instantiates parameters without dropping terms. See Note
+[Slot and representation types].
 -}
 type NoTmTy :: Ty -> Type
 data NoTmTy t where

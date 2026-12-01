@@ -47,8 +47,9 @@ A cast does not step to its body in general, because a coercion that
 contains 'CoStep' relates two different types. The nominal cast steps are:
 
   * 'SCastCong': the body steps;
-  * 'SCastLam': the body is a lambda value. A closed nominal coercion from
-    a function type relates equal types (consistency), so the cast can go;
+  * 'SCastLam': the body is a lambda value. The nominal cast downgrades to
+    a representational cast via 'RCoSub', which is a value ('CRVLam') and
+    reuses the four representational lambda-push rules on elimination;
   * 'SCastNomR': the body is a representational-cast value. The nominal
     cast collapses into the representational cast via 'RCoSub';
   * 'SPush': the body is a constructor. The cast moves into the fields
@@ -201,7 +202,7 @@ data Step sig e e' where
     STAppL :: Step sig e e' -> Step sig (ETApp e t) (ETApp e' t)
     SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
     SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
-    SCastLam :: LamValue v -> Step sig (ECast v co) v
+    SCastLam :: LamValue v -> Step sig (ECast v co) (ECastR v (RCoSub co))
     SCastNomR :: CastRValue sig v rco -> Step sig (ECast (ECastR v rco) co) (ECastR v (RCoTrans rco (RCoSub co)))
     SPush ::
         coRight sig co :~: Just (TCon d ts') ->

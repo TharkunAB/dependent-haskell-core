@@ -174,15 +174,40 @@ else
   echo "FAIL DepEq.hs: expected 16 bindings at -O0 and 17 at -O1/-O2 in the subset"
   exit 1
 fi
+depho=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHO.hs" 0 1 2) || {
+  echo "$depho"
+  exit 1
+}
+echo "$depho"
+if grep -q "^OK   applyFunBox " <<<"$depho" &&
+  grep -q "^OK   decBit " <<<"$depho" &&
+  grep -q "^OK   checkDecBitEq " <<<"$depho" &&
+  grep -q "^OK   checkDecBitNeq " <<<"$depho" &&
+  grep -q "^OK   isoRefl " <<<"$depho" &&
+  grep -q "^OK   isoSym " <<<"$depho" &&
+  grep -q "^OK   isoComp " <<<"$depho" &&
+  grep -q "^OK   usePolyBox " <<<"$depho" &&
+  grep -q "^OK   useDepFunBox " <<<"$depho" &&
+  grep -q "^OK   castHOBox " <<<"$depho" &&
+  grep -q "^OK   evalCastHOBox " <<<"$depho" &&
+  grep -q "^OK   coerceFunWrap " <<<"$depho" &&
+  grep -q "^OK   evalCoerceFunWrap " <<<"$depho" &&
+  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depho" &&
+  grep -q "^24 checked, 0 failed, 0 outside the subset" <<<"$depho"; then
+  echo "PASS DepHO.hs"
+else
+  echo "FAIL DepHO.hs: expected 19 bindings at -O0 and 24 at -O1/-O2 in the subset"
+  exit 1
+fi
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP notIndex" <<<"$depout" &&
   grep -q "^SKIP useTB" <<<"$depout" &&
-  grep -q "^SKIP useFunBox" <<<"$depout" &&
+  grep -q "^SKIP useTmBox" <<<"$depout" &&
   grep -q "^SKIP useBadRet" <<<"$depout" &&
   grep -q "^SKIP eqAtType" <<<"$depout" &&
   grep -q "^SKIP boxedEqAtType" <<<"$depout" &&
-  grep -q "^1 checked, 0 failed, 6 outside the subset" <<<"$depout"; then
+  grep -q "^2 checked, 0 failed, 6 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

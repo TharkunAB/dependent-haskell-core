@@ -16,8 +16,6 @@ module DHCore.Dep.Typing (
     Sig,
     Lookup (..),
     Lt (..),
-    FoField (..),
-    FoFields (..),
     NoTmTy (..),
     NoTmTys (..),
     Role (..),
@@ -340,7 +338,7 @@ data CoHas sig g co t1 t2 where
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
         Lookup (slotsTys slots) k f ->
-        FoField f ->
+        NoTmTy f ->
         SlotsOk sig g slots xs kos es ts1 ->
         CoHas
             sig
@@ -354,7 +352,7 @@ data CoHas sig g co t1 t2 where
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
         EqSlotAt slots k f ->
-        FoField f ->
+        NoTmTy f ->
         SlotsOk sig g slots xs kos es ts1 ->
         HasKind sig g (substParams (appendTys ts1 (envTys slots xs es)) f) (KIdx d1) ->
         HasKind sig g (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f) (KIdx d2) ->
@@ -558,7 +556,7 @@ data RCoHas sig g rco t1 t2 where
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
         Lookup (slotsTys slots) k f ->
-        FoField f ->
+        NoTmTy f ->
         SlotsOk sig g slots xs kos es ts1 ->
         RCoHas
             sig
@@ -767,9 +765,9 @@ data WfKinds sig ks where
 {- | @WfSlots sig ps slots@: each slot is well formed in @ps@. An 'SEx'
 slot adds its variable at the end of @ps@, so a slot type mentions only
 the parameters and the 'SEx' slots before it (Note [Constructor
-telescopes] in "DHCore.Dep.Sig"). The sides of an equation are
-first-order types of the same index kind, and a field type is a
-first-order type (Note [First-order field types] in "DHCore.Dep.Sig").
+telescopes] in "DHCore.Dep.Sig"). The sides of an equation and each field
+type are 'TTm'-free ('NoTmTy'; Note [Slot and representation types] in
+"DHCore.Dep.Sig").
 -}
 type WfSlots :: Sig -> List Entry -> List Slot -> Type
 data WfSlots sig ps slots where
@@ -781,19 +779,18 @@ data WfSlots sig ps slots where
     WfSlotsEq ::
         HasKind sig ps l (KIdx d) ->
         HasKind sig ps rt (KIdx d) ->
-        FoField l ->
-        FoField rt ->
+        NoTmTy l ->
+        NoTmTy rt ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SEq (MkEqn l rt) : slots)
     WfSlotsField ::
         HasKind sig ps f KType ->
-        FoField f ->
+        NoTmTy f ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SField f : slots)
     WfSlotsFieldR ::
         IdxDecl sig d ->
         HasKind sig ps (TCon d []) KType ->
-        FoField (TCon d []) ->
         WfSlots sig (snocEntry ps (ERet (TCon d []))) slots ->
         WfSlots sig ps (SRField (TCon d []) : slots)
 

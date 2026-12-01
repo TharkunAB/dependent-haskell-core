@@ -33,12 +33,11 @@ import DHCore.Dep.Fresh (
     FreshTys (..),
     Neq (..),
  )
-import DHCore.Dep.Sig (FieldsOf (..), FoField (..), FoFields (..), IsNat (..), NoTmTy (..), NoTmTys (..))
+import DHCore.Dep.Sig (FieldsOf (..), NoTmTy (..), NoTmTys (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..))
 import DHCore.Dep.Syntax (Expr)
 import DHCore.Dep.Typing
 import DHCore.Typing (Lt (..))
-import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | Whether the second kernel accepts a closed expression, forcing both derivations.
@@ -96,9 +95,9 @@ wfConSize (WfCon slots) = 1 + wfSlotsSize slots
 wfSlotsSize :: WfSlots sig ps slots -> Int
 wfSlotsSize WfSlotsNil = 1
 wfSlotsSize (WfSlotsEx wk rest) = 1 + wfKindSize wk + wfSlotsSize rest
-wfSlotsSize (WfSlotsEq kl kr fl fr rest) = 1 + kindSize kl + kindSize kr + foFieldSize fl + foFieldSize fr + wfSlotsSize rest
-wfSlotsSize (WfSlotsField kf fo rest) = 1 + kindSize kf + foFieldSize fo + wfSlotsSize rest
-wfSlotsSize (WfSlotsFieldR idx kf fo rest) = 1 + idxDeclSize idx + kindSize kf + foFieldSize fo + wfSlotsSize rest
+wfSlotsSize (WfSlotsEq kl kr fl fr rest) = 1 + kindSize kl + kindSize kr + noTmTySize fl + noTmTySize fr + wfSlotsSize rest
+wfSlotsSize (WfSlotsField kf fo rest) = 1 + kindSize kf + noTmTySize fo + wfSlotsSize rest
+wfSlotsSize (WfSlotsFieldR idx kf rest) = 1 + idxDeclSize idx + kindSize kf + wfSlotsSize rest
 
 -- | Force a kinding derivation.
 kindSize :: HasKind sig g t k -> Int
@@ -135,10 +134,10 @@ coSize (CStep st de) = 1 + stepSize st + derivSize de
 coSize (CNthCon d l1 l2) = 1 + coSize d + lookupSize l1 + lookupSize l2
 coSize (CNthPro d l1 l2) = 1 + coSize d + lookupSize l1 + lookupSize l2
 coSize (CField d ld lc lf fo ok) =
-    1 + coSize d + lookupSize ld + lookupSize lc + lookupSize lf + foFieldSize fo + slotsOkSize ok
+    1 + coSize d + lookupSize ld + lookupSize lc + lookupSize lf + noTmTySize fo + slotsOkSize ok
 coSize (CCall args) = 1 + coArgsSize args
 coSize (CFieldR dr ld lc eqAt fo ok k1 k2) =
-    1 + rcoSize dr + lookupSize ld + lookupSize lc + eqSlotAtSize eqAt + foFieldSize fo + slotsOkSize ok + kindSize k1 + kindSize k2
+    1 + rcoSize dr + lookupSize ld + lookupSize lc + eqSlotAtSize eqAt + noTmTySize fo + slotsOkSize ok + kindSize k1 + kindSize k2
 coSize (CCoArrL dr k1 k2) = 1 + rcoSize dr + kindSize k1 + kindSize k2
 coSize (CCoArrR dr k1 k2) = 1 + rcoSize dr + kindSize k1 + kindSize k2
 
@@ -164,7 +163,7 @@ rcoSize (RCPiDom d) = 1 + rcoSize d
 rcoSize (RCInstR d de) = 1 + rcoSize d + derivSize de
 rcoSize (RCCoInst d dco) = 1 + rcoSize d + coSize dco
 rcoSize (RCField dr ld lc lf fo ok) =
-    1 + rcoSize dr + lookupSize ld + lookupSize lc + lookupSize lf + foFieldSize fo + slotsOkSize ok
+    1 + rcoSize dr + lookupSize ld + lookupSize lc + lookupSize lf + noTmTySize fo + slotsOkSize ok
 
 rcoArgsSize :: RCoArgs sig g rargs rs ts1 ts2 -> Int
 rcoArgsSize RCoArgsNil = 1
@@ -300,22 +299,6 @@ apartSize (ApartPro n) = 1 + neqSize n
 fieldsOfSize :: FieldsOf slots fs -> Int
 fieldsOfSize FieldsOfNil = 1
 fieldsOfSize (FieldsOfCons rest) = 1 + fieldsOfSize rest
-
-foFieldSize :: FoField f -> Int
-foFieldSize (FoVar n) = 1 + isNatSize n
-foFieldSize (FoCon fs) = 1 + foFieldsSize fs
-foFieldSize (FoPro fs) = 1 + foFieldsSize fs
-
-foFieldsSize :: FoFields fs -> Int
-foFieldsSize FoNil = 1
-foFieldsSize (FoCons f rest) = 1 + foFieldSize f + foFieldsSize rest
-
-isNatSize :: IsNat n -> Int
-isNatSize (IsNat n) = natSize n
-
-natSize :: Nat -> Int
-natSize Zero = 1
-natSize (Succ n) = 1 + natSize n
 
 noTmTySize :: NoTmTy t -> Int
 noTmTySize NoTmVar = 1

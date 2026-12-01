@@ -459,13 +459,6 @@ trDeclAt tc kGhcArgs ks
                 cons <- forM (tyConDataCons tc) (trConAt kGhcArgs)
                 pure (MkDecl valKs cons)
 
--- | Whether a kernel type is a first-order field type ('DHCore.Dep.Sig.FoField').
-isFoField :: Ty -> Bool
-isFoField (TVar _) = True
-isFoField (TCon _ us) = all isFoField us
-isFoField (TPro _ _ us) = all isFoField us
-isFoField _ = False
-
 -- | Whether a kernel type contains a 'TTm' node.
 hasTmTy :: Ty -> Bool
 hasTmTy t = case t of
@@ -500,7 +493,7 @@ trSlotsAt kGhcArgs dc = do
             xks <- mapM (trKind . TySubst.substTy kSubst . tyVarKind) exs
             eqs <- mapM (trEqSpecAt dc kSubst env) eqSpec
             fs <- mapM (trTy env . TySubst.substTy kSubst . R.scaledThing) args
-            unless (all isFoField fs) $ failM ("higher-order or expression field type in constructor: " ++ pp dc)
+            when (any hasTmTy fs) $ failM ("expression in constructor field type: " ++ pp dc)
             pure (map SEx xks ++ map SEq eqs ++ map SField fs)
 
 -- | Whether a constructor has retained fields or telescope binders.
@@ -514,7 +507,7 @@ trEqSpecAt dc kSubst env eq = do
     when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
     l <- trTy env (TySubst.substTy kSubst (R.TyVarTy (eqSpecTyVar eq)))
     r <- trTy env (TySubst.substTy kSubst (eqSpecType eq))
-    unless (isFoField l && isFoField r) $ failM ("non-first-order equation in constructor: " ++ pp dc)
+    when (hasTmTy l || hasTmTy r) $ failM ("expression in constructor equation: " ++ pp dc)
     pure (MkEqn l r)
 
 {- | The slots of a retained constructor under kind substitution @kSubst@.
@@ -536,7 +529,7 @@ trTeleSlotsAt dc kSubst univVal exs eqSpec args = do
             (mb, a) : rest -> do
                 let ghcTy = TySubst.substTy kSubst (R.scaledThing a)
                 f <- trTy env1 ghcTy
-                unless (isFoField f) $ failM ("higher-order or expression field type in constructor: " ++ pp dc)
+                when (hasTmTy f) $ failM ("expression in constructor field type: " ++ pp dc)
                 (slot, env2) <- case mb of
                     Nothing -> pure (SField f, env1)
                     Just b -> do
@@ -561,7 +554,7 @@ trTeleSlotsAt dc kSubst univVal exs eqSpec args = do
                 when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
                 l' <- trTy env l
                 r' <- trTy env r
-                unless (isFoField l' && isFoField r') $ failM ("non-first-order equation in constructor: " ++ pp dc)
+                when (hasTmTy l' || hasTmTy r') $ failM ("expression in constructor equation: " ++ pp dc)
                 pure (SEq (MkEqn l' r'), env)
             _ -> failM ("telescope binder that is not a type variable or a nominal equality: " ++ pp dc)
 

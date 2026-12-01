@@ -410,16 +410,28 @@ parts differ from the thesis.
   `erase (unreflect t) = erase t` (`eraseUnreflect`), by the definitions.
   The step of a type application substitutes `unreflect t`, so the second
   identity gives the parallel beta step.
-* The cast of a lambda steps to the lambda (`SCastLam`), so preservation
-  needs a closed coercion between function types to relate equal types.
-  The parallel rewrite relation has congruences under function types
-  (`R_Pi`), so joinability does not give equality. Pico does not need it,
-  because it has push rules for functions (`S_PushRel`) instead. The
-  kernel proves equality with a separate invariant of closed coercions
-  (`Agree` in `DHCore.Dep.Agree`): function types agree only with
-  themselves, datatype types agree with the same datatype at agreeing
-  arguments, and promoted constructors agree pointwise or as index forms.
-  Each coercion rule keeps the invariant (`closedAgree`):
+* Casting a lambda value downgrades the nominal cast to a representational
+  cast (`SCastLam :: LamValue v -> Step sig (ECast v co) (ECastR v (RCoSub co))`),
+  which is a value (`CRVLam`) and reuses the four representational
+  lambda-push rules on elimination (`SPushRApp`, `SPushRAppR`,
+  `SPushRTApp`, `SPushRCoApp`). This differs from Pico (Eisenberg's
+  thesis, section 5.7, `S_PushRel`), which defines separate nominal and
+  representational push rules for lambdas. Downgrading via `RCoSub` keeps
+  only one set of lambda-push rules and avoids a separate nominal
+  coercion decomposition for function types, while preserving zero-step
+  type erasure (`SimZero`) and unlocking higher-order (`NoTmTy`) fields
+  in algebraic datatype constructors (`CField`, `CFieldR`, `RCField`,
+  `WfSlotsField`, `WfSlotsEq`).
+* Pushing a nominal cast into a constructor (`SPush`) still needs
+  consistency for datatype heads (`closedCon` in `DHCore.Dep.Agree`):
+  function types agree structurally under their binders (`AgArr`,
+  `AgAll`, `AgPi`, `AgCoArr`), datatype types agree with the same
+  datatype at agreeing arguments (`AgCon`), and promoted constructors
+  agree pointwise or as index forms (`AgPro`, `AgIdx`). Because
+  constructor slots are `TTm`-free (`NoTmTy`), `CField` preserves
+  `Agree` (`agreeParams`) and `NomJoin` (`njParams` in
+  `DHCore.Dep.Complete`) by structural recursion, including under
+  binders.
 
   | Rule | Why the two types agree |
   | --- | --- |
@@ -431,12 +443,12 @@ parts differ from the thesis.
   | `CStep` | `TTm e` and the type form of a typed expression are index forms (`reflectIdx`) |
   | `CNthCon` | the datatype case is pointwise; the other cases are impossible for `TCon` |
   | `CNthPro` | pointwise, or both index forms, whose arguments are index forms |
-  | `CField` | the field type is first order, so substituting agreeing arguments gives agreeing types (`agreeParams`) |
+  | `CField` | the slot type is `TTm`-free (`NoTmTy`), so substituting agreeing arguments gives agreeing types (`agreeParams`) |
   | `CCall` | with no arguments both types are `reflect f`; with arguments both are `TTm` |
 
-  `closedFun` and `closedCon` read the result: a function type agrees only
-  through `AgRigid`, so the types are equal, and a datatype type only
-  through `AgCon`.
+  `closedCon` reads the result: a datatype type agrees only through
+  `AgCon`, so the target of a closed nominal coercion from `TCon d ts1`
+  is `TCon d ts2`.
 
 ### Congruence into calls: application congruence only
 
@@ -603,6 +615,18 @@ declaration, matching `WfNew` and Pico's `Sig_ADT` rule (Eisenberg's
 thesis, section 5.4.1). `KPro` requires `IdxDecl sig d`, making the
 index-datatype invariant uniform across `WfKIdx`, `KVarR`, `KVarO`,
 `KTm`, and `KPro`.
+
+### Higher-order constructor fields (`NoTmTy`) and `SCastLam`
+
+Constructor slots now require `NoTmTy` instead of the first-order
+restriction `FoField`, matching newtype representations and Pico / System DC.
+To support nominal coercions between higher-order field types produced by
+`CField`, `SCastLam` steps `ECast v co` to `ECastR v (RCoSub co)` instead of
+dropping the cast. This differs from Pico (Eisenberg's thesis, section 5.7,
+`S_PushRel`), which defines separate nominal and representational push rules
+for lambdas; downgrading via `RCoSub` reuses `CRVLam` and the four
+representational lambda-push rules (`SPushRApp`, `SPushRAppR`, `SPushRTApp`,
+`SPushRCoApp`) while keeping zero-step type erasure (`SimZero`).
 
 ### Importer kind-monomorphisation and `-fno-zap-coercions`
 
