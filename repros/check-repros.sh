@@ -59,6 +59,18 @@ check SimplifierFloatRetainedArgLint "Core Lint errors" . \
   -O2 -dcore-lint -c SimplifierFloatRetainedArgLint.hs
 check FloatOutBottomCoercionOrderLint "Core Lint errors" . \
   -O2 -dcore-lint -c FloatOutBottomCoercionOrderLint.hs
+check MutRecIndexedNotCertified "GHC-83865" MutRecIndexedNotCertified \
+  --make -O0 Client.hs
+check NonRecPolyAppIndexNotCertified "GHC-83865" NonRecPolyAppIndexNotCertified \
+  --make -O0 Client.hs
+check RetainedArgNotCertified "GHC-70565" RetainedArgNotCertified \
+  --make -O0 Client.hs
+check SameModuleIndexedHelperNotCertified "GHC-83865" SameModuleIndexedHelperNotCertified \
+  --make -O0 Client.hs
+check PromotedRetainedGadtTypeable "GHC-45510" . \
+  -O0 -c PromotedRetainedGadtTypeable.hs
+check ClosedEvalRetainedCtor "GHC-83865" ClosedEvalRetainedCtor \
+  --make -O0 -dynamic-too Client.hs
 
 # This repro is a GHC API program: build it, then run it on Mod.hs.
 mkdir -p "$WORK/api"

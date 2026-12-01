@@ -119,13 +119,18 @@ second judgment", records the decision and the thesis citations.
   `test/CompileTime.hs`, and `test/negative-ct/NegDepAcceptsWrong.hs`
   (186/186 tests passing at `-O0` and `-O2`, 0 `TyVarTrap` hits).
 - **Next:** the remaining items in `PLAN.md`:
-  - **Switching to scope-indexed syntax** (`PLAN.md`, end): starting with
-    the first kernel (`DHCore.*`), whose prerequisites
-    (`PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`) are met on
-    the current compiler (`79e8d2325e`).
+  - **Switching to scope-indexed syntax** (`PLAN.md`, end): prototyping
+    scope-indexed `DHCore.*` on `79e8d2325e` showed that although
+    `PolyRecAccumNotCertified` and `NonRecIndexedNotCertified` are fixed,
+    six further compiler gaps still block a clean switch without distorting
+    the syntax into tagged unions and singleton witnesses:
+    `MutRecIndexedNotCertified`, `NonRecPolyAppIndexNotCertified`,
+    `RetainedArgNotCertified`, `SameModuleIndexedHelperNotCertified`,
+    `PromotedRetainedGadtTypeable` (GHC-45510), and `ClosedEvalRetainedCtor`.
+    Minimal self-contained repros for all six are in `repros/`.
   - **Strict extensions** (`PLAN.md` & `FINDINGS.md` QUESTION): `ExistsTy`,
-    matchability flags, `Co_Case`, literals, and whether to also switch
-    `DHCore.Dep.*` to scope-indexed syntax after `DHCore.*`.
+    matchability flags, `Co_Case`, literals, and whether to wait for the
+    certification fixes above before converting `DHCore.*` / `DHCore.Dep.*`.
 
 ## How to run
 
@@ -160,7 +165,7 @@ The findings, with minimal repros, are in the findings log of the compiler sweep
 - **`-ddump-totality` reports mutual recursion as unknown**: it does not show that the lemmas terminate. Check each recursion by hand, and never write a lemma as a loop.
 - **Status of `check-repros.sh` on `79e8d2325e`:**
   - See `repros/README.md` for the full table. Of the original 20 repros, 17 print `CHANGED` (including `PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`, `TotalityVsCertification`, and `ListLitCert`) and 3 still reproduce (`TopLevelConstantIndex`, `KindPolyRetained`, `DepMatchApp`).
-  - Six new repros reproduce on `79e8d2325e`: `TotalityListIndexNonPositive.hs` (strictly positive GADTs indexed by `List`-containing datatypes are flagged non-positive, GHC-92841), `WriteTotalityUnexportedPanic.hs` (`-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` when an exported function's totality reason names an unexported helper), `NestedPatternFailJoinNotCertified.hs` (nested multi-constructor match in column 1 with `Zero` in column 2 followed by wildcard + `Succ` desugars with a `fail` join point calling `patError` and drops its source table, GHC-83605), `SameModuleWrapperNotCertified.hs` (a non-recursive wrapper `f x y = g x y` gets no source equations in its own module even when exported with `f (..)`, GHC-83605), `SimplifierFloatRetainedArgLint.hs` (at -O2, the Simplifier floats a retained function-call argument before a case split without casting the dependent argument, failing Core Lint), and `FloatOutBottomCoercionOrderLint.hs` (at -O2, FloatOut floats a bottoming expression from under a GADT match and puts coercion binders before the retained term binder they mention, failing Core Lint with `Invalid runtime index`).
+  - Twelve new repros reproduce on `79e8d2325e`: `TotalityListIndexNonPositive.hs` (strictly positive GADTs indexed by `List`-containing datatypes are flagged non-positive, GHC-92841), `WriteTotalityUnexportedPanic.hs` (`-fwrite-interface -fwrite-totality` panics in `GHC.Iface.Recomp` when an exported function's totality reason names an unexported helper), `NestedPatternFailJoinNotCertified.hs` (nested multi-constructor match in column 1 with `Zero` in column 2 followed by wildcard + `Succ` desugars with a `fail` join point calling `patError` and drops its source table, GHC-83605), `SameModuleWrapperNotCertified.hs` (a non-recursive wrapper `f x y = g x y` gets no source equations in its own module even when exported with `f (..)`, GHC-83605), `SimplifierFloatRetainedArgLint.hs` (at -O2, the Simplifier floats a retained function-call argument before a case split without casting the dependent argument, failing Core Lint), `FloatOutBottomCoercionOrderLint.hs` (at -O2, FloatOut floats a bottoming expression from under a GADT match and puts coercion binders before the retained term binder they mention, failing Core Lint with `Invalid runtime index`), `MutRecIndexedNotCertified/` (mutually recursive functions on a `Nat`-indexed GADT get no source table), `NonRecPolyAppIndexNotCertified/` (non-recursive functions on `Maybe (Fin n)` get no source table), `RetainedArgNotCertified/` (recursive functions with a dependent `foreach (n :: Nat)` argument get no source table, GHC-70565), `SameModuleIndexedHelperNotCertified/` (recursive indexed functions calling a same-module helper get no source table), `PromotedRetainedGadtTypeable.hs` (promoting a retained-field constructor in a GADT constructor index fails `Typeable` with GHC-45510), and `ClosedEvalRetainedCtor/` (the closed evaluator does not reduce calls taking a retained-field constructor).
   - `-ddump-totality` over `src/DHCore/Dep`: `unknown (mutual recursion)` dropped to 0 (371 total / 529 unknown with `-fno-code`; 522 total / 378 unknown with `-fwrite-totality` before the `DHCore.Dep.Check` panic, with 35 strictly positive GADTs flagged non-positive by `kindHoldsTypes`).
 
 ## Gotchas

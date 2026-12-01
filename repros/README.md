@@ -5,7 +5,7 @@ that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
 Status below is on rev `79e8d2325e` (GHC 10.1.20261115.1; `e2901780fa` had the
-same results on the first 20 repros): 9 reproduce, 17 changed.
+same results on the first 20 repros): 15 reproduce, 17 changed.
 
 | Repro | Kind | Status (`79e8d2325e`) | Summary |
 | --- | --- | --- | --- |
@@ -35,3 +35,9 @@ same results on the first 20 repros): 9 reproduce, 17 changed.
 | `SameModuleWrapperNotCertified.hs` | limitation (certification) | **reproduces** | A non-recursive wrapper `f x y = g x y` around a certified recursive function `g` gets no checked source equations in its own module (GHC-83605 in retained arguments, GHC-83865 in equalities), even when exported with `f (..)`, whereas importing `f (..)` from another module reduces. |
 | `SimplifierFloatRetainedArgLint.hs` | bug (Core Lint, -O2) | **reproduces** | At -O2, the Simplifier floats a retained function-call argument (`flipB b`) into `let arg = flipB b` before a case split and passes `arg` to `foreach (x :: B) -> P x -> P x`, while the dependent argument keeps type `P (T:flipB b)` instead of `P arg` (Core Lint application error). |
 | `FloatOutBottomCoercionOrderLint.hs` | bug (Core Lint, -O2) | **reproduces** | At -O2, FloatOut floats a bottoming expression from under a GADT match (`IsB x` binding `b ~# x`) to the top level, ordering the coercion binder `(b ~# x)` before the retained term binder `(x :: B)` (Core Lint: `Invalid runtime index`). |
+| `MutRecIndexedNotCertified/` | limitation (certification) | **reproduces** | Mutually recursive functions on a `Nat`-indexed GADT (`shiftIdx`/`shiftIdxs`, even non-polymorphic-recursive and proved `total`) get no source table at -O0 or -O2 (GHC-83865 in clients), whereas the identical mutual recursion on a parametric type (`Poly a`) is certified. |
+| `NonRecPolyAppIndexNotCertified/` | limitation (certification) | **reproduces** | A non-recursive function taking a polymorphic datatype applied to an indexed type (`Maybe (Fin n) -> Maybe (Fin n)` or `Maybe (Fin (S n))`) gets no source table at -O0 or -O2 (GHC-83865 in clients), whereas `Maybe a -> Maybe a` and a specialized `MaybeFin n` are certified. |
+| `RetainedArgNotCertified/` | limitation (certification) | **reproduces** | A recursive function with a genuinely dependent retained parameter (`foreach (n :: Nat) -> Fin (S n) -> Nat`) gets no source table (GHC-70565 in clients: "Expected 0 value arguments, but got 2"), whereas the identical function taking `SNat n` is certified. |
+| `SameModuleIndexedHelperNotCertified/` | limitation (certification) | **reproduces** | A recursive function on an indexed GADT (`SNat n -> Nat`) that calls a certified helper defined in the same module gets no source table (GHC-83865 in clients), whereas calling the identical helper imported from another module is certified. |
+| `PromotedRetainedGadtTypeable.hs` | bug (Typeable) | **reproduces** | Promoting a constructor with a retained field (`MkDecl :: foreach (k :: Nat) -> Ty k -> Decl`) inside a GADT constructor index (`PMk :: P (MkDecl k t)`) fails `Typeable` binding generation with GHC-45510 (`Term variable '...$tc'MkDecl' cannot be used here`) unless `-dno-typeable-binds` is passed. |
+| `ClosedEvalRetainedCtor/` | limitation (closed eval) | **reproduces** | GHC's compile-time closed evaluator (`-dynamic-too`) evaluates calls on an indexed GADT (`Expr Z`), but fails to reduce calls whose argument contains a constructor with a retained field (`MkDecl Z ...`, GHC-83865). |

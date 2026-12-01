@@ -892,17 +892,35 @@ scope a property of the syntax, and removes the scope judgments. The text
 below describes the first kernel, with two namespaces. For the second
 kernel, the same steps apply with one index: the length of the telescope.
 
-**Prerequisites.** Run `repros/check-repros.sh`. The switch needs both of
-these to print `CHANGED`:
+**Prerequisites.** Run `repros/check-repros.sh`. On rev `79e8d2325e`,
+`PolyRecAccumNotCertified` and `NonRecIndexedNotCertified` both print
+`CHANGED`, so single-function polymorphic recursion on an indexed type now
+certifies. Prototyping the scope-indexed syntax below uncovered four further
+certification prerequisites that must also print `CHANGED` before switching
+without encoding `Ty`/`Expr` and their lists as tagged unions or threading
+singletons through the judgments:
 
-* `NonRecIndexedNotCertified`: non-recursive helpers such as `thickSucc`,
-  `substVar` and `instTy` on an indexed type must get source tables.
-* `PolyRecAccumNotCertified`: `shiftTy` and `substTy` change the scope index
-  (`n` to `Succ n`) and the cutoff (`c` to `FS c`) under `TAll`.
+* `MutRecIndexedNotCertified`: mutually recursive operations on a
+  `Nat`-indexed datatype (`shiftTy`/`shiftTys`, `substTy`/`substTys`,
+  `substParams`/`substParamsList`, `shiftE`/`shiftEs`, `shiftTE`/`shiftTEs`,
+  `substE`/`substEs`, `substTE`/`substTEs`) must get source tables.
+* `NonRecPolyAppIndexNotCertified`: non-recursive functions on a polymorphic
+  container of an indexed type (`thickFinSucc :: Maybe (Fin n) -> Maybe (Fin (Succ n))`)
+  must get source tables.
+* `RetainedArgNotCertified`: recursive functions with a dependent retained
+  scope bound (`thickFin :: foreach (n :: Nat) -> Fin (Succ n) -> Fin (Succ n) -> Maybe (Fin n)`)
+  must get source tables.
+* `SameModuleIndexedHelperNotCertified`: recursive functions on indexed
+  types that call certified helpers in the same module (`thickFin`,
+  `substTy`, `shiftTE`, `substTE`) must get source tables.
 
-`UncalledNotCertified` and `RetainedGivenCongruence` do not block the
-switch: the workarounds of the current kernel (a caller in the module, and
-helpers with an erased variable) also work for the indexed syntax.
+Using `MkDecl :: foreach (k :: Nat) -> List (List (Ty k)) -> Decl` directly
+(instead of keeping `RawTy`) additionally requires `PromotedRetainedGadtTypeable`
+(GHC-45510 in `Typeable` binding generation) and `ClosedEvalRetainedCtor`
+(closed compile-time evaluation of retained-field constructors) to print
+`CHANGED`.
+
+`UncalledNotCertified` and `RetainedGivenCongruence` are fixed on `79e8d2325e`.
 
 **Syntax.** On a branch `scoped-syntax`:
 
@@ -919,10 +937,14 @@ helpers with an erased variable) also work for the indexed syntax.
   `thin`, `thick` and `shiftTy` in this form.
 * The term context becomes `Vec (Ty n) m`, and `Lookup` becomes
   `lookupVec` in the index of `TyVar`.
-* Keep the field types of a declaration plain: `MkDecl :: foreach (k :: Nat)
-  -> List (List (Ty k)) -> Decl` cannot be promoted
-  (`repros/PromotedRetainedField.hs`). Keep `List (List RawTy)` with a scope
-  check in `WfSig`, or index the signature by a list of arities.
+* Keep the field types of a declaration plain until
+  `PromotedRetainedGadtTypeable` and `ClosedEvalRetainedCtor` are fixed:
+  `MkDecl :: foreach (k :: Nat) -> List (List (Ty k)) -> Decl` now promotes
+  (fixing `repros/PromotedRetainedField.hs`), but promoting it in a GADT
+  constructor breaks `Typeable` generation (`GHC-45510`) and the closed
+  compile-time evaluator does not reduce calls taking `MkDecl`. Keep
+  `List (List RawTy)` with a scope check in `WfSig`, or index the signature
+  by a list of arities.
 
 **What gets simpler.** `WfTy` keeps only the arity check of `TCon`, and
 `Lt`, `wfShift`, `wfSubst` and their list versions go away. `Le` premises

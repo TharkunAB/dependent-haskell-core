@@ -599,30 +599,33 @@ not prevent evaluation (Theorem C.86).
 ## Compiler limitations and bugs
 
 `repros/check-repros.sh` runs every repro and reports whether it still
-shows the documented behaviour. All repros reproduce on rev `6ba70ae659`
-of the fork.
+shows the documented behaviour. See `repros/README.md` for the complete
+table of all 32 repros and their current status on rev `79e8d2325e`
+(15 reproducing, 17 changed).
 
-| Repro | Kind | Summary |
-| --- | --- | --- |
-| `repros/PolyRecAccumNotCertified.hs` | limitation | A self call on a nested type that changes the index and another argument is not certified (GHC-68947). The error text says to pass other arguments unchanged, but plain types allow a changed accumulator. |
-| `repros/NonRecIndexedNotCertified/` | limitation | A non-recursive function on a `Nat`-indexed datatype has no source table in its interface; another module gets GHC-70565 at -O0. |
-| `repros/PromotedRetainedField.hs` | limitation | A retained constructor field `k` with a later field `List (Ty k)` cannot be promoted (GHC-83605). |
-| `repros/UncalledNotCertified/` | bug | A function with three or more arguments that matches on an argument other than the first gets a source table only when another function of the same module calls it; otherwise client modules get GHC-70565. |
-| `repros/WrapperNotCertified/` | bug (not minimised) | The wrapper `betaE b e = substE Zero e b` gets no source table, although `substE` gets one. |
-| `repros/TopLevelConstantIndex/` | limitation | An imported top-level constant cannot be a retained argument when the result type mentions it (GHC-83605), also at -O1. |
-| `repros/NoBackendDependentCore/` | limitation | GHC API `compileToCoreSimplified` with `noBackend` stops with a "sorry" on a module with a retained argument and an indexed result. |
-| `repros/ConstantInRhsNotCertified/` | limitation | A function whose right-hand side uses a top-level constant gets no source table; with the constant written out, it gets one. |
-| `repros/RetainedGivenCongruence.hs` | bug | A Given `c ~ x` between two retained variables does not give `isZ x ~ isZ c` under a term function (GHC-05617). The same holds for the Given `x ~ S m` of a GADT match on evidence for a retained index. |
-| `repros/RetainedNestedList.hs` | limitation | A retained constructor field of type `List E` cannot be the result index of its constructor (GHC-83605) when `E` contains a list of another type. |
-| `repros/EmptyCaseExpansion.hs` | bug (diagnostics) | An empty case in an equation with a wildcard for a retained argument gives `-Wincomplete-patterns` in the expansions where the equation cannot match. |
-| `repros/RetainedReflGiven.hs` | bug | A Given `k ~ KB b` from a `Refl` between a retained variable and a constructor term is not used, also without a term function (GHC-05617). |
-| `repros/RetainedFieldOrderLint.hs` | bug (Core Lint) | A match on a constructor with a retained field fails Core Lint after desugaring when the fields mention the parameters in another order than the declaration; the module does not compile. |
-| `repros/ClosedEvalNumeral/` | limitation | The closed compile-time evaluator rejects a numeral argument at kind `Nat` ("The operand has kind Natural"), although numerals at kind `Nat` work in other types. |
-| `repros/KindPolyRetained.hs` | limitation | A retained field of a kind-variable type that appears in the result type (`Is :: foreach (y :: a) -> Is y`) is rejected (GHC-83605). |
-| `repros/GeneratedInaccessible.hs` | bug (diagnostics) | Nested constructor patterns on a retained argument give `-Winaccessible-code` warnings for generated case alternatives, with generated names. |
-| `repros/TotalityVsCertification/` | limitation | `-ddump-totality` reports mutual recursion and calls of imported functions as unknown, but the certifier accepts them. |
-| `repros/LocalClosedEval/` | limitation (diagnostics) | A type-level call of an uncertified function of the same module becomes the equationless family `U:addTwo` and fails with a type mismatch, without a hint. |
+In summary, the open compiler limitations that shape or block the kernels on
+`79e8d2325e` are:
 
-No crash, STG Lint failure or wrong runtime result so far; one Core Lint
-failure (`RetainedFieldOrderLint`). All tests pass at -O0 and -O2 with
-`-dcore-lint -dstg-lint`.
+* **Scope-indexed syntax (`PLAN.md`):** single-function polymorphic recursion
+  (`PolyRecAccumNotCertified`) and simple non-recursive indexed functions
+  (`NonRecIndexedNotCertified`) now certify, but four certification gaps
+  still block `DHCore.*` from switching cleanly to `Ty n` / `Expr n m`:
+  mutually recursive indexed functions (`MutRecIndexedNotCertified`),
+  non-recursive functions on polymorphic containers of indexed types
+  (`NonRecPolyAppIndexNotCertified`), recursive functions with a dependent
+  `foreach` parameter (`RetainedArgNotCertified`), and recursive indexed
+  functions calling same-module helpers
+  (`SameModuleIndexedHelperNotCertified`). Putting `Ty k` directly in
+  `MkDecl` is also blocked by `Typeable` binding generation
+  (`PromotedRetainedGadtTypeable`, GHC-45510) and the closed evaluator
+  (`ClosedEvalRetainedCtor`).
+* **Type checking and certification:** `TopLevelConstantIndex`,
+  `KindPolyRetained`, `DepMatchApp`, `NestedPatternFailJoinNotCertified`,
+  and `SameModuleWrapperNotCertified`.
+* **Totality checking:** `TotalityListIndexNonPositive` (GHC-92841) and
+  `WriteTotalityUnexportedPanic`.
+* **Optimiser Core Lint (`-O2`):** `SimplifierFloatRetainedArgLint` and
+  `FloatOutBottomCoercionOrderLint`.
+
+All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint` under the
+documented workarounds.
