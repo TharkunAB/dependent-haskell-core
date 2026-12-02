@@ -520,14 +520,14 @@ eraseApplyOrd (TagTm : _) _ _ _ [] = Refl
 
 -- | The erasure of an alternative at its position.
 eraseLookup :: foreach (alts :: List Expr) -> Lookup alts i alt -> nthU (eraseEs alts) i :~: eraseE alt
-eraseLookup (_ : _) Here = Refl
-eraseLookup (_ : alts) (There l) = eraseLookup alts l
+eraseLookup (_ : _) LHere = Refl
+eraseLookup (_ : alts) (LThere l) = eraseLookup alts l
 eraseLookup [] l = case l of {}
 
 -- | The erasure of a type at its position in a list.
 lookupErase :: Lookup ts k t -> nthU (eraseTys ts) k :~: eraseTy t
-lookupErase Here = Refl
-lookupErase (There l) = lookupErase l
+lookupErase LHere = Refl
+lookupErase (LThere l) = lookupErase l
 
 -- | The erasure of the type of a call at the canonical expressions of types.
 callErase ::

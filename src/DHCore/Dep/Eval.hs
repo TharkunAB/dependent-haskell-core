@@ -518,8 +518,8 @@ data IsVanilla con where
 -- | The constructors of an index datatype are vanilla.
 vanillaAt :: IdxCons sig fl cs -> Lookup cs j con -> IsVanilla con
 vanillaAt IdxConsNil lc = case lc of {}
-vanillaAt (IdxConsCons fo _ _) Here = IsVanilla fo
-vanillaAt (IdxConsCons _ _ ic) (There lc) = vanillaAt ic lc
+vanillaAt (IdxConsCons fo _ _) LHere = IsVanilla fo
+vanillaAt (IdxConsCons _ _ ic) (LThere lc) = vanillaAt ic lc
 
 -- | A vanilla constructor takes no existential types.
 slotsNoEx :: FieldsOf slots fs -> SlotsOk sig g slots (x : xs) kos es env -> a
@@ -543,9 +543,9 @@ pickAlt ::
     Lookup cs i fs ->
     Picked alts i
 pickAlt [] AltsNil lc = case lc of {}
-pickAlt (alt : _) (AltsCons _ _) Here = Picked alt Here
-pickAlt (_ : alts) (AltsCons _ ok) (There lc) = case pickAlt alts ok lc of
-    Picked a la -> Picked a (There la)
+pickAlt (alt : _) (AltsCons _ _) LHere = Picked alt LHere
+pickAlt (_ : alts) (AltsCons _ ok) (LThere lc) = case pickAlt alts ok lc of
+    Picked a la -> Picked a (LThere la)
 
 -- | Find the alternative of constructor @j@ of a retained match.
 pickAltR ::
@@ -555,6 +555,6 @@ pickAltR ::
     Lookup cs j fs ->
     Picked alts j
 pickAltR [] AltsRNil lc = case lc of {}
-pickAltR (alt : _) (AltsRCons _ _ _) Here = Picked alt Here
-pickAltR (_ : alts) (AltsRCons _ _ ok) (There lc) = case pickAltR alts ok lc of
-    Picked a la -> Picked a (There la)
+pickAltR (alt : _) (AltsRCons _ _ _) LHere = Picked alt LHere
+pickAltR (_ : alts) (AltsRCons _ _ ok) (LThere lc) = case pickAltR alts ok lc of
+    Picked a la -> Picked a (LThere la)

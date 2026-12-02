@@ -575,13 +575,13 @@ substAppendTys c s (_ : us) ts = case substAppendTys c s us ts of
 
 -- | A lookup moves into a shifted list.
 lookupShiftE :: foreach (c :: Nat) -> Lookup xs i x -> Lookup (shiftEs c xs) i (shiftE c x)
-lookupShiftE _ Here = Here
-lookupShiftE c (There l) = There (lookupShiftE c l)
+lookupShiftE _ LHere = LHere
+lookupShiftE c (LThere l) = LThere (lookupShiftE c l)
 
 -- | A lookup moves into a substituted list.
 lookupSubstE :: foreach (c :: Nat) (s :: Repl) -> Lookup xs i x -> Lookup (substEs c s xs) i (substE c s x)
-lookupSubstE _ _ Here = Here
-lookupSubstE c s (There l) = There (lookupSubstE c s l)
+lookupSubstE _ _ LHere = LHere
+lookupSubstE c s (LThere l) = LThere (lookupSubstE c s l)
 
 -- | A shift moves into a list position.
 shiftNthTy :: foreach (c :: Nat) (ts :: List Ty) (x :: Nat) -> shiftTy c (nthTy ts x) :~: nthTy (shiftTys c ts) x

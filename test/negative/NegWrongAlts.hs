@@ -20,8 +20,8 @@ wrong ::
         (TCon 0 [])
 wrong =
     TyCase
-        (TyVar Here)
-        (There Here)
+        (TyVar LHere)
+        (LThere LHere)
         WfNil
-        (WfCon Here WfNil)
-        (AltsCons (TyCon Here Here WfNil ArgsNil) (AltsCons (TyLam (WfCon Here WfNil) (TyVar Here)) AltsNil))
+        (WfCon LHere WfNil)
+        (AltsCons (TyCon LHere LHere WfNil ArgsNil) (AltsCons (TyLam (WfCon LHere WfNil) (TyVar LHere)) AltsNil))

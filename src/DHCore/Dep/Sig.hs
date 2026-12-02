@@ -23,7 +23,7 @@ module DHCore.Dep.Sig (
     galtTy (..),
     Sig,
     Lookup (..),
-    lookupUnique (..),
+    lookupUnique,
     LE (..),
     LTNat,
     NoTmTy (..),
@@ -41,6 +41,7 @@ module DHCore.Dep.Sig (
 
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
+import Data.List.Dependent.All (Lookup (..), lookupUnique)
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -187,12 +188,6 @@ appendKinds (k : ks) ks' = k : appendKinds ks ks'
 -- | A signature: the datatype declarations.
 type Sig = List Decl
 
--- | @Lookup xs i x@ is evidence that @x@ is at position @i@ of @xs@.
-type Lookup :: forall a. List a -> Nat -> a -> Type
-data Lookup xs i x where
-    Here :: Lookup (x : xs) Zero x
-    There :: Lookup xs i x -> Lookup (y : xs) (Succ i) x
-
 -- | A retained copy of an erased value of any type.
 type Is :: forall a. a -> Type
 data Is x where
@@ -205,14 +200,9 @@ data Is2 x y where
 
 -- | The element at a position of a list, as a retained value.
 lookupVal :: forall a i (x :: a). foreach (xs :: List a) -> Lookup xs i x -> Is x
-lookupVal (y : _) Here = Is y
-lookupVal (_ : ys) (There l) = lookupVal ys l
+lookupVal (y : _) LHere = Is y
+lookupVal (_ : ys) (LThere l) = lookupVal ys l
 lookupVal [] l = case l of {}
-
--- | A position of a list holds at most one element.
-lookupUnique :: Lookup xs i x -> Lookup xs i y -> x :~: y
-lookupUnique Here Here = Refl
-lookupUnique (There p) (There q) = lookupUnique p q
 
 {- | @NoTmTy t@: @t@ contains no expression form ('TTm'). Constructor slot
 types and newtype representation types satisfy this predicate so that

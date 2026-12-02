@@ -12,7 +12,7 @@ module DHCore.Check (
     decLt (..),
     LookupDec (..),
     lookupDec (..),
-    lookupUnique (..),
+    lookupUnique,
     decWfTy (..),
     decWfArgs (..),
     typeUnique (..),
@@ -34,6 +34,7 @@ import DHCore.Expr (Expr (..))
 import DHCore.Type (Ty (..), decEqTy, instTy, shiftTys, substParamsList)
 import DHCore.Typing
 import Data.Decision (Dec (..), Not)
+import Data.List.Dependent.All (lookupUnique)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (decLT)
 import Data.Type.Equality ((:~:) (Refl))
@@ -53,15 +54,10 @@ data LookupDec (xs :: List a) (i :: Nat) where
 -- | Look up a position in a list.
 lookupDec :: forall a. foreach (xs :: List a) (i :: Nat) -> LookupDec xs i
 lookupDec [] _ = Missing (\case {})
-lookupDec (x : _) Zero = Found x Here
+lookupDec (x : _) Zero = Found x LHere
 lookupDec (_ : xs) (Succ i) = case lookupDec xs i of
-    Found x p -> Found x (There p)
-    Missing np -> Missing (\case There p -> np p)
-
--- | A position of a list holds at most one element.
-lookupUnique :: Lookup xs i x -> Lookup xs i y -> x :~: y
-lookupUnique Here Here = Refl
-lookupUnique (There p) (There q) = lookupUnique p q
+    Found x p -> Found x (LThere p)
+    Missing np -> Missing (\case LThere p -> np p)
 
 -- | Decide whether a type is well formed.
 decWfTy :: foreach (sig :: Sig) (n :: Nat) (t :: Ty) -> Dec (WfTy sig n t)
@@ -378,8 +374,8 @@ wfArgsSize (WfCons w ws) = 1 + wfSize w + wfArgsSize ws
 
 -- | The size of a lookup derivation.
 lookupSize :: Lookup xs i x -> Int
-lookupSize Here = 1
-lookupSize (There p) = 1 + lookupSize p
+lookupSize LHere = 1
+lookupSize (LThere p) = 1 + lookupSize p
 
 -- | The size of an order derivation.
 leSize :: LE x n -> Int

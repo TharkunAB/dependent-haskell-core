@@ -152,6 +152,6 @@ pickAlt ::
     Lookup cs i fs ->
     Picked alts i
 pickAlt [] AltsNil lc = case lc of {}
-pickAlt (alt : _) (AltsCons _ _) Here = Picked alt Here
-pickAlt (_ : alts) (AltsCons _ ok) (There lc) = case pickAlt alts ok lc of
-    Picked a la -> Picked a (There la)
+pickAlt (alt : _) (AltsCons _ _) LHere = Picked alt LHere
+pickAlt (_ : alts) (AltsCons _ ok) (LThere lc) = case pickAlt alts ok lc of
+    Picked a la -> Picked a (LThere la)

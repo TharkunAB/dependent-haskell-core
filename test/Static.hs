@@ -25,7 +25,7 @@ abstraction needs @shiftTys 0 []@ to reduce to @[]@.
 -}
 derivId ::
     HasType sig 0 [] (ETLam (ELam (TVar 0) (EVar 0))) (TAll (TArr (TVar 0) (TVar 0)))
-derivId = TyTLam (TyLam (WfVar ltZeroSucc) (TyVar Here))
+derivId = TyTLam (TyLam (WfVar ltZeroSucc) (TyVar LHere))
 
 {- | @id \@(forall a. a -> a) id@. The rule for type application needs
 'DHCore.Type.instTy' to reduce on a concrete type.
@@ -50,7 +50,7 @@ derivConst ::
         (ETLam (ETLam (ELam (TVar 1) (ELam (TVar 0) (EVar 1)))))
         (TAll (TAll (TArr (TVar 1) (TArr (TVar 0) (TVar 1)))))
 derivConst =
-    TyTLam (TyTLam (TyLam (WfVar (LESucc ltZeroSucc)) (TyLam (WfVar ltZeroSucc) (TyVar (There Here)))))
+    TyTLam (TyTLam (TyLam (WfVar (LESucc ltZeroSucc)) (TyLam (WfVar ltZeroSucc) (TyVar (LThere LHere)))))
 
 {- | @id \@(forall a. a -> a) id@ reduces to @id@ in two steps: a type beta
 step under the application, then a beta step. Each step needs
@@ -82,8 +82,8 @@ derivNotTrue =
         ( TyLam
             bool
             ( TyCase
-                (TyVar Here)
-                Here
+                (TyVar LHere)
+                LHere
                 WfNil
                 bool
                 (AltsCons true (AltsCons false AltsNil))
@@ -91,9 +91,9 @@ derivNotTrue =
         )
         true
   where
-    bool = WfCon Here WfNil
-    false = TyCon Here Here WfNil ArgsNil
-    true = TyCon Here (There Here) WfNil ArgsNil
+    bool = WfCon LHere WfNil
+    false = TyCon LHere LHere WfNil ArgsNil
+    true = TyCon LHere (LThere LHere) WfNil ArgsNil
 
 {- | A case of @True@ takes the second alternative. The rule needs
 'DHCore.Subst.applyArgs' to reduce.
@@ -102,4 +102,4 @@ stepCaseTrue ::
     Step
         (ECase (ECon 0 1 [] []) (TCon 0 []) [ECon 0 1 [] [], ECon 0 0 [] []])
         (ECon 0 0 [] [])
-stepCaseTrue = SCase (There Here)
+stepCaseTrue = SCase (LThere LHere)

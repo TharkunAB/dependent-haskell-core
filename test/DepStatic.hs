@@ -57,9 +57,9 @@ depDerivWrapAge ::
         (TCon (Succ Zero) [])
 depDerivWrapAge =
     TyCastR
-        (TyCon Here Here KArgsNil SlotsNil)
-        (RCSym (RCNew (There Here) KArgsNil))
-        (KNew (There Here) KArgsNil)
+        (TyCon LHere LHere KArgsNil SlotsNil)
+        (RCSym (RCNew (LThere LHere) KArgsNil))
+        (KNew (LThere LHere) KArgsNil)
 
 -- | @unAge (MkAge Z) :: Nat@.
 depDerivUnwrapAge ::
@@ -71,8 +71,8 @@ depDerivUnwrapAge ::
 depDerivUnwrapAge =
     TyCastR
         depDerivWrapAge
-        (RCNew (There Here) KArgsNil)
-        (KCon Here KArgsNil)
+        (RCNew (LThere LHere) KArgsNil)
+        (KCon LHere KArgsNil)
 
 {- | @unAge (MkAge Z)@ reduces in two typed steps ('SCastRTrans' then
 'SPushRCon') to @Z@.

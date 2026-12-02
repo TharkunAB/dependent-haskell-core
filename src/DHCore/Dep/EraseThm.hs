@@ -376,8 +376,8 @@ eraseLookup ::
     foreach (alts :: List Expr) ->
     Lookup alts i alt ->
     Lookup (eraseTerms alts) i (eraseTerm alt)
-eraseLookup (_ : _) Here = Here
-eraseLookup (_ : alts) (There l) = There (eraseLookup alts l)
+eraseLookup (_ : _) LHere = LHere
+eraseLookup (_ : alts) (LThere l) = LThere (eraseLookup alts l)
 
 -- | Empty type for refuting impossible equalities without polymorphic bottoming.
 data Absurd

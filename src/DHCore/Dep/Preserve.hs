@@ -32,6 +32,7 @@ import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken (kindWk)
 import Data.Kind (Type)
+import Data.List.Dependent.All (Drop (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -76,8 +77,8 @@ envTysConsLookup ::
     foreach (cs :: List Con) (j :: Nat) (xs :: List Ty) (es :: List Expr) ->
     Lookup cs j (MkCon slots) ->
     envTysCons cs j xs es :~: envTys slots xs es
-envTysConsLookup (MkCon _ : _) Zero _ _ Here = Refl
-envTysConsLookup (MkCon _ : cs) (Succ j) xs es (There l) = envTysConsLookup cs j xs es l
+envTysConsLookup (MkCon _ : _) Zero _ _ LHere = Refl
+envTysConsLookup (MkCon _ : cs) (Succ j) xs es (LThere l) = envTysConsLookup cs j xs es l
 envTysConsLookup [] _ _ _ l = case l of {}
 
 -- | The environment entries at a looked-up constructor of a signature.
@@ -86,9 +87,9 @@ envTysOfLookup ::
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     envTysOf sig d j xs es :~: envTys slots xs es
-envTysOfLookup (MkDecl _ cs : _) j xs es Here lc = envTysConsLookup cs j xs es lc
-envTysOfLookup (MkDecl _ _ : sig) j xs es (There ld) lc = envTysOfLookup sig j xs es ld lc
-envTysOfLookup (MkNewDecl _ _ : sig) j xs es (There ld) lc = envTysOfLookup sig j xs es ld lc
+envTysOfLookup (MkDecl _ cs : _) j xs es LHere lc = envTysConsLookup cs j xs es lc
+envTysOfLookup (MkDecl _ _ : sig) j xs es (LThere ld) lc = envTysOfLookup sig j xs es ld lc
+envTysOfLookup (MkNewDecl _ _ : sig) j xs es (LThere ld) lc = envTysOfLookup sig j xs es ld lc
 envTysOfLookup [] _ _ _ ld _ = case ld of {}
 
 {- | The environment entries at the pushed fields of a looked-up
@@ -99,9 +100,9 @@ envTysRConsLookup ::
     foreach (cs :: List Con) (a :: Nat) (j :: Nat) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
     Lookup cs j (MkCon slots) ->
     envTysRCons cs a j co xs kos es :~: envTys slots xs (pushEsOrd (slotOrder slots) (addNat a j) co xs Zero kos es kos es)
-envTysRConsLookup (MkCon _ : _) a Zero _ _ _ _ Here = case addNatZero a of
+envTysRConsLookup (MkCon _ : _) a Zero _ _ _ _ LHere = case addNatZero a of
     Refl -> Refl
-envTysRConsLookup (MkCon _ : cs) a (Succ j) co xs kos es (There l) = case addNatSuccR a j of
+envTysRConsLookup (MkCon _ : cs) a (Succ j) co xs kos es (LThere l) = case addNatSuccR a j of
     Refl -> envTysRConsLookup cs (Succ a) j co xs kos es l
 envTysRConsLookup [] _ _ _ _ _ _ l = case l of {}
 
@@ -111,9 +112,9 @@ envTysROfLookup ::
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     envTysROf sig d j co xs kos es :~: envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-envTysROfLookup (MkDecl _ cs : _) j co xs kos es Here lc = envTysRConsLookup cs Zero j co xs kos es lc
-envTysROfLookup (MkDecl _ _ : sig) j co xs kos es (There ld) lc = envTysROfLookup sig j co xs kos es ld lc
-envTysROfLookup (MkNewDecl _ _ : sig) j co xs kos es (There ld) lc = envTysROfLookup sig j co xs kos es ld lc
+envTysROfLookup (MkDecl _ cs : _) j co xs kos es LHere lc = envTysRConsLookup cs Zero j co xs kos es lc
+envTysROfLookup (MkDecl _ _ : sig) j co xs kos es (LThere ld) lc = envTysROfLookup sig j co xs kos es ld lc
+envTysROfLookup (MkNewDecl _ _ : sig) j co xs kos es (LThere ld) lc = envTysROfLookup sig j co xs kos es ld lc
 envTysROfLookup [] _ _ _ _ _ ld _ = case ld of {}
 
 -- | The environment entries at the representationally pushed fields of a looked-up constructor.
@@ -121,9 +122,9 @@ envTysRRConsLookup ::
     foreach (cs :: List Con) (a :: Nat) (j :: Nat) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
     Lookup cs j (MkCon slots) ->
     envTysRRCons cs a j rco xs kos es :~: envTys slots xs (pushEsOrdR (slotOrder slots) (addNat a j) rco xs Zero kos es kos es)
-envTysRRConsLookup (MkCon _ : _) a Zero _ _ _ _ Here = case addNatZero a of
+envTysRRConsLookup (MkCon _ : _) a Zero _ _ _ _ LHere = case addNatZero a of
     Refl -> Refl
-envTysRRConsLookup (MkCon _ : cs) a (Succ j) rco xs kos es (There l) = case addNatSuccR a j of
+envTysRRConsLookup (MkCon _ : cs) a (Succ j) rco xs kos es (LThere l) = case addNatSuccR a j of
     Refl -> envTysRRConsLookup cs (Succ a) j rco xs kos es l
 envTysRRConsLookup [] _ _ _ _ _ _ l = case l of {}
 
@@ -133,9 +134,9 @@ envTysRROfLookup ::
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     envTysRROf sig d j rco xs kos es :~: envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-envTysRROfLookup (MkDecl _ cs : _) j rco xs kos es Here lc = envTysRRConsLookup cs Zero j rco xs kos es lc
-envTysRROfLookup (MkDecl _ _ : sig) j rco xs kos es (There ld) lc = envTysRROfLookup sig j rco xs kos es ld lc
-envTysRROfLookup (MkNewDecl _ _ : sig) j rco xs kos es (There ld) lc = envTysRROfLookup sig j rco xs kos es ld lc
+envTysRROfLookup (MkDecl _ cs : _) j rco xs kos es LHere lc = envTysRRConsLookup cs Zero j rco xs kos es lc
+envTysRROfLookup (MkDecl _ _ : sig) j rco xs kos es (LThere ld) lc = envTysRROfLookup sig j rco xs kos es ld lc
+envTysRROfLookup (MkNewDecl _ _ : sig) j rco xs kos es (LThere ld) lc = envTysRROfLookup sig j rco xs kos es ld lc
 envTysRROfLookup [] _ _ _ _ _ ld _ = case ld of {}
 
 -- | 'coLeft' and 'coRight' compute the types of a coercion in a coercion-free context.
@@ -276,8 +277,8 @@ rcoEndsArgsOk sig g (RAPhant _ _ : rargs) nc (RCoArgsPhant rest) = case rcoEndsA
 
 -- | The kind of an argument of a datatype type.
 kargsAt :: KArgs sig g ts ks -> Lookup ks p k -> HasKind sig g (nthTy ts p) k
-kargsAt (KArgsCons kt _) Here = kt
-kargsAt (KArgsCons _ ka) (There l) = kargsAt ka l
+kargsAt (KArgsCons kt _) LHere = kt
+kargsAt (KArgsCons _ ka) (LThere l) = kargsAt ka l
 kargsAt KArgsNil l = case l of {}
 
 -- | Shifting a list of types commutes with indexing ('nthTy').
@@ -422,21 +423,15 @@ paramsKind ::
     HasKind sig [] (substParams ts f) k
 paramsKind sig ps ts f ka nt hk = paramsKindMap sig ps [] ts f (PMBase ka) nt hk
 
--- | @Drop k xs ys@: @ys@ is @xs@ without its first @k@ elements.
-type Drop :: Nat -> List Ty -> List Ty -> Type
-data Drop k xs ys where
-    DZ :: Drop Zero xs xs
-    DS :: Drop k xs ys -> Drop (Succ k) (x : xs) ys
-
 -- | The first element after a 'Drop' is at its position.
 dropLookup :: Drop k xs (y : ys) -> Lookup xs k y
-dropLookup DZ = Here
-dropLookup (DS d) = There (dropLookup d)
+dropLookup DropZero = LHere
+dropLookup (DropSucc d) = LThere (dropLookup d)
 
 -- | Drop one more element.
 dropNext :: Drop k xs (y : ys) -> Drop (Succ k) xs ys
-dropNext DZ = DS DZ
-dropNext (DS d) = DS (dropNext d)
+dropNext DropZero = DropSucc DropZero
+dropNext (DropSucc d) = DropSucc (dropNext d)
 
 -- | Witness that a context and a parameter-substitution list have the same length.
 type SameLen :: List Entry -> List Ty -> Type
@@ -750,11 +745,11 @@ sdEqR (SDFieldR d) = EqSlotSkipFieldR (sdEqR d)
 
 -- | Convert 'SlotDrop' to a 'Drop' on 'slotsTys'.
 sdToDrop :: SlotDrop k allSlots slots -> Drop k (slotsTys allSlots) (slotsTys slots)
-sdToDrop SDZ = DZ
+sdToDrop SDZ = DropZero
 sdToDrop (SDEx d) = sdToDrop d
-sdToDrop (SDEq d) = DS (DS (sdToDrop d))
-sdToDrop (SDField d) = DS (sdToDrop d)
-sdToDrop (SDFieldR d) = DS (sdToDrop d)
+sdToDrop (SDEq d) = DropSucc (DropSucc (sdToDrop d))
+sdToDrop (SDField d) = DropSucc (sdToDrop d)
+sdToDrop (SDFieldR d) = DropSucc (sdToDrop d)
 
 -- | The representationally pushed arguments of a constructor.
 pushSlotsOkR ::
@@ -927,8 +922,8 @@ plusSuccR (PlusS p) = PlusS (plusSuccR p)
 
 -- | Zero is a right unit, for the position of a lookup.
 plusZeroR :: Lookup xs n x -> Plus n Zero n
-plusZeroR Here = PlusZ
-plusZeroR (There l) = PlusS (plusSuccR (plusZeroR l))
+plusZeroR LHere = PlusZ
+plusZeroR (LThere l) = PlusS (plusSuccR (plusZeroR l))
 
 -- | The alternative of constructor @i@ of an ordinary match.
 altAt ::
@@ -937,8 +932,8 @@ altAt ::
     Lookup alts i alt ->
     HasType sig g alt (galtTy slots ts r)
 altAt AltsNil lc _ = case lc of {}
-altAt (AltsCons d _) Here Here = d
-altAt (AltsCons _ ok) (There lc) (There la) = altAt ok lc la
+altAt (AltsCons d _) LHere LHere = d
+altAt (AltsCons _ ok) (LThere lc) (LThere la) = altAt ok lc la
 
 -- | The alternative of a retained match, with the fields of its constructor.
 type AltRHit :: Sig -> List Entry -> Expr -> Ty -> Nat -> Nat -> Ty -> List Slot -> Type
@@ -955,8 +950,8 @@ altRAt ::
     Plus n j0 j ->
     AltRHit sig g alt i d j r slots
 altRAt AltsRNil la _ _ = case la of {}
-altRAt (AltsRCons fo d _) Here Here PlusZ = AltRHit fo d
-altRAt (AltsRCons _ _ ok) (There la) (There lc) (PlusS p) = altRAt ok la lc p
+altRAt (AltsRCons fo d _) LHere LHere PlusZ = AltRHit fo d
+altRAt (AltsRCons _ _ ok) (LThere la) (LThere lc) (PlusS p) = altRAt ok la lc p
 
 -- | 'EAbsurd' does not step. See Note [Omitted alternatives] in "DHCore.Dep.Typing".
 absurdNoStep :: Step sig (EAbsurd r co) e' -> a
@@ -1066,7 +1061,7 @@ preserve sig ws (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc ka0 s
                                                                     l
                                                                     lc
                                                                     ka2
-                                                                    (pushSlotsOk sig slots slots xs kos es xs kos es ts ts2 (paramCtx ks) Zero ts ts2 co j slotsOk dco l lc DZ Refl Refl ka0 ka2 wf slotsOk)
+                                                                    (pushSlotsOk sig slots slots xs kos es xs kos es ts ts2 (paramCtx ks) Zero ts ts2 co j slotsOk dco l lc DropZero Refl Refl ka0 ka2 wf slotsOk)
 preserve sig ws (ECastR e _) (TyCastR de drco kt) (SCastRCong st) = TyCastR (preserve sig ws e de st) drco kt
 preserve _ _ (ECastR (ECastR _ _) _) (TyCastR (TyCastR dv dr1 _) dr2 kt) (SCastRTrans _) =
     TyCastR dv (RCTrans dr1 dr2) kt

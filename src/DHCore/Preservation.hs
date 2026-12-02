@@ -57,9 +57,9 @@ data Insert c a g g' where
 
 -- | A lookup in a context moves past an inserted type.
 lookupWeaken :: Insert c a g g' -> Lookup g x r -> Lookup g' (shiftVar c x) r
-lookupWeaken InsZ p = There p
-lookupWeaken (InsS _) Here = Here
-lookupWeaken (InsS ins) (There p) = There (lookupWeaken ins p)
+lookupWeaken InsZ p = LThere p
+lookupWeaken (InsS _) LHere = LHere
+lookupWeaken (InsS ins) (LThere p) = LThere (lookupWeaken ins p)
 
 {- | Term weakening: a derivation stays valid in a context with one more
 term variable at position @c@, for the shifted expression.
@@ -98,12 +98,12 @@ data InsLook c a g x r where
 
 -- | Classify a lookup in a context with an inserted type.
 insertLookup :: Insert c a g g' -> Lookup g' x r -> InsLook c a g x r
-insertLookup InsZ Here = AtInsert Refl
-insertLookup InsZ (There p) = Elsewhere Refl p
-insertLookup (InsS _) Here = Elsewhere Refl Here
-insertLookup (InsS ins) (There p) = case insertLookup ins p of
+insertLookup InsZ LHere = AtInsert Refl
+insertLookup InsZ (LThere p) = Elsewhere Refl p
+insertLookup (InsS _) LHere = Elsewhere Refl LHere
+insertLookup (InsS ins) (LThere p) = case insertLookup ins p of
     AtInsert Refl -> AtInsert Refl
-    Elsewhere Refl l -> Elsewhere Refl (There l)
+    Elsewhere Refl l -> Elsewhere Refl (LThere l)
 
 -- | The type of an application of a function to arguments.
 applyArgsTyping ::
@@ -147,19 +147,19 @@ conArgsOf sig n g e d = case synth sig n g e of
 -- | The well-formedness of a declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl k cs) -> WfCons sig k cs
 wfDeclAt WfDeclsNil l = case l of {}
-wfDeclAt (WfDeclsCons wcs _) Here = wcs
-wfDeclAt (WfDeclsCons _ wds) (There l) = wfDeclAt wds l
+wfDeclAt (WfDeclsCons wcs _) LHere = wcs
+wfDeclAt (WfDeclsCons _ wds) (LThere l) = wfDeclAt wds l
 
 -- | The well-formedness of the fields of a constructor.
 wfConAt :: WfCons sig k cs -> Lookup cs i fs -> WfFields sig k fs
 wfConAt WfConsNil l = case l of {}
-wfConAt (WfConsCons wfs _) Here = wfs
-wfConAt (WfConsCons _ wcs) (There l) = wfConAt wcs l
+wfConAt (WfConsCons wfs _) LHere = wfs
+wfConAt (WfConsCons _ wcs) (LThere l) = wfConAt wcs l
 
 -- | A lookup moves into a shifted context.
 lookupShift :: forall c g x r. Lookup g x r -> Lookup (shiftTys c g) x (shiftTy c r)
-lookupShift Here = Here
-lookupShift (There p) = There (lookupShift @c p)
+lookupShift LHere = LHere
+lookupShift (LThere p) = LThere (lookupShift @c p)
 
 {- | Type weakening: a derivation stays valid with one more type variable at
 position @c@, for the shifted context, expression and type.
@@ -231,8 +231,8 @@ altsShift sig ws n c g (alt : alts) ts r le (WfConsCons wfs wcs) len (AltsCons d
 
 -- | A lookup moves into a context after a substitution.
 lookupSubst :: forall c s g x r. Lookup g x r -> Lookup (substTys c s g) x (substTy c s r)
-lookupSubst Here = Here
-lookupSubst (There p) = There (lookupSubst @c @s p)
+lookupSubst LHere = LHere
+lookupSubst (LThere p) = LThere (lookupSubst @c @s p)
 
 {- | Type substitution: a derivation with one more type variable at position
 @c@ gives a derivation for the substituted context, expression and type.
@@ -388,8 +388,8 @@ altAt ::
     Lookup alts i alt ->
     HasType sig n g alt (arrows (substParamsList ts fs) r)
 altAt AltsNil lc _ = case lc of {}
-altAt (AltsCons d _) Here Here = d
-altAt (AltsCons _ ok) (There lc) (There la) = altAt ok lc la
+altAt (AltsCons d _) LHere LHere = d
+altAt (AltsCons _ ok) (LThere lc) (LThere la) = altAt ok lc la
 
 -- | Preservation: a step keeps the type of a closed expression.
 preserve ::

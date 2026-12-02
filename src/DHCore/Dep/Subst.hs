@@ -244,8 +244,8 @@ lookupSubst g sub l = case sub of
 
 -- | A lookup moves into a list of types under a substitution.
 lookupSubstTy :: forall (c :: Nat) (s :: Repl) ts k t. Lookup ts k t -> Lookup (substTys c s ts) k (substTy c s t)
-lookupSubstTy Here = Here
-lookupSubstTy (There l) = There (lookupSubstTy @c @s l)
+lookupSubstTy LHere = LHere
+lookupSubstTy (LThere l) = LThere (lookupSubstTy @c @s l)
 
 -- | Substitution for kinding.
 kindSubst ::

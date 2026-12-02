@@ -24,6 +24,6 @@ wrong ::
         (TCon Zero [])
 wrong =
     TyAbsurd
-        (RCNew (There Here) KArgsNil)
+        (RCNew (LThere LHere) KArgsNil)
         (ApartCon (NeqGt ltZeroSucc))
-        (KCon Here KArgsNil)
+        (KCon LHere KArgsNil)

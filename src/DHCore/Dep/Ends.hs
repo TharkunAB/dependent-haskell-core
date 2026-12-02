@@ -93,8 +93,8 @@ nthMay (_ : xs) (Succ k) = nthMay xs k
 
 -- | The position of a lookup agrees with 'nthMay'.
 lookupNthMay :: Lookup xs k x -> nthMay xs k :~: Just x
-lookupNthMay Here = Refl
-lookupNthMay (There l) = case lookupNthMay l of
+lookupNthMay LHere = Refl
+lookupNthMay (LThere l) = case lookupNthMay l of
     Refl -> Refl
 
 -- | Constructor @j@ of datatype @d@.

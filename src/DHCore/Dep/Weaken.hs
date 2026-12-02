@@ -62,8 +62,8 @@ shiftAltTy c (IdxFieldsCons _ _ fs) i r acc =
 
 -- | A lookup moves into a shifted list of types.
 lookupShiftTy :: forall (c :: Nat) ts k t. Lookup ts k t -> Lookup (shiftTys c ts) k (shiftTy c t)
-lookupShiftTy Here = Here
-lookupShiftTy (There l) = There (lookupShiftTy @c l)
+lookupShiftTy LHere = LHere
+lookupShiftTy (LThere l) = LThere (lookupShiftTy @c l)
 
 -- | The constructors of a declaration, as a retained value.
 consVal :: forall d ks cs. foreach (sig :: Sig) -> Lookup sig d (MkDecl ks cs) -> Is cs

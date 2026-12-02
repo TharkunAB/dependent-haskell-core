@@ -29,6 +29,7 @@ module DHCore.Typing (
 import DHCore.Expr (Expr (..))
 import DHCore.Type (Ty (..), instTy, shiftTys, substParamsList)
 import Data.Kind (Type)
+import Data.List.Dependent.All (Lookup (..))
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
 import GHC.List (List)
@@ -72,12 +73,6 @@ data Decl = MkDecl Nat (List (List Ty))
 by its position.
 -}
 type Sig = List Decl
-
--- | @Lookup xs i x@ is evidence that @x@ is at position @i@ of @xs@.
-type Lookup :: forall a. List a -> Nat -> a -> Type
-data Lookup xs i x where
-    Here :: Lookup (x : xs) Zero x
-    There :: Lookup xs i x -> Lookup (y : xs) (Succ i) x
 
 {- | @WfTy sig n t@ is evidence that @t@ is well formed: all free type
 variables of @t@ are below @n@, and each datatype has a declaration with

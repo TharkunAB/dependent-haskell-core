@@ -419,8 +419,8 @@ freshEsSize EsNil = 1
 freshEsSize (EsCons e es) = 1 + freshESize e + freshEsSize es
 
 lookupSize :: Lookup xs i x -> Int
-lookupSize Here = 1
-lookupSize (There l) = 1 + lookupSize l
+lookupSize LHere = 1
+lookupSize (LThere l) = 1 + lookupSize l
 
 entrySize :: LookupEntry g x e -> Int
 entrySize EHere = 1

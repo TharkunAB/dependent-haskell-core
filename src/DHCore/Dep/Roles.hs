@@ -12,8 +12,10 @@ module DHCore.Dep.Roles (
     notPhantGe (..),
     roleGeRefl (..),
     roleGeTrans (..),
-    RolesLe (..),
-    RoleTableLe (..),
+    RoleLe (..),
+    ListLE (..),
+    RolesLe,
+    RoleTableLe,
     rolesLeRefl (..),
     rolesLeTrans (..),
     roleTableLeRefl (..),
@@ -35,10 +37,13 @@ import Data.Lattice.FixedPoint.Dependent (
     ListLE (..),
     invLeastPrefixedPoint,
     listDecEqLe,
+    listLERefl,
+    listLETrans,
     listSlack (..),
     listSlackLe,
     listSlackStrict,
  )
+import Data.List.Dependent.All (Prefix (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..), LTNat)
 import Data.Sigma.Dependent (Sigma (Pair))
@@ -61,17 +66,16 @@ all-nominal ('tableSlack'). Each pass keeps @rt <= rt'@ for every sound
 'RolesSig' ('stepDeclsOk').
 -}
 
+-- | Preorder view of 'RoleGe' (@RoleLe a b@ means @a <= b@).
+type RoleLe :: Role -> Role -> Type
+data RoleLe a b where
+    MkRoleLe :: RoleGe b a -> RoleLe a b
+
 -- | Pointwise order on role lists: @RolesLe small big@ means @big >= small@.
-type RolesLe :: List Role -> List Role -> Type
-data RolesLe small big where
-    RLENil :: RolesLe [] []
-    RLECons :: RoleGe b s -> RolesLe ss bs -> RolesLe (s : ss) (b : bs)
+type RolesLe = ListLE RoleLe
 
 -- | Pointwise order on role tables: @RoleTableLe small big@ means @big >= small@.
-type RoleTableLe :: RoleTable -> RoleTable -> Type
-data RoleTableLe small big where
-    RTLENil :: RoleTableLe [] []
-    RTLECons :: RolesLe s b -> RoleTableLe ss bs -> RoleTableLe (s : ss) (b : bs)
+type RoleTableLe = ListLE RolesLe
 
 -- | A role table @rt@ that is sound for @sig@ and at most every sound role table.
 type LeastRoles :: Sig -> RoleTable -> Type
@@ -109,18 +113,15 @@ composeRoleMono RGNom _ = RGNom
 
 -- | Reflexivity of 'RolesLe'.
 rolesLeRefl :: foreach (rs :: List Role) -> RolesLe rs rs
-rolesLeRefl [] = RLENil
-rolesLeRefl (r : rs) = RLECons (roleGeRefl r) (rolesLeRefl rs)
+rolesLeRefl = listLERefl (\r -> MkRoleLe (roleGeRefl r))
 
 -- | Transitivity of 'RolesLe'.
 rolesLeTrans :: RolesLe a b -> RolesLe b c -> RolesLe a c
-rolesLeTrans RLENil RLENil = RLENil
-rolesLeTrans (RLECons g1 l1) (RLECons g2 l2) = RLECons (roleGeTrans g2 g1) (rolesLeTrans l1 l2)
+rolesLeTrans = listLETrans (\(MkRoleLe g1) (MkRoleLe g2) -> MkRoleLe (roleGeTrans g2 g1))
 
 -- | Reflexivity of 'RoleTableLe'.
 roleTableLeRefl :: foreach (rt :: RoleTable) -> RoleTableLe rt rt
-roleTableLeRefl [] = RTLENil
-roleTableLeRefl (rs : rt) = RTLECons (rolesLeRefl rs) (roleTableLeRefl rt)
+roleTableLeRefl = listLERefl rolesLeRefl
 
 -- | Lookup in a 'RoleTableLe' relation gives 'RolesLe' at @rolesOf@.
 roleTableLeLookup ::
@@ -128,15 +129,15 @@ roleTableLeLookup ::
     RoleTableLe rt1 rt2 ->
     Lookup rt2 d rs2 ->
     RolesLe (rolesOf rt1 d) rs2
-roleTableLeLookup [] _ RTLENil l = case l of {}
-roleTableLeLookup (_ : _) Zero (RTLECons le _) Here = le
-roleTableLeLookup (_ : rt1) (Succ d) (RTLECons _ rest) (There l) = roleTableLeLookup rt1 d rest l
+roleTableLeLookup [] _ ListLENil l = case l of {}
+roleTableLeLookup (_ : _) Zero (ListLECons le _) LHere = le
+roleTableLeLookup (_ : rt1) (Succ d) (ListLECons _ rest) (LThere l) = roleTableLeLookup rt1 d rest l
 
 -- | 'rolesOf' agrees with 'Lookup'.
 rolesOfLookup :: foreach (rt :: RoleTable) -> Lookup rt d rs -> rolesOf rt d :~: rs
 rolesOfLookup [] l = case l of {}
-rolesOfLookup (_ : _) Here = Refl
-rolesOfLookup (_ : rt) (There l) = rolesOfLookup rt l
+rolesOfLookup (_ : _) LHere = Refl
+rolesOfLookup (_ : rt) (LThere l) = rolesOfLookup rt l
 
 -- | Upper bound of two roles.
 maxRole :: Role -> Role -> Role
@@ -280,11 +281,11 @@ shapeLookupDecl ::
     Lookup ds d (MkDecl ks cs) ->
     ShapeLookup rt d ks
 shapeLookupDecl SDNil l = case l of {}
-shapeLookupDecl (SDDecl rl _) Here = ShapeLookup Here rl
-shapeLookupDecl (SDDecl _ rest) (There l) = case shapeLookupDecl rest l of
-    ShapeLookup l' rl -> ShapeLookup (There l') rl
-shapeLookupDecl (SDNew _ rest) (There l) = case shapeLookupDecl rest l of
-    ShapeLookup l' rl -> ShapeLookup (There l') rl
+shapeLookupDecl (SDDecl rl _) LHere = ShapeLookup LHere rl
+shapeLookupDecl (SDDecl _ rest) (LThere l) = case shapeLookupDecl rest l of
+    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+shapeLookupDecl (SDNew _ rest) (LThere l) = case shapeLookupDecl rest l of
+    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
 
 -- | 'ShapeDecls' lookup for a newtype.
 shapeLookupNew ::
@@ -292,22 +293,22 @@ shapeLookupNew ::
     Lookup ds d (MkNewDecl ks rep) ->
     ShapeLookup rt d ks
 shapeLookupNew SDNil l = case l of {}
-shapeLookupNew (SDNew rl _) Here = ShapeLookup Here rl
-shapeLookupNew (SDDecl _ rest) (There l) = case shapeLookupNew rest l of
-    ShapeLookup l' rl -> ShapeLookup (There l') rl
-shapeLookupNew (SDNew _ rest) (There l) = case shapeLookupNew rest l of
-    ShapeLookup l' rl -> ShapeLookup (There l') rl
+shapeLookupNew (SDNew rl _) LHere = ShapeLookup LHere rl
+shapeLookupNew (SDDecl _ rest) (LThere l) = case shapeLookupNew rest l of
+    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+shapeLookupNew (SDNew _ rest) (LThere l) = case shapeLookupNew rest l of
+    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
 
 -- | 'RolesLe' keeps 'RoleLen'.
 roleLenLe :: RoleLen ks rs1 -> RolesLe rs1 rs2 -> RoleLen ks rs2
-roleLenLe RLNil RLENil = RLNil
-roleLenLe (RLCons rl) (RLECons _ le) = RLCons (roleLenLe rl le)
+roleLenLe RLNil ListLENil = RLNil
+roleLenLe (RLCons rl) (ListLECons _ le) = RLCons (roleLenLe rl le)
 
 -- | 'RoleTableLe' keeps 'ShapeDecls'.
 shapeLe :: ShapeDecls ds rt1 -> RoleTableLe rt1 rt2 -> ShapeDecls ds rt2
-shapeLe SDNil RTLENil = SDNil
-shapeLe (SDDecl rl rest) (RTLECons le rtle) = SDDecl (roleLenLe rl le) (shapeLe rest rtle)
-shapeLe (SDNew rl rest) (RTLECons le rtle) = SDNew (roleLenLe rl le) (shapeLe rest rtle)
+shapeLe SDNil ListLENil = SDNil
+shapeLe (SDDecl rl rest) (ListLECons le rtle) = SDDecl (roleLenLe rl le) (shapeLe rest rtle)
+shapeLe (SDNew rl rest) (ListLECons le rtle) = SDNew (roleLenLe rl le) (shapeLe rest rtle)
 
 -- | 'initParams' matches parameter kinds.
 initParamsLen :: foreach (ks :: List Kind) -> RoleLen ks (initParams ks)
@@ -322,20 +323,20 @@ initRolesShape (MkNewDecl ks _ : ds) = SDNew (initParamsLen ks) (initRolesShape 
 
 -- | 'initParams' is at most any role list of the same length.
 initParamsLe :: foreach (ks :: List Kind) -> RoleLen ks rs -> RolesLe (initParams ks) rs
-initParamsLe [] RLNil = RLENil
-initParamsLe (_ : ks) (RLCons rl) = RLECons RGPhant (initParamsLe ks rl)
+initParamsLe [] RLNil = ListLENil
+initParamsLe (_ : ks) (RLCons rl) = ListLECons (MkRoleLe RGPhant) (initParamsLe ks rl)
 
 -- | 'initRoles' is at most any sound role table.
 initRolesLe :: foreach (ds :: List Decl) -> RolesOk sig rt ds rts -> RoleTableLe (initRoles ds) rts
-initRolesLe [] RolesNil = RTLENil
-initRolesLe (MkDecl ks _ : ds) (RolesDecl rl _ rest) = RTLECons (initParamsLe ks rl) (initRolesLe ds rest)
-initRolesLe (MkNewDecl ks _ : ds) (RolesNew rl _ rest) = RTLECons (initParamsLe ks rl) (initRolesLe ds rest)
+initRolesLe [] RolesNil = ListLENil
+initRolesLe (MkDecl ks _ : ds) (RolesDecl rl _ rest) = ListLECons (initParamsLe ks rl) (initRolesLe ds rest)
+initRolesLe (MkNewDecl ks _ : ds) (RolesNew rl _ rest) = ListLECons (initParamsLe ks rl) (initRolesLe ds rest)
 
 -- | Monotonicity of 'bumpAt'.
 bumpAtMono :: foreach (p :: Nat) (req :: Role) (rs :: List Role) -> RolesLe rs (bumpAt p req rs)
-bumpAtMono _ _ [] = RLENil
-bumpAtMono Zero req (r : rs) = RLECons (maxRoleGeL r req) (rolesLeRefl rs)
-bumpAtMono (Succ p) req (r : rs) = RLECons (roleGeRefl r) (bumpAtMono p req rs)
+bumpAtMono _ _ [] = ListLENil
+bumpAtMono Zero req (r : rs) = ListLECons (MkRoleLe (maxRoleGeL r req)) (rolesLeRefl rs)
+bumpAtMono (Succ p) req (r : rs) = ListLECons (MkRoleLe (roleGeRefl r)) (bumpAtMono p req rs)
 
 -- | Monotonicity of 'bumpVar'.
 bumpVarMono :: foreach (d :: Nat) (x :: Nat) (req :: Role) (rs :: List Role) -> RolesLe rs (bumpVar d x req rs)
@@ -423,67 +424,61 @@ stepDeclsMono ::
     foreach (rt :: RoleTable) (ds :: List Decl) (rts :: RoleTable) ->
     ShapeDecls ds rts ->
     RoleTableLe rts (stepDecls rt ds rts)
-stepDeclsMono _ [] [] SDNil = RTLENil
+stepDeclsMono _ [] [] SDNil = ListLENil
 stepDeclsMono rt (decl : ds) (rs : rts) (SDDecl _ rest) =
-    RTLECons (stepDeclMono rt decl rs) (stepDeclsMono rt ds rts rest)
+    ListLECons (stepDeclMono rt decl rs) (stepDeclsMono rt ds rts rest)
 stepDeclsMono rt (decl : ds) (rs : rts) (SDNew _ rest) =
-    RTLECons (stepDeclMono rt decl rs) (stepDeclsMono rt ds rts rest)
+    ListLECons (stepDeclMono rt decl rs) (stepDeclsMono rt ds rts rest)
 
--- | @PrefixEq pref full@: @pref@ is a prefix of @full@.
-type PrefixEq :: List Role -> List Role -> Type
-data PrefixEq pref full where
-    PENil :: PrefixEq [] full
-    PECons :: PrefixEq pref full -> PrefixEq (r : pref) (r : full)
+-- | Reflexivity of 'Prefix' from 'RolesLe'.
+peRefl :: RolesLe rs rs' -> Prefix rs' rs'
+peRefl ListLENil = PrefixNil
+peRefl (ListLECons _ rest) = PrefixCons (peRefl rest)
 
--- | Reflexivity of 'PrefixEq' from 'RolesLe'.
-peRefl :: RolesLe rs rs' -> PrefixEq rs' rs'
-peRefl RLENil = PENil
-peRefl (RLECons _ rest) = PECons (peRefl rest)
-
--- | Appending at the end preserves 'PrefixEq'.
-peSnoc :: PrefixEq pref full -> PrefixEq pref (snocRole full r)
-peSnoc PENil = PENil
-peSnoc (PECons p) = PECons (peSnoc p)
+-- | Appending at the end preserves 'Prefix'.
+peSnoc :: Prefix pref full -> Prefix pref (snocRole full r)
+peSnoc PrefixNil = PrefixNil
+peSnoc (PrefixCons p) = PrefixCons (peSnoc p)
 
 -- | 'bumpAt' stays below any sound role list.
 bumpAtLe ::
     foreach (p :: Nat) (req :: Role) (rs :: List Role) ->
     RolesLe rs rs' ->
-    PrefixEq rs' full ->
+    Prefix rs' full ->
     Lookup full p r' ->
     RoleGe r' req ->
     RolesLe (bumpAt p req rs) rs'
 bumpAtLe p req rs le pe l ge = case rs of
     [] -> case le of
-        RLENil -> case p of
-            Zero -> RLENil
-            Succ _ -> RLENil
+        ListLENil -> case p of
+            Zero -> ListLENil
+            Succ _ -> ListLENil
     r : rs' -> case le of
-        RLECons g1 l1 -> case pe of
-            PECons pe' -> case p of
+        ListLECons (MkRoleLe g1) l1 -> case pe of
+            PrefixCons pe' -> case p of
                 Zero -> case l of
-                    Here -> RLECons (maxRoleLub r req g1 ge) l1
+                    LHere -> ListLECons (MkRoleLe (maxRoleLub r req g1 ge)) l1
                 Succ p' -> case l of
-                    There l' -> RLECons g1 (bumpAtLe p' req rs' l1 pe' l' ge)
+                    LThere l' -> ListLECons (MkRoleLe g1) (bumpAtLe p' req rs' l1 pe' l' ge)
 
 -- | 'bumpVar' stays below any sound role list.
 bumpVarLe ::
     foreach (d :: Nat) (x :: Nat) (req :: Role) (rs :: List Role) ->
     RolesLe rs rs' ->
-    PrefixEq rs' full ->
+    Prefix rs' full ->
     Lookup (prependNom d full) x r' ->
     RoleGe r' req ->
     RolesLe (bumpVar d x req rs) rs'
 bumpVarLe Zero p req rs le pe l ge = bumpAtLe p req rs le pe l ge
 bumpVarLe (Succ _) Zero _ _ le _ _ _ = le
-bumpVarLe (Succ d) (Succ x) req rs le pe (There l) ge = bumpVarLe d x req rs le pe l ge
+bumpVarLe (Succ d) (Succ x) req rs le pe (LThere l) ge = bumpVarLe d x req rs le pe l ge
 
 -- | 'bumpTy' stays below any sound role table.
 bumpTyLe ::
     foreach (rt :: RoleTable) (d :: Nat) (t :: Ty) (req :: Role) (rs :: List Role) ->
     RoleTableLe rt rt' ->
     RolesLe rs rs' ->
-    PrefixEq rs' full ->
+    Prefix rs' full ->
     RoleGe req' req ->
     RoleTy rt' (prependNom d full) t req' ->
     RolesLe (bumpTy rt d t req rs) rs'
@@ -509,7 +504,7 @@ bumpTyActLe ::
     NotPhant req ->
     RoleTableLe rt rt' ->
     RolesLe rs rs' ->
-    PrefixEq rs' full ->
+    Prefix rs' full ->
     RoleGe req' req ->
     RoleTy rt' (prependNom d full) t req' ->
     RolesLe (bumpTyAct rt d t req rs) rs'
@@ -539,15 +534,15 @@ bumpArgsLe ::
     foreach (rt :: RoleTable) (d :: Nat) (us :: List Ty) (drs :: List Role) (req :: Role) (rs :: List Role) ->
     RoleTableLe rt rt' ->
     RolesLe rs rs' ->
-    PrefixEq rs' full ->
+    Prefix rs' full ->
     RoleGe req' req ->
     RolesLe drs drs' ->
     RoleArgs rt' (prependNom d full) us drs' req' ->
     RolesLe (bumpArgs rt d us drs req rs) rs'
 bumpArgsLe _ _ [] _ _ _ _ le _ _ _ RANil = le
 bumpArgsLe _ _ (_ : _) [] _ _ _ _ _ _ drle rargs = case drle of
-    RLENil -> case rargs of {}
-bumpArgsLe rt d (u : us) (r : drs) req rs rtle le pe greq (RLECons gr drle) (RACons ru rargs) =
+    ListLENil -> case rargs of {}
+bumpArgsLe rt d (u : us) (r : drs) req rs rtle le pe greq (ListLECons (MkRoleLe gr) drle) (RACons ru rargs) =
     bumpArgsLe
         rt
         d
@@ -567,7 +562,7 @@ bumpTysLe ::
     foreach (rt :: RoleTable) (d :: Nat) (us :: List Ty) (req :: Role) (rs :: List Role) ->
     RoleTableLe rt rt' ->
     RolesLe rs rs' ->
-    PrefixEq rs' full ->
+    Prefix rs' full ->
     RoleGe req' req ->
     RoleTys rt' (prependNom d full) us req' ->
     RolesLe (bumpTys rt d us req rs) rs'
@@ -590,7 +585,7 @@ bumpSlotsLe ::
     foreach (rt :: RoleTable) (slots :: List Slot) (rs :: List Role) ->
     RoleTableLe rt rt' ->
     RolesLe rs rs' ->
-    PrefixEq rs' full ->
+    Prefix rs' full ->
     RoleSlots rt' full slots ->
     RolesLe (bumpSlots rt slots rs) rs'
 bumpSlotsLe _ [] _ _ le _ RSNil = le
@@ -624,11 +619,11 @@ stepDeclsLe ::
     RoleTableLe rts rts' ->
     RolesOk sig rt' ds rts' ->
     RoleTableLe (stepDecls rt ds rts) rts'
-stepDeclsLe _ [] [] _ RTLENil RolesNil = RTLENil
-stepDeclsLe rt (MkDecl _ cs : ds) (rs : rts) rtle (RTLECons le restLe) (RolesDecl _ rcs restOk) =
-    RTLECons (bumpConsLe rt cs rs rtle le rcs) (stepDeclsLe rt ds rts rtle restLe restOk)
-stepDeclsLe rt (MkNewDecl _ rep : ds) (rs : rts) rtle (RTLECons le restLe) (RolesNew _ rrep restOk) =
-    RTLECons (bumpTyLe rt Zero rep RRep rs rtle le (peRefl le) RGRep rrep) (stepDeclsLe rt ds rts rtle restLe restOk)
+stepDeclsLe _ [] [] _ ListLENil RolesNil = ListLENil
+stepDeclsLe rt (MkDecl _ cs : ds) (rs : rts) rtle (ListLECons le restLe) (RolesDecl _ rcs restOk) =
+    ListLECons (bumpConsLe rt cs rs rtle le rcs) (stepDeclsLe rt ds rts rtle restLe restOk)
+stepDeclsLe rt (MkNewDecl _ rep : ds) (rs : rts) rtle (ListLECons le restLe) (RolesNew _ rrep restOk) =
+    ListLECons (bumpTyLe rt Zero rep RRep rs rtle le (peRefl le) RGRep rrep) (stepDeclsLe rt ds rts rtle restLe restOk)
 
 -- | Every entry in a role list is 'RNom'.
 type AllNomRoles :: List Role -> Type
@@ -681,9 +676,9 @@ data ExRoleGe rs x req where
 -- | Lookup in an all-'RNom' list satisfies any demand.
 lookupAllNom :: AllNomRoles rs -> CtxLen g rs -> LookupEntry g x en -> ExRoleGe rs x req
 lookupAllNom ANRNil CLNil l = case l of {}
-lookupAllNom (ANRCons _) (CLCons _) EHere = ExRoleGe Here RGNom
+lookupAllNom (ANRCons _) (CLCons _) EHere = ExRoleGe LHere RGNom
 lookupAllNom (ANRCons anr) (CLCons cl) (EThere l) = case lookupAllNom anr cl l of
-    ExRoleGe l' g -> ExRoleGe (There l') g
+    ExRoleGe l' g -> ExRoleGe (LThere l') g
 
 -- | Lookup at a bumped variable satisfies its demand at a fixed point.
 lookupBumpVar ::
@@ -693,10 +688,10 @@ lookupBumpVar ::
     LookupEntry g x en ->
     RolesLe (bumpVar d x req rs) rsFin ->
     ExRoleGe (prependNom d rsFull) x req
-lookupBumpVar (Succ _) Zero _ _ _ (CLCons _) EHere _ = ExRoleGe Here RGNom
+lookupBumpVar (Succ _) Zero _ _ _ (CLCons _) EHere _ = ExRoleGe LHere RGNom
 lookupBumpVar (Succ d) (Succ x) req rs sn (CLCons cl) (EThere l) le =
     case lookupBumpVar d x req rs sn cl l le of
-        ExRoleGe l' g -> ExRoleGe (There l') g
+        ExRoleGe l' g -> ExRoleGe (LThere l') g
 lookupBumpVar Zero p req rs sn cl l le = lookupBumpAt p req rs sn cl l le
 
 -- | 'lookupBumpVar' at depth 0.
@@ -707,12 +702,12 @@ lookupBumpAt ::
     LookupEntry g p en ->
     RolesLe (bumpAt p req rs) rsFin ->
     ExRoleGe rsFull p req
-lookupBumpAt _ _ [] (SNNil anr) cl l RLENil = lookupAllNom anr cl l
-lookupBumpAt Zero req (r : _) (SNCons _) (CLCons _) EHere (RLECons g _) =
-    ExRoleGe Here (roleGeTrans g (maxRoleGeR r req))
-lookupBumpAt (Succ p) req (_ : rs) (SNCons sn) (CLCons cl) (EThere l) (RLECons _ le) =
+lookupBumpAt _ _ [] (SNNil anr) cl l ListLENil = lookupAllNom anr cl l
+lookupBumpAt Zero req (r : _) (SNCons _) (CLCons _) EHere (ListLECons (MkRoleLe g) _) =
+    ExRoleGe LHere (roleGeTrans g (maxRoleGeR r req))
+lookupBumpAt (Succ p) req (_ : rs) (SNCons sn) (CLCons cl) (EThere l) (ListLECons _ le) =
     case lookupBumpAt p req rs sn cl l le of
-        ExRoleGe l' g -> ExRoleGe (There l') g
+        ExRoleGe l' g -> ExRoleGe (LThere l') g
 
 -- | Soundness of 'bumpTy' at a fixed point.
 bumpTyOk ::
@@ -872,29 +867,14 @@ stepDeclsOk ::
     WfDecls sig ds ->
     RoleTableLe (stepDecls rt ds rts) rts ->
     RolesOk sig rt ds rts
-stepDeclsOk _ [] [] _ SDNil WfDeclsNil RTLENil = RolesNil
-stepDeclsOk rt (MkDecl _ cs : ds) (rs : rts) sh (SDDecl rl shRest) (WfDeclsCons _ wcs wds) (RTLECons le restLe) =
+stepDeclsOk _ [] [] _ SDNil WfDeclsNil ListLENil = RolesNil
+stepDeclsOk rt (MkDecl _ cs : ds) (rs : rts) sh (SDDecl rl shRest) (WfDeclsCons _ wcs wds) (ListLECons le restLe) =
     RolesDecl rl (bumpConsOk rt cs rs rs sh rl wcs le) (stepDeclsOk rt ds rts sh shRest wds restLe)
-stepDeclsOk rt (MkNewDecl _ rep : ds) (rs : rts) sh (SDNew rl shRest) (WfDeclsNew (WfNew _ hrep nt) wds) (RTLECons le restLe) =
+stepDeclsOk rt (MkNewDecl _ rep : ds) (rs : rts) sh (SDNew rl shRest) (WfDeclsNew (WfNew _ hrep nt) wds) (ListLECons le restLe) =
     RolesNew
         rl
         (bumpTyOk rt Zero rep RRep rs sh (snRefl rs) (paramCtxLen rl) hrep nt le)
         (stepDeclsOk rt ds rts sh shRest wds restLe)
-
--- | Preorder view of 'RoleGe' (@RoleLe a b@ means @a <= b@).
-type RoleLe :: Role -> Role -> Type
-data RoleLe a b where
-    MkRoleLe :: RoleGe b a -> RoleLe a b
-
--- | Convert 'RolesLe' to pointwise 'ListLE'.
-rolesToListLE :: RolesLe as bs -> ListLE RoleLe as bs
-rolesToListLE RLENil = ListLENil
-rolesToListLE (RLECons g rest) = ListLECons (MkRoleLe g) (rolesToListLE rest)
-
--- | Convert 'RoleTableLe' to nested pointwise 'ListLE'.
-tableToListLE :: RoleTableLe as bs -> ListLE (ListLE RoleLe) as bs
-tableToListLE RTLENil = ListLENil
-tableToListLE (RTLECons le rest) = ListLECons (rolesToListLE le) (tableToListLE rest)
 
 -- | Decide equality of two comparable roles.
 decEqRoleLe :: foreach (a :: Role) (b :: Role) -> RoleLe a b -> Dec (a :~: b)
@@ -949,7 +929,7 @@ roleSys sig =
         (\rt sh -> shapeLe sh (stepDeclsMono rt sig rt sh))
         (\rt sh -> stepDeclsMono rt sig rt sh)
         (\rt _ ok' le -> stepDeclsLe rt sig rt le le ok')
-        (\rt1 rt2 _ _ le -> listDecEqLe (listDecEqLe decEqRoleLe) rt1 rt2 (tableToListLE le))
+        (\rt1 rt2 _ _ le -> listDecEqLe (listDecEqLe decEqRoleLe) rt1 rt2 le)
         ( \rt1 rt2 _ _ le neq ->
             listSlackStrict
                 (listSlack roleSlack)
@@ -959,7 +939,7 @@ roleSys sig =
                 (listSlackStrict roleSlack (\r -> Reveal (roleSlack r) Refl) decEqRoleLe roleSlackLe roleSlackStrict)
                 rt1
                 rt2
-                (tableToListLE le)
+                le
                 neq
         )
 

@@ -343,12 +343,12 @@ typeOfD _ _ (ETy _) d = case d of {}
 
 -- | An equation slot position is a slot-type lookup.
 eqSlotLookup :: EqSlotAt slots k f -> Lookup (slotsTys slots) k f
-eqSlotLookup EqSlotL = Here
-eqSlotLookup EqSlotR = There Here
+eqSlotLookup EqSlotL = LHere
+eqSlotLookup EqSlotR = LThere LHere
 eqSlotLookup (EqSlotSkipEx e) = eqSlotLookup e
-eqSlotLookup (EqSlotSkipEq e) = There (There (eqSlotLookup e))
-eqSlotLookup (EqSlotSkipField e) = There (eqSlotLookup e)
-eqSlotLookup (EqSlotSkipFieldR e) = There (eqSlotLookup e)
+eqSlotLookup (EqSlotSkipEq e) = LThere (LThere (eqSlotLookup e))
+eqSlotLookup (EqSlotSkipField e) = LThere (eqSlotLookup e)
+eqSlotLookup (EqSlotSkipFieldR e) = LThere (eqSlotLookup e)
 
 -- | The two types of a coercion, from its derivation.
 coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> Is2 t1 t2
@@ -591,9 +591,9 @@ proArgs (Is (TPro _ _ ts)) = Is ts
 -- | The well-formedness of a datatype declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig ks cs
 wfDeclAt WfDeclsNil l = case l of {}
-wfDeclAt (WfDeclsCons _ wc _) Here = wc
-wfDeclAt (WfDeclsCons _ _ wd) (There l) = wfDeclAt wd l
-wfDeclAt (WfDeclsNew _ wd) (There l) = wfDeclAt wd l
+wfDeclAt (WfDeclsCons _ wc _) LHere = wc
+wfDeclAt (WfDeclsCons _ _ wd) (LThere l) = wfDeclAt wd l
+wfDeclAt (WfDeclsNew _ wd) (LThere l) = wfDeclAt wd l
 
 -- | Role evidence for an algebraic datatype declaration in a role-checked signature.
 type RolesDeclAt :: RoleTable -> RoleTable -> Nat -> List Kind -> List Con -> Type
@@ -603,11 +603,11 @@ data RolesDeclAt rt rts d ks cs where
 -- | Extract role evidence for a datatype declaration.
 rolesDeclAt :: RolesOk sig rt ds rts -> Lookup ds d (MkDecl ks cs) -> RolesDeclAt rt rts d ks cs
 rolesDeclAt RolesNil l = case l of {}
-rolesDeclAt (RolesDecl rl rc _) Here = RolesDeclAt Here rl rc
-rolesDeclAt (RolesDecl _ _ rest) (There l) = case rolesDeclAt rest l of
-    RolesDeclAt lr rl rc -> RolesDeclAt (There lr) rl rc
-rolesDeclAt (RolesNew _ _ rest) (There l) = case rolesDeclAt rest l of
-    RolesDeclAt lr rl rc -> RolesDeclAt (There lr) rl rc
+rolesDeclAt (RolesDecl rl rc _) LHere = RolesDeclAt LHere rl rc
+rolesDeclAt (RolesDecl _ _ rest) (LThere l) = case rolesDeclAt rest l of
+    RolesDeclAt lr rl rc -> RolesDeclAt (LThere lr) rl rc
+rolesDeclAt (RolesNew _ _ rest) (LThere l) = case rolesDeclAt rest l of
+    RolesDeclAt lr rl rc -> RolesDeclAt (LThere lr) rl rc
 
 -- | Role evidence for a newtype declaration in a role-checked signature.
 type RolesNewAt :: RoleTable -> RoleTable -> Nat -> List Kind -> Ty -> Type
@@ -617,17 +617,17 @@ data RolesNewAt rt rts d ks rep where
 -- | Extract role evidence for a newtype declaration.
 rolesNewAt :: RolesOk sig rt ds rts -> Lookup ds d (MkNewDecl ks rep) -> RolesNewAt rt rts d ks rep
 rolesNewAt RolesNil l = case l of {}
-rolesNewAt (RolesDecl _ _ rest) (There l) = case rolesNewAt rest l of
-    RolesNewAt lr rl rrep -> RolesNewAt (There lr) rl rrep
-rolesNewAt (RolesNew rl rrep _) Here = RolesNewAt Here rl rrep
-rolesNewAt (RolesNew _ _ rest) (There l) = case rolesNewAt rest l of
-    RolesNewAt lr rl rrep -> RolesNewAt (There lr) rl rrep
+rolesNewAt (RolesDecl _ _ rest) (LThere l) = case rolesNewAt rest l of
+    RolesNewAt lr rl rrep -> RolesNewAt (LThere lr) rl rrep
+rolesNewAt (RolesNew rl rrep _) LHere = RolesNewAt LHere rl rrep
+rolesNewAt (RolesNew _ _ rest) (LThere l) = case rolesNewAt rest l of
+    RolesNewAt lr rl rrep -> RolesNewAt (LThere lr) rl rrep
 
 -- | The well-formedness of the fields of a constructor.
 wfConAt :: WfCons sig ks cs -> Lookup cs i con -> WfCon sig ks con
 wfConAt WfConsNil l = case l of {}
-wfConAt (WfConsCons wf _) Here = wf
-wfConAt (WfConsCons _ wc) (There l) = wfConAt wc l
+wfConAt (WfConsCons wf _) LHere = wf
+wfConAt (WfConsCons _ wc) (LThere l) = wfConAt wc l
 
 -- | The constructors of an index datatype, with the flags of the signature.
 type IdxConsOf :: Sig -> List Con -> Type
@@ -647,10 +647,10 @@ data FlagAt sig fl decl where
 -- | A marked declaration is an index declaration.
 flagsAt :: IdxFlags sig fl ds fs -> Lookup ds d decl -> Lookup fs d True -> FlagAt sig fl decl
 flagsAt IFNil ld _ = case ld of {}
-flagsAt (IFIdx ic _) Here Here = FlagIdx ic
-flagsAt (IFNot _) Here lf = case lf of {}
-flagsAt (IFIdx _ rest) (There ld) (There lf) = flagsAt rest ld lf
-flagsAt (IFNot rest) (There ld) (There lf) = flagsAt rest ld lf
+flagsAt (IFIdx ic _) LHere LHere = FlagIdx ic
+flagsAt (IFNot _) LHere lf = case lf of {}
+flagsAt (IFIdx _ rest) (LThere ld) (LThere lf) = flagsAt rest ld lf
+flagsAt (IFNot rest) (LThere ld) (LThere lf) = flagsAt rest ld lf
 
 -- | The fields of a constructor of an index datatype, with their telescope.
 type IdxFieldsOf :: Sig -> List Bool -> List Slot -> Type
@@ -660,8 +660,8 @@ data IdxFieldsOf sig fl slots where
 -- | The fields of a constructor of an index datatype. See 'IdxFieldsOf'.
 idxFieldsOfAt :: IdxCons sig fl cs -> Lookup cs j (MkCon slots) -> IdxFieldsOf sig fl slots
 idxFieldsOfAt IdxConsNil lc = case lc of {}
-idxFieldsOfAt (IdxConsCons fo fs _) Here = IdxFieldsOf fo fs
-idxFieldsOfAt (IdxConsCons _ _ ic) (There lc) = idxFieldsOfAt ic lc
+idxFieldsOfAt (IdxConsCons fo fs _) LHere = IdxFieldsOf fo fs
+idxFieldsOfAt (IdxConsCons _ _ ic) (LThere lc) = idxFieldsOfAt ic lc
 
 -- | A shift keeps the entry kind of a type.
 tyEntryKindShift :: forall (c :: Nat). foreach (t :: Ty) -> tyEntryKind (shiftTy c t) :~: tyEntryKind t
@@ -686,10 +686,10 @@ entryKindShift (ECoer _ _) = Refl
 -- | The kind of the entry at a position is at that position of the entry kinds.
 entryKindAt :: foreach (ps :: List Entry) -> LookupEntry ps x en -> Lookup (entryKinds ps) x (entryKind en)
 entryKindAt (en : _) EHere = case entryKindShift @Zero en of
-    Refl -> Here
+    Refl -> LHere
 entryKindAt (_ : g) (EThere l) = case entryAt g l of
     Is en' -> case entryKindShift @Zero en' of
-        Refl -> There (entryKindAt g l)
+        Refl -> LThere (entryKindAt g l)
 entryKindAt [] l = case l of {}
 
 -- | The entry kinds of a parameter context are its kinds.

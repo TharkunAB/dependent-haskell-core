@@ -27,9 +27,10 @@ module DHCore.Dep.Par (
     parNomRefl (..),
     parNomRefls (..),
     ParNomStar,
-    StarArgsNom (..),
+    All2 (..),
+    StarArgsNom,
     JoinNom,
-    JoinArgsNom (..),
+    JoinArgsNom,
     starNomTarget (..),
     confluenceNom (..),
     joinNomRefl (..),
@@ -70,11 +71,11 @@ module DHCore.Dep.Par (
     parRoleArgsRefl (..),
     parNomToRep (..),
     ParRepStar,
-    StarArgsRep (..),
+    StarArgsRep,
     StarRole (..),
     StarRoleArgs (..),
     JoinRep,
-    JoinArgsRep (..),
+    JoinArgsRep,
     JoinRole (..),
     JoinRoleArgs (..),
     confluenceRep (..),
@@ -113,8 +114,9 @@ import DHCore.Dep.Typing (RoleArgs (..), RoleGe (..), RoleTy (..), RoleTys (..),
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
+import Data.List.Dependent.All (All2 (..), all2Refl)
 import Data.Nat.Dependent (Nat (..))
-import Data.Relation.Rewriting.Dependent (Star (..), joinTransR, starImage, starSingle, starTrans, triangleToConfluentR)
+import Data.Relation.Rewriting.Dependent (Star (..), joinTransR, starSingle, starTrans, triangleToConfluentR)
 import qualified Data.Relation.Rewriting.Dependent as Rew
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import GHC.List (List)
@@ -542,19 +544,13 @@ trianglesNom (a : as) (PNCons p ps) = PNCons (triangleNom a p) (trianglesNom as 
 type ParNomStar = Star ParNom
 
 -- | Many nominal steps of each term of a list.
-type StarArgsNom :: List U -> List U -> Type
-data StarArgsNom as bs where
-    SANNil :: StarArgsNom [] []
-    SANCons :: ParNomStar a b -> StarArgsNom as bs -> StarArgsNom (a : as) (b : bs)
+type StarArgsNom = All2 ParNomStar
 
 -- | Two terms with a common reduct under 'ParNom'.
 type JoinNom = Rew.Join ParNom
 
 -- | Two lists with a common reduct under 'ParNom', term by term.
-type JoinArgsNom :: List U -> List U -> Type
-data JoinArgsNom as bs where
-    JANNil :: JoinArgsNom [] []
-    JANCons :: JoinNom a b -> JoinArgsNom as bs -> JoinArgsNom (a : as) (b : bs)
+type JoinArgsNom = All2 JoinNom
 
 -- | The target of many nominal steps.
 starNomTarget :: foreach (a :: U) -> ParNomStar a b -> Is b
@@ -602,8 +598,8 @@ parsNomStarTail b (StarStep ps rest) = StarStep (PNCons (parNomRefl b) ps) (pars
 
 -- | Combine element-wise nominal reductions into a list reduction.
 starArgsNomToPars :: foreach (as :: List U) -> StarArgsNom as bs -> ParsNomStar as bs
-starArgsNomToPars [] SANNil = StarRefl
-starArgsNomToPars (a : as) (SANCons s ss) = case starNomTarget a s of
+starArgsNomToPars [] ANil2 = StarRefl
+starArgsNomToPars (a : as) (ACons2 s ss) = case starNomTarget a s of
     Is b -> starTrans (parsNomStarHead as s) (parsNomStarTail b (starArgsNomToPars as ss))
 
 -- | Lift a list reduction to a former under 'ParNom'.
@@ -622,9 +618,9 @@ data SplitJoinNom (as :: List U) (bs :: List U) where
 
 -- | See 'SplitJoinNom'.
 splitJoinNom :: foreach (as :: List U) (bs :: List U) -> JoinArgsNom as bs -> SplitJoinNom as bs
-splitJoinNom [] [] JANNil = SplitJoinNom SANNil SANNil
-splitJoinNom (_ : as) (_ : bs) (JANCons (Rew.MkJoin x y) ja) = case splitJoinNom as bs ja of
-    SplitJoinNom sa sb -> SplitJoinNom (SANCons x sa) (SANCons y sb)
+splitJoinNom [] [] ANil2 = SplitJoinNom ANil2 ANil2
+splitJoinNom (_ : as) (_ : bs) (ACons2 (Rew.MkJoin x y) ja) = case splitJoinNom as bs ja of
+    SplitJoinNom sa sb -> SplitJoinNom (ACons2 x sa) (ACons2 y sb)
 splitJoinNom [] (_ : _) ja = case ja of {}
 splitJoinNom (_ : _) [] ja = case ja of {}
 
@@ -640,11 +636,11 @@ joinNomCon _ _ as bs ja = case splitJoinNom as bs ja of
 
 -- | Joinable bodies give a joinable binder under 'ParNom'.
 joinNomBind :: JoinNom a b -> JoinNom (UBind a) (UBind b)
-joinNomBind (Rew.MkJoin x y) = Rew.MkJoin (starImage @UBind PNBind x) (starImage @UBind PNBind y)
+joinNomBind = Rew.joinImage @UBind PNBind
 
 -- | Joinable payloads give a joinable 'UNom' under 'ParNom'.
 joinNomNom :: JoinNom a b -> JoinNom (UNom a) (UNom b)
-joinNomNom (Rew.MkJoin x y) = Rew.MkJoin (starImage @UNom PNNom x) (starImage @UNom PNNom y)
+joinNomNom = Rew.joinImage @UNom PNNom
 
 -- | Many nominal steps under a shift.
 starNomShift :: foreach (c :: Nat) (a :: U) -> ParNomStar a b -> ParNomStar (shiftU c a) (shiftU c b)
@@ -658,8 +654,8 @@ joinNomShift c a b (Rew.MkJoin x y) = Rew.MkJoin (starNomShift c a x) (starNomSh
 
 -- | 'joinNomShift' on lists.
 joinArgsNomShift :: foreach (c :: Nat) (as :: List U) (bs :: List U) -> JoinArgsNom as bs -> JoinArgsNom (shiftUs c as) (shiftUs c bs)
-joinArgsNomShift _ [] [] JANNil = JANNil
-joinArgsNomShift c (a : as) (b : bs) (JANCons j ja) = JANCons (joinNomShift c a b j) (joinArgsNomShift c as bs ja)
+joinArgsNomShift _ [] [] ANil2 = ANil2
+joinArgsNomShift c (a : as) (b : bs) (ACons2 j ja) = ACons2 (joinNomShift c a b j) (joinArgsNomShift c as bs ja)
 joinArgsNomShift _ [] (_ : _) ja = case ja of {}
 joinArgsNomShift _ (_ : _) [] ja = case ja of {}
 
@@ -692,24 +688,23 @@ joinNomSubstParamsU as bs u ja = case splitJoinNom as bs ja of
 
 -- | Every list joins itself under 'ParNom'.
 joinArgsNomRefl :: foreach (as :: List U) -> JoinArgsNom as as
-joinArgsNomRefl [] = JANNil
-joinArgsNomRefl (_ : as) = JANCons joinNomRefl (joinArgsNomRefl as)
+joinArgsNomRefl = all2Refl (\_ -> Rew.joinRefl)
 
 -- | Append two 'JoinArgsNom' lists.
 joinArgsNomAppend :: JoinArgsNom as1 bs1 -> JoinArgsNom as2 bs2 -> JoinArgsNom (appendUs as1 as2) (appendUs bs1 bs2)
-joinArgsNomAppend JANNil jb = jb
-joinArgsNomAppend (JANCons j ja) jb = JANCons j (joinArgsNomAppend ja jb)
+joinArgsNomAppend ANil2 jb = jb
+joinArgsNomAppend (ACons2 j ja) jb = ACons2 j (joinArgsNomAppend ja jb)
 
 -- | Nominal joinability at a position of a list.
 joinNomNth :: JoinArgsNom as bs -> foreach (k :: Nat) -> JoinNom (nthU as k) (nthU bs k)
-joinNomNth JANNil _ = joinNomRefl
-joinNomNth (JANCons j _) Zero = j
-joinNomNth (JANCons _ ja) (Succ k) = joinNomNth ja k
+joinNomNth ANil2 _ = joinNomRefl
+joinNomNth (ACons2 j _) Zero = j
+joinNomNth (ACons2 _ ja) (Succ k) = joinNomNth ja k
 
 -- | Joinable arguments of an application give a joinable application under 'ParNom'.
 joinNomApply :: foreach (f :: U) (as :: List U) (bs :: List U) -> JoinArgsNom as bs -> JoinNom (applyU f as) (applyU f bs)
-joinNomApply _ [] [] JANNil = joinNomRefl
-joinNomApply f (a : as) (_ : bs) (JANCons (Rew.MkJoin x y) ja) = case starNomTarget a x of
+joinNomApply _ [] [] ANil2 = joinNomRefl
+joinNomApply f (a : as) (_ : bs) (ACons2 (Rew.MkJoin x y) ja) = case starNomTarget a x of
     Is u -> case joinNomApply (UApp f u) as bs ja of
         Rew.MkJoin s1 s2 ->
             Rew.MkJoin
@@ -735,18 +730,17 @@ applyNomLeft (a : as) s = applyNomLeft as (appNomLeft a s)
 
 -- | No nominal steps of each term.
 starArgsNomRefl :: foreach (as :: List U) -> StarArgsNom as as
-starArgsNomRefl [] = SANNil
-starArgsNomRefl (_ : as) = SANCons StarRefl (starArgsNomRefl as)
+starArgsNomRefl = all2Refl (\_ -> StarRefl)
 
 -- | One nominal step of each term, then more steps.
 starArgsNomCons :: ParsNom as bs -> StarArgsNom bs cs -> StarArgsNom as cs
-starArgsNomCons PNNil SANNil = SANNil
-starArgsNomCons (PNCons p ps) (SANCons s ss) = SANCons (StarStep p s) (starArgsNomCons ps ss)
+starArgsNomCons PNNil ANil2 = ANil2
+starArgsNomCons (PNCons p ps) (ACons2 s ss) = ACons2 (StarStep p s) (starArgsNomCons ps ss)
 
 -- | Meet two 'StarArgsNom' with the same target list.
 meetArgsNom :: StarArgsNom as us -> StarArgsNom bs us -> JoinArgsNom as bs
-meetArgsNom SANNil SANNil = JANNil
-meetArgsNom (SANCons x sa) (SANCons y sb) = JANCons (Rew.MkJoin x y) (meetArgsNom sa sb)
+meetArgsNom ANil2 ANil2 = ANil2
+meetArgsNom (ACons2 x sa) (ACons2 y sb) = ACons2 (Rew.MkJoin x y) (meetArgsNom sa sb)
 
 -- | Steps from any former keep its tag and datum under 'ParNom'.
 data FromNodeNom (t :: Nat) (d :: Nat) (as :: List U) (u :: U) where
@@ -1228,8 +1222,8 @@ parRoleArgsNth ::
     ParRoleArgs sig rt rs bs cs ->
     ParRole sig rt req (nthU bs p) (nthU cs p)
 parRoleArgsNth sig rt _ [] _ req _ _ PRANil = parRoleRefl sig rt req (UNode Zero Zero [])
-parRoleArgsNth sig rt (r : _) (b : _) Zero req Here ge (PRACons pr _) = parRoleGe sig rt r req b ge pr
-parRoleArgsNth sig rt (_ : rs) (_ : bs) (Succ p) req (There l) ge (PRACons _ rest) = parRoleArgsNth sig rt rs bs p req l ge rest
+parRoleArgsNth sig rt (r : _) (b : _) Zero req LHere ge (PRACons pr _) = parRoleGe sig rt r req b ge pr
+parRoleArgsNth sig rt (_ : rs) (_ : bs) (Succ p) req (LThere l) ge (PRACons _ rest) = parRoleArgsNth sig rt rs bs p req l ge rest
 parRoleArgsNth _ _ [] (_ : _) _ _ l _ (PRAExtra _ _) = case l of {}
 
 -- | Extract 'ParNom' from 'ParRole' at 'RNom'.
@@ -1437,12 +1431,12 @@ data SigAt sig d where
 -- | Classify declaration @d@ in @sig@.
 sigAt :: foreach (sig :: Sig) (d :: Nat) -> SigAt sig d
 sigAt [] _ = SigNone Refl
-sigAt (MkDecl _ _ : _) Zero = SigData Here Refl
-sigAt (MkNewDecl _ rep : _) Zero = SigNew (Is rep) Here Refl
+sigAt (MkDecl _ _ : _) Zero = SigData LHere Refl
+sigAt (MkNewDecl _ rep : _) Zero = SigNew (Is rep) LHere Refl
 sigAt (_ : sig) (Succ d) = case sigAt sig d of
     SigNone eq -> SigNone eq
-    SigData l eq -> SigData (There l) eq
-    SigNew irep l eq -> SigNew irep (There l) eq
+    SigData l eq -> SigData (LThere l) eq
+    SigNew irep l eq -> SigNew irep (LThere l) eq
 
 -- | Triangle property for 'ParRole'.
 triangleRole ::
@@ -1541,10 +1535,7 @@ trianglesRep sig rt rsig (a : as) (PRCons p ps) = PRCons (triangleRep sig rt rsi
 type ParRepStar sig rt = Star (ParRep sig rt)
 
 -- | Many representational steps on each term of a list.
-type StarArgsRep :: Sig -> RoleTable -> List U -> List U -> Type
-data StarArgsRep sig rt as bs where
-    SARNil :: StarArgsRep sig rt [] []
-    SARCons :: ParRepStar sig rt a b -> StarArgsRep sig rt as bs -> StarArgsRep sig rt (a : as) (b : bs)
+type StarArgsRep sig rt = All2 (ParRepStar sig rt)
 
 -- | Many role-indexed steps on one argument.
 type StarRole :: Sig -> RoleTable -> Role -> U -> U -> Type
@@ -1564,10 +1555,7 @@ data StarRoleArgs sig rt rs as bs where
 type JoinRep sig rt = Rew.Join (ParRep sig rt)
 
 -- | Two lists with a common reduct under 'ParRep', term by term.
-type JoinArgsRep :: Sig -> RoleTable -> List U -> List U -> Type
-data JoinArgsRep sig rt as bs where
-    JARNil :: JoinArgsRep sig rt [] []
-    JARCons :: JoinRep sig rt a b -> JoinArgsRep sig rt as bs -> JoinArgsRep sig rt (a : as) (b : bs)
+type JoinArgsRep sig rt = All2 (JoinRep sig rt)
 
 -- | Role-indexed joinability.
 type JoinRole :: Sig -> RoleTable -> Role -> U -> U -> Type
@@ -1628,13 +1616,11 @@ joinRepStep p = Rew.MkJoin (starSingle p) StarRefl
 
 -- | Lift 'ParNomStar' to 'ParRepStar'.
 starNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) -> ParNomStar a b -> ParRepStar sig rt a b
-starNomToRep _ _ _ StarRefl = StarRefl
-starNomToRep sig rt a (StarStep p rest) = case parNomTarget a p of
-    Is a1 -> StarStep (parNomToRep sig rt a p) (starNomToRep sig rt a1 rest)
+starNomToRep sig rt = Rew.starMapR parNomTargetInspect (\u p -> parNomToRep sig rt u p)
 
 -- | Lift 'JoinNom' to 'JoinRep'.
 joinNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) (b :: U) -> JoinNom a b -> JoinRep sig rt a b
-joinNomToRep sig rt a b (Rew.MkJoin x y) = Rew.MkJoin (starNomToRep sig rt a x) (starNomToRep sig rt b y)
+joinNomToRep sig rt = Rew.joinMapR parNomTargetInspect (\u p -> parNomToRep sig rt u p)
 
 -- | Many representational steps on a list.
 type ParsRepStar sig rt = Star (ParsRep sig rt)
@@ -1651,8 +1637,8 @@ parsRepStarTail sig rt b (StarStep ps rest) = StarStep (PRCons (parRepRefl sig r
 
 -- | Combine element-wise representational reductions into a list reduction.
 starArgsRepToPars :: foreach (sig :: Sig) (rt :: RoleTable) (as :: List U) -> StarArgsRep sig rt as bs -> ParsRepStar sig rt as bs
-starArgsRepToPars _ _ [] SARNil = StarRefl
-starArgsRepToPars sig rt (a : as) (SARCons s ss) = case starRepTarget sig rt a s of
+starArgsRepToPars _ _ [] ANil2 = StarRefl
+starArgsRepToPars sig rt (a : as) (ACons2 s ss) = case starRepTarget sig rt a s of
     Is b -> starTrans (parsRepStarHead sig rt as s) (parsRepStarTail sig rt b (starArgsRepToPars sig rt as ss))
 
 -- | Split 'JoinArgsRep' into two 'StarArgsRep'.
@@ -1661,9 +1647,9 @@ data SplitJoinRep (sig :: Sig) (rt :: RoleTable) (as :: List U) (bs :: List U) w
 
 -- | See 'SplitJoinRep'.
 splitJoinRep :: foreach (as :: List U) (bs :: List U) -> JoinArgsRep sig rt as bs -> SplitJoinRep sig rt as bs
-splitJoinRep [] [] JARNil = SplitJoinRep SARNil SARNil
-splitJoinRep (_ : as) (_ : bs) (JARCons (Rew.MkJoin x y) ja) = case splitJoinRep as bs ja of
-    SplitJoinRep sa sb -> SplitJoinRep (SARCons x sa) (SARCons y sb)
+splitJoinRep [] [] ANil2 = SplitJoinRep ANil2 ANil2
+splitJoinRep (_ : as) (_ : bs) (ACons2 (Rew.MkJoin x y) ja) = case splitJoinRep as bs ja of
+    SplitJoinRep sa sb -> SplitJoinRep (ACons2 x sa) (ACons2 y sb)
 splitJoinRep [] (_ : _) ja = case ja of {}
 splitJoinRep (_ : _) [] ja = case ja of {}
 
@@ -1793,11 +1779,11 @@ joinRepCon sig rt d as bs ja = case splitJoinRoleArgs as bs ja of
 
 -- | Joinable bodies give a joinable binder under 'ParRep'.
 joinRepBind :: JoinRep sig rt a b -> JoinRep sig rt (UBind a) (UBind b)
-joinRepBind (Rew.MkJoin x y) = Rew.MkJoin (starImage @UBind PRBind x) (starImage @UBind PRBind y)
+joinRepBind = Rew.joinImage @UBind PRBind
 
 -- | Nominally joinable payloads give a joinable 'UNom' under 'ParRep'.
 joinRepNom :: JoinNom a b -> JoinRep sig rt (UNom a) (UNom b)
-joinRepNom (Rew.MkJoin x y) = Rew.MkJoin (starImage @UNom PRNom x) (starImage @UNom PRNom y)
+joinRepNom = Rew.joinImage @UNom PRNom
 
 -- | Many representational steps under a shift.
 starRepShift :: foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (a :: U) -> ParRepStar sig rt a b -> ParRepStar sig rt (shiftU c a) (shiftU c b)
@@ -1857,18 +1843,17 @@ joinRoleGe sig rt RNom RRep a b RGNom (JRNom j) = JRRep (joinNomToRep sig rt a b
 
 -- | No representational steps of each term.
 starArgsRepRefl :: foreach (as :: List U) -> StarArgsRep sig rt as as
-starArgsRepRefl [] = SARNil
-starArgsRepRefl (_ : as) = SARCons StarRefl (starArgsRepRefl as)
+starArgsRepRefl = all2Refl (\_ -> StarRefl)
 
 -- | One representational step of each term, then more steps.
 starArgsRepCons :: ParsRep sig rt as bs -> StarArgsRep sig rt bs cs -> StarArgsRep sig rt as cs
-starArgsRepCons PRNil SARNil = SARNil
-starArgsRepCons (PRCons p ps) (SARCons s ss) = SARCons (StarStep p s) (starArgsRepCons ps ss)
+starArgsRepCons PRNil ANil2 = ANil2
+starArgsRepCons (PRCons p ps) (ACons2 s ss) = ACons2 (StarStep p s) (starArgsRepCons ps ss)
 
 -- | Meet two 'StarArgsRep'.
 meetArgsRep :: StarArgsRep sig rt as us -> StarArgsRep sig rt bs us -> JoinArgsRep sig rt as bs
-meetArgsRep SARNil SARNil = JARNil
-meetArgsRep (SARCons x sa) (SARCons y sb) = JARCons (Rew.MkJoin x y) (meetArgsRep sa sb)
+meetArgsRep ANil2 ANil2 = ANil2
+meetArgsRep (ACons2 x sa) (ACons2 y sb) = ACons2 (Rew.MkJoin x y) (meetArgsRep sa sb)
 
 -- | Reflexivity of 'StarRole'.
 starRoleRefl :: foreach (r :: Role) (a :: U) -> StarRole sig rt r a a
