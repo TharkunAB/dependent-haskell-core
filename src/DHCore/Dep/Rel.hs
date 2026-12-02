@@ -31,7 +31,7 @@ relWkKind :: foreach (g :: List Entry) -> HasKind sig g t k -> HasKind sig (relC
 relWkKind g d = rxKind (relaxAll g) d
 
 -- | Datatype argument kinding holds in @Rel(Γ)@.
-relWkKArgs :: foreach (g :: List Entry) -> KArgs sig g ts ks -> KArgs sig (relCtx g) ts ks
+relWkKArgs :: foreach (g :: List Entry) -> KArgs sig g ts ks env -> KArgs sig (relCtx g) ts ks env
 relWkKArgs g d = rxKArgs (relaxAll g) d
 
 -- | A coercion derivation holds in @Rel(Γ)@.
@@ -69,9 +69,9 @@ rxKind r (KTm de eq) = case relaxRel r of
     Refl -> KTm de eq
 
 -- | 'rxKind' on the arguments of a datatype.
-rxKArgs :: Relax g g' -> KArgs sig g ts ks -> KArgs sig g' ts ks
+rxKArgs :: Relax g g' -> KArgs sig g ts ks env -> KArgs sig g' ts ks env
 rxKArgs _ KArgsNil = KArgsNil
-rxKArgs r (KArgsCons ck k ks) = KArgsCons ck (rxKind r k) (rxKArgs r ks)
+rxKArgs r (KArgsCons k ks) = KArgsCons (rxKind r k) (rxKArgs r ks)
 
 -- | 'rxKind' on the index terms of a promoted constructor.
 rxKFields :: Relax g g' -> KFields sig g ts fs -> KFields sig g' ts fs
@@ -91,7 +91,7 @@ rxCo r (CStep st de) = case relaxRel r of
     Refl -> CStep st de
 rxCo r (CNthCon c l1 l2) = CNthCon (rxCo r c) l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
-rxCo r (CField c ld lc lk fo ok) = CField (rxCo r c) ld lc lk fo (rxSlotsOk r ok)
+rxCo r (CField c ld lc sa fo ok eq1 eq2) = CField (rxCo r c) ld lc sa fo (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
 rxCo r (CArr d1 d2) = CArr (rxCo r d1) (rxCo r d2)
 rxCo r (CAll wk d) = CAll (rxWfKind r wk) (rxCo (RSame r) d)
@@ -99,7 +99,7 @@ rxCo r (CPi ka d) = CPi (rxKind r ka) (rxCo (RSame r) d)
 rxCo r (CDom d) = CDom (rxCo r d)
 rxCo r (CCod d) = CCod (rxCo r d)
 rxCo r (CInst d kt) = CInst (rxCo r d) (rxKind r kt)
-rxCo r (CFieldR d ld lc eqs fo ok) = CFieldR (rxRCo r d) ld lc eqs fo (rxSlotsOk r ok)
+rxCo r (CFieldR d ld lc sa fo ok eq1 eq2) = CFieldR (rxRCo r d) ld lc sa fo (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCoArrL d) = CCoArrL (rxRCo r d)
 rxCo r (CCoArrR d) = CCoArrR (rxRCo r d)
 rxCo r (CAllDom d) = CAllDom (rxRCo r d)
@@ -127,7 +127,7 @@ rxRCo r (RCInstK d kt) = RCInstK (rxRCo r d) (rxKind r kt)
 rxRCo r (RCPiDom d) = RCPiDom (rxRCo r d)
 rxRCo r (RCInstR d de) = RCInstR (rxRCo r d) (rxTy r de)
 rxRCo r (RCCoInst d dco) = RCCoInst (rxRCo r d) (rxCo r dco)
-rxRCo r (RCField d ld lc lk fo ok) = RCField (rxRCo r d) ld lc lk fo (rxSlotsOk r ok)
+rxRCo r (RCField d ld lc sa fo ok eq1 eq2) = RCField (rxRCo r d) ld lc sa fo (rxSlotsOk r ok) eq1 eq2
 
 -- | 'rxRCo' on the arguments of 'RCoCon'.
 rxRCoArgs :: Relax g g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2

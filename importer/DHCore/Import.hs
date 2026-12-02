@@ -251,6 +251,8 @@ trExpr tys tms expr = case expr of
     Core.Cast _ co -> failM ("cast: " ++ pp co)
     Core.Type t -> failM ("type in expression position: " ++ pp t)
     Core.Coercion co -> failM ("coercion: " ++ pp co)
+    Core.Pack{} -> failM ("existential pack: " ++ pp expr)
+    Core.Unpack{} -> failM ("existential unpack: " ++ pp expr)
 
 -- | Translate an application spine.
 trApp :: [TyVar] -> TermEnv -> Core.CoreExpr -> M Expr

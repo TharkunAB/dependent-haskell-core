@@ -55,14 +55,15 @@ module DHCore.Dep.EraseThm (
 ) where
 
 import DHCore.Dep.Context (Is (..), lookupVal)
-import DHCore.Dep.Ends (coRight (..), nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), rcoRight (..))
+import DHCore.Dep.Ends (coRight (..), nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight (..))
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Preserve (preserve)
-import DHCore.Dep.Sig (lookupUnique, slotOrder (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..), lookupUnique, slotOrder (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..), StepsTo, Value (..), applyOrd (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
+    Kind (..),
     RCo (..),
     Repl (..),
     SlotTag (..),
@@ -206,6 +207,7 @@ substRTerms c s (e : es) = substRTerm c s e : substRTerms c s es
 rApplyOrd :: List SlotTag -> RTerm -> List RTerm -> RTerm
 rApplyOrd [] alt _ = alt
 rApplyOrd (TagTy : ord) alt es = rApplyOrd ord (RUnbox alt) es
+rApplyOrd (TagTyK : ord) alt es = rApplyOrd ord (RUnbox alt) es
 rApplyOrd (TagCo : ord) alt es = rApplyOrd ord (RCoApp alt) es
 rApplyOrd (TagTm : _) alt [] = alt
 rApplyOrd (TagTm : ord) alt (e : es) = rApplyOrd ord (RApp alt e) es
@@ -327,51 +329,65 @@ eraseSubstEs c r (e : es) = case eraseSubst c r e of
 
 -- | Pushing a nominal cast into well-typed constructor fields does not change their erased terms.
 erasePushEsOrd ::
-    forall sig g slots xs ts.
-    foreach (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    forall sig g xs ts.
+    foreach (slots :: List Slot) (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
     SlotsOk sig g slots xs kos es ts ->
     eraseTerms (pushEsOrd (slotOrder slots) j co xs0 k kos es kos0 es0) :~: eraseTerms es
-erasePushEsOrd _ _ _ _ _ _ _ _ SlotsNil = Refl
-erasePushEsOrd j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
-    erasePushEsOrd j co xs0 k kos es kos0 es0 rest
-erasePushEsOrd j co xs0 k kos es kos0 es0 (SlotsEq _ rest) = case kos of
-    _ : kos' -> erasePushEsOrd j co xs0 (Succ (Succ k)) kos' es kos0 es0 rest
-erasePushEsOrd j co xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
-    _ : es' -> case erasePushEsOrd j co xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
-erasePushEsOrd j co xs0 k kos es kos0 es0 (SlotsFieldR _ rest) = case es of
-    _ : es' -> case erasePushEsOrd j co xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
+erasePushEsOrd [] _ _ _ _ _ _ _ _ SlotsNil = Refl
+erasePushEsOrd (SEx KType : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+    erasePushEsOrd slots j co xs0 k kos es kos0 es0 rest
+erasePushEsOrd (SEx (KTy _) : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+    erasePushEsOrd slots j co xs0 (Succ k) kos es kos0 es0 rest
+erasePushEsOrd (SEq _ : slots) j co xs0 k kos es kos0 es0 (SlotsEq _ rest) = case kos of
+    _ : kos' -> erasePushEsOrd slots j co xs0 (Succ (Succ k)) kos' es kos0 es0 rest
+erasePushEsOrd (SField _ : slots) j co xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
+    _ : es' -> case erasePushEsOrd slots j co xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
+erasePushEsOrd (SRField _ : slots) j co xs0 k kos es kos0 es0 (SlotsFieldR _ rest) = case es of
+    _ : es' -> case erasePushEsOrd slots j co xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
 
 -- | Pushing a representational cast into well-typed constructor fields does not change their erased terms.
 erasePushEsOrdR ::
-    forall sig g slots xs ts.
-    foreach (j :: Nat) (rco :: RCo) (xs0 :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
+    forall sig g xs ts.
+    foreach (slots :: List Slot) (j :: Nat) (rco :: RCo) (xs0 :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
     SlotsOk sig g slots xs kos es ts ->
     eraseTerms (pushEsOrdR (slotOrder slots) j rco xs0 k kos es kos0 es0) :~: eraseTerms es
-erasePushEsOrdR _ _ _ _ _ _ _ _ SlotsNil = Refl
-erasePushEsOrdR j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
-    erasePushEsOrdR j rco xs0 k kos es kos0 es0 rest
-erasePushEsOrdR j rco xs0 k kos es kos0 es0 (SlotsEq _ rest) = case kos of
-    _ : kos' -> erasePushEsOrdR j rco xs0 (Succ (Succ k)) kos' es kos0 es0 rest
-erasePushEsOrdR j rco xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
-    _ : es' -> case erasePushEsOrdR j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
-erasePushEsOrdR j rco xs0 k kos es kos0 es0 (SlotsFieldR _ rest) = case es of
-    _ : es' -> case erasePushEsOrdR j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
+erasePushEsOrdR [] _ _ _ _ _ _ _ _ SlotsNil = Refl
+erasePushEsOrdR (SEx KType : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+    erasePushEsOrdR slots j rco xs0 k kos es kos0 es0 rest
+erasePushEsOrdR (SEx (KTy _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+    erasePushEsOrdR slots j rco xs0 (Succ k) kos es kos0 es0 rest
+erasePushEsOrdR (SEq _ : slots) j rco xs0 k kos es kos0 es0 (SlotsEq _ rest) = case kos of
+    _ : kos' -> erasePushEsOrdR slots j rco xs0 (Succ (Succ k)) kos' es kos0 es0 rest
+erasePushEsOrdR (SField _ : slots) j rco xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
+    _ : es' -> case erasePushEsOrdR slots j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
+erasePushEsOrdR (SRField _ : slots) j rco xs0 k kos es kos0 es0 (SlotsFieldR _ rest) = case es of
+    _ : es' -> case erasePushEsOrdR slots j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
 
 -- | Erasing a well-typed telescope application matches 'rApplyOrd'.
 eraseApplyOrd ::
-    forall sig g slots ts.
-    foreach (alt :: Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    forall sig g ts.
+    foreach (slots :: List Slot) (alt :: Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
     SlotsOk sig g slots xs kos es ts ->
     eraseTerm (applyOrd (slotOrder slots) alt xs kos es) :~: rApplyOrd (slotOrder slots) (eraseTerm alt) (eraseTerms es)
-eraseApplyOrd _ [] [] [] SlotsNil = Refl
-eraseApplyOrd alt (x : xs) kos es (SlotsEx _ rest) =
-    eraseApplyOrd (ETApp alt x) xs kos es rest
-eraseApplyOrd alt xs (ko : kos) es (SlotsEq _ rest) =
-    eraseApplyOrd (ECoApp alt ko) xs kos es rest
-eraseApplyOrd alt xs kos (e : es) (SlotsField _ rest) =
-    eraseApplyOrd (EApp alt e) xs kos es rest
-eraseApplyOrd alt xs kos (e : es) (SlotsFieldR _ rest) =
-    eraseApplyOrd (EApp alt e) xs kos es rest
+eraseApplyOrd [] _ [] [] [] SlotsNil = Refl
+eraseApplyOrd (SEx KType : slots) alt (x : xs) kos es (SlotsEx _ rest) =
+    eraseApplyOrd slots (ETApp alt x) xs kos es rest
+eraseApplyOrd (SEx (KTy _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
+    eraseApplyOrd slots (ETApp alt x) xs kos es rest
+eraseApplyOrd (SEq _ : slots) alt xs (ko : kos) es (SlotsEq _ rest) =
+    eraseApplyOrd slots (ECoApp alt ko) xs kos es rest
+eraseApplyOrd (SField _ : slots) alt xs kos (e : es) (SlotsField _ rest) =
+    eraseApplyOrd slots (EApp alt e) xs kos es rest
+eraseApplyOrd (SRField _ : slots) alt xs kos (e : es) (SlotsFieldR _ rest) =
+    eraseApplyOrd slots (EApp alt e) xs kos es rest
+
+-- | The slots of a constructor looked up in a signature, as a retained value.
+conSlotsVal :: forall d ks cs j slots. foreach (sig :: Sig) -> Lookup sig d (MkDecl ks cs) -> Lookup cs j (MkCon slots) -> Is slots
+conSlotsVal sig ld lc = case lookupVal sig ld of
+    Is decl -> case decl of
+        MkDecl _ cs' -> case lookupVal cs' lc of
+            Is con -> case con of
+                MkCon slots' -> Is slots'
 
 -- | Looking up an alternative commutes with 'eraseTerms'.
 eraseLookup ::
@@ -574,12 +590,12 @@ expression either takes one step in the erased calculus or erases to the
 same runtime term (zero runtime cost for casts and push rules).
 -}
 eraseStep ::
-    forall sig g a e'.
-    foreach (e :: Expr) ->
+    forall g a e'.
+    foreach (sig :: Sig) (e :: Expr) ->
     HasType sig g e a ->
     Step sig e e' ->
     SimStep e e'
-eraseStep e d st = case st of
+eraseStep sig e d st = case st of
     SBeta -> case e of
         EApp (ELam _ b) arg -> case eraseSubst Zero (termRepl arg) b of
             Refl -> OptOne RSBeta
@@ -596,43 +612,43 @@ eraseStep e d st = case st of
             Refl -> OptOne RSCoBeta
     SAppL st' -> case e of
         EApp f _ -> case d of
-            TyApp df _ -> case eraseStep f df st' of
+            TyApp df _ -> case eraseStep sig f df st' of
                 OptZero -> OptZero
                 OptOne rs -> OptOne (RSAppL rs)
-            TyAppR df _ -> case eraseStep f df st' of
+            TyAppR df _ -> case eraseStep sig f df st' of
                 OptZero -> OptZero
                 OptOne rs -> OptOne (RSAppL rs)
     STAppL st' -> case e of
         ETApp e0 _ -> case d of
-            TyTApp de _ -> case eraseStep e0 de st' of
+            TyTApp de _ -> case eraseStep sig e0 de st' of
                 OptZero -> OptZero
                 OptOne rs -> OptOne (RSUnboxCong rs)
     SCoAppL st' -> case e of
         ECoApp f _ -> case d of
-            TyCoApp df _ -> case eraseStep f df st' of
+            TyCoApp df _ -> case eraseStep sig f df st' of
                 OptZero -> OptZero
                 OptOne rs -> OptOne (RSCoAppCong rs)
     SCastCong st' -> case e of
         ECast e0 _ -> case d of
-            TyCast de _ _ -> case eraseStep e0 de st' of
+            TyCast de _ _ -> case eraseStep sig e0 de st' of
                 OptZero -> OptZero
                 OptOne rs -> OptOne rs
     SCastLam _ -> OptZero
     SPush _ -> case e of
         ECast (ECon _ j _ _ xs kos es) co -> case d of
-            TyCast (TyCon _ _ _ slotsOk) _ _ ->
-                case erasePushEsOrd j co xs Zero kos es kos es slotsOk of Refl -> OptZero
+            TyCast (TyCon ld lc _ slotsOk) _ _ -> case conSlotsVal sig ld lc of
+                Is slots -> case erasePushEsOrd slots j co xs Zero kos es kos es slotsOk of Refl -> OptZero
     SCastNomR _ -> OptZero
     SCastRCong st' -> case e of
         ECastR e0 _ -> case d of
-            TyCastR de _ _ -> case eraseStep e0 de st' of
+            TyCastR de _ _ -> case eraseStep sig e0 de st' of
                 OptZero -> OptZero
                 OptOne rs -> OptOne rs
     SCastRTrans _ -> OptZero
     SPushRCon _ -> case e of
         ECastR (ECon _ j _ _ xs kos es) rco -> case d of
-            TyCastR (TyCon _ _ _ slotsOk) _ _ ->
-                case erasePushEsOrdR j rco xs Zero kos es kos es slotsOk of Refl -> OptZero
+            TyCastR (TyCon ld lc _ slotsOk) _ _ -> case conSlotsVal sig ld lc of
+                Is slots -> case erasePushEsOrdR slots j rco xs Zero kos es kos es slotsOk of Refl -> OptZero
     SPushRApp -> OptZero
     SPushRAppR -> OptZero
     SPushRTApp -> OptZero
@@ -640,24 +656,26 @@ eraseStep e d st = case st of
     SPushRCoApp -> OptZero
     SCaseScrut st' -> case e of
         ECase e0 _ _ -> case d of
-            TyCase de _ _ _ _ -> case eraseStep e0 de st' of
+            TyCase de _ _ _ _ -> case eraseStep sig e0 de st' of
                 OptZero -> OptZero
                 OptOne rs -> OptOne (RSCaseScrut rs)
     SCase la -> case e of
         ECase (ECon _ _ _ _ xs kos es) _ alts -> case d of
-            TyCase (TyCon _ _ _ slotsOk) _ _ _ _ -> case lookupVal alts la of
-                Is alt -> case eraseApplyOrd alt xs kos es slotsOk of
-                    Refl -> OptOne (RSCase (eraseLookup alts la))
+            TyCase (TyCon ld lc _ slotsOk) _ _ _ _ -> case conSlotsVal sig ld lc of
+                Is slots -> case lookupVal alts la of
+                    Is alt -> case eraseApplyOrd slots alt xs kos es slotsOk of
+                        Refl -> OptOne (RSCase (eraseLookup alts la))
     SCaseRScrut st' -> case e of
         ECaseR _ e0 _ _ _ -> case d of
-            TyCaseR de _ _ _ _ _ _ -> case eraseStep e0 de st' of
+            TyCaseR de _ _ _ _ _ _ -> case eraseStep sig e0 de st' of
                 OptZero -> OptZero
                 OptOne rs -> OptOne (RSCaseRScrut rs)
     SCaseR la -> case e of
         ECaseR _ (ECon _ _ _ _ [] [] es) _ _ alts -> case d of
-            TyCaseR (TyCon _ _ _ slotsOk) _ _ _ _ _ _ -> case lookupVal alts la of
-                Is alt -> case eraseApplyOrd alt [] [] es slotsOk of
-                    Refl -> OptOne (RSCaseR (eraseLookup alts la))
+            TyCaseR (TyCon ld lc _ slotsOk) _ _ _ _ _ _ -> case conSlotsVal sig ld lc of
+                Is slots -> case lookupVal alts la of
+                    Is alt -> case eraseApplyOrd slots alt [] [] es slotsOk of
+                        Refl -> OptOne (RSCaseR (eraseLookup alts la))
     SLet -> case e of
         ELet _ e0 b -> case eraseSubst Zero (termRepl e0) b of
             Refl -> OptOne RSLet
@@ -687,7 +705,7 @@ stepTarget sig e st = case st of
     SCastLam _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SPush eq -> case e of
         ECast (ECon d j _ ord xs kos es) co -> case coRightTarget (coRight sig co) eq of
-            Is ts2 -> Is (ECon d j ts2 ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
+            Is ts2 -> Is (ECon d j ts2 ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
     SCastNomR _ -> case e of ECast (ECastR v rco) co -> Is (ECastR v (RCoTrans rco (RCoSub co)))
     SCastRCong st' -> case e of
         ECastR e0 rco -> case stepTarget sig e0 st' of
@@ -695,7 +713,7 @@ stepTarget sig e st = case st of
     SCastRTrans _ -> case e of ECastR (ECastR v r1) r2 -> Is (ECastR v (RCoTrans r1 r2))
     SPushRCon eq -> case e of
         ECastR (ECon d j _ ord xs kos es) rco -> case coRightTarget (rcoRight sig rco) eq of
-            Is ts2 -> Is (ECon d j ts2 ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+            Is ts2 -> Is (ECon d j ts2 ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
     SPushRApp -> case e of
         EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoDom rco)))) (RCoCod rco))
     SPushRAppR -> case e of
@@ -737,7 +755,7 @@ eraseSteps ::
 eraseSteps _ _ _ _ StarRefl = StarRefl
 eraseSteps sig ws e de (StarStep st rest) = case stepTarget sig e st of
     Is e1 -> case preserve sig ws e de st of
-        de1 -> case eraseStep e de st of
+        de1 -> case eraseStep sig e de st of
             OptZero -> eraseSteps sig ws e1 de1 rest
             OptOne rs -> StarStep rs (eraseSteps sig ws e1 de1 rest)
 
@@ -768,7 +786,7 @@ typesDoNotBlock ::
     ReflectStep sig e r'
 typesDoNotBlock sig ws e d rs = case progress sig ws e d of
     Done v -> case rStepNotValue rs v of {}
-    Next e' st -> case eraseStep e d st of
+    Next e' st -> case eraseStep sig e d st of
         OptZero -> ReflectZero e' st Refl
         OptOne rs' -> case rStepUnique rs' rs of
             Refl -> ReflectOne e' st Refl

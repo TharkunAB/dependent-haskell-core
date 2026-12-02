@@ -35,8 +35,6 @@ module DHCore.Dep.Context (
     coEndsArgs (..),
     rcoEnds (..),
     rcoArgsEnds (..),
-    eqSlotLookup (..),
-    fieldVal (..),
     slotVal (..),
     ArrParts (..),
     arrParts (..),
@@ -70,14 +68,12 @@ module DHCore.Dep.Context (
     newKinds (..),
     fieldsVal (..),
     entryKindShift (..),
-    entryKindsParamCtx (..),
-    entryKindsSnoc (..),
 ) where
 
 import DHCore.Arith (LE (..))
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..))
+import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Sig (appendKinds (..), conSlots (..), envTys (..), slotOrder (..), slotsTys (..))
+import DHCore.Dep.Sig (instSlotAt (..), slotOrder (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (shiftVar (..))
@@ -345,14 +341,23 @@ typeOfD _ _ (EFix a _) TyFix{} = Is a
 typeOfD _ _ (EAbsurd r _) TyAbsurd{} = Is r
 typeOfD _ _ (ETy _) d = case d of {}
 
--- | An equation slot position is a slot-type lookup.
-eqSlotLookup :: EqSlotAt slots k f -> Lookup (slotsTys slots) k f
-eqSlotLookup EqSlotL = LHere
-eqSlotLookup EqSlotR = LThere LHere
-eqSlotLookup (EqSlotSkipEx e) = eqSlotLookup e
-eqSlotLookup (EqSlotSkipEq e) = LThere (LThere (eqSlotLookup e))
-eqSlotLookup (EqSlotSkipField e) = LThere (eqSlotLookup e)
-eqSlotLookup (EqSlotSkipFieldR e) = LThere (eqSlotLookup e)
+-- | Extract a retained payload from a 'Just' equality.
+justVal :: forall t. foreach (m :: Maybe Ty) -> m :~: Just t -> Is t
+justVal Nothing eq = case eq of {}
+justVal (Just x) Refl = Is x
+
+-- | Extract a retained slot type from 'SlotAt'.
+slotAtVal :: foreach (slots :: List Slot) -> SlotAt slots k f r -> Is f
+slotAtVal (SEx (KTy f) : _) SAExKHere = Is f
+slotAtVal (SEx KType : slots) (SAExTThere sa) = slotAtVal slots sa
+slotAtVal (SEx (KTy _) : slots) (SAExKThere sa) = slotAtVal slots sa
+slotAtVal (SEq (MkEqn l _) : _) SAEqL = Is l
+slotAtVal (SEq (MkEqn _ rt) : _) SAEqR = Is rt
+slotAtVal (SEq _ : slots) (SAEqThere sa) = slotAtVal slots sa
+slotAtVal (SField f : _) SAFieldHere = Is f
+slotAtVal (SField _ : slots) (SAFieldThere sa) = slotAtVal slots sa
+slotAtVal (SRField f : _) SAFieldRHere = Is f
+slotAtVal (SRField _ : slots) (SAFieldRThere sa) = slotAtVal slots sa
 
 -- | The two types of a coercion, from its derivation.
 coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> Is2 t1 t2
@@ -391,18 +396,34 @@ coEnds sig g (CoNth _ co) (CNthPro c l1 l2) = case coEnds sig g co c of
     Is2 (TPro _ _ _ fs1) (TPro _ _ _ fs2) -> case lookupVal fs1 l1 of
         Is f1 -> case lookupVal fs2 l2 of
             Is f2 -> Is2 f1 f2
-coEnds sig g (CoField j _ xs kos es co) (CField c ld lc lf _ _) = case coEnds sig g co c of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        Is2 slots f ->
-            Is2
-                (substParams (appendTys ts1 (envTys slots xs es)) f)
-                (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
-coEnds sig g (CoFieldR j _ xs kos es rco) (CFieldR r ld lc eqs _ _) = case rcoEnds sig g rco r of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
-        Is2 slots f ->
-            Is2
-                (substParams (appendTys ts1 (envTys slots xs es)) f)
-                (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
+coEnds sig g (CoField j k xs kos es co) (CField c ld lc sa _ _ eq1 eq2) = case coEnds sig g co c of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc sa of
+        Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
+            Is t1 ->
+                case justVal
+                    ( instSlotAt
+                        slots
+                        k
+                        (revTys ts2)
+                        (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                        (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+                    )
+                    eq2 of
+                    Is t2 -> Is2 t1 t2
+coEnds sig g (CoFieldR j k xs kos es rco) (CFieldR r ld lc sa _ _ eq1 eq2) = case rcoEnds sig g rco r of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc sa of
+        Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
+            Is t1 ->
+                case justVal
+                    ( instSlotAt
+                        slots
+                        k
+                        (revTys ts2)
+                        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                    )
+                    eq2 of
+                    Is t2 -> Is2 t1 t2
 coEnds sig g (CoCoArrL rco) (CCoArrL r) = case rcoEnds sig g rco r of
     Is2 (TCoArr t1 _ _) (TCoArr t2 _ _) -> Is2 t1 t2
 coEnds sig g (CoCoArrR rco) (CCoArrR r) = case rcoEnds sig g rco r of
@@ -428,7 +449,7 @@ rcoEnds sig g (RCoTrans r1 r2) (RCTrans d1 d2) = case rcoEnds sig g r1 d1 of
 rcoEnds sig g (RCoSub co) (RCSub d) = coEnds sig g co d
 rcoEnds sig _ (RCoNew d ts) (RCNew ld _) = case lookupVal sig ld of
     Is decl -> case decl of
-        MkNewDecl _ rep -> Is2 (TCon d ts) (substParams ts rep)
+        MkNewDecl _ rep -> Is2 (TCon d ts) (substParams (revTys ts) rep)
 rcoEnds sig g (RCoArr r1 r2) (RCArr d1 d2) = case rcoEnds sig g r1 d1 of
     Is2 a1 a2 -> case rcoEnds sig g r2 d2 of
         Is2 b1 b2 -> Is2 (TArr a1 b1) (TArr a2 b2)
@@ -455,12 +476,20 @@ rcoEnds sig g (RCoCoInst r co) (RCCoInst d _) = case rcoEnds sig g r d of
         Is2
             (instCo b1 (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r)))))
             (instCo b2 co)
-rcoEnds sig g (RCoField j _ xs kos es r) (RCField d ld lc lf _ _) = case rcoEnds sig g r d of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        Is2 slots f ->
-            Is2
-                (substParams (appendTys ts1 (envTys slots xs es)) f)
-                (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es))) f)
+rcoEnds sig g (RCoField j k xs kos es r) (RCField d ld lc sa _ _ eq1 eq2) = case rcoEnds sig g r d of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc sa of
+        Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
+            Is t1 ->
+                case justVal
+                    ( instSlotAt
+                        slots
+                        k
+                        (revTys ts2)
+                        (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
+                        (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
+                    )
+                    eq2 of
+                    Is t2 -> Is2 t1 t2
 
 -- | 'rcoEnds' on the arguments of 'RCoCon'.
 rcoArgsEnds :: foreach (sig :: Sig) (g :: List Entry) (rargs :: List RArg) -> RCoArgs sig g rargs rs ts1 ts2 -> Is2 ts1 ts2
@@ -476,31 +505,18 @@ rcoArgsEnds sig g (RAPhant t1 t2 : rargs) (RCoArgsPhant rest) = case rcoArgsEnds
 
 -- | Look up a constructor telescope and one slot type from the signature.
 slotVal ::
-    forall d ks cs j slots k f.
+    forall d ks cs j slots k f r.
     foreach (sig :: Sig) ->
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
-    Lookup (slotsTys slots) k f ->
+    SlotAt slots k f r ->
     Is2 slots f
-slotVal sig ld lc lf = case lookupVal sig ld of
+slotVal sig ld lc sa = case lookupVal sig ld of
     Is decl -> case decl of
         MkDecl _ cs' -> case lookupVal cs' lc of
             Is con -> case con of
-                MkCon ss -> case lookupVal (slotsTys ss) lf of
+                MkCon ss -> case slotAtVal ss sa of
                     Is u -> Is2 ss u
-
--- | A slot type from the signature, as a retained value.
-fieldVal ::
-    forall d ks cs j con k f.
-    foreach (sig :: Sig) ->
-    Lookup sig d (MkDecl ks cs) ->
-    Lookup cs j con ->
-    Lookup (conSlots con) k f ->
-    Is f
-fieldVal sig ld lc lf = case lookupVal sig ld of
-    Is decl -> case decl of
-        MkDecl _ cs' -> case lookupVal cs' lc of
-            Is con -> lookupVal (conSlots con) lf
 
 -- | Retained parts of @TArr a b@.
 type ArrParts :: Ty -> Type
@@ -606,30 +622,30 @@ wfDeclAt (WfDeclsNew _ wd) (LThere l) = wfDeclAt wd l
 -- | Role evidence for an algebraic datatype declaration in a role-checked signature.
 type RolesDeclAt :: RoleTable -> RoleTable -> Nat -> List Kind -> List Con -> Type
 data RolesDeclAt rt rts d ks cs where
-    RolesDeclAt :: Lookup rts d rs -> RoleLen ks rs -> RoleCons rt rs cs -> RolesDeclAt rt rts d ks cs
+    RolesDeclAt :: Lookup rts d rs -> RoleKinds rt rs ks [] -> RoleCons rt (revRoles rs) cs -> RolesDeclAt rt rts d ks cs
 
 -- | Extract role evidence for a datatype declaration.
 rolesDeclAt :: RolesOk sig rt ds rts -> Lookup ds d (MkDecl ks cs) -> RolesDeclAt rt rts d ks cs
 rolesDeclAt RolesNil l = case l of {}
-rolesDeclAt (RolesDecl rl rc _) LHere = RolesDeclAt LHere rl rc
+rolesDeclAt (RolesDecl rk rc _) LHere = RolesDeclAt LHere rk rc
 rolesDeclAt (RolesDecl _ _ rest) (LThere l) = case rolesDeclAt rest l of
-    RolesDeclAt lr rl rc -> RolesDeclAt (LThere lr) rl rc
+    RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
 rolesDeclAt (RolesNew _ _ rest) (LThere l) = case rolesDeclAt rest l of
-    RolesDeclAt lr rl rc -> RolesDeclAt (LThere lr) rl rc
+    RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
 
 -- | Role evidence for a newtype declaration in a role-checked signature.
 type RolesNewAt :: RoleTable -> RoleTable -> Nat -> List Kind -> Ty -> Type
 data RolesNewAt rt rts d ks rep where
-    RolesNewAt :: Lookup rts d rs -> RoleLen ks rs -> RoleTy rt rs rep RRep -> RolesNewAt rt rts d ks rep
+    RolesNewAt :: Lookup rts d rs -> RoleKinds rt rs ks [] -> RoleTy rt (revRoles rs) rep RRep -> RolesNewAt rt rts d ks rep
 
 -- | Extract role evidence for a newtype declaration.
 rolesNewAt :: RolesOk sig rt ds rts -> Lookup ds d (MkNewDecl ks rep) -> RolesNewAt rt rts d ks rep
 rolesNewAt RolesNil l = case l of {}
 rolesNewAt (RolesDecl _ _ rest) (LThere l) = case rolesNewAt rest l of
-    RolesNewAt lr rl rrep -> RolesNewAt (LThere lr) rl rrep
-rolesNewAt (RolesNew rl rrep _) LHere = RolesNewAt LHere rl rrep
+    RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
+rolesNewAt (RolesNew rk rrep _) LHere = RolesNewAt LHere rk rrep
 rolesNewAt (RolesNew _ _ rest) (LThere l) = case rolesNewAt rest l of
-    RolesNewAt lr rl rrep -> RolesNewAt (LThere lr) rl rrep
+    RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
 
 -- | The well-formedness of the fields of a constructor.
 wfConAt :: WfCons sig ks cs -> Lookup cs i con -> WfCon sig ks con
@@ -665,17 +681,3 @@ entryKindShift (ETypeR _) = Refl
 entryKindShift (ETerm _) = Refl
 entryKindShift (ERet _) = Refl
 entryKindShift (ECoer _ _) = Refl
-
--- | The entry kinds of a parameter context are its kinds.
-entryKindsParamCtx :: foreach (ks :: List Kind) -> entryKinds (paramCtx ks) :~: ks
-entryKindsParamCtx [] = Refl
-entryKindsParamCtx (_ : ks) = case entryKindsParamCtx ks of
-    Refl -> Refl
-
--- | The entry kinds of a context with one more entry at the end.
-entryKindsSnoc ::
-    foreach (ps :: List Entry) (en :: Entry) ->
-    entryKinds (snocEntry ps en) :~: appendKinds (entryKinds ps) [entryKind en]
-entryKindsSnoc [] _ = Refl
-entryKindsSnoc (_ : ps) en = case entryKindsSnoc ps en of
-    Refl -> Refl

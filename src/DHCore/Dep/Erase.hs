@@ -33,18 +33,20 @@ module DHCore.Dep.Erase (
     eraseInstTy (..),
     eraseInstTm (..),
     eraseInstCo (..),
+    pushXsOrdNil (..),
     pushKosOrdNil (..),
     pushEsOrdNil (..),
+    pushXsOrdRNil (..),
     pushKosOrdRNil (..),
     pushEsOrdRNil (..),
-    eraseEnvTysPush (..),
-    eraseEnvTysPushR (..),
-    appendUs (..),
-    eraseAppendTys (..),
+    revAppendUs (..),
+    revUs (..),
+    eraseRevAppendTys (..),
+    eraseRevTys (..),
 ) where
 
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..))
-import DHCore.Dep.Sig (Lookup (..), NoTmKind (..), NoTmTy (..), NoTmTys (..), Slot (..), envTys (..), slotOrder (..))
+import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Sig (Lookup (..), NoTmKind (..), NoTmTy (..), NoTmTys (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StepLemmas (shiftCohRepl)
 import DHCore.Dep.Syntax
@@ -169,6 +171,7 @@ allTagTmConArgs (TagTm : ord) (e : es) eq = case eraseReflect e of
 allTagTmConArgs [] (_ : _) eq = case eq of {}
 allTagTmConArgs (TagTm : _) [] eq = case eq of {}
 allTagTmConArgs (TagTy : _) _ eq = case eq of {}
+allTagTmConArgs (TagTyK : _) _ eq = case eq of {}
 allTagTmConArgs (TagCo : _) _ eq = case eq of {}
 allTagTmConArgs (TagRet : _) _ eq = case eq of {}
 
@@ -194,6 +197,8 @@ conArgsUOrd :: List SlotTag -> List Ty -> List Co -> List Expr -> List U
 conArgsUOrd [] _ _ _ = []
 conArgsUOrd (TagTy : ord) (x : xs) kos es = eraseTy x : conArgsUOrd ord xs kos es
 conArgsUOrd (TagTy : _) [] _ _ = []
+conArgsUOrd (TagTyK : ord) (x : xs) kos es = eraseTy x : conArgsUOrd ord xs kos es
+conArgsUOrd (TagTyK : _) [] _ _ = []
 conArgsUOrd (TagCo : ord) xs (_ : kos) es = UNode Zero Zero [] : conArgsUOrd ord xs kos es
 conArgsUOrd (TagCo : _) _ [] _ = []
 conArgsUOrd (TagTm : ord) xs kos (e : es) = eraseE e : conArgsUOrd ord xs kos es
@@ -310,6 +315,10 @@ shiftConArgsUOrd c (TagTy : ord) (x : xs) kos es = case eraseShiftTy c x of
     Refl -> case shiftConArgsUOrd c ord xs kos es of
         Refl -> Refl
 shiftConArgsUOrd _ (TagTy : _) [] _ _ = Refl
+shiftConArgsUOrd c (TagTyK : ord) (x : xs) kos es = case eraseShiftTy c x of
+    Refl -> case shiftConArgsUOrd c ord xs kos es of
+        Refl -> Refl
+shiftConArgsUOrd _ (TagTyK : _) [] _ _ = Refl
 shiftConArgsUOrd c (TagCo : ord) xs (_ : kos) es = case shiftConArgsUOrd c ord xs kos es of
     Refl -> Refl
 shiftConArgsUOrd _ (TagCo : _) _ [] _ = Refl
@@ -457,6 +466,10 @@ substConArgsUOrd c k0 e0 (TagTy : ord) (x : xs) kos es = case eraseSubstTy c k0 
     Refl -> case substConArgsUOrd c k0 e0 ord xs kos es of
         Refl -> Refl
 substConArgsUOrd _ _ _ (TagTy : _) [] _ _ = Refl
+substConArgsUOrd c k0 e0 (TagTyK : ord) (x : xs) kos es = case eraseSubstTy c k0 e0 x of
+    Refl -> case substConArgsUOrd c k0 e0 ord xs kos es of
+        Refl -> Refl
+substConArgsUOrd _ _ _ (TagTyK : _) [] _ _ = Refl
 substConArgsUOrd c k0 e0 (TagCo : ord) xs (_ : kos) es = case substConArgsUOrd c k0 e0 ord xs kos es of
     Refl -> Refl
 substConArgsUOrd _ _ _ (TagCo : _) _ [] _ = Refl
@@ -553,6 +566,8 @@ eraseApplyOrd ::
 eraseApplyOrd [] _ _ _ _ = Refl
 eraseApplyOrd (TagTy : ord) f (x : xs) kos es = eraseApplyOrd ord (ETApp f x) xs kos es
 eraseApplyOrd (TagTy : _) _ [] _ _ = Refl
+eraseApplyOrd (TagTyK : ord) f (x : xs) kos es = eraseApplyOrd ord (ETApp f x) xs kos es
+eraseApplyOrd (TagTyK : _) _ [] _ _ = Refl
 eraseApplyOrd (TagCo : ord) f xs (k : kos) es = eraseApplyOrd ord (ECoApp f k) xs kos es
 eraseApplyOrd (TagCo : _) _ _ [] _ = Refl
 eraseApplyOrd (TagTm : ord) f xs kos (e : es) = eraseApplyOrd ord (EApp f e) xs kos es
@@ -580,12 +595,24 @@ callErase f ts = case eraseReflect (applyArgs f (unreflects ts)) of
         Refl -> case eraseUnreflects ts of
             Refl -> Refl
 
+-- | The pushed existentials at no existentials are no existentials.
+pushXsOrdNil ::
+    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (k :: Nat) (xs0 :: List Ty) (kos0 :: List Co) (es0 :: List Expr) ->
+    pushXsOrd ord j co [] k xs0 kos0 es0 :~: []
+pushXsOrdNil [] _ _ _ _ _ _ = Refl
+pushXsOrdNil (TagTy : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co k xs0 kos0 es0
+pushXsOrdNil (TagTyK : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ k) xs0 kos0 es0
+pushXsOrdNil (TagCo : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ (Succ k)) xs0 kos0 es0
+pushXsOrdNil (TagTm : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ k) xs0 kos0 es0
+pushXsOrdNil (TagRet : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ k) xs0 kos0 es0
+
 -- | The pushed coercions at no coercions are no coercions.
 pushKosOrdNil ::
     foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (es :: List Expr) (kos0 :: List Co) (es0 :: List Expr) ->
     pushKosOrd ord j co xs k [] es kos0 es0 :~: []
 pushKosOrdNil [] _ _ _ _ _ _ _ = Refl
 pushKosOrdNil (TagTy : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs k es kos0 es0
+pushKosOrdNil (TagTyK : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
 pushKosOrdNil (TagCo : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs (Succ (Succ k)) es kos0 es0
 pushKosOrdNil (TagTm : ord) j co xs k (_ : es) kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
 pushKosOrdNil (TagTm : ord) j co xs k [] kos0 es0 = pushKosOrdNil ord j co xs (Succ k) [] kos0 es0
@@ -598,10 +625,22 @@ pushEsOrdNil ::
     pushEsOrd ord j co xs k kos [] kos0 es0 :~: []
 pushEsOrdNil [] _ _ _ _ _ _ _ = Refl
 pushEsOrdNil (TagTy : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs k kos kos0 es0
+pushEsOrdNil (TagTyK : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
 pushEsOrdNil (TagCo : ord) j co xs k (_ : kos) kos0 es0 = pushEsOrdNil ord j co xs (Succ (Succ k)) kos kos0 es0
 pushEsOrdNil (TagCo : ord) j co xs k [] kos0 es0 = pushEsOrdNil ord j co xs (Succ (Succ k)) [] kos0 es0
 pushEsOrdNil (TagTm : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
 pushEsOrdNil (TagRet : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
+
+-- | The representationally pushed existentials at no existentials are no existentials.
+pushXsOrdRNil ::
+    foreach (ord :: List SlotTag) (j :: Nat) (rco :: RCo) (k :: Nat) (xs0 :: List Ty) (kos0 :: List Co) (es0 :: List Expr) ->
+    pushXsOrdR ord j rco [] k xs0 kos0 es0 :~: []
+pushXsOrdRNil [] _ _ _ _ _ _ = Refl
+pushXsOrdRNil (TagTy : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco k xs0 kos0 es0
+pushXsOrdRNil (TagTyK : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco (Succ k) xs0 kos0 es0
+pushXsOrdRNil (TagCo : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco (Succ (Succ k)) xs0 kos0 es0
+pushXsOrdRNil (TagTm : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco (Succ k) xs0 kos0 es0
+pushXsOrdRNil (TagRet : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco (Succ k) xs0 kos0 es0
 
 -- | The representationally pushed coercions at no coercions are no coercions.
 pushKosOrdRNil ::
@@ -609,6 +648,7 @@ pushKosOrdRNil ::
     pushKosOrdR ord j rco xs k [] es kos0 es0 :~: []
 pushKosOrdRNil [] _ _ _ _ _ _ _ = Refl
 pushKosOrdRNil (TagTy : ord) j rco xs k es kos0 es0 = pushKosOrdRNil ord j rco xs k es kos0 es0
+pushKosOrdRNil (TagTyK : ord) j rco xs k es kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) es kos0 es0
 pushKosOrdRNil (TagCo : ord) j rco xs k es kos0 es0 = pushKosOrdRNil ord j rco xs (Succ (Succ k)) es kos0 es0
 pushKosOrdRNil (TagTm : ord) j rco xs k (_ : es) kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) es kos0 es0
 pushKosOrdRNil (TagTm : ord) j rco xs k [] kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) [] kos0 es0
@@ -621,72 +661,28 @@ pushEsOrdRNil ::
     pushEsOrdR ord j rco xs k kos [] kos0 es0 :~: []
 pushEsOrdRNil [] _ _ _ _ _ _ _ = Refl
 pushEsOrdRNil (TagTy : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs k kos kos0 es0
+pushEsOrdRNil (TagTyK : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs (Succ k) kos kos0 es0
 pushEsOrdRNil (TagCo : ord) j rco xs k (_ : kos) kos0 es0 = pushEsOrdRNil ord j rco xs (Succ (Succ k)) kos kos0 es0
 pushEsOrdRNil (TagCo : ord) j rco xs k [] kos0 es0 = pushEsOrdRNil ord j rco xs (Succ (Succ k)) [] kos0 es0
 pushEsOrdRNil (TagTm : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs (Succ k) kos kos0 es0
 pushEsOrdRNil (TagRet : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs (Succ k) kos kos0 es0
 
--- | Erasure of telescope environment entries is unchanged by nominal push.
-eraseEnvTysPush ::
-    foreach (slots :: List Slot) (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos0 :: List Co) (es0 :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
-    eraseTys (envTys slots xs es)
-        :~: eraseTys (envTys slots xs (pushEsOrd (slotOrder slots) j co xs0 k kos es kos0 es0))
-eraseEnvTysPush [] _ _ _ _ _ _ _ _ _ = Refl
-eraseEnvTysPush (SEx _ : slots) j co xs0 k kos0 es0 (_ : xs) kos es =
-    case eraseEnvTysPush slots j co xs0 k kos0 es0 xs kos es of
-        Refl -> Refl
-eraseEnvTysPush (SEx _ : _) _ _ _ _ _ _ [] _ _ = Refl
-eraseEnvTysPush (SEq _ : slots) j co xs0 k kos0 es0 xs (_ : kos) es =
-    eraseEnvTysPush slots j co xs0 (Succ (Succ k)) kos0 es0 xs kos es
-eraseEnvTysPush (SEq _ : slots) j co xs0 k kos0 es0 xs [] es =
-    eraseEnvTysPush slots j co xs0 (Succ (Succ k)) kos0 es0 xs [] es
-eraseEnvTysPush (SField _ : slots) j co xs0 k kos0 es0 xs kos (_ : es) =
-    eraseEnvTysPush slots j co xs0 (Succ k) kos0 es0 xs kos es
-eraseEnvTysPush (SField _ : slots) j co xs0 k kos0 es0 _ kos [] =
-    case pushEsOrdNil (slotOrder slots) j co xs0 (Succ k) kos kos0 es0 of
-        Refl -> Refl
-eraseEnvTysPush (SRField _ : slots) j co xs0 k kos0 es0 xs kos (e : es) =
-    case eraseReflect e of
-        Refl -> case eraseEnvTysPush slots j co xs0 (Succ k) kos0 es0 xs kos es of
-            Refl -> Refl
-eraseEnvTysPush (SRField _ : slots) j co xs0 k kos0 es0 _ kos [] =
-    case pushEsOrdNil (slotOrder slots) j co xs0 (Succ k) kos kos0 es0 of
-        Refl -> Refl
+-- | Reverse @us@ onto accumulator @acc@.
+revAppendUs :: List U -> List U -> List U
+revAppendUs [] acc = acc
+revAppendUs (u : us) acc = revAppendUs us (u : acc)
 
--- | Erasure of telescope environment entries is unchanged by representational push.
-eraseEnvTysPushR ::
-    foreach (slots :: List Slot) (j :: Nat) (rco :: RCo) (xs0 :: List Ty) (k :: Nat) (kos0 :: List Co) (es0 :: List Expr) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
-    eraseTys (envTys slots xs es)
-        :~: eraseTys (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs0 k kos es kos0 es0))
-eraseEnvTysPushR [] _ _ _ _ _ _ _ _ _ = Refl
-eraseEnvTysPushR (SEx _ : slots) j rco xs0 k kos0 es0 (_ : xs) kos es =
-    case eraseEnvTysPushR slots j rco xs0 k kos0 es0 xs kos es of
-        Refl -> Refl
-eraseEnvTysPushR (SEx _ : _) _ _ _ _ _ _ [] _ _ = Refl
-eraseEnvTysPushR (SEq _ : slots) j rco xs0 k kos0 es0 xs (_ : kos) es =
-    eraseEnvTysPushR slots j rco xs0 (Succ (Succ k)) kos0 es0 xs kos es
-eraseEnvTysPushR (SEq _ : slots) j rco xs0 k kos0 es0 xs [] es =
-    eraseEnvTysPushR slots j rco xs0 (Succ (Succ k)) kos0 es0 xs [] es
-eraseEnvTysPushR (SField _ : slots) j rco xs0 k kos0 es0 xs kos (_ : es) =
-    eraseEnvTysPushR slots j rco xs0 (Succ k) kos0 es0 xs kos es
-eraseEnvTysPushR (SField _ : slots) j rco xs0 k kos0 es0 _ kos [] =
-    case pushEsOrdRNil (slotOrder slots) j rco xs0 (Succ k) kos kos0 es0 of
-        Refl -> Refl
-eraseEnvTysPushR (SRField _ : slots) j rco xs0 k kos0 es0 xs kos (e : es) =
-    case eraseReflect e of
-        Refl -> case eraseEnvTysPushR slots j rco xs0 (Succ k) kos0 es0 xs kos es of
-            Refl -> Refl
-eraseEnvTysPushR (SRField _ : slots) j rco xs0 k kos0 es0 _ kos [] =
-    case pushEsOrdRNil (slotOrder slots) j rco xs0 (Succ k) kos kos0 es0 of
-        Refl -> Refl
+-- | Reverse a list of erased terms.
+revUs :: List U -> List U
+revUs us = revAppendUs us []
 
--- | Append two lists of erased terms.
-appendUs :: List U -> List U -> List U
-appendUs [] vs = vs
-appendUs (u : us) vs = u : appendUs us vs
+-- | Erasure commutes with 'revAppendTys'.
+eraseRevAppendTys ::
+    foreach (ts :: List Ty) (acc :: List Ty) ->
+    eraseTys (revAppendTys ts acc) :~: revAppendUs (eraseTys ts) (eraseTys acc)
+eraseRevAppendTys [] _ = Refl
+eraseRevAppendTys (t : ts) acc = eraseRevAppendTys ts (t : acc)
 
--- | Erasure commutes with 'appendTys'.
-eraseAppendTys :: foreach (us :: List Ty) (vs :: List Ty) -> eraseTys (appendTys us vs) :~: appendUs (eraseTys us) (eraseTys vs)
-eraseAppendTys [] _ = Refl
-eraseAppendTys (_ : us) vs = case eraseAppendTys us vs of
-    Refl -> Refl
+-- | Erasure commutes with 'revTys'.
+eraseRevTys :: foreach (ts :: List Ty) -> eraseTys (revTys ts) :~: revUs (eraseTys ts)
+eraseRevTys ts = eraseRevAppendTys ts []

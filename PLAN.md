@@ -905,12 +905,26 @@ two incremental slices:
   * Refactor `DHCore.Dep.StepLemmas` endpoint helpers from higher-order
     wrappers to first-order `IsJust`/`IsJust2` extractors so all coercion
     endpoint lemmas verify as `total`.
-* **Slice 6b (next): Dependent parameter and slot telescopes.**
-  * Relax `WfKinds`, `WfSlotsEx`, and `WfSlotsFieldR` from closed kinds/types
-    to dependent telescopes, allowing earlier declaration parameters and
-    existential slots to appear in the kinds of later parameters and slots
-    (such as `data (:~:) (k :: Type) (a :: k) (b :: k)` and `data Is (a :: Type) (x :: a)`).
-* **Slice 7 (planned): Higher-kinded type constructors (`KArr Kind Kind`) and type application (`TApp Ty Ty`).**
+* **Slice 6b (done): Dependent parameter and slot telescopes.**
+  * Switch declaration parameter kinds (`WfKinds`), constructor slots
+    (`WfSlots`), `KArgs`, `SlotsOk`, and `galtTy` to standard de Bruijn `(:)`
+    telescope order (`revTys`), deleting `ClosedKind`/`ClosedTy`/`ClosedTys`,
+    `snocEntry`, `snocTy`, `snocRole`, `appendTys`, `slotsTys`, `conSlots`,
+    `EqSlotAt`, `IdPrefix`, `SameLen`, and `SlotDrop`.
+  * Align role inference (`DHCore.Dep.Roles`) with GHC's `GHC.Tc.TyCl.Utils`:
+    `RoleKinds` enforces `RNom` for parameters used in later parameter kinds,
+    `RSEx` enforces `RNom` for `SEx (KTy f)`, and `RSFieldR` checks open
+    `SRField f` at `RRep` while entering the bound retained field at `RNom`.
+  * Implement Pico's `S_KPush` for dependent existential kinds (`SEx (KTy f)`)
+    via `TagTyK`, unified `SlotAt`/`instSlotAt`, and `pushXsOrd`/`pushXsOrdR`
+    reusing `CoField`/`CoFieldR` with zero new coercion constructors and
+    zero-step erasure (`SimZero`).
+  * Update `DHCore.DepImport` to selective `Type`-only monomorphisation
+    (`maskOf`), polymorphic `CoCall` (`trCallCo`), heterogeneous `eqSpec`
+    checks, omitted retained-match `EAbsurd`, and `Core.Pack`/`Core.Unpack`
+    handling; add `importer/examples/DepTeleKind.hs` and expand
+    `scripts/import-selfhost.sh`.
+* **Slice 7 (next): Higher-kinded type constructors (`KArr Kind Kind`) and type application (`TApp Ty Ty`).**
   * Unlock higher-kinded type constructors and polymorphic combinators
     (`Data.Type.Equality.Dependent`, `Data.Relation.Rewriting.Dependent`,
     `Data.List.Dependent.All`, `Sub`).

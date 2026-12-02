@@ -4,7 +4,7 @@
 
 {- | The judgments of the second kernel: kinding, coercions, index terms and
 typing for the Dependent Core of the fork, with expressions in types (slice
-1b and slice 6a of PLAN.md). This module is the specification. See Note
+1b and slice 6 of PLAN.md). This module is the specification. See Note
 [Contexts are telescopes], Note [Expressions in types and their kinds] and
 Note [Retained matches].
 -}
@@ -20,14 +20,11 @@ module DHCore.Dep.Typing (
     NoTmKind (..),
     NoTmTy (..),
     NoTmTys (..),
-    ClosedKind (..),
-    ClosedTy (..),
-    ClosedTys (..),
     Role (..),
     RoleTable,
     composeRole (..),
     rolesOf (..),
-    snocRole (..),
+    revRoles (..),
     FieldsOf (..),
     Is (..),
     Is2 (..),
@@ -44,13 +41,13 @@ module DHCore.Dep.Typing (
     KFields (..),
     CoHas (..),
     CoArgs (..),
-    EqSlotAt (..),
+    SlotAt (..),
     RoleGe (..),
     RoleKind (..),
+    RoleKinds (..),
     RoleTy (..),
     RoleTys (..),
     RoleArgs (..),
-    RoleLen (..),
     RoleSlots (..),
     RoleCons (..),
     RolesOk (..),
@@ -61,8 +58,8 @@ module DHCore.Dep.Typing (
     SlotsOk (..),
     AltsOk (..),
     AltsROk (..),
+    paramCtxAcc (..),
     paramCtx (..),
-    snocEntry (..),
     entryKind (..),
     entryKinds (..),
     WfSig,
@@ -78,7 +75,7 @@ module DHCore.Dep.Typing (
 
 import DHCore.Dep.Fresh (FreshTy, Neq)
 import DHCore.Dep.Sig
-import DHCore.Dep.Step (Step, pushEsOrd, pushEsOrdR)
+import DHCore.Dep.Step (Step, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -243,22 +240,27 @@ data HasKind sig g t k where
         HasKind sig g t2 k ->
         HasKind sig (ECoer t1 t2 : g) b KType ->
         HasKind sig g (TCoArr t1 t2 b) KType
-    KCon :: Lookup sig d (MkDecl ks cs) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
-    KNew :: Lookup sig d (MkNewDecl ks rep) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
+    KCon :: Lookup sig d (MkDecl ks cs) -> KArgs sig g ts ks [] -> HasKind sig g (TCon d ts) KType
+    KNew :: Lookup sig d (MkNewDecl ks rep) -> KArgs sig g ts ks [] -> HasKind sig g (TCon d ts) KType
     KPro ::
         Lookup sig d (MkDecl ks cs) ->
-        KArgs sig g ts ks ->
+        KArgs sig g ts ks [] ->
         Lookup cs i (MkCon slots) ->
         FieldsOf slots fts ->
-        KFields sig g fs (substParamsList ts fts) ->
+        KFields sig g fs (substParamsList (revTys ts) fts) ->
         HasKind sig g (TPro d i ts fs) (KTy (TCon d ts))
     KTm :: HasType sig (relCtx g) e a -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KTy a)
 
--- | The arguments of a datatype at its closed parameter kinds.
-type KArgs :: Sig -> List Entry -> List Ty -> List Kind -> Type
-data KArgs sig g ts ks where
-    KArgsNil :: KArgs sig g [] []
-    KArgsCons :: ClosedKind Zero k -> HasKind sig g t k -> KArgs sig g ts ks -> KArgs sig g (t : ts) (k : ks)
+{- | The arguments of a datatype against its parameter telescope. The reversed
+environment @env@ holds the earlier arguments (most recent at index 0).
+-}
+type KArgs :: Sig -> List Entry -> List Ty -> List Kind -> List Ty -> Type
+data KArgs sig g ts ks env where
+    KArgsNil :: KArgs sig g [] [] env
+    KArgsCons ::
+        HasKind sig g t (substParamsKind env k) ->
+        KArgs sig g ts ks (t : env) ->
+        KArgs sig g (t : ts) (k : ks) env
 
 -- | The index terms of a promoted constructor at its instantiated field types.
 type KFields :: Sig -> List Entry -> List Ty -> List Ty -> Type
@@ -295,15 +297,18 @@ data CoHas sig g co t1 t2 where
         CoHas sig g co (TCon d ts1) (TCon d ts2) ->
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
-        Lookup (slotsTys slots) k f ->
+        SlotAt slots k f r ->
         NoTmTy f ->
-        SlotsOk sig g slots xs kos es ts1 ->
-        CoHas
-            sig
-            g
-            (CoField j k xs kos es co)
-            (substParams (appendTys ts1 (envTys slots xs es)) f)
-            (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
+        SlotsOk sig g slots xs kos es (revTys ts1) ->
+        instSlotAt slots k (revTys ts1) xs es :~: Just t1 ->
+        instSlotAt
+            slots
+            k
+            (revTys ts2)
+            (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+            (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+            :~: Just t2 ->
+        CoHas sig g (CoField j k xs kos es co) t1 t2
     CCall :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCall f kos) (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
     CArr ::
         CoHas sig g c1 a1 a2 ->
@@ -331,15 +336,18 @@ data CoHas sig g co t1 t2 where
         RCoHas sig g rco (TCon d ts1) (TCon d ts2) ->
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
-        EqSlotAt slots k f ->
+        SlotAt slots k f RNom ->
         NoTmTy f ->
-        SlotsOk sig g slots xs kos es ts1 ->
-        CoHas
-            sig
-            g
-            (CoFieldR j k xs kos es rco)
-            (substParams (appendTys ts1 (envTys slots xs es)) f)
-            (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
+        SlotsOk sig g slots xs kos es (revTys ts1) ->
+        instSlotAt slots k (revTys ts1) xs es :~: Just t1 ->
+        instSlotAt
+            slots
+            k
+            (revTys ts2)
+            (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+            (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+            :~: Just t2 ->
+        CoHas sig g (CoFieldR j k xs kos es rco) t1 t2
     CCoArrL ::
         RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
         CoHas sig g (CoCoArrL rco) t1 u1
@@ -350,15 +358,22 @@ data CoHas sig g co t1 t2 where
         RCoHas sig g rco (TAll (KTy a1) b1) (TAll (KTy a2) b2) ->
         CoHas sig g (CoAllDom rco) a1 a2
 
--- | Witness that slot position @k@ of @slotsTys slots@ is one side of an equation slot.
-type EqSlotAt :: List Slot -> Nat -> Ty -> Type
-data EqSlotAt slots k f where
-    EqSlotL :: EqSlotAt (SEq (MkEqn l r) : slots) Zero l
-    EqSlotR :: EqSlotAt (SEq (MkEqn l r) : slots) (Succ Zero) r
-    EqSlotSkipEx :: EqSlotAt slots k f -> EqSlotAt (SEx kd : slots) k f
-    EqSlotSkipEq :: EqSlotAt slots k f -> EqSlotAt (SEq (MkEqn l r) : slots) (Succ (Succ k)) f
-    EqSlotSkipField :: EqSlotAt slots k f -> EqSlotAt (SField t : slots) (Succ k) f
-    EqSlotSkipFieldR :: EqSlotAt slots k f -> EqSlotAt (SRField t : slots) (Succ k) f
+{- | Witness that slot-type position @k@ of @slots@ has uninstantiated type
+@f@ and role demand @r@ ('RNom' for dependent existential kinds and equation
+sides; 'RRep' for field types).
+-}
+type SlotAt :: List Slot -> Nat -> Ty -> Role -> Type
+data SlotAt slots k f r where
+    SAExKHere :: SlotAt (SEx (KTy f) : slots) Zero f RNom
+    SAExTThere :: SlotAt slots k f r -> SlotAt (SEx KType : slots) k f r
+    SAExKThere :: SlotAt slots k f r -> SlotAt (SEx (KTy a) : slots) (Succ k) f r
+    SAEqL :: SlotAt (SEq (MkEqn l rt) : slots) Zero l RNom
+    SAEqR :: SlotAt (SEq (MkEqn l rt) : slots) (Succ Zero) rt RNom
+    SAEqThere :: SlotAt slots k f r -> SlotAt (SEq eqn : slots) (Succ (Succ k)) f r
+    SAFieldHere :: SlotAt (SField f : slots) Zero f RRep
+    SAFieldThere :: SlotAt slots k f r -> SlotAt (SField a : slots) (Succ k) f r
+    SAFieldRHere :: SlotAt (SRField f : slots) Zero f RRep
+    SAFieldRThere :: SlotAt slots k f r -> SlotAt (SRField a : slots) (Succ k) f r
 
 -- | 'CoHas' on each coercion of a list.
 type CoArgs :: Sig -> List Entry -> List Co -> List Ty -> List Ty -> Type
@@ -429,17 +444,26 @@ data RoleTys rt rs us req where
     RTysNil :: RoleTys rt rs [] req
     RTysCons :: RoleTy rt rs u req -> RoleTys rt rs us req -> RoleTys rt rs (u : us) req
 
--- | A role list has the same length as a parameter kind list.
-type RoleLen :: List Kind -> List Role -> Type
-data RoleLen ks rs where
-    RLNil :: RoleLen [] []
-    RLCons :: RoleLen ks rs -> RoleLen (k : ks) (r : rs)
+{- | Role checking on a parameter telescope in source order, accumulating the
+reversed roles @rsRev@ of earlier parameters. Each parameter kind is checked
+against @rsRev@ at nominal demand.
+-}
+type RoleKinds :: RoleTable -> List Role -> List Kind -> List Role -> Type
+data RoleKinds rt rs ks rsRev where
+    RKNil :: RoleKinds rt [] [] rsRev
+    RKCons ::
+        RoleKind rt rsRev k ->
+        RoleKinds rt rs ks (r : rsRev) ->
+        RoleKinds rt (r : rs) (k : ks) rsRev
 
--- | Role checking on the slots of a constructor telescope.
+-- | Role checking on the slots of a constructor telescope (with reversed roles).
 type RoleSlots :: RoleTable -> List Role -> List Slot -> Type
 data RoleSlots rt rs slots where
     RSNil :: RoleSlots rt rs []
-    RSEx :: RoleSlots rt (snocRole rs RNom) slots -> RoleSlots rt rs (SEx k : slots)
+    RSEx ::
+        RoleKind rt rs k ->
+        RoleSlots rt (RNom : rs) slots ->
+        RoleSlots rt rs (SEx k : slots)
     RSEq ::
         RoleTy rt rs l RNom ->
         RoleTy rt rs r RNom ->
@@ -451,7 +475,7 @@ data RoleSlots rt rs slots where
         RoleSlots rt rs (SField f : slots)
     RSFieldR ::
         RoleTy rt rs f RRep ->
-        RoleSlots rt (snocRole rs RNom) slots ->
+        RoleSlots rt (RNom : rs) slots ->
         RoleSlots rt rs (SRField f : slots)
 
 -- | Role checking on each constructor of a datatype.
@@ -465,13 +489,13 @@ type RolesOk :: Sig -> RoleTable -> List Decl -> RoleTable -> Type
 data RolesOk sig rt ds rts where
     RolesNil :: RolesOk sig rt [] []
     RolesDecl ::
-        RoleLen ks rs ->
-        RoleCons rt rs cs ->
+        RoleKinds rt rs ks [] ->
+        RoleCons rt (revRoles rs) cs ->
         RolesOk sig rt ds rts ->
         RolesOk sig rt (MkDecl ks cs : ds) (rs : rts)
     RolesNew ::
-        RoleLen ks rs ->
-        RoleTy rt rs rep RRep ->
+        RoleKinds rt rs ks [] ->
+        RoleTy rt (revRoles rs) rep RRep ->
         RolesOk sig rt ds rts ->
         RolesOk sig rt (MkNewDecl ks rep : ds) (rs : rts)
 
@@ -490,8 +514,8 @@ data RCoHas sig g rco t1 t2 where
     RCSub :: CoHas sig g co t1 t2 -> RCoHas sig g (RCoSub co) t1 t2
     RCNew ::
         Lookup sig d (MkNewDecl ks rep) ->
-        KArgs sig g ts ks ->
-        RCoHas sig g (RCoNew d ts) (TCon d ts) (substParams ts rep)
+        KArgs sig g ts ks [] ->
+        RCoHas sig g (RCoNew d ts) (TCon d ts) (substParams (revTys ts) rep)
     RCArr ::
         RCoHas sig g r1 a1 a2 ->
         RCoHas sig g r2 b1 b2 ->
@@ -548,15 +572,18 @@ data RCoHas sig g rco t1 t2 where
         RCoHas sig g rco (TCon d ts1) (TCon d ts2) ->
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
-        Lookup (slotsTys slots) k f ->
+        SlotAt slots k f r ->
         NoTmTy f ->
-        SlotsOk sig g slots xs kos es ts1 ->
-        RCoHas
-            sig
-            g
-            (RCoField j k xs kos es rco)
-            (substParams (appendTys ts1 (envTys slots xs es)) f)
-            (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
+        SlotsOk sig g slots xs kos es (revTys ts1) ->
+        instSlotAt slots k (revTys ts1) xs es :~: Just t1 ->
+        instSlotAt
+            slots
+            k
+            (revTys ts2)
+            (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+            (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+            :~: Just t2 ->
+        RCoHas sig g (RCoField j k xs kos es rco) t1 t2
 
 -- | 'RCoHas' on the role-tagged arguments of 'RCoCon'.
 type RCoArgs :: Sig -> List Entry -> List RArg -> List Role -> List Ty -> List Ty -> Type
@@ -576,17 +603,18 @@ data RCoArgs sig g rargs rs ts1 ts2 where
 
 {- | The arguments of a construction at a telescope: the existential types
 @xs@, the equation coercions @kos@ and the fields @es@, checked in
-telescope order. The environment @env@ holds the types of the parameters,
-of the existential slots and of the retained fields before the current
-slot: a retained field gives the form 'reflect' of its value. See Note
-[Constructor telescopes] in "DHCore.Dep.Sig".
+telescope order. The reversed environment @env@ holds the types of the
+parameters, of the existential slots and of the retained fields before the
+current slot (most recent at index 0): a retained field gives the form
+'reflect' of its value. See Note [Constructor telescopes] in
+"DHCore.Dep.Sig".
 -}
 type SlotsOk :: Sig -> List Entry -> List Slot -> List Ty -> List Co -> List Expr -> List Ty -> Type
 data SlotsOk sig g slots xs kos es env where
     SlotsNil :: SlotsOk sig g [] [] [] [] env
     SlotsEx ::
         HasKind sig g x (substParamsKind env k) ->
-        SlotsOk sig g slots xs kos es (snocTy env x) ->
+        SlotsOk sig g slots xs kos es (x : env) ->
         SlotsOk sig g (SEx k : slots) (x : xs) kos es env
     SlotsEq ::
         CoHas sig g ko (substParams env l) (substParams env rt) ->
@@ -598,7 +626,7 @@ data SlotsOk sig g slots xs kos es env where
         SlotsOk sig g (SField f : slots) xs kos (e : es) env
     SlotsFieldR ::
         HasType sig g e (substParams env f) ->
-        SlotsOk sig g slots xs kos es (snocTy env (reflect e)) ->
+        SlotsOk sig g slots xs kos es (reflect e : env) ->
         SlotsOk sig g (SRField f : slots) xs kos (e : es) env
 
 {- Note [Congruence into calls]
@@ -671,13 +699,13 @@ data HasType sig g e a where
     TyCon ::
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs i (MkCon slots) ->
-        KArgs sig g ts ks ->
-        SlotsOk sig g slots xs kos es ts ->
+        KArgs sig g ts ks [] ->
+        SlotsOk sig g slots xs kos es (revTys ts) ->
         HasType sig g (ECon d i ts (slotOrder slots) xs kos es) (TCon d ts)
     TyCase ::
         HasType sig g e (TCon d ts) ->
         Lookup sig d (MkDecl ks cs) ->
-        KArgs sig g ts ks ->
+        KArgs sig g ts ks [] ->
         HasKind sig g r KType ->
         AltsOk sig g alts cs ts r ->
         HasType sig g (ECase e r alts) r
@@ -686,7 +714,7 @@ data HasType sig g e a where
         HasKind sig g i (KTy (TCon d ts)) ->
         CoHas sig g co i (reflect e) ->
         Lookup sig d (MkDecl ks cs) ->
-        KArgs sig g ts ks ->
+        KArgs sig g ts ks [] ->
         HasKind sig g r KType ->
         AltsROk sig g alts cs ts i d Zero r ->
         HasType sig g (ECaseR i e co r alts) r
@@ -706,7 +734,7 @@ type AltsOk :: Sig -> List Entry -> List Expr -> List Con -> List Ty -> Ty -> Ty
 data AltsOk sig g alts cs ts r where
     AltsNil :: AltsOk sig g [] [] ts r
     AltsCons ::
-        HasType sig g alt (galtTy slots ts r) ->
+        HasType sig g alt (galtTy slots (revTys ts) r) ->
         AltsOk sig g alts cs ts r ->
         AltsOk sig g (alt : alts) (MkCon slots : cs) ts r
 
@@ -722,17 +750,18 @@ data AltsROk sig g alts cs ts i d j r where
         AltsROk sig g alts cs ts i d (Succ j) r ->
         AltsROk sig g (alt : alts) (MkCon slots : cs) ts i d j r
 
-{- | The context of the parameters of a declaration: parameter @j@ is a type
-variable at position @j@.
+{- | Build a parameter telescope context by consing each parameter kind in
+source order (so the last parameter is at index 0).
+-}
+paramCtxAcc :: List Entry -> List Kind -> List Entry
+paramCtxAcc ps [] = ps
+paramCtxAcc ps (k : ks) = paramCtxAcc (EType k : ps) ks
+
+{- | The context of the parameters of a declaration: parameter kinds are
+consed in source order, matching standard de Bruijn telescope scoping.
 -}
 paramCtx :: List Kind -> List Entry
-paramCtx [] = []
-paramCtx (k : ks) = EType k : paramCtx ks
-
--- | Add an entry at the end of a context. The positions do not change.
-snocEntry :: List Entry -> Entry -> List Entry
-snocEntry [] en = [en]
-snocEntry (e : ps) en = e : snocEntry ps en
+paramCtx ks = paramCtxAcc [] ks
 
 {- | The kind of the type at an entry: a type variable entry gives its kind,
 a relevant type variable, retained term, or ordinary term entry of type @a@
@@ -750,30 +779,32 @@ entryKinds :: List Entry -> List Kind
 entryKinds [] = []
 entryKinds (en : ps) = entryKind en : entryKinds ps
 
--- | Each kind of a list is well formed and closed.
-type WfKinds :: Sig -> List Kind -> Type
-data WfKinds sig ks where
-    WfKindsNil :: WfKinds sig []
+{- | Each kind of a parameter telescope is well formed and 'TTm'-free in the
+earlier parameters.
+-}
+type WfKinds :: Sig -> List Entry -> List Kind -> Type
+data WfKinds sig ps ks where
+    WfKindsNil :: WfKinds sig ps []
     WfKindsCons ::
-        WfKind sig [] k ->
-        ClosedKind Zero k ->
-        WfKinds sig ks ->
-        WfKinds sig (k : ks)
+        WfKind sig ps k ->
+        NoTmKind k ->
+        WfKinds sig (EType k : ps) ks ->
+        WfKinds sig ps (k : ks)
 
-{- | @WfSlots sig ps slots@: each slot is well formed in @ps@. An 'SEx'
-slot adds its variable at the end of @ps@, so a slot type mentions only
-the parameters and the 'SEx' slots before it (Note [Constructor
-telescopes] in "DHCore.Dep.Sig"). The sides of an equation and each field
-type are 'TTm'-free ('NoTmTy'; Note [Slot and representation types] in
-"DHCore.Dep.Sig").
+{- | @WfSlots sig ps slots@: each slot is well formed in @ps@. An 'SEx' or
+'SRField' slot conses its entry onto @ps@ (standard de Bruijn telescope
+order), so a slot type mentions only the parameters and the 'SEx'/'SRField'
+slots before it (Note [Constructor telescopes] in "DHCore.Dep.Sig"). Each
+existential kind, equation side and field type is 'TTm'-free ('NoTmKind',
+'NoTmTy'; Note [Slot and representation types] in "DHCore.Dep.Sig").
 -}
 type WfSlots :: Sig -> List Entry -> List Slot -> Type
 data WfSlots sig ps slots where
     WfSlotsNil :: WfSlots sig ps []
     WfSlotsEx ::
-        WfKind sig [] k ->
-        ClosedKind Zero k ->
-        WfSlots sig (snocEntry ps (EType k)) slots ->
+        WfKind sig ps k ->
+        NoTmKind k ->
+        WfSlots sig (EType k : ps) slots ->
         WfSlots sig ps (SEx k : slots)
     WfSlotsEq ::
         HasKind sig ps l k ->
@@ -788,9 +819,9 @@ data WfSlots sig ps slots where
         WfSlots sig ps slots ->
         WfSlots sig ps (SField f : slots)
     WfSlotsFieldR ::
-        HasKind sig [] f KType ->
-        ClosedTy Zero f ->
-        WfSlots sig (snocEntry ps (ERet f)) slots ->
+        HasKind sig ps f KType ->
+        NoTmTy f ->
+        WfSlots sig (ERet f : ps) slots ->
         WfSlots sig ps (SRField f : slots)
 
 {- | A constructor is well formed for the parameter kinds @ks@: its
@@ -831,7 +862,7 @@ Note [Newtype declarations].
 type WfNew :: Sig -> List Kind -> Ty -> Type
 data WfNew sig ks rep where
     WfNew ::
-        WfKinds sig ks ->
+        WfKinds sig [] ks ->
         HasKind sig (paramCtx ks) rep KType ->
         NoTmTy rep ->
         WfNew sig ks rep
@@ -843,7 +874,7 @@ newtype checks its parameter kinds and representation type.
 type WfDecls :: Sig -> List Decl -> Type
 data WfDecls sig ds where
     WfDeclsNil :: WfDecls sig []
-    WfDeclsCons :: WfKinds sig ks -> WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
+    WfDeclsCons :: WfKinds sig [] ks -> WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
     WfDeclsNew :: WfNew sig ks rep -> WfDecls sig ds -> WfDecls sig (MkNewDecl ks rep : ds)
 
 -- | A well-formed signature.

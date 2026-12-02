@@ -46,9 +46,8 @@ mentions the retained field before it, (7) @newtype Age = MkAge Nat@,
 (9) @newtype TagW (n :: Nat) = MkTagW (Tag n)@,
 (10) @newtype Rec = MkRec (Rec -> Bool)@, and
 (11) @data AgeBox = MkAgeBox Age@.
-In @MkLt@, @n@ is @TVar 0@ and the retained field @z@ is @TVar 1@.
-In the constructors of @Vec@, @a@ is @TVar 0@, @n@ is @TVar 1@ and the
-existential @m@ is @TVar 2@.
+All declaration telescopes use standard de Bruijn order (most recent binder at index 0):
+in @MkLt@, @z@ is @TVar 0@ and @n@ is @TVar 1@; in @VCons@, @m@ is @TVar 0@, @n@ is @TVar 1@, and @a@ is @TVar 2@.
 -}
 sigTag :: Sig
 sigTag =
@@ -57,12 +56,12 @@ sigTag =
     , MkDecl [natK] [MkCon [SField (TCon n1 [])]]
     , MkDecl
         [KType, natK]
-        [ MkCon [SEq (MkEqn (TVar n1) proZ)]
-        , MkCon [SEx natK, SEq (MkEqn (TVar n1) (proS (TVar n2))), SField (TVar n0), SField (vecTy (TVar n0) (TVar n2))]
+        [ MkCon [SEq (MkEqn (TVar n0) proZ)]
+        , MkCon [SEx natK, SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TVar n2), SField (vecTy (TVar n2) (TVar n0))]
         ]
-    , MkDecl [natK] [MkCon [SEx natK, SField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
+    , MkDecl [natK] [MkCon [SEx natK, SField (TCon n0 []), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1 [])]]
     , MkDecl [] [MkCon [SField (TCon n0 []), SEx natK, SField (tagTy (TVar n0))]]
-    , MkDecl [natK] [MkCon [SRField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
+    , MkDecl [natK] [MkCon [SRField (TCon n0 []), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1 [])]]
     , MkNewDecl [] natTy
     , MkNewDecl [KType] (TArr (TVar n0) (TVar n0))
     , MkNewDecl [natK] (tagTy (TVar n0))
@@ -193,7 +192,7 @@ vnilE a = ECon n3 n0 [a, proZ] [TagCo] [] [CoRefl proZ] []
 
 -- | @VCons \@a \@(S m) \@m x xs@: the equation @S m ~ S m@ holds by reflexivity.
 vconsE :: Ty -> Ty -> Expr -> Expr -> Expr
-vconsE a m x xs = ECon n3 n1 [a, proS m] [TagTy, TagCo, TagTm, TagTm] [m] [CoRefl (proS m)] [x, xs]
+vconsE a m x xs = ECon n3 n1 [a, proS m] [TagTyK, TagCo, TagTm, TagTm] [m] [CoRefl (proS m)] [x, xs]
 
 -- | @Box n@.
 boxTy :: Ty -> Ty
@@ -201,11 +200,11 @@ boxTy n = TCon n4 [n]
 
 -- | @MkBox \@(S Z) \@Z (S Z) True@: its equation sits after its first field.
 boxE :: Expr
-boxE = ECon n4 n0 [proS proZ] [TagTy, TagTm, TagCo, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE]
+boxE = ECon n4 n0 [proS proZ] [TagTyK, TagTm, TagCo, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE]
 
 -- | @MkIx (S Z) \@Z (MkTag True)@: its existential binder sits after its first field.
 mkIxE :: Expr
-mkIxE = ECon n5 n0 [] [TagTm, TagTy, TagTm] [proZ] [] [succE zeroE, mkTag proZ trueE]
+mkIxE = ECon n5 n0 [] [TagTm, TagTyK, TagTm] [proZ] [] [succE zeroE, mkTag proZ trueE]
 
 -- | @Cmp n@.
 cmpTy :: Ty -> Ty
@@ -457,11 +456,11 @@ tyTests =
     , TyTest "tailV" tailVE (Just (TAll KType (TAll natK (TArr (vecTy (TVar n1) (proS (TVar n0))) (vecTy (TVar n1) (TVar n0))))))
     , TyTest
         "reject VCons with a wrong equation coercion"
-        (ECon n3 n1 [boolTy, proS proZ] [TagTy, TagCo, TagTm, TagTm] [proZ] [CoRefl proZ] [trueE, vnilE boolTy])
+        (ECon n3 n1 [boolTy, proS proZ] [TagTyK, TagCo, TagTm, TagTm] [proZ] [CoRefl proZ] [trueE, vnilE boolTy])
         Nothing
     , TyTest
         "reject VCons with a wrong existential type"
-        (ECon n3 n1 [boolTy, proS proZ] [TagTy, TagCo, TagTm, TagTm] [proS proZ] [CoRefl (proS proZ)] [trueE, vnilE boolTy])
+        (ECon n3 n1 [boolTy, proS proZ] [TagTyK, TagCo, TagTm, TagTm] [proS proZ] [CoRefl (proS proZ)] [trueE, vnilE boolTy])
         Nothing
     , TyTest
         "reject EAbsurd without different heads"
@@ -494,16 +493,16 @@ tyTests =
     , TyTest "a box with an equation after a field" boxE (Just (boxTy (proS proZ)))
     , TyTest
         "reject a box with a wrong equation coercion"
-        (ECon n4 n0 [proS proZ] [TagTy, TagTm, TagCo, TagTm] [proZ] [CoRefl proZ] [succE zeroE, trueE])
+        (ECon n4 n0 [proS proZ] [TagTyK, TagTm, TagCo, TagTm] [proZ] [CoRefl proZ] [succE zeroE, trueE])
         Nothing
     , TyTest "unbox a box" unboxE (Just boolTy)
     , TyTest
         "reject a box whose tags are in grouped order"
-        (ECon n4 n0 [proS proZ] [TagTy, TagCo, TagTm, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE])
+        (ECon n4 n0 [proS proZ] [TagTyK, TagCo, TagTm, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE])
         Nothing
     , TyTest
         "reject a box whose tags are too short"
-        (ECon n4 n0 [proS proZ] [TagTy, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE])
+        (ECon n4 n0 [proS proZ] [TagTyK, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE])
         Nothing
     , TyTest "a constructor with a type binder after a field" mkIxE (Just (TCon n5 []))
     , TyTest "match on a constructor with a type binder after a field" (unIxE mkIxE) (Just boolTy)
@@ -577,7 +576,8 @@ sigTests =
     , SigTest "reject newtype with TTm in rep" (sigTag ++ [MkNewDecl [] (tagTy (TTm (EApp doubleE zeroE)))]) trueE Nothing
     , SigTest "accept newtype with newtype parameter kind (KTy Age)" (sigTag ++ [MkNewDecl [KTy ageTy] boolTy]) trueE (Just boolTy)
     , SigTest "accept datatype with newtype parameter kind (KTy Age)" (sigTag ++ [MkDecl [KTy ageTy] [MkCon []]]) trueE (Just boolTy)
-    , SigTest "reject datatype with open parameter kind (KTy (TVar 0))" (sigTag ++ [MkDecl [KType, KTy (TVar n0)] [MkCon []]]) trueE Nothing
+    , SigTest "accept datatype with dependent parameter kind (KTy (TVar 0))" (sigTag ++ [MkDecl [KType, KTy (TVar n0)] [MkCon []]]) trueE (Just boolTy)
+    , SigTest "reject datatype with out-of-scope parameter kind (KTy (TVar 0) at pos 0)" (sigTag ++ [MkDecl [KTy (TVar n0)] [MkCon []]]) trueE Nothing
     , SigTest "reject datatype with non-KType parameter kind (KTy 'Z)" (sigTag ++ [MkDecl [KTy proZ] [MkCon []]]) trueE Nothing
     , SigTest
         "accept promoted constructor of datatype with newtype field"
@@ -605,10 +605,10 @@ sigTests =
             ++ [ MkDecl
                     [KType, natK]
                     [ MkCon
-                        [ SField (TArr (TVar n0) (tagTy (TVar n1)))
-                        , SField (TAll KType (TArr (TVar n0) (TVar n1)))
+                        [ SField (TArr (TVar n1) (tagTy (TVar n0)))
+                        , SField (TAll KType (TArr (TVar n0) (TVar n2)))
                         , SField (TPi natTy (tagTy (TVar n0)))
-                        , SField (TCoArr (TVar n1) proZ boolTy)
+                        , SField (TCoArr (TVar n0) proZ boolTy)
                         ]
                     ]
                ]
@@ -743,7 +743,7 @@ hoBoxCastApplyE =
 sigTypeEq :: Sig
 sigTypeEq =
     sigTag
-        ++ [ MkDecl [KType, KType] [MkCon [SEq (MkEqn (TVar n0) (TVar n1))]]
+        ++ [ MkDecl [KType, KType] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]
            , MkDecl [KType] [MkCon [SEq (MkEqn (TVar n0) boolTy)]]
            , MkDecl [KType] [MkCon [SEq (MkEqn (TVar n0) natTy), SField (TVar n0)]]
            ]
@@ -944,6 +944,160 @@ pushRCoArrKTypeE =
         (ECastR (ECoLam natTy natTy zeroE) (RCoSub (CoRefl (TCoArr natTy natTy natTy))))
         (CoRefl natTy)
 
+{- | @sigTag@ extended with Slice 6b declarations exercising dependent parameter
+telescopes, open retained fields, dependent existential kinds ('S_KPush'), and
+GHC-aligned role checking:
+
+  * (12) @data PolyEq (k :: Type) (a :: k) (b :: k) where PolyRefl :: (a ~ b) => PolyEq k a b@
+  * (13) @data Is (a :: Type) (x :: a) where MkIs :: foreach (y :: a) -> (x ~ y) => Is a x@
+  * (14) @data DepEx (a :: Type) where MkDepEx :: forall (x :: a). a -> DepEx a@
+  * (15) @data DepPhant (a :: Type) (x :: a) = MkDepPhant@
+  * (16) @data OpenRet (a :: Type) = MkOpenRet (foreach (x :: a) -> Bool)@
+-}
+sigSlice6b :: Sig
+sigSlice6b =
+    sigTag
+        ++ [ MkDecl [KType, KTy (TVar n0), KTy (TVar n1)] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]
+           , MkDecl [KType, KTy (TVar n0)] [MkCon [SRField (TVar n1), SEq (MkEqn (TVar n1) (TVar n0))]]
+           , MkDecl [KType] [MkCon [SEx (KTy (TVar n0)), SField (TVar n1)]]
+           , MkDecl [KType, KTy (TVar n0)] [MkCon []]
+           , MkDecl [KType] [MkCon [SRField (TVar n0), SField boolTy]]
+           ]
+
+n12, n13, n14, n15, n16 :: Nat
+n12 = Succ n11
+n13 = Succ n12
+n14 = Succ n13
+n15 = Succ n14
+n16 = Succ n15
+
+polyEqTy :: Ty -> Ty -> Ty -> Ty
+polyEqTy k a b = TCon n12 [k, a, b]
+
+polyReflE :: Ty -> Ty -> Expr
+polyReflE k a = ECon n12 n0 [k, a, a] [TagCo] [] [CoRefl a] []
+
+symPolyEqE :: Expr
+symPolyEqE =
+    ETLam
+        KType
+        ( ETLam
+            (KTy (TVar n0))
+            ( ETLam
+                (KTy (TVar n1))
+                ( ELam
+                    (polyEqTy (TVar n2) (TVar n1) (TVar n0))
+                    ( ECase
+                        (EVar n0)
+                        (polyEqTy (TVar n3) (TVar n1) (TVar n2))
+                        [ECoLam (TVar n2) (TVar n1) (ECon n12 n0 [TVar n4, TVar n2, TVar n3] [TagCo] [] [CoSym (CoVar n0)] [])]
+                    )
+                )
+            )
+        )
+
+isTy :: Ty -> Ty -> Ty
+isTy a x = TCon n13 [a, x]
+
+mkIsE :: Ty -> Expr -> Expr
+mkIsE a y = ECon n13 n0 [a, reflect y] [TagRet, TagCo] [] [CoRefl (reflect y)] [y]
+
+unIsE :: Expr
+unIsE =
+    ETLam
+        KType
+        ( ETLam
+            (KTy (TVar n0))
+            ( ELam
+                (isTy (TVar n1) (TVar n0))
+                ( ECase
+                    (EVar n0)
+                    (TVar n2)
+                    [ELamR (TVar n2) (ECoLam (TVar n2) (TVar n0) (EVar n1))]
+                )
+            )
+        )
+
+depExTy :: Ty -> Ty
+depExTy a = TCon n14 [a]
+
+mkDepExE :: Ty -> Ty -> Expr -> Expr
+mkDepExE a x v = ECon n14 n0 [a] [TagTyK, TagTm] [x] [] [v]
+
+-- | Push a nominal cast across a dependent existential ('SPush' + 'TagTyK' + 'pushXsOrd').
+pushNomDepExE :: Expr
+pushNomDepExE =
+    ECast (mkDepExE natTy proZ zeroE) (CoRefl (depExTy natTy))
+
+-- | Push a representational cast across a dependent existential ('SPushRCon' + 'TagTyK' + 'pushXsOrdR').
+pushRepDepExE :: Expr
+pushRepDepExE =
+    ECastR (mkDepExE natTy proZ zeroE) (RCoCon n14 [RANom (CoRefl natTy)])
+
+-- | Unpack a 'DepEx Nat' to its field.
+unDepExNatE :: Expr -> Expr
+unDepExNatE e = ECase e natTy [ETLam natK (ELam natTy (EVar n0))]
+
+-- | Push a representational cast across an open retained field ('SRField (TVar 0)').
+pushRepOpenRetE :: Expr
+pushRepOpenRetE =
+    ECastR
+        (ECon n16 n0 [ageTy] [TagRet, TagTm] [] [] [mkAgeE zeroE, trueE])
+        (RCoCon n16 [RARep (RCoNew n7 [])])
+
+unOpenRetNatE :: Expr -> Expr
+unOpenRetNatE e = ECase e natTy [ELamR natTy (ELam boolTy (EVar n1))]
+
+slice6bSigTests :: [SigTest]
+slice6bSigTests =
+    [ SigTest
+        "native polymorphic PolyEq sym"
+        sigSlice6b
+        symPolyEqE
+        ( Just
+            ( TAll
+                KType
+                ( TAll
+                    (KTy (TVar n0))
+                    ( TAll
+                        (KTy (TVar n1))
+                        (TArr (polyEqTy (TVar n2) (TVar n1) (TVar n0)) (polyEqTy (TVar n2) (TVar n0) (TVar n1)))
+                    )
+                )
+            )
+        )
+    , SigTest
+        "native Is with dependent param kind and open SRField"
+        sigSlice6b
+        unIsE
+        (Just (TAll KType (TAll (KTy (TVar n0)) (TArr (isTy (TVar n1) (TVar n0)) (TVar n1)))))
+    , SigTest
+        "dependent existential DepEx (SEx (KTy (TVar 0)))"
+        sigSlice6b
+        (mkDepExE natTy proZ zeroE)
+        (Just (depExTy natTy))
+    , SigTest
+        "reject DepEx with wrong existential tag (TagTy instead of TagTyK)"
+        sigSlice6b
+        (ECon n14 n0 [natTy] [TagTy, TagTm] [proZ] [] [zeroE])
+        Nothing
+    , SigTest
+        "reject DepEx representational cast at nominal parameter (RSEx)"
+        sigSlice6b
+        (ECastR (mkDepExE ageTy (TTm (mkAgeE zeroE)) (mkAgeE zeroE)) (RCoCon n14 [RARep (RCoNew n7 [])]))
+        Nothing
+    , SigTest
+        "reject DepPhant representational cast at kind-used parameter (RoleKinds)"
+        sigSlice6b
+        (ECastR (ECon n15 n0 [ageTy, TTm (mkAgeE zeroE)] [] [] [] []) (RCoCon n15 [RARep (RCoNew n7 []), RAPhant (TTm (mkAgeE zeroE)) proZ]))
+        Nothing
+    , SigTest
+        "accept DepPhant phantom cast at second parameter"
+        sigSlice6b
+        (ECastR (ECon n15 n0 [natTy, proZ] [] [] [] []) (RCoCon n15 [RANom (CoRefl natTy), RAPhant proZ (proS proZ)]))
+        (Just (TCon n15 [natTy, proS proZ]))
+    ]
+
 runSigTest :: SigTest -> IO Bool
 runSigTest (SigTest name sig e expected) = do
     let actual = kernelType sig e
@@ -1079,14 +1233,17 @@ eraseZeroTests =
     , ("nominal cast on lambda downgrades via SCastLam in 0 erased steps", ECast (ELam natTy (EVar n0)) (CoRefl (TArr natTy natTy)))
     ]
 
-runEraseZeroTest :: (String, Expr) -> IO Bool
-runEraseZeroTest (name, e) = do
-    let (ok, shown) = case evalClosed sigTag e of
+runEraseZeroSigTest :: Sig -> (String, Expr) -> IO Bool
+runEraseZeroSigTest sig (name, e) = do
+    let (ok, shown) = case evalClosed sig e of
             Left err -> (False, err)
             Right (_, _, steps, rsteps) ->
                 (steps > 0 && rsteps == 0, show steps ++ " typed steps -> " ++ show rsteps ++ " erased steps")
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ shown)
     pure ok
+
+runEraseZeroTest :: (String, Expr) -> IO Bool
+runEraseZeroTest = runEraseZeroSigTest sigTag
 
 -- | A role-inference test: a name, a signature, and the expected least role table.
 data RoleTest = RoleTest String Sig RoleTable
@@ -1158,6 +1315,27 @@ roleTests =
         , [RNom, RNom]
         , [RNom]
         , [RNom]
+        ]
+    , RoleTest
+        "infer least roles on sigSlice6b (RoleKinds, RSEx, open RSFieldR)"
+        sigSlice6b
+        [ []
+        , []
+        , [RPhant]
+        , [RRep, RNom]
+        , [RNom]
+        , []
+        , [RNom]
+        , []
+        , [RRep]
+        , [RPhant]
+        , []
+        , []
+        , [RNom, RNom, RNom]
+        , [RNom, RNom]
+        , [RNom]
+        , [RNom, RPhant]
+        , [RRep]
         ]
     ]
 
@@ -1250,7 +1428,7 @@ rcoTests =
         (Just (natTy, natTy))
     , RCoTest
         "constructor field projection RCoField on Vec Age -> Vec Nat"
-        (RCoField n1 n2 [proZ] [CoRefl (proS proZ)] [mkAgeE zeroE, vnilE ageTy] (RCoCon n3 [RARep (RCoNew n7 []), RANom (CoRefl (proS proZ))]))
+        (RCoField n1 n3 [proZ] [CoRefl (proS proZ)] [mkAgeE zeroE, vnilE ageTy] (RCoCon n3 [RARep (RCoNew n7 []), RANom (CoRefl (proS proZ))]))
         (Just (ageTy, natTy))
     , RCoTest "reject RCoNew on algebraic datatype Nat" (RCoNew n0 []) Nothing
     , RCoTest "reject RCoNew with wrong arity on Endo" (RCoNew n8 []) Nothing
@@ -1286,7 +1464,7 @@ runRCoTest = runRCoSigTest sigTag
 depTests :: IO [Bool]
 depTests = do
     ty <- mapM runTyTest tyTests
-    sg <- mapM runSigTest sigTests
+    sg <- mapM runSigTest (sigTests ++ slice6bSigTests)
     rl <- mapM runRoleTest roleTests
     rc <- mapM runRCoTest rcoTests
     rcTyEq <-
@@ -1309,5 +1487,24 @@ depTests = do
             , EvalTest "eval pushRCoFieldKType (SPushRCon + CoFieldR at KType)" pushRCoFieldKTypeE zeroE
             , EvalTest "eval pushRCoArrKType (SPushRCoApp + CCoArrL/R at KType)" pushRCoArrKTypeE zeroE
             ]
+    ev6b <-
+        mapM
+            (runEvalSigTest sigSlice6b)
+            [ EvalTest "eval symPolyEq @Nat @Z @Z PolyRefl" (EApp (ETApp (ETApp (ETApp symPolyEqE natTy) proZ) proZ) (polyReflE natTy proZ)) (ECon n12 n0 [natTy, proZ, proZ] [TagCo] [] [CoSym (CoRefl proZ)] [])
+            , EvalTest
+                "eval unIs on nominal cast of MkIs (open SRField push)"
+                (EApp (ETApp (ETApp unIsE natTy) proZ) (ECast (mkIsE natTy (EApp idE zeroE)) (CoCon n13 [CoRefl natTy, CoStep (EApp idE zeroE) zeroE])))
+                zeroE
+            , EvalTest "eval unDepExNat on nominal cast (SPush + TagTyK)" (unDepExNatE pushNomDepExE) zeroE
+            , EvalTest "eval unDepExNat on rep cast (SPushRCon + TagTyK + CoFieldR)" (unDepExNatE pushRepDepExE) zeroE
+            , EvalTest "eval unOpenRetNat on rep cast (SPushRCon + open SRField + RCField)" (unOpenRetNatE pushRepOpenRetE) zeroE
+            ]
     ez <- mapM runEraseZeroTest eraseZeroTests
-    pure (ty ++ sg ++ rl ++ rc ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ez)
+    ez6b <-
+        mapM
+            (runEraseZeroSigTest sigSlice6b)
+            [ ("nominal push into dependent existential (TagTyK) erases to 0 steps", pushNomDepExE)
+            , ("rep push into dependent existential (TagTyK) erases to 0 steps", pushRepDepExE)
+            , ("rep push into open SRField erases to 0 steps", pushRepOpenRetE)
+            ]
+    pure (ty ++ sg ++ rl ++ rc ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ez ++ ez6b)

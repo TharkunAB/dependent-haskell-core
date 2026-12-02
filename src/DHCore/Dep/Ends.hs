@@ -58,26 +58,25 @@ module DHCore.Dep.Ends (
     proEnd (..),
     nthEnd (..),
     nthArg (..),
+    pushXsOrd (..),
     pushKosOrd (..),
     pushEsOrd (..),
+    pushXsOrdR (..),
     pushKosOrdR (..),
     pushEsOrdR (..),
-    fieldOf (..),
-    fieldAtCon (..),
-    envTysOf (..),
-    envTysDecl (..),
-    envTysCons (..),
-    envTysROf (..),
-    envTysRDecl (..),
-    envTysRCons (..),
-    envTysRROf (..),
-    envTysRRDecl (..),
-    envTysRRCons (..),
+    instSlotOf (..),
+    instSlotDecl (..),
+    instSlotCons (..),
+    instSlotROf (..),
+    instSlotRDecl (..),
+    instSlotRCons (..),
+    instSlotRROf (..),
+    instSlotRRDecl (..),
+    instSlotRRCons (..),
     consCon (..),
     fieldArg (..),
     fieldArgR (..),
     fieldArgRR (..),
-    paramsEnd (..),
     callEnd (..),
 ) where
 
@@ -109,6 +108,21 @@ consCon Nothing _ = Nothing
 consCon (Just (MkDecl _ cs)) j = nthMay cs j
 consCon (Just (MkNewDecl _ _)) _ = Nothing
 
+{- | The existential types of a pushed constructor, by its tags: a 'TagTy'
+existential (kind 'KType') stays unchanged, and a 'TagTyK' existential (kind
+@KTy f@) is cast via 'CoField' at slot-type position @k@.
+-}
+pushXsOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Ty -> List Co -> List Expr -> List Ty
+pushXsOrd [] _ _ _ _ _ _ _ = []
+pushXsOrd (TagTy : ord) j co (x : xs) k xs0 kos0 es0 = x : pushXsOrd ord j co xs k xs0 kos0 es0
+pushXsOrd (TagTy : ord) j co [] k xs0 kos0 es0 = pushXsOrd ord j co [] k xs0 kos0 es0
+pushXsOrd (TagTyK : ord) j co (x : xs) k xs0 kos0 es0 =
+    TTm (ECast (unreflect x) (CoField j k xs0 kos0 es0 co)) : pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
+pushXsOrd (TagTyK : ord) j co [] k xs0 kos0 es0 = pushXsOrd ord j co [] (Succ k) xs0 kos0 es0
+pushXsOrd (TagCo : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ (Succ k)) xs0 kos0 es0
+pushXsOrd (TagTm : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
+pushXsOrd (TagRet : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
+
 {- | The equation coercions of a pushed constructor, by its tags: walk the
 tags from slot type @k@ on. The last two lists are the full coercions and
 fields, for the 'CoField' terms. See Note [The push into a GADT
@@ -117,6 +131,7 @@ constructor] in "DHCore.Dep.Step".
 pushKosOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
 pushKosOrd [] _ _ _ _ _ _ _ _ = []
 pushKosOrd (TagTy : ord) j co xs k kos es kos0 es0 = pushKosOrd ord j co xs k kos es kos0 es0
+pushKosOrd (TagTyK : ord) j co xs k kos es kos0 es0 = pushKosOrd ord j co xs (Succ k) kos es kos0 es0
 pushKosOrd (TagCo : ord) j co xs k (c : kos) es kos0 es0 =
     CoTrans (CoSym (CoField j k xs kos0 es0 co)) (CoTrans c (CoField j (Succ k) xs kos0 es0 co)) : pushKosOrd ord j co xs (Succ (Succ k)) kos es kos0 es0
 pushKosOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushKosOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
@@ -129,6 +144,7 @@ pushKosOrd (TagRet : ord) j co xs k kos [] kos0 es0 = pushKosOrd ord j co xs (Su
 pushEsOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
 pushEsOrd [] _ _ _ _ _ _ _ _ = []
 pushEsOrd (TagTy : ord) j co xs k kos es kos0 es0 = pushEsOrd ord j co xs k kos es kos0 es0
+pushEsOrd (TagTyK : ord) j co xs k kos es kos0 es0 = pushEsOrd ord j co xs (Succ k) kos es kos0 es0
 pushEsOrd (TagCo : ord) j co xs k (_ : kos) es kos0 es0 = pushEsOrd ord j co xs (Succ (Succ k)) kos es kos0 es0
 pushEsOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushEsOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
 pushEsOrd (TagTm : ord) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
@@ -136,10 +152,23 @@ pushEsOrd (TagTm : ord) j co xs k kos [] kos0 es0 = pushEsOrd ord j co xs (Succ 
 pushEsOrd (TagRet : ord) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
 pushEsOrd (TagRet : ord) j co xs k kos [] kos0 es0 = pushEsOrd ord j co xs (Succ k) kos [] kos0 es0
 
+-- | The existential types of a constructor pushed through a representational cast.
+pushXsOrdR :: List SlotTag -> Nat -> RCo -> List Ty -> Nat -> List Ty -> List Co -> List Expr -> List Ty
+pushXsOrdR [] _ _ _ _ _ _ _ = []
+pushXsOrdR (TagTy : ord) j rco (x : xs) k xs0 kos0 es0 = x : pushXsOrdR ord j rco xs k xs0 kos0 es0
+pushXsOrdR (TagTy : ord) j rco [] k xs0 kos0 es0 = pushXsOrdR ord j rco [] k xs0 kos0 es0
+pushXsOrdR (TagTyK : ord) j rco (x : xs) k xs0 kos0 es0 =
+    TTm (ECast (unreflect x) (CoFieldR j k xs0 kos0 es0 rco)) : pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
+pushXsOrdR (TagTyK : ord) j rco [] k xs0 kos0 es0 = pushXsOrdR ord j rco [] (Succ k) xs0 kos0 es0
+pushXsOrdR (TagCo : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ (Succ k)) xs0 kos0 es0
+pushXsOrdR (TagTm : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
+pushXsOrdR (TagRet : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
+
 -- | The equation coercions of a constructor pushed through a representational cast.
 pushKosOrdR :: List SlotTag -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
 pushKosOrdR [] _ _ _ _ _ _ _ _ = []
 pushKosOrdR (TagTy : ord) j rco xs k kos es kos0 es0 = pushKosOrdR ord j rco xs k kos es kos0 es0
+pushKosOrdR (TagTyK : ord) j rco xs k kos es kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushKosOrdR (TagCo : ord) j rco xs k (c : kos) es kos0 es0 =
     CoTrans (CoSym (CoFieldR j k xs kos0 es0 rco)) (CoTrans c (CoFieldR j (Succ k) xs kos0 es0 rco)) : pushKosOrdR ord j rco xs (Succ (Succ k)) kos es kos0 es0
 pushKosOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushKosOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
@@ -152,6 +181,7 @@ pushKosOrdR (TagRet : ord) j rco xs k kos [] kos0 es0 = pushKosOrdR ord j rco xs
 pushEsOrdR :: List SlotTag -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
 pushEsOrdR [] _ _ _ _ _ _ _ _ = []
 pushEsOrdR (TagTy : ord) j rco xs k kos es kos0 es0 = pushEsOrdR ord j rco xs k kos es kos0 es0
+pushEsOrdR (TagTyK : ord) j rco xs k kos es kos0 es0 = pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushEsOrdR (TagCo : ord) j rco xs k (_ : kos) es kos0 es0 = pushEsOrdR ord j rco xs (Succ (Succ k)) kos es kos0 es0
 pushEsOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushEsOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsOrdR (TagTm : ord) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
@@ -279,7 +309,7 @@ newRepEnd sig d ts = newRepDecl (nthMay sig d) ts
 newRepDecl :: Maybe Decl -> List Ty -> Maybe Ty
 newRepDecl Nothing _ = Nothing
 newRepDecl (Just (MkDecl _ _)) _ = Nothing
-newRepDecl (Just (MkNewDecl _ rep)) ts = Just (substParams ts rep)
+newRepDecl (Just (MkNewDecl _ rep)) ts = Just (substParams (revTys ts) rep)
 
 -- | Arrow type from two optional types.
 arrEnd :: Maybe Ty -> Maybe Ty -> Maybe Ty
@@ -532,8 +562,8 @@ nthArg _ (TTm _) = Nothing
 
 {- | The left type of slot @k@ of constructor @j@ at the arguments of a
 datatype type, the existential types @xs@ and the fields @es@: the slot
-type at the parameters and the environment entries of the telescope
-('envTys').
+type instantiated in the exact reversed environment before slot @k@
+('instSlotAt').
 -}
 fieldEnd :: Sig -> Nat -> Nat -> List Ty -> List Expr -> Maybe Ty -> Maybe Ty
 fieldEnd _ _ _ _ _ Nothing = Nothing
@@ -541,7 +571,7 @@ fieldEnd sig j k xs es (Just t) = fieldArg sig j k xs es t
 
 -- | See 'fieldEnd'.
 fieldArg :: Sig -> Nat -> Nat -> List Ty -> List Expr -> Ty -> Maybe Ty
-fieldArg sig j k xs es (TCon d ts) = paramsEnd (appendTys ts (envTysOf sig d j xs es)) (fieldOf sig d j k)
+fieldArg sig j k xs es (TCon d ts) = instSlotOf sig d j k (revTys ts) xs es
 fieldArg _ _ _ _ _ (TVar _) = Nothing
 fieldArg _ _ _ _ _ (TArr _ _) = Nothing
 fieldArg _ _ _ _ _ (TAll _ _) = Nothing
@@ -550,38 +580,26 @@ fieldArg _ _ _ _ _ (TCoArr _ _ _) = Nothing
 fieldArg _ _ _ _ _ (TPro _ _ _ _) = Nothing
 fieldArg _ _ _ _ _ (TTm _) = Nothing
 
-{- | The environment entries of the telescope of constructor @j@ of
-datatype @d@ at the existential types and the fields.
--}
-envTysOf :: Sig -> Nat -> Nat -> List Ty -> List Expr -> List Ty
-envTysOf [] _ _ _ _ = []
-envTysOf (decl : _) Zero j xs es = envTysDecl decl j xs es
-envTysOf (_ : sig) (Succ d) j xs es = envTysOf sig d j xs es
+-- | Instantiate slot @k@ of constructor @j@ of datatype @d@ from reversed parameter types @env@.
+instSlotOf :: Sig -> Nat -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
+instSlotOf [] _ _ _ _ _ _ = Nothing
+instSlotOf (decl : _) Zero j k env xs es = instSlotDecl decl j k env xs es
+instSlotOf (_ : sig) (Succ d) j k env xs es = instSlotOf sig d j k env xs es
 
--- | See 'envTysOf'.
-envTysDecl :: Decl -> Nat -> List Ty -> List Expr -> List Ty
-envTysDecl (MkDecl _ cs) j xs es = envTysCons cs j xs es
-envTysDecl (MkNewDecl _ _) _ _ _ = []
+-- | See 'instSlotOf'.
+instSlotDecl :: Decl -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
+instSlotDecl (MkDecl _ cs) j k env xs es = instSlotCons cs j k env xs es
+instSlotDecl (MkNewDecl _ _) _ _ _ _ _ = Nothing
 
--- | See 'envTysOf'.
-envTysCons :: List Con -> Nat -> List Ty -> List Expr -> List Ty
-envTysCons [] _ _ _ = []
-envTysCons (MkCon slots : _) Zero xs es = envTys slots xs es
-envTysCons (_ : cs) (Succ j) xs es = envTysCons cs j xs es
-
-{- | The type of slot @k@ of constructor @j@ of datatype @d@. See Note
-[Constructor telescopes] in "DHCore.Dep.Sig".
--}
-fieldOf :: Sig -> Nat -> Nat -> Nat -> Maybe Ty
-fieldOf sig d j k = fieldAtCon (conOf sig d j) k
-
--- | See 'fieldOf'.
-fieldAtCon :: Maybe Con -> Nat -> Maybe Ty
-fieldAtCon Nothing _ = Nothing
-fieldAtCon (Just con) k = nthMay (conSlots con) k
+-- | See 'instSlotOf'.
+instSlotCons :: List Con -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
+instSlotCons [] _ _ _ _ _ = Nothing
+instSlotCons (MkCon slots : _) Zero k env xs es = instSlotAt slots k env xs es
+instSlotCons (_ : cs) (Succ j) k env xs es = instSlotCons cs j k env xs es
 
 {- | The right type of slot @k@ of constructor @j@: the slot type at the
-new parameters and at the forms of the pushed fields ('pushEsOrd').
+new parameters and at the pushed existentials ('pushXsOrd') and pushed fields
+('pushEsOrd').
 -}
 fieldEndR :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> Maybe Ty -> Maybe Ty
 fieldEndR _ _ _ _ _ _ _ Nothing = Nothing
@@ -589,7 +607,7 @@ fieldEndR sig j k co xs kos es (Just t) = fieldArgR sig j k co xs kos es t
 
 -- | See 'fieldEndR'.
 fieldArgR :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> Ty -> Maybe Ty
-fieldArgR sig j k co xs kos es (TCon d ts) = paramsEnd (appendTys ts (envTysROf sig d j co xs kos es)) (fieldOf sig d j k)
+fieldArgR sig j k co xs kos es (TCon d ts) = instSlotROf sig d j k (revTys ts) co xs kos es
 fieldArgR _ _ _ _ _ _ _ (TVar _) = Nothing
 fieldArgR _ _ _ _ _ _ _ (TArr _ _) = Nothing
 fieldArgR _ _ _ _ _ _ _ (TAll _ _) = Nothing
@@ -598,22 +616,28 @@ fieldArgR _ _ _ _ _ _ _ (TCoArr _ _ _) = Nothing
 fieldArgR _ _ _ _ _ _ _ (TPro _ _ _ _) = Nothing
 fieldArgR _ _ _ _ _ _ _ (TTm _) = Nothing
 
--- | The environment entries at the pushed fields. See 'envTysOf'.
-envTysROf :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> List Ty
-envTysROf [] _ _ _ _ _ _ = []
-envTysROf (decl : _) Zero j co xs kos es = envTysRDecl decl j co xs kos es
-envTysROf (_ : sig) (Succ d) j co xs kos es = envTysROf sig d j co xs kos es
+-- | Instantiate slot @k@ at the pushed existentials and fields. See 'instSlotOf'.
+instSlotROf :: Sig -> Nat -> Nat -> Nat -> List Ty -> Co -> List Ty -> List Co -> List Expr -> Maybe Ty
+instSlotROf [] _ _ _ _ _ _ _ _ = Nothing
+instSlotROf (decl : _) Zero j k env co xs kos es = instSlotRDecl decl j k env co xs kos es
+instSlotROf (_ : sig) (Succ d) j k env co xs kos es = instSlotROf sig d j k env co xs kos es
 
--- | See 'envTysROf'.
-envTysRDecl :: Decl -> Nat -> Co -> List Ty -> List Co -> List Expr -> List Ty
-envTysRDecl (MkDecl _ cs) j co xs kos es = envTysRCons cs Zero j co xs kos es
-envTysRDecl (MkNewDecl _ _) _ _ _ _ _ = []
+-- | See 'instSlotROf'.
+instSlotRDecl :: Decl -> Nat -> Nat -> List Ty -> Co -> List Ty -> List Co -> List Expr -> Maybe Ty
+instSlotRDecl (MkDecl _ cs) j k env co xs kos es = instSlotRCons cs Zero j k env co xs kos es
+instSlotRDecl (MkNewDecl _ _) _ _ _ _ _ _ _ = Nothing
 
--- | See 'envTysROf'.
-envTysRCons :: List Con -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> List Ty
-envTysRCons [] _ _ _ _ _ _ = []
-envTysRCons (MkCon slots : _) j Zero co xs kos es = envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-envTysRCons (_ : cs) j (Succ i) co xs kos es = envTysRCons cs (Succ j) i co xs kos es
+-- | See 'instSlotROf'.
+instSlotRCons :: List Con -> Nat -> Nat -> Nat -> List Ty -> Co -> List Ty -> List Co -> List Expr -> Maybe Ty
+instSlotRCons [] _ _ _ _ _ _ _ _ = Nothing
+instSlotRCons (MkCon slots : _) j Zero k env co xs kos es =
+    instSlotAt
+        slots
+        k
+        env
+        (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+        (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+instSlotRCons (_ : cs) j (Succ i) k env co xs kos es = instSlotRCons cs (Succ j) i k env co xs kos es
 
 -- | The right type of slot @k@ of constructor @j@ under a representational push.
 fieldEndRR :: Sig -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> Maybe Ty -> Maybe Ty
@@ -622,7 +646,7 @@ fieldEndRR sig j k rco xs kos es (Just t) = fieldArgRR sig j k rco xs kos es t
 
 -- | See 'fieldEndRR'.
 fieldArgRR :: Sig -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> Ty -> Maybe Ty
-fieldArgRR sig j k rco xs kos es (TCon d ts) = paramsEnd (appendTys ts (envTysRROf sig d j rco xs kos es)) (fieldOf sig d j k)
+fieldArgRR sig j k rco xs kos es (TCon d ts) = instSlotRROf sig d j k (revTys ts) rco xs kos es
 fieldArgRR _ _ _ _ _ _ _ (TVar _) = Nothing
 fieldArgRR _ _ _ _ _ _ _ (TArr _ _) = Nothing
 fieldArgRR _ _ _ _ _ _ _ (TAll _ _) = Nothing
@@ -631,24 +655,25 @@ fieldArgRR _ _ _ _ _ _ _ (TCoArr _ _ _) = Nothing
 fieldArgRR _ _ _ _ _ _ _ (TPro _ _ _ _) = Nothing
 fieldArgRR _ _ _ _ _ _ _ (TTm _) = Nothing
 
--- | The environment entries at the fields pushed through a representational cast.
-envTysRROf :: Sig -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> List Ty
-envTysRROf [] _ _ _ _ _ _ = []
-envTysRROf (decl : _) Zero j rco xs kos es = envTysRRDecl decl j rco xs kos es
-envTysRROf (_ : sig) (Succ d) j rco xs kos es = envTysRROf sig d j rco xs kos es
+-- | Instantiate slot @k@ at the representationally pushed existentials and fields. See 'instSlotOf'.
+instSlotRROf :: Sig -> Nat -> Nat -> Nat -> List Ty -> RCo -> List Ty -> List Co -> List Expr -> Maybe Ty
+instSlotRROf [] _ _ _ _ _ _ _ _ = Nothing
+instSlotRROf (decl : _) Zero j k env rco xs kos es = instSlotRRDecl decl j k env rco xs kos es
+instSlotRROf (_ : sig) (Succ d) j k env rco xs kos es = instSlotRROf sig d j k env rco xs kos es
 
--- | See 'envTysRROf'.
-envTysRRDecl :: Decl -> Nat -> RCo -> List Ty -> List Co -> List Expr -> List Ty
-envTysRRDecl (MkDecl _ cs) j rco xs kos es = envTysRRCons cs Zero j rco xs kos es
-envTysRRDecl (MkNewDecl _ _) _ _ _ _ _ = []
+-- | See 'instSlotRROf'.
+instSlotRRDecl :: Decl -> Nat -> Nat -> List Ty -> RCo -> List Ty -> List Co -> List Expr -> Maybe Ty
+instSlotRRDecl (MkDecl _ cs) j k env rco xs kos es = instSlotRRCons cs Zero j k env rco xs kos es
+instSlotRRDecl (MkNewDecl _ _) _ _ _ _ _ _ _ = Nothing
 
--- | See 'envTysRROf'.
-envTysRRCons :: List Con -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> List Ty
-envTysRRCons [] _ _ _ _ _ _ = []
-envTysRRCons (MkCon slots : _) j Zero rco xs kos es = envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-envTysRRCons (_ : cs) j (Succ i) rco xs kos es = envTysRRCons cs (Succ j) i rco xs kos es
-
--- | Instantiate a field type, if it exists.
-paramsEnd :: List Ty -> Maybe Ty -> Maybe Ty
-paramsEnd _ Nothing = Nothing
-paramsEnd ts (Just f) = Just (substParams ts f)
+-- | See 'instSlotRROf'.
+instSlotRRCons :: List Con -> Nat -> Nat -> Nat -> List Ty -> RCo -> List Ty -> List Co -> List Expr -> Maybe Ty
+instSlotRRCons [] _ _ _ _ _ _ _ _ = Nothing
+instSlotRRCons (MkCon slots : _) j Zero k env rco xs kos es =
+    instSlotAt
+        slots
+        k
+        env
+        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+instSlotRRCons (_ : cs) j (Succ i) k env rco xs kos es = instSlotRRCons cs (Succ j) i k env rco xs kos es

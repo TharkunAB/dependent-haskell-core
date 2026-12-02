@@ -11,12 +11,16 @@ module DHCore.Dep.Step (
     Value (..),
     LamValue (..),
     CastRValue (..),
+    pushXs (..),
     pushKos (..),
     pushEs (..),
+    pushXsOrd (..),
     pushKosOrd (..),
     pushEsOrd (..),
+    pushXsR (..),
     pushKosR (..),
     pushEsR (..),
+    pushXsOrdR (..),
     pushKosOrdR (..),
     pushEsOrdR (..),
     applySlots (..),
@@ -102,29 +106,46 @@ data Value sig e where
 {- Note [The push into a GADT constructor]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A cast @co : TCon d ts ~ TCon d ts'@ of a constructor @ECon d j ts ord xs
-kos es@ moves into the constructor. The existential types @xs@ do not
-change, because their kinds are closed. Slot type @k@ of the constructor
-(Note [Constructor telescopes] in "DHCore.Dep.Sig") has the coercion
-@CoField j k xs co@ between its types at @ts ++ xs@ and at @ts' ++ xs@. So
-a field becomes a cast of the field, and the coercion @c@ of an equation
-@l ~ r@ becomes @Sym (CoField l) ; c ; CoField r@, as @cast_kpush_arg@ of
-Pico does (section 5.9, Figure 5.14). The walks 'pushKosOrd' and
-'pushEsOrd' follow the tags @ord@ of the telescope, because @ECon@ gives
-its coercions and fields in two lists. NOTES.md explains why the kernel
-keeps 'CoField' symbolic.
+kos es@ moves into the constructor. Each existential type of kind 'KType'
+('TagTy') stays unchanged; each existential of a dependent term kind @KTy f@
+('TagTyK') is cast with 'CoField' at its slot-type position @k@ ('pushXsOrd').
+Slot type @k@ of the constructor (Note [Constructor telescopes] in
+"DHCore.Dep.Sig") has the coercion @CoField j k xs kos es co@ between its
+instantiated types at @ts@ and at @ts'@. So a field becomes a cast of the
+field, and the coercion @c@ of an equation @l ~ r@ becomes @Sym (CoField l) ;
+c ; CoField r@, as @cast_kpush_arg@ of Pico does (section 5.9, Figure 5.14).
+The walks 'pushXsOrd', 'pushKosOrd' and 'pushEsOrd' follow the tags @ord@ of
+the telescope, because @ECon@ gives its existentials, coercions and fields in
+three lists. NOTES.md explains why the kernel keeps 'CoField' symbolic.
 
 A representational cast @rco : TCon d ts ~R TCon d ts'@ pushes in the same
-way ('pushKosOrdR', 'pushEsOrdR'): equation coercions use nominal
-'CoFieldR' (sound because equation slots demand 'RNom') and fields use
-representational 'ECastR' with 'RCoField'.
+way ('pushXsOrdR', 'pushKosOrdR', 'pushEsOrdR'): dependent existentials and
+equation coercions use nominal 'CoFieldR' (sound because existential kinds
+and equation slots demand 'RNom') and fields use representational 'ECastR'
+with 'RCoField'.
 -}
+
+{- | The existential types of a pushed constructor: walk the telescope from
+slot type @k@ on. See Note [The push into a GADT constructor].
+-}
+pushXs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Ty -> List Co -> List Expr -> List Ty
+pushXs [] _ _ _ _ _ _ _ = []
+pushXs (SEx KType : slots) j co (x : xs) k xs0 kos0 es0 = x : pushXs slots j co xs k xs0 kos0 es0
+pushXs (SEx KType : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] k xs0 kos0 es0
+pushXs (SEx (KTy _) : slots) j co (x : xs) k xs0 kos0 es0 =
+    TTm (ECast (unreflect x) (CoField j k xs0 kos0 es0 co)) : pushXs slots j co xs (Succ k) xs0 kos0 es0
+pushXs (SEx (KTy _) : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] (Succ k) xs0 kos0 es0
+pushXs (SEq _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ (Succ k)) xs0 kos0 es0
+pushXs (SField _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ k) xs0 kos0 es0
+pushXs (SRField _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ k) xs0 kos0 es0
 
 {- | The equation coercions of a pushed constructor: walk the telescope
 from slot type @k@ on. See Note [The push into a GADT constructor].
 -}
 pushKos :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
 pushKos [] _ _ _ _ _ _ _ _ = []
-pushKos (SEx _ : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
+pushKos (SEx KType : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
+pushKos (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
 pushKos (SEq _ : slots) j co xs k (c : kos) es kos0 es0 =
     CoTrans (CoSym (CoField j k xs kos0 es0 co)) (CoTrans c (CoField j (Succ k) xs kos0 es0 co)) : pushKos slots j co xs (Succ (Succ k)) kos es kos0 es0
 pushKos (SEq _ : slots) j co xs k [] es kos0 es0 = pushKos slots j co xs (Succ (Succ k)) [] es kos0 es0
@@ -134,11 +155,12 @@ pushKos (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = pushKos slots j co
 pushKos (SRField _ : slots) j co xs k kos [] kos0 es0 = pushKos slots j co xs (Succ k) kos [] kos0 es0
 
 {- | The fields of a pushed constructor: walk the telescope from slot type
-@k@ on. The field at slot type @k@ is cast with @CoField j k xs co@.
+@k@ on. The field at slot type @k@ is cast with @CoField j k xs kos0 es0 co@.
 -}
 pushEs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
 pushEs [] _ _ _ _ _ _ _ _ = []
-pushEs (SEx _ : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
+pushEs (SEx KType : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
+pushEs (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) kos es kos0 es0
 pushEs (SEq _ : slots) j co xs k [] es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) [] es kos0 es0
 pushEs (SField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
@@ -146,10 +168,23 @@ pushEs (SField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ
 pushEs (SRField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SRField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
 
+-- | The existential types of a constructor pushed through a representational cast.
+pushXsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Ty -> List Co -> List Expr -> List Ty
+pushXsR [] _ _ _ _ _ _ _ = []
+pushXsR (SEx KType : slots) j rco (x : xs) k xs0 kos0 es0 = x : pushXsR slots j rco xs k xs0 kos0 es0
+pushXsR (SEx KType : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] k xs0 kos0 es0
+pushXsR (SEx (KTy _) : slots) j rco (x : xs) k xs0 kos0 es0 =
+    TTm (ECast (unreflect x) (CoFieldR j k xs0 kos0 es0 rco)) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
+pushXsR (SEx (KTy _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
+pushXsR (SEq _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
+pushXsR (SField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
+pushXsR (SRField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
+
 -- | The equation coercions of a constructor pushed through a representational cast.
 pushKosR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
 pushKosR [] _ _ _ _ _ _ _ _ = []
-pushKosR (SEx _ : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
+pushKosR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
+pushKosR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SEq _ : slots) j rco xs k (c : kos) es kos0 es0 =
     CoTrans (CoSym (CoFieldR j k xs kos0 es0 rco)) (CoTrans c (CoFieldR j (Succ k) xs kos0 es0 rco)) : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushKosR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
@@ -161,7 +196,8 @@ pushKosR (SRField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco x
 -- | The fields of a constructor pushed through a representational cast.
 pushEsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
 pushEsR [] _ _ _ _ _ _ _ _ = []
-pushEsR (SEx _ : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
+pushEsR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
+pushEsR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushEsR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsR (SField _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
@@ -188,6 +224,8 @@ applyOrd :: List SlotTag -> Expr -> List Ty -> List Co -> List Expr -> Expr
 applyOrd [] f _ _ _ = f
 applyOrd (TagTy : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
 applyOrd (TagTy : _) f [] _ _ = f
+applyOrd (TagTyK : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
+applyOrd (TagTyK : _) f [] _ _ = f
 applyOrd (TagCo : ord) f xs (c : kos) es = applyOrd ord (ECoApp f c) xs kos es
 applyOrd (TagCo : _) f _ [] _ = f
 applyOrd (TagTm : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
@@ -213,7 +251,15 @@ data Step sig e e' where
         Step
             sig
             (ECast (ECon d j ts ord xs kos es) co)
-            (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
+            ( ECon
+                d
+                j
+                ts'
+                ord
+                (pushXsOrd ord j co xs Zero xs kos es)
+                (pushKosOrd ord j co xs Zero kos es kos es)
+                (pushEsOrd ord j co xs Zero kos es kos es)
+            )
     SCastRCong :: Step sig e e' -> Step sig (ECastR e rco) (ECastR e' rco)
     SCastRTrans :: CastRValue sig v r1 -> Step sig (ECastR (ECastR v r1) r2) (ECastR v (RCoTrans r1 r2))
     SPushRCon ::
@@ -221,7 +267,15 @@ data Step sig e e' where
         Step
             sig
             (ECastR (ECon d j ts ord xs kos es) rco)
-            (ECon d j ts' ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+            ( ECon
+                d
+                j
+                ts'
+                ord
+                (pushXsOrdR ord j rco xs Zero xs kos es)
+                (pushKosOrdR ord j rco xs Zero kos es kos es)
+                (pushEsOrdR ord j rco xs Zero kos es kos es)
+            )
     SPushRApp ::
         Step
             sig

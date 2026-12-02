@@ -48,7 +48,8 @@ module DHCore.Dep.Par (
     joinNomApply (..),
     joinNomNth (..),
     joinArgsNomRefl (..),
-    joinArgsNomAppend (..),
+    joinArgsNomRevAppend (..),
+    joinArgsNomRev (..),
     NodeJoinNom (..),
     nodeJoinNom (..),
     ConJoinNom (..),
@@ -60,6 +61,7 @@ module DHCore.Dep.Par (
 
     -- * Representational parallel reduction
     uPhant (..),
+    sameLenU (..),
     ExprHead (..),
     ParRole (..),
     ParRoleArgs (..),
@@ -91,6 +93,8 @@ module DHCore.Dep.Par (
     joinRepShift (..),
     joinRepSubst (..),
     joinRoleArgsShift (..),
+    joinRoleArgsRevAppend (..),
+    joinRoleArgsRev (..),
     joinRoleGe (..),
     joinRoleRefl (..),
     NodeJoinRepSucc (..),
@@ -104,10 +108,10 @@ module DHCore.Dep.Par (
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (RolesNewAt (..), rolesNewAt)
-import DHCore.Dep.Ends (lookupNthMay, nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..))
+import DHCore.Dep.Ends (lookupNthMay, nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Erase
 import DHCore.Dep.Roles (rolesOfLookup)
-import DHCore.Dep.Sig (Decl (..), Is (..), Lookup (..), Role (..), RoleTable, Sig, lookupUnique, lookupVal, rolesOf (..))
+import DHCore.Dep.Sig (Decl (..), Is (..), Lookup (..), Role (..), RoleTable, Sig, lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..))
 import DHCore.Dep.Step (Step (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RCo (..), SlotTag (..), Ty (..), unreflect (..))
 import DHCore.Dep.Typing (RoleArgs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
@@ -690,10 +694,14 @@ joinNomSubstParamsU as bs u ja = case splitJoinNom as bs ja of
 joinArgsNomRefl :: foreach (as :: List U) -> JoinArgsNom as as
 joinArgsNomRefl = all2Refl (\_ -> Rew.joinRefl)
 
--- | Append two 'JoinArgsNom' lists.
-joinArgsNomAppend :: JoinArgsNom as1 bs1 -> JoinArgsNom as2 bs2 -> JoinArgsNom (appendUs as1 as2) (appendUs bs1 bs2)
-joinArgsNomAppend ANil2 jb = jb
-joinArgsNomAppend (ACons2 j ja) jb = ACons2 j (joinArgsNomAppend ja jb)
+-- | Reverse-append two 'JoinArgsNom' lists.
+joinArgsNomRevAppend :: JoinArgsNom as1 bs1 -> JoinArgsNom as2 bs2 -> JoinArgsNom (revAppendUs as1 as2) (revAppendUs bs1 bs2)
+joinArgsNomRevAppend ANil2 jb = jb
+joinArgsNomRevAppend (ACons2 j ja) jb = joinArgsNomRevAppend ja (ACons2 j jb)
+
+-- | Reverse a 'JoinArgsNom' list.
+joinArgsNomRev :: JoinArgsNom as bs -> JoinArgsNom (revUs as) (revUs bs)
+joinArgsNomRev ja = joinArgsNomRevAppend ja ANil2
 
 -- | Nominal joinability at a position of a list.
 joinNomNth :: JoinArgsNom as bs -> foreach (k :: Nat) -> JoinNom (nthU as k) (nthU bs k)
@@ -824,11 +832,23 @@ nomJoinNom (Rew.MkJoin x y) = case fromNomNom x of
 -- | Pushed arguments of a constructor are 'ParNom' steps of its arguments.
 parsNomConArgsPush ::
     foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    ParsNom (conArgsUOrd ord xs kos es) (conArgsUOrd ord xs (pushKosOrd ord j co xsAll k kos es kosAll esAll) (pushEsOrd ord j co xsAll k kos es kosAll esAll))
+    ParsNom
+        (conArgsUOrd ord xs kos es)
+        ( conArgsUOrd
+            ord
+            (pushXsOrd ord j co xs k xsAll kosAll esAll)
+            (pushKosOrd ord j co xsAll k kos es kosAll esAll)
+            (pushEsOrd ord j co xsAll k kos es kosAll esAll)
+        )
 parsNomConArgsPush [] _ _ _ _ _ _ _ _ _ = PNNil
 parsNomConArgsPush (TagTy : ord) j co xsAll kosAll esAll (x : xs) k kos es =
     PNCons (parNomRefl (eraseTy x)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs k kos es)
-parsNomConArgsPush (TagTy : _) _ _ _ _ _ [] _ _ _ = PNNil
+parsNomConArgsPush (TagTy : ord) j co xsAll kosAll esAll [] k kos es = case pushXsOrdNil ord j co k xsAll kosAll esAll of
+    Refl -> PNNil
+parsNomConArgsPush (TagTyK : ord) j co xsAll kosAll esAll (x : xs) k kos es = case eraseUnreflect x of
+    Refl -> PNCons (parNomRefl (eraseTy x)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
+parsNomConArgsPush (TagTyK : ord) j co xsAll kosAll esAll [] k kos es = case pushXsOrdNil ord j co (Succ k) xsAll kosAll esAll of
+    Refl -> PNNil
 parsNomConArgsPush (TagCo : ord) j co xsAll kosAll esAll xs k (_ : kos) es =
     PNCons (parNomRefl (UNode Zero Zero [])) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ (Succ k)) kos es)
 parsNomConArgsPush (TagCo : ord) j co xsAll kosAll esAll xs k [] es = case pushKosOrdNil ord j co xsAll (Succ (Succ k)) es kosAll esAll of
@@ -845,11 +865,23 @@ parsNomConArgsPush (TagRet : ord) j co xsAll kosAll esAll xs k kos [] = case pus
 -- | Representationally pushed arguments of a constructor are 'ParNom' steps of its arguments.
 parsNomConArgsPushR ::
     foreach (ord :: List SlotTag) (j :: Nat) (rco :: RCo) (xsAll :: List Ty) (kosAll :: List Co) (esAll :: List Expr) (xs :: List Ty) (k :: Nat) (kos :: List Co) (es :: List Expr) ->
-    ParsNom (conArgsUOrd ord xs kos es) (conArgsUOrd ord xs (pushKosOrdR ord j rco xsAll k kos es kosAll esAll) (pushEsOrdR ord j rco xsAll k kos es kosAll esAll))
+    ParsNom
+        (conArgsUOrd ord xs kos es)
+        ( conArgsUOrd
+            ord
+            (pushXsOrdR ord j rco xs k xsAll kosAll esAll)
+            (pushKosOrdR ord j rco xsAll k kos es kosAll esAll)
+            (pushEsOrdR ord j rco xsAll k kos es kosAll esAll)
+        )
 parsNomConArgsPushR [] _ _ _ _ _ _ _ _ _ = PNNil
 parsNomConArgsPushR (TagTy : ord) j rco xsAll kosAll esAll (x : xs) k kos es =
     PNCons (parNomRefl (eraseTy x)) (parsNomConArgsPushR ord j rco xsAll kosAll esAll xs k kos es)
-parsNomConArgsPushR (TagTy : _) _ _ _ _ _ [] _ _ _ = PNNil
+parsNomConArgsPushR (TagTy : ord) j rco xsAll kosAll esAll [] k kos es = case pushXsOrdRNil ord j rco k xsAll kosAll esAll of
+    Refl -> PNNil
+parsNomConArgsPushR (TagTyK : ord) j rco xsAll kosAll esAll (x : xs) k kos es = case eraseUnreflect x of
+    Refl -> PNCons (parNomRefl (eraseTy x)) (parsNomConArgsPushR ord j rco xsAll kosAll esAll xs (Succ k) kos es)
+parsNomConArgsPushR (TagTyK : ord) j rco xsAll kosAll esAll [] k kos es = case pushXsOrdRNil ord j rco (Succ k) xsAll kosAll esAll of
+    Refl -> PNNil
 parsNomConArgsPushR (TagCo : ord) j rco xsAll kosAll esAll xs k (_ : kos) es =
     PNCons (parNomRefl (UNode Zero Zero [])) (parsNomConArgsPushR ord j rco xsAll kosAll esAll xs (Succ (Succ k)) kos es)
 parsNomConArgsPushR (TagCo : ord) j rco xsAll kosAll esAll xs k [] es = case pushKosOrdRNil ord j rco xsAll (Succ (Succ k)) es kosAll esAll of
@@ -935,6 +967,63 @@ stepParNom sig e st = case st of
 uPhant :: U
 uPhant = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
 
+-- | True when a role list and an erased-argument list have the same length.
+sameLenU :: List Role -> List U -> Bool
+sameLenU [] [] = True
+sameLenU (_ : rs) (_ : as) = sameLenU rs as
+sameLenU [] (_ : _) = False
+sameLenU (_ : _) [] = False
+
+-- | Shifting commutes with 'revAppendUs'.
+shiftRevAppendUs ::
+    foreach (c :: Nat) (as :: List U) (acc :: List U) ->
+    shiftUs c (revAppendUs as acc) :~: revAppendUs (shiftUs c as) (shiftUs c acc)
+shiftRevAppendUs _ [] _ = Refl
+shiftRevAppendUs c (a : as) acc = shiftRevAppendUs c as (a : acc)
+
+-- | Shifting commutes with 'revUs'.
+shiftRevUs :: foreach (c :: Nat) (as :: List U) -> shiftUs c (revUs as) :~: revUs (shiftUs c as)
+shiftRevUs c as = shiftRevAppendUs c as []
+
+-- | Substitution commutes with 'revAppendUs'.
+substRevAppendUs ::
+    foreach (c :: Nat) (s :: U) (as :: List U) (acc :: List U) ->
+    substUs c s (revAppendUs as acc) :~: revAppendUs (substUs c s as) (substUs c s acc)
+substRevAppendUs _ _ [] _ = Refl
+substRevAppendUs c s (a : as) acc = substRevAppendUs c s as (a : acc)
+
+-- | Substitution commutes with 'revUs'.
+substRevUs :: foreach (c :: Nat) (s :: U) (as :: List U) -> substUs c s (revUs as) :~: revUs (substUs c s as)
+substRevUs c s as = substRevAppendUs c s as []
+
+-- | Shifting preserves 'sameLenU'.
+sameLenUShift :: foreach (c :: Nat) (rs :: List Role) (as :: List U) -> sameLenU rs (shiftUs c as) :~: sameLenU rs as
+sameLenUShift _ [] [] = Refl
+sameLenUShift _ [] (_ : _) = Refl
+sameLenUShift _ (_ : _) [] = Refl
+sameLenUShift c (_ : rs) (_ : as) = sameLenUShift c rs as
+
+-- | Substitution preserves 'sameLenU'.
+sameLenUSubst :: foreach (c :: Nat) (s :: U) (rs :: List Role) (as :: List U) -> sameLenU rs (substUs c s as) :~: sameLenU rs as
+sameLenUSubst _ _ [] [] = Refl
+sameLenUSubst _ _ [] (_ : _) = Refl
+sameLenUSubst _ _ (_ : _) [] = Refl
+sameLenUSubst c s (_ : rs) (_ : as) = sameLenUSubst c s rs as
+
+-- | 'ParsNom' preserves 'sameLenU'.
+sameLenUParsNom :: foreach (rs :: List Role) -> ParsNom as bs -> sameLenU rs as :~: sameLenU rs bs
+sameLenUParsNom [] PNNil = Refl
+sameLenUParsNom (_ : _) PNNil = Refl
+sameLenUParsNom [] (PNCons _ _) = Refl
+sameLenUParsNom (_ : rs) (PNCons _ ps) = sameLenUParsNom rs ps
+
+-- | 'StarArgsNom' preserves 'sameLenU'.
+sameLenUStarArgsNom :: foreach (rs :: List Role) -> StarArgsNom as bs -> sameLenU rs as :~: sameLenU rs bs
+sameLenUStarArgsNom [] ANil2 = Refl
+sameLenUStarArgsNom (_ : _) ANil2 = Refl
+sameLenUStarArgsNom [] (ACons2 _ _) = Refl
+sameLenUStarArgsNom (_ : rs) (ACons2 _ ss) = sameLenUStarArgsNom rs ss
+
 -- | Witness that an erased term is an expression head (not a variable, node, binder, or 'UNom').
 type ExprHead :: U -> Type
 data ExprHead u where
@@ -970,22 +1059,46 @@ data ParRole sig rt r a b where
     PRoleRep :: ParRep sig rt a b -> ParRole sig rt RRep a b
     PRolePhant :: Is b -> ParRole sig rt RPhant a b
 
--- | Role-indexed parallel steps on the arguments of a tag-0 'UNode'.
+-- | Role-indexed parallel steps on the arguments of a tag-0 'UNode' of matching arity.
 type ParRoleArgs :: Sig -> RoleTable -> List Role -> List U -> List U -> Type
 data ParRoleArgs sig rt rs as bs where
-    PRANil :: ParRoleArgs sig rt rs [] []
+    PRANil :: ParRoleArgs sig rt [] [] []
     PRACons :: ParRole sig rt r a b -> ParRoleArgs sig rt rs as bs -> ParRoleArgs sig rt (r : rs) (a : as) (b : bs)
-    PRAExtra :: ParNom a b -> ParRoleArgs sig rt [] as bs -> ParRoleArgs sig rt [] (a : as) (b : bs)
+
+-- | 'ParRoleArgs' implies 'sameLenU' on its source arguments.
+parRoleArgsSameLen :: ParRoleArgs sig rt rs as bs -> sameLenU rs as :~: True
+parRoleArgsSameLen PRANil = Refl
+parRoleArgsSameLen (PRACons _ rest) = parRoleArgsSameLen rest
+
+-- | 'ParRoleArgs' implies 'sameLenU' on its target arguments.
+parRoleArgsSameLenR :: ParRoleArgs sig rt rs as bs -> sameLenU rs bs :~: True
+parRoleArgsSameLenR PRANil = Refl
+parRoleArgsSameLenR (PRACons _ rest) = parRoleArgsSameLenR rest
+
+-- | Reverse-append two 'ParRoleArgs' lists.
+parRoleArgsRevAppend ::
+    ParRoleArgs sig rt rs1 as1 bs1 ->
+    ParRoleArgs sig rt rs2 as2 bs2 ->
+    ParRoleArgs sig rt (revAppendRoles rs1 rs2) (revAppendUs as1 as2) (revAppendUs bs1 bs2)
+parRoleArgsRevAppend PRANil acc = acc
+parRoleArgsRevAppend (PRACons p rest) acc = parRoleArgsRevAppend rest (PRACons p acc)
+
+-- | Reverse a 'ParRoleArgs' list.
+parRoleArgsRev ::
+    ParRoleArgs sig rt rs as bs ->
+    ParRoleArgs sig rt (revRoles rs) (revUs as) (revUs bs)
+parRoleArgsRev p = parRoleArgsRevAppend p PRANil
 
 -- | Representational parallel reduction. See Note [Two-polarity parallel reduction].
 type ParRep :: Sig -> RoleTable -> U -> U -> Type
 data ParRep sig rt a b where
     PRVar :: ParRep sig rt (UVar x) (UVar x)
     PRCon :: ParRoleArgs sig rt (rolesOf rt d) as bs -> ParRep sig rt (UNode Zero d as) (UNode Zero d bs)
+    PRConBad :: sameLenU (rolesOf rt d) as :~: False -> ParsNom as bs -> ParRep sig rt (UNode Zero d as) (UNode Zero d bs)
     PRNew ::
         Lookup sig d (MkNewDecl ks rep) ->
         ParRoleArgs sig rt (rolesOf rt d) as bs ->
-        ParRep sig rt (UNode Zero d as) (substParamsU bs (eraseTy rep))
+        ParRep sig rt (UNode Zero d as) (substParamsU (revUs bs) (eraseTy rep))
     PRNodeSucc :: ParsRep sig rt as bs -> ParRep sig rt (UNode (Succ t) d as) (UNode (Succ t) d bs)
     PRBind :: ParRep sig rt b b' -> ParRep sig rt (UBind b) (UBind b')
     PRNom :: ParNom a b -> ParRep sig rt (UNom a) (UNom b)
@@ -1005,12 +1118,9 @@ parRoleTarget _ _ RPhant _ (PRolePhant ib) = ib
 
 -- | Targets of role-indexed argument steps.
 parRoleArgsTarget :: foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (as :: List U) -> ParRoleArgs sig rt rs as bs -> Is bs
-parRoleArgsTarget _ _ _ [] PRANil = Is []
+parRoleArgsTarget _ _ [] [] PRANil = Is []
 parRoleArgsTarget sig rt (r : rs) (a : as) (PRACons p rest) = case parRoleTarget sig rt r a p of
     Is b -> case parRoleArgsTarget sig rt rs as rest of
-        Is bs -> Is (b : bs)
-parRoleArgsTarget sig rt [] (a : as) (PRAExtra p rest) = case parNomTarget a p of
-    Is b -> case parRoleArgsTarget sig rt [] as rest of
         Is bs -> Is (b : bs)
 
 -- | Target of a representational parallel reduction.
@@ -1021,11 +1131,14 @@ parRepTarget sig rt a p = case p of
     PRCon pras -> case a of
         UNode Zero d as -> case parRoleArgsTarget sig rt (rolesOf rt d) as pras of
             Is bs -> Is (UNode Zero d bs)
+    PRConBad _ ps -> case a of
+        UNode Zero d as -> case parNomTargets as ps of
+            Is bs -> Is (UNode Zero d bs)
     PRNew ld pras -> case a of
         UNode Zero d as -> case lookupVal sig ld of
             Is decl -> case decl of
                 MkNewDecl _ rep -> case parRoleArgsTarget sig rt (rolesOf rt d) as pras of
-                    Is bs -> Is (substParamsU bs (eraseTy rep))
+                    Is bs -> Is (substParamsU (revUs bs) (eraseTy rep))
     PRNodeSucc ps -> case a of
         UNode (Succ t) d as -> case parsRepTarget sig rt as ps of
             Is bs -> Is (UNode (Succ t) d bs)
@@ -1050,16 +1163,28 @@ parRoleRefl _ _ RNom a = PRoleNom (parNomRefl a)
 parRoleRefl sig rt RRep a = PRoleRep (parRepRefl sig rt a)
 parRoleRefl _ _ RPhant a = PRolePhant (Is a)
 
--- | Reflexivity of 'ParRoleArgs'.
-parRoleArgsRefl :: foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (as :: List U) -> ParRoleArgs sig rt rs as as
-parRoleArgsRefl _ _ _ [] = PRANil
-parRoleArgsRefl sig rt (r : rs) (a : as) = PRACons (parRoleRefl sig rt r a) (parRoleArgsRefl sig rt rs as)
-parRoleArgsRefl sig rt [] (a : as) = PRAExtra (parNomRefl a) (parRoleArgsRefl sig rt [] as)
+-- | Reflexivity of 'ParRoleArgs' at matching arity.
+parRoleArgsRefl ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (as :: List U) ->
+    sameLenU rs as :~: True ->
+    ParRoleArgs sig rt rs as as
+parRoleArgsRefl _ _ [] [] Refl = PRANil
+parRoleArgsRefl sig rt (r : rs) (a : as) eq = PRACons (parRoleRefl sig rt r a) (parRoleArgsRefl sig rt rs as eq)
+parRoleArgsRefl _ _ [] (_ : _) eq = case eq of {}
+parRoleArgsRefl _ _ (_ : _) [] eq = case eq of {}
+
+-- | Dispatch 'parRepRefl' on a tag-0 'UNode' by 'sameLenU'.
+parRepReflCon ::
+    foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (as :: List U) (b :: Bool) ->
+    sameLenU (rolesOf rt d) as :~: b ->
+    ParRep sig rt (UNode Zero d as) (UNode Zero d as)
+parRepReflCon sig rt d as True eq = PRCon (parRoleArgsRefl sig rt (rolesOf rt d) as eq)
+parRepReflCon _ _ _ as False eq = PRConBad eq (parNomRefls as)
 
 -- | Reflexivity of 'ParRep'.
 parRepRefl :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) -> ParRep sig rt a a
 parRepRefl _ _ (UVar _) = PRVar
-parRepRefl sig rt (UNode Zero d as) = PRCon (parRoleArgsRefl sig rt (rolesOf rt d) as)
+parRepRefl sig rt (UNode Zero d as) = parRepReflCon sig rt d as (sameLenU (rolesOf rt d) as) Refl
 parRepRefl sig rt (UNode (Succ _) _ as) = PRNodeSucc (parsRepRefl sig rt as)
 parRepRefl sig rt (UBind b) = PRBind (parRepRefl sig rt b)
 parRepRefl _ _ (UNom u) = PRNom (parNomRefl u)
@@ -1075,6 +1200,15 @@ parsRepRefl :: foreach (sig :: Sig) (rt :: RoleTable) (as :: List U) -> ParsRep 
 parsRepRefl _ _ [] = PRNil
 parsRepRefl sig rt (a : as) = PRCons (parRepRefl sig rt a) (parsRepRefl sig rt as)
 
+-- | Dispatch 'parNomToRep' on a tag-0 'UNode' by 'sameLenU'.
+parNomToRepCon ::
+    foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (as :: List U) (b :: Bool) ->
+    sameLenU (rolesOf rt d) as :~: b ->
+    ParsNom as bs ->
+    ParRep sig rt (UNode Zero d as) (UNode Zero d bs)
+parNomToRepCon sig rt d as True eq ps = PRCon (parsNomToRoleArgs sig rt (rolesOf rt d) as eq ps)
+parNomToRepCon _ _ _ _ False eq ps = PRConBad eq ps
+
 -- | Lift a 'ParNom' step to 'ParRep'.
 parNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) -> ParNom a b -> ParRep sig rt a b
 parNomToRep sig rt a p = case p of
@@ -1083,7 +1217,7 @@ parNomToRep sig rt a p = case p of
     PNApp pf pa -> PRHead EHApp (PNApp pf pa)
     PNCon ps -> PRHead EHCon (PNCon ps)
     PNNode ps -> case a of
-        UNode Zero d as -> PRCon (parsNomToRoleArgs sig rt (rolesOf rt d) as ps)
+        UNode Zero d as -> parNomToRepCon sig rt d as (sameLenU (rolesOf rt d) as) Refl ps
         UNode (Succ _) _ as -> PRNodeSucc (parsNomToRep sig rt as ps)
     PNBind pb -> case a of
         UBind b -> PRBind (parNomToRep sig rt b pb)
@@ -1101,13 +1235,18 @@ parsNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (as :: List U) -> ParsNom
 parsNomToRep _ _ [] PNNil = PRNil
 parsNomToRep sig rt (a : as) (PNCons p ps) = PRCons (parNomToRep sig rt a p) (parsNomToRep sig rt as ps)
 
--- | Lift 'ParsNom' to 'ParRoleArgs'.
-parsNomToRoleArgs :: foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (as :: List U) -> ParsNom as bs -> ParRoleArgs sig rt rs as bs
-parsNomToRoleArgs _ _ _ [] PNNil = PRANil
-parsNomToRoleArgs sig rt (RNom : rs) (_ : as) (PNCons p ps) = PRACons (PRoleNom p) (parsNomToRoleArgs sig rt rs as ps)
-parsNomToRoleArgs sig rt (RRep : rs) (a : as) (PNCons p ps) = PRACons (PRoleRep (parNomToRep sig rt a p)) (parsNomToRoleArgs sig rt rs as ps)
-parsNomToRoleArgs sig rt (RPhant : rs) (a : as) (PNCons p ps) = PRACons (PRolePhant (parNomTarget a p)) (parsNomToRoleArgs sig rt rs as ps)
-parsNomToRoleArgs sig rt [] (_ : as) (PNCons p ps) = PRAExtra p (parsNomToRoleArgs sig rt [] as ps)
+-- | Lift 'ParsNom' to 'ParRoleArgs' at matching arity.
+parsNomToRoleArgs ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (as :: List U) ->
+    sameLenU rs as :~: True ->
+    ParsNom as bs ->
+    ParRoleArgs sig rt rs as bs
+parsNomToRoleArgs _ _ [] [] Refl PNNil = PRANil
+parsNomToRoleArgs sig rt (RNom : rs) (_ : as) eq (PNCons p ps) = PRACons (PRoleNom p) (parsNomToRoleArgs sig rt rs as eq ps)
+parsNomToRoleArgs sig rt (RRep : rs) (a : as) eq (PNCons p ps) = PRACons (PRoleRep (parNomToRep sig rt a p)) (parsNomToRoleArgs sig rt rs as eq ps)
+parsNomToRoleArgs sig rt (RPhant : rs) (a : as) eq (PNCons p ps) = PRACons (PRolePhant (parNomTarget a p)) (parsNomToRoleArgs sig rt rs as eq ps)
+parsNomToRoleArgs _ _ [] (_ : _) eq _ = case eq of {}
+parsNomToRoleArgs _ _ (_ : _) [] eq _ = case eq of {}
 
 -- | Shifting preserves 'ParRole'.
 parRoleShift :: foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (r :: Role) (a :: U) -> ParRole sig rt r a b -> ParRole sig rt r (shiftU c a) (shiftU c b)
@@ -1117,9 +1256,8 @@ parRoleShift _ _ c RPhant _ (PRolePhant (Is b)) = PRolePhant (Is (shiftU c b))
 
 -- | Shifting preserves 'ParRoleArgs'.
 parRoleArgsShift :: foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (rs :: List Role) (as :: List U) -> ParRoleArgs sig rt rs as bs -> ParRoleArgs sig rt rs (shiftUs c as) (shiftUs c bs)
-parRoleArgsShift _ _ _ _ [] PRANil = PRANil
+parRoleArgsShift _ _ _ [] [] PRANil = PRANil
 parRoleArgsShift sig rt c (r : rs) (a : as) (PRACons p rest) = PRACons (parRoleShift sig rt c r a p) (parRoleArgsShift sig rt c rs as rest)
-parRoleArgsShift sig rt c [] (a : as) (PRAExtra p rest) = PRAExtra (parNomShift c a p) (parRoleArgsShift sig rt c [] as rest)
 
 -- | Shifting preserves 'ParRep'.
 parRepShift :: foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (a :: U) -> ParRep sig rt a b -> ParRep sig rt (shiftU c a) (shiftU c b)
@@ -1128,12 +1266,16 @@ parRepShift sig rt c a p = case p of
         UVar _ -> PRVar
     PRCon pras -> case a of
         UNode Zero d as -> PRCon (parRoleArgsShift sig rt c (rolesOf rt d) as pras)
+    PRConBad bad ps -> case a of
+        UNode Zero d as -> case sameLenUShift c (rolesOf rt d) as of
+            Refl -> PRConBad bad (parNomShifts c as ps)
     PRNew ld pras -> case a of
         UNode Zero d as -> case lookupVal sig ld of
             Is decl -> case decl of
                 MkNewDecl _ rep -> case parRoleArgsTarget sig rt (rolesOf rt d) as pras of
-                    Is bs -> case shiftParamsU c bs (eraseTy rep) of
-                        Refl -> PRNew ld (parRoleArgsShift sig rt c (rolesOf rt d) as pras)
+                    Is bs -> case shiftParamsU c (revUs bs) (eraseTy rep) of
+                        Refl -> case shiftRevUs c bs of
+                            Refl -> PRNew ld (parRoleArgsShift sig rt c (rolesOf rt d) as pras)
     PRNodeSucc ps -> case a of
         UNode (Succ _) _ as -> PRNodeSucc (parsRepShift sig rt c as ps)
     PRBind pb -> case a of
@@ -1166,11 +1308,9 @@ parRoleArgsSubst ::
     foreach (rs :: List Role) (as :: List U) ->
     ParRoleArgs sig rt rs as bs ->
     ParRoleArgs sig rt rs (substUs c s as) (substUs c s' bs)
-parRoleArgsSubst _ _ _ _ _ _ [] PRANil = PRANil
+parRoleArgsSubst _ _ _ _ _ [] [] PRANil = PRANil
 parRoleArgsSubst sig rt c s ps (r : rs) (a : as) (PRACons p rest) =
     PRACons (parRoleSubst sig rt c s ps r a p) (parRoleArgsSubst sig rt c s ps rs as rest)
-parRoleArgsSubst sig rt c s ps [] (a : as) (PRAExtra p rest) =
-    PRAExtra (parNomSubst c s ps a p) (parRoleArgsSubst sig rt c s ps [] as rest)
 
 -- | Substitution of a 'ParNom'-stepping replacement preserves 'ParRep'.
 parRepSubst ::
@@ -1184,13 +1324,17 @@ parRepSubst sig rt c s ps a p = case p of
         UVar x -> parRepVar sig rt s ps (thick c x)
     PRCon pras -> case a of
         UNode Zero d as -> PRCon (parRoleArgsSubst sig rt c s ps (rolesOf rt d) as pras)
+    PRConBad bad ps' -> case a of
+        UNode Zero d as -> case sameLenUSubst c s (rolesOf rt d) as of
+            Refl -> PRConBad bad (parNomSubsts c s ps as ps')
     PRNew ld pras -> case a of
         UNode Zero d as -> case lookupVal sig ld of
             Is decl -> case decl of
                 MkNewDecl _ rep -> case parNomTarget s ps of
                     Is s' -> case parRoleArgsTarget sig rt (rolesOf rt d) as pras of
-                        Is bs -> case substSubstParamsU c s' bs (eraseTy rep) of
-                            Refl -> PRNew ld (parRoleArgsSubst sig rt c s ps (rolesOf rt d) as pras)
+                        Is bs -> case substSubstParamsU c s' (revUs bs) (eraseTy rep) of
+                            Refl -> case substRevUs c s' bs of
+                                Refl -> PRNew ld (parRoleArgsSubst sig rt c s ps (rolesOf rt d) as pras)
     PRNodeSucc ps' -> case a of
         UNode (Succ _) _ as -> PRNodeSucc (parsRepSubst sig rt c s ps as ps')
     PRBind pb -> case a of
@@ -1232,10 +1376,9 @@ parRoleArgsNth ::
     RoleGe r req ->
     ParRoleArgs sig rt rs bs cs ->
     ParRole sig rt req (nthU bs p) (nthU cs p)
-parRoleArgsNth sig rt _ [] _ req _ _ PRANil = parRoleRefl sig rt req (UNode Zero Zero [])
+parRoleArgsNth _ _ [] [] _ _ l _ PRANil = case l of {}
 parRoleArgsNth sig rt (r : _) (b : _) Zero req LHere ge (PRACons pr _) = parRoleGe sig rt r req b ge pr
 parRoleArgsNth sig rt (_ : rs) (_ : bs) (Succ p) req (LThere l) ge (PRACons _ rest) = parRoleArgsNth sig rt rs bs p req l ge rest
-parRoleArgsNth _ _ [] (_ : _) _ _ l _ (PRAExtra _ _) = case l of {}
 
 -- | Extract 'ParNom' from 'ParRole' at 'RNom'.
 unPRoleNom :: ParRole sig rt RNom a b -> ParNom a b
@@ -1444,14 +1587,19 @@ devRep _ _ (UFix b) = devNom (UFix b)
 
 -- | 'devRep' of a 'UNode' by its tag.
 devRepTag :: Sig -> RoleTable -> Nat -> Nat -> List U -> U
-devRepTag sig rt Zero d as = devRepNode d (devRoleArgs sig rt (rolesOf rt d) as) (nthMay sig d)
+devRepTag sig rt Zero d as = devRepTagLen (sameLenU (rolesOf rt d) as) sig rt d as
 devRepTag sig rt (Succ t) d as = UNode (Succ t) d (devsRep sig rt as)
+
+-- | 'devRep' of a tag-0 'UNode' by arity match.
+devRepTagLen :: Bool -> Sig -> RoleTable -> Nat -> List U -> U
+devRepTagLen True sig rt d as = devRepNode d (devRoleArgs sig rt (rolesOf rt d) as) (nthMay sig d)
+devRepTagLen False _ _ d as = UNode Zero d (devsNom as)
 
 -- | 'devRep' of a tag-0 'UNode' by its declaration in @sig@.
 devRepNode :: Nat -> List U -> Maybe Decl -> U
 devRepNode d as Nothing = UNode Zero d as
 devRepNode d as (Just (MkDecl _ _)) = UNode Zero d as
-devRepNode _ as (Just (MkNewDecl _ rep)) = substParamsU as (eraseTy rep)
+devRepNode _ as (Just (MkNewDecl _ rep)) = substParamsU (revUs as) (eraseTy rep)
 
 -- | 'devRep' on a list.
 devsRep :: Sig -> RoleTable -> List U -> List U
@@ -1493,11 +1641,9 @@ triangleRoleArgs ::
     foreach (rs :: List Role) (as :: List U) ->
     ParRoleArgs sig rt rs as bs ->
     ParRoleArgs sig rt rs bs (devRoleArgs sig rt rs as)
-triangleRoleArgs _ _ _ _ [] PRANil = PRANil
+triangleRoleArgs _ _ _ [] [] PRANil = PRANil
 triangleRoleArgs sig rt rsig (r : rs) (a : as) (PRACons p rest) =
     PRACons (triangleRole sig rt rsig r a p) (triangleRoleArgs sig rt rsig rs as rest)
-triangleRoleArgs sig rt rsig [] (a : as) (PRAExtra p rest) =
-    PRAExtra (triangleNom a p) (triangleRoleArgs sig rt rsig [] as rest)
 
 -- | Triangle property for 'ParRep'.
 triangleRep ::
@@ -1533,28 +1679,33 @@ triangleRepNode ::
     foreach (t :: Nat) (d :: Nat) (as :: List U) ->
     ParRep sig rt (UNode t d as) b ->
     ParRep sig rt b (devRepTag sig rt t d as)
-triangleRepNode sig rt rsig Zero d as (PRCon pras) = case sigAt sig d of
-    SigNone Refl -> PRCon (triangleRoleArgs sig rt rsig (rolesOf rt d) as pras)
-    SigData _ Refl -> PRCon (triangleRoleArgs sig rt rsig (rolesOf rt d) as pras)
-    SigNew _ ld Refl -> PRNew ld (triangleRoleArgs sig rt rsig (rolesOf rt d) as pras)
-triangleRepNode sig rt rsig Zero d as (PRNew ld pras) = case lookupVal sig ld of
-    Is decl -> case decl of
-        MkNewDecl _ rep -> case lookupNthMay ld of
-            Refl -> case rolesNewAt rsig ld of
-                RolesNewAt lrs _ rrep -> case rolesOfLookup rt lrs of
-                    Refl -> case parRoleArgsTarget sig rt (rolesOf rt d) as pras of
-                        Is bs ->
-                            unPRoleRep
-                                ( parRoleSubstParams
-                                    sig
-                                    rt
-                                    (rolesOf rt d)
-                                    bs
-                                    rep
-                                    RRep
-                                    rrep
-                                    (triangleRoleArgs sig rt rsig (rolesOf rt d) as pras)
-                                )
+triangleRepNode sig rt rsig Zero d as (PRCon pras) = case parRoleArgsSameLen pras of
+    Refl -> case sigAt sig d of
+        SigNone Refl -> PRCon (triangleRoleArgs sig rt rsig (rolesOf rt d) as pras)
+        SigData _ Refl -> PRCon (triangleRoleArgs sig rt rsig (rolesOf rt d) as pras)
+        SigNew _ ld Refl -> PRNew ld (triangleRoleArgs sig rt rsig (rolesOf rt d) as pras)
+triangleRepNode _ rt _ Zero d as (PRConBad bad ps) = case bad of
+    Refl -> case sameLenUParsNom (rolesOf rt d) ps of
+        Refl -> PRConBad bad (trianglesNom as ps)
+triangleRepNode sig rt rsig Zero d as (PRNew ld pras) = case parRoleArgsSameLen pras of
+    Refl -> case lookupVal sig ld of
+        Is decl -> case decl of
+            MkNewDecl _ rep -> case lookupNthMay ld of
+                Refl -> case rolesNewAt rsig ld of
+                    RolesNewAt lrs _ rrep -> case rolesOfLookup rt lrs of
+                        Refl -> case parRoleArgsTarget sig rt (rolesOf rt d) as pras of
+                            Is bs ->
+                                unPRoleRep
+                                    ( parRoleSubstParams
+                                        sig
+                                        rt
+                                        (revRoles (rolesOf rt d))
+                                        (revUs bs)
+                                        rep
+                                        RRep
+                                        rrep
+                                        (parRoleArgsRev (triangleRoleArgs sig rt rsig (rolesOf rt d) as pras))
+                                    )
 triangleRepNode sig rt rsig (Succ _) _ as (PRNodeSucc ps) = PRNodeSucc (trianglesRep sig rt rsig as ps)
 triangleRepNode _ _ _ _ _ _ (PRHead eh _) = case eh of {}
 
@@ -1581,12 +1732,21 @@ data StarRole sig rt r a b where
     SRRep :: ParRepStar sig rt a b -> StarRole sig rt RRep a b
     SRPhant :: Is b -> StarRole sig rt RPhant a b
 
--- | Many role-indexed steps on a list of arguments.
+-- | Many role-indexed steps on a list of arguments of matching arity.
 type StarRoleArgs :: Sig -> RoleTable -> List Role -> List U -> List U -> Type
 data StarRoleArgs sig rt rs as bs where
-    SRANil :: StarRoleArgs sig rt rs [] []
+    SRANil :: StarRoleArgs sig rt [] [] []
     SRACons :: StarRole sig rt r a b -> StarRoleArgs sig rt rs as bs -> StarRoleArgs sig rt (r : rs) (a : as) (b : bs)
-    SRAExtra :: ParNomStar a b -> StarRoleArgs sig rt [] as bs -> StarRoleArgs sig rt [] (a : as) (b : bs)
+
+-- | 'StarRoleArgs' implies 'sameLenU' on its source arguments.
+starRoleArgsSameLen :: StarRoleArgs sig rt rs as bs -> sameLenU rs as :~: True
+starRoleArgsSameLen SRANil = Refl
+starRoleArgsSameLen (SRACons _ rest) = starRoleArgsSameLen rest
+
+-- | 'StarRoleArgs' implies 'sameLenU' on its target arguments.
+starRoleArgsSameLenR :: StarRoleArgs sig rt rs as bs -> sameLenU rs bs :~: True
+starRoleArgsSameLenR SRANil = Refl
+starRoleArgsSameLenR (SRACons _ rest) = starRoleArgsSameLenR rest
 
 -- | Two terms with a common reduct under 'ParRep'.
 type JoinRep sig rt = Rew.Join (ParRep sig rt)
@@ -1601,12 +1761,25 @@ data JoinRole sig rt r a b where
     JRRep :: JoinRep sig rt a b -> JoinRole sig rt RRep a b
     JRPhant :: JoinRole sig rt RPhant a b
 
--- | Role-indexed joinability on a list of arguments.
+-- | Role-indexed joinability on a list of arguments of matching arity.
 type JoinRoleArgs :: Sig -> RoleTable -> List Role -> List U -> List U -> Type
 data JoinRoleArgs sig rt rs as bs where
-    JRANil :: JoinRoleArgs sig rt rs [] []
+    JRANil :: JoinRoleArgs sig rt [] [] []
     JRACons :: JoinRole sig rt r a b -> JoinRoleArgs sig rt rs as bs -> JoinRoleArgs sig rt (r : rs) (a : as) (b : bs)
-    JRAExtra :: JoinNom a b -> JoinRoleArgs sig rt [] as bs -> JoinRoleArgs sig rt [] (a : as) (b : bs)
+
+-- | Reverse-append two 'JoinRoleArgs' lists.
+joinRoleArgsRevAppend ::
+    JoinRoleArgs sig rt rs1 as1 bs1 ->
+    JoinRoleArgs sig rt rs2 as2 bs2 ->
+    JoinRoleArgs sig rt (revAppendRoles rs1 rs2) (revAppendUs as1 as2) (revAppendUs bs1 bs2)
+joinRoleArgsRevAppend JRANil acc = acc
+joinRoleArgsRevAppend (JRACons j rest) acc = joinRoleArgsRevAppend rest (JRACons j acc)
+
+-- | Reverse a 'JoinRoleArgs' list.
+joinRoleArgsRev ::
+    JoinRoleArgs sig rt rs as bs ->
+    JoinRoleArgs sig rt (revRoles rs) (revUs as) (revUs bs)
+joinRoleArgsRev ja = joinRoleArgsRevAppend ja JRANil
 
 -- | Target of many representational steps.
 starRepTarget :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) -> ParRepStar sig rt a b -> Is b
@@ -1721,16 +1894,17 @@ starRoleTarget _ _ RPhant _ (SRPhant ib) = ib
 -- | Steps of the head of 'ParRoleArgs'.
 parRoleArgsStarHead ::
     foreach (sig :: Sig) (rt :: RoleTable) (r :: Role) (rs :: List Role) (as :: List U) ->
+    sameLenU rs as :~: True ->
     StarRole sig rt r a b ->
     ParRoleArgsStar sig rt (r : rs) (a : as) (b : as)
-parRoleArgsStarHead _ _ RNom _ _ (SRNom StarRefl) = StarRefl
-parRoleArgsStarHead sig rt RNom rs as (SRNom (StarStep p rest)) =
-    StarStep (PRACons (PRoleNom p) (parRoleArgsRefl sig rt rs as)) (parRoleArgsStarHead sig rt RNom rs as (SRNom rest))
-parRoleArgsStarHead _ _ RRep _ _ (SRRep StarRefl) = StarRefl
-parRoleArgsStarHead sig rt RRep rs as (SRRep (StarStep p rest)) =
-    StarStep (PRACons (PRoleRep p) (parRoleArgsRefl sig rt rs as)) (parRoleArgsStarHead sig rt RRep rs as (SRRep rest))
-parRoleArgsStarHead sig rt RPhant rs as (SRPhant ib) =
-    starSingle (PRACons (PRolePhant ib) (parRoleArgsRefl sig rt rs as))
+parRoleArgsStarHead _ _ RNom _ _ _ (SRNom StarRefl) = StarRefl
+parRoleArgsStarHead sig rt RNom rs as eq (SRNom (StarStep p rest)) =
+    StarStep (PRACons (PRoleNom p) (parRoleArgsRefl sig rt rs as eq)) (parRoleArgsStarHead sig rt RNom rs as eq (SRNom rest))
+parRoleArgsStarHead _ _ RRep _ _ _ (SRRep StarRefl) = StarRefl
+parRoleArgsStarHead sig rt RRep rs as eq (SRRep (StarStep p rest)) =
+    StarStep (PRACons (PRoleRep p) (parRoleArgsRefl sig rt rs as eq)) (parRoleArgsStarHead sig rt RRep rs as eq (SRRep rest))
+parRoleArgsStarHead sig rt RPhant rs as eq (SRPhant ib) =
+    starSingle (PRACons (PRolePhant ib) (parRoleArgsRefl sig rt rs as eq))
 
 -- | Steps of the tail of 'ParRoleArgs'.
 parRoleArgsStarTail ::
@@ -1741,34 +1915,14 @@ parRoleArgsStarTail _ _ _ _ StarRefl = StarRefl
 parRoleArgsStarTail sig rt r b (StarStep ps rest) =
     StarStep (PRACons (parRoleRefl sig rt r b) ps) (parRoleArgsStarTail sig rt r b rest)
 
--- | Steps of the head of extra args.
-parRoleArgsStarExtraHead ::
-    foreach (sig :: Sig) (rt :: RoleTable) (as :: List U) ->
-    ParNomStar a b ->
-    ParRoleArgsStar sig rt [] (a : as) (b : as)
-parRoleArgsStarExtraHead _ _ _ StarRefl = StarRefl
-parRoleArgsStarExtraHead sig rt as (StarStep p rest) =
-    StarStep (PRAExtra p (parRoleArgsRefl sig rt [] as)) (parRoleArgsStarExtraHead sig rt as rest)
-
--- | Steps of the tail of extra args.
-parRoleArgsStarExtraTail ::
-    foreach (b :: U) ->
-    ParRoleArgsStar sig rt [] as bs ->
-    ParRoleArgsStar sig rt [] (b : as) (b : bs)
-parRoleArgsStarExtraTail _ StarRefl = StarRefl
-parRoleArgsStarExtraTail b (StarStep ps rest) =
-    StarStep (PRAExtra (parNomRefl b) ps) (parRoleArgsStarExtraTail b rest)
-
 -- | Combine element-wise role-indexed reductions into a list reduction.
 starRoleArgsToPars ::
     foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (as :: List U) ->
     StarRoleArgs sig rt rs as bs ->
     ParRoleArgsStar sig rt rs as bs
-starRoleArgsToPars _ _ _ [] SRANil = StarRefl
+starRoleArgsToPars _ _ [] [] SRANil = StarRefl
 starRoleArgsToPars sig rt (r : rs) (a : as) (SRACons s ss) = case starRoleTarget sig rt r a s of
-    Is b -> starTrans (parRoleArgsStarHead sig rt r rs as s) (parRoleArgsStarTail sig rt r b (starRoleArgsToPars sig rt rs as ss))
-starRoleArgsToPars sig rt [] (a : as) (SRAExtra s ss) = case starNomTarget a s of
-    Is b -> starTrans (parRoleArgsStarExtraHead sig rt as s) (parRoleArgsStarExtraTail b (starRoleArgsToPars sig rt [] as ss))
+    Is b -> starTrans (parRoleArgsStarHead sig rt r rs as (starRoleArgsSameLen ss) s) (parRoleArgsStarTail sig rt r b (starRoleArgsToPars sig rt rs as ss))
 
 -- | Split 'JoinRole' into two 'StarRole'.
 data SplitJoinRole (sig :: Sig) (rt :: RoleTable) (r :: Role) (a :: U) (b :: U) where
@@ -1790,8 +1944,6 @@ splitJoinRoleArgs [] [] JRANil = SplitJoinRoleArgs SRANil SRANil
 splitJoinRoleArgs (_ : as) (_ : bs) (JRACons j rest) = case splitJoinRole j of
     SplitJoinRole sa sb -> case splitJoinRoleArgs as bs rest of
         SplitJoinRoleArgs sas sbs -> SplitJoinRoleArgs (SRACons sa sas) (SRACons sb sbs)
-splitJoinRoleArgs (_ : as) (_ : bs) (JRAExtra (Rew.MkJoin x y) rest) = case splitJoinRoleArgs as bs rest of
-    SplitJoinRoleArgs sas sbs -> SplitJoinRoleArgs (SRAExtra x sas) (SRAExtra y sbs)
 splitJoinRoleArgs [] (_ : _) ja = case ja of {}
 splitJoinRoleArgs (_ : _) [] ja = case ja of {}
 
@@ -1843,13 +1995,13 @@ joinRoleArgsShift ::
     foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (rs :: List Role) (as :: List U) (bs :: List U) ->
     JoinRoleArgs sig rt rs as bs ->
     JoinRoleArgs sig rt rs (shiftUs c as) (shiftUs c bs)
-joinRoleArgsShift _ _ _ _ [] [] JRANil = JRANil
+joinRoleArgsShift _ _ _ [] [] [] JRANil = JRANil
 joinRoleArgsShift sig rt c (r : rs) (a : as) (b : bs) (JRACons j rest) =
     JRACons (joinRoleShift sig rt c r a b j) (joinRoleArgsShift sig rt c rs as bs rest)
-joinRoleArgsShift sig rt c [] (a : as) (b : bs) (JRAExtra j rest) =
-    JRAExtra (joinNomShift c a b j) (joinRoleArgsShift sig rt c [] as bs rest)
-joinRoleArgsShift _ _ _ _ [] (_ : _) ja = case ja of {}
-joinRoleArgsShift _ _ _ _ (_ : _) [] ja = case ja of {}
+joinRoleArgsShift _ _ _ (_ : _) [] _ ja = case ja of {}
+joinRoleArgsShift _ _ _ (_ : _) _ [] ja = case ja of {}
+joinRoleArgsShift _ _ _ [] (_ : _) _ ja = case ja of {}
+joinRoleArgsShift _ _ _ [] _ (_ : _) ja = case ja of {}
 
 -- | Many representational steps under a substitution.
 starRepSubst :: foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (s :: U) (a :: U) -> ParRepStar sig rt a b -> ParRepStar sig rt (substU c s a) (substU c s b)
@@ -1898,11 +2050,15 @@ starRoleRefl RNom _ = SRNom StarRefl
 starRoleRefl RRep _ = SRRep StarRefl
 starRoleRefl RPhant a = SRPhant (Is a)
 
--- | Reflexivity of 'StarRoleArgs'.
-starRoleArgsRefl :: foreach (rs :: List Role) (as :: List U) -> StarRoleArgs sig rt rs as as
-starRoleArgsRefl _ [] = SRANil
-starRoleArgsRefl (r : rs) (a : as) = SRACons (starRoleRefl r a) (starRoleArgsRefl rs as)
-starRoleArgsRefl [] (_ : as) = SRAExtra StarRefl (starRoleArgsRefl [] as)
+-- | Reflexivity of 'StarRoleArgs' at matching arity.
+starRoleArgsRefl ::
+    foreach (rs :: List Role) (as :: List U) ->
+    sameLenU rs as :~: True ->
+    StarRoleArgs sig rt rs as as
+starRoleArgsRefl [] [] Refl = SRANil
+starRoleArgsRefl (r : rs) (a : as) eq = SRACons (starRoleRefl r a) (starRoleArgsRefl rs as eq)
+starRoleArgsRefl [] (_ : _) eq = case eq of {}
+starRoleArgsRefl (_ : _) [] eq = case eq of {}
 
 -- | Prepend one 'ParRole' step to 'StarRole'.
 starRoleCons :: ParRole sig rt r a b -> StarRole sig rt r b c -> StarRole sig rt r a c
@@ -1914,7 +2070,6 @@ starRoleCons (PRolePhant _) (SRPhant c) = SRPhant c
 starRoleArgsCons :: ParRoleArgs sig rt rs as bs -> StarRoleArgs sig rt rs bs cs -> StarRoleArgs sig rt rs as cs
 starRoleArgsCons PRANil SRANil = SRANil
 starRoleArgsCons (PRACons p ps) (SRACons s ss) = SRACons (starRoleCons p s) (starRoleArgsCons ps ss)
-starRoleArgsCons (PRAExtra p ps) (SRAExtra s ss) = SRAExtra (StarStep p s) (starRoleArgsCons ps ss)
 
 -- | Meet two 'StarRole'.
 meetRole :: StarRole sig rt r a u -> StarRole sig rt r b u -> JoinRole sig rt r a b
@@ -1926,7 +2081,6 @@ meetRole (SRPhant _) (SRPhant _) = JRPhant
 meetRoleArgs :: StarRoleArgs sig rt rs as us -> StarRoleArgs sig rt rs bs us -> JoinRoleArgs sig rt rs as bs
 meetRoleArgs SRANil SRANil = JRANil
 meetRoleArgs (SRACons x sa) (SRACons y sb) = JRACons (meetRole x y) (meetRoleArgs sa sb)
-meetRoleArgs (SRAExtra x sa) (SRAExtra y sb) = JRAExtra (Rew.MkJoin x y) (meetRoleArgs sa sb)
 
 -- | Steps from a non-zero-tag former keep its head under 'ParRep'.
 data FromNodeRepSucc (sig :: Sig) (rt :: RoleTable) (t :: Nat) (d :: Nat) (as :: List U) (u :: U) where
@@ -1959,6 +2113,15 @@ nodeJoinRepSucc sig rt as bs (Rew.MkJoin x y) = case fromNodeRepSucc sig rt as x
 -- | Steps from an algebraic datatype former keep its head under 'ParRep'.
 data FromNodeRepData (sig :: Sig) (rt :: RoleTable) (d :: Nat) (as :: List U) (u :: U) where
     FromNodeRepData :: StarRoleArgs sig rt (rolesOf rt d) as bs -> FromNodeRepData sig rt d as (UNode Zero d bs)
+    FromNodeRepDataBad :: sameLenU (rolesOf rt d) as :~: False -> StarArgsNom as bs -> FromNodeRepData sig rt d as (UNode Zero d bs)
+
+-- | Dispatch 'StarRefl' in 'fromNodeRepData' by 'sameLenU'.
+fromNodeRepDataRefl ::
+    foreach (rt :: RoleTable) (d :: Nat) (as :: List U) (b :: Bool) ->
+    sameLenU (rolesOf rt d) as :~: b ->
+    FromNodeRepData sig rt d as (UNode Zero d as)
+fromNodeRepDataRefl rt d as True eq = FromNodeRepData (starRoleArgsRefl (rolesOf rt d) as eq)
+fromNodeRepDataRefl _ _ as False eq = FromNodeRepDataBad eq (starArgsNomRefl as)
 
 -- | See 'FromNodeRepData'.
 fromNodeRepData ::
@@ -1966,18 +2129,27 @@ fromNodeRepData ::
     Lookup sig d (MkDecl ks cs) ->
     ParRepStar sig rt (UNode Zero d as) u ->
     FromNodeRepData sig rt d as u
-fromNodeRepData _ rt d as _ StarRefl = FromNodeRepData (starRoleArgsRefl (rolesOf rt d) as)
+fromNodeRepData _ rt d as _ StarRefl = fromNodeRepDataRefl rt d as (sameLenU (rolesOf rt d) as) Refl
 fromNodeRepData sig rt d as ld (StarStep (PRCon pras) rest) = case parRoleArgsTarget sig rt (rolesOf rt d) as pras of
-    Is bs -> case fromNodeRepData sig rt d bs ld rest of
-        FromNodeRepData ss -> FromNodeRepData (starRoleArgsCons pras ss)
+    Is bs -> case parRoleArgsSameLenR pras of
+        Refl -> case fromNodeRepData sig rt d bs ld rest of
+            FromNodeRepData ss -> FromNodeRepData (starRoleArgsCons pras ss)
+            FromNodeRepDataBad bad _ -> case bad of {}
+fromNodeRepData sig rt d as ld (StarStep (PRConBad bad ps) rest) = case parNomTargets as ps of
+    Is bs -> case sameLenUParsNom (rolesOf rt d) ps of
+        Refl -> case fromNodeRepData sig rt d bs ld rest of
+            FromNodeRepData ss -> case starRoleArgsSameLen ss of
+                Refl -> case bad of {}
+            FromNodeRepDataBad _ ss -> FromNodeRepDataBad bad (starArgsNomCons ps ss)
 fromNodeRepData _ _ _ _ ld (StarStep (PRNew ld' _) _) = case lookupUnique ld ld' of {}
 fromNodeRepData _ _ _ _ _ (StarStep (PRHead eh _) _) = case eh of {}
 
 -- | Result of 'nodeJoinRepData'.
 data NodeJoinRepData (sig :: Sig) (rt :: RoleTable) (d1 :: Nat) (as :: List U) (b :: U) where
     NodeJoinRepData :: JoinRoleArgs sig rt (rolesOf rt d) as bs -> NodeJoinRepData sig rt d as (UNode Zero d bs)
+    NodeJoinRepDataBad :: JoinArgsNom as bs -> NodeJoinRepData sig rt d as (UNode Zero d bs)
 
--- | Two 'ParRep'-joinable algebraic datatype formers are the same datatype with role-joinable arguments.
+-- | Two 'ParRep'-joinable algebraic datatype formers are the same datatype with role-joinable (or, at mismatched arity, nominally joinable) arguments.
 nodeJoinRepData ::
     foreach (sig :: Sig) (rt :: RoleTable) (d1 :: Nat) (d2 :: Nat) (as :: List U) (bs :: List U) ->
     Lookup sig d1 (MkDecl ks1 cs1) ->
@@ -1987,6 +2159,14 @@ nodeJoinRepData ::
 nodeJoinRepData sig rt d1 d2 as bs l1 l2 (Rew.MkJoin x y) = case fromNodeRepData sig rt d1 as l1 x of
     FromNodeRepData sa -> case fromNodeRepData sig rt d2 bs l2 y of
         FromNodeRepData sb -> NodeJoinRepData (meetRoleArgs sa sb)
+        FromNodeRepDataBad bad2 sb -> case starRoleArgsSameLenR sa of
+            Refl -> case sameLenUStarArgsNom (rolesOf rt d1) sb of
+                Refl -> case bad2 of {}
+    FromNodeRepDataBad bad1 sa -> case fromNodeRepData sig rt d2 bs l2 y of
+        FromNodeRepData sb -> case starRoleArgsSameLenR sb of
+            Refl -> case sameLenUStarArgsNom (rolesOf rt d1) sa of
+                Refl -> case bad1 of {}
+        FromNodeRepDataBad _ sb -> NodeJoinRepDataBad (meetArgsNom sa sb)
 
 -- | An algebraic datatype former cannot join a non-zero-tag former under 'ParRep'.
 nodeJoinRepDataSucc ::
@@ -1996,6 +2176,7 @@ nodeJoinRepDataSucc ::
     r
 nodeJoinRepDataSucc sig rt d1 as bs l1 (Rew.MkJoin x y) = case fromNodeRepData sig rt d1 as l1 x of
     FromNodeRepData _ -> case fromNodeRepSucc sig rt bs y of {}
+    FromNodeRepDataBad _ _ -> case fromNodeRepSucc sig rt bs y of {}
 
 -- | Steps from a binder keep the binder under 'ParRep'.
 data FromBindRep (sig :: Sig) (rt :: RoleTable) (a :: U) (u :: U) where

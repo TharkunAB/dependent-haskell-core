@@ -30,7 +30,7 @@ import DHCore.Dep.Complete (
     rClosedPiNotCoArr,
  )
 import DHCore.Dep.Context
-import DHCore.Dep.Ends (coRight, rcoRight)
+import DHCore.Dep.Ends (coRight, pushXsOrd (..), pushXsOrdR (..), rcoRight)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Preserve (CoEndsOk (..), RCoEndsOk (..), coEndsOk, rcoEndsOk)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
@@ -371,7 +371,7 @@ castRConStep sig rt ws lr d j ts ord xs kos es rco (TCon d2 ts2) eq l drco (KCon
     case rClosedDataEq sig rt rco ws lr l l2 drco of
         Refl ->
             Next
-                (ECon d j ts2 ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+                (ECon d j ts2 ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
                 (SPushRCon eq)
 castRConStep _ _ _ _ d _ _ _ _ _ _ _ (TCon d2 _) eq l _ (KNew l2 _) =
     case tri d d2 of
@@ -407,7 +407,7 @@ pushStep ::
     IsCon d u ->
     Progress sig (ECast (ECon d j ts ord xs kos es) co)
 pushStep d j ord xs kos es co u eq IsCon = case u of
-    TCon _ ts' -> Next (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es)) (SPush eq)
+    TCon _ ts' -> Next (ECon d j ts' ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es)) (SPush eq)
 
 -- | Evidence that a type is an algebraic datatype application.
 data IsDataTy (sig :: Sig) (t :: Ty) where

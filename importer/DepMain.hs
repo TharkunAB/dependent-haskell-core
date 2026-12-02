@@ -172,75 +172,93 @@ checkBinding _ sig synthTy (g, prev, outs) (Binding name tyRes exprRes) = case (
                 putStrLn ("FAIL " ++ name ++ ": kernel type " ++ prettyTy a ++ ", GHC type " ++ prettyTy ty)
                 pure (ETerm ty : g, Nothing : prev, Failed : outs)
 
-{- | Whether a nominal coercion is structurally reflexive (so flipping it with
-'CoSym' preserves its type).
+{- | Whether a nominal coercion is structurally reflexive in the given set of
+reflexive coercion variable indices (so flipping it with 'CoSym' preserves
+its type).
 -}
-isReflKernelCo :: Co -> Bool
-isReflKernelCo co = case co of
+isReflKernelCo :: [Nat] -> Co -> Bool
+isReflKernelCo rvs co = case co of
     CoRefl _ -> True
-    CoSym c -> isReflKernelCo c
-    CoTrans c1 c2 -> isReflKernelCo c1 && isReflKernelCo c2
-    CoCon _ cs -> all isReflKernelCo cs
-    CoPro _ _ _ cs -> all isReflKernelCo cs
-    CoCall _ cs -> all isReflKernelCo cs
-    CoArr c1 c2 -> isReflKernelCo c1 && isReflKernelCo c2
-    CoAll _ c -> isReflKernelCo c
-    CoPi _ c -> isReflKernelCo c
+    CoVar x -> x `elem` rvs
+    CoSym c -> isReflKernelCo rvs c
+    CoTrans c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoCon _ cs -> all (isReflKernelCo rvs) cs
+    CoPro _ _ _ cs -> all (isReflKernelCo rvs) cs
+    CoCall _ cs -> all (isReflKernelCo rvs) cs
+    CoArr c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoAll _ c -> isReflKernelCo (map Succ rvs) c
+    CoPi _ c -> isReflKernelCo (map Succ rvs) c
+    CoNth _ c -> isReflKernelCo rvs c
+    CoDom c -> isReflKernelCo rvs c
+    CoCod c -> isReflKernelCo rvs c
+    CoInst c _ -> isReflKernelCo rvs c
+    CoAllDom c -> isReflKernelRCo rvs c
     _ -> False
 
 {- | Whether a representational coercion is structurally reflexive (so flipping
 it with 'RCoSym' preserves its type).
 -}
-isReflKernelRCo :: RCo -> Bool
-isReflKernelRCo rco = case rco of
+isReflKernelRCo :: [Nat] -> RCo -> Bool
+isReflKernelRCo rvs rco = case rco of
     RCoRefl _ -> True
-    RCoSub c -> isReflKernelCo c
-    RCoSym c -> isReflKernelRCo c
-    RCoTrans c1 c2 -> isReflKernelRCo c1 && isReflKernelRCo c2
-    RCoArr c1 c2 -> isReflKernelRCo c1 && isReflKernelRCo c2
-    RCoAll _ c -> isReflKernelRCo c
-    RCoPi _ c -> isReflKernelRCo c
+    RCoSub c -> isReflKernelCo rvs c
+    RCoSym c -> isReflKernelRCo rvs c
+    RCoTrans c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
+    RCoArr c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
+    RCoAll _ c -> isReflKernelRCo (map Succ rvs) c
+    RCoPi _ c -> isReflKernelRCo (map Succ rvs) c
     RCoCon _ rargs -> all isReflRArg rargs
+    RCoDom c -> isReflKernelRCo rvs c
+    RCoCod c -> isReflKernelRCo rvs c
+    RCoInst c _ -> isReflKernelRCo rvs c
+    RCoInstK c _ -> isReflKernelRCo rvs c
+    RCoInstR c _ -> isReflKernelRCo rvs c
+    RCoPiDom c -> isReflKernelRCo rvs c
+    RCoCoInst c _ -> isReflKernelRCo rvs c
     _ -> False
   where
-    isReflRArg (RANom c) = isReflKernelCo c
-    isReflRArg (RARep c) = isReflKernelRCo c
+    isReflRArg (RANom c) = isReflKernelCo rvs c
+    isReflRArg (RARep c) = isReflKernelRCo rvs c
     isReflRArg (RAPhant t1 t2) = t1 == t2
 
 {- | Change the first non-reflexive cast, coercion application or lambda, in
 pre-order: a coercion becomes its symmetric coercion, and a lambda binder
-type becomes @forall a. a@. Structurally reflexive coercions are passed over
-(their symmetric coercions stay well typed). Any other cast in real Core is
-not reflexive, so the change gives a type error.
+type becomes @forall a. a@. Structurally reflexive coercions (including
+coercion variables whose endpoints are equal) are passed over (their
+symmetric coercions stay well typed). Any other cast in real Core is not
+reflexive, so the change gives a type error.
 -}
 mutate :: Expr -> Maybe Expr
-mutate expr = case expr of
-    ECast e co
-        | isReflKernelCo co -> (\e' -> ECast e' co) <$> mutate e
-        | otherwise -> Just (ECast e (CoSym co))
-    ECastR e rco
-        | isReflKernelRCo rco -> (\e' -> ECastR e' rco) <$> mutate e
-        | otherwise -> Just (ECastR e (RCoSym rco))
-    ECoApp f co
-        | isReflKernelCo co -> (\f' -> ECoApp f' co) <$> mutate f
-        | otherwise -> Just (ECoApp f (CoSym co))
-    ELam _ b -> Just (ELam (TAll KType (TVar Zero)) b)
-    EVar _ -> Nothing
-    ELamR _ b -> Just (ELamR (TAll KType (TVar Zero)) b)
-    EApp f e -> (\f' -> EApp f' e) <$> mutate f <|> EApp f <$> mutate e
-    ETLam k b -> ETLam k <$> mutate b
-    ETApp e t -> (\e' -> ETApp e' t) <$> mutate e
-    ECoLam t1 t2 b -> ECoLam t1 t2 <$> mutate b
-    ECon d i ts ord xs kos es -> ECon d i ts ord xs kos <$> mutateList es
-    ECase e r alts -> (\e' -> ECase e' r alts) <$> mutate e <|> ECase e r <$> mutateList alts
-    ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> mutate e <|> ECaseR i e co r <$> mutateList alts
-    ETy _ -> Nothing
-    EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero [])))
-    ELet a e b -> (\e' -> ELet a e' b) <$> mutate e <|> ELet a e <$> mutate b
-    EFix a e -> EFix a <$> mutate e
+mutate = go []
   where
-    mutateList [] = Nothing
-    mutateList (x : xs) = (: xs) <$> mutate x <|> (x :) <$> mutateList xs
+    go rvs expr = case expr of
+        ECast e co
+            | isReflKernelCo rvs co -> (\e' -> ECast e' co) <$> go rvs e
+            | otherwise -> Just (ECast e (CoSym co))
+        ECastR e rco
+            | isReflKernelRCo rvs rco -> (\e' -> ECastR e' rco) <$> go rvs e
+            | otherwise -> Just (ECastR e (RCoSym rco))
+        ECoApp f co
+            | isReflKernelCo rvs co -> (\f' -> ECoApp f' co) <$> go rvs f
+            | otherwise -> Just (ECoApp f (CoSym co))
+        ELam _ b -> Just (ELam (TAll KType (TVar Zero)) b)
+        EVar _ -> Nothing
+        ELamR _ b -> Just (ELamR (TAll KType (TVar Zero)) b)
+        EApp f e -> (\f' -> EApp f' e) <$> go rvs f <|> EApp f <$> go rvs e
+        ETLam k b -> ETLam k <$> go (map Succ rvs) b
+        ETApp e t -> (\e' -> ETApp e' t) <$> go rvs e
+        ECoLam t1 t2 b ->
+            let rvs' = if t1 == t2 then Zero : map Succ rvs else map Succ rvs
+             in ECoLam t1 t2 <$> go rvs' b
+        ECon d i ts ord xs kos es -> ECon d i ts ord xs kos <$> mutateList rvs es
+        ECase e r alts -> (\e' -> ECase e' r alts) <$> go rvs e <|> ECase e r <$> mutateList rvs alts
+        ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> go rvs e <|> ECaseR i e co r <$> mutateList rvs alts
+        ETy _ -> Nothing
+        EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero [])))
+        ELet a e b -> (\e' -> ELet a e' b) <$> go rvs e <|> ELet a e <$> go (map Succ rvs) b
+        EFix a e -> EFix a <$> go (map Succ rvs) e
+    mutateList _ [] = Nothing
+    mutateList rvs (x : xs) = (: xs) <$> go rvs x <|> (x :) <$> mutateList rvs xs
 
 {- | Evaluate a binding of a datatype type, when all earlier bindings are in
 the subset. The earlier bindings become an outer chain of 'ELet'.

@@ -377,6 +377,7 @@ eqKind = eqK
 -- | Syntactic equality of slot tags.
 eqTag :: foreach (a :: SlotTag) (b :: SlotTag) -> Maybe (a :~: b)
 eqTag TagTy TagTy = Just Refl
+eqTag TagTyK TagTyK = Just Refl
 eqTag TagCo TagCo = Just Refl
 eqTag TagTm TagTm = Just Refl
 eqTag TagRet TagRet = Just Refl

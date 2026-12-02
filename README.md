@@ -37,8 +37,9 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Newtypes, roles, representational coercions, and phantom `UnivCo` | done (least-role inference via `dependent-math`, two-polarity `ParNom`/`ParRep` + `UNom` fuel-free parallel unfolding, `ECastR` push rules, type safety; `importer/examples/DepNewtype.hs` -O0 to -O2 and `DepPlus.hs -O1` 17/17) |
 | Nominal equations at kind `Type`, nominal `CoArr`/`CoAll`/`CoPi`/`CoDom`/`CoCod`/`CoInst`, and full `Apart` (`ApartPro`/`ApartCon`/`ApartHead`) | done (`importer/examples/DepEq.hs` -O0 to -O2, `(:~:)` and `(~)` at both index kinds and `Type`) |
 | General kinds `KTy Ty`, parameterized promoted constructors and `ECaseR`, and Pico `S_PushIrrel` (`CoAllDom`/`RCoInstK`/`SPushRTAppK`) | done (`importer/examples/DepParamIdx.hs` -O0 to -O2; `IdxFlags`/`KIdx` removed) |
+| Dependent declaration parameter and slot telescopes, `TagTyK` (`S_KPush`), open retained fields, and native kind-polymorphic `(:~:)`, `(~)`, `Is`, `Lookup` | done (`importer/examples/DepTeleKind.hs` -O0 to -O2; `ClosedKind`/`ClosedTy` removed) |
 | Type erasure theorem (thesis 5.11), derivation forcing, and second-kernel compile-time checks | done (`DHCore.Dep.EraseThm`, `DHCore.Dep.Force`, `test/DepStatic.hs`, `test/CompileTime.hs`) |
-| Dependent declaration telescopes (slice 6b), higher-kinded types (slice 7), literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
+| Higher-kinded types (slice 7), type classes, literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
 
 ## Design
 
@@ -109,7 +110,7 @@ one de Bruijn namespace for type, term and coercion variables:
 The second kernel follows Pico (Eisenberg's thesis, chapter 5): any
 expression of any type of kind `Type` can occur in a type, a cast of a
 constructor moves into its fields, and type safety rests on the consistency
-of closed coercions. PLAN.md (slices 1b through 6a) has the design, with the
+of closed coercions. PLAN.md (slices 1b through 6b) has the design, with the
 sections and lemmas of the thesis that each part follows.
 
 The totality caveat below applies to the second kernel too. Its checker

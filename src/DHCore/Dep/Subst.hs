@@ -26,13 +26,13 @@ module DHCore.Dep.Subst (
 
 import DHCore.Arith (LE (..), ltZeroSucc, thickEq)
 import DHCore.Dep.Context
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..))
+import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, substTysSnoc, typedCanon, unreflectTyping)
+import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, typedCanon, unreflectTyping)
 import DHCore.Dep.Rel (relWk, relWkCo, relWkKind)
-import DHCore.Dep.Sig (closedSubstKind, envTys (..), slotOrder (..))
-import DHCore.Dep.StepLemmas (shiftCohRepl, shiftUnreflect, stepSubst, substAppendTys, substCall, substCanonTm, substCohRepl, substEnvTys, substParamsKindU, substParamsListU, substParamsU, substPushEsOrd, substPushEsOrdR, substReflect, substUnreflect)
+import DHCore.Dep.Sig (slotOrder (..))
+import DHCore.Dep.StepLemmas (shiftCohRepl, shiftUnreflect, stepSubst, substCall, substCanonTm, substCohRepl, substInstSlotAt, substParamsKindU, substParamsListU, substParamsU, substPushEsOrd, substPushEsOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substUnreflect)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
@@ -340,29 +340,31 @@ kindSubst sig c g g' k0 e0 (TCoArr t1 t2 b) sub (KCoArr k1 k2 kb) = case shiftCo
                 kb
             )
 kindSubst sig c g g' k0 e0 (TCon _ ts) sub (KCon l ka) = case declKinds sig l of
-    Is ks -> KCon l (kargsSubst sig c g g' k0 e0 ts ks sub ka)
+    Is ks -> KCon l (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
 kindSubst sig c g g' k0 e0 (TCon _ ts) sub (KNew l ka) = case newKinds sig l of
-    Is ks -> KNew l (kargsSubst sig c g g' k0 e0 ts ks sub ka)
+    Is ks -> KNew l (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
 kindSubst sig c g g' k0 e0 (TPro _ _ ts fs) sub (KPro l ka lc fo kf) = case declKinds sig l of
     Is ks -> case consVal sig l of
         Is cs -> case lookupVal cs lc of
             Is (MkCon slots) -> case fieldsVal slots fo of
-                Is fts -> case substParamsListU c (cohRepl k0 e0) ts fts of
-                    Refl -> KPro l (kargsSubst sig c g g' k0 e0 ts ks sub ka) lc fo (kfieldsSubst sig c g g' k0 e0 fs sub kf)
+                Is fts -> case substRevTys c (cohRepl k0 e0) ts of
+                    Refl -> case substParamsListU c (cohRepl k0 e0) (revTys ts) fts of
+                        Refl -> KPro l (kargsSubst sig c g g' k0 e0 ts ks [] sub ka) lc fo (kfieldsSubst sig c g g' k0 e0 fs sub kf)
 kindSubst sig c g g' k0 e0 (TTm e) sub (KTm de eq) = KTm (tySubst sig c (relCtx g) (relCtx g') k0 e0 e (relSub g g' sub) de) (substCanonTm c k0 e0 e eq)
 
 -- | 'kindSubst' on the arguments of a datatype.
 kargsSubst ::
     forall h.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) (ts :: List Ty) (ks :: List Kind) ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: Co) (e0 :: Expr) (ts :: List Ty) (ks :: List Kind) (env :: List Ty) ->
     SubstAt sig c g g' k0 e0 h ->
-    KArgs sig g ts ks ->
-    KArgs sig g' (substTys c (cohRepl k0 e0) ts) ks
-kargsSubst _ _ _ _ _ _ [] [] _ KArgsNil = KArgsNil
-kargsSubst sig c g g' k0 e0 (t : ts) (k : ks) sub (KArgsCons ck hk ka) = case closedSubstKind c (cohRepl k0 e0) k LEZero ck of
-    Refl -> KArgsCons ck (kindSubst sig c g g' k0 e0 t sub hk) (kargsSubst sig c g g' k0 e0 ts ks sub ka)
-kargsSubst _ _ _ _ _ _ [] (_ : _) _ ka = case ka of {}
-kargsSubst _ _ _ _ _ _ (_ : _) [] _ ka = case ka of {}
+    KArgs sig g ts ks env ->
+    KArgs sig g' (substTys c (cohRepl k0 e0) ts) ks (substTys c (cohRepl k0 e0) env)
+kargsSubst _ _ _ _ _ _ [] [] _ _ KArgsNil = KArgsNil
+kargsSubst sig c g g' k0 e0 (t : ts) (k : ks) env sub (KArgsCons hk ka) =
+    case substParamsKindU c (cohRepl k0 e0) env k of
+        Refl -> KArgsCons (kindSubst sig c g g' k0 e0 t sub hk) (kargsSubst sig c g g' k0 e0 ts ks (t : env) sub ka)
+kargsSubst _ _ _ _ _ _ [] (_ : _) _ _ ka = case ka of {}
+kargsSubst _ _ _ _ _ _ (_ : _) [] _ _ ka = case ka of {}
 
 -- | 'kindSubst' on the index terms of a promoted constructor.
 kfieldsSubst ::
@@ -446,33 +448,58 @@ coSubst sig c g g' k0 e0 (CoInst co t) sub (CInst d kt) = case coEnds sig g co d
                     Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
                         Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
                             Refl -> CInst (coSubst sig c g g' k0 e0 co sub d) (kindSubst sig c g g' k0 e0 t sub kt)
-coSubst sig c g g' k0 e0 (CoField j _ xs kos es co) sub (CField k ld lc lf fo ok) = case coEnds sig g co k of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        Is2 slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
-            Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f of
-                Refl -> case substAppendTys c (cohRepl k0 e0) ts1 (envTys slots xs es) of
-                    Refl -> case substAppendTys c (cohRepl k0 e0) ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)) of
-                        Refl -> case substEnvTys c k0 e0 slots xs es of
-                            Refl -> case substPushEsOrd c (cohRepl k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
-                                Refl -> case substEnvTys c k0 e0 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
-                                    Refl -> CField (coSubst sig c g g' k0 e0 co sub k) ld lc lf fo (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts1 sub ok)
-coSubst sig c g g' k0 e0 (CoFieldR j _ xs kos es rco) sub (CFieldR r ld lc eqs fo ok) = case rcoEnds sig g rco r of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
-        Is2 slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
-            Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f of
-                Refl -> case substAppendTys c (cohRepl k0 e0) ts1 (envTys slots xs es) of
-                    Refl -> case substAppendTys c (cohRepl k0 e0) ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)) of
-                        Refl -> case substEnvTys c k0 e0 slots xs es of
-                            Refl -> case substPushEsOrdR c (cohRepl k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
-                                Refl -> case substEnvTys c k0 e0 slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es) of
-                                    Refl ->
-                                        CFieldR
-                                            (rcoSubst sig c g g' k0 e0 rco sub r)
-                                            ld
-                                            lc
-                                            eqs
-                                            fo
-                                            (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts1 sub ok)
+coSubst sig c g g' k0 e0 (CoField j k xs kos es co) sub (CField dk ld lc sa fo ok eq1 eq2) = case coEnds sig g co dk of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc sa of
+        Is2 slots _ -> case substRevTys c (cohRepl k0 e0) ts1 of
+            Refl -> case substRevTys c (cohRepl k0 e0) ts2 of
+                Refl -> case substPushXsOrd c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j co xs Zero xs kos es of
+                    Refl -> case substPushEsOrd c (cohRepl k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
+                        Refl ->
+                            CField
+                                (coSubst sig c g g' k0 e0 co sub dk)
+                                ld
+                                lc
+                                sa
+                                fo
+                                (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
+                                (substInstSlotAt c k0 e0 slots k (revTys ts1) xs es eq1)
+                                ( substInstSlotAt
+                                    c
+                                    k0
+                                    e0
+                                    slots
+                                    k
+                                    (revTys ts2)
+                                    (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                                    (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+                                    eq2
+                                )
+coSubst sig c g g' k0 e0 (CoFieldR j k xs kos es rco) sub (CFieldR r ld lc sa fo ok eq1 eq2) = case rcoEnds sig g rco r of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc sa of
+        Is2 slots _ -> case substRevTys c (cohRepl k0 e0) ts1 of
+            Refl -> case substRevTys c (cohRepl k0 e0) ts2 of
+                Refl -> case substPushXsOrdR c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j rco xs Zero xs kos es of
+                    Refl -> case substPushEsOrdR c (cohRepl k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
+                        Refl ->
+                            CFieldR
+                                (rcoSubst sig c g g' k0 e0 rco sub r)
+                                ld
+                                lc
+                                sa
+                                fo
+                                (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
+                                (substInstSlotAt c k0 e0 slots k (revTys ts1) xs es eq1)
+                                ( substInstSlotAt
+                                    c
+                                    k0
+                                    e0
+                                    slots
+                                    k
+                                    (revTys ts2)
+                                    (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                    (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                    eq2
+                                )
 coSubst sig c g g' k0 e0 (CoCoArrL rco) sub (CCoArrL r) = CCoArrL (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoCoArrR rco) sub (CCoArrR r) = CCoArrR (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoAllDom rco) sub (CAllDom r) = CAllDom (rcoSubst sig c g g' k0 e0 rco sub r)
@@ -502,8 +529,9 @@ rcoSubst sig c g g' k0 e0 (RCoTrans r1 r2) sub (RCTrans d1 d2) =
 rcoSubst sig c g g' k0 e0 (RCoSub co) sub (RCSub d) = RCSub (coSubst sig c g g' k0 e0 co sub d)
 rcoSubst sig c g g' k0 e0 (RCoNew _ ts) sub (RCNew ld ka) = case lookupVal sig ld of
     Is decl -> case decl of
-        MkNewDecl ks rep -> case substParamsU c (cohRepl k0 e0) ts rep of
-            Refl -> RCNew ld (kargsSubst sig c g g' k0 e0 ts ks sub ka)
+        MkNewDecl ks rep -> case substRevTys c (cohRepl k0 e0) ts of
+            Refl -> case substParamsU c (cohRepl k0 e0) (revTys ts) rep of
+                Refl -> RCNew ld (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
 rcoSubst sig c g g' k0 e0 (RCoArr r1 r2) sub (RCArr d1 d2) =
     RCArr (rcoSubst sig c g g' k0 e0 r1 sub d1) (rcoSubst sig c g g' k0 e0 r2 sub d2)
 rcoSubst sig c g g' k0 e0 (RCoAll k r) sub (RCAll wk d) = case shiftCohRepl Zero k0 e0 of
@@ -572,16 +600,32 @@ rcoSubst sig c g g' k0 e0 (RCoCoInst r co) sub (RCCoInst d dco) = case rcoEnds s
             Is b2 -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
                 Refl -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl co) b2 of
                     Refl -> RCCoInst (rcoSubst sig c g g' k0 e0 r sub d) (coSubst sig c g g' k0 e0 co sub dco)
-rcoSubst sig c g g' k0 e0 (RCoField j _ xs kos es r) sub (RCField d ld lc lf fo ok) = case rcoEnds sig g r d of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
-        Is2 slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
-            Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es))) f of
-                Refl -> case substAppendTys c (cohRepl k0 e0) ts1 (envTys slots xs es) of
-                    Refl -> case substAppendTys c (cohRepl k0 e0) ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)) of
-                        Refl -> case substEnvTys c k0 e0 slots xs es of
-                            Refl -> case substPushEsOrdR c (cohRepl k0 e0) (slotOrder slots) j r xs Zero kos es kos es of
-                                Refl -> case substEnvTys c k0 e0 slots xs (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es) of
-                                    Refl -> RCField (rcoSubst sig c g g' k0 e0 r sub d) ld lc lf fo (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts1 sub ok)
+rcoSubst sig c g g' k0 e0 (RCoField j k xs kos es r) sub (RCField d ld lc sa fo ok eq1 eq2) = case rcoEnds sig g r d of
+    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc sa of
+        Is2 slots _ -> case substRevTys c (cohRepl k0 e0) ts1 of
+            Refl -> case substRevTys c (cohRepl k0 e0) ts2 of
+                Refl -> case substPushXsOrdR c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j r xs Zero xs kos es of
+                    Refl -> case substPushEsOrdR c (cohRepl k0 e0) (slotOrder slots) j r xs Zero kos es kos es of
+                        Refl ->
+                            RCField
+                                (rcoSubst sig c g g' k0 e0 r sub d)
+                                ld
+                                lc
+                                sa
+                                fo
+                                (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
+                                (substInstSlotAt c k0 e0 slots k (revTys ts1) xs es eq1)
+                                ( substInstSlotAt
+                                    c
+                                    k0
+                                    e0
+                                    slots
+                                    k
+                                    (revTys ts2)
+                                    (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
+                                    (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
+                                    eq2
+                                )
 
 -- | 'rcoSubst' on the role-tagged arguments of 'RCoCon'.
 rcoArgsSubst ::
@@ -716,12 +760,13 @@ tySubst sig c g g' k0 e0 (ECastR e rco) sub (TyCastR de drco kt) = case rcoEnds 
 tySubst sig c g g' k0 e0 (ECon _ _ ts _ xs kos es) sub (TyCon l lc ka slotsOk) = case declKinds sig l of
     Is ks -> case consVal sig l of
         Is cs -> case lookupVal cs lc of
-            Is (MkCon slots) ->
-                TyCon
-                    l
-                    lc
-                    (kargsSubst sig c g g' k0 e0 ts ks sub ka)
-                    (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts sub slotsOk)
+            Is (MkCon slots) -> case substRevTys c (cohRepl k0 e0) ts of
+                Refl ->
+                    TyCon
+                        l
+                        lc
+                        (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
+                        (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts) sub slotsOk)
 tySubst sig c g g' k0 e0 (ECase e r alts) sub (TyCase de l ka kr ok) = case conArgs (typeOfD sig g e de) of
     Is ts -> case declKinds sig l of
         Is ks -> case consVal sig l of
@@ -729,7 +774,7 @@ tySubst sig c g g' k0 e0 (ECase e r alts) sub (TyCase de l ka kr ok) = case conA
                 TyCase
                     (tySubst sig c g g' k0 e0 e sub de)
                     l
-                    (kargsSubst sig c g g' k0 e0 ts ks sub ka)
+                    (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
                     (kindSubst sig c g g' k0 e0 r sub kr)
                     (altsSubst sig c g g' k0 e0 alts cs ts r sub ok)
 tySubst sig c g g' k0 e0 (ECaseR i e co r alts) sub (TyCaseR de ki dco l ka kr ok) = case substReflect c k0 e0 e of
@@ -742,7 +787,7 @@ tySubst sig c g g' k0 e0 (ECaseR i e co r alts) sub (TyCaseR de ki dco l ka kr o
                         (kindSubst sig c g g' k0 e0 i sub ki)
                         (coSubst sig c g g' k0 e0 co sub dco)
                         l
-                        (kargsSubst sig c g g' k0 e0 ts ks sub ka)
+                        (kargsSubst sig c g g' k0 e0 ts ks [] sub ka)
                         (kindSubst sig c g g' k0 e0 r sub kr)
                         (altsRSubst sig c g g' k0 e0 alts cs ts i r sub ok)
 tySubst sig c g g' k0 e0 (ELet a e b) sub (TyLet ka de db fr) = case typeOfD sig (ETerm a : g) b db of
@@ -794,8 +839,9 @@ altsSubst ::
     AltsOk sig g' (substEs c (cohRepl k0 e0) alts) cs (substTys c (cohRepl k0 e0) ts) (substTy c (cohRepl k0 e0) r)
 altsSubst _ _ _ _ _ _ [] _ _ _ _ AltsNil = AltsNil
 altsSubst sig c g g' k0 e0 (alt : alts) (MkCon slots : cs) ts r sub (AltsCons d ds) =
-    case substGAltTy c (cohRepl k0 e0) slots ts r of
-        Refl -> AltsCons (tySubst sig c g g' k0 e0 alt sub d) (altsSubst sig c g g' k0 e0 alts cs ts r sub ds)
+    case substRevTys c (cohRepl k0 e0) ts of
+        Refl -> case substGAltTy c (cohRepl k0 e0) slots (revTys ts) r of
+            Refl -> AltsCons (tySubst sig c g g' k0 e0 alt sub d) (altsSubst sig c g g' k0 e0 alts cs ts r sub ds)
 altsSubst _ _ _ _ _ _ (_ : _) [] _ _ _ ok = case ok of {}
 
 -- | 'tySubst' on the alternatives of a retained match.
@@ -825,8 +871,7 @@ slotsOkSubst ::
 slotsOkSubst _ _ _ _ _ _ [] [] [] [] _ _ SlotsNil = SlotsNil
 slotsOkSubst sig c g g' k0 e0 (SEx k : slots) (x : xs) kos es env sub (SlotsEx kx rest) =
     case substParamsKindU c (cohRepl k0 e0) env k of
-        Refl -> case substTysSnoc c (cohRepl k0 e0) env x of
-            Refl -> SlotsEx (kindSubst sig c g g' k0 e0 x sub kx) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (snocTy env x) sub rest)
+        Refl -> SlotsEx (kindSubst sig c g g' k0 e0 x sub kx) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (x : env) sub rest)
 slotsOkSubst sig c g g' k0 e0 (SEq (MkEqn l rt) : slots) xs (k : kos) es env sub (SlotsEq dk rest) =
     case substParamsU c (cohRepl k0 e0) env l of
         Refl -> case substParamsU c (cohRepl k0 e0) env rt of
@@ -836,9 +881,8 @@ slotsOkSubst sig c g g' k0 e0 (SField f : slots) xs kos (e : es) env sub (SlotsF
         Refl -> SlotsField (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
 slotsOkSubst sig c g g' k0 e0 (SRField f : slots) xs kos (e : es) env sub (SlotsFieldR de rest) =
     case substParamsU c (cohRepl k0 e0) env f of
-        Refl -> case substTysSnoc c (cohRepl k0 e0) env (reflect e) of
-            Refl -> case substReflect c k0 e0 e of
-                Refl -> SlotsFieldR (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (snocTy env (reflect e)) sub rest)
+        Refl -> case substReflect c k0 e0 e of
+            Refl -> SlotsFieldR (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (reflect e : env) sub rest)
 
 -- | A substitution keeps the outer head tag of a type.
 tyHeadSubst :: forall (c :: Nat) (s :: Repl) t h. TyHead t h -> TyHead (substTy c s t) h

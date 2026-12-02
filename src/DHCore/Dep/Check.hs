@@ -32,11 +32,11 @@ module DHCore.Dep.Check (
 ) where
 
 import Control.Monad.Chain.Dependent (bindDecMaybe, bindMaybeDep2, (>>=?))
-import DHCore.Dep.Ends (coRight, pushEsOrd (..), pushEsOrdR (..), rcoRight)
+import DHCore.Dep.Ends (coRight, pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight)
 import DHCore.Dep.Eq
 import DHCore.Dep.Fresh (freshDecTy, neqDec)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Sig (closedDecKind, closedDecTy, conSlots, envTys (..), galtTy (..), slotOrder (..))
+import DHCore.Dep.Sig (galtTy (..), instSlotAt (..), slotOrder (..))
 import DHCore.Dep.Step
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -186,8 +186,8 @@ proKind sig cr g d i ts fs =
                         MkCon slots ->
                             fieldsOfCheck slots >>=? \(ConFields fts fo) ->
                                 bindMaybeDep2
-                                    (checkKArgs sig cr g ts ks)
-                                    (checkKFields sig cr g fs (substParamsList ts fts))
+                                    (checkKArgs sig cr g ts ks [])
+                                    (checkKFields sig cr g fs (substParamsList (revTys ts) fts))
                                     (\kts kf -> Just (KPro l kts lc fo kf))
             MkNewDecl _ _ -> Nothing
 
@@ -229,8 +229,8 @@ synthKind sig cr g (TCoArr t1 t2 b) =
 synthKind sig cr g (TCon d ts) =
     lookupAt sig d >>=? \(Found decl l) ->
         case decl of
-            MkDecl ks _ -> checkKArgs sig cr g ts ks >>=? \ka -> Just (SynthKind KType (KCon l ka))
-            MkNewDecl ks _ -> checkKArgs sig cr g ts ks >>=? \ka -> Just (SynthKind KType (KNew l ka))
+            MkDecl ks _ -> checkKArgs sig cr g ts ks [] >>=? \ka -> Just (SynthKind KType (KCon l ka))
+            MkNewDecl ks _ -> checkKArgs sig cr g ts ks [] >>=? \ka -> Just (SynthKind KType (KNew l ka))
 synthKind sig cr g (TPro d i ts fs) = proKind sig cr g d i ts fs >>=? \kt -> Just (SynthKind (KTy (TCon d ts)) kt)
 synthKind sig cr g (TTm e) =
     synth sig cr (relCtx g) e >>=? \(Synth a de) ->
@@ -247,20 +247,19 @@ checkKind sig cr g t k =
     synthKind sig cr g t >>=? \(SynthKind k' hk) ->
         eqKind k k' >>=? \Refl -> Just hk
 
--- | Check the arguments of a datatype against its closed parameter kinds.
+-- | Check the arguments of a datatype against its parameter telescope.
 checkKArgs ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (ts :: List Ty) (ks :: List Kind) ->
-    Maybe (KArgs sig g ts ks)
-checkKArgs _ _ _ [] [] = Just KArgsNil
-checkKArgs sig cr g (t : ts) (k : ks) =
-    closedDecKind Zero k >>=? \ck ->
-        bindMaybeDep2
-            (checkKind sig cr g t k)
-            (checkKArgs sig cr g ts ks)
-            (\kt ka -> Just (KArgsCons ck kt ka))
-checkKArgs _ _ _ _ _ = Nothing
+    foreach (g :: List Entry) (ts :: List Ty) (ks :: List Kind) (env :: List Ty) ->
+    Maybe (KArgs sig g ts ks env)
+checkKArgs _ _ _ [] [] _ = Just KArgsNil
+checkKArgs sig cr g (t : ts) (k : ks) env =
+    bindMaybeDep2
+        (checkKind sig cr g t (substParamsKind env k))
+        (checkKArgs sig cr g ts ks (t : env))
+        (\kt ka -> Just (KArgsCons kt ka))
+checkKArgs _ _ _ _ _ _ = Nothing
 
 -- | Check the index terms of a promoted constructor against its instantiated field types.
 checkKFields ::
@@ -385,7 +384,11 @@ pushTo ::
     Maybe (Stepped sig (ECast (ECon d j ts ord xs kos es) co))
 pushTo d j ord xs kos es co (TCon d' ts') Refl =
     bindDecMaybe (decEqNat d d') $ \Refl ->
-        Just (Stepped (ECon d j ts' ord xs (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es)) (SPush Refl))
+        Just
+            ( Stepped
+                (ECon d j ts' ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
+                (SPush Refl)
+            )
 pushTo _ _ _ _ _ _ _ (TVar _) _ = Nothing
 pushTo _ _ _ _ _ _ _ (TArr _ _) _ = Nothing
 pushTo _ _ _ _ _ _ _ (TAll _ _) _ = Nothing
@@ -411,7 +414,11 @@ pushRTo ::
     Maybe (Stepped sig (ECastR (ECon d j ts ord xs kos es) rco))
 pushRTo d j ord xs kos es rco (TCon d' ts') Refl =
     bindDecMaybe (decEqNat d d') $ \Refl ->
-        Just (Stepped (ECon d j ts' ord xs (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es)) (SPushRCon Refl))
+        Just
+            ( Stepped
+                (ECon d j ts' ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+                (SPushRCon Refl)
+            )
 pushRTo _ _ _ _ _ _ _ (TVar _) _ = Nothing
 pushRTo _ _ _ _ _ _ _ (TArr _ _) _ = Nothing
 pushRTo _ _ _ _ _ _ _ (TAll _ _) _ = Nothing
@@ -517,23 +524,34 @@ nthSynth k (TPro _ _ _ fs1) (TPro _ _ _ fs2) dco =
         (\(Found u1 l1) (Found u2 l2) -> Just (CoSynth u1 u2 (CNthPro dco l1 l2)))
 nthSynth _ _ _ _ = Nothing
 
--- | A looked-up equation slot side, with its 'EqSlotAt' witness.
-data FoundEqSlot (slots :: List Slot) (k :: Nat) where
-    FoundEqSlot :: foreach (f :: Ty) -> EqSlotAt slots k f -> FoundEqSlot slots k
+-- | A looked-up slot type at position @k@, with its 'SlotAt' witness.
+data FoundSlot (slots :: List Slot) (k :: Nat) where
+    FoundSlot :: foreach (f :: Ty) (r :: Role) -> SlotAt slots k f r -> FoundSlot slots k
 
--- | Locate an equation slot side at slot-type position @k@.
-findEqSlot :: foreach (slots :: List Slot) (k :: Nat) -> Maybe (FoundEqSlot slots k)
-findEqSlot [] _ = Nothing
-findEqSlot (SEx _ : slots) k = findEqSlot slots k >>=? \(FoundEqSlot f e) -> Just (FoundEqSlot f (EqSlotSkipEx e))
-findEqSlot (SEq (MkEqn l _) : _) Zero = Just (FoundEqSlot l EqSlotL)
-findEqSlot (SEq (MkEqn _ r) : _) (Succ Zero) = Just (FoundEqSlot r EqSlotR)
-findEqSlot (SEq (MkEqn _ _) : slots) (Succ (Succ k)) = findEqSlot slots k >>=? \(FoundEqSlot f e) -> Just (FoundEqSlot f (EqSlotSkipEq e))
-findEqSlot (SField _ : _) Zero = Nothing
-findEqSlot (SField _ : slots) (Succ k) = findEqSlot slots k >>=? \(FoundEqSlot f e) -> Just (FoundEqSlot f (EqSlotSkipField e))
-findEqSlot (SRField _ : _) Zero = Nothing
-findEqSlot (SRField _ : slots) (Succ k) = findEqSlot slots k >>=? \(FoundEqSlot f e) -> Just (FoundEqSlot f (EqSlotSkipFieldR e))
+-- | Locate slot type @k@ in a constructor telescope.
+findSlot :: foreach (slots :: List Slot) (k :: Nat) -> Maybe (FoundSlot slots k)
+findSlot [] _ = Nothing
+findSlot (SEx KType : slots) k = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAExTThere sa))
+findSlot (SEx (KTy f) : _) Zero = Just (FoundSlot f RNom SAExKHere)
+findSlot (SEx (KTy _) : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAExKThere sa))
+findSlot (SEq (MkEqn l _) : _) Zero = Just (FoundSlot l RNom SAEqL)
+findSlot (SEq (MkEqn _ rt) : _) (Succ Zero) = Just (FoundSlot rt RNom SAEqR)
+findSlot (SEq (MkEqn _ _) : slots) (Succ (Succ k)) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAEqThere sa))
+findSlot (SField f : _) Zero = Just (FoundSlot f RRep SAFieldHere)
+findSlot (SField _ : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAFieldThere sa))
+findSlot (SRField f : _) Zero = Just (FoundSlot f RRep SAFieldRHere)
+findSlot (SRField _ : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAFieldRThere sa))
 
--- | The types of a field coercion: the field type at the two arguments.
+-- | Match a retained @Maybe Ty@ against @Just@, retaining the equality.
+data IsJust (m :: Maybe Ty) where
+    IsJust :: foreach (t :: Ty) -> m :~: Just t -> IsJust m
+
+-- | See 'IsJust'.
+isJust :: foreach (m :: Maybe Ty) -> Maybe (IsJust m)
+isJust Nothing = Nothing
+isJust (Just t) = Just (IsJust t Refl)
+
+-- | The types of a field coercion: the slot type at the two arguments.
 fieldSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
@@ -548,19 +566,24 @@ fieldSynth sig cr j k xs kos es co g (TCon d1 ts1) (TCon d2 ts2) dco =
                     lookupAt cs j >>=? \(Found con lc) ->
                         case con of
                             MkCon slots ->
-                                lookupAt (conSlots con) k >>=? \(Found f lf) ->
+                                findSlot slots k >>=? \(FoundSlot f _ sa) ->
                                     noTmDec f >>=? \nt ->
-                                        checkSlots sig cr g slots xs kos es ts1 >>=? \ok ->
-                                            Just
-                                                ( CoSynth
-                                                    (substParams (appendTys ts1 (envTys slots xs es)) f)
-                                                    (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
-                                                    (CField dco ld lc lf nt ok)
-                                                )
+                                        checkSlots sig cr g slots xs kos es (revTys ts1) >>=? \ok ->
+                                            isJust (instSlotAt slots k (revTys ts1) xs es) >>=? \(IsJust u1 eq1) ->
+                                                isJust
+                                                    ( instSlotAt
+                                                        slots
+                                                        k
+                                                        (revTys ts2)
+                                                        (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                                                        (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+                                                    )
+                                                    >>=? \(IsJust u2 eq2) ->
+                                                        Just (CoSynth u1 u2 (CField dco ld lc sa nt ok eq1 eq2))
                 MkNewDecl _ _ -> Nothing
 fieldSynth _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
--- | The types of a nominal equation-slot coercion extracted from a representational coercion.
+-- | The types of a nominal slot coercion extracted from a representational coercion.
 fieldRSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
@@ -575,15 +598,24 @@ fieldRSynth sig cr j k xs kos es rco g (TCon d1 ts1) (TCon d2 ts2) drco =
                     lookupAt cs j >>=? \(Found con lc) ->
                         case con of
                             MkCon slots ->
-                                findEqSlot slots k >>=? \(FoundEqSlot f eqs) ->
-                                    noTmDec f >>=? \nt ->
-                                        checkSlots sig cr g slots xs kos es ts1 >>=? \ok ->
-                                            Just
-                                                ( CoSynth
-                                                    (substParams (appendTys ts1 (envTys slots xs es)) f)
-                                                    (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
-                                                    (CFieldR drco ld lc eqs nt ok)
-                                                )
+                                findSlot slots k >>=? \(FoundSlot f r sa) ->
+                                    case r of
+                                        RNom ->
+                                            noTmDec f >>=? \nt ->
+                                                checkSlots sig cr g slots xs kos es (revTys ts1) >>=? \ok ->
+                                                    isJust (instSlotAt slots k (revTys ts1) xs es) >>=? \(IsJust u1 eq1) ->
+                                                        isJust
+                                                            ( instSlotAt
+                                                                slots
+                                                                k
+                                                                (revTys ts2)
+                                                                (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                                (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                            )
+                                                            >>=? \(IsJust u2 eq2) ->
+                                                                Just (CoSynth u1 u2 (CFieldR drco ld lc sa nt ok eq1 eq2))
+                                        RRep -> Nothing
+                                        RPhant -> Nothing
                 MkNewDecl _ _ -> Nothing
 fieldRSynth _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
@@ -712,7 +744,7 @@ synth sig cr g (ECon d i ts ord xs kos es) =
                 lookupAt cs i >>=? \(Found con lc) ->
                     case con of
                         MkCon slots ->
-                            bindMaybeDep2 (checkKArgs sig cr g ts ks) (checkSlots sig cr g slots xs kos es ts) $ \ka slotsOk ->
+                            bindMaybeDep2 (checkKArgs sig cr g ts ks []) (checkSlots sig cr g slots xs kos es (revTys ts)) $ \ka slotsOk ->
                                 eqTags ord (slotOrder slots) >>=? \Refl ->
                                     Just (Synth (TCon d ts) (TyCon l lc ka slotsOk))
             MkNewDecl _ _ -> Nothing
@@ -722,7 +754,7 @@ synth sig cr g (ECase e r alts) =
             lookupAt sig d >>=? \(Found decl l) ->
                 case decl of
                     MkDecl ks cs ->
-                        bindMaybeDep2 (checkKArgs sig cr g ts ks) (checkKind sig cr g r KType) $ \ka kr ->
+                        bindMaybeDep2 (checkKArgs sig cr g ts ks []) (checkKind sig cr g r KType) $ \ka kr ->
                             checkAlts sig cr g alts cs ts r >>=? \ok ->
                                 Just (Synth r (TyCase de l ka kr ok))
                     MkNewDecl _ _ -> Nothing
@@ -732,7 +764,7 @@ synth sig cr g (ECaseR i e co r alts) =
             lookupAt sig d >>=? \(Found decl l) ->
                 case decl of
                     MkDecl ks cs ->
-                        bindMaybeDep2 (checkKArgs sig cr g ts ks) (checkKind sig cr g i (KTy (TCon d ts))) $ \ka ki ->
+                        bindMaybeDep2 (checkKArgs sig cr g ts ks []) (checkKind sig cr g i (KTy (TCon d ts))) $ \ka ki ->
                             coSynth sig cr g co >>=? \(CoSynth u1 u2 dco) ->
                                 eqTy u1 i >>=? \Refl ->
                                     eqTy u2 (reflect e) >>=? \Refl ->
@@ -783,7 +815,7 @@ checkAlts _ _ _ [] [] _ _ = Just AltsNil
 checkAlts sig cr g (alt : alts) (con : cs) ts r = case con of
     MkCon slots ->
         bindMaybeDep2
-            (check sig cr g alt (galtTy slots ts r))
+            (check sig cr g alt (galtTy slots (revTys ts) r))
             (checkAlts sig cr g alts cs ts r)
             (\d ds -> Just (AltsCons d ds))
 checkAlts _ _ _ _ _ _ _ = Nothing
@@ -809,9 +841,9 @@ checkAltsR _ _ _ _ _ _ _ _ _ _ = Nothing
 wfSlots :: foreach (sig :: Sig) (ps :: List Entry) (slots :: List Slot) -> Maybe (WfSlots sig ps slots)
 wfSlots _ _ [] = Just WfSlotsNil
 wfSlots sig ps (SEx k : slots) =
-    bindMaybeDep2 (wfKind sig NoRoles [] k) (closedDecKind Zero k) $ \wk ck ->
-        wfSlots sig (snocEntry ps (EType k)) slots >>=? \ws ->
-            Just (WfSlotsEx wk ck ws)
+    bindMaybeDep2 (wfKind sig NoRoles ps k) (noTmKindDec k) $ \wk nk ->
+        wfSlots sig (EType k : ps) slots >>=? \ws ->
+            Just (WfSlotsEx wk nk ws)
 wfSlots sig ps (SEq (MkEqn l rt) : slots) =
     synthKind sig NoRoles ps l >>=? \(SynthKind k kl) ->
         bindMaybeDep2 (checkKind sig NoRoles ps rt k) (noTmDec l) $ \kr nl ->
@@ -822,16 +854,16 @@ wfSlots sig ps (SField f : slots) =
         wfSlots sig ps slots >>=? \ws ->
             Just (WfSlotsField k nf ws)
 wfSlots sig ps (SRField f : slots) =
-    bindMaybeDep2 (checkKind sig NoRoles [] f KType) (closedDecTy Zero f) $ \k cf ->
-        wfSlots sig (snocEntry ps (ERet f)) slots >>=? \ws ->
-            Just (WfSlotsFieldR k cf ws)
+    bindMaybeDep2 (checkKind sig NoRoles ps f KType) (noTmDec f) $ \k nf ->
+        wfSlots sig (ERet f : ps) slots >>=? \ws ->
+            Just (WfSlotsFieldR k nf ws)
 
--- | Check the closed kinds of the parameters of a declaration.
-wfKinds :: foreach (sig :: Sig) (ks :: List Kind) -> Maybe (WfKinds sig ks)
-wfKinds _ [] = Just WfKindsNil
-wfKinds sig (k : ks) =
-    bindMaybeDep2 (wfKind sig NoRoles [] k) (closedDecKind Zero k) $ \wk ck ->
-        wfKinds sig ks >>=? \wks -> Just (WfKindsCons wk ck wks)
+-- | Check the parameter telescope kinds of a declaration.
+wfKinds :: foreach (sig :: Sig) (ps :: List Entry) (ks :: List Kind) -> Maybe (WfKinds sig ps ks)
+wfKinds _ _ [] = Just WfKindsNil
+wfKinds sig ps (k : ks) =
+    bindMaybeDep2 (wfKind sig NoRoles ps k) (noTmKindDec k) $ \wk nk ->
+        wfKinds sig (EType k : ps) ks >>=? \wks -> Just (WfKindsCons wk nk wks)
 
 -- | Check the arguments of a construction at a telescope.
 checkSlots ::
@@ -843,7 +875,7 @@ checkSlots _ _ _ [] [] [] [] _ = Just SlotsNil
 checkSlots sig cr g (SEx k : slots) (x : xs) kos es env =
     bindMaybeDep2
         (checkKind sig cr g x (substParamsKind env k))
-        (checkSlots sig cr g slots xs kos es (snocTy env x))
+        (checkSlots sig cr g slots xs kos es (x : env))
         (\kx rest -> Just (SlotsEx kx rest))
 checkSlots sig cr g (SEq (MkEqn l rt) : slots) xs (k : kos) es env =
     coSynth sig cr g k >>=? \(CoSynth u1 u2 dk) ->
@@ -859,7 +891,7 @@ checkSlots sig cr g (SField f : slots) xs kos (e : es) env =
 checkSlots sig cr g (SRField f : slots) xs kos (e : es) env =
     bindMaybeDep2
         (check sig cr g e (substParams env f))
-        (checkSlots sig cr g slots xs kos es (snocTy env (reflect e)))
+        (checkSlots sig cr g slots xs kos es (reflect e : env))
         (\de rest -> Just (SlotsFieldR de rest))
 checkSlots _ _ _ _ _ _ _ _ = Nothing
 
@@ -901,10 +933,10 @@ wfDecls :: foreach (sig :: Sig) (ds :: List Decl) -> Maybe (WfDecls sig ds)
 wfDecls _ [] = Just WfDeclsNil
 wfDecls sig (decl : ds) = case decl of
     MkDecl ks cs ->
-        bindMaybeDep2 (wfKinds sig ks) (wfCons sig ks cs) $ \wks wc ->
+        bindMaybeDep2 (wfKinds sig [] ks) (wfCons sig ks cs) $ \wks wc ->
             wfDecls sig ds >>=? \wd -> Just (WfDeclsCons wks wc wd)
     MkNewDecl ks rep ->
-        bindMaybeDep2 (wfKinds sig ks) (checkKind sig NoRoles (paramCtx ks) rep KType) $ \wks krep ->
+        bindMaybeDep2 (wfKinds sig [] ks) (checkKind sig NoRoles (paramCtx ks) rep KType) $ \wks krep ->
             bindMaybeDep2 (noTmDec rep) (wfDecls sig ds) $ \nt wd ->
                 Just (WfDeclsNew (WfNew wks krep nt) wd)
 
@@ -945,8 +977,8 @@ rcoSynth sig cr g (RCoNew d ts) =
     lookupAt sig d >>=? \(Found decl ld) ->
         case decl of
             MkNewDecl ks rep ->
-                checkKArgs sig cr g ts ks >>=? \kargs ->
-                    Just (RCoSynth (TCon d ts) (substParams ts rep) (RCNew ld kargs))
+                checkKArgs sig cr g ts ks [] >>=? \kargs ->
+                    Just (RCoSynth (TCon d ts) (substParams (revTys ts) rep) (RCNew ld kargs))
             MkDecl _ _ -> Nothing
 rcoSynth sig cr g (RCoArr r1 r2) =
     bindMaybeDep2
@@ -1094,15 +1126,20 @@ rcoFieldSynth sig cr j k xs kos es rco g (TCon d1 ts1) (TCon d2 ts2) drco =
                     lookupAt cs j >>=? \(Found con lc) ->
                         case con of
                             MkCon slots ->
-                                lookupAt (conSlots con) k >>=? \(Found f lf) ->
+                                findSlot slots k >>=? \(FoundSlot f _ sa) ->
                                     noTmDec f >>=? \nt ->
-                                        checkSlots sig cr g slots xs kos es ts1 >>=? \ok ->
-                                            Just
-                                                ( RCoSynth
-                                                    (substParams (appendTys ts1 (envTys slots xs es)) f)
-                                                    (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
-                                                    (RCField drco ld lc lf nt ok)
-                                                )
+                                        checkSlots sig cr g slots xs kos es (revTys ts1) >>=? \ok ->
+                                            isJust (instSlotAt slots k (revTys ts1) xs es) >>=? \(IsJust u1 eq1) ->
+                                                isJust
+                                                    ( instSlotAt
+                                                        slots
+                                                        k
+                                                        (revTys ts2)
+                                                        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                    )
+                                                    >>=? \(IsJust u2 eq2) ->
+                                                        Just (RCoSynth u1 u2 (RCField drco ld lc sa nt ok eq1 eq2))
                 MkNewDecl _ _ -> Nothing
 rcoFieldSynth _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 

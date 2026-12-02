@@ -239,11 +239,34 @@ else
   echo "FAIL DepParamIdx.hs: expected 16 bindings at -O0 and 18 at -O1/-O2 in the subset"
   exit 1
 fi
+deptelekind=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTeleKind.hs" 0 1 2) || {
+  echo "$deptelekind"
+  exit 1
+}
+echo "$deptelekind"
+if grep -q "^OK   symPoly " <<<"$deptelekind" &&
+  grep -q "^OK   transPoly " <<<"$deptelekind" &&
+  grep -q "^OK   congPoly " <<<"$deptelekind" &&
+  grep -q "^OK   usePolyBoxedEq " <<<"$deptelekind" &&
+  grep -q "^OK   unIs " <<<"$deptelekind" &&
+  grep -q "^OK   useIsZ " <<<"$deptelekind" &&
+  grep -q "^OK   coerceOpenRet " <<<"$deptelekind" &&
+  grep -q "^OK   evalCoerceOpenRet " <<<"$deptelekind" &&
+  grep -q "^OK   unDepEx " <<<"$deptelekind" &&
+  grep -q "^OK   evalDepEx " <<<"$deptelekind" &&
+  grep -q "^OK   lookupVal " <<<"$deptelekind" &&
+  grep -q "^OK   evalLookup " <<<"$deptelekind" &&
+  grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$deptelekind"; then
+  echo "PASS DepTeleKind.hs"
+else
+  echo "FAIL DepTeleKind.hs: expected 18 bindings at -O0/-O1/-O2 in the subset"
+  exit 1
+fi
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
-if grep -q "^SKIP useDepParam" <<<"$depout" &&
-  grep -q "^SKIP useTmBox" <<<"$depout" &&
-  grep -q "^SKIP useOpenRet" <<<"$depout" &&
+if grep -q "^SKIP useTmBox" <<<"$depout" &&
+  grep -q "^SKIP useHK" <<<"$depout" &&
+  grep -q "^SKIP useFlag" <<<"$depout" &&
   grep -q "^2 checked, 0 failed, 3 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else

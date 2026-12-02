@@ -65,8 +65,8 @@ module DHCore.Dep.Syntax (
     substParamsKind (..),
     substParams (..),
     substParamsList (..),
-    snocTy (..),
-    appendTys (..),
+    revAppendTys (..),
+    revTys (..),
     altTy (..),
     applyArgs (..),
 ) where
@@ -309,6 +309,7 @@ the tags to the telescope of the constructor ('slotOrder' in
 -}
 data SlotTag
     = TagTy
+    | TagTyK
     | TagCo
     | TagTm
     | TagRet
@@ -726,6 +727,7 @@ allTagTmLen (TagTm : ord) (_ : es) = allTagTmLen ord es
 allTagTmLen [] (_ : _) = False
 allTagTmLen (TagTm : _) [] = False
 allTagTmLen (TagTy : _) _ = False
+allTagTmLen (TagTyK : _) _ = False
 allTagTmLen (TagCo : _) _ = False
 allTagTmLen (TagRet : _) _ = False
 
@@ -799,27 +801,26 @@ substParamsList :: List Ty -> List Ty -> List Ty
 substParamsList _ [] = []
 substParamsList ts (u : us) = substParams ts u : substParamsList ts us
 
--- | Add a type at the end of a list.
-snocTy :: List Ty -> Ty -> List Ty
-snocTy [] t = [t]
-snocTy (u : us) t = u : snocTy us t
+-- | Reverse @us@ onto @acc@.
+revAppendTys :: List Ty -> List Ty -> List Ty
+revAppendTys [] acc = acc
+revAppendTys (u : us) acc = revAppendTys us (u : acc)
 
--- | Append two lists of types.
-appendTys :: List Ty -> List Ty -> List Ty
-appendTys [] ts = ts
-appendTys (u : us) ts = u : appendTys us ts
+-- | Reverse a list of types (converting source parameter order to de Bruijn telescope order).
+revTys :: List Ty -> List Ty
+revTys ts = revAppendTys ts []
 
 {- | The type of an alternative of a retained match: a retained function of
-the uninstantiated fields @fs@ (instantiated at the shifted datatype
+the uninstantiated fields @fs@ (instantiated at the reversed shifted datatype
 parameter types @ts@), then a function of the coercion @i ~ C \@ts fields@,
-then the result @r@. @acc@ holds the index forms of the fields that the
-alternative has bound so far; at the top it is empty. See Note [Retained
+then the result @r@. @acc@ holds the reversed index forms of the fields that
+the alternative has bound so far; at the top it is empty. See Note [Retained
 matches] in "DHCore.Dep.Typing".
 -}
 altTy :: List Ty -> Ty -> Nat -> Nat -> List Ty -> Ty -> List Ty -> Ty
-altTy [] i d j ts r acc = TCoArr i (TPro d j ts acc) (shiftTy Zero r)
+altTy [] i d j ts r acc = TCoArr i (TPro d j ts (revTys acc)) (shiftTy Zero r)
 altTy (f : fs) i d j ts r acc =
-    TPi (substParams ts f) (altTy fs (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (snocTy (shiftTys Zero acc) (TVar Zero)))
+    TPi (substParams (revTys ts) f) (altTy fs (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (TVar Zero : shiftTys Zero acc))
 
 -- | Apply a function to a list of arguments, from left to right.
 applyArgs :: Expr -> List Expr -> Expr
