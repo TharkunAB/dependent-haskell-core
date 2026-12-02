@@ -55,20 +55,27 @@ contains 'CoStep' relates two different types. The nominal cast steps are:
   * 'SCastCong': the body steps;
   * 'SCastLam': the body is a lambda value. The nominal cast downgrades to
     a representational cast via 'RCoSub', which is a value ('CRVLam') and
-    reuses the four representational lambda-push rules on elimination;
+    reuses the representational lambda-push rules on elimination;
+  * 'SCastCon': the body is a constructor and the coercion target is a
+    'TCast'-headed spine ('IsCastSpine'). The nominal cast downgrades to
+    a representational cast via 'RCoSub' ('CRVCast');
   * 'SCastNomR': the body is a representational-cast value. The nominal
     cast collapses into the representational cast via 'RCoSub';
-  * 'SPush': the body is a constructor. The cast moves into the fields
-    and the equation coercions ('CoField'), as in the rule @S_KPush@ of
-    Pico (section 5.9). The target type arguments come from the coercion
-    ('coRight'). See Note [The push into a GADT constructor].
+  * 'SPush': the body is a constructor and the coercion target is a
+    datatype spine ('IsConSpine'). The cast moves into the fields,
+    dependent existentials, and equation coercions ('CoField'), as in the
+    rule @S_KPush@ of Pico (section 5.9). The target type arguments come
+    from the coercion ('coRight'). See Note [The push into a GADT
+    constructor].
 
-Representational casts ('ECastR') keep a value on lambdas ('CRVLam') and
-on constructors whose target type is a different type constructor (a
-newtype, 'CRVNew'). Nested representational casts compose ('SCastRTrans'),
-a cast of a constructor targeting the same datatype pushes into its slots
+Representational casts ('ECastR') keep a value on lambdas ('CRVLam'), on
+constructors whose target type is a different type constructor (a newtype,
+'CRVNew'), and on constructors whose target type is a 'TCast'-headed spine
+('CRVCast'). Nested representational casts compose ('SCastRTrans'), a cast
+of a constructor targeting the same datatype pushes into its slots
 ('SPushRCon'), and elimination of a cast lambda pushes the cast through
-the application ('SPushRApp', 'SPushRAppR', 'SPushRTApp', 'SPushRCoApp').
+the application ('SPushRApp', 'SPushRAppR', 'SPushRTApp', 'SPushRTAppK',
+'SPushRTAppArr', 'SPushRCoApp').
 
 A match on a cast scrutinee steps the scrutinee first, so the push rule
 also covers @S_KPush@ for matches. A retained match keeps the index of its
@@ -90,7 +97,10 @@ data CastRValue sig v rco where
     CRVLam :: LamValue v -> CastRValue sig v rco
     CRVNew ::
         Neq d d' ->
-        rcoRight sig rco :~: Just (TCon d' ts') ->
+        conEndOf (rcoRight sig rco) :~: IsConSpine d' ts' ->
+        CastRValue sig (ECon d j ts ord xs kos es) rco
+    CRVCast ::
+        conEndOf (rcoRight sig rco) :~: IsCastSpine ->
         CastRValue sig (ECon d j ts ord xs kos es) rco
 
 -- | Closed values.
@@ -135,6 +145,9 @@ pushXs (SEx KType : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] k xs0 k
 pushXs (SEx (KTy _) : slots) j co (x : xs) k xs0 kos0 es0 =
     TTm (ECast (unreflect x) (CoField j k xs0 kos0 es0 co)) : pushXs slots j co xs (Succ k) xs0 kos0 es0
 pushXs (SEx (KTy _) : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] (Succ k) xs0 kos0 es0
+pushXs (SEx (KFun _ _) : slots) j co (x : xs) k xs0 kos0 es0 =
+    TCast x (RCoSym (RCoSub (CoField j k xs0 kos0 es0 co))) : pushXs slots j co xs (Succ k) xs0 kos0 es0
+pushXs (SEx (KFun _ _) : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] (Succ k) xs0 kos0 es0
 pushXs (SEq _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ (Succ k)) xs0 kos0 es0
 pushXs (SField _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ k) xs0 kos0 es0
 pushXs (SRField _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ k) xs0 kos0 es0
@@ -146,6 +159,7 @@ pushKos :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> L
 pushKos [] _ _ _ _ _ _ _ _ = []
 pushKos (SEx KType : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
 pushKos (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
+pushKos (SEx (KFun _ _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
 pushKos (SEq _ : slots) j co xs k (c : kos) es kos0 es0 =
     CoTrans (CoSym (CoField j k xs kos0 es0 co)) (CoTrans c (CoField j (Succ k) xs kos0 es0 co)) : pushKos slots j co xs (Succ (Succ k)) kos es kos0 es0
 pushKos (SEq _ : slots) j co xs k [] es kos0 es0 = pushKos slots j co xs (Succ (Succ k)) [] es kos0 es0
@@ -161,6 +175,7 @@ pushEs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> Li
 pushEs [] _ _ _ _ _ _ _ _ = []
 pushEs (SEx KType : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
 pushEs (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs (Succ k) kos es kos0 es0
+pushEs (SEx (KFun _ _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) kos es kos0 es0
 pushEs (SEq _ : slots) j co xs k [] es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) [] es kos0 es0
 pushEs (SField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
@@ -176,6 +191,9 @@ pushXsR (SEx KType : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] k x
 pushXsR (SEx (KTy _) : slots) j rco (x : xs) k xs0 kos0 es0 =
     TTm (ECast (unreflect x) (CoFieldR j k xs0 kos0 es0 rco)) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SEx (KTy _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
+pushXsR (SEx (KFun _ _) : slots) j rco (x : xs) k xs0 kos0 es0 =
+    TCast x (RCoSym (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
+pushXsR (SEx (KFun _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
 pushXsR (SEq _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsR (SField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SRField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
@@ -185,6 +203,7 @@ pushKosR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr ->
 pushKosR [] _ _ _ _ _ _ _ _ = []
 pushKosR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
 pushKosR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
+pushKosR (SEx (KFun _ _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SEq _ : slots) j rco xs k (c : kos) es kos0 es0 =
     CoTrans (CoSym (CoFieldR j k xs kos0 es0 rco)) (CoTrans c (CoFieldR j (Succ k) xs kos0 es0 rco)) : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushKosR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
@@ -198,6 +217,7 @@ pushEsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> 
 pushEsR [] _ _ _ _ _ _ _ _ = []
 pushEsR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
 pushEsR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
+pushEsR (SEx (KFun _ _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushEsR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsR (SField _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
@@ -226,6 +246,8 @@ applyOrd (TagTy : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
 applyOrd (TagTy : _) f [] _ _ = f
 applyOrd (TagTyK : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
 applyOrd (TagTyK : _) f [] _ _ = f
+applyOrd (TagTyArr : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
+applyOrd (TagTyArr : _) f [] _ _ = f
 applyOrd (TagCo : ord) f xs (c : kos) es = applyOrd ord (ECoApp f c) xs kos es
 applyOrd (TagCo : _) f _ [] _ = f
 applyOrd (TagTm : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
@@ -245,9 +267,12 @@ data Step sig e e' where
     SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
     SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
     SCastLam :: LamValue v -> Step sig (ECast v co) (ECastR v (RCoSub co))
+    SCastCon ::
+        conEndOf (coRight sig co) :~: IsCastSpine ->
+        Step sig (ECast (ECon d j ts ord xs kos es) co) (ECastR (ECon d j ts ord xs kos es) (RCoSub co))
     SCastNomR :: CastRValue sig v rco -> Step sig (ECast (ECastR v rco) co) (ECastR v (RCoTrans rco (RCoSub co)))
     SPush ::
-        coRight sig co :~: Just (TCon d ts') ->
+        conEndOf (coRight sig co) :~: IsConSpine d ts' ->
         Step
             sig
             (ECast (ECon d j ts ord xs kos es) co)
@@ -263,7 +288,7 @@ data Step sig e e' where
     SCastRCong :: Step sig e e' -> Step sig (ECastR e rco) (ECastR e' rco)
     SCastRTrans :: CastRValue sig v r1 -> Step sig (ECastR (ECastR v r1) r2) (ECastR v (RCoTrans r1 r2))
     SPushRCon ::
-        rcoRight sig rco :~: Just (TCon d ts') ->
+        conEndOf (rcoRight sig rco) :~: IsConSpine d ts' ->
         Step
             sig
             (ECastR (ECon d j ts ord xs kos es) rco)
@@ -296,6 +321,11 @@ data Step sig e e' where
             sig
             (ETApp (ECastR (ETLam (KTy a) b) rco) t)
             (ECastR (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
+    SPushRTAppArr ::
+        Step
+            sig
+            (ETApp (ECastR (ETLam (KFun k1 k2) b) rco) t)
+            (ECastR (ETApp (ETLam (KFun k1 k2) b) (TCast t rco)) (RCoInstArr rco t))
     SPushRCoApp ::
         Step
             sig
@@ -325,6 +355,9 @@ valueNoStep (VCastR (CRVNew _ _)) (SCastRCong s) = case s of {}
 valueNoStep (VCastR (CRVNew neq eq1)) (SPushRCon eq2) = case eq1 of
     Refl -> case eq2 of
         Refl -> neqIrrefl neq
+valueNoStep (VCastR (CRVCast _)) (SCastRCong s) = case s of {}
+valueNoStep (VCastR (CRVCast eq1)) (SPushRCon eq2) = case eq1 of
+    Refl -> case eq2 of {}
 
 -- | A lambda value does not step.
 lamNoStep :: LamValue e -> Step sig e e' -> a
@@ -358,6 +391,9 @@ stepUnique (STAppL s) SPushRTApp = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique SPushRTAppK SPushRTAppK = Refl
 stepUnique SPushRTAppK (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) SPushRTAppK = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique SPushRTAppArr SPushRTAppArr = Refl
+stepUnique SPushRTAppArr (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (STAppL s) SPushRTAppArr = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) (STAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SCoBeta SCoBeta = Refl
@@ -372,15 +408,24 @@ stepUnique (SCastCong s) (SCastCong t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCastCong s) (SCastLam v) = lamNoStep v s
 stepUnique (SCastLam v) (SCastCong s) = lamNoStep v s
+stepUnique (SCastCong s) (SCastCon _) = valueNoStep VCon s
+stepUnique (SCastCon _) (SCastCong s) = valueNoStep VCon s
 stepUnique (SCastCong s) (SCastNomR crv) = valueNoStep (VCastR crv) s
 stepUnique (SCastNomR crv) (SCastCong s) = valueNoStep (VCastR crv) s
 stepUnique (SCastCong s) (SPush _) = valueNoStep VCon s
 stepUnique (SPush _) (SCastCong s) = valueNoStep VCon s
 stepUnique (SCastLam _) (SCastLam _) = Refl
+stepUnique (SCastLam v) (SCastCon _) = case v of {}
+stepUnique (SCastCon _) (SCastLam v) = case v of {}
 stepUnique (SCastLam v) (SCastNomR _) = case v of {}
 stepUnique (SCastNomR _) (SCastLam v) = case v of {}
 stepUnique (SCastLam v) (SPush _) = case v of {}
 stepUnique (SPush _) (SCastLam v) = case v of {}
+stepUnique (SCastCon _) (SCastCon _) = Refl
+stepUnique (SCastCon eq1) (SPush eq2) = case eq1 of
+    Refl -> case eq2 of {}
+stepUnique (SPush eq1) (SCastCon eq2) = case eq1 of
+    Refl -> case eq2 of {}
 stepUnique (SCastNomR _) (SCastNomR _) = Refl
 stepUnique (SPush Refl) (SPush Refl) = Refl
 stepUnique (SCastRCong s) (SCastRCong t) = case stepUnique s t of

@@ -924,10 +924,15 @@ two incremental slices:
     checks, omitted retained-match `EAbsurd`, and `Core.Pack`/`Core.Unpack`
     handling; add `importer/examples/DepTeleKind.hs` and expand
     `scripts/import-selfhost.sh`.
-* **Slice 7 (next): Higher-kinded type constructors (`KArr Kind Kind`) and type application (`TApp Ty Ty`).**
-  * Unlock higher-kinded type constructors and polymorphic combinators
-    (`Data.Type.Equality.Dependent`, `Data.Relation.Rewriting.Dependent`,
-    `Data.List.Dependent.All`, `Sub`).
+* **Slice 7 (done): Higher-kinded type constructors (`KFun Kind Kind`) and curried type application (`TCon Nat` + `TApp Ty Ty`).**
+  * Extend `Kind` with dependent kind arrows `KFun Kind Kind` (restricted via `TypeRetKind` on `WfKFun` and `KApp` to `KType` or `KFun`, never `KTy`).
+  * Replace saturated `TCon Nat (List Ty)` with curried 0-ary `TCon Nat` plus `TApp Ty Ty` (`tConApp`/`tConSpine`), keeping `substTy` and `eraseSubstTy` structural.
+  * Add homogeneous `CoApp`/`CoAppL`/`CoAppR`/`RCoApp`, prefix-arity `RCoCon` with `sameLenKinds` on `CFieldR`/`RCField`, and GHC-exact roles (`RTCon`, `RTApp`, prefix `RTDApp`).
+  * Add `TCast Ty RCo`, `RCoInstArr RCo Ty`, `SPushRTAppArr`, `TagTyArr`, and cast-headed datatype spines (`IsCastSpine`, `CRVCast`, `SCastCon`) with zero-step erasure (`SimZero`/`OptZero`), avoiding a separate kind-coercion sort.
+  * Update `DHCore.Dep.Untyped` and `DHCore.Dep.Par` to curried `UNode Zero d []` + `UTyApp` with unconditional 1-step Takahashi confluence (`PRApp`, prefix `PRCon`, exact-arity `PRNew`).
+  * Update `DHCore.DepImport` and `DepMain` for `KFun`, partial `TyConApp`/`TyConAppCo`, `AppTy` (both higher-kinded `TApp` and erased term-level `callTy`), `AppCo`, `LRCo`, and `DepHigherKind.hs`; expand `scripts/import-selfhost.sh` across `Data.Relation.Rewriting.Dependent`, `Data.List.Dependent.All`, `Data.Function.Dependent`, `Data.List.Env.Dependent`, `Data.Relation.WellFounded.Dependent`, `Data.Tree.Dependent`, and `Data.Category.*`.
+* **Future strict extensions (next):**
+  * Type-class dictionaries (`Class` declarations and dictionary projections), non-reflexive `DepFunCo` domain coercions, `TTm` in constructor slots/equations, unsaturated promoted constructors in types, unboxed literals, `ExistsTy`, matchability flags, and `Co_Case`.
 
 ## Compiler limitations that shape the design
 

@@ -10,7 +10,15 @@ Note [Expressions in types] and Note [Coherent replacements].
 -}
 module DHCore.Dep.Syntax (
     Kind (..),
+    kArr (..),
     Ty (..),
+    unitBody (..),
+    applyTyArgs (..),
+    tConApp (..),
+    ConSpine (..),
+    tConSpineAcc (..),
+    tConSpine (..),
+    appendTys (..),
     Co (..),
     RCo (..),
     RArg (..),
@@ -163,13 +171,18 @@ For a type in canonical form ('reflect' gives each 'TTm' back),
 for 'TTm' needs @reflect e = TTm e@.
 -}
 
-{- | Kinds: the kind of types ('KType'), and the kind of terms of any
-well-kinded type ('KTy', as in Pico).
+{- | Kinds: the kind of types ('KType'), the kind of terms of any well-kinded
+type ('KTy'), and dependent kind arrows ('KFun', whose codomain binds index 0).
 -}
 data Kind
     = KType
     | KTy Ty
+    | KFun Kind Kind
     deriving (Eq, Show)
+
+-- | Non-dependent kind arrow @k1 -> k2@.
+kArr :: Kind -> Kind -> Kind
+kArr k1 k2 = KFun k1 (shiftKind Zero k2)
 
 -- | Types and index terms.
 data Ty
@@ -187,8 +200,15 @@ data Ty
       TPi Ty Ty
     | -- | A function of a coercion for @t1 ~ t2@. The body binds index 0.
       TCoArr Ty Ty Ty
-    | -- | A datatype applied to its arguments (types and index terms).
-      TCon Nat (List Ty)
+    | -- | A 0-ary type constructor (applied to arguments via 'TApp').
+      TCon Nat
+    | -- | Curried type application.
+      TApp Ty Ty
+    | {- | Kind cast of a higher-kinded type of kind 'KFun', driven by a
+      representational coercion between two 'TAll' types whose binder kinds
+      are 'KFun'.
+      -}
+      TCast Ty RCo
     | {- | A promoted vanilla constructor: the datatype, the constructor,
       the datatype parameter types, and the index terms of the fields.
       -}
@@ -199,6 +219,52 @@ data Ty
       TTm Expr
     deriving (Eq, Show)
 
+{- | Closed canonical dummy type @forall (a :: Type). a -> a@, invariant under
+shifting, substitution, and parameter instantiation, and disjoint from 'TCon'.
+Used both as the dummy body of 'SEx' ('KAll') slot types and as the closed junk
+type for coercion/lower replacements and out-of-range 'nthTy'.
+-}
+unitBody :: Ty
+unitBody = TAll KType (TArr (TVar Zero) (TVar Zero))
+
+-- | Apply a type to a list of argument types, from left to right.
+applyTyArgs :: Ty -> List Ty -> Ty
+applyTyArgs f [] = f
+applyTyArgs f (t : ts) = applyTyArgs (TApp f t) ts
+
+-- | A type constructor applied to a list of argument types.
+tConApp :: Nat -> List Ty -> Ty
+tConApp d ts = applyTyArgs (TCon d) ts
+
+-- | Result of decomposing a curried type-constructor spine.
+data ConSpine
+    = NoConSpine
+    | IsConSpine Nat (List Ty)
+    | IsCastSpine
+    deriving (Eq, Show)
+
+-- | Accumulate arguments of a curried type-constructor spine.
+tConSpineAcc :: Ty -> List Ty -> ConSpine
+tConSpineAcc (TCon d) acc = IsConSpine d acc
+tConSpineAcc (TApp f a) acc = tConSpineAcc f (a : acc)
+tConSpineAcc (TVar _) _ = NoConSpine
+tConSpineAcc (TArr _ _) _ = NoConSpine
+tConSpineAcc (TAll _ _) _ = NoConSpine
+tConSpineAcc (TPi _ _) _ = NoConSpine
+tConSpineAcc (TCoArr _ _ _) _ = NoConSpine
+tConSpineAcc (TCast _ _) _ = IsCastSpine
+tConSpineAcc (TPro _ _ _ _) _ = NoConSpine
+tConSpineAcc (TTm _) _ = NoConSpine
+
+-- | Decompose @tConApp d ts@ into its type constructor and argument list.
+tConSpine :: Ty -> ConSpine
+tConSpine t = tConSpineAcc t []
+
+-- | Append two type lists.
+appendTys :: List Ty -> List Ty -> List Ty
+appendTys [] ys = ys
+appendTys (x : xs) ys = x : appendTys xs ys
+
 -- | Nominal coercions.
 data Co
     = CoVar Nat
@@ -207,6 +273,12 @@ data Co
     | CoTrans Co Co
     | -- | Congruence through a datatype.
       CoCon Nat (List Co)
+    | -- | Homogeneous curried type-application congruence.
+      CoApp Co Co
+    | -- | Left decomposition of a type-application coercion.
+      CoAppL Co
+    | -- | Right decomposition of a type-application coercion.
+      CoAppR Co
     | -- | Congruence through a promoted constructor (fixed parameter types).
       CoPro Nat Nat (List Ty) (List Co)
     | {- | A reduction step of an expression in a type: @TTm e ~ reflect e'@
@@ -270,8 +342,10 @@ data RCo
       RCoAll Kind RCo
     | -- | Congruence under a dependent function binder (fixed domain).
       RCoPi Ty RCo
-    | -- | Congruence of a type constructor at its parameter roles.
+    | -- | Congruence of a type constructor at its parameter roles (full or partial prefix).
       RCoCon Nat (List RArg)
+    | -- | Homogeneous curried representational type-application congruence (nominal argument).
+      RCoApp RCo Co
     | -- | Domain decomposition of an arrow coercion.
       RCoDom RCo
     | -- | Codomain decomposition of an arrow coercion.
@@ -280,6 +354,8 @@ data RCo
       RCoInst RCo Ty
     | -- | Instantiation of a universal coercion at a 'KTy' term (casts the left argument via 'CoAllDom').
       RCoInstK RCo Ty
+    | -- | Instantiation of a universal coercion at a 'KAll' type constructor (casts the left argument via 'TCast').
+      RCoInstArr RCo Ty
     | -- | Domain decomposition of a dependent function coercion.
       RCoPiDom RCo
     | -- | Instantiation of a dependent function coercion at an expression.
@@ -310,6 +386,7 @@ the tags to the telescope of the constructor ('slotOrder' in
 data SlotTag
     = TagTy
     | TagTyK
+    | TagTyArr
     | TagCo
     | TagTm
     | TagRet
@@ -403,7 +480,7 @@ type, its 'reflect' at type positions, and a dummy coercion. See Note [Type
 variables in expressions].
 -}
 typeRepl :: Ty -> Repl
-typeRepl t = Repl (reflect (unreflect t)) (CoRefl (TCon Zero [])) (unreflect t)
+typeRepl t = Repl (reflect (unreflect t)) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect t)
 
 {- | Coherent replacements: the 'reflect' of an expression at type
 positions. 'termRepl', 'typeRepl' and 'coerRepl' have this form, by
@@ -414,21 +491,27 @@ cohRepl k e = Repl (reflect e) k e
 
 -- | The replacements for a term variable: its 'reflect' and the expression.
 termRepl :: Expr -> Repl
-termRepl e = Repl (reflect e) (CoRefl (TCon Zero [])) e
+termRepl e = Repl (reflect e) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e
 
 -- | The replacements for a coercion variable.
 coerRepl :: Co -> Repl
-coerRepl k = Repl (TCon Zero []) k (ETy (TCon Zero []))
+coerRepl k =
+    Repl
+        (TAll KType (TArr (TVar Zero) (TVar Zero)))
+        k
+        (ETy (TAll KType (TArr (TVar Zero) (TVar Zero))))
 
 -- | Make a gap for a new variable at position @c@ in a kind.
 shiftKind :: Nat -> Kind -> Kind
 shiftKind _ KType = KType
 shiftKind c (KTy a) = KTy (shiftTy c a)
+shiftKind c (KFun k1 k2) = KFun (shiftKind c k1) (shiftKind (Succ c) k2)
 
 -- | Substitute at position @c@ in a kind.
 substKind :: Nat -> Repl -> Kind -> Kind
 substKind _ _ KType = KType
 substKind c s (KTy a) = KTy (substTy c s a)
+substKind c s (KFun k1 k2) = KFun (substKind c s k1) (substKind (Succ c) (shiftRepl Zero s) k2)
 
 -- | Make a gap for a new variable at position @c@ in a type.
 shiftTy :: Nat -> Ty -> Ty
@@ -437,7 +520,9 @@ shiftTy c (TArr a b) = TArr (shiftTy c a) (shiftTy c b)
 shiftTy c (TAll k b) = TAll (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TPi a b) = TPi (shiftTy c a) (shiftTy (Succ c) b)
 shiftTy c (TCoArr t1 t2 b) = TCoArr (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
-shiftTy c (TCon d ts) = TCon d (shiftTys c ts)
+shiftTy _ (TCon d) = TCon d
+shiftTy c (TApp f a) = TApp (shiftTy c f) (shiftTy c a)
+shiftTy c (TCast t rco) = TCast (shiftTy c t) (shiftRCo c rco)
 shiftTy c (TPro d i ts fs) = TPro d i (shiftTys c ts) (shiftTys c fs)
 shiftTy c (TTm e) = TTm (shiftE c e)
 
@@ -466,7 +551,9 @@ substTy c s (TCoArr t1 t2 b) =
         (substTy c s t1)
         (substTy c s t2)
         (substTy (Succ c) (shiftRepl Zero s) b)
-substTy c s (TCon d ts) = TCon d (substTys c s ts)
+substTy _ _ (TCon d) = TCon d
+substTy c s (TApp f a) = TApp (substTy c s f) (substTy c s a)
+substTy c s (TCast t rco) = TCast (substTy c s t) (substRCo c s rco)
 substTy c s (TPro d i ts fs) = TPro d i (substTys c s ts) (substTys c s fs)
 substTy c s (TTm e) = TTm (substE c s e)
 
@@ -479,24 +566,40 @@ substTys c s (t : ts) = substTy c s t : substTys c s ts
 with the type @s@ for index 0, with the replacements of 'typeRepl'.
 -}
 instTy :: Ty -> Ty -> Ty
-instTy b t = substTy Zero (Repl (reflect (unreflect t)) (CoRefl (TCon Zero [])) (unreflect t)) b
+instTy b t = substTy Zero (Repl (reflect (unreflect t)) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect t)) b
 
 {- | Remove the bound variable of a body that does not mention it. The
 replacements are junk; see the rules 'DHCore.Dep.Typing.TyLam' and
 'DHCore.Dep.Typing.TyLet', which check that the variable is fresh.
 -}
 lowerTy :: Ty -> Ty
-lowerTy b = substTy Zero (Repl (TCon Zero []) (CoRefl (TCon Zero [])) (ETy (TCon Zero []))) b
+lowerTy b =
+    substTy
+        Zero
+        ( Repl
+            (TAll KType (TArr (TVar Zero) (TVar Zero)))
+            (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero))))
+            (ETy (TAll KType (TArr (TVar Zero) (TVar Zero))))
+        )
+        b
 
 -- | Instantiate the bound coercion variable of a body with a coercion.
 instCo :: Ty -> Co -> Ty
-instCo b k = substTy Zero (Repl (TCon Zero []) k (ETy (TCon Zero []))) b
+instCo b k =
+    substTy
+        Zero
+        ( Repl
+            (TAll KType (TArr (TVar Zero) (TVar Zero)))
+            k
+            (ETy (TAll KType (TArr (TVar Zero) (TVar Zero))))
+        )
+        b
 
 {- | Instantiate the bound term variable of a body with an expression: its
 'reflect' at type positions, and the expression in expressions.
 -}
 instTm :: Ty -> Expr -> Ty
-instTm b e = substTy Zero (Repl (reflect e) (CoRefl (TCon Zero [])) e) b
+instTm b e = substTy Zero (Repl (reflect e) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e) b
 
 -- | Make a gap for a new variable at position @c@ in a coercion.
 shiftCo :: Nat -> Co -> Co
@@ -505,6 +608,9 @@ shiftCo c (CoRefl t) = CoRefl (shiftTy c t)
 shiftCo c (CoSym k) = CoSym (shiftCo c k)
 shiftCo c (CoTrans k1 k2) = CoTrans (shiftCo c k1) (shiftCo c k2)
 shiftCo c (CoCon d ks) = CoCon d (shiftCos c ks)
+shiftCo c (CoApp c1 c2) = CoApp (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoAppL co) = CoAppL (shiftCo c co)
+shiftCo c (CoAppR co) = CoAppR (shiftCo c co)
 shiftCo c (CoPro d i ts ks) = CoPro d i (shiftTys c ts) (shiftCos c ks)
 shiftCo c (CoStep e e') = CoStep (shiftE c e) (shiftE c e')
 shiftCo c (CoNth k co) = CoNth k (shiftCo c co)
@@ -538,6 +644,9 @@ substCo c s (CoRefl t) = CoRefl (substTy c s t)
 substCo c s (CoSym k) = CoSym (substCo c s k)
 substCo c s (CoTrans k1 k2) = CoTrans (substCo c s k1) (substCo c s k2)
 substCo c s (CoCon d ks) = CoCon d (substCos c s ks)
+substCo c s (CoApp c1 c2) = CoApp (substCo c s c1) (substCo c s c2)
+substCo c s (CoAppL co) = CoAppL (substCo c s co)
+substCo c s (CoAppR co) = CoAppR (substCo c s co)
 substCo c s (CoPro d i ts ks) = CoPro d i (substTys c s ts) (substCos c s ks)
 substCo c s (CoStep e e') = CoStep (substE c s e) (substE c s e')
 substCo c s (CoNth k co) = CoNth k (substCo c s co)
@@ -570,10 +679,12 @@ shiftRCo c (RCoArr r1 r2) = RCoArr (shiftRCo c r1) (shiftRCo c r2)
 shiftRCo c (RCoAll k r) = RCoAll (shiftKind c k) (shiftRCo (Succ c) r)
 shiftRCo c (RCoPi a r) = RCoPi (shiftTy c a) (shiftRCo (Succ c) r)
 shiftRCo c (RCoCon d rargs) = RCoCon d (shiftRArgs c rargs)
+shiftRCo c (RCoApp r co) = RCoApp (shiftRCo c r) (shiftCo c co)
 shiftRCo c (RCoDom r) = RCoDom (shiftRCo c r)
 shiftRCo c (RCoCod r) = RCoCod (shiftRCo c r)
 shiftRCo c (RCoInst r t) = RCoInst (shiftRCo c r) (shiftTy c t)
 shiftRCo c (RCoInstK r t) = RCoInstK (shiftRCo c r) (shiftTy c t)
+shiftRCo c (RCoInstArr r t) = RCoInstArr (shiftRCo c r) (shiftTy c t)
 shiftRCo c (RCoPiDom r) = RCoPiDom (shiftRCo c r)
 shiftRCo c (RCoInstR r e) = RCoInstR (shiftRCo c r) (shiftE c e)
 shiftRCo c (RCoCoInst r co) = RCoCoInst (shiftRCo c r) (shiftCo c co)
@@ -601,10 +712,12 @@ substRCo c s (RCoArr r1 r2) = RCoArr (substRCo c s r1) (substRCo c s r2)
 substRCo c s (RCoAll k r) = RCoAll (substKind c s k) (substRCo (Succ c) (shiftRepl Zero s) r)
 substRCo c s (RCoPi a r) = RCoPi (substTy c s a) (substRCo (Succ c) (shiftRepl Zero s) r)
 substRCo c s (RCoCon d rargs) = RCoCon d (substRArgs c s rargs)
+substRCo c s (RCoApp r co) = RCoApp (substRCo c s r) (substCo c s co)
 substRCo c s (RCoDom r) = RCoDom (substRCo c s r)
 substRCo c s (RCoCod r) = RCoCod (substRCo c s r)
 substRCo c s (RCoInst r t) = RCoInst (substRCo c s r) (substTy c s t)
 substRCo c s (RCoInstK r t) = RCoInstK (substRCo c s r) (substTy c s t)
+substRCo c s (RCoInstArr r t) = RCoInstArr (substRCo c s r) (substTy c s t)
 substRCo c s (RCoPiDom r) = RCoPiDom (substRCo c s r)
 substRCo c s (RCoInstR r e) = RCoInstR (substRCo c s r) (substE c s e)
 substRCo c s (RCoCoInst r co) = RCoCoInst (substRCo c s r) (substCo c s co)
@@ -728,6 +841,7 @@ allTagTmLen [] (_ : _) = False
 allTagTmLen (TagTm : _) [] = False
 allTagTmLen (TagTy : _) _ = False
 allTagTmLen (TagTyK : _) _ = False
+allTagTmLen (TagTyArr : _) _ = False
 allTagTmLen (TagCo : _) _ = False
 allTagTmLen (TagRet : _) _ = False
 
@@ -760,7 +874,9 @@ unreflect (TArr a b) = ETy (TArr a b)
 unreflect (TAll k b) = ETy (TAll k b)
 unreflect (TPi a b) = ETy (TPi a b)
 unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
-unreflect (TCon d ts) = ETy (TCon d ts)
+unreflect (TCon d) = ETy (TCon d)
+unreflect (TApp f a) = ETy (TApp f a)
+unreflect (TCast t rco) = ETy (TCast t rco)
 
 -- | 'unreflect' on each type of a list.
 unreflects :: List Ty -> List Expr
@@ -768,11 +884,10 @@ unreflects [] = []
 unreflects (t : ts) = unreflect t : unreflects ts
 
 {- | The type at position @x@ of a list. A position out of range gives
-@TCon Zero []@; the typing rules use 'nthTy' only on lists of the right
-length.
+'unitBody'; the typing rules use 'nthTy' only on lists of the right length.
 -}
 nthTy :: List Ty -> Nat -> Ty
-nthTy [] _ = TCon Zero []
+nthTy [] _ = TAll KType (TArr (TVar Zero) (TVar Zero))
 nthTy (t : _) Zero = t
 nthTy (_ : ts) (Succ x) = nthTy ts x
 
@@ -780,6 +895,7 @@ nthTy (_ : ts) (Succ x) = nthTy ts x
 substParamsKind :: List Ty -> Kind -> Kind
 substParamsKind _ KType = KType
 substParamsKind ts (KTy a) = KTy (substParams ts a)
+substParamsKind ts (KFun k1 k2) = KFun (substParamsKind ts k1) (substParamsKind (TVar Zero : shiftTys Zero ts) k2)
 
 {- | Substitute the arguments of a datatype for its parameters in the type
 of a constructor field. Parameter @j@ is @TVar j@ in the field types. Under
@@ -792,9 +908,11 @@ substParams ts (TAll k b) = TAll (substParamsKind ts k) (substParams (TVar Zero 
 substParams ts (TPi a b) = TPi (substParams ts a) (substParams (TVar Zero : shiftTys Zero ts) b)
 substParams ts (TCoArr t1 t2 b) =
     TCoArr (substParams ts t1) (substParams ts t2) (substParams (TVar Zero : shiftTys Zero ts) b)
-substParams ts (TCon d us) = TCon d (substParamsList ts us)
+substParams _ (TCon d) = TCon d
+substParams ts (TApp f a) = TApp (substParams ts f) (substParams ts a)
+substParams _ (TCast _ _) = TAll KType (TArr (TVar Zero) (TVar Zero))
 substParams ts (TPro d i us fs) = TPro d i (substParamsList ts us) (substParamsList ts fs)
-substParams _ (TTm _) = TCon Zero []
+substParams _ (TTm _) = TAll KType (TArr (TVar Zero) (TVar Zero))
 
 -- | 'substParams' on each type of a list.
 substParamsList :: List Ty -> List Ty -> List Ty

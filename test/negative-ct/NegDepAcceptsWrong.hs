@@ -14,13 +14,13 @@ import Data.Type.Equality ((:~:) (Refl))
 
 wrong ::
     Dep.accepts
-        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField (D.TCon Zero [])]]
-        , DT.MkNewDecl [] (D.TCon Zero [])
+        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField (D.TCon Zero)]]
+        , DT.MkNewDecl [] (D.TCon Zero)
         ]
         ( D.ECase
             (D.ECastR (D.ECon Zero Zero [] [] [] [] []) (D.RCoSym (D.RCoNew (Succ Zero) [])))
-            (D.TCon Zero [])
-            [D.ELam (D.TCon Zero []) (D.EVar Zero)]
+            (D.TCon Zero)
+            [D.ELam (D.TCon Zero) (D.EVar Zero)]
         )
         :~: True
 wrong = Refl

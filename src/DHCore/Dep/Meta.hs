@@ -17,6 +17,9 @@ module DHCore.Dep.Meta (
     applyAlt (..),
     substGAltTy (..),
     applyGAlt (..),
+    lookupUnique (..),
+    kArgsToKind (..),
+    kindToKArgs (..),
 ) where
 
 import DHCore.Arith (LE (..))
@@ -66,9 +69,9 @@ reflectKindConFlag ::
     KArgs sig g ts ks [] ->
     Lookup cs i (MkCon slots) ->
     SlotsOk sig g slots [] [] es (revTys ts) ->
-    HasType sig g (ECon d i ts (slotOrder slots) [] [] es) (TCon d ts) ->
+    HasType sig g (ECon d i ts (slotOrder slots) [] [] es) (tConApp d ts) ->
     allTagTmLen (slotOrder slots) es :~: b ->
-    HasKind sig g (reflectConFlag b d i ts (slotOrder slots) es) (KTy (TCon d ts))
+    HasKind sig g (reflectConFlag b d i ts (slotOrder slots) es) (KTy (tConApp d ts))
 reflectKindConFlag sig g True _ _ ts es ld kts lc slotsOk _ eq = case lookupVal sig ld of
     Is (MkDecl _ cs') -> case lookupVal cs' lc of
         Is (MkCon slots) -> case allTagTmSlots sig g slots es (revTys ts) slotsOk eq of
@@ -135,7 +138,9 @@ kindedCanon (TArr _ _) _ = Refl
 kindedCanon (TAll _ _) _ = Refl
 kindedCanon (TPi _ _) _ = Refl
 kindedCanon (TCoArr _ _ _) _ = Refl
-kindedCanon (TCon _ _) _ = Refl
+kindedCanon (TCon _) _ = Refl
+kindedCanon (TApp _ _) _ = Refl
+kindedCanon (TCast _ _) _ = Refl
 
 -- | The tags of an all-fields telescope at the index terms of a promoted constructor.
 fieldsOfTagsT ::
@@ -168,6 +173,7 @@ unreflectTyping g (TVar _) (KVarO l) = TyVar (lookupRel g l)
 unreflectTyping g (TPro _ _ ts fs) (KPro ld kts lc fo kfs) = case fieldsOfTagsT @(revTys ts) fo kfs of
     Refl -> TyCon ld lc (relWkKArgs g kts) (unreflectsTyping @(revTys ts) g fs fo kfs)
 unreflectTyping _ (TTm _) (KTm de _) = de
+unreflectTyping _ (TApp _ _) (KApp _ _ trk) = case trk of {}
 
 -- | 'unreflectTyping' on the index terms of a promoted constructor.
 unreflectsTyping ::
@@ -214,6 +220,7 @@ allTagTmTags [] (_ : _) eq = case eq of {}
 allTagTmTags (TagTm : _) [] eq = case eq of {}
 allTagTmTags (TagTy : _) _ eq = case eq of {}
 allTagTmTags (TagTyK : _) _ eq = case eq of {}
+allTagTmTags (TagTyArr : _) _ eq = case eq of {}
 allTagTmTags (TagCo : _) _ eq = case eq of {}
 allTagTmTags (TagRet : _) _ eq = case eq of {}
 
@@ -386,3 +393,110 @@ applyGAlt alt (SRField _ : slots) xs kos (e : es) env r dalt (SlotsFieldR de res
         Refl -> case substShiftTys Zero (termRepl e) env of
             Refl -> case substShiftTy Zero (termRepl e) r of
                 Refl -> applyGAlt (EApp alt e) slots xs kos es (reflect e : env) r (TyAppR dalt de) rest
+
+-- | Uniqueness of 'Lookup' at one index.
+lookupUnique :: Lookup xs i a -> Lookup xs i b -> a :~: b
+lookupUnique LHere LHere = Refl
+lookupUnique (LThere l1) (LThere l2) = lookupUnique l1 l2
+
+-- | Build a curried kinding derivation for @applyTyArgs f ts@ from 'KArgs'.
+kArgsToKindAcc ::
+    forall sig g.
+    foreach (f :: Ty) (ts :: List Ty) (ks :: List Kind) (env :: List Ty) ->
+    HasKind sig g f (substParamsKind env (declKind ks)) ->
+    KArgs sig g ts ks env ->
+    HasKind sig g (applyTyArgs f ts) KType
+kArgsToKindAcc _ [] [] _ hf KArgsNil = hf
+kArgsToKindAcc f (t : ts) (_ : ks) env hf (KArgsCons ht ka) =
+    case kindedCanon t ht of
+        Refl -> case substParamsKindU Zero (typeRepl t) (TVar Zero : shiftTys Zero env) (declKind ks) of
+            Refl -> case substShiftTys Zero (typeRepl t) env of
+                Refl -> kArgsToKindAcc (TApp f t) ts ks (t : env) (KApp hf ht (substParamsKindTRK @(TVar Zero : shiftTys Zero env) (declKindTRK ks))) ka
+kArgsToKindAcc _ [] (_ : _) _ _ ka = case ka of {}
+kArgsToKindAcc _ (_ : _) [] _ _ ka = case ka of {}
+
+-- | Build a curried kinding derivation @HasKind sig g (tConApp d ts) KType@ from 'KArgs'.
+kArgsToKind ::
+    forall sig g decl.
+    foreach (d :: Nat) (ts :: List Ty) (ks :: List Kind) ->
+    declParams decl :~: ks ->
+    Lookup sig d decl ->
+    KArgs sig g ts ks [] ->
+    HasKind sig g (tConApp d ts) KType
+kArgsToKind d ts ks Refl ld ka = kArgsToKindAcc (TCon d) ts ks [] (KCon ld) ka
+
+-- | A prefix of 'KArgs' accumulated from left to right.
+type KArgsRev :: Sig -> List Entry -> List Ty -> List Kind -> List Ty -> List Kind -> Type
+data KArgsRev sig g revTs ksRest env ksAll where
+    KARStart :: KArgsRev sig g [] ks [] ks
+    KARSnoc ::
+        KArgsRev sig g revTs (k : ksRest) env ksAll ->
+        HasKind sig g t (substParamsKind env k) ->
+        KArgsRev sig g (t : revTs) ksRest (t : env) ksAll
+
+-- | Reverse a 'KArgsRev' prefix onto a 'KArgs' suffix.
+kArgsRevToKArgs ::
+    KArgsRev sig g revTs ksRest env ksAll ->
+    KArgs sig g suf ksRest env ->
+    KArgs sig g (revAppendTys revTs suf) ksAll []
+kArgsRevToKArgs KARStart ka = ka
+kArgsRevToKArgs (KARSnoc kar ht) ka = kArgsRevToKArgs kar (KArgsCons ht ka)
+
+-- | Result of walking a constructor-headed kinding spine.
+type SpineKindRes :: Sig -> List Entry -> List Ty -> List Ty -> List Kind -> Kind -> Type
+data SpineKindRes sig g acc allTs ksAll kOut where
+    SpineKindRes ::
+        Is2 revTs env ->
+        Is ksRest ->
+        KArgsRev sig g revTs ksRest env ksAll ->
+        kOut :~: substParamsKind env (declKind ksRest) ->
+        revAppendTys revTs acc :~: allTs ->
+        SpineKindRes sig g acc allTs ksAll kOut
+
+-- | Walk a constructor-headed kinding derivation to collect its 'KArgsRev'.
+kindSpineWalk ::
+    forall sig g decl d allTs ksAll kOut.
+    foreach (u :: Ty) (acc :: List Ty) ->
+    declParams decl :~: ksAll ->
+    Is ksAll ->
+    Lookup sig d decl ->
+    HasKind sig g u kOut ->
+    tConSpineAcc u acc :~: IsConSpine d allTs ->
+    SpineKindRes sig g acc allTs ksAll kOut
+kindSpineWalk (TCon _) _ Refl (Is ksAll) ld (KCon ld') Refl =
+    case lookupUnique ld' ld of
+        Refl -> SpineKindRes (Is2 [] []) (Is ksAll) KARStart Refl Refl
+kindSpineWalk (TApp f a) acc eqKs iks ld (KApp hf ha _) eqSp =
+    case kindSpineWalk f (a : acc) eqKs iks ld hf eqSp of
+        SpineKindRes (Is2 revTs env) (Is ksRest) kar eqK eqRev -> case ksRest of
+            [] -> case eqK of {}
+            _ : ksRest' -> case eqK of
+                Refl -> case kindedCanon a ha of
+                    Refl -> case substParamsKindU Zero (typeRepl a) (TVar Zero : shiftTys Zero env) (declKind ksRest') of
+                        Refl -> case substShiftTys Zero (typeRepl a) env of
+                            Refl -> SpineKindRes (Is2 (a : revTs) (a : env)) (Is ksRest') (KARSnoc kar ha) Refl eqRev
+kindSpineWalk (TVar _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TArr _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TAll _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TPi _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TCoArr _ _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TCast _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TPro _ _ _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TTm _) _ _ _ _ _ eq = case eq of {}
+
+-- | Extract 'KArgs' from a curried kinding derivation @HasKind sig g u KType@ on a constructor spine.
+kindToKArgs ::
+    forall sig g decl d ts ks.
+    foreach (u :: Ty) ->
+    declParams decl :~: ks ->
+    Is ks ->
+    Lookup sig d decl ->
+    HasKind sig g u KType ->
+    tConSpine u :~: IsConSpine d ts ->
+    KArgs sig g ts ks []
+kindToKArgs u eqKs iks ld hk eqSp =
+    case kindSpineWalk u [] eqKs iks ld hk eqSp of
+        SpineKindRes _ (Is ksRest) kar eqK eqRev -> case ksRest of
+            [] -> case eqRev of
+                Refl -> kArgsRevToKArgs kar KArgsNil
+            _ : _ -> case eqK of {}

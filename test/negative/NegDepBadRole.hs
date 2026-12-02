@@ -13,8 +13,8 @@ wrong ::
     RCoArgs
         sig
         []
-        [RARep (RCoRefl (TCon Zero []))]
+        [RARep (RCoRefl (TCon Zero))]
         [RNom]
-        [TCon Zero []]
-        [TCon Zero []]
+        [TCon Zero]
+        [TCon Zero]
 wrong = RCoArgsRep RCRefl RCoArgsNil

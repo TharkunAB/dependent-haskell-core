@@ -46,6 +46,7 @@ relWkRCo g d = rxRCo (relaxAll g) d
 rxWfKind :: Relax g g' -> WfKind sig g k -> WfKind sig g' k
 rxWfKind _ WfKType = WfKType
 rxWfKind r (WfKTy ka) = WfKTy (rxKind r ka)
+rxWfKind r (WfKFun wk1 wk2 trk) = WfKFun (rxWfKind r wk1) (rxWfKind (RSame r) wk2) trk
 
 -- | Kinding in a relaxed context.
 rxKind :: Relax g g' -> HasKind sig g t k -> HasKind sig g' t k
@@ -62,8 +63,9 @@ rxKind r (KArr ka kb) = KArr (rxKind r ka) (rxKind r kb)
 rxKind r (KAll wk kb) = KAll (rxWfKind r wk) (rxKind (RSame r) kb)
 rxKind r (KPi ka kb) = KPi (rxKind r ka) (rxKind (RSame r) kb)
 rxKind r (KCoArr k1 k2 kb) = KCoArr (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
-rxKind r (KCon ld kas) = KCon ld (rxKArgs r kas)
-rxKind r (KNew ld kas) = KNew ld (rxKArgs r kas)
+rxKind _ (KCon ld) = KCon ld
+rxKind r (KApp hf ha trk) = KApp (rxKind r hf) (rxKind r ha) trk
+rxKind r (KCast ht hr) = KCast (rxKind r ht) (rxRCo r hr)
 rxKind r (KPro ld kts lc fo kfs) = KPro ld (rxKArgs r kts) lc fo (rxKFields r kfs)
 rxKind r (KTm de eq) = case relaxRel r of
     Refl -> KTm de eq
@@ -86,12 +88,15 @@ rxCo r (CTrans c1 c2) = CTrans (rxCo r c1) (rxCo r c2)
 rxCo r (CVar l) = case lookupRelax r l of
     RLSame l' -> CVar l'
 rxCo r (CCon cs) = CCon (rxCoArgs r cs)
+rxCo r (CApp d1 d2 k1 k2) = CApp (rxCo r d1) (rxCo r d2) (rxKind r k1) (rxKind r k2)
+rxCo r (CAppL d) = CAppL (rxCo r d)
+rxCo r (CAppR d) = CAppR (rxCo r d)
 rxCo r (CPro cs) = CPro (rxCoArgs r cs)
 rxCo r (CStep st de) = case relaxRel r of
     Refl -> CStep st de
-rxCo r (CNthCon c l1 l2) = CNthCon (rxCo r c) l1 l2
+rxCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (rxCo r c) eq1 eq2 l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
-rxCo r (CField c ld lc sa fo ok eq1 eq2) = CField (rxCo r c) ld lc sa fo (rxSlotsOk r ok) eq1 eq2
+rxCo r (CField c eqSp1 eqSp2 ld lc sa fo ok eq1 eq2) = CField (rxCo r c) eqSp1 eqSp2 ld lc sa fo (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
 rxCo r (CArr d1 d2) = CArr (rxCo r d1) (rxCo r d2)
 rxCo r (CAll wk d) = CAll (rxWfKind r wk) (rxCo (RSame r) d)
@@ -99,7 +104,7 @@ rxCo r (CPi ka d) = CPi (rxKind r ka) (rxCo (RSame r) d)
 rxCo r (CDom d) = CDom (rxCo r d)
 rxCo r (CCod d) = CCod (rxCo r d)
 rxCo r (CInst d kt) = CInst (rxCo r d) (rxKind r kt)
-rxCo r (CFieldR d ld lc sa fo ok eq1 eq2) = CFieldR (rxRCo r d) ld lc sa fo (rxSlotsOk r ok) eq1 eq2
+rxCo r (CFieldR d eqSp1 eqSp2 ld lc sl sa fo ok eq1 eq2) = CFieldR (rxRCo r d) eqSp1 eqSp2 ld lc sl sa fo (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCoArrL d) = CCoArrL (rxRCo r d)
 rxCo r (CCoArrR d) = CCoArrR (rxRCo r d)
 rxCo r (CAllDom d) = CAllDom (rxRCo r d)
@@ -120,14 +125,16 @@ rxRCo r (RCArr d1 d2) = RCArr (rxRCo r d1) (rxRCo r d2)
 rxRCo r (RCAll wk d) = RCAll (rxWfKind r wk) (rxRCo (RSame r) d)
 rxRCo r (RCPi ka d) = RCPi (rxKind r ka) (rxRCo (RSame r) d)
 rxRCo r (RCCon rsig lr drs) = RCCon rsig lr (rxRCoArgs r drs)
+rxRCo r (RCApp dr dc k1 k2) = RCApp (rxRCo r dr) (rxCo r dc) (rxKind r k1) (rxKind r k2)
 rxRCo r (RCDom d) = RCDom (rxRCo r d)
 rxRCo r (RCCod d) = RCCod (rxRCo r d)
 rxRCo r (RCInst d kt) = RCInst (rxRCo r d) (rxKind r kt)
 rxRCo r (RCInstK d kt) = RCInstK (rxRCo r d) (rxKind r kt)
+rxRCo r (RCInstArr d kt) = RCInstArr (rxRCo r d) (rxKind r kt)
 rxRCo r (RCPiDom d) = RCPiDom (rxRCo r d)
 rxRCo r (RCInstR d de) = RCInstR (rxRCo r d) (rxTy r de)
 rxRCo r (RCCoInst d dco) = RCCoInst (rxRCo r d) (rxCo r dco)
-rxRCo r (RCField d ld lc sa fo ok eq1 eq2) = RCField (rxRCo r d) ld lc sa fo (rxSlotsOk r ok) eq1 eq2
+rxRCo r (RCField d eqSp1 eqSp2 ld lc sl sa fo ok eq1 eq2) = RCField (rxRCo r d) eqSp1 eqSp2 ld lc sl sa fo (rxSlotsOk r ok) eq1 eq2
 
 -- | 'rxRCo' on the arguments of 'RCoCon'.
 rxRCoArgs :: Relax g g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2

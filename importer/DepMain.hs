@@ -26,7 +26,7 @@ import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), Synth (..), checkClosed, checkRolesOf, synth, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..))
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..), tConSpine)
 import DHCore.Dep.Typing (Entry (..), Sig)
 import DHCore.DepImport
 import qualified Data.Map.Strict as Map
@@ -95,7 +95,7 @@ main = do
                                 , importPaths = incDirs ++ [takeDirectory file]
                                 }
                         )
-                        ([Opt_NoTypeableBinds, Opt_DoCoreLinting] ++ opt0Extra)
+                        ([Opt_NoTypeableBinds, Opt_DoCoreLinting, Opt_WriteSourceEquations, Opt_ExplicitWriteSourceEquations] ++ opt0Extra)
                     )
                     [Opt_ZapCoercions, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
         _ <- setSessionDynFlags dflags'
@@ -183,6 +183,9 @@ isReflKernelCo rvs co = case co of
     CoSym c -> isReflKernelCo rvs c
     CoTrans c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoCon _ cs -> all (isReflKernelCo rvs) cs
+    CoApp c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoAppL c -> isReflKernelCo rvs c
+    CoAppR c -> isReflKernelCo rvs c
     CoPro _ _ _ cs -> all (isReflKernelCo rvs) cs
     CoCall _ cs -> all (isReflKernelCo rvs) cs
     CoArr c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
@@ -208,10 +211,12 @@ isReflKernelRCo rvs rco = case rco of
     RCoAll _ c -> isReflKernelRCo (map Succ rvs) c
     RCoPi _ c -> isReflKernelRCo (map Succ rvs) c
     RCoCon _ rargs -> all isReflRArg rargs
+    RCoApp r c -> isReflKernelRCo rvs r && isReflKernelCo rvs c
     RCoDom c -> isReflKernelRCo rvs c
     RCoCod c -> isReflKernelRCo rvs c
     RCoInst c _ -> isReflKernelRCo rvs c
     RCoInstK c _ -> isReflKernelRCo rvs c
+    RCoInstArr c _ -> isReflKernelRCo rvs c
     RCoInstR c _ -> isReflKernelRCo rvs c
     RCoPiDom c -> isReflKernelRCo rvs c
     RCoCoInst c _ -> isReflKernelRCo rvs c
@@ -254,7 +259,7 @@ mutate = go []
         ECase e r alts -> (\e' -> ECase e' r alts) <$> go rvs e <|> ECase e r <$> mutateList rvs alts
         ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> go rvs e <|> ECaseR i e co r <$> mutateList rvs alts
         ETy _ -> Nothing
-        EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero [])))
+        EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero)))
         ELet a e b -> (\e' -> ELet a e' b) <$> go rvs e <|> ELet a e <$> go (map Succ rvs) b
         EFix a e -> EFix a <$> go (map Succ rvs) e
     mutateList _ [] = Nothing
@@ -264,8 +269,8 @@ mutate = go []
 the subset. The earlier bindings become an outer chain of 'ELet'.
 -}
 evalBinding :: Sig -> String -> Ty -> Expr -> [Maybe (Ty, Expr)] -> IO ()
-evalBinding sig name ty e prev = case (ty, sequence prev) of
-    (TCon _ _, Just earlier) -> do
+evalBinding sig name ty e prev = case (tConSpine ty, sequence prev) of
+    (IsConSpine _ _, Just earlier) -> do
         let closed = foldl (\body (t, ex) -> ELet t ex body) e earlier
         putStrLn ("     " ++ name ++ " = " ++ evalClosed sig closed)
     _ -> pure ()
@@ -291,12 +296,17 @@ prettyTy t = case t of
     TAll k b -> "(forall " ++ prettyKind k ++ ". " ++ prettyTy b ++ ")"
     TPi a b -> "(foreach " ++ prettyTy a ++ ". " ++ prettyTy b ++ ")"
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
-    TCon d ts -> "(T" ++ show (natToInt d) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
+    TCon d -> "(T" ++ show (natToInt d) ++ ")"
+    TApp f a -> case tConSpine t of
+        IsConSpine d ts -> "(T" ++ show (natToInt d) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
+        _ -> "(" ++ prettyTy f ++ " " ++ prettyTy a ++ ")"
+    TCast u _ -> "(cast " ++ prettyTy u ++ ")"
     TPro d i ts fs -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((" @" ++) . prettyTy) ts ++ concatMap ((' ' :) . prettyTy) fs ++ ")"
     TTm _ -> "{expression}"
   where
     prettyKind KType = "Type"
     prettyKind (KTy a) = prettyTy a
+    prettyKind (KFun k1 k2) = "(" ++ prettyKind k1 ++ " -> " ++ prettyKind k2 ++ ")"
 
 {- | Drop the alternatives whose right-hand side is a pattern-match failure
 (@patError@ or a join point wrapping @patError@), as GHC drops the

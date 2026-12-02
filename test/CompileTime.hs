@@ -61,8 +61,8 @@ badAppRejected = Refl
 -- | Second kernel at compile time: @unAge (MkAge Z)@ with @data Nat = Z | S Nat; newtype Age = MkAge Nat@.
 depNewtypeAccepted ::
     Dep.accepts
-        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField (D.TCon Zero [])]]
-        , DT.MkNewDecl [] (D.TCon Zero [])
+        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField (D.TCon Zero)]]
+        , DT.MkNewDecl [] (D.TCon Zero)
         ]
         ( D.ECastR
             (D.ECastR (D.ECon Zero Zero [] [] [] [] []) (D.RCoSym (D.RCoNew (Succ Zero) [])))
@@ -74,13 +74,13 @@ depNewtypeAccepted = Refl
 -- | Second kernel at compile time: reject @case (MkAge Z) of ...@ on a newtype.
 depCaseNewtypeRejected ::
     Dep.accepts
-        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField (D.TCon Zero [])]]
-        , DT.MkNewDecl [] (D.TCon Zero [])
+        [ DT.MkDecl [] [DT.MkCon [], DT.MkCon [DT.SField (D.TCon Zero)]]
+        , DT.MkNewDecl [] (D.TCon Zero)
         ]
         ( D.ECase
             (D.ECastR (D.ECon Zero Zero [] [] [] [] []) (D.RCoSym (D.RCoNew (Succ Zero) [])))
-            (D.TCon Zero [])
-            [D.ELam (D.TCon Zero []) (D.EVar Zero)]
+            (D.TCon Zero)
+            [D.ELam (D.TCon Zero) (D.EVar Zero)]
         )
         :~: False
 depCaseNewtypeRejected = Refl

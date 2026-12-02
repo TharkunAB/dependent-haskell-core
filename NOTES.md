@@ -666,41 +666,48 @@ GHC 10.1 enables `-fzap-coercions` (`Opt_ZapCoercions`) by default,
 which erases coercion proofs in inductive `(:~:)` lemmas into opaque
 `UnivCo ZappedProv`. `importer/DepMain.hs` unsets `Opt_ZapCoercions`
 before compiling modules to Core so GHC emits explicit checkable
-coercions (`importer/examples/DepEq.hs`).
+coercions (`importer/examples/DepEq.hs`). On Wave 9c+10+11 (`e45530b2f9`),
+`GHC.compileToCoreSimplified` also passes the session flags rather than the
+module's `ms_hspp_opts` to `hscSimplify`, so `importer/DepMain.hs` sets
+`Opt_WriteSourceEquations` and `Opt_ExplicitWriteSourceEquations` to keep
+`-O0` gentle simplification active.
+
+### Slice 7: Higher-kinded type constructors (`KFun`), curried `TCon`/`TApp`, `TCast`, and GHC-exact roles
+
+`Kind` gains dependent kind arrows `KFun Kind Kind`, and datatype applications become curried 0-ary `TCon Nat` plus `TApp Ty Ty` (with `tConApp`/`tConSpine` spine helpers), matching GHC Core and Pico (Eisenberg's thesis, chapter 5) while keeping `substTy` and `eraseSubstTy` structural. Five design choices and deviations apply:
+
+* **Type-returning kind arrows (`TypeRetKind`).** `WfKFun` and `KApp` require `TypeRetKind k2` (`TRKType | TRKFun`), so a kind arrow always ends in `KType` and never in `KTy b`. This deviates from Pico's open arrow codomain, matches GHC Core (value-level functions live at kind `KType` via `TArr`/`TPi`/`TAll`), and keeps `unreflectTyping` total without a type-level function case.
+* **Homogeneous `CoApp`/`CoAppL`/`CoAppR`/`RCoApp` and `sameLenKinds`.** `CApp` and `RCApp` carry homogeneous result kinding premises (`HasKind sig g (TApp f1 a1) k` and `HasKind sig g (TApp f2 a2) k`), matching Pico `Co_AppIrrel`. `RCoCon d rargs` accepts any prefix `length rargs <= length (rolesOf rt d)` for partial `TyConAppCo Representational`; `CFieldR` and `RCField` require `sameLenKinds ks ts1 :~: True` so reversing arguments (`revTys`) never misaligns partial applications with `revRoles`.
+* **Higher-kinded type casts without a `KindCo` sort (`TCast`, `RCoInstArr`, `SPushRTAppArr`, `TagTyArr`).** A higher-kinded `TAll (KFun k1 k2) b` binder can contain `KTy` types that step. Instead of adding a separate kind-coercion sort, `KCast` restricts `TCast t rco` strictly to `KFun` kinds (using an `RCoHas` between two `TAll (KFun _ _)` types), `RCInstArr` and `SPushRTAppArr` push representational casts across higher-kinded type applications, and `TagTyArr` reuses `TCast` with `CoField`/`CoFieldR` for higher-kinded existentials `SEx (KFun k1 k2)`. `eraseTy (TCast t _) = eraseTy t` keeps erasure structural and zero-step (`SimZero`).
+* **Cast-headed datatype spines (`IsCastSpine`, `CRVCast`, `SCastCon`).** Applying a `TCast` of kind `KFun` reaches kind `KType` (for example `TApp (TCast (TCon d) rco0) a :: KType`), so closed nominal or representational coercions can cast a constructor value to a `TCast`-headed spine. `conEndOf` distinguishes `IsConSpine d ts` from `IsCastSpine`; `CRVCast` keeps `ECastR (ECon ...) rco` a value at `IsCastSpine`, and `SCastCon` downgrades `ECast (ECon ...) co` to `ECastR` via `RCoSub` with zero-step erasure (`OptZero`). Neither form blocks `ECase`/`ECaseR`, which require `IsConSpine d ts`, and `SCastRTrans` composes a cast back to `IsConSpine d ts` where `SPushRCon` fires.
+* **GHC-exact roles and curried Takahashi confluence.** `RoleTy` follows `GHC.Tc.TyCl.Utils` directly (`RTCon`, `RTApp` checking the argument at `composeRole req RNom`, and prefix `RTDApp`). In `DHCore.Dep.Untyped` and `DHCore.Dep.Par`, curried `UNode Zero d []` + `UTyApp` keeps `ParNom` injective (`PNTyApp`) and `ParRep` confluent in one step without fuel (`PRApp` with `ParNom` on the argument, prefix `PRCon`, and exact-arity `PRNew` with no overlap on over-applied `PRApp`).
 
 ## Compiler limitations and bugs
 
 `repros/check-repros.sh` runs every repro and reports whether it still
 shows the documented behaviour. See `repros/README.md` for the complete
-table of all 36 repros and their current status on rev `a8b0343c50`
-(4 open fork limitations, 1 stock GHC `#15450`, 31 changed).
+table of all 36 repros and their current status on rev `e45530b2f9`
+(Wave 9c+10+11: 0 open fork limitations, 1 stock GHC `#15450`, 35 changed).
 
-In summary, the 4 open fork compiler limitations on `a8b0343c50` are:
-
-* **Scope-indexed syntax (`PLAN.md`):** recursive functions with a
-  dependent `foreach` parameter (`RetainedArgNotCertified`, GHC-70565;
-  avoidable by matching `Fin` without a `foreach (n :: Nat)` argument, as
-  in `dependent-math`'s `thickFin`).
-* **Totality checker (queued for Wave 9b):** poly-kinded existential GADT
-  wrappers (`TotalityExistentialNonPositive`, GHC-92841) and structural
-  recursion on retained `foreach` arguments (`TotalityForeachSubtermNotTracked`,
-  GHC-92842), plus the 512-call-graph size-change cap on large mutually
-  recursive AST traversals.
-* **`-O2` interface deserialization (`PartialPromotedCtorIface`):** an
-  exported function whose `-O2` unfolding passes a partially applied
-  promoted constructor containing a `foreach` variable (such as
-  `@('UNode ('Succ t) d)`) to a polymorphic function fails `typecheckIface`
-  in importers with `Invalid retained constructor fields in interface`.
-  Worked around in `DHCore.Dep.Par` with direct recursive lift helpers.
+All 35 fork compiler repros recorded during this project — including
+`RetainedArgNotCertified`, `PartialPromotedCtorIface`,
+`TotalityExistentialNonPositive`, `TotalityForeachSubtermNotTracked`,
+`TopLevelConstantIndex`, `TopLevelConstantTypeMismatch`,
+`KindPolyRetained`, `MutRecIndexedNotCertified`,
+`NonRecPolyAppIndexNotCertified`, `SameModuleIndexedHelperNotCertified`,
+`PromotedRetainedGadtTypeable`, `ClosedEvalRetainedCtor`, and all flip-8a
+and Wave 9b issues — now report `CHANGED` on `e45530b2f9`, and their
+workarounds in the kernel have been removed.
 
 (`DepMatchApp` is stock GHC `#15450`: `GHC.HsToCore.Pmc.getLdiNablas`
 deliberately resets uninhabited ambient `Nablas` to `initNablas` so nested
 matches in unreachable branches still warn; omitting unreachable alternatives
 compiles with zero warnings in both stock GHC and the fork.)
 
-Earlier limitations (`TopLevelConstantIndex`, `TopLevelConstantTypeMismatch`
-unification, `KindPolyRetained`, `MutRecIndexedNotCertified`, and all 10
-flip-8a issues) are fixed on `a8b0343c50`, and their workarounds in the
-kernel have been removed. Zero-ary top-level constant body unfolding (P4,
-for constants inside certified functions) remains queued for Wave 9b. All
-tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
+On `e45530b2f9`, boot `-fwrite-totality` on `ghc-internal` and `base` clears
+all `Int (+)` and `Prelude.($)` totality unknowns across both kernels.
+Three compiler-side totality gaps remain: `GHC.Internal.Classes.$fOrdInt`
+in `DHCore.Check.accepts`, and the 4,096 call-graph size-change cap in
+`GHC.Tc.Gen.SizeChange` on the large mutual SCCs of `DHCore.Dep.Weaken`
+(strictly structural on the derivation) and `DHCore.Dep.Check`. All tests
+pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.

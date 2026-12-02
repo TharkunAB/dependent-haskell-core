@@ -32,7 +32,8 @@ module DHCore.Dep.Check (
 ) where
 
 import Control.Monad.Chain.Dependent (bindDecMaybe, bindMaybeDep2, (>>=?))
-import DHCore.Dep.Ends (coRight, pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight)
+import DHCore.Dep.Context (tConSpineSound)
+import DHCore.Dep.Ends (coRight, conEndOf (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight)
 import DHCore.Dep.Eq
 import DHCore.Dep.Fresh (freshDecTy, neqDec)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
@@ -93,10 +94,26 @@ checkRolesOf :: foreach (sig :: Sig) -> WfSig sig -> CheckRoles sig
 checkRolesOf sig ws = case inferLeastRoles sig ws of
     HasLeastRoles rt (MkLeastRoles rsig _) -> WithRoles rt rsig
 
+-- | Decide whether a kind returns 'KType' ('KType' or 'KFun').
+typeRetKindDec :: foreach (k :: Kind) -> Maybe (TypeRetKind k)
+typeRetKindDec KType = Just TRKType
+typeRetKindDec (KFun _ _) = Just TRKFun
+typeRetKindDec (KTy _) = Nothing
+
+-- | Decide whether a kind telescope and type-argument list have equal length.
+checkSameLenKinds :: foreach (ks :: List Kind) (ts :: List Ty) -> Maybe (sameLenKinds ks ts :~: True)
+checkSameLenKinds [] [] = Just Refl
+checkSameLenKinds (_ : ks) (_ : ts) = checkSameLenKinds ks ts
+checkSameLenKinds [] (_ : _) = Nothing
+checkSameLenKinds (_ : _) [] = Nothing
+
 -- | Check that a kind is well formed in context @g@.
 wfKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (k :: Kind) -> Maybe (WfKind sig g k)
 wfKind _ _ _ KType = Just WfKType
 wfKind sig cr g (KTy a) = checkKind sig cr g a KType >>=? \ka -> Just (WfKTy ka)
+wfKind sig cr g (KFun k1 k2) =
+    bindMaybeDep2 (wfKind sig cr g k1) (wfKind sig cr (EType k1 : g) k2) $ \wk1 wk2 ->
+        typeRetKindDec k2 >>=? \trk -> Just (WfKFun wk1 wk2 trk)
 
 -- | The derivation of a function at a function type.
 data AppHead (sig :: Sig) (g :: List Entry) (f :: Expr) where
@@ -110,7 +127,9 @@ appHead (TPi a b) df = Just (HeadPi a b df)
 appHead (TVar _) _ = Nothing
 appHead (TAll _ _) _ = Nothing
 appHead (TCoArr _ _ _) _ = Nothing
-appHead (TCon _ _) _ = Nothing
+appHead (TCon _) _ = Nothing
+appHead (TApp _ _) _ = Nothing
+appHead (TCast _ _) _ = Nothing
 appHead (TPro _ _ _ _) _ = Nothing
 appHead (TTm _) _ = Nothing
 
@@ -125,7 +144,9 @@ allHead (TVar _) _ = Nothing
 allHead (TArr _ _) _ = Nothing
 allHead (TPi _ _) _ = Nothing
 allHead (TCoArr _ _ _) _ = Nothing
-allHead (TCon _ _) _ = Nothing
+allHead (TCon _) _ = Nothing
+allHead (TApp _ _) _ = Nothing
+allHead (TCast _ _) _ = Nothing
 allHead (TPro _ _ _ _) _ = Nothing
 allHead (TTm _) _ = Nothing
 
@@ -140,24 +161,30 @@ coArrHead (TVar _) _ = Nothing
 coArrHead (TArr _ _) _ = Nothing
 coArrHead (TAll _ _) _ = Nothing
 coArrHead (TPi _ _) _ = Nothing
-coArrHead (TCon _ _) _ = Nothing
+coArrHead (TCon _) _ = Nothing
+coArrHead (TApp _ _) _ = Nothing
+coArrHead (TCast _ _) _ = Nothing
 coArrHead (TPro _ _ _ _) _ = Nothing
 coArrHead (TTm _) _ = Nothing
 
 -- | The derivation of an expression at a datatype type.
 data ConHead (sig :: Sig) (g :: List Entry) (e :: Expr) where
-    ConHead :: foreach (d :: Nat) (ts :: List Ty) -> HasType sig g e (TCon d ts) -> ConHead sig g e
+    ConHead :: foreach (d :: Nat) (ts :: List Ty) -> HasType sig g e (tConApp d ts) -> ConHead sig g e
 
 -- | See 'ConHead'.
 conHead :: foreach (t :: Ty) -> HasType sig g e t -> Maybe (ConHead sig g e)
-conHead (TCon d ts) de = Just (ConHead d ts de)
-conHead (TVar _) _ = Nothing
-conHead (TArr _ _) _ = Nothing
-conHead (TAll _ _) _ = Nothing
-conHead (TPi _ _) _ = Nothing
-conHead (TCoArr _ _ _) _ = Nothing
-conHead (TPro _ _ _ _) _ = Nothing
-conHead (TTm _) _ = Nothing
+conHead t de = conHeadSpine t (tConSpine t) Refl de
+
+-- | Helper for 'conHead' matching on @tConSpine t@.
+conHeadSpine ::
+    foreach (t :: Ty) (sp :: ConSpine) ->
+    tConSpine t :~: sp ->
+    HasType sig g e t ->
+    Maybe (ConHead sig g e)
+conHeadSpine t (IsConSpine d ts) eq de = case tConSpineSound t eq of
+    Refl -> Just (ConHead d ts de)
+conHeadSpine _ IsCastSpine _ _ = Nothing
+conHeadSpine _ NoConSpine _ _ = Nothing
 
 -- | The field types of a telescope, when every slot is a field.
 data ConFields (slots :: List Slot) where
@@ -176,7 +203,7 @@ proKind ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
     foreach (g :: List Entry) (d :: Nat) (i :: Nat) (ts :: List Ty) (fs :: List Ty) ->
-    Maybe (HasKind sig g (TPro d i ts fs) (KTy (TCon d ts)))
+    Maybe (HasKind sig g (TPro d i ts fs) (KTy (tConApp d ts)))
 proKind sig cr g d i ts fs =
     lookupAt sig d >>=? \(Found decl l) ->
         case decl of
@@ -195,7 +222,7 @@ proKind sig cr g d i ts fs =
 data SynthKind (sig :: Sig) (g :: List Entry) (t :: Ty) where
     SynthKind :: foreach (k :: Kind) -> HasKind sig g t k -> SynthKind sig g t
 
--- | Synthesize the kind of a type ('KType' or @KTy a@).
+-- | Synthesize the kind of a type ('KType', @KTy a@, or @KFun k1 k2@).
 synthKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (t :: Ty) -> Maybe (SynthKind sig g t)
 synthKind _ _ g (TVar x) =
     lookupEntry g x >>=? \(FoundEntry en l) ->
@@ -226,16 +253,38 @@ synthKind sig cr g (TCoArr t1 t2 b) =
             (checkKind sig cr g t2 k)
             (checkKind sig cr (ECoer t1 t2 : g) b KType)
             (\k2 kb -> Just (SynthKind KType (KCoArr k1 k2 kb)))
-synthKind sig cr g (TCon d ts) =
+synthKind sig _ _ (TCon d) =
     lookupAt sig d >>=? \(Found decl l) ->
-        case decl of
-            MkDecl ks _ -> checkKArgs sig cr g ts ks [] >>=? \ka -> Just (SynthKind KType (KCon l ka))
-            MkNewDecl ks _ -> checkKArgs sig cr g ts ks [] >>=? \ka -> Just (SynthKind KType (KNew l ka))
-synthKind sig cr g (TPro d i ts fs) = proKind sig cr g d i ts fs >>=? \kt -> Just (SynthKind (KTy (TCon d ts)) kt)
+        Just (SynthKind (substParamsKind [] (declKind (declParams decl))) (KCon l))
+synthKind sig cr g (TApp f a) =
+    synthKind sig cr g f >>=? \(SynthKind kf df) ->
+        case kf of
+            KFun k1 k2 ->
+                checkKind sig cr g a k1 >>=? \da ->
+                    typeRetKindDec k2 >>=? \trk ->
+                        Just (SynthKind (substKind Zero (typeRepl a) k2) (KApp df da trk))
+            KType -> Nothing
+            KTy _ -> Nothing
+synthKind sig cr g (TCast t rco) =
+    rcoSynth sig cr g rco >>=? \(RCoSynth u1 u2 drco) ->
+        tcastKindSynth sig cr g t u1 u2 drco
+synthKind sig cr g (TPro d i ts fs) = proKind sig cr g d i ts fs >>=? \kt -> Just (SynthKind (KTy (tConApp d ts)) kt)
 synthKind sig cr g (TTm e) =
     synth sig cr (relCtx g) e >>=? \(Synth a de) ->
         eqTy (reflect e) (TTm e) >>=? \eq ->
             Just (SynthKind (KTy a) (KTm de eq))
+
+-- | Synthesize the kind of @TCast t rco@ from the endpoints of @rco@.
+tcastKindSynth ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (t :: Ty) (u1 :: Ty) (u2 :: Ty) ->
+    RCoHas sig g rco u1 u2 ->
+    Maybe (SynthKind sig g (TCast t rco))
+tcastKindSynth sig cr g t (TAll (KFun k1a k1b) _) (TAll (KFun k2a k2b) _) drco =
+    checkKind sig cr g t (KFun k2a k2b) >>=? \dt ->
+        Just (SynthKind (KFun k1a k1b) (KCast dt drco))
+tcastKindSynth _ _ _ _ _ _ _ = Nothing
 
 -- | Check the kind of a type.
 checkKind ::
@@ -285,7 +334,7 @@ castRValOf _ (ELam _ _) _ = Just (CRVLam LVLam)
 castRValOf _ (ELamR _ _) _ = Just (CRVLam LVLamR)
 castRValOf _ (ETLam _ _) _ = Just (CRVLam LVTLam)
 castRValOf _ (ECoLam _ _ _) _ = Just (CRVLam LVCoLam)
-castRValOf sig (ECon d _ _ _ _ _ _) rco = castRValNew d rco (rcoRight sig rco) Refl
+castRValOf sig (ECon d _ _ _ _ _ _) rco = castRValSpine d rco (conEndOf (rcoRight sig rco)) Refl
 castRValOf _ (EVar _) _ = Nothing
 castRValOf _ (EApp _ _) _ = Nothing
 castRValOf _ (ETApp _ _) _ = Nothing
@@ -300,13 +349,14 @@ castRValOf _ (ETy _) _ = Nothing
 castRValOf _ (EAbsurd _ _) _ = Nothing
 
 -- | See 'castRValOf'.
-castRValNew ::
+castRValSpine ::
     forall sig j ts ord xs kos es.
-    foreach (d :: Nat) (rco :: RCo) (m :: Maybe Ty) ->
-    m :~: rcoRight sig rco ->
+    foreach (d :: Nat) (rco :: RCo) (sp :: ConSpine) ->
+    sp :~: conEndOf (rcoRight sig rco) ->
     Maybe (CastRValue sig (ECon d j ts ord xs kos es) rco)
-castRValNew d _ (Just (TCon d' _)) Refl = neqDec d d' >>=? \neq -> Just (CRVNew neq Refl)
-castRValNew _ _ _ _ = Nothing
+castRValSpine d _ (IsConSpine d' _) Refl = neqDec d d' >>=? \neq -> Just (CRVNew neq Refl)
+castRValSpine _ _ IsCastSpine Refl = Just (CRVCast Refl)
+castRValSpine _ _ NoConSpine _ = Nothing
 
 {- | The step of an expression, if it takes one. It needs no types; the
 checker uses it for 'CoStep'.
@@ -324,6 +374,8 @@ stepOf _ (ETApp (ECastR (ETLam KType b) rco) t) =
     Just (Stepped (ECastR (ETApp (ETLam KType b) t) (RCoInst rco t)) SPushRTApp)
 stepOf _ (ETApp (ECastR (ETLam (KTy a) b) rco) t) =
     Just (Stepped (ECastR (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t)) SPushRTAppK)
+stepOf _ (ETApp (ECastR (ETLam (KFun k1 k2) b) rco) t) =
+    Just (Stepped (ECastR (ETApp (ETLam (KFun k1 k2) b) (TCast t rco)) (RCoInstArr rco t)) SPushRTAppArr)
 stepOf sig (ETApp e t) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ETApp e' t) (STAppL st))
 stepOf _ (ECoApp (ECoLam _ _ b) co) = Just (Stepped (substE Zero (coerRepl co) b) SCoBeta)
 stepOf _ (ECoApp (ECastR (ECoLam t1 t2 b) rco) co) =
@@ -340,9 +392,9 @@ stepOf _ (ECast (ECoLam t1 t2 b) co) = Just (Stepped (ECastR (ECoLam t1 t2 b) (R
 stepOf sig (ECast (ECastR v rco) co) = case castRValOf sig v rco of
     Just crv -> Just (Stepped (ECastR v (RCoTrans rco (RCoSub co))) (SCastNomR crv))
     Nothing -> stepOf sig (ECastR v rco) >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
-stepOf sig (ECast (ECon d j _ ord xs kos es) co) = pushOf sig d j ord xs kos es co (coRight sig co) Refl
+stepOf sig (ECast (ECon d j ts ord xs kos es) co) = pushOf sig d j ts ord xs kos es co (conEndOf (coRight sig co)) Refl
 stepOf sig (ECast e co) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
-stepOf sig (ECastR (ECon d j _ ord xs kos es) rco) = pushROf sig d j ord xs kos es rco (rcoRight sig rco) Refl
+stepOf sig (ECastR (ECon d j _ ord xs kos es) rco) = pushROf sig d j ord xs kos es rco (conEndOf (rcoRight sig rco)) Refl
 stepOf sig (ECastR (ECastR v r1) r2) = case castRValOf sig v r1 of
     Just crv -> Just (Stepped (ECastR v (RCoTrans r1 r2)) (SCastRTrans crv))
     Nothing -> stepOf sig (ECastR v r1) >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' r2) (SCastRCong st))
@@ -365,67 +417,39 @@ stepOf _ (ECon _ _ _ _ _ _ _) = Nothing
 stepOf _ (ETy _) = Nothing
 stepOf _ (EAbsurd _ _) = Nothing
 
-{- | The push of a cast into a constructor, at the computed right type @r@ of
-the coercion.
+{- | The push (or cast-head downgrade) of a nominal cast on a constructor, at
+the computed right-endpoint spine of the coercion.
 -}
 pushOf ::
-    forall ts.
-    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (r :: Maybe Ty) ->
-    r :~: coRight sig co ->
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (sp :: ConSpine) ->
+    sp :~: conEndOf (coRight sig co) ->
     Maybe (Stepped sig (ECast (ECon d j ts ord xs kos es) co))
-pushOf _ d j ord xs kos es co (Just t) eq = pushTo d j ord xs kos es co t eq
-pushOf _ _ _ _ _ _ _ _ Nothing _ = Nothing
-
--- | See 'pushOf'.
-pushTo ::
-    forall sig ts.
-    foreach (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (t :: Ty) ->
-    Just t :~: coRight sig co ->
-    Maybe (Stepped sig (ECast (ECon d j ts ord xs kos es) co))
-pushTo d j ord xs kos es co (TCon d' ts') Refl =
+pushOf _ d j _ ord xs kos es co (IsConSpine d' ts') Refl =
     bindDecMaybe (decEqNat d d') $ \Refl ->
         Just
             ( Stepped
                 (ECon d j ts' ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
                 (SPush Refl)
             )
-pushTo _ _ _ _ _ _ _ (TVar _) _ = Nothing
-pushTo _ _ _ _ _ _ _ (TArr _ _) _ = Nothing
-pushTo _ _ _ _ _ _ _ (TAll _ _) _ = Nothing
-pushTo _ _ _ _ _ _ _ (TPi _ _) _ = Nothing
-pushTo _ _ _ _ _ _ _ (TCoArr _ _ _) _ = Nothing
-pushTo _ _ _ _ _ _ _ (TPro _ _ _ _) _ = Nothing
-pushTo _ _ _ _ _ _ _ (TTm _) _ = Nothing
+pushOf _ d j ts ord xs kos es co IsCastSpine Refl =
+    Just (Stepped (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon Refl))
+pushOf _ _ _ _ _ _ _ _ _ NoConSpine _ = Nothing
 
 -- | The push of a representational cast into a constructor.
 pushROf ::
     forall ts.
-    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (rco :: RCo) (r :: Maybe Ty) ->
-    r :~: rcoRight sig rco ->
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (rco :: RCo) (sp :: ConSpine) ->
+    sp :~: conEndOf (rcoRight sig rco) ->
     Maybe (Stepped sig (ECastR (ECon d j ts ord xs kos es) rco))
-pushROf _ d j ord xs kos es rco (Just t) eq = pushRTo d j ord xs kos es rco t eq
-pushROf _ _ _ _ _ _ _ _ Nothing _ = Nothing
-
--- | See 'pushROf'.
-pushRTo ::
-    forall sig ts.
-    foreach (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (rco :: RCo) (t :: Ty) ->
-    Just t :~: rcoRight sig rco ->
-    Maybe (Stepped sig (ECastR (ECon d j ts ord xs kos es) rco))
-pushRTo d j ord xs kos es rco (TCon d' ts') Refl =
+pushROf _ d j ord xs kos es rco (IsConSpine d' ts') Refl =
     bindDecMaybe (decEqNat d d') $ \Refl ->
         Just
             ( Stepped
                 (ECon d j ts' ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
                 (SPushRCon Refl)
             )
-pushRTo _ _ _ _ _ _ _ (TVar _) _ = Nothing
-pushRTo _ _ _ _ _ _ _ (TArr _ _) _ = Nothing
-pushRTo _ _ _ _ _ _ _ (TAll _ _) _ = Nothing
-pushRTo _ _ _ _ _ _ _ (TPi _ _) _ = Nothing
-pushRTo _ _ _ _ _ _ _ (TCoArr _ _ _) _ = Nothing
-pushRTo _ _ _ _ _ _ _ (TPro _ _ _ _) _ = Nothing
-pushRTo _ _ _ _ _ _ _ (TTm _) _ = Nothing
+pushROf _ _ _ _ _ _ _ _ IsCastSpine _ = Nothing
+pushROf _ _ _ _ _ _ _ _ NoConSpine _ = Nothing
 
 -- | A coercion with its two types.
 data CoSynth (sig :: Sig) (g :: List Entry) (co :: Co) where
@@ -449,7 +473,14 @@ coSynth _ _ g (CoVar x) =
             ERet _ -> Nothing
             ETypeR _ -> Nothing
 coSynth sig cr g (CoCon d kos) =
-    coArgsSynth sig cr g kos >>=? \(CoArgsSynth ts1 ts2 ks) -> Just (CoSynth (TCon d ts1) (TCon d ts2) (CCon ks))
+    coArgsSynth sig cr g kos >>=? \(CoArgsSynth ts1 ts2 ks) -> Just (CoSynth (tConApp d ts1) (tConApp d ts2) (CCon ks))
+coSynth sig cr g (CoApp c1 c2) =
+    bindMaybeDep2 (coSynth sig cr g c1) (coSynth sig cr g c2) $ \(CoSynth f1 f2 d1) (CoSynth a1 a2 d2) ->
+        bindMaybeDep2 (synthKind sig cr g (TApp f1 a1)) (synthKind sig cr g (TApp f2 a2)) $ \(SynthKind k1 hk1) (SynthKind k2 hk2) ->
+            eqKind k1 k2 >>=? \Refl ->
+                Just (CoSynth (TApp f1 a1) (TApp f2 a2) (CApp d1 d2 hk1 hk2))
+coSynth sig cr g (CoAppL co) = coSynth sig cr g co >>=? \(CoSynth t1 t2 d) -> coAppLSynth t1 t2 d
+coSynth sig cr g (CoAppR co) = coSynth sig cr g co >>=? \(CoSynth t1 t2 d) -> coAppRSynth t1 t2 d
 coSynth sig cr g (CoPro d i ts kos) =
     coArgsSynth sig cr g kos >>=? \(CoArgsSynth fs1 fs2 ks) -> Just (CoSynth (TPro d i ts fs1) (TPro d i ts fs2) (CPro ks))
 coSynth sig cr g (CoStep e e') =
@@ -487,6 +518,16 @@ coSynth sig cr g (CoCoArrL rco) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 dr
 coSynth sig cr g (CoCoArrR rco) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 drco) -> coArrRSynth t1 t2 drco
 coSynth sig cr g (CoAllDom rco) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 drco) -> allDomSynth t1 t2 drco
 
+-- | Left function decomposition of an application coercion.
+coAppLSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoAppL co))
+coAppLSynth (TApp f1 _) (TApp f2 _) d = Just (CoSynth f1 f2 (CAppL d))
+coAppLSynth _ _ _ = Nothing
+
+-- | Right argument decomposition of an application coercion.
+coAppRSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoAppR co))
+coAppRSynth (TApp _ a1) (TApp _ a2) d = Just (CoSynth a1 a2 (CAppR d))
+coAppRSynth _ _ _ = Nothing
+
 -- | Domain decomposition of a nominal arrow coercion.
 coDomSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoDom co))
 coDomSynth (TArr a1 _) (TArr a2 _) d = Just (CoSynth a1 a2 (CDom d))
@@ -512,17 +553,28 @@ coInstSynth _ _ _ _ _ _ _ = Nothing
 
 -- | The types of a decomposition: the arguments at a position.
 nthSynth :: foreach (k :: Nat) (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoNth k co))
-nthSynth k (TCon _ ts1) (TCon _ ts2) dco =
-    bindMaybeDep2
-        (lookupAt ts1 k)
-        (lookupAt ts2 k)
-        (\(Found u1 l1) (Found u2 l2) -> Just (CoSynth u1 u2 (CNthCon dco l1 l2)))
 nthSynth k (TPro _ _ _ fs1) (TPro _ _ _ fs2) dco =
     bindMaybeDep2
         (lookupAt fs1 k)
         (lookupAt fs2 k)
         (\(Found u1 l1) (Found u2 l2) -> Just (CoSynth u1 u2 (CNthPro dco l1 l2)))
-nthSynth _ _ _ _ = Nothing
+nthSynth k t1 t2 dco = nthConSynth k dco (tConSpine t1) Refl (tConSpine t2) Refl
+
+-- | See 'nthSynth'.
+nthConSynth ::
+    foreach (k :: Nat) ->
+    CoHas sig g co t1 t2 ->
+    foreach (sp1 :: ConSpine) ->
+    sp1 :~: tConSpine t1 ->
+    foreach (sp2 :: ConSpine) ->
+    sp2 :~: tConSpine t2 ->
+    Maybe (CoSynth sig g (CoNth k co))
+nthConSynth k dco (IsConSpine _ ts1) Refl (IsConSpine _ ts2) Refl =
+    bindMaybeDep2
+        (lookupAt ts1 k)
+        (lookupAt ts2 k)
+        (\(Found u1 l1) (Found u2 l2) -> Just (CoSynth u1 u2 (CNthCon dco Refl Refl l1 l2)))
+nthConSynth _ _ _ _ _ _ = Nothing
 
 -- | A looked-up slot type at position @k@, with its 'SlotAt' witness.
 data FoundSlot (slots :: List Slot) (k :: Nat) where
@@ -534,6 +586,9 @@ findSlot [] _ = Nothing
 findSlot (SEx KType : slots) k = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAExTThere sa))
 findSlot (SEx (KTy f) : _) Zero = Just (FoundSlot f RNom SAExKHere)
 findSlot (SEx (KTy _) : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAExKThere sa))
+findSlot (SEx (KFun k1 k2) : _) Zero =
+    Just (FoundSlot (TAll (KFun k1 k2) (TAll KType (TArr (TVar Zero) (TVar Zero)))) RNom SAExArrHere)
+findSlot (SEx (KFun _ _) : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAExArrThere sa))
 findSlot (SEq (MkEqn l _) : _) Zero = Just (FoundSlot l RNom SAEqL)
 findSlot (SEq (MkEqn _ rt) : _) (Succ Zero) = Just (FoundSlot rt RNom SAEqR)
 findSlot (SEq (MkEqn _ _) : slots) (Succ (Succ k)) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAEqThere sa))
@@ -558,7 +613,21 @@ fieldSynth ::
     foreach (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (g :: List Entry) (t1 :: Ty) (t2 :: Ty) ->
     CoHas sig g co t1 t2 ->
     Maybe (CoSynth sig g (CoField j k xs kos es co))
-fieldSynth sig cr j k xs kos es co g (TCon d1 ts1) (TCon d2 ts2) dco =
+fieldSynth sig cr j k xs kos es co g t1 t2 dco =
+    fieldConSynth sig cr j k xs kos es co g dco (tConSpine t1) Refl (tConSpine t2) Refl
+
+-- | See 'fieldSynth'.
+fieldConSynth ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (co :: Co) (g :: List Entry) ->
+    CoHas sig g co t1 t2 ->
+    foreach (sp1 :: ConSpine) ->
+    sp1 :~: tConSpine t1 ->
+    foreach (sp2 :: ConSpine) ->
+    sp2 :~: tConSpine t2 ->
+    Maybe (CoSynth sig g (CoField j k xs kos es co))
+fieldConSynth sig cr j k xs kos es co g dco (IsConSpine d1 ts1) Refl (IsConSpine d2 ts2) Refl =
     bindDecMaybe (decEqNat d1 d2) $ \Refl ->
         lookupAt sig d1 >>=? \(Found decl ld) ->
             case decl of
@@ -579,9 +648,9 @@ fieldSynth sig cr j k xs kos es co g (TCon d1 ts1) (TCon d2 ts2) dco =
                                                         (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
                                                     )
                                                     >>=? \(IsJust u2 eq2) ->
-                                                        Just (CoSynth u1 u2 (CField dco ld lc sa nt ok eq1 eq2))
+                                                        Just (CoSynth u1 u2 (CField dco Refl Refl ld lc sa nt ok eq1 eq2))
                 MkNewDecl _ _ -> Nothing
-fieldSynth _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
+fieldConSynth _ _ _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | The types of a nominal slot coercion extracted from a representational coercion.
 fieldRSynth ::
@@ -590,34 +659,49 @@ fieldRSynth ::
     foreach (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (rco :: RCo) (g :: List Entry) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
     Maybe (CoSynth sig g (CoFieldR j k xs kos es rco))
-fieldRSynth sig cr j k xs kos es rco g (TCon d1 ts1) (TCon d2 ts2) drco =
+fieldRSynth sig cr j k xs kos es rco g t1 t2 drco =
+    fieldRConSynth sig cr j k xs kos es rco g drco (tConSpine t1) Refl (tConSpine t2) Refl
+
+-- | See 'fieldRSynth'.
+fieldRConSynth ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (rco :: RCo) (g :: List Entry) ->
+    RCoHas sig g rco t1 t2 ->
+    foreach (sp1 :: ConSpine) ->
+    sp1 :~: tConSpine t1 ->
+    foreach (sp2 :: ConSpine) ->
+    sp2 :~: tConSpine t2 ->
+    Maybe (CoSynth sig g (CoFieldR j k xs kos es rco))
+fieldRConSynth sig cr j k xs kos es rco g drco (IsConSpine d1 ts1) Refl (IsConSpine d2 ts2) Refl =
     bindDecMaybe (decEqNat d1 d2) $ \Refl ->
         lookupAt sig d1 >>=? \(Found decl ld) ->
             case decl of
-                MkDecl _ cs ->
+                MkDecl ks cs ->
                     lookupAt cs j >>=? \(Found con lc) ->
                         case con of
                             MkCon slots ->
-                                findSlot slots k >>=? \(FoundSlot f r sa) ->
-                                    case r of
-                                        RNom ->
-                                            noTmDec f >>=? \nt ->
-                                                checkSlots sig cr g slots xs kos es (revTys ts1) >>=? \ok ->
-                                                    isJust (instSlotAt slots k (revTys ts1) xs es) >>=? \(IsJust u1 eq1) ->
-                                                        isJust
-                                                            ( instSlotAt
-                                                                slots
-                                                                k
-                                                                (revTys ts2)
-                                                                (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
-                                                                (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-                                                            )
-                                                            >>=? \(IsJust u2 eq2) ->
-                                                                Just (CoSynth u1 u2 (CFieldR drco ld lc sa nt ok eq1 eq2))
-                                        RRep -> Nothing
-                                        RPhant -> Nothing
+                                checkSameLenKinds ks ts1 >>=? \slK ->
+                                    findSlot slots k >>=? \(FoundSlot f r sa) ->
+                                        case r of
+                                            RNom ->
+                                                noTmDec f >>=? \nt ->
+                                                    checkSlots sig cr g slots xs kos es (revTys ts1) >>=? \ok ->
+                                                        isJust (instSlotAt slots k (revTys ts1) xs es) >>=? \(IsJust u1 eq1) ->
+                                                            isJust
+                                                                ( instSlotAt
+                                                                    slots
+                                                                    k
+                                                                    (revTys ts2)
+                                                                    (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                                    (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                                )
+                                                                >>=? \(IsJust u2 eq2) ->
+                                                                    Just (CoSynth u1 u2 (CFieldR drco Refl Refl ld lc slK sa nt ok eq1 eq2))
+                                            RRep -> Nothing
+                                            RPhant -> Nothing
                 MkNewDecl _ _ -> Nothing
-fieldRSynth _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
+fieldRConSynth _ _ _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | Left nominal endpoint decomposition of a coercion-arrow representational coercion.
 coArrLSynth ::
@@ -656,12 +740,13 @@ coArgsSynth sig cr g (co : kos) =
         (coArgsSynth sig cr g kos)
         (\(CoSynth t1 t2 k) (CoArgsSynth ts1 ts2 ks) -> Just (CoArgsSynth (t1 : ts1) (t2 : ts2) (CoArgsCons k ks)))
 
--- | Decide that a kind contains no 'TTm'.
+-- | Decide that a kind contains no 'TTm' or 'TCast'.
 noTmKindDec :: foreach (k :: Kind) -> Maybe (NoTmKind k)
 noTmKindDec KType = Just NoTmKType
 noTmKindDec (KTy a) = noTmDec a >>=? \na -> Just (NoTmKTy na)
+noTmKindDec (KFun k1 k2) = bindMaybeDep2 (noTmKindDec k1) (noTmKindDec k2) (\n1 n2 -> Just (NoTmKFun n1 n2))
 
--- | Decide that a type contains no 'TTm'.
+-- | Decide that a type contains no 'TTm' or 'TCast'.
 noTmDec :: foreach (t :: Ty) -> Maybe (NoTmTy t)
 noTmDec (TVar _) = Just NoTmVar
 noTmDec (TArr a b) = bindMaybeDep2 (noTmDec a) (noTmDec b) (\na nb -> Just (NoTmArr na nb))
@@ -670,7 +755,9 @@ noTmDec (TPi a b) = bindMaybeDep2 (noTmDec a) (noTmDec b) (\na nb -> Just (NoTmP
 noTmDec (TCoArr t1 t2 b) =
     bindMaybeDep2 (noTmDec t1) (noTmDec t2) $ \n1 n2 ->
         noTmDec b >>=? \nb -> Just (NoTmCoArr n1 n2 nb)
-noTmDec (TCon _ us) = noTmTysDec us >>=? \nus -> Just (NoTmCon nus)
+noTmDec (TCon _) = Just NoTmCon
+noTmDec (TApp f a) = bindMaybeDep2 (noTmDec f) (noTmDec a) (\nf na -> Just (NoTmApp nf na))
+noTmDec (TCast _ _) = Nothing
 noTmDec (TPro _ _ ts fs) = bindMaybeDep2 (noTmTysDec ts) (noTmTysDec fs) (\nts nfs -> Just (NoTmPro nts nfs))
 noTmDec (TTm _) = Nothing
 
@@ -746,7 +833,7 @@ synth sig cr g (ECon d i ts ord xs kos es) =
                         MkCon slots ->
                             bindMaybeDep2 (checkKArgs sig cr g ts ks []) (checkSlots sig cr g slots xs kos es (revTys ts)) $ \ka slotsOk ->
                                 eqTags ord (slotOrder slots) >>=? \Refl ->
-                                    Just (Synth (TCon d ts) (TyCon l lc ka slotsOk))
+                                    Just (Synth (tConApp d ts) (TyCon l lc ka slotsOk))
             MkNewDecl _ _ -> Nothing
 synth sig cr g (ECase e r alts) =
     synth sig cr g e >>=? \(Synth te de0) ->
@@ -764,7 +851,7 @@ synth sig cr g (ECaseR i e co r alts) =
             lookupAt sig d >>=? \(Found decl l) ->
                 case decl of
                     MkDecl ks cs ->
-                        bindMaybeDep2 (checkKArgs sig cr g ts ks []) (checkKind sig cr g i (KTy (TCon d ts))) $ \ka ki ->
+                        bindMaybeDep2 (checkKArgs sig cr g ts ks []) (checkKind sig cr g i (KTy (tConApp d ts))) $ \ka ki ->
                             coSynth sig cr g co >>=? \(CoSynth u1 u2 dco) ->
                                 eqTy u1 i >>=? \Refl ->
                                     eqTy u2 (reflect e) >>=? \Refl ->
@@ -899,21 +986,23 @@ checkSlots _ _ _ _ _ _ _ _ = Nothing
 data TyHeadOf (t :: Ty) where
     TyHeadOf :: foreach (h :: Nat) -> TyHead t h -> TyHeadOf t
 
--- | Compute the outer head tag of a type, if it is not a variable or expression.
+-- | Compute the outer head tag of a type, if it is not a variable, expression, or cast.
 tyHeadOf :: foreach (t :: Ty) -> Maybe (TyHeadOf t)
 tyHeadOf (TArr _ _) = Just (TyHeadOf Zero THArr)
 tyHeadOf (TAll _ _) = Just (TyHeadOf (Succ Zero) THAll)
 tyHeadOf (TPi _ _) = Just (TyHeadOf (Succ (Succ Zero)) THPi)
 tyHeadOf (TCoArr _ _ _) = Just (TyHeadOf (Succ (Succ (Succ Zero))) THCoArr)
-tyHeadOf (TCon _ _) = Just (TyHeadOf (Succ (Succ (Succ (Succ Zero)))) THCon)
+tyHeadOf (TCon _) = Just (TyHeadOf (Succ (Succ (Succ (Succ Zero)))) THCon)
 tyHeadOf (TPro _ _ _ _) = Just (TyHeadOf (Succ (Succ (Succ (Succ (Succ Zero))))) THPro)
+tyHeadOf (TApp _ _) = Just (TyHeadOf (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) THApp)
 tyHeadOf (TVar _) = Nothing
+tyHeadOf (TCast _ _) = Nothing
 tyHeadOf (TTm _) = Nothing
 
 -- | Decide that two types have distinct outer heads.
 apartDec :: foreach (t1 :: Ty) (t2 :: Ty) -> Maybe (Apart t1 t2)
 apartDec (TPro _ i _ _) (TPro _ j _ _) = neqDec i j >>=? \n -> Just (ApartPro n)
-apartDec (TCon d1 _) (TCon d2 _) = neqDec d1 d2 >>=? \n -> Just (ApartCon n)
+apartDec (TCon d1) (TCon d2) = neqDec d1 d2 >>=? \n -> Just (ApartCon n)
 apartDec t1 t2 =
     bindMaybeDep2 (tyHeadOf t1) (tyHeadOf t2) $ \(TyHeadOf h1 th1) (TyHeadOf h2 th2) ->
         neqDec h1 h2 >>=? \n -> Just (ApartHead th1 th2 n)
@@ -978,7 +1067,7 @@ rcoSynth sig cr g (RCoNew d ts) =
         case decl of
             MkNewDecl ks rep ->
                 checkKArgs sig cr g ts ks [] >>=? \kargs ->
-                    Just (RCoSynth (TCon d ts) (substParams (revTys ts) rep) (RCNew ld kargs))
+                    Just (RCoSynth (tConApp d ts) (substParams (revTys ts) rep) (RCNew ld kargs))
             MkDecl _ _ -> Nothing
 rcoSynth sig cr g (RCoArr r1 r2) =
     bindMaybeDep2
@@ -1000,11 +1089,17 @@ rcoSynth sig cr g (RCoCon d rargs) = case cr of
     WithRoles rt rsig ->
         lookupAt rt d >>=? \(Found rs lrs) ->
             rcoArgsSynth sig cr g rargs rs >>=? \(RCoArgsSynth ts1 ts2 args) ->
-                Just (RCoSynth (TCon d ts1) (TCon d ts2) (RCCon rsig lrs args))
+                Just (RCoSynth (tConApp d ts1) (tConApp d ts2) (RCCon rsig lrs args))
+rcoSynth sig cr g (RCoApp rco co) =
+    bindMaybeDep2 (rcoSynth sig cr g rco) (coSynth sig cr g co) $ \(RCoSynth f1 f2 d1) (CoSynth a1 a2 d2) ->
+        bindMaybeDep2 (synthKind sig cr g (TApp f1 a1)) (synthKind sig cr g (TApp f2 a2)) $ \(SynthKind k1 hk1) (SynthKind k2 hk2) ->
+            eqKind k1 k2 >>=? \Refl ->
+                Just (RCoSynth (TApp f1 a1) (TApp f2 a2) (RCApp d1 d2 hk1 hk2))
 rcoSynth sig cr g (RCoDom rco) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoDomSynth t1 t2 d
 rcoSynth sig cr g (RCoCod rco) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoCodSynth t1 t2 d
 rcoSynth sig cr g (RCoInst rco t) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstSynth sig cr g t t1 t2 d
 rcoSynth sig cr g (RCoInstK rco t) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstKSynth sig cr g rco t t1 t2 d
+rcoSynth sig cr g (RCoInstArr rco t) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstArrSynth sig cr g rco t t1 t2 d
 rcoSynth sig cr g (RCoPiDom rco) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoPiDomSynth t1 t2 d
 rcoSynth sig cr g (RCoInstR rco e) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstRSynth sig cr g rco e t1 t2 d
 rcoSynth sig cr g (RCoCoInst rco co) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoCoInstSynth sig cr g rco co t1 t2 d
@@ -1024,7 +1119,7 @@ rcoArgsSynth ::
     CheckRoles sig ->
     foreach (g :: List Entry) (rargs :: List RArg) (rs :: List Role) ->
     Maybe (RCoArgsSynth sig g rargs rs)
-rcoArgsSynth _ _ _ [] [] = Just (RCoArgsSynth [] [] RCoArgsNil)
+rcoArgsSynth _ _ _ [] _ = Just (RCoArgsSynth [] [] RCoArgsNil)
 rcoArgsSynth sig cr g (RANom co : rargs) (RNom : rs) =
     bindMaybeDep2
         (coSynth sig cr g co)
@@ -1075,6 +1170,18 @@ rcoInstKSynth sig cr g rco t (TAll (KTy _) b1) (TAll (KTy a2) b2) d =
         Just (RCoSynth (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (instTy b2 t) (RCInstK d kt))
 rcoInstKSynth _ _ _ _ _ _ _ _ = Nothing
 
+-- | Higher-kinded instantiation of a universal representational coercion.
+rcoInstArrSynth ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (rco :: RCo) (t :: Ty) (t1 :: Ty) (t2 :: Ty) ->
+    RCoHas sig g rco t1 t2 ->
+    Maybe (RCoSynth sig g (RCoInstArr rco t))
+rcoInstArrSynth sig cr g rco t (TAll (KFun _ _) b1) (TAll (KFun k2a k2b) b2) d =
+    checkKind sig cr g t (KFun k2a k2b) >>=? \kt ->
+        Just (RCoSynth (instTy b1 (TCast t rco)) (instTy b2 t) (RCInstArr d kt))
+rcoInstArrSynth _ _ _ _ _ _ _ _ = Nothing
+
 -- | Domain decomposition of a dependent function representational coercion.
 rcoPiDomSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> RCoHas sig g rco t1 t2 -> Maybe (RCoSynth sig g (RCoPiDom rco))
 rcoPiDomSynth (TPi a1 _) (TPi a2 _) d = Just (RCoSynth a1 a2 (RCPiDom d))
@@ -1118,30 +1225,45 @@ rcoFieldSynth ::
     foreach (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (rco :: RCo) (g :: List Entry) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
     Maybe (RCoSynth sig g (RCoField j k xs kos es rco))
-rcoFieldSynth sig cr j k xs kos es rco g (TCon d1 ts1) (TCon d2 ts2) drco =
+rcoFieldSynth sig cr j k xs kos es rco g t1 t2 drco =
+    rcoFieldConSynth sig cr j k xs kos es rco g drco (tConSpine t1) Refl (tConSpine t2) Refl
+
+-- | See 'rcoFieldSynth'.
+rcoFieldConSynth ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List Co) (es :: List Expr) (rco :: RCo) (g :: List Entry) ->
+    RCoHas sig g rco t1 t2 ->
+    foreach (sp1 :: ConSpine) ->
+    sp1 :~: tConSpine t1 ->
+    foreach (sp2 :: ConSpine) ->
+    sp2 :~: tConSpine t2 ->
+    Maybe (RCoSynth sig g (RCoField j k xs kos es rco))
+rcoFieldConSynth sig cr j k xs kos es rco g drco (IsConSpine d1 ts1) Refl (IsConSpine d2 ts2) Refl =
     bindDecMaybe (decEqNat d1 d2) $ \Refl ->
         lookupAt sig d1 >>=? \(Found decl ld) ->
             case decl of
-                MkDecl _ cs ->
+                MkDecl ks cs ->
                     lookupAt cs j >>=? \(Found con lc) ->
                         case con of
                             MkCon slots ->
-                                findSlot slots k >>=? \(FoundSlot f _ sa) ->
-                                    noTmDec f >>=? \nt ->
-                                        checkSlots sig cr g slots xs kos es (revTys ts1) >>=? \ok ->
-                                            isJust (instSlotAt slots k (revTys ts1) xs es) >>=? \(IsJust u1 eq1) ->
-                                                isJust
-                                                    ( instSlotAt
-                                                        slots
-                                                        k
-                                                        (revTys ts2)
-                                                        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
-                                                        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-                                                    )
-                                                    >>=? \(IsJust u2 eq2) ->
-                                                        Just (RCoSynth u1 u2 (RCField drco ld lc sa nt ok eq1 eq2))
+                                checkSameLenKinds ks ts1 >>=? \slK ->
+                                    findSlot slots k >>=? \(FoundSlot f _ sa) ->
+                                        noTmDec f >>=? \nt ->
+                                            checkSlots sig cr g slots xs kos es (revTys ts1) >>=? \ok ->
+                                                isJust (instSlotAt slots k (revTys ts1) xs es) >>=? \(IsJust u1 eq1) ->
+                                                    isJust
+                                                        ( instSlotAt
+                                                            slots
+                                                            k
+                                                            (revTys ts2)
+                                                            (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                            (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                        )
+                                                        >>=? \(IsJust u2 eq2) ->
+                                                            Just (RCoSynth u1 u2 (RCField drco Refl Refl ld lc slK sa nt ok eq1 eq2))
                 MkNewDecl _ _ -> Nothing
-rcoFieldSynth _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
+rcoFieldConSynth _ _ _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | A closed representational coercion with its least role table and endpoints.
 data RCoChecked (sig :: Sig) (rco :: RCo) where

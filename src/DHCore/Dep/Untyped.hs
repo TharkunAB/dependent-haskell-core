@@ -13,19 +13,28 @@ constructors.
 -}
 module DHCore.Dep.Untyped (
     U (..),
+    uBullet (..),
     shiftU (..),
     shiftUs (..),
     substVarU (..),
     substU (..),
     substUs (..),
     applyU (..),
+    applyTyU (..),
+    uConApp (..),
+    UConSpine (..),
+    uConSpineAcc (..),
+    uConSpine (..),
     nthU (..),
     shiftApplyU (..),
     substApplyU (..),
+    shiftApplyTyU (..),
+    substApplyTyU (..),
     shiftNthU (..),
     substNthU (..),
     substParamsU (..),
     substParamsUs (..),
+    substParamsApplyTyU (..),
     shiftParamsU (..),
     shiftParamsUs (..),
     substSubstParamsU (..),
@@ -64,6 +73,8 @@ data U
       See Note [Erased terms] in "DHCore.Dep.Erase".
       -}
       UNode Nat Nat (List U)
+    | -- | A curried type application.
+      UTyApp U U
     | -- | A binder that is not a lambda (the body of a type former).
       UBind U
     | -- | A nominal barrier: newtype unfolding and phantom dropping do not cross it.
@@ -83,6 +94,7 @@ shiftU c (ULam a0) = ULam (shiftU (Succ c) a0)
 shiftU c (UApp a0 a1) = UApp (shiftU c a0) (shiftU c a1)
 shiftU c (UCon a0 a1 a2) = UCon a0 a1 (shiftUs c a2)
 shiftU c (UNode a0 a1 a2) = UNode a0 a1 (shiftUs c a2)
+shiftU c (UTyApp a0 a1) = UTyApp (shiftU c a0) (shiftU c a1)
 shiftU c (UBind a0) = UBind (shiftU (Succ c) a0)
 shiftU c (UNom a0) = UNom (shiftU c a0)
 shiftU c (UCase a0 a1) = UCase (shiftU c a0) (shiftUs c a1)
@@ -108,6 +120,7 @@ substU c s (ULam a0) = ULam (substU (Succ c) (shiftU Zero s) a0)
 substU c s (UApp a0 a1) = UApp (substU c s a0) (substU c s a1)
 substU c s (UCon a0 a1 a2) = UCon a0 a1 (substUs c s a2)
 substU c s (UNode a0 a1 a2) = UNode a0 a1 (substUs c s a2)
+substU c s (UTyApp a0 a1) = UTyApp (substU c s a0) (substU c s a1)
 substU c s (UBind a0) = UBind (substU (Succ c) (shiftU Zero s) a0)
 substU c s (UNom a0) = UNom (substU c s a0)
 substU c s (UCase a0 a1) = UCase (substU c s a0) (substUs c s a1)
@@ -119,14 +132,67 @@ substUs :: Nat -> U -> List U -> List U
 substUs _ _ [] = []
 substUs c s (t : ts) = substU c s t : substUs c s ts
 
+-- | Closed dummy erased term (the erasure of 'unitBody', disjoint from @UNode Zero@).
+uBullet :: U
+uBullet =
+    UNode
+        (Succ (Succ Zero))
+        Zero
+        ( UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+            : UBind (UNode (Succ Zero) Zero (UVar Zero : UVar Zero : []))
+            : []
+        )
+
 -- | An application to many arguments.
 applyU :: U -> List U -> U
 applyU f [] = f
 applyU f (a : as) = applyU (UApp f a) as
 
--- | The term at a position of a list, or the constant node when the list is too short.
+-- | Curried type application to a list of argument terms, left to right.
+applyTyU :: U -> List U -> U
+applyTyU f [] = f
+applyTyU f (a : as) = applyTyU (UTyApp f a) as
+
+-- | An erased type constructor applied to a list of argument terms.
+uConApp :: Nat -> List U -> U
+uConApp d as = applyTyU (UNode Zero d []) as
+
+-- | The result of decomposing an erased curried type-constructor spine.
+data UConSpine
+    = NoUConSpine
+    | IsUConSpine Nat (List U)
+    deriving (Eq, Show)
+
+-- | Accumulate arguments of a curried type-constructor spine.
+uConSpineAcc :: U -> List U -> UConSpine
+uConSpineAcc (UNode Zero d []) acc = IsUConSpine d acc
+uConSpineAcc (UTyApp f a) acc = uConSpineAcc f (a : acc)
+uConSpineAcc (UNode Zero _ (_ : _)) _ = NoUConSpine
+uConSpineAcc (UNode (Succ _) _ _) _ = NoUConSpine
+uConSpineAcc (UVar _) _ = NoUConSpine
+uConSpineAcc (ULam _) _ = NoUConSpine
+uConSpineAcc (UApp _ _) _ = NoUConSpine
+uConSpineAcc (UCon _ _ _) _ = NoUConSpine
+uConSpineAcc (UBind _) _ = NoUConSpine
+uConSpineAcc (UNom _) _ = NoUConSpine
+uConSpineAcc (UCase _ _) _ = NoUConSpine
+uConSpineAcc (UCaseR _ _) _ = NoUConSpine
+uConSpineAcc (UFix _) _ = NoUConSpine
+
+-- | Decompose an erased type-constructor spine @uConApp d as@.
+uConSpine :: U -> UConSpine
+uConSpine u = uConSpineAcc u []
+
+-- | The term at a position of a list, or 'uBullet' when the list is too short.
 nthU :: List U -> Nat -> U
-nthU [] _ = UNode Zero Zero []
+nthU [] _ =
+    UNode
+        (Succ (Succ Zero))
+        Zero
+        ( UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+            : UBind (UNode (Succ Zero) Zero (UVar Zero : UVar Zero : []))
+            : []
+        )
 nthU (a : _) Zero = a
 nthU (_ : as) (Succ i) = nthU as i
 
@@ -140,6 +206,18 @@ shiftApplyU c f (a : as) = case shiftApplyU c (UApp f a) as of
 substApplyU :: foreach (c :: Nat) (s :: U) (f :: U) (as :: List U) -> substU c s (applyU f as) :~: applyU (substU c s f) (substUs c s as)
 substApplyU _ _ _ [] = Refl
 substApplyU c s f (a : as) = case substApplyU c s (UApp f a) as of
+    Refl -> Refl
+
+-- | A shift moves into a curried type application spine.
+shiftApplyTyU :: foreach (c :: Nat) (f :: U) (as :: List U) -> shiftU c (applyTyU f as) :~: applyTyU (shiftU c f) (shiftUs c as)
+shiftApplyTyU _ _ [] = Refl
+shiftApplyTyU c f (a : as) = case shiftApplyTyU c (UTyApp f a) as of
+    Refl -> Refl
+
+-- | A substitution moves into a curried type application spine.
+substApplyTyU :: foreach (c :: Nat) (s :: U) (f :: U) (as :: List U) -> substU c s (applyTyU f as) :~: applyTyU (substU c s f) (substUs c s as)
+substApplyTyU _ _ _ [] = Refl
+substApplyTyU c s f (a : as) = case substApplyTyU c s (UTyApp f a) as of
     Refl -> Refl
 
 -- | A shift moves into a position of a list.
@@ -161,6 +239,7 @@ substParamsU us (ULam b) = ULam (substParamsU (UVar Zero : shiftUs Zero us) b)
 substParamsU us (UApp f a) = UApp (substParamsU us f) (substParamsU us a)
 substParamsU us (UCon d i as) = UCon d i (substParamsUs us as)
 substParamsU us (UNode t d as) = UNode t d (substParamsUs us as)
+substParamsU us (UTyApp f a) = UTyApp (substParamsU us f) (substParamsU us a)
 substParamsU us (UBind b) = UBind (substParamsU (UVar Zero : shiftUs Zero us) b)
 substParamsU us (UNom a) = UNom (substParamsU us a)
 substParamsU us (UCase s alts) = UCase (substParamsU us s) (substParamsUs us alts)
@@ -171,6 +250,11 @@ substParamsU us (UFix b) = UFix (substParamsU (UVar Zero : shiftUs Zero us) b)
 substParamsUs :: List U -> List U -> List U
 substParamsUs _ [] = []
 substParamsUs us (a : as) = substParamsU us a : substParamsUs us as
+
+-- | Parameter substitution moves into a curried type application spine.
+substParamsApplyTyU :: foreach (us :: List U) (f :: U) (as :: List U) -> substParamsU us (applyTyU f as) :~: applyTyU (substParamsU us f) (substParamsUs us as)
+substParamsApplyTyU _ _ [] = Refl
+substParamsApplyTyU us f (a : as) = substParamsApplyTyU us (UTyApp f a) as
 
 -- | A shift moves into parameter substitution on erased terms.
 shiftParamsU :: foreach (c :: Nat) (us :: List U) (u :: U) -> shiftU c (substParamsU us u) :~: substParamsU (shiftUs c us) u
@@ -185,6 +269,9 @@ shiftParamsU c us (UCon _ _ as) = case shiftParamsUs c us as of
     Refl -> Refl
 shiftParamsU c us (UNode _ _ as) = case shiftParamsUs c us as of
     Refl -> Refl
+shiftParamsU c us (UTyApp f a) = case shiftParamsU c us f of
+    Refl -> case shiftParamsU c us a of
+        Refl -> Refl
 shiftParamsU c us (UBind b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
@@ -220,6 +307,9 @@ substSubstParamsU c s us (UCon _ _ as) = case substSubstParamsUs c s us as of
     Refl -> Refl
 substSubstParamsU c s us (UNode _ _ as) = case substSubstParamsUs c s us as of
     Refl -> Refl
+substSubstParamsU c s us (UTyApp f a) = case substSubstParamsU c s us f of
+    Refl -> case substSubstParamsU c s us a of
+        Refl -> Refl
 substSubstParamsU c s us (UBind b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
@@ -255,6 +345,9 @@ substShiftU c s (UCon _ _ a2) = case substShiftUs c s a2 of
     Refl -> Refl
 substShiftU c s (UNode _ _ a2) = case substShiftUs c s a2 of
     Refl -> Refl
+substShiftU c s (UTyApp a0 a1) = case substShiftU c s a0 of
+    Refl -> case substShiftU c s a1 of
+        Refl -> Refl
 substShiftU c s (UBind a0) = case substShiftU (Succ c) (shiftU Zero s) a0 of
     Refl -> Refl
 substShiftU c s (UNom a0) = case substShiftU c s a0 of
@@ -292,6 +385,9 @@ shiftShiftU le (UCon _ _ a2) = case shiftShiftUs le a2 of
     Refl -> Refl
 shiftShiftU le (UNode _ _ a2) = case shiftShiftUs le a2 of
     Refl -> Refl
+shiftShiftU le (UTyApp a0 a1) = case shiftShiftU le a0 of
+    Refl -> case shiftShiftU le a1 of
+        Refl -> Refl
 shiftShiftU le (UBind a0) = case shiftShiftU (LESucc le) a0 of
     Refl -> Refl
 shiftShiftU le (UNom a0) = case shiftShiftU le a0 of
@@ -333,6 +429,9 @@ shiftSubstU i c le s (UCon _ _ a2) = case shiftSubstUs i c le s a2 of
     Refl -> Refl
 shiftSubstU i c le s (UNode _ _ a2) = case shiftSubstUs i c le s a2 of
     Refl -> Refl
+shiftSubstU i c le s (UTyApp a0 a1) = case shiftSubstU i c le s a0 of
+    Refl -> case shiftSubstU i c le s a1 of
+        Refl -> Refl
 shiftSubstU i c le s (UBind a0) = case shiftShiftU (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstU (Succ i) (Succ c) (LESucc le) (shiftU Zero s) a0 of
         Refl -> Refl
@@ -376,6 +475,9 @@ shiftInstU j c le t (UCon _ _ a2) = case shiftInstUs j c le t a2 of
     Refl -> Refl
 shiftInstU j c le t (UNode _ _ a2) = case shiftInstUs j c le t a2 of
     Refl -> Refl
+shiftInstU j c le t (UTyApp a0 a1) = case shiftInstU j c le t a0 of
+    Refl -> case shiftInstU j c le t a1 of
+        Refl -> Refl
 shiftInstU j c le t (UBind a0) = case shiftShiftU (LEZero :: LE Zero c) t of
     Refl -> case shiftInstU (Succ j) (Succ c) (LESucc le) (shiftU Zero t) a0 of
         Refl -> Refl
@@ -420,6 +522,9 @@ substSubstU j c le s t (UCon _ _ a2) = case substSubstUs j c le s t a2 of
     Refl -> Refl
 substSubstU j c le s t (UNode _ _ a2) = case substSubstUs j c le s t a2 of
     Refl -> Refl
+substSubstU j c le s t (UTyApp a0 a1) = case substSubstU j c le s t a0 of
+    Refl -> case substSubstU j c le s t a1 of
+        Refl -> Refl
 substSubstU j c le s t (UBind a0) = case shiftSubstU Zero c LEZero s t of
     Refl -> case shiftShiftU (LEZero :: LE Zero j) s of
         Refl -> case substSubstU (Succ j) (Succ c) (LESucc le) (shiftU Zero s) (shiftU Zero t) a0 of

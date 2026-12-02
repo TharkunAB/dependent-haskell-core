@@ -13,6 +13,8 @@ module DHCore.Dep.Typing (
     Slot (..),
     Con (..),
     Decl (..),
+    declParams (..),
+    declKind (..),
     Sig,
     Lookup (..),
     LE (..),
@@ -35,6 +37,14 @@ module DHCore.Dep.Typing (
     relEntry (..),
     relCtx (..),
     LookupEntry (..),
+    TypeRetKind (..),
+    declKindTRK (..),
+    shiftKindTRK (..),
+    substKindTRK (..),
+    substParamsKindTRK (..),
+    sameLenKinds (..),
+    sameLenKindsShift (..),
+    sameLenKindsSubst (..),
     WfKind (..),
     HasKind (..),
     KArgs (..),
@@ -79,7 +89,7 @@ import DHCore.Dep.Step (Step, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
-import Data.Type.Equality ((:~:))
+import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 {- Note [Contexts are telescopes]
@@ -198,6 +208,7 @@ the context.
 relEntry :: Entry -> Entry
 relEntry (EType KType) = EType KType
 relEntry (EType (KTy a)) = ETypeR a
+relEntry (EType (KFun k1 k2)) = EType (KFun k1 k2)
 relEntry (ETerm a) = ETerm a
 relEntry (ERet a) = ERet a
 relEntry (ECoer t1 t2) = ECoer t1 t2
@@ -217,11 +228,59 @@ data LookupEntry g x en where
     EHere :: LookupEntry (en : g) Zero (shiftEntry Zero en)
     EThere :: LookupEntry g x en -> LookupEntry (b : g) (Succ x) (shiftEntry Zero en)
 
+-- | Witness that a kind returns 'KType' (is 'KType' or 'KFun', never 'KTy').
+type TypeRetKind :: Kind -> Type
+data TypeRetKind k where
+    TRKType :: TypeRetKind KType
+    TRKFun :: TypeRetKind (KFun k1 k2)
+
+-- | Every declaration kind returns 'KType'.
+declKindTRK :: foreach (ks :: List Kind) -> TypeRetKind (declKind ks)
+declKindTRK [] = TRKType
+declKindTRK (_ : _) = TRKFun
+
+-- | Shifting preserves 'TypeRetKind'.
+shiftKindTRK :: forall (c :: Nat) k. TypeRetKind k -> TypeRetKind (shiftKind c k)
+shiftKindTRK TRKType = TRKType
+shiftKindTRK TRKFun = TRKFun
+
+-- | Substitution preserves 'TypeRetKind'.
+substKindTRK :: forall (c :: Nat) (s :: Repl) k. TypeRetKind k -> TypeRetKind (substKind c s k)
+substKindTRK TRKType = TRKType
+substKindTRK TRKFun = TRKFun
+
+-- | Parameter substitution preserves 'TypeRetKind'.
+substParamsKindTRK :: forall (env :: List Ty) k. TypeRetKind k -> TypeRetKind (substParamsKind env k)
+substParamsKindTRK TRKType = TRKType
+substParamsKindTRK TRKFun = TRKFun
+
+-- | True when a parameter-kind telescope and a type-argument list have the same length.
+sameLenKinds :: List Kind -> List Ty -> Bool
+sameLenKinds [] [] = True
+sameLenKinds (_ : ks) (_ : ts) = sameLenKinds ks ts
+sameLenKinds [] (_ : _) = False
+sameLenKinds (_ : _) [] = False
+
+-- | Shifting preserves 'sameLenKinds'.
+sameLenKindsShift :: foreach (c :: Nat) (ks :: List Kind) (ts :: List Ty) -> sameLenKinds ks (shiftTys c ts) :~: sameLenKinds ks ts
+sameLenKindsShift _ [] [] = Refl
+sameLenKindsShift _ [] (_ : _) = Refl
+sameLenKindsShift _ (_ : _) [] = Refl
+sameLenKindsShift c (_ : ks) (_ : ts) = sameLenKindsShift c ks ts
+
+-- | Substitution preserves 'sameLenKinds'.
+sameLenKindsSubst :: foreach (c :: Nat) (s :: Repl) (ks :: List Kind) (ts :: List Ty) -> sameLenKinds ks (substTys c s ts) :~: sameLenKinds ks ts
+sameLenKindsSubst _ _ [] [] = Refl
+sameLenKindsSubst _ _ [] (_ : _) = Refl
+sameLenKindsSubst _ _ (_ : _) [] = Refl
+sameLenKindsSubst c s (_ : ks) (_ : ts) = sameLenKindsSubst c s ks ts
+
 -- | A well-formed kind in context @g@.
 type WfKind :: Sig -> List Entry -> Kind -> Type
 data WfKind sig g k where
     WfKType :: WfKind sig g KType
     WfKTy :: HasKind sig g a KType -> WfKind sig g (KTy a)
+    WfKFun :: WfKind sig g k1 -> WfKind sig (EType k1 : g) k2 -> TypeRetKind k2 -> WfKind sig g (KFun k1 k2)
 
 {- | Kinding. See Note [Expressions in types and their kinds]. The domain of
 a dependent function type has kind 'KType'.
@@ -240,15 +299,23 @@ data HasKind sig g t k where
         HasKind sig g t2 k ->
         HasKind sig (ECoer t1 t2 : g) b KType ->
         HasKind sig g (TCoArr t1 t2 b) KType
-    KCon :: Lookup sig d (MkDecl ks cs) -> KArgs sig g ts ks [] -> HasKind sig g (TCon d ts) KType
-    KNew :: Lookup sig d (MkNewDecl ks rep) -> KArgs sig g ts ks [] -> HasKind sig g (TCon d ts) KType
+    KCon :: Lookup sig d decl -> HasKind sig g (TCon d) (substParamsKind [] (declKind (declParams decl)))
+    KApp ::
+        HasKind sig g f (KFun k1 k2) ->
+        HasKind sig g a k1 ->
+        TypeRetKind k2 ->
+        HasKind sig g (TApp f a) (substKind Zero (typeRepl a) k2)
+    KCast ::
+        HasKind sig g t (KFun k2a k2b) ->
+        RCoHas sig g rco (TAll (KFun k1a k1b) b1) (TAll (KFun k2a k2b) b2) ->
+        HasKind sig g (TCast t rco) (KFun k1a k1b)
     KPro ::
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig g ts ks [] ->
         Lookup cs i (MkCon slots) ->
         FieldsOf slots fts ->
         KFields sig g fs (substParamsList (revTys ts) fts) ->
-        HasKind sig g (TPro d i ts fs) (KTy (TCon d ts))
+        HasKind sig g (TPro d i ts fs) (KTy (tConApp d ts))
     KTm :: HasType sig (relCtx g) e a -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KTy a)
 
 {- | The arguments of a datatype against its parameter telescope. The reversed
@@ -280,11 +347,21 @@ data CoHas sig g co t1 t2 where
     CSym :: CoHas sig g co t1 t2 -> CoHas sig g (CoSym co) t2 t1
     CTrans :: CoHas sig g c1 t1 t2 -> CoHas sig g c2 t2 t3 -> CoHas sig g (CoTrans c1 c2) t1 t3
     CVar :: LookupEntry g x (ECoer t1 t2) -> CoHas sig g (CoVar x) t1 t2
-    CCon :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCon d kos) (TCon d ts1) (TCon d ts2)
+    CCon :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCon d kos) (tConApp d ts1) (tConApp d ts2)
+    CApp ::
+        CoHas sig g c1 f1 f2 ->
+        CoHas sig g c2 a1 a2 ->
+        HasKind sig g (TApp f1 a1) k ->
+        HasKind sig g (TApp f2 a2) k ->
+        CoHas sig g (CoApp c1 c2) (TApp f1 a1) (TApp f2 a2)
+    CAppL :: CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppL co) f1 f2
+    CAppR :: CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppR co) a1 a2
     CPro :: CoArgs sig g kos fs1 fs2 -> CoHas sig g (CoPro d i ts kos) (TPro d i ts fs1) (TPro d i ts fs2)
     CStep :: Step sig e e' -> HasType sig (relCtx g) e' a -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
     CNthCon ::
-        CoHas sig g co (TCon d1 ts1) (TCon d2 ts2) ->
+        CoHas sig g co u1 u2 ->
+        tConSpine u1 :~: IsConSpine d1 ts1 ->
+        tConSpine u2 :~: IsConSpine d2 ts2 ->
         Lookup ts1 k t1 ->
         Lookup ts2 k t2 ->
         CoHas sig g (CoNth k co) t1 t2
@@ -294,7 +371,9 @@ data CoHas sig g co t1 t2 where
         Lookup fs2 k f2 ->
         CoHas sig g (CoNth k co) f1 f2
     CField ::
-        CoHas sig g co (TCon d ts1) (TCon d ts2) ->
+        CoHas sig g co u1 u2 ->
+        tConSpine u1 :~: IsConSpine d ts1 ->
+        tConSpine u2 :~: IsConSpine d ts2 ->
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
         SlotAt slots k f r ->
@@ -333,9 +412,12 @@ data CoHas sig g co t1 t2 where
         HasKind sig g t k ->
         CoHas sig g (CoInst co t) (instTy b1 t) (instTy b2 t)
     CFieldR ::
-        RCoHas sig g rco (TCon d ts1) (TCon d ts2) ->
+        RCoHas sig g rco u1 u2 ->
+        tConSpine u1 :~: IsConSpine d ts1 ->
+        tConSpine u2 :~: IsConSpine d ts2 ->
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
+        sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f RNom ->
         NoTmTy f ->
         SlotsOk sig g slots xs kos es (revTys ts1) ->
@@ -365,8 +447,15 @@ sides; 'RRep' for field types).
 type SlotAt :: List Slot -> Nat -> Ty -> Role -> Type
 data SlotAt slots k f r where
     SAExKHere :: SlotAt (SEx (KTy f) : slots) Zero f RNom
+    SAExArrHere ::
+        SlotAt
+            (SEx (KFun k1 k2) : slots)
+            Zero
+            (TAll (KFun k1 k2) (TAll KType (TArr (TVar Zero) (TVar Zero))))
+            RNom
     SAExTThere :: SlotAt slots k f r -> SlotAt (SEx KType : slots) k f r
     SAExKThere :: SlotAt slots k f r -> SlotAt (SEx (KTy a) : slots) (Succ k) f r
+    SAExArrThere :: SlotAt slots k f r -> SlotAt (SEx (KFun k1 k2) : slots) (Succ k) f r
     SAEqL :: SlotAt (SEq (MkEqn l rt) : slots) Zero l RNom
     SAEqR :: SlotAt (SEq (MkEqn l rt) : slots) (Succ Zero) rt RNom
     SAEqThere :: SlotAt slots k f r -> SlotAt (SEq eqn : slots) (Succ (Succ k)) f r
@@ -409,6 +498,7 @@ type RoleKind :: RoleTable -> List Role -> Kind -> Type
 data RoleKind rt rs k where
     RKType :: RoleKind rt rs KType
     RKTy :: RoleTy rt rs a RNom -> RoleKind rt rs (KTy a)
+    RKFun :: RoleKind rt rs k1 -> RoleKind rt (RNom : rs) k2 -> RoleKind rt rs (KFun k1 k2)
 
 -- | @RoleTy rt rs t req@: @t@ respects role demand @req@ in parameter roles @rs@.
 type RoleTy :: RoleTable -> List Role -> Ty -> Role -> Type
@@ -423,16 +513,21 @@ data RoleTy rt rs t req where
         RoleTy rt rs t2 RNom ->
         RoleTy rt (RNom : rs) b req ->
         RoleTy rt rs (TCoArr t1 t2 b) req
-    RTCon ::
+    RTCon :: RoleTy rt rs (TCon d) req
+    RTApp ::
+        RoleTy rt rs f req ->
+        RoleTy rt rs a (composeRole req RNom) ->
+        RoleTy rt rs (TApp f a) req
+    RTDApp ::
         Lookup rt d drs ->
         RoleArgs rt rs us drs req ->
-        RoleTy rt rs (TCon d us) req
+        RoleTy rt rs (tConApp d us) req
     RTPro :: RoleTys rt rs ts RNom -> RoleTys rt rs fs RNom -> RoleTy rt rs (TPro d i ts fs) req
 
--- | 'RoleTy' on each argument of a type constructor against its declared roles.
+-- | 'RoleTy' on a prefix of arguments of a type constructor against its declared roles.
 type RoleArgs :: RoleTable -> List Role -> List Ty -> List Role -> Role -> Type
 data RoleArgs rt rs us drs req where
-    RANil :: RoleArgs rt rs [] [] req
+    RANil :: RoleArgs rt rs [] drs req
     RACons ::
         RoleTy rt rs u (composeRole req r) ->
         RoleArgs rt rs us drs req ->
@@ -515,7 +610,7 @@ data RCoHas sig g rco t1 t2 where
     RCNew ::
         Lookup sig d (MkNewDecl ks rep) ->
         KArgs sig g ts ks [] ->
-        RCoHas sig g (RCoNew d ts) (TCon d ts) (substParams (revTys ts) rep)
+        RCoHas sig g (RCoNew d ts) (tConApp d ts) (substParams (revTys ts) rep)
     RCArr ::
         RCoHas sig g r1 a1 a2 ->
         RCoHas sig g r2 b1 b2 ->
@@ -532,7 +627,13 @@ data RCoHas sig g rco t1 t2 where
         RolesSig sig rt ->
         Lookup rt d rs ->
         RCoArgs sig g rargs rs ts1 ts2 ->
-        RCoHas sig g (RCoCon d rargs) (TCon d ts1) (TCon d ts2)
+        RCoHas sig g (RCoCon d rargs) (tConApp d ts1) (tConApp d ts2)
+    RCApp ::
+        RCoHas sig g rco f1 f2 ->
+        CoHas sig g co a1 a2 ->
+        HasKind sig g (TApp f1 a1) k ->
+        HasKind sig g (TApp f2 a2) k ->
+        RCoHas sig g (RCoApp rco co) (TApp f1 a1) (TApp f2 a2)
     RCDom ::
         RCoHas sig g rco (TArr a1 b1) (TArr a2 b2) ->
         RCoHas sig g (RCoDom rco) a1 a2
@@ -552,6 +653,15 @@ data RCoHas sig g rco t1 t2 where
             (RCoInstK rco t)
             (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom rco)))))
             (instTy b2 t)
+    RCInstArr ::
+        RCoHas sig g rco (TAll (KFun k1a k1b) b1) (TAll (KFun k2a k2b) b2) ->
+        HasKind sig g t (KFun k2a k2b) ->
+        RCoHas
+            sig
+            g
+            (RCoInstArr rco t)
+            (instTy b1 (TCast t rco))
+            (instTy b2 t)
     RCPiDom ::
         RCoHas sig g rco (TPi a1 b1) (TPi a2 b2) ->
         RCoHas sig g (RCoPiDom rco) a1 a2
@@ -569,9 +679,12 @@ data RCoHas sig g rco t1 t2 where
             (instCo b1 (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco)))))
             (instCo b2 co)
     RCField ::
-        RCoHas sig g rco (TCon d ts1) (TCon d ts2) ->
+        RCoHas sig g rco u1 u2 ->
+        tConSpine u1 :~: IsConSpine d ts1 ->
+        tConSpine u2 :~: IsConSpine d ts2 ->
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
+        sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f r ->
         NoTmTy f ->
         SlotsOk sig g slots xs kos es (revTys ts1) ->
@@ -585,10 +698,10 @@ data RCoHas sig g rco t1 t2 where
             :~: Just t2 ->
         RCoHas sig g (RCoField j k xs kos es rco) t1 t2
 
--- | 'RCoHas' on the role-tagged arguments of 'RCoCon'.
+-- | 'RCoHas' on a prefix of role-tagged arguments of 'RCoCon'.
 type RCoArgs :: Sig -> List Entry -> List RArg -> List Role -> List Ty -> List Ty -> Type
 data RCoArgs sig g rargs rs ts1 ts2 where
-    RCoArgsNil :: RCoArgs sig g [] [] [] []
+    RCoArgsNil :: RCoArgs sig g [] rs [] []
     RCoArgsNom ::
         CoHas sig g co t1 t2 ->
         RCoArgs sig g rargs rs ts1 ts2 ->
@@ -662,14 +775,15 @@ data TyHead t h where
     THAll :: TyHead (TAll k b) (Succ Zero)
     THPi :: TyHead (TPi a b) (Succ (Succ Zero))
     THCoArr :: TyHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
-    THCon :: TyHead (TCon d ts) (Succ (Succ (Succ (Succ Zero))))
+    THCon :: TyHead (TCon d) (Succ (Succ (Succ (Succ Zero))))
     THPro :: TyHead (TPro d i ts fs) (Succ (Succ (Succ (Succ (Succ Zero)))))
+    THApp :: TyHead (TApp f a) (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
 
 -- | Two types with different outer heads. See Note [Omitted alternatives].
 type Apart :: Ty -> Ty -> Type
 data Apart t1 t2 where
     ApartPro :: Neq i j -> Apart (TPro d1 i ts1 fs1) (TPro d2 j ts2 fs2)
-    ApartCon :: Neq d1 d2 -> Apart (TCon d1 ts1) (TCon d2 ts2)
+    ApartCon :: Neq d1 d2 -> Apart (TCon d1) (TCon d2)
     ApartHead :: TyHead t1 h1 -> TyHead t2 h2 -> Neq h1 h2 -> Apart t1 t2
 
 -- | The typing judgment. See Note [Expressions in types and their kinds].
@@ -701,17 +815,17 @@ data HasType sig g e a where
         Lookup cs i (MkCon slots) ->
         KArgs sig g ts ks [] ->
         SlotsOk sig g slots xs kos es (revTys ts) ->
-        HasType sig g (ECon d i ts (slotOrder slots) xs kos es) (TCon d ts)
+        HasType sig g (ECon d i ts (slotOrder slots) xs kos es) (tConApp d ts)
     TyCase ::
-        HasType sig g e (TCon d ts) ->
+        HasType sig g e (tConApp d ts) ->
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig g ts ks [] ->
         HasKind sig g r KType ->
         AltsOk sig g alts cs ts r ->
         HasType sig g (ECase e r alts) r
     TyCaseR ::
-        HasType sig g e (TCon d ts) ->
-        HasKind sig g i (KTy (TCon d ts)) ->
+        HasType sig g e (tConApp d ts) ->
+        HasKind sig g i (KTy (tConApp d ts)) ->
         CoHas sig g co i (reflect e) ->
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig g ts ks [] ->

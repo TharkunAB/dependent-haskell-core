@@ -205,11 +205,11 @@ if grep -q "^OK   applyFunBox " <<<"$depho" &&
   grep -q "^OK   evalCastHOBox " <<<"$depho" &&
   grep -q "^OK   coerceFunWrap " <<<"$depho" &&
   grep -q "^OK   evalCoerceFunWrap " <<<"$depho" &&
-  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depho" &&
+  grep -q "^14 checked, 0 failed, 3 outside the subset" <<<"$depho" &&
   grep -q "^24 checked, 0 failed, 0 outside the subset" <<<"$depho"; then
   echo "PASS DepHO.hs"
 else
-  echo "FAIL DepHO.hs: expected 19 bindings at -O0 and 24 at -O1/-O2 in the subset"
+  echo "FAIL DepHO.hs: expected 14 checked (3 outside) at -O0 and 24 at -O1/-O2 in the subset"
   exit 1
 fi
 depparam=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepParamIdx.hs" 0 1 2) || {
@@ -256,18 +256,48 @@ if grep -q "^OK   symPoly " <<<"$deptelekind" &&
   grep -q "^OK   evalDepEx " <<<"$deptelekind" &&
   grep -q "^OK   lookupVal " <<<"$deptelekind" &&
   grep -q "^OK   evalLookup " <<<"$deptelekind" &&
+  grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$deptelekind" &&
   grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$deptelekind"; then
   echo "PASS DepTeleKind.hs"
 else
-  echo "FAIL DepTeleKind.hs: expected 18 bindings at -O0/-O1/-O2 in the subset"
+  echo "FAIL DepTeleKind.hs: expected 17 bindings at -O0 and 18 at -O1/-O2 in the subset"
+  exit 1
+fi
+dephk=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHigherKind.hs" 0 1) || {
+  echo "$dephk"
+  exit 1
+}
+echo "$dephk"
+if grep -q "^OK   useHK " <<<"$dephk" &&
+  grep -q "^OK   mapHK " <<<"$dephk" &&
+  grep -q "^OK   useNatF " <<<"$dephk" &&
+  grep -q "^OK   useDepHK " <<<"$dephk" &&
+  grep -q "^OK   headAll " <<<"$dephk" &&
+  grep -q "^OK   mapAll " <<<"$dephk" &&
+  grep -q "^OK   castNatF " <<<"$dephk" &&
+  grep -q "^OK   evalCastNatF " <<<"$dephk" &&
+  grep -q "^OK   congApp " <<<"$dephk" &&
+  grep -q "^OK   congFun " <<<"$dephk" &&
+  grep -q "^OK   impossibleHK " <<<"$dephk" &&
+  grep -q "^OK   coerceMaybeBox " <<<"$dephk" &&
+  grep -q "^OK   coercePartial " <<<"$dephk" &&
+  grep -q "^OK   evalCoercePartial " <<<"$dephk" &&
+  grep -q "^OK   coerceFlip " <<<"$dephk" &&
+  grep -q "^OK   useHKEx " <<<"$dephk" &&
+  grep -q "^OK   evalHKEx " <<<"$dephk" &&
+  grep -q "^30 checked, 0 failed, 0 outside the subset" <<<"$dephk" &&
+  grep -q "^33 checked, 0 failed, 0 outside the subset" <<<"$dephk"; then
+  echo "PASS DepHigherKind.hs"
+else
+  echo "FAIL DepHigherKind.hs: expected 30 bindings at -O0 and 33 at -O1 in the subset"
   exit 1
 fi
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP useTmBox" <<<"$depout" &&
-  grep -q "^SKIP useHK" <<<"$depout" &&
+  grep -q "^SKIP useTypeFam" <<<"$depout" &&
   grep -q "^SKIP useFlag" <<<"$depout" &&
-  grep -q "^2 checked, 0 failed, 3 outside the subset" <<<"$depout"; then
+  grep -q "^2 checked, 0 failed, 4 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

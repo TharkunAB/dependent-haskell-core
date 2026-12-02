@@ -1,9 +1,10 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE TypeOperators #-}
 
-{- | Dependent Core outside the subset of the second kernel (slice 6b):
-an expression ('TTm') in a constructor field type, a higher-kinded type
-constructor parameter (slice 7), and a type-class constraint.
+{- | Dependent Core outside the subset of the second kernel (slice 7):
+an expression ('TTm') in a constructor field type, a closed type family,
+and a type-class constraint.
 -}
 module DepOutside where
 
@@ -27,12 +28,13 @@ data TmBox (n :: Nat) = MkTmBox (Tag (plus n Z))
 useTmBox :: forall (n :: Nat). TmBox n -> Bool
 useTmBox (MkTmBox (MkTag b)) = b
 
-data HK (f :: Type -> Type) (a :: Type) = MkHK (f a)
+type family F a :: Type where
+    F Bool = Nat
+    F Nat = Bool
 
--- | Outside the subset: higher-kinded parameter @f :: Type -> Type@ (slice 7).
-useHK :: forall (a :: Type). HK Maybe a -> Bool
-useHK (MkHK Nothing) = False
-useHK (MkHK (Just _)) = True
+-- | Outside the subset: closed type family.
+useTypeFam :: F Bool -> Nat
+useTypeFam n = n
 
 class Flag a where
     flagOf :: a -> Bool

@@ -55,9 +55,20 @@ module DHCore.Dep.Ends (
     consEnd (..),
     consJust (..),
     conEnd (..),
+    conEndOf (..),
+    appEnd (..),
+    appJust (..),
+    appLEnd (..),
+    appLArg (..),
+    appREnd (..),
+    appRArg (..),
     proEnd (..),
     nthEnd (..),
     nthArg (..),
+    nthConSpine (..),
+    fieldSpine (..),
+    fieldSpineR (..),
+    fieldSpineRR (..),
     pushXsOrd (..),
     pushKosOrd (..),
     pushEsOrd (..),
@@ -119,6 +130,9 @@ pushXsOrd (TagTy : ord) j co [] k xs0 kos0 es0 = pushXsOrd ord j co [] k xs0 kos
 pushXsOrd (TagTyK : ord) j co (x : xs) k xs0 kos0 es0 =
     TTm (ECast (unreflect x) (CoField j k xs0 kos0 es0 co)) : pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
 pushXsOrd (TagTyK : ord) j co [] k xs0 kos0 es0 = pushXsOrd ord j co [] (Succ k) xs0 kos0 es0
+pushXsOrd (TagTyArr : ord) j co (x : xs) k xs0 kos0 es0 =
+    TCast x (RCoSym (RCoSub (CoField j k xs0 kos0 es0 co))) : pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
+pushXsOrd (TagTyArr : ord) j co [] k xs0 kos0 es0 = pushXsOrd ord j co [] (Succ k) xs0 kos0 es0
 pushXsOrd (TagCo : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ (Succ k)) xs0 kos0 es0
 pushXsOrd (TagTm : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
 pushXsOrd (TagRet : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
@@ -132,6 +146,7 @@ pushKosOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Exp
 pushKosOrd [] _ _ _ _ _ _ _ _ = []
 pushKosOrd (TagTy : ord) j co xs k kos es kos0 es0 = pushKosOrd ord j co xs k kos es kos0 es0
 pushKosOrd (TagTyK : ord) j co xs k kos es kos0 es0 = pushKosOrd ord j co xs (Succ k) kos es kos0 es0
+pushKosOrd (TagTyArr : ord) j co xs k kos es kos0 es0 = pushKosOrd ord j co xs (Succ k) kos es kos0 es0
 pushKosOrd (TagCo : ord) j co xs k (c : kos) es kos0 es0 =
     CoTrans (CoSym (CoField j k xs kos0 es0 co)) (CoTrans c (CoField j (Succ k) xs kos0 es0 co)) : pushKosOrd ord j co xs (Succ (Succ k)) kos es kos0 es0
 pushKosOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushKosOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
@@ -145,6 +160,7 @@ pushEsOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr
 pushEsOrd [] _ _ _ _ _ _ _ _ = []
 pushEsOrd (TagTy : ord) j co xs k kos es kos0 es0 = pushEsOrd ord j co xs k kos es kos0 es0
 pushEsOrd (TagTyK : ord) j co xs k kos es kos0 es0 = pushEsOrd ord j co xs (Succ k) kos es kos0 es0
+pushEsOrd (TagTyArr : ord) j co xs k kos es kos0 es0 = pushEsOrd ord j co xs (Succ k) kos es kos0 es0
 pushEsOrd (TagCo : ord) j co xs k (_ : kos) es kos0 es0 = pushEsOrd ord j co xs (Succ (Succ k)) kos es kos0 es0
 pushEsOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushEsOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
 pushEsOrd (TagTm : ord) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
@@ -160,6 +176,9 @@ pushXsOrdR (TagTy : ord) j rco [] k xs0 kos0 es0 = pushXsOrdR ord j rco [] k xs0
 pushXsOrdR (TagTyK : ord) j rco (x : xs) k xs0 kos0 es0 =
     TTm (ECast (unreflect x) (CoFieldR j k xs0 kos0 es0 rco)) : pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
 pushXsOrdR (TagTyK : ord) j rco [] k xs0 kos0 es0 = pushXsOrdR ord j rco [] (Succ k) xs0 kos0 es0
+pushXsOrdR (TagTyArr : ord) j rco (x : xs) k xs0 kos0 es0 =
+    TCast x (RCoSym (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
+pushXsOrdR (TagTyArr : ord) j rco [] k xs0 kos0 es0 = pushXsOrdR ord j rco [] (Succ k) xs0 kos0 es0
 pushXsOrdR (TagCo : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsOrdR (TagTm : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
 pushXsOrdR (TagRet : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
@@ -169,6 +188,7 @@ pushKosOrdR :: List SlotTag -> Nat -> RCo -> List Ty -> Nat -> List Co -> List E
 pushKosOrdR [] _ _ _ _ _ _ _ _ = []
 pushKosOrdR (TagTy : ord) j rco xs k kos es kos0 es0 = pushKosOrdR ord j rco xs k kos es kos0 es0
 pushKosOrdR (TagTyK : ord) j rco xs k kos es kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos es kos0 es0
+pushKosOrdR (TagTyArr : ord) j rco xs k kos es kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushKosOrdR (TagCo : ord) j rco xs k (c : kos) es kos0 es0 =
     CoTrans (CoSym (CoFieldR j k xs kos0 es0 rco)) (CoTrans c (CoFieldR j (Succ k) xs kos0 es0 rco)) : pushKosOrdR ord j rco xs (Succ (Succ k)) kos es kos0 es0
 pushKosOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushKosOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
@@ -182,6 +202,7 @@ pushEsOrdR :: List SlotTag -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Ex
 pushEsOrdR [] _ _ _ _ _ _ _ _ = []
 pushEsOrdR (TagTy : ord) j rco xs k kos es kos0 es0 = pushEsOrdR ord j rco xs k kos es kos0 es0
 pushEsOrdR (TagTyK : ord) j rco xs k kos es kos0 es0 = pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
+pushEsOrdR (TagTyArr : ord) j rco xs k kos es kos0 es0 = pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushEsOrdR (TagCo : ord) j rco xs k (_ : kos) es kos0 es0 = pushEsOrdR ord j rco xs (Succ (Succ k)) kos es kos0 es0
 pushEsOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushEsOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsOrdR (TagTm : ord) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
@@ -200,6 +221,9 @@ coLeft _ (CoRefl t) = Just t
 coLeft sig (CoSym co) = coRight sig co
 coLeft sig (CoTrans c1 _) = coLeft sig c1
 coLeft sig (CoCon d kos) = conEnd d (coLefts sig kos)
+coLeft sig (CoApp c1 c2) = appEnd (coLeft sig c1) (coLeft sig c2)
+coLeft sig (CoAppL co) = appLEnd (coLeft sig co)
+coLeft sig (CoAppR co) = appREnd (coLeft sig co)
 coLeft sig (CoPro d i ts kos) = proEnd d i ts (coLefts sig kos)
 coLeft _ (CoStep e _) = Just (TTm e)
 coLeft sig (CoNth k co) = nthEnd k (coLeft sig co)
@@ -223,6 +247,9 @@ coRight _ (CoRefl t) = Just t
 coRight sig (CoSym co) = coLeft sig co
 coRight sig (CoTrans _ c2) = coRight sig c2
 coRight sig (CoCon d kos) = conEnd d (coRights sig kos)
+coRight sig (CoApp c1 c2) = appEnd (coRight sig c1) (coRight sig c2)
+coRight sig (CoAppL co) = appLEnd (coRight sig co)
+coRight sig (CoAppR co) = appREnd (coRight sig co)
 coRight sig (CoPro d i ts kos) = proEnd d i ts (coRights sig kos)
 coRight _ (CoStep _ e') = Just (reflect e')
 coRight sig (CoNth k co) = nthEnd k (coRight sig co)
@@ -245,15 +272,17 @@ rcoLeft _ (RCoRefl t) = Just t
 rcoLeft sig (RCoSym r) = rcoRight sig r
 rcoLeft sig (RCoTrans r1 _) = rcoLeft sig r1
 rcoLeft sig (RCoSub co) = coLeft sig co
-rcoLeft _ (RCoNew d ts) = Just (TCon d ts)
+rcoLeft _ (RCoNew d ts) = Just (tConApp d ts)
 rcoLeft sig (RCoArr r1 r2) = arrEnd (rcoLeft sig r1) (rcoLeft sig r2)
 rcoLeft sig (RCoAll k r) = allEnd k (rcoLeft sig r)
 rcoLeft sig (RCoPi a r) = piEnd a (rcoLeft sig r)
 rcoLeft sig (RCoCon d rargs) = conEnd d (rcoArgLefts sig rargs)
+rcoLeft sig (RCoApp r co) = appEnd (rcoLeft sig r) (coLeft sig co)
 rcoLeft sig (RCoDom r) = domEnd (rcoLeft sig r)
 rcoLeft sig (RCoCod r) = codEnd (rcoLeft sig r)
 rcoLeft sig (RCoInst r t) = instEnd t (rcoLeft sig r)
 rcoLeft sig (RCoInstK r t) = instEnd (TTm (ECast (unreflect t) (CoSym (CoAllDom r)))) (rcoLeft sig r)
+rcoLeft sig (RCoInstArr r t) = instEnd (TCast t r) (rcoLeft sig r)
 rcoLeft sig (RCoPiDom r) = piDomEnd (rcoLeft sig r)
 rcoLeft sig (RCoInstR r e) = instRLeftEnd r e (rcoLeft sig r)
 rcoLeft sig (RCoCoInst r co) = coInstLeftEnd r co (rcoLeft sig r)
@@ -270,10 +299,12 @@ rcoRight sig (RCoArr r1 r2) = arrEnd (rcoRight sig r1) (rcoRight sig r2)
 rcoRight sig (RCoAll k r) = allEnd k (rcoRight sig r)
 rcoRight sig (RCoPi a r) = piEnd a (rcoRight sig r)
 rcoRight sig (RCoCon d rargs) = conEnd d (rcoArgRights sig rargs)
+rcoRight sig (RCoApp r co) = appEnd (rcoRight sig r) (coRight sig co)
 rcoRight sig (RCoDom r) = domEnd (rcoRight sig r)
 rcoRight sig (RCoCod r) = codEnd (rcoRight sig r)
 rcoRight sig (RCoInst r t) = instEnd t (rcoRight sig r)
 rcoRight sig (RCoInstK r t) = instEnd t (rcoRight sig r)
+rcoRight sig (RCoInstArr r t) = instEnd t (rcoRight sig r)
 rcoRight sig (RCoPiDom r) = piDomEnd (rcoRight sig r)
 rcoRight sig (RCoInstR r e) = instRRightEnd e (rcoRight sig r)
 rcoRight sig (RCoCoInst r co) = coInstRightEnd co (rcoRight sig r)
@@ -343,7 +374,9 @@ domArg (TVar _) = Nothing
 domArg (TAll _ _) = Nothing
 domArg (TPi _ _) = Nothing
 domArg (TCoArr _ _ _) = Nothing
-domArg (TCon _ _) = Nothing
+domArg (TCon _) = Nothing
+domArg (TApp _ _) = Nothing
+domArg (TCast _ _) = Nothing
 domArg (TPro _ _ _ _) = Nothing
 domArg (TTm _) = Nothing
 
@@ -359,7 +392,9 @@ codArg (TVar _) = Nothing
 codArg (TAll _ _) = Nothing
 codArg (TPi _ _) = Nothing
 codArg (TCoArr _ _ _) = Nothing
-codArg (TCon _ _) = Nothing
+codArg (TCon _) = Nothing
+codArg (TApp _ _) = Nothing
+codArg (TCast _ _) = Nothing
 codArg (TPro _ _ _ _) = Nothing
 codArg (TTm _) = Nothing
 
@@ -375,7 +410,9 @@ instArg _ (TVar _) = Nothing
 instArg _ (TArr _ _) = Nothing
 instArg _ (TPi _ _) = Nothing
 instArg _ (TCoArr _ _ _) = Nothing
-instArg _ (TCon _ _) = Nothing
+instArg _ (TCon _) = Nothing
+instArg _ (TApp _ _) = Nothing
+instArg _ (TCast _ _) = Nothing
 instArg _ (TPro _ _ _ _) = Nothing
 instArg _ (TTm _) = Nothing
 
@@ -391,7 +428,9 @@ piDomArg (TVar _) = Nothing
 piDomArg (TArr _ _) = Nothing
 piDomArg (TAll _ _) = Nothing
 piDomArg (TCoArr _ _ _) = Nothing
-piDomArg (TCon _ _) = Nothing
+piDomArg (TCon _) = Nothing
+piDomArg (TApp _ _) = Nothing
+piDomArg (TCast _ _) = Nothing
 piDomArg (TPro _ _ _ _) = Nothing
 piDomArg (TTm _) = Nothing
 
@@ -407,7 +446,9 @@ instRLeftArg _ _ (TVar _) = Nothing
 instRLeftArg _ _ (TArr _ _) = Nothing
 instRLeftArg _ _ (TAll _ _) = Nothing
 instRLeftArg _ _ (TCoArr _ _ _) = Nothing
-instRLeftArg _ _ (TCon _ _) = Nothing
+instRLeftArg _ _ (TCon _) = Nothing
+instRLeftArg _ _ (TApp _ _) = Nothing
+instRLeftArg _ _ (TCast _ _) = Nothing
 instRLeftArg _ _ (TPro _ _ _ _) = Nothing
 instRLeftArg _ _ (TTm _) = Nothing
 
@@ -423,7 +464,9 @@ instRRightArg _ (TVar _) = Nothing
 instRRightArg _ (TArr _ _) = Nothing
 instRRightArg _ (TAll _ _) = Nothing
 instRRightArg _ (TCoArr _ _ _) = Nothing
-instRRightArg _ (TCon _ _) = Nothing
+instRRightArg _ (TCon _) = Nothing
+instRRightArg _ (TApp _ _) = Nothing
+instRRightArg _ (TCast _ _) = Nothing
 instRRightArg _ (TPro _ _ _ _) = Nothing
 instRRightArg _ (TTm _) = Nothing
 
@@ -440,7 +483,9 @@ coInstLeftArg _ _ (TVar _) = Nothing
 coInstLeftArg _ _ (TArr _ _) = Nothing
 coInstLeftArg _ _ (TAll _ _) = Nothing
 coInstLeftArg _ _ (TPi _ _) = Nothing
-coInstLeftArg _ _ (TCon _ _) = Nothing
+coInstLeftArg _ _ (TCon _) = Nothing
+coInstLeftArg _ _ (TApp _ _) = Nothing
+coInstLeftArg _ _ (TCast _ _) = Nothing
 coInstLeftArg _ _ (TPro _ _ _ _) = Nothing
 coInstLeftArg _ _ (TTm _) = Nothing
 
@@ -456,7 +501,9 @@ coInstRightArg _ (TVar _) = Nothing
 coInstRightArg _ (TArr _ _) = Nothing
 coInstRightArg _ (TAll _ _) = Nothing
 coInstRightArg _ (TPi _ _) = Nothing
-coInstRightArg _ (TCon _ _) = Nothing
+coInstRightArg _ (TCon _) = Nothing
+coInstRightArg _ (TApp _ _) = Nothing
+coInstRightArg _ (TCast _ _) = Nothing
 coInstRightArg _ (TPro _ _ _ _) = Nothing
 coInstRightArg _ (TTm _) = Nothing
 
@@ -472,7 +519,9 @@ coArrArgL (TVar _) = Nothing
 coArrArgL (TArr _ _) = Nothing
 coArrArgL (TAll _ _) = Nothing
 coArrArgL (TPi _ _) = Nothing
-coArrArgL (TCon _ _) = Nothing
+coArrArgL (TCon _) = Nothing
+coArrArgL (TApp _ _) = Nothing
+coArrArgL (TCast _ _) = Nothing
 coArrArgL (TPro _ _ _ _) = Nothing
 coArrArgL (TTm _) = Nothing
 
@@ -488,7 +537,9 @@ coArrArgR (TVar _) = Nothing
 coArrArgR (TArr _ _) = Nothing
 coArrArgR (TAll _ _) = Nothing
 coArrArgR (TPi _ _) = Nothing
-coArrArgR (TCon _ _) = Nothing
+coArrArgR (TCon _) = Nothing
+coArrArgR (TApp _ _) = Nothing
+coArrArgR (TCast _ _) = Nothing
 coArrArgR (TPro _ _ _ _) = Nothing
 coArrArgR (TTm _) = Nothing
 
@@ -501,13 +552,62 @@ allDomEnd (Just t) = allDomArg t
 allDomArg :: Ty -> Maybe Ty
 allDomArg (TAll (KTy a) _) = Just a
 allDomArg (TAll KType _) = Nothing
+allDomArg (TAll (KFun _ _) _) = Nothing
 allDomArg (TVar _) = Nothing
 allDomArg (TArr _ _) = Nothing
 allDomArg (TPi _ _) = Nothing
 allDomArg (TCoArr _ _ _) = Nothing
-allDomArg (TCon _ _) = Nothing
+allDomArg (TCon _) = Nothing
+allDomArg (TApp _ _) = Nothing
+allDomArg (TCast _ _) = Nothing
 allDomArg (TPro _ _ _ _) = Nothing
 allDomArg (TTm _) = Nothing
+
+-- | Curried type application from two optional types.
+appEnd :: Maybe Ty -> Maybe Ty -> Maybe Ty
+appEnd Nothing _ = Nothing
+appEnd (Just f) ma = appJust f ma
+
+-- | See 'appEnd'.
+appJust :: Ty -> Maybe Ty -> Maybe Ty
+appJust _ Nothing = Nothing
+appJust f (Just a) = Just (TApp f a)
+
+-- | Function part of an optional curried type application.
+appLEnd :: Maybe Ty -> Maybe Ty
+appLEnd Nothing = Nothing
+appLEnd (Just t) = appLArg t
+
+-- | See 'appLEnd'.
+appLArg :: Ty -> Maybe Ty
+appLArg (TApp f _) = Just f
+appLArg (TVar _) = Nothing
+appLArg (TArr _ _) = Nothing
+appLArg (TAll _ _) = Nothing
+appLArg (TPi _ _) = Nothing
+appLArg (TCoArr _ _ _) = Nothing
+appLArg (TCon _) = Nothing
+appLArg (TCast _ _) = Nothing
+appLArg (TPro _ _ _ _) = Nothing
+appLArg (TTm _) = Nothing
+
+-- | Argument part of an optional curried type application.
+appREnd :: Maybe Ty -> Maybe Ty
+appREnd Nothing = Nothing
+appREnd (Just t) = appRArg t
+
+-- | See 'appREnd'.
+appRArg :: Ty -> Maybe Ty
+appRArg (TApp _ a) = Just a
+appRArg (TVar _) = Nothing
+appRArg (TArr _ _) = Nothing
+appRArg (TAll _ _) = Nothing
+appRArg (TPi _ _) = Nothing
+appRArg (TCoArr _ _ _) = Nothing
+appRArg (TCon _) = Nothing
+appRArg (TCast _ _) = Nothing
+appRArg (TPro _ _ _ _) = Nothing
+appRArg (TTm _) = Nothing
 
 -- | The type of a call at the types of its arguments, if they exist.
 callEnd :: Expr -> Maybe (List Ty) -> Maybe Ty
@@ -537,7 +637,12 @@ consJust t (Just ts) = Just (t : ts)
 -- | A datatype applied to types, if they exist.
 conEnd :: Nat -> Maybe (List Ty) -> Maybe Ty
 conEnd _ Nothing = Nothing
-conEnd d (Just ts) = Just (TCon d ts)
+conEnd d (Just ts) = Just (tConApp d ts)
+
+-- | Decompose an optional type as a curried type-constructor spine.
+conEndOf :: Maybe Ty -> ConSpine
+conEndOf Nothing = NoConSpine
+conEndOf (Just t) = tConSpine t
 
 -- | A promoted constructor applied to type arguments and field types, if they exist.
 proEnd :: Nat -> Nat -> List Ty -> Maybe (List Ty) -> Maybe Ty
@@ -549,10 +654,18 @@ nthEnd :: Nat -> Maybe Ty -> Maybe Ty
 nthEnd _ Nothing = Nothing
 nthEnd k (Just t) = nthArg k t
 
+-- | Argument @k@ of a decomposed type-constructor spine.
+nthConSpine :: Nat -> ConSpine -> Maybe Ty
+nthConSpine _ NoConSpine = Nothing
+nthConSpine _ IsCastSpine = Nothing
+nthConSpine k (IsConSpine _ ts) = nthMay ts k
+
 -- | See 'nthEnd'.
 nthArg :: Nat -> Ty -> Maybe Ty
-nthArg k (TCon _ ts) = nthMay ts k
+nthArg k (TApp f a) = nthConSpine k (tConSpine (TApp f a))
 nthArg k (TPro _ _ _ fs) = nthMay fs k
+nthArg _ (TCon _) = Nothing
+nthArg _ (TCast _ _) = Nothing
 nthArg _ (TVar _) = Nothing
 nthArg _ (TArr _ _) = Nothing
 nthArg _ (TAll _ _) = Nothing
@@ -570,15 +683,14 @@ fieldEnd _ _ _ _ _ Nothing = Nothing
 fieldEnd sig j k xs es (Just t) = fieldArg sig j k xs es t
 
 -- | See 'fieldEnd'.
+fieldSpine :: Sig -> Nat -> Nat -> List Ty -> List Expr -> ConSpine -> Maybe Ty
+fieldSpine _ _ _ _ _ NoConSpine = Nothing
+fieldSpine _ _ _ _ _ IsCastSpine = Nothing
+fieldSpine sig j k xs es (IsConSpine d ts) = instSlotOf sig d j k (revTys ts) xs es
+
+-- | See 'fieldEnd'.
 fieldArg :: Sig -> Nat -> Nat -> List Ty -> List Expr -> Ty -> Maybe Ty
-fieldArg sig j k xs es (TCon d ts) = instSlotOf sig d j k (revTys ts) xs es
-fieldArg _ _ _ _ _ (TVar _) = Nothing
-fieldArg _ _ _ _ _ (TArr _ _) = Nothing
-fieldArg _ _ _ _ _ (TAll _ _) = Nothing
-fieldArg _ _ _ _ _ (TPi _ _) = Nothing
-fieldArg _ _ _ _ _ (TCoArr _ _ _) = Nothing
-fieldArg _ _ _ _ _ (TPro _ _ _ _) = Nothing
-fieldArg _ _ _ _ _ (TTm _) = Nothing
+fieldArg sig j k xs es t = fieldSpine sig j k xs es (tConSpine t)
 
 -- | Instantiate slot @k@ of constructor @j@ of datatype @d@ from reversed parameter types @env@.
 instSlotOf :: Sig -> Nat -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
@@ -606,15 +718,14 @@ fieldEndR _ _ _ _ _ _ _ Nothing = Nothing
 fieldEndR sig j k co xs kos es (Just t) = fieldArgR sig j k co xs kos es t
 
 -- | See 'fieldEndR'.
+fieldSpineR :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> ConSpine -> Maybe Ty
+fieldSpineR _ _ _ _ _ _ _ NoConSpine = Nothing
+fieldSpineR _ _ _ _ _ _ _ IsCastSpine = Nothing
+fieldSpineR sig j k co xs kos es (IsConSpine d ts) = instSlotROf sig d j k (revTys ts) co xs kos es
+
+-- | See 'fieldEndR'.
 fieldArgR :: Sig -> Nat -> Nat -> Co -> List Ty -> List Co -> List Expr -> Ty -> Maybe Ty
-fieldArgR sig j k co xs kos es (TCon d ts) = instSlotROf sig d j k (revTys ts) co xs kos es
-fieldArgR _ _ _ _ _ _ _ (TVar _) = Nothing
-fieldArgR _ _ _ _ _ _ _ (TArr _ _) = Nothing
-fieldArgR _ _ _ _ _ _ _ (TAll _ _) = Nothing
-fieldArgR _ _ _ _ _ _ _ (TPi _ _) = Nothing
-fieldArgR _ _ _ _ _ _ _ (TCoArr _ _ _) = Nothing
-fieldArgR _ _ _ _ _ _ _ (TPro _ _ _ _) = Nothing
-fieldArgR _ _ _ _ _ _ _ (TTm _) = Nothing
+fieldArgR sig j k co xs kos es t = fieldSpineR sig j k co xs kos es (tConSpine t)
 
 -- | Instantiate slot @k@ at the pushed existentials and fields. See 'instSlotOf'.
 instSlotROf :: Sig -> Nat -> Nat -> Nat -> List Ty -> Co -> List Ty -> List Co -> List Expr -> Maybe Ty
@@ -645,15 +756,14 @@ fieldEndRR _ _ _ _ _ _ _ Nothing = Nothing
 fieldEndRR sig j k rco xs kos es (Just t) = fieldArgRR sig j k rco xs kos es t
 
 -- | See 'fieldEndRR'.
+fieldSpineRR :: Sig -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> ConSpine -> Maybe Ty
+fieldSpineRR _ _ _ _ _ _ _ NoConSpine = Nothing
+fieldSpineRR _ _ _ _ _ _ _ IsCastSpine = Nothing
+fieldSpineRR sig j k rco xs kos es (IsConSpine d ts) = instSlotRROf sig d j k (revTys ts) rco xs kos es
+
+-- | See 'fieldEndRR'.
 fieldArgRR :: Sig -> Nat -> Nat -> RCo -> List Ty -> List Co -> List Expr -> Ty -> Maybe Ty
-fieldArgRR sig j k rco xs kos es (TCon d ts) = instSlotRROf sig d j k (revTys ts) rco xs kos es
-fieldArgRR _ _ _ _ _ _ _ (TVar _) = Nothing
-fieldArgRR _ _ _ _ _ _ _ (TArr _ _) = Nothing
-fieldArgRR _ _ _ _ _ _ _ (TAll _ _) = Nothing
-fieldArgRR _ _ _ _ _ _ _ (TPi _ _) = Nothing
-fieldArgRR _ _ _ _ _ _ _ (TCoArr _ _ _) = Nothing
-fieldArgRR _ _ _ _ _ _ _ (TPro _ _ _ _) = Nothing
-fieldArgRR _ _ _ _ _ _ _ (TTm _) = Nothing
+fieldArgRR sig j k rco xs kos es t = fieldSpineRR sig j k rco xs kos es (tConSpine t)
 
 -- | Instantiate slot @k@ at the representationally pushed existentials and fields. See 'instSlotOf'.
 instSlotRROf :: Sig -> Nat -> Nat -> Nat -> List Ty -> RCo -> List Ty -> List Co -> List Expr -> Maybe Ty

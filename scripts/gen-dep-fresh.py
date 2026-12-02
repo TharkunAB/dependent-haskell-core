@@ -20,11 +20,13 @@ LISTS = {'Tys': ('Ty', 'shiftTys', 'substTys', 'List Ty'),
          'RArgs': ('RArg', 'shiftRArgs', 'substRArgs', 'List RArg'),
          'Es': ('E', 'shiftEs', 'substEs', 'List Expr')}
 CTORS = {
- 'K': [('KType', []), ('KTy', [('Ty', 0)])],
+ 'K': [('KType', []), ('KTy', [('Ty', 0)]), ('KFun', [('K', 0), ('K', 1)])],
  'Ty': [('TArr', [('Ty', 0), ('Ty', 0)]), ('TAll', [('K', 0), ('Ty', 1)]), ('TPi', [('Ty', 0), ('Ty', 1)]),
-        ('TCoArr', [('Ty', 0), ('Ty', 0), ('Ty', 1)]), ('TCon', [('N', 0), ('Tys', 0)]), ('TPro', [('N', 0), ('N', 0), ('Tys', 0), ('Tys', 0)]),
+        ('TCoArr', [('Ty', 0), ('Ty', 0), ('Ty', 1)]), ('TCon', [('N', 0)]), ('TApp', [('Ty', 0), ('Ty', 0)]),
+        ('TCast', [('Ty', 0), ('RCo', 0)]), ('TPro', [('N', 0), ('N', 0), ('Tys', 0), ('Tys', 0)]),
         ('TTm', [('E', 0)])],
  'Co': [('CoRefl', [('Ty', 0)]), ('CoSym', [('Co', 0)]), ('CoTrans', [('Co', 0), ('Co', 0)]), ('CoCon', [('N', 0), ('Cos', 0)]),
+        ('CoApp', [('Co', 0), ('Co', 0)]), ('CoAppL', [('Co', 0)]), ('CoAppR', [('Co', 0)]),
         ('CoPro', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0)]), ('CoStep', [('E', 0), ('E', 0)]), ('CoNth', [('N', 0), ('Co', 0)]),
         ('CoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('Co', 0)]), ('CoCall', [('E', 0), ('Cos', 0)]),
         ('CoFieldR', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)]), ('CoCoArrL', [('RCo', 0)]), ('CoCoArrR', [('RCo', 0)]), ('CoAllDom', [('RCo', 0)]),
@@ -33,7 +35,8 @@ CTORS = {
  'RCo': [('RCoRefl', [('Ty', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
          ('RCoSub', [('Co', 0)]), ('RCoNew', [('N', 0), ('Tys', 0)]), ('RCoArr', [('RCo', 0), ('RCo', 0)]),
          ('RCoAll', [('K', 0), ('RCo', 1)]), ('RCoPi', [('Ty', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
-         ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]), ('RCoInst', [('RCo', 0), ('Ty', 0)]), ('RCoInstK', [('RCo', 0), ('Ty', 0)]),
+         ('RCoApp', [('RCo', 0), ('Co', 0)]), ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]),
+         ('RCoInst', [('RCo', 0), ('Ty', 0)]), ('RCoInstK', [('RCo', 0), ('Ty', 0)]), ('RCoInstArr', [('RCo', 0), ('Ty', 0)]),
          ('RCoPiDom', [('RCo', 0)]), ('RCoInstR', [('RCo', 0), ('E', 0)]), ('RCoCoInst', [('RCo', 0), ('Co', 0)]),
          ('RCoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)])],
  'RArg': [('RANom', [('Co', 0)]), ('RARep', [('RCo', 0)]), ('RAPhant', [('Ty', 0), ('Ty', 0)])],
@@ -378,6 +381,7 @@ eqKind = eqK
 eqTag :: foreach (a :: SlotTag) (b :: SlotTag) -> Maybe (a :~: b)
 eqTag TagTy TagTy = Just Refl
 eqTag TagTyK TagTyK = Just Refl
+eqTag TagTyArr TagTyArr = Just Refl
 eqTag TagCo TagCo = Just Refl
 eqTag TagTm TagTm = Just Refl
 eqTag TagRet TagRet = Just Refl

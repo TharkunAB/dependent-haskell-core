@@ -38,8 +38,9 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Nominal equations at kind `Type`, nominal `CoArr`/`CoAll`/`CoPi`/`CoDom`/`CoCod`/`CoInst`, and full `Apart` (`ApartPro`/`ApartCon`/`ApartHead`) | done (`importer/examples/DepEq.hs` -O0 to -O2, `(:~:)` and `(~)` at both index kinds and `Type`) |
 | General kinds `KTy Ty`, parameterized promoted constructors and `ECaseR`, and Pico `S_PushIrrel` (`CoAllDom`/`RCoInstK`/`SPushRTAppK`) | done (`importer/examples/DepParamIdx.hs` -O0 to -O2; `IdxFlags`/`KIdx` removed) |
 | Dependent declaration parameter and slot telescopes, `TagTyK` (`S_KPush`), open retained fields, and native kind-polymorphic `(:~:)`, `(~)`, `Is`, `Lookup` | done (`importer/examples/DepTeleKind.hs` -O0 to -O2; `ClosedKind`/`ClosedTy` removed) |
+| Higher-kinded dependent kind arrows (`KFun`), curried `TCon`/`TApp`, `TCast`/`RCoInstArr`/`SPushRTAppArr`/`TagTyArr`, `CoApp*`/`RCoApp`, `IsCastSpine`/`CRVCast`/`SCastCon`, and GHC-exact roles | done (`importer/examples/DepHigherKind.hs` -O0 and -O1; unlocks `Data.Relation.Rewriting.Dependent`, `Data.List.Dependent.All`, `Data.Function.Dependent`, `Data.List.Env.Dependent`, `Data.Tree.Dependent`, `Data.Category.*`) |
 | Type erasure theorem (thesis 5.11), derivation forcing, and second-kernel compile-time checks | done (`DHCore.Dep.EraseThm`, `DHCore.Dep.Force`, `test/DepStatic.hs`, `test/CompileTime.hs`) |
-| Higher-kinded types (slice 7), type classes, literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
+| Type classes, non-reflexive `DepFunCo`, literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
 
 ## Design
 
@@ -82,14 +83,16 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 The second kernel, `DHCore.Dep.*`, checks the dependent Core of the fork in
 one de Bruijn namespace for type, term and coercion variables:
 
-* `DHCore.Dep.Syntax` and `DHCore.Dep.Typing`: general kinds (`KType` and
-  `KTy Ty`), types with `TPi` (`foreach`), `TCoArr` and parameterized promoted
-  constructors `TPro`, coercions, expressions with retained lambdas
-  (`ELamR`), retained matches (`ECaseR`), casts and coercion arguments,
-  expressions in types (`TTm`), and the mutually recursive judgments
-  `HasKind`, `CoHas`, `RCoHas` and `HasType`. With `DHCore.Dep.Step` (the
-  step relation, with the push of a cast into a constructor or lambda), this
-  is the specification.
+* `DHCore.Dep.Syntax` and `DHCore.Dep.Typing`: general kinds (`KType`,
+  `KTy Ty`, and dependent kind arrows `KFun Kind Kind`), curried datatype
+  applications (`TCon`/`TApp`), higher-kinded type casts (`TCast`),
+  `TPi` (`foreach`), `TCoArr`, parameterized promoted constructors `TPro`,
+  coercions (`CoApp*`, `RCoApp`, `RCoInstArr`), expressions with retained
+  lambdas (`ELamR`), retained matches (`ECaseR`), casts and coercion
+  arguments, expressions in types (`TTm`), and the mutually recursive
+  judgments `HasKind`, `CoHas`, `RCoHas` and `HasType`. With `DHCore.Dep.Step`
+  (the step relation, with the push of a cast into a constructor or lambda),
+  this is the specification.
 * `DHCore.Dep.Untyped`, `DHCore.Dep.Erase`, `DHCore.Dep.Par` and
   `DHCore.Dep.Complete`: consistency of closed coercions as in the thesis
   (section 5.10): role-independent coercion erasure with the `UNom`
@@ -110,7 +113,7 @@ one de Bruijn namespace for type, term and coercion variables:
 The second kernel follows Pico (Eisenberg's thesis, chapter 5): any
 expression of any type of kind `Type` can occur in a type, a cast of a
 constructor moves into its fields, and type safety rests on the consistency
-of closed coercions. PLAN.md (slices 1b through 6b) has the design, with the
+of closed coercions. PLAN.md (slices 1b through 7) has the design, with the
 sections and lemmas of the thesis that each part follows.
 
 The totality caveat below applies to the second kernel too. Its checker
@@ -130,12 +133,12 @@ trace for a concrete program can be checked at compile time
 
 **Caveat: totality.** Haskell is lazy and partial, so `Typed a undefined`
 has the same type as a real result. A derivation is evidence only when it is
-a total value. The tests force each derivation (`derivSize`). GHC's advisory
-totality check (`-ddump-totality`) cannot classify `synth`: it rejects
-mutual recursion and decision procedures that return refutation functions
-(NOTES.md lists the classifications). Thus the claim "sound by
-construction" depends on the totality of `synth`, which we check by review
-and by tests, not by the compiler. Lean4Lean has the same gap in another
+a total value. The tests force each derivation (`derivSize`). GHC's totality
+checker (`-fwrite-totality -ddump-totality`) verifies `DHCore.Check.synth`
+and the plain kernel proofs (and most second-kernel proof modules, including
+consistency, progress, and evaluation), but the 4,096 call-graph size-change
+cap still leaves `DHCore.Dep.Check` and `DHCore.Dep.Weaken` `unknown`
+(NOTES.md records the exact breakdown). Lean4Lean has the same gap in another
 form: its checker is a `partial def`.
 
 **Caveat: signatures.** The typing rules do not check the signature. With a

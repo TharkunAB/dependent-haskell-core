@@ -31,6 +31,7 @@ module DHCore.Dep.Context (
     RelaxLookup (..),
     lookupRelax (..),
     typeOfD (..),
+    kindOfD (..),
     coEnds (..),
     coEndsArgs (..),
     rcoEnds (..),
@@ -44,8 +45,6 @@ module DHCore.Dep.Context (
     allParts (..),
     CoArrParts (..),
     coArrParts (..),
-    ConParts (..),
-    conParts (..),
     ProParts (..),
     proParts (..),
     arrDom (..),
@@ -56,8 +55,17 @@ module DHCore.Dep.Context (
     coArrL (..),
     coArrR (..),
     coArrBody (..),
-    conArgs (..),
     proArgs (..),
+    isConSpineVal (..),
+    applyArgsSplit (..),
+    conPartsKArgs (..),
+    conArgsKArgs (..),
+    appendTysNil (..),
+    applyTyArgsAppend (..),
+    tConSpineAccApply (..),
+    tConSpineConApp (..),
+    tConSpineAccSound (..),
+    tConSpineSound (..),
     wfDeclAt (..),
     wfConAt (..),
     RolesDeclAt (..),
@@ -207,6 +215,7 @@ lookupWk g ins l = case ins of
 relShiftEntry :: forall (c :: Nat). foreach (en :: Entry) -> relEntry (shiftEntry c en) :~: shiftEntry c (relEntry en)
 relShiftEntry (EType KType) = Refl
 relShiftEntry (EType (KTy _)) = Refl
+relShiftEntry (EType (KFun _ _)) = Refl
 relShiftEntry (ETerm _) = Refl
 relShiftEntry (ERet _) = Refl
 relShiftEntry (ECoer _ _) = Refl
@@ -216,6 +225,7 @@ relShiftEntry (ETypeR _) = Refl
 relSubstEntry :: foreach (c :: Nat) (s :: Repl) (en :: Entry) -> relEntry (substEntry c s en) :~: substEntry c s (relEntry en)
 relSubstEntry _ _ (EType KType) = Refl
 relSubstEntry _ _ (EType (KTy _)) = Refl
+relSubstEntry _ _ (EType (KFun _ _)) = Refl
 relSubstEntry _ _ (ETerm _) = Refl
 relSubstEntry _ _ (ERet _) = Refl
 relSubstEntry _ _ (ECoer _ _) = Refl
@@ -254,6 +264,7 @@ relaxAll :: foreach (g :: List Entry) -> Relax g (relCtx g)
 relaxAll [] = RNil
 relaxAll (EType KType : g) = RSame (relaxAll g)
 relaxAll (EType (KTy _) : g) = RRel (relaxAll g)
+relaxAll (EType (KFun _ _) : g) = RSame (relaxAll g)
 relaxAll (ETerm _ : g) = RSame (relaxAll g)
 relaxAll (ERet _ : g) = RSame (relaxAll g)
 relaxAll (ECoer _ _ : g) = RSame (relaxAll g)
@@ -332,7 +343,7 @@ typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of
     Is2 _ t2 -> Is t2
 typeOfD sig g (ECastR _ rco) (TyCastR _ r _) = case rcoEnds sig g rco r of
     Is2 _ t2 -> Is t2
-typeOfD _ _ (ECon d _ ts _ _ _ _) TyCon{} = Is (TCon d ts)
+typeOfD _ _ (ECon d _ ts _ _ _ _) TyCon{} = Is (tConApp d ts)
 typeOfD _ _ (ECase _ r _) TyCase{} = Is r
 typeOfD _ _ (ECaseR _ _ _ r _) TyCaseR{} = Is r
 typeOfD sig g (ELet a _ b) (TyLet _ _ db _) = case typeOfD sig (ETerm a : g) b db of
@@ -340,6 +351,30 @@ typeOfD sig g (ELet a _ b) (TyLet _ _ db _) = case typeOfD sig (ETerm a : g) b d
 typeOfD _ _ (EFix a _) TyFix{} = Is a
 typeOfD _ _ (EAbsurd r _) TyAbsurd{} = Is r
 typeOfD _ _ (ETy _) d = case d of {}
+
+-- | The kind of a type, from its kinding derivation.
+kindOfD :: foreach (sig :: Sig) (g :: List Entry) (t :: Ty) -> HasKind sig g t k -> Is k
+kindOfD _ g (TVar _) (KVarT l) = case entryAt g l of
+    Is (EType k) -> Is k
+kindOfD _ g (TVar _) (KVarTR l) = case entryAt g l of
+    Is (ETypeR a) -> Is (KTy a)
+kindOfD _ g (TVar _) (KVarR l) = case entryAt g l of
+    Is (ERet a) -> Is (KTy a)
+kindOfD _ g (TVar _) (KVarO l) = case entryAt g l of
+    Is (ETerm a) -> Is (KTy a)
+kindOfD _ _ (TArr _ _) KArr{} = Is KType
+kindOfD _ _ (TAll _ _) KAll{} = Is KType
+kindOfD _ _ (TPi _ _) KPi{} = Is KType
+kindOfD _ _ (TCoArr _ _ _) KCoArr{} = Is KType
+kindOfD sig _ (TCon _) (KCon l) = case lookupVal sig l of
+    Is decl -> Is (substParamsKind [] (declKind (declParams decl)))
+kindOfD sig g (TApp f a) (KApp hf _ _) = case kindOfD sig g f hf of
+    Is (KFun _ k2) -> Is (substKind Zero (typeRepl a) k2)
+kindOfD sig g (TCast _ rco) (KCast _ hr) = case rcoEnds sig g rco hr of
+    Is2 (TAll (KFun k1a k1b) _) _ -> Is (KFun k1a k1b)
+kindOfD _ _ (TPro d _ ts _) KPro{} = Is (KTy (tConApp d ts))
+kindOfD sig g (TTm e) (KTm de _) = case typeOfD sig (relCtx g) e de of
+    Is a -> Is (KTy a)
 
 -- | Extract a retained payload from a 'Just' equality.
 justVal :: forall t. foreach (m :: Maybe Ty) -> m :~: Just t -> Is t
@@ -349,8 +384,11 @@ justVal (Just x) Refl = Is x
 -- | Extract a retained slot type from 'SlotAt'.
 slotAtVal :: foreach (slots :: List Slot) -> SlotAt slots k f r -> Is f
 slotAtVal (SEx (KTy f) : _) SAExKHere = Is f
+slotAtVal (SEx (KFun k1 k2) : _) SAExArrHere =
+    Is (TAll (KFun k1 k2) (TAll KType (TArr (TVar Zero) (TVar Zero))))
 slotAtVal (SEx KType : slots) (SAExTThere sa) = slotAtVal slots sa
 slotAtVal (SEx (KTy _) : slots) (SAExKThere sa) = slotAtVal slots sa
+slotAtVal (SEx (KFun _ _) : slots) (SAExArrThere sa) = slotAtVal slots sa
 slotAtVal (SEq (MkEqn l _) : _) SAEqL = Is l
 slotAtVal (SEq (MkEqn _ rt) : _) SAEqR = Is rt
 slotAtVal (SEq _ : slots) (SAEqThere sa) = slotAtVal slots sa
@@ -369,7 +407,14 @@ coEnds sig g (CoTrans co1 co2) (CTrans c1 c2) = case coEnds sig g co1 c1 of
         Is2 _ t3 -> Is2 t1 t3
 coEnds _ g (CoVar _) (CVar l) = coVarEnds g l
 coEnds sig g (CoCon d kos) (CCon cs) = case coEndsArgs sig g kos cs of
-    Is2 ts1 ts2 -> Is2 (TCon d ts1) (TCon d ts2)
+    Is2 ts1 ts2 -> Is2 (tConApp d ts1) (tConApp d ts2)
+coEnds sig g (CoApp c1 c2) (CApp d1 d2 _ _) = case coEnds sig g c1 d1 of
+    Is2 f1 f2 -> case coEnds sig g c2 d2 of
+        Is2 a1 a2 -> Is2 (TApp f1 a1) (TApp f2 a2)
+coEnds sig g (CoAppL co) (CAppL d) = case coEnds sig g co d of
+    Is2 (TApp f1 _) (TApp f2 _) -> Is2 f1 f2
+coEnds sig g (CoAppR co) (CAppR d) = case coEnds sig g co d of
+    Is2 (TApp _ a1) (TApp _ a2) -> Is2 a1 a2
 coEnds sig g (CoPro d i ts kos) (CPro cs) = case coEndsArgs sig g kos cs of
     Is2 fs1 fs2 -> Is2 (TPro d i ts fs1) (TPro d i ts fs2)
 coEnds _ _ (CoStep e e') (CStep _ _) = Is2 (TTm e) (reflect e')
@@ -388,42 +433,48 @@ coEnds sig g (CoCod co) (CCod d) = case coEnds sig g co d of
     Is2 (TArr _ b1) (TArr _ b2) -> Is2 b1 b2
 coEnds sig g (CoInst co t) (CInst d _) = case coEnds sig g co d of
     Is2 (TAll _ b1) (TAll _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
-coEnds sig g (CoNth _ co) (CNthCon c l1 l2) = case coEnds sig g co c of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case lookupVal ts1 l1 of
-        Is t1 -> case lookupVal ts2 l2 of
-            Is t2 -> Is2 t1 t2
+coEnds sig g (CoNth _ co) (CNthCon c eq1 eq2 l1 l2) = case coEnds sig g co c of
+    Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eq1 of
+        Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eq2 of
+            Is2 _ ts2 -> case lookupVal ts1 l1 of
+                Is t1 -> case lookupVal ts2 l2 of
+                    Is t2 -> Is2 t1 t2
 coEnds sig g (CoNth _ co) (CNthPro c l1 l2) = case coEnds sig g co c of
     Is2 (TPro _ _ _ fs1) (TPro _ _ _ fs2) -> case lookupVal fs1 l1 of
         Is f1 -> case lookupVal fs2 l2 of
             Is f2 -> Is2 f1 f2
-coEnds sig g (CoField j k xs kos es co) (CField c ld lc sa _ _ eq1 eq2) = case coEnds sig g co c of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc sa of
-        Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
-            Is t1 ->
-                case justVal
-                    ( instSlotAt
-                        slots
-                        k
-                        (revTys ts2)
-                        (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-                        (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-                    )
-                    eq2 of
-                    Is t2 -> Is2 t1 t2
-coEnds sig g (CoFieldR j k xs kos es rco) (CFieldR r ld lc sa _ _ eq1 eq2) = case rcoEnds sig g rco r of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc sa of
-        Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
-            Is t1 ->
-                case justVal
-                    ( instSlotAt
-                        slots
-                        k
-                        (revTys ts2)
-                        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
-                        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-                    )
-                    eq2 of
-                    Is t2 -> Is2 t1 t2
+coEnds sig g (CoField j k xs kos es co) (CField c eqSp1 eqSp2 ld lc sa _ _ eq1 eq2) = case coEnds sig g co c of
+    Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
+        Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
+            Is2 _ ts2 -> case slotVal sig ld lc sa of
+                Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
+                    Is t1 ->
+                        case justVal
+                            ( instSlotAt
+                                slots
+                                k
+                                (revTys ts2)
+                                (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                                (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+                            )
+                            eq2 of
+                            Is t2 -> Is2 t1 t2
+coEnds sig g (CoFieldR j k xs kos es rco) (CFieldR r eqSp1 eqSp2 ld lc _ sa _ _ eq1 eq2) = case rcoEnds sig g rco r of
+    Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
+        Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
+            Is2 _ ts2 -> case slotVal sig ld lc sa of
+                Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
+                    Is t1 ->
+                        case justVal
+                            ( instSlotAt
+                                slots
+                                k
+                                (revTys ts2)
+                                (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                            )
+                            eq2 of
+                            Is t2 -> Is2 t1 t2
 coEnds sig g (CoCoArrL rco) (CCoArrL r) = case rcoEnds sig g rco r of
     Is2 (TCoArr t1 _ _) (TCoArr t2 _ _) -> Is2 t1 t2
 coEnds sig g (CoCoArrR rco) (CCoArrR r) = case rcoEnds sig g rco r of
@@ -449,7 +500,7 @@ rcoEnds sig g (RCoTrans r1 r2) (RCTrans d1 d2) = case rcoEnds sig g r1 d1 of
 rcoEnds sig g (RCoSub co) (RCSub d) = coEnds sig g co d
 rcoEnds sig _ (RCoNew d ts) (RCNew ld _) = case lookupVal sig ld of
     Is decl -> case decl of
-        MkNewDecl _ rep -> Is2 (TCon d ts) (substParams (revTys ts) rep)
+        MkNewDecl _ rep -> Is2 (tConApp d ts) (substParams (revTys ts) rep)
 rcoEnds sig g (RCoArr r1 r2) (RCArr d1 d2) = case rcoEnds sig g r1 d1 of
     Is2 a1 a2 -> case rcoEnds sig g r2 d2 of
         Is2 b1 b2 -> Is2 (TArr a1 b1) (TArr a2 b2)
@@ -458,7 +509,10 @@ rcoEnds sig g (RCoAll k r) (RCAll _ d) = case rcoEnds sig (EType k : g) r d of
 rcoEnds sig g (RCoPi a r) (RCPi _ d) = case rcoEnds sig (ERet a : g) r d of
     Is2 b1 b2 -> Is2 (TPi a b1) (TPi a b2)
 rcoEnds sig g (RCoCon d rargs) (RCCon _ _ drs) = case rcoArgsEnds sig g rargs drs of
-    Is2 ts1 ts2 -> Is2 (TCon d ts1) (TCon d ts2)
+    Is2 ts1 ts2 -> Is2 (tConApp d ts1) (tConApp d ts2)
+rcoEnds sig g (RCoApp r co) (RCApp dr dc _ _) = case rcoEnds sig g r dr of
+    Is2 f1 f2 -> case coEnds sig g co dc of
+        Is2 a1 a2 -> Is2 (TApp f1 a1) (TApp f2 a2)
 rcoEnds sig g (RCoDom r) (RCDom d) = case rcoEnds sig g r d of
     Is2 (TArr a1 _) (TArr a2 _) -> Is2 a1 a2
 rcoEnds sig g (RCoCod r) (RCCod d) = case rcoEnds sig g r d of
@@ -467,6 +521,8 @@ rcoEnds sig g (RCoInst r t) (RCInst d _) = case rcoEnds sig g r d of
     Is2 (TAll _ b1) (TAll _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
 rcoEnds sig g (RCoInstK r t) (RCInstK d _) = case rcoEnds sig g r d of
     Is2 (TAll _ b1) (TAll _ b2) -> Is2 (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom r))))) (instTy b2 t)
+rcoEnds sig g (RCoInstArr r t) (RCInstArr d _) = case rcoEnds sig g r d of
+    Is2 (TAll _ b1) (TAll _ b2) -> Is2 (instTy b1 (TCast t r)) (instTy b2 t)
 rcoEnds sig g (RCoPiDom r) (RCPiDom d) = case rcoEnds sig g r d of
     Is2 (TPi a1 _) (TPi a2 _) -> Is2 a1 a2
 rcoEnds sig g (RCoInstR r e) (RCInstR d _) = case rcoEnds sig g r d of
@@ -476,20 +532,22 @@ rcoEnds sig g (RCoCoInst r co) (RCCoInst d _) = case rcoEnds sig g r d of
         Is2
             (instCo b1 (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r)))))
             (instCo b2 co)
-rcoEnds sig g (RCoField j k xs kos es r) (RCField d ld lc sa _ _ eq1 eq2) = case rcoEnds sig g r d of
-    Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc sa of
-        Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
-            Is t1 ->
-                case justVal
-                    ( instSlotAt
-                        slots
-                        k
-                        (revTys ts2)
-                        (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
-                        (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
-                    )
-                    eq2 of
-                    Is t2 -> Is2 t1 t2
+rcoEnds sig g (RCoField j k xs kos es r) (RCField d eqSp1 eqSp2 ld lc _ sa _ _ eq1 eq2) = case rcoEnds sig g r d of
+    Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
+        Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
+            Is2 _ ts2 -> case slotVal sig ld lc sa of
+                Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
+                    Is t1 ->
+                        case justVal
+                            ( instSlotAt
+                                slots
+                                k
+                                (revTys ts2)
+                                (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
+                                (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
+                            )
+                            eq2 of
+                            Is t2 -> Is2 t1 t2
 
 -- | 'rcoEnds' on the arguments of 'RCoCon'.
 rcoArgsEnds :: foreach (sig :: Sig) (g :: List Entry) (rargs :: List RArg) -> RCoArgs sig g rargs rs ts1 ts2 -> Is2 ts1 ts2
@@ -554,15 +612,6 @@ data CoArrParts t where
 coArrParts :: Is (TCoArr t1 t2 b) -> CoArrParts (TCoArr t1 t2 b)
 coArrParts (Is (TCoArr t1 t2 b)) = CoArrParts t1 t2 b
 
--- | Retained parts of @TCon d ts@.
-type ConParts :: Ty -> Type
-data ConParts t where
-    ConParts :: foreach (d :: Nat) (ts :: List Ty) -> ConParts (TCon d ts)
-
--- | Extract @d@ and @ts@ of @TCon d ts@.
-conParts :: Is (TCon d ts) -> ConParts (TCon d ts)
-conParts (Is (TCon d ts)) = ConParts d ts
-
 -- | Retained parts of @TPro d i ts fs@.
 type ProParts :: Ty -> Type
 data ProParts t where
@@ -604,13 +653,94 @@ coArrR (Is (TCoArr _ t2 _)) = Is t2
 coArrBody :: Is (TCoArr t1 t2 b) -> Is b
 coArrBody (Is (TCoArr _ _ b)) = Is b
 
--- | The arguments of a datatype type, as a retained value.
-conArgs :: Is (TCon d ts) -> Is ts
-conArgs (Is (TCon _ ts)) = Is ts
-
 -- | The field arguments of a promoted constructor, as a retained value.
 proArgs :: Is (TPro d i ts fs) -> Is fs
 proArgs (Is (TPro _ _ _ fs)) = Is fs
+
+-- | Extract retained @d@ and @ts@ from an equality @sp :~: IsConSpine d ts@.
+isConSpineVal :: foreach (sp :: ConSpine) -> sp :~: IsConSpine d ts -> Is2 d ts
+isConSpineVal (IsConSpine d ts) Refl = Is2 d ts
+isConSpineVal IsCastSpine eq = case eq of {}
+isConSpineVal NoConSpine eq = case eq of {}
+
+-- | Split @Is (applyTyArgs f ts)@ using a 'KArgs' spine witness on @ts@.
+applyArgsSplit ::
+    forall sig g f ts ks env.
+    Is (applyTyArgs f ts) ->
+    KArgs sig g ts ks env ->
+    Is2 f ts
+applyArgsSplit (Is f) KArgsNil = Is2 f []
+applyArgsSplit it (KArgsCons _ ka) = case applyArgsSplit it ka of
+    Is2 (TApp f t) ts -> Is2 f (t : ts)
+
+-- | Extract @d@ and @ts@ of @tConApp d ts@ using a 'KArgs' spine witness on @ts@.
+conPartsKArgs ::
+    forall sig g d decl ts ks env.
+    Lookup sig d decl ->
+    Is (tConApp d ts) ->
+    KArgs sig g ts ks env ->
+    Is2 d ts
+conPartsKArgs _ it ka = case applyArgsSplit @_ @_ @(TCon d) it ka of
+    Is2 (TCon d') ts -> Is2 d' ts
+
+-- | Extract the arguments of @tConApp d ts@ using a 'KArgs' spine witness on @ts@.
+conArgsKArgs ::
+    forall sig g d decl ts ks env.
+    Lookup sig d decl ->
+    Is (tConApp d ts) ->
+    KArgs sig g ts ks env ->
+    Is ts
+conArgsKArgs l it ka = case conPartsKArgs l it ka of
+    Is2 _ ts -> Is ts
+
+-- | Empty list is a right unit of 'appendTys'.
+appendTysNil :: foreach (ts :: List Ty) -> appendTys ts [] :~: ts
+appendTysNil [] = Refl
+appendTysNil (_ : ts) = case appendTysNil ts of
+    Refl -> Refl
+
+-- | Curried type application distributes over 'appendTys'.
+applyTyArgsAppend ::
+    foreach (f :: Ty) (us :: List Ty) (vs :: List Ty) ->
+    applyTyArgs (applyTyArgs f us) vs :~: applyTyArgs f (appendTys us vs)
+applyTyArgsAppend _ [] _ = Refl
+applyTyArgsAppend f (u : us) vs = applyTyArgsAppend (TApp f u) us vs
+
+-- | Decomposing @applyTyArgs f ts@ onto @acc@ appends @ts@ onto @acc@.
+tConSpineAccApply ::
+    foreach (f :: Ty) (ts :: List Ty) (acc :: List Ty) ->
+    tConSpineAcc (applyTyArgs f ts) acc :~: tConSpineAcc f (appendTys ts acc)
+tConSpineAccApply _ [] _ = Refl
+tConSpineAccApply f (t : ts) acc = tConSpineAccApply (TApp f t) ts acc
+
+-- | Decomposing @tConApp d ts@ yields @IsConSpine d ts@.
+tConSpineConApp :: foreach (d :: Nat) (ts :: List Ty) -> tConSpine (tConApp d ts) :~: IsConSpine d ts
+tConSpineConApp d ts = case tConSpineAccApply (TCon d) ts [] of
+    Refl -> case appendTysNil ts of
+        Refl -> Refl
+
+-- | Soundness of 'tConSpineAcc': @tConSpineAcc t acc == IsConSpine d us@ implies @applyTyArgs t acc == tConApp d us@.
+tConSpineAccSound ::
+    foreach (t :: Ty) (acc :: List Ty) ->
+    tConSpineAcc t acc :~: IsConSpine d us ->
+    applyTyArgs t acc :~: tConApp d us
+tConSpineAccSound (TCon _) _ Refl = Refl
+tConSpineAccSound (TApp f a) acc eq = tConSpineAccSound f (a : acc) eq
+tConSpineAccSound (TVar _) _ eq = case eq of {}
+tConSpineAccSound (TArr _ _) _ eq = case eq of {}
+tConSpineAccSound (TAll _ _) _ eq = case eq of {}
+tConSpineAccSound (TPi _ _) _ eq = case eq of {}
+tConSpineAccSound (TCoArr _ _ _) _ eq = case eq of {}
+tConSpineAccSound (TCast _ _) _ eq = case eq of {}
+tConSpineAccSound (TPro _ _ _ _) _ eq = case eq of {}
+tConSpineAccSound (TTm _) _ eq = case eq of {}
+
+-- | Soundness of 'tConSpine': @tConSpine t == IsConSpine d ts@ implies @t == tConApp d ts@.
+tConSpineSound ::
+    foreach (t :: Ty) ->
+    tConSpine t :~: IsConSpine d ts ->
+    t :~: tConApp d ts
+tConSpineSound t eq = tConSpineAccSound t [] eq
 
 -- | The well-formedness of a datatype declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig ks cs

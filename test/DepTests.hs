@@ -51,45 +51,45 @@ in @MkLt@, @z@ is @TVar 0@ and @n@ is @TVar 1@; in @VCons@, @m@ is @TVar 0@, @n@
 -}
 sigTag :: Sig
 sigTag =
-    [ MkDecl [] [MkCon [], MkCon [SField (TCon n0 [])]]
+    [ MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
     , MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [natK] [MkCon [SField (TCon n1 [])]]
+    , MkDecl [natK] [MkCon [SField (TCon n1)]]
     , MkDecl
         [KType, natK]
         [ MkCon [SEq (MkEqn (TVar n0) proZ)]
         , MkCon [SEx natK, SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TVar n2), SField (vecTy (TVar n2) (TVar n0))]
         ]
-    , MkDecl [natK] [MkCon [SEx natK, SField (TCon n0 []), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1 [])]]
-    , MkDecl [] [MkCon [SField (TCon n0 []), SEx natK, SField (tagTy (TVar n0))]]
-    , MkDecl [natK] [MkCon [SRField (TCon n0 []), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1 [])]]
+    , MkDecl [natK] [MkCon [SEx natK, SField (TCon n0), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1)]]
+    , MkDecl [] [MkCon [SField (TCon n0), SEx natK, SField (tagTy (TVar n0))]]
+    , MkDecl [natK] [MkCon [SRField (TCon n0), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1)]]
     , MkNewDecl [] natTy
     , MkNewDecl [KType] (TArr (TVar n0) (TVar n0))
     , MkNewDecl [natK] (tagTy (TVar n0))
-    , MkNewDecl [] (TArr (TCon n10 []) boolTy)
-    , MkDecl [] [MkCon [SField (TCon n7 [])]]
+    , MkNewDecl [] (TArr (TCon n10) boolTy)
+    , MkDecl [] [MkCon [SField (TCon n7)]]
     ]
 
 natK :: Kind
 natK = KTy natTy
 
 natTy, boolTy, ageTy, recTy, ageBoxTy :: Ty
-natTy = TCon n0 []
-boolTy = TCon n1 []
-ageTy = TCon n7 []
-recTy = TCon n10 []
-ageBoxTy = TCon n11 []
+natTy = TCon n0
+boolTy = TCon n1
+ageTy = TCon n7
+recTy = TCon n10
+ageBoxTy = TCon n11
 
 -- | @Endo a@.
 endoTy :: Ty -> Ty
-endoTy a = TCon n8 [a]
+endoTy a = tConApp n8 [a]
 
 -- | @TagW i@.
 tagWTy :: Ty -> Ty
-tagWTy i = TCon n9 [i]
+tagWTy i = tConApp n9 [i]
 
 -- | @Tag i@.
 tagTy :: Ty -> Ty
-tagTy i = TCon n2 [i]
+tagTy i = tConApp n2 [i]
 
 -- | The promoted constructors @'Z@ and @'S i@.
 proZ :: Ty
@@ -184,7 +184,7 @@ fieldE t = ECase t boolTy [ELam boolTy (EVar n0)]
 
 -- | @Vec a n@.
 vecTy :: Ty -> Ty -> Ty
-vecTy a n = TCon n3 [a, n]
+vecTy a n = tConApp n3 [a, n]
 
 -- | @VNil \@a@: the equation @Z ~ Z@ holds by reflexivity.
 vnilE :: Ty -> Expr
@@ -196,7 +196,7 @@ vconsE a m x xs = ECon n3 n1 [a, proS m] [TagTyK, TagCo, TagTm, TagTm] [m] [CoRe
 
 -- | @Box n@.
 boxTy :: Ty -> Ty
-boxTy n = TCon n4 [n]
+boxTy n = tConApp n4 [n]
 
 -- | @MkBox \@(S Z) \@Z (S Z) True@: its equation sits after its first field.
 boxE :: Expr
@@ -208,7 +208,7 @@ mkIxE = ECon n5 n0 [] [TagTm, TagTyK, TagTm] [proZ] [] [succE zeroE, mkTag proZ 
 
 -- | @Cmp n@.
 cmpTy :: Ty -> Ty
-cmpTy n = TCon n6 [n]
+cmpTy n = tConApp n6 [n]
 
 {- | @MkLt \@(S Z) Z True@: the equation @S Z ~ S Z@ mentions the retained
 field @Z@ before it, by its form.
@@ -504,7 +504,7 @@ tyTests =
         "reject a box whose tags are too short"
         (ECon n4 n0 [proS proZ] [TagTyK, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE])
         Nothing
-    , TyTest "a constructor with a type binder after a field" mkIxE (Just (TCon n5 []))
+    , TyTest "a constructor with a type binder after a field" mkIxE (Just (TCon n5))
     , TyTest "match on a constructor with a type binder after a field" (unIxE mkIxE) (Just boolTy)
     , TyTest "an equation over the successor of a retained field" ltE (Just (cmpTy (proS proZ)))
     , TyTest
@@ -530,7 +530,7 @@ tyTests =
     , TyTest "reject an ill-kinded type inside KTy" (ETLam (KTy proZ) trueE) Nothing
     , TyTest "a retained function variable used directly as a term of kind KTy (Nat -> Nat)" (ELamR funTy (ETApp (ETLam (KTy funTy) trueE) (TVar n0))) (Just (TPi funTy boolTy))
     , TyTest "reject a newtype with wrong parameter kind" (ELam (tagWTy boolTy) trueE) Nothing
-    , TyTest "reject a newtype with wrong arity" (ELam (TCon n8 []) trueE) Nothing
+    , TyTest "reject a newtype with wrong arity" (ELam (TCon n8) trueE) Nothing
     , TyTest "wrap Nat into Age via ECastR" (mkAgeE zeroE) (Just ageTy)
     , TyTest "unwrap Age into Nat via ECastR" (unAgeE (mkAgeE zeroE)) (Just natTy)
     , TyTest "coerce function Nat -> Nat to Age -> Age" incAgeE (Just (TArr ageTy ageTy))
@@ -677,15 +677,15 @@ sigTests =
 sigList :: Sig
 sigList =
     sigTag
-        ++ [ MkDecl [KType] [MkCon [], MkCon [SField (TVar n0), SField (TCon (Succ n11) [TVar n0])]]
+        ++ [ MkDecl [KType] [MkCon [], MkCon [SField (TVar n0), SField (tConApp (Succ n11) [TVar n0])]]
            , MkDecl [KTy (listTy boolTy)] [MkCon [SField boolTy]]
            ]
 
 listTy :: Ty -> Ty
-listTy a = TCon (Succ n11) [a]
+listTy a = tConApp (Succ n11) [a]
 
 ltagTy :: Ty -> Ty
-ltagTy xs = TCon (Succ (Succ n11)) [xs]
+ltagTy xs = tConApp (Succ (Succ n11)) [xs]
 
 proNil :: Ty -> Ty
 proNil a = TPro (Succ n11) n0 [a] []
@@ -749,10 +749,10 @@ sigTypeEq =
            ]
 
 tyEqTy :: Ty -> Ty -> Ty
-tyEqTy a b = TCon (Succ n11) [a, b]
+tyEqTy a b = tConApp (Succ n11) [a, b]
 
 tbTy :: Ty -> Ty
-tbTy a = TCon (Succ (Succ n11)) [a]
+tbTy a = tConApp (Succ (Succ n11)) [a]
 
 mkTyRefl :: Ty -> Expr
 mkTyRefl a = ECon (Succ n11) n0 [a, a] [TagCo] [] [CoRefl a] []
@@ -972,7 +972,7 @@ n15 = Succ n14
 n16 = Succ n15
 
 polyEqTy :: Ty -> Ty -> Ty -> Ty
-polyEqTy k a b = TCon n12 [k, a, b]
+polyEqTy k a b = tConApp n12 [k, a, b]
 
 polyReflE :: Ty -> Ty -> Expr
 polyReflE k a = ECon n12 n0 [k, a, a] [TagCo] [] [CoRefl a] []
@@ -997,7 +997,7 @@ symPolyEqE =
         )
 
 isTy :: Ty -> Ty -> Ty
-isTy a x = TCon n13 [a, x]
+isTy a x = tConApp n13 [a, x]
 
 mkIsE :: Ty -> Expr -> Expr
 mkIsE a y = ECon n13 n0 [a, reflect y] [TagRet, TagCo] [] [CoRefl (reflect y)] [y]
@@ -1019,7 +1019,7 @@ unIsE =
         )
 
 depExTy :: Ty -> Ty
-depExTy a = TCon n14 [a]
+depExTy a = tConApp n14 [a]
 
 mkDepExE :: Ty -> Ty -> Expr -> Expr
 mkDepExE a x v = ECon n14 n0 [a] [TagTyK, TagTm] [x] [] [v]
@@ -1095,7 +1095,241 @@ slice6bSigTests =
         "accept DepPhant phantom cast at second parameter"
         sigSlice6b
         (ECastR (ECon n15 n0 [natTy, proZ] [] [] [] []) (RCoCon n15 [RANom (CoRefl natTy), RAPhant proZ (proS proZ)]))
-        (Just (TCon n15 [natTy, proS proZ]))
+        (Just (tConApp n15 [natTy, proS proZ]))
+    ]
+
+{- | Higher-kinded signature for Slice 7:
+@sigTag@ extended with:
+(12) @data Maybe a = Nothing | Just a@
+(13) @data HK (f :: Type -> Type) (a :: Type) = MkHK (f a)@
+(14) @data NatF (f :: Nat -> Type) (n :: Nat) = MkNatF (f n)@
+(15) @data DepHK (f :: forall (a :: Type) -> a -> Type) (a :: Type) (x :: a) = MkDepHK (f a x)@
+(16) @data MaybeBox a = MkMaybeBox (Maybe a)@
+(17) @data FlipApp (f :: Type -> Type) (a :: Type) = MkFlipApp (f Bool)@
+(18) @data HKEx a where MkHKEx :: forall (f :: Type -> Type). f a -> HKEx a@
+(19) @data PairDep (a :: Type) (x :: a) = MkPairDep Bool@
+-}
+sigSlice7 :: Sig
+sigSlice7 =
+    sigTag
+        ++ [ MkDecl [KType] [MkCon [], MkCon [SField (TVar n0)]]
+           , MkDecl [kTT, KType] [MkCon [SField (TApp (TVar n1) (TVar n0))]]
+           , MkDecl [kArr natK KType, natK] [MkCon [SField (TApp (TVar n1) (TVar n0))]]
+           , MkDecl
+                [KFun KType (KFun (KTy (TVar n0)) KType), KType, KTy (TVar n0)]
+                [MkCon [SField (TApp (TApp (TVar n2) (TVar n1)) (TVar n0))]]
+           , MkDecl [KType] [MkCon [SField (tConApp n12 [TVar n0])]]
+           , MkDecl [kTT, KType] [MkCon [SField (TApp (TVar n1) boolTy)]]
+           , MkDecl [KType] [MkCon [SEx kTT, SField (TApp (TVar n0) (TVar n1))]]
+           , MkDecl [KType, KTy (TVar n0)] [MkCon [SField boolTy]]
+           ]
+  where
+    kTT = kArr KType KType
+
+n17, n18, n19 :: Nat
+n17 = Succ n16
+n18 = Succ n17
+n19 = Succ n18
+
+justE :: Ty -> Expr -> Expr
+justE a e = ECon n12 n1 [a] [TagTm] [] [] [e]
+
+mkHKE :: Ty -> Ty -> Expr -> Expr
+mkHKE f a e = ECon n13 n0 [f, a] [TagTm] [] [] [e]
+
+mkNatFE :: Ty -> Ty -> Expr -> Expr
+mkNatFE f n e = ECon n14 n0 [f, n] [TagTm] [] [] [e]
+
+mkDepHKE :: Ty -> Ty -> Ty -> Expr -> Expr
+mkDepHKE f a x e = ECon n15 n0 [f, a, x] [TagTm] [] [] [e]
+
+mkHKExE :: Ty -> Ty -> Expr -> Expr
+mkHKExE a f e = ECon n18 n0 [a] [TagTyArr, TagTm] [f] [] [e]
+
+-- | Higher-kinded identity @/\\(f :: Type -> Type). \\(x :: f Bool). x@.
+hkIdE :: Expr
+hkIdE = ETLam (kArr KType KType) (ELam (TApp (TVar n0) boolTy) (EVar n0))
+
+-- | Reflexive representational coercion over @forall (f :: Type -> Type). f Bool -> f Bool@.
+rcoHKId :: RCo
+rcoHKId = RCoAll (kArr KType KType) (RCoRefl (TArr (TApp (TVar n0) boolTy) (TApp (TVar n0) boolTy)))
+
+-- | End-to-end test exercising 'SPushRTAppArr', 'RCoInstArr', 'TCast', 'CRVCast', 'SCastRTrans', and 'SPushRCon'.
+castArrRoundTripE :: Expr
+castArrRoundTripE =
+    ECase
+        (EApp (ETApp (ECastR hkIdE rcoHKId) (TCon n12)) (justE boolTy trueE))
+        boolTy
+        [falseE, ELam boolTy (EVar n0)]
+
+-- | Push a nominal cast across a higher-kinded existential ('TagTyArr' + 'TCast').
+pushNomHKExE :: Expr
+pushNomHKExE = ECast (mkHKExE boolTy (TCon n12) (justE boolTy trueE)) (CoRefl (tConApp n18 [boolTy]))
+
+-- | Push a representational cast across a higher-kinded existential ('TagTyArr' + 'CoFieldR').
+pushRepHKExE :: Expr
+pushRepHKExE = ECastR (mkHKExE boolTy (TCon n12) (justE boolTy trueE)) (RCoCon n18 [RANom (CoRefl boolTy)])
+
+unHKExBoolE :: Expr -> Expr
+unHKExBoolE e = ECase e boolTy [ETLam (kArr KType KType) (ELam (TApp (TVar n0) boolTy) trueE)]
+
+slice7SigTests :: [SigTest]
+slice7SigTests =
+    [ SigTest
+        "higher-kinded HK Maybe Bool construction"
+        sigSlice7
+        (mkHKE (TCon n12) boolTy (justE boolTy trueE))
+        (Just (tConApp n13 [TCon n12, boolTy]))
+    , SigTest
+        "higher-kinded NatF Tag Z construction"
+        sigSlice7
+        (mkNatFE (TCon n2) proZ (mkTag proZ trueE))
+        (Just (tConApp n14 [TCon n2, proZ]))
+    , SigTest
+        "dependent kind arrow DepHK PairDep Nat Z construction"
+        sigSlice7
+        (mkDepHKE (TCon n19) natTy proZ (ECon n19 n0 [natTy, proZ] [TagTm] [] [] [trueE]))
+        (Just (tConApp n15 [TCon n19, natTy, proZ]))
+    , SigTest
+        "partial type constructor Vec Age applied to Z via TApp"
+        sigSlice7
+        (ELam (TApp (tConApp n3 [boolTy]) proZ) (EVar n0))
+        (Just (TArr (vecTy boolTy proZ) (vecTy boolTy proZ)))
+    , SigTest
+        "reject KFun returning KTy in ETLam (TypeRetKind)"
+        sigSlice7
+        (ETLam (KFun KType natK) trueE)
+        Nothing
+    , SigTest
+        "reject HK Maybe Age ~R HK Maybe Nat via RCoCon (RTApp forces RNom)"
+        sigSlice7
+        (ECastR (mkHKE (TCon n12) ageTy (justE ageTy (mkAgeE zeroE))) (RCoCon n13 [RARep (RCoRefl (TCon n12)), RARep (RCoNew n7 [])]))
+        Nothing
+    , SigTest
+        "accept MaybeBox Age ~R MaybeBox Nat via RCoCon (RTDApp preserves RRep)"
+        sigSlice7
+        (ECastR (ECon n16 n0 [ageTy] [TagTm] [] [] [justE ageTy (mkAgeE zeroE)]) (RCoCon n16 [RARep (RCoNew n7 [])]))
+        (Just (tConApp n16 [natTy]))
+    , SigTest
+        "accept FlipApp Maybe Age ~R FlipApp Maybe Nat (phantom second arg)"
+        sigSlice7
+        (ECastR (ECon n17 n0 [TCon n12, ageTy] [TagTm] [] [] [justE boolTy trueE]) (RCoCon n17 [RARep (RCoRefl (TCon n12)), RAPhant ageTy natTy]))
+        (Just (tConApp n17 [TCon n12, natTy]))
+    , SigTest
+        "partial RCoCon + RCoApp: (Vec Age ~R Vec Nat) Z"
+        sigSlice7
+        (ECastR (vnilE ageTy) (RCoApp (RCoCon n3 [RARep (RCoNew n7 [])]) (CoRefl proZ)))
+        (Just (vecTy natTy proZ))
+    , SigTest
+        "CoApp congruence on higher-kinded parameter"
+        sigSlice7
+        ( ETLam
+            (kArr KType KType)
+            ( ECoLam
+                (TVar n0)
+                (TCon n12)
+                ( ELam
+                    (TApp (TVar n1) boolTy)
+                    (ECast (EVar n0) (CoApp (CoVar n1) (CoRefl boolTy)))
+                )
+            )
+        )
+        (Just (TAll (kArr KType KType) (TCoArr (TVar n0) (TCon n12) (TArr (TApp (TVar n1) boolTy) (tConApp n12 [boolTy])))))
+    , SigTest
+        "CoAppL decomposition enables ApartCon on curried applications"
+        sigSlice7
+        (ECoLam (tConApp n12 [boolTy]) (tConApp n16 [boolTy]) (EAbsurd boolTy (CoAppL (CoVar n0))))
+        (Just (TCoArr (tConApp n12 [boolTy]) (tConApp n16 [boolTy]) boolTy))
+    , SigTest
+        "CoAppR decomposition on curried applications"
+        sigSlice7
+        (ECoLam (tConApp n12 [natTy]) (tConApp n12 [boolTy]) (EAbsurd boolTy (CoAppR (CoVar n0))))
+        (Just (TCoArr (tConApp n12 [natTy]) (tConApp n12 [boolTy]) boolTy))
+    , SigTest
+        "reject unsaturated RCoCon in RCoField (sameLenKinds check)"
+        sigSlice7
+        (ECastR trueE (RCoField n0 n0 [] [CoRefl proZ] [] (RCoCon n3 [RARep (RCoNew n7 [])])))
+        Nothing
+    , SigTest
+        "reject unsaturated RCoCon in CoFieldR (sameLenKinds check)"
+        sigSlice7
+        (ECast trueE (CoFieldR n0 n0 [] [CoRefl proZ] [] (RCoCon n3 [RARep (RCoNew n7 [])])))
+        Nothing
+    , SigTest
+        "higher-kinded cast round-trip (SPushRTAppArr + RCoInstArr + TCast + CRVCast)"
+        sigSlice7
+        castArrRoundTripE
+        (Just boolTy)
+    , SigTest
+        "higher-kinded existential HKEx nominal push (TagTyArr)"
+        sigSlice7
+        (unHKExBoolE pushNomHKExE)
+        (Just boolTy)
+    , SigTest
+        "higher-kinded existential HKEx rep push (TagTyArr + CoFieldR)"
+        sigSlice7
+        (unHKExBoolE pushRepHKExE)
+        (Just boolTy)
+    ]
+
+slice7RoleTests :: [RoleTest]
+slice7RoleTests =
+    [ RoleTest
+        "infer GHC-exact higher-kinded roles on sigSlice7"
+        sigSlice7
+        ( [ []
+          , []
+          , [RPhant]
+          , [RRep, RNom]
+          , [RNom]
+          , []
+          , [RNom]
+          , []
+          , [RRep]
+          , [RPhant]
+          , []
+          , []
+          , [RRep]
+          , [RRep, RNom]
+          , [RRep, RNom]
+          , [RRep, RNom, RNom]
+          , [RRep]
+          , [RRep, RPhant]
+          , [RNom]
+          , [RNom, RPhant]
+          ]
+        )
+    ]
+
+slice7RCoTests :: [RCoTest]
+slice7RCoTests =
+    [ RCoTest
+        "partial RCoCon: Vec Age ~R Vec Nat at arrow kind"
+        (RCoCon n3 [RARep (RCoNew n7 [])])
+        (Just (tConApp n3 [ageTy], tConApp n3 [natTy]))
+    , RCoTest
+        "RCoApp over partial RCoCon: Vec Age Z ~R Vec Nat Z"
+        (RCoApp (RCoCon n3 [RARep (RCoNew n7 [])]) (CoRefl proZ))
+        (Just (vecTy ageTy proZ, vecTy natTy proZ))
+    , RCoTest
+        "RCoInstArr instantiates higher-kinded universal with TCast"
+        (RCoInstArr rcoHKId (TCon n12))
+        ( Just
+            ( TArr (TApp (TCast (TCon n12) rcoHKId) boolTy) (TApp (TCast (TCon n12) rcoHKId) boolTy)
+            , TArr (tConApp n12 [boolTy]) (tConApp n12 [boolTy])
+            )
+        )
+    , RCoTest
+        "reject RCoApp on non-arrow left kind"
+        (RCoApp (RCoNew n7 []) (CoRefl boolTy))
+        Nothing
+    ]
+
+slice7EvalTests :: [EvalTest]
+slice7EvalTests =
+    [ EvalTest "eval castArrRoundTripE (SPushRTAppArr + CRVCast + SCastRTrans + SPushRCon)" castArrRoundTripE trueE
+    , EvalTest "eval unHKExBoolE pushNomHKExE (SPush + TagTyArr + TCast)" (unHKExBoolE pushNomHKExE) trueE
+    , EvalTest "eval unHKExBoolE pushRepHKExE (SPushRCon + TagTyArr + CoFieldR)" (unHKExBoolE pushRepHKExE) trueE
     ]
 
 runSigTest :: SigTest -> IO Bool
@@ -1152,7 +1386,7 @@ evalTests =
     , EvalTest "eval a match on a constructor with a type binder after a field" (unIxE mkIxE) trueE
     , EvalTest
         "eval a match on a cast constructor with a type binder after a field (the push)"
-        (unIxE (ECast mkIxE (CoRefl (TCon n5 []))))
+        (unIxE (ECast mkIxE (CoRefl (TCon n5))))
         trueE
     , EvalTest "eval a match on an equation over a retained field" (unLtE ltE) trueE
     , EvalTest
@@ -1252,9 +1486,9 @@ data RoleTest = RoleTest String Sig RoleTable
 sigMutNew :: Sig
 sigMutNew =
     sigTag
-        ++ [ MkNewDecl [KType] (TCon n13 [TVar n0])
+        ++ [ MkNewDecl [KType] (tConApp n13 [TVar n0])
            , MkNewDecl [KType] (vecTy (TVar n0) proZ)
-           , MkNewDecl [KType] (TCon n14 [TVar n0])
+           , MkNewDecl [KType] (tConApp n14 [TVar n0])
            ]
   where
     n13 = Succ (Succ n11)
@@ -1464,9 +1698,10 @@ runRCoTest = runRCoSigTest sigTag
 depTests :: IO [Bool]
 depTests = do
     ty <- mapM runTyTest tyTests
-    sg <- mapM runSigTest (sigTests ++ slice6bSigTests)
-    rl <- mapM runRoleTest roleTests
+    sg <- mapM runSigTest (sigTests ++ slice6bSigTests ++ slice7SigTests)
+    rl <- mapM runRoleTest (roleTests ++ slice7RoleTests)
     rc <- mapM runRCoTest rcoTests
+    rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests
     rcTyEq <-
         runRCoSigTest
             sigTypeEq
@@ -1499,6 +1734,7 @@ depTests = do
             , EvalTest "eval unDepExNat on rep cast (SPushRCon + TagTyK + CoFieldR)" (unDepExNatE pushRepDepExE) zeroE
             , EvalTest "eval unOpenRetNat on rep cast (SPushRCon + open SRField + RCField)" (unOpenRetNatE pushRepOpenRetE) zeroE
             ]
+    ev7 <- mapM (runEvalSigTest sigSlice7) slice7EvalTests
     ez <- mapM runEraseZeroTest eraseZeroTests
     ez6b <-
         mapM
@@ -1507,4 +1743,10 @@ depTests = do
             , ("rep push into dependent existential (TagTyK) erases to 0 steps", pushRepDepExE)
             , ("rep push into open SRField erases to 0 steps", pushRepOpenRetE)
             ]
-    pure (ty ++ sg ++ rl ++ rc ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ez ++ ez6b)
+    ez7 <-
+        mapM
+            (runEraseZeroSigTest sigSlice7)
+            [ ("nominal push into higher-kinded existential (TagTyArr) erases to 0 steps", pushNomHKExE)
+            , ("rep push into higher-kinded existential (TagTyArr) erases to 0 steps", pushRepHKExE)
+            ]
+    pure (ty ++ sg ++ rl ++ rc ++ rc7 ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ez ++ ez6b ++ ez7)

@@ -10,8 +10,8 @@ import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 
 type AgeSig =
-    [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero [])]]
-    , MkNewDecl [] (TCon Zero [])
+    [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]]
+    , MkNewDecl [] (TCon Zero)
     ]
 
 wrong ::
@@ -19,9 +19,9 @@ wrong ::
         AgeSig
         []
         (ECast (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) [])))
-        (TCon (Succ Zero) [])
+        (TCon (Succ Zero))
 wrong =
     TyCast
         (TyCon LHere LHere KArgsNil SlotsNil)
         (RCSym (RCNew (LThere LHere) KArgsNil))
-        (KNew (LThere LHere) KArgsNil)
+        (KCon (LThere LHere))

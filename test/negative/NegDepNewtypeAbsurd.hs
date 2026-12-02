@@ -12,18 +12,18 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
 
 type AgeSig =
-    [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero [])]]
-    , MkNewDecl [] (TCon Zero [])
+    [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]]
+    , MkNewDecl [] (TCon Zero)
     ]
 
 wrong ::
     HasType
         AgeSig
         []
-        (EAbsurd (TCon Zero []) (RCoNew (Succ Zero) []))
-        (TCon Zero [])
+        (EAbsurd (TCon Zero) (RCoNew (Succ Zero) []))
+        (TCon Zero)
 wrong =
     TyAbsurd
         (RCNew (LThere LHere) KArgsNil)
         (ApartCon (NeqGt ltZeroSucc))
-        (KCon LHere KArgsNil)
+        (KCon LHere)

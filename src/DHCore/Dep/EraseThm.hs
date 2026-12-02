@@ -55,16 +55,17 @@ module DHCore.Dep.EraseThm (
 ) where
 
 import DHCore.Dep.Context (Is (..), lookupVal)
-import DHCore.Dep.Ends (coRight (..), nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight (..))
+import DHCore.Dep.Ends (coRight (..), conEndOf (..), nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight (..))
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Preserve (preserve)
 import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..), lookupUnique, slotOrder (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..), StepsTo, Value (..), applyOrd (..))
 import DHCore.Dep.Syntax (
     Co (..),
+    ConSpine (..),
     Expr (..),
     Kind (..),
-    RCo (..),
+    RCo (RCoCoInst, RCoCod, RCoDom, RCoInst, RCoInstArr, RCoInstK, RCoInstR, RCoPiDom, RCoSub, RCoSym, RCoTrans),
     Repl (..),
     SlotTag (..),
     Ty (..),
@@ -208,6 +209,7 @@ rApplyOrd :: List SlotTag -> RTerm -> List RTerm -> RTerm
 rApplyOrd [] alt _ = alt
 rApplyOrd (TagTy : ord) alt es = rApplyOrd ord (RUnbox alt) es
 rApplyOrd (TagTyK : ord) alt es = rApplyOrd ord (RUnbox alt) es
+rApplyOrd (TagTyArr : ord) alt es = rApplyOrd ord (RUnbox alt) es
 rApplyOrd (TagCo : ord) alt es = rApplyOrd ord (RCoApp alt) es
 rApplyOrd (TagTm : _) alt [] = alt
 rApplyOrd (TagTm : ord) alt (e : es) = rApplyOrd ord (RApp alt e) es
@@ -338,6 +340,8 @@ erasePushEsOrd (SEx KType : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
     erasePushEsOrd slots j co xs0 k kos es kos0 es0 rest
 erasePushEsOrd (SEx (KTy _) : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
     erasePushEsOrd slots j co xs0 (Succ k) kos es kos0 es0 rest
+erasePushEsOrd (SEx (KFun _ _) : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+    erasePushEsOrd slots j co xs0 (Succ k) kos es kos0 es0 rest
 erasePushEsOrd (SEq _ : slots) j co xs0 k kos es kos0 es0 (SlotsEq _ rest) = case kos of
     _ : kos' -> erasePushEsOrd slots j co xs0 (Succ (Succ k)) kos' es kos0 es0 rest
 erasePushEsOrd (SField _ : slots) j co xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
@@ -356,6 +360,8 @@ erasePushEsOrdR (SEx KType : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest)
     erasePushEsOrdR slots j rco xs0 k kos es kos0 es0 rest
 erasePushEsOrdR (SEx (KTy _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
     erasePushEsOrdR slots j rco xs0 (Succ k) kos es kos0 es0 rest
+erasePushEsOrdR (SEx (KFun _ _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+    erasePushEsOrdR slots j rco xs0 (Succ k) kos es kos0 es0 rest
 erasePushEsOrdR (SEq _ : slots) j rco xs0 k kos es kos0 es0 (SlotsEq _ rest) = case kos of
     _ : kos' -> erasePushEsOrdR slots j rco xs0 (Succ (Succ k)) kos' es kos0 es0 rest
 erasePushEsOrdR (SField _ : slots) j rco xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
@@ -373,6 +379,8 @@ eraseApplyOrd [] _ [] [] [] SlotsNil = Refl
 eraseApplyOrd (SEx KType : slots) alt (x : xs) kos es (SlotsEx _ rest) =
     eraseApplyOrd slots (ETApp alt x) xs kos es rest
 eraseApplyOrd (SEx (KTy _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
+    eraseApplyOrd slots (ETApp alt x) xs kos es rest
+eraseApplyOrd (SEx (KFun _ _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
     eraseApplyOrd slots (ETApp alt x) xs kos es rest
 eraseApplyOrd (SEq _ : slots) alt xs (ko : kos) es (SlotsEq _ rest) =
     eraseApplyOrd slots (ECoApp alt ko) xs kos es rest
@@ -549,6 +557,7 @@ eraseValue (VCastR (CRVLam LVLamR)) = RVLam
 eraseValue (VCastR (CRVLam LVTLam)) = RVBox
 eraseValue (VCastR (CRVLam LVCoLam)) = RVCoLam
 eraseValue (VCastR (CRVNew _ _)) = RVCon
+eraseValue (VCastR (CRVCast _)) = RVCon
 
 -- | Runtime values do not take an 'RStep'.
 rValueNoStep :: RValue r -> RStep r r' -> Absurd
@@ -634,6 +643,7 @@ eraseStep sig e d st = case st of
                 OptZero -> OptZero
                 OptOne rs -> OptOne rs
     SCastLam _ -> OptZero
+    SCastCon _ -> OptZero
     SPush _ -> case e of
         ECast (ECon _ j _ _ xs kos es) co -> case d of
             TyCast (TyCon ld lc _ slotsOk) _ _ -> case conSlotsVal sig ld lc of
@@ -653,6 +663,7 @@ eraseStep sig e d st = case st of
     SPushRAppR -> OptZero
     SPushRTApp -> OptZero
     SPushRTAppK -> OptZero
+    SPushRTAppArr -> OptZero
     SPushRCoApp -> OptZero
     SCaseScrut st' -> case e of
         ECase e0 _ _ -> case d of
@@ -703,8 +714,9 @@ stepTarget sig e st = case st of
         ECast e0 co -> case stepTarget sig e0 st' of
             Is e' -> Is (ECast e' co)
     SCastLam _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastCon _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SPush eq -> case e of
-        ECast (ECon d j _ ord xs kos es) co -> case coRightTarget (coRight sig co) eq of
+        ECast (ECon d j _ ord xs kos es) co -> case coRightTarget (conEndOf (coRight sig co)) eq of
             Is ts2 -> Is (ECon d j ts2 ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
     SCastNomR _ -> case e of ECast (ECastR v rco) co -> Is (ECastR v (RCoTrans rco (RCoSub co)))
     SCastRCong st' -> case e of
@@ -712,7 +724,7 @@ stepTarget sig e st = case st of
             Is e' -> Is (ECastR e' rco)
     SCastRTrans _ -> case e of ECastR (ECastR v r1) r2 -> Is (ECastR v (RCoTrans r1 r2))
     SPushRCon eq -> case e of
-        ECastR (ECon d j _ ord xs kos es) rco -> case coRightTarget (rcoRight sig rco) eq of
+        ECastR (ECon d j _ ord xs kos es) rco -> case coRightTarget (conEndOf (rcoRight sig rco)) eq of
             Is ts2 -> Is (ECon d j ts2 ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
     SPushRApp -> case e of
         EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoDom rco)))) (RCoCod rco))
@@ -722,6 +734,8 @@ stepTarget sig e st = case st of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v t) (RCoInst rco t))
     SPushRTAppK -> case e of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
+    SPushRTAppArr -> case e of
+        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t))
     SPushRCoApp -> case e of
         ECoApp (ECastR v rco) co -> Is (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
     SCaseScrut st' -> case e of
@@ -739,9 +753,10 @@ stepTarget sig e st = case st of
     SLet -> case e of ELet _ e0 b -> Is (substE Zero (termRepl e0) b)
     SFix -> case e of EFix a e0 -> Is (substE Zero (termRepl (EFix a e0)) e0)
 
--- | Recover the retained argument list from @m :~: Just (TCon d ts)@.
-coRightTarget :: forall d ts. foreach (m :: Maybe Ty) -> m :~: Just (TCon d ts) -> Is ts
-coRightTarget (Just (TCon _ ts')) Refl = Is ts'
+-- | Recover the retained argument list from @s :~: IsConSpine d ts@.
+coRightTarget :: forall d ts. foreach (s :: ConSpine) -> s :~: IsConSpine d ts -> Is ts
+coRightTarget (IsConSpine _ ts') Refl = Is ts'
+coRightTarget NoConSpine eq = case eq of {}
 
 -- | Multi-step simulation: a typed reduction sequence erases to a runtime reduction sequence.
 eraseSteps ::

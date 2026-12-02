@@ -12,6 +12,8 @@ module DHCore.Dep.Sig (
     Slot (..),
     Con (..),
     Decl (..),
+    declParams (..),
+    declKind (..),
     envTysFrom (..),
     instSlotAt (..),
     slotOrder (..),
@@ -116,11 +118,22 @@ data Decl
       MkNewDecl (List Kind) Ty
     deriving (Eq, Show)
 
+-- | The parameter kinds of a declaration.
+declParams :: Decl -> List Kind
+declParams (MkDecl ks _) = ks
+declParams (MkNewDecl ks _) = ks
+
+-- | The curried dependent kind of a type constructor from its parameter telescope.
+declKind :: List Kind -> Kind
+declKind [] = KType
+declKind (k : ks) = KFun k (declKind ks)
+
 -- | The tags of a telescope, in order. See Note [Constructor telescopes].
 slotOrder :: List Slot -> List SlotTag
 slotOrder [] = []
 slotOrder (SEx KType : slots) = TagTy : slotOrder slots
 slotOrder (SEx (KTy _) : slots) = TagTyK : slotOrder slots
+slotOrder (SEx (KFun _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
 slotOrder (SField _ : slots) = TagTm : slotOrder slots
 slotOrder (SRField _ : slots) = TagRet : slotOrder slots
@@ -150,6 +163,10 @@ instSlotAt (SEx KType : _) _ _ [] _ = Nothing
 instSlotAt (SEx (KTy f) : _) Zero env _ _ = Just (substParams env f)
 instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (x : env) xs es
 instSlotAt (SEx (KTy _) : _) (Succ _) _ [] _ = Nothing
+instSlotAt (SEx (KFun k1 k2) : _) Zero env _ _ =
+    Just (TAll (substParamsKind env (KFun k1 k2)) (TAll KType (TArr (TVar Zero) (TVar Zero))))
+instSlotAt (SEx (KFun _ _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (x : env) xs es
+instSlotAt (SEx (KFun _ _) : _) (Succ _) _ [] _ = Nothing
 instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ = Just (substParams env l)
 instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParams env r)
 instSlotAt (SEq _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
@@ -193,16 +210,17 @@ lookupVal (y : _) LHere = Is y
 lookupVal (_ : ys) (LThere l) = lookupVal ys l
 lookupVal [] l = case l of {}
 
--- | @NoTmKind k@: @k@ contains no expression form ('TTm').
+-- | @NoTmKind k@: @k@ contains no expression form ('TTm') or kind cast ('TCast').
 type NoTmKind :: Kind -> Type
 data NoTmKind k where
     NoTmKType :: NoTmKind KType
     NoTmKTy :: NoTmTy a -> NoTmKind (KTy a)
+    NoTmKFun :: NoTmKind k1 -> NoTmKind k2 -> NoTmKind (KFun k1 k2)
 
-{- | @NoTmTy t@: @t@ contains no expression form ('TTm'). Constructor slot
-types and newtype representation types satisfy this predicate so that
-'substParams' instantiates parameters without dropping terms. See Note
-[Slot and representation types].
+{- | @NoTmTy t@: @t@ contains no expression form ('TTm') or kind cast ('TCast').
+Constructor slot types and newtype representation types satisfy this predicate
+so that 'substParams' instantiates parameters without dropping terms or casts.
+See Note [Slot and representation types].
 -}
 type NoTmTy :: Ty -> Type
 data NoTmTy t where
@@ -211,7 +229,8 @@ data NoTmTy t where
     NoTmAll :: NoTmKind k -> NoTmTy b -> NoTmTy (TAll k b)
     NoTmPi :: NoTmTy a -> NoTmTy b -> NoTmTy (TPi a b)
     NoTmCoArr :: NoTmTy t1 -> NoTmTy t2 -> NoTmTy b -> NoTmTy (TCoArr t1 t2 b)
-    NoTmCon :: NoTmTys us -> NoTmTy (TCon d us)
+    NoTmCon :: NoTmTy (TCon d)
+    NoTmApp :: NoTmTy f -> NoTmTy a -> NoTmTy (TApp f a)
     NoTmPro :: NoTmTys ts -> NoTmTys fs -> NoTmTy (TPro d i ts fs)
 
 -- | 'NoTmTy' on each type of a list.
