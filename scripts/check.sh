@@ -141,8 +141,9 @@ else
 fi
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="
 depreject=$("$ROOT/_build/dhcore-import-dep" "$("${DHCORE_GHC:-ghc}" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepReject.hs" omit)
-if grep -q "^SKIP noW .*omitted alternative without a contradictory equation" <<<"$depreject" &&
-  grep -q "^0 checked, 0 failed, 1 outside the subset" <<<"$depreject"; then
+if grep -q "^OK   noW " <<<"$depreject" &&
+  grep -q "^SKIP badW .*omitted alternative without a contradictory equation" <<<"$depreject" &&
+  grep -q "^1 checked, 0 failed, 1 outside the subset" <<<"$depreject"; then
   echo "PASS DepReject.hs"
 else
   echo "FAIL DepReject.hs"
@@ -167,11 +168,10 @@ if grep -q "^OK   plusZero " <<<"$depeq" &&
   grep -q "^OK   mkBoxedEq " <<<"$depeq" &&
   grep -q "^OK   partialWitness " <<<"$depeq" &&
   grep -q "^OK   partialWitness1 " <<<"$depeq" &&
-  grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depeq" &&
-  grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depeq"; then
+  grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depeq"; then
   echo "PASS DepEq.hs"
 else
-  echo "FAIL DepEq.hs: expected 16 bindings at -O0 and 17 at -O1/-O2 in the subset"
+  echo "FAIL DepEq.hs: expected 16 bindings at -O0/-O1/-O2 in the subset"
   exit 1
 fi
 depho=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHO.hs" 0 1 2) || {

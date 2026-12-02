@@ -4,9 +4,9 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-Status below is on rev `b894f8af5a` (GHC 10.1.20261115.1): 3 open fork issues, 1 stock GHC (`#15450`), 31 changed.
+Status below is on rev `a8b0343c50` (Wave 9-Perf, GHC 10.1.20261115.1): 3 open fork issues, 1 stock GHC (`#15450`), 31 changed.
 
-| Repro | Kind | Status (`b894f8af5a`) | Summary |
+| Repro | Kind | Status (`a8b0343c50`) | Summary |
 | --- | --- | --- | --- |
 | `PolyRecAccumNotCertified.hs` | limitation | fixed (compiles) | A recursive call on a nested type that changes the index and also changes another argument is not certified (GHC-68947). |
 | `NonRecIndexedNotCertified/` | limitation | fixed (compiles) | A non-recursive function on a `Nat`-indexed datatype gets no source table, so other modules cannot reduce it in types at -O0. |

@@ -22,18 +22,29 @@ module Main (main) where
 
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless)
+import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), Synth (..), checkClosed, checkRolesOf, flagsOf, synth, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..))
 import DHCore.Dep.Typing (Entry (..), Sig)
 import DHCore.DepImport
+import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
-import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
+import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynFlags, runGhc, setSessionDynFlags)
 import qualified GHC.Core as Core
+import GHC.Core.TyCon (tyConName)
 import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), ModRenaming (..), PackageArg (..), PackageFlag (..), gopt_set, gopt_unset)
+import GHC.Driver.Env (hscEPS, hsc_HPT)
 import GHC.Driver.Session (updOptLevel)
+import GHC.Types.Id (idName, sourceTableId_maybe)
 import GHC.Types.Name (getOccString)
+import GHC.Types.TypeEnv (typeEnvIds)
+import GHC.Types.Var (Var)
+import GHC.Unit.External (eps_PTE)
+import GHC.Unit.Home.ModInfo (hm_details)
+import GHC.Unit.Home.PackageTable (concatHpt)
+import GHC.Unit.Module.ModDetails (md_types)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.FilePath (takeDirectory)
@@ -65,10 +76,12 @@ main = do
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
         extraPkgs = map exposePkg ["base", "ghc-experimental", "ghc-internal"]
     -- See "Main" of the first importer for the backend settings.
-    cm <- runGhc (Just libdir) $ do
+    (cm, ext) <- runGhc (Just libdir) $ do
         dflags <- getSessionDynFlags
-        let dflags' =
-                gopt_unset
+        let opt0Extra = [Opt_ExposeAllUnfoldings | opt == 0]
+            dflags' =
+                foldl
+                    gopt_unset
                     ( foldl
                         gopt_set
                         ( updOptLevel
@@ -82,13 +95,20 @@ main = do
                                 , importPaths = incDirs ++ [takeDirectory file]
                                 }
                         )
-                        [Opt_NoTypeableBinds, Opt_DoCoreLinting]
+                        ([Opt_NoTypeableBinds, Opt_DoCoreLinting] ++ opt0Extra)
                     )
-                    Opt_ZapCoercions
+                    [Opt_ZapCoercions, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
         _ <- setSessionDynFlags dflags'
-        compileToCoreSimplified file
-    let binds = if mode == Omit then map omitBind (cm_binds cm) else cm_binds cm
-    imp <- case importBinds binds of
+        cm <- compileToCoreSimplified file
+        hscEnv <- getSession
+        hptIds <- liftIO (concatHpt (typeEnvIds . md_types . hm_details) (hsc_HPT hscEnv))
+        eps <- liftIO (hscEPS hscEnv)
+        let allIds = hptIds ++ typeEnvIds (eps_PTE eps)
+            idMap = Map.fromList [(idName v, v) | v <- allIds]
+            srcMap = Map.fromList [(tyConName tc, v) | v <- allIds, Just tc <- [sourceTableId_maybe v]]
+        pure (cm, ExtEnv idMap srcMap)
+    let binds = if mode == Omit then map (omitBind []) (cm_binds cm) else cm_binds cm
+    imp <- case importBindsWithExt ext binds of
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
         Right imp -> pure imp
     let sig = importedSig imp
@@ -261,27 +281,34 @@ prettyTy t = case t of
     prettyKind (KIdx d) = "T" ++ show (natToInt d)
 
 {- | Drop the alternatives whose right-hand side is a pattern-match failure
-(@patError@), as GHC drops the alternatives that it proves impossible. This
-makes hand-made Core with omitted alternatives from real Core, for the test
-of the importer's rejection of an omission without a contradiction.
+(@patError@ or a join point wrapping @patError@), as GHC drops the
+alternatives that it proves impossible.
 -}
-omitBind :: Core.CoreBind -> Core.CoreBind
-omitBind (Core.NonRec b e) = Core.NonRec b (omitFailing e)
-omitBind (Core.Rec prs) = Core.Rec [(b, omitFailing e) | (b, e) <- prs]
+omitBind :: [Var] -> Core.CoreBind -> Core.CoreBind
+omitBind fvs (Core.NonRec b e) = Core.NonRec b (omitFailing fvs e)
+omitBind fvs (Core.Rec prs) = Core.Rec [(b, omitFailing fvs e) | (b, e) <- prs]
 
 -- | See 'omitBind'.
-omitFailing :: Core.CoreExpr -> Core.CoreExpr
-omitFailing expr = case expr of
-    Core.App f a -> Core.App (omitFailing f) (omitFailing a)
-    Core.Lam b e -> Core.Lam b (omitFailing e)
-    Core.Let bind e -> Core.Let (omitBind bind) (omitFailing e)
+omitFailing :: [Var] -> Core.CoreExpr -> Core.CoreExpr
+omitFailing fvs expr = case expr of
+    Core.App f a -> Core.App (omitFailing fvs f) (omitFailing fvs a)
+    Core.Lam b e -> Core.Lam b (omitFailing fvs e)
+    Core.Let (Core.NonRec b rhs) e
+        | isPatErrorJoin rhs -> omitFailing (b : fvs) e
+    Core.Let bind e -> Core.Let (omitBind fvs bind) (omitFailing fvs e)
     Core.Case s b t alts ->
-        Core.Case (omitFailing s) b t [Core.Alt c bs (omitFailing rhs) | Core.Alt c bs rhs <- alts, not (failing rhs)]
-    Core.Cast e co -> Core.Cast (omitFailing e) co
-    Core.Tick t e -> Core.Tick t (omitFailing e)
+        Core.Case (omitFailing fvs s) b t [Core.Alt c bs (omitFailing fvs rhs) | Core.Alt c bs rhs <- alts, not (failing rhs)]
+    Core.Cast e co -> Core.Cast (omitFailing fvs e) co
+    Core.Tick t e -> Core.Tick t (omitFailing fvs e)
     _ -> expr
   where
-    failing (Core.Case s _ _ []) = case Core.collectArgs s of
+    isPatError (Core.Case s _ _ []) = case Core.collectArgs s of
         (Core.Var v, _) -> getOccString v == "patError"
         _ -> False
-    failing _ = False
+    isPatError _ = False
+    isPatErrorJoin (Core.Lam _ rhs) = isPatErrorJoin rhs
+    isPatErrorJoin e = isPatError e
+    failing rhs
+        | isPatError rhs = True
+        | (Core.Var v, _) <- Core.collectArgs rhs = v `elem` fvs
+        | otherwise = False

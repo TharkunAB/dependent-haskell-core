@@ -2,7 +2,7 @@
 
 What Dependent Haskell made easy, what was awkward, and the compiler
 limitations and bugs that this spike found. Compiler: the Dependent Haskell
-fork (TharkunAB/dependent-ghc, branch `dependent-haskell`, GHC 10.1; current verified rev `b894f8af5a`).
+fork (TharkunAB/dependent-ghc, branch `dependent-haskell`, GHC 10.1; current verified rev `a8b0343c50`).
 
 ## Easy
 

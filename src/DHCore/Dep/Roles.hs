@@ -29,9 +29,19 @@ import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Decision (Dec (..), Not, absurd)
 import Data.Kind (Type)
-import Data.Lattice.FixedPoint.Dependent (ListLE (..), listDecEqLe, listSlack (..), listSlackLe, listSlackStrict)
+import Data.Lattice.FixedPoint.Dependent (
+    InvFiniteHeightSystem (..),
+    IsInvLeastPrefixedPoint (..),
+    ListLE (..),
+    invLeastPrefixedPoint,
+    listDecEqLe,
+    listSlack (..),
+    listSlackLe,
+    listSlackStrict,
+ )
 import Data.Nat.Dependent (Nat (..))
-import Data.Nat.Order.Dependent (LE (..), LTNat, leRefl, ltLeTrans, ltSuccToLe, notLtZero)
+import Data.Nat.Order.Dependent (LE (..), LTNat)
+import Data.Sigma.Dependent (Sigma (Pair))
 import Data.Type.Equality.Dependent (Inspect (..), (:~:) (Refl))
 import GHC.List (List)
 
@@ -922,52 +932,46 @@ roleSlackStrict RRep RPhant (MkRoleLe g) _ = case g of {}
 roleSlackStrict RNom RPhant (MkRoleLe g) _ = case g of {}
 roleSlackStrict RNom RRep (MkRoleLe g) _ = case g of {}
 
--- | Bounded least-fixed-point iteration for role inference.
-inferLoop ::
+-- | The invariant-guarded finite-height role-inference system for @sig@.
+roleSys ::
     foreach (sig :: Sig) ->
-    WfSig sig ->
-    foreach (fuel :: Nat) (rt :: RoleTable) ->
-    ShapeDecls sig rt ->
-    (forall rt'. RolesSig sig rt' -> RoleTableLe rt rt') ->
-    LE (listSlack (listSlack roleSlack) rt) fuel ->
-    HasLeastRoles sig
-inferLoop sig ws fuel rt sh isLe bound =
-    let mono = stepDeclsMono rt sig rt sh
-        monoLE = tableToListLE mono
-     in case listDecEqLe (listDecEqLe decEqRoleLe) rt (stepDecls rt sig rt) monoLE of
-            Yes Refl ->
-                HasLeastRoles rt (MkLeastRoles (stepDeclsOk rt sig rt sh sh ws (roleTableLeRefl rt)) isLe)
-            No neq ->
-                let ltFuel :: LTNat (listSlack (listSlack roleSlack) (stepDecls rt sig rt)) fuel
-                    ltFuel =
-                        ltLeTrans
-                            ( listSlackStrict
-                                (listSlack roleSlack)
-                                (\rs -> Reveal (listSlack roleSlack rs) Refl)
-                                (listDecEqLe decEqRoleLe)
-                                (listSlackLe roleSlack (\r -> Reveal (roleSlack r) Refl) roleSlackLe)
-                                (listSlackStrict roleSlack (\r -> Reveal (roleSlack r) Refl) decEqRoleLe roleSlackLe roleSlackStrict)
-                                rt
-                                (stepDecls rt sig rt)
-                                monoLE
-                                neq
-                            )
-                            bound
-                 in case fuel of
-                        Zero -> absurd (notLtZero ltFuel)
-                        Succ fuel' ->
-                            let sh' = shapeLe sh mono
-                                isLe' :: forall rt'. RolesSig sig rt' -> RoleTableLe (stepDecls rt sig rt) rt'
-                                isLe' ok' = stepDeclsLe rt sig rt (isLe ok') (isLe ok') ok'
-                             in inferLoop sig ws fuel' (stepDecls rt sig rt) sh' isLe' (ltSuccToLe ltFuel)
+    InvFiniteHeightSystem
+        RoleTable
+        (\rt -> ShapeDecls sig rt)
+        (\q -> RolesSig sig q)
+        RoleTableLe
+        (\rt -> stepDecls rt sig rt)
+        (listSlack (listSlack roleSlack))
+roleSys sig =
+    MkInvFiniteHeightSystem
+        (\rt -> Reveal (stepDecls rt sig rt) Refl)
+        (\rt -> Reveal (listSlack (listSlack roleSlack) rt) Refl)
+        (\rt sh -> shapeLe sh (stepDeclsMono rt sig rt sh))
+        (\rt sh -> stepDeclsMono rt sig rt sh)
+        (\rt _ ok' le -> stepDeclsLe rt sig rt le le ok')
+        (\rt1 rt2 _ _ le -> listDecEqLe (listDecEqLe decEqRoleLe) rt1 rt2 (tableToListLE le))
+        ( \rt1 rt2 _ _ le neq ->
+            listSlackStrict
+                (listSlack roleSlack)
+                (\rs -> Reveal (listSlack roleSlack rs) Refl)
+                (listDecEqLe decEqRoleLe)
+                (listSlackLe roleSlack (\r -> Reveal (roleSlack r) Refl) roleSlackLe)
+                (listSlackStrict roleSlack (\r -> Reveal (roleSlack r) Refl) decEqRoleLe roleSlackLe roleSlackStrict)
+                rt1
+                rt2
+                (tableToListLE le)
+                neq
+        )
 
 {- | Infer the least sound role table for a well-formed signature, together
 with its soundness and minimality proofs. See Note [Least sound role table].
 -}
 inferLeastRoles :: foreach (sig :: Sig) -> WfSig sig -> HasLeastRoles sig
 inferLeastRoles sig ws =
-    let rt0 = initRoles sig
-        sh0 = initRolesShape sig
-        isLe0 :: forall rt'. RolesSig sig rt' -> RoleTableLe (initRoles sig) rt'
-        isLe0 ok' = initRolesLe sig ok'
-     in inferLoop sig ws (listSlack (listSlack roleSlack) rt0) rt0 sh0 isLe0 (leRefl (listSlack (listSlack roleSlack) rt0))
+    case invLeastPrefixedPoint (roleSys sig) (initRoles sig) (initRolesShape sig) (\ok' -> initRolesLe sig ok') of
+        Pair fp (MkIsInvLeastPrefixedPoint shFp eqFp isLe) ->
+            case eqFp of
+                Refl ->
+                    HasLeastRoles
+                        fp
+                        (MkLeastRoles (stepDeclsOk fp sig fp shFp shFp ws (roleTableLeRefl fp)) (\ok' -> isLe ok'))

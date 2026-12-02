@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check real modules from dependent-libraries and this repository with the
-# dependent Core importer, in plain and mutation modes.
+# dependent Core importer, in plain, omit, and mutation modes.
 #
 # Usage: scripts/import-selfhost.sh
 #
@@ -63,6 +63,30 @@ check_module() {
   total_rejected=$((total_rejected + rejected))
 }
 
+# check_module_omit LABEL MIN_CHECKED FILE
+check_module_omit() {
+  local label=$1 min_checked=$2 file=$3
+  local out checked failed outside
+  out=$("$ROOT/_build/dhcore-import-dep" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$ROOT/src" \
+    "$libdir" "$ROOT/_build/import-selfhost/O0" 0 "$file" omit) || {
+    echo "FAIL $label (-O0 omit)"
+    echo "$out"
+    exit 1
+  }
+  read -r checked failed outside < <(
+    awk '/ checked, [0-9]+ failed, [0-9]+ outside the subset$/ { print $1, $3, $5 }' <<<"$out" | tail -n 1
+  )
+  if [[ -z "${checked:-}" || "$failed" -ne 0 || "$checked" -lt "$min_checked" ]]; then
+    echo "FAIL $label (-O0 omit): expected >= $min_checked checked and 0 failed, got: ${checked:-?} checked, ${failed:-?} failed"
+    echo "$out"
+    exit 1
+  fi
+  echo "PASS $label (-O0 omit): $checked checked, $outside outside"
+  total_modules=$((total_modules + 1))
+  total_checked=$((total_checked + checked))
+}
+
 echo "=== real-world self-hosting milestones (second kernel) ==="
 
 # 100%-checked modules from dependent-base and dependent-math (-O0 and -O1).
@@ -75,16 +99,22 @@ for opt in 0 1; do
   check_module "Data.Iso.Dependent.Internal" "$opt" 12 "$DEPENDENT_MATH/Data/Iso/Dependent/Internal.hs"
 done
 
-# Partial real-world milestones from dependent-base, dependent-math, and DHCore (-O0).
-check_module "Data.Nat.Dependent.Internal" 0 16 "$DEPENDENT_BASE/Data/Nat/Dependent/Internal.hs"
-check_module "Data.Decision" 0 14 "$DEPENDENT_BASE/Data/Decision.hs"
-check_module "Data.Vec.Dependent" 0 12 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
+# Real-world milestones from dependent-base, dependent-math, and DHCore (-O0).
+# Order puts upstream dependencies first so -O0 .hi unfoldings populate cleanly.
+check_module "Data.Nat.Dependent.Internal" 0 20 "$DEPENDENT_BASE/Data/Nat/Dependent/Internal.hs"
+check_module "Data.Bool.Dependent" 0 14 "$DEPENDENT_BASE/Data/Bool/Dependent.hs"
+check_module "Data.Decision" 0 17 "$DEPENDENT_BASE/Data/Decision.hs"
+check_module "Data.Fin.Dependent" 0 7 "$DEPENDENT_BASE/Data/Fin/Dependent.hs"
+check_module "Data.Vec.Dependent" 0 13 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
+check_module_omit "Data.Vec.Dependent" 17 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
+check_module "Data.Nat.Dependent.Properties" 0 18 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs"
 check_module "Data.List.Thinning.Dependent.Internal" 0 6 "$DEPENDENT_MATH/Data/List/Thinning/Dependent/Internal.hs"
-check_module "Data.Nat.Order.Dependent" 0 12 "$DEPENDENT_MATH/Data/Nat/Order/Dependent.hs"
-check_module "DHCore.Type" 0 3 "$ROOT/src/DHCore/Type.hs"
-check_module "DHCore.Subst" 0 2 "$ROOT/src/DHCore/Subst.hs"
-check_module "DHCore.Dep.Syntax" 0 14 "$ROOT/src/DHCore/Dep/Syntax.hs"
-check_module "DHCore.Dep.Sig" 0 8 "$ROOT/src/DHCore/Dep/Sig.hs"
-check_module "DHCore.Dep.Untyped" 0 3 "$ROOT/src/DHCore/Dep/Untyped.hs"
+check_module_omit "Data.List.Thinning.Dependent.Internal" 8 "$DEPENDENT_MATH/Data/List/Thinning/Dependent/Internal.hs"
+check_module "Data.Nat.Order.Dependent" 0 23 "$DEPENDENT_MATH/Data/Nat/Order/Dependent.hs"
+check_module "DHCore.Type" 0 13 "$ROOT/src/DHCore/Type.hs"
+check_module "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
+check_module "DHCore.Dep.Syntax" 0 57 "$ROOT/src/DHCore/Dep/Syntax.hs"
+check_module "DHCore.Dep.Sig" 0 12 "$ROOT/src/DHCore/Dep/Sig.hs"
+check_module "DHCore.Dep.Untyped" 0 12 "$ROOT/src/DHCore/Dep/Untyped.hs"
 
 echo "PASS selfhost: $total_modules runs, $total_checked bindings checked (0 failed), $total_rejected mutated rejected"
