@@ -50,6 +50,8 @@ module DHCore.Dep.Ends (
     coArrArgL (..),
     coArrEndR (..),
     coArrArgR (..),
+    allDomEnd (..),
+    allDomArg (..),
     consEnd (..),
     consJust (..),
     conEnd (..),
@@ -120,6 +122,8 @@ pushKosOrd (TagCo : ord) j co xs k (c : kos) es kos0 es0 =
 pushKosOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushKosOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
 pushKosOrd (TagTm : ord) j co xs k kos (_ : es) kos0 es0 = pushKosOrd ord j co xs (Succ k) kos es kos0 es0
 pushKosOrd (TagTm : ord) j co xs k kos [] kos0 es0 = pushKosOrd ord j co xs (Succ k) kos [] kos0 es0
+pushKosOrd (TagRet : ord) j co xs k kos (_ : es) kos0 es0 = pushKosOrd ord j co xs (Succ k) kos es kos0 es0
+pushKosOrd (TagRet : ord) j co xs k kos [] kos0 es0 = pushKosOrd ord j co xs (Succ k) kos [] kos0 es0
 
 -- | The fields of a pushed constructor, by its tags. See 'pushKosOrd'.
 pushEsOrd :: List SlotTag -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
@@ -129,6 +133,8 @@ pushEsOrd (TagCo : ord) j co xs k (_ : kos) es kos0 es0 = pushEsOrd ord j co xs 
 pushEsOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushEsOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
 pushEsOrd (TagTm : ord) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
 pushEsOrd (TagTm : ord) j co xs k kos [] kos0 es0 = pushEsOrd ord j co xs (Succ k) kos [] kos0 es0
+pushEsOrd (TagRet : ord) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
+pushEsOrd (TagRet : ord) j co xs k kos [] kos0 es0 = pushEsOrd ord j co xs (Succ k) kos [] kos0 es0
 
 -- | The equation coercions of a constructor pushed through a representational cast.
 pushKosOrdR :: List SlotTag -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
@@ -139,6 +145,8 @@ pushKosOrdR (TagCo : ord) j rco xs k (c : kos) es kos0 es0 =
 pushKosOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushKosOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
 pushKosOrdR (TagTm : ord) j rco xs k kos (_ : es) kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushKosOrdR (TagTm : ord) j rco xs k kos [] kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos [] kos0 es0
+pushKosOrdR (TagRet : ord) j rco xs k kos (_ : es) kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos es kos0 es0
+pushKosOrdR (TagRet : ord) j rco xs k kos [] kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos [] kos0 es0
 
 -- | The fields of a constructor pushed through a representational cast.
 pushEsOrdR :: List SlotTag -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
@@ -148,6 +156,8 @@ pushEsOrdR (TagCo : ord) j rco xs k (_ : kos) es kos0 es0 = pushEsOrdR ord j rco
 pushEsOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushEsOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsOrdR (TagTm : ord) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushEsOrdR (TagTm : ord) j rco xs k kos [] kos0 es0 = pushEsOrdR ord j rco xs (Succ k) kos [] kos0 es0
+pushEsOrdR (TagRet : ord) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
+pushEsOrdR (TagRet : ord) j rco xs k kos [] kos0 es0 = pushEsOrdR ord j rco xs (Succ k) kos [] kos0 es0
 
 {- | The types of a coercion, computed from its form, if it has no coercion
 variable on its spine and each decomposition meets an application. The rule
@@ -160,7 +170,7 @@ coLeft _ (CoRefl t) = Just t
 coLeft sig (CoSym co) = coRight sig co
 coLeft sig (CoTrans c1 _) = coLeft sig c1
 coLeft sig (CoCon d kos) = conEnd d (coLefts sig kos)
-coLeft sig (CoPro d i kos) = proEnd d i (coLefts sig kos)
+coLeft sig (CoPro d i ts kos) = proEnd d i ts (coLefts sig kos)
 coLeft _ (CoStep e _) = Just (TTm e)
 coLeft sig (CoNth k co) = nthEnd k (coLeft sig co)
 coLeft sig (CoField j k xs _ es co) = fieldEnd sig j k xs es (coLeft sig co)
@@ -168,6 +178,7 @@ coLeft sig (CoCall f kos) = callEnd f (coLefts sig kos)
 coLeft sig (CoFieldR j k xs _ es rco) = fieldEnd sig j k xs es (rcoLeft sig rco)
 coLeft sig (CoCoArrL rco) = coArrEndL (rcoLeft sig rco)
 coLeft sig (CoCoArrR rco) = coArrEndR (rcoLeft sig rco)
+coLeft sig (CoAllDom rco) = allDomEnd (rcoLeft sig rco)
 coLeft sig (CoArr c1 c2) = arrEnd (coLeft sig c1) (coLeft sig c2)
 coLeft sig (CoAll k co) = allEnd k (coLeft sig co)
 coLeft sig (CoPi a co) = piEnd a (coLeft sig co)
@@ -182,7 +193,7 @@ coRight _ (CoRefl t) = Just t
 coRight sig (CoSym co) = coLeft sig co
 coRight sig (CoTrans _ c2) = coRight sig c2
 coRight sig (CoCon d kos) = conEnd d (coRights sig kos)
-coRight sig (CoPro d i kos) = proEnd d i (coRights sig kos)
+coRight sig (CoPro d i ts kos) = proEnd d i ts (coRights sig kos)
 coRight _ (CoStep _ e') = Just (reflect e')
 coRight sig (CoNth k co) = nthEnd k (coRight sig co)
 coRight sig (CoField j k xs kos es co) = fieldEndR sig j k co xs kos es (coRight sig co)
@@ -190,6 +201,7 @@ coRight sig (CoCall f kos) = callEnd f (coRights sig kos)
 coRight sig (CoFieldR j k xs kos es rco) = fieldEndRR sig j k rco xs kos es (rcoRight sig rco)
 coRight sig (CoCoArrL rco) = coArrEndL (rcoRight sig rco)
 coRight sig (CoCoArrR rco) = coArrEndR (rcoRight sig rco)
+coRight sig (CoAllDom rco) = allDomEnd (rcoRight sig rco)
 coRight sig (CoArr c1 c2) = arrEnd (coRight sig c1) (coRight sig c2)
 coRight sig (CoAll k co) = allEnd k (coRight sig co)
 coRight sig (CoPi a co) = piEnd a (coRight sig co)
@@ -211,6 +223,7 @@ rcoLeft sig (RCoCon d rargs) = conEnd d (rcoArgLefts sig rargs)
 rcoLeft sig (RCoDom r) = domEnd (rcoLeft sig r)
 rcoLeft sig (RCoCod r) = codEnd (rcoLeft sig r)
 rcoLeft sig (RCoInst r t) = instEnd t (rcoLeft sig r)
+rcoLeft sig (RCoInstK r t) = instEnd (TTm (ECast (unreflect t) (CoSym (CoAllDom r)))) (rcoLeft sig r)
 rcoLeft sig (RCoPiDom r) = piDomEnd (rcoLeft sig r)
 rcoLeft sig (RCoInstR r e) = instRLeftEnd r e (rcoLeft sig r)
 rcoLeft sig (RCoCoInst r co) = coInstLeftEnd r co (rcoLeft sig r)
@@ -230,6 +243,7 @@ rcoRight sig (RCoCon d rargs) = conEnd d (rcoArgRights sig rargs)
 rcoRight sig (RCoDom r) = domEnd (rcoRight sig r)
 rcoRight sig (RCoCod r) = codEnd (rcoRight sig r)
 rcoRight sig (RCoInst r t) = instEnd t (rcoRight sig r)
+rcoRight sig (RCoInstK r t) = instEnd t (rcoRight sig r)
 rcoRight sig (RCoPiDom r) = piDomEnd (rcoRight sig r)
 rcoRight sig (RCoInstR r e) = instRRightEnd e (rcoRight sig r)
 rcoRight sig (RCoCoInst r co) = coInstRightEnd co (rcoRight sig r)
@@ -300,7 +314,7 @@ domArg (TAll _ _) = Nothing
 domArg (TPi _ _) = Nothing
 domArg (TCoArr _ _ _) = Nothing
 domArg (TCon _ _) = Nothing
-domArg (TPro _ _ _) = Nothing
+domArg (TPro _ _ _ _) = Nothing
 domArg (TTm _) = Nothing
 
 -- | Codomain of an optional arrow type.
@@ -316,7 +330,7 @@ codArg (TAll _ _) = Nothing
 codArg (TPi _ _) = Nothing
 codArg (TCoArr _ _ _) = Nothing
 codArg (TCon _ _) = Nothing
-codArg (TPro _ _ _) = Nothing
+codArg (TPro _ _ _ _) = Nothing
 codArg (TTm _) = Nothing
 
 -- | Instantiation of an optional universal type.
@@ -332,7 +346,7 @@ instArg _ (TArr _ _) = Nothing
 instArg _ (TPi _ _) = Nothing
 instArg _ (TCoArr _ _ _) = Nothing
 instArg _ (TCon _ _) = Nothing
-instArg _ (TPro _ _ _) = Nothing
+instArg _ (TPro _ _ _ _) = Nothing
 instArg _ (TTm _) = Nothing
 
 -- | Domain of an optional dependent function type.
@@ -348,7 +362,7 @@ piDomArg (TArr _ _) = Nothing
 piDomArg (TAll _ _) = Nothing
 piDomArg (TCoArr _ _ _) = Nothing
 piDomArg (TCon _ _) = Nothing
-piDomArg (TPro _ _ _) = Nothing
+piDomArg (TPro _ _ _ _) = Nothing
 piDomArg (TTm _) = Nothing
 
 -- | Left endpoint of 'RCoInstR'.
@@ -364,7 +378,7 @@ instRLeftArg _ _ (TArr _ _) = Nothing
 instRLeftArg _ _ (TAll _ _) = Nothing
 instRLeftArg _ _ (TCoArr _ _ _) = Nothing
 instRLeftArg _ _ (TCon _ _) = Nothing
-instRLeftArg _ _ (TPro _ _ _) = Nothing
+instRLeftArg _ _ (TPro _ _ _ _) = Nothing
 instRLeftArg _ _ (TTm _) = Nothing
 
 -- | Right endpoint of 'RCoInstR'.
@@ -380,7 +394,7 @@ instRRightArg _ (TArr _ _) = Nothing
 instRRightArg _ (TAll _ _) = Nothing
 instRRightArg _ (TCoArr _ _ _) = Nothing
 instRRightArg _ (TCon _ _) = Nothing
-instRRightArg _ (TPro _ _ _) = Nothing
+instRRightArg _ (TPro _ _ _ _) = Nothing
 instRRightArg _ (TTm _) = Nothing
 
 -- | Left endpoint of 'RCoCoInst'.
@@ -397,7 +411,7 @@ coInstLeftArg _ _ (TArr _ _) = Nothing
 coInstLeftArg _ _ (TAll _ _) = Nothing
 coInstLeftArg _ _ (TPi _ _) = Nothing
 coInstLeftArg _ _ (TCon _ _) = Nothing
-coInstLeftArg _ _ (TPro _ _ _) = Nothing
+coInstLeftArg _ _ (TPro _ _ _ _) = Nothing
 coInstLeftArg _ _ (TTm _) = Nothing
 
 -- | Right endpoint of 'RCoCoInst'.
@@ -413,7 +427,7 @@ coInstRightArg _ (TArr _ _) = Nothing
 coInstRightArg _ (TAll _ _) = Nothing
 coInstRightArg _ (TPi _ _) = Nothing
 coInstRightArg _ (TCon _ _) = Nothing
-coInstRightArg _ (TPro _ _ _) = Nothing
+coInstRightArg _ (TPro _ _ _ _) = Nothing
 coInstRightArg _ (TTm _) = Nothing
 
 -- | Left index endpoint of an optional 'TCoArr'.
@@ -429,7 +443,7 @@ coArrArgL (TArr _ _) = Nothing
 coArrArgL (TAll _ _) = Nothing
 coArrArgL (TPi _ _) = Nothing
 coArrArgL (TCon _ _) = Nothing
-coArrArgL (TPro _ _ _) = Nothing
+coArrArgL (TPro _ _ _ _) = Nothing
 coArrArgL (TTm _) = Nothing
 
 -- | Right index endpoint of an optional 'TCoArr'.
@@ -445,8 +459,25 @@ coArrArgR (TArr _ _) = Nothing
 coArrArgR (TAll _ _) = Nothing
 coArrArgR (TPi _ _) = Nothing
 coArrArgR (TCon _ _) = Nothing
-coArrArgR (TPro _ _ _) = Nothing
+coArrArgR (TPro _ _ _ _) = Nothing
 coArrArgR (TTm _) = Nothing
+
+-- | Domain type of an optional 'TAll' at 'KTy'.
+allDomEnd :: Maybe Ty -> Maybe Ty
+allDomEnd Nothing = Nothing
+allDomEnd (Just t) = allDomArg t
+
+-- | See 'allDomEnd'.
+allDomArg :: Ty -> Maybe Ty
+allDomArg (TAll (KTy a) _) = Just a
+allDomArg (TAll KType _) = Nothing
+allDomArg (TVar _) = Nothing
+allDomArg (TArr _ _) = Nothing
+allDomArg (TPi _ _) = Nothing
+allDomArg (TCoArr _ _ _) = Nothing
+allDomArg (TCon _ _) = Nothing
+allDomArg (TPro _ _ _ _) = Nothing
+allDomArg (TTm _) = Nothing
 
 -- | The type of a call at the types of its arguments, if they exist.
 callEnd :: Expr -> Maybe (List Ty) -> Maybe Ty
@@ -478,10 +509,10 @@ conEnd :: Nat -> Maybe (List Ty) -> Maybe Ty
 conEnd _ Nothing = Nothing
 conEnd d (Just ts) = Just (TCon d ts)
 
--- | A promoted constructor applied to types, if they exist.
-proEnd :: Nat -> Nat -> Maybe (List Ty) -> Maybe Ty
-proEnd _ _ Nothing = Nothing
-proEnd d i (Just ts) = Just (TPro d i ts)
+-- | A promoted constructor applied to type arguments and field types, if they exist.
+proEnd :: Nat -> Nat -> List Ty -> Maybe (List Ty) -> Maybe Ty
+proEnd _ _ _ Nothing = Nothing
+proEnd d i ts (Just fs) = Just (TPro d i ts fs)
 
 -- | Argument @k@ of an application.
 nthEnd :: Nat -> Maybe Ty -> Maybe Ty
@@ -491,7 +522,7 @@ nthEnd k (Just t) = nthArg k t
 -- | See 'nthEnd'.
 nthArg :: Nat -> Ty -> Maybe Ty
 nthArg k (TCon _ ts) = nthMay ts k
-nthArg k (TPro _ _ ts) = nthMay ts k
+nthArg k (TPro _ _ _ fs) = nthMay fs k
 nthArg _ (TVar _) = Nothing
 nthArg _ (TArr _ _) = Nothing
 nthArg _ (TAll _ _) = Nothing
@@ -516,7 +547,7 @@ fieldArg _ _ _ _ _ (TArr _ _) = Nothing
 fieldArg _ _ _ _ _ (TAll _ _) = Nothing
 fieldArg _ _ _ _ _ (TPi _ _) = Nothing
 fieldArg _ _ _ _ _ (TCoArr _ _ _) = Nothing
-fieldArg _ _ _ _ _ (TPro _ _ _) = Nothing
+fieldArg _ _ _ _ _ (TPro _ _ _ _) = Nothing
 fieldArg _ _ _ _ _ (TTm _) = Nothing
 
 {- | The environment entries of the telescope of constructor @j@ of
@@ -564,7 +595,7 @@ fieldArgR _ _ _ _ _ _ _ (TArr _ _) = Nothing
 fieldArgR _ _ _ _ _ _ _ (TAll _ _) = Nothing
 fieldArgR _ _ _ _ _ _ _ (TPi _ _) = Nothing
 fieldArgR _ _ _ _ _ _ _ (TCoArr _ _ _) = Nothing
-fieldArgR _ _ _ _ _ _ _ (TPro _ _ _) = Nothing
+fieldArgR _ _ _ _ _ _ _ (TPro _ _ _ _) = Nothing
 fieldArgR _ _ _ _ _ _ _ (TTm _) = Nothing
 
 -- | The environment entries at the pushed fields. See 'envTysOf'.
@@ -597,7 +628,7 @@ fieldArgRR _ _ _ _ _ _ _ (TArr _ _) = Nothing
 fieldArgRR _ _ _ _ _ _ _ (TAll _ _) = Nothing
 fieldArgRR _ _ _ _ _ _ _ (TPi _ _) = Nothing
 fieldArgRR _ _ _ _ _ _ _ (TCoArr _ _ _) = Nothing
-fieldArgRR _ _ _ _ _ _ _ (TPro _ _ _) = Nothing
+fieldArgRR _ _ _ _ _ _ _ (TPro _ _ _ _) = Nothing
 fieldArgRR _ _ _ _ _ _ _ (TTm _) = Nothing
 
 -- | The environment entries at the fields pushed through a representational cast.

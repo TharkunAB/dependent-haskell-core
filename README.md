@@ -28,16 +28,17 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Evaluator whose type states preservation (`eval`) | done |
 | Kernel checks at compile time, in the type checker (`accepts`) | done |
 | Importer that checks simplified GHC Core | done for a small subset, -O0 to -O2 |
-| Second kernel: dependent Core (`DepFunTy`, `TermVarTy`, promoted constructors, coercions, casts, retained matches, GADTs) | done, with any expression of an index datatype in types (Pico): progress, preservation with consistency, a sound checker and an evaluator |
-| Importer for the Core of `-XDependentTypes` modules | done for the same fragment, -O0 and -O1 |
+| Second kernel: dependent Core (`DepFunTy`, `TermVarTy`, promoted constructors, coercions, casts, retained matches, GADTs) | done, with Pico general kinds `KTy Ty` (any expression of any type of kind `Type` in types): progress, preservation with consistency, a sound checker and an evaluator |
+| Importer for the Core of `-XDependentTypes` modules | done for the same fragment, -O0 to -O2 |
 | Importer for GADT Core (`$W` wrappers, `SelCo`, omitted alternatives) | done for `importer/examples/DepVec.hs`, -O0 and -O1; rejection of an omission without a contradiction tested on hand-made Core (`DepReject.hs`) |
 | Source-table families (`T:f` and their axioms) as calls of the definitions, axiom instances as checked reduction chains | done (`importer/examples/DepPlus.hs`, -O0 and -O1): calls over retained, ordinary, erased (`Rel(Γ)`) and closed arguments, and congruence into calls (`CoCall`), for example `append` |
 | Retained constructor fields and interleaved constructor telescopes | done (`importer/examples/DepTele.hs`, including `Sigma`, `IxR`, and `BeforeR`) |
 | Opaque calls of retained function variables (`TermAppTy`, `TermAppCo`) | done (`importer/examples/DepLazy.hs`: `useF`, `congF`, `congF2`, `congF2b`) |
 | Newtypes, roles, representational coercions, and phantom `UnivCo` | done (least-role inference via `dependent-math`, two-polarity `ParNom`/`ParRep` + `UNom` fuel-free parallel unfolding, `ECastR` push rules, type safety; `importer/examples/DepNewtype.hs` -O0 to -O2 and `DepPlus.hs -O1` 17/17) |
 | Nominal equations at kind `Type`, nominal `CoArr`/`CoAll`/`CoPi`/`CoDom`/`CoCod`/`CoInst`, and full `Apart` (`ApartPro`/`ApartCon`/`ApartHead`) | done (`importer/examples/DepEq.hs` -O0 to -O2, `(:~:)` and `(~)` at both index kinds and `Type`) |
+| General kinds `KTy Ty`, parameterized promoted constructors and `ECaseR`, and Pico `S_PushIrrel` (`CoAllDom`/`RCoInstK`/`SPushRTAppK`) | done (`importer/examples/DepParamIdx.hs` -O0 to -O2; `IdxFlags`/`KIdx` removed) |
 | Type erasure theorem (thesis 5.11), derivation forcing, and second-kernel compile-time checks | done (`DHCore.Dep.EraseThm`, `DHCore.Dep.Force`, `test/DepStatic.hs`, `test/CompileTime.hs`) |
-| Literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
+| Dependent declaration telescopes (slice 6b), higher-kinded types (slice 7), literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
 
 ## Design
 
@@ -80,14 +81,14 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 The second kernel, `DHCore.Dep.*`, checks the dependent Core of the fork in
 one de Bruijn namespace for type, term and coercion variables:
 
-* `DHCore.Dep.Syntax` and `DHCore.Dep.Typing`: kinds (`KType` and the index
-  kinds `KIdx d`), types with `TPi` (`foreach`), `TCoArr` and promoted
+* `DHCore.Dep.Syntax` and `DHCore.Dep.Typing`: general kinds (`KType` and
+  `KTy Ty`), types with `TPi` (`foreach`), `TCoArr` and parameterized promoted
   constructors `TPro`, coercions, expressions with retained lambdas
   (`ELamR`), retained matches (`ECaseR`), casts and coercion arguments,
   expressions in types (`TTm`), and the mutually recursive judgments
-  `HasKind`, `CoHas` and `HasType`. With `DHCore.Dep.Step` (the step
-  relation, with the push of a cast into a constructor), this is the
-  specification.
+  `HasKind`, `CoHas`, `RCoHas` and `HasType`. With `DHCore.Dep.Step` (the
+  step relation, with the push of a cast into a constructor or lambda), this
+  is the specification.
 * `DHCore.Dep.Untyped`, `DHCore.Dep.Erase`, `DHCore.Dep.Par` and
   `DHCore.Dep.Complete`: consistency of closed coercions as in the thesis
   (section 5.10): role-independent coercion erasure with the `UNom`
@@ -106,10 +107,10 @@ one de Bruijn namespace for type, term and coercion variables:
   `-XDependentTypes` modules.
 
 The second kernel follows Pico (Eisenberg's thesis, chapter 5): any
-expression of an index datatype can occur in a type, a cast of a
+expression of any type of kind `Type` can occur in a type, a cast of a
 constructor moves into its fields, and type safety rests on the consistency
-of closed coercions. PLAN.md (slice 1b) has the design, with the sections
-and lemmas of the thesis that each part follows.
+of closed coercions. PLAN.md (slices 1b through 6a) has the design, with the
+sections and lemmas of the thesis that each part follows.
 
 The totality caveat below applies to the second kernel too. Its checker
 returns `Just` only after the checks of all premises returned `Just`, and

@@ -109,8 +109,8 @@ import DHCore.Dep.Erase
 import DHCore.Dep.Roles (rolesOfLookup)
 import DHCore.Dep.Sig (Decl (..), Is (..), Lookup (..), Role (..), RoleTable, Sig, lookupUnique, lookupVal, rolesOf (..))
 import DHCore.Dep.Step (Step (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), RCo (..), SlotTag (..), Ty (..), unreflect (..))
-import DHCore.Dep.Typing (RoleArgs (..), RoleGe (..), RoleTy (..), RoleTys (..), RolesSig)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RCo (..), SlotTag (..), Ty (..), unreflect (..))
+import DHCore.Dep.Typing (RoleArgs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
@@ -837,6 +837,10 @@ parsNomConArgsPush (TagTm : ord) j co xsAll kosAll esAll xs k kos (e : es) =
     PNCons (parNomRefl (eraseE e)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
 parsNomConArgsPush (TagTm : ord) j co xsAll kosAll esAll xs k kos [] = case pushEsOrdNil ord j co xsAll (Succ k) kos kosAll esAll of
     Refl -> PNNil
+parsNomConArgsPush (TagRet : ord) j co xsAll kosAll esAll xs k kos (e : es) =
+    PNCons (parNomRefl (eraseE e)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
+parsNomConArgsPush (TagRet : ord) j co xsAll kosAll esAll xs k kos [] = case pushEsOrdNil ord j co xsAll (Succ k) kos kosAll esAll of
+    Refl -> PNNil
 
 -- | Representationally pushed arguments of a constructor are 'ParNom' steps of its arguments.
 parsNomConArgsPushR ::
@@ -853,6 +857,10 @@ parsNomConArgsPushR (TagCo : ord) j rco xsAll kosAll esAll xs k [] es = case pus
 parsNomConArgsPushR (TagTm : ord) j rco xsAll kosAll esAll xs k kos (e : es) =
     PNCons (parNomRefl (eraseE e)) (parsNomConArgsPushR ord j rco xsAll kosAll esAll xs (Succ k) kos es)
 parsNomConArgsPushR (TagTm : ord) j rco xsAll kosAll esAll xs k kos [] = case pushEsOrdRNil ord j rco xsAll (Succ k) kos kosAll esAll of
+    Refl -> PNNil
+parsNomConArgsPushR (TagRet : ord) j rco xsAll kosAll esAll xs k kos (e : es) =
+    PNCons (parNomRefl (eraseE e)) (parsNomConArgsPushR ord j rco xsAll kosAll esAll xs (Succ k) kos es)
+parsNomConArgsPushR (TagRet : ord) j rco xsAll kosAll esAll xs k kos [] = case pushEsOrdRNil ord j rco xsAll (Succ k) kos kosAll esAll of
     Refl -> PNNil
 
 -- | Every evaluation step is one 'ParNom' step of the erasure.
@@ -894,6 +902,9 @@ stepParNom sig e st = case st of
     SPushRApp -> parNomRefl (eraseE e)
     SPushRAppR -> parNomRefl (eraseE e)
     SPushRTApp -> parNomRefl (eraseE e)
+    SPushRTAppK -> case e of
+        ETApp _ t -> case eraseUnreflect t of
+            Refl -> parNomRefl (eraseE e)
     SPushRCoApp -> parNomRefl (eraseE e)
     SCaseScrut st' -> case e of
         ECase e0 _ alts -> PNCase (stepParNom sig e0 st') (parNomRefls (eraseEs alts))
@@ -905,7 +916,7 @@ stepParNom sig e st = case st of
     SCaseRScrut st' -> case e of
         ECaseR _ e0 _ _ alts -> PNCaseR (stepParNom sig e0 st') (parNomRefls (eraseEs alts))
     SCaseR l -> case e of
-        ECaseR _ (ECon _ _ [] ord [] [] es) _ _ alts -> case lookupVal alts l of
+        ECaseR _ (ECon _ _ _ ord [] [] es) _ _ alts -> case lookupVal alts l of
             Is alt -> case eraseApplyOrd ord alt [] [] es of
                 Refl -> case eraseLookup alts l of
                     Refl -> PNMatchR (parNomRefls (conArgsUOrd ord [] [] es)) (parNomRefls (eraseEs alts))
@@ -1256,14 +1267,17 @@ parRoleSubstParams sig rt rs bs t RNom rty pras = case rty of
                         (PNCons (unPRoleNom (parRoleSubstParams sig rt rs bs b RNom rb pras)) PNNil)
                     )
                 )
-    RTAll rb -> case t of
-        TAll _ b ->
+    RTAll rk rb -> case t of
+        TAll k b ->
             let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
              in PRoleNom
                     ( PNNode
                         ( PNCons
-                            (PNBind (unPRoleNom (parRoleSubstParams sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) b RNom rb pras')))
-                            PNNil
+                            (parRoleSubstParamsKindNom sig rt rs bs k rk pras)
+                            ( PNCons
+                                (PNBind (unPRoleNom (parRoleSubstParams sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) b RNom rb pras')))
+                                PNNil
+                            )
                         )
                     )
     RTPi ra rb -> case t of
@@ -1291,8 +1305,8 @@ parRoleSubstParams sig rt rs bs t RNom rty pras = case rty of
                     )
     RTCon _ rargs -> case t of
         TCon _ us -> PRoleNom (PNNode (parRoleSubstParamsNomArgs sig rt rs bs us rargs pras))
-    RTPro rtys -> case t of
-        TPro _ _ us -> PRoleNom (PNCon (parRoleSubstParamsNomTys sig rt rs bs us rtys pras))
+    RTPro _ rfs -> case t of
+        TPro _ _ _ fs -> PRoleNom (PNCon (parRoleSubstParamsNomTys sig rt rs bs fs rfs pras))
 parRoleSubstParams sig rt rs bs t RRep rty pras = case rty of
     RTVar l ge -> case t of
         TVar p -> parRoleArgsNth sig rt rs bs p RRep l ge pras
@@ -1305,14 +1319,17 @@ parRoleSubstParams sig rt rs bs t RRep rty pras = case rty of
                         (PRCons (unPRoleRep (parRoleSubstParams sig rt rs bs b RRep rb pras)) PRNil)
                     )
                 )
-    RTAll rb -> case t of
-        TAll _ b ->
+    RTAll rk rb -> case t of
+        TAll k b ->
             let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
              in PRoleRep
                     ( PRNodeSucc
                         ( PRCons
-                            (PRBind (unPRoleRep (parRoleSubstParams sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) b RRep rb pras')))
-                            PRNil
+                            (parRoleSubstParamsKindRep sig rt rs bs k rk pras)
+                            ( PRCons
+                                (PRBind (unPRoleRep (parRoleSubstParams sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) b RRep rb pras')))
+                                PRNil
+                            )
                         )
                     )
     RTPi ra rb -> case t of
@@ -1341,8 +1358,28 @@ parRoleSubstParams sig rt rs bs t RRep rty pras = case rty of
     RTCon l rargs -> case t of
         TCon d us -> case rolesOfLookup rt l of
             Refl -> PRoleRep (PRCon (parRoleSubstParamsRepArgs sig rt rs bs us (rolesOf rt d) rargs pras))
-    RTPro rtys -> case t of
-        TPro _ _ us -> PRoleRep (PRHead EHCon (PNCon (parRoleSubstParamsNomTys sig rt rs bs us rtys pras)))
+    RTPro _ rfs -> case t of
+        TPro _ _ _ fs -> PRoleRep (PRHead EHCon (PNCon (parRoleSubstParamsNomTys sig rt rs bs fs rfs pras)))
+
+-- | 'parRoleSubstParams' on a kind at nominal polarity.
+parRoleSubstParamsKindNom ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (bs :: List U) (k :: Kind) ->
+    RoleKind rt rs k ->
+    ParRoleArgs sig rt rs bs cs ->
+    ParNom (substParamsU bs (eraseKind k)) (substParamsU cs (eraseKind k))
+parRoleSubstParamsKindNom _ _ _ _ KType RKType _ = PNNode PNNil
+parRoleSubstParamsKindNom sig rt rs bs (KTy a) (RKTy ra) pras =
+    PNNode (PNCons (PNNom (unPRoleNom (parRoleSubstParams sig rt rs bs a RNom ra pras))) PNNil)
+
+-- | 'parRoleSubstParams' on a kind at representational polarity.
+parRoleSubstParamsKindRep ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (bs :: List U) (k :: Kind) ->
+    RoleKind rt rs k ->
+    ParRoleArgs sig rt rs bs cs ->
+    ParRep sig rt (substParamsU bs (eraseKind k)) (substParamsU cs (eraseKind k))
+parRoleSubstParamsKindRep _ _ _ _ KType RKType _ = PRNodeSucc PRNil
+parRoleSubstParamsKindRep sig rt rs bs (KTy a) (RKTy ra) pras =
+    PRNodeSucc (PRCons (PRNom (unPRoleNom (parRoleSubstParams sig rt rs bs a RNom ra pras))) PRNil)
 
 -- | 'parRoleSubstParams' on 'RoleArgs' at 'RNom' demand.
 parRoleSubstParamsNomArgs ::

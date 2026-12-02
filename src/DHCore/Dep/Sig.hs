@@ -26,8 +26,24 @@ module DHCore.Dep.Sig (
     lookupUnique,
     LE (..),
     LTNat,
+    NoTmKind (..),
     NoTmTy (..),
     NoTmTys (..),
+    ClosedKind (..),
+    ClosedTy (..),
+    ClosedTys (..),
+    closedNoTmKind (..),
+    closedNoTm (..),
+    closedNoTmTys (..),
+    closedShiftKind (..),
+    closedShiftTy (..),
+    closedShiftTys (..),
+    closedSubstKind (..),
+    closedSubstTy (..),
+    closedSubstTys (..),
+    closedDecKind (..),
+    closedDecTy (..),
+    closedDecTys (..),
     Role (..),
     RoleTable,
     composeRole (..),
@@ -39,6 +55,7 @@ module DHCore.Dep.Sig (
     lookupVal (..),
 ) where
 
+import DHCore.Arith (Tri (..), ltLeTrans, shiftVarLt, thickLt, tri)
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.List.Dependent.All (Lookup (..), lookupUnique)
@@ -133,7 +150,7 @@ slotOrder [] = []
 slotOrder (SEx _ : slots) = TagTy : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
 slotOrder (SField _ : slots) = TagTm : slotOrder slots
-slotOrder (SRField _ : slots) = TagTm : slotOrder slots
+slotOrder (SRField _ : slots) = TagRet : slotOrder slots
 
 {- | The environment entries of a telescope at existential types and
 fields: the type of each existential slot and the form ('reflect') of
@@ -204,6 +221,12 @@ lookupVal (y : _) LHere = Is y
 lookupVal (_ : ys) (LThere l) = lookupVal ys l
 lookupVal [] l = case l of {}
 
+-- | @NoTmKind k@: @k@ contains no expression form ('TTm').
+type NoTmKind :: Kind -> Type
+data NoTmKind k where
+    NoTmKType :: NoTmKind KType
+    NoTmKTy :: NoTmTy a -> NoTmKind (KTy a)
+
 {- | @NoTmTy t@: @t@ contains no expression form ('TTm'). Constructor slot
 types and newtype representation types satisfy this predicate so that
 'substParams' instantiates parameters without dropping terms. See Note
@@ -213,17 +236,170 @@ type NoTmTy :: Ty -> Type
 data NoTmTy t where
     NoTmVar :: NoTmTy (TVar x)
     NoTmArr :: NoTmTy a -> NoTmTy b -> NoTmTy (TArr a b)
-    NoTmAll :: NoTmTy b -> NoTmTy (TAll k b)
+    NoTmAll :: NoTmKind k -> NoTmTy b -> NoTmTy (TAll k b)
     NoTmPi :: NoTmTy a -> NoTmTy b -> NoTmTy (TPi a b)
     NoTmCoArr :: NoTmTy t1 -> NoTmTy t2 -> NoTmTy b -> NoTmTy (TCoArr t1 t2 b)
     NoTmCon :: NoTmTys us -> NoTmTy (TCon d us)
-    NoTmPro :: NoTmTys us -> NoTmTy (TPro d i us)
+    NoTmPro :: NoTmTys ts -> NoTmTys fs -> NoTmTy (TPro d i ts fs)
 
 -- | 'NoTmTy' on each type of a list.
 type NoTmTys :: List Ty -> Type
 data NoTmTys us where
     NoTmNil :: NoTmTys []
     NoTmCons :: NoTmTy u -> NoTmTys us -> NoTmTys (u : us)
+
+-- | @ClosedKind n k@: @k@ has no 'TTm' and only type variables strictly below @n@.
+type ClosedKind :: Nat -> Kind -> Type
+data ClosedKind n k where
+    ClKType :: ClosedKind n KType
+    ClKTy :: ClosedTy n a -> ClosedKind n (KTy a)
+
+-- | @ClosedTy n t@: @t@ has no 'TTm' and only type variables strictly below @n@.
+type ClosedTy :: Nat -> Ty -> Type
+data ClosedTy n t where
+    ClVar :: LTNat x n -> ClosedTy n (TVar x)
+    ClArr :: ClosedTy n a -> ClosedTy n b -> ClosedTy n (TArr a b)
+    ClAll :: ClosedKind n k -> ClosedTy (Succ n) b -> ClosedTy n (TAll k b)
+    ClPi :: ClosedTy n a -> ClosedTy (Succ n) b -> ClosedTy n (TPi a b)
+    ClCoArr :: ClosedTy n t1 -> ClosedTy n t2 -> ClosedTy (Succ n) b -> ClosedTy n (TCoArr t1 t2 b)
+    ClCon :: ClosedTys n us -> ClosedTy n (TCon d us)
+    ClPro :: ClosedTys n ts -> ClosedTys n fs -> ClosedTy n (TPro d i ts fs)
+
+-- | 'ClosedTy' on each type of a list.
+type ClosedTys :: Nat -> List Ty -> Type
+data ClosedTys n us where
+    ClNil :: ClosedTys n []
+    ClCons :: ClosedTy n u -> ClosedTys n us -> ClosedTys n (u : us)
+
+-- | Forget the scope bound of 'ClosedKind' to obtain 'NoTmKind'.
+closedNoTmKind :: ClosedKind n k -> NoTmKind k
+closedNoTmKind ClKType = NoTmKType
+closedNoTmKind (ClKTy ca) = NoTmKTy (closedNoTm ca)
+
+-- | Forget the scope bound of 'ClosedTy' to obtain 'NoTmTy'.
+closedNoTm :: ClosedTy n t -> NoTmTy t
+closedNoTm (ClVar _) = NoTmVar
+closedNoTm (ClArr a b) = NoTmArr (closedNoTm a) (closedNoTm b)
+closedNoTm (ClAll k b) = NoTmAll (closedNoTmKind k) (closedNoTm b)
+closedNoTm (ClPi a b) = NoTmPi (closedNoTm a) (closedNoTm b)
+closedNoTm (ClCoArr t1 t2 b) = NoTmCoArr (closedNoTm t1) (closedNoTm t2) (closedNoTm b)
+closedNoTm (ClCon us) = NoTmCon (closedNoTmTys us)
+closedNoTm (ClPro ts fs) = NoTmPro (closedNoTmTys ts) (closedNoTmTys fs)
+
+-- | Forget the scope bound of 'ClosedTys' to obtain 'NoTmTys'.
+closedNoTmTys :: ClosedTys n us -> NoTmTys us
+closedNoTmTys ClNil = NoTmNil
+closedNoTmTys (ClCons u us) = NoTmCons (closedNoTm u) (closedNoTmTys us)
+
+-- | Shifting at or above the scope bound @n@ leaves a closed kind unchanged.
+closedShiftKind :: forall n. foreach (c :: Nat) (k :: Kind) -> LE n c -> ClosedKind n k -> shiftKind c k :~: k
+closedShiftKind _ KType _ ClKType = Refl
+closedShiftKind c (KTy a) le (ClKTy ca) = case closedShiftTy c a le ca of Refl -> Refl
+
+-- | Shifting at or above the scope bound @n@ leaves a closed type unchanged.
+closedShiftTy :: forall n. foreach (c :: Nat) (t :: Ty) -> LE n c -> ClosedTy n t -> shiftTy c t :~: t
+closedShiftTy c (TVar x) le (ClVar lt) = case shiftVarLt c x (ltLeTrans lt le) of Refl -> Refl
+closedShiftTy c (TArr a b) le (ClArr ca cb) = case closedShiftTy c a le ca of
+    Refl -> case closedShiftTy c b le cb of Refl -> Refl
+closedShiftTy c (TAll k b) le (ClAll ck cb) = case closedShiftKind c k le ck of
+    Refl -> case closedShiftTy (Succ c) b (LESucc le) cb of Refl -> Refl
+closedShiftTy c (TPi a b) le (ClPi ca cb) = case closedShiftTy c a le ca of
+    Refl -> case closedShiftTy (Succ c) b (LESucc le) cb of Refl -> Refl
+closedShiftTy c (TCoArr t1 t2 b) le (ClCoArr c1 c2 cb) = case closedShiftTy c t1 le c1 of
+    Refl -> case closedShiftTy c t2 le c2 of
+        Refl -> case closedShiftTy (Succ c) b (LESucc le) cb of Refl -> Refl
+closedShiftTy c (TCon _ us) le (ClCon cus) = case closedShiftTys c us le cus of Refl -> Refl
+closedShiftTy c (TPro _ _ ts fs) le (ClPro cts cfs) = case closedShiftTys c ts le cts of
+    Refl -> case closedShiftTys c fs le cfs of Refl -> Refl
+closedShiftTy _ (TTm _) _ cl = case cl of {}
+
+-- | 'closedShiftTy' on a list of types.
+closedShiftTys :: forall n. foreach (c :: Nat) (us :: List Ty) -> LE n c -> ClosedTys n us -> shiftTys c us :~: us
+closedShiftTys _ [] _ ClNil = Refl
+closedShiftTys c (u : us) le (ClCons cu cus) = case closedShiftTy c u le cu of
+    Refl -> case closedShiftTys c us le cus of Refl -> Refl
+
+-- | Substituting at or above the scope bound @n@ leaves a closed kind unchanged.
+closedSubstKind :: forall n. foreach (c :: Nat) (s :: Repl) (k :: Kind) -> LE n c -> ClosedKind n k -> substKind c s k :~: k
+closedSubstKind _ _ KType _ ClKType = Refl
+closedSubstKind c s (KTy a) le (ClKTy ca) = case closedSubstTy c s a le ca of Refl -> Refl
+
+-- | Substituting at or above the scope bound @n@ leaves a closed type unchanged.
+closedSubstTy :: forall n. foreach (c :: Nat) (s :: Repl) (t :: Ty) -> LE n c -> ClosedTy n t -> substTy c s t :~: t
+closedSubstTy c _ (TVar x) le (ClVar lt) = case thickLt c x (ltLeTrans lt le) of Refl -> Refl
+closedSubstTy c s (TArr a b) le (ClArr ca cb) = case closedSubstTy c s a le ca of
+    Refl -> case closedSubstTy c s b le cb of Refl -> Refl
+closedSubstTy c s (TAll k b) le (ClAll ck cb) = case closedSubstKind c s k le ck of
+    Refl -> case closedSubstTy (Succ c) (shiftRepl Zero s) b (LESucc le) cb of Refl -> Refl
+closedSubstTy c s (TPi a b) le (ClPi ca cb) = case closedSubstTy c s a le ca of
+    Refl -> case closedSubstTy (Succ c) (shiftRepl Zero s) b (LESucc le) cb of Refl -> Refl
+closedSubstTy c s (TCoArr t1 t2 b) le (ClCoArr c1 c2 cb) = case closedSubstTy c s t1 le c1 of
+    Refl -> case closedSubstTy c s t2 le c2 of
+        Refl -> case closedSubstTy (Succ c) (shiftRepl Zero s) b (LESucc le) cb of Refl -> Refl
+closedSubstTy c s (TCon _ us) le (ClCon cus) = case closedSubstTys c s us le cus of Refl -> Refl
+closedSubstTy c s (TPro _ _ ts fs) le (ClPro cts cfs) = case closedSubstTys c s ts le cts of
+    Refl -> case closedSubstTys c s fs le cfs of Refl -> Refl
+closedSubstTy _ _ (TTm _) _ cl = case cl of {}
+
+-- | 'closedSubstTy' on a list of types.
+closedSubstTys :: forall n. foreach (c :: Nat) (s :: Repl) (us :: List Ty) -> LE n c -> ClosedTys n us -> substTys c s us :~: us
+closedSubstTys _ _ [] _ ClNil = Refl
+closedSubstTys c s (u : us) le (ClCons cu cus) = case closedSubstTy c s u le cu of
+    Refl -> case closedSubstTys c s us le cus of Refl -> Refl
+
+-- | Decide 'ClosedKind'.
+closedDecKind :: foreach (n :: Nat) (k :: Kind) -> Maybe (ClosedKind n k)
+closedDecKind _ KType = Just ClKType
+closedDecKind n (KTy a) = case closedDecTy n a of
+    Just ca -> Just (ClKTy ca)
+    Nothing -> Nothing
+
+-- | Decide 'ClosedTy'.
+closedDecTy :: foreach (n :: Nat) (t :: Ty) -> Maybe (ClosedTy n t)
+closedDecTy n (TVar x) = case tri x n of
+    TriLt lt -> Just (ClVar lt)
+    TriEq _ -> Nothing
+    TriGt _ _ _ -> Nothing
+closedDecTy n (TArr a b) = case closedDecTy n a of
+    Just ca -> case closedDecTy n b of
+        Just cb -> Just (ClArr ca cb)
+        Nothing -> Nothing
+    Nothing -> Nothing
+closedDecTy n (TAll k b) = case closedDecKind n k of
+    Just ck -> case closedDecTy (Succ n) b of
+        Just cb -> Just (ClAll ck cb)
+        Nothing -> Nothing
+    Nothing -> Nothing
+closedDecTy n (TPi a b) = case closedDecTy n a of
+    Just ca -> case closedDecTy (Succ n) b of
+        Just cb -> Just (ClPi ca cb)
+        Nothing -> Nothing
+    Nothing -> Nothing
+closedDecTy n (TCoArr t1 t2 b) = case closedDecTy n t1 of
+    Just c1 -> case closedDecTy n t2 of
+        Just c2 -> case closedDecTy (Succ n) b of
+            Just cb -> Just (ClCoArr c1 c2 cb)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+closedDecTy n (TCon _ us) = case closedDecTys n us of
+    Just cus -> Just (ClCon cus)
+    Nothing -> Nothing
+closedDecTy n (TPro _ _ ts fs) = case closedDecTys n ts of
+    Just cts -> case closedDecTys n fs of
+        Just cfs -> Just (ClPro cts cfs)
+        Nothing -> Nothing
+    Nothing -> Nothing
+closedDecTy _ (TTm _) = Nothing
+
+-- | Decide 'ClosedTys'.
+closedDecTys :: foreach (n :: Nat) (us :: List Ty) -> Maybe (ClosedTys n us)
+closedDecTys _ [] = Just ClNil
+closedDecTys n (u : us) = case closedDecTy n u of
+    Just cu -> case closedDecTys n us of
+        Just cus -> Just (ClCons cu cus)
+        Nothing -> Nothing
+    Nothing -> Nothing
 
 -- | The role of a type parameter: phantom, representational, or nominal.
 data Role
@@ -269,7 +445,7 @@ order. Each existential or retained-field binder adds a variable to @env@.
 -}
 galtTy :: List Slot -> List Ty -> Ty -> Ty
 galtTy [] _ r = r
-galtTy (SEx k : slots) env r = TAll k (galtTy slots (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r))
+galtTy (SEx k : slots) env r = TAll (substParamsKind env k) (galtTy slots (snocTy (shiftTys Zero env) (TVar Zero)) (shiftTy Zero r))
 galtTy (SEq (MkEqn l rt) : slots) env r =
     TCoArr (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
 galtTy (SField f : slots) env r = TArr (substParams env f) (galtTy slots env r)

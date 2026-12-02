@@ -6,7 +6,7 @@ expressions (@tag (double n)@, slice 1b).
 -}
 module DepTests (depTests) where
 
-import DHCore.Dep.Check (Checked (..), RCoChecked (..), checkClosed, checkRCoClosed, flagsOf, wfSig)
+import DHCore.Dep.Check (Checked (..), RCoChecked (..), checkClosed, checkRCoClosed, wfSig)
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.EraseThm (eraseSteps, eraseTerm, evalRTerm)
@@ -54,21 +54,24 @@ sigTag :: Sig
 sigTag =
     [ MkDecl [] [MkCon [], MkCon [SField (TCon n0 [])]]
     , MkDecl [] [MkCon [], MkCon []]
-    , MkDecl [KIdx n0] [MkCon [SField (TCon n1 [])]]
+    , MkDecl [natK] [MkCon [SField (TCon n1 [])]]
     , MkDecl
-        [KType, KIdx n0]
+        [KType, natK]
         [ MkCon [SEq (MkEqn (TVar n1) proZ)]
-        , MkCon [SEx (KIdx n0), SEq (MkEqn (TVar n1) (proS (TVar n2))), SField (TVar n0), SField (vecTy (TVar n0) (TVar n2))]
+        , MkCon [SEx natK, SEq (MkEqn (TVar n1) (proS (TVar n2))), SField (TVar n0), SField (vecTy (TVar n0) (TVar n2))]
         ]
-    , MkDecl [KIdx n0] [MkCon [SEx (KIdx n0), SField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
-    , MkDecl [] [MkCon [SField (TCon n0 []), SEx (KIdx n0), SField (tagTy (TVar n0))]]
-    , MkDecl [KIdx n0] [MkCon [SRField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
+    , MkDecl [natK] [MkCon [SEx natK, SField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
+    , MkDecl [] [MkCon [SField (TCon n0 []), SEx natK, SField (tagTy (TVar n0))]]
+    , MkDecl [natK] [MkCon [SRField (TCon n0 []), SEq (MkEqn (TVar n0) (proS (TVar n1))), SField (TCon n1 [])]]
     , MkNewDecl [] natTy
     , MkNewDecl [KType] (TArr (TVar n0) (TVar n0))
-    , MkNewDecl [KIdx n0] (tagTy (TVar n0))
+    , MkNewDecl [natK] (tagTy (TVar n0))
     , MkNewDecl [] (TArr (TCon n10 []) boolTy)
     , MkDecl [] [MkCon [SField (TCon n7 [])]]
     ]
+
+natK :: Kind
+natK = KTy natTy
 
 natTy, boolTy, ageTy, recTy, ageBoxTy :: Ty
 natTy = TCon n0 []
@@ -91,10 +94,10 @@ tagTy i = TCon n2 [i]
 
 -- | The promoted constructors @'Z@ and @'S i@.
 proZ :: Ty
-proZ = TPro n0 n0 []
+proZ = TPro n0 n0 [] []
 
 proS :: Ty -> Ty
-proS i = TPro n0 n1 [i]
+proS i = TPro n0 n1 [] [i]
 
 zeroE, trueE, falseE :: Expr
 zeroE = ECon n0 n0 [] [] [] [] []
@@ -212,7 +215,7 @@ cmpTy n = TCon n6 [n]
 field @Z@ before it, by its form.
 -}
 ltE :: Expr
-ltE = ECon n6 n0 [proS proZ] [TagTm, TagCo, TagTm] [] [CoRefl (proS proZ)] [zeroE, trueE]
+ltE = ECon n6 n0 [proS proZ] [TagRet, TagCo, TagTm] [] [CoRefl (proS proZ)] [zeroE, trueE]
 
 {- | The boolean of a @Cmp@: the alternative binds the retained field, then
 the equation over its successor.
@@ -224,7 +227,7 @@ unLtE e = ECase e boolTy [ELamR natTy (ECoLam (proS proZ) (proS (TVar n0)) (ELam
 type after a field, and the match on the field forces the push into it.
 -}
 unIxE :: Expr -> Expr
-unIxE e = ECase e boolTy [ELam natTy (ETLam (KIdx n0) (ELam (tagTy (TVar n0)) (ECase (EVar n2) boolTy [falseE, ELam natTy trueE])))]
+unIxE e = ECase e boolTy [ELam natTy (ETLam natK (ELam (tagTy (TVar n0)) (ECase (EVar n2) boolTy [falseE, ELam natTy trueE])))]
 
 -- | The second field of a @Box@: the boolean after the equation.
 unboxE :: Expr
@@ -232,29 +235,29 @@ unboxE =
     ECase
         boxE
         boolTy
-        [ETLam (KIdx n0) (ELam natTy (ECoLam (proS proZ) (proS (TVar n1)) (ELam boolTy (EVar n0))))]
+        [ETLam natK (ELam natTy (ECoLam (proS proZ) (proS (TVar n1)) (ELam boolTy (EVar n0))))]
 
 {- | @headV :: forall a (n :: Nat). Vec a (S n) -> a@, with the alternative
 that GHC omits: @VNil@ would need @S n ~ Z@ ('EAbsurd'). In the body, 0 is
 the argument, 1 is @n@ and 2 is @a@.
 -}
 headVE :: Expr
-headVE = ETLam KType (ETLam (KIdx n0) (ELam (vecTy (TVar n1) (proS (TVar n0))) (ECase (EVar n0) (TVar n2) [altNil, altCons])))
+headVE = ETLam KType (ETLam natK (ELam (vecTy (TVar n1) (proS (TVar n0))) (ECase (EVar n0) (TVar n2) [altNil, altCons])))
   where
     altNil = ECoLam (proS (TVar n1)) proZ (EAbsurd (TVar n3) (CoVar n0))
-    altCons = ETLam (KIdx n0) (ECoLam (proS (TVar n2)) (proS (TVar n0)) (ELam (TVar (Succ n3)) (ELam (vecTy (TVar (Succ (Succ n3))) (TVar n2)) (EVar n1))))
+    altCons = ETLam natK (ECoLam (proS (TVar n2)) (proS (TVar n0)) (ELam (TVar (Succ n3)) (ELam (vecTy (TVar (Succ (Succ n3))) (TVar n2)) (EVar n1))))
 
 {- | @tailV :: forall a (n :: Nat). Vec a (S n) -> Vec a n@. The tail has the
 type @Vec a m@, and the decomposition of @co : S n ~ S m@ gives @n ~ m@
 ('CoNth', GHC's @SelCo@).
 -}
 tailVE :: Expr
-tailVE = ETLam KType (ETLam (KIdx n0) (ELam (vecTy (TVar n1) (proS (TVar n0))) (ECase (EVar n0) (vecTy (TVar n2) (TVar n1)) [altNil, altCons])))
+tailVE = ETLam KType (ETLam natK (ELam (vecTy (TVar n1) (proS (TVar n0))) (ECase (EVar n0) (vecTy (TVar n2) (TVar n1)) [altNil, altCons])))
   where
     altNil = ECoLam (proS (TVar n1)) proZ (EAbsurd (vecTy (TVar n3) (TVar n2)) (CoVar n0))
     altCons =
         ETLam
-            (KIdx n0)
+            natK
             ( ECoLam
                 (proS (TVar n2))
                 (proS (TVar n0))
@@ -269,7 +272,7 @@ tailVE = ETLam KType (ETLam (KIdx n0) (ELam (vecTy (TVar n1) (proS (TVar n0))) (
 
 -- | @isNil :: Vec a Z -> Bool@, applied: a match on a vector of length zero.
 isNilAtE :: Ty -> Expr -> Expr
-isNilAtE a v = ECase v boolTy [ECoLam proZ proZ trueE, ETLam (KIdx n0) (ECoLam proZ (proS (TVar n0)) (ELam a (ELam (vecTy a (TVar n2)) falseE)))]
+isNilAtE a v = ECase v boolTy [ECoLam proZ proZ trueE, ETLam natK (ECoLam proZ (proS (TVar n0)) (ELam a (ELam (vecTy a (TVar n2)) falseE)))]
 
 -- | @isNil :: Vec Bool Z -> Bool@, applied: a match on a vector of length zero.
 isNilE :: Expr -> Expr
@@ -390,7 +393,7 @@ tyTests =
     , TyTest
         "a congruence into a call of a retained function variable"
         ( ETLam
-            (KIdx n0)
+            natK
             ( ELamR
                 funTy
                 ( ECoLam
@@ -405,7 +408,7 @@ tyTests =
         )
         ( Just
             ( TAll
-                (KIdx n0)
+                natK
                 ( TPi
                     funTy
                     ( TCoArr
@@ -450,8 +453,8 @@ tyTests =
         Nothing
     , TyTest "VNil" (vnilE boolTy) (Just (vecTy boolTy proZ))
     , TyTest "VCons" oneE (Just (vecTy boolTy (proS proZ)))
-    , TyTest "headV" headVE (Just (TAll KType (TAll (KIdx n0) (TArr (vecTy (TVar n1) (proS (TVar n0))) (TVar n1)))))
-    , TyTest "tailV" tailVE (Just (TAll KType (TAll (KIdx n0) (TArr (vecTy (TVar n1) (proS (TVar n0))) (vecTy (TVar n1) (TVar n0))))))
+    , TyTest "headV" headVE (Just (TAll KType (TAll natK (TArr (vecTy (TVar n1) (proS (TVar n0))) (TVar n1)))))
+    , TyTest "tailV" tailVE (Just (TAll KType (TAll natK (TArr (vecTy (TVar n1) (proS (TVar n0))) (vecTy (TVar n1) (TVar n0))))))
     , TyTest
         "reject VCons with a wrong equation coercion"
         (ECon n3 n1 [boolTy, proS proZ] [TagTy, TagCo, TagTm, TagTm] [proZ] [CoRefl proZ] [trueE, vnilE boolTy])
@@ -462,7 +465,7 @@ tyTests =
         Nothing
     , TyTest
         "reject EAbsurd without different heads"
-        (ETLam KType (ETLam (KIdx n0) (ELam (vecTy (TVar n1) (proS (TVar n0))) (ECase (EVar n0) (TVar n2) [ECoLam (proS (TVar n1)) proZ (EAbsurd (TVar n3) (CoRefl proZ)), ETLam (KIdx n0) (ECoLam (proS (TVar n2)) (proS (TVar n0)) (ELam (TVar (Succ n3)) (ELam (vecTy (TVar (Succ (Succ n3))) (TVar n2)) (EVar n1))))]))))
+        (ETLam KType (ETLam natK (ELam (vecTy (TVar n1) (proS (TVar n0))) (ECase (EVar n0) (TVar n2) [ECoLam (proS (TVar n1)) proZ (EAbsurd (TVar n3) (CoRefl proZ)), ETLam natK (ECoLam (proS (TVar n2)) (proS (TVar n0)) (ELam (TVar (Succ n3)) (ELam (vecTy (TVar (Succ (Succ n3))) (TVar n2)) (EVar n1))))]))))
         Nothing
     , TyTest
         "reject a step coercion with a wrong result"
@@ -470,16 +473,16 @@ tyTests =
         Nothing
     , TyTest
         "an erased variable in an expression in a type (Rel)"
-        (ETLam (KIdx n0) (ELam (tagTy (TTm (EApp idE (EVar n0)))) trueE))
-        (Just (TAll (KIdx n0) (TArr (tagTy (TTm (EApp idE (EVar n0)))) boolTy)))
+        (ETLam natK (ELam (tagTy (TTm (EApp idE (EVar n0)))) trueE))
+        (Just (TAll natK (TArr (tagTy (TTm (EApp idE (EVar n0)))) boolTy)))
     , TyTest
         "reject an erased variable as an expression"
-        (ETLam (KIdx n0) (EVar n0))
+        (ETLam natK (EVar n0))
         Nothing
     , TyTest
         "a congruence into a call by an equation"
-        (ETLam (KIdx n0) (ECoLam (TVar n0) proZ (ELam (tagTy (TTm (EApp idE (EVar n1)))) (ECast (EVar n0) (CoCon n2 [CoCall idE [CoVar n1]])))))
-        (Just (TAll (KIdx n0) (TCoArr (TVar n0) proZ (TArr (tagTy (TTm (EApp idE (EVar n1)))) (tagTy (TTm (EApp idE zeroE)))))))
+        (ETLam natK (ECoLam (TVar n0) proZ (ELam (tagTy (TTm (EApp idE (EVar n1)))) (ECast (EVar n0) (CoCon n2 [CoCall idE [CoVar n1]])))))
+        (Just (TAll natK (TCoArr (TVar n0) proZ (TArr (tagTy (TTm (EApp idE (EVar n1)))) (tagTy (TTm (EApp idE zeroE)))))))
     , TyTest
         "a closed congruence into a call"
         (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoCall idE [CoRefl proZ]]))
@@ -507,7 +510,7 @@ tyTests =
     , TyTest "an equation over the successor of a retained field" ltE (Just (cmpTy (proS proZ)))
     , TyTest
         "reject an equation over a retained field with a wrong coercion"
-        (ECon n6 n0 [proS proZ] [TagTm, TagCo, TagTm] [] [CoRefl proZ] [zeroE, trueE])
+        (ECon n6 n0 [proS proZ] [TagRet, TagCo, TagTm] [] [CoRefl proZ] [zeroE, trueE])
         Nothing
     , TyTest "match on an equation over a retained field" (unLtE ltE) (Just boolTy)
     , TyTest "newtype identity (Age)" (ELam ageTy (EVar n0)) (Just (TArr ageTy ageTy))
@@ -524,7 +527,9 @@ tyTests =
         "reject ECase on a newtype"
         (ELam ageTy (ECase (EVar n0) natTy [ELam natTy (EVar n0)]))
         Nothing
-    , TyTest "reject a newtype as an index kind" (ETLam (KIdx n7) trueE) Nothing
+    , TyTest "a newtype as a term kind (KTy Age)" (ETLam (KTy ageTy) trueE) (Just (TAll (KTy ageTy) boolTy))
+    , TyTest "reject an ill-kinded type inside KTy" (ETLam (KTy proZ) trueE) Nothing
+    , TyTest "a retained function variable used directly as a term of kind KTy (Nat -> Nat)" (ELamR funTy (ETApp (ETLam (KTy funTy) trueE) (TVar n0))) (Just (TPi funTy boolTy))
     , TyTest "reject a newtype with wrong parameter kind" (ELam (tagWTy boolTy) trueE) Nothing
     , TyTest "reject a newtype with wrong arity" (ELam (TCon n8 []) trueE) Nothing
     , TyTest "wrap Nat into Age via ECastR" (mkAgeE zeroE) (Just ageTy)
@@ -570,13 +575,25 @@ sigTests =
     [ SigTest "reject newtype with free type variable" (sigTag ++ [MkNewDecl [] (TVar n0)]) trueE Nothing
     , SigTest "reject newtype with index-kinded rep" (sigTag ++ [MkNewDecl [] proZ]) trueE Nothing
     , SigTest "reject newtype with TTm in rep" (sigTag ++ [MkNewDecl [] (tagTy (TTm (EApp doubleE zeroE)))]) trueE Nothing
-    , SigTest "reject newtype with non-index parameter kind" (sigTag ++ [MkNewDecl [KIdx n7] boolTy]) trueE Nothing
-    , SigTest "reject datatype with non-index parameter kind" (sigTag ++ [MkDecl [KIdx n7] [MkCon []]]) trueE Nothing
+    , SigTest "accept newtype with newtype parameter kind (KTy Age)" (sigTag ++ [MkNewDecl [KTy ageTy] boolTy]) trueE (Just boolTy)
+    , SigTest "accept datatype with newtype parameter kind (KTy Age)" (sigTag ++ [MkDecl [KTy ageTy] [MkCon []]]) trueE (Just boolTy)
+    , SigTest "reject datatype with open parameter kind (KTy (TVar 0))" (sigTag ++ [MkDecl [KType, KTy (TVar n0)] [MkCon []]]) trueE Nothing
+    , SigTest "reject datatype with non-KType parameter kind (KTy 'Z)" (sigTag ++ [MkDecl [KTy proZ] [MkCon []]]) trueE Nothing
     , SigTest
-        "reject promoted constructor of non-index datatype"
+        "accept promoted constructor of datatype with newtype field"
         (sigTag ++ [MkDecl [] [MkCon [], MkCon [SField ageTy]]])
-        (ECoLam (TPro (Succ n11) n0 []) (TPro (Succ n11) n0 []) trueE)
+        (ECoLam (TPro (Succ n11) n0 [] []) (TPro (Succ n11) n0 [] []) trueE)
+        (Just (TCoArr (TPro (Succ n11) n0 [] []) (TPro (Succ n11) n0 [] []) boolTy))
+    , SigTest
+        "reject promoted constructor of non-vanilla GADT (Vec)"
+        sigTag
+        (ECoLam (TPro n3 n0 [boolTy, proZ] []) (TPro n3 n0 [boolTy, proZ] []) trueE)
         Nothing
+    , SigTest
+        "parameterized promoted constructor and retained match (List Bool)"
+        sigList
+        isNilListRE
+        (Just (TPi (listTy boolTy) (ltagTy (TVar n0))))
     , SigTest
         "reject datatype with TTm in constructor field"
         (sigTag ++ [MkDecl [] [MkCon [SField (tagTy (TTm (EApp idE zeroE)))]]])
@@ -586,7 +603,7 @@ sigTests =
         "accept datatype with higher-order (TArr, TAll, TPi, TCoArr) fields"
         ( sigTag
             ++ [ MkDecl
-                    [KType, KIdx n0]
+                    [KType, natK]
                     [ MkCon
                         [ SField (TArr (TVar n0) (tagTy (TVar n1)))
                         , SField (TAll KType (TArr (TVar n0) (TVar n1)))
@@ -636,9 +653,9 @@ sigTests =
         coPiFunE
         ( Just
             ( TAll
-                (KIdx n0)
+                natK
                 ( TAll
-                    (KIdx n0)
+                    natK
                     ( TArr
                         (tyEqTy (tagTy (TVar n1)) (tagTy (TVar n0)))
                         (tyEqTy (TPi natTy (tagTy (TVar n2))) (TPi natTy (tagTy (TVar n1))))
@@ -656,9 +673,58 @@ sigTests =
   where
     n12 = Succ n11
 
+-- | @sigTag@ extended with @data List a = Nil | Cons a (List a)@ (12) and @data LTag (xs :: List Bool) = MkLTag Bool@ (13).
+sigList :: Sig
+sigList =
+    sigTag
+        ++ [ MkDecl [KType] [MkCon [], MkCon [SField (TVar n0), SField (TCon (Succ n11) [TVar n0])]]
+           , MkDecl [KTy (listTy boolTy)] [MkCon [SField boolTy]]
+           ]
+
+listTy :: Ty -> Ty
+listTy a = TCon (Succ n11) [a]
+
+ltagTy :: Ty -> Ty
+ltagTy xs = TCon (Succ (Succ n11)) [xs]
+
+proNil :: Ty -> Ty
+proNil a = TPro (Succ n11) n0 [a] []
+
+proCons :: Ty -> Ty -> Ty -> Ty
+proCons a x xs = TPro (Succ n11) n1 [a] [x, xs]
+
+nilE :: Ty -> Expr
+nilE a = ECon (Succ n11) n0 [a] [] [] [] []
+
+consE :: Ty -> Expr -> Expr -> Expr
+consE a x xs = ECon (Succ n11) n1 [a] [TagTm, TagTm] [] [] [x, xs]
+
+mkLTag :: Ty -> Expr -> Expr
+mkLTag xs b = ECon (Succ (Succ n11)) n0 [xs] [TagTm] [] [] [b]
+
+isNilListRE :: Expr
+isNilListRE =
+    ELamR
+        (listTy boolTy)
+        (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (ltagTy (TVar n0)) [altNil, altCons])
+  where
+    n13 = Succ (Succ n11)
+    altNil = ECoLam (TVar n0) (proNil boolTy) (ECast (mkLTag (proNil boolTy) trueE) (CoCon n13 [CoSym (CoVar n0)]))
+    altCons =
+        ELamR
+            boolTy
+            ( ELamR
+                (listTy boolTy)
+                ( ECoLam
+                    (TVar n2)
+                    (proCons boolTy (TVar n1) (TVar n0))
+                    (ECast (mkLTag (proCons boolTy (TVar n2) (TVar n1)) falseE) (CoCon n13 [CoSym (CoVar n0)]))
+                )
+            )
+
 -- | @sigTag@ extended with @data HOBox (n :: Nat) = MkHOBox (Tag n -> Bool)@ (12).
 sigHOBox :: Sig
-sigHOBox = sigTag ++ [MkDecl [KIdx n0] [MkCon [SField (TArr (tagTy (TVar n0)) boolTy)]]]
+sigHOBox = sigTag ++ [MkDecl [natK] [MkCon [SField (TArr (tagTy (TVar n0)) boolTy)]]]
 
 -- | Cast @MkHOBox (\\t -> field t) :: HOBox (id Z)@ to @HOBox Z@, extract the function, and apply it to @MkTag Z True@.
 hoBoxCastApplyE :: Expr
@@ -838,9 +904,9 @@ coAllInstFunE =
 coPiFunE :: Expr
 coPiFunE =
     ETLam
-        (KIdx n0)
+        natK
         ( ETLam
-            (KIdx n0)
+            natK
             ( ELam
                 (tyEqTy (tagTy (TVar n1)) (tagTy (TVar n0)))
                 ( ECase
@@ -941,7 +1007,7 @@ evalTests =
         trueE
     , EvalTest
         "eval unbox a cast box (the push into an interleaved constructor)"
-        (ECase (ECast boxE (CoRefl (boxTy (proS proZ)))) boolTy [ETLam (KIdx n0) (ELam natTy (ECoLam (proS proZ) (proS (TVar n1)) (ELam boolTy (EVar n0))))])
+        (ECase (ECast boxE (CoRefl (boxTy (proS proZ)))) boolTy [ETLam natK (ELam natTy (ECoLam (proS proZ) (proS (TVar n1)) (ELam boolTy (EVar n0))))])
         trueE
     , EvalTest "eval newtype wrap is a CRVNew value" (mkAgeE zeroE) (mkAgeE zeroE)
     , EvalTest "eval unwrap of wrapped Age Z" (unAgeE (mkAgeE zeroE)) zeroE
@@ -952,6 +1018,10 @@ evalTests =
     , EvalTest "eval coerced dependent function tagWE Z (SPushRAppR)" (fieldE (ECastR (EApp tagWE zeroE) (RCoNew n9 [proZ]))) trueE
     , EvalTest "eval coerced dependent function tagWE (S Z) (SPushRAppR)" (fieldE (ECastR (EApp tagWE (succE zeroE)) (RCoNew n9 [proS proZ]))) falseE
     , EvalTest "eval coerced polymorphic function polyAgeE (SPushRTApp)" (unAgeE (EApp (ETApp polyAgeE boolTy) trueE)) zeroE
+    , EvalTest
+        "eval coerced term-kinded universal lambda (SPushRTAppK + CoAllDom + RCoInstK)"
+        (fieldE (ECastR (ETApp (ECastR (ETLam natK (mkTag (TVar n0) trueE)) (RCoAll natK (RCoSym (RCoNew n9 [TVar n0])))) proZ) (RCoNew n9 [proZ])))
+        trueE
     , EvalTest "eval coerced coercion lambda coFunCastE (SPushRCoApp)" (ECoApp coFunCastE (CoRefl proZ)) zeroE
     , EvalTest "eval phantom cast Tag Z -> Tag (S Z) (SPushRCon)" (fieldE (ECastR (mkTag proZ trueE) (RCoCon n2 [RAPhant proZ (proS proZ)]))) trueE
     , EvalTest "eval headV of coerced Vec Age (S Z) -> Vec Nat (S Z) (SPushRCon + CoFieldR + RCoField)" (EApp (ETApp (ETApp headVE natTy) proZ) oneAgeToNatE) zeroE
@@ -1093,11 +1163,9 @@ roleTests =
 
 runRoleTest :: RoleTest -> IO Bool
 runRoleTest (RoleTest name sig expected) = do
-    let actual = case flagsOf sig of
-            Just fls -> case wfSig sig fls of
-                Just ws -> case inferLeastRoles sig ws of
-                    HasLeastRoles rt (MkLeastRoles ok _) -> wfSigSize ws `seq` rolesOkSize ok `seq` Just rt
-                Nothing -> Nothing
+    let actual = case wfSig sig of
+            Just ws -> case inferLeastRoles sig ws of
+                HasLeastRoles rt (MkLeastRoles ok _) -> wfSigSize ws `seq` rolesOkSize ok `seq` Just rt
             Nothing -> Nothing
         ok = actual == Just expected
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "ill-formed" show actual)
@@ -1156,6 +1224,12 @@ rcoTests =
         "universal instantiation RCoInst"
         (RCoInst (RCoAll KType (RCoArr (RCoRefl (TVar n0)) (RCoNew n7 []))) boolTy)
         (Just (TArr boolTy ageTy, TArr boolTy natTy))
+    , RCoTest
+        "term-kinded universal instantiation RCoInstK"
+        (RCoInstK (RCoAll natK (RCoSym (RCoNew n9 [TVar n0]))) proZ)
+        ( let rco = RCoAll natK (RCoSym (RCoNew n9 [TVar n0]))
+           in Just (tagTy (TTm (ECast zeroE (CoSym (CoAllDom rco)))), tagWTy proZ)
+        )
     , RCoTest
         "dependent function congruence RCoPi"
         (RCoPi natTy (RCoCon n2 [RAPhant (TVar n0) proZ]))
@@ -1221,6 +1295,12 @@ depTests = do
             (RCoTest "reject forging TyEq Age Nat ~R TyEq Nat Nat via RCoNew" (RCoCon (Succ n11) [RARep (RCoNew n7 []), RANom (CoRefl natTy)]) Nothing)
     ev <- mapM runEvalTest evalTests
     evHO <- runEvalSigTest sigHOBox (EvalTest "eval nominal cast on HOBox (SPush + SCastLam + SPushRApp)" hoBoxCastApplyE trueE)
+    evList <-
+        mapM
+            (runEvalSigTest sigList)
+            [ EvalTest "eval retained match on List Bool Nil" (fieldE (EApp isNilListRE (nilE boolTy))) trueE
+            , EvalTest "eval retained match on List Bool (Cons True Nil)" (fieldE (EApp isNilListRE (consE boolTy trueE (nilE boolTy)))) falseE
+            ]
     evTypeEq <-
         mapM
             (runEvalSigTest sigTypeEq)
@@ -1230,4 +1310,4 @@ depTests = do
             , EvalTest "eval pushRCoArrKType (SPushRCoApp + CCoArrL/R at KType)" pushRCoArrKTypeE zeroE
             ]
     ez <- mapM runEraseZeroTest eraseZeroTests
-    pure (ty ++ sg ++ rl ++ rc ++ [rcTyEq] ++ ev ++ [evHO] ++ evTypeEq ++ ez)
+    pure (ty ++ sg ++ rl ++ rc ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ez)

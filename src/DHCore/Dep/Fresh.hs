@@ -125,16 +125,22 @@ freshVarE :: FreshRepl x s -> ThickNeq x r -> FreshE x (substEVar s r)
 freshVarE (FreshRepl _ _ p) TNNothing = p
 freshVarE _ (TNJust n) = FEVar n
 
+-- | See 'FreshTy'.
+type FreshK :: Nat -> Kind -> Type
+data FreshK x t where
+    FKKType :: FreshK x KType
+    FKKTy :: FreshTy x a0 -> FreshK x (KTy a0)
+
 -- | @FreshTy x t@: the variable @x@ does not occur free in @t@.
 type FreshTy :: Nat -> Ty -> Type
 data FreshTy x t where
     FTyVar :: Neq x y -> FreshTy x (TVar y)
     FTyTArr :: FreshTy x a0 -> FreshTy x a1 -> FreshTy x (TArr a0 a1)
-    FTyTAll :: FreshTy (Succ x) a1 -> FreshTy x (TAll a0 a1)
+    FTyTAll :: FreshK x a0 -> FreshTy (Succ x) a1 -> FreshTy x (TAll a0 a1)
     FTyTPi :: FreshTy x a0 -> FreshTy (Succ x) a1 -> FreshTy x (TPi a0 a1)
     FTyTCoArr :: FreshTy x a0 -> FreshTy x a1 -> FreshTy (Succ x) a2 -> FreshTy x (TCoArr a0 a1 a2)
     FTyTCon :: FreshTys x a1 -> FreshTy x (TCon a0 a1)
-    FTyTPro :: FreshTys x a2 -> FreshTy x (TPro a0 a1 a2)
+    FTyTPro :: FreshTys x a2 -> FreshTys x a3 -> FreshTy x (TPro a0 a1 a2 a3)
     FTyTTm :: FreshE x a0 -> FreshTy x (TTm a0)
 
 -- | See 'FreshTy'.
@@ -151,7 +157,7 @@ data FreshCo x t where
     FCoCoSym :: FreshCo x a0 -> FreshCo x (CoSym a0)
     FCoCoTrans :: FreshCo x a0 -> FreshCo x a1 -> FreshCo x (CoTrans a0 a1)
     FCoCoCon :: FreshCos x a1 -> FreshCo x (CoCon a0 a1)
-    FCoCoPro :: FreshCos x a2 -> FreshCo x (CoPro a0 a1 a2)
+    FCoCoPro :: FreshTys x a2 -> FreshCos x a3 -> FreshCo x (CoPro a0 a1 a2 a3)
     FCoCoStep :: FreshE x a0 -> FreshE x a1 -> FreshCo x (CoStep a0 a1)
     FCoCoNth :: FreshCo x a1 -> FreshCo x (CoNth a0 a1)
     FCoCoField :: FreshTys x a2 -> FreshCos x a3 -> FreshEs x a4 -> FreshCo x a5 -> FreshCo x (CoField a0 a1 a2 a3 a4 a5)
@@ -159,8 +165,9 @@ data FreshCo x t where
     FCoCoFieldR :: FreshTys x a2 -> FreshCos x a3 -> FreshEs x a4 -> FreshRCo x a5 -> FreshCo x (CoFieldR a0 a1 a2 a3 a4 a5)
     FCoCoCoArrL :: FreshRCo x a0 -> FreshCo x (CoCoArrL a0)
     FCoCoCoArrR :: FreshRCo x a0 -> FreshCo x (CoCoArrR a0)
+    FCoCoAllDom :: FreshRCo x a0 -> FreshCo x (CoAllDom a0)
     FCoCoArr :: FreshCo x a0 -> FreshCo x a1 -> FreshCo x (CoArr a0 a1)
-    FCoCoAll :: FreshCo (Succ x) a1 -> FreshCo x (CoAll a0 a1)
+    FCoCoAll :: FreshK x a0 -> FreshCo (Succ x) a1 -> FreshCo x (CoAll a0 a1)
     FCoCoPi :: FreshTy x a0 -> FreshCo (Succ x) a1 -> FreshCo x (CoPi a0 a1)
     FCoCoDom :: FreshCo x a0 -> FreshCo x (CoDom a0)
     FCoCoCod :: FreshCo x a0 -> FreshCo x (CoCod a0)
@@ -181,12 +188,13 @@ data FreshRCo x t where
     FRCoRCoSub :: FreshCo x a0 -> FreshRCo x (RCoSub a0)
     FRCoRCoNew :: FreshTys x a1 -> FreshRCo x (RCoNew a0 a1)
     FRCoRCoArr :: FreshRCo x a0 -> FreshRCo x a1 -> FreshRCo x (RCoArr a0 a1)
-    FRCoRCoAll :: FreshRCo (Succ x) a1 -> FreshRCo x (RCoAll a0 a1)
+    FRCoRCoAll :: FreshK x a0 -> FreshRCo (Succ x) a1 -> FreshRCo x (RCoAll a0 a1)
     FRCoRCoPi :: FreshTy x a0 -> FreshRCo (Succ x) a1 -> FreshRCo x (RCoPi a0 a1)
     FRCoRCoCon :: FreshRArgs x a1 -> FreshRCo x (RCoCon a0 a1)
     FRCoRCoDom :: FreshRCo x a0 -> FreshRCo x (RCoDom a0)
     FRCoRCoCod :: FreshRCo x a0 -> FreshRCo x (RCoCod a0)
     FRCoRCoInst :: FreshRCo x a0 -> FreshTy x a1 -> FreshRCo x (RCoInst a0 a1)
+    FRCoRCoInstK :: FreshRCo x a0 -> FreshTy x a1 -> FreshRCo x (RCoInstK a0 a1)
     FRCoRCoPiDom :: FreshRCo x a0 -> FreshRCo x (RCoPiDom a0)
     FRCoRCoInstR :: FreshRCo x a0 -> FreshE x a1 -> FreshRCo x (RCoInstR a0 a1)
     FRCoRCoCoInst :: FreshRCo x a0 -> FreshCo x a1 -> FreshRCo x (RCoCoInst a0 a1)
@@ -212,7 +220,7 @@ data FreshE x t where
     FEELam :: FreshTy x a0 -> FreshE (Succ x) a1 -> FreshE x (ELam a0 a1)
     FEELamR :: FreshTy x a0 -> FreshE (Succ x) a1 -> FreshE x (ELamR a0 a1)
     FEEApp :: FreshE x a0 -> FreshE x a1 -> FreshE x (EApp a0 a1)
-    FEETLam :: FreshE (Succ x) a1 -> FreshE x (ETLam a0 a1)
+    FEETLam :: FreshK x a0 -> FreshE (Succ x) a1 -> FreshE x (ETLam a0 a1)
     FEETApp :: FreshE x a0 -> FreshTy x a1 -> FreshE x (ETApp a0 a1)
     FEECoLam :: FreshTy x a0 -> FreshTy x a1 -> FreshE (Succ x) a2 -> FreshE x (ECoLam a0 a1 a2)
     FEECoApp :: FreshE x a0 -> FreshCo x a1 -> FreshE x (ECoApp a0 a1)
@@ -232,15 +240,20 @@ data FreshEs x t where
     EsNil :: FreshEs x []
     EsCons :: FreshE x a -> FreshEs x as -> FreshEs x (a : as)
 
+-- | 'freshShiftTy' for Kind.
+freshShiftK :: forall x t. foreach (c :: Nat) -> FreshK x t -> FreshK (shiftVar c x) (shiftKind c t)
+freshShiftK c FKKType = FKKType
+freshShiftK c (FKKTy p0) = FKKTy (freshShiftTy c p0)
+
 -- | A shift keeps freshness.
 freshShiftTy :: forall x t. foreach (c :: Nat) -> FreshTy x t -> FreshTy (shiftVar c x) (shiftTy c t)
 freshShiftTy c (FTyVar n) = FTyVar (neqShift c n)
 freshShiftTy c (FTyTArr p0 p1) = FTyTArr (freshShiftTy c p0) (freshShiftTy c p1)
-freshShiftTy c (FTyTAll p1) = FTyTAll (freshShiftTy (Succ c) p1)
+freshShiftTy c (FTyTAll p0 p1) = FTyTAll (freshShiftK c p0) (freshShiftTy (Succ c) p1)
 freshShiftTy c (FTyTPi p0 p1) = FTyTPi (freshShiftTy c p0) (freshShiftTy (Succ c) p1)
 freshShiftTy c (FTyTCoArr p0 p1 p2) = FTyTCoArr (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftTy (Succ c) p2)
 freshShiftTy c (FTyTCon p1) = FTyTCon (freshShiftTys c p1)
-freshShiftTy c (FTyTPro p2) = FTyTPro (freshShiftTys c p2)
+freshShiftTy c (FTyTPro p2 p3) = FTyTPro (freshShiftTys c p2) (freshShiftTys c p3)
 freshShiftTy c (FTyTTm p0) = FTyTTm (freshShiftE c p0)
 
 -- | 'freshShiftTy' for List Ty.
@@ -255,7 +268,7 @@ freshShiftCo c (FCoCoRefl p0) = FCoCoRefl (freshShiftTy c p0)
 freshShiftCo c (FCoCoSym p0) = FCoCoSym (freshShiftCo c p0)
 freshShiftCo c (FCoCoTrans p0 p1) = FCoCoTrans (freshShiftCo c p0) (freshShiftCo c p1)
 freshShiftCo c (FCoCoCon p1) = FCoCoCon (freshShiftCos c p1)
-freshShiftCo c (FCoCoPro p2) = FCoCoPro (freshShiftCos c p2)
+freshShiftCo c (FCoCoPro p2 p3) = FCoCoPro (freshShiftTys c p2) (freshShiftCos c p3)
 freshShiftCo c (FCoCoStep p0 p1) = FCoCoStep (freshShiftE c p0) (freshShiftE c p1)
 freshShiftCo c (FCoCoNth p1) = FCoCoNth (freshShiftCo c p1)
 freshShiftCo c (FCoCoField p2 p3 p4 p5) = FCoCoField (freshShiftTys c p2) (freshShiftCos c p3) (freshShiftEs c p4) (freshShiftCo c p5)
@@ -263,8 +276,9 @@ freshShiftCo c (FCoCoCall p0 p1) = FCoCoCall (freshShiftE c p0) (freshShiftCos c
 freshShiftCo c (FCoCoFieldR p2 p3 p4 p5) = FCoCoFieldR (freshShiftTys c p2) (freshShiftCos c p3) (freshShiftEs c p4) (freshShiftRCo c p5)
 freshShiftCo c (FCoCoCoArrL p0) = FCoCoCoArrL (freshShiftRCo c p0)
 freshShiftCo c (FCoCoCoArrR p0) = FCoCoCoArrR (freshShiftRCo c p0)
+freshShiftCo c (FCoCoAllDom p0) = FCoCoAllDom (freshShiftRCo c p0)
 freshShiftCo c (FCoCoArr p0 p1) = FCoCoArr (freshShiftCo c p0) (freshShiftCo c p1)
-freshShiftCo c (FCoCoAll p1) = FCoCoAll (freshShiftCo (Succ c) p1)
+freshShiftCo c (FCoCoAll p0 p1) = FCoCoAll (freshShiftK c p0) (freshShiftCo (Succ c) p1)
 freshShiftCo c (FCoCoPi p0 p1) = FCoCoPi (freshShiftTy c p0) (freshShiftCo (Succ c) p1)
 freshShiftCo c (FCoCoDom p0) = FCoCoDom (freshShiftCo c p0)
 freshShiftCo c (FCoCoCod p0) = FCoCoCod (freshShiftCo c p0)
@@ -283,12 +297,13 @@ freshShiftRCo c (FRCoRCoTrans p0 p1) = FRCoRCoTrans (freshShiftRCo c p0) (freshS
 freshShiftRCo c (FRCoRCoSub p0) = FRCoRCoSub (freshShiftCo c p0)
 freshShiftRCo c (FRCoRCoNew p1) = FRCoRCoNew (freshShiftTys c p1)
 freshShiftRCo c (FRCoRCoArr p0 p1) = FRCoRCoArr (freshShiftRCo c p0) (freshShiftRCo c p1)
-freshShiftRCo c (FRCoRCoAll p1) = FRCoRCoAll (freshShiftRCo (Succ c) p1)
+freshShiftRCo c (FRCoRCoAll p0 p1) = FRCoRCoAll (freshShiftK c p0) (freshShiftRCo (Succ c) p1)
 freshShiftRCo c (FRCoRCoPi p0 p1) = FRCoRCoPi (freshShiftTy c p0) (freshShiftRCo (Succ c) p1)
 freshShiftRCo c (FRCoRCoCon p1) = FRCoRCoCon (freshShiftRArgs c p1)
 freshShiftRCo c (FRCoRCoDom p0) = FRCoRCoDom (freshShiftRCo c p0)
 freshShiftRCo c (FRCoRCoCod p0) = FRCoRCoCod (freshShiftRCo c p0)
 freshShiftRCo c (FRCoRCoInst p0 p1) = FRCoRCoInst (freshShiftRCo c p0) (freshShiftTy c p1)
+freshShiftRCo c (FRCoRCoInstK p0 p1) = FRCoRCoInstK (freshShiftRCo c p0) (freshShiftTy c p1)
 freshShiftRCo c (FRCoRCoPiDom p0) = FRCoRCoPiDom (freshShiftRCo c p0)
 freshShiftRCo c (FRCoRCoInstR p0 p1) = FRCoRCoInstR (freshShiftRCo c p0) (freshShiftE c p1)
 freshShiftRCo c (FRCoRCoCoInst p0 p1) = FRCoRCoCoInst (freshShiftRCo c p0) (freshShiftCo c p1)
@@ -311,7 +326,7 @@ freshShiftE c (FEVar n) = FEVar (neqShift c n)
 freshShiftE c (FEELam p0 p1) = FEELam (freshShiftTy c p0) (freshShiftE (Succ c) p1)
 freshShiftE c (FEELamR p0 p1) = FEELamR (freshShiftTy c p0) (freshShiftE (Succ c) p1)
 freshShiftE c (FEEApp p0 p1) = FEEApp (freshShiftE c p0) (freshShiftE c p1)
-freshShiftE c (FEETLam p1) = FEETLam (freshShiftE (Succ c) p1)
+freshShiftE c (FEETLam p0 p1) = FEETLam (freshShiftK c p0) (freshShiftE (Succ c) p1)
 freshShiftE c (FEETApp p0 p1) = FEETApp (freshShiftE c p0) (freshShiftTy c p1)
 freshShiftE c (FEECoLam p0 p1 p2) = FEECoLam (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE (Succ c) p2)
 freshShiftE c (FEECoApp p0 p1) = FEECoApp (freshShiftE c p0) (freshShiftCo c p1)
@@ -330,6 +345,12 @@ freshShiftEs :: forall x t. foreach (c :: Nat) -> FreshEs x t -> FreshEs (shiftV
 freshShiftEs c EsNil = EsNil
 freshShiftEs c (EsCons p q) = EsCons (freshShiftE c p) (freshShiftEs c q)
 
+-- | 'freshIndepTy' for Kind.
+freshIndepK :: forall s s' c t. FreshK c t -> substKind c s t :~: substKind c s' t
+freshIndepK FKKType = Refl
+freshIndepK (FKKTy p0) = case freshIndepTy @s @s' p0 of
+    Refl -> Refl
+
 -- | A substitution at a fresh variable does not depend on the replacements.
 freshIndepTy :: forall s s' c t. FreshTy c t -> substTy c s t :~: substTy c s' t
 freshIndepTy (FTyVar n) = case neqThick n of
@@ -337,8 +358,9 @@ freshIndepTy (FTyVar n) = case neqThick n of
 freshIndepTy (FTyTArr p0 p1) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepTy @s @s' p1 of
         Refl -> Refl
-freshIndepTy (FTyTAll p1) = case freshIndepTy @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
-    Refl -> Refl
+freshIndepTy (FTyTAll p0 p1) = case freshIndepK @s @s' p0 of
+    Refl -> case freshIndepTy @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
+        Refl -> Refl
 freshIndepTy (FTyTPi p0 p1) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepTy @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
         Refl -> Refl
@@ -348,8 +370,9 @@ freshIndepTy (FTyTCoArr p0 p1 p2) = case freshIndepTy @s @s' p0 of
             Refl -> Refl
 freshIndepTy (FTyTCon p1) = case freshIndepTys @s @s' p1 of
     Refl -> Refl
-freshIndepTy (FTyTPro p2) = case freshIndepTys @s @s' p2 of
-    Refl -> Refl
+freshIndepTy (FTyTPro p2 p3) = case freshIndepTys @s @s' p2 of
+    Refl -> case freshIndepTys @s @s' p3 of
+        Refl -> Refl
 freshIndepTy (FTyTTm p0) = case freshIndepE @s @s' p0 of
     Refl -> Refl
 
@@ -373,8 +396,9 @@ freshIndepCo (FCoCoTrans p0 p1) = case freshIndepCo @s @s' p0 of
         Refl -> Refl
 freshIndepCo (FCoCoCon p1) = case freshIndepCos @s @s' p1 of
     Refl -> Refl
-freshIndepCo (FCoCoPro p2) = case freshIndepCos @s @s' p2 of
-    Refl -> Refl
+freshIndepCo (FCoCoPro p2 p3) = case freshIndepTys @s @s' p2 of
+    Refl -> case freshIndepCos @s @s' p3 of
+        Refl -> Refl
 freshIndepCo (FCoCoStep p0 p1) = case freshIndepE @s @s' p0 of
     Refl -> case freshIndepE @s @s' p1 of
         Refl -> Refl
@@ -397,11 +421,14 @@ freshIndepCo (FCoCoCoArrL p0) = case freshIndepRCo @s @s' p0 of
     Refl -> Refl
 freshIndepCo (FCoCoCoArrR p0) = case freshIndepRCo @s @s' p0 of
     Refl -> Refl
+freshIndepCo (FCoCoAllDom p0) = case freshIndepRCo @s @s' p0 of
+    Refl -> Refl
 freshIndepCo (FCoCoArr p0 p1) = case freshIndepCo @s @s' p0 of
     Refl -> case freshIndepCo @s @s' p1 of
         Refl -> Refl
-freshIndepCo (FCoCoAll p1) = case freshIndepCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
-    Refl -> Refl
+freshIndepCo (FCoCoAll p0 p1) = case freshIndepK @s @s' p0 of
+    Refl -> case freshIndepCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
+        Refl -> Refl
 freshIndepCo (FCoCoPi p0 p1) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
         Refl -> Refl
@@ -436,8 +463,9 @@ freshIndepRCo (FRCoRCoNew p1) = case freshIndepTys @s @s' p1 of
 freshIndepRCo (FRCoRCoArr p0 p1) = case freshIndepRCo @s @s' p0 of
     Refl -> case freshIndepRCo @s @s' p1 of
         Refl -> Refl
-freshIndepRCo (FRCoRCoAll p1) = case freshIndepRCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
-    Refl -> Refl
+freshIndepRCo (FRCoRCoAll p0 p1) = case freshIndepK @s @s' p0 of
+    Refl -> case freshIndepRCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
+        Refl -> Refl
 freshIndepRCo (FRCoRCoPi p0 p1) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepRCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
         Refl -> Refl
@@ -448,6 +476,9 @@ freshIndepRCo (FRCoRCoDom p0) = case freshIndepRCo @s @s' p0 of
 freshIndepRCo (FRCoRCoCod p0) = case freshIndepRCo @s @s' p0 of
     Refl -> Refl
 freshIndepRCo (FRCoRCoInst p0 p1) = case freshIndepRCo @s @s' p0 of
+    Refl -> case freshIndepTy @s @s' p1 of
+        Refl -> Refl
+freshIndepRCo (FRCoRCoInstK p0 p1) = case freshIndepRCo @s @s' p0 of
     Refl -> case freshIndepTy @s @s' p1 of
         Refl -> Refl
 freshIndepRCo (FRCoRCoPiDom p0) = case freshIndepRCo @s @s' p0 of
@@ -494,8 +525,9 @@ freshIndepE (FEELamR p0 p1) = case freshIndepTy @s @s' p0 of
 freshIndepE (FEEApp p0 p1) = case freshIndepE @s @s' p0 of
     Refl -> case freshIndepE @s @s' p1 of
         Refl -> Refl
-freshIndepE (FEETLam p1) = case freshIndepE @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
-    Refl -> Refl
+freshIndepE (FEETLam p0 p1) = case freshIndepK @s @s' p0 of
+    Refl -> case freshIndepE @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
+        Refl -> Refl
 freshIndepE (FEETApp p0 p1) = case freshIndepE @s @s' p0 of
     Refl -> case freshIndepTy @s @s' p1 of
         Refl -> Refl
@@ -547,15 +579,20 @@ freshIndepEs (EsCons p q) = case freshIndepE @s @s' p of
     Refl -> case freshIndepEs @s @s' q of
         Refl -> Refl
 
+-- | 'freshShiftedTy' for Kind.
+freshShiftedK :: foreach (c :: Nat) (t :: Kind) -> FreshK c (shiftKind c t)
+freshShiftedK c KType = FKKType
+freshShiftedK c (KTy a0) = FKKTy (freshShiftedTy c a0)
+
 -- | A shift at @c@ leaves the variable @c@ fresh.
 freshShiftedTy :: foreach (c :: Nat) (t :: Ty) -> FreshTy c (shiftTy c t)
 freshShiftedTy c (TVar y) = FTyVar (neqShifted c y)
 freshShiftedTy c (TArr a0 a1) = FTyTArr (freshShiftedTy c a0) (freshShiftedTy c a1)
-freshShiftedTy c (TAll _ a1) = FTyTAll (freshShiftedTy (Succ c) a1)
+freshShiftedTy c (TAll a0 a1) = FTyTAll (freshShiftedK c a0) (freshShiftedTy (Succ c) a1)
 freshShiftedTy c (TPi a0 a1) = FTyTPi (freshShiftedTy c a0) (freshShiftedTy (Succ c) a1)
 freshShiftedTy c (TCoArr a0 a1 a2) = FTyTCoArr (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedTy (Succ c) a2)
 freshShiftedTy c (TCon _ a1) = FTyTCon (freshShiftedTys c a1)
-freshShiftedTy c (TPro _ _ a2) = FTyTPro (freshShiftedTys c a2)
+freshShiftedTy c (TPro _ _ a2 a3) = FTyTPro (freshShiftedTys c a2) (freshShiftedTys c a3)
 freshShiftedTy c (TTm a0) = FTyTTm (freshShiftedE c a0)
 
 -- | 'freshShiftedTy' for List Ty.
@@ -570,7 +607,7 @@ freshShiftedCo c (CoRefl a0) = FCoCoRefl (freshShiftedTy c a0)
 freshShiftedCo c (CoSym a0) = FCoCoSym (freshShiftedCo c a0)
 freshShiftedCo c (CoTrans a0 a1) = FCoCoTrans (freshShiftedCo c a0) (freshShiftedCo c a1)
 freshShiftedCo c (CoCon _ a1) = FCoCoCon (freshShiftedCos c a1)
-freshShiftedCo c (CoPro _ _ a2) = FCoCoPro (freshShiftedCos c a2)
+freshShiftedCo c (CoPro _ _ a2 a3) = FCoCoPro (freshShiftedTys c a2) (freshShiftedCos c a3)
 freshShiftedCo c (CoStep a0 a1) = FCoCoStep (freshShiftedE c a0) (freshShiftedE c a1)
 freshShiftedCo c (CoNth _ a1) = FCoCoNth (freshShiftedCo c a1)
 freshShiftedCo c (CoField _ _ a2 a3 a4 a5) = FCoCoField (freshShiftedTys c a2) (freshShiftedCos c a3) (freshShiftedEs c a4) (freshShiftedCo c a5)
@@ -578,8 +615,9 @@ freshShiftedCo c (CoCall a0 a1) = FCoCoCall (freshShiftedE c a0) (freshShiftedCo
 freshShiftedCo c (CoFieldR _ _ a2 a3 a4 a5) = FCoCoFieldR (freshShiftedTys c a2) (freshShiftedCos c a3) (freshShiftedEs c a4) (freshShiftedRCo c a5)
 freshShiftedCo c (CoCoArrL a0) = FCoCoCoArrL (freshShiftedRCo c a0)
 freshShiftedCo c (CoCoArrR a0) = FCoCoCoArrR (freshShiftedRCo c a0)
+freshShiftedCo c (CoAllDom a0) = FCoCoAllDom (freshShiftedRCo c a0)
 freshShiftedCo c (CoArr a0 a1) = FCoCoArr (freshShiftedCo c a0) (freshShiftedCo c a1)
-freshShiftedCo c (CoAll _ a1) = FCoCoAll (freshShiftedCo (Succ c) a1)
+freshShiftedCo c (CoAll a0 a1) = FCoCoAll (freshShiftedK c a0) (freshShiftedCo (Succ c) a1)
 freshShiftedCo c (CoPi a0 a1) = FCoCoPi (freshShiftedTy c a0) (freshShiftedCo (Succ c) a1)
 freshShiftedCo c (CoDom a0) = FCoCoDom (freshShiftedCo c a0)
 freshShiftedCo c (CoCod a0) = FCoCoCod (freshShiftedCo c a0)
@@ -598,12 +636,13 @@ freshShiftedRCo c (RCoTrans a0 a1) = FRCoRCoTrans (freshShiftedRCo c a0) (freshS
 freshShiftedRCo c (RCoSub a0) = FRCoRCoSub (freshShiftedCo c a0)
 freshShiftedRCo c (RCoNew _ a1) = FRCoRCoNew (freshShiftedTys c a1)
 freshShiftedRCo c (RCoArr a0 a1) = FRCoRCoArr (freshShiftedRCo c a0) (freshShiftedRCo c a1)
-freshShiftedRCo c (RCoAll _ a1) = FRCoRCoAll (freshShiftedRCo (Succ c) a1)
+freshShiftedRCo c (RCoAll a0 a1) = FRCoRCoAll (freshShiftedK c a0) (freshShiftedRCo (Succ c) a1)
 freshShiftedRCo c (RCoPi a0 a1) = FRCoRCoPi (freshShiftedTy c a0) (freshShiftedRCo (Succ c) a1)
 freshShiftedRCo c (RCoCon _ a1) = FRCoRCoCon (freshShiftedRArgs c a1)
 freshShiftedRCo c (RCoDom a0) = FRCoRCoDom (freshShiftedRCo c a0)
 freshShiftedRCo c (RCoCod a0) = FRCoRCoCod (freshShiftedRCo c a0)
 freshShiftedRCo c (RCoInst a0 a1) = FRCoRCoInst (freshShiftedRCo c a0) (freshShiftedTy c a1)
+freshShiftedRCo c (RCoInstK a0 a1) = FRCoRCoInstK (freshShiftedRCo c a0) (freshShiftedTy c a1)
 freshShiftedRCo c (RCoPiDom a0) = FRCoRCoPiDom (freshShiftedRCo c a0)
 freshShiftedRCo c (RCoInstR a0 a1) = FRCoRCoInstR (freshShiftedRCo c a0) (freshShiftedE c a1)
 freshShiftedRCo c (RCoCoInst a0 a1) = FRCoRCoCoInst (freshShiftedRCo c a0) (freshShiftedCo c a1)
@@ -626,7 +665,7 @@ freshShiftedE c (EVar y) = FEVar (neqShifted c y)
 freshShiftedE c (ELam a0 a1) = FEELam (freshShiftedTy c a0) (freshShiftedE (Succ c) a1)
 freshShiftedE c (ELamR a0 a1) = FEELamR (freshShiftedTy c a0) (freshShiftedE (Succ c) a1)
 freshShiftedE c (EApp a0 a1) = FEEApp (freshShiftedE c a0) (freshShiftedE c a1)
-freshShiftedE c (ETLam _ a1) = FEETLam (freshShiftedE (Succ c) a1)
+freshShiftedE c (ETLam a0 a1) = FEETLam (freshShiftedK c a0) (freshShiftedE (Succ c) a1)
 freshShiftedE c (ETApp a0 a1) = FEETApp (freshShiftedE c a0) (freshShiftedTy c a1)
 freshShiftedE c (ECoLam a0 a1 a2) = FEECoLam (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE (Succ c) a2)
 freshShiftedE c (ECoApp a0 a1) = FEECoApp (freshShiftedE c a0) (freshShiftedCo c a1)
@@ -645,15 +684,20 @@ freshShiftedEs :: foreach (c :: Nat) (t :: List Expr) -> FreshEs c (shiftEs c t)
 freshShiftedEs _ [] = EsNil
 freshShiftedEs c (a : as) = EsCons (freshShiftedE c a) (freshShiftedEs c as)
 
+-- | 'freshSubstTy' for Kind.
+freshSubstK :: forall x s. foreach (c :: Nat) (t :: Kind) -> LTNat x c -> FreshRepl x s -> FreshK x t -> FreshK x (substKind c s t)
+freshSubstK c KType lt fr FKKType = FKKType
+freshSubstK c (KTy a0) lt fr (FKKTy p0) = FKKTy (freshSubstTy c a0 lt fr p0)
+
 -- | A substitution above @x@ with replacements that do not mention @x@ keeps @x@ fresh.
 freshSubstTy :: forall x s. foreach (c :: Nat) (t :: Ty) -> LTNat x c -> FreshRepl x s -> FreshTy x t -> FreshTy x (substTy c s t)
 freshSubstTy c (TVar y) lt fr (FTyVar n) = freshVarTy fr (thickNeq c y lt n)
 freshSubstTy c (TArr a0 a1) lt fr (FTyTArr p0 p1) = FTyTArr (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
-freshSubstTy c (TAll _ a1) lt fr (FTyTAll p1) = FTyTAll (freshSubstTy (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
+freshSubstTy c (TAll a0 a1) lt fr (FTyTAll p0 p1) = FTyTAll (freshSubstK c a0 lt fr p0) (freshSubstTy (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstTy c (TPi a0 a1) lt fr (FTyTPi p0 p1) = FTyTPi (freshSubstTy c a0 lt fr p0) (freshSubstTy (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstTy c (TCoArr a0 a1 a2) lt fr (FTyTCoArr p0 p1 p2) = FTyTCoArr (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstTy (Succ c) a2 (LESucc lt) (freshShiftRepl fr) p2)
 freshSubstTy c (TCon _ a1) lt fr (FTyTCon p1) = FTyTCon (freshSubstTys c a1 lt fr p1)
-freshSubstTy c (TPro _ _ a2) lt fr (FTyTPro p2) = FTyTPro (freshSubstTys c a2 lt fr p2)
+freshSubstTy c (TPro _ _ a2 a3) lt fr (FTyTPro p2 p3) = FTyTPro (freshSubstTys c a2 lt fr p2) (freshSubstTys c a3 lt fr p3)
 freshSubstTy c (TTm a0) lt fr (FTyTTm p0) = FTyTTm (freshSubstE c a0 lt fr p0)
 
 -- | 'freshSubstTy' for List Ty.
@@ -668,7 +712,7 @@ freshSubstCo c (CoRefl a0) lt fr (FCoCoRefl p0) = FCoCoRefl (freshSubstTy c a0 l
 freshSubstCo c (CoSym a0) lt fr (FCoCoSym p0) = FCoCoSym (freshSubstCo c a0 lt fr p0)
 freshSubstCo c (CoTrans a0 a1) lt fr (FCoCoTrans p0 p1) = FCoCoTrans (freshSubstCo c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
 freshSubstCo c (CoCon _ a1) lt fr (FCoCoCon p1) = FCoCoCon (freshSubstCos c a1 lt fr p1)
-freshSubstCo c (CoPro _ _ a2) lt fr (FCoCoPro p2) = FCoCoPro (freshSubstCos c a2 lt fr p2)
+freshSubstCo c (CoPro _ _ a2 a3) lt fr (FCoCoPro p2 p3) = FCoCoPro (freshSubstTys c a2 lt fr p2) (freshSubstCos c a3 lt fr p3)
 freshSubstCo c (CoStep a0 a1) lt fr (FCoCoStep p0 p1) = FCoCoStep (freshSubstE c a0 lt fr p0) (freshSubstE c a1 lt fr p1)
 freshSubstCo c (CoNth _ a1) lt fr (FCoCoNth p1) = FCoCoNth (freshSubstCo c a1 lt fr p1)
 freshSubstCo c (CoField _ _ a2 a3 a4 a5) lt fr (FCoCoField p2 p3 p4 p5) = FCoCoField (freshSubstTys c a2 lt fr p2) (freshSubstCos c a3 lt fr p3) (freshSubstEs c a4 lt fr p4) (freshSubstCo c a5 lt fr p5)
@@ -676,8 +720,9 @@ freshSubstCo c (CoCall a0 a1) lt fr (FCoCoCall p0 p1) = FCoCoCall (freshSubstE c
 freshSubstCo c (CoFieldR _ _ a2 a3 a4 a5) lt fr (FCoCoFieldR p2 p3 p4 p5) = FCoCoFieldR (freshSubstTys c a2 lt fr p2) (freshSubstCos c a3 lt fr p3) (freshSubstEs c a4 lt fr p4) (freshSubstRCo c a5 lt fr p5)
 freshSubstCo c (CoCoArrL a0) lt fr (FCoCoCoArrL p0) = FCoCoCoArrL (freshSubstRCo c a0 lt fr p0)
 freshSubstCo c (CoCoArrR a0) lt fr (FCoCoCoArrR p0) = FCoCoCoArrR (freshSubstRCo c a0 lt fr p0)
+freshSubstCo c (CoAllDom a0) lt fr (FCoCoAllDom p0) = FCoCoAllDom (freshSubstRCo c a0 lt fr p0)
 freshSubstCo c (CoArr a0 a1) lt fr (FCoCoArr p0 p1) = FCoCoArr (freshSubstCo c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
-freshSubstCo c (CoAll _ a1) lt fr (FCoCoAll p1) = FCoCoAll (freshSubstCo (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
+freshSubstCo c (CoAll a0 a1) lt fr (FCoCoAll p0 p1) = FCoCoAll (freshSubstK c a0 lt fr p0) (freshSubstCo (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstCo c (CoPi a0 a1) lt fr (FCoCoPi p0 p1) = FCoCoPi (freshSubstTy c a0 lt fr p0) (freshSubstCo (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstCo c (CoDom a0) lt fr (FCoCoDom p0) = FCoCoDom (freshSubstCo c a0 lt fr p0)
 freshSubstCo c (CoCod a0) lt fr (FCoCoCod p0) = FCoCoCod (freshSubstCo c a0 lt fr p0)
@@ -696,12 +741,13 @@ freshSubstRCo c (RCoTrans a0 a1) lt fr (FRCoRCoTrans p0 p1) = FRCoRCoTrans (fres
 freshSubstRCo c (RCoSub a0) lt fr (FRCoRCoSub p0) = FRCoRCoSub (freshSubstCo c a0 lt fr p0)
 freshSubstRCo c (RCoNew _ a1) lt fr (FRCoRCoNew p1) = FRCoRCoNew (freshSubstTys c a1 lt fr p1)
 freshSubstRCo c (RCoArr a0 a1) lt fr (FRCoRCoArr p0 p1) = FRCoRCoArr (freshSubstRCo c a0 lt fr p0) (freshSubstRCo c a1 lt fr p1)
-freshSubstRCo c (RCoAll _ a1) lt fr (FRCoRCoAll p1) = FRCoRCoAll (freshSubstRCo (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
+freshSubstRCo c (RCoAll a0 a1) lt fr (FRCoRCoAll p0 p1) = FRCoRCoAll (freshSubstK c a0 lt fr p0) (freshSubstRCo (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstRCo c (RCoPi a0 a1) lt fr (FRCoRCoPi p0 p1) = FRCoRCoPi (freshSubstTy c a0 lt fr p0) (freshSubstRCo (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstRCo c (RCoCon _ a1) lt fr (FRCoRCoCon p1) = FRCoRCoCon (freshSubstRArgs c a1 lt fr p1)
 freshSubstRCo c (RCoDom a0) lt fr (FRCoRCoDom p0) = FRCoRCoDom (freshSubstRCo c a0 lt fr p0)
 freshSubstRCo c (RCoCod a0) lt fr (FRCoRCoCod p0) = FRCoRCoCod (freshSubstRCo c a0 lt fr p0)
 freshSubstRCo c (RCoInst a0 a1) lt fr (FRCoRCoInst p0 p1) = FRCoRCoInst (freshSubstRCo c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
+freshSubstRCo c (RCoInstK a0 a1) lt fr (FRCoRCoInstK p0 p1) = FRCoRCoInstK (freshSubstRCo c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
 freshSubstRCo c (RCoPiDom a0) lt fr (FRCoRCoPiDom p0) = FRCoRCoPiDom (freshSubstRCo c a0 lt fr p0)
 freshSubstRCo c (RCoInstR a0 a1) lt fr (FRCoRCoInstR p0 p1) = FRCoRCoInstR (freshSubstRCo c a0 lt fr p0) (freshSubstE c a1 lt fr p1)
 freshSubstRCo c (RCoCoInst a0 a1) lt fr (FRCoRCoCoInst p0 p1) = FRCoRCoCoInst (freshSubstRCo c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
@@ -724,7 +770,7 @@ freshSubstE c (EVar y) lt fr (FEVar n) = freshVarE fr (thickNeq c y lt n)
 freshSubstE c (ELam a0 a1) lt fr (FEELam p0 p1) = FEELam (freshSubstTy c a0 lt fr p0) (freshSubstE (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstE c (ELamR a0 a1) lt fr (FEELamR p0 p1) = FEELamR (freshSubstTy c a0 lt fr p0) (freshSubstE (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstE c (EApp a0 a1) lt fr (FEEApp p0 p1) = FEEApp (freshSubstE c a0 lt fr p0) (freshSubstE c a1 lt fr p1)
-freshSubstE c (ETLam _ a1) lt fr (FEETLam p1) = FEETLam (freshSubstE (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
+freshSubstE c (ETLam a0 a1) lt fr (FEETLam p0 p1) = FEETLam (freshSubstK c a0 lt fr p0) (freshSubstE (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstE c (ETApp a0 a1) lt fr (FEETApp p0 p1) = FEETApp (freshSubstE c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
 freshSubstE c (ECoLam a0 a1 a2) lt fr (FEECoLam p0 p1 p2) = FEECoLam (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE (Succ c) a2 (LESucc lt) (freshShiftRepl fr) p2)
 freshSubstE c (ECoApp a0 a1) lt fr (FEECoApp p0 p1) = FEECoApp (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
@@ -743,6 +789,13 @@ freshSubstEs :: forall x s. foreach (c :: Nat) (t :: List Expr) -> LTNat x c -> 
 freshSubstEs _ [] _ _ EsNil = EsNil
 freshSubstEs c (a : as) lt fr (EsCons p q) = EsCons (freshSubstE c a lt fr p) (freshSubstEs c as lt fr q)
 
+-- | 'freshDecTy' for Kind.
+freshDecK :: foreach (x :: Nat) (t :: Kind) -> Maybe (FreshK x t)
+freshDecK x KType = Just FKKType
+freshDecK x (KTy a0) = case freshDecTy x a0 of
+    Just p0 -> Just (FKKTy p0)
+    Nothing -> Nothing
+
 -- | Decide whether a variable is fresh.
 freshDecTy :: foreach (x :: Nat) (t :: Ty) -> Maybe (FreshTy x t)
 freshDecTy x (TVar y) = case neqDec x y of
@@ -753,8 +806,10 @@ freshDecTy x (TArr a0 a1) = case freshDecTy x a0 of
         Just p1 -> Just (FTyTArr p0 p1)
         Nothing -> Nothing
     Nothing -> Nothing
-freshDecTy x (TAll _ a1) = case freshDecTy (Succ x) a1 of
-    Just p1 -> Just (FTyTAll p1)
+freshDecTy x (TAll a0 a1) = case freshDecK x a0 of
+    Just p0 -> case freshDecTy (Succ x) a1 of
+        Just p1 -> Just (FTyTAll p0 p1)
+        Nothing -> Nothing
     Nothing -> Nothing
 freshDecTy x (TPi a0 a1) = case freshDecTy x a0 of
     Just p0 -> case freshDecTy (Succ x) a1 of
@@ -771,8 +826,10 @@ freshDecTy x (TCoArr a0 a1 a2) = case freshDecTy x a0 of
 freshDecTy x (TCon _ a1) = case freshDecTys x a1 of
     Just p1 -> Just (FTyTCon p1)
     Nothing -> Nothing
-freshDecTy x (TPro _ _ a2) = case freshDecTys x a2 of
-    Just p2 -> Just (FTyTPro p2)
+freshDecTy x (TPro _ _ a2 a3) = case freshDecTys x a2 of
+    Just p2 -> case freshDecTys x a3 of
+        Just p3 -> Just (FTyTPro p2 p3)
+        Nothing -> Nothing
     Nothing -> Nothing
 freshDecTy x (TTm a0) = case freshDecE x a0 of
     Just p0 -> Just (FTyTTm p0)
@@ -806,8 +863,10 @@ freshDecCo x (CoTrans a0 a1) = case freshDecCo x a0 of
 freshDecCo x (CoCon _ a1) = case freshDecCos x a1 of
     Just p1 -> Just (FCoCoCon p1)
     Nothing -> Nothing
-freshDecCo x (CoPro _ _ a2) = case freshDecCos x a2 of
-    Just p2 -> Just (FCoCoPro p2)
+freshDecCo x (CoPro _ _ a2 a3) = case freshDecTys x a2 of
+    Just p2 -> case freshDecCos x a3 of
+        Just p3 -> Just (FCoCoPro p2 p3)
+        Nothing -> Nothing
     Nothing -> Nothing
 freshDecCo x (CoStep a0 a1) = case freshDecE x a0 of
     Just p0 -> case freshDecE x a1 of
@@ -846,13 +905,18 @@ freshDecCo x (CoCoArrL a0) = case freshDecRCo x a0 of
 freshDecCo x (CoCoArrR a0) = case freshDecRCo x a0 of
     Just p0 -> Just (FCoCoCoArrR p0)
     Nothing -> Nothing
+freshDecCo x (CoAllDom a0) = case freshDecRCo x a0 of
+    Just p0 -> Just (FCoCoAllDom p0)
+    Nothing -> Nothing
 freshDecCo x (CoArr a0 a1) = case freshDecCo x a0 of
     Just p0 -> case freshDecCo x a1 of
         Just p1 -> Just (FCoCoArr p0 p1)
         Nothing -> Nothing
     Nothing -> Nothing
-freshDecCo x (CoAll _ a1) = case freshDecCo (Succ x) a1 of
-    Just p1 -> Just (FCoCoAll p1)
+freshDecCo x (CoAll a0 a1) = case freshDecK x a0 of
+    Just p0 -> case freshDecCo (Succ x) a1 of
+        Just p1 -> Just (FCoCoAll p0 p1)
+        Nothing -> Nothing
     Nothing -> Nothing
 freshDecCo x (CoPi a0 a1) = case freshDecTy x a0 of
     Just p0 -> case freshDecCo (Succ x) a1 of
@@ -904,8 +968,10 @@ freshDecRCo x (RCoArr a0 a1) = case freshDecRCo x a0 of
         Just p1 -> Just (FRCoRCoArr p0 p1)
         Nothing -> Nothing
     Nothing -> Nothing
-freshDecRCo x (RCoAll _ a1) = case freshDecRCo (Succ x) a1 of
-    Just p1 -> Just (FRCoRCoAll p1)
+freshDecRCo x (RCoAll a0 a1) = case freshDecK x a0 of
+    Just p0 -> case freshDecRCo (Succ x) a1 of
+        Just p1 -> Just (FRCoRCoAll p0 p1)
+        Nothing -> Nothing
     Nothing -> Nothing
 freshDecRCo x (RCoPi a0 a1) = case freshDecTy x a0 of
     Just p0 -> case freshDecRCo (Succ x) a1 of
@@ -924,6 +990,11 @@ freshDecRCo x (RCoCod a0) = case freshDecRCo x a0 of
 freshDecRCo x (RCoInst a0 a1) = case freshDecRCo x a0 of
     Just p0 -> case freshDecTy x a1 of
         Just p1 -> Just (FRCoRCoInst p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecRCo x (RCoInstK a0 a1) = case freshDecRCo x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> Just (FRCoRCoInstK p0 p1)
         Nothing -> Nothing
     Nothing -> Nothing
 freshDecRCo x (RCoPiDom a0) = case freshDecRCo x a0 of
@@ -992,8 +1063,10 @@ freshDecE x (EApp a0 a1) = case freshDecE x a0 of
         Just p1 -> Just (FEEApp p0 p1)
         Nothing -> Nothing
     Nothing -> Nothing
-freshDecE x (ETLam _ a1) = case freshDecE (Succ x) a1 of
-    Just p1 -> Just (FEETLam p1)
+freshDecE x (ETLam a0 a1) = case freshDecK x a0 of
+    Just p0 -> case freshDecE (Succ x) a1 of
+        Just p1 -> Just (FEETLam p0 p1)
+        Nothing -> Nothing
     Nothing -> Nothing
 freshDecE x (ETApp a0 a1) = case freshDecE x a0 of
     Just p0 -> case freshDecTy x a1 of

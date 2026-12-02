@@ -23,7 +23,7 @@ module Main (main) where
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless)
 import Control.Monad.IO.Class (liftIO)
-import DHCore.Dep.Check (Checked (..), Synth (..), checkClosed, checkRolesOf, flagsOf, synth, wfSig)
+import DHCore.Dep.Check (Checked (..), Synth (..), checkClosed, checkRolesOf, synth, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..))
@@ -112,14 +112,11 @@ main = do
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
         Right imp -> pure imp
     let sig = importedSig imp
-    fls <- case flagsOf sig of
-        Just fls -> pure fls
-        Nothing -> putStrLn "importer bug: the kernel rejects the index datatypes" >> exitFailure
-    ws <- case wfSig sig fls of
+    ws <- case wfSig sig of
         Just ws | wfSigSize ws > 0 -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure ws
         _ -> putStrLn "importer bug: the kernel rejects the signature" >> exitFailure
     let cr = checkRolesOf sig ws
-    let synthTy g e = case synth sig fls cr g e of
+    let synthTy g e = case synth sig cr g e of
             Just (Synth a d) | derivSize d > 0 -> Just a
             _ -> Nothing
     (_, _, outcomes) <- foldM (checkBinding mode sig synthTy) ([], [], []) (importedBindings imp)
@@ -184,7 +181,7 @@ isReflKernelCo co = case co of
     CoSym c -> isReflKernelCo c
     CoTrans c1 c2 -> isReflKernelCo c1 && isReflKernelCo c2
     CoCon _ cs -> all isReflKernelCo cs
-    CoPro _ _ cs -> all isReflKernelCo cs
+    CoPro _ _ _ cs -> all isReflKernelCo cs
     CoCall _ cs -> all isReflKernelCo cs
     CoArr c1 c2 -> isReflKernelCo c1 && isReflKernelCo c2
     CoAll _ c -> isReflKernelCo c
@@ -277,11 +274,11 @@ prettyTy t = case t of
     TPi a b -> "(foreach " ++ prettyTy a ++ ". " ++ prettyTy b ++ ")"
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d ts -> "(T" ++ show (natToInt d) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
-    TPro d i ts -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
+    TPro d i ts fs -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((" @" ++) . prettyTy) ts ++ concatMap ((' ' :) . prettyTy) fs ++ ")"
     TTm _ -> "{expression}"
   where
     prettyKind KType = "Type"
-    prettyKind (KIdx d) = "T" ++ show (natToInt d)
+    prettyKind (KTy a) = prettyTy a
 
 {- | Drop the alternatives whose right-hand side is a pattern-match failure
 (@patError@ or a join point wrapping @patError@), as GHC drops the

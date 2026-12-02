@@ -1,3 +1,4 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE LambdaCase #-}
@@ -209,15 +210,20 @@ bumpTy _ _ _ RPhant rs = rs
 bumpTy rt d t RRep rs = bumpTyAct rt d t RRep rs
 bumpTy rt d t RNom rs = bumpTyAct rt d t RNom rs
 
+-- | Bump parameter roles for nominal demands inside a kind.
+bumpKind :: RoleTable -> Nat -> Kind -> List Role -> List Role
+bumpKind _ _ KType rs = rs
+bumpKind rt d (KTy a) rs = bumpTy rt d a RNom rs
+
 -- | 'bumpTy' at a non-phantom demand.
 bumpTyAct :: RoleTable -> Nat -> Ty -> Role -> List Role -> List Role
 bumpTyAct _ d (TVar x) req rs = bumpVar d x req rs
 bumpTyAct rt d (TArr a b) req rs = bumpTy rt d b req (bumpTy rt d a req rs)
-bumpTyAct rt d (TAll _ b) req rs = bumpTy rt (Succ d) b req rs
+bumpTyAct rt d (TAll k b) req rs = bumpTy rt (Succ d) b req (bumpKind rt d k rs)
 bumpTyAct rt d (TPi a b) req rs = bumpTy rt (Succ d) b req (bumpTy rt d a RNom rs)
 bumpTyAct rt d (TCoArr t1 t2 b) req rs = bumpTy rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs))
 bumpTyAct rt d (TCon dc us) req rs = bumpArgs rt d us (rolesOf rt dc) req rs
-bumpTyAct rt d (TPro _ _ us) _ rs = bumpTys rt d us RNom rs
+bumpTyAct rt d (TPro _ _ ts fs) _ rs = bumpTys rt d fs RNom (bumpTys rt d ts RNom rs)
 bumpTyAct _ _ (TTm _) _ rs = rs
 
 -- | 'bumpTy' on the arguments of a type constructor against its declared roles.
@@ -236,7 +242,7 @@ bumpSlot :: RoleTable -> Slot -> List Role -> List Role
 bumpSlot _ (SEx _) rs = rs
 bumpSlot rt (SEq (MkEqn l r)) rs = bumpTy rt Zero r RNom (bumpTy rt Zero l RNom rs)
 bumpSlot rt (SField f) rs = bumpTy rt Zero f RRep rs
-bumpSlot _ (SRField _) rs = rs
+bumpSlot rt (SRField f) rs = bumpTy rt Zero f RRep rs
 
 -- | 'bumpSlot' on a constructor telescope.
 bumpSlots :: RoleTable -> List Slot -> List Role -> List Role
@@ -350,12 +356,18 @@ bumpTyMono _ _ _ RPhant rs = rolesLeRefl rs
 bumpTyMono rt d t RRep rs = bumpTyActMono rt d t RRep rs
 bumpTyMono rt d t RNom rs = bumpTyActMono rt d t RNom rs
 
+-- | Monotonicity of 'bumpKind'.
+bumpKindMono :: foreach (rt :: RoleTable) (d :: Nat) (k :: Kind) (rs :: List Role) -> RolesLe rs (bumpKind rt d k rs)
+bumpKindMono _ _ KType rs = rolesLeRefl rs
+bumpKindMono rt d (KTy a) rs = bumpTyMono rt d a RNom rs
+
 -- | Monotonicity of 'bumpTyAct'.
 bumpTyActMono :: foreach (rt :: RoleTable) (d :: Nat) (t :: Ty) (req :: Role) (rs :: List Role) -> RolesLe rs (bumpTyAct rt d t req rs)
 bumpTyActMono _ d (TVar x) req rs = bumpVarMono d x req rs
 bumpTyActMono rt d (TArr a b) req rs =
     rolesLeTrans (bumpTyMono rt d a req rs) (bumpTyMono rt d b req (bumpTy rt d a req rs))
-bumpTyActMono rt d (TAll _ b) req rs = bumpTyMono rt (Succ d) b req rs
+bumpTyActMono rt d (TAll k b) req rs =
+    rolesLeTrans (bumpKindMono rt d k rs) (bumpTyMono rt (Succ d) b req (bumpKind rt d k rs))
 bumpTyActMono rt d (TPi a b) req rs =
     rolesLeTrans (bumpTyMono rt d a RNom rs) (bumpTyMono rt (Succ d) b req (bumpTy rt d a RNom rs))
 bumpTyActMono rt d (TCoArr t1 t2 b) req rs =
@@ -366,7 +378,8 @@ bumpTyActMono rt d (TCoArr t1 t2 b) req rs =
             (bumpTyMono rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs)))
         )
 bumpTyActMono rt d (TCon dc us) req rs = bumpArgsMono rt d us (rolesOf rt dc) req rs
-bumpTyActMono rt d (TPro _ _ us) _ rs = bumpTysMono rt d us RNom rs
+bumpTyActMono rt d (TPro _ _ ts fs) _ rs =
+    rolesLeTrans (bumpTysMono rt d ts RNom rs) (bumpTysMono rt d fs RNom (bumpTys rt d ts RNom rs))
 bumpTyActMono _ _ (TTm _) _ rs = rolesLeRefl rs
 
 -- | Monotonicity of 'bumpArgs'.
@@ -396,7 +409,7 @@ bumpSlotMono _ (SEx _) rs = rolesLeRefl rs
 bumpSlotMono rt (SEq (MkEqn l r)) rs =
     rolesLeTrans (bumpTyMono rt Zero l RNom rs) (bumpTyMono rt Zero r RNom (bumpTy rt Zero l RNom rs))
 bumpSlotMono rt (SField f) rs = bumpTyMono rt Zero f RRep rs
-bumpSlotMono _ (SRField _) rs = rolesLeRefl rs
+bumpSlotMono rt (SRField f) rs = bumpTyMono rt Zero f RRep rs
 
 -- | Monotonicity of 'bumpSlots'.
 bumpSlotsMono :: foreach (rt :: RoleTable) (slots :: List Slot) (rs :: List Role) -> RolesLe rs (bumpSlots rt slots rs)
@@ -498,6 +511,17 @@ notPhantGe NPRep RGRep = NPRep
 notPhantGe NPRep RGNom = NPNom
 notPhantGe NPNom RGNom = NPNom
 
+-- | 'bumpKind' stays below any sound role table.
+bumpKindLe ::
+    foreach (rt :: RoleTable) (d :: Nat) (k :: Kind) (rs :: List Role) ->
+    RoleTableLe rt rt' ->
+    RolesLe rs rs' ->
+    Prefix rs' full ->
+    RoleKind rt' (prependNom d full) k ->
+    RolesLe (bumpKind rt d k rs) rs'
+bumpKindLe _ _ KType _ _ le _ RKType = le
+bumpKindLe rt d (KTy a) rs rtle le pe (RKTy ra) = bumpTyLe rt d a RNom rs rtle le pe RGNom ra
+
 -- | 'bumpTyAct' stays below any sound role table.
 bumpTyActLe ::
     foreach (rt :: RoleTable) (d :: Nat) (t :: Ty) (req :: Role) (rs :: List Role) ->
@@ -514,8 +538,8 @@ bumpTyActLe rt d t req rs np rtle le pe greq ok = case ok of
         TVar x -> bumpVarLe d x req rs le pe l (roleGeTrans g greq)
     RTArr ra rb -> case t of
         TArr a b -> bumpTyLe rt d b req (bumpTy rt d a req rs) rtle (bumpTyLe rt d a req rs rtle le pe greq ra) pe greq rb
-    RTAll rb -> case t of
-        TAll _ b -> bumpTyLe rt (Succ d) b req rs rtle le pe greq rb
+    RTAll rk rb -> case t of
+        TAll k b -> bumpTyLe rt (Succ d) b req (bumpKind rt d k rs) rtle (bumpKindLe rt d k rs rtle le pe rk) pe greq rb
     RTPi ra rb -> case t of
         TPi a b -> bumpTyLe rt (Succ d) b req (bumpTy rt d a RNom rs) rtle (bumpTyLe rt d a RNom rs rtle le pe RGNom ra) pe greq rb
     RTCoArr r1 r2 rb -> case t of
@@ -526,8 +550,9 @@ bumpTyActLe rt d t req rs np rtle le pe greq ok = case ok of
              in bumpTyLe rt (Succ d) b req (bumpTy rt d t2 RNom rs1) rtle le2 pe greq rb
     RTCon l rargs -> case t of
         TCon dc us -> bumpArgsLe rt d us (rolesOf rt dc) req rs rtle le pe greq (roleTableLeLookup rt dc rtle l) rargs
-    RTPro rtys -> case t of
-        TPro _ _ us -> bumpTysLe rt d us RNom rs rtle le pe RGNom rtys
+    RTPro rts rfs -> case t of
+        TPro _ _ ts fs ->
+            bumpTysLe rt d fs RNom (bumpTys rt d ts RNom rs) rtle (bumpTysLe rt d ts RNom rs rtle le pe RGNom rts) pe RGNom rfs
 
 -- | 'bumpArgs' stays below any sound role table.
 bumpArgsLe ::
@@ -598,8 +623,8 @@ bumpSlotsLe rt (SEq (MkEqn l r) : slots) rs rtle le pe (RSEq rl rr rest) =
      in bumpSlotsLe rt slots (bumpTy rt Zero r RNom rs1) rtle le2 pe rest
 bumpSlotsLe rt (SField f : slots) rs rtle le pe (RSField rf rest) =
     bumpSlotsLe rt slots (bumpTy rt Zero f RRep rs) rtle (bumpTyLe rt Zero f RRep rs rtle le pe RGRep rf) pe rest
-bumpSlotsLe rt (SRField _ : slots) rs rtle le pe (RSFieldR rest) =
-    bumpSlotsLe rt slots rs rtle le (peSnoc pe) rest
+bumpSlotsLe rt (SRField f : slots) rs rtle le pe (RSFieldR rf rest) =
+    bumpSlotsLe rt slots (bumpTy rt Zero f RRep rs) rtle (bumpTyLe rt Zero f RRep rs rtle le pe RGRep rf) (peSnoc pe) rest
 
 -- | 'bumpCons' stays below any sound role table.
 bumpConsLe ::
@@ -702,12 +727,22 @@ lookupBumpAt ::
     LookupEntry g p en ->
     RolesLe (bumpAt p req rs) rsFin ->
     ExRoleGe rsFull p req
-lookupBumpAt _ _ [] (SNNil anr) cl l ListLENil = lookupAllNom anr cl l
-lookupBumpAt Zero req (r : _) (SNCons _) (CLCons _) EHere (ListLECons (MkRoleLe g) _) =
-    ExRoleGe LHere (roleGeTrans g (maxRoleGeR r req))
-lookupBumpAt (Succ p) req (_ : rs) (SNCons sn) (CLCons cl) (EThere l) (ListLECons _ le) =
-    case lookupBumpAt p req rs sn cl l le of
-        ExRoleGe l' g -> ExRoleGe (LThere l') g
+lookupBumpAt p req rs sn cl l le = case rs of
+    [] -> case le of
+        ListLENil -> case sn of
+            SNNil anr -> lookupAllNom anr cl l
+    r : rs' -> case p of
+        Zero -> case le of
+            ListLECons (MkRoleLe g) _ -> case sn of
+                SNCons _ -> case cl of
+                    CLCons _ -> case l of
+                        EHere -> ExRoleGe LHere (roleGeTrans g (maxRoleGeR r req))
+        Succ p' -> case le of
+            ListLECons _ le' -> case sn of
+                SNCons sn' -> case cl of
+                    CLCons cl' -> case l of
+                        EThere l' -> case lookupBumpAt p' req rs' sn' cl' l' le' of
+                            ExRoleGe lr g -> ExRoleGe (LThere lr) g
 
 -- | Soundness of 'bumpTy' at a fixed point.
 bumpTyOk ::
@@ -722,6 +757,20 @@ bumpTyOk ::
 bumpTyOk _ _ _ RPhant _ _ _ _ _ _ _ = RTPhant
 bumpTyOk rt d t RRep rs sh sn cl hk nt le = bumpTyActOk rt d t RRep rs sh sn cl hk nt le
 bumpTyOk rt d t RNom rs sh sn cl hk nt le = bumpTyActOk rt d t RNom rs sh sn cl hk nt le
+
+-- | Soundness of 'bumpKind' at a fixed point.
+bumpKindOk ::
+    foreach (rt :: RoleTable) (d :: Nat) (k :: Kind) (rs :: List Role) ->
+    ShapeDecls sig rt ->
+    SuffixNom rsFin rsFull ->
+    CtxLen g (prependNom d rsFull) ->
+    WfKind sig g k ->
+    NoTmKind k ->
+    RolesLe (bumpKind rt d k rs) rsFin ->
+    RoleKind rt (prependNom d rsFull) k
+bumpKindOk _ _ KType _ _ _ _ WfKType NoTmKType _ = RKType
+bumpKindOk rt d (KTy a) rs sh sn cl (WfKTy ha) (NoTmKTy na) le =
+    RKTy (bumpTyOk rt d a RNom rs sh sn cl ha na le)
 
 -- | Soundness of 'bumpTyAct' at a fixed point.
 bumpTyActOk ::
@@ -738,9 +787,9 @@ bumpTyActOk _ d (TVar x) req rs _ sn cl hk _ le = case hk of
         ExRoleGe lr g -> RTVar lr g
     KVarTR l -> case lookupBumpVar d x req rs sn cl l le of
         ExRoleGe lr g -> RTVar lr g
-    KVarR l _ -> case lookupBumpVar d x req rs sn cl l le of
+    KVarR l -> case lookupBumpVar d x req rs sn cl l le of
         ExRoleGe lr g -> RTVar lr g
-    KVarO l _ -> case lookupBumpVar d x req rs sn cl l le of
+    KVarO l -> case lookupBumpVar d x req rs sn cl l le of
         ExRoleGe lr g -> RTVar lr g
 bumpTyActOk rt d (TArr a b) req rs sh sn cl (KArr ha hb) (NoTmArr na nb) le =
     let rs1 = bumpTy rt d a req rs
@@ -748,8 +797,12 @@ bumpTyActOk rt d (TArr a b) req rs sh sn cl (KArr ha hb) (NoTmArr na nb) le =
      in RTArr
             (bumpTyOk rt d a req rs sh sn cl ha na le1)
             (bumpTyOk rt d b req rs1 sh sn cl hb nb le)
-bumpTyActOk rt d (TAll _ b) req rs sh sn cl (KAll _ hb) (NoTmAll nb) le =
-    RTAll (bumpTyOk rt (Succ d) b req rs sh sn (CLCons cl) hb nb le)
+bumpTyActOk rt d (TAll k b) req rs sh sn cl (KAll wk hb) (NoTmAll nk nb) le =
+    let rs1 = bumpKind rt d k rs
+        le1 = rolesLeTrans (bumpTyMono rt (Succ d) b req rs1) le
+     in RTAll
+            (bumpKindOk rt d k rs sh sn cl wk nk le1)
+            (bumpTyOk rt (Succ d) b req rs1 sh sn (CLCons cl) hb nb le)
 bumpTyActOk rt d (TPi a b) req rs sh sn cl (KPi ha hb) (NoTmPi na nb) le =
     let rs1 = bumpTy rt d a RNom rs
         le1 = rolesLeTrans (bumpTyMono rt (Succ d) b req rs1) le
@@ -772,8 +825,12 @@ bumpTyActOk rt d (TCon dc us) req rs sh sn cl hk (NoTmCon nus) le = case hk of
     KNew ld kargs -> case shapeLookupNew sh ld of
         ShapeLookup lr rl -> case rolesOfLookup rt lr of
             Refl -> RTCon lr (bumpArgsOk rt d us (rolesOf rt dc) req rs sh sn cl kargs rl nus le)
-bumpTyActOk rt d (TPro _ _ us) _ rs sh sn cl (KPro _ _ _ _ kfields) (NoTmPro nus) le =
-    RTPro (bumpTysOk rt d us RNom rs sh sn cl kfields nus le)
+bumpTyActOk rt d (TPro _ _ ts fs) _ rs sh sn cl (KPro _ kts _ _ kfields) (NoTmPro nts nfs) le =
+    let rs1 = bumpTys rt d ts RNom rs
+        le1 = rolesLeTrans (bumpTysMono rt d fs RNom rs1) le
+     in RTPro
+            (bumpKArgsTysOk rt d ts RNom rs sh sn cl kts nts le1)
+            (bumpTysOk rt d fs RNom rs1 sh sn cl kfields nfs le)
 bumpTyActOk _ _ (TTm _) _ _ _ _ _ _ nt _ = case nt of {}
 
 -- | Soundness of 'bumpArgs' at a fixed point.
@@ -788,12 +845,30 @@ bumpArgsOk ::
     RolesLe (bumpArgs rt d us drs req rs) rsFin ->
     RoleArgs rt (prependNom d rsFull) us drs req
 bumpArgsOk _ _ [] [] _ _ _ _ _ KArgsNil RLNil NoTmNil _ = RANil
-bumpArgsOk rt d (u : us) (r : drs) req rs sh sn cl (KArgsCons hu hus) (RLCons rl) (NoTmCons nu nus) le =
+bumpArgsOk rt d (u : us) (r : drs) req rs sh sn cl (KArgsCons _ hu hus) (RLCons rl) (NoTmCons nu nus) le =
     let rs1 = bumpTy rt d u (composeRole req r) rs
         le1 = rolesLeTrans (bumpArgsMono rt d us drs req rs1) le
      in RACons
             (bumpTyOk rt d u (composeRole req r) rs sh sn cl hu nu le1)
             (bumpArgsOk rt d us drs req rs1 sh sn cl hus rl nus le)
+
+-- | Soundness of 'bumpTys' on 'KArgs' at a fixed point.
+bumpKArgsTysOk ::
+    foreach (rt :: RoleTable) (d :: Nat) (us :: List Ty) (req :: Role) (rs :: List Role) ->
+    ShapeDecls sig rt ->
+    SuffixNom rsFin rsFull ->
+    CtxLen g (prependNom d rsFull) ->
+    KArgs sig g us ks ->
+    NoTmTys us ->
+    RolesLe (bumpTys rt d us req rs) rsFin ->
+    RoleTys rt (prependNom d rsFull) us req
+bumpKArgsTysOk _ _ [] _ _ _ _ _ KArgsNil NoTmNil _ = RTysNil
+bumpKArgsTysOk rt d (u : us) req rs sh sn cl (KArgsCons _ hu hus) (NoTmCons nu nus) le =
+    let rs1 = bumpTy rt d u req rs
+        le1 = rolesLeTrans (bumpTysMono rt d us req rs1) le
+     in RTysCons
+            (bumpTyOk rt d u req rs sh sn cl hu nu le1)
+            (bumpKArgsTysOk rt d us req rs1 sh sn cl hus nus le)
 
 -- | Soundness of 'bumpTys' at a fixed point.
 bumpTysOk ::
@@ -813,6 +888,106 @@ bumpTysOk rt d (u : us) req rs sh sn cl (KFieldsCons hu hus) (NoTmCons nu nus) l
             (bumpTyOk rt d u req rs sh sn cl hu nu le1)
             (bumpTysOk rt d us req rs1 sh sn cl hus nus le)
 
+-- | Lookup in @prependNom d []@ gives 'RNom' in @prependNom d rsFull@.
+lookupPrependEmpty ::
+    forall rsFull g x en req.
+    foreach (d :: Nat) ->
+    CtxLen g (prependNom d []) ->
+    LookupEntry g x en ->
+    ExRoleGe (prependNom d rsFull) x req
+lookupPrependEmpty Zero CLNil l = case l of {}
+lookupPrependEmpty (Succ _) (CLCons _) EHere = ExRoleGe LHere RGNom
+lookupPrependEmpty (Succ d) (CLCons cl) (EThere l) = case lookupPrependEmpty @rsFull d cl l of
+    ExRoleGe lr g -> ExRoleGe (LThere lr) g
+
+-- | A well-formed 'TTm'-free kind in @prependNom d []@ satisfies 'RoleKind' in @prependNom d rsFull@.
+emptyRoleKind ::
+    forall rsFull sig rt g k.
+    foreach (d :: Nat) ->
+    ShapeDecls sig rt ->
+    CtxLen g (prependNom d []) ->
+    WfKind sig g k ->
+    NoTmKind k ->
+    RoleKind rt (prependNom d rsFull) k
+emptyRoleKind _ _ _ WfKType NoTmKType = RKType
+emptyRoleKind d sh cl (WfKTy ha) (NoTmKTy na) = RKTy (emptyRoleTy @rsFull d sh cl ha na)
+
+-- | A well-kinded 'TTm'-free type in @prependNom d []@ satisfies any role demand in @prependNom d rsFull@.
+emptyRoleTy ::
+    forall rsFull sig rt g t k req.
+    foreach (d :: Nat) ->
+    ShapeDecls sig rt ->
+    CtxLen g (prependNom d []) ->
+    HasKind sig g t k ->
+    NoTmTy t ->
+    RoleTy rt (prependNom d rsFull) t req
+emptyRoleTy d _ cl (KVarT l) NoTmVar = case lookupPrependEmpty @rsFull d cl l of
+    ExRoleGe lr g -> RTVar lr g
+emptyRoleTy d _ cl (KVarTR l) NoTmVar = case lookupPrependEmpty @rsFull d cl l of
+    ExRoleGe lr g -> RTVar lr g
+emptyRoleTy d _ cl (KVarR l) NoTmVar = case lookupPrependEmpty @rsFull d cl l of
+    ExRoleGe lr g -> RTVar lr g
+emptyRoleTy d _ cl (KVarO l) NoTmVar = case lookupPrependEmpty @rsFull d cl l of
+    ExRoleGe lr g -> RTVar lr g
+emptyRoleTy d sh cl (KArr ha hb) (NoTmArr na nb) =
+    RTArr (emptyRoleTy @rsFull d sh cl ha na) (emptyRoleTy @rsFull d sh cl hb nb)
+emptyRoleTy d sh cl (KAll wk hb) (NoTmAll nk nb) =
+    RTAll (emptyRoleKind @rsFull d sh cl wk nk) (emptyRoleTy @rsFull (Succ d) sh (CLCons cl) hb nb)
+emptyRoleTy d sh cl (KPi ha hb) (NoTmPi na nb) =
+    RTPi (emptyRoleTy @rsFull d sh cl ha na) (emptyRoleTy @rsFull (Succ d) sh (CLCons cl) hb nb)
+emptyRoleTy d sh cl (KCoArr h1 h2 hb) (NoTmCoArr n1 n2 nb) =
+    RTCoArr
+        (emptyRoleTy @rsFull d sh cl h1 n1)
+        (emptyRoleTy @rsFull d sh cl h2 n2)
+        (emptyRoleTy @rsFull (Succ d) sh (CLCons cl) hb nb)
+emptyRoleTy d sh cl (KCon ld kargs) (NoTmCon nus) = case shapeLookupDecl sh ld of
+    ShapeLookup lr rl -> RTCon lr (emptyRoleArgs @rsFull d sh cl kargs rl nus)
+emptyRoleTy d sh cl (KNew ld kargs) (NoTmCon nus) = case shapeLookupNew sh ld of
+    ShapeLookup lr rl -> RTCon lr (emptyRoleArgs @rsFull d sh cl kargs rl nus)
+emptyRoleTy d sh cl (KPro _ kts _ _ kfs) (NoTmPro nts nfs) =
+    RTPro (emptyRoleKArgs @rsFull d sh cl kts nts) (emptyRoleKFields @rsFull d sh cl kfs nfs)
+emptyRoleTy _ _ _ KTm{} nt = case nt of {}
+
+-- | 'emptyRoleTy' on type constructor arguments.
+emptyRoleArgs ::
+    forall rsFull sig rt g us ks drs req.
+    foreach (d :: Nat) ->
+    ShapeDecls sig rt ->
+    CtxLen g (prependNom d []) ->
+    KArgs sig g us ks ->
+    RoleLen ks drs ->
+    NoTmTys us ->
+    RoleArgs rt (prependNom d rsFull) us drs req
+emptyRoleArgs _ _ _ KArgsNil RLNil NoTmNil = RANil
+emptyRoleArgs d sh cl (KArgsCons _ hu hus) (RLCons rl) (NoTmCons nu nus) =
+    RACons (emptyRoleTy @rsFull d sh cl hu nu) (emptyRoleArgs @rsFull d sh cl hus rl nus)
+
+-- | 'emptyRoleTy' on promoted constructor type arguments.
+emptyRoleKArgs ::
+    forall rsFull sig rt g us ks req.
+    foreach (d :: Nat) ->
+    ShapeDecls sig rt ->
+    CtxLen g (prependNom d []) ->
+    KArgs sig g us ks ->
+    NoTmTys us ->
+    RoleTys rt (prependNom d rsFull) us req
+emptyRoleKArgs _ _ _ KArgsNil NoTmNil = RTysNil
+emptyRoleKArgs d sh cl (KArgsCons _ hu hus) (NoTmCons nu nus) =
+    RTysCons (emptyRoleTy @rsFull d sh cl hu nu) (emptyRoleKArgs @rsFull d sh cl hus nus)
+
+-- | 'emptyRoleTy' on promoted constructor fields.
+emptyRoleKFields ::
+    forall rsFull sig rt g us fs req.
+    foreach (d :: Nat) ->
+    ShapeDecls sig rt ->
+    CtxLen g (prependNom d []) ->
+    KFields sig g us fs ->
+    NoTmTys us ->
+    RoleTys rt (prependNom d rsFull) us req
+emptyRoleKFields _ _ _ KFieldsNil NoTmNil = RTysNil
+emptyRoleKFields d sh cl (KFieldsCons hu hus) (NoTmCons nu nus) =
+    RTysCons (emptyRoleTy @rsFull d sh cl hu nu) (emptyRoleKFields @rsFull d sh cl hus nus)
+
 -- | Soundness of 'bumpSlots' at a fixed point.
 bumpSlotsOk ::
     foreach (rt :: RoleTable) (slots :: List Slot) (rs :: List Role) ->
@@ -823,7 +998,7 @@ bumpSlotsOk ::
     RolesLe (bumpSlots rt slots rs) rsFin ->
     RoleSlots rt rsFull slots
 bumpSlotsOk _ [] _ _ _ _ WfSlotsNil _ = RSNil
-bumpSlotsOk rt (SEx _ : slots) rs sh sn cl (WfSlotsEx _ rest) le =
+bumpSlotsOk rt (SEx _ : slots) rs sh sn cl (WfSlotsEx _ _ rest) le =
     RSEx (bumpSlotsOk rt slots rs sh (snSnoc sn) (ctxLenSnoc cl) rest le)
 bumpSlotsOk rt (SEq (MkEqn l r) : slots) rs sh sn cl (WfSlotsEq hl hr nl nr rest) le =
     let rs1 = bumpTy rt Zero l RNom rs
@@ -840,8 +1015,10 @@ bumpSlotsOk rt (SField f : slots) rs sh sn cl (WfSlotsField hf nf rest) le =
      in RSField
             (bumpTyOk rt Zero f RRep rs sh sn cl hf nf le1)
             (bumpSlotsOk rt slots rs1 sh sn cl rest le)
-bumpSlotsOk rt (SRField _ : slots) rs sh sn cl (WfSlotsFieldR _ _ rest) le =
-    RSFieldR (bumpSlotsOk rt slots rs sh (snSnoc sn) (ctxLenSnoc cl) rest le)
+bumpSlotsOk rt (SRField f : slots) rs sh sn cl (WfSlotsFieldR hf cf rest) le =
+    RSFieldR
+        (emptyRoleTy Zero sh CLNil hf (closedNoTm cf))
+        (bumpSlotsOk rt slots (bumpTy rt Zero f RRep rs) sh (snSnoc sn) (ctxLenSnoc cl) rest le)
 
 -- | Soundness of 'bumpCons' at a fixed point.
 bumpConsOk ::

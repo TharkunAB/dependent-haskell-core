@@ -643,6 +643,16 @@ single-constructor GADT with one equation slot (`MkDecl [k, k] [MkCon [SEq
 `(:~:)` and `(~)` now work at kind `Type` as well as at index kinds
 (`DepEq.hs`).
 
+### Slice 6a: General kinds (`Kind = KType | KTy Ty`), parameterized promoted constructors, and `S_PushIrrel`
+
+`Kind` now has two constructors: `KType` and `KTy Ty`, matching Pico (Eisenberg's thesis, section 5.3). This removes `KIdx`, `IdxFlags`, `IdxDecl`, `flagsOf`, and all index-datatype predicates. Any type of kind `KType` can serve as a kind (`WfKTy`), and any expression of any type `a` of kind `KType` can occur in a type at kind `KTy a`.
+
+Three deviations and staging choices apply in slice 6a:
+
+* **Closed declaration kinds and retained fields (staging for slice 6b).** Parameter kinds (`WfKinds`), existential slot kinds (`WfSlotsEx`), and retained constructor field types (`WfSlotsFieldR`) must be closed (`ClosedKind Zero` / `ClosedTy Zero`), so parameter instantiation (`substParams`) does not need dependent telescopes yet. Arbitrary open `KTy a` kinds work everywhere else (`TAll`, `TPi`, `ETLam`, `ELamR`, `ECaseR`, `TPro`, `CoPro`). Slice 6b relaxes declaration parameters and slots to dependent telescopes.
+* **Parameterized promoted constructors (`TPro d i ts fs`, `CoPro d i ts kos`).** Any vanilla algebraic datatype (with zero or more type parameters, such as `List a` and `Maybe a`) can be promoted and matched with `ECaseR`. `CoPro` keeps the type arguments `ts` fixed and checks coercions on the field list `fs`; `CoNth` decomposes `fs`.
+* **Pico `S_PushIrrel` at kind `KTy` (`CoAllDom`, `RCoInstK`, `SPushRTAppK`).** Pushing a representational cast across a type application `ETApp (ECastR (ETLam (KTy a1) b) rco) t` (where `rco :: TAll (KTy a1) b1 ~R TAll (KTy a2) b2`) extracts the nominal domain coercion `CoAllDom rco :: a1 ~ a2` (sound in `completeN` because `eraseKind (KTy a)` wraps `eraseTy a` in `UNom`), casts `unreflect t` from `a2` to `a1` via `CoSym (CoAllDom rco)`, and builds the result coercion with `RCoInstK rco t`. `RCoInst` remains homogeneous for GHC Core's `InstCo`, while `SPushRTApp` handles `KType` and `SPushRTAppK` handles `KTy` with zero-step erasure (`SimZero`).
+
 GHC 10.1 enables `-fzap-coercions` (`Opt_ZapCoercions`) by default,
 which erases coercion proofs in inductive `(:~:)` lemmas into opaque
 `UnivCo ZappedProv`. `importer/DepMain.hs` unsets `Opt_ZapCoercions`

@@ -212,11 +212,38 @@ else
   echo "FAIL DepHO.hs: expected 19 bindings at -O0 and 24 at -O1/-O2 in the subset"
   exit 1
 fi
+depparam=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepParamIdx.hs" 0 1 2) || {
+  echo "$depparam"
+  exit 1
+}
+echo "$depparam"
+if grep -q "^OK   inSubsetM " <<<"$depparam" &&
+  grep -q "^OK   useRetM " <<<"$depparam" &&
+  grep -q "^OK   tagList " <<<"$depparam" &&
+  grep -q "^OK   tagListDefault " <<<"$depparam" &&
+  grep -q "^OK   tagNil " <<<"$depparam" &&
+  grep -q "^OK   tagCons " <<<"$depparam" &&
+  grep -q "^OK   tagConsDefault " <<<"$depparam" &&
+  grep -q "^OK   appendNilR " <<<"$depparam" &&
+  grep -q "^OK   checkAppendNilR " <<<"$depparam" &&
+  grep -q "^OK   tagMaybe " <<<"$depparam" &&
+  grep -q "^OK   tagJustZ " <<<"$depparam" &&
+  grep -q "^OK   constOpenKind " <<<"$depparam" &&
+  grep -q "^OK   idOpenList " <<<"$depparam" &&
+  grep -q "^OK   tagAge " <<<"$depparam" &&
+  grep -q "^OK   idFunKind " <<<"$depparam" &&
+  grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depparam" &&
+  grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$depparam"; then
+  echo "PASS DepParamIdx.hs"
+else
+  echo "FAIL DepParamIdx.hs: expected 16 bindings at -O0 and 18 at -O1/-O2 in the subset"
+  exit 1
+fi
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
-if grep -q "^SKIP notIndex" <<<"$depout" &&
+if grep -q "^SKIP useDepParam" <<<"$depout" &&
   grep -q "^SKIP useTmBox" <<<"$depout" &&
-  grep -q "^SKIP useBadRet" <<<"$depout" &&
+  grep -q "^SKIP useOpenRet" <<<"$depout" &&
   grep -q "^2 checked, 0 failed, 3 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else

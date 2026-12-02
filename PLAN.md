@@ -880,6 +880,41 @@ slice 5 starts with a design decision, in this order of authority
    `importer/examples/DepNewtype.hs` (51/51 at `-O0`, 50/50 at `-O1` and
    `-O2`, 39 mutated bindings rejected) and wired it into `scripts/check.sh`.
 
+## Slice 6: General kinds and dependent telescopes (Pico)
+
+Replace the `KIdx d` / `IdxFlags` index-datatype restriction with Pico's
+general kinds `Kind = KType | KTy Ty` (Eisenberg's thesis, section 5.3) in
+two incremental slices:
+
+* **Slice 6a (done): General kinds `KTy Ty` with closed declaration kinds.**
+  * Replace `KIdx Nat` with `KTy Ty`, delete `IdxFlags`/`IdxDecl`/`flagsOf`,
+    parameterize `TPro d i ts fs` and `CoPro d i ts kos` over datatype type
+    arguments `ts`, and generalize `ECaseR`/`AltsROk`/`altTy` to any vanilla
+    algebraic datatype.
+  * Require `ClosedKind Zero` on declaration parameters and `SEx` slots, and
+    `ClosedTy Zero` on `SRField` slots; allow arbitrary open `KTy a` kinds in
+    `TAll`, `TPi`, `ETLam`, `ELamR`, `ECaseR`, `TPro`, and `CoPro`.
+  * Add Pico's `S_PushIrrel` at kind `KTy` via `CoAllDom RCo`, `RCoInstK RCo
+    Ty`, and `SPushRTAppK` (sound in `Complete` via `UNom` inside `eraseKind`,
+    zero-step erasure in `EraseThm`).
+  * Update `DHCore.DepImport` and `DepMain` for `KTy`, parameterized
+    promoted constructors, `SelCo` dropping universal type arguments on
+    promoted constructors, retained matches on parameterized datatypes
+    (including coercionless `DataAlt` branches and shifted `DEFAULT`
+    expansion), and `importer/examples/DepParamIdx.hs`.
+  * Refactor `DHCore.Dep.StepLemmas` endpoint helpers from higher-order
+    wrappers to first-order `IsJust`/`IsJust2` extractors so all coercion
+    endpoint lemmas verify as `total`.
+* **Slice 6b (next): Dependent parameter and slot telescopes.**
+  * Relax `WfKinds`, `WfSlotsEx`, and `WfSlotsFieldR` from closed kinds/types
+    to dependent telescopes, allowing earlier declaration parameters and
+    existential slots to appear in the kinds of later parameters and slots
+    (such as `data (:~:) (k :: Type) (a :: k) (b :: k)` and `data Is (a :: Type) (x :: a)`).
+* **Slice 7 (planned): Higher-kinded type constructors (`KArr Kind Kind`) and type application (`TApp Ty Ty`).**
+  * Unlock higher-kinded type constructors and polymorphic combinators
+    (`Data.Type.Equality.Dependent`, `Data.Relation.Rewriting.Dependent`,
+    `Data.List.Dependent.All`, `Sub`).
+
 ## Compiler limitations that shape the design
 
 * Plain de Bruijn syntax (`repros/PolyRecAccumNotCertified.hs`,

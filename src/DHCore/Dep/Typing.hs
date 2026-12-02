@@ -4,9 +4,9 @@
 
 {- | The judgments of the second kernel: kinding, coercions, index terms and
 typing for the Dependent Core of the fork, with expressions in types (slice
-1b of PLAN.md). This module is the specification. See Note [Contexts are
-telescopes], Note [Expressions in types and their kinds], Note [Index
-datatypes] and Note [Retained matches].
+1b and slice 6a of PLAN.md). This module is the specification. See Note
+[Contexts are telescopes], Note [Expressions in types and their kinds] and
+Note [Retained matches].
 -}
 module DHCore.Dep.Typing (
     Eqn (..),
@@ -17,8 +17,12 @@ module DHCore.Dep.Typing (
     Lookup (..),
     LE (..),
     LTNat,
+    NoTmKind (..),
     NoTmTy (..),
     NoTmTys (..),
+    ClosedKind (..),
+    ClosedTy (..),
+    ClosedTys (..),
     Role (..),
     RoleTable,
     composeRole (..),
@@ -34,10 +38,6 @@ module DHCore.Dep.Typing (
     relEntry (..),
     relCtx (..),
     LookupEntry (..),
-    IdxFlags (..),
-    IdxDecl (..),
-    IdxCons (..),
-    IdxFields (..),
     WfKind (..),
     HasKind (..),
     KArgs (..),
@@ -46,6 +46,7 @@ module DHCore.Dep.Typing (
     CoArgs (..),
     EqSlotAt (..),
     RoleGe (..),
+    RoleKind (..),
     RoleTy (..),
     RoleTys (..),
     RoleArgs (..),
@@ -63,7 +64,6 @@ module DHCore.Dep.Typing (
     paramCtx (..),
     snocEntry (..),
     entryKind (..),
-    tyEntryKind (..),
     entryKinds (..),
     WfSig,
     WfDecls (..),
@@ -96,21 +96,20 @@ change to the rest. A lookup at position @x@ shifts the entry @x + 1@ times
 
 {- Note [Expressions in types and their kinds]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-As in Pico (Eisenberg's thesis, chapter 5), any expression of an index
-datatype can occur in a type (Note [Expressions in types] in
-"DHCore.Dep.Syntax"). A variable of an index datatype type has the kind of
-its datatype ('KVarR' for a retained variable, 'KVarO' for an ordinary one),
-and 'TTm' @e@ has the kind @KIdx d@ when @e@ has the type @TCon d []@
-and 'TTm' @e@ is its canonical form ('KTm'), with @e@ checked in @Rel(Γ)@
-(Note [Relevance in types]). So kinding and typing depend
-on each other, and a kinded type is canonical (Note [Type variables in
+As in Pico (Eisenberg's thesis, chapter 5), any expression of any type @a@
+of kind 'KType' can occur in a type (Note [Expressions in types] in
+"DHCore.Dep.Syntax"). A variable of type @a@ has the kind @KTy a@ ('KVarR'
+for a retained variable, 'KVarO' for an ordinary one, 'KVarTR' for a
+relevant type variable), and 'TTm' @e@ has the kind @KTy a@ when @e@ has
+the type @a@ and 'TTm' @e@ is its canonical form ('KTm'), with @e@ checked
+in @Rel(Γ)@ (Note [Relevance in types]). So kinding and typing depend on
+each other, and a kinded type is canonical (Note [Type variables in
 expressions] in "DHCore.Dep.Syntax").
 
-The type form of an expression is 'reflect': a variable, a constructor tree,
-or 'TTm' of the expression. A retained function binds a term of any type
-of kind 'KType' ('KPi', 'TyLamR'). Only an expression used as an index
-needs an index datatype type ('KTm', 'KVarR', 'KVarO'). The argument of a
-dependent application has the domain type, and the rule gives the body
+The type form of an expression is 'reflect': a variable, a vanilla
+constructor tree ('TPro'), or 'TTm' of the expression. A retained function
+binds a term of any type of kind 'KType' ('KPi', 'TyLamR'). The argument
+of a dependent application has the domain type, and the rule gives the body
 type with the argument ('instTm'). A retained match types its alternatives
 against an index and a coercion from that index to the form of its
 scrutinee.
@@ -129,15 +128,16 @@ it.
 
 {- Note [Retained matches]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
-In the fork's Core, an alternative of a match on a retained index binds the
-fields and a coercion @scrut ~# C fields@. Here an alternative of 'ECaseR'
-is a retained function of the fields and then a function of that coercion;
-'altTy' gives its type, against the index @i@ of the match. The match
-carries @i@ and a coercion from @i@ to the form of its scrutinee. A match on
-a constructor tree gives this coercion to the alternative, and a step of
-the scrutinee extends it with 'CoStep'. The importer gives @i = reflect
-scrut@ and the reflexive coercion. See PLAN.md (slice 1b) for why the index
-is not the scrutinee itself, as in Pico.
+In the fork's Core, an alternative of a match on a retained scrutinee binds
+the fields and a coercion @scrut ~# C \@ts fields@. Here an alternative of
+'ECaseR' is a retained function of the fields and then a function of that
+coercion; 'altTy' gives its type, against the index @i@ and the datatype
+type arguments @ts@ of the match. The match carries @i@ and a coercion from
+@i@ to the form of its scrutinee. A match on a constructor tree gives this
+coercion to the alternative, and a step of the scrutinee extends it with
+'CoStep'. The importer gives @i = reflect scrut@ and the reflexive
+coercion. See PLAN.md (slice 1b) for why the index is not the scrutinee
+itself, as in Pico.
 -}
 
 -- | An entry of a context.
@@ -150,28 +150,28 @@ data Entry
       ERet Ty
     | -- | A coercion variable for @t1 ~ t2@.
       ECoer Ty Ty
-    | {- | A type variable of the kind @KIdx d@, relevant: the variable can
-      occur in expressions. Only 'relCtx' makes it. See Note [Relevance in
-      types].
+    | {- | A type variable of the kind @KTy a@, relevant: the variable can
+      occur in expressions at type @a@. Only 'relCtx' makes it. See Note
+      [Relevance in types].
       -}
-      ETypeR Nat
+      ETypeR Ty
     deriving (Eq, Show)
 
 -- | Make a gap at position @c@ in the types of an entry.
 shiftEntry :: Nat -> Entry -> Entry
-shiftEntry _ (EType k) = EType k
+shiftEntry c (EType k) = EType (shiftKind c k)
 shiftEntry c (ETerm a) = ETerm (shiftTy c a)
 shiftEntry c (ERet a) = ERet (shiftTy c a)
 shiftEntry c (ECoer t1 t2) = ECoer (shiftTy c t1) (shiftTy c t2)
-shiftEntry _ (ETypeR d) = ETypeR d
+shiftEntry c (ETypeR a) = ETypeR (shiftTy c a)
 
 -- | Substitute at position @c@ in the types of an entry.
 substEntry :: Nat -> Repl -> Entry -> Entry
-substEntry _ _ (EType k) = EType k
+substEntry c s (EType k) = EType (substKind c s k)
 substEntry c s (ETerm a) = ETerm (substTy c s a)
 substEntry c s (ERet a) = ERet (substTy c s a)
 substEntry c s (ECoer t1 t2) = ECoer (substTy c s t1) (substTy c s t2)
-substEntry _ _ (ETypeR d) = ETypeR d
+substEntry c s (ETypeR a) = ETypeR (substTy c s a)
 
 {- Note [Relevance in types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -184,17 +184,15 @@ Rel(Γ), as all coercions are erased and are thus irrelevant".
 
 The kernel checks the expression of a type ('KTm') and the reduct of a
 reduction coercion ('CStep') in 'relCtx' @g@, where a type variable of the
-kind @KIdx d@ becomes 'ETypeR' @d@. Such a variable has the kind @KIdx d@
-('KVarTR') and, as an expression, the type @TCon d []@ ('TyVarTR'). Other
-entries do not change: a type variable of kind 'Type' has no expression,
-and a coercion premise mentions expressions only through types and
-'CStep'. So @forall n m. Tag (plus n m)@ is well kinded, but the body of
-@forall n. ...@ cannot use @n@ as an expression.
+kind @KTy a@ becomes 'ETypeR' @a@. Such a variable has the kind @KTy a@
+('KVarTR') and, as an expression, the type @a@ ('TyVarTR'). Other entries
+do not change: a type variable of kind 'KType' has no expression, and a
+coercion premise mentions expressions only through types and 'CStep'. So
+@forall n m. Tag (plus n m)@ is well kinded, but the body of @forall n.
+...@ cannot use @n@ as an expression.
 
-'ETypeR' carries no evidence that @d@ is an index datatype. Its variable
-rules do not need it: a substitution for an 'ETypeR' variable gives a kinded
-type and its typed canonical expression ('HitTypeR' in "DHCore.Dep.Subst"),
-so the substitution lemma needs no 'reflectKind' for it. NOTES.md records
+A substitution for an 'ETypeR' variable gives a kinded type and its typed
+canonical expression ('HitTypeR' in "DHCore.Dep.Subst"). NOTES.md records
 why the kernel has this entry form and not a well-formedness invariant of
 the context.
 -}
@@ -202,11 +200,11 @@ the context.
 -- | The relevant form of an entry. See Note [Relevance in types].
 relEntry :: Entry -> Entry
 relEntry (EType KType) = EType KType
-relEntry (EType (KIdx d)) = ETypeR d
+relEntry (EType (KTy a)) = ETypeR a
 relEntry (ETerm a) = ETerm a
 relEntry (ERet a) = ERet a
 relEntry (ECoer t1 t2) = ECoer t1 t2
-relEntry (ETypeR d) = ETypeR d
+relEntry (ETypeR a) = ETypeR a
 
 -- | @Rel(Γ)@: every entry in its relevant form. See Note [Relevance in types].
 relCtx :: List Entry -> List Entry
@@ -222,55 +220,11 @@ data LookupEntry g x en where
     EHere :: LookupEntry (en : g) Zero (shiftEntry Zero en)
     EThere :: LookupEntry g x en -> LookupEntry (b : g) (Succ x) (shiftEntry Zero en)
 
-{- Note [Index datatypes]
-~~~~~~~~~~~~~~~~~~~~~~~~
-An index datatype has no parameters, and each field of each constructor is
-an index datatype. The definition is recursive (@Nat@ has a field of type
-@Nat@), so the signature gets flags: 'IdxFlags' checks, once, that each
-marked declaration has no parameters and that its fields are marked
-datatypes. 'IdxDecl' is this check and the mark of one datatype. A
-substitution can put any expression of an index datatype into a type, and
-its type form must be well kinded: for a constructor tree this needs the
-index evidence of the datatypes of its fields, at every depth, which the
-flags give.
--}
-
-{- | @IdxFlags sig fl ds fs@: the flags @fs@ for the declarations @ds@ are
-correct for the flags @fl@ of the whole signature @sig@. See Note [Index
-datatypes].
--}
-type IdxFlags :: Sig -> List Bool -> List Decl -> List Bool -> Type
-data IdxFlags sig fl ds fs where
-    IFNil :: IdxFlags sig fl [] []
-    IFIdx :: IdxCons sig fl cs -> IdxFlags sig fl ds rest -> IdxFlags sig fl (MkDecl [] cs : ds) (True : rest)
-    IFNot :: IdxFlags sig fl ds rest -> IdxFlags sig fl (decl : ds) (False : rest)
-
--- | @IdxDecl sig d@: datatype @d@ is an index datatype. See Note [Index datatypes].
-type IdxDecl :: Sig -> Nat -> Type
-data IdxDecl sig d where
-    MkIdxDecl :: IdxFlags sig fl sig fl -> Lookup fl d True -> IdxDecl sig d
-
--- | The constructors of an index datatype.
-type IdxCons :: Sig -> List Bool -> List Con -> Type
-data IdxCons sig fl cs where
-    IdxConsNil :: IdxCons sig fl []
-    IdxConsCons :: FieldsOf slots fs -> IdxFields sig fl fs -> IdxCons sig fl cs -> IdxCons sig fl (MkCon slots : cs)
-
--- | The fields of a constructor of an index datatype: marked datatypes.
-type IdxFields :: Sig -> List Bool -> List Ty -> Type
-data IdxFields sig fl fs where
-    IdxFieldsNil :: IdxFields sig fl []
-    IdxFieldsCons ::
-        Lookup sig d (MkDecl [] cs) ->
-        Lookup fl d True ->
-        IdxFields sig fl fs ->
-        IdxFields sig fl (TCon d [] : fs)
-
--- | A well-formed kind.
-type WfKind :: Sig -> Kind -> Type
-data WfKind sig k where
-    WfKType :: WfKind sig KType
-    WfKIdx :: IdxDecl sig d -> WfKind sig (KIdx d)
+-- | A well-formed kind in context @g@.
+type WfKind :: Sig -> List Entry -> Kind -> Type
+data WfKind sig g k where
+    WfKType :: WfKind sig g KType
+    WfKTy :: HasKind sig g a KType -> WfKind sig g (KTy a)
 
 {- | Kinding. See Note [Expressions in types and their kinds]. The domain of
 a dependent function type has kind 'KType'.
@@ -278,11 +232,11 @@ a dependent function type has kind 'KType'.
 type HasKind :: Sig -> List Entry -> Ty -> Kind -> Type
 data HasKind sig g t k where
     KVarT :: LookupEntry g x (EType k) -> HasKind sig g (TVar x) k
-    KVarTR :: LookupEntry g x (ETypeR d) -> HasKind sig g (TVar x) (KIdx d)
-    KVarR :: LookupEntry g x (ERet (TCon d [])) -> IdxDecl sig d -> HasKind sig g (TVar x) (KIdx d)
-    KVarO :: LookupEntry g x (ETerm (TCon d [])) -> IdxDecl sig d -> HasKind sig g (TVar x) (KIdx d)
+    KVarTR :: LookupEntry g x (ETypeR a) -> HasKind sig g (TVar x) (KTy a)
+    KVarR :: LookupEntry g x (ERet a) -> HasKind sig g (TVar x) (KTy a)
+    KVarO :: LookupEntry g x (ETerm a) -> HasKind sig g (TVar x) (KTy a)
     KArr :: HasKind sig g a KType -> HasKind sig g b KType -> HasKind sig g (TArr a b) KType
-    KAll :: WfKind sig k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TAll k b) KType
+    KAll :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TAll k b) KType
     KPi :: HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasKind sig g (TPi a b) KType
     KCoArr ::
         HasKind sig g t1 k ->
@@ -292,25 +246,25 @@ data HasKind sig g t k where
     KCon :: Lookup sig d (MkDecl ks cs) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
     KNew :: Lookup sig d (MkNewDecl ks rep) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
     KPro ::
-        IdxDecl sig d ->
-        Lookup sig d (MkDecl [] cs) ->
+        Lookup sig d (MkDecl ks cs) ->
+        KArgs sig g ts ks ->
         Lookup cs i (MkCon slots) ->
-        FieldsOf slots fs ->
-        KFields sig g ts fs ->
-        HasKind sig g (TPro d i ts) (KIdx d)
-    KTm :: HasType sig (relCtx g) e (TCon d []) -> IdxDecl sig d -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KIdx d)
+        FieldsOf slots fts ->
+        KFields sig g fs (substParamsList ts fts) ->
+        HasKind sig g (TPro d i ts fs) (KTy (TCon d ts))
+    KTm :: HasType sig (relCtx g) e a -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KTy a)
 
--- | The arguments of a datatype at its parameter kinds.
+-- | The arguments of a datatype at its closed parameter kinds.
 type KArgs :: Sig -> List Entry -> List Ty -> List Kind -> Type
 data KArgs sig g ts ks where
     KArgsNil :: KArgs sig g [] []
-    KArgsCons :: HasKind sig g t k -> KArgs sig g ts ks -> KArgs sig g (t : ts) (k : ks)
+    KArgsCons :: ClosedKind Zero k -> HasKind sig g t k -> KArgs sig g ts ks -> KArgs sig g (t : ts) (k : ks)
 
--- | The index terms of a promoted constructor at its field types.
+-- | The index terms of a promoted constructor at its instantiated field types.
 type KFields :: Sig -> List Entry -> List Ty -> List Ty -> Type
-data KFields sig g ts fs where
+data KFields sig g fs fts where
     KFieldsNil :: KFields sig g [] []
-    KFieldsCons :: HasKind sig g t (KIdx d) -> KFields sig g ts fs -> KFields sig g (t : ts) (TCon d [] : fs)
+    KFieldsCons :: HasKind sig g t (KTy ft) -> KFields sig g fs fts -> KFields sig g (t : fs) (ft : fts)
 
 {- | Coercions: @CoHas sig g co t1 t2@ says that @co@ shows @t1 ~ t2@. The
 rule for reflexivity does not check the kind of its type; the typing rules
@@ -325,18 +279,18 @@ data CoHas sig g co t1 t2 where
     CTrans :: CoHas sig g c1 t1 t2 -> CoHas sig g c2 t2 t3 -> CoHas sig g (CoTrans c1 c2) t1 t3
     CVar :: LookupEntry g x (ECoer t1 t2) -> CoHas sig g (CoVar x) t1 t2
     CCon :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCon d kos) (TCon d ts1) (TCon d ts2)
-    CPro :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoPro d i kos) (TPro d i ts1) (TPro d i ts2)
-    CStep :: Step sig e e' -> HasType sig (relCtx g) e' (TCon d []) -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
+    CPro :: CoArgs sig g kos fs1 fs2 -> CoHas sig g (CoPro d i ts kos) (TPro d i ts fs1) (TPro d i ts fs2)
+    CStep :: Step sig e e' -> HasType sig (relCtx g) e' a -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
     CNthCon ::
         CoHas sig g co (TCon d1 ts1) (TCon d2 ts2) ->
         Lookup ts1 k t1 ->
         Lookup ts2 k t2 ->
         CoHas sig g (CoNth k co) t1 t2
     CNthPro ::
-        CoHas sig g co (TPro d1 i1 ts1) (TPro d2 i2 ts2) ->
-        Lookup ts1 k t1 ->
-        Lookup ts2 k t2 ->
-        CoHas sig g (CoNth k co) t1 t2
+        CoHas sig g co (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2) ->
+        Lookup fs1 k f1 ->
+        Lookup fs2 k f2 ->
+        CoHas sig g (CoNth k co) f1 f2
     CField ::
         CoHas sig g co (TCon d ts1) (TCon d ts2) ->
         Lookup sig d (MkDecl ks cs) ->
@@ -356,7 +310,7 @@ data CoHas sig g co t1 t2 where
         CoHas sig g c2 b1 b2 ->
         CoHas sig g (CoArr c1 c2) (TArr a1 b1) (TArr a2 b2)
     CAll ::
-        WfKind sig k ->
+        WfKind sig g k ->
         CoHas sig (EType k : g) c b1 b2 ->
         CoHas sig g (CoAll k c) (TAll k b1) (TAll k b2)
     CPi ::
@@ -392,6 +346,9 @@ data CoHas sig g co t1 t2 where
     CCoArrR ::
         RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
         CoHas sig g (CoCoArrR rco) t2 u2
+    CAllDom ::
+        RCoHas sig g rco (TAll (KTy a1) b1) (TAll (KTy a2) b2) ->
+        CoHas sig g (CoAllDom rco) a1 a2
 
 -- | Witness that slot position @k@ of @slotsTys slots@ is one side of an equation slot.
 type EqSlotAt :: List Slot -> Nat -> Ty -> Type
@@ -432,13 +389,19 @@ data RoleGe r req where
     RGRep :: RoleGe RRep RRep
     RGNom :: RoleGe RNom req
 
+-- | @RoleKind rt rs k@: every type inside @k@ respects nominal role demand in @rs@.
+type RoleKind :: RoleTable -> List Role -> Kind -> Type
+data RoleKind rt rs k where
+    RKType :: RoleKind rt rs KType
+    RKTy :: RoleTy rt rs a RNom -> RoleKind rt rs (KTy a)
+
 -- | @RoleTy rt rs t req@: @t@ respects role demand @req@ in parameter roles @rs@.
 type RoleTy :: RoleTable -> List Role -> Ty -> Role -> Type
 data RoleTy rt rs t req where
     RTPhant :: RoleTy rt rs t RPhant
     RTVar :: Lookup rs x r -> RoleGe r req -> RoleTy rt rs (TVar x) req
     RTArr :: RoleTy rt rs a req -> RoleTy rt rs b req -> RoleTy rt rs (TArr a b) req
-    RTAll :: RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TAll k b) req
+    RTAll :: RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TAll k b) req
     RTPi :: RoleTy rt rs a RNom -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TPi a b) req
     RTCoArr ::
         RoleTy rt rs t1 RNom ->
@@ -449,7 +412,7 @@ data RoleTy rt rs t req where
         Lookup rt d drs ->
         RoleArgs rt rs us drs req ->
         RoleTy rt rs (TCon d us) req
-    RTPro :: RoleTys rt rs us RNom -> RoleTy rt rs (TPro d i us) req
+    RTPro :: RoleTys rt rs ts RNom -> RoleTys rt rs fs RNom -> RoleTy rt rs (TPro d i ts fs) req
 
 -- | 'RoleTy' on each argument of a type constructor against its declared roles.
 type RoleArgs :: RoleTable -> List Role -> List Ty -> List Role -> Role -> Type
@@ -487,8 +450,9 @@ data RoleSlots rt rs slots where
         RoleSlots rt rs slots ->
         RoleSlots rt rs (SField f : slots)
     RSFieldR ::
+        RoleTy rt rs f RRep ->
         RoleSlots rt (snocRole rs RNom) slots ->
-        RoleSlots rt rs (SRField (TCon d []) : slots)
+        RoleSlots rt rs (SRField f : slots)
 
 -- | Role checking on each constructor of a datatype.
 type RoleCons :: RoleTable -> List Role -> List Con -> Type
@@ -533,7 +497,7 @@ data RCoHas sig g rco t1 t2 where
         RCoHas sig g r2 b1 b2 ->
         RCoHas sig g (RCoArr r1 r2) (TArr a1 b1) (TArr a2 b2)
     RCAll ::
-        WfKind sig k ->
+        WfKind sig g k ->
         RCoHas sig (EType k : g) r b1 b2 ->
         RCoHas sig g (RCoAll k r) (TAll k b1) (TAll k b2)
     RCPi ::
@@ -555,6 +519,15 @@ data RCoHas sig g rco t1 t2 where
         RCoHas sig g rco (TAll k b1) (TAll k b2) ->
         HasKind sig g t k ->
         RCoHas sig g (RCoInst rco t) (instTy b1 t) (instTy b2 t)
+    RCInstK ::
+        RCoHas sig g rco (TAll (KTy a1) b1) (TAll (KTy a2) b2) ->
+        HasKind sig g t (KTy a2) ->
+        RCoHas
+            sig
+            g
+            (RCoInstK rco t)
+            (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom rco)))))
+            (instTy b2 t)
     RCPiDom ::
         RCoHas sig g rco (TPi a1 b1) (TPi a2 b2) ->
         RCoHas sig g (RCoPiDom rco) a1 a2
@@ -612,7 +585,7 @@ type SlotsOk :: Sig -> List Entry -> List Slot -> List Ty -> List Co -> List Exp
 data SlotsOk sig g slots xs kos es env where
     SlotsNil :: SlotsOk sig g [] [] [] [] env
     SlotsEx ::
-        HasKind sig g x k ->
+        HasKind sig g x (substParamsKind env k) ->
         SlotsOk sig g slots xs kos es (snocTy env x) ->
         SlotsOk sig g (SEx k : slots) (x : xs) kos es env
     SlotsEq ::
@@ -624,9 +597,9 @@ data SlotsOk sig g slots xs kos es env where
         SlotsOk sig g slots xs kos es env ->
         SlotsOk sig g (SField f : slots) xs kos (e : es) env
     SlotsFieldR ::
-        HasType sig g e (TCon d []) ->
+        HasType sig g e (substParams env f) ->
         SlotsOk sig g slots xs kos es (snocTy env (reflect e)) ->
-        SlotsOk sig g (SRField (TCon d []) : slots) xs kos (e : es) env
+        SlotsOk sig g (SRField f : slots) xs kos (e : es) env
 
 {- Note [Congruence into calls]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -662,12 +635,12 @@ data TyHead t h where
     THPi :: TyHead (TPi a b) (Succ (Succ Zero))
     THCoArr :: TyHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
     THCon :: TyHead (TCon d ts) (Succ (Succ (Succ (Succ Zero))))
-    THPro :: TyHead (TPro d i ts) (Succ (Succ (Succ (Succ (Succ Zero)))))
+    THPro :: TyHead (TPro d i ts fs) (Succ (Succ (Succ (Succ (Succ Zero)))))
 
 -- | Two types with different outer heads. See Note [Omitted alternatives].
 type Apart :: Ty -> Ty -> Type
 data Apart t1 t2 where
-    ApartPro :: Neq i j -> Apart (TPro d1 i ts1) (TPro d2 j ts2)
+    ApartPro :: Neq i j -> Apart (TPro d1 i ts1 fs1) (TPro d2 j ts2 fs2)
     ApartCon :: Neq d1 d2 -> Apart (TCon d1 ts1) (TCon d2 ts2)
     ApartHead :: TyHead t1 h1 -> TyHead t2 h2 -> Neq h1 h2 -> Apart t1 t2
 
@@ -676,7 +649,7 @@ type HasType :: Sig -> List Entry -> Expr -> Ty -> Type
 data HasType sig g e a where
     TyVar :: LookupEntry g x (ETerm a) -> HasType sig g (EVar x) a
     TyVarR :: LookupEntry g x (ERet a) -> HasType sig g (EVar x) a
-    TyVarTR :: LookupEntry g x (ETypeR d) -> HasType sig g (EVar x) (TCon d [])
+    TyVarTR :: LookupEntry g x (ETypeR a) -> HasType sig g (EVar x) a
     TyLam ::
         HasKind sig g a KType ->
         HasType sig (ETerm a : g) e b ->
@@ -685,7 +658,7 @@ data HasType sig g e a where
     TyLamR :: HasKind sig g a KType -> HasType sig (ERet a : g) e b -> HasType sig g (ELamR a e) (TPi a b)
     TyApp :: HasType sig g f (TArr a b) -> HasType sig g e a -> HasType sig g (EApp f e) b
     TyAppR :: HasType sig g f (TPi a b) -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
-    TyTLam :: WfKind sig k -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll k b)
+    TyTLam :: WfKind sig g k -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll k b)
     TyTApp :: HasType sig g e (TAll k b) -> HasKind sig g t k -> HasType sig g (ETApp e t) (instTy b t)
     TyCoLam ::
         HasKind sig g t1 k ->
@@ -709,13 +682,13 @@ data HasType sig g e a where
         AltsOk sig g alts cs ts r ->
         HasType sig g (ECase e r alts) r
     TyCaseR ::
-        HasType sig g e (TCon d []) ->
-        HasKind sig g i (KIdx d) ->
+        HasType sig g e (TCon d ts) ->
+        HasKind sig g i (KTy (TCon d ts)) ->
         CoHas sig g co i (reflect e) ->
-        IdxDecl sig d ->
-        Lookup sig d (MkDecl [] cs) ->
+        Lookup sig d (MkDecl ks cs) ->
+        KArgs sig g ts ks ->
         HasKind sig g r KType ->
-        AltsROk sig g alts cs i d Zero r ->
+        AltsROk sig g alts cs ts i d Zero r ->
         HasType sig g (ECaseR i e co r alts) r
     TyLet ::
         HasKind sig g a KType ->
@@ -737,17 +710,17 @@ data AltsOk sig g alts cs ts r where
         AltsOk sig g alts cs ts r ->
         AltsOk sig g (alt : alts) (MkCon slots : cs) ts r
 
-{- | The alternatives of a retained match on the index @i@ of datatype @d@,
-from constructor @j@ on. See Note [Retained matches].
+{- | The alternatives of a retained match on the index @i@ of datatype @d@
+applied to @ts@, from constructor @j@ on. See Note [Retained matches].
 -}
-type AltsROk :: Sig -> List Entry -> List Expr -> List Con -> Ty -> Nat -> Nat -> Ty -> Type
-data AltsROk sig g alts cs i d j r where
-    AltsRNil :: AltsROk sig g [] [] i d j r
+type AltsROk :: Sig -> List Entry -> List Expr -> List Con -> List Ty -> Ty -> Nat -> Nat -> Ty -> Type
+data AltsROk sig g alts cs ts i d j r where
+    AltsRNil :: AltsROk sig g [] [] ts i d j r
     AltsRCons ::
         FieldsOf slots fs ->
-        HasType sig g alt (altTy fs i d j r []) ->
-        AltsROk sig g alts cs i d (Succ j) r ->
-        AltsROk sig g (alt : alts) (MkCon slots : cs) i d j r
+        HasType sig g alt (altTy fs i d j ts r []) ->
+        AltsROk sig g alts cs ts i d (Succ j) r ->
+        AltsROk sig g (alt : alts) (MkCon slots : cs) ts i d j r
 
 {- | The context of the parameters of a declaration: parameter @j@ is a type
 variable at position @j@.
@@ -761,40 +734,31 @@ snocEntry :: List Entry -> Entry -> List Entry
 snocEntry [] en = [en]
 snocEntry (e : ps) en = e : snocEntry ps en
 
-{- | The kind of the type at an entry, for the entries that a slot type can
-mention: a type variable entry gives its kind, a retained entry and an
-ordinary entry of an index type give the index kind, and every other entry
-gives 'KType' (no first-order slot type is kinded by such an entry).
+{- | The kind of the type at an entry: a type variable entry gives its kind,
+a relevant type variable, retained term, or ordinary term entry of type @a@
+gives @KTy a@, and a coercion entry gives 'KType'.
 -}
 entryKind :: Entry -> Kind
 entryKind (EType k) = k
-entryKind (ETypeR d) = KIdx d
-entryKind (ETerm t) = tyEntryKind t
-entryKind (ERet t) = tyEntryKind t
+entryKind (ETypeR a) = KTy a
+entryKind (ETerm a) = KTy a
+entryKind (ERet a) = KTy a
 entryKind (ECoer _ _) = KType
-
--- | The kind at a term entry of the given type. See 'entryKind'.
-tyEntryKind :: Ty -> Kind
-tyEntryKind (TCon d []) = KIdx d
-tyEntryKind (TCon _ (_ : _)) = KType
-tyEntryKind (TVar _) = KType
-tyEntryKind (TArr _ _) = KType
-tyEntryKind (TAll _ _) = KType
-tyEntryKind (TPi _ _) = KType
-tyEntryKind (TCoArr _ _ _) = KType
-tyEntryKind (TPro _ _ _) = KType
-tyEntryKind (TTm _) = KType
 
 -- | The kinds of the entries of a context. See 'entryKind'.
 entryKinds :: List Entry -> List Kind
 entryKinds [] = []
 entryKinds (en : ps) = entryKind en : entryKinds ps
 
--- | Each kind of a list is well formed.
+-- | Each kind of a list is well formed and closed.
 type WfKinds :: Sig -> List Kind -> Type
 data WfKinds sig ks where
     WfKindsNil :: WfKinds sig []
-    WfKindsCons :: WfKind sig k -> WfKinds sig ks -> WfKinds sig (k : ks)
+    WfKindsCons ::
+        WfKind sig [] k ->
+        ClosedKind Zero k ->
+        WfKinds sig ks ->
+        WfKinds sig (k : ks)
 
 {- | @WfSlots sig ps slots@: each slot is well formed in @ps@. An 'SEx'
 slot adds its variable at the end of @ps@, so a slot type mentions only
@@ -807,7 +771,8 @@ type WfSlots :: Sig -> List Entry -> List Slot -> Type
 data WfSlots sig ps slots where
     WfSlotsNil :: WfSlots sig ps []
     WfSlotsEx ::
-        WfKind sig k ->
+        WfKind sig [] k ->
+        ClosedKind Zero k ->
         WfSlots sig (snocEntry ps (EType k)) slots ->
         WfSlots sig ps (SEx k : slots)
     WfSlotsEq ::
@@ -823,10 +788,10 @@ data WfSlots sig ps slots where
         WfSlots sig ps slots ->
         WfSlots sig ps (SField f : slots)
     WfSlotsFieldR ::
-        IdxDecl sig d ->
-        HasKind sig ps (TCon d []) KType ->
-        WfSlots sig (snocEntry ps (ERet (TCon d []))) slots ->
-        WfSlots sig ps (SRField (TCon d []) : slots)
+        HasKind sig [] f KType ->
+        ClosedTy Zero f ->
+        WfSlots sig (snocEntry ps (ERet f)) slots ->
+        WfSlots sig ps (SRField f : slots)
 
 {- | A constructor is well formed for the parameter kinds @ks@: its
 telescope is well formed in the parameters. See Note [Constructor
@@ -849,8 +814,8 @@ data WfCons sig ks cs where
 A newtype declaration @MkNewDecl ks rep@ introduces a type constructor of
 parameter kinds @ks@ and representation type @rep@. Unlike an algebraic
 datatype ('MkDecl'), it has no runtime constructors: 'TyCon', 'TyCase',
-'TyCaseR', 'CField', 'KPro' and 'IdxFlags' all require 'MkDecl'. Only
-'KNew' kinds an application of a newtype.
+'TyCaseR', 'CField' and 'KPro' all require 'MkDecl'. Only 'KNew' kinds an
+application of a newtype.
 
 Well-formedness ('WfNew') checks that each parameter kind is well formed,
 that @rep@ has kind 'KType' in @paramCtx ks@, and that @rep@ satisfies

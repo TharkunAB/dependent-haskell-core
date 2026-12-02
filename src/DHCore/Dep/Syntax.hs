@@ -27,6 +27,8 @@ module DHCore.Dep.Syntax (
     typeRepl (..),
     termRepl (..),
     coerRepl (..),
+    shiftKind (..),
+    substKind (..),
     shiftTy (..),
     shiftTys (..),
     substVar (..),
@@ -36,8 +38,9 @@ module DHCore.Dep.Syntax (
     instTm (..),
     lowerTy (..),
     instCo (..),
+    allTagTmLen (..),
+    reflectConFlag (..),
     reflectCon (..),
-    reflectFields (..),
     shiftCo (..),
     shiftCos (..),
     substCoVar (..),
@@ -59,6 +62,7 @@ module DHCore.Dep.Syntax (
     unreflect (..),
     unreflects (..),
     nthTy (..),
+    substParamsKind (..),
     substParams (..),
     substParamsList (..),
     snocTy (..),
@@ -159,12 +163,12 @@ For a type in canonical form ('reflect' gives each 'TTm' back),
 for 'TTm' needs @reflect e = TTm e@.
 -}
 
-{- | Kinds: the kind of types, and the kind of the values of an index
-datatype (a datatype without parameters, such as @Nat@).
+{- | Kinds: the kind of types ('KType'), and the kind of terms of any
+well-kinded type ('KTy', as in Pico).
 -}
 data Kind
     = KType
-    | KIdx Nat
+    | KTy Ty
     deriving (Eq, Show)
 
 -- | Types and index terms.
@@ -185,12 +189,12 @@ data Ty
       TCoArr Ty Ty Ty
     | -- | A datatype applied to its arguments (types and index terms).
       TCon Nat (List Ty)
-    | {- | A promoted constructor: the datatype, the constructor and the
-      index terms of the fields.
+    | {- | A promoted vanilla constructor: the datatype, the constructor,
+      the datatype parameter types, and the index terms of the fields.
       -}
-      TPro Nat Nat (List Ty)
-    | {- | An expression of an index datatype that is not an index term. See
-      Note [Expressions in types].
+      TPro Nat Nat (List Ty) (List Ty)
+    | {- | An expression in a type that is not a variable or promoted
+      constructor. See Note [Expressions in types].
       -}
       TTm Expr
     deriving (Eq, Show)
@@ -203,8 +207,8 @@ data Co
     | CoTrans Co Co
     | -- | Congruence through a datatype.
       CoCon Nat (List Co)
-    | -- | Congruence through a promoted constructor.
-      CoPro Nat Nat (List Co)
+    | -- | Congruence through a promoted constructor (fixed parameter types).
+      CoPro Nat Nat (List Ty) (List Co)
     | {- | A reduction step of an expression in a type: @TTm e ~ reflect e'@
       when @e@ steps to @e'@.
       -}
@@ -232,6 +236,8 @@ data Co
       CoCoArrL RCo
     | -- | Nominal right-endpoint projection of a representational coercion on 'TCoArr'.
       CoCoArrR RCo
+    | -- | Nominal domain-type projection of a representational coercion on 'TAll' at 'KTy'.
+      CoAllDom RCo
     | -- | Nominal congruence of an ordinary arrow.
       CoArr Co Co
     | -- | Nominal congruence under a universal quantifier.
@@ -270,8 +276,10 @@ data RCo
       RCoDom RCo
     | -- | Codomain decomposition of an arrow coercion.
       RCoCod RCo
-    | -- | Instantiation of a universal coercion at a type.
+    | -- | Instantiation of a universal coercion at a type (equal kinds).
       RCoInst RCo Ty
+    | -- | Instantiation of a universal coercion at a 'KTy' term (casts the left argument via 'CoAllDom').
+      RCoInstK RCo Ty
     | -- | Domain decomposition of a dependent function coercion.
       RCoPiDom RCo
     | -- | Instantiation of a dependent function coercion at an expression.
@@ -303,6 +311,7 @@ data SlotTag
     = TagTy
     | TagCo
     | TagTm
+    | TagRet
     deriving (Eq, Show)
 
 -- | A field tag for each type of a list.
@@ -410,15 +419,25 @@ termRepl e = Repl (reflect e) (CoRefl (TCon Zero [])) e
 coerRepl :: Co -> Repl
 coerRepl k = Repl (TCon Zero []) k (ETy (TCon Zero []))
 
+-- | Make a gap for a new variable at position @c@ in a kind.
+shiftKind :: Nat -> Kind -> Kind
+shiftKind _ KType = KType
+shiftKind c (KTy a) = KTy (shiftTy c a)
+
+-- | Substitute at position @c@ in a kind.
+substKind :: Nat -> Repl -> Kind -> Kind
+substKind _ _ KType = KType
+substKind c s (KTy a) = KTy (substTy c s a)
+
 -- | Make a gap for a new variable at position @c@ in a type.
 shiftTy :: Nat -> Ty -> Ty
 shiftTy c (TVar x) = TVar (shiftVar c x)
 shiftTy c (TArr a b) = TArr (shiftTy c a) (shiftTy c b)
-shiftTy c (TAll k b) = TAll k (shiftTy (Succ c) b)
+shiftTy c (TAll k b) = TAll (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TPi a b) = TPi (shiftTy c a) (shiftTy (Succ c) b)
 shiftTy c (TCoArr t1 t2 b) = TCoArr (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
 shiftTy c (TCon d ts) = TCon d (shiftTys c ts)
-shiftTy c (TPro d i ts) = TPro d i (shiftTys c ts)
+shiftTy c (TPro d i ts fs) = TPro d i (shiftTys c ts) (shiftTys c fs)
 shiftTy c (TTm e) = TTm (shiftE c e)
 
 -- | 'shiftTy' on each type of a list.
@@ -438,7 +457,7 @@ replacements].
 substTy :: Nat -> Repl -> Ty -> Ty
 substTy c s (TVar x) = substVar s (thick c x)
 substTy c s (TArr a b) = TArr (substTy c s a) (substTy c s b)
-substTy c s (TAll k b) = TAll k (substTy (Succ c) (shiftRepl Zero s) b)
+substTy c s (TAll k b) = TAll (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TPi a b) =
     TPi (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TCoArr t1 t2 b) =
@@ -447,7 +466,7 @@ substTy c s (TCoArr t1 t2 b) =
         (substTy c s t2)
         (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TCon d ts) = TCon d (substTys c s ts)
-substTy c s (TPro d i ts) = TPro d i (substTys c s ts)
+substTy c s (TPro d i ts fs) = TPro d i (substTys c s ts) (substTys c s fs)
 substTy c s (TTm e) = TTm (substE c s e)
 
 -- | 'substTy' on each type of a list.
@@ -485,7 +504,7 @@ shiftCo c (CoRefl t) = CoRefl (shiftTy c t)
 shiftCo c (CoSym k) = CoSym (shiftCo c k)
 shiftCo c (CoTrans k1 k2) = CoTrans (shiftCo c k1) (shiftCo c k2)
 shiftCo c (CoCon d ks) = CoCon d (shiftCos c ks)
-shiftCo c (CoPro d i ks) = CoPro d i (shiftCos c ks)
+shiftCo c (CoPro d i ts ks) = CoPro d i (shiftTys c ts) (shiftCos c ks)
 shiftCo c (CoStep e e') = CoStep (shiftE c e) (shiftE c e')
 shiftCo c (CoNth k co) = CoNth k (shiftCo c co)
 shiftCo c (CoField j k xs kos es co) = CoField j k (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftCo c co)
@@ -493,8 +512,9 @@ shiftCo c (CoCall f ks) = CoCall (shiftE c f) (shiftCos c ks)
 shiftCo c (CoFieldR j k xs kos es rco) = CoFieldR j k (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftRCo c rco)
 shiftCo c (CoCoArrL rco) = CoCoArrL (shiftRCo c rco)
 shiftCo c (CoCoArrR rco) = CoCoArrR (shiftRCo c rco)
+shiftCo c (CoAllDom rco) = CoAllDom (shiftRCo c rco)
 shiftCo c (CoArr c1 c2) = CoArr (shiftCo c c1) (shiftCo c c2)
-shiftCo c (CoAll k co) = CoAll k (shiftCo (Succ c) co)
+shiftCo c (CoAll k co) = CoAll (shiftKind c k) (shiftCo (Succ c) co)
 shiftCo c (CoPi a co) = CoPi (shiftTy c a) (shiftCo (Succ c) co)
 shiftCo c (CoDom co) = CoDom (shiftCo c co)
 shiftCo c (CoCod co) = CoCod (shiftCo c co)
@@ -517,7 +537,7 @@ substCo c s (CoRefl t) = CoRefl (substTy c s t)
 substCo c s (CoSym k) = CoSym (substCo c s k)
 substCo c s (CoTrans k1 k2) = CoTrans (substCo c s k1) (substCo c s k2)
 substCo c s (CoCon d ks) = CoCon d (substCos c s ks)
-substCo c s (CoPro d i ks) = CoPro d i (substCos c s ks)
+substCo c s (CoPro d i ts ks) = CoPro d i (substTys c s ts) (substCos c s ks)
 substCo c s (CoStep e e') = CoStep (substE c s e) (substE c s e')
 substCo c s (CoNth k co) = CoNth k (substCo c s co)
 substCo c s (CoField j k xs kos es co) = CoField j k (substTys c s xs) (substCos c s kos) (substEs c s es) (substCo c s co)
@@ -525,8 +545,9 @@ substCo c s (CoCall f ks) = CoCall (substE c s f) (substCos c s ks)
 substCo c s (CoFieldR j k xs kos es rco) = CoFieldR j k (substTys c s xs) (substCos c s kos) (substEs c s es) (substRCo c s rco)
 substCo c s (CoCoArrL rco) = CoCoArrL (substRCo c s rco)
 substCo c s (CoCoArrR rco) = CoCoArrR (substRCo c s rco)
+substCo c s (CoAllDom rco) = CoAllDom (substRCo c s rco)
 substCo c s (CoArr c1 c2) = CoArr (substCo c s c1) (substCo c s c2)
-substCo c s (CoAll k co) = CoAll k (substCo (Succ c) (shiftRepl Zero s) co)
+substCo c s (CoAll k co) = CoAll (substKind c s k) (substCo (Succ c) (shiftRepl Zero s) co)
 substCo c s (CoPi a co) = CoPi (substTy c s a) (substCo (Succ c) (shiftRepl Zero s) co)
 substCo c s (CoDom co) = CoDom (substCo c s co)
 substCo c s (CoCod co) = CoCod (substCo c s co)
@@ -545,12 +566,13 @@ shiftRCo c (RCoTrans r1 r2) = RCoTrans (shiftRCo c r1) (shiftRCo c r2)
 shiftRCo c (RCoSub co) = RCoSub (shiftCo c co)
 shiftRCo c (RCoNew d ts) = RCoNew d (shiftTys c ts)
 shiftRCo c (RCoArr r1 r2) = RCoArr (shiftRCo c r1) (shiftRCo c r2)
-shiftRCo c (RCoAll k r) = RCoAll k (shiftRCo (Succ c) r)
+shiftRCo c (RCoAll k r) = RCoAll (shiftKind c k) (shiftRCo (Succ c) r)
 shiftRCo c (RCoPi a r) = RCoPi (shiftTy c a) (shiftRCo (Succ c) r)
 shiftRCo c (RCoCon d rargs) = RCoCon d (shiftRArgs c rargs)
 shiftRCo c (RCoDom r) = RCoDom (shiftRCo c r)
 shiftRCo c (RCoCod r) = RCoCod (shiftRCo c r)
 shiftRCo c (RCoInst r t) = RCoInst (shiftRCo c r) (shiftTy c t)
+shiftRCo c (RCoInstK r t) = RCoInstK (shiftRCo c r) (shiftTy c t)
 shiftRCo c (RCoPiDom r) = RCoPiDom (shiftRCo c r)
 shiftRCo c (RCoInstR r e) = RCoInstR (shiftRCo c r) (shiftE c e)
 shiftRCo c (RCoCoInst r co) = RCoCoInst (shiftRCo c r) (shiftCo c co)
@@ -575,12 +597,13 @@ substRCo c s (RCoTrans r1 r2) = RCoTrans (substRCo c s r1) (substRCo c s r2)
 substRCo c s (RCoSub co) = RCoSub (substCo c s co)
 substRCo c s (RCoNew d ts) = RCoNew d (substTys c s ts)
 substRCo c s (RCoArr r1 r2) = RCoArr (substRCo c s r1) (substRCo c s r2)
-substRCo c s (RCoAll k r) = RCoAll k (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoAll k r) = RCoAll (substKind c s k) (substRCo (Succ c) (shiftRepl Zero s) r)
 substRCo c s (RCoPi a r) = RCoPi (substTy c s a) (substRCo (Succ c) (shiftRepl Zero s) r)
 substRCo c s (RCoCon d rargs) = RCoCon d (substRArgs c s rargs)
 substRCo c s (RCoDom r) = RCoDom (substRCo c s r)
 substRCo c s (RCoCod r) = RCoCod (substRCo c s r)
 substRCo c s (RCoInst r t) = RCoInst (substRCo c s r) (substTy c s t)
+substRCo c s (RCoInstK r t) = RCoInstK (substRCo c s r) (substTy c s t)
 substRCo c s (RCoPiDom r) = RCoPiDom (substRCo c s r)
 substRCo c s (RCoInstR r e) = RCoInstR (substRCo c s r) (substE c s e)
 substRCo c s (RCoCoInst r co) = RCoCoInst (substRCo c s r) (substCo c s co)
@@ -603,7 +626,7 @@ shiftE c (EVar x) = EVar (shiftVar c x)
 shiftE c (ELam a b) = ELam (shiftTy c a) (shiftE (Succ c) b)
 shiftE c (ELamR a b) = ELamR (shiftTy c a) (shiftE (Succ c) b)
 shiftE c (EApp f e) = EApp (shiftE c f) (shiftE c e)
-shiftE c (ETLam k b) = ETLam k (shiftE (Succ c) b)
+shiftE c (ETLam k b) = ETLam (shiftKind c k) (shiftE (Succ c) b)
 shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
 shiftE c (ECoLam t1 t2 b) = ECoLam (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (ECoApp e k) = ECoApp (shiftE c e) (shiftCo c k)
@@ -636,7 +659,7 @@ substE c s (ELamR a b) =
     ELamR (substTy c s a) (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (EApp f e) = EApp (substE c s f) (substE c s e)
 substE c s (ETLam k b) =
-    ETLam k (substE (Succ c) (shiftRepl Zero s) b)
+    ETLam (substKind c s k) (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (ETApp e t) = ETApp (substE c s e) (substTy c s t)
 substE c s (ECoLam t1 t2 b) =
     ECoLam
@@ -696,26 +719,26 @@ reflect (EFix a e) = TTm (EFix a e)
 reflect (ETy t) = t
 reflect (EAbsurd r co) = TTm (EAbsurd r co)
 
+-- | Whether every slot tag is 'TagTm' and matches the length of @es@.
+allTagTmLen :: List SlotTag -> List Expr -> Bool
+allTagTmLen [] [] = True
+allTagTmLen (TagTm : ord) (_ : es) = allTagTmLen ord es
+allTagTmLen [] (_ : _) = False
+allTagTmLen (TagTm : _) [] = False
+allTagTmLen (TagTy : _) _ = False
+allTagTmLen (TagCo : _) _ = False
+allTagTmLen (TagRet : _) _ = False
+
+-- | Dispatch 'reflectCon' on whether all slots are ordinary fields.
+reflectConFlag :: Bool -> Nat -> Nat -> List Ty -> List SlotTag -> List Expr -> Ty
+reflectConFlag True d i ts _ es = TPro d i ts (reflects es)
+reflectConFlag False d i ts ord es = TTm (ECon d i ts ord [] [] es)
+
 -- | 'reflect' on a constructor.
 reflectCon :: Nat -> Nat -> List Ty -> List SlotTag -> List Ty -> List Co -> List Expr -> Ty
-reflectCon d i [] ord [] [] es = TPro d i (reflectFields ord es)
-reflectCon d i (t : ts) ord xs kos es = TTm (ECon d i (t : ts) ord xs kos es)
-reflectCon d i [] ord (x : xs) kos es = TTm (ECon d i [] ord (x : xs) kos es)
-reflectCon d i [] ord [] (k : kos) es = TTm (ECon d i [] ord [] (k : kos) es)
-
-{- | The forms of the fields at the field tags of a telescope. At a typed
-construction with no type arguments, no existential types and no
-coercions, every slot is a field and it gives 'reflects' of the fields.
-At other tags it gives no more forms: 'reflect' is only linked to the
-promoted constructor by the typing of the construction.
--}
-reflectFields :: List SlotTag -> List Expr -> List Ty
-reflectFields [] [] = []
-reflectFields [] (_ : _) = []
-reflectFields (TagTy : _) _ = []
-reflectFields (TagCo : _) _ = []
-reflectFields (TagTm : _) [] = []
-reflectFields (TagTm : ord) (e : es) = reflect e : reflectFields ord es
+reflectCon d i ts ord [] [] es = reflectConFlag (allTagTmLen ord es) d i ts ord es
+reflectCon d i ts ord (x : xs) kos es = TTm (ECon d i ts ord (x : xs) kos es)
+reflectCon d i ts ord [] (k : kos) es = TTm (ECon d i ts ord [] (k : kos) es)
 
 -- | 'reflect' on each expression of a list.
 reflects :: List Expr -> List Ty
@@ -729,7 +752,7 @@ expressions].
 -}
 unreflect :: Ty -> Expr
 unreflect (TVar x) = EVar x
-unreflect (TPro d i ts) = ECon d i [] (tagsTmTys ts) [] [] (unreflects ts)
+unreflect (TPro d i ts fs) = ECon d i ts (tagsTmTys fs) [] [] (unreflects fs)
 unreflect (TTm e) = e
 unreflect (TArr a b) = ETy (TArr a b)
 unreflect (TAll k b) = ETy (TAll k b)
@@ -751,6 +774,11 @@ nthTy [] _ = TCon Zero []
 nthTy (t : _) Zero = t
 nthTy (_ : ts) (Succ x) = nthTy ts x
 
+-- | 'substParams' on a kind.
+substParamsKind :: List Ty -> Kind -> Kind
+substParamsKind _ KType = KType
+substParamsKind ts (KTy a) = KTy (substParams ts a)
+
 {- | Substitute the arguments of a datatype for its parameters in the type
 of a constructor field. Parameter @j@ is @TVar j@ in the field types. Under
 a binder, index 0 is the bound variable and the arguments move up by one.
@@ -758,12 +786,12 @@ a binder, index 0 is the bound variable and the arguments move up by one.
 substParams :: List Ty -> Ty -> Ty
 substParams ts (TVar x) = nthTy ts x
 substParams ts (TArr a b) = TArr (substParams ts a) (substParams ts b)
-substParams ts (TAll k b) = TAll k (substParams (TVar Zero : shiftTys Zero ts) b)
+substParams ts (TAll k b) = TAll (substParamsKind ts k) (substParams (TVar Zero : shiftTys Zero ts) b)
 substParams ts (TPi a b) = TPi (substParams ts a) (substParams (TVar Zero : shiftTys Zero ts) b)
 substParams ts (TCoArr t1 t2 b) =
     TCoArr (substParams ts t1) (substParams ts t2) (substParams (TVar Zero : shiftTys Zero ts) b)
 substParams ts (TCon d us) = TCon d (substParamsList ts us)
-substParams ts (TPro d i us) = TPro d i (substParamsList ts us)
+substParams ts (TPro d i us fs) = TPro d i (substParamsList ts us) (substParamsList ts fs)
 substParams _ (TTm _) = TCon Zero []
 
 -- | 'substParams' on each type of a list.
@@ -782,15 +810,16 @@ appendTys [] ts = ts
 appendTys (u : us) ts = u : appendTys us ts
 
 {- | The type of an alternative of a retained match: a retained function of
-the fields, then a function of the coercion @i ~ C fields@, then the
-result. The fields @fs@ are closed types (index datatypes). @acc@ holds the
-index forms of the fields that the alternative has bound so far; at the
-top it is empty. See Note [Retained matches] in "DHCore.Dep.Typing".
+the uninstantiated fields @fs@ (instantiated at the shifted datatype
+parameter types @ts@), then a function of the coercion @i ~ C \@ts fields@,
+then the result @r@. @acc@ holds the index forms of the fields that the
+alternative has bound so far; at the top it is empty. See Note [Retained
+matches] in "DHCore.Dep.Typing".
 -}
-altTy :: List Ty -> Ty -> Nat -> Nat -> Ty -> List Ty -> Ty
-altTy [] i d j r acc = TCoArr i (TPro d j acc) (shiftTy Zero r)
-altTy (f : fs) i d j r acc =
-    TPi f (altTy fs (shiftTy Zero i) d j (shiftTy Zero r) (snocTy (shiftTys Zero acc) (TVar Zero)))
+altTy :: List Ty -> Ty -> Nat -> Nat -> List Ty -> Ty -> List Ty -> Ty
+altTy [] i d j ts r acc = TCoArr i (TPro d j ts acc) (shiftTy Zero r)
+altTy (f : fs) i d j ts r acc =
+    TPi (substParams ts f) (altTy fs (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (snocTy (shiftTys Zero acc) (TVar Zero)))
 
 -- | Apply a function to a list of arguments, from left to right.
 applyArgs :: Expr -> List Expr -> Expr

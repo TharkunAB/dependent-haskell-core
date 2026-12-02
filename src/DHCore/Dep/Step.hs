@@ -115,8 +115,8 @@ keeps 'CoField' symbolic.
 
 A representational cast @rco : TCon d ts ~R TCon d ts'@ pushes in the same
 way ('pushKosOrdR', 'pushEsOrdR'): equation coercions use nominal
-'CoFieldR' (sound because equation slots demand 'RNom' and have index
-kinds) and fields use representational 'ECastR' with 'RCoField'.
+'CoFieldR' (sound because equation slots demand 'RNom') and fields use
+representational 'ECastR' with 'RCoField'.
 -}
 
 {- | The equation coercions of a pushed constructor: walk the telescope
@@ -192,6 +192,8 @@ applyOrd (TagCo : ord) f xs (c : kos) es = applyOrd ord (ECoApp f c) xs kos es
 applyOrd (TagCo : _) f _ [] _ = f
 applyOrd (TagTm : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
 applyOrd (TagTm : _) f _ _ [] = f
+applyOrd (TagRet : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
+applyOrd (TagRet : _) f _ _ [] = f
 
 -- | One call-by-name step. See Note [Reduction with expressions in types].
 type Step :: Sig -> Expr -> Expr -> Type
@@ -233,8 +235,13 @@ data Step sig e e' where
     SPushRTApp ::
         Step
             sig
-            (ETApp (ECastR (ETLam k b) rco) t)
-            (ECastR (ETApp (ETLam k b) t) (RCoInst rco t))
+            (ETApp (ECastR (ETLam KType b) rco) t)
+            (ECastR (ETApp (ETLam KType b) t) (RCoInst rco t))
+    SPushRTAppK ::
+        Step
+            sig
+            (ETApp (ECastR (ETLam (KTy a) b) rco) t)
+            (ECastR (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
     SPushRCoApp ::
         Step
             sig
@@ -242,7 +249,7 @@ data Step sig e e' where
             (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
     SCase :: Lookup alts i alt -> Step sig (ECase (ECon d i ts ord xs kos es) r alts) (applyOrd ord alt xs kos es)
     SCaseScrut :: Step sig e e' -> Step sig (ECase e r alts) (ECase e' r alts)
-    SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j [] ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
+    SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j ts ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
     SCaseRScrut :: Step sig e e' -> Step sig (ECaseR i e co r alts) (ECaseR i e' (CoTrans co (CoStep e e')) r alts)
     SLet :: Step sig (ELet a e b) (substE Zero (termRepl e) b)
     SFix :: Step sig (EFix a e) (substE Zero (termRepl (EFix a e)) e)
@@ -294,6 +301,9 @@ stepUnique (STAppL s) STBeta = valueNoStep VTLam s
 stepUnique SPushRTApp SPushRTApp = Refl
 stepUnique SPushRTApp (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) SPushRTApp = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique SPushRTAppK SPushRTAppK = Refl
+stepUnique SPushRTAppK (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (STAppL s) SPushRTAppK = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) (STAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SCoBeta SCoBeta = Refl

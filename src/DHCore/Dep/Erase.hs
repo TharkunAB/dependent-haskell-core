@@ -6,12 +6,12 @@
 [Erased terms].
 -}
 module DHCore.Dep.Erase (
-    kindTag (..),
-    kindTagInj (..),
+    eraseKind (..),
     eraseTy (..),
     eraseTys (..),
     eraseE (..),
     eraseEs (..),
+    eraseSubstParamsKind (..),
     eraseSubstParams (..),
     eraseReflect (..),
     eraseUnreflect (..),
@@ -22,9 +22,11 @@ module DHCore.Dep.Erase (
     lookupErase (..),
     callErase (..),
     conArgsUOrd (..),
+    eraseShiftKind (..),
     eraseShiftTy (..),
     eraseShiftTys (..),
     eraseShiftE (..),
+    eraseSubstKind (..),
     eraseSubstTy (..),
     eraseSubstE (..),
     eraseSubstTys (..),
@@ -42,7 +44,7 @@ module DHCore.Dep.Erase (
 ) where
 
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..))
-import DHCore.Dep.Sig (Lookup (..), NoTmTy (..), NoTmTys (..), Slot (..), envTys (..), slotOrder (..))
+import DHCore.Dep.Sig (Lookup (..), NoTmKind (..), NoTmTy (..), NoTmTys (..), Slot (..), envTys (..), slotOrder (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StepLemmas (shiftCohRepl)
 import DHCore.Dep.Syntax
@@ -67,10 +69,10 @@ expressions:
     a 'bullet' for each equation, and its fields, in telescope order
     ('conArgsUOrd'); a promoted constructor is the same 'UCon';
   * a @let@ is a beta redex, and a type former is a 'UNode' with a tag
-    (0 for a type constructor, then function, @forall@ with 'kindTag',
-    @foreach@, coercion function, and @EAbsurd@ at tag 5), with 'UBind'
-    for a bound body and 'UNom' wrapping the two nominal sides of
-    'TCoArr'.
+    (0 for a type constructor, then function, @forall@ with 'eraseKind',
+    @foreach@, coercion function, @EAbsurd@ at tag 5, and kinds at tag 6),
+    with 'UBind' for a bound body and 'UNom' wrapping the two nominal
+    sides of 'TCoArr' and the type inside 'KTy'.
 
 Erasure is independent of roles: phantom dropping and newtype unfolding
 happen only in representational parallel reduction ('ParRep' in
@@ -89,27 +91,20 @@ has no such premise. Without the type arguments, a push changes nothing in
 the erasure.
 -}
 
--- | Tag of a kind in an erased 'TAll' node.
-kindTag :: Kind -> Nat
-kindTag KType = Zero
-kindTag (KIdx d) = Succ d
-
--- | 'kindTag' is injective.
-kindTagInj :: foreach (k1 :: Kind) (k2 :: Kind) -> kindTag k1 :~: kindTag k2 -> k1 :~: k2
-kindTagInj KType KType Refl = Refl
-kindTagInj (KIdx _) (KIdx _) Refl = Refl
-kindTagInj KType (KIdx _) eq = case eq of {}
-kindTagInj (KIdx _) KType eq = case eq of {}
+-- | The erasure of a kind. 'KTy' wraps its type in 'UNom' so representational reduction stays nominal inside kinds.
+eraseKind :: Kind -> U
+eraseKind KType = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+eraseKind (KTy a) = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (Succ Zero) [UNom (eraseTy a)]
 
 -- | The erasure of a type. See Note [Erased terms].
 eraseTy :: Ty -> U
 eraseTy (TVar x) = UVar x
 eraseTy (TArr a b) = UNode (Succ Zero) Zero [eraseTy a, eraseTy b]
-eraseTy (TAll k b) = UNode (Succ (Succ Zero)) (kindTag k) [UBind (eraseTy b)]
+eraseTy (TAll k b) = UNode (Succ (Succ Zero)) Zero [eraseKind k, UBind (eraseTy b)]
 eraseTy (TPi a b) = UNode (Succ (Succ (Succ Zero))) Zero [eraseTy a, UBind (eraseTy b)]
 eraseTy (TCoArr t1 t2 b) = UNode (Succ (Succ (Succ (Succ Zero)))) Zero [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)]
 eraseTy (TCon d ts) = UNode Zero d (eraseTys ts)
-eraseTy (TPro d i ts) = UCon d i (eraseTys ts)
+eraseTy (TPro d i _ fs) = UCon d i (eraseTys fs)
 eraseTy (TTm e) = eraseE e
 
 -- | 'eraseTy' on each type of a list.
@@ -162,15 +157,37 @@ eraseReflect (EFix _ _) = Refl
 eraseReflect (ETy _) = Refl
 eraseReflect (EAbsurd _ _) = Refl
 
+-- | 'eraseReflect' on a list of expressions whose tags are all 'TagTm'.
+allTagTmConArgs ::
+    foreach (ord :: List SlotTag) (es :: List Expr) ->
+    allTagTmLen ord es :~: True ->
+    eraseTys (reflects es) :~: conArgsUOrd ord [] [] es
+allTagTmConArgs [] [] Refl = Refl
+allTagTmConArgs (TagTm : ord) (e : es) eq = case eraseReflect e of
+    Refl -> case allTagTmConArgs ord es eq of
+        Refl -> Refl
+allTagTmConArgs [] (_ : _) eq = case eq of {}
+allTagTmConArgs (TagTm : _) [] eq = case eq of {}
+allTagTmConArgs (TagTy : _) _ eq = case eq of {}
+allTagTmConArgs (TagCo : _) _ eq = case eq of {}
+allTagTmConArgs (TagRet : _) _ eq = case eq of {}
+
+-- | Dispatch 'eraseReflectCon' on 'allTagTmLen'.
+eraseReflectConFlag ::
+    foreach (b :: Bool) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) ->
+    allTagTmLen ord es :~: b ->
+    eraseTy (reflectConFlag b d i ts ord es) :~: eraseE (ECon d i ts ord [] [] es)
+eraseReflectConFlag True _ _ _ ord es eq = case allTagTmConArgs ord es eq of
+    Refl -> Refl
+eraseReflectConFlag False _ _ _ _ _ _ = Refl
+
 -- | 'eraseReflect' for a constructor.
 eraseReflectCon ::
     foreach (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
     eraseTy (reflectCon d i ts ord xs kos es) :~: eraseE (ECon d i ts ord xs kos es)
-eraseReflectCon _ _ [] ord [] [] es = case eraseReflectFieldsU ord es of
-    Refl -> Refl
-eraseReflectCon _ _ (_ : _) _ _ _ _ = Refl
-eraseReflectCon _ _ [] _ (_ : _) _ _ = Refl
-eraseReflectCon _ _ [] _ [] (_ : _) _ = Refl
+eraseReflectCon d i ts ord [] [] es = eraseReflectConFlag (allTagTmLen ord es) d i ts ord es Refl
+eraseReflectCon _ _ _ _ (_ : _) _ _ = Refl
+eraseReflectCon _ _ _ _ [] (_ : _) _ = Refl
 
 -- | The erasures of the arguments of a constructor, in telescope order.
 conArgsUOrd :: List SlotTag -> List Ty -> List Co -> List Expr -> List U
@@ -181,24 +198,13 @@ conArgsUOrd (TagCo : ord) xs (_ : kos) es = UNode Zero Zero [] : conArgsUOrd ord
 conArgsUOrd (TagCo : _) _ [] _ = []
 conArgsUOrd (TagTm : ord) xs kos (e : es) = eraseE e : conArgsUOrd ord xs kos es
 conArgsUOrd (TagTm : _) _ _ [] = []
-
--- | The erasures of the forms at the field tags of a telescope.
-eraseReflectFieldsU ::
-    foreach (ord :: List SlotTag) (es :: List Expr) ->
-    eraseTys (reflectFields ord es) :~: conArgsUOrd ord [] [] es
-eraseReflectFieldsU [] [] = Refl
-eraseReflectFieldsU [] (_ : _) = Refl
-eraseReflectFieldsU (TagTy : _) _ = Refl
-eraseReflectFieldsU (TagCo : _) _ = Refl
-eraseReflectFieldsU (TagTm : _) [] = Refl
-eraseReflectFieldsU (TagTm : ord) (e : es) = case eraseReflect e of
-    Refl -> case eraseReflectFieldsU ord es of
-        Refl -> Refl
+conArgsUOrd (TagRet : ord) xs kos (e : es) = eraseE e : conArgsUOrd ord xs kos es
+conArgsUOrd (TagRet : _) _ _ [] = []
 
 -- | The erasure of the canonical expression of a type is its erasure.
 eraseUnreflect :: foreach (t :: Ty) -> eraseE (unreflect t) :~: eraseTy t
 eraseUnreflect (TVar _) = Refl
-eraseUnreflect (TPro _ _ ts) = case conArgsUOrdTagsTmTys ts of
+eraseUnreflect (TPro _ _ _ fs) = case conArgsUOrdTagsTmTys fs of
     Refl -> Refl
 eraseUnreflect (TTm _) = Refl
 eraseUnreflect (TArr _ _) = Refl
@@ -223,14 +229,21 @@ conArgsUOrdTagsTmTys (t : ts) = case eraseUnreflect t of
     Refl -> case conArgsUOrdTagsTmTys ts of
         Refl -> Refl
 
+-- | Erasure of a kind commutes with a shift.
+eraseShiftKind :: foreach (c :: Nat) (k :: Kind) -> eraseKind (shiftKind c k) :~: shiftU c (eraseKind k)
+eraseShiftKind _ KType = Refl
+eraseShiftKind c (KTy a) = case eraseShiftTy c a of
+    Refl -> Refl
+
 -- | Erasure commutes with a shift.
 eraseShiftTy :: foreach (c :: Nat) (t :: Ty) -> eraseTy (shiftTy c t) :~: shiftU c (eraseTy t)
 eraseShiftTy _ (TVar _) = Refl
 eraseShiftTy c (TArr a b) = case eraseShiftTy c a of
     Refl -> case eraseShiftTy c b of
         Refl -> Refl
-eraseShiftTy c (TAll _ b) = case eraseShiftTy (Succ c) b of
-    Refl -> Refl
+eraseShiftTy c (TAll k b) = case eraseShiftKind c k of
+    Refl -> case eraseShiftTy (Succ c) b of
+        Refl -> Refl
 eraseShiftTy c (TPi a b) = case eraseShiftTy c a of
     Refl -> case eraseShiftTy (Succ c) b of
         Refl -> Refl
@@ -240,7 +253,7 @@ eraseShiftTy c (TCoArr t1 t2 b) = case eraseShiftTy c t1 of
             Refl -> Refl
 eraseShiftTy c (TCon _ ts) = case eraseShiftTys c ts of
     Refl -> Refl
-eraseShiftTy c (TPro _ _ ts) = case eraseShiftTys c ts of
+eraseShiftTy c (TPro _ _ _ fs) = case eraseShiftTys c fs of
     Refl -> Refl
 eraseShiftTy c (TTm e) = eraseShiftE c e
 
@@ -304,6 +317,10 @@ shiftConArgsUOrd c (TagTm : ord) xs kos (e : es) = case eraseShiftE c e of
     Refl -> case shiftConArgsUOrd c ord xs kos es of
         Refl -> Refl
 shiftConArgsUOrd _ (TagTm : _) _ _ [] = Refl
+shiftConArgsUOrd c (TagRet : ord) xs kos (e : es) = case eraseShiftE c e of
+    Refl -> case shiftConArgsUOrd c ord xs kos es of
+        Refl -> Refl
+shiftConArgsUOrd _ (TagRet : _) _ _ [] = Refl
 
 -- | 'eraseShiftE' on each expression of a list.
 eraseShiftEs :: foreach (c :: Nat) (es :: List Expr) -> eraseEs (shiftEs c es) :~: shiftUs c (eraseEs es)
@@ -311,6 +328,14 @@ eraseShiftEs _ [] = Refl
 eraseShiftEs c (e : es) = case eraseShiftE c e of
     Refl -> case eraseShiftEs c es of
         Refl -> Refl
+
+-- | Erasure of a kind commutes with a coherent substitution.
+eraseSubstKind ::
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (k :: Kind) ->
+    eraseKind (substKind c (cohRepl k0 e0) k) :~: substU c (eraseE e0) (eraseKind k)
+eraseSubstKind _ _ _ KType = Refl
+eraseSubstKind c k0 e0 (KTy a) = case eraseSubstTy c k0 e0 a of
+    Refl -> Refl
 
 -- | Erasure commutes with a coherent substitution.
 eraseSubstTy ::
@@ -320,10 +345,11 @@ eraseSubstTy c k0 e0 (TVar x) = eraseVarTy k0 e0 (thick c x)
 eraseSubstTy c k0 e0 (TArr a b) = case eraseSubstTy c k0 e0 a of
     Refl -> case eraseSubstTy c k0 e0 b of
         Refl -> Refl
-eraseSubstTy c k0 e0 (TAll _ b) = case shiftCohRepl Zero k0 e0 of
-    Refl -> case eraseSubstTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) b of
-        Refl -> case eraseShiftE Zero e0 of
-            Refl -> Refl
+eraseSubstTy c k0 e0 (TAll k b) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case eraseSubstKind c k0 e0 k of
+        Refl -> case eraseSubstTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) b of
+            Refl -> case eraseShiftE Zero e0 of
+                Refl -> Refl
 eraseSubstTy c k0 e0 (TPi a b) = case shiftCohRepl Zero k0 e0 of
     Refl -> case eraseSubstTy c k0 e0 a of
         Refl -> case eraseSubstTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) b of
@@ -337,7 +363,7 @@ eraseSubstTy c k0 e0 (TCoArr t1 t2 b) = case shiftCohRepl Zero k0 e0 of
                     Refl -> Refl
 eraseSubstTy c k0 e0 (TCon _ ts) = case eraseSubstTys c k0 e0 ts of
     Refl -> Refl
-eraseSubstTy c k0 e0 (TPro _ _ ts) = case eraseSubstTys c k0 e0 ts of
+eraseSubstTy c k0 e0 (TPro _ _ _ fs) = case eraseSubstTys c k0 e0 fs of
     Refl -> Refl
 eraseSubstTy c k0 e0 (TTm e) = eraseSubstE c k0 e0 e
 
@@ -438,12 +464,25 @@ substConArgsUOrd c k0 e0 (TagTm : ord) xs kos (e : es) = case eraseSubstE c k0 e
     Refl -> case substConArgsUOrd c k0 e0 ord xs kos es of
         Refl -> Refl
 substConArgsUOrd _ _ _ (TagTm : _) _ _ [] = Refl
+substConArgsUOrd c k0 e0 (TagRet : ord) xs kos (e : es) = case eraseSubstE c k0 e0 e of
+    Refl -> case substConArgsUOrd c k0 e0 ord xs kos es of
+        Refl -> Refl
+substConArgsUOrd _ _ _ (TagRet : _) _ _ [] = Refl
 
 -- | Erasure of 'nthTy' matches 'nthU' on 'eraseTys'.
 eraseNthTy :: foreach (ts :: List Ty) (p :: Nat) -> eraseTy (nthTy ts p) :~: nthU (eraseTys ts) p
 eraseNthTy [] _ = Refl
 eraseNthTy (_ : _) Zero = Refl
 eraseNthTy (_ : ts) (Succ p) = eraseNthTy ts p
+
+-- | Erasure commutes with 'substParamsKind' for any 'TTm'-free kind.
+eraseSubstParamsKind ::
+    foreach (ts :: List Ty) (k :: Kind) ->
+    NoTmKind k ->
+    eraseKind (substParamsKind ts k) :~: substParamsU (eraseTys ts) (eraseKind k)
+eraseSubstParamsKind _ KType NoTmKType = Refl
+eraseSubstParamsKind ts (KTy a) (NoTmKTy na) = case eraseSubstParams ts a na of
+    Refl -> Refl
 
 -- | Erasure commutes with 'substParams' for any 'TTm'-free type.
 eraseSubstParams ::
@@ -454,9 +493,10 @@ eraseSubstParams ts (TVar p) NoTmVar = eraseNthTy ts p
 eraseSubstParams ts (TArr a b) (NoTmArr na nb) = case eraseSubstParams ts a na of
     Refl -> case eraseSubstParams ts b nb of
         Refl -> Refl
-eraseSubstParams ts (TAll _ b) (NoTmAll nb) = case eraseSubstParams (TVar Zero : shiftTys Zero ts) b nb of
-    Refl -> case eraseShiftTys Zero ts of
-        Refl -> Refl
+eraseSubstParams ts (TAll k b) (NoTmAll nk nb) = case eraseSubstParamsKind ts k nk of
+    Refl -> case eraseSubstParams (TVar Zero : shiftTys Zero ts) b nb of
+        Refl -> case eraseShiftTys Zero ts of
+            Refl -> Refl
 eraseSubstParams ts (TPi a b) (NoTmPi na nb) = case eraseSubstParams ts a na of
     Refl -> case eraseSubstParams (TVar Zero : shiftTys Zero ts) b nb of
         Refl -> case eraseShiftTys Zero ts of
@@ -468,7 +508,7 @@ eraseSubstParams ts (TCoArr t1 t2 b) (NoTmCoArr n1 n2 nb) = case eraseSubstParam
                 Refl -> Refl
 eraseSubstParams ts (TCon _ us) (NoTmCon nus) = case eraseSubstParamsList ts us nus of
     Refl -> Refl
-eraseSubstParams ts (TPro _ _ us) (NoTmPro nus) = case eraseSubstParamsList ts us nus of
+eraseSubstParams ts (TPro _ _ _ fs) (NoTmPro _ nfs) = case eraseSubstParamsList ts fs nfs of
     Refl -> Refl
 
 -- | 'eraseSubstParams' on a list of 'TTm'-free types.
@@ -517,6 +557,8 @@ eraseApplyOrd (TagCo : ord) f xs (k : kos) es = eraseApplyOrd ord (ECoApp f k) x
 eraseApplyOrd (TagCo : _) _ _ [] _ = Refl
 eraseApplyOrd (TagTm : ord) f xs kos (e : es) = eraseApplyOrd ord (EApp f e) xs kos es
 eraseApplyOrd (TagTm : _) _ _ _ [] = Refl
+eraseApplyOrd (TagRet : ord) f xs kos (e : es) = eraseApplyOrd ord (EApp f e) xs kos es
+eraseApplyOrd (TagRet : _) _ _ _ [] = Refl
 
 -- | The erasure of an alternative at its position.
 eraseLookup :: foreach (alts :: List Expr) -> Lookup alts i alt -> nthU (eraseEs alts) i :~: eraseE alt
@@ -547,6 +589,8 @@ pushKosOrdNil (TagTy : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs k 
 pushKosOrdNil (TagCo : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs (Succ (Succ k)) es kos0 es0
 pushKosOrdNil (TagTm : ord) j co xs k (_ : es) kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
 pushKosOrdNil (TagTm : ord) j co xs k [] kos0 es0 = pushKosOrdNil ord j co xs (Succ k) [] kos0 es0
+pushKosOrdNil (TagRet : ord) j co xs k (_ : es) kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
+pushKosOrdNil (TagRet : ord) j co xs k [] kos0 es0 = pushKosOrdNil ord j co xs (Succ k) [] kos0 es0
 
 -- | The pushed fields at no fields are no fields.
 pushEsOrdNil ::
@@ -557,6 +601,7 @@ pushEsOrdNil (TagTy : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs k k
 pushEsOrdNil (TagCo : ord) j co xs k (_ : kos) kos0 es0 = pushEsOrdNil ord j co xs (Succ (Succ k)) kos kos0 es0
 pushEsOrdNil (TagCo : ord) j co xs k [] kos0 es0 = pushEsOrdNil ord j co xs (Succ (Succ k)) [] kos0 es0
 pushEsOrdNil (TagTm : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
+pushEsOrdNil (TagRet : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
 
 -- | The representationally pushed coercions at no coercions are no coercions.
 pushKosOrdRNil ::
@@ -567,6 +612,8 @@ pushKosOrdRNil (TagTy : ord) j rco xs k es kos0 es0 = pushKosOrdRNil ord j rco x
 pushKosOrdRNil (TagCo : ord) j rco xs k es kos0 es0 = pushKosOrdRNil ord j rco xs (Succ (Succ k)) es kos0 es0
 pushKosOrdRNil (TagTm : ord) j rco xs k (_ : es) kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) es kos0 es0
 pushKosOrdRNil (TagTm : ord) j rco xs k [] kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) [] kos0 es0
+pushKosOrdRNil (TagRet : ord) j rco xs k (_ : es) kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) es kos0 es0
+pushKosOrdRNil (TagRet : ord) j rco xs k [] kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) [] kos0 es0
 
 -- | The representationally pushed fields at no fields are no fields.
 pushEsOrdRNil ::
@@ -577,6 +624,7 @@ pushEsOrdRNil (TagTy : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs
 pushEsOrdRNil (TagCo : ord) j rco xs k (_ : kos) kos0 es0 = pushEsOrdRNil ord j rco xs (Succ (Succ k)) kos kos0 es0
 pushEsOrdRNil (TagCo : ord) j rco xs k [] kos0 es0 = pushEsOrdRNil ord j rco xs (Succ (Succ k)) [] kos0 es0
 pushEsOrdRNil (TagTm : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs (Succ k) kos kos0 es0
+pushEsOrdRNil (TagRet : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs (Succ k) kos kos0 es0
 
 -- | Erasure of telescope environment entries is unchanged by nominal push.
 eraseEnvTysPush ::

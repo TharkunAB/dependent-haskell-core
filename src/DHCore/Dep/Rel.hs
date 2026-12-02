@@ -8,10 +8,12 @@ type variables of index kinds in their relevant form ('relCtx'). See Note
 module DHCore.Dep.Rel (
     relWk (..),
     relWkKind (..),
+    relWkKArgs (..),
     relWkCo (..),
     relWkRCo (..),
     rxTy (..),
     rxKind (..),
+    rxKArgs (..),
     rxRCo (..),
 ) where
 
@@ -28,6 +30,10 @@ relWk g d = rxTy (relaxAll g) d
 relWkKind :: foreach (g :: List Entry) -> HasKind sig g t k -> HasKind sig (relCtx g) t k
 relWkKind g d = rxKind (relaxAll g) d
 
+-- | Datatype argument kinding holds in @Rel(Γ)@.
+relWkKArgs :: foreach (g :: List Entry) -> KArgs sig g ts ks -> KArgs sig (relCtx g) ts ks
+relWkKArgs g d = rxKArgs (relaxAll g) d
+
 -- | A coercion derivation holds in @Rel(Γ)@.
 relWkCo :: foreach (g :: List Entry) -> CoHas sig g co t1 t2 -> CoHas sig (relCtx g) co t1 t2
 relWkCo g d = rxCo (relaxAll g) d
@@ -36,6 +42,11 @@ relWkCo g d = rxCo (relaxAll g) d
 relWkRCo :: foreach (g :: List Entry) -> RCoHas sig g rco t1 t2 -> RCoHas sig (relCtx g) rco t1 t2
 relWkRCo g d = rxRCo (relaxAll g) d
 
+-- | Kind well-formedness in a relaxed context.
+rxWfKind :: Relax g g' -> WfKind sig g k -> WfKind sig g' k
+rxWfKind _ WfKType = WfKType
+rxWfKind r (WfKTy ka) = WfKTy (rxKind r ka)
+
 -- | Kinding in a relaxed context.
 rxKind :: Relax g g' -> HasKind sig g t k -> HasKind sig g' t k
 rxKind r (KVarT l) = case lookupRelax r l of
@@ -43,24 +54,24 @@ rxKind r (KVarT l) = case lookupRelax r l of
     RLRel l' -> KVarTR l'
 rxKind r (KVarTR l) = case lookupRelax r l of
     RLSame l' -> KVarTR l'
-rxKind r (KVarR l idx) = case lookupRelax r l of
-    RLSame l' -> KVarR l' idx
-rxKind r (KVarO l idx) = case lookupRelax r l of
-    RLSame l' -> KVarO l' idx
+rxKind r (KVarR l) = case lookupRelax r l of
+    RLSame l' -> KVarR l'
+rxKind r (KVarO l) = case lookupRelax r l of
+    RLSame l' -> KVarO l'
 rxKind r (KArr ka kb) = KArr (rxKind r ka) (rxKind r kb)
-rxKind r (KAll wk kb) = KAll wk (rxKind (RSame r) kb)
+rxKind r (KAll wk kb) = KAll (rxWfKind r wk) (rxKind (RSame r) kb)
 rxKind r (KPi ka kb) = KPi (rxKind r ka) (rxKind (RSame r) kb)
 rxKind r (KCoArr k1 k2 kb) = KCoArr (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
 rxKind r (KCon ld kas) = KCon ld (rxKArgs r kas)
 rxKind r (KNew ld kas) = KNew ld (rxKArgs r kas)
-rxKind r (KPro idx ld lc fo kfs) = KPro idx ld lc fo (rxKFields r kfs)
-rxKind r (KTm de idx eq) = case relaxRel r of
-    Refl -> KTm de idx eq
+rxKind r (KPro ld kts lc fo kfs) = KPro ld (rxKArgs r kts) lc fo (rxKFields r kfs)
+rxKind r (KTm de eq) = case relaxRel r of
+    Refl -> KTm de eq
 
 -- | 'rxKind' on the arguments of a datatype.
 rxKArgs :: Relax g g' -> KArgs sig g ts ks -> KArgs sig g' ts ks
 rxKArgs _ KArgsNil = KArgsNil
-rxKArgs r (KArgsCons k ks) = KArgsCons (rxKind r k) (rxKArgs r ks)
+rxKArgs r (KArgsCons ck k ks) = KArgsCons ck (rxKind r k) (rxKArgs r ks)
 
 -- | 'rxKind' on the index terms of a promoted constructor.
 rxKFields :: Relax g g' -> KFields sig g ts fs -> KFields sig g' ts fs
@@ -83,7 +94,7 @@ rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
 rxCo r (CField c ld lc lk fo ok) = CField (rxCo r c) ld lc lk fo (rxSlotsOk r ok)
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
 rxCo r (CArr d1 d2) = CArr (rxCo r d1) (rxCo r d2)
-rxCo r (CAll wk d) = CAll wk (rxCo (RSame r) d)
+rxCo r (CAll wk d) = CAll (rxWfKind r wk) (rxCo (RSame r) d)
 rxCo r (CPi ka d) = CPi (rxKind r ka) (rxCo (RSame r) d)
 rxCo r (CDom d) = CDom (rxCo r d)
 rxCo r (CCod d) = CCod (rxCo r d)
@@ -91,6 +102,7 @@ rxCo r (CInst d kt) = CInst (rxCo r d) (rxKind r kt)
 rxCo r (CFieldR d ld lc eqs fo ok) = CFieldR (rxRCo r d) ld lc eqs fo (rxSlotsOk r ok)
 rxCo r (CCoArrL d) = CCoArrL (rxRCo r d)
 rxCo r (CCoArrR d) = CCoArrR (rxRCo r d)
+rxCo r (CAllDom d) = CAllDom (rxRCo r d)
 
 -- | 'rxCo' on each coercion of a list.
 rxCoArgs :: Relax g g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2
@@ -105,12 +117,13 @@ rxRCo r (RCTrans d1 d2) = RCTrans (rxRCo r d1) (rxRCo r d2)
 rxRCo r (RCSub d) = RCSub (rxCo r d)
 rxRCo r (RCNew ld ka) = RCNew ld (rxKArgs r ka)
 rxRCo r (RCArr d1 d2) = RCArr (rxRCo r d1) (rxRCo r d2)
-rxRCo r (RCAll wk d) = RCAll wk (rxRCo (RSame r) d)
+rxRCo r (RCAll wk d) = RCAll (rxWfKind r wk) (rxRCo (RSame r) d)
 rxRCo r (RCPi ka d) = RCPi (rxKind r ka) (rxRCo (RSame r) d)
 rxRCo r (RCCon rsig lr drs) = RCCon rsig lr (rxRCoArgs r drs)
 rxRCo r (RCDom d) = RCDom (rxRCo r d)
 rxRCo r (RCCod d) = RCCod (rxRCo r d)
 rxRCo r (RCInst d kt) = RCInst (rxRCo r d) (rxKind r kt)
+rxRCo r (RCInstK d kt) = RCInstK (rxRCo r d) (rxKind r kt)
 rxRCo r (RCPiDom d) = RCPiDom (rxRCo r d)
 rxRCo r (RCInstR d de) = RCInstR (rxRCo r d) (rxTy r de)
 rxRCo r (RCCoInst d dco) = RCCoInst (rxRCo r d) (rxCo r dco)
@@ -143,7 +156,7 @@ rxTy r (TyLam ka de fr) = TyLam (rxKind r ka) (rxTy (RSame r) de) fr
 rxTy r (TyLamR ka de) = TyLamR (rxKind r ka) (rxTy (RSame r) de)
 rxTy r (TyApp df de) = TyApp (rxTy r df) (rxTy r de)
 rxTy r (TyAppR df de) = TyAppR (rxTy r df) (rxTy r de)
-rxTy r (TyTLam wk de) = TyTLam wk (rxTy (RSame r) de)
+rxTy r (TyTLam wk de) = TyTLam (rxWfKind r wk) (rxTy (RSame r) de)
 rxTy r (TyTApp de kt) = TyTApp (rxTy r de) (rxKind r kt)
 rxTy r (TyCoLam k1 k2 de) = TyCoLam (rxKind r k1) (rxKind r k2) (rxTy (RSame r) de)
 rxTy r (TyCoApp df dco) = TyCoApp (rxTy r df) (rxCo r dco)
@@ -151,7 +164,7 @@ rxTy r (TyCast de c kt) = TyCast (rxTy r de) (rxCo r c) (rxKind r kt)
 rxTy r (TyCastR de d kt) = TyCastR (rxTy r de) (rxRCo r d) (rxKind r kt)
 rxTy r (TyCon ld lc kts slotsOk) = TyCon ld lc (rxKArgs r kts) (rxSlotsOk r slotsOk)
 rxTy r (TyCase de ld kts kr alts) = TyCase (rxTy r de) ld (rxKArgs r kts) (rxKind r kr) (rxAlts r alts)
-rxTy r (TyCaseR de ki co idx ld kr alts) = TyCaseR (rxTy r de) (rxKind r ki) (rxCo r co) idx ld (rxKind r kr) (rxAltsR r alts)
+rxTy r (TyCaseR de ki co ld kts kr alts) = TyCaseR (rxTy r de) (rxKind r ki) (rxCo r co) ld (rxKArgs r kts) (rxKind r kr) (rxAltsR r alts)
 rxTy r (TyLet ka de db fr) = TyLet (rxKind r ka) (rxTy r de) (rxTy (RSame r) db) fr
 rxTy r (TyFix ka de) = TyFix (rxKind r ka) (rxTy (RSame r) de)
 rxTy r (TyAbsurd c ap kr) = TyAbsurd (rxCo r c) ap (rxKind r kr)
@@ -162,6 +175,6 @@ rxAlts _ AltsNil = AltsNil
 rxAlts r (AltsCons dx dxs) = AltsCons (rxTy r dx) (rxAlts r dxs)
 
 -- | 'rxTy' on the alternatives of a retained match.
-rxAltsR :: Relax g g' -> AltsROk sig g alts cs i d j res -> AltsROk sig g' alts cs i d j res
+rxAltsR :: Relax g g' -> AltsROk sig g alts cs ts i d j res -> AltsROk sig g' alts cs ts i d j res
 rxAltsR _ AltsRNil = AltsRNil
 rxAltsR r (AltsRCons fo dx dxs) = AltsRCons fo (rxTy r dx) (rxAltsR r dxs)

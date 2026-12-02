@@ -12,26 +12,28 @@ Usage: scripts/gen-dep-fresh.py > src/DHCore/Dep/Fresh.hs
 SORTS = {'Ty': ('shiftTy', 'substTy', 'TVar', 'substVar', 'Ty'),
          'Co': ('shiftCo', 'substCo', 'CoVar', 'substCoVar', 'Co'),
          'E': ('shiftE', 'substE', 'EVar', 'substEVar', 'Expr')}
-NOVAR_SORTS = {'RCo': ('shiftRCo', 'substRCo', 'RCo'),
+NOVAR_SORTS = {'K': ('shiftKind', 'substKind', 'Kind'),
+               'RCo': ('shiftRCo', 'substRCo', 'RCo'),
                'RArg': ('shiftRArg', 'substRArg', 'RArg')}
 LISTS = {'Tys': ('Ty', 'shiftTys', 'substTys', 'List Ty'),
          'Cos': ('Co', 'shiftCos', 'substCos', 'List Co'),
          'RArgs': ('RArg', 'shiftRArgs', 'substRArgs', 'List RArg'),
          'Es': ('E', 'shiftEs', 'substEs', 'List Expr')}
 CTORS = {
+ 'K': [('KType', []), ('KTy', [('Ty', 0)])],
  'Ty': [('TArr', [('Ty', 0), ('Ty', 0)]), ('TAll', [('K', 0), ('Ty', 1)]), ('TPi', [('Ty', 0), ('Ty', 1)]),
-        ('TCoArr', [('Ty', 0), ('Ty', 0), ('Ty', 1)]), ('TCon', [('N', 0), ('Tys', 0)]), ('TPro', [('N', 0), ('N', 0), ('Tys', 0)]),
+        ('TCoArr', [('Ty', 0), ('Ty', 0), ('Ty', 1)]), ('TCon', [('N', 0), ('Tys', 0)]), ('TPro', [('N', 0), ('N', 0), ('Tys', 0), ('Tys', 0)]),
         ('TTm', [('E', 0)])],
  'Co': [('CoRefl', [('Ty', 0)]), ('CoSym', [('Co', 0)]), ('CoTrans', [('Co', 0), ('Co', 0)]), ('CoCon', [('N', 0), ('Cos', 0)]),
-        ('CoPro', [('N', 0), ('N', 0), ('Cos', 0)]), ('CoStep', [('E', 0), ('E', 0)]), ('CoNth', [('N', 0), ('Co', 0)]),
+        ('CoPro', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0)]), ('CoStep', [('E', 0), ('E', 0)]), ('CoNth', [('N', 0), ('Co', 0)]),
         ('CoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('Co', 0)]), ('CoCall', [('E', 0), ('Cos', 0)]),
-        ('CoFieldR', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)]), ('CoCoArrL', [('RCo', 0)]), ('CoCoArrR', [('RCo', 0)]),
+        ('CoFieldR', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)]), ('CoCoArrL', [('RCo', 0)]), ('CoCoArrR', [('RCo', 0)]), ('CoAllDom', [('RCo', 0)]),
         ('CoArr', [('Co', 0), ('Co', 0)]), ('CoAll', [('K', 0), ('Co', 1)]), ('CoPi', [('Ty', 0), ('Co', 1)]),
         ('CoDom', [('Co', 0)]), ('CoCod', [('Co', 0)]), ('CoInst', [('Co', 0), ('Ty', 0)])],
  'RCo': [('RCoRefl', [('Ty', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
          ('RCoSub', [('Co', 0)]), ('RCoNew', [('N', 0), ('Tys', 0)]), ('RCoArr', [('RCo', 0), ('RCo', 0)]),
          ('RCoAll', [('K', 0), ('RCo', 1)]), ('RCoPi', [('Ty', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
-         ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]), ('RCoInst', [('RCo', 0), ('Ty', 0)]),
+         ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]), ('RCoInst', [('RCo', 0), ('Ty', 0)]), ('RCoInstK', [('RCo', 0), ('Ty', 0)]),
          ('RCoPiDom', [('RCo', 0)]), ('RCoInstR', [('RCo', 0), ('E', 0)]), ('RCoCoInst', [('RCo', 0), ('Co', 0)]),
          ('RCoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)])],
  'RArg': [('RANom', [('Co', 0)]), ('RARep', [('RCo', 0)]), ('RAPhant', [('Ty', 0), ('Ty', 0)])],
@@ -41,13 +43,13 @@ CTORS = {
        ('ECaseR', [('Ty', 0), ('E', 0), ('Co', 0), ('Ty', 0), ('Es', 0)]), ('ELet', [('Ty', 0), ('E', 0), ('E', 1)]), ('EFix', [('Ty', 0), ('E', 1)]),
        ('ETy', [('Ty', 0)]), ('EAbsurd', [('Ty', 0), ('Co', 0)])],
 }
-ALL = ['Ty', 'Tys', 'Co', 'Cos', 'RCo', 'RArg', 'RArgs', 'E', 'Es']
-TYPE = {'Ty': 'Ty', 'Co': 'Co', 'RCo': 'RCo', 'RArg': 'RArg', 'E': 'Expr', 'Tys': 'List Ty', 'Cos': 'List Co', 'RArgs': 'List RArg', 'Es': 'List Expr'}
+ALL = ['K', 'Ty', 'Tys', 'Co', 'Cos', 'RCo', 'RArg', 'RArgs', 'E', 'Es']
+TYPE = {'K': 'Kind', 'Ty': 'Ty', 'Co': 'Co', 'RCo': 'RCo', 'RArg': 'RArg', 'E': 'Expr', 'Tys': 'List Ty', 'Cos': 'List Co', 'RArgs': 'List RArg', 'Es': 'List Expr'}
 def fn(sort, op):
     if sort in SORTS: return SORTS[sort][0 if op == 'shift' else 1]
     if sort in NOVAR_SORTS: return NOVAR_SORTS[sort][0 if op == 'shift' else 1]
     return LISTS[sort][1 if op == 'shift' else 2]
-PFX = {'Ty': 'FTy', 'Co': 'FCo', 'RCo': 'FRCo', 'RArg': 'FRArg', 'E': 'FE'}
+PFX = {'K': 'FK', 'Ty': 'FTy', 'Co': 'FCo', 'RCo': 'FRCo', 'RArg': 'FRArg', 'E': 'FE'}
 HEADER = r"""{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes, NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
@@ -190,7 +192,7 @@ for sort in ALL:
             args = []; prem = []
             for k, (fs, b) in enumerate(fields):
                 v = f"a{k}"; args.append(v)
-                if fs in ('N', 'K', 'Tags'): continue
+                if fs in ('N', 'Tags'): continue
                 prem.append(f"Fresh{fs} {'(Succ x)' if b else 'x'} {v}")
             pat = f"({ctor} {' '.join(args)})" if args else ctor
             out.append(f"    {PFX[sort]}{ctor} :: " + " -> ".join(prem + [f"{J} x {pat}"]))
@@ -208,7 +210,7 @@ def eqs(lemma, sort, rhs_of, head, varcase):
         for ctor, fields in CTORS[sort]:
             pnames = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K', 'Tags'): continue
+                if fs in ('N', 'Tags'): continue
                 p = f"p{k}"; pnames.append(p); calls.append(rhs_of(fs, b, p))
             pat = f"({PFX[sort]}{ctor} {' '.join(pnames)})" if pnames else f"{PFX[sort]}{ctor}"
             res.append(f"{lemma}{sort} {head} {pat} = " + (f"{PFX[sort]}{ctor} " + " ".join(f"({c})" for c in calls) if calls else f"{PFX[sort]}{ctor}"))
@@ -239,7 +241,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             pnames = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K', 'Tags'): continue
+                if fs in ('N', 'Tags'): continue
                 p = f"p{k}"; pnames.append(p)
                 calls.append(f"freshIndep{fs} @{'(shiftRepl Zero s)' if b else 's'} @{chr(40)+'shiftRepl Zero s'+chr(39)+chr(41) if b else 's'+chr(39)} {p}")
             pat = f"({PFX[sort]}{ctor} {' '.join(pnames)})" if pnames else f"{PFX[sort]}{ctor}"
@@ -269,7 +271,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             args = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K', 'Tags'):
+                if fs in ('N', 'Tags'):
                     args.append('_'); continue
                 v = f"a{k}"; args.append(v)
                 calls.append(f"freshShifted{fs} {'(Succ c)' if b else 'c'} {v}")
@@ -292,14 +294,16 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             args = []; pn = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K', 'Tags'):
+                if fs in ('N', 'Tags'):
                     args.append('_'); continue
                 v = f"a{k}"; args.append(v); pn.append(f"p{k}")
                 if b:
                     calls.append(f"freshSubst{fs} (Succ c) {v} (LESucc lt) (freshShiftRepl fr) p{k}")
                 else:
                     calls.append(f"freshSubst{fs} c {v} lt fr p{k}")
-            out.append(f"freshSubst{sort} c ({ctor} {' '.join(args)}) lt fr ({PFX[sort]}{ctor} {' '.join(pn)}) = {PFX[sort]}{ctor}" + "".join(f" ({cl})" for cl in calls))
+            pat = f"({ctor} {' '.join(args)})" if args else ctor
+            ppat = f"({PFX[sort]}{ctor} {' '.join(pn)})" if pn else f"{PFX[sort]}{ctor}"
+            out.append(f"freshSubst{sort} c {pat} lt fr {ppat} = {PFX[sort]}{ctor}" + "".join(f" ({cl})" for cl in calls))
     else:
         el = LISTS[sort][0]
         out.append(f"freshSubst{sort} _ [] _ _ {sort}Nil = {sort}Nil")
@@ -324,11 +328,13 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             args = []; calls = []; ps = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'K', 'Tags'):
+                if fs in ('N', 'Tags'):
                     args.append('_'); continue
                 args.append(f"a{k}"); ps.append(f"p{k}")
                 calls.append((f"freshDec{fs} {'(Succ x)' if b else 'x'} a{k}", f"p{k}"))
-            out.append(f"freshDec{sort} x ({ctor} {' '.join(args)}) = " + nest(calls, f"Just ({PFX[sort]}{ctor} {' '.join(ps)})"))
+            pat = f"({ctor} {' '.join(args)})" if args else ctor
+            res_con = f"({PFX[sort]}{ctor} {' '.join(ps)})" if ps else f"{PFX[sort]}{ctor}"
+            out.append(f"freshDec{sort} x {pat} = " + nest(calls, f"Just {res_con}"))
     else:
         el = LISTS[sort][0]
         out.append(f"freshDec{sort} _ [] = Just {sort}Nil")
@@ -366,17 +372,14 @@ import GHC.List (List)
 
 -- | Syntactic equality of kinds.
 eqKind :: foreach (a :: Kind) (b :: Kind) -> Maybe (a :~: b)
-eqKind KType KType = Just Refl
-eqKind (KIdx d1) (KIdx d2) = case decEqNat d1 d2 of
-    Yes Refl -> Just Refl
-    No _ -> Nothing
-eqKind _ _ = Nothing
+eqKind = eqK
 
 -- | Syntactic equality of slot tags.
 eqTag :: foreach (a :: SlotTag) (b :: SlotTag) -> Maybe (a :~: b)
 eqTag TagTy TagTy = Just Refl
 eqTag TagCo TagCo = Just Refl
 eqTag TagTm TagTm = Just Refl
+eqTag TagRet TagRet = Just Refl
 eqTag _ _ = Nothing
 
 -- | Syntactic equality of slot tag lists.
@@ -411,7 +414,9 @@ def eq_module():
                 res.append(f"eq{sort} ({V} x) ({V} y) = " + nest_eq([('N', 'x', 'y')]))
             for ctor, fields in CTORS[sort]:
                 xs = [f"a{k}" for k in range(len(fields))]; ys = [f"b{k}" for k in range(len(fields))]
-                res.append(f"eq{sort} ({ctor} {' '.join(xs)}) ({ctor} {' '.join(ys)}) = " + nest_eq([(fs, xs[k], ys[k]) for k, (fs, _) in enumerate(fields)]))
+                px = f"({ctor} {' '.join(xs)})" if xs else ctor
+                py = f"({ctor} {' '.join(ys)})" if ys else ctor
+                res.append(f"eq{sort} {px} {py} = " + nest_eq([(fs, xs[k], ys[k]) for k, (fs, _) in enumerate(fields)]))
             res.append(f"eq{sort} _ _ = Nothing")
         else:
             el = LISTS[sort][0]

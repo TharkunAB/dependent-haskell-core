@@ -77,6 +77,7 @@ import DHCore.Dep.Syntax (
     substEs (..),
     termRepl (..),
     typeRepl (..),
+    unreflect (..),
  )
 import DHCore.Dep.Typing (
     AltsOk (..),
@@ -208,6 +209,8 @@ rApplyOrd (TagTy : ord) alt es = rApplyOrd ord (RUnbox alt) es
 rApplyOrd (TagCo : ord) alt es = rApplyOrd ord (RCoApp alt) es
 rApplyOrd (TagTm : _) alt [] = alt
 rApplyOrd (TagTm : ord) alt (e : es) = rApplyOrd ord (RApp alt e) es
+rApplyOrd (TagRet : _) alt [] = alt
+rApplyOrd (TagRet : ord) alt (e : es) = rApplyOrd ord (RApp alt e) es
 
 -- | Values of the type-erased runtime calculus.
 type RValue :: RTerm -> Type
@@ -508,10 +511,10 @@ irrelSubstAlts c s (a : as) ai (AltsCons da rest) =
 
 -- | Irrelevance on retained match alternatives.
 irrelSubstAltsR ::
-    forall sig g cs ix d j0 r.
+    forall sig g cs ts ix d j0 r.
     foreach (c :: Nat) (s :: RTerm) (alts :: List Expr) ->
     AtIrrel g c ->
-    AltsROk sig g alts cs ix d j0 r ->
+    AltsROk sig g alts cs ts ix d j0 r ->
     substRTerms c s (eraseTerms alts) :~: substRTerms c RAbsurd (eraseTerms alts)
 irrelSubstAltsR _ _ [] _ AltsRNil = Refl
 irrelSubstAltsR c s (a : as) ai (AltsRCons _ da rest) =
@@ -633,6 +636,7 @@ eraseStep e d st = case st of
     SPushRApp -> OptZero
     SPushRAppR -> OptZero
     SPushRTApp -> OptZero
+    SPushRTAppK -> OptZero
     SPushRCoApp -> OptZero
     SCaseScrut st' -> case e of
         ECase e0 _ _ -> case d of
@@ -650,7 +654,7 @@ eraseStep e d st = case st of
                 OptZero -> OptZero
                 OptOne rs -> OptOne (RSCaseRScrut rs)
     SCaseR la -> case e of
-        ECaseR _ (ECon _ _ [] _ [] [] es) _ _ alts -> case d of
+        ECaseR _ (ECon _ _ _ _ [] [] es) _ _ alts -> case d of
             TyCaseR (TyCon _ _ _ slotsOk) _ _ _ _ _ _ -> case lookupVal alts la of
                 Is alt -> case eraseApplyOrd alt [] [] es slotsOk of
                     Refl -> OptOne (RSCaseR (eraseLookup alts la))
@@ -698,6 +702,8 @@ stepTarget sig e st = case st of
         EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoPiDom rco)))) (RCoInstR rco arg))
     SPushRTApp -> case e of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v t) (RCoInst rco t))
+    SPushRTAppK -> case e of
+        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
     SPushRCoApp -> case e of
         ECoApp (ECastR v rco) co -> Is (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
     SCaseScrut st' -> case e of
@@ -710,7 +716,7 @@ stepTarget sig e st = case st of
         ECaseR i e0 co r alts -> case stepTarget sig e0 st' of
             Is e' -> Is (ECaseR i e' (CoTrans co (CoStep e0 e')) r alts)
     SCaseR la -> case e of
-        ECaseR _ (ECon _ _ [] ord [] [] es) co _ alts -> case lookupVal alts la of
+        ECaseR _ (ECon _ _ _ ord [] [] es) co _ alts -> case lookupVal alts la of
             Is alt -> Is (ECoApp (applyOrd ord alt [] [] es) co)
     SLet -> case e of ELet _ e0 b -> Is (substE Zero (termRepl e0) b)
     SFix -> case e of EFix a e0 -> Is (substE Zero (termRepl (EFix a e0)) e0)

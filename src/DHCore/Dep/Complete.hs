@@ -18,7 +18,8 @@ module DHCore.Dep.Complete (
     absurdClosed (..),
     absurdClosedWith (..),
     proIndex (..),
-    rClosedAllKind (..),
+    SameKindTag (..),
+    rClosedAllSameKind (..),
     rClosedDataEq (..),
     rClosedDataNotArr (..),
     rClosedDataNotAll (..),
@@ -100,7 +101,6 @@ rpSnoc (_ : rs) = PrefixCons (rpSnoc rs)
 -- | Role information of a looked-up constructor slot.
 type SlotRole :: RoleTable -> List Role -> Ty -> Type
 data SlotRole rt rs f where
-    SlotClosedCon :: SlotRole rt rs (TCon d [])
     SlotRoleRep :: Prefix rs rs' -> RoleTy rt rs' f RRep -> SlotRole rt rs f
     SlotRoleNom :: Prefix rs rs' -> RoleTy rt rs' f RNom -> SlotRole rt rs f
 
@@ -109,7 +109,6 @@ liftSlotRoleSnoc ::
     foreach (rs :: List Role) ->
     SlotRole rt (snocRole rs RNom) f ->
     SlotRole rt rs f
-liftSlotRoleSnoc _ SlotClosedCon = SlotClosedCon
 liftSlotRoleSnoc rs (SlotRoleRep rp rty) = SlotRoleRep (prefixTrans (rpSnoc rs) rp) rty
 liftSlotRoleSnoc rs (SlotRoleNom rp rty) = SlotRoleNom (prefixTrans (rpSnoc rs) rp) rty
 
@@ -144,8 +143,8 @@ slotRoleLookup rs (RSEq _ rr _) (LThere LHere) = SlotRoleNom (prefixRefl rs) rr
 slotRoleLookup rs (RSEq _ _ rest) (LThere (LThere l)) = slotRoleLookup rs rest l
 slotRoleLookup rs (RSField rf _) LHere = SlotRoleRep (prefixRefl rs) rf
 slotRoleLookup rs (RSField _ rest) (LThere l) = slotRoleLookup rs rest l
-slotRoleLookup _ (RSFieldR _) LHere = SlotClosedCon
-slotRoleLookup rs (RSFieldR rest) (LThere l) = liftSlotRoleSnoc rs (slotRoleLookup (snocRole rs RNom) rest l)
+slotRoleLookup rs (RSFieldR rf _) LHere = SlotRoleRep (prefixRefl rs) rf
+slotRoleLookup rs (RSFieldR _ rest) (LThere l) = liftSlotRoleSnoc rs (slotRoleLookup (snocRole rs RNom) rest l)
 
 -- | Extract the nominal 'EqSlotRole' of an equation slot from 'RoleSlots'.
 eqSlotRole ::
@@ -159,7 +158,7 @@ eqSlotRole rs (RSEq rl _ _) EqSlotL = EqSlotRole (prefixRefl rs) rl
 eqSlotRole rs (RSEq _ rr _) EqSlotR = EqSlotRole (prefixRefl rs) rr
 eqSlotRole rs (RSEq _ _ rest) (EqSlotSkipEq e) = eqSlotRole rs rest e
 eqSlotRole rs (RSField _ rest) (EqSlotSkipField e) = eqSlotRole rs rest e
-eqSlotRole rs (RSFieldR rest) (EqSlotSkipFieldR e) = liftEqSlotRoleSnoc rs (eqSlotRole (snocRole rs RNom) rest e)
+eqSlotRole rs (RSFieldR _ rest) (EqSlotSkipFieldR e) = liftEqSlotRoleSnoc rs (eqSlotRole (snocRole rs RNom) rest e)
 
 -- | Position @p@ of two 'JoinArgsNom' erased type lists joins under 'ParNom'.
 joinNomNthTys ::
@@ -210,6 +209,24 @@ joinRoleNthAppend sig rt [] (t1 : _) (t2 : _) _ _ Zero req (JRAExtra j _) _ Pref
 joinRoleNthAppend sig rt [] (_ : ts1) (_ : ts2) es1 es2 (Succ p) req (JRAExtra _ ja) jb PrefixNil _ _ =
     joinRoleNthAppendExtra sig rt ts1 ts2 es1 es2 p req ja jb
 
+-- | Role-sound 'substParamsKind' over role-joinable parameters and nominally joinable telescope entries.
+joinRoleSubstParamsKind ::
+    forall rsFull.
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (ts1 :: List Ty) (ts2 :: List Ty) (es1 :: List Ty) (es2 :: List Ty) (k :: Kind) ->
+    JoinRoleArgs sig rt rs (eraseTys ts1) (eraseTys ts2) ->
+    JoinArgsNom (eraseTys es1) (eraseTys es2) ->
+    Prefix rs rsFull ->
+    RoleKind rt rsFull k ->
+    JoinNom (eraseKind (substParamsKind (appendTys ts1 es1) k)) (eraseKind (substParamsKind (appendTys ts2 es2) k))
+joinRoleSubstParamsKind _ _ _ _ _ _ _ KType _ _ _ RKType = joinNomRefl
+joinRoleSubstParamsKind sig rt rs ts1 ts2 es1 es2 (KTy a) ja jb rp (RKTy ra) =
+    joinNomNode
+        (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
+        (Succ Zero)
+        [UNom (eraseTy (substParams (appendTys ts1 es1) a))]
+        [UNom (eraseTy (substParams (appendTys ts2 es2) a))]
+        (ACons2 (joinNomNom (unJRNom (joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 a RNom ja jb rp ra))) ANil2)
+
 -- | Role-sound 'substParams' over role-joinable parameters and nominally joinable telescope entries.
 joinRoleSubstParams ::
     forall rsFull.
@@ -236,7 +253,7 @@ joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 f RNom ja jb rp rty = case rty of
                         (ACons2 (unJRNom (joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 b RNom ja jb rp rb)) ANil2)
                     )
                 )
-    RTAll rb -> case f of
+    RTAll rk rb -> case f of
         TAll k b -> case shiftAppendTys Zero ts1 es1 of
             Refl -> case shiftAppendTys Zero ts2 es2 of
                 Refl -> case eraseShiftTys Zero ts1 of
@@ -249,30 +266,33 @@ joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 f RNom ja jb rp rty = case rty of
                                      in JRNom
                                             ( joinNomNode
                                                 (Succ (Succ Zero))
-                                                (kindTag k)
-                                                [UBind (eraseTy (substParams (TVar Zero : appendTys (shiftTys Zero ts1) (shiftTys Zero es1)) b))]
-                                                [UBind (eraseTy (substParams (TVar Zero : appendTys (shiftTys Zero ts2) (shiftTys Zero es2)) b))]
+                                                Zero
+                                                [eraseKind (substParamsKind (appendTys ts1 es1) k), UBind (eraseTy (substParams (TVar Zero : appendTys (shiftTys Zero ts1) (shiftTys Zero es1)) b))]
+                                                [eraseKind (substParamsKind (appendTys ts2 es2) k), UBind (eraseTy (substParams (TVar Zero : appendTys (shiftTys Zero ts2) (shiftTys Zero es2)) b))]
                                                 ( ACons2
-                                                    ( joinNomBind
-                                                        ( unJRNom
-                                                            ( joinRoleSubstParams
-                                                                sig
-                                                                rt
-                                                                (RNom : rs)
-                                                                (TVar Zero : shiftTys Zero ts1)
-                                                                (TVar Zero : shiftTys Zero ts2)
-                                                                (shiftTys Zero es1)
-                                                                (shiftTys Zero es2)
-                                                                b
-                                                                RNom
-                                                                ja'
-                                                                jb'
-                                                                (PrefixCons rp)
-                                                                rb
+                                                    (joinRoleSubstParamsKind sig rt rs ts1 ts2 es1 es2 k ja jb rp rk)
+                                                    ( ACons2
+                                                        ( joinNomBind
+                                                            ( unJRNom
+                                                                ( joinRoleSubstParams
+                                                                    sig
+                                                                    rt
+                                                                    (RNom : rs)
+                                                                    (TVar Zero : shiftTys Zero ts1)
+                                                                    (TVar Zero : shiftTys Zero ts2)
+                                                                    (shiftTys Zero es1)
+                                                                    (shiftTys Zero es2)
+                                                                    b
+                                                                    RNom
+                                                                    ja'
+                                                                    jb'
+                                                                    (PrefixCons rp)
+                                                                    rb
+                                                                )
                                                             )
                                                         )
+                                                        ANil2
                                                     )
-                                                    ANil2
                                                 )
                                             )
     RTPi ra rb -> case f of
@@ -372,15 +392,15 @@ joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 f RNom ja jb rp rty = case rty of
                     (eraseTys (substParamsList (appendTys ts2 es2) us))
                     (joinRoleSubstParamsNomArgs sig rt rs ts1 ts2 es1 es2 us ja jb rp rargs)
                 )
-    RTPro rtys -> case f of
-        TPro d i us ->
+    RTPro _ rfs -> case f of
+        TPro d i _ fs ->
             JRNom
                 ( joinNomCon
                     d
                     i
-                    (eraseTys (substParamsList (appendTys ts1 es1) us))
-                    (eraseTys (substParamsList (appendTys ts2 es2) us))
-                    (joinRoleSubstParamsNomTys sig rt rs ts1 ts2 es1 es2 us ja jb rp rtys)
+                    (eraseTys (substParamsList (appendTys ts1 es1) fs))
+                    (eraseTys (substParamsList (appendTys ts2 es2) fs))
+                    (joinRoleSubstParamsNomTys sig rt rs ts1 ts2 es1 es2 fs ja jb rp rfs)
                 )
 joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 f RRep ja jb rp rty = case rty of
     RTVar l ge -> case f of
@@ -400,7 +420,7 @@ joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 f RRep ja jb rp rty = case rty of
                         (ACons2 (unJRRep (joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 b RRep ja jb rp rb)) ANil2)
                     )
                 )
-    RTAll rb -> case f of
+    RTAll rk rb -> case f of
         TAll k b -> case shiftAppendTys Zero ts1 es1 of
             Refl -> case shiftAppendTys Zero ts2 es2 of
                 Refl -> case eraseShiftTys Zero ts1 of
@@ -415,30 +435,39 @@ joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 f RRep ja jb rp rty = case rty of
                                                 sig
                                                 rt
                                                 (Succ Zero)
-                                                (kindTag k)
-                                                [UBind (eraseTy (substParams (TVar Zero : appendTys (shiftTys Zero ts1) (shiftTys Zero es1)) b))]
-                                                [UBind (eraseTy (substParams (TVar Zero : appendTys (shiftTys Zero ts2) (shiftTys Zero es2)) b))]
+                                                Zero
+                                                [eraseKind (substParamsKind (appendTys ts1 es1) k), UBind (eraseTy (substParams (TVar Zero : appendTys (shiftTys Zero ts1) (shiftTys Zero es1)) b))]
+                                                [eraseKind (substParamsKind (appendTys ts2 es2) k), UBind (eraseTy (substParams (TVar Zero : appendTys (shiftTys Zero ts2) (shiftTys Zero es2)) b))]
                                                 ( ACons2
-                                                    ( joinRepBind
-                                                        ( unJRRep
-                                                            ( joinRoleSubstParams
-                                                                sig
-                                                                rt
-                                                                (RNom : rs)
-                                                                (TVar Zero : shiftTys Zero ts1)
-                                                                (TVar Zero : shiftTys Zero ts2)
-                                                                (shiftTys Zero es1)
-                                                                (shiftTys Zero es2)
-                                                                b
-                                                                RRep
-                                                                ja'
-                                                                jb'
-                                                                (PrefixCons rp)
-                                                                rb
+                                                    ( joinNomToRep
+                                                        sig
+                                                        rt
+                                                        (eraseKind (substParamsKind (appendTys ts1 es1) k))
+                                                        (eraseKind (substParamsKind (appendTys ts2 es2) k))
+                                                        (joinRoleSubstParamsKind sig rt rs ts1 ts2 es1 es2 k ja jb rp rk)
+                                                    )
+                                                    ( ACons2
+                                                        ( joinRepBind
+                                                            ( unJRRep
+                                                                ( joinRoleSubstParams
+                                                                    sig
+                                                                    rt
+                                                                    (RNom : rs)
+                                                                    (TVar Zero : shiftTys Zero ts1)
+                                                                    (TVar Zero : shiftTys Zero ts2)
+                                                                    (shiftTys Zero es1)
+                                                                    (shiftTys Zero es2)
+                                                                    b
+                                                                    RRep
+                                                                    ja'
+                                                                    jb'
+                                                                    (PrefixCons rp)
+                                                                    rb
+                                                                )
                                                             )
                                                         )
+                                                        ANil2
                                                     )
-                                                    ANil2
                                                 )
                                             )
     RTPi ra rb -> case f of
@@ -550,20 +579,20 @@ joinRoleSubstParams sig rt rs ts1 ts2 es1 es2 f RRep ja jb rp rty = case rty of
                         (eraseTys (substParamsList (appendTys ts2 es2) us))
                         (joinRoleSubstParamsRepArgs sig rt rs ts1 ts2 es1 es2 us (rolesOf rt d) ja jb rp rargs)
                     )
-    RTPro rtys -> case f of
-        TPro d i us ->
+    RTPro _ rfs -> case f of
+        TPro d i _ fs ->
             JRRep
                 ( joinNomToRep
                     sig
                     rt
-                    (UCon d i (eraseTys (substParamsList (appendTys ts1 es1) us)))
-                    (UCon d i (eraseTys (substParamsList (appendTys ts2 es2) us)))
+                    (UCon d i (eraseTys (substParamsList (appendTys ts1 es1) fs)))
+                    (UCon d i (eraseTys (substParamsList (appendTys ts2 es2) fs)))
                     ( joinNomCon
                         d
                         i
-                        (eraseTys (substParamsList (appendTys ts1 es1) us))
-                        (eraseTys (substParamsList (appendTys ts2 es2) us))
-                        (joinRoleSubstParamsNomTys sig rt rs ts1 ts2 es1 es2 us ja jb rp rtys)
+                        (eraseTys (substParamsList (appendTys ts1 es1) fs))
+                        (eraseTys (substParamsList (appendTys ts2 es2) fs))
+                        (joinRoleSubstParamsNomTys sig rt rs ts1 ts2 es1 es2 fs ja jb rp rfs)
                     )
                 )
 
@@ -627,8 +656,8 @@ completeN sig rt g (CoTrans c1 c2) ws lr nc (CTrans d1 d2) = case coEnds sig g c
 completeN _ _ g (CoVar _) _ _ nc (CVar l) = noCoerLookup g nc l
 completeN sig rt g (CoCon d kos) ws lr nc (CCon cs) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> joinNomNode Zero d (eraseTys ts1) (eraseTys ts2) (completeNArgs sig rt g kos ws lr nc cs)
-completeN sig rt g (CoPro d i kos) ws lr nc (CPro cs) = case coEndsArgs sig g kos cs of
-    Is2 ts1 ts2 -> joinNomCon d i (eraseTys ts1) (eraseTys ts2) (completeNArgs sig rt g kos ws lr nc cs)
+completeN sig rt g (CoPro d i _ kos) ws lr nc (CPro cs) = case coEndsArgs sig g kos cs of
+    Is2 fs1 fs2 -> joinNomCon d i (eraseTys fs1) (eraseTys fs2) (completeNArgs sig rt g kos ws lr nc cs)
 completeN sig _ _ (CoStep e e') _ _ _ (CStep st _) = case eraseReflect e' of
     Refl -> joinNomStep (stepParNom sig e st)
 completeN sig rt g (CoNth k co) ws lr nc (CNthCon c l1 l2) = case coEnds sig g co c of
@@ -680,10 +709,10 @@ completeN sig rt g (CoAll k co) ws lr nc (CAll _ d) = case coEnds sig (EType k :
     Is2 b1 b2 ->
         joinNomNode
             (Succ (Succ Zero))
-            (kindTag k)
-            [UBind (eraseTy b1)]
-            [UBind (eraseTy b2)]
-            (ACons2 (joinNomBind (completeN sig rt (EType k : g) co ws lr (NCType nc) d)) ANil2)
+            Zero
+            [eraseKind k, UBind (eraseTy b1)]
+            [eraseKind k, UBind (eraseTy b2)]
+            (ACons2 joinNomRefl (ACons2 (joinNomBind (completeN sig rt (EType k : g) co ws lr (NCType nc) d)) ANil2))
 completeN sig rt g (CoPi a co) ws lr nc (CPi _ d) = case coEnds sig (ERet a : g) co d of
     Is2 b1 b2 ->
         joinNomNode
@@ -705,11 +734,11 @@ completeN sig rt g (CoCod co) ws lr nc (CCod d) = case coEnds sig g co d of
                 case nodeJoinNom [eraseTy a1, eraseTy b1] [eraseTy a2, eraseTy b2] (completeN sig rt g co ws lr nc d) of
                     NodeJoinNom (ACons2 _ (ACons2 j2 _)) -> j2
 completeN sig rt g (CoInst co t) ws lr nc (CInst d _) = case coEnds sig g co d of
-    Is2 u1 u2 -> case allBody (Is u1) of
-        Is b1 -> case allBody (Is u2) of
-            Is b2 ->
-                case nodeJoinNom [UBind (eraseTy b1)] [UBind (eraseTy b2)] (completeN sig rt g co ws lr nc d) of
-                    NodeJoinNom (ACons2 jb _) -> case eraseInstTy b1 t of
+    Is2 u1 u2 -> case allParts (Is u1) of
+        AllParts k1 b1 -> case allParts (Is u2) of
+            AllParts k2 b2 ->
+                case nodeJoinNom [eraseKind k1, UBind (eraseTy b1)] [eraseKind k2, UBind (eraseTy b2)] (completeN sig rt g co ws lr nc d) of
+                    NodeJoinNom (ACons2 _ (ACons2 jb _)) -> case eraseInstTy b1 t of
                         Refl -> case eraseInstTy b2 t of
                             Refl -> joinNomSubst Zero (eraseTy t) (eraseTy b1) (eraseTy b2) (bindJoinNom jb)
 completeN sig rt g (CoFieldR j _ xs kos es rco) ws lr nc (CFieldR r ld lc eqs _ _) =
@@ -736,6 +765,26 @@ completeN sig rt g (CoCoArrR rco) ws lr nc (CCoArrR r) = case rcoEnds sig g rco 
                     [UNom (eraseTy v1), UNom (eraseTy v2), UBind (eraseTy b2)]
                     (completeR sig rt g rco ws lr nc r) of
                     NodeJoinRepSucc (ACons2 _ (ACons2 j2 _)) -> nomJoinFromRep j2
+completeN sig rt g (CoAllDom rco) ws lr nc (CAllDom r) = case rcoEnds sig g rco r of
+    Is2 u1 u2 -> case allParts (Is u1) of
+        AllParts k1 b1 -> case allParts (Is u2) of
+            AllParts k2 b2 -> case k1 of
+                KTy a1 -> case k2 of
+                    KTy a2 ->
+                        case nodeJoinRepSucc
+                            sig
+                            rt
+                            [eraseKind (KTy a1), UBind (eraseTy b1)]
+                            [eraseKind (KTy a2), UBind (eraseTy b2)]
+                            (completeR sig rt g rco ws lr nc r) of
+                            NodeJoinRepSucc (ACons2 jk _) ->
+                                case nodeJoinRepSucc
+                                    sig
+                                    rt
+                                    [UNom (eraseTy a1)]
+                                    [UNom (eraseTy a2)]
+                                    jk of
+                                    NodeJoinRepSucc (ACons2 ja _) -> nomJoinFromRep ja
 
 -- | 'completeN' on each coercion of a list.
 completeNArgs ::
@@ -843,7 +892,6 @@ completeFieldRep sig rt g j xs kos es rco ws lr@(MkLeastRoles rsig _) nc d ld lc
                                                 es2 = envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
                                                 jb = joinArgsNomRefl (eraseTys es1)
                                              in case slotRoleLookup (rolesOf rt d') (roleConAt rcons lc) lf of
-                                                    SlotClosedCon -> joinRepRefl
                                                     SlotRoleRep rp rty ->
                                                         unJRRep
                                                             ( joinRoleSubstParams
@@ -921,10 +969,10 @@ completeR sig rt g (RCoAll k r) ws lr nc (RCAll _ d) = case rcoEnds sig (EType k
             sig
             rt
             (Succ Zero)
-            (kindTag k)
-            [UBind (eraseTy b1)]
-            [UBind (eraseTy b2)]
-            (ACons2 (joinRepBind (completeR sig rt (EType k : g) r ws lr (NCType nc) d)) ANil2)
+            Zero
+            [eraseKind k, UBind (eraseTy b1)]
+            [eraseKind k, UBind (eraseTy b2)]
+            (ACons2 joinRepRefl (ACons2 (joinRepBind (completeR sig rt (EType k : g) r ws lr (NCType nc) d)) ANil2))
 completeR sig rt g (RCoPi a r) ws lr nc (RCPi _ d) = case rcoEnds sig (ERet a : g) r d of
     Is2 b1 b2 ->
         joinRepNodeSucc
@@ -968,19 +1016,34 @@ completeR sig rt g (RCoCod rco) ws lr nc (RCCod c) = case rcoEnds sig g rco c of
                     (completeR sig rt g rco ws lr nc c) of
                     NodeJoinRepSucc (ACons2 _ (ACons2 j2 _)) -> j2
 completeR sig rt g (RCoInst rco t) ws lr nc (RCInst c _) = case rcoEnds sig g rco c of
-    Is2 u1 u2 -> case allBody (Is u1) of
-        Is b1 -> case allBody (Is u2) of
-            Is b2 ->
+    Is2 u1 u2 -> case allParts (Is u1) of
+        AllParts k1 b1 -> case allParts (Is u2) of
+            AllParts k2 b2 ->
                 case nodeJoinRepSucc
                     sig
                     rt
-                    [UBind (eraseTy b1)]
-                    [UBind (eraseTy b2)]
+                    [eraseKind k1, UBind (eraseTy b1)]
+                    [eraseKind k2, UBind (eraseTy b2)]
                     (completeR sig rt g rco ws lr nc c) of
-                    NodeJoinRepSucc (ACons2 jb _) ->
+                    NodeJoinRepSucc (ACons2 _ (ACons2 jb _)) ->
                         case eraseInstTy b1 t of
                             Refl -> case eraseInstTy b2 t of
                                 Refl -> joinRepSubst sig rt Zero (eraseTy t) (eraseTy b1) (eraseTy b2) (bindJoinRep jb)
+completeR sig rt g (RCoInstK rco t) ws lr nc (RCInstK c _) = case rcoEnds sig g rco c of
+    Is2 u1 u2 -> case allParts (Is u1) of
+        AllParts k1 b1 -> case allParts (Is u2) of
+            AllParts k2 b2 ->
+                case nodeJoinRepSucc
+                    sig
+                    rt
+                    [eraseKind k1, UBind (eraseTy b1)]
+                    [eraseKind k2, UBind (eraseTy b2)]
+                    (completeR sig rt g rco ws lr nc c) of
+                    NodeJoinRepSucc (ACons2 _ (ACons2 jb _)) ->
+                        case eraseInstTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom rco)))) of
+                            Refl -> case eraseUnreflect t of
+                                Refl -> case eraseInstTy b2 t of
+                                    Refl -> joinRepSubst sig rt Zero (eraseTy t) (eraseTy b1) (eraseTy b2) (bindJoinRep jb)
 completeR sig rt g (RCoPiDom rco) ws lr nc (RCPiDom c) = case rcoEnds sig g rco c of
     Is2 u1 u2 -> case piParts (Is u1) of
         PiParts a1 b1 -> case piParts (Is u2) of
@@ -1084,7 +1147,7 @@ closedConWith sig rt ws lr co dco kt2 = case coEnds sig [] co dco of
             KArr _ _ -> case u2 of
                 TArr a b -> case nodeJoinNom (eraseTys ts1) [eraseTy a, eraseTy b] (completeN sig rt [] co ws lr NCNil dco) of {}
             KAll _ _ -> case u2 of
-                TAll _ b -> case nodeJoinNom (eraseTys ts1) [UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco) of {}
+                TAll k b -> case nodeJoinNom (eraseTys ts1) [eraseKind k, UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco) of {}
             KPi _ _ -> case u2 of
                 TPi a b -> case nodeJoinNom (eraseTys ts1) [eraseTy a, UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco) of {}
             KCoArr _ _ _ -> case u2 of
@@ -1133,11 +1196,11 @@ data HeadForm h u where
 -- | Compute the erased outer shape of a 'TyHead'.
 headForm :: foreach (t :: Ty) -> TyHead t h -> HeadForm h (eraseTy t)
 headForm (TArr a b) THArr = HFNode NTArr (Is [eraseTy a, eraseTy b])
-headForm (TAll _ b) THAll = HFNode NTAll (Is [UBind (eraseTy b)])
+headForm (TAll k b) THAll = HFNode NTAll (Is [eraseKind k, UBind (eraseTy b)])
 headForm (TPi a b) THPi = HFNode NTPi (Is [eraseTy a, UBind (eraseTy b)])
 headForm (TCoArr t1 t2 b) THCoArr = HFNode NTCoArr (Is [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)])
 headForm (TCon _ ts) THCon = HFNode NTCon (Is (eraseTys ts))
-headForm (TPro _ _ ts) THPro = HFPro (Is (eraseTys ts))
+headForm (TPro _ _ _ fs) THPro = HFPro (Is (eraseTys fs))
 
 -- | Refute nominal joinability of two types with distinct 'TyHead' tags.
 apartHeadAbsurd ::
@@ -1194,33 +1257,51 @@ proIndex ::
     foreach (sig :: Sig) ->
     WfSig sig ->
     foreach (co :: Co) ->
-    CoHas sig [] co (TPro d1 i1 ts1) (TPro d2 i2 ts2) ->
+    CoHas sig [] co (TPro d1 i1 us1 fs1) (TPro d2 i2 us2 fs2) ->
     i1 :~: i2
 proIndex sig ws co c = case inferLeastRoles sig ws of
     HasLeastRoles rt lr -> case coEnds sig [] co c of
         Is2 u1 u2 -> case proArgs (Is u1) of
-            Is ts1 -> case proArgs (Is u2) of
-                Is ts2 -> case conJoinNom (eraseTys ts1) (eraseTys ts2) (completeN sig rt [] co ws lr NCNil c) of
+            Is fs1 -> case proArgs (Is u2) of
+                Is fs2 -> case conJoinNom (eraseTys fs1) (eraseTys fs2) (completeN sig rt [] co ws lr NCNil c) of
                     ConJoinNom _ -> Refl
 
--- | A closed representational coercion between two 'TAll' types equates their kinds.
-rClosedAllKind ::
+-- | Two kinds have the same outer constructor ('KType' or 'KTy').
+type SameKindTag :: Kind -> Kind -> Type
+data SameKindTag k1 k2 where
+    SKType :: SameKindTag KType KType
+    SKTy :: SameKindTag (KTy a1) (KTy a2)
+
+-- | Extract 'SameKindTag' from representational joinability of erased kinds.
+sameKindTagFromJoin ::
+    foreach (sig :: Sig) (rt :: RoleTable) (k1 :: Kind) (k2 :: Kind) ->
+    JoinRep sig rt (eraseKind k1) (eraseKind k2) ->
+    SameKindTag k1 k2
+sameKindTagFromJoin _ _ KType KType _ = SKType
+sameKindTagFromJoin _ _ (KTy _) (KTy _) _ = SKTy
+sameKindTagFromJoin sig rt KType (KTy a2) jk =
+    case nodeJoinRepSucc sig rt [] [UNom (eraseTy a2)] jk of {}
+sameKindTagFromJoin sig rt (KTy a1) KType jk =
+    case nodeJoinRepSucc sig rt [UNom (eraseTy a1)] [] jk of {}
+
+-- | A closed representational coercion between two 'TAll' types gives kinds with the same tag.
+rClosedAllSameKind ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
     WfSig sig ->
     LeastRoles sig rt ->
     RCoHas sig [] rco (TAll k1 b1) (TAll k2 b2) ->
-    k1 :~: k2
-rClosedAllKind sig rt rco ws lr c = case rcoEnds sig [] rco c of
+    SameKindTag k1 k2
+rClosedAllSameKind sig rt rco ws lr c = case rcoEnds sig [] rco c of
     Is2 u1 u2 -> case allParts (Is u1) of
         AllParts k1 b1 -> case allParts (Is u2) of
             AllParts k2 b2 ->
                 case nodeJoinRepSucc
                     sig
                     rt
-                    [UBind (eraseTy b1)]
-                    [UBind (eraseTy b2)]
+                    [eraseKind k1, UBind (eraseTy b1)]
+                    [eraseKind k2, UBind (eraseTy b2)]
                     (completeR sig rt [] rco ws lr NCNil c) of
-                    NodeJoinRepSucc _ -> kindTagInj k1 k2 Refl
+                    NodeJoinRepSucc (ACons2 jk _) -> sameKindTagFromJoin sig rt k1 k2 jk
 
 -- | A closed representational coercion between two algebraic datatypes equates them.
 rClosedDataEq ::
@@ -1267,19 +1348,19 @@ rClosedDataNotArr sig rt rco d ts a b ws lr ld c =
 
 -- | An algebraic datatype is not representationally equal to a universal type.
 rClosedDataNotAll ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (b :: Ty) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (k :: Kind) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
     Lookup sig d (MkDecl ks cs) ->
     RCoHas sig [] rco (TCon d ts) (TAll k b) ->
     r
-rClosedDataNotAll sig rt rco d ts b ws lr ld c =
+rClosedDataNotAll sig rt rco d ts k b ws lr ld c =
     nodeJoinRepDataSucc
         sig
         rt
         d
         (eraseTys ts)
-        [UBind (eraseTy b)]
+        [eraseKind k, UBind (eraseTy b)]
         ld
         (completeR sig rt [] rco ws lr NCNil c)
 
@@ -1321,17 +1402,17 @@ rClosedDataNotCoArr sig rt rco d ts t1 t2 b ws lr ld c =
 
 -- | An arrow type is not representationally equal to a universal type.
 rClosedArrNotAll ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (a :: Ty) (b :: Ty) (c :: Ty) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (a :: Ty) (b :: Ty) (k :: Kind) (c :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
     RCoHas sig [] rco (TArr a b) (TAll k c) ->
     r
-rClosedArrNotAll sig rt rco a b c ws lr d =
+rClosedArrNotAll sig rt rco a b k c ws lr d =
     case nodeJoinRepSucc
         sig
         rt
         [eraseTy a, eraseTy b]
-        [UBind (eraseTy c)]
+        [eraseKind k, UBind (eraseTy c)]
         (completeR sig rt [] rco ws lr NCNil d) of
 
 -- | An arrow type is not representationally equal to a dependent function type.
@@ -1366,31 +1447,31 @@ rClosedArrNotCoArr sig rt rco a b t1 t2 c ws lr p =
 
 -- | A universal type is not representationally equal to a dependent function type.
 rClosedAllNotPi ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (b :: Ty) (a :: Ty) (c :: Ty) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (k :: Kind) (b :: Ty) (a :: Ty) (c :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
     RCoHas sig [] rco (TAll k b) (TPi a c) ->
     r
-rClosedAllNotPi sig rt rco b a c ws lr p =
+rClosedAllNotPi sig rt rco k b a c ws lr p =
     case nodeJoinRepSucc
         sig
         rt
-        [UBind (eraseTy b)]
+        [eraseKind k, UBind (eraseTy b)]
         [eraseTy a, UBind (eraseTy c)]
         (completeR sig rt [] rco ws lr NCNil p) of
 
 -- | A universal type is not representationally equal to a coercion arrow type.
 rClosedAllNotCoArr ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (k :: Kind) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
     RCoHas sig [] rco (TAll k b) (TCoArr t1 t2 c) ->
     r
-rClosedAllNotCoArr sig rt rco b t1 t2 c ws lr p =
+rClosedAllNotCoArr sig rt rco k b t1 t2 c ws lr p =
     case nodeJoinRepSucc
         sig
         rt
-        [UBind (eraseTy b)]
+        [eraseKind k, UBind (eraseTy b)]
         [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy c)]
         (completeR sig rt [] rco ws lr NCNil p) of
 

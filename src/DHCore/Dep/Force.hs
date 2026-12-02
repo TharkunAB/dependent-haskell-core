@@ -26,6 +26,7 @@ import DHCore.Dep.Fresh (
     FreshCos (..),
     FreshE (..),
     FreshEs (..),
+    FreshK (..),
     FreshRArg (..),
     FreshRArgs (..),
     FreshRCo (..),
@@ -33,7 +34,7 @@ import DHCore.Dep.Fresh (
     FreshTys (..),
     Neq (..),
  )
-import DHCore.Dep.Sig (FieldsOf (..), NoTmTy (..), NoTmTys (..))
+import DHCore.Dep.Sig (ClosedKind (..), ClosedTy (..), ClosedTys (..), FieldsOf (..), NoTmKind (..), NoTmTy (..), NoTmTys (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..))
 import DHCore.Dep.Syntax (Expr)
 import DHCore.Dep.Typing
@@ -63,8 +64,8 @@ derivSize (TyCast de dco kt) = 1 + derivSize de + coSize dco + kindSize kt
 derivSize (TyCastR de drco kt) = 1 + derivSize de + rcoSize drco + kindSize kt
 derivSize (TyCon ld lc ka ok) = 1 + lookupSize ld + lookupSize lc + kargsSize ka + slotsOkSize ok
 derivSize (TyCase de ld ka kr ok) = 1 + derivSize de + lookupSize ld + kargsSize ka + kindSize kr + altsOkSize ok
-derivSize (TyCaseR de ki dco idx ld kr ok) =
-    1 + derivSize de + kindSize ki + coSize dco + idxDeclSize idx + lookupSize ld + kindSize kr + altsROkSize ok
+derivSize (TyCaseR de ki dco ld ka kr ok) =
+    1 + derivSize de + kindSize ki + coSize dco + lookupSize ld + kargsSize ka + kindSize kr + altsROkSize ok
 derivSize (TyLet ka de db fr) = 1 + kindSize ka + derivSize de + derivSize db + freshTySize fr
 derivSize (TyFix ka de) = 1 + kindSize ka + derivSize de
 derivSize (TyAbsurd dco ap kr) = 1 + coSize dco + apartSize ap + kindSize kr
@@ -83,7 +84,7 @@ wfNewSize (WfNew wks kr nt) = 1 + wfKindsSize wks + kindSize kr + noTmTySize nt
 
 wfKindsSize :: WfKinds sig ks -> Int
 wfKindsSize WfKindsNil = 1
-wfKindsSize (WfKindsCons wk wks) = 1 + wfKindSize wk + wfKindsSize wks
+wfKindsSize (WfKindsCons wk ck wks) = 1 + wfKindSize wk + closedKindSize ck + wfKindsSize wks
 
 wfConsSize :: WfCons sig ks cs -> Int
 wfConsSize WfConsNil = 1
@@ -94,29 +95,29 @@ wfConSize (WfCon slots) = 1 + wfSlotsSize slots
 
 wfSlotsSize :: WfSlots sig ps slots -> Int
 wfSlotsSize WfSlotsNil = 1
-wfSlotsSize (WfSlotsEx wk rest) = 1 + wfKindSize wk + wfSlotsSize rest
+wfSlotsSize (WfSlotsEx wk ck rest) = 1 + wfKindSize wk + closedKindSize ck + wfSlotsSize rest
 wfSlotsSize (WfSlotsEq kl kr fl fr rest) = 1 + kindSize kl + kindSize kr + noTmTySize fl + noTmTySize fr + wfSlotsSize rest
 wfSlotsSize (WfSlotsField kf fo rest) = 1 + kindSize kf + noTmTySize fo + wfSlotsSize rest
-wfSlotsSize (WfSlotsFieldR idx kf rest) = 1 + idxDeclSize idx + kindSize kf + wfSlotsSize rest
+wfSlotsSize (WfSlotsFieldR kf cf rest) = 1 + kindSize kf + closedTySize cf + wfSlotsSize rest
 
 -- | Force a kinding derivation.
 kindSize :: HasKind sig g t k -> Int
 kindSize (KVarT l) = 1 + entrySize l
 kindSize (KVarTR l) = 1 + entrySize l
-kindSize (KVarR l idx) = 1 + entrySize l + idxDeclSize idx
-kindSize (KVarO l idx) = 1 + entrySize l + idxDeclSize idx
+kindSize (KVarR l) = 1 + entrySize l
+kindSize (KVarO l) = 1 + entrySize l
 kindSize (KArr a b) = 1 + kindSize a + kindSize b
 kindSize (KAll wk b) = 1 + wfKindSize wk + kindSize b
 kindSize (KPi a b) = 1 + kindSize a + kindSize b
 kindSize (KCoArr k1 k2 b) = 1 + kindSize k1 + kindSize k2 + kindSize b
 kindSize (KCon l ka) = 1 + lookupSize l + kargsSize ka
 kindSize (KNew l ka) = 1 + lookupSize l + kargsSize ka
-kindSize (KPro idx ld lc fo kf) = 1 + idxDeclSize idx + lookupSize ld + lookupSize lc + fieldsOfSize fo + kfieldsSize kf
-kindSize (KTm de idx Refl) = 1 + derivSize de + idxDeclSize idx
+kindSize (KPro ld ka lc fo kf) = 1 + lookupSize ld + kargsSize ka + lookupSize lc + fieldsOfSize fo + kfieldsSize kf
+kindSize (KTm de Refl) = 1 + derivSize de
 
 kargsSize :: KArgs sig g ts ks -> Int
 kargsSize KArgsNil = 1
-kargsSize (KArgsCons k ks) = 1 + kindSize k + kargsSize ks
+kargsSize (KArgsCons ck k ks) = 1 + closedKindSize ck + kindSize k + kargsSize ks
 
 kfieldsSize :: KFields sig g ts fs -> Int
 kfieldsSize KFieldsNil = 1
@@ -146,6 +147,7 @@ coSize (CFieldR dr ld lc eqAt fo ok) =
     1 + rcoSize dr + lookupSize ld + lookupSize lc + eqSlotAtSize eqAt + noTmTySize fo + slotsOkSize ok
 coSize (CCoArrL dr) = 1 + rcoSize dr
 coSize (CCoArrR dr) = 1 + rcoSize dr
+coSize (CAllDom dr) = 1 + rcoSize dr
 
 coArgsSize :: CoArgs sig g kos ts1 ts2 -> Int
 coArgsSize CoArgsNil = 1
@@ -165,6 +167,7 @@ rcoSize (RCCon rs l args) = 1 + rolesOkSize rs + lookupSize l + rcoArgsSize args
 rcoSize (RCDom d) = 1 + rcoSize d
 rcoSize (RCCod d) = 1 + rcoSize d
 rcoSize (RCInst d kt) = 1 + rcoSize d + kindSize kt
+rcoSize (RCInstK d kt) = 1 + rcoSize d + kindSize kt
 rcoSize (RCPiDom d) = 1 + rcoSize d
 rcoSize (RCInstR d de) = 1 + rcoSize d + derivSize de
 rcoSize (RCCoInst d dco) = 1 + rcoSize d + coSize dco
@@ -188,29 +191,30 @@ altsOkSize :: AltsOk sig g alts cs ts r -> Int
 altsOkSize AltsNil = 1
 altsOkSize (AltsCons d rest) = 1 + derivSize d + altsOkSize rest
 
-altsROkSize :: AltsROk sig g alts cs i d j r -> Int
+altsROkSize :: AltsROk sig g alts cs ts i d j r -> Int
 altsROkSize AltsRNil = 1
 altsROkSize (AltsRCons fo d rest) = 1 + fieldsOfSize fo + derivSize d + altsROkSize rest
 
-wfKindSize :: WfKind sig k -> Int
+wfKindSize :: WfKind sig g k -> Int
 wfKindSize WfKType = 1
-wfKindSize (WfKIdx idx) = 1 + idxDeclSize idx
+wfKindSize (WfKTy ka) = 1 + kindSize ka
 
-idxDeclSize :: IdxDecl sig d -> Int
-idxDeclSize (MkIdxDecl fl l) = 1 + idxFlagsSize fl + lookupSize l
+closedKindSize :: ClosedKind n k -> Int
+closedKindSize ClKType = 1
+closedKindSize (ClKTy ca) = 1 + closedTySize ca
 
-idxFlagsSize :: IdxFlags sig fl ds rest -> Int
-idxFlagsSize IFNil = 1
-idxFlagsSize (IFIdx cs rest) = 1 + idxConsSize cs + idxFlagsSize rest
-idxFlagsSize (IFNot rest) = 1 + idxFlagsSize rest
+closedTySize :: ClosedTy n t -> Int
+closedTySize (ClVar lt) = 1 + leSize lt
+closedTySize (ClArr a b) = 1 + closedTySize a + closedTySize b
+closedTySize (ClAll k b) = 1 + closedKindSize k + closedTySize b
+closedTySize (ClPi a b) = 1 + closedTySize a + closedTySize b
+closedTySize (ClCoArr a b c) = 1 + closedTySize a + closedTySize b + closedTySize c
+closedTySize (ClCon ts) = 1 + closedTysSize ts
+closedTySize (ClPro ts fs) = 1 + closedTysSize ts + closedTysSize fs
 
-idxConsSize :: IdxCons sig fl cs -> Int
-idxConsSize IdxConsNil = 1
-idxConsSize (IdxConsCons fo fs rest) = 1 + fieldsOfSize fo + idxFieldsSize fs + idxConsSize rest
-
-idxFieldsSize :: IdxFields sig fl fs -> Int
-idxFieldsSize IdxFieldsNil = 1
-idxFieldsSize (IdxFieldsCons ld lf rest) = 1 + lookupSize ld + lookupSize lf + idxFieldsSize rest
+closedTysSize :: ClosedTys n ts -> Int
+closedTysSize ClNil = 1
+closedTysSize (ClCons t ts) = 1 + closedTySize t + closedTysSize ts
 
 rolesOkSize :: RolesOk sig rt ds rts -> Int
 rolesOkSize RolesNil = 1
@@ -230,17 +234,21 @@ roleSlotsSize RSNil = 1
 roleSlotsSize (RSEx rest) = 1 + roleSlotsSize rest
 roleSlotsSize (RSEq r1 r2 rest) = 1 + roleTySize r1 + roleTySize r2 + roleSlotsSize rest
 roleSlotsSize (RSField rf rest) = 1 + roleTySize rf + roleSlotsSize rest
-roleSlotsSize (RSFieldR rest) = 1 + roleSlotsSize rest
+roleSlotsSize (RSFieldR rf rest) = 1 + roleTySize rf + roleSlotsSize rest
+
+roleKindSize :: RoleKind rt rs k -> Int
+roleKindSize RKType = 1
+roleKindSize (RKTy ra) = 1 + roleTySize ra
 
 roleTySize :: RoleTy rt rs t req -> Int
 roleTySize RTPhant = 1
 roleTySize (RTVar l ge) = 1 + lookupSize l + roleGeSize ge
 roleTySize (RTArr a b) = 1 + roleTySize a + roleTySize b
-roleTySize (RTAll b) = 1 + roleTySize b
+roleTySize (RTAll rk b) = 1 + roleKindSize rk + roleTySize b
 roleTySize (RTPi a b) = 1 + roleTySize a + roleTySize b
 roleTySize (RTCoArr a b c) = 1 + roleTySize a + roleTySize b + roleTySize c
 roleTySize (RTCon l args) = 1 + lookupSize l + roleArgsSize args
-roleTySize (RTPro us) = 1 + roleTysSize us
+roleTySize (RTPro ts fs) = 1 + roleTysSize ts + roleTysSize fs
 
 roleArgsSize :: RoleArgs rt rs us drs req -> Int
 roleArgsSize RANil = 1
@@ -273,6 +281,7 @@ stepSize (SPushRCon Refl) = 1
 stepSize SPushRApp = 1
 stepSize SPushRAppR = 1
 stepSize SPushRTApp = 1
+stepSize SPushRTAppK = 1
 stepSize SPushRCoApp = 1
 stepSize (SCaseScrut st) = 1 + stepSize st
 stepSize (SCase l) = 1 + lookupSize l
@@ -316,27 +325,35 @@ fieldsOfSize :: FieldsOf slots fs -> Int
 fieldsOfSize FieldsOfNil = 1
 fieldsOfSize (FieldsOfCons rest) = 1 + fieldsOfSize rest
 
+noTmKindSize :: NoTmKind k -> Int
+noTmKindSize NoTmKType = 1
+noTmKindSize (NoTmKTy a) = 1 + noTmTySize a
+
 noTmTySize :: NoTmTy t -> Int
 noTmTySize NoTmVar = 1
 noTmTySize (NoTmArr a b) = 1 + noTmTySize a + noTmTySize b
-noTmTySize (NoTmAll b) = 1 + noTmTySize b
+noTmTySize (NoTmAll k b) = 1 + noTmKindSize k + noTmTySize b
 noTmTySize (NoTmPi a b) = 1 + noTmTySize a + noTmTySize b
 noTmTySize (NoTmCoArr a b c) = 1 + noTmTySize a + noTmTySize b + noTmTySize c
 noTmTySize (NoTmCon ts) = 1 + noTmTysSize ts
-noTmTySize (NoTmPro ts) = 1 + noTmTysSize ts
+noTmTySize (NoTmPro ts fs) = 1 + noTmTysSize ts + noTmTysSize fs
 
 noTmTysSize :: NoTmTys ts -> Int
 noTmTysSize NoTmNil = 1
 noTmTysSize (NoTmCons t ts) = 1 + noTmTySize t + noTmTysSize ts
 
+freshKSize :: FreshK x k -> Int
+freshKSize FKKType = 1
+freshKSize (FKKTy a) = 1 + freshTySize a
+
 freshTySize :: FreshTy x t -> Int
 freshTySize (FTyVar n) = 1 + neqSize n
 freshTySize (FTyTArr a b) = 1 + freshTySize a + freshTySize b
-freshTySize (FTyTAll b) = 1 + freshTySize b
+freshTySize (FTyTAll k b) = 1 + freshKSize k + freshTySize b
 freshTySize (FTyTPi a b) = 1 + freshTySize a + freshTySize b
 freshTySize (FTyTCoArr a b c) = 1 + freshTySize a + freshTySize b + freshTySize c
 freshTySize (FTyTCon ts) = 1 + freshTysSize ts
-freshTySize (FTyTPro ts) = 1 + freshTysSize ts
+freshTySize (FTyTPro ts fs) = 1 + freshTysSize ts + freshTysSize fs
 freshTySize (FTyTTm e) = 1 + freshESize e
 
 freshTysSize :: FreshTys x ts -> Int
@@ -349,7 +366,7 @@ freshCoSize (FCoCoRefl t) = 1 + freshTySize t
 freshCoSize (FCoCoSym c) = 1 + freshCoSize c
 freshCoSize (FCoCoTrans c1 c2) = 1 + freshCoSize c1 + freshCoSize c2
 freshCoSize (FCoCoCon cs) = 1 + freshCosSize cs
-freshCoSize (FCoCoPro cs) = 1 + freshCosSize cs
+freshCoSize (FCoCoPro ts cs) = 1 + freshTysSize ts + freshCosSize cs
 freshCoSize (FCoCoStep e1 e2) = 1 + freshESize e1 + freshESize e2
 freshCoSize (FCoCoNth c) = 1 + freshCoSize c
 freshCoSize (FCoCoField xs kos es c) = 1 + freshTysSize xs + freshCosSize kos + freshEsSize es + freshCoSize c
@@ -357,8 +374,9 @@ freshCoSize (FCoCoCall f cs) = 1 + freshESize f + freshCosSize cs
 freshCoSize (FCoCoFieldR xs kos es rc) = 1 + freshTysSize xs + freshCosSize kos + freshEsSize es + freshRCoSize rc
 freshCoSize (FCoCoCoArrL rc) = 1 + freshRCoSize rc
 freshCoSize (FCoCoCoArrR rc) = 1 + freshRCoSize rc
+freshCoSize (FCoCoAllDom rc) = 1 + freshRCoSize rc
 freshCoSize (FCoCoArr c1 c2) = 1 + freshCoSize c1 + freshCoSize c2
-freshCoSize (FCoCoAll c) = 1 + freshCoSize c
+freshCoSize (FCoCoAll k c) = 1 + freshKSize k + freshCoSize c
 freshCoSize (FCoCoPi a c) = 1 + freshTySize a + freshCoSize c
 freshCoSize (FCoCoDom c) = 1 + freshCoSize c
 freshCoSize (FCoCoCod c) = 1 + freshCoSize c
@@ -375,12 +393,13 @@ freshRCoSize (FRCoRCoTrans r1 r2) = 1 + freshRCoSize r1 + freshRCoSize r2
 freshRCoSize (FRCoRCoSub c) = 1 + freshCoSize c
 freshRCoSize (FRCoRCoNew ts) = 1 + freshTysSize ts
 freshRCoSize (FRCoRCoArr r1 r2) = 1 + freshRCoSize r1 + freshRCoSize r2
-freshRCoSize (FRCoRCoAll r) = 1 + freshRCoSize r
+freshRCoSize (FRCoRCoAll k r) = 1 + freshKSize k + freshRCoSize r
 freshRCoSize (FRCoRCoPi a r) = 1 + freshTySize a + freshRCoSize r
 freshRCoSize (FRCoRCoCon as) = 1 + freshRArgsSize as
 freshRCoSize (FRCoRCoDom r) = 1 + freshRCoSize r
 freshRCoSize (FRCoRCoCod r) = 1 + freshRCoSize r
 freshRCoSize (FRCoRCoInst r t) = 1 + freshRCoSize r + freshTySize t
+freshRCoSize (FRCoRCoInstK r t) = 1 + freshRCoSize r + freshTySize t
 freshRCoSize (FRCoRCoPiDom r) = 1 + freshRCoSize r
 freshRCoSize (FRCoRCoInstR r e) = 1 + freshRCoSize r + freshESize e
 freshRCoSize (FRCoRCoCoInst r c) = 1 + freshRCoSize r + freshCoSize c
@@ -400,7 +419,7 @@ freshESize (FEVar n) = 1 + neqSize n
 freshESize (FEELam a b) = 1 + freshTySize a + freshESize b
 freshESize (FEELamR a b) = 1 + freshTySize a + freshESize b
 freshESize (FEEApp f e) = 1 + freshESize f + freshESize e
-freshESize (FEETLam b) = 1 + freshESize b
+freshESize (FEETLam k b) = 1 + freshKSize k + freshESize b
 freshESize (FEETApp e t) = 1 + freshESize e + freshTySize t
 freshESize (FEECoLam a b e) = 1 + freshTySize a + freshTySize b + freshESize e
 freshESize (FEECoApp f c) = 1 + freshESize f + freshCoSize c
