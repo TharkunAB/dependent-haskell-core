@@ -11,6 +11,7 @@
 #   DEPENDENT_MATH          Path to dependent-math/src (default: sibling checkout).
 #   DEPENDENT_CONTAINERS    Path to dependent-containers/src (default: sibling checkout).
 #   DEPENDENT_TRANSFORMERS  Path to dependent-transformers/src (default: sibling checkout).
+#   DEPENDENT_MTL           Path to dependent-mtl/src (default: sibling checkout).
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 GHC=${DHCORE_GHC:-ghc}
@@ -18,6 +19,7 @@ DEPENDENT_BASE=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src
 DEPENDENT_MATH=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
 DEPENDENT_CONTAINERS=${DEPENDENT_CONTAINERS:-$ROOT/../dependent-libraries/dependent-containers/src}
 DEPENDENT_TRANSFORMERS=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
+DEPENDENT_MTL=${DEPENDENT_MTL:-$ROOT/../dependent-libraries/dependent-mtl/src}
 
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
   "$ROOT/importer/DepMain.hs" -o "$ROOT/_build/dhcore-import-dep"
@@ -32,7 +34,7 @@ check_module() {
   local stats=$1 label=$2 opt=$3 min_checked=$4 file=$5
   local out checked failed outside rejected accepted
   out=$("$ROOT/_build/dhcore-import-dep" \
-    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$ROOT/src" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$ROOT/_build/import-selfhost/O$opt" "$opt" "$file" both) || {
     echo "FAIL $label (-O$opt)"
     echo "$out"
@@ -63,7 +65,7 @@ check_module_omit() {
   local stats=$1 label=$2 min_checked=$3 file=$4
   local out checked failed outside
   out=$("$ROOT/_build/dhcore-import-dep" \
-    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$ROOT/src" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$ROOT/_build/import-selfhost/O0" 0 "$file" omit) || {
     echo "FAIL $label (-O0 omit)"
     echo "$out"
@@ -95,6 +97,7 @@ run_O1() {
   check_module "$s" "Data.Tuple.Dependent.Internal" 1 13 "$DEPENDENT_BASE/Data/Tuple/Dependent/Internal.hs"
   check_module "$s" "Data.List.Dependent" 1 4 "$DEPENDENT_BASE/Data/List/Dependent.hs"
   check_module "$s" "Data.Function.Dependent" 1 8 "$DEPENDENT_BASE/Data/Function/Dependent.hs"
+  check_module "$s" "Data.Sigma.Dependent" 1 4 "$DEPENDENT_BASE/Data/Sigma/Dependent.hs"
   check_module "$s" "Data.Iso.Dependent.Internal" 1 12 "$DEPENDENT_MATH/Data/Iso/Dependent/Internal.hs"
   check_module "$s" "Data.Relation.Dependent.Internal" 1 2 "$DEPENDENT_MATH/Data/Relation/Dependent/Internal.hs"
   check_module "$s" "Data.Algebra.Dependent.Internal" 1 2 "$DEPENDENT_MATH/Data/Algebra/Dependent/Internal.hs"
@@ -121,6 +124,7 @@ run_O0() {
   check_module "$s" "Data.Tuple.Dependent.Internal" 0 13 "$DEPENDENT_BASE/Data/Tuple/Dependent/Internal.hs"
   check_module "$s" "Data.List.Dependent" 0 4 "$DEPENDENT_BASE/Data/List/Dependent.hs"
   check_module "$s" "Data.Function.Dependent" 0 8 "$DEPENDENT_BASE/Data/Function/Dependent.hs"
+  check_module "$s" "Data.Sigma.Dependent" 0 4 "$DEPENDENT_BASE/Data/Sigma/Dependent.hs"
   check_module "$s" "Data.Iso.Dependent.Internal" 0 12 "$DEPENDENT_MATH/Data/Iso/Dependent/Internal.hs"
   check_module "$s" "Data.Relation.Dependent.Internal" 0 2 "$DEPENDENT_MATH/Data/Relation/Dependent/Internal.hs"
   check_module "$s" "Data.Algebra.Dependent.Internal" 0 2 "$DEPENDENT_MATH/Data/Algebra/Dependent/Internal.hs"
@@ -128,7 +132,7 @@ run_O0() {
   check_module "$s" "Data.List.Sorted.Dependent.Internal" 0 3 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent/Internal.hs"
   # Real-world milestones at -O0 (upstream dependencies first so .hi unfoldings populate cleanly).
   check_module "$s" "Data.Type.Equality.Dependent" 0 11 "$DEPENDENT_BASE/Data/Type/Equality/Dependent.hs"
-  check_module "$s" "Data.Nat.Dependent.Internal" 0 18 "$DEPENDENT_BASE/Data/Nat/Dependent/Internal.hs"
+  check_module "$s" "Data.Nat.Dependent.Internal" 0 20 "$DEPENDENT_BASE/Data/Nat/Dependent/Internal.hs"
   check_module "$s" "Data.Decision" 0 16 "$DEPENDENT_BASE/Data/Decision.hs"
   check_module "$s" "Data.Fin.Dependent" 0 7 "$DEPENDENT_BASE/Data/Fin/Dependent.hs"
   check_module "$s" "Data.Vec.Dependent" 0 14 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
@@ -157,9 +161,11 @@ run_O0() {
   check_module "$s" "Data.Lattice.FixedPoint.Dependent.Internal" 0 1 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent/Internal.hs"
   check_module "$s" "Data.Lattice.FixedPoint.Dependent" 0 3 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent.hs"
   check_module "$s" "Data.Category.Dependent.Internal" 0 10 "$DEPENDENT_MATH/Data/Category/Dependent/Internal.hs"
-  check_module "$s" "Data.Category.Dependent" 0 8 "$DEPENDENT_MATH/Data/Category/Dependent.hs"
-  check_module "$s" "Data.Category.Functor.Dependent" 0 10 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs"
+  check_module "$s" "Data.Category.Dependent" 0 14 "$DEPENDENT_MATH/Data/Category/Dependent.hs"
+  check_module "$s" "Data.Category.Functor.Dependent" 0 18 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs"
   check_module "$s" "Data.Category.Limits.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs"
+  check_module "$s" "Data.Category.Yoneda.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs"
+  check_module "$s" "Data.Category.Topos.Dependent" 0 11 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs"
   check_module "$s" "Data.NatMap.Dependent.Internal" 0 24 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent/Internal.hs"
   check_module "$s" "Data.NatMap.Dependent" 0 29 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent.hs"
   check_module "$s" "Data.NatSet.Dependent.Internal" 0 17 "$DEPENDENT_CONTAINERS/Data/NatSet/Dependent/Internal.hs"
@@ -175,15 +181,18 @@ run_O0() {
   check_module "$s" "Data.Graph.Dependent" 0 9 "$DEPENDENT_CONTAINERS/Data/Graph/Dependent.hs"
   check_module "$s" "Data.Sequence.Dependent" 0 10 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs"
   check_module "$s" "Control.Monad.Chain.Dependent" 0 19 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
+  check_module "$s" "Control.Monad.Lawful.Dependent" 0 10 "$DEPENDENT_TRANSFORMERS/Control/Monad/Lawful/Dependent.hs"
+  check_module "$s" "Control.Monad.Trans.Identity.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Identity/Dependent.hs"
   check_module "$s" "Control.Monad.Trans.Except.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Except/Dependent.hs"
   check_module "$s" "Control.Monad.Trans.Reader.Dependent" 0 2 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Reader/Dependent.hs"
   check_module "$s" "Control.Monad.Trans.State.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/State/Dependent.hs"
   check_module "$s" "Control.Monad.Trans.Writer.Dependent" 0 2 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Writer/Dependent.hs"
+  check_module "$s" "Control.Monad.Error.Class.Dependent" 0 6 "$DEPENDENT_MTL/Control/Monad/Error/Class/Dependent.hs"
   check_module "$s" "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs"
   check_module "$s" "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
-  check_module "$s" "DHCore.Dep.Syntax" 0 72 "$ROOT/src/DHCore/Dep/Syntax.hs"
+  check_module "$s" "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs"
   check_module "$s" "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs"
-  check_module "$s" "DHCore.Dep.Untyped" 0 43 "$ROOT/src/DHCore/Dep/Untyped.hs"
+  check_module "$s" "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs"
   check_module "$s" "DHCore.Dep.Ends" 0 40 "$ROOT/src/DHCore/Dep/Ends.hs"
   check_module "$s" "DHCore.Dep.Step" 0 6 "$ROOT/src/DHCore/Dep/Step.hs"
   check_module "$s" "DHCore.Dep.Typing" 0 9 "$ROOT/src/DHCore/Dep/Typing.hs"

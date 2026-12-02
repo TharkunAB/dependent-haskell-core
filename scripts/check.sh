@@ -343,11 +343,45 @@ else
   exit 1
 fi
 
+# shellcheck disable=SC2046
+depclass=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepClass.hs" $(ex_opts 0 1 2)) || {
+  echo "$depclass"
+  exit 1
+}
+echo "$depclass"
+if grep -q "^OK   useFlag " <<<"$depclass" &&
+  grep -q "^OK   evalFlagBool " <<<"$depclass" &&
+  grep -q "^OK   evalFlagNat " <<<"$depclass" &&
+  grep -q "^OK   diffMaybe " <<<"$depclass" &&
+  grep -q "^OK   evalEqMaybe " <<<"$depclass" &&
+  grep -q "^OK   evalNeqMaybe " <<<"$depclass" &&
+  grep -q "^OK   eqViaOrd " <<<"$depclass" &&
+  grep -q "^OK   ltViaOrd " <<<"$depclass" &&
+  grep -q "^OK   evalLtOrd " <<<"$depclass" &&
+  grep -q "^OK   evalMyMap " <<<"$depclass" &&
+  grep -q "^OK   withDict " <<<"$depclass" &&
+  grep -q "^OK   evalDict " <<<"$depclass" &&
+  grep -q "^OK   checkEqBox " <<<"$depclass" &&
+  grep -q "^OK   evalEqBox " <<<"$depclass" &&
+  grep -q "^OK   useCG " <<<"$depclass" &&
+  grep -q "^OK   evalCG " <<<"$depclass" &&
+  grep -q "^OK   castBySame " <<<"$depclass" &&
+  grep -q "^OK   evalSame " <<<"$depclass" &&
+  grep -q "^OK   evalIsZero " <<<"$depclass" &&
+  grep -q "^OK   evalIsNotZero " <<<"$depclass" &&
+  grep -q "^46 checked, 0 failed, 0 outside the subset" <<<"$depclass" &&
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^44 checked, 0 failed, 0 outside the subset" <<<"$depclass"; }; then
+  echo "PASS DepClass.hs"
+else
+  echo "FAIL DepClass.hs: expected 46 bindings at -O0 and 44 at -O1/-O2 in the subset"
+  exit 1
+fi
+
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP useTmBox" <<<"$depout" &&
   grep -q "^SKIP useTypeFam" <<<"$depout" &&
-  grep -q "^SKIP useFlag" <<<"$depout" &&
+  grep -q "^SKIP useCoercible" <<<"$depout" &&
   grep -q "^2 checked, 0 failed, 4 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else

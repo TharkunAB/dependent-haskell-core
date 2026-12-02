@@ -2,12 +2,13 @@
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE TypeOperators #-}
 
-{- | Dependent Core outside the subset of the second kernel (slice 7):
+{- | Dependent Core outside the subset of the second kernel (slice 8a):
 an expression ('TTm') in a constructor field type, a closed type family,
-and a type-class constraint.
+and a representational equality class ('Coercible').
 -}
 module DepOutside where
 
+import Data.Coerce (Coercible, coerce)
 import Data.Kind (Type)
 
 data Nat = Z | S Nat
@@ -36,9 +37,6 @@ type family F a :: Type where
 useTypeFam :: F Bool -> Nat
 useTypeFam n = n
 
-class Flag a where
-    flagOf :: a -> Bool
-
--- | Outside the subset: type-class dictionary constraint.
-useFlag :: forall (a :: Type). (Flag a) => a -> Bool
-useFlag = flagOf
+-- | Outside the subset: representational equality class (non-nominal ~R# constraint).
+useCoercible :: forall (a :: Type) (b :: Type). (Coercible a b) => a -> b
+useCoercible = coerce
