@@ -443,9 +443,18 @@ bumpAtLe ::
     Lookup full p r' ->
     RoleGe r' req ->
     RolesLe (bumpAt p req rs) rs'
-bumpAtLe _ _ [] RLENil _ _ _ = RLENil
-bumpAtLe Zero req (r : _) (RLECons g1 l1) (PECons _) Here ge = RLECons (maxRoleLub r req g1 ge) l1
-bumpAtLe (Succ p) req (_ : rs) (RLECons g1 l1) (PECons pe) (There l) ge = RLECons g1 (bumpAtLe p req rs l1 pe l ge)
+bumpAtLe p req rs le pe l ge = case rs of
+    [] -> case le of
+        RLENil -> case p of
+            Zero -> RLENil
+            Succ _ -> RLENil
+    r : rs' -> case le of
+        RLECons g1 l1 -> case pe of
+            PECons pe' -> case p of
+                Zero -> case l of
+                    Here -> RLECons (maxRoleLub r req g1 ge) l1
+                Succ p' -> case l of
+                    There l' -> RLECons g1 (bumpAtLe p' req rs' l1 pe' l' ge)
 
 -- | 'bumpVar' stays below any sound role list.
 bumpVarLe ::

@@ -35,7 +35,6 @@ import DHCore.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
-import Data.Void (absurd)
 import GHC.List (List)
 
 {- Note [Retained types in typing lemmas]
@@ -127,7 +126,7 @@ allBodyOf ::
     HasType sig n g e (TAll b) ->
     Is b
 allBodyOf sig n g e d = case synth sig n g e of
-    Untypable ne -> absurd (ne d)
+    Untypable ne -> case ne d of {}
     Typed te d' -> case typeUnique d' d of
         Refl -> case Is te of
             Is (TAll b') -> Is b'
@@ -140,7 +139,7 @@ conArgsOf ::
     HasType sig n g e (TCon d ts) ->
     Is ts
 conArgsOf sig n g e d = case synth sig n g e of
-    Untypable ne -> absurd (ne d)
+    Untypable ne -> case ne d of {}
     Typed te d' -> case typeUnique d' d of
         Refl -> case Is te of
             Is (TCon _ ts') -> Is ts'

@@ -73,6 +73,10 @@ check ClosedEvalRetainedCtor "GHC-83865" ClosedEvalRetainedCtor \
   --make -O0 -dynamic-too Client.hs
 check TopLevelConstantTypeMismatch "GHC-83865" TopLevelConstantTypeMismatch \
   --make -fno-code Client.hs
+check TotalityExistentialNonPositive "GHC-92841" . \
+  -O0 -fno-code -ddump-totality -Wnon-positive-datatypes TotalityExistentialNonPositive.hs
+check TotalityForeachSubtermNotTracked "GHC-92842" . \
+  -O0 -fno-code -ddump-totality -Wnon-total-bindings TotalityForeachSubtermNotTracked.hs
 
 # This repro is a GHC API program: build it, then run it on Mod.hs.
 mkdir -p "$WORK/api"

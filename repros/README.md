@@ -4,7 +4,7 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-Status below is on rev `b894f8af5a` (GHC 10.1.20261115.1): 1 open fork limitation, 1 stock GHC (`#15450`), 31 changed.
+Status below is on rev `b894f8af5a` (GHC 10.1.20261115.1): 3 open fork issues, 1 stock GHC (`#15450`), 31 changed.
 
 | Repro | Kind | Status (`b894f8af5a`) | Summary |
 | --- | --- | --- | --- |
@@ -41,3 +41,5 @@ Status below is on rev `b894f8af5a` (GHC 10.1.20261115.1): 1 open fork limitatio
 | `PromotedRetainedGadtTypeable.hs` | bug (Typeable) | fixed (`43ae6aa3da`) | Promoting a constructor with a retained field (`MkDecl :: foreach (k :: Nat) -> Ty k -> Decl`) inside a GADT constructor index (`PMk :: P (MkDecl k t)`) fails `Typeable` binding generation with GHC-45510 (`Term variable '...$tc'MkDecl' cannot be used here`) unless `-dno-typeable-binds` is passed. |
 | `ClosedEvalRetainedCtor/` | limitation (closed eval) | fixed (`5694aaa51b`) | GHC's compile-time closed evaluator (`-dynamic-too`) evaluates calls on an indexed GADT (`Expr Z`), but fails to reduce calls whose argument contains a constructor with a retained field (`MkDecl Z ...`, GHC-83865). |
 | `TopLevelConstantTypeMismatch/` | bug (type checker) | fixed (`b894f8af5a`, compiles) | Passing an imported 0-ary constant `Def.c` to a retained argument `useB :: foreach (b :: Def.B) -> b :~: Def.c -> Def.B` fails with GHC-83865 (`Couldn't match type 'Def.c' with 'Def.c'`), because the opaque retained-value representation does not unify with the type-level `Def.c` reference. |
+| `TotalityExistentialNonPositive.hs` | bug (totality) | **reproduces** | Non-recursive GADTs wrapping strictly positive GADTs with a poly-kinded existential index (`Join` over `Star`, `LookupAt` over `Lookup` in `dependent-math`) are reported non-positive (GHC-92841). |
+| `TotalityForeachSubtermNotTracked.hs` | bug (totality) | **reproduces** | Structural recursion over two `foreach` arguments (`S p' -> p'`, `_ : xs' -> xs'`) is reported as "recursion does not decrease" (GHC-92842), affecting `listDecEqLe`, `listSlackLe`, and `bumpAtMono`. |

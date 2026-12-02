@@ -214,6 +214,7 @@ else
   echo "$depout"
   exit 1
 fi
+"$ROOT/scripts/import-selfhost.sh"
 echo "=== negative controls ==="
 fail=0
 # check_negative DIR FLAGS...: each module of DIR must fail with its code.

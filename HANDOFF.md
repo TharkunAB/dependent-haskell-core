@@ -8,7 +8,8 @@ of the fork (`b894f8af5a`, Wave 9a). The last green results are:
 - 193/193 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
 - the compile-time checks (`test/Static.hs`, `test/DepStatic.hs`, and `test/CompileTime.hs` for both kernels);
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
-- the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (53/53 at -O0, 52/52 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`), `DepEq.hs` (16/16 at -O0, 17/17 at -O1 and -O2, including `(:~:)` induction proofs, boxed `(~)`, and partial retained wrappers), `DepHO.hs` (19/19 at -O0, 24/24 at -O1 and -O2, including `FunBox`, `Dec`, `Iso`, `PolyBox`, `DepFunBox`, and nominal/representational casts on higher-order ADTs) and `DepOutside.hs` (2/8 checked, 6/8 cleanly skipped), and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
+- the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (53/53 at -O0, 52/52 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`), `DepEq.hs` (16/16 at -O0, 17/17 at -O1 and -O2, including `(:~:)` induction proofs, boxed `(~)`, and partial retained wrappers), `DepHO.hs` (19/19 at -O0, 24/24 at -O1 and -O2, including `FunBox`, `Dec`, `Iso`, `PolyBox`, `DepFunBox`, and nominal/representational casts on higher-order ADTs), `DepOutside.hs` (2/8 checked, 6/8 cleanly skipped), and in the `omit` mode on `DepReject.hs` and `DepTele.hs`;
+- the real-world self-hosting milestone suite (`scripts/import-selfhost.sh`): 6 real `dependent-base` / `dependent-math` modules 100% checked at `-O0` and `-O1` (`Data.Ord.Dependent`, `Data.Either.Dependent.Internal`, `Data.Maybe.Dependent.Internal`, `Data.Tuple.Dependent.Internal`, `Data.List.Dependent`, `Data.Iso.Dependent.Internal`) plus partial real-world checks on `Data.Nat.Dependent.Internal`, `Data.Decision`, `Data.Vec.Dependent`, `Data.List.Thinning.Dependent.Internal`, `Data.Nat.Order.Dependent`, `DHCore.Type`, `DHCore.Subst`, `DHCore.Dep.Syntax`, `DHCore.Dep.Sig`, and `DHCore.Dep.Untyped` (0 failed, 100% mutated bindings rejected);
 - 10/10 negative controls (first and second kernel, runtime and compile-time).
 
 - **Plain kernel** (`src/DHCore/*.hs`): System F with algebraic datatypes, `case`, `let` and `fix`. It has:
@@ -145,7 +146,7 @@ second judgment", records the decision and the thesis citations.
 
 ## Compiler findings that shape the code
 
-The repros in `repros/` record compiler limitations and bugs found by this project. On `b894f8af5a`, 31 of 33 repros are fixed or changed, 1 (`DepMatchApp.hs`) is stock GHC `#15450`, and 1 fork limitation remains open (`repros/README.md`). Workarounds still active in the code:
+The repros in `repros/` record compiler limitations and bugs found by this project. On `b894f8af5a`, 31 of 35 repros are fixed or changed, 1 (`DepMatchApp.hs`) is stock GHC `#15450`, and 3 fork limitations remain open (`repros/README.md`). Workarounds still active in the code:
 
 - **Export rule:** each exported function of a dependent module is written `f (..)`, so that importers can reduce it in types.
 - **No-change rebuilds with `-fno-code` recompile everything** ("[Missing bytecode]"): after a compiler promotion, delete `_build/`.
@@ -155,7 +156,7 @@ The repros in `repros/` record compiler limitations and bugs found by this proje
 - **A dependent case on the head of an application under a GADT match** (`repros/DepMatchApp.hs`, stock GHC `#15450`): reports an empty case in an impossible alternative as non-exhaustive; match the head with one equation per constructor (`triangleApp`, `triangleCase`, `triangleCaseR` in `DHCore.Dep.Par`).
 - **In types, a promoted constructor whose name is also a type needs a tick:** `'Repl`.
 - **A non-dependent module (tests, drivers)** can call `foreach` functions, but its signatures cannot mention term values. Wrap such a call, as `synthTy` in `importer/DepMain.hs` does.
-- **Status of `check-repros.sh` on `b894f8af5a`:** 31 `CHANGED`, 1 open fork limitation (`RetainedArgNotCertified`), and 1 stock GHC `#15450` (`DepMatchApp`). Earlier workarounds for fixed bugs (monomorphic `Is*`/`Got`/`SlotVal` wrappers, `SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
+- **Status of `check-repros.sh` on `b894f8af5a`:** 31 `CHANGED`, 3 open fork limitations (`RetainedArgNotCertified`, `TotalityExistentialNonPositive`, `TotalityForeachSubtermNotTracked`), and 1 stock GHC `#15450` (`DepMatchApp`). Earlier workarounds for fixed bugs (monomorphic `Is*`/`Got`/`SlotVal` wrappers, `SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
 
 ## Gotchas
 

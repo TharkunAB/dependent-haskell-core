@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Check real modules from dependent-libraries and this repository with the
+# dependent Core importer, in plain and mutation modes.
+#
+# Usage: scripts/import-selfhost.sh
+#
+# Environment:
+#   DHCORE_GHC        Path to the Dependent Haskell ghc (default: ghc on PATH).
+#   DEPENDENT_BASE    Path to dependent-base/src (default: sibling checkout).
+#   DEPENDENT_MATH    Path to dependent-math/src (default: sibling checkout).
+set -euo pipefail
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+GHC=${DHCORE_GHC:-ghc}
+DEPENDENT_BASE=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
+DEPENDENT_MATH=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
+
+"$ROOT/scripts/ghc.sh" importer-dep --make -O0 -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
+  "$ROOT/importer/DepMain.hs" -o "$ROOT/_build/dhcore-import-dep"
+libdir=$("$GHC" --print-libdir)
+mkdir -p "$ROOT/_build/import-selfhost/O0" "$ROOT/_build/import-selfhost/O1"
+
+total_modules=0
+total_checked=0
+total_rejected=0
+
+# check_module LABEL OPTLEVEL MIN_CHECKED FILE
+check_module() {
+  local label=$1 opt=$2 min_checked=$3 file=$4
+  local out mut_out checked failed outside rejected accepted
+  out=$("$ROOT/_build/dhcore-import-dep" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$ROOT/src" \
+    "$libdir" "$ROOT/_build/import-selfhost/O$opt" "$opt" "$file") || {
+    echo "FAIL $label (-O$opt)"
+    echo "$out"
+    exit 1
+  }
+  read -r checked failed outside < <(
+    awk '/ checked, [0-9]+ failed, [0-9]+ outside the subset$/ { print $1, $3, $5 }' <<<"$out" | tail -n 1
+  )
+  if [[ -z "${checked:-}" || "$failed" -ne 0 || "$checked" -lt "$min_checked" ]]; then
+    echo "FAIL $label (-O$opt): expected >= $min_checked checked and 0 failed, got: ${checked:-?} checked, ${failed:-?} failed"
+    echo "$out"
+    exit 1
+  fi
+  mut_out=$("$ROOT/_build/dhcore-import-dep" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$ROOT/src" \
+    "$libdir" "$ROOT/_build/import-selfhost/O$opt" "$opt" "$file" mutate) || {
+    echo "FAIL $label (-O$opt mutate)"
+    echo "$mut_out"
+    exit 1
+  }
+  read -r rejected accepted < <(
+    awk '/ changed bindings rejected, [0-9]+ accepted,/ { print $1, $5 }' <<<"$mut_out" | tail -n 1
+  )
+  if [[ -z "${rejected:-}" || "$accepted" -ne 0 ]]; then
+    echo "FAIL $label (-O$opt mutate): expected 0 accepted, got: ${rejected:-?} rejected, ${accepted:-?} accepted"
+    echo "$mut_out"
+    exit 1
+  fi
+  echo "PASS $label (-O$opt): $checked checked, $outside outside, $rejected mutated rejected"
+  total_modules=$((total_modules + 1))
+  total_checked=$((total_checked + checked))
+  total_rejected=$((total_rejected + rejected))
+}
+
+echo "=== real-world self-hosting milestones (second kernel) ==="
+
+# 100%-checked modules from dependent-base and dependent-math (-O0 and -O1).
+for opt in 0 1; do
+  check_module "Data.Ord.Dependent" "$opt" 1 "$DEPENDENT_BASE/Data/Ord/Dependent.hs"
+  check_module "Data.Either.Dependent.Internal" "$opt" 9 "$DEPENDENT_BASE/Data/Either/Dependent/Internal.hs"
+  check_module "Data.Maybe.Dependent.Internal" "$opt" 9 "$DEPENDENT_BASE/Data/Maybe/Dependent/Internal.hs"
+  check_module "Data.Tuple.Dependent.Internal" "$opt" 13 "$DEPENDENT_BASE/Data/Tuple/Dependent/Internal.hs"
+  check_module "Data.List.Dependent" "$opt" 6 "$DEPENDENT_BASE/Data/List/Dependent.hs"
+  check_module "Data.Iso.Dependent.Internal" "$opt" 12 "$DEPENDENT_MATH/Data/Iso/Dependent/Internal.hs"
+done
+
+# Partial real-world milestones from dependent-base, dependent-math, and DHCore (-O0).
+check_module "Data.Nat.Dependent.Internal" 0 16 "$DEPENDENT_BASE/Data/Nat/Dependent/Internal.hs"
+check_module "Data.Decision" 0 14 "$DEPENDENT_BASE/Data/Decision.hs"
+check_module "Data.Vec.Dependent" 0 12 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
+check_module "Data.List.Thinning.Dependent.Internal" 0 6 "$DEPENDENT_MATH/Data/List/Thinning/Dependent/Internal.hs"
+check_module "Data.Nat.Order.Dependent" 0 12 "$DEPENDENT_MATH/Data/Nat/Order/Dependent.hs"
+check_module "DHCore.Type" 0 3 "$ROOT/src/DHCore/Type.hs"
+check_module "DHCore.Subst" 0 2 "$ROOT/src/DHCore/Subst.hs"
+check_module "DHCore.Dep.Syntax" 0 14 "$ROOT/src/DHCore/Dep/Syntax.hs"
+check_module "DHCore.Dep.Sig" 0 8 "$ROOT/src/DHCore/Dep/Sig.hs"
+check_module "DHCore.Dep.Untyped" 0 3 "$ROOT/src/DHCore/Dep/Untyped.hs"
+
+echo "PASS selfhost: $total_modules runs, $total_checked bindings checked (0 failed), $total_rejected mutated rejected"

@@ -31,7 +31,7 @@ import DHCore.DepImport
 import Data.Nat.Dependent (Nat (..), natToInt)
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
 import qualified GHC.Core as Core
-import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), gopt_set, gopt_unset)
+import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), ModRenaming (..), PackageArg (..), PackageFlag (..), gopt_set, gopt_unset)
 import GHC.Driver.Session (updOptLevel)
 import GHC.Types.Name (getOccString)
 import System.Environment (getArgs)
@@ -48,14 +48,22 @@ bindings with the failing alternatives dropped ('omitFailing').
 data Mode = Plain | Mutate | Omit
     deriving (Eq)
 
+-- | Split leading @-I DIR@ flags from the positional arguments.
+parseIncludeFlags :: [String] -> ([FilePath], [String])
+parseIncludeFlags ("-I" : d : rest) =
+    let (ds, pos) = parseIncludeFlags rest in (d : ds, pos)
+parseIncludeFlags rest = ([], rest)
+
 main :: IO ()
 main = do
-    args <- getArgs
-    (libdir, out, opt, file, mode) <- case args of
+    (incDirs, posArgs) <- parseIncludeFlags <$> getArgs
+    (libdir, out, opt, file, mode) <- case posArgs of
         [l, d, o, f] -> pure (l, d, read o, f, Plain)
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep LIBDIR OUTDIR OPTLEVEL FILE [mutate|omit]" >> exitFailure
+        _ -> putStrLn "usage: dhcore-import-dep [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|omit]" >> exitFailure
+    let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
+        extraPkgs = map exposePkg ["base", "ghc-experimental", "ghc-internal"]
     -- See "Main" of the first importer for the backend settings.
     cm <- runGhc (Just libdir) $ do
         dflags <- getSessionDynFlags
@@ -63,7 +71,17 @@ main = do
                 gopt_unset
                     ( foldl
                         gopt_set
-                        (updOptLevel opt dflags{packageEnv = Just "-", ghcLink = NoLink, objectDir = Just out, hiDir = Just out, importPaths = [takeDirectory file]})
+                        ( updOptLevel
+                            opt
+                            dflags
+                                { packageEnv = Just "-"
+                                , packageFlags = extraPkgs ++ packageFlags dflags
+                                , ghcLink = NoLink
+                                , objectDir = Just out
+                                , hiDir = Just out
+                                , importPaths = incDirs ++ [takeDirectory file]
+                                }
+                        )
                         [Opt_NoTypeableBinds, Opt_DoCoreLinting]
                     )
                     Opt_ZapCoercions
