@@ -32,7 +32,7 @@ import DHCore.Dep.Lemmas
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, typedCanon, unreflectTyping)
 import DHCore.Dep.Rel (relWk, relWkCo, relWkKind)
 import DHCore.Dep.Sig (slotOrder (..))
-import DHCore.Dep.StepLemmas (shiftCohRepl, shiftUnreflect, stepSubst, substApplyTyArgs, substCall, substCanonTm, substCohRepl, substInstSlotAt, substParamsKindU, substParamsListU, substParamsU, substPushEsOrd, substPushEsOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substUnreflect)
+import DHCore.Dep.StepLemmas (shiftCohRepl, shiftUnreflect, stepSubst, substApplyTyArgs, substCall, substCanonTm, substCohRepl, substInstSlotAt, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrd, substPushEsOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substUnreflect)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
@@ -485,6 +485,26 @@ coSubst sig c g g' k0 e0 (CoPi a co) sub (CPi ka d) = case shiftCohRepl Zero k0 
                 (under sig c g' sub)
                 d
             )
+coSubst sig c g g' k0 e0 (CoPiD c1 c2) sub (CPiD d1 ka d2) = case coEnds sig g c1 d1 of
+    Is2 a1 _ -> case coEnds sig (ERet a1 : g) c2 d2 of
+        Is2 _ b2 -> case shiftCohRepl Zero k0 e0 of
+            Refl -> case substPiDRight c k0 e0 c1 b2 of
+                Refl ->
+                    CPiD
+                        (coSubst sig c g g' k0 e0 c1 sub d1)
+                        (kindSubst sig c g g' k0 e0 a1 sub ka)
+                        ( coSubst
+                            sig
+                            (Succ c)
+                            (ERet a1 : g)
+                            (ERet (substTy c (cohRepl k0 e0) a1) : g')
+                            (shiftCo Zero k0)
+                            (shiftE Zero e0)
+                            c2
+                            (under sig c g' sub)
+                            d2
+                        )
+coSubst sig c g g' k0 e0 (CoPiDom co) sub (CPiDom d) = CPiDom (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoDom co) sub (CDom d) = CDom (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoCod co) sub (CCod d) = CCod (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoInst co t) sub (CInst d kt) = case coEnds sig g co d of
@@ -495,6 +515,9 @@ coSubst sig c g g' k0 e0 (CoInst co t) sub (CInst d kt) = case coEnds sig g co d
                     Refl -> case substCohRepl c k0 e0 (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect t) of
                         Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
                             Refl -> CInst (coSubst sig c g g' k0 e0 co sub d) (kindSubst sig c g g' k0 e0 t sub kt)
+coSubst sig c g g' k0 e0 (CoGRefl t co) sub (CGRefl kt d) =
+    case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
+        Refl -> CGRefl (kindSubst sig c g g' k0 e0 t sub kt) (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoField j k xs kos es co) sub (CField dk eqSp1 eqSp2 ld lc sa fo ok eq1 eq2) = case coEnds sig g co dk of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
@@ -623,6 +646,25 @@ rcoSubst sig c g g' k0 e0 (RCoPi a r) sub (RCPi ka d) = case shiftCohRepl Zero k
                 (under sig c g' sub)
                 d
             )
+rcoSubst sig c g g' k0 e0 (RCoPiD r1 r2) sub (RCPiD d1 ka d2) = case rcoEnds sig g r1 d1 of
+    Is2 a1 _ -> case rcoEnds sig (ERet a1 : g) r2 d2 of
+        Is2 _ b2 -> case shiftCohRepl Zero k0 e0 of
+            Refl -> case substPiDRightR c k0 e0 r1 b2 of
+                Refl ->
+                    RCPiD
+                        (rcoSubst sig c g g' k0 e0 r1 sub d1)
+                        (kindSubst sig c g g' k0 e0 a1 sub ka)
+                        ( rcoSubst
+                            sig
+                            (Succ c)
+                            (ERet a1 : g)
+                            (ERet (substTy c (cohRepl k0 e0) a1) : g')
+                            (shiftCo Zero k0)
+                            (shiftE Zero e0)
+                            r2
+                            (under sig c g' sub)
+                            d2
+                        )
 rcoSubst sig c g g' k0 e0 (RCoCon d rargs) sub (RCCon rsig lr drs) = case rcoArgsEnds sig g rargs drs of
     Is2 ts1 ts2 -> case substApplyTyArgs c (cohRepl k0 e0) (TCon d) ts1 of
         Refl -> case substApplyTyArgs c (cohRepl k0 e0) (TCon d) ts2 of

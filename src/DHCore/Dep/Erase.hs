@@ -45,6 +45,10 @@ module DHCore.Dep.Erase (
     revUs (..),
     eraseRevAppendTys (..),
     eraseRevTys (..),
+    substSelfShiftVarM (..),
+    substSelfShiftVar (..),
+    substSelfShiftU (..),
+    substSelfShiftUs (..),
 ) where
 
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
@@ -53,7 +57,7 @@ import DHCore.Dep.Step
 import DHCore.Dep.StepLemmas (shiftCohRepl)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Untyped
-import DHCore.Type (thick (..))
+import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -774,3 +778,60 @@ eraseRevAppendTys (t : ts) acc = eraseRevAppendTys ts (t : acc)
 -- | Erasure commutes with 'revTys'.
 eraseRevTys :: foreach (ts :: List Ty) -> eraseTys (revTys ts) :~: revUs (eraseTys ts)
 eraseRevTys ts = eraseRevAppendTys ts []
+
+-- | Lift 'substSelfShiftVar' under one 'Succ' binder by matching on the 'Maybe' result directly.
+substSelfShiftVarM ::
+    foreach (c :: Nat) (x :: Nat) (m :: Maybe Nat) ->
+    substVarU (UVar c) m :~: UVar x ->
+    substVarU (UVar (Succ c)) (maybeSucc m) :~: UVar (Succ x)
+substSelfShiftVarM _ _ Nothing Refl = Refl
+substSelfShiftVarM _ _ (Just _) Refl = Refl
+
+-- | Substituting @UVar c@ at position @c@ into a variable shifted at @Succ c@ is the identity.
+substSelfShiftVar ::
+    foreach (c :: Nat) (x :: Nat) ->
+    substVarU (UVar c) (thick c (shiftVar (Succ c) x)) :~: UVar x
+substSelfShiftVar Zero Zero = Refl
+substSelfShiftVar Zero (Succ _) = Refl
+substSelfShiftVar (Succ _) Zero = Refl
+substSelfShiftVar (Succ c) (Succ x) =
+    substSelfShiftVarM c x (thick c (shiftVar (Succ c) x)) (substSelfShiftVar c x)
+
+-- | Substituting @UVar c@ at position @c@ into a term shifted at @Succ c@ is the identity.
+substSelfShiftU ::
+    foreach (c :: Nat) (u :: U) ->
+    substU c (UVar c) (shiftU (Succ c) u) :~: u
+substSelfShiftU c (UVar x) = substSelfShiftVar c x
+substSelfShiftU c (ULam b) = case substSelfShiftU (Succ c) b of
+    Refl -> Refl
+substSelfShiftU c (UApp f a) = case substSelfShiftU c f of
+    Refl -> case substSelfShiftU c a of
+        Refl -> Refl
+substSelfShiftU c (UCon d i us) = case substSelfShiftUs c us of
+    Refl -> Refl
+substSelfShiftU c (UNode tg d us) = case substSelfShiftUs c us of
+    Refl -> Refl
+substSelfShiftU c (UTyApp f a) = case substSelfShiftU c f of
+    Refl -> case substSelfShiftU c a of
+        Refl -> Refl
+substSelfShiftU c (UBind b) = case substSelfShiftU (Succ c) b of
+    Refl -> Refl
+substSelfShiftU c (UNom u) = case substSelfShiftU c u of
+    Refl -> Refl
+substSelfShiftU c (UCase e alts) = case substSelfShiftU c e of
+    Refl -> case substSelfShiftUs c alts of
+        Refl -> Refl
+substSelfShiftU c (UCaseR e alts) = case substSelfShiftU c e of
+    Refl -> case substSelfShiftUs c alts of
+        Refl -> Refl
+substSelfShiftU c (UFix b) = case substSelfShiftU (Succ c) b of
+    Refl -> Refl
+
+-- | 'substSelfShiftU' on a list of erased terms.
+substSelfShiftUs ::
+    foreach (c :: Nat) (us :: List U) ->
+    substUs c (UVar c) (shiftUs (Succ c) us) :~: us
+substSelfShiftUs _ [] = Refl
+substSelfShiftUs c (u : us) = case substSelfShiftU c u of
+    Refl -> case substSelfShiftUs c us of
+        Refl -> Refl

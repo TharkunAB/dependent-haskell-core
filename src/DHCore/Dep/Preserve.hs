@@ -237,12 +237,19 @@ coEndsOk sig g (CoAll k co) nc (CAll _ d) = case coEndsOk sig (EType k : g) co (
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoPi a co) nc (CPi _ d) = case coEndsOk sig (ERet a : g) co (NCRet nc) d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoPiD c1 c2) nc (CPiD d1 _ d2) = case coEnds sig g c1 d1 of
+    Is2 a1 _ -> case coEndsOk sig g c1 nc d1 of
+        CoEndsOk Refl Refl -> case coEndsOk sig (ERet a1 : g) c2 (NCRet nc) d2 of
+            CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoPiDom co) nc (CPiDom d) = case coEndsOk sig g co nc d of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoDom co) nc (CDom d) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoCod co) nc (CCod d) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoInst co _) nc (CInst d _) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk _ _ (CoGRefl _ _) _ (CGRefl _ _) = CoEndsOk Refl Refl
 coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g co nc c of
     CoEndsOk Refl Refl -> case coEnds sig g co c of
         Is2 u1 u2 -> case u1 of
@@ -327,6 +334,10 @@ rcoEndsOk sig g (RCoAll k r) nc (RCAll _ d) = case rcoEndsOk sig (EType k : g) r
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoPi a r) nc (RCPi _ d) = case rcoEndsOk sig (ERet a : g) r (NCRet nc) d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
+rcoEndsOk sig g (RCoPiD r1 r2) nc (RCPiD d1 _ d2) = case rcoEnds sig g r1 d1 of
+    Is2 a1 _ -> case rcoEndsOk sig g r1 nc d1 of
+        RCoEndsOk Refl Refl -> case rcoEndsOk sig (ERet a1 : g) r2 (NCRet nc) d2 of
+            RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoCon _ rargs) nc (RCCon _ _ drs) = case rcoEndsArgsOk sig g rargs nc drs of
     RCoEndsArgsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoApp r co) nc (RCApp d1 d2 _ _) = case rcoEndsOk sig g r nc d1 of

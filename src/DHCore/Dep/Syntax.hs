@@ -316,12 +316,21 @@ data Co
       CoAll Kind Co
     | -- | Nominal congruence under a dependent function binder (fixed domain).
       CoPi Ty Co
+    | -- | Nominal congruence under a dependent function binder (varying domain).
+      CoPiD Co Co
+    | -- | Nominal domain decomposition of a dependent function coercion.
+      CoPiDom Co
     | -- | Nominal domain decomposition of an arrow coercion.
       CoDom Co
     | -- | Nominal codomain decomposition of an arrow coercion.
       CoCod Co
     | -- | Nominal instantiation of a universal coercion at a type.
       CoInst Co Ty
+    | {- | Heterogeneous nominal coherence coercion (GHC @GRefl Nominal t (MCo co)@,
+      Pico @Co_Coherence@): relates a value-kinded type @t@ to its cast
+      @TTm (ECast (unreflect t) co)@.
+      -}
+      CoGRefl Ty Co
     deriving (Eq, Show)
 
 {- | Representational coercions: relate types with the same runtime
@@ -342,6 +351,8 @@ data RCo
       RCoAll Kind RCo
     | -- | Congruence under a dependent function binder (fixed domain).
       RCoPi Ty RCo
+    | -- | Congruence under a dependent function binder (varying domain).
+      RCoPiD RCo RCo
     | -- | Congruence of a type constructor at its parameter roles (full or partial prefix).
       RCoCon Nat (List RArg)
     | -- | Homogeneous curried representational type-application congruence (nominal argument).
@@ -623,9 +634,12 @@ shiftCo c (CoAllDom rco) = CoAllDom (shiftRCo c rco)
 shiftCo c (CoArr c1 c2) = CoArr (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoAll k co) = CoAll (shiftKind c k) (shiftCo (Succ c) co)
 shiftCo c (CoPi a co) = CoPi (shiftTy c a) (shiftCo (Succ c) co)
+shiftCo c (CoPiD c1 c2) = CoPiD (shiftCo c c1) (shiftCo (Succ c) c2)
+shiftCo c (CoPiDom co) = CoPiDom (shiftCo c co)
 shiftCo c (CoDom co) = CoDom (shiftCo c co)
 shiftCo c (CoCod co) = CoCod (shiftCo c co)
 shiftCo c (CoInst co t) = CoInst (shiftCo c co) (shiftTy c t)
+shiftCo c (CoGRefl t co) = CoGRefl (shiftTy c t) (shiftCo c co)
 
 -- | 'shiftCo' on each coercion of a list.
 shiftCos :: Nat -> List Co -> List Co
@@ -659,9 +673,12 @@ substCo c s (CoAllDom rco) = CoAllDom (substRCo c s rco)
 substCo c s (CoArr c1 c2) = CoArr (substCo c s c1) (substCo c s c2)
 substCo c s (CoAll k co) = CoAll (substKind c s k) (substCo (Succ c) (shiftRepl Zero s) co)
 substCo c s (CoPi a co) = CoPi (substTy c s a) (substCo (Succ c) (shiftRepl Zero s) co)
+substCo c s (CoPiD c1 c2) = CoPiD (substCo c s c1) (substCo (Succ c) (shiftRepl Zero s) c2)
+substCo c s (CoPiDom co) = CoPiDom (substCo c s co)
 substCo c s (CoDom co) = CoDom (substCo c s co)
 substCo c s (CoCod co) = CoCod (substCo c s co)
 substCo c s (CoInst co t) = CoInst (substCo c s co) (substTy c s t)
+substCo c s (CoGRefl t co) = CoGRefl (substTy c s t) (substCo c s co)
 
 -- | 'substCo' on each coercion of a list.
 substCos :: Nat -> Repl -> List Co -> List Co
@@ -678,6 +695,7 @@ shiftRCo c (RCoNew d ts) = RCoNew d (shiftTys c ts)
 shiftRCo c (RCoArr r1 r2) = RCoArr (shiftRCo c r1) (shiftRCo c r2)
 shiftRCo c (RCoAll k r) = RCoAll (shiftKind c k) (shiftRCo (Succ c) r)
 shiftRCo c (RCoPi a r) = RCoPi (shiftTy c a) (shiftRCo (Succ c) r)
+shiftRCo c (RCoPiD r1 r2) = RCoPiD (shiftRCo c r1) (shiftRCo (Succ c) r2)
 shiftRCo c (RCoCon d rargs) = RCoCon d (shiftRArgs c rargs)
 shiftRCo c (RCoApp r co) = RCoApp (shiftRCo c r) (shiftCo c co)
 shiftRCo c (RCoDom r) = RCoDom (shiftRCo c r)
@@ -711,6 +729,7 @@ substRCo c s (RCoNew d ts) = RCoNew d (substTys c s ts)
 substRCo c s (RCoArr r1 r2) = RCoArr (substRCo c s r1) (substRCo c s r2)
 substRCo c s (RCoAll k r) = RCoAll (substKind c s k) (substRCo (Succ c) (shiftRepl Zero s) r)
 substRCo c s (RCoPi a r) = RCoPi (substTy c s a) (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoPiD r1 r2) = RCoPiD (substRCo c s r1) (substRCo (Succ c) (shiftRepl Zero s) r2)
 substRCo c s (RCoCon d rargs) = RCoCon d (substRArgs c s rargs)
 substRCo c s (RCoApp r co) = RCoApp (substRCo c s r) (substCo c s co)
 substRCo c s (RCoDom r) = RCoDom (substRCo c s r)

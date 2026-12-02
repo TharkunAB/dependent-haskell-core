@@ -197,10 +197,13 @@ isReflKernelCo rvs co = case co of
     CoArr c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoAll _ c -> isReflKernelCo (map Succ rvs) c
     CoPi _ c -> isReflKernelCo (map Succ rvs) c
+    CoPiD c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
+    CoPiDom c -> isReflKernelCo rvs c
     CoNth _ c -> isReflKernelCo rvs c
     CoDom c -> isReflKernelCo rvs c
     CoCod c -> isReflKernelCo rvs c
     CoInst c _ -> isReflKernelCo rvs c
+    CoGRefl _ _ -> False
     CoAllDom c -> isReflKernelRCo rvs c
     _ -> False
 
@@ -216,6 +219,7 @@ isReflKernelRCo rvs rco = case rco of
     RCoArr c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
     RCoAll _ c -> isReflKernelRCo (map Succ rvs) c
     RCoPi _ c -> isReflKernelRCo (map Succ rvs) c
+    RCoPiD r1 r2 -> isReflKernelRCo rvs r1 && isReflKernelRCo (map Succ rvs) r2
     RCoCon _ rargs -> all isReflRArg rargs
     RCoApp r c -> isReflKernelRCo rvs r && isReflKernelCo rvs c
     RCoDom c -> isReflKernelRCo rvs c

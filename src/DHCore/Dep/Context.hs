@@ -427,12 +427,18 @@ coEnds sig g (CoAll k co) (CAll _ d) = case coEnds sig (EType k : g) co d of
     Is2 b1 b2 -> Is2 (TAll k b1) (TAll k b2)
 coEnds sig g (CoPi a co) (CPi _ d) = case coEnds sig (ERet a : g) co d of
     Is2 b1 b2 -> Is2 (TPi a b1) (TPi a b2)
+coEnds sig g (CoPiD c1 c2) (CPiD d1 _ d2) = case coEnds sig g c1 d1 of
+    Is2 a1 a2 -> case coEnds sig (ERet a1 : g) c2 d2 of
+        Is2 b1 b2 -> Is2 (TPi a1 b1) (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
+coEnds sig g (CoPiDom co) (CPiDom d) = case coEnds sig g co d of
+    Is2 (TPi a1 _) (TPi a2 _) -> Is2 a1 a2
 coEnds sig g (CoDom co) (CDom d) = case coEnds sig g co d of
     Is2 (TArr a1 _) (TArr a2 _) -> Is2 a1 a2
 coEnds sig g (CoCod co) (CCod d) = case coEnds sig g co d of
     Is2 (TArr _ b1) (TArr _ b2) -> Is2 b1 b2
 coEnds sig g (CoInst co t) (CInst d _) = case coEnds sig g co d of
     Is2 (TAll _ b1) (TAll _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
+coEnds _ _ (CoGRefl t co) (CGRefl _ _) = Is2 t (TTm (ECast (unreflect t) co))
 coEnds sig g (CoNth _ co) (CNthCon c eq1 eq2 l1 l2) = case coEnds sig g co c of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eq1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eq2 of
@@ -508,6 +514,9 @@ rcoEnds sig g (RCoAll k r) (RCAll _ d) = case rcoEnds sig (EType k : g) r d of
     Is2 b1 b2 -> Is2 (TAll k b1) (TAll k b2)
 rcoEnds sig g (RCoPi a r) (RCPi _ d) = case rcoEnds sig (ERet a : g) r d of
     Is2 b1 b2 -> Is2 (TPi a b1) (TPi a b2)
+rcoEnds sig g (RCoPiD r1 r2) (RCPiD d1 _ d2) = case rcoEnds sig g r1 d1 of
+    Is2 a1 a2 -> case rcoEnds sig (ERet a1 : g) r2 d2 of
+        Is2 b1 b2 -> Is2 (TPi a1 b1) (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1)))))
 rcoEnds sig g (RCoCon d rargs) (RCCon _ _ drs) = case rcoArgsEnds sig g rargs drs of
     Is2 ts1 ts2 -> Is2 (tConApp d ts1) (tConApp d ts2)
 rcoEnds sig g (RCoApp r co) (RCApp dr dc _ _) = case rcoEnds sig g r dr of

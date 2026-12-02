@@ -16,13 +16,16 @@ module DepStatic (
     depTraceIdApp (..),
     depErasedIdApp (..),
     depReflectIdApp (..),
+    depDerivRCoPiD (..),
+    depDerivCoPiDom (..),
+    depDerivCoGRefl (..),
 ) where
 
 import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
-import DHCore.Dep.Syntax (ConSpine (..), Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..))
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
@@ -144,3 +147,37 @@ depReflectIdApp =
         (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
         depErasedIdApp
+
+-- | Non-reflexive representational 'RCoPiD' coercion @TPi Age Age ~R TPi Nat Nat@ checked at compile time.
+depDerivRCoPiD ::
+    RCoHas
+        AgeSig
+        []
+        (RCoPiD (RCoNew (Succ Zero) []) (RCoNew (Succ Zero) []))
+        (TPi (TCon (Succ Zero)) (TCon (Succ Zero)))
+        (TPi (TCon Zero) (TCon Zero))
+depDerivRCoPiD =
+    RCPiD
+        (RCNew (LThere LHere) KArgsNil)
+        (KCon (LThere LHere))
+        (RCNew (LThere LHere) KArgsNil)
+
+-- | Nominal domain decomposition 'CoPiDom' checked at compile time.
+depDerivCoPiDom ::
+    CoHas
+        AgeSig
+        []
+        (CoPiDom (CoPiD (CoRefl (TCon Zero)) (CoRefl (TCon Zero))))
+        (TCon Zero)
+        (TCon Zero)
+depDerivCoPiDom = CPiDom (CPiD CRefl (KCon LHere) CRefl)
+
+-- | Heterogeneous nominal coherence coercion 'CoGRefl' checked at compile time.
+depDerivCoGRefl ::
+    CoHas
+        AgeSig
+        []
+        (CoGRefl (TPro Zero Zero [] []) (CoRefl (TCon Zero)))
+        (TPro Zero Zero [] [])
+        (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoRefl (TCon Zero))))
+depDerivCoGRefl = CGRefl (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) CRefl

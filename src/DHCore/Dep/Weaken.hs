@@ -29,7 +29,7 @@ import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsO
 import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
-import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPushEsOrd, shiftPushEsOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, stepShift)
+import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, stepShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -189,6 +189,11 @@ coWk sig c g (CoCall f kos) ins (CCall ks) = case coEndsArgs sig g kos ks of
 coWk sig c g (CoArr c1 c2) ins (CArr d1 d2) = CArr (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
 coWk sig c g (CoAll k co) ins (CAll wk d) = CAll (wfKindWk sig c g k ins wk) (coWk sig (Succ c) (EType k : g) co (InsS ins) d)
 coWk sig c g (CoPi a co) ins (CPi ka d) = CPi (kindWk sig c g a ins ka) (coWk sig (Succ c) (ERet a : g) co (InsS ins) d)
+coWk sig c g (CoPiD c1 c2) ins (CPiD d1 ka d2) = case coEnds sig g c1 d1 of
+    Is2 a1 _ -> case coEnds sig (ERet a1 : g) c2 d2 of
+        Is2 _ b2 -> case shiftPiDRight c c1 b2 of
+            Refl -> CPiD (coWk sig c g c1 ins d1) (kindWk sig c g a1 ins ka) (coWk sig (Succ c) (ERet a1 : g) c2 (InsS ins) d2)
+coWk sig c g (CoPiDom co) ins (CPiDom d) = CPiDom (coWk sig c g co ins d)
 coWk sig c g (CoDom co) ins (CDom d) = CDom (coWk sig c g co ins d)
 coWk sig c g (CoCod co) ins (CCod d) = CCod (coWk sig c g co ins d)
 coWk sig c g (CoInst co t) ins (CInst d kt) = case coEnds sig g co d of
@@ -197,6 +202,8 @@ coWk sig c g (CoInst co t) ins (CInst d kt) = case coEnds sig g co d of
             Refl -> case shiftCohRepl c (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect t) of
                 Refl -> case shiftUnreflect c t of
                     Refl -> CInst (coWk sig c g co ins d) (kindWk sig c g t ins kt)
+coWk sig c g (CoGRefl t co) ins (CGRefl kt d) = case shiftUnreflect c t of
+    Refl -> CGRefl (kindWk sig c g t ins kt) (coWk sig c g co ins d)
 coWk sig c g (CoField j k xs kos es co) ins (CField dk eqSp1 eqSp2 ld lc sa fo ok eq1 eq2) = case coEnds sig g co dk of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
@@ -290,6 +297,10 @@ rcoWk sig c g (RCoNew d ts) ins (RCNew ld ka) = case lookupVal sig ld of
 rcoWk sig c g (RCoArr r1 r2) ins (RCArr d1 d2) = RCArr (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
 rcoWk sig c g (RCoAll k r) ins (RCAll wk d) = RCAll (wfKindWk sig c g k ins wk) (rcoWk sig (Succ c) (EType k : g) r (InsS ins) d)
 rcoWk sig c g (RCoPi a r) ins (RCPi ka d) = RCPi (kindWk sig c g a ins ka) (rcoWk sig (Succ c) (ERet a : g) r (InsS ins) d)
+rcoWk sig c g (RCoPiD r1 r2) ins (RCPiD d1 ka d2) = case rcoEnds sig g r1 d1 of
+    Is2 a1 _ -> case rcoEnds sig (ERet a1 : g) r2 d2 of
+        Is2 _ b2 -> case shiftPiDRightR c r1 b2 of
+            Refl -> RCPiD (rcoWk sig c g r1 ins d1) (kindWk sig c g a1 ins ka) (rcoWk sig (Succ c) (ERet a1 : g) r2 (InsS ins) d2)
 rcoWk sig c g (RCoCon d rargs) ins (RCCon rsig lr drs) = case rcoArgsEnds sig g rargs drs of
     Is2 ts1 ts2 -> case shiftApplyTyArgs c (TCon d) ts1 of
         Refl -> case shiftApplyTyArgs c (TCon d) ts2 of

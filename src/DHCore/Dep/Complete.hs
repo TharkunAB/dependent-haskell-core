@@ -993,6 +993,27 @@ completeN sig rt g (CoPi a co) ws lr nc (CPi _ d) = case coEnds sig (ERet a : g)
             [eraseTy a, UBind (eraseTy b1)]
             [eraseTy a, UBind (eraseTy b2)]
             (ACons2 joinNomRefl (ACons2 (joinNomBind (completeN sig rt (ERet a : g) co ws lr (NCRet nc) d)) ANil2))
+completeN sig rt g (CoPiD c1 c2) ws lr nc (CPiD d1 _ d2) = case coEnds sig g c1 d1 of
+    Is2 a1 a2 -> case coEnds sig (ERet a1 : g) c2 d2 of
+        Is2 b1 b2 -> case eraseInstTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1))) of
+            Refl -> case eraseShiftTy (Succ Zero) b2 of
+                Refl -> case substSelfShiftU Zero (eraseTy b2) of
+                    Refl ->
+                        joinNomNode
+                            (Succ (Succ (Succ Zero)))
+                            Zero
+                            [eraseTy a1, UBind (eraseTy b1)]
+                            [eraseTy a2, UBind (eraseTy b2)]
+                            ( ACons2
+                                (completeN sig rt g c1 ws lr nc d1)
+                                (ACons2 (joinNomBind (completeN sig rt (ERet a1 : g) c2 ws lr (NCRet nc) d2)) ANil2)
+                            )
+completeN sig rt g (CoPiDom co) ws lr nc (CPiDom d) = case coEnds sig g co d of
+    Is2 u1 u2 -> case piParts (Is u1) of
+        PiParts a1 b1 -> case piParts (Is u2) of
+            PiParts a2 b2 ->
+                case nodeJoinNom [eraseTy a1, UBind (eraseTy b1)] [eraseTy a2, UBind (eraseTy b2)] (completeN sig rt g co ws lr nc d) of
+                    NodeJoinNom (ACons2 j1 _) -> j1
 completeN sig rt g (CoDom co) ws lr nc (CDom d) = case coEnds sig g co d of
     Is2 u1 u2 -> case arrParts (Is u1) of
         ArrParts a1 b1 -> case arrParts (Is u2) of
@@ -1013,6 +1034,8 @@ completeN sig rt g (CoInst co t) ws lr nc (CInst d _) = case coEnds sig g co d o
                     NodeJoinNom (ACons2 _ (ACons2 jb _)) -> case eraseInstTy b1 t of
                         Refl -> case eraseInstTy b2 t of
                             Refl -> joinNomSubst Zero (eraseTy t) (eraseTy b1) (eraseTy b2) (bindJoinNom jb)
+completeN _ _ _ (CoGRefl t _) _ _ _ (CGRefl _ _) = case eraseUnreflect t of
+    Refl -> joinNomRefl
 completeN sig rt g (CoFieldR j _ xs kos es rco) ws lr nc (CFieldR r eq1 eq2 ld lc slK sa nt slotsOk eqL eqR) =
     completeFieldNom sig rt g j xs kos es rco ws lr nc r eq1 eq2 ld lc slK sa nt slotsOk eqL eqR
 completeN sig rt g (CoCoArrL rco) ws lr nc (CCoArrL r) = case rcoEnds sig g rco r of
@@ -1304,6 +1327,23 @@ completeR sig rt g (RCoPi a r) ws lr nc (RCPi _ d) = case rcoEnds sig (ERet a : 
             [eraseTy a, UBind (eraseTy b1)]
             [eraseTy a, UBind (eraseTy b2)]
             (ACons2 joinRepRefl (ACons2 (joinRepBind (completeR sig rt (ERet a : g) r ws lr (NCRet nc) d)) ANil2))
+completeR sig rt g (RCoPiD r1 r2) ws lr nc (RCPiD d1 _ d2) = case rcoEnds sig g r1 d1 of
+    Is2 a1 a2 -> case rcoEnds sig (ERet a1 : g) r2 d2 of
+        Is2 b1 b2 -> case eraseInstTm (shiftTy (Succ Zero) b2) (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1))) of
+            Refl -> case eraseShiftTy (Succ Zero) b2 of
+                Refl -> case substSelfShiftU Zero (eraseTy b2) of
+                    Refl ->
+                        joinRepNodeSucc
+                            sig
+                            rt
+                            (Succ (Succ Zero))
+                            Zero
+                            [eraseTy a1, UBind (eraseTy b1)]
+                            [eraseTy a2, UBind (eraseTy b2)]
+                            ( ACons2
+                                (completeR sig rt g r1 ws lr nc d1)
+                                (ACons2 (joinRepBind (completeR sig rt (ERet a1 : g) r2 ws lr (NCRet nc) d2)) ANil2)
+                            )
 completeR sig rt g (RCoCon d rargs) ws lr@(MkLeastRoles _ rmin) nc (RCCon rsig' l' args) =
     case rcoArgsEnds sig g rargs args of
         Is2 ts1 ts2 -> case eraseTConApp d ts1 of

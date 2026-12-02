@@ -30,6 +30,12 @@ module DHCore.Dep.Ends (
     arrJust (..),
     allEnd (..),
     piEnd (..),
+    piDEndLeft (..),
+    piDEndLeftJust (..),
+    piDEndRight (..),
+    piDEndRightJust (..),
+    piDREndRight (..),
+    piDREndRightJust (..),
     domEnd (..),
     domArg (..),
     codEnd (..),
@@ -236,9 +242,12 @@ coLeft sig (CoAllDom rco) = allDomEnd (rcoLeft sig rco)
 coLeft sig (CoArr c1 c2) = arrEnd (coLeft sig c1) (coLeft sig c2)
 coLeft sig (CoAll k co) = allEnd k (coLeft sig co)
 coLeft sig (CoPi a co) = piEnd a (coLeft sig co)
+coLeft sig (CoPiD c1 c2) = piDEndLeft (coLeft sig c1) (coLeft sig c2)
+coLeft sig (CoPiDom co) = piDomEnd (coLeft sig co)
 coLeft sig (CoDom co) = domEnd (coLeft sig co)
 coLeft sig (CoCod co) = codEnd (coLeft sig co)
 coLeft sig (CoInst co t) = instEnd t (coLeft sig co)
+coLeft _ (CoGRefl t _) = Just t
 
 -- | See 'coLeft'.
 coRight :: Sig -> Co -> Maybe Ty
@@ -262,9 +271,12 @@ coRight sig (CoAllDom rco) = allDomEnd (rcoRight sig rco)
 coRight sig (CoArr c1 c2) = arrEnd (coRight sig c1) (coRight sig c2)
 coRight sig (CoAll k co) = allEnd k (coRight sig co)
 coRight sig (CoPi a co) = piEnd a (coRight sig co)
+coRight sig (CoPiD c1 c2) = piDEndRight c1 (coRight sig c1) (coRight sig c2)
+coRight sig (CoPiDom co) = piDomEnd (coRight sig co)
 coRight sig (CoDom co) = domEnd (coRight sig co)
 coRight sig (CoCod co) = codEnd (coRight sig co)
 coRight sig (CoInst co t) = instEnd t (coRight sig co)
+coRight _ (CoGRefl t co) = Just (TTm (ECast (unreflect t) co))
 
 -- | The left type of a representational coercion, computed from its form.
 rcoLeft :: Sig -> RCo -> Maybe Ty
@@ -276,6 +288,7 @@ rcoLeft _ (RCoNew d ts) = Just (tConApp d ts)
 rcoLeft sig (RCoArr r1 r2) = arrEnd (rcoLeft sig r1) (rcoLeft sig r2)
 rcoLeft sig (RCoAll k r) = allEnd k (rcoLeft sig r)
 rcoLeft sig (RCoPi a r) = piEnd a (rcoLeft sig r)
+rcoLeft sig (RCoPiD r1 r2) = piDEndLeft (rcoLeft sig r1) (rcoLeft sig r2)
 rcoLeft sig (RCoCon d rargs) = conEnd d (rcoArgLefts sig rargs)
 rcoLeft sig (RCoApp r co) = appEnd (rcoLeft sig r) (coLeft sig co)
 rcoLeft sig (RCoDom r) = domEnd (rcoLeft sig r)
@@ -298,6 +311,7 @@ rcoRight sig (RCoNew d ts) = newRepEnd sig d ts
 rcoRight sig (RCoArr r1 r2) = arrEnd (rcoRight sig r1) (rcoRight sig r2)
 rcoRight sig (RCoAll k r) = allEnd k (rcoRight sig r)
 rcoRight sig (RCoPi a r) = piEnd a (rcoRight sig r)
+rcoRight sig (RCoPiD r1 r2) = piDREndRight r1 (rcoRight sig r1) (rcoRight sig r2)
 rcoRight sig (RCoCon d rargs) = conEnd d (rcoArgRights sig rargs)
 rcoRight sig (RCoApp r co) = appEnd (rcoRight sig r) (coRight sig co)
 rcoRight sig (RCoDom r) = domEnd (rcoRight sig r)
@@ -361,6 +375,38 @@ allEnd k (Just b) = Just (TAll k b)
 piEnd :: Ty -> Maybe Ty -> Maybe Ty
 piEnd _ Nothing = Nothing
 piEnd a (Just b) = Just (TPi a b)
+
+-- | Left endpoint of 'CoPiD' or 'RCoPiD'.
+piDEndLeft :: Maybe Ty -> Maybe Ty -> Maybe Ty
+piDEndLeft Nothing _ = Nothing
+piDEndLeft (Just a) mb = piDEndLeftJust a mb
+
+-- | See 'piDEndLeft'.
+piDEndLeftJust :: Ty -> Maybe Ty -> Maybe Ty
+piDEndLeftJust _ Nothing = Nothing
+piDEndLeftJust a (Just b) = Just (TPi a b)
+
+-- | Right endpoint of 'CoPiD'.
+piDEndRight :: Co -> Maybe Ty -> Maybe Ty -> Maybe Ty
+piDEndRight _ Nothing _ = Nothing
+piDEndRight c1 (Just a2) mb = piDEndRightJust c1 a2 mb
+
+-- | See 'piDEndRight'.
+piDEndRightJust :: Co -> Ty -> Maybe Ty -> Maybe Ty
+piDEndRightJust _ _ Nothing = Nothing
+piDEndRightJust c1 a2 (Just b2) =
+    Just (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
+
+-- | Right endpoint of 'RCoPiD'.
+piDREndRight :: RCo -> Maybe Ty -> Maybe Ty -> Maybe Ty
+piDREndRight _ Nothing _ = Nothing
+piDREndRight r1 (Just a2) mb = piDREndRightJust r1 a2 mb
+
+-- | See 'piDREndRight'.
+piDREndRightJust :: RCo -> Ty -> Maybe Ty -> Maybe Ty
+piDREndRightJust _ _ Nothing = Nothing
+piDREndRightJust r1 a2 (Just b2) =
+    Just (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1)))))
 
 -- | Domain of an optional arrow type.
 domEnd :: Maybe Ty -> Maybe Ty

@@ -507,9 +507,24 @@ coSynth sig cr g (CoPi a co) =
         (checkKind sig cr g a KType)
         (coSynth sig cr (ERet a : g) co)
         (\ka (CoSynth b1 b2 d) -> Just (CoSynth (TPi a b1) (TPi a b2) (CPi ka d)))
+coSynth sig cr g (CoPiD c1 c2) =
+    coSynth sig cr g c1 >>=? \(CoSynth a1 a2 d1) ->
+        bindMaybeDep2
+            (checkKind sig cr g a1 KType)
+            (coSynth sig cr (ERet a1 : g) c2)
+            ( \ka (CoSynth b1 b2 d2) ->
+                Just
+                    ( CoSynth
+                        (TPi a1 b1)
+                        (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
+                        (CPiD d1 ka d2)
+                    )
+            )
+coSynth sig cr g (CoPiDom co) = coSynth sig cr g co >>=? \(CoSynth t1 t2 d) -> coPiDomSynth t1 t2 d
 coSynth sig cr g (CoDom co) = coSynth sig cr g co >>=? \(CoSynth t1 t2 d) -> coDomSynth t1 t2 d
 coSynth sig cr g (CoCod co) = coSynth sig cr g co >>=? \(CoSynth t1 t2 d) -> coCodSynth t1 t2 d
 coSynth sig cr g (CoInst co t) = coSynth sig cr g co >>=? \(CoSynth t1 t2 d) -> coInstSynth sig cr g t t1 t2 d
+coSynth sig cr g (CoGRefl t co) = synthKind sig cr g t >>=? \(SynthKind k kt) -> coGReflSynth sig cr g t co k kt
 coSynth sig cr g (CoField j k xs kos es co) =
     coSynth sig cr g co >>=? \(CoSynth t1 t2 dco) -> fieldSynth sig cr j k xs kos es co g t1 t2 dco
 coSynth sig cr g (CoFieldR j k xs kos es rco) =
@@ -527,6 +542,11 @@ coAppLSynth _ _ _ = Nothing
 coAppRSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoAppR co))
 coAppRSynth (TApp _ a1) (TApp _ a2) d = Just (CoSynth a1 a2 (CAppR d))
 coAppRSynth _ _ _ = Nothing
+
+-- | Domain decomposition of a nominal dependent function coercion.
+coPiDomSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoPiDom co))
+coPiDomSynth (TPi a1 _) (TPi a2 _) d = Just (CoSynth a1 a2 (CPiDom d))
+coPiDomSynth _ _ _ = Nothing
 
 -- | Domain decomposition of a nominal arrow coercion.
 coDomSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoDom co))
@@ -550,6 +570,19 @@ coInstSynth sig cr g t (TAll k1 b1) (TAll k2 b2) d =
         checkKind sig cr g t k1 >>=? \kt ->
             Just (CoSynth (instTy b1 t) (instTy b2 t) (CInst d kt))
 coInstSynth _ _ _ _ _ _ _ = Nothing
+
+-- | Heterogeneous nominal coherence coercion on a value-kinded type.
+coGReflSynth ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (t :: Ty) (co :: Co) (k :: Kind) ->
+    HasKind sig g t k ->
+    Maybe (CoSynth sig g (CoGRefl t co))
+coGReflSynth sig cr g t co (KTy a1) kt =
+    coSynth sig cr g co >>=? \(CoSynth u1 _ dco) ->
+        eqTy a1 u1 >>=? \Refl ->
+            Just (CoSynth t (TTm (ECast (unreflect t) co)) (CGRefl kt dco))
+coGReflSynth _ _ _ _ _ _ _ = Nothing
 
 -- | The types of a decomposition: the arguments at a position.
 nthSynth :: foreach (k :: Nat) (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoNth k co))
@@ -1084,6 +1117,19 @@ rcoSynth sig cr g (RCoPi a r) =
         (checkKind sig cr g a KType)
         (rcoSynth sig cr (ERet a : g) r)
         (\ka (RCoSynth b1 b2 d) -> Just (RCoSynth (TPi a b1) (TPi a b2) (RCPi ka d)))
+rcoSynth sig cr g (RCoPiD r1 r2) =
+    rcoSynth sig cr g r1 >>=? \(RCoSynth a1 a2 d1) ->
+        bindMaybeDep2
+            (checkKind sig cr g a1 KType)
+            (rcoSynth sig cr (ERet a1 : g) r2)
+            ( \ka (RCoSynth b1 b2 d2) ->
+                Just
+                    ( RCoSynth
+                        (TPi a1 b1)
+                        (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1)))))
+                        (RCPiD d1 ka d2)
+                    )
+            )
 rcoSynth sig cr g (RCoCon d rargs) = case cr of
     NoRoles -> Nothing
     WithRoles rt rsig ->

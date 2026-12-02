@@ -401,6 +401,19 @@ data CoHas sig g co t1 t2 where
         HasKind sig g a KType ->
         CoHas sig (ERet a : g) c b1 b2 ->
         CoHas sig g (CoPi a c) (TPi a b1) (TPi a b2)
+    CPiD ::
+        CoHas sig g c1 a1 a2 ->
+        HasKind sig g a1 KType ->
+        CoHas sig (ERet a1 : g) c2 b1 b2 ->
+        CoHas
+            sig
+            g
+            (CoPiD c1 c2)
+            (TPi a1 b1)
+            (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
+    CPiDom ::
+        CoHas sig g co (TPi a1 b1) (TPi a2 b2) ->
+        CoHas sig g (CoPiDom co) a1 a2
     CDom ::
         CoHas sig g co (TArr a1 b1) (TArr a2 b2) ->
         CoHas sig g (CoDom co) a1 a2
@@ -411,6 +424,10 @@ data CoHas sig g co t1 t2 where
         CoHas sig g co (TAll k b1) (TAll k b2) ->
         HasKind sig g t k ->
         CoHas sig g (CoInst co t) (instTy b1 t) (instTy b2 t)
+    CGRefl ::
+        HasKind sig g t (KTy a1) ->
+        CoHas sig g co a1 a2 ->
+        CoHas sig g (CoGRefl t co) t (TTm (ECast (unreflect t) co))
     CFieldR ::
         RCoHas sig g rco u1 u2 ->
         tConSpine u1 :~: IsConSpine d ts1 ->
@@ -623,6 +640,16 @@ data RCoHas sig g rco t1 t2 where
         HasKind sig g a KType ->
         RCoHas sig (ERet a : g) r b1 b2 ->
         RCoHas sig g (RCoPi a r) (TPi a b1) (TPi a b2)
+    RCPiD ::
+        RCoHas sig g r1 a1 a2 ->
+        HasKind sig g a1 KType ->
+        RCoHas sig (ERet a1 : g) r2 b1 b2 ->
+        RCoHas
+            sig
+            g
+            (RCoPiD r1 r2)
+            (TPi a1 b1)
+            (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1)))))
     RCCon ::
         RolesSig sig rt ->
         Lookup rt d rs ->

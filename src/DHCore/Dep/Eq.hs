@@ -234,6 +234,14 @@ eqCo (CoPi a0 a1) (CoPi b0 b1) = case eqTy a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+eqCo (CoPiD a0 a1) (CoPiD b0 b1) = case eqCo a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqCo (CoPiDom a0) (CoPiDom b0) = case eqCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqCo (CoDom a0) (CoDom b0) = case eqCo a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
@@ -242,6 +250,11 @@ eqCo (CoCod a0) (CoCod b0) = case eqCo a0 b0 of
     Nothing -> Nothing
 eqCo (CoInst a0 a1) (CoInst b0 b1) = case eqCo a0 b0 of
     Just Refl -> case eqTy a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqCo (CoGRefl a0 a1) (CoGRefl b0 b1) = case eqTy a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
@@ -289,6 +302,11 @@ eqRCo (RCoAll a0 a1) (RCoAll b0 b1) = case eqKind a0 b0 of
         Nothing -> Nothing
     Nothing -> Nothing
 eqRCo (RCoPi a0 a1) (RCoPi b0 b1) = case eqTy a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRCo (RCoPiD a0 a1) (RCoPiD b0 b1) = case eqRCo a0 b0 of
     Just Refl -> case eqRCo a1 b1 of
         Just Refl -> Just Refl
         Nothing -> Nothing

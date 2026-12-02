@@ -14,14 +14,14 @@ module DHCore.DepImport (
 
 import Control.Monad (forM, forM_, unless, when, zipWithM)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RArg (..), RCo (..), SlotTag (..), Ty (..), reflect, revTys, shiftCo, shiftE, shiftKind, shiftTy, substTy, tConApp, tConSpine, termRepl)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RArg (..), RCo (..), SlotTag (..), Ty (..), instTm, reflect, revTys, shiftCo, shiftE, shiftKind, shiftTy, substTy, tConApp, tConSpine, termRepl, unreflect)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.DepStep (stepExpr)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (elemIndex, find, findIndex, intercalate, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
-import Data.Nat.Dependent (Nat, natToInt)
+import Data.Nat.Dependent (Nat (..), natToInt)
 import GHC.Builtin.WiredIn.Types (eqDataCon, eqTyCon)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
@@ -493,6 +493,10 @@ trTy env t = case t of
         | isTermApp f -> callTy env t
         | isTypeRetGhcKind (typeKind f) -> TApp <$> trTy env f <*> trTy env a
         | otherwise -> callTy env t
+    R.CastTy inner co
+        | not (isTypeRetGhcKind (typeKind inner))
+        , coercionRole co == R.Nominal ->
+            callTy env t
     _ -> failM ("unsupported type: " ++ pp t)
   where
     var v = case indexOf v env of
@@ -571,6 +575,10 @@ tyExpr env t
 tyExpr env t = case t of
     R.TermVarTy x -> var x
     R.TyVarTy v -> var v
+    R.CastTy inner co
+        | not (isTypeRetGhcKind (typeKind inner))
+        , coercionRole co == R.Nominal ->
+            ECast <$> tyExpr env inner <*> trCo env co
     R.TermAppTy f a -> EApp <$> var f <*> tyExpr env a
     R.AppTy f a
         | isTermApp f -> EApp <$> tyExpr env f <*> tyExpr env a
@@ -797,6 +805,18 @@ trCo :: [Bnd] -> R.Coercion -> M Co
 trCo env co = case co of
     R.Refl t -> CoRefl <$> trTy env t
     R.GRefl R.Nominal t R.MRefl -> CoRefl <$> trTy env t
+    R.GRefl R.Nominal t (R.MCo kco)
+        | isReflexiveCo kco -> CoRefl <$> trTy env t
+        | otherwise -> do
+            kt <- trTy env t
+            kc <- trCo env kco
+            let Pair _ r = coercionKind co
+            u2 <- trTy env r
+            let raw = CoGRefl kt kc
+                rawR = TTm (ECast (unreflect kt) kc)
+            pure $ case bridgeCastTy rawR u2 of
+                Just br | rawR /= u2 -> CoTrans raw br
+                _ -> raw
     R.SymCo c -> CoSym <$> trCo env c
     R.TransCo c1 c2 -> CoTrans <$> trCo env c1 <*> trCo env c2
     R.FunCo R.Nominal af1 af2 ma mult cArg cRes
@@ -823,6 +843,8 @@ trCo env co = case co of
     R.SelCo (R.SelFun R.SelArg) c
         | isKernelArrTy (let Pair l _ = coercionKind c in l) ->
             CoDom <$> trCo env c
+        | isDepFunTy (let Pair l _ = coercionKind c in l) ->
+            CoPiDom <$> trCo env c
     R.SelCo (R.SelFun R.SelRes) c
         | isKernelArrTy (let Pair l _ = coercionKind c in l) ->
             CoCod <$> trCo env c
@@ -836,17 +858,28 @@ trCo env co = case co of
     -- The kernel has one retained function type, without a visibility.
     -- A DepFunCo whose two ends translate to the same kernel type (a
     -- change of visibility, with no change under the binder) is the
-    -- reflexive coercion; otherwise a reflexive domain yields 'CoPi'.
+    -- reflexive coercion; otherwise a reflexive domain yields 'CoPi'
+    -- and a non-reflexive domain yields 'CoPiD'.
     R.DepFunCo _ _ b domMCo bodyCo -> do
         let Pair l r = coercionKind co
         u1 <- trTy env l
         u2 <- trTy env r
         if u1 == u2
             then pure (CoRefl u1)
-            else
-                if isReflMCo domMCo
-                    then CoPi <$> trTy env (idType b) <*> trCo (BVar b : env) bodyCo
-                    else failM ("a nominal DepFunCo with a non-reflexive domain coercion: " ++ pp co)
+            else case domMCo of
+                R.MRefl -> CoPi <$> trTy env (idType b) <*> trCo (BVar b : env) bodyCo
+                R.MCo delta -> do
+                    c1 <- trCo env delta
+                    c2 <- trCo (BVar b : env) bodyCo
+                    let Pair _ a2Ghc = coercionKind delta
+                        Pair _ b2Ghc = coercionKind bodyCo
+                    a2 <- trTy env a2Ghc
+                    b2 <- trTy (BVar b : env) b2Ghc
+                    let raw = CoPiD c1 c2
+                        rawR = TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1))))
+                    pure $ case bridgeCastTy rawR u2 of
+                        Just br | rawR /= u2 -> CoTrans raw br
+                        _ -> raw
     -- A ForAllCo that only changes binder visibility translates to 'CoRefl';
     -- otherwise a kind-reflexive type quantification yields 'CoAll'.
     R.ForAllCo tv _ _ ma kindCo bodyCo -> do
@@ -975,6 +1008,81 @@ isKernelArrTy t
 isKernelArrTy (R.FunTy af _ _ a _) = isKernelArrFlag af a
 isKernelArrTy _ = False
 
+-- | Whether a GHC type is a retained dependent function type ('R.DepFunTy').
+isDepFunTy :: R.Type -> Bool
+isDepFunTy t
+    | Just t' <- coreView t = isDepFunTy t'
+isDepFunTy R.DepFunTy{} = True
+isDepFunTy _ = False
+
+{- | Build a nominal coercion bridging two kernel types that differ only in
+nested value-kinded casts simplified by GHC's @mkCastTy@ (for example,
+@(y |> sym c) |> c@ simplified to @y@ in the right endpoint of 'R.DepFunCo').
+-}
+bridgeCastTy :: Ty -> Ty -> Maybe Co
+bridgeCastTy t1 t2
+    | t1 == t2 = Just (CoRefl t1)
+bridgeCastTy t1 t2
+    | not (null cs1) || not (null cs2) = do
+        baseCo <- bridgeCastTy base1 base2
+        let g1 = chainGRefl base1 cs1
+            g2 = chainGRefl base2 cs2
+        pure $ case (null cs1, null cs2, base1 == base2) of
+            (True, False, True) -> g2
+            (True, False, False) -> CoTrans baseCo g2
+            (False, True, True) -> CoSym g1
+            (False, True, False) -> CoTrans (CoSym g1) baseCo
+            (False, False, True) -> CoTrans (CoSym g1) g2
+            (False, False, False) -> CoTrans (CoSym g1) (CoTrans baseCo g2)
+            (True, True, _) -> baseCo
+  where
+    (base1, cs1) = stripCastTys t1
+    (base2, cs2) = stripCastTys t2
+bridgeCastTy (TArr a1 b1) (TArr a2 b2) = CoArr <$> bridgeCastTy a1 a2 <*> bridgeCastTy b1 b2
+bridgeCastTy (TPi a1 b1) (TPi a2 b2)
+    | a1 == a2 = CoPi a1 <$> bridgeCastTy b1 b2
+bridgeCastTy (TAll k1 b1) (TAll k2 b2)
+    | k1 == k2 = CoAll k1 <$> bridgeCastTy b1 b2
+bridgeCastTy (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2)
+    | d1 == d2 && i1 == i2 && ts1 == ts2 && length fs1 == length fs2 =
+        CoPro d1 i1 ts1 <$> zipWithM bridgeCastTy fs1 fs2
+bridgeCastTy t1@(TApp f1 a1) t2@(TApp f2 a2) = case (tConSpine t1, tConSpine t2) of
+    (IsConSpine d1 ts1, IsConSpine d2 ts2)
+        | d1 == d2 && length ts1 == length ts2 ->
+            CoCon d1 <$> zipWithM bridgeCastTy ts1 ts2
+    _ -> CoApp <$> bridgeCastTy f1 f2 <*> bridgeCastTy a1 a2
+bridgeCastTy (TTm e1) (TTm e2)
+    | (h1, as1) <- splitCallArgs e1
+    , (h2, as2) <- splitCallArgs e2
+    , h1 == h2
+    , not (null as1)
+    , length as1 == length as2 =
+        CoCall h1 <$> zipWithM (\x y -> bridgeCastTy (reflect x) (reflect y)) as1 as2
+bridgeCastTy _ _ = Nothing
+
+-- | Strip nested nominal casts from a value-kinded kernel type, returning base and inner-to-outer coercions.
+stripCastTys :: Ty -> (Ty, [Co])
+stripCastTys = go []
+  where
+    go acc (TTm (ECast e c))
+        | let r = reflect e
+        , unreflect r == e =
+            go (c : acc) r
+    go acc t = (t, acc)
+
+-- | Chain 'CoGRefl' over a list of inner-to-outer nominal coercions starting at @base@.
+chainGRefl :: Ty -> [Co] -> Co
+chainGRefl base [] = CoRefl base
+chainGRefl base [c] = CoGRefl base c
+chainGRefl base (c : cs) = CoTrans (CoGRefl base c) (chainGRefl (TTm (ECast (unreflect base) c)) cs)
+
+-- | Collect the function head and argument spine of nested 'EApp' nodes.
+splitCallArgs :: Expr -> (Expr, [Expr])
+splitCallArgs = go []
+  where
+    go acc (EApp f a) = go (a : acc) f
+    go acc e = (e, acc)
+
 -- | Whether a 'R.FunCo' relates kernel arrow types ('TArr') on both sides.
 isKernelArrCo :: R.FunTyFlag -> R.FunTyFlag -> R.Coercion -> Bool
 isKernelArrCo af1 af2 c =
@@ -1006,6 +1114,8 @@ distAppCo c1 c2 = R.AppCo c1 c2
 trRCo :: [Bnd] -> R.Coercion -> M RCo
 trRCo env (R.Refl t) = RCoRefl <$> trTy env t
 trRCo env (R.GRefl _ t R.MRefl) = RCoRefl <$> trTy env t
+trRCo env (R.GRefl R.Representational t (R.MCo kco))
+    | coercionRole kco == R.Nominal = RCoSub <$> trCo env (R.GRefl R.Nominal t (R.MCo kco))
 trRCo env co
     | coercionRole co == R.Nominal = RCoSub <$> trCo env co
 trRCo env co = case co of
@@ -1038,10 +1148,24 @@ trRCo env co = case co of
         u2 <- trTy env r
         if u1 == u2
             then pure (RCoRefl u1)
-            else
-                if isReflMCo domMCo
-                    then RCoPi <$> trTy env (idType b) <*> trRCo (BVar b : env) bodyCo
-                    else failM ("a DepFunCo with a non-reflexive domain coercion: " ++ pp co)
+            else case domMCo of
+                R.MRefl -> RCoPi <$> trTy env (idType b) <*> trRCo (BVar b : env) bodyCo
+                R.MCo delta
+                    | coercionRole delta == R.Nominal -> do
+                        a1 <- trTy env (idType b)
+                        c1 <- trCo env delta
+                        r2 <- trRCo (BVar b : env) bodyCo
+                        let Pair _ a2Ghc = coercionKind delta
+                            Pair _ b2Ghc = coercionKind bodyCo
+                        a2 <- trTy env a2Ghc
+                        b2 <- trTy (BVar b : env) b2Ghc
+                        let rawPiD = CoPiD c1 (CoRefl b2)
+                            rawR = TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1))))
+                            piD = case bridgeCastTy rawR u2 of
+                                Just br | rawR /= u2 -> CoTrans rawPiD br
+                                _ -> rawPiD
+                        pure (RCoTrans (RCoPi a1 r2) (RCoSub piD))
+                    | otherwise -> RCoPiD <$> trRCo env delta <*> trRCo (BVar b : env) bodyCo
     R.TyConAppCo R.Representational tc cos
         | Nothing <- isPromotedDataCon_maybe tc -> do
             supportedTyCon tc
@@ -1070,7 +1194,9 @@ trRCo env co = case co of
         | isReflCo argCo -> do
             let Pair l _ = coercionKind argCo
             RCoInst <$> trRCo env c <*> trTy env l
-    R.SelCo (R.SelFun R.SelArg) c -> RCoDom <$> trRCo env c
+    R.SelCo (R.SelFun R.SelArg) c
+        | isDepFunTy (let Pair l _ = coercionKind c in l) -> RCoPiDom <$> trRCo env c
+        | otherwise -> RCoDom <$> trRCo env c
     R.SelCo (R.SelFun R.SelRes) c -> RCoCod <$> trRCo env c
     _ -> failM ("unsupported representational coercion: " ++ pp co)
 

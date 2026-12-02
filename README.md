@@ -41,7 +41,8 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Higher-kinded dependent kind arrows (`KFun`), curried `TCon`/`TApp`, `TCast`/`RCoInstArr`/`SPushRTAppArr`/`TagTyArr`, `CoApp*`/`RCoApp`, `IsCastSpine`/`CRVCast`/`SCastCon`, and GHC-exact roles | done (`importer/examples/DepHigherKind.hs` -O0 and -O1; unlocks `Data.Relation.Rewriting.Dependent`, `Data.List.Dependent.All`, `Data.Function.Dependent`, `Data.List.Env.Dependent`, `Data.Tree.Dependent`, `Data.Category.*`) |
 | Type erasure theorem (thesis 5.11 + System DC Lemma 5.13), derivation forcing, and second-kernel compile-time checks | done (`DHCore.Dep.EraseThm` forward + converse simulation, `DHCore.Dep.Force`, `test/DepStatic.hs`, `test/CompileTime.hs`) |
 | Type-class dictionaries (`UnaryClassTyCon` and multi-method `DataTyCon`, superclasses, constrained GADTs/existentials, `DFun` instances) | done (importer-only, zero kernel changes; `importer/examples/DepClass.hs` -O0 to -O2; unlocks `Data.Sigma.Dependent`, `Data.Category.Yoneda.Dependent`, `Data.Category.Topos.Dependent`, `Control.Monad.Lawful.Dependent`, `Control.Monad.Error.Class.Dependent`, and more bindings in `Category`/`Functor`/`Syntax`) |
-| Non-reflexive `DepFunCo`, `TTm` in constructor slots, `ExistsTy`, matchability flags, unboxed literals, `Co_Case`, `Fin n` syntax | in progress (Slices `8b`–`8f` in `PLAN.md`) |
+| Non-reflexive `DepFunCo` (`CoPiD`, `RCoPiD`, `CoPiDom`), `CoGRefl` (Pico `Co_Coherence`), and `R.CastTy` | done (`importer/examples/DepDepFunCo.hs` -O0 to -O2, compile-time checks in `test/DepStatic.hs`) |
+| `TTm` in constructor slots, `ExistsTy`, matchability flags, unboxed literals, `Co_Case`, `Fin n` syntax | in progress (Slices `8c`–`8f` in `PLAN.md`) |
 
 ## Design
 

@@ -81,6 +81,10 @@ check PartialPromotedCtorIface "Invalid retained constructor fields in interface
   --make -O2 Client.hs
 check CseListLitCert "GHC-68947" . \
   -O2 -c CseListLitCert.hs
+check CorePrepCallIndexDefaultLint "Invalid nominal index alias evidence" CorePrepCallIndexDefaultLint \
+  --make -O0 -dcore-lint A.hs B.hs
+check CorePrepRetainedCoerceArg "cannot transport constructed retained indices" . \
+  -O0 -c CorePrepRetainedCoerceArg.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"

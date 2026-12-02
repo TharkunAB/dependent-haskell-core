@@ -1419,6 +1419,32 @@ evalTests =
     , EvalTest "eval nominal cast around representational newtype value (SCastNomR)" (fieldE nomAroundRepTagWE) trueE
     , EvalTest "eval nominal cast around representational lambda value (SCastNomR)" (isZeroE (predE (unAgeE (EApp (ECast incAgeE (CoRefl (TArr ageTy ageTy))) (mkAgeE zeroE))))) trueE
     , EvalTest "eval field of ageStepTagE (CoStep through ECastR)" (fieldE ageStepTagE) trueE
+    , EvalTest
+        "eval RCoPiD newtype domain cast applied to Nat (SPushRAppR + RCoPiDom + RCoInstR)"
+        (isZeroE (predE (EApp (ECastR (ELamR ageTy (EVar n0)) (RCoPiD (RCoNew n7 []) (RCoNew n7 []))) (succE zeroE))))
+        trueE
+    , EvalTest
+        "eval RCoPiD dependent body cast applied to Nat"
+        ( fieldE
+            ( EApp
+                ( ECastR
+                    (ELamR ageTy (mkTag (TTm (ECastR (EVar n0) (RCoNew n7 []))) trueE))
+                    (RCoPiD (RCoNew n7 []) (RCoRefl (tagTy (TTm (ECastR (EVar n0) (RCoNew n7 []))))))
+                )
+                zeroE
+            )
+        )
+        trueE
+    , EvalTest
+        "eval CoPiD nominal step domain cast applied to Tag Z (SCastNomR + SPushRAppR)"
+        ( EApp
+            ( ECast
+                (ELamR (tagTy (TTm (EApp idE zeroE))) trueE)
+                (CoPiD (CoCon n2 [CoStep (EApp idE zeroE) zeroE]) (CoRefl boolTy))
+            )
+            (mkTag proZ falseE)
+        )
+        trueE
     ]
 
 -- | The number of steps in a reduction trace.
@@ -1654,6 +1680,78 @@ rcoTests =
         "dependent function domain decomposition RCoPiDom"
         (RCoPiDom (RCoPi natTy (RCoCon n2 [RAPhant (TVar n0) proZ])))
         (Just (natTy, natTy))
+    , RCoTest
+        "non-reflexive nominal CoPiD via RCoSub"
+        (RCoSub (CoPiD (CoCon n2 [CoStep (EApp idE zeroE) zeroE]) (CoRefl boolTy)))
+        (Just (TPi (tagTy (TTm (EApp idE zeroE))) boolTy, TPi (tagTy proZ) boolTy))
+    , RCoTest
+        "nominal CoPiDom on non-reflexive CoPiD"
+        (RCoSub (CoPiDom (CoPiD (CoCon n2 [CoStep (EApp idE zeroE) zeroE]) (CoRefl boolTy))))
+        (Just (tagTy (TTm (EApp idE zeroE)), tagTy proZ))
+    , RCoTest
+        "non-reflexive representational RCoPiD with Age ~R Nat and dependent body"
+        (RCoPiD (RCoNew n7 []) (RCoRefl (tagTy (TTm (ECastR (EVar n0) (RCoNew n7 []))))))
+        ( Just
+            ( TPi ageTy (tagTy (TTm (ECastR (EVar n0) (RCoNew n7 []))))
+            , TPi
+                natTy
+                ( tagTy
+                    ( TTm
+                        ( ECastR
+                            (ECastR (EVar n0) (RCoSym (RCoNew n7 [])))
+                            (RCoNew n7 [])
+                        )
+                    )
+                )
+            )
+        )
+    , RCoTest
+        "RCoPiDom on non-reflexive RCoPiD extracts Age ~R Nat"
+        (RCoPiDom (RCoPiD (RCoNew n7 []) (RCoNew n7 [])))
+        (Just (ageTy, natTy))
+    , RCoTest
+        "reject CoPiD with non-KType domain coercion"
+        (RCoSub (CoPiD (CoStep (EApp idE zeroE) zeroE) (CoRefl boolTy)))
+        Nothing
+    , RCoTest
+        "reject RCoPiD with non-KType domain coercion"
+        (RCoPiD (RCoSub (CoStep (EApp idE zeroE) zeroE)) (RCoRefl boolTy))
+        Nothing
+    , RCoTest
+        "reject CoPiDom on non-TPi arrow coercion"
+        (RCoSub (CoPiDom (CoRefl (TArr natTy boolTy))))
+        Nothing
+    , RCoTest
+        "CoGRefl coherence coercion on promoted Z"
+        (RCoSub (CoGRefl proZ (CoRefl natTy)))
+        (Just (proZ, TTm (ECast zeroE (CoRefl natTy))))
+    , RCoTest
+        "CoPiD with dependent CoGRefl codomain"
+        (RCoSub (CoPiD (CoRefl natTy) (CoCon n2 [CoGRefl (TVar n0) (CoRefl natTy)])))
+        ( Just
+            ( TPi natTy (tagTy (TVar n0))
+            , TPi natTy (tagTy (TTm (ECast (ECast (EVar n0) (CoSym (CoRefl natTy))) (CoRefl natTy))))
+            )
+        )
+    , RCoTest
+        "chained CoGRefl cast round-trip cancellation"
+        ( RCoSub
+            ( CoSym
+                ( CoTrans
+                    (CoGRefl proZ (CoSym (CoRefl natTy)))
+                    (CoGRefl (TTm (ECast zeroE (CoSym (CoRefl natTy)))) (CoRefl natTy))
+                )
+            )
+        )
+        (Just (TTm (ECast (ECast zeroE (CoSym (CoRefl natTy))) (CoRefl natTy)), proZ))
+    , RCoTest
+        "reject CoGRefl on KType"
+        (RCoSub (CoGRefl natTy (CoRefl natTy)))
+        Nothing
+    , RCoTest
+        "reject CoGRefl with mismatched domain coercion"
+        (RCoSub (CoGRefl proZ (CoRefl boolTy)))
+        Nothing
     , RCoTest
         "dependent function instantiation RCoInstR"
         (RCoInstR (RCoPi natTy (RCoSym (RCoNew n9 [TVar n0]))) (succE zeroE))

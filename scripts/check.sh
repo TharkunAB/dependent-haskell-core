@@ -239,6 +239,7 @@ depho=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHO.hs" $(ex_op
 }
 echo "$depho"
 if grep -q "^OK   applyFunBox " <<<"$depho" &&
+  grep -q "^OK   decBit " <<<"$depho" &&
   grep -q "^OK   checkDecBitEq " <<<"$depho" &&
   grep -q "^OK   checkDecBitNeq " <<<"$depho" &&
   grep -q "^OK   isoRefl " <<<"$depho" &&
@@ -248,12 +249,13 @@ if grep -q "^OK   applyFunBox " <<<"$depho" &&
   grep -q "^OK   useDepFunBox " <<<"$depho" &&
   grep -q "^OK   castHOBox " <<<"$depho" &&
   grep -q "^OK   evalCastHOBox " <<<"$depho" &&
+  grep -q "^OK   coerceFunWrap " <<<"$depho" &&
   grep -q "^OK   evalCoerceFunWrap " <<<"$depho" &&
-  grep -q "^14 checked, 0 failed, 3 outside the subset" <<<"$depho" &&
-  { [[ "$fast_mode" -eq 1 ]] || (grep -q "^OK   decBit " <<<"$depho" && grep -q "^OK   coerceFunWrap " <<<"$depho" && grep -q "^24 checked, 0 failed, 0 outside the subset" <<<"$depho"); }; then
+  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depho" &&
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^24 checked, 0 failed, 0 outside the subset" <<<"$depho"; }; then
   echo "PASS DepHO.hs"
 else
-  echo "FAIL DepHO.hs: expected 14 checked (3 outside) at -O0 and 24 at -O1/-O2 in the subset"
+  echo "FAIL DepHO.hs: expected 19 checked at -O0 and 24 at -O1/-O2 in the subset"
   exit 1
 fi
 
@@ -374,6 +376,32 @@ if grep -q "^OK   useFlag " <<<"$depclass" &&
   echo "PASS DepClass.hs"
 else
   echo "FAIL DepClass.hs: expected 46 bindings at -O0 and 44 at -O1/-O2 in the subset"
+  exit 1
+fi
+
+# shellcheck disable=SC2046
+depdepfun=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepDepFunCo.hs" $(ex_opts 0 1 2)) || {
+  echo "$depdepfun"
+  exit 1
+}
+echo "$depdepfun"
+if grep -q "^OK   castPiDom " <<<"$depdepfun" &&
+  grep -q "^OK   castPiPoly " <<<"$depdepfun" &&
+  grep -q "^OK   castPiStep " <<<"$depdepfun" &&
+  grep -q "^OK   castPiBox " <<<"$depdepfun" &&
+  grep -q "^OK   castPiBoxStep " <<<"$depdepfun" &&
+  grep -q "^OK   unwrapBoxKeep " <<<"$depdepfun" &&
+  grep -q "^OK   castPiStepAndNewtype " <<<"$depdepfun" &&
+  grep -q "^OK   evalCastPiDom " <<<"$depdepfun" &&
+  grep -q "^OK   evalCastPiPoly " <<<"$depdepfun" &&
+  grep -q "^OK   evalCastPiStep " <<<"$depdepfun" &&
+  grep -q "^OK   evalCastPiBoxStep " <<<"$depdepfun" &&
+  grep -q "^OK   evalCastPiStepAndNewtype " <<<"$depdepfun" &&
+  grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depdepfun" &&
+  { [[ "$fast_mode" -eq 1 ]] || { grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$depdepfun" && grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depdepfun"; }; }; then
+  echo "PASS DepDepFunCo.hs"
+else
+  echo "FAIL DepDepFunCo.hs: expected all DepDepFunCo bindings in the subset"
   exit 1
 fi
 
