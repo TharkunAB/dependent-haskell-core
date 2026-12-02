@@ -5,14 +5,16 @@
 # Usage: scripts/import-selfhost.sh
 #
 # Environment:
-#   DHCORE_GHC        Path to the Dependent Haskell ghc (default: ghc on PATH).
-#   DEPENDENT_BASE    Path to dependent-base/src (default: sibling checkout).
-#   DEPENDENT_MATH    Path to dependent-math/src (default: sibling checkout).
+#   DHCORE_GHC            Path to the Dependent Haskell ghc (default: ghc on PATH).
+#   DEPENDENT_BASE        Path to dependent-base/src (default: sibling checkout).
+#   DEPENDENT_MATH        Path to dependent-math/src (default: sibling checkout).
+#   DEPENDENT_CONTAINERS  Path to dependent-containers/src (default: sibling checkout).
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 GHC=${DHCORE_GHC:-ghc}
 DEPENDENT_BASE=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
 DEPENDENT_MATH=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
+DEPENDENT_CONTAINERS=${DEPENDENT_CONTAINERS:-$ROOT/../dependent-libraries/dependent-containers/src}
 
 "$ROOT/scripts/ghc.sh" importer-dep --make -O0 -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
   "$ROOT/importer/DepMain.hs" -o "$ROOT/_build/dhcore-import-dep"
@@ -28,7 +30,7 @@ check_module() {
   local label=$1 opt=$2 min_checked=$3 file=$4
   local out mut_out checked failed outside rejected accepted
   out=$("$ROOT/_build/dhcore-import-dep" \
-    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$ROOT/src" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$ROOT/src" \
     "$libdir" "$ROOT/_build/import-selfhost/O$opt" "$opt" "$file") || {
     echo "FAIL $label (-O$opt)"
     echo "$out"
@@ -43,7 +45,7 @@ check_module() {
     exit 1
   fi
   mut_out=$("$ROOT/_build/dhcore-import-dep" \
-    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$ROOT/src" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$ROOT/src" \
     "$libdir" "$ROOT/_build/import-selfhost/O$opt" "$opt" "$file" mutate) || {
     echo "FAIL $label (-O$opt mutate)"
     echo "$mut_out"
@@ -68,7 +70,7 @@ check_module_omit() {
   local label=$1 min_checked=$2 file=$3
   local out checked failed outside
   out=$("$ROOT/_build/dhcore-import-dep" \
-    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$ROOT/src" \
+    -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$ROOT/src" \
     "$libdir" "$ROOT/_build/import-selfhost/O0" 0 "$file" omit) || {
     echo "FAIL $label (-O0 omit)"
     echo "$out"
@@ -89,28 +91,35 @@ check_module_omit() {
 
 echo "=== real-world self-hosting milestones (second kernel) ==="
 
-# 100%-checked modules from dependent-base and dependent-math (-O0 and -O1).
+# 100%-checked modules from dependent-base, dependent-math, and dependent-containers (-O0 and -O1).
 for opt in 0 1; do
   check_module "Data.Ord.Dependent" "$opt" 1 "$DEPENDENT_BASE/Data/Ord/Dependent.hs"
+  check_module "Data.Bool.Dependent" "$opt" 16 "$DEPENDENT_BASE/Data/Bool/Dependent.hs"
   check_module "Data.Either.Dependent.Internal" "$opt" 9 "$DEPENDENT_BASE/Data/Either/Dependent/Internal.hs"
   check_module "Data.Maybe.Dependent.Internal" "$opt" 9 "$DEPENDENT_BASE/Data/Maybe/Dependent/Internal.hs"
   check_module "Data.Tuple.Dependent.Internal" "$opt" 13 "$DEPENDENT_BASE/Data/Tuple/Dependent/Internal.hs"
   check_module "Data.List.Dependent" "$opt" 6 "$DEPENDENT_BASE/Data/List/Dependent.hs"
   check_module "Data.Iso.Dependent.Internal" "$opt" 12 "$DEPENDENT_MATH/Data/Iso/Dependent/Internal.hs"
+  check_module "Data.Heap.Dependent.Internal" "$opt" 2 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent/Internal.hs"
+  check_module "Data.List.Sorted.Dependent.Internal" "$opt" 3 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent/Internal.hs"
 done
 
-# Real-world milestones from dependent-base, dependent-math, and DHCore (-O0).
+# Real-world milestones from dependent-base, dependent-math, dependent-containers, and DHCore (-O0).
 # Order puts upstream dependencies first so -O0 .hi unfoldings populate cleanly.
 check_module "Data.Nat.Dependent.Internal" 0 20 "$DEPENDENT_BASE/Data/Nat/Dependent/Internal.hs"
-check_module "Data.Bool.Dependent" 0 14 "$DEPENDENT_BASE/Data/Bool/Dependent.hs"
 check_module "Data.Decision" 0 17 "$DEPENDENT_BASE/Data/Decision.hs"
 check_module "Data.Fin.Dependent" 0 7 "$DEPENDENT_BASE/Data/Fin/Dependent.hs"
 check_module "Data.Vec.Dependent" 0 13 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
 check_module_omit "Data.Vec.Dependent" 17 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
-check_module "Data.Nat.Dependent.Properties" 0 18 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs"
+check_module "Data.Nat.Dependent.Properties" 0 19 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs"
 check_module "Data.List.Thinning.Dependent.Internal" 0 6 "$DEPENDENT_MATH/Data/List/Thinning/Dependent/Internal.hs"
 check_module_omit "Data.List.Thinning.Dependent.Internal" 8 "$DEPENDENT_MATH/Data/List/Thinning/Dependent/Internal.hs"
-check_module "Data.Nat.Order.Dependent" 0 23 "$DEPENDENT_MATH/Data/Nat/Order/Dependent.hs"
+check_module "Data.Nat.Order.Dependent" 0 32 "$DEPENDENT_MATH/Data/Nat/Order/Dependent.hs"
+check_module "Data.NatMap.Dependent.Internal" 0 17 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent/Internal.hs"
+check_module "Data.NatSet.Dependent.Internal" 0 17 "$DEPENDENT_CONTAINERS/Data/NatSet/Dependent/Internal.hs"
+check_module "Data.Tree.Dependent.Internal" 0 11 "$DEPENDENT_CONTAINERS/Data/Tree/Dependent/Internal.hs"
+check_module "Data.Trie.Dependent.Internal" 0 23 "$DEPENDENT_CONTAINERS/Data/Trie/Dependent/Internal.hs"
+check_module "Data.Tree.BST.Dependent.Internal" 0 9 "$DEPENDENT_CONTAINERS/Data/Tree/BST/Dependent/Internal.hs"
 check_module "DHCore.Type" 0 13 "$ROOT/src/DHCore/Type.hs"
 check_module "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
 check_module "DHCore.Dep.Syntax" 0 57 "$ROOT/src/DHCore/Dep/Syntax.hs"

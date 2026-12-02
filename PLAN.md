@@ -567,8 +567,17 @@ of this rejection (`importer/examples/DepReject.hs`) is hand-made Core: the
 `S Z ~ S x` and `S (S Z) ~ S x` have no common solution. A retained match is
 told from a GADT match by its one extra binder.
 
-**Future work.** Equations at kind `Type` (`IntE :: Expr Int`). `KCoArr`
-and `TyCoLam` need an index kind, and the equation of `Vec` is at `Nat`.
+**Equations at kind `Type` (`KType`).** **Status: done.** `KCoArr`,
+`TyCoLam`, `WfSlotsEq`, `CFieldR`, `CCoArrL`, and `CCoArrR` accept any
+well-formed kind `k` (both `KType` and `KIdx d`). `Co`/`CoHas` gain nominal
+`CoArr`, `CoAll`, `CoPi`, `CoDom`, `CoCod`, and `CoInst`, and `Apart` gains
+`ApartCon` and `ApartHead` alongside `ApartPro`. `DHCore.Dep.Erase` drops
+its `RoleTable` parameter and wraps `TCoArr` endpoints in `UNom`;
+`DHCore.Dep.Par` splits into `ParNom` and `ParRep` with fuel-free Takahashi
+confluence; `DHCore.Dep.Complete` proves `JoinNom`/`JoinRep` directly,
+eliminating `DHCore.Dep.Agree` and `NomJoin`. `DepEq.hs` covers `TB`,
+`(:~:)` and `(~)` at kind `Type`, nominal arrow congruence/decomposition,
+and `ApartCon`/`ApartHead` omitted alternatives.
 
 ## Slice 3: source-table families
 

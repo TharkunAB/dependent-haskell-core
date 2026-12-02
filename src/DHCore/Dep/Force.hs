@@ -136,10 +136,16 @@ coSize (CNthPro d l1 l2) = 1 + coSize d + lookupSize l1 + lookupSize l2
 coSize (CField d ld lc lf fo ok) =
     1 + coSize d + lookupSize ld + lookupSize lc + lookupSize lf + noTmTySize fo + slotsOkSize ok
 coSize (CCall args) = 1 + coArgsSize args
-coSize (CFieldR dr ld lc eqAt fo ok k1 k2) =
-    1 + rcoSize dr + lookupSize ld + lookupSize lc + eqSlotAtSize eqAt + noTmTySize fo + slotsOkSize ok + kindSize k1 + kindSize k2
-coSize (CCoArrL dr k1 k2) = 1 + rcoSize dr + kindSize k1 + kindSize k2
-coSize (CCoArrR dr k1 k2) = 1 + rcoSize dr + kindSize k1 + kindSize k2
+coSize (CArr d1 d2) = 1 + coSize d1 + coSize d2
+coSize (CAll wk d) = 1 + wfKindSize wk + coSize d
+coSize (CPi ka d) = 1 + kindSize ka + coSize d
+coSize (CDom d) = 1 + coSize d
+coSize (CCod d) = 1 + coSize d
+coSize (CInst d kt) = 1 + coSize d + kindSize kt
+coSize (CFieldR dr ld lc eqAt fo ok) =
+    1 + rcoSize dr + lookupSize ld + lookupSize lc + eqSlotAtSize eqAt + noTmTySize fo + slotsOkSize ok
+coSize (CCoArrL dr) = 1 + rcoSize dr
+coSize (CCoArrR dr) = 1 + rcoSize dr
 
 coArgsSize :: CoArgs sig g kos ts1 ts2 -> Int
 coArgsSize CoArgsNil = 1
@@ -293,8 +299,18 @@ eqSlotAtSize (EqSlotSkipEq rest) = 1 + eqSlotAtSize rest
 eqSlotAtSize (EqSlotSkipField rest) = 1 + eqSlotAtSize rest
 eqSlotAtSize (EqSlotSkipFieldR rest) = 1 + eqSlotAtSize rest
 
+tyHeadSize :: TyHead t h -> Int
+tyHeadSize THArr = 1
+tyHeadSize THAll = 1
+tyHeadSize THPi = 1
+tyHeadSize THCoArr = 1
+tyHeadSize THCon = 1
+tyHeadSize THPro = 1
+
 apartSize :: Apart t1 t2 -> Int
 apartSize (ApartPro n) = 1 + neqSize n
+apartSize (ApartCon n) = 1 + neqSize n
+apartSize (ApartHead h1 h2 n) = 1 + tyHeadSize h1 + tyHeadSize h2 + neqSize n
 
 fieldsOfSize :: FieldsOf slots fs -> Int
 fieldsOfSize FieldsOfNil = 1
@@ -341,6 +357,12 @@ freshCoSize (FCoCoCall f cs) = 1 + freshESize f + freshCosSize cs
 freshCoSize (FCoCoFieldR xs kos es rc) = 1 + freshTysSize xs + freshCosSize kos + freshEsSize es + freshRCoSize rc
 freshCoSize (FCoCoCoArrL rc) = 1 + freshRCoSize rc
 freshCoSize (FCoCoCoArrR rc) = 1 + freshRCoSize rc
+freshCoSize (FCoCoArr c1 c2) = 1 + freshCoSize c1 + freshCoSize c2
+freshCoSize (FCoCoAll c) = 1 + freshCoSize c
+freshCoSize (FCoCoPi a c) = 1 + freshTySize a + freshCoSize c
+freshCoSize (FCoCoDom c) = 1 + freshCoSize c
+freshCoSize (FCoCoCod c) = 1 + freshCoSize c
+freshCoSize (FCoCoInst c t) = 1 + freshCoSize c + freshTySize t
 
 freshCosSize :: FreshCos x cs -> Int
 freshCosSize CosNil = 1

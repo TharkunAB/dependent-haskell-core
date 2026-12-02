@@ -181,6 +181,32 @@ eqCo (CoCoArrL a0) (CoCoArrL b0) = case eqRCo a0 b0 of
 eqCo (CoCoArrR a0) (CoCoArrR b0) = case eqRCo a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqCo (CoArr a0 a1) (CoArr b0 b1) = case eqCo a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqCo (CoAll a0 a1) (CoAll b0 b1) = case eqKind a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqCo (CoPi a0 a1) (CoPi b0 b1) = case eqTy a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqCo (CoDom a0) (CoDom b0) = case eqCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqCo (CoCod a0) (CoCod b0) = case eqCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqCo (CoInst a0 a1) (CoInst b0 b1) = case eqCo a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqCo _ _ = Nothing
 
 -- | 'eqTy' for List Co.

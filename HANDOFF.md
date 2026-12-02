@@ -1,16 +1,16 @@
-# Handoff (2026-12-01)
+# Handoff (2026-12-02)
 
 ## State
 
 This tree builds, and `scripts/check.sh` is green on the current compiler
 of the fork (`a8b0343c50`, Wave 9-Perf). The last green results are:
 
-- 193/193 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
+- 217/217 tests at -O0 and at -O2, with `-dcore-lint -dstg-lint` (forcing all derivations and verifying type erasure);
 - the compile-time checks (`test/Static.hs`, `test/DepStatic.hs`, and `test/CompileTime.hs` for both kernels);
 - the Core importer on `Demo.hs` (at -O0, -O1 and -O2) and on `Outside.hs`;
-- the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (53/53 at -O0, 52/52 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`), `DepEq.hs` (16/16 at -O0, -O1, and -O2, including `(:~:)` induction proofs, boxed `(~)`, and partial retained wrappers), `DepHO.hs` (19/19 at -O0, 24/24 at -O1 and -O2, including `FunBox`, `Dec`, `Iso`, `PolyBox`, `DepFunBox`, and nominal/representational casts on higher-order ADTs), `DepOutside.hs` (2/8 checked, 6/8 cleanly skipped), and in the `omit` mode on `DepReject.hs` (1/2: `noW` proved impossible by multi-equation `EAbsurd`, inhabited `badW` rejected) and `DepTele.hs`;
-- the real-world self-hosting milestone suite (`scripts/import-selfhost.sh`): 27 runs, 324+ real-world bindings checked (0 failed, 0 mutated accepted), including 8 100%-checked real modules (`Data.Ord.Dependent`, `Data.Either.Dependent.Internal`, `Data.Maybe.Dependent.Internal`, `Data.Tuple.Dependent.Internal`, `Data.List.Dependent`, `Data.Iso.Dependent.Internal`, `Data.List.Thinning.Dependent.Internal` omit 8/8, and `DHCore.Subst` 14/14) plus `Data.Bool.Dependent` (14/16), `Data.Nat.Dependent.Internal` (20), `Data.Nat.Dependent.Properties` (18), `Data.Nat.Order.Dependent` (23), `Data.Vec.Dependent` (13 plain / 17 omit), `Data.Fin.Dependent` (7), `Data.Decision` (17), `DHCore.Type` (13), `DHCore.Dep.Syntax` (57), `DHCore.Dep.Sig` (12), and `DHCore.Dep.Untyped` (12);
-- 10/10 negative controls (first and second kernel, runtime and compile-time).
+- the dependent importer on `DepTag.hs`, `DepLazy.hs` (13/13 including `useF`, `congF`, `congF2`, `congF2b`), `DepVec.hs`, `DepPlus.hs` (15/15 at -O0, 17/17 at -O1), `DepNewtype.hs` (53/53 at -O0, 52/52 at -O1 and -O2), `DepTele.hs` (17/19 plain, 19/19 omit, including `IxR` and `BeforeR`), `DepEq.hs` (28/28 at -O0, 29/29 at -O1 and -O2, including `(:~:)` and boxed `(~)` at both index kinds and kind `Type`, nominal `CoArr`/`CoDom`/`CoCod`, `useTB`, `ApartCon`/`ApartHead` omitted alternatives, and partial retained wrappers), `DepHO.hs` (19/19 at -O0, 24/24 at -O1 and -O2, including `FunBox`, `Dec`, `Iso`, `PolyBox`, `DepFunBox`, and nominal/representational casts on higher-order ADTs), `DepOutside.hs` (2/5 checked, 3/5 cleanly skipped), and in the `omit` mode on `DepReject.hs` (1/2: `noW` proved impossible by multi-equation `EAbsurd`, inhabited `badW` rejected) and `DepTele.hs`;
+- the real-world self-hosting milestone suite (`scripts/import-selfhost.sh`): 37 runs, 473 real-world bindings checked (0 failed, 443 mutated rejected / 0 accepted), including 11 100%-checked real modules (`Data.Ord.Dependent`, `Data.Bool.Dependent`, `Data.Either.Dependent.Internal`, `Data.Maybe.Dependent.Internal`, `Data.Tuple.Dependent.Internal`, `Data.List.Dependent`, `Data.Iso.Dependent.Internal`, `Data.Heap.Dependent.Internal`, `Data.List.Sorted.Dependent.Internal`, `Data.List.Thinning.Dependent.Internal` omit 8/8, and `DHCore.Subst` 14/14) plus `Data.Nat.Dependent.Internal` (20), `Data.Nat.Dependent.Properties` (19), `Data.Nat.Order.Dependent` (32), `Data.Vec.Dependent` (13 plain / 17 omit), `Data.Fin.Dependent` (7), `Data.Decision` (17), `Data.NatMap.Dependent.Internal` (24), `Data.NatSet.Dependent.Internal` (17), `Data.Tree.Dependent.Internal` (11), `Data.Trie.Dependent.Internal` (23), `Data.Tree.BST.Dependent.Internal` (9), `DHCore.Type` (13), `DHCore.Dep.Syntax` (57), `DHCore.Dep.Sig` (12), and `DHCore.Dep.Untyped` (12);
+- 11/11 negative controls (first and second kernel, runtime and compile-time, including `NegDepNewtypeAbsurd`).
 
 - **Plain kernel** (`src/DHCore/*.hs`): System F with algebraic datatypes, `case`, `let` and `fix`. It has:
   - a sound and complete checker;
@@ -18,10 +18,10 @@ of the fork (`a8b0343c50`, Wave 9-Perf). The last green results are:
   - an evaluator whose type states preservation;
   - checks that run inside the type checker at compile time;
   - an importer for -O0 to -O2 Core (`importer/Main.hs`).
-- **Second kernel** (`src/DHCore/Dep/*.hs`): dependent Core of the fork. Slices 1, 1b, 2 (GADTs) and 3 (source-table families) of PLAN.md are done.
+- **Second kernel** (`src/DHCore/Dep/*.hs`): dependent Core of the fork. Slices 1, 1b, 2 (GADTs), 3 (source-table families), 4 (retained fields & `TermAppTy`), 5 (newtypes, roles & `ECastR`), and kind-`Type` equations with two-polarity consistency are done.
   - Slice 1b follows Pico (Eisenberg's thesis, chapter 5): any expression of an index datatype can occur in a type (`TTm`).
   - A cast of a constructor moves into its fields (`SPush`, S_KPush).
-  - Type safety rests on the consistency of closed coercions, as in the thesis (section 5.10): coercion erasure (`DHCore.Dep.Erase`), the parallel rewrite relation and its confluence (`DHCore.Dep.Par`), completeness (`DHCore.Dep.Complete`, Lemma C.62), and an invariant for function and datatype types (`DHCore.Dep.Agree`). NOTES.md records the two changes from the thesis.
+  - Type safety rests on the consistency of closed coercions, as in the thesis (section 5.10): role-independent coercion erasure with the `UNom` barrier (`DHCore.Dep.Erase`), two-polarity parallel rewrite relations (`ParNom` and `ParRep`) with fuel-free Takahashi confluence via `dependent-math` (`DHCore.Dep.Par`), and mutually recursive completeness (`DHCore.Dep.Complete`, Lemma C.62), which directly gives `closedCon`, `absurdClosed`, and representational head consistency without a separate `Agree` module or `NomJoin` wrapper. NOTES.md records the deviations from the thesis.
   - It has weakening, substitution, preservation, progress, a typed evaluator, a sound checker, and the importer (`importer/DepMain.hs`).
   - The acceptance cases `tagDouble`, `useInType`, `callComputed`, `fieldTag` and `useF` are in the subset (`importer/examples/DepLazy.hs`). `useF` is a retained function of type `Nat -> Nat`.
 - **Interleaved constructor telescopes, checkpoint 1** (`1de813a`): a constructor is a telescope (`List Slot`: `SEx`/`SEq`/`SField`) in source order, and `ECon` carries its tags (`ord`, tied to the telescope by `slotOrder` in `TyCon`) so the step and erasure apply arguments in telescope order without the signature. One `SlotsOk` judgment checks a construction in telescope order; preservation keeps the syntactic push (`substParamsAppend` moves a slot type from the arguments before the slot to the full arguments of `CField`). Tests: a box whose equation sits after its first field, and a constructor whose existential binder sits after its first field. NOTES.md, "Constructor arguments carry their telescope order (tags)", gives the map to Pico's argument vector.
@@ -119,7 +119,23 @@ second judgment", records the decision and the thesis citations.
   `rcoSize`, `accepts`), `test/DepStatic.hs`, second-kernel checks in
   `test/CompileTime.hs`, and `test/negative-ct/NegDepAcceptsWrong.hs`
   (186/186 tests passing at `-O0` and `-O2`, 0 `TyVarTrap` hits).
+- **Nominal equations at kind `Type`, nominal arrow/quantifier coercions,
+  full `Apart`, and two-polarity parallel reduction (done):**
+  generalized `KCoArr`, `TyCoLam`, `WfSlotsEq`, `CFieldR`, `CCoArrL`, and
+  `CCoArrR` to any `WfKind` (including `KType`); added nominal `CoArr`,
+  `CoAll`, `CoPi`, `CoDom`, `CoCod`, and `CoInst`; generalized `Apart` to
+  `ApartPro`/`ApartCon`/`ApartHead`; replaced `RoleTable`-indexed erasure,
+  `Agree.hs`, and `NomJoin` with role-independent `DHCore.Dep.Erase`
+  (`UNom` barrier), two-polarity `ParNom`/`ParRep` with fuel-free
+  Takahashi confluence in `DHCore.Dep.Par`, and unified `completeN` /
+  `completeR` in `DHCore.Dep.Complete`. Extended `DepImport.hs` and
+  `DepEq.hs` (`useTB`, `(:~:)` and `(~)` at `Type`, nominal `CoArr`/
+  `CoDom`/`CoCod`, `ApartCon`/`ApartHead`), and expanded
+  `scripts/import-selfhost.sh` to 37 runs / 473 checked bindings (11
+  modules 100% checked, including `Data.Bool.Dependent` at `-O0`/`-O1`,
+  `Data.Heap.Dependent.Internal`, and `Data.List.Sorted.Dependent.Internal`).
 - **Next:** the remaining items in `PLAN.md`:
+  - **Parameterized index datatypes (`KIdx d ts`), higher-kinded type constructors (`KArr`), and kind polymorphism (`KVar`)** to advance real-world self-hosting across `DHCore.Dep.{Sig,Untyped}`, `Data.Type.Equality.Dependent`, and `Data.Relation.Rewriting.Dependent`.
   - **Switching to scope-indexed syntax** (`PLAN.md`, end): five of the six
     blockers found earlier (`NonRecPolyAppIndexNotCertified`,
     `SameModuleIndexedHelperNotCertified`, `PromotedRetainedGadtTypeable`,
@@ -128,7 +144,7 @@ second judgment", records the decision and the thesis citations.
     avoided by pattern-matching `Fin` without a `foreach (n :: Nat)` argument
     (as in `dependent-math`'s `thickFin`), so scope-indexed syntax is now
     unblocked.
-  - **Strict extensions** (`PLAN.md`): `ExistsTy`, matchability flags, `Co_Case`, and literals. (Importer-side kind-monomorphization for `(:~:)` and wired-in boxed `(~)` at index kinds, plus `-fno-zap-coercions`, is done in `DepImport.hs` / `DepMain.hs` / `DepEq.hs`.)
+  - **Strict extensions** (`PLAN.md`): type classes, `TTm` in constructor slots/equations, unboxed literals, `DepFunCo` with non-reflexive domain, `ExistsTy`, matchability flags, and `Co_Case`.
 
 ## How to run
 
@@ -146,7 +162,7 @@ second judgment", records the decision and the thesis citations.
 
 ## Compiler findings that shape the code
 
-The repros in `repros/` record compiler limitations and bugs found by this project. On `a8b0343c50`, 31 of 35 repros are fixed or changed, 1 (`DepMatchApp.hs`) is stock GHC `#15450`, and 3 fork limitations remain open (`repros/README.md`). Workarounds still active in the code:
+The repros in `repros/` record compiler limitations and bugs found by this project. On `a8b0343c50`, 31 of 36 repros are fixed or changed, 1 (`DepMatchApp.hs`) is stock GHC `#15450`, and 4 fork limitations remain open (`repros/README.md`). Workarounds still active in the code:
 
 - **Export rule:** each exported function of a dependent module is written `f (..)`, so that importers can reduce it in types.
 - **No-change rebuilds with `-fno-code` recompile everything** ("[Missing bytecode]"): after a compiler promotion, delete `_build/`.
@@ -156,7 +172,7 @@ The repros in `repros/` record compiler limitations and bugs found by this proje
 - **A dependent case on the head of an application under a GADT match** (`repros/DepMatchApp.hs`, stock GHC `#15450`): reports an empty case in an impossible alternative as non-exhaustive; match the head with one equation per constructor (`triangleApp`, `triangleCase`, `triangleCaseR` in `DHCore.Dep.Par`).
 - **In types, a promoted constructor whose name is also a type needs a tick:** `'Repl`.
 - **A non-dependent module (tests, drivers)** can call `foreach` functions, but its signatures cannot mention term values. Wrap such a call, as `synthTy` in `importer/DepMain.hs` does.
-- **Status of `check-repros.sh` on `a8b0343c50`:** 31 `CHANGED`, 3 open fork limitations (`RetainedArgNotCertified`, `TotalityExistentialNonPositive`, `TotalityForeachSubtermNotTracked`), and 1 stock GHC `#15450` (`DepMatchApp`). Earlier workarounds for fixed bugs (monomorphic `Is*`/`Got`/`SlotVal` wrappers, `SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
+- **Status of `check-repros.sh` on `a8b0343c50`:** 31 `CHANGED`, 4 open fork limitations (`RetainedArgNotCertified`, `TotalityExistentialNonPositive`, `TotalityForeachSubtermNotTracked`, `PartialPromotedCtorIface`), and 1 stock GHC `#15450` (`DepMatchApp`). Earlier workarounds for fixed bugs (monomorphic `Is*`/`Got`/`SlotVal` wrappers, `SNat` in `Roles.hs`, `-Wno-inaccessible-code` pragmas, `RetainedGivenCongruence` variable helpers, `RetainedReflGiven` destructors, `StepLemmas`/`Erase` intermediate GADTs, `SameModuleWrapperNotCertified` in `flagsOf`, and `UncalledNotCertified` dummies) have been removed.
 
 ## Gotchas
 

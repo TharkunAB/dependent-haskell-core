@@ -34,7 +34,8 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Source-table families (`T:f` and their axioms) as calls of the definitions, axiom instances as checked reduction chains | done (`importer/examples/DepPlus.hs`, -O0 and -O1): calls over retained, ordinary, erased (`Rel(Γ)`) and closed arguments, and congruence into calls (`CoCall`), for example `append` |
 | Retained constructor fields and interleaved constructor telescopes | done (`importer/examples/DepTele.hs`, including `Sigma`, `IxR`, and `BeforeR`) |
 | Opaque calls of retained function variables (`TermAppTy`, `TermAppCo`) | done (`importer/examples/DepLazy.hs`: `useF`, `congF`, `congF2`, `congF2b`) |
-| Newtypes, roles, representational coercions, and phantom `UnivCo` | done (least-role inference, fuel-free parallel unfolding, `ECastR` push rules, type safety; `importer/examples/DepNewtype.hs` -O0 to -O2 and `DepPlus.hs -O1` 17/17) |
+| Newtypes, roles, representational coercions, and phantom `UnivCo` | done (least-role inference via `dependent-math`, two-polarity `ParNom`/`ParRep` + `UNom` fuel-free parallel unfolding, `ECastR` push rules, type safety; `importer/examples/DepNewtype.hs` -O0 to -O2 and `DepPlus.hs -O1` 17/17) |
+| Nominal equations at kind `Type`, nominal `CoArr`/`CoAll`/`CoPi`/`CoDom`/`CoCod`/`CoInst`, and full `Apart` (`ApartPro`/`ApartCon`/`ApartHead`) | done (`importer/examples/DepEq.hs` -O0 to -O2, `(:~:)` and `(~)` at both index kinds and `Type`) |
 | Type erasure theorem (thesis 5.11), derivation forcing, and second-kernel compile-time checks | done (`DHCore.Dep.EraseThm`, `DHCore.Dep.Force`, `test/DepStatic.hs`, `test/CompileTime.hs`) |
 | Literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
 
@@ -89,9 +90,12 @@ one de Bruijn namespace for type, term and coercion variables:
   specification.
 * `DHCore.Dep.Untyped`, `DHCore.Dep.Erase`, `DHCore.Dep.Par` and
   `DHCore.Dep.Complete`: consistency of closed coercions as in the thesis
-  (section 5.10): coercion erasure, the parallel rewrite relation and its
-  confluence (complete development), and completeness. `DHCore.Dep.Agree`:
-  closed coercions relate equal function types and the same datatype.
+  (section 5.10): role-independent coercion erasure with the `UNom`
+  barrier, two-polarity parallel rewrite relations (`ParNom` and `ParRep`)
+  and their fuel-free confluence via complete development and
+  `dependent-math`, and mutually recursive completeness (`completeN`,
+  `completeR`) giving `closedCon`, `absurdClosed`, and representational
+  head consistency.
 * `DHCore.Dep.Weaken`, `DHCore.Dep.Subst` and `DHCore.Dep.Preserve`:
   weakening, one substitution lemma for type, term, retained and coercion
   variables, and `preserve`. `DHCore.Dep.Eval` has `progress`, and

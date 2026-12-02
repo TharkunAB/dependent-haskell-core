@@ -384,6 +384,48 @@ coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks) = case coEndsArgs sig g k
     Is2 ts1 ts2 -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts1 of
         Refl -> case substCall c k0 e0 (hitCanon sig (hitOf sub)) f ts2 of
             Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks)
+coSubst sig c g g' k0 e0 (CoArr c1 c2) sub (CArr d1 d2) =
+    CArr (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
+coSubst sig c g g' k0 e0 (CoAll k co) sub (CAll wk d) = case shiftCohRepl Zero k0 e0 of
+    Refl ->
+        CAll
+            wk
+            ( coSubst
+                sig
+                (Succ c)
+                (EType k : g)
+                (EType k : g')
+                (shiftCo Zero k0)
+                (shiftE Zero e0)
+                co
+                (under sig c g' sub)
+                d
+            )
+coSubst sig c g g' k0 e0 (CoPi a co) sub (CPi ka d) = case shiftCohRepl Zero k0 e0 of
+    Refl ->
+        CPi
+            (kindSubst sig c g g' k0 e0 a sub ka)
+            ( coSubst
+                sig
+                (Succ c)
+                (ERet a : g)
+                (ERet (substTy c (cohRepl k0 e0) a) : g')
+                (shiftCo Zero k0)
+                (shiftE Zero e0)
+                co
+                (under sig c g' sub)
+                d
+            )
+coSubst sig c g g' k0 e0 (CoDom co) sub (CDom d) = CDom (coSubst sig c g g' k0 e0 co sub d)
+coSubst sig c g g' k0 e0 (CoCod co) sub (CCod d) = CCod (coSubst sig c g g' k0 e0 co sub d)
+coSubst sig c g g' k0 e0 (CoInst co t) sub (CInst d kt) = case coEnds sig g co d of
+    Is2 u1 u2 -> case allBody (Is u1) of
+        Is b1 -> case allBody (Is u2) of
+            Is b2 -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (typeRepl t) b1 of
+                Refl -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (typeRepl t) b2 of
+                    Refl -> case substCohRepl c k0 e0 (CoRefl (TCon Zero [])) (unreflect t) of
+                        Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
+                            Refl -> CInst (coSubst sig c g g' k0 e0 co sub d) (kindSubst sig c g g' k0 e0 t sub kt)
 coSubst sig c g g' k0 e0 (CoField j _ xs kos es co) sub (CField k ld lc lf fo ok) = case coEnds sig g co k of
     Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
         Is2 slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
@@ -394,7 +436,7 @@ coSubst sig c g g' k0 e0 (CoField j _ xs kos es co) sub (CField k ld lc lf fo ok
                             Refl -> case substPushEsOrd c (cohRepl k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
                                 Refl -> case substEnvTys c k0 e0 slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
                                     Refl -> CField (coSubst sig c g g' k0 e0 co sub k) ld lc lf fo (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts1 sub ok)
-coSubst sig c g g' k0 e0 (CoFieldR j _ xs kos es rco) sub (CFieldR r ld lc eqs fo ok k1 k2) = case rcoEnds sig g rco r of
+coSubst sig c g g' k0 e0 (CoFieldR j _ xs kos es rco) sub (CFieldR r ld lc eqs fo ok) = case rcoEnds sig g rco r of
     Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
         Is2 slots f -> case substParamsU c (cohRepl k0 e0) (appendTys ts1 (envTys slots xs es)) f of
             Refl -> case substParamsU c (cohRepl k0 e0) (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f of
@@ -411,24 +453,8 @@ coSubst sig c g g' k0 e0 (CoFieldR j _ xs kos es rco) sub (CFieldR r ld lc eqs f
                                             eqs
                                             fo
                                             (slotsOkSubst sig c g g' k0 e0 slots xs kos es ts1 sub ok)
-                                            (kindSubst sig c g g' k0 e0 (substParams (appendTys ts1 (envTys slots xs es)) f) sub k1)
-                                            (kindSubst sig c g g' k0 e0 (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f) sub k2)
-coSubst sig c g g' k0 e0 (CoCoArrL rco) sub (CCoArrL r k1 k2) = case rcoEnds sig g rco r of
-    Is2 u1 u2 -> case coArrL (Is u1) of
-        Is t1 -> case coArrL (Is u2) of
-            Is t2 ->
-                CCoArrL
-                    (rcoSubst sig c g g' k0 e0 rco sub r)
-                    (kindSubst sig c g g' k0 e0 t1 sub k1)
-                    (kindSubst sig c g g' k0 e0 t2 sub k2)
-coSubst sig c g g' k0 e0 (CoCoArrR rco) sub (CCoArrR r k1 k2) = case rcoEnds sig g rco r of
-    Is2 u1 u2 -> case coArrR (Is u1) of
-        Is t1 -> case coArrR (Is u2) of
-            Is t2 ->
-                CCoArrR
-                    (rcoSubst sig c g g' k0 e0 rco sub r)
-                    (kindSubst sig c g g' k0 e0 t1 sub k1)
-                    (kindSubst sig c g g' k0 e0 t2 sub k2)
+coSubst sig c g g' k0 e0 (CoCoArrL rco) sub (CCoArrL r) = CCoArrL (rcoSubst sig c g g' k0 e0 rco sub r)
+coSubst sig c g g' k0 e0 (CoCoArrR rco) sub (CCoArrR r) = CCoArrR (rcoSubst sig c g g' k0 e0 rco sub r)
 
 -- | 'coSubst' on each coercion of a list.
 coArgsSubst ::
@@ -778,6 +804,17 @@ slotsOkSubst sig c g g' k0 e0 (SRField _ : slots) xs kos (e : es) env sub (Slots
         Refl -> case substReflect c k0 e0 e of
             Refl -> SlotsFieldR (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (snocTy env (reflect e)) sub rest)
 
+-- | A substitution keeps the outer head tag of a type.
+tyHeadSubst :: forall (c :: Nat) (s :: Repl) t h. TyHead t h -> TyHead (substTy c s t) h
+tyHeadSubst THArr = THArr
+tyHeadSubst THAll = THAll
+tyHeadSubst THPi = THPi
+tyHeadSubst THCoArr = THCoArr
+tyHeadSubst THCon = THCon
+tyHeadSubst THPro = THPro
+
 -- | A substitution keeps two types with different heads apart.
 apartSubst :: forall (c :: Nat) (s :: Repl) t1 t2. Apart t1 t2 -> Apart (substTy c s t1) (substTy c s t2)
 apartSubst (ApartPro n) = ApartPro n
+apartSubst (ApartCon n) = ApartCon n
+apartSubst (ApartHead h1 h2 n) = ApartHead (tyHeadSubst @c @s h1) (tyHeadSubst @c @s h2) n

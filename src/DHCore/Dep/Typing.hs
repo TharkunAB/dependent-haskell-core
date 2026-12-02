@@ -72,6 +72,7 @@ module DHCore.Dep.Typing (
     WfCon (..),
     WfKinds (..),
     WfSlots (..),
+    TyHead (..),
     Apart (..),
 ) where
 
@@ -284,8 +285,8 @@ data HasKind sig g t k where
     KAll :: WfKind sig k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TAll k b) KType
     KPi :: HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasKind sig g (TPi a b) KType
     KCoArr ::
-        HasKind sig g t1 (KIdx d) ->
-        HasKind sig g t2 (KIdx d) ->
+        HasKind sig g t1 k ->
+        HasKind sig g t2 k ->
         HasKind sig (ECoer t1 t2 : g) b KType ->
         HasKind sig g (TCoArr t1 t2 b) KType
     KCon :: Lookup sig d (MkDecl ks cs) -> KArgs sig g ts ks -> HasKind sig g (TCon d ts) KType
@@ -350,6 +351,28 @@ data CoHas sig g co t1 t2 where
             (substParams (appendTys ts1 (envTys slots xs es)) f)
             (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
     CCall :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCall f kos) (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
+    CArr ::
+        CoHas sig g c1 a1 a2 ->
+        CoHas sig g c2 b1 b2 ->
+        CoHas sig g (CoArr c1 c2) (TArr a1 b1) (TArr a2 b2)
+    CAll ::
+        WfKind sig k ->
+        CoHas sig (EType k : g) c b1 b2 ->
+        CoHas sig g (CoAll k c) (TAll k b1) (TAll k b2)
+    CPi ::
+        HasKind sig g a KType ->
+        CoHas sig (ERet a : g) c b1 b2 ->
+        CoHas sig g (CoPi a c) (TPi a b1) (TPi a b2)
+    CDom ::
+        CoHas sig g co (TArr a1 b1) (TArr a2 b2) ->
+        CoHas sig g (CoDom co) a1 a2
+    CCod ::
+        CoHas sig g co (TArr a1 b1) (TArr a2 b2) ->
+        CoHas sig g (CoCod co) b1 b2
+    CInst ::
+        CoHas sig g co (TAll k b1) (TAll k b2) ->
+        HasKind sig g t k ->
+        CoHas sig g (CoInst co t) (instTy b1 t) (instTy b2 t)
     CFieldR ::
         RCoHas sig g rco (TCon d ts1) (TCon d ts2) ->
         Lookup sig d (MkDecl ks cs) ->
@@ -357,8 +380,6 @@ data CoHas sig g co t1 t2 where
         EqSlotAt slots k f ->
         NoTmTy f ->
         SlotsOk sig g slots xs kos es ts1 ->
-        HasKind sig g (substParams (appendTys ts1 (envTys slots xs es)) f) (KIdx d1) ->
-        HasKind sig g (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f) (KIdx d2) ->
         CoHas
             sig
             g
@@ -367,13 +388,9 @@ data CoHas sig g co t1 t2 where
             (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
     CCoArrL ::
         RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
-        HasKind sig g t1 (KIdx d1) ->
-        HasKind sig g u1 (KIdx d2) ->
         CoHas sig g (CoCoArrL rco) t1 u1
     CCoArrR ::
         RCoHas sig g rco (TCoArr t1 t2 b1) (TCoArr u1 u2 b2) ->
-        HasKind sig g t2 (KIdx d1) ->
-        HasKind sig g u2 (KIdx d2) ->
         CoHas sig g (CoCoArrR rco) t2 u2
 
 -- | Witness that slot position @k@ of @slotsTys slots@ is one side of an equation slot.
@@ -628,17 +645,31 @@ no kinds, as 'CCon'; the rules that use a coercion check them.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 GHC Core omits the alternatives of a match that the equations of a GADT
 make impossible. The kernel types such an alternative with 'EAbsurd':
-@EAbsurd r co@ has the type @r@ when @co@ relates two promoted constructors
-with different constructor indices ('Apart'). A closed 'EAbsurd' is not
-well typed: by consistency, a closed coercion relates two joinable types,
-and joinable promoted constructors have the same index. So 'EAbsurd' needs
-no step. NOTES.md has the argument.
+@EAbsurd r co@ has the type @r@ when @co@ relates two types with distinct
+outer heads ('Apart'): distinct promoted constructors ('ApartPro'),
+distinct type constructors ('ApartCon'), or distinct type-former heads
+('ApartHead'). A closed 'EAbsurd' is not well typed: by nominal
+consistency, a closed nominal coercion relates two 'ParNom'-joinable
+types, and 'ParNom' keeps every outer head (including newtypes). So
+'EAbsurd' needs no step. NOTES.md has the argument.
 -}
 
--- | Two types with different heads. See Note [Omitted alternatives].
+-- | The outer head tag of a type that is not a variable or an expression.
+type TyHead :: Ty -> Nat -> Type
+data TyHead t h where
+    THArr :: TyHead (TArr a b) Zero
+    THAll :: TyHead (TAll k b) (Succ Zero)
+    THPi :: TyHead (TPi a b) (Succ (Succ Zero))
+    THCoArr :: TyHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
+    THCon :: TyHead (TCon d ts) (Succ (Succ (Succ (Succ Zero))))
+    THPro :: TyHead (TPro d i ts) (Succ (Succ (Succ (Succ (Succ Zero)))))
+
+-- | Two types with different outer heads. See Note [Omitted alternatives].
 type Apart :: Ty -> Ty -> Type
 data Apart t1 t2 where
     ApartPro :: Neq i j -> Apart (TPro d1 i ts1) (TPro d2 j ts2)
+    ApartCon :: Neq d1 d2 -> Apart (TCon d1 ts1) (TCon d2 ts2)
+    ApartHead :: TyHead t1 h1 -> TyHead t2 h2 -> Neq h1 h2 -> Apart t1 t2
 
 -- | The typing judgment. See Note [Expressions in types and their kinds].
 type HasType :: Sig -> List Entry -> Expr -> Ty -> Type
@@ -657,8 +688,8 @@ data HasType sig g e a where
     TyTLam :: WfKind sig k -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll k b)
     TyTApp :: HasType sig g e (TAll k b) -> HasKind sig g t k -> HasType sig g (ETApp e t) (instTy b t)
     TyCoLam ::
-        HasKind sig g t1 (KIdx d) ->
-        HasKind sig g t2 (KIdx d) ->
+        HasKind sig g t1 k ->
+        HasKind sig g t2 k ->
         HasType sig (ECoer t1 t2 : g) e b ->
         HasType sig g (ECoLam t1 t2 e) (TCoArr t1 t2 b)
     TyCoApp :: HasType sig g f (TCoArr t1 t2 b) -> CoHas sig g co t1 t2 -> HasType sig g (ECoApp f co) (instCo b co)
@@ -780,8 +811,8 @@ data WfSlots sig ps slots where
         WfSlots sig (snocEntry ps (EType k)) slots ->
         WfSlots sig ps (SEx k : slots)
     WfSlotsEq ::
-        HasKind sig ps l (KIdx d) ->
-        HasKind sig ps rt (KIdx d) ->
+        HasKind sig ps l k ->
+        HasKind sig ps rt k ->
         NoTmTy l ->
         NoTmTy rt ->
         WfSlots sig ps slots ->

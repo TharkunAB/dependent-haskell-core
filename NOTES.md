@@ -349,21 +349,25 @@ casts of the earlier fields by its own `CoField` coercion.
 
 GHC Core allows a `case` without the alternatives that the equations of a
 GADT make impossible. For example, `headV :: Vec a (S n) -> a` has no `VNil`
-alternative, because its equation would be `S n ~ Z`. Pico requires
+alternative, because its equation would be `S n ~ Z`, and `TB Nat` has no
+`MkTB` alternative, because its equation would be `Nat ~ Bool`. Pico requires
 exhaustive alternatives (`Ty_Case`, section 5.6.5). The kernel gets the
-form `EAbsurd r co`, of type `r`, when `co` relates two promoted
-constructors with different constructor indices (`Apart` in
-`DHCore.Dep.Typing`). The importer fills an omitted alternative with it
-only when it can build such a coercion from the coercion variable of the
-alternative, directly or by decomposition (`CoNth`). If it cannot, the
-binding is outside the subset.
+form `EAbsurd r co`, of type `r`, when `co` relates two types with distinct
+outer heads (`Apart` in `DHCore.Dep.Typing`): distinct promoted constructors
+(`ApartPro`), distinct type constructors (`ApartCon`, including newtypes vs
+their representations nominally), or distinct type-former heads (`ApartHead`,
+such as `TArr` vs `TCon`). The importer fills an omitted alternative with
+`EAbsurd` only when it can build such a coercion from the nominal equalities
+in scope, via symmetric/transitive closure and `CoNth`/`CoDom`/`CoCod`
+decomposition. If it cannot, the binding is outside the subset.
 
 `EAbsurd` has no step, and it adds no axiom. Progress for a closed
-`EAbsurd` uses consistency: by completeness (Lemma C.62) the erasures of
-the two types of a closed coercion are joinable. Joinable promoted
-constructors have the same constructor index (`proIndex` in
-`DHCore.Dep.Complete`, the compatibility of section 5.10.4, Lemma C.72). So
-no closed `EAbsurd` is well typed.
+`EAbsurd` uses nominal consistency: by nominal completeness (`completeN`),
+the erasures of the two types of a closed nominal coercion are `ParNom`-joinable.
+`ParNom` keeps every outer head (including newtype heads), so joinable types
+cannot have distinct promoted constructors, distinct type constructors, or
+distinct type-former heads (`absurdClosed` in `DHCore.Dep.Complete`, matching
+section 5.10.4, Lemma C.72). So no closed `EAbsurd` is well typed.
 
 ### Source-table families as functions, without axioms
 
@@ -422,33 +426,13 @@ parts differ from the thesis.
   type erasure (`SimZero`) and unlocking higher-order (`NoTmTy`) fields
   in algebraic datatype constructors (`CField`, `CFieldR`, `RCField`,
   `WfSlotsField`, `WfSlotsEq`).
-* Pushing a nominal cast into a constructor (`SPush`) still needs
-  consistency for datatype heads (`closedCon` in `DHCore.Dep.Agree`):
-  function types agree structurally under their binders (`AgArr`,
-  `AgAll`, `AgPi`, `AgCoArr`), datatype types agree with the same
-  datatype at agreeing arguments (`AgCon`), and promoted constructors
-  agree pointwise or as index forms (`AgPro`, `AgIdx`). Because
-  constructor slots are `TTm`-free (`NoTmTy`), `CField` preserves
-  `Agree` (`agreeParams`) and `NomJoin` (`njParams` in
-  `DHCore.Dep.Complete`) by structural recursion, including under
-  binders.
-
-  | Rule | Why the two types agree |
-  | --- | --- |
-  | `CRefl` | every type agrees with itself (`agreeRefl`) |
-  | `CSym` | agreement is symmetric |
-  | `CTrans` | agreement is transitive; the only mixed case is a pointwise `TPro` and an index form, and a type that agrees with an index form is an index form (`idxFrom`) |
-  | `CVar` | impossible in the empty context |
-  | `CCon`, `CPro` | pointwise, by induction |
-  | `CStep` | `TTm e` and the type form of a typed expression are index forms (`reflectIdx`) |
-  | `CNthCon` | the datatype case is pointwise; the other cases are impossible for `TCon` |
-  | `CNthPro` | pointwise, or both index forms, whose arguments are index forms |
-  | `CField` | the slot type is `TTm`-free (`NoTmTy`), so substituting agreeing arguments gives agreeing types (`agreeParams`) |
-  | `CCall` | with no arguments both types are `reflect f`; with arguments both are `TTm` |
-
-  `closedCon` reads the result: a datatype type agrees only through
-  `AgCon`, so the target of a closed nominal coercion from `TCon d ts1`
-  is `TCon d ts2`.
+* Pushing a nominal cast into a constructor (`SPush`) and refuting closed
+  `EAbsurd` need nominal head consistency (`closedCon` and `absurdClosed`
+  in `DHCore.Dep.Complete`). With two-polarity parallel reduction
+  (`ParNom` and `ParRep` below), `completeN` proves `JoinNom` directly
+  without a separate `Agree` judgment or `NomJoin` wrapper: `ParNom` keeps
+  every rigid outer head (`UNode`, `UCon`, `UNom`) unchanged, so `JoinNom`
+  gives `closedCon`, `proIndex`, and `absurdClosed` directly for all kinds.
 
 ### Congruence into calls: application congruence only
 
@@ -549,28 +533,44 @@ argument, not `Apart`, and not the refinement of a retained match. This
 ranks above a role-indexed judgment of the System FC kind for this
 kernel.
 
-Two metatheory choices improve on the initial sketch:
+Two metatheory choices improve on the initial sketch (and generalize nominal
+equations from index kinds to all `WfKind`, including `KType`):
 
-* **Fuel-free confluence for recursive newtypes (`DHCore.Dep.Par`).**
-  Instead of unfolding newtypes with fuel during erasure, the parallel
-  rewrite relation `Par defs` takes the erased newtype bodies
-  (`NewDefs`) and adds one parallel unfolding rule `PNew`. The complete
-  development `dev` unfolds one layer of each newtype redex in parallel
-  without recursing into the unfolded body, so `dev` terminates
-  unconditionally even for recursive newtypes (`Rec = Rec -> Bool`,
-  `Loop a = Loop a`), satisfies the Takahashi triangle property, and
-  gives confluence with no fuel bound.
-* **Phantom erasure, `NomJoin`, and the least sound role table.**
-  `eraseTy` takes a `RoleTable` and erases phantom arguments of `TCon` to
-  a dedicated tag (tag 6) that never triggers `PNew`. Because nominal
-  `CNthCon` still decomposes phantom parameters and newtype parameters,
-  `completeN` proves `NomJoin` (combining head structure with `Join` on
-  index forms) and converts to `Join` via `njToJoin` for `RCSub`. Because
-  `RCCon` existentially packs a sound role table `RolesSig sig rt`,
-  `DHCore.Dep.Roles.inferLeastRoles` constructively infers the unique
-  least sound role table of any `WfSig sig` (bounded by total slack to
-  all-nominal) together with its soundness and minimality proofs, so
-  `completeR` handles derivations that mix arbitrary sound role tables.
+* **Role-independent erasure with `UNom` barrier and two-polarity fuel-free
+  parallel reduction (`DHCore.Dep.Erase`, `DHCore.Dep.Par`).**
+  `eraseTy` takes no `RoleTable`: `TCon d ts` erases to `UNode 0 d (eraseTys ts)`,
+  and `TCoArr t1 t2 b` wraps its nominal equation endpoints in a dedicated
+  barrier `UNom` (`UNode 4 0 [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)]`).
+  `DHCore.Dep.Par` defines two parallel rewrite relations:
+  - `ParNom` (nominal polarity): beta/case/fix steps on expressions, no newtype
+    unfolding, and no phantom erasure. Every outer type head (including newtypes)
+    is rigid.
+  - `ParRep sig rt` (representational polarity): adds one-layer parallel newtype
+    unfolding (`PRNew`) and role-indexed argument stepping (`PRNodeData` via
+    `ParRole`), steps `UNom u` strictly by `ParNom` (`PRNom`), and keeps all
+    expression heads (`ExprHead`) inside `ParNom` (`PRHead`) so beta reduction
+    never leaks `PRNew` into `UNom`.
+  Both `ParNom` and `ParRep sig rt` have unconditional complete developments
+  (`devNom`, `devRep`) satisfying the Takahashi triangle property (`triangleNom`,
+  `triangleRep`), giving fuel-free confluence even for recursive newtypes
+  (`Rec = Rec -> Bool`, `Loop a = Loop a`) via `dependent-math`'s
+  `triangleToConfluentR` and `joinTransR`.
+* **Unified `completeN`/`completeR`, least sound role table, and `KType`
+  equations (`DHCore.Dep.Complete`, `DHCore.Dep.Roles`).**
+  `completeN` proves `JoinNom` directly (eliminating `DHCore.Dep.Agree` and
+  `NomJoin`), while `completeR` proves `JoinRep sig rt`. Projecting `UNom` out
+  of `JoinRep` (`nomJoinFromRep`) proves `CCoArrL`/`CCoArrR` at every kind
+  (including `KType`), and `joinRoleSubstParams` at `RNom` proves `CFieldR`
+  for every `SEq` slot (because `RolesSig` enforces `RoleTy ... RNom` on both
+  sides of every constructor equation, guaranteeing no `RRep`/`RPhant`
+  parameter occurs inside `UNom`). `DHCore.Dep.Roles.inferLeastRoles`
+  constructively infers the unique least sound role table of any `WfSig sig`
+  via `dependent-math`'s `InvFiniteHeightSystem`.
+* **Nominal arrow/quantifier congruence and decomposition.**
+  `Co` / `CoHas` include `CoArr` (`CArr`), `CoAll` (`CAll`), `CoPi` (`CPi`),
+  `CoDom` (`CDom`), `CoCod` (`CCod`), and `CoInst` (`CInst`), covering nominal
+  `FunCo`, `ForAllCo`, `DepFunCo` (reflexive domain), `SelCo:Fun`, and `InstCo`
+  in GHC Core.
 * **Representational casts, values, and push rules (`ECastR`).**
   A representational cast `ECastR v rco` is a value (`VCastR`) when `v`
   is a lambda (`CRVLam`) or when `v` is a constructor of datatype `d`
@@ -579,15 +579,14 @@ Two metatheory choices improve on the initial sketch:
   cast outside a `CastRValue` folds into it via `RCoSub` (`SCastNomR`).
   When an `ECastR` of a constructor targets the same algebraic datatype
   `d`, `SPushRCon` pushes `RCoField` into fields and `CoFieldR` into
-  equation slots (`EqSlotAt` restricts `CFieldR` to index-kinded
-  equation slots only). Eliminations of a cast lambda push the cast
+  equation slots (`EqSlotAt` accepts equation slots at any well-formed kind,
+  including `KType`). Eliminations of a cast lambda push the cast
   through the application (`SPushRApp`, `SPushRAppR`, `SPushRTApp`,
   `SPushRCoApp`), using `CoCoArrL` and `CoCoArrR` to project the
-  index-kinded endpoints of a `TCoArr` coercion. `completeN` and
+  endpoints of a `TCoArr` coercion at any kind. `completeN` and
   `completeR` are mutually recursive because `CFieldR`, `CCoArrL`, and
-  `CCoArrR` extract nominal index equalities from representational
-  coercions, while `RCSub` lifts nominal coercions to representational
-  ones. `Check.hs` threads `CheckRoles sig` (`NoRoles` during `wfSig`,
+  `CCoArrR` extract `JoinNom` from `JoinRep`, while `RCSub` lifts `JoinNom`
+  into `JoinRep`. `Check.hs` threads `CheckRoles sig` (`NoRoles` during `wfSig`,
   `WithRoles` via `inferLeastRoles` for closed expression and coercion
   checking) so signatures need no role table before well-formedness.
 
@@ -632,16 +631,17 @@ representational lambda-push rules (`SPushRApp`, `SPushRAppR`, `SPushRTApp`,
 
 The second kernel is monomorphic in kind parameters (`Kind` has only
 `KType` and `KIdx d`). To check standard propositional equality
-(`Data.Type.Equality.:~:`) and wired-in boxed equality (`(~)`) at index
-kinds without changing the kernel rules, `importer/DHCore/DepImport.hs`
-monomorphises any datatype or newtype whose leading `Type`-kinded type
-variables appear in the kinds of later parameters at each concrete index
-kind `KIdx d` (`stIndex` keys declarations by `(Name, [Maybe Int])`).
-Wired-in `(~)` at `KIdx d` translates to a single-constructor GADT with
-one equation slot (`MkDecl [KIdx d, KIdx d] [MkCon [SEq (MkEqn (TVar 0)
-(TVar 1))]]`), `Eq#` builds that constructor, and `case eq_sel dict of
-{ DEFAULT -> rhs }` eliminates it as `ECase`. Both `(:~:)` and `(~)` at
-kind `Type` remain outside the subset (`DepOutside.hs`).
+(`Data.Type.Equality.:~:`) and wired-in boxed equality (`(~)`) at both
+index kinds and kind `Type` without adding kind polymorphism to the kernel,
+`importer/DHCore/DepImport.hs` monomorphises any datatype or newtype whose
+leading `Type`-kinded type variables appear in the kinds of later parameters
+at each concrete supported kind `k` (`stIndex` keys declarations by
+`(Name, [Maybe Int])`). Wired-in `(~)` at kind `k` translates to a
+single-constructor GADT with one equation slot (`MkDecl [k, k] [MkCon [SEq
+(MkEqn (TVar 0) (TVar 1))]]`), `Eq#` builds that constructor, and
+`case eq_sel dict of { DEFAULT -> rhs }` eliminates it as `ECase`. Both
+`(:~:)` and `(~)` now work at kind `Type` as well as at index kinds
+(`DepEq.hs`).
 
 GHC 10.1 enables `-fzap-coercions` (`Opt_ZapCoercions`) by default,
 which erases coercion proofs in inductive `(:~:)` lemmas into opaque
@@ -653,28 +653,35 @@ coercions (`importer/examples/DepEq.hs`).
 
 `repros/check-repros.sh` runs every repro and reports whether it still
 shows the documented behaviour. See `repros/README.md` for the complete
-table of all 32 repros and their current status on rev `6f2f019a75`
-(4 open fork limitations, 1 stock GHC `#15450`, 27 changed).
+table of all 36 repros and their current status on rev `a8b0343c50`
+(4 open fork limitations, 1 stock GHC `#15450`, 31 changed).
 
-In summary, the 4 open fork compiler limitations on `6f2f019a75` are:
+In summary, the 4 open fork compiler limitations on `a8b0343c50` are:
 
-* **Scope-indexed syntax (`PLAN.md`):** mutually recursive indexed
-  functions (`MutRecIndexedNotCertified`) and recursive functions with a
-  dependent `foreach` parameter (`RetainedArgNotCertified`, GHC-70565).
-* **Type checking and certification:** imported top-level constants in
-  retained index positions (`TopLevelConstantIndex`) and kind-polymorphic
-  retained wrappers (`KindPolyRetained`).
+* **Scope-indexed syntax (`PLAN.md`):** recursive functions with a
+  dependent `foreach` parameter (`RetainedArgNotCertified`, GHC-70565;
+  avoidable by matching `Fin` without a `foreach (n :: Nat)` argument, as
+  in `dependent-math`'s `thickFin`).
+* **Totality checker (queued for Wave 9b):** poly-kinded existential GADT
+  wrappers (`TotalityExistentialNonPositive`, GHC-92841) and structural
+  recursion on retained `foreach` arguments (`TotalityForeachSubtermNotTracked`,
+  GHC-92842), plus the 512-call-graph size-change cap on large mutually
+  recursive AST traversals.
+* **`-O2` interface deserialization (`PartialPromotedCtorIface`):** an
+  exported function whose `-O2` unfolding passes a partially applied
+  promoted constructor containing a `foreach` variable (such as
+  `@('UNode ('Succ t) d)`) to a polymorphic function fails `typecheckIface`
+  in importers with `Invalid retained constructor fields in interface`.
+  Worked around in `DHCore.Dep.Par` with direct recursive lift helpers.
 
-(`DepMatchApp` was triaged as stock GHC `#15450`: `GHC.HsToCore.Pmc.getLdiNablas`
+(`DepMatchApp` is stock GHC `#15450`: `GHC.HsToCore.Pmc.getLdiNablas`
 deliberately resets uninhabited ambient `Nablas` to `initNablas` so nested
 matches in unreachable branches still warn; omitting unreachable alternatives
 compiles with zero warnings in both stock GHC and the fork.)
 
-All 10 earlier flip-8a issues (`SimplifierFloatRetainedArgLint`,
-`FloatOutBottomCoercionOrderLint`, `TotalityListIndexNonPositive`,
-`WriteTotalityUnexportedPanic`, `PromotedRetainedGadtTypeable`,
-`ClosedEvalRetainedCtor`, `SameModuleIndexedHelperNotCertified`,
-`NonRecPolyAppIndexNotCertified`, `NestedPatternFailJoinNotCertified`, and
-`SameModuleWrapperNotCertified`) are fixed on `6f2f019a75`, and their
-workarounds in the kernel (including `SNat` in `DHCore.Dep.Roles`) have
-been removed. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
+Earlier limitations (`TopLevelConstantIndex`, `TopLevelConstantTypeMismatch`
+unification, `KindPolyRetained`, `MutRecIndexedNotCertified`, and all 10
+flip-8a issues) are fixed on `a8b0343c50`, and their workarounds in the
+kernel have been removed. Zero-ary top-level constant body unfolding (P4,
+for constants inside certified functions) remains queued for Wave 9b. All
+tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.

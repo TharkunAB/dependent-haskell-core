@@ -159,6 +159,12 @@ data FreshCo x t where
     FCoCoFieldR :: FreshTys x a2 -> FreshCos x a3 -> FreshEs x a4 -> FreshRCo x a5 -> FreshCo x (CoFieldR a0 a1 a2 a3 a4 a5)
     FCoCoCoArrL :: FreshRCo x a0 -> FreshCo x (CoCoArrL a0)
     FCoCoCoArrR :: FreshRCo x a0 -> FreshCo x (CoCoArrR a0)
+    FCoCoArr :: FreshCo x a0 -> FreshCo x a1 -> FreshCo x (CoArr a0 a1)
+    FCoCoAll :: FreshCo (Succ x) a1 -> FreshCo x (CoAll a0 a1)
+    FCoCoPi :: FreshTy x a0 -> FreshCo (Succ x) a1 -> FreshCo x (CoPi a0 a1)
+    FCoCoDom :: FreshCo x a0 -> FreshCo x (CoDom a0)
+    FCoCoCod :: FreshCo x a0 -> FreshCo x (CoCod a0)
+    FCoCoInst :: FreshCo x a0 -> FreshTy x a1 -> FreshCo x (CoInst a0 a1)
 
 -- | See 'FreshTy'.
 type FreshCos :: Nat -> List Co -> Type
@@ -257,6 +263,12 @@ freshShiftCo c (FCoCoCall p0 p1) = FCoCoCall (freshShiftE c p0) (freshShiftCos c
 freshShiftCo c (FCoCoFieldR p2 p3 p4 p5) = FCoCoFieldR (freshShiftTys c p2) (freshShiftCos c p3) (freshShiftEs c p4) (freshShiftRCo c p5)
 freshShiftCo c (FCoCoCoArrL p0) = FCoCoCoArrL (freshShiftRCo c p0)
 freshShiftCo c (FCoCoCoArrR p0) = FCoCoCoArrR (freshShiftRCo c p0)
+freshShiftCo c (FCoCoArr p0 p1) = FCoCoArr (freshShiftCo c p0) (freshShiftCo c p1)
+freshShiftCo c (FCoCoAll p1) = FCoCoAll (freshShiftCo (Succ c) p1)
+freshShiftCo c (FCoCoPi p0 p1) = FCoCoPi (freshShiftTy c p0) (freshShiftCo (Succ c) p1)
+freshShiftCo c (FCoCoDom p0) = FCoCoDom (freshShiftCo c p0)
+freshShiftCo c (FCoCoCod p0) = FCoCoCod (freshShiftCo c p0)
+freshShiftCo c (FCoCoInst p0 p1) = FCoCoInst (freshShiftCo c p0) (freshShiftTy c p1)
 
 -- | 'freshShiftTy' for List Co.
 freshShiftCos :: forall x t. foreach (c :: Nat) -> FreshCos x t -> FreshCos (shiftVar c x) (shiftCos c t)
@@ -385,6 +397,21 @@ freshIndepCo (FCoCoCoArrL p0) = case freshIndepRCo @s @s' p0 of
     Refl -> Refl
 freshIndepCo (FCoCoCoArrR p0) = case freshIndepRCo @s @s' p0 of
     Refl -> Refl
+freshIndepCo (FCoCoArr p0 p1) = case freshIndepCo @s @s' p0 of
+    Refl -> case freshIndepCo @s @s' p1 of
+        Refl -> Refl
+freshIndepCo (FCoCoAll p1) = case freshIndepCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
+    Refl -> Refl
+freshIndepCo (FCoCoPi p0 p1) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepCo @(shiftRepl Zero s) @(shiftRepl Zero s') p1 of
+        Refl -> Refl
+freshIndepCo (FCoCoDom p0) = case freshIndepCo @s @s' p0 of
+    Refl -> Refl
+freshIndepCo (FCoCoCod p0) = case freshIndepCo @s @s' p0 of
+    Refl -> Refl
+freshIndepCo (FCoCoInst p0 p1) = case freshIndepCo @s @s' p0 of
+    Refl -> case freshIndepTy @s @s' p1 of
+        Refl -> Refl
 
 -- | 'freshIndepTy' for List Co.
 freshIndepCos :: forall s s' c t. FreshCos c t -> substCos c s t :~: substCos c s' t
@@ -551,6 +578,12 @@ freshShiftedCo c (CoCall a0 a1) = FCoCoCall (freshShiftedE c a0) (freshShiftedCo
 freshShiftedCo c (CoFieldR _ _ a2 a3 a4 a5) = FCoCoFieldR (freshShiftedTys c a2) (freshShiftedCos c a3) (freshShiftedEs c a4) (freshShiftedRCo c a5)
 freshShiftedCo c (CoCoArrL a0) = FCoCoCoArrL (freshShiftedRCo c a0)
 freshShiftedCo c (CoCoArrR a0) = FCoCoCoArrR (freshShiftedRCo c a0)
+freshShiftedCo c (CoArr a0 a1) = FCoCoArr (freshShiftedCo c a0) (freshShiftedCo c a1)
+freshShiftedCo c (CoAll _ a1) = FCoCoAll (freshShiftedCo (Succ c) a1)
+freshShiftedCo c (CoPi a0 a1) = FCoCoPi (freshShiftedTy c a0) (freshShiftedCo (Succ c) a1)
+freshShiftedCo c (CoDom a0) = FCoCoDom (freshShiftedCo c a0)
+freshShiftedCo c (CoCod a0) = FCoCoCod (freshShiftedCo c a0)
+freshShiftedCo c (CoInst a0 a1) = FCoCoInst (freshShiftedCo c a0) (freshShiftedTy c a1)
 
 -- | 'freshShiftedTy' for List Co.
 freshShiftedCos :: foreach (c :: Nat) (t :: List Co) -> FreshCos c (shiftCos c t)
@@ -643,6 +676,12 @@ freshSubstCo c (CoCall a0 a1) lt fr (FCoCoCall p0 p1) = FCoCoCall (freshSubstE c
 freshSubstCo c (CoFieldR _ _ a2 a3 a4 a5) lt fr (FCoCoFieldR p2 p3 p4 p5) = FCoCoFieldR (freshSubstTys c a2 lt fr p2) (freshSubstCos c a3 lt fr p3) (freshSubstEs c a4 lt fr p4) (freshSubstRCo c a5 lt fr p5)
 freshSubstCo c (CoCoArrL a0) lt fr (FCoCoCoArrL p0) = FCoCoCoArrL (freshSubstRCo c a0 lt fr p0)
 freshSubstCo c (CoCoArrR a0) lt fr (FCoCoCoArrR p0) = FCoCoCoArrR (freshSubstRCo c a0 lt fr p0)
+freshSubstCo c (CoArr a0 a1) lt fr (FCoCoArr p0 p1) = FCoCoArr (freshSubstCo c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
+freshSubstCo c (CoAll _ a1) lt fr (FCoCoAll p1) = FCoCoAll (freshSubstCo (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
+freshSubstCo c (CoPi a0 a1) lt fr (FCoCoPi p0 p1) = FCoCoPi (freshSubstTy c a0 lt fr p0) (freshSubstCo (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
+freshSubstCo c (CoDom a0) lt fr (FCoCoDom p0) = FCoCoDom (freshSubstCo c a0 lt fr p0)
+freshSubstCo c (CoCod a0) lt fr (FCoCoCod p0) = FCoCoCod (freshSubstCo c a0 lt fr p0)
+freshSubstCo c (CoInst a0 a1) lt fr (FCoCoInst p0 p1) = FCoCoInst (freshSubstCo c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
 
 -- | 'freshSubstTy' for List Co.
 freshSubstCos :: forall x s. foreach (c :: Nat) (t :: List Co) -> LTNat x c -> FreshRepl x s -> FreshCos x t -> FreshCos x (substCos c s t)
@@ -806,6 +845,30 @@ freshDecCo x (CoCoArrL a0) = case freshDecRCo x a0 of
     Nothing -> Nothing
 freshDecCo x (CoCoArrR a0) = case freshDecRCo x a0 of
     Just p0 -> Just (FCoCoCoArrR p0)
+    Nothing -> Nothing
+freshDecCo x (CoArr a0 a1) = case freshDecCo x a0 of
+    Just p0 -> case freshDecCo x a1 of
+        Just p1 -> Just (FCoCoArr p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecCo x (CoAll _ a1) = case freshDecCo (Succ x) a1 of
+    Just p1 -> Just (FCoCoAll p1)
+    Nothing -> Nothing
+freshDecCo x (CoPi a0 a1) = case freshDecTy x a0 of
+    Just p0 -> case freshDecCo (Succ x) a1 of
+        Just p1 -> Just (FCoCoPi p0 p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecCo x (CoDom a0) = case freshDecCo x a0 of
+    Just p0 -> Just (FCoCoDom p0)
+    Nothing -> Nothing
+freshDecCo x (CoCod a0) = case freshDecCo x a0 of
+    Just p0 -> Just (FCoCoCod p0)
+    Nothing -> Nothing
+freshDecCo x (CoInst a0 a1) = case freshDecCo x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> Just (FCoCoInst p0 p1)
+        Nothing -> Nothing
     Nothing -> Nothing
 
 -- | 'freshDecTy' for List Co.

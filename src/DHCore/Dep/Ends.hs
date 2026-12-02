@@ -168,6 +168,12 @@ coLeft sig (CoCall f kos) = callEnd f (coLefts sig kos)
 coLeft sig (CoFieldR j k xs _ es rco) = fieldEnd sig j k xs es (rcoLeft sig rco)
 coLeft sig (CoCoArrL rco) = coArrEndL (rcoLeft sig rco)
 coLeft sig (CoCoArrR rco) = coArrEndR (rcoLeft sig rco)
+coLeft sig (CoArr c1 c2) = arrEnd (coLeft sig c1) (coLeft sig c2)
+coLeft sig (CoAll k co) = allEnd k (coLeft sig co)
+coLeft sig (CoPi a co) = piEnd a (coLeft sig co)
+coLeft sig (CoDom co) = domEnd (coLeft sig co)
+coLeft sig (CoCod co) = codEnd (coLeft sig co)
+coLeft sig (CoInst co t) = instEnd t (coLeft sig co)
 
 -- | See 'coLeft'.
 coRight :: Sig -> Co -> Maybe Ty
@@ -184,6 +190,12 @@ coRight sig (CoCall f kos) = callEnd f (coRights sig kos)
 coRight sig (CoFieldR j k xs kos es rco) = fieldEndRR sig j k rco xs kos es (rcoRight sig rco)
 coRight sig (CoCoArrL rco) = coArrEndL (rcoRight sig rco)
 coRight sig (CoCoArrR rco) = coArrEndR (rcoRight sig rco)
+coRight sig (CoArr c1 c2) = arrEnd (coRight sig c1) (coRight sig c2)
+coRight sig (CoAll k co) = allEnd k (coRight sig co)
+coRight sig (CoPi a co) = piEnd a (coRight sig co)
+coRight sig (CoDom co) = domEnd (coRight sig co)
+coRight sig (CoCod co) = codEnd (coRight sig co)
+coRight sig (CoInst co t) = instEnd t (coRight sig co)
 
 -- | The left type of a representational coercion, computed from its form.
 rcoLeft :: Sig -> RCo -> Maybe Ty

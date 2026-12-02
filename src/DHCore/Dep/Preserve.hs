@@ -5,7 +5,7 @@
 
 {- | Preservation for the second kernel: a step keeps the type of a closed
 expression. The push of a cast into a constructor (Pico: @S_KPush@,
-section 5.9) uses consistency ("DHCore.Dep.Agree" and "DHCore.Dep.Complete").
+section 5.9) uses consistency ("DHCore.Dep.Complete").
 See Note [Preservation of the push].
 -}
 module DHCore.Dep.Preserve (
@@ -17,13 +17,12 @@ module DHCore.Dep.Preserve (
     preserve (..),
 ) where
 
-import DHCore.Dep.Agree (JoinCon (..), closedCon, envTysFromAppend)
-import DHCore.Dep.Complete (rClosedAllKind, rClosedArrNotPi)
+import DHCore.Dep.Complete (JoinCon (..), closedCon, rClosedAllKind, rClosedArrNotPi)
 import DHCore.Dep.Context
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (freshIndepTy)
 import DHCore.Dep.Lemmas (substShiftTy)
-import DHCore.Dep.Meta (applyAlt, applyGAlt, reflectKind)
+import DHCore.Dep.Meta (applyAlt, applyGAlt, envTysFromAppend, reflectKind)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Sig (appendKinds (..), envTys (..), envTysFrom (..), fieldsOfUnique, galtTy, lookupUnique, slotOrder (..), slotsTys (..))
 import DHCore.Dep.Step
@@ -175,6 +174,19 @@ coEndsOk sig g (CoPro _ _ kos) nc (CPro cs) = case coEndsArgsOk sig g kos nc cs 
 coEndsOk _ _ (CoStep _ _) _ (CStep _ _) = CoEndsOk Refl Refl
 coEndsOk sig g (CoCall _ kos) nc (CCall cs) = case coEndsArgsOk sig g kos nc cs of
     CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoArr c1 c2) nc (CArr d1 d2) = case coEndsOk sig g c1 nc d1 of
+    CoEndsOk Refl Refl -> case coEndsOk sig g c2 nc d2 of
+        CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoAll k co) nc (CAll _ d) = case coEndsOk sig (EType k : g) co (NCType nc) d of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoPi a co) nc (CPi _ d) = case coEndsOk sig (ERet a : g) co (NCRet nc) d of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoDom co) nc (CDom d) = case coEndsOk sig g co nc d of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoCod co) nc (CCod d) = case coEndsOk sig g co nc d of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoInst co _) nc (CInst d _) = case coEndsOk sig g co nc d of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoNth _ co) nc (CNthCon c l1 l2) = case coEndsOk sig g co nc c of
     CoEndsOk Refl Refl -> case lookupNthMay l1 of
         Refl -> case lookupNthMay l2 of
@@ -190,16 +202,16 @@ coEndsOk sig g (CoField j _ xs kos es co) nc (CField c ld lc lf _ _) = case coEn
                 Refl -> case envTysOfLookup sig j xs es ld lc of
                     Refl -> case envTysROfLookup sig j co xs kos es ld lc of
                         Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoFieldR j _ xs kos es rco) nc (CFieldR r ld lc eqs _ _ _ _) = case rcoEndsOk sig g rco nc r of
+coEndsOk sig g (CoFieldR j _ xs kos es rco) nc (CFieldR r ld lc eqs _ _) = case rcoEndsOk sig g rco nc r of
     RCoEndsOk Refl Refl -> case lookupNthMay ld of
         Refl -> case lookupNthMay lc of
             Refl -> case lookupNthMay (eqSlotLookup eqs) of
                 Refl -> case envTysOfLookup sig j xs es ld lc of
                     Refl -> case envTysRROfLookup sig j rco xs kos es ld lc of
                         Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoCoArrL rco) nc (CCoArrL r _ _) = case rcoEndsOk sig g rco nc r of
+coEndsOk sig g (CoCoArrL rco) nc (CCoArrL r) = case rcoEndsOk sig g rco nc r of
     RCoEndsOk Refl Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoCoArrR rco) nc (CCoArrR r _ _) = case rcoEndsOk sig g rco nc r of
+coEndsOk sig g (CoCoArrR rco) nc (CCoArrR r) = case rcoEndsOk sig g rco nc r of
     RCoEndsOk Refl Refl -> CoEndsOk Refl Refl
 
 -- | 'coEndsOk' on each coercion of a list.
@@ -811,8 +823,8 @@ pushSlotsOkR sig allSlots (SEq (MkEqn l rt) : slots) xsAll kosAll esAll xs (ko :
                                                 Refl ->
                                                     SlotsEq
                                                         ( CTrans
-                                                            (CSym (CFieldR drco ld lc (sdEqL sdr) fol okAll (paramsKind sig ps env l ka fol kl) (paramsKind sig ps env2 l ka2 fol kl)))
-                                                            (CTrans dk (CFieldR drco ld lc (sdEqR sdr) for okAll (paramsKind sig ps env rt ka for kr) (paramsKind sig ps env2 rt ka2 for kr)))
+                                                            (CSym (CFieldR drco ld lc (sdEqL sdr) fol okAll))
+                                                            (CTrans dk (CFieldR drco ld lc (sdEqR sdr) for okAll))
                                                         )
                                                         (pushSlotsOkR sig allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 rco j okAll drco ld lc (sdStepEq sdr) eq eq2 ka ka2 wf rest)
 pushSlotsOkR sig allSlots (SField f : slots) xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 rco j okAll drco ld lc sdr eq eq2 ka ka2 (WfSlotsField kf fo wf) (SlotsField de rest) =
@@ -979,7 +991,7 @@ preserve sig ws (EApp (ECastR (ELam a body) rco) _) (TyAppR (TyCastR (TyLam _ db
         HasLeastRoles rt lr -> case typeOfD sig [ETerm a] body db of
             Is b1 -> case rcoEnds sig [] rco drco of
                 Is2 _ u2 -> case piParts (Is u2) of
-                    PiParts a2 b2 -> rClosedArrNotPi sig rt rco a (lowerTy b1) a2 b2 lr drco
+                    PiParts a2 b2 -> rClosedArrNotPi sig rt rco a (lowerTy b1) a2 b2 ws lr drco
 preserve sig _ (EApp (ECastR (ELamR _ _) rco) e) (TyAppR (TyCastR (TyLamR ka db) drco (KPi _ kb2)) de) SPushRAppR =
     case rcoEnds sig [] rco drco of
         Is2 _ u2 -> case piParts (Is u2) of
@@ -993,14 +1005,14 @@ preserve sig ws (EApp (ECastR (ELamR a body) rco) _) (TyApp (TyCastR (TyLamR _ d
         HasLeastRoles rt lr -> case typeOfD sig [ERet a] body db of
             Is b1 -> case rcoEnds sig [] rco drco of
                 Is2 _ u2 -> case arrParts (Is u2) of
-                    ArrParts a2 b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a b1 lr (RCSym drco)
+                    ArrParts a2 b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a b1 ws lr (RCSym drco)
 preserve sig ws (EApp f _) (TyApp df de) (SAppL st) = TyApp (preserve sig ws f df st) de
 preserve sig ws (EApp f _) (TyAppR df de) (SAppL st) = TyAppR (preserve sig ws f df st) de
 preserve sig _ (ETApp (ETLam k body) t) (TyTApp (TyTLam _ db) kt) STBeta =
     tySubst sig Zero [EType k] [] (CoRefl (TCon Zero [])) (unreflect t) body (SZ (Is (EType k)) (HitType (Is t) kt)) db
 preserve sig ws (ETApp (ECastR (ETLam k _) rco) t) (TyTApp (TyCastR (TyTLam wk db) drco (KAll _ kb2)) kt) SPushRTApp =
     case inferLeastRoles sig ws of
-        HasLeastRoles rt lr -> case rClosedAllKind sig rt rco lr drco of
+        HasLeastRoles rt lr -> case rClosedAllKind sig rt rco ws lr drco of
             Refl -> case rcoEnds sig [] rco drco of
                 Is2 _ u2 -> case allBody (Is u2) of
                     Is b2 ->
@@ -1020,12 +1032,12 @@ preserve sig _ (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ db) dco) SC
         body
         (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) dco))
         db
-preserve sig _ (ECoApp (ECastR (ECoLam _ _ _) rco) co) (TyCoApp (TyCastR (TyCoLam k1 k2 db) drco (KCoArr ku1 ku2 kb2)) dco) SPushRCoApp =
+preserve sig _ (ECoApp (ECastR (ECoLam _ _ _) rco) co) (TyCoApp (TyCastR (TyCoLam k1 k2 db) drco (KCoArr _ _ kb2)) dco) SPushRCoApp =
     case rcoEnds sig [] rco drco of
         Is2 _ u2 -> case coArrParts (Is u2) of
             CoArrParts v1 v2 b2 ->
                 TyCastR
-                    (TyCoApp (TyCoLam k1 k2 db) (CTrans (CCoArrL drco k1 ku1) (CTrans dco (CSym (CCoArrR drco k2 ku2)))))
+                    (TyCoApp (TyCoLam k1 k2 db) (CTrans (CCoArrL drco) (CTrans dco (CSym (CCoArrR drco)))))
                     (RCCoInst drco dco)
                     (kindSubst sig Zero [ECoer v1 v2] [] co (ETy (TCon Zero [])) b2 (SZ (Is (ECoer v1 v2)) (HitCoer (Is co) dco)) kb2)
 preserve sig ws (ECoApp f _) (TyCoApp df dco) (SCoAppL st) = TyCoApp (preserve sig ws f df st) dco
@@ -1034,8 +1046,8 @@ preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastLam _) = TyCastR dv (RCSub dco
 preserve _ _ (ECast (ECastR _ _) _) (TyCast (TyCastR dv drco _) dco kt) (SCastNomR _) =
     TyCastR dv (RCTrans drco (RCSub dco)) kt
 preserve sig ws (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc ka0 slotsOk) dco kt) (SPush eq) =
-    case closedCon sig co dco of
-        JoinCon _ -> case coEnds sig [] co dco of
+    case closedCon sig ws co dco kt of
+        JoinCon -> case coEnds sig [] co dco of
             Is2 _ u2 -> case conArgs (Is u2) of
                 Is ts2 -> case coEndsOk sig [] co NCNil dco of
                     CoEndsOk _ Refl -> case eq of

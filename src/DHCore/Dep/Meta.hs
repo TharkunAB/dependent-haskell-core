@@ -15,6 +15,7 @@ module DHCore.Dep.Meta (
     substTysSnoc (..),
     appendNil (..),
     appendSnoc (..),
+    envTysFromAppend (..),
     substAltTy (..),
     applyAlt (..),
     substGAltTy (..),
@@ -25,7 +26,7 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (IdxConsOf (..), IdxFieldsOf (..), idxConsOf, idxFieldsOfAt, lookupRel, reflectFieldsOk)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Rel (relWk)
-import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
+import DHCore.Dep.Sig (envTys (..), envTysFrom (..), galtTy (..), slotOrder (..))
 import DHCore.Dep.Step (applySlots (..))
 import DHCore.Dep.StepLemmas (substParamsU)
 import DHCore.Dep.Syntax
@@ -209,6 +210,29 @@ appendSnoc ::
     appendTys (snocTy us t) ts :~: appendTys us (t : ts)
 appendSnoc [] _ _ = Refl
 appendSnoc (_ : us) t ts = case appendSnoc us t ts of
+    Refl -> Refl
+
+{- | The entries that a telescope adds at the end of a list, as an append.
+See 'envTysFrom' in "DHCore.Dep.Sig".
+-}
+envTysFromAppend ::
+    foreach (env :: List Ty) (slots :: List Slot) (xs :: List Ty) (es :: List Expr) ->
+    envTysFrom env slots xs es :~: appendTys env (envTys slots xs es)
+envTysFromAppend env [] _ _ = case appendNil env of
+    Refl -> Refl
+envTysFromAppend env (SEx _ : slots) (x : xs) es = case envTysFromAppend (snocTy env x) slots xs es of
+    Refl -> case appendSnoc env x (envTys slots xs es) of
+        Refl -> Refl
+envTysFromAppend env (SEx _ : _) [] _ = case appendNil env of
+    Refl -> Refl
+envTysFromAppend env (SEq _ : slots) xs es = envTysFromAppend env slots xs es
+envTysFromAppend env (SRField _ : slots) xs (e : es) = case envTysFromAppend (snocTy env (reflect e)) slots xs es of
+    Refl -> case appendSnoc env (reflect e) (envTys slots xs es) of
+        Refl -> Refl
+envTysFromAppend env (SRField _ : _) _ [] = case appendNil env of
+    Refl -> Refl
+envTysFromAppend env (SField _ : slots) xs (_ : es) = envTysFromAppend env slots xs es
+envTysFromAppend env (SField _ : _) _ [] = case appendNil env of
     Refl -> Refl
 
 {- | A substitution moves into the type of an alternative of a retained

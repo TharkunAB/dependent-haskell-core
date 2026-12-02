@@ -168,10 +168,23 @@ if grep -q "^OK   plusZero " <<<"$depeq" &&
   grep -q "^OK   mkBoxedEq " <<<"$depeq" &&
   grep -q "^OK   partialWitness " <<<"$depeq" &&
   grep -q "^OK   partialWitness1 " <<<"$depeq" &&
-  grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depeq"; then
+  grep -q "^OK   useTB " <<<"$depeq" &&
+  grep -q "^OK   checkUseTB " <<<"$depeq" &&
+  grep -q "^OK   impossibleTB " <<<"$depeq" &&
+  grep -q "^OK   impossibleArrCon " <<<"$depeq" &&
+  grep -q "^OK   castTypeEq " <<<"$depeq" &&
+  grep -q "^OK   symTypeEq " <<<"$depeq" &&
+  grep -q "^OK   arrCongType " <<<"$depeq" &&
+  grep -q "^OK   arrDomType " <<<"$depeq" &&
+  grep -q "^OK   arrCodType " <<<"$depeq" &&
+  grep -q "^OK   useBoxedEqType " <<<"$depeq" &&
+  grep -q "^OK   mkBoxedEqType " <<<"$depeq" &&
+  grep -q "^OK   boxedEqAtType " <<<"$depeq" &&
+  grep -q "^28 checked, 0 failed, 0 outside the subset" <<<"$depeq" &&
+  grep -q "^29 checked, 0 failed, 0 outside the subset" <<<"$depeq"; then
   echo "PASS DepEq.hs"
 else
-  echo "FAIL DepEq.hs: expected 16 bindings at -O0/-O1/-O2 in the subset"
+  echo "FAIL DepEq.hs: expected 28 bindings at -O0 and 29 at -O1/-O2 in the subset"
   exit 1
 fi
 depho=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHO.hs" 0 1 2) || {
@@ -202,12 +215,9 @@ fi
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP notIndex" <<<"$depout" &&
-  grep -q "^SKIP useTB" <<<"$depout" &&
   grep -q "^SKIP useTmBox" <<<"$depout" &&
   grep -q "^SKIP useBadRet" <<<"$depout" &&
-  grep -q "^SKIP eqAtType" <<<"$depout" &&
-  grep -q "^SKIP boxedEqAtType" <<<"$depout" &&
-  grep -q "^2 checked, 0 failed, 6 outside the subset" <<<"$depout"; then
+  grep -q "^2 checked, 0 failed, 3 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

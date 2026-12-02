@@ -603,7 +603,58 @@ sigTests =
         sigHOBox
         hoBoxCastApplyE
         (Just boolTy)
+    , SigTest "KType equality sym (TyEq)" sigTypeEq symTyEqE (Just (TAll KType (TAll KType (TArr (tyEqTy (TVar n1) (TVar n0)) (tyEqTy (TVar n0) (TVar n1))))))
+    , SigTest "KType equality cast (TyEq)" sigTypeEq castTyEqE (Just (TAll KType (TAll KType (TArr (tyEqTy (TVar n1) (TVar n0)) (TArr (TVar n1) (TVar n0))))))
+    , SigTest "KType GADT match (TB Bool)" sigTypeEq useTBE (Just (TArr (tbTy boolTy) boolTy))
+    , SigTest "ApartCon on impossible KType GADT (TB Nat)" sigTypeEq absurdTBE (Just (TArr (tbTy natTy) boolTy))
+    , SigTest "ApartHead on arrow vs datatype (TyEq (Nat -> Nat) Bool)" sigTypeEq absurdArrConE (Just (TArr (tyEqTy (TArr natTy natTy) boolTy) boolTy))
+    , SigTest "ApartHead on forall vs datatype (TyEq (forall a. a) Bool)" sigTypeEq absurdAllConE (Just (TArr (tyEqTy (TAll KType (TVar n0)) boolTy) boolTy))
+    , SigTest "ApartCon on newtype vs rep nominally (TyEq Age Nat)" sigTypeEq absurdAgeNatE (Just (TArr (tyEqTy ageTy natTy) boolTy))
+    , SigTest
+        "nominal CoArr congruence"
+        sigTypeEq
+        coArrFunE
+        (Just (TAll KType (TAll KType (TArr (tyEqTy (TVar n1) (TVar n0)) (tyEqTy (TArr (TVar n1) boolTy) (TArr (TVar n0) boolTy))))))
+    , SigTest
+        "nominal CoDom arrow decomposition"
+        sigTypeEq
+        coDomFunE
+        (Just (TAll KType (TAll KType (TAll KType (TAll KType (TArr (tyEqTy (TArr (TVar n3) (TVar n2)) (TArr (TVar n1) (TVar n0))) (tyEqTy (TVar n3) (TVar n1))))))))
+    , SigTest
+        "nominal CoCod arrow decomposition"
+        sigTypeEq
+        coCodFunE
+        (Just (TAll KType (TAll KType (TAll KType (TAll KType (TArr (tyEqTy (TArr (TVar n3) (TVar n2)) (TArr (TVar n1) (TVar n0))) (tyEqTy (TVar n2) (TVar n0))))))))
+    , SigTest
+        "nominal CoAll + CoInst"
+        sigTypeEq
+        coAllInstFunE
+        (Just (TAll KType (TAll KType (TArr (tyEqTy (TVar n1) (TVar n0)) (tyEqTy (TArr natTy (TVar n1)) (TArr natTy (TVar n0)))))))
+    , SigTest
+        "nominal CoPi congruence"
+        sigTypeEq
+        coPiFunE
+        ( Just
+            ( TAll
+                (KIdx n0)
+                ( TAll
+                    (KIdx n0)
+                    ( TArr
+                        (tyEqTy (tagTy (TVar n1)) (tagTy (TVar n0)))
+                        (tyEqTy (TPi natTy (tagTy (TVar n2))) (TPi natTy (tagTy (TVar n1))))
+                    )
+                )
+            )
+        )
+    , SigTest "reject mismatched kinds in ECoLam (Nat ~ 'Z)" sigTypeEq (ECoLam natTy proZ trueE) Nothing
+    , SigTest "reject EAbsurd on identical datatype head (Nat ~ Nat)" sigTypeEq (EAbsurd boolTy (CoRefl natTy)) Nothing
+    , SigTest "reject EAbsurd on identical arrow head" sigTypeEq (EAbsurd boolTy (CoRefl (TArr natTy boolTy))) Nothing
+    , SigTest "reject CoDom on non-arrow" sigTypeEq (ECast zeroE (CoDom (CoRefl natTy))) Nothing
+    , SigTest "reject CoInst with wrong argument kind" sigTypeEq (ECast zeroE (CoInst (CoRefl (TAll KType (TVar n0))) proZ)) Nothing
+    , SigTest "reject forging nominal TyEq Age Nat with CoRefl" sigTypeEq (ECon n12 n0 [ageTy, natTy] [TagCo] [] [CoRefl ageTy] []) Nothing
     ]
+  where
+    n12 = Succ n11
 
 -- | @sigTag@ extended with @data HOBox (n :: Nat) = MkHOBox (Tag n -> Bool)@ (12).
 sigHOBox :: Sig
@@ -617,6 +668,215 @@ hoBoxCastApplyE =
         mkBox = ECon n12 n0 [idZero] [TagTm] [] [] [ELam (tagTy idZero) (fieldE (EVar n0))]
         castBox = ECast mkBox (CoCon n12 [CoStep (EApp idE zeroE) zeroE])
      in ECase castBox boolTy [ELam (TArr (tagTy proZ) boolTy) (EApp (EVar n0) (mkTag proZ trueE))]
+
+{- | @sigTag@ extended with kind-@Type@ GADTs:
+(12) @data TyEq (a :: Type) (b :: Type) where TyRefl :: (a ~ b) => TyEq a b@,
+(13) @data TB (a :: Type) where MkTB :: (a ~ Bool) => TB a@,
+(14) @data TyBox (a :: Type) where MkTyBox :: (a ~ Nat) => a -> TyBox a@.
+-}
+sigTypeEq :: Sig
+sigTypeEq =
+    sigTag
+        ++ [ MkDecl [KType, KType] [MkCon [SEq (MkEqn (TVar n0) (TVar n1))]]
+           , MkDecl [KType] [MkCon [SEq (MkEqn (TVar n0) boolTy)]]
+           , MkDecl [KType] [MkCon [SEq (MkEqn (TVar n0) natTy), SField (TVar n0)]]
+           ]
+
+tyEqTy :: Ty -> Ty -> Ty
+tyEqTy a b = TCon (Succ n11) [a, b]
+
+tbTy :: Ty -> Ty
+tbTy a = TCon (Succ (Succ n11)) [a]
+
+mkTyRefl :: Ty -> Expr
+mkTyRefl a = ECon (Succ n11) n0 [a, a] [TagCo] [] [CoRefl a] []
+
+mkTB :: Expr
+mkTB = ECon (Succ (Succ n11)) n0 [boolTy] [TagCo] [] [CoRefl boolTy] []
+
+mkTyBox :: Expr -> Expr
+mkTyBox e = ECon (Succ (Succ (Succ n11))) n0 [natTy] [TagCo, TagTm] [] [CoRefl natTy] [e]
+
+symTyEqE :: Expr
+symTyEqE =
+    ETLam
+        KType
+        ( ETLam
+            KType
+            ( ELam
+                (tyEqTy (TVar n1) (TVar n0))
+                ( ECase
+                    (EVar n0)
+                    (tyEqTy (TVar n1) (TVar n2))
+                    [ECoLam (TVar n2) (TVar n1) (ECon (Succ n11) n0 [TVar n2, TVar n3] [TagCo] [] [CoSym (CoVar n0)] [])]
+                )
+            )
+        )
+
+castTyEqE :: Expr
+castTyEqE =
+    ETLam
+        KType
+        ( ETLam
+            KType
+            ( ELam
+                (tyEqTy (TVar n1) (TVar n0))
+                ( ELam
+                    (TVar n2)
+                    ( ECase
+                        (EVar n1)
+                        (TVar n2)
+                        [ECoLam (TVar n3) (TVar n2) (ECast (EVar n1) (CoVar n0))]
+                    )
+                )
+            )
+        )
+
+useTBE :: Expr
+useTBE = ELam (tbTy boolTy) (ECase (EVar n0) boolTy [ECoLam boolTy boolTy trueE])
+
+absurdTBE :: Expr
+absurdTBE = ELam (tbTy natTy) (ECase (EVar n0) boolTy [ECoLam natTy boolTy (EAbsurd boolTy (CoVar n0))])
+
+absurdArrConE :: Expr
+absurdArrConE = ELam (tyEqTy (TArr natTy natTy) boolTy) (ECase (EVar n0) boolTy [ECoLam (TArr natTy natTy) boolTy (EAbsurd boolTy (CoVar n0))])
+
+absurdAllConE :: Expr
+absurdAllConE = ELam (tyEqTy (TAll KType (TVar n0)) boolTy) (ECase (EVar n0) boolTy [ECoLam (TAll KType (TVar n0)) boolTy (EAbsurd boolTy (CoVar n0))])
+
+absurdAgeNatE :: Expr
+absurdAgeNatE = ELam (tyEqTy ageTy natTy) (ECase (EVar n0) boolTy [ECoLam ageTy natTy (EAbsurd boolTy (CoVar n0))])
+
+coArrFunE :: Expr
+coArrFunE =
+    ETLam
+        KType
+        ( ETLam
+            KType
+            ( ELam
+                (tyEqTy (TVar n1) (TVar n0))
+                ( ECase
+                    (EVar n0)
+                    (tyEqTy (TArr (TVar n2) boolTy) (TArr (TVar n1) boolTy))
+                    [ECoLam (TVar n2) (TVar n1) (ECon (Succ n11) n0 [TArr (TVar n3) boolTy, TArr (TVar n2) boolTy] [TagCo] [] [CoArr (CoVar n0) (CoRefl boolTy)] [])]
+                )
+            )
+        )
+
+coDomFunE :: Expr
+coDomFunE =
+    ETLam
+        KType
+        ( ETLam
+            KType
+            ( ETLam
+                KType
+                ( ETLam
+                    KType
+                    ( ELam
+                        (tyEqTy (TArr (TVar n3) (TVar n2)) (TArr (TVar n1) (TVar n0)))
+                        ( ECase
+                            (EVar n0)
+                            (tyEqTy (TVar n4) (TVar n2))
+                            [ECoLam (TArr (TVar n4) (TVar n3)) (TArr (TVar n2) (TVar n1)) (ECon (Succ n11) n0 [TVar n5, TVar n3] [TagCo] [] [CoDom (CoVar n0)] [])]
+                        )
+                    )
+                )
+            )
+        )
+
+coCodFunE :: Expr
+coCodFunE =
+    ETLam
+        KType
+        ( ETLam
+            KType
+            ( ETLam
+                KType
+                ( ETLam
+                    KType
+                    ( ELam
+                        (tyEqTy (TArr (TVar n3) (TVar n2)) (TArr (TVar n1) (TVar n0)))
+                        ( ECase
+                            (EVar n0)
+                            (tyEqTy (TVar n3) (TVar n1))
+                            [ECoLam (TArr (TVar n4) (TVar n3)) (TArr (TVar n2) (TVar n1)) (ECon (Succ n11) n0 [TVar n4, TVar n2] [TagCo] [] [CoCod (CoVar n0)] [])]
+                        )
+                    )
+                )
+            )
+        )
+
+coAllInstFunE :: Expr
+coAllInstFunE =
+    ETLam
+        KType
+        ( ETLam
+            KType
+            ( ELam
+                (tyEqTy (TVar n1) (TVar n0))
+                ( ECase
+                    (EVar n0)
+                    (tyEqTy (TArr natTy (TVar n2)) (TArr natTy (TVar n1)))
+                    [ ECoLam
+                        (TVar n2)
+                        (TVar n1)
+                        ( ECon
+                            (Succ n11)
+                            n0
+                            [TArr natTy (TVar n3), TArr natTy (TVar n2)]
+                            [TagCo]
+                            []
+                            [CoInst (CoAll KType (CoArr (CoRefl (TVar n0)) (CoVar n1))) natTy]
+                            []
+                        )
+                    ]
+                )
+            )
+        )
+
+coPiFunE :: Expr
+coPiFunE =
+    ETLam
+        (KIdx n0)
+        ( ETLam
+            (KIdx n0)
+            ( ELam
+                (tyEqTy (tagTy (TVar n1)) (tagTy (TVar n0)))
+                ( ECase
+                    (EVar n0)
+                    (tyEqTy (TPi natTy (tagTy (TVar n3))) (TPi natTy (tagTy (TVar n2))))
+                    [ ECoLam
+                        (tagTy (TVar n2))
+                        (tagTy (TVar n1))
+                        ( ECon
+                            (Succ n11)
+                            n0
+                            [TPi natTy (tagTy (TVar n4)), TPi natTy (tagTy (TVar n3))]
+                            [TagCo]
+                            []
+                            [CoPi natTy (CoVar n1)]
+                            []
+                        )
+                    ]
+                )
+            )
+        )
+
+-- | Push a representational cast across a kind-@Type@ equation slot ('SPushRCon' + 'CoFieldR').
+pushRCoFieldKTypeE :: Expr
+pushRCoFieldKTypeE =
+    ECase
+        (ECastR (mkTyBox zeroE) (RCoCon (Succ (Succ (Succ n11))) [RANom (CoRefl natTy)]))
+        natTy
+        [ECoLam natTy natTy (ELam natTy (EVar n0))]
+
+-- | Push a representational cast across a kind-@Type@ coercion lambda ('SPushRCoApp' + 'CCoArrL'/'CCoArrR').
+pushRCoArrKTypeE :: Expr
+pushRCoArrKTypeE =
+    ECoApp
+        (ECastR (ECoLam natTy natTy zeroE) (RCoSub (CoRefl (TCoArr natTy natTy natTy))))
+        (CoRefl natTy)
 
 runSigTest :: SigTest -> IO Bool
 runSigTest (SigTest name sig e expected) = do
@@ -810,6 +1070,25 @@ roleTests =
         , [RRep]
         , [RPhant]
         ]
+    , RoleTest
+        "infer least roles on sigTypeEq (TyEq/TB/TyBox are nominal)"
+        sigTypeEq
+        [ []
+        , []
+        , [RPhant]
+        , [RRep, RNom]
+        , [RNom]
+        , []
+        , [RNom]
+        , []
+        , [RRep]
+        , [RPhant]
+        , []
+        , []
+        , [RNom, RNom]
+        , [RNom]
+        , [RNom]
+        ]
     ]
 
 runRoleTest :: RoleTest -> IO Bool
@@ -915,16 +1194,19 @@ rcoTests =
     , RCoTest "reject RCoField on a newtype RCo" (RCoField n0 n0 [] [] [] (RCoNew n7 [])) Nothing
     ]
 
-runRCoTest :: RCoTest -> IO Bool
-runRCoTest (RCoTest name rco expected) = do
-    let actual = case checkRCoClosed sigTag rco of
+runRCoSigTest :: Sig -> RCoTest -> IO Bool
+runRCoSigTest sig (RCoTest name rco expected) = do
+    let actual = case checkRCoClosed sig rco of
             Just (RCoChecked ws rt lr t1 t2 d) ->
-                wfSigSize ws `seq` rcoSize d `seq` case completeR sigTag rt [] rco lr NCNil d of
+                wfSigSize ws `seq` rcoSize d `seq` case completeR sig rt [] rco ws lr NCNil d of
                     MkJoin _ _ -> Just (t1, t2)
             Nothing -> Nothing
         ok = actual == expected
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "rejected" show actual)
     pure ok
+
+runRCoTest :: RCoTest -> IO Bool
+runRCoTest = runRCoSigTest sigTag
 
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
@@ -933,7 +1215,19 @@ depTests = do
     sg <- mapM runSigTest sigTests
     rl <- mapM runRoleTest roleTests
     rc <- mapM runRCoTest rcoTests
+    rcTyEq <-
+        runRCoSigTest
+            sigTypeEq
+            (RCoTest "reject forging TyEq Age Nat ~R TyEq Nat Nat via RCoNew" (RCoCon (Succ n11) [RARep (RCoNew n7 []), RANom (CoRefl natTy)]) Nothing)
     ev <- mapM runEvalTest evalTests
     evHO <- runEvalSigTest sigHOBox (EvalTest "eval nominal cast on HOBox (SPush + SCastLam + SPushRApp)" hoBoxCastApplyE trueE)
+    evTypeEq <-
+        mapM
+            (runEvalSigTest sigTypeEq)
+            [ EvalTest "eval castTyEq @Bool @Bool Refl True" (EApp (EApp (ETApp (ETApp castTyEqE boolTy) boolTy) (mkTyRefl boolTy)) trueE) trueE
+            , EvalTest "eval useTB MkTB" (EApp useTBE mkTB) trueE
+            , EvalTest "eval pushRCoFieldKType (SPushRCon + CoFieldR at KType)" pushRCoFieldKTypeE zeroE
+            , EvalTest "eval pushRCoArrKType (SPushRCoApp + CCoArrL/R at KType)" pushRCoArrKTypeE zeroE
+            ]
     ez <- mapM runEraseZeroTest eraseZeroTests
-    pure (ty ++ sg ++ rl ++ rc ++ ev ++ [evHO] ++ ez)
+    pure (ty ++ sg ++ rl ++ rc ++ [rcTyEq] ++ ev ++ [evHO] ++ evTypeEq ++ ez)

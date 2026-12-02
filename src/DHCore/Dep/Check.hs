@@ -507,6 +507,38 @@ piKind sig fls cr g a b = case checkKind sig fls cr g a KType of
         Nothing -> Nothing
     Nothing -> Nothing
 
+-- | A type with its synthesized kind.
+data SynthKind (sig :: Sig) (g :: List Entry) (t :: Ty) where
+    SynthKind :: foreach (k :: Kind) -> HasKind sig g t k -> SynthKind sig g t
+
+-- | Synthesize the kind of a type ('KType' or an index kind 'KIdx').
+synthKind :: foreach (sig :: Sig) -> Flags sig -> CheckRoles sig -> foreach (g :: List Entry) (t :: Ty) -> Maybe (SynthKind sig g t)
+synthKind _ fls _ g (TVar x) = case lookupEntry g x of
+    Just (FoundEntry en l) -> case en of
+        EType k -> Just (SynthKind k (KVarT l))
+        ETypeR d -> Just (SynthKind (KIdx d) (KVarTR l))
+        ERet a -> case idxVarR a l of
+            Just iv -> case varKind fls iv of
+                Just (IdxKind d kt) -> Just (SynthKind (KIdx d) kt)
+                Nothing -> Nothing
+            Nothing -> Nothing
+        ETerm a -> case idxVarO a l of
+            Just iv -> case varKind fls iv of
+                Just (IdxKind d kt) -> Just (SynthKind (KIdx d) kt)
+                Nothing -> Nothing
+            Nothing -> Nothing
+        ECoer _ _ -> Nothing
+    Nothing -> Nothing
+synthKind sig fls cr g (TPro d i ts) = case proKind sig fls cr g d i ts of
+    Just kt -> Just (SynthKind (KIdx d) kt)
+    Nothing -> Nothing
+synthKind sig fls cr g (TTm e) = case idxKind sig fls cr g (TTm e) of
+    Just (IdxKind d kt) -> Just (SynthKind (KIdx d) kt)
+    Nothing -> Nothing
+synthKind sig fls cr g t = case typeKind sig fls cr g t of
+    Just kt -> Just (SynthKind KType kt)
+    Nothing -> Nothing
+
 {- | Find the kind 'KType' of a type that is not a variable, a promoted
 constructor or an expression.
 -}
@@ -522,8 +554,8 @@ typeKind sig fls cr g (TAll k b) = case wfKind fls k of
         Nothing -> Nothing
     Nothing -> Nothing
 typeKind sig fls cr g (TPi a b) = piKind sig fls cr g a b
-typeKind sig fls cr g (TCoArr t1 t2 b) = case idxKind sig fls cr g t1 of
-    Just (IdxKind d k1) -> case checkKind sig fls cr g t2 (KIdx d) of
+typeKind sig fls cr g (TCoArr t1 t2 b) = case synthKind sig fls cr g t1 of
+    Just (SynthKind k k1) -> case checkKind sig fls cr g t2 k of
         Just k2 -> case checkKind sig fls cr (ECoer t1 t2 : g) b KType of
             Just kb -> Just (KCoArr k1 k2 kb)
             Nothing -> Nothing
@@ -847,6 +879,30 @@ coSynth sig fls cr g (CoNth k co) = case coSynth sig fls cr g co of
 coSynth sig fls cr g (CoCall f kos) = case coArgsSynth sig fls cr g kos of
     Just (CoArgsSynth ts1 ts2 ks) -> Just (CoSynth (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2))) (CCall ks))
     Nothing -> Nothing
+coSynth sig fls cr g (CoArr c1 c2) = case coSynth sig fls cr g c1 of
+    Just (CoSynth a1 a2 d1) -> case coSynth sig fls cr g c2 of
+        Just (CoSynth b1 b2 d2) -> Just (CoSynth (TArr a1 b1) (TArr a2 b2) (CArr d1 d2))
+        Nothing -> Nothing
+    Nothing -> Nothing
+coSynth sig fls cr g (CoAll k co) = case wfKind fls k of
+    Just wk -> case coSynth sig fls cr (EType k : g) co of
+        Just (CoSynth b1 b2 d) -> Just (CoSynth (TAll k b1) (TAll k b2) (CAll wk d))
+        Nothing -> Nothing
+    Nothing -> Nothing
+coSynth sig fls cr g (CoPi a co) = case checkKind sig fls cr g a KType of
+    Just ka -> case coSynth sig fls cr (ERet a : g) co of
+        Just (CoSynth b1 b2 d) -> Just (CoSynth (TPi a b1) (TPi a b2) (CPi ka d))
+        Nothing -> Nothing
+    Nothing -> Nothing
+coSynth sig fls cr g (CoDom co) = case coSynth sig fls cr g co of
+    Just (CoSynth t1 t2 d) -> coDomSynth t1 t2 d
+    Nothing -> Nothing
+coSynth sig fls cr g (CoCod co) = case coSynth sig fls cr g co of
+    Just (CoSynth t1 t2 d) -> coCodSynth t1 t2 d
+    Nothing -> Nothing
+coSynth sig fls cr g (CoInst co t) = case coSynth sig fls cr g co of
+    Just (CoSynth t1 t2 d) -> coInstSynth sig fls cr g t t1 t2 d
+    Nothing -> Nothing
 coSynth sig fls cr g (CoField j k xs kos es co) = case coSynth sig fls cr g co of
     Just (CoSynth t1 t2 dco) -> fieldSynth sig fls cr j k xs kos es co g t1 t2 dco
     Nothing -> Nothing
@@ -854,11 +910,36 @@ coSynth sig fls cr g (CoFieldR j k xs kos es rco) = case rcoSynth sig fls cr g r
     Just (RCoSynth t1 t2 drco) -> fieldRSynth sig fls cr j k xs kos es rco g t1 t2 drco
     Nothing -> Nothing
 coSynth sig fls cr g (CoCoArrL rco) = case rcoSynth sig fls cr g rco of
-    Just (RCoSynth t1 t2 drco) -> coArrLSynth sig fls cr g t1 t2 drco
+    Just (RCoSynth t1 t2 drco) -> coArrLSynth t1 t2 drco
     Nothing -> Nothing
 coSynth sig fls cr g (CoCoArrR rco) = case rcoSynth sig fls cr g rco of
-    Just (RCoSynth t1 t2 drco) -> coArrRSynth sig fls cr g t1 t2 drco
+    Just (RCoSynth t1 t2 drco) -> coArrRSynth t1 t2 drco
     Nothing -> Nothing
+
+-- | Domain decomposition of a nominal arrow coercion.
+coDomSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoDom co))
+coDomSynth (TArr a1 _) (TArr a2 _) d = Just (CoSynth a1 a2 (CDom d))
+coDomSynth _ _ _ = Nothing
+
+-- | Codomain decomposition of a nominal arrow coercion.
+coCodSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoCod co))
+coCodSynth (TArr _ b1) (TArr _ b2) d = Just (CoSynth b1 b2 (CCod d))
+coCodSynth _ _ _ = Nothing
+
+-- | Instantiation of a nominal universal coercion.
+coInstSynth ::
+    foreach (sig :: Sig) ->
+    Flags sig ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (t :: Ty) (t1 :: Ty) (t2 :: Ty) ->
+    CoHas sig g co t1 t2 ->
+    Maybe (CoSynth sig g (CoInst co t))
+coInstSynth sig fls cr g t (TAll k1 b1) (TAll k2 b2) d = case eqKind k1 k2 of
+    Just Refl -> case checkKind sig fls cr g t k1 of
+        Just kt -> Just (CoSynth (instTy b1 t) (instTy b2 t) (CInst d kt))
+        Nothing -> Nothing
+    Nothing -> Nothing
+coInstSynth _ _ _ _ _ _ _ _ = Nothing
 
 -- | The types of a decomposition: the arguments at a position.
 nthSynth :: foreach (k :: Nat) (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoNth k co))
@@ -947,18 +1028,12 @@ fieldRSynth sig fls cr j k xs kos es rco g (TCon d1 ts1) (TCon d2 ts2) drco = ca
                         Just (FoundEqSlot f eqs) -> case noTmDec f of
                             Just nt -> case checkSlots sig fls cr g slots xs kos es ts1 of
                                 Just ok ->
-                                    case idxKind sig fls cr g (substParams (appendTys ts1 (envTys slots xs es)) f) of
-                                        Just (IdxKind _ k1) ->
-                                            case idxKind sig fls cr g (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f) of
-                                                Just (IdxKind _ k2) ->
-                                                    Just
-                                                        ( CoSynth
-                                                            (substParams (appendTys ts1 (envTys slots xs es)) f)
-                                                            (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
-                                                            (CFieldR drco ld lc eqs nt ok k1 k2)
-                                                        )
-                                                Nothing -> Nothing
-                                        Nothing -> Nothing
+                                    Just
+                                        ( CoSynth
+                                            (substParams (appendTys ts1 (envTys slots xs es)) f)
+                                            (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
+                                            (CFieldR drco ld lc eqs nt ok)
+                                        )
                                 Nothing -> Nothing
                             Nothing -> Nothing
                         Nothing -> Nothing
@@ -968,35 +1043,21 @@ fieldRSynth sig fls cr j k xs kos es rco g (TCon d1 ts1) (TCon d2 ts2) drco = ca
     No _ -> Nothing
 fieldRSynth _ _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
--- | Left nominal index endpoint decomposition of a coercion-arrow representational coercion.
+-- | Left nominal endpoint decomposition of a coercion-arrow representational coercion.
 coArrLSynth ::
-    foreach (sig :: Sig) ->
-    Flags sig ->
-    CheckRoles sig ->
-    foreach (g :: List Entry) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
     Maybe (CoSynth sig g (CoCoArrL rco))
-coArrLSynth sig fls cr g (TCoArr a1 _ _) (TCoArr b1 _ _) drco = case idxKind sig fls cr g a1 of
-    Just (IdxKind _ k1) -> case idxKind sig fls cr g b1 of
-        Just (IdxKind _ k2) -> Just (CoSynth a1 b1 (CCoArrL drco k1 k2))
-        Nothing -> Nothing
-    Nothing -> Nothing
-coArrLSynth _ _ _ _ _ _ _ = Nothing
+coArrLSynth (TCoArr a1 _ _) (TCoArr b1 _ _) drco = Just (CoSynth a1 b1 (CCoArrL drco))
+coArrLSynth _ _ _ = Nothing
 
--- | Right nominal index endpoint decomposition of a coercion-arrow representational coercion.
+-- | Right nominal endpoint decomposition of a coercion-arrow representational coercion.
 coArrRSynth ::
-    foreach (sig :: Sig) ->
-    Flags sig ->
-    CheckRoles sig ->
-    foreach (g :: List Entry) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
     Maybe (CoSynth sig g (CoCoArrR rco))
-coArrRSynth sig fls cr g (TCoArr _ a2 _) (TCoArr _ b2 _) drco = case idxKind sig fls cr g a2 of
-    Just (IdxKind _ k1) -> case idxKind sig fls cr g b2 of
-        Just (IdxKind _ k2) -> Just (CoSynth a2 b2 (CCoArrR drco k1 k2))
-        Nothing -> Nothing
-    Nothing -> Nothing
-coArrRSynth _ _ _ _ _ _ _ = Nothing
+coArrRSynth (TCoArr _ a2 _) (TCoArr _ b2 _) drco = Just (CoSynth a2 b2 (CCoArrR drco))
+coArrRSynth _ _ _ = Nothing
 
 -- | A list of coercions with their types.
 data CoArgsSynth (sig :: Sig) (g :: List Entry) (kos :: List Co) where
@@ -1095,8 +1156,8 @@ synth sig fls cr g (ETApp e t) = case synth sig fls cr g e of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-synth sig fls cr g (ECoLam t1 t2 body) = case idxKind sig fls cr g t1 of
-    Just (IdxKind d k1) -> case checkKind sig fls cr g t2 (KIdx d) of
+synth sig fls cr g (ECoLam t1 t2 body) = case synthKind sig fls cr g t1 of
+    Just (SynthKind k k1) -> case checkKind sig fls cr g t2 k of
         Just k2 -> case synth sig fls cr (ECoer t1 t2 : g) body of
             Just (Synth b db) -> Just (Synth (TCoArr t1 t2 b) (TyCoLam k1 k2 db))
             Nothing -> Nothing
@@ -1263,8 +1324,8 @@ wfSlots sig fls ps (SEx k : slots) = case wfKind fls k of
         Just ws -> Just (WfSlotsEx wk ws)
         Nothing -> Nothing
     Nothing -> Nothing
-wfSlots sig fls ps (SEq (MkEqn l rt) : slots) = case idxKind sig fls NoRoles ps l of
-    Just (IdxKind d kl) -> case checkKind sig fls NoRoles ps rt (KIdx d) of
+wfSlots sig fls ps (SEq (MkEqn l rt) : slots) = case synthKind sig fls NoRoles ps l of
+    Just (SynthKind k kl) -> case checkKind sig fls NoRoles ps rt k of
         Just kr -> case noTmDec l of
             Just nl -> case noTmDec rt of
                 Just nr -> case wfSlots sig fls ps slots of
@@ -1333,12 +1394,36 @@ checkSlots sig fls cr g (SRField (TCon d []) : slots) xs kos (e : es) env = case
     Nothing -> Nothing
 checkSlots _ _ _ _ _ _ _ _ _ = Nothing
 
--- | Decide that two types are promoted constructors with different indices.
+-- | Outer head tag witness for a type.
+data TyHeadOf (t :: Ty) where
+    TyHeadOf :: foreach (h :: Nat) -> TyHead t h -> TyHeadOf t
+
+-- | Compute the outer head tag of a type, if it is not a variable or expression.
+tyHeadOf :: foreach (t :: Ty) -> Maybe (TyHeadOf t)
+tyHeadOf (TArr _ _) = Just (TyHeadOf Zero THArr)
+tyHeadOf (TAll _ _) = Just (TyHeadOf (Succ Zero) THAll)
+tyHeadOf (TPi _ _) = Just (TyHeadOf (Succ (Succ Zero)) THPi)
+tyHeadOf (TCoArr _ _ _) = Just (TyHeadOf (Succ (Succ (Succ Zero))) THCoArr)
+tyHeadOf (TCon _ _) = Just (TyHeadOf (Succ (Succ (Succ (Succ Zero)))) THCon)
+tyHeadOf (TPro _ _ _) = Just (TyHeadOf (Succ (Succ (Succ (Succ (Succ Zero))))) THPro)
+tyHeadOf (TVar _) = Nothing
+tyHeadOf (TTm _) = Nothing
+
+-- | Decide that two types have distinct outer heads.
 apartDec :: foreach (t1 :: Ty) (t2 :: Ty) -> Maybe (Apart t1 t2)
 apartDec (TPro _ i _) (TPro _ j _) = case neqDec i j of
     Just n -> Just (ApartPro n)
     Nothing -> Nothing
-apartDec _ _ = Nothing
+apartDec (TCon d1 _) (TCon d2 _) = case neqDec d1 d2 of
+    Just n -> Just (ApartCon n)
+    Nothing -> Nothing
+apartDec t1 t2 = case tyHeadOf t1 of
+    Just (TyHeadOf h1 th1) -> case tyHeadOf t2 of
+        Just (TyHeadOf h2 th2) -> case neqDec h1 h2 of
+            Just n -> Just (ApartHead th1 th2 n)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
 
 -- | Check each constructor of a declaration with the parameter kinds @ks@.
 wfCons :: foreach (sig :: Sig) -> Flags sig -> foreach (ks :: List Kind) (cs :: List Con) -> Maybe (WfCons sig ks cs)

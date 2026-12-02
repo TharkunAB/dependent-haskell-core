@@ -366,6 +366,19 @@ coEnds sig g (CoPro d i kos) (CPro cs) = case coEndsArgs sig g kos cs of
 coEnds _ _ (CoStep e e') (CStep _ _) = Is2 (TTm e) (reflect e')
 coEnds sig g (CoCall f kos) (CCall cs) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> Is2 (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
+coEnds sig g (CoArr c1 c2) (CArr d1 d2) = case coEnds sig g c1 d1 of
+    Is2 a1 a2 -> case coEnds sig g c2 d2 of
+        Is2 b1 b2 -> Is2 (TArr a1 b1) (TArr a2 b2)
+coEnds sig g (CoAll k co) (CAll _ d) = case coEnds sig (EType k : g) co d of
+    Is2 b1 b2 -> Is2 (TAll k b1) (TAll k b2)
+coEnds sig g (CoPi a co) (CPi _ d) = case coEnds sig (ERet a : g) co d of
+    Is2 b1 b2 -> Is2 (TPi a b1) (TPi a b2)
+coEnds sig g (CoDom co) (CDom d) = case coEnds sig g co d of
+    Is2 (TArr a1 _) (TArr a2 _) -> Is2 a1 a2
+coEnds sig g (CoCod co) (CCod d) = case coEnds sig g co d of
+    Is2 (TArr _ b1) (TArr _ b2) -> Is2 b1 b2
+coEnds sig g (CoInst co t) (CInst d _) = case coEnds sig g co d of
+    Is2 (TAll _ b1) (TAll _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
 coEnds sig g (CoNth _ co) (CNthCon c l1 l2) = case coEnds sig g co c of
     Is2 (TCon _ ts1) (TCon _ ts2) -> case lookupVal ts1 l1 of
         Is t1 -> case lookupVal ts2 l2 of
@@ -380,15 +393,15 @@ coEnds sig g (CoField j _ xs kos es co) (CField c ld lc lf _ _) = case coEnds si
             Is2
                 (substParams (appendTys ts1 (envTys slots xs es)) f)
                 (substParams (appendTys ts2 (envTys slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es))) f)
-coEnds sig g (CoFieldR j _ xs kos es rco) (CFieldR r ld lc eqs _ _ _ _) = case rcoEnds sig g rco r of
+coEnds sig g (CoFieldR j _ xs kos es rco) (CFieldR r ld lc eqs _ _) = case rcoEnds sig g rco r of
     Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
         Is2 slots f ->
             Is2
                 (substParams (appendTys ts1 (envTys slots xs es)) f)
                 (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f)
-coEnds sig g (CoCoArrL rco) (CCoArrL r _ _) = case rcoEnds sig g rco r of
+coEnds sig g (CoCoArrL rco) (CCoArrL r) = case rcoEnds sig g rco r of
     Is2 (TCoArr t1 _ _) (TCoArr t2 _ _) -> Is2 t1 t2
-coEnds sig g (CoCoArrR rco) (CCoArrR r _ _) = case rcoEnds sig g rco r of
+coEnds sig g (CoCoArrR rco) (CCoArrR r) = case rcoEnds sig g rco r of
     Is2 (TCoArr _ t1 _) (TCoArr _ t2 _) -> Is2 t1 t2
 
 -- | 'coEnds' on each coercion of a list.

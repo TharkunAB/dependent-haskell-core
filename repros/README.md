@@ -4,7 +4,7 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-Status below is on rev `a8b0343c50` (Wave 9-Perf, GHC 10.1.20261115.1): 3 open fork issues, 1 stock GHC (`#15450`), 31 changed.
+Status below is on rev `a8b0343c50` (Wave 9-Perf, GHC 10.1.20261115.1): 4 open fork issues, 1 stock GHC (`#15450`), 31 changed.
 
 | Repro | Kind | Status (`a8b0343c50`) | Summary |
 | --- | --- | --- | --- |
@@ -43,3 +43,4 @@ Status below is on rev `a8b0343c50` (Wave 9-Perf, GHC 10.1.20261115.1): 3 open f
 | `TopLevelConstantTypeMismatch/` | bug (type checker) | fixed (`b894f8af5a`, compiles) | Passing an imported 0-ary constant `Def.c` to a retained argument `useB :: foreach (b :: Def.B) -> b :~: Def.c -> Def.B` fails with GHC-83865 (`Couldn't match type 'Def.c' with 'Def.c'`), because the opaque retained-value representation does not unify with the type-level `Def.c` reference. |
 | `TotalityExistentialNonPositive.hs` | bug (totality) | **reproduces** | Non-recursive GADTs wrapping strictly positive GADTs with a poly-kinded existential index (`Join` over `Star`, `LookupAt` over `Lookup` in `dependent-math`) are reported non-positive (GHC-92841). |
 | `TotalityForeachSubtermNotTracked.hs` | bug (totality) | **reproduces** | Structural recursion over two `foreach` arguments (`S p' -> p'`, `_ : xs' -> xs'`) is reported as "recursion does not decrease" (GHC-92842), affecting `listDecEqLe`, `listSlackLe`, and `bumpAtMono`. |
+| `PartialPromotedCtorIface/` | bug (`-O2` iface) | **reproduces** | Exporting a function whose `-O2` unfolding passes a partially applied promoted constructor containing a `foreach` variable (e.g. `@('Node t)`) to a polymorphic function fails `typecheckIface` in importers with `Invalid retained constructor fields in interface`. |

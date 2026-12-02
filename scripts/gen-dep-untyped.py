@@ -17,6 +17,7 @@ CTORS = [
     ('UCon', ['N', 'N', 'Us'], "A constructor: the datatype, the constructor and the arguments\n      (existential types, a constant for each equation, and fields)."),
     ('UNode', ['N', 'N', 'Us'], "A former that is not a redex: a tag, a datatype and the arguments.\n      See Note [Erased terms] in \"DHCore.Dep.Erase\"."),
     ('UBind', ['B'], "A binder that is not a lambda (the body of a type former)."),
+    ('UNom', ['U'], "A nominal barrier: newtype unfolding and phantom dropping do not cross it."),
     ('UCase', ['U', 'Us'], "An ordinary match."),
     ('UCaseR', ['U', 'Us'], "A retained match: an alternative also gets a constant."),
     ('UFix', ['B'], "A fixed point. The body binds index 0."),
@@ -303,6 +304,7 @@ substParamsU us (UApp f a) = UApp (substParamsU us f) (substParamsU us a)
 substParamsU us (UCon d i as) = UCon d i (substParamsUs us as)
 substParamsU us (UNode t d as) = UNode t d (substParamsUs us as)
 substParamsU us (UBind b) = UBind (substParamsU (UVar Zero : shiftUs Zero us) b)
+substParamsU us (UNom a) = UNom (substParamsU us a)
 substParamsU us (UCase s alts) = UCase (substParamsU us s) (substParamsUs us alts)
 substParamsU us (UCaseR s alts) = UCaseR (substParamsU us s) (substParamsUs us alts)
 substParamsU us (UFix b) = UFix (substParamsU (UVar Zero : shiftUs Zero us) b)
@@ -328,6 +330,8 @@ shiftParamsU c us (UNode _ _ as) = case shiftParamsUs c us as of
 shiftParamsU c us (UBind b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
+shiftParamsU c us (UNom a) = case shiftParamsU c us a of
+    Refl -> Refl
 shiftParamsU c us (UCase s alts) = case shiftParamsU c us s of
     Refl -> case shiftParamsUs c us alts of
         Refl -> Refl
@@ -361,6 +365,8 @@ substSubstParamsU c s us (UNode _ _ as) = case substSubstParamsUs c s us as of
 substSubstParamsU c s us (UBind b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
+substSubstParamsU c s us (UNom a) = case substSubstParamsU c s us a of
+    Refl -> Refl
 substSubstParamsU c s us (UCase s0 alts) = case substSubstParamsU c s us s0 of
     Refl -> case substSubstParamsUs c s us alts of
         Refl -> Refl

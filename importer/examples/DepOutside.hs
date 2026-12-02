@@ -2,13 +2,11 @@
 {-# LANGUAGE TypeOperators #-}
 
 {- | Dependent Core outside the subset of the second kernel: a retained
-value of a type that is not an index datatype, and a GADT with an
-equation at kind 'Type'.
+value of a type that is not an index datatype, an expression ('TTm') in a
+constructor field type, and a retained constructor field of a non-index
+datatype.
 -}
 module DepOutside where
-
-import Data.Kind (Type)
-import Data.Type.Equality ((:~:))
 
 data Nat = Z | S Nat
 
@@ -26,13 +24,6 @@ data P (m :: M) = MkP
 notIndex :: foreach (m :: M) -> P m
 notIndex _ = MkP
 
-data TB (a :: Type) where
-    MkTB :: TB Bool
-
--- | Outside the subset: the equation of 'MkTB' is at kind 'Type'.
-useTB :: TB Bool -> Bool
-useTB MkTB = True
-
 plus :: Nat -> Nat -> Nat
 plus Z y = y
 plus (S x) y = S (plus x y)
@@ -49,11 +40,3 @@ data BadRet where
 -- | Outside the subset: retained constructor field of non-index datatype 'M'.
 useBadRet :: BadRet -> Bool
 useBadRet (MkBadRet _) = True
-
--- | Outside the subset: '(:~:)' at kind 'Type' has an equation at kind 'Type'.
-eqAtType :: Bool :~: Bool -> Bool
-eqAtType _ = True
-
--- | Outside the subset: boxed equality @(~)@ at kind 'Type'.
-boxedEqAtType :: (Bool ~ Bool) => Bool
-boxedEqAtType = True

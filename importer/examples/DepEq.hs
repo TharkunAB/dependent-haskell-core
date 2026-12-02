@@ -4,8 +4,10 @@
 {-# LANGUAGE TypeOperators #-}
 
 {- | Dependent Core with propositional equality ('Data.Type.Equality.:~:')
-and boxed equality constraints (@(~)@) at index kinds, plus partial retained
-constructor applications and inductive proofs over source-table functions.
+and boxed equality constraints (@(~)@) at both index kinds and kind 'Type',
+nominal arrow congruence/decomposition, kind-'Type' GADTs and 'ApartCon'/'ApartHead'
+omitted alternatives, plus partial retained constructor applications and
+inductive proofs over source-table functions.
 -}
 module DepEq where
 
@@ -90,3 +92,54 @@ partialWitness n w = MkWitness n w
 -- | Partial retained constructor application (with @sub-mult@ cast).
 partialWitness1 :: foreach (n :: Nat) -> Lt Z (S n) -> Witness n
 partialWitness1 n = MkWitness n
+
+data TB (a :: Type) where
+    MkTB :: TB Bool
+
+-- | GADT match refining an equation at kind 'Type'.
+useTB :: TB Bool -> Bool
+useTB MkTB = True
+
+-- | Concrete evaluation of a kind-'Type' GADT match.
+checkUseTB :: Bool
+checkUseTB = useTB MkTB
+
+-- | Omitted alternative proved impossible by 'ApartCon' (@Nat ~ Bool@).
+impossibleTB :: TB Nat -> Bool
+impossibleTB x = case x of {}
+
+-- | Omitted alternative proved impossible by 'ApartHead' (@(Nat -> Nat) ~ Bool@).
+impossibleArrCon :: (Nat -> Nat) :~: Bool -> Bool
+impossibleArrCon x = case x of {}
+
+-- | Transport along propositional equality at kind 'Type'.
+castTypeEq :: forall (a :: Type) (b :: Type). a :~: b -> a -> b
+castTypeEq Refl x = x
+
+-- | Symmetry of '(:~:)' at kind 'Type'.
+symTypeEq :: forall (a :: Type) (b :: Type). a :~: b -> b :~: a
+symTypeEq Refl = Refl
+
+-- | Nominal arrow congruence ('CoArr') on '(:~:)' at kind 'Type'.
+arrCongType :: forall (a :: Type) (b :: Type). a :~: b -> (a -> Bool) :~: (b -> Bool)
+arrCongType Refl = Refl
+
+-- | Nominal arrow domain decomposition ('CoDom') on '(:~:)' at kind 'Type'.
+arrDomType :: forall (a :: Type) (b :: Type) (c :: Type) (d :: Type). (a -> b) :~: (c -> d) -> a :~: c
+arrDomType Refl = Refl
+
+-- | Nominal arrow codomain decomposition ('CoCod') on '(:~:)' at kind 'Type'.
+arrCodType :: forall (a :: Type) (b :: Type) (c :: Type) (d :: Type). (a -> b) :~: (c -> d) -> b :~: d
+arrCodType Refl = Refl
+
+-- | Boxed equality constraint @(~)@ at kind 'Type' eliminated via @eq_sel@.
+useBoxedEqType :: forall (a :: Type) (b :: Type). (a ~ b) => a :~: b
+useBoxedEqType = Refl
+
+-- | Boxed equality constraint @(~)@ at kind 'Type' introduced via @Eq#@.
+mkBoxedEqType :: forall (a :: Type) (b :: Type) (r :: Type). a :~: b -> ((a ~ b) => r) -> r
+mkBoxedEqType Refl k = k
+
+-- | Concrete boxed equality constraint at kind 'Type'.
+boxedEqAtType :: (Bool ~ Bool) => Bool
+boxedEqAtType = True

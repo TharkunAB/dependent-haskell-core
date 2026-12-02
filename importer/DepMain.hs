@@ -186,6 +186,9 @@ isReflKernelCo co = case co of
     CoCon _ cs -> all isReflKernelCo cs
     CoPro _ _ cs -> all isReflKernelCo cs
     CoCall _ cs -> all isReflKernelCo cs
+    CoArr c1 c2 -> isReflKernelCo c1 && isReflKernelCo c2
+    CoAll _ c -> isReflKernelCo c
+    CoPi _ c -> isReflKernelCo c
     _ -> False
 
 {- | Whether a representational coercion is structurally reflexive (so flipping

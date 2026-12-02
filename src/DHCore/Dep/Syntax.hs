@@ -232,6 +232,18 @@ data Co
       CoCoArrL RCo
     | -- | Nominal right-endpoint projection of a representational coercion on 'TCoArr'.
       CoCoArrR RCo
+    | -- | Nominal congruence of an ordinary arrow.
+      CoArr Co Co
+    | -- | Nominal congruence under a universal quantifier.
+      CoAll Kind Co
+    | -- | Nominal congruence under a dependent function binder (fixed domain).
+      CoPi Ty Co
+    | -- | Nominal domain decomposition of an arrow coercion.
+      CoDom Co
+    | -- | Nominal codomain decomposition of an arrow coercion.
+      CoCod Co
+    | -- | Nominal instantiation of a universal coercion at a type.
+      CoInst Co Ty
     deriving (Eq, Show)
 
 {- | Representational coercions: relate types with the same runtime
@@ -481,6 +493,12 @@ shiftCo c (CoCall f ks) = CoCall (shiftE c f) (shiftCos c ks)
 shiftCo c (CoFieldR j k xs kos es rco) = CoFieldR j k (shiftTys c xs) (shiftCos c kos) (shiftEs c es) (shiftRCo c rco)
 shiftCo c (CoCoArrL rco) = CoCoArrL (shiftRCo c rco)
 shiftCo c (CoCoArrR rco) = CoCoArrR (shiftRCo c rco)
+shiftCo c (CoArr c1 c2) = CoArr (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoAll k co) = CoAll k (shiftCo (Succ c) co)
+shiftCo c (CoPi a co) = CoPi (shiftTy c a) (shiftCo (Succ c) co)
+shiftCo c (CoDom co) = CoDom (shiftCo c co)
+shiftCo c (CoCod co) = CoCod (shiftCo c co)
+shiftCo c (CoInst co t) = CoInst (shiftCo c co) (shiftTy c t)
 
 -- | 'shiftCo' on each coercion of a list.
 shiftCos :: Nat -> List Co -> List Co
@@ -507,6 +525,12 @@ substCo c s (CoCall f ks) = CoCall (substE c s f) (substCos c s ks)
 substCo c s (CoFieldR j k xs kos es rco) = CoFieldR j k (substTys c s xs) (substCos c s kos) (substEs c s es) (substRCo c s rco)
 substCo c s (CoCoArrL rco) = CoCoArrL (substRCo c s rco)
 substCo c s (CoCoArrR rco) = CoCoArrR (substRCo c s rco)
+substCo c s (CoArr c1 c2) = CoArr (substCo c s c1) (substCo c s c2)
+substCo c s (CoAll k co) = CoAll k (substCo (Succ c) (shiftRepl Zero s) co)
+substCo c s (CoPi a co) = CoPi (substTy c s a) (substCo (Succ c) (shiftRepl Zero s) co)
+substCo c s (CoDom co) = CoDom (substCo c s co)
+substCo c s (CoCod co) = CoCod (substCo c s co)
+substCo c s (CoInst co t) = CoInst (substCo c s co) (substTy c s t)
 
 -- | 'substCo' on each coercion of a list.
 substCos :: Nat -> Repl -> List Co -> List Co

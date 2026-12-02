@@ -82,9 +82,15 @@ rxCo r (CNthCon c l1 l2) = CNthCon (rxCo r c) l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
 rxCo r (CField c ld lc lk fo ok) = CField (rxCo r c) ld lc lk fo (rxSlotsOk r ok)
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
-rxCo r (CFieldR d ld lc eqs fo ok k1 k2) = CFieldR (rxRCo r d) ld lc eqs fo (rxSlotsOk r ok) (rxKind r k1) (rxKind r k2)
-rxCo r (CCoArrL d k1 k2) = CCoArrL (rxRCo r d) (rxKind r k1) (rxKind r k2)
-rxCo r (CCoArrR d k1 k2) = CCoArrR (rxRCo r d) (rxKind r k1) (rxKind r k2)
+rxCo r (CArr d1 d2) = CArr (rxCo r d1) (rxCo r d2)
+rxCo r (CAll wk d) = CAll wk (rxCo (RSame r) d)
+rxCo r (CPi ka d) = CPi (rxKind r ka) (rxCo (RSame r) d)
+rxCo r (CDom d) = CDom (rxCo r d)
+rxCo r (CCod d) = CCod (rxCo r d)
+rxCo r (CInst d kt) = CInst (rxCo r d) (rxKind r kt)
+rxCo r (CFieldR d ld lc eqs fo ok) = CFieldR (rxRCo r d) ld lc eqs fo (rxSlotsOk r ok)
+rxCo r (CCoArrL d) = CCoArrL (rxRCo r d)
+rxCo r (CCoArrR d) = CCoArrR (rxRCo r d)
 
 -- | 'rxCo' on each coercion of a list.
 rxCoArgs :: Relax g g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2

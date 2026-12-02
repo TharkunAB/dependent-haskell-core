@@ -66,6 +66,8 @@ data U
       UNode Nat Nat (List U)
     | -- | A binder that is not a lambda (the body of a type former).
       UBind U
+    | -- | A nominal barrier: newtype unfolding and phantom dropping do not cross it.
+      UNom U
     | -- | An ordinary match.
       UCase U (List U)
     | -- | A retained match: an alternative also gets a constant.
@@ -82,6 +84,7 @@ shiftU c (UApp a0 a1) = UApp (shiftU c a0) (shiftU c a1)
 shiftU c (UCon a0 a1 a2) = UCon a0 a1 (shiftUs c a2)
 shiftU c (UNode a0 a1 a2) = UNode a0 a1 (shiftUs c a2)
 shiftU c (UBind a0) = UBind (shiftU (Succ c) a0)
+shiftU c (UNom a0) = UNom (shiftU c a0)
 shiftU c (UCase a0 a1) = UCase (shiftU c a0) (shiftUs c a1)
 shiftU c (UCaseR a0 a1) = UCaseR (shiftU c a0) (shiftUs c a1)
 shiftU c (UFix a0) = UFix (shiftU (Succ c) a0)
@@ -106,6 +109,7 @@ substU c s (UApp a0 a1) = UApp (substU c s a0) (substU c s a1)
 substU c s (UCon a0 a1 a2) = UCon a0 a1 (substUs c s a2)
 substU c s (UNode a0 a1 a2) = UNode a0 a1 (substUs c s a2)
 substU c s (UBind a0) = UBind (substU (Succ c) (shiftU Zero s) a0)
+substU c s (UNom a0) = UNom (substU c s a0)
 substU c s (UCase a0 a1) = UCase (substU c s a0) (substUs c s a1)
 substU c s (UCaseR a0 a1) = UCaseR (substU c s a0) (substUs c s a1)
 substU c s (UFix a0) = UFix (substU (Succ c) (shiftU Zero s) a0)
@@ -158,6 +162,7 @@ substParamsU us (UApp f a) = UApp (substParamsU us f) (substParamsU us a)
 substParamsU us (UCon d i as) = UCon d i (substParamsUs us as)
 substParamsU us (UNode t d as) = UNode t d (substParamsUs us as)
 substParamsU us (UBind b) = UBind (substParamsU (UVar Zero : shiftUs Zero us) b)
+substParamsU us (UNom a) = UNom (substParamsU us a)
 substParamsU us (UCase s alts) = UCase (substParamsU us s) (substParamsUs us alts)
 substParamsU us (UCaseR s alts) = UCaseR (substParamsU us s) (substParamsUs us alts)
 substParamsU us (UFix b) = UFix (substParamsU (UVar Zero : shiftUs Zero us) b)
@@ -183,6 +188,8 @@ shiftParamsU c us (UNode _ _ as) = case shiftParamsUs c us as of
 shiftParamsU c us (UBind b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
+shiftParamsU c us (UNom a) = case shiftParamsU c us a of
+    Refl -> Refl
 shiftParamsU c us (UCase s alts) = case shiftParamsU c us s of
     Refl -> case shiftParamsUs c us alts of
         Refl -> Refl
@@ -216,6 +223,8 @@ substSubstParamsU c s us (UNode _ _ as) = case substSubstParamsUs c s us as of
 substSubstParamsU c s us (UBind b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
+substSubstParamsU c s us (UNom a) = case substSubstParamsU c s us a of
+    Refl -> Refl
 substSubstParamsU c s us (UCase s0 alts) = case substSubstParamsU c s us s0 of
     Refl -> case substSubstParamsUs c s us alts of
         Refl -> Refl
@@ -247,6 +256,8 @@ substShiftU c s (UCon _ _ a2) = case substShiftUs c s a2 of
 substShiftU c s (UNode _ _ a2) = case substShiftUs c s a2 of
     Refl -> Refl
 substShiftU c s (UBind a0) = case substShiftU (Succ c) (shiftU Zero s) a0 of
+    Refl -> Refl
+substShiftU c s (UNom a0) = case substShiftU c s a0 of
     Refl -> Refl
 substShiftU c s (UCase a0 a1) = case substShiftU c s a0 of
     Refl -> case substShiftUs c s a1 of
@@ -282,6 +293,8 @@ shiftShiftU le (UCon _ _ a2) = case shiftShiftUs le a2 of
 shiftShiftU le (UNode _ _ a2) = case shiftShiftUs le a2 of
     Refl -> Refl
 shiftShiftU le (UBind a0) = case shiftShiftU (LESucc le) a0 of
+    Refl -> Refl
+shiftShiftU le (UNom a0) = case shiftShiftU le a0 of
     Refl -> Refl
 shiftShiftU le (UCase a0 a1) = case shiftShiftU le a0 of
     Refl -> case shiftShiftUs le a1 of
@@ -323,6 +336,8 @@ shiftSubstU i c le s (UNode _ _ a2) = case shiftSubstUs i c le s a2 of
 shiftSubstU i c le s (UBind a0) = case shiftShiftU (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstU (Succ i) (Succ c) (LESucc le) (shiftU Zero s) a0 of
         Refl -> Refl
+shiftSubstU i c le s (UNom a0) = case shiftSubstU i c le s a0 of
+    Refl -> Refl
 shiftSubstU i c le s (UCase a0 a1) = case shiftSubstU i c le s a0 of
     Refl -> case shiftSubstUs i c le s a1 of
         Refl -> Refl
@@ -364,6 +379,8 @@ shiftInstU j c le t (UNode _ _ a2) = case shiftInstUs j c le t a2 of
 shiftInstU j c le t (UBind a0) = case shiftShiftU (LEZero :: LE Zero c) t of
     Refl -> case shiftInstU (Succ j) (Succ c) (LESucc le) (shiftU Zero t) a0 of
         Refl -> Refl
+shiftInstU j c le t (UNom a0) = case shiftInstU j c le t a0 of
+    Refl -> Refl
 shiftInstU j c le t (UCase a0 a1) = case shiftInstU j c le t a0 of
     Refl -> case shiftInstUs j c le t a1 of
         Refl -> Refl
@@ -407,6 +424,8 @@ substSubstU j c le s t (UBind a0) = case shiftSubstU Zero c LEZero s t of
     Refl -> case shiftShiftU (LEZero :: LE Zero j) s of
         Refl -> case substSubstU (Succ j) (Succ c) (LESucc le) (shiftU Zero s) (shiftU Zero t) a0 of
             Refl -> Refl
+substSubstU j c le s t (UNom a0) = case substSubstU j c le s t a0 of
+    Refl -> Refl
 substSubstU j c le s t (UCase a0 a1) = case substSubstU j c le s t a0 of
     Refl -> case substSubstUs j c le s t a1 of
         Refl -> Refl

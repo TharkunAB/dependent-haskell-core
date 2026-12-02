@@ -134,6 +134,17 @@ coWk sig c g (CoCall f kos) ins (CCall ks) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case shiftCall c f ts1 of
         Refl -> case shiftCall c f ts2 of
             Refl -> CCall (coArgsWk sig c g kos ins ks)
+coWk sig c g (CoArr c1 c2) ins (CArr d1 d2) = CArr (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
+coWk sig c g (CoAll k co) ins (CAll wk d) = CAll wk (coWk sig (Succ c) (EType k : g) co (InsS ins) d)
+coWk sig c g (CoPi a co) ins (CPi ka d) = CPi (kindWk sig c g a ins ka) (coWk sig (Succ c) (ERet a : g) co (InsS ins) d)
+coWk sig c g (CoDom co) ins (CDom d) = CDom (coWk sig c g co ins d)
+coWk sig c g (CoCod co) ins (CCod d) = CCod (coWk sig c g co ins d)
+coWk sig c g (CoInst co t) ins (CInst d kt) = case coEnds sig g co d of
+    Is2 (TAll _ b1) (TAll _ b2) -> case shiftInstTy Zero c LEZero (typeRepl t) b1 of
+        Refl -> case shiftInstTy Zero c LEZero (typeRepl t) b2 of
+            Refl -> case shiftCohRepl c (CoRefl (TCon Zero [])) (unreflect t) of
+                Refl -> case shiftUnreflect c t of
+                    Refl -> CInst (coWk sig c g co ins d) (kindWk sig c g t ins kt)
 coWk sig c g (CoField j _ xs kos es co) ins (CField k ld lc lf fo ok) = case coEnds sig g co k of
     Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc lf of
         Is2 slots f -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
@@ -144,7 +155,7 @@ coWk sig c g (CoField j _ xs kos es co) ins (CField k ld lc lf fo ok) = case coE
                             Refl -> case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
                                 Refl -> case shiftEnvTys c slots xs (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es) of
                                     Refl -> CField (coWk sig c g co ins k) ld lc lf fo (slotsOkWk sig c g slots xs kos es ts1 ins ok)
-coWk sig c g (CoFieldR j _ xs kos es rco) ins (CFieldR r ld lc eqs fo ok k1 k2) = case rcoEnds sig g rco r of
+coWk sig c g (CoFieldR j _ xs kos es rco) ins (CFieldR r ld lc eqs fo ok) = case rcoEnds sig g rco r of
     Is2 (TCon _ ts1) (TCon _ ts2) -> case slotVal sig ld lc (eqSlotLookup eqs) of
         Is2 slots f -> case shiftParamsU c (appendTys ts1 (envTys slots xs es)) f of
             Refl -> case shiftParamsU c (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f of
@@ -161,12 +172,8 @@ coWk sig c g (CoFieldR j _ xs kos es rco) ins (CFieldR r ld lc eqs fo ok k1 k2) 
                                             eqs
                                             fo
                                             (slotsOkWk sig c g slots xs kos es ts1 ins ok)
-                                            (kindWk sig c g (substParams (appendTys ts1 (envTys slots xs es)) f) ins k1)
-                                            (kindWk sig c g (substParams (appendTys ts2 (envTys slots xs (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es))) f) ins k2)
-coWk sig c g (CoCoArrL rco) ins (CCoArrL r k1 k2) = case rcoEnds sig g rco r of
-    Is2 (TCoArr t1 _ _) (TCoArr t2 _ _) -> CCoArrL (rcoWk sig c g rco ins r) (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2)
-coWk sig c g (CoCoArrR rco) ins (CCoArrR r k1 k2) = case rcoEnds sig g rco r of
-    Is2 (TCoArr _ t1 _) (TCoArr _ t2 _) -> CCoArrR (rcoWk sig c g rco ins r) (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2)
+coWk sig c g (CoCoArrL rco) ins (CCoArrL r) = CCoArrL (rcoWk sig c g rco ins r)
+coWk sig c g (CoCoArrR rco) ins (CCoArrR r) = CCoArrR (rcoWk sig c g rco ins r)
 
 -- | 'coWk' on each coercion of a list.
 coArgsWk ::
@@ -373,9 +380,20 @@ slotsOkWk sig c g (SRField _ : slots) xs kos (e : es) env ins (SlotsFieldR de re
         Refl -> case shiftReflect c e of
             Refl -> SlotsFieldR (tyWk sig c g e ins de) (slotsOkWk sig c g slots xs kos es (snocTy env (reflect e)) ins rest)
 
+-- | A shift keeps the outer head tag of a type.
+tyHeadShift :: forall (c :: Nat) t h. TyHead t h -> TyHead (shiftTy c t) h
+tyHeadShift THArr = THArr
+tyHeadShift THAll = THAll
+tyHeadShift THPi = THPi
+tyHeadShift THCoArr = THCoArr
+tyHeadShift THCon = THCon
+tyHeadShift THPro = THPro
+
 -- | A shift keeps two types with different heads apart.
 apartShift :: forall (c :: Nat) t1 t2. Apart t1 t2 -> Apart (shiftTy c t1) (shiftTy c t2)
 apartShift (ApartPro n) = ApartPro n
+apartShift (ApartCon n) = ApartCon n
+apartShift (ApartHead h1 h2 n) = ApartHead (tyHeadShift @c h1) (tyHeadShift @c h2) n
 
 -- | A shift moves into the type of an alternative of an ordinary match.
 shiftGAltTy ::

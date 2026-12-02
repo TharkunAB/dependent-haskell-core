@@ -57,17 +57,19 @@ Supported:
     does not distinguish the two), 'R.TermVarTy', applications of algebraic
     datatypes and newtypes (including kind-polymorphic datatypes such as
     @Data.Type.Equality.:~:@ and wired-in boxed equality @(~)@ monomorphised
-    at concrete index kinds), and promoted constructors;
+    at any supported kind), and promoted constructors;
   * coercions: nominal coercions (reflexivity, symmetry, transitivity,
-    coercion variables, 'R.SelCo' at nominal role, congruence through a
-    datatype, newtype, promoted constructor, or a call of a function with a
-    source table or a retained function variable, and source-table axioms
-    with reflexive arguments) and representational coercions (reflexivity,
-    symmetry, transitivity, 'R.SubCo', newtype axioms including eta-reduced
-    axioms under 'R.AppCo', congruence under arrows, @forall@, 'R.DepFunCo'
-    with reflexive domain, and type constructors at their GHC roles,
-    including phantom 'R.UnivCo' at phantom parameters, sub-multiplicity
-    casts, and arrow and universal decomposition);
+    coercion variables, 'R.SelCo' at nominal role for type constructors and
+    arrows, congruence under arrows, @forall@, 'R.DepFunCo' with reflexive
+    domain, datatypes, newtypes, promoted constructors, or calls of
+    functions with source tables or retained function variables, universal
+    instantiation 'R.InstCo' with a reflexive argument, and source-table
+    axioms with reflexive arguments) and representational coercions
+    (reflexivity, symmetry, transitivity, 'R.SubCo', newtype axioms
+    including eta-reduced axioms under 'R.AppCo', congruence under arrows,
+    @forall@, 'R.DepFunCo' with reflexive domain, and type constructors at
+    their GHC roles, including phantom 'R.UnivCo' at phantom parameters,
+    sub-multiplicity casts, and arrow and universal decomposition);
   * expressions: the forms of the first importer, nominal casts ('ECast')
     and representational casts ('ECastR'), newtype constructors, boxed
     equality introduction (@Eq#@) and elimination (@eq_sel@), coercion
@@ -430,8 +432,9 @@ trTy env t = case t of
         | af == R.FTF_T_T -> TArr <$> trTy env a <*> trTy env r
         | af == R.FTF_C_T
         , Just (l, rt) <- eqSides a -> do
-            k <- trKind (typeKind l)
-            when (k == KType) $ failM ("equation at kind Type: " ++ pp t)
+            k1 <- trKind (typeKind l)
+            k2 <- trKind (typeKind rt)
+            unless (k1 == k2) $ failM ("heterogeneous equation: " ++ pp t)
             TCoArr <$> trTy env l <*> trTy env rt <*> trTy (BAnon : env) r
         | af == R.FTF_C_T
         , Just (tc, [_, _, _]) <- splitTyConApp_maybe a
@@ -567,8 +570,8 @@ of the monomorphised declaration is @TVar j@.
 trDeclAt :: TyCon -> [R.Type] -> [Kind] -> M Decl
 trDeclAt tc kGhcArgs ks
     | isBoxedEqTyCon tc = case ks of
-        [KIdx d] -> pure (MkDecl [KIdx d, KIdx d] [MkCon [SEq (MkEqn (TVar 0) (TVar 1))]])
-        _ -> failM ("boxed equality at kind other than an index datatype: " ++ pp tc)
+        [k] -> pure (MkDecl [k, k] [MkCon [SEq (MkEqn (TVar 0) (TVar 1))]])
+        _ -> failM ("boxed equality with unexpected kind arity: " ++ pp tc)
     | otherwise = do
         supportedTyCon tc
         let (kindTvs, valTvs) = splitKindTyVars tc
@@ -625,11 +628,10 @@ trSlotsAt kGhcArgs dc = do
 retainedTele :: DataCon -> Bool
 retainedTele dc = not (null (dataConTeleBndrs dc)) || any (/= Nothing) (dataConRepArgBinders dc)
 
--- | One result equation of a constructor, at an index kind under kind substitution @kSubst@.
+-- | One result equation of a constructor under kind substitution @kSubst@.
 trEqSpecAt :: DataCon -> TySubst.Subst -> [Bnd] -> EqSpec -> M Eqn
 trEqSpecAt dc kSubst env eq = do
-    k <- trKind (TySubst.substTy kSubst (tyVarKind (eqSpecTyVar eq)))
-    when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
+    _ <- trKind (TySubst.substTy kSubst (tyVarKind (eqSpecTyVar eq)))
     l <- trTy env (TySubst.substTy kSubst (R.TyVarTy (eqSpecTyVar eq)))
     r <- trTy env (TySubst.substTy kSubst (eqSpecType eq))
     when (hasTmTy l || hasTmTy r) $ failM ("expression in constructor equation: " ++ pp dc)
@@ -675,8 +677,9 @@ trTeleSlotsAt dc kSubst univVal exs eqSpec args = do
             pure (SEx k, env ++ [BVar (ctb_var b)])
         | otherwise = case getEqPredTys_maybe (TySubst.substTy kSubst (varType (ctb_var b))) of
             Just (R.Nominal, l, r) -> do
-                k <- trKind (typeKind l)
-                when (k == KType) $ failM ("equation at kind Type in a constructor: " ++ pp dc)
+                k1 <- trKind (typeKind l)
+                k2 <- trKind (typeKind r)
+                unless (k1 == k2) $ failM ("heterogeneous equation in a constructor: " ++ pp dc)
                 l' <- trTy env l
                 r' <- trTy env r
                 when (hasTmTy l' || hasTmTy r') $ failM ("expression in constructor equation: " ++ pp dc)
@@ -690,35 +693,69 @@ trCo env co = case co of
     R.GRefl R.Nominal t R.MRefl -> CoRefl <$> trTy env t
     R.SymCo c -> CoSym <$> trCo env c
     R.TransCo c1 c2 -> CoTrans <$> trCo env c1 <*> trCo env c2
+    R.FunCo R.Nominal af1 af2 ma mult cArg cRes
+        | ((af1 == R.FTF_T_T && af2 == R.FTF_T_T) || (af1 == R.FTF_C_T && af2 == R.FTF_C_T && isBoxedEqCo cArg))
+            && isReflCo ma
+            && isReflOrSubMult mult -> do
+            nArg <- trCo env cArg
+            nRes <- trCo env cRes
+            pure $ case (nArg, nRes) of
+                (CoRefl a, CoRefl b) -> CoRefl (TArr a b)
+                _ -> CoArr nArg nRes
+        | isReflCo cArg && isReflCo cRes && isReflCo ma && isReflOrSubMult mult -> do
+            let Pair l r = coercionKind co
+            u1 <- trTy env l
+            u2 <- trTy env r
+            if u1 == u2
+                then pure (CoRefl u1)
+                else failM ("unsupported nominal FunCo: " ++ pp co)
     R.SelCo (R.SelTyCon k R.Nominal) c -> do
         let nk = kindParamDrop c
         when (k < nk) $ failM ("SelCo selecting a kind parameter: " ++ pp co)
         CoNth (nat (k - nk)) <$> trCo env c
     R.SelCo (R.SelFun sel) c
         | Just c' <- selFunNomCo sel c -> trCo env c'
+    R.SelCo (R.SelFun R.SelArg) c
+        | isKernelArrTy (let Pair l _ = coercionKind c in l) ->
+            CoDom <$> trCo env c
+    R.SelCo (R.SelFun R.SelRes) c
+        | isKernelArrTy (let Pair l _ = coercionKind c in l) ->
+            CoCod <$> trCo env c
+    R.InstCo c argCo
+        | isReflCo argCo -> do
+            let Pair l _ = coercionKind argCo
+            CoInst <$> trCo env c <*> trTy env l
     R.CoVarCo cv -> case indexOf cv env of
         Just i -> pure (CoVar (nat i))
         Nothing -> failM ("free coercion variable: " ++ pp cv)
     -- The kernel has one retained function type, without a visibility.
     -- A DepFunCo whose two ends translate to the same kernel type (a
     -- change of visibility, with no change under the binder) is the
-    -- reflexive coercion; any other nominal DepFunCo is outside the subset.
-    R.DepFunCo{} -> do
+    -- reflexive coercion; otherwise a reflexive domain yields 'CoPi'.
+    R.DepFunCo _ _ b domMCo bodyCo -> do
         let Pair l r = coercionKind co
         u1 <- trTy env l
         u2 <- trTy env r
         if u1 == u2
             then pure (CoRefl u1)
-            else failM ("a nominal DepFunCo with a change under its binder: " ++ pp co)
-    -- A ForAllCo that only changes binder visibility (inferred vs specified)
-    -- translates to the reflexive coercion.
-    R.ForAllCo{} -> do
+            else
+                if isReflMCo domMCo
+                    then CoPi <$> trTy env (idType b) <*> trCo (BVar b : env) bodyCo
+                    else failM ("a nominal DepFunCo with a non-reflexive domain coercion: " ++ pp co)
+    -- A ForAllCo that only changes binder visibility translates to 'CoRefl';
+    -- otherwise a kind-reflexive type quantification yields 'CoAll'.
+    R.ForAllCo tv _ _ ma kindCo bodyCo -> do
         let Pair l r = coercionKind co
         u1 <- trTy env l
         u2 <- trTy env r
         if u1 == u2
             then pure (CoRefl u1)
-            else failM ("a nominal ForAllCo with a change under its binder: " ++ pp co)
+            else
+                if not (isCoVar tv) && isReflCo ma && isReflMCo kindCo
+                    then do
+                        k <- trKind (tyVarKind tv)
+                        CoAll k <$> trCo (BVar tv : env) bodyCo
+                    else failM ("unsupported nominal ForAllCo: " ++ pp co)
     R.AxiomCo _ cos
         | all isReflCo cos -> do
             let Pair l r = coercionKind co
@@ -789,6 +826,15 @@ kindParamDrop :: R.Coercion -> Int
 kindParamDrop c = case splitTyConApp_maybe (let Pair l _ = coercionKind c in l) of
     Just (tc, _) | Nothing <- isPromotedDataCon_maybe tc -> length (fst (splitKindTyVars tc))
     _ -> 0
+
+-- | Whether a GHC type translates to a kernel arrow ('TArr').
+isKernelArrTy :: R.Type -> Bool
+isKernelArrTy t
+    | Just t' <- coreView t = isKernelArrTy t'
+isKernelArrTy (R.FunTy R.FTF_T_T _ _ _ _) = True
+isKernelArrTy (R.FunTy R.FTF_C_T _ _ a _)
+    | Just (tc, [_, _, _]) <- splitTyConApp_maybe a = isBoxedEqTyCon tc
+isKernelArrTy _ = False
 
 -- | Whether a coercion relates boxed equality types @a ~ b@.
 isBoxedEqCo :: R.Coercion -> Bool
@@ -976,9 +1022,13 @@ trExpr env expr = case expr of
         | isTyVar b -> do
             k <- trKind (tyVarKind b)
             ETLam k <$> trExpr (BVar b : env) body
-        | isCoVar b -> do
-            let Pair t1 t2 = coVarTypes b
-            ECoLam <$> trTy env t1 <*> trTy env t2 <*> trExpr (BVar b : env) body
+        | isCoVar b -> case eqSides (varType b) of
+            Just (t1, t2) -> do
+                k1 <- trKind (typeKind t1)
+                k2 <- trKind (typeKind t2)
+                unless (k1 == k2) $ failM ("heterogeneous coercion lambda: " ++ pp b)
+                ECoLam <$> trTy env t1 <*> trTy env t2 <*> trExpr (BVar b : env) body
+            Nothing -> failM ("non-nominal coercion lambda: " ++ pp b)
         | isRetained b body ->
             ELamR <$> trTy env (idType b) <*> trExpr (BVar b : env) body
         | otherwise -> ELam <$> trTy env (idType b) <*> trExpr (BVar b : env) body
@@ -1399,8 +1449,8 @@ envEqs env = go 0 env
   where
     go _ [] = pure []
     go i (BVar v : rest)
-        | isCoVar v = do
-            let Pair l r = coVarTypes v
+        | isCoVar v
+        , Just (l, r) <- eqSides (varType v) = do
             res <- tryM ((,) <$> trTy env l <*> trTy env r)
             more <- go (i + 1) rest
             pure $ case res of
@@ -1408,9 +1458,26 @@ envEqs env = go 0 env
                 Left _ -> more
     go i (_ : rest) = go (i + 1) rest
 
-{- | Derive a coercion witnessing 'Apart' between two promoted constructors
-from a list of nominal equalities in scope, via symmetric/transitive
-closure and 'CoNth' decomposition.
+-- | Outer head tag of a type, matching 'DHCore.Dep.Typing.TyHead'.
+outerHeadTag :: Ty -> Maybe Int
+outerHeadTag (TArr _ _) = Just 0
+outerHeadTag (TAll _ _) = Just 1
+outerHeadTag (TPi _ _) = Just 2
+outerHeadTag (TCoArr _ _ _) = Just 3
+outerHeadTag (TCon _ _) = Just 4
+outerHeadTag (TPro _ _ _) = Just 5
+outerHeadTag (TVar _) = Nothing
+outerHeadTag (TTm _) = Nothing
+
+-- | Whether a type has a rigid outer head constructor.
+hasOuterHead :: Ty -> Bool
+hasOuterHead t = case outerHeadTag t of
+    Just _ -> True
+    Nothing -> False
+
+{- | Derive a coercion witnessing 'Apart' between two types with distinct
+outer heads from a list of nominal equalities in scope, via symmetric and
+transitive closure plus 'CoNth', 'CoDom', and 'CoCod' decomposition.
 -}
 findApartCo :: [(Ty, Ty, Co)] -> Maybe Co
 findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
@@ -1422,6 +1489,11 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
     decomp (TPro d1 i1 ts, TPro d2 i2 us, c)
         | d1 == d2 && i1 == i2 && length ts == length us =
             [(t, u, CoNth (nat k) c) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us)]
+    decomp (TCon d1 ts, TCon d2 us, c)
+        | d1 == d2 && length ts == length us =
+            [(t, u, CoNth (nat k) c) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us)]
+    decomp (TArr a1 b1, TArr a2 b2, c) =
+        [(a1, a2, CoDom c), (b1, b2, CoCod c)]
     decomp _ = []
     direct edges = case [f c | (a, b, c) <- edges, Just f <- [apartCo a b]] of
         co : _ -> Just co
@@ -1430,7 +1502,7 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
         | Just co <- direct edges = Just co
         | rounds <= 0 = Nothing
         | otherwise =
-            let starts = [a | (a@TPro{}, _, _) <- edges]
+            let starts = [a | (a, _, _) <- edges, hasOuterHead a]
                 reached = concatMap (bfs edges) starts
              in case [f c | (a, b, c) <- reached, Just f <- [apartCo a b]] of
                     co : _ -> Just co
@@ -1454,11 +1526,11 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
                     | b `elem` seen = uniq rs seen
                     | otherwise = (b, co) : uniq rs (b : seen)
                 next' = uniq next visited
-                acc' = [(start, b, co) | (b@TPro{}, co) <- next', b /= start] ++ acc
+                acc' = [(start, b, co) | (b, co) <- next', hasOuterHead b, b /= start] ++ acc
              in goBfs (depth - 1) (map fst next' ++ visited) next' acc'
 
 {- | A decomposition of a coercion between two types to a coercion between
-promoted constructors with different indices, if there is one.
+types with distinct outer heads ('Apart'), if there is one.
 -}
 apartCo :: Ty -> Ty -> Maybe (Co -> Co)
 apartCo (TPro _ i ts) (TPro _ j us)
@@ -1466,6 +1538,19 @@ apartCo (TPro _ i ts) (TPro _ j us)
     | otherwise = case [f . CoNth (nat k) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us), Just f <- [apartCo t u]] of
         f : _ -> Just f
         [] -> Nothing
+apartCo (TCon d1 ts) (TCon d2 us)
+    | d1 /= d2 = Just id
+    | otherwise = case [f . CoNth (nat k) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us), Just f <- [apartCo t u]] of
+        f : _ -> Just f
+        [] -> Nothing
+apartCo (TArr a1 b1) (TArr a2 b2) = case apartCo a1 a2 of
+    Just f -> Just (f . CoDom)
+    Nothing -> (. CoCod) <$> apartCo b1 b2
+apartCo t1 t2
+    | Just h1 <- outerHeadTag t1
+    , Just h2 <- outerHeadTag t2
+    , h1 /= h2 =
+        Just id
 apartCo _ _ = Nothing
 
 -- | The alternative of a constructor.
