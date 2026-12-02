@@ -39,7 +39,7 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | General kinds `KTy Ty`, parameterized promoted constructors and `ECaseR`, and Pico `S_PushIrrel` (`CoAllDom`/`RCoInstK`/`SPushRTAppK`) | done (`importer/examples/DepParamIdx.hs` -O0 to -O2; `IdxFlags`/`KIdx` removed) |
 | Dependent declaration parameter and slot telescopes, `TagTyK` (`S_KPush`), open retained fields, and native kind-polymorphic `(:~:)`, `(~)`, `Is`, `Lookup` | done (`importer/examples/DepTeleKind.hs` -O0 to -O2; `ClosedKind`/`ClosedTy` removed) |
 | Higher-kinded dependent kind arrows (`KFun`), curried `TCon`/`TApp`, `TCast`/`RCoInstArr`/`SPushRTAppArr`/`TagTyArr`, `CoApp*`/`RCoApp`, `IsCastSpine`/`CRVCast`/`SCastCon`, and GHC-exact roles | done (`importer/examples/DepHigherKind.hs` -O0 and -O1; unlocks `Data.Relation.Rewriting.Dependent`, `Data.List.Dependent.All`, `Data.Function.Dependent`, `Data.List.Env.Dependent`, `Data.Tree.Dependent`, `Data.Category.*`) |
-| Type erasure theorem (thesis 5.11), derivation forcing, and second-kernel compile-time checks | done (`DHCore.Dep.EraseThm`, `DHCore.Dep.Force`, `test/DepStatic.hs`, `test/CompileTime.hs`) |
+| Type erasure theorem (thesis 5.11 + System DC Lemma 5.13), derivation forcing, and second-kernel compile-time checks | done (`DHCore.Dep.EraseThm` forward + converse simulation, `DHCore.Dep.Force`, `test/DepStatic.hs`, `test/CompileTime.hs`) |
 | Type classes, non-reflexive `DepFunCo`, literals, `ExistsTy`, matchability flags | future (strict extensions in `PLAN.md`) |
 
 ## Design
@@ -146,6 +146,17 @@ field type that has a free type variable, a constructor can hide a `Bool`
 and a case can give it back as a `Nat`. A derivation is evidence only
 together with `WfSig sig`; `checkClosed` and the importer check it (Note
 [Well-formed signatures] in `DHCore.Typing`).
+
+**Caveat: importer projection boundaries.** `importer/DHCore/DepImport.hs`
+checks a strict subset of GHC Core and projects three GHC features explicitly
+(documented in `NOTES.md`, "Explicit importer projection boundaries"):
+linearity multiplicities and arrow matchability flags are erased during type
+translation (matchability flags are planned in `PLAN.md`), a `DEFAULT`-only
+newtype `case` translates to call-by-name `ELet` (erasing strict evaluation on
+bottoming scrutinees), and skipped top-level bindings whose types translate
+cleanly contribute their translated types as assumptions (`assumed :: ...`)
+for downstream bindings in the same module. Multi-mode self-hosting totals
+report both runs and distinct modules.
 
 **Type safety.** `progress` and `preserve` are theorems for closed
 expressions in a well-formed signature, with the totality caveat above. The

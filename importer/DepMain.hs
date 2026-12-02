@@ -53,10 +53,11 @@ import System.FilePath (takeDirectory)
 data Outcome = Passed | Failed | Skipped
     deriving (Eq)
 
-{- | Check the bindings as they are, check changed bindings, or check the
-bindings with the failing alternatives dropped ('omitFailing').
+{- | Check the bindings as they are, check changed bindings, run both passes on
+one compilation, or check the bindings with the failing alternatives dropped
+('omitFailing').
 -}
-data Mode = Plain | Mutate | Omit
+data Mode = Plain | Mutate | Both | Omit
     deriving (Eq)
 
 -- | Split leading @-I DIR@ flags from the positional arguments.
@@ -71,8 +72,9 @@ main = do
     (libdir, out, opt, file, mode) <- case posArgs of
         [l, d, o, f] -> pure (l, d, read o, f, Plain)
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
+        [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|omit]" >> exitFailure
+        _ -> putStrLn "usage: dhcore-import-dep [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
         extraPkgs = map exposePkg ["base", "ghc-experimental", "ghc-internal"]
     -- See "Main" of the first importer for the backend settings.
@@ -95,7 +97,7 @@ main = do
                                 , importPaths = incDirs ++ [takeDirectory file]
                                 }
                         )
-                        ([Opt_NoTypeableBinds, Opt_DoCoreLinting, Opt_WriteSourceEquations, Opt_ExplicitWriteSourceEquations] ++ opt0Extra)
+                        ([Opt_NoTypeableBinds, Opt_DoCoreLinting] ++ opt0Extra)
                     )
                     [Opt_ZapCoercions, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
         _ <- setSessionDynFlags dflags'
@@ -119,12 +121,16 @@ main = do
     let synthTy g e = case synth sig cr g e of
             Just (Synth a d) | derivSize d > 0 -> Just a
             _ -> Nothing
-    (_, _, outcomes) <- foldM (checkBinding mode sig synthTy) ([], [], []) (importedBindings imp)
-    let count o = length (filter (== o) outcomes)
-    putStrLn $ case mode of
-        Mutate -> show (count Passed) ++ " changed bindings rejected, " ++ show (count Failed) ++ " accepted, " ++ show (count Skipped) ++ " not changed"
-        _ -> show (count Passed) ++ " checked, " ++ show (count Failed) ++ " failed, " ++ show (count Skipped) ++ " outside the subset"
-    unless (count Failed == 0) exitFailure
+    let runPass m = do
+            (_, _, outcomes) <- foldM (checkBinding m sig synthTy) ([], [], []) (importedBindings imp)
+            let count o = length (filter (== o) outcomes)
+            putStrLn $ case m of
+                Mutate -> show (count Passed) ++ " changed bindings rejected, " ++ show (count Failed) ++ " accepted, " ++ show (count Skipped) ++ " not changed"
+                _ -> show (count Passed) ++ " checked, " ++ show (count Failed) ++ " failed, " ++ show (count Skipped) ++ " outside the subset"
+            unless (count Failed == 0) exitFailure
+    case mode of
+        Both -> runPass Plain >> runPass Mutate
+        _ -> runPass mode
 
 {- | Check one binding. The state is the kernel context of the earlier
 binders, the earlier bindings with their kernel types and expressions (most

@@ -79,6 +79,22 @@ check TotalityForeachSubtermNotTracked "GHC-92842" . \
   -O0 -fno-code -ddump-totality -Wnon-total-bindings TotalityForeachSubtermNotTracked.hs
 check PartialPromotedCtorIface "Invalid retained constructor fields in interface" PartialPromotedCtorIface \
   --make -O2 Client.hs
+check CseListLitCert "GHC-68947" . \
+  -O2 -c CseListLitCert.hs
+
+# Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
+mkdir -p "$WORK/O0DepDropUnfoldings"
+if (cd "$DIR" && "$GHC" -package-env - -outputdir "$WORK/O0DepDropUnfoldings" \
+  -O0 -fexpose-all-unfoldings -fno-omit-interface-pragmas -c O0DepDropUnfoldings.hs >/dev/null 2>&1); then
+  u_count=$("$GHC" --show-iface "$WORK/O0DepDropUnfoldings/O0DepDropUnfoldings.hi" | grep -c "Unfolding:" || true)
+  if [[ "$u_count" -eq 0 ]]; then
+    echo "REPRODUCES O0DepDropUnfoldings"
+  else
+    echo "CHANGED    O0DepDropUnfoldings ($u_count unfoldings written)"
+  fi
+else
+  echo "CHANGED    O0DepDropUnfoldings (failed to compile)"
+fi
 
 # This repro is a GHC API program: build it, then run it on Mod.hs.
 mkdir -p "$WORK/api"

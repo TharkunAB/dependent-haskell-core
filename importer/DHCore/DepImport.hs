@@ -40,7 +40,7 @@ import GHC.Core.Utils (exprType)
 import GHC.Data.Pair (Pair (..))
 import GHC.Types.Basic (LeftOrRight (..))
 import GHC.Types.Id (Id, idName, idType, isDataConWorkId_maybe, isDataConWrapId_maybe, realIdUnfolding, sourceTableId_maybe)
-import GHC.Types.Name (Name, getOccString)
+import GHC.Types.Name (Name, getOccString, nameModule_maybe)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isId, isTyVar, tyVarKind, varType)
 import GHC.Types.Var.Set (elemVarSet, isEmptyVarSet)
@@ -508,26 +508,34 @@ eqSides t = case getEqPredTys_maybe t of
     Just (R.Nominal, l, r) -> Just (l, r)
     _ -> Nothing
 
-{- | The function of a source-table family @T:f@, either a top-level binder in
-local scope or an imported function in 'ExtEnv'.
+{- | The function of a source-table family @T:f@. Prefer an exact
+'sourceTableId_maybe' owner in local scope, then an exact imported owner in
+'ExtEnv' (keyed by GHC 'Name', including its module), and only fall back to
+matching the stripped 'OccName' in local scope for the same module.
 -}
 sourceFun :: [Bnd] -> TyCon -> M (Maybe Id)
 sourceFun env tc = do
     let tcNm = tyConName tc
         stripped = stripPrefix "T:" (getOccString tcNm)
-        matchesVar v =
-            (isId v && sourceTableId_maybe v == Just tc)
-                || maybe False (== getOccString v) stripped
-        cand (BVar v) = [v | matchesVar v]
-        cand (BDef v _ _) = [v | matchesVar v]
-        cand (BDefGroup v _ _ _ _) = [v | matchesVar v]
-        cand (BGroup _ members) = [v | (v, _) <- members, matchesVar v]
-        cand BAnon = []
-    case reverse (concatMap cand env) of
+        exactVar v = isId v && sourceTableId_maybe v == Just tc
+        sameModOcc v =
+            nameModule_maybe (idName v) == nameModule_maybe tcNm
+                && maybe False (== getOccString v) stripped
+        collect p = reverse (concatMap (cand p) env)
+        cand p (BVar v) = [v | p v]
+        cand p (BDef v _ _) = [v | p v]
+        cand p (BDefGroup v _ _ _ _) = [v | p v]
+        cand p (BGroup _ members) = [v | (v, _) <- members, p v]
+        cand _ BAnon = []
+    case collect exactVar of
         v : _ -> pure (Just v)
         [] -> do
             ext <- M (\s -> Right (stExt s, s))
-            pure (Map.lookup tcNm (extSourceTcs ext))
+            case Map.lookup tcNm (extSourceTcs ext) of
+                Just v -> pure (Just v)
+                Nothing -> case collect sameModOcc of
+                    v : _ -> pure (Just v)
+                    [] -> pure Nothing
 
 -- | Whether a type is a call 'R.TermAppTy', with more arguments by 'R.AppTy'.
 isTermApp :: R.Type -> Bool
@@ -1247,15 +1255,27 @@ workerApp env dc tyArgs args
     | isNewTyCon (dataConTyCon dc) = newtypeConApp env dc tyArgs args
     | otherwise = do
         let (univ, exs, _, _, _, _) = dataConFullSig dc
+            allTvs = univ ++ exs
             tc = dataConTyCon dc
-        unless (length tyArgs == length univ + length exs) $
-            failM ("constructor without all type arguments: " ++ pp dc)
-        let mask = maskOf tc (take (length univ) tyArgs)
-        slots <- trSlotsMasked mask dc
-        (xsTele, kos, es) <- takeSlotArgs dc env slots (length exs) [] args
-        unless (retainedTele dc || length kos == length [() | SEq _ <- slots]) $
-            failM ("constructor without all equation coercions: " ++ pp dc)
-        trConApp env dc mask tyArgs xsTele kos es
+        if length tyArgs < length allTvs
+            then do
+                unless (null args) $
+                    failM ("constructor without all type arguments: " ++ pp dc)
+                let (givenTvs, missing) = splitAt (length tyArgs) allTvs
+                    subst = TySubst.zipTvSubst givenTvs tyArgs
+                    eta e [] = workerApp e dc (tyArgs ++ map R.TyVarTy missing) []
+                    eta e (tv : tvs) =
+                        ETLam <$> trKind e (TySubst.substTy subst (tyVarKind tv)) <*> eta (BVar tv : e) tvs
+                eta env missing
+            else do
+                unless (length tyArgs == length allTvs) $
+                    failM ("constructor with too many type arguments: " ++ pp dc)
+                let mask = maskOf tc (take (length univ) tyArgs)
+                slots <- trSlotsMasked mask dc
+                (xsTele, kos, es) <- takeSlotArgs dc env slots (length exs) [] args
+                unless (retainedTele dc || length kos == length [() | SEq _ <- slots]) $
+                    failM ("constructor without all equation coercions: " ++ pp dc)
+                trConApp env dc mask tyArgs xsTele kos es
 
 -- | Translate a newtype constructor application (saturated or partial) into 'ECastR' with 'RCoSym' 'RCoNew'.
 newtypeConApp :: [Bnd] -> DataCon -> [R.Type] -> [Core.CoreExpr] -> M Expr
@@ -1343,9 +1363,10 @@ wrapperApp env dc tyArgs args
     | length tyArgs < length (dataConUserTyVars dc) = do
         unless (null args) $
             failM ("constructor wrapper without all type arguments: " ++ pp dc)
-        let missing = drop (length tyArgs) (dataConUserTyVars dc)
+        let (givenTvs, missing) = splitAt (length tyArgs) (dataConUserTyVars dc)
+            subst = TySubst.zipTvSubst givenTvs tyArgs
             eta e [] = wrapperApp e dc (tyArgs ++ map R.TyVarTy missing) []
-            eta e (tv : tvs) = ETLam <$> trKind e (tyVarKind tv) <*> eta (BVar tv : e) tvs
+            eta e (tv : tvs) = ETLam <$> trKind e (TySubst.substTy subst (tyVarKind tv)) <*> eta (BVar tv : e) tvs
         eta env missing
     | otherwise = do
         let (univ, exs, eqSpec, _, _, _) = dataConFullSig dc

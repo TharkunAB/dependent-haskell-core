@@ -16,7 +16,11 @@ translation ('eraseTerm') that strips all types, coercions, nominal casts
     rules erase silently);
   * 'eraseSteps': multi-step simulation over 'StepsTo';
   * 'rStepNotValue' (Lemma C.84, expression redexes);
-  * 'typesDoNotBlock' (Theorem C.86, types do not prevent evaluation).
+  * 'typesDoNotBlock' (Theorem C.86, types do not prevent evaluation);
+  * 'reflectStep' and 'reflectSteps' (converse erasure simulation, System DC
+    Lemma 5.13): every erased step or multi-step trace from @eraseTerm e@ is
+    matched by a finite typed reduction sequence @StepsTo sig e e'@ whose
+    target erases to the same runtime term.
 
 See Note [Type erasure with value type lambdas].
 -}
@@ -37,7 +41,11 @@ module DHCore.Dep.EraseThm (
     AtIrrel (..),
     OptStep (..),
     SimStep,
+    SimStepW (..),
     ReflectStep (..),
+    ReflectSteps (..),
+    doubleNat (..),
+    headCastWeight (..),
     eraseShift (..),
     eraseShiftEs (..),
     eraseSubst (..),
@@ -46,10 +54,14 @@ module DHCore.Dep.EraseThm (
     eraseValue (..),
     rValueNoStep (..),
     rStepUnique (..),
+    eraseStepW (..),
     eraseStep (..),
     eraseSteps (..),
     rStepNotValue (..),
     typesDoNotBlock (..),
+    reflectStepBound (..),
+    reflectStep (..),
+    reflectSteps (..),
     rStepOf (..),
     evalRTerm (..),
 ) where
@@ -95,7 +107,8 @@ import DHCore.Dep.Typing (
 import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
-import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..))
+import Data.Nat.Order.Dependent (LE (..), LTNat, leRefl, ltLeTrans, ltSuccToLe, notLtZero)
+import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..), starSingle, starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -594,6 +607,179 @@ rStepUnique RSFix RSFix = Refl
 -- | Outcome of simulating one typed step in the erased calculus.
 type SimStep e e' = OptStep RStep (eraseTerm e) (eraseTerm e')
 
+{- | Double a natural number. Used in 'headCastWeight' so that pushing a
+representational cast across an application head ('SPushRApp', 'SPushRTApp',
+'SPushRCoApp') strictly decreases the measure from @2 * (w + 1)@ to @2 * w + 1@.
+-}
+doubleNat :: Nat -> Nat
+doubleNat Zero = Zero
+doubleNat (Succ n) = Succ (Succ (doubleNat n))
+
+-- | 'doubleNat' strictly preserves '<'.
+doubleLT :: forall {m :: Nat} {n :: Nat}. LTNat m n -> LTNat (doubleNat m) (doubleNat n)
+doubleLT (LESucc LEZero) = LESucc LEZero
+doubleLT (LESucc (LESucc h)) = LESucc (LESucc (doubleLT (LESucc h)))
+
+-- | Every natural is strictly less than its successor.
+ltStep1 :: foreach (n :: Nat) -> LTNat n (Succ n)
+ltStep1 Zero = LESucc LEZero
+ltStep1 (Succ n) = LESucc (ltStep1 n)
+
+-- | Every natural is strictly less than its double successor.
+ltStep2 :: foreach (n :: Nat) -> LTNat n (Succ (Succ n))
+ltStep2 Zero = LESucc LEZero
+ltStep2 (Succ n) = LESucc (ltStep2 n)
+
+{- Note [Head cast weight for converse erasure simulation]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Every zero-step typed reduction in 'Step' either simplifies or pushes a cast on
+the active evaluation spine:
+
+  * 'ECast' has weight @w + 2@ and 'ECastR' has weight @w + 1@, so downgrading
+    a nominal cast to representational ('SCastLam', 'SCastCon'), composing casts
+    ('SCastNomR', 'SCastRTrans'), and pushing a cast into a constructor
+    ('SPush', 'SPushRCon') strictly decrease the weight.
+  * Eliminations ('EApp', 'ETApp', 'ECoApp') double their head weight @2 * w@,
+    so pushing a representational cast outward ('SPushRApp', 'SPushRAppR',
+    'SPushRTApp', 'SPushRTAppK', 'SPushRTAppArr', 'SPushRCoApp') drops the
+    weight from @2 * (w + 1) = 2 * w + 2@ to @2 * w + 1@.
+  * Case expressions inherit the weight of their scrutinee, and every congruence
+    rule preserves strict decrease.
+
+Because every zero-step typed reduction strictly decreases 'headCastWeight',
+only finitely many administrative cast/push steps can precede a runtime step,
+giving a structurally total proof of converse erasure simulation
+('reflectStepBound', 'reflectStep', 'reflectSteps').
+-}
+
+-- | Decreasing weight measure for administrative (zero-step) typed cast/push reductions.
+headCastWeight :: Expr -> Nat
+headCastWeight (ECast e _) = Succ (Succ (headCastWeight e))
+headCastWeight (ECastR e _) = Succ (headCastWeight e)
+headCastWeight (EApp f _) = doubleNat (headCastWeight f)
+headCastWeight (ETApp e _) = doubleNat (headCastWeight e)
+headCastWeight (ECoApp f _) = doubleNat (headCastWeight f)
+headCastWeight (ECase e _ _) = headCastWeight e
+headCastWeight (ECaseR _ e _ _ _) = headCastWeight e
+headCastWeight _ = Zero
+
+-- | Simulation outcome enriched with strict 'headCastWeight' decrease on zero-step reductions.
+type SimStepW :: Expr -> Expr -> Type
+data SimStepW e e' where
+    SimZeroW :: eraseTerm e :~: eraseTerm e' -> LTNat (headCastWeight e') (headCastWeight e) -> SimStepW e e'
+    SimOneW :: RStep (eraseTerm e) (eraseTerm e') -> SimStepW e e'
+
+{- | Weighted single-step simulation: every typed step either takes one runtime
+'RStep' or erases to the same runtime term with strictly smaller 'headCastWeight'.
+-}
+eraseStepW ::
+    forall g a e'.
+    foreach (sig :: Sig) (e :: Expr) ->
+    HasType sig g e a ->
+    Step sig e e' ->
+    SimStepW e e'
+eraseStepW sig e d st = case st of
+    SBeta -> case e of
+        EApp (ELam _ b) arg -> case eraseSubst Zero (termRepl arg) b of
+            Refl -> SimOneW RSBeta
+    SBetaR -> case e of
+        EApp (ELamR _ b) arg -> case eraseSubst Zero (termRepl arg) b of
+            Refl -> SimOneW RSBeta
+    STBeta -> case e of
+        ETApp (ETLam _ b) t -> case d of
+            TyTApp (TyTLam _ db) _ -> case eraseSubst Zero (typeRepl t) b of
+                Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) b (AtIrrelType EHere) db of
+                    Refl -> SimOneW RSUnbox
+    SCoBeta -> case e of
+        ECoApp (ECoLam _ _ b) co -> case eraseSubst Zero (coerRepl co) b of
+            Refl -> SimOneW RSCoBeta
+    SAppL st' -> case e of
+        EApp f _ -> case d of
+            TyApp df _ -> case eraseStepW sig f df st' of
+                SimZeroW Refl lt -> SimZeroW Refl (doubleLT lt)
+                SimOneW rs -> SimOneW (RSAppL rs)
+            TyAppR df _ -> case eraseStepW sig f df st' of
+                SimZeroW Refl lt -> SimZeroW Refl (doubleLT lt)
+                SimOneW rs -> SimOneW (RSAppL rs)
+    STAppL st' -> case e of
+        ETApp e0 _ -> case d of
+            TyTApp de _ -> case eraseStepW sig e0 de st' of
+                SimZeroW Refl lt -> SimZeroW Refl (doubleLT lt)
+                SimOneW rs -> SimOneW (RSUnboxCong rs)
+    SCoAppL st' -> case e of
+        ECoApp f _ -> case d of
+            TyCoApp df _ -> case eraseStepW sig f df st' of
+                SimZeroW Refl lt -> SimZeroW Refl (doubleLT lt)
+                SimOneW rs -> SimOneW (RSCoAppCong rs)
+    SCastCong st' -> case e of
+        ECast e0 _ -> case d of
+            TyCast de _ _ -> case eraseStepW sig e0 de st' of
+                SimZeroW Refl lt -> SimZeroW Refl (LESucc (LESucc lt))
+                SimOneW rs -> SimOneW rs
+    SCastLam _ -> case e of
+        ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
+    SCastCon _ -> case e of
+        ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
+    SPush _ -> case e of
+        ECast (ECon _ j _ _ xs kos es) co -> case d of
+            TyCast (TyCon ld lc _ slotsOk) _ _ -> case conSlotsVal sig ld lc of
+                Is slots -> case erasePushEsOrd slots j co xs Zero kos es kos es slotsOk of
+                    Refl -> SimZeroW Refl (LESucc LEZero)
+    SCastNomR _ -> case e of
+        ECast (ECastR v _) _ -> SimZeroW Refl (ltStep2 (Succ (headCastWeight v)))
+    SCastRCong st' -> case e of
+        ECastR e0 _ -> case d of
+            TyCastR de _ _ -> case eraseStepW sig e0 de st' of
+                SimZeroW Refl lt -> SimZeroW Refl (LESucc lt)
+                SimOneW rs -> SimOneW rs
+    SCastRTrans _ -> case e of
+        ECastR (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
+    SPushRCon _ -> case e of
+        ECastR (ECon _ j _ _ xs kos es) rco -> case d of
+            TyCastR (TyCon ld lc _ slotsOk) _ _ -> case conSlotsVal sig ld lc of
+                Is slots -> case erasePushEsOrdR slots j rco xs Zero kos es kos es slotsOk of
+                    Refl -> SimZeroW Refl (LESucc LEZero)
+    SPushRApp -> case e of
+        EApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SPushRAppR -> case e of
+        EApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SPushRTApp -> case e of
+        ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SPushRTAppK -> case e of
+        ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SPushRTAppArr -> case e of
+        ETApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SPushRCoApp -> case e of
+        ECoApp (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (doubleNat (headCastWeight v))))
+    SCaseScrut st' -> case e of
+        ECase e0 _ _ -> case d of
+            TyCase de _ _ _ _ -> case eraseStepW sig e0 de st' of
+                SimZeroW Refl lt -> SimZeroW Refl lt
+                SimOneW rs -> SimOneW (RSCaseScrut rs)
+    SCase la -> case e of
+        ECase (ECon _ _ _ _ xs kos es) _ alts -> case d of
+            TyCase (TyCon ld lc _ slotsOk) _ _ _ _ -> case conSlotsVal sig ld lc of
+                Is slots -> case lookupVal alts la of
+                    Is alt -> case eraseApplyOrd slots alt xs kos es slotsOk of
+                        Refl -> SimOneW (RSCase (eraseLookup alts la))
+    SCaseRScrut st' -> case e of
+        ECaseR _ e0 _ _ _ -> case d of
+            TyCaseR de _ _ _ _ _ _ -> case eraseStepW sig e0 de st' of
+                SimZeroW Refl lt -> SimZeroW Refl lt
+                SimOneW rs -> SimOneW (RSCaseRScrut rs)
+    SCaseR la -> case e of
+        ECaseR _ (ECon _ _ _ _ [] [] es) _ _ alts -> case d of
+            TyCaseR (TyCon ld lc _ slotsOk) _ _ _ _ _ _ -> case conSlotsVal sig ld lc of
+                Is slots -> case lookupVal alts la of
+                    Is alt -> case eraseApplyOrd slots alt [] [] es slotsOk of
+                        Refl -> SimOneW (RSCaseR (eraseLookup alts la))
+    SLet -> case e of
+        ELet _ e0 b -> case eraseSubst Zero (termRepl e0) b of
+            Refl -> SimOneW RSLet
+    SFix -> case e of
+        EFix a e0 -> case eraseSubst Zero (termRepl (EFix a e0)) e0 of
+            Refl -> SimOneW RSFix
+
 {- | Theorem C.83 (Type erasure / simulation): every step of a well-typed
 expression either takes one step in the erased calculus or erases to the
 same runtime term (zero runtime cost for casts and push rules).
@@ -604,95 +790,9 @@ eraseStep ::
     HasType sig g e a ->
     Step sig e e' ->
     SimStep e e'
-eraseStep sig e d st = case st of
-    SBeta -> case e of
-        EApp (ELam _ b) arg -> case eraseSubst Zero (termRepl arg) b of
-            Refl -> OptOne RSBeta
-    SBetaR -> case e of
-        EApp (ELamR _ b) arg -> case eraseSubst Zero (termRepl arg) b of
-            Refl -> OptOne RSBeta
-    STBeta -> case e of
-        ETApp (ETLam _ b) t -> case d of
-            TyTApp (TyTLam _ db) _ -> case eraseSubst Zero (typeRepl t) b of
-                Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) b (AtIrrelType EHere) db of
-                    Refl -> OptOne RSUnbox
-    SCoBeta -> case e of
-        ECoApp (ECoLam _ _ b) co -> case eraseSubst Zero (coerRepl co) b of
-            Refl -> OptOne RSCoBeta
-    SAppL st' -> case e of
-        EApp f _ -> case d of
-            TyApp df _ -> case eraseStep sig f df st' of
-                OptZero -> OptZero
-                OptOne rs -> OptOne (RSAppL rs)
-            TyAppR df _ -> case eraseStep sig f df st' of
-                OptZero -> OptZero
-                OptOne rs -> OptOne (RSAppL rs)
-    STAppL st' -> case e of
-        ETApp e0 _ -> case d of
-            TyTApp de _ -> case eraseStep sig e0 de st' of
-                OptZero -> OptZero
-                OptOne rs -> OptOne (RSUnboxCong rs)
-    SCoAppL st' -> case e of
-        ECoApp f _ -> case d of
-            TyCoApp df _ -> case eraseStep sig f df st' of
-                OptZero -> OptZero
-                OptOne rs -> OptOne (RSCoAppCong rs)
-    SCastCong st' -> case e of
-        ECast e0 _ -> case d of
-            TyCast de _ _ -> case eraseStep sig e0 de st' of
-                OptZero -> OptZero
-                OptOne rs -> OptOne rs
-    SCastLam _ -> OptZero
-    SCastCon _ -> OptZero
-    SPush _ -> case e of
-        ECast (ECon _ j _ _ xs kos es) co -> case d of
-            TyCast (TyCon ld lc _ slotsOk) _ _ -> case conSlotsVal sig ld lc of
-                Is slots -> case erasePushEsOrd slots j co xs Zero kos es kos es slotsOk of Refl -> OptZero
-    SCastNomR _ -> OptZero
-    SCastRCong st' -> case e of
-        ECastR e0 _ -> case d of
-            TyCastR de _ _ -> case eraseStep sig e0 de st' of
-                OptZero -> OptZero
-                OptOne rs -> OptOne rs
-    SCastRTrans _ -> OptZero
-    SPushRCon _ -> case e of
-        ECastR (ECon _ j _ _ xs kos es) rco -> case d of
-            TyCastR (TyCon ld lc _ slotsOk) _ _ -> case conSlotsVal sig ld lc of
-                Is slots -> case erasePushEsOrdR slots j rco xs Zero kos es kos es slotsOk of Refl -> OptZero
-    SPushRApp -> OptZero
-    SPushRAppR -> OptZero
-    SPushRTApp -> OptZero
-    SPushRTAppK -> OptZero
-    SPushRTAppArr -> OptZero
-    SPushRCoApp -> OptZero
-    SCaseScrut st' -> case e of
-        ECase e0 _ _ -> case d of
-            TyCase de _ _ _ _ -> case eraseStep sig e0 de st' of
-                OptZero -> OptZero
-                OptOne rs -> OptOne (RSCaseScrut rs)
-    SCase la -> case e of
-        ECase (ECon _ _ _ _ xs kos es) _ alts -> case d of
-            TyCase (TyCon ld lc _ slotsOk) _ _ _ _ -> case conSlotsVal sig ld lc of
-                Is slots -> case lookupVal alts la of
-                    Is alt -> case eraseApplyOrd slots alt xs kos es slotsOk of
-                        Refl -> OptOne (RSCase (eraseLookup alts la))
-    SCaseRScrut st' -> case e of
-        ECaseR _ e0 _ _ _ -> case d of
-            TyCaseR de _ _ _ _ _ _ -> case eraseStep sig e0 de st' of
-                OptZero -> OptZero
-                OptOne rs -> OptOne (RSCaseRScrut rs)
-    SCaseR la -> case e of
-        ECaseR _ (ECon _ _ _ _ [] [] es) _ _ alts -> case d of
-            TyCaseR (TyCon ld lc _ slotsOk) _ _ _ _ _ _ -> case conSlotsVal sig ld lc of
-                Is slots -> case lookupVal alts la of
-                    Is alt -> case eraseApplyOrd slots alt [] [] es slotsOk of
-                        Refl -> OptOne (RSCaseR (eraseLookup alts la))
-    SLet -> case e of
-        ELet _ e0 b -> case eraseSubst Zero (termRepl e0) b of
-            Refl -> OptOne RSLet
-    SFix -> case e of
-        EFix a e0 -> case eraseSubst Zero (termRepl (EFix a e0)) e0 of
-            Refl -> OptOne RSFix
+eraseStep sig e d st = case eraseStepW sig e d st of
+    SimZeroW Refl _ -> OptZero
+    SimOneW rs -> OptOne rs
 
 -- | Recover the retained target expression of a single 'Step'.
 stepTarget :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> Is e'
@@ -805,6 +905,87 @@ typesDoNotBlock sig ws e d rs = case progress sig ws e d of
         OptZero -> ReflectZero e' st Refl
         OptOne rs' -> case rStepUnique rs' rs of
             Refl -> ReflectOne e' st Refl
+
+-- | Outcome of converse erasure simulation: a finite typed reduction matching an erased target.
+type ReflectSteps :: Sig -> Expr -> RTerm -> Type
+data ReflectSteps sig e r' where
+    ReflectSteps :: foreach (e' :: Expr) -> StepsTo sig e e' -> eraseTerm e' :~: r' -> ReflectSteps sig e r'
+
+-- | Multi-step preservation along a 'StepsTo' trace.
+preserveSteps ::
+    forall a e'.
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (e :: Expr) ->
+    HasType sig [] e a ->
+    StepsTo sig e e' ->
+    HasType sig [] e' a
+preserveSteps _ _ _ d StarRefl = d
+preserveSteps sig ws e d (StarStep st rest) = case stepTarget sig e st of
+    Is e1 -> preserveSteps sig ws e1 (preserve sig ws e d st) rest
+
+{- | Weight-bounded converse erasure simulation. Structurally recursive on the
+upper bound @n@ of 'headCastWeight e'.
+See Note [Head cast weight for converse erasure simulation].
+-}
+reflectStepBound ::
+    forall a r'.
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (n :: Nat) (e :: Expr) ->
+    LE (headCastWeight e) n ->
+    HasType sig [] e a ->
+    RStep (eraseTerm e) r' ->
+    ReflectSteps sig e r'
+reflectStepBound sig ws n e bound d rs = case progress sig ws e d of
+    Done v -> case rStepNotValue rs v of {}
+    Next e' st -> case eraseStepW sig e d st of
+        SimOneW rs' -> case rStepUnique rs' rs of
+            Refl -> ReflectSteps e' (starSingle st) Refl
+        SimZeroW eq lt -> case n of
+            Zero -> case notLtZero (ltLeTrans lt bound) of {}
+            Succ n' ->
+                let d' = preserve sig ws e d st
+                    bound' = ltSuccToLe (ltLeTrans lt bound)
+                 in case eq of
+                        Refl -> case reflectStepBound sig ws n' e' bound' d' rs of
+                            ReflectSteps e2 ss2 eq2 -> ReflectSteps e2 (StarStep st ss2) eq2
+
+{- | Single-step converse erasure simulation (System DC, Lemma 5.13): if the
+erasure of a closed well-typed expression takes a runtime step to @r'@, then
+the typed expression reduces in finitely many steps to an expression whose
+erasure is @r'@.
+-}
+reflectStep ::
+    forall a r'.
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (e :: Expr) ->
+    HasType sig [] e a ->
+    RStep (eraseTerm e) r' ->
+    ReflectSteps sig e r'
+reflectStep sig ws e d rs =
+    reflectStepBound sig ws (headCastWeight e) e (leRefl (headCastWeight e)) d rs
+
+{- | Multi-step converse erasure simulation: every finite erased reduction
+sequence from @eraseTerm e@ is matched by a finite typed reduction sequence
+from @e@ ending at the same erased term.
+-}
+reflectSteps ::
+    forall a r'.
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (e :: Expr) ->
+    HasType sig [] e a ->
+    RStepsTo (eraseTerm e) r' ->
+    ReflectSteps sig e r'
+reflectSteps _ _ e _ StarRefl = ReflectSteps e StarRefl Refl
+reflectSteps sig ws e d (StarStep rs rest) =
+    case reflectStep sig ws e d rs of
+        ReflectSteps e1 ss1 Refl ->
+            let d1 = preserveSteps sig ws e d ss1
+             in case reflectSteps sig ws e1 d1 rest of
+                    ReflectSteps e2 ss2 eq2 -> ReflectSteps e2 (starTrans ss1 ss2) eq2
 
 -- | Executable single-step runtime evaluator for testing against the typed evaluator.
 rStepOf :: RTerm -> Maybe RTerm

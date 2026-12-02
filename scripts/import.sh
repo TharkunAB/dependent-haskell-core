@@ -12,13 +12,11 @@ levels=("$@")
 if [[ ${#levels[@]} -eq 0 ]]; then
   levels=(0 1)
 fi
-"$ROOT/scripts/ghc.sh" importer --make -O0 -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
   "$ROOT/importer/Main.hs" -o "$ROOT/_build/dhcore-import"
 libdir=$("$GHC" --print-libdir)
 for lvl in "${levels[@]}"; do
-  echo "=== $(basename "$file") at -O$lvl ==="
+  echo "=== $(basename "$file") at -O$lvl (plain + mutate) ==="
   out="$ROOT/_build/import-out/O$lvl"
-  "$ROOT/_build/dhcore-import" "$libdir" "$out" "$lvl" "$file"
-  echo "=== $(basename "$file") at -O$lvl, changed bindings ==="
-  "$ROOT/_build/dhcore-import" "$libdir" "$out" "$lvl" "$file" mutate
+  "$ROOT/_build/dhcore-import" "$libdir" "$out" "$lvl" "$file" both
 done

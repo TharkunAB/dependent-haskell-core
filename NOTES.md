@@ -603,9 +603,14 @@ arguments, coercions, nominal casts (`ECast`), and representational casts
 (`ECastR`) completely. Every cast and push rule erases to zero runtime
 steps (`SimZero`), `irrelSubst` proves that well-typed expressions do not
 depend on erased `EType` or `ECoer` binders at run time, `eraseStep` /
-`eraseSteps` prove simulation (Theorem C.83), `rStepNotValue` proves
-expression redexes (Lemma C.84), and `typesDoNotBlock` proves that types do
-not prevent evaluation (Theorem C.86).
+`eraseSteps` prove forward simulation (Theorem C.83), `rStepNotValue` proves
+expression redexes (Lemma C.84), `typesDoNotBlock` proves that types do
+not prevent evaluation (Theorem C.86), and `reflectStep` / `reflectSteps`
+prove converse erasure simulation (System DC, Lemma 5.13): every erased step
+or multi-step reduction from `eraseTerm e` is matched by a finite typed
+reduction sequence `StepsTo sig e e'` ending at the same erased term,
+justified by the strictly decreasing `headCastWeight` measure on zero-step
+administrative cast and push reductions (`eraseStepW`, `reflectStepBound`).
 
 ### Tightened datatype parameter kinds and promoted constructor kinding
 
@@ -666,11 +671,38 @@ GHC 10.1 enables `-fzap-coercions` (`Opt_ZapCoercions`) by default,
 which erases coercion proofs in inductive `(:~:)` lemmas into opaque
 `UnivCo ZappedProv`. `importer/DepMain.hs` unsets `Opt_ZapCoercions`
 before compiling modules to Core so GHC emits explicit checkable
-coercions (`importer/examples/DepEq.hs`). On Wave 9c+10+11 (`e45530b2f9`),
-`GHC.compileToCoreSimplified` also passes the session flags rather than the
-module's `ms_hspp_opts` to `hscSimplify`, so `importer/DepMain.hs` sets
-`Opt_WriteSourceEquations` and `Opt_ExplicitWriteSourceEquations` to keep
-`-O0` gentle simplification active.
+coercions (`importer/examples/DepEq.hs`). On Wave 12 (`0f45ea860f`),
+`GHC.compileToCoreSimplified` applies each module's `ms_hspp_opts` and
+active unit before `hscSimplify`/`hscTidy`, so the temporary Wave 9c
+`Opt_WriteSourceEquations`/`Opt_ExplicitWriteSourceEquations` workaround
+has been removed from `importer/DepMain.hs`.
+
+### Explicit importer projection boundaries
+
+`importer/DHCore/DepImport.hs` translates a checked subset of GHC Core into
+the second kernel. Four deliberate projection boundaries apply and are
+documented here rather than hidden:
+
+* **Source-table owner lookup (`sourceFun`).** Source-table families `T:f`
+  resolve by exact `sourceTableId_maybe` in local scope first, then by exact
+  GHC `Name` (module and `OccName`) in `extSourceTcs`, and only fall back to
+  matching the stripped `OccName` in local scope within the same module.
+* **Strictness of `DEFAULT`-only newtype `case` (`ELet`).** A GHC Core
+  `case scrut of wild { DEFAULT -> body }` on a newtype translates to
+  `ELet ty scrut body`. Because kernel `ELet` is call-by-name (substituting
+  without forcing `scrut`), this matches GHC Core's zero-cost newtype
+  semantics on terminating scrutinees, while erasing the strict evaluation
+  demand that GHC `case` places on a bottoming scrutinee.
+* **Erased multiplicity and matchability.** Type translation erases GHC
+  linearity multiplicities (`%1` / `%Many`) and arrow matchability flags
+  (`%M` / `%U`; matchability flags are planned as Slice `8d-match`).
+* **Skipped bindings and multi-mode self-hosting counts.** When a top-level
+  binding's RHS is outside the subset but its GHC type translates cleanly,
+  `DepMain.hs` assumes that translated type (`assumed :: ...`) as a context
+  entry (`ETerm`/`ERet`) so downstream bindings in the same module can still
+  be checked. In `scripts/import-selfhost.sh`, the total run count covers
+  multiple modes (`-O0`, `-O1`, and `omit`) for some modules, so the summary
+  reports both total runs and distinct modules.
 
 ### Slice 7: Higher-kinded type constructors (`KFun`), curried `TCon`/`TApp`, `TCast`, and GHC-exact roles
 
@@ -686,17 +718,18 @@ module's `ms_hspp_opts` to `hscSimplify`, so `importer/DepMain.hs` sets
 
 `repros/check-repros.sh` runs every repro and reports whether it still
 shows the documented behaviour. See `repros/README.md` for the complete
-table of all 36 repros and their current status on rev `e45530b2f9`
-(Wave 9c+10+11: 0 open fork limitations, 1 stock GHC `#15450`, 35 changed).
+table of all 38 repros and their current status on rev `0f45ea860f`
+(Wave 12: 2 open fork issues queued for Wave 13 — `CseListLitCert.hs` and
+`O0DepDropUnfoldings.hs` — 1 stock GHC `#15450`, and 35 changed).
 
-All 35 fork compiler repros recorded during this project — including
+All 35 earlier fork compiler repros recorded during this project — including
 `RetainedArgNotCertified`, `PartialPromotedCtorIface`,
 `TotalityExistentialNonPositive`, `TotalityForeachSubtermNotTracked`,
 `TopLevelConstantIndex`, `TopLevelConstantTypeMismatch`,
 `KindPolyRetained`, `MutRecIndexedNotCertified`,
 `NonRecPolyAppIndexNotCertified`, `SameModuleIndexedHelperNotCertified`,
 `PromotedRetainedGadtTypeable`, `ClosedEvalRetainedCtor`, and all flip-8a
-and Wave 9b issues — now report `CHANGED` on `e45530b2f9`, and their
+and Wave 9b issues — report `CHANGED` on `0f45ea860f`, and their
 workarounds in the kernel have been removed.
 
 (`DepMatchApp` is stock GHC `#15450`: `GHC.HsToCore.Pmc.getLdiNablas`
@@ -704,10 +737,14 @@ deliberately resets uninhabited ambient `Nablas` to `initNablas` so nested
 matches in unreachable branches still warn; omitting unreachable alternatives
 compiles with zero warnings in both stock GHC and the fork.)
 
-On `e45530b2f9`, boot `-fwrite-totality` on `ghc-internal` and `base` clears
-all `Int (+)` and `Prelude.($)` totality unknowns across both kernels.
-Three compiler-side totality gaps remain: `GHC.Internal.Classes.$fOrdInt`
-in `DHCore.Check.accepts`, and the 4,096 call-graph size-change cap in
-`GHC.Tc.Gen.SizeChange` on the large mutual SCCs of `DHCore.Dep.Weaken`
-(strictly structural on the derivation) and `DHCore.Dep.Check`. All tests
-pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
+On `0f45ea860f` (Wave 12), boot `-fwrite-totality` on `ghc-internal` and `base`
+(including `isTrue#` / `$fEqInt` / `$fOrdInt`) brings all 10/10 plain kernel
+modules (`DHCore.*`, including `DHCore.Check`) to 100.0% `total`, and
+1,662/1,692 exported bindings (98.2%, 0 `partial`) across all 35 `DHCore*`
+interface files are verified `total`. Only two root SCCs remain `unknown`
+(`too-many-graphs` at the 4,096 call-graph cap): the 12-function weakening
+SCC in `DHCore.Dep.Weaken` (strictly structural on the derivation; cascading
+to `Subst`, `Preserve`, `Run`, and `EraseThm`) and the 6-function checking
+SCC in `DHCore.Dep.Check` (cascading to `wfSig`, `checkClosed`,
+`checkRCoClosed`, and `DHCore.Dep.Force.accepts`). All tests pass at -O0 and
+-O2 with `-dcore-lint -dstg-lint`.

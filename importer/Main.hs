@@ -37,8 +37,8 @@ import System.FilePath (takeDirectory)
 data Outcome = Checked | Failed | Skipped
     deriving (Eq)
 
--- | Check the bindings as they are, or check changed bindings.
-data Mode = Plain | Mutate
+-- | Check the bindings as they are, check changed bindings, or run both passes on one compilation.
+data Mode = Plain | Mutate | Both
     deriving (Eq)
 
 main :: IO ()
@@ -47,7 +47,8 @@ main = do
     (libdir, out, opt, file, mode) <- case args of
         [l, d, o, f] -> pure (l, d, read o, f, Plain)
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
-        _ -> putStrLn "usage: dhcore-import LIBDIR OUTDIR OPTLEVEL FILE [mutate]" >> exitFailure
+        [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
+        _ -> putStrLn "usage: dhcore-import LIBDIR OUTDIR OPTLEVEL FILE [mutate|both]" >> exitFailure
     -- The native backend writes its products to OUTDIR (the bytecode backend
     -- ignores -O; see NOTES.md).
     cm <- runGhc (Just libdir) $ do
@@ -69,24 +70,28 @@ main = do
     case decWfSig sig of
         Yes w | wfDeclsSize w > 0 -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed")
         _ -> putStrLn "importer bug: the kernel rejects the signature" >> exitFailure
-    (_, _, outcomes) <- foldM (checkBinding mode sig names) ([], [], []) (importedBindings imp)
-    let count o = length (filter (== o) outcomes)
-    putStrLn $ case mode of
-        Plain ->
-            show (count Checked)
-                ++ " checked, "
-                ++ show (count Failed)
-                ++ " failed, "
-                ++ show (count Skipped)
-                ++ " outside the subset"
-        Mutate ->
-            show (count Checked)
-                ++ " changed bindings rejected, "
-                ++ show (count Failed)
-                ++ " accepted, "
-                ++ show (count Skipped)
-                ++ " not changed"
-    unless (count Failed == 0) exitFailure
+    let runPass m = do
+            (_, _, outcomes) <- foldM (checkBinding m sig names) ([], [], []) (importedBindings imp)
+            let count o = length (filter (== o) outcomes)
+            putStrLn $ case m of
+                Mutate ->
+                    show (count Checked)
+                        ++ " changed bindings rejected, "
+                        ++ show (count Failed)
+                        ++ " accepted, "
+                        ++ show (count Skipped)
+                        ++ " not changed"
+                _ ->
+                    show (count Checked)
+                        ++ " checked, "
+                        ++ show (count Failed)
+                        ++ " failed, "
+                        ++ show (count Skipped)
+                        ++ " outside the subset"
+            unless (count Failed == 0) exitFailure
+    case mode of
+        Both -> runPass Plain >> runPass Mutate
+        _ -> runPass mode
 
 {- | Check one binding. The state is the kernel context of the earlier
 binders, the earlier bindings with their expressions (most recent first;

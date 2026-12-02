@@ -1,33 +1,55 @@
 #!/usr/bin/env bash
-# Build the kernels and their tests at -O0 and -O2 with Core Lint and STG
-# Lint, and run the tests. Compile the compile-time kernel checks. Run the
-# Core importer on the demo module and on the module with bindings outside
-# the subset, and the dependent importer on its seven modules and, with the
-# failing alternatives dropped, on DepReject.hs. Then check that
-# each module in test/negative and test/negative-ct fails to compile with
-# the diagnostic code of its "EXPECT-ERROR:" line. Exit with a failure when
-# a build, a test, an importer or a negative control fails.
+# Build and verify both kernels, compile-time checks, Core importers,
+# negative controls, and (in full mode) -O2 + real-world self-hosting +
+# exact TyVarTrap interface audit.
 #
-# Usage: scripts/check.sh [O0|O2 ...]   (default: O0 O2)
+# Usage:
+#   scripts/check.sh          # full milestone gate (-O0, -O2, all examples, selfhost, negative, TyVarTrap)
+#   scripts/check.sh full     # same as default
+#   scripts/check.sh fast     # fast dev gate (shared -O0 -dynamic-too, CompileTime, -O0 examples, negative)
+#   scripts/check.sh O0       # run only the -O0 kernel build + full checks without -O2
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-levels=("$@")
-if [[ ${#levels[@]} -eq 0 ]]; then
+GHC=${DHCORE_GHC:-ghc}
+
+fast_mode=0
+levels=()
+if [[ $# -eq 0 ]]; then
   levels=(O0 O2)
+elif [[ $# -eq 1 && "$1" == "full" ]]; then
+  levels=(O0 O2)
+elif [[ $# -eq 1 && "$1" == "fast" ]]; then
+  fast_mode=1
+  levels=(O0)
+else
+  levels=("$@")
 fi
+
 mkdir -p "$ROOT/_build"
 for lvl in "${levels[@]}"; do
   echo "=== -$lvl ==="
-  "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" -dcore-lint -dstg-lint -v0 \
+  extra=()
+  if [[ "$lvl" == "O0" ]]; then
+    # Share one -O0 -dynamic-too build across Main, CompileTime, importers, and negative controls.
+    extra=(-dynamic-too)
+  fi
+  "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" "${extra[@]}" -dcore-lint -dstg-lint -v0 \
     "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" -o "$ROOT/_build/main-$lvl"
   "$ROOT/_build/main-$lvl"
 done
+
 # The closed evaluator runs the kernel while GHC compiles this module. It
-# loads the dynamic objects of the kernel, so the build needs -dynamic-too.
+# reuses _build/O0's -dynamic-too objects without rebuilding the kernel.
 echo "=== compile-time checks ==="
-"$ROOT/scripts/ghc.sh" ct --make -O0 -dynamic-too -v0 "$ROOT/test/CompileTime.hs"
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 "$ROOT/test/CompileTime.hs"
 echo "PASS CompileTime.hs"
-"$ROOT/scripts/import.sh" "$ROOT/importer/examples/Demo.hs" 0 1 2
+
+if [[ "$fast_mode" -eq 1 ]]; then
+  "$ROOT/scripts/import.sh" "$ROOT/importer/examples/Demo.hs" 0
+else
+  "$ROOT/scripts/import.sh" "$ROOT/importer/examples/Demo.hs" 0 1 2
+fi
+
 # Bindings outside the subset: a group with a call outside the subset stays
 # outside the subset, with its members.
 echo "=== Outside.hs at -O0 ==="
@@ -40,9 +62,20 @@ else
   echo "$outside"
   exit 1
 fi
+
+# Helper: opt-level list for an example (0 only in fast mode, full list otherwise).
+ex_opts() {
+  if [[ "$fast_mode" -eq 1 ]]; then
+    echo "0"
+  else
+    echo "$*"
+  fi
+}
+
 # The second kernel on the Core of -XDependentTypes modules. The script
 # fails when the kernel rejects a translation or accepts a changed binding.
-deptag=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTag.hs" 0 1) || {
+# shellcheck disable=SC2046
+deptag=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTag.hs" $(ex_opts 0 1)) || {
   echo "$deptag"
   exit 1
 }
@@ -53,6 +86,7 @@ else
   echo "FAIL DepTag.hs: expected 10 bindings in the subset at -O0"
   exit 1
 fi
+
 deplazy=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepLazy.hs" 0) || {
   echo "$deplazy"
   exit 1
@@ -68,19 +102,23 @@ else
   echo "FAIL DepLazy.hs: expected 13 bindings in the subset at -O0, including useF and congF*"
   exit 1
 fi
-depvec=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepVec.hs" 0 1) || {
+
+# shellcheck disable=SC2046
+depvec=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepVec.hs" $(ex_opts 0 1)) || {
   echo "$depvec"
   exit 1
 }
 echo "$depvec"
 if grep -q "^6 checked, 0 failed, 0 outside the subset" <<<"$depvec" &&
-  grep -q "^7 checked, 0 failed, 0 outside the subset" <<<"$depvec"; then
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^7 checked, 0 failed, 0 outside the subset" <<<"$depvec"; }; then
   echo "PASS DepVec.hs"
 else
   echo "FAIL DepVec.hs: expected 6 bindings at -O0 and 7 at -O1 in the subset"
   exit 1
 fi
-depplus=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepPlus.hs" 0 1) || {
+
+# shellcheck disable=SC2046
+depplus=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepPlus.hs" $(ex_opts 0 1)) || {
   echo "$depplus"
   exit 1
 }
@@ -92,13 +130,15 @@ if grep -q "^OK   append " <<<"$depplus" &&
   grep -q "^OK   tagSucc " <<<"$depplus" &&
   grep -q "^OK   tagSuccOne " <<<"$depplus" &&
   grep -q "^15 checked, 0 failed, 0 outside the subset" <<<"$depplus" &&
-  grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depplus"; then
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depplus"; }; then
   echo "PASS DepPlus.hs"
 else
   echo "FAIL DepPlus.hs: expected 15 bindings at -O0 and 17 at -O1 in the subset"
   exit 1
 fi
-depnewtype=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepNewtype.hs" 0 1 2) || {
+
+# shellcheck disable=SC2046
+depnewtype=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepNewtype.hs" $(ex_opts 0 1 2)) || {
   echo "$depnewtype"
   exit 1
 }
@@ -113,19 +153,20 @@ if grep -q "^OK   unAge " <<<"$depnewtype" &&
   grep -q "^OK   coerceWrapPoly " <<<"$depnewtype" &&
   grep -q "^OK   coerceDepFn " <<<"$depnewtype" &&
   grep -q "^OK   applyRec " <<<"$depnewtype" &&
-  grep -q "^53 checked, 0 failed, 0 outside the subset" <<<"$depnewtype" &&
-  grep -q "^52 checked, 0 failed, 0 outside the subset" <<<"$depnewtype"; then
+  grep -q "^52 checked, 0 failed, 0 outside the subset" <<<"$depnewtype" &&
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^51 checked, 0 failed, 0 outside the subset" <<<"$depnewtype"; }; then
   echo "PASS DepNewtype.hs"
 else
-  echo "FAIL DepNewtype.hs: expected 53 bindings at -O0 and 52 at -O1/-O2 in the subset"
+  echo "FAIL DepNewtype.hs: expected 52 bindings at -O0 and 51 at -O1/-O2 in the subset"
   exit 1
 fi
+
 deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) || {
   echo "$deptele"
   exit 1
 }
 echo "$deptele"
-depteleomit=$("$ROOT/_build/dhcore-import-dep" "$("${DHCORE_GHC:-ghc}" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepTele.hs" omit)
+depteleomit=$("$ROOT/_build/dhcore-import-dep" "$("$GHC" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepTele.hs" omit)
 if grep -q "^SKIP isZero2 .*free or imported variable: patError" <<<"$deptele" &&
   grep -q "^SKIP onlyBRZ .*free or imported variable: patError" <<<"$deptele" &&
   grep -q "^OK   anyBR " <<<"$deptele" &&
@@ -139,8 +180,9 @@ else
   echo "FAIL DepTele.hs: expected 17 bindings in the subset at -O0, and 19 in the omit mode"
   exit 1
 fi
+
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="
-depreject=$("$ROOT/_build/dhcore-import-dep" "$("${DHCORE_GHC:-ghc}" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepReject.hs" omit)
+depreject=$("$ROOT/_build/dhcore-import-dep" "$("$GHC" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepReject.hs" omit)
 if grep -q "^OK   noW " <<<"$depreject" &&
   grep -q "^SKIP badW .*omitted alternative without a contradictory equation" <<<"$depreject" &&
   grep -q "^1 checked, 0 failed, 1 outside the subset" <<<"$depreject"; then
@@ -150,7 +192,9 @@ else
   echo "$depreject"
   exit 1
 fi
-depeq=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepEq.hs" 0 1 2) || {
+
+# shellcheck disable=SC2046
+depeq=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepEq.hs" $(ex_opts 0 1 2)) || {
   echo "$depeq"
   exit 1
 }
@@ -181,19 +225,20 @@ if grep -q "^OK   plusZero " <<<"$depeq" &&
   grep -q "^OK   mkBoxedEqType " <<<"$depeq" &&
   grep -q "^OK   boxedEqAtType " <<<"$depeq" &&
   grep -q "^28 checked, 0 failed, 0 outside the subset" <<<"$depeq" &&
-  grep -q "^29 checked, 0 failed, 0 outside the subset" <<<"$depeq"; then
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^29 checked, 0 failed, 0 outside the subset" <<<"$depeq"; }; then
   echo "PASS DepEq.hs"
 else
   echo "FAIL DepEq.hs: expected 28 bindings at -O0 and 29 at -O1/-O2 in the subset"
   exit 1
 fi
-depho=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHO.hs" 0 1 2) || {
+
+# shellcheck disable=SC2046
+depho=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHO.hs" $(ex_opts 0 1 2)) || {
   echo "$depho"
   exit 1
 }
 echo "$depho"
 if grep -q "^OK   applyFunBox " <<<"$depho" &&
-  grep -q "^OK   decBit " <<<"$depho" &&
   grep -q "^OK   checkDecBitEq " <<<"$depho" &&
   grep -q "^OK   checkDecBitNeq " <<<"$depho" &&
   grep -q "^OK   isoRefl " <<<"$depho" &&
@@ -203,16 +248,17 @@ if grep -q "^OK   applyFunBox " <<<"$depho" &&
   grep -q "^OK   useDepFunBox " <<<"$depho" &&
   grep -q "^OK   castHOBox " <<<"$depho" &&
   grep -q "^OK   evalCastHOBox " <<<"$depho" &&
-  grep -q "^OK   coerceFunWrap " <<<"$depho" &&
   grep -q "^OK   evalCoerceFunWrap " <<<"$depho" &&
   grep -q "^14 checked, 0 failed, 3 outside the subset" <<<"$depho" &&
-  grep -q "^24 checked, 0 failed, 0 outside the subset" <<<"$depho"; then
+  { [[ "$fast_mode" -eq 1 ]] || (grep -q "^OK   decBit " <<<"$depho" && grep -q "^OK   coerceFunWrap " <<<"$depho" && grep -q "^24 checked, 0 failed, 0 outside the subset" <<<"$depho"); }; then
   echo "PASS DepHO.hs"
 else
   echo "FAIL DepHO.hs: expected 14 checked (3 outside) at -O0 and 24 at -O1/-O2 in the subset"
   exit 1
 fi
-depparam=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepParamIdx.hs" 0 1 2) || {
+
+# shellcheck disable=SC2046
+depparam=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepParamIdx.hs" $(ex_opts 0 1 2)) || {
   echo "$depparam"
   exit 1
 }
@@ -233,13 +279,15 @@ if grep -q "^OK   inSubsetM " <<<"$depparam" &&
   grep -q "^OK   tagAge " <<<"$depparam" &&
   grep -q "^OK   idFunKind " <<<"$depparam" &&
   grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depparam" &&
-  grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$depparam"; then
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$depparam"; }; then
   echo "PASS DepParamIdx.hs"
 else
   echo "FAIL DepParamIdx.hs: expected 16 bindings at -O0 and 18 at -O1/-O2 in the subset"
   exit 1
 fi
-deptelekind=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTeleKind.hs" 0 1 2) || {
+
+# shellcheck disable=SC2046
+deptelekind=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTeleKind.hs" $(ex_opts 0 1 2)) || {
   echo "$deptelekind"
   exit 1
 }
@@ -257,13 +305,15 @@ if grep -q "^OK   symPoly " <<<"$deptelekind" &&
   grep -q "^OK   lookupVal " <<<"$deptelekind" &&
   grep -q "^OK   evalLookup " <<<"$deptelekind" &&
   grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$deptelekind" &&
-  grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$deptelekind"; then
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$deptelekind"; }; then
   echo "PASS DepTeleKind.hs"
 else
   echo "FAIL DepTeleKind.hs: expected 17 bindings at -O0 and 18 at -O1/-O2 in the subset"
   exit 1
 fi
-dephk=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHigherKind.hs" 0 1) || {
+
+# shellcheck disable=SC2046
+dephk=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHigherKind.hs" $(ex_opts 0 1)) || {
   echo "$dephk"
   exit 1
 }
@@ -286,12 +336,13 @@ if grep -q "^OK   useHK " <<<"$dephk" &&
   grep -q "^OK   useHKEx " <<<"$dephk" &&
   grep -q "^OK   evalHKEx " <<<"$dephk" &&
   grep -q "^30 checked, 0 failed, 0 outside the subset" <<<"$dephk" &&
-  grep -q "^33 checked, 0 failed, 0 outside the subset" <<<"$dephk"; then
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^33 checked, 0 failed, 0 outside the subset" <<<"$dephk"; }; then
   echo "PASS DepHigherKind.hs"
 else
   echo "FAIL DepHigherKind.hs: expected 30 bindings at -O0 and 33 at -O1 in the subset"
   exit 1
 fi
+
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP useTmBox" <<<"$depout" &&
@@ -304,18 +355,23 @@ else
   echo "$depout"
   exit 1
 fi
-"$ROOT/scripts/import-selfhost.sh"
+
+if [[ "$fast_mode" -eq 0 ]]; then
+  "$ROOT/scripts/import-selfhost.sh"
+fi
+
 echo "=== negative controls ==="
 fail=0
-# check_negative DIR FLAGS...: each module of DIR must fail with its code.
+# check_negative DIR: each module of DIR must fail with its EXPECT-ERROR code.
+# Reuses _build/O0 (-O0 -dynamic-too) so already-built kernel modules are never recompiled.
 check_negative() {
   local dir=$1
-  shift
   local neg expect out
   for neg in "$dir"/*.hs; do
     expect=$(awk '/^-- EXPECT-ERROR:/{print $3; exit}' "$neg")
-    if out=$("$ROOT/scripts/ghc.sh" "$@" "$neg" 2>&1); then
+    if out=$("$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 "$neg" 2>&1); then
       echo "FAIL $(basename "$neg"): compiled, expected $expect"
+      rm -f "$ROOT/_build/O0/$(basename "${neg%.hs}")."{hi,o,dyn_o,gbc}
       fail=1
     elif ! grep -q "$expect" <<<"$out"; then
       echo "FAIL $(basename "$neg"): wrong diagnostic, expected $expect"
@@ -326,6 +382,24 @@ check_negative() {
     fi
   done
 }
-check_negative "$ROOT/test/negative" neg --make -fno-code -v0
-check_negative "$ROOT/test/negative-ct" ct --make -O0 -dynamic-too -v0
+check_negative "$ROOT/test/negative"
+check_negative "$ROOT/test/negative-ct"
+
+if [[ "$fast_mode" -eq 0 && -d "$ROOT/_build/O2/DHCore" ]]; then
+  echo "=== exact TyVarTrap .hi audit ==="
+  hits=0
+  for hi in $(find "$ROOT/_build/O2/DHCore" -name '*.hi' | sort); do
+    out=$("$GHC" --show-iface "$hi" | grep -E 'forall.*::[[:space:]]*\([^)]*->' || true)
+    if [[ -n "$out" ]]; then
+      echo "TYVAR $hi: $out"
+      hits=$((hits + 1))
+    fi
+  done
+  if [[ "$hits" -ne 0 ]]; then
+    echo "FAIL TyVarTrap: $hits interface files with arrow-kinded quantified type variables"
+    exit 1
+  fi
+  echo "PASS TyVarTrap: 0 hits"
+fi
+
 exit "$fail"

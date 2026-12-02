@@ -7,6 +7,7 @@ checked directly by GHC while compiling this module.
 -}
 module DepStatic (
     AgeSig,
+    ageSig (..),
     depDerivId (..),
     depDerivWrapAge (..),
     depDerivUnwrapAge (..),
@@ -14,10 +15,11 @@ module DepStatic (
     depErasedUnwrapAge (..),
     depTraceIdApp (..),
     depErasedIdApp (..),
+    depReflectIdApp (..),
 ) where
 
 import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
-import DHCore.Dep.EraseThm (RStep (..), RStepsTo, eraseTerm (..))
+import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
 import DHCore.Dep.Syntax (ConSpine (..), Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..))
@@ -31,6 +33,13 @@ type AgeSig =
     [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]]
     , MkNewDecl [] (TCon Zero)
     ]
+
+-- | Value-level copy of 'AgeSig' for retained compile-time theorem calls.
+ageSig :: Sig
+ageSig =
+    MkDecl [] (MkCon [] : MkCon (SField (TCon Zero) : []) : [])
+        : MkNewDecl [] (TCon Zero)
+        : []
 
 -- | @/\(a :: Type). \(x :: a). x@ has type @forall (a :: Type). a -> a@.
 depDerivId ::
@@ -110,3 +119,28 @@ depErasedIdApp ::
         (eraseTerm (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] [])))
         (eraseTerm (ECon Zero Zero [] [] [] [] []))
 depErasedIdApp = StarStep (RSAppL RSUnbox) (StarStep RSBeta StarRefl)
+
+-- | Well-formedness derivation for 'ageSig'.
+wfAgeSig :: WfSig ageSig
+wfAgeSig =
+    WfDeclsCons
+        WfKindsNil
+        ( WfConsCons
+            (WfCon WfSlotsNil)
+            (WfConsCons (WfCon (WfSlotsField (KCon LHere) NoTmCon WfSlotsNil)) WfConsNil)
+        )
+        (WfDeclsNew (WfNew WfKindsNil (KCon LHere) NoTmCon) WfDeclsNil)
+
+-- | Converse erasure simulation ('reflectSteps') on @(/\a. \(x :: a). x) \@Nat Z@ checked at compile time.
+depReflectIdApp ::
+    ReflectSteps
+        ageSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (eraseTerm (ECon Zero Zero [] [] [] [] []))
+depReflectIdApp =
+    reflectSteps
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        depErasedIdApp

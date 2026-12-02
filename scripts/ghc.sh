@@ -22,6 +22,18 @@ DEPENDENT_MATH=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src
 DEPENDENT_TRANSFORMERS=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
 tag=$1
 shift
+jobs_flag=()
+has_make=0
+has_j=0
+for arg in "$@"; do
+  case "$arg" in
+    --make) has_make=1 ;;
+    -j*) has_j=1 ;;
+  esac
+done
+if [[ "$has_make" -eq 1 && "$has_j" -eq 0 ]]; then
+  jobs_flag=("-j${DHCORE_JOBS:-4}")
+fi
 exec "$GHC" -package-env - -package base -package ghc-experimental -package ghc-internal \
   -i -i"$DEPENDENT_BASE" -i"$DEPENDENT_MATH" -i"$DEPENDENT_TRANSFORMERS" -i"$ROOT/src" -i"$ROOT/test" \
-  -outputdir "$ROOT/_build/$tag" "$@"
+  -outputdir "$ROOT/_build/$tag" "${jobs_flag[@]}" "$@"

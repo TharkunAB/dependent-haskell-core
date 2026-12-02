@@ -4,9 +4,9 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-Status below is on rev `e45530b2f9` (Wave 9c+10+11, GHC 10.1.20261115.1): 0 open fork issues, 1 stock GHC (`#15450`), 35 changed.
+Status below is on rev `0f45ea860f` (Wave 12, GHC 10.1.20261115.1): 2 open fork issues (`CseListLitCert.hs`, `O0DepDropUnfoldings.hs` — both queued for Wave 13), 1 stock GHC (`#15450`), 35 changed.
 
-| Repro | Kind | Status (`e45530b2f9`) | Summary |
+| Repro | Kind | Status (`0f45ea860f`) | Summary |
 | --- | --- | --- | --- |
 | `PolyRecAccumNotCertified.hs` | limitation | fixed (compiles) | A recursive call on a nested type that changes the index and also changes another argument is not certified (GHC-68947). |
 | `NonRecIndexedNotCertified/` | limitation | fixed (compiles) | A non-recursive function on a `Nat`-indexed datatype gets no source table, so other modules cannot reduce it in types at -O0. |
@@ -44,3 +44,5 @@ Status below is on rev `e45530b2f9` (Wave 9c+10+11, GHC 10.1.20261115.1): 0 open
 | `TotalityExistentialNonPositive.hs` | bug (totality) | fixed (`f3c9723d0c`) | Non-recursive GADTs wrapping strictly positive GADTs with a poly-kinded existential index (`Join` over `Star`, `LookupAt` over `Lookup` in `dependent-math`) are reported non-positive (GHC-92841). |
 | `TotalityForeachSubtermNotTracked.hs` | bug (totality) | fixed (`f3c9723d0c`) | Structural recursion over two `foreach` arguments (`S p' -> p'`, `_ : xs' -> xs'`) is reported as "recursion does not decrease" (GHC-92842), affecting `listDecEqLe`, `listSlackLe`, and `bumpAtMono`. |
 | `PartialPromotedCtorIface/` | bug (`-O2` iface) | fixed (`e45530b2f9`) | Exporting a function whose `-O2` unfolding passes a partially applied promoted constructor containing a `foreach` variable (e.g. `@('Node t)`) to a polymorphic function fails `typecheckIface` in importers with `Invalid retained constructor fields in interface`. |
+| `CseListLitCert.hs` | bug (`-O2` certification) | open (`0f45ea860f`, fix queued for Wave 13) | A recursive function using a list literal `[V Z, V Z]` identical to an exported 0-ary constant `c` in the same module compiles at `-O0` and `-O2 -fno-cse`, but fails at `-O2` with GHC-68947 because CSE shares `c` and post-Simplifier `finalCoreSourceFamilies` withdraws the source table. |
+| `O0DepDropUnfoldings.hs` | bug (`-O0` unfoldings) | open (`0f45ea860f`, fix queued for Wave 13) | Any module containing a genuine `DepFunTy` (`foreach (x :: a) -> x :~: x`) skips both `simpleOptPgm` and `Simplifier` at `-O0`, leaving all top-level bindings in Desugar's monolithic `Rec` block and writing `0` unfoldings to `.hi` even with `-fexpose-all-unfoldings -fno-omit-interface-pragmas`. |

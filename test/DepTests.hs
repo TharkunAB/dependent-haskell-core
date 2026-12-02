@@ -9,7 +9,7 @@ module DepTests (depTests) where
 import DHCore.Dep.Check (Checked (..), RCoChecked (..), checkClosed, checkRCoClosed, wfSig)
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
-import DHCore.Dep.EraseThm (eraseSteps, eraseTerm, evalRTerm)
+import DHCore.Dep.EraseThm (ReflectSteps (..), eraseSteps, eraseTerm, evalRTerm, reflectSteps)
 import DHCore.Dep.Force (derivSize, rcoSize, rolesOkSize, wfSigSize)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
@@ -17,6 +17,7 @@ import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Role (..), RoleTable, Sig, Slot (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
+import Data.Type.Equality ((:~:) (Refl))
 
 -- | The natural numbers @0@ through @11@, for indices and positions.
 n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11 :: Nat
@@ -1426,7 +1427,8 @@ starLength StarRefl = 0
 starLength (StarStep _ ss) = 1 + starLength ss
 
 {- | Type check and evaluate a closed expression to a value, forcing its
-derivations and verifying multi-step type erasure ('eraseSteps' and 'evalRTerm').
+derivations and verifying both forward and converse multi-step type erasure
+('eraseSteps', 'reflectSteps', and 'evalRTerm').
 -}
 evalClosed :: Sig -> Expr -> Either String (Expr, Ty, Int, Int)
 evalClosed sig e = case checkClosed sig e of
@@ -1438,10 +1440,12 @@ evalClosed sig e = case checkClosed sig e of
                 derivSize dv `seq`
                     let rss = eraseSteps sig ws e d ss
                         rsteps = starLength rss
-                     in case evalRTerm n100 (eraseTerm e) of
-                            Just rv | rv == eraseTerm v -> rsteps `seq` Right (v, a, starLength ss, rsteps)
-                            Just rv -> Left ("erased evaluator mismatch: got " ++ show rv ++ ", expected " ++ show (eraseTerm v))
-                            Nothing -> Left "erased evaluator out of fuel"
+                     in case reflectSteps sig ws e d rss of
+                            ReflectSteps _ ssRefl Refl ->
+                                starLength ssRefl `seq` case evalRTerm n100 (eraseTerm e) of
+                                    Just rv | rv == eraseTerm v -> rsteps `seq` Right (v, a, starLength ss, rsteps)
+                                    Just rv -> Left ("erased evaluator mismatch: got " ++ show rv ++ ", expected " ++ show (eraseTerm v))
+                                    Nothing -> Left "erased evaluator out of fuel"
   where
     n100 = iterate Succ Zero !! 100
 
