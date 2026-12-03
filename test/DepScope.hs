@@ -38,6 +38,11 @@ scopeTests =
             Nothing -> False
         )
     , ("reject a free index in closed reflexive role evidence", isNothing (checkRCoClosed [] (R.RCoRefl (R.TVar Zero))))
+    , ("finite application steps its function", reducesTo (R.EApp lazyFlag flag) (R.EApp flag flag))
+    , ("finite package steps its payload", reducesTo (R.EPack R.TMatchability R.TMatchability lazyFlag) (R.EPack R.TMatchability R.TMatchability flag))
+    , ("finite case steps its scrutinee", reducesTo (R.ECaseMatch lazyFlag R.TMatchability flag other) (R.ECaseMatch flag R.TMatchability flag other))
+    , ("finite retained case extends its scrutinee evidence", reducesTo (R.ECaseR R.TMatchability lazyFlag refl R.TMatchability []) (R.ECaseR R.TMatchability flag (R.CoTrans refl (R.CoStep lazyFlag flag)) R.TMatchability []))
+    , ("finite case selects a cast flag", reducesTo (R.ECaseMatch (R.ECastR other (R.RCoRefl R.TMatchability)) R.TMatchability flag other) other)
     , ("finite nominal evidence beta reaches its body", reducesTo (R.ECoApp (R.ECoLam R.TMatchability R.TMatchability flag) (R.CoRefl R.TMatchability)) flag)
     , ("finite representational evidence beta reaches its body", reducesTo (R.ECoAppR (R.ECoLamR R.TMatchability R.TMatchability flag) (R.RCoRefl R.TMatchability)) flag)
     , ("nominal reflexivity checks the scope of its entire operand", isNothing (coSynth [] NoRoles [] (R.CoRefl rawType)))
@@ -57,6 +62,9 @@ scopeTests =
     , ("literal result annotation remains in the outer scope", isNothing (I.elaborateE Zero Zero (R.ECaseLit flag (R.TVar Zero) [] [] (R.EVar Zero))))
     ]
   where
+    refl = R.CoRefl R.TMatchability
+    other = R.EMatch R.Unmatchable
+    lazyFlag = R.ELet R.TMatchability flag (R.EVar Zero)
     flag = R.EMatch R.Matchable
     rawApp = R.ECoApp (R.EVar Zero) (R.CoVar Zero)
     rawType = R.TTm rawApp

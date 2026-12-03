@@ -993,8 +993,9 @@ The current 8d/8e/8f checkpoint checks required and invisible retained
 binders, strict signed and character literal cases, and ordinary and
 retained case congruence. It stores finite variable positions in the
 syntax for declarations, expressions, types, kinds and coercions. Synthesis
-uses the finite syntax. Direct binder reductions preserve both bounds.
-Extend the other operational rules and the preservation judgments to
+uses the finite syntax. Binder reductions preserve both bounds under applications, packages, casts,
+and scrutinees. Flag selection preserves both bounds directly.
+Extend the remaining operational rules and the preservation judgments to
 finite syntax. General lexical existential opening still needs transport
 of an arbitrary packaged witness.
 

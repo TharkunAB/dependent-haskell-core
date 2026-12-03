@@ -2,16 +2,17 @@
 
 ## Local slice 8 and 9 checkpoint
 
-The combined kernel passed 521/521 checks at `-O0` with Core and STG lint.
-The same build passed all 12 raw Core probe groups. All 14 fixed native
+The finite evaluation-context increment passed 526/526 kernel checks at
+`-O0` with Core and STG lint. Its predecessor, `6195b40`, passed
+521/521 at both `-O0` and `-O2`. The combined O0 executable also
+passed all 12 raw Core probe groups. All 14 fixed native
 modules compiled. The importer checked 60/128 bindings and skipped 68.
 It retained every previously checked binding. The two local controls
 checked 7/9. Across 57 stock compiler inputs the importer checked
 203/455, up from 139/455 on the 488-test checkpoint. It skipped 252,
-with zero failures or timeouts. That survey used the combined importer
-before the open-family mask refinement.
+with zero failures or timeouts. The final open-family importer reproduced both corpus results.
 
-The compiler classified 3,418/3,685 standalone bindings total (92.75%)
+For the 521-test kernel, the compiler classified 3,418/3,685 standalone bindings total (92.75%)
 in 59 kernel modules. It reported 253 unknown, 14 partial, and zero
 assumed. This excludes 74 dictionary entries. All 14 partial verdicts
 cite calls to `completeR` in the closed head-discrimination lemmas.
@@ -19,8 +20,11 @@ The compiler reports `completeR` itself as unknown. The per-binding
 diagnostics and their source modules are in the local totality report.
 
 The finite checker covers expressions, types, kinds and both coercion roles.
-Direct binder reductions carry finite bounds. The remaining operational
-rules and the preservation proof still use raw projections. The checker
+Direct binder reductions carry finite bounds under term, type and evidence
+applications, packages, both casts and four kinds of case scrutinee. A
+retained case extends its evidence when the scrutinee steps. Flag selection
+also returns a branch in its original scope. Constructor-field reduction,
+cast pushing and the preservation judgment still use raw projections. The checker
 supports role-specific evidence binders, strict primitive fields, target
 word sizes, IEEE literal bits, guarded family axioms, selected forall
 coercions, and saturated promoted constructors with supported telescopes.
