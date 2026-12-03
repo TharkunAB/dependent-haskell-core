@@ -2329,6 +2329,7 @@ trExpr env expr = case expr of
                     , varType w2 `eqType` varType nativeInner
                     , idType p2 `eqType` TySubst.substTyWith [nativeInner] [R.TyVarTy w2] schema2
                     , all (\v -> not (v `elemVarSet` tyCoVarsOfType result)) [witness, payload, w2, p2] -> do
+                        unless (idType cb `eqType` idType p2) (failM "nested package case binder differs from its payload type")
                         found <- tryM $ do
                             let inner = BVar p2 : BVar w2 : BVar payload : BVar witness : env
                                 dropAt n es
@@ -2364,6 +2365,7 @@ trExpr env expr = case expr of
                     , demanded == payload
                     , let resultVars = tyCoVarsOfType result
                     , not (witness `elemVarSet` resultVars || payload `elemVarSet` resultVars) -> do
+                        unless (idType caseBinder `eqType` idType payload) (failM "package case binder differs from its payload type")
                         matched <- trCase (BVar payload : BVar witness : env) (Core.Var payload) caseBinder result alternatives
                         case matched of
                             ELet _ (EVar Zero) (ECase (EVar Zero) _ arms)

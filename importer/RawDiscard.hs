@@ -12,7 +12,7 @@ import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy)
+import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, unitTy)
 import qualified GHC.Core as Core
 import GHC.Core.FVs (exprFreeVars)
 import GHC.Core.Lint (lintExpr)
@@ -161,4 +161,22 @@ checkOpenings flags = do
     case wrongBinder of
         Left err | "existential unpack:" `isPrefixOf` err -> pure ()
         _ -> fail ("wrongBinder: expected a binder mismatch, got " ++ show wrongBinder)
+    [wa, wb, pkgId, innerId, fieldId, caseId] <- take 6 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'p'
+    let index v name = Var.mkTyVar (mkSysTvName v (fsLit name)) boolTy
+        wa' = index wa "a"
+        wb' = index wb "b"
+        innerTy = Rep.ExistsTy Var.ExplicitExists wb' boolTy
+        nestedTy = Rep.ExistsTy Var.ExplicitExists wa' innerTy
+        root = val pkgId "root" nestedTy
+        inner = val innerId "inner" innerTy
+        field = val fieldId "field" boolTy
+        nestedCase binderTy = Core.Lam outer (Core.Lam root (Core.Unpack wa' inner (Core.Var root) (Core.Unpack wb' field (Core.Var inner) (Core.Case (Core.Var field) (val caseId "caseBinder" binderTy) boolTy [Core.Alt Core.DEFAULT [] (Core.Var outer)]))))
+    (nestedSig, _, positive) <- importRhs "typedNestedCase" (nestedCase boolTy)
+    case positive of
+        Right e | Just (Checked _ _ d) <- checkClosed nestedSig e, derivSize d > 0 -> pure ()
+        _ -> fail ("typedNestedCase: expected a checked case, got " ++ show positive)
+    (_, _, forged) <- importInvalid "wrongNestedCaseBinder" (nestedCase unitTy)
+    case forged of
+        Left "nested package case binder differs from its payload type" -> pure ()
+        _ -> fail ("wrongNestedCaseBinder: expected the native binder mismatch, got " ++ show forged)
     putStrLn "PASS raw existential pack, lexical payload and witness use, lazy openings and rejection controls"
