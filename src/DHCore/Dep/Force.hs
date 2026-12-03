@@ -206,6 +206,8 @@ coArgsSize (CoArgsCons c cs) = 1 + coSize c + coArgsSize cs
 
 -- | Force a representational coercion derivation.
 rcoSize :: RCoHas sig g rco t1 t2 -> Int
+rcoSize (RCPackKind v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
+rcoSize (RCPackField v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
 rcoSize RCRefl = 1
 rcoSize (RCVar l) = 1 + entrySize l
 rcoSize (RCCoArrLR d) = 1 + rcoSize d
@@ -488,6 +490,8 @@ tyHeadSize THExists = 1
 apartSize :: Apart t1 t2 -> Int
 apartSize (ApartLit Refl (Left Refl)) = 1
 apartSize (ApartLit Refl (Right Refl)) = 1
+apartSize (ApartMatch n) = 1 + neqSize n
+apartSize (ApartArrMatch n) = 1 + neqSize n
 apartSize (ApartPro n) = 1 + neqSize n
 apartSize (ApartCon n) = 1 + neqSize n
 apartSize (ApartHead h1 h2 n) = 1 + tyHeadSize h1 + tyHeadSize h2 + neqSize n
@@ -569,6 +573,7 @@ freshRCoSize (FRCoVar n) = 1 + neqSize n
 freshRCoSize (FRCoRCoRCoArrL p) = 1 + freshRCoSize p
 freshRCoSize (FRCoRCoRCoArrR p) = 1 + freshRCoSize p
 freshRCoSize (FRCoRCoRCoInst p q) = 1 + freshRCoSize p + freshRCoSize q
+freshRCoSize (FRCoRCoPackPush l r p co) = 1 + freshTySize l + freshTySize r + freshESize p + freshRCoSize co
 freshRCoSize (FRCoRCoRefl t) = 1 + freshTySize t
 freshRCoSize (FRCoRCoSym r) = 1 + freshRCoSize r
 freshRCoSize (FRCoRCoTrans r1 r2) = 1 + freshRCoSize r1 + freshRCoSize r2

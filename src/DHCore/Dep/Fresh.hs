@@ -222,6 +222,7 @@ type FreshRCo :: Nat -> RCo -> Type
 data FreshRCo x t where
     FRCoVar :: Neq x y -> FreshRCo x (RCoVar y)
     FRCoRCoRefl :: FreshTy x a0 -> FreshRCo x (RCoRefl a0)
+    FRCoRCoPackPush :: FreshTy x a0 -> FreshTy x a1 -> FreshE x a2 -> FreshRCo x a3 -> FreshRCo x (RCoPackPush a0 a1 a2 a3)
     FRCoRCoSym :: FreshRCo x a0 -> FreshRCo x (RCoSym a0)
     FRCoRCoTrans :: FreshRCo x a0 -> FreshRCo x a1 -> FreshRCo x (RCoTrans a0 a1)
     FRCoRCoSub :: FreshCo x a0 -> FreshRCo x (RCoSub a0)
@@ -486,6 +487,11 @@ adjacentShiftRCo :: FreshRCo c t -> shiftRCo (Succ c) t :~: shiftRCo c t
 adjacentShiftRCo (FRCoVar neq) = case adjacentShiftVar neq of Refl -> Refl
 adjacentShiftRCo (FRCoRCoRefl p0) = case adjacentShiftTy p0 of
     Refl -> Refl
+adjacentShiftRCo (FRCoRCoPackPush p0 p1 p2 p3) = case adjacentShiftTy p0 of
+    Refl -> case adjacentShiftTy p1 of
+        Refl -> case adjacentShiftE p2 of
+            Refl -> case adjacentShiftRCo p3 of
+                Refl -> Refl
 adjacentShiftRCo (FRCoRCoSym p0) = case adjacentShiftRCo p0 of
     Refl -> Refl
 adjacentShiftRCo (FRCoRCoTrans p0 p1) = case adjacentShiftRCo p0 of
@@ -743,6 +749,7 @@ freshShiftCos c (CosCons p q) = CosCons (freshShiftCo c p) (freshShiftCos c q)
 freshShiftRCo :: forall x t. foreach (c :: Nat) -> FreshRCo x t -> FreshRCo (shiftVar c x) (shiftRCo c t)
 freshShiftRCo c (FRCoVar n) = FRCoVar (neqShift c n)
 freshShiftRCo c (FRCoRCoRefl p0) = FRCoRCoRefl (freshShiftTy c p0)
+freshShiftRCo c (FRCoRCoPackPush p0 p1 p2 p3) = FRCoRCoPackPush (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE c p2) (freshShiftRCo c p3)
 freshShiftRCo c (FRCoRCoSym p0) = FRCoRCoSym (freshShiftRCo c p0)
 freshShiftRCo c (FRCoRCoTrans p0 p1) = FRCoRCoTrans (freshShiftRCo c p0) (freshShiftRCo c p1)
 freshShiftRCo c (FRCoRCoSub p0) = FRCoRCoSub (freshShiftCo c p0)
@@ -999,6 +1006,11 @@ freshIndepRCo (FRCoVar n) = case neqThick n of
     Thicked Refl -> Refl
 freshIndepRCo (FRCoRCoRefl p0) = case freshIndepTy @s @s' p0 of
     Refl -> Refl
+freshIndepRCo (FRCoRCoPackPush p0 p1 p2 p3) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepTy @s @s' p1 of
+        Refl -> case freshIndepE @s @s' p2 of
+            Refl -> case freshIndepRCo @s @s' p3 of
+                Refl -> Refl
 freshIndepRCo (FRCoRCoSym p0) = case freshIndepRCo @s @s' p0 of
     Refl -> Refl
 freshIndepRCo (FRCoRCoTrans p0 p1) = case freshIndepRCo @s @s' p0 of
@@ -1257,6 +1269,7 @@ freshShiftedCos c (a : as) = CosCons (freshShiftedCo c a) (freshShiftedCos c as)
 freshShiftedRCo :: foreach (c :: Nat) (t :: RCo) -> FreshRCo c (shiftRCo c t)
 freshShiftedRCo c (RCoVar y) = FRCoVar (neqShifted c y)
 freshShiftedRCo c (RCoRefl a0) = FRCoRCoRefl (freshShiftedTy c a0)
+freshShiftedRCo c (RCoPackPush a0 a1 a2 a3) = FRCoRCoPackPush (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE c a2) (freshShiftedRCo c a3)
 freshShiftedRCo c (RCoSym a0) = FRCoRCoSym (freshShiftedRCo c a0)
 freshShiftedRCo c (RCoTrans a0 a1) = FRCoRCoTrans (freshShiftedRCo c a0) (freshShiftedRCo c a1)
 freshShiftedRCo c (RCoSub a0) = FRCoRCoSub (freshShiftedCo c a0)
@@ -1404,6 +1417,7 @@ freshSubstCos c (a : as) lt fr (CosCons p q) = CosCons (freshSubstCo c a lt fr p
 freshSubstRCo :: forall x s. foreach (c :: Nat) (t :: RCo) -> LTNat x c -> FreshRepl x s -> FreshRCo x t -> FreshRCo x (substRCo c s t)
 freshSubstRCo c (RCoVar y) lt fr (FRCoVar n) = freshVarRCo fr (thickNeq c y lt n)
 freshSubstRCo c (RCoRefl a0) lt fr (FRCoRCoRefl p0) = FRCoRCoRefl (freshSubstTy c a0 lt fr p0)
+freshSubstRCo c (RCoPackPush a0 a1 a2 a3) lt fr (FRCoRCoPackPush p0 p1 p2 p3) = FRCoRCoPackPush (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE c a2 lt fr p2) (freshSubstRCo c a3 lt fr p3)
 freshSubstRCo c (RCoSym a0) lt fr (FRCoRCoSym p0) = FRCoRCoSym (freshSubstRCo c a0 lt fr p0)
 freshSubstRCo c (RCoTrans a0 a1) lt fr (FRCoRCoTrans p0 p1) = FRCoRCoTrans (freshSubstRCo c a0 lt fr p0) (freshSubstRCo c a1 lt fr p1)
 freshSubstRCo c (RCoSub a0) lt fr (FRCoRCoSub p0) = FRCoRCoSub (freshSubstCo c a0 lt fr p0)
@@ -1578,6 +1592,7 @@ freshFlagCos x (a : as) = freshBoth (freshFlagCo x a) (freshFlagCos x as)
 freshFlagRCo :: Nat -> RCo -> Bool
 freshFlagRCo x (RCoVar y) = freshIndex x y
 freshFlagRCo x (RCoRefl a0) = freshFlagTy x a0
+freshFlagRCo x (RCoPackPush a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagE x a2) (freshFlagRCo x a3)))
 freshFlagRCo x (RCoSym a0) = freshFlagRCo x a0
 freshFlagRCo x (RCoTrans a0 a1) = freshBoth (freshFlagRCo x a0) (freshFlagRCo x a1)
 freshFlagRCo x (RCoSub a0) = freshFlagCo x a0
@@ -1973,6 +1988,15 @@ freshDecisionRCo x (RCoVar y) = case indexDecision x y of
 freshDecisionRCo x (RCoRefl a0) = case freshDecisionTy x a0 of
     Mentioned refute -> Mentioned (\(FRCoRCoRefl p) -> refute p)
     ProvenFresh p0 -> ProvenFresh (FRCoRCoRefl p0)
+freshDecisionRCo x (RCoPackPush a0 a1 a2 a3) = case freshDecisionTy x a0 of
+    Mentioned refute -> Mentioned (\(FRCoRCoPackPush p _ _ _) -> refute p)
+    ProvenFresh p0 -> case freshDecisionTy x a1 of
+        Mentioned refute -> Mentioned (\(FRCoRCoPackPush _ p _ _) -> refute p)
+        ProvenFresh p1 -> case freshDecisionE x a2 of
+            Mentioned refute -> Mentioned (\(FRCoRCoPackPush _ _ p _) -> refute p)
+            ProvenFresh p2 -> case freshDecisionRCo x a3 of
+                Mentioned refute -> Mentioned (\(FRCoRCoPackPush _ _ _ p) -> refute p)
+                ProvenFresh p3 -> ProvenFresh (FRCoRCoPackPush p0 p1 p2 p3)
 freshDecisionRCo x (RCoSym a0) = case freshDecisionRCo x a0 of
     Mentioned refute -> Mentioned (\(FRCoRCoSym p) -> refute p)
     ProvenFresh p0 -> ProvenFresh (FRCoRCoSym p0)
@@ -2381,6 +2405,7 @@ unsubstFreshRCo x _ _ (RCoVar y) lt fresh = case Ord.tri x y of
     Ord.TriGt _ eq le -> FRCoVar (NeqGt (Ord.triGtToLt eq le))
     Ord.TriEq Refl -> case thickLtE lt of Refl -> case fresh of FRCoVar n -> neqIrrefl n
 unsubstFreshRCo x c s (RCoRefl a0) lt (FRCoRCoRefl p0) = FRCoRCoRefl (unsubstFreshTy x c s a0 lt p0)
+unsubstFreshRCo x c s (RCoPackPush a0 a1 a2 a3) lt (FRCoRCoPackPush p0 p1 p2 p3) = FRCoRCoPackPush (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshE x c s a2 lt p2) (unsubstFreshRCo x c s a3 lt p3)
 unsubstFreshRCo x c s (RCoSym a0) lt (FRCoRCoSym p0) = FRCoRCoSym (unsubstFreshRCo x c s a0 lt p0)
 unsubstFreshRCo x c s (RCoTrans a0 a1) lt (FRCoRCoTrans p0 p1) = FRCoRCoTrans (unsubstFreshRCo x c s a0 lt p0) (unsubstFreshRCo x c s a1 lt p1)
 unsubstFreshRCo x c s (RCoSub a0) lt (FRCoRCoSub p0) = FRCoRCoSub (unsubstFreshCo x c s a0 lt p0)

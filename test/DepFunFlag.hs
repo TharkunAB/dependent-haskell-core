@@ -6,7 +6,8 @@ module DepFunFlag (funFlagTests) where
 import DHCore.Dep.Check
 import DHCore.Dep.EraseThm.Step (eraseTerm)
 import DHCore.Dep.Force
-import DHCore.Dep.Preserve.Package (PackageView (..), transportApplied, transportFunFlag)
+import DHCore.Dep.Preserve.Package (PackageView (..), transportApplied, transportFunFlag, transportPackageValue)
+import DHCore.Dep.Step (Value (VMatch))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Maybe (isJust)
@@ -49,6 +50,21 @@ recovered s fc = case wfSig s of
                         _ -> False
                 Nothing -> False
     Nothing -> False
+
+-- | Transport through the projected field without recovering its construction path.
+generalField :: foreach (s :: Sig) (co :: RCo) -> Bool
+generalField s co = case checkRCoClosed s co of
+    Just (RCoChecked ws _ _ l@(TExists f k1 b1) r@(TExists _ k2 b2) gamma) ->
+        let cr = checkRolesOf s ws
+            w = TCon Zero
+            e = EMatch Unmatchable
+         in case (check s cr [] (EPack l w e) l, checkKind s cr [] r KType) of
+                (Just dp, Just target) -> case transportPackageValue s f k1 b1 k2 b2 w e co ws VMatch dp target gamma of
+                    PackageView (Is (TCast (TCon Zero) (RCoSym (RCoPackPush _ _ _ _)))) (Is e2) kw de Refl ->
+                        kindSize kw > 0 && derivSize de > 0 && eraseTerm e2 == eraseTerm e
+                    _ -> False
+                _ -> False
+    _ -> False
 
 checksAt :: Ty -> Bool
 checksAt target = case wfSig sig of
@@ -172,6 +188,7 @@ funFlagTests =
            , ("an algebraic package with a divergent quantified payload transports without forcing", nestedPackage)
            , ("dependent reflexive forall rejects an unlifted body", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllFunBody unmatchableTy flagCo KType KType (TPrim PInt))))))
            , ("dependent reflexive forall rejects a witness applied at the wrong kind", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllFunBody unmatchableTy flagCo KType KType (TApp (TVar Zero) (TTm (EMatch Matchable))))))))
+           , ("arbitrary projected package field adapts the original witness", generalField sig fieldCo)
            , ("constant-body forall accepts the changed flag", checksAt (TAll unmatchableTy (KFun (TTm redex) KType KType) TMatchability))
            , ("constant-body forall rejects a changed kind domain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) (KTy TMatchability) KType) TMatchability)))
            , ("constant-body forall rejects a changed kind codomain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) KType (KTy TMatchability)) TMatchability)))

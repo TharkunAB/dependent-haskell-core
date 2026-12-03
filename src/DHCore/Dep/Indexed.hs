@@ -115,6 +115,7 @@ type RCo :: Scope -> Type
 data RCo s where
     RCoVar :: Fin d -> RCo (Bounds d n)
     RCoRefl :: Ty (Bounds d n) -> RCo (Bounds d n)
+    RCoPackPush :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> RCo (Bounds d n) -> RCo (Bounds d n)
     RCoSym :: RCo (Bounds d n) -> RCo (Bounds d n)
     RCoTrans :: RCo (Bounds d n) -> RCo (Bounds d n) -> RCo (Bounds d n)
     RCoSub :: Co (Bounds d n) -> RCo (Bounds d n)
@@ -244,6 +245,7 @@ forgetCo (CoGReflFun x0 x1) = R.CoGReflFun (forgetTy x0) (forgetRCo x1)
 forgetRCo :: forall {s :: Scope}. RCo s -> R.RCo
 forgetRCo (RCoVar i) = R.RCoVar (finToNat i)
 forgetRCo (RCoRefl x0) = R.RCoRefl (forgetTy x0)
+forgetRCo (RCoPackPush x0 x1 x2 x3) = R.RCoPackPush (forgetTy x0) (forgetTy x1) (forgetE x2) (forgetRCo x3)
 forgetRCo (RCoSym x0) = R.RCoSym (forgetRCo x0)
 forgetRCo (RCoTrans x0 x1) = R.RCoTrans (forgetRCo x0) (forgetRCo x1)
 forgetRCo (RCoSub x0) = R.RCoSub (forgetCo x0)
@@ -566,6 +568,12 @@ elaborateRCo d n (R.RCoVar x) = position d x >>=? \(Position i) -> Just (ImageRC
 elaborateRCo d n (R.RCoRefl x0) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         Just (ImageRCo (Is (RCoRefl y0)) Refl)
+elaborateRCo d n (R.RCoPackPush x0 x1 x2 x3) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
+            elaborateE d n x2 >>=? \(ImageE (Is y2) Refl) ->
+                elaborateRCo d n x3 >>=? \(ImageRCo (Is y3) Refl) ->
+                    Just (ImageRCo (Is (RCoPackPush y0 y1 y2 y3)) Refl)
 elaborateRCo d n (R.RCoSym x0) =
     elaborateRCo d n x0 >>=? \(ImageRCo (Is y0) Refl) ->
         Just (ImageRCo (Is (RCoSym y0)) Refl)

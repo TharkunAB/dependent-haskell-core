@@ -56,7 +56,7 @@ import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, platformMaxInt, platformMaxWord, platformMinInt)
 import GHC.Types.Basic (LeftOrRight (..))
-import GHC.Types.Id (Id, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, sourceTableId_maybe)
+import GHC.Types.Id (Id, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, setIdType, sourceTableId_maybe)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, nameModule_maybe)
@@ -900,9 +900,14 @@ promotedGadt env promoted dc args app = do
         (userArgs, fieldArgs) = splitAt (length userVars) args
         binders = [v | Bndr v _ <- tyConBinders promoted]
     supportedAlgTyCon parent
-    unless (null theta && not (retainedTele dc) && all isTyVar existentials
-        && take (length userVars) binders == userVars && length binders == length userVars + length fields) $
-        failM ("unsupported promoted constructor telescope: " ++ pp dc)
+    unless
+        ( null theta
+            && not (retainedTele dc)
+            && all isTyVar existentials
+            && take (length userVars) binders == userVars
+            && length binders == length userVars + length fields
+        )
+        $ failM ("unsupported promoted constructor telescope: " ++ pp dc)
     unless (length args == length binders) $
         failM ("unsaturated promoted constructor: " ++ pp app)
     case splitTyConApp_maybe (typeKind app) of
@@ -2105,6 +2110,9 @@ trExpr env expr = case expr of
                     , not (witness `elemVarSet` fvs || payload `elemVarSet` fvs) ->
                         -- Keep the scrutinee so the kernel checks it before erasure.
                         ELet <$> trTy env pkgTy <*> trExpr env pkg <*> (shiftE Zero <$> trExpr env body)
+                _
+                    | Just rhs <- repackBody witness payload pkgTy body ->
+                        ELet <$> trTy env pkgTy <*> trExpr env pkg <*> trExpr (BVar (setIdType payload pkgTy) : env) rhs
                 _ -> unsupportedOpening
         | otherwise -> unsupportedOpening
   where
@@ -2117,6 +2125,31 @@ trExpr env expr = case expr of
                 co : _ -> isCoVar co && length bs == length exs + length eqSpec + length theta + length (dataConTeleBndrs dc) + length args + 1
                 [] -> False
     retainedAlt _ = False
+
+{- Note [Lexical repack of an opaque existential]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A repack at the original schema, witness, and payload has the type and
+runtime representation of the unopened package. Bind the package in a
+lazy let. Replace each exact repack with that let variable. The native
+payload Id supplies its unique, so reject every other use of either
+private binder, including uses in lambda binder types. Under a lambda
+this keeps the package suspended until the body demands it.
+-}
+
+-- | Replace exact repacks under ordinary applications and lambdas.
+repackBody :: Var -> Id -> R.Type -> Core.CoreExpr -> Maybe Core.CoreExpr
+repackBody witness payload pkgTy = go
+  where
+    independent e =
+        let fvs = exprFreeVars e
+         in not (witness `elemVarSet` fvs || payload `elemVarSet` fvs)
+    go e | independent e = Just e
+    go (Core.Pack schema (R.TyVarTy w) (Core.Var p))
+        | w == witness, p == payload, schema `eqType` pkgTy = Just (Core.Var (setIdType payload pkgTy))
+    go (Core.App f x) = Core.App <$> go f <*> go x
+    go (Core.Lam b e)
+        | b /= witness, b /= payload, independent (Core.Type (varType b)) = Core.Lam b <$> go e
+    go _ = Nothing
 
 -- | Substitute the selected literal for the whole-case binder in each arm.
 trCaseMatch :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
@@ -2828,6 +2861,7 @@ outerHeadTag t = case tyHeadOf t of
 -- | Whether a type has a rigid outer head constructor.
 hasOuterHead :: Ty -> Bool
 hasOuterHead (TTm (ELit _)) = True
+hasOuterHead (TTm (EMatch _)) = True
 hasOuterHead t = case outerHeadTag t of
     Just _ -> True
     Nothing -> False
@@ -2895,6 +2929,7 @@ types with distinct outer heads ('Apart'), if there is one.
 -}
 apartCo :: Ty -> Ty -> Maybe (Co -> Co)
 apartCo a@(TTm (ELit _)) b@(TTm (ELit _)) = id <$ apartDec a b
+apartCo a@(TTm (EMatch _)) b@(TTm (EMatch _)) = id <$ apartDec a b
 apartCo (TPro d1 i _ fs) (TPro d2 j _ gs)
     | d1 /= d2 || i /= j = Just id
     | otherwise = case [f . CoNth (nat k) | (k, (f1, f2)) <- zip [0 :: Int ..] (zip fs gs), Just f <- [apartCo f1 f2]] of
@@ -2908,9 +2943,11 @@ apartCo (TApp f1 a1) (TApp f2 a2)
         Just g -> Just (g . CoAppL)
         Nothing -> (. CoAppR) <$> apartCo a1 a2
     | otherwise = Nothing
-apartCo (TArr _ a1 b1) (TArr _ a2 b2) = case apartCo a1 a2 of
-    Just f -> Just (f . CoDom)
-    Nothing -> (. CoCod) <$> apartCo b1 b2
+apartCo t1@(TArr _ a1 b1) t2@(TArr _ a2 b2)
+    | Just _ <- apartDec t1 t2 = Just id
+    | otherwise = case apartCo a1 a2 of
+        Just f -> Just (f . CoDom)
+        Nothing -> (. CoCod) <$> apartCo b1 b2
 apartCo t1 t2
     | Just h1 <- outerHeadTag t1
     , Just h2 <- outerHeadTag t2

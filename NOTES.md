@@ -4,6 +4,24 @@ What Dependent Haskell made easy, what was awkward, and the compiler
 limitations and bugs that this spike found. Compiler: the Dependent Haskell
 fork (TharkunAB/dependent-ghc, branch `dependent-haskell`, GHC 10.1; current verified rev `85da58eb0a`).
 
+## Finite targets and package transport
+
+Weakening a local finite source at its upper bound does not change it.
+The step relation commutes with weakening. Determinism equates the target
+of the shifted step with the original target. The structural converse for
+weakening reconstructs a finite expression from that equality. This
+proof needs neither typing nor signature formation. The same argument
+for coercion endpoints recovers every target argument in a constructor
+cast. A declaration has separate bounds for type and evidence variables.
+
+Package transport uses the consistency join of the existential types.
+At a concrete package value, the join supplies a target witness kind
+and a representational equality for the instantiated field. The
+resulting field has the same runtime erasure as the suspended source
+field. The two internal uses of this evidence require the original
+coercion and the concrete witness. The importer cannot assert them on
+its own.
+
 ## Primitive fields and family equations
 
 A constructor with a primitive field evaluates the field before it becomes
@@ -547,11 +565,16 @@ The importer refuses a reflexive `Type`-kinded argument of a
 reason): a shape with no argument form in `CoCall`, whose arguments are
 coercions at index kinds.
 
-The kernel has no `Co_Case` (a congruence for matches) and no general
-lifting through an expression context, because GHC Core does not produce
-them. Each one is a strict extension for later: a new coercion form with
-its rule, its completeness case (a congruence of the parallel rewrite
-relation) and its `Agree` case.
+Pico's case congruence appears in Figure 5.8, page 108. A proof relates
+the result annotations, the two scrutinees, and each pair of alternatives.
+Both reconstructed cases must typecheck. Section 5.5.1 represents pattern
+binders with lambdas in the alternatives. The kernel follows this form
+in `CCase`. Its retained variant `CCaseR` also checks the saved index and
+refinement coercion at each endpoint. Completeness lifts the scrutinee
+and alternative joins through `UCase` or `UCaseR`. A cast by either proof
+takes zero runtime steps. The pinned compiler has no `Coercion`
+constructor for case congruence. The native importer checks case terms.
+General lifting through expression binders remains separate.
 
 ### Relevance in types: an entry form, not a context invariant
 

@@ -30,6 +30,9 @@ module DHCore.Dep.Check (
     stepOf (..),
     Synth (..),
     synth (..),
+    InferredIn (..),
+    synthIn (..),
+    checkIn (..),
     check (..),
     wfSig (..),
     Checked (..),
@@ -45,6 +48,8 @@ import DHCore.Dep.Family.Equation
 import DHCore.Dep.Family.Select (selectAt)
 import DHCore.Dep.Fresh (freshDecTy, neqDec)
 import qualified DHCore.Dep.Indexed as I
+import qualified DHCore.Dep.Indexed.Context as IC
+import qualified DHCore.Dep.Indexed.Params as IP
 import qualified DHCore.Dep.Indexed.Reduce as I
 import DHCore.Dep.Prim (eqPrimTy (..), litLT (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
@@ -358,11 +363,11 @@ checkFiniteKFields _ _ _ _ _ = Nothing
 data Stepped (sig :: Sig) (e :: Expr) where
     Stepped :: foreach (e' :: Expr) -> Step sig e e' -> Stepped sig e
 
--- | Reduce a binder in its original telescope when checking a step coercion.
-stepFinite :: forall {d :: Nat} {n :: Nat}. foreach (sig :: Sig) (e :: I.Expr (I.Bounds d n)) -> Maybe (Stepped sig (I.forgetE e))
-stepFinite sig e = case I.reduceBinder e of
+-- | Reduce a step coercion in the finite context that scopes both endpoints.
+stepFinite :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (e :: I.Expr (I.Bounds d n)) -> Maybe (Stepped sig (I.forgetE e))
+stepFinite d n sig e = case I.reduce d n sig e of
     Just (I.Reduced target step) -> Just (Stepped (I.forgetE target) step)
-    Nothing -> stepOf sig (I.forgetE e)
+    Nothing -> Nothing
 
 -- | Take an ordinary step or remove a representational cast at a strict field.
 fieldObservation :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Observation ELit (PrimFieldReduction sig) e)
@@ -606,8 +611,13 @@ coSynthFinite sig cr g (I.CoFamily f i ts actual) =
             lookupAt rules i >>=? \(Found rule li) -> case rule of
                 MkFamilyRule binds ps rhs ->
                     checkFiniteKArgs sig cr g ts binds [] >>=? \ka ->
-                        selectAt rules i (eraseTys (substParamsList (revTys (I.forgetTys ts)) (patternArgs Zero ps))) (eraseTys (revTys (I.forgetTys ts))) li >>=? \chosen ->
-                            eqTys (I.forgetTys actual) (substParamsList (revTys (I.forgetTys ts)) (patternArgs Zero ps)) >>=? \Refl -> Just (CoSynth (TFam f (substParamsList (revTys (I.forgetTys ts)) (patternArgs Zero ps))) (substParams (revTys (I.forgetTys ts)) rhs) (CFamily l li ka chosen))
+                        case IP.reverseArguments ts of
+                            I.ImageTys (Is env) Refl -> case IP.instantiateTys Zero IP.Root env (patternArgs Zero ps) of
+                                I.ImageTys (Is lhs) Refl ->
+                                    selectAt rules i (eraseTys (I.forgetTys lhs)) (eraseTys (I.forgetTys env)) li >>=? \chosen ->
+                                        eqTys (I.forgetTys actual) (I.forgetTys lhs) >>=? \Refl ->
+                                            case IP.instantiateTy Zero IP.Root env rhs of
+                                                I.ImageTy (Is t) Refl -> Just (CoSynth (TFam f (I.forgetTys lhs)) (I.forgetTy t) (CFamily l li ka chosen))
         MkDecl _ _ -> Nothing
         MkNewDecl _ _ -> Nothing
 coSynthFinite sig cr g (I.CoFamilyCong f cs) =
@@ -630,7 +640,7 @@ coSynthFinite sig cr g (I.CoAppR co) = coSynthFinite sig cr g co >>=? \(CoSynth 
 coSynthFinite sig cr g (I.CoPro d i ts kos) =
     coArgsSynth sig cr g kos >>=? \(CoArgsSynth fs1 fs2 ks) -> Just (CoSynth (TPro d i (I.forgetTys ts) fs1) (TPro d i (I.forgetTys ts) fs2) (CPro ks))
 coSynthFinite sig cr g (I.CoStep e e') =
-    stepFinite sig e >>=? \(Stepped e'' st) ->
+    stepFinite (lenCtx g) (lenCtx g) sig e >>=? \(Stepped e'' st) ->
         eqE e'' (I.forgetE e') >>=? \Refl ->
             synthRelevant sig cr g e' >>=? \(Synth _ de) ->
                 Just (CoSynth (TTm (I.forgetE e)) (reflect (I.forgetE e')) (CStep st de))
@@ -1371,6 +1381,8 @@ apartDec (TTm (ELit a)) (TTm (ELit b)) =
         case isTrue (litLT a b) Refl of
             Just lt -> Just (ApartLit same (Left lt))
             Nothing -> isTrue (litLT b a) Refl >>=? \gt -> Just (ApartLit same (Right gt))
+apartDec (TTm (EMatch m)) (TTm (EMatch u)) = ApartMatch <$> neqDec (matchFlagTag m) (matchFlagTag u)
+apartDec (TArr (TTm (EMatch m)) _ _) (TArr (TTm (EMatch u)) _ _) = ApartArrMatch <$> neqDec (matchFlagTag m) (matchFlagTag u)
 apartDec (TPro _ i _ _) (TPro _ j _ _) = neqDec i j >>=? \n -> Just (ApartPro n)
 apartDec (TCon d1) (TCon d2) = neqDec d1 d2 >>=? \n -> Just (ApartCon n)
 apartDec t1 t2 =
@@ -1420,12 +1432,36 @@ wfSig sig = wfDecls sig sig
 data Checked (sig :: Sig) (e :: Expr) where
     Checked :: WfSig sig -> foreach (a :: Ty) -> HasType sig [] e a -> Checked sig e
 
+-- | The inferred type and its derivation share the input telescope.
+data InferredIn (sig :: Sig) (g :: IC.Context n) (e :: I.Expr (IC.Local n)) where
+    InferredIn :: Is (t :: I.Ty (IC.Local n)) -> HasType sig (IC.forgetContext g) (I.forgetE e) (I.forgetTy t) -> InferredIn sig (g :: IC.Context n) e
+
+-- | Synthesize in a finite telescope and retain the result at that scope.
+synthIn :: forall {n :: Nat}. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: IC.Context n) (e :: I.Expr (IC.Local n)) -> Maybe (InferredIn sig g e)
+synthIn sig cr g e = case IC.contextLength g of
+    Refl -> case synthFinite sig cr (IC.forgetContext g) e of
+        Just (Synth a d) -> case I.elaborateTy (lenCtx (IC.forgetContext g)) (lenCtx (IC.forgetContext g)) a of
+            Just (I.ImageTy (Is t) Refl) -> Just (InferredIn (Is t) d)
+            Nothing -> Nothing
+        Nothing -> Nothing
+
+-- | Check a finite expression against an expected type in the same telescope.
+checkIn :: forall {n :: Nat}. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: IC.Context n) (e :: I.Expr (IC.Local n)) (a :: I.Ty (IC.Local n)) -> Maybe (HasType sig (IC.forgetContext g) (I.forgetE e) (I.forgetTy a))
+checkIn sig cr g e a = case IC.contextLength g of
+    Refl -> case synthFinite sig cr (IC.forgetContext g) e of
+        Just (Synth actual d) -> case eqTy actual (I.forgetTy a) of
+            Just Refl -> Just d
+            Nothing -> Nothing
+        Nothing -> Nothing
+
 -- | Check a signature and a closed expression.
 checkClosed :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Checked sig e)
 checkClosed sig e =
-    wfSig sig >>=? \ws ->
-        synth sig (checkRolesOf sig ws) [] e >>=? \(Synth a d) ->
-            Just (Checked ws a d)
+    wfSig sig >>=? \ws -> case I.elaborateE Zero Zero e of
+        Just (I.ImageE (Is term) Refl) -> case synthIn sig (checkRolesOf sig ws) IC.Empty term of
+            Just (InferredIn (Is a) d) -> Just (Checked ws (I.forgetTy a) d)
+            Nothing -> Nothing
+        Nothing -> Nothing
 
 -- | A representational coercion with its two types.
 data RCoSynth (sig :: Sig) (g :: List Entry) (rco :: RCo) where
@@ -1447,6 +1483,7 @@ rcoSynthFinite _ _ g (I.RCoVar x) =
     case lookupFinite g x of
         FoundEntry (ECoerR t1 t2) l -> Just (RCoSynth t1 t2 (RCVar l))
         _ -> Nothing
+rcoSynthFinite _ _ _ (I.RCoPackPush _ _ _ _) = Nothing
 rcoSynthFinite _ _ _ (I.RCoRefl t) = Just (RCoSynth (I.forgetTy t) (I.forgetTy t) RCRefl)
 rcoSynthFinite sig cr g (I.RCoSym rco) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> Just (RCoSynth t2 t1 (RCSym d))
 rcoSynthFinite sig cr g (I.RCoTrans r1 r2) =
@@ -1460,7 +1497,9 @@ rcoSynthFinite sig cr g (I.RCoNew d ts) =
         case decl of
             MkNewDecl ks rep ->
                 checkFiniteKArgs sig cr g ts ks [] >>=? \kargs ->
-                    Just (RCoSynth (tConApp d (I.forgetTys ts)) (substParams (revTys (I.forgetTys ts)) rep) (RCNew ld kargs))
+                    case IP.reverseArguments ts of
+                        I.ImageTys (Is env) Refl -> case IP.instantiateTy Zero IP.Root env rep of
+                            I.ImageTy (Is t) Refl -> Just (RCoSynth (tConApp d (I.forgetTys ts)) (I.forgetTy t) (RCNew ld kargs))
             MkDecl _ _ -> Nothing
             MkFamilyDecl _ _ _ -> Nothing
 rcoSynthFinite sig cr g (I.RCoArr mf r1 r2) =

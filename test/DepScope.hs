@@ -3,16 +3,19 @@
 -- | Raw syntax at declaration and local binder boundaries.
 module DepScope (scopeTests) where
 
-import DHCore.Dep.Check (CheckRoles (NoRoles), checkRCoClosed, coSynth, rcoSynth)
+import DHCore.Dep.Check (CheckRoles (NoRoles), apartDec, Stepped (..), checkRCoClosed, coSynth, rcoSynth, stepOf)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Reduce as I
+import DHCore.Dep.Indexed.Reduce.Lift (liftStep)
+import DHCore.Dep.Prim (intLit)
 import DHCore.Dep.Scoped (checkScopedTy, scopedTySize)
-import DHCore.Dep.Sig (Is (..))
+import DHCore.Dep.Sig (Decl (..), Is (..), Sig)
 import qualified DHCore.Dep.Syntax as R
 import DHCore.Dep.Typing (Entry (..))
 import Data.Maybe (isJust, isNothing)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
+import DepFiniteTyping (finiteTypingTests)
 
 -- | Each accepted expression must project back to precisely its input.
 roundTrip :: Nat -> Nat -> R.Expr -> Bool
@@ -28,40 +31,111 @@ reducesTo source expected = case I.elaborateE Zero Zero source of
         Nothing -> False
     Nothing -> False
 
+-- | Compare finite construction against the independently implemented raw step.
+sameStep :: Nat -> Nat -> Sig -> Bool -> R.Expr -> Bool
+sameStep d n sig moves source = case I.elaborateE d n source of
+    Just (I.ImageE (Is e) Refl) -> case (I.reduce d n sig e, stepOf sig source) of
+        (Just (I.Reduced target _), Just (Stepped raw _)) -> moves && I.forgetE target == raw
+        (Nothing, Nothing) -> not moves
+        _ -> False
+    Nothing -> False
+
+-- | Recover the precise target supplied by an independently derived raw step.
+liftsLocal :: Nat -> Sig -> R.Expr -> Bool
+liftsLocal n sig source = case I.elaborateE n n source of
+    Just (I.ImageE (Is e) Refl) -> case stepOf sig source of
+        Just (Stepped target st) -> case liftStep n sig e target st of
+            I.ImageE (Is result) Refl -> I.forgetE result == target
+        Nothing -> False
+    Nothing -> False
+
+-- | Some well-scoped raw terms are stuck without being values.
+finiteValue :: R.Expr -> Bool
+finiteValue source = case I.elaborateE Zero Zero source of
+    Just (I.ImageE (Is e) Refl) -> isJust (I.value [] e)
+    Nothing -> False
+
 -- | Scope tests for local binders and declaration parameters.
 scopeTests :: [(String, Bool)]
 scopeTests =
-    [
-        ( "last finite type position"
-        , case checkScopedTy Zero (Succ (Succ Zero)) (R.TVar (Succ Zero)) of
-            Just tree -> scopedTySize tree > 0
-            Nothing -> False
-        )
-    , ("reject a free index in closed reflexive role evidence", isNothing (checkRCoClosed [] (R.RCoRefl (R.TVar Zero))))
-    , ("finite application steps its function", reducesTo (R.EApp lazyFlag flag) (R.EApp flag flag))
-    , ("finite package steps its payload", reducesTo (R.EPack R.TMatchability R.TMatchability lazyFlag) (R.EPack R.TMatchability R.TMatchability flag))
-    , ("finite case steps its scrutinee", reducesTo (R.ECaseMatch lazyFlag R.TMatchability flag other) (R.ECaseMatch flag R.TMatchability flag other))
-    , ("finite retained case extends its scrutinee evidence", reducesTo (R.ECaseR R.TMatchability lazyFlag refl R.TMatchability []) (R.ECaseR R.TMatchability flag (R.CoTrans refl (R.CoStep lazyFlag flag)) R.TMatchability []))
-    , ("finite case selects a cast flag", reducesTo (R.ECaseMatch (R.ECastR other (R.RCoRefl R.TMatchability)) R.TMatchability flag other) other)
-    , ("finite nominal evidence beta reaches its body", reducesTo (R.ECoApp (R.ECoLam R.TMatchability R.TMatchability flag) (R.CoRefl R.TMatchability)) flag)
-    , ("finite representational evidence beta reaches its body", reducesTo (R.ECoAppR (R.ECoLamR R.TMatchability R.TMatchability flag) (R.RCoRefl R.TMatchability)) flag)
+    finiteTypingTests
+        ++ [
+               ( "last finite type position"
+               , case checkScopedTy Zero (Succ (Succ Zero)) (R.TVar (Succ Zero)) of
+                    Just tree -> scopedTySize tree > 0
+                    Nothing -> False
+               )
+           , ("reject a free index in closed reflexive role evidence", isNothing (checkRCoClosed [] (R.RCoRefl (R.TVar Zero))))
+           , ("finite application steps its function", reducesTo (R.EApp lazyFlag flag) (R.EApp flag flag))
+           , ("finite package steps its payload", reducesTo (R.EPack R.TMatchability R.TMatchability lazyFlag) (R.EPack R.TMatchability R.TMatchability flag))
+           , ("finite case steps its scrutinee", reducesTo (R.ECaseMatch lazyFlag R.TMatchability flag other) (R.ECaseMatch flag R.TMatchability flag other))
+           , ("finite retained case extends its scrutinee evidence", reducesTo (R.ECaseR R.TMatchability lazyFlag refl R.TMatchability []) (R.ECaseR R.TMatchability flag (R.CoTrans refl (R.CoStep lazyFlag flag)) R.TMatchability []))
+           , ("finite case selects a cast flag", reducesTo (R.ECaseMatch (R.ECastR other (R.RCoRefl R.TMatchability)) R.TMatchability flag other) other)
+           , ("finite nominal evidence beta reaches its body", reducesTo (R.ECoApp (R.ECoLam R.TMatchability R.TMatchability flag) (R.CoRefl R.TMatchability)) flag)
+           , ("finite representational evidence beta reaches its body", reducesTo (R.ECoAppR (R.ECoLamR R.TMatchability R.TMatchability flag) (R.RCoRefl R.TMatchability)) flag)
+           , ("finite constructor observes the first pending strict field", step (con [R.TagTm, R.TagPrim, R.TagPrim] [lazyFlag, R.ECastR literal rep, lazyFlag]))
+           , ("finite constructor steps a computation in a strict field", step (con [R.TagTy, R.TagPrim] [lazyFlag]))
+           , ("finite constructor leaves a lazy field alone", stuck (con [R.TagTm] [lazyFlag]))
+           , ("finite constructor with a missing strict field is stuck", stuck (con [R.TagPrim] []))
+           , ("finite ordinary arm applies all telescope slot forms", step (R.ECase telescope R.TMatchability [flag]))
+           , ("finite retained arm applies a thunk for a strict field", step (R.ECaseR R.TMatchability (con [R.TagPrim] [literal]) refl R.TMatchability [flag]))
+           , ("finite retained arm steps a strict scrutinee first", step (R.ECaseR R.TMatchability (con [R.TagPrim] [lazyFlag]) refl R.TMatchability [flag]))
+           , ("finite case with an absent alternative is stuck", stuck (R.ECase (con [] []) R.TMatchability []))
+           , ("finite retained case rejects an existential spine", stuck (R.ECaseR R.TMatchability telescope refl R.TMatchability [flag]))
+           , ("finite literal arm substitutes its observed scrutinee", step (R.ECaseLit literal R.TMatchability [intLit 1] [R.EVar Zero] other))
+           , ("finite literal default unwraps an observed cast", step (R.ECaseLit (R.ECastR literal rep) R.TMatchability [intLit 2] [other] (R.EVar Zero)))
+           , ("finite nominal constructor push transports all slot roles", step (R.ECast telescope targetNom))
+           , ("finite representational constructor push transports all slot roles", step (R.ECastR telescope (R.RCoSub targetNom)))
+           , ("finite nominal cast retains an opaque constructor target", step (R.ECast telescope (R.CoRefl (R.TFam Zero []))))
+           , ("finite cast retains distinct constructor heads", stuck (R.ECastR telescope (R.RCoRefl (R.TCon (Succ Zero)))))
+           , ("finite nominal cast merges a distinct-head representational value", step (R.ECast (R.ECastR telescope (R.RCoRefl (R.TCon (Succ Zero)))) refl))
+           , ("finite representational cast merges a cast package value", step (R.ECastR (R.ECastR (R.EPack R.TMatchability R.TMatchability flag) rep) rep))
+           , ("finite cast checks a nested package for a value", step (R.ECast (R.EPack R.TMatchability R.TMatchability telescope) refl))
+           , ("finite lambda push preserves retained arguments", step (R.EApp (R.ECastR (R.ELamR R.Required R.TMatchability flag) rep) other))
+           , ("finite type-lambda push casts the argument at a term kind", step (R.ETApp (R.ECastR (R.ETLam (R.KTy R.TMatchability) flag) rep) (R.TTm other)))
+           , ("finite type-lambda push preserves an unsupported unboxed binder", stuck (R.ETApp (R.ECastR (R.ETLam (R.KUnboxed R.IntRep) flag) rep) R.TMatchability))
+           , ("finite coercion-lambda push preserves nominal evidence", step (R.ECoApp (R.ECastR (R.ECoLam R.TMatchability R.TMatchability flag) rep) refl))
+           , ("finite coercion-lambda push preserves representational evidence", step (R.ECoAppR (R.ECastR (R.ECoLamR R.TMatchability R.TMatchability flag) rep) rep))
+           , ("finite constructor pushes signature-derived parameters", sameStep Zero Zero [MkNewDecl [] (R.TApp (R.TCon Zero) (R.TVar Zero))] True (R.ECastR telescope (R.RCoNew Zero [])))
+           , ("finite constructor keeps open arguments in their source telescope", sameStep Zero (Succ Zero) [] True (R.ECast telescope (R.CoRefl (R.TApp (R.TCon Zero) (R.TVar Zero)))))
+           , ("raw cast on an out-of-scope input still steps", isJust (stepOf [] (R.ECast flag (R.CoRefl (R.TVar Zero)))))
+           , ("finite representational lambda values have no step", finiteValue (R.ECastR (R.ELam R.TMatchability flag) rep) && stuck (R.ECastR (R.ELam R.TMatchability flag) rep))
+           , ("finite cast package stores only a value", finiteValue (R.ECastR (R.EPack R.TMatchability R.TMatchability flag) rep) && not (finiteValue (R.ECastR (R.EPack R.TMatchability R.TMatchability lazyFlag) rep)))
+           , ("a missing strict field is neither a value nor a step", not (finiteValue (con [R.TagPrim] [])) && stuck (con [R.TagPrim] []))
+           , ("finite opaque-head constructor casts are values", finiteValue (R.ECastR telescope (R.RCoRefl (R.TFam Zero []))))
+           , ("every closed strict-field step has a finite target", liftsLocal Zero [] (R.ECaseR R.TMatchability (con [R.TagPrim] [lazyFlag]) refl R.TMatchability [flag]))
+           , ("raw cast evidence stays finite under an open local assumption", liftsLocal (Succ Zero) [] (R.ECast (R.ECastR telescope (R.RCoRefl (R.TFam Zero [R.TVar Zero]))) (R.CoVar Zero)))
+           , ("raw signature endpoint arguments have a finite image", liftsLocal Zero [MkNewDecl [] (R.TApp (R.TCon Zero) (R.TVar (Succ Zero)))] (R.ECastR telescope (R.RCoNew Zero [])))
+           , ("matchability apartness rejects identical flags", isNothing (apartDec R.matchableTy R.matchableTy))
+    , ("matchability apartness rejects an open variable", isNothing (apartDec R.matchableTy (R.TVar Zero)))
+    , ("matchability apartness rejects computed metadata", isNothing (apartDec (arrow (R.TTm lazyFlag)) (arrow R.unmatchableTy)))
+    , ("ordinary arrows with equal flags stay compatible", isNothing (apartDec (arrow R.matchableTy) (arrow R.matchableTy)))
+    , ("representational assumptions cannot refute flag equality", isNothing (coSynth [] NoRoles [ECoerR R.matchableTy R.unmatchableTy] (R.CoVar Zero)))
     , ("nominal reflexivity checks the scope of its entire operand", isNothing (coSynth [] NoRoles [] (R.CoRefl rawType)))
-    , ("representational reflexivity checks the scope of its entire operand", isNothing (rcoSynth [] NoRoles [] (R.RCoRefl rawType)))
-    , ("nominal coercion refers to the last local assumption", isJust (coSynth [] NoRoles [ETerm R.TMatchability, ECoer R.TMatchability R.TMatchability] (R.CoVar (Succ Zero))))
-    , ("representational coercion rejects a nominal assumption at a valid position", isNothing (rcoSynth [] NoRoles [ECoer R.TMatchability R.TMatchability] (R.RCoVar Zero)))
-    , ("reject type position at its bound", isNothing (checkScopedTy Zero (Succ Zero) (R.TVar (Succ Zero))))
-    , ("reject declaration coercion inside reflexivity", isNothing (I.elaborateCo Zero (Succ Zero) (R.CoRefl rawType)))
-    , ("allow local coercion under a declaration binder", roundTrip Zero (Succ Zero) (R.ETLam R.KType rawApp))
-    , ("reject coercion referring past a local binder", isNothing (I.elaborateE Zero (Succ Zero) (R.ETLam R.KType (R.ECoApp (R.EVar Zero) (R.CoVar (Succ Zero))))))
-    , ("representational assumption under its binder", roundTrip Zero (Succ Zero) (R.ECoLamR R.TMatchability R.TMatchability (R.ECoAppR (R.EVar (Succ Zero)) (R.RCoVar Zero))))
-    , ("representational assumption cannot refer to a declaration parameter", isNothing (I.elaborateRCo Zero (Succ Zero) (R.RCoVar Zero)))
-    , ("representational index at the coercion bound", isNothing (I.elaborateRCo (Succ Zero) (Succ (Succ Zero)) (R.RCoVar (Succ Zero))))
-    , ("two binders in an unpack body", roundTrip Zero Zero (R.EUnpackPack R.TMatchability R.TMatchability flag (R.EVar (Succ Zero))))
-    , ("unpack metadata remains in the outer scope", isNothing (I.elaborateE Zero Zero (R.EUnpackPack (R.TVar Zero) R.TMatchability flag (R.EVar (Succ Zero)))))
-    , ("literal branches bind the observed scrutinee", roundTrip Zero Zero (R.ECaseLit flag R.TMatchability [] [R.EVar Zero] (R.EVar Zero)))
-    , ("literal result annotation remains in the outer scope", isNothing (I.elaborateE Zero Zero (R.ECaseLit flag (R.TVar Zero) [] [] (R.EVar Zero))))
-    ]
+           , ("representational reflexivity checks the scope of its entire operand", isNothing (rcoSynth [] NoRoles [] (R.RCoRefl rawType)))
+           , ("nominal coercion refers to the last local assumption", isJust (coSynth [] NoRoles [ETerm R.TMatchability, ECoer R.TMatchability R.TMatchability] (R.CoVar (Succ Zero))))
+           , ("representational coercion rejects a nominal assumption at a valid position", isNothing (rcoSynth [] NoRoles [ECoer R.TMatchability R.TMatchability] (R.RCoVar Zero)))
+           , ("reject type position at its bound", isNothing (checkScopedTy Zero (Succ Zero) (R.TVar (Succ Zero))))
+           , ("reject declaration coercion inside reflexivity", isNothing (I.elaborateCo Zero (Succ Zero) (R.CoRefl rawType)))
+           , ("allow local coercion under a declaration binder", roundTrip Zero (Succ Zero) (R.ETLam R.KType rawApp))
+           , ("reject coercion referring past a local binder", isNothing (I.elaborateE Zero (Succ Zero) (R.ETLam R.KType (R.ECoApp (R.EVar Zero) (R.CoVar (Succ Zero))))))
+           , ("representational assumption under its binder", roundTrip Zero (Succ Zero) (R.ECoLamR R.TMatchability R.TMatchability (R.ECoAppR (R.EVar (Succ Zero)) (R.RCoVar Zero))))
+           , ("representational assumption cannot refer to a declaration parameter", isNothing (I.elaborateRCo Zero (Succ Zero) (R.RCoVar Zero)))
+           , ("representational index at the coercion bound", isNothing (I.elaborateRCo (Succ Zero) (Succ (Succ Zero)) (R.RCoVar (Succ Zero))))
+           , ("two binders in an unpack body", roundTrip Zero Zero (R.EUnpackPack R.TMatchability R.TMatchability flag (R.EVar (Succ Zero))))
+           , ("unpack metadata remains in the outer scope", isNothing (I.elaborateE Zero Zero (R.EUnpackPack (R.TVar Zero) R.TMatchability flag (R.EVar (Succ Zero)))))
+           , ("literal branches bind the observed scrutinee", roundTrip Zero Zero (R.ECaseLit flag R.TMatchability [] [R.EVar Zero] (R.EVar Zero)))
+           , ("literal result annotation remains in the outer scope", isNothing (I.elaborateE Zero Zero (R.ECaseLit flag (R.TVar Zero) [] [] (R.EVar Zero))))
+           ]
   where
+    step = sameStep Zero Zero [] True
+    stuck = sameStep Zero Zero [] False
+    literal = R.ELit (intLit 1)
+    con ord = R.ECon Zero Zero [] ord [] []
+    telescope = R.ECon Zero Zero [] [R.TagTy, R.TagTyK, R.TagTyArr, R.TagCo, R.TagCo, R.TagCo, R.TagRet, R.TagPrim, R.TagTm] [R.TMatchability, R.TTm flag, R.TMatchability] [R.RANom refl, R.RARep rep, R.RAPhant R.TMatchability R.TMatchability] [other, literal, lazyFlag]
+    targetNom = R.CoRefl (R.TApp (R.TCon Zero) R.TMatchability)
+    rep = R.RCoRefl R.TMatchability
+    arrow mf = R.TArr mf R.TMatchability R.TMatchability
     refl = R.CoRefl R.TMatchability
     other = R.EMatch R.Unmatchable
     lazyFlag = R.ELet R.TMatchability flag (R.EVar Zero)

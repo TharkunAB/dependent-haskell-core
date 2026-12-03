@@ -423,6 +423,15 @@ eqRCo (RCoVar x) (RCoVar y) = case decEqNat x y of
 eqRCo (RCoRefl a0) (RCoRefl b0) = case eqTy a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqRCo (RCoPackPush a0 a1 a2 a3) (RCoPackPush b0 b1 b2 b3) = case eqTy a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> case eqRCo a3 b3 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqRCo (RCoSym a0) (RCoSym b0) = case eqRCo a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing

@@ -5,8 +5,9 @@ module DepNewPackage (newPackageTest) where
 
 import DHCore.Dep.Check (Found (..), RCoChecked (..), check, checkKind, checkRCoClosed, checkRolesOf, lookupAt)
 import DHCore.Dep.EraseThm (eraseTerm, evalRTerm)
+import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Force (derivSize, rcoSize)
-import DHCore.Dep.Preserve.Package (PackageView (..), transportNewRep)
+import DHCore.Dep.Preserve.Package (PackageView (..), transportNewRep, transportPackageValue)
 import DHCore.Dep.Roles (LeastRoles (..))
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax
@@ -59,14 +60,29 @@ probe sig n param = do
     kw <- checkKind sig cr [] w KType
     de <- check sig cr [] payload (instTy (tConApp f [shiftTy Zero s1, TVar Zero]) w)
     dcast <- check sig cr [] cast tgt
+    dpack <- check sig cr [] (EPack src w payload) src
+    ktgt <- checkKind sig cr [] tgt KType
     case transportNewRep sig n f flag s1 s2 param w payload ws rs ln lf decl k1 k2 dp target kw de of
         (gamma, PackageView (Is w2) (Is e2) _ _ Refl) -> do
+            general <- case progress sig ws payload de of
+                Next _ _ -> pure False
+                Done value -> case transportPackageValue sig flag KType b1 KType b2 w payload path ws value dpack ktgt gamma of
+                    PackageView (Is w3) (Is e3) _ de3 Refl ->
+                        let template = RCoPackPush (TCon Zero) (TCon Zero) (EPack src w payload) path
+                            private = case checkRCoClosed sig template of
+                                Nothing -> True
+                                Just _ -> False
+                         in case eval sig ws 80 e3 de3 of
+                                OutOfFuel _ _ _ -> pure False
+                                Evaluated value3 _ _ dv3 ->
+                                    pure (private && derivSize dv3 > 0 && w3 == w && eraseTerm e3 == eraseTerm cast && evalRTerm 80 (eraseTerm value3) == evalRTerm 80 (eraseTerm cast))
             let opened = EUnpackPack tgt w2 e2 body
             openedProof <- check sig cr [] opened (TCon Zero)
             case eval sig ws 80 opened openedProof of
                 Evaluated v _ _ _ ->
                     pure
-                        ( rcoSize gamma > 0
+                        ( general
+                            && rcoSize gamma > 0
                             && derivSize dcast > 0
                             && w2 == w
                             && v == z

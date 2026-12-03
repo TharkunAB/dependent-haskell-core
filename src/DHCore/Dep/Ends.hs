@@ -332,6 +332,7 @@ coRight _ (CoGRefl t co) = Just (TTm (ECast (unreflect t) co))
 
 -- | The left type of a representational coercion, computed from its form.
 rcoLeft :: Sig -> RCo -> Maybe Ty
+rcoLeft _ (RCoPackPush a b _ _) = Just a
 rcoLeft _ (RCoRefl t) = Just t
 rcoLeft _ (RCoVar _) = Nothing
 rcoLeft sig (RCoSym r) = rcoRight sig r
@@ -362,6 +363,7 @@ rcoLeft sig (RCoField j k xs _ es r) = fieldEnd sig j k xs es (rcoLeft sig r)
 
 -- | The right type of a representational coercion, computed from its form.
 rcoRight :: Sig -> RCo -> Maybe Ty
+rcoRight _ (RCoPackPush a b _ _) = Just b
 rcoRight _ (RCoRefl t) = Just t
 rcoRight _ (RCoVar _) = Nothing
 rcoRight sig (RCoSym r) = rcoLeft sig r

@@ -284,6 +284,7 @@ shiftCo c t (CoGReflFun x0 x1) = (CoGReflFun (shiftTy c t x0) (shiftRCo c t x1))
 shiftRCo :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> RCo (Bounds d n) -> RCo (Bounds (Succ d) (Succ n))
 shiftRCo c _ (RCoVar x) = RCoVar (shiftFinAt c x)
 shiftRCo c t (RCoRefl x0) = (RCoRefl (shiftTy c t x0))
+shiftRCo c t (RCoPackPush x0 x1 x2 x3) = (RCoPackPush (shiftTy c t x0) (shiftTy c t x1) (shiftE c t x2) (shiftRCo c t x3))
 shiftRCo c t (RCoSym x0) = (RCoSym (shiftRCo c t x0))
 shiftRCo c t (RCoTrans x0 x1) = (RCoTrans (shiftRCo c t x0) (shiftRCo c t x1))
 shiftRCo c t (RCoSub x0) = (RCoSub (shiftCo c t x0))
@@ -536,6 +537,11 @@ forgetShiftRCo c t Refl (RCoVar x) = case finToNatShift c x of
     Refl -> Refl
 forgetShiftRCo c t Refl (RCoRefl x0) = case forgetShiftTy c t Refl x0 of
     Refl -> Refl
+forgetShiftRCo c t Refl (RCoPackPush x0 x1 x2 x3) = case forgetShiftTy c t Refl x0 of
+    Refl -> case forgetShiftTy c t Refl x1 of
+        Refl -> case forgetShiftE c t Refl x2 of
+            Refl -> case forgetShiftRCo c t Refl x3 of
+                Refl -> Refl
 forgetShiftRCo c t Refl (RCoSym x0) = case forgetShiftRCo c t Refl x0 of
     Refl -> Refl
 forgetShiftRCo c t Refl (RCoTrans x0 x1) = case forgetShiftRCo c t Refl x0 of
@@ -798,6 +804,7 @@ substCo c t s (CoGReflFun x0 x1) = (CoGReflFun (substTy c t s x0) (substRCo c t 
 substRCo :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> RCo (Bounds (Succ d) (Succ n)) -> RCo (Bounds d n)
 substRCo c _ s (RCoVar x) = replaceRCo s (thickFin c x)
 substRCo c t s (RCoRefl x0) = (RCoRefl (substTy c t s x0))
+substRCo c t s (RCoPackPush x0 x1 x2 x3) = (RCoPackPush (substTy c t s x0) (substTy c t s x1) (substE c t s x2) (substRCo c t s x3))
 substRCo c t s (RCoSym x0) = (RCoSym (substRCo c t s x0))
 substRCo c t s (RCoTrans x0 x1) = (RCoTrans (substRCo c t s x0) (substRCo c t s x1))
 substRCo c t s (RCoSub x0) = (RCoSub (substCo c t s x0))
@@ -1064,6 +1071,11 @@ forgetSubstRCo c t Refl s (RCoVar x) = case forgetThick c x of
         Refl -> Refl
 forgetSubstRCo c t Refl s (RCoRefl x0) = case forgetSubstTy c t Refl s x0 of
     Refl -> Refl
+forgetSubstRCo c t Refl s (RCoPackPush x0 x1 x2 x3) = case forgetSubstTy c t Refl s x0 of
+    Refl -> case forgetSubstTy c t Refl s x1 of
+        Refl -> case forgetSubstE c t Refl s x2 of
+            Refl -> case forgetSubstRCo c t Refl s x3 of
+                Refl -> Refl
 forgetSubstRCo c t Refl s (RCoSym x0) = case forgetSubstRCo c t Refl s x0 of
     Refl -> Refl
 forgetSubstRCo c t Refl s (RCoTrans x0 x1) = case forgetSubstRCo c t Refl s x0 of

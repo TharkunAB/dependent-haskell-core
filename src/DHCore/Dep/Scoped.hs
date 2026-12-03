@@ -206,6 +206,7 @@ scopedRCoSize (I.ImageRCo (Is t) Refl) = sizeRCo t
 sizeRCo :: I.RCo s -> Int
 sizeRCo (I.RCoVar i) = 1 + positionSize i
 sizeRCo (I.RCoRefl x0) = 1 + sizeTy x0
+sizeRCo (I.RCoPackPush x0 x1 x2 x3) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2 + sizeRCo x3
 sizeRCo (I.RCoSym x0) = 1 + sizeRCo x0
 sizeRCo (I.RCoTrans x0 x1) = 1 + sizeRCo x0 + sizeRCo x1
 sizeRCo (I.RCoSub x0) = 1 + sizeCo x0

@@ -37,7 +37,7 @@ import DHCore.Dep.Par (substSelected (..))
 import DHCore.Dep.Rel (relWk, relWkCo, relWkKind, relWkRCo)
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (slotOrder (..))
-import DHCore.Dep.StepLemmas (shiftCohEvidence, shiftCohRepl, shiftUnreflect, stepSubst, substAdjusted, substApplyTyArgs, substCall, substCanonTm, substCohRepl, substInstSlotAt, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrd, substPushEsOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substUnreflect, substUnreflects)
+import DHCore.Dep.StepLemmas (shiftCohEvidence, shiftCohRepl, shiftUnreflect, stepSubst, substAdjusted, substApplyTyArgs, substCall, substCanonTm, substCohRepl, substInstSlotAt, substPackInst, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrd, substPushEsOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substUnreflect, substUnreflects, substWitnessInst, valueSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
@@ -727,6 +727,16 @@ rcoSubst ::
     SubstAt sig c g g' k0 e0 h ->
     RCoHas sig g rco t1 t2 ->
     RCoHas sig g' (substRCo c (cohEvidence k0 e0) rco) (substTy c (cohEvidence k0 e0) t1) (substTy c (cohEvidence k0 e0) t2)
+rcoSubst sig c g g' k0 e0 (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) sub (RCPackKind v dp kt dc) = case rcoEnds sig g co dc of
+    Is2 _ target@(TExists _ k2 b2) ->
+        RCPackKind (valueSubst sig c k0 e0 (hitCanon sig (hitOf sub)) e v) (tySubst sig c g g' k0 e0 pkg sub dp) (kindSubst sig c g g' k0 e0 target sub kt) (rcoSubst sig c g g' k0 e0 co sub dc)
+rcoSubst sig c g g' k0 e0 (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) sub (RCPackField v dp kt dc) = case rcoEnds sig g co dc of
+    Is2 _ target@(TExists _ k2 b2) ->
+        let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+            ur = hitCanon sig (hitOf sub)
+         in case substWitnessInst c k0 e0 w b1 ur of
+                Refl -> case substPackInst c k0 e0 k2 w marker b2 ur of
+                    Refl -> RCPackField (valueSubst sig c k0 e0 (hitCanon sig (hitOf sub)) e v) (tySubst sig c g g' k0 e0 pkg sub dp) (kindSubst sig c g g' k0 e0 target sub kt) (rcoSubst sig c g g' k0 e0 co sub dc)
 rcoSubst _ _ _ _ _ _ (RCoRefl _) _ RCRefl = RCRefl
 rcoSubst sig c g g' k0 e0 (RCoSym r) sub (RCSym d) = RCSym (rcoSubst sig c g g' k0 e0 r sub d)
 rcoSubst sig c g g' k0 e0 (RCoTrans r1 r2) sub (RCTrans d1 d2) =
@@ -1295,6 +1305,8 @@ tyHeadSubst THMatchability = THMatchability
 -- | A substitution keeps two types with different heads apart.
 apartSubst :: forall (c :: Nat) (s :: Repl) t1 t2. Apart t1 t2 -> Apart (substTy c s t1) (substTy c s t2)
 apartSubst (ApartLit same order) = ApartLit same order
+apartSubst (ApartMatch n) = ApartMatch n
+apartSubst (ApartArrMatch n) = ApartArrMatch n
 apartSubst (ApartPro n) = ApartPro n
 apartSubst (ApartCon n) = ApartCon n
 apartSubst (ApartHead h1 h2 n) = ApartHead (tyHeadSubst @c @s h1) (tyHeadSubst @c @s h2) n

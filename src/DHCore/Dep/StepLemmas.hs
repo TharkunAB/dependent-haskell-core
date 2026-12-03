@@ -85,6 +85,12 @@ module DHCore.Dep.StepLemmas (
     substCoRight (..),
     substRCoLeft (..),
     substRCoRight (..),
+    valueShift (..),
+    valueSubst (..),
+    shiftWitnessInst (..),
+    substWitnessInst (..),
+    shiftPackInst (..),
+    substPackInst (..),
     stepShift (..),
     stepSubst (..),
 ) where
@@ -1701,6 +1707,7 @@ shiftRCoLeft ::
     foreach (sig :: Sig) (c :: Nat) (rco :: RCo) ->
     rcoLeft sig rco :~: Just t ->
     rcoLeft sig (shiftRCo c rco) :~: Just (shiftTy c t)
+shiftRCoLeft _ _ (RCoPackPush _ _ _ _) Refl = Refl
 shiftRCoLeft _ _ (RCoRefl _) Refl = Refl
 shiftRCoLeft _ _ (RCoVar _) eq = case eq of {}
 shiftRCoLeft sig c (RCoRCoArrL rco) eq = case rcoArrEndLJust (rcoLeft sig rco) eq of
@@ -1791,6 +1798,7 @@ shiftRCoRight ::
     foreach (sig :: Sig) (c :: Nat) (rco :: RCo) ->
     rcoRight sig rco :~: Just t ->
     rcoRight sig (shiftRCo c rco) :~: Just (shiftTy c t)
+shiftRCoRight _ _ (RCoPackPush _ _ _ _) Refl = Refl
 shiftRCoRight _ _ (RCoRefl _) Refl = Refl
 shiftRCoRight _ _ (RCoVar _) eq = case eq of {}
 shiftRCoRight sig c (RCoRCoArrL rco) eq = case rcoArrEndLJust (rcoRight sig rco) eq of
@@ -2928,6 +2936,7 @@ substRCoLeft ::
     foreach (rco :: RCo) ->
     rcoLeft sig rco :~: Just t ->
     rcoLeft sig (substRCo c (cohEvidence k0 e0) rco) :~: Just (substTy c (cohEvidence k0 e0) t)
+substRCoLeft _ _ _ _ _ (RCoPackPush _ _ _ _) Refl = Refl
 substRCoLeft _ _ _ _ _ (RCoRefl _) Refl = Refl
 substRCoLeft _ _ _ _ _ (RCoVar _) eq = case eq of {}
 substRCoLeft sig c k0 e0 ur (RCoRCoArrL rco) eq = case rcoArrEndLJust (rcoLeft sig rco) eq of
@@ -3023,6 +3032,7 @@ substRCoRight ::
     foreach (rco :: RCo) ->
     rcoRight sig rco :~: Just t ->
     rcoRight sig (substRCo c (cohEvidence k0 e0) rco) :~: Just (substTy c (cohEvidence k0 e0) t)
+substRCoRight _ _ _ _ _ (RCoPackPush _ _ _ _) Refl = Refl
 substRCoRight _ _ _ _ _ (RCoRefl _) Refl = Refl
 substRCoRight _ _ _ _ _ (RCoVar _) eq = case eq of {}
 substRCoRight sig c k0 e0 ur (RCoRCoArrL rco) eq = case rcoArrEndLJust (rcoRight sig rco) eq of
@@ -4273,3 +4283,39 @@ substFamilyRight ::
 substFamilyRight c k0 e0 ur ts Nothing eq = case eq of {}
 substFamilyRight c k0 e0 ur ts (Just (MkFamilyRule _ _ rhs)) Refl = case substRevTys c (cohEvidence k0 e0) ts of
     Refl -> case substParamsU c k0 e0 ur (revTys ts) rhs of Refl -> Refl
+
+-- | Weakening commutes with instantiation at a type witness.
+shiftWitnessInst :: foreach (c :: Nat) (w :: Ty) (b :: Ty) -> shiftTy c (instTy b w) :~: instTy (shiftTy (Succ c) b) (shiftTy c w)
+shiftWitnessInst c w b = case shiftInstTy Zero c LEZero (typeRepl w) b of
+    Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+        Refl -> case shiftUnreflect c w of Refl -> Refl
+
+-- | Coherent substitution commutes with instantiation at a type witness.
+substWitnessInst :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (w :: Ty) (b :: Ty) -> unreflect (reflect e0) :~: e0 -> substTy c (cohEvidence k0 e0) (instTy b w) :~: instTy (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) b) (substTy c (cohEvidence k0 e0) w)
+substWitnessInst c k0 e0 w b ur = case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl w) b of
+    Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+        Refl -> case substUnreflect c k0 e0 w ur of Refl -> Refl
+
+-- | Weakening preserves the cast selected by the outer kind tag.
+shiftPackWitness :: foreach (c :: Nat) (k :: Kind) (w :: Ty) (co :: RCo) -> shiftTy c (adjustPackWitness k w co) :~: adjustPackWitness (shiftKind c k) (shiftTy c w) (shiftRCo c co)
+shiftPackWitness _ KType _ _ = Refl
+shiftPackWitness _ (KUnboxed _) _ _ = Refl
+shiftPackWitness c (KTy _) w _ = case shiftUnreflect c w of Refl -> Refl
+shiftPackWitness _ (KFun _ _ _) _ _ = Refl
+
+-- | Coherent substitution preserves the cast selected by the outer kind tag.
+substPackWitness :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (k :: Kind) (w :: Ty) (co :: RCo) -> unreflect (reflect e0) :~: e0 -> substTy c (cohEvidence k0 e0) (adjustPackWitness k w co) :~: adjustPackWitness (substKind c (cohEvidence k0 e0) k) (substTy c (cohEvidence k0 e0) w) (substRCo c (cohEvidence k0 e0) co)
+substPackWitness _ _ _ KType _ _ _ = Refl
+substPackWitness _ _ _ (KUnboxed _) _ _ _ = Refl
+substPackWitness c k0 e0 (KTy _) w _ ur = case substUnreflect c k0 e0 w ur of Refl -> Refl
+substPackWitness _ _ _ (KFun _ _ _) _ _ _ = Refl
+
+-- | Weaken a body instantiated at an adapted package witness.
+shiftPackInst :: foreach (c :: Nat) (k :: Kind) (w :: Ty) (co :: RCo) (b :: Ty) -> shiftTy c (instTy b (adjustPackWitness k w co)) :~: instTy (shiftTy (Succ c) b) (adjustPackWitness (shiftKind c k) (shiftTy c w) (shiftRCo c co))
+shiftPackInst c k w co b = case shiftPackWitness c k w co of
+    Refl -> shiftWitnessInst c (adjustPackWitness k w co) b
+
+-- | Substitute in a body instantiated at an adapted package witness.
+substPackInst :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (k :: Kind) (w :: Ty) (co :: RCo) (b :: Ty) -> unreflect (reflect e0) :~: e0 -> substTy c (cohEvidence k0 e0) (instTy b (adjustPackWitness k w co)) :~: instTy (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) b) (adjustPackWitness (substKind c (cohEvidence k0 e0) k) (substTy c (cohEvidence k0 e0) w) (substRCo c (cohEvidence k0 e0) co))
+substPackInst c k0 e0 k w co b ur = case substPackWitness c k0 e0 k w co ur of
+    Refl -> substWitnessInst c k0 e0 (adjustPackWitness k w co) b ur

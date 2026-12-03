@@ -457,7 +457,7 @@ for lvl in $(ex_opts 0 1 2); do
     exit 1
   }
   echo "$discarded"
-  for binding in packExplicit packImplicit discardOuter ignoreLoop visibleClosure; do
+  for binding in packExplicit packImplicit discardOuter ignoreLoop visibleClosure repackExplicit delayRepack duplicateRepack repackImplicit; do
     if ! grep -q "^OK   $binding ::" <<<"$discarded"; then
       echo "FAIL DepExistsDiscard.hs: missing $binding at -O$lvl"
       exit 1
@@ -525,6 +525,14 @@ grep -q '^7 changed bindings rejected, 0 accepted,' <<<"$visibility"
 grep -q '^OK   nominalShape ::' <<<"$visibility"
 grep -Eq 'chosen = .*ECon' <<<"$visibility"
 echo "PASS DepRetainedVisibility.hs"
+
+for lvl in $(ex_opts 0 2); do
+  flags=$(run_dep_example "$ROOT/importer/examples/DepMatchFlagApart.hs" "$lvl")
+  echo "$flags"
+  grep -q '^4 checked, 0 failed, 0 outside the subset' <<<"$flags"
+  grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$flags"
+done
+echo "PASS DepMatchFlagApart.hs"
 for lvl in $(ex_opts 0 1 2); do
   methods=$(run_dep_example "$ROOT/importer/examples/DepScopedMethod.hs" "$lvl") || { echo "$methods"; exit 1; }
   echo "$methods"

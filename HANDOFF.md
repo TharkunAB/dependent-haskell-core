@@ -1,60 +1,54 @@
 # Handoff (2026-12-03)
 
-## Local slice 8 and 9 checkpoint
+## Local Slice 8 checkpoint
 
-The finite evaluation-context increment passed 526/526 kernel checks at
-`-O0` with Core and STG lint. Its predecessor, `6195b40`, passed
-521/521 at both `-O0` and `-O2`. The combined O0 executable also
-passed all 12 raw Core probe groups. All 14 fixed native
-modules compiled. The importer checked 60/128 bindings and skipped 68.
-It retained every previously checked binding. The two local controls
-checked 7/9. Across 57 stock compiler inputs the importer checked
-203/455, up from 139/455 on the 488-test checkpoint. It skipped 252,
-with zero failures or timeouts. The final open-family importer reproduced both corpus results.
+The combined checkpoint passes 576/576 kernel checks at both optimization
+levels, the closed compile-time checks and all 12 raw Core probe groups.
+Its full self-hosting gate is pending. The published baseline is
+`38805e6`. The two producer audits on the preceding importer checked
+60/128 fixed native bindings, 7/9 local controls and 203/455 bindings in
+57 stock compiler inputs. The local coordinator files contain the latest
+per-binding reports and compiler totality counts.
 
-For the 521-test kernel, the compiler classified 3,418/3,685 standalone bindings total (92.75%)
-in 59 kernel modules. It reported 253 unknown, 14 partial, and zero
-assumed. This excludes 74 dictionary entries. All 14 partial verdicts
-cite calls to `completeR` in the closed head-discrimination lemmas.
-The compiler reports `completeR` itself as unknown. The per-binding
-diagnostics and their source modules are in the local totality report.
+The checker builds finite expressions, types and coercions. A context
+stores each entry in the scope before its binder. Weakening and
+substitution transport typing, kinding and both equality judgments to
+their finite results. A shift above a finite source leaves it unchanged.
+Weakening its step and applying determinism proves the same fact for the
+target. The converse reconstructs its finite syntax. The theorem covers
+every reduction, including a cast push through a strict constructor.
 
-The finite checker covers expressions, types, kinds and both coercion roles.
-Direct binder reductions carry finite bounds under term, type and evidence
-applications, packages, both casts and four kinds of case scrutinee. A
-retained case extends its evidence when the scrutinee steps. Flag selection
-also returns a branch in its original scope. Constructor-field reduction,
-cast pushing and the preservation judgment still use raw projections. The checker
-supports role-specific evidence binders, strict primitive fields, target
-word sizes, IEEE literal bits, guarded family axioms, selected forall
-coercions, and saturated promoted constructors with supported telescopes.
-The strict-field proof covers evaluation order, preservation and both
-directions of erasure. The importer distinguishes a primitive field from
-a lifted field that GHC unpacked in a constructor worker.
+The closed finite evaluator preserves the original type at each step.
+The direct rules handle all typed step forms, both cast roles, strict
+primitive fields and ordinary and retained constructor cases. The raw
+wire representation and its existing judgments give the interpretation
+of the finite proofs. Each finite declaration substitution has an
+equation with that interpretation.
 
-An open family can specialize its registry to a closed object kind.
-The importer checks the claimed axiom in the full native registry.
-It then drops branches only at a rigid nominal mismatch and maps the
-authentic selected branch to its new position. Closed family order is
-preserved. The real six-equation `CatObj` client checks 1/4 bindings.
-The other three reach an unsupported `TYPE` in an eligible declaration.
+Ordinary and retained case congruence, signed and character literal
+cases, and literal matchability apartness meet their Slice 8 obligations.
+Four genuine GADT bindings use distinct literal flags to drop impossible
+alternatives. They check at both producer levels and reject all four
+mutations at each level.
 
-The public checkpoint at the start of this work is `38805e6`. The current
-changes are WIP. The 488-test checkpoint passed at both optimization
-levels. Its self-host gate and the older 441-test gate spent substantial
-time in the importer. On the older checkpoint the endpoint module checked
-66/93 and rejected all 66 mutations. The untyped module checked 68/94
-and rejected all 36 mutations. The Typing import alone did not finish in
-ten minutes. A binder trace reached the right-hand side of `substKindTRK`
-after translating the ten-member shift and substitution components.
-Scope any performance fix to the importer and keep those named successes.
+The existential transport proof accepts any closed representational
+coercion path given a concrete package value. It returns a witness and a
+typed suspended payload with the required runtime erasure. The raw
+checker rejects fabricated transport evidence. The importer can also
+repack an opaque package at the same schema inside a closure. General
+lazy lexical opening remains in progress.
 
-Use the pinned compiler and library setup below. Run `scripts/check.sh full`
-and `python3 scripts/check-totality.py`. The full gate runs the negative
-controls and the interface audit before its 107 self-host runs. See the
-local FINDINGS and INSTRUCTIONS files for the exact build paths, job
-receipts and publication status. The remaining slice obligations are in
-PLAN.md. System DE follows both slices.
+The earlier 521-test gate passed both builds, the native examples, the
+negative controls and the interface audit. It exited during self-hosting.
+The untyped module has heavily shared recursive proof syntax, and the
+typing module reduces a source-table equation for `substKind`. Keep the
+existing self-host rows and the named endpoint and mutation checks when
+changing certificate generation.
+
+Use `scripts/check.sh full` with the pinned compiler and rebuilt library
+database below. Run `python3 scripts/check-totality.py` for the
+per-binding verdicts. The local FINDINGS and INSTRUCTIONS files record
+the compiler, build paths and publication state.
 
 ## Verified package transport through a parameterized newtype
 

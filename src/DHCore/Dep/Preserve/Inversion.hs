@@ -324,6 +324,8 @@ coEndsArgsOk sig g (co : kos) nc (CoArgsCons c cs) = case coEndsOk sig g co nc c
 
 -- | The types of a representational coercion in a coercion-free context are 'rcoLeft' and 'rcoRight'.
 rcoEndsOk :: foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) -> NoCoer g -> RCoHas sig g rco t1 t2 -> RCoEndsOk sig rco t1 t2
+rcoEndsOk _ _ (RCoPackPush _ _ _ _) _ (RCPackKind _ _ _ _) = RCoEndsOk Refl Refl
+rcoEndsOk _ _ (RCoPackPush _ _ _ _) _ (RCPackField _ _ _ _) = RCoEndsOk Refl Refl
 rcoEndsOk _ _ (RCoRefl _) _ RCRefl = RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoSym r) nc (RCSym d) = case rcoEndsOk sig g r nc d of
     RCoEndsOk l r' -> RCoEndsOk r' l

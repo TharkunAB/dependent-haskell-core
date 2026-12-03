@@ -1,3 +1,5 @@
+{-# LANGUAGE GADTs #-}
+
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
 Usage: dhcore-import-dep [--no-eval] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
@@ -23,16 +25,20 @@ module Main (main) where
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless)
 import Control.Monad.IO.Class (liftIO)
-import DHCore.Dep.Check (Synth (..), checkRolesOf, synth, wfSig)
+import DHCore.Dep.Check (InferredIn (..), Synth (..), checkRolesOf, synth, synthIn, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
+import qualified DHCore.Dep.Indexed as I
+import qualified DHCore.Dep.Indexed.Context as I
 import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), charLit, intLit, litType)
-import DHCore.Dep.Run (EvalResult (..), eval)
+import DHCore.Dep.Run (FiniteResult (..), evalFinite)
+import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), tConSpine, unmatchableTy)
 import DHCore.Dep.Typing (Entry (..))
 import DHCore.DepImport
 import DHCore.DepImport.Family (getFamilyEnv)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
+import Data.Type.Equality ((:~:) (Refl))
 import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynFlags, runGhc, setSessionDynFlags)
 import qualified GHC.Core as Core
 import GHC.Core.TyCon (tyConName)
@@ -127,12 +133,14 @@ main = do
             Just (Synth a d) | derivSize d > 0 -> Just a
             _ -> Nothing
     let fuel = iterate Succ Zero !! 10000
-        evalClosed e = case synth sig cr [] e of
+        evalClosed e = case I.elaborateE Zero Zero e of
+            Just (I.ImageE (Is term) Refl) -> case synthIn sig cr I.Empty term of
+                Just (InferredIn (Is a) d) ->
+                    derivSize d `seq` case evalFinite sig ws fuel term a d of
+                        FiniteLimit _ _ _ -> "out of fuel"
+                        FiniteValue (Is v) _ _ dv -> derivSize dv `seq` show (I.forgetE v)
+                Nothing -> "not evaluated: the kernel rejects the closed expression"
             Nothing -> "not evaluated: the kernel rejects the closed expression"
-            Just (Synth _ d) ->
-                derivSize d `seq` case eval sig ws fuel e d of
-                    OutOfFuel _ _ _ -> "out of fuel"
-                    Evaluated v _ _ dv -> derivSize dv `seq` show v
         evaluator = if evaluateValues then Just evalClosed else Nothing
     let runPass m = do
             (_, _, outcomes) <- foldM (checkBinding m evaluator synthTy) ([], [], []) (importedBindings imp)

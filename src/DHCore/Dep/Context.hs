@@ -590,6 +590,8 @@ coEndsArgs sig g (co : kos) (CoArgsCons c cs) = case coEnds sig g co c of
 
 -- | The two types of a representational coercion, from its derivation.
 rcoEnds :: foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) -> RCoHas sig g rco t1 t2 -> Is2 t1 t2
+rcoEnds _ _ (RCoPackPush l r _ _) (RCPackKind _ _ _ _) = Is2 l r
+rcoEnds _ _ (RCoPackPush l r _ _) (RCPackField _ _ _ _) = Is2 l r
 rcoEnds _ _ (RCoRefl t) RCRefl = Is2 t t
 rcoEnds sig g (RCoSym r) (RCSym d) = case rcoEnds sig g r d of
     Is2 t1 t2 -> Is2 t2 t1

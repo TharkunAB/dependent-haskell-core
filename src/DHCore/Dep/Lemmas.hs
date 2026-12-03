@@ -266,6 +266,11 @@ substShiftRCo c _ (RCoVar x) = case thickShiftVar c x of
     Refl -> Refl
 substShiftRCo c s (RCoRefl a0) = case substShiftTy c s a0 of
     Refl -> Refl
+substShiftRCo c s (RCoPackPush a0 a1 a2 a3) = case substShiftTy c s a0 of
+    Refl -> case substShiftTy c s a1 of
+        Refl -> case substShiftE c s a2 of
+            Refl -> case substShiftRCo c s a3 of
+                Refl -> Refl
 substShiftRCo c s (RCoSym a0) = case substShiftRCo c s a0 of
     Refl -> Refl
 substShiftRCo c s (RCoTrans a0 a1) = case substShiftRCo c s a0 of
@@ -668,6 +673,11 @@ shiftShiftRCo le (RCoVar x) = case shiftVarShiftVarE le x of
     Refl -> Refl
 shiftShiftRCo le (RCoRefl a0) = case shiftShiftTy le a0 of
     Refl -> Refl
+shiftShiftRCo le (RCoPackPush a0 a1 a2 a3) = case shiftShiftTy le a0 of
+    Refl -> case shiftShiftTy le a1 of
+        Refl -> case shiftShiftE le a2 of
+            Refl -> case shiftShiftRCo le a3 of
+                Refl -> Refl
 shiftShiftRCo le (RCoSym a0) = case shiftShiftRCo le a0 of
     Refl -> Refl
 shiftShiftRCo le (RCoTrans a0 a1) = case shiftShiftRCo le a0 of
@@ -1094,6 +1104,11 @@ shiftSubstRCo ::
 shiftSubstRCo i c le s (RCoVar x) = shiftSubstVarRCo x i c le s (tri x c) (dich i x)
 shiftSubstRCo i c le s (RCoRefl a0) = case shiftSubstTy i c le s a0 of
     Refl -> Refl
+shiftSubstRCo i c le s (RCoPackPush a0 a1 a2 a3) = case shiftSubstTy i c le s a0 of
+    Refl -> case shiftSubstTy i c le s a1 of
+        Refl -> case shiftSubstE i c le s a2 of
+            Refl -> case shiftSubstRCo i c le s a3 of
+                Refl -> Refl
 shiftSubstRCo i c le s (RCoSym a0) = case shiftSubstRCo i c le s a0 of
     Refl -> Refl
 shiftSubstRCo i c le s (RCoTrans a0 a1) = case shiftSubstRCo i c le s a0 of
@@ -1532,6 +1547,11 @@ shiftInstRCo ::
 shiftInstRCo j c le t (RCoVar x) = shiftInstVarRCo x j c le t (tri x j)
 shiftInstRCo j c le t (RCoRefl a0) = case shiftInstTy j c le t a0 of
     Refl -> Refl
+shiftInstRCo j c le t (RCoPackPush a0 a1 a2 a3) = case shiftInstTy j c le t a0 of
+    Refl -> case shiftInstTy j c le t a1 of
+        Refl -> case shiftInstE j c le t a2 of
+            Refl -> case shiftInstRCo j c le t a3 of
+                Refl -> Refl
 shiftInstRCo j c le t (RCoSym a0) = case shiftInstRCo j c le t a0 of
     Refl -> Refl
 shiftInstRCo j c le t (RCoTrans a0 a1) = case shiftInstRCo j c le t a0 of
@@ -1981,6 +2001,11 @@ substSubstRCo ::
 substSubstRCo j c le s t (RCoVar x) = substSubstVarRCo x j c le s t (tri x j)
 substSubstRCo j c le s t (RCoRefl a0) = case substSubstTy j c le s t a0 of
     Refl -> Refl
+substSubstRCo j c le s t (RCoPackPush a0 a1 a2 a3) = case substSubstTy j c le s t a0 of
+    Refl -> case substSubstTy j c le s t a1 of
+        Refl -> case substSubstE j c le s t a2 of
+            Refl -> case substSubstRCo j c le s t a3 of
+                Refl -> Refl
 substSubstRCo j c le s t (RCoSym a0) = case substSubstRCo j c le s t a0 of
     Refl -> Refl
 substSubstRCo j c le s t (RCoTrans a0 a1) = case substSubstRCo j c le s t a0 of

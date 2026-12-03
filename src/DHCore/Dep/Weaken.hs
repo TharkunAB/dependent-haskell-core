@@ -33,7 +33,7 @@ import DHCore.Dep.Lemmas
 import DHCore.Dep.Par (shiftSelected (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
-import DHCore.Dep.StepLemmas (shiftAdjusted, shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, shiftUnreflects, stepShift)
+import DHCore.Dep.StepLemmas (shiftAdjusted, shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftPackInst, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, shiftUnreflects, shiftWitnessInst, stepShift, valueShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -394,6 +394,15 @@ rcoWk ::
     Insert c en g g' ->
     RCoHas sig g rco t1 t2 ->
     RCoHas sig g' (shiftRCo c rco) (shiftTy c t1) (shiftTy c t2)
+rcoWk sig c g (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) ins (RCPackKind v dp kt dc) = case rcoEnds sig g co dc of
+    Is2 _ target@(TExists _ k2 b2) ->
+        RCPackKind (valueShift sig c e v) (tyWk sig c g pkg ins dp) (kindWk sig c g target ins kt) (rcoWk sig c g co ins dc)
+rcoWk sig c g (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) ins (RCPackField v dp kt dc) = case rcoEnds sig g co dc of
+    Is2 _ target@(TExists _ k2 b2) ->
+        let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+         in case shiftWitnessInst c w b1 of
+                Refl -> case shiftPackInst c k2 w marker b2 of
+                    Refl -> RCPackField (valueShift sig c e v) (tyWk sig c g pkg ins dp) (kindWk sig c g target ins kt) (rcoWk sig c g co ins dc)
 rcoWk _ _ _ (RCoRefl _) _ RCRefl = RCRefl
 rcoWk sig c g (RCoSym r) ins (RCSym d) = RCSym (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoTrans r1 r2) ins (RCTrans d1 d2) = RCTrans (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
@@ -744,6 +753,8 @@ tyHeadShift THMatchability = THMatchability
 -- | A shift keeps two types with different heads apart.
 apartShift :: forall (c :: Nat) t1 t2. Apart t1 t2 -> Apart (shiftTy c t1) (shiftTy c t2)
 apartShift (ApartLit same order) = ApartLit same order
+apartShift (ApartMatch n) = ApartMatch n
+apartShift (ApartArrMatch n) = ApartArrMatch n
 apartShift (ApartPro n) = ApartPro n
 apartShift (ApartCon n) = ApartCon n
 apartShift (ApartHead h1 h2 n) = ApartHead (tyHeadShift @c h1) (tyHeadShift @c h2) n

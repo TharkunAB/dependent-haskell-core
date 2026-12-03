@@ -18,6 +18,9 @@ module DHCore.Dep.Syntax (
     MatchFlag (..),
     matchFlagTag (..),
     matchableTy (..),
+    PackMarker,
+    PackKindCo,
+    adjustPackWitness (..),
     unmatchableTy (..),
     kArr (..),
     ExistsFlag (..),
@@ -460,6 +463,7 @@ accepts a representational coercion.
 data RCo
     = RCoVar Nat
     | RCoRefl Ty
+    | RCoPackPush Ty Ty Expr RCo
     | RCoSym RCo
     | RCoTrans RCo RCo
     | -- | Lift a nominal coercion to a representational coercion.
@@ -902,6 +906,7 @@ shiftRCo c (RCoSub co) = RCoSub (shiftCo c co)
 shiftRCo c (RCoNew d ts) = RCoNew d (shiftTys c ts)
 shiftRCo c (RCoArr mf r1 r2) = RCoArr (shiftTy c mf) (shiftRCo c r1) (shiftRCo c r2)
 shiftRCo c (RCoAll mf k r) = RCoAll (shiftTy c mf) (shiftKind c k) (shiftRCo (Succ c) r)
+shiftRCo c (RCoPackPush l r p co) = RCoPackPush (shiftTy c l) (shiftTy c r) (shiftE c p) (shiftRCo c co)
 shiftRCo c (RCoExists flag r) = RCoExists flag (shiftRCo c r)
 shiftRCo c (RCoPi vl vr a r) = RCoPi vl vr (shiftTy c a) (shiftRCo (Succ c) r)
 shiftRCo c (RCoPiD vl vr c1 r2) = RCoPiD vl vr (shiftCo c c1) (shiftRCo (Succ c) r2)
@@ -957,6 +962,7 @@ substRCo c s (RCoSub co) = RCoSub (substCo c s co)
 substRCo c s (RCoNew d ts) = RCoNew d (substTys c s ts)
 substRCo c s (RCoArr mf r1 r2) = RCoArr (substTy c s mf) (substRCo c s r1) (substRCo c s r2)
 substRCo c s (RCoAll mf k r) = RCoAll (substTy c s mf) (substKind c s k) (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoPackPush l r p co) = RCoPackPush (substTy c s l) (substTy c s r) (substE c s p) (substRCo c s co)
 substRCo c s (RCoExists flag r) = RCoExists flag (substRCo c s r)
 substRCo c s (RCoPi vl vr a r) = RCoPi vl vr (substTy c s a) (substRCo (Succ c) (shiftRepl Zero s) r)
 substRCo c s (RCoPiD vl vr c1 r2) = RCoPiD vl vr (substCo c s c1) (substRCo (Succ c) (shiftRepl Zero s) r2)
@@ -1334,6 +1340,7 @@ substParamsRCoD d ts (RCoSub co) = RCoSub (substParamsCoD d ts co)
 substParamsRCoD d ts (RCoNew d0 us) = RCoNew d0 (substParamsListD d ts us)
 substParamsRCoD d ts (RCoArr mf r1 r2) = RCoArr (substParamsD d ts mf) (substParamsRCoD d ts r1) (substParamsRCoD d ts r2)
 substParamsRCoD d ts (RCoAll mf k r) = RCoAll (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r)
+substParamsRCoD d ts (RCoPackPush l r p co) = RCoPackPush (substParamsD d ts l) (substParamsD d ts r) (substParamsED d ts p) (substParamsRCoD d ts co)
 substParamsRCoD d ts (RCoExists flag r) = RCoExists flag (substParamsRCoD d ts r)
 substParamsRCoD d ts (RCoPi vl vr a r) = RCoPi vl vr (substParamsD d ts a) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r)
 substParamsRCoD d ts (RCoPiD vl vr c1 r2) = RCoPiD vl vr (substParamsCoD d ts c1) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r2)
@@ -1504,3 +1511,16 @@ caseTerm result scrut alts = ECase (unreflect scrut) result (unreflects alts)
 -- | Reconstruct one retained case with the refinement for that endpoint.
 retainedCaseTerm :: Ty -> Co -> Ty -> Ty -> List Ty -> Expr
 retainedCaseTerm i k result scrut alts = ECaseR i (unreflect scrut) k result (unreflects alts)
+
+-- | A universal whose only variable component is its binder kind.
+type PackMarker k = TAll (TTm (EMatch Unmatchable)) k TMatchability
+
+-- | Carry the known package and its coercion through witness-kind conversion.
+type PackKindCo k1 k2 package co = RCoPackPush (PackMarker k1) (PackMarker k2) package co
+
+-- | Adapt a known witness at the target binder kind. Both cast forms erase.
+adjustPackWitness :: Kind -> Ty -> RCo -> Ty
+adjustPackWitness KType w _ = w
+adjustPackWitness (KUnboxed _) w _ = w
+adjustPackWitness (KTy _) w marker = TTm (ECast (unreflect w) (CoAllDom marker))
+adjustPackWitness (KFun _ _ _) w marker = TCast w (RCoSym marker)

@@ -1,0 +1,85 @@
+{-# LANGUAGE DependentTypes #-}
+
+-- | Finite typing, structural rules, and scope-preserving evaluation.
+module DepFiniteTyping (finiteTypingTests) where
+
+import DHCore.Dep.Check (CheckRoles (NoRoles), InferredIn (..), checkIn, synthIn)
+import qualified DHCore.Dep.Context as Raw
+import DHCore.Dep.Force (derivSize)
+import qualified DHCore.Dep.Indexed as I
+import qualified DHCore.Dep.Indexed.Context as C
+import qualified DHCore.Dep.Indexed.Params as P
+import qualified DHCore.Dep.Indexed.Reflect as F
+import qualified DHCore.Dep.Indexed.Typing as T
+import DHCore.Dep.Run (FiniteResult (..), evalFinite)
+import DHCore.Dep.Sig (Is (..))
+import qualified DHCore.Dep.Subst as Raw
+import qualified DHCore.Dep.Syntax as R
+import qualified DHCore.Dep.Typing as Raw
+import Data.Fin.Dependent (Fin (..))
+import Data.Maybe (isNothing)
+import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
+
+finiteTypingTests :: [(String, Bool)]
+finiteTypingTests =
+    [ ("finite lookup weakens annotations from the declaration site", lookupDepends)
+    , ("finite inference returns a type in the input telescope", inferLocal)
+    , ("finite checking refuses a coercion variable as a term", isNothing (checkIn [] NoRoles (C.Extend (C.NominalVar I.TMatchability I.TMatchability) C.Empty) (I.EVar FZ) I.TMatchability))
+    , ("finite weakening preserves a typing derivation", weakened)
+    , ("finite substitution instantiates both the term and its derivation", substituted)
+    , ("finite evaluation preserves scope and type across a retained case choice", evaluated)
+    , ("finite evaluation with zero fuel retains its input", exhausted)
+    , ("declaration substitution keeps an inner nominal variable", nominalLocal)
+    , ("declaration substitution closes an outer representational variable", repOutside)
+    , ("declaration substitution uses a closed type for a missing parameter", missingParam)
+    , ("declaration substitution projects arguments with their original order", reversed)
+    ]
+
+lookupDepends :: Bool
+lookupDepends = case C.lookupEntry (C.Extend (C.TermVar (I.TVar FZ)) (C.Extend (C.TypeVar I.KType) C.Empty)) FZ of
+    C.Found (Is en) _ -> C.forgetEntry en == Raw.ETerm (R.TVar (Succ Zero))
+
+inferLocal :: Bool
+inferLocal = case synthIn [] NoRoles (C.Extend (C.TermVar I.TMatchability) C.Empty) (I.EVar FZ) of
+    Just (InferredIn (Is t) d) -> I.forgetTy t == R.TMatchability && derivSize d > 0
+    Nothing -> False
+
+weakened :: Bool
+weakened = derivSize (T.weakenTyping [] FZ C.Empty (C.Extend (C.TypeVar I.KType) C.Empty) (I.EMatch R.Matchable) I.TMatchability Raw.InsZ Raw.TyMatch) > 0
+
+substituted :: Bool
+substituted = case F.unitAt of
+    F.UnitAt u Refl ->
+        derivSize (T.substituteTyping [] FZ (C.Extend (C.TermVar I.TMatchability) C.Empty) C.Empty (I.RANom (I.CoRefl u)) (I.EMatch R.Matchable) (I.EVar FZ) I.TMatchability (Raw.SZ (Is (Raw.ETerm R.TMatchability)) (Raw.HitTerm (Is (R.EMatch R.Matchable)) Raw.TyMatch)) (Raw.TyVar Raw.EHere)) > 0
+
+evaluated :: Bool
+evaluated = case synthIn [] NoRoles C.Empty program of
+    Just (InferredIn (Is ty) typing) -> case evalFinite [] Raw.WfDeclsNil (Succ (Succ (Succ Zero))) program ty typing of
+        FiniteValue (Is v) _ _ proof -> I.forgetE v == R.EMatch R.Unmatchable && derivSize proof > 0
+        FiniteLimit{} -> False
+    Nothing -> False
+  where
+    program :: I.Expr (C.Local Zero)
+    program = I.ECaseMatch (I.ELet I.TMatchability (I.EMatch R.Matchable) (I.EVar FZ)) I.TMatchability (I.EMatch R.Unmatchable) (I.EMatch R.Matchable)
+
+exhausted :: Bool
+exhausted = case evalFinite [] Raw.WfDeclsNil Zero (I.EMatch R.Matchable) I.TMatchability Raw.TyMatch of
+    FiniteLimit (Is e) _ d -> I.forgetE e == R.EMatch R.Matchable && derivSize d > 0
+    FiniteValue{} -> False
+
+nominalLocal :: Bool
+nominalLocal = case P.instantiateCo (Succ Zero) (P.Under P.Root) ([] :: [I.Ty (I.Bounds (Succ Zero) (Succ Zero))]) (R.CoVar Zero) of
+    I.ImageCo (Is co) Refl -> I.forgetCo co == R.CoVar Zero
+
+repOutside :: Bool
+repOutside = case P.instantiateRCo Zero P.Root ([] :: [I.Ty (I.Bounds Zero (Succ Zero))]) (R.RCoVar Zero) of
+    I.ImageRCo (Is co) Refl -> I.forgetRCo co == R.RCoSub (R.CoRefl R.unitBody)
+
+missingParam :: Bool
+missingParam = case P.instantiateTy Zero P.Root ([] :: [I.Ty (I.Bounds Zero Zero)]) (R.TVar (Succ Zero)) of
+    I.ImageTy (Is t) Refl -> I.forgetTy t == R.unitBody
+
+reversed :: Bool
+reversed = case P.reverseArguments ([I.TMatchability, I.TCon Zero] :: [I.Ty (I.Bounds Zero Zero)]) of
+    I.ImageTys (Is ts) Refl -> I.forgetTys ts == [R.TCon Zero, R.TMatchability]

@@ -106,7 +106,7 @@ import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Scoped (ScopedK, ScopedTy)
 import DHCore.Dep.Sig
-import DHCore.Dep.Step (Step, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
+import DHCore.Dep.Step (Step, Value, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -863,6 +863,23 @@ data RCoHas sig g rco t1 t2 where
         HasKind sig g (TAll (TTm (EMatch Unmatchable)) k1 b1) KType ->
         HasKind sig g (TAll (TTm (EMatch Unmatchable)) k2 b2) KType ->
         RCoHas sig g (RCoExists flag r) (TExists flag k1 b1) (TExists flag k2 b2)
+    RCPackKind ::
+        Value sig e ->
+        HasType sig g (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
+        HasKind sig g (TExists h k2 b2) KType ->
+        RCoHas sig g co (TExists f k1 b1) (TExists h k2 b2) ->
+        RCoHas sig g (PackKindCo k1 k2 (EPack (TExists f k1 b1) w e) co) (PackMarker k1) (PackMarker k2)
+    RCPackField ::
+        Value sig e ->
+        HasType sig g (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
+        HasKind sig g (TExists h k2 b2) KType ->
+        RCoHas sig g co (TExists f k1 b1) (TExists h k2 b2) ->
+        RCoHas
+            sig
+            g
+            (RCoPackPush (instTy b1 w) (instTy b2 (adjustPackWitness k2 w (PackKindCo k1 k2 (EPack (TExists f k1 b1) w e) co))) (EPack (TExists f k1 b1) w e) co)
+            (instTy b1 w)
+            (instTy b2 (adjustPackWitness k2 w (PackKindCo k1 k2 (EPack (TExists f k1 b1) w e) co)))
     RCPi ::
         isDictionary vl :~: isDictionary vr ->
         HasKind sig g a KType ->
@@ -1034,10 +1051,12 @@ example @T:plus co <m>@ with @co : n ~ Z@ from a GADT match. The coercion
 'CoCall' @f cos@ relates the call of @f@ at the canonical expressions of
 the left types of @cos@ to the call at their right types ('CCall'). It is
 Pico's application congruence (@Co_AppRel@, @Co_AppIrrel@, section 5.8)
-iterated over the arguments, with a reflexive function. Pico also has a
-congruence for matches (@Co_Case@) and congruences under binders; Core does
-not produce them, and each is a strict extension for later. The rule needs
-no kinds, as 'CCon'; the rules that use a coercion check them.
+iterated over the arguments, with a reflexive function. 'CCase' checks
+Pico's case congruence (Figure 5.8, page 108). 'CCaseR' extends it to
+retained matches and checks each saved refinement. Both rules check the
+two complete case terms in the relevant context. GHC Core has no
+case-congruence coercion constructor. General congruence under
+expression binders remains separate.
 -}
 
 {- Note [Omitted alternatives]
@@ -1112,6 +1131,8 @@ data Apart t1 t2 where
         litType a :~: litType b ->
         Either (litLT a b :~: True) (litLT b a :~: True) ->
         Apart (TTm (ELit a)) (TTm (ELit b))
+    ApartMatch :: Neq (matchFlagTag m) (matchFlagTag u) -> Apart (TTm (EMatch m)) (TTm (EMatch u))
+    ApartArrMatch :: Neq (matchFlagTag m) (matchFlagTag u) -> Apart (TArr (TTm (EMatch m)) a b) (TArr (TTm (EMatch u)) c d)
     ApartPro :: Neq i j -> Apart (TPro d1 i ts1 fs1) (TPro d2 j ts2 fs2)
     ApartCon :: Neq d1 d2 -> Apart (TCon d1) (TCon d2)
     ApartHead :: TyHead t1 h1 -> TyHead t2 h2 -> Neq h1 h2 -> Apart t1 t2

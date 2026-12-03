@@ -90,6 +90,7 @@ import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Family.Select (forgetIndex)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Par
+import DHCore.Dep.Preserve.PackageAgreement
 import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), litLTIrrefl)
 import DHCore.Dep.Retained (FunView (..), RetFunView (..), SameRetVis (..), lowerFresh, mkRetFun (..), retFunView (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), ListLE (..), RoleLe (..), RolesLe, inferLeastRoles, roleTableLeLookup, rolesOfLookup)
@@ -1881,6 +1882,15 @@ completeR ::
     NoCoer g ->
     RCoHas sig g rco t1 t2 ->
     JoinRep sig rt (eraseTy t1) (eraseTy t2)
+completeR sig rt g (RCoPackPush _ _ pkg@(EPack (TExists f k1 b1) w _) co) ws lr nc (RCPackKind _ _ _ dc) = case rcoEnds sig g co dc of
+    Is2 _ (TExists h k2 b2) ->
+        let agreement = packageAgreement sig rt f k1 b1 h k2 b2 (completeR sig rt g co ws lr nc dc)
+         in markerJoin sig rt k1 k2 agreement
+completeR sig rt g (RCoPackPush _ _ pkg@(EPack (TExists f k1 b1) w _) co) ws lr nc (RCPackField _ _ _ dc) = case rcoEnds sig g co dc of
+    Is2 _ (TExists h k2 b2) ->
+        let agreement = packageAgreement sig rt f k1 b1 h k2 b2 (completeR sig rt g co ws lr nc dc)
+            marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+         in instantiatedPayload sig rt b1 b2 w (adjustPackWitness k2 w marker) agreement (erasedPackWitness k2 w marker)
 completeR _ _ _ (RCoRefl _) _ _ _ RCRefl = joinRepRefl
 completeR sig rt g (RCoSym rco) ws lr nc (RCSym c) = joinRepSym (completeR sig rt g rco ws lr nc c)
 completeR sig rt g (RCoTrans r1 r2) ws lr@(MkLeastRoles rsig _) nc (RCTrans d1 d2) = case rcoEnds sig g r1 d1 of
@@ -2376,6 +2386,16 @@ absurdClosedWith sig rt ws lr co dco ap = case coEnds sig [] co dco of
                     Refl -> case order of
                         Left impossible -> case impossible of {}
                         Right impossible -> case impossible of {}
+        ApartMatch neq -> case conJoinNom [] [] (completeN sig rt [] co ws lr NCNil dco) of
+            ConJoinNom _ -> neqIrrefl neq
+        ApartArrMatch neq -> case u1 of
+            TArr m a b -> case u2 of
+                TArr u c d -> case nodeJoinNom
+                    (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b)))
+                    (funFields VisibleClass (eraseTy u) (eraseTy c) (shiftU Zero (eraseTy d)))
+                    (completeN sig rt [] co ws lr NCNil dco) of
+                    NodeJoinNom (ACons2 _ (ACons2 flags _)) -> case conJoinNom [] [] (nomJoinNom flags) of
+                        ConJoinNom _ -> neqIrrefl neq
         ApartPro neq -> case proArgs (Is u1) of
             Is ts1 -> case proArgs (Is u2) of
                 Is ts2 -> case conJoinNom (eraseTys ts1) (eraseTys ts2) (completeN sig rt [] co ws lr NCNil dco) of

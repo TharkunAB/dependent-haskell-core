@@ -56,3 +56,23 @@ useWitness f pkg = case pkg of
 usePayload :: Hidden -> Bool
 usePayload pkg = case pkg of
     Exists.Pack _ (Box _) -> True
+
+-- | Repacking the original explicit witness and payload preserves the package.
+repackExplicit :: Hidden -> Hidden
+repackExplicit pkg = case pkg of
+    Exists.Pack (type a) payload -> Exists.Pack (type a) payload
+
+-- | A lambda can capture the unopened package without evaluating it.
+delayRepack :: Hidden -> Bool -> Hidden
+delayRepack pkg = case pkg of
+    Exists.Pack (type a) payload -> \_ -> Exists.Pack (type a) payload
+
+-- | Both constructor fields keep independent occurrences of the same package.
+duplicateRepack :: Hidden -> (Hidden, Hidden)
+duplicateRepack pkg = case pkg of
+    Exists.Pack (type a) payload -> (Exists.Pack (type a) payload, Exists.Pack (type a) payload)
+
+-- | Use the implicit existential at both the pattern and the repack.
+repackImplicit :: Implicit -> Implicit
+repackImplicit pkg = case pkg of
+    Exists.Pack @a payload -> Exists.Pack @Implicit @a payload

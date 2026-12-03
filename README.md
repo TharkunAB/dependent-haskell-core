@@ -43,7 +43,8 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Type-class dictionaries (`UnaryClassTyCon` and multi-method `DataTyCon`, superclasses, constrained GADTs/existentials, `DFun` instances) | done (importer-only, zero kernel changes; `importer/examples/DepClass.hs` -O0 to -O2; unlocks `Data.Sigma.Dependent`, `Data.Category.Yoneda.Dependent`, `Data.Category.Topos.Dependent`, `Control.Monad.Lawful.Dependent`, `Control.Monad.Error.Class.Dependent`, and more bindings in `Category`/`Functor`/`Syntax`) |
 | Non-reflexive `DepFunCo` (`CoPiD`, `RCoPiD`, `CoPiDom`), `CoGRefl` (Pico `Co_Coherence`), and `R.CastTy` | done (`importer/examples/DepDepFunCo.hs` -O0 to -O2, compile-time checks in `test/DepStatic.hs`) |
 | Expressions (`TTm`) in constructor slots, equations, and newtype representations (`Scoped*`, `Params`, `RoleExpr`) | done (`importer/examples/DepSlotTm.hs` -O0 to -O2, `wfTmSlotSig`, `Data.Sequence.Dependent` 67/71, `Data.Tree.AVL.Dependent` 20/21, `Data.Algebra.Dependent` 54/68) |
-| `ExistsTy`, matchability flags, unboxed literals, `Co_Case`, `Fin n` syntax, and Slice 9 full Core extensions | planned (Slices `8d-exists`–`8f` and `9a`–`9e` in `PLAN.md`) |
+| Matchability, unboxed integer and character literals, and Pico case congruence | checked for typed matchability operands and projections, strict literal cases and defaults, and nominal congruence of ordinary and retained datatype matches |
+| Existential packages, scope-indexed syntax, and broader Core forms | `PLAN.md` records the implemented fragments and remaining proof obligations in slices 8 and 9 |
 
 ## Design
 

@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Transport a package payload using the universal premise of existential congruence.
-module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportFunFlag (..), transportApplied (..), transportNewRep (..)) where
+module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportPackageValue (..), transportFunFlag (..), transportApplied (..), transportNewRep (..)) where
 
 import DHCore.Dep.Complete (SameKindTag (..), rClosedAllSameKind)
 import DHCore.Dep.Context (Insert (..))
@@ -12,6 +12,7 @@ import DHCore.Dep.EraseThm.Step (eraseTerm (..))
 import DHCore.Dep.Lemmas (substShiftTy (..))
 import DHCore.Dep.Meta (kindedCanon, unreflectTyping)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
+import DHCore.Dep.Step (Value)
 import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -182,3 +183,42 @@ transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kw pa
                 )
      in case transportScoped sig KType KType (tConApp f [shiftTy Zero s2, TVar Zero]) scoped w e ws scopedProof target kw payload of
             PackageView witness suspended kw2 de2 same -> (path, PackageView witness suspended kw2 de2 same)
+
+-- | At a closed package WHNF, convert the known witness with the marker.
+knownPackWitness ::
+    foreach (k2 :: Kind) (w :: Ty) (co :: RCo) ->
+    WfKind sig [] k2 ->
+    SameKindTag k1 k2 ->
+    HasKind sig [] w k1 ->
+    RCoHas sig [] co (PackMarker k1) (PackMarker k2) ->
+    HasKind sig [] (adjustPackWitness k2 w co) k2
+knownPackWitness KType _ _ _ SKType kw _ = kw
+knownPackWitness (KUnboxed _) _ _ wk _ _ _ = case wk of {}
+knownPackWitness (KTy _) w _ wk SKTy kw dc =
+    KTm (castIndex wk (unreflectTyping [] w kw) (CAllDom dc)) Refl
+knownPackWitness (KFun _ _ _) _ _ _ SKFun kw dc = KCast kw (RCSym dc)
+
+{- | Open a cast of a concrete package WHNF at the target of an arbitrary
+closed representational coercion. Each suspended payload erases to the
+original expression. Its witness is the source witness with a kind cast.
+-}
+transportPackageValue ::
+    foreach (sig :: Sig) (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
+    WfSig sig ->
+    Value sig e ->
+    HasType sig [] (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
+    HasKind sig [] (TExists h k2 b2) KType ->
+    RCoHas sig [] co (TExists f k1 b1) (TExists h k2 b2) ->
+    PackageView sig k2 b2 (ECastR (EPack (TExists f k1 b1) w e) co)
+transportPackageValue sig f k1 b1 k2 b2 w e co ws v dp@(TyPack _ kw de) target@(KExists wk kb) dc =
+    let pkg = EPack (TExists f k1 b1) w e
+        marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+        dm = RCPackKind v dp target dc
+        w2 = adjustPackWitness k2 w marker
+        field = RCoPackPush (instTy b1 w) (instTy b2 w2) pkg co
+     in case inferLeastRoles sig ws of
+            HasLeastRoles rt lr ->
+                let tags = rClosedAllSameKind sig rt marker ws lr dm
+                    kw2 = knownPackWitness k2 w marker wk tags kw dm
+                 in case castPayload sig k2 b2 w2 e field kb kw2 de (RCPackField v dp target dc) of
+                        PackageView witness payload typedWitness typedPayload same -> PackageView witness payload typedWitness typedPayload same

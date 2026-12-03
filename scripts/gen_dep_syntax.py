@@ -26,7 +26,7 @@ CTORS = {
         ('CoDom', [('Co', 0)]), ('CoCod', [('Co', 0)]), ('CoInst', [('Co', 0), ('Ty', 0)]), ('CoGRefl', [('Ty', 0), ('Co', 0)]), ('CoGReflFun', [('Ty', 0), ('RCo', 0)]),
     ],
     'RCo': [
-        ('RCoRefl', [('Ty', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
+        ('RCoRefl', [('Ty', 0)]), ('RCoPackPush', [('Ty', 0), ('Ty', 0), ('E', 0), ('RCo', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
         ('RCoSub', [('Co', 0)]), ('RCoNew', [('N', 0), ('Tys', 0)]), ('RCoArr', [('Ty', 0), ('RCo', 0), ('RCo', 0)]),
         ('RCoAll', [('Ty', 0), ('K', 0), ('RCo', 1)]), ('RCoExists', [('ExistsFlag', 0), ('RCo', 0)]), ('RCoPi', [('RetVis', 0), ('RetVis', 0), ('Ty', 0), ('RCo', 1)]), ('RCoPiD', [('RetVis', 0), ('RetVis', 0), ('Co', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
         ('RCoApp', [('RCo', 0), ('Co', 0)]), ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]),

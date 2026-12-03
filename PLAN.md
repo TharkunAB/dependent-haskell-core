@@ -685,10 +685,9 @@ derivations (`derivSize`, `wfSigSize`, `rcoSize`) and provides `accepts`
 for compile-time checks (`test/DepStatic.hs`, `test/CompileTime.hs`,
 `test/negative-ct/NegDepAcceptsWrong.hs`).
 
-**Future: more congruences.** `Co_Case` (a congruence for matches) and
-general lifting through an expression context are strict extensions of
-`CoCall` (NOTES.md, "Congruence into calls"). GHC Core does not produce
-them yet.
+The kernel also implements nominal case congruence for ordinary and retained
+matches (slice 8e). General congruence under expression binders remains
+part of slice 9b (NOTES.md, "Congruence into calls").
 
 ## Interleaved constructor telescopes (before slice 4)
 
@@ -973,31 +972,36 @@ two incremental slices:
     can return a constructor whose field mentions the payload even if the
     package diverges. A rule that evaluates the scrutinee first fails the
     existing `eraseStepW` and `reflectStep` theorems for this case.
-  * The closed transport theorem for the scoped forall premise returns a target witness, a typed payload at the instantiated target schema, and equality of runtime erasures. For a newtype `N s = exists a. F s a` with representational parameters, `transportNewRep` now recovers this view across wrapping, coercing the parameter, and unwrapping. Recover it for arbitrary existential coercions before adding general lexical opening.
+  * The closed transport theorem for the scoped forall premise returns a target witness, a typed payload at the instantiated target schema, and equality of runtime erasures. For a newtype `N s = exists a. F s a` with representational parameters, `transportNewRep` now recovers this view across wrapping, coercing the parameter, and unwrapping. The concrete-value transport theorem now handles arbitrary closed paths. General lexical opening also has to preserve lazy demand.
   * Cover the two binder flags and both coercion roles with real Core.
     `Data.Exists.Dependent` reexports the package operations. The
     definitions of `withExists`, `mapExists`, and `uncurryExists` live in
     `GHC.Exists`; each also quantifies over kinds and matchability.
-* **Slice 8d-match (open metadata, inverse projection and strict enum elimination verified): Matchability flags (Proposal #378).**
+* **Slice 8d-match (done): Matchability flags (Proposal #378).**
   * Require rigid datatype heads for nominal application projection and application-head apartness. Admit variable-head projections when both heads have checked matchable kinds. Forward congruence needs no inverse evidence.
   * The kernel preserves matchability on ordinary arrows, kind arrows, and foralls, including variable and computed flags. Strict matchability cases retain the exact constructor observed at runtime.
+  * A nominal equation between different literal flags, directly or on two ordinary arrows, proves a contradiction. Both directions check on genuine GADT alternatives in `DepMatchFlagApart.hs`.
   * Preserve the visibility of the `DepFunTy` binder separately. A visible vacuous dependent arrow normalizes to an ordinary arrow in GHC.
-* **Slice 8d-prim: Unboxed primitives and literals.**
-  * Add `PInt`/`PChar`, `LInt`/`LChar`, `TPrim`/`ELit`/`ECaseLit`, `ApartLit`, and `SLitCase` to the kernel, and translate `Int#`/`Char#` literals and literal `case` expressions in `DHCore.DepImport`.
-* **Slice 8e: Pico `Co_Case` (thesis Figure 5.10).**
-  * Add case-analysis coercions over datatypes to `Co` and prove consistency, preservation, progress, and zero-step erasure.
+* **Slice 8d-prim (done): Unboxed integer and character literals.**
+  * The kernel checks `PInt`/`PChar`, `LInt`/`LChar`, strict `ECaseLit` branches and defaults, and same-primitive literal apartness. `DepPrimitive.hs` exercises both sorts with actual GHC Core. Arithmetic primops and open runtime representations belong to slice 9e.
+* **Slice 8e (done): Pico `Co_Case` (thesis Figure 5.8, page 108).**
+  * Ordinary and retained case congruence require nominal result, scrutinee and alternative evidence and typing derivations for both endpoints. The retained form checks both saved refinements. Consistency, preservation, progress and zero-step cast erasure cover both. These are kernel rules. GHC emits ordinary case terms and has no corresponding case-congruence coercion constructor.
 * **Slice 8f: Scope-indexed syntax migration (`Fin n`).**
   * Migrate `Ty`, `Co`, `RCo`, `Expr`, and their operations to `Fin n` scope-indexed de Bruijn syntax (see "Switching to scope-indexed syntax" below), making scoping structural and removing the separate `Scoped*` proofs.
 
-The current 8d/8e/8f checkpoint checks required and invisible retained
-binders, strict signed and character literal cases, and ordinary and
-retained case congruence. It stores finite variable positions in the
-syntax for declarations, expressions, types, kinds and coercions. Synthesis
-uses the finite syntax. Binder reductions preserve both bounds under applications, packages, casts,
-and scrutinees. Flag selection preserves both bounds directly.
-Extend the remaining operational rules and the preservation judgments to
-finite syntax. General lexical existential opening still needs transport
-of an arbitrary packaged witness.
+Finite reductions now cover every constructor of the step relation. The
+weakening fixed-point theorem reconstructs the scoped target of any raw
+step from a finite local source. The checker returns a typing certificate
+whose expression and result type belong to one finite telescope. The
+finite evaluator uses preservation at that type. Keep raw wire syntax
+and the projected judgments for compatibility and for the shared
+consistency and erasure proofs.
+
+The closed package transport theorem handles arbitrary representational
+paths at a concrete package value. The witness and its unevaluated field
+keep their checked target types. Lazy lexical opening of an arbitrary
+scrutinee still needs operational rules for each demanded occurrence and
+a proof of both erasure simulations.
 
 ## Slice 9: Full GHC dependent Core extensions
 
