@@ -4,6 +4,7 @@ module RawChecks (main) where
 import qualified RawDiscard
 import qualified RawFamily
 import qualified RawFunCoherence
+import qualified RawLocalGroup
 import qualified RawMatch
 import qualified RawPrimitiveCast
 import qualified RawPrimitiveIndex
@@ -18,6 +19,9 @@ main :: IO ()
 main = do
     args <- getArgs
     case args of
+        [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile] -> do
+            withArgs [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile] main
+            RawLocalGroup.run libdir (out ++ "-local-groups") groupsFile
         [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile] -> do
             withArgs [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile] main
             withArgs [libdir, dictOut, numericFile] RawScopedMethod.numeric
@@ -37,4 +41,4 @@ main = do
                 RawVisibility.main
             withArgs [libdir, out, file] RawPrimitiveIndex.main
             withArgs [libdir, dictOut, dictFile] RawScopedMethod.main
-        _ -> fail "expected LIBDIR OUTPUT-DIRECTORY PRIMITIVE-INDEX-FILE DICT-OUTPUT DICT-FILE [FAMILY-FILE FAMILY-OUTPUT [FIELDS-OUTPUT FIELDS-FILE [NUMERIC-FILE]]]"
+        _ -> fail "expected LIBDIR OUTPUT-DIRECTORY PRIMITIVE-INDEX-FILE DICT-OUTPUT DICT-FILE [FAMILY-FILE FAMILY-OUTPUT [FIELDS-OUTPUT FIELDS-FILE [NUMERIC-FILE [LOCAL-GROUPS-FILE]]]]"
