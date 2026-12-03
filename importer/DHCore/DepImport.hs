@@ -2705,12 +2705,61 @@ trApp env expr = case Core.collectArgs expr of
                                 specialized = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope supplied) rest
                             trExpr env (simplifyCallback (simpleOptExpr defaultSimpleOpts (Core.mkApps specialized (drop (length supplied) actuals))))
                 _ -> varRef env v >>= \f -> applyCoreArgs env (idType v) f args
+    (Core.Var v, args@(Core.Type k : _))
+        | isTypeRetGhcKind k && bindsExistentialKind (idType v) -> do
+            definitions <- M (\s -> Right (stLocalDefs s, s))
+            let ordinary = varRef env v >>= \f -> applyCoreArgs env (idType v) f args
+            case Map.lookup (idName v) definitions of
+                Just (owner, rhs, False)
+                    | owner == v
+                    , exprType rhs `eqType` idType v
+                    , and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (idType v) args)) -> do
+                        let applied = localUnitResult definitions (simpleOptExpr defaultSimpleOpts (Core.mkApps rhs args))
+                        if exprType applied `eqType` exprType expr
+                            then do
+                                specialized <- tryM (withSeen (idName v) (trExpr env applied))
+                                either (const ordinary) pure specialized
+                            else ordinary
+                _ -> ordinary
     (f, args) -> do
         f' <- trExpr env f
         applyCoreArgs env (exprType f) f' args
   where
     typeArg (Core.Type t) = pure t
     typeArg _ = failM "expected a type argument"
+
+-- | The first type parameter supplies the kind of a package argument or result.
+bindsExistentialKind :: R.Type -> Bool
+bindsExistentialKind ty = case coreFullView ty of
+    R.ForAllTy _ (Bndr k _) body
+        | isTyVar k && isLiftedTypeKind (varType k) -> telescope k body
+    _ -> False
+  where
+    telescope k t = case coreFullView t of
+        R.ForAllTy _ _ body -> telescope k body
+        R.FunTy _ _ _ dom cod -> package k dom || telescope k cod
+        _ -> package k t
+    package k t = case coreFullView t of
+        R.ExistsTy _ b _ -> varType b `eqType` R.TyVarTy k
+        _ -> False
+
+-- | Reduce a specialized package wrapper's unit case only for a known literal result.
+localUnitResult :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Core.CoreExpr -> Core.CoreExpr
+localUnitResult defs (Core.Lam b e) = Core.Lam b (localUnitResult defs e)
+localUnitResult defs (Core.Case scrut b r [Core.Alt (Core.DataAlt dc) [] alt])
+    | dc == unboxedUnitDataCon
+    , idType b `eqType` unboxedUnitTy
+    , not (b `elemVarSet` exprFreeVars alt)
+    , exprType alt `eqType` r
+    , (Core.Var worker, args) <- Core.collectArgs scrut
+    , token : ts <- reverse args
+    , isUnitToken token && all Core.isTypeArg ts
+    , Just (owner, rhs, False) <- Map.lookup (idName worker) defs
+    , worker == owner && exprType rhs `eqType` idType worker
+    , and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (idType worker) args))
+    , isUnitToken (simpleOptExpr defaultSimpleOpts (Core.mkApps rhs args)) =
+        alt
+localUnitResult _ e = e
 
 {- Note [Applications of existential combinators]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2721,6 +2770,14 @@ binds the free variables of the type arguments.
 A callback can float to a nonrecursive local definition under a visibility
 cast. Keep that cast while exposing its lambda. GHC substitutes the
 arguments without capture. The kernel then checks the result.
+
+A local package function can receive Type or a function kind as its
+first type argument. These arguments have no ordinary object type.
+Specialize the actual nonrecursive definition at that call. A function
+parameter or a declaration without a local body keeps its ordinary
+translation. GHC can compile a constant package wrapper to a strict
+unit case. Remove that case only if its actual local worker reduces
+the literal unit argument to the literal unit result.
 -}
 
 -- | Check each supplied argument against its instantiated native domain.

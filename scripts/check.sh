@@ -512,6 +512,13 @@ for lvl in $(ex_opts 0 2); do
     grep -q '^7 changed bindings rejected, 0 accepted, 0 not changed' <<<"$kind_clients" || { echo "$kind_clients"; exit 1; }
 done
 for lvl in $(ex_opts 0 2); do
+  local_kind=$(run_dep_example "$ROOT/importer/examples/DepExistsLocalKind.hs" "$lvl") || { echo "$local_kind"; exit 1; }
+  for binding in useType useHigher; do
+    grep -q "^OK   $binding ::" <<<"$local_kind" && grep -q "^OK   $binding: the kernel rejects" <<<"$local_kind" || { echo "$local_kind"; exit 1; }
+  done
+  grep -q '^SKIP throughOpaque ' <<<"$local_kind" || { echo "$local_kind"; exit 1; }
+done
+for lvl in $(ex_opts 0 2); do
   index_case=$(run_dep_example "$ROOT/importer/examples/DepExistsIndexConsumer.hs" "$lvl") || { echo "$index_case"; exit 1; }
   grep -q '^OK   useNonempty ::' <<<"$index_case" && grep -q '^OK   useNonempty: the kernel rejects' <<<"$index_case" || {
     echo "$index_case"; echo "FAIL DepExistsIndexConsumer.useNonempty at -O$lvl"; exit 1;
