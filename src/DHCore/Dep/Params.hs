@@ -99,6 +99,7 @@ shiftReflectLocal _ (EApp _ _) = Refl
 shiftReflectLocal _ (ETLam _ _) = Refl
 shiftReflectLocal _ (ETApp _ _) = Refl
 shiftReflectLocal _ (ECoLam _ _ _) = Refl
+shiftReflectLocal _ (EPack _ _ _) = Refl
 shiftReflectLocal _ (ECoApp _ _) = Refl
 shiftReflectLocal _ (ECast _ _) = Refl
 shiftReflectLocal _ (ECastR _ _) = Refl
@@ -821,6 +822,10 @@ shiftParamsDE d c ts (ECoLam a0 a1 a2) = case shiftShiftTys (LEZero :: LE Zero (
         Refl -> case shiftParamsDTy d c ts a1 of
             Refl -> case shiftParamsDE (Succ d) c (TVar Zero : shiftTys Zero ts) a2 of
                 Refl -> Refl
+shiftParamsDE d c ts (EPack a0 a1 a2) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> case shiftParamsDE d c ts a2 of
+            Refl -> Refl
 shiftParamsDE d c ts (ECoApp a0 a1) = case shiftParamsDE d c ts a0 of
     Refl -> case shiftParamsDCo d c ts a1 of
         Refl -> Refl
@@ -1123,6 +1128,10 @@ substParamsDUE d c k0 e0 ur ts (ECoLam a0 a1 a2) = case shiftCohRepl Zero k0 e0 
             Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
                 Refl -> case substParamsDUE (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a2 of
                     Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (EPack a0 a1 a2) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> case substParamsDUE d c k0 e0 ur ts a2 of
+            Refl -> Refl
 substParamsDUE d c k0 e0 ur ts (ECoApp a0 a1) = case substParamsDUE d c k0 e0 ur ts a0 of
     Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
         Refl -> Refl
@@ -1427,6 +1436,10 @@ substParamsInstDE d e0 ur ts (ECoLam a0 a1 a2) = case shiftCohRepl Zero (CoRefl 
             Refl -> case substParamsInstDTy d e0 ur ts a1 of
                 Refl -> case substParamsInstDE (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a2 of
                     Refl -> Refl
+substParamsInstDE d e0 ur ts (EPack a0 a1 a2) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> case substParamsInstDE d e0 ur ts a2 of
+            Refl -> Refl
 substParamsInstDE d e0 ur ts (ECoApp a0 a1) = case substParamsInstDE d e0 ur ts a0 of
     Refl -> case substParamsInstDCo d e0 ur ts a1 of
         Refl -> Refl
@@ -1690,6 +1703,10 @@ substParamsShiftDE d c u ts ts' (ETApp a0 a1) ins = case substParamsShiftDE d c 
 substParamsShiftDE d c u ts ts' (ECoLam a0 a1 a2) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
     Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
         Refl -> case substParamsShiftDE (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a2 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+            Refl -> Refl
+substParamsShiftDE d c u ts ts' (EPack a0 a1 a2) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDE d c u ts ts' a2 ins of
             Refl -> Refl
 substParamsShiftDE d c u ts ts' (ECoApp a0 a1) ins = case substParamsShiftDE d c u ts ts' a0 ins of
     Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
@@ -1959,6 +1976,10 @@ substParamsShiftCompDE c d le ts ts' (ETApp a0 a1) si = case substParamsShiftCom
 substParamsShiftCompDE c d le ts ts' (ECoLam a0 a1 a2) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
     Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
         Refl -> case substParamsShiftCompDE (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a2 (SIS (IsList ts) (IsList ts') si) of
+            Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (EPack a0 a1 a2) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDE c d le ts ts' a2 si of
             Refl -> Refl
 substParamsShiftCompDE c d le ts ts' (ECoApp a0 a1) si = case substParamsShiftCompDE c d le ts ts' a0 si of
     Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
@@ -2236,6 +2257,10 @@ substParamsCompDE d ts us (ECoLam a0 a1 a2) = case substParamsCompDTy d ts us a0
         Refl -> case substParamsCompDE (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a2 of
             Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
                 Refl -> Refl
+substParamsCompDE d ts us (EPack a0 a1 a2) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> case substParamsCompDE d ts us a2 of
+            Refl -> Refl
 substParamsCompDE d ts us (ECoApp a0 a1) = case substParamsCompDE d ts us a0 of
     Refl -> case substParamsCompDCo d ts us a1 of
         Refl -> Refl
@@ -2662,6 +2687,11 @@ iterDistECoLam _ [] _ _ _ = Refl
 iterDistECoLam d (_ : ts) a0 a1 a2 = case iterDistECoLam (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
+iterDistEPack :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (EPack a0 a1 a2) :~: EPack (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2)
+iterDistEPack _ [] _ _ _ = Refl
+iterDistEPack d (_ : ts) a0 a1 a2 = case iterDistEPack (Succ d) ts a0 a1 a2 of
+    Refl -> Refl
+
 iterDistECoApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Co) -> iterSubstE d ts (ECoApp a0 a1) :~: ECoApp (iterSubstE d ts a0) (iterSubstCo d ts a1)
 iterDistECoApp _ [] _ _ = Refl
 iterDistECoApp d (_ : ts) a0 a1 = case iterDistECoApp (Succ d) ts a0 a1 of
@@ -3013,6 +3043,11 @@ substParamsEqIterE d ts (ECoLam a0 a1 a2) ac (SEECoLam p0 p1 p2) = case substPar
     Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
         Refl -> case substParamsEqIterE (Succ d) ts a2 ac p2 of
             Refl -> case iterDistECoLam d ts a0 a1 a2 of
+                Refl -> Refl
+substParamsEqIterE d ts (EPack a0 a1 a2) ac (SEEPack p0 p1 p2) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case substParamsEqIterE d ts a2 ac p2 of
+            Refl -> case iterDistEPack d ts a0 a1 a2 of
                 Refl -> Refl
 substParamsEqIterE d ts (ECoApp a0 a1) ac (SEECoApp p0 p1) = case substParamsEqIterE d ts a0 ac p0 of
     Refl -> case substParamsEqIterCo d ts a1 ac p1 of

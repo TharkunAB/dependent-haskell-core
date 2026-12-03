@@ -175,6 +175,7 @@ data ScopedE d n t where
     SEETLam :: ScopedK d n a0 -> ScopedE (Succ d) (Succ n) a1 -> ScopedE d n (ETLam a0 a1)
     SEETApp :: ScopedE d n a0 -> ScopedTy d n a1 -> ScopedE d n (ETApp a0 a1)
     SEECoLam :: ScopedTy d n a0 -> ScopedTy d n a1 -> ScopedE (Succ d) (Succ n) a2 -> ScopedE d n (ECoLam a0 a1 a2)
+    SEEPack :: ScopedTy d n a0 -> ScopedTy d n a1 -> ScopedE d n a2 -> ScopedE d n (EPack a0 a1 a2)
     SEECoApp :: ScopedE d n a0 -> ScopedCo d n a1 -> ScopedE d n (ECoApp a0 a1)
     SEECast :: ScopedE d n a0 -> ScopedCo d n a1 -> ScopedE d n (ECast a0 a1)
     SEECastR :: ScopedE d n a0 -> ScopedRCo d n a1 -> ScopedE d n (ECastR a0 a1)
@@ -546,6 +547,13 @@ checkScopedE d n (ECoLam a0 a1 a2) = case checkScopedTy d n a0 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
+checkScopedE d n (EPack a0 a1 a2) = case checkScopedTy d n a0 of
+    Just p0 -> case checkScopedTy d n a1 of
+        Just p1 -> case checkScopedE d n a2 of
+            Just p2 -> Just (((SEEPack p0) p1) p2)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
 checkScopedE d n (ECoApp a0 a1) = case checkScopedE d n a0 of
     Just p0 -> case checkScopedCo d n a1 of
         Just p1 -> Just ((SEECoApp p0) p1)
@@ -722,6 +730,7 @@ scopedESize (SEEApp p0 p1) = 1 + scopedESize p0 + scopedESize p1
 scopedESize (SEETLam p0 p1) = 1 + scopedKSize p0 + scopedESize p1
 scopedESize (SEETApp p0 p1) = 1 + scopedESize p0 + scopedTySize p1
 scopedESize (SEECoLam p0 p1 p2) = 1 + scopedTySize p0 + scopedTySize p1 + scopedESize p2
+scopedESize (SEEPack p0 p1 p2) = 1 + scopedTySize p0 + scopedTySize p1 + scopedESize p2
 scopedESize (SEECoApp p0 p1) = 1 + scopedESize p0 + scopedCoSize p1
 scopedESize (SEECast p0 p1) = 1 + scopedESize p0 + scopedCoSize p1
 scopedESize (SEECastR p0 p1) = 1 + scopedESize p0 + scopedRCoSize p1

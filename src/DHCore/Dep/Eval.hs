@@ -30,6 +30,10 @@ import DHCore.Dep.Complete (
     rClosedDataNotCoArr,
     rClosedDataNotExists,
     rClosedDataNotPi,
+    rClosedExistsNotAll,
+    rClosedExistsNotArr,
+    rClosedExistsNotCoArr,
+    rClosedExistsNotPi,
     rClosedPiNotCoArr,
     tConSpineAccCast,
  )
@@ -82,6 +86,9 @@ progressWith _ _ _ _ (ELamR _ _) _ = Done VLamR
 progressWith _ _ _ _ (ETLam _ _) _ = Done VTLam
 progressWith _ _ _ _ (ECoLam _ _ _) _ = Done VCoLam
 progressWith _ _ _ _ (ECon _ _ _ _ _ _ _) _ = Done VCon
+progressWith sig ws rt lr (EPack schema w e) (TyPack _ _ de) = case progressWith sig ws rt lr e de of
+    Next e' st -> Next (EPack schema w e') (SPackCong st)
+    Done v -> Done (VPack v)
 progressWith sig ws rt lr (EApp f e) (TyApp df _) = case progressWith sig ws rt lr f df of
     Next f' s -> Next (EApp f' e) (SAppL s)
     Done v -> appStep sig rt ws lr f e v df
@@ -134,6 +141,7 @@ appStep _ _ _ _ _ _ VTLam d = case d of {}
 appStep _ _ _ _ _ _ VCoLam d = case d of {}
 appStep _ _ _ _ f _ VCon TyCon{} = case f of
     ECon d _ ts _ _ _ _ -> absurdConSpine (tConSpineConApp d ts)
+appStep _ _ _ _ _ _ (VPack _) d = case d of {}
 appStep sig rt ws lr f e (VCastR crv) (TyCastR dv drco _) = case f of
     ECastR v rco -> appCastRStep sig rt ws lr v rco e crv dv drco
 
@@ -162,6 +170,8 @@ appCastRStep sig rt ws lr _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnds
     Is2 u1 u2 -> case coArrParts (Is u1) of
         CoArrParts t1' t2' b1 -> case arrParts (Is u2) of
             ArrParts a2 b2 -> rClosedArrNotCoArr sig rt (RCoSym rco) a2 b2 t1' t2' b1 ws lr (RCSym drco)
+appCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
+    rClosedExistsNotArr sig rt rco ws lr drco
 appCastRStep sig rt ws lr _ rco _ (CRVNew _ _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
         Is2 d0 ts0 -> case arrParts (Is u2) of
@@ -188,6 +198,7 @@ appStepR _ _ _ _ _ _ VTLam d = case d of {}
 appStepR _ _ _ _ _ _ VCoLam d = case d of {}
 appStepR _ _ _ _ f _ VCon TyCon{} = case f of
     ECon d _ ts _ _ _ _ -> absurdConSpine (tConSpineConApp d ts)
+appStepR _ _ _ _ _ _ (VPack _) d = case d of {}
 appStepR sig rt ws lr f e (VCastR crv) (TyCastR dv drco _) = case f of
     ECastR v rco -> appRCastRStep sig rt ws lr v rco e crv dv drco
 
@@ -216,6 +227,8 @@ appRCastRStep sig rt ws lr _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnd
     Is2 u1 u2 -> case coArrParts (Is u1) of
         CoArrParts t1' t2' b1 -> case piParts (Is u2) of
             PiParts a2 b2 -> rClosedPiNotCoArr sig rt (RCoSym rco) a2 b2 t1' t2' b1 ws lr (RCSym drco)
+appRCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
+    rClosedExistsNotPi sig rt rco ws lr drco
 appRCastRStep sig rt ws lr _ rco _ (CRVNew _ _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
         Is2 d0 ts0 -> case piParts (Is u2) of
@@ -242,6 +255,7 @@ tappStep _ _ _ _ _ _ VLamR d = case d of {}
 tappStep _ _ _ _ _ _ VCoLam d = case d of {}
 tappStep _ _ _ _ e _ VCon TyCon{} = case e of
     ECon d _ ts _ _ _ _ -> absurdConSpine (tConSpineConApp d ts)
+tappStep _ _ _ _ _ _ (VPack _) d = case d of {}
 tappStep sig rt ws lr e t (VCastR crv) (TyCastR dv drco _) = case e of
     ECastR v rco -> tappCastRStep sig rt ws lr v rco t crv dv drco
 
@@ -272,6 +286,8 @@ tappCastRStep sig rt ws lr _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnd
     Is2 u1 u2 -> case coArrParts (Is u1) of
         CoArrParts t1' t2' b1 -> case allParts (Is u2) of
             AllParts k2 b2 -> rClosedAllNotCoArr sig rt (RCoSym rco) k2 b2 t1' t2' b1 ws lr (RCSym drco)
+tappCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
+    rClosedExistsNotAll sig rt rco ws lr drco
 tappCastRStep sig rt ws lr _ rco _ (CRVNew _ _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
         Is2 d0 ts0 -> case allParts (Is u2) of
@@ -298,6 +314,7 @@ coappStep _ _ _ _ _ _ VLamR d = case d of {}
 coappStep _ _ _ _ _ _ VTLam d = case d of {}
 coappStep _ _ _ _ f _ VCon TyCon{} = case f of
     ECon d _ ts _ _ _ _ -> absurdConSpine (tConSpineConApp d ts)
+coappStep _ _ _ _ _ _ (VPack _) d = case d of {}
 coappStep sig rt ws lr f co (VCastR crv) (TyCastR dv drco _) = case f of
     ECastR v rco -> coappCastRStep sig rt ws lr v rco co crv dv drco
 
@@ -328,6 +345,8 @@ coappCastRStep sig rt ws lr _ rco _ (CRVLam LVTLam) TyTLam{} drco = case rcoEnds
     Is2 u1 u2 -> case allParts (Is u1) of
         AllParts k1 b1 -> case coArrParts (Is u2) of
             CoArrParts v1 v2 b2 -> rClosedAllNotCoArr sig rt rco k1 b1 v1 v2 b2 ws lr drco
+coappCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
+    rClosedExistsNotCoArr sig rt rco ws lr drco
 coappCastRStep sig rt ws lr _ rco _ (CRVNew _ _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
         Is2 d0 ts0 -> case coArrParts (Is u2) of
@@ -337,7 +356,7 @@ coappCastRStep sig rt ws lr _ rco _ (CRVCast _) (TyCon l _ ka _) drco = case rco
         Is2 d0 ts0 -> case coArrParts (Is u2) of
             CoArrParts v1 v2 b2 -> rClosedDataNotCoArr sig rt rco d0 ts0 v1 v2 b2 ws lr l drco
 
-{- | A nominal cast of a value: a lambda downgrades to a representational
+{- | A nominal cast of a value: a lambda or package downgrades to a representational
 cast via 'RCoSub', a representational cast collapses, and a constructor
 takes the cast into its fields (or downgrades when the target has a
 'TCast' head).
@@ -357,6 +376,7 @@ castStep _ _ _ _ v co VLam _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVLam)
 castStep _ _ _ _ v co VLamR _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVLamR)
 castStep _ _ _ _ v co VTLam _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVTLam)
 castStep _ _ _ _ v co VCoLam _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVCoLam)
+castStep _ _ _ _ v co (VPack vp) _ _ _ = Next (ECastR v (RCoSub co)) (SCastPack vp)
 castStep _ _ _ _ v co (VCastR crv) _ _ _ = case v of
     ECastR v0 rco -> Next (ECastR v0 (RCoTrans rco (RCoSub co))) (SCastNomR crv)
 castStep sig rt ws lr v co VCon TyCon{} dco kt = case v of
@@ -386,6 +406,7 @@ castRStep _ _ _ _ _ _ VLam _ _ _ = Done (VCastR (CRVLam LVLam))
 castRStep _ _ _ _ _ _ VLamR _ _ _ = Done (VCastR (CRVLam LVLamR))
 castRStep _ _ _ _ _ _ VTLam _ _ _ = Done (VCastR (CRVLam LVTLam))
 castRStep _ _ _ _ _ _ VCoLam _ _ _ = Done (VCastR (CRVLam LVCoLam))
+castRStep _ _ _ _ _ _ (VPack vp) _ _ _ = Done (VCastR (CRVPack vp))
 castRStep _ _ _ _ v r2 (VCastR crv) _ _ _ = case v of
     ECastR v0 r1 -> Next (ECastR v0 (RCoTrans r1 r2)) (SCastRTrans crv)
 castRStep sig rt ws lr v rco VCon (TyCon l _ _ _) drco kt = case v of
@@ -481,6 +502,9 @@ castRNotData sig rt ws lr _ rco u1 d2 ts2 crv dv drco l = case crv of
     CRVLam LVCoLam -> case dv of
         TyCoLam{} -> case u1 of
             TCoArr t1' t2' b1 -> rClosedDataNotCoArr sig rt (RCoSym rco) d2 ts2 t1' t2' b1 ws lr l (RCSym drco)
+    CRVPack _ -> case dv of
+        TyPack{} -> case u1 of
+            TExists _ k b -> rClosedDataNotExists sig rt (RCoSym rco) d2 ts2 k b ws lr l (RCSym drco)
     CRVNew neq eq1 -> case dv of
         TyCon l0 _ ka0 _ -> case conPartsKArgs l0 (Is u1) ka0 of
             Is2 d0 ts0 -> case rcoEndsOk sig [] rco NCNil drco of
@@ -517,6 +541,7 @@ caseStep _ _ _ _ d ts e _ alts VCon (TyCon l' lc _ _) l ok = case e of
 caseStep sig rt ws lr d ts e _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
     ECastR v rco -> case rcoEnds sig [] rco drco of
         Is2 u1 _ -> castRNotData sig rt ws lr v rco u1 d ts crv dv drco l
+caseStep _ _ _ _ d ts _ _ _ (VPack _) TyPack{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ d ts _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ d ts _ _ _ VLamR TyLamR{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ d ts _ _ _ VTLam TyTLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
@@ -558,6 +583,7 @@ caseRStep _ _ _ _ d ts _ e co _ alts VCon dty l ok = case e of
 caseRStep sig rt ws lr d ts _ e _ _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
     ECastR v rco -> case rcoEnds sig [] rco drco of
         Is2 u1 _ -> castRNotData sig rt ws lr v rco u1 d ts crv dv drco l
+caseRStep _ _ _ _ d ts _ _ _ _ _ (VPack _) TyPack{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ d ts _ _ _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ d ts _ _ _ _ _ VLamR TyLamR{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ d ts _ _ _ _ _ VTLam TyTLam{} _ _ = absurdConSpine (tConSpineConApp d ts)

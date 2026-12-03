@@ -36,7 +36,7 @@ import DHCore.Dep.Fresh (
  )
 import DHCore.Dep.Scoped (scopedKSize, scopedTySize)
 import DHCore.Dep.Sig (FieldsOf (..))
-import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..))
+import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..), Value (..))
 import DHCore.Dep.Syntax (Expr)
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (LE (..))
@@ -60,6 +60,7 @@ derivSize (TyAppR df de) = 1 + derivSize df + derivSize de
 derivSize (TyTLam wk db) = 1 + wfKindSize wk + derivSize db
 derivSize (TyTApp de kt) = 1 + derivSize de + kindSize kt
 derivSize (TyCoLam k1 k2 db) = 1 + kindSize k1 + kindSize k2 + derivSize db
+derivSize (TyPack ks kw de) = 1 + kindSize ks + kindSize kw + derivSize de
 derivSize (TyCoApp df dco) = 1 + derivSize df + coSize dco
 derivSize (TyCast de dco kt) = 1 + derivSize de + coSize dco + kindSize kt
 derivSize (TyCastR de drco kt) = 1 + derivSize de + rcoSize drco + kindSize kt
@@ -266,6 +267,7 @@ roleExprSize (REApp f a) = 1 + roleExprSize f + roleExprSize a
 roleExprSize (RETLam b) = 1 + roleExprSize b
 roleExprSize (RETApp e t) = 1 + roleExprSize e + roleTySize t
 roleExprSize (RECoLam b) = 1 + roleExprSize b
+roleExprSize (REPack w e) = 1 + roleTySize w + roleExprSize e
 roleExprSize (RECoApp f) = 1 + roleExprSize f
 roleExprSize (RECast e) = 1 + roleExprSize e
 roleExprSize (RECastR e) = 1 + roleExprSize e
@@ -302,6 +304,8 @@ stepSize SCoBeta = 1
 stepSize (SAppL st) = 1 + stepSize st
 stepSize (STAppL st) = 1 + stepSize st
 stepSize (SCoAppL st) = 1 + stepSize st
+stepSize (SPackCong st) = 1 + stepSize st
+stepSize (SCastPack v) = 1 + valueSize v
 stepSize (SCastCong st) = 1 + stepSize st
 stepSize (SCastLam lv) = 1 + lamValSize lv
 stepSize (SCastCon Refl) = 1
@@ -329,8 +333,19 @@ lamValSize LVLamR = 1
 lamValSize LVTLam = 1
 lamValSize LVCoLam = 1
 
+-- | Force the value evidence carried by a package cast.
+valueSize :: Value sig e -> Int
+valueSize VLam = 1
+valueSize VLamR = 1
+valueSize VTLam = 1
+valueSize VCoLam = 1
+valueSize VCon = 1
+valueSize (VPack v) = 1 + valueSize v
+valueSize (VCastR crv) = 1 + castRValSize crv
+
 castRValSize :: CastRValue sig v rco -> Int
 castRValSize (CRVLam lv) = 1 + lamValSize lv
+castRValSize (CRVPack v) = 1 + valueSize v
 castRValSize (CRVNew neq Refl) = 1 + neqSize neq
 castRValSize (CRVCast Refl) = 1
 
@@ -459,6 +474,7 @@ freshESize (FEEApp f e) = 1 + freshESize f + freshESize e
 freshESize (FEETLam k b) = 1 + freshKSize k + freshESize b
 freshESize (FEETApp e t) = 1 + freshESize e + freshTySize t
 freshESize (FEECoLam a b e) = 1 + freshTySize a + freshTySize b + freshESize e
+freshESize (FEEPack schema w e) = 1 + freshTySize schema + freshTySize w + freshESize e
 freshESize (FEECoApp f c) = 1 + freshESize f + freshCoSize c
 freshESize (FEECast e c) = 1 + freshESize e + freshCoSize c
 freshESize (FEECastR e r) = 1 + freshESize e + freshRCoSize r

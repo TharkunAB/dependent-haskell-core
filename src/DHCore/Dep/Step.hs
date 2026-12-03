@@ -56,6 +56,8 @@ contains 'CoStep' relates two different types. The nominal cast steps are:
   * 'SCastLam': the body is a lambda value. The nominal cast downgrades to
     a representational cast via 'RCoSub', which is a value ('CRVLam') and
     reuses the representational lambda-push rules on elimination;
+  * 'SCastPack': the payload of a package is a value. The nominal cast
+    becomes a representational cast on the whole package;
   * 'SCastCon': the body is a constructor and the coercion target is a
     'TCast'-headed spine ('IsCastSpine'). The nominal cast downgrades to
     a representational cast via 'RCoSub' ('CRVCast');
@@ -71,7 +73,8 @@ contains 'CoStep' relates two different types. The nominal cast steps are:
 Representational casts ('ECastR') keep a value on lambdas ('CRVLam'), on
 constructors whose target type is a different type constructor (a newtype,
 'CRVNew'), and on constructors whose target type is a 'TCast'-headed spine
-('CRVCast'). Nested representational casts compose ('SCastRTrans'), a cast
+('CRVCast'), and on packages whose payload is a value ('CRVPack').
+Nested representational casts compose ('SCastRTrans'), a cast
 of a constructor targeting the same datatype pushes into its slots
 ('SPushRCon'), and elimination of a cast lambda pushes the cast through
 the application ('SPushRApp', 'SPushRAppR', 'SPushRTApp', 'SPushRTAppK',
@@ -95,6 +98,7 @@ data LamValue e where
 type CastRValue :: Sig -> Expr -> RCo -> Type
 data CastRValue sig v rco where
     CRVLam :: LamValue v -> CastRValue sig v rco
+    CRVPack :: Value sig v -> CastRValue sig (EPack schema w v) rco
     CRVNew ::
         Neq d d' ->
         conEndOf (rcoRight sig rco) :~: IsConSpine d' ts' ->
@@ -111,6 +115,7 @@ data Value sig e where
     VTLam :: Value sig (ETLam k b)
     VCoLam :: Value sig (ECoLam t1 t2 b)
     VCon :: Value sig (ECon d i ts ord xs kos es)
+    VPack :: Value sig v -> Value sig (EPack schema w v)
     VCastR :: CastRValue sig v rco -> Value sig (ECastR v rco)
 
 {- Note [The push into a GADT constructor]
@@ -265,8 +270,10 @@ data Step sig e e' where
     SAppL :: Step sig f f' -> Step sig (EApp f e) (EApp f' e)
     STAppL :: Step sig e e' -> Step sig (ETApp e t) (ETApp e' t)
     SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
+    SPackCong :: Step sig e e' -> Step sig (EPack schema w e) (EPack schema w e')
     SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
     SCastLam :: LamValue v -> Step sig (ECast v co) (ECastR v (RCoSub co))
+    SCastPack :: Value sig v -> Step sig (ECast (EPack schema w v) co) (ECastR (EPack schema w v) (RCoSub co))
     SCastCon ::
         conEndOf (coRight sig co) :~: IsCastSpine ->
         Step sig (ECast (ECon d j ts ord xs kos es) co) (ECastR (ECon d j ts ord xs kos es) (RCoSub co))
@@ -348,6 +355,8 @@ valueNoStep VLamR s = case s of {}
 valueNoStep VTLam s = case s of {}
 valueNoStep VCoLam s = case s of {}
 valueNoStep VCon s = case s of {}
+valueNoStep (VPack vp) (SPackCong s) = valueNoStep vp s
+valueNoStep (VCastR (CRVPack vp)) (SCastRCong (SPackCong s)) = valueNoStep vp s
 valueNoStep (VCastR (CRVLam lv)) (SCastRCong s) = lamNoStep lv s
 valueNoStep (VCastR (CRVLam lv)) (SCastRTrans _) = case lv of {}
 valueNoStep (VCastR (CRVLam lv)) (SPushRCon _) = case lv of {}
@@ -404,6 +413,13 @@ stepUnique SPushRCoApp (SCoAppL s) = valueNoStep (VCastR (CRVLam LVCoLam)) s
 stepUnique (SCoAppL s) SPushRCoApp = valueNoStep (VCastR (CRVLam LVCoLam)) s
 stepUnique (SCoAppL s) (SCoAppL t) = case stepUnique s t of
     Refl -> Refl
+stepUnique (SPackCong s) (SPackCong t) = case stepUnique s t of
+    Refl -> Refl
+stepUnique (SCastPack _) (SCastPack _) = Refl
+stepUnique (SCastPack vp) (SCastCong s) = valueNoStep (VPack vp) s
+stepUnique (SCastCong s) (SCastPack vp) = valueNoStep (VPack vp) s
+stepUnique (SCastPack _) (SCastLam lv) = case lv of {}
+stepUnique (SCastLam lv) (SCastPack _) = case lv of {}
 stepUnique (SCastCong s) (SCastCong t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCastCong s) (SCastLam v) = lamNoStep v s

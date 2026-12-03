@@ -436,6 +436,15 @@ tyWk sig c g (ETApp e t) ins (TyTApp de kt) = case allBody (typeOfD sig g e de) 
                 Refl -> TyTApp (tyWk sig c g e ins de) (kindWk sig c g t ins kt)
 tyWk sig c g (ECoLam t1 t2 body) ins (TyCoLam k1 k2 db) =
     TyCoLam (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (tyWk sig (Succ c) (ECoer t1 t2 : g) body (InsS ins) db)
+tyWk sig c g (EPack schema w e) ins (TyPack ks kw de) = case schema of
+    TExists flag k b -> case shiftInstTy Zero c LEZero (typeRepl w) b of
+        Refl -> case shiftCohRepl c (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect w) of
+            Refl -> case shiftUnreflect c w of
+                Refl ->
+                    TyPack
+                        (kindWk sig c g (TExists flag k b) ins ks)
+                        (kindWk sig c g w ins kw)
+                        (tyWk sig c g e ins de)
 tyWk sig c g (ECoApp f co) ins (TyCoApp df dco) = case coArrBody (typeOfD sig g f df) of
     Is b -> case shiftInstTy Zero c LEZero (coerRepl co) b of
         Refl -> TyCoApp (tyWk sig c g f ins df) (coWk sig c g co ins dco)

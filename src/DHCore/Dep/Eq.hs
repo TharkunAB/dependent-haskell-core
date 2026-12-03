@@ -455,6 +455,13 @@ eqE (ECoLam a0 a1 a2) (ECoLam b0 b1 b2) = case eqTy a0 b0 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
+eqE (EPack a0 a1 a2) (EPack b0 b1 b2) = case eqTy a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqE (ECoApp a0 a1) (ECoApp b0 b1) = case eqE a0 b0 of
     Just Refl -> case eqCo a1 b1 of
         Just Refl -> Just Refl

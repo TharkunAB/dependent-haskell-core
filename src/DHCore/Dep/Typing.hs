@@ -576,6 +576,7 @@ data RoleExpr rt rs e where
     RETLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ETLam k b)
     RETApp :: RoleExpr rt rs e -> RoleTy rt rs t RNom -> RoleExpr rt rs (ETApp e t)
     RECoLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLam t1 t2 b)
+    REPack :: RoleTy rt rs w RNom -> RoleExpr rt rs e -> RoleExpr rt rs (EPack schema w e)
     RECoApp :: RoleExpr rt rs f -> RoleExpr rt rs (ECoApp f co)
     RECast :: RoleExpr rt rs e -> RoleExpr rt rs (ECast e co)
     RECastR :: RoleExpr rt rs e -> RoleExpr rt rs (ECastR e rco)
@@ -891,6 +892,11 @@ data HasType sig g e a where
         HasKind sig g t2 k ->
         HasType sig (ECoer t1 t2 : g) e b ->
         HasType sig g (ECoLam t1 t2 e) (TCoArr t1 t2 b)
+    TyPack ::
+        HasKind sig g (TExists flag k b) KType ->
+        HasKind sig g w k ->
+        HasType sig g e (instTy b w) ->
+        HasType sig g (EPack (TExists flag k b) w e) (TExists flag k b)
     TyCoApp :: HasType sig g f (TCoArr t1 t2 b) -> CoHas sig g co t1 t2 -> HasType sig g (ECoApp f co) (instCo b co)
     TyCast :: HasType sig g e t1 -> CoHas sig g co t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECast e co) t2
     TyCastR :: HasType sig g e t1 -> RCoHas sig g rco t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECastR e rco) t2

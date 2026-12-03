@@ -331,6 +331,7 @@ bumpExpr rt d (ECoLam _ _ b) rs = bumpExpr rt (Succ d) b rs
 bumpExpr rt d (ECoApp f _) rs = bumpExpr rt d f rs
 bumpExpr rt d (ECast e _) rs = bumpExpr rt d e rs
 bumpExpr rt d (ECastR e _) rs = bumpExpr rt d e rs
+bumpExpr rt d (EPack _ w e) rs = bumpExpr rt d e (bumpTy rt d w RNom rs)
 bumpExpr rt d (ECon _ _ _ _ xs _ es) rs = bumpExprs rt d es (bumpTys rt d xs RNom rs)
 bumpExpr rt d (ECase e _ alts) rs = bumpExprs rt d alts (bumpExpr rt d e rs)
 bumpExpr rt d (ECaseR _ e _ _ alts) rs = bumpExprs rt d alts (bumpExpr rt d e rs)
@@ -577,6 +578,8 @@ bumpExprMono rt d (ECoLam _ _ b) rs = bumpExprMono rt (Succ d) b rs
 bumpExprMono rt d (ECoApp f _) rs = bumpExprMono rt d f rs
 bumpExprMono rt d (ECast e _) rs = bumpExprMono rt d e rs
 bumpExprMono rt d (ECastR e _) rs = bumpExprMono rt d e rs
+bumpExprMono rt d (EPack _ w e) rs =
+    rolesLeTrans (bumpTyMono rt d w RNom rs) (bumpExprMono rt d e (bumpTy rt d w RNom rs))
 bumpExprMono rt d (ECon _ _ _ _ xs _ es) rs =
     rolesLeTrans (bumpTysMono rt d xs RNom rs) (bumpExprsMono rt d es (bumpTys rt d xs RNom rs))
 bumpExprMono rt d (ECase e _ alts) rs =
@@ -878,6 +881,8 @@ bumpExprLe rt d (ECoLam _ _ b) rs rtle le (RECoLam rb) = bumpExprLe rt (Succ d) 
 bumpExprLe rt d (ECoApp f _) rs rtle le (RECoApp rf) = bumpExprLe rt d f rs rtle le rf
 bumpExprLe rt d (ECast e _) rs rtle le (RECast re) = bumpExprLe rt d e rs rtle le re
 bumpExprLe rt d (ECastR e _) rs rtle le (RECastR re) = bumpExprLe rt d e rs rtle le re
+bumpExprLe rt d (EPack _ w e) rs rtle le (REPack rw re) =
+    bumpExprLe rt d e (bumpTy rt d w RNom rs) rtle (bumpTyLe rt d w RNom rs rtle le RGNom rw) re
 bumpExprLe rt d (ECon _ _ _ _ xs _ es) rs rtle le (RECon rxs res) =
     bumpExprsLe rt d es (bumpTys rt d xs RNom rs) rtle (bumpTysLe rt d xs RNom rs rtle le RGNom rxs) res
 bumpExprLe rt d (ECase e _ alts) rs rtle le (RECase re ralts) =
@@ -1300,6 +1305,12 @@ bumpExprOk rt d (ECast e _) rs sh cl (TyCast he _ _) le =
     RECast (bumpExprOk rt d e rs sh cl he le)
 bumpExprOk rt d (ECastR e _) rs sh cl (TyCastR he _ _) le =
     RECastR (bumpExprOk rt d e rs sh cl he le)
+bumpExprOk rt d (EPack _ w e) rs sh cl (TyPack _ hw he) le =
+    let rs1 = bumpTy rt d w RNom rs
+        le1 = rolesLeTrans (bumpExprMono rt d e rs1) le
+     in REPack
+            (bumpTyOk rt d w RNom rs sh cl hw le1)
+            (bumpExprOk rt d e rs1 sh cl he le)
 bumpExprOk rt d (ECon _ _ _ _ xs _ es) rs sh cl (TyCon _ _ _ slOk) le =
     let rs1 = bumpTys rt d xs RNom rs
         le1 = rolesLeTrans (bumpExprsMono rt d es rs1) le

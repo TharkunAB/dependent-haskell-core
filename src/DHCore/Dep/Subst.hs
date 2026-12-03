@@ -896,6 +896,15 @@ tySubst sig c g g' k0 e0 (ECoLam t1 t2 body) sub (TyCoLam k1 k2 db) = case shift
                 (under sig c g' sub)
                 db
             )
+tySubst sig c g g' k0 e0 (EPack schema w e) sub (TyPack ks kw de) = case schema of
+    TExists flag k b -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (typeRepl w) b of
+        Refl -> case substCohRepl c k0 e0 (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect w) of
+            Refl -> case substUnreflect c k0 e0 w (hitCanon sig (hitOf sub)) of
+                Refl ->
+                    TyPack
+                        (kindSubst sig c g g' k0 e0 (TExists flag k b) sub ks)
+                        (kindSubst sig c g g' k0 e0 w sub kw)
+                        (tySubst sig c g g' k0 e0 e sub de)
 tySubst sig c g g' k0 e0 (ECoApp f co) sub (TyCoApp df dco) = case coArrBody (typeOfD sig g f df) of
     Is b -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl co) b of
         Refl -> TyCoApp (tySubst sig c g g' k0 e0 f sub df) (coSubst sig c g g' k0 e0 co sub dco)

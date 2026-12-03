@@ -80,6 +80,7 @@ expressions:
     (1 for function, 2 for @forall@ with 'eraseKind', 3 for @foreach@, 4 for
     coercion function, 5 for @EAbsurd@, and 6 for kinds: 0='KType', 1='KTy',
     2='KFun'). Tag 7 is an existential. Its datum records the visibility flag.
+    Tag 8 stores an existential package's witness and payload.
     Use 'UBind' for a bound body and 'UNom' around the two
     nominal sides of 'TCoArr' and the type inside 'KTy'.
 
@@ -147,6 +148,7 @@ eraseE (ECoApp f _) =
         )
 eraseE (ECast e _) = eraseE e
 eraseE (ECastR e _) = eraseE e
+eraseE (EPack _ w e) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) Zero [eraseTy w, eraseE e]
 eraseE (ECon d i _ ord xs kos es) = UCon d i (conArgsUOrd ord xs kos es)
 eraseE (ECase e _ alts) = UCase (eraseE e) (eraseEs alts)
 eraseE (ECaseR _ e _ _ alts) = UCaseR (eraseE e) (eraseEs alts)
@@ -173,6 +175,7 @@ eraseReflect (ECoLam _ _ _) = Refl
 eraseReflect (ECoApp _ _) = Refl
 eraseReflect (ECast _ _) = Refl
 eraseReflect (ECastR _ _) = Refl
+eraseReflect (EPack _ _ _) = Refl
 eraseReflect (ECase _ _ _) = Refl
 eraseReflect (ECaseR _ _ _ _ _) = Refl
 eraseReflect (ELet _ _ _) = Refl
@@ -334,6 +337,9 @@ eraseShiftE c (ECoApp f _) = case eraseShiftE c f of
     Refl -> Refl
 eraseShiftE c (ECast e _) = eraseShiftE c e
 eraseShiftE c (ECastR e _) = eraseShiftE c e
+eraseShiftE c (EPack _ w e) = case eraseShiftTy c w of
+    Refl -> case eraseShiftE c e of
+        Refl -> Refl
 eraseShiftE c (ECon _ _ _ ord xs kos es) = case shiftConArgsUOrd c ord xs kos es of
     Refl -> Refl
 eraseShiftE c (ECase e _ alts) = case eraseShiftE c e of
@@ -476,6 +482,9 @@ eraseSubstE c k0 e0 (ECoApp f _) = case eraseSubstE c k0 e0 f of
     Refl -> Refl
 eraseSubstE c k0 e0 (ECast e _) = eraseSubstE c k0 e0 e
 eraseSubstE c k0 e0 (ECastR e _) = eraseSubstE c k0 e0 e
+eraseSubstE c k0 e0 (EPack _ w e) = case eraseSubstTy c k0 e0 w of
+    Refl -> case eraseSubstE c k0 e0 e of
+        Refl -> Refl
 eraseSubstE c k0 e0 (ECon _ _ _ ord xs kos es) = case substConArgsUOrd c k0 e0 ord xs kos es of
     Refl -> Refl
 eraseSubstE c k0 e0 (ECase e _ alts) = case eraseSubstE c k0 e0 e of
@@ -636,6 +645,9 @@ eraseSubstParamsED d ts (ECoApp f _) = case eraseSubstParamsED d ts f of
     Refl -> Refl
 eraseSubstParamsED d ts (ECast e _) = eraseSubstParamsED d ts e
 eraseSubstParamsED d ts (ECastR e _) = eraseSubstParamsED d ts e
+eraseSubstParamsED d ts (EPack _ w e) = case eraseSubstParamsD d ts w of
+    Refl -> case eraseSubstParamsED d ts e of
+        Refl -> Refl
 eraseSubstParamsED d ts (ECon _ _ _ ord xs kos es) = case eraseSubstParamsConArgs d ts ord xs kos es of
     Refl -> Refl
 eraseSubstParamsED d ts (ECase e _ alts) = case eraseSubstParamsED d ts e of

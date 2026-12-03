@@ -337,6 +337,7 @@ typeOfD sig g (ETApp e t) (TyTApp de _) = case allBody (typeOfD sig g e de) of
     Is b -> Is (instTy b t)
 typeOfD sig g (ECoLam t1 t2 body) (TyCoLam _ _ d) = case typeOfD sig (ECoer t1 t2 : g) body d of
     Is b -> Is (TCoArr t1 t2 b)
+typeOfD _ _ (EPack schema _ _) TyPack{} = Is schema
 typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df) of
     Is b -> Is (instCo b co)
 typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of

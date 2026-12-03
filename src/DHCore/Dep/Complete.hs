@@ -34,6 +34,10 @@ module DHCore.Dep.Complete (
     rClosedArrNotCoArr (..),
     rClosedAllNotPi (..),
     rClosedAllNotCoArr (..),
+    rClosedExistsNotAll (..),
+    rClosedExistsNotArr (..),
+    rClosedExistsNotCoArr (..),
+    rClosedExistsNotPi (..),
     rClosedPiNotCoArr (..),
 ) where
 
@@ -619,6 +623,16 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECast e _) sl ja (RECast re) =
     joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECastR e _) sl ja (RECastR re) =
     joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPack _ w e) sl ja (REPack rw re) =
+    joinNomNode
+        (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
+        Zero
+        [substParamsU bs1 (eraseTy w), substParamsU bs1 (eraseE e)]
+        [substParamsU bs2 (eraseTy w), substParamsU bs2 (eraseE e)]
+        ( ACons2
+            (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 w RNom sl ja rw))
+            (ACons2 (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re) ANil2)
+        )
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECon d i _ ord xs kos es) sl ja (RECon rxs res) =
     joinNomCon
         d
@@ -2027,6 +2041,50 @@ rClosedDataNotCoArr sig rt rco d ts t1 t2 b ws lr ld c = case eraseTConApp d ts 
             [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)]
             ld
             (completeR sig rt [] rco ws lr NCNil c)
+
+-- | Closed representational equality keeps an existential distinct from an ordinary arrow.
+rClosedExistsNotArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TExists flag k b) (TArr a c) ->
+    r
+rClosedExistsNotArr sig rt rco ws lr co = case rcoEnds sig [] rco co of
+    Is2 (TExists _ k b) (TArr a c) ->
+        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [eraseTy a, eraseTy c] (completeR sig rt [] rco ws lr NCNil co) of {}
+
+-- | Closed representational equality keeps an existential distinct from a dependent arrow.
+rClosedExistsNotPi ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TExists flag k b) (TPi a c) ->
+    r
+rClosedExistsNotPi sig rt rco ws lr co = case rcoEnds sig [] rco co of
+    Is2 (TExists _ k b) (TPi a c) ->
+        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [eraseTy a, UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil co) of {}
+
+-- | Closed representational equality keeps an existential distinct from a universal type.
+rClosedExistsNotAll ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TExists flag k b) (TAll k2 c) ->
+    r
+rClosedExistsNotAll sig rt rco ws lr co = case rcoEnds sig [] rco co of
+    Is2 (TExists _ k b) (TAll k2 c) ->
+        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [eraseKind k2, UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil co) of {}
+
+-- | Closed representational equality keeps an existential distinct from a coercion arrow.
+rClosedExistsNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    RCoHas sig [] rco (TExists flag k b) (TCoArr a1 a2 c) ->
+    r
+rClosedExistsNotCoArr sig rt rco ws lr co = case rcoEnds sig [] rco co of
+    Is2 (TExists _ k b) (TCoArr a1 a2 c) ->
+        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [UNom (eraseTy a1), UNom (eraseTy a2), UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil co) of {}
 
 -- | An arrow type is not representationally equal to a universal type.
 rClosedArrNotAll ::

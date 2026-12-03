@@ -129,6 +129,7 @@ eraseTerm (ECoLam _ _ b) = RCoLam (eraseTerm b)
 eraseTerm (ECoApp f _) = RCoApp (eraseTerm f)
 eraseTerm (ECast e _) = eraseTerm e
 eraseTerm (ECastR e _) = eraseTerm e
+eraseTerm (EPack _ _ payload) = eraseTerm payload
 eraseTerm (ECon d i _ ord _ _ es) = RCon d i ord (eraseTerms es)
 eraseTerm (ECase e _ alts) = RCase (eraseTerm e) (eraseTerms alts)
 eraseTerm (ECaseR _ e _ _ alts) = RCaseR (eraseTerm e) (eraseTerms alts)
@@ -252,6 +253,7 @@ eraseShift c (ECoLam _ _ b) = case eraseShift (Succ c) b of Refl -> Refl
 eraseShift c (ECoApp f _) = case eraseShift c f of Refl -> Refl
 eraseShift c (ECast e _) = eraseShift c e
 eraseShift c (ECastR e _) = eraseShift c e
+eraseShift c (EPack _ _ payload) = eraseShift c payload
 eraseShift c (ECon _ _ _ _ _ _ es) = case eraseShiftEs c es of Refl -> Refl
 eraseShift c (ECase e _ alts) = case eraseShift c e of
     Refl -> case eraseShiftEs c alts of Refl -> Refl
@@ -293,6 +295,7 @@ eraseSubst c (Repl rt rc re) (ECoLam _ _ b) = case eraseSubst (Succ c) (shiftRep
 eraseSubst c r (ECoApp f _) = case eraseSubst c r f of Refl -> Refl
 eraseSubst c r (ECast e _) = eraseSubst c r e
 eraseSubst c r (ECastR e _) = eraseSubst c r e
+eraseSubst c r (EPack _ _ payload) = eraseSubst c r payload
 eraseSubst c r (ECon _ _ _ _ _ _ es) = case eraseSubstEs c r es of Refl -> Refl
 eraseSubst c r (ECase e _ alts) = case eraseSubst c r e of
     Refl -> case eraseSubstEs c r alts of Refl -> Refl
@@ -473,6 +476,7 @@ irrelSubst c s (ECoApp f _) ai (TyCoApp df _) =
     case irrelSubst c s f ai df of Refl -> Refl
 irrelSubst c s (ECast e _) ai (TyCast de _ _) = irrelSubst c s e ai de
 irrelSubst c s (ECastR e _) ai (TyCastR de _ _) = irrelSubst c s e ai de
+irrelSubst c s (EPack _ _ payload) ai (TyPack _ _ dp) = irrelSubst c s payload ai dp
 irrelSubst c s (ECon _ _ _ _ _ _ es) ai (TyCon _ _ _ slotsOk) =
     case irrelSubstSlots c s es ai slotsOk of Refl -> Refl
 irrelSubst c s (ECase e _ alts) ai (TyCase de _ _ _ ok) =
@@ -537,6 +541,8 @@ eraseValue VLamR = RVLam
 eraseValue VTLam = RVBox
 eraseValue VCoLam = RVCoLam
 eraseValue VCon = RVCon
+eraseValue (VPack vp) = eraseValue vp
+eraseValue (VCastR (CRVPack vp)) = eraseValue vp
 eraseValue (VCastR (CRVLam LVLam)) = RVLam
 eraseValue (VCastR (CRVLam LVLamR)) = RVLam
 eraseValue (VCastR (CRVLam LVTLam)) = RVBox
@@ -628,6 +634,7 @@ in "DHCore.Dep.EraseThm".
 headCastWeight :: Expr -> Nat
 headCastWeight (ECast e _) = Succ (Succ (headCastWeight e))
 headCastWeight (ECastR e _) = Succ (headCastWeight e)
+headCastWeight (EPack _ _ payload) = headCastWeight payload
 headCastWeight (EApp f _) = doubleNat (headCastWeight f)
 headCastWeight (ETApp e _) = doubleNat (headCastWeight e)
 headCastWeight (ECoApp f _) = doubleNat (headCastWeight f)
@@ -690,6 +697,13 @@ eraseStepW sig e d st = case st of
                 SimOneW rs -> SimOneW rs
     SCastLam _ -> case e of
         ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
+    SCastPack _ -> case e of
+        ECast (EPack _ _ payload) _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight payload)))
+    SPackCong st' -> case e of
+        EPack _ _ payload -> case d of
+            TyPack _ _ dp -> case eraseStepW sig payload dp st' of
+                SimOneW rs -> SimOneW rs
+                SimZeroW Refl lt -> SimZeroW Refl lt
     SCastCon _ -> case e of
         ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
     SPush _ -> case e of
@@ -786,6 +800,10 @@ stepTarget sig e st = case st of
         ECast e0 co -> case stepTarget sig e0 st' of
             Is e' -> Is (ECast e' co)
     SCastLam _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastPack _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SPackCong st' -> case e of
+        EPack schema w payload -> case stepTarget sig payload st' of
+            Is payload' -> Is (EPack schema w payload')
     SCastCon _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SPush eq -> case e of
         ECast (ECon d j _ ord xs kos es) co -> case coRightTarget (conEndOf (coRight sig co)) eq of

@@ -1376,6 +1376,10 @@ stepParNom sig e st = case st of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SCastCon _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
+    SCastPack _ -> case e of
+        ECast e0 _ -> parNomRefl (eraseE e0)
+    SPackCong st' -> case e of
+        EPack _ w payload -> PNNode (PNCons (parNomRefl (eraseTy w)) (PNCons (stepParNom sig payload st') PNNil))
     SPush _ -> case e of
         ECast (ECon _ j _ ord xs kos es) co -> PNCon (parsNomConArgsPush ord j co xs kos es xs Zero kos es)
     SCastNomR _ -> case e of
@@ -2374,6 +2378,12 @@ parRoleSubstParamsE sig rt rs bs sl (ECast e _) (RECast re) pras =
     parRoleSubstParamsE sig rt rs bs sl e re pras
 parRoleSubstParamsE sig rt rs bs sl (ECastR e _) (RECastR re) pras =
     parRoleSubstParamsE sig rt rs bs sl e re pras
+parRoleSubstParamsE sig rt rs bs sl (EPack _ w e) (REPack rw re) pras =
+    PNNode
+        ( PNCons
+            (unPRoleNom (parRoleSubstParams sig rt rs bs sl w RNom rw pras))
+            (PNCons (parRoleSubstParamsE sig rt rs bs sl e re pras) PNNil)
+        )
 parRoleSubstParamsE sig rt rs bs sl (ECon _ _ _ ord xs kos es) (RECon rxs res) pras =
     PNCon (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
 parRoleSubstParamsE sig rt rs bs sl (ECase e _ alts) (RECase re ralts) pras =

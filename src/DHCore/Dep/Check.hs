@@ -278,12 +278,24 @@ checkKFields _ _ _ _ _ = Nothing
 data Stepped (sig :: Sig) (e :: Expr) where
     Stepped :: foreach (e' :: Expr) -> Step sig e e' -> Stepped sig e
 
+-- | Recognize the values that the step rules require inside a package.
+valueOf :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Value sig e)
+valueOf _ (ELam _ _) = Just VLam
+valueOf _ (ELamR _ _) = Just VLamR
+valueOf _ (ETLam _ _) = Just VTLam
+valueOf _ (ECoLam _ _ _) = Just VCoLam
+valueOf _ (ECon _ _ _ _ _ _ _) = Just VCon
+valueOf sig (ECastR v rco) = castRValOf sig v rco >>=? \cv -> Just (VCastR cv)
+valueOf sig (EPack _ _ payload) = valueOf sig payload >>=? \vp -> Just (VPack vp)
+valueOf _ _ = Nothing
+
 -- | Check whether @ECastR v rco@ is a representational-cast value.
 castRValOf :: foreach (sig :: Sig) (v :: Expr) (rco :: RCo) -> Maybe (CastRValue sig v rco)
 castRValOf _ (ELam _ _) _ = Just (CRVLam LVLam)
 castRValOf _ (ELamR _ _) _ = Just (CRVLam LVLamR)
 castRValOf _ (ETLam _ _) _ = Just (CRVLam LVTLam)
 castRValOf _ (ECoLam _ _ _) _ = Just (CRVLam LVCoLam)
+castRValOf sig (EPack _ _ payload) _ = valueOf sig payload >>=? \vp -> Just (CRVPack vp)
 castRValOf sig (ECon d _ _ _ _ _ _) rco = castRValSpine d rco (conEndOf (rcoRight sig rco)) Refl
 castRValOf _ (EVar _) _ = Nothing
 castRValOf _ (EApp _ _) _ = Nothing
@@ -339,6 +351,9 @@ stepOf _ (ECast (ELam a b) co) = Just (Stepped (ECastR (ELam a b) (RCoSub co)) (
 stepOf _ (ECast (ELamR a b) co) = Just (Stepped (ECastR (ELamR a b) (RCoSub co)) (SCastLam LVLamR))
 stepOf _ (ECast (ETLam k b) co) = Just (Stepped (ECastR (ETLam k b) (RCoSub co)) (SCastLam LVTLam))
 stepOf _ (ECast (ECoLam t1 t2 b) co) = Just (Stepped (ECastR (ECoLam t1 t2 b) (RCoSub co)) (SCastLam LVCoLam))
+stepOf sig (ECast (EPack schema w payload) co) = case valueOf sig payload of
+    Just vp -> Just (Stepped (ECastR (EPack schema w payload) (RCoSub co)) (SCastPack vp))
+    Nothing -> stepOf sig payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack schema w e') co) (SCastCong (SPackCong st)))
 stepOf sig (ECast (ECastR v rco) co) = case castRValOf sig v rco of
     Just crv -> Just (Stepped (ECastR v (RCoTrans rco (RCoSub co))) (SCastNomR crv))
     Nothing -> stepOf sig (ECastR v rco) >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
@@ -356,6 +371,8 @@ stepOf _ (ECaseR _ (ECon _ j _ ord [] [] es) co _ alts) =
     lookupAt alts j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR la))
 stepOf sig (ECaseR i e co r alts) =
     stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
+stepOf sig (EPack schema w payload) =
+    stepOf sig payload >>=? \(Stepped e' st) -> Just (Stepped (EPack schema w e') (SPackCong st))
 stepOf _ (ELet _ e b) = Just (Stepped (substE Zero (termRepl e) b) SLet)
 stepOf _ (EFix a e) = Just (Stepped (substE Zero (termRepl (EFix a e)) e) SFix)
 stepOf _ (EVar _) = Nothing
@@ -772,6 +789,13 @@ synth sig cr g (ETApp e t) =
         case te of
             TAll k b -> checkKind sig cr g t k >>=? \kt -> Just (Synth (instTy b t) (TyTApp de kt))
             _ -> Nothing
+synth sig cr g (EPack declared w payload) = case declared of
+    TExists flag k schema ->
+        checkKind sig cr g (TExists flag k schema) KType >>=? \kd ->
+            checkKind sig cr g w k >>=? \kw ->
+                check sig cr g payload (instTy schema w) >>=? \dp ->
+                    Just (Synth (TExists flag k schema) (TyPack kd kw dp))
+    _ -> Nothing
 synth sig cr g (ECoLam t1 t2 body) =
     synthKind sig cr g t1 >>=? \(SynthKind k k1) ->
         bindMaybeDep2

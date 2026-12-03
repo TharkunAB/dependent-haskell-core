@@ -448,6 +448,23 @@ for lvl in $(ex_opts 0 1 2); do
 done
 echo "PASS DepExists.hs"
 
+for lvl in $(ex_opts 0 1 2); do
+  discarded=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepExistsDiscard.hs" "$lvl") || {
+    echo "$discarded"
+    exit 1
+  }
+  echo "$discarded"
+  for binding in packExplicit packImplicit discardOuter ignoreLoop; do
+    if ! grep -q "^OK   $binding ::" <<<"$discarded"; then
+      echo "FAIL DepExistsDiscard.hs: missing $binding at -O$lvl"
+      exit 1
+    fi
+  done
+done
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \
+  -i"$ROOT/importer" -main-is RawDiscard "$ROOT/importer/RawDiscard.hs" -o "$build_dir/raw-discard"
+"$build_dir/raw-discard" "$("$GHC" --print-libdir)"
+
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP useTypeFam" <<<"$depout" &&

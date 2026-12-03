@@ -238,6 +238,7 @@ data FreshE x t where
     FEETLam :: FreshK x a0 -> FreshE (Succ x) a1 -> FreshE x (ETLam a0 a1)
     FEETApp :: FreshE x a0 -> FreshTy x a1 -> FreshE x (ETApp a0 a1)
     FEECoLam :: FreshTy x a0 -> FreshTy x a1 -> FreshE (Succ x) a2 -> FreshE x (ECoLam a0 a1 a2)
+    FEEPack :: FreshTy x a0 -> FreshTy x a1 -> FreshE x a2 -> FreshE x (EPack a0 a1 a2)
     FEECoApp :: FreshE x a0 -> FreshCo x a1 -> FreshE x (ECoApp a0 a1)
     FEECast :: FreshE x a0 -> FreshCo x a1 -> FreshE x (ECast a0 a1)
     FEECastR :: FreshE x a0 -> FreshRCo x a1 -> FreshE x (ECastR a0 a1)
@@ -359,6 +360,7 @@ freshShiftE c (FEEApp p0 p1) = FEEApp (freshShiftE c p0) (freshShiftE c p1)
 freshShiftE c (FEETLam p0 p1) = FEETLam (freshShiftK c p0) (freshShiftE (Succ c) p1)
 freshShiftE c (FEETApp p0 p1) = FEETApp (freshShiftE c p0) (freshShiftTy c p1)
 freshShiftE c (FEECoLam p0 p1 p2) = FEECoLam (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE (Succ c) p2)
+freshShiftE c (FEEPack p0 p1 p2) = FEEPack (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE c p2)
 freshShiftE c (FEECoApp p0 p1) = FEECoApp (freshShiftE c p0) (freshShiftCo c p1)
 freshShiftE c (FEECast p0 p1) = FEECast (freshShiftE c p0) (freshShiftCo c p1)
 freshShiftE c (FEECastR p0 p1) = FEECastR (freshShiftE c p0) (freshShiftRCo c p1)
@@ -604,6 +606,10 @@ freshIndepE (FEECoLam p0 p1 p2) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepTy @s @s' p1 of
         Refl -> case freshIndepE @(shiftRepl Zero s) @(shiftRepl Zero s') p2 of
             Refl -> Refl
+freshIndepE (FEEPack p0 p1 p2) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepTy @s @s' p1 of
+        Refl -> case freshIndepE @s @s' p2 of
+            Refl -> Refl
 freshIndepE (FEECoApp p0 p1) = case freshIndepE @s @s' p0 of
     Refl -> case freshIndepCo @s @s' p1 of
         Refl -> Refl
@@ -752,6 +758,7 @@ freshShiftedE c (EApp a0 a1) = FEEApp (freshShiftedE c a0) (freshShiftedE c a1)
 freshShiftedE c (ETLam a0 a1) = FEETLam (freshShiftedK c a0) (freshShiftedE (Succ c) a1)
 freshShiftedE c (ETApp a0 a1) = FEETApp (freshShiftedE c a0) (freshShiftedTy c a1)
 freshShiftedE c (ECoLam a0 a1 a2) = FEECoLam (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE (Succ c) a2)
+freshShiftedE c (EPack a0 a1 a2) = FEEPack (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE c a2)
 freshShiftedE c (ECoApp a0 a1) = FEECoApp (freshShiftedE c a0) (freshShiftedCo c a1)
 freshShiftedE c (ECast a0 a1) = FEECast (freshShiftedE c a0) (freshShiftedCo c a1)
 freshShiftedE c (ECastR a0 a1) = FEECastR (freshShiftedE c a0) (freshShiftedRCo c a1)
@@ -872,6 +879,7 @@ freshSubstE c (EApp a0 a1) lt fr (FEEApp p0 p1) = FEEApp (freshSubstE c a0 lt fr
 freshSubstE c (ETLam a0 a1) lt fr (FEETLam p0 p1) = FEETLam (freshSubstK c a0 lt fr p0) (freshSubstE (Succ c) a1 (LESucc lt) (freshShiftRepl fr) p1)
 freshSubstE c (ETApp a0 a1) lt fr (FEETApp p0 p1) = FEETApp (freshSubstE c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
 freshSubstE c (ECoLam a0 a1 a2) lt fr (FEECoLam p0 p1 p2) = FEECoLam (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE (Succ c) a2 (LESucc lt) (freshShiftRepl fr) p2)
+freshSubstE c (EPack a0 a1 a2) lt fr (FEEPack p0 p1 p2) = FEEPack (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE c a2 lt fr p2)
 freshSubstE c (ECoApp a0 a1) lt fr (FEECoApp p0 p1) = FEECoApp (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
 freshSubstE c (ECast a0 a1) lt fr (FEECast p0 p1) = FEECast (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
 freshSubstE c (ECastR a0 a1) lt fr (FEECastR p0 p1) = FEECastR (freshSubstE c a0 lt fr p0) (freshSubstRCo c a1 lt fr p1)
@@ -1239,6 +1247,13 @@ freshDecE x (ECoLam a0 a1 a2) = case freshDecTy x a0 of
     Just p0 -> case freshDecTy x a1 of
         Just p1 -> case freshDecE (Succ x) a2 of
             Just p2 -> Just (FEECoLam p0 p1 p2)
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+freshDecE x (EPack a0 a1 a2) = case freshDecTy x a0 of
+    Just p0 -> case freshDecTy x a1 of
+        Just p1 -> case freshDecE x a2 of
+            Just p2 -> Just (FEEPack p0 p1 p2)
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing

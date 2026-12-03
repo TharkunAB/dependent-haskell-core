@@ -1852,6 +1852,12 @@ existsTyTests :: [TyTest]
 existsTyTests =
     [ TyTest "explicit existential binds a type witness" (ELam exType (EVar n0)) (Just (TArr exType exType))
     , TyTest "implicit existential binds an index witness" (ELam exIndex (EVar n0)) (Just (TArr exIndex exIndex))
+    , TyTest "pack an explicit existential with a type witness" (EPack exType boolTy trueE) (Just exType)
+    , TyTest "pack an implicit existential with an index witness" (EPack exIndex proZ (mkTag proZ trueE)) (Just exIndex)
+    , TyTest "reject a non-existential package schema" (EPack boolTy boolTy trueE) Nothing
+    , TyTest "reject an ill-kinded package schema" (EPack (TExists ExplicitExists KType (TVar n1)) boolTy trueE) Nothing
+    , TyTest "reject a witness of the wrong kind" (EPack exType proZ zeroE) Nothing
+    , TyTest "reject a payload at a different witness" (EPack exIndex proZ (mkTag (proS proZ) trueE)) Nothing
     , TyTest "reject an existential payload of index kind" (ELam (TExists ExplicitExists natK (TVar n0)) trueE) Nothing
     , TyTest "reject an existential with a free witness kind" (ELam (TExists ExplicitExists (KTy (TVar n0)) boolTy) trueE) Nothing
     , TyTest "reject type application of an existential package" (ELam exType (ETApp (EVar n0) boolTy)) Nothing
@@ -1876,6 +1882,18 @@ existsRCoTests =
         "representational existential congruence over a newtype"
         (RCoExists ImplicitExists (RCoAll KType (RCoArr (RCoRefl (TVar n0)) (RCoNew n7 []))))
         (Just (implicit ageTy, implicit natTy))
+    , RCoTest
+        "a package takes one step in its payload"
+        (RCoSub (CoStep reduciblePack valuePack))
+        (Just (TTm reduciblePack, TTm valuePack))
+    , RCoTest
+        "nominal cast of a package value becomes representational"
+        (RCoSub (CoStep (ECast valuePack (CoRefl packageTy)) repPack))
+        (Just (TTm (ECast valuePack (CoRefl packageTy)), TTm repPack))
+    , RCoTest
+        "nested representational casts on a package value compose"
+        (RCoSub (CoStep (ECastR repPack (RCoRefl packageTy)) composedPack))
+        (Just (TTm (ECastR repPack (RCoRefl packageTy)), TTm composedPack))
     , RCoTest
         "reject transitivity between different existential flags"
         (RCoTrans (RCoExists ExplicitExists scoped) (RCoExists ImplicitExists scoped))
@@ -1908,6 +1926,11 @@ existsRCoTests =
     ]
   where
     call = EApp idE zeroE
+    packageTy = TExists ExplicitExists KType (TVar n0)
+    valuePack = EPack packageTy boolTy trueE
+    reduciblePack = EPack packageTy boolTy (EApp (ELam boolTy (EVar n0)) trueE)
+    repPack = ECastR valuePack (RCoSub (CoRefl packageTy))
+    composedPack = ECastR valuePack (RCoTrans (RCoSub (CoRefl packageTy)) (RCoRefl packageTy))
     explicit t = TExists ExplicitExists KType (TArr (TVar n0) t)
     implicit t = TExists ImplicitExists KType (TArr (TVar n0) t)
     scoped = RCoRefl (TAll KType (TVar n0))

@@ -1,0 +1,51 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE RequiredTypeArguments #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
+
+-- | Open an erased existential package and discard its witness and payload.
+module DepExistsDiscard where
+
+import Data.Kind (Type)
+import qualified GHC.Exists as Exists
+
+data Box a = Box a
+
+type Hidden = exists (a :: Type) | Box a
+
+type Implicit = exists (a :: Type). Box a
+
+-- | Introduce an explicit existential with a visible type witness.
+packExplicit :: Bool -> Hidden
+packExplicit b = Exists.Pack (type Bool) (Box b)
+
+-- | Introduce an implicit existential with the same witness and payload.
+packImplicit :: Bool -> Implicit
+packImplicit b = Exists.Pack @Implicit @Bool (Box b)
+
+-- | Returning an outer binder checks weakening under the lazy let.
+{-# NOINLINE discardOuter #-}
+discardOuter :: Bool -> Hidden -> Bool
+discardOuter outer pkg = case pkg of
+    Exists.Pack (type _) _ -> outer
+
+-- | A package that diverges when forced.
+{-# NOINLINE loop #-}
+loop :: Hidden
+loop = loop
+
+-- | The discard returns True without forcing the looping package.
+ignoreLoop :: Bool
+ignoreLoop = discardOuter True loop
+
+-- | The continuation uses the witness as a type argument.
+useWitness :: (forall (a :: Type). Bool -> Bool) -> Hidden -> Bool
+useWitness f pkg = case pkg of
+    Exists.Pack (type a) _ -> f @a True
+
+-- | The pattern demands a payload from an unknown package.
+usePayload :: Hidden -> Bool
+usePayload pkg = case pkg of
+    Exists.Pack _ (Box _) -> True

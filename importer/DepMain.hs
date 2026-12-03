@@ -280,6 +280,7 @@ mutate = go []
         ECon d i ts ord xs kos es -> ECon d i ts ord xs kos <$> mutateList rvs es
         ECase e r alts -> (\e' -> ECase e' r alts) <$> go rvs e <|> ECase e r <$> mutateList rvs alts
         ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> go rvs e <|> ECaseR i e co r <$> mutateList rvs alts
+        EPack declared w e -> EPack declared w <$> go rvs e
         ETy _ -> Nothing
         EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero)))
         ELet a e b -> (\e' -> ELet a e' b) <$> go rvs e <|> ELet a e <$> go (map Succ rvs) b

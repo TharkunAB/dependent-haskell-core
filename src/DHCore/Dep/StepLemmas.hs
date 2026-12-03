@@ -124,6 +124,7 @@ shiftReflect _ (ETLam _ _) = Refl
 shiftReflect _ (ETApp _ _) = Refl
 shiftReflect _ (ECoLam _ _ _) = Refl
 shiftReflect _ (ECoApp _ _) = Refl
+shiftReflect _ (EPack _ _ _) = Refl
 shiftReflect _ (ECast _ _) = Refl
 shiftReflect _ (ECastR _ _) = Refl
 shiftReflect _ (ECase _ _ _) = Refl
@@ -188,6 +189,7 @@ substReflect _ _ _ (ETLam _ _) = Refl
 substReflect _ _ _ (ETApp _ _) = Refl
 substReflect _ _ _ (ECoLam _ _ _) = Refl
 substReflect _ _ _ (ECoApp _ _) = Refl
+substReflect _ _ _ (EPack _ _ _) = Refl
 substReflect _ _ _ (ECast _ _) = Refl
 substReflect _ _ _ (ECastR _ _) = Refl
 substReflect _ _ _ (ECase _ _ _) = Refl
@@ -3071,34 +3073,72 @@ lamSubst _ _ LVLamR = LVLamR
 lamSubst _ _ LVTLam = LVTLam
 lamSubst _ _ LVCoLam = LVCoLam
 
+-- | A shift keeps a value.
+valueShift ::
+    foreach (sig :: Sig) (c :: Nat) (v :: Expr) ->
+    Value sig v ->
+    Value sig (shiftE c v)
+valueShift sig c v val = case val of
+    VLam -> VLam
+    VLamR -> VLamR
+    VTLam -> VTLam
+    VCoLam -> VCoLam
+    VCon -> VCon
+    VPack vp -> case v of
+        EPack _ _ payload -> VPack (valueShift sig c payload vp)
+    VCastR crv -> case v of
+        ECastR body rco -> VCastR (castRValShift sig c body rco crv)
+
 -- | A shift keeps a representational-cast value.
 castRValShift ::
-    foreach (sig :: Sig) (c :: Nat) (rco :: RCo) ->
+    foreach (sig :: Sig) (c :: Nat) (v :: Expr) (rco :: RCo) ->
     CastRValue sig v rco ->
     CastRValue sig (shiftE c v) (shiftRCo c rco)
-castRValShift _ c _ (CRVLam lv) = CRVLam (lamShift c lv)
-castRValShift sig c rco (CRVNew neq eq) = case conEndOfJust (rcoRight sig rco) eq of
+castRValShift _ c _ _ (CRVLam lv) = CRVLam (lamShift c lv)
+castRValShift sig c v _ (CRVPack vp) = case v of
+    EPack _ _ payload -> CRVPack (valueShift sig c payload vp)
+castRValShift sig c _ rco (CRVNew neq eq) = case conEndOfJust (rcoRight sig rco) eq of
     IsJust u -> case shiftRCoRight sig c rco Refl of
         Refl -> case shiftTConSpine c u eq of
             Refl -> CRVNew neq Refl
-castRValShift sig c rco (CRVCast eq) = case conEndOfJustCast (rcoRight sig rco) eq of
+castRValShift sig c _ rco (CRVCast eq) = case conEndOfJustCast (rcoRight sig rco) eq of
     IsJust u -> case shiftRCoRight sig c rco Refl of
         Refl -> case shiftTConSpineCast c u eq of
             Refl -> CRVCast Refl
+
+-- | A coherent substitution keeps a value.
+valueSubst ::
+    foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (v :: Expr) ->
+    Value sig v ->
+    Value sig (substE c (cohRepl k0 e0) v)
+valueSubst sig c k0 e0 ur v val = case val of
+    VLam -> VLam
+    VLamR -> VLamR
+    VTLam -> VTLam
+    VCoLam -> VCoLam
+    VCon -> VCon
+    VPack vp -> case v of
+        EPack _ _ payload -> VPack (valueSubst sig c k0 e0 ur payload vp)
+    VCastR crv -> case v of
+        ECastR body rco -> VCastR (castRValSubst sig c k0 e0 ur body rco crv)
 
 -- | A coherent substitution keeps a representational-cast value.
 castRValSubst ::
     foreach (sig :: Sig) (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
-    foreach (rco :: RCo) ->
+    foreach (v :: Expr) (rco :: RCo) ->
     CastRValue sig v rco ->
     CastRValue sig (substE c (cohRepl k0 e0) v) (substRCo c (cohRepl k0 e0) rco)
-castRValSubst _ c k0 e0 _ _ (CRVLam lv) = CRVLam (lamSubst c (cohRepl k0 e0) lv)
-castRValSubst sig c k0 e0 ur rco (CRVNew neq eq) = case conEndOfJust (rcoRight sig rco) eq of
+castRValSubst _ c k0 e0 _ _ _ (CRVLam lv) = CRVLam (lamSubst c (cohRepl k0 e0) lv)
+castRValSubst sig c k0 e0 ur v _ (CRVPack vp) = case v of
+    EPack _ _ payload -> CRVPack (valueSubst sig c k0 e0 ur payload vp)
+castRValSubst sig c k0 e0 ur _ rco (CRVNew neq eq) = case conEndOfJust (rcoRight sig rco) eq of
     IsJust u -> case substRCoRight sig c k0 e0 ur rco Refl of
         Refl -> case substTConSpine c (cohRepl k0 e0) u eq of
             Refl -> CRVNew neq Refl
-castRValSubst sig c k0 e0 ur rco (CRVCast eq) = case conEndOfJustCast (rcoRight sig rco) eq of
+castRValSubst sig c k0 e0 ur _ rco (CRVCast eq) = case conEndOfJustCast (rcoRight sig rco) eq of
     IsJust u -> case substRCoRight sig c k0 e0 ur rco Refl of
         Refl -> case substTConSpineCast c (cohRepl k0 e0) u eq of
             Refl -> CRVCast Refl
@@ -3132,6 +3172,10 @@ stepShift sig c e st = case st of
         ETApp e0 _ -> STAppL (stepShift sig c e0 st')
     SCoAppL st' -> case e of
         ECoApp f _ -> SCoAppL (stepShift sig c f st')
+    SPackCong st' -> case e of
+        EPack _ _ payload -> SPackCong (stepShift sig c payload st')
+    SCastPack vp -> case e of
+        ECast (EPack _ _ payload) _ -> SCastPack (valueShift sig c payload vp)
     SCastCong st' -> case e of
         ECast e0 _ -> SCastCong (stepShift sig c e0 st')
     SCastLam lv -> case e of
@@ -3142,7 +3186,7 @@ stepShift sig c e st = case st of
                 Refl -> case shiftTConSpineCast c u eq of
                     Refl -> SCastCon Refl
     SCastNomR crv -> case e of
-        ECast (ECastR _ rco) _ -> SCastNomR (castRValShift sig c rco crv)
+        ECast (ECastR v rco) _ -> SCastNomR (castRValShift sig c v rco crv)
     SPush eq -> case e of
         ECast (ECon _ j _ ord xs kos es) co -> case conEndOfJust (coRight sig co) eq of
             IsJust u -> case shiftCoRight sig c co Refl of
@@ -3154,7 +3198,7 @@ stepShift sig c e st = case st of
     SCastRCong st' -> case e of
         ECastR e0 _ -> SCastRCong (stepShift sig c e0 st')
     SCastRTrans crv -> case e of
-        ECastR (ECastR _ r1) _ -> SCastRTrans (castRValShift sig c r1 crv)
+        ECastR (ECastR v r1) _ -> SCastRTrans (castRValShift sig c v r1 crv)
     SPushRCon eq -> case e of
         ECastR (ECon _ j _ ord xs kos es) rco -> case conEndOfJust (rcoRight sig rco) eq of
             IsJust u -> case shiftRCoRight sig c rco Refl of
@@ -3230,6 +3274,10 @@ stepSubst sig c k0 e0 ur e st = case st of
         ETApp e1 _ -> STAppL (stepSubst sig c k0 e0 ur e1 st')
     SCoAppL st' -> case e of
         ECoApp f _ -> SCoAppL (stepSubst sig c k0 e0 ur f st')
+    SPackCong st' -> case e of
+        EPack _ _ payload -> SPackCong (stepSubst sig c k0 e0 ur payload st')
+    SCastPack vp -> case e of
+        ECast (EPack _ _ payload) _ -> SCastPack (valueSubst sig c k0 e0 ur payload vp)
     SCastCong st' -> case e of
         ECast e1 _ -> SCastCong (stepSubst sig c k0 e0 ur e1 st')
     SCastLam lv -> case e of
@@ -3240,7 +3288,7 @@ stepSubst sig c k0 e0 ur e st = case st of
                 Refl -> case substTConSpineCast c (cohRepl k0 e0) u eq of
                     Refl -> SCastCon Refl
     SCastNomR crv -> case e of
-        ECast (ECastR _ rco) _ -> SCastNomR (castRValSubst sig c k0 e0 ur rco crv)
+        ECast (ECastR v rco) _ -> SCastNomR (castRValSubst sig c k0 e0 ur v rco crv)
     SPush eq -> case e of
         ECast (ECon _ j _ ord xs kos es) co -> case conEndOfJust (coRight sig co) eq of
             IsJust u -> case substCoRight sig c k0 e0 ur co Refl of
@@ -3252,7 +3300,7 @@ stepSubst sig c k0 e0 ur e st = case st of
     SCastRCong st' -> case e of
         ECastR e1 _ -> SCastRCong (stepSubst sig c k0 e0 ur e1 st')
     SCastRTrans crv -> case e of
-        ECastR (ECastR _ r1) _ -> SCastRTrans (castRValSubst sig c k0 e0 ur r1 crv)
+        ECastR (ECastR v r1) _ -> SCastRTrans (castRValSubst sig c k0 e0 ur v r1 crv)
     SPushRCon eq -> case e of
         ECastR (ECon _ j _ ord xs kos es) rco -> case conEndOfJust (rcoRight sig rco) eq of
             IsJust u -> case substRCoRight sig c k0 e0 ur rco Refl of

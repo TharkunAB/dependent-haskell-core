@@ -72,7 +72,7 @@ CTORS = {
     'RArg': [('RANom', [('Co', 0)]), ('RARep', [('RCo', 0)]), ('RAPhant', [('Ty', 0), ('Ty', 0)])],
     'E': [
         ('ELam', [('Ty', 0), ('E', 1)]), ('ELamR', [('Ty', 0), ('E', 1)]), ('EApp', [('E', 0), ('E', 0)]), ('ETLam', [('K', 0), ('E', 1)]),
-        ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('ECoApp', [('E', 0), ('Co', 0)]),
+        ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('EPack', [('Ty', 0), ('Ty', 0), ('E', 0)]), ('ECoApp', [('E', 0), ('Co', 0)]),
         ('ECast', [('E', 0), ('Co', 0)]), ('ECastR', [('E', 0), ('RCo', 0)]),
         ('ECon', [('N', 0), ('N', 0), ('Tys', 0), ('Tags', 0), ('Tys', 0), ('Cos', 0), ('Es', 0)]),
         ('ECase', [('E', 0), ('Ty', 0), ('Es', 0)]),
@@ -207,6 +207,7 @@ shiftReflectLocal _ (EApp _ _) = Refl
 shiftReflectLocal _ (ETLam _ _) = Refl
 shiftReflectLocal _ (ETApp _ _) = Refl
 shiftReflectLocal _ (ECoLam _ _ _) = Refl
+shiftReflectLocal _ (EPack _ _ _) = Refl
 shiftReflectLocal _ (ECoApp _ _) = Refl
 shiftReflectLocal _ (ECast _ _) = Refl
 shiftReflectLocal _ (ECastR _ _) = Refl

@@ -923,6 +923,7 @@ stepReflect (ECoLam _ _ _) _ = Refl
 stepReflect (ECoApp _ _) _ = Refl
 stepReflect (ECast _ _) _ = Refl
 stepReflect (ECastR _ _) _ = Refl
+stepReflect (EPack _ _ _) _ = Refl
 stepReflect (ECase _ _ _) _ = Refl
 stepReflect (ECaseR _ _ _ _ _) _ = Refl
 stepReflect (ELet _ _ _) _ = Refl
@@ -1081,6 +1082,9 @@ preserve sig _ (ECoApp (ECastR (ECoLam _ _ _) rco) co) (TyCoApp (TyCastR (TyCoLa
 preserve sig ws (ECoApp f _) (TyCoApp df dco) (SCoAppL st) = TyCoApp (preserve sig ws f df st) dco
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastLam _) = TyCastR dv (RCSub dco) kt
+preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastPack _) = TyCastR dv (RCSub dco) kt
+preserve sig ws (EPack _ _ payload) (TyPack kd kw dp) (SPackCong st) =
+    TyPack kd kw (preserve sig ws payload dp st)
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastCon _) = TyCastR dv (RCSub dco) kt
 preserve _ _ (ECast (ECastR _ _) _) (TyCast (TyCastR dv drco _) dco kt) (SCastNomR _) =
     TyCastR dv (RCTrans drco (RCSub dco)) kt

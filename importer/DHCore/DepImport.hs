@@ -36,11 +36,11 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
 import GHC.Core.TyCon (TyCon, isAlgTyCon, isNewTyCon, isPromotedDataCon_maybe, isUnaryClassTyCon, tyConDataCons, tyConName, tyConRoles, tyConTyVars)
-import GHC.Core.Type (coreView, isLiftedTypeKind, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
+import GHC.Core.Type (coreFullView, coreView, isLiftedTypeKind, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
 import GHC.Core.Utils (exprType)
 import GHC.Data.Pair (Pair (..))
 import GHC.Types.Basic (LeftOrRight (..))
-import GHC.Types.Id (Id, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, realIdUnfolding, sourceTableId_maybe)
+import GHC.Types.Id (Id, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, sourceTableId_maybe)
 import GHC.Types.Name (Name, getOccString, nameModule_maybe)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isId, isTyVar, tyVarKind, varType)
@@ -1363,8 +1363,19 @@ trExpr env expr = case expr of
     Core.Lit l -> failM ("literal: " ++ pp l)
     Core.Type t -> failM ("type in expression position: " ++ pp t)
     Core.Coercion co -> failM ("coercion in expression position: " ++ pp co)
-    Core.Pack{} -> failM ("existential pack: " ++ pp expr)
-    Core.Unpack{} -> failM ("existential unpack: " ++ pp expr)
+    Core.Pack schema w payload -> EPack <$> trTy env schema <*> trTy env w <*> trExpr env payload
+    -- A discarded opening erases to a lazy let. Keep the scrutinee so that
+    -- the kernel checks it. Lift the outer body under the unused let binder.
+    Core.Unpack witness payload pkg body
+        | let fvs = exprFreeVars body
+        , not (witness `elemVarSet` fvs || payload `elemVarSet` fvs)
+        , let pkgTy = exprType pkg
+        , R.ExistsTy _ binder schema <- coreFullView pkgTy
+        , isTyVar witness && Var.isNonCoVarId payload && not (isJoinId payload)
+        , varType witness `eqType` varType binder
+        , idType payload `eqType` TySubst.substTyWith [binder] [R.TyVarTy witness] schema ->
+            ELet <$> trTy env pkgTy <*> trExpr env pkg <*> (shiftE Zero <$> trExpr env body)
+        | otherwise -> failM ("existential unpack: " ++ pp expr)
   where
     -- A retained match binds one coercion after the binders of the
     -- constructor (its existentials, equation coercions, theta, and fields).
