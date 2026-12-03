@@ -65,6 +65,7 @@ reflect (ETApp x0 x1) = TTm (ETApp x0 x1)
 reflect (ECoLam x0 x1 x2) = TTm (ECoLam x0 x1 x2)
 reflect (ECoLamR x0 x1 x2) = TTm (ECoLamR x0 x1 x2)
 reflect (EPack x0 x1 x2) = TTm (EPack x0 x1 x2)
+reflect (EUnpackCase x0 x1 x2 x3) = TTm (EUnpackCase x0 x1 x2 x3)
 reflect (EUnpackPack x0 x1 x2 x3) = TTm (EUnpackPack x0 x1 x2 x3)
 reflect (ECoApp x0 x1) = TTm (ECoApp x0 x1)
 reflect (ECoAppR x0 x1) = TTm (ECoAppR x0 x1)
@@ -120,6 +121,7 @@ forgetReflect (ETApp _ _) = Refl
 forgetReflect (ECoLam _ _ _) = Refl
 forgetReflect (ECoLamR _ _ _) = Refl
 forgetReflect (EPack _ _ _) = Refl
+forgetReflect (EUnpackCase _ _ _ _) = Refl
 forgetReflect (EUnpackPack _ _ _ _) = Refl
 forgetReflect (ECoApp _ _) = Refl
 forgetReflect (ECoAppR _ _) = Refl
@@ -329,6 +331,7 @@ shiftE c t (ETApp x0 x1) = (ETApp (shiftE c t x0) (shiftTy c t x1))
 shiftE c t (ECoLam x0 x1 x2) = (ECoLam (shiftTy c t x0) (shiftTy c t x1) (shiftE (FS c) (FS t) x2))
 shiftE c t (ECoLamR x0 x1 x2) = (ECoLamR (shiftTy c t x0) (shiftTy c t x1) (shiftE (FS c) (FS t) x2))
 shiftE c t (EPack x0 x1 x2) = (EPack (shiftTy c t x0) (shiftTy c t x1) (shiftE c t x2))
+shiftE c t (EUnpackCase x0 x1 x2 x3) = (EUnpackCase (shiftTy c t x0) (shiftE c t x1) (shiftTy c t x2) (shiftEs (FS c) (FS t) x3))
 shiftE c t (EUnpackPack x0 x1 x2 x3) = (EUnpackPack (shiftTy c t x0) (shiftTy c t x1) (shiftE c t x2) (shiftE (FS (FS c)) (FS (FS t)) x3))
 shiftE c t (ECoApp x0 x1) = (ECoApp (shiftE c t x0) (shiftCo c t x1))
 shiftE c t (ECoAppR x0 x1) = (ECoAppR (shiftE c t x0) (shiftRCo c t x1))
@@ -653,6 +656,11 @@ forgetShiftE c t Refl (EPack x0 x1 x2) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftTy c t Refl x1 of
         Refl -> case forgetShiftE c t Refl x2 of
             Refl -> Refl
+forgetShiftE c t Refl (EUnpackCase x0 x1 x2 x3) = case forgetShiftTy c t Refl x0 of
+    Refl -> case forgetShiftE c t Refl x1 of
+        Refl -> case forgetShiftTy c t Refl x2 of
+            Refl -> case forgetShiftEs (FS c) (FS t) Refl x3 of
+                Refl -> Refl
 forgetShiftE c t Refl (EUnpackPack x0 x1 x2 x3) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftTy c t Refl x1 of
         Refl -> case forgetShiftE c t Refl x2 of
@@ -849,6 +857,7 @@ substE c t s (ETApp x0 x1) = (ETApp (substE c t s x0) (substTy c t s x1))
 substE c t s (ECoLam x0 x1 x2) = (ECoLam (substTy c t s x0) (substTy c t s x1) (substE (FS c) (FS t) (underBinder s) x2))
 substE c t s (ECoLamR x0 x1 x2) = (ECoLamR (substTy c t s x0) (substTy c t s x1) (substE (FS c) (FS t) (underBinder s) x2))
 substE c t s (EPack x0 x1 x2) = (EPack (substTy c t s x0) (substTy c t s x1) (substE c t s x2))
+substE c t s (EUnpackCase x0 x1 x2 x3) = (EUnpackCase (substTy c t s x0) (substE c t s x1) (substTy c t s x2) (substEs (FS c) (FS t) (underBinder s) x3))
 substE c t s (EUnpackPack x0 x1 x2 x3) = (EUnpackPack (substTy c t s x0) (substTy c t s x1) (substE c t s x2) (substE (FS (FS c)) (FS (FS t)) (underBinder (underBinder s)) x3))
 substE c t s (ECoApp x0 x1) = (ECoApp (substE c t s x0) (substCo c t s x1))
 substE c t s (ECoAppR x0 x1) = (ECoAppR (substE c t s x0) (substRCo c t s x1))
@@ -1196,6 +1205,12 @@ forgetSubstE c t Refl s (EPack x0 x1 x2) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstTy c t Refl s x1 of
         Refl -> case forgetSubstE c t Refl s x2 of
             Refl -> Refl
+forgetSubstE c t Refl s (EUnpackCase x0 x1 x2 x3) = case forgetSubstTy c t Refl s x0 of
+    Refl -> case forgetSubstE c t Refl s x1 of
+        Refl -> case forgetSubstTy c t Refl s x2 of
+            Refl -> case forgetSubstEs (FS c) (FS t) Refl (underBinder s) x3 of
+                Refl -> case forgetUnderBinder s of
+                    Refl -> Refl
 forgetSubstE c t Refl s (EUnpackPack x0 x1 x2 x3) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstTy c t Refl s x1 of
         Refl -> case forgetSubstE c t Refl s x2 of

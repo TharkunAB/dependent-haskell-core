@@ -47,10 +47,12 @@ between its raw projection and the input. Declaration substitution now uses
 this tree directly. Constructor tags and telescope selectors are natural
 numbers.
 
-The importer can reconstruct a closed component of mutually recursive
-interface unfoldings as one fixed-point tuple. It checks each member's
-lifted type and translates every body. The expression and type translations
-reuse the projections of this tuple. This rule currently requires
+The importer translates a closed group of recursive interface unfoldings
+to a tuple of results and a record of open methods. Each method takes
+the result tuple as an argument. An imported method that uses another
+recursive group binds the shared table once. The importer checks that
+this binding preserves its declared type. The kernel checks the
+selection and instantiation evidence for the resulting source equation. This rule currently requires
 monomorphic member types. Polymorphic source-table functions need a further
 correspondence check across instantiations.
 
@@ -68,9 +70,15 @@ For a visible package, `openVisible` applies the existing substitution
 theorem twice. The first substitution replaces the witness under the
 payload binder. The second replaces the payload at index zero.
 `eraseOpenPack` proves that this is one lazy runtime let step. The
-consistency proof retains the witness under a lambda and takes one
-parallel beta step. Both proofs apply when the payload is a closure
+consistency proof retains the witness and field in `UPack`.
+Its eliminator `UOpen` takes one parallel beta step. Both proofs apply when the payload is a closure
 that captures a variable from the outer context.
+
+A direct case on the private payload first takes the ordinary lazy-let
+step. The case retains the witness binder around its arms. On a concrete
+package it substitutes the witness in those arms. On a cast package it
+first transports the witness and field to the declared schema. Each
+suspended occurrence has its own runtime demand.
 
 For the universal premise of existential congruence, the witness at
 the source kind is available. At equal kinds, instantiate the forward
@@ -812,9 +820,10 @@ documented here rather than hidden:
   without forcing `scrut`), this matches GHC Core's zero-cost newtype
   semantics on terminating scrutinees, while erasing the strict evaluation
   demand that GHC `case` places on a bottoming scrutinee.
-* **Erased multiplicity and matchability.** Type translation erases GHC
-  linearity multiplicities (`%1` / `%Many`) and arrow matchability flags
-  (`%M` / `%U`; matchability flags are planned as Slice `8d-match`).
+* **Multiplicity and matchability.** Type translation projects GHC
+  linearity multiplicities. It retains matchability on ordinary arrows,
+  kind arrows and universal types. Inverse application checks the
+  matchability of both heads.
 * **Skipped bindings and multi-mode self-hosting counts.** When a top-level
   binding's RHS is outside the subset but its GHC type translates cleanly,
   `DepMain.hs` assumes that translated type (`assumed :: ...`) as a context

@@ -62,6 +62,23 @@ probe sig n param = do
     dcast <- check sig cr [] cast tgt
     dpack <- check sig cr [] (EPack src w payload) src
     ktgt <- checkKind sig cr [] tgt KType
+    let arms = [ELam (TCon Zero) (ELam (TVar (Succ Zero)) (EVar (Succ Zero)))]
+        demand = EUnpackCase (shiftTy Zero tgt) (EVar Zero) (TCon Zero) (shiftEs (Succ Zero) arms)
+        closedDemand = ELet tgt cast demand
+        loop = EFix tgt (EVar Zero)
+        captured = ELet tgt loop (ELam (TCon Zero) (shiftE Zero demand))
+    dd <- check sig cr [] closedDemand (TCon Zero)
+    suspended <- check sig cr [] captured (TArr unmatchableTy (TCon Zero) (TCon Zero))
+    let observing = case eval sig ws 80 closedDemand dd of
+            Evaluated result _ _ final -> result == z && derivSize final > 0 && evalRTerm 80 (eraseTerm closedDemand) == Just (eraseTerm z)
+            OutOfFuel _ _ _ -> False
+        lazy = case eval sig ws 5 captured suspended of
+            Evaluated closure@(ELam _ _) _ _ _ -> evalRTerm 5 (eraseTerm captured) == Just (eraseTerm closure)
+            _ -> False
+        badArm = EUnpackCase tgt cast (TCon Zero) [ELam (TCon Zero) (ELam (TVar (Succ Zero)) (EVar (Succ (Succ Zero))))]
+        hidden = case check sig cr [] badArm (TCon Zero) of
+            Nothing -> True
+            Just _ -> False
     case transportNewRep sig n f flag s1 s2 param w payload ws rs ln lf decl k1 k2 dp target kw de of
         (gamma, PackageView (Is w2) (Is e2) _ _ Refl) -> do
             general <- case progress sig ws payload de of
@@ -81,7 +98,10 @@ probe sig n param = do
             case eval sig ws 80 opened openedProof of
                 Evaluated v _ _ _ ->
                     pure
-                        ( general
+                        ( observing
+                            && lazy
+                            && hidden
+                            && general
                             && rcoSize gamma > 0
                             && derivSize dcast > 0
                             && w2 == w

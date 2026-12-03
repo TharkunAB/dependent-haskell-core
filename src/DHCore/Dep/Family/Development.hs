@@ -28,6 +28,8 @@ devNom sig (UVisibility l) = UVisibility l
 devNom sig (ULit l) = ULit l
 devNom sig (UVar x) = UVar x
 devNom sig (ULam b) = ULam (devNom sig b)
+devNom sig (UPack w x) = UPack (devNom sig w) (devNom sig x)
+devNom sig (UOpen p b) = openAt (isPackage p) (devNom sig p) (devNom sig b)
 devNom sig (UApp f a) = appAt (isLambdaU f) (devNom sig f) (devNom sig a)
 devNom sig (UCon d i as) = UCon d i (devsNom sig as)
 devNom sig (UNode t d as) = UNode t d (devsNom sig as)
@@ -54,6 +56,17 @@ isDataU _ = False
 isLiteralU :: U -> Bool
 isLiteralU (ULit _) = True
 isLiteralU _ = False
+
+-- | Test the head before its fields develop.
+isPackage :: U -> Bool
+isPackage (UPack _ _) = True
+isPackage _ = False
+
+-- | Contract an opening only if its source was a package.
+openAt :: Bool -> U -> U -> U
+openAt False p b = UOpen p b
+openAt True (UPack w x) b = openU w x b
+openAt True p b = UOpen p b
 
 appAt :: Bool -> U -> U -> U
 appAt False f x = UApp f x

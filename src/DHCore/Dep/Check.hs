@@ -55,7 +55,6 @@ import DHCore.Dep.Prim (eqPrimTy (..), litLT (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Scoped (checkScopedK, checkScopedTy)
 import DHCore.Dep.Sig (galtTy (..), instSlotAt (..), slotOrder (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
@@ -286,7 +285,7 @@ synthFiniteKind sig cr g (I.TApp f a) =
             KTy _ -> Nothing
 synthFiniteKind sig cr g (I.TCast t rco) =
     rcoSynthFinite sig cr g rco >>=? \(RCoSynth u1 u2 drco) ->
-        tcastKindSynth sig cr g (I.forgetTy t) u1 u2 drco
+        tcastKindSynth sig cr g t u1 u2 drco
 synthFiniteKind sig cr g (I.TPro d i ts fs) = proKind sig cr g d i ts fs >>=? \kt -> Just (SynthKind (KTy (tConApp d (I.forgetTys ts))) kt)
 synthFiniteKind sig cr g (I.TTm e) =
     synthRelevant sig cr g e >>=? \(Synth a de) ->
@@ -297,11 +296,11 @@ synthFiniteKind sig cr g (I.TTm e) =
 tcastKindSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (t :: Ty) (u1 :: Ty) (u2 :: Ty) ->
+    foreach (g :: List Entry) (t :: I.Ty (LocalScope g)) (u1 :: Ty) (u2 :: Ty) ->
     RCoHas sig g rco u1 u2 ->
-    Maybe (SynthKind sig g (TCast t rco))
+    Maybe (SynthKind sig g (TCast (I.forgetTy t) rco))
 tcastKindSynth sig cr g t (TAll _ (KFun m1 k1a k1b) _) (TAll _ (KFun m2 k2a k2b) _) drco =
-    checkKind sig cr g t (KFun m2 k2a k2b) >>=? \dt ->
+    checkFiniteKind sig cr g t (KFun m2 k2a k2b) >>=? \dt ->
         Just (SynthKind (KFun m1 k1a k1b) (KCast dt drco))
 tcastKindSynth _ _ _ _ _ _ _ = Nothing
 
@@ -422,6 +421,7 @@ castRValOf _ (ECaseLit _ _ _ _ _) _ = Nothing
 castRValOf _ (ECase _ _ _) _ = Nothing
 castRValOf _ (ECaseR _ _ _ _ _) _ = Nothing
 castRValOf _ (ELet _ _ _) _ = Nothing
+castRValOf _ (EUnpackCase _ _ _ _) _ = Nothing
 castRValOf _ (EUnpackPack _ _ _ _) _ = Nothing
 castRValOf _ (EFix _ _) _ = Nothing
 castRValOf _ (ETy _) _ = Nothing
@@ -524,6 +524,17 @@ stepOf sig (ECaseR i e co r alts) =
     stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
 stepOf sig (EPack schema w payload) =
     stepOf sig payload >>=? \(Stepped e' st) -> Just (Stepped (EPack schema w e') (SPackCong st))
+stepOf sig (EUnpackCase schema p r arms) = case valueOf sig p of
+    Just (VPack v) -> case p of EPack _ w e -> Just (Stepped (ECase e r (substEs Zero (typeRepl w) arms)) (SOpenCasePack v))
+    Just (VCastR (CRVPack v)) -> case schema of
+        TExists _ k2 b2 -> case p of
+            ECastR (EPack source w e) co -> case source of
+                TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e co of
+                    Is2 w2 e2 -> Just (Stepped (ECase e2 r (substEs Zero (typeRepl w2) arms)) (SOpenCaseCast v))
+                _ -> Nothing
+        _ -> Nothing
+    Just _ -> Nothing
+    Nothing -> stepOf sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackCase schema p' r arms) (SOpenCaseScrut st))
 stepOf _ (EUnpackPack _ w payload body) = Just (Stepped (openPackBody w payload body) SUnpackPack)
 stepOf _ (ELet _ e b) = Just (Stepped (substE Zero (termRepl e) b) SLet)
 stepOf _ (EFix a e) = Just (Stepped (substE Zero (termRepl (EFix a e)) e) SFix)
@@ -1091,6 +1102,21 @@ synthFinite sig cr g (I.EPack declared w payload) = case declared of
                 checkFinite sig cr g payload (instTy (I.forgetTy schema) (I.forgetTy w)) >>=? \dp ->
                     Just (Synth (TExists flag (I.forgetK k) (I.forgetTy schema)) (TyPack kd kw dp))
     _ -> Nothing
+synthFinite sig cr g (I.EUnpackCase schema pkg r arms) = case schema of
+    I.TExists _ ki body -> case Is (tConSpine (I.forgetTy body)) of
+        Is (IsConSpine d ts) -> case tConSpineSound (I.forgetTy body) Refl of
+            Refl ->
+                lookupAt sig d >>=? \(Found decl l) -> case decl of
+                    MkDecl kinds cs ->
+                        checkFiniteKind sig cr g schema KType >>=? \ks ->
+                            checkFinite sig cr g pkg (I.forgetTy schema) >>=? \dp ->
+                                checkKArgs sig cr (EType (I.forgetK ki) : g) ts kinds [] >>=? \ka ->
+                                    checkRuntimeType sig cr g (I.forgetTy r) >>=? \kr ->
+                                        checkAlts sig cr (EType (I.forgetK ki) : g) arms cs ts (shiftTy Zero (I.forgetTy r)) >>=? \da ->
+                                            Just (Synth (I.forgetTy r) (TyUnpackCase (Is d) (Is ts) ks dp l ka kr da))
+                    _ -> Nothing
+        _ -> Nothing
+    _ -> Nothing
 synthFinite sig cr g (I.EUnpackPack declared w payload body) = case declared of
     I.TExists flag k schema ->
         checkFinite sig cr g (I.EPack declared w payload) (TExists flag (I.forgetK k) (I.forgetTy schema)) >>=? \dp ->
@@ -1280,26 +1306,26 @@ checkAltsR _ _ _ _ _ _ _ _ _ _ = Nothing
 wfSlots :: foreach (sig :: Sig) (ps :: List Entry) (slots :: List Slot) -> Maybe (WfSlots sig ps slots)
 wfSlots _ _ [] = Just WfSlotsNil
 wfSlots sig ps (SEx k : slots) =
-    bindMaybeDep2 (wfKind sig NoRoles ps k) (checkScopedK Zero (lenCtx ps) k) $ \wk sc ->
+    bindMaybeDep2 (wfKind sig NoRoles ps k) (I.elaborateK Zero (lenCtx ps) k) $ \wk sc ->
         wfSlots sig (EType k : ps) slots >>=? \ws ->
             Just (WfSlotsEx wk sc ws)
 wfSlots sig ps (SEq (MkEqn l rt) : slots) =
     synthKind sig NoRoles ps l >>=? \(SynthKind k kl) ->
-        bindMaybeDep2 (checkKind sig NoRoles ps rt k) (checkScopedTy Zero (lenCtx ps) l) $ \kr sl ->
-            bindMaybeDep2 (checkScopedTy Zero (lenCtx ps) rt) (wfSlots sig ps slots) $ \sr ws ->
+        bindMaybeDep2 (checkKind sig NoRoles ps rt k) (I.elaborateTy Zero (lenCtx ps) l) $ \kr sl ->
+            bindMaybeDep2 (I.elaborateTy Zero (lenCtx ps) rt) (wfSlots sig ps slots) $ \sr ws ->
                 Just (WfSlotsEq kl kr sl sr ws)
 wfSlots sig ps (SEqR (MkEqn l rt) : slots) =
     checkKind sig NoRoles ps l KType >>=? \kl ->
-        bindMaybeDep2 (checkKind sig NoRoles ps rt KType) (checkScopedTy Zero (lenCtx ps) l) $ \kr sl ->
-            bindMaybeDep2 (checkScopedTy Zero (lenCtx ps) rt) (wfSlots sig ps slots) $ \sr ws ->
+        bindMaybeDep2 (checkKind sig NoRoles ps rt KType) (I.elaborateTy Zero (lenCtx ps) l) $ \kr sl ->
+            bindMaybeDep2 (I.elaborateTy Zero (lenCtx ps) rt) (wfSlots sig ps slots) $ \sr ws ->
                 Just (WfSlotsEqR kl kr sl sr ws)
 wfSlots sig ps (SPrimField _ : slots) = wfSlots sig ps slots >>=? \ws -> Just (WfSlotsPrim ws)
 wfSlots sig ps (SField f : slots) =
-    bindMaybeDep2 (checkKind sig NoRoles ps f KType) (checkScopedTy Zero (lenCtx ps) f) $ \k sc ->
+    bindMaybeDep2 (checkKind sig NoRoles ps f KType) (I.elaborateTy Zero (lenCtx ps) f) $ \k sc ->
         wfSlots sig ps slots >>=? \ws ->
             Just (WfSlotsField k sc ws)
 wfSlots sig ps (SRField f : slots) =
-    bindMaybeDep2 (checkKind sig NoRoles ps f KType) (checkScopedTy Zero (lenCtx ps) f) $ \k sc ->
+    bindMaybeDep2 (checkKind sig NoRoles ps f KType) (I.elaborateTy Zero (lenCtx ps) f) $ \k sc ->
         wfSlots sig (ERet f : ps) slots >>=? \ws ->
             Just (WfSlotsFieldR k sc ws)
 
@@ -1307,7 +1333,7 @@ wfSlots sig ps (SRField f : slots) =
 wfKinds :: foreach (sig :: Sig) (ps :: List Entry) (ks :: List Kind) -> Maybe (WfKinds sig ps ks)
 wfKinds _ _ [] = Just WfKindsNil
 wfKinds sig ps (k : ks) =
-    bindMaybeDep2 (wfKind sig NoRoles ps k) (checkScopedK Zero (lenCtx ps) k) $ \wk sc ->
+    bindMaybeDep2 (wfKind sig NoRoles ps k) (I.elaborateK Zero (lenCtx ps) k) $ \wk sc ->
         wfKinds sig (EType k : ps) ks >>=? \wks -> Just (WfKindsCons wk sc wks)
 
 -- | Check the arguments of a construction at a telescope.
@@ -1412,7 +1438,7 @@ wfDecls sig (decl : ds) = case decl of
                 wfDecls sig ds >>=? \wd -> Just (WfDeclsFamily wk disjoint wr wd)
     MkNewDecl ks rep ->
         bindMaybeDep2 (wfKinds sig [] ks) (checkKind sig NoRoles (paramCtx ks) rep KType) $ \wks krep ->
-            bindMaybeDep2 (checkScopedTy Zero (lenCtx (paramCtx ks)) rep) (wfDecls sig ds) $ \sc wd ->
+            bindMaybeDep2 (I.elaborateTy Zero (lenCtx (paramCtx ks)) rep) (wfDecls sig ds) $ \sc wd ->
                 Just (WfDeclsNew (WfNew wks krep sc) wd)
 
 -- | Check each branch under its own ordinary type telescope.
@@ -1421,7 +1447,7 @@ wfFamilyRules _ _ [] = Just WfRulesNil
 wfFamilyRules sig ks (MkFamilyRule binds ps rhs : rs) =
     bindDecMaybe (decEqNat (nextVar Zero ps) (lenCtx (paramCtx binds))) $ \arity ->
         bindMaybeDep2 (wfKinds sig [] binds) (checkKArgs sig NoRoles (paramCtx binds) (patternArgs Zero ps) ks []) $ \wb lhs ->
-            bindMaybeDep2 (checkKind sig NoRoles (paramCtx binds) rhs KType) (checkScopedTy Zero (lenCtx (paramCtx binds)) rhs) $ \kr sc ->
+            bindMaybeDep2 (checkKind sig NoRoles (paramCtx binds) rhs KType) (I.elaborateTy Zero (lenCtx (paramCtx binds)) rhs) $ \kr sc ->
                 wfFamilyRules sig ks rs >>=? \rest -> Just (WfRulesCons wb arity lhs kr sc rest)
 
 -- | Check that a signature is well formed.

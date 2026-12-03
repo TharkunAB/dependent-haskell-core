@@ -5,7 +5,7 @@
 -- | Consequences of an arbitrary closed coercion between existential endpoints.
 module DHCore.Dep.Preserve.PackageAgreement (PackageAgreement (..), packageAgreement (..), markerJoin (..), instantiatedPayload (..), erasedPackWitness (..)) where
 
-import DHCore.Dep.Erase (eraseInstTy, eraseKind (..), eraseTy (..), eraseUnreflect)
+import DHCore.Dep.Erase (eraseInstTy, eraseKind (..), eraseTy (..), erasedPackWitness (..))
 import DHCore.Dep.Par
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -58,10 +58,3 @@ instantiatedPayload sig rt b b' w w' (PackageAgreement _ _ jb) Refl =
     case eraseInstTy b w of
         Refl -> case eraseInstTy b' w' of
             Refl -> joinRepSubst sig rt Zero (eraseTy w) (eraseTy b) (eraseTy b') jb
-
--- | The target witness has the same consistency erasure for every binder kind.
-erasedPackWitness :: foreach (k :: Kind) (w :: Ty) (co :: RCo) -> eraseTy w :~: eraseTy (adjustPackWitness k w co)
-erasedPackWitness KType _ _ = Refl
-erasedPackWitness (KUnboxed _) _ _ = Refl
-erasedPackWitness (KTy _) w _ = case eraseUnreflect w of Refl -> Refl
-erasedPackWitness (KFun _ _ _) _ _ = Refl

@@ -385,6 +385,7 @@ typeOfD sig g (ECoLamR t1 t2 body) (TyCoLamR _ _ _ d) = case typeOfD sig (ECoerR
     Is b -> Is (TCoArrR t1 t2 b)
 typeOfD _ _ (ELit l) TyLit = Is (TPrim (litType l))
 typeOfD _ _ (EPack schema _ _) TyPack{} = Is schema
+typeOfD _ _ (EUnpackCase _ _ r _) TyUnpackCase{} = Is r
 typeOfD _ _ (EUnpackPack _ _ _ _) (TyUnpackPack result _ _) = result
 typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df) of
     Is b -> Is (instCo b co)

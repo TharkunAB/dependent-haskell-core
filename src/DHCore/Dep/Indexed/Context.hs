@@ -50,23 +50,41 @@ contextLength :: forall {n :: Nat}. foreach (g :: Context n) -> R.lenCtx (forget
 contextLength Empty = Refl
 contextLength (Extend _ g) = case contextLength g of Refl -> Refl
 
--- | Shift the types in an entry across its next binder.
-weakenEntry :: forall {n :: Nat}. Entry n -> Entry (Succ n)
-weakenEntry (TypeVar k) = TypeVar (O.shiftK FZ FZ k)
-weakenEntry (TermVar a) = TermVar (O.shiftTy FZ FZ a)
-weakenEntry (RetainedVar a) = RetainedVar (O.shiftTy FZ FZ a)
-weakenEntry (NominalVar a b) = NominalVar (O.shiftTy FZ FZ a) (O.shiftTy FZ FZ b)
-weakenEntry (RepresentationalVar a b) = RepresentationalVar (O.shiftTy FZ FZ a) (O.shiftTy FZ FZ b)
-weakenEntry (RelevantTypeVar a) = RelevantTypeVar (O.shiftTy FZ FZ a)
+-- | Shift the types in an entry at a finite cutoff.
+weakenEntry :: forall {n :: Nat}. Fin (Succ n) -> Entry n -> Entry (Succ n)
+weakenEntry c (TypeVar k) = TypeVar (O.shiftK c c k)
+weakenEntry c (TermVar a) = TermVar (O.shiftTy c c a)
+weakenEntry c (RetainedVar a) = RetainedVar (O.shiftTy c c a)
+weakenEntry c (NominalVar a b) = NominalVar (O.shiftTy c c a) (O.shiftTy c c b)
+weakenEntry c (RepresentationalVar a b) = RepresentationalVar (O.shiftTy c c a) (O.shiftTy c c b)
+weakenEntry c (RelevantTypeVar a) = RelevantTypeVar (O.shiftTy c c a)
 
 -- | Entry weakening commutes with projection.
-forgetWeakenEntry :: forall {n :: Nat}. foreach (en :: Entry n) -> forgetEntry (weakenEntry en) :~: R.shiftEntry Zero (forgetEntry en)
-forgetWeakenEntry (TypeVar k) = case O.forgetShiftK FZ FZ Refl k of Refl -> Refl
-forgetWeakenEntry (TermVar a) = case O.forgetShiftTy FZ FZ Refl a of Refl -> Refl
-forgetWeakenEntry (RetainedVar a) = case O.forgetShiftTy FZ FZ Refl a of Refl -> Refl
-forgetWeakenEntry (NominalVar a b) = case O.forgetShiftTy FZ FZ Refl a of Refl -> case O.forgetShiftTy FZ FZ Refl b of Refl -> Refl
-forgetWeakenEntry (RepresentationalVar a b) = case O.forgetShiftTy FZ FZ Refl a of Refl -> case O.forgetShiftTy FZ FZ Refl b of Refl -> Refl
-forgetWeakenEntry (RelevantTypeVar a) = case O.forgetShiftTy FZ FZ Refl a of Refl -> Refl
+forgetWeakenEntry :: forall {n :: Nat}. foreach (c :: Fin (Succ n)) (en :: Entry n) -> forgetEntry (weakenEntry c en) :~: R.shiftEntry (finToNat c) (forgetEntry en)
+forgetWeakenEntry c (TypeVar k) = case O.forgetShiftK c c Refl k of Refl -> Refl
+forgetWeakenEntry c (TermVar a) = case O.forgetShiftTy c c Refl a of Refl -> Refl
+forgetWeakenEntry c (RetainedVar a) = case O.forgetShiftTy c c Refl a of Refl -> Refl
+forgetWeakenEntry c (NominalVar a b) = case O.forgetShiftTy c c Refl a of Refl -> case O.forgetShiftTy c c Refl b of Refl -> Refl
+forgetWeakenEntry c (RepresentationalVar a b) = case O.forgetShiftTy c c Refl a of Refl -> case O.forgetShiftTy c c Refl b of Refl -> Refl
+forgetWeakenEntry c (RelevantTypeVar a) = case O.forgetShiftTy c c Refl a of Refl -> Refl
+
+-- | Substitute through an entry at a finite cutoff.
+substEntry :: forall {n :: Nat}. Fin (Succ n) -> O.Replacement (Local n) -> Entry (Succ n) -> Entry n
+substEntry c v (TypeVar k) = TypeVar (O.substK c c v k)
+substEntry c v (TermVar a) = TermVar (O.substTy c c v a)
+substEntry c v (RetainedVar a) = RetainedVar (O.substTy c c v a)
+substEntry c v (NominalVar a b) = NominalVar (O.substTy c c v a) (O.substTy c c v b)
+substEntry c v (RepresentationalVar a b) = RepresentationalVar (O.substTy c c v a) (O.substTy c c v b)
+substEntry c v (RelevantTypeVar a) = RelevantTypeVar (O.substTy c c v a)
+
+-- | Entry substitution commutes with projection.
+forgetSubstEntry :: forall {n :: Nat}. foreach (c :: Fin (Succ n)) (v :: O.Replacement (Local n)) (en :: Entry (Succ n)) -> forgetEntry (substEntry c v en) :~: R.substEntry (finToNat c) (O.forgetReplacement v) (forgetEntry en)
+forgetSubstEntry c v (TypeVar k) = case O.forgetSubstK c c Refl v k of Refl -> Refl
+forgetSubstEntry c v (TermVar a) = case O.forgetSubstTy c c Refl v a of Refl -> Refl
+forgetSubstEntry c v (RetainedVar a) = case O.forgetSubstTy c c Refl v a of Refl -> Refl
+forgetSubstEntry c v (NominalVar a b) = case O.forgetSubstTy c c Refl v a of Refl -> case O.forgetSubstTy c c Refl v b of Refl -> Refl
+forgetSubstEntry c v (RepresentationalVar a b) = case O.forgetSubstTy c c Refl v a of Refl -> case O.forgetSubstTy c c Refl v b of Refl -> Refl
+forgetSubstEntry c v (RelevantTypeVar a) = case O.forgetSubstTy c c Refl v a of Refl -> Refl
 
 -- | The selected entry is in the scope of the whole context.
 data Found (g :: Context n) (i :: Fin n) where
@@ -75,9 +93,9 @@ data Found (g :: Context n) (i :: Fin n) where
 -- | A finite variable has an entry at every permitted position.
 lookupEntry :: forall {n :: Nat}. foreach (g :: Context n) (i :: Fin n) -> Found g i
 lookupEntry Empty i = absurdFin i
-lookupEntry (Extend en _) FZ = case forgetWeakenEntry en of Refl -> Found (Is (weakenEntry en)) R.EHere
+lookupEntry (Extend en _) FZ = case forgetWeakenEntry FZ en of Refl -> Found (Is (weakenEntry FZ en)) R.EHere
 lookupEntry (Extend _ g) (FS i) = case lookupEntry g i of
-    Found (Is en) p -> case forgetWeakenEntry en of Refl -> Found (Is (weakenEntry en)) (R.EThere p)
+    Found (Is en) p -> case forgetWeakenEntry FZ en of Refl -> Found (Is (weakenEntry FZ en)) (R.EThere p)
 
 -- | The empty telescope has no variable.
 absurdFin :: Fin Zero -> a

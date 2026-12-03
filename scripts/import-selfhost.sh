@@ -23,8 +23,10 @@ DEPENDENT_CONTAINERS=${DEPENDENT_CONTAINERS:-$ROOT/../dependent-libraries/depend
 DEPENDENT_TRANSFORMERS=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
 DEPENDENT_MTL=${DEPENDENT_MTL:-$ROOT/../dependent-libraries/dependent-mtl/src}
 
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
-  "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-import-dep"
+# Recursive groups can produce large typing derivations. Optimize the host
+# checker independently of the input module optimization level.
+"$ROOT/scripts/ghc.sh" O2 --make -O2 -rtsopts -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
+  "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-selfhost"
 libdir=$("$GHC" --print-libdir)
 mkdir -p "$build_dir/import-selfhost/O0" "$build_dir/import-selfhost/O1"
 
@@ -35,7 +37,7 @@ trap 'rm -rf -- "$WORK"' EXIT
 check_module() {
   local stats=$1 label=$2 opt=$3 min_checked=$4 file=$5
   local out checked failed outside rejected accepted
-  out=$("$build_dir/dhcore-import-dep" --no-eval \
+  out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$build_dir/import-selfhost/O$opt" "$opt" "$file" both) || {
     echo "FAIL $label (-O$opt)"
@@ -78,7 +80,7 @@ check_module() {
 check_module_omit() {
   local stats=$1 label=$2 min_checked=$3 file=$4
   local out checked failed outside
-  out=$("$build_dir/dhcore-import-dep" --no-eval \
+  out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$build_dir/import-selfhost/O0" 0 "$file" omit) || {
     echo "FAIL $label (-O0 omit)"
@@ -216,7 +218,7 @@ run_O0() {
   check_module "$s" "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs"
   check_module "$s" "DHCore.Dep.Ends" 0 44 "$ROOT/src/DHCore/Dep/Ends.hs" piEnd piDEndLeft piDEndLeftJust
   check_module "$s" "DHCore.Dep.Step" 0 6 "$ROOT/src/DHCore/Dep/Step.hs"
-  check_module "$s" "DHCore.Dep.Typing" 0 9 "$ROOT/src/DHCore/Dep/Typing.hs"
+  check_module "$s" "DHCore.Dep.Typing" 0 9 "$ROOT/src/DHCore/Dep/Typing.hs" shiftKindTRK substKindTRK
   check_module "$s" "DHCore.Dep.Roles" 0 36 "$ROOT/src/DHCore/Dep/Roles.hs"
   check_module "$s" "DHCore.Dep.Context" 0 9 "$ROOT/src/DHCore/Dep/Context.hs"
   check_module_omit "$s" "DHCore.Dep.Context" 20 "$ROOT/src/DHCore/Dep/Context.hs"

@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Transport a package payload using the universal premise of existential congruence.
-module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportPackageValue (..), transportFunFlag (..), transportApplied (..), transportNewRep (..)) where
+module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportPackageValue (..), pushedPackageTyping (..), transportFunFlag (..), transportApplied (..), transportNewRep (..)) where
 
 import DHCore.Dep.Complete (SameKindTag (..), rClosedAllSameKind)
 import DHCore.Dep.Context (Insert (..))
@@ -12,7 +12,7 @@ import DHCore.Dep.EraseThm.Step (eraseTerm (..))
 import DHCore.Dep.Lemmas (substShiftTy (..))
 import DHCore.Dep.Meta (kindedCanon, unreflectTyping)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Step (Value)
+import DHCore.Dep.Step (Value, pushedParts)
 import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -210,15 +210,28 @@ transportPackageValue ::
     HasKind sig [] (TExists h k2 b2) KType ->
     RCoHas sig [] co (TExists f k1 b1) (TExists h k2 b2) ->
     PackageView sig k2 b2 (ECastR (EPack (TExists f k1 b1) w e) co)
-transportPackageValue sig f k1 b1 k2 b2 w e co ws v dp@(TyPack _ kw de) target@(KExists wk kb) dc =
+transportPackageValue sig f k1 b1 k2 b2 w e co ws v dp target dc =
+    case pushedParts f k1 b1 k2 b2 w e co of
+        Is2 w2 e2 -> case pushedPackageTyping sig f k1 b1 k2 b2 w e co ws v dp target dc of
+            (kw2, de2) -> PackageView (Is w2) (Is e2) kw2 de2 Refl
+
+-- | Recover the precise witness and payload produced by a package cast step.
+pushedPackageTyping ::
+    foreach (sig :: Sig) (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
+    WfSig sig ->
+    Value sig e ->
+    HasType sig [] (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
+    HasKind sig [] (TExists h k2 b2) KType ->
+    RCoHas sig [] co (TExists f k1 b1) (TExists h k2 b2) ->
+    Tuple2 (HasKind sig [] (PushedWitness f k1 b1 k2 w e co) k2) (HasType sig [] (PushedPayload f k1 b1 k2 b2 w e co) (instTy b2 (PushedWitness f k1 b1 k2 w e co)))
+pushedPackageTyping sig f k1 b1 k2 b2 w e co ws v dp@(TyPack _ kw de) target@(KExists wk kb) dc =
     let pkg = EPack (TExists f k1 b1) w e
         marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
         dm = RCPackKind v dp target dc
         w2 = adjustPackWitness k2 w marker
-        field = RCoPackPush (instTy b1 w) (instTy b2 w2) pkg co
      in case inferLeastRoles sig ws of
             HasLeastRoles rt lr ->
                 let tags = rClosedAllSameKind sig rt marker ws lr dm
                     kw2 = knownPackWitness k2 w marker wk tags kw dm
-                 in case castPayload sig k2 b2 w2 e field kb kw2 de (RCPackField v dp target dc) of
-                        PackageView witness payload typedWitness typedPayload same -> PackageView witness payload typedWitness typedPayload same
+                    kr = kindSubst sig Zero [EType k2] [] (RANom (CoRefl unitBody)) (unreflect w2) b2 (SZ (Is (EType k2)) (HitType (Is w2) kw2)) kb
+                 in (kw2, TyCastR de (RCPackField v dp target dc) kr)

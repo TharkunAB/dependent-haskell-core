@@ -19,6 +19,8 @@ CTORS = [
     ('UVisibility', ['Visibility'], 'The nominal class of a function binder.'),
     ('ULit', ['PrimLit'], "An unboxed primitive literal."),
     ('ULam', ['B'], "A lambda: a term, type or coercion lambda. The body binds index 0."),
+    ('UPack', ['U', 'U'], "A package witness and payload."),
+    ('UOpen', ['U', 'BB'], "A package opening. The payload binds index zero and the witness binds index one."),
     ('UApp', ['U', 'U'], "An application to a term, a type or a coercion."),
     ('UCon', ['N', 'N', 'Us'], "A constructor: the datatype, the constructor and the arguments\n      (existential types, a constant for each equation, and fields)."),
     ('UNode', ['N', 'N', 'Us'], "A former that is not a redex: a tag, a datatype and the arguments.\n      See Note [Erased terms] in \"DHCore.Dep.Erase\"."),
@@ -56,7 +58,7 @@ data U
     = -- | A variable.
       UVar Nat""")
     for c, fs, doc in CTORS:
-        ty = ' '.join({'N': 'Nat', 'PrimLit': 'PrimLit', 'Visibility': 'VisibilityClass', 'Keys': '(List PrimLit)', 'Bs': '(List U)', 'U': 'U', 'B': 'U', 'Us': '(List U)'}[f] for f in fs)
+        ty = ' '.join({'N': 'Nat', 'PrimLit': 'PrimLit', 'Visibility': 'VisibilityClass', 'Keys': '(List PrimLit)', 'Bs': '(List U)', 'U': 'U', 'B': 'U', 'BB': 'U', 'Us': '(List U)'}[f] for f in fs)
         out.append(f"    | {{- | {doc}\n      -}}\n      {c} {ty}")
     out.append("    deriving (Eq, Show)\n")
     # shiftU
@@ -69,7 +71,7 @@ data U
         for k, f in enumerate(fs):
             v = f"a{k}"
             lhs.append(v)
-            rhs.append({'N': v, 'PrimLit': v, 'Visibility': v, 'Keys': v, 'Bs': f"(shiftUs (Succ c) {v})", 'U': f"(shiftU c {v})", 'B': f"(shiftU (Succ c) {v})", 'Us': f"(shiftUs c {v})"}[f])
+            rhs.append({'N': v, 'PrimLit': v, 'Visibility': v, 'Keys': v, 'Bs': f"(shiftUs (Succ c) {v})", 'U': f"(shiftU c {v})", 'B': f"(shiftU (Succ c) {v})", 'BB': f"(shiftU (Succ (Succ c)) {v})", 'Us': f"(shiftUs c {v})"}[f])
         out.append(f"shiftU c ({c} {' '.join(lhs)}) = {c} {' '.join(rhs)}")
     out.append("""
 -- | 'shiftU' on each term of a list.
@@ -93,7 +95,7 @@ substU c s (UVar x) = substVarU s (thick c x)""")
         for k, f in enumerate(fs):
             v = f"a{k}"
             lhs.append(v)
-            rhs.append({'N': v, 'PrimLit': v, 'Visibility': v, 'Keys': v, 'Bs': f"(substUs (Succ c) (shiftU Zero s) {v})", 'U': f"(substU c s {v})", 'B': f"(substU (Succ c) (shiftU Zero s) {v})", 'Us': f"(substUs c s {v})"}[f])
+            rhs.append({'N': v, 'PrimLit': v, 'Visibility': v, 'Keys': v, 'Bs': f"(substUs (Succ c) (shiftU Zero s) {v})", 'U': f"(substU c s {v})", 'B': f"(substU (Succ c) (shiftU Zero s) {v})", 'BB': f"(substU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) {v})", 'Us': f"(substUs c s {v})"}[f])
         out.append(f"substU c s ({c} {' '.join(lhs)}) = {c} {' '.join(rhs)}")
     out.append("""
 -- | 'substU' on each term of a list.
@@ -135,7 +137,15 @@ VARCASE = {
 }
 
 
+def enter_binder(proof):
+    depth = {'i': '(Succ i)', 'c': '(Succ c)', 'j': '(Succ j)', 'le': '(LESucc le)',
+             's': '(shiftU Zero s)', 't': '(shiftU Zero t)'}
+    return re.sub(r'\b(i|c|j|le|s|t)\b', lambda match: depth[match.group()], proof)
+
+
 def call(fam, f, v):
+    if f == 'BB':
+        return enter_binder(call(fam, 'B', v))
     n = fam + ('Us' if f in ('Us', 'Bs') else 'U')
     if f not in ('B', 'Bs'):
         return f"{n} {HEAD[fam]} {v}"
@@ -177,7 +187,9 @@ def families(ctors):
                 for c, fs, _ in ctors:
                     names = pats(fs)
                     calls = [call(fam, f, f"a{k}") for k, f in enumerate(fs) if f not in ('N', 'PrimLit', 'Keys', 'Visibility')]
-                    pre = PREFIX[fam] if 'B' in fs or 'Bs' in fs else []
+                    pre = PREFIX[fam] if any(f in ('B', 'Bs', 'BB') for f in fs) else []
+                    if 'BB' in fs:
+                        pre = pre + [enter_binder(proof) for proof in PREFIX[fam]]
                     if not calls:
                         out.append(f"{n} {WILD[fam]} {con_pat(c, fs, names)} = Refl")
                     else:
@@ -316,6 +328,8 @@ uConSpineAcc (ULit _) _ = NoUConSpine
 uConSpineAcc (UVar _) _ = NoUConSpine
 uConSpineAcc (ULam _) _ = NoUConSpine
 uConSpineAcc (UApp _ _) _ = NoUConSpine
+uConSpineAcc (UPack _ _) _ = NoUConSpine
+uConSpineAcc (UOpen _ _) _ = NoUConSpine
 uConSpineAcc (UCon _ _ _) _ = NoUConSpine
 uConSpineAcc (UBind _) _ = NoUConSpine
 uConSpineAcc (UNom _) _ = NoUConSpine
@@ -372,12 +386,31 @@ substNthU _ _ [] _ = Refl
 substNthU _ _ (_ : _) Zero = Refl
 substNthU c s (_ : as) (Succ i) = substNthU c s as i
 
+-- | Instantiate a package body first at its witness, then at its payload.
+openU :: U -> U -> U -> U
+openU w x b = substU Zero x (substU (Succ Zero) (shiftU Zero w) b)
+
+-- | Opening commutes with weakening.
+shiftOpenU :: foreach (c :: Nat) (w :: U) (x :: U) (b :: U) -> shiftU c (openU w x b) :~: openU (shiftU c w) (shiftU c x) (shiftU (Succ (Succ c)) b)
+shiftOpenU c w x b = case shiftInstU Zero c LEZero x (substU (Succ Zero) (shiftU Zero w) b) of
+    Refl -> case shiftInstU (Succ Zero) (Succ c) (LESucc LEZero) (shiftU Zero w) b of
+        Refl -> case shiftShiftU (LEZero :: LE Zero c) w of Refl -> Refl
+
+-- | Opening commutes with substitution.
+substOpenU :: foreach (c :: Nat) (s :: U) (w :: U) (x :: U) (b :: U) -> substU c s (openU w x b) :~: openU (substU c s w) (substU c s x) (substU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) b)
+substOpenU c s w x b = case substSubstU Zero c LEZero s x (substU (Succ Zero) (shiftU Zero w) b) of
+    Refl -> case substSubstU (Succ Zero) (Succ c) (LESucc LEZero) (shiftU Zero s) (shiftU Zero w) b of
+        Refl -> case shiftSubstU Zero c LEZero s w of
+            Refl -> case shiftShiftU (LEZero :: LE Zero Zero) s of Refl -> Refl
+
 -- | Simultaneous parameter substitution on erased terms, for newtype unfolding.
 substParamsU :: List U -> U -> U
 substParamsU _ (UVisibility l) = UVisibility l
 substParamsU _ (ULit l) = ULit l
 substParamsU us (UVar x) = nthU us x
 substParamsU us (ULam b) = ULam (substParamsU (UVar Zero : shiftUs Zero us) b)
+substParamsU us (UPack w x) = UPack (substParamsU us w) (substParamsU us x)
+substParamsU us (UOpen p b) = UOpen (substParamsU us p) (substParamsU (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b)
 substParamsU us (UApp f a) = UApp (substParamsU us f) (substParamsU us a)
 substParamsU us (UCon d i as) = UCon d i (substParamsUs us as)
 substParamsU us (UNode t d as) = UNode t d (substParamsUs us as)
@@ -408,6 +441,12 @@ shiftParamsU c us (UVar x) = shiftNthU c us x
 shiftParamsU c us (ULam b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
+shiftParamsU c us (UPack w x) = case shiftParamsU c us w of
+    Refl -> case shiftParamsU c us x of Refl -> Refl
+shiftParamsU c us (UOpen p b) = case shiftParamsU c us p of
+    Refl -> case shiftShiftUs (LEZero :: LE Zero c) us of
+        Refl -> case shiftShiftUs (LEZero :: LE Zero (Succ c)) (UVar Zero : shiftUs Zero us) of
+            Refl -> case shiftParamsU (Succ (Succ c)) (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b of Refl -> Refl
 shiftParamsU c us (UApp f a) = case shiftParamsU c us f of
     Refl -> case shiftParamsU c us a of
         Refl -> Refl
@@ -454,6 +493,12 @@ substSubstParamsU c s us (UVar x) = substNthU c s us x
 substSubstParamsU c s us (ULam b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
+substSubstParamsU c s us (UPack w x) = case substSubstParamsU c s us w of
+    Refl -> case substSubstParamsU c s us x of Refl -> Refl
+substSubstParamsU c s us (UOpen p b) = case substSubstParamsU c s us p of
+    Refl -> case shiftSubstUs Zero c LEZero s us of
+        Refl -> case shiftSubstUs Zero (Succ c) LEZero (shiftU Zero s) (UVar Zero : shiftUs Zero us) of
+            Refl -> case substSubstParamsU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b of Refl -> Refl
 substSubstParamsU c s us (UApp f a) = case substSubstParamsU c s us f of
     Refl -> case substSubstParamsU c s us a of
         Refl -> Refl
@@ -497,7 +542,7 @@ NAMES = ['VisibilityClass (..)', 'U (..)', 'uBullet (..)', 'shiftU (..)', 'shift
          'applyU (..)', 'applyTyU (..)', 'uConApp (..)', 'UConSpine (..)', 'uConSpineAcc (..)', 'uConSpine (..)',
          'nthU (..)', 'shiftApplyU (..)', 'substApplyU (..)', 'shiftApplyTyU (..)', 'substApplyTyU (..)',
          'shiftNthU (..)', 'substNthU (..)',
-         'substParamsU (..)', 'substParamsUs (..)', 'substParamsApplyTyU (..)',
+         'openU (..)', 'shiftOpenU (..)', 'substOpenU (..)', 'substParamsU (..)', 'substParamsUs (..)', 'substParamsApplyTyU (..)',
          'shiftParamsU (..)', 'shiftParamsUs (..)',
          'substSubstParamsU (..)', 'substSubstParamsUs (..)']
 for fam in ['substShift', 'shiftShift', 'shiftSubst', 'shiftInst', 'substSubst']:
@@ -556,7 +601,9 @@ def runtime_lemmas():
 module DHCore.Dep.EraseThm.RuntimeLemmas (
     shiftShiftRTerm (..),
     shiftInstRTerm (..),
+    shiftInstRTerms (..),
     substSubstRTerm (..),
+    substSubstRTerms (..),
 ) where
 
 import DHCore.Arith

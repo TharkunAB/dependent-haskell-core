@@ -77,7 +77,7 @@ PRELUDE = r"""{-# LANGUAGE AllowAmbiguousTypes #-}
 
 {- | Commutation lemmas for parameter substitution ('substParamsD') across
 all syntax categories, and equivalence with iterated single-variable
-substitution ('iterSubstTy') on scoped syntax ('DHCore.Dep.Scoped').
+substitution ('iterSubstTy') on finite syntax ('DHCore.Dep.Indexed').
 
 scripts/gen-dep-params.py generates this module from the table of
 constructors.
@@ -119,7 +119,6 @@ module DHCore.Dep.Params (
 import DHCore.Arith
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Reflect (shiftCohRepl (..), shiftCohEvidence (..), shiftReflect (..))
-import DHCore.Dep.Scoped
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Sig (Is(..))
 import Data.Fin.Dependent (finToNat(..))
@@ -931,7 +930,7 @@ def gen_eq_iter():
         fn = f"scopedIter{sort}"
         if sort in ('K', 'Ty'):
             entry = "substParamsEqIterTyD" if sort == 'Ty' else "substParamsEqIterK"
-            out.append(f"{entry} :: foreach (d :: Nat) (ts :: List Ty) (t :: {raw}) -> AllCanon ts -> Scoped{sort} d (addNat d (lenTys ts)) t -> {p} d (idVarsPrefix d ts) t :~: {it} d ts t")
+            out.append(f"{entry} :: foreach (d :: Nat) (ts :: List Ty) (t :: {raw}) -> AllCanon ts -> I.Image{sort} (I.Bounds d (addNat d (lenTys ts))) t -> {p} d (idVarsPrefix d ts) t :~: {it} d ts t")
             out.append(f"{entry} d ts _ ac (I.Image{sort} (Is t) Refl) = {fn} d ts t ac\n")
         v = f"(I.forget{sort} t)"
         out.append(f"{fn} :: foreach (d :: Nat) (ts :: List Ty) (t :: {indexed}) -> AllCanon ts -> {p} d (idVarsPrefix d ts) {v} :~: {it} d ts {v}")
@@ -962,10 +961,10 @@ def gen_eq_iter():
                 out.append(f"{fn} d ts {pat} {canon} = {nest(calls)}")
         out.append("")
     out.append("-- | Top-level equivalence of 'substParamsKind' and 'iterSubstKind' on scoped kinds.")
-    out.append("substParamsEqIterKind :: foreach (ts :: List Ty) (k :: Kind) -> AllCanon ts -> ScopedK Zero (lenTys ts) k -> substParamsKind ts k :~: iterSubstKind Zero ts k")
+    out.append("substParamsEqIterKind :: foreach (ts :: List Ty) (k :: Kind) -> AllCanon ts -> I.ImageK (I.Bounds Zero (lenTys ts)) k -> substParamsKind ts k :~: iterSubstKind Zero ts k")
     out.append("substParamsEqIterKind ts k ac sc = substParamsEqIterK Zero ts k ac sc\n")
     out.append("-- | Top-level equivalence of 'substParams' and 'iterSubstTy' on scoped types.")
-    out.append("substParamsEqIterTy :: foreach (ts :: List Ty) (t :: Ty) -> AllCanon ts -> ScopedTy Zero (lenTys ts) t -> substParams ts t :~: iterSubstTy Zero ts t")
+    out.append("substParamsEqIterTy :: foreach (ts :: List Ty) (t :: Ty) -> AllCanon ts -> I.ImageTy (I.Bounds Zero (lenTys ts)) t -> substParams ts t :~: iterSubstTy Zero ts t")
     out.append("substParamsEqIterTy ts t ac sc = substParamsEqIterTyD Zero ts t ac sc\n")
     return "\n".join(out)
 

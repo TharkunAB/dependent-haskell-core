@@ -600,6 +600,21 @@ tyWk sig c g (EPack schema w e) ins (TyPack ks kw de) = case schema of
                         (kindWk sig c g (TExists flag k b) ins ks)
                         (kindWk sig c g w ins kw)
                         (tyWk sig c g e ins de)
+tyWk sig c g (EUnpackCase schema@(TExists _ k _) p r arms) ins (TyUnpackCase (Is d) (Is ts) ks dp l ka kr da) =
+    case shiftApplyTyArgs (Succ c) (TCon d) ts of
+        Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+            Refl -> case declKinds sig l of
+                Is kinds -> case consVal sig l of
+                    Is cs ->
+                        TyUnpackCase
+                            (Is d)
+                            (Is (shiftTys (Succ c) ts))
+                            (kindWk sig c g schema ins ks)
+                            (tyWk sig c g p ins dp)
+                            l
+                            (kargsWk sig (Succ c) (EType k : g) ts kinds [] (InsS ins) ka)
+                            (runtimeWk sig c g r ins kr)
+                            (altsWk sig (Succ c) (EType k : g) arms cs ts (shiftTy Zero r) (InsS ins) da)
 tyWk sig c g (EUnpackPack schema w payload body) ins (TyUnpackPack (Is r) dp db) = case schema of
     TExists flag k b -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
         Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of

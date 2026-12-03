@@ -32,6 +32,8 @@ sameU (UVar a1) (UVar b1) = sameNat a1 b1 >>=? \Refl -> Just Refl
 sameU (UVisibility a1) (UVisibility b1) = sameVisibility a1 b1 >>=? \Refl -> Just Refl
 sameU (ULit a1) (ULit b1) = eqPrimLit a1 b1 >>=? \Refl -> Just Refl
 sameU (ULam a1) (ULam b1) = sameU a1 b1 >>=? \Refl -> Just Refl
+sameU (UPack a1 a2) (UPack b1 b2) = sameU a1 b1 >>=? \Refl -> sameU a2 b2 >>=? \Refl -> Just Refl
+sameU (UOpen a1 a2) (UOpen b1 b2) = sameU a1 b1 >>=? \Refl -> sameU a2 b2 >>=? \Refl -> Just Refl
 sameU (UApp a1 a2) (UApp b1 b2) = sameU a1 b1 >>=? \Refl -> sameU a2 b2 >>=? \Refl -> Just Refl
 sameU (UCon a1 a2 a3) (UCon b1 b2 b3) = sameNat a1 b1 >>=? \Refl -> sameNat a2 b2 >>=? \Refl -> sameUs a3 b3 >>=? \Refl -> Just Refl
 sameU (UNode a1 a2 a3) (UNode b1 b2 b3) = sameNat a1 b1 >>=? \Refl -> sameNat a2 b2 >>=? \Refl -> sameUs a3 b3 >>=? \Refl -> Just Refl

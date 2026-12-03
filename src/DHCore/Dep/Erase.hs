@@ -36,6 +36,9 @@ module DHCore.Dep.Erase (
     eraseShiftTys (..),
     eraseShiftE (..),
     paramsWeakenU (..),
+    paramsWeakenUs (..),
+    eraseDemandArms (..),
+    erasedPackWitness (..),
     paramsOpenU (..),
     eraseOpenPackBody (..),
     eraseSubstKind (..),
@@ -113,9 +116,12 @@ expressions:
     Its two values use 'UCon Zero'. User constructors use 'UCon (Succ d)'.
     'ECaseMatch' erases to 'UCase' with the matchable branch first. Both
     branches stay in the outer context because the constructors have no fields.
-    Tag 8 stores an existential package's witness and payload. For a visible
+    'UPack' stores an existential package's witness and payload. For a visible
     opening, substitute the witness under the payload binder. One beta step
     then substitutes the payload.
+    A direct case on a package payload keeps the package in 'UOpen'.
+    Its body binds the payload at zero and the witness at one. Shift the
+    alternatives past the payload so only the scrutinee uses it.
     A strict literal case keeps its keys. Each explicit branch and the
     default branch bind the observed literal at index zero.
     Use 'UBind' for a bound body and 'UNom' around the two
@@ -253,7 +259,8 @@ eraseE (ECoAppR f _) =
 eraseE (ECast e _) = eraseE e
 eraseE (ECastR e _) = eraseE e
 eraseE (ELit l) = ULit l
-eraseE (EPack _ w e) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) Zero [eraseTy w, eraseE e]
+eraseE (EPack _ w e) = UPack (eraseTy w) (eraseE e)
+eraseE (EUnpackCase _ pkg _ arms) = UOpen (eraseE pkg) (UCase (UVar Zero) (shiftUs Zero (eraseEs arms)))
 eraseE (EUnpackPack _ w e body) =
     UApp (ULam (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (eraseE e)
 eraseE (ECon d i _ ord xs kos es) = UCon (Succ d) i (conArgsUOrd ord xs kos es)
@@ -289,6 +296,7 @@ eraseReflect (ECast _ _) = Refl
 eraseReflect (ECastR _ _) = Refl
 eraseReflect (ELit _) = Refl
 eraseReflect (EPack _ _ _) = Refl
+eraseReflect (EUnpackCase _ _ _ _) = Refl
 eraseReflect (EUnpackPack _ _ _ _) = Refl
 eraseReflect (ECaseMatch _ _ _ _) = Refl
 eraseReflect (ECaseLit _ _ _ _ _) = Refl
@@ -482,6 +490,10 @@ eraseShiftE _ (ELit _) = Refl
 eraseShiftE c (EPack _ w e) = case eraseShiftTy c w of
     Refl -> case eraseShiftE c e of
         Refl -> Refl
+eraseShiftE c (EUnpackCase _ pkg _ arms) = case eraseShiftE c pkg of
+    Refl -> case eraseShiftEs (Succ c) arms of
+        Refl -> case shiftShiftUs (LEZero :: LE Zero (Succ c)) (eraseEs arms) of
+            Refl -> Refl
 eraseShiftE c (EUnpackPack _ w e body) = case eraseShiftTy c w of
     Refl -> case eraseShiftE c e of
         Refl -> case eraseShiftE (Succ (Succ c)) body of
@@ -665,6 +677,12 @@ eraseSubstE _ _ _ (ELit _) = Refl
 eraseSubstE c k0 e0 (EPack _ w e) = case eraseSubstTy c k0 e0 w of
     Refl -> case eraseSubstE c k0 e0 e of
         Refl -> Refl
+eraseSubstE c k0 e0 (EUnpackCase _ pkg _ arms) = case eraseSubstE c k0 e0 pkg of
+    Refl -> case shiftCohEvidence Zero k0 e0 of
+        Refl -> case eraseSubstEs (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) arms of
+            Refl -> case eraseShiftE Zero e0 of
+                Refl -> case shiftSubstUs Zero (Succ c) LEZero (shiftU Zero (eraseE e0)) (eraseEs arms) of
+                    Refl -> Refl
 eraseSubstE c k0 e0 (EUnpackPack _ w e body) = case eraseSubstTy c k0 e0 w of
     Refl -> case eraseSubstE c k0 e0 e of
         Refl -> case shiftCohEvidence Zero k0 e0 of
@@ -877,6 +895,11 @@ eraseSubstParamsED _ _ (ELit _) = Refl
 eraseSubstParamsED d ts (EPack _ w e) = case eraseSubstParamsD d ts w of
     Refl -> case eraseSubstParamsED d ts e of
         Refl -> Refl
+eraseSubstParamsED d ts (EUnpackCase _ pkg _ arms) = case eraseSubstParamsED d ts pkg of
+    Refl -> case eraseSubstParamsEsD (Succ d) (TVar Zero : shiftTys Zero ts) arms of
+        Refl -> case eraseShiftTys Zero ts of
+            Refl -> case paramsWeakenUs (UVar Zero : shiftUs Zero (eraseTys ts)) (eraseEs arms) of
+                Refl -> Refl
 eraseSubstParamsED d ts (EUnpackPack _ w e body) =
     let ts1 = TVar Zero : shiftTys Zero ts
      in case eraseSubstParamsD d ts w of
@@ -913,6 +936,19 @@ eraseSubstParamsED d ts (EFix _ e) = case eraseSubstParamsED (Succ d) (TVar Zero
         Refl -> Refl
 eraseSubstParamsED d ts (ETy t) = eraseSubstParamsD d ts t
 eraseSubstParamsED _ _ (EAbsurd _ _) = Refl
+
+-- | A direct payload case substitutes the witness in its alternatives.
+eraseDemandArms ::
+    foreach (w :: Ty) (payload :: U) (arms :: List Expr) ->
+    openU (eraseTy w) payload (UCase (UVar Zero) (shiftUs Zero (eraseEs arms)))
+        :~: UCase payload (eraseEs (substEs Zero (typeRepl w) arms))
+eraseDemandArms w payload arms =
+    let co = CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
+     in case eraseSubstEs Zero (RANom co) (unreflect w) arms of
+            Refl -> case eraseUnreflect w of
+                Refl -> case shiftSubstUs Zero Zero LEZero (eraseTy w) (eraseEs arms) of
+                    Refl -> case substShiftUs Zero payload (substUs Zero (eraseTy w) (eraseEs arms)) of
+                        Refl -> Refl
 
 -- | Erasing the typed opening substitutes the payload after the witness.
 eraseOpenPackBody ::
@@ -983,6 +1019,17 @@ paramsShiftInsertedU c xs ys v (ULam b) i = case paramsShiftInsertedU (Succ c) (
 paramsShiftInsertedU c xs ys v (UApp f a) i = case paramsShiftInsertedU c xs ys v f i of
     Refl -> case paramsShiftInsertedU c xs ys v a i of
         Refl -> Refl
+paramsShiftInsertedU c xs ys v (UPack f a) i = case paramsShiftInsertedU c xs ys v f i of
+    Refl -> case paramsShiftInsertedU c xs ys v a i of
+        Refl -> Refl
+paramsShiftInsertedU c xs ys v (UOpen e b) i = case paramsShiftInsertedU c xs ys v e i of
+    Refl ->
+        let xs1 = UVar Zero : shiftUs Zero xs
+            ys1 = UVar Zero : shiftUs Zero ys
+            v1 = shiftU Zero v
+            i1 = InsertThere (shiftInsertU c xs ys v i)
+         in case paramsShiftInsertedU (Succ (Succ c)) (UVar Zero : shiftUs Zero xs1) (UVar Zero : shiftUs Zero ys1) (shiftU Zero v1) b (InsertThere (shiftInsertU (Succ c) xs1 ys1 v1 i1)) of
+                Refl -> Refl
 paramsShiftInsertedU c xs ys v (UCon _ _ as) i = case paramsShiftInsertedUs c xs ys v as i of
     Refl -> Refl
 paramsShiftInsertedU c xs ys v (UFam _ as) i = case paramsShiftInsertedUs c xs ys v as i of
@@ -1026,6 +1073,14 @@ paramsWeakenU xs a = case paramsShiftInsertedU Zero (shiftUs Zero xs) (UVar Zero
     Refl -> case shiftParamsU Zero xs a of
         Refl -> Refl
 
+-- | Parameter substitution commutes with weakening the alternatives under the payload binder.
+paramsWeakenUs ::
+    foreach (xs :: List U) (us :: List U) ->
+    substParamsUs (UVar Zero : shiftUs Zero xs) (shiftUs Zero us) :~: shiftUs Zero (substParamsUs xs us)
+paramsWeakenUs xs us = case paramsShiftInsertedUs Zero (shiftUs Zero xs) (UVar Zero : shiftUs Zero xs) (UVar Zero) us InsertHere of
+    Refl -> case shiftParamsUs Zero xs us of
+        Refl -> Refl
+
 -- | An inserted parameter supplies the result of substitution at its index.
 paramsSubstInsertedU ::
     foreach (c :: Nat) (xs :: List U) (ys :: List U) (s :: U) (b :: U) ->
@@ -1040,6 +1095,19 @@ paramsSubstInsertedU c xs ys s (ULam b) i = case paramsWeakenU xs s of
 paramsSubstInsertedU c xs ys s (UApp f a) i = case paramsSubstInsertedU c xs ys s f i of
     Refl -> case paramsSubstInsertedU c xs ys s a i of
         Refl -> Refl
+paramsSubstInsertedU c xs ys s (UPack f a) i = case paramsSubstInsertedU c xs ys s f i of
+    Refl -> case paramsSubstInsertedU c xs ys s a i of
+        Refl -> Refl
+paramsSubstInsertedU c xs ys s (UOpen e b) i = case paramsSubstInsertedU c xs ys s e i of
+    Refl -> case paramsWeakenU xs s of
+        Refl ->
+            let xs1 = UVar Zero : shiftUs Zero xs
+                ys1 = UVar Zero : shiftUs Zero ys
+                s1 = shiftU Zero s
+                i1 = InsertThere (shiftInsertU c xs ys (substParamsU xs s) i)
+             in case paramsWeakenU xs1 s1 of
+                    Refl -> case paramsSubstInsertedU (Succ (Succ c)) (UVar Zero : shiftUs Zero xs1) (UVar Zero : shiftUs Zero ys1) (shiftU Zero s1) b (InsertThere (shiftInsertU (Succ c) xs1 ys1 (substParamsU xs1 s1) i1)) of
+                        Refl -> Refl
 paramsSubstInsertedU c xs ys s (UCon _ _ as) i = case paramsSubstInsertedUs c xs ys s as i of
     Refl -> Refl
 paramsSubstInsertedU c xs ys s (UFam _ as) i = case paramsSubstInsertedUs c xs ys s as i of
@@ -1415,6 +1483,12 @@ substSelfShiftU c (ULam b) = case substSelfShiftU (Succ c) b of
 substSelfShiftU c (UApp f a) = case substSelfShiftU c f of
     Refl -> case substSelfShiftU c a of
         Refl -> Refl
+substSelfShiftU c (UPack f a) = case substSelfShiftU c f of
+    Refl -> case substSelfShiftU c a of
+        Refl -> Refl
+substSelfShiftU c (UOpen e b) = case substSelfShiftU c e of
+    Refl -> case substSelfShiftU (Succ (Succ c)) b of
+        Refl -> Refl
 substSelfShiftU c (UCon d i us) = case substSelfShiftUs c us of
     Refl -> Refl
 substSelfShiftU c (UFam _ us) = case substSelfShiftUs c us of
@@ -1456,3 +1530,10 @@ eraseAdjusted gamma b =
     case eraseInstTy (shiftTy (Succ Zero) b) (TCast (TVar Zero) (shiftRCo Zero gamma)) of
         Refl -> case eraseShiftTy (Succ Zero) b of
             Refl -> substSelfShiftU Zero (eraseTy b)
+
+-- | The target witness has the same consistency erasure for every binder kind.
+erasedPackWitness :: foreach (k :: Kind) (w :: Ty) (co :: RCo) -> eraseTy w :~: eraseTy (adjustPackWitness k w co)
+erasedPackWitness KType _ _ = Refl
+erasedPackWitness (KUnboxed _) _ _ = Refl
+erasedPackWitness (KTy _) w _ = case eraseUnreflect w of Refl -> Refl
+erasedPackWitness (KFun _ _ _) _ _ = Refl

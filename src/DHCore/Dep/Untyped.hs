@@ -33,6 +33,9 @@ module DHCore.Dep.Untyped (
     substApplyTyU (..),
     shiftNthU (..),
     substNthU (..),
+    openU (..),
+    shiftOpenU (..),
+    substOpenU (..),
     substParamsU (..),
     substParamsUs (..),
     substParamsApplyTyU (..),
@@ -73,6 +76,10 @@ data U
       ULit PrimLit
     | -- | A lambda: a term, type or coercion lambda. The body binds index 0.
       ULam U
+    | -- | A package witness and payload.
+      UPack U U
+    | -- | A package opening. The payload binds index zero and the witness binds index one.
+      UOpen U U
     | -- | An application to a term, a type or a coercion.
       UApp U U
     | {- | A constructor: the datatype, the constructor and the arguments
@@ -107,6 +114,8 @@ shiftU c (UVar x) = UVar (shiftVar c x)
 shiftU c (UVisibility a0) = UVisibility a0
 shiftU c (ULit a0) = ULit a0
 shiftU c (ULam a0) = ULam (shiftU (Succ c) a0)
+shiftU c (UPack a0 a1) = UPack (shiftU c a0) (shiftU c a1)
+shiftU c (UOpen a0 a1) = UOpen (shiftU c a0) (shiftU (Succ (Succ c)) a1)
 shiftU c (UApp a0 a1) = UApp (shiftU c a0) (shiftU c a1)
 shiftU c (UCon a0 a1 a2) = UCon a0 a1 (shiftUs c a2)
 shiftU c (UNode a0 a1 a2) = UNode a0 a1 (shiftUs c a2)
@@ -137,6 +146,8 @@ substU c s (UVar x) = substVarU s (thick c x)
 substU c s (UVisibility a0) = UVisibility a0
 substU c s (ULit a0) = ULit a0
 substU c s (ULam a0) = ULam (substU (Succ c) (shiftU Zero s) a0)
+substU c s (UPack a0 a1) = UPack (substU c s a0) (substU c s a1)
+substU c s (UOpen a0 a1) = UOpen (substU c s a0) (substU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) a1)
 substU c s (UApp a0 a1) = UApp (substU c s a0) (substU c s a1)
 substU c s (UCon a0 a1 a2) = UCon a0 a1 (substUs c s a2)
 substU c s (UNode a0 a1 a2) = UNode a0 a1 (substUs c s a2)
@@ -196,6 +207,8 @@ uConSpineAcc (ULit _) _ = NoUConSpine
 uConSpineAcc (UVar _) _ = NoUConSpine
 uConSpineAcc (ULam _) _ = NoUConSpine
 uConSpineAcc (UApp _ _) _ = NoUConSpine
+uConSpineAcc (UPack _ _) _ = NoUConSpine
+uConSpineAcc (UOpen _ _) _ = NoUConSpine
 uConSpineAcc (UCon _ _ _) _ = NoUConSpine
 uConSpineAcc (UBind _) _ = NoUConSpine
 uConSpineAcc (UNom _) _ = NoUConSpine
@@ -258,12 +271,31 @@ substNthU _ _ [] _ = Refl
 substNthU _ _ (_ : _) Zero = Refl
 substNthU c s (_ : as) (Succ i) = substNthU c s as i
 
+-- | Instantiate a package body first at its witness, then at its payload.
+openU :: U -> U -> U -> U
+openU w x b = substU Zero x (substU (Succ Zero) (shiftU Zero w) b)
+
+-- | Opening commutes with weakening.
+shiftOpenU :: foreach (c :: Nat) (w :: U) (x :: U) (b :: U) -> shiftU c (openU w x b) :~: openU (shiftU c w) (shiftU c x) (shiftU (Succ (Succ c)) b)
+shiftOpenU c w x b = case shiftInstU Zero c LEZero x (substU (Succ Zero) (shiftU Zero w) b) of
+    Refl -> case shiftInstU (Succ Zero) (Succ c) (LESucc LEZero) (shiftU Zero w) b of
+        Refl -> case shiftShiftU (LEZero :: LE Zero c) w of Refl -> Refl
+
+-- | Opening commutes with substitution.
+substOpenU :: foreach (c :: Nat) (s :: U) (w :: U) (x :: U) (b :: U) -> substU c s (openU w x b) :~: openU (substU c s w) (substU c s x) (substU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) b)
+substOpenU c s w x b = case substSubstU Zero c LEZero s x (substU (Succ Zero) (shiftU Zero w) b) of
+    Refl -> case substSubstU (Succ Zero) (Succ c) (LESucc LEZero) (shiftU Zero s) (shiftU Zero w) b of
+        Refl -> case shiftSubstU Zero c LEZero s w of
+            Refl -> case shiftShiftU (LEZero :: LE Zero Zero) s of Refl -> Refl
+
 -- | Simultaneous parameter substitution on erased terms, for newtype unfolding.
 substParamsU :: List U -> U -> U
 substParamsU _ (UVisibility l) = UVisibility l
 substParamsU _ (ULit l) = ULit l
 substParamsU us (UVar x) = nthU us x
 substParamsU us (ULam b) = ULam (substParamsU (UVar Zero : shiftUs Zero us) b)
+substParamsU us (UPack w x) = UPack (substParamsU us w) (substParamsU us x)
+substParamsU us (UOpen p b) = UOpen (substParamsU us p) (substParamsU (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b)
 substParamsU us (UApp f a) = UApp (substParamsU us f) (substParamsU us a)
 substParamsU us (UCon d i as) = UCon d i (substParamsUs us as)
 substParamsU us (UNode t d as) = UNode t d (substParamsUs us as)
@@ -294,6 +326,12 @@ shiftParamsU c us (UVar x) = shiftNthU c us x
 shiftParamsU c us (ULam b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
+shiftParamsU c us (UPack w x) = case shiftParamsU c us w of
+    Refl -> case shiftParamsU c us x of Refl -> Refl
+shiftParamsU c us (UOpen p b) = case shiftParamsU c us p of
+    Refl -> case shiftShiftUs (LEZero :: LE Zero c) us of
+        Refl -> case shiftShiftUs (LEZero :: LE Zero (Succ c)) (UVar Zero : shiftUs Zero us) of
+            Refl -> case shiftParamsU (Succ (Succ c)) (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b of Refl -> Refl
 shiftParamsU c us (UApp f a) = case shiftParamsU c us f of
     Refl -> case shiftParamsU c us a of
         Refl -> Refl
@@ -340,6 +378,12 @@ substSubstParamsU c s us (UVar x) = substNthU c s us x
 substSubstParamsU c s us (ULam b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
+substSubstParamsU c s us (UPack w x) = case substSubstParamsU c s us w of
+    Refl -> case substSubstParamsU c s us x of Refl -> Refl
+substSubstParamsU c s us (UOpen p b) = case substSubstParamsU c s us p of
+    Refl -> case shiftSubstUs Zero c LEZero s us of
+        Refl -> case shiftSubstUs Zero (Succ c) LEZero (shiftU Zero s) (UVar Zero : shiftUs Zero us) of
+            Refl -> case substSubstParamsU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero us)) b of Refl -> Refl
 substSubstParamsU c s us (UApp f a) = case substSubstParamsU c s us f of
     Refl -> case substSubstParamsU c s us a of
         Refl -> Refl
@@ -386,6 +430,12 @@ substShiftU _ _ (UVisibility _) = Refl
 substShiftU _ _ (ULit _) = Refl
 substShiftU c s (ULam a0) = case substShiftU (Succ c) (shiftU Zero s) a0 of
     Refl -> Refl
+substShiftU c s (UPack a0 a1) = case substShiftU c s a0 of
+    Refl -> case substShiftU c s a1 of
+        Refl -> Refl
+substShiftU c s (UOpen a0 a1) = case substShiftU c s a0 of
+    Refl -> case substShiftU (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) a1 of
+        Refl -> Refl
 substShiftU c s (UApp a0 a1) = case substShiftU c s a0 of
     Refl -> case substShiftU c s a1 of
         Refl -> Refl
@@ -434,6 +484,12 @@ shiftShiftU _ (UVisibility _) = Refl
 shiftShiftU _ (ULit _) = Refl
 shiftShiftU le (ULam a0) = case shiftShiftU (LESucc le) a0 of
     Refl -> Refl
+shiftShiftU le (UPack a0 a1) = case shiftShiftU le a0 of
+    Refl -> case shiftShiftU le a1 of
+        Refl -> Refl
+shiftShiftU le (UOpen a0 a1) = case shiftShiftU le a0 of
+    Refl -> case shiftShiftU (LESucc (LESucc le)) a1 of
+        Refl -> Refl
 shiftShiftU le (UApp a0 a1) = case shiftShiftU le a0 of
     Refl -> case shiftShiftU le a1 of
         Refl -> Refl
@@ -486,6 +542,14 @@ shiftSubstU _ _ _ _ (ULit _) = Refl
 shiftSubstU i c le s (ULam a0) = case shiftShiftU (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstU (Succ i) (Succ c) (LESucc le) (shiftU Zero s) a0 of
         Refl -> Refl
+shiftSubstU i c le s (UPack a0 a1) = case shiftSubstU i c le s a0 of
+    Refl -> case shiftSubstU i c le s a1 of
+        Refl -> Refl
+shiftSubstU i c le s (UOpen a0 a1) = case shiftShiftU (LEZero :: LE Zero i) s of
+    Refl -> case shiftShiftU (LEZero :: LE Zero (Succ i)) (shiftU Zero s) of
+        Refl -> case shiftSubstU i c le s a0 of
+            Refl -> case shiftSubstU (Succ (Succ i)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftU Zero (shiftU Zero s)) a1 of
+                Refl -> Refl
 shiftSubstU i c le s (UApp a0 a1) = case shiftSubstU i c le s a0 of
     Refl -> case shiftSubstU i c le s a1 of
         Refl -> Refl
@@ -541,6 +605,14 @@ shiftInstU _ _ _ _ (ULit _) = Refl
 shiftInstU j c le t (ULam a0) = case shiftShiftU (LEZero :: LE Zero c) t of
     Refl -> case shiftInstU (Succ j) (Succ c) (LESucc le) (shiftU Zero t) a0 of
         Refl -> Refl
+shiftInstU j c le t (UPack a0 a1) = case shiftInstU j c le t a0 of
+    Refl -> case shiftInstU j c le t a1 of
+        Refl -> Refl
+shiftInstU j c le t (UOpen a0 a1) = case shiftShiftU (LEZero :: LE Zero c) t of
+    Refl -> case shiftShiftU (LEZero :: LE Zero (Succ c)) (shiftU Zero t) of
+        Refl -> case shiftInstU j c le t a0 of
+            Refl -> case shiftInstU (Succ (Succ j)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftU Zero (shiftU Zero t)) a1 of
+                Refl -> Refl
 shiftInstU j c le t (UApp a0 a1) = case shiftInstU j c le t a0 of
     Refl -> case shiftInstU j c le t a1 of
         Refl -> Refl
@@ -597,6 +669,16 @@ substSubstU j c le s t (ULam a0) = case shiftSubstU Zero c LEZero s t of
     Refl -> case shiftShiftU (LEZero :: LE Zero j) s of
         Refl -> case substSubstU (Succ j) (Succ c) (LESucc le) (shiftU Zero s) (shiftU Zero t) a0 of
             Refl -> Refl
+substSubstU j c le s t (UPack a0 a1) = case substSubstU j c le s t a0 of
+    Refl -> case substSubstU j c le s t a1 of
+        Refl -> Refl
+substSubstU j c le s t (UOpen a0 a1) = case shiftSubstU Zero c LEZero s t of
+    Refl -> case shiftShiftU (LEZero :: LE Zero j) s of
+        Refl -> case shiftSubstU Zero (Succ c) LEZero (shiftU Zero s) (shiftU Zero t) of
+            Refl -> case shiftShiftU (LEZero :: LE Zero (Succ j)) (shiftU Zero s) of
+                Refl -> case substSubstU j c le s t a0 of
+                    Refl -> case substSubstU (Succ (Succ j)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftU Zero (shiftU Zero s)) (shiftU Zero (shiftU Zero t)) a1 of
+                        Refl -> Refl
 substSubstU j c le s t (UApp a0 a1) = case substSubstU j c le s t a0 of
     Refl -> case substSubstU j c le s t a1 of
         Refl -> Refl

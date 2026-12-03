@@ -1,54 +1,43 @@
 # Handoff (2026-12-03)
 
-## Local Slice 8 checkpoint
+## Slice 8 work in progress
 
-The combined checkpoint passes 576/576 kernel checks at both optimization
-levels, the closed compile-time checks and all 12 raw Core probe groups.
-Its full self-hosting gate is pending. The published baseline is
-`38805e6`. The two producer audits on the preceding importer checked
-60/128 fixed native bindings, 7/9 local controls and 203/455 bindings in
-57 stock compiler inputs. The local coordinator files contain the latest
-per-binding reports and compiler totality counts.
+Both kernel builds passed 585/585 checks with Core and STG lint. The
+fixed native suite checked 62/128 bindings and 8/9 local controls. The
+57 standalone compiler inputs checked 206/455 bindings with zero
+failures and zero timeouts. Compiler `85da58eb0a` classified 3,583 of
+3,891 standalone declarations as total in 77 kernel modules. It reported
+294 unknown, 14 partial and zero assumed total. The count excludes 74
+dictionary entries.
 
-The checker builds finite expressions, types and coercions. A context
-stores each entry in the scope before its binder. Weakening and
-substitution transport typing, kinding and both equality judgments to
-their finite results. A shift above a finite source leaves it unchanged.
-Weakening its step and applying determinism proves the same fact for the
-target. The converse reconstructs its finite syntax. The theorem covers
-every reduction, including a cast push through a strict constructor.
+The finite context stores each annotation in its declaration scope.
+Its insertion and substitution operations transport typing, kinding
+and both equality judgments to their finite results. A raw step from
+a finite source has a finite target by weakening and determinism.
+The public evaluator uses this result, preserves the source type and
+retains a finite target in both directions of runtime simulation. The
+wire API also accepts hand-built raw derivations with unchecked
+annotations. Its raw evaluator handles those inputs.
 
-The closed finite evaluator preserves the original type at each step.
-The direct rules handle all typed step forms, both cast roles, strict
-primitive fields and ordinary and retained constructor cases. The raw
-wire representation and its existing judgments give the interpretation
-of the finite proofs. Each finite declaration substitution has an
-equation with that interpretation.
+A package can be opened lazily when the body demands its field in a
+case. The case keeps the private witness in its alternative annotations.
+An occurrence under a lambda or in a lazy field has its own demand.
+The importer checks closed, partially applied calls to genuine
+`GHC.Exists` operations when their unfoldings and supplied arguments
+permit specialization. The next existential checkpoint covers arbitrary
+lexical bodies and records which witness kinds they support.
 
-Ordinary and retained case congruence, signed and character literal
-cases, and literal matchability apartness meet their Slice 8 obligations.
-Four genuine GADT bindings use distinct literal flags to drop impossible
-alternatives. They check at both producer levels and reject all four
-mutations at each level.
+The self-host importer shares recursive method tables and checks
+each changed binding before it extends the finite telescope. Its
+no-evaluation mode computes the module signature, then translates and
+checks the binding stream against that signature. The full gate checks
+`piEnd`, `piDEndLeft`, `piDEndLeftJust`, `shiftKindTRK`, and
+`substKindTRK` by name, including their mutations.
 
-The existential transport proof accepts any closed representational
-coercion path given a concrete package value. It returns a witness and a
-typed suspended payload with the required runtime erasure. The raw
-checker rejects fabricated transport evidence. The importer can also
-repack an opaque package at the same schema inside a closure. General
-lazy lexical opening remains in progress.
-
-The earlier 521-test gate passed both builds, the native examples, the
-negative controls and the interface audit. It exited during self-hosting.
-The untyped module has heavily shared recursive proof syntax, and the
-typing module reduces a source-table equation for `substKind`. Keep the
-existing self-host rows and the named endpoint and mutation checks when
-changing certificate generation.
-
-Use `scripts/check.sh full` with the pinned compiler and rebuilt library
+Run `scripts/check.sh full` with the compiler and rebuilt library
 database below. Run `python3 scripts/check-totality.py` for the
-per-binding verdicts. The local FINDINGS and INSTRUCTIONS files record
-the compiler, build paths and publication state.
+per-binding verdicts. The local coordinator files record the full-gate
+and publication state. The self-import run for this checkpoint is in progress.
 
 ## Verified package transport through a parameterized newtype
 
@@ -127,16 +116,6 @@ export DHCORE_PACKAGE_DB="$PWD/_build/wave19-85da58eb0a/cabal/packagedb/ghc-10.1
 scripts/check.sh full
 repros/check-repros.sh
 ```
-
-### Next proof and importer work
-
-1. Extend transport to an arbitrary closed representational coercion
-   between existential types. In particular, derive payload transport
-   for arbitrary representational coercion paths. The parameterized newtype above is verified. General
-   opening must keep its private witness scoped and preserve the
-   forward and converse erasure simulations for each demanded occurrence.
-2. Preserve retained function visibility, including normalized ordinary endpoints.
-   Continue with 8d-prim, 8e, 8f and slice 9.
 
 ## Historical checkpoint before existential types
 

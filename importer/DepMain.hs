@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE GADTs #-}
 
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
@@ -23,9 +24,9 @@ translation to exercise omitted-alternative checking.
 module Main (main) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (foldM, unless)
+import Control.Monad (foldM, unless, when)
 import Control.Monad.IO.Class (liftIO)
-import DHCore.Dep.Check (InferredIn (..), Synth (..), checkRolesOf, synth, synthIn, wfSig)
+import DHCore.Dep.Check (InferredIn (..), checkRolesOf, synthIn, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as I
@@ -33,7 +34,6 @@ import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), charLit, intLit, litType)
 import DHCore.Dep.Run (FiniteResult (..), evalFinite)
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), tConSpine, unmatchableTy)
-import DHCore.Dep.Typing (Entry (..))
 import DHCore.DepImport
 import DHCore.DepImport.Family (getFamilyEnv)
 import qualified Data.Map.Strict as Map
@@ -121,17 +121,22 @@ main = do
         families <- liftIO (getFamilyEnv hscEnv (cm_types cm))
         pure (cm, ExtEnv idMap srcMap, families, targetPlatform dflags')
     let binds = if mode == Omit then map (omitBind []) (cm_binds cm) else cm_binds cm
-    imp <- case importBindsForFamilies target families ext binds of
+    let imported
+            | evaluateValues = (\imp -> (importedSig imp, map Right (importedBindings imp))) <$> importBindsForFamilies target families ext binds
+            | otherwise = importBindsForCheck target families ext binds
+    (sig, rows) <- case imported of
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
-        Right imp -> pure imp
-    let sig = importedSig imp
+        Right result -> pure result
     ws <- case wfSig sig of
         Just ws | wfSigSize ws > 0 -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure ws
         _ -> putStrLn "importer bug: the kernel rejects the signature" >> exitFailure
     let cr = checkRolesOf sig ws
-    let synthTy g e = case synth sig cr g e of
-            Just (Synth a d) | derivSize d > 0 -> Just a
-            _ -> Nothing
+    let synthTy :: BindingContext -> Expr -> Maybe Ty
+        synthTy (BindingContext (Is n) ctx) e = case I.elaborateE n n e of
+            Just (I.ImageE (Is term) Refl) -> case synthIn sig cr ctx term of
+                Just (InferredIn (Is a) d) | derivSize d > 0 -> Just (I.forgetTy a)
+                _ -> Nothing
+            Nothing -> Nothing
     let fuel = iterate Succ Zero !! 10000
         evalClosed e = case I.elaborateE Zero Zero e of
             Just (I.ImageE (Is term) Refl) -> case synthIn sig cr I.Empty term of
@@ -142,62 +147,80 @@ main = do
                 Nothing -> "not evaluated: the kernel rejects the closed expression"
             Nothing -> "not evaluated: the kernel rejects the closed expression"
         evaluator = if evaluateValues then Just evalClosed else Nothing
-    let runPass m = do
-            (_, _, outcomes) <- foldM (checkBinding m evaluator synthTy) ([], [], []) (importedBindings imp)
-            let count o = length (filter (== o) outcomes)
-            putStrLn $ case m of
-                Mutate -> show (count Passed) ++ " changed bindings rejected, " ++ show (count Failed) ++ " accepted, " ++ show (count Skipped) ++ " not changed"
-                _ -> show (count Passed) ++ " checked, " ++ show (count Failed) ++ " failed, " ++ show (count Skipped) ++ " outside the subset"
-            unless (count Failed == 0) exitFailure
-    case mode of
-        Both -> runPass Plain >> runPass Mutate
-        _ -> runPass mode
+    let start = (BindingContext (Is Zero) I.Empty, [], [], [])
+    let checkRow _ (Left err) = putStrLn ("importer failed during replay: " ++ err) >> exitFailure
+        checkRow st (Right row) = checkBinding mode evaluator synthTy st row
+    (_, _, plain, mutations) <- foldM checkRow start rows
+    when (mode /= Mutate) (report mode plain)
+    when (mode == Both || mode == Mutate) $ do
+        let results = reverse mutations
+        mapM_ (maybe (pure ()) putStrLn . snd) results
+        report Mutate (map fst results)
 
-{- | Check one binding. The state is the kernel context of the earlier
-binders, the earlier bindings with their kernel types and expressions (most
-recent first; 'Nothing' for a binding outside the subset), and the outcomes
-so far.
+-- | Inferred and assumed bindings extend the same finite telescope.
+data BindingContext where
+    BindingContext :: Is (n :: Nat) -> I.Context n -> BindingContext
+
+-- | Print the binding or mutation totals in the normal output format.
+report :: Mode -> [Outcome] -> IO ()
+report mode outcomes = do
+    let count x = length (filter (== x) outcomes)
+    putStrLn $ case mode of
+        Mutate -> show (count Passed) ++ " changed bindings rejected, " ++ show (count Failed) ++ " accepted, " ++ show (count Skipped) ++ " not changed"
+        _ -> show (count Passed) ++ " checked, " ++ show (count Failed) ++ " failed, " ++ show (count Skipped) ++ " outside the subset"
+    unless (count Failed == 0) exitFailure
+
+{- Note [Check each binding in its original scope]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Check the original and its mutation before extending the telescope.
+The mutation report keeps only a verdict and a message. The evaluator
+also needs the earlier expressions to close a binding. When evaluation
+is disabled, the importer can release each expression after checking it.
 -}
+
+-- | Check a binding and any requested mutation in one traversal of the input.
 checkBinding ::
     Mode ->
     Maybe (Expr -> String) ->
-    ([Entry] -> Expr -> Maybe Ty) ->
-    ([Entry], [Maybe (Ty, Expr)], [Outcome]) ->
+    (BindingContext -> Expr -> Maybe Ty) ->
+    (BindingContext, [Maybe (Ty, Expr)], [Outcome], [(Outcome, Maybe String)]) ->
     Binding ->
-    IO ([Entry], [Maybe (Ty, Expr)], [Outcome])
-checkBinding Mutate _ synthTy (g, prev, outs) (Binding name (Right ty) (Right e)) = do
-    outcome <- case mutate e of
-        Nothing -> pure Skipped
-        Just e' -> case synthTy g e' of
-            Just a | a == ty -> do
-                putStrLn ("MISS " ++ name ++ ": the kernel accepts the changed binding")
-                pure Failed
-            _ -> do
-                putStrLn ("OK   " ++ name ++ ": the kernel rejects the changed binding")
-                pure Passed
-    pure (ETerm ty : g, Just (ty, e) : prev, outcome : outs)
-checkBinding Mutate _ _ (g, prev, outs) (Binding _ tyRes _) = case tyRes of
-    Right ty -> pure (ETerm ty : g, Nothing : prev, Skipped : outs)
-    Left _ -> pure (g, prev, Skipped : outs)
-checkBinding _ evaluator synthTy (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
-    (Left err, _) -> do
-        putStrLn ("SKIP " ++ name ++ ": " ++ err)
-        pure (g, prev, Skipped : outs)
-    (Right ty, Left err) -> do
-        putStrLn ("SKIP " ++ name ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ err)
-        pure (ETerm ty : g, Nothing : prev, Skipped : outs)
-    (Right ty, Right e) -> case synthTy g e of
-        Nothing -> do
-            putStrLn ("FAIL " ++ name ++ ": the kernel rejects the translation")
-            pure (ETerm ty : g, Nothing : prev, Failed : outs)
-        Just a
-            | a == ty -> do
-                putStrLn ("OK   " ++ name ++ " :: " ++ prettyTy a)
-                evalBinding evaluator name a e prev
-                pure (ETerm ty : g, Just (ty, e) : prev, Passed : outs)
-            | otherwise -> do
-                putStrLn ("FAIL " ++ name ++ ": kernel type " ++ prettyTy a ++ ", GHC type " ++ prettyTy ty)
-                pure (ETerm ty : g, Nothing : prev, Failed : outs)
+    IO (BindingContext, [Maybe (Ty, Expr)], [Outcome], [(Outcome, Maybe String)])
+checkBinding mode evaluator synthTy (g@(BindingContext (Is n) ctx), prev, outs, mutations) (Binding name tyRes exprRes) =
+    case tyRes of
+        Left err -> do
+            when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ ": " ++ err))
+            pure (g, prev, Skipped : outs, skippedMutation)
+        Right ty -> case I.elaborateTy n n ty of
+            Nothing -> putStrLn ("FAIL " ++ name ++ ": declaration refers outside its Core context") >> exitFailure
+            Just (I.ImageTy (Is t) Refl) -> do
+                let next = BindingContext (Is (Succ n)) (I.Extend (I.TermVar t) ctx)
+                outcome <- if mode == Mutate then pure Skipped else checkOriginal ty
+                let previous = case (evaluator, outcome, exprRes) of
+                        (Nothing, _, _) -> []
+                        (Just _, Passed, Right e) -> Just (ty, e) : prev
+                        _ -> Nothing : prev
+                if mode == Both || mode == Mutate
+                    then case checkMutation ty of
+                        result@(verdict, _) -> verdict `seq` pure (next, previous, outcome : outs, result : mutations)
+                    else pure (next, previous, outcome : outs, mutations)
+  where
+    skippedMutation = if mode == Both || mode == Mutate then (Skipped, Nothing) : mutations else mutations
+    checkMutation ty = case exprRes of
+        Right original | Just changed <- mutate original -> case synthTy g changed of
+            Just a | a == ty -> (Failed, Just ("MISS " ++ name ++ ": the kernel accepts the changed binding"))
+            _ -> (Passed, Just ("OK   " ++ name ++ ": the kernel rejects the changed binding"))
+        _ -> (Skipped, Nothing)
+    checkOriginal ty = case exprRes of
+        Left err -> putStrLn ("SKIP " ++ name ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ err) >> pure Skipped
+        Right e -> case synthTy g e of
+            Nothing -> putStrLn ("FAIL " ++ name ++ ": the kernel rejects the translation") >> pure Failed
+            Just a
+                | a == ty -> do
+                    putStrLn ("OK   " ++ name ++ " :: " ++ prettyTy a)
+                    evalBinding evaluator name a e prev
+                    pure Passed
+                | otherwise -> putStrLn ("FAIL " ++ name ++ ": kernel type " ++ prettyTy a ++ ", GHC type " ++ prettyTy ty) >> pure Failed
 
 {- | Whether a nominal coercion is structurally reflexive in the given set of
 reflexive coercion variable indices (so flipping it with 'CoSym' preserves

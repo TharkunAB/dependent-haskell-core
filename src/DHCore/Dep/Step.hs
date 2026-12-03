@@ -8,6 +8,7 @@ determinism.
 See Note [Reduction with expressions in types].
 -}
 module DHCore.Dep.Step (
+    pushedParts (..),
     Value (..),
     LamValue (..),
     CastRValue (..),
@@ -333,6 +334,14 @@ data Step sig e e' where
     STAppL :: Step sig e e' -> Step sig (ETApp e t) (ETApp e' t)
     SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
     SCoAppLR :: Step sig f f' -> Step sig (ECoAppR f co) (ECoAppR f' co)
+    SOpenCaseScrut :: Step sig p p' -> Step sig (EUnpackCase schema p r arms) (EUnpackCase schema p' r arms)
+    SOpenCasePack :: Value sig e -> Step sig (EUnpackCase schema (EPack declared w e) r arms) (ECase e r (substEs Zero (typeRepl w) arms))
+    SOpenCaseCast ::
+        Value sig e ->
+        Step
+            sig
+            (EUnpackCase (TExists h k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
+            (ECase (PushedPayload f k1 b1 k2 b2 w e co) r (substEs Zero (typeRepl (PushedWitness f k1 b1 k2 w e co)) arms))
     SUnpackPack :: Step sig (EUnpackPack schema w payload body) (openPackBody w payload body)
     SPackCong :: Step sig e e' -> Step sig (EPack schema w e) (EPack schema w e')
     SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
@@ -521,6 +530,13 @@ stepUnique (SCoAppL s) (SCoAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCoAppLR s) (SCoAppLR t) = case stepUnique s t of
     Refl -> Refl
+stepUnique (SOpenCaseScrut s) (SOpenCaseScrut t) = case stepUnique s t of Refl -> Refl
+stepUnique (SOpenCasePack _) (SOpenCasePack _) = Refl
+stepUnique (SOpenCaseCast _) (SOpenCaseCast _) = Refl
+stepUnique (SOpenCaseScrut s) (SOpenCasePack v) = valueNoStep (VPack v) s
+stepUnique (SOpenCasePack v) (SOpenCaseScrut s) = valueNoStep (VPack v) s
+stepUnique (SOpenCaseScrut s) (SOpenCaseCast v) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SOpenCaseCast v) (SOpenCaseScrut s) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique SUnpackPack SUnpackPack = Refl
 stepUnique (SPackCong s) (SPackCong t) = case stepUnique s t of
     Refl -> Refl
@@ -605,3 +621,13 @@ stepUnique (SCaseRScrut s) (SCaseRScrut t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SLet SLet = Refl
 stepUnique SFix SFix = Refl
+
+-- | Compute both erased arguments of a pushed known package.
+pushedParts ::
+    foreach (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
+    Is2 (PushedWitness f k1 b1 k2 w e co) (PushedPayload f k1 b1 k2 b2 w e co)
+pushedParts f k1 b1 k2 b2 w e co =
+    let pkg = EPack (TExists f k1 b1) w e
+        marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+        w2 = adjustPackWitness k2 w marker
+     in Is2 w2 (ECastR e (RCoPackPush (instTy b1 w) (instTy b2 w2) pkg co))

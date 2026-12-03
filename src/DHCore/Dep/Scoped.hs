@@ -39,6 +39,7 @@ module DHCore.Dep.Scoped (
     scopedEsSize,
 ) where
 
+import DHCore.Dep.Indexed (ScopedK, ScopedTy, indexTypeScope)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Syntax
@@ -53,20 +54,6 @@ positionSize :: Fin n -> Int
 positionSize FZ = 1
 positionSize (FS i) = 1 + positionSize i
 
--- | Recover the scoped type of a retained index kind.
-indexTypeScope :: ScopedK d n (KTy t) -> ScopedTy d n t
-indexTypeScope (I.ImageK (Is k) eq) = scopedIndex k eq
-
-scopedIndex :: foreach (k :: I.Kind (I.Bounds d n)) -> I.forgetK k :~: KTy t -> ScopedTy d n t
-scopedIndex (I.KTy t) Refl = I.ImageTy (Is t) Refl
-scopedIndex I.KType eq = case eq of {}
-scopedIndex (I.KUnboxed _) eq = case eq of {}
-scopedIndex (I.KFun _ _ _) eq = case eq of {}
-
--- | A scoped Kind together with its raw projection.
-type ScopedK :: Nat -> Nat -> Kind -> Type
-type ScopedK d n = I.ImageK (I.Bounds d n)
-
 -- | Check the scope of a raw Kind.
 checkScopedK :: foreach (d :: Nat) (n :: Nat) (t :: Kind) -> Maybe (ScopedK d n t)
 checkScopedK = I.elaborateK
@@ -80,10 +67,6 @@ sizeK I.KType = 1
 sizeK (I.KUnboxed _) = 1
 sizeK (I.KTy x0) = 1 + sizeTy x0
 sizeK (I.KFun x0 x1 x2) = 1 + sizeTy x0 + sizeK x1 + sizeK x2
-
--- | A scoped Ty together with its raw projection.
-type ScopedTy :: Nat -> Nat -> Ty -> Type
-type ScopedTy d n = I.ImageTy (I.Bounds d n)
 
 -- | Check the scope of a raw Ty.
 checkScopedTy :: foreach (d :: Nat) (n :: Nat) (t :: Ty) -> Maybe (ScopedTy d n t)
@@ -289,6 +272,7 @@ sizeE (I.ETApp x0 x1) = 1 + sizeE x0 + sizeTy x1
 sizeE (I.ECoLam x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
 sizeE (I.ECoLamR x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
 sizeE (I.EPack x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
+sizeE (I.EUnpackCase x0 x1 x2 x3) = 1 + sizeTy x0 + sizeE x1 + sizeTy x2 + sizeEs x3
 sizeE (I.EUnpackPack x0 x1 x2 x3) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2 + sizeE x3
 sizeE (I.ECoApp x0 x1) = 1 + sizeE x0 + sizeCo x1
 sizeE (I.ECoAppR x0 x1) = 1 + sizeE x0 + sizeRCo x1

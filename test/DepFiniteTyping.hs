@@ -4,10 +4,13 @@
 module DepFiniteTyping (finiteTypingTests) where
 
 import DHCore.Dep.Check (CheckRoles (NoRoles), InferredIn (..), checkIn, synthIn)
-import qualified DHCore.Dep.Context as Raw
+import qualified DHCore.Dep.Context as RC
+import qualified DHCore.Dep.EraseThm as E
 import DHCore.Dep.Force (derivSize)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as C
+import qualified DHCore.Dep.Indexed.Context.Action as A
+import qualified DHCore.Dep.Indexed.Erasure as IE
 import qualified DHCore.Dep.Indexed.Params as P
 import qualified DHCore.Dep.Indexed.Reflect as F
 import qualified DHCore.Dep.Indexed.Typing as T
@@ -28,8 +31,11 @@ finiteTypingTests =
     , ("finite checking refuses a coercion variable as a term", isNothing (checkIn [] NoRoles (C.Extend (C.NominalVar I.TMatchability I.TMatchability) C.Empty) (I.EVar FZ) I.TMatchability))
     , ("finite weakening preserves a typing derivation", weakened)
     , ("finite substitution instantiates both the term and its derivation", substituted)
+    , ("finite insertion crosses a dependent annotation", nestedInsertion)
+    , ("finite substitution crosses a newer entry", nestedSubstitution)
     , ("finite evaluation preserves scope and type across a retained case choice", evaluated)
     , ("finite evaluation with zero fuel retains its input", exhausted)
+    , ("finite forward and converse simulations retain the runtime result", finiteSimulation)
     , ("declaration substitution keeps an inner nominal variable", nominalLocal)
     , ("declaration substitution closes an outer representational variable", repOutside)
     , ("declaration substitution uses a closed type for a missing parameter", missingParam)
@@ -46,12 +52,12 @@ inferLocal = case synthIn [] NoRoles (C.Extend (C.TermVar I.TMatchability) C.Emp
     Nothing -> False
 
 weakened :: Bool
-weakened = derivSize (T.weakenTyping [] FZ C.Empty (C.Extend (C.TypeVar I.KType) C.Empty) (I.EMatch R.Matchable) I.TMatchability Raw.InsZ Raw.TyMatch) > 0
+weakened = derivSize (T.weakenTyping [] FZ C.Empty (C.Extend (C.TypeVar I.KType) C.Empty) (I.EMatch R.Matchable) I.TMatchability A.InsertHere Raw.TyMatch) > 0
 
 substituted :: Bool
 substituted = case F.unitAt of
     F.UnitAt u Refl ->
-        derivSize (T.substituteTyping [] FZ (C.Extend (C.TermVar I.TMatchability) C.Empty) C.Empty (I.RANom (I.CoRefl u)) (I.EMatch R.Matchable) (I.EVar FZ) I.TMatchability (Raw.SZ (Is (Raw.ETerm R.TMatchability)) (Raw.HitTerm (Is (R.EMatch R.Matchable)) Raw.TyMatch)) (Raw.TyVar Raw.EHere)) > 0
+        derivSize (T.substituteTyping [] FZ (C.Extend (C.TermVar I.TMatchability) C.Empty) C.Empty (I.RANom (I.CoRefl u)) (I.EMatch R.Matchable) (I.EVar FZ) I.TMatchability (A.ReplaceHere (Is (C.TermVar I.TMatchability)) (Raw.HitTerm (Is (R.EMatch R.Matchable)) Raw.TyMatch)) (Raw.TyVar Raw.EHere)) > 0
 
 evaluated :: Bool
 evaluated = case synthIn [] NoRoles C.Empty program of
@@ -83,3 +89,30 @@ missingParam = case P.instantiateTy Zero P.Root ([] :: [I.Ty (I.Bounds Zero Zero
 reversed :: Bool
 reversed = case P.reverseArguments ([I.TMatchability, I.TCon Zero] :: [I.Ty (I.Bounds Zero Zero)]) of
     I.ImageTys (Is ts) Refl -> I.forgetTys ts == [R.TCon Zero, R.TMatchability]
+
+finiteSimulation :: Bool
+finiteSimulation = case synthIn [] NoRoles C.Empty program of
+    Just (InferredIn (Is ty) typing) ->
+        case evalFinite [] Raw.WfDeclsNil (Succ (Succ Zero)) program ty typing of
+            FiniteValue (Is result) steps _ _ ->
+                case IE.eraseFiniteSteps [] Raw.WfDeclsNil program ty result typing steps of
+                    runtime@(E.StarStep _ E.StarRefl) -> case IE.reflectFiniteSteps [] Raw.WfDeclsNil program ty typing runtime of
+                        IE.Reflected (Is observed) _ _ proof -> I.forgetE observed == R.EMatch R.Matchable && derivSize proof > 0
+                    _ -> False
+            FiniteLimit{} -> False
+    Nothing -> False
+  where
+    program :: I.Expr (C.Local Zero)
+    program = I.ELet I.TMatchability (I.EMatch R.Matchable) (I.EVar FZ)
+
+nestedInsertion :: Bool
+nestedInsertion = insertBelow (C.TermVar (I.TVar FZ))
+  where
+    insertBelow :: C.Entry (Succ Zero) -> Bool
+    insertBelow en = case A.forgetInsertion (A.InsertUnder (Is FZ) (Is en) (A.InsertHere :: A.Insertion FZ (C.Extend (C.TypeVar I.KType) C.Empty) (C.Extend (C.TermVar I.TMatchability) (C.Extend (C.TypeVar I.KType) C.Empty)) (Raw.ETerm R.TMatchability))) of
+        RC.InsS RC.InsZ -> C.forgetEntry (C.weakenEntry FZ en) == Raw.ETerm (R.TVar (Succ Zero))
+
+nestedSubstitution :: Bool
+nestedSubstitution = case F.unitAt of
+    F.UnitAt u Refl -> case A.forgetSubstitution [] (A.ReplaceUnder (Is FZ) (Is (C.TermVar I.TMatchability)) (Is C.Empty) (Is (I.RANom (I.CoRefl u))) (Is (I.EMatch R.Matchable)) (A.ReplaceHere (Is (C.TermVar I.TMatchability)) (Raw.HitTerm (Is (R.EMatch R.Matchable)) Raw.TyMatch))) of
+        Raw.SS _ _ (Raw.SZ _ _) -> True

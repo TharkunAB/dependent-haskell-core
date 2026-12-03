@@ -162,6 +162,7 @@ data Expr s where
     ECoLam :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     ECoLamR :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     EPack :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
+    EUnpackCase :: Ty (Bounds d n) -> Expr (Bounds d n) -> Ty (Bounds d n) -> List (Expr (Bounds (Succ d) (Succ n))) -> Expr (Bounds d n)
     EUnpackPack :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds (Succ (Succ d)) (Succ (Succ n))) -> Expr (Bounds d n)
     ECoApp :: Expr (Bounds d n) -> Co (Bounds d n) -> Expr (Bounds d n)
     ECoAppR :: Expr (Bounds d n) -> RCo (Bounds d n) -> Expr (Bounds d n)
@@ -290,6 +291,7 @@ forgetE (ETApp x0 x1) = R.ETApp (forgetE x0) (forgetTy x1)
 forgetE (ECoLam x0 x1 x2) = R.ECoLam (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (ECoLamR x0 x1 x2) = R.ECoLamR (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (EPack x0 x1 x2) = R.EPack (forgetTy x0) (forgetTy x1) (forgetE x2)
+forgetE (EUnpackCase x0 x1 x2 x3) = R.EUnpackCase (forgetTy x0) (forgetE x1) (forgetTy x2) (forgetEs x3)
 forgetE (EUnpackPack x0 x1 x2 x3) = R.EUnpackPack (forgetTy x0) (forgetTy x1) (forgetE x2) (forgetE x3)
 forgetE (ECoApp x0 x1) = R.ECoApp (forgetE x0) (forgetCo x1)
 forgetE (ECoAppR x0 x1) = R.ECoAppR (forgetE x0) (forgetRCo x1)
@@ -731,6 +733,12 @@ elaborateE d n (R.EPack x0 x1 x2) =
         elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
             elaborateE d n x2 >>=? \(ImageE (Is y2) Refl) ->
                 Just (ImageE (Is (EPack y0 y1 y2)) Refl)
+elaborateE d n (R.EUnpackCase x0 x1 x2 x3) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateE d n x1 >>=? \(ImageE (Is y1) Refl) ->
+            elaborateTy d n x2 >>=? \(ImageTy (Is y2) Refl) ->
+                elaborateEs (Succ d) (Succ n) x3 >>=? \(ImageEs (Is y3) Refl) ->
+                    Just (ImageE (Is (EUnpackCase y0 y1 y2 y3)) Refl)
 elaborateE d n (R.EUnpackPack x0 x1 x2 x3) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
@@ -849,3 +857,19 @@ elaborateEs _ _ [] = Just (ImageEs (Is []) Refl)
 elaborateEs d n (x : xs) =
     elaborateE d n x >>=? \(ImageE (Is y) Refl) ->
         elaborateEs d n xs >>=? \(ImageEs (Is ys) Refl) -> Just (ImageEs (Is (y : ys)) Refl)
+
+-- | Compatibility name for a finite kind and its raw equation.
+type ScopedK d n = ImageK (Bounds d n)
+
+-- | Compatibility name for a finite type and its raw equation.
+type ScopedTy d n = ImageTy (Bounds d n)
+
+-- | Select the bounded type carried by an index kind.
+indexTypeScope :: ImageK (Bounds d n) (R.KTy t) -> ImageTy (Bounds d n) t
+indexTypeScope (ImageK (Is k) eq) = scopedIndex k eq
+
+scopedIndex :: foreach (k :: Kind (Bounds d n)) -> forgetK k :~: R.KTy t -> ImageTy (Bounds d n) t
+scopedIndex (KTy t) Refl = ImageTy (Is t) Refl
+scopedIndex KType eq = case eq of {}
+scopedIndex (KUnboxed _) eq = case eq of {}
+scopedIndex (KFun _ _ _) eq = case eq of {}

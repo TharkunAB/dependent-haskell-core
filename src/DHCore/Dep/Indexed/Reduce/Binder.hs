@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Reduction of binders with a finite result and its original Core step.
-module DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), reduceBinder (..), instantiate, ReplacementAt (..), termAt) where
+module DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), reduceBinder (..), instantiate, ReplacementAt (..), termAt, typeAt) where
 
 import DHCore.Dep.Indexed
 import qualified DHCore.Dep.Indexed.Operations as O

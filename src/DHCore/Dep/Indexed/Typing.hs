@@ -9,10 +9,16 @@ module DHCore.Dep.Indexed.Typing where
 import qualified DHCore.Dep.Context as C
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Indexed.Context
+import DHCore.Dep.Indexed.Context.Action
 import qualified DHCore.Dep.Indexed.Operations as O
+import DHCore.Dep.Indexed.Reflect (UnitAt (..), unitAt)
+import DHCore.Dep.Lemmas (substShiftTy)
 import DHCore.Dep.Preserve (preserve)
-import DHCore.Dep.Step (Step)
+import DHCore.Dep.Retained (lowerFresh)
+import DHCore.Dep.Sig (Is (..))
+import DHCore.Dep.Step (Step (..))
 import qualified DHCore.Dep.Subst as S
+import qualified DHCore.Dep.Syntax as Raw
 import qualified DHCore.Dep.Typing as R
 import qualified DHCore.Dep.Weaken as W
 import Data.Fin.Dependent (Fin (..), finToNat (..))
@@ -51,14 +57,40 @@ preserveClosed ::
     R.WfSig sig ->
     foreach (e :: I.Expr (Local Zero)) (target :: I.Expr (Local Zero)) (a :: I.Ty (Local Zero)) ->
     HasType sig Empty e a -> Step sig (I.forgetE e) (I.forgetE target) -> HasType sig Empty target a
+preserveClosed sig _ (I.EFix annotation body) _ result typing@(R.TyFix _ bodyTyping) SFix =
+    termSubstitution sig annotation (I.EFix annotation body) body result typing bodyTyping
+preserveClosed sig _ (I.ELet annotation value body) _ result (R.TyLet _ valueTyping bodyTyping fresh) SLet =
+    case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
+        Is b -> case lowerFresh b fresh of
+            Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping
+preserveClosed sig _ (I.EApp (I.ELam annotation body) value) _ result (R.TyApp (R.TyLam _ bodyTyping fresh) valueTyping) SBeta =
+    case C.typeOfD sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) bodyTyping of
+        Is b -> case lowerFresh b fresh of
+            Refl -> termSubstitution sig annotation value body result valueTyping bodyTyping
 preserveClosed sig ws e _ _ d st = preserve sig ws (I.forgetE e) d st
+
+-- | Instantiate a finite body at an ordinary binder and cancel weakening of its result type.
+termSubstitution ::
+    foreach (sig :: R.Sig) (annotation :: I.Ty (Local Zero)) (value :: I.Expr (Local Zero)) ->
+    foreach (body :: I.Expr (Local (Succ Zero))) (result :: I.Ty (Local Zero)) ->
+    HasType sig Empty value annotation ->
+    R.HasType sig [R.ETerm (I.forgetTy annotation)] (I.forgetE body) (Raw.shiftTy Zero (I.forgetTy result)) ->
+    R.HasType sig [] (Raw.substE Zero (Raw.termRepl (I.forgetE value)) (I.forgetE body)) (I.forgetTy result)
+termSubstitution sig annotation value body result valueTyping bodyTyping = case unitAt of
+    UnitAt u Refl ->
+        case O.forgetShiftTy FZ FZ Refl result of
+            Refl -> case O.forgetCohEvidence (I.RANom (I.CoRefl u)) value of
+                Refl -> case O.forgetSubstE FZ FZ Refl (O.cohEvidence (I.RANom (I.CoRefl u)) value) body of
+                    Refl -> case O.forgetSubstTy FZ FZ Refl (O.cohEvidence (I.RANom (I.CoRefl u)) value) (O.shiftTy FZ FZ result) of
+                        Refl -> case substShiftTy Zero (Raw.termRepl (I.forgetE value)) (I.forgetTy result) of
+                            Refl -> substituteTyping sig FZ (Extend (TermVar annotation) Empty) Empty (I.RANom (I.CoRefl u)) value body (O.shiftTy FZ FZ result) (ReplaceHere (Is (TermVar annotation)) (S.HitTerm (Is (I.forgetE value)) valueTyping)) bodyTyping
 
 -- | Weaken a typing derivation at a finite cutoff.
 weakenTyping ::
     forall {n :: Nat} en.
     foreach (sig :: R.Sig) (c :: Fin (Succ n)) (g :: Context n) (out :: Context (Succ n)) ->
     foreach (e :: I.Expr (Local n)) (a :: I.Ty (Local n)) ->
-    C.Insert (finToNat c) en (forgetContext g) (forgetContext out) ->
+    Insertion c g out en ->
     HasType sig g e a ->
     HasType sig out (O.shiftE c c e) (O.shiftTy c c a)
 weakenTyping sig c g _ e a action d =
@@ -66,14 +98,14 @@ weakenTyping sig c g _ e a action d =
         Refl ->
             case O.forgetShiftTy c c Refl a of
                 Refl ->
-                    W.tyWk sig (finToNat c) (forgetContext g) (I.forgetE e) action d
+                    W.tyWk sig (finToNat c) (forgetContext g) (I.forgetE e) (forgetInsertion action) d
 
 -- | Weaken a kinding derivation at a finite cutoff.
 weakenKinding ::
     forall {n :: Nat} en.
     foreach (sig :: R.Sig) (c :: Fin (Succ n)) (g :: Context n) (out :: Context (Succ n)) ->
     foreach (t :: I.Ty (Local n)) (k :: I.Kind (Local n)) ->
-    C.Insert (finToNat c) en (forgetContext g) (forgetContext out) ->
+    Insertion c g out en ->
     HasKind sig g t k ->
     HasKind sig out (O.shiftTy c c t) (O.shiftK c c k)
 weakenKinding sig c g _ t k action d =
@@ -81,14 +113,14 @@ weakenKinding sig c g _ t k action d =
         Refl ->
             case O.forgetShiftK c c Refl k of
                 Refl ->
-                    W.kindWk sig (finToNat c) (forgetContext g) (I.forgetTy t) action d
+                    W.kindWk sig (finToNat c) (forgetContext g) (I.forgetTy t) (forgetInsertion action) d
 
 -- | Weaken a nominal equality at a finite cutoff.
 weakenNominal ::
     forall {n :: Nat} en.
     foreach (sig :: R.Sig) (c :: Fin (Succ n)) (g :: Context n) (out :: Context (Succ n)) ->
     foreach (co :: I.Co (Local n)) (a :: I.Ty (Local n)) (b :: I.Ty (Local n)) ->
-    C.Insert (finToNat c) en (forgetContext g) (forgetContext out) ->
+    Insertion c g out en ->
     CoHas sig g co a b ->
     CoHas sig out (O.shiftCo c c co) (O.shiftTy c c a) (O.shiftTy c c b)
 weakenNominal sig c g _ co a b action d =
@@ -98,14 +130,14 @@ weakenNominal sig c g _ co a b action d =
                 Refl ->
                     case O.forgetShiftTy c c Refl b of
                         Refl ->
-                            W.coWk sig (finToNat c) (forgetContext g) (I.forgetCo co) action d
+                            W.coWk sig (finToNat c) (forgetContext g) (I.forgetCo co) (forgetInsertion action) d
 
 -- | Weaken a representational equality at a finite cutoff.
 weakenRepresentational ::
     forall {n :: Nat} en.
     foreach (sig :: R.Sig) (c :: Fin (Succ n)) (g :: Context n) (out :: Context (Succ n)) ->
     foreach (co :: I.RCo (Local n)) (a :: I.Ty (Local n)) (b :: I.Ty (Local n)) ->
-    C.Insert (finToNat c) en (forgetContext g) (forgetContext out) ->
+    Insertion c g out en ->
     RCoHas sig g co a b ->
     RCoHas sig out (O.shiftRCo c c co) (O.shiftTy c c a) (O.shiftTy c c b)
 weakenRepresentational sig c g _ co a b action d =
@@ -115,7 +147,7 @@ weakenRepresentational sig c g _ co a b action d =
                 Refl ->
                     case O.forgetShiftTy c c Refl b of
                         Refl ->
-                            W.rcoWk sig (finToNat c) (forgetContext g) (I.forgetRCo co) action d
+                            W.rcoWk sig (finToNat c) (forgetContext g) (I.forgetRCo co) (forgetInsertion action) d
 
 -- | Substitute in a typing derivation at a finite cutoff.
 substituteTyping ::
@@ -123,7 +155,7 @@ substituteTyping ::
     foreach (sig :: R.Sig) (c :: Fin (Succ n)) (g :: Context (Succ n)) (out :: Context n) ->
     foreach (evidence :: I.RArg (Local n)) (value :: I.Expr (Local n)) ->
     foreach (e :: I.Expr (Local (Succ n))) (a :: I.Ty (Local (Succ n))) ->
-    S.SubstAt sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) h ->
+    Substitution sig c g out evidence value h ->
     HasType sig g e a ->
     HasType sig out (O.substE c c (O.cohEvidence evidence value) e) (O.substTy c c (O.cohEvidence evidence value) a)
 substituteTyping sig c g out evidence value e a action d =
@@ -133,7 +165,7 @@ substituteTyping sig c g out evidence value e a action d =
                 Refl ->
                     case O.forgetSubstTy c c Refl (O.cohEvidence evidence value) a of
                         Refl ->
-                            S.tySubst sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) (I.forgetE e) action d
+                            S.tySubst sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) (I.forgetE e) (forgetSubstitution sig action) d
 
 -- | Substitute in a kinding derivation at a finite cutoff.
 substituteKinding ::
@@ -141,7 +173,7 @@ substituteKinding ::
     foreach (sig :: R.Sig) (c :: Fin (Succ n)) (g :: Context (Succ n)) (out :: Context n) ->
     foreach (evidence :: I.RArg (Local n)) (value :: I.Expr (Local n)) ->
     foreach (t :: I.Ty (Local (Succ n))) (k :: I.Kind (Local (Succ n))) ->
-    S.SubstAt sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) h ->
+    Substitution sig c g out evidence value h ->
     HasKind sig g t k ->
     HasKind sig out (O.substTy c c (O.cohEvidence evidence value) t) (O.substK c c (O.cohEvidence evidence value) k)
 substituteKinding sig c g out evidence value t k action d =
@@ -151,7 +183,7 @@ substituteKinding sig c g out evidence value t k action d =
                 Refl ->
                     case O.forgetSubstK c c Refl (O.cohEvidence evidence value) k of
                         Refl ->
-                            S.kindSubst sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) (I.forgetTy t) action d
+                            S.kindSubst sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) (I.forgetTy t) (forgetSubstitution sig action) d
 
 -- | Substitute in a nominal equality at a finite cutoff.
 substituteNominal ::
@@ -159,7 +191,7 @@ substituteNominal ::
     foreach (sig :: R.Sig) (c :: Fin (Succ n)) (g :: Context (Succ n)) (out :: Context n) ->
     foreach (evidence :: I.RArg (Local n)) (value :: I.Expr (Local n)) ->
     foreach (co :: I.Co (Local (Succ n))) (a :: I.Ty (Local (Succ n))) (b :: I.Ty (Local (Succ n))) ->
-    S.SubstAt sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) h ->
+    Substitution sig c g out evidence value h ->
     CoHas sig g co a b ->
     CoHas sig out (O.substCo c c (O.cohEvidence evidence value) co) (O.substTy c c (O.cohEvidence evidence value) a) (O.substTy c c (O.cohEvidence evidence value) b)
 substituteNominal sig c g out evidence value co a b action d =
@@ -171,7 +203,7 @@ substituteNominal sig c g out evidence value co a b action d =
                         Refl ->
                             case O.forgetSubstTy c c Refl (O.cohEvidence evidence value) b of
                                 Refl ->
-                                    S.coSubst sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) (I.forgetCo co) action d
+                                    S.coSubst sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) (I.forgetCo co) (forgetSubstitution sig action) d
 
 -- | Substitute in a representational equality at a finite cutoff.
 substituteRepresentational ::
@@ -179,7 +211,7 @@ substituteRepresentational ::
     foreach (sig :: R.Sig) (c :: Fin (Succ n)) (g :: Context (Succ n)) (out :: Context n) ->
     foreach (evidence :: I.RArg (Local n)) (value :: I.Expr (Local n)) ->
     foreach (co :: I.RCo (Local (Succ n))) (a :: I.Ty (Local (Succ n))) (b :: I.Ty (Local (Succ n))) ->
-    S.SubstAt sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) h ->
+    Substitution sig c g out evidence value h ->
     RCoHas sig g co a b ->
     RCoHas sig out (O.substRCo c c (O.cohEvidence evidence value) co) (O.substTy c c (O.cohEvidence evidence value) a) (O.substTy c c (O.cohEvidence evidence value) b)
 substituteRepresentational sig c g out evidence value co a b action d =
@@ -191,4 +223,4 @@ substituteRepresentational sig c g out evidence value co a b action d =
                         Refl ->
                             case O.forgetSubstTy c c Refl (O.cohEvidence evidence value) b of
                                 Refl ->
-                                    S.rcoSubst sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) (I.forgetRCo co) action d
+                                    S.rcoSubst sig (finToNat c) (forgetContext g) (forgetContext out) (I.forgetRArg evidence) (I.forgetE value) (I.forgetRCo co) (forgetSubstitution sig action) d

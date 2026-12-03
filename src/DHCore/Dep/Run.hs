@@ -14,12 +14,10 @@ module DHCore.Dep.Run (
     evalFinite (..),
 ) where
 
+import DHCore.Dep.Context (typeOfD)
 import DHCore.Dep.Eval (Progress (..), progress)
 import qualified DHCore.Dep.Indexed as I
-import qualified DHCore.Dep.Indexed.Context as C
-import qualified DHCore.Dep.Indexed.Reduce as I
-import DHCore.Dep.Indexed.Reduce.Lift (liftStep)
-import qualified DHCore.Dep.Indexed.Typing as T
+import DHCore.Dep.Indexed.Eval (FiniteResult (..), evalFinite (..))
 import DHCore.Dep.Preserve (preserve)
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (Star (..), Step, StepsTo, Value)
@@ -54,31 +52,23 @@ eval ::
     HasType sig [] e a ->
     EvalResult sig e a
 eval _ _ Zero e d = OutOfFuel e StarRefl d
-eval sig ws (Succ fuel) e d = case progress sig ws e d of
-    Done v -> Evaluated e StarRefl v d
-    Next e' s -> consResult s (eval sig ws fuel e' (preserve sig ws e d s))
+eval sig ws fuel@(Succ _) e d = case I.elaborateE Zero Zero e of
+    Just (I.ImageE (Is term) Refl) -> case typeOfD sig [] e d of
+        Is ty -> case I.elaborateTy Zero Zero ty of
+            Just (I.ImageTy (Is a) Refl) -> case evalFinite sig ws fuel term a d of
+                FiniteValue (Is v) steps val proof -> Evaluated (I.forgetE v) steps val proof
+                FiniteLimit (Is target) steps proof -> OutOfFuel (I.forgetE target) steps proof
+            Nothing -> evalRaw sig ws fuel e d
+    Nothing -> evalRaw sig ws fuel e d
 
--- | Each final expression is closed and has the same bounded type as the input.
-data FiniteResult (sig :: Sig) (e :: I.Expr (C.Local Zero)) (a :: I.Ty (C.Local Zero)) where
-    FiniteValue :: Is v -> StepsTo sig (I.forgetE e) (I.forgetE v) -> Value sig (I.forgetE v) -> T.HasType sig C.Empty v a -> FiniteResult sig e a
-    FiniteLimit :: Is target -> StepsTo sig (I.forgetE e) (I.forgetE target) -> T.HasType sig C.Empty target a -> FiniteResult sig e a
-
--- | Prepend a step without changing the finite result type or the final expression.
-consFinite :: forall sig (e :: I.Expr (C.Local Zero)) (next :: I.Expr (C.Local Zero)) a. Step sig (I.forgetE e) (I.forgetE next) -> FiniteResult sig next a -> FiniteResult sig e a
-consFinite st (FiniteValue v steps val d) = FiniteValue v (StarStep st steps) val d
-consFinite st (FiniteLimit v steps d) = FiniteLimit v (StarStep st steps) d
-
--- | Evaluate checked finite syntax. Each recursive call uses a bounded reduct.
-evalFinite ::
+-- | Interpret a raw derivation whose unchecked annotations have no finite image.
+evalRaw ::
+    forall a.
     foreach (sig :: Sig) ->
     WfSig sig ->
     Nat ->
-    foreach (e :: I.Expr (C.Local Zero)) (a :: I.Ty (C.Local Zero)) ->
-    T.HasType sig C.Empty e a -> FiniteResult sig e a
-evalFinite _ _ Zero e _ d = FiniteLimit (Is e) StarRefl d
-evalFinite sig ws (Succ fuel) e a d = case I.reduce Zero Zero sig e of
-    Just (I.Reduced target st) -> consFinite st (evalFinite sig ws fuel target a (T.preserveClosed sig ws e target a d st))
-    Nothing -> case progress sig ws (I.forgetE e) d of
-        Done v -> FiniteValue (Is e) StarRefl v d
-        Next raw st -> case liftStep Zero sig e raw st of
-            I.ImageE (Is target) Refl -> consFinite st (evalFinite sig ws fuel target a (T.preserveClosed sig ws e target a d st))
+    foreach (e :: Expr) -> HasType sig [] e a -> EvalResult sig e a
+evalRaw _ _ Zero e d = OutOfFuel e StarRefl d
+evalRaw sig ws (Succ fuel) e d = case progress sig ws e d of
+    Done v -> Evaluated e StarRefl v d
+    Next e' st -> consResult st (evalRaw sig ws fuel e' (preserve sig ws e d st))

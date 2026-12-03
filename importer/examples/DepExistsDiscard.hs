@@ -76,3 +76,21 @@ duplicateRepack pkg = case pkg of
 repackImplicit :: Implicit -> Implicit
 repackImplicit pkg = case pkg of
     Exists.Pack @a payload -> Exists.Pack @Implicit @a payload
+
+-- | Keep the demand of an opaque package inside the result lambda.
+delayDemand :: Hidden -> Bool -> Bool
+delayDemand pkg = case pkg of
+    Exists.Pack (type _) payload -> \_ -> case payload of
+        Box _ -> True
+
+-- | Returning the pair does not force either package occurrence.
+twoDemands :: Hidden -> (Bool, Bool)
+twoDemands pkg = case pkg of
+    Exists.Pack (type _) payload ->
+        (case payload of Box _ -> True, case payload of Box _ -> False)
+
+-- | The private payload is still free in the alternative.
+useAgain :: (forall a. Box a -> Bool) -> Hidden -> Bool
+useAgain k pkg = case pkg of
+    Exists.Pack (type a) payload -> case payload of
+        Box _ -> k @a payload

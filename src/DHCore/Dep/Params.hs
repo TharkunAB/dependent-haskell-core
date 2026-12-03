@@ -5,7 +5,7 @@
 
 {- | Commutation lemmas for parameter substitution ('substParamsD') across
 all syntax categories, and equivalence with iterated single-variable
-substitution ('iterSubstTy') on scoped syntax ('DHCore.Dep.Scoped').
+substitution ('iterSubstTy') on finite syntax ('DHCore.Dep.Indexed').
 
 scripts/gen-dep-params.py generates this module from the table of
 constructors.
@@ -48,7 +48,6 @@ import DHCore.Arith
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Reflect (shiftCohEvidence (..), shiftCohRepl (..), shiftReflect (..))
-import DHCore.Dep.Scoped
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Syntax
 import DHCore.Type (shiftVar (..), thick (..))
@@ -1005,6 +1004,12 @@ shiftParamsDE d c ts (EPack a0 a1 a2) = case shiftParamsDTy d c ts a0 of
     Refl -> case shiftParamsDTy d c ts a1 of
         Refl -> case shiftParamsDE d c ts a2 of
             Refl -> Refl
+shiftParamsDE d c ts (EUnpackCase a0 a1 a2 a3) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDE d c ts a1 of
+            Refl -> case shiftParamsDTy d c ts a2 of
+                Refl -> case shiftParamsDEs (Succ d) c (TVar Zero : shiftTys Zero ts) a3 of
+                    Refl -> Refl
 shiftParamsDE d c ts (EUnpackPack a0 a1 a2 a3) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
     Refl -> case shiftShiftTys (LEZero :: LE Zero (addNat (Succ d) c)) (TVar Zero : shiftTys Zero ts) of
         Refl -> case shiftParamsDTy d c ts a0 of
@@ -1416,6 +1421,13 @@ substParamsDUE d c k0 e0 ur ts (EPack a0 a1 a2) = case substParamsDUTy d c k0 e0
     Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
         Refl -> case substParamsDUE d c k0 e0 ur ts a2 of
             Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (EUnpackCase a0 a1 a2 a3) = case shiftCohEvidence Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohEvidence k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUE d c k0 e0 ur ts a1 of
+                Refl -> case substParamsDUTy d c k0 e0 ur ts a2 of
+                    Refl -> case substParamsDUEs (Succ d) c (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a3 of
+                        Refl -> Refl
 substParamsDUE d c k0 e0 ur ts (EUnpackPack a0 a1 a2 a3) = case shiftCohEvidence Zero k0 e0 of
     Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohEvidence k0 e0) ts of
         Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of
@@ -1832,6 +1844,13 @@ substParamsInstDE d e0 ur ts (EPack a0 a1 a2) = case substParamsInstDTy d e0 ur 
     Refl -> case substParamsInstDTy d e0 ur ts a1 of
         Refl -> case substParamsInstDE d e0 ur ts a2 of
             Refl -> Refl
+substParamsInstDE d e0 ur ts (EUnpackCase a0 a1 a2 a3) = case shiftCohRepl Zero (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDE d e0 ur ts a1 of
+                Refl -> case substParamsInstDTy d e0 ur ts a2 of
+                    Refl -> case substParamsInstDEs (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a3 of
+                        Refl -> Refl
 substParamsInstDE d e0 ur ts (EUnpackPack a0 a1 a2 a3) = case shiftCohRepl Zero (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0 of
     Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts of
         Refl -> case shiftCohRepl Zero (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (shiftE Zero e0) of
@@ -2200,6 +2219,11 @@ substParamsShiftDE d c u ts ts' (EPack a0 a1 a2) ins = case substParamsShiftDTy 
     Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
         Refl -> case substParamsShiftDE d c u ts ts' a2 ins of
             Refl -> Refl
+substParamsShiftDE d c u ts ts' (EUnpackCase a0 a1 a2 a3) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDTy d c u ts ts' a2 ins of
+            Refl -> case substParamsShiftDEs (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a3 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+                Refl -> Refl
 substParamsShiftDE d c u ts ts' (EUnpackPack a0 a1 a2 a3) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
     Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
         Refl -> case substParamsShiftDE d c u ts ts' a2 ins of
@@ -2568,6 +2592,11 @@ substParamsShiftCompDE c d le ts ts' (EPack a0 a1 a2) si = case substParamsShift
     Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
         Refl -> case substParamsShiftCompDE c d le ts ts' a2 si of
             Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (EUnpackCase a0 a1 a2 a3) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDTy c d le ts ts' a2 si of
+            Refl -> case substParamsShiftCompDEs (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a3 (SIS (IsList ts) (IsList ts') si) of
+                Refl -> Refl
 substParamsShiftCompDE c d le ts ts' (EUnpackPack a0 a1 a2 a3) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
     Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
         Refl -> case substParamsShiftCompDE c d le ts ts' a2 si of
@@ -2946,6 +2975,12 @@ substParamsCompDE d ts us (EPack a0 a1 a2) = case substParamsCompDTy d ts us a0 
     Refl -> case substParamsCompDTy d ts us a1 of
         Refl -> case substParamsCompDE d ts us a2 of
             Refl -> Refl
+substParamsCompDE d ts us (EUnpackCase a0 a1 a2 a3) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDE d ts us a1 of
+        Refl -> case substParamsCompDTy d ts us a2 of
+            Refl -> case substParamsCompDEs (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a3 of
+                Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+                    Refl -> Refl
 substParamsCompDE d ts us (EUnpackPack a0 a1 a2 a3) = case substParamsCompDTy d ts us a0 of
     Refl -> case substParamsCompDTy d ts us a1 of
         Refl -> case substParamsCompDE d ts us a2 of
@@ -3504,6 +3539,11 @@ iterDistEPack _ [] _ _ _ = Refl
 iterDistEPack d (_ : ts) a0 a1 a2 = case iterDistEPack (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
+iterDistEUnpackCase :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Ty) (a3 :: List Expr) -> iterSubstE d ts (EUnpackCase a0 a1 a2 a3) :~: EUnpackCase (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstTy d ts a2) (iterSubstEs (Succ d) ts a3)
+iterDistEUnpackCase _ [] _ _ _ _ = Refl
+iterDistEUnpackCase d (_ : ts) a0 a1 a2 a3 = case iterDistEUnpackCase (Succ d) ts a0 a1 a2 a3 of
+    Refl -> Refl
+
 iterDistEUnpackPack :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) (a3 :: Expr) -> iterSubstE d ts (EUnpackPack a0 a1 a2 a3) :~: EUnpackPack (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstE (Succ (Succ d)) ts a3)
 iterDistEUnpackPack _ [] _ _ _ _ = Refl
 iterDistEUnpackPack d (_ : ts) a0 a1 a2 a3 = case iterDistEUnpackPack (Succ d) ts a0 a1 a2 a3 of
@@ -3589,7 +3629,7 @@ iterDistConsEs _ [] _ _ = Refl
 iterDistConsEs d (_ : ts) a as = case iterDistConsEs (Succ d) ts a as of
     Refl -> Refl
 
-substParamsEqIterK :: foreach (d :: Nat) (ts :: List Ty) (t :: Kind) -> AllCanon ts -> ScopedK d (addNat d (lenTys ts)) t -> substParamsKindD d (idVarsPrefix d ts) t :~: iterSubstKind d ts t
+substParamsEqIterK :: foreach (d :: Nat) (ts :: List Ty) (t :: Kind) -> AllCanon ts -> I.ImageK (I.Bounds d (addNat d (lenTys ts))) t -> substParamsKindD d (idVarsPrefix d ts) t :~: iterSubstKind d ts t
 substParamsEqIterK d ts _ ac (I.ImageK (Is t) Refl) = scopedIterK d ts t ac
 
 scopedIterK :: foreach (d :: Nat) (ts :: List Ty) (t :: I.Kind (I.Bounds d (addNat d (lenTys ts)))) -> AllCanon ts -> substParamsKindD d (idVarsPrefix d ts) (I.forgetK t) :~: iterSubstKind d ts (I.forgetK t)
@@ -3606,7 +3646,7 @@ scopedIterK d ts (I.KFun x0 x1 x2) ac = case scopedIterTy d ts x0 ac of
             Refl -> case iterDistKFun d ts (I.forgetTy x0) (I.forgetK x1) (I.forgetK x2) of
                 Refl -> Refl
 
-substParamsEqIterTyD :: foreach (d :: Nat) (ts :: List Ty) (t :: Ty) -> AllCanon ts -> ScopedTy d (addNat d (lenTys ts)) t -> substParamsD d (idVarsPrefix d ts) t :~: iterSubstTy d ts t
+substParamsEqIterTyD :: foreach (d :: Nat) (ts :: List Ty) (t :: Ty) -> AllCanon ts -> I.ImageTy (I.Bounds d (addNat d (lenTys ts))) t -> substParamsD d (idVarsPrefix d ts) t :~: iterSubstTy d ts t
 substParamsEqIterTyD d ts _ ac (I.ImageTy (Is t) Refl) = scopedIterTy d ts t ac
 
 scopedIterTy :: foreach (d :: Nat) (ts :: List Ty) (t :: I.Ty (I.Bounds d (addNat d (lenTys ts)))) -> AllCanon ts -> substParamsD d (idVarsPrefix d ts) (I.forgetTy t) :~: iterSubstTy d ts (I.forgetTy t)
@@ -3988,6 +4028,12 @@ scopedIterE d ts (I.EPack x0 x1 x2) ac = case scopedIterTy d ts x0 ac of
         Refl -> case scopedIterE d ts x2 ac of
             Refl -> case iterDistEPack d ts (I.forgetTy x0) (I.forgetTy x1) (I.forgetE x2) of
                 Refl -> Refl
+scopedIterE d ts (I.EUnpackCase x0 x1 x2 x3) ac = case scopedIterTy d ts x0 ac of
+    Refl -> case scopedIterE d ts x1 ac of
+        Refl -> case scopedIterTy d ts x2 ac of
+            Refl -> case scopedIterEs (Succ d) ts x3 ac of
+                Refl -> case iterDistEUnpackCase d ts (I.forgetTy x0) (I.forgetE x1) (I.forgetTy x2) (I.forgetEs x3) of
+                    Refl -> Refl
 scopedIterE d ts (I.EUnpackPack x0 x1 x2 x3) ac = case scopedIterTy d ts x0 ac of
     Refl -> case scopedIterTy d ts x1 ac of
         Refl -> case scopedIterE d ts x2 ac of
@@ -4068,9 +4114,9 @@ scopedIterEs d ts (x : xs) ac = case scopedIterE d ts x ac of
             Refl -> Refl
 
 -- | Top-level equivalence of 'substParamsKind' and 'iterSubstKind' on scoped kinds.
-substParamsEqIterKind :: foreach (ts :: List Ty) (k :: Kind) -> AllCanon ts -> ScopedK Zero (lenTys ts) k -> substParamsKind ts k :~: iterSubstKind Zero ts k
+substParamsEqIterKind :: foreach (ts :: List Ty) (k :: Kind) -> AllCanon ts -> I.ImageK (I.Bounds Zero (lenTys ts)) k -> substParamsKind ts k :~: iterSubstKind Zero ts k
 substParamsEqIterKind ts k ac sc = substParamsEqIterK Zero ts k ac sc
 
 -- | Top-level equivalence of 'substParams' and 'iterSubstTy' on scoped types.
-substParamsEqIterTy :: foreach (ts :: List Ty) (t :: Ty) -> AllCanon ts -> ScopedTy Zero (lenTys ts) t -> substParams ts t :~: iterSubstTy Zero ts t
+substParamsEqIterTy :: foreach (ts :: List Ty) (t :: Ty) -> AllCanon ts -> I.ImageTy (I.Bounds Zero (lenTys ts)) t -> substParams ts t :~: iterSubstTy Zero ts t
 substParamsEqIterTy ts t ac sc = substParamsEqIterTyD Zero ts t ac sc

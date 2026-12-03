@@ -31,6 +31,8 @@ import DHCore.Dep.Complete (
 import DHCore.Dep.Context
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (freshIndepTy)
+import DHCore.Dep.Indexed (indexTypeScope)
+import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Lemmas (substShiftTy, substShiftTys)
 import DHCore.Dep.Meta (applyAlt, applyFunction, applyGAlt, fieldsOfAllTagTm, kindedCanon, typedCanon, unreflectTyping)
 import DHCore.Dep.Params (
@@ -54,10 +56,11 @@ import DHCore.Dep.Preserve.Inversion (
     splitAppKind (..),
  )
 import DHCore.Dep.Preserve.Open (openVisible)
+import DHCore.Dep.Preserve.Package (pushedPackageTyping)
+import DHCore.Dep.Preserve.PackageCase (openCaseAtWitness)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (RetFunView (..), retFunView, retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Scoped (indexTypeScope)
 import DHCore.Dep.Sig (
     galtTy,
     instSlotAt (..),
@@ -120,13 +123,13 @@ data EnvOk sig ps env where
     EnvNil :: EnvOk sig [] []
     EnvType ::
         HasKind sig [] t (substParamsKind env k) ->
-        ScopedK Zero (lenCtx ps) k ->
+        I.ImageK (I.Bounds Zero (lenCtx ps)) k ->
         EnvOk sig ps env ->
         EnvOk sig (EType k : ps) (t : env)
     EnvRet ::
         Is e ->
         HasType sig [] e (substParams env f) ->
-        ScopedTy Zero (lenCtx ps) f ->
+        I.ImageTy (I.Bounds Zero (lenCtx ps)) f ->
         EnvOk sig ps env ->
         EnvOk sig (ERet f : ps) (reflect e : env)
 
@@ -360,7 +363,7 @@ kinded. See Note [Preservation of the push].
 paramsKind ::
     foreach (sig :: Sig) (ps :: List Entry) (ts :: List Ty) (f :: Ty) ->
     EnvOk sig ps ts ->
-    ScopedTy Zero (lenCtx ps) f ->
+    I.ImageTy (I.Bounds Zero (lenCtx ps)) f ->
     HasKind sig ps f KType ->
     HasKind sig [] (substParams ts f) KType
 paramsKind sig ps ts f eok scF hk =
@@ -373,7 +376,7 @@ paramsKind sig ps ts f eok scF hk =
 paramsIndexKind ::
     foreach (sig :: Sig) (ps :: List Entry) (ts :: List Ty) (f :: Ty) ->
     EnvOk sig ps ts ->
-    ScopedTy Zero (lenCtx ps) f ->
+    I.ImageTy (I.Bounds Zero (lenCtx ps)) f ->
     WfKind sig ps (KTy f) ->
     WfKind sig [] (KTy (substParams ts f))
 paramsIndexKind _ _ _ (TPrim _) _ _ WfKPrimIndex = WfKPrimIndex
@@ -1013,6 +1016,7 @@ stepReflect (ECoAppR _ _) _ = Refl
 stepReflect (ECast _ _) _ = Refl
 stepReflect (ECastR _ _) _ = Refl
 stepReflect (EPack _ _ _) _ = Refl
+stepReflect (EUnpackCase _ _ _ _) _ = Refl
 stepReflect (EUnpackPack _ _ _ _) _ = Refl
 stepReflect (ECaseMatch _ _ _ _) _ = Refl
 stepReflect (ECaseLit _ _ _ _ _) _ = Refl
@@ -1211,6 +1215,13 @@ preserve sig ws (ECastR (ECon d _ ts _ _ _ _) rco) (TyCastRPrim (TyCon l _ _ _) 
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastLam _) = TyCastR dv (RCSub dco) kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastPack _) = TyCastR dv (RCSub dco) kt
+preserve sig ws (EUnpackCase _ p _ _) (TyUnpackCase d ts ks dp l ka kr da) (SOpenCaseScrut st) = TyUnpackCase d ts ks (preserve sig ws p dp st) l ka kr da
+preserve sig _ (EUnpackCase (TExists _ k _) (EPack _ w e) r arms) (TyUnpackCase (Is d) (Is ts) _ (TyPack _ kw de) l ka kr da) (SOpenCasePack _) =
+    case lookupVal sig l of Is (MkDecl kinds cs) -> openCaseAtWitness sig [] k d ts kinds cs w e r arms kw de l ka kr da
+preserve sig ws (EUnpackCase (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) r arms) (TyUnpackCase (Is d) (Is ts) target (TyCastR dp@TyPack{} dc _) l ka kr da) (SOpenCaseCast v) =
+    case pushedParts f k1 b1 k2 b2 w e co of
+        Is2 w2 e2 -> case pushedPackageTyping sig f k1 b1 k2 b2 w e co ws v dp target dc of
+            (kw, de) -> case lookupVal sig l of Is (MkDecl kinds cs) -> openCaseAtWitness sig [] k2 d ts kinds cs w2 e2 r arms kw de l ka kr da
 preserve sig _ (EUnpackPack (TExists _ k schema) w payload body) (TyUnpackPack (Is r) (TyPack _ kw dp) db) SUnpackPack =
     openVisible sig [] k schema w payload body r kw dp db
 preserve sig ws (EPack _ _ payload) (TyPack kd kw dp) (SPackCong st) =

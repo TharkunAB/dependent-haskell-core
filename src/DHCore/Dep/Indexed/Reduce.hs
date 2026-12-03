@@ -11,6 +11,7 @@ import DHCore.Dep.Indexed.Reduce.Arm
 import DHCore.Dep.Indexed.Reduce.Binder
 import DHCore.Dep.Indexed.Reduce.Cast
 import qualified DHCore.Dep.Indexed.Reduce.Fields as F
+import DHCore.Dep.Indexed.Reduce.Package (openCase)
 import DHCore.Dep.Indexed.Reflect (forgetUnreflect, unreflect (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Is (..), Sig)
@@ -126,6 +127,11 @@ reduce d n sig (ECastR v co) = case v of
     _ -> repCong d n sig v co
 reduce _ _ _ (ELet a x b) = reduceBinder (ELet a x b)
 reduce _ _ _ (EFix a b) = reduceBinder (EFix a b)
+reduce d n sig (EUnpackCase schema p r arms) = case openCase sig schema p r arms of
+    Just st -> Just st
+    Nothing -> do
+        Reduced target st <- reduce d n sig p
+        pure (Reduced (EUnpackCase schema target r arms) (SOpenCaseScrut st))
 reduce _ _ _ (EUnpackPack t w x b) = reduceBinder (EUnpackPack t w x b)
 reduce d n sig (EPack schema witness v) = do
     Reduced target st <- reduce d n sig v

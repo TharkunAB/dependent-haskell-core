@@ -19,6 +19,8 @@ module DHCore.Dep.Syntax (
     matchFlagTag (..),
     matchableTy (..),
     PackMarker,
+    PushedWitness,
+    PushedPayload,
     PackKindCo,
     adjustPackWitness (..),
     unmatchableTy (..),
@@ -560,6 +562,8 @@ data Expr
       EPack Ty Ty Expr
     | -- | Open a visible package. In its body the payload is index 0 and the witness is index 1.
       EUnpackPack Ty Ty Expr Expr
+    | -- | Demand the lifted payload by an ordinary case. Its witness scopes over the arms.
+      EUnpackCase Ty Expr Ty (List Expr)
     | ECoApp Expr Co
     | ECoAppR Expr RCo
     | ECast Expr Co
@@ -1006,6 +1010,7 @@ shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
 shiftE c (ECoLam t1 t2 b) = ECoLam (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (ECoLamR t1 t2 b) = ECoLamR (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (EPack ty w e) = EPack (shiftTy c ty) (shiftTy c w) (shiftE c e)
+shiftE c (EUnpackCase t e r arms) = EUnpackCase (shiftTy c t) (shiftE c e) (shiftTy c r) (shiftEs (Succ c) arms)
 shiftE c (EUnpackPack ty w e body) =
     EUnpackPack (shiftTy c ty) (shiftTy c w) (shiftE c e) (shiftE (Succ (Succ c)) body)
 shiftE c (ECoApp e k) = ECoApp (shiftE c e) (shiftCo c k)
@@ -1056,6 +1061,7 @@ substE c s (ECoLamR t1 t2 b) =
         (substTy c s t2)
         (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (EPack ty w e) = EPack (substTy c s ty) (substTy c s w) (substE c s e)
+substE c s (EUnpackCase t e r arms) = EUnpackCase (substTy c s t) (substE c s e) (substTy c s r) (substEs (Succ c) (shiftRepl Zero s) arms)
 substE c s (EUnpackPack ty w e body) =
     EUnpackPack (substTy c s ty) (substTy c s w) (substE c s e) (substE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) body)
 substE c s (ECoApp e k) = ECoApp (substE c s e) (substCo c s k)
@@ -1108,6 +1114,7 @@ reflect (ETApp e t) = TTm (ETApp e t)
 reflect (ECoLam t1 t2 b) = TTm (ECoLam t1 t2 b)
 reflect (ECoLamR t1 t2 b) = TTm (ECoLamR t1 t2 b)
 reflect (EPack ty w e) = TTm (EPack ty w e)
+reflect (EUnpackCase t e r arms) = TTm (EUnpackCase t e r arms)
 reflect (EUnpackPack ty w e body) = TTm (EUnpackPack ty w e body)
 reflect (ECoApp e co) = TTm (ECoApp e co)
 reflect (ECoAppR e co) = TTm (ECoAppR e co)
@@ -1387,6 +1394,7 @@ substParamsED d ts (ECoLam t1 t2 e) =
 substParamsED d ts (ECoLamR t1 t2 e) =
     ECoLamR (substParamsD d ts t1) (substParamsD d ts t2) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e)
 substParamsED d ts (EPack ty w e) = EPack (substParamsD d ts ty) (substParamsD d ts w) (substParamsED d ts e)
+substParamsED d ts (EUnpackCase t e r arms) = EUnpackCase (substParamsD d ts t) (substParamsED d ts e) (substParamsD d ts r) (substParamsEsD (Succ d) (TVar Zero : shiftTys Zero ts) arms)
 substParamsED d ts (EUnpackPack ty w e body) =
     EUnpackPack
         (substParamsD d ts ty)
@@ -1524,3 +1532,9 @@ adjustPackWitness KType w _ = w
 adjustPackWitness (KUnboxed _) w _ = w
 adjustPackWitness (KTy _) w marker = TTm (ECast (unreflect w) (CoAllDom marker))
 adjustPackWitness (KFun _ _ _) w marker = TCast w (RCoSym marker)
+
+-- | The target witness after a representational cast of a known package.
+type PushedWitness f k1 b1 k2 w e co = adjustPackWitness k2 w (PackKindCo k1 k2 (EPack (TExists f k1 b1) w e) co)
+
+-- | The known payload suspended at its target type.
+type PushedPayload f k1 b1 k2 b2 w e co = ECastR e (RCoPackPush (instTy b1 w) (instTy b2 (PushedWitness f k1 b1 k2 w e co)) (EPack (TExists f k1 b1) w e) co)

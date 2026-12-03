@@ -6,7 +6,9 @@
 module DHCore.Dep.EraseThm.RuntimeLemmas (
     shiftShiftRTerm (..),
     shiftInstRTerm (..),
+    shiftInstRTerms (..),
     substSubstRTerm (..),
+    substSubstRTerms (..),
 ) where
 
 import DHCore.Arith

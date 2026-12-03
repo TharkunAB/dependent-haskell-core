@@ -342,6 +342,7 @@ bumpExpr rt d (ECoAppR f _) rs = bumpExpr rt d f rs
 bumpExpr rt d (ECast e _) rs = bumpExpr rt d e rs
 bumpExpr rt d (ECastR e _) rs = bumpExpr rt d e rs
 bumpExpr rt d (EPack _ w e) rs = bumpExpr rt d e (bumpTy rt d w RNom rs)
+bumpExpr rt d (EUnpackCase _ p _ arms) rs = bumpExprs rt (Succ d) arms (bumpExpr rt d p rs)
 bumpExpr rt d (EUnpackPack _ w e body) rs =
     bumpExpr rt (Succ (Succ d)) body (bumpExpr rt d e (bumpTy rt d w RNom rs))
 bumpExpr rt d (ECon _ _ _ _ xs _ es) rs = bumpExprs rt d es (bumpTys rt d xs RNom rs)
@@ -638,6 +639,7 @@ bumpExprMono rt d (ECast e _) rs = bumpExprMono rt d e rs
 bumpExprMono rt d (ECastR e _) rs = bumpExprMono rt d e rs
 bumpExprMono rt d (EPack _ w e) rs =
     rolesLeTrans (bumpTyMono rt d w RNom rs) (bumpExprMono rt d e (bumpTy rt d w RNom rs))
+bumpExprMono rt d (EUnpackCase _ p _ arms) rs = rolesLeTrans (bumpExprMono rt d p rs) (bumpExprsMono rt (Succ d) arms (bumpExpr rt d p rs))
 bumpExprMono rt d (EUnpackPack _ w e body) rs =
     let rs1 = bumpTy rt d w RNom rs
         rs2 = bumpExpr rt d e rs1
@@ -977,6 +979,7 @@ bumpExprLe rt d (ECast e _) rs rtle le (RECast re) = bumpExprLe rt d e rs rtle l
 bumpExprLe rt d (ECastR e _) rs rtle le (RECastR re) = bumpExprLe rt d e rs rtle le re
 bumpExprLe rt d (EPack _ w e) rs rtle le (REPack rw re) =
     bumpExprLe rt d e (bumpTy rt d w RNom rs) rtle (bumpTyLe rt d w RNom rs rtle le RGNom rw) re
+bumpExprLe rt d (EUnpackCase _ p _ arms) rs rtle le (REUnpackCase rp ra) = bumpExprsLe rt (Succ d) arms (bumpExpr rt d p rs) rtle (bumpExprLe rt d p rs rtle le rp) ra
 bumpExprLe rt d (EUnpackPack _ w e body) rs rtle le (REUnpackPack rw re rb) =
     let rs1 = bumpTy rt d w RNom rs
         le1 = bumpTyLe rt d w RNom rs rtle le RGNom rw
@@ -1466,6 +1469,10 @@ bumpExprOk rt d (EPack _ w e) rs sh cl (TyPack _ hw he) le =
      in REPack
             (bumpTyOk rt d w RNom rs sh cl hw le1)
             (bumpExprOk rt d e rs1 sh cl he le)
+bumpExprOk rt d (EUnpackCase _ p _ arms) rs sh cl (TyUnpackCase _ _ _ dp _ _ _ da) le =
+    let rs1 = bumpExpr rt d p rs
+        le1 = rolesLeTrans (bumpExprsMono rt (Succ d) arms rs1) le
+     in REUnpackCase (bumpExprOk rt d p rs sh cl dp le1) (bumpAltsOk rt (Succ d) arms rs1 sh (CLCons cl) da le)
 bumpExprOk rt d (EUnpackPack _ w e body) rs sh cl (TyUnpackPack _ (TyPack _ hw he) hb) le =
     let rs1 = bumpTy rt d w RNom rs
         rs2 = bumpExpr rt d e rs1

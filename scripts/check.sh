@@ -457,11 +457,25 @@ for lvl in $(ex_opts 0 1 2); do
     exit 1
   }
   echo "$discarded"
-  for binding in packExplicit packImplicit discardOuter ignoreLoop visibleClosure repackExplicit delayRepack duplicateRepack repackImplicit; do
+  for binding in packExplicit packImplicit discardOuter ignoreLoop visibleClosure repackExplicit delayRepack duplicateRepack repackImplicit usePayload delayDemand twoDemands; do
     if ! grep -q "^OK   $binding ::" <<<"$discarded"; then
       echo "FAIL DepExistsDiscard.hs: missing $binding at -O$lvl"
       exit 1
     fi
+  done
+done
+# Data.Exists.Dependent reexports the installed GHC.Exists operations.
+for lvl in $(ex_opts 0 1 2); do
+  library=$("$build_dir/dhcore-import-dep" -I "${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}" \
+    "$("$GHC" --print-libdir)" "$build_dir/import-dep-out/exists-library-$lvl" "$lvl" "$ROOT/importer/examples/DepExistsLibrary.hs" both) || { echo "$library"; exit 1; }
+  for binding in withIgnore withDuplicate withDelay withDemand mapIdentity reexportWith reexportMap partialMap; do
+    grep -q "^OK   $binding ::" <<<"$library" || { echo "$library"; echo "FAIL DepExistsLibrary.$binding at -O$lvl"; exit 1; }
+  done
+  # The optimized reexport is an alias. The closed nested application then has a mutable body.
+  mutations=(withIgnore withDuplicate withDelay withDemand mapIdentity reexportWith partialMap)
+  if [[ "$lvl" == 0 ]]; then mutations+=(reexportMap); else mutations+=(visibleNested); fi
+  for binding in "${mutations[@]}"; do
+    grep -q "^OK   $binding: the kernel rejects" <<<"$library" || { echo "$library"; echo "FAIL DepExistsLibrary.$binding mutation at -O$lvl"; exit 1; }
   done
 done
 # All native probes share one GHC API build and link.

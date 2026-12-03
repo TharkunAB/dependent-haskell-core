@@ -18,6 +18,8 @@ module DHCore.Dep.Subst (
     under (..),
     wfKindSubst (..),
     kindSubst (..),
+    kargsSubst (..),
+    altsSubst (..),
     adjustedKind (..),
     coSubst (..),
     rcoSubst (..),
@@ -1102,6 +1104,22 @@ tySubst sig c g g' k0 e0 (EPack schema w e) sub (TyPack ks kw de) = case schema 
                         (kindSubst sig c g g' k0 e0 (TExists flag k b) sub ks)
                         (kindSubst sig c g g' k0 e0 w sub kw)
                         (tySubst sig c g g' k0 e0 e sub de)
+tySubst sig c g g' k0 e0 (EUnpackCase schema@(TExists _ k _) p r arms) sub (TyUnpackCase (Is d) (Is ts) ks dp l ka kr da) =
+    case shiftCohEvidence Zero k0 e0 of
+        Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
+            Refl -> case substApplyTyArgs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) (TCon d) ts of
+                Refl -> case declKinds sig l of
+                    Is kinds -> case consVal sig l of
+                        Is cs ->
+                            TyUnpackCase
+                                (Is d)
+                                (Is (substTys (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) ts))
+                                (kindSubst sig c g g' k0 e0 schema sub ks)
+                                (tySubst sig c g g' k0 e0 p sub dp)
+                                l
+                                (kargsSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) ts kinds [] (under sig c g' sub) ka)
+                                (runtimeSubst sig c g g' k0 e0 r sub kr)
+                                (altsSubst sig (Succ c) (EType k : g) (EType (substKind c (cohEvidence k0 e0) k) : g') (shiftRArg Zero k0) (shiftE Zero e0) arms cs ts (shiftTy Zero r) (under sig c g' sub) da)
 tySubst sig c g g' k0 e0 (EUnpackPack schema w payload body) sub (TyUnpackPack (Is r) dp db) = case schema of
     TExists flag k b -> case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of

@@ -154,8 +154,8 @@ together with `WfSig sig`; `checkClosed` and the importer check it (Note
 **Caveat: importer projection boundaries.** `importer/DHCore/DepImport.hs`
 checks a strict subset of GHC Core and projects three GHC features explicitly
 (documented in `NOTES.md`, "Explicit importer projection boundaries"):
-linearity multiplicities and arrow matchability flags are erased during type
-translation (matchability flags are planned in `PLAN.md`), a `DEFAULT`-only
+type translation projects linearity multiplicities and retains arrow
+matchability. A `DEFAULT`-only
 newtype `case` translates to call-by-name `ELet` (erasing strict evaluation on
 bottoming scrutinees), and skipped top-level bindings whose types translate
 cleanly contribute their translated types as assumptions (`assumed :: ...`)

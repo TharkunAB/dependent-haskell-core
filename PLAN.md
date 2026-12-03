@@ -951,7 +951,7 @@ two incremental slices:
   * Add `RoleExpr`/`RoleExprs` and `RTCast`/`RTTm` in `DHCore.Dep.Typing`, `DHCore.Dep.Roles`, `DHCore.Dep.Par`, `DHCore.Dep.Complete`, and `DHCore.Dep.Force` so parameters inside `TTm` at nominal/representational positions receive `RNom` while phantom type-constructor arguments still shield `TTm`.
   * Remove `hasTm*`/`closedTy` guards in `DHCore.DepImport`, add local top-level function inlining (`stLocalDefs`/`stLocalSourceTcs`) for declarations referencing module-local functions, and add `unSubNomCo` for nominal `SelTyCon` projections through `SubCo`.
   * Add compile-time (`wfTmSlotSig`), runtime (`sigSlice8c`), and real-Core (`importer/examples/DepSlotTm.hs`) tests, and expand `scripts/import-selfhost.sh` across `Data.Sequence.Dependent` (`67/71`), `Data.Tree.AVL.Dependent` (`20/21`), `Data.Tree.RedBlack.Dependent` (`19/23`), `Data.Algebra.Dependent` (`54/68`), `Data.Iso.Dependent` (`42/51`), `Data.Heap.Dependent` (`16/20`), `Data.Queue.Dependent`, `Data.Deque.Dependent`, `Data.Tree.BST.Dependent`, `Data.Map.Dependent`, and `Data.Set.Dependent`.
-* **Slice 8d-exists (formation, introduction, discard, and visible opening verified): First-class existential types and packages.**
+* **Slice 8d-exists (formation, introduction, discard, visible opening and lexical case demand verified): First-class existential types and packages.**
   * Preserve the explicit or implicit Core binder flag in `TExists flag k b`.
     The witness is in scope in the payload type. `CoExists` and `RCoExists`
     lift equality between well-kinded universal endpoints at the same role.
@@ -973,6 +973,11 @@ two incremental slices:
     package diverges. A rule that evaluates the scrutinee first fails the
     existing `eraseStepW` and `reflectStep` theorems for this case.
   * The closed transport theorem for the scoped forall premise returns a target witness, a typed payload at the instantiated target schema, and equality of runtime erasures. For a newtype `N s = exists a. F s a` with representational parameters, `transportNewRep` now recovers this view across wrapping, coercing the parameter, and unwrapping. The concrete-value transport theorem now handles arbitrary closed paths. General lexical opening also has to preserve lazy demand.
+  * An opaque package can supply the head of a case through a lazy let.
+    The case checks its alternatives with the private witness in scope.
+    A case under a lambda or a lazy constructor field evaluates its own
+    occurrence of the package. Forward and converse runtime simulations
+    cover the bare and cast package rules.
   * Cover the two binder flags and both coercion roles with real Core.
     `Data.Exists.Dependent` reexports the package operations. The
     definitions of `withExists`, `mapExists`, and `uncurryExists` live in
@@ -993,7 +998,9 @@ Finite reductions now cover every constructor of the step relation. The
 weakening fixed-point theorem reconstructs the scoped target of any raw
 step from a finite local source. The checker returns a typing certificate
 whose expression and result type belong to one finite telescope. The
-finite evaluator uses preservation at that type. Keep raw wire syntax
+finite evaluator uses preservation at that type. Its runtime trace can
+be erased and reflected. Insertion and substitution act on the bounded
+telescope and preserve all four judgments. Keep raw wire syntax
 and the projected judgments for compatibility and for the shared
 consistency and erasure proofs.
 
@@ -1031,8 +1038,7 @@ kind. It preserves the identity of each selected compiler axiom.
 The primitive fragment includes machine words, IEEE literals and strict
 primitive constructor fields. Open runtime representations, general
 multiplicities, unpacked lifted fields, and the remaining pure primops
-still need rules. General Pico congruence and the remaining scope-indexed
-proofs are open.
+still need rules. General Pico congruence remains open.
 
 ## After slices 8 and 9
 

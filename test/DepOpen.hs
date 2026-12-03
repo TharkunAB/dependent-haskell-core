@@ -2,14 +2,18 @@
 {-# LANGUAGE NoListTuplePuns #-}
 
 -- | Preservation and erasure obligations for the two staged package openings.
-module DepOpen (openVisible (..), eraseOpenPack (..), discardOpenSubst (..), eraseOpenDiscard (..)) where
+module DepOpen (openVisible (..), eraseOpenPack (..), discardOpenSubst (..), eraseOpenDiscard (..), packagePeak (..)) where
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.EraseThm.Step (RStep (RSLet), RTerm (RAbsurd, RLet), eraseOpenPack (..), eraseSubst, eraseTerm (..), substRTerm (..))
 import DHCore.Dep.Lemmas (shiftSubstE, substShiftE)
+import DHCore.Dep.Par (JoinNom, ParNom (..), confluenceNom, parNomRefl)
 import DHCore.Dep.Preserve.Open (openVisible (..))
+import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Syntax
+import DHCore.Dep.Untyped (U (..))
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (starSingle)
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | Removing the unused witness leaves only the shift for the payload binder.
@@ -43,3 +47,22 @@ eraseOpenDiscard pkg body =
             Refl -> case eraseSubst Zero (termRepl pkg) (shiftE Zero body) of
                 Refl -> case substShiftE Zero (termRepl pkg) body of
                     Refl -> RSLet
+
+{- | Opening immediately and reducing both package fields first have a common reduct.
+The witness and payload contain distinct free variables outside the opening.
+-}
+packagePeak ::
+    foreach (sig :: Sig) ->
+    JoinNom
+        sig
+        (UApp (UApp (ULam (UVar Zero)) (UVar Zero)) (UApp (ULam (UVar Zero)) (UVar (Succ Zero))))
+        (UOpen (UPack (UVar Zero) (UVar (Succ Zero))) (UApp (UVar (Succ Zero)) (UVar Zero)))
+packagePeak sig =
+    let w = UApp (ULam (UVar Zero)) (UVar Zero)
+        payload = UApp (ULam (UVar Zero)) (UVar (Succ Zero))
+        body = UApp (UVar (Succ Zero)) (UVar Zero)
+     in confluenceNom
+            sig
+            (UOpen (UPack w payload) body)
+            (starSingle (PNUnpack (parNomRefl w) (parNomRefl payload) (parNomRefl body)))
+            (starSingle (PNOpen (PNPack (PNBeta PNVar PNVar) (PNBeta PNVar PNVar)) (parNomRefl body)))

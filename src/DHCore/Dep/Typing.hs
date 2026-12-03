@@ -101,10 +101,11 @@ import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules (..), nextVa
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Family.Select (SelectedAt)
 import DHCore.Dep.Fresh (FreshTy, Neq)
+import DHCore.Dep.Indexed (ScopedK, ScopedTy)
+import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Prim (litLT (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained
-import DHCore.Dep.Scoped (ScopedK, ScopedTy)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (Step, Value, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
 import DHCore.Dep.Syntax
@@ -722,6 +723,7 @@ data RoleExpr rt rs e where
     RECoLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLam t1 t2 b)
     RECoLamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLamR t1 t2 b)
     REPack :: RoleTy rt rs w RNom -> RoleExpr rt rs e -> RoleExpr rt rs (EPack schema w e)
+    REUnpackCase :: RoleExpr rt rs pkg -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt rs (EUnpackCase schema pkg r arms)
     REUnpackPack ::
         RoleTy rt rs w RNom ->
         RoleExpr rt rs payload ->
@@ -1184,6 +1186,16 @@ data HasType sig g e a where
         HasKind sig g w k ->
         HasType sig g e (instTy b w) ->
         HasType sig g (EPack (TExists flag k b) w e) (TExists flag k b)
+    TyUnpackCase ::
+        Is d ->
+        Is ts ->
+        HasKind sig g (TExists f k (tConApp d ts)) KType ->
+        HasType sig g pkg (TExists f k (tConApp d ts)) ->
+        Lookup sig d (MkDecl ks cs) ->
+        KArgs sig (EType k : g) ts ks [] ->
+        RuntimeType sig g r ->
+        AltsOk sig (EType k : g) arms cs ts (shiftTy Zero r) ->
+        HasType sig g (EUnpackCase (TExists f k (tConApp d ts)) pkg r arms) r
     TyUnpackPack ::
         Is r ->
         HasType sig g (EPack (TExists flag k schema) w payload) (TExists flag k schema) ->
@@ -1314,7 +1326,7 @@ data WfKinds sig ps ks where
     WfKindsNil :: WfKinds sig ps []
     WfKindsCons ::
         WfKind sig ps k ->
-        ScopedK Zero (lenCtx ps) k ->
+        I.ImageK (I.Bounds Zero (lenCtx ps)) k ->
         WfKinds sig (EType k : ps) ks ->
         WfKinds sig ps (k : ks)
 
@@ -1329,32 +1341,32 @@ data WfSlots sig ps slots where
     WfSlotsNil :: WfSlots sig ps []
     WfSlotsEx ::
         WfKind sig ps k ->
-        ScopedK Zero (lenCtx ps) k ->
+        I.ImageK (I.Bounds Zero (lenCtx ps)) k ->
         WfSlots sig (EType k : ps) slots ->
         WfSlots sig ps (SEx k : slots)
     WfSlotsEq ::
         HasKind sig ps l k ->
         HasKind sig ps rt k ->
-        ScopedTy Zero (lenCtx ps) l ->
-        ScopedTy Zero (lenCtx ps) rt ->
+        I.ImageTy (I.Bounds Zero (lenCtx ps)) l ->
+        I.ImageTy (I.Bounds Zero (lenCtx ps)) rt ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SEq (MkEqn l rt) : slots)
     WfSlotsEqR ::
         HasKind sig ps l KType ->
         HasKind sig ps rt KType ->
-        ScopedTy Zero (lenCtx ps) l ->
-        ScopedTy Zero (lenCtx ps) rt ->
+        I.ImageTy (I.Bounds Zero (lenCtx ps)) l ->
+        I.ImageTy (I.Bounds Zero (lenCtx ps)) rt ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SEqR (MkEqn l rt) : slots)
     WfSlotsPrim :: WfSlots sig ps slots -> WfSlots sig ps (SPrimField p : slots)
     WfSlotsField ::
         HasKind sig ps f KType ->
-        ScopedTy Zero (lenCtx ps) f ->
+        I.ImageTy (I.Bounds Zero (lenCtx ps)) f ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SField f : slots)
     WfSlotsFieldR ::
         HasKind sig ps f KType ->
-        ScopedTy Zero (lenCtx ps) f ->
+        I.ImageTy (I.Bounds Zero (lenCtx ps)) f ->
         WfSlots sig (ERet f : ps) slots ->
         WfSlots sig ps (SRField f : slots)
 
@@ -1395,7 +1407,7 @@ data WfNew sig ks rep where
     WfNew ::
         WfKinds sig [] ks ->
         HasKind sig (paramCtx ks) rep KType ->
-        ScopedTy Zero (lenCtx (paramCtx ks)) rep ->
+        I.ImageTy (I.Bounds Zero (lenCtx (paramCtx ks))) rep ->
         WfNew sig ks rep
 
 {- | Each declaration is well formed: each datatype checks its parameter
@@ -1422,6 +1434,6 @@ data WfFamilyRules sig ks rules where
         nextVar Zero ps :~: lenCtx (paramCtx binds) ->
         KArgs sig (paramCtx binds) (patternArgs Zero ps) ks [] ->
         HasKind sig (paramCtx binds) rhs KType ->
-        ScopedTy Zero (lenCtx (paramCtx binds)) rhs ->
+        I.ImageTy (I.Bounds Zero (lenCtx (paramCtx binds))) rhs ->
         WfFamilyRules sig ks rs ->
         WfFamilyRules sig ks (MkFamilyRule binds ps rhs : rs)

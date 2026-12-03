@@ -578,6 +578,7 @@ module DHCore.Dep.Scoped (
 {exports}
 ) where
 
+import DHCore.Dep.Indexed (ScopedK, ScopedTy, indexTypeScope)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Sig (Is(..))
 import DHCore.Dep.Syntax
@@ -592,15 +593,6 @@ positionSize :: Fin n -> Int
 positionSize FZ = 1
 positionSize (FS i) = 1 + positionSize i
 
--- | Recover the scoped type of a retained index kind.
-indexTypeScope :: ScopedK d n (KTy t) -> ScopedTy d n t
-indexTypeScope (I.ImageK (Is k) eq) = scopedIndex k eq
-
-scopedIndex :: foreach (k :: I.Kind (I.Bounds d n)) -> I.forgetK k :~: KTy t -> ScopedTy d n t
-scopedIndex (I.KTy t) Refl = I.ImageTy (Is t) Refl
-scopedIndex I.KType eq = case eq of {}
-scopedIndex (I.KUnboxed _) eq = case eq of {}
-scopedIndex (I.KFun _ _ _) eq = case eq of {}
 """
 
 
@@ -611,11 +603,14 @@ def scoped_module():
         raw = TYPE[sort]
         indexed = f"I.{raw} s" if sort not in LISTS else f"List (I.{TYPE[LISTS[sort][0]]} s)"
         exports.extend([f"Scoped{sort}", f"checkScoped{sort}", f"scoped{sort}Size"])
+        if sort not in ("K", "Ty"):
+            res.extend([
+                f"-- | A scoped {raw} together with its raw projection.",
+                f"type Scoped{sort} :: Nat -> Nat -> {raw} -> Type",
+                f"type Scoped{sort} d n = I.Image{sort} (I.Bounds d n)",
+                "",
+            ])
         res.extend([
-            f"-- | A scoped {raw} together with its raw projection.",
-            f"type Scoped{sort} :: Nat -> Nat -> {raw} -> Type",
-            f"type Scoped{sort} d n = I.Image{sort} (I.Bounds d n)",
-            "",
             f"-- | Check the scope of a raw {raw}.",
             f"checkScoped{sort} :: foreach (d :: Nat) (n :: Nat) (t :: {raw}) -> Maybe (Scoped{sort} d n t)",
             f"checkScoped{sort} = I.elaborate{sort}",

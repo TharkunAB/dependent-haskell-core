@@ -149,6 +149,24 @@ def main() -> None:
         for sort in inputs:
             print("\n".join(generate(sort)), end="\n\n")
 
+    print("""
+-- | Compatibility name for a finite kind and its raw equation.
+type ScopedK d n = ImageK (Bounds d n)
+
+-- | Compatibility name for a finite type and its raw equation.
+type ScopedTy d n = ImageTy (Bounds d n)
+
+-- | Select the bounded type carried by an index kind.
+indexTypeScope :: ImageK (Bounds d n) (R.KTy t) -> ImageTy (Bounds d n) t
+indexTypeScope (ImageK (Is k) eq) = scopedIndex k eq
+
+scopedIndex :: foreach (k :: Kind (Bounds d n)) -> forgetK k :~: R.KTy t -> ImageTy (Bounds d n) t
+scopedIndex (KTy t) Refl = ImageTy (Is t) Refl
+scopedIndex KType eq = case eq of {}
+scopedIndex (KUnboxed _) eq = case eq of {}
+scopedIndex (KFun _ _ _) eq = case eq of {}
+""")
+
 
 if __name__ == "__main__":
     main()

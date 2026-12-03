@@ -3,7 +3,7 @@
 -- | Raw syntax at declaration and local binder boundaries.
 module DepScope (scopeTests) where
 
-import DHCore.Dep.Check (CheckRoles (NoRoles), apartDec, Stepped (..), checkRCoClosed, coSynth, rcoSynth, stepOf)
+import DHCore.Dep.Check (CheckRoles (NoRoles), Stepped (..), apartDec, checkRCoClosed, coSynth, rcoSynth, stepOf)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Reduce as I
 import DHCore.Dep.Indexed.Reduce.Lift (liftStep)
@@ -89,6 +89,12 @@ scopeTests =
            , ("finite nominal cast retains an opaque constructor target", step (R.ECast telescope (R.CoRefl (R.TFam Zero []))))
            , ("finite cast retains distinct constructor heads", stuck (R.ECastR telescope (R.RCoRefl (R.TCon (Succ Zero)))))
            , ("finite nominal cast merges a distinct-head representational value", step (R.ECast (R.ECastR telescope (R.RCoRefl (R.TCon (Succ Zero)))) refl))
+           , ("finite existential demand waits for the payload", step (demand R.KType (R.EPack (schema R.KType) R.TMatchability lazyFlag)))
+           , ("finite existential demand substitutes the observable witness", step (demand R.KType (R.EPack (schema R.KType) R.TMatchability flag)))
+           , ("finite cast package opens at a lifted kind", step (castDemand R.KType))
+           , ("finite cast package opens at an indexed kind", step (castDemand (R.KTy R.TMatchability)))
+           , ("finite cast package opens at a function kind", step (castDemand (R.KFun R.unmatchableTy R.KType R.KType)))
+           , ("finite cast package opens at an unboxed kind", step (castDemand (R.KUnboxed R.IntRep)))
            , ("finite representational cast merges a cast package value", step (R.ECastR (R.ECastR (R.EPack R.TMatchability R.TMatchability flag) rep) rep))
            , ("finite cast checks a nested package for a value", step (R.ECast (R.EPack R.TMatchability R.TMatchability telescope) refl))
            , ("finite lambda push preserves retained arguments", step (R.EApp (R.ECastR (R.ELamR R.Required R.TMatchability flag) rep) other))
@@ -107,11 +113,11 @@ scopeTests =
            , ("raw cast evidence stays finite under an open local assumption", liftsLocal (Succ Zero) [] (R.ECast (R.ECastR telescope (R.RCoRefl (R.TFam Zero [R.TVar Zero]))) (R.CoVar Zero)))
            , ("raw signature endpoint arguments have a finite image", liftsLocal Zero [MkNewDecl [] (R.TApp (R.TCon Zero) (R.TVar (Succ Zero)))] (R.ECastR telescope (R.RCoNew Zero [])))
            , ("matchability apartness rejects identical flags", isNothing (apartDec R.matchableTy R.matchableTy))
-    , ("matchability apartness rejects an open variable", isNothing (apartDec R.matchableTy (R.TVar Zero)))
-    , ("matchability apartness rejects computed metadata", isNothing (apartDec (arrow (R.TTm lazyFlag)) (arrow R.unmatchableTy)))
-    , ("ordinary arrows with equal flags stay compatible", isNothing (apartDec (arrow R.matchableTy) (arrow R.matchableTy)))
-    , ("representational assumptions cannot refute flag equality", isNothing (coSynth [] NoRoles [ECoerR R.matchableTy R.unmatchableTy] (R.CoVar Zero)))
-    , ("nominal reflexivity checks the scope of its entire operand", isNothing (coSynth [] NoRoles [] (R.CoRefl rawType)))
+           , ("matchability apartness rejects an open variable", isNothing (apartDec R.matchableTy (R.TVar Zero)))
+           , ("matchability apartness rejects computed metadata", isNothing (apartDec (arrow (R.TTm lazyFlag)) (arrow R.unmatchableTy)))
+           , ("ordinary arrows with equal flags stay compatible", isNothing (apartDec (arrow R.matchableTy) (arrow R.matchableTy)))
+           , ("representational assumptions cannot refute flag equality", isNothing (coSynth [] NoRoles [ECoerR R.matchableTy R.unmatchableTy] (R.CoVar Zero)))
+           , ("nominal reflexivity checks the scope of its entire operand", isNothing (coSynth [] NoRoles [] (R.CoRefl rawType)))
            , ("representational reflexivity checks the scope of its entire operand", isNothing (rcoSynth [] NoRoles [] (R.RCoRefl rawType)))
            , ("nominal coercion refers to the last local assumption", isJust (coSynth [] NoRoles [ETerm R.TMatchability, ECoer R.TMatchability R.TMatchability] (R.CoVar (Succ Zero))))
            , ("representational coercion rejects a nominal assumption at a valid position", isNothing (rcoSynth [] NoRoles [ECoer R.TMatchability R.TMatchability] (R.RCoVar Zero)))
@@ -130,6 +136,9 @@ scopeTests =
   where
     step = sameStep Zero Zero [] True
     stuck = sameStep Zero Zero [] False
+    schema k = R.TExists R.ExplicitExists k R.TMatchability
+    demand k pkg = R.EUnpackCase (schema k) pkg R.TMatchability [R.ETy (R.TVar Zero)]
+    castDemand k = demand k (R.ECastR (R.EPack (schema R.KType) R.TMatchability flag) rep)
     literal = R.ELit (intLit 1)
     con ord = R.ECon Zero Zero [] ord [] []
     telescope = R.ECon Zero Zero [] [R.TagTy, R.TagTyK, R.TagTyArr, R.TagCo, R.TagCo, R.TagCo, R.TagRet, R.TagPrim, R.TagTm] [R.TMatchability, R.TTm flag, R.TMatchability] [R.RANom refl, R.RARep rep, R.RAPhant R.TMatchability R.TMatchability] [other, literal, lazyFlag]

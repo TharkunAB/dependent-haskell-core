@@ -107,6 +107,10 @@ progressWith sig ws rt lr (ECon d i ts ord xs kos es) (TyCon ld lc _ ok) = case 
         Is (MkCon slots) -> case strictFieldProgress sig ws rt lr slots es ok of
             AllReady ready -> Done (VCon ready)
             NextField (Is fs) st -> Next (ECon d i ts ord xs kos fs) (SConField st)
+progressWith sig ws rt lr (EUnpackCase schema@(TExists h k2 b2) p r arms) (TyUnpackCase _ _ _ dp _ _ _ _) =
+    case progressWith sig ws rt lr p dp of
+        Next p' st -> Next (EUnpackCase schema p' r arms) (SOpenCaseScrut st)
+        Done v -> openPackageCase sig rt ws lr h k2 b2 p r arms v dp
 progressWith _ _ _ _ (EUnpackPack _ w payload body) _ = Next (openPackBody w payload body) SUnpackPack
 progressWith sig ws rt lr (EPack schema w e) (TyPack _ _ de) = case progressWith sig ws rt lr e de of
     Next e' st -> Next (EPack schema w e') (SPackCong st)
@@ -885,3 +889,30 @@ pickAltR [] AltsRNil lc = case lc of {}
 pickAltR (alt : _) (AltsRCons _ _ _) LHere = Picked alt LHere
 pickAltR (_ : alts) (AltsRCons _ _ ok) (LThere lc) = case pickAltR alts ok lc of
     Picked a la -> Picked a (LThere la)
+
+-- | A closed existential value has a visible package, possibly behind a cast.
+openPackageCase ::
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    foreach (h :: ExistsFlag) (k2 :: Kind) (b2 :: Ty) (p :: Expr) (r :: Ty) (arms :: List Expr) ->
+    Value sig p -> HasType sig [] p (TExists h k2 b2) -> Progress sig (EUnpackCase (TExists h k2 b2) p r arms)
+openPackageCase _ _ _ _ _ _ _ (EPack _ w e) r arms (VPack v) (TyPack _ _ _) =
+    Next (ECase e r (substEs Zero (typeRepl w) arms)) (SOpenCasePack v)
+openPackageCase _ _ _ _ _ k2 b2 (ECastR (EPack source w e) co) r arms (VCastR (CRVPack v)) (TyCastR dp _ _) =
+    case dp of
+        TyPack{} -> case source of
+            TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e co of
+                Is2 w2 e2 -> Next (ECase e2 r (substEs Zero (typeRepl w2) arms)) (SOpenCaseCast v)
+openPackageCase _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) _ _ (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
+openPackageCase sig _ _ _ _ _ _ (ELamR vis a body) _ _ VLamR dt = case retainedLambdaHead sig vis a body dt of {}
+openPackageCase sig rt ws lr _ k b (ECastR (ECon d _ ts _ _ _ _) co) _ _ (VCastR _) (TyCastR (TyCon l _ _ _) dc _) = rClosedDataNotExists sig rt co d ts k b ws lr l dc
+openPackageCase sig rt ws lr _ _ _ (ECastR _ co) _ _ (VCastR CRVMatch) (TyCastR TyMatch dc _) = rClosedMatchNotHead sig rt co ws lr dc NMExists
+openPackageCase sig rt ws lr _ _ _ (ECastR _ co) _ _ (VCastR CRVLit) (TyCastR TyLit dc _) = rClosedPrimNotHead sig rt co ws lr dc NPExists
+openPackageCase sig rt ws lr _ _ _ (ECastR _ co) _ _ (VCastR (CRVLam LVLam)) (TyCastR TyLam{} dc _) = rClosedExistsNotArr sig rt (RCoSym co) ws lr (RCSym dc)
+openPackageCase sig rt ws lr _ _ _ (ECastR (ELamR vis a e) co) _ _ (VCastR (CRVLam LVLamR)) (TyCastR dt dc _) = case retainedLambdaHead sig vis a e dt of
+    OrdinaryArrow -> rClosedExistsNotArr sig rt (RCoSym co) ws lr (RCSym dc)
+    RetainedArrow -> rClosedExistsNotPi sig rt (RCoSym co) ws lr (RCSym dc)
+openPackageCase sig rt ws lr _ _ _ (ECastR _ co) _ _ (VCastR (CRVLam LVTLam)) (TyCastR TyTLam{} dc _) = rClosedExistsNotAll sig rt (RCoSym co) ws lr (RCSym dc)
+openPackageCase sig rt ws lr _ _ _ (ECastR _ co) _ _ (VCastR (CRVLam LVCoLam)) (TyCastR TyCoLam{} dc _) = rClosedExistsNotCoArr sig rt (RCoSym co) ws lr (RCSym dc)
+openPackageCase sig rt ws lr _ _ _ (ECastR _ co) _ _ (VCastR (CRVLam LVCoLamR)) (TyCastR TyCoLamR{} dc _) = rClosedExistsNotCoArrR sig rt (RCoSym co) ws lr (RCSym dc)

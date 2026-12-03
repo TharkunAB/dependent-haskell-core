@@ -14,6 +14,7 @@ module DHCore.DepImport (
     importBindsWithExt,
     importBindsFor,
     importBindsForFamilies,
+    importBindsForCheck,
 ) where
 
 import Control.Applicative ((<|>))
@@ -21,12 +22,13 @@ import Control.Monad (foldM, forM, forM_, unless, when, zipWithM)
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf)
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules)
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Fresh (freshDecEs)
+import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..), charLit, doubleBits, floatBits, intLit, wordLit)
 import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Retained (mkRetFun, sameRetVis)
-import DHCore.Dep.Scoped (checkScopedTy)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substParams, substTy, tConApp, tConSpine, termRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substTy, tConApp, tConSpine, termRepl, unmatchableTy, unreflect)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import qualified DHCore.DepImport.Family as Fam
 import DHCore.DepStep (stepExpr)
@@ -36,6 +38,7 @@ import qualified Data.Map.Lazy as LazyMap
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Nat.Dependent (Nat (..), natToInt)
+import qualified Data.Set as Set
 import GHC.Builtin.WiredIn.Prim (charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, matchabilityTy, matchabilityTyCon, matchableDataCon, unmatchableDataCon, wordRepDataConTy)
 import qualified GHC.Core as Core
@@ -44,14 +47,17 @@ import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRo
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprsFreeVars)
+import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
+import GHC.Core.SimpleOpt (defaultSimpleOpts, simpleOptExpr)
+import qualified GHC.Core.Subst as CoreSubst
 import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
 import GHC.Core.TyCon (TyCon, isAlgTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeFamilyTyCon, isUnaryClassTyCon, tyConBinders, tyConDataCons, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (coreFullView, coreView, isLiftedTypeKind, isManyTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, kindRep_maybe, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
-import GHC.Core.Utils (applyTypeToArgHoles, exprType)
+import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, platformMaxInt, platformMaxWord, platformMinInt)
@@ -63,8 +69,9 @@ import GHC.Types.Name (Name, getOccString, nameModule_maybe)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isId, isTyVar, tyVarKind, varType)
 import qualified GHC.Types.Var as Var
+import GHC.Types.Var.Env (mkInScopeSet)
 import GHC.Types.Var.Set (elemVarSet, isEmptyVarSet)
-import GHC.Unit.Module (Module)
+import GHC.Unit.Module (Module, moduleName, moduleNameString)
 import GHC.Utils.Outputable (Outputable, ppr, showSDocUnsafe)
 
 {- Note [The dependent Core subset of the importer]
@@ -276,6 +283,7 @@ an inlined group fixed point.
 data Bnd
     = BVar Var
     | BPrimVar Var
+    | BPackage Id
     | BAnon
     | BDef Id Core.CoreExpr Bool
     | BGroup Int [(Id, Ty)]
@@ -287,6 +295,7 @@ indexOf v = findIndex is
   where
     is (BVar w) = w == v
     is (BPrimVar w) = w == v
+    is (BPackage w) = w == v
     is (BDef w _ _) = w == v
     is (BGroup _ members) = any ((== v) . fst) members
     is (BDefGroup w _ _ _ _) = w == v
@@ -304,8 +313,12 @@ bndOf v env = do
 case returning field @j@.
 -}
 groupProj :: Int -> [Ty] -> Int -> Expr
-groupProj i tys j =
-    ECase (EVar (nat i)) (tys !! j) [foldr ELam (EVar (nat (length tys - 1 - j))) tys]
+groupProj i = projectGroup (EVar (nat i))
+
+-- | Select one field from a recursive group or a table of its methods.
+projectGroup :: Expr -> [Ty] -> Int -> Expr
+projectGroup table tys j =
+    ECase table (tys !! j) [foldr ELam (EVar (nat (length tys - 1 - j))) tys]
 
 -- | Inline a mutually recursive group and project member @j@.
 inlineGroup :: [Bnd] -> Int -> [(Id, Ty)] -> [(Id, Core.CoreExpr)] -> Int -> M Expr
@@ -315,7 +328,7 @@ inlineGroup env d members pairs j = do
         tags = map (const TagTm) tys
     rhss <- mapM (trExpr (BGroup d members : env) . snd) pairs
     let groupE = EFix groupTy (ECon (nat d) 0 [] tags [] [] rhss)
-    pure (ECase groupE (tys !! j) [foldr ELam (EVar (nat (length tys - 1 - j))) tys])
+    pure (projectGroup groupE tys j)
 
 {- | A reference to a variable: its de Bruijn index, a projection from a
 mutually recursive group, the inlined definition of a function with a
@@ -367,7 +380,12 @@ time then reaches a cycle. Recover the component from the definitions
 in its module and use the same fixed-point tuple as a local recursive
 group. Each member must have a closed lifted type. Translate the tuple
 in the empty context so every projection can be reused under a binder.
-The kernel still checks the generated signature and each complete term.
+The result tuple has the original member types. A separate record holds the
+open methods. Each method takes the result tuple as its first argument.
+The fixed point binds the method record once before it builds the result
+tuple. This keeps the recursive tuple out of the bodies of the other methods
+when a selector reduces. The kernel checks both declarations and all terms.
+See Note [Checking recursive source-table equations].
 -}
 
 -- | Group interface unfoldings on demand, retaining only mutual recursion.
@@ -382,6 +400,48 @@ externalGroups ext = LazyMap.map components byModule
             , (v, _) <- pairs
             ]
 
+{- | Find previously imported recursive tables called by one unfolding. An
+intervening ordinary helper can reference a table in the same module.
+-}
+tableDependencies :: St -> Module -> [Bnd] -> Core.CoreExpr -> [(Int, [(Id, Ty)], Expr)]
+tableDependencies st owner env rhs = Map.elems (visit bound Map.empty (exprAllVarNames rhs))
+  where
+    bound = Set.fromList [idName f | BGroup _ members <- env, (f, _) <- members]
+    groups = Map.findWithDefault Map.empty owner (stExternalGroups st)
+    visit _ found [] = found
+    visit seen found (name : rest)
+        | nameModule_maybe name /= Just owner || name `Set.member` seen = visit seen found rest
+        | otherwise =
+            let seen' = Set.insert name seen
+             in case known name of
+                    Just dep@(d, _, _) -> visit seen' (Map.insert d dep found) rest
+                    Nothing -> case Map.lookup name (extIds (stExt st)) >>= Core.maybeUnfoldingTemplate . realIdUnfolding of
+                        Just body -> visit seen' found (exprAllVarNames body ++ rest)
+                        Nothing -> visit seen' found rest
+    known name = do
+        ECase table@(EFix (TCon index) _) _ _ <- Map.lookup name (stExternalMembers st)
+        let d = natToInt index
+        MkDecl [] [MkCon slots] <- Map.lookup d (stDecls st)
+        tys <- mapM (\case SField ty -> Just ty; _ -> Nothing) slots
+        pairs <- Map.lookup name groups
+        if length pairs == length tys then Just (d, zip (map fst pairs) tys, table) else Nothing
+
+-- | Bind each external dependency once in the imported method.
+sharedMethod :: Module -> [Bnd] -> Ty -> (Id, Core.CoreExpr) -> M Expr
+sharedMethod owner env declared (method, rhs) = do
+    deps <- M (\st -> Right (tableDependencies st owner env rhs, st))
+    case deps of
+        [] -> trExpr env rhs
+        _ -> do
+            let local = [BGroup d members | (d, members, _) <- deps] ++ env
+            shared <- tryM $ do
+                localTy <- trTy local (idType method)
+                unless (localTy == declared) $ failM "a shared recursive table occurs in the method type"
+                trExpr local rhs
+            case shared of
+                Left _ -> trExpr env rhs
+                Right e -> pure (foldl (\body (d, _, val) -> ELet (TCon (nat d)) val body) e deps)
+
 -- | Inline the closed recursive component containing an imported identifier.
 inlineExternalGroup :: Id -> [(Id, Core.CoreExpr)] -> M Expr
 inlineExternalGroup root pairs = do
@@ -392,13 +452,21 @@ inlineExternalGroup root pairs = do
         failM "polymorphic imported recursive group"
     unless (all (isLiftedTypeKind . typeKind . idType) ids) $ failM "unlifted field in an imported recursive group"
     tys <- mapM (trTy [] . idType) ids
-    unless (all (\t -> isJust (checkScopedTy Zero Zero t)) tys) $ failM "open type in an imported recursive group"
+    unless (all (\t -> isJust (I.elaborateTy Zero Zero t)) tys) $ failM "open type in an imported recursive group"
     d <- newDecl (MkDecl [] [MkCon (map SField tys)])
     let members = zip ids tys
-    rhss <- mapM (trExpr [BGroup d members] . snd) pairs
-    let tuple = EFix (TCon (nat d)) (ECon (nat d) 0 [] (map (const TagTm) tys) [] [] rhss)
-        project j ty = ECase tuple ty [foldr ELam (EVar (nat (length ids - 1 - j))) tys]
-        projections = Map.fromList [(idName v, project j ty) | (j, (v, ty)) <- zip [0 ..] members]
+    rhss <- case nameModule_maybe (idName root) of
+        Nothing -> mapM (trExpr [BGroup d members] . snd) pairs
+        Just owner -> zipWithM (sharedMethod owner [BGroup d members]) tys pairs
+    let record = TCon (nat d)
+        methods = map (TArr unmatchableTy record) tys
+        tags = map (const TagTm) tys
+    m <- newDecl (MkDecl [] [MkCon (map SField methods)])
+    let methodTable = ECon (nat m) 0 [] tags [] [] (map (ELam record) rhss)
+        applyMethod j = EApp (projectGroup (EVar Zero) methods j) (EVar (Succ Zero))
+        fields = ECon (nat d) 0 [] tags [] [] (map applyMethod [0 .. length tys - 1])
+        tuple = EFix record (ELet (TCon (nat m)) methodTable fields)
+        projections = Map.fromList [(idName v, projectGroup tuple tys j) | (j, v) <- zip [0 ..] ids]
     M (\st -> Right ((), st{stExternalMembers = Map.union projections (stExternalMembers st)}))
     maybe (failM "missing imported group projection") pure (Map.lookup (idName root) projections)
 
@@ -751,6 +819,7 @@ sourceFun env tc = do
         cand p (BDefGroup v _ _ _ _) = [v | p v]
         cand p (BGroup _ members) = [v | (v, _) <- members, p v]
         cand _ BAnon = []
+        cand _ (BPackage _) = []
     case collect exactVar of
         v : _ -> pure (Just v)
         [] -> do
@@ -1494,8 +1563,141 @@ trReducingAxiom env co cos = do
     let Pair l r = coercionKind co
     t1 <- trTy env l
     t2 <- trTy env r
-    sig <- currentSig
-    maybe (failM ("no reduction for the axiom: " ++ pp co)) pure (joinTys sig t1 t2)
+    compact <- tryM (abstractFixAxiom env l r t1)
+    case compact of
+        Right c -> pure c
+        Left _ -> do
+            sig <- currentSig
+            maybe (failM ("no reduction for the axiom: " ++ pp co)) pure (joinTys sig t1 t2)
+
+{- Note [Checking recursive source-table equations]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A source equation for a recursive function can use other members of its
+group. Reconstruct the computation in a context that binds its recursive
+tuple. The calls on the right then have neutral heads. CoCall can convert
+their arguments without unfolding the group again.
+
+For an imported group, first check the selection of its open method using a
+variable for the method record. Then check selection from a constructor whose
+fields are variables. CoAll abstracts each calculation. CoInst supplies the
+actual record, the actual fields and the recursive tuple. Reflect each
+witness so its argument is a canonical index. The kernel checks the resulting
+coercion with the same rules as any other nominal evidence.
+-}
+
+-- | Reconstruct the equation of one member of a recursive group.
+abstractFixAxiom :: [Bnd] -> R.Type -> R.Type -> Ty -> M Co
+abstractFixAxiom env (R.TyConApp tc args) r t1 = do
+    mf <- sourceFun env tc
+    f <- maybe (failM "not a source-table function") pure mf
+    (d, members) <- case bndOf f env of
+        Just (_, BDefGroup _ d members _ _) -> pure (d, members)
+        _ -> do
+            group <- M $ \st ->
+                Right
+                    ( do
+                        modl <- nameModule_maybe (idName f)
+                        pairs <- Map.lookup modl (stExternalGroups st) >>= Map.lookup (idName f)
+                        ECase (EFix (TCon d) _) _ _ <- Map.lookup (idName f) (stExternalMembers st)
+                        Just (d, map fst pairs)
+                    , st
+                    )
+            (d, vars) <- maybe (failM "not an imported recursive method") pure group
+            tys <- mapM (trTy [] . idType) vars
+            pure (natToInt d, zip vars tys)
+    projection <- varRef env f
+    case projection of
+        ECase table@(EFix t body) field alts -> do
+            let scoped = BGroup d members : env
+                open = ECase body (shiftTy Zero field) (map (shiftE Zero) alts)
+            right <- trTy scoped r
+            sig <- currentSig
+            (front, entry, inner) <- case body of
+                ELet methodTy methodTable@(ECon md mi ts tags xs kos bodies) fields -> do
+                    j <- maybe (failM "method missing from its table") pure (elemIndex f (map fst members))
+                    let tys = map (TArr unmatchableTy t . snd) members
+                        select tab = projectGroup tab tys j
+                        symbolic = EFix t (ELet methodTy (EVar (Succ Zero)) fields)
+                        start = ECase symbolic (shiftTy Zero field) (map (shiftE Zero) alts)
+                        finish = EApp (select (EVar Zero)) symbolic
+                    input <- reflect <$> applyCallArgs (BAnon : env) (idType f) start args
+                    target <- reflect <$> applyCallArgs (BAnon : env) (idType f) finish args
+                    small <- maybe (failM "method template did not select its field") pure (joinCall sig input target)
+                    let n = length tys
+                        params = map (EVar . nat) (reverse [0 .. n - 1])
+                        argsEnv = replicate n BAnon ++ scoped
+                        selfArg = EVar (nat n)
+                        values = ECon md mi ts tags xs kos params
+                    inputField <- reflect <$> applyCallArgs argsEnv (idType f) (EApp (select values) selfArg) args
+                    targetField <- reflect <$> applyCallArgs argsEnv (idType f) (EApp (params !! j) selfArg) args
+                    selected <- maybe (failM "method table projection did not reduce") pure (joinCall sig inputField targetField)
+                    let abstractFields = foldr (CoAll unmatchableTy . KTy) selected tys
+                        instanceFields = foldl CoInst abstractFields (map reflect bodies)
+                    pure (CoInst (CoAll unmatchableTy (KTy methodTy) small) (reflect methodTable), Just instanceFields, EApp (bodies !! j) (EVar Zero))
+                _ -> do
+                    (small, _) <- maybe (failM "fixed point did not step") pure (stepTy sig t1)
+                    pure (small, Nothing, open)
+            left <- reflect <$> applyCallArgs scoped (idType f) inner args
+            c <- maybe (failM "no open reduction for method") pure (joinCall sig left right)
+            let calculation = maybe c (\p -> CoTrans p c) entry
+            pure (CoTrans front (CoInst (CoAll unmatchableTy (KTy t) calculation) (reflect table)))
+        _ -> failM "not a fixed-point projection"
+abstractFixAxiom _ _ _ _ = failM "not a source-table application"
+
+{- | Compare equal call heads before reducing their arguments independently.
+All evidence consists of ordinary congruences and checked kernel steps.
+-}
+joinCall :: Sig -> Ty -> Ty -> Maybe Co
+joinCall sig = go fuel True
+  where
+    go n leftFirst l r
+        | l == r = Just (CoRefl l)
+        | n <= 0 = Nothing
+        | otherwise = case (l, r) of
+            (TPro d j ts fs, TPro d' j' us gs)
+                | d == d' && j == j' && ts == us ->
+                    CoPro d j ts <$> fields fs gs
+            (TTm le, TTm re)
+                | (f, xs@(_ : _)) <- spine le []
+                , (g, ys) <- spine re []
+                , length xs == length ys && f == g ->
+                    CoCall f <$> fields (map argTy xs) (map argTy ys)
+            (TTm le, TTm re) ->
+                let left = Left <$> stepExpr sig le
+                    right = Right <$> stepExpr sig re
+                 in case if leftFirst then left <|> right else right <|> left of
+                        Just (Left e) -> stepLeft le e
+                        Just (Right e) -> stepRight re e
+                        Nothing -> Nothing
+            (TTm le, _) -> stepExpr sig le >>= stepLeft le
+            (_, TTm re) -> stepExpr sig re >>= stepRight re
+            _
+                | IsConSpine d ts <- tConSpine l
+                , IsConSpine j us <- tConSpine r
+                , d == j ->
+                    CoCon d <$> fields ts us
+            _ -> Nothing
+      where
+        fields ts us
+            | length ts == length us = zipWithM (go (n - 1) True) ts us
+            | otherwise = Nothing
+        stepLeft e e' = do
+            c <- go (n - 1) False (reflect e') r
+            pure (prepend (CoStep e e') c)
+        stepRight e e' = do
+            c <- go (n - 1) True l (reflect e')
+            pure (append c (CoSym (CoStep e e')))
+    spine (EApp f x) xs = spine f (x : xs)
+    spine f xs = (f, xs)
+    -- CoCall uses unreflect to reconstruct the argument. An arbitrary raw ETy
+    -- or constructor with a noncanonical field must retain its syntax.
+    argTy e@ETy{} = TTm e
+    argTy e@ECon{} = let t = reflect e in if unreflect t == e then t else TTm e
+    argTy e = reflect e
+    prepend c (CoRefl _) = c
+    prepend c d = CoTrans c d
+    append (CoRefl _) d = d
+    append c d = CoTrans c d
 
 -- | A family application accepts only nominal congruence, including under SubCo.
 trFamilyCong :: [Bnd] -> TyCon -> [R.Coercion] -> M Co
@@ -2105,14 +2307,28 @@ trExpr env expr = case expr of
             case pkg of
                 Core.Pack declared w e ->
                     EUnpackPack <$> trTy env declared <*> trTy env w <*> trExpr env e <*> trExpr (BVar payload : BVar witness : env) body
+                Core.Var owner
+                    | Just (_, BPackage _) <- bndOf owner env
+                    , Core.Case (Core.Var demanded) caseBinder result alternatives <- body
+                    , demanded == payload
+                    , let resultVars = tyCoVarsOfType result
+                    , not (witness `elemVarSet` resultVars || payload `elemVarSet` resultVars) -> do
+                        matched <- trCase (BVar payload : BVar witness : env) (Core.Var payload) caseBinder result alternatives
+                        case matched of
+                            ELet _ (EVar Zero) (ECase (EVar Zero) _ arms)
+                                | isJust (freshDecEs Zero arms)
+                                , isJust (freshDecEs (Succ Zero) arms) ->
+                                    let dropUnused = substEs Zero (termRepl (ETy TMatchability))
+                                     in EUnpackCase <$> trTy env pkgTy <*> varRef env owner <*> trTy env result <*> pure (dropUnused (dropUnused arms))
+                            _ -> unsupportedOpening
                 _
                     | let fvs = exprFreeVars body
                     , not (witness `elemVarSet` fvs || payload `elemVarSet` fvs) ->
                         -- Keep the scrutinee so the kernel checks it before erasure.
                         ELet <$> trTy env pkgTy <*> trExpr env pkg <*> (shiftE Zero <$> trExpr env body)
                 _
-                    | Just rhs <- repackBody witness payload pkgTy body ->
-                        ELet <$> trTy env pkgTy <*> trExpr env pkg <*> trExpr (BVar (setIdType payload pkgTy) : env) rhs
+                    | Just rhs <- lexicalBody witness payload pkgTy body ->
+                        ELet <$> trTy env pkgTy <*> trExpr env pkg <*> trExpr (BPackage (setIdType payload pkgTy) : env) rhs
                 _ -> unsupportedOpening
         | otherwise -> unsupportedOpening
   where
@@ -2126,19 +2342,20 @@ trExpr env expr = case expr of
                 [] -> False
     retainedAlt _ = False
 
-{- Note [Lexical repack of an opaque existential]
+{- Note [Demand and repack under a lexical existential]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A repack at the original schema, witness, and payload has the type and
 runtime representation of the unopened package. Bind the package in a
-lazy let. Replace each exact repack with that let variable. The native
+lazy let. Replace each exact repack with that let variable. A direct ordinary case
+on the payload keeps its witness binder in the arms. The native
 payload Id supplies its unique, so reject every other use of either
 private binder, including uses in lambda binder types. Under a lambda
 this keeps the package suspended until the body demands it.
 -}
 
--- | Replace exact repacks under ordinary applications and lambdas.
-repackBody :: Var -> Id -> R.Type -> Core.CoreExpr -> Maybe Core.CoreExpr
-repackBody witness payload pkgTy = go
+-- | Replace exact repacks and direct payload demands under applications and lambdas.
+lexicalBody :: Var -> Id -> R.Type -> Core.CoreExpr -> Maybe Core.CoreExpr
+lexicalBody witness payload pkgTy = go
   where
     independent e =
         let fvs = exprFreeVars e
@@ -2146,6 +2363,8 @@ repackBody witness payload pkgTy = go
     go e | independent e = Just e
     go (Core.Pack schema (R.TyVarTy w) (Core.Var p))
         | w == witness, p == payload, schema `eqType` pkgTy = Just (Core.Var (setIdType payload pkgTy))
+    go e@(Core.Case (Core.Var p) _ _ _)
+        | p == payload = Just (Core.Unpack witness payload (Core.Var (setIdType payload pkgTy)) e)
     go (Core.App f x) = Core.App <$> go f <*> go x
     go (Core.Lam b e)
         | b /= witness, b /= payload, independent (Core.Type (varType b)) = Core.Lam b <$> go e
@@ -2188,12 +2407,72 @@ trApp env expr = case Core.collectArgs expr of
                 (tyArgs, rest) = splitAt (length selTvs) args
             ts <- mapM typeArg tyArgs
             classOpApp env cls v ts rest
+    (Core.Var v, args@(Core.Type k : _))
+        | Just m <- nameModule_maybe (idName v)
+        , moduleNameString (moduleName m) == "GHC.Exists"
+        , getOccString v `elem` ["withExists", "mapExists", "uncurryExists"]
+        , isLiftedTypeKind k
+        , all (isEmptyVarSet . tyCoVarsOfType) [t | Core.Type t <- args] -> do
+            rhs <- lookupExtUnfolding v
+            case rhs of
+                Just tmpl
+                    | Core.Unpack{} <- snd (Core.collectBinders tmpl)
+                    , exprType tmpl `eqType` idType v
+                    , and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (idType v) args)) ->
+                        withSeen (idName v) $ do
+                            actuals <- mapM exposeCallback args
+                            let (binders, body) = Core.collectBinders tmpl
+                                supplied = zip binders actuals
+                                scope = mkInScopeSet (exprsFreeVars (tmpl : actuals))
+                                rest = Core.mkLams (drop (length supplied) binders) body
+                                specialized = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope supplied) rest
+                            trExpr env (simplifyCallback (simpleOptExpr defaultSimpleOpts (Core.mkApps specialized (drop (length supplied) actuals))))
+                _ -> varRef env v >>= \f -> applyCoreArgs env (idType v) f args
     (f, args) -> do
         f' <- trExpr env f
         applyCoreArgs env (exprType f) f' args
   where
     typeArg (Core.Type t) = pure t
     typeArg _ = failM "expected a type argument"
+
+{- Note [Closed applications of existential combinators]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC can leave a partial application of an existential combinator in Core.
+Instantiate its actual unfolding at the arguments supplied by the caller.
+A callback can float to a nonrecursive local definition under a visibility
+cast. Keep that cast while exposing its lambda. GHC substitutes the
+arguments without capture. The kernel then checks the result.
+-}
+
+-- | Check each supplied argument against its instantiated native domain.
+argumentFits :: Core.CoreExpr -> R.Type -> Bool
+argumentFits (Core.Type t) hole = case coreFullView hole of
+    R.ForAllTy _ (Bndr b _) _ -> isTyVar b && typeKind t `eqType` varType b
+    _ -> False
+argumentFits arg hole = case coreFullView hole of
+    R.FunTy _ _ _ dom _ -> exprType arg `eqType` dom
+    _ -> False
+
+-- | Expose a floated callback while preserving its type and visibility cast.
+exposeCallback :: Core.CoreExpr -> M Core.CoreExpr
+exposeCallback (Core.Cast e co) = (\body -> Core.Cast body co) <$> exposeCallback e
+exposeCallback e@(Core.Var v) = M $ \s ->
+    let actual = case Map.lookup (idName v) (stLocalDefs s) of
+            Just (_, rhs@Core.Lam{}, False) | exprType rhs `eqType` idType v -> rhs
+            _ -> e
+     in Right (actual, s)
+exposeCallback e = pure e
+
+-- | Instantiate a casted lambda at its real arguments inside the package opening.
+simplifyCallback :: Core.CoreExpr -> Core.CoreExpr
+simplifyCallback (Core.Lam b e) = Core.Lam b (simplifyCallback e)
+simplifyCallback (Core.Unpack w p pkg b) = Core.Unpack w p pkg (simplifyCallback b)
+simplifyCallback (Core.Pack schema w e) = Core.Pack schema w (simplifyCallback e)
+simplifyCallback e@Core.App{}
+    | (Core.Cast lam@Core.Lam{} co, args) <- Core.collectArgs e
+    , Just (args', result) <- pushCoArgs co args =
+        mkCastMCo (simpleOptExpr defaultSimpleOpts (Core.mkApps lam args')) result
+simplifyCallback e = e
 
 -- | Instantiate argument domains in one pass so dependent calls keep their expected types.
 applyCoreArgs :: [Bnd] -> R.Type -> Expr -> [Core.CoreExpr] -> M Expr
@@ -3149,7 +3428,7 @@ trLetRec env (Core.Rec [(b, rhs)] : rest) body = do
 trLetRec env (Core.Rec pairs : rest) body = do
     let vs = map fst pairs
     tys <- mapM (trLiftedTy env . idType) vs
-    unless (all (\t -> isJust (checkScopedTy Zero Zero t)) tys) $
+    unless (all (\t -> isJust (I.elaborateTy Zero Zero t)) tys) $
         failM "mutually recursive let with open type"
     d <- newDecl (MkDecl [] [MkCon (map SField tys)])
     let groupTy = TCon (nat d)
@@ -3178,13 +3457,48 @@ importBindsFor platform = importBindsForFamilies platform Fam.emptyFamilyEnv
 
 -- | Import ordinary user families against the authentic declarations loaded by GHC.
 importBindsForFamilies :: Platform -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String Imported
-importBindsForFamilies platform = importWithBounds (LiteralBounds (platformMinInt platform) (platformMaxInt platform) (platformMaxWord platform))
+importBindsForFamilies platform = importWithBounds (targetBounds platform)
+
+{- | Return the completed signature and replay bindings on demand. A driver
+can release each expression after checking it and its mutation.
+-}
+importBindsForCheck :: Platform -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String (Sig, [Either String Binding])
+importBindsForCheck platform families ext binds = do
+    let (initial, groups) = prepareImport (targetBounds platform) families ext binds
+        M signature = foldM (\env group -> snd <$> importGroup env group) [] groups >> currentSig
+    (sig, _) <- signature initial
+    pure (sig, replay initial [] groups)
+  where
+    replay _ _ [] = []
+    replay st env (group : rest) =
+        let M step = importGroup env group
+         in case step st of
+                Left err -> [Left err]
+                Right ((here, next), st') -> map Right here ++ replay st' next rest
+
+-- | Target widths for Core literals.
+targetBounds :: Platform -> LiteralBounds
+targetBounds platform = LiteralBounds (platformMinInt platform) (platformMaxInt platform) (platformMaxWord platform)
 
 -- | Use the target ranges for raw Int# and Word# literals.
 importWithBounds :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String Imported
-importWithBounds bounds families ext binds = case m (St Map.empty Map.empty 0 (externalGroups ext) Map.empty families ext localDefs localSourceTcs [] bounds) of
-    Left err -> Left err
-    Right ((bs, sig), _) -> Right (Imported sig bs)
+importWithBounds bounds families ext binds = do
+    let (initial, groups) = prepareImport bounds families ext binds
+        M run = do
+            bs <- go [] groups
+            sig <- currentSig
+            pure (Imported sig bs)
+    fst <$> run initial
+  where
+    go _ [] = pure []
+    go env (group : rest) = do
+        (here, next) <- importGroup env group
+        (here ++) <$> go next rest
+
+-- | Split the source groups and initialize the same declaration tables for both consumers.
+prepareImport :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> (St, [Core.CoreBind])
+prepareImport bounds families ext binds =
+    (St Map.empty Map.empty 0 (externalGroups ext) Map.empty families ext localDefs localSourceTcs [] bounds, splitBinds)
   where
     splitBinds = concatMap splitTop binds
     localDefs =
@@ -3203,88 +3517,92 @@ importWithBounds bounds families ext binds = case m (St Map.empty Map.empty 0 (e
             | (v, _, _) <- Map.elems localDefs
             , Just tc <- [sourceTableId_maybe v]
             ]
-    M m = do
-        bs <- go [] splitBinds
-        sig <- currentSig
-        pure (bs, sig)
     splitTop (Core.Rec pairs) = splitRecBinds pairs
     splitTop b = [b]
-    go _ [] = pure []
-    go env (Core.NonRec v rhs : rest)
-        | Just cls <- isClassOpId_maybe v
-        , isUnaryClassTyCon (classTyCon cls) = do
-            ty <- tryM (trTy env (idType v))
-            e <- tryM (classOpApp env cls v [] [])
-            (Binding (getOccString v) ty e :) <$> go (pushNoDef v ty env) rest
-        | otherwise = do
-            ty <- tryM (trTy env (idType v))
-            e <- tryM (trBinderRhs env v rhs)
-            (Binding (getOccString v) ty e :) <$> go (push v rhs False ty env) rest
-    go env (Core.Rec [(v, rhs)] : rest)
-        | Just cls <- isClassOpId_maybe v
-        , isUnaryClassTyCon (classTyCon cls) = do
-            ty <- tryM (trTy env (idType v))
-            e <- tryM (classOpApp env cls v [] [])
-            (Binding (getOccString v) ty e :) <$> go (pushNoDef v ty env) rest
-        | otherwise = do
-            ty <- tryM (trTy env (idType v))
-            let env' = push v rhs True ty env
-            e <- case ty of
-                Left err -> pure (Left err)
-                Right a -> tryM (EFix a <$> trBinderRhs (BVar v : env) v rhs)
-            (Binding (getOccString v) ty e :) <$> go env' rest
-    go env (Core.Rec pairs : rest) = do
-        let vs = map fst pairs
-        tys <- mapM (tryM . trTy env . idType) vs
-        case sequence tys of
-            Left err -> do
-                let here = [Binding (getOccString v) ty (Left err) | (v, ty) <- zip vs tys]
-                    env' = foldl (\acc (v, ty) -> pushNoDef v ty acc) env (zip vs tys)
-                (here ++) <$> go env' rest
-            Right tys' ->
-                let members = zip vs tys'
-                    groupName = intercalate "+" (map getOccString vs)
-                 in if not (all (\t -> isJust (checkScopedTy Zero Zero t)) tys')
-                        then do
-                            let msg = "mutually recursive group with open type"
-                                here = [Binding (getOccString v) (Right ty) (Left msg) | (v, ty) <- members]
-                                env' = foldl (\acc v -> BVar v : acc) env vs
-                            (here ++) <$> go env' rest
-                        else do
-                            groupRes <- tryM $ do
-                                unless (all (isLiftedTypeKind . typeKind . idType) vs) $ failM "unlifted field in a recursive group tuple"
-                                d <- newDecl (MkDecl [] [MkCon (map SField tys')])
-                                let groupTy = TCon (nat d)
-                                    tags = map (const TagTm) tys'
-                                rhss <- mapM (trExpr (BGroup d members : env) . snd) pairs
-                                pure (d, groupTy, EFix groupTy (ECon (nat d) 0 [] tags [] [] rhss))
-                            case groupRes of
-                                Left err -> do
-                                    let here = [Binding (getOccString v) (Right ty) (Left ("member of the group " ++ groupName)) | (v, ty) <- members]
-                                        env' = foldl (\acc v -> BVar v : acc) env vs
-                                    ((Binding groupName (Left err) (Left err) : here) ++) <$> go env' rest
-                                Right (d, groupTy, groupE) -> do
-                                    let projs =
-                                            [ Binding (getOccString v) (Right ty) (Right (groupProj j tys' j))
-                                            | (j, (v, ty)) <- zip [0 ..] members
-                                            ]
-                                        env' =
-                                            foldl
-                                                (\acc (j, (v, _)) -> pushGroupMember v d members pairs j acc)
-                                                (BAnon : env)
-                                                (zip [0 ..] members)
-                                    ((Binding groupName (Right groupTy) (Right groupE) : projs) ++) <$> go env' rest
-    -- A binder enters the scope of later bindings only when its type is in
-    -- the subset, so that the kernel context has a type for each entry.
-    push v rhs isRec (Right _) env
-        | Just _ <- sourceTableId_maybe v = BDef v rhs isRec : env
-        | otherwise = BVar v : env
-    push _ _ _ (Left _) env = env
-    pushNoDef v (Right _) env = BVar v : env
-    pushNoDef _ (Left _) env = env
-    pushGroupMember v d members pairs j env
-        | Just _ <- sourceTableId_maybe v = BDefGroup v d members pairs j : env
-        | otherwise = BVar v : env
+
+-- | Translate one strongly connected component and extend the source environment.
+importGroup :: [Bnd] -> Core.CoreBind -> M ([Binding], [Bnd])
+importGroup env (Core.NonRec v rhs)
+    | Just cls <- isClassOpId_maybe v
+    , isUnaryClassTyCon (classTyCon cls) = do
+        ty <- tryM (trTy env (idType v))
+        e <- tryM (classOpApp env cls v [] [])
+        pure ([Binding (getOccString v) ty e], pushNoDef v ty env)
+    | otherwise = do
+        ty <- tryM (trTy env (idType v))
+        e <- tryM (trBinderRhs env v rhs)
+        pure ([Binding (getOccString v) ty e], push v rhs False ty env)
+importGroup env (Core.Rec [(v, rhs)])
+    | Just cls <- isClassOpId_maybe v
+    , isUnaryClassTyCon (classTyCon cls) = do
+        ty <- tryM (trTy env (idType v))
+        e <- tryM (classOpApp env cls v [] [])
+        pure ([Binding (getOccString v) ty e], pushNoDef v ty env)
+    | otherwise = do
+        ty <- tryM (trTy env (idType v))
+        let env' = push v rhs True ty env
+        e <- case ty of
+            Left err -> pure (Left err)
+            Right a -> tryM (EFix a <$> trBinderRhs (BVar v : env) v rhs)
+        pure ([Binding (getOccString v) ty e], env')
+importGroup env (Core.Rec pairs) = do
+    let vs = map fst pairs
+    tys <- mapM (tryM . trTy env . idType) vs
+    case sequence tys of
+        Left err -> do
+            let here = [Binding (getOccString v) ty (Left err) | (v, ty) <- zip vs tys]
+                env' = foldl (\acc (v, ty) -> pushNoDef v ty acc) env (zip vs tys)
+            pure (here, env')
+        Right tys' ->
+            let members = zip vs tys'
+                groupName = intercalate "+" (map getOccString vs)
+             in if not (all (\t -> isJust (I.elaborateTy Zero Zero t)) tys')
+                    then do
+                        let msg = "mutually recursive group with open type"
+                            here = [Binding (getOccString v) (Right ty) (Left msg) | (v, ty) <- members]
+                            env' = foldl (\acc v -> BVar v : acc) env vs
+                        pure (here, env')
+                    else do
+                        groupRes <- tryM $ do
+                            unless (all (isLiftedTypeKind . typeKind . idType) vs) $ failM "unlifted field in a recursive group tuple"
+                            d <- newDecl (MkDecl [] [MkCon (map SField tys')])
+                            let groupTy = TCon (nat d)
+                                tags = map (const TagTm) tys'
+                            rhss <- mapM (trExpr (BGroup d members : env) . snd) pairs
+                            pure (d, groupTy, EFix groupTy (ECon (nat d) 0 [] tags [] [] rhss))
+                        case groupRes of
+                            Left err -> do
+                                let here = [Binding (getOccString v) (Right ty) (Left ("member of the group " ++ groupName)) | (v, ty) <- members]
+                                    env' = foldl (\acc v -> BVar v : acc) env vs
+                                pure (Binding groupName (Left err) (Left err) : here, env')
+                            Right (d, groupTy, groupE) -> do
+                                let projs =
+                                        [ Binding (getOccString v) (Right ty) (Right (groupProj j tys' j))
+                                        | (j, (v, ty)) <- zip [0 ..] members
+                                        ]
+                                    env' =
+                                        foldl
+                                            (\acc (j, (v, _)) -> pushGroupMember v d members pairs j acc)
+                                            (BAnon : env)
+                                            (zip [0 ..] members)
+                                pure (Binding groupName (Right groupTy) (Right groupE) : projs, env')
+
+-- A binder enters the scope of later bindings only when its type is in
+-- the subset, so that the kernel context has a type for each entry.
+push :: Var -> Core.CoreExpr -> Bool -> Either String Ty -> [Bnd] -> [Bnd]
+push v rhs isRec (Right _) env
+    | Just _ <- sourceTableId_maybe v = BDef v rhs isRec : env
+    | otherwise = BVar v : env
+push _ _ _ (Left _) env = env
+
+pushNoDef :: Var -> Either String Ty -> [Bnd] -> [Bnd]
+pushNoDef v (Right _) env = BVar v : env
+pushNoDef _ (Left _) env = env
+
+pushGroupMember :: Id -> Int -> [(Id, Ty)] -> [(Id, Core.CoreExpr)] -> Int -> [Bnd] -> [Bnd]
+pushGroupMember v d members pairs j env
+    | Just _ <- sourceTableId_maybe v = BDefGroup v d members pairs j : env
+    | otherwise = BVar v : env
 
 -- | The signature so far. See Note [Axioms as reductions].
 currentSig :: M Sig

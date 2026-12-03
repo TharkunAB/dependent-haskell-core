@@ -31,6 +31,7 @@ shiftReflect _ (ECoLamR _ _ _) = Refl
 shiftReflect _ (ECoApp _ _) = Refl
 shiftReflect _ (ECoAppR _ _) = Refl
 shiftReflect _ (EPack _ _ _) = Refl
+shiftReflect _ (EUnpackCase _ _ _ _) = Refl
 shiftReflect _ (EUnpackPack _ _ _ _) = Refl
 shiftReflect _ (ECast _ _) = Refl
 shiftReflect _ (ECastR _ _) = Refl
