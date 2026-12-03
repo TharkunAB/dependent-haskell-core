@@ -64,12 +64,12 @@ optimization levels and all 18 raw importer groups. Compiler `e4cb6e5870`
 classified 3,940 of its 4,020 standalone declarations as total (98.01%)
 across 88 modules. It left 80 unknown, including 61 in the dependent
 checker. It reported zero partial and zero assumed. The count excludes
-74 dictionary entries. The fixed corpus checked 72/128 native bindings and
-9/9 local controls. In the 57-input independent survey, 56 inputs completed
-with 196 checked and 241 skipped. The remaining producer,
-`NativeRetainedFieldPatternWrappers`, triggered a compiler panic while
-substituting a local alias. The preceding importer checked all 57 inputs
-and 207/455 bindings.
+74 dictionary entries. The importer at `a17147d` completes all 16 fixed inputs and all 57
+broad native inputs. It checks 72/128 fixed native bindings, 9/9 local
+controls and 207/455 broad native bindings. It reports zero failures and
+zero timeouts. The matcher tests that an argument is a term before asking
+GHC for its package type. This keeps erased applications out of its
+named-selector path.
 
 Run `scripts/check.sh full` with the compiler and rebuilt database below.
 The last public checkpoint at this handoff is `38805e6`. Hold full
