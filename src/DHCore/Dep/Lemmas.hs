@@ -403,6 +403,16 @@ substShiftE c s (EUnpack a0 a1 a2 a3) = case substShiftTy c s a0 of
         Refl -> case substShiftTy c s a2 of
             Refl -> case substShiftE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 of
                 Refl -> Refl
+substShiftE c s (EObservedCase a0 a1 a2 a3 a4) = case substShiftTy c s a0 of
+    Refl -> case substShiftE c s a1 of
+        Refl -> case substShiftE c s a2 of
+            Refl -> case substShiftTy c s a3 of
+                Refl -> case substShiftEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a4 of
+                    Refl -> Refl
+substShiftE c s (EObservedField a0 a1 a2) = case substShiftTy c s a0 of
+    Refl -> case substShiftE c s a1 of
+        Refl -> case substShiftE c s a2 of
+            Refl -> Refl
 substShiftE c s (EPrivateField a0 a1 a2) = case substShiftTy c s a0 of
     Refl -> case substShiftE c s a1 of
         Refl -> case substShiftE c s a2 of
@@ -846,6 +856,16 @@ shiftShiftE le (EUnpack a0 a1 a2 a3) = case shiftShiftTy le a0 of
         Refl -> case shiftShiftTy le a2 of
             Refl -> case shiftShiftE (LESucc (LESucc le)) a3 of
                 Refl -> Refl
+shiftShiftE le (EObservedCase a0 a1 a2 a3 a4) = case shiftShiftTy le a0 of
+    Refl -> case shiftShiftE le a1 of
+        Refl -> case shiftShiftE le a2 of
+            Refl -> case shiftShiftTy le a3 of
+                Refl -> case shiftShiftEs (LESucc (LESucc le)) a4 of
+                    Refl -> Refl
+shiftShiftE le (EObservedField a0 a1 a2) = case shiftShiftTy le a0 of
+    Refl -> case shiftShiftE le a1 of
+        Refl -> case shiftShiftE le a2 of
+            Refl -> Refl
 shiftShiftE le (EPrivateField a0 a1 a2) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftE le a1 of
         Refl -> case shiftShiftE le a2 of
@@ -1312,6 +1332,18 @@ shiftSubstE i c le s (EUnpack a0 a1 a2 a3) = case shiftShiftRepl (LEZero :: LE Z
                 Refl -> case shiftSubstTy i c le s a2 of
                     Refl -> case shiftSubstE (Succ (Succ i)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftRepl Zero (shiftRepl Zero s)) a3 of
                         Refl -> Refl
+shiftSubstE i c le s (EObservedCase a0 a1 a2 a3 a4) = case shiftShiftRepl (LEZero :: LE Zero i) s of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero (Succ i)) (shiftRepl Zero s) of
+        Refl -> case shiftSubstTy i c le s a0 of
+            Refl -> case shiftSubstE i c le s a1 of
+                Refl -> case shiftSubstE i c le s a2 of
+                    Refl -> case shiftSubstTy i c le s a3 of
+                        Refl -> case shiftSubstEs (Succ (Succ i)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftRepl Zero (shiftRepl Zero s)) a4 of
+                            Refl -> Refl
+shiftSubstE i c le s (EObservedField a0 a1 a2) = case shiftSubstTy i c le s a0 of
+    Refl -> case shiftSubstE i c le s a1 of
+        Refl -> case shiftSubstE i c le s a2 of
+            Refl -> Refl
 shiftSubstE i c le s (EPrivateField a0 a1 a2) = case shiftSubstTy i c le s a0 of
     Refl -> case shiftSubstE i c le s a1 of
         Refl -> case shiftSubstE i c le s a2 of
@@ -1786,6 +1818,18 @@ shiftInstE j c le t (EUnpack a0 a1 a2 a3) = case shiftShiftRepl (LEZero :: LE Ze
                 Refl -> case shiftInstTy j c le t a2 of
                     Refl -> case shiftInstE (Succ (Succ j)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftRepl Zero (shiftRepl Zero t)) a3 of
                         Refl -> Refl
+shiftInstE j c le t (EObservedCase a0 a1 a2 a3 a4) = case shiftShiftRepl (LEZero :: LE Zero c) t of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero (Succ c)) (shiftRepl Zero t) of
+        Refl -> case shiftInstTy j c le t a0 of
+            Refl -> case shiftInstE j c le t a1 of
+                Refl -> case shiftInstE j c le t a2 of
+                    Refl -> case shiftInstTy j c le t a3 of
+                        Refl -> case shiftInstEs (Succ (Succ j)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftRepl Zero (shiftRepl Zero t)) a4 of
+                            Refl -> Refl
+shiftInstE j c le t (EObservedField a0 a1 a2) = case shiftInstTy j c le t a0 of
+    Refl -> case shiftInstE j c le t a1 of
+        Refl -> case shiftInstE j c le t a2 of
+            Refl -> Refl
 shiftInstE j c le t (EPrivateField a0 a1 a2) = case shiftInstTy j c le t a0 of
     Refl -> case shiftInstE j c le t a1 of
         Refl -> case shiftInstE j c le t a2 of
@@ -2281,6 +2325,20 @@ substSubstE j c le s t (EUnpack a0 a1 a2 a3) = case shiftSubstRepl Zero c LEZero
                         Refl -> case substSubstTy j c le s t a2 of
                             Refl -> case substSubstE (Succ (Succ j)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftRepl Zero (shiftRepl Zero s)) (shiftRepl Zero (shiftRepl Zero t)) a3 of
                                 Refl -> Refl
+substSubstE j c le s t (EObservedCase a0 a1 a2 a3 a4) = case shiftSubstRepl Zero c LEZero s t of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero j) s of
+        Refl -> case shiftSubstRepl Zero (Succ c) LEZero (shiftRepl Zero s) (shiftRepl Zero t) of
+            Refl -> case shiftShiftRepl (LEZero :: LE Zero (Succ j)) (shiftRepl Zero s) of
+                Refl -> case substSubstTy j c le s t a0 of
+                    Refl -> case substSubstE j c le s t a1 of
+                        Refl -> case substSubstE j c le s t a2 of
+                            Refl -> case substSubstTy j c le s t a3 of
+                                Refl -> case substSubstEs (Succ (Succ j)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftRepl Zero (shiftRepl Zero s)) (shiftRepl Zero (shiftRepl Zero t)) a4 of
+                                    Refl -> Refl
+substSubstE j c le s t (EObservedField a0 a1 a2) = case substSubstTy j c le s t a0 of
+    Refl -> case substSubstE j c le s t a1 of
+        Refl -> case substSubstE j c le s t a2 of
+            Refl -> Refl
 substSubstE j c le s t (EPrivateField a0 a1 a2) = case substSubstTy j c le s t a0 of
     Refl -> case substSubstE j c le s t a1 of
         Refl -> case substSubstE j c le s t a2 of

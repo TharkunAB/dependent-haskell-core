@@ -3,11 +3,11 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Instantiation of ordinary case alternatives under a private type binder.
-module DHCore.Dep.Preserve.PackageCase (openCaseAtWitness (..), openNestedAtWitness (..)) where
+module DHCore.Dep.Preserve.PackageCase (openObserved (..), openCaseAtWitness (..), openNestedAtWitness (..)) where
 
 import DHCore.Arith (LE (..))
-import DHCore.Dep.Lemmas (shiftSubstTy, substShiftTy (..))
-import DHCore.Dep.Reflect (shiftCohEvidence)
+import DHCore.Dep.Lemmas (shiftSubstTy, shiftSubstTys, substShiftTy (..), substShiftTys)
+import DHCore.Dep.Reflect (shiftCohEvidence, shiftCohRepl)
 import DHCore.Dep.StepLemmas (substApplyTyArgs (..))
 import DHCore.Dep.Subst (Hit (..), SubstAt (..), altsSubst (..), kargsSubst (..), kindSubst, under)
 import DHCore.Dep.Syntax
@@ -96,3 +96,51 @@ openNestedAtWitness sig g k1 f k2 d ts ks cs w _ r arms ki kw de ld ka kr alts =
                                 (kargsSubst sig one g1 g2 (shiftRArg Zero co) (shiftE Zero (unreflect w)) ts ks [] (under sig Zero g sub) ka)
                                 kr
                                 (altsSubst sig one g1 g2 (shiftRArg Zero co) (shiftE Zero (unreflect w)) arms cs ts (shiftTy Zero (shiftTy Zero r)) (under sig Zero g sub) alts)
+
+-- | Within a case, use the observed field as scrutinee and the independent field in each arm.
+openObserved ::
+    foreach
+        (sig :: Sig)
+        (g :: List Entry)
+        (k :: Kind)
+        (d :: Nat)
+        (ts :: List Ty)
+        (ks :: List Kind)
+        (cs :: List Con)
+        (w :: Ty)
+        (current :: Expr)
+        (suspended :: Expr)
+        (r :: Ty)
+        (arms :: List Expr) ->
+    HasKind sig g w k ->
+    HasType sig g current (instTy (tConApp d ts) w) ->
+    HasType sig g suspended (instTy (tConApp d ts) w) ->
+    Lookup sig d (MkDecl ks cs) ->
+    KArgs sig (EType k : g) ts ks [] ->
+    RuntimeType sig g r ->
+    AltsOk sig (ETerm (tConApp d ts) : EType k : g) arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) ->
+    HasType sig g (ECase current r (substEs Zero (termRepl suspended) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))) r
+openObserved sig g k d ts ks cs w _ suspended r arms kw dc ds ld ka kr alts =
+    let schema = tConApp d ts
+        wsub = SZ (Is (EType k)) (HitType (Is w) kw)
+        mid = ETerm (instTy schema w) : g
+        r2 = shiftTy Zero (shiftTy Zero r)
+        actuals = substTys Zero (typeRepl w) ts
+        unit = CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
+     in case shiftCohRepl Zero unit (unreflect w) of
+            Refl -> case shiftSubstTys Zero Zero LEZero (typeRepl w) ts of
+                Refl -> case substShiftTys Zero (termRepl suspended) actuals of
+                    Refl -> case shiftSubstTy Zero Zero LEZero (typeRepl w) (shiftTy Zero r) of
+                        Refl -> case substShiftTy Zero (typeRepl w) r of
+                            Refl -> case substShiftTy Zero (termRepl suspended) r of
+                                Refl -> case substApplyTyArgs Zero (typeRepl w) (TCon d) ts of
+                                    Refl ->
+                                        let ax = altsSubst sig (Succ Zero) (ETerm schema : EType k : g) mid (RANom (shiftCo Zero unit)) (shiftE Zero (unreflect w)) arms cs (shiftTys Zero ts) r2 (under @(ETerm (tConApp d ts)) sig Zero g wsub) alts
+                                            axs = substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms
+                                            sub = SZ (Is (ETerm (instTy schema w))) (HitTerm (Is suspended) ds)
+                                         in TyCase
+                                                dc
+                                                ld
+                                                (kargsSubst sig Zero (EType k : g) g (RANom unit) (unreflect w) ts ks [] wsub ka)
+                                                kr
+                                                (altsSubst sig Zero mid g (RANom unit) suspended axs cs (shiftTys Zero actuals) (shiftTy Zero r) sub ax)

@@ -992,8 +992,10 @@ two incremental slices:
     payload. Opening a cast package uses the actual adjusted witness.
     The importer recognizes a nested package reconstructed with the same
     two witness Ids and the original payload, including its ordinary case
-    binder. Reusing the payload in a continuation or repacking it with a
-    new observable index needs a more general scoped reduction.
+    binder. A one-layer head case can also pass the original payload to a
+    continuation after the scrutinee has exposed its real witness. The
+    checked trace authenticates the target witness for every later use.
+    Repacking with a new observable index before demand remains open.
 * **Slice 8d-match (done): Matchability flags (Proposal #378).**
   * Require rigid datatype heads for nominal application projection and application-head apartness. Admit variable-head projections when both heads have checked matchable kinds. Forward congruence needs no inverse evidence.
   * The kernel preserves matchability on ordinary arrows, kind arrows, and foralls, including variable and computed flags. Strict matchability cases retain the exact constructor observed at runtime.

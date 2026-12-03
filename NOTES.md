@@ -23,6 +23,16 @@ demanded. Substitution for the outer witness takes place under the remaining
 inner binder. The arms cannot retain either old payload. Their result type
 checks in the original context.
 
+The one-layer observed case can retain the original payload in its arms.
+The first demand produces the actual witness and a terminal package. Each
+later field occurrence starts at the original package and carries a trace
+to that terminal. Determinism identifies its eventual witness. At a cast,
+package transport supplies the adjusted witness and correctly typed field.
+The source checker initializes the two package expressions to the same
+term. Only the reduction rules can introduce a suspended observed field.
+Runtime erasure projects its current occurrence. Consistency retains the
+separate witness and field projections required by the type proof.
+
 ## Finite targets and package transport
 
 Weakening a local finite source at its upper bound does not change it.

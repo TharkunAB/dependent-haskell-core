@@ -710,6 +710,8 @@ data RoleExpr rt rs e where
     RECoLamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLamR t1 t2 b)
     REPack :: RoleTy rt rs w RNom -> RoleExpr rt rs e -> RoleExpr rt rs (EPack schema w e)
     REUnpack :: RoleExpr rt rs p -> RoleExpr rt (RNom : RNom : rs) body -> RoleExpr rt rs (EUnpack schema p r body)
+    REObservedCase :: RoleExpr rt rs orig -> RoleExpr rt rs cur -> RoleExprs rt (RNom : RNom : rs) arms -> RoleExpr rt rs (EObservedCase schema orig cur r arms)
+    REObservedField :: RoleExpr rt rs cur -> RoleExpr rt rs (EObservedField schema cur terminal)
     REPrivateField :: RoleExpr rt rs current -> RoleExpr rt rs (EPrivateField schema orig current)
     REUnpackNested :: RoleExpr rt rs pkg -> RoleExprs rt (RNom : RNom : rs) arms -> RoleExpr rt rs (EUnpackNested schema pkg r arms)
     REUnpackCase :: RoleExpr rt rs pkg -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt rs (EUnpackCase schema pkg r arms)
@@ -1196,6 +1198,25 @@ data HasType sig g e a where
         HasType sig g cur (TExists f k b) ->
         StepsTo sig orig cur ->
         HasType sig g (EPrivateField (TExists f k b) orig cur) (instTy b (THidden orig))
+    -- See Note [Repeated fields at an observed witness] in DHCore.Dep.Step.
+    TyObservedCase ::
+        Is d ->
+        Is ts ->
+        HasKind sig g (TExists f k (tConApp d ts)) KType ->
+        HasType sig g orig (TExists f k (tConApp d ts)) ->
+        HasType sig g cur (TExists f k (tConApp d ts)) ->
+        StepsTo sig orig cur ->
+        Lookup sig d (MkDecl ks cs) ->
+        KArgs sig (EType k : g) ts ks [] ->
+        RuntimeType sig g r ->
+        AltsOk sig (ETerm (tConApp d ts) : EType k : g) arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) ->
+        HasType sig g (EObservedCase (TExists f k (tConApp d ts)) orig cur r arms) r
+    TyObservedField ::
+        PackedWitness sig terminal (TExists f k b) w ->
+        HasType sig g cur (TExists f k b) ->
+        HasType sig g terminal (TExists f k b) ->
+        StepsTo sig cur terminal ->
+        HasType sig g (EObservedField (TExists f k b) cur terminal) (instTy b w)
     TyUnpackNested ::
         Is d ->
         Is ts ->

@@ -3,12 +3,12 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Open the single demanded occurrence of an existential field in its finite scope.
-module DHCore.Dep.Indexed.Reduce.Package (openCase, openNested, releaseField) where
+module DHCore.Dep.Indexed.Reduce.Package (openCase, openNested, releaseField, observedCase, observedField) where
 
 import DHCore.Dep.Indexed
 import qualified DHCore.Dep.Indexed.Operations as O
-import DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), ReplacementAt (..), typeAt)
-import DHCore.Dep.Indexed.Reduce.Cast (value)
+import DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), ReplacementAt (..), termAt, typeAt)
+import DHCore.Dep.Indexed.Reduce.Value (value)
 import DHCore.Dep.Indexed.Reflect (forgetUnreflect, unreflect (..))
 import DHCore.Dep.Sig (Is (..), Sig, typeRetKindDec)
 import DHCore.Dep.Step (Step (..))
@@ -105,3 +105,34 @@ releaseField sig (TExists _ k2 body) original (ECastR (EPack (TExists f k1 decla
                 ImageTy (Is actualAt) Refl -> case instantiateType body (THidden original) of
                     ImageTy (Is privateAt) Refl -> pure (Reduced (ECastR pushedField (RCoReplay actualAt privateAt original (ECastR (EPack (TExists f k1 declared) w field) co))) (SSuspendCast trk v))
 releaseField _ _ _ _ = Nothing
+
+-- | Put the observed witness and an independent field occurrence in each arm.
+observedArms :: forall {d :: Nat} {n :: Nat}. foreach (w :: Ty (Bounds d n)) (later :: Expr (Bounds d n)) (arms :: List (Expr (Bounds (Succ (Succ d)) (Succ (Succ n))))) -> ImageEs (Bounds d n) (R.openPackArms (forgetTy w) (forgetE later) (forgetEs arms))
+observedArms w later arms = case openNestedArms w arms of
+    ImageEs (Is underField) Refl -> case termAt later of
+        At replacement Refl -> case O.forgetSubstEs FZ FZ Refl replacement underField of
+            Refl -> ImageEs (Is (O.substEs FZ FZ replacement underField)) Refl
+
+-- | Release the case scrutinee and retain the original package in each later use.
+observedCase :: forall {d :: Nat} {n :: Nat}. foreach (sig :: Sig) (schema :: Ty (Bounds d n)) (original :: Expr (Bounds d n)) (current :: Expr (Bounds d n)) (r :: Ty (Bounds d n)) (arms :: List (Expr (Bounds (Succ (Succ d)) (Succ (Succ n))))) -> Maybe (Reduced sig (Bounds d n) (R.EObservedCase (forgetTy schema) (forgetE original) (forgetE current) (forgetTy r) (forgetEs arms)))
+observedCase sig schema original current@(EPack _ w field) r arms = do
+    v <- value sig field
+    case observedArms w (EObservedField schema original current) arms of
+        ImageEs (Is as) Refl -> pure (Reduced (ECase field r as) (SObservedPack v))
+observedCase sig schema@(TExists _ k2 b2) original current@(ECastR (EPack (TExists f k1 b1) w e) co) r arms = do
+    v <- value sig e
+    case pushPackage f k1 b1 k2 b2 w e co of
+        Pushed (ImageTy (Is w2) Refl) (ImageE (Is field) Refl) -> case observedArms w2 (EObservedField schema original current) arms of
+            ImageEs (Is as) Refl -> pure (Reduced (ECase field r as) (SObservedCast v))
+observedCase _ _ _ _ _ _ = Nothing
+
+-- | A later use releases its field when its own evaluation reaches a package.
+observedField :: forall {d :: Nat} {n :: Nat}. foreach (sig :: Sig) (schema :: Ty (Bounds d n)) (current :: Expr (Bounds d n)) (terminal :: Expr (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.EObservedField (forgetTy schema) (forgetE current) (forgetE terminal)))
+observedField sig _ (EPack _ _ field) _ = do
+    v <- value sig field
+    pure (Reduced field (SObservedFieldPack v))
+observedField sig (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) _ = do
+    v <- value sig e
+    case pushPackage f k1 b1 k2 b2 w e co of
+        Pushed _ (ImageE (Is field) Refl) -> pure (Reduced field (SObservedFieldCast v))
+observedField _ _ _ _ = Nothing

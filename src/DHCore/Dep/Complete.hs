@@ -906,7 +906,28 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPack _ w e) sl ja (REPack rw re) =
         (substParamsU bs2 (eraseE e))
         (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 w RNom sl ja rw))
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EObservedField _ p _) sl ja (REObservedField rp) = joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp)
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPrivateField _ _ p) sl ja (REPrivateField rp) = joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp)
+joinRoleSubstParamsEU sig rt rs bs cs (EObservedCase _ p q _ arms) sl ja (REObservedCase rp rq ra) =
+    let x = UOpen (eraseE p) (UVar Zero)
+        w = UOpen (eraseE q) (UVar (Succ Zero))
+        xb = substParamsU bs x
+        xc = substParamsU cs x
+        wb = substParamsU bs w
+        wc = substParamsU cs w
+        jq = joinRoleSubstParamsEU sig rt rs bs cs q sl ja rq
+        jx = joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs cs p sl ja rp)
+        jw = joinNomProjection (UVar (Succ Zero)) jq
+     in case paramsObservedArms bs w x (eraseEs arms) of
+            Refl -> case paramsObservedArms cs w x (eraseEs arms) of
+                Refl ->
+                    joinNomCase
+                        (UOpen (substParamsU bs (eraseE q)) (UVar Zero))
+                        (UOpen (substParamsU cs (eraseE q)) (UVar Zero))
+                        (substParamsUs (xb : wb : bs) (eraseEs arms))
+                        (substParamsUs (xc : wc : cs) (eraseEs arms))
+                        (joinNomProjection (UVar Zero) jq)
+                        (joinRoleSubstParamsEsU sig rt (RNom : RNom : rs) (xb : wb : bs) (xc : wc : cs) arms sl (JRACons (JRNom jx) (JRACons (JRNom jw) ja)) ra)
 joinRoleSubstParamsEU sig rt rs bs cs (EUnpackNested _ pkg _ arms) sl ja (REUnpackNested rp ra) =
     let bs1 = UVar Zero : shiftUs Zero bs
         cs1 = UVar Zero : shiftUs Zero cs

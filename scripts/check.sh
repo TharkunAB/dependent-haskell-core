@@ -461,6 +461,13 @@ for lvl in $(ex_opts 0 1 2); do
   done
   if grep -Fq 'existential unpack:' <<<"$higher"; then echo "$higher"; exit 1; fi
 done
+for lvl in $(ex_opts 0 2); do
+  observed=$(run_dep_example "$ROOT/importer/examples/DepObservedCase.hs" "$lvl") || { echo "$observed"; exit 1; }
+  for binding in callback delay observed delayed; do
+    grep -q "^OK   $binding ::" <<<"$observed" || { echo "$observed"; exit 1; }
+  done
+  grep -q '^OK   callback: the kernel rejects the changed binding' <<<"$observed" || { echo "$observed"; exit 1; }
+done
 for lvl in $(ex_opts 0 1 2); do
   discarded=$(run_dep_example "$ROOT/importer/examples/DepExistsDiscard.hs" "$lvl") || {
     echo "$discarded"

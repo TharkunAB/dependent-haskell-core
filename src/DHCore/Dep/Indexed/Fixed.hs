@@ -615,6 +615,26 @@ fixedE n (EUnpack x0 x1 x2 x3) =
                             case fixedE (Succ (Succ n)) x3 of
                                 Refl ->
                                     Refl
+fixedE n (EObservedCase x0 x1 x2 x3 x4) =
+    case fixedTy n x0 of
+        Refl ->
+            case fixedE n x1 of
+                Refl ->
+                    case fixedE n x2 of
+                        Refl ->
+                            case fixedTy n x3 of
+                                Refl ->
+                                    case fixedEs (Succ (Succ n)) x4 of
+                                        Refl ->
+                                            Refl
+fixedE n (EObservedField x0 x1 x2) =
+    case fixedTy n x0 of
+        Refl ->
+            case fixedE n x1 of
+                Refl ->
+                    case fixedE n x2 of
+                        Refl ->
+                            Refl
 fixedE n (EPrivateField x0 x1 x2) =
     case fixedTy n x0 of
         Refl ->
@@ -1369,6 +1389,26 @@ recoverE n (R.EUnpack x0 x1 x2 x3) Refl =
                             case recoverE (Succ (Succ n)) x3 Refl of
                                 ImageE (Is y3) Refl ->
                                     ImageE (Is (EUnpack y0 y1 y2 y3)) Refl
+recoverE n (R.EObservedCase x0 x1 x2 x3 x4) Refl =
+    case recoverTy n x0 Refl of
+        ImageTy (Is y0) Refl ->
+            case recoverE n x1 Refl of
+                ImageE (Is y1) Refl ->
+                    case recoverE n x2 Refl of
+                        ImageE (Is y2) Refl ->
+                            case recoverTy n x3 Refl of
+                                ImageTy (Is y3) Refl ->
+                                    case recoverEs (Succ (Succ n)) x4 Refl of
+                                        ImageEs (Is y4) Refl ->
+                                            ImageE (Is (EObservedCase y0 y1 y2 y3 y4)) Refl
+recoverE n (R.EObservedField x0 x1 x2) Refl =
+    case recoverTy n x0 Refl of
+        ImageTy (Is y0) Refl ->
+            case recoverE n x1 Refl of
+                ImageE (Is y1) Refl ->
+                    case recoverE n x2 Refl of
+                        ImageE (Is y2) Refl ->
+                            ImageE (Is (EObservedField y0 y1 y2)) Refl
 recoverE n (R.EPrivateField x0 x1 x2) Refl =
     case recoverTy n x0 Refl of
         ImageTy (Is y0) Refl ->

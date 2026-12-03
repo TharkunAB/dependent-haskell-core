@@ -345,6 +345,10 @@ mutate = go []
         ECase e r alts -> (\e' -> ECase e' r alts) <$> go rvs e <|> ECase e r <$> mutateList rvs alts
         ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> go rvs e <|> ECaseR i e co r <$> mutateList rvs alts
         EPack declared w e -> EPack declared w <$> go rvs e
+        EObservedCase schema orig cur r arms ->
+            (EObservedCase schema orig cur r <$> mutateList (map (Succ . Succ) rvs) arms)
+                <|> ((\q -> EObservedCase schema q q r arms) <$> go rvs orig)
+        EObservedField{} -> Nothing
         EUnpackPack declared w e body ->
             (\e' -> EUnpackPack declared w e' body) <$> go rvs e
                 <|> EUnpackPack declared w e <$> go (map (Succ . Succ) rvs) body

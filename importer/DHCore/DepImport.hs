@@ -2373,6 +2373,12 @@ trExpr env expr = case expr of
                                 , isJust (freshDecEs (Succ Zero) arms) ->
                                     let dropUnused = substEs Zero (termRepl (ETy TMatchability))
                                      in EUnpackCase <$> trTy env pkgTy <*> varRef env owner <*> trTy env result <*> pure (dropUnused (dropUnused arms))
+                                | otherwise -> do
+                                    schema <- trTy env pkgTy
+                                    original <- varRef env owner
+                                    resultTy <- trTy env result
+                                    let body = substEs Zero (termRepl (EVar Zero)) arms
+                                    pure (EObservedCase schema original original resultTy body)
                             _ -> unsupportedOpening
                 _
                     | not (isLiftedTypeKind (varType witness))

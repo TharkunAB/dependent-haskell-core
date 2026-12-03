@@ -97,6 +97,13 @@ scopeTests =
            , ("finite private field steps the current package", step (R.EPrivateField (schema R.KType) other (R.EPack (schema R.KType) R.TMatchability lazyFlag)))
            , ("finite private field replays the original witness", step (R.EPrivateField (schema R.KType) other (R.EPack (schema R.KType) R.TMatchability flag)))
            , ("finite private field transports a cast package", step (R.EPrivateField (schema R.KType) other (R.ECastR (R.EPack (schema R.KType) R.TMatchability flag) rep)))
+           , ("finite observed case substitutes the witness and suspended field", step (observed terminal))
+           , ("finite observed case transports a cast witness", step (observed (R.ECastR terminal rep)))
+           , ("finite observed case advances its current occurrence", step (observed pending))
+           , ("finite observed field releases its own value", step (R.EObservedField observedSchema terminal terminal))
+           , ("finite observed field transports its own cast", step (R.EObservedField observedSchema (R.ECastR terminal rep) (R.ECastR terminal rep)))
+           , ("finite observed field advances its own occurrence", step (R.EObservedField observedSchema pending terminal))
+           , ("finite observed case alternatives have two private binders", not (roundTrip Zero Zero (R.EObservedCase R.TMatchability flag flag R.TMatchability [R.EVar (Succ (Succ Zero))])))
            , ("finite nested opening substitutes beneath the inner witness", step (nestedDemand (R.EPack (schema R.KType) R.TMatchability flag)))
            , ("finite nested opening transports through the outer cast", step (nestedDemand (R.ECastR (R.EPack (schema R.KType) R.TMatchability flag) rep)))
            , ("finite nested opening advances only the demanded package", step (nestedDemand (R.EPack (schema R.KType) R.TMatchability lazyFlag)))
@@ -148,6 +155,10 @@ scopeTests =
   where
     step = sameStep Zero Zero [] True
     stuck = sameStep Zero Zero [] False
+    observedSchema = schema (R.KTy R.TMatchability)
+    terminal = R.EPack observedSchema (R.TTm flag) flag
+    pending = R.EPack observedSchema (R.TTm flag) lazyFlag
+    observed current = R.EObservedCase observedSchema pending current R.TMatchability [R.EVar Zero, R.ETy (R.TVar (Succ Zero))]
     nestedDemand p = R.EUnpackNested (schema R.KType) p R.TMatchability [R.ETy (R.TVar (Succ Zero)), R.ETy (R.TVar Zero)]
     hk = R.KFun R.unmatchableTy R.KType R.KType
     schema k = R.TExists R.ExplicitExists k R.TMatchability

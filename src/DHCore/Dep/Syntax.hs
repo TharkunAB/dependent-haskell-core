@@ -56,6 +56,7 @@ module DHCore.Dep.Syntax (
     typeRepl (..),
     termRepl (..),
     openPackBody (..),
+    openPackArms (..),
     coerRepl (..),
     shiftKind (..),
     substKind (..),
@@ -571,6 +572,10 @@ data Expr
       EUnpackNested Ty Expr Ty (List Expr)
     | EUnpack Ty Expr Ty Expr
     | EPrivateField Ty Expr Expr
+    | -- | Case on a package occurrence. The arms bind the original field and real witness.
+      EObservedCase Ty Expr Expr Ty (List Expr)
+    | -- | Demand this occurrence with the witness of its recorded terminal.
+      EObservedField Ty Expr Expr
     | ECoApp Expr Co
     | ECoAppR Expr RCo
     | ECast Expr Co
@@ -687,6 +692,10 @@ termRepl e = Repl (reflect e) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KT
 openPackBody :: Ty -> Expr -> Expr -> Expr
 openPackBody w payload body =
     substE Zero (termRepl payload) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) body)
+
+-- | Substitute a real witness under the field binder, then its independent occurrence.
+openPackArms :: Ty -> Expr -> List Expr -> List Expr
+openPackArms w later arms = substEs Zero (termRepl later) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms)
 
 -- | The replacements for a coercion variable.
 coerRepl :: Co -> Repl
@@ -1022,7 +1031,9 @@ shiftE c (ECoLam t1 t2 b) = ECoLam (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c
 shiftE c (ECoLamR t1 t2 b) = ECoLamR (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (EPack ty w e) = EPack (shiftTy c ty) (shiftTy c w) (shiftE c e)
 shiftE c (EUnpack t p r body) = EUnpack (shiftTy c t) (shiftE c p) (shiftTy c r) (shiftE (Succ (Succ c)) body)
+shiftE c (EObservedField t p q) = EObservedField (shiftTy c t) (shiftE c p) (shiftE c q)
 shiftE c (EPrivateField t p q) = EPrivateField (shiftTy c t) (shiftE c p) (shiftE c q)
+shiftE c (EObservedCase t p e r arms) = EObservedCase (shiftTy c t) (shiftE c p) (shiftE c e) (shiftTy c r) (shiftEs (Succ (Succ c)) arms)
 shiftE c (EUnpackNested t e r arms) = EUnpackNested (shiftTy c t) (shiftE c e) (shiftTy c r) (shiftEs (Succ (Succ c)) arms)
 shiftE c (EUnpackCase t e r arms) = EUnpackCase (shiftTy c t) (shiftE c e) (shiftTy c r) (shiftEs (Succ c) arms)
 shiftE c (EUnpackPack ty w e body) =
@@ -1076,7 +1087,9 @@ substE c s (ECoLamR t1 t2 b) =
         (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (EPack ty w e) = EPack (substTy c s ty) (substTy c s w) (substE c s e)
 substE c s (EUnpack t p r body) = EUnpack (substTy c s t) (substE c s p) (substTy c s r) (substE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) body)
+substE c s (EObservedField t p q) = EObservedField (substTy c s t) (substE c s p) (substE c s q)
 substE c s (EPrivateField t p q) = EPrivateField (substTy c s t) (substE c s p) (substE c s q)
+substE c s (EObservedCase t p e r arms) = EObservedCase (substTy c s t) (substE c s p) (substE c s e) (substTy c s r) (substEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) arms)
 substE c s (EUnpackNested t e r arms) = EUnpackNested (substTy c s t) (substE c s e) (substTy c s r) (substEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) arms)
 substE c s (EUnpackCase t e r arms) = EUnpackCase (substTy c s t) (substE c s e) (substTy c s r) (substEs (Succ c) (shiftRepl Zero s) arms)
 substE c s (EUnpackPack ty w e body) =
@@ -1132,7 +1145,9 @@ reflect (ECoLam t1 t2 b) = TTm (ECoLam t1 t2 b)
 reflect (ECoLamR t1 t2 b) = TTm (ECoLamR t1 t2 b)
 reflect (EPack ty w e) = TTm (EPack ty w e)
 reflect (EUnpack t p r body) = TTm (EUnpack t p r body)
+reflect (EObservedField t p q) = TTm (EObservedField t p q)
 reflect (EPrivateField t p q) = TTm (EPrivateField t p q)
+reflect (EObservedCase t p e r arms) = TTm (EObservedCase t p e r arms)
 reflect (EUnpackNested t e r arms) = TTm (EUnpackNested t e r arms)
 reflect (EUnpackCase t e r arms) = TTm (EUnpackCase t e r arms)
 reflect (EUnpackPack ty w e body) = TTm (EUnpackPack ty w e body)
@@ -1418,7 +1433,15 @@ substParamsED d ts (ECoLamR t1 t2 e) =
     ECoLamR (substParamsD d ts t1) (substParamsD d ts t2) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e)
 substParamsED d ts (EPack ty w e) = EPack (substParamsD d ts ty) (substParamsD d ts w) (substParamsED d ts e)
 substParamsED d ts (EUnpack t p r body) = EUnpack (substParamsD d ts t) (substParamsED d ts p) (substParamsD d ts r) (substParamsED (Succ (Succ d)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) body)
+substParamsED d ts (EObservedField t p q) = EObservedField (substParamsD d ts t) (substParamsED d ts p) (substParamsED d ts q)
 substParamsED d ts (EPrivateField t p q) = EPrivateField (substParamsD d ts t) (substParamsED d ts p) (substParamsED d ts q)
+substParamsED d ts (EObservedCase t p e r arms) =
+    EObservedCase
+        (substParamsD d ts t)
+        (substParamsED d ts p)
+        (substParamsED d ts e)
+        (substParamsD d ts r)
+        (substParamsEsD (Succ (Succ d)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) arms)
 substParamsED d ts (EUnpackNested t e r arms) =
     EUnpackNested
         (substParamsD d ts t)

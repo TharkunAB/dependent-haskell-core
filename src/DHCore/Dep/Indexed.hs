@@ -165,6 +165,8 @@ data Expr s where
     ECoLamR :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     EPack :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
     EUnpack :: Ty (Bounds d n) -> Expr (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ (Succ d)) (Succ (Succ n))) -> Expr (Bounds d n)
+    EObservedCase :: Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n) -> Ty (Bounds d n) -> List (Expr (Bounds (Succ (Succ d)) (Succ (Succ n)))) -> Expr (Bounds d n)
+    EObservedField :: Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
     EPrivateField :: Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
     EUnpackNested :: Ty (Bounds d n) -> Expr (Bounds d n) -> Ty (Bounds d n) -> List (Expr (Bounds (Succ (Succ d)) (Succ (Succ n)))) -> Expr (Bounds d n)
     EUnpackCase :: Ty (Bounds d n) -> Expr (Bounds d n) -> Ty (Bounds d n) -> List (Expr (Bounds (Succ d) (Succ n))) -> Expr (Bounds d n)
@@ -299,6 +301,8 @@ forgetE (ECoLam x0 x1 x2) = R.ECoLam (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (ECoLamR x0 x1 x2) = R.ECoLamR (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (EPack x0 x1 x2) = R.EPack (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (EUnpack x0 x1 x2 x3) = R.EUnpack (forgetTy x0) (forgetE x1) (forgetTy x2) (forgetE x3)
+forgetE (EObservedCase x0 x1 x2 x3 x4) = R.EObservedCase (forgetTy x0) (forgetE x1) (forgetE x2) (forgetTy x3) (forgetEs x4)
+forgetE (EObservedField x0 x1 x2) = R.EObservedField (forgetTy x0) (forgetE x1) (forgetE x2)
 forgetE (EPrivateField x0 x1 x2) = R.EPrivateField (forgetTy x0) (forgetE x1) (forgetE x2)
 forgetE (EUnpackNested x0 x1 x2 x3) = R.EUnpackNested (forgetTy x0) (forgetE x1) (forgetTy x2) (forgetEs x3)
 forgetE (EUnpackCase x0 x1 x2 x3) = R.EUnpackCase (forgetTy x0) (forgetE x1) (forgetTy x2) (forgetEs x3)
@@ -758,6 +762,18 @@ elaborateE d n (R.EUnpack x0 x1 x2 x3) =
             elaborateTy d n x2 >>=? \(ImageTy (Is y2) Refl) ->
                 elaborateE (Succ (Succ d)) (Succ (Succ n)) x3 >>=? \(ImageE (Is y3) Refl) ->
                     Just (ImageE (Is (EUnpack y0 y1 y2 y3)) Refl)
+elaborateE d n (R.EObservedCase x0 x1 x2 x3 x4) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateE d n x1 >>=? \(ImageE (Is y1) Refl) ->
+            elaborateE d n x2 >>=? \(ImageE (Is y2) Refl) ->
+                elaborateTy d n x3 >>=? \(ImageTy (Is y3) Refl) ->
+                    elaborateEs (Succ (Succ d)) (Succ (Succ n)) x4 >>=? \(ImageEs (Is y4) Refl) ->
+                        Just (ImageE (Is (EObservedCase y0 y1 y2 y3 y4)) Refl)
+elaborateE d n (R.EObservedField x0 x1 x2) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateE d n x1 >>=? \(ImageE (Is y1) Refl) ->
+            elaborateE d n x2 >>=? \(ImageE (Is y2) Refl) ->
+                Just (ImageE (Is (EObservedField y0 y1 y2)) Refl)
 elaborateE d n (R.EPrivateField x0 x1 x2) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateE d n x1 >>=? \(ImageE (Is y1) Refl) ->

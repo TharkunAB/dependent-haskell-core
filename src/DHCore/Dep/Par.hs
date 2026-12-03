@@ -1895,6 +1895,18 @@ stepParNom sig e st = case st of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SPackCong st' -> case e of
         EPack _ w payload -> PNPack (parNomRefl (eraseTy w)) (stepParNom sig payload st')
+    SObservedScrut st -> case e of EObservedCase _ p q _ arms -> advanceObservation (eraseE p) (eraseE q) (eraseEs arms) (stepParNom sig q st)
+    SObservedPack _ -> case e of
+        EObservedCase schema p cur@(EPack _ w x) _ arms -> case eraseOpenArms w (EObservedField schema p cur) arms of
+            Refl -> releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms)
+    SObservedCast _ -> case e of
+        EObservedCase schema@(TExists _ k2 _) p cur@(ECastR pkg@(EPack (TExists _ k1 _) w x) co) _ arms ->
+            let mark = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+             in case erasedPackWitness k2 w mark of
+                    Refl -> case eraseOpenArms (adjustPackWitness k2 w mark) (EObservedField schema p cur) arms of Refl -> releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms)
+    SObservedFieldScrut st -> case e of EObservedField _ q _ -> PNOpen (stepParNom sig q st) PNVar
+    SObservedFieldPack _ -> case e of EObservedField _ (EPack _ w x) _ -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
+    SObservedFieldCast _ -> case e of EObservedField _ (ECastR (EPack _ w x) _) _ -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
     SNestedScrut st' -> case e of
         EUnpackNested _ pkg _ arms -> PNOpen (stepParNom sig pkg st') (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
     SNestedPack _ -> case e of
@@ -3058,6 +3070,21 @@ parRoleSubstParamsE sig rt rs bs sl (EPack _ w e) (REPack rw re) pras =
     PNPack
         (unPRoleNom (parRoleSubstParams sig rt rs bs sl w RNom rw pras))
         (parRoleSubstParamsE sig rt rs bs sl e re pras)
+parRoleSubstParamsE sig rt rs bs sl (EObservedField _ cur _) (REObservedField rq) pras = PNOpen (parRoleSubstParamsE sig rt rs bs sl cur rq pras) PNVar
+parRoleSubstParamsE sig rt rs bs sl (EObservedCase _ p q _ arms) (REObservedCase rp rq ra) pras =
+    let w = UOpen (eraseE q) (UVar (Succ Zero))
+        x = UOpen (eraseE p) (UVar Zero)
+        pq = parRoleSubstParamsE sig rt rs bs sl q rq pras
+        px = PNOpen (parRoleSubstParamsE sig rt rs bs sl p rp pras) PNVar
+        pw = PNOpen pq PNVar
+        bs2 = substParamsU bs x : substParamsU bs w : bs
+     in case parRoleArgsTarget sig rt rs bs pras of
+            Is cs -> case paramsObservedArms bs w x (eraseEs arms) of
+                Refl -> case paramsObservedArms cs w x (eraseEs arms) of
+                    Refl ->
+                        PNCase
+                            (PNOpen pq PNVar)
+                            (parRoleSubstParamsEs sig rt (RNom : RNom : rs) bs2 sl arms ra (PRACons (PRoleNom px) (PRACons (PRoleNom pw) pras)))
 parRoleSubstParamsE sig rt rs bs sl (EPrivateField _ _ cur) (REPrivateField rp) pras = PNOpen (parRoleSubstParamsE sig rt rs bs sl cur rp pras) PNVar
 parRoleSubstParamsE sig rt rs bs sl (EUnpack _ pkg _ body) (REUnpack rp rb) pras =
     case parRoleArgsTarget sig rt rs bs pras of
@@ -4297,3 +4324,53 @@ nomJoinFromRep :: JoinRep sig rt (UNom a) (UNom b) -> JoinNom sig a b
 nomJoinFromRep (Rew.MkJoin x y) = case fromNomRep x of
     FromNomRep sa -> case fromNomRep y of
         FromNomRep sb -> Rew.MkJoin sa sb
+
+-- | In every arm, substitute the fresh field occurrence after the weakened witness.
+stepObservedArms ::
+    foreach (p :: U) (sw :: U) (arms :: List U) ->
+    ParNom sig p p' ->
+    ParNom sig sw sw' ->
+    ParsNom sig (substUs Zero p (substUs (Succ Zero) sw arms)) (substUs Zero p' (substUs (Succ Zero) sw' arms))
+stepObservedArms _ _ [] _ _ = PNNil
+stepObservedArms p sw (a : as) sp swp =
+    PNCons (parNomSubst Zero p sp (substU (Succ Zero) sw a) (parNomSubst (Succ Zero) sw swp a (parNomRefl a))) (stepObservedArms p sw as sp swp)
+
+-- | A package step advances its field and every occurrence of its projected witness.
+advanceObservation ::
+    foreach (orig :: U) (cur :: U) (arms :: List U) ->
+    ParNom sig cur next ->
+    ParNom
+        sig
+        (UCase (UOpen cur (UVar Zero)) (substUs Zero (UOpen orig (UVar Zero)) (substUs (Succ Zero) (shiftU Zero (UOpen cur (UVar (Succ Zero)))) arms)))
+        (UCase (UOpen next (UVar Zero)) (substUs Zero (UOpen orig (UVar Zero)) (substUs (Succ Zero) (shiftU Zero (UOpen next (UVar (Succ Zero)))) arms)))
+advanceObservation orig cur arms st =
+    PNCase
+        (PNOpen st PNVar)
+        ( stepObservedArms
+            (UOpen orig (UVar Zero))
+            (shiftU Zero (UOpen cur (UVar (Succ Zero))))
+            arms
+            (PNOpen (parNomRefl orig) PNVar)
+            (parNomShift Zero (UOpen cur (UVar (Succ Zero))) (PNOpen st PNVar))
+        )
+
+-- | A package WHNF contracts both projections; the later field occurrences stay at orig.
+releaseObservation ::
+    foreach (orig :: U) (w :: U) (e :: U) (arms :: List U) ->
+    ParNom
+        sig
+        (UCase (UOpen (UPack w e) (UVar Zero)) (substUs Zero (UOpen orig (UVar Zero)) (substUs (Succ Zero) (shiftU Zero (UOpen (UPack w e) (UVar (Succ Zero)))) arms)))
+        (UCase e (substUs Zero (UOpen orig (UVar Zero)) (substUs (Succ Zero) (shiftU Zero w) arms)))
+releaseObservation orig w e arms = case substShiftU Zero e w of
+    Refl ->
+        let payload = PNUnpack (parNomRefl w) (parNomRefl e) PNVar
+            witness = PNUnpack (parNomRefl w) (parNomRefl e) PNVar
+         in PNCase
+                payload
+                ( stepObservedArms
+                    (UOpen orig (UVar Zero))
+                    (shiftU Zero (UOpen (UPack w e) (UVar (Succ Zero))))
+                    arms
+                    (PNOpen (parNomRefl orig) PNVar)
+                    (parNomShift Zero (UOpen (UPack w e) (UVar (Succ Zero))) witness)
+                )

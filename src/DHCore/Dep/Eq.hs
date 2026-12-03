@@ -665,6 +665,24 @@ eqE (EUnpack a0 a1 a2 a3) (EUnpack b0 b1 b2 b3) = case eqTy a0 b0 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
+eqE (EObservedCase a0 a1 a2 a3 a4) (EObservedCase b0 b1 b2 b3 b4) = case eqTy a0 b0 of
+    Just Refl -> case eqE a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> case eqTy a3 b3 of
+                Just Refl -> case eqEs a4 b4 of
+                    Just Refl -> Just Refl
+                    Nothing -> Nothing
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EObservedField a0 a1 a2) (EObservedField b0 b1 b2) = case eqTy a0 b0 of
+    Just Refl -> case eqE a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqE (EPrivateField a0 a1 a2) (EPrivateField b0 b1 b2) = case eqTy a0 b0 of
     Just Refl -> case eqE a1 b1 of
         Just Refl -> case eqE a2 b2 of

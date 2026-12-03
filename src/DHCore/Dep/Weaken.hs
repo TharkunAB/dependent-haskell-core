@@ -616,6 +616,28 @@ tyWk sig c g (EUnpack schema@(TExists _ k b) p r body) ins (TyUnpack trk ks dp d
 tyWk sig c g (EPrivateField schema@(TExists _ k b) orig cur) ins (TyPrivateField trk ks dp dq tr) =
     case shiftWitnessInst c (THidden orig) b of
         Refl -> TyPrivateField (shiftKindTRK @c trk) (kindWk sig c g schema ins ks) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (traceShift sig c orig tr)
+tyWk sig c g (EObservedField schema@(TExists _ _ b) q z) ins (TyObservedField obs dq dz tr) = case witnessOfPack z schema obs of
+    Is w -> case shiftWitnessInst c w b of
+        Refl -> TyObservedField (witnessShift sig c z schema obs) (tyWk sig c g q ins dq) (tyWk sig c g z ins dz) (traceShift sig c q tr)
+tyWk sig c g (EObservedCase schema@(TExists _ k b) p q r arms) ins (TyObservedCase (Is d) (Is ts) ks dp dq tr l ka kr da) =
+    case shiftApplyTyArgs (Succ c) (TCon d) ts of
+        Refl -> case shiftShiftTys (LEZero :: LE Zero (Succ c)) ts of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
+                Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                    Refl -> case declKinds sig l of
+                        Is kinds -> case consVal sig l of
+                            Is cs ->
+                                TyObservedCase
+                                    (Is d)
+                                    (Is (shiftTys (Succ c) ts))
+                                    (kindWk sig c g schema ins ks)
+                                    (tyWk sig c g p ins dp)
+                                    (tyWk sig c g q ins dq)
+                                    (traceShift sig c p tr)
+                                    l
+                                    (kargsWk sig (Succ c) (EType k : g) ts kinds [] (InsS ins) ka)
+                                    (runtimeWk sig c g r ins kr)
+                                    (altsWk sig (Succ (Succ c)) (ETerm b : EType k : g) arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) (InsS (InsS ins)) da)
 tyWk sig c g (EUnpackNested schema@(TExists _ k1 (TExists _ k2 _)) p r arms) ins (TyUnpackNested (Is d) (Is ts) ks dp l ka kr da) =
     case shiftApplyTyArgs (Succ (Succ c)) (TCon d) ts of
         Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of

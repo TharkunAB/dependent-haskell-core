@@ -50,6 +50,7 @@ import DHCore.Dep.Complete (
  )
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (coRight, pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight)
+import DHCore.Dep.EraseThm.Step (stepTarget)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Preserve.Inversion (CoEndsOk (..), RCoEndsOk (..), SplitAppKind (..), coEndsOk, rcoEndsOk, splitAppKind)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
@@ -118,6 +119,22 @@ progressWith sig ws rt lr (EPrivateField schema@(TExists h k b) orig cur) (TyPri
                 TyCastR TyPack{} _ _ -> case source of
                     TExists f k1 b1 -> case pushedParts f k1 b1 k b w field gamma of
                         Is2 w2 e2 -> Next (ECastR e2 (RCoReplay (instTy b w2) (instTy b (THidden orig)) orig cur)) (SSuspendCast trk fieldValue)
+progressWith sig ws rt lr (EObservedCase schema@(TExists h k2 b2) orig p r arms) (TyObservedCase _ _ _ _ dp _ _ _ _ _) =
+    case progressWith sig ws rt lr p dp of
+        Next p2 st -> Next (EObservedCase schema orig p2 r arms) (SObservedScrut st)
+        Done val -> case observePackage sig rt ws lr h k2 b2 p val dp of
+            VisiblePackage (BareWitness v) -> case p of EPack _ w e -> Next (ECase e r (openPackArms w (EObservedField schema orig p) arms)) (SObservedPack v)
+            VisiblePackage (CastWitness v) -> case p of
+                ECastR (EPack (TExists f k1 b1) w e) co -> case pushedParts f k1 b1 k2 b2 w e co of
+                    Is2 w2 e2 -> Next (ECase e2 r (openPackArms w2 (EObservedField schema orig p) arms)) (SObservedCast v)
+progressWith sig _ _ _ (EObservedField schema@(TExists _ k2 b2) p end) (TyObservedField obs _ _ tr) =
+    case tr of
+        StarStep st _ -> case stepTarget sig p st of Is q -> Next (EObservedField schema q end) (SObservedFieldScrut st)
+        StarRefl -> case obs of
+            BareWitness v -> case p of EPack _ _ e -> Next e (SObservedFieldPack v)
+            CastWitness v -> case p of
+                ECastR (EPack (TExists f k1 b1) w e) co -> case pushedParts f k1 b1 k2 b2 w e co of
+                    Is2 _ e2 -> Next e2 (SObservedFieldCast v)
 progressWith sig ws rt lr (EUnpackNested schema@(TExists h k2 b2) p r arms) (TyUnpackNested _ _ _ dp _ _ _ _) =
     case progressWith sig ws rt lr p dp of
         Next p' st -> Next (EUnpackNested schema p' r arms) (SNestedScrut st)

@@ -57,7 +57,7 @@ import DHCore.Dep.Preserve.Inversion (
  )
 import DHCore.Dep.Preserve.Open (openVisible)
 import DHCore.Dep.Preserve.Package (pushedPackageTyping)
-import DHCore.Dep.Preserve.PackageCase (openCaseAtWitness, openNestedAtWitness)
+import DHCore.Dep.Preserve.PackageCase (openCaseAtWitness, openNestedAtWitness, openObserved)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (RetFunView (..), retFunView, retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
@@ -81,6 +81,7 @@ import DHCore.Dep.StepLemmas (
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Subst
 import DHCore.Dep.Syntax
+import DHCore.Dep.Trace (observedTerminal, remainingTrace)
 import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -1019,6 +1020,8 @@ stepReflect (ECastR _ _) _ = Refl
 stepReflect (EPack _ _ _) _ = Refl
 stepReflect (EUnpack _ _ _ _) _ = Refl
 stepReflect (EPrivateField _ _ _) _ = Refl
+stepReflect (EObservedCase _ _ _ _ _) _ = Refl
+stepReflect (EObservedField _ _ _) _ = Refl
 stepReflect (EUnpackNested _ _ _ _) _ = Refl
 stepReflect (EUnpackCase _ _ _ _) _ = Refl
 stepReflect (EUnpackPack _ _ _ _) _ = Refl
@@ -1232,6 +1235,25 @@ preserve sig ws (EPrivateField (TExists _ k b) orig (ECastR (EPack (TExists f k1
         kr = kindSubst sig Zero [EType k] [] (RANom (CoRefl unitBody)) (unreflect token) b (SZ (Is (EType k)) (HitType (Is token) (KHidden trk dp))) kb
      in case pushedPackageTyping sig f k1 b1 k b w e gamma ws v src target dc of
             (kw, de) -> TyCastR de (RCReplay trk (CastWitness v) dp dq kw tr) kr
+preserve sig ws (EObservedCase _ _ p _ _) (TyObservedCase d ts ks orig dp tr l ka kr da) (SObservedScrut st) =
+    TyObservedCase d ts ks orig (preserve sig ws p dp st) (starTrans tr (starSingle st)) l ka kr da
+preserve sig _ (EObservedCase schema@(TExists _ k _) orig cur@(EPack _ w e) r arms) (TyObservedCase (Is d) (Is ts) _ dorig dp@(TyPack _ kw df) tr l ka kr da) (SObservedPack v) =
+    case lookupVal sig l of
+        Is (MkDecl kinds cs) -> openObserved sig [] k d ts kinds cs w e (EObservedField schema orig cur) r arms kw df (TyObservedField (BareWitness v) dorig dp tr) l ka kr da
+preserve sig ws (EObservedCase schema@(TExists _ k2 b2) orig cur@(ECastR (EPack (TExists f k1 b1) w e) gamma) r arms) (TyObservedCase (Is d) (Is ts) target dorig dp@(TyCastR src@TyPack{} dc _) tr l ka kr da) (SObservedCast v) =
+    case pushedParts f k1 b1 k2 b2 w e gamma of
+        Is2 w2 e2 -> case pushedPackageTyping sig f k1 b1 k2 b2 w e gamma ws v src target dc of
+            (kw, df) -> case lookupVal sig l of
+                Is (MkDecl kinds cs) -> openObserved sig [] k2 d ts kinds cs w2 e2 (EObservedField schema orig cur) r arms kw df (TyObservedField (CastWitness v) dorig dp tr) l ka kr da
+preserve sig ws (EObservedField _ cur _) (TyObservedField obs dq dz tr) (SObservedFieldScrut st) =
+    TyObservedField obs (preserve sig ws cur dq st) dz (remainingTrace st tr obs)
+preserve _ _ (EObservedField _ _ _) (TyObservedField obs dq _ tr) (SObservedFieldPack v) =
+    case observedTerminal tr obs (VPack v) of Refl -> case obs of BareWitness _ -> case dq of TyPack _ _ df -> df
+preserve sig ws (EObservedField (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w e) gamma) _) (TyObservedField obs dq _ tr) (SObservedFieldCast v) =
+    case observedTerminal tr obs (VCastR (CRVPack v)) of
+        Refl -> case obs of
+            CastWitness _ -> case dq of
+                TyCastR src@TyPack{} dc target -> case pushedPackageTyping sig f k1 b1 k2 b2 w e gamma ws v src target dc of (_, df) -> df
 preserve sig ws (EUnpackNested _ p _ _) (TyUnpackNested d ts ks dp l ka kr da) (SNestedScrut st) = TyUnpackNested d ts ks (preserve sig ws p dp st) l ka kr da
 preserve sig _ (EUnpackNested (TExists _ k1 (TExists h k2 _)) (EPack _ w e) r arms) (TyUnpackNested (Is d) (Is ts) (KExists _ ki) (TyPack _ kw de) l ka kr da) (SNestedPack _) =
     case lookupVal sig l of Is (MkDecl kinds cs) -> openNestedAtWitness sig [] k1 h k2 d ts kinds cs w e r arms ki kw de l ka kr da

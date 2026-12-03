@@ -93,6 +93,20 @@ alternatives and extends its coercion with 'CoStep' when its scrutinee
 steps ('SCaseRScrut'); see Note [Retained matches] in "DHCore.Dep.Typing".
 -}
 
+{- Note [Repeated fields at an observed witness]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+An ordinary case demands one occurrence of the package. At a package
+value its actual witness can instantiate all the case alternatives.
+A cast package supplies its witness at the target binder kind.
+
+EObservedField retains the original package as the starting expression
+for each captured payload. Its typing derivation records a trace from
+the current occurrence to the known terminal package. Every step
+advances that occurrence alone. At a value, determinism identifies
+the terminal package and its witness. The field can then be released
+at the instantiated schema. See DHCore.Dep.Trace.
+-}
+
 -- | The known witness of a concrete package WHNF, optionally behind a cast.
 type PackedWitness :: Sig -> Expr -> Ty -> Ty -> Type
 data PackedWitness sig p schema w where
@@ -363,6 +377,31 @@ data Step sig e e' where
             sig
             (EPrivateField (TExists h k b) orig (ECastR (EPack (TExists f k1 b1) w e) co))
             (ECastR (PushedPayload f k1 b1 k b w e co) (RCoReplay (instTy b (PushedWitness f k1 b1 k w e co)) (instTy b (THidden orig)) orig (ECastR (EPack (TExists f k1 b1) w e) co)))
+    SObservedScrut :: Step sig p q -> Step sig (EObservedCase schema orig p r arms) (EObservedCase schema orig q r arms)
+    SObservedPack ::
+        Value sig e ->
+        Step
+            sig
+            (EObservedCase schema orig (EPack declared w e) r arms)
+            (ECase e r (openPackArms w (EObservedField schema orig (EPack declared w e)) arms))
+    SObservedCast ::
+        Value sig e ->
+        Step
+            sig
+            (EObservedCase (TExists h k2 b2) orig (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
+            ( ECase
+                (PushedPayload f k1 b1 k2 b2 w e co)
+                r
+                (openPackArms (PushedWitness f k1 b1 k2 w e co) (EObservedField (TExists h k2 b2) orig (ECastR (EPack (TExists f k1 b1) w e) co)) arms)
+            )
+    SObservedFieldScrut :: Step sig cur next -> Step sig (EObservedField schema cur terminal) (EObservedField schema next terminal)
+    SObservedFieldPack :: Value sig e -> Step sig (EObservedField schema (EPack declared w e) terminal) e
+    SObservedFieldCast ::
+        Value sig e ->
+        Step
+            sig
+            (EObservedField (TExists h k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) terminal)
+            (PushedPayload f k1 b1 k2 b2 w e co)
     SNestedScrut :: Step sig p q -> Step sig (EUnpackNested schema p r arms) (EUnpackNested schema q r arms)
     SNestedPack ::
         Value sig e ->
@@ -580,18 +619,32 @@ stepUnique (SSuspendScrut s) (SSuspendPack _ v) = valueNoStep (VPack v) s
 stepUnique (SSuspendPack _ v) (SSuspendScrut s) = valueNoStep (VPack v) s
 stepUnique (SSuspendScrut s) (SSuspendCast _ v) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique (SSuspendCast _ v) (SSuspendScrut s) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SObservedScrut s) (SObservedScrut t) = case stepUnique s t of Refl -> Refl
+stepUnique (SObservedFieldScrut s) (SObservedFieldScrut t) = case stepUnique s t of Refl -> Refl
 stepUnique (SNestedScrut s) (SNestedScrut t) = case stepUnique s t of Refl -> Refl
 stepUnique (SOpenCaseScrut s) (SOpenCaseScrut t) = case stepUnique s t of Refl -> Refl
+stepUnique (SObservedPack _) (SObservedPack _) = Refl
+stepUnique (SObservedFieldPack _) (SObservedFieldPack _) = Refl
 stepUnique (SNestedPack _) (SNestedPack _) = Refl
 stepUnique (SOpenCasePack _) (SOpenCasePack _) = Refl
+stepUnique (SObservedCast _) (SObservedCast _) = Refl
+stepUnique (SObservedFieldCast _) (SObservedFieldCast _) = Refl
 stepUnique (SNestedCast _) (SNestedCast _) = Refl
 stepUnique (SOpenCaseCast _) (SOpenCaseCast _) = Refl
+stepUnique (SObservedScrut s) (SObservedPack v) = valueNoStep (VPack v) s
+stepUnique (SObservedFieldScrut s) (SObservedFieldPack v) = valueNoStep (VPack v) s
 stepUnique (SNestedScrut s) (SNestedPack v) = valueNoStep (VPack v) s
 stepUnique (SOpenCaseScrut s) (SOpenCasePack v) = valueNoStep (VPack v) s
+stepUnique (SObservedPack v) (SObservedScrut s) = valueNoStep (VPack v) s
+stepUnique (SObservedFieldPack v) (SObservedFieldScrut s) = valueNoStep (VPack v) s
 stepUnique (SNestedPack v) (SNestedScrut s) = valueNoStep (VPack v) s
 stepUnique (SOpenCasePack v) (SOpenCaseScrut s) = valueNoStep (VPack v) s
+stepUnique (SObservedScrut s) (SObservedCast v) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SObservedFieldScrut s) (SObservedFieldCast v) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique (SNestedScrut s) (SNestedCast v) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique (SOpenCaseScrut s) (SOpenCaseCast v) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SObservedCast v) (SObservedScrut s) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SObservedFieldCast v) (SObservedFieldScrut s) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique (SNestedCast v) (SNestedScrut s) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique (SOpenCaseCast v) (SOpenCaseScrut s) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique SUnpackPack SUnpackPack = Refl

@@ -43,6 +43,8 @@ module DHCore.Dep.Erase (
     erasedPackWitness (..),
     paramsOpenU (..),
     eraseOpenPackBody (..),
+    eraseOpenArms (..),
+    paramsObservedArms (..),
     eraseSubstKind (..),
     eraseSubstTy (..),
     eraseSubstE (..),
@@ -265,8 +267,13 @@ eraseE (ECast e _) = eraseE e
 eraseE (ECastR e _) = eraseE e
 eraseE (ELit l) = ULit l
 eraseE (EPack _ w e) = UPack (eraseTy w) (eraseE e)
+eraseE (EObservedField _ pkg _) = UOpen (eraseE pkg) (UVar Zero)
 eraseE (EPrivateField _ _ pkg) = UOpen (eraseE pkg) (UVar Zero)
 eraseE (EUnpack _ pkg _ body) = UApp (ULam (substU (Succ Zero) (shiftU Zero (UOpen (eraseE pkg) (UVar (Succ Zero)))) (eraseE body))) (UOpen (eraseE pkg) (UVar Zero))
+eraseE (EObservedCase _ orig cur _ arms) =
+    UCase
+        (UOpen (eraseE cur) (UVar Zero))
+        (substUs Zero (UOpen (eraseE orig) (UVar Zero)) (substUs (Succ Zero) (shiftU Zero (UOpen (eraseE cur) (UVar (Succ Zero)))) (eraseEs arms)))
 eraseE (EUnpackNested _ p _ arms) = UOpen (eraseE p) (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms)))))
 eraseE (EUnpackCase _ pkg _ arms) = UOpen (eraseE pkg) (UCase (UVar Zero) (shiftUs Zero (eraseEs arms)))
 eraseE (EUnpackPack _ w e body) =
@@ -304,6 +311,8 @@ eraseReflect (ECast _ _) = Refl
 eraseReflect (ECastR _ _) = Refl
 eraseReflect (ELit _) = Refl
 eraseReflect (EPack _ _ _) = Refl
+eraseReflect (EObservedField _ _ _) = Refl
+eraseReflect (EObservedCase _ _ _ _ _) = Refl
 eraseReflect (EPrivateField _ _ _) = Refl
 eraseReflect (EUnpack _ _ _ _) = Refl
 eraseReflect (EUnpackNested _ _ _ _) = Refl
@@ -503,7 +512,12 @@ eraseShiftE _ (ELit _) = Refl
 eraseShiftE c (EPack _ w e) = case eraseShiftTy c w of
     Refl -> case eraseShiftE c e of
         Refl -> Refl
+eraseShiftE c (EObservedField _ pkg _) = case eraseShiftE c pkg of Refl -> Refl
 eraseShiftE c (EPrivateField _ _ pkg) = case eraseShiftE c pkg of Refl -> Refl
+eraseShiftE c (EObservedCase _ p q _ arms) = case eraseShiftE c p of
+    Refl -> case eraseShiftE c q of
+        Refl -> case eraseShiftEs (Succ (Succ c)) arms of
+            Refl -> case shiftOpenUs c (UOpen (eraseE q) (UVar (Succ Zero))) (UOpen (eraseE p) (UVar Zero)) (eraseEs arms) of Refl -> Refl
 eraseShiftE c (EUnpackNested _ p _ arms) = case eraseShiftE c p of
     Refl -> case eraseShiftEs (Succ (Succ c)) arms of
         Refl -> case shiftShiftUs (LEZero :: LE Zero (Succ (Succ (Succ c)))) (shiftUs (Succ Zero) (eraseEs arms)) of
@@ -702,7 +716,16 @@ eraseSubstE _ _ _ (ELit _) = Refl
 eraseSubstE c k0 e0 (EPack _ w e) = case eraseSubstTy c k0 e0 w of
     Refl -> case eraseSubstE c k0 e0 e of
         Refl -> Refl
+eraseSubstE c k0 e0 (EObservedField _ pkg _) = case eraseSubstE c k0 e0 pkg of Refl -> Refl
 eraseSubstE c k0 e0 (EPrivateField _ _ pkg) = case eraseSubstE c k0 e0 pkg of Refl -> Refl
+eraseSubstE c k0 e0 (EObservedCase _ p q _ arms) = case eraseSubstE c k0 e0 p of
+    Refl -> case eraseSubstE c k0 e0 q of
+        Refl -> case shiftCohEvidence Zero k0 e0 of
+            Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of
+                Refl -> case eraseSubstEs (Succ (Succ c)) (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) arms of
+                    Refl -> case eraseShiftE Zero (shiftE Zero e0) of
+                        Refl -> case eraseShiftE Zero e0 of
+                            Refl -> case substOpenUs c (eraseE e0) (UOpen (eraseE q) (UVar (Succ Zero))) (UOpen (eraseE p) (UVar Zero)) (eraseEs arms) of Refl -> Refl
 eraseSubstE c k0 e0 (EUnpackNested _ p _ arms) = case eraseSubstE c k0 e0 p of
     Refl -> case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of
@@ -944,7 +967,20 @@ eraseSubstParamsED _ _ (ELit _) = Refl
 eraseSubstParamsED d ts (EPack _ w e) = case eraseSubstParamsD d ts w of
     Refl -> case eraseSubstParamsED d ts e of
         Refl -> Refl
+eraseSubstParamsED d ts (EObservedField _ pkg _) = case eraseSubstParamsED d ts pkg of Refl -> Refl
 eraseSubstParamsED d ts (EPrivateField _ _ pkg) = case eraseSubstParamsED d ts pkg of Refl -> Refl
+eraseSubstParamsED d ts (EObservedCase _ p q _ arms) =
+    let ts1 = TVar Zero : shiftTys Zero ts
+        us = eraseTys ts
+        x = UOpen (eraseE p) (UVar Zero)
+        w = UOpen (eraseE q) (UVar (Succ Zero))
+     in case eraseSubstParamsED d ts p of
+            Refl -> case eraseSubstParamsED d ts q of
+                Refl -> case eraseSubstParamsEsD (Succ (Succ d)) (TVar Zero : shiftTys Zero ts1) arms of
+                    Refl -> case eraseShiftTys Zero ts1 of
+                        Refl -> case eraseShiftTys Zero ts of
+                            Refl -> case paramsObservedArms us w x (eraseEs arms) of
+                                Refl -> case openParamsArms us w x (eraseEs arms) of Refl -> Refl
 eraseSubstParamsED d ts (EUnpackNested _ p _ arms) =
     let ts1 = TVar Zero : shiftTys Zero ts
         xs1 = UVar Zero : shiftUs Zero (eraseTys ts)
@@ -1661,3 +1697,63 @@ substNestedShifts c x us =
         Refl -> case shiftShiftU (LEZero :: LE Zero Zero) (shiftU Zero x) of
             Refl -> case shiftSubstUs (Succ Zero) (Succ (Succ c)) (LESucc LEZero) (shiftU Zero (shiftU Zero x)) us of
                 Refl -> Refl
+
+-- | Insertion traverses both bound positions.
+shiftOpenUs ::
+    foreach (c :: Nat) (w :: U) (x :: U) (arms :: List U) ->
+    shiftUs c (substUs Zero x (substUs (Succ Zero) (shiftU Zero w) arms)) :~: substUs Zero (shiftU c x) (substUs (Succ Zero) (shiftU Zero (shiftU c w)) (shiftUs (Succ (Succ c)) arms))
+shiftOpenUs c w x arms =
+    case shiftInstUs Zero c LEZero x (substUs (Succ Zero) (shiftU Zero w) arms) of
+        Refl -> case shiftInstUs (Succ Zero) (Succ c) (LESucc LEZero) (shiftU Zero w) arms of
+            Refl -> case shiftShiftU (LEZero :: LE Zero c) w of Refl -> Refl
+
+-- | Substitution traverses both bound positions.
+substOpenUs ::
+    foreach (c :: Nat) (s :: U) (w :: U) (x :: U) (arms :: List U) ->
+    substUs c s (substUs Zero x (substUs (Succ Zero) (shiftU Zero w) arms)) :~: substUs Zero (substU c s x) (substUs (Succ Zero) (shiftU Zero (substU c s w)) (substUs (Succ (Succ c)) (shiftU Zero (shiftU Zero s)) arms))
+substOpenUs c s w x arms =
+    case substSubstUs Zero c LEZero s x (substUs (Succ Zero) (shiftU Zero w) arms) of
+        Refl -> case substSubstUs (Succ Zero) (Succ c) (LESucc LEZero) (shiftU Zero s) (shiftU Zero w) arms of
+            Refl -> case shiftSubstU Zero c LEZero s w of
+                Refl -> case shiftShiftU (LEZero :: LE Zero Zero) s of Refl -> Refl
+
+-- | A pair of actual arguments occupies the two private binder slots.
+paramsObservedArms ::
+    foreach (xs :: List U) (w :: U) (x :: U) (arms :: List U) ->
+    substParamsUs xs (substUs Zero x (substUs (Succ Zero) (shiftU Zero w) arms))
+        :~: substParamsUs (substParamsU xs x : substParamsU xs w : xs) arms
+paramsObservedArms xs w x arms =
+    let x2 = substParamsU xs x
+        w2 = substParamsU xs w
+     in case paramsSubstInsertedUs Zero xs (x2 : xs) x (substUs (Succ Zero) (shiftU Zero w) arms) InsertHere of
+            Refl -> case paramsShiftInsertedU Zero xs (x2 : xs) x2 w InsertHere of
+                Refl -> paramsSubstInsertedUs (Succ Zero) (x2 : xs) (x2 : w2 : xs) (shiftU Zero w) arms (InsertThere InsertHere)
+
+-- | Open the extended parameter environment after substituting its remaining variables.
+openParamsArms ::
+    foreach (xs :: List U) (w :: U) (x :: U) (arms :: List U) ->
+    substUs
+        Zero
+        (substParamsU xs x)
+        ( substUs
+            (Succ Zero)
+            (shiftU Zero (substParamsU xs w))
+            (substParamsUs (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero xs)) arms)
+        )
+        :~: substParamsUs (substParamsU xs x : substParamsU xs w : xs) arms
+openParamsArms _ _ _ [] = Refl
+openParamsArms xs w x (a : as) =
+    let w2 = substParamsU xs w
+        x2 = substParamsU xs x
+     in case openParamsU xs w a of
+            Refl -> case substSubstParamsU Zero x2 (UVar Zero : shiftU Zero w2 : shiftUs Zero xs) a of
+                Refl -> case substShiftU Zero x2 w2 of
+                    Refl -> case substShiftUs Zero x2 xs of
+                        Refl -> case openParamsArms xs w x as of Refl -> Refl
+
+-- | Erasing each opened arm substitutes both of its actual arguments.
+eraseOpenArms ::
+    foreach (w :: Ty) (p :: Expr) (arms :: List Expr) ->
+    eraseEs (openPackArms w p arms) :~: substUs Zero (eraseE p) (substUs (Succ Zero) (shiftU Zero (eraseTy w)) (eraseEs arms))
+eraseOpenArms _ _ [] = Refl
+eraseOpenArms w p (a : as) = case eraseOpenPackBody w p a of Refl -> case eraseOpenArms w p as of Refl -> Refl

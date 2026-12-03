@@ -418,6 +418,8 @@ castRValOf _ (ECaseR _ _ _ _ _) _ = Nothing
 castRValOf _ (ELet _ _ _) _ = Nothing
 castRValOf _ (EUnpack _ _ _ _) _ = Nothing
 castRValOf _ (EPrivateField _ _ _) _ = Nothing
+castRValOf _ (EObservedCase _ _ _ _ _) _ = Nothing
+castRValOf _ (EObservedField _ _ _) _ = Nothing
 castRValOf _ (EUnpackNested _ _ _ _) _ = Nothing
 castRValOf _ (EUnpackCase _ _ _ _) _ = Nothing
 castRValOf _ (EUnpackPack _ _ _ _) _ = Nothing
@@ -540,6 +542,28 @@ stepOf sig (EPrivateField schema orig cur) = case valueOf sig cur of
                     _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
+stepOf sig (EObservedCase schema orig cur r arms) = case valueOf sig cur of
+    Just (VPack v) -> case cur of EPack _ w e -> Just (Stepped (ECase e r (openPackArms w (EObservedField schema orig cur) arms)) (SObservedPack v))
+    Just (VCastR (CRVPack v)) -> case schema of
+        TExists _ k2 b2 -> case cur of
+            ECastR (EPack source w e) gamma -> case source of
+                TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e gamma of
+                    Is2 w2 e2 -> Just (Stepped (ECase e2 r (openPackArms w2 (EObservedField schema orig cur) arms)) (SObservedCast v))
+                _ -> Nothing
+        _ -> Nothing
+    Just _ -> Nothing
+    Nothing -> stepOf sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedCase schema orig q r arms) (SObservedScrut st))
+stepOf sig (EObservedField schema cur end) = case valueOf sig cur of
+    Just (VPack v) -> case cur of EPack _ _ e -> Just (Stepped e (SObservedFieldPack v))
+    Just (VCastR (CRVPack v)) -> case schema of
+        TExists _ k2 b2 -> case cur of
+            ECastR (EPack source w e) gamma -> case source of
+                TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e gamma of
+                    Is2 _ e2 -> Just (Stepped e2 (SObservedFieldCast v))
+                _ -> Nothing
+        _ -> Nothing
+    Just _ -> Nothing
+    Nothing -> stepOf sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedField schema q end) (SObservedFieldScrut st))
 stepOf sig (EUnpackNested schema p r arms) = case valueOf sig p of
     Just (VPack v) -> case schema of
         TExists _ _ inner -> case p of EPack _ w e -> Just (Stepped (EUnpackCase (instTy inner w) e r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms)) (SNestedPack v))
@@ -1155,6 +1179,23 @@ synthFinite sig cr g (I.EUnpackNested schema pkg r arms) = case schema of
                     _ -> Nothing
         _ -> Nothing
     _ -> Nothing
+synthFinite _ _ _ (I.EObservedField _ _ _) = Nothing
+synthFinite sig cr g (I.EObservedCase schema orig pkg r arms) =
+    eqE (I.forgetE orig) (I.forgetE pkg) >>=? \Refl -> case schema of
+        I.TExists _ ki body -> case Is (tConSpine (I.forgetTy body)) of
+            Is (IsConSpine d ts) -> case tConSpineSound (I.forgetTy body) Refl of
+                Refl ->
+                    lookupAt sig d >>=? \(Found decl l) -> case decl of
+                        MkDecl kinds cs ->
+                            checkFiniteKind sig cr g schema KType >>=? \ks ->
+                                checkFinite sig cr g pkg (I.forgetTy schema) >>=? \dp ->
+                                    checkKArgs sig cr (EType (I.forgetK ki) : g) ts kinds [] >>=? \ka ->
+                                        checkRuntimeType sig cr g (I.forgetTy r) >>=? \kr ->
+                                            checkAlts sig cr (ETerm (I.forgetTy body) : EType (I.forgetK ki) : g) arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero (I.forgetTy r))) >>=? \da ->
+                                                Just (Synth (I.forgetTy r) (TyObservedCase (Is d) (Is ts) ks dp dp StarRefl l ka kr da))
+                        _ -> Nothing
+            _ -> Nothing
+        _ -> Nothing
 synthFinite sig cr g (I.EUnpackCase schema pkg r arms) = case schema of
     I.TExists _ ki body -> case Is (tConSpine (I.forgetTy body)) of
         Is (IsConSpine d ts) -> case tConSpineSound (I.forgetTy body) Refl of

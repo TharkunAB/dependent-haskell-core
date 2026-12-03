@@ -91,6 +91,7 @@ import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (instSlotAt (..), slotOrder (..))
+import DHCore.Dep.Step (witnessOfPack)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (shiftVar (..))
@@ -387,6 +388,8 @@ typeOfD _ _ (ELit l) TyLit = Is (TPrim (litType l))
 typeOfD _ _ (EPack schema _ _) TyPack{} = Is schema
 typeOfD _ _ (EUnpack _ _ r _) TyUnpack{} = Is r
 typeOfD _ _ (EPrivateField (TExists _ _ b) orig _) TyPrivateField{} = Is (instTy b (THidden orig))
+typeOfD _ _ (EObservedCase _ _ _ r _) TyObservedCase{} = Is r
+typeOfD _ _ (EObservedField schema@(TExists _ _ b) _ terminal) (TyObservedField obs _ _ _) = case witnessOfPack terminal schema obs of Is w -> Is (instTy b w)
 typeOfD _ _ (EUnpackNested _ _ r _) TyUnpackNested{} = Is r
 typeOfD _ _ (EUnpackCase _ _ r _) TyUnpackCase{} = Is r
 typeOfD _ _ (EUnpackPack _ _ _ _) (TyUnpackPack result _ _) = result

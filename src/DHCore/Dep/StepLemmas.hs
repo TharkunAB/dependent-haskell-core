@@ -152,6 +152,8 @@ substReflect _ _ _ (ECoAppR _ _) = Refl
 substReflect _ _ _ (EPack _ _ _) = Refl
 substReflect _ _ _ (EUnpack _ _ _ _) = Refl
 substReflect _ _ _ (EPrivateField _ _ _) = Refl
+substReflect _ _ _ (EObservedCase _ _ _ _ _) = Refl
+substReflect _ _ _ (EObservedField _ _ _) = Refl
 substReflect _ _ _ (EUnpackNested _ _ _ _) = Refl
 substReflect _ _ _ (EUnpackCase _ _ _ _) = Refl
 substReflect _ _ _ (EUnpackPack _ _ _ _) = Refl
@@ -1172,6 +1174,8 @@ existsEndView _ (Just (TAll mf _ _)) eq = case mf of
         (EPack _ _ _) -> case eq of {}
         (EUnpack _ _ _ _) -> case eq of {}
         (EPrivateField _ _ _) -> case eq of {}
+        (EObservedCase _ _ _ _ _) -> case eq of {}
+        (EObservedField _ _ _) -> case eq of {}
         (EUnpackNested _ _ _ _) -> case eq of {}
         (EUnpackCase _ _ _ _) -> case eq of {}
         (EUnpackPack _ _ _ _) -> case eq of {}
@@ -4067,6 +4071,25 @@ stepShift sig c e st = case st of
         ECoApp f _ -> SCoAppL (stepShift sig c f st')
     SCoAppLR st' -> case e of
         ECoAppR f _ -> SCoAppLR (stepShift sig c f st')
+    SObservedScrut st -> case e of EObservedCase _ _ q _ _ -> SObservedScrut (stepShift sig c q st)
+    SObservedFieldScrut st -> case e of EObservedField _ q _ -> SObservedFieldScrut (stepShift sig c q st)
+    SObservedPack v -> case e of
+        EObservedCase schema orig cur@(EPack _ w field) _ arms -> case shiftObservedArms c w (EObservedField schema orig cur) arms of
+            Refl -> SObservedPack (valueShift sig c field v)
+    SObservedFieldPack v -> case e of EObservedField _ (EPack _ _ field) _ -> SObservedFieldPack (valueShift sig c field v)
+    SObservedCast v -> case e of
+        EObservedCase schema@(TExists _ k2 b2) orig cur@(ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ arms ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+                w2 = adjustPackWitness k2 w marker
+             in case shiftWitnessInst c w b1 of
+                    Refl -> case shiftPackInst c k2 w marker b2 of
+                        Refl -> case shiftPackWitness c k2 w marker of
+                            Refl -> case shiftObservedArms c w2 (EObservedField schema orig cur) arms of Refl -> SObservedCast (valueShift sig c field v)
+    SObservedFieldCast v -> case e of
+        EObservedField (TExists _ k2 b2) (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+             in case shiftWitnessInst c w b1 of
+                    Refl -> case shiftPackInst c k2 w marker b2 of Refl -> SObservedFieldCast (valueShift sig c field v)
     SNestedScrut sp -> case e of EUnpackNested _ p _ _ -> SNestedScrut (stepShift sig c p sp)
     SNestedPack v -> case e of
         EUnpackNested (TExists _ _ inner) (EPack _ w field) _ arms -> case shiftWitnessInst c w inner of Refl -> case shiftNestedArms c w arms of Refl -> SNestedPack (valueShift sig c field v)
@@ -4245,6 +4268,25 @@ stepSubst sig c k0 e0 ur e st = case st of
         ECoApp f _ -> SCoAppL (stepSubst sig c k0 e0 ur f st')
     SCoAppLR st' -> case e of
         ECoAppR f _ -> SCoAppLR (stepSubst sig c k0 e0 ur f st')
+    SObservedScrut st -> case e of EObservedCase _ _ q _ _ -> SObservedScrut (stepSubst sig c k0 e0 ur q st)
+    SObservedFieldScrut st -> case e of EObservedField _ q _ -> SObservedFieldScrut (stepSubst sig c k0 e0 ur q st)
+    SObservedPack v -> case e of
+        EObservedCase schema orig cur@(EPack _ w field) _ arms -> case substObservedArms c k0 e0 w (EObservedField schema orig cur) arms ur of
+            Refl -> SObservedPack (valueSubst sig c k0 e0 ur field v)
+    SObservedFieldPack v -> case e of EObservedField _ (EPack _ _ field) _ -> SObservedFieldPack (valueSubst sig c k0 e0 ur field v)
+    SObservedCast v -> case e of
+        EObservedCase schema@(TExists _ k2 b2) orig cur@(ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ arms ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+                w2 = adjustPackWitness k2 w marker
+             in case substWitnessInst c k0 e0 w b1 ur of
+                    Refl -> case substPackInst c k0 e0 k2 w marker b2 ur of
+                        Refl -> case substPackWitness c k0 e0 k2 w marker ur of
+                            Refl -> case substObservedArms c k0 e0 w2 (EObservedField schema orig cur) arms ur of Refl -> SObservedCast (valueSubst sig c k0 e0 ur field v)
+    SObservedFieldCast v -> case e of
+        EObservedField (TExists _ k2 b2) (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+             in case substWitnessInst c k0 e0 w b1 ur of
+                    Refl -> case substPackInst c k0 e0 k2 w marker b2 ur of Refl -> SObservedFieldCast (valueSubst sig c k0 e0 ur field v)
     SNestedScrut sp -> case e of EUnpackNested _ p _ _ -> SNestedScrut (stepSubst sig c k0 e0 ur p sp)
     SNestedPack v -> case e of
         EUnpackNested (TExists _ _ inner) (EPack _ w field) _ arms -> case substWitnessInst c k0 e0 w inner ur of Refl -> case substNestedArms c k0 e0 w arms ur of Refl -> SNestedPack (valueSubst sig c k0 e0 ur field v)
@@ -4502,3 +4544,26 @@ shiftNestedPackArms c k w co arms = case shiftPackWitness c k w co of
 substNestedPackArms :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (k :: Kind) (w :: Ty) (co :: RCo) (arms :: List Expr) -> unreflect (reflect e0) :~: e0 -> substEs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) (substEs (Succ Zero) (shiftRepl Zero (typeRepl (adjustPackWitness k w co))) arms) :~: substEs (Succ Zero) (shiftRepl Zero (typeRepl (adjustPackWitness (substKind c (cohEvidence k0 e0) k) (substTy c (cohEvidence k0 e0) w) (substRCo c (cohEvidence k0 e0) co)))) (substEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (cohEvidence k0 e0))) arms)
 substNestedPackArms c k0 e0 k w co arms ur = case substPackWitness c k0 e0 k w co ur of
     Refl -> substNestedArms c k0 e0 (adjustPackWitness k w co) arms ur
+
+-- | Commute the two arm substitutions with insertion.
+shiftObservedArms :: foreach (c :: Nat) (w :: Ty) (p :: Expr) (arms :: List Expr) -> shiftEs c (openPackArms w p arms) :~: openPackArms (shiftTy c w) (shiftE c p) (shiftEs (Succ (Succ c)) arms)
+shiftObservedArms c w p arms = case shiftInstEs Zero c LEZero (termRepl p) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms) of
+    Refl -> case shiftCohRepl c (CoRefl unitBody) p of
+        Refl -> case shiftInstEs (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (typeRepl w)) arms of
+            Refl -> case shiftShiftRepl (LEZero :: LE Zero c) (typeRepl w) of
+                Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect w) of
+                    Refl -> case shiftUnreflect c w of
+                        Refl -> Refl
+
+-- | Commute the two arm substitutions with coherent substitution.
+substObservedArms :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (w :: Ty) (p :: Expr) (arms :: List Expr) -> unreflect (reflect e0) :~: e0 -> substEs c (cohEvidence k0 e0) (openPackArms w p arms) :~: openPackArms (substTy c (cohEvidence k0 e0) w) (substE c (cohEvidence k0 e0) p) (substEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (cohEvidence k0 e0))) arms)
+substObservedArms c k0 e0 w p arms ur =
+    let s = cohEvidence k0 e0
+     in case substSubstEs Zero c LEZero s (termRepl p) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms) of
+            Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) p of
+                Refl -> case substSubstEs (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero s) (shiftRepl Zero (typeRepl w)) arms of
+                    Refl -> case shiftSubstRepl Zero c LEZero s (typeRepl w) of
+                        Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) s of
+                            Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect w) of
+                                Refl -> case substUnreflect c k0 e0 w ur of
+                                    Refl -> Refl

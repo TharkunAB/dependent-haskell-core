@@ -11,7 +11,7 @@ import DHCore.Dep.Indexed.Reduce.Arm
 import DHCore.Dep.Indexed.Reduce.Binder
 import DHCore.Dep.Indexed.Reduce.Cast
 import qualified DHCore.Dep.Indexed.Reduce.Fields as F
-import DHCore.Dep.Indexed.Reduce.Package (openCase, openNested, releaseField)
+import DHCore.Dep.Indexed.Reduce.Package (observedCase, observedField, openCase, openNested, releaseField)
 import DHCore.Dep.Indexed.Reflect (forgetUnreflect, unreflect (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Is (..), Sig)
@@ -143,6 +143,16 @@ reduce d n sig (EUnpackNested schema p r arms) = case openNested sig schema p r 
     Nothing -> do
         Reduced target st <- reduce d n sig p
         pure (Reduced (EUnpackNested schema target r arms) (SNestedScrut st))
+reduce d n sig (EObservedCase schema original current r arms) = case observedCase sig schema original current r arms of
+    Just st -> Just st
+    Nothing -> do
+        Reduced target st <- reduce d n sig current
+        pure (Reduced (EObservedCase schema original target r arms) (SObservedScrut st))
+reduce d n sig (EObservedField schema current terminal) = case observedField sig schema current terminal of
+    Just st -> Just st
+    Nothing -> do
+        Reduced target st <- reduce d n sig current
+        pure (Reduced (EObservedField schema target terminal) (SObservedFieldScrut st))
 reduce _ _ _ (EUnpackPack t w x b) = reduceBinder (EUnpackPack t w x b)
 reduce d n sig (EPack schema witness v) = do
     Reduced target st <- reduce d n sig v
