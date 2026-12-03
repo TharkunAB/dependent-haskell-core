@@ -454,7 +454,7 @@ for lvl in $(ex_opts 0 1 2); do
     exit 1
   }
   echo "$discarded"
-  for binding in packExplicit packImplicit discardOuter ignoreLoop; do
+  for binding in packExplicit packImplicit discardOuter ignoreLoop visibleClosure; do
     if ! grep -q "^OK   $binding ::" <<<"$discarded"; then
       echo "FAIL DepExistsDiscard.hs: missing $binding at -O$lvl"
       exit 1

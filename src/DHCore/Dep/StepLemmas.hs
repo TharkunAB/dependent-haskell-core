@@ -129,6 +129,7 @@ substReflect _ _ _ (ETApp _ _) = Refl
 substReflect _ _ _ (ECoLam _ _ _) = Refl
 substReflect _ _ _ (ECoApp _ _) = Refl
 substReflect _ _ _ (EPack _ _ _) = Refl
+substReflect _ _ _ (EUnpackPack _ _ _ _) = Refl
 substReflect _ _ _ (ECast _ _) = Refl
 substReflect _ _ _ (ECastR _ _) = Refl
 substReflect _ _ _ (ECase _ _ _) = Refl
@@ -3111,6 +3112,14 @@ stepShift sig c e st = case st of
         ETApp e0 _ -> STAppL (stepShift sig c e0 st')
     SCoAppL st' -> case e of
         ECoApp f _ -> SCoAppL (stepShift sig c f st')
+    SUnpackPack -> case e of
+        EUnpackPack _ w p b -> case shiftInstE Zero c LEZero (termRepl p) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) b) of
+            Refl -> case shiftCohRepl c (CoRefl unitBody) p of
+                Refl -> case shiftInstE (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (typeRepl w)) b of
+                    Refl -> case shiftShiftRepl (LEZero :: LE Zero c) (typeRepl w) of
+                        Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect w) of
+                            Refl -> case shiftUnreflect c w of
+                                Refl -> SUnpackPack
     SPackCong st' -> case e of
         EPack _ _ payload -> SPackCong (stepShift sig c payload st')
     SCastPack vp -> case e of
@@ -3213,6 +3222,17 @@ stepSubst sig c k0 e0 ur e st = case st of
         ETApp e1 _ -> STAppL (stepSubst sig c k0 e0 ur e1 st')
     SCoAppL st' -> case e of
         ECoApp f _ -> SCoAppL (stepSubst sig c k0 e0 ur f st')
+    SUnpackPack -> case e of
+        EUnpackPack _ w p b ->
+            let s = cohRepl k0 e0
+             in case substSubstE Zero c LEZero s (termRepl p) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) b) of
+                    Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) p of
+                        Refl -> case substSubstE (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero s) (shiftRepl Zero (typeRepl w)) b of
+                            Refl -> case shiftSubstRepl Zero c LEZero s (typeRepl w) of
+                                Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) s of
+                                    Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect w) of
+                                        Refl -> case substUnreflect c k0 e0 w ur of
+                                            Refl -> SUnpackPack
     SPackCong st' -> case e of
         EPack _ _ payload -> SPackCong (stepSubst sig c k0 e0 ur payload st')
     SCastPack vp -> case e of

@@ -14,6 +14,14 @@ Runtime erasure drops the witness and schema. An unused opening becomes
 a lazy let, even when the scrutinee diverges. A general opening also needs a
 scoped witness for occurrences in types.
 
+For a visible package, `openVisible` applies the existing substitution
+theorem twice. The first substitution replaces the witness under the
+payload binder. The second replaces the payload at index zero.
+`eraseOpenPack` proves that this is one lazy runtime let step. The
+consistency proof retains the witness under a lambda and takes one
+parallel beta step. Both proofs apply when the payload is a closure
+that captures a variable from the outer context.
+
 At `-O2`, inlining a flag-tag helper can suppress the source equation of
 its caller. In `repros/OptimizedFlagEquations`, the provider still exports
 the helper equation but loses the list-producing caller equation. The

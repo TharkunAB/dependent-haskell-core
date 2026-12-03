@@ -462,6 +462,15 @@ eqE (EPack a0 a1 a2) (EPack b0 b1 b2) = case eqTy a0 b0 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
+eqE (EUnpackPack a0 a1 a2 a3) (EUnpackPack b0 b1 b2 b3) = case eqTy a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> case eqE a3 b3 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqE (ECoApp a0 a1) (ECoApp b0 b1) = case eqE a0 b0 of
     Just Refl -> case eqCo a1 b1 of
         Just Refl -> Just Refl

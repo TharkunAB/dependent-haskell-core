@@ -905,6 +905,26 @@ tySubst sig c g g' k0 e0 (EPack schema w e) sub (TyPack ks kw de) = case schema 
                         (kindSubst sig c g g' k0 e0 (TExists flag k b) sub ks)
                         (kindSubst sig c g g' k0 e0 w sub kw)
                         (tySubst sig c g g' k0 e0 e sub de)
+tySubst sig c g g' k0 e0 (EUnpackPack schema w payload body) sub (TyUnpackPack (Is r) dp db) = case schema of
+    TExists flag k b -> case shiftCohRepl Zero k0 e0 of
+        Refl -> case shiftCohRepl Zero (shiftCo Zero k0) (shiftE Zero e0) of
+            Refl -> case shiftSubstTy Zero (Succ c) LEZero (shiftRepl Zero (cohRepl k0 e0)) (shiftTy Zero r) of
+                Refl -> case shiftSubstTy Zero c LEZero (cohRepl k0 e0) r of
+                    Refl ->
+                        TyUnpackPack
+                            (Is (substTy c (cohRepl k0 e0) r))
+                            (tySubst sig c g g' k0 e0 (EPack (TExists flag k b) w payload) sub dp)
+                            ( tySubst
+                                sig
+                                (Succ (Succ c))
+                                (ETerm b : EType k : g)
+                                (ETerm (substTy (Succ c) (shiftRepl Zero (cohRepl k0 e0)) b) : EType (substKind c (cohRepl k0 e0) k) : g')
+                                (shiftCo Zero (shiftCo Zero k0))
+                                (shiftE Zero (shiftE Zero e0))
+                                body
+                                (under sig (Succ c) (EType (substKind c (cohRepl k0 e0) k) : g') (under sig c g' sub))
+                                db
+                            )
 tySubst sig c g g' k0 e0 (ECoApp f co) sub (TyCoApp df dco) = case coArrBody (typeOfD sig g f df) of
     Is b -> case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl co) b of
         Refl -> TyCoApp (tySubst sig c g g' k0 e0 f sub df) (coSubst sig c g g' k0 e0 co sub dco)

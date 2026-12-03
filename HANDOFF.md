@@ -1,12 +1,12 @@
 # Handoff (2026-12-03)
 
-## Verified existential formation, package introduction and lazy discard
+## Verified existential formation, introduction, discard and visible opening
 
 Compiler `85da58eb0a` and dependent-libraries `bf6f7f5` passed the
-full gate. Both optimization levels passed 336/336 kernel checks with
+full gate. Both optimization levels passed 345/345 kernel checks with
 Core and STG lint. The six closed compile-time propositions passed.
-Self-hosting checked 1,665 bindings across 107 runs of 81 modules and
-rejected all 1,426 mutations. All 11 negative controls passed. The
+Self-hosting checked 1,666 bindings across 107 runs of 81 modules and
+rejected all 1,427 mutations. All 11 negative controls passed. The
 interface audit found zero unexpected quantified function variables.
 
 The kernel checks explicit and implicit existential binders, forward
@@ -15,6 +15,14 @@ introduction. It preserves representational casts around package values.
 The importer handles an arbitrary package when the continuation discards
 both binders. The raw Core probe covers a divergent discarded scrutinee
 and a witness used only in an annotation.
+
+A visible package can also be opened when the body uses the abstract
+witness and payload. The checker verifies the original body before
+substitution. The raw test opens a captured closure directly and through
+a single-use let alias. Both kernel expressions are identical and return
+the expected Bool for each input. GHC emits the alias for
+`visibleClosure` at all three optimization levels. The importer accepts
+the original binding and rejects its mutation at each level.
 
 The single-step erasure proof, preservation inversion, and reflection
 lemmas now live in separate modules. `DHCore.Dep.Reflect` has the
@@ -31,7 +39,7 @@ in `scripts/ghc.sh`. The previous compatible cache can still serve other
 builds.
 
 ```sh
-export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/refactor"
+export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/visible"
 export DHCORE_PACKAGE_DB="$PWD/_build/wave19-85da58eb0a/cabal/packagedb/ghc-10.1.20261115.1"
 scripts/check.sh full
 repros/check-repros.sh
@@ -39,16 +47,11 @@ repros/check-repros.sh
 
 ### Next proof and importer work
 
-1. Open a visible package. Check its body under the abstract witness and
-   payload at a result type independent of both binders. Substitute the
-   witness at index 1 and the unevaluated payload at index 0. Match one
-   runtime let step and one parallel beta step. Include the single-use
-   package alias emitted by the simplifier.
-2. General opening must handle a continuation that returns a lambda or
+1. General opening must handle a continuation that returns a lambda or
    constructor containing the payload of a divergent package. It must
    also preserve lexical witness scope through casts and keep the forward
    and converse erasure theorems.
-3. Restrict inverse application projection and head apartness to proven
+2. Restrict inverse application projection and head apartness to proven
    rigid spines. Then admit projections from abstract heads with checked
    matchable kinds. Continue with 8d-prim, 8e, 8f, and slice 9 in plan order.
 
@@ -92,7 +95,7 @@ Recent verified highlights:
 
 ## Next, in the order of PLAN.md
 
-1. **Slice `8d-exists` (WIP):** Formation, package introduction, and lazy discard passed. Visible and general opening are the next proof steps.
+1. **Slice `8d-exists` (WIP):** Formation, introduction, lazy discard, and visible opening passed. General opening with a used opaque package remains open.
 2. **Slice `8d-match`:** Preserve matchability in kinds, ordinary arrows and foralls. Preserve dependent-function binder visibility separately. Require evidence for inverse projection and apartness.
 3. **Slice `8d-prim`:** Unboxed primitives and literals (`PInt`/`PChar`, `LInt`/`LChar`, `TPrim`/`ELit`/`ECaseLit`, `ApartLit`, `SLitCase`) + `Int#`/`Char#` literals and literal `case` in `DepImport.hs`.
 4. **Slice `8e`:** Pico `Co_Case` (thesis Figure 5.10).
@@ -118,7 +121,8 @@ Recent verified highlights:
   - `scripts/gen-dep-fresh.py eq > src/DHCore/Dep/Eq.hs`;
   - `scripts/gen-dep-fresh.py scoped > src/DHCore/Dep/Scoped.hs`;
   - `scripts/gen-dep-params.py > src/DHCore/Dep/Params.hs`;
-  - `scripts/gen-dep-untyped.py > src/DHCore/Dep/Untyped.hs`.
+  - `scripts/gen-dep-untyped.py > src/DHCore/Dep/Untyped.hs`;
+  - `scripts/gen-dep-untyped.py runtime > src/DHCore/Dep/EraseThm/RuntimeLemmas.hs`.
   Format each generated module with `fourmolu --mode inplace` (built against the fork; supports `f (..)` exports).
 
 ## Compiler notes and conventions

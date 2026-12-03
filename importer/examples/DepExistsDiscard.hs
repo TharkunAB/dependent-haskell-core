@@ -17,6 +17,8 @@ type Hidden = exists (a :: Type) | Box a
 
 type Implicit = exists (a :: Type). Box a
 
+type Closure = exists (a :: Type) | (a -> a) -> Bool
+
 -- | Introduce an explicit existential with a visible type witness.
 packExplicit :: Bool -> Hidden
 packExplicit b = Exists.Pack (type Bool) (Box b)
@@ -24,6 +26,11 @@ packExplicit b = Exists.Pack (type Bool) (Box b)
 -- | Introduce an implicit existential with the same witness and payload.
 packImplicit :: Bool -> Implicit
 packImplicit b = Exists.Pack @Implicit @Bool (Box b)
+
+-- | Open the package and give its closure the identity at the hidden type.
+visibleClosure :: Bool -> Bool
+visibleClosure outer = case (Exists.Pack (type Bool) (\f -> f outer) :: Closure) of
+    Exists.Pack (type a) k -> k (\(x :: a) -> x)
 
 -- | Returning an outer binder checks weakening under the lazy let.
 {-# NOINLINE discardOuter #-}

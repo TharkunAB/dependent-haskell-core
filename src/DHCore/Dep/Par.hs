@@ -1380,6 +1380,9 @@ stepParNom sig e st = case st of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SPackCong st' -> case e of
         EPack _ w payload -> PNNode (PNCons (parNomRefl (eraseTy w)) (PNCons (stepParNom sig payload st') PNNil))
+    SUnpackPack -> case e of
+        EUnpackPack _ w payload body -> case eraseOpenPackBody w payload body of
+            Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (parNomRefl (eraseE payload))
     SPush _ -> case e of
         ECast (ECon _ j _ ord xs kos es) co -> PNCon (parsNomConArgsPush ord j co xs kos es xs Zero kos es)
     SCastNomR _ -> case e of
@@ -2384,6 +2387,19 @@ parRoleSubstParamsE sig rt rs bs sl (EPack _ w e) (REPack rw re) pras =
             (unPRoleNom (parRoleSubstParams sig rt rs bs sl w RNom rw pras))
             (PNCons (parRoleSubstParamsE sig rt rs bs sl e re pras) PNNil)
         )
+parRoleSubstParamsE sig rt rs bs sl (EUnpackPack _ w payload body) (REUnpackPack rw re rb) pras =
+    case parRoleArgsTarget sig rt rs bs pras of
+        Is cs -> case paramsOpenU bs (eraseTy w) (eraseE body) of
+            Refl -> case paramsOpenU cs (eraseTy w) (eraseE body) of
+                Refl -> case sameLenUShift Zero rs bs of
+                    Refl ->
+                        let w1 = substParamsU bs (eraseTy w)
+                            pw = unPRoleNom (parRoleSubstParams sig rt rs bs sl w RNom rw pras)
+                            as = UVar Zero : shiftU Zero w1 : shiftUs Zero bs
+                            ps = PRACons (PRoleNom PNVar) (PRACons (PRoleNom (parNomShift Zero w1 pw)) (parRoleArgsShift sig rt Zero rs bs pras))
+                         in PNApp
+                                (PNLam (parRoleSubstParamsE sig rt (RNom : RNom : rs) as sl body rb ps))
+                                (parRoleSubstParamsE sig rt rs bs sl payload re pras)
 parRoleSubstParamsE sig rt rs bs sl (ECon _ _ _ ord xs kos es) (RECon rxs res) pras =
     PNCon (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
 parRoleSubstParamsE sig rt rs bs sl (ECase e _ alts) (RECase re ralts) pras =

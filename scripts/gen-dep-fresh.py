@@ -9,6 +9,8 @@ Usage: scripts/gen-dep-fresh.py > src/DHCore/Dep/Fresh.hs
        scripts/gen-dep-fresh.py eq > src/DHCore/Dep/Eq.hs
        then run fourmolu on the files.
 """
+
+from gen_dep_binders import under_binders
 SORTS = {'Ty': ('shiftTy', 'substTy', 'TVar', 'substVar', 'Ty'),
          'Co': ('shiftCo', 'substCo', 'CoVar', 'substCoVar', 'Co'),
          'E': ('shiftE', 'substE', 'EVar', 'substEVar', 'Expr')}
@@ -43,7 +45,7 @@ CTORS = {
          ('RCoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)])],
  'RArg': [('RANom', [('Co', 0)]), ('RARep', [('RCo', 0)]), ('RAPhant', [('Ty', 0), ('Ty', 0)])],
  'E': [('ELam', [('Ty', 0), ('E', 1)]), ('ELamR', [('Ty', 0), ('E', 1)]), ('EApp', [('E', 0), ('E', 0)]), ('ETLam', [('K', 0), ('E', 1)]),
-       ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('EPack', [('Ty', 0), ('Ty', 0), ('E', 0)]), ('ECoApp', [('E', 0), ('Co', 0)]),
+       ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('EPack', [('Ty', 0), ('Ty', 0), ('E', 0)]), ('EUnpackPack', [('Ty', 0), ('Ty', 0), ('E', 0), ('E', 2)]), ('ECoApp', [('E', 0), ('Co', 0)]),
        ('ECast', [('E', 0), ('Co', 0)]), ('ECastR', [('E', 0), ('RCo', 0)]), ('ECon', [('N', 0), ('N', 0), ('Tys', 0), ('Tags', 0), ('Tys', 0), ('Cos', 0), ('Es', 0)]), ('ECase', [('E', 0), ('Ty', 0), ('Es', 0)]),
        ('ECaseR', [('Ty', 0), ('E', 0), ('Co', 0), ('Ty', 0), ('Es', 0)]), ('ELet', [('Ty', 0), ('E', 0), ('E', 1)]), ('EFix', [('Ty', 0), ('E', 1)]),
        ('ETy', [('Ty', 0)]), ('EAbsurd', [('Ty', 0), ('Co', 0)])],
@@ -198,7 +200,7 @@ for sort in ALL:
             for k, (fs, b) in enumerate(fields):
                 v = f"a{k}"; args.append(v)
                 if fs in STATIC_FIELDS: continue
-                prem.append(f"Fresh{fs} {'(Succ x)' if b else 'x'} {v}")
+                prem.append(f"Fresh{fs} {under_binders(b)['x']} {v}")
             pat = f"({ctor} {' '.join(args)})" if args else ctor
             out.append(f"    {PFX[sort]}{ctor} :: " + " -> ".join(prem + [f"{J} x {pat}"]))
     else:
@@ -230,7 +232,7 @@ for sort in ALL:
     out.append(f"-- | {'A shift keeps freshness.' if sort=='Ty' else chr(39)+'freshShiftTy'+chr(39)+' for '+X+'.'}")
     out.append(f"freshShift{sort} :: forall x t. foreach (c :: Nat) -> Fresh{sort} x t -> Fresh{sort} (shiftVar c x) ({sh} c t)")
     def rhs(fs, b, p):
-        return f"freshShift{fs} {'(Succ c)' if b else 'c'} {p}"
+        return f"freshShift{fs} {under_binders(b)['c']} {p}"
     vc = f"freshShift{sort} c ({PFX[sort]}Var n) = {PFX[sort]}Var (neqShift c n)" if sort in SORTS else ""
     out += eqs('freshShift', sort, rhs, 'c', vc)
     out.append("")
@@ -248,7 +250,8 @@ for sort in ALL:
             for k, (fs, b) in enumerate(fields):
                 if fs in STATIC_FIELDS: continue
                 p = f"p{k}"; pnames.append(p)
-                calls.append(f"freshIndep{fs} @{'(shiftRepl Zero s)' if b else 's'} @{chr(40)+'shiftRepl Zero s'+chr(39)+chr(41) if b else 's'+chr(39)} {p}")
+                args = under_binders(b)
+                calls.append(f"freshIndep{fs} @{args['s']} @{args['sp']} {p}")
             pat = f"({PFX[sort]}{ctor} {' '.join(pnames)})" if pnames else f"{PFX[sort]}{ctor}"
             if not calls:
                 lines.append(f"freshIndep{sort} {pat} = Refl"); continue
@@ -279,7 +282,7 @@ for sort in ALL:
                 if fs in STATIC_FIELDS:
                     args.append('_'); continue
                 v = f"a{k}"; args.append(v)
-                calls.append(f"freshShifted{fs} {'(Succ c)' if b else 'c'} {v}")
+                calls.append(f"freshShifted{fs} {under_binders(b)['c']} {v}")
             pat = f"({ctor} {' '.join(args)})" if args else ctor
             out.append(f"freshShifted{sort} c {pat} = {PFX[sort]}{ctor}" + "".join(f" ({cl})" for cl in calls))
     else:
@@ -302,10 +305,8 @@ for sort in ALL:
                 if fs in STATIC_FIELDS:
                     args.append('_'); continue
                 v = f"a{k}"; args.append(v); pn.append(f"p{k}")
-                if b:
-                    calls.append(f"freshSubst{fs} (Succ c) {v} (LESucc lt) (freshShiftRepl fr) p{k}")
-                else:
-                    calls.append(f"freshSubst{fs} c {v} lt fr p{k}")
+                args_at_depth = under_binders(b)
+                calls.append(f"freshSubst{fs} {args_at_depth['c']} {v} {args_at_depth['lt']} {args_at_depth['fr']} p{k}")
             pat = f"({ctor} {' '.join(args)})" if args else ctor
             ppat = f"({PFX[sort]}{ctor} {' '.join(pn)})" if pn else f"{PFX[sort]}{ctor}"
             out.append(f"freshSubst{sort} c {pat} lt fr {ppat} = {PFX[sort]}{ctor}" + "".join(f" ({cl})" for cl in calls))
@@ -336,7 +337,7 @@ for sort in ALL:
                 if fs in STATIC_FIELDS:
                     args.append('_'); continue
                 args.append(f"a{k}"); ps.append(f"p{k}")
-                calls.append((f"freshDec{fs} {'(Succ x)' if b else 'x'} a{k}", f"p{k}"))
+                calls.append((f"freshDec{fs} {under_binders(b)['x']} a{k}", f"p{k}"))
             pat = f"({ctor} {' '.join(args)})" if args else ctor
             res_con = f"({PFX[sort]}{ctor} {' '.join(ps)})" if ps else f"{PFX[sort]}{ctor}"
             out.append(f"freshDec{sort} x {pat} = " + nest(calls, f"Just {res_con}"))
@@ -527,8 +528,8 @@ def scoped_module():
                     args.append(v)
                     if fs in STATIC_FIELDS:
                         continue
-                    dd = "(Succ d)" if b else "d"
-                    nn = "(Succ n)" if b else "n"
+                    dd = under_binders(b)['d']
+                    nn = under_binders(b)['n']
                     prems.append(f"Scoped{fs} {dd} {nn} {v}")
                 head = f"({ctor} {' '.join(args)})" if args else ctor
                 typ = " -> ".join(prems + [f"Scoped{sort} d n {head}"])
@@ -545,8 +546,8 @@ def scoped_module():
             return f"Just {ctor_name}"
         ind = '    ' * depth
         fs, v, b, pvar = fields[0]
-        dd = "(Succ d)" if b else "d"
-        nn = "(Succ n)" if b else "n"
+        dd = under_binders(b)['d']
+        nn = under_binders(b)['n']
         return f"case checkScoped{fs} {dd} {nn} {v} of\n{ind}Just {pvar} -> {nest_chk(fields[1:], f'({ctor_name} {pvar})', depth + 1)}\n{ind}Nothing -> Nothing"
 
     for sort in ALL:

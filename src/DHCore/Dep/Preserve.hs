@@ -46,6 +46,7 @@ import DHCore.Dep.Preserve.Inversion (
     rcoEndsOk (..),
     splitAppKind (..),
  )
+import DHCore.Dep.Preserve.Open (openVisible)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Sig (
     galtTy,
@@ -924,6 +925,7 @@ stepReflect (ECoApp _ _) _ = Refl
 stepReflect (ECast _ _) _ = Refl
 stepReflect (ECastR _ _) _ = Refl
 stepReflect (EPack _ _ _) _ = Refl
+stepReflect (EUnpackPack _ _ _ _) _ = Refl
 stepReflect (ECase _ _ _) _ = Refl
 stepReflect (ECaseR _ _ _ _ _) _ = Refl
 stepReflect (ELet _ _ _) _ = Refl
@@ -1083,6 +1085,8 @@ preserve sig ws (ECoApp f _) (TyCoApp df dco) (SCoAppL st) = TyCoApp (preserve s
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastLam _) = TyCastR dv (RCSub dco) kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastPack _) = TyCastR dv (RCSub dco) kt
+preserve sig _ (EUnpackPack (TExists _ k schema) w payload body) (TyUnpackPack (Is r) (TyPack _ kw dp) db) SUnpackPack =
+    openVisible sig [] k schema w payload body r kw dp db
 preserve sig ws (EPack _ _ payload) (TyPack kd kw dp) (SPackCong st) =
     TyPack kd kw (preserve sig ws payload dp st)
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastCon _) = TyCastR dv (RCSub dco) kt

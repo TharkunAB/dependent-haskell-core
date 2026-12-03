@@ -28,6 +28,8 @@ module DHCore.Dep.Erase (
     eraseShiftTy (..),
     eraseShiftTys (..),
     eraseShiftE (..),
+    paramsOpenU (..),
+    eraseOpenPackBody (..),
     eraseSubstKind (..),
     eraseSubstTy (..),
     eraseSubstE (..),
@@ -50,6 +52,7 @@ module DHCore.Dep.Erase (
     substSelfShiftUs (..),
 ) where
 
+import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Reflect (shiftCohRepl)
 import DHCore.Dep.Sig (Lookup (..))
@@ -57,6 +60,7 @@ import DHCore.Dep.Step
 import DHCore.Dep.Syntax
 import DHCore.Dep.Untyped
 import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))
+import Data.List.Thinning.Dependent (Insert (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -80,7 +84,9 @@ expressions:
     (1 for function, 2 for @forall@ with 'eraseKind', 3 for @foreach@, 4 for
     coercion function, 5 for @EAbsurd@, and 6 for kinds: 0='KType', 1='KTy',
     2='KFun'). Tag 7 is an existential. Its datum records the visibility flag.
-    Tag 8 stores an existential package's witness and payload.
+    Tag 8 stores an existential package's witness and payload. For a visible
+    opening, substitute the witness under the payload binder. One beta step
+    then substitutes the payload.
     Use 'UBind' for a bound body and 'UNom' around the two
     nominal sides of 'TCoArr' and the type inside 'KTy'.
 
@@ -149,6 +155,8 @@ eraseE (ECoApp f _) =
 eraseE (ECast e _) = eraseE e
 eraseE (ECastR e _) = eraseE e
 eraseE (EPack _ w e) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) Zero [eraseTy w, eraseE e]
+eraseE (EUnpackPack _ w e body) =
+    UApp (ULam (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (eraseE e)
 eraseE (ECon d i _ ord xs kos es) = UCon d i (conArgsUOrd ord xs kos es)
 eraseE (ECase e _ alts) = UCase (eraseE e) (eraseEs alts)
 eraseE (ECaseR _ e _ _ alts) = UCaseR (eraseE e) (eraseEs alts)
@@ -176,6 +184,7 @@ eraseReflect (ECoApp _ _) = Refl
 eraseReflect (ECast _ _) = Refl
 eraseReflect (ECastR _ _) = Refl
 eraseReflect (EPack _ _ _) = Refl
+eraseReflect (EUnpackPack _ _ _ _) = Refl
 eraseReflect (ECase _ _ _) = Refl
 eraseReflect (ECaseR _ _ _ _ _) = Refl
 eraseReflect (ELet _ _ _) = Refl
@@ -340,6 +349,12 @@ eraseShiftE c (ECastR e _) = eraseShiftE c e
 eraseShiftE c (EPack _ w e) = case eraseShiftTy c w of
     Refl -> case eraseShiftE c e of
         Refl -> Refl
+eraseShiftE c (EUnpackPack _ w e body) = case eraseShiftTy c w of
+    Refl -> case eraseShiftE c e of
+        Refl -> case eraseShiftE (Succ (Succ c)) body of
+            Refl -> case shiftInstU (Succ Zero) (Succ c) (LESucc LEZero) (shiftU Zero (eraseTy w)) (eraseE body) of
+                Refl -> case shiftShiftU (LEZero :: LE Zero c) (eraseTy w) of
+                    Refl -> Refl
 eraseShiftE c (ECon _ _ _ ord xs kos es) = case shiftConArgsUOrd c ord xs kos es of
     Refl -> Refl
 eraseShiftE c (ECase e _ alts) = case eraseShiftE c e of
@@ -485,6 +500,21 @@ eraseSubstE c k0 e0 (ECastR e _) = eraseSubstE c k0 e0 e
 eraseSubstE c k0 e0 (EPack _ w e) = case eraseSubstTy c k0 e0 w of
     Refl -> case eraseSubstE c k0 e0 e of
         Refl -> Refl
+eraseSubstE c k0 e0 (EUnpackPack _ w e body) = case eraseSubstTy c k0 e0 w of
+    Refl -> case eraseSubstE c k0 e0 e of
+        Refl -> case shiftCohRepl Zero k0 e0 of
+            Refl -> case underE (Succ c) (shiftCo Zero k0) (shiftE Zero e0) body of
+                Refl -> case eraseShiftE Zero e0 of
+                    Refl -> case substSubstU
+                        (Succ Zero)
+                        (Succ c)
+                        (LESucc LEZero)
+                        (shiftU Zero (eraseE e0))
+                        (shiftU Zero (eraseTy w))
+                        (eraseE body) of
+                        Refl -> case shiftSubstU Zero c LEZero (eraseE e0) (eraseTy w) of
+                            Refl -> case shiftShiftU (LEZero :: LE Zero Zero) (eraseE e0) of
+                                Refl -> Refl
 eraseSubstE c k0 e0 (ECon _ _ _ ord xs kos es) = case substConArgsUOrd c k0 e0 ord xs kos es of
     Refl -> Refl
 eraseSubstE c k0 e0 (ECase e _ alts) = case eraseSubstE c k0 e0 e of
@@ -648,6 +678,16 @@ eraseSubstParamsED d ts (ECastR e _) = eraseSubstParamsED d ts e
 eraseSubstParamsED d ts (EPack _ w e) = case eraseSubstParamsD d ts w of
     Refl -> case eraseSubstParamsED d ts e of
         Refl -> Refl
+eraseSubstParamsED d ts (EUnpackPack _ w e body) =
+    let ts1 = TVar Zero : shiftTys Zero ts
+     in case eraseSubstParamsD d ts w of
+            Refl -> case eraseSubstParamsED d ts e of
+                Refl -> case eraseSubstParamsED (Succ (Succ d)) (TVar Zero : shiftTys Zero ts1) body of
+                    Refl -> case eraseShiftTys Zero ts1 of
+                        Refl -> case eraseShiftTys Zero ts of
+                            Refl -> case openParamsU (eraseTys ts) (eraseTy w) (eraseE body) of
+                                Refl -> case paramsOpenU (eraseTys ts) (eraseTy w) (eraseE body) of
+                                    Refl -> Refl
 eraseSubstParamsED d ts (ECon _ _ _ ord xs kos es) = case eraseSubstParamsConArgs d ts ord xs kos es of
     Refl -> Refl
 eraseSubstParamsED d ts (ECase e _ alts) = case eraseSubstParamsED d ts e of
@@ -665,6 +705,183 @@ eraseSubstParamsED d ts (EFix _ e) = case eraseSubstParamsED (Succ d) (TVar Zero
         Refl -> Refl
 eraseSubstParamsED d ts (ETy t) = eraseSubstParamsD d ts t
 eraseSubstParamsED _ _ (EAbsurd _ _) = Refl
+
+-- | Erasing the typed opening substitutes the payload after the witness.
+eraseOpenPackBody ::
+    foreach (w :: Ty) (payload :: Expr) (body :: Expr) ->
+    eraseE (openPackBody w payload body)
+        :~: substU Zero (eraseE payload) (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))
+eraseOpenPackBody w payload body =
+    let co = CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))
+     in case eraseSubstE Zero co payload (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) body) of
+            Refl -> case underE Zero co (unreflect w) body of
+                Refl -> case eraseUnreflect w of
+                    Refl -> Refl
+
+-- | Shift the entries on both sides of an insertion.
+shiftInsertU ::
+    foreach (c :: Nat) (xs :: List U) (ys :: List U) (v :: U) ->
+    Insert xs c v ys -> Insert (shiftUs Zero xs) c (shiftU Zero v) (shiftUs Zero ys)
+shiftInsertU Zero _ _ _ InsertHere = InsertHere
+shiftInsertU (Succ c) (_ : xs) (_ : ys) v (InsertThere i) = InsertThere (shiftInsertU c xs ys v i)
+
+-- | Inserting an unused parameter preserves the value of a shifted variable.
+insertShiftVarU ::
+    foreach (c :: Nat) (xs :: List U) (ys :: List U) (x :: Nat) ->
+    Insert xs c v ys -> nthU ys (shiftVar c x) :~: nthU xs x
+insertShiftVarU Zero _ _ _ InsertHere = Refl
+insertShiftVarU (Succ _) (_ : _) (_ : _) Zero (InsertThere _) = Refl
+insertShiftVarU (Succ c) (_ : xs) (_ : ys) (Succ x) (InsertThere i) = insertShiftVarU c xs ys x i
+
+-- | Look up the replacement at the removed index and an environment entry elsewhere.
+thickEntryU :: U -> List U -> Maybe Nat -> U
+thickEntryU v _ Nothing = v
+thickEntryU _ xs (Just x) = nthU xs x
+
+-- | Extending the environment shifts each surviving index.
+thickEntrySuccU ::
+    foreach (v :: U) (y :: U) (xs :: List U) (m :: Maybe Nat) ->
+    thickEntryU v (y : xs) (maybeSucc m) :~: thickEntryU v xs m
+thickEntrySuccU _ _ _ Nothing = Refl
+thickEntrySuccU _ _ _ (Just _) = Refl
+
+-- | Parameter substitution on a variable selects the corresponding entry.
+paramsVarU ::
+    foreach (xs :: List U) (s :: U) (m :: Maybe Nat) ->
+    substParamsU xs (substVarU s m) :~: thickEntryU (substParamsU xs s) xs m
+paramsVarU _ _ Nothing = Refl
+paramsVarU _ _ (Just _) = Refl
+
+-- | The inserted entry replaces the variable that 'thick' removes.
+insertSubstVarU ::
+    foreach (c :: Nat) (xs :: List U) (ys :: List U) (v :: U) (x :: Nat) ->
+    Insert xs c v ys -> nthU ys x :~: thickEntryU v xs (thick c x)
+insertSubstVarU Zero _ _ _ Zero InsertHere = Refl
+insertSubstVarU Zero _ _ _ (Succ _) InsertHere = Refl
+insertSubstVarU (Succ _) (_ : _) (_ : _) _ Zero (InsertThere _) = Refl
+insertSubstVarU (Succ c) (y : xs) (_ : ys) v (Succ x) (InsertThere i) = case insertSubstVarU c xs ys v x i of
+    Refl -> case thickEntrySuccU v y xs (thick c x) of
+        Refl -> Refl
+
+-- | An inserted parameter supplies the gap in a shifted term.
+paramsShiftInsertedU ::
+    foreach (c :: Nat) (xs :: List U) (ys :: List U) (v :: U) (b :: U) ->
+    Insert xs c v ys -> substParamsU ys (shiftU c b) :~: substParamsU xs b
+paramsShiftInsertedU c xs ys _ (UVar x) i = insertShiftVarU c xs ys x i
+paramsShiftInsertedU c xs ys v (ULam b) i = case paramsShiftInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero v) b (InsertThere (shiftInsertU c xs ys v i)) of
+    Refl -> Refl
+paramsShiftInsertedU c xs ys v (UApp f a) i = case paramsShiftInsertedU c xs ys v f i of
+    Refl -> case paramsShiftInsertedU c xs ys v a i of
+        Refl -> Refl
+paramsShiftInsertedU c xs ys v (UCon _ _ as) i = case paramsShiftInsertedUs c xs ys v as i of
+    Refl -> Refl
+paramsShiftInsertedU c xs ys v (UNode _ _ as) i = case paramsShiftInsertedUs c xs ys v as i of
+    Refl -> Refl
+paramsShiftInsertedU c xs ys v (UTyApp f a) i = case paramsShiftInsertedU c xs ys v f i of
+    Refl -> case paramsShiftInsertedU c xs ys v a i of
+        Refl -> Refl
+paramsShiftInsertedU c xs ys v (UBind b) i = case paramsShiftInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero v) b (InsertThere (shiftInsertU c xs ys v i)) of
+    Refl -> Refl
+paramsShiftInsertedU c xs ys v (UNom a) i = case paramsShiftInsertedU c xs ys v a i of
+    Refl -> Refl
+paramsShiftInsertedU c xs ys v (UCase a as) i = case paramsShiftInsertedU c xs ys v a i of
+    Refl -> case paramsShiftInsertedUs c xs ys v as i of
+        Refl -> Refl
+paramsShiftInsertedU c xs ys v (UCaseR a as) i = case paramsShiftInsertedU c xs ys v a i of
+    Refl -> case paramsShiftInsertedUs c xs ys v as i of
+        Refl -> Refl
+paramsShiftInsertedU c xs ys v (UFix b) i = case paramsShiftInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero v) b (InsertThere (shiftInsertU c xs ys v i)) of
+    Refl -> Refl
+
+-- | 'paramsShiftInsertedU' on a list.
+paramsShiftInsertedUs ::
+    foreach (c :: Nat) (xs :: List U) (ys :: List U) (v :: U) (as :: List U) ->
+    Insert xs c v ys -> substParamsUs ys (shiftUs c as) :~: substParamsUs xs as
+paramsShiftInsertedUs _ _ _ _ [] _ = Refl
+paramsShiftInsertedUs c xs ys v (a : as) i = case paramsShiftInsertedU c xs ys v a i of
+    Refl -> case paramsShiftInsertedUs c xs ys v as i of
+        Refl -> Refl
+
+-- | Parameter substitution commutes with weakening under a fresh binder.
+paramsWeakenU ::
+    foreach (xs :: List U) (a :: U) ->
+    substParamsU (UVar Zero : shiftUs Zero xs) (shiftU Zero a) :~: shiftU Zero (substParamsU xs a)
+paramsWeakenU xs a = case paramsShiftInsertedU Zero (shiftUs Zero xs) (UVar Zero : shiftUs Zero xs) (UVar Zero) a InsertHere of
+    Refl -> case shiftParamsU Zero xs a of
+        Refl -> Refl
+
+-- | An inserted parameter supplies the result of substitution at its index.
+paramsSubstInsertedU ::
+    foreach (c :: Nat) (xs :: List U) (ys :: List U) (s :: U) (b :: U) ->
+    Insert xs c (substParamsU xs s) ys -> substParamsU xs (substU c s b) :~: substParamsU ys b
+paramsSubstInsertedU c xs ys s (UVar x) i = case insertSubstVarU c xs ys (substParamsU xs s) x i of
+    Refl -> paramsVarU xs s (thick c x)
+paramsSubstInsertedU c xs ys s (ULam b) i = case paramsWeakenU xs s of
+    Refl -> case paramsSubstInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero s) b (InsertThere (shiftInsertU c xs ys (substParamsU xs s) i)) of
+        Refl -> Refl
+paramsSubstInsertedU c xs ys s (UApp f a) i = case paramsSubstInsertedU c xs ys s f i of
+    Refl -> case paramsSubstInsertedU c xs ys s a i of
+        Refl -> Refl
+paramsSubstInsertedU c xs ys s (UCon _ _ as) i = case paramsSubstInsertedUs c xs ys s as i of
+    Refl -> Refl
+paramsSubstInsertedU c xs ys s (UNode _ _ as) i = case paramsSubstInsertedUs c xs ys s as i of
+    Refl -> Refl
+paramsSubstInsertedU c xs ys s (UTyApp f a) i = case paramsSubstInsertedU c xs ys s f i of
+    Refl -> case paramsSubstInsertedU c xs ys s a i of
+        Refl -> Refl
+paramsSubstInsertedU c xs ys s (UBind b) i = case paramsWeakenU xs s of
+    Refl -> case paramsSubstInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero s) b (InsertThere (shiftInsertU c xs ys (substParamsU xs s) i)) of
+        Refl -> Refl
+paramsSubstInsertedU c xs ys s (UNom a) i = case paramsSubstInsertedU c xs ys s a i of
+    Refl -> Refl
+paramsSubstInsertedU c xs ys s (UCase a as) i = case paramsSubstInsertedU c xs ys s a i of
+    Refl -> case paramsSubstInsertedUs c xs ys s as i of
+        Refl -> Refl
+paramsSubstInsertedU c xs ys s (UCaseR a as) i = case paramsSubstInsertedU c xs ys s a i of
+    Refl -> case paramsSubstInsertedUs c xs ys s as i of
+        Refl -> Refl
+paramsSubstInsertedU c xs ys s (UFix b) i = case paramsWeakenU xs s of
+    Refl -> case paramsSubstInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero s) b (InsertThere (shiftInsertU c xs ys (substParamsU xs s) i)) of
+        Refl -> Refl
+
+-- | 'paramsSubstInsertedU' on a list.
+paramsSubstInsertedUs ::
+    foreach (c :: Nat) (xs :: List U) (ys :: List U) (s :: U) (as :: List U) ->
+    Insert xs c (substParamsU xs s) ys -> substParamsUs xs (substUs c s as) :~: substParamsUs ys as
+paramsSubstInsertedUs _ _ _ _ [] _ = Refl
+paramsSubstInsertedUs c xs ys s (a : as) i = case paramsSubstInsertedU c xs ys s a i of
+    Refl -> case paramsSubstInsertedUs c xs ys s as i of
+        Refl -> Refl
+
+-- | Opening after parameter substitution supplies the witness at index one.
+openParamsU ::
+    foreach (xs :: List U) (w :: U) (b :: U) ->
+    substU
+        (Succ Zero)
+        (shiftU Zero (substParamsU xs w))
+        (substParamsU (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero xs)) b)
+        :~: substParamsU (UVar Zero : shiftU Zero (substParamsU xs w) : shiftUs Zero xs) b
+openParamsU xs w b =
+    let w' = substParamsU xs w
+     in case substSubstParamsU (Succ Zero) (shiftU Zero w') (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero xs)) b of
+            Refl -> case shiftSubstUs Zero Zero LEZero w' (shiftUs Zero xs) of
+                Refl -> case substShiftUs Zero w' xs of
+                    Refl -> Refl
+
+-- | Parameter substitution after opening supplies the same witness at index one.
+paramsOpenU ::
+    foreach (xs :: List U) (w :: U) (b :: U) ->
+    substParamsU (UVar Zero : shiftUs Zero xs) (substU (Succ Zero) (shiftU Zero w) b)
+        :~: substParamsU (UVar Zero : shiftU Zero (substParamsU xs w) : shiftUs Zero xs) b
+paramsOpenU xs w b = case paramsWeakenU xs w of
+    Refl ->
+        paramsSubstInsertedU
+            (Succ Zero)
+            (UVar Zero : shiftUs Zero xs)
+            (UVar Zero : shiftU Zero (substParamsU xs w) : shiftUs Zero xs)
+            (shiftU Zero w)
+            b
+            (InsertThere InsertHere)
 
 -- | 'eraseSubstParamsED' on a list of expressions.
 eraseSubstParamsEsD ::

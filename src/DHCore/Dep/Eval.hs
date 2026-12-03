@@ -86,6 +86,7 @@ progressWith _ _ _ _ (ELamR _ _) _ = Done VLamR
 progressWith _ _ _ _ (ETLam _ _) _ = Done VTLam
 progressWith _ _ _ _ (ECoLam _ _ _) _ = Done VCoLam
 progressWith _ _ _ _ (ECon _ _ _ _ _ _ _) _ = Done VCon
+progressWith _ _ _ _ (EUnpackPack _ w payload body) _ = Next (openPackBody w payload body) SUnpackPack
 progressWith sig ws rt lr (EPack schema w e) (TyPack _ _ de) = case progressWith sig ws rt lr e de of
     Next e' st -> Next (EPack schema w e') (SPackCong st)
     Done v -> Done (VPack v)

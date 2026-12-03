@@ -36,6 +36,7 @@ module DHCore.Dep.Syntax (
     cohRepl (..),
     typeRepl (..),
     termRepl (..),
+    openPackBody (..),
     coerRepl (..),
     shiftKind (..),
     substKind (..),
@@ -474,6 +475,8 @@ data Expr
       ECoLam Ty Ty Expr
     | -- | Declared package type, erased witness, and payload.
       EPack Ty Ty Expr
+    | -- | Open a visible package. In its body the payload is index 0 and the witness is index 1.
+      EUnpackPack Ty Ty Expr Expr
     | ECoApp Expr Co
     | ECast Expr Co
     | -- | Representational cast.
@@ -556,6 +559,11 @@ cohRepl k e = Repl (reflect e) k e
 -- | The replacements for a term variable: its 'reflect' and the expression.
 termRepl :: Expr -> Repl
 termRepl e = Repl (reflect e) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e
+
+-- | Open the witness under the payload binder, then substitute the payload.
+openPackBody :: Ty -> Expr -> Expr -> Expr
+openPackBody w payload body =
+    substE Zero (termRepl payload) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) body)
 
 -- | The replacements for a coercion variable.
 coerRepl :: Co -> Repl
@@ -822,6 +830,8 @@ shiftE c (ETLam k b) = ETLam (shiftKind c k) (shiftE (Succ c) b)
 shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
 shiftE c (ECoLam t1 t2 b) = ECoLam (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (EPack ty w e) = EPack (shiftTy c ty) (shiftTy c w) (shiftE c e)
+shiftE c (EUnpackPack ty w e body) =
+    EUnpackPack (shiftTy c ty) (shiftTy c w) (shiftE c e) (shiftE (Succ (Succ c)) body)
 shiftE c (ECoApp e k) = ECoApp (shiftE c e) (shiftCo c k)
 shiftE c (ECast e k) = ECast (shiftE c e) (shiftCo c k)
 shiftE c (ECastR e r) = ECastR (shiftE c e) (shiftRCo c r)
@@ -860,6 +870,8 @@ substE c s (ECoLam t1 t2 b) =
         (substTy c s t2)
         (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (EPack ty w e) = EPack (substTy c s ty) (substTy c s w) (substE c s e)
+substE c s (EUnpackPack ty w e body) =
+    EUnpackPack (substTy c s ty) (substTy c s w) (substE c s e) (substE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) body)
 substE c s (ECoApp e k) = ECoApp (substE c s e) (substCo c s k)
 substE c s (ECast e k) = ECast (substE c s e) (substCo c s k)
 substE c s (ECastR e r) = ECastR (substE c s e) (substRCo c s r)
@@ -904,6 +916,7 @@ reflect (ETLam k b) = TTm (ETLam k b)
 reflect (ETApp e t) = TTm (ETApp e t)
 reflect (ECoLam t1 t2 b) = TTm (ECoLam t1 t2 b)
 reflect (EPack ty w e) = TTm (EPack ty w e)
+reflect (EUnpackPack ty w e body) = TTm (EUnpackPack ty w e body)
 reflect (ECoApp e co) = TTm (ECoApp e co)
 reflect (ECast e co) = TTm (ECast e co)
 reflect (ECastR e rco) = TTm (ECastR e rco)
@@ -1140,6 +1153,12 @@ substParamsED d ts (ETApp e t) = ETApp (substParamsED d ts e) (substParamsD d ts
 substParamsED d ts (ECoLam t1 t2 e) =
     ECoLam (substParamsD d ts t1) (substParamsD d ts t2) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e)
 substParamsED d ts (EPack ty w e) = EPack (substParamsD d ts ty) (substParamsD d ts w) (substParamsED d ts e)
+substParamsED d ts (EUnpackPack ty w e body) =
+    EUnpackPack
+        (substParamsD d ts ty)
+        (substParamsD d ts w)
+        (substParamsED d ts e)
+        (substParamsED (Succ (Succ d)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) body)
 substParamsED d ts (ECoApp f k) = ECoApp (substParamsED d ts f) (substParamsCoD d ts k)
 substParamsED d ts (ECast e k) = ECast (substParamsED d ts e) (substParamsCoD d ts k)
 substParamsED d ts (ECastR e r) = ECastR (substParamsED d ts e) (substParamsRCoD d ts r)

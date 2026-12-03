@@ -270,6 +270,7 @@ data Step sig e e' where
     SAppL :: Step sig f f' -> Step sig (EApp f e) (EApp f' e)
     STAppL :: Step sig e e' -> Step sig (ETApp e t) (ETApp e' t)
     SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
+    SUnpackPack :: Step sig (EUnpackPack schema w payload body) (openPackBody w payload body)
     SPackCong :: Step sig e e' -> Step sig (EPack schema w e) (EPack schema w e')
     SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
     SCastLam :: LamValue v -> Step sig (ECast v co) (ECastR v (RCoSub co))
@@ -413,6 +414,7 @@ stepUnique SPushRCoApp (SCoAppL s) = valueNoStep (VCastR (CRVLam LVCoLam)) s
 stepUnique (SCoAppL s) SPushRCoApp = valueNoStep (VCastR (CRVLam LVCoLam)) s
 stepUnique (SCoAppL s) (SCoAppL t) = case stepUnique s t of
     Refl -> Refl
+stepUnique SUnpackPack SUnpackPack = Refl
 stepUnique (SPackCong s) (SPackCong t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCastPack _) (SCastPack _) = Refl

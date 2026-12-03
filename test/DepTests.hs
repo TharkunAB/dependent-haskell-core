@@ -1597,6 +1597,7 @@ data EvalTest = EvalTest String Expr Expr
 evalTests :: [EvalTest]
 evalTests =
     [ EvalTest "eval the field of tag Z" (fieldE (EApp tagE zeroE)) trueE
+    , EvalTest "open a closure and apply it to the hidden type's identity" openClosureE trueE
     , EvalTest "eval the field of tag (S Z)" (fieldE (EApp tagE (succE zeroE))) falseE
     , EvalTest "eval the field of tagSucc Z" (fieldE (EApp tagSuccE zeroE)) falseE
     , EvalTest "eval the field of twice (S (S Z))" (fieldE (EApp twiceE (succE (succE zeroE)))) falseE
@@ -1847,6 +1848,19 @@ runRoleTest (RoleTest name sig expected) = do
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "ill-formed" show actual)
     pure ok
 
+-- | Give the closure an identity function at the hidden type.
+openClosureE :: Expr
+openClosureE =
+    EUnpackPack
+        (TExists ExplicitExists KType (TArr (TArr (TVar n0) (TVar n0)) boolTy))
+        boolTy
+        closureE
+        (EApp (EVar n0) (ELam (TVar n1) (EVar n0)))
+
+-- | Apply a function from Bool to Bool to True.
+closureE :: Expr
+closureE = ELam (TArr boolTy boolTy) (EApp (EVar n0) trueE)
+
 -- | Formation and elimination boundaries of erased existential types.
 existsTyTests :: [TyTest]
 existsTyTests =
@@ -1854,6 +1868,22 @@ existsTyTests =
     , TyTest "implicit existential binds an index witness" (ELam exIndex (EVar n0)) (Just (TArr exIndex exIndex))
     , TyTest "pack an explicit existential with a type witness" (EPack exType boolTy trueE) (Just exType)
     , TyTest "pack an implicit existential with an index witness" (EPack exIndex proZ (mkTag proZ trueE)) (Just exIndex)
+    , TyTest "open an explicit package and use both binders" openClosureE (Just boolTy)
+    , TyTest "open an implicit package and read its field" (EUnpackPack exIndex proZ (mkTag proZ trueE) (fieldE (EVar n0))) (Just boolTy)
+    , TyTest
+        "lower an outer result type across both opening binders"
+        (ETLam KType (ELam (TVar n0) (EUnpackPack exType boolTy trueE (EVar n2))))
+        (Just (TAll KType (TArr (TVar n0) (TVar n0))))
+    , TyTest "reject an escaping witness in the result type" (EUnpackPack exType boolTy trueE (EVar n0)) Nothing
+    , TyTest
+        "reject an escaping payload in the result index"
+        (EUnpackPack (TExists ExplicitExists KType natTy) boolTy zeroE (mkTag (TVar n0) trueE))
+        Nothing
+    , TyTest
+        "check the body with an abstract witness even when Bool was packed"
+        (EUnpackPack exType boolTy trueE (EApp (ELam boolTy (EVar n0)) (EVar n0)))
+        Nothing
+    , TyTest "check a discarded visible package's payload" (EUnpackPack exType natTy trueE trueE) Nothing
     , TyTest "reject a non-existential package schema" (EPack boolTy boolTy trueE) Nothing
     , TyTest "reject an ill-kinded package schema" (EPack (TExists ExplicitExists KType (TVar n1)) boolTy trueE) Nothing
     , TyTest "reject a witness of the wrong kind" (EPack exType proZ zeroE) Nothing
@@ -1886,6 +1916,10 @@ existsRCoTests =
         "a package takes one step in its payload"
         (RCoSub (CoStep reduciblePack valuePack))
         (Just (TTm reduciblePack, TTm valuePack))
+    , RCoTest
+        "opening substitutes the witness in an annotation and the closure in operator position"
+        (RCoSub (CoStep openClosureE opened))
+        (Just (TTm openClosureE, TTm opened))
     , RCoTest
         "nominal cast of a package value becomes representational"
         (RCoSub (CoStep (ECast valuePack (CoRefl packageTy)) repPack))
@@ -1929,6 +1963,7 @@ existsRCoTests =
     packageTy = TExists ExplicitExists KType (TVar n0)
     valuePack = EPack packageTy boolTy trueE
     reduciblePack = EPack packageTy boolTy (EApp (ELam boolTy (EVar n0)) trueE)
+    opened = EApp closureE (ELam boolTy (EVar n0))
     repPack = ECastR valuePack (RCoSub (CoRefl packageTy))
     composedPack = ECastR valuePack (RCoTrans (RCoSub (CoRefl packageTy)) (RCoRefl packageTy))
     explicit t = TExists ExplicitExists KType (TArr (TVar n0) t)

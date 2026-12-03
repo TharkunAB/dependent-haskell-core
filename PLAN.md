@@ -947,7 +947,7 @@ two incremental slices:
   * Add `RoleExpr`/`RoleExprs` and `RTCast`/`RTTm` in `DHCore.Dep.Typing`, `DHCore.Dep.Roles`, `DHCore.Dep.Par`, `DHCore.Dep.Complete`, and `DHCore.Dep.Force` so parameters inside `TTm` at nominal/representational positions receive `RNom` while phantom type-constructor arguments still shield `TTm`.
   * Remove `hasTm*`/`closedTy` guards in `DHCore.DepImport`, add local top-level function inlining (`stLocalDefs`/`stLocalSourceTcs`) for declarations referencing module-local functions, and add `unSubNomCo` for nominal `SelTyCon` projections through `SubCo`.
   * Add compile-time (`wfTmSlotSig`), runtime (`sigSlice8c`), and real-Core (`importer/examples/DepSlotTm.hs`) tests, and expand `scripts/import-selfhost.sh` across `Data.Sequence.Dependent` (`67/71`), `Data.Tree.AVL.Dependent` (`20/21`), `Data.Tree.RedBlack.Dependent` (`19/23`), `Data.Algebra.Dependent` (`54/68`), `Data.Iso.Dependent` (`42/51`), `Data.Heap.Dependent` (`16/20`), `Data.Queue.Dependent`, `Data.Deque.Dependent`, `Data.Tree.BST.Dependent`, `Data.Map.Dependent`, and `Data.Set.Dependent`.
-* **Slice 8d-exists (formation, introduction, and discard verified): First-class existential types and packages.**
+* **Slice 8d-exists (formation, introduction, discard, and visible opening verified): First-class existential types and packages.**
   * Preserve the explicit or implicit Core binder flag in `TExists flag k b`.
     The witness is in scope in the payload type. `CoExists` and `RCoExists`
     lift equality between well-kinded universal endpoints at the same role.
@@ -963,7 +963,7 @@ two incremental slices:
     Check the body under its abstract binders. Substitute the witness under the payload binder
     and then substitute the unevaluated payload. For an arbitrary
     scrutinee, support discarding both binders when the body checks in
-    the outer context. Each opening must match one lazy runtime let step.
+    the outer context. Both rules match one lazy runtime let step. The importer also recognizes a single-use let-bound visible package when its declared type and binder scope agree.
   * Opening must preserve the laziness of the payload. For example, a body
     can return a constructor whose field mentions the payload even if the
     package diverges. A rule that evaluates the scrutinee first fails the

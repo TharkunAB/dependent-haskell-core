@@ -33,6 +33,7 @@ module DHCore.Dep.EraseThm.Step (
     eraseValue (..),
     rValueNoStep (..),
     rStepUnique (..),
+    eraseOpenPack (..),
     eraseStepW (..),
     eraseStep (..),
     rStepOf (..),
@@ -43,6 +44,8 @@ module DHCore.Dep.EraseThm.Step (
 
 import DHCore.Dep.Context (Is (..), lookupVal)
 import DHCore.Dep.Ends (coRight (..), conEndOf (..), nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight (..))
+import DHCore.Dep.EraseThm.Runtime
+import DHCore.Dep.EraseThm.RuntimeLemmas (shiftInstRTerm, shiftShiftRTerm, substSubstRTerm)
 import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..), lookupUnique, slotOrder (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..), Value (..), applyOrd (..))
 import DHCore.Dep.Syntax (
@@ -55,6 +58,7 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     Ty (..),
     coerRepl (..),
+    openPackBody (..),
     replE (..),
     shiftE (..),
     shiftEs (..),
@@ -76,7 +80,7 @@ import DHCore.Dep.Typing (
     Sig,
     SlotsOk (..),
  )
-import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))
+import DHCore.Type (maybeSucc (..), thick (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..), LTNat)
@@ -100,23 +104,6 @@ representational/newtype casts ('ECastR') are erased completely, and every
 cast or push step simulates in zero runtime steps ('SimZero').
 -}
 
--- | Runtime terms of the type-erased calculus (no types, coercions, or casts).
-data RTerm
-    = RVar Nat
-    | RLam RTerm
-    | RApp RTerm RTerm
-    | RBox RTerm
-    | RUnbox RTerm
-    | RCoLam RTerm
-    | RCoApp RTerm
-    | RCon Nat Nat (List SlotTag) (List RTerm)
-    | RCase RTerm (List RTerm)
-    | RCaseR RTerm (List RTerm)
-    | RLet RTerm RTerm
-    | RFix RTerm
-    | RAbsurd
-    deriving (Eq, Show)
-
 -- | Erase all types, coercions, nominal casts, and representational casts from an expression.
 eraseTerm :: Expr -> RTerm
 eraseTerm (EVar x) = RVar x
@@ -130,6 +117,8 @@ eraseTerm (ECoApp f _) = RCoApp (eraseTerm f)
 eraseTerm (ECast e _) = eraseTerm e
 eraseTerm (ECastR e _) = eraseTerm e
 eraseTerm (EPack _ _ payload) = eraseTerm payload
+eraseTerm (EUnpackPack _ _ payload body) =
+    RLet (eraseTerm payload) (substRTerm (Succ Zero) RAbsurd (eraseTerm body))
 eraseTerm (ECon d i _ ord _ _ es) = RCon d i ord (eraseTerms es)
 eraseTerm (ECase e _ alts) = RCase (eraseTerm e) (eraseTerms alts)
 eraseTerm (ECaseR _ e _ _ alts) = RCaseR (eraseTerm e) (eraseTerms alts)
@@ -142,53 +131,6 @@ eraseTerm (EAbsurd _ _) = RAbsurd
 eraseTerms :: List Expr -> List RTerm
 eraseTerms [] = []
 eraseTerms (e : es) = eraseTerm e : eraseTerms es
-
--- | Shift free runtime variables at or above cutoff @c@ by one.
-shiftRTerm :: Nat -> RTerm -> RTerm
-shiftRTerm c (RVar x) = RVar (shiftVar c x)
-shiftRTerm c (RLam b) = RLam (shiftRTerm (Succ c) b)
-shiftRTerm c (RApp f e) = RApp (shiftRTerm c f) (shiftRTerm c e)
-shiftRTerm c (RBox b) = RBox (shiftRTerm (Succ c) b)
-shiftRTerm c (RUnbox e) = RUnbox (shiftRTerm c e)
-shiftRTerm c (RCoLam b) = RCoLam (shiftRTerm (Succ c) b)
-shiftRTerm c (RCoApp e) = RCoApp (shiftRTerm c e)
-shiftRTerm c (RCon d i ord es) = RCon d i ord (shiftRTerms c es)
-shiftRTerm c (RCase e alts) = RCase (shiftRTerm c e) (shiftRTerms c alts)
-shiftRTerm c (RCaseR e alts) = RCaseR (shiftRTerm c e) (shiftRTerms c alts)
-shiftRTerm c (RLet e b) = RLet (shiftRTerm c e) (shiftRTerm (Succ c) b)
-shiftRTerm c (RFix e) = RFix (shiftRTerm (Succ c) e)
-shiftRTerm _ RAbsurd = RAbsurd
-
--- | Shift each runtime term of a list.
-shiftRTerms :: Nat -> List RTerm -> List RTerm
-shiftRTerms _ [] = []
-shiftRTerms c (e : es) = shiftRTerm c e : shiftRTerms c es
-
--- | Runtime substitution at one variable occurrence.
-substRVar :: RTerm -> Maybe Nat -> RTerm
-substRVar s Nothing = s
-substRVar _ (Just y) = RVar y
-
--- | Substitute @s@ for de Bruijn index @c@ in a runtime term.
-substRTerm :: Nat -> RTerm -> RTerm -> RTerm
-substRTerm c s (RVar x) = substRVar s (thick c x)
-substRTerm c s (RLam b) = RLam (substRTerm (Succ c) (shiftRTerm Zero s) b)
-substRTerm c s (RApp f e) = RApp (substRTerm c s f) (substRTerm c s e)
-substRTerm c s (RBox b) = RBox (substRTerm (Succ c) (shiftRTerm Zero s) b)
-substRTerm c s (RUnbox e) = RUnbox (substRTerm c s e)
-substRTerm c s (RCoLam b) = RCoLam (substRTerm (Succ c) (shiftRTerm Zero s) b)
-substRTerm c s (RCoApp e) = RCoApp (substRTerm c s e)
-substRTerm c s (RCon d i ord es) = RCon d i ord (substRTerms c s es)
-substRTerm c s (RCase e alts) = RCase (substRTerm c s e) (substRTerms c s alts)
-substRTerm c s (RCaseR e alts) = RCaseR (substRTerm c s e) (substRTerms c s alts)
-substRTerm c s (RLet e b) = RLet (substRTerm c s e) (substRTerm (Succ c) (shiftRTerm Zero s) b)
-substRTerm c s (RFix e) = RFix (substRTerm (Succ c) (shiftRTerm Zero s) e)
-substRTerm _ _ RAbsurd = RAbsurd
-
--- | Substitute @s@ for index @c@ in each runtime term of a list.
-substRTerms :: Nat -> RTerm -> List RTerm -> List RTerm
-substRTerms _ _ [] = []
-substRTerms c s (e : es) = substRTerm c s e : substRTerms c s es
 
 -- | Apply a runtime case alternative in telescope slot order.
 rApplyOrd :: List SlotTag -> RTerm -> List RTerm -> RTerm
@@ -254,6 +196,10 @@ eraseShift c (ECoApp f _) = case eraseShift c f of Refl -> Refl
 eraseShift c (ECast e _) = eraseShift c e
 eraseShift c (ECastR e _) = eraseShift c e
 eraseShift c (EPack _ _ payload) = eraseShift c payload
+eraseShift c (EUnpackPack _ _ payload body) = case eraseShift c payload of
+    Refl -> case eraseShift (Succ (Succ c)) body of
+        Refl -> case shiftInstRTerm (Succ Zero) (Succ c) (LESucc LEZero) RAbsurd (eraseTerm body) of
+            Refl -> Refl
 eraseShift c (ECon _ _ _ _ _ _ es) = case eraseShiftEs c es of Refl -> Refl
 eraseShift c (ECase e _ alts) = case eraseShift c e of
     Refl -> case eraseShiftEs c alts of Refl -> Refl
@@ -296,6 +242,13 @@ eraseSubst c r (ECoApp f _) = case eraseSubst c r f of Refl -> Refl
 eraseSubst c r (ECast e _) = eraseSubst c r e
 eraseSubst c r (ECastR e _) = eraseSubst c r e
 eraseSubst c r (EPack _ _ payload) = eraseSubst c r payload
+eraseSubst c (Repl rt rc re) (EUnpackPack _ _ payload body) = case eraseSubst c (Repl rt rc re) payload of
+    Refl -> case eraseSubst (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (Repl rt rc re))) body of
+        Refl -> case eraseShift Zero (shiftE Zero re) of
+            Refl -> case eraseShift Zero re of
+                Refl -> case shiftShiftRTerm (LEZero :: LE Zero Zero) (eraseTerm re) of
+                    Refl -> case substSubstRTerm (Succ Zero) (Succ c) (LESucc LEZero) (shiftRTerm Zero (eraseTerm re)) RAbsurd (eraseTerm body) of
+                        Refl -> Refl
 eraseSubst c r (ECon _ _ _ _ _ _ es) = case eraseSubstEs c r es of Refl -> Refl
 eraseSubst c r (ECase e _ alts) = case eraseSubst c r e of
     Refl -> case eraseSubstEs c r alts of Refl -> Refl
@@ -477,6 +430,11 @@ irrelSubst c s (ECoApp f _) ai (TyCoApp df _) =
 irrelSubst c s (ECast e _) ai (TyCast de _ _) = irrelSubst c s e ai de
 irrelSubst c s (ECastR e _) ai (TyCastR de _ _) = irrelSubst c s e ai de
 irrelSubst c s (EPack _ _ payload) ai (TyPack _ _ dp) = irrelSubst c s payload ai dp
+irrelSubst c s (EUnpackPack _ _ payload body) ai (TyUnpackPack _ (TyPack _ _ dp) db) = case irrelSubst c s payload ai dp of
+    Refl -> case substSubstRTerm (Succ Zero) (Succ c) (LESucc LEZero) (shiftRTerm Zero s) RAbsurd (eraseTerm body) of
+        Refl -> case substSubstRTerm (Succ Zero) (Succ c) (LESucc LEZero) RAbsurd RAbsurd (eraseTerm body) of
+            Refl -> case irrelSubst (Succ (Succ c)) (shiftRTerm (Succ Zero) (shiftRTerm Zero s)) body (atIrrelStep (atIrrelStep ai)) db of
+                Refl -> Refl
 irrelSubst c s (ECon _ _ _ _ _ _ es) ai (TyCon _ _ _ slotsOk) =
     case irrelSubstSlots c s es ai slotsOk of Refl -> Refl
 irrelSubst c s (ECase e _ alts) ai (TyCase de _ _ _ ok) =
@@ -648,6 +606,23 @@ data SimStepW e e' where
     SimZeroW :: eraseTerm e :~: eraseTerm e' -> LTNat (headCastWeight e') (headCastWeight e) -> SimStepW e e'
     SimOneW :: RStep (eraseTerm e) (eraseTerm e') -> SimStepW e e'
 
+{- | The payload binder is at index zero. Substitute the witness under that
+binder first. The witness is irrelevant at runtime, so opening takes one lazy
+let step for every payload.
+-}
+eraseOpenPack ::
+    forall sig g k a t.
+    foreach (w :: Ty) (payload :: Expr) (body :: Expr) ->
+    HasType sig (ETerm a : EType k : g) body t ->
+    RStep
+        (RLet (eraseTerm payload) (substRTerm (Succ Zero) RAbsurd (eraseTerm body)))
+        (eraseTerm (openPackBody w payload body))
+eraseOpenPack w payload body d =
+    case eraseSubst Zero (termRepl payload) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) body) of
+        Refl -> case eraseSubst (Succ Zero) (shiftRepl Zero (typeRepl w)) body of
+            Refl -> case irrelSubst (Succ Zero) (eraseTerm (replE (shiftRepl Zero (typeRepl w)))) body (AtIrrelType (EThere EHere)) d of
+                Refl -> RSLet
+
 {- | Weighted single-step simulation: every typed step either takes one runtime
 'RStep' or erases to the same runtime term with strictly smaller 'headCastWeight'.
 -}
@@ -699,6 +674,9 @@ eraseStepW sig e d st = case st of
         ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
     SCastPack _ -> case e of
         ECast (EPack _ _ payload) _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight payload)))
+    SUnpackPack -> case e of
+        EUnpackPack _ w payload body -> case d of
+            TyUnpackPack _ _ db -> SimOneW (eraseOpenPack w payload body db)
     SPackCong st' -> case e of
         EPack _ _ payload -> case d of
             TyPack _ _ dp -> case eraseStepW sig payload dp st' of
@@ -801,6 +779,7 @@ stepTarget sig e st = case st of
             Is e' -> Is (ECast e' co)
     SCastLam _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastPack _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SUnpackPack -> case e of EUnpackPack _ w payload body -> Is (openPackBody w payload body)
     SPackCong st' -> case e of
         EPack schema w payload -> case stepTarget sig payload st' of
             Is payload' -> Is (EPack schema w payload')

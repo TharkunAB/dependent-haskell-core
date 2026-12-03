@@ -633,6 +633,24 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPack _ w e) sl ja (REPack rw re) =
             (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 w RNom sl ja rw))
             (ACons2 (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re) ANil2)
         )
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackPack _ w payload body) sl ja (REUnpackPack rw re rb) =
+    case paramsOpenU bs1 (eraseTy w) (eraseE body) of
+        Refl -> case paramsOpenU bs2 (eraseTy w) (eraseE body) of
+            Refl -> case sameLenUShift Zero rs bs1 of
+                Refl ->
+                    let w1 = substParamsU bs1 (eraseTy w)
+                        w2 = substParamsU bs2 (eraseTy w)
+                        as = UVar Zero : shiftU Zero w1 : shiftUs Zero bs1
+                        bs = UVar Zero : shiftU Zero w2 : shiftUs Zero bs2
+                        jw = unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 w RNom sl ja rw)
+                        js = JRACons (JRNom joinNomRefl) (JRACons (JRNom (joinNomShift Zero w1 w2 jw)) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja))
+                     in joinNomApp
+                            (ULam (substParamsU as (eraseE body)))
+                            (ULam (substParamsU bs (eraseE body)))
+                            (substParamsU bs1 (eraseE payload))
+                            (substParamsU bs2 (eraseE payload))
+                            (joinNomLam (joinRoleSubstParamsEU sig rt (RNom : RNom : rs) as bs body sl js rb))
+                            (joinRoleSubstParamsEU sig rt rs bs1 bs2 payload sl ja re)
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (ECon d i _ ord xs kos es) sl ja (RECon rxs res) =
     joinNomCon
         d

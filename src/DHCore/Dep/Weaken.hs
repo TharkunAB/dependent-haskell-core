@@ -445,6 +445,14 @@ tyWk sig c g (EPack schema w e) ins (TyPack ks kw de) = case schema of
                         (kindWk sig c g (TExists flag k b) ins ks)
                         (kindWk sig c g w ins kw)
                         (tyWk sig c g e ins de)
+tyWk sig c g (EUnpackPack schema w payload body) ins (TyUnpackPack (Is r) dp db) = case schema of
+    TExists flag k b -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
+        Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+            Refl ->
+                TyUnpackPack
+                    (Is (shiftTy c r))
+                    (tyWk sig c g (EPack (TExists flag k b) w payload) ins dp)
+                    (tyWk sig (Succ (Succ c)) (ETerm b : EType k : g) body (InsS (InsS ins)) db)
 tyWk sig c g (ECoApp f co) ins (TyCoApp df dco) = case coArrBody (typeOfD sig g f df) of
     Is b -> case shiftInstTy Zero c LEZero (coerRepl co) b of
         Refl -> TyCoApp (tyWk sig c g f ins df) (coWk sig c g co ins dco)

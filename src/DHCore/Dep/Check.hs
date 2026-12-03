@@ -306,6 +306,7 @@ castRValOf _ (ECastR _ _) _ = Nothing
 castRValOf _ (ECase _ _ _) _ = Nothing
 castRValOf _ (ECaseR _ _ _ _ _) _ = Nothing
 castRValOf _ (ELet _ _ _) _ = Nothing
+castRValOf _ (EUnpackPack _ _ _ _) _ = Nothing
 castRValOf _ (EFix _ _) _ = Nothing
 castRValOf _ (ETy _) _ = Nothing
 castRValOf _ (EAbsurd _ _) _ = Nothing
@@ -373,6 +374,7 @@ stepOf sig (ECaseR i e co r alts) =
     stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
 stepOf sig (EPack schema w payload) =
     stepOf sig payload >>=? \(Stepped e' st) -> Just (Stepped (EPack schema w e') (SPackCong st))
+stepOf _ (EUnpackPack _ w payload body) = Just (Stepped (openPackBody w payload body) SUnpackPack)
 stepOf _ (ELet _ e b) = Just (Stepped (substE Zero (termRepl e) b) SLet)
 stepOf _ (EFix a e) = Just (Stepped (substE Zero (termRepl (EFix a e)) e) SFix)
 stepOf _ (EVar _) = Nothing
@@ -795,6 +797,14 @@ synth sig cr g (EPack declared w payload) = case declared of
             checkKind sig cr g w k >>=? \kw ->
                 check sig cr g payload (instTy schema w) >>=? \dp ->
                     Just (Synth (TExists flag k schema) (TyPack kd kw dp))
+    _ -> Nothing
+synth sig cr g (EUnpackPack declared w payload body) = case declared of
+    TExists flag k schema ->
+        check sig cr g (EPack (TExists flag k schema) w payload) (TExists flag k schema) >>=? \dp ->
+            synth sig cr (ETerm schema : EType k : g) body >>=? \(Synth rb db) ->
+                let r = lowerTy (lowerTy rb)
+                 in eqTy rb (shiftTy Zero (shiftTy Zero r)) >>=? \Refl ->
+                        Just (Synth r (TyUnpackPack (Is r) dp db))
     _ -> Nothing
 synth sig cr g (ECoLam t1 t2 body) =
     synthKind sig cr g t1 >>=? \(SynthKind k k1) ->

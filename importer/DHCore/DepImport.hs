@@ -108,8 +108,9 @@ newtype representations can depend on earlier binders in the telescope and
 contain arbitrary scoped expressions ('TTm', slice 8c). Open/closed type
 families, promoted @ClassAppTy@, representational equality constraints
 (@~R#@ / @Coercible@), unsaturated promoted constructors, unboxed literals,
-existential @Pack@/@Unpack@, a type variable of kind 'Type' in a call, and
-non-phantom 'R.UnivCo' coercions are outside the subset. An erased type
+openings that use a binder of an opaque existential package, a type
+variable of kind 'Type' in a call, and non-phantom 'R.UnivCo' coercions
+are outside the subset. An erased type
 variable can occur in an expression in a type: the kernel checks such an
 expression in @Rel(Γ)@ (Note [Relevance in types] in "DHCore.Dep.Typing").
 -}
@@ -1345,6 +1346,14 @@ trExpr env expr = case expr of
         | isRetained b body ->
             ELamR <$> trTy env (idType b) <*> trExpr (BVar b : env) body
         | otherwise -> ELam <$> trTy env (idType b) <*> trExpr (BVar b : env) body
+    -- GHC names a visible package before opening it. Inline the alias when
+    -- its only occurrence is the scrutinee. Check the binder types too.
+    Core.Let (Core.NonRec b pkg@(Core.Pack declared _ _)) (Core.Unpack w p (Core.Var scrut) body)
+        | b == scrut
+        , Var.isNonCoVarId b && not (isJoinId b)
+        , idType b `eqType` declared
+        , not (b `elemVarSet` exprFreeVars (Core.Lam w (Core.Lam p body))) ->
+            trExpr env (Core.Unpack w p pkg body)
     Core.Let (Core.NonRec b rhs) body ->
         ELet <$> trTy env (idType b) <*> trExpr env rhs <*> trExpr (BVar b : env) body
     Core.Let (Core.Rec [(b, rhs)]) body -> do
@@ -1364,19 +1373,24 @@ trExpr env expr = case expr of
     Core.Type t -> failM ("type in expression position: " ++ pp t)
     Core.Coercion co -> failM ("coercion in expression position: " ++ pp co)
     Core.Pack schema w payload -> EPack <$> trTy env schema <*> trTy env w <*> trExpr env payload
-    -- A discarded opening erases to a lazy let. Keep the scrutinee so that
-    -- the kernel checks it. Lift the outer body under the unused let binder.
     Core.Unpack witness payload pkg body
-        | let fvs = exprFreeVars body
-        , not (witness `elemVarSet` fvs || payload `elemVarSet` fvs)
-        , let pkgTy = exprType pkg
+        | let pkgTy = exprType pkg
         , R.ExistsTy _ binder schema <- coreFullView pkgTy
         , isTyVar witness && Var.isNonCoVarId payload && not (isJoinId payload)
         , varType witness `eqType` varType binder
         , idType payload `eqType` TySubst.substTyWith [binder] [R.TyVarTy witness] schema ->
-            ELet <$> trTy env pkgTy <*> trExpr env pkg <*> (shiftE Zero <$> trExpr env body)
-        | otherwise -> failM ("existential unpack: " ++ pp expr)
+            case pkg of
+                Core.Pack declared w e ->
+                    EUnpackPack <$> trTy env declared <*> trTy env w <*> trExpr env e <*> trExpr (BVar payload : BVar witness : env) body
+                _
+                    | let fvs = exprFreeVars body
+                    , not (witness `elemVarSet` fvs || payload `elemVarSet` fvs) ->
+                        -- Keep the scrutinee so the kernel checks it before erasure.
+                        ELet <$> trTy env pkgTy <*> trExpr env pkg <*> (shiftE Zero <$> trExpr env body)
+                _ -> unsupportedOpening
+        | otherwise -> unsupportedOpening
   where
+    unsupportedOpening = failM ("existential unpack: " ++ pp expr)
     -- A retained match binds one coercion after the binders of the
     -- constructor (its existentials, equation coercions, theta, and fields).
     retainedAlt (Core.Alt (Core.DataAlt dc) bs _) =

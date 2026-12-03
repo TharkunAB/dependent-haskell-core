@@ -9,6 +9,8 @@ table (CTORS) must follow the datatypes of DHCore.Dep.Syntax.
 Usage: scripts/gen-dep-lemmas.py > src/DHCore/Dep/Lemmas.hs
        then run fourmolu on the file.
 """
+
+from gen_dep_binders import under_binders
 # Generate the commutation lemma families of the second kernel (slice 1b).
 SORTS = {
  'Ty': ('shiftTy','substTy','TVar','substVar'),
@@ -49,7 +51,7 @@ CTORS = {
          ('RCoField',[('N',0),('N',0),('Tys',0),('Cos',0),('Es',0),('RCo',0)])],
  'RArg': [('RANom',[('Co',0)]), ('RARep',[('RCo',0)]), ('RAPhant',[('Ty',0),('Ty',0)])],
  'E': [('ELam',[('Ty',0),('E',1)]), ('ELamR',[('Ty',0),('E',1)]), ('EApp',[('E',0),('E',0)]), ('ETLam',[('K',0),('E',1)]),
-       ('ETApp',[('E',0),('Ty',0)]), ('ECoLam',[('Ty',0),('Ty',0),('E',1)]), ('EPack',[('Ty',0),('Ty',0),('E',0)]), ('ECoApp',[('E',0),('Co',0)]),
+       ('ETApp',[('E',0),('Ty',0)]), ('ECoLam',[('Ty',0),('Ty',0),('E',1)]), ('EPack',[('Ty',0),('Ty',0),('E',0)]), ('EUnpackPack',[('Ty',0),('Ty',0),('E',0),('E',2)]), ('ECoApp',[('E',0),('Co',0)]),
        ('ECast',[('E',0),('Co',0)]), ('ECastR',[('E',0),('RCo',0)]), ('ECon',[('N',0),('N',0),('Tys',0),('Tags',0),('Tys',0),('Cos',0),('Es',0)]), ('ECase',[('E',0),('Ty',0),('Es',0)]),
        ('ECaseR',[('Ty',0),('E',0),('Co',0),('Ty',0),('Es',0)]), ('ELet',[('Ty',0),('E',0),('E',1)]), ('EFix',[('Ty',0),('E',1)]), ('ETy',[('Ty',0)]), ('EAbsurd',[('Ty',0),('Co',0)])],
 }
@@ -75,22 +77,22 @@ def sig(fam, sort):
         return f"foreach (j :: Nat) (c :: Nat) ->\n    LE j c ->\n    foreach (s :: Repl) (t :: Repl) (b :: {X}) ->\n    {su} c s ({su} j t b) :~: {su} j (substRepl c s t) ({su} (Succ c) (shiftRepl j s) b)"
 HEAD = {'substShift':'c s','shiftShift':'le','shiftSubst':'i c le s','shiftInst':'j c le t','substSubst':'j c le s t'}
 WILD = {'substShift':'_ _','shiftShift':'_','shiftSubst':'_ _ _ _','shiftInst':'_ _ _ _','substSubst':'_ _ _ _ _'}
-def call(fam, sort, f, binder):
-    n=lname(fam,sort)
-    if not binder:
-        return f"{n} {HEAD[fam]} {f}"
-    return {
-     'substShift': f"{n} (Succ c) (shiftRepl Zero s) {f}",
-     'shiftShift': f"{n} (LESucc le) {f}",
-     'shiftSubst': f"{n} (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) {f}",
-     'shiftInst': f"{n} (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) {f}",
-     'substSubst': f"{n} (Succ j) (Succ c) (LESucc le) (shiftRepl Zero s) (shiftRepl Zero t) {f}",
-    }[fam]
+def call(fam, sort, field, depth):
+    recursive_args = {
+        'substShift': '{c} {s}',
+        'shiftShift': '{le}',
+        'shiftSubst': '{i} {c} {le} {s}',
+        'shiftInst': '{j} {c} {le} {t}',
+        'substSubst': '{j} {c} {le} {s} {t}',
+    }[fam].format_map(under_binders(depth))
+    return f"{lname(fam, sort)} {recursive_args} {field}"
+
+# Each binder needs its own commutation proof for the lifted replacement.
 PREFIX = {
  'substShift': [], 'shiftShift': [],
- 'shiftSubst': ["shiftShiftRepl (LEZero :: LE Zero i) s"],
- 'shiftInst': ["shiftShiftRepl (LEZero :: LE Zero c) t"],
- 'substSubst': ["shiftSubstRepl Zero c LEZero s t", "shiftShiftRepl (LEZero :: LE Zero j) s"],
+ 'shiftSubst': ["shiftShiftRepl (LEZero :: LE Zero {i}) {s}"],
+ 'shiftInst': ["shiftShiftRepl (LEZero :: LE Zero {c}) {t}"],
+ 'substSubst': ["shiftSubstRepl Zero {c} LEZero {s} {t}", "shiftShiftRepl (LEZero :: LE Zero {j}) {s}"],
 }
 def varcase(fam, sort):
     V=SORTS[sort][2]; Y={'Ty':'Ty','Co':'Co','E':'E'}[sort]
@@ -111,16 +113,16 @@ def chain(calls, indent=1):
     return out
 def gen_eq(fam, sort, ctor, fields):
     n=lname(fam,sort)
-    names=[]; calls=[]; anyb=False
+    names=[]; calls=[]
     for idx,(fs,b) in enumerate(fields):
         if fs in ('N','Tags','ExistsFlag'): names.append('_'); continue
         v=f"a{idx}"; names.append(v)
         calls.append(call(fam,fs,v,b))
-        anyb = anyb or b
     pat=f"({ctor} {' '.join(names)})" if names else ctor
     if not calls:
         return f"{n} {WILD[fam]} {pat} = Refl"
-    pre = PREFIX[fam] if anyb else []
+    pre = [proof.format_map(under_binders(depth))
+           for depth in range(max((b for _, b in fields), default=0)) for proof in PREFIX[fam]]
     head = HEAD[fam]
     # wildcard unused head vars? keep head (GHC warns unused? no -Wunused-matches by default off)
     return f"{n} {head} {pat} = " + chain(pre+calls)

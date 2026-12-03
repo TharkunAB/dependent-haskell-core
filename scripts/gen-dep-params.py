@@ -3,6 +3,8 @@
 equivalence with iterated single-variable substitution over scoped syntax.
 """
 
+from gen_dep_binders import under_binders
+
 from pathlib import Path
 import importlib.util
 
@@ -72,7 +74,7 @@ CTORS = {
     'RArg': [('RANom', [('Co', 0)]), ('RARep', [('RCo', 0)]), ('RAPhant', [('Ty', 0), ('Ty', 0)])],
     'E': [
         ('ELam', [('Ty', 0), ('E', 1)]), ('ELamR', [('Ty', 0), ('E', 1)]), ('EApp', [('E', 0), ('E', 0)]), ('ETLam', [('K', 0), ('E', 1)]),
-        ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('EPack', [('Ty', 0), ('Ty', 0), ('E', 0)]), ('ECoApp', [('E', 0), ('Co', 0)]),
+        ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('EPack', [('Ty', 0), ('Ty', 0), ('E', 0)]), ('EUnpackPack', [('Ty', 0), ('Ty', 0), ('E', 0), ('E', 2)]), ('ECoApp', [('E', 0), ('Co', 0)]),
         ('ECast', [('E', 0), ('Co', 0)]), ('ECastR', [('E', 0), ('RCo', 0)]),
         ('ECon', [('N', 0), ('N', 0), ('Tys', 0), ('Tags', 0), ('Tys', 0), ('Cos', 0), ('Es', 0)]),
         ('ECase', [('E', 0), ('Ty', 0), ('Es', 0)]),
@@ -653,20 +655,22 @@ def gen_shift_params():
             elif sort == 'E':
                 out.append("shiftParamsDE d c ts (EVar x) = case shiftUnreflect (addNat d c) (nthTy ts x) of\n    Refl -> case shiftNthTy (addNat d c) ts x of\n        Refl -> Refl")
             for ctor, fields in CTORS[sort]:
-                pats = []; calls = []; has_b = False
+                pats = []; calls = []
                 for k, (fs, b) in enumerate(fields):
                     if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
                         pats.append(v)
-                        if b:
-                            has_b = True
-                            calls.append(f"shiftParamsD{fs} (Succ d) c (TVar Zero : shiftTys Zero ts) {v}")
-                        else:
-                            calls.append(f"shiftParamsD{fs} d c ts {v}")
-                if has_b:
-                    calls.insert(0, "shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts")
+                        scope = under_binders(b)
+                        args = "{d} c {ts}".format_map(scope)
+                        calls.append(f"shiftParamsD{fs} {args} {v}")
+                depth = max((b for _, b in fields), default=0)
+                prefix = []
+                for level in range(depth):
+                    scope = under_binders(level)
+                    prefix.append("shiftShiftTys (LEZero :: LE Zero (addNat {d} c)) {ts}".format_map(scope))
+                calls = prefix + calls
                 px = f"({ctor} {' '.join(pats)})" if pats else ctor
                 dpat = 'd' if calls else '_'
                 cpat = 'c' if calls else '_'
@@ -700,20 +704,23 @@ def gen_subst_params():
             elif sort == 'E':
                 out.append("substParamsDUE d c k0 e0 ur ts (EVar x) = case substUnreflect (addNat d c) k0 e0 (nthTy ts x) ur of\n    Refl -> case substNthTy (addNat d c) (cohRepl k0 e0) ts x of\n        Refl -> Refl")
             for ctor, fields in CTORS[sort]:
-                pats = []; calls = []; has_b = False
+                pats = []; calls = []
                 for k, (fs, b) in enumerate(fields):
                     if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
                         pats.append(v)
-                        if b:
-                            has_b = True
-                            calls.append(f"substParamsDU{fs} (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) {v}")
-                        else:
-                            calls.append(f"substParamsDU{fs} d c k0 e0 ur ts {v}")
-                if has_b:
-                    calls = ["shiftCohRepl Zero k0 e0", "shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts"] + calls
+                        scope = under_binders(b)
+                        args = "{d} c {k0} {e0} {ur} {ts}".format_map(scope)
+                        calls.append(f"substParamsDU{fs} {args} {v}")
+                depth = max((b for _, b in fields), default=0)
+                prefix = []
+                for level in range(depth):
+                    scope = under_binders(level)
+                    prefix.append("shiftCohRepl Zero {k0} {e0}".format_map(scope))
+                    prefix.append("shiftSubstTys Zero (addNat {d} c) LEZero (cohRepl {k0} {e0}) {ts}".format_map(scope))
+                calls = prefix + calls
                 px = f"({ctor} {' '.join(pats)})" if pats else ctor
                 args = "d c k0 e0 ur ts" if calls else "_ _ _ _ _ _"
                 out.append(f"substParamsDU{sort} {args} {px} = {nest(calls)}")
@@ -746,20 +753,23 @@ def gen_subst_params_inst():
             elif sort == 'E':
                 out.append(f"substParamsInstDE d e0 ur ts (EVar x) = case substUnreflect d {uc} e0 (nthTy ts x) ur of\n    Refl -> case substNthTy d (cohRepl {uc} e0) ts x of\n        Refl -> Refl")
             for ctor, fields in CTORS[sort]:
-                pats = []; calls = []; has_b = False
+                pats = []; calls = []
                 for k, (fs, b) in enumerate(fields):
                     if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
                         pats.append(v)
-                        if b:
-                            has_b = True
-                            calls.append(f"substParamsInstD{fs} (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) {v}")
-                        else:
-                            calls.append(f"substParamsInstD{fs} d e0 ur ts {v}")
-                if has_b:
-                    calls = [f"shiftCohRepl Zero {uc} e0", f"shiftSubstTys Zero d LEZero (cohRepl {uc} e0) ts"] + calls
+                        scope = under_binders(b)
+                        args = "{d} {e0} {ur} {ts}".format_map(scope)
+                        calls.append(f"substParamsInstD{fs} {args} {v}")
+                depth = max((b for _, b in fields), default=0)
+                prefix = []
+                for level in range(depth):
+                    scope = under_binders(level)
+                    prefix.append(f"shiftCohRepl Zero {uc} {{e0}}".format_map(scope))
+                    prefix.append(f"shiftSubstTys Zero {{d}} LEZero (cohRepl {uc} {{e0}}) {{ts}}".format_map(scope))
+                calls = prefix + calls
                 px = f"({ctor} {' '.join(pats)})" if pats else ctor
                 args = "d e0 ur ts" if calls else "_ _ _ _"
                 out.append(f"substParamsInstD{sort} {args} {px} = {nest(calls)}")
@@ -791,10 +801,9 @@ def gen_subst_params_shift():
                     else:
                         v = f"a{k}"
                         pats.append(v)
-                        if b:
-                            calls.append(f"substParamsShiftD{fs} (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') {v} (InsLS (insertListShift (addNat d c) u ts ts' ins))")
-                        else:
-                            calls.append(f"substParamsShiftD{fs} d c u ts ts' {v} ins")
+                        scope = under_binders(b)
+                        args = "{d} c {u} {ts} {ts2}".format_map(scope)
+                        calls.append(f"substParamsShiftD{fs} {args} {v}" + " {ins}".format_map(scope))
                 px = f"({ctor} {' '.join(pats)})" if pats else ctor
                 if calls:
                     has_b = any(b for _, b in fields)
@@ -836,10 +845,9 @@ def gen_shift_comp():
                     else:
                         v = f"a{k}"
                         pats.append(v)
-                        if b:
-                            calls.append(f"substParamsShiftCompD{fs} (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') {v} (SIS (IsList ts) (IsList ts') si)")
-                        else:
-                            calls.append(f"substParamsShiftCompD{fs} c d le ts ts' {v} si")
+                        scope = under_binders(b)
+                        args = "{c} {d} {le} {ts} {ts2}".format_map(scope)
+                        calls.append(f"substParamsShiftCompD{fs} {args} {v}" + " {si}".format_map(scope))
                 px = f"({ctor} {' '.join(pats)})" if pats else ctor
                 if calls:
                     out.append(f"substParamsShiftCompD{sort} c d le ts ts' {px} si = {nest(calls)}")
@@ -866,20 +874,20 @@ def gen_comp():
             elif sort == 'E':
                 out.append("substParamsCompDE d ts us (EVar x) = case substParamsUnreflectD d ts (nthTy us x) of\n    Refl -> case substParamsNthD d ts us x of\n        Refl -> Refl")
             for ctor, fields in CTORS[sort]:
-                pats = []; calls = []; has_b = False
+                pats = []; calls = []
                 for k, (fs, b) in enumerate(fields):
                     if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
                         pats.append(v)
-                        if b:
-                            has_b = True
-                            calls.append(f"substParamsCompD{fs} (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) {v}")
-                        else:
-                            calls.append(f"substParamsCompD{fs} d ts us {v}")
-                if has_b:
-                    calls.append("substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ")
+                        scope = under_binders(b)
+                        args = "{d} {ts} {us}".format_map(scope)
+                        calls.append(f"substParamsCompD{fs} {args} {v}")
+                depth = max((b for _, b in fields), default=0)
+                for level in range(depth):
+                    scope = under_binders(level)
+                    calls.append("substParamsShiftCompDTys Zero {d} LEZero {ts} (TVar Zero : shiftTys Zero {ts}) {us} SIZ".format_map(scope))
                 px = f"({ctor} {' '.join(pats)})" if pats else ctor
                 args = "d ts us" if calls else "_ _ _"
                 out.append(f"substParamsCompD{sort} {args} {px} = {nest(calls)}")
@@ -917,7 +925,7 @@ def gen_eq_iter():
                         if fs in STATIC_FIELDS:
                             rhs_args.append(v)
                         else:
-                            dd = "(Succ d)" if b else "d"
+                            dd = under_binders(b)['d']
                             rhs_args.append(f"({IFN[fs]} {dd} ts {v})")
                     out.append(f"iterDist{ctor} :: foreach (d :: Nat) (ts :: List Ty) {' '.join(ftypes)} -> {it} d ts ({ctor} {' '.join(vs)}) :~: {ctor} {' '.join(rhs_args)}")
                     out.append(f"iterDist{ctor} _ [] {' '.join(['_' for _ in vs])} = Refl")
@@ -958,10 +966,8 @@ def gen_eq_iter():
                     pv = f"p{k}"
                     s_pats.append(pv)
                     cfn = "substParamsEqIterTyD" if fs == 'Ty' else f"substParamsEqIter{fs}"
-                    if b:
-                        calls.append(f"{cfn} (Succ d) ts {v} ac {pv}")
-                    else:
-                        calls.append(f"{cfn} d ts {v} ac {pv}")
+                    dd = under_binders(b)['d']
+                    calls.append(f"{cfn} {dd} ts {v} ac {pv}")
                 calls.append(f"iterDist{ctor} d ts {' '.join(d_args)}" if d_args else f"iterDist{ctor} d ts")
                 tx = f"({ctor} {' '.join(t_pats)})" if t_pats else ctor
                 sx = f"({pf}{ctor} {' '.join(s_pats)})" if s_pats else f"{pf}{ctor}"

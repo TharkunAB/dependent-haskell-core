@@ -281,6 +281,9 @@ mutate = go []
         ECase e r alts -> (\e' -> ECase e' r alts) <$> go rvs e <|> ECase e r <$> mutateList rvs alts
         ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> go rvs e <|> ECaseR i e co r <$> mutateList rvs alts
         EPack declared w e -> EPack declared w <$> go rvs e
+        EUnpackPack declared w e body ->
+            (\e' -> EUnpackPack declared w e' body) <$> go rvs e
+                <|> EUnpackPack declared w e <$> go (map (Succ . Succ) rvs) body
         ETy _ -> Nothing
         EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero)))
         ELet a e b -> (\e' -> ELet a e' b) <$> go rvs e <|> ELet a e <$> go (map Succ rvs) b

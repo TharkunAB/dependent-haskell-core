@@ -36,13 +36,14 @@ main = do
         _ <- setSessionDynFlags flags
         liftIO (checkOpenings flags)
 
--- | The three uses test separate free-variable paths. Every opening returns Bool.
+-- | Check raw Core openings before the simplifier can remove the package.
 checkOpenings :: DynFlags -> IO ()
 checkOpenings flags = do
     [a, w, p, x, o, arg, local, fn, top] <- take 9 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'p'
     let tv u name = Var.mkTyVar (mkSysTvName u (fsLit name)) liftedTypeKind
         val u name = mkSysLocal (fsLit name) u manyDataConTy
-        schema = Rep.ExistsTy Var.ExplicitExists (tv a "hidden") boolTy
+        hidden = tv a "hidden"
+        schema = Rep.ExistsTy Var.ExplicitExists hidden boolTy
         witness = tv w "witness"
         payload = val x "payload" boolTy
         pkg = val p "pkg" schema
@@ -50,14 +51,20 @@ checkOpenings flags = do
         annotated = Core.Lam (val local "local" (Rep.TyVarTy witness)) (Core.Var outer)
         bodyWithAnnotation = Core.Let (Core.NonRec (val fn "unused" (exprType annotated)) annotated) (Core.Var outer)
         bodyWithTypeArg = Core.App (Core.Lam (tv arg "arg") (Core.Var outer)) (Core.Type (Rep.TyVarTy witness))
-        importRhs label rhs = do
-            case lintExpr (initLintConfig flags []) rhs of
-                Just errors -> fail (label ++ ": " ++ showSDocUnsafe (vcat (foldr (:) [] errors)))
-                Nothing -> pure ()
-            case importBinds [Core.NonRec (val top label (exprType rhs)) rhs] of
+        translate label ty rhs =
+            case importBinds [Core.NonRec (val top label ty) rhs] of
                 Right (Imported sig [Binding _ (Right ty) translated]) -> pure (sig, ty, translated)
                 Right _ -> fail (label ++ ": missing translated binding or type")
                 Left err -> fail (label ++ ": " ++ err)
+        lint = lintExpr (initLintConfig flags [])
+        importRhs label rhs = do
+            case lint rhs of
+                Just errors -> fail (label ++ ": " ++ showSDocUnsafe (vcat (foldr (:) [] errors)))
+                Nothing -> pure ()
+            translate label (exprType rhs) rhs
+        importInvalid label rhs = case lint rhs of
+            Nothing -> fail (label ++ ": Core Lint accepted the negative control")
+            Just _ -> translate label (Rep.mkVisFunTyManyU boolTy boolTy) rhs
         importOpening label body = importRhs label (Core.Lam outer (Core.Lam pkg (Core.Unpack witness payload (Core.Var pkg) body)))
         reject label body = do
             (_, _, translated) <- importOpening label body
@@ -94,4 +101,53 @@ checkOpenings flags = do
     reject "usedPayload" (Core.Var payload)
     reject "usedWitness" bodyWithTypeArg
     reject "witnessInUnusedAnnotation" bodyWithAnnotation
-    putStrLn "PASS raw existential pack, lazy discard and three binder-use controls"
+    let closureAt t = Rep.mkVisFunTyManyU (Rep.mkVisFunTyManyU t t) boolTy
+        closureSchema = Rep.ExistsTy Var.ExplicitExists hidden (closureAt (Rep.TyVarTy hidden))
+        closure = val x "closure" (closureAt (Rep.TyVarTy witness))
+        f = val fn "f" (Rep.mkVisFunTyManyU boolTy boolTy)
+        param = val local "param" (Rep.TyVarTy witness)
+        packed = Core.Pack closureSchema boolTy (Core.Lam f (Core.App (Core.Var f) (Core.Var outer)))
+        body = Core.App (Core.Var closure) (Core.Lam param (Core.Var param))
+        open binder package inner = Core.Lam outer (Core.Unpack witness binder package inner)
+    (closureSig, closureTy, translatedClosure) <- importRhs "visibleClosure" (open closure packed body)
+    let alias = val p "alias" closureSchema
+        aliased inner = Core.Lam outer (Core.Let (Core.NonRec alias packed) (Core.Unpack witness closure (Core.Var alias) inner))
+    (aliasSig, aliasTy, translatedAlias) <- importRhs "aliasedClosure" (aliased body)
+    unless (aliasSig == closureSig && aliasTy == closureTy && translatedAlias == translatedClosure) $
+        fail "aliasedClosure: opening a named package differs from opening it directly"
+    case (closureTy, translatedClosure) of
+        (TArr b@(TCon bool) resultTy, Right e) -> do
+            let a0 = TVar Zero
+                declared = TExists ExplicitExists KType (TArr (TArr a0 a0) b)
+                payloadE = ELam (TArr b b) (EApp (EVar Zero) (EVar (Succ Zero)))
+                bodyE = EApp (EVar Zero) (ELam (TVar (Succ Zero)) (EVar Zero))
+            unless (b == resultTy && e == ELam b (EUnpackPack declared b payloadE bodyE)) $
+                fail ("visibleClosure: unexpected translation " ++ show e)
+            let applyTo tag = do
+                    let result = ECon bool tag [] [] [] [] []
+                        applied = EApp e result
+                    case checkClosed closureSig applied of
+                        Just (Checked ws actual d) | actual == b -> case eval closureSig ws (iterate Succ Zero !! 8) applied d of
+                            Evaluated v _ _ _ | v == result -> pure ()
+                            _ -> fail "visibleClosure: the closure did not return its captured argument"
+                        _ -> fail "visibleClosure: kernel rejected the applied closure"
+            mapM_ applyTo [Zero, Succ Zero]
+        _ -> fail ("visibleClosure: unexpected binding " ++ show (closureTy, translatedClosure))
+    let abstractPayload = val x "abstract" (Rep.TyVarTy witness)
+        hiddenIdentity = Rep.ExistsTy Var.ExplicitExists hidden (Rep.TyVarTy hidden)
+        escaping = open abstractPayload (Core.Pack hiddenIdentity boolTy (Core.Var outer)) (Core.Var abstractPayload)
+        wrongPackage = Core.Pack schema boolTy (Core.Lam f (Core.Var f))
+        badPayload = open payload wrongPackage (Core.Var outer)
+        rejectInKernel (label, rhs) = do
+            (s, _, translatedRhs) <- importInvalid label rhs
+            case translatedRhs of
+                Right e@(ELam _ (EUnpackPack _ _ _ _)) -> case checkClosed s e of
+                    Nothing -> pure ()
+                    Just _ -> fail (label ++ ": kernel accepted the negative control")
+                _ -> fail (label ++ ": expected a translated visible opening, got " ++ show translatedRhs)
+    mapM_ rejectInKernel [("escapingWitness", escaping), ("badPackedPayload", badPayload)]
+    (_, _, wrongBinder) <- importInvalid "wrongBinder" (open payload packed (Core.Var outer))
+    case wrongBinder of
+        Left err | "existential unpack:" `isPrefixOf` err -> pure ()
+        _ -> fail ("wrongBinder: expected a binder mismatch, got " ++ show wrongBinder)
+    putStrLn "PASS raw existential pack, lazy discard, visible closure and rejection controls"
