@@ -59,16 +59,28 @@ between the synthesized target and the expected type rejects before target
 kinding. This terminates the direct self-referential family example and
 the example under a fixed datatype parameter. A datatype parameter whose
 kind refers back to the entire family result still reproduces a loop.
-The nominal and representational controls for expected-kind checking
-passed at both levels (617/617). The declaration-context change passed
-623/623 in its separate unoptimized test run. The two changes and the
-fused selector are combined at `cfe3612`.
+The combined code at `cfe3612` passed 631/631 kernel tests at both
+optimization levels and all 18 raw importer groups. Compiler `e4cb6e5870`
+classified 3,940 of its 4,020 standalone declarations as total (98.01%)
+across 88 modules. It left 80 unknown, including 61 in the dependent
+checker. It reported zero partial and zero assumed. The count excludes
+74 dictionary entries. The fixed corpus checked 72/128 native bindings and
+9/9 local controls. In the 57-input independent survey, 56 inputs completed
+with 196 checked and 241 skipped. The remaining producer,
+`NativeRetainedFieldPatternWrappers`, triggered a compiler panic while
+substituting a local alias. The preceding importer checked all 57 inputs
+and 207/455 bindings.
 
 Run `scripts/check.sh full` with the compiler and rebuilt database below.
-The last public checkpoint at this handoff is `38805e6`. The two frozen
-full runs target `46daf5b` and `f3788bb` on local `main`. Their final
-self-import rows include `DHCore.Dep.Context` with unfoldings exposed and
-omitted. Publish an exact commit after its whole run passes.
+The last public checkpoint at this handoff is `38805e6`. The current
+full verification targets `d1b8fc4`. Its source matches `cfe3612`
+apart from the verification script. The named checks for `shiftKindTRK`
+and `substKindTRK` now run on their defining module, `DHCore.Dep.Sig`.
+Both definitions check and reject their mutations. The corrected full
+verification supersedes the older runs at `46daf5b` and `f3788bb`.
+The last slow rows import `DHCore.Dep.Context` with its ordinary and
+omit modes. The bounded diagnostic for `D:T:substE[10]` reached a
+single neutral case on one side and two nested neutral cases on the other.
 Run `python3 scripts/check-totality.py` for the per-binding verdicts.
 
 ## Verified package transport through a parameterized newtype
