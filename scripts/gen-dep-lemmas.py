@@ -11,6 +11,7 @@ Usage: scripts/gen-dep-lemmas.py > src/DHCore/Dep/Lemmas.hs
 """
 
 from gen_dep_binders import under_binders
+from gen_dep_syntax import CTORS, STATIC_FIELDS
 # Generate the commutation lemma families of the second kernel (slice 1b).
 SORTS = {
  'Ty': ('shiftTy','substTy','TVar','substVar'),
@@ -28,33 +29,6 @@ LISTS = {'Tys':('Ty','shiftTys','substTys','List Ty'),
          'Es':('E','shiftEs','substEs','List Expr')}
 TYPE = {'K':'Kind','Ty':'Ty','Co':'Co','RCo':'RCo','RArg':'RArg','E':'Expr','Tys':'List Ty','Cos':'List Co','RArgs':'List RArg','Es':'List Expr'}
 # constructors: name, fields; field = (sort or 'N'/'Tags'/'ExistsFlag', binder?)
-CTORS = {
- 'K':  [('KType',[]), ('KTy',[('Ty',0)]), ('KFun',[('K',0),('K',1)])],
- 'Ty': [('TArr',[('Ty',0),('Ty',0)]), ('TAll',[('K',0),('Ty',1)]), ('TExists',[('ExistsFlag',0),('K',0),('Ty',1)]), ('TPi',[('Ty',0),('Ty',1)]),
-        ('TCoArr',[('Ty',0),('Ty',0),('Ty',1)]), ('TCon',[('N',0)]), ('TApp',[('Ty',0),('Ty',0)]),
-        ('TCast',[('Ty',0),('RCo',0)]), ('TPro',[('N',0),('N',0),('Tys',0),('Tys',0)]),
-        ('TTm',[('E',0)])],
- 'Co': [('CoRefl',[('Ty',0)]), ('CoSym',[('Co',0)]), ('CoTrans',[('Co',0),('Co',0)]), ('CoCon',[('N',0),('Cos',0)]),
-        ('CoApp',[('Co',0),('Co',0)]), ('CoAppL',[('Co',0)]), ('CoAppR',[('Co',0)]),
-        ('CoPro',[('N',0),('N',0),('Tys',0),('Cos',0)]), ('CoStep',[('E',0),('E',0)]), ('CoNth',[('N',0),('Co',0)]),
-        ('CoField',[('N',0),('N',0),('Tys',0),('Cos',0),('Es',0),('Co',0)]), ('CoCall',[('E',0),('Cos',0)]),
-        ('CoFieldR',[('N',0),('N',0),('Tys',0),('Cos',0),('Es',0),('RCo',0)]), ('CoCoArrL',[('RCo',0)]), ('CoCoArrR',[('RCo',0)]), ('CoAllDom',[('RCo',0)]),
-        ('CoArr',[('Co',0),('Co',0)]), ('CoAll',[('K',0),('Co',1)]), ('CoExists',[('ExistsFlag',0),('Co',0)]), ('CoPi',[('Ty',0),('Co',1)]),
-        ('CoPiD',[('Co',0),('Co',1)]), ('CoPiDom',[('Co',0)]),
-        ('CoDom',[('Co',0)]), ('CoCod',[('Co',0)]), ('CoInst',[('Co',0),('Ty',0)]), ('CoGRefl',[('Ty',0),('Co',0)])],
- 'RCo': [('RCoRefl',[('Ty',0)]), ('RCoSym',[('RCo',0)]), ('RCoTrans',[('RCo',0),('RCo',0)]),
-         ('RCoSub',[('Co',0)]), ('RCoNew',[('N',0),('Tys',0)]), ('RCoArr',[('RCo',0),('RCo',0)]),
-         ('RCoAll',[('K',0),('RCo',1)]), ('RCoExists',[('ExistsFlag',0),('RCo',0)]), ('RCoPi',[('Ty',0),('RCo',1)]), ('RCoPiD',[('RCo',0),('RCo',1)]), ('RCoCon',[('N',0),('RArgs',0)]),
-         ('RCoApp',[('RCo',0),('Co',0)]), ('RCoDom',[('RCo',0)]), ('RCoCod',[('RCo',0)]),
-         ('RCoInst',[('RCo',0),('Ty',0)]), ('RCoInstK',[('RCo',0),('Ty',0)]), ('RCoInstArr',[('RCo',0),('Ty',0)]),
-         ('RCoPiDom',[('RCo',0)]), ('RCoInstR',[('RCo',0),('E',0)]), ('RCoCoInst',[('RCo',0),('Co',0)]),
-         ('RCoField',[('N',0),('N',0),('Tys',0),('Cos',0),('Es',0),('RCo',0)])],
- 'RArg': [('RANom',[('Co',0)]), ('RARep',[('RCo',0)]), ('RAPhant',[('Ty',0),('Ty',0)])],
- 'E': [('ELam',[('Ty',0),('E',1)]), ('ELamR',[('Ty',0),('E',1)]), ('EApp',[('E',0),('E',0)]), ('ETLam',[('K',0),('E',1)]),
-       ('ETApp',[('E',0),('Ty',0)]), ('ECoLam',[('Ty',0),('Ty',0),('E',1)]), ('EPack',[('Ty',0),('Ty',0),('E',0)]), ('EUnpackPack',[('Ty',0),('Ty',0),('E',0),('E',2)]), ('ECoApp',[('E',0),('Co',0)]),
-       ('ECast',[('E',0),('Co',0)]), ('ECastR',[('E',0),('RCo',0)]), ('ECon',[('N',0),('N',0),('Tys',0),('Tags',0),('Tys',0),('Cos',0),('Es',0)]), ('ECase',[('E',0),('Ty',0),('Es',0)]),
-       ('ECaseR',[('Ty',0),('E',0),('Co',0),('Ty',0),('Es',0)]), ('ELet',[('Ty',0),('E',0),('E',1)]), ('EFix',[('Ty',0),('E',1)]), ('ETy',[('Ty',0)]), ('EAbsurd',[('Ty',0),('Co',0)])],
-}
 ALL = ['K','Ty','Tys','Co','Cos','RCo','RArg','RArgs','E','Es']
 def fn(sort, op):  # op in shift/subst
     if sort in SORTS: return SORTS[sort][0 if op=='shift' else 1]
@@ -115,7 +89,7 @@ def gen_eq(fam, sort, ctor, fields):
     n=lname(fam,sort)
     names=[]; calls=[]
     for idx,(fs,b) in enumerate(fields):
-        if fs in ('N','Tags','ExistsFlag'): names.append('_'); continue
+        if fs in STATIC_FIELDS: names.append('_'); continue
         v=f"a{idx}"; names.append(v)
         calls.append(call(fam,fs,v,b))
     pat=f"({ctor} {' '.join(names)})" if names else ctor

@@ -16,6 +16,7 @@ module DHCore.Dep.Eval (
 import DHCore.Dep.Complete (
     ClosedFunSpine (..),
     JoinCon (..),
+    NonMatchHead (..),
     absurdClosedWith,
     closedConWith,
     closedFunSpine,
@@ -29,11 +30,13 @@ import DHCore.Dep.Complete (
     rClosedDataNotArr,
     rClosedDataNotCoArr,
     rClosedDataNotExists,
+    rClosedDataNotMatch,
     rClosedDataNotPi,
     rClosedExistsNotAll,
     rClosedExistsNotArr,
     rClosedExistsNotCoArr,
     rClosedExistsNotPi,
+    rClosedMatchNotHead,
     rClosedPiNotCoArr,
     tConSpineAccCast,
  )
@@ -81,6 +84,7 @@ progressWith ::
 progressWith _ _ _ _ (EVar _) (TyVar l) = case l of {}
 progressWith _ _ _ _ (EVar _) (TyVarR l) = case l of {}
 progressWith _ _ _ _ (EVar _) (TyVarTR l) = case l of {}
+progressWith _ _ _ _ (EMatch _) TyMatch = Done VMatch
 progressWith _ _ _ _ (ELam _ _) _ = Done VLam
 progressWith _ _ _ _ (ELamR _ _) _ = Done VLamR
 progressWith _ _ _ _ (ETLam _ _) _ = Done VTLam
@@ -108,6 +112,9 @@ progressWith sig ws rt lr (ECast e co) (TyCast de dco kt) = case progressWith si
 progressWith sig ws rt lr (ECastR e rco) (TyCastR de drco kt) = case progressWith sig ws rt lr e de of
     Next e' s -> Next (ECastR e' rco) (SCastRCong s)
     Done v -> castRStep sig rt ws lr e rco v de drco kt
+progressWith sig ws rt lr (ECaseMatch e r m u) (TyCaseMatch de _ _ _) = case progressWith sig ws rt lr e de of
+    Next e' st -> Next (ECaseMatch e' r m u) (SCaseMatchScrut st)
+    Done v -> matchStep sig rt ws lr e m u v de
 progressWith sig ws rt lr (ECase e r alts) (TyCase de l ka _ ok) = case progressWith sig ws rt lr e de of
     Next e' s -> Next (ECase e' r alts) (SCaseScrut s)
     Done v -> case conPartsKArgs l (typeOfD sig [] e de) ka of
@@ -121,19 +128,51 @@ progressWith _ _ _ _ (EFix a e) _ = Next (substE Zero (termRepl (EFix a e)) e) S
 progressWith sig ws rt lr (EAbsurd _ co) (TyAbsurd dco ap _) = absurdClosedWith sig rt ws lr co dco ap
 progressWith _ _ _ _ (ETy _) d = case d of {}
 
+-- | Select the arm for a closed matchability value.
+matchStep ::
+    forall r.
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    foreach (e :: Expr) (m :: Expr) (u :: Expr) ->
+    Value sig e -> HasType sig [] e TMatchability -> Progress sig (ECaseMatch e r m u)
+matchStep _ _ _ _ (EMatch Matchable) m _ VMatch TyMatch = Next m SCaseMatchM
+matchStep _ _ _ _ (EMatch Unmatchable) _ u VMatch TyMatch = Next u SCaseMatchU
+matchStep _ _ _ _ _ _ _ VLam d = case d of {}
+matchStep _ _ _ _ _ _ _ VLamR d = case d of {}
+matchStep _ _ _ _ _ _ _ VTLam d = case d of {}
+matchStep _ _ _ _ _ _ _ VCoLam d = case d of {}
+matchStep _ _ _ _ _ _ _ (VPack _) d = case d of {}
+matchStep _ _ _ _ (ECon d _ ts _ _ _ _) _ _ VCon TyCon{} = absurdConSpine (tConSpineConApp d ts)
+matchStep sig rt ws lr (ECastR v rco) m u (VCastR crv) (TyCastR dv d _) = case crv of
+    CRVMatch -> case v of
+        EMatch Matchable -> Next m SCaseMatchCastM
+        EMatch Unmatchable -> Next u SCaseMatchCastU
+    CRVLam LVLam -> case dv of TyLam{} -> rClosedMatchNotHead sig rt (RCoSym rco) ws lr (RCSym d) NMArr
+    CRVLam LVLamR -> case dv of TyLamR{} -> rClosedMatchNotHead sig rt (RCoSym rco) ws lr (RCSym d) NMPi
+    CRVLam LVTLam -> case dv of TyTLam{} -> rClosedMatchNotHead sig rt (RCoSym rco) ws lr (RCSym d) NMAll
+    CRVLam LVCoLam -> case dv of TyCoLam{} -> rClosedMatchNotHead sig rt (RCoSym rco) ws lr (RCSym d) NMCoArr
+    CRVPack _ -> case dv of TyPack{} -> rClosedMatchNotHead sig rt (RCoSym rco) ws lr (RCSym d) NMExists
+    CRVNew _ _ -> case v of
+        ECon tc _ ts _ _ _ _ -> case dv of
+            TyCon l _ _ _ -> rClosedDataNotMatch sig rt rco tc ts ws lr l d
+    CRVCast _ -> case v of
+        ECon tc _ ts _ _ _ _ -> case dv of
+            TyCon l _ _ _ -> rClosedDataNotMatch sig rt rco tc ts ws lr l d
+
 -- | 'NoConSpine' cannot equal 'IsConSpine'.
 absurdConSpine :: NoConSpine :~: IsConSpine d ts -> a
 absurdConSpine eq = case eq of {}
 
 -- | Canonical forms at an ordinary function type.
 appStep ::
-    forall a b.
+    forall mf a b.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LeastRoles sig rt ->
     foreach (f :: Expr) (e :: Expr) ->
     Value sig f ->
-    HasType sig [] f (TArr a b) ->
+    HasType sig [] f (TArr mf a b) ->
     Progress sig (EApp f e)
 appStep _ _ _ _ f e VLam _ = case f of
     ELam _ body -> Next (substE Zero (termRepl e) body) SBeta
@@ -143,44 +182,46 @@ appStep _ _ _ _ _ _ VCoLam d = case d of {}
 appStep _ _ _ _ f _ VCon TyCon{} = case f of
     ECon d _ ts _ _ _ _ -> absurdConSpine (tConSpineConApp d ts)
 appStep _ _ _ _ _ _ (VPack _) d = case d of {}
+appStep _ _ _ _ _ _ VMatch d = case d of {}
 appStep sig rt ws lr f e (VCastR crv) (TyCastR dv drco _) = case f of
     ECastR v rco -> appCastRStep sig rt ws lr v rco e crv dv drco
 
 -- | Application of a representational-cast value at an arrow type.
 appCastRStep ::
-    forall t1 a b.
+    forall mf t1 a b.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LeastRoles sig rt ->
     foreach (v :: Expr) (rco :: RCo) (e :: Expr) ->
     CastRValue sig v rco ->
     HasType sig [] v t1 ->
-    RCoHas sig [] rco t1 (TArr a b) ->
+    RCoHas sig [] rco t1 (TArr mf a b) ->
     Progress sig (EApp (ECastR v rco) e)
 appCastRStep _ _ _ _ v rco e (CRVLam LVLam) _ _ =
     Next (ECastR (EApp v (ECastR e (RCoSym (RCoDom rco)))) (RCoCod rco)) SPushRApp
 appCastRStep sig rt ws lr _ rco _ (CRVLam LVLamR) TyLamR{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case piParts (Is u1) of
         PiParts a1 b1 -> case arrParts (Is u2) of
-            ArrParts a2 b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a1 b1 ws lr (RCSym drco)
+            ArrParts _ a2 b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a1 b1 ws lr (RCSym drco)
 appCastRStep sig rt ws lr _ rco _ (CRVLam LVTLam) TyTLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case allParts (Is u1) of
-        AllParts k1 b1 -> case arrParts (Is u2) of
-            ArrParts a2 b2 -> rClosedArrNotAll sig rt (RCoSym rco) a2 b2 k1 b1 ws lr (RCSym drco)
+        AllParts _ k1 b1 -> case arrParts (Is u2) of
+            ArrParts _ a2 b2 -> rClosedArrNotAll sig rt (RCoSym rco) a2 b2 k1 b1 ws lr (RCSym drco)
 appCastRStep sig rt ws lr _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case coArrParts (Is u1) of
         CoArrParts t1' t2' b1 -> case arrParts (Is u2) of
-            ArrParts a2 b2 -> rClosedArrNotCoArr sig rt (RCoSym rco) a2 b2 t1' t2' b1 ws lr (RCSym drco)
+            ArrParts _ a2 b2 -> rClosedArrNotCoArr sig rt (RCoSym rco) a2 b2 t1' t2' b1 ws lr (RCSym drco)
+appCastRStep sig rt ws lr _ rco _ CRVMatch TyMatch drco = rClosedMatchNotHead sig rt rco ws lr drco NMArr
 appCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
     rClosedExistsNotArr sig rt rco ws lr drco
 appCastRStep sig rt ws lr _ rco _ (CRVNew _ _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
         Is2 d0 ts0 -> case arrParts (Is u2) of
-            ArrParts a2 b2 -> rClosedDataNotArr sig rt rco d0 ts0 a2 b2 ws lr l drco
+            ArrParts _ a2 b2 -> rClosedDataNotArr sig rt rco d0 ts0 a2 b2 ws lr l drco
 appCastRStep sig rt ws lr _ rco _ (CRVCast _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
         Is2 d0 ts0 -> case arrParts (Is u2) of
-            ArrParts a2 b2 -> rClosedDataNotArr sig rt rco d0 ts0 a2 b2 ws lr l drco
+            ArrParts _ a2 b2 -> rClosedDataNotArr sig rt rco d0 ts0 a2 b2 ws lr l drco
 
 -- | Canonical forms at a dependent function type.
 appStepR ::
@@ -200,6 +241,7 @@ appStepR _ _ _ _ _ _ VCoLam d = case d of {}
 appStepR _ _ _ _ f _ VCon TyCon{} = case f of
     ECon d _ ts _ _ _ _ -> absurdConSpine (tConSpineConApp d ts)
 appStepR _ _ _ _ _ _ (VPack _) d = case d of {}
+appStepR _ _ _ _ _ _ VMatch d = case d of {}
 appStepR sig rt ws lr f e (VCastR crv) (TyCastR dv drco _) = case f of
     ECastR v rco -> appRCastRStep sig rt ws lr v rco e crv dv drco
 
@@ -218,16 +260,17 @@ appRCastRStep _ _ _ _ v rco e (CRVLam LVLamR) _ _ =
     Next (ECastR (EApp v (ECastR e (RCoSym (RCoPiDom rco)))) (RCoInstR rco e)) SPushRAppR
 appRCastRStep sig rt ws lr _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case arrParts (Is u1) of
-        ArrParts a1 b1 -> case piParts (Is u2) of
+        ArrParts _ a1 b1 -> case piParts (Is u2) of
             PiParts a2 b2 -> rClosedArrNotPi sig rt rco a1 b1 a2 b2 ws lr drco
 appRCastRStep sig rt ws lr _ rco _ (CRVLam LVTLam) TyTLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case allParts (Is u1) of
-        AllParts k1 b1 -> case piParts (Is u2) of
+        AllParts _ k1 b1 -> case piParts (Is u2) of
             PiParts a2 b2 -> rClosedAllNotPi sig rt rco k1 b1 a2 b2 ws lr drco
 appRCastRStep sig rt ws lr _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case coArrParts (Is u1) of
         CoArrParts t1' t2' b1 -> case piParts (Is u2) of
             PiParts a2 b2 -> rClosedPiNotCoArr sig rt (RCoSym rco) a2 b2 t1' t2' b1 ws lr (RCSym drco)
+appRCastRStep sig rt ws lr _ rco _ CRVMatch TyMatch drco = rClosedMatchNotHead sig rt rco ws lr drco NMPi
 appRCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
     rClosedExistsNotPi sig rt rco ws lr drco
 appRCastRStep sig rt ws lr _ rco _ (CRVNew _ _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
@@ -241,13 +284,13 @@ appRCastRStep sig rt ws lr _ rco _ (CRVCast _) (TyCon l _ ka _) drco = case rcoE
 
 -- | Canonical forms at a universal type.
 tappStep ::
-    forall k b.
+    forall mf k b.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LeastRoles sig rt ->
     foreach (e :: Expr) (t :: Ty) ->
     Value sig e ->
-    HasType sig [] e (TAll k b) ->
+    HasType sig [] e (TAll mf k b) ->
     Progress sig (ETApp e t)
 tappStep _ _ _ _ e t VTLam _ = case e of
     ETLam _ body -> Next (substE Zero (typeRepl t) body) STBeta
@@ -257,46 +300,48 @@ tappStep _ _ _ _ _ _ VCoLam d = case d of {}
 tappStep _ _ _ _ e _ VCon TyCon{} = case e of
     ECon d _ ts _ _ _ _ -> absurdConSpine (tConSpineConApp d ts)
 tappStep _ _ _ _ _ _ (VPack _) d = case d of {}
+tappStep _ _ _ _ _ _ VMatch d = case d of {}
 tappStep sig rt ws lr e t (VCastR crv) (TyCastR dv drco _) = case e of
     ECastR v rco -> tappCastRStep sig rt ws lr v rco t crv dv drco
 
 -- | Type application of a representational-cast value at a universal type.
 tappCastRStep ::
-    forall t1 k b.
+    forall mf t1 k b.
     foreach (sig :: Sig) (rt :: RoleTable) ->
     WfSig sig ->
     LeastRoles sig rt ->
     foreach (v :: Expr) (rco :: RCo) (t :: Ty) ->
     CastRValue sig v rco ->
     HasType sig [] v t1 ->
-    RCoHas sig [] rco t1 (TAll k b) ->
+    RCoHas sig [] rco t1 (TAll mf k b) ->
     Progress sig (ETApp (ECastR v rco) t)
 tappCastRStep _ _ _ _ v rco t (CRVLam LVTLam) _ _ = case v of
     ETLam KType _ -> Next (ECastR (ETApp v t) (RCoInst rco t)) SPushRTApp
     ETLam (KTy _) _ -> Next (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t)) SPushRTAppK
-    ETLam (KFun _ _) _ -> Next (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) SPushRTAppArr
+    ETLam (KFun _ _ _) _ -> Next (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t)) SPushRTAppArr
 tappCastRStep sig rt ws lr _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case arrParts (Is u1) of
-        ArrParts a1 b1 -> case allParts (Is u2) of
-            AllParts k2 b2 -> rClosedArrNotAll sig rt rco a1 b1 k2 b2 ws lr drco
+        ArrParts _ a1 b1 -> case allParts (Is u2) of
+            AllParts _ k2 b2 -> rClosedArrNotAll sig rt rco a1 b1 k2 b2 ws lr drco
 tappCastRStep sig rt ws lr _ rco _ (CRVLam LVLamR) TyLamR{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case piParts (Is u1) of
         PiParts a1 b1 -> case allParts (Is u2) of
-            AllParts k2 b2 -> rClosedAllNotPi sig rt (RCoSym rco) k2 b2 a1 b1 ws lr (RCSym drco)
+            AllParts _ k2 b2 -> rClosedAllNotPi sig rt (RCoSym rco) k2 b2 a1 b1 ws lr (RCSym drco)
 tappCastRStep sig rt ws lr _ rco _ (CRVLam LVCoLam) TyCoLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case coArrParts (Is u1) of
         CoArrParts t1' t2' b1 -> case allParts (Is u2) of
-            AllParts k2 b2 -> rClosedAllNotCoArr sig rt (RCoSym rco) k2 b2 t1' t2' b1 ws lr (RCSym drco)
+            AllParts _ k2 b2 -> rClosedAllNotCoArr sig rt (RCoSym rco) k2 b2 t1' t2' b1 ws lr (RCSym drco)
+tappCastRStep sig rt ws lr _ rco _ CRVMatch TyMatch drco = rClosedMatchNotHead sig rt rco ws lr drco NMAll
 tappCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
     rClosedExistsNotAll sig rt rco ws lr drco
 tappCastRStep sig rt ws lr _ rco _ (CRVNew _ _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
         Is2 d0 ts0 -> case allParts (Is u2) of
-            AllParts k2 b2 -> rClosedDataNotAll sig rt rco d0 ts0 k2 b2 ws lr l drco
+            AllParts _ k2 b2 -> rClosedDataNotAll sig rt rco d0 ts0 k2 b2 ws lr l drco
 tappCastRStep sig rt ws lr _ rco _ (CRVCast _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
         Is2 d0 ts0 -> case allParts (Is u2) of
-            AllParts k2 b2 -> rClosedDataNotAll sig rt rco d0 ts0 k2 b2 ws lr l drco
+            AllParts _ k2 b2 -> rClosedDataNotAll sig rt rco d0 ts0 k2 b2 ws lr l drco
 
 -- | Canonical forms at a coercion function type.
 coappStep ::
@@ -316,6 +361,7 @@ coappStep _ _ _ _ _ _ VTLam d = case d of {}
 coappStep _ _ _ _ f _ VCon TyCon{} = case f of
     ECon d _ ts _ _ _ _ -> absurdConSpine (tConSpineConApp d ts)
 coappStep _ _ _ _ _ _ (VPack _) d = case d of {}
+coappStep _ _ _ _ _ _ VMatch d = case d of {}
 coappStep sig rt ws lr f co (VCastR crv) (TyCastR dv drco _) = case f of
     ECastR v rco -> coappCastRStep sig rt ws lr v rco co crv dv drco
 
@@ -336,7 +382,7 @@ coappCastRStep _ _ _ _ v rco co (CRVLam LVCoLam) _ _ =
         SPushRCoApp
 coappCastRStep sig rt ws lr _ rco _ (CRVLam LVLam) TyLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case arrParts (Is u1) of
-        ArrParts a1 b1 -> case coArrParts (Is u2) of
+        ArrParts _ a1 b1 -> case coArrParts (Is u2) of
             CoArrParts v1 v2 b2 -> rClosedArrNotCoArr sig rt rco a1 b1 v1 v2 b2 ws lr drco
 coappCastRStep sig rt ws lr _ rco _ (CRVLam LVLamR) TyLamR{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case piParts (Is u1) of
@@ -344,8 +390,9 @@ coappCastRStep sig rt ws lr _ rco _ (CRVLam LVLamR) TyLamR{} drco = case rcoEnds
             CoArrParts v1 v2 b2 -> rClosedPiNotCoArr sig rt rco a1 b1 v1 v2 b2 ws lr drco
 coappCastRStep sig rt ws lr _ rco _ (CRVLam LVTLam) TyTLam{} drco = case rcoEnds sig [] rco drco of
     Is2 u1 u2 -> case allParts (Is u1) of
-        AllParts k1 b1 -> case coArrParts (Is u2) of
+        AllParts _ k1 b1 -> case coArrParts (Is u2) of
             CoArrParts v1 v2 b2 -> rClosedAllNotCoArr sig rt rco k1 b1 v1 v2 b2 ws lr drco
+coappCastRStep sig rt ws lr _ rco _ CRVMatch TyMatch drco = rClosedMatchNotHead sig rt rco ws lr drco NMCoArr
 coappCastRStep sig rt ws lr _ rco _ (CRVPack _) TyPack{} drco =
     rClosedExistsNotCoArr sig rt rco ws lr drco
 coappCastRStep sig rt ws lr _ rco _ (CRVNew _ _) (TyCon l _ ka _) drco = case rcoEnds sig [] rco drco of
@@ -373,6 +420,7 @@ castStep ::
     CoHas sig [] co t1 t2 ->
     HasKind sig [] t2 KType ->
     Progress sig (ECast v co)
+castStep _ _ _ _ v co VMatch _ _ _ = Next (ECastR v (RCoSub co)) SCastMatch
 castStep _ _ _ _ v co VLam _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVLam)
 castStep _ _ _ _ v co VLamR _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVLamR)
 castStep _ _ _ _ v co VTLam _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVTLam)
@@ -403,6 +451,7 @@ castRStep ::
     RCoHas sig [] rco t1 t2 ->
     HasKind sig [] t2 KType ->
     Progress sig (ECastR v rco)
+castRStep _ _ _ _ _ _ VMatch _ _ _ = Done (VCastR CRVMatch)
 castRStep _ _ _ _ _ _ VLam _ _ _ = Done (VCastR (CRVLam LVLam))
 castRStep _ _ _ _ _ _ VLamR _ _ _ = Done (VCastR (CRVLam LVLamR))
 castRStep _ _ _ _ _ _ VTLam _ _ _ = Done (VCastR (CRVLam LVTLam))
@@ -453,6 +502,8 @@ castRConStep ::
     RCoHas sig [] rco (tConApp d ts) u2 ->
     HasKind sig [] u2 KType ->
     Progress sig (ECastR (ECon d j ts ord xs kos es) rco)
+castRConStep sig rt ws lr d _ ts _ _ _ _ rco TMatchability _ l drco KMatchability =
+    rClosedDataNotMatch sig rt rco d ts ws lr l drco
 castRConStep sig rt ws lr d j ts ord xs kos es rco (TCon d2) eq l drco (KCon l2) =
     castRConTarget sig rt ws lr d j ts ord xs kos es rco d2 [] eq l l2 drco
 castRConStep sig rt ws lr d j ts ord xs kos es rco (TApp f a) eq l drco kt@(KApp kf _ _) =
@@ -463,9 +514,9 @@ castRConStep sig rt ws lr d j ts ord xs kos es rco (TApp f a) eq l drco kt@(KApp
                     castRConTarget sig rt ws lr d j ts ord xs kos es rco d2 (appendTys ts2' [a]) eq l l2 drco
         CFSCast eqCast -> case eq of
             Refl -> Done (VCastR (CRVCast (tConSpineAccCast f [] [a] eqCast)))
-castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TArr a b) _ l drco (KArr _ _) =
+castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TArr _ a b) _ l drco (KArr _ _ _) =
     rClosedDataNotArr sig rt rco d ts a b ws lr l drco
-castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TAll k b) _ l drco (KAll _ _) =
+castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TAll _ k b) _ l drco (KAll _ _ _) =
     rClosedDataNotAll sig rt rco d ts k b ws lr l drco
 castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TExists _ k b) _ l drco (KExists _ _) =
     rClosedDataNotExists sig rt rco d ts k b ws lr l drco
@@ -493,16 +544,18 @@ castRNotData ::
 castRNotData sig rt ws lr _ rco u1 d2 ts2 crv dv drco l = case crv of
     CRVLam LVLam -> case dv of
         TyLam{} -> case u1 of
-            TArr a1 b1 -> rClosedDataNotArr sig rt (RCoSym rco) d2 ts2 a1 b1 ws lr l (RCSym drco)
+            TArr _ a1 b1 -> rClosedDataNotArr sig rt (RCoSym rco) d2 ts2 a1 b1 ws lr l (RCSym drco)
     CRVLam LVLamR -> case dv of
         TyLamR{} -> case u1 of
             TPi a1 b1 -> rClosedDataNotPi sig rt (RCoSym rco) d2 ts2 a1 b1 ws lr l (RCSym drco)
     CRVLam LVTLam -> case dv of
         TyTLam{} -> case u1 of
-            TAll k1 b1 -> rClosedDataNotAll sig rt (RCoSym rco) d2 ts2 k1 b1 ws lr l (RCSym drco)
+            TAll _ k1 b1 -> rClosedDataNotAll sig rt (RCoSym rco) d2 ts2 k1 b1 ws lr l (RCSym drco)
     CRVLam LVCoLam -> case dv of
         TyCoLam{} -> case u1 of
             TCoArr t1' t2' b1 -> rClosedDataNotCoArr sig rt (RCoSym rco) d2 ts2 t1' t2' b1 ws lr l (RCSym drco)
+    CRVMatch -> case dv of
+        TyMatch -> rClosedDataNotMatch sig rt (RCoSym rco) d2 ts2 ws lr l (RCSym drco)
     CRVPack _ -> case dv of
         TyPack{} -> case u1 of
             TExists _ k b -> rClosedDataNotExists sig rt (RCoSym rco) d2 ts2 k b ws lr l (RCSym drco)
@@ -543,6 +596,7 @@ caseStep sig rt ws lr d ts e _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e o
     ECastR v rco -> case rcoEnds sig [] rco drco of
         Is2 u1 _ -> castRNotData sig rt ws lr v rco u1 d ts crv dv drco l
 caseStep _ _ _ _ d ts _ _ _ (VPack _) TyPack{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseStep _ _ _ _ d ts _ _ _ VMatch TyMatch _ _ = absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ d ts _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ d ts _ _ _ VLamR TyLamR{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseStep _ _ _ _ d ts _ _ _ VTLam TyTLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
@@ -585,6 +639,7 @@ caseRStep sig rt ws lr d ts _ e _ _ _ (VCastR crv) (TyCastR dv drco _) l _ = cas
     ECastR v rco -> case rcoEnds sig [] rco drco of
         Is2 u1 _ -> castRNotData sig rt ws lr v rco u1 d ts crv dv drco l
 caseRStep _ _ _ _ d ts _ _ _ _ _ (VPack _) TyPack{} _ _ = absurdConSpine (tConSpineConApp d ts)
+caseRStep _ _ _ _ d ts _ _ _ _ _ VMatch TyMatch _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ d ts _ _ _ _ _ VLam TyLam{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ d ts _ _ _ _ _ VLamR TyLamR{} _ _ = absurdConSpine (tConSpineConApp d ts)
 caseRStep _ _ _ _ d ts _ _ _ _ _ VTLam TyTLam{} _ _ = absurdConSpine (tConSpineConApp d ts)

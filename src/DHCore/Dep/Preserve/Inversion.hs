@@ -176,10 +176,10 @@ coEndsOk sig g (CoPro _ _ _ kos) nc (CPro cs) = case coEndsArgsOk sig g kos nc c
 coEndsOk _ _ (CoStep _ _) _ (CStep _ _) = CoEndsOk Refl Refl
 coEndsOk sig g (CoCall _ kos) nc (CCall cs) = case coEndsArgsOk sig g kos nc cs of
     CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoArr c1 c2) nc (CArr d1 d2) = case coEndsOk sig g c1 nc d1 of
+coEndsOk sig g (CoArr mf c1 c2) nc (CArr _ d1 d2) = case coEndsOk sig g c1 nc d1 of
     CoEndsOk Refl Refl -> case coEndsOk sig g c2 nc d2 of
         CoEndsOk Refl Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoAll k co) nc (CAll _ d) = case coEndsOk sig (EType k : g) co (NCType nc) d of
+coEndsOk sig g (CoAll mf k co) nc (CAll _ _ d) = case coEndsOk sig (EType k : g) co (NCType nc) d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoExists _ scoped) nc (CExists d _ _) = case coEndsOk sig g scoped nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
@@ -212,8 +212,9 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
                             Refl -> case lookupNthMay l2 of
                                 Refl -> CoEndsOk Refl Refl
                 TVar _ -> case eq2 of {}
-                TArr _ _ -> case eq2 of {}
-                TAll _ _ -> case eq2 of {}
+                TMatchability -> case eq2 of {}
+                TArr mf _ _ -> case eq2 of {}
+                TAll mf _ _ -> case eq2 of {}
                 TExists _ _ _ -> case eq2 of {}
                 TPi _ _ -> case eq2 of {}
                 TCoArr _ _ _ -> case eq2 of {}
@@ -221,8 +222,9 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
                 TPro _ _ _ _ -> case eq2 of {}
                 TTm _ -> case eq2 of {}
             TVar _ -> case eq1 of {}
-            TArr _ _ -> case eq1 of {}
-            TAll _ _ -> case eq1 of {}
+            TMatchability -> case eq1 of {}
+            TArr mf _ _ -> case eq1 of {}
+            TAll mf _ _ -> case eq1 of {}
             TExists _ _ _ -> case eq1 of {}
             TPi _ _ -> case eq1 of {}
             TCoArr _ _ _ -> case eq1 of {}
@@ -277,10 +279,10 @@ rcoEndsOk sig g (RCoSub co) nc (RCSub d) = case coEndsOk sig g co nc d of
     CoEndsOk l r -> RCoEndsOk l r
 rcoEndsOk _ _ (RCoNew _ _) _ (RCNew ld _) = case lookupNthMay ld of
     Refl -> RCoEndsOk Refl Refl
-rcoEndsOk sig g (RCoArr r1 r2) nc (RCArr d1 d2) = case rcoEndsOk sig g r1 nc d1 of
+rcoEndsOk sig g (RCoArr mf r1 r2) nc (RCArr _ d1 d2) = case rcoEndsOk sig g r1 nc d1 of
     RCoEndsOk Refl Refl -> case rcoEndsOk sig g r2 nc d2 of
         RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
-rcoEndsOk sig g (RCoAll k r) nc (RCAll _ d) = case rcoEndsOk sig (EType k : g) r (NCType nc) d of
+rcoEndsOk sig g (RCoAll mf k r) nc (RCAll _ _ d) = case rcoEndsOk sig (EType k : g) r (NCType nc) d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoExists _ scoped) nc (RCExists d _ _) = case rcoEndsOk sig g scoped nc d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
@@ -341,7 +343,7 @@ data AppChain sig g f kf ts k where
         HasKind sig g a k1 ->
         TypeRetKind k2 ->
         AppChain sig g (TApp f a) (substKind Zero (typeRepl a) k2) ts k ->
-        AppChain sig g f (KFun k1 k2) (a : ts) k
+        AppChain sig g f (KFun m k1 k2) (a : ts) k
 
 -- | Result of splitting @HasKind sig g (applyTyArgs f ts) k@ into head and argument chain.
 type SplitAppKind :: Sig -> List Entry -> Ty -> List Ty -> Kind -> Type

@@ -46,10 +46,11 @@ relWkRCo g d = rxRCo (relaxAll g) d
 rxWfKind :: Relax g g' -> WfKind sig g k -> WfKind sig g' k
 rxWfKind _ WfKType = WfKType
 rxWfKind r (WfKTy ka) = WfKTy (rxKind r ka)
-rxWfKind r (WfKFun wk1 wk2 trk) = WfKFun (rxWfKind r wk1) (rxWfKind (RSame r) wk2) trk
+rxWfKind r (WfKFun km wk1 wk2 trk) = WfKFun (rxKind r km) (rxWfKind r wk1) (rxWfKind (RSame r) wk2) trk
 
 -- | Kinding in a relaxed context.
 rxKind :: Relax g g' -> HasKind sig g t k -> HasKind sig g' t k
+rxKind _ KMatchability = KMatchability
 rxKind r (KVarT l) = case lookupRelax r l of
     RLSame l' -> KVarT l'
     RLRel l' -> KVarTR l'
@@ -59,8 +60,8 @@ rxKind r (KVarR l) = case lookupRelax r l of
     RLSame l' -> KVarR l'
 rxKind r (KVarO l) = case lookupRelax r l of
     RLSame l' -> KVarO l'
-rxKind r (KArr ka kb) = KArr (rxKind r ka) (rxKind r kb)
-rxKind r (KAll wk kb) = KAll (rxWfKind r wk) (rxKind (RSame r) kb)
+rxKind r (KArr km ka kb) = KArr (rxKind r km) (rxKind r ka) (rxKind r kb)
+rxKind r (KAll km wk kb) = KAll (rxKind r km) (rxWfKind r wk) (rxKind (RSame r) kb)
 rxKind r (KExists wk kb) = KExists (rxWfKind r wk) (rxKind (RSame r) kb)
 rxKind r (KPi ka kb) = KPi (rxKind r ka) (rxKind (RSame r) kb)
 rxKind r (KCoArr k1 k2 kb) = KCoArr (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
@@ -81,6 +82,11 @@ rxKFields :: Relax g g' -> KFields sig g ts fs -> KFields sig g' ts fs
 rxKFields _ KFieldsNil = KFieldsNil
 rxKFields r (KFieldsCons k ks) = KFieldsCons (rxKind r k) (rxKFields r ks)
 
+-- | Context relaxation preserves nominal head matchability.
+rxMatchHead :: Relax g g' -> MatchHead sig g f -> MatchHead sig g' f
+rxMatchHead _ (MHRigid h) = MHRigid h
+rxMatchHead r (MHTyped hk) = MHTyped (rxKind r hk)
+
 -- | Coercions in a relaxed context.
 rxCo :: Relax g g' -> CoHas sig g co t1 t2 -> CoHas sig g' co t1 t2
 rxCo _ CRefl = CRefl
@@ -90,8 +96,8 @@ rxCo r (CVar l) = case lookupRelax r l of
     RLSame l' -> CVar l'
 rxCo r (CCon cs) = CCon (rxCoArgs r cs)
 rxCo r (CApp d1 d2 k1 k2) = CApp (rxCo r d1) (rxCo r d2) (rxKind r k1) (rxKind r k2)
-rxCo r (CAppL h1 h2 d) = CAppL h1 h2 (rxCo r d)
-rxCo r (CAppR h1 h2 d) = CAppR h1 h2 (rxCo r d)
+rxCo r (CAppL h1 h2 d) = CAppL (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
+rxCo r (CAppR h1 h2 d) = CAppR (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
 rxCo r (CPro cs) = CPro (rxCoArgs r cs)
 rxCo r (CStep st de) = case relaxRel r of
     Refl -> CStep st de
@@ -99,8 +105,8 @@ rxCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (rxCo r c) eq1 eq2 l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
 rxCo r (CField c eqSp1 eqSp2 ld lc sa ok eq1 eq2) = CField (rxCo r c) eqSp1 eqSp2 ld lc sa (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
-rxCo r (CArr d1 d2) = CArr (rxCo r d1) (rxCo r d2)
-rxCo r (CAll wk d) = CAll (rxWfKind r wk) (rxCo (RSame r) d)
+rxCo r (CArr km d1 d2) = CArr (rxKind r km) (rxCo r d1) (rxCo r d2)
+rxCo r (CAll km wk d) = CAll (rxKind r km) (rxWfKind r wk) (rxCo (RSame r) d)
 rxCo r (CExists d h1 h2) = CExists (rxCo r d) (rxKind r h1) (rxKind r h2)
 rxCo r (CPi ka d) = CPi (rxKind r ka) (rxCo (RSame r) d)
 rxCo r (CPiD d1 ka d2) = CPiD (rxCo r d1) (rxKind r ka) (rxCo (RSame r) d2)
@@ -126,8 +132,8 @@ rxRCo r (RCSym d) = RCSym (rxRCo r d)
 rxRCo r (RCTrans d1 d2) = RCTrans (rxRCo r d1) (rxRCo r d2)
 rxRCo r (RCSub d) = RCSub (rxCo r d)
 rxRCo r (RCNew ld ka) = RCNew ld (rxKArgs r ka)
-rxRCo r (RCArr d1 d2) = RCArr (rxRCo r d1) (rxRCo r d2)
-rxRCo r (RCAll wk d) = RCAll (rxWfKind r wk) (rxRCo (RSame r) d)
+rxRCo r (RCArr km d1 d2) = RCArr (rxKind r km) (rxRCo r d1) (rxRCo r d2)
+rxRCo r (RCAll km wk d) = RCAll (rxKind r km) (rxWfKind r wk) (rxRCo (RSame r) d)
 rxRCo r (RCExists d h1 h2) = RCExists (rxRCo r d) (rxKind r h1) (rxKind r h2)
 rxRCo r (RCPi ka d) = RCPi (rxKind r ka) (rxRCo (RSame r) d)
 rxRCo r (RCPiD d1 ka d2) = RCPiD (rxRCo r d1) (rxKind r ka) (rxRCo (RSame r) d2)
@@ -160,6 +166,7 @@ rxSlotsOk r (SlotsFieldR de rest) = SlotsFieldR (rxTy r de) (rxSlotsOk r rest)
 
 -- | Typing in a relaxed context.
 rxTy :: Relax g g' -> HasType sig g e a -> HasType sig g' e a
+rxTy _ TyMatch = TyMatch
 rxTy r (TyVar l) = case lookupRelax r l of
     RLSame l' -> TyVar l'
 rxTy r (TyVarR l) = case lookupRelax r l of
@@ -179,6 +186,7 @@ rxTy r (TyCoApp df dco) = TyCoApp (rxTy r df) (rxCo r dco)
 rxTy r (TyCast de c kt) = TyCast (rxTy r de) (rxCo r c) (rxKind r kt)
 rxTy r (TyCastR de d kt) = TyCastR (rxTy r de) (rxRCo r d) (rxKind r kt)
 rxTy r (TyCon ld lc kts slotsOk) = TyCon ld lc (rxKArgs r kts) (rxSlotsOk r slotsOk)
+rxTy r (TyCaseMatch de kr dm du) = TyCaseMatch (rxTy r de) (rxKind r kr) (rxTy r dm) (rxTy r du)
 rxTy r (TyCase de ld kts kr alts) = TyCase (rxTy r de) ld (rxKArgs r kts) (rxKind r kr) (rxAlts r alts)
 rxTy r (TyCaseR de ki co ld kts kr alts) = TyCaseR (rxTy r de) (rxKind r ki) (rxCo r co) ld (rxKArgs r kts) (rxKind r kr) (rxAltsR r alts)
 rxTy r (TyLet ka de db fr) = TyLet (rxKind r ka) (rxTy r de) (rxTy (RSame r) db) fr

@@ -4,13 +4,10 @@ equivalence with iterated single-variable substitution over scoped syntax.
 """
 
 from gen_dep_binders import under_binders
+from gen_dep_syntax import CTORS, STATIC_FIELDS
 
-from pathlib import Path
-import importlib.util
-
-# Reuse the single source of truth CTORS/SORTS/LISTS/TYPE from gen-dep-lemmas.py.
 TYPE = {
-    'N': 'Nat', 'Tags': 'List SlotTag', 'ExistsFlag': 'ExistsFlag',
+    'N': 'Nat', 'Tags': 'List SlotTag', 'ExistsFlag': 'ExistsFlag', 'MatchFlag': 'MatchFlag',
     'K': 'Kind', 'Ty': 'Ty', 'Co': 'Co', 'RCo': 'RCo', 'RArg': 'RArg', 'E': 'Expr',
     'Tys': 'List Ty', 'Cos': 'List Co', 'RArgs': 'List RArg', 'Es': 'List Expr',
 }
@@ -44,45 +41,6 @@ IFN = {
 }
 SPFX = {'K': 'SK', 'Ty': 'STy', 'Co': 'SCo', 'RCo': 'SRCo', 'RArg': 'SRArg', 'E': 'SE'}
 
-STATIC_FIELDS = ('N', 'Tags', 'ExistsFlag')
-CTORS = {
-    'K': [('KType', []), ('KTy', [('Ty', 0)]), ('KFun', [('K', 0), ('K', 1)])],
-    'Ty': [
-        ('TArr', [('Ty', 0), ('Ty', 0)]), ('TAll', [('K', 0), ('Ty', 1)]), ('TExists', [('ExistsFlag', 0), ('K', 0), ('Ty', 1)]), ('TPi', [('Ty', 0), ('Ty', 1)]),
-        ('TCoArr', [('Ty', 0), ('Ty', 0), ('Ty', 1)]), ('TCon', [('N', 0)]), ('TApp', [('Ty', 0), ('Ty', 0)]),
-        ('TCast', [('Ty', 0), ('RCo', 0)]), ('TPro', [('N', 0), ('N', 0), ('Tys', 0), ('Tys', 0)]), ('TTm', [('E', 0)]),
-    ],
-    'Co': [
-        ('CoRefl', [('Ty', 0)]), ('CoSym', [('Co', 0)]), ('CoTrans', [('Co', 0), ('Co', 0)]), ('CoCon', [('N', 0), ('Cos', 0)]),
-        ('CoApp', [('Co', 0), ('Co', 0)]), ('CoAppL', [('Co', 0)]), ('CoAppR', [('Co', 0)]),
-        ('CoPro', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0)]), ('CoStep', [('E', 0), ('E', 0)]), ('CoNth', [('N', 0), ('Co', 0)]),
-        ('CoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('Co', 0)]), ('CoCall', [('E', 0), ('Cos', 0)]),
-        ('CoFieldR', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)]), ('CoCoArrL', [('RCo', 0)]), ('CoCoArrR', [('RCo', 0)]), ('CoAllDom', [('RCo', 0)]),
-        ('CoArr', [('Co', 0), ('Co', 0)]), ('CoAll', [('K', 0), ('Co', 1)]), ('CoExists', [('ExistsFlag', 0), ('Co', 0)]), ('CoPi', [('Ty', 0), ('Co', 1)]),
-        ('CoPiD', [('Co', 0), ('Co', 1)]), ('CoPiDom', [('Co', 0)]),
-        ('CoDom', [('Co', 0)]), ('CoCod', [('Co', 0)]), ('CoInst', [('Co', 0), ('Ty', 0)]), ('CoGRefl', [('Ty', 0), ('Co', 0)]),
-    ],
-    'RCo': [
-        ('RCoRefl', [('Ty', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
-        ('RCoSub', [('Co', 0)]), ('RCoNew', [('N', 0), ('Tys', 0)]), ('RCoArr', [('RCo', 0), ('RCo', 0)]),
-        ('RCoAll', [('K', 0), ('RCo', 1)]), ('RCoExists', [('ExistsFlag', 0), ('RCo', 0)]), ('RCoPi', [('Ty', 0), ('RCo', 1)]), ('RCoPiD', [('RCo', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
-        ('RCoApp', [('RCo', 0), ('Co', 0)]), ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]),
-        ('RCoInst', [('RCo', 0), ('Ty', 0)]), ('RCoInstK', [('RCo', 0), ('Ty', 0)]), ('RCoInstArr', [('RCo', 0), ('Ty', 0)]),
-        ('RCoPiDom', [('RCo', 0)]), ('RCoInstR', [('RCo', 0), ('E', 0)]), ('RCoCoInst', [('RCo', 0), ('Co', 0)]),
-        ('RCoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)]),
-    ],
-    'RArg': [('RANom', [('Co', 0)]), ('RARep', [('RCo', 0)]), ('RAPhant', [('Ty', 0), ('Ty', 0)])],
-    'E': [
-        ('ELam', [('Ty', 0), ('E', 1)]), ('ELamR', [('Ty', 0), ('E', 1)]), ('EApp', [('E', 0), ('E', 0)]), ('ETLam', [('K', 0), ('E', 1)]),
-        ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('EPack', [('Ty', 0), ('Ty', 0), ('E', 0)]), ('EUnpackPack', [('Ty', 0), ('Ty', 0), ('E', 0), ('E', 2)]), ('ECoApp', [('E', 0), ('Co', 0)]),
-        ('ECast', [('E', 0), ('Co', 0)]), ('ECastR', [('E', 0), ('RCo', 0)]),
-        ('ECon', [('N', 0), ('N', 0), ('Tys', 0), ('Tags', 0), ('Tys', 0), ('Cos', 0), ('Es', 0)]),
-        ('ECase', [('E', 0), ('Ty', 0), ('Es', 0)]),
-        ('ECaseR', [('Ty', 0), ('E', 0), ('Co', 0), ('Ty', 0), ('Es', 0)]),
-        ('ELet', [('Ty', 0), ('E', 0), ('E', 1)]), ('EFix', [('Ty', 0), ('E', 1)]),
-        ('ETy', [('Ty', 0)]), ('EAbsurd', [('Ty', 0), ('Co', 0)]),
-    ],
-}
 ALL = ['K', 'Ty', 'Tys', 'Co', 'Cos', 'RCo', 'RArg', 'RArgs', 'E', 'Es']
 
 def shfn(s):
@@ -211,12 +169,13 @@ shiftReplNCoh (Succ n) k0 e0 = case shiftReplNCoh n k0 e0 of
 -- | A shift moves into the canonical expression of a type.
 shiftUnreflect :: foreach (c :: Nat) (t :: Ty) -> shiftE c (unreflect t) :~: unreflect (shiftTy c t)
 shiftUnreflect _ (TVar _) = Refl
-shiftUnreflect _ (TArr _ _) = Refl
-shiftUnreflect _ (TAll _ _) = Refl
+shiftUnreflect _ (TArr _ _ _) = Refl
+shiftUnreflect _ (TAll _ _ _) = Refl
 shiftUnreflect _ (TExists _ _ _) = Refl
 shiftUnreflect _ (TPi _ _) = Refl
 shiftUnreflect _ (TCoArr _ _ _) = Refl
 shiftUnreflect _ (TCon _) = Refl
+shiftUnreflect _ TMatchability = Refl
 shiftUnreflect _ (TApp _ _) = Refl
 shiftUnreflect _ (TCast _ _) = Refl
 shiftUnreflect c (TPro _ _ _ fs) = case tagsTmTysShift c fs of
@@ -256,12 +215,13 @@ substUnreflect ::
     unreflect (reflect e0) :~: e0 ->
     substE c (cohRepl k0 e0) (unreflect t) :~: unreflect (substTy c (cohRepl k0 e0) t)
 substUnreflect c k0 e0 (TVar x) ur = unreflectVar k0 e0 (thick c x) ur
-substUnreflect _ _ _ (TArr _ _) _ = Refl
-substUnreflect _ _ _ (TAll _ _) _ = Refl
+substUnreflect _ _ _ (TArr _ _ _) _ = Refl
+substUnreflect _ _ _ (TAll _ _ _) _ = Refl
 substUnreflect _ _ _ (TExists _ _ _) _ = Refl
 substUnreflect _ _ _ (TPi _ _) _ = Refl
 substUnreflect _ _ _ (TCoArr _ _ _) _ = Refl
 substUnreflect _ _ _ (TCon _) _ = Refl
+substUnreflect _ _ _ TMatchability _ = Refl
 substUnreflect _ _ _ (TApp _ _) _ = Refl
 substUnreflect _ _ _ (TCast _ _) _ = Refl
 substUnreflect c k0 e0 (TPro _ _ _ fs) ur = case tagsTmTysSubst c (cohRepl k0 e0) fs of
@@ -335,7 +295,7 @@ substCoVarBelowStep _ _ _ _ False _ = Refl
 -- | Substituting closed reflexive junk at @d@ decrements 'coVarBelow' from @Succ d@ to @d@.
 substCoVarBelowDec ::
     foreach (d :: Nat) (e0 :: Expr) (x :: Nat) ->
-    substCo d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (coVarBelow (Succ d) x) :~: coVarBelow d x
+    substCo d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (coVarBelow (Succ d) x) :~: coVarBelow d x
 substCoVarBelowDec Zero _ Zero = Refl
 substCoVarBelowDec Zero _ (Succ _) = Refl
 substCoVarBelowDec (Succ _) _ Zero = Refl
@@ -345,7 +305,7 @@ substCoVarBelowDecStep ::
     foreach (d :: Nat) (e0 :: Expr) (x :: Nat) (b1 :: Bool) (b2 :: Bool) ->
     ltNat x d :~: b1 ->
     ltNat x (Succ d) :~: b2 ->
-    substCo (Succ d) (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (coVarBelowFlag b2 (Succ x))
+    substCo (Succ d) (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (coVarBelowFlag b2 (Succ x))
         :~: coVarBelowFlag b1 (Succ x)
 substCoVarBelowDecStep d _ x True True eq1 _ = case ltNatToLT x d eq1 of
     lt -> case thickLt d x lt of
@@ -523,12 +483,13 @@ substParamsUnreflectD ::
     foreach (d :: Nat) (ts :: List Ty) (u :: Ty) ->
     substParamsED d ts (unreflect u) :~: unreflect (substParamsD d ts u)
 substParamsUnreflectD _ _ (TVar _) = Refl
-substParamsUnreflectD _ _ (TArr _ _) = Refl
-substParamsUnreflectD _ _ (TAll _ _) = Refl
+substParamsUnreflectD _ _ (TArr _ _ _) = Refl
+substParamsUnreflectD _ _ (TAll _ _ _) = Refl
 substParamsUnreflectD _ _ (TExists _ _ _) = Refl
 substParamsUnreflectD _ _ (TPi _ _) = Refl
 substParamsUnreflectD _ _ (TCoArr _ _ _) = Refl
 substParamsUnreflectD _ _ (TCon _) = Refl
+substParamsUnreflectD _ _ TMatchability = Refl
 substParamsUnreflectD _ _ (TApp _ _) = Refl
 substParamsUnreflectD _ _ (TCast _ _) = Refl
 substParamsUnreflectD d ts (TPro _ _ _ fs) = case tagsTmTysSubstParamsD d ts fs of
@@ -739,7 +700,7 @@ def gen_subst_params():
     return "\n".join(out)
 
 def gen_subst_params_inst():
-    uc = "(CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero))))"
+    uc = "(CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))"
     out = []
     for sort in ALL:
         X = TYPE[sort]

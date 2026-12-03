@@ -6,7 +6,7 @@ import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Force (derivSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (ExistsFlag (ExplicitExists), Expr (..), Kind (KType), Ty (..))
+import DHCore.Dep.Syntax (ExistsFlag (ExplicitExists), Expr (..), Kind (KType), MatchFlag (Unmatchable), Ty (..), unmatchableTy)
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
@@ -75,7 +75,7 @@ checkOpenings flags = do
         fail "exprFreeVars missed the witness in a local variable's own type"
     (packSig, packTy, packExpr) <- importRhs "pack" (Core.Lam outer (Core.Pack schema boolTy (Core.Var outer)))
     case (packTy, packExpr) of
-        (TArr outerTy ex@(TExists ExplicitExists KType payloadTy), Right e)
+        (TArr (TTm (EMatch Unmatchable)) outerTy ex@(TExists ExplicitExists KType payloadTy), Right e)
             | outerTy == payloadTy && e == ELam outerTy (EPack ex outerTy (EVar Zero)) ->
                 case checkClosed packSig e of
                     Just (Checked _ actual d) | actual == packTy && derivSize d > 0 -> pure ()
@@ -83,7 +83,7 @@ checkOpenings flags = do
         _ -> fail ("pack: unexpected translation " ++ show (packTy, packExpr))
     (sig, ty, translated) <- importOpening "discard" (Core.Var outer)
     case (ty, translated) of
-        (TArr outerTy@(TCon bool) (TArr schemaTy@(TExists ExplicitExists KType payloadTy) resultTy), Right e) -> do
+        (TArr (TTm (EMatch Unmatchable)) outerTy@(TCon bool) (TArr (TTm (EMatch Unmatchable)) schemaTy@(TExists ExplicitExists KType payloadTy) resultTy), Right e) -> do
             let expected = ELam outerTy (ELam schemaTy (ELet schemaTy (EVar Zero) (EVar (Succ (Succ Zero)))))
             unless (payloadTy == outerTy && resultTy == outerTy && e == expected) $
                 fail ("discard: unexpected translation " ++ show e)
@@ -116,10 +116,10 @@ checkOpenings flags = do
     unless (aliasSig == closureSig && aliasTy == closureTy && translatedAlias == translatedClosure) $
         fail "aliasedClosure: opening a named package differs from opening it directly"
     case (closureTy, translatedClosure) of
-        (TArr b@(TCon bool) resultTy, Right e) -> do
+        (TArr (TTm (EMatch Unmatchable)) b@(TCon bool) resultTy, Right e) -> do
             let a0 = TVar Zero
-                declared = TExists ExplicitExists KType (TArr (TArr a0 a0) b)
-                payloadE = ELam (TArr b b) (EApp (EVar Zero) (EVar (Succ Zero)))
+                declared = TExists ExplicitExists KType (TArr unmatchableTy (TArr unmatchableTy a0 a0) b)
+                payloadE = ELam (TArr unmatchableTy b b) (EApp (EVar Zero) (EVar (Succ Zero)))
                 bodyE = EApp (EVar Zero) (ELam (TVar (Succ Zero)) (EVar Zero))
             unless (b == resultTy && e == ELam b (EUnpackPack declared b payloadE bodyE)) $
                 fail ("visibleClosure: unexpected translation " ++ show e)

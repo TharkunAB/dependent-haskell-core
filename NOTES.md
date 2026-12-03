@@ -37,15 +37,27 @@ open client proof passes at `-O0` and with `NOINLINE` at `-O2`. The
 same pragma on `existsFlagTag` keeps the kernel's erasure equations
 available to downstream proofs.
 
-## Inverse application evidence
+## Matchability and inverse application evidence
 
-A datatype application has a rigid head when its spine ends in `TCon`.
+A matchability operand is an ordinary type-level expression of kind
+`KTy TMatchability`. Shift and substitution visit the flag before
+entering the binder. Consistency erasure retains each flag at nominal
+role. The importer recognizes `Matchability`, `M` and `U` by their
+wired-in identities.
+
 The checker can project either component of a nominal application
-equality when both heads are rigid. In particular, it can compare
-constructor arguments in an omitted case alternative. An unconstrained
-type function can be constant. An equality between its outputs cannot
-establish equality of its inputs. Forward application congruence keeps
-its existing typing and kinding premises.
+equality when both heads are rigid or have a checked matchable kind.
+A datatype spine ending in `TCon` is rigid. A variable at an unknown
+flag cannot establish injectivity. A checked matchable variable alone
+cannot prove distinct outer type constructors for an omitted branch.
+Forward application congruence keeps its existing typing and kinding
+premises.
+
+The two flag constructors form erased value-constructor group zero.
+Declared datatype `d` occupies group `Succ d`. A strict matchability
+case can use ordinary constructor reduction with two nullary branches.
+The importer replaces the case binder with the known flag inside each
+branch, including a branch supplied by a default.
 
 ## Easy
 

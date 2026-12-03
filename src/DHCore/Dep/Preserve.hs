@@ -286,13 +286,13 @@ envSubstKind sig (EType k0 : ps) (t0 : env) loc f (EnvType kt scK eok) hk =
                                         sub =
                                             liftSub
                                                 sig
-                                                (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero))))
+                                                (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
                                                 (unreflect t0)
                                                 loc1
                                                 (Is (EType (substParamsKind env k0)))
                                                 (HitType (Is t0) kt)
                                      in case lenIterSubstCtx (Succ Zero) loc env of
-                                            Refl -> case shiftReplNCoh (lenCtx loc) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect t0) of
+                                            Refl -> case shiftReplNCoh (lenCtx loc) (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t0) of
                                                 Refl -> case substCtxIter loc t0 env of
                                                     Refl ->
                                                         kindSubst
@@ -300,7 +300,7 @@ envSubstKind sig (EType k0 : ps) (t0 : env) loc f (EnvType kt scK eok) hk =
                                                             (lenCtx loc)
                                                             (snocCtx loc1 (EType (substParamsKind env k0)))
                                                             (substCtx loc1 (typeRepl t0))
-                                                            (shiftCoN (lenCtx loc) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))))
+                                                            (shiftCoN (lenCtx loc) (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
                                                             (shiftEN (lenCtx loc) (unreflect t0))
                                                             (iterSubstTy (Succ (lenCtx loc)) env f)
                                                             sub
@@ -319,13 +319,13 @@ envSubstKind sig (ERet f0 : ps) (_ : env) loc f (EnvRet (Is e0) de scF eok) hk =
                                             sub =
                                                 liftSub
                                                     sig
-                                                    (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero))))
+                                                    (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
                                                     e0
                                                     loc1
                                                     (Is (ERet (substParams env f0)))
                                                     (HitRet (Is e0) de)
                                          in case lenIterSubstCtx (Succ Zero) loc env of
-                                                Refl -> case shiftReplNCoh (lenCtx loc) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+                                                Refl -> case shiftReplNCoh (lenCtx loc) (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0 of
                                                     Refl -> case substCtxIter loc (reflect e0) env of
                                                         Refl ->
                                                             kindSubst
@@ -333,7 +333,7 @@ envSubstKind sig (ERet f0 : ps) (_ : env) loc f (EnvRet (Is e0) de scF eok) hk =
                                                                 (lenCtx loc)
                                                                 (snocCtx loc1 (ERet (substParams env f0)))
                                                                 (substCtx loc1 (termRepl e0))
-                                                                (shiftCoN (lenCtx loc) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))))
+                                                                (shiftCoN (lenCtx loc) (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
                                                                 (shiftEN (lenCtx loc) e0)
                                                                 (iterSubstTy (Succ (lenCtx loc)) env f)
                                                                 sub
@@ -384,7 +384,7 @@ data SlotPrefix k allSlots env0 xs0 es0 slots env xs es where
         SlotPrefix k allSlots env0 xs0 es0 (SEx (KTy a) : slots) env (x : xs) es ->
         SlotPrefix (Succ k) allSlots env0 xs0 es0 slots (x : env) xs es
     SPExArr ::
-        SlotPrefix k allSlots env0 xs0 es0 (SEx (KFun k1 k2) : slots) env (x : xs) es ->
+        SlotPrefix k allSlots env0 xs0 es0 (SEx (KFun m k1 k2) : slots) env (x : xs) es ->
         SlotPrefix (Succ k) allSlots env0 xs0 es0 slots (x : env) xs es
     SPEq ::
         SlotPrefix k allSlots env0 xs0 es0 (SEq (MkEqn l r) : slots) env xs es ->
@@ -583,7 +583,7 @@ pushSlotsOk sig allSlots (SEx (KTy f) : slots) xsAll kosAll esAll (x : xs) kos e
                         wf
                         rest
                     )
-pushSlotsOk sig allSlots (SEx (KFun k1 k2) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 co j okAll dco eqSp1 eqSp2 ld lc sp1 sp2 eok2 (WfSlotsEx (WfKFun _ _ _) scK wf) (SlotsEx kx rest) =
+pushSlotsOk sig allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 co j okAll dco eqSp1 eqSp2 ld lc sp1 sp2 eok2 (WfSlotsEx (WfKFun _ _ _ _) scK wf) (SlotsEx kx rest) =
     case plusRZero k of
         Refl ->
             let cf =
@@ -612,7 +612,7 @@ pushSlotsOk sig allSlots (SEx (KFun k1 k2) : slots) xsAll kosAll esAll (x : xs) 
                         es
                         (x : env)
                         (TCast x (RCoSym (RCoSub (CoField j k xsAll kosAll esAll co))) : env2)
-                        (EType (KFun k1 k2) : ps)
+                        (EType (KFun m k1 k2) : ps)
                         (Succ k)
                         ts
                         ts2
@@ -794,7 +794,7 @@ pushSlotsOkR sig allSlots (SEx (KTy f) : slots) xsAll kosAll esAll (x : xs) kos 
                         wf
                         rest
                     )
-pushSlotsOkR sig allSlots (SEx (KFun k1 k2) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEx (WfKFun _ _ _) scK wf) (SlotsEx kx rest) =
+pushSlotsOkR sig allSlots (SEx (KFun m k1 k2) : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEx (WfKFun _ _ _ _) scK wf) (SlotsEx kx rest) =
     case plusRZero k of
         Refl ->
             let cf =
@@ -824,7 +824,7 @@ pushSlotsOkR sig allSlots (SEx (KFun k1 k2) : slots) xsAll kosAll esAll (x : xs)
                         es
                         (x : env)
                         (TCast x (RCoSym (RCoSub (CoFieldR j k xsAll kosAll esAll rco))) : env2)
-                        (EType (KFun k1 k2) : ps)
+                        (EType (KFun m k1 k2) : ps)
                         (Succ k)
                         ts
                         ts2
@@ -911,6 +911,7 @@ kindsVal sig ld = case lookupVal sig ld of
 its type form is 'TTm'.
 -}
 stepReflect :: forall sig e'. foreach (e :: Expr) -> Step sig e e' -> reflect e :~: TTm e
+stepReflect (EMatch _) st = case st of {}
 stepReflect (EVar _) st = case st of {}
 stepReflect (ECon _ _ _ _ _ _ _) st = case st of {}
 stepReflect (EAbsurd _ _) st = absurdNoStep st
@@ -926,6 +927,7 @@ stepReflect (ECast _ _) _ = Refl
 stepReflect (ECastR _ _) _ = Refl
 stepReflect (EPack _ _ _) _ = Refl
 stepReflect (EUnpackPack _ _ _ _) _ = Refl
+stepReflect (ECaseMatch _ _ _ _) _ = Refl
 stepReflect (ECase _ _ _) _ = Refl
 stepReflect (ECaseR _ _ _ _ _) _ = Refl
 stepReflect (ELet _ _ _) _ = Refl
@@ -995,13 +997,13 @@ preserve ::
     Step sig e e' ->
     HasType sig [] e' a
 preserve sig _ (EApp (ELam a body) e) (TyApp (TyLam _ db fr) de) SBeta =
-    case freshIndepTy @(termRepl e) @('Repl (TAll KType (TArr (TVar Zero) (TVar Zero))) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (ETy (TAll KType (TArr (TVar Zero) (TVar Zero))))) fr of
-        Refl -> tySubst sig Zero [ETerm a] [] (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e body (SZ (Is (ETerm a)) (HitTerm (Is e) de)) db
+    case freshIndepTy @(termRepl e) @('Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))) (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) fr of
+        Refl -> tySubst sig Zero [ETerm a] [] (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e body (SZ (Is (ETerm a)) (HitTerm (Is e) de)) db
 preserve _ _ (EApp (ELam _ _) _) (TyAppR df _) SBeta = case df of {}
 preserve sig _ (EApp (ELamR a body) e) (TyAppR (TyLamR _ db) de) SBetaR =
-    tySubst sig Zero [ERet a] [] (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e body (SZ (Is (ERet a)) (HitRet (Is e) de)) db
+    tySubst sig Zero [ERet a] [] (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e body (SZ (Is (ERet a)) (HitRet (Is e) de)) db
 preserve _ _ (EApp (ELamR _ _) _) (TyApp df _) SBetaR = case df of {}
-preserve _ _ (EApp (ECastR (ELam _ _) _) _) (TyApp (TyCastR (TyLam ka db fr) drco (KArr _ kb2)) de) SPushRApp =
+preserve _ _ (EApp (ECastR (ELam _ _) _) _) (TyApp (TyCastR (TyLam ka db fr) drco (KArr _ _ kb2)) de) SPushRApp =
     TyCastR (TyApp (TyLam ka db fr) (TyCastR de (RCSym (RCDom drco)) ka)) (RCCod drco) kb2
 preserve sig ws (EApp (ECastR (ELam a body) rco) _) (TyAppR (TyCastR (TyLam _ db _) drco _) _) SPushRApp =
     case inferLeastRoles sig ws of
@@ -1016,18 +1018,18 @@ preserve sig _ (EApp (ECastR (ELamR _ _) rco) e) (TyAppR (TyCastR (TyLamR ka db)
                 TyCastR
                     (TyAppR (TyLamR ka db) (TyCastR de (RCSym (RCPiDom drco)) ka))
                     (RCInstR drco de)
-                    (kindSubst sig Zero [ERet a2] [] (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e b2 (SZ (Is (ERet a2)) (HitRet (Is e) de)) kb2)
+                    (kindSubst sig Zero [ERet a2] [] (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e b2 (SZ (Is (ERet a2)) (HitRet (Is e) de)) kb2)
 preserve sig ws (EApp (ECastR (ELamR a body) rco) _) (TyApp (TyCastR (TyLamR _ db) drco _) _) SPushRAppR =
     case inferLeastRoles sig ws of
         HasLeastRoles rt lr -> case typeOfD sig [ERet a] body db of
             Is b1 -> case rcoEnds sig [] rco drco of
                 Is2 _ u2 -> case arrParts (Is u2) of
-                    ArrParts a2 b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a b1 ws lr (RCSym drco)
+                    ArrParts _ a2 b2 -> rClosedArrNotPi sig rt (RCoSym rco) a2 b2 a b1 ws lr (RCSym drco)
 preserve sig ws (EApp f _) (TyApp df de) (SAppL st) = TyApp (preserve sig ws f df st) de
 preserve sig ws (EApp f _) (TyAppR df de) (SAppL st) = TyAppR (preserve sig ws f df st) de
 preserve sig _ (ETApp (ETLam k body) t) (TyTApp (TyTLam _ db) kt) STBeta =
-    tySubst sig Zero [EType k] [] (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect t) body (SZ (Is (EType k)) (HitType (Is t) kt)) db
-preserve sig ws (ETApp (ECastR (ETLam KType _) rco) t) (TyTApp (TyCastR (TyTLam wk db) drco (KAll _ kb2)) kt) SPushRTApp =
+    tySubst sig Zero [EType k] [] (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t) body (SZ (Is (EType k)) (HitType (Is t) kt)) db
+preserve sig ws (ETApp (ECastR (ETLam KType _) rco) t) (TyTApp (TyCastR (TyTLam wk db) drco (KAll _ _ kb2)) kt) SPushRTApp =
     case inferLeastRoles sig ws of
         HasLeastRoles rt lr -> case rClosedAllSameKind sig rt rco ws lr drco of
             SKType -> case rcoEnds sig [] rco drco of
@@ -1036,31 +1038,31 @@ preserve sig ws (ETApp (ECastR (ETLam KType _) rco) t) (TyTApp (TyCastR (TyTLam 
                         TyCastR
                             (TyTApp (TyTLam wk db) kt)
                             (RCInst drco kt)
-                            (kindSubst sig Zero [EType KType] [] (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect t) b2 (SZ (Is (EType KType)) (HitType (Is t) kt)) kb2)
-preserve sig ws (ETApp (ECastR (ETLam (KTy a1) _) rco) t) (TyTApp (TyCastR (TyTLam (WfKTy ka1) db) drco (KAll _ kb2)) kt) SPushRTAppK =
+                            (kindSubst sig Zero [EType KType] [] (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t) b2 (SZ (Is (EType KType)) (HitType (Is t) kt)) kb2)
+preserve sig ws (ETApp (ECastR (ETLam (KTy a1) _) rco) t) (TyTApp (TyCastR (TyTLam (WfKTy ka1) db) drco (KAll _ _ kb2)) kt) SPushRTAppK =
     case inferLeastRoles sig ws of
         HasLeastRoles rt lr -> case rClosedAllSameKind sig rt rco ws lr drco of
             SKTy -> case rcoEnds sig [] rco drco of
                 Is2 _ u2 -> case allParts (Is u2) of
-                    AllParts k2 b2 -> case k2 of
+                    AllParts _ k2 b2 -> case k2 of
                         KTy a2 ->
                             let kCast = KTm (TyCast (unreflectTyping [] t kt) (CSym (CAllDom drco)) ka1) Refl
                              in TyCastR
                                     (TyTApp (TyTLam (WfKTy ka1) db) kCast)
                                     (RCInstK drco kt)
-                                    (kindSubst sig Zero [EType (KTy a2)] [] (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect t) b2 (SZ (Is (EType (KTy a2))) (HitType (Is t) kt)) kb2)
-preserve sig ws (ETApp (ECastR (ETLam (KFun _ _) _) rco) t) (TyTApp (TyCastR (TyTLam wk db) drco (KAll _ kb2)) kt) SPushRTAppArr =
+                                    (kindSubst sig Zero [EType (KTy a2)] [] (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t) b2 (SZ (Is (EType (KTy a2))) (HitType (Is t) kt)) kb2)
+preserve sig ws (ETApp (ECastR (ETLam (KFun _ _ _) _) rco) t) (TyTApp (TyCastR (TyTLam wk db) drco (KAll _ _ kb2)) kt) SPushRTAppArr =
     case inferLeastRoles sig ws of
         HasLeastRoles rt lr -> case rClosedAllSameKind sig rt rco ws lr drco of
             SKFun -> case rcoEnds sig [] rco drco of
                 Is2 _ u2 -> case allParts (Is u2) of
-                    AllParts k2 b2 -> case k2 of
-                        KFun _ _ ->
+                    AllParts _ k2 b2 -> case k2 of
+                        KFun _ _ _ ->
                             let kCast = KCast kt drco
                              in TyCastR
                                     (TyTApp (TyTLam wk db) kCast)
                                     (RCInstArr drco kt)
-                                    (kindSubst sig Zero [EType k2] [] (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (unreflect t) b2 (SZ (Is (EType k2)) (HitType (Is t) kt)) kb2)
+                                    (kindSubst sig Zero [EType k2] [] (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t) b2 (SZ (Is (EType k2)) (HitType (Is t) kt)) kb2)
 preserve sig ws (ETApp e _) (TyTApp de kt) (STAppL st) = TyTApp (preserve sig ws e de st) kt
 preserve sig _ (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ db) dco) SCoBeta =
     tySubst
@@ -1069,7 +1071,7 @@ preserve sig _ (ECoApp (ECoLam t1 t2 body) co) (TyCoApp (TyCoLam _ _ db) dco) SC
         [ECoer t1 t2]
         []
         co
-        (ETy (TAll KType (TArr (TVar Zero) (TVar Zero))))
+        (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
         body
         (SZ (Is (ECoer t1 t2)) (HitCoer (Is co) dco))
         db
@@ -1080,8 +1082,9 @@ preserve sig _ (ECoApp (ECastR (ECoLam _ _ _) rco) co) (TyCoApp (TyCastR (TyCoLa
                 TyCastR
                     (TyCoApp (TyCoLam k1 k2 db) (CTrans (CCoArrL drco) (CTrans dco (CSym (CCoArrR drco)))))
                     (RCCoInst drco dco)
-                    (kindSubst sig Zero [ECoer v1 v2] [] co (ETy (TAll KType (TArr (TVar Zero) (TVar Zero)))) b2 (SZ (Is (ECoer v1 v2)) (HitCoer (Is co) dco)) kb2)
+                    (kindSubst sig Zero [ECoer v1 v2] [] co (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) b2 (SZ (Is (ECoer v1 v2)) (HitCoer (Is co) dco)) kb2)
 preserve sig ws (ECoApp f _) (TyCoApp df dco) (SCoAppL st) = TyCoApp (preserve sig ws f df st) dco
+preserve _ _ (ECast _ _) (TyCast dv dco kt) SCastMatch = TyCastR dv (RCSub dco) kt
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastLam _) = TyCastR dv (RCSub dco) kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastPack _) = TyCastR dv (RCSub dco) kt
@@ -1204,6 +1207,11 @@ preserve sig ws (ECastR (ECon d j ts ord xs kos es) rco) (TyCastR (TyCon l lc ka
                                                                             wf
                                                                             slotsOk
                                                                         )
+preserve sig ws (ECaseMatch e _ _ _) (TyCaseMatch de kr dm du) (SCaseMatchScrut st) = TyCaseMatch (preserve sig ws e de st) kr dm du
+preserve _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ dm _) SCaseMatchM = dm
+preserve _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ _ du) SCaseMatchU = du
+preserve _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ dm _) SCaseMatchCastM = dm
+preserve _ _ (ECaseMatch _ _ _ _) (TyCaseMatch _ _ _ du) SCaseMatchCastU = du
 preserve sig _ (ECase (ECon d i ts ord xs kos es) r alts) (TyCase (TyCon l' lc _ slotsOk) l ka _ ok) (SCase la) =
     case tConAppInjKArgs d ts l ka Refl of
         ConAppEq -> case lookupUnique l l' of
@@ -1226,8 +1234,8 @@ preserve sig ws (ECaseR _ e _ _ _) (TyCaseR de ki dco l ka kr ok) (SCaseRScrut s
             let de' = preserve sig ws e de st
              in TyCaseR de' ki (CTrans dco (CStep st de')) l ka kr ok
 preserve sig _ (ELet a e b) (TyLet _ de db fr) SLet =
-    case freshIndepTy @(termRepl e) @('Repl (TAll KType (TArr (TVar Zero) (TVar Zero))) (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (ETy (TAll KType (TArr (TVar Zero) (TVar Zero))))) fr of
-        Refl -> tySubst sig Zero [ETerm a] [] (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e b (SZ (Is (ETerm a)) (HitTerm (Is e) de)) db
+    case freshIndepTy @(termRepl e) @('Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))) (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) fr of
+        Refl -> tySubst sig Zero [ETerm a] [] (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e b (SZ (Is (ETerm a)) (HitTerm (Is e) de)) db
 preserve sig _ (EFix a e) (TyFix ka de) SFix = case substShiftTy Zero (termRepl (EFix a e)) a of
     Refl ->
         tySubst
@@ -1235,7 +1243,7 @@ preserve sig _ (EFix a e) (TyFix ka de) SFix = case substShiftTy Zero (termRepl 
             Zero
             [ETerm a]
             []
-            (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero))))
+            (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
             (EFix a e)
             e
             (SZ (Is (ETerm a)) (HitTerm (Is (EFix a e)) (TyFix ka de)))

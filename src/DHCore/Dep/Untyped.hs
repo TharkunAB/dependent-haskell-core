@@ -138,10 +138,10 @@ uBullet =
     UNode
         (Succ (Succ Zero))
         Zero
-        ( UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-            : UBind (UNode (Succ Zero) Zero (UVar Zero : UVar Zero : []))
-            : []
-        )
+        [ UNom (UCon Zero (Succ Zero) [])
+        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+        , UBind (UNode (Succ Zero) Zero [UNom (UCon Zero (Succ Zero) []), UVar Zero, UVar Zero])
+        ]
 
 -- | An application to many arguments.
 applyU :: U -> List U -> U
@@ -189,10 +189,10 @@ nthU [] _ =
     UNode
         (Succ (Succ Zero))
         Zero
-        ( UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-            : UBind (UNode (Succ Zero) Zero (UVar Zero : UVar Zero : []))
-            : []
-        )
+        [ UNom (UCon Zero (Succ Zero) [])
+        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+        , UBind (UNode (Succ Zero) Zero [UNom (UCon Zero (Succ Zero) []), UVar Zero, UVar Zero])
+        ]
 nthU (a : _) Zero = a
 nthU (_ : as) (Succ i) = nthU as i
 

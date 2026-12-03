@@ -6,7 +6,7 @@
 module NegDepWrongType where
 
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..), MatchFlag (..))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
@@ -16,7 +16,7 @@ wrong ::
         sig
         []
         (ETLam KType (ELam (TVar Zero) (EVar Zero)))
-        (TAll KType (TArr (TVar Zero) (TAll KType (TVar Zero))))
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero))))
 wrong =
     TyTLam
         WfKType

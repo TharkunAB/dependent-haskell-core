@@ -464,6 +464,22 @@ done
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \
   -i"$ROOT/importer" -main-is RawDiscard "$ROOT/importer/RawDiscard.hs" -o "$build_dir/raw-discard"
 "$build_dir/raw-discard" "$("$GHC" --print-libdir)"
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \
+  -i"$ROOT/importer" -main-is RawMatch "$ROOT/importer/RawMatch.hs" -o "$build_dir/raw-match"
+"$build_dir/raw-match" "$("$GHC" --print-libdir)"
+
+for spec in 'DepMatchFlag promoted matchable unmatchable choose chosen computed otherIndex other inspect' 'DepMatchFlagClient reuse reuseComputed'; do
+  read -r -a fields <<<"$spec"
+  file="$ROOT/importer/examples/${fields[0]}.hs"
+  "$build_dir/dhcore-import-dep" -I "$ROOT/importer/examples" "$("$GHC" --print-libdir)" "$build_dir/match-flag-import" 0 "$file" both > "$build_dir/${fields[0]}.log"
+  for binding in "${fields[@]:1}"; do
+    grep -q "^OK   $binding ::" "$build_dir/${fields[0]}.log" || { cat "$build_dir/${fields[0]}.log"; exit 1; }
+  done
+  if [[ ${fields[0]} == DepMatchFlag ]]; then
+    grep -Eq 'chosen = .*EMatch Unmatchable' "$build_dir/DepMatchFlag.log" || { cat "$build_dir/DepMatchFlag.log"; exit 1; }
+  fi
+  echo "PASS ${fields[0]}.hs"
+done
 
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)

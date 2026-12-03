@@ -58,12 +58,12 @@ premise of a representational existential congruence.
 transportScoped ::
     foreach (sig :: Sig) (k1 :: Kind) (k2 :: Kind) (b2 :: Ty) (co :: RCo) (w :: Ty) (e :: Expr) ->
     WfSig sig ->
-    RCoHas sig [] co (TAll k1 b1) (TAll k2 b2) ->
-    HasKind sig [] (TAll k2 b2) KType ->
+    RCoHas sig [] co (TAll (TTm (EMatch Unmatchable)) k1 b1) (TAll (TTm (EMatch Unmatchable)) k2 b2) ->
+    HasKind sig [] (TAll (TTm (EMatch Unmatchable)) k2 b2) KType ->
     HasKind sig [] w k1 ->
     HasType sig [] e (instTy b1 w) ->
     PackageView sig k2 b2 e
-transportScoped sig k1 k2 b2 co w e ws dc (KAll wk kb) kw de = case eqKind k1 k2 of
+transportScoped sig k1 k2 b2 co w e ws dc (KAll _ wk kb) kw de = case eqKind k1 k2 of
     Just Refl -> castPayload sig k2 b2 w e (RCoInst co w) kb kw de (RCInst dc kw)
     Nothing -> case inferLeastRoles sig ws of
         HasLeastRoles rt lr -> case rClosedAllSameKind sig rt co ws lr dc of

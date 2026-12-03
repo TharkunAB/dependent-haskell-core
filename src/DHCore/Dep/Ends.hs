@@ -241,8 +241,8 @@ coLeft sig (CoFieldR j k xs _ es rco) = fieldEnd sig j k xs es (rcoLeft sig rco)
 coLeft sig (CoCoArrL rco) = coArrEndL (rcoLeft sig rco)
 coLeft sig (CoCoArrR rco) = coArrEndR (rcoLeft sig rco)
 coLeft sig (CoAllDom rco) = allDomEnd (rcoLeft sig rco)
-coLeft sig (CoArr c1 c2) = arrEnd (coLeft sig c1) (coLeft sig c2)
-coLeft sig (CoAll k co) = allEnd k (coLeft sig co)
+coLeft sig (CoArr mf c1 c2) = arrEnd mf (coLeft sig c1) (coLeft sig c2)
+coLeft sig (CoAll mf k co) = allEnd mf k (coLeft sig co)
 coLeft sig (CoExists flag scoped) = existsEnd flag (coLeft sig scoped)
 coLeft sig (CoPi a co) = piEnd a (coLeft sig co)
 coLeft sig (CoPiD c1 c2) = piDEndLeft (coLeft sig c1) (coLeft sig c2)
@@ -271,8 +271,8 @@ coRight sig (CoFieldR j k xs kos es rco) = fieldEndRR sig j k rco xs kos es (rco
 coRight sig (CoCoArrL rco) = coArrEndL (rcoRight sig rco)
 coRight sig (CoCoArrR rco) = coArrEndR (rcoRight sig rco)
 coRight sig (CoAllDom rco) = allDomEnd (rcoRight sig rco)
-coRight sig (CoArr c1 c2) = arrEnd (coRight sig c1) (coRight sig c2)
-coRight sig (CoAll k co) = allEnd k (coRight sig co)
+coRight sig (CoArr mf c1 c2) = arrEnd mf (coRight sig c1) (coRight sig c2)
+coRight sig (CoAll mf k co) = allEnd mf k (coRight sig co)
 coRight sig (CoExists flag scoped) = existsEnd flag (coRight sig scoped)
 coRight sig (CoPi a co) = piEnd a (coRight sig co)
 coRight sig (CoPiD c1 c2) = piDEndRight c1 (coRight sig c1) (coRight sig c2)
@@ -289,8 +289,8 @@ rcoLeft sig (RCoSym r) = rcoRight sig r
 rcoLeft sig (RCoTrans r1 _) = rcoLeft sig r1
 rcoLeft sig (RCoSub co) = coLeft sig co
 rcoLeft _ (RCoNew d ts) = Just (tConApp d ts)
-rcoLeft sig (RCoArr r1 r2) = arrEnd (rcoLeft sig r1) (rcoLeft sig r2)
-rcoLeft sig (RCoAll k r) = allEnd k (rcoLeft sig r)
+rcoLeft sig (RCoArr mf r1 r2) = arrEnd mf (rcoLeft sig r1) (rcoLeft sig r2)
+rcoLeft sig (RCoAll mf k r) = allEnd mf k (rcoLeft sig r)
 rcoLeft sig (RCoExists flag scoped) = existsEnd flag (rcoLeft sig scoped)
 rcoLeft sig (RCoPi a r) = piEnd a (rcoLeft sig r)
 rcoLeft sig (RCoPiD r1 r2) = piDEndLeft (rcoLeft sig r1) (rcoLeft sig r2)
@@ -313,8 +313,8 @@ rcoRight sig (RCoSym r) = rcoLeft sig r
 rcoRight sig (RCoTrans _ r2) = rcoRight sig r2
 rcoRight sig (RCoSub co) = coRight sig co
 rcoRight sig (RCoNew d ts) = newRepEnd sig d ts
-rcoRight sig (RCoArr r1 r2) = arrEnd (rcoRight sig r1) (rcoRight sig r2)
-rcoRight sig (RCoAll k r) = allEnd k (rcoRight sig r)
+rcoRight sig (RCoArr mf r1 r2) = arrEnd mf (rcoRight sig r1) (rcoRight sig r2)
+rcoRight sig (RCoAll mf k r) = allEnd mf k (rcoRight sig r)
 rcoRight sig (RCoExists flag scoped) = existsEnd flag (rcoRight sig scoped)
 rcoRight sig (RCoPi a r) = piEnd a (rcoRight sig r)
 rcoRight sig (RCoPiD r1 r2) = piDREndRight r1 (rcoRight sig r1) (rcoRight sig r2)
@@ -363,19 +363,19 @@ newRepDecl (Just (MkDecl _ _)) _ = Nothing
 newRepDecl (Just (MkNewDecl _ rep)) ts = Just (substParams (revTys ts) rep)
 
 -- | Arrow type from two optional types.
-arrEnd :: Maybe Ty -> Maybe Ty -> Maybe Ty
-arrEnd Nothing _ = Nothing
-arrEnd (Just a) mb = arrJust a mb
+arrEnd :: Ty -> Maybe Ty -> Maybe Ty -> Maybe Ty
+arrEnd mf Nothing _ = Nothing
+arrEnd mf (Just a) mb = arrJust mf a mb
 
 -- | See 'arrEnd'.
-arrJust :: Ty -> Maybe Ty -> Maybe Ty
-arrJust _ Nothing = Nothing
-arrJust a (Just b) = Just (TArr a b)
+arrJust :: Ty -> Ty -> Maybe Ty -> Maybe Ty
+arrJust mf _ Nothing = Nothing
+arrJust mf a (Just b) = Just (TArr mf a b)
 
 -- | Universal type from an optional body.
-allEnd :: Kind -> Maybe Ty -> Maybe Ty
-allEnd _ Nothing = Nothing
-allEnd k (Just b) = Just (TAll k b)
+allEnd :: Ty -> Kind -> Maybe Ty -> Maybe Ty
+allEnd mf _ Nothing = Nothing
+allEnd mf k (Just b) = Just (TAll mf k b)
 
 -- | Convert a universal endpoint to an existential with the same binder and payload.
 existsEnd :: ExistsFlag -> Maybe Ty -> Maybe Ty
@@ -384,9 +384,11 @@ existsEnd flag (Just t) = existsArg flag t
 
 -- | Extract the binder and payload for 'existsEnd'.
 existsArg :: ExistsFlag -> Ty -> Maybe Ty
-existsArg flag (TAll k b) = Just (TExists flag k b)
+existsArg flag (TAll (TTm (EMatch Unmatchable)) k b) = Just (TExists flag k b)
+existsArg _ (TAll _ _ _) = Nothing
 existsArg _ (TVar _) = Nothing
-existsArg _ (TArr _ _) = Nothing
+existsArg _ TMatchability = Nothing
+existsArg _ (TArr _ _ _) = Nothing
 existsArg _ (TExists _ _ _) = Nothing
 existsArg _ (TPi _ _) = Nothing
 existsArg _ (TCoArr _ _ _) = Nothing
@@ -440,10 +442,11 @@ domEnd (Just t) = domArg t
 
 -- | See 'domEnd'.
 domArg :: Ty -> Maybe Ty
-domArg (TArr a _) = Just a
+domArg (TArr _ a _) = Just a
 domArg (TVar _) = Nothing
+domArg TMatchability = Nothing
 domArg (TExists _ _ _) = Nothing
-domArg (TAll _ _) = Nothing
+domArg (TAll _ _ _) = Nothing
 domArg (TPi _ _) = Nothing
 domArg (TCoArr _ _ _) = Nothing
 domArg (TCon _) = Nothing
@@ -459,10 +462,11 @@ codEnd (Just t) = codArg t
 
 -- | See 'codEnd'.
 codArg :: Ty -> Maybe Ty
-codArg (TArr _ b) = Just b
+codArg (TArr _ _ b) = Just b
 codArg (TVar _) = Nothing
+codArg TMatchability = Nothing
 codArg (TExists _ _ _) = Nothing
-codArg (TAll _ _) = Nothing
+codArg (TAll _ _ _) = Nothing
 codArg (TPi _ _) = Nothing
 codArg (TCoArr _ _ _) = Nothing
 codArg (TCon _) = Nothing
@@ -478,10 +482,11 @@ instEnd t (Just u) = instArg t u
 
 -- | See 'instEnd'.
 instArg :: Ty -> Ty -> Maybe Ty
-instArg t (TAll _ b) = Just (instTy b t)
+instArg t (TAll _ _ b) = Just (instTy b t)
 instArg _ (TVar _) = Nothing
+instArg _ TMatchability = Nothing
 instArg _ (TExists _ _ _) = Nothing
-instArg _ (TArr _ _) = Nothing
+instArg _ (TArr _ _ _) = Nothing
 instArg _ (TPi _ _) = Nothing
 instArg _ (TCoArr _ _ _) = Nothing
 instArg _ (TCon _) = Nothing
@@ -499,9 +504,10 @@ piDomEnd (Just t) = piDomArg t
 piDomArg :: Ty -> Maybe Ty
 piDomArg (TPi a _) = Just a
 piDomArg (TVar _) = Nothing
+piDomArg TMatchability = Nothing
 piDomArg (TExists _ _ _) = Nothing
-piDomArg (TArr _ _) = Nothing
-piDomArg (TAll _ _) = Nothing
+piDomArg (TArr _ _ _) = Nothing
+piDomArg (TAll _ _ _) = Nothing
 piDomArg (TCoArr _ _ _) = Nothing
 piDomArg (TCon _) = Nothing
 piDomArg (TApp _ _) = Nothing
@@ -518,9 +524,10 @@ instRLeftEnd r e (Just t) = instRLeftArg r e t
 instRLeftArg :: RCo -> Expr -> Ty -> Maybe Ty
 instRLeftArg r e (TPi _ b) = Just (instTm b (ECastR e (RCoSym (RCoPiDom r))))
 instRLeftArg _ _ (TVar _) = Nothing
+instRLeftArg _ _ TMatchability = Nothing
 instRLeftArg _ _ (TExists _ _ _) = Nothing
-instRLeftArg _ _ (TArr _ _) = Nothing
-instRLeftArg _ _ (TAll _ _) = Nothing
+instRLeftArg _ _ (TArr _ _ _) = Nothing
+instRLeftArg _ _ (TAll _ _ _) = Nothing
 instRLeftArg _ _ (TCoArr _ _ _) = Nothing
 instRLeftArg _ _ (TCon _) = Nothing
 instRLeftArg _ _ (TApp _ _) = Nothing
@@ -537,9 +544,10 @@ instRRightEnd e (Just t) = instRRightArg e t
 instRRightArg :: Expr -> Ty -> Maybe Ty
 instRRightArg e (TPi _ b) = Just (instTm b e)
 instRRightArg _ (TVar _) = Nothing
+instRRightArg _ TMatchability = Nothing
 instRRightArg _ (TExists _ _ _) = Nothing
-instRRightArg _ (TArr _ _) = Nothing
-instRRightArg _ (TAll _ _) = Nothing
+instRRightArg _ (TArr _ _ _) = Nothing
+instRRightArg _ (TAll _ _ _) = Nothing
 instRRightArg _ (TCoArr _ _ _) = Nothing
 instRRightArg _ (TCon _) = Nothing
 instRRightArg _ (TApp _ _) = Nothing
@@ -557,9 +565,10 @@ coInstLeftArg :: RCo -> Co -> Ty -> Maybe Ty
 coInstLeftArg r co (TCoArr _ _ b) =
     Just (instCo b (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r)))))
 coInstLeftArg _ _ (TVar _) = Nothing
+coInstLeftArg _ _ TMatchability = Nothing
 coInstLeftArg _ _ (TExists _ _ _) = Nothing
-coInstLeftArg _ _ (TArr _ _) = Nothing
-coInstLeftArg _ _ (TAll _ _) = Nothing
+coInstLeftArg _ _ (TArr _ _ _) = Nothing
+coInstLeftArg _ _ (TAll _ _ _) = Nothing
 coInstLeftArg _ _ (TPi _ _) = Nothing
 coInstLeftArg _ _ (TCon _) = Nothing
 coInstLeftArg _ _ (TApp _ _) = Nothing
@@ -576,9 +585,10 @@ coInstRightEnd co (Just t) = coInstRightArg co t
 coInstRightArg :: Co -> Ty -> Maybe Ty
 coInstRightArg co (TCoArr _ _ b) = Just (instCo b co)
 coInstRightArg _ (TVar _) = Nothing
+coInstRightArg _ TMatchability = Nothing
 coInstRightArg _ (TExists _ _ _) = Nothing
-coInstRightArg _ (TArr _ _) = Nothing
-coInstRightArg _ (TAll _ _) = Nothing
+coInstRightArg _ (TArr _ _ _) = Nothing
+coInstRightArg _ (TAll _ _ _) = Nothing
 coInstRightArg _ (TPi _ _) = Nothing
 coInstRightArg _ (TCon _) = Nothing
 coInstRightArg _ (TApp _ _) = Nothing
@@ -595,9 +605,10 @@ coArrEndL (Just t) = coArrArgL t
 coArrArgL :: Ty -> Maybe Ty
 coArrArgL (TCoArr t1 _ _) = Just t1
 coArrArgL (TVar _) = Nothing
+coArrArgL TMatchability = Nothing
 coArrArgL (TExists _ _ _) = Nothing
-coArrArgL (TArr _ _) = Nothing
-coArrArgL (TAll _ _) = Nothing
+coArrArgL (TArr _ _ _) = Nothing
+coArrArgL (TAll _ _ _) = Nothing
 coArrArgL (TPi _ _) = Nothing
 coArrArgL (TCon _) = Nothing
 coArrArgL (TApp _ _) = Nothing
@@ -614,9 +625,10 @@ coArrEndR (Just t) = coArrArgR t
 coArrArgR :: Ty -> Maybe Ty
 coArrArgR (TCoArr _ t2 _) = Just t2
 coArrArgR (TVar _) = Nothing
+coArrArgR TMatchability = Nothing
 coArrArgR (TExists _ _ _) = Nothing
-coArrArgR (TArr _ _) = Nothing
-coArrArgR (TAll _ _) = Nothing
+coArrArgR (TArr _ _ _) = Nothing
+coArrArgR (TAll _ _ _) = Nothing
 coArrArgR (TPi _ _) = Nothing
 coArrArgR (TCon _) = Nothing
 coArrArgR (TApp _ _) = Nothing
@@ -631,12 +643,13 @@ allDomEnd (Just t) = allDomArg t
 
 -- | See 'allDomEnd'.
 allDomArg :: Ty -> Maybe Ty
-allDomArg (TAll (KTy a) _) = Just a
-allDomArg (TAll KType _) = Nothing
-allDomArg (TAll (KFun _ _) _) = Nothing
+allDomArg (TAll _ (KTy a) _) = Just a
+allDomArg (TAll _ KType _) = Nothing
+allDomArg (TAll _ (KFun _ _ _) _) = Nothing
 allDomArg (TVar _) = Nothing
+allDomArg TMatchability = Nothing
 allDomArg (TExists _ _ _) = Nothing
-allDomArg (TArr _ _) = Nothing
+allDomArg (TArr _ _ _) = Nothing
 allDomArg (TPi _ _) = Nothing
 allDomArg (TCoArr _ _ _) = Nothing
 allDomArg (TCon _) = Nothing
@@ -664,9 +677,10 @@ appLEnd (Just t) = appLArg t
 appLArg :: Ty -> Maybe Ty
 appLArg (TApp f _) = Just f
 appLArg (TVar _) = Nothing
+appLArg TMatchability = Nothing
 appLArg (TExists _ _ _) = Nothing
-appLArg (TArr _ _) = Nothing
-appLArg (TAll _ _) = Nothing
+appLArg (TArr _ _ _) = Nothing
+appLArg (TAll _ _ _) = Nothing
 appLArg (TPi _ _) = Nothing
 appLArg (TCoArr _ _ _) = Nothing
 appLArg (TCon _) = Nothing
@@ -683,9 +697,10 @@ appREnd (Just t) = appRArg t
 appRArg :: Ty -> Maybe Ty
 appRArg (TApp _ a) = Just a
 appRArg (TVar _) = Nothing
+appRArg TMatchability = Nothing
 appRArg (TExists _ _ _) = Nothing
-appRArg (TArr _ _) = Nothing
-appRArg (TAll _ _) = Nothing
+appRArg (TArr _ _ _) = Nothing
+appRArg (TAll _ _ _) = Nothing
 appRArg (TPi _ _) = Nothing
 appRArg (TCoArr _ _ _) = Nothing
 appRArg (TCon _) = Nothing
@@ -751,9 +766,10 @@ nthArg k (TPro _ _ _ fs) = nthMay fs k
 nthArg _ (TCon _) = Nothing
 nthArg _ (TCast _ _) = Nothing
 nthArg _ (TVar _) = Nothing
+nthArg _ TMatchability = Nothing
 nthArg _ (TExists _ _ _) = Nothing
-nthArg _ (TArr _ _) = Nothing
-nthArg _ (TAll _ _) = Nothing
+nthArg _ (TArr _ _ _) = Nothing
+nthArg _ (TAll _ _ _) = Nothing
 nthArg _ (TPi _ _) = Nothing
 nthArg _ (TCoArr _ _ _) = Nothing
 nthArg _ (TTm _) = Nothing

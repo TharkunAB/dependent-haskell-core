@@ -30,7 +30,7 @@ import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), 
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import DHCore.Dep.Scoped (ScopedE (..), ScopedK (..), ScopedTy (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..))
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..), MatchFlag (..))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
@@ -55,7 +55,7 @@ depDerivId ::
         sig
         []
         (ETLam KType (ELam (TVar Zero) (EVar Zero)))
-        (TAll KType (TArr (TVar Zero) (TVar Zero)))
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
 depDerivId =
     TyTLam
         WfKType
@@ -172,14 +172,14 @@ depDerivRCoExists ::
     RCoHas
         AgeSig
         []
-        (RCoExists ExplicitExists (RCoAll KType (RCoNew (Succ Zero) [])))
+        (RCoExists ExplicitExists (RCoAll (TTm (EMatch Unmatchable)) KType (RCoNew (Succ Zero) [])))
         (TExists ExplicitExists KType (TCon (Succ Zero)))
         (TExists ExplicitExists KType (TCon Zero))
 depDerivRCoExists =
     RCExists
-        (RCAll WfKType (RCNew (LThere LHere) KArgsNil))
-        (KAll WfKType (KCon (LThere LHere)))
-        (KAll WfKType (KCon LHere))
+        (RCAll (KTm TyMatch Refl) WfKType (RCNew (LThere LHere) KArgsNil))
+        (KAll (KTm TyMatch Refl) WfKType (KCon (LThere LHere)))
+        (KAll (KTm TyMatch Refl) WfKType (KCon LHere))
 
 -- | Nominal domain decomposition 'CoPiDom' checked at compile time.
 depDerivCoPiDom ::

@@ -126,14 +126,14 @@ declParams (MkNewDecl ks _) = ks
 -- | The curried dependent kind of a type constructor from its parameter telescope.
 declKind :: List Kind -> Kind
 declKind [] = KType
-declKind (k : ks) = KFun k (declKind ks)
+declKind (k : ks) = KFun (TTm (EMatch Matchable)) k (declKind ks)
 
 -- | The tags of a telescope, in order. See Note [Constructor telescopes].
 slotOrder :: List Slot -> List SlotTag
 slotOrder [] = []
 slotOrder (SEx KType : slots) = TagTy : slotOrder slots
 slotOrder (SEx (KTy _) : slots) = TagTyK : slotOrder slots
-slotOrder (SEx (KFun _ _) : slots) = TagTyArr : slotOrder slots
+slotOrder (SEx (KFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
 slotOrder (SField _ : slots) = TagTm : slotOrder slots
 slotOrder (SRField _ : slots) = TagRet : slotOrder slots
@@ -163,10 +163,10 @@ instSlotAt (SEx KType : _) _ _ [] _ = Nothing
 instSlotAt (SEx (KTy f) : _) Zero env _ _ = Just (substParams env f)
 instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (x : env) xs es
 instSlotAt (SEx (KTy _) : _) (Succ _) _ [] _ = Nothing
-instSlotAt (SEx (KFun k1 k2) : _) Zero env _ _ =
-    Just (TAll (substParamsKind env (KFun k1 k2)) (TAll KType (TArr (TVar Zero) (TVar Zero))))
-instSlotAt (SEx (KFun _ _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (x : env) xs es
-instSlotAt (SEx (KFun _ _) : _) (Succ _) _ [] _ = Nothing
+instSlotAt (SEx (KFun m k1 k2) : _) Zero env _ _ =
+    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKind env (KFun m k1 k2)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (x : env) xs es
+instSlotAt (SEx (KFun _ _ _) : _) (Succ _) _ [] _ = Nothing
 instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ = Just (substParams env l)
 instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParams env r)
 instSlotAt (SEq _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
@@ -258,8 +258,8 @@ order. Each existential or retained-field binder conses index 0 onto @env@.
 -}
 galtTy :: List Slot -> List Ty -> Ty -> Ty
 galtTy [] _ r = r
-galtTy (SEx k : slots) env r = TAll (substParamsKind env k) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))
+galtTy (SEx k : slots) env r = TAll (TTm (EMatch Unmatchable)) (substParamsKind env k) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))
 galtTy (SEq (MkEqn l rt) : slots) env r =
     TCoArr (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
-galtTy (SField f : slots) env r = TArr (substParams env f) (galtTy slots env r)
+galtTy (SField f : slots) env r = TArr (TTm (EMatch Unmatchable)) (substParams env f) (galtTy slots env r)
 galtTy (SRField f : slots) env r = TPi (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))

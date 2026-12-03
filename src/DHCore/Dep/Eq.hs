@@ -9,6 +9,7 @@ table of the constructors.
 -}
 module DHCore.Dep.Eq (
     eqKind,
+    eqMatchFlag (..),
     eqTags,
     eqTy,
     eqTys,
@@ -30,6 +31,12 @@ import GHC.List (List)
 -- | Syntactic equality of kinds.
 eqKind :: foreach (a :: Kind) (b :: Kind) -> Maybe (a :~: b)
 eqKind = eqK
+
+-- | Syntactic equality of literal matchability flags.
+eqMatchFlag :: foreach (a :: MatchFlag) (b :: MatchFlag) -> Maybe (a :~: b)
+eqMatchFlag Matchable Matchable = Just Refl
+eqMatchFlag Unmatchable Unmatchable = Just Refl
+eqMatchFlag _ _ = Nothing
 
 -- | Syntactic equality of existential flags.
 eqExistsFlag :: foreach (a :: ExistsFlag) (b :: ExistsFlag) -> Maybe (a :~: b)
@@ -63,9 +70,11 @@ eqK KType KType = Just Refl
 eqK (KTy a0) (KTy b0) = case eqTy a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
-eqK (KFun a0 a1) (KFun b0 b1) = case eqKind a0 b0 of
+eqK (KFun a0 a1 a2) (KFun b0 b1 b2) = case eqTy a0 b0 of
     Just Refl -> case eqKind a1 b1 of
-        Just Refl -> Just Refl
+        Just Refl -> case eqKind a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 eqK _ _ = Nothing
@@ -75,14 +84,19 @@ eqTy :: foreach (a :: Ty) (b :: Ty) -> Maybe (a :~: b)
 eqTy (TVar x) (TVar y) = case decEqNat x y of
     Yes Refl -> Just Refl
     No _ -> Nothing
-eqTy (TArr a0 a1) (TArr b0 b1) = case eqTy a0 b0 of
+eqTy TMatchability TMatchability = Just Refl
+eqTy (TArr a0 a1 a2) (TArr b0 b1 b2) = case eqTy a0 b0 of
     Just Refl -> case eqTy a1 b1 of
-        Just Refl -> Just Refl
+        Just Refl -> case eqTy a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqTy (TAll a0 a1) (TAll b0 b1) = case eqKind a0 b0 of
-    Just Refl -> case eqTy a1 b1 of
-        Just Refl -> Just Refl
+eqTy (TAll a0 a1 a2) (TAll b0 b1 b2) = case eqTy a0 b0 of
+    Just Refl -> case eqKind a1 b1 of
+        Just Refl -> case eqTy a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 eqTy (TExists a0 a1 a2) (TExists b0 b1 b2) = case eqExistsFlag a0 b0 of
@@ -232,14 +246,18 @@ eqCo (CoCoArrR a0) (CoCoArrR b0) = case eqRCo a0 b0 of
 eqCo (CoAllDom a0) (CoAllDom b0) = case eqRCo a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
-eqCo (CoArr a0 a1) (CoArr b0 b1) = case eqCo a0 b0 of
+eqCo (CoArr a0 a1 a2) (CoArr b0 b1 b2) = case eqTy a0 b0 of
     Just Refl -> case eqCo a1 b1 of
-        Just Refl -> Just Refl
+        Just Refl -> case eqCo a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqCo (CoAll a0 a1) (CoAll b0 b1) = case eqKind a0 b0 of
-    Just Refl -> case eqCo a1 b1 of
-        Just Refl -> Just Refl
+eqCo (CoAll a0 a1 a2) (CoAll b0 b1 b2) = case eqTy a0 b0 of
+    Just Refl -> case eqKind a1 b1 of
+        Just Refl -> case eqCo a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 eqCo (CoExists a0 a1) (CoExists b0 b1) = case eqExistsFlag a0 b0 of
@@ -309,14 +327,18 @@ eqRCo (RCoNew a0 a1) (RCoNew b0 b1) = case decEqNat a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     No _ -> Nothing
-eqRCo (RCoArr a0 a1) (RCoArr b0 b1) = case eqRCo a0 b0 of
+eqRCo (RCoArr a0 a1 a2) (RCoArr b0 b1 b2) = case eqTy a0 b0 of
     Just Refl -> case eqRCo a1 b1 of
-        Just Refl -> Just Refl
+        Just Refl -> case eqRCo a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
-eqRCo (RCoAll a0 a1) (RCoAll b0 b1) = case eqKind a0 b0 of
-    Just Refl -> case eqRCo a1 b1 of
-        Just Refl -> Just Refl
+eqRCo (RCoAll a0 a1 a2) (RCoAll b0 b1 b2) = case eqTy a0 b0 of
+    Just Refl -> case eqKind a1 b1 of
+        Just Refl -> case eqRCo a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 eqRCo (RCoExists a0 a1) (RCoExists b0 b1) = case eqExistsFlag a0 b0 of
@@ -423,6 +445,9 @@ eqE :: foreach (a :: Expr) (b :: Expr) -> Maybe (a :~: b)
 eqE (EVar x) (EVar y) = case decEqNat x y of
     Yes Refl -> Just Refl
     No _ -> Nothing
+eqE (EMatch a0) (EMatch b0) = case eqMatchFlag a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqE (ELam a0 a1) (ELam b0 b1) = case eqTy a0 b0 of
     Just Refl -> case eqE a1 b1 of
         Just Refl -> Just Refl
@@ -505,6 +530,15 @@ eqE (ECase a0 a1 a2) (ECase b0 b1 b2) = case eqE a0 b0 of
     Just Refl -> case eqTy a1 b1 of
         Just Refl -> case eqEs a2 b2 of
             Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ECaseMatch a0 a1 a2 a3) (ECaseMatch b0 b1 b2 b3) = case eqE a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> case eqE a3 b3 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing

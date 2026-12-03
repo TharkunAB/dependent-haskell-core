@@ -978,9 +978,10 @@ two incremental slices:
     `Data.Exists.Dependent` reexports the package operations. The
     definitions of `withExists`, `mapExists`, and `uncurryExists` live in
     `GHC.Exists`; each also quantifies over kinds and matchability.
-* **Slice 8d-match (rigid spine checkpoint verified): Matchability flags (Proposal #378).**
+* **Slice 8d-match (open metadata, inverse projection and strict enum elimination verified): Matchability flags (Proposal #378).**
   * Require rigid datatype heads for nominal application projection and application-head apartness. Admit variable-head projections when both heads have checked matchable kinds. Forward congruence needs no inverse evidence.
-  * Preserve matchability on ordinary arrows, kind arrows, and foralls, including variable or computed flags. Preserve the visibility of the `DepFunTy` binder separately. A visible vacuous dependent arrow normalizes to an ordinary arrow in GHC.
+  * The kernel preserves matchability on ordinary arrows, kind arrows, and foralls, including variable and computed flags. Strict matchability cases retain the exact constructor observed at runtime.
+  * Preserve the visibility of the `DepFunTy` binder separately. A visible vacuous dependent arrow normalizes to an ordinary arrow in GHC.
 * **Slice 8d-prim: Unboxed primitives and literals.**
   * Add `PInt`/`PChar`, `LInt`/`LChar`, `TPrim`/`ELit`/`ECaseLit`, `ApartLit`, and `SLitCase` to the kernel, and translate `Int#`/`Char#` literals and literal `case` expressions in `DHCore.DepImport`.
 * **Slice 8e: Pico `Co_Case` (thesis Figure 5.10).**

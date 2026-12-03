@@ -26,7 +26,7 @@ import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Synth (..), checkRolesOf, synth, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..), tConSpine)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), Ty (..), tConSpine, unmatchableTy)
 import DHCore.Dep.Typing (Entry (..))
 import DHCore.DepImport
 import qualified Data.Map.Strict as Map
@@ -204,8 +204,8 @@ isReflKernelCo rvs co = case co of
     CoAppR c -> isReflKernelCo rvs c
     CoPro _ _ _ cs -> all (isReflKernelCo rvs) cs
     CoCall _ cs -> all (isReflKernelCo rvs) cs
-    CoArr c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
-    CoAll _ c -> isReflKernelCo (map Succ rvs) c
+    CoArr _ c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoAll _ _ c -> isReflKernelCo (map Succ rvs) c
     CoExists _ c -> isReflKernelCo rvs c
     CoPi _ c -> isReflKernelCo (map Succ rvs) c
     CoPiD c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
@@ -227,8 +227,8 @@ isReflKernelRCo rvs rco = case rco of
     RCoSub c -> isReflKernelCo rvs c
     RCoSym c -> isReflKernelRCo rvs c
     RCoTrans c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
-    RCoArr c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
-    RCoAll _ c -> isReflKernelRCo (map Succ rvs) c
+    RCoArr _ c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
+    RCoAll _ _ c -> isReflKernelRCo (map Succ rvs) c
     RCoExists _ c -> isReflKernelRCo rvs c
     RCoPi _ c -> isReflKernelRCo (map Succ rvs) c
     RCoPiD r1 r2 -> isReflKernelRCo rvs r1 && isReflKernelRCo (map Succ rvs) r2
@@ -268,9 +268,10 @@ mutate = go []
         ECoApp f co
             | isReflKernelCo rvs co -> (\f' -> ECoApp f' co) <$> go rvs f
             | otherwise -> Just (ECoApp f (CoSym co))
-        ELam _ b -> Just (ELam (TAll KType (TVar Zero)) b)
+        ELam _ b -> Just (ELam (TAll unmatchableTy KType (TVar Zero)) b)
+        EMatch _ -> Nothing
         EVar _ -> Nothing
-        ELamR _ b -> Just (ELamR (TAll KType (TVar Zero)) b)
+        ELamR _ b -> Just (ELamR (TAll unmatchableTy KType (TVar Zero)) b)
         EApp f e -> (\f' -> EApp f' e) <$> go rvs f <|> EApp f <$> go rvs e
         ETLam k b -> ETLam k <$> go (map Succ rvs) b
         ETApp e t -> (\e' -> ETApp e' t) <$> go rvs e
@@ -278,6 +279,10 @@ mutate = go []
             let rvs' = if t1 == t2 then Zero : map Succ rvs else map Succ rvs
              in ECoLam t1 t2 <$> go rvs' b
         ECon d i ts ord xs kos es -> ECon d i ts ord xs kos <$> mutateList rvs es
+        ECaseMatch e r m u ->
+            (\e' -> ECaseMatch e' r m u) <$> go rvs e
+                <|> (\m' -> ECaseMatch e r m' u) <$> go rvs m
+                <|> ECaseMatch e r m <$> go rvs u
         ECase e r alts -> (\e' -> ECase e' r alts) <$> go rvs e <|> ECase e r <$> mutateList rvs alts
         ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> go rvs e <|> ECaseR i e co r <$> mutateList rvs alts
         EPack declared w e -> EPack declared w <$> go rvs e
@@ -295,18 +300,27 @@ mutate = go []
 the subset. The earlier bindings become an outer chain of 'ELet'.
 -}
 evalBinding :: Maybe (Expr -> String) -> String -> Ty -> Expr -> [Maybe (Ty, Expr)] -> IO ()
-evalBinding evaluator name ty e prev = case (evaluator, tConSpine ty, sequence prev) of
-    (Just evalClosed, IsConSpine _ _, Just earlier) -> do
+evalBinding (Just evalClosed) name ty e prev
+    | isDataResult ty
+    , Just earlier <- sequence prev = do
         let closed = foldl (\body (t, ex) -> ELet t ex body) e earlier
         putStrLn ("     " ++ name ++ " = " ++ evalClosed closed)
-    _ -> pure ()
+  where
+    isDataResult TMatchability = True
+    isDataResult t = case tConSpine t of
+        IsConSpine _ _ -> True
+        _ -> False
+evalBinding _ _ _ _ _ = pure ()
 
 -- | Print a type with de Bruijn indices.
 prettyTy :: Ty -> String
 prettyTy t = case t of
+    TMatchability -> "Matchability"
+    TTm (EMatch Matchable) -> "M"
+    TTm (EMatch Unmatchable) -> "U"
     TVar x -> "#" ++ show (natToInt x)
-    TArr a b -> "(" ++ prettyTy a ++ " -> " ++ prettyTy b ++ ")"
-    TAll k b -> "(forall " ++ prettyKind k ++ ". " ++ prettyTy b ++ ")"
+    TArr m a b -> "(" ++ prettyTy a ++ flag m ++ prettyTy b ++ ")"
+    TAll m k b -> "(forall " ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
     TPi a b -> "(foreach " ++ prettyTy a ++ ". " ++ prettyTy b ++ ")"
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
@@ -322,7 +336,10 @@ prettyTy t = case t of
     separator ImplicitExists = ". "
     prettyKind KType = "Type"
     prettyKind (KTy a) = prettyTy a
-    prettyKind (KFun k1 k2) = "(" ++ prettyKind k1 ++ " -> " ++ prettyKind k2 ++ ")"
+    prettyKind (KFun m k1 k2) = "(" ++ prettyKind k1 ++ flag m ++ prettyKind k2 ++ ")"
+    forallFlag (TTm (EMatch Unmatchable)) = ". "
+    forallFlag m = " %" ++ prettyTy m ++ ". "
+    flag m = " %" ++ prettyTy m ++ " -> "
 
 {- | Drop the alternatives whose right-hand side is a pattern-match failure
 (@patError@ or a join point wrapping @patError@), as GHC drops the

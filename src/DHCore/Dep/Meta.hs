@@ -88,6 +88,7 @@ reflectKind ::
     foreach (sig :: Sig) (g :: List Entry) (e :: Expr) ->
     HasType sig g e a ->
     HasKind sig g (reflect e) (KTy a)
+reflectKind _ _ (EMatch _) TyMatch = KTm TyMatch Refl
 reflectKind _ _ (EVar _) (TyVar l) = KVarO l
 reflectKind _ _ (EVar _) (TyVarR l) = KVarR l
 reflectKind _ _ (EVar _) (TyVarTR l) = KVarTR l
@@ -107,6 +108,7 @@ reflectKind _ g (EUnpackPack _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECoApp _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECast _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECastR _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ECaseMatch _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECase _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECaseR _ _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ELet _ _ _) de = KTm (relWk g de) Refl
@@ -132,13 +134,14 @@ reflectsUnreflects (f : fs) (KFieldsCons k kfs) = case kindedCanon f k of
 expression. See Note [Type variables in expressions] in "DHCore.Dep.Syntax".
 -}
 kindedCanon :: foreach (t :: Ty) -> HasKind sig g t k -> reflect (unreflect t) :~: t
+kindedCanon TMatchability _ = Refl
 kindedCanon (TVar _) _ = Refl
 kindedCanon (TPro _ _ _ fs) (KPro _ _ _ _ kfs) = case allTagTmLenTags fs of
     Refl -> case reflectsUnreflects fs kfs of
         Refl -> Refl
 kindedCanon (TTm _) (KTm _ eq) = eq
-kindedCanon (TArr _ _) _ = Refl
-kindedCanon (TAll _ _) _ = Refl
+kindedCanon (TArr _ _ _) _ = Refl
+kindedCanon (TAll _ _ _) _ = Refl
 kindedCanon (TExists _ _ _) _ = Refl
 kindedCanon (TPi _ _) _ = Refl
 kindedCanon (TCoArr _ _ _) _ = Refl
@@ -194,6 +197,7 @@ unreflectsTyping g (f : fs) (FieldsOfCons fo) (KFieldsCons k ks) =
 not 'ETy', and neither is a field of a vanilla constructor.
 -}
 typedCanon :: foreach (sig :: Sig) (e :: Expr) -> HasType sig g e a -> unreflect (reflect e) :~: e
+typedCanon _ (EMatch _) _ = Refl
 typedCanon _ (EVar _) _ = Refl
 typedCanon sig (ECon d i ts _ xs kos es) (TyCon _ _ _ slotsOk) = typedCanonCon sig d i ts xs kos es slotsOk
 typedCanon _ (ELam _ _) _ = Refl
@@ -207,6 +211,7 @@ typedCanon _ (EUnpackPack _ _ _ _) _ = Refl
 typedCanon _ (ECoApp _ _) _ = Refl
 typedCanon _ (ECast _ _) _ = Refl
 typedCanon _ (ECastR _ _) _ = Refl
+typedCanon _ (ECaseMatch _ _ _ _) _ = Refl
 typedCanon _ (ECase _ _ _) _ = Refl
 typedCanon _ (ECaseR _ _ _ _ _) _ = Refl
 typedCanon _ (ELet _ _ _) _ = Refl
@@ -319,7 +324,7 @@ applyAlt _ [] FieldsOfNil _ _ _ _ _ _ _ [] dalt SlotsNil = dalt
 applyAlt sig (_ : fts) (FieldsOfCons fo) alt i d j ts r acc (e : es) dalt (SlotsField de des) =
     case substAltTy @d @j
         Zero
-        (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero))))
+        (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
         e
         (typedCanon sig e de)
         fts
@@ -398,7 +403,7 @@ applyGAlt sig alt (SEx _ : slots) (x : xs) kos es env r dalt (SlotsEx kx rest) =
     Refl ->
         case substGAltTy
             Zero
-            (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero))))
+            (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
             (unreflect x)
             Refl
             slots
@@ -411,7 +416,7 @@ applyGAlt sig alt (SEq _ : slots) xs (k : kos) es env r dalt (SlotsEq dk rest) =
     case substGAltTy
         Zero
         k
-        (ETy (TAll KType (TArr (TVar Zero) (TVar Zero))))
+        (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
         Refl
         slots
         (shiftTys Zero env)
@@ -424,7 +429,7 @@ applyGAlt sig alt (SField _ : slots) xs kos (e : es) env r dalt (SlotsField de r
 applyGAlt sig alt (SRField _ : slots) xs kos (e : es) env r dalt (SlotsFieldR de rest) =
     case substGAltTy
         Zero
-        (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero))))
+        (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
         e
         (typedCanon sig e de)
         slots
@@ -516,8 +521,9 @@ kindSpineWalk (TApp f a) acc eqKs iks ld (KApp hf ha _) eqSp =
                         Refl -> case substShiftTys Zero (typeRepl a) env of
                             Refl -> SpineKindRes (Is2 (a : revTs) (a : env)) (Is ksRest') (KARSnoc kar ha) Refl eqRev
 kindSpineWalk (TVar _) _ _ _ _ _ eq = case eq of {}
-kindSpineWalk (TArr _ _) _ _ _ _ _ eq = case eq of {}
-kindSpineWalk (TAll _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk TMatchability _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TArr _ _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TAll _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TExists _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TPi _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCoArr _ _ _) _ _ _ _ _ eq = case eq of {}

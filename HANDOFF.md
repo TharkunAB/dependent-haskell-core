@@ -1,27 +1,32 @@
 # Handoff (2026-12-03)
 
-## Verified scoped package transport and rigid application projection
+## Verified open matchability and strict flag elimination
 
-Compiler `85da58eb0a` and dependent-libraries `bf6f7f5` passed the
-full gate. Both optimization levels passed 351/351 kernel checks with
-Core and STG lint. The six closed compile-time propositions passed.
-Self-hosting checked 1,667 bindings across 107 runs of 81 modules and
-rejected all 1,428 mutations. All 11 negative controls passed. The
-interface audit found zero unexpected quantified function variables.
+Compiler `85da58eb0a` with dependent-libraries `0849fb0` passed 370/370
+kernel checks at both `-O0` and `-O2` with Core and STG lint. The six
+closed compile-time propositions and all 11 negative controls passed.
+The interface audit found no unexpected quantified function variables.
 
-On this revision the compiler proved 2,760 of 2,800 standalone kernel
-functions total (98.57%) across 44 source modules. It reported 39 unknown
-functions in the checker and one in `DHCore.Dep.Force` (`accepts`).
-It reported zero partial and zero assumed-total functions. The count
-excludes 46 dictionary entries. All three functions in the scoped
-package transport module have total verdicts.
+The compiler proved 2,809/2,852 standalone kernel bindings total
+(98.49%) in 44 source modules. It reported 43 unknown, zero partial
+and zero assumed total. This count excludes 48 dictionary entries.
+Three checker bindings joined the previous 40 unknowns: `matchHead`,
+`coAppLSynth` and `coAppRSynth`. All three reached the size-change
+graph limit.
 
-The self-host harness checked 1,667 of 3,237 emitted binding occurrences
-across its 107 runs (51.5%). It skipped 1,570. The separate producer
-audit checked 24 of 128 bindings in 14 positive compiler fixtures at
-`-O0` and skipped 104. Two local controls added eight checked and two
-skipped. All modules compiled and neither audit had a kernel failure.
-Each optimization level or omitted-alternative run counts separately.
+Self-hosting checked 1,685/3,261 emitted binding occurrences across 107
+runs of 81 modules, skipped 1,576 and failed none. It rejected all 1,429
+mutations. The fixed 14-module native fixture audit checked 25/128
+bindings and skipped 103 with zero failures. The new binding is
+`NativeNestedMatchableProjection.cancel`. The matchability examples
+check 9/9 provider and 2/2 client bindings. Their runtime check returns
+the original enum constructor through a computed flag.
+
+Ordinary arrows, kind arrows and universal types retain an outer-scoped
+matchability operand. Inverse application checks both heads. A declared
+datatype head is rigid. A variable head needs a checked matchable
+function kind. The strict case on `Matchability` evaluates its
+scrutinee, including when both branches come from `DEFAULT`.
 
 The kernel checks explicit and implicit existential binders, forward
 nominal and representational existential congruence, and package
@@ -37,13 +42,6 @@ a single-use let alias. Both kernel expressions are identical and return
 the expected Bool for each input. GHC emits the alias for
 `visibleClosure` at all three optimization levels. The importer accepts
 the original binding and rejects its mutation at each level.
-
-Nominal application projection now requires rigid datatype heads on both
-sides of the equality. The same condition protects the importer's two
-inverse paths for omitted alternatives. The checker requires a rigid
-head to conclude apartness from an application's outer constructor.
-The controls retain projections through concrete datatypes and reject
-false argument or function equalities under abstract heads.
 
 The universal premise of existential congruence now transports a closed
 witness and its suspended payload to the target schema. The tests force
@@ -67,7 +65,7 @@ in `scripts/ghc.sh`. The previous compatible cache can still serve other
 builds.
 
 ```sh
-export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/scoped"
+export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/openflags"
 export DHCORE_PACKAGE_DB="$PWD/_build/wave19-85da58eb0a/cabal/packagedb/ghc-10.1.20261115.1"
 scripts/check.sh full
 repros/check-repros.sh
@@ -80,8 +78,8 @@ repros/check-repros.sh
    when a parameterized newtype wraps the existential itself. General
    opening must keep its private witness scoped and preserve the
    forward and converse erasure simulations for each demanded occurrence.
-2. Preserve actual matchability and admit abstract heads with checked
-   matchable kinds. Continue with 8d-prim, 8e, 8f, and slice 9 in plan order.
+2. Preserve retained function visibility, including normalized ordinary endpoints.
+   Continue with 8d-prim, 8e, 8f and slice 9.
 
 ## Historical checkpoint before existential types
 

@@ -266,16 +266,16 @@ substSubstAboveU _ j c le _ _ _ (TriGt z Refl cz) = case thickGt c z cz of
             Refl -> Refl
 '''
 
+COERCION_MARKER = r'''    UNode (Succ (Succ Zero)) Zero
+        [ UNom (UCon Zero (Succ Zero) [])
+        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+        , UBind (UNode (Succ Zero) Zero [UNom (UCon Zero (Succ Zero) []), UVar Zero, UVar Zero])
+        ]'''
+
 OPS = r'''-- | Closed dummy erased term (the erasure of 'unitBody', disjoint from @UNode Zero@).
 uBullet :: U
 uBullet =
-    UNode
-        (Succ (Succ Zero))
-        Zero
-        ( UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-            : UBind (UNode (Succ Zero) Zero (UVar Zero : UVar Zero : []))
-            : []
-        )
+@COERCION_MARKER@
 
 -- | An application to many arguments.
 applyU :: U -> List U -> U
@@ -320,13 +320,7 @@ uConSpine u = uConSpineAcc u []
 -- | The term at a position of a list, or 'uBullet' when the list is too short.
 nthU :: List U -> Nat -> U
 nthU [] _ =
-    UNode
-        (Succ (Succ Zero))
-        Zero
-        ( UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-            : UBind (UNode (Succ Zero) Zero (UVar Zero : UVar Zero : []))
-            : []
-        )
+@COERCION_MARKER@
 nthU (a : _) Zero = a
 nthU (_ : as) (Succ i) = nthU as i
 
@@ -465,7 +459,7 @@ substSubstParamsUs _ _ _ [] = Refl
 substSubstParamsUs c s us (a : as) = case substSubstParamsU c s us a of
     Refl -> case substSubstParamsUs c s us as of
         Refl -> Refl
-'''
+'''.replace('@COERCION_MARKER@', COERCION_MARKER)
 
 NAMES = ['U (..)', 'uBullet (..)', 'shiftU (..)', 'shiftUs (..)', 'substVarU (..)', 'substU (..)', 'substUs (..)',
          'applyU (..)', 'applyTyU (..)', 'uConApp (..)', 'UConSpine (..)', 'uConSpineAcc (..)', 'uConSpine (..)',

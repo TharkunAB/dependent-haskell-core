@@ -16,6 +16,7 @@ import GHC.List (List)
 
 -- | A shift moves into the type form of an expression.
 shiftReflect :: foreach (c :: Nat) (e :: Expr) -> shiftTy c (reflect e) :~: reflect (shiftE c e)
+shiftReflect _ (EMatch _) = Refl
 shiftReflect _ (EVar _) = Refl
 shiftReflect c (ECon d i ts ord xs kos es) = shiftReflectCon c d i ts ord xs kos es
 shiftReflect _ (ELam _ _) = Refl
@@ -29,6 +30,7 @@ shiftReflect _ (EPack _ _ _) = Refl
 shiftReflect _ (EUnpackPack _ _ _ _) = Refl
 shiftReflect _ (ECast _ _) = Refl
 shiftReflect _ (ECastR _ _) = Refl
+shiftReflect _ (ECaseMatch _ _ _ _) = Refl
 shiftReflect _ (ECase _ _ _) = Refl
 shiftReflect _ (ECaseR _ _ _ _ _) = Refl
 shiftReflect _ (ELet _ _ _) = Refl

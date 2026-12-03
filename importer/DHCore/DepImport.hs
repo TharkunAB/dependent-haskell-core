@@ -12,23 +12,24 @@ module DHCore.DepImport (
     importBindsWithExt,
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Monad (forM, forM_, unless, when, zipWithM)
 import DHCore.Dep.Check (TyHeadOf (..), tyHeadOf)
 import DHCore.Dep.Scoped (checkScopedTy)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), RArg (..), RCo (..), SlotTag (..), Ty (..), instTm, reflect, revTys, shiftCo, shiftE, shiftKind, shiftTy, substTy, tConApp, tConSpine, termRepl, unreflect)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), SlotTag (..), Ty (..), instTm, reflect, revTys, shiftCo, shiftE, shiftKind, shiftTy, substE, substTy, tConApp, tConSpine, termRepl, unmatchableTy, unreflect)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import DHCore.DepStep (stepExpr)
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (elemIndex, find, findIndex, intercalate, stripPrefix)
+import Data.List (elemIndex, find, findIndex, intercalate, nub, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Nat.Dependent (Nat (..))
-import GHC.Builtin.WiredIn.Types (eqDataCon, eqTyCon)
+import GHC.Builtin.WiredIn.Types (eqDataCon, eqTyCon, matchabilityTy, matchabilityTyCon, matchableDataCon, unmatchableDataCon)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
-import GHC.Core.Coercion (coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, isReflMCo, isReflexiveCo)
-import GHC.Core.Coercion.Axiom (CoAxiom (co_ax_tc), CoAxiomRule (UnbranchedAxiom))
+import GHC.Core.Coercion (coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, isReflMCo, isReflexiveCo, matchableAppProjectionRule, ordinaryAppProjection_maybe)
+import GHC.Core.Coercion.Axiom (CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprsFreeVars)
 import GHC.Core.Predicate (getEqPredTys_maybe)
@@ -417,6 +418,7 @@ maskOfCos tc cos = do
 
 -- | The signature index of a datatype or newtype with the given kind-instantiation mask.
 tyConIndexMasked :: TyCon -> [Maybe R.Type] -> M Int
+tyConIndexMasked tc _ | tc == matchabilityTyCon = failM "generic datatype operation on Matchability"
 tyConIndexMasked tc mask = do
     unless (length mask == length (tyConTyVars tc)) $
         failM ("type argument count mismatch for " ++ pp tc)
@@ -450,24 +452,55 @@ trKind env k
     | Just k' <- coreView k = trKind env k'
     | isLiftedTypeKind k = pure KType
     | isTypeRetGhcKind k = case k of
-        R.FunTy R.FTF_T_T _ _ k1 k2 -> KFun <$> trKind env k1 <*> trKind (BAnon : env) k2
-        R.ForAllTy _ (Bndr v _) k2
-            | not (isCoVar v) -> KFun <$> trKind env (tyVarKind v) <*> trKind (BVar v : env) k2
-        R.DepFunTy _ b k2 -> KFun <$> (KTy <$> trTy env (idType b)) <*> trKind (BVar b : env) k2
+        R.FunTy R.FTF_T_T m _ k1 k2 -> KFun <$> trMatchFlag env m <*> trKind env k1 <*> trKind (BAnon : env) k2
+        R.ForAllTy m (Bndr v _) k2
+            | not (isCoVar v) -> KFun <$> trMatchFlag env m <*> trKind env (tyVarKind v) <*> trKind (BVar v : env) k2
+        R.DepFunTy _ b k2 -> KFun unmatchableTy <$> (KTy <$> trTy env (idType b)) <*> trKind (BVar b : env) k2
         _ -> failM ("unsupported kind: " ++ pp k)
     | otherwise = KTy <$> trTy env k
+
+-- | Identify the two wired-in data constructors by identity.
+matchLiteral :: DataCon -> Maybe MatchFlag
+matchLiteral dc
+    | dc == matchableDataCon = Just Matchable
+    | dc == unmatchableDataCon = Just Unmatchable
+    | otherwise = Nothing
+
+-- | Use the same intrinsic type for metadata, ordinary type arguments and indices.
+matchBuiltinTy :: TyCon -> Maybe Ty
+matchBuiltinTy tc
+    | tc == matchabilityTyCon = Just TMatchability
+    | otherwise = TTm . EMatch <$> (isPromotedDataCon_maybe tc >>= matchLiteral)
+
+-- | Translate the flag in the telescope that binds its free variables.
+trMatchFlag :: [Bnd] -> R.Type -> M Ty
+trMatchFlag env m
+    | typeKind m `eqType` matchabilityTy = trTy env m
+    | otherwise = failM ("arrow metadata of the wrong kind: " ++ pp m)
+
+-- | Congruence requires the same translated flag on both sides.
+trMatchFlagCo :: [Bnd] -> R.Coercion -> M Ty
+trMatchFlagCo env co = do
+    let Pair left right = coercionKind co
+    m <- trMatchFlag env left
+    n <- trMatchFlag env right
+    unless (coercionRole co == R.Nominal && m == n) $ failM ("unequal or non-nominal arrow matchability: " ++ pp co)
+    pure m
 
 -- | Translate a type.
 trTy :: [Bnd] -> R.Type -> M Ty
 trTy env t
     | Just t' <- coreView t = trTy env t'
 trTy env t = case t of
+    R.TyConApp tc [] | Just t0 <- matchBuiltinTy tc -> pure t0
     R.TyVarTy v -> var v
     R.TermVarTy x -> var x
-    R.FunTy af _ _ a r
-        | isKernelArrFlag af a -> TArr <$> trTy env a <*> trTy env r
+    R.FunTy af m _ a r
+        | isKernelArrFlag af a -> TArr <$> trMatchFlag env m <*> trTy env a <*> trTy env r
         | (af == R.FTF_C_T || af == R.FTF_C_C)
         , Just (l, rt) <- eqSides a -> do
+            flag <- trMatchFlag env m
+            unless (flag == unmatchableTy) $ failM ("matchable constraint arrow: " ++ pp t)
             k1 <- trKind env (typeKind l)
             k2 <- trKind env (typeKind rt)
             unless (k1 == k2) $ failM ("heterogeneous equation: " ++ pp t)
@@ -476,10 +509,11 @@ trTy env t = case t of
     R.DepFunTy _ b body ->
         TPi <$> trTy env (idType b) <*> trTy (BVar b : env) body
     R.ExistsTy flag v body -> TExists (trExistsFlag flag) <$> trKind env (tyVarKind v) <*> trTy (BVar v : env) body
-    R.ForAllTy _ (Bndr v _) body -> do
+    R.ForAllTy m (Bndr v _) body -> do
+        flag <- trMatchFlag env m
         when (isCoVar v) $ failM ("forall over a coercion: " ++ pp t)
         k <- trKind env (tyVarKind v)
-        TAll k <$> trTy (BVar v : env) body
+        TAll flag k <$> trTy (BVar v : env) body
     R.TyConApp tc args -> do
         mf <- sourceFun env tc
         case mf of
@@ -598,6 +632,7 @@ tyExpr :: [Bnd] -> R.Type -> M Expr
 tyExpr env t
     | Just t' <- coreView t = tyExpr env t'
 tyExpr env t = case t of
+    R.TyConApp tc [] | Just f <- isPromotedDataCon_maybe tc >>= matchLiteral -> pure (EMatch f)
     R.TermVarTy x -> var x
     R.TyVarTy v -> var v
     R.CastTy inner co
@@ -801,11 +836,27 @@ trExistsFlag Var.ExplicitExists = ExplicitExists
 trExistsFlag Var.ImplicitExists = ImplicitExists
 
 -- | Identify the two builtin existential rules at the requested role.
-existsRuleFlag :: R.Role -> CoAxiomRule -> Maybe ExistsFlag
+existsRuleFlag :: R.Role -> CoAxiomRule -> Maybe Var.ExistsTyFlag
 existsRuleFlag role rule
-    | rule == snd (existsCoRule Var.ExplicitExists role) = Just ExplicitExists
-    | rule == snd (existsCoRule Var.ImplicitExists role) = Just ImplicitExists
+    | rule == snd (existsCoRule Var.ExplicitExists role) = Just Var.ExplicitExists
+    | rule == snd (existsCoRule Var.ImplicitExists role) = Just Var.ImplicitExists
     | otherwise = Nothing
+
+-- | Recheck the stored roles and endpoints against the compiler's rule.
+checkedBuiltin :: CoAxiomRule -> CoAxiomRule -> [R.Coercion] -> Bool
+checkedBuiltin (BuiltInRule name role roles _) (BuiltInRule key resultRole premiseRoles proves) args =
+    name == key
+        && role == resultRole
+        && roles == premiseRoles
+        && map coercionRole args == premiseRoles
+        && isJust (proves (map coercionKind args))
+checkedBuiltin _ _ _ = False
+
+-- | The scoped premise must quantify over an erased witness at both endpoints.
+existsPremise :: R.Role -> Var.ExistsTyFlag -> CoAxiomRule -> [R.Coercion] -> M R.Coercion
+existsPremise role flag rule args = case args of
+    [scoped] | checkedBuiltin rule (snd (existsCoRule flag role)) args -> pure scoped
+    _ -> failM "existential congruence without an unmatchable scoped forall premise"
 
 -- | Translate a nominal coercion.
 trCo :: [Bnd] -> R.Coercion -> M Co
@@ -828,13 +879,13 @@ trCo env co = case co of
     R.TransCo c1 c2 -> CoTrans <$> trCo env c1 <*> trCo env c2
     R.FunCo R.Nominal af1 af2 ma mult cArg cRes
         | isKernelArrCo af1 af2 cArg
-            && isReflCo ma
             && isReflOrSubMult mult -> do
+            flag <- trMatchFlagCo env ma
             nArg <- trCo env cArg
             nRes <- trCo env cRes
             pure $ case (nArg, nRes) of
-                (CoRefl a, CoRefl b) -> CoRefl (TArr a b)
-                _ -> CoArr nArg nRes
+                (CoRefl a, CoRefl b) -> CoRefl (TArr flag a b)
+                _ -> CoArr flag nArg nRes
         | isReflCo cArg && isReflCo cRes && isReflCo ma && isReflOrSubMult mult -> do
             let Pair l r = coercionKind co
             u1 <- trTy env l
@@ -895,19 +946,30 @@ trCo env co = case co of
     -- A ForAllCo that only changes binder visibility translates to 'CoRefl';
     -- otherwise a kind-reflexive type quantification yields 'CoAll'.
     R.ForAllCo tv _ _ ma kindCo bodyCo -> do
+        flag <- trMatchFlagCo env ma
         let Pair l r = coercionKind co
         u1 <- trTy env l
         u2 <- trTy env r
         if u1 == u2
             then pure (CoRefl u1)
             else
-                if not (isCoVar tv) && isReflCo ma && isReflMCo kindCo
+                if not (isCoVar tv) && isReflMCo kindCo
                     then do
                         k <- trKind env (tyVarKind tv)
-                        CoAll k <$> trCo (BVar tv : env) bodyCo
+                        CoAll flag k <$> trCo (BVar tv : env) bodyCo
                     else failM ("unsupported nominal ForAllCo: " ++ pp co)
-    R.AxiomCo rule [scoped]
-        | Just flag <- existsRuleFlag R.Nominal rule -> CoExists flag <$> trCo env scoped
+    R.AxiomCo rule cs
+        | Just flag <- existsRuleFlag R.Nominal rule -> do
+            scoped <- existsPremise R.Nominal flag rule cs
+            CoExists (trExistsFlag flag) <$> trCo env scoped
+    R.AxiomCo rule@(BuiltInRule name _ _ _) cs
+        | Just side <- matchableProjectionDirection name ->
+            case ordinaryAppProjection_maybe rule cs of
+                Just (_, parent) | checkedBuiltin rule (snd (matchableAppProjectionRule side)) cs ->
+                    case side of
+                        CLeft -> CoAppL <$> trCo env parent
+                        CRight -> CoAppR <$> trCo env parent
+                _ -> failM ("matchable projection without matching nominal application evidence: " ++ pp co)
     R.AxiomCo _ cos
         | all isReflCo cos -> do
             let Pair l r = coercionKind co
@@ -946,6 +1008,7 @@ trCo env co = case co of
                     CLeft -> CoAppL <$> trCo env c
                     CRight -> CoAppR <$> trCo env c
             _ -> failM ("application projection without two rigid heads: " ++ pp co)
+    R.TyConAppCo R.Nominal tc [] | Just t0 <- matchBuiltinTy tc -> pure (CoRefl t0)
     R.TyConAppCo R.Nominal tc cos -> do
         mf <- sourceFun env tc
         case mf of
@@ -1071,13 +1134,14 @@ bridgeCastTy t1 t2
   where
     (base1, cs1) = stripCastTys t1
     (base2, cs2) = stripCastTys t2
-bridgeCastTy (TArr a1 b1) (TArr a2 b2) = CoArr <$> bridgeCastTy a1 a2 <*> bridgeCastTy b1 b2
+bridgeCastTy (TArr m1 a1 b1) (TArr m2 a2 b2)
+    | m1 == m2 = CoArr m1 <$> bridgeCastTy a1 a2 <*> bridgeCastTy b1 b2
 bridgeCastTy (TPi a1 b1) (TPi a2 b2)
     | a1 == a2 = CoPi a1 <$> bridgeCastTy b1 b2
-bridgeCastTy (TAll k1 b1) (TAll k2 b2)
-    | k1 == k2 = CoAll k1 <$> bridgeCastTy b1 b2
+bridgeCastTy (TAll m1 k1 b1) (TAll m2 k2 b2)
+    | m1 == m2 && k1 == k2 = CoAll m1 k1 <$> bridgeCastTy b1 b2
 bridgeCastTy (TExists f1 k1 b1) (TExists f2 k2 b2)
-    | f1 == f2 && k1 == k2 = CoExists f1 . CoAll k1 <$> bridgeCastTy b1 b2
+    | f1 == f2 && k1 == k2 = CoExists f1 . CoAll unmatchableTy k1 <$> bridgeCastTy b1 b2
 bridgeCastTy (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2)
     | d1 == d2 && i1 == i2 && ts1 == ts2 && length fs1 == length fs2 =
         CoPro d1 i1 ts1 <$> zipWithM bridgeCastTy fs1 fs2
@@ -1166,17 +1230,18 @@ trRCo env co = case co of
             else failM ("sub-multiplicity cast with different kernel types: " ++ pp co)
     R.FunCo R.Representational af1 af2 ma mult cArg cRes
         | isKernelArrCo af1 af2 cArg
-            && isReflCo ma
             && isReflOrSubMult mult -> do
+            flag <- trMatchFlagCo env ma
             rArg <- trRCo env cArg
             rRes <- trRCo env cRes
             pure $ case (rArg, rRes) of
-                (RCoRefl a, RCoRefl b) -> RCoRefl (TArr a b)
-                _ -> RCoArr rArg rRes
+                (RCoRefl a, RCoRefl b) -> RCoRefl (TArr flag a b)
+                _ -> RCoArr flag rArg rRes
     R.ForAllCo tv _ _ ma kindCo bodyCo
-        | not (isCoVar tv) && isReflCo ma && isReflMCo kindCo -> do
+        | not (isCoVar tv) && isReflMCo kindCo -> do
+            flag <- trMatchFlagCo env ma
             k <- trKind env (tyVarKind tv)
-            RCoAll k <$> trRCo (BVar tv : env) bodyCo
+            RCoAll flag k <$> trRCo (BVar tv : env) bodyCo
     R.DepFunCo _ _ b domMCo bodyCo -> do
         let Pair l r = coercionKind co
         u1 <- trTy env l
@@ -1201,6 +1266,7 @@ trRCo env co = case co of
                                 _ -> rawPiD
                         pure (RCoTrans (RCoPi a1 r2) (RCoSub piD))
                     | otherwise -> RCoPiD <$> trRCo env delta <*> trRCo (BVar b : env) bodyCo
+    R.TyConAppCo R.Representational tc [] | Just t0 <- matchBuiltinTy tc -> pure (RCoRefl t0)
     R.TyConAppCo R.Representational tc cos
         | Nothing <- isPromotedDataCon_maybe tc -> do
             supportedTyCon tc
@@ -1212,8 +1278,10 @@ trRCo env co = case co of
                 roles = unmasked mask (tyConRoles tc)
             unless (length valCos <= length roles) $ failM ("tycon role arity mismatch: " ++ pp co)
             RCoCon (nat d) <$> zipWithM (trRArg env) roles valCos
-    R.AxiomCo rule [scoped]
-        | Just flag <- existsRuleFlag R.Representational rule -> RCoExists flag <$> trRCo env scoped
+    R.AxiomCo rule cs
+        | Just flag <- existsRuleFlag R.Representational rule -> do
+            scoped <- existsPremise R.Representational flag rule cs
+            RCoExists (trExistsFlag flag) <$> trRCo env scoped
     R.AxiomCo (UnbranchedAxiom ax) cos
         | let tc = co_ax_tc ax
         , isNewTyCon tc ->
@@ -1371,6 +1439,7 @@ trExpr env expr = case expr of
         ELet a (EFix a rhs') <$> trExpr (BVar b : env) body
     Core.Let (Core.Rec pairs) body -> trLetRec env (splitRecBinds pairs) body
     Core.Case scrut b resTy alts
+        | exprType scrut `eqType` matchabilityTy -> trCaseMatch env scrut b resTy alts
         | any retainedAlt alts -> trCaseR env scrut b resTy alts
         | otherwise -> trCase env scrut b resTy alts
     Core.Tick _ e -> trExpr env e
@@ -1408,6 +1477,22 @@ trExpr env expr = case expr of
                 co : _ -> isCoVar co && length bs == length exs + length eqSpec + length theta + length (dataConTeleBndrs dc) + length args + 1
                 [] -> False
     retainedAlt _ = False
+
+-- | Substitute the selected literal for the whole-case binder in each arm.
+trCaseMatch :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
+trCaseMatch env scrut binder result alts = do
+    unless (idType binder `eqType` matchabilityTy) $ failM "case binder of the wrong Matchability type"
+    arms <- mapM arm alts
+    let keys = map fst arms
+    unless (keys == nub keys) $ failM "duplicate Matchability alternative"
+    let branch flag = case lookup (Just flag) arms <|> lookup Nothing arms of
+            Just rhs -> substE Zero (termRepl (EMatch flag)) <$> trExpr (BVar binder : env) rhs
+            Nothing -> failM ("no Matchability alternative for " ++ show flag)
+    ECaseMatch <$> trExpr env scrut <*> trTy env result <*> branch Matchable <*> branch Unmatchable
+  where
+    arm (Core.Alt Core.DEFAULT [] rhs) = pure (Nothing, rhs)
+    arm (Core.Alt (Core.DataAlt dc) [] rhs) | Just f <- matchLiteral dc = pure (Just f, rhs)
+    arm _ = failM "invalid Matchability constructor or alternative binders"
 
 -- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
@@ -1541,9 +1626,9 @@ classOpApp env cls sel tyArgs rest = do
 -- | Single-alternative lambda spine selecting slot @idx@ (measured from the innermost binder).
 selAlt :: DataCon -> [Slot] -> Ty -> Int -> M Expr
 selAlt _ [] _ idx = pure (EVar (nat idx))
-selAlt dc (SEx _ : ss) (TAll kd b) idx = ETLam kd <$> selAlt dc ss b idx
+selAlt dc (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) idx = ETLam kd <$> selAlt dc ss b idx
 selAlt dc (SEq _ : ss) (TCoArr t1 t2 b) idx = ECoLam t1 t2 <$> selAlt dc ss b idx
-selAlt dc (SField _ : ss) (TArr a b) idx = ELam a <$> selAlt dc ss (shiftTy 0 b) idx
+selAlt dc (SField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) idx = ELam a <$> selAlt dc ss (shiftTy 0 b) idx
 selAlt dc (SRField _ : ss) (TPi a b) idx = ELamR a <$> selAlt dc ss b idx
 selAlt dc _ _ _ = failM ("importer bug: class selector alternative does not match class: " ++ pp dc)
 
@@ -1554,9 +1639,9 @@ selBindAlt env dc (s : ss) ty target b rhs =
     let env' = (if target == 0 then BVar b else BAnon) : env
         next = selBindAlt env' dc ss
      in case (s, ty) of
-            (SEx _, TAll kd t) -> ETLam kd <$> next t (target - 1) b rhs
+            (SEx _, TAll (TTm (EMatch Unmatchable)) kd t) -> ETLam kd <$> next t (target - 1) b rhs
             (SEq _, TCoArr t1 t2 t) -> ECoLam t1 t2 <$> next t (target - 1) b rhs
-            (SField _, TArr a t) -> ELam a <$> next (shiftTy 0 t) (target - 1) b rhs
+            (SField _, TArr (TTm (EMatch Unmatchable)) a t) -> ELam a <$> next (shiftTy 0 t) (target - 1) b rhs
             (SRField _, TPi a t) -> ELamR a <$> next t (target - 1) b rhs
             _ -> failM ("importer bug: equality selector alternative does not match class: " ++ pp dc)
 
@@ -1567,6 +1652,8 @@ equation slot, a value at a field slot).
 -}
 workerApp :: [Bnd] -> DataCon -> [R.Type] -> [Core.CoreExpr] -> M Expr
 workerApp env dc tyArgs args
+    | Just flag <- matchLiteral dc =
+        if null tyArgs && null args then pure (EMatch flag) else failM ("applied Matchability constructor: " ++ pp dc)
     | dc == eqDataCon = case tyArgs of
         [kGhc, t1, t2] -> do
             let mask = maskOf eqTyCon [kGhc, t1, t2]
@@ -1694,6 +1781,8 @@ types from the equation spec, and a reflexive coercion for each equation.
 -}
 wrapperApp :: [Bnd] -> DataCon -> [R.Type] -> [Core.CoreExpr] -> M Expr
 wrapperApp env dc tyArgs args
+    | Just flag <- matchLiteral dc =
+        if null tyArgs && null args then pure (EMatch flag) else failM ("applied Matchability constructor: " ++ pp dc)
     | isNewTyCon (dataConTyCon dc) = newtypeConApp env dc tyArgs args
     | length tyArgs < length (dataConUserTyVars dc) = do
         unless (null args) $
@@ -1817,9 +1906,9 @@ binder.
 -}
 teleLams :: DataCon -> [Slot] -> Ty -> Expr -> M Expr
 teleLams _ [] _ e = pure e
-teleLams dc (SEx _ : ss) (TAll kd b) e = ETLam kd <$> teleLams dc ss b e
+teleLams dc (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) e = ETLam kd <$> teleLams dc ss b e
 teleLams dc (SEq _ : ss) (TCoArr t1 t2 b) e = ECoLam t1 t2 <$> teleLams dc ss b e
-teleLams dc (SField _ : ss) (TArr a b) e = ELam a <$> teleLams dc ss (shiftTy 0 b) e
+teleLams dc (SField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) e = ELam a <$> teleLams dc ss (shiftTy 0 b) e
 teleLams dc (SRField _ : ss) (TPi a b) e = ELamR a <$> teleLams dc ss b e
 teleLams dc _ _ _ = failM ("importer bug: a partial application does not match its telescope: " ++ pp dc)
 
@@ -1933,9 +2022,9 @@ does not bind a variable in 'Ty'.
 -}
 defaultAlt :: [Bnd] -> DataCon -> [Slot] -> Ty -> ([Bnd] -> M Expr) -> M Expr
 defaultAlt env _ [] _ k = k env
-defaultAlt env dc (SEx _ : slots) (TAll kd b) k = ETLam kd <$> defaultAlt (BAnon : env) dc slots b k
+defaultAlt env dc (SEx _ : slots) (TAll (TTm (EMatch Unmatchable)) kd b) k = ETLam kd <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt env dc (SEq _ : slots) (TCoArr t1 t2 b) k = ECoLam t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
-defaultAlt env dc (SField _ : slots) (TArr a b) k = ELam a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
+defaultAlt env dc (SField _ : slots) (TArr (TTm (EMatch Unmatchable)) a b) k = ELam a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
 defaultAlt env dc (SRField _ : slots) (TPi a b) k = ELamR a <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt _ dc _ _ _ = failM ("importer bug: an alternative type does not match its constructor: " ++ pp dc)
 
@@ -1952,13 +2041,13 @@ absurdAlt env0 dc slots ty = do
     go eqs0 slots ty
   where
     shiftEqs = map (\(a, b, c) -> (shiftTy 0 a, shiftTy 0 b, shiftCo 0 c))
-    go eqs (SEx _ : ss) (TAll kd b) = ETLam kd <$> go (shiftEqs eqs) ss b
+    go eqs (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) = ETLam kd <$> go (shiftEqs eqs) ss b
     go eqs (SEq _ : ss) (TCoArr t1 t2 b) =
         let eqs' = (shiftTy 0 t1, shiftTy 0 t2, CoVar (nat 0)) : shiftEqs eqs
          in case findApartCo eqs' of
                 Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
                 Nothing -> ECoLam t1 t2 <$> go eqs' ss b
-    go eqs (SField _ : ss) (TArr a b) = ELam a <$> go (shiftEqs eqs) ss (shiftTy 0 b)
+    go eqs (SField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) = ELam a <$> go (shiftEqs eqs) ss (shiftTy 0 b)
     go eqs (SRField _ : ss) (TPi a b) = ELamR a <$> go (shiftEqs eqs) ss b
     go eqs [] r = case findApartCo eqs of
         Just co -> pure (EAbsurd r co)
@@ -2017,7 +2106,7 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
                 [(t, u, CoNth (nat k) c) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us)]
         _ | rigidHeads f1 f2 -> [(f1, f2, CoAppL c), (a1, a2, CoAppR c)]
         _ -> []
-    decomp (TArr a1 b1, TArr a2 b2, c) =
+    decomp (TArr _ a1 b1, TArr _ a2 b2, c) =
         [(a1, a2, CoDom c), (b1, b2, CoCod c)]
     decomp _ = []
     direct edges = case [f c | (a, b, c) <- edges, Just f <- [apartCo a b]] of
@@ -2071,7 +2160,7 @@ apartCo (TApp f1 a1) (TApp f2 a2)
         Just g -> Just (g . CoAppL)
         Nothing -> (. CoAppR) <$> apartCo a1 a2
     | otherwise = Nothing
-apartCo (TArr a1 b1) (TArr a2 b2) = case apartCo a1 a2 of
+apartCo (TArr _ a1 b1) (TArr _ a2 b2) = case apartCo a1 a2 of
     Just f -> Just (f . CoDom)
     Nothing -> (. CoCod) <$> apartCo b1 b2
 apartCo t1 t2
