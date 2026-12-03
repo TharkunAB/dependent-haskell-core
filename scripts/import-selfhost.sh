@@ -68,6 +68,7 @@ check_module() {
   for name in "${@:6}"; do
     if ! grep -Fq "OK   $name ::" <<<"$out" || ! grep -Fq "OK   $name: the kernel rejects the changed binding" <<<"$out"; then
       echo "FAIL $label (-O$opt): missing checked binding or rejected mutation for $name"
+      echo "$out"
       echo "$label" >>"$stats.failed"
       return 0
     fi
@@ -214,11 +215,11 @@ run_O0() {
   check_module "$s" "DHCore.Type" 0 16 "$ROOT/src/DHCore/Type.hs"
   check_module "$s" "DHCore.Subst" 0 14 "$ROOT/src/DHCore/Subst.hs"
   check_module "$s" "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs"
-  check_module "$s" "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs"
+  check_module "$s" "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK
   check_module "$s" "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs"
   check_module "$s" "DHCore.Dep.Ends" 0 44 "$ROOT/src/DHCore/Dep/Ends.hs" piEnd piDEndLeft piDEndLeftJust
   check_module "$s" "DHCore.Dep.Step" 0 6 "$ROOT/src/DHCore/Dep/Step.hs"
-  check_module "$s" "DHCore.Dep.Typing" 0 9 "$ROOT/src/DHCore/Dep/Typing.hs" shiftKindTRK substKindTRK
+  check_module "$s" "DHCore.Dep.Typing" 0 9 "$ROOT/src/DHCore/Dep/Typing.hs"
   check_module "$s" "DHCore.Dep.Roles" 0 36 "$ROOT/src/DHCore/Dep/Roles.hs"
   check_module "$s" "DHCore.Dep.Context" 0 9 "$ROOT/src/DHCore/Dep/Context.hs"
   check_module_omit "$s" "DHCore.Dep.Context" 20 "$ROOT/src/DHCore/Dep/Context.hs"
