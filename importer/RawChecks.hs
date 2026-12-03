@@ -9,6 +9,7 @@ import qualified RawMatch
 import qualified RawPrimitiveCast
 import qualified RawPrimitiveIndex
 import qualified RawScopedMethod
+import qualified RawScopedSelector
 import qualified RawStrictFields
 import qualified RawUnitJoin
 import qualified RawVisibility
@@ -19,6 +20,9 @@ main :: IO ()
 main = do
     args <- getArgs
     case args of
+        [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile, selectorOut, selectorFile] -> do
+            withArgs [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile] main
+            withArgs [libdir, selectorOut, selectorFile] RawScopedSelector.main
         [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile] -> do
             withArgs [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile] main
             RawLocalGroup.run libdir (out ++ "-local-groups") groupsFile
@@ -41,4 +45,4 @@ main = do
                 RawVisibility.main
             withArgs [libdir, out, file] RawPrimitiveIndex.main
             withArgs [libdir, dictOut, dictFile] RawScopedMethod.main
-        _ -> fail "expected LIBDIR OUTPUT-DIRECTORY PRIMITIVE-INDEX-FILE DICT-OUTPUT DICT-FILE [FAMILY-FILE FAMILY-OUTPUT [FIELDS-OUTPUT FIELDS-FILE [NUMERIC-FILE [LOCAL-GROUPS-FILE]]]]"
+        _ -> fail "expected LIBDIR OUTPUT-DIRECTORY PRIMITIVE-INDEX-FILE DICT-OUTPUT DICT-FILE [FAMILY-FILE FAMILY-OUTPUT [FIELDS-OUTPUT FIELDS-FILE [NUMERIC-FILE [LOCAL-GROUPS-FILE [SELECTOR-OUTPUT SELECTOR-FILE]]]]]"

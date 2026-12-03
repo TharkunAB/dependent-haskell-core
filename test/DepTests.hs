@@ -26,6 +26,7 @@ import DepNewPackage (newPackageTest)
 import DepPrivate (privateTests)
 import DepRepBinderTests (repBinderTests)
 import DepScope (scopeTests)
+import DepScopedSelector (selectorTests)
 import DepStrictFields (strictFieldTests)
 
 -- | The natural numbers @0@ through @11@, for indices and positions.
@@ -2487,7 +2488,7 @@ dictionaryTests =
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : scopeTests ++ dictionaryTests ++ privateTests)
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : scopeTests ++ dictionaryTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests
