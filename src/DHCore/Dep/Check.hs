@@ -41,7 +41,7 @@ module DHCore.Dep.Check (
 ) where
 
 import Control.Monad.Chain.Dependent (bindDecMaybe, bindMaybeDep2, (>>=?))
-import DHCore.Dep.Context (tConSpineSound)
+import DHCore.Dep.Context (Insert (InsZ), tConSpineSound)
 import DHCore.Dep.Ends (coRight, conEndOf (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight)
 import DHCore.Dep.Eq
 import DHCore.Dep.Erase (eraseTys (..))
@@ -56,11 +56,12 @@ import DHCore.Dep.Prim (eqPrimTy (..), litLT (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Sig (galtTy (..), instSlotAt (..), slotOrder (..), typeRetKindDec (..))
+import DHCore.Dep.Sig (Found (..), galtTy (..), instSlotAt (..), lookupAt (..), slotOrder (..), typeRetKindDec (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
+import DHCore.Dep.Weaken (wfKindWk)
 import DHCore.Type (decEqNat)
 import Data.Fin.Dependent (Fin (..), finToNat (..))
 import Data.Nat.Dependent (Nat (..))
@@ -80,16 +81,6 @@ a completeness bug, not a soundness bug. The checker therefore returns
 derivation, and the checker compares the result with the second
 expression of the coercion.
 -}
-
--- | An element of a list, with its position.
-data Found (xs :: List a) (i :: Nat) where
-    Found :: foreach (x :: a) -> Lookup xs i x -> Found xs i
-
--- | Look up a position of a list.
-lookupAt :: forall a. foreach (xs :: List a) (i :: Nat) -> Maybe (Found xs i)
-lookupAt [] _ = Nothing
-lookupAt (x : _) Zero = Just (Found x LHere)
-lookupAt (_ : xs) (Succ i) = lookupAt xs i >>=? \(Found x p) -> Just (Found x (LThere p))
 
 -- | Every entry of a local typing context may occur in syntax.
 type LocalScope g = I.Bounds (lenCtx g) (lenCtx g)
@@ -306,11 +297,26 @@ checkKind ::
     foreach (g :: List Entry) (t :: Ty) (k :: Kind) ->
     Maybe (HasKind sig g t k)
 checkKind sig cr g t k =
-    synthKind sig cr g t >>=? \(SynthKind k' hk) ->
-        eqKind k k' >>=? \Refl -> Just hk
+    I.elaborateTy (lenCtx g) (lenCtx g) t >>=? \(I.ImageTy (Is scoped) Refl) ->
+        checkFiniteKind sig cr g scoped k
+
+{- Note [Check term indices against the expected kind]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A term index has kind KTy a. Reject other expected kinds before checking
+its expression. An ill-formed family rule can put a cast by its own
+axiom in the result. Synthesizing that cast before checking the expected
+kind would call back into the same result. When the expected kind is
+KTy a, compare the computed cast endpoint with a before kinding it.
+-}
 
 -- | Check the expected kind of a type in its existing scope.
 checkFiniteKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (t :: I.Ty (LocalScope g)) (k :: Kind) -> Maybe (HasKind sig g (I.forgetTy t) k)
+checkFiniteKind sig cr g (I.TTm e) k = case k of
+    KTy a -> case relCtxLength g of
+        Refl ->
+            checkFinite sig cr (relCtx g) e a >>=? \de ->
+                eqTy (reflect (I.forgetE e)) (TTm (I.forgetE e)) >>=? \eq -> Just (KTm de eq)
+    _ -> Nothing
 checkFiniteKind sig cr g t k =
     synthFiniteKind sig cr g t >>=? \(SynthKind k' hk) ->
         eqKind k k' >>=? \Refl -> Just hk
@@ -1326,13 +1332,51 @@ synthFinite sig cr g (I.EAbsurd r co) =
             (\ap kr -> Just (Synth (I.forgetTy r) (TyAbsurd dco ap kr)))
 synthFinite _ _ _ (I.ETy _) = Nothing
 
+{- Note [Casting with a context variable]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A coercion declaration stores its endpoints in the tail where it was
+introduced. EHere shifts them once. Each EThere shifts them once more.
+Check both endpoints in the stored scope and weaken the target kind proof
+along that same lookup. A primitive target requires its source at the
+same representation. A lifted target requires both endpoints at KType.
+-}
+
+-- | The target kind of a checked nominal or representational declaration.
+data CastEnds (sig :: Sig) (g :: List Entry) (en :: Entry) where
+    NomEnds :: Is u -> WfKind sig g (KTy u) -> CastEnds sig g (ECoer t u)
+    RepEnds :: Is u -> WfKind sig g (KTy u) -> CastEnds sig g (ECoerR t u)
+
+-- | Preserve the target witness when the lookup crosses one binder.
+weakenCastEnds :: forall en b. foreach (sig :: Sig) (g :: List Entry) -> CastEnds sig g en -> CastEnds sig (b : g) (shiftEntry Zero en)
+weakenCastEnds sig g (NomEnds (Is u) ku) = NomEnds (Is (shiftTy Zero u)) (wfKindWk sig Zero g (KTy u) InsZ ku)
+weakenCastEnds sig g (RepEnds (Is u) ku) = RepEnds (Is (shiftTy Zero u)) (wfKindWk sig Zero g (KTy u) InsZ ku)
+
+-- | Check the stored endpoints before weakening them into the use scope.
+checkCastEntry :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> LookupEntry g x en -> Maybe (CastEnds sig g en)
+checkCastEntry sig cr (b : g) EHere = case b of
+    ECoer t u -> checkCastEnds sig cr g t u >>=? \ku -> Just (weakenCastEnds @(ECoer t u) sig g (NomEnds (Is u) ku))
+    ECoerR t u -> checkCastEnds sig cr g t u >>=? \ku -> Just (weakenCastEnds @(ECoerR t u) sig g (RepEnds (Is u) ku))
+    _ -> Nothing
+checkCastEntry sig cr (_ : g) (EThere l) = checkCastEntry sig cr g l >>=? \ku -> Just (weakenCastEnds sig g ku)
+checkCastEntry _ _ [] l = case l of {}
+
+-- | Check the source representation and obtain the target's kind witness.
+checkCastEnds :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (t :: Ty) (u :: Ty) -> Maybe (WfKind sig g (KTy u))
+checkCastEnds sig cr g t (TPrim p) = checkKind sig cr g t (KUnboxed (primRep p)) >>=? \_ -> Just WfKPrimIndex
+checkCastEnds sig cr g t u = bindMaybeDep2 (checkKind sig cr g t KType) (checkKind sig cr g u KType) (\_ ku -> Just (WfKTy ku))
+
 -- | Check the result kind of a Co cast.
 castSynth :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (t :: Ty) (u :: Ty) -> HasType sig g e t -> CoHas sig g co t u -> Maybe (Synth sig g (ECast e co))
+castSynth sig cr g _ u de dc@(CVar l) = checkCastEntry sig cr g l >>=? \(NomEnds _ ku) -> Just (Synth u (castIndex ku de dc))
 castSynth sig cr g t (TPrim p) de dc = checkKind sig cr g t (KUnboxed (primRep p)) >>=? \_ -> Just (Synth (TPrim p) (TyCastPrim de dc))
 castSynth sig cr g t u de dc = bindMaybeDep2 (checkKind sig cr g t KType) (checkKind sig cr g u KType) (\_ ku -> Just (Synth u (TyCast de dc ku)))
 
 -- | Check the result kind of a RCo cast.
 castRSynth :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (t :: Ty) (u :: Ty) -> HasType sig g e t -> RCoHas sig g co t u -> Maybe (Synth sig g (ECastR e co))
+castRSynth sig cr g _ u de dc@(RCVar l) =
+    checkCastEntry sig cr g l >>=? \(RepEnds _ ku) -> case ku of
+        WfKPrimIndex -> Just (Synth u (TyCastRPrim de dc))
+        WfKTy kb -> Just (Synth u (TyCastR de dc kb))
 castRSynth sig cr g t (TPrim p) de dc = checkKind sig cr g t (KUnboxed (primRep p)) >>=? \_ -> Just (Synth (TPrim p) (TyCastRPrim de dc))
 castRSynth sig cr g t u de dc = bindMaybeDep2 (checkKind sig cr g t KType) (checkKind sig cr g u KType) (\_ ku -> Just (Synth u (TyCastR de dc ku)))
 
@@ -1354,15 +1398,23 @@ checkLitBranches _ _ _ _ _ _ = Nothing
 
 -- | Check an expression whose variables have already been bounded.
 checkFinite :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (e :: I.Expr (LocalScope g)) (a :: Ty) -> Maybe (HasType sig g (I.forgetE e) a)
-checkFinite sig cr g e a =
-    synthFinite sig cr g e >>=? \(Synth b d) ->
-        eqTy a b >>=? \Refl -> Just d
+checkFinite sig cr g e a = case e of
+    I.ECast source co ->
+        bindMaybeDep2 (synthFinite sig cr g source) (coSynthFinite sig cr g co) $ \(Synth t de) (CoSynth u v dc) ->
+            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> atExpected a (castSynth sig cr g t v de dc)
+    I.ECastR source co ->
+        bindMaybeDep2 (synthFinite sig cr g source) (rcoSynthFinite sig cr g co) $ \(Synth t de) (RCoSynth u v dc) ->
+            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> atExpected a (castRSynth sig cr g t v de dc)
+    _ -> atExpected a (synthFinite sig cr g e)
+
+-- | Return the derivation at its expected type.
+atExpected :: foreach (a :: Ty) -> Maybe (Synth sig g e) -> Maybe (HasType sig g e a)
+atExpected a inferred = inferred >>=? \(Synth b d) -> eqTy a b >>=? \Refl -> Just d
 
 -- | Check an expression against a type.
 check :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (e :: Expr) (a :: Ty) -> Maybe (HasType sig g e a)
 check sig cr g e a =
-    synth sig cr g e >>=? \(Synth a' d) ->
-        eqTy a a' >>=? \Refl -> Just d
+    I.elaborateE (lenCtx g) (lenCtx g) e >>=? \(I.ImageE (Is scoped) Refl) -> checkFinite sig cr g scoped a
 
 -- | Check the alternatives of an ordinary match.
 checkAlts ::

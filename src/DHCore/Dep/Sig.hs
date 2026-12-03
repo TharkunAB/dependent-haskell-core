@@ -29,6 +29,8 @@ module DHCore.Dep.Sig (
     fieldsOfUnique (..),
     galtTy (..),
     Sig,
+    Found (..),
+    lookupAt (..),
     Lookup (..),
     lookupUnique,
     LE (..),
@@ -45,6 +47,7 @@ module DHCore.Dep.Sig (
     lookupVal (..),
 ) where
 
+import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Family.Equation (FamilyRule)
 import DHCore.Dep.Family.Pattern (FamilyMode)
 import DHCore.Dep.Retained (mkRetFun (..))
@@ -54,6 +57,16 @@ import Data.List.Dependent.All (Lookup (..), lookupUnique)
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
+
+-- | An element of a list, with its position.
+data Found (xs :: List a) (i :: Nat) where
+    Found :: foreach (x :: a) -> Lookup xs i x -> Found xs i
+
+-- | Look up a position of a list.
+lookupAt :: forall a. foreach (xs :: List a) (i :: Nat) -> Maybe (Found xs i)
+lookupAt [] _ = Nothing
+lookupAt (x : _) Zero = Just (Found x LHere)
+lookupAt (_ : xs) (Succ i) = lookupAt xs i >>=? \(Found x p) -> Just (Found x (LThere p))
 
 -- | Witness that a kind returns 'KType' (is 'KType' or 'KFun', never 'KTy').
 type TypeRetKind :: Kind -> Type

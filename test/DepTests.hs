@@ -10,6 +10,8 @@ import DHCore.Dep.Check (Checked (..), RCoChecked (..), check, checkClosed, chec
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.EraseThm (ReflectSteps (..), eraseSteps, eraseTerm, evalRTerm, reflectSteps)
+import DHCore.Dep.Family.Equation (FamilyRule (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (derivSize, kindSize, rcoSize, rolesOkSize, wfSigSize)
 import DHCore.Dep.Preserve.Package (PackageView (..), transportScoped)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
@@ -666,6 +668,22 @@ tyTests =
 
 -- | A signature well-formedness test: a name, a signature, an expression, and the expected type.
 data SigTest = SigTest String Sig Expr (Maybe Ty)
+
+-- | Check kind direction when a malformed family RHS cites its own coercion.
+familyIndexTests :: [SigTest]
+familyIndexTests =
+    let f = TFam n0 []
+        operand = EFix f (EVar n0)
+        ax = CoFamily n0 n0 [] []
+        cast = ECast operand ax
+        family t = MkFamilyDecl [] ClosedEquations [MkFamilyRule [] [] t]
+        indexed e = [family (TApp (TCon n1) (TTm e)), MkDecl [KTy TMatchability] []]
+        flag = EMatch Matchable
+     in [ SigTest "kind-check a constant family with a cast at its axiom" [family TMatchability] cast (Just TMatchability)
+        , SigTest "reject a term-index family result before entering its own cast" [family (TTm cast)] flag Nothing
+        , SigTest "reject a nested family index with the wrong nominal cast target" (indexed cast) flag Nothing
+        , SigTest "reject a nested family index with the wrong representational cast target" (indexed (ECastR operand (RCoSub ax))) flag Nothing
+        ]
 
 sigTests :: [SigTest]
 sigTests =
@@ -2496,7 +2514,7 @@ depTests = do
     newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
-    sg <- mapM runSigTest (sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests)
+    sg <- mapM runSigTest (familyIndexTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests)
     rc <- mapM runRCoTest (rcoTests ++ existsRCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests

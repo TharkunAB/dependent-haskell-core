@@ -42,14 +42,13 @@ module DHCore.Dep.EraseThm.Step (
     stepTarget (..),
 ) where
 
-import DHCore.Dep.Check (Found (..), lookupAt)
 import DHCore.Dep.Context (Is (..), Is2 (..), lookupVal)
 import DHCore.Dep.Ends (coRight (..), conEndOf (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight (..))
 import DHCore.Dep.EraseThm.Runtime
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftInstRTerm, shiftInstRTerms, shiftShiftRTerm, substSubstRTerm, substSubstRTerms)
 import DHCore.Dep.Prim (PrimLit)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..), lookupUnique, slotOrder (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Found (..), Slot (..), lookupAt, lookupUnique, slotOrder (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), PrimFieldReduction (..), Step (..), Value (..), applyOrd (..), pushedParts (..))
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax (
