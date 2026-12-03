@@ -1,6 +1,83 @@
 # Handoff (2026-12-03)
 
-## State
+## Paused for compiler profiling
+
+Implementation and verification stopped on 2026-12-03 at Matti's request.
+All three running project builds were cancelled and their build scopes
+terminated. Four queued jobs were removed. Resume after the profiling
+handoff. The last fully verified public commit is `f27b28c` (slice 8c).
+The following commits on local `main` are WIP.
+
+| Commit | Contents | Verification at pause |
+| --- | --- | --- |
+| `7903249` | Split the single-step erasure proof and preservation inversion lemmas. Simplify application-head checking and add a separate build directory and package database. | Both dependency modes passed 311/311 tests at `-O0`. The package build also passed `CompileTime.hs`. Both full runs stopped during `-O2`. |
+| `88b083e` | Preserve both existential binder flags. Check formation and forward nominal and representational congruence, including both endpoint kinds. Add real Core and 16 kernel tests. | Focused interface checks passed for syntax, endpoints, typing, step lemmas, checker, consistency erasure, parallel reduction, consistency, and both importer entry points. The fresh package-mode preflight stopped at module 15/46. The new tests and full gate remain pending. |
+| `b78f058` | Add native package introduction, the retained package cast, and lazy discard in the importer. Add kernel tests, a raw Core probe, and the opening proof obligations in `test/DepOpen.hs`. | Five raw inputs passed GHC Core Lint. The source fixture compiled at `-O0` and `-O2` after specifying the witness kind. The standalone opening proofs passed against the preceding kernel interfaces. The integrated package rules and importer probe still need compilation and execution. |
+
+### Build comparison and caches
+
+With four jobs, the erasure theorem and its prerequisites built in
+1,886.72 seconds before the split (42 modules) and 1,376.25 seconds after
+it (44 modules). Both runs used compiler `17a91696fa`, the same library
+sources, `-O0 -dynamic-too`, and Core/STG lint. The 27.1% elapsed-time
+reduction is one comparison on a shared machine. After the split,
+`Eval.o` finished 2m47s before `Preserve.o`. The two previously finished
+in the reverse order.
+
+Keep the compatible source-mode objects in `_build/O0` and `_build/O2`.
+The side build uses compiler `72a72fbbf7` and dependent-libraries
+`bf6f7f5`. It built static and dynamic versions of dependent-base, dependent-math,
+and dependent-transformers. Its consumer checks passed. The full gate
+and reuse of the side objects from this checkout remain pending. Both
+compiler revisions use interface version 84.
+
+For the side build on this host, set `DHCORE_GHC` to the pinned compiler
+and run the following from the repository root through the build queue
+after the pause ends. For source-mode verification, unset both variables
+below and retain the sibling source checkout at the stated revision.
+
+```sh
+export DHCORE_BUILD_DIR="$PWD/_build/wave18-72a72fbbf7/core"
+export DHCORE_PACKAGE_DB="$PWD/_build/wave18-72a72fbbf7/cabal/packagedb/ghc-10.1.20261115.1"
+scripts/check.sh fast
+scripts/check.sh full
+```
+
+For the profiler or a bisect, use the relevant WIP commit above in an
+isolated checkout with its own output directory. Changing GHC's
+`-outputdir` also changes the stub include path in its flag fingerprint.
+Copying object files to another output directory can trigger a full
+recompile. The local coordinator notes contain the queue receipts
+and scratch paths.
+
+### Next proof and importer work
+
+1. Compile and run the WIP package checker and its raw importer probe.
+   The probe tests the translated de Bruijn indices and discarding a
+   looping package. Preserve the controls where either binder occurs,
+   including a witness used only in an annotation.
+2. The approved next form is `EUnpackPack schema w payload body` for a
+   syntactically visible package. Check the original body under its
+   abstract witness and payload. The result type must be independent of
+   both. Substitute the witness under the payload binder at index 1,
+   then substitute the unevaluated payload at index 0. The proposed
+   constructor and reduction rule are still to implement. The preservation
+   and runtime erasure equations are in `test/DepOpen.hs`.
+3. Runtime erasure must take exactly one lazy `RSLet` step. In the
+   parallel-reduction consistency model, retain the witness, substitute
+   it at index 1 inside a `ULam`, and apply that lambda to the payload.
+   This permits a single `PNBeta`. Retain `CRVPack` for values cast by
+   arbitrary representational evidence, including newtype casts.
+4. General opening over an opaque package with a body that captures the
+   payload remains open. A scrutinee-first step forces a divergent
+   package even when the body returns a lambda or constructor. A
+   reifiable witness projection at an index kind conflicts with
+   `unreflectTyping`. Keep the witness scoped and preserve
+   `eraseStepW` and `reflectStep`.
+5. Continue with 8d-match, 8d-prim, 8e, 8f, and slice 9 in plan order.
+   Run the full gate before publishing another checkpoint.
+
+## Last fully verified checkpoint
 
 Slice 8c passed the full `scripts/check.sh` gate with compiler `17a91696fa`
 and dependent-libraries `37cef2b`. Both optimization levels passed all
@@ -24,8 +101,8 @@ Recent verified highlights:
 - **real-world self-hosting (`scripts/import-selfhost.sh`)**: expanded in Slice `8c` to 81 distinct modules (adding `Data.Tree.AVL.Dependent` `20/21`, `Data.Tree.RedBlack.Dependent` `19/23`, `Data.Queue.Dependent` `12/22`, `Data.Map.Dependent` `4/11`, `Data.Set.Dependent` `3/8`, and raising `Data.Sequence.Dependent` `10 -> 67/71`, `Data.Algebra.Dependent` `22 -> 54/68`, `Data.Iso.Dependent` `28 -> 42/51`, `Data.Heap.Dependent` `1 -> 16/20`, `Data.Deque.Dependent` `1 -> 11/26`, `Data.Tree.BST.Dependent` `2 -> 10/13`, `Data.Nat.Dependent.Properties` `19 -> 21/27`);
 - **11/11 negative controls** (runtime and compile-time, first and second kernel);
 - **exact `TyVarTrap` `.hi` audit**: 0 quantified type variables with `->` in their kind across all `DHCore*` interface files;
-- **repros on Wave 17 (`17a91696fa`)**: `39/40` `CHANGED` (**0 open fork issues**, only stock GHC `#15450` `DepMatchApp`); all fork workarounds removed (including `sampleTag` in `DepDepFunCo.hs` and `substSelfShiftVarM` in `DHCore.Dep.Erase`);
-- **totality audit (`-fwrite-totality` on Wave 13+14+15 `3f4bda2ef3`, prior to Slice `8c`'s 2 new modules `Scoped`/`Params`)**: `33/35` modules 100% `total` (`2,276/2,314` = `98.4%`, 0 `partial`), including `10/10` plain kernel modules and **100% of every proof and metatheory module in both kernels** (`Weaken`, `Subst`, `StepLemmas`, `Roles`, `Erase`, `Par`, `Complete`, `Preserve`, `Eval`, `Run`, `EraseThm`, `Meta`). Only the genuinely non-SCT checking SCC in `DHCore.Dep.Check` (and `DHCore.Dep.Force.accepts`) remains `unknown`. Note: Wave 17 (`17a91696fa`) upgrades totality to a 4-way `TotalityVerdict` and adds `totalityCheckPlugin`; re-running a 37-module totality audit (including `Scoped` and `Params`) on Wave 17 is a clean follow-up.
+- The 41-case diagnostic sweep on compiler `72a72fbbf7` found 39 changed markers. `DepMatchApp` and `ClosedEvalNestedNumeral` still reproduced.
+- The totality audit of the reorganized 39-module kernel on `72a72fbbf7` proved 2,673 of 2,711 standalone functions total. The 38 unknowns are 37 functions in `DHCore.Dep.Check` and `DHCore.Dep.Force.accepts`. Zero functions were partial or assumed total. The counts exclude 44 dictionary entries and predate the existential WIP.
 
 ## Completed slices
 
@@ -40,7 +117,7 @@ Recent verified highlights:
 
 ## Next, in the order of PLAN.md
 
-1. **Slice `8d-exists` (next):** First-class existential types (`TExists Kind Ty`, `EPack Ty Expr`, `EUnpack Expr Expr`, `CoExists`, `RCoExists`, `SPushRPack` with zero-step erasure) + `Core.Pack`/`Core.Unpack`/`ExistsTy` in `DepImport.hs` (targeting `Data.Exists.Dependent`).
+1. **Slice `8d-exists` (WIP):** See the local commit table and next proof above. The full milestone and general lazy opening remain pending.
 2. **Slice `8d-match`:** Matchability flags (`MatchFlag = Matchable | Unmatchable`) on `TArr`/`TPi`/`KFun` (Proposal #378), updating `Apart` and injective decomposition + preserving `%M`/`%U` in `DepImport.hs`.
 3. **Slice `8d-prim`:** Unboxed primitives and literals (`PInt`/`PChar`, `LInt`/`LChar`, `TPrim`/`ELit`/`ECaseLit`, `ApartLit`, `SLitCase`) + `Int#`/`Char#` literals and literal `case` in `DepImport.hs`.
 4. **Slice `8e`:** Pico `Co_Case` (thesis Figure 5.10).
@@ -58,7 +135,7 @@ Recent verified highlights:
 - **Fast dev gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh fast`. Shares one `-O0 -dynamic-too` build (`-j4`) across kernel tests, `CompileTime.hs`, both importers (`both` mode compiles each module once for plain + mutate), `-O0` examples, and all 11 negative controls.
 - **Full milestone gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh` (or `scripts/check.sh full`). Adds `-O2 -dcore-lint -dstg-lint` (`-j4`), multi-opt examples, `scripts/import-selfhost.sh` (parallel `-O0`/`-O1` with `both` mode), and the exact `TyVarTrap` `.hi` audit. Run as a queued memory-capped job, and do not edit the tree while it runs.
 - **Importers:** `scripts/import.sh FILE [OPT ...]` (plain kernel) and `scripts/import-dep.sh FILE [OPT ...]` (second kernel).
-- **Repros:** `DHCORE_GHC=<ghc> repros/check-repros.sh` prints `REPRODUCES` or `CHANGED` for each of the 40 repros (`39/40` `CHANGED` on Wave 17 `17a91696fa`).
+- **Repros:** `DHCORE_GHC=<ghc> repros/check-repros.sh` checks the recorded markers for 41 compiler examples.
 - **Single module check:** `scripts/ghc.sh O0 --make -O0 -dynamic-too -c src/DHCore/Dep/X.hs` (reuses `_build/O0` without triggering unnecessary rebuilds).
 - **Generated modules** (update `CTORS` tables and regenerate whenever `Kind`, `Ty`, `Co`, `RCo`, `RArg`, or `Expr` constructors change):
   - `scripts/gen-dep-lemmas.py > src/DHCore/Dep/Lemmas.hs`;
@@ -71,7 +148,7 @@ Recent verified highlights:
 
 ## Compiler notes and conventions
 
-On compiler `17a91696fa`, the 40-case diagnostic sweep reports 39 changed markers. Only `DepMatchApp` still reports its recorded marker (stock GHC issue #15450). Slice 8c removed the helper `sampleTag` and the proof workaround `substSelfShiftVarM`.
+Compiler `72a72fbbf7` accepts term numerals at all eight retained type-head construction sites. The nested closed-evaluation case in `repros/ClosedEvalNestedNumeral` still fails on this revision. Keep the explicit constructors in `test/CompileTime.hs` until the repro and the actual propositions both pass on the replacement compiler.
 
 - **Export rule:** write `f (..)` for each exported function of a dependent module so importers can reduce it in types.
 - **No-change rebuilds with `-fno-code`** recompile all modules ("[Missing bytecode]"); use `--make -O0 -dynamic-too -c` for fast incremental checks, and delete `_build/` after any compiler `hiVersion` bump.

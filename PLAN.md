@@ -921,8 +921,8 @@ two incremental slices:
     zero-step erasure (`SimZero`).
   * Update `DHCore.DepImport` to selective `Type`-only monomorphisation
     (`maskOf`), polymorphic `CoCall` (`trCallCo`), heterogeneous `eqSpec`
-    checks, omitted retained-match `EAbsurd`, and `Core.Pack`/`Core.Unpack`
-    handling; add `importer/examples/DepTeleKind.hs` and expand
+    checks, omitted retained-match `EAbsurd`, and diagnostics for unsupported
+    `Core.Pack` and `Core.Unpack`; add `importer/examples/DepTeleKind.hs` and expand
     `scripts/import-selfhost.sh`.
 * **Slice 7 (done): Higher-kinded type constructors (`KFun Kind Kind`) and curried type application (`TCon Nat` + `TApp Ty Ty`).**
   * Extend `Kind` with dependent kind arrows `KFun Kind Kind` (restricted via `TypeRetKind` on `WfKFun` and `KApp` to `KType` or `KFun`, never `KTy`).
@@ -947,9 +947,31 @@ two incremental slices:
   * Add `RoleExpr`/`RoleExprs` and `RTCast`/`RTTm` in `DHCore.Dep.Typing`, `DHCore.Dep.Roles`, `DHCore.Dep.Par`, `DHCore.Dep.Complete`, and `DHCore.Dep.Force` so parameters inside `TTm` at nominal/representational positions receive `RNom` while phantom type-constructor arguments still shield `TTm`.
   * Remove `hasTm*`/`closedTy` guards in `DHCore.DepImport`, add local top-level function inlining (`stLocalDefs`/`stLocalSourceTcs`) for declarations referencing module-local functions, and add `unSubNomCo` for nominal `SelTyCon` projections through `SubCo`.
   * Add compile-time (`wfTmSlotSig`), runtime (`sigSlice8c`), and real-Core (`importer/examples/DepSlotTm.hs`) tests, and expand `scripts/import-selfhost.sh` across `Data.Sequence.Dependent` (`67/71`), `Data.Tree.AVL.Dependent` (`20/21`), `Data.Tree.RedBlack.Dependent` (`19/23`), `Data.Algebra.Dependent` (`54/68`), `Data.Iso.Dependent` (`42/51`), `Data.Heap.Dependent` (`16/20`), `Data.Queue.Dependent`, `Data.Deque.Dependent`, `Data.Tree.BST.Dependent`, `Data.Map.Dependent`, and `Data.Set.Dependent`.
-* **Slice 8d-exists (next): First-class existential types (`ExistsTy`).**
-  * Add `TExists Kind Ty`, `EPack Ty Expr`, `EUnpack Expr Expr`, `CoExists`, `RCoExists`, and `SPushRPack` (zero-step erasure) to the kernel.
-  * Support `Core.Pack`/`Core.Unpack` and `ExistsTy` in `DHCore.DepImport` (targeting `Data.Exists.Dependent` and sigma-packed helpers).
+* **Slice 8d-exists (WIP): First-class existential types and packages.**
+  * Preserve the explicit or implicit Core binder flag in `TExists flag k b`.
+    The witness is in scope in the payload type. `CoExists` and `RCoExists`
+    lift equality between well-kinded universal endpoints at the same role.
+    The two existential endpoints share a flag. Their evidence supports
+    forward congruence only.
+  * Add `EPack` with its declared existential type, witness, and payload.
+    Check the witness kind and the payload at the instantiated type. A
+    package steps with its payload and reaches a value when the payload
+    does. A representational cast around that package remains a value.
+    A nominal cast over it takes one typed step to a representational cast.
+    Both casts erase to the payload.
+  * Use `EUnpackPack schema w payload body` for the visible redex.
+    Check the body under its abstract binders. Substitute the witness under the payload binder
+    and then substitute the unevaluated payload. For an arbitrary
+    scrutinee, support discarding both binders when the body checks in
+    the outer context. Each opening must match one lazy runtime let step.
+  * Opening must preserve the laziness of the payload. For example, a body
+    can return a constructor whose field mentions the payload even if the
+    package diverges. A rule that evaluates the scrutinee first fails the
+    existing `eraseStepW` and `reflectStep` theorems for this case.
+  * Cover the two binder flags and both coercion roles with real Core.
+    `Data.Exists.Dependent` reexports the package operations. The
+    definitions of `withExists`, `mapExists`, and `uncurryExists` live in
+    `GHC.Exists`; each also quantifies over kinds and matchability.
 * **Slice 8d-match: Matchability flags (Proposal #378).**
   * Add `MatchFlag = Matchable | Unmatchable` on `TArr`/`TPi`/`KFun`, update `Apart` and injective decomposition rules, and preserve GHC's `%M`/`%U` flags in `DHCore.DepImport`.
 * **Slice 8d-prim: Unboxed primitives and literals.**
