@@ -90,9 +90,14 @@ The named selector proof in `1a5f3eb` checks the closed call
 `outerTag (prepend b p)`. Its two additional runtime steps match
 observer application and scrutinee evaluation. At both native
 optimization levels it returns the supplied Boolean with a divergent
-package and rejects all four mutations. The scoped alias detector can
-trigger the retained-field panic above before it recognizes its input.
-Run that fixture as well as the closed selector readbacks on the fix.
+package and rejects all four mutations. Commit `75ab440` resolves a local function alias only in the selector
+or producer function position. It keeps runtime index variables in their
+original scopes. The retained-field producer again checks 11/18 bindings
+at `-O0` and 25/53 at `-O2`. It rejects all eight and twelve mutations
+respectively. Both named-selector readbacks still pass. The three
+declarations in the additional call proof have total verdicts on
+interface version 85. The 88-module totality percentage above predates
+this proof module.
 Run `python3 scripts/check-totality.py` for the per-binding verdicts.
 
 ## Verified package transport through a parameterized newtype
