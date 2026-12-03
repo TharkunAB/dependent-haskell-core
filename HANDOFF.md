@@ -1,16 +1,16 @@
 # Handoff (2026-12-03)
 
-## Verified open matchability and strict flag elimination
+## Verified package transport through a parameterized newtype
 
-Compiler `85da58eb0a` with dependent-libraries `0849fb0` passed 370/370
+Compiler `85da58eb0a` with dependent-libraries `0849fb0` passed 371/371
 kernel checks at both `-O0` and `-O2` with Core and STG lint. The six
 closed compile-time propositions and all 11 negative controls passed.
 The interface audit found no unexpected quantified function variables.
 
-The compiler proved 2,809/2,852 standalone kernel bindings total
+The compiler proved 2,810/2,853 standalone kernel bindings total
 (98.49%) in 44 source modules. It reported 43 unknown, zero partial
 and zero assumed total. This count excludes 48 dictionary entries.
-Three checker bindings joined the previous 40 unknowns: `matchHead`,
+The new package transport theorem has a total verdict. The three most recent checker diagnostics concern `matchHead`,
 `coAppLSynth` and `coAppRSynth`. All three reached the size-change
 graph limit.
 
@@ -50,6 +50,13 @@ and evaluate the payload. They cover equal lifted kinds and distinct
 index and function kinds. The latter cases construct the universal
 premise through a parameterized newtype.
 
+For a newtype `N s = exists a. F s a` with representational parameters
+in `N` and `F`, the checker can transport a package through the composite
+coercion that wraps it in `N`, changes `s`, and unwraps it at the
+target. The payload retains the private witness. The typed and erased
+executions agree when the test opens the target and observes its first
+field.
+
 The single-step erasure proof, preservation inversion, and reflection
 lemmas now live in separate modules. `DHCore.Dep.Reflect` has the
 reflection and weakening equations shared by erasure and step proofs.
@@ -65,7 +72,7 @@ in `scripts/ghc.sh`. The previous compatible cache can still serve other
 builds.
 
 ```sh
-export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/openflags"
+export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/package-pub"
 export DHCORE_PACKAGE_DB="$PWD/_build/wave19-85da58eb0a/cabal/packagedb/ghc-10.1.20261115.1"
 scripts/check.sh full
 repros/check-repros.sh
@@ -75,7 +82,7 @@ repros/check-repros.sh
 
 1. Extend transport to an arbitrary closed representational coercion
    between existential types. In particular, derive payload transport
-   when a parameterized newtype wraps the existential itself. General
+   for arbitrary representational coercion paths. The parameterized newtype above is verified. General
    opening must keep its private witness scoped and preserve the
    forward and converse erasure simulations for each demanded occurrence.
 2. Preserve retained function visibility, including normalized ordinary endpoints.

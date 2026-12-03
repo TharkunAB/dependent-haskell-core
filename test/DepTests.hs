@@ -19,6 +19,7 @@ import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Is (..), Role (..), Rol
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
+import DepNewPackage (newPackageTest)
 
 -- | The natural numbers @0@ through @11@, for indices and positions.
 n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11 :: Nat
@@ -2288,6 +2289,7 @@ runRCoTest = runRCoSigTest sigTag
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
+    newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
     sg <- mapM runSigTest (sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests)
@@ -2344,4 +2346,4 @@ depTests = do
             , ("rep push into higher-kinded existential (TagTyArr) erases to 0 steps", pushRepHKExE)
             ]
     ez8c <- mapM (runEraseZeroSigTest sigSlice8c) slice8cEraseZeroTests
-    pure (transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)
+    pure (newPackage : transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)

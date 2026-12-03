@@ -973,7 +973,7 @@ two incremental slices:
     can return a constructor whose field mentions the payload even if the
     package diverges. A rule that evaluates the scrutinee first fails the
     existing `eraseStepW` and `reflectStep` theorems for this case.
-  * The closed transport theorem for the scoped forall premise returns a target witness, a typed payload at the instantiated target schema, and equality of runtime erasures. Recover this view for arbitrary existential coercions, including a newtype around the existential itself, before adding general lexical opening.
+  * The closed transport theorem for the scoped forall premise returns a target witness, a typed payload at the instantiated target schema, and equality of runtime erasures. For a newtype `N s = exists a. F s a` with representational parameters, `transportNewRep` now recovers this view across wrapping, coercing the parameter, and unwrapping. Recover it for arbitrary existential coercions before adding general lexical opening.
   * Cover the two binder flags and both coercion roles with real Core.
     `Data.Exists.Dependent` reexports the package operations. The
     definitions of `withExists`, `mapExists`, and `uncurryExists` live in

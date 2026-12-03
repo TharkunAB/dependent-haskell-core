@@ -3,9 +3,10 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Transport a package payload using the universal premise of existential congruence.
-module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..)) where
+module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportNewRep (..)) where
 
 import DHCore.Dep.Complete (SameKindTag (..), rClosedAllSameKind)
+import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Eq (eqKind (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
 import DHCore.Dep.Meta (unreflectTyping)
@@ -13,9 +14,11 @@ import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
+import DHCore.Dep.Weaken (rcoWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
+import GHC.Internal.Tuple (Tuple2)
 
 {- | A closed package at the target schema. The two retained terms give
 the witness and the suspended payload. Erasing the payload gives exactly
@@ -77,3 +80,59 @@ transportScoped sig k1 k2 b2 co w e ws dc (KAll _ wk kb) kw de = case eqKind k1 
             SKFun ->
                 let rev = RCoSym co
                  in castPayload sig k2 b2 (TCast w rev) e (RCoSym (RCoInstArr rev w)) kb (KCast kw (RCSym dc)) de (RCSym (RCInstArr (RCSym dc) kw))
+
+{- | Wrap the source package through the symmetric newtype axiom, change
+the parameter by congruence, and use the forward target axiom.
+-}
+type NewParamPath :: Nat -> Ty -> Ty -> RCo -> RCo
+type NewParamPath n s1 s2 param = RCoTrans (RCoSym (RCoNew n [s1])) (RCoTrans (RCoCon n [RARep param]) (RCoNew n [s2]))
+
+{- | Transport through a newtype @N s = exists a. F s a@. Both arguments
+of @F@ and the parameter of @N@ have representational role. The result
+includes the coercion through @N@ and a suspended payload at the target
+schema. The parameter proof is weakened under the existential binder.
+-}
+transportNewRep ::
+    foreach (sig :: Sig) (n :: Nat) (f :: Nat) (flag :: ExistsFlag) (s1 :: Ty) (s2 :: Ty) (param :: RCo) (w :: Ty) (e :: Expr) ->
+    WfSig sig ->
+    RolesSig sig rt ->
+    Lookup rt n [RRep] ->
+    Lookup rt f [RRep, RRep] ->
+    Lookup sig n (MkNewDecl [KType] (TExists flag KType (tConApp f [TVar (Succ Zero), TVar Zero]))) ->
+    HasKind sig [] s1 KType ->
+    HasKind sig [] s2 KType ->
+    RCoHas sig [] param s1 s2 ->
+    HasKind sig [] (TAll (TTm (EMatch Unmatchable)) KType (tConApp f [shiftTy Zero s2, TVar Zero])) KType ->
+    HasKind sig [] w KType ->
+    HasType sig [] e (instTy (tConApp f [shiftTy Zero s1, TVar Zero]) w) ->
+    Tuple2
+        ( RCoHas
+            sig
+            []
+            (NewParamPath n s1 s2 param)
+            (TExists flag KType (tConApp f [shiftTy Zero s1, TVar Zero]))
+            (TExists flag KType (tConApp f [shiftTy Zero s2, TVar Zero]))
+        )
+        ( PackageView
+            sig
+            KType
+            (tConApp f [shiftTy Zero s2, TVar Zero])
+            (ECastR (EPack (TExists flag KType (tConApp f [shiftTy Zero s1, TVar Zero])) w e) (NewParamPath n s1 s2 param))
+        )
+transportNewRep sig n f _ s1 s2 param w e ws rs ln lf decl k1 k2 dc target kw payload =
+    let path =
+            RCTrans
+                (RCSym (RCNew decl (KArgsCons k1 KArgsNil)))
+                (RCTrans (RCCon rs ln (RCoArgsRep dc RCoArgsNil)) (RCNew decl (KArgsCons k2 KArgsNil)))
+        scoped = RCoAll (TTm (EMatch Unmatchable)) KType (RCoCon f [RARep (shiftRCo Zero param), RARep (RCoRefl (TVar Zero))])
+        scopedProof =
+            RCAll
+                (KTm TyMatch Refl)
+                WfKType
+                ( RCCon
+                    rs
+                    lf
+                    (RCoArgsRep (rcoWk sig Zero [] param InsZ dc) (RCoArgsRep RCRefl RCoArgsNil))
+                )
+     in case transportScoped sig KType KType (tConApp f [shiftTy Zero s2, TVar Zero]) scoped w e ws scopedProof target kw payload of
+            PackageView witness suspended kw2 de2 same -> (path, PackageView witness suspended kw2 de2 same)

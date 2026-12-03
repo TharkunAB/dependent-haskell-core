@@ -30,6 +30,14 @@ payload coercion. Its source is now the original payload type. The
 resulting payload has the same runtime erasure by reflexivity.
 `DHCore.Dep.Preserve.Package` states this boundary.
 
+For `N s = exists a. F s a`, `transportNewRep` weakens the
+representational parameter coercion under the witness binder. Congruence
+for `F` uses that coercion for its first argument and reflexivity for the
+witness. The scoped transport theorem then supplies the target payload
+and its runtime erasure. This construction needs the declared roles of
+both constructors. Its test casts through the newtype around the
+existential and observes a field of the transported payload.
+
 At `-O2`, inlining a flag-tag helper can suppress the source equation of
 its caller. In `repros/OptimizedFlagEquations`, the provider still exports
 the helper equation but loses the list-producing caller equation. The
