@@ -18,16 +18,22 @@ At a cast value it uses the adjusted target witness. An ordinary nested
 case on two observable witnesses retains both binders until the payload
 is demanded. `ImplicitVector.firstPassing` checks at both optimization
 levels. `rowLists` checks at `-O0`. Its optimized `toList` provider
-withholds its body. A repeated observable payload and lazy repacking at a
-changed observable index remain open.
+withholds its body. A repeated observable payload passed to a callback and lazy repacking at a
+changed observable index remain open. Exact repacking at the original two
+witnesses checks at both optimization levels. The native executable
+returns `True` for the recovered field and `False` when the source
+replaces it. Both source bindings reject their mutations.
 
 The final self-import result is pending. The separate `DHCore.Dep.Ends`
 run checks all 109 genuine bindings and rejects all 109 mutations. The
 case split in `ruleAtLookup` covers an empty context by contradiction.
 The importer only specializes an unboxed-unit join when it can identify
 the actual discriminated constructor at the jump. It checks every RHS
-that remains reachable. The fixed native corpus, broader native survey
-and per-binding totality audit run separately.
+that remains reachable. The fixed suite checks 72/128 native bindings and 9/9 local controls.
+The 57-input compiler survey checks 207/455 with zero failures or timeouts.
+On compiler `85da58eb0a` the 80-module audit classified 3,632/3,947
+standalone declarations as total (92.02%). It reported 301 unknown,
+14 partial and zero assumed. The count excludes 74 dictionary entries.
 
 Run `scripts/check.sh full` with the compiler and rebuilt database below.
 Run `python3 scripts/check-totality.py` for the per-binding verdicts.

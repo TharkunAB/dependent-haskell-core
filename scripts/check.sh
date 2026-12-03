@@ -508,7 +508,7 @@ done
 for lvl in $(ex_opts 0 2); do
   nested_case=$(run_dep_example "$ROOT/importer/examples/NestedIndexCase.hs" "$lvl") || { echo "$nested_case"; exit 1; }
   grep -q '^OK   leftFlag ::' <<<"$nested_case" && grep -q '^OK   leftFlag: the kernel rejects' <<<"$nested_case" &&
-    grep -q '^SKIP repeatPayload ' <<<"$nested_case" || {
+    grep -q '^OK   repeatPayload ::' <<<"$nested_case" && grep -q '^OK   repeatPayload: the kernel rejects' <<<"$nested_case" || {
     echo "$nested_case"; echo "FAIL NestedIndexCase.leftFlag at -O$lvl"; exit 1;
   }
 done

@@ -28,9 +28,16 @@ leftFlag pkg = case pkg of
 delay :: Nested -> Bool -> Bool
 delay p = \_ -> leftFlag p
 
--- | Returning a captured occurrence is outside the single-demand body.
+-- | Rebuild the original package from the two witnesses of the ordinary case.
 repeatPayload :: Nested -> (Bool, Nested)
 repeatPayload p = case p of
     G.Pack (type a) inner -> case inner of
         G.Pack (type b) row -> case row of
             Row (Label x) _ -> (x, G.Pack (type a) (G.Pack (type b) row))
+
+-- | Keep both witnesses but replace a constructor field in the new package.
+changePayload :: Nested -> Nested
+changePayload p = case p of
+    G.Pack (type a) inner -> case inner of
+        G.Pack (type b) row -> case row of
+            Row _ right -> G.Pack (type a) (G.Pack (type b) (Row (Label False) right))

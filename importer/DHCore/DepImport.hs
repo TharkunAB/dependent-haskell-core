@@ -2334,7 +2334,10 @@ trExpr env expr = case expr of
                                 dropAt n es
                                     | isJust (freshDecEs n es) = pure (substEs n (termRepl (ETy TMatchability)) es)
                                     | otherwise = unsupportedOpening
-                            matched <- trCase inner (Core.Var p2) cb result alts
+                            let observed = case pkg of
+                                    Core.Var root | isJust (bndOf root env) -> exactNestedRepack root witness payload w2 p2 cb alts
+                                    _ -> alts
+                            matched <- trCase inner (Core.Var p2) cb result observed
                             altsWithPayload <- case matched of
                                 ELet _ (EVar Zero) (ECase (EVar Zero) _ xs) -> dropAt Zero xs
                                 ECase (EVar Zero) _ xs -> pure xs
@@ -2459,6 +2462,36 @@ caseConsumer env consumer args payload = do
                             c@(Core.Case (Core.Var actual) _ _ _) | actual == payload -> Just c
                             _ -> Nothing
             _ -> Nothing
+
+{- Note [Repacking both observed witnesses]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The nested ordinary case opens a named package twice. Its two lazy
+bindings both erase to the original package. An exact nested repack also
+erases to that package when the case arm refers to the original field.
+The ordinary case binder names the same scrutinee in 'trCase'. Check the
+two schemas, both witness Ids and the final field Id before this rewrite.
+An arm can still build a new package with a different field or witness.
+-}
+
+-- | Recognize the original package in an ordinary nested case alternative.
+exactNestedRepack :: Id -> Var -> Id -> Var -> Id -> Id -> [Core.CoreAlt] -> [Core.CoreAlt]
+exactNestedRepack root outer innerPackage inner field caseBinder = map arm
+  where
+    private = [root, outer, innerPackage, inner, field, caseBinder]
+    arm a@(Core.Alt dc bs rhs)
+        | any (`elem` private) bs = a
+        | otherwise = Core.Alt dc bs (go rhs)
+    go (Core.Pack outerTy (R.TyVarTy a) (Core.Pack innerTy (R.TyVarTy b) (Core.Var x)))
+        | a == outer
+        , b == inner
+        , x == field || x == caseBinder
+        , outerTy `eqType` idType root
+        , innerTy `eqType` idType innerPackage =
+            Core.Var root
+    go (Core.App f x) = Core.App (go f) (go x)
+    go (Core.Lam b e) | b `notElem` private = Core.Lam b (go e)
+    go (Core.Case e b ty as) | b `notElem` private = Core.Case (go e) b ty (map arm as)
+    go e = e
 
 -- | Replace exact repacks and direct payload demands under applications and lambdas.
 lexicalBody :: Var -> Id -> R.Type -> Core.CoreExpr -> Maybe Core.CoreExpr
