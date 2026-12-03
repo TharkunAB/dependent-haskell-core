@@ -51,9 +51,9 @@ module DHCore.Dep.Erase (
 ) where
 
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Reflect (shiftCohRepl)
 import DHCore.Dep.Sig (Lookup (..))
 import DHCore.Dep.Step
-import DHCore.Dep.StepLemmas (shiftCohRepl)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Untyped
 import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))

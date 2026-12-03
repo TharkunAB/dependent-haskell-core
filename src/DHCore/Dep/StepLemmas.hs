@@ -88,7 +88,6 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Params (
-    shiftCohRepl (..),
     shiftNthTy (..),
     shiftParamsKindU (..),
     shiftParamsListU (..),
@@ -103,6 +102,7 @@ import DHCore.Dep.Params (
     substUnreflect (..),
     substUnreflects (..),
  )
+import DHCore.Dep.Reflect (allTagTmLenShift (..), shiftCohRepl (..), shiftReflect (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Step
 import DHCore.Dep.Syntax
@@ -112,67 +112,6 @@ import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-
--- | A shift moves into the type form of an expression.
-shiftReflect :: foreach (c :: Nat) (e :: Expr) -> shiftTy c (reflect e) :~: reflect (shiftE c e)
-shiftReflect _ (EVar _) = Refl
-shiftReflect c (ECon d i ts ord xs kos es) = shiftReflectCon c d i ts ord xs kos es
-shiftReflect _ (ELam _ _) = Refl
-shiftReflect _ (ELamR _ _) = Refl
-shiftReflect _ (EApp _ _) = Refl
-shiftReflect _ (ETLam _ _) = Refl
-shiftReflect _ (ETApp _ _) = Refl
-shiftReflect _ (ECoLam _ _ _) = Refl
-shiftReflect _ (ECoApp _ _) = Refl
-shiftReflect _ (EPack _ _ _) = Refl
-shiftReflect _ (ECast _ _) = Refl
-shiftReflect _ (ECastR _ _) = Refl
-shiftReflect _ (ECase _ _ _) = Refl
-shiftReflect _ (ECaseR _ _ _ _ _) = Refl
-shiftReflect _ (ELet _ _ _) = Refl
-shiftReflect _ (EFix _ _) = Refl
-shiftReflect _ (ETy _) = Refl
-shiftReflect _ (EAbsurd _ _) = Refl
-
--- | A shift keeps the tag check for vanilla constructors.
-allTagTmLenShift ::
-    foreach (c :: Nat) (ord :: List SlotTag) (es :: List Expr) ->
-    allTagTmLen ord (shiftEs c es) :~: allTagTmLen ord es
-allTagTmLenShift _ [] [] = Refl
-allTagTmLenShift _ [] (_ : _) = Refl
-allTagTmLenShift _ (TagTy : _) _ = Refl
-allTagTmLenShift _ (TagTyK : _) _ = Refl
-allTagTmLenShift _ (TagTyArr : _) _ = Refl
-allTagTmLenShift _ (TagCo : _) _ = Refl
-allTagTmLenShift _ (TagRet : _) _ = Refl
-allTagTmLenShift _ (TagTm : _) [] = Refl
-allTagTmLenShift c (TagTm : ord) (_ : es) = allTagTmLenShift c ord es
-
--- | 'shiftReflect' on a list of expressions.
-shiftReflects ::
-    foreach (c :: Nat) (es :: List Expr) ->
-    shiftTys c (reflects es) :~: reflects (shiftEs c es)
-shiftReflects _ [] = Refl
-shiftReflects c (e : es) = case shiftReflect c e of
-    Refl -> case shiftReflects c es of
-        Refl -> Refl
-
--- | 'shiftReflect' on the dispatch of 'reflectCon'.
-shiftReflectConFlag ::
-    foreach (c :: Nat) (b :: Bool) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) ->
-    shiftTy c (reflectConFlag b d i ts ord es) :~: reflectConFlag b d i (shiftTys c ts) ord (shiftEs c es)
-shiftReflectConFlag c True _ _ _ _ es = case shiftReflects c es of
-    Refl -> Refl
-shiftReflectConFlag _ False _ _ _ _ _ = Refl
-
--- | 'shiftReflect' for a constructor.
-shiftReflectCon ::
-    foreach (c :: Nat) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
-    shiftTy c (reflectCon d i ts ord xs kos es) :~: reflectCon d i (shiftTys c ts) ord (shiftTys c xs) (shiftCos c kos) (shiftEs c es)
-shiftReflectCon c d i ts ord [] [] es = case allTagTmLenShift c ord es of
-    Refl -> shiftReflectConFlag c (allTagTmLen ord es) d i ts ord es
-shiftReflectCon _ _ _ _ _ (_ : _) _ _ = Refl
-shiftReflectCon _ _ _ _ _ [] (_ : _) _ = Refl
 
 {- | A coherent substitution moves into the type form of an expression.
 See Note [Coherent replacements] in "DHCore.Dep.Syntax".

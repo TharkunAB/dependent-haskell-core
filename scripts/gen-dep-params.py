@@ -154,6 +154,7 @@ module DHCore.Dep.Params (
 
 import DHCore.Arith
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Reflect (shiftCohRepl (..), shiftReflect (..))
 import DHCore.Dep.Scoped
 import DHCore.Dep.Syntax
 import DHCore.Type (shiftVar (..), thick (..))
@@ -197,66 +198,6 @@ tagsTmTysSubstParamsD _ _ [] = Refl
 tagsTmTysSubstParamsD d ts (_ : fs) = case tagsTmTysSubstParamsD d ts fs of
     Refl -> Refl
 
--- | A shift moves into 'reflect' (helper for 'shiftCohRepl').
-shiftReflectLocal :: foreach (c :: Nat) (e :: Expr) -> shiftTy c (reflect e) :~: reflect (shiftE c e)
-shiftReflectLocal _ (EVar _) = Refl
-shiftReflectLocal c (ECon d i ts ord xs kos es) = shiftReflectConLocal c d i ts ord xs kos es
-shiftReflectLocal _ (ELam _ _) = Refl
-shiftReflectLocal _ (ELamR _ _) = Refl
-shiftReflectLocal _ (EApp _ _) = Refl
-shiftReflectLocal _ (ETLam _ _) = Refl
-shiftReflectLocal _ (ETApp _ _) = Refl
-shiftReflectLocal _ (ECoLam _ _ _) = Refl
-shiftReflectLocal _ (EPack _ _ _) = Refl
-shiftReflectLocal _ (ECoApp _ _) = Refl
-shiftReflectLocal _ (ECast _ _) = Refl
-shiftReflectLocal _ (ECastR _ _) = Refl
-shiftReflectLocal _ (ECase _ _ _) = Refl
-shiftReflectLocal _ (ECaseR _ _ _ _ _) = Refl
-shiftReflectLocal _ (ELet _ _ _) = Refl
-shiftReflectLocal _ (EFix _ _) = Refl
-shiftReflectLocal _ (ETy _) = Refl
-shiftReflectLocal _ (EAbsurd _ _) = Refl
-
-allTagTmLenShiftLocal :: foreach (c :: Nat) (ord :: List SlotTag) (es :: List Expr) -> allTagTmLen ord (shiftEs c es) :~: allTagTmLen ord es
-allTagTmLenShiftLocal _ [] [] = Refl
-allTagTmLenShiftLocal _ [] (_ : _) = Refl
-allTagTmLenShiftLocal _ (TagTy : _) _ = Refl
-allTagTmLenShiftLocal _ (TagTyK : _) _ = Refl
-allTagTmLenShiftLocal _ (TagTyArr : _) _ = Refl
-allTagTmLenShiftLocal _ (TagCo : _) _ = Refl
-allTagTmLenShiftLocal _ (TagRet : _) _ = Refl
-allTagTmLenShiftLocal _ (TagTm : _) [] = Refl
-allTagTmLenShiftLocal c (TagTm : ord) (_ : es) = allTagTmLenShiftLocal c ord es
-
-shiftReflectsLocal :: foreach (c :: Nat) (es :: List Expr) -> shiftTys c (reflects es) :~: reflects (shiftEs c es)
-shiftReflectsLocal _ [] = Refl
-shiftReflectsLocal c (e : es) = case shiftReflectLocal c e of
-    Refl -> case shiftReflectsLocal c es of
-        Refl -> Refl
-
-shiftReflectConFlagLocal ::
-    foreach (c :: Nat) (b :: Bool) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) ->
-    shiftTy c (reflectConFlag b d i ts ord es) :~: reflectConFlag b d i (shiftTys c ts) ord (shiftEs c es)
-shiftReflectConFlagLocal c True _ _ _ _ es = case shiftReflectsLocal c es of
-    Refl -> Refl
-shiftReflectConFlagLocal _ False _ _ _ _ _ = Refl
-
-shiftReflectConLocal ::
-    foreach (c :: Nat) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
-    shiftTy c (reflectCon d i ts ord xs kos es) :~: reflectCon d i (shiftTys c ts) ord (shiftTys c xs) (shiftCos c kos) (shiftEs c es)
-shiftReflectConLocal c d i ts ord [] [] es = case allTagTmLenShiftLocal c ord es of
-    Refl -> shiftReflectConFlagLocal c (allTagTmLen ord es) d i ts ord es
-shiftReflectConLocal _ _ _ _ _ (_ : _) _ _ = Refl
-shiftReflectConLocal _ _ _ _ _ [] (_ : _) _ = Refl
-
--- | Shifting a coherent replacement keeps it coherent.
-shiftCohRepl ::
-    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
-    shiftRepl c (cohRepl k0 e0) :~: cohRepl (shiftCo c k0) (shiftE c e0)
-shiftCohRepl c _ e0 = case shiftReflectLocal c e0 of
-    Refl -> Refl
-
 -- | Iterated shifting of a coherent replacement keeps it coherent.
 shiftReplNCoh ::
     foreach (n :: Nat) (k0 :: Co) (e0 :: Expr) ->
@@ -293,7 +234,7 @@ shiftUR ::
     foreach (c :: Nat) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     unreflect (reflect (shiftE c e0)) :~: shiftE c e0
-shiftUR c e0 ur = case shiftReflectLocal c e0 of
+shiftUR c e0 ur = case shiftReflect c e0 of
     Refl -> case shiftUnreflect c (reflect e0) of
         Refl -> case ur of
             Refl -> Refl

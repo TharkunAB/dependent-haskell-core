@@ -947,7 +947,7 @@ two incremental slices:
   * Add `RoleExpr`/`RoleExprs` and `RTCast`/`RTTm` in `DHCore.Dep.Typing`, `DHCore.Dep.Roles`, `DHCore.Dep.Par`, `DHCore.Dep.Complete`, and `DHCore.Dep.Force` so parameters inside `TTm` at nominal/representational positions receive `RNom` while phantom type-constructor arguments still shield `TTm`.
   * Remove `hasTm*`/`closedTy` guards in `DHCore.DepImport`, add local top-level function inlining (`stLocalDefs`/`stLocalSourceTcs`) for declarations referencing module-local functions, and add `unSubNomCo` for nominal `SelTyCon` projections through `SubCo`.
   * Add compile-time (`wfTmSlotSig`), runtime (`sigSlice8c`), and real-Core (`importer/examples/DepSlotTm.hs`) tests, and expand `scripts/import-selfhost.sh` across `Data.Sequence.Dependent` (`67/71`), `Data.Tree.AVL.Dependent` (`20/21`), `Data.Tree.RedBlack.Dependent` (`19/23`), `Data.Algebra.Dependent` (`54/68`), `Data.Iso.Dependent` (`42/51`), `Data.Heap.Dependent` (`16/20`), `Data.Queue.Dependent`, `Data.Deque.Dependent`, `Data.Tree.BST.Dependent`, `Data.Map.Dependent`, and `Data.Set.Dependent`.
-* **Slice 8d-exists (WIP): First-class existential types and packages.**
+* **Slice 8d-exists (formation, introduction, and discard verified): First-class existential types and packages.**
   * Preserve the explicit or implicit Core binder flag in `TExists flag k b`.
     The witness is in scope in the payload type. `CoExists` and `RCoExists`
     lift equality between well-kinded universal endpoints at the same role.
@@ -973,7 +973,8 @@ two incremental slices:
     definitions of `withExists`, `mapExists`, and `uncurryExists` live in
     `GHC.Exists`; each also quantifies over kinds and matchability.
 * **Slice 8d-match: Matchability flags (Proposal #378).**
-  * Add `MatchFlag = Matchable | Unmatchable` on `TArr`/`TPi`/`KFun`, update `Apart` and injective decomposition rules, and preserve GHC's `%M`/`%U` flags in `DHCore.DepImport`.
+  * Require rigid datatype heads for nominal application projection and application-head apartness. Admit variable-head projections when both heads have checked matchable kinds. Forward congruence needs no inverse evidence.
+  * Preserve matchability on ordinary arrows, kind arrows, and foralls, including variable or computed flags. Preserve the visibility of the `DepFunTy` binder separately. A visible vacuous dependent arrow normalizes to an ordinary arrow in GHC.
 * **Slice 8d-prim: Unboxed primitives and literals.**
   * Add `PInt`/`PChar`, `LInt`/`LChar`, `TPrim`/`ELit`/`ECaseLit`, `ApartLit`, and `SLitCase` to the kernel, and translate `Int#`/`Char#` literals and literal `case` expressions in `DHCore.DepImport`.
 * **Slice 8e: Pico `Co_Case` (thesis Figure 5.10).**
@@ -992,7 +993,7 @@ two incremental slices:
   * Add consistent type/constraint family axiom declarations to `Sig` with a decidable consistency check in `WfSig` (non-overlapping LHS for open families, apartness for closed families).
   * Unlocks `CatObj` (`Data.Category.Functor.Dependent`, `Data.Category.Monad.Dependent`) and open/closed type families in `DHCore.DepImport`.
 * **Slice 9d: General kind polymorphism and unsaturated/non-vanilla promoted constructors.**
-  * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, and promoted `ClassAppTy`.
+  * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, `ClassAppTy`, and scoped evidence in `DepDictTy` (including signed numeric evidence and partial applications).
 * **Slice 9e: Levity/multiplicity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), arrow multiplicities, unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, pure `PrimOp` rules).
   * Non-phantom `UnivCo` (`unsafeCoerce#`, plugin/hole coercions) and impure `IO`/FFI primops remain permanently outside the sound kernel by design.

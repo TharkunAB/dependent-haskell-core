@@ -4,9 +4,11 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-Status below is on rev `17a91696fa` (Wave 17, GHC 10.1.20261115.1): 0 open fork issues, 1 stock GHC (`#15450`), 39 changed.
+On revision `85da58eb0a`, 40 of 42 examples changed relative to their
+recorded diagnostics. `DepMatchApp` and `OptimizedFlagEquations` still
+reproduce. The table gives earlier revision-specific results where marked.
 
-| Repro | Kind | Status (`17a91696fa`) | Summary |
+| Repro | Kind | Status | Summary |
 | --- | --- | --- | --- |
 | `PolyRecAccumNotCertified.hs` | limitation | fixed (compiles) | A recursive call on a nested type that changes the index and also changes another argument is not certified (GHC-68947). |
 | `NonRecIndexedNotCertified/` | limitation | fixed (compiles) | A non-recursive function on a `Nat`-indexed datatype gets no source table, so other modules cannot reduce it in types at -O0. |
@@ -21,7 +23,8 @@ Status below is on rev `17a91696fa` (Wave 17, GHC 10.1.20261115.1): 0 open fork 
 | `RetainedReflGiven.hs` | bug | fixed (compiles) | A Given `k ~ KB b` from a `Refl` between a retained variable and a constructor term is not used, also without a term function (GHC-05617). |
 | `RetainedFieldOrderLint.hs` | bug (Core Lint) | fixed (compiles) | A match on a constructor with a retained field fails Core Lint after desugaring when the field types mention the type parameters in another order than the declaration. |
 | `ClosedEvalNumeral/` | limitation | changed (numeral now reduces to `S Z`; fails GHC-83865 because `Provider` lacks `addTwo (..)`) | The closed compile-time evaluator rejects a numeral argument at kind `Nat` ("The operand has kind Natural"). |
-| `ClosedEvalNestedNumeral/` | limitation | reproduces on `17a91696fa` and `72a72fbbf7` | With the function body exported, a closed call reduces on an explicit successor but stays stuck on the same numeral inside a constructor. Compile the client with and without `-DNUMERAL`. |
+| `ClosedEvalNestedNumeral/` | limitation | fixed on `85da58eb0a` (reproduced on `17a91696fa` and `72a72fbbf7`) | With the function body exported, a closed call reduces on an explicit successor but stays stuck on the same numeral inside a constructor. Compile the client with and without `-DNUMERAL`. |
+| `OptimizedFlagEquations/` | source tables | reproduces on `85da58eb0a` | At `-O2` an open equation for a function returning a singleton list loses its source axiom when GHC inlines the element conversion. Both `-O0` and `NOINLINE` on the conversion at `-O2` pass. |
 | `KindPolyRetained.hs` | limitation | fixed (`f6670ee449`, compiles) | A retained field of a kind-variable type that appears in the result type (`Is :: foreach (y :: a) -> Is y`) is rejected (GHC-83605). |
 | `GeneratedInaccessible.hs` | bug (diagnostics) | fixed (`06c5df8c9a`, compiles) | Nested constructor patterns on a retained argument give `-Winaccessible-code` warnings for generated case alternatives, with generated names. |
 | `TotalityVsCertification/` | limitation | changed (mutual recursion now reports `total`; cross-module without `-fwrite-totality` still unknown) | `-ddump-totality` reports mutual recursion and calls of imported functions as unknown, but the source-table certifier accepts the same functions. |

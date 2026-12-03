@@ -220,7 +220,10 @@ kArr k1 k2 = KFun k1 (shiftKind Zero k2)
 data ExistsFlag = ExplicitExists | ImplicitExists
     deriving (Eq, Show)
 
--- | Distinguish the two existential forms in coercion erasure.
+{- | Distinguish the two existential forms in coercion erasure.
+Keep this call in optimized Core so GHC can check the equations for 'DHCore.Dep.Erase.eraseTy'.
+-}
+{-# NOINLINE existsFlagTag #-}
 existsFlagTag :: ExistsFlag -> Nat
 existsFlagTag ExplicitExists = Zero
 existsFlagTag ImplicitExists = Succ Zero

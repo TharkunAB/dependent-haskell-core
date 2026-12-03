@@ -48,6 +48,17 @@ if ! (cd "$DIR/ClosedEvalNestedNumeral" && "$GHC" -package-env - \
   exit 1
 fi
 check ClosedEvalNestedNumeral "GHC-83865" ClosedEvalNestedNumeral --make -O0 -dynamic-too -DNUMERAL Client.hs
+
+for variant in O0 O2; do
+  extra=()
+  if [[ $variant == O2 ]]; then extra=(-DKEEP_TAG); fi
+  if ! (cd "$DIR/OptimizedFlagEquations" && "$GHC" -package-env - \
+    -outputdir "$WORK/OptimizedFlagEquations-$variant" --make "-$variant" "${extra[@]}" Client.hs >/dev/null); then
+    echo "FAIL       OptimizedFlagEquations control at -$variant"
+    exit 1
+  fi
+done
+check OptimizedFlagEquations "GHC-83865" OptimizedFlagEquations --make -O2 Client.hs
 check LocalClosedEval "U:addTwo" LocalClosedEval -O0 -dynamic-too -c Local.hs
 check KindPolyRetained "GHC-83605" . -fno-code KindPolyRetained.hs
 check ConstantInRhsNotCertified "GHC-70565" ConstantInRhsNotCertified --make -O0 Client.hs

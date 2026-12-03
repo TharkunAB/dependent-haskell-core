@@ -2,7 +2,24 @@
 
 What Dependent Haskell made easy, what was awkward, and the compiler
 limitations and bugs that this spike found. Compiler: the Dependent Haskell
-fork (TharkunAB/dependent-ghc, branch `dependent-haskell`, GHC 10.1; current verified rev `a8b0343c50`).
+fork (TharkunAB/dependent-ghc, branch `dependent-haskell`, GHC 10.1; current verified rev `85da58eb0a`).
+
+## Native existential packages
+
+The fork records a binder flag and a declared package schema. The kernel
+retains both so the importer can check the witness kind and payload type
+against the declaration. Congruence lifts equality of the universal
+endpoints at the same role. The kernel has no inverse existential projection.
+Runtime erasure drops the witness and schema. An unused opening becomes
+a lazy let, even when the scrutinee diverges. A general opening also needs a
+scoped witness for occurrences in types.
+
+At `-O2`, inlining a flag-tag helper can suppress the source equation of
+its caller. In `repros/OptimizedFlagEquations`, the provider still exports
+the helper equation but loses the list-producing caller equation. The
+open client proof passes at `-O0` and with `NOINLINE` at `-O2`. The
+same pragma on `existsFlagTag` keeps the kernel's erasure equations
+available to downstream proofs.
 
 ## Easy
 

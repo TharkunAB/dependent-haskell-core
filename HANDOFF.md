@@ -1,83 +1,58 @@
 # Handoff (2026-12-03)
 
-## Paused for compiler profiling
+## Verified existential formation, package introduction and lazy discard
 
-Implementation and verification stopped on 2026-12-03 at Matti's request.
-All three running project builds were cancelled and their build scopes
-terminated. Four queued jobs were removed. Resume after the profiling
-handoff. The last fully verified public commit is `f27b28c` (slice 8c).
-The following commits on local `main` are WIP.
+Compiler `85da58eb0a` and dependent-libraries `bf6f7f5` passed the
+full gate. Both optimization levels passed 336/336 kernel checks with
+Core and STG lint. The six closed compile-time propositions passed.
+Self-hosting checked 1,665 bindings across 107 runs of 81 modules and
+rejected all 1,426 mutations. All 11 negative controls passed. The
+interface audit found zero unexpected quantified function variables.
 
-| Commit | Contents | Verification at pause |
-| --- | --- | --- |
-| `7903249` | Split the single-step erasure proof and preservation inversion lemmas. Simplify application-head checking and add a separate build directory and package database. | Both dependency modes passed 311/311 tests at `-O0`. The package build also passed `CompileTime.hs`. Both full runs stopped during `-O2`. |
-| `88b083e` | Preserve both existential binder flags. Check formation and forward nominal and representational congruence, including both endpoint kinds. Add real Core and 16 kernel tests. | Focused interface checks passed for syntax, endpoints, typing, step lemmas, checker, consistency erasure, parallel reduction, consistency, and both importer entry points. The fresh package-mode preflight stopped at module 15/46. The new tests and full gate remain pending. |
-| `b78f058` | Add native package introduction, the retained package cast, and lazy discard in the importer. Add kernel tests, a raw Core probe, and the opening proof obligations in `test/DepOpen.hs`. | Five raw inputs passed GHC Core Lint. The source fixture compiled at `-O0` and `-O2` after specifying the witness kind. The standalone opening proofs passed against the preceding kernel interfaces. The integrated package rules and importer probe still need compilation and execution. |
+The kernel checks explicit and implicit existential binders, forward
+nominal and representational existential congruence, and package
+introduction. It preserves representational casts around package values.
+The importer handles an arbitrary package when the continuation discards
+both binders. The raw Core probe covers a divergent discarded scrutinee
+and a witness used only in an annotation.
 
-### Build comparison and caches
+The single-step erasure proof, preservation inversion, and reflection
+lemmas now live in separate modules. `DHCore.Dep.Reflect` has the
+reflection and weakening equations shared by erasure and step proofs.
+The new split removes a dependency from consistency erasure to the step
+lemmas. Its independent build-time benefit on this compiler is unmeasured.
 
-With four jobs, the erasure theorem and its prerequisites built in
-1,886.72 seconds before the split (42 modules) and 1,376.25 seconds after
-it (44 modules). Both runs used compiler `17a91696fa`, the same library
-sources, `-O0 -dynamic-too`, and Core/STG lint. The 27.1% elapsed-time
-reduction is one comparison on a shared machine. After the split,
-`Eval.o` finished 2m47s before `Preserve.o`. The two previously finished
-in the reverse order.
+### Reproduce this checkpoint
 
-Keep the compatible source-mode objects in `_build/O0` and `_build/O2`.
-The side build uses compiler `72a72fbbf7` and dependent-libraries
-`bf6f7f5`. It built static and dynamic versions of dependent-base, dependent-math,
-and dependent-transformers. Its consumer checks passed. The full gate
-and reuse of the side objects from this checkout remain pending. Both
-compiler revisions use interface version 84.
-
-For the side build on this host, set `DHCORE_GHC` to the pinned compiler
-and run the following from the repository root through the build queue
-after the pause ends. For source-mode verification, unset both variables
-below and retain the sibling source checkout at the stated revision.
+Select the compiler revision above with `DHCORE_GHC`. This gate used
+the freshly rebuilt static and dynamic package database. Run from the
+repository root with the five sibling library source paths configured as
+in `scripts/ghc.sh`. The previous compatible cache can still serve other
+builds.
 
 ```sh
-export DHCORE_BUILD_DIR="$PWD/_build/wave18-72a72fbbf7/core"
-export DHCORE_PACKAGE_DB="$PWD/_build/wave18-72a72fbbf7/cabal/packagedb/ghc-10.1.20261115.1"
-scripts/check.sh fast
+export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/refactor"
+export DHCORE_PACKAGE_DB="$PWD/_build/wave19-85da58eb0a/cabal/packagedb/ghc-10.1.20261115.1"
 scripts/check.sh full
+repros/check-repros.sh
 ```
-
-For the profiler or a bisect, use the relevant WIP commit above in an
-isolated checkout with its own output directory. Changing GHC's
-`-outputdir` also changes the stub include path in its flag fingerprint.
-Copying object files to another output directory can trigger a full
-recompile. The local coordinator notes contain the queue receipts
-and scratch paths.
 
 ### Next proof and importer work
 
-1. Compile and run the WIP package checker and its raw importer probe.
-   The probe tests the translated de Bruijn indices and discarding a
-   looping package. Preserve the controls where either binder occurs,
-   including a witness used only in an annotation.
-2. The approved next form is `EUnpackPack schema w payload body` for a
-   syntactically visible package. Check the original body under its
-   abstract witness and payload. The result type must be independent of
-   both. Substitute the witness under the payload binder at index 1,
-   then substitute the unevaluated payload at index 0. The proposed
-   constructor and reduction rule are still to implement. The preservation
-   and runtime erasure equations are in `test/DepOpen.hs`.
-3. Runtime erasure must take exactly one lazy `RSLet` step. In the
-   parallel-reduction consistency model, retain the witness, substitute
-   it at index 1 inside a `ULam`, and apply that lambda to the payload.
-   This permits a single `PNBeta`. Retain `CRVPack` for values cast by
-   arbitrary representational evidence, including newtype casts.
-4. General opening over an opaque package with a body that captures the
-   payload remains open. A scrutinee-first step forces a divergent
-   package even when the body returns a lambda or constructor. A
-   reifiable witness projection at an index kind conflicts with
-   `unreflectTyping`. Keep the witness scoped and preserve
-   `eraseStepW` and `reflectStep`.
-5. Continue with 8d-match, 8d-prim, 8e, 8f, and slice 9 in plan order.
-   Run the full gate before publishing another checkpoint.
+1. Open a visible package. Check its body under the abstract witness and
+   payload at a result type independent of both binders. Substitute the
+   witness at index 1 and the unevaluated payload at index 0. Match one
+   runtime let step and one parallel beta step. Include the single-use
+   package alias emitted by the simplifier.
+2. General opening must handle a continuation that returns a lambda or
+   constructor containing the payload of a divergent package. It must
+   also preserve lexical witness scope through casts and keep the forward
+   and converse erasure theorems.
+3. Restrict inverse application projection and head apartness to proven
+   rigid spines. Then admit projections from abstract heads with checked
+   matchable kinds. Continue with 8d-prim, 8e, 8f, and slice 9 in plan order.
 
-## Last fully verified checkpoint
+## Historical checkpoint before existential types
 
 Slice 8c passed the full `scripts/check.sh` gate with compiler `17a91696fa`
 and dependent-libraries `37cef2b`. Both optimization levels passed all
@@ -117,8 +92,8 @@ Recent verified highlights:
 
 ## Next, in the order of PLAN.md
 
-1. **Slice `8d-exists` (WIP):** See the local commit table and next proof above. The full milestone and general lazy opening remain pending.
-2. **Slice `8d-match`:** Matchability flags (`MatchFlag = Matchable | Unmatchable`) on `TArr`/`TPi`/`KFun` (Proposal #378), updating `Apart` and injective decomposition + preserving `%M`/`%U` in `DepImport.hs`.
+1. **Slice `8d-exists` (WIP):** Formation, package introduction, and lazy discard passed. Visible and general opening are the next proof steps.
+2. **Slice `8d-match`:** Preserve matchability in kinds, ordinary arrows and foralls. Preserve dependent-function binder visibility separately. Require evidence for inverse projection and apartness.
 3. **Slice `8d-prim`:** Unboxed primitives and literals (`PInt`/`PChar`, `LInt`/`LChar`, `TPrim`/`ELit`/`ECaseLit`, `ApartLit`, `SLitCase`) + `Int#`/`Char#` literals and literal `case` in `DepImport.hs`.
 4. **Slice `8e`:** Pico `Co_Case` (thesis Figure 5.10).
 5. **Slice `8f`:** Scope-indexed syntax migration (`Fin n` de Bruijn indices, see `PLAN.md`).
@@ -126,16 +101,16 @@ Recent verified highlights:
    - `9a`: Representational equality constraints (`~R#` / `Coercible`), `CoVar` in constructors, `forall` over coercions.
    - `9b`: Heterogeneous equality / `KindCo`, non-reflexive `ForAllCo` kind coercions, and general Pico expression congruence (`Co_Lam`, `Co_Fix`, `Co_Let`).
    - `9c`: Open and closed type/constraint families (`AxiomCo` with decidable consistency check in `WfSig`; unlocks `CatObj` in `Data.Category.Functor.Dependent` / `Data.Category.Monad.Dependent`).
-   - `9d`: General kind polymorphism (`KVar`, lifting `Type`-only monomorphisation), unsaturated/curried and non-vanilla promoted constructors, promoted `ClassAppTy`.
+   - `9d`: General kind polymorphism (`KVar`, lifting `Type`-only monomorphisation), unsaturated/curried and non-vanilla promoted constructors, `ClassAppTy` and scoped `DepDictTy` evidence.
    - `9e`: Levity/multiplicity polymorphism (`RuntimeRep`, arrow multiplicities), unboxed tuples/sums, and remaining pure primitives (`Word#`, `Double#`, `Float#`, `Addr#`, pure `PrimOp`s). Non-phantom `UnivCo` and impure `IO`/FFI primops stay outside the sound kernel by design.
 
 ## How to run
 
-- **Compiler:** use `72a72fbbf7` for the next checkpoint. Select a separate build directory after an incompatible interface-format change.
+- **Compiler:** use `85da58eb0a` for the next checkpoint. Select a separate build directory after an incompatible interface-format change.
 - **Fast dev gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh fast`. Shares one `-O0 -dynamic-too` build (`-j4`) across kernel tests, `CompileTime.hs`, both importers (`both` mode compiles each module once for plain + mutate), `-O0` examples, and all 11 negative controls.
 - **Full milestone gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh` (or `scripts/check.sh full`). Adds `-O2 -dcore-lint -dstg-lint` (`-j4`), multi-opt examples, `scripts/import-selfhost.sh` (parallel `-O0`/`-O1` with `both` mode), and the exact `TyVarTrap` `.hi` audit. Run as a queued memory-capped job, and do not edit the tree while it runs.
 - **Importers:** `scripts/import.sh FILE [OPT ...]` (plain kernel) and `scripts/import-dep.sh FILE [OPT ...]` (second kernel).
-- **Repros:** `DHCORE_GHC=<ghc> repros/check-repros.sh` checks the recorded markers for 41 compiler examples.
+- **Repros:** `DHCORE_GHC=<ghc> repros/check-repros.sh` checks the recorded markers for 42 compiler examples.
 - **Single module check:** `scripts/ghc.sh O0 --make -O0 -dynamic-too -c src/DHCore/Dep/X.hs` (reuses `_build/O0` without triggering unnecessary rebuilds).
 - **Generated modules** (update `CTORS` tables and regenerate whenever `Kind`, `Ty`, `Co`, `RCo`, `RArg`, or `Expr` constructors change):
   - `scripts/gen-dep-lemmas.py > src/DHCore/Dep/Lemmas.hs`;
@@ -148,7 +123,11 @@ Recent verified highlights:
 
 ## Compiler notes and conventions
 
-Compiler `72a72fbbf7` accepts term numerals at all eight retained type-head construction sites. The nested closed-evaluation case in `repros/ClosedEvalNestedNumeral` still fails on this revision. Keep the explicit constructors in `test/CompileTime.hs` until the repro and the actual propositions both pass on the replacement compiler.
+Compiler `85da58eb0a` checks the 36 ordinary numerals in the six
+`CompileTime.hs` propositions when the `Nat` constructors are in scope.
+The earlier nested-numeral repro now compiles. The optimized flag
+helper repro in `repros/OptimizedFlagEquations` explains the
+`NOINLINE existsFlagTag` pragma.
 
 - **Export rule:** write `f (..)` for each exported function of a dependent module so importers can reduce it in types.
 - **No-change rebuilds with `-fno-code`** recompile all modules ("[Missing bytecode]"); use `--make -O0 -dynamic-too -c` for fast incremental checks, and delete `_build/` after any compiler `hiVersion` bump.
