@@ -995,7 +995,12 @@ two incremental slices:
     binder. A one-layer head case can also pass the original payload to a
     continuation after the scrutinee has exposed its real witness. The
     checked trace authenticates the target witness for every later use.
-    Repacking with a new observable index before demand remains open.
+    A subsequent ordinary selector can observe a transformed package
+    before the original field is demanded. Check the actual producer and
+    observer in their respective scopes. Each typed step in the finite
+    certificate has a runtime counterpart or exits the private scope
+    with exact erasure equality. Check the final expression in the outer
+    context. Standalone transformed repacking remains open.
   * Specialize the actual `GHC.Exists` unfoldings at a type-returning
     function kind while preserving open predicate and matchability
     parameters. At an abstract witness kind a known continuation can ignore

@@ -4,6 +4,19 @@ What Dependent Haskell made easy, what was awkward, and the compiler
 limitations and bugs that this spike found. Compiler: the Dependent Haskell
 fork (TharkunAB/dependent-ghc, branch `dependent-haskell`, GHC 10.1; current verified rev `85da58eb0a`).
 
+## Checking a selector on a transformed package
+
+A constructor can retain the original package as a lazy field after
+changing its index. An ordinary selector can return a different field
+before it demands the original package. The certificate checks the
+producer under both private binders and checks the observer under its
+package argument. It follows the constructor selection and binder beta
+steps. Scope exit requires the complete result to check outside both
+binders. The importer keeps a lazy binding for the original package.
+The native vector fixture returns the given head on a divergent tail.
+A selector that returns a closure over the private field needs a separate
+proof.
+
 ## Private package witnesses
 
 A delayed field occurrence can outlive its lexical unpack. It keeps both the

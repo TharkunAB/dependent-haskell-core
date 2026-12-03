@@ -2,7 +2,7 @@
 
 ## Slice 8 checkpoint in progress
 
-The combined tree passed all 613 kernel checks at `-O0` and `-O2` with
+The earlier combined tree at `f3788bb` passed all 613 kernel checks at `-O0` and `-O2` with
 Core and STG lint. The importer checks all 19 specialized `GHC.Exists`
 clients at `-O0`, `-O1` and `-O2`. All 19, 18 and 18 applicable mutations
 reject. `DepFunctionWitness` checks 6/6 at `-O0` and 9/11 at `-O2`.
@@ -26,8 +26,12 @@ withholds its body. After an ordinary
 case observes the real witness, its alternatives can reuse the original
 payload in a callback. Each later use evaluates its own occurrence. The
 observed-case fixture checks 6/6 bindings at `-O0` and 7/7 at `-O2` and
-rejects all three applicable mutations at each level. Repacking at a
-changed observable index before a payload has been demanded remains open. Exact repacking at the original two
+rejects all three applicable mutations at each level. The importer also checks a fused selector on a transformed package. Its
+certificate retains both private binders, selects the exposed constructor
+and checks the resulting expression in the outer context. On the cyclic
+vector fixture both native optimization levels return the supplied head
+without demanding the tail. Each rejects all three mutations. Standalone
+transformed repacking remains open. Exact repacking at the original two
 witnesses checks at both optimization levels. The native executable
 returns `True` for the recovered field and `False` when the source
 replaces it. Both source bindings reject their mutations.
@@ -43,9 +47,28 @@ that remains reachable. The fixed suite checks 72/128 native bindings and 9/9 lo
 The 57-input compiler survey checks 207/455 with zero failures or timeouts.
 Compiler `85da58eb0a` classified 3,658/3,979 standalone declarations as
 total (91.93%) in 81 kernel modules. It reported 307 unknown, 14 partial
-and zero assumed. The count excludes 74 dictionary entries.
+and zero assumed. On the same source, compiler `e4cb6e5870` with interface
+version 85 certified 3,903/3,979 (98.09%). It left 76 unknown and
+reported zero partial and zero assumed. Both counts exclude the same
+74 dictionary entries. Of the 76 unknowns, 59 occur in the dependent checker.
+
+The later checker checks context-variable cast endpoints in their declaring
+context and weakens the resulting proof to the use site. A term index
+checks its expression at the expected index type. For casts, a mismatch
+between the synthesized target and the expected type rejects before target
+kinding. This terminates the direct self-referential family example and
+the example under a fixed datatype parameter. A datatype parameter whose
+kind refers back to the entire family result still reproduces a loop.
+The nominal and representational controls for expected-kind checking
+passed at both levels (617/617). The declaration-context change passed
+623/623 in its separate unoptimized test run. The two changes and the
+fused selector are combined at `cfe3612`.
 
 Run `scripts/check.sh full` with the compiler and rebuilt database below.
+The last public checkpoint at this handoff is `38805e6`. The two frozen
+full runs target `46daf5b` and `f3788bb` on local `main`. Their final
+self-import rows include `DHCore.Dep.Context` with unfoldings exposed and
+omitted. Publish an exact commit after its whole run passes.
 Run `python3 scripts/check-totality.py` for the per-binding verdicts.
 
 ## Verified package transport through a parameterized newtype
