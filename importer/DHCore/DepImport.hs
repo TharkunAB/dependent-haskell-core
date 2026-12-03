@@ -41,7 +41,7 @@ import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, nub, stripPrefix)
 import qualified Data.Map.Lazy as LazyMap
 import qualified Data.Map.Strict as Map
-import Data.Maybe (isJust, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import qualified Data.Set as Set
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
@@ -3880,15 +3880,42 @@ certificate selects the constructor and checks the independent outer
 result. Keep the original lazy package binding in the returned term.
 -}
 
--- | Substitute the type-preserving aliases that the simplifier places before a binding.
+{- | Resolve aliases only in the two function positions of a selector or its producer.
+Substitution through an unrelated retained index can be undefined in GHC.
+-}
 selectorAliases :: Core.CoreExpr -> Core.CoreExpr
-selectorAliases (Core.Let (Core.NonRec alias ref@(Core.Var owner)) body)
-    | Var.isNonCoVarId alias && Var.isNonCoVarId owner
-    , not (isJoinId alias || isJoinId owner)
-    , alias /= owner && idType alias `eqType` idType owner =
-        let scope = mkInScopeSet (exprsFreeVars [ref, body])
-         in selectorAliases (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(alias, ref)]) body)
-selectorAliases body = body
+selectorAliases original = collect [] original
+  where
+    collect aliases (Core.Let (Core.NonRec alias (Core.Var owner)) body)
+        | Var.isNonCoVarId alias && Var.isNonCoVarId owner
+        , not (isJoinId alias || isJoinId owner)
+        , alias /= owner && idType alias `eqType` idType owner
+        , alias `notElem` map fst aliases =
+            collect ((alias, fromMaybe owner (lookup owner aliases)) : aliases) body
+    collect [] _ = original
+    collect aliases expr =
+        let (params, body) = Core.collectBinders expr
+            change bound app = case Core.collectArgs app of
+                (Core.Var v, args)
+                    | v `notElem` bound
+                    , Just target <- lookup v aliases
+                    , target `notElem` bound ->
+                        Just (Core.mkApps (Core.Var target) args)
+                _ -> Nothing
+            revised = case body of
+                Core.Unpack w field p (Core.App observer pack@Core.Pack{}) -> do
+                    observer' <- change (w : field : params) observer
+                    pure (Core.Unpack w field p (Core.App observer' pack))
+                Core.App fun arg ->
+                    let fun' = change params fun
+                        arg' = case arg of Core.App{} -> change params arg; _ -> Nothing
+                     in case (fun', arg') of
+                            (Nothing, Nothing) -> Nothing
+                            _ -> Just (Core.App (fromMaybe fun fun') (fromMaybe arg arg'))
+                _ -> Nothing
+         in case Core.mkLams params <$> revised of
+                Just result | let used = exprFreeVars result, all (\(v, _) -> not (v `elemVarSet` used)) aliases -> result
+                _ -> original
 
 -- | Try the checked selector on an independent ordinary binding.
 trScopedSelector :: Bool -> Core.CoreExpr -> M (Maybe Expr)
