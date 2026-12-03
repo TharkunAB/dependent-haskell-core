@@ -12,7 +12,7 @@ module DHCore.Dep.Check (
     lookupAt (..),
     FoundEntry (..),
     lookupEntry (..),
-    CheckRoles (..),
+    CheckRoles (NoRoles, WithRoles),
     checkRolesOf (..),
     typeRetKindDec (..),
     wfKind (..),
@@ -41,7 +41,8 @@ module DHCore.Dep.Check (
 ) where
 
 import Control.Monad.Chain.Dependent (bindDecMaybe, bindMaybeDep2, (>>=?))
-import DHCore.Dep.Context (Insert (InsZ), tConSpineSound)
+import DHCore.Dep.Check.Declarations (EndKinds(..), familyKinds, newtypeKinds)
+import DHCore.Dep.Context (Insert (InsZ), kindOfD, tConSpineSound)
 import DHCore.Dep.Ends (coRight, conEndOf (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight)
 import DHCore.Dep.Eq
 import DHCore.Dep.Erase (eraseTys (..))
@@ -50,6 +51,7 @@ import DHCore.Dep.Family.Select (selectAt)
 import DHCore.Dep.Fresh (freshDecTy, neqDec)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.Indexed.Ends (spineArguments)
 import qualified DHCore.Dep.Indexed.Params as IP
 import qualified DHCore.Dep.Indexed.Reduce as I
 import DHCore.Dep.Prim (eqPrimTy (..), litLT (..))
@@ -107,11 +109,18 @@ lookupFiniteCons _ g (FS i) = case lookupFinite g i of
 data CheckRoles (sig :: Sig) where
     NoRoles :: CheckRoles sig
     WithRoles :: foreach (rt :: RoleTable) -> RolesSig sig rt -> CheckRoles sig
+    InSignature :: WfSig sig -> CheckRoles sig -> CheckRoles sig
 
 -- | Infer the least sound role table for checking expressions in a well-formed signature.
 checkRolesOf :: foreach (sig :: Sig) -> WfSig sig -> CheckRoles sig
 checkRolesOf sig ws = case inferLeastRoles sig ws of
     HasLeastRoles rt (MkLeastRoles rsig _) -> WithRoles rt rsig
+
+-- | Run a role check with the same role table inside a validated signature.
+withRoleTable :: CheckRoles sig -> (foreach (rt :: RoleTable) -> RolesSig sig rt -> Maybe a) -> Maybe a
+withRoleTable NoRoles _ = Nothing
+withRoleTable (WithRoles rt evidence) k = k rt evidence
+withRoleTable (InSignature _ roles) k = withRoleTable roles k
 
 -- | Decide whether a kind telescope and type-argument list have equal length.
 checkSameLenKinds :: foreach (ks :: List Kind) (ts :: List Ty) -> Maybe (sameLenKinds ks ts :~: True)
@@ -798,11 +807,11 @@ coSynthFinite sig cr g (I.CoPiD vl vr c1 c2) =
 coSynthFinite sig cr g (I.CoPiDom co) = coSynthFinite sig cr g co >>=? \(CoSynth t1 t2 d) -> coPiDomSynth t1 t2 d
 coSynthFinite sig cr g (I.CoDom co) = coSynthFinite sig cr g co >>=? \(CoSynth t1 t2 d) -> coDomSynth t1 t2 d
 coSynthFinite sig cr g (I.CoCod co) = coSynthFinite sig cr g co >>=? \(CoSynth t1 t2 d) -> coCodSynth t1 t2 d
-coSynthFinite sig cr g (I.CoInst co t) = coSynthFinite sig cr g co >>=? \(CoSynth t1 t2 d) -> coInstSynth sig cr g (I.forgetTy t) t1 t2 d
+coSynthFinite sig cr g (I.CoInst co t) = coSynthFinite sig cr g co >>=? \(CoSynth t1 t2 d) -> coInstSynth sig cr g t t1 t2 d
 coSynthFinite sig cr g (I.CoGReflFun h scoped) =
     synthFiniteKind sig cr g (I.TCast h scoped) >>=? \(SynthKind _ kt) -> case kt of
         KCast{} -> Just (CoSynth (I.forgetTy h) (TCast (I.forgetTy h) (I.forgetRCo scoped)) (CGReflFun kt))
-coSynthFinite sig cr g (I.CoGRefl t co) = synthFiniteKind sig cr g t >>=? \(SynthKind k kt) -> coGReflSynth sig cr g (I.forgetTy t) (I.forgetCo co) k kt
+coSynthFinite sig cr g (I.CoGRefl t co) = synthFiniteKind sig cr g t >>=? \(SynthKind k kt) -> coGReflSynth sig cr g (I.forgetTy t) co k kt
 coSynthFinite sig cr g (I.CoField j k xs kos es co) =
     coSynthFinite sig cr g co >>=? \(CoSynth t1 t2 dco) -> fieldSynth sig cr j k g xs kos es (I.forgetCo co) t1 t2 dco
 coSynthFinite sig cr g (I.CoFieldR j k xs kos es rco) =
@@ -866,26 +875,26 @@ coExistsSynth _ _ _ _ _ _ _ = Nothing
 coInstSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (t :: Ty) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (g :: List Entry) (t :: I.Ty (LocalScope g)) (t1 :: Ty) (t2 :: Ty) ->
     CoHas sig g co t1 t2 ->
-    Maybe (CoSynth sig g (CoInst co t))
-coInstSynth sig cr g t (TAll _ k1 b1) (TAll _ k2 b2) d =
+    Maybe (CoSynth sig g (CoInst co (I.forgetTy t)))
+coInstSynth sig cr g scoped (TAll _ k1 b1) (TAll _ k2 b2) d =
     eqKind k1 k2 >>=? \Refl ->
-        checkKind sig cr g t k1 >>=? \kt ->
-            Just (CoSynth (instTy b1 t) (instTy b2 t) (CInst d kt))
+        checkFiniteKind sig cr g scoped k1 >>=? \kt ->
+            Just (CoSynth (instTy b1 (I.forgetTy scoped)) (instTy b2 (I.forgetTy scoped)) (CInst d kt))
 coInstSynth _ _ _ _ _ _ _ = Nothing
 
 -- | Heterogeneous nominal coherence coercion on a value-kinded type.
 coGReflSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (t :: Ty) (co :: Co) (k :: Kind) ->
+    foreach (g :: List Entry) (t :: Ty) (co :: I.Co (LocalScope g)) (k :: Kind) ->
     HasKind sig g t k ->
-    Maybe (CoSynth sig g (CoGRefl t co))
-coGReflSynth sig cr g t co (KTy a1) kt =
-    coSynth sig cr g co >>=? \(CoSynth u1 _ dco) ->
+    Maybe (CoSynth sig g (CoGRefl t (I.forgetCo co)))
+coGReflSynth sig cr g t scoped (KTy a1) kt =
+    coSynthFinite sig cr g scoped >>=? \(CoSynth u1 _ dco) ->
         eqTy a1 u1 >>=? \Refl ->
-            Just (CoSynth t (TTm (ECast (unreflect t) co)) (CGRefl kt dco))
+            Just (CoSynth t (TTm (ECast (unreflect t) (I.forgetCo scoped))) (CGRefl kt dco))
 coGReflSynth _ _ _ _ _ _ _ = Nothing
 
 -- | The types of a decomposition: the arguments at a position.
@@ -1172,14 +1181,14 @@ synthFinite sig cr g (I.EUnpack schema p r body) = case schema of
     _ -> Nothing
 synthFinite sig cr g (I.EUnpackNested schema pkg r arms) = case schema of
     I.TExists _ k1 (I.TExists _ k2 body) -> case Is (tConSpine (I.forgetTy body)) of
-        Is (IsConSpine d ts) -> case tConSpineSound (I.forgetTy body) Refl of
-            Refl ->
+        Is (IsConSpine d ts) -> case (tConSpineSound (I.forgetTy body) Refl, spineArguments body [] Refl) of
+            (Refl, I.ImageTys (Is args) Refl) ->
                 lookupAt sig d >>=? \(Found decl l) -> case decl of
                     MkDecl kinds cs ->
                         checkFiniteKind sig cr g schema KType >>=? \ks ->
                             checkFinite sig cr g pkg (I.forgetTy schema) >>=? \dp ->
-                                checkKArgs sig cr (EType (I.forgetK k2) : EType (I.forgetK k1) : g) ts kinds [] >>=? \ka ->
-                                    checkRuntimeType sig cr g (I.forgetTy r) >>=? \kr ->
+                                checkFiniteKArgs sig cr (EType (I.forgetK k2) : EType (I.forgetK k1) : g) args kinds [] >>=? \ka ->
+                                    checkRuntimeType sig cr g r >>=? \kr ->
                                         checkAlts sig cr (EType (I.forgetK k2) : EType (I.forgetK k1) : g) arms cs ts (shiftTy Zero (shiftTy Zero (I.forgetTy r))) >>=? \da ->
                                             Just (Synth (I.forgetTy r) (TyUnpackNested (Is d) (Is ts) ks dp l ka kr da))
                     _ -> Nothing
@@ -1189,14 +1198,14 @@ synthFinite _ _ _ (I.EObservedField _ _ _) = Nothing
 synthFinite sig cr g (I.EObservedCase schema orig pkg r arms) =
     eqE (I.forgetE orig) (I.forgetE pkg) >>=? \Refl -> case schema of
         I.TExists _ ki body -> case Is (tConSpine (I.forgetTy body)) of
-            Is (IsConSpine d ts) -> case tConSpineSound (I.forgetTy body) Refl of
-                Refl ->
+            Is (IsConSpine d ts) -> case (tConSpineSound (I.forgetTy body) Refl, spineArguments body [] Refl) of
+                (Refl, I.ImageTys (Is args) Refl) ->
                     lookupAt sig d >>=? \(Found decl l) -> case decl of
                         MkDecl kinds cs ->
                             checkFiniteKind sig cr g schema KType >>=? \ks ->
                                 checkFinite sig cr g pkg (I.forgetTy schema) >>=? \dp ->
-                                    checkKArgs sig cr (EType (I.forgetK ki) : g) ts kinds [] >>=? \ka ->
-                                        checkRuntimeType sig cr g (I.forgetTy r) >>=? \kr ->
+                                    checkFiniteKArgs sig cr (EType (I.forgetK ki) : g) args kinds [] >>=? \ka ->
+                                        checkRuntimeType sig cr g r >>=? \kr ->
                                             checkAlts sig cr (ETerm (I.forgetTy body) : EType (I.forgetK ki) : g) arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero (I.forgetTy r))) >>=? \da ->
                                                 Just (Synth (I.forgetTy r) (TyObservedCase (Is d) (Is ts) ks dp dp StarRefl l ka kr da))
                         _ -> Nothing
@@ -1204,14 +1213,14 @@ synthFinite sig cr g (I.EObservedCase schema orig pkg r arms) =
         _ -> Nothing
 synthFinite sig cr g (I.EUnpackCase schema pkg r arms) = case schema of
     I.TExists _ ki body -> case Is (tConSpine (I.forgetTy body)) of
-        Is (IsConSpine d ts) -> case tConSpineSound (I.forgetTy body) Refl of
-            Refl ->
+        Is (IsConSpine d ts) -> case (tConSpineSound (I.forgetTy body) Refl, spineArguments body [] Refl) of
+            (Refl, I.ImageTys (Is args) Refl) ->
                 lookupAt sig d >>=? \(Found decl l) -> case decl of
                     MkDecl kinds cs ->
                         checkFiniteKind sig cr g schema KType >>=? \ks ->
                             checkFinite sig cr g pkg (I.forgetTy schema) >>=? \dp ->
-                                checkKArgs sig cr (EType (I.forgetK ki) : g) ts kinds [] >>=? \ka ->
-                                    checkRuntimeType sig cr g (I.forgetTy r) >>=? \kr ->
+                                checkFiniteKArgs sig cr (EType (I.forgetK ki) : g) args kinds [] >>=? \ka ->
+                                    checkRuntimeType sig cr g r >>=? \kr ->
                                         checkAlts sig cr (EType (I.forgetK ki) : g) arms cs ts (shiftTy Zero (I.forgetTy r)) >>=? \da ->
                                             Just (Synth (I.forgetTy r) (TyUnpackCase (Is d) (Is ts) ks dp l ka kr da))
                     _ -> Nothing
@@ -1258,11 +1267,11 @@ synthFinite sig cr g (I.ECoAppR f co) =
 synthFinite sig cr g (I.ECast e co) =
     bindMaybeDep2 (synthFinite sig cr g e) (coSynthFinite sig cr g co) $ \(Synth t1 de) (CoSynth u1 u2 dco) ->
         eqTy t1 u1 >>=? \Refl ->
-            castSynth sig cr g t1 u2 de dco
+            castIn sig cr g (I.forgetCo co) t1 u2 de dco
 synthFinite sig cr g (I.ECastR e rco) =
     bindMaybeDep2 (synthFinite sig cr g e) (rcoSynthFinite sig cr g rco) $ \(Synth t1 de) (RCoSynth u1 u2 drco) ->
         eqTy t1 u1 >>=? \Refl ->
-            castRSynth sig cr g t1 u2 de drco
+            castRIn sig cr g (I.forgetRCo rco) t1 u2 de drco
 synthFinite sig cr g (I.ECon d i ts ord xs kos es) =
     lookupAt sig d >>=? \(Found decl l) ->
         case decl of
@@ -1276,14 +1285,14 @@ synthFinite sig cr g (I.ECon d i ts ord xs kos es) =
             MkNewDecl _ _ -> Nothing
             MkFamilyDecl _ _ _ -> Nothing
 synthFinite sig cr g (I.ECaseMatch e r m u) =
-    bindMaybeDep2 (checkFinite sig cr g e TMatchability) (checkRuntimeType sig cr g (I.forgetTy r)) $ \de kr ->
+    bindMaybeDep2 (checkFinite sig cr g e TMatchability) (checkRuntimeType sig cr g r) $ \de kr ->
         bindMaybeDep2 (checkFinite sig cr g m (I.forgetTy r)) (checkFinite sig cr g u (I.forgetTy r)) $ \dm du ->
             Just (Synth (I.forgetTy r) (TyCaseMatch de kr dm du))
 synthFinite sig cr g (I.ECaseLit e r ks arms def) =
     synthFinite sig cr g e >>=? \(Synth t de) -> case t of
         TPrim p ->
             isTrue (validKeys p ks) Refl >>=? \valid ->
-                checkRuntimeType sig cr g (I.forgetTy r) >>=? \result ->
+                checkRuntimeType sig cr g r >>=? \result ->
                     bindMaybeDep2 (checkLitBranches sig cr (ETerm (TPrim p) : g) ks arms (shiftTy Zero (I.forgetTy r))) (checkFinite sig cr (ETerm (TPrim p) : g) def (shiftTy Zero (I.forgetTy r))) $ \ds df ->
                         Just (Synth (I.forgetTy r) (TyCaseLit de result valid ds df))
         _ -> Nothing
@@ -1293,7 +1302,7 @@ synthFinite sig cr g (I.ECase e r alts) =
             lookupAt sig d >>=? \(Found decl l) ->
                 case decl of
                     MkDecl ks cs ->
-                        bindMaybeDep2 (checkKArgs sig cr g ts ks []) (checkRuntimeType sig cr g (I.forgetTy r)) $ \ka kr ->
+                        bindMaybeDep2 (checkKArgs sig cr g ts ks []) (checkRuntimeType sig cr g r) $ \ka kr ->
                             checkAlts sig cr g alts cs ts (I.forgetTy r) >>=? \ok ->
                                 Just (Synth (I.forgetTy r) (TyCase de l ka kr ok))
                     MkNewDecl _ _ -> Nothing
@@ -1365,11 +1374,41 @@ checkCastEnds :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List En
 checkCastEnds sig cr g t (TPrim p) = checkKind sig cr g t (KUnboxed (primRep p)) >>=? \_ -> Just WfKPrimIndex
 checkCastEnds sig cr g t u = bindMaybeDep2 (checkKind sig cr g t KType) (checkKind sig cr g u KType) (\_ ku -> Just (WfKTy ku))
 
+-- | A validated declaration supplies the kinds of both endpoints at this use.
+castIn :: forall e. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (co :: Co) (t :: Ty) (u :: Ty) ->
+    HasType sig g e t -> CoHas sig g co t u -> Maybe (Synth sig g (ECast e co))
+castIn sig (InSignature ws _) g (CoFamily f _ ts _) _ u de dc@(CFamily ld li ka _) =
+    familyKinds sig g f ts ws ld li ka >>=? \(EndKinds _ ku) -> Just (Synth u (TyCast de dc ku))
+castIn sig cr g _ t u de dc = castSynth sig cr g t u de dc
+
+-- | Use the checked representation or the checked nominal family endpoint.
+castRIn :: forall e. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (co :: RCo) (t :: Ty) (u :: Ty) ->
+    HasType sig g e t -> RCoHas sig g co t u -> Maybe (Synth sig g (ECastR e co))
+castRIn sig (InSignature ws _) g (RCoNew d ts) _ u de dc@(RCNew ld ka) =
+    newtypeKinds sig g d ts ws ld ka >>=? \(EndKinds _ ku) -> Just (Synth u (TyCastR de dc ku))
+castRIn sig (InSignature ws _) g (RCoSub (CoFamily f _ ts _)) _ u de dc@(RCSub (CFamily ld li ka _)) =
+    familyKinds sig g f ts ws ld li ka >>=? \(EndKinds _ ku) -> Just (Synth u (TyCastR de dc ku))
+castRIn sig cr g _ t u de dc = castRSynth sig cr g t u de dc
+
 -- | Check the result kind of a Co cast.
 castSynth :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (t :: Ty) (u :: Ty) -> HasType sig g e t -> CoHas sig g co t u -> Maybe (Synth sig g (ECast e co))
 castSynth sig cr g _ u de dc@(CVar l) = checkCastEntry sig cr g l >>=? \(NomEnds _ ku) -> Just (Synth u (castIndex ku de dc))
 castSynth sig cr g t (TPrim p) de dc = checkKind sig cr g t (KUnboxed (primRep p)) >>=? \_ -> Just (Synth (TPrim p) (TyCastPrim de dc))
-castSynth sig cr g t u de dc = bindMaybeDep2 (checkKind sig cr g t KType) (checkKind sig cr g u KType) (\_ ku -> Just (Synth u (TyCast de dc ku)))
+castSynth sig cr g t u de dc =
+    nominalLiftedTarget sig cr g t u dc >>=? \ku -> Just (Synth u (TyCast de dc ku))
+
+-- | Kinding both endpoints of application congruence established the same kind.
+liftedApplication :: foreach (sig :: Sig) (g :: List Entry) (u :: Ty) -> HasKind sig g u k -> Maybe (HasKind sig g u KType)
+liftedApplication sig g u ku = case kindOfD sig g u ku of
+    Is KType -> Just ku
+    _ -> Nothing
+
+-- | Reuse the two kinding premises of congruence and check reflexivity once.
+nominalLiftedTarget :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (t :: Ty) (u :: Ty) -> CoHas sig g co t u -> Maybe (HasKind sig g u KType)
+nominalLiftedTarget sig cr g t _ CRefl = checkKind sig cr g t KType
+nominalLiftedTarget sig _ g _ u (CApp _ _ _ ku) = liftedApplication sig g u ku
+nominalLiftedTarget _ _ _ _ _ (CFamilyCong l _ _ right) = Just (KFamily l right)
+nominalLiftedTarget sig cr g t u _ = bindMaybeDep2 (checkKind sig cr g t KType) (checkKind sig cr g u KType) (\_ ku -> Just ku)
 
 -- | Check the result kind of a RCo cast.
 castRSynth :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (t :: Ty) (u :: Ty) -> HasType sig g e t -> RCoHas sig g co t u -> Maybe (Synth sig g (ECastR e co))
@@ -1378,7 +1417,11 @@ castRSynth sig cr g _ u de dc@(RCVar l) =
         WfKPrimIndex -> Just (Synth u (TyCastRPrim de dc))
         WfKTy kb -> Just (Synth u (TyCastR de dc kb))
 castRSynth sig cr g t (TPrim p) de dc = checkKind sig cr g t (KUnboxed (primRep p)) >>=? \_ -> Just (Synth (TPrim p) (TyCastRPrim de dc))
-castRSynth sig cr g t u de dc = bindMaybeDep2 (checkKind sig cr g t KType) (checkKind sig cr g u KType) (\_ ku -> Just (Synth u (TyCastR de dc ku)))
+castRSynth sig cr g t u de dc = case dc of
+    RCRefl -> checkKind sig cr g t KType >>=? \ku -> Just (Synth u (TyCastR de dc ku))
+    RCSub co -> nominalLiftedTarget sig cr g t u co >>=? \ku -> Just (Synth u (TyCastR de dc ku))
+    RCApp _ _ _ ku -> liftedApplication sig g u ku >>=? \ku' -> Just (Synth u (TyCastR de dc ku'))
+    _ -> bindMaybeDep2 (checkKind sig cr g t KType) (checkKind sig cr g u KType) (\_ ku -> Just (Synth u (TyCastR de dc ku)))
 
 -- | Keep evidence that a computed condition holds.
 isTrue :: foreach (b :: Bool) -> b :~: ok -> Maybe (ok :~: True)
@@ -1386,9 +1429,12 @@ isTrue True Refl = Just Refl
 isTrue False _ = Nothing
 
 -- | Check a lifted type or a concrete primitive result.
-checkRuntimeType :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (r :: Ty) -> Maybe (RuntimeType sig g r)
-checkRuntimeType _ _ _ (TPrim _) = Just PrimitiveResult
-checkRuntimeType sig cr g r = checkKind sig cr g r KType >>=? \k -> Just (LiftedResult k)
+checkRuntimeType :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (r :: I.Ty (LocalScope g)) -> Maybe (RuntimeType sig g (I.forgetTy r))
+checkRuntimeType sig cr g r = case r of
+    I.TPrim _ -> Just PrimitiveResult
+    _ -> case checkFiniteKind sig cr g r KType of
+        Just k -> Just (LiftedResult @sig @g @(I.forgetTy r) k)
+        Nothing -> Nothing
 
 -- | Check one branch for each key in the extended context.
 checkLitBranches :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (ks :: List PrimLit) (arms :: List (I.Expr (LocalScope g))) (t :: Ty) -> Maybe (LitBranches sig g ks (I.forgetEs arms) t)
@@ -1401,10 +1447,10 @@ checkFinite :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entr
 checkFinite sig cr g e a = case e of
     I.ECast source co ->
         bindMaybeDep2 (synthFinite sig cr g source) (coSynthFinite sig cr g co) $ \(Synth t de) (CoSynth u v dc) ->
-            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> atExpected a (castSynth sig cr g t v de dc)
+            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> atExpected a (castIn sig cr g (I.forgetCo co) t v de dc)
     I.ECastR source co ->
         bindMaybeDep2 (synthFinite sig cr g source) (rcoSynthFinite sig cr g co) $ \(Synth t de) (RCoSynth u v dc) ->
-            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> atExpected a (castRSynth sig cr g t v de dc)
+            eqTy t u >>=? \Refl -> eqTy a v >>=? \Refl -> atExpected a (castRIn sig cr g (I.forgetRCo co) t v de dc)
     _ -> atExpected a (synthFinite sig cr g e)
 
 -- | Return the derivation at its expected type.
@@ -1631,7 +1677,7 @@ checkIn sig cr g e a = case IC.contextLength g of
 checkClosed :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Checked sig e)
 checkClosed sig e =
     wfSig sig >>=? \ws -> case I.elaborateE Zero Zero e of
-        Just (I.ImageE (Is term) Refl) -> case synthIn sig (checkRolesOf sig ws) IC.Empty term of
+        Just (I.ImageE (Is term) Refl) -> case synthIn sig (InSignature ws (checkRolesOf sig ws)) IC.Empty term of
             Just (InferredIn (Is a) d) -> Just (Checked ws (I.forgetTy a) d)
             Nothing -> Nothing
         Nothing -> Nothing
@@ -1706,12 +1752,10 @@ rcoSynthFinite sig cr g (I.RCoPiD vl vr c1 c2) =
                         checkKind sig cr (ERet a1 : g) b1 KType >>=? \kb1 ->
                             checkKind sig cr (ERet a1 : g) b2 KType >>=? \kb2 ->
                                 Just (RCoSynth (mkRetFun vl a1 b1) (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero (I.forgetCo c1)))))) (RCPiD origin d1 ka1 ka2 kb1 kb2 d2))
-rcoSynthFinite sig cr g (I.RCoCon d rargs) = case cr of
-    NoRoles -> Nothing
-    WithRoles rt rsig ->
+rcoSynthFinite sig cr g (I.RCoCon d rargs) = withRoleTable cr (\rt rsig ->
         lookupAt rt d >>=? \(Found rs lrs) ->
             rcoArgsSynth sig cr g rargs rs >>=? \(RCoArgsSynth ts1 ts2 args) ->
-                Just (RCoSynth (tConApp d ts1) (tConApp d ts2) (RCCon rsig lrs args))
+                Just (RCoSynth (tConApp d ts1) (tConApp d ts2) (RCCon rsig lrs args)))
 rcoSynthFinite sig cr g (I.RCoApp rco co) =
     bindMaybeDep2 (rcoSynthFinite sig cr g rco) (coSynthFinite sig cr g co) $ \(RCoSynth f1 f2 d1) (CoSynth a1 a2 d2) ->
         bindMaybeDep2 (synthKind sig cr g (TApp f1 a1)) (synthKind sig cr g (TApp f2 a2)) $ \(SynthKind k1 hk1) (SynthKind k2 hk2) ->
@@ -1732,13 +1776,13 @@ rcoSynthFinite sig cr g (I.RCoRCoArrL rco) = rcoSynthFinite sig cr g rco >>=? \(
 rcoSynthFinite sig cr g (I.RCoRCoArrR rco) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 drco) -> rcoArrRSynth t1 t2 drco
 rcoSynthFinite sig cr g (I.RCoDom rco) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoDomSynth t1 t2 d
 rcoSynthFinite sig cr g (I.RCoCod rco) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoCodSynth t1 t2 d
-rcoSynthFinite sig cr g (I.RCoInst rco t) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstSynth sig cr g (I.forgetTy t) t1 t2 d
-rcoSynthFinite sig cr g (I.RCoInstK rco t) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstKSynth sig cr g (I.forgetRCo rco) (I.forgetTy t) t1 t2 d
-rcoSynthFinite sig cr g (I.RCoInstArr rco t) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstArrSynth sig cr g (I.forgetRCo rco) (I.forgetTy t) t1 t2 d
+rcoSynthFinite sig cr g (I.RCoInst rco t) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstSynth sig cr g t t1 t2 d
+rcoSynthFinite sig cr g (I.RCoInstK rco t) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstKSynth sig cr g (I.forgetRCo rco) t t1 t2 d
+rcoSynthFinite sig cr g (I.RCoInstArr rco t) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstArrSynth sig cr g (I.forgetRCo rco) t t1 t2 d
 rcoSynthFinite sig cr g (I.RCoPiDom rco) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoPiDomSynth t1 t2 d
-rcoSynthFinite sig cr g (I.RCoInstR rco e) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstRSynth sig cr g (I.forgetRCo rco) (I.forgetE e) t1 t2 d
-rcoSynthFinite sig cr g (I.RCoCoInst rco co) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoCoInstSynth sig cr g (I.forgetRCo rco) (I.forgetCo co) t1 t2 d
-rcoSynthFinite sig cr g (I.RCoRCoInst rco co) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoRCoInstSynth sig cr g (I.forgetRCo rco) (I.forgetRCo co) t1 t2 d
+rcoSynthFinite sig cr g (I.RCoInstR rco e) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoInstRSynth sig cr g (I.forgetRCo rco) e t1 t2 d
+rcoSynthFinite sig cr g (I.RCoCoInst rco co) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoCoInstSynth sig cr g (I.forgetRCo rco) co t1 t2 d
+rcoSynthFinite sig cr g (I.RCoRCoInst rco co) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoRCoInstSynth sig cr g (I.forgetRCo rco) co t1 t2 d
 rcoSynthFinite sig cr g (I.RCoField j k xs kos es rco) =
     rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> rcoFieldSynth sig cr j k g xs kos es (I.forgetRCo rco) t1 t2 d
 
@@ -1805,37 +1849,37 @@ rcoExistsSynth _ _ _ _ _ _ _ = Nothing
 rcoInstSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (t :: Ty) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (g :: List Entry) (t :: I.Ty (LocalScope g)) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
-    Maybe (RCoSynth sig g (RCoInst rco t))
-rcoInstSynth sig cr g t (TAll _ k1 b1) (TAll _ k2 b2) d =
+    Maybe (RCoSynth sig g (RCoInst rco (I.forgetTy t)))
+rcoInstSynth sig cr g scoped (TAll _ k1 b1) (TAll _ k2 b2) d =
     eqKind k1 k2 >>=? \Refl ->
-        checkKind sig cr g t k1 >>=? \kt ->
-            Just (RCoSynth (instTy b1 t) (instTy b2 t) (RCInst d kt))
+        checkFiniteKind sig cr g scoped k1 >>=? \kt ->
+            Just (RCoSynth (instTy b1 (I.forgetTy scoped)) (instTy b2 (I.forgetTy scoped)) (RCInst d kt))
 rcoInstSynth _ _ _ _ _ _ _ = Nothing
 
 -- | Term-kinded instantiation of a universal representational coercion.
 rcoInstKSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (rco :: RCo) (t :: Ty) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (g :: List Entry) (rco :: RCo) (t :: I.Ty (LocalScope g)) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
-    Maybe (RCoSynth sig g (RCoInstK rco t))
-rcoInstKSynth sig cr g rco t (TAll _ (KTy _) b1) (TAll _ (KTy a2) b2) d =
-    checkKind sig cr g t (KTy a2) >>=? \kt ->
-        Just (RCoSynth (instTy b1 (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (instTy b2 t) (RCInstK d kt))
+    Maybe (RCoSynth sig g (RCoInstK rco (I.forgetTy t)))
+rcoInstKSynth sig cr g rco scoped (TAll _ (KTy _) b1) (TAll _ (KTy a2) b2) d =
+    checkFiniteKind sig cr g scoped (KTy a2) >>=? \kt ->
+        Just (RCoSynth (instTy b1 (TTm (ECast (unreflect (I.forgetTy scoped)) (CoSym (CoAllDom rco))))) (instTy b2 (I.forgetTy scoped)) (RCInstK d kt))
 rcoInstKSynth _ _ _ _ _ _ _ _ = Nothing
 
 -- | Higher-kinded instantiation of a universal representational coercion.
 rcoInstArrSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (rco :: RCo) (t :: Ty) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (g :: List Entry) (rco :: RCo) (t :: I.Ty (LocalScope g)) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
-    Maybe (RCoSynth sig g (RCoInstArr rco t))
-rcoInstArrSynth sig cr g rco t (TAll _ (KFun m1 _ _) b1) (TAll _ (KFun m2 k2a k2b) b2) d =
-    checkKind sig cr g t (KFun m2 k2a k2b) >>=? \kt ->
-        Just (RCoSynth (instTy b1 (TCast t rco)) (instTy b2 t) (RCInstArr d kt))
+    Maybe (RCoSynth sig g (RCoInstArr rco (I.forgetTy t)))
+rcoInstArrSynth sig cr g rco scoped (TAll _ (KFun m1 _ _) b1) (TAll _ (KFun m2 k2a k2b) b2) d =
+    checkFiniteKind sig cr g scoped (KFun m2 k2a k2b) >>=? \kt ->
+        Just (RCoSynth (instTy b1 (TCast (I.forgetTy scoped) rco)) (instTy b2 (I.forgetTy scoped)) (RCInstArr d kt))
 rcoInstArrSynth _ _ _ _ _ _ _ _ = Nothing
 
 -- | Domain decomposition of a dependent function representational coercion.
@@ -1847,29 +1891,29 @@ rcoPiDomSynth _ _ _ = Nothing
 rcoInstRSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (rco :: RCo) (e :: Expr) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (g :: List Entry) (rco :: RCo) (e :: I.Expr (LocalScope g)) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
-    Maybe (RCoSynth sig g (RCoInstR rco e))
-rcoInstRSynth sig cr g rco e (TPi _ _ b1) (TPi _ a2 b2) d =
-    check sig cr g e a2 >>=? \de ->
-        Just (RCoSynth (instTm b1 (ECastR e (RCoSym (RCoPiDom rco)))) (instTm b2 e) (RCInstR d de))
+    Maybe (RCoSynth sig g (RCoInstR rco (I.forgetE e)))
+rcoInstRSynth sig cr g rco scoped (TPi _ _ b1) (TPi _ a2 b2) d =
+    checkFinite sig cr g scoped a2 >>=? \de ->
+        Just (RCoSynth (instTm b1 (ECastR (I.forgetE scoped) (RCoSym (RCoPiDom rco)))) (instTm b2 (I.forgetE scoped)) (RCInstR d de))
 rcoInstRSynth _ _ _ _ _ _ _ _ = Nothing
 
 -- | Instantiation of a coercion-arrow representational coercion.
 rcoCoInstSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (rco :: RCo) (co :: Co) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (g :: List Entry) (rco :: RCo) (co :: I.Co (LocalScope g)) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
-    Maybe (RCoSynth sig g (RCoCoInst rco co))
-rcoCoInstSynth sig cr g rco co (TCoArr _ _ b1) (TCoArr u1 u2 b2) d =
-    coSynth sig cr g co >>=? \(CoSynth v1 v2 dco) ->
+    Maybe (RCoSynth sig g (RCoCoInst rco (I.forgetCo co)))
+rcoCoInstSynth sig cr g rco scoped (TCoArr _ _ b1) (TCoArr u1 u2 b2) d =
+    coSynthFinite sig cr g scoped >>=? \(CoSynth v1 v2 dco) ->
         eqTy u1 v1 >>=? \Refl ->
             eqTy u2 v2 >>=? \Refl ->
                 Just
                     ( RCoSynth
-                        (instCo b1 (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco)))))
-                        (instCo b2 co)
+                        (instCo b1 (CoTrans (CoCoArrL rco) (CoTrans (I.forgetCo scoped) (CoSym (CoCoArrR rco)))))
+                        (instCo b2 (I.forgetCo scoped))
                         (RCCoInst d dco)
                     )
 rcoCoInstSynth _ _ _ _ _ _ _ _ = Nothing
@@ -1877,17 +1921,17 @@ rcoCoInstSynth _ _ _ _ _ _ _ _ = Nothing
 rcoRCoInstSynth ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) (rco :: RCo) (co :: RCo) (t1 :: Ty) (t2 :: Ty) ->
+    foreach (g :: List Entry) (rco :: RCo) (co :: I.RCo (LocalScope g)) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
-    Maybe (RCoSynth sig g (RCoRCoInst rco co))
-rcoRCoInstSynth sig cr g rco co (TCoArrR _ _ b1) (TCoArrR u1 u2 b2) d =
-    rcoSynth sig cr g co >>=? \(RCoSynth v1 v2 dco) ->
+    Maybe (RCoSynth sig g (RCoRCoInst rco (I.forgetRCo co)))
+rcoRCoInstSynth sig cr g rco scoped (TCoArrR _ _ b1) (TCoArrR u1 u2 b2) d =
+    rcoSynthFinite sig cr g scoped >>=? \(RCoSynth v1 v2 dco) ->
         eqTy u1 v1 >>=? \Refl ->
             eqTy u2 v2 >>=? \Refl ->
                 Just
                     ( RCoSynth
-                        (instRCo b1 (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco)))))
-                        (instRCo b2 co)
+                        (instRCo b1 (RCoTrans (RCoRCoArrL rco) (RCoTrans (I.forgetRCo scoped) (RCoSym (RCoRCoArrR rco)))))
+                        (instRCo b2 (I.forgetRCo scoped))
                         (RCCoInstR d dco)
                     )
 rcoRCoInstSynth _ _ _ _ _ _ _ _ = Nothing
@@ -1956,5 +2000,5 @@ checkRCoClosed sig rco =
         I.elaborateRCo Zero Zero rco >>=? \(I.ImageRCo (Is tree) Refl) ->
             case inferLeastRoles sig ws of
                 HasLeastRoles rt lr@(MkLeastRoles rsig _) ->
-                    rcoSynthFinite sig (WithRoles rt rsig) [] tree >>=? \(RCoSynth t1 t2 d) ->
+                    rcoSynthFinite sig (InSignature ws (WithRoles rt rsig)) [] tree >>=? \(RCoSynth t1 t2 d) ->
                         Just (RCoChecked ws rt lr t1 t2 d)
