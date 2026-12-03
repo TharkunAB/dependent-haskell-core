@@ -8,6 +8,10 @@ and role tables.
 See Note [Slot and representation types].
 -}
 module DHCore.Dep.Sig (
+    TypeRetKind (..),
+    typeRetKindDec (..),
+    shiftKindTRK (..),
+    substKindTRK (..),
     Eqn (..),
     Slot (..),
     Con (..),
@@ -50,6 +54,29 @@ import Data.List.Dependent.All (Lookup (..), lookupUnique)
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
+
+-- | Witness that a kind returns 'KType' (is 'KType' or 'KFun', never 'KTy').
+type TypeRetKind :: Kind -> Type
+data TypeRetKind k where
+    TRKType :: TypeRetKind KType
+    TRKFun :: TypeRetKind (KFun m k1 k2)
+
+-- | Decide whether a kind returns 'KType' ('KType' or 'KFun').
+typeRetKindDec :: foreach (k :: Kind) -> Maybe (TypeRetKind k)
+typeRetKindDec KType = Just TRKType
+typeRetKindDec (KUnboxed _) = Nothing
+typeRetKindDec (KFun _ _ _) = Just TRKFun
+typeRetKindDec (KTy _) = Nothing
+
+-- | Shifting preserves 'TypeRetKind'.
+shiftKindTRK :: forall (c :: Nat) k. TypeRetKind k -> TypeRetKind (shiftKind c k)
+shiftKindTRK TRKType = TRKType
+shiftKindTRK TRKFun = TRKFun
+
+-- | Substitution preserves 'TypeRetKind'.
+substKindTRK :: forall (c :: Nat) (s :: Repl) k. TypeRetKind k -> TypeRetKind (substKind c s k)
+substKindTRK TRKType = TRKType
+substKindTRK TRKFun = TRKFun
 
 {- Note [Slot and representation types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -57,7 +57,7 @@ import DHCore.Dep.Preserve.Inversion (
  )
 import DHCore.Dep.Preserve.Open (openVisible)
 import DHCore.Dep.Preserve.Package (pushedPackageTyping)
-import DHCore.Dep.Preserve.PackageCase (openCaseAtWitness)
+import DHCore.Dep.Preserve.PackageCase (openCaseAtWitness, openNestedAtWitness)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (RetFunView (..), retFunView, retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
@@ -1019,6 +1019,7 @@ stepReflect (ECastR _ _) _ = Refl
 stepReflect (EPack _ _ _) _ = Refl
 stepReflect (EUnpack _ _ _ _) _ = Refl
 stepReflect (EPrivateField _ _ _) _ = Refl
+stepReflect (EUnpackNested _ _ _ _) _ = Refl
 stepReflect (EUnpackCase _ _ _ _) _ = Refl
 stepReflect (EUnpackPack _ _ _ _) _ = Refl
 stepReflect (ECaseMatch _ _ _ _) _ = Refl
@@ -1218,19 +1219,26 @@ preserve sig ws (ECastR (ECon d _ ts _ _ _ _) rco) (TyCastRPrim (TyCon l _ _ _) 
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastLam _) = TyCastR dv (RCSub dco) kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastPack _) = TyCastR dv (RCSub dco) kt
-preserve sig _ (EUnpack schema@(TExists _ KType b) p r body) (TyUnpack ks dp db) SUnpack =
-    openVisible sig [] KType b (THidden p) (EPrivateField schema p p) body r (KHidden dp) (TyPrivateField ks dp dp StarRefl) db
-preserve sig ws (EPrivateField _ _ cur) (TyPrivateField ks dp dq tr) (SSuspendScrut st) =
-    TyPrivateField ks dp (preserve sig ws cur dq st) (starTrans tr (starSingle st))
-preserve sig _ (EPrivateField (TExists _ KType b) orig _) (TyPrivateField (KExists _ kb) dp dq@(TyPack _ kw de) tr) (SSuspendPack v) =
+preserve sig _ (EUnpack schema@(TExists _ k b) p r body) (TyUnpack trk ks dp db) (SUnpack _) =
+    openVisible sig [] k b (THidden p) (EPrivateField schema p p) body r (KHidden trk dp) (TyPrivateField trk ks dp dp StarRefl) db
+preserve sig ws (EPrivateField _ _ cur) (TyPrivateField trk ks dp dq tr) (SSuspendScrut st) =
+    TyPrivateField trk ks dp (preserve sig ws cur dq st) (starTrans tr (starSingle st))
+preserve sig _ (EPrivateField (TExists _ k b) orig _) (TyPrivateField trk (KExists _ kb) dp dq@(TyPack _ kw de) tr) (SSuspendPack _ v) =
     let token = THidden orig
-        kr = kindSubst sig Zero [EType KType] [] (RANom (CoRefl unitBody)) (unreflect token) b (SZ (Is (EType KType)) (HitType (Is token) (KHidden dp))) kb
-     in TyCastR de (RCReplay (BareWitness v) dp dq kw tr) kr
-preserve sig ws (EPrivateField (TExists _ KType b) orig (ECastR (EPack (TExists f k1 b1) w e) gamma)) (TyPrivateField target@(KExists _ kb) dp dq@(TyCastR src@TyPack{} dc _) tr) (SSuspendCast v) =
+        kr = kindSubst sig Zero [EType k] [] (RANom (CoRefl unitBody)) (unreflect token) b (SZ (Is (EType k)) (HitType (Is token) (KHidden trk dp))) kb
+     in TyCastR de (RCReplay trk (BareWitness v) dp dq kw tr) kr
+preserve sig ws (EPrivateField (TExists _ k b) orig (ECastR (EPack (TExists f k1 b1) w e) gamma)) (TyPrivateField trk target@(KExists _ kb) dp dq@(TyCastR src@TyPack{} dc _) tr) (SSuspendCast _ v) =
     let token = THidden orig
-        kr = kindSubst sig Zero [EType KType] [] (RANom (CoRefl unitBody)) (unreflect token) b (SZ (Is (EType KType)) (HitType (Is token) (KHidden dp))) kb
-     in case pushedPackageTyping sig f k1 b1 KType b w e gamma ws v src target dc of
-            (kw, de) -> TyCastR de (RCReplay (CastWitness v) dp dq kw tr) kr
+        kr = kindSubst sig Zero [EType k] [] (RANom (CoRefl unitBody)) (unreflect token) b (SZ (Is (EType k)) (HitType (Is token) (KHidden trk dp))) kb
+     in case pushedPackageTyping sig f k1 b1 k b w e gamma ws v src target dc of
+            (kw, de) -> TyCastR de (RCReplay trk (CastWitness v) dp dq kw tr) kr
+preserve sig ws (EUnpackNested _ p _ _) (TyUnpackNested d ts ks dp l ka kr da) (SNestedScrut st) = TyUnpackNested d ts ks (preserve sig ws p dp st) l ka kr da
+preserve sig _ (EUnpackNested (TExists _ k1 (TExists h k2 _)) (EPack _ w e) r arms) (TyUnpackNested (Is d) (Is ts) (KExists _ ki) (TyPack _ kw de) l ka kr da) (SNestedPack _) =
+    case lookupVal sig l of Is (MkDecl kinds cs) -> openNestedAtWitness sig [] k1 h k2 d ts kinds cs w e r arms ki kw de l ka kr da
+preserve sig ws (EUnpackNested (TExists _ k2 inner@(TExists h ki _)) (ECastR (EPack (TExists f k1 b1) w e) co) r arms) (TyUnpackNested (Is d) (Is ts) target@(KExists _ kd) (TyCastR dp@TyPack{} dc _) l ka kr da) (SNestedCast v) =
+    case pushedParts f k1 b1 k2 inner w e co of
+        Is2 w2 e2 -> case pushedPackageTyping sig f k1 b1 k2 inner w e co ws v dp target dc of
+            (kw, de) -> case lookupVal sig l of Is (MkDecl kinds cs) -> openNestedAtWitness sig [] k2 h ki d ts kinds cs w2 e2 r arms kd kw de l ka kr da
 preserve sig ws (EUnpackCase _ p _ _) (TyUnpackCase d ts ks dp l ka kr da) (SOpenCaseScrut st) = TyUnpackCase d ts ks (preserve sig ws p dp st) l ka kr da
 preserve sig _ (EUnpackCase (TExists _ k _) (EPack _ w e) r arms) (TyUnpackCase (Is d) (Is ts) _ (TyPack _ kw de) l ka kr da) (SOpenCasePack _) =
     case lookupVal sig l of Is (MkDecl kinds cs) -> openCaseAtWitness sig [] k d ts kinds cs w e r arms kw de l ka kr da

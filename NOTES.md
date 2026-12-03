@@ -12,7 +12,16 @@ private witness in the types of all occurrences. The current state determines
 the next step of that occurrence. At a package value, consistency recovers
 the field at the target witness, including transport through a cast. The
 private witness has no rigid head. An observable index also needs a typed
-runtime interpretation, so this rule only admits witnesses of kind `Type`.
+runtime interpretation, so this rule admits witnesses at `Type` and at function kinds that return
+a type. `KApp` checks this condition at each application. A cast can
+change the function kind. The field uses the adjusted witness computed
+by the existing package transport proof.
+
+A two-layer ordinary case keeps both observable witnesses in scope in the
+alternatives. At each layer it observes the package that is currently
+demanded. Substitution for the outer witness takes place under the remaining
+inner binder. The arms cannot retain either old payload. Their result type
+checks in the original context.
 
 ## Finite targets and package transport
 

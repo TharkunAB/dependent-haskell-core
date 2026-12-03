@@ -3,7 +3,7 @@
 -- | Closed evaluation and source boundaries for private existential binders.
 module DepPrivate (privateTests) where
 
-import DHCore.Dep.Check (Checked (..), checkClosed, checkKind, checkRCoClosed, checkRolesOf, wfSig)
+import DHCore.Dep.Check (Checked (..), checkClosed, checkKind, checkRCoClosed, checkRolesOf, stepOf, wfSig)
 import DHCore.Dep.EraseThm (eraseTerm, rStepOf)
 import DHCore.Dep.Force (derivSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
@@ -65,6 +65,8 @@ privateBoundary = case wfSig [] of
                 && isNothing (checkClosed [] (EPrivateField schema original packed))
                 && isNothing (checkRCoClosed [] (RCoReplay TMatchability TMatchability original packed))
                 && isNothing (checkClosed [] (EUnpack indexPackage indexValue TMatchability (EVar Zero)))
+                && isNothing (stepOf [] (EUnpack indexPackage indexValue TMatchability (EVar Zero)))
+                && isNothing (stepOf [] (EUnpack (TExists ExplicitExists (KUnboxed IntRep) TMatchability) packed TMatchability (EVar Zero)))
 
 privateTests :: [(String, Bool)]
 privateTests =

@@ -424,7 +424,7 @@ kindSubst sig c g g' k0 e0 (TApp f a) sub (KApp hf ha trk) = case kindOfD sig g 
                         (substKindTRK @(Succ c) @(shiftRepl Zero (cohEvidence k0 e0)) trk)
 kindSubst sig c g g' k0 e0 (TCast t rco) sub (KCast ht hr) =
     KCast (kindSubst sig c g g' k0 e0 t sub ht) (rcoSubst sig c g g' k0 e0 rco sub hr)
-kindSubst sig c g g' k0 e0 (THidden p) sub (KHidden d) = KHidden (tySubst sig c (relCtx g) (relCtx g') k0 e0 p (relSub g g' sub) d)
+kindSubst sig c g g' k0 e0 (THidden p) sub (KHidden trk d) = KHidden (substKindTRK @c @(cohEvidence k0 e0) trk) (tySubst sig c (relCtx g) (relCtx g') k0 e0 p (relSub g g' sub) d)
 kindSubst sig c g g' k0 e0 (TFam _ args) sub (KFamily l ka) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> KFamily l (kargsSubst sig c g g' k0 e0 args ks [] sub ka)
 kindSubst sig c g g' k0 e0 (TPro d _ ts fs) sub (KPro l ka lc fo kf) = case declKinds sig l of
@@ -742,13 +742,13 @@ rcoSubst sig c g g' k0 e0 (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co)
          in case substWitnessInst c k0 e0 w b1 ur of
                 Refl -> case substPackInst c k0 e0 k2 w marker b2 ur of
                     Refl -> RCPackField (valueSubst sig c k0 e0 (hitCanon sig (hitOf sub)) e v) (tySubst sig c g g' k0 e0 pkg sub dp) (kindSubst sig c g g' k0 e0 target sub kt) (rcoSubst sig c g g' k0 e0 co sub dc)
-rcoSubst sig c g g' k0 e0 (RCoReplay _ _ orig cur) sub (RCReplay obs dp dq kw tr) = case typeOfD sig g orig dp of
-    Is (TExists _ KType b) -> case witnessOfPack cur obs of
+rcoSubst sig c g g' k0 e0 (RCoReplay _ _ orig cur) sub (RCReplay trk obs dp dq kw tr) = case typeOfD sig g orig dp of
+    Is schema@(TExists _ _ b) -> case witnessOfPack cur schema obs of
         Is w ->
             let ur = hitCanon sig (hitOf sub)
              in case substWitnessInst c k0 e0 w b ur of
                     Refl -> case substWitnessInst c k0 e0 (THidden orig) b ur of
-                        Refl -> RCReplay (witnessSubst sig c k0 e0 cur ur obs) (tySubst sig c g g' k0 e0 orig sub dp) (tySubst sig c g g' k0 e0 cur sub dq) (kindSubst sig c g g' k0 e0 w sub kw) (traceSubst sig c k0 e0 orig ur tr)
+                        Refl -> RCReplay (substKindTRK @c @(cohEvidence k0 e0) trk) (witnessSubst sig c k0 e0 cur schema ur obs) (tySubst sig c g g' k0 e0 orig sub dp) (tySubst sig c g g' k0 e0 cur sub dq) (kindSubst sig c g g' k0 e0 w sub kw) (traceSubst sig c k0 e0 orig ur tr)
 rcoSubst _ _ _ _ _ _ (RCoRefl _) _ RCRefl = RCRefl
 rcoSubst sig c g g' k0 e0 (RCoSym r) sub (RCSym d) = RCSym (rcoSubst sig c g g' k0 e0 r sub d)
 rcoSubst sig c g g' k0 e0 (RCoTrans r1 r2) sub (RCTrans d1 d2) =
@@ -1114,30 +1114,51 @@ tySubst sig c g g' k0 e0 (EPack schema w e) sub (TyPack ks kw de) = case schema 
                         (kindSubst sig c g g' k0 e0 (TExists flag k b) sub ks)
                         (kindSubst sig c g g' k0 e0 w sub kw)
                         (tySubst sig c g g' k0 e0 e sub de)
-tySubst sig c g g' k0 e0 (EUnpack schema p r body) sub (TyUnpack ks dp db) = case schema of
-    TExists flag KType b -> case shiftCohEvidence Zero k0 e0 of
+tySubst sig c g g' k0 e0 (EUnpack schema p r body) sub (TyUnpack trk ks dp db) = case schema of
+    TExists flag k b -> case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of
             Refl -> case shiftSubstTy Zero (Succ c) LEZero (shiftRepl Zero (cohEvidence k0 e0)) (shiftTy Zero r) of
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                     Refl ->
                         TyUnpack
+                            (substKindTRK @c @(cohEvidence k0 e0) trk)
                             (kindSubst sig c g g' k0 e0 schema sub ks)
                             (tySubst sig c g g' k0 e0 p sub dp)
                             ( tySubst
                                 sig
                                 (Succ (Succ c))
-                                (ETerm b : EType KType : g)
-                                (ETerm (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) b) : EType KType : g')
+                                (ETerm b : EType k : g)
+                                (ETerm (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) b) : EType (substKind c (cohEvidence k0 e0) k) : g')
                                 (shiftRArg Zero (shiftRArg Zero k0))
                                 (shiftE Zero (shiftE Zero e0))
                                 body
-                                (under sig (Succ c) (EType KType : g') (under sig c g' sub))
+                                (under sig (Succ c) (EType (substKind c (cohEvidence k0 e0) k) : g') (under sig c g' sub))
                                 db
                             )
-tySubst sig c g g' k0 e0 (EPrivateField schema@(TExists _ KType b) orig cur) sub (TyPrivateField ks dp dq tr) =
+tySubst sig c g g' k0 e0 (EPrivateField schema@(TExists _ k b) orig cur) sub (TyPrivateField trk ks dp dq tr) =
     let ur = hitCanon sig (hitOf sub)
      in case substWitnessInst c k0 e0 (THidden orig) b ur of
-            Refl -> TyPrivateField (kindSubst sig c g g' k0 e0 schema sub ks) (tySubst sig c g g' k0 e0 orig sub dp) (tySubst sig c g g' k0 e0 cur sub dq) (traceSubst sig c k0 e0 orig ur tr)
+            Refl -> TyPrivateField (substKindTRK @c @(cohEvidence k0 e0) trk) (kindSubst sig c g g' k0 e0 schema sub ks) (tySubst sig c g g' k0 e0 orig sub dp) (tySubst sig c g g' k0 e0 cur sub dq) (traceSubst sig c k0 e0 orig ur tr)
+tySubst sig c g g' k0 e0 (EUnpackNested schema@(TExists _ k1 (TExists _ k2 _)) p r arms) sub (TyUnpackNested (Is d) (Is ts) ks dp l ka kr da) =
+    let g1 = EType (substKind c (cohEvidence k0 e0) k1) : g'
+        g2 = EType (substKind (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) k2) : g1
+     in case shiftCohEvidence Zero k0 e0 of
+            Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of
+                Refl -> case shiftSubstTy Zero (Succ c) LEZero (shiftRepl Zero (cohEvidence k0 e0)) (shiftTy Zero r) of
+                    Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
+                        Refl -> case substApplyTyArgs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (cohEvidence k0 e0))) (TCon d) ts of
+                            Refl -> case declKinds sig l of
+                                Is kinds -> case consVal sig l of
+                                    Is cs ->
+                                        TyUnpackNested
+                                            (Is d)
+                                            (Is (substTys (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (cohEvidence k0 e0))) ts))
+                                            (kindSubst sig c g g' k0 e0 schema sub ks)
+                                            (tySubst sig c g g' k0 e0 p sub dp)
+                                            l
+                                            (kargsSubst sig (Succ (Succ c)) (EType k2 : EType k1 : g) g2 (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) ts kinds [] (under sig (Succ c) g1 (under sig c g' sub)) ka)
+                                            (runtimeSubst sig c g g' k0 e0 r sub kr)
+                                            (altsSubst sig (Succ (Succ c)) (EType k2 : EType k1 : g) g2 (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) arms cs ts (shiftTy Zero (shiftTy Zero r)) (under sig (Succ c) g1 (under sig c g' sub)) da)
 tySubst sig c g g' k0 e0 (EUnpackCase schema@(TExists _ k _) p r arms) sub (TyUnpackCase (Is d) (Is ts) ks dp l ka kr da) =
     case shiftCohEvidence Zero k0 e0 of
         Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of

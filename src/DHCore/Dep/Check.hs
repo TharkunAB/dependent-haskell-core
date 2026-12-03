@@ -14,6 +14,7 @@ module DHCore.Dep.Check (
     lookupEntry (..),
     CheckRoles (..),
     checkRolesOf (..),
+    typeRetKindDec (..),
     wfKind (..),
     checkKind (..),
     matchHead (..),
@@ -55,7 +56,7 @@ import DHCore.Dep.Prim (eqPrimTy (..), litLT (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
-import DHCore.Dep.Sig (galtTy (..), instSlotAt (..), slotOrder (..))
+import DHCore.Dep.Sig (galtTy (..), instSlotAt (..), slotOrder (..), typeRetKindDec (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax
@@ -120,13 +121,6 @@ data CheckRoles (sig :: Sig) where
 checkRolesOf :: foreach (sig :: Sig) -> WfSig sig -> CheckRoles sig
 checkRolesOf sig ws = case inferLeastRoles sig ws of
     HasLeastRoles rt (MkLeastRoles rsig _) -> WithRoles rt rsig
-
--- | Decide whether a kind returns 'KType' ('KType' or 'KFun').
-typeRetKindDec :: foreach (k :: Kind) -> Maybe (TypeRetKind k)
-typeRetKindDec KType = Just TRKType
-typeRetKindDec (KUnboxed _) = Nothing
-typeRetKindDec (KFun _ _ _) = Just TRKFun
-typeRetKindDec (KTy _) = Nothing
 
 -- | Decide whether a kind telescope and type-argument list have equal length.
 checkSameLenKinds :: foreach (ks :: List Kind) (ts :: List Ty) -> Maybe (sameLenKinds ks ts :~: True)
@@ -424,6 +418,7 @@ castRValOf _ (ECaseR _ _ _ _ _) _ = Nothing
 castRValOf _ (ELet _ _ _) _ = Nothing
 castRValOf _ (EUnpack _ _ _ _) _ = Nothing
 castRValOf _ (EPrivateField _ _ _) _ = Nothing
+castRValOf _ (EUnpackNested _ _ _ _) _ = Nothing
 castRValOf _ (EUnpackCase _ _ _ _) _ = Nothing
 castRValOf _ (EUnpackPack _ _ _ _) _ = Nothing
 castRValOf _ (EFix _ _) _ = Nothing
@@ -527,22 +522,37 @@ stepOf sig (ECaseR i e co r alts) =
     stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
 stepOf sig (EPack schema w payload) =
     stepOf sig payload >>=? \(Stepped e' st) -> Just (Stepped (EPack schema w e') (SPackCong st))
-stepOf _ (EUnpack schema@(TExists _ KType _) p _ body) = Just (Stepped (openPackBody (THidden p) (EPrivateField schema p p) body) SUnpack)
+stepOf _ (EUnpack schema@(TExists _ k _) p _ body) = typeRetKindDec k >>=? \trk -> Just (Stepped (openPackBody (THidden p) (EPrivateField schema p p) body) (SUnpack trk))
 stepOf _ (EUnpack _ _ _ _) = Nothing
 stepOf sig (EPrivateField schema orig cur) = case valueOf sig cur of
     Nothing -> stepOf sig cur >>=? \(Stepped q st) -> Just (Stepped (EPrivateField schema orig q) (SSuspendScrut st))
     Just (VPack v) -> case schema of
-        TExists _ KType b -> case cur of
-            EPack _ w field -> Just (Stepped (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur)) (SSuspendPack v))
+        TExists _ k b ->
+            typeRetKindDec k >>=? \trk -> case cur of
+                EPack _ w field -> Just (Stepped (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur)) (SSuspendPack trk v))
         _ -> Nothing
     Just (VCastR (CRVPack v)) -> case schema of
-        TExists _ KType b -> case cur of
-            ECastR (EPack source w field) gamma -> case source of
-                TExists f k1 b1 -> case pushedParts f k1 b1 KType b w field gamma of
-                    Is2 _ e2 -> Just (Stepped (ECastR e2 (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur)) (SSuspendCast v))
+        TExists _ k b ->
+            typeRetKindDec k >>=? \trk -> case cur of
+                ECastR (EPack source w field) gamma -> case source of
+                    TExists f k1 b1 -> case pushedParts f k1 b1 k b w field gamma of
+                        Is2 w2 e2 -> Just (Stepped (ECastR e2 (RCoReplay (instTy b w2) (instTy b (THidden orig)) orig cur)) (SSuspendCast trk v))
+                    _ -> Nothing
+        _ -> Nothing
+    Just _ -> Nothing
+stepOf sig (EUnpackNested schema p r arms) = case valueOf sig p of
+    Just (VPack v) -> case schema of
+        TExists _ _ inner -> case p of EPack _ w e -> Just (Stepped (EUnpackCase (instTy inner w) e r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms)) (SNestedPack v))
+        _ -> Nothing
+    Just (VCastR (CRVPack v)) -> case schema of
+        TExists _ k2 b2 -> case p of
+            ECastR (EPack source w e) co -> case source of
+                TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e co of
+                    Is2 w2 e2 -> Just (Stepped (EUnpackCase (instTy b2 w2) e2 r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w2)) arms)) (SNestedCast v))
                 _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
+    Nothing -> stepOf sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackNested schema p' r arms) (SNestedScrut st))
 stepOf sig (EUnpackCase schema p r arms) = case valueOf sig p of
     Just (VPack v) -> case p of EPack _ w e -> Just (Stepped (ECase e r (substEs Zero (typeRepl w) arms)) (SOpenCasePack v))
     Just (VCastR (CRVPack v)) -> case schema of
@@ -1123,11 +1133,27 @@ synthFinite sig cr g (I.EPack declared w payload) = case declared of
     _ -> Nothing
 synthFinite _ _ _ (I.EPrivateField _ _ _) = Nothing
 synthFinite sig cr g (I.EUnpack schema p r body) = case schema of
-    I.TExists _ I.KType b ->
-        checkFiniteKind sig cr g schema KType >>=? \ks ->
-            checkFinite sig cr g p (I.forgetTy schema) >>=? \dp ->
-                checkFinite sig cr (ETerm (I.forgetTy b) : EType KType : g) body (shiftTy Zero (shiftTy Zero (I.forgetTy r))) >>=? \db ->
-                    Just (Synth (I.forgetTy r) (TyUnpack ks dp db))
+    I.TExists _ k b ->
+        typeRetKindDec (I.forgetK k) >>=? \trk ->
+            checkFiniteKind sig cr g schema KType >>=? \ks ->
+                checkFinite sig cr g p (I.forgetTy schema) >>=? \dp ->
+                    checkFinite sig cr (ETerm (I.forgetTy b) : EType (I.forgetK k) : g) body (shiftTy Zero (shiftTy Zero (I.forgetTy r))) >>=? \db ->
+                        Just (Synth (I.forgetTy r) (TyUnpack trk ks dp db))
+    _ -> Nothing
+synthFinite sig cr g (I.EUnpackNested schema pkg r arms) = case schema of
+    I.TExists _ k1 (I.TExists _ k2 body) -> case Is (tConSpine (I.forgetTy body)) of
+        Is (IsConSpine d ts) -> case tConSpineSound (I.forgetTy body) Refl of
+            Refl ->
+                lookupAt sig d >>=? \(Found decl l) -> case decl of
+                    MkDecl kinds cs ->
+                        checkFiniteKind sig cr g schema KType >>=? \ks ->
+                            checkFinite sig cr g pkg (I.forgetTy schema) >>=? \dp ->
+                                checkKArgs sig cr (EType (I.forgetK k2) : EType (I.forgetK k1) : g) ts kinds [] >>=? \ka ->
+                                    checkRuntimeType sig cr g (I.forgetTy r) >>=? \kr ->
+                                        checkAlts sig cr (EType (I.forgetK k2) : EType (I.forgetK k1) : g) arms cs ts (shiftTy Zero (shiftTy Zero (I.forgetTy r))) >>=? \da ->
+                                            Just (Synth (I.forgetTy r) (TyUnpackNested (Is d) (Is ts) ks dp l ka kr da))
+                    _ -> Nothing
+        _ -> Nothing
     _ -> Nothing
 synthFinite sig cr g (I.EUnpackCase schema pkg r arms) = case schema of
     I.TExists _ ki body -> case Is (tConSpine (I.forgetTy body)) of

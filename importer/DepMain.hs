@@ -30,12 +30,13 @@ import DHCore.Dep.Check (InferredIn (..), checkRolesOf, synthIn, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as I
-import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), charLit, intLit, litType)
+import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), litType)
 import DHCore.Dep.Run (FiniteResult (..), evalFinite)
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), tConSpine, unmatchableTy)
 import DHCore.DepImport
 import DHCore.DepImport.Family (getFamilyEnv)
+import DHCoreHost.Prim (charLit, intLit)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Type.Equality ((:~:) (Refl))
@@ -383,6 +384,7 @@ prettyTy t = case t of
     TPrim PWord -> "Word#"
     TPrim PFloat -> "Float#"
     TPrim PDouble -> "Double#"
+    TPrim PByteArray -> "ByteArray#"
     TArr m a b -> "(" ++ prettyTy a ++ flag m ++ prettyTy b ++ ")"
     TAll m k b -> "(forall " ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
@@ -408,6 +410,7 @@ prettyTy t = case t of
     prettyKind (KUnboxed WordRep) = "TYPE WordRep"
     prettyKind (KUnboxed FloatRep) = "TYPE FloatRep"
     prettyKind (KUnboxed DoubleRep) = "TYPE DoubleRep"
+    prettyKind (KUnboxed BoxedUnliftedRep) = "TYPE UnliftedRep"
     prettyKind KType = "Type"
     prettyKind (KTy a) = prettyTy a
     prettyKind (KFun m k1 k2) = "(" ++ prettyKind k1 ++ flag m ++ prettyKind k2 ++ ")"

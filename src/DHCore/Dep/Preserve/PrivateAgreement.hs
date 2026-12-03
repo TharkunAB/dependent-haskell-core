@@ -3,9 +3,9 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | The erased type witness of a package computation that reaches a WHNF.
-module DHCore.Dep.Preserve.PrivateAgreement (revealedWitness (..), revealedField (..)) where
+module DHCore.Dep.Preserve.PrivateAgreement (revealedWitness (..), revealedField (..), revealedAdjustedField (..)) where
 
-import DHCore.Dep.Erase (eraseE (..), eraseTy (..))
+import DHCore.Dep.Erase (eraseE (..), eraseInstTy, eraseTy (..), erasedPackWitness)
 import DHCore.Dep.EraseThm.Step (stepTarget)
 import DHCore.Dep.Par
 import DHCore.Dep.Step (StepsTo)
@@ -57,3 +57,16 @@ revealedField sig rt orig current w payload schema trace proof =
         body = eraseTy schema
         ret = revealedWitness sig orig current w payload trace proof
      in joinNomToRep sig rt (substU Zero (eraseTy w) body) (substU Zero token body) (MkJoin StarRefl (inSchema token body ret))
+
+{- | At a changed function kind the target field uses the adjusted witness.
+The witness-kind cast preserves the nominal erasure of the observed witness.
+-}
+revealedAdjustedField ::
+    foreach (sig :: Sig) (rt :: RoleTable) (orig :: Expr) (current :: Expr) (k :: Kind) (marker :: RCo) (w :: Ty) (payload :: Expr) (b :: Ty) ->
+    StepsTo sig orig current ->
+    eraseE current :~: UPack (eraseTy w) (eraseE payload) ->
+    JoinRep sig rt (eraseTy (instTy b (adjustPackWitness k w marker))) (eraseTy (instTy b (THidden orig)))
+revealedAdjustedField sig rt orig current k marker w payload b trace concrete = case eraseInstTy b (adjustPackWitness k w marker) of
+    Refl -> case eraseInstTy b (THidden orig) of
+        Refl -> case erasedPackWitness k w marker of
+            Refl -> revealedField sig rt orig current w payload b trace concrete

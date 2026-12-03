@@ -116,6 +116,7 @@ reflectKind _ g (ECoLamR _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EPack _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EUnpack _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EPrivateField _ _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (EUnpackNested _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EUnpackCase _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EUnpackPack _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECoApp _ _) de = KTm (relWk g de) Refl
@@ -198,6 +199,7 @@ unreflectTyping g (TVar _) (KVarR l) = TyVarR (lookupRel g l)
 unreflectTyping g (TVar _) (KVarO l) = TyVar (lookupRel g l)
 unreflectTyping g (TPro _ _ ts fs) (KPro ld kts lc fo kfs) = case fieldsOfTagsT @(revTys ts) fo kfs of
     Refl -> TyCon ld lc (relWkKArgs g kts) (unreflectsTyping @(revTys ts) g fs fo kfs)
+unreflectTyping _ (THidden _) (KHidden trk _) = case trk of {}
 unreflectTyping _ (TTm _) (KTm de _) = de
 unreflectTyping _ (TApp _ _) (KApp _ _ trk) = case trk of {}
 
@@ -230,6 +232,7 @@ typedCanon _ (ECoLamR _ _ _) _ = Refl
 typedCanon _ (EPack _ _ _) _ = Refl
 typedCanon _ (EUnpack _ _ _ _) _ = Refl
 typedCanon _ (EPrivateField _ _ _) _ = Refl
+typedCanon _ (EUnpackNested _ _ _ _) _ = Refl
 typedCanon _ (EUnpackCase _ _ _ _) _ = Refl
 typedCanon _ (EUnpackPack _ _ _ _) _ = Refl
 typedCanon _ (ECoApp _ _) _ = Refl

@@ -7,11 +7,11 @@ import DHCore.Dep.Check (CheckRoles (NoRoles), Stepped (..), apartDec, checkRCoC
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Reduce as I
 import DHCore.Dep.Indexed.Reduce.Lift (liftStep)
-import DHCore.Dep.Prim (intLit)
 import DHCore.Dep.Scoped (checkScopedTy, scopedTySize)
 import DHCore.Dep.Sig (Decl (..), Is (..), Sig)
 import qualified DHCore.Dep.Syntax as R
 import DHCore.Dep.Typing (Entry (..))
+import DHCoreHost.Prim (intLit)
 import Data.Maybe (isJust, isNothing)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -91,9 +91,16 @@ scopeTests =
            , ("finite nominal cast merges a distinct-head representational value", step (R.ECast (R.ECastR telescope (R.RCoRefl (R.TCon (Succ Zero)))) refl))
            , ("finite lexical opening suspends the original package", step (R.EUnpack (schema R.KType) (R.EPack (schema R.KType) R.TMatchability lazyFlag) R.TMatchability (R.EVar Zero)))
            , ("finite lexical opening rejects a reifiable witness", stuck (R.EUnpack (schema (R.KTy R.TMatchability)) flag R.TMatchability (R.EVar Zero)))
+           , ("finite private witness cannot be an unboxed value", stuck (R.EUnpack (schema (R.KUnboxed R.WordRep)) flag R.TMatchability (R.EVar Zero)))
+           , ("finite lexical opening preserves a function-kind witness", step (R.EUnpack (schema hk) (R.EPack (schema hk) R.TMatchability flag) R.TMatchability (R.EVar Zero)))
+           , ("finite private field replays the transported function-kind witness", step (R.EPrivateField (schema hk) other (R.ECastR (R.EPack (schema R.KType) R.TMatchability flag) rep)))
            , ("finite private field steps the current package", step (R.EPrivateField (schema R.KType) other (R.EPack (schema R.KType) R.TMatchability lazyFlag)))
            , ("finite private field replays the original witness", step (R.EPrivateField (schema R.KType) other (R.EPack (schema R.KType) R.TMatchability flag)))
            , ("finite private field transports a cast package", step (R.EPrivateField (schema R.KType) other (R.ECastR (R.EPack (schema R.KType) R.TMatchability flag) rep)))
+           , ("finite nested opening substitutes beneath the inner witness", step (nestedDemand (R.EPack (schema R.KType) R.TMatchability flag)))
+           , ("finite nested opening transports through the outer cast", step (nestedDemand (R.ECastR (R.EPack (schema R.KType) R.TMatchability flag) rep)))
+           , ("finite nested opening advances only the demanded package", step (nestedDemand (R.EPack (schema R.KType) R.TMatchability lazyFlag)))
+           , ("finite nested case arms reject a third private binder", not (roundTrip Zero Zero (R.EUnpackNested (schema R.KType) flag R.TMatchability [R.EVar (Succ (Succ Zero))])))
            , ("finite existential demand waits for the payload", step (demand R.KType (R.EPack (schema R.KType) R.TMatchability lazyFlag)))
            , ("finite existential demand substitutes the observable witness", step (demand R.KType (R.EPack (schema R.KType) R.TMatchability flag)))
            , ("finite cast package opens at a lifted kind", step (castDemand R.KType))
@@ -141,6 +148,8 @@ scopeTests =
   where
     step = sameStep Zero Zero [] True
     stuck = sameStep Zero Zero [] False
+    nestedDemand p = R.EUnpackNested (schema R.KType) p R.TMatchability [R.ETy (R.TVar (Succ Zero)), R.ETy (R.TVar Zero)]
+    hk = R.KFun R.unmatchableTy R.KType R.KType
     schema k = R.TExists R.ExplicitExists k R.TMatchability
     demand k pkg = R.EUnpackCase (schema k) pkg R.TMatchability [R.ETy (R.TVar Zero)]
     castDemand k = demand k (R.ECastR (R.EPack (schema R.KType) R.TMatchability flag) rep)

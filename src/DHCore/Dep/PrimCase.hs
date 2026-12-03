@@ -52,6 +52,7 @@ validKeys :: PrimTy -> List PrimLit -> Bool
 validKeys _ [] = True
 validKeys PFloat (_ : _) = False
 validKeys PDouble (_ : _) = False
+validKeys PByteArray (_ : _) = False
 validKeys p (key : keys) = case samePrim p (litType key) of
     True -> orderedAfter key keys
     False -> False

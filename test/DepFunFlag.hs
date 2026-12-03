@@ -7,6 +7,7 @@ import DHCore.Dep.Check
 import DHCore.Dep.EraseThm.Step (eraseTerm)
 import DHCore.Dep.Force
 import DHCore.Dep.Preserve.Package (PackageView (..), transportApplied, transportFunFlag, transportPackageValue)
+import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Step (Value (VMatch))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -109,6 +110,27 @@ witnessPath = RCoSym (RCoSub forward)
 headPath :: RCo
 headPath = RCoSub (CoGReflFun (TCon Zero) witnessPath)
 
+-- | Repacking the projected field checks both replay endpoints after a changed witness kind.
+privateApplied :: Bool
+privateApplied =
+    let target = appliedSchema (TTm redex)
+        original = ECastR appliedPackage appliedField
+        body = EPack (shiftTy Zero (shiftTy Zero target)) (TVar (Succ Zero)) (EVar Zero)
+        source = EUnpack target original target body
+     in case checkClosed appliedSig source of
+            Just (Checked ws _ d) -> case eval appliedSig ws 2 source d of
+                OutOfFuel result _ d2 -> derivSize d2 > 0 && isReplay original result
+                _ -> False
+            Nothing -> False
+  where
+    isReplay :: Expr -> Expr -> Bool
+    isReplay original (EPack _ token (ECastR (ECastR _ (RCoPackPush _ pushed _ _)) (RCoReplay l r p q))) =
+        case l of
+            TApp (TCast (TCon Zero) (RCoSym (RCoPackPush _ _ _ _))) TMatchability ->
+                l == pushed && token == THidden original && r == TApp token TMatchability && p == original && q == original
+            _ -> False
+    isReplay _ _ = False
+
 -- | Compare both reconstructed endpoints and force the checked coercion derivation.
 endpointsAt :: RCo -> Ty -> Ty -> Bool
 endpointsAt c l r = case checkRCoClosed appliedSig c of
@@ -188,6 +210,7 @@ funFlagTests =
            , ("an algebraic package with a divergent quantified payload transports without forcing", nestedPackage)
            , ("dependent reflexive forall rejects an unlifted body", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllFunBody unmatchableTy flagCo KType KType (TPrim PInt))))))
            , ("dependent reflexive forall rejects a witness applied at the wrong kind", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllFunBody unmatchableTy flagCo KType KType (TApp (TVar Zero) (TTm (EMatch Matchable))))))))
+           , ("private field replay uses the target package witness at a changed function kind", privateApplied)
            , ("arbitrary projected package field adapts the original witness", generalField sig fieldCo)
            , ("constant-body forall accepts the changed flag", checksAt (TAll unmatchableTy (KFun (TTm redex) KType KType) TMatchability))
            , ("constant-body forall rejects a changed kind domain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) (KTy TMatchability) KType) TMatchability)))

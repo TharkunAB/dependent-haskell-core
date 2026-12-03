@@ -92,7 +92,7 @@ import DHCore.Dep.Family.Select (forgetIndex)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Par
 import DHCore.Dep.Preserve.PackageAgreement
-import DHCore.Dep.Preserve.PrivateAgreement (revealedField)
+import DHCore.Dep.Preserve.PrivateAgreement (revealedAdjustedField, revealedField)
 import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), litLTIrrefl)
 import DHCore.Dep.Retained (FunView (..), RetFunView (..), SameRetVis (..), lowerFresh, mkRetFun (..), retFunView (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), ListLE (..), RoleLe (..), RolesLe, inferLeastRoles, roleTableLeLookup, rolesOfLookup)
@@ -907,6 +907,43 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPack _ w e) sl ja (REPack rw re) =
         (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 w RNom sl ja rw))
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPrivateField _ _ p) sl ja (REPrivateField rp) = joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp)
+joinRoleSubstParamsEU sig rt rs bs cs (EUnpackNested _ pkg _ arms) sl ja (REUnpackNested rp ra) =
+    let bs1 = UVar Zero : shiftUs Zero bs
+        cs1 = UVar Zero : shiftUs Zero cs
+        bs2 = UVar Zero : shiftUs Zero bs1
+        cs2 = UVar Zero : shiftUs Zero cs1
+        es = eraseEs arms
+        js1 = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero rs bs cs ja)
+        js2 = JRACons (JRNom joinNomRefl) (joinRoleArgsShift sig rt Zero (RNom : rs) bs1 cs1 js1)
+     in case sameLenUShift Zero rs bs of
+            Refl -> case sameLenUShift Zero (RNom : rs) bs1 of
+                Refl -> case paramsWeakenUs (UVar Zero : shiftUs Zero bs2) (shiftUs (Succ Zero) es) of
+                    Refl -> case paramsWeakenUs (UVar Zero : shiftUs Zero cs2) (shiftUs (Succ Zero) es) of
+                        Refl -> case paramsWeakenInnerArms bs1 es of
+                            Refl -> case paramsWeakenInnerArms cs1 es of
+                                Refl ->
+                                    let as = substParamsUs bs2 es
+                                        ds = substParamsUs cs2 es
+                                        as1 = shiftUs (Succ Zero) as
+                                        ds1 = shiftUs (Succ Zero) ds
+                                        b1 = UCase (UVar Zero) (shiftUs Zero as1)
+                                        b2 = UCase (UVar Zero) (shiftUs Zero ds1)
+                                        js = joinRoleSubstParamsEsU sig rt (RNom : RNom : rs) bs2 cs2 arms sl js2 ra
+                                        jb =
+                                            joinNomCase
+                                                (UVar Zero)
+                                                (UVar Zero)
+                                                (shiftUs Zero as1)
+                                                (shiftUs Zero ds1)
+                                                joinNomRefl
+                                                (joinArgsNomShift Zero as1 ds1 (joinArgsNomShift (Succ Zero) as ds js))
+                                     in joinNomOpen
+                                            (substParamsU bs (eraseE pkg))
+                                            (substParamsU cs (eraseE pkg))
+                                            (UOpen (UVar Zero) b1)
+                                            (UOpen (UVar Zero) b2)
+                                            (joinRoleSubstParamsEU sig rt rs bs cs pkg sl ja rp)
+                                            (joinNomOpen (UVar Zero) (UVar Zero) b1 b2 joinNomRefl jb)
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackCase _ pkg _ arms) sl ja (REUnpackCase rp ra) =
     case sameLenUShift Zero rs bs1 of
         Refl ->
@@ -1931,16 +1968,14 @@ completeR ::
     NoCoer g ->
     RCoHas sig g rco t1 t2 ->
     JoinRep sig rt (eraseTy t1) (eraseTy t2)
-completeR sig rt g (RCoReplay _ _ orig current) _ _ _ (RCReplay observed dOrig _ _ trace) = case typeOfD sig g orig dOrig of
-    Is (TExists _ KType b) -> case observed of
+completeR sig rt g (RCoReplay _ _ orig current) _ _ _ (RCReplay _ observed dOrig _ _ trace) = case typeOfD sig g orig dOrig of
+    Is (TExists _ k b) -> case observed of
         BareWitness _ -> case current of
             EPack _ w e -> case eraseInstTy b w of
                 Refl -> case eraseInstTy b (THidden orig) of
                     Refl -> revealedField sig rt orig current w e b trace Refl
         CastWitness _ -> case current of
-            ECastR (EPack _ w e) _ -> case eraseInstTy b w of
-                Refl -> case eraseInstTy b (THidden orig) of
-                    Refl -> revealedField sig rt orig current w e b trace Refl
+            ECastR pkg@(EPack (TExists _ k1 _) w e) co -> revealedAdjustedField sig rt orig current k (RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) pkg co) w e b trace Refl
 completeR sig rt g (RCoPackPush _ _ pkg@(EPack (TExists f k1 b1) w _) co) ws lr nc (RCPackKind _ _ _ dc) = case rcoEnds sig g co dc of
     Is2 _ (TExists h k2 b2) ->
         let agreement = packageAgreement sig rt f k1 b1 h k2 b2 (completeR sig rt g co ws lr nc dc)
@@ -2263,7 +2298,7 @@ data ClosedFunSpine t where
     CFSCon :: foreach (d :: Nat) (ts :: List Ty) -> t :~: tConApp d ts -> ClosedFunSpine t
     CFSCast :: tConSpine t :~: IsCastSpine -> ClosedFunSpine t
 
--- | Every closed type of kind @KFun m k1 k2@ is either a 'TCon' spine or a 'TCast' spine.
+-- | A closed function-kind head is a datatype, a cast, or an opaque private witness.
 closedFunSpine ::
     forall sig m k1 k2.
     foreach (t :: Ty) ->
@@ -2275,6 +2310,7 @@ closedFunSpine (TApp f a) (KApp kf _ _) = case closedFunSpine f kf of
     CFSCon d ts Refl -> case applyTyArgsAppend (TCon d) ts [a] of
         Refl -> CFSCon d (appendTys ts [a]) Refl
     CFSCast eq -> CFSCast (tConSpineAccCast f [] [a] eq)
+closedFunSpine (THidden _) (KHidden TRKFun _) = CFSCast Refl
 closedFunSpine (TCast _ _) (KCast _ _) = CFSCast Refl
 
 -- | Result of 'closedCon': the right type is either a spine of the same type constructor or a 'TCast' spine.
@@ -2311,7 +2347,7 @@ closedConWith sig rt ws lr co d ts1 dco kt2 = case coEnds sig [] co dco of
                 TCoArr x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy x1), UNom (eraseTy x2), UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco)
             KCoArrR _ _ _ -> case u2 of
                 TCoArrR x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [eraseTy x1, eraseTy x2, UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco)
-            KHidden _ -> JoinConCast Refl
+            KHidden _ _ -> JoinConCast Refl
             KFamily _ _ -> JoinConCast Refl
             KCon _ -> case u2 of
                 TCon d2 -> case conAppJoinNom d d2 (eraseTys ts1) [] (completeN sig rt [] co ws lr NCNil dco) of
@@ -2666,7 +2702,8 @@ primitiveAt Zero = PInt
 primitiveAt (Succ Zero) = PChar
 primitiveAt (Succ (Succ Zero)) = PWord
 primitiveAt (Succ (Succ (Succ Zero))) = PFloat
-primitiveAt _ = PDouble
+primitiveAt (Succ (Succ (Succ (Succ Zero)))) = PDouble
+primitiveAt _ = PByteArray
 
 -- | The erasure tag identifies its source.
 primitiveAtTag :: foreach (p :: PrimTy) -> primitiveAt (primTypeTag p) :~: p
@@ -2675,6 +2712,7 @@ primitiveAtTag PChar = Refl
 primitiveAtTag PWord = Refl
 primitiveAtTag PFloat = Refl
 primitiveAtTag PDouble = Refl
+primitiveAtTag PByteArray = Refl
 
 -- | Equal erasure tags give equal primitive metadata.
 primitiveTagInj :: foreach (p :: PrimTy) (q :: PrimTy) -> primTypeTag p :~: primTypeTag q -> p :~: q
@@ -2685,7 +2723,8 @@ repAt :: Nat -> UnliftedRep
 repAt Zero = IntRep
 repAt (Succ Zero) = WordRep
 repAt (Succ (Succ Zero)) = FloatRep
-repAt _ = DoubleRep
+repAt (Succ (Succ (Succ Zero))) = DoubleRep
+repAt _ = BoxedUnliftedRep
 
 -- | The erasure tag identifies its source.
 repAtTag :: foreach (p :: UnliftedRep) -> repAt (repTag p) :~: p
@@ -2693,6 +2732,7 @@ repAtTag IntRep = Refl
 repAtTag WordRep = Refl
 repAtTag FloatRep = Refl
 repAtTag DoubleRep = Refl
+repAtTag BoxedUnliftedRep = Refl
 
 -- | Equal erasure tags give equal primitive metadata.
 repTagInj :: foreach (p :: UnliftedRep) (q :: UnliftedRep) -> repTag p :~: repTag q -> p :~: q

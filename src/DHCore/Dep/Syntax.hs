@@ -567,6 +567,8 @@ data Expr
       EUnpackPack Ty Ty Expr Expr
     | -- | Demand the lifted payload by an ordinary case. Its witness scopes over the arms.
       EUnpackCase Ty Expr Ty (List Expr)
+    | -- | Demand two nested package payloads. Both witnesses scope over the alternatives.
+      EUnpackNested Ty Expr Ty (List Expr)
     | EUnpack Ty Expr Ty Expr
     | EPrivateField Ty Expr Expr
     | ECoApp Expr Co
@@ -1021,6 +1023,7 @@ shiftE c (ECoLamR t1 t2 b) = ECoLamR (shiftTy c t1) (shiftTy c t2) (shiftE (Succ
 shiftE c (EPack ty w e) = EPack (shiftTy c ty) (shiftTy c w) (shiftE c e)
 shiftE c (EUnpack t p r body) = EUnpack (shiftTy c t) (shiftE c p) (shiftTy c r) (shiftE (Succ (Succ c)) body)
 shiftE c (EPrivateField t p q) = EPrivateField (shiftTy c t) (shiftE c p) (shiftE c q)
+shiftE c (EUnpackNested t e r arms) = EUnpackNested (shiftTy c t) (shiftE c e) (shiftTy c r) (shiftEs (Succ (Succ c)) arms)
 shiftE c (EUnpackCase t e r arms) = EUnpackCase (shiftTy c t) (shiftE c e) (shiftTy c r) (shiftEs (Succ c) arms)
 shiftE c (EUnpackPack ty w e body) =
     EUnpackPack (shiftTy c ty) (shiftTy c w) (shiftE c e) (shiftE (Succ (Succ c)) body)
@@ -1074,6 +1077,7 @@ substE c s (ECoLamR t1 t2 b) =
 substE c s (EPack ty w e) = EPack (substTy c s ty) (substTy c s w) (substE c s e)
 substE c s (EUnpack t p r body) = EUnpack (substTy c s t) (substE c s p) (substTy c s r) (substE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) body)
 substE c s (EPrivateField t p q) = EPrivateField (substTy c s t) (substE c s p) (substE c s q)
+substE c s (EUnpackNested t e r arms) = EUnpackNested (substTy c s t) (substE c s e) (substTy c s r) (substEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) arms)
 substE c s (EUnpackCase t e r arms) = EUnpackCase (substTy c s t) (substE c s e) (substTy c s r) (substEs (Succ c) (shiftRepl Zero s) arms)
 substE c s (EUnpackPack ty w e body) =
     EUnpackPack (substTy c s ty) (substTy c s w) (substE c s e) (substE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) body)
@@ -1129,6 +1133,7 @@ reflect (ECoLamR t1 t2 b) = TTm (ECoLamR t1 t2 b)
 reflect (EPack ty w e) = TTm (EPack ty w e)
 reflect (EUnpack t p r body) = TTm (EUnpack t p r body)
 reflect (EPrivateField t p q) = TTm (EPrivateField t p q)
+reflect (EUnpackNested t e r arms) = TTm (EUnpackNested t e r arms)
 reflect (EUnpackCase t e r arms) = TTm (EUnpackCase t e r arms)
 reflect (EUnpackPack ty w e body) = TTm (EUnpackPack ty w e body)
 reflect (ECoApp e co) = TTm (ECoApp e co)
@@ -1414,6 +1419,12 @@ substParamsED d ts (ECoLamR t1 t2 e) =
 substParamsED d ts (EPack ty w e) = EPack (substParamsD d ts ty) (substParamsD d ts w) (substParamsED d ts e)
 substParamsED d ts (EUnpack t p r body) = EUnpack (substParamsD d ts t) (substParamsED d ts p) (substParamsD d ts r) (substParamsED (Succ (Succ d)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) body)
 substParamsED d ts (EPrivateField t p q) = EPrivateField (substParamsD d ts t) (substParamsED d ts p) (substParamsED d ts q)
+substParamsED d ts (EUnpackNested t e r arms) =
+    EUnpackNested
+        (substParamsD d ts t)
+        (substParamsED d ts e)
+        (substParamsD d ts r)
+        (substParamsEsD (Succ (Succ d)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) arms)
 substParamsED d ts (EUnpackCase t e r arms) = EUnpackCase (substParamsD d ts t) (substParamsED d ts e) (substParamsD d ts r) (substParamsEsD (Succ d) (TVar Zero : shiftTys Zero ts) arms)
 substParamsED d ts (EUnpackPack ty w e body) =
     EUnpackPack

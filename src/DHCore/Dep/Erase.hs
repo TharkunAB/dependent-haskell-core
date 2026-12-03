@@ -37,6 +37,8 @@ module DHCore.Dep.Erase (
     eraseShiftE (..),
     paramsWeakenU (..),
     paramsWeakenUs (..),
+    paramsWeakenInnerArms (..),
+    eraseOuterDemand (..),
     eraseDemandArms (..),
     erasedPackWitness (..),
     paramsOpenU (..),
@@ -152,6 +154,7 @@ primTypeTag PChar = Succ Zero
 primTypeTag PWord = Succ (Succ Zero)
 primTypeTag PFloat = Succ (Succ (Succ Zero))
 primTypeTag PDouble = Succ (Succ (Succ (Succ Zero)))
+primTypeTag PByteArray = Succ (Succ (Succ (Succ (Succ Zero))))
 
 -- | Distinguish the concrete unlifted representations.
 {-# NOINLINE repTag #-}
@@ -160,6 +163,7 @@ repTag IntRep = Zero
 repTag WordRep = Succ Zero
 repTag FloatRep = Succ (Succ Zero)
 repTag DoubleRep = Succ (Succ (Succ Zero))
+repTag BoxedUnliftedRep = Succ (Succ (Succ (Succ Zero)))
 
 -- | The erasure of a kind. 'KTy' wraps its type in 'UNom' so representational reduction stays nominal inside kinds.
 eraseKind :: Kind -> U
@@ -263,6 +267,7 @@ eraseE (ELit l) = ULit l
 eraseE (EPack _ w e) = UPack (eraseTy w) (eraseE e)
 eraseE (EPrivateField _ _ pkg) = UOpen (eraseE pkg) (UVar Zero)
 eraseE (EUnpack _ pkg _ body) = UApp (ULam (substU (Succ Zero) (shiftU Zero (UOpen (eraseE pkg) (UVar (Succ Zero)))) (eraseE body))) (UOpen (eraseE pkg) (UVar Zero))
+eraseE (EUnpackNested _ p _ arms) = UOpen (eraseE p) (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms)))))
 eraseE (EUnpackCase _ pkg _ arms) = UOpen (eraseE pkg) (UCase (UVar Zero) (shiftUs Zero (eraseEs arms)))
 eraseE (EUnpackPack _ w e body) =
     UApp (ULam (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (eraseE e)
@@ -301,6 +306,7 @@ eraseReflect (ELit _) = Refl
 eraseReflect (EPack _ _ _) = Refl
 eraseReflect (EPrivateField _ _ _) = Refl
 eraseReflect (EUnpack _ _ _ _) = Refl
+eraseReflect (EUnpackNested _ _ _ _) = Refl
 eraseReflect (EUnpackCase _ _ _ _) = Refl
 eraseReflect (EUnpackPack _ _ _ _) = Refl
 eraseReflect (ECaseMatch _ _ _ _) = Refl
@@ -498,6 +504,11 @@ eraseShiftE c (EPack _ w e) = case eraseShiftTy c w of
     Refl -> case eraseShiftE c e of
         Refl -> Refl
 eraseShiftE c (EPrivateField _ _ pkg) = case eraseShiftE c pkg of Refl -> Refl
+eraseShiftE c (EUnpackNested _ p _ arms) = case eraseShiftE c p of
+    Refl -> case eraseShiftEs (Succ (Succ c)) arms of
+        Refl -> case shiftShiftUs (LEZero :: LE Zero (Succ (Succ (Succ c)))) (shiftUs (Succ Zero) (eraseEs arms)) of
+            Refl -> case shiftShiftUs (LESucc LEZero :: LE (Succ Zero) (Succ (Succ c))) (eraseEs arms) of
+                Refl -> Refl
 eraseShiftE c (EUnpackCase _ pkg _ arms) = case eraseShiftE c pkg of
     Refl -> case eraseShiftEs (Succ c) arms of
         Refl -> case shiftShiftUs (LEZero :: LE Zero (Succ c)) (eraseEs arms) of
@@ -692,6 +703,14 @@ eraseSubstE c k0 e0 (EPack _ w e) = case eraseSubstTy c k0 e0 w of
     Refl -> case eraseSubstE c k0 e0 e of
         Refl -> Refl
 eraseSubstE c k0 e0 (EPrivateField _ _ pkg) = case eraseSubstE c k0 e0 pkg of Refl -> Refl
+eraseSubstE c k0 e0 (EUnpackNested _ p _ arms) = case eraseSubstE c k0 e0 p of
+    Refl -> case shiftCohEvidence Zero k0 e0 of
+        Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of
+            Refl -> case eraseSubstEs (Succ (Succ c)) (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) arms of
+                Refl -> case eraseShiftE Zero (shiftE Zero e0) of
+                    Refl -> case eraseShiftE Zero e0 of
+                        Refl -> case substNestedShifts c (eraseE e0) (eraseEs arms) of
+                            Refl -> Refl
 eraseSubstE c k0 e0 (EUnpackCase _ pkg _ arms) = case eraseSubstE c k0 e0 pkg of
     Refl -> case shiftCohEvidence Zero k0 e0 of
         Refl -> case eraseSubstEs (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) arms of
@@ -926,6 +945,18 @@ eraseSubstParamsED d ts (EPack _ w e) = case eraseSubstParamsD d ts w of
     Refl -> case eraseSubstParamsED d ts e of
         Refl -> Refl
 eraseSubstParamsED d ts (EPrivateField _ _ pkg) = case eraseSubstParamsED d ts pkg of Refl -> Refl
+eraseSubstParamsED d ts (EUnpackNested _ p _ arms) =
+    let ts1 = TVar Zero : shiftTys Zero ts
+        xs1 = UVar Zero : shiftUs Zero (eraseTys ts)
+        xs2 = UVar Zero : shiftUs Zero xs1
+        xs3 = UVar Zero : shiftUs Zero xs2
+     in case eraseSubstParamsED d ts p of
+            Refl -> case eraseSubstParamsEsD (Succ (Succ d)) (TVar Zero : shiftTys Zero ts1) arms of
+                Refl -> case eraseShiftTys Zero ts1 of
+                    Refl -> case eraseShiftTys Zero ts of
+                        Refl -> case paramsWeakenUs xs3 (shiftUs (Succ Zero) (eraseEs arms)) of
+                            Refl -> case paramsWeakenInnerArms xs1 (eraseEs arms) of
+                                Refl -> Refl
 eraseSubstParamsED d ts (EUnpackCase _ pkg _ arms) = case eraseSubstParamsED d ts pkg of
     Refl -> case eraseSubstParamsEsD (Succ d) (TVar Zero : shiftTys Zero ts) arms of
         Refl -> case eraseShiftTys Zero ts of
@@ -1120,6 +1151,18 @@ paramsWeakenUs ::
 paramsWeakenUs xs us = case paramsShiftInsertedUs Zero (shiftUs Zero xs) (UVar Zero : shiftUs Zero xs) (UVar Zero) us InsertHere of
     Refl -> case shiftParamsUs Zero xs us of
         Refl -> Refl
+
+-- | Insert the outer payload beneath the inner witness during parameter substitution.
+paramsWeakenInnerArms ::
+    foreach (xs :: List U) (us :: List U) ->
+    substParamsUs (UVar Zero : shiftUs Zero (UVar Zero : shiftUs Zero xs)) (shiftUs (Succ Zero) us)
+        :~: shiftUs (Succ Zero) (substParamsUs (UVar Zero : shiftUs Zero xs) us)
+paramsWeakenInnerArms xs us =
+    let one = Succ Zero
+        xs1 = UVar Zero : shiftUs Zero xs
+     in case shiftShiftUs (LEZero :: LE Zero Zero) xs of
+            Refl -> case paramsShiftInsertedUs one (shiftUs one xs1) (UVar Zero : shiftUs Zero xs1) (UVar one) us (InsertThere InsertHere) of
+                Refl -> case shiftParamsUs one xs1 us of Refl -> Refl
 
 -- | An inserted parameter supplies the result of substitution at its index.
 paramsSubstInsertedU ::
@@ -1577,3 +1620,44 @@ erasedPackWitness KType _ _ = Refl
 erasedPackWitness (KUnboxed _) _ _ = Refl
 erasedPackWitness (KTy _) w _ = case eraseUnreflect w of Refl -> Refl
 erasedPackWitness (KFun _ _ _) _ _ = Refl
+
+-- | Opening the outer package instantiates its witness below the remaining witness binder.
+outerDemandBeta ::
+    foreach (w :: U) (x :: U) (arms :: List U) ->
+    openU w x (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) arms))))
+        :~: UOpen x (UCase (UVar Zero) (shiftUs Zero (substUs (Succ Zero) (shiftU Zero w) arms)))
+outerDemandBeta w x arms =
+    let one = Succ Zero
+        two = Succ one
+        w1 = shiftU Zero w
+        w2 = shiftU Zero w1
+        rest = substUs one w1 arms
+     in case shiftSubstUs Zero two LEZero w2 (shiftUs one arms) of
+            Refl -> case shiftShiftU (LEZero :: LE Zero Zero) w of
+                Refl -> case shiftSubstUs one one (LESucc LEZero) w1 arms of
+                    Refl -> case shiftSubstUs Zero one LEZero (shiftU Zero x) (shiftUs one rest) of
+                        Refl -> case substShiftUs one (shiftU Zero x) rest of
+                            Refl -> Refl
+
+-- | A single nominal package beta leaves the inner lexical case.
+eraseOuterDemand ::
+    foreach (w :: Ty) (x :: U) (arms :: List Expr) ->
+    openU (eraseTy w) x (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms)))))
+        :~: UOpen x (UCase (UVar Zero) (shiftUs Zero (eraseEs (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))))
+eraseOuterDemand w x arms =
+    let co = RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+     in case shiftCohEvidence Zero co (unreflect w) of
+            Refl -> case eraseSubstEs (Succ Zero) (shiftRArg Zero co) (shiftE Zero (unreflect w)) arms of
+                Refl -> case eraseShiftE Zero (unreflect w) of
+                    Refl -> case eraseUnreflect w of Refl -> outerDemandBeta (eraseTy w) x (eraseEs arms)
+
+-- | Commute a free substitution past the two removed payload positions.
+substNestedShifts ::
+    foreach (c :: Nat) (x :: U) (us :: List U) ->
+    substUs (Succ (Succ (Succ (Succ c)))) (shiftU Zero (shiftU Zero (shiftU Zero (shiftU Zero x)))) (shiftUs Zero (shiftUs (Succ Zero) us))
+        :~: shiftUs Zero (shiftUs (Succ Zero) (substUs (Succ (Succ c)) (shiftU Zero (shiftU Zero x)) us))
+substNestedShifts c x us =
+    case shiftSubstUs Zero (Succ (Succ (Succ c))) LEZero (shiftU Zero (shiftU Zero (shiftU Zero x))) (shiftUs (Succ Zero) us) of
+        Refl -> case shiftShiftU (LEZero :: LE Zero Zero) (shiftU Zero x) of
+            Refl -> case shiftSubstUs (Succ Zero) (Succ (Succ c)) (LESucc LEZero) (shiftU Zero (shiftU Zero x)) us of
+                Refl -> Refl

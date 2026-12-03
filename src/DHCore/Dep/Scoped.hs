@@ -276,6 +276,7 @@ sizeE (I.ECoLamR x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
 sizeE (I.EPack x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
 sizeE (I.EUnpack x0 x1 x2 x3) = 1 + sizeTy x0 + sizeE x1 + sizeTy x2 + sizeE x3
 sizeE (I.EPrivateField x0 x1 x2) = 1 + sizeTy x0 + sizeE x1 + sizeE x2
+sizeE (I.EUnpackNested x0 x1 x2 x3) = 1 + sizeTy x0 + sizeE x1 + sizeTy x2 + sizeEs x3
 sizeE (I.EUnpackCase x0 x1 x2 x3) = 1 + sizeTy x0 + sizeE x1 + sizeTy x2 + sizeEs x3
 sizeE (I.EUnpackPack x0 x1 x2 x3) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2 + sizeE x3
 sizeE (I.ECoApp x0 x1) = 1 + sizeE x0 + sizeCo x1

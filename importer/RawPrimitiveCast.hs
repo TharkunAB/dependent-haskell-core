@@ -6,15 +6,18 @@ module RawPrimitiveCast (main) where
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), CoSynth (..), checkClosed, checkRolesOf, coSynth, synth, wfSig)
-import DHCore.Dep.Prim (PrimTy (..), intLit)
+import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), SlotTag (TagPrim), Ty (..))
 import DHCore.Dep.Typing (Entry (ECoer), HasType (TyCastRPrim, TyLam, TyLit), RCoHas (RCRefl))
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
+import DHCoreHost.Prim (bigNatLit, intLit)
 import Data.List (isPrefixOf)
 import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (Zero))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Prim (charPrimTy, intPrimTy)
+import GHC.Builtin.PrimOps (PrimOp (SizeofByteArrayOp))
+import GHC.Builtin.PrimOps.Ids (primOpId)
+import GHC.Builtin.WiredIn.Prim (byteArrayPrimTy, charPrimTy, intPrimTy)
 import GHC.Builtin.WiredIn.Types (boolTy, intDataCon, manyDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (mkReflCo, mkUnivCo)
@@ -26,7 +29,7 @@ import GHC.Data.FastString (fsLit)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.Session (DynFlags)
 import GHC.Types.Id (mkSysLocal)
-import GHC.Types.Literal (mkLitIntUnchecked)
+import GHC.Types.Literal (LitNumType (LitNumBigNat), Literal (LitNumber), mkLitIntUnchecked)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
 import GHC.Utils.Outputable (showSDocUnsafe, vcat)
 import System.Environment (getArgs)
@@ -84,6 +87,29 @@ checkCasts flags = do
             , actual == expected ->
                 pure ()
         _ -> fail "boxed: expected a checked strict Int field and a checked primitive leaf"
+
+    let n = 2 ^ (129 :: Int) + 3
+        magnitude = Core.Lit (LitNumber LitNumBigNat n)
+        arrayBinder = mkSysLocal (fsLit "bytes") boxed manyDataConTy byteArrayPrimTy
+        forceMagnitude = Core.Case magnitude arrayBinder byteArrayPrimTy [Core.Alt Core.DEFAULT [] (Core.Var arrayBinder)]
+        literalCase = Core.Case magnitude arrayBinder byteArrayPrimTy [Core.Alt Core.DEFAULT [] (Core.Var arrayBinder), Core.Alt (Core.LitAlt (LitNumber LitNumBigNat n)) [] (Core.Var arrayBinder)]
+        repChange = mkUnivCo (PluginProv "byte array cast test") [] Representational byteArrayPrimTy intPrimTy
+    case lintExpr (initLintConfig flags []) (rhs forceMagnitude) of
+        Just errs -> fail (showSDocUnsafe (vcat (foldr (:) [] errs)))
+        Nothing -> pure ()
+    (bsig, bty, expr) <- translate "forceMagnitude" (rhs forceMagnitude)
+    case (bty, expr) of
+        (Right ty0, Right ex@(ELam _ (ECaseLit (ELit l) (TPrim PByteArray) [] [] (EVar Zero))))
+            | l == bigNatLit (fromInteger n), Just (Checked _ t _) <- checkClosed bsig ex, t == ty0 -> pure ()
+        _ -> fail ("forceMagnitude: unexpected translation " ++ show (bty, expr))
+    reject "negativeMagnitude" "negative BigNat# literal" (rhs (Core.Lit (LitNumber LitNumBigNat (-1))))
+    reject "byteArrayAlternative" "literal case keys" (rhs literalCase)
+    reject "byteArrayRepresentation" "cast endpoints require the same runtime representation:" (rhs (Core.Cast magnitude repChange))
+    (_, _, unsupported) <- translate "byteArrayPrimop" (rhs (Core.App (Core.Var (primOpId SizeofByteArrayOp)) magnitude))
+    case unsupported of
+        Left _ -> pure ()
+        Right _ -> fail "byteArrayPrimop: unchecked byte-array operation"
+    putStrLn "PASS native BigNat# magnitude, default-only demand, invalid alternatives, negative payload, cast, and primop"
 
     -- The evidence itself is valid. Its source disagrees with the operand.
     reject "wrongOperand" "cast operand differs from the coercion source:" (rhs (Core.Cast (Core.Var outer) intRefl))

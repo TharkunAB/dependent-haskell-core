@@ -683,6 +683,20 @@ instantiateE d p ts (R.EPrivateField x0 x1 x2) =
                     case instantiateE d p ts x2 of
                         ImageE (Is y2) Refl ->
                             ImageE (Is (EPrivateField y0 y1 y2)) Refl
+instantiateE d p ts (R.EUnpackNested x0 x1 x2 x3) =
+    case O.forgetShiftTys FZ FZ Refl ts of
+        Refl ->
+            case O.forgetShiftTys FZ FZ Refl (TVar FZ : O.shiftTys FZ FZ ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateE d p ts x1 of
+                                ImageE (Is y1) Refl ->
+                                    case instantiateTy d p ts x2 of
+                                        ImageTy (Is y2) Refl ->
+                                            case instantiateEs (Succ (Succ d)) (Under (Under p)) (TVar FZ : O.shiftTys FZ FZ (TVar FZ : O.shiftTys FZ FZ ts)) x3 of
+                                                ImageEs (Is y3) Refl ->
+                                                    ImageE (Is (EUnpackNested y0 y1 y2 y3)) Refl
 instantiateE d p ts (R.EUnpackCase x0 x1 x2 x3) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->

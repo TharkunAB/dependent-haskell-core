@@ -982,11 +982,16 @@ two incremental slices:
     `Data.Exists.Dependent` reexports the package operations. The
     definitions of `withExists`, `mapExists`, and `uncurryExists` live in
     `GHC.Exists`; each also quantifies over kinds and matchability.
-  * For a witness of kind `Type`, represent each demanded field separately.
+  * For a witness of kind `Type` or a function kind, represent each demanded field separately.
     The private witness retains the original package. A cast package supplies
     its adjusted target witness and payload. The checker accepts all 19
     closed `GHC.Exists` clients. Openings at an abstract reifiable kind still
     need a rule that preserves the actual witness and lazy field uses.
+  * A direct nested case can bind two observable witnesses. Its alternatives
+    keep both witness variables and have no free occurrences of either
+    payload. Opening a cast package uses the actual adjusted witness.
+    Reusing either payload in a continuation or repacking it with a new
+    observable index needs a more general scoped reduction.
 * **Slice 8d-match (done): Matchability flags (Proposal #378).**
   * Require rigid datatype heads for nominal application projection and application-head apartness. Admit variable-head projections when both heads have checked matchable kinds. Forward congruence needs no inverse evidence.
   * The kernel preserves matchability on ordinary arrows, kind arrows, and foralls, including variable and computed flags. Strict matchability cases retain the exact constructor observed at runtime.
@@ -1011,9 +1016,9 @@ consistency and erasure proofs.
 
 The closed package transport theorem handles arbitrary representational
 paths at a concrete package value. The witness and its unevaluated field
-keep their checked target types. Lazy lexical opening of an arbitrary
-scrutinee still needs operational rules for each demanded occurrence and
-a proof of both erasure simulations.
+keep their checked target types. Both erasure simulations cover lazy lexical openings at type-returning
+kinds and direct constructor demands at one or two observable witnesses.
+Arbitrary openings at observable indices remain open.
 
 ## Slice 9: Full GHC dependent Core extensions
 
@@ -1044,6 +1049,13 @@ The primitive fragment includes machine words, IEEE literals and strict
 primitive constructor fields. Open runtime representations, general
 multiplicities, unpacked lifted fields, and the remaining pure primops
 still need rules. General Pico congruence remains open.
+
+The primitive representation of `ByteArray#` is `BoxedUnliftedRep`.
+`LitNumBigNat` and its type literal carry the same algebraic, nonnegative
+magnitude. The importer checks actual large signed `Integer` constants
+through `IS`, `IP` and `IN`. Arbitrary byte-array alternatives and primops
+remain open. `NegativeLiteral` at an abstract target still requires native
+evidence. Integer, code-point and IEEE conversions live in `DHCoreHost.Prim`.
 
 ## After slices 8 and 9
 

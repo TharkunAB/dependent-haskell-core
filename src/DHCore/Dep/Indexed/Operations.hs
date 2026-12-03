@@ -67,6 +67,7 @@ reflect (ECoLamR x0 x1 x2) = TTm (ECoLamR x0 x1 x2)
 reflect (EPack x0 x1 x2) = TTm (EPack x0 x1 x2)
 reflect (EUnpack x0 x1 x2 x3) = TTm (EUnpack x0 x1 x2 x3)
 reflect (EPrivateField x0 x1 x2) = TTm (EPrivateField x0 x1 x2)
+reflect (EUnpackNested x0 x1 x2 x3) = TTm (EUnpackNested x0 x1 x2 x3)
 reflect (EUnpackCase x0 x1 x2 x3) = TTm (EUnpackCase x0 x1 x2 x3)
 reflect (EUnpackPack x0 x1 x2 x3) = TTm (EUnpackPack x0 x1 x2 x3)
 reflect (ECoApp x0 x1) = TTm (ECoApp x0 x1)
@@ -125,6 +126,7 @@ forgetReflect (ECoLamR _ _ _) = Refl
 forgetReflect (EPack _ _ _) = Refl
 forgetReflect (EUnpack _ _ _ _) = Refl
 forgetReflect (EPrivateField _ _ _) = Refl
+forgetReflect (EUnpackNested _ _ _ _) = Refl
 forgetReflect (EUnpackCase _ _ _ _) = Refl
 forgetReflect (EUnpackPack _ _ _ _) = Refl
 forgetReflect (ECoApp _ _) = Refl
@@ -339,6 +341,7 @@ shiftE c t (ECoLamR x0 x1 x2) = (ECoLamR (shiftTy c t x0) (shiftTy c t x1) (shif
 shiftE c t (EPack x0 x1 x2) = (EPack (shiftTy c t x0) (shiftTy c t x1) (shiftE c t x2))
 shiftE c t (EUnpack x0 x1 x2 x3) = (EUnpack (shiftTy c t x0) (shiftE c t x1) (shiftTy c t x2) (shiftE (FS (FS c)) (FS (FS t)) x3))
 shiftE c t (EPrivateField x0 x1 x2) = (EPrivateField (shiftTy c t x0) (shiftE c t x1) (shiftE c t x2))
+shiftE c t (EUnpackNested x0 x1 x2 x3) = (EUnpackNested (shiftTy c t x0) (shiftE c t x1) (shiftTy c t x2) (shiftEs (FS (FS c)) (FS (FS t)) x3))
 shiftE c t (EUnpackCase x0 x1 x2 x3) = (EUnpackCase (shiftTy c t x0) (shiftE c t x1) (shiftTy c t x2) (shiftEs (FS c) (FS t) x3))
 shiftE c t (EUnpackPack x0 x1 x2 x3) = (EUnpackPack (shiftTy c t x0) (shiftTy c t x1) (shiftE c t x2) (shiftE (FS (FS c)) (FS (FS t)) x3))
 shiftE c t (ECoApp x0 x1) = (ECoApp (shiftE c t x0) (shiftCo c t x1))
@@ -680,6 +683,11 @@ forgetShiftE c t Refl (EPrivateField x0 x1 x2) = case forgetShiftTy c t Refl x0 
     Refl -> case forgetShiftE c t Refl x1 of
         Refl -> case forgetShiftE c t Refl x2 of
             Refl -> Refl
+forgetShiftE c t Refl (EUnpackNested x0 x1 x2 x3) = case forgetShiftTy c t Refl x0 of
+    Refl -> case forgetShiftE c t Refl x1 of
+        Refl -> case forgetShiftTy c t Refl x2 of
+            Refl -> case forgetShiftEs (FS (FS c)) (FS (FS t)) Refl x3 of
+                Refl -> Refl
 forgetShiftE c t Refl (EUnpackCase x0 x1 x2 x3) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftE c t Refl x1 of
         Refl -> case forgetShiftTy c t Refl x2 of
@@ -885,6 +893,7 @@ substE c t s (ECoLamR x0 x1 x2) = (ECoLamR (substTy c t s x0) (substTy c t s x1)
 substE c t s (EPack x0 x1 x2) = (EPack (substTy c t s x0) (substTy c t s x1) (substE c t s x2))
 substE c t s (EUnpack x0 x1 x2 x3) = (EUnpack (substTy c t s x0) (substE c t s x1) (substTy c t s x2) (substE (FS (FS c)) (FS (FS t)) (underBinder (underBinder s)) x3))
 substE c t s (EPrivateField x0 x1 x2) = (EPrivateField (substTy c t s x0) (substE c t s x1) (substE c t s x2))
+substE c t s (EUnpackNested x0 x1 x2 x3) = (EUnpackNested (substTy c t s x0) (substE c t s x1) (substTy c t s x2) (substEs (FS (FS c)) (FS (FS t)) (underBinder (underBinder s)) x3))
 substE c t s (EUnpackCase x0 x1 x2 x3) = (EUnpackCase (substTy c t s x0) (substE c t s x1) (substTy c t s x2) (substEs (FS c) (FS t) (underBinder s) x3))
 substE c t s (EUnpackPack x0 x1 x2 x3) = (EUnpackPack (substTy c t s x0) (substTy c t s x1) (substE c t s x2) (substE (FS (FS c)) (FS (FS t)) (underBinder (underBinder s)) x3))
 substE c t s (ECoApp x0 x1) = (ECoApp (substE c t s x0) (substCo c t s x1))
@@ -1251,6 +1260,13 @@ forgetSubstE c t Refl s (EPrivateField x0 x1 x2) = case forgetSubstTy c t Refl s
     Refl -> case forgetSubstE c t Refl s x1 of
         Refl -> case forgetSubstE c t Refl s x2 of
             Refl -> Refl
+forgetSubstE c t Refl s (EUnpackNested x0 x1 x2 x3) = case forgetSubstTy c t Refl s x0 of
+    Refl -> case forgetSubstE c t Refl s x1 of
+        Refl -> case forgetSubstTy c t Refl s x2 of
+            Refl -> case forgetSubstEs (FS (FS c)) (FS (FS t)) Refl (underBinder (underBinder s)) x3 of
+                Refl -> case forgetUnderBinder s of
+                    Refl -> case forgetUnderBinder (underBinder s) of
+                        Refl -> Refl
 forgetSubstE c t Refl s (EUnpackCase x0 x1 x2 x3) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstE c t Refl s x1 of
         Refl -> case forgetSubstTy c t Refl s x2 of

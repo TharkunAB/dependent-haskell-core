@@ -623,6 +623,16 @@ fixedE n (EPrivateField x0 x1 x2) =
                     case fixedE n x2 of
                         Refl ->
                             Refl
+fixedE n (EUnpackNested x0 x1 x2 x3) =
+    case fixedTy n x0 of
+        Refl ->
+            case fixedE n x1 of
+                Refl ->
+                    case fixedTy n x2 of
+                        Refl ->
+                            case fixedEs (Succ (Succ n)) x3 of
+                                Refl ->
+                                    Refl
 fixedE n (EUnpackCase x0 x1 x2 x3) =
     case fixedTy n x0 of
         Refl ->
@@ -1367,6 +1377,16 @@ recoverE n (R.EPrivateField x0 x1 x2) Refl =
                     case recoverE n x2 Refl of
                         ImageE (Is y2) Refl ->
                             ImageE (Is (EPrivateField y0 y1 y2)) Refl
+recoverE n (R.EUnpackNested x0 x1 x2 x3) Refl =
+    case recoverTy n x0 Refl of
+        ImageTy (Is y0) Refl ->
+            case recoverE n x1 Refl of
+                ImageE (Is y1) Refl ->
+                    case recoverTy n x2 Refl of
+                        ImageTy (Is y2) Refl ->
+                            case recoverEs (Succ (Succ n)) x3 Refl of
+                                ImageEs (Is y3) Refl ->
+                                    ImageE (Is (EUnpackNested y0 y1 y2 y3)) Refl
 recoverE n (R.EUnpackCase x0 x1 x2 x3) Refl =
     case recoverTy n x0 Refl of
         ImageTy (Is y0) Refl ->

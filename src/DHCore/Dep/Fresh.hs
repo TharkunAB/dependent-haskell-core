@@ -279,6 +279,7 @@ data FreshE x t where
     FEEPack :: FreshTy x a0 -> FreshTy x a1 -> FreshE x a2 -> FreshE x (EPack a0 a1 a2)
     FEEUnpack :: FreshTy x a0 -> FreshE x a1 -> FreshTy x a2 -> FreshE (Succ (Succ x)) a3 -> FreshE x (EUnpack a0 a1 a2 a3)
     FEEPrivateField :: FreshTy x a0 -> FreshE x a1 -> FreshE x a2 -> FreshE x (EPrivateField a0 a1 a2)
+    FEEUnpackNested :: FreshTy x a0 -> FreshE x a1 -> FreshTy x a2 -> FreshEs (Succ (Succ x)) a3 -> FreshE x (EUnpackNested a0 a1 a2 a3)
     FEEUnpackCase :: FreshTy x a0 -> FreshE x a1 -> FreshTy x a2 -> FreshEs (Succ x) a3 -> FreshE x (EUnpackCase a0 a1 a2 a3)
     FEEUnpackPack :: FreshTy x a0 -> FreshTy x a1 -> FreshE x a2 -> FreshE (Succ (Succ x)) a3 -> FreshE x (EUnpackPack a0 a1 a2 a3)
     FEECoApp :: FreshE x a0 -> FreshCo x a1 -> FreshE x (ECoApp a0 a1)
@@ -630,6 +631,11 @@ adjacentShiftE (FEEPrivateField p0 p1 p2) = case adjacentShiftTy p0 of
     Refl -> case adjacentShiftE p1 of
         Refl -> case adjacentShiftE p2 of
             Refl -> Refl
+adjacentShiftE (FEEUnpackNested p0 p1 p2 p3) = case adjacentShiftTy p0 of
+    Refl -> case adjacentShiftE p1 of
+        Refl -> case adjacentShiftTy p2 of
+            Refl -> case adjacentShiftEs p3 of
+                Refl -> Refl
 adjacentShiftE (FEEUnpackCase p0 p1 p2 p3) = case adjacentShiftTy p0 of
     Refl -> case adjacentShiftE p1 of
         Refl -> case adjacentShiftTy p2 of
@@ -829,6 +835,7 @@ freshShiftE c (FEECoLamR p0 p1 p2) = FEECoLamR (freshShiftTy c p0) (freshShiftTy
 freshShiftE c (FEEPack p0 p1 p2) = FEEPack (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE c p2)
 freshShiftE c (FEEUnpack p0 p1 p2 p3) = FEEUnpack (freshShiftTy c p0) (freshShiftE c p1) (freshShiftTy c p2) (freshShiftE (Succ (Succ c)) p3)
 freshShiftE c (FEEPrivateField p0 p1 p2) = FEEPrivateField (freshShiftTy c p0) (freshShiftE c p1) (freshShiftE c p2)
+freshShiftE c (FEEUnpackNested p0 p1 p2 p3) = FEEUnpackNested (freshShiftTy c p0) (freshShiftE c p1) (freshShiftTy c p2) (freshShiftEs (Succ (Succ c)) p3)
 freshShiftE c (FEEUnpackCase p0 p1 p2 p3) = FEEUnpackCase (freshShiftTy c p0) (freshShiftE c p1) (freshShiftTy c p2) (freshShiftEs (Succ c) p3)
 freshShiftE c (FEEUnpackPack p0 p1 p2 p3) = FEEUnpackPack (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE c p2) (freshShiftE (Succ (Succ c)) p3)
 freshShiftE c (FEECoApp p0 p1) = FEECoApp (freshShiftE c p0) (freshShiftCo c p1)
@@ -1176,6 +1183,11 @@ freshIndepE (FEEPrivateField p0 p1 p2) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepE @s @s' p1 of
         Refl -> case freshIndepE @s @s' p2 of
             Refl -> Refl
+freshIndepE (FEEUnpackNested p0 p1 p2 p3) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepE @s @s' p1 of
+        Refl -> case freshIndepTy @s @s' p2 of
+            Refl -> case freshIndepEs @(shiftRepl Zero (shiftRepl Zero s)) @(shiftRepl Zero (shiftRepl Zero s')) p3 of
+                Refl -> Refl
 freshIndepE (FEEUnpackCase p0 p1 p2 p3) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepE @s @s' p1 of
         Refl -> case freshIndepTy @s @s' p2 of
@@ -1375,6 +1387,7 @@ freshShiftedE c (ECoLamR a0 a1 a2) = FEECoLamR (freshShiftedTy c a0) (freshShift
 freshShiftedE c (EPack a0 a1 a2) = FEEPack (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE c a2)
 freshShiftedE c (EUnpack a0 a1 a2 a3) = FEEUnpack (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedTy c a2) (freshShiftedE (Succ (Succ c)) a3)
 freshShiftedE c (EPrivateField a0 a1 a2) = FEEPrivateField (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedE c a2)
+freshShiftedE c (EUnpackNested a0 a1 a2 a3) = FEEUnpackNested (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedTy c a2) (freshShiftedEs (Succ (Succ c)) a3)
 freshShiftedE c (EUnpackCase a0 a1 a2 a3) = FEEUnpackCase (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedTy c a2) (freshShiftedEs (Succ c) a3)
 freshShiftedE c (EUnpackPack a0 a1 a2 a3) = FEEUnpackPack (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE c a2) (freshShiftedE (Succ (Succ c)) a3)
 freshShiftedE c (ECoApp a0 a1) = FEECoApp (freshShiftedE c a0) (freshShiftedCo c a1)
@@ -1528,6 +1541,7 @@ freshSubstE c (ECoLamR a0 a1 a2) lt fr (FEECoLamR p0 p1 p2) = FEECoLamR (freshSu
 freshSubstE c (EPack a0 a1 a2) lt fr (FEEPack p0 p1 p2) = FEEPack (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE c a2 lt fr p2)
 freshSubstE c (EUnpack a0 a1 a2 a3) lt fr (FEEUnpack p0 p1 p2 p3) = FEEUnpack (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstTy c a2 lt fr p2) (freshSubstE (Succ (Succ c)) a3 (LESucc (LESucc lt)) (freshShiftRepl (freshShiftRepl fr)) p3)
 freshSubstE c (EPrivateField a0 a1 a2) lt fr (FEEPrivateField p0 p1 p2) = FEEPrivateField (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstE c a2 lt fr p2)
+freshSubstE c (EUnpackNested a0 a1 a2 a3) lt fr (FEEUnpackNested p0 p1 p2 p3) = FEEUnpackNested (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstTy c a2 lt fr p2) (freshSubstEs (Succ (Succ c)) a3 (LESucc (LESucc lt)) (freshShiftRepl (freshShiftRepl fr)) p3)
 freshSubstE c (EUnpackCase a0 a1 a2 a3) lt fr (FEEUnpackCase p0 p1 p2 p3) = FEEUnpackCase (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstTy c a2 lt fr p2) (freshSubstEs (Succ c) a3 (LESucc lt) (freshShiftRepl fr) p3)
 freshSubstE c (EUnpackPack a0 a1 a2 a3) lt fr (FEEUnpackPack p0 p1 p2 p3) = FEEUnpackPack (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE c a2 lt fr p2) (freshSubstE (Succ (Succ c)) a3 (LESucc (LESucc lt)) (freshShiftRepl (freshShiftRepl fr)) p3)
 freshSubstE c (ECoApp a0 a1) lt fr (FEECoApp p0 p1) = FEECoApp (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
@@ -1708,6 +1722,7 @@ freshFlagE x (ECoLamR a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (fresh
 freshFlagE x (EPack a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE x a2))
 freshFlagE x (EUnpack a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagE x a1) (freshBoth (freshFlagTy x a2) (freshFlagE (Succ (Succ x)) a3)))
 freshFlagE x (EPrivateField a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagE x a1) (freshFlagE x a2))
+freshFlagE x (EUnpackNested a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagE x a1) (freshBoth (freshFlagTy x a2) (freshFlagEs (Succ (Succ x)) a3)))
 freshFlagE x (EUnpackCase a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagE x a1) (freshBoth (freshFlagTy x a2) (freshFlagEs (Succ x) a3)))
 freshFlagE x (EUnpackPack a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagE x a2) (freshFlagE (Succ (Succ x)) a3)))
 freshFlagE x (ECoApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagCo x a1)
@@ -2297,6 +2312,15 @@ freshDecisionE x (EPrivateField a0 a1 a2) = case freshDecisionTy x a0 of
         ProvenFresh p1 -> case freshDecisionE x a2 of
             Mentioned refute -> Mentioned (\(FEEPrivateField _ _ p) -> refute p)
             ProvenFresh p2 -> ProvenFresh (FEEPrivateField p0 p1 p2)
+freshDecisionE x (EUnpackNested a0 a1 a2 a3) = case freshDecisionTy x a0 of
+    Mentioned refute -> Mentioned (\(FEEUnpackNested p _ _ _) -> refute p)
+    ProvenFresh p0 -> case freshDecisionE x a1 of
+        Mentioned refute -> Mentioned (\(FEEUnpackNested _ p _ _) -> refute p)
+        ProvenFresh p1 -> case freshDecisionTy x a2 of
+            Mentioned refute -> Mentioned (\(FEEUnpackNested _ _ p _) -> refute p)
+            ProvenFresh p2 -> case freshDecisionEs (Succ (Succ x)) a3 of
+                Mentioned refute -> Mentioned (\(FEEUnpackNested _ _ _ p) -> refute p)
+                ProvenFresh p3 -> ProvenFresh (FEEUnpackNested p0 p1 p2 p3)
 freshDecisionE x (EUnpackCase a0 a1 a2 a3) = case freshDecisionTy x a0 of
     Mentioned refute -> Mentioned (\(FEEUnpackCase p _ _ _) -> refute p)
     ProvenFresh p0 -> case freshDecisionE x a1 of
@@ -2566,6 +2590,7 @@ unsubstFreshE x c s (ECoLamR a0 a1 a2) lt (FEECoLamR p0 p1 p2) = FEECoLamR (unsu
 unsubstFreshE x c s (EPack a0 a1 a2) lt (FEEPack p0 p1 p2) = FEEPack (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshE x c s a2 lt p2)
 unsubstFreshE x c s (EUnpack a0 a1 a2 a3) lt (FEEUnpack p0 p1 p2 p3) = FEEUnpack (unsubstFreshTy x c s a0 lt p0) (unsubstFreshE x c s a1 lt p1) (unsubstFreshTy x c s a2 lt p2) (unsubstFreshE (Succ (Succ x)) (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 (LESucc (LESucc lt)) p3)
 unsubstFreshE x c s (EPrivateField a0 a1 a2) lt (FEEPrivateField p0 p1 p2) = FEEPrivateField (unsubstFreshTy x c s a0 lt p0) (unsubstFreshE x c s a1 lt p1) (unsubstFreshE x c s a2 lt p2)
+unsubstFreshE x c s (EUnpackNested a0 a1 a2 a3) lt (FEEUnpackNested p0 p1 p2 p3) = FEEUnpackNested (unsubstFreshTy x c s a0 lt p0) (unsubstFreshE x c s a1 lt p1) (unsubstFreshTy x c s a2 lt p2) (unsubstFreshEs (Succ (Succ x)) (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 (LESucc (LESucc lt)) p3)
 unsubstFreshE x c s (EUnpackCase a0 a1 a2 a3) lt (FEEUnpackCase p0 p1 p2 p3) = FEEUnpackCase (unsubstFreshTy x c s a0 lt p0) (unsubstFreshE x c s a1 lt p1) (unsubstFreshTy x c s a2 lt p2) (unsubstFreshEs (Succ x) (Succ c) (shiftRepl Zero s) a3 (LESucc lt) p3)
 unsubstFreshE x c s (EUnpackPack a0 a1 a2 a3) lt (FEEUnpackPack p0 p1 p2 p3) = FEEUnpackPack (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshE x c s a2 lt p2) (unsubstFreshE (Succ (Succ x)) (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 (LESucc (LESucc lt)) p3)
 unsubstFreshE x c s (ECoApp a0 a1) lt (FEECoApp p0 p1) = FEECoApp (unsubstFreshE x c s a0 lt p0) (unsubstFreshCo x c s a1 lt p1)

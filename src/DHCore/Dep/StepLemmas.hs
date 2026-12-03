@@ -87,6 +87,8 @@ module DHCore.Dep.StepLemmas (
     substRCoRight (..),
     valueShift (..),
     valueSubst (..),
+    shiftPackWitness (..),
+    substPackWitness (..),
     shiftWitnessInst (..),
     substWitnessInst (..),
     shiftPackInst (..),
@@ -150,6 +152,7 @@ substReflect _ _ _ (ECoAppR _ _) = Refl
 substReflect _ _ _ (EPack _ _ _) = Refl
 substReflect _ _ _ (EUnpack _ _ _ _) = Refl
 substReflect _ _ _ (EPrivateField _ _ _) = Refl
+substReflect _ _ _ (EUnpackNested _ _ _ _) = Refl
 substReflect _ _ _ (EUnpackCase _ _ _ _) = Refl
 substReflect _ _ _ (EUnpackPack _ _ _ _) = Refl
 substReflect _ _ _ (ECast _ _) = Refl
@@ -1169,6 +1172,7 @@ existsEndView _ (Just (TAll mf _ _)) eq = case mf of
         (EPack _ _ _) -> case eq of {}
         (EUnpack _ _ _ _) -> case eq of {}
         (EPrivateField _ _ _) -> case eq of {}
+        (EUnpackNested _ _ _ _) -> case eq of {}
         (EUnpackCase _ _ _ _) -> case eq of {}
         (EUnpackPack _ _ _ _) -> case eq of {}
         (ECoApp _ _) -> case eq of {}
@@ -4063,6 +4067,16 @@ stepShift sig c e st = case st of
         ECoApp f _ -> SCoAppL (stepShift sig c f st')
     SCoAppLR st' -> case e of
         ECoAppR f _ -> SCoAppLR (stepShift sig c f st')
+    SNestedScrut sp -> case e of EUnpackNested _ p _ _ -> SNestedScrut (stepShift sig c p sp)
+    SNestedPack v -> case e of
+        EUnpackNested (TExists _ _ inner) (EPack _ w field) _ arms -> case shiftWitnessInst c w inner of Refl -> case shiftNestedArms c w arms of Refl -> SNestedPack (valueShift sig c field v)
+    SNestedCast v -> case e of
+        EUnpackNested (TExists _ k2 b2) (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ arms ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+             in case shiftWitnessInst c w b1 of
+                    Refl -> case shiftPackInst c k2 w marker b2 of
+                        Refl -> case shiftNestedPackArms c k2 w marker arms of
+                            Refl -> SNestedCast (valueShift sig c field v)
     SOpenCaseScrut sp -> case e of EUnpackCase _ p _ _ -> SOpenCaseScrut (stepShift sig c p sp)
     SOpenCasePack v -> case e of
         EUnpackCase _ (EPack _ w field) _ arms -> case shiftWitnessArms c w arms of Refl -> SOpenCasePack (valueShift sig c field v)
@@ -4073,8 +4087,8 @@ stepShift sig c e st = case st of
                     Refl -> case shiftPackInst c k2 w marker b2 of
                         Refl -> case shiftPackArms c k2 w marker arms of
                             Refl -> SOpenCaseCast (valueShift sig c field v)
-    SUnpack -> case e of
-        EUnpack t@(TExists _ KType _) original _ b ->
+    SUnpack trk -> case e of
+        EUnpack t@(TExists _ k _) original _ b ->
             let w = THidden original; p = EPrivateField t original original
              in case shiftInstE Zero c LEZero (termRepl p) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) b) of
                     Refl -> case shiftCohRepl c (CoRefl unitBody) p of
@@ -4082,17 +4096,19 @@ stepShift sig c e st = case st of
                             Refl -> case shiftShiftRepl (LEZero :: LE Zero c) (typeRepl w) of
                                 Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect w) of
                                     Refl -> case shiftUnreflect c w of
-                                        Refl -> SUnpack
+                                        Refl -> SUnpack (shiftKindTRK @c trk)
     SSuspendScrut sp -> case e of EPrivateField _ _ cur -> SSuspendScrut (stepShift sig c cur sp)
-    SSuspendPack v -> case e of
-        EPrivateField (TExists _ KType b) orig (EPack _ w field) -> case shiftWitnessInst c w b of
+    SSuspendPack trk v -> case e of
+        EPrivateField (TExists _ k b) orig (EPack _ w field) -> case shiftWitnessInst c w b of
             Refl -> case shiftWitnessInst c (THidden orig) b of
-                Refl -> SSuspendPack (valueShift sig c field v)
-    SSuspendCast v -> case e of
-        EPrivateField (TExists _ KType b) orig (ECastR (EPack (TExists _ _ b1) w field) _) -> case shiftWitnessInst c w b1 of
-            Refl -> case shiftWitnessInst c w b of
-                Refl -> case shiftWitnessInst c (THidden orig) b of
-                    Refl -> SSuspendCast (valueShift sig c field v)
+                Refl -> SSuspendPack (shiftKindTRK @c trk) (valueShift sig c field v)
+    SSuspendCast trk v -> case e of
+        EPrivateField (TExists _ k b) orig (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) pkg co
+             in case shiftWitnessInst c w b1 of
+                    Refl -> case shiftPackInst c k w marker b of
+                        Refl -> case shiftWitnessInst c (THidden orig) b of
+                            Refl -> SSuspendCast (shiftKindTRK @c trk) (valueShift sig c field v)
     SUnpackPack -> case e of
         EUnpackPack _ w p b -> case shiftInstE Zero c LEZero (termRepl p) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) b) of
             Refl -> case shiftCohRepl c (CoRefl unitBody) p of
@@ -4229,6 +4245,16 @@ stepSubst sig c k0 e0 ur e st = case st of
         ECoApp f _ -> SCoAppL (stepSubst sig c k0 e0 ur f st')
     SCoAppLR st' -> case e of
         ECoAppR f _ -> SCoAppLR (stepSubst sig c k0 e0 ur f st')
+    SNestedScrut sp -> case e of EUnpackNested _ p _ _ -> SNestedScrut (stepSubst sig c k0 e0 ur p sp)
+    SNestedPack v -> case e of
+        EUnpackNested (TExists _ _ inner) (EPack _ w field) _ arms -> case substWitnessInst c k0 e0 w inner ur of Refl -> case substNestedArms c k0 e0 w arms ur of Refl -> SNestedPack (valueSubst sig c k0 e0 ur field v)
+    SNestedCast v -> case e of
+        EUnpackNested (TExists _ k2 b2) (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ arms ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+             in case substWitnessInst c k0 e0 w b1 ur of
+                    Refl -> case substPackInst c k0 e0 k2 w marker b2 ur of
+                        Refl -> case substNestedPackArms c k0 e0 k2 w marker arms ur of
+                            Refl -> SNestedCast (valueSubst sig c k0 e0 ur field v)
     SOpenCaseScrut sp -> case e of EUnpackCase _ p _ _ -> SOpenCaseScrut (stepSubst sig c k0 e0 ur p sp)
     SOpenCasePack v -> case e of
         EUnpackCase _ (EPack _ w field) _ arms -> case substWitnessArms c k0 e0 w arms ur of Refl -> SOpenCasePack (valueSubst sig c k0 e0 ur field v)
@@ -4239,8 +4265,8 @@ stepSubst sig c k0 e0 ur e st = case st of
                     Refl -> case substPackInst c k0 e0 k2 w marker b2 ur of
                         Refl -> case substPackArms c k0 e0 k2 w marker arms ur of
                             Refl -> SOpenCaseCast (valueSubst sig c k0 e0 ur field v)
-    SUnpack -> case e of
-        EUnpack t@(TExists _ KType _) original _ b ->
+    SUnpack trk -> case e of
+        EUnpack t@(TExists _ k _) original _ b ->
             let w = THidden original; p = EPrivateField t original original
              in let s = cohEvidence k0 e0
                  in case substSubstE Zero c LEZero s (termRepl p) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) b) of
@@ -4250,17 +4276,19 @@ stepSubst sig c k0 e0 ur e st = case st of
                                     Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) s of
                                         Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect w) of
                                             Refl -> case substUnreflect c k0 e0 w ur of
-                                                Refl -> SUnpack
+                                                Refl -> SUnpack (substKindTRK @c @(cohEvidence k0 e0) trk)
     SSuspendScrut sp -> case e of EPrivateField _ _ cur -> SSuspendScrut (stepSubst sig c k0 e0 ur cur sp)
-    SSuspendPack v -> case e of
-        EPrivateField (TExists _ KType b) orig (EPack _ w field) -> case substWitnessInst c k0 e0 w b ur of
+    SSuspendPack trk v -> case e of
+        EPrivateField (TExists _ k b) orig (EPack _ w field) -> case substWitnessInst c k0 e0 w b ur of
             Refl -> case substWitnessInst c k0 e0 (THidden orig) b ur of
-                Refl -> SSuspendPack (valueSubst sig c k0 e0 ur field v)
-    SSuspendCast v -> case e of
-        EPrivateField (TExists _ KType b) orig (ECastR (EPack (TExists _ _ b1) w field) _) -> case substWitnessInst c k0 e0 w b1 ur of
-            Refl -> case substWitnessInst c k0 e0 w b ur of
-                Refl -> case substWitnessInst c k0 e0 (THidden orig) b ur of
-                    Refl -> SSuspendCast (valueSubst sig c k0 e0 ur field v)
+                Refl -> SSuspendPack (substKindTRK @c @(cohEvidence k0 e0) trk) (valueSubst sig c k0 e0 ur field v)
+    SSuspendCast trk v -> case e of
+        EPrivateField (TExists _ k b) orig (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) pkg co
+             in case substWitnessInst c k0 e0 w b1 ur of
+                    Refl -> case substPackInst c k0 e0 k w marker b ur of
+                        Refl -> case substWitnessInst c k0 e0 (THidden orig) b ur of
+                            Refl -> SSuspendCast (substKindTRK @c @(cohEvidence k0 e0) trk) (valueSubst sig c k0 e0 ur field v)
     SUnpackPack -> case e of
         EUnpackPack _ w p b ->
             let s = cohEvidence k0 e0
@@ -4449,3 +4477,28 @@ shiftPackArms c k w co arms = case shiftPackWitness c k w co of
 substPackArms :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (k :: Kind) (w :: Ty) (co :: RCo) (arms :: List Expr) -> unreflect (reflect e0) :~: e0 -> substEs c (cohEvidence k0 e0) (substEs Zero (typeRepl (adjustPackWitness k w co)) arms) :~: substEs Zero (typeRepl (adjustPackWitness (substKind c (cohEvidence k0 e0) k) (substTy c (cohEvidence k0 e0) w) (substRCo c (cohEvidence k0 e0) co))) (substEs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) arms)
 substPackArms c k0 e0 k w co arms ur = case substPackWitness c k0 e0 k w co ur of
     Refl -> substWitnessArms c k0 e0 (adjustPackWitness k w co) arms ur
+
+-- | Transport alternatives below the inner existential witness.
+shiftNestedArms :: foreach (c :: Nat) (w :: Ty) (arms :: List Expr) -> shiftEs (Succ c) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms) :~: substEs (Succ Zero) (shiftRepl Zero (typeRepl (shiftTy c w))) (shiftEs (Succ (Succ c)) arms)
+shiftNestedArms c w arms = case shiftInstEs (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (typeRepl w)) arms of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero c) (typeRepl w) of
+        Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+            Refl -> case shiftUnreflect c w of Refl -> Refl
+
+-- | Transport alternatives below the inner existential witness.
+substNestedArms :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (w :: Ty) (arms :: List Expr) -> unreflect (reflect e0) :~: e0 -> substEs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms) :~: substEs (Succ Zero) (shiftRepl Zero (typeRepl (substTy c (cohEvidence k0 e0) w))) (substEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (cohEvidence k0 e0))) arms)
+substNestedArms c k0 e0 w arms ur = case substSubstEs (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (cohEvidence k0 e0)) (shiftRepl Zero (typeRepl w)) arms of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) (cohEvidence k0 e0) of
+        Refl -> case shiftSubstRepl Zero c LEZero (cohEvidence k0 e0) (typeRepl w) of
+            Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+                Refl -> case substUnreflect c k0 e0 w ur of Refl -> Refl
+
+-- | Transport alternatives below the inner existential witness.
+shiftNestedPackArms :: foreach (c :: Nat) (k :: Kind) (w :: Ty) (co :: RCo) (arms :: List Expr) -> shiftEs (Succ c) (substEs (Succ Zero) (shiftRepl Zero (typeRepl (adjustPackWitness k w co))) arms) :~: substEs (Succ Zero) (shiftRepl Zero (typeRepl (adjustPackWitness (shiftKind c k) (shiftTy c w) (shiftRCo c co)))) (shiftEs (Succ (Succ c)) arms)
+shiftNestedPackArms c k w co arms = case shiftPackWitness c k w co of
+    Refl -> shiftNestedArms c (adjustPackWitness k w co) arms
+
+-- | Transport alternatives below the inner existential witness.
+substNestedPackArms :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (k :: Kind) (w :: Ty) (co :: RCo) (arms :: List Expr) -> unreflect (reflect e0) :~: e0 -> substEs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) (substEs (Succ Zero) (shiftRepl Zero (typeRepl (adjustPackWitness k w co))) arms) :~: substEs (Succ Zero) (shiftRepl Zero (typeRepl (adjustPackWitness (substKind c (cohEvidence k0 e0) k) (substTy c (cohEvidence k0 e0) w) (substRCo c (cohEvidence k0 e0) co)))) (substEs (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (cohEvidence k0 e0))) arms)
+substNestedPackArms c k0 e0 k w co arms ur = case substPackWitness c k0 e0 k w co ur of
+    Refl -> substNestedArms c k0 e0 (adjustPackWitness k w co) arms ur

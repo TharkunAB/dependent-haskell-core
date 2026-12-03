@@ -46,6 +46,10 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Matchability, unboxed integer and character literals, and Pico case congruence | checked for typed matchability operands and projections, strict literal cases and defaults, and nominal congruence of ordinary and retained datatype matches |
 | Existential packages, scope-indexed syntax, and broader Core forms | `PLAN.md` records the implemented fragments and remaining proof obligations in slices 8 and 9 |
 
+`DHCore.Dep.Prim` contains the algebraic primitive types and literal
+magnitudes. `DHCoreHost.Prim` converts host numbers and characters at the
+import boundary. The kernel checks the resulting encodings directly.
+
 ## Design
 
 * `DHCore.Type`: types `Ty` with `Nat` de Bruijn indices (type variables,

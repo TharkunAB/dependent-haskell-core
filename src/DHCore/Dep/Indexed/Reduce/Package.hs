@@ -3,14 +3,14 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Open the single demanded occurrence of an existential field in its finite scope.
-module DHCore.Dep.Indexed.Reduce.Package (openCase, releaseField) where
+module DHCore.Dep.Indexed.Reduce.Package (openCase, openNested, releaseField) where
 
 import DHCore.Dep.Indexed
 import qualified DHCore.Dep.Indexed.Operations as O
 import DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), ReplacementAt (..), typeAt)
 import DHCore.Dep.Indexed.Reduce.Cast (value)
 import DHCore.Dep.Indexed.Reflect (forgetUnreflect, unreflect (..))
-import DHCore.Dep.Sig (Is (..), Sig)
+import DHCore.Dep.Sig (Is (..), Sig, typeRetKindDec)
 import DHCore.Dep.Step (Step (..))
 import qualified DHCore.Dep.Syntax as R
 import Data.Fin.Dependent (Fin (..))
@@ -37,9 +37,28 @@ openArms w arms = case typeAt w of
     At replacement Refl -> case O.forgetSubstEs FZ FZ Refl replacement arms of
         Refl -> ImageEs (Is (O.substEs FZ FZ replacement arms)) Refl
 
+-- | Instantiate the outer witness underneath the inner witness binder.
+openNestedArms :: forall {d :: Nat} {n :: Nat}. foreach (w :: Ty (Bounds d n)) (arms :: List (Expr (Bounds (Succ (Succ d)) (Succ (Succ n))))) -> ImageEs (Bounds (Succ d) (Succ n)) (R.substEs (Succ Zero) (R.shiftRepl Zero (R.typeRepl (forgetTy w))) (forgetEs arms))
+openNestedArms w arms = case typeAt w of
+    At replacement Refl -> case O.forgetUnderBinder replacement of
+        Refl -> case O.forgetSubstEs (FS FZ) (FS FZ) Refl (O.underBinder replacement) arms of
+            Refl -> ImageEs (Is (O.substEs (FS FZ) (FS FZ) (O.underBinder replacement) arms)) Refl
+
 -- | Project the marker that records the two known package kinds.
 packageMarker :: forall {d :: Nat} {n :: Nat}. foreach (k1 :: Kind (Bounds d n)) (k2 :: Kind (Bounds d n)) (pkg :: Expr (Bounds d n)) (co :: RCo (Bounds d n)) -> ImageRCo (Bounds d n) (R.PackKindCo (forgetK k1) (forgetK k2) (forgetE pkg) (forgetRCo co))
 packageMarker k1 k2 pkg co = ImageRCo (Is (RCoPackPush (TAll (TTm (EMatch R.Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch R.Unmatchable)) k2 TMatchability) pkg co)) Refl
+
+-- | Transport a concrete package. The field type uses the adjusted target witness.
+data Pushed (s :: Scope) (rawWitness :: R.Ty) (rawField :: R.Expr) where
+    Pushed :: ImageTy s rawWitness -> ImageE s rawField -> Pushed s rawWitness rawField
+
+pushPackage :: forall {d :: Nat} {n :: Nat}. foreach (f :: R.ExistsFlag) (k1 :: Kind (Bounds d n)) (b1 :: Ty (Bounds (Succ d) (Succ n))) (k2 :: Kind (Bounds d n)) (b2 :: Ty (Bounds (Succ d) (Succ n))) (w :: Ty (Bounds d n)) (e :: Expr (Bounds d n)) (co :: RCo (Bounds d n)) -> Pushed (Bounds d n) (R.PushedWitness f (forgetK k1) (forgetTy b1) (forgetK k2) (forgetTy w) (forgetE e) (forgetRCo co)) (R.PushedPayload f (forgetK k1) (forgetTy b1) (forgetK k2) (forgetTy b2) (forgetTy w) (forgetE e) (forgetRCo co))
+pushPackage f k1 b1 k2 b2 w e co =
+    case packageMarker k1 k2 (EPack (TExists f k1 b1) w e) co of
+        ImageRCo (Is marker) Refl -> case adjust k2 w marker of
+            witness@(ImageTy (Is w2) Refl) -> case instantiateType b1 w of
+                ImageTy (Is source) Refl -> case instantiateType b2 w2 of
+                    ImageTy (Is target) Refl -> Pushed witness (ImageE (Is (ECastR e (RCoPackPush source target (EPack (TExists f k1 b1) w e) co))) Refl)
 
 -- | Take the head rule for a bare or cast package with a value payload.
 openCase :: forall {d :: Nat} {n :: Nat}. foreach (sig :: Sig) (schema :: Ty (Bounds d n)) (p :: Expr (Bounds d n)) (r :: Ty (Bounds d n)) (arms :: List (Expr (Bounds (Succ d) (Succ n)))) -> Maybe (Reduced sig (Bounds d n) (R.EUnpackCase (forgetTy schema) (forgetE p) (forgetTy r) (forgetEs arms)))
@@ -49,25 +68,40 @@ openCase sig _ (EPack _ w e) r arms = do
         ImageEs (Is as) Refl -> pure (Reduced (ECase e r as) (SOpenCasePack v))
 openCase sig (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) r arms = do
     v <- value sig e
-    case packageMarker k1 k2 (EPack (TExists f k1 b1) w e) co of
-        ImageRCo (Is marker) Refl -> case adjust k2 w marker of
-            ImageTy (Is w2) Refl -> case instantiateType b1 w of
-                ImageTy (Is source) Refl -> case instantiateType b2 w2 of
-                    ImageTy (Is target) Refl -> case openArms w2 arms of
-                        ImageEs (Is as) Refl -> pure (Reduced (ECase (ECastR e (RCoPackPush source target (EPack (TExists f k1 b1) w e) co)) r as) (SOpenCaseCast v))
+    case pushPackage f k1 b1 k2 b2 w e co of
+        Pushed (ImageTy (Is w2) Refl) (ImageE (Is field) Refl) -> case openArms w2 arms of
+            ImageEs (Is as) Refl -> pure (Reduced (ECase field r as) (SOpenCaseCast v))
 openCase _ _ _ _ _ = Nothing
+
+-- | Expose the inner package at its actual schema before forcing its field.
+openNested :: forall {d :: Nat} {n :: Nat}. foreach (sig :: Sig) (schema :: Ty (Bounds d n)) (p :: Expr (Bounds d n)) (r :: Ty (Bounds d n)) (arms :: List (Expr (Bounds (Succ (Succ d)) (Succ (Succ n))))) -> Maybe (Reduced sig (Bounds d n) (R.EUnpackNested (forgetTy schema) (forgetE p) (forgetTy r) (forgetEs arms)))
+openNested sig (TExists _ _ inner) (EPack _ w field) r arms = do
+    v <- value sig field
+    case instantiateType inner w of
+        ImageTy (Is innerSchema) Refl -> case openNestedArms w arms of
+            ImageEs (Is as) Refl -> pure (Reduced (EUnpackCase innerSchema field r as) (SNestedPack v))
+openNested sig (TExists _ k2 inner) (ECastR (EPack (TExists f k1 b1) w e) co) r arms = do
+    v <- value sig e
+    case pushPackage f k1 b1 k2 inner w e co of
+        Pushed (ImageTy (Is w2) Refl) (ImageE (Is field) Refl) -> case instantiateType inner w2 of
+            ImageTy (Is innerSchema) Refl -> case openNestedArms w2 arms of
+                ImageEs (Is as) Refl -> pure (Reduced (EUnpackCase innerSchema field r as) (SNestedCast v))
+openNested _ _ _ _ _ = Nothing
 
 -- | Return a field at the private type of its original package.
 releaseField :: forall {d :: Nat} {n :: Nat}. foreach (sig :: Sig) (schema :: Ty (Bounds d n)) (original :: Expr (Bounds d n)) (current :: Expr (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.EPrivateField (forgetTy schema) (forgetE original) (forgetE current)))
-releaseField sig (TExists _ KType body) original (EPack declared w field) = do
+releaseField sig (TExists _ k body) original (EPack declared w field) = do
+    trk <- typeRetKindDec (forgetK k)
     v <- value sig field
     case instantiateType body w of
         ImageTy (Is source) Refl -> case instantiateType body (THidden original) of
-            ImageTy (Is target) Refl -> pure (Reduced (ECastR field (RCoReplay source target original (EPack declared w field))) (SSuspendPack v))
-releaseField sig (TExists _ KType body) original (ECastR (EPack (TExists f k declared) w field) co) = do
+            ImageTy (Is target) Refl -> pure (Reduced (ECastR field (RCoReplay source target original (EPack declared w field))) (SSuspendPack trk v))
+releaseField sig (TExists _ k2 body) original (ECastR (EPack (TExists f k1 declared) w field) co) = do
+    trk <- typeRetKindDec (forgetK k2)
     v <- value sig field
-    case instantiateType declared w of
-        ImageTy (Is declaredAt) Refl -> case instantiateType body w of
-            ImageTy (Is actualAt) Refl -> case instantiateType body (THidden original) of
-                ImageTy (Is privateAt) Refl -> pure (Reduced (ECastR (ECastR field (RCoPackPush declaredAt actualAt (EPack (TExists f k declared) w field) co)) (RCoReplay actualAt privateAt original (ECastR (EPack (TExists f k declared) w field) co))) (SSuspendCast v))
+    case pushPackage f k1 declared k2 body w field co of
+        Pushed (ImageTy (Is witness) Refl) (ImageE (Is pushedField) Refl) ->
+            case instantiateType body witness of
+                ImageTy (Is actualAt) Refl -> case instantiateType body (THidden original) of
+                    ImageTy (Is privateAt) Refl -> pure (Reduced (ECastR pushedField (RCoReplay actualAt privateAt original (ECastR (EPack (TExists f k1 declared) w field) co))) (SSuspendCast trk v))
 releaseField _ _ _ _ = Nothing

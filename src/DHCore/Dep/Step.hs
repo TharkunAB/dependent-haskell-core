@@ -94,15 +94,15 @@ steps ('SCaseRScrut'); see Note [Retained matches] in "DHCore.Dep.Typing".
 -}
 
 -- | The known witness of a concrete package WHNF, optionally behind a cast.
-type PackedWitness :: Sig -> Expr -> Ty -> Type
-data PackedWitness sig p w where
-    BareWitness :: Value sig e -> PackedWitness sig (EPack schema w e) w
-    CastWitness :: Value sig e -> PackedWitness sig (ECastR (EPack schema w e) co) w
+type PackedWitness :: Sig -> Expr -> Ty -> Ty -> Type
+data PackedWitness sig p schema w where
+    BareWitness :: Value sig e -> PackedWitness sig (EPack schema w e) schema w
+    CastWitness :: Value sig e -> PackedWitness sig (ECastR (EPack (TExists f k1 b1) w e) co) (TExists h k2 b2) (PushedWitness f k1 b1 k2 w e co)
 
 -- | Recover the witness carried by the observed package syntax.
-witnessOfPack :: foreach (p :: Expr) -> PackedWitness sig p w -> Is w
-witnessOfPack (EPack _ w _) (BareWitness _) = Is w
-witnessOfPack (ECastR (EPack _ w _) _) (CastWitness _) = Is w
+witnessOfPack :: foreach (p :: Expr) (schema :: Ty) -> PackedWitness sig p schema w -> Is w
+witnessOfPack (EPack _ w _) _ (BareWitness _) = Is w
+witnessOfPack (ECastR (EPack (TExists f k1 b1) w e) co) (TExists _ k2 b2) (CastWitness _) = case pushedParts f k1 b1 k2 b2 w e co of Is2 w2 _ -> Is w2
 
 -- | The values at function types.
 type LamValue :: Expr -> Type
@@ -347,20 +347,35 @@ data Step sig e e' where
     STAppL :: Step sig e e' -> Step sig (ETApp e t) (ETApp e' t)
     SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
     SCoAppLR :: Step sig f f' -> Step sig (ECoAppR f co) (ECoAppR f' co)
-    SUnpack :: Step sig (EUnpack (TExists f KType b) p r body) (openPackBody (THidden p) (EPrivateField (TExists f KType b) p p) body)
+    SUnpack :: TypeRetKind k -> Step sig (EUnpack (TExists f k b) p r body) (openPackBody (THidden p) (EPrivateField (TExists f k b) p p) body)
     SSuspendScrut :: Step sig cur cur' -> Step sig (EPrivateField schema orig cur) (EPrivateField schema orig cur')
     SSuspendPack ::
+        TypeRetKind k ->
         Value sig e ->
         Step
             sig
-            (EPrivateField (TExists h KType b) orig (EPack schema w e))
+            (EPrivateField (TExists h k b) orig (EPack schema w e))
             (ECastR e (RCoReplay (instTy b w) (instTy b (THidden orig)) orig (EPack schema w e)))
     SSuspendCast ::
+        TypeRetKind k ->
         Value sig e ->
         Step
             sig
-            (EPrivateField (TExists h KType b) orig (ECastR (EPack (TExists f k1 b1) w e) co))
-            (ECastR (PushedPayload f k1 b1 KType b w e co) (RCoReplay (instTy b w) (instTy b (THidden orig)) orig (ECastR (EPack (TExists f k1 b1) w e) co)))
+            (EPrivateField (TExists h k b) orig (ECastR (EPack (TExists f k1 b1) w e) co))
+            (ECastR (PushedPayload f k1 b1 k b w e co) (RCoReplay (instTy b (PushedWitness f k1 b1 k w e co)) (instTy b (THidden orig)) orig (ECastR (EPack (TExists f k1 b1) w e) co)))
+    SNestedScrut :: Step sig p q -> Step sig (EUnpackNested schema p r arms) (EUnpackNested schema q r arms)
+    SNestedPack ::
+        Value sig e ->
+        Step
+            sig
+            (EUnpackNested (TExists h k inner) (EPack declared w e) r arms)
+            (EUnpackCase (instTy inner w) e r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
+    SNestedCast ::
+        Value sig e ->
+        Step
+            sig
+            (EUnpackNested (TExists h k2 inner) (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
+            (EUnpackCase (instTy inner (PushedWitness f k1 b1 k2 w e co)) (PushedPayload f k1 b1 k2 inner w e co) r (substEs (Succ Zero) (shiftRepl Zero (typeRepl (PushedWitness f k1 b1 k2 w e co))) arms))
     SOpenCaseScrut :: Step sig p p' -> Step sig (EUnpackCase schema p r arms) (EUnpackCase schema p' r arms)
     SOpenCasePack :: Value sig e -> Step sig (EUnpackCase schema (EPack declared w e) r arms) (ECase e r (substEs Zero (typeRepl w) arms))
     SOpenCaseCast ::
@@ -557,20 +572,27 @@ stepUnique (SCoAppL s) (SCoAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCoAppLR s) (SCoAppLR t) = case stepUnique s t of
     Refl -> Refl
-stepUnique SUnpack SUnpack = Refl
+stepUnique (SUnpack _) (SUnpack _) = Refl
 stepUnique (SSuspendScrut s) (SSuspendScrut t) = case stepUnique s t of Refl -> Refl
-stepUnique (SSuspendPack _) (SSuspendPack _) = Refl
-stepUnique (SSuspendCast _) (SSuspendCast _) = Refl
-stepUnique (SSuspendScrut s) (SSuspendPack v) = valueNoStep (VPack v) s
-stepUnique (SSuspendPack v) (SSuspendScrut s) = valueNoStep (VPack v) s
-stepUnique (SSuspendScrut s) (SSuspendCast v) = valueNoStep (VCastR (CRVPack v)) s
-stepUnique (SSuspendCast v) (SSuspendScrut s) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SSuspendPack _ _) (SSuspendPack _ _) = Refl
+stepUnique (SSuspendCast _ _) (SSuspendCast _ _) = Refl
+stepUnique (SSuspendScrut s) (SSuspendPack _ v) = valueNoStep (VPack v) s
+stepUnique (SSuspendPack _ v) (SSuspendScrut s) = valueNoStep (VPack v) s
+stepUnique (SSuspendScrut s) (SSuspendCast _ v) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SSuspendCast _ v) (SSuspendScrut s) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SNestedScrut s) (SNestedScrut t) = case stepUnique s t of Refl -> Refl
 stepUnique (SOpenCaseScrut s) (SOpenCaseScrut t) = case stepUnique s t of Refl -> Refl
+stepUnique (SNestedPack _) (SNestedPack _) = Refl
 stepUnique (SOpenCasePack _) (SOpenCasePack _) = Refl
+stepUnique (SNestedCast _) (SNestedCast _) = Refl
 stepUnique (SOpenCaseCast _) (SOpenCaseCast _) = Refl
+stepUnique (SNestedScrut s) (SNestedPack v) = valueNoStep (VPack v) s
 stepUnique (SOpenCaseScrut s) (SOpenCasePack v) = valueNoStep (VPack v) s
+stepUnique (SNestedPack v) (SNestedScrut s) = valueNoStep (VPack v) s
 stepUnique (SOpenCasePack v) (SOpenCaseScrut s) = valueNoStep (VPack v) s
+stepUnique (SNestedScrut s) (SNestedCast v) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique (SOpenCaseScrut s) (SOpenCaseCast v) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SNestedCast v) (SNestedScrut s) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique (SOpenCaseCast v) (SOpenCaseScrut s) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique SUnpackPack SUnpackPack = Refl
 stepUnique (SPackCong s) (SPackCong t) = case stepUnique s t of

@@ -5,11 +5,13 @@ module DepStrictFields (strictFieldTests) where
 
 import DHCore.Dep.Check (Checked (..), Stepped (..), checkClosed, stepOf)
 import DHCore.Dep.EraseThm.Step (eraseTerm, rStepOf)
-import DHCore.Dep.Prim (charLit, doubleBits, floatBits, intLit)
+import DHCore.Dep.Prim (PrimLit, eqPrimLit, litLT)
+import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Con (..), Decl (..), Slot (..))
-import Data.Maybe (isNothing)
+import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, litInteger, wordLit)
+import Data.Maybe (isJust, isNothing)
 
 -- | Demand each primitive field in source order before constructor observation.
 strictFieldTests :: IO [Bool]
@@ -92,9 +94,35 @@ strictFieldTests = mapM report cases
         , ("nominal constructor push preserves the literal", run (ECase (ECast ready (CoRefl (TCon 1))) bit [observe]) yes)
         , ("strict boxed Float preserves the binary32 encoding", boxedBits PFloat (floatBits 0x3fc00000))
         , ("strict boxed Double preserves negative zero", boxedBits PDouble (doubleBits 0x8000000000000000))
+        , ("boxed BigNat preserves a magnitude above two machine words", boxedBits PByteArray (bigNatLit (2 ^ (129 :: Int) + 3)))
+        , ("BigNat admits the default branch and rejects literal keys", validKeys PByteArray [] && not (validKeys PByteArray [bigNatLit 0]))
+        , ("canonical BigNat order and equality distinguish all boundary bits", canonicalMagnitudes)
+        , ("host literal round trips retain integer, code point and IEEE bounds", hostRoundTrips)
         , ("reject wrong primitive type", rejected (build c i))
         , ("reject a lifted operand in a primitive slot", rejected (build no c))
         , ("reject lazy tag for primitive data", rejected (ECon 1 0 [] [TagTm, TagTm, TagPrim] [] [] [lazyField, i, c]))
         , ("reject a missing primitive field", rejected (ECon 1 0 [] [TagTm, TagPrim, TagPrim] [] [] [lazyField, i]))
         ]
     report (name, ok) = putStrLn ((if ok then "PASS" else "FAIL") ++ " strict constructor " ++ name) >> pure ok
+
+-- | Compare the algebraic decision and order against nonnegative host magnitudes.
+canonicalMagnitudes :: Bool
+canonicalMagnitudes =
+    let ns = [0, 1, 2, 3, 255, 256, 2 ^ (64 :: Int) - 1, 2 ^ (64 :: Int), 2 ^ (129 :: Int) + 3]
+        same :: PrimLit -> PrimLit -> Bool
+        same a b = isJust (eqPrimLit a b)
+        comparePair x y = same (bigNatLit x) (bigNatLit y) == (x == y) && litLT (bigNatLit x) (bigNatLit y) == (x < y)
+     in all (\x -> litInteger (bigNatLit x) == toInteger x && not (same (bigNatLit x) (wordLit x))) ns
+            && and [comparePair x y | x <- ns, y <- ns]
+
+-- | Moving the host encoders preserves boundary values and exact floating-point bits.
+hostRoundTrips :: Bool
+hostRoundTrips =
+    let magnitudes = [0, 1, 2 ^ (64 :: Int), 2 ^ (129 :: Int) + 3]
+        signed = [-1, -2, -3] ++ magnitudes ++ map negate magnitudes
+        chars = ['\0', '\xD800', maxBound]
+     in all (\n -> litInteger (intLit n) == n) signed
+            && all (\n -> litInteger (wordLit (fromInteger n)) == n) magnitudes
+            && all (\c -> litInteger (charLit c) == toInteger (fromEnum c)) chars
+            && all (\b -> litInteger (floatBits b) == toInteger b) [0, 0x80000000, 0x7fc00001, maxBound]
+            && all (\b -> litInteger (doubleBits b) == toInteger b) [0, 0x8000000000000000, 0x7ff8000000000001, maxBound]

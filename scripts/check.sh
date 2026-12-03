@@ -452,6 +452,16 @@ done
 echo "PASS DepExists.hs"
 
 for lvl in $(ex_opts 0 1 2); do
+  higher=$(run_dep_example "$ROOT/importer/examples/DepFunctionWitness.hs" "$lvl") || { echo "$higher"; exit 1; }
+  for binding in use useField test testField; do
+    grep -q "^OK   $binding ::" <<<"$higher" || { echo "$higher"; echo "FAIL DepFunctionWitness.$binding at -O$lvl"; exit 1; }
+  done
+  for binding in use useField; do
+    grep -q "^OK   $binding: the kernel rejects the changed binding" <<<"$higher" || { echo "$higher"; exit 1; }
+  done
+  if grep -Fq 'existential unpack:' <<<"$higher"; then echo "$higher"; exit 1; fi
+done
+for lvl in $(ex_opts 0 1 2); do
   discarded=$(run_dep_example "$ROOT/importer/examples/DepExistsDiscard.hs" "$lvl") || {
     echo "$discarded"
     exit 1
@@ -495,10 +505,17 @@ for lvl in $(ex_opts 0 2); do
     echo "$index_case"; echo "FAIL DepExistsIndexConsumer.useNonempty at -O$lvl"; exit 1;
   }
 done
+for lvl in $(ex_opts 0 2); do
+  nested_case=$(run_dep_example "$ROOT/importer/examples/NestedIndexCase.hs" "$lvl") || { echo "$nested_case"; exit 1; }
+  grep -q '^OK   leftFlag ::' <<<"$nested_case" && grep -q '^OK   leftFlag: the kernel rejects' <<<"$nested_case" &&
+    grep -q '^SKIP repeatPayload ' <<<"$nested_case" || {
+    echo "$nested_case"; echo "FAIL NestedIndexCase.leftFlag at -O$lvl"; exit 1;
+  }
+done
 # All native probes share one GHC API build and link.
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \
   -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
-"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs"
+"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs" "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs"
 
 for lvl in $(ex_opts 0 1 2); do
   primitive=$(run_dep_example "$ROOT/importer/examples/DepPrimitive.hs" "$lvl") || { echo "$primitive"; exit 1; }
@@ -658,6 +675,27 @@ for lvl in $(ex_opts 0 1 2); do
   grep -q 'changed bindings rejected, 0 accepted,' <<<"$wordbox"
 done
 echo "PASS strict primitive constructor fields"
+
+for lvl in $(ex_opts 0 2); do
+  magnitude=$(run_dep_example "$ROOT/importer/examples/BigMagnitude.hs" "$lvl") || { echo "$magnitude"; exit 1; }
+  grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$magnitude"
+  grep -q '^5 changed bindings rejected, 0 accepted,' <<<"$magnitude"
+  grep -Fq 'small = ECon Zero Zero [] [TagPrim] [] [] [ELit (LInt (Negative (B2 BZero)))]' <<<"$magnitude"
+  grep -Fq 'positive = ECon Zero (Succ Zero) [] [TagPrim] [] [] [ELit (LBigNat' <<<"$magnitude"
+  grep -Fq 'negative = ECon Zero (Succ (Succ Zero)) [] [TagPrim] [] [] [ELit (LBigNat' <<<"$magnitude"
+  scoped=$(run_dep_example "$ROOT/importer/examples/DepScopedMagnitude.hs" "$lvl") || { echo "$scoped"; exit 1; }
+  grep -q '^OK   negative ::' <<<"$scoped"
+  grep -q '^OK   negative: the kernel rejects the changed binding' <<<"$scoped"
+  grep -q 'checked, 0 failed, 0 outside the subset' <<<"$scoped"
+  signed=$(run_dep_example "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$lvl") || { echo "$signed"; exit 1; }
+  grep -q '^OK   scopedNegative ::' <<<"$signed"
+  grep -q '^OK   scopedNegative: the kernel rejects the changed binding' <<<"$signed"
+  if [[ "$lvl" == 0 ]]; then
+    grep -q '^OK   scopedFromInteger ::' <<<"$signed"
+    grep -q '^OK   scopedFromInteger: the kernel rejects the changed binding' <<<"$signed"
+  fi
+done
+echo "PASS signed Integer constructors, magnitudes, and scoped numeric evidence"
 
 echo "=== DepOutside.hs at -O0 ==="
 depout=$(run_dep_example "$ROOT/importer/examples/DepOutside.hs" 0)

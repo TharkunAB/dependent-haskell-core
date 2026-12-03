@@ -288,26 +288,10 @@ data LookupEntry g x en where
     EHere :: LookupEntry (en : g) Zero (shiftEntry Zero en)
     EThere :: LookupEntry g x en -> LookupEntry (b : g) (Succ x) (shiftEntry Zero en)
 
--- | Witness that a kind returns 'KType' (is 'KType' or 'KFun', never 'KTy').
-type TypeRetKind :: Kind -> Type
-data TypeRetKind k where
-    TRKType :: TypeRetKind KType
-    TRKFun :: TypeRetKind (KFun m k1 k2)
-
 -- | Every declaration kind returns 'KType'.
 declKindTRK :: foreach (ks :: List Kind) -> TypeRetKind (declKind ks)
 declKindTRK [] = TRKType
 declKindTRK (_ : _) = TRKFun
-
--- | Shifting preserves 'TypeRetKind'.
-shiftKindTRK :: forall (c :: Nat) k. TypeRetKind k -> TypeRetKind (shiftKind c k)
-shiftKindTRK TRKType = TRKType
-shiftKindTRK TRKFun = TRKFun
-
--- | Substitution preserves 'TypeRetKind'.
-substKindTRK :: forall (c :: Nat) (s :: Repl) k. TypeRetKind k -> TypeRetKind (substKind c s k)
-substKindTRK TRKType = TRKType
-substKindTRK TRKFun = TRKFun
 
 -- | Depth-tracked parameter substitution preserves 'TypeRetKind'.
 substParamsKindDTRK :: forall (d :: Nat) (env :: List Ty) k. TypeRetKind k -> TypeRetKind (substParamsKindD d env k)
@@ -356,7 +340,7 @@ data HasKind sig g t k where
     KVarTR :: LookupEntry g x (ETypeR a) -> HasKind sig g (TVar x) (KTy a)
     KVarR :: LookupEntry g x (ERet a) -> HasKind sig g (TVar x) (KTy a)
     KVarO :: LookupEntry g x (ETerm a) -> HasKind sig g (TVar x) (KTy a)
-    KHidden :: HasType sig (relCtx g) pkg (TExists f KType b) -> HasKind sig g (THidden pkg) KType
+    KHidden :: TypeRetKind k -> HasType sig (relCtx g) pkg (TExists f k b) -> HasKind sig g (THidden pkg) k
     KFamily :: Lookup sig f (MkFamilyDecl ks mode rules) -> KArgs sig g args ks [] -> HasKind sig g (TFam f args) KType
     KPrim :: HasKind sig g (TPrim p) (KUnboxed (primRep p))
     KArrPrim :: HasKind sig g mf (KTy TMatchability) -> HasKind sig g a KType -> HasKind sig g (TArr mf a (TPrim p)) KType
@@ -727,6 +711,7 @@ data RoleExpr rt rs e where
     REPack :: RoleTy rt rs w RNom -> RoleExpr rt rs e -> RoleExpr rt rs (EPack schema w e)
     REUnpack :: RoleExpr rt rs p -> RoleExpr rt (RNom : RNom : rs) body -> RoleExpr rt rs (EUnpack schema p r body)
     REPrivateField :: RoleExpr rt rs current -> RoleExpr rt rs (EPrivateField schema orig current)
+    REUnpackNested :: RoleExpr rt rs pkg -> RoleExprs rt (RNom : RNom : rs) arms -> RoleExpr rt rs (EUnpackNested schema pkg r arms)
     REUnpackCase :: RoleExpr rt rs pkg -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt rs (EUnpackCase schema pkg r arms)
     REUnpackPack ::
         RoleTy rt rs w RNom ->
@@ -870,10 +855,11 @@ data RCoHas sig g rco t1 t2 where
         HasKind sig g (TAll (TTm (EMatch Unmatchable)) k2 b2) KType ->
         RCoHas sig g (RCoExists flag r) (TExists flag k1 b1) (TExists flag k2 b2)
     RCReplay ::
-        PackedWitness sig current w ->
-        HasType sig g orig (TExists f KType b) ->
-        HasType sig g current (TExists f KType b) ->
-        HasKind sig g w KType ->
+        TypeRetKind k ->
+        PackedWitness sig current (TExists f k b) w ->
+        HasType sig g orig (TExists f k b) ->
+        HasType sig g current (TExists f k b) ->
+        HasKind sig g w k ->
         StepsTo sig orig current ->
         RCoHas sig g (RCoReplay (instTy b w) (instTy b (THidden orig)) orig current) (instTy b w) (instTy b (THidden orig))
     RCPackKind ::
@@ -1198,16 +1184,28 @@ data HasType sig g e a where
         HasType sig g e (instTy b w) ->
         HasType sig g (EPack (TExists flag k b) w e) (TExists flag k b)
     TyUnpack ::
-        HasKind sig g (TExists f KType b) KType ->
-        HasType sig g p (TExists f KType b) ->
-        HasType sig (ETerm b : EType KType : g) body (shiftTy Zero (shiftTy Zero r)) ->
-        HasType sig g (EUnpack (TExists f KType b) p r body) r
+        TypeRetKind k ->
+        HasKind sig g (TExists f k b) KType ->
+        HasType sig g p (TExists f k b) ->
+        HasType sig (ETerm b : EType k : g) body (shiftTy Zero (shiftTy Zero r)) ->
+        HasType sig g (EUnpack (TExists f k b) p r body) r
     TyPrivateField ::
-        HasKind sig g (TExists f KType b) KType ->
-        HasType sig g orig (TExists f KType b) ->
-        HasType sig g cur (TExists f KType b) ->
+        TypeRetKind k ->
+        HasKind sig g (TExists f k b) KType ->
+        HasType sig g orig (TExists f k b) ->
+        HasType sig g cur (TExists f k b) ->
         StepsTo sig orig cur ->
-        HasType sig g (EPrivateField (TExists f KType b) orig cur) (instTy b (THidden orig))
+        HasType sig g (EPrivateField (TExists f k b) orig cur) (instTy b (THidden orig))
+    TyUnpackNested ::
+        Is d ->
+        Is ts ->
+        HasKind sig g (TExists f k1 (TExists h k2 (tConApp d ts))) KType ->
+        HasType sig g pkg (TExists f k1 (TExists h k2 (tConApp d ts))) ->
+        Lookup sig d (MkDecl ks cs) ->
+        KArgs sig (EType k2 : EType k1 : g) ts ks [] ->
+        RuntimeType sig g r ->
+        AltsOk sig (EType k2 : EType k1 : g) arms cs ts (shiftTy Zero (shiftTy Zero r)) ->
+        HasType sig g (EUnpackNested (TExists f k1 (TExists h k2 (tConApp d ts))) pkg r arms) r
     TyUnpackCase ::
         Is d ->
         Is ts ->

@@ -4,12 +4,13 @@
 module RawPrimitiveIndex (main) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)
-import DHCore.Dep.Prim (PrimTy (..), charLit, doubleBits, floatBits, intLit, wordLit)
+import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..))
 import DHCore.DepImport (Binding (..), Imported (..), emptyExtEnv, importBindsFor)
+import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.List (find, isPrefixOf)
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Prim (charPrimTy, doublePrimTy, floatPrimTy, intPrimTy, wordPrimTy)
+import GHC.Builtin.WiredIn.Prim (byteArrayPrimTy, charPrimTy, doublePrimTy, floatPrimTy, intPrimTy, wordPrimTy)
 import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, manyDataConTy, trueDataCon)
 import qualified GHC.Core as Core
 import GHC.Core.DataCon (dataConWorkId)
@@ -97,6 +98,11 @@ checkIndices platform = do
         bareChar = R.LitTy (R.CharTyLit 'λ')
         target32 = platform{platformWordSize = PW4}
         target64 = platform{platformWordSize = PW8}
+    let magnitude = 2 ^ (129 :: Int) + 3
+        big = R.LitTy . R.BigNatPrimTyLit
+    accepts target32 byteArrayPrimTy (big magnitude) PByteArray (bigNatLit (fromInteger magnitude))
+    accepts target64 byteArrayPrimTy (big magnitude) PByteArray (bigNatLit (fromInteger magnitude))
+    rejects platform byteArrayPrimTy (big (-1)) "negative BigNat# literal"
     accepts platform intPrimTy (int (-7)) PInt (intLit (-7))
     accepts platform charPrimTy (R.TyConApp charPrimLitTyCon [bareChar]) PChar (charLit 'λ')
     accepts target32 intPrimTy (int (-2147483648)) PInt (intLit (-2147483648))

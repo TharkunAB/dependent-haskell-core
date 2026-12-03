@@ -126,7 +126,7 @@ kindWk sig c g (TApp f a) ins (KApp hf ha trk) = case kindOfD sig g f hf of
                 Refl -> KApp (kindWk sig c g f ins hf) (kindWk sig c g a ins ha) (shiftKindTRK @(Succ c) trk)
 kindWk sig c g (TCast t rco) ins (KCast ht hr) =
     KCast (kindWk sig c g t ins ht) (rcoWk sig c g rco ins hr)
-kindWk sig c g (THidden p) ins (KHidden d) = KHidden (tyWk sig c (relCtx g) p (insertRel g ins) d)
+kindWk sig c g (THidden p) ins (KHidden trk d) = KHidden (shiftKindTRK @c trk) (tyWk sig c (relCtx g) p (insertRel g ins) d)
 kindWk sig c g (TFam _ args) ins (KFamily l ka) = case lookupVal sig l of
     Is (MkFamilyDecl ks _ _) -> KFamily l (kargsWk sig c g args ks [] ins ka)
 kindWk sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) = case declKinds sig l of
@@ -406,12 +406,12 @@ rcoWk sig c g (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) ins (RCPack
          in case shiftWitnessInst c w b1 of
                 Refl -> case shiftPackInst c k2 w marker b2 of
                     Refl -> RCPackField (valueShift sig c e v) (tyWk sig c g pkg ins dp) (kindWk sig c g target ins kt) (rcoWk sig c g co ins dc)
-rcoWk sig c g (RCoReplay _ _ orig cur) ins (RCReplay obs dp dq kw tr) =
+rcoWk sig c g (RCoReplay _ _ orig cur) ins (RCReplay trk obs dp dq kw tr) =
     case typeOfD sig g orig dp of
-        Is (TExists _ KType b) -> case witnessOfPack cur obs of
+        Is schema@(TExists _ _ b) -> case witnessOfPack cur schema obs of
             Is w -> case shiftWitnessInst c w b of
                 Refl -> case shiftWitnessInst c (THidden orig) b of
-                    Refl -> RCReplay (witnessShift sig c cur obs) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (kindWk sig c g w ins kw) (traceShift sig c orig tr)
+                    Refl -> RCReplay (shiftKindTRK @c trk) (witnessShift sig c cur schema obs) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (kindWk sig c g w ins kw) (traceShift sig c orig tr)
 rcoWk _ _ _ (RCoRefl _) _ RCRefl = RCRefl
 rcoWk sig c g (RCoSym r) ins (RCSym d) = RCSym (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoTrans r1 r2) ins (RCTrans d1 d2) = RCTrans (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
@@ -609,13 +609,29 @@ tyWk sig c g (EPack schema w e) ins (TyPack ks kw de) = case schema of
                         (kindWk sig c g (TExists flag k b) ins ks)
                         (kindWk sig c g w ins kw)
                         (tyWk sig c g e ins de)
-tyWk sig c g (EUnpack schema@(TExists _ KType b) p r body) ins (TyUnpack ks dp db) =
+tyWk sig c g (EUnpack schema@(TExists _ k b) p r body) ins (TyUnpack trk ks dp db) =
     case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
         Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-            Refl -> TyUnpack (kindWk sig c g schema ins ks) (tyWk sig c g p ins dp) (tyWk sig (Succ (Succ c)) (ETerm b : EType KType : g) body (InsS (InsS ins)) db)
-tyWk sig c g (EPrivateField schema@(TExists _ KType b) orig cur) ins (TyPrivateField ks dp dq tr) =
+            Refl -> TyUnpack (shiftKindTRK @c trk) (kindWk sig c g schema ins ks) (tyWk sig c g p ins dp) (tyWk sig (Succ (Succ c)) (ETerm b : EType k : g) body (InsS (InsS ins)) db)
+tyWk sig c g (EPrivateField schema@(TExists _ k b) orig cur) ins (TyPrivateField trk ks dp dq tr) =
     case shiftWitnessInst c (THidden orig) b of
-        Refl -> TyPrivateField (kindWk sig c g schema ins ks) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (traceShift sig c orig tr)
+        Refl -> TyPrivateField (shiftKindTRK @c trk) (kindWk sig c g schema ins ks) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (traceShift sig c orig tr)
+tyWk sig c g (EUnpackNested schema@(TExists _ k1 (TExists _ k2 _)) p r arms) ins (TyUnpackNested (Is d) (Is ts) ks dp l ka kr da) =
+    case shiftApplyTyArgs (Succ (Succ c)) (TCon d) ts of
+        Refl -> case shiftShiftTy (LEZero :: LE Zero (Succ c)) (shiftTy Zero r) of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                Refl -> case declKinds sig l of
+                    Is kinds -> case consVal sig l of
+                        Is cs ->
+                            TyUnpackNested
+                                (Is d)
+                                (Is (shiftTys (Succ (Succ c)) ts))
+                                (kindWk sig c g schema ins ks)
+                                (tyWk sig c g p ins dp)
+                                l
+                                (kargsWk sig (Succ (Succ c)) (EType k2 : EType k1 : g) ts kinds [] (InsS (InsS ins)) ka)
+                                (runtimeWk sig c g r ins kr)
+                                (altsWk sig (Succ (Succ c)) (EType k2 : EType k1 : g) arms cs ts (shiftTy Zero (shiftTy Zero r)) (InsS (InsS ins)) da)
 tyWk sig c g (EUnpackCase schema@(TExists _ k _) p r arms) ins (TyUnpackCase (Is d) (Is ts) ks dp l ka kr da) =
     case shiftApplyTyArgs (Succ c) (TCon d) ts of
         Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of

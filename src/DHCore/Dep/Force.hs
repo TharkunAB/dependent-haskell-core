@@ -68,8 +68,9 @@ derivSize (TyTApp de kt) = 1 + derivSize de + kindSize kt
 derivSize (TyCoLam k1 k2 kb db) = 1 + kindSize k1 + kindSize k2 + kindSize kb + derivSize db
 derivSize (TyCoLamR k1 k2 kb db) = 1 + kindSize k1 + kindSize k2 + kindSize kb + derivSize db
 derivSize (TyPack ks kw de) = 1 + kindSize ks + kindSize kw + derivSize de
-derivSize (TyUnpack k p b) = 1 + kindSize k + derivSize p + derivSize b
-derivSize (TyPrivateField k orig cur tr) = 1 + kindSize k + derivSize orig + derivSize cur + traceSize tr
+derivSize (TyUnpack trk k p b) = trkSize trk + 1 + kindSize k + derivSize p + derivSize b
+derivSize (TyPrivateField trk k orig cur tr) = trkSize trk + 1 + kindSize k + derivSize orig + derivSize cur + traceSize tr
+derivSize (TyUnpackNested _ _ k p l ka kr arms) = 1 + kindSize k + derivSize p + lookupSize l + kargsSize ka + runtimeTypeSize kr + altsOkSize arms
 derivSize (TyUnpackCase _ _ k p l ka kr arms) = 1 + kindSize k + derivSize p + lookupSize l + kargsSize ka + runtimeTypeSize kr + altsOkSize arms
 derivSize (TyUnpackPack _ dp db) = 1 + derivSize dp + derivSize db
 derivSize (TyCoApp df dco) = 1 + derivSize df + coSize dco
@@ -142,7 +143,7 @@ kindSize (KExists wk b) = 1 + wfKindSize wk + kindSize b
 kindSize (KPi Refl a b) = 1 + kindSize a + kindSize b
 kindSize (KCoArr k1 k2 b) = 1 + kindSize k1 + kindSize k2 + kindSize b
 kindSize (KCoArrR k1 k2 b) = 1 + kindSize k1 + kindSize k2 + kindSize b
-kindSize (KHidden p) = 1 + derivSize p
+kindSize (KHidden trk p) = trkSize trk + 1 + derivSize p
 kindSize (KFamily l ka) = 1 + lookupSize l + kargsSize ka
 kindSize (KCon l) = 1 + lookupSize l
 kindSize KPrim = 1
@@ -211,7 +212,7 @@ coArgsSize (CoArgsCons c cs) = 1 + coSize c + coArgsSize cs
 
 -- | Force a representational coercion derivation.
 rcoSize :: RCoHas sig g rco t1 t2 -> Int
-rcoSize (RCReplay seen p q kw tr) = 1 + observationSize seen + derivSize p + derivSize q + kindSize kw + traceSize tr
+rcoSize (RCReplay trk seen p q kw tr) = trkSize trk + 1 + observationSize seen + derivSize p + derivSize q + kindSize kw + traceSize tr
 rcoSize (RCPackKind v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
 rcoSize (RCPackField v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
 rcoSize RCRefl = 1
@@ -334,6 +335,7 @@ roleExprSize (RECoLamR b) = 1 + roleExprSize b
 roleExprSize (REPack w e) = 1 + roleTySize w + roleExprSize e
 roleExprSize (REUnpack p b) = 1 + roleExprSize p + roleExprSize b
 roleExprSize (REPrivateField p) = 1 + roleExprSize p
+roleExprSize (REUnpackNested p a) = 1 + roleExprSize p + roleExprsSize a
 roleExprSize (REUnpackCase p a) = 1 + roleExprSize p + roleExprsSize a
 roleExprSize (REUnpackPack w e body) = 1 + roleTySize w + roleExprSize e + roleExprSize body
 roleExprSize (RECoApp f) = 1 + roleExprSize f
@@ -424,12 +426,15 @@ stepSize (SCase ready l) = 1 + readySize ready + lookupSize l
 stepSize (SCaseRScrut st) = 1 + stepSize st
 stepSize (SCaseR ready l) = 1 + readySize ready + lookupSize l
 stepSize SLet = 1
-stepSize SUnpack = 1
+stepSize (SUnpack trk) = 1 + trkSize trk
 stepSize (SSuspendScrut st) = 1 + stepSize st
-stepSize (SSuspendPack v) = 1 + valueSize v
-stepSize (SSuspendCast v) = 1 + valueSize v
+stepSize (SSuspendPack trk v) = trkSize trk + 1 + valueSize v
+stepSize (SSuspendCast trk v) = trkSize trk + 1 + valueSize v
+stepSize (SNestedScrut s) = 1 + stepSize s
 stepSize (SOpenCaseScrut s) = 1 + stepSize s
+stepSize (SNestedPack v) = 1 + valueSize v
 stepSize (SOpenCasePack v) = 1 + valueSize v
+stepSize (SNestedCast v) = 1 + valueSize v
 stepSize (SOpenCaseCast v) = 1 + valueSize v
 stepSize SUnpackPack = 1
 stepSize SFix = 1
@@ -639,6 +644,7 @@ freshESize (FEECoLamR a b e) = 1 + freshTySize a + freshTySize b + freshESize e
 freshESize (FEEPack schema w e) = 1 + freshTySize schema + freshTySize w + freshESize e
 freshESize (FEEUnpack t p r b) = 1 + freshTySize t + freshESize p + freshTySize r + freshESize b
 freshESize (FEEPrivateField t p q) = 1 + freshTySize t + freshESize p + freshESize q
+freshESize (FEEUnpackNested t p r arms) = 1 + freshTySize t + freshESize p + freshTySize r + freshEsSize arms
 freshESize (FEEUnpackCase t p r arms) = 1 + freshTySize t + freshESize p + freshTySize r + freshEsSize arms
 freshESize (FEEUnpackPack schema w e body) = 1 + freshTySize schema + freshTySize w + freshESize e + freshESize body
 freshESize (FEECoApp f c) = 1 + freshESize f + freshCoSize c
@@ -719,6 +725,6 @@ traceSize StarRefl = 1
 traceSize (StarStep s rest) = 1 + stepSize s + traceSize rest
 
 -- | Force the concrete package value used by a replay.
-observationSize :: PackedWitness sig p w -> Int
+observationSize :: PackedWitness sig p schema w -> Int
 observationSize (BareWitness v) = valueSize v
 observationSize (CastWitness v) = valueSize v

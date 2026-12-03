@@ -1895,6 +1895,17 @@ stepParNom sig e st = case st of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SPackCong st' -> case e of
         EPack _ w payload -> PNPack (parNomRefl (eraseTy w)) (stepParNom sig payload st')
+    SNestedScrut st' -> case e of
+        EUnpackNested _ pkg _ arms -> PNOpen (stepParNom sig pkg st') (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
+    SNestedPack _ -> case e of
+        EUnpackNested _ (EPack _ w payload) _ arms -> case eraseOuterDemand w (eraseE payload) arms of
+            Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
+    SNestedCast _ -> case e of
+        EUnpackNested (TExists _ k2 _) (ECastR pkg@(EPack (TExists _ k1 _) w payload) co) _ arms ->
+            let mark = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+             in case erasedPackWitness k2 w mark of
+                    Refl -> case eraseOuterDemand (adjustPackWitness k2 w mark) (eraseE payload) arms of
+                        Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
     SOpenCaseScrut st' -> case e of
         EUnpackCase _ pkg _ arms -> PNOpen (stepParNom sig pkg st') (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))))
     SOpenCasePack _ -> case e of
@@ -1906,14 +1917,14 @@ stepParNom sig e st = case st of
              in case erasedPackWitness k2 w mark of
                     Refl -> case eraseDemandArms (adjustPackWitness k2 w mark) (eraseE payload) arms of
                         Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))))
-    SUnpack -> case e of
+    SUnpack _ -> case e of
         EUnpack schema pkg _ body -> case eraseOpenPackBody (THidden pkg) (EPrivateField schema pkg pkg) body of
             Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (UOpen (eraseE pkg) (UVar (Succ Zero)))) (eraseE body))) (parNomRefl (UOpen (eraseE pkg) (UVar Zero)))
     SSuspendScrut st -> case e of
         EPrivateField _ _ cur -> PNOpen (stepParNom sig cur st) PNVar
-    SSuspendPack _ -> case e of
+    SSuspendPack _ _ -> case e of
         EPrivateField _ _ (EPack _ w x) -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
-    SSuspendCast _ -> case e of
+    SSuspendCast _ _ -> case e of
         EPrivateField _ _ (ECastR (EPack _ w x) _) -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
     SUnpackPack -> case e of
         EUnpackPack _ w payload body -> case eraseOpenPackBody w payload body of
@@ -3061,6 +3072,28 @@ parRoleSubstParamsE sig rt rs bs sl (EUnpack _ pkg _ body) (REUnpack rp rb) pras
                          in PNApp
                                 (PNLam (parRoleSubstParamsE sig rt (RNom : RNom : rs) as sl body rb ps))
                                 (PNOpen (parRoleSubstParamsE sig rt rs bs sl pkg rp pras) PNVar)
+parRoleSubstParamsE sig rt rs bs sl (EUnpackNested _ pkg _ arms) (REUnpackNested rp ra) pras =
+    case parRoleArgsTarget sig rt rs bs pras of
+        Is cs ->
+            let bs1 = UVar Zero : shiftUs Zero bs
+                cs1 = UVar Zero : shiftUs Zero cs
+                bs2 = UVar Zero : shiftUs Zero bs1
+                cs2 = UVar Zero : shiftUs Zero cs1
+                es = eraseEs arms
+                ps1 = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+                ps2 = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero (RNom : rs) bs1 ps1)
+             in case sameLenUShift Zero rs bs of
+                    Refl -> case sameLenUShift Zero (RNom : rs) bs1 of
+                        Refl -> case paramsWeakenUs (UVar Zero : shiftUs Zero bs2) (shiftUs (Succ Zero) es) of
+                            Refl -> case paramsWeakenUs (UVar Zero : shiftUs Zero cs2) (shiftUs (Succ Zero) es) of
+                                Refl -> case paramsWeakenInnerArms bs1 es of
+                                    Refl -> case paramsWeakenInnerArms cs1 es of
+                                        Refl ->
+                                            let ps = parRoleSubstParamsEs sig rt (RNom : RNom : rs) bs2 sl arms ra ps2
+                                                fields = substParamsUs bs2 es
+                                             in PNOpen
+                                                    (parRoleSubstParamsE sig rt rs bs sl pkg rp pras)
+                                                    (PNOpen PNVar (PNCase PNVar (parNomShifts Zero (shiftUs (Succ Zero) fields) (parNomShifts (Succ Zero) fields ps))))
 parRoleSubstParamsE sig rt rs bs sl (EUnpackCase _ pkg _ arms) (REUnpackCase rp ra) pras =
     case parRoleArgsTarget sig rt rs bs pras of
         Is cs -> case sameLenUShift Zero rs bs of

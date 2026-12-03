@@ -107,17 +107,21 @@ progressWith sig ws rt lr (ECon d i ts ord xs kos es) (TyCon ld lc _ ok) = case 
         Is (MkCon slots) -> case strictFieldProgress sig ws rt lr slots es ok of
             AllReady ready -> Done (VCon ready)
             NextField (Is fs) st -> Next (ECon d i ts ord xs kos fs) (SConField st)
-progressWith _ _ _ _ (EUnpack schema@(TExists _ KType _) p _ body) _ = Next (openPackBody (THidden p) (EPrivateField schema p p) body) SUnpack
-progressWith sig ws rt lr (EPrivateField schema@(TExists h KType b) orig cur) (TyPrivateField _ _ dq _) = case progressWith sig ws rt lr cur dq of
+progressWith _ _ _ _ (EUnpack schema@(TExists _ _ _) p _ body) (TyUnpack trk _ _ _) = Next (openPackBody (THidden p) (EPrivateField schema p p) body) (SUnpack trk)
+progressWith sig ws rt lr (EPrivateField schema@(TExists h k b) orig cur) (TyPrivateField trk _ _ dq _) = case progressWith sig ws rt lr cur dq of
     Next q' st -> Next (EPrivateField schema orig q') (SSuspendScrut st)
-    Done v -> case observePackage sig rt ws lr h KType b cur v dq of
+    Done v -> case observePackage sig rt ws lr h k b cur v dq of
         VisiblePackage (BareWitness fieldValue) -> case cur of
-            EPack _ w field -> Next (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur)) (SSuspendPack fieldValue)
+            EPack _ w field -> Next (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur)) (SSuspendPack trk fieldValue)
         VisiblePackage (CastWitness fieldValue) -> case cur of
             ECastR (EPack source w field) gamma -> case dq of
                 TyCastR TyPack{} _ _ -> case source of
-                    TExists f k1 b1 -> case pushedParts f k1 b1 KType b w field gamma of
-                        Is2 _ e2 -> Next (ECastR e2 (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur)) (SSuspendCast fieldValue)
+                    TExists f k1 b1 -> case pushedParts f k1 b1 k b w field gamma of
+                        Is2 w2 e2 -> Next (ECastR e2 (RCoReplay (instTy b w2) (instTy b (THidden orig)) orig cur)) (SSuspendCast trk fieldValue)
+progressWith sig ws rt lr (EUnpackNested schema@(TExists h k2 b2) p r arms) (TyUnpackNested _ _ _ dp _ _ _ _) =
+    case progressWith sig ws rt lr p dp of
+        Next p' st -> Next (EUnpackNested schema p' r arms) (SNestedScrut st)
+        Done v -> openNestedPackage sig rt ws lr h k2 b2 p r arms v dp
 progressWith sig ws rt lr (EUnpackCase schema@(TExists h k2 b2) p r arms) (TyUnpackCase _ _ _ dp _ _ _ _) =
     case progressWith sig ws rt lr p dp of
         Next p' st -> Next (EUnpackCase schema p' r arms) (SOpenCaseScrut st)
@@ -688,7 +692,7 @@ castRConStep ::
     Progress sig (ECastR (ECon d j ts ord xs kos es) rco)
 castRConStep sig rt ws lr d _ ts _ _ _ _ rco TMatchability _ l drco KMatchability ready =
     rClosedDataNotMatch sig rt rco d ts ws lr l drco
-castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (THidden _) Refl _ _ (KHidden _) ready = Done (VCastR (CRVCast ready Refl))
+castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (THidden _) Refl _ _ (KHidden _ _) ready = Done (VCastR (CRVCast ready Refl))
 castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TFam _ _) Refl _ _ (KFamily _ _) ready = Done (VCastR (CRVCast ready Refl))
 castRConStep sig rt ws lr d j ts ord xs kos es rco (TCon d2) eq l drco (KCon l2) ready =
     castRConTarget sig rt ws lr d j ts ord xs kos es rco d2 [] eq l l2 drco ready
@@ -918,9 +922,25 @@ openPackageCase sig rt ws lr h k2 b2 p r arms value d =
                     TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e gamma of
                         Is2 w2 e2 -> Next (ECase e2 r (substEs Zero (typeRepl w2) arms)) (SOpenCaseCast v)
 
+-- | Observe an outer package and preserve the inner witness binder.
+openNestedPackage ::
+    foreach (sig :: Sig) (rt :: RoleTable) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    foreach (h :: ExistsFlag) (k2 :: Kind) (b2 :: Ty) (p :: Expr) (r :: Ty) (arms :: List Expr) ->
+    Value sig p -> HasType sig [] p (TExists h k2 b2) -> Progress sig (EUnpackNested (TExists h k2 b2) p r arms)
+openNestedPackage sig rt ws lr h k2 b2 p r arms value d =
+    case observePackage sig rt ws lr h k2 b2 p value d of
+        VisiblePackage (BareWitness v) -> case p of EPack _ w e -> Next (EUnpackCase (instTy b2 w) e r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms)) (SNestedPack v)
+        VisiblePackage (CastWitness v) -> case p of
+            ECastR (EPack source w e) gamma -> case d of
+                TyCastR TyPack{} _ _ -> case source of
+                    TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e gamma of
+                        Is2 w2 e2 -> Next (EUnpackCase (instTy b2 w2) e2 r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w2)) arms)) (SNestedCast v)
+
 -- | Hide the witness index until a package is observed.
-data VisiblePackage sig p where
-    VisiblePackage :: PackedWitness sig p w -> VisiblePackage sig p
+data VisiblePackage sig p schema where
+    VisiblePackage :: PackedWitness sig p schema w -> VisiblePackage sig p schema
 
 -- | Closed consistency excludes all other values at an existential type.
 observePackage ::
@@ -928,9 +948,9 @@ observePackage ::
     WfSig sig ->
     LeastRoles sig rt ->
     foreach (h :: ExistsFlag) (k2 :: Kind) (b2 :: Ty) (p :: Expr) ->
-    Value sig p -> HasType sig [] p (TExists h k2 b2) -> VisiblePackage sig p
-observePackage _ _ _ _ _ _ _ _ (VPack v) _ = VisiblePackage (BareWitness v)
-observePackage _ _ _ _ _ _ _ _ (VCastR (CRVPack v)) _ = VisiblePackage (CastWitness v)
+    Value sig p -> HasType sig [] p (TExists h k2 b2) -> VisiblePackage sig p (TExists h k2 b2)
+observePackage _ _ _ _ _ _ _ _ (VPack v) TyPack{} = VisiblePackage (BareWitness v)
+observePackage _ _ _ _ _ _ _ _ (VCastR (CRVPack v)) (TyCastR TyPack{} _ _) = VisiblePackage (CastWitness v)
 observePackage _ _ _ _ _ _ _ (ECon d _ ts _ _ _ _) (VCon _) TyCon{} = absurdConSpine (tConSpineConApp d ts)
 observePackage sig _ _ _ _ _ _ (ELamR vis a body) VLamR dt = case retainedLambdaHead sig vis a body dt of {}
 observePackage sig rt ws lr _ k b (ECastR (ECon d _ ts _ _ _ _) co) (VCastR _) (TyCastR (TyCon l _ _ _) dc _) = rClosedDataNotExists sig rt co d ts k b ws lr l dc

@@ -1123,7 +1123,12 @@ ruleAt (_ : ds) (Succ f) i = ruleAt ds f i
 
 -- | The executable lookup retrieves exactly the equation certified by both indices.
 ruleAtLookup :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> Lookup rules i rule -> ruleAt sig f i :~: Just rule
-ruleAtLookup (MkFamilyDecl _ _ _ : _) LHere p = lookupNthMay p
-ruleAtLookup (MkDecl _ _ : ds) (LThere l) p = ruleAtLookup ds l p
-ruleAtLookup (MkNewDecl _ _ : ds) (LThere l) p = ruleAtLookup ds l p
-ruleAtLookup (MkFamilyDecl _ _ _ : ds) (LThere l) p = ruleAtLookup ds l p
+ruleAtLookup [] member _ = case member of {}
+ruleAtLookup (d : ds) member p = case d of
+    MkDecl _ _ -> case member of
+        LThere l -> ruleAtLookup ds l p
+    MkNewDecl _ _ -> case member of
+        LThere l -> ruleAtLookup ds l p
+    MkFamilyDecl _ _ _ -> case member of
+        LHere -> lookupNthMay p
+        LThere l -> ruleAtLookup ds l p

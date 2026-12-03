@@ -19,19 +19,20 @@ module DHCore.DepImport (
 
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, forM, forM_, unless, when, zipWithM)
-import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf)
+import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules)
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Fresh (freshDecEs)
 import qualified DHCore.Dep.Indexed as I
-import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..), charLit, doubleBits, floatBits, intLit, wordLit)
+import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..))
 import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substTy, tConApp, tConSpine, termRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftEs, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substTy, tConApp, tConSpine, termRepl, unmatchableTy, unreflect)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import qualified DHCore.DepImport.Family as Fam
 import DHCore.DepStep (stepExpr)
+import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, nub, stripPrefix)
 import qualified Data.Map.Lazy as LazyMap
@@ -39,13 +40,13 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import qualified Data.Set as Set
-import GHC.Builtin.WiredIn.Prim (charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
-import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, matchabilityTy, matchabilityTyCon, matchableDataCon, unmatchableDataCon, wordRepDataConTy)
+import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
+import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, matchabilityTy, matchabilityTyCon, matchableDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordRepDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, isReflMCo, isReflexiveCo, matchableAppProjectionRule, ordinaryAppProjection_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
-import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isUnpacked, isVanillaDataCon)
+import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, eqSpecTyVar, eqSpecType, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprsFreeVars)
 import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
@@ -62,7 +63,7 @@ import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, platformMaxInt, platformMaxWord, platformMinInt)
 import GHC.Types.Basic (LeftOrRight (..))
-import GHC.Types.Id (Id, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, setIdType, sourceTableId_maybe)
+import GHC.Types.Id (Id, idJoinArity, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, setIdType, sourceTableId_maybe)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, nameModule_maybe)
@@ -284,6 +285,7 @@ data Bnd
     = BVar Var
     | BPrimVar Var
     | BPackage Id
+    | BUnitJoin Id
     | BAnon
     | BDef Id Core.CoreExpr Bool
     | BGroup Int [(Id, Ty)]
@@ -296,6 +298,7 @@ indexOf v = findIndex is
     is (BVar w) = w == v
     is (BPrimVar w) = w == v
     is (BPackage w) = w == v
+    is (BUnitJoin w) = w == v
     is (BDef w _ _) = w == v
     is (BGroup _ members) = any ((== v) . fst) members
     is (BDefGroup w _ _ _ _) = w == v
@@ -341,6 +344,7 @@ varRef env v = case bndOf v env of
     Just (i, BGroup _ members) -> case elemIndex v (map fst members) of
         Just j -> pure (groupProj i (map snd members) j)
         Nothing -> failM ("importer bug: missing member in group binder: " ++ pp v)
+    Just (_, BUnitJoin _) -> failM "unsaturated unboxed-unit join"
     Just (i, BPrimVar _) -> pure (EApp (EVar (nat i)) (EMatch Matchable))
     Just (i, _) -> pure (EVar (nat i))
     Nothing -> do
@@ -619,6 +623,7 @@ trKind :: [Bnd] -> R.Type -> M Kind
 trKind env k
     | Just k' <- coreView k = trKind env k'
     | isLiftedTypeKind k = pure KType
+    | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r unliftedRepTy = pure (KUnboxed BoxedUnliftedRep)
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r intRepDataConTy = pure (KUnboxed IntRep)
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r wordRepDataConTy = pure (KUnboxed WordRep)
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r floatRepDataConTy = pure (KUnboxed FloatRep)
@@ -788,6 +793,7 @@ trTy env t = case t of
             TCast <$> trTy env inner <*> trFunWitnessCast env inner co
     _ -> failM ("unsupported type: " ++ pp t)
   where
+    var v | Just (_, BUnitJoin _) <- bndOf v env = failM "unboxed-unit join in a type"
     var v | Just (i, BPrimVar _) <- bndOf v env = pure (reflect (EApp (EVar (nat i)) (EMatch Matchable)))
     var v = case indexOf v env of
         Just i -> pure (TVar (nat i))
@@ -815,6 +821,7 @@ sourceFun env tc = do
         collect p = reverse (concatMap (cand p) env)
         cand p (BVar v) = [v | p v]
         cand _ (BPrimVar _) = []
+        cand _ (BUnitJoin _) = []
         cand p (BDef v _ _) = [v | p v]
         cand p (BDefGroup v _ _ _ _) = [v | p v]
         cand p (BGroup _ members) = [v | (v, _) <- members, p v]
@@ -2140,12 +2147,14 @@ primitiveType tc
     | tc == wordPrimTyCon = Just PWord
     | tc == floatPrimTyCon = Just PFloat
     | tc == doublePrimTyCon = Just PDouble
+    | tc == byteArrayPrimTyCon = Just PByteArray
     | otherwise = Nothing
 
 -- | Recognize the Core encoding of an unboxed literal used as a type index.
 literalIndex :: R.Type -> Maybe (M PrimLit)
 literalIndex (R.LitTy (R.WordPrimTyLit n)) = Just (trLiteral (LitNumber LitNumWord n))
 literalIndex (R.LitTy (R.IntPrimTyLit n)) = Just (trLiteral (LitNumber LitNumInt n))
+literalIndex (R.LitTy (R.BigNatPrimTyLit n)) = Just (trLiteral (LitNumber LitNumBigNat n))
 literalIndex (R.LitTy (R.FloatPrimTyLit bits)) = Just (pure (floatBits bits))
 literalIndex (R.LitTy (R.DoublePrimTyLit bits)) = Just (pure (doubleBits bits))
 literalIndex (R.TyConApp tc [arg])
@@ -2162,6 +2171,9 @@ trLiteral (LitNumber LitNumWord n) = do
     bounds <- M (\st -> Right (stLiteralBounds st, st))
     unless (0 <= n && n <= maxUnsigned bounds) $ failM ("Word# literal outside target range: " ++ show n)
     pure (wordLit (fromInteger n))
+trLiteral (LitNumber LitNumBigNat n)
+    | n >= 0 = pure (bigNatLit (fromInteger n))
+    | otherwise = failM "negative BigNat# literal"
 trLiteral (LitChar c) = pure (charLit c)
 trLiteral (LitFloating LitFloat f) = pure (floatBits (castFloatToWord32 (litFloatingToHostFloat f)))
 trLiteral (LitFloating LitDouble f) = pure (doubleBits (castDoubleToWord64 (litFloatingToHostDouble f)))
@@ -2189,15 +2201,16 @@ trCaseLit env scrut binder result alts p = do
         Just rhs -> pure rhs
         Nothing -> do
             bounds <- M (\st -> Right (stLiteralBounds st, st))
-            let cardinality = case p of
-                    PFloat -> 2 ^ (32 :: Int)
-                    PDouble -> 2 ^ (64 :: Int)
-                    PInt -> maxSigned bounds - minSigned bounds + 1
-                    PWord -> maxUnsigned bounds + 1
-                    PChar -> toInteger (fromEnum (maxBound :: Char)) + 1
+            let covers n = genericLength keys == n
                 covered = case e of
                     ELit l -> l `elem` keys
-                    _ -> genericLength keys == cardinality
+                    _ -> case p of
+                        PFloat -> covers (2 ^ (32 :: Int))
+                        PDouble -> covers (2 ^ (64 :: Int))
+                        PInt -> covers (maxSigned bounds - minSigned bounds + 1)
+                        PWord -> covers (maxUnsigned bounds + 1)
+                        PChar -> covers (toInteger (fromEnum (maxBound :: Char)) + 1)
+                        PByteArray -> False
             case rhss of
                 rhs : _ | covered -> pure rhs
                 _ -> failM "literal case has no default or proof of coverage"
@@ -2267,7 +2280,7 @@ trExpr env expr = case expr of
     Core.Let (Core.NonRec b _) body
         | isJoinId b && not (b `elemVarSet` exprFreeVars body) -> trExpr env body
     Core.Let (Core.NonRec b rhs) body ->
-        ELet <$> trTy env (idType b) <*> trBinderRhs env b rhs <*> trExpr (BVar b : env) body
+        trNonRecLet env b rhs body (\local -> trExpr local body)
     Core.Let (Core.Rec [(b, rhs)]) body -> do
         a <- trTy env (idType b)
         rhs' <- trBinderRhs (BVar b : env) b rhs
@@ -2307,6 +2320,41 @@ trExpr env expr = case expr of
             case pkg of
                 Core.Pack declared w e ->
                     EUnpackPack <$> trTy env declared <*> trTy env w <*> trExpr env e <*> trExpr (BVar payload : BVar witness : env) body
+                _
+                    | Core.Unpack w2 p2 (Core.Var owner) (Core.Case (Core.Var forced) cb result alts) <- body
+                    , owner == payload
+                    , forced == p2
+                    , R.ExistsTy _ nativeInner schema2 <- coreFullView (idType payload)
+                    , isTyVar w2 && Var.isNonCoVarId p2 && not (isJoinId p2)
+                    , varType w2 `eqType` varType nativeInner
+                    , idType p2 `eqType` TySubst.substTyWith [nativeInner] [R.TyVarTy w2] schema2
+                    , all (\v -> not (v `elemVarSet` tyCoVarsOfType result)) [witness, payload, w2, p2] -> do
+                        found <- tryM $ do
+                            let inner = BVar p2 : BVar w2 : BVar payload : BVar witness : env
+                                dropAt n es
+                                    | isJust (freshDecEs n es) = pure (substEs n (termRepl (ETy TMatchability)) es)
+                                    | otherwise = unsupportedOpening
+                            matched <- trCase inner (Core.Var p2) cb result alts
+                            altsWithPayload <- case matched of
+                                ELet _ (EVar Zero) (ECase (EVar Zero) _ xs) -> dropAt Zero xs
+                                ECase (EVar Zero) _ xs -> pure xs
+                                _ -> unsupportedOpening
+                            altsWithOuter <- dropAt Zero altsWithPayload
+                            arms <- dropAt (Succ Zero) altsWithOuter
+                            outer <- trTy env pkgTy
+                            package <- trExpr env pkg
+                            r <- trTy env result
+                            let two = Succ (Succ Zero)
+                                demand =
+                                    EUnpackNested
+                                        (shiftTy Zero (shiftTy Zero outer))
+                                        (EVar Zero)
+                                        (shiftTy Zero (shiftTy Zero r))
+                                        (shiftEs two (shiftEs two arms))
+                            pure (ELet outer package (ELet (shiftTy Zero outer) (EVar Zero) demand))
+                        case found of
+                            Right closed -> pure closed
+                            Left _ -> privateOpening witness payload pkg body
                 Core.Var owner
                     | Just (_, BPackage _) <- bndOf owner env
                     , Core.Case (Core.Var demanded) caseBinder result alternatives <- body
@@ -2330,7 +2378,7 @@ trExpr env expr = case expr of
                         direct <- caseConsumer env consumer args payload
                         case direct of
                             Just caseBody -> trExpr env (Core.Unpack witness payload pkg caseBody)
-                            Nothing -> unsupportedOpening
+                            Nothing -> privateOpening witness payload pkg body
                 _
                     | let fvs = exprFreeVars body
                     , not (witness `elemVarSet` fvs || payload `elemVarSet` fvs) ->
@@ -2348,8 +2396,9 @@ trExpr env expr = case expr of
     privateOpening witness payload pkg body = do
         schema <- trTy env (exprType pkg)
         case schema of
-            TExists _ KType _ -> EUnpack schema <$> trExpr env pkg <*> trTy env (exprType expr) <*> trExpr (BVar payload : BVar witness : env) body
+            TExists _ k _ | isJust (typeRetKindDec k) -> EUnpack schema <$> trExpr env pkg <*> trTy env (exprType expr) <*> trExpr (BVar payload : BVar witness : env) body
             _ -> unsupportedOpening
+    unsupportedOpening :: M a
     unsupportedOpening = failM ("existential unpack: " ++ pp expr)
     -- A retained match binds one coercion after the binders of the
     -- constructor (its existentials, equation coercions, theta, and fields).
@@ -2364,11 +2413,17 @@ trExpr env expr = case expr of
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A repack at the original schema, witness, and payload has the type and
 runtime representation of the unopened package. Bind the package in a
-lazy let. Replace each exact repack with that let variable. A direct ordinary case
-on the payload keeps its witness binder in the arms. The native
-payload Id supplies its unique, so reject every other use of either
-private binder, including uses in lambda binder types. Under a lambda
-this keeps the package suspended until the body demands it.
+lazy let. Replace each exact repack with that let variable.
+
+A direct ordinary case on the payload keeps its witness binder in the
+arms. The native payload Id identifies that use. The rewrite checks
+each enclosing lambda type for occurrences of either private binder.
+
+The general opening retains the package expression at each use of the
+private field. Its witness can have kind KType or KFun. KApp checks
+TypeRetKind on its result, so applying a private function cannot yield
+a reifiable KTy index. At a cast package the private field uses the
+witness of the target schema. See PackedWitness in DHCore.Dep.Step.
 -}
 
 {- Note [Direct payload case through a consumer]
@@ -2438,10 +2493,115 @@ trCaseMatch env scrut binder result alts = do
     arm (Core.Alt (Core.DataAlt dc) [] rhs) | Just f <- matchLiteral dc = pure (Just f, rhs)
     arm _ = failM "invalid Matchability constructor or alternative binders"
 
+{- Note [Unboxed unit join arguments]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC can give a local join one unused argument of type (# #). A jump with
+the wired unboxed unit already supplies a value. Bind the lifted result
+lazily and use that binder at the jump. This preserves demand on the join
+body and the scope of its free variables. A general unboxed expression at
+the call site can diverge, so require the actual unit worker at each use.
+A dominating case identifies its scrutinee and case binder with the
+selected constructor. A repeated case can select that arm using the
+original field binders. The dominating case still evaluates the scrutinee.
+-}
+
+-- | Check the join signature and the absence of the token in terms and types.
+unitJoin :: Id -> Core.CoreExpr -> Id -> Core.CoreExpr -> Bool
+unitJoin join fun token rhs =
+    isJoinId join
+        && idJoinArity join == 1
+        && Var.isNonCoVarId token
+        && idType token `eqType` unboxedUnitTy
+        && idType join `eqType` exprType fun
+        && isLiftedTypeKind (typeKind (exprType rhs))
+        && not (token `elemVarSet` exprFreeVars rhs || join `elemVarSet` exprFreeVars rhs)
+
+-- | Recognize the wired value, including its type on a raw Core input.
+isUnitToken :: Core.CoreExpr -> Bool
+isUnitToken (Core.Var v) = v == dataConWorkId unboxedUnitDataCon && idType v `eqType` unboxedUnitTy
+isUnitToken _ = False
+
+{- | Verify every jump before discarding an unreachable arm. A jump uses the
+tail position of the enclosing case or let. A lambda would let it escape.
+-}
+unitJumps :: Id -> Core.CoreExpr -> Bool
+unitJumps join = go
+  where
+    mentions e = join `elemVarSet` exprFreeVars e
+    go e | not (mentions e) = True
+    go (Core.App (Core.Var f) arg) = f == join && isUnitToken arg
+    go (Core.Case scrut binder ty alts) =
+        not (mentions scrut || mentions (Core.Type ty) || annotation binder)
+            && all (\(Core.Alt _ bs e) -> not (any annotation bs) && go e) alts
+    go (Core.Let bind e) = not (any mentions (Core.rhssOfBind bind)) && not (any annotation (Core.bindersOf bind)) && go e
+    go _ = False
+    annotation v = mentions (Core.Type (varType v)) || Var.isNonCoVarId v && mentions (Core.Type (Var.idMult v))
+
+-- | Specialize repeated cases on the paths to a one-token join.
+specialiseUnitJoin :: Id -> Core.CoreExpr -> Core.CoreExpr -> Maybe Core.CoreExpr
+specialiseUnitJoin join rhs body = do
+    result <- visit [] body
+    if mentions result then Nothing else Just result
+  where
+    free = exprFreeVars rhs
+    mentions e = join `elemVarSet` exprFreeVars e
+    visit _ e | not (mentions e) = Just e
+    visit facts (Core.Case (Core.Var tested) old _ arms)
+        | Just known <- lookup tested facts = select old arms known >>= visit facts
+    visit facts (Core.Case scrut binder ty alts)
+        | safeBinder facts binder = Core.Case scrut binder ty <$> mapM (arm facts scrut binder) alts
+    visit facts (Core.App (Core.Var f) arg)
+        | f == join && isUnitToken arg
+        , Core.Case (Core.Var tested) old _ arms <- rhs =
+            lookup tested facts >>= select old arms
+    visit _ _ = Nothing
+
+    arm facts scrut binder (Core.Alt tag bs e)
+        | all (safeBinder facts) bs =
+            let next = case (scrut, tag) of
+                    (Core.Var v, Core.DataAlt dc)
+                        | isVanillaDataCon dc
+                        , Just (tc, _) <- splitTyConApp_maybe (idType v)
+                        , tc == dataConTyCon dc ->
+                            let known = (dc, binder, bs)
+                             in (v, known) : (binder, known) : facts
+                    _ -> facts
+             in Core.Alt tag bs <$> visit next e
+        | otherwise = Nothing
+    safeBinder facts v =
+        v /= join && not (v `elemVarSet` free) && all (\(key, (_, binder, fields)) -> v /= key && v /= binder && v `notElem` fields) facts
+
+    select old arms (dc, binder, fields) = do
+        Core.Alt tag bs e <- find (matches (Core.DataAlt dc)) arms <|> find (matches Core.DEFAULT) arms
+        let actual = if tag == Core.DEFAULT then [] else fields
+            pairs = zip (old : bs) (binder : actual)
+        if length bs /= length actual || not (all compatible pairs)
+            then Nothing
+            else
+                let env = [(from, Core.Var to) | (from, to) <- pairs]
+                    scope = mkInScopeSet (exprsFreeVars (e : map snd env))
+                 in Just (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope env) e)
+    matches tag (Core.Alt other _ _) = tag == other
+    compatible (a, b) = Var.isNonCoVarId a && Var.isNonCoVarId b && idType a `eqType` idType b && isLiftedTypeKind (typeKind (idType a))
+
+-- | Bind a nonrecursive local definition, including a one-token join.
+trNonRecLet :: [Bnd] -> Id -> Core.CoreExpr -> Core.CoreExpr -> ([Bnd] -> M Expr) -> M Expr
+trNonRecLet env join fun@(Core.Lam token rhs) body rest
+    | unitJoin join fun token rhs = do
+        unless (unitJumps join body) (failM "unsaturated or non-tail unboxed-unit join: expected its literal unit argument")
+        case specialiseUnitJoin join rhs body of
+            Just chosen -> trExpr env chosen
+            Nothing -> ELet <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env)
+trNonRecLet env b rhs _ rest =
+    ELet <$> trTy env (idType b) <*> trBinderRhs env b rhs <*> rest (BVar b : env)
+
 -- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
 trApp env expr = case Core.collectArgs expr of
     (Core.Var v, args)
+        | Just (i, BUnitJoin _) <- bndOf v env -> case args of
+            [arg] | isUnitToken arg -> pure (EVar (nat i))
+            _ -> failM "unboxed-unit join requires its literal unit argument"
         | Nothing <- indexOf v env
         , Just dc <- isDataConWorkId_maybe v -> do
             let (univ, exs, _, _, _, _) = dataConFullSig dc
@@ -3472,7 +3632,7 @@ splitRecBinds pairs = map toBind (stronglyConnComp nodes)
 trLetRec :: [Bnd] -> [Core.CoreBind] -> Core.CoreExpr -> M Expr
 trLetRec env [] body = trExpr env body
 trLetRec env (Core.NonRec b rhs : rest) body =
-    ELet <$> trTy env (idType b) <*> trBinderRhs env b rhs <*> trLetRec (BVar b : env) rest body
+    trNonRecLet env b rhs (foldr Core.Let body rest) (\local -> trLetRec local rest body)
 trLetRec env (Core.Rec [(b, rhs)] : rest) body = do
     a <- trTy env (idType b)
     rhs' <- trBinderRhs (BVar b : env) b rhs

@@ -1,58 +1,36 @@
 # Handoff (2026-12-03)
 
-## Lazy existential witnesses of kind `Type` (work in progress)
+## Slice 8 checkpoint in progress
 
-The kernel checks lexical openings at kind `Type`. Each use retains the
-original package and its current evaluation state. A package cast supplies
-the target witness and field type. Both runtime erasure simulations cover
-delayed, repeated and escaping uses. The general checker rejects private
-witnesses and replay evidence supplied as external syntax.
+The combined tree passed all 605 kernel checks at `-O0` and `-O2` with
+Core and STG lint. The importer checks all 19 specialized `GHC.Exists`
+clients at `-O0`, `-O1` and `-O2`. All 19, 18 and 18 applicable mutations
+reject. `DepFunctionWitness` checks 6/6 at `-O0` and 9/11 at `-O2`.
+The two optimized skips are compiler-generated `Addr#` and `absentError`
+bindings. The three unspecialized higher-rank definitions still require
+opening a package at an abstract witness kind.
 
-All 593 kernel tests passed at `-O0` and `-O2`. All 19 closed clients of
-`GHC.Exists` passed at `-O0`, `-O1` and `-O2`. The importer rejected all
-19, 18 and 18 applicable mutations. The three unspecialized higher-rank
-library definitions still have an abstract witness kind. In the fixed
-native suite 62/128 bindings and all 9 local controls check. The separate
-57-input survey checked 206/455. Full self-import verification is pending.
+The finite checker, evaluator, substitutions and erasure simulations share
+one finite telescope. The raw semantic judgments interpret its projections.
+The wire API retains the evaluator for unchecked raw derivations. The
+private witness of a package can escape at kind `Type` or a function kind.
+At a cast value it uses the adjusted target witness. An ordinary nested
+case on two observable witnesses retains both binders until the payload
+is demanded. `ImplicitVector.firstPassing` checks at both optimization
+levels. `rowLists` checks at `-O0`. Its optimized `toList` provider
+withholds its body. A repeated observable payload and lazy repacking at a
+changed observable index remain open.
 
-## Slice 8 work in progress
+The final self-import result is pending. The separate `DHCore.Dep.Ends`
+run checks all 109 genuine bindings and rejects all 109 mutations. The
+case split in `ruleAtLookup` covers an empty context by contradiction.
+The importer only specializes an unboxed-unit join when it can identify
+the actual discriminated constructor at the jump. It checks every RHS
+that remains reachable. The fixed native corpus, broader native survey
+and per-binding totality audit run separately.
 
-Both kernel builds passed 585/585 checks with Core and STG lint. The
-fixed native suite checked 62/128 bindings and 8/9 local controls. The
-57 standalone compiler inputs checked 206/455 bindings with zero
-failures and zero timeouts. Compiler `85da58eb0a` classified 3,583 of
-3,891 standalone declarations as total in 77 kernel modules. It reported
-294 unknown, 14 partial and zero assumed total. The count excludes 74
-dictionary entries.
-
-The finite context stores each annotation in its declaration scope.
-Its insertion and substitution operations transport typing, kinding
-and both equality judgments to their finite results. A raw step from
-a finite source has a finite target by weakening and determinism.
-The public evaluator uses this result, preserves the source type and
-retains a finite target in both directions of runtime simulation. The
-wire API also accepts hand-built raw derivations with unchecked
-annotations. Its raw evaluator handles those inputs.
-
-A package can be opened lazily when the body demands its field in a
-case. The case keeps the private witness in its alternative annotations.
-An occurrence under a lambda or in a lazy field has its own demand.
-The importer checks closed, partially applied calls to genuine
-`GHC.Exists` operations when their unfoldings and supplied arguments
-permit specialization. The next existential checkpoint covers arbitrary
-lexical bodies and records which witness kinds they support.
-
-The self-host importer shares recursive method tables and checks
-each changed binding before it extends the finite telescope. Its
-no-evaluation mode computes the module signature, then translates and
-checks the binding stream against that signature. The full gate checks
-`piEnd`, `piDEndLeft`, `piDEndLeftJust`, `shiftKindTRK`, and
-`substKindTRK` by name, including their mutations.
-
-Run `scripts/check.sh full` with the compiler and rebuilt library
-database below. Run `python3 scripts/check-totality.py` for the
-per-binding verdicts. The local coordinator files record the full-gate
-and publication state. The self-import run for this checkpoint is in progress.
+Run `scripts/check.sh full` with the compiler and rebuilt database below.
+Run `python3 scripts/check-totality.py` for the per-binding verdicts.
 
 ## Verified package transport through a parameterized newtype
 
@@ -172,17 +150,13 @@ Recent verified highlights:
 
 ## Next, in the order of PLAN.md
 
-1. **Slice `8d-exists` (WIP):** Formation, introduction, lazy discard, and visible opening passed. General opening with a used opaque package remains open.
-2. **Slice `8d-match`:** Preserve matchability in kinds, ordinary arrows and foralls. Preserve dependent-function binder visibility separately. Require evidence for inverse projection and apartness.
-3. **Slice `8d-prim`:** Unboxed primitives and literals (`PInt`/`PChar`, `LInt`/`LChar`, `TPrim`/`ELit`/`ECaseLit`, `ApartLit`, `SLitCase`) + `Int#`/`Char#` literals and literal `case` in `DepImport.hs`.
-4. **Slice `8e`:** Pico `Co_Case` (thesis Figure 5.10).
-5. **Slice `8f`:** Scope-indexed syntax migration (`Fin n` de Bruijn indices, see `PLAN.md`).
-6. **Slice 9 (`9a`–`9e`, planned in `PLAN.md`):**
-   - `9a`: Representational equality constraints (`~R#` / `Coercible`), `CoVar` in constructors, `forall` over coercions.
-   - `9b`: Heterogeneous equality / `KindCo`, non-reflexive `ForAllCo` kind coercions, and general Pico expression congruence (`Co_Lam`, `Co_Fix`, `Co_Let`).
-   - `9c`: Open and closed type/constraint families (`AxiomCo` with decidable consistency check in `WfSig`; unlocks `CatObj` in `Data.Category.Functor.Dependent` / `Data.Category.Monad.Dependent`).
-   - `9d`: General kind polymorphism (`KVar`, lifting `Type`-only monomorphisation), unsaturated/curried and non-vanilla promoted constructors, `ClassAppTy` and scoped `DepDictTy` evidence.
-   - `9e`: Levity/multiplicity polymorphism (`RuntimeRep`, arrow multiplicities), unboxed tuples/sums, and remaining pure primitives (`Word#`, `Double#`, `Float#`, `Addr#`, pure `PrimOp`s). Non-phantom `UnivCo` and impure `IO`/FFI primops stay outside the sound kernel by design.
+1. Finish general lazy opening at reifiable indices in 8d-exists. Check
+   repeated demands and repacking with a changed index against native Core.
+2. Finish the aggregate self-import check for the finite-scope migration, 8f.
+   Matchability, primitive integer and character literals, and Pico
+   `Co_Case` (Figure 5.8) have their proofs and regressions.
+3. Continue the remaining equality, family, kind and representation work
+   in Slice 9. `PLAN.md` describes the accepted fragments and open cases.
 
 After slices 8 and 9 pass their producer and proof gates, run a second
 proof cleanup before integrating the System DE branch. See the roadmap

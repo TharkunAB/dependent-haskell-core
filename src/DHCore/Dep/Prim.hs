@@ -17,25 +17,17 @@ module DHCore.Dep.Prim (
     eqPrimLit (..),
     litLT (..),
     litLTIrrefl (..),
-    intLit,
-    charLit,
-    wordLit,
-    floatBits,
-    doubleBits,
-    litInteger,
 ) where
 
-import Data.Char (ord)
+import DHCore.Dep.Prim.Internal (Binary (..), Bits32 (..), Bits64 (..), CodePoint (..))
 import Data.Type.Equality ((:~:) (Refl))
-import Data.Word (Word32, Word64)
-import Numeric.Natural (Natural)
 
 -- | The unboxed primitive types that have literal syntax in this fragment.
-data PrimTy = PInt | PChar | PWord | PFloat | PDouble
+data PrimTy = PInt | PChar | PWord | PFloat | PDouble | PByteArray
     deriving (Eq, Show)
 
 -- | The machine representations of the supported primitive types.
-data UnliftedRep = IntRep | WordRep | FloatRep | DoubleRep
+data UnliftedRep = IntRep | WordRep | FloatRep | DoubleRep | BoxedUnliftedRep
     deriving (Eq, Show)
 
 -- | The runtime representation of each primitive type.
@@ -45,6 +37,7 @@ primRep PChar = WordRep
 primRep PWord = WordRep
 primRep PFloat = FloatRep
 primRep PDouble = DoubleRep
+primRep PByteArray = BoxedUnliftedRep
 
 {- Note [Canonical binary literals]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -55,33 +48,22 @@ Negative n represents -(n+1), so zero has one sign.
 
 The conversion from Char is the only public way to construct a CodePoint.
 It preserves the full Haskell Char range, including surrogate code points.
-Integer literals retain their value until the importer checks the target width.
+The importer checks Int# and Word# against the target width.
+A BigNat# literal retains its entire unsigned magnitude. Its Core
+type is ByteArray# at the boxed-unlifted pointer representation.
+Only a default alternative can scrutinize a value of this type.
 -}
-
--- | A nonnegative magnitude with one constructor per binary digit.
-data Binary = BZero | B1 Binary | B2 Binary
-    deriving (Eq, Show)
 
 -- | A signed integer. See Note [Canonical binary literals].
 data Signed = Nonnegative Binary | Negative Binary
-    deriving (Eq, Show)
-
--- | The numeric value of a Haskell Char, bounded by 0x10ffff.
-data CodePoint = CodePoint Binary
     deriving (Eq, Show)
 
 -- | The binary digits of a code point.
 codePointBits :: CodePoint -> Binary
 codePointBits (CodePoint n) = n
 
--- | The bits of an IEEE binary32 value. The constructor is private.
-data Bits32 = Bits32 Binary deriving (Eq, Show)
-
--- | The bits of an IEEE binary64 value. The constructor is private.
-data Bits64 = Bits64 Binary deriving (Eq, Show)
-
 -- | A primitive literal in its native representation.
-data PrimLit = LInt Signed | LChar CodePoint | LWord Binary | LFloat Bits32 | LDouble Bits64
+data PrimLit = LInt Signed | LChar CodePoint | LWord Binary | LFloat Bits32 | LDouble Bits64 | LBigNat Binary
     deriving (Eq, Show)
 
 -- | The exact primitive type of a literal.
@@ -91,6 +73,7 @@ litType (LChar _) = PChar
 litType (LWord _) = PWord
 litType (LFloat _) = PFloat
 litType (LDouble _) = PDouble
+litType (LBigNat _) = PByteArray
 
 -- | Decide equality of primitive types.
 eqPrimTy :: foreach (a :: PrimTy) (b :: PrimTy) -> Maybe (a :~: b)
@@ -99,6 +82,7 @@ eqPrimTy PChar PChar = Just Refl
 eqPrimTy PWord PWord = Just Refl
 eqPrimTy PFloat PFloat = Just Refl
 eqPrimTy PDouble PDouble = Just Refl
+eqPrimTy PByteArray PByteArray = Just Refl
 eqPrimTy _ _ = Nothing
 
 -- | Decide equality of unlifted representations.
@@ -107,6 +91,7 @@ eqUnliftedRep IntRep IntRep = Just Refl
 eqUnliftedRep WordRep WordRep = Just Refl
 eqUnliftedRep FloatRep FloatRep = Just Refl
 eqUnliftedRep DoubleRep DoubleRep = Just Refl
+eqUnliftedRep BoxedUnliftedRep BoxedUnliftedRep = Just Refl
 eqUnliftedRep _ _ = Nothing
 
 -- | Decide equality of binary magnitudes.
@@ -147,6 +132,9 @@ eqPrimLit (LFloat (Bits32 a)) (LFloat (Bits32 b)) = case eqBinary a b of
 eqPrimLit (LDouble (Bits64 a)) (LDouble (Bits64 b)) = case eqBinary a b of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqPrimLit (LBigNat a) (LBigNat b) = case eqBinary a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqPrimLit _ _ = Nothing
 
 -- | Strict numeric order of two magnitudes.
@@ -170,6 +158,7 @@ litLT (LChar (CodePoint a)) (LChar (CodePoint b)) = binaryLT a b
 litLT (LWord a) (LWord b) = binaryLT a b
 litLT (LFloat (Bits32 a)) (LFloat (Bits32 b)) = binaryLT a b
 litLT (LDouble (Bits64 a)) (LDouble (Bits64 b)) = binaryLT a b
+litLT (LBigNat a) (LBigNat b) = binaryLT a b
 litLT _ _ = False
 
 -- | No magnitude is less than itself in the binary literal order.
@@ -186,48 +175,4 @@ litLTIrrefl (LChar (CodePoint a)) = binaryLTIrrefl a
 litLTIrrefl (LWord a) = binaryLTIrrefl a
 litLTIrrefl (LFloat (Bits32 a)) = binaryLTIrrefl a
 litLTIrrefl (LDouble (Bits64 a)) = binaryLTIrrefl a
-
--- | Encode a nonnegative host magnitude.
-binary :: Integer -> Binary
-binary n
-    | n <= 0 = BZero
-    | otherwise = case (n - 1) `quotRem` 2 of
-        (q, 0) -> B1 (binary q)
-        (q, _) -> B2 (binary q)
-
--- | Encode a host integer before target-width checking.
-intLit :: Integer -> PrimLit
-intLit n
-    | n < 0 = LInt (Negative (binary (negate n - 1)))
-    | otherwise = LInt (Nonnegative (binary n))
-
--- | Encode the numeric value stored by a Core character literal.
-charLit :: Char -> PrimLit
-charLit c = LChar (CodePoint (binary (toInteger (ord c))))
-
--- | Encode an unsigned magnitude after the importer checks the target width.
-wordLit :: Natural -> PrimLit
-wordLit n = LWord (binary (toInteger n))
-
--- | Decode a binary magnitude.
-binaryInteger :: Binary -> Integer
-binaryInteger BZero = 0
-binaryInteger (B1 n) = 2 * binaryInteger n + 1
-binaryInteger (B2 n) = 2 * binaryInteger n + 2
-
--- | Read the integer, code point or IEEE bit pattern carried by a literal.
-litInteger :: PrimLit -> Integer
-litInteger (LInt (Nonnegative n)) = binaryInteger n
-litInteger (LInt (Negative n)) = negate (binaryInteger n + 1)
-litInteger (LChar (CodePoint n)) = binaryInteger n
-litInteger (LWord n) = binaryInteger n
-litInteger (LFloat (Bits32 a)) = binaryInteger a
-litInteger (LDouble (Bits64 a)) = binaryInteger a
-
--- | Preserve the complete IEEE binary32 encoding of a literal.
-floatBits :: Word32 -> PrimLit
-floatBits w = LFloat (Bits32 (binary (toInteger w)))
-
--- | Preserve the complete IEEE binary64 encoding of a literal.
-doubleBits :: Word64 -> PrimLit
-doubleBits w = LDouble (Bits64 (binary (toInteger w)))
+litLTIrrefl (LBigNat a) = binaryLTIrrefl a

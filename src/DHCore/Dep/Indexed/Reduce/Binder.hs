@@ -8,7 +8,7 @@ module DHCore.Dep.Indexed.Reduce.Binder (Reduced (..), reduceBinder (..), instan
 import DHCore.Dep.Indexed
 import qualified DHCore.Dep.Indexed.Operations as O
 import DHCore.Dep.Indexed.Reflect (UnitAt (..), forgetUnreflect, unitAt, unreflect (..))
-import DHCore.Dep.Sig (Sig)
+import DHCore.Dep.Sig (Sig, typeRetKindDec)
 import DHCore.Dep.Step (Step (..))
 import qualified DHCore.Dep.Syntax as R
 import Data.Fin.Dependent (Fin (..), finToNat (..))
@@ -86,7 +86,9 @@ reduceBinder (ECoAppR f k) = case f of
 reduceBinder (ELet _ x body) = case termAt x of At r eq -> Just (instantiate r body eq SLet)
 reduceBinder (EFix a body) = case termAt (EFix a body) of At r eq -> Just (instantiate r body eq SFix)
 reduceBinder (EUnpackPack _ t x body) = Just (openBody t x body SUnpackPack)
-reduceBinder (EUnpack schema@(TExists _ KType _) p _ body) = Just (openBody (THidden p) (EPrivateField schema p p) body SUnpack)
+reduceBinder (EUnpack (TExists f k b) p _ body) = do
+    trk <- typeRetKindDec (forgetK k)
+    pure (openBody (THidden p) (EPrivateField (TExists f k b) p p) body (SUnpack trk))
 reduceBinder (EPack schema witness e) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (EPack schema witness target) (SPackCong st))
