@@ -17,6 +17,7 @@ module DHCore.Dep.Meta (
     applyAlt (..),
     substGAltTy (..),
     applyGAlt (..),
+    applyFunction (..),
     lookupUnique (..),
     kArgsToKind (..),
     kindToKArgs (..),
@@ -27,6 +28,7 @@ import DHCore.Dep.Context (lookupRel)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Params (shiftCohRepl, shiftUR, substParamsInstDK)
 import DHCore.Dep.Rel (relWk, relWkKArgs)
+import DHCore.Dep.Retained
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
 import DHCore.Dep.Step (applySlots (..))
 import DHCore.Dep.StepLemmas (substParamsKindU, substParamsU, substRevTys)
@@ -98,6 +100,7 @@ reflectKind _ g (ECon _ _ _ _ (_ : _) _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECon _ _ _ _ [] (_ : _) _) de = KTm (relWk g de) Refl
 reflectKind _ g (EAbsurd _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ELam _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ELit _) de = KTm (relWk g de) Refl
 reflectKind _ g (ELamR _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (EApp _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ETLam _ _) de = KTm (relWk g de) Refl
@@ -109,6 +112,7 @@ reflectKind _ g (ECoApp _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECast _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECastR _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECaseMatch _ _ _ _) de = KTm (relWk g de) Refl
+reflectKind _ g (ECaseLit _ _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECase _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ECaseR _ _ _ _ _) de = KTm (relWk g de) Refl
 reflectKind _ g (ELet _ _ _) de = KTm (relWk g de) Refl
@@ -143,9 +147,10 @@ kindedCanon (TTm _) (KTm _ eq) = eq
 kindedCanon (TArr _ _ _) _ = Refl
 kindedCanon (TAll _ _ _) _ = Refl
 kindedCanon (TExists _ _ _) _ = Refl
-kindedCanon (TPi _ _) _ = Refl
+kindedCanon (TPi _ _ _) _ = Refl
 kindedCanon (TCoArr _ _ _) _ = Refl
 kindedCanon (TCon _) _ = Refl
+kindedCanon (TPrim _) _ = Refl
 kindedCanon (TApp _ _) _ = Refl
 kindedCanon (TCast _ _) _ = Refl
 
@@ -201,6 +206,7 @@ typedCanon _ (EMatch _) _ = Refl
 typedCanon _ (EVar _) _ = Refl
 typedCanon sig (ECon d i ts _ xs kos es) (TyCon _ _ _ slotsOk) = typedCanonCon sig d i ts xs kos es slotsOk
 typedCanon _ (ELam _ _) _ = Refl
+typedCanon _ (ELit _) _ = Refl
 typedCanon _ (ELamR _ _) _ = Refl
 typedCanon _ (EApp _ _) _ = Refl
 typedCanon _ (ETLam _ _) _ = Refl
@@ -212,6 +218,7 @@ typedCanon _ (ECoApp _ _) _ = Refl
 typedCanon _ (ECast _ _) _ = Refl
 typedCanon _ (ECastR _ _) _ = Refl
 typedCanon _ (ECaseMatch _ _ _ _) _ = Refl
+typedCanon _ (ECaseLit _ _ _ _ _) _ = Refl
 typedCanon _ (ECase _ _ _) _ = Refl
 typedCanon _ (ECaseR _ _ _ _ _) _ = Refl
 typedCanon _ (ELet _ _ _) _ = Refl
@@ -380,13 +387,14 @@ substGAltTy c k0 e0 ur (SField f : slots) env r =
     case substGAltTy c k0 e0 ur slots env r of
         Refl -> case substParamsU c k0 e0 ur env f of
             Refl -> Refl
-substGAltTy c k0 e0 ur (SRField f : slots) env r = case shiftCohRepl Zero k0 e0 of
-    Refl ->
-        case substGAltTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r) of
-            Refl -> case shiftSubstTys Zero c LEZero (cohRepl k0 e0) env of
-                Refl -> case shiftSubstTy Zero c LEZero (cohRepl k0 e0) r of
-                    Refl -> case substParamsU c k0 e0 ur env f of
-                        Refl -> Refl
+substGAltTy c k0 e0 ur (SRField f : slots) env r = case substRetFun c (cohRepl k0 e0) Required (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r)) of
+    Refl -> case shiftCohRepl Zero k0 e0 of
+        Refl ->
+            case substGAltTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r) of
+                Refl -> case shiftSubstTys Zero c LEZero (cohRepl k0 e0) env of
+                    Refl -> case shiftSubstTy Zero c LEZero (cohRepl k0 e0) r of
+                        Refl -> case substParamsU c k0 e0 ur env f of
+                            Refl -> Refl
 
 {- | An alternative of an ordinary match, applied to the arguments of a
 construction in telescope order, has the result type of the match. See
@@ -426,7 +434,7 @@ applyGAlt sig alt (SEq _ : slots) xs (k : kos) es env r dalt (SlotsEq dk rest) =
                 Refl -> applyGAlt sig (ECoApp alt k) slots xs kos es env r (TyCoApp dalt dk) rest
 applyGAlt sig alt (SField _ : slots) xs kos (e : es) env r dalt (SlotsField de rest) =
     applyGAlt sig (EApp alt e) slots xs kos es env r (TyApp dalt de) rest
-applyGAlt sig alt (SRField _ : slots) xs kos (e : es) env r dalt (SlotsFieldR de rest) =
+applyGAlt sig alt (SRField f : slots) xs kos (e : es) env r dalt (SlotsFieldR de rest) =
     case substGAltTy
         Zero
         (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
@@ -437,7 +445,7 @@ applyGAlt sig alt (SRField _ : slots) xs kos (e : es) env r dalt (SlotsFieldR de
         (shiftTy Zero r) of
         Refl -> case substShiftTys Zero (termRepl e) env of
             Refl -> case substShiftTy Zero (termRepl e) r of
-                Refl -> applyGAlt sig (EApp alt e) slots xs kos es (reflect e : env) r (TyAppR dalt de) rest
+                Refl -> applyGAlt sig (EApp alt e) slots xs kos es (reflect e : env) r (applyFunction (mkRetFun Required (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))) e (retFunction Required (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))) dalt de) rest
 
 -- | Uniqueness of 'Lookup' at one index.
 lookupUnique :: Lookup xs i a -> Lookup xs i b -> a :~: b
@@ -523,9 +531,10 @@ kindSpineWalk (TApp f a) acc eqKs iks ld (KApp hf ha _) eqSp =
 kindSpineWalk (TVar _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk TMatchability _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TArr _ _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TPrim _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TAll _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TExists _ _ _) _ _ _ _ _ eq = case eq of {}
-kindSpineWalk (TPi _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TPi _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCoArr _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCast _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TPro _ _ _ _) _ _ _ _ _ eq = case eq of {}
@@ -547,3 +556,8 @@ kindToKArgs u eqKs iks ld hk eqSp =
             [] -> case eqRev of
                 Refl -> kArgsRevToKArgs kar KArgsNil
             _ : _ -> case eqK of {}
+
+-- | Apply either endpoint representation at its instantiated scoped codomain.
+applyFunction :: foreach (t :: Ty) (e :: Expr) -> FunView t a b -> HasType sig g f t -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
+applyFunction (TArr _ _ b) e OrdinaryFun df de = case substShiftTy Zero (termRepl e) b of Refl -> TyApp df de
+applyFunction (TPi _ _ _) _ RetainedFun df de = TyAppR df de

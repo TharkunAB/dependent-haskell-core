@@ -76,7 +76,10 @@ ex_opts() {
 # The second kernel on the Core of -XDependentTypes modules. The script
 # fails when the kernel rejects a translation or accepts a changed binding.
 # shellcheck disable=SC2046
-deptag=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTag.hs" $(ex_opts 0 1)) || {
+source "$ROOT/scripts/import-dep.sh"
+build_dep_importer
+
+deptag=$(run_dep_example "$ROOT/importer/examples/DepTag.hs" $(ex_opts 0 1)) || {
   echo "$deptag"
   exit 1
 }
@@ -88,7 +91,7 @@ else
   exit 1
 fi
 
-deplazy=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepLazy.hs" 0) || {
+deplazy=$(run_dep_example "$ROOT/importer/examples/DepLazy.hs" 0) || {
   echo "$deplazy"
   exit 1
 }
@@ -105,7 +108,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-depvec=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepVec.hs" $(ex_opts 0 1)) || {
+depvec=$(run_dep_example "$ROOT/importer/examples/DepVec.hs" $(ex_opts 0 1)) || {
   echo "$depvec"
   exit 1
 }
@@ -119,7 +122,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-depplus=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepPlus.hs" $(ex_opts 0 1)) || {
+depplus=$(run_dep_example "$ROOT/importer/examples/DepPlus.hs" $(ex_opts 0 1)) || {
   echo "$depplus"
   exit 1
 }
@@ -139,7 +142,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-depnewtype=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepNewtype.hs" $(ex_opts 0 1 2)) || {
+depnewtype=$(run_dep_example "$ROOT/importer/examples/DepNewtype.hs" $(ex_opts 0 1 2)) || {
   echo "$depnewtype"
   exit 1
 }
@@ -162,7 +165,7 @@ else
   exit 1
 fi
 
-deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) || {
+deptele=$(run_dep_example "$ROOT/importer/examples/DepTele.hs" 0) || {
   echo "$deptele"
   exit 1
 }
@@ -195,7 +198,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-depeq=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepEq.hs" $(ex_opts 0 1 2)) || {
+depeq=$(run_dep_example "$ROOT/importer/examples/DepEq.hs" $(ex_opts 0 1 2)) || {
   echo "$depeq"
   exit 1
 }
@@ -234,7 +237,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-depho=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHO.hs" $(ex_opts 0 1 2)) || {
+depho=$(run_dep_example "$ROOT/importer/examples/DepHO.hs" $(ex_opts 0 1 2)) || {
   echo "$depho"
   exit 1
 }
@@ -261,7 +264,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-depparam=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepParamIdx.hs" $(ex_opts 0 1 2)) || {
+depparam=$(run_dep_example "$ROOT/importer/examples/DepParamIdx.hs" $(ex_opts 0 1 2)) || {
   echo "$depparam"
   exit 1
 }
@@ -290,7 +293,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-deptelekind=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTeleKind.hs" $(ex_opts 0 1 2)) || {
+deptelekind=$(run_dep_example "$ROOT/importer/examples/DepTeleKind.hs" $(ex_opts 0 1 2)) || {
   echo "$deptelekind"
   exit 1
 }
@@ -316,7 +319,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-dephk=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepHigherKind.hs" $(ex_opts 0 1)) || {
+dephk=$(run_dep_example "$ROOT/importer/examples/DepHigherKind.hs" $(ex_opts 0 1)) || {
   echo "$dephk"
   exit 1
 }
@@ -347,7 +350,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-depclass=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepClass.hs" $(ex_opts 0 1 2)) || {
+depclass=$(run_dep_example "$ROOT/importer/examples/DepClass.hs" $(ex_opts 0 1 2)) || {
   echo "$depclass"
   exit 1
 }
@@ -381,7 +384,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-depdepfun=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepDepFunCo.hs" $(ex_opts 0 1 2)) || {
+depdepfun=$(run_dep_example "$ROOT/importer/examples/DepDepFunCo.hs" $(ex_opts 0 1 2)) || {
   echo "$depdepfun"
   exit 1
 }
@@ -407,7 +410,7 @@ else
 fi
 
 # shellcheck disable=SC2046
-depslottm=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepSlotTm.hs" $(ex_opts 0 1 2)) || {
+depslottm=$(run_dep_example "$ROOT/importer/examples/DepSlotTm.hs" $(ex_opts 0 1 2)) || {
   echo "$depslottm"
   exit 1
 }
@@ -434,7 +437,7 @@ else
 fi
 
 for lvl in $(ex_opts 0 1 2); do
-  depexists=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepExists.hs" "$lvl") || {
+  depexists=$(run_dep_example "$ROOT/importer/examples/DepExists.hs" "$lvl") || {
     echo "$depexists"
     exit 1
   }
@@ -449,7 +452,7 @@ done
 echo "PASS DepExists.hs"
 
 for lvl in $(ex_opts 0 1 2); do
-  discarded=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepExistsDiscard.hs" "$lvl") || {
+  discarded=$(run_dep_example "$ROOT/importer/examples/DepExistsDiscard.hs" "$lvl") || {
     echo "$discarded"
     exit 1
   }
@@ -461,12 +464,28 @@ for lvl in $(ex_opts 0 1 2); do
     fi
   done
 done
+# All native probes share one GHC API build and link.
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \
-  -i"$ROOT/importer" -main-is RawDiscard "$ROOT/importer/RawDiscard.hs" -o "$build_dir/raw-discard"
-"$build_dir/raw-discard" "$("$GHC" --print-libdir)"
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \
-  -i"$ROOT/importer" -main-is RawMatch "$ROOT/importer/RawMatch.hs" -o "$build_dir/raw-match"
-"$build_dir/raw-match" "$("$GHC" --print-libdir)"
+  -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
+"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs"
+
+for lvl in $(ex_opts 0 1 2); do
+  primitive=$(run_dep_example "$ROOT/importer/examples/DepPrimitive.hs" "$lvl") || { echo "$primitive"; exit 1; }
+  echo "$primitive"
+  for binding in signed character selectSigned selectCharacter; do
+    grep -q "^OK   $binding ::" <<<"$primitive"
+    grep -q "^OK   $binding: the kernel rejects the changed binding" <<<"$primitive"
+  done
+done
+echo "PASS DepPrimitive.hs"
+
+for lvl in $(ex_opts 0 1 2); do
+  indices=$(run_dep_example "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$lvl") || { echo "$indices"; exit 1; }
+  echo "$indices"
+  grep -q '^10 checked, 0 failed, 0 outside the subset' <<<"$indices"
+  grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$indices"
+done
+echo "PASS DepPrimitiveIndex.hs"
 
 for spec in 'DepMatchFlag promoted matchable unmatchable choose chosen computed otherIndex other inspect' 'DepMatchFlagClient reuse reuseComputed'; do
   read -r -a fields <<<"$spec"
@@ -481,8 +500,18 @@ for spec in 'DepMatchFlag promoted matchable unmatchable choose chosen computed 
   echo "PASS ${fields[0]}.hs"
 done
 
+# The raw fixture supplies all three Core visibility flags and a divergent cast.
+visibility=$("$build_dir/dhcore-import-dep" "$("$GHC" --print-libdir)" "$build_dir/visibility-import" 0 \
+  "$ROOT/importer/examples/DepRetainedVisibility.hs" both) || { echo "$visibility"; exit 1; }
+echo "$visibility"
+grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$visibility"
+grep -q '^7 changed bindings rejected, 0 accepted,' <<<"$visibility"
+grep -q '^OK   nominalShape ::' <<<"$visibility"
+grep -Eq 'chosen = .*ECon' <<<"$visibility"
+echo "PASS DepRetainedVisibility.hs"
+
 echo "=== DepOutside.hs at -O0 ==="
-depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
+depout=$(run_dep_example "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP useTypeFam" <<<"$depout" &&
   grep -q "^SKIP useCoercible" <<<"$depout" &&
   grep -q "^1 checked, 0 failed, 3 outside the subset" <<<"$depout"; then

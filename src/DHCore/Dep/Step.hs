@@ -34,6 +34,7 @@ module DHCore.Dep.Step (
 
 import DHCore.Dep.Ends
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
+import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
@@ -99,6 +100,7 @@ type CastRValue :: Sig -> Expr -> RCo -> Type
 data CastRValue sig v rco where
     CRVLam :: LamValue v -> CastRValue sig v rco
     CRVMatch :: CastRValue sig (EMatch m) rco
+    CRVLit :: CastRValue sig (ELit l) rco
     CRVPack :: Value sig v -> CastRValue sig (EPack schema w v) rco
     CRVNew ::
         Neq d d' ->
@@ -115,6 +117,7 @@ data Value sig e where
     VLamR :: Value sig (ELamR a b)
     VTLam :: Value sig (ETLam k b)
     VCoLam :: Value sig (ECoLam t1 t2 b)
+    VLit :: Value sig (ELit l)
     VCon :: Value sig (ECon d i ts ord xs kos es)
     VMatch :: Value sig (EMatch m)
     VPack :: Value sig v -> Value sig (EPack schema w v)
@@ -148,7 +151,9 @@ slot type @k@ on. See Note [The push into a GADT constructor].
 pushXs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Ty -> List Co -> List Expr -> List Ty
 pushXs [] _ _ _ _ _ _ _ = []
 pushXs (SEx KType : slots) j co (x : xs) k xs0 kos0 es0 = x : pushXs slots j co xs k xs0 kos0 es0
+pushXs (SEx (KUnboxed _) : slots) j co (x : xs) k xs0 kos0 es0 = x : pushXs slots j co xs k xs0 kos0 es0
 pushXs (SEx KType : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] k xs0 kos0 es0
+pushXs (SEx (KUnboxed _) : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] k xs0 kos0 es0
 pushXs (SEx (KTy _) : slots) j co (x : xs) k xs0 kos0 es0 =
     TTm (ECast (unreflect x) (CoField j k xs0 kos0 es0 co)) : pushXs slots j co xs (Succ k) xs0 kos0 es0
 pushXs (SEx (KTy _) : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] (Succ k) xs0 kos0 es0
@@ -165,6 +170,7 @@ from slot type @k@ on. See Note [The push into a GADT constructor].
 pushKos :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
 pushKos [] _ _ _ _ _ _ _ _ = []
 pushKos (SEx KType : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
+pushKos (SEx (KUnboxed _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
 pushKos (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
 pushKos (SEx (KFun _ _ _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
 pushKos (SEq _ : slots) j co xs k (c : kos) es kos0 es0 =
@@ -181,6 +187,7 @@ pushKos (SRField _ : slots) j co xs k kos [] kos0 es0 = pushKos slots j co xs (S
 pushEs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
 pushEs [] _ _ _ _ _ _ _ _ = []
 pushEs (SEx KType : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
+pushEs (SEx (KUnboxed _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
 pushEs (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SEx (KFun _ _ _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) kos es kos0 es0
@@ -194,7 +201,9 @@ pushEs (SRField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Suc
 pushXsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Ty -> List Co -> List Expr -> List Ty
 pushXsR [] _ _ _ _ _ _ _ = []
 pushXsR (SEx KType : slots) j rco (x : xs) k xs0 kos0 es0 = x : pushXsR slots j rco xs k xs0 kos0 es0
+pushXsR (SEx (KUnboxed _) : slots) j rco (x : xs) k xs0 kos0 es0 = x : pushXsR slots j rco xs k xs0 kos0 es0
 pushXsR (SEx KType : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] k xs0 kos0 es0
+pushXsR (SEx (KUnboxed _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] k xs0 kos0 es0
 pushXsR (SEx (KTy _) : slots) j rco (x : xs) k xs0 kos0 es0 =
     TTm (ECast (unreflect x) (CoFieldR j k xs0 kos0 es0 rco)) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SEx (KTy _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
@@ -209,6 +218,7 @@ pushXsR (SRField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Su
 pushKosR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
 pushKosR [] _ _ _ _ _ _ _ _ = []
 pushKosR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
+pushKosR (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
 pushKosR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SEq _ : slots) j rco xs k (c : kos) es kos0 es0 =
@@ -223,6 +233,7 @@ pushKosR (SRField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco x
 pushEsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
 pushEsR [] _ _ _ _ _ _ _ _ = []
 pushEsR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
+pushEsR (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
 pushEsR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
@@ -277,6 +288,7 @@ data Step sig e e' where
     SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
     SCastLam :: LamValue v -> Step sig (ECast v co) (ECastR v (RCoSub co))
     SCastMatch :: Step sig (ECast (EMatch m) co) (ECastR (EMatch m) (RCoSub co))
+    SCastLit :: Step sig (ECast (ELit l) co) (ECastR (ELit l) (RCoSub co))
     SCastPack :: Value sig v -> Step sig (ECast (EPack schema w v) co) (ECastR (EPack schema w v) (RCoSub co))
     SCastCon ::
         conEndOf (coRight sig co) :~: IsCastSpine ->
@@ -316,12 +328,12 @@ data Step sig e e' where
         Step
             sig
             (EApp (ECastR (ELam a b) rco) e)
-            (ECastR (EApp (ELam a b) (ECastR e (RCoSym (RCoDom rco)))) (RCoCod rco))
+            (ECastR (EApp (ELam a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
     SPushRAppR ::
         Step
             sig
             (EApp (ECastR (ELamR a b) rco) e)
-            (ECastR (EApp (ELamR a b) (ECastR e (RCoSym (RCoPiDom rco)))) (RCoInstR rco e))
+            (ECastR (EApp (ELamR a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
     SPushRTApp ::
         Step
             sig
@@ -348,6 +360,9 @@ data Step sig e e' where
     SCaseMatchU :: Step sig (ECaseMatch (EMatch Unmatchable) r m u) u
     SCaseMatchCastM :: Step sig (ECaseMatch (ECastR (EMatch Matchable) rco) r m u) m
     SCaseMatchCastU :: Step sig (ECaseMatch (ECastR (EMatch Unmatchable) rco) r m u) u
+    SCaseLitScrut :: Step sig e e' -> Step sig (ECaseLit e r ks arms def) (ECaseLit e' r ks arms def)
+    SLitCase :: Step sig (ECaseLit (ELit l) r ks arms def) (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
+    SLitCaseCast :: Step sig (ECaseLit (ECastR (ELit l) rco) r ks arms def) (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
     SCaseScrut :: Step sig e e' -> Step sig (ECase e r alts) (ECase e' r alts)
     SCaseR :: Lookup alts j alt -> Step sig (ECaseR i (ECon d j ts ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
     SCaseRScrut :: Step sig e e' -> Step sig (ECaseR i e co r alts) (ECaseR i e' (CoTrans co (CoStep e e')) r alts)
@@ -365,8 +380,10 @@ valueNoStep VLamR s = case s of {}
 valueNoStep VTLam s = case s of {}
 valueNoStep VCoLam s = case s of {}
 valueNoStep VCon s = case s of {}
+valueNoStep VLit s = case s of {}
 valueNoStep (VPack vp) (SPackCong s) = valueNoStep vp s
 valueNoStep (VCastR CRVMatch) (SCastRCong s) = case s of {}
+valueNoStep (VCastR CRVLit) (SCastRCong s) = case s of {}
 valueNoStep (VCastR (CRVPack vp)) (SCastRCong (SPackCong s)) = valueNoStep vp s
 valueNoStep (VCastR (CRVLam lv)) (SCastRCong s) = lamNoStep lv s
 valueNoStep (VCastR (CRVLam lv)) (SCastRTrans _) = case lv of {}
@@ -432,6 +449,11 @@ stepUnique SCastMatch (SCastCong s) = case s of {}
 stepUnique (SCastCong s) SCastMatch = case s of {}
 stepUnique SCastMatch (SCastLam l) = case l of {}
 stepUnique (SCastLam l) SCastMatch = case l of {}
+stepUnique SCastLit SCastLit = Refl
+stepUnique SCastLit (SCastCong s) = case s of {}
+stepUnique (SCastCong s) SCastLit = case s of {}
+stepUnique SCastLit (SCastLam l) = case l of {}
+stepUnique (SCastLam l) SCastLit = case l of {}
 stepUnique (SCastPack _) (SCastPack _) = Refl
 stepUnique (SCastPack vp) (SCastCong s) = valueNoStep (VPack vp) s
 stepUnique (SCastCong s) (SCastPack vp) = valueNoStep (VPack vp) s
@@ -482,6 +504,13 @@ stepUnique SCaseMatchCastU SCaseMatchCastU = Refl
 stepUnique SCaseMatchCastU (SCaseMatchScrut s) = valueNoStep (VCastR CRVMatch) s
 stepUnique (SCaseMatchScrut s) SCaseMatchCastU = valueNoStep (VCastR CRVMatch) s
 stepUnique (SCaseMatchScrut s) (SCaseMatchScrut t) = case stepUnique s t of Refl -> Refl
+stepUnique SLitCase SLitCase = Refl
+stepUnique SLitCaseCast SLitCaseCast = Refl
+stepUnique SLitCase (SCaseLitScrut s) = valueNoStep VLit s
+stepUnique (SCaseLitScrut s) SLitCase = valueNoStep VLit s
+stepUnique SLitCaseCast (SCaseLitScrut s) = valueNoStep (VCastR CRVLit) s
+stepUnique (SCaseLitScrut s) SLitCaseCast = valueNoStep (VCastR CRVLit) s
+stepUnique (SCaseLitScrut s) (SCaseLitScrut t) = case stepUnique s t of Refl -> Refl
 stepUnique (SCase l) (SCase m) = case lookupUnique l m of
     Refl -> Refl
 stepUnique (SCase _) (SCaseScrut s) = valueNoStep VCon s

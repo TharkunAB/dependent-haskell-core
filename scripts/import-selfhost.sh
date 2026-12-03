@@ -23,8 +23,9 @@ DEPENDENT_CONTAINERS=${DEPENDENT_CONTAINERS:-$ROOT/../dependent-libraries/depend
 DEPENDENT_TRANSFORMERS=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
 DEPENDENT_MTL=${DEPENDENT_MTL:-$ROOT/../dependent-libraries/dependent-mtl/src}
 
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
-  "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-import-dep"
+# Reuse the optimized kernel objects for the self-hosting importer.
+"$ROOT/scripts/ghc.sh" O2 --make -O2 -rtsopts -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
+  "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-selfhost"
 libdir=$("$GHC" --print-libdir)
 mkdir -p "$build_dir/import-selfhost/O0" "$build_dir/import-selfhost/O1"
 
@@ -35,12 +36,13 @@ trap 'rm -rf -- "$WORK"' EXIT
 check_module() {
   local stats=$1 label=$2 opt=$3 min_checked=$4 file=$5
   local out checked failed outside rejected accepted
-  out=$("$build_dir/dhcore-import-dep" --no-eval \
+  out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$build_dir/import-selfhost/O$opt" "$opt" "$file" both) || {
     echo "FAIL $label (-O$opt)"
     echo "$out"
-    exit 1
+    echo "$label" >>"$stats.failed"
+    return 0
   }
   read -r checked failed outside < <(
     awk '/ checked, [0-9]+ failed, [0-9]+ outside the subset$/ { print $1, $3, $5 }' <<<"$out" | tail -n 1
@@ -48,7 +50,8 @@ check_module() {
   if [[ -z "${checked:-}" || "$failed" -ne 0 || "$checked" -lt "$min_checked" ]]; then
     echo "FAIL $label (-O$opt): expected >= $min_checked checked and 0 failed, got: ${checked:-?} checked, ${failed:-?} failed"
     echo "$out"
-    exit 1
+    echo "$label" >>"$stats.failed"
+    return 0
   fi
   read -r rejected accepted < <(
     awk '/ changed bindings rejected, [0-9]+ accepted,/ { print $1, $5 }' <<<"$out" | tail -n 1
@@ -56,8 +59,18 @@ check_module() {
   if [[ -z "${rejected:-}" || "$accepted" -ne 0 ]]; then
     echo "FAIL $label (-O$opt mutate): expected 0 accepted, got: ${rejected:-?} rejected, ${accepted:-?} accepted"
     echo "$out"
-    exit 1
+    echo "$label" >>"$stats.failed"
+    return 0
   fi
+  # Preserve the named binding regressions at this row.
+  local name
+  for name in "${@:6}"; do
+    if ! grep -Fq "OK   $name ::" <<<"$out" || ! grep -Fq "OK   $name: the kernel rejects the changed binding" <<<"$out"; then
+      echo "FAIL $label (-O$opt): missing checked binding or rejected mutation for $name"
+      echo "$label" >>"$stats.failed"
+      return 0
+    fi
+  done
   echo "PASS $label (-O$opt): $checked checked, $outside outside, $rejected mutated rejected"
   printf '%s %d %d %d\n' "$label" "$checked" "$rejected" "$outside" >>"$stats"
 }
@@ -66,12 +79,13 @@ check_module() {
 check_module_omit() {
   local stats=$1 label=$2 min_checked=$3 file=$4
   local out checked failed outside
-  out=$("$build_dir/dhcore-import-dep" --no-eval \
+  out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$build_dir/import-selfhost/O0" 0 "$file" omit) || {
     echo "FAIL $label (-O0 omit)"
     echo "$out"
-    exit 1
+    echo "$label" >>"$stats.failed"
+    return 0
   }
   read -r checked failed outside < <(
     awk '/ checked, [0-9]+ failed, [0-9]+ outside the subset$/ { print $1, $3, $5 }' <<<"$out" | tail -n 1
@@ -79,7 +93,8 @@ check_module_omit() {
   if [[ -z "${checked:-}" || "$failed" -ne 0 || "$checked" -lt "$min_checked" ]]; then
     echo "FAIL $label (-O0 omit): expected >= $min_checked checked and 0 failed, got: ${checked:-?} checked, ${failed:-?} failed"
     echo "$out"
-    exit 1
+    echo "$label" >>"$stats.failed"
+    return 0
   fi
   echo "PASS $label (-O0 omit): $checked checked, $outside outside"
   printf '%s %d 0 %d\n' "$label" "$checked" "$outside" >>"$stats"
@@ -200,7 +215,7 @@ run_O0() {
   check_module "$s" "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs"
   check_module "$s" "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs"
   check_module "$s" "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs"
-  check_module "$s" "DHCore.Dep.Ends" 0 42 "$ROOT/src/DHCore/Dep/Ends.hs"
+  check_module "$s" "DHCore.Dep.Ends" 0 44 "$ROOT/src/DHCore/Dep/Ends.hs" piEnd piDEndLeft piDEndLeftJust
   check_module "$s" "DHCore.Dep.Step" 0 6 "$ROOT/src/DHCore/Dep/Step.hs"
   check_module "$s" "DHCore.Dep.Typing" 0 9 "$ROOT/src/DHCore/Dep/Typing.hs"
   check_module "$s" "DHCore.Dep.Roles" 0 36 "$ROOT/src/DHCore/Dep/Roles.hs"
@@ -215,7 +230,9 @@ run_O0 || rc_o0=$?
 rc_o1=0
 wait "$pid_o1" || rc_o1=$?
 cat "$WORK/o1.log"
-if [[ "$rc_o0" -ne 0 || "$rc_o1" -ne 0 ]]; then
+# Finish both suites before reporting independent row failures.
+if [[ "$rc_o0" -ne 0 || "$rc_o1" -ne 0 || -s "$WORK/o0.stats.failed" || -s "$WORK/o1.stats.failed" ]]; then
+  echo "FAIL selfhost: see the failed rows above"
   exit 1
 fi
 

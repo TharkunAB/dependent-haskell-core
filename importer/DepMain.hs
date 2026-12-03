@@ -25,8 +25,9 @@ import Control.Monad (foldM, unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Synth (..), checkRolesOf, synth, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
+import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), charLit, intLit, litType)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), Ty (..), tConSpine, unmatchableTy)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), tConSpine, unmatchableTy)
 import DHCore.Dep.Typing (Entry (..))
 import DHCore.DepImport
 import qualified Data.Map.Strict as Map
@@ -80,7 +81,7 @@ main = do
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
         extraPkgs = map exposePkg ["base", "ghc-experimental", "ghc-internal"]
     -- See "Main" of the first importer for the backend settings.
-    (cm, ext) <- runGhc (Just libdir) $ do
+    (cm, ext, target) <- runGhc (Just libdir) $ do
         dflags <- getSessionDynFlags
         let opt0Extra = [Opt_ExposeAllUnfoldings | opt == 0]
             dflags' =
@@ -110,9 +111,9 @@ main = do
         let allIds = hptIds ++ typeEnvIds (eps_PTE eps)
             idMap = Map.fromList [(idName v, v) | v <- allIds]
             srcMap = Map.fromList [(tyConName tc, v) | v <- allIds, Just tc <- [sourceTableId_maybe v]]
-        pure (cm, ExtEnv idMap srcMap)
+        pure (cm, ExtEnv idMap srcMap, targetPlatform dflags')
     let binds = if mode == Omit then map (omitBind []) (cm_binds cm) else cm_binds cm
-    imp <- case importBindsWithExt ext binds of
+    imp <- case importBindsFor target ext binds of
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
         Right imp -> pure imp
     let sig = importedSig imp
@@ -203,12 +204,14 @@ isReflKernelCo rvs co = case co of
     CoAppL c -> isReflKernelCo rvs c
     CoAppR c -> isReflKernelCo rvs c
     CoPro _ _ _ cs -> all (isReflKernelCo rvs) cs
+    CoCase r s cs -> all (isReflKernelCo rvs) (r : s : cs)
+    CoCaseR i k1 k2 r s cs -> k1 == k2 && all (isReflKernelCo rvs) (i : r : s : cs)
     CoCall _ cs -> all (isReflKernelCo rvs) cs
     CoArr _ c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoAll _ _ c -> isReflKernelCo (map Succ rvs) c
     CoExists _ c -> isReflKernelCo rvs c
-    CoPi _ c -> isReflKernelCo (map Succ rvs) c
-    CoPiD c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
+    CoPi vl vr _ c -> vl == vr && isReflKernelCo (map Succ rvs) c
+    CoPiD vl vr c1 c2 -> vl == vr && isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
     CoPiDom c -> isReflKernelCo rvs c
     CoNth _ c -> isReflKernelCo rvs c
     CoDom c -> isReflKernelCo rvs c
@@ -230,8 +233,8 @@ isReflKernelRCo rvs rco = case rco of
     RCoArr _ c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
     RCoAll _ _ c -> isReflKernelRCo (map Succ rvs) c
     RCoExists _ c -> isReflKernelRCo rvs c
-    RCoPi _ c -> isReflKernelRCo (map Succ rvs) c
-    RCoPiD r1 r2 -> isReflKernelRCo rvs r1 && isReflKernelRCo (map Succ rvs) r2
+    RCoPi vl vr _ c -> vl == vr && isReflKernelRCo (map Succ rvs) c
+    RCoPiD vl vr c r -> vl == vr && isReflKernelCo rvs c && isReflKernelRCo (map Succ rvs) r
     RCoCon _ rargs -> all isReflRArg rargs
     RCoApp r c -> isReflKernelRCo rvs r && isReflKernelCo rvs c
     RCoDom c -> isReflKernelRCo rvs c
@@ -240,6 +243,8 @@ isReflKernelRCo rvs rco = case rco of
     RCoInstK c _ -> isReflKernelRCo rvs c
     RCoInstArr c _ -> isReflKernelRCo rvs c
     RCoInstR c _ -> isReflKernelRCo rvs c
+    RCoFunDom c -> isReflKernelRCo rvs c
+    RCoFunInst c _ -> isReflKernelRCo rvs c
     RCoPiDom c -> isReflKernelRCo rvs c
     RCoCoInst c _ -> isReflKernelRCo rvs c
     _ -> False
@@ -283,12 +288,17 @@ mutate = go []
             (\e' -> ECaseMatch e' r m u) <$> go rvs e
                 <|> (\m' -> ECaseMatch e r m' u) <$> go rvs m
                 <|> ECaseMatch e r m <$> go rvs u
+        ECaseLit e r keys arms def ->
+            (\e' -> ECaseLit e' r keys arms def) <$> go rvs e
+                <|> (\arms' -> ECaseLit e r keys arms' def) <$> mutateList (map Succ rvs) arms
+                <|> ECaseLit e r keys arms <$> go (map Succ rvs) def
         ECase e r alts -> (\e' -> ECase e' r alts) <$> go rvs e <|> ECase e r <$> mutateList rvs alts
         ECaseR i e co r alts -> (\e' -> ECaseR i e' co r alts) <$> go rvs e <|> ECaseR i e co r <$> mutateList rvs alts
         EPack declared w e -> EPack declared w <$> go rvs e
         EUnpackPack declared w e body ->
             (\e' -> EUnpackPack declared w e' body) <$> go rvs e
                 <|> EUnpackPack declared w e <$> go (map (Succ . Succ) rvs) body
+        ELit l -> Just (ELit (case litType l of PInt -> charLit 'a'; PChar -> intLit 0))
         ETy _ -> Nothing
         EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero)))
         ELet a e b -> (\e' -> ELet a e' b) <$> go rvs e <|> ELet a e <$> go (map Succ rvs) b
@@ -319,10 +329,12 @@ prettyTy t = case t of
     TTm (EMatch Matchable) -> "M"
     TTm (EMatch Unmatchable) -> "U"
     TVar x -> "#" ++ show (natToInt x)
+    TPrim PInt -> "Int#"
+    TPrim PChar -> "Char#"
     TArr m a b -> "(" ++ prettyTy a ++ flag m ++ prettyTy b ++ ")"
     TAll m k b -> "(forall " ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
-    TPi a b -> "(foreach " ++ prettyTy a ++ ". " ++ prettyTy b ++ ")"
+    TPi vis a b -> "(foreach " ++ binder vis (prettyTy a) ++ prettyTy b ++ ")"
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d -> "(T" ++ show (natToInt d) ++ ")"
     TApp f a -> case tConSpine t of
@@ -332,8 +344,13 @@ prettyTy t = case t of
     TPro d i ts fs -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((" @" ++) . prettyTy) ts ++ concatMap ((' ' :) . prettyTy) fs ++ ")"
     TTm _ -> "{expression}"
   where
+    binder Required a = a ++ " -> "
+    binder Specified a = a ++ ". "
+    binder Inferred a = "{" ++ a ++ "}. "
     separator ExplicitExists = " | "
     separator ImplicitExists = ". "
+    prettyKind (KUnboxed IntRep) = "TYPE IntRep"
+    prettyKind (KUnboxed WordRep) = "TYPE WordRep"
     prettyKind KType = "Type"
     prettyKind (KTy a) = prettyTy a
     prettyKind (KFun m k1 k2) = "(" ++ prettyKind k1 ++ flag m ++ prettyKind k2 ++ ")"

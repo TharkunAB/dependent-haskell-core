@@ -19,8 +19,8 @@ module DHCore.Dep.Typing (
     Lookup (..),
     LE (..),
     LTNat,
-    ScopedK (..),
-    ScopedTy (..),
+    ScopedK,
+    ScopedTy,
     Role (..),
     RoleTable,
     composeRole (..),
@@ -46,6 +46,7 @@ module DHCore.Dep.Typing (
     sameLenKindsShift (..),
     sameLenKindsSubst (..),
     WfKind (..),
+    castIndex (..),
     HasKind (..),
     KArgs (..),
     KFields (..),
@@ -67,6 +68,8 @@ module DHCore.Dep.Typing (
     RCoHas (..),
     RCoArgs (..),
     HasType (..),
+    RuntimeType (..),
+    LitBranches (..),
     SlotsOk (..),
     AltsOk (..),
     AltsROk (..),
@@ -86,11 +89,16 @@ module DHCore.Dep.Typing (
     RigidHead (..),
     rigidHead (..),
     TyHead (..),
+    SameRetVis (..),
+    FunView (..),
     Apart (..),
 ) where
 
 import DHCore.Dep.Fresh (FreshTy, Neq)
-import DHCore.Dep.Scoped (ScopedK (..), ScopedTy (..))
+import DHCore.Dep.Prim (litLT (..))
+import DHCore.Dep.PrimCase (validKeys (..))
+import DHCore.Dep.Retained
+import DHCore.Dep.Scoped (ScopedK, ScopedTy)
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (Step, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
 import DHCore.Dep.Syntax
@@ -152,6 +160,25 @@ kinds of a universal coercion. Their metadata can differ syntactically.
 The coercion supplies nominal equality of the metadata through its
 binder kinds. 'MHTyped' requires the literal 'Matchable' at the head's
 checked kind.
+-}
+
+{- Note [Concrete unboxed results]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'KPrim' gives each primitive type its runtime representation. 'KArrPrim'
+permits a lifted argument and a concrete primitive result. The ordinary
+function itself has kind 'KType'. The rules for retained functions, type
+abstractions, and coercion abstractions require a lifted body type. A
+lifted function that returns a primitive can be the body type of any of
+these abstractions. Both strict case forms accept lifted or concrete
+primitive results. General quantification over unboxed runtime sorts
+requires additional kinding rules.
+
+A term cast can target a lifted type or a concrete primitive. The checker
+requires the same runtime representation at both ends. The declarative
+rules use the target kind and coercion evidence. This permits
+preservation to construct the result cast after it projects an arrow
+coercion. Closed progress uses the representational consistency theorem
+to discriminate primitive and algebraic heads.
 -}
 
 {- Note [Retained matches]
@@ -228,6 +255,7 @@ the context.
 -- | The relevant form of an entry. See Note [Relevance in types].
 relEntry :: Entry -> Entry
 relEntry (EType KType) = EType KType
+relEntry (EType (KUnboxed rep)) = EType (KUnboxed rep)
 relEntry (EType (KTy a)) = ETypeR a
 relEntry (EType (KFun m k1 k2)) = EType (KFun m k1 k2)
 relEntry (ETerm a) = ETerm a
@@ -304,6 +332,7 @@ sameLenKindsSubst c s (_ : ks) (_ : ts) = sameLenKindsSubst c s ks ts
 type WfKind :: Sig -> List Entry -> Kind -> Type
 data WfKind sig g k where
     WfKType :: WfKind sig g KType
+    WfKPrimIndex :: WfKind sig g (KTy (TPrim p))
     WfKTy :: HasKind sig g a KType -> WfKind sig g (KTy a)
     WfKFun :: HasKind sig g m (KTy TMatchability) -> WfKind sig g k1 -> WfKind sig (EType k1 : g) k2 -> TypeRetKind k2 -> WfKind sig g (KFun m k1 k2)
 
@@ -316,11 +345,13 @@ data HasKind sig g t k where
     KVarTR :: LookupEntry g x (ETypeR a) -> HasKind sig g (TVar x) (KTy a)
     KVarR :: LookupEntry g x (ERet a) -> HasKind sig g (TVar x) (KTy a)
     KVarO :: LookupEntry g x (ETerm a) -> HasKind sig g (TVar x) (KTy a)
+    KPrim :: HasKind sig g (TPrim p) (KUnboxed (primRep p))
+    KArrPrim :: HasKind sig g mf (KTy TMatchability) -> HasKind sig g a KType -> HasKind sig g (TArr mf a (TPrim p)) KType
     KMatchability :: HasKind sig g TMatchability KType
     KArr :: HasKind sig g mf (KTy TMatchability) -> HasKind sig g a KType -> HasKind sig g b KType -> HasKind sig g (TArr mf a b) KType
     KAll :: HasKind sig g mf (KTy TMatchability) -> WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TAll mf k b) KType
     KExists :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TExists flag k b) KType
-    KPi :: HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasKind sig g (TPi a b) KType
+    KPi :: mkRetFun vis a b :~: TPi vis a b -> HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasKind sig g (TPi vis a b) KType
     KCoArr ::
         HasKind sig g t1 k ->
         HasKind sig g t2 k ->
@@ -424,12 +455,38 @@ data CoHas sig g co t1 t2 where
             (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
             :~: Just t2 ->
         CoHas sig g (CoField j k xs kos es co) t1 t2
+    CCaseR ::
+        CoHas sig g i i1 i2 ->
+        CoHas sig g r r1 r2 ->
+        CoHas sig g s s1 s2 ->
+        CoArgs sig g ks as bs ->
+        HasType sig (relCtx g) (retainedCaseTerm i1 k1 r1 s1 as) r1 ->
+        HasType sig (relCtx g) (retainedCaseTerm i2 k2 r2 s2 bs) r2 ->
+        CoHas
+            sig
+            g
+            (CoCaseR i k1 k2 r s ks)
+            (TTm (retainedCaseTerm i1 k1 r1 s1 as))
+            (TTm (retainedCaseTerm i2 k2 r2 s2 bs))
+    CCase ::
+        CoHas sig g r r1 r2 ->
+        CoHas sig g s s1 s2 ->
+        CoArgs sig g ks as bs ->
+        HasType sig (relCtx g) (caseTerm r1 s1 as) r1 ->
+        HasType sig (relCtx g) (caseTerm r2 s2 bs) r2 ->
+        CoHas sig g (CoCase r s ks) (TTm (caseTerm r1 s1 as)) (TTm (caseTerm r2 s2 bs))
     CCall :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCall f kos) (reflect (applyArgs f (unreflects ts1))) (reflect (applyArgs f (unreflects ts2)))
     CArr ::
         HasKind sig g mf (KTy TMatchability) ->
         CoHas sig g c1 a1 a2 ->
         CoHas sig g c2 b1 b2 ->
         CoHas sig g (CoArr mf c1 c2) (TArr mf a1 b1) (TArr mf a2 b2)
+    CAllFunFlag ::
+        CoHas sig g fc m1 m2 ->
+        HasKind sig g r KType ->
+        HasKind sig g (TAll mf (KFun m1 a b) (shiftTy Zero r)) KType ->
+        HasKind sig g (TAll mf (KFun m2 a b) (shiftTy Zero r)) KType ->
+        CoHas sig g (CoAllFunFlag mf fc a b r) (TAll mf (KFun m1 a b) (shiftTy Zero r)) (TAll mf (KFun m2 a b) (shiftTy Zero r))
     CAll ::
         HasKind sig g mf (KTy TMatchability) ->
         WfKind sig g k ->
@@ -441,24 +498,33 @@ data CoHas sig g co t1 t2 where
         HasKind sig g (TAll (TTm (EMatch Unmatchable)) k2 b2) KType ->
         CoHas sig g (CoExists flag c) (TExists flag k1 b1) (TExists flag k2 b2)
     CPi ::
+        SameRetVis vl vr ->
         HasKind sig g a KType ->
+        HasKind sig (ERet a : g) b1 KType ->
+        HasKind sig (ERet a : g) b2 KType ->
         CoHas sig (ERet a : g) c b1 b2 ->
-        CoHas sig g (CoPi a c) (TPi a b1) (TPi a b2)
+        CoHas sig g (CoPi vl vr a c) (mkRetFun vl a b1) (mkRetFun vr a b2)
     CPiD ::
+        SameRetVis vl vr ->
         CoHas sig g c1 a1 a2 ->
         HasKind sig g a1 KType ->
+        HasKind sig g a2 KType ->
+        HasKind sig (ERet a1 : g) b1 KType ->
+        HasKind sig (ERet a1 : g) b2 KType ->
         CoHas sig (ERet a1 : g) c2 b1 b2 ->
         CoHas
             sig
             g
-            (CoPiD c1 c2)
-            (TPi a1 b1)
-            (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
+            (CoPiD vl vr c1 c2)
+            (mkRetFun vl a1 b1)
+            (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
     CPiDom ::
-        CoHas sig g co (TPi a1 b1) (TPi a2 b2) ->
+        CoHas sig g co (TPi vl a1 b1) (TPi vr a2 b2) ->
         CoHas sig g (CoPiDom co) a1 a2
     CDom ::
-        CoHas sig g co (TArr mf1 a1 b1) (TArr mf2 a2 b2) ->
+        FunView t1 a1 b1 ->
+        FunView t2 a2 b2 ->
+        CoHas sig g co t1 t2 ->
         CoHas sig g (CoDom co) a1 a2
     CCod ::
         CoHas sig g co (TArr mf1 a1 b1) (TArr mf2 a2 b2) ->
@@ -513,6 +579,7 @@ data SlotAt slots k f r where
             (TAll (TTm (EMatch Unmatchable)) (KFun m k1 k2) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
             RNom
     SAExTThere :: SlotAt slots k f r -> SlotAt (SEx KType : slots) k f r
+    SAExUThere :: SlotAt slots k f r -> SlotAt (SEx (KUnboxed rep) : slots) k f r
     SAExKThere :: SlotAt slots k f r -> SlotAt (SEx (KTy a) : slots) (Succ k) f r
     SAExArrThere :: SlotAt slots k f r -> SlotAt (SEx (KFun m k1 k2) : slots) (Succ k) f r
     SAEqL :: SlotAt (SEq (MkEqn l rt) : slots) Zero l RNom
@@ -557,6 +624,7 @@ type RoleKind :: RoleTable -> List Role -> Kind -> Type
 data RoleKind rt rs k where
     RKType :: RoleKind rt rs KType
     RKTy :: RoleTy rt rs a RNom -> RoleKind rt rs (KTy a)
+    RKUnboxed :: RoleKind rt rs (KUnboxed rep)
     RKFun :: RoleTy rt rs m RNom -> RoleKind rt rs k1 -> RoleKind rt (RNom : rs) k2 -> RoleKind rt rs (KFun m k1 k2)
 
 -- | @RoleTy rt rs t req@: @t@ respects role demand @req@ in parameter roles @rs@.
@@ -568,12 +636,13 @@ data RoleTy rt rs t req where
     RTArr :: RoleTy rt rs mf RNom -> RoleTy rt rs a req -> RoleTy rt rs b req -> RoleTy rt rs (TArr mf a b) req
     RTAll :: RoleTy rt rs mf RNom -> RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TAll mf k b) req
     RTExists :: RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TExists flag k b) req
-    RTPi :: RoleTy rt rs a RNom -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TPi a b) req
+    RTPi :: RoleTy rt rs a RNom -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TPi vis a b) req
     RTCoArr ::
         RoleTy rt rs t1 RNom ->
         RoleTy rt rs t2 RNom ->
         RoleTy rt (RNom : rs) b req ->
         RoleTy rt rs (TCoArr t1 t2 b) req
+    RTPrim :: RoleTy rt rs (TPrim p) req
     RTCon :: RoleTy rt rs (TCon d) req
     RTApp ::
         RoleTy rt rs f req ->
@@ -592,6 +661,7 @@ type RoleExpr :: RoleTable -> List Role -> Expr -> Type
 data RoleExpr rt rs e where
     REVar :: Lookup rs x r -> RoleGe r RNom -> RoleExpr rt rs (EVar x)
     REMatch :: RoleExpr rt rs (EMatch m)
+    RELit :: RoleExpr rt rs (ELit l)
     RELam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELam a b)
     RELamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELamR a b)
     REApp :: RoleExpr rt rs f -> RoleExpr rt rs a -> RoleExpr rt rs (EApp f a)
@@ -609,6 +679,7 @@ data RoleExpr rt rs e where
     RECastR :: RoleExpr rt rs e -> RoleExpr rt rs (ECastR e rco)
     RECon :: RoleTys rt rs xs RNom -> RoleExprs rt rs es -> RoleExpr rt rs (ECon d i ts ord xs kos es)
     RECaseMatch :: RoleExpr rt rs e -> RoleExpr rt rs m -> RoleExpr rt rs u -> RoleExpr rt rs (ECaseMatch e r m u)
+    RECaseLit :: RoleExpr rt rs e -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt (RNom : rs) def -> RoleExpr rt rs (ECaseLit e r ks arms def)
     RECase :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECase e r alts)
     RECaseR :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECaseR i e co r alts)
     RELet :: RoleExpr rt rs a -> RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELet ty a b)
@@ -726,18 +797,23 @@ data RCoHas sig g rco t1 t2 where
         RCoHas sig g (RCoExists flag r) (TExists flag k1 b1) (TExists flag k2 b2)
     RCPi ::
         HasKind sig g a KType ->
-        RCoHas sig (ERet a : g) r b1 b2 ->
-        RCoHas sig g (RCoPi a r) (TPi a b1) (TPi a b2)
+        HasKind sig (ERet a : g) b1 KType ->
+        HasKind sig (ERet a : g) b2 KType ->
+        RCoHas sig (ERet a : g) c b1 b2 ->
+        RCoHas sig g (RCoPi vl vr a c) (mkRetFun vl a b1) (mkRetFun vr a b2)
     RCPiD ::
-        RCoHas sig g r1 a1 a2 ->
+        CoHas sig g c1 a1 a2 ->
         HasKind sig g a1 KType ->
-        RCoHas sig (ERet a1 : g) r2 b1 b2 ->
+        HasKind sig g a2 KType ->
+        HasKind sig (ERet a1 : g) b1 KType ->
+        HasKind sig (ERet a1 : g) b2 KType ->
+        RCoHas sig (ERet a1 : g) c2 b1 b2 ->
         RCoHas
             sig
             g
-            (RCoPiD r1 r2)
-            (TPi a1 b1)
-            (TPi a2 (instTm (shiftTy (Succ Zero) b2) (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1)))))
+            (RCoPiD vl vr c1 c2)
+            (mkRetFun vl a1 b1)
+            (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))))
     RCCon ::
         RolesSig sig rt ->
         Lookup rt d rs ->
@@ -749,6 +825,17 @@ data RCoHas sig g rco t1 t2 where
         HasKind sig g (TApp f1 a1) k ->
         HasKind sig g (TApp f2 a2) k ->
         RCoHas sig g (RCoApp rco co) (TApp f1 a1) (TApp f2 a2)
+    RCFunDom ::
+        FunView t1 a1 b1 ->
+        FunView t2 a2 b2 ->
+        RCoHas sig g rco t1 t2 ->
+        RCoHas sig g (RCoFunDom rco) a1 a2
+    RCFunInst ::
+        FunView t1 a1 b1 ->
+        FunView t2 a2 b2 ->
+        RCoHas sig g rco t1 t2 ->
+        HasType sig g e a2 ->
+        RCoHas sig g (RCoFunInst rco e) (instTm b1 (ECastR e (RCoSym (RCoFunDom rco)))) (instTm b2 e)
     RCDom ::
         RCoHas sig g rco (TArr mf1 a1 b1) (TArr mf2 a2 b2) ->
         RCoHas sig g (RCoDom rco) a1 a2
@@ -778,10 +865,10 @@ data RCoHas sig g rco t1 t2 where
             (instTy b1 (TCast t rco))
             (instTy b2 t)
     RCPiDom ::
-        RCoHas sig g rco (TPi a1 b1) (TPi a2 b2) ->
+        RCoHas sig g rco (TPi vl a1 b1) (TPi vr a2 b2) ->
         RCoHas sig g (RCoPiDom rco) a1 a2
     RCInstR ::
-        RCoHas sig g rco (TPi a1 b1) (TPi a2 b2) ->
+        RCoHas sig g rco (TPi vl a1 b1) (TPi vr a2 b2) ->
         HasType sig g e a2 ->
         RCoHas sig g (RCoInstR rco e) (instTm b1 (ECastR e (RCoSym (RCoPiDom rco)))) (instTm b2 e)
     RCCoInst ::
@@ -924,20 +1011,37 @@ type TyHead :: Ty -> Nat -> Type
 data TyHead t h where
     THArr :: TyHead (TArr mf a b) Zero
     THAll :: TyHead (TAll mf k b) (Succ Zero)
-    THPi :: TyHead (TPi a b) (Succ (Succ Zero))
+    THPi :: TyHead (TPi vis a b) (retHeadTag vis)
     THCoArr :: TyHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
     THCon :: TyHead (TCon d) (Succ (Succ (Succ (Succ Zero))))
     THPro :: TyHead (TPro d i ts fs) (Succ (Succ (Succ (Succ (Succ Zero)))))
     THApp :: RigidHead f -> TyHead (TApp f a) (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
     THMatchability :: TyHead TMatchability (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+    THPrim :: TyHead (TPrim p) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))
     THExists :: TyHead (TExists flag k b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))
 
 -- | Two types with different outer heads. See Note [Omitted alternatives].
 type Apart :: Ty -> Ty -> Type
 data Apart t1 t2 where
+    ApartLit ::
+        litType a :~: litType b ->
+        Either (litLT a b :~: True) (litLT b a :~: True) ->
+        Apart (TTm (ELit a)) (TTm (ELit b))
     ApartPro :: Neq i j -> Apart (TPro d1 i ts1 fs1) (TPro d2 j ts2 fs2)
     ApartCon :: Neq d1 d2 -> Apart (TCon d1) (TCon d2)
     ApartHead :: TyHead t1 h1 -> TyHead t2 h2 -> Neq h1 h2 -> Apart t1 t2
+
+-- | The runtime result types admitted by strict primitive cases.
+type RuntimeType :: Sig -> List Entry -> Ty -> Type
+data RuntimeType sig g t where
+    LiftedResult :: HasKind sig g t KType -> RuntimeType sig g t
+    PrimitiveResult :: RuntimeType sig g (TPrim p)
+
+-- | Each literal key has one branch, and all branches have the indicated type.
+type LitBranches :: Sig -> List Entry -> List PrimLit -> List Expr -> Ty -> Type
+data LitBranches sig g ks es t where
+    LBNil :: LitBranches sig g [] [] t
+    LBCons :: HasType sig g e t -> LitBranches sig g ks es t -> LitBranches sig g (l : ks) (e : es) t
 
 -- | The typing judgment. See Note [Expressions in types and their kinds].
 type HasType :: Sig -> List Entry -> Expr -> Ty -> Type
@@ -946,19 +1050,21 @@ data HasType sig g e a where
     TyVarR :: LookupEntry g x (ERet a) -> HasType sig g (EVar x) a
     TyVarTR :: LookupEntry g x (ETypeR a) -> HasType sig g (EVar x) a
     TyMatch :: HasType sig g (EMatch m) TMatchability
+    TyLit :: HasType sig g (ELit l) (TPrim (litType l))
     TyLam ::
         HasKind sig g a KType ->
         HasType sig (ETerm a : g) e b ->
         FreshTy Zero b ->
         HasType sig g (ELam a e) (TArr (TTm (EMatch Unmatchable)) a (lowerTy b))
-    TyLamR :: HasKind sig g a KType -> HasType sig (ERet a : g) e b -> HasType sig g (ELamR a e) (TPi a b)
+    TyLamR :: HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasType sig (ERet a : g) e b -> HasType sig g (ELamR a e) (mkRetFun Required a b)
     TyApp :: HasType sig g f (TArr mf a b) -> HasType sig g e a -> HasType sig g (EApp f e) b
-    TyAppR :: HasType sig g f (TPi a b) -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
-    TyTLam :: WfKind sig g k -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll (TTm (EMatch Unmatchable)) k b)
+    TyAppR :: HasType sig g f (TPi vis a b) -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
+    TyTLam :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll (TTm (EMatch Unmatchable)) k b)
     TyTApp :: HasType sig g e (TAll mf k b) -> HasKind sig g t k -> HasType sig g (ETApp e t) (instTy b t)
     TyCoLam ::
         HasKind sig g t1 k ->
         HasKind sig g t2 k ->
+        HasKind sig (ECoer t1 t2 : g) b KType ->
         HasType sig (ECoer t1 t2 : g) e b ->
         HasType sig g (ECoLam t1 t2 e) (TCoArr t1 t2 b)
     TyPack ::
@@ -972,7 +1078,9 @@ data HasType sig g e a where
         HasType sig (ETerm schema : EType k : g) body (shiftTy Zero (shiftTy Zero r)) ->
         HasType sig g (EUnpackPack (TExists flag k schema) w payload body) r
     TyCoApp :: HasType sig g f (TCoArr t1 t2 b) -> CoHas sig g co t1 t2 -> HasType sig g (ECoApp f co) (instCo b co)
+    TyCastPrim :: HasType sig g e t -> CoHas sig g co t (TPrim p) -> HasType sig g (ECast e co) (TPrim p)
     TyCast :: HasType sig g e t1 -> CoHas sig g co t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECast e co) t2
+    TyCastRPrim :: HasType sig g e t -> RCoHas sig g rco t (TPrim p) -> HasType sig g (ECastR e rco) (TPrim p)
     TyCastR :: HasType sig g e t1 -> RCoHas sig g rco t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECastR e rco) t2
     TyCon ::
         Lookup sig d (MkDecl ks cs) ->
@@ -982,10 +1090,17 @@ data HasType sig g e a where
         HasType sig g (ECon d i ts (slotOrder slots) xs kos es) (tConApp d ts)
     TyCaseMatch ::
         HasType sig g e TMatchability ->
-        HasKind sig g r KType ->
+        RuntimeType sig g r ->
         HasType sig g m r ->
         HasType sig g u r ->
         HasType sig g (ECaseMatch e r m u) r
+    TyCaseLit ::
+        HasType sig g e (TPrim p) ->
+        RuntimeType sig g r ->
+        validKeys p ks :~: True ->
+        LitBranches sig (ETerm (TPrim p) : g) ks arms (shiftTy Zero r) ->
+        HasType sig (ETerm (TPrim p) : g) def (shiftTy Zero r) ->
+        HasType sig g (ECaseLit e r ks arms def) r
     TyCase ::
         HasType sig g e (tConApp d ts) ->
         Lookup sig d (MkDecl ks cs) ->
@@ -1010,6 +1125,15 @@ data HasType sig g e a where
         HasType sig g (ELet a e b) (lowerTy r)
     TyFix :: HasKind sig g a KType -> HasType sig (ETerm a : g) e (shiftTy Zero a) -> HasType sig g (EFix a e) a
     TyAbsurd :: CoHas sig g co t1 t2 -> Apart t1 t2 -> HasKind sig g r KType -> HasType sig g (EAbsurd r co) r
+
+-- | Transport an expression at an erased index kind to the target index type.
+castIndex ::
+    WfKind sig g (KTy b) ->
+    HasType sig g e a ->
+    CoHas sig g co a b ->
+    HasType sig g (ECast e co) b
+castIndex (WfKTy kb) de dc = TyCast de dc kb
+castIndex WfKPrimIndex de dc = TyCastPrim de dc
 
 {- | The alternatives of an ordinary match: one for each constructor, as a
 function of its telescope ('galtTy').

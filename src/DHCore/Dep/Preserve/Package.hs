@@ -3,12 +3,13 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Transport a package payload using the universal premise of existential congruence.
-module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportNewRep (..)) where
+module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportFunFlag (..), transportNewRep (..)) where
 
 import DHCore.Dep.Complete (SameKindTag (..), rClosedAllSameKind)
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Eq (eqKind (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
+import DHCore.Dep.Lemmas (substShiftTy (..))
 import DHCore.Dep.Meta (unreflectTyping)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
@@ -71,15 +72,44 @@ transportScoped sig k1 k2 b2 co w e ws dc (KAll _ wk kb) kw de = case eqKind k1 
     Nothing -> case inferLeastRoles sig ws of
         HasLeastRoles rt lr -> case rClosedAllSameKind sig rt co ws lr dc of
             SKType -> castPayload sig KType b2 w e (RCoInst co w) kb kw de (RCInst dc kw)
-            SKTy -> case wk of
-                WfKTy ka ->
-                    let rev = RCoSym co
-                        w2 = TTm (ECast (unreflect w) (CoSym (CoAllDom rev)))
-                        kw2 = KTm (TyCast (unreflectTyping [] w kw) (CSym (CAllDom (RCSym dc))) ka) Refl
-                     in castPayload sig k2 b2 w2 e (RCoSym (RCoInstK rev w)) kb kw2 de (RCSym (RCInstK (RCSym dc) kw))
+            SKUnboxed -> case wk of {}
+            SKTy ->
+                let rev = RCoSym co
+                    w2 = TTm (ECast (unreflect w) (CoSym (CoAllDom rev)))
+                    kw2 = KTm (castIndex wk (unreflectTyping [] w kw) (CSym (CAllDom (RCSym dc)))) Refl
+                 in castPayload sig k2 b2 w2 e (RCoSym (RCoInstK rev w)) kb kw2 de (RCSym (RCInstK (RCSym dc) kw))
             SKFun ->
                 let rev = RCoSym co
                  in castPayload sig k2 b2 (TCast w rev) e (RCoSym (RCoInstArr rev w)) kb (KCast kw (RCSym dc)) de (RCSym (RCInstArr (RCSym dc) kw))
+
+{- | Transport an unchanged lifted payload when a nominal coercion changes
+the matchability of the witness function kind.
+-}
+transportFunFlag ::
+    foreach (sig :: Sig) (m1 :: Ty) (m2 :: Ty) (flagCo :: Co) (a :: Kind) (b :: Kind) (r :: Ty) (w :: Ty) (e :: Expr) ->
+    WfSig sig ->
+    CoHas sig [] flagCo m1 m2 ->
+    HasKind sig [] r KType ->
+    HasKind sig [] (TAll (TTm (EMatch Unmatchable)) (KFun m1 a b) (shiftTy Zero r)) KType ->
+    HasKind sig [] (TAll (TTm (EMatch Unmatchable)) (KFun m2 a b) (shiftTy Zero r)) KType ->
+    HasKind sig [] w (KFun m1 a b) ->
+    HasType sig [] e r ->
+    PackageView sig (KFun m2 a b) (shiftTy Zero r) e
+transportFunFlag sig m1 m2 flagCo a b r w e ws df kr kl kh kw de = case substShiftTy Zero (typeRepl w) r of
+    Refl ->
+        transportScoped
+            sig
+            (KFun m1 a b)
+            (KFun m2 a b)
+            (shiftTy Zero r)
+            (RCoSub (CoAllFunFlag (TTm (EMatch Unmatchable)) flagCo a b r))
+            w
+            e
+            ws
+            (RCSub (CAllFunFlag df kr kl kh))
+            kh
+            kw
+            de
 
 {- | Wrap the source package through the symmetric newtype axiom, change
 the parameter by congruence, and use the forward target axiom.

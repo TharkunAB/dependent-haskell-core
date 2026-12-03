@@ -12,6 +12,7 @@ module DHCore.Dep.EraseThm.Runtime (
     substRTerms (..),
 ) where
 
+import DHCore.Dep.Prim (PrimLit)
 import DHCore.Dep.Syntax (SlotTag)
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..))
@@ -31,6 +32,8 @@ data RTerm
     | RCaseR RTerm (List RTerm)
     | RLet RTerm RTerm
     | RFix RTerm
+    | RCaseLit RTerm (List PrimLit) (List RTerm) RTerm
+    | RLit PrimLit
     | RAbsurd
     deriving (Eq, Show)
 
@@ -48,6 +51,8 @@ shiftRTerm c (RCase e alts) = RCase (shiftRTerm c e) (shiftRTerms c alts)
 shiftRTerm c (RCaseR e alts) = RCaseR (shiftRTerm c e) (shiftRTerms c alts)
 shiftRTerm c (RLet e b) = RLet (shiftRTerm c e) (shiftRTerm (Succ c) b)
 shiftRTerm c (RFix e) = RFix (shiftRTerm (Succ c) e)
+shiftRTerm c (RCaseLit e keys arms def) = RCaseLit (shiftRTerm c e) keys (shiftRTerms (Succ c) arms) (shiftRTerm (Succ c) def)
+shiftRTerm _ (RLit l) = RLit l
 shiftRTerm _ RAbsurd = RAbsurd
 
 -- | Shift each runtime term of a list.
@@ -74,6 +79,8 @@ substRTerm c s (RCase e alts) = RCase (substRTerm c s e) (substRTerms c s alts)
 substRTerm c s (RCaseR e alts) = RCaseR (substRTerm c s e) (substRTerms c s alts)
 substRTerm c s (RLet e b) = RLet (substRTerm c s e) (substRTerm (Succ c) (shiftRTerm Zero s) b)
 substRTerm c s (RFix e) = RFix (substRTerm (Succ c) (shiftRTerm Zero s) e)
+substRTerm c s (RCaseLit e keys arms def) = RCaseLit (substRTerm c s e) keys (substRTerms (Succ c) (shiftRTerm Zero s) arms) (substRTerm (Succ c) (shiftRTerm Zero s) def)
+substRTerm _ _ (RLit l) = RLit l
 substRTerm _ _ RAbsurd = RAbsurd
 
 -- | Substitute @s@ for index @c@ in each runtime term of a list.

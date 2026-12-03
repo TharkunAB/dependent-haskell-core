@@ -28,8 +28,9 @@ import DHCore.Dep.Context
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Retained
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
-import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, stepShift)
+import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, shiftUnreflects, stepShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -80,6 +81,7 @@ wfKindWk ::
     WfKind sig g k ->
     WfKind sig g' (shiftKind c k)
 wfKindWk _ _ _ KType _ WfKType = WfKType
+wfKindWk _ _ _ (KTy (TPrim _)) _ WfKPrimIndex = WfKPrimIndex
 wfKindWk sig c g (KTy a) ins (WfKTy ka) = WfKTy (kindWk sig c g a ins ka)
 wfKindWk sig c g (KFun m k1 k2) ins (WfKFun km wk1 wk2 trk) =
     WfKFun (kindWk sig c g m ins km) (wfKindWk sig c g k1 ins wk1) (wfKindWk sig (Succ c) (EType k1 : g) k2 (InsS ins) wk2) (shiftKindTRK @(Succ c) trk)
@@ -96,13 +98,15 @@ kindWk _ _ g (TVar _) ins (KVarT l) = KVarT (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarTR l) = KVarTR (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarR l) = KVarR (lookupWk g ins l)
 kindWk _ _ g (TVar _) ins (KVarO l) = KVarO (lookupWk g ins l)
+kindWk _ _ _ (TPrim _) _ KPrim = KPrim
+kindWk sig c g (TArr m a _) ins (KArrPrim km ka) = KArrPrim (kindWk sig c g m ins km) (kindWk sig c g a ins ka)
 kindWk sig c g (TArr m a b) ins (KArr km ka kb) = KArr (kindWk sig c g m ins km) (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
 kindWk sig c g (TAll m k b) ins (KAll km wk kb) =
     KAll (kindWk sig c g m ins km) (wfKindWk sig c g k ins wk) (kindWk sig (Succ c) (EType k : g) b (InsS ins) kb)
 kindWk sig c g (TExists _ k b) ins (KExists wk kb) =
     KExists (wfKindWk sig c g k ins wk) (kindWk sig (Succ c) (EType k : g) b (InsS ins) kb)
-kindWk sig c g (TPi a b) ins (KPi ka kb) =
-    KPi (kindWk sig c g a ins ka) (kindWk sig (Succ c) (ERet a : g) b (InsS ins) kb)
+kindWk sig c g (TPi vis a b) ins (KPi Refl ka kb) = case shiftRetFun c vis a b of
+    Refl -> KPi Refl (kindWk sig c g a ins ka) (kindWk sig (Succ c) (ERet a : g) b (InsS ins) kb)
 kindWk sig c g (TCoArr t1 t2 b) ins (KCoArr k1 k2 kb) =
     KCoArr (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb)
 kindWk sig c _ (TCon _) _ (KCon l) = case lookupVal sig l of
@@ -197,11 +201,49 @@ coWk sig c g (CoNth _ co) ins (CNthCon k eq1 eq2 l1 l2) = case coEnds sig g co k
             (lookupShiftTy @c l1)
             (lookupShiftTy @c l2)
 coWk sig c g (CoNth _ co) ins (CNthPro k l1 l2) = CNthPro (coWk sig c g co ins k) (lookupShiftTy @c l1) (lookupShiftTy @c l2)
+coWk sig c g (CoCaseR i k1 k2 r s ks) ins (CCaseR di dr ds dks dl du) = case coEnds sig g i di of
+    Is2 i1 i2 -> case coEnds sig g r dr of
+        Is2 r1 r2 -> case coEnds sig g s ds of
+            Is2 s1 s2 -> case coEndsArgs sig g ks dks of
+                Is2 as bs -> case shiftUnreflect c s1 of
+                    Refl -> case shiftUnreflect c s2 of
+                        Refl -> case shiftUnreflects c as of
+                            Refl -> case shiftUnreflects c bs of
+                                Refl ->
+                                    CCaseR
+                                        (coWk sig c g i ins di)
+                                        (coWk sig c g r ins dr)
+                                        (coWk sig c g s ins ds)
+                                        (coArgsWk sig c g ks ins dks)
+                                        (tyWk sig c (relCtx g) (retainedCaseTerm i1 k1 r1 s1 as) (insertRel g ins) dl)
+                                        (tyWk sig c (relCtx g) (retainedCaseTerm i2 k2 r2 s2 bs) (insertRel g ins) du)
+coWk sig c g (CoCase r s ks) ins (CCase dr ds dks dl du) = case coEnds sig g r dr of
+    Is2 r1 r2 -> case coEnds sig g s ds of
+        Is2 s1 s2 -> case coEndsArgs sig g ks dks of
+            Is2 as bs -> case shiftUnreflect c s1 of
+                Refl -> case shiftUnreflect c s2 of
+                    Refl -> case shiftUnreflects c as of
+                        Refl -> case shiftUnreflects c bs of
+                            Refl ->
+                                CCase
+                                    (coWk sig c g r ins dr)
+                                    (coWk sig c g s ins ds)
+                                    (coArgsWk sig c g ks ins dks)
+                                    (tyWk sig c (relCtx g) (caseTerm r1 s1 as) (insertRel g ins) dl)
+                                    (tyWk sig c (relCtx g) (caseTerm r2 s2 bs) (insertRel g ins) du)
 coWk sig c g (CoCall f kos) ins (CCall ks) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case shiftCall c f ts1 of
         Refl -> case shiftCall c f ts2 of
             Refl -> CCall (coArgsWk sig c g kos ins ks)
 coWk sig c g (CoArr m c1 c2) ins (CArr km d1 d2) = CArr (kindWk sig c g m ins km) (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
+coWk sig c g (CoAllFunFlag mf fc a b r) ins (CAllFunFlag df kr kl kh) = case coEnds sig g fc df of
+    Is2 m1 m2 -> case shiftShiftTy (LEZero :: LE Zero c) r of
+        Refl ->
+            CAllFunFlag
+                (coWk sig c g fc ins df)
+                (kindWk sig c g r ins kr)
+                (kindWk sig c g (TAll mf (KFun m1 a b) (shiftTy Zero r)) ins kl)
+                (kindWk sig c g (TAll mf (KFun m2 a b) (shiftTy Zero r)) ins kh)
 coWk sig c g (CoAll m k co) ins (CAll km wk d) = CAll (kindWk sig c g m ins km) (wfKindWk sig c g k ins wk) (coWk sig (Succ c) (EType k : g) co (InsS ins) d)
 coWk sig c g (CoExists _ scoped) ins (CExists d h1 h2) = case coEnds sig g scoped d of
     Is2 (TAll _ k1 b1) (TAll _ k2 b2) ->
@@ -209,13 +251,33 @@ coWk sig c g (CoExists _ scoped) ins (CExists d h1 h2) = case coEnds sig g scope
             (coWk sig c g scoped ins d)
             (kindWk sig c g (TAll (TTm (EMatch Unmatchable)) k1 b1) ins h1)
             (kindWk sig c g (TAll (TTm (EMatch Unmatchable)) k2 b2) ins h2)
-coWk sig c g (CoPi a co) ins (CPi ka d) = CPi (kindWk sig c g a ins ka) (coWk sig (Succ c) (ERet a : g) co (InsS ins) d)
-coWk sig c g (CoPiD c1 c2) ins (CPiD d1 ka d2) = case coEnds sig g c1 d1 of
-    Is2 a1 _ -> case coEnds sig (ERet a1 : g) c2 d2 of
-        Is2 _ b2 -> case shiftPiDRight c c1 b2 of
-            Refl -> CPiD (coWk sig c g c1 ins d1) (kindWk sig c g a1 ins ka) (coWk sig (Succ c) (ERet a1 : g) c2 (InsS ins) d2)
+coWk sig c g (CoPi vl vr a co) ins (CPi v ka k1 k2 d) = case coEnds sig (ERet a : g) co d of
+    Is2 b1 b2 -> case shiftRetFun c vl a b1 of
+        Refl -> case shiftRetFun c vr a b2 of
+            Refl ->
+                CPi
+                    v
+                    (kindWk sig c g a ins ka)
+                    (kindWk sig (Succ c) (ERet a : g) b1 (InsS ins) k1)
+                    (kindWk sig (Succ c) (ERet a : g) b2 (InsS ins) k2)
+                    (coWk sig (Succ c) (ERet a : g) co (InsS ins) d)
+coWk sig c g (CoPiD vl vr c1 c2) ins (CPiD v d1 ka1 ka2 k1 k2 d2) = case coEnds sig g c1 d1 of
+    Is2 a1 a2 -> case coEnds sig (ERet a1 : g) c2 d2 of
+        Is2 b1 b2 -> case shiftRetFun c vl a1 b1 of
+            Refl -> case shiftRetFun c vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))) of
+                Refl -> case shiftPiDRight c c1 b2 of
+                    Refl ->
+                        CPiD
+                            v
+                            (coWk sig c g c1 ins d1)
+                            (kindWk sig c g a1 ins ka1)
+                            (kindWk sig c g a2 ins ka2)
+                            (kindWk sig (Succ c) (ERet a1 : g) b1 (InsS ins) k1)
+                            (kindWk sig (Succ c) (ERet a1 : g) b2 (InsS ins) k2)
+                            (coWk sig (Succ c) (ERet a1 : g) c2 (InsS ins) d2)
 coWk sig c g (CoPiDom co) ins (CPiDom d) = CPiDom (coWk sig c g co ins d)
-coWk sig c g (CoDom co) ins (CDom d) = CDom (coWk sig c g co ins d)
+coWk sig c g (CoDom co) ins (CDom v1 v2 d) = case coEnds sig g co d of
+    Is2 t1 t2 -> CDom (shiftFunView c t1 v1) (shiftFunView c t2 v2) (coWk sig c g co ins d)
 coWk sig c g (CoCod co) ins (CCod d) = CCod (coWk sig c g co ins d)
 coWk sig c g (CoInst co t) ins (CInst d kt) = case coEnds sig g co d of
     Is2 (TAll _ _ b1) (TAll _ _ b2) -> case shiftInstTy Zero c LEZero (typeRepl t) b1 of
@@ -321,11 +383,28 @@ rcoWk sig c g (RCoExists _ scoped) ins (RCExists d h1 h2) = case rcoEnds sig g s
             (rcoWk sig c g scoped ins d)
             (kindWk sig c g (TAll (TTm (EMatch Unmatchable)) k1 b1) ins h1)
             (kindWk sig c g (TAll (TTm (EMatch Unmatchable)) k2 b2) ins h2)
-rcoWk sig c g (RCoPi a r) ins (RCPi ka d) = RCPi (kindWk sig c g a ins ka) (rcoWk sig (Succ c) (ERet a : g) r (InsS ins) d)
-rcoWk sig c g (RCoPiD r1 r2) ins (RCPiD d1 ka d2) = case rcoEnds sig g r1 d1 of
-    Is2 a1 _ -> case rcoEnds sig (ERet a1 : g) r2 d2 of
-        Is2 _ b2 -> case shiftPiDRightR c r1 b2 of
-            Refl -> RCPiD (rcoWk sig c g r1 ins d1) (kindWk sig c g a1 ins ka) (rcoWk sig (Succ c) (ERet a1 : g) r2 (InsS ins) d2)
+rcoWk sig c g (RCoPi vl vr a r) ins (RCPi ka k1 k2 d) = case rcoEnds sig (ERet a : g) r d of
+    Is2 b1 b2 -> case shiftRetFun c vl a b1 of
+        Refl -> case shiftRetFun c vr a b2 of
+            Refl ->
+                RCPi
+                    (kindWk sig c g a ins ka)
+                    (kindWk sig (Succ c) (ERet a : g) b1 (InsS ins) k1)
+                    (kindWk sig (Succ c) (ERet a : g) b2 (InsS ins) k2)
+                    (rcoWk sig (Succ c) (ERet a : g) r (InsS ins) d)
+rcoWk sig c g (RCoPiD vl vr c1 c2) ins (RCPiD d1 ka1 ka2 k1 k2 d2) = case coEnds sig g c1 d1 of
+    Is2 a1 a2 -> case rcoEnds sig (ERet a1 : g) c2 d2 of
+        Is2 b1 b2 -> case shiftRetFun c vl a1 b1 of
+            Refl -> case shiftRetFun c vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))) of
+                Refl -> case shiftPiDRight c c1 b2 of
+                    Refl ->
+                        RCPiD
+                            (coWk sig c g c1 ins d1)
+                            (kindWk sig c g a1 ins ka1)
+                            (kindWk sig c g a2 ins ka2)
+                            (kindWk sig (Succ c) (ERet a1 : g) b1 (InsS ins) k1)
+                            (kindWk sig (Succ c) (ERet a1 : g) b2 (InsS ins) k2)
+                            (rcoWk sig (Succ c) (ERet a1 : g) c2 (InsS ins) d2)
 rcoWk sig c g (RCoCon d rargs) ins (RCCon rsig lr drs) = case rcoArgsEnds sig g rargs drs of
     Is2 ts1 ts2 -> case shiftApplyTyArgs c (TCon d) ts1 of
         Refl -> case shiftApplyTyArgs c (TCon d) ts2 of
@@ -338,6 +417,16 @@ rcoWk sig c g (RCoApp r co) ins (RCApp dr dc k1 k2) = case rcoEnds sig g r dr of
                 (coWk sig c g co ins dc)
                 (kindWk sig c g (TApp f1 a1) ins k1)
                 (kindWk sig c g (TApp f2 a2) ins k2)
+rcoWk sig c g (RCoFunDom r) ins (RCFunDom v1 v2 d) = case rcoEnds sig g r d of
+    Is2 t1 t2 -> RCFunDom (shiftFunView c t1 v1) (shiftFunView c t2 v2) (rcoWk sig c g r ins d)
+rcoWk sig c g (RCoFunInst r e) ins (RCFunInst v1 v2 d de) = case rcoEnds sig g r d of
+    Is2 t1 t2 -> case funParts t1 v1 of
+        Is2 _ b1 -> case funParts t2 v2 of
+            Is2 _ b2 -> case shiftInstTy Zero c LEZero (termRepl (ECastR e (RCoSym (RCoFunDom r)))) b1 of
+                Refl -> case shiftInstTy Zero c LEZero (termRepl e) b2 of
+                    Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (ECastR e (RCoSym (RCoFunDom r))) of
+                        Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e of
+                            Refl -> RCFunInst (shiftFunView c t1 v1) (shiftFunView c t2 v2) (rcoWk sig c g r ins d) (tyWk sig c g e ins de)
 rcoWk sig c g (RCoDom r) ins (RCDom d) = RCDom (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoCod r) ins (RCCod d) = RCCod (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoInst r t) ins (RCInst d kt) = case rcoEnds sig g r d of
@@ -362,7 +451,7 @@ rcoWk sig c g (RCoInstArr r t) ins (RCInstArr d kt) = case rcoEnds sig g r d of
                         Refl -> RCInstArr (rcoWk sig c g r ins d) (kindWk sig c g t ins kt)
 rcoWk sig c g (RCoPiDom r) ins (RCPiDom d) = RCPiDom (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoInstR r e) ins (RCInstR d de) = case rcoEnds sig g r d of
-    Is2 (TPi _ b1) (TPi _ b2) -> case shiftInstTy Zero c LEZero (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b1 of
+    Is2 (TPi _ _ b1) (TPi _ _ b2) -> case shiftInstTy Zero c LEZero (termRepl (ECastR e (RCoSym (RCoPiDom r)))) b1 of
         Refl -> case shiftInstTy Zero c LEZero (termRepl e) b2 of
             Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (ECastR e (RCoSym (RCoPiDom r))) of
                 Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e of
@@ -428,6 +517,7 @@ tyWk _ _ _ (EMatch _) _ TyMatch = TyMatch
 tyWk _ _ g (EVar _) ins (TyVar l) = TyVar (lookupWk g ins l)
 tyWk _ _ g (EVar _) ins (TyVarR l) = TyVarR (lookupWk g ins l)
 tyWk _ _ g (EVar _) ins (TyVarTR l) = TyVarTR (lookupWk g ins l)
+tyWk _ _ _ (ELit _) _ TyLit = TyLit
 tyWk sig c g (ELam a body) ins (TyLam ka db fr) = case typeOfD sig (ETerm a : g) body db of
     Is b -> case shiftInstTy Zero c LEZero (coerRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) b of
         Refl ->
@@ -435,21 +525,23 @@ tyWk sig c g (ELam a body) ins (TyLam ka db fr) = case typeOfD sig (ETerm a : g)
                 (kindWk sig c g a ins ka)
                 (tyWk sig (Succ c) (ETerm a : g) body (InsS ins) db)
                 (freshShiftTy (Succ c) fr)
-tyWk sig c g (ELamR a body) ins (TyLamR ka db) =
-    TyLamR (kindWk sig c g a ins ka) (tyWk sig (Succ c) (ERet a : g) body (InsS ins) db)
+tyWk sig c g (ELamR a body) ins (TyLamR ka kb db) = case typeOfD sig (ERet a : g) body db of
+    Is b -> case shiftRetFun c Required a b of
+        Refl -> TyLamR (kindWk sig c g a ins ka) (kindWk sig (Succ c) (ERet a : g) b (InsS ins) kb) (tyWk sig (Succ c) (ERet a : g) body (InsS ins) db)
 tyWk sig c g (EApp f e) ins (TyApp df de) = TyApp (tyWk sig c g f ins df) (tyWk sig c g e ins de)
 tyWk sig c g (EApp f e) ins (TyAppR df re) = case piBody (typeOfD sig g f df) of
     Is b -> case shiftInstTy Zero c LEZero (termRepl e) b of
         Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e of
             Refl -> TyAppR (tyWk sig c g f ins df) (tyWk sig c g e ins re)
-tyWk sig c g (ETLam k body) ins (TyTLam wk db) = TyTLam (wfKindWk sig c g k ins wk) (tyWk sig (Succ c) (EType k : g) body (InsS ins) db)
+tyWk sig c g (ETLam k body) ins (TyTLam wk kb db) = case typeOfD sig (EType k : g) body db of
+    Is b -> TyTLam (wfKindWk sig c g k ins wk) (kindWk sig (Succ c) (EType k : g) b (InsS ins) kb) (tyWk sig (Succ c) (EType k : g) body (InsS ins) db)
 tyWk sig c g (ETApp e t) ins (TyTApp de kt) = case allBody (typeOfD sig g e de) of
     Is b -> case shiftInstTy Zero c LEZero (typeRepl t) b of
         Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t) of
             Refl -> case shiftUnreflect c t of
                 Refl -> TyTApp (tyWk sig c g e ins de) (kindWk sig c g t ins kt)
-tyWk sig c g (ECoLam t1 t2 body) ins (TyCoLam k1 k2 db) =
-    TyCoLam (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (tyWk sig (Succ c) (ECoer t1 t2 : g) body (InsS ins) db)
+tyWk sig c g (ECoLam t1 t2 body) ins (TyCoLam k1 k2 kb db) = case typeOfD sig (ECoer t1 t2 : g) body db of
+    Is b -> TyCoLam (kindWk sig c g t1 ins k1) (kindWk sig c g t2 ins k2) (kindWk sig (Succ c) (ECoer t1 t2 : g) b (InsS ins) kb) (tyWk sig (Succ c) (ECoer t1 t2 : g) body (InsS ins) db)
 tyWk sig c g (EPack schema w e) ins (TyPack ks kw de) = case schema of
     TExists flag k b -> case shiftInstTy Zero c LEZero (typeRepl w) b of
         Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
@@ -470,8 +562,10 @@ tyWk sig c g (EUnpackPack schema w payload body) ins (TyUnpackPack (Is r) dp db)
 tyWk sig c g (ECoApp f co) ins (TyCoApp df dco) = case coArrBody (typeOfD sig g f df) of
     Is b -> case shiftInstTy Zero c LEZero (coerRepl co) b of
         Refl -> TyCoApp (tyWk sig c g f ins df) (coWk sig c g co ins dco)
+tyWk sig c g (ECast e co) ins (TyCastPrim de d) = TyCastPrim (tyWk sig c g e ins de) (coWk sig c g co ins d)
 tyWk sig c g (ECast e co) ins (TyCast de dco kt) = case coEnds sig g co dco of
     Is2 _ t2 -> TyCast (tyWk sig c g e ins de) (coWk sig c g co ins dco) (kindWk sig c g t2 ins kt)
+tyWk sig c g (ECastR e rco) ins (TyCastRPrim de d) = TyCastRPrim (tyWk sig c g e ins de) (rcoWk sig c g rco ins d)
 tyWk sig c g (ECastR e rco) ins (TyCastR de drco kt) = case rcoEnds sig g rco drco of
     Is2 _ t2 -> TyCastR (tyWk sig c g e ins de) (rcoWk sig c g rco ins drco) (kindWk sig c g t2 ins kt)
 tyWk sig c g (ECon d _ ts _ xs kos es) ins (TyCon l lc ka slotsOk) = case declKinds sig l of
@@ -485,7 +579,10 @@ tyWk sig c g (ECon d _ ts _ xs kos es) ins (TyCon l lc ka slotsOk) = case declKi
                             lc
                             (kargsWk sig c g ts ks [] ins ka)
                             (slotsOkWk sig c g slots xs kos es (revTys ts) ins slotsOk)
-tyWk sig c g (ECaseMatch e r m u) ins (TyCaseMatch de kr dm du) = TyCaseMatch (tyWk sig c g e ins de) (kindWk sig c g r ins kr) (tyWk sig c g m ins dm) (tyWk sig c g u ins du)
+tyWk sig c g (ECaseMatch e r m u) ins (TyCaseMatch de kr dm du) = TyCaseMatch (tyWk sig c g e ins de) (runtimeWk sig c g r ins kr) (tyWk sig c g m ins dm) (tyWk sig c g u ins du)
+tyWk sig c g (ECaseLit e r _ arms def) ins (TyCaseLit de result valid ds df) = case typeOfD sig g e de of
+    Is (TPrim p) -> case shiftShiftTy (LEZero :: LE Zero c) r of
+        Refl -> TyCaseLit (tyWk sig c g e ins de) (runtimeWk sig c g r ins result) valid (litBranchesWk sig (Succ c) (ETerm (TPrim p) : g) arms (InsS ins) ds) (tyWk sig (Succ c) (ETerm (TPrim p) : g) def (InsS ins) df)
 tyWk sig c g (ECase e r alts) ins (TyCase de l ka kr ok) = case conPartsKArgs l (typeOfD sig g e de) ka of
     Is2 d ts -> case declKinds sig l of
         Is ks -> case consVal sig l of
@@ -588,6 +685,7 @@ tyHeadShift THAll = THAll
 tyHeadShift THPi = THPi
 tyHeadShift THCoArr = THCoArr
 tyHeadShift THCon = THCon
+tyHeadShift THPrim = THPrim
 tyHeadShift THPro = THPro
 tyHeadShift (THApp h) = THApp (rigidHeadShift @c h)
 tyHeadShift THExists = THExists
@@ -595,6 +693,7 @@ tyHeadShift THMatchability = THMatchability
 
 -- | A shift keeps two types with different heads apart.
 apartShift :: forall (c :: Nat) t1 t2. Apart t1 t2 -> Apart (shiftTy c t1) (shiftTy c t2)
+apartShift (ApartLit same order) = ApartLit same order
 apartShift (ApartPro n) = ApartPro n
 apartShift (ApartCon n) = ApartCon n
 apartShift (ApartHead h1 h2 n) = ApartHead (tyHeadShift @c h1) (tyHeadShift @c h2) n
@@ -621,9 +720,20 @@ shiftGAltTy c (SField f : slots) env r =
     case shiftGAltTy c slots env r of
         Refl -> case shiftParamsU c env f of
             Refl -> Refl
-shiftGAltTy c (SRField f : slots) env r =
-    case shiftGAltTy (Succ c) slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r) of
-        Refl -> case shiftShiftTys (LEZero :: LE Zero c) env of
-            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                Refl -> case shiftParamsU c env f of
-                    Refl -> Refl
+shiftGAltTy c (SRField f : slots) env r = case shiftRetFun c Required (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r)) of
+    Refl ->
+        case shiftGAltTy (Succ c) slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r) of
+            Refl -> case shiftShiftTys (LEZero :: LE Zero c) env of
+                Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                    Refl -> case shiftParamsU c env f of
+                        Refl -> Refl
+
+-- | Weaken a runtime result type.
+runtimeWk :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (t :: Ty) -> Insert c en g g' -> RuntimeType sig g t -> RuntimeType sig g' (shiftTy c t)
+runtimeWk sig c g t i (LiftedResult d) = LiftedResult (kindWk sig c g t i d)
+runtimeWk _ _ _ (TPrim _) _ PrimitiveResult = PrimitiveResult
+
+-- | Weaken each literal branch at the same depth.
+litBranchesWk :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (es :: List Expr) -> Insert c en g g' -> LitBranches sig g ks es t -> LitBranches sig g' ks (shiftEs c es) (shiftTy c t)
+litBranchesWk _ _ _ [] _ LBNil = LBNil
+litBranchesWk sig c g (e : es) ins (LBCons de ds) = LBCons (tyWk sig c g e ins de) (litBranchesWk sig c g es ins ds)

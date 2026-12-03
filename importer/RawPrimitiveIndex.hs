@@ -1,0 +1,114 @@
+{-# LANGUAGE GADTs #-}
+
+-- | Check exact primitive indices and the evidence for omitted GADT alternatives.
+module RawPrimitiveIndex (main) where
+
+import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Prim (PrimTy (..), charLit, intLit)
+import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..))
+import DHCore.DepImport (Binding (..), Imported (..), emptyExtEnv, importBindsFor)
+import Data.List (find, isPrefixOf)
+import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
+import GHC.Builtin.WiredIn.Prim (charPrimTy, intPrimTy)
+import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, manyDataConTy, trueDataCon)
+import qualified GHC.Core as Core
+import GHC.Core.DataCon (dataConWorkId)
+import qualified GHC.Core.TyCo.Rep as R
+import GHC.Core.Utils (exprType)
+import GHC.Data.FastString (fsLit)
+import GHC.Driver.Session (DynFlags (..), GhcLink (NoLink))
+import GHC.Platform (Platform (..), PlatformWordSize (..))
+import GHC.Types.Id (mkSysLocal)
+import GHC.Types.Name (getOccString, mkSysTvName)
+import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
+import GHC.Types.Var (mkTyVar)
+import System.Environment (getArgs)
+
+main :: IO ()
+main = do
+    [libdir, out, file] <- getArgs
+    (platform, pairs) <- runGhc (Just libdir) $ do
+        flags <- getSessionDynFlags
+        _ <- setSessionDynFlags flags{ghcLink = NoLink, objectDir = Just out, hiDir = Just out}
+        cm <- compileToCoreSimplified file
+        pure (targetPlatform flags, Core.flattenBinds (cm_binds cm))
+    checkIndices platform
+    let translated label change = do
+            (v, rhs) <- maybe (fail ("missing source binding: " ++ label)) pure (find ((== label) . getOccString . fst) pairs)
+            case importBindsFor platform emptyExtEnv [Core.NonRec v (change rhs)] of
+                Right (Imported s [Binding _ (Right t) e]) -> pure (s, t, e)
+                _ -> fail ("could not translate the type of " ++ label)
+        accepted n name = do
+            (s, t, e) <- translated name id
+            case e of
+                Right rhs
+                    | Just (Checked _ actual _) <- checkClosed s rhs
+                    , actual == t
+                    , absurdArms rhs == n ->
+                        pure ()
+                _ -> fail (name ++ ": wrong omitted branch evidence " ++ show e)
+        missing name ctor = do
+            (_, _, e) <- translated name (dropAlternative ctor)
+            case e of
+                Left err | "omitted alternative without a contradictory equation:" `isPrefixOf` err -> pure ()
+                _ -> fail (name ++ ": a reachable alternative was omitted " ++ show e)
+    accepted 1 "negativeOnly"
+    accepted 1 "otherChar"
+    accepted 0 "atZero"
+    accepted 0 "atLambda"
+    missing "atZero" "ZeroTag"
+    missing "atLambda" "LambdaTag"
+    putStrLn "PASS native omitted literal-index arms, reachable equal indices and raw encoding controls"
+
+-- | Instantiate a genuine erased type abstraction with a raw type literal.
+checkIndices :: Platform -> IO ()
+checkIndices platform = do
+    [k, top] <- take 2 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'p'
+    let lambda kind = Core.Lam (mkTyVar (mkSysTvName k (fsLit "i")) kind) (Core.Var (dataConWorkId trueDataCon))
+        translate target kind lit =
+            let e = Core.App (lambda kind) (Core.Type lit)
+                v = mkSysLocal (fsLit "index") top manyDataConTy (exprType e)
+             in case importBindsFor target emptyExtEnv [Core.NonRec v e] of
+                    Right (Imported sig [Binding _ (Right ty) rhs]) -> pure (sig, ty, rhs)
+                    _ -> fail "index: missing binding type"
+        accepts target kind lit p value = do
+            (sig, ty, rhs) <- translate target kind lit
+            case rhs of
+                Right term@(ETApp (ETLam (KTy (TPrim p')) _) (TTm (ELit n)))
+                    | p' == p, value == n, Just (Checked _ actual _) <- checkClosed sig term, ty == actual -> pure ()
+                _ -> fail ("index: wrong typed literal " ++ show rhs)
+        rejects target kind lit reason = do
+            (_, _, rhs) <- translate target kind lit
+            case rhs of
+                Left err | reason `isPrefixOf` err -> pure ()
+                _ -> fail ("index: invalid literal translated " ++ show rhs)
+        int = R.LitTy . R.IntPrimTyLit
+        bareChar = R.LitTy (R.CharTyLit 'λ')
+        target32 = platform{platformWordSize = PW4}
+        target64 = platform{platformWordSize = PW8}
+    accepts platform intPrimTy (int (-7)) PInt (intLit (-7))
+    accepts platform charPrimTy (R.TyConApp charPrimLitTyCon [bareChar]) PChar (charLit 'λ')
+    accepts target32 intPrimTy (int (-2147483648)) PInt (intLit (-2147483648))
+    accepts target64 intPrimTy (int 2147483648) PInt (intLit 2147483648)
+    rejects target32 intPrimTy (int 2147483648) "Int# literal outside target range:"
+    rejects target32 intPrimTy (int (-2147483649)) "Int# literal outside target range:"
+    rejects platform charPrimTy bareChar "unsupported type:"
+    rejects platform intPrimTy (R.LitTy (R.WordPrimTyLit 7)) "unsupported type:"
+
+-- | Remove one constructor from the actual source case, preserving alternative types.
+dropAlternative :: String -> Core.CoreExpr -> Core.CoreExpr
+dropAlternative name (Core.Lam v rhs) = Core.Lam v (dropAlternative name rhs)
+dropAlternative name (Core.Case e b t arms) = Core.Case e b t (filter keep arms)
+  where
+    keep (Core.Alt (Core.DataAlt dc) _ _) = getOccString dc /= name
+    keep _ = True
+dropAlternative _ e = e
+
+-- | Count only the generated impossible branches in these unary functions.
+absurdArms :: Expr -> Int
+absurdArms (ELam _ e) = absurdArms e
+absurdArms (ELet _ _ e) = absurdArms e
+absurdArms (ECase _ _ arms) = sum (map absurdArms arms)
+absurdArms (ECoLam _ _ e) = absurdArms e
+absurdArms (EAbsurd _ _) = 1
+absurdArms _ = 0

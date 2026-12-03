@@ -4,6 +4,22 @@ What Dependent Haskell made easy, what was awkward, and the compiler
 limitations and bugs that this spike found. Compiler: the Dependent Haskell
 fork (TharkunAB/dependent-ghc, branch `dependent-haskell`, GHC 10.1; current verified rev `85da58eb0a`).
 
+## Finite local scopes and recursive interface definitions
+
+A declaration can mention its parameters as type variables. Its coercion
+variables must come from local binders. The finite syntax records both
+bounds on one telescope. Elaboration produces a syntax tree and an equality
+between its raw projection and the input. Declaration substitution now uses
+this tree directly. Constructor tags and telescope selectors are natural
+numbers.
+
+The importer can reconstruct a closed component of mutually recursive
+interface unfoldings as one fixed-point tuple. It checks each member's
+lifted type and translates every body. The expression and type translations
+reuse the projections of this tuple. This rule currently requires
+monomorphic member types. Polymorphic source-table functions need a further
+correspondence check across instantiations.
+
 ## Native existential packages
 
 The fork records a binder flag and a declared package schema. The kernel

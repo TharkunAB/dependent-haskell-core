@@ -1,5 +1,29 @@
 # Handoff (2026-12-03)
 
+## Local checkpoint for retained cases and finite expression checking
+
+This checkpoint is WIP until the full self-hosting gate finishes. The last
+published checkpoint before this work was `38805e6`. Both kernel builds
+passed 441/441 tests with Core and STG lint. The fixed native corpus checked
+27/128 bindings and the two local controls checked 7/9. The compiler
+classified 3,159/3,246 standalone bindings as total. It reported 87 unknown,
+zero partial and zero assumed, excluding 62 dictionary entries.
+
+The proof covers retained visibility, primitive Int#/Char# cases and index
+apartness, ordinary and retained case congruence, finite expression checking
+and forward constant-body forall transport. The importer recovers closed
+monomorphic mutually recursive interface definitions. The endpoint module
+checks 66/93 and rejects all 66 mutations. The untyped module checks 68/94
+and rejects all 36 mutations. The full gate includes 107 runs of 81 modules.
+The Typing input spends substantial time translating the shift and
+substitution components before the kernel checks its bindings.
+
+Use the compiler and library setup below and run `scripts/check.sh full`
+and `python3 scripts/check-totality.py`. The current proof, corpus and
+publication receipts are in the local build directory recorded in FINDINGS.
+The subsequent local work covers finite kind and coercion checking, family
+equations, scoped dictionaries, role evidence and broader unboxed Core.
+
 ## Verified package transport through a parameterized newtype
 
 Compiler `85da58eb0a` with dependent-libraries `0849fb0` passed 371/371

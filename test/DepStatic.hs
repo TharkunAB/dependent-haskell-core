@@ -20,18 +20,25 @@ module DepStatic (
     depDerivCoPiDom (..),
     depDerivCoGRefl (..),
     depDerivRCoExists (..),
+    requiredFresh (..),
+    requiredDependent (..),
+    specifiedFresh (..),
+    inferredFresh (..),
+    nestedBound (..),
     tmSlotSig (..),
     wfTmSlotSig (..),
 ) where
 
-import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
-import DHCore.Dep.Scoped (ScopedE (..), ScopedK (..), ScopedTy (..))
+import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Retained (mkRetFun (..))
+import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..), MatchFlag (..))
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), Ty (..), lowerTy (..))
 import DHCore.Dep.Typing
+import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
 import Data.Type.Equality ((:~:) (Refl))
@@ -59,6 +66,7 @@ depDerivId ::
 depDerivId =
     TyTLam
         WfKType
+        (KArr (KTm TyMatch Refl) (KVarT EHere) (KVarT EHere))
         ( TyLam
             (KVarT EHere)
             (TyVar EHere :: HasType sig [ETerm (TVar Zero), EType KType] (EVar Zero) (TVar (Succ Zero)))
@@ -128,6 +136,18 @@ depErasedIdApp ::
         (eraseTerm (ECon Zero Zero [] [] [] [] []))
 depErasedIdApp = StarStep (RSAppL RSUnbox) (StarStep RSBeta StarRefl)
 
+-- | Scope evidence for a constructor position at any telescope.
+scopedCon :: forall (d :: Nat) (n :: Nat). foreach (j :: Nat) -> ScopedTy d n (TCon j)
+scopedCon j = I.ImageTy (Is (I.TCon j)) Refl
+
+-- | Scope evidence for an index kind headed by a constructor.
+scopedConKind :: forall (d :: Nat) (n :: Nat). foreach (j :: Nat) -> ScopedK d n (KTy (TCon j))
+scopedConKind j = I.ImageK (Is (I.KTy (I.TCon j))) Refl
+
+-- | Keep the projection of a field type in the signature proof.
+scopedField :: forall {d :: Nat} {n :: Nat}. foreach (tree :: I.Ty (I.Bounds d n)) -> ScopedTy d n (I.forgetTy tree)
+scopedField tree = I.ImageTy (Is tree) Refl
+
 -- | Well-formedness derivation for 'ageSig'.
 wfAgeSig :: WfSig ageSig
 wfAgeSig =
@@ -135,9 +155,9 @@ wfAgeSig =
         WfKindsNil
         ( WfConsCons
             (WfCon WfSlotsNil)
-            (WfConsCons (WfCon (WfSlotsField (KCon LHere) STyTCon WfSlotsNil)) WfConsNil)
+            (WfConsCons (WfCon (WfSlotsField (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
         )
-        (WfDeclsNew (WfNew WfKindsNil (KCon LHere) STyTCon) WfDeclsNil)
+        (WfDeclsNew (WfNew WfKindsNil (KCon LHere) (scopedCon Zero)) WfDeclsNil)
 
 -- | Converse erasure simulation ('reflectSteps') on @(/\a. \(x :: a). x) \@Nat Z@ checked at compile time.
 depReflectIdApp ::
@@ -153,19 +173,16 @@ depReflectIdApp =
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
         depErasedIdApp
 
--- | Non-reflexive representational 'RCoPiD' coercion @TPi Age Age ~R TPi Nat Nat@ checked at compile time.
+-- | Transport an Age result to Nat under a nominal Nat domain.
 depDerivRCoPiD ::
     RCoHas
         AgeSig
         []
-        (RCoPiD (RCoNew (Succ Zero) []) (RCoNew (Succ Zero) []))
-        (TPi (TCon (Succ Zero)) (TCon (Succ Zero)))
-        (TPi (TCon Zero) (TCon Zero))
+        (RCoPiD Specified Inferred (CoRefl (TCon Zero)) (RCoNew (Succ Zero) []))
+        (TPi Specified (TCon Zero) (TCon (Succ Zero)))
+        (TPi Inferred (TCon Zero) (TCon Zero))
 depDerivRCoPiD =
-    RCPiD
-        (RCNew (LThere LHere) KArgsNil)
-        (KCon (LThere LHere))
-        (RCNew (LThere LHere) KArgsNil)
+    RCPiD CRefl (KCon LHere) (KCon LHere) (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil)
 
 -- | Lift @Age ~R Nat@ under the witness binder of an explicit existential.
 depDerivRCoExists ::
@@ -186,10 +203,10 @@ depDerivCoPiDom ::
     CoHas
         AgeSig
         []
-        (CoPiDom (CoPiD (CoRefl (TCon Zero)) (CoRefl (TCon Zero))))
+        (CoPiDom (CoPiD Specified Inferred (CoRefl (TCon Zero)) (CoRefl (TCon Zero))))
         (TCon Zero)
         (TCon Zero)
-depDerivCoPiDom = CPiDom (CPiD CRefl (KCon LHere) CRefl)
+depDerivCoPiDom = CPiDom (CPiD SpecifiedInferred CRefl (KCon LHere) (KCon LHere) (KCon LHere) (KCon LHere) CRefl)
 
 -- | Heterogeneous nominal coherence coercion 'CoGRefl' checked at compile time.
 depDerivCoGRefl ::
@@ -221,13 +238,13 @@ wfTmSlotSig =
         WfKindsNil
         ( WfConsCons
             (WfCon WfSlotsNil)
-            (WfConsCons (WfCon (WfSlotsField (KCon LHere) STyTCon WfSlotsNil)) WfConsNil)
+            (WfConsCons (WfCon (WfSlotsField (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
         )
         ( WfDeclsCons
-            (WfKindsCons (WfKTy (KCon LHere)) (SKKTy STyTCon) WfKindsNil)
-            (WfConsCons (WfCon (WfSlotsField (KCon LHere) STyTCon WfSlotsNil)) WfConsNil)
+            (WfKindsCons (WfKTy (KCon LHere)) (scopedConKind Zero) WfKindsNil)
+            (WfConsCons (WfCon (WfSlotsField (KCon LHere) (scopedCon Zero) WfSlotsNil)) WfConsNil)
             ( WfDeclsCons
-                (WfKindsCons (WfKTy (KCon LHere)) (SKKTy STyTCon) WfKindsNil)
+                (WfKindsCons (WfKTy (KCon LHere)) (scopedConKind Zero) WfKindsNil)
                 ( WfConsCons
                     ( WfCon
                         ( WfSlotsField
@@ -242,7 +259,7 @@ wfTmSlotSig =
                                 )
                                 TRKType
                             )
-                            (STyTApp STyTCon (STyTTm (SEEApp (SEELam STyTCon (SEVar (LESucc LEZero))) (SEVar (LESucc LEZero)))))
+                            (scopedField (I.TApp (I.TCon (Succ Zero)) (I.TTm (I.EApp (I.ELam (I.TCon Zero) (I.EVar FZ)) (I.EVar FZ))) :: I.Ty (I.Bounds Zero (Succ Zero))))
                             WfSlotsNil
                         )
                     )
@@ -251,3 +268,23 @@ wfTmSlotSig =
                 WfDeclsNil
             )
         )
+
+-- | A required binder lowers an unused outer variable.
+requiredFresh :: mkRetFun Required TMatchability (TVar (Succ Zero)) :~: TArr (TTm (EMatch Unmatchable)) TMatchability (TVar Zero)
+requiredFresh = Refl
+
+-- | A free term occurrence keeps the required binder.
+requiredDependent :: mkRetFun Required TMatchability (TTm (EVar Zero)) :~: TPi Required TMatchability (TTm (EVar Zero))
+requiredDependent = Refl
+
+-- | A specified binder preserves a vacuous codomain.
+specifiedFresh :: mkRetFun Specified TMatchability TMatchability :~: TPi Specified TMatchability TMatchability
+specifiedFresh = Refl
+
+-- | An inferred binder preserves a vacuous codomain.
+inferredFresh :: mkRetFun Inferred TMatchability TMatchability :~: TPi Inferred TMatchability TMatchability
+inferredFresh = Refl
+
+-- | An inner binder can shadow the retained binder.
+nestedBound :: mkRetFun Required TMatchability (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero)) :~: TArr (TTm (EMatch Unmatchable)) TMatchability (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero))
+nestedBound = Refl

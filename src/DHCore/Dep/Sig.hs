@@ -37,6 +37,7 @@ module DHCore.Dep.Sig (
     lookupVal (..),
 ) where
 
+import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.List.Dependent.All (Lookup (..), lookupUnique)
@@ -132,6 +133,7 @@ declKind (k : ks) = KFun (TTm (EMatch Matchable)) k (declKind ks)
 slotOrder :: List Slot -> List SlotTag
 slotOrder [] = []
 slotOrder (SEx KType : slots) = TagTy : slotOrder slots
+slotOrder (SEx (KUnboxed _) : slots) = TagTy : slotOrder slots
 slotOrder (SEx (KTy _) : slots) = TagTyK : slotOrder slots
 slotOrder (SEx (KFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
@@ -159,7 +161,9 @@ and 'SRField' emit their field types.
 instSlotAt :: List Slot -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
 instSlotAt [] _ _ _ _ = Nothing
 instSlotAt (SEx KType : slots) k env (x : xs) es = instSlotAt slots k (x : env) xs es
+instSlotAt (SEx (KUnboxed _) : slots) k env (x : xs) es = instSlotAt slots k (x : env) xs es
 instSlotAt (SEx KType : _) _ _ [] _ = Nothing
+instSlotAt (SEx (KUnboxed _) : _) _ _ [] _ = Nothing
 instSlotAt (SEx (KTy f) : _) Zero env _ _ = Just (substParams env f)
 instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (x : env) xs es
 instSlotAt (SEx (KTy _) : _) (Succ _) _ [] _ = Nothing
@@ -262,4 +266,4 @@ galtTy (SEx k : slots) env r = TAll (TTm (EMatch Unmatchable)) (substParamsKind 
 galtTy (SEq (MkEqn l rt) : slots) env r =
     TCoArr (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
 galtTy (SField f : slots) env r = TArr (TTm (EMatch Unmatchable)) (substParams env f) (galtTy slots env r)
-galtTy (SRField f : slots) env r = TPi (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))
+galtTy (SRField f : slots) env r = mkRetFun Required (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))

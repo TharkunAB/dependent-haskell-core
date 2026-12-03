@@ -7,6 +7,13 @@
 -}
 module DHCore.Dep.Erase (
     eraseKind (..),
+    funNode (..),
+    funNodeFields (..),
+    funFields (..),
+    retClass (..),
+    paramsWeakenU (..),
+    primTypeTag (..),
+    repTag (..),
     eraseTy (..),
     eraseTys (..),
     eraseE (..),
@@ -20,6 +27,7 @@ module DHCore.Dep.Erase (
     eraseTConApp (..),
     eraseApplyArgs (..),
     eraseApplyOrd (..),
+    eraseBranchAt (..),
     eraseLookup (..),
     lookupErase (..),
     callErase (..),
@@ -54,6 +62,7 @@ module DHCore.Dep.Erase (
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.PrimCase (branchAt (..))
 import DHCore.Dep.Reflect (shiftCohRepl)
 import DHCore.Dep.Sig (Lookup (..))
 import DHCore.Dep.Step
@@ -89,17 +98,24 @@ expressions:
     ('conArgsUOrd'); a promoted constructor is the same 'UCon';
   * a @let@ is a beta redex, a type constructor is @UNode Zero d []@ applied
     via curried 'UTyApp', and other type formers are 'UNode' with a tag
-    (1 for function, 2 for @forall@ with 'eraseKind', 3 for @foreach@, 4 for
+    (1 for ordinary and retained functions, 2 for @forall@ with 'eraseKind', 4 for
     coercion function, 5 for @EAbsurd@, and 6 for kinds: 0='KType', 1='KTy',
-    2='KFun'). Tag 7 is an existential. Its datum records visibility.
-    The first child of each arrow, universal type, or function kind holds
-    its matchability operand at nominal role. Tag 10 denotes the matchability type.
+    2='KFun', 4=unboxed 'IntRep', 5=unboxed 'WordRep'). Tag 7 is an
+    existential. Its datum records visibility. Tag 9 denotes a primitive
+    type. Its datum distinguishes 'PInt' and 'PChar'.
+    A function records its visibility, nominal matchability, domain, and
+    bound codomain. An ordinary arrow shifts its codomain under this binder.
+    Required and ordinary functions use the visible class. Both invisible
+    annotations use the hidden class. A universal type or function kind
+    also records its matchability operand at nominal role. Tag 10 denotes the matchability type.
     Its two values use 'UCon Zero'. User constructors use 'UCon (Succ d)'.
     'ECaseMatch' erases to 'UCase' with the matchable branch first. Both
     branches stay in the outer context because the constructors have no fields.
     Tag 8 stores an existential package's witness and payload. For a visible
     opening, substitute the witness under the payload binder. One beta step
     then substitutes the payload.
+    A strict literal case keeps its keys. Each explicit branch and the
+    default branch bind the observed literal at index zero.
     Use 'UBind' for a bound body and 'UNom' around the two
     nominal sides of 'TCoArr' and the type inside 'KTy'.
 
@@ -120,21 +136,66 @@ has no such premise. Without the type arguments, a push changes nothing in
 the erasure.
 -}
 
+-- | Distinguish the primitive type constructors in consistency erasure.
+{-# NOINLINE primTypeTag #-}
+primTypeTag :: PrimTy -> Nat
+primTypeTag PInt = Zero
+primTypeTag PChar = Succ Zero
+
+-- | Distinguish the concrete unlifted representations.
+{-# NOINLINE repTag #-}
+repTag :: UnliftedRep -> Nat
+repTag IntRep = Zero
+repTag WordRep = Succ Zero
+
 -- | The erasure of a kind. 'KTy' wraps its type in 'UNom' so representational reduction stays nominal inside kinds.
 eraseKind :: Kind -> U
+eraseKind (KUnboxed rep) = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (Succ (Succ (Succ (Succ (repTag rep))))) []
 eraseKind KType = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
 eraseKind (KTy a) = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (Succ Zero) [UNom (eraseTy a)]
 eraseKind (KFun m k1 k2) = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) (Succ (Succ Zero)) [UNom (eraseTy m), eraseKind k1, UBind (eraseKind k2)]
+
+{- Note [Erased function fields]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Write the four constructors directly in the recursive erasure. At -O2,
+using funNode in these equations can withdraw the erasure table.
+The elimination proofs use funFields. Its cons form avoids list fusion,
+and funNodeFields checks the equations required in client modules.
+-}
+
+-- | Visible ordinary and retained arrows use the same nominal class.
+{-# NOINLINE retClass #-}
+retClass :: RetVis -> Bool
+retClass Required = True
+retClass Specified = False
+retClass Inferred = False
+
+-- | The body of either function form lives under one binder.
+{-# NOINLINE funFields #-}
+funFields :: Bool -> U -> U -> U -> List U
+funFields vis mf a b = UVisibility vis : UNom mf : a : UBind b : []
+
+-- | Encode a function with a scoped result at a rigid head.
+{-# NOINLINE funNode #-}
+funNode :: Bool -> U -> U -> U -> U
+funNode vis mf a b = UNode (Succ Zero) Zero (funFields vis mf a b)
+
+-- | The function node contains the same four fields for every visibility.
+funNodeFields ::
+    foreach (vis :: Bool) (mf :: U) (a :: U) (b :: U) ->
+    funNode vis mf a b :~: UNode (Succ Zero) Zero (UVisibility vis : UNom mf : a : UBind b : [])
+funNodeFields _ _ _ _ = Refl
 
 -- | The erasure of a type. See Note [Erased terms].
 eraseTy :: Ty -> U
 eraseTy TMatchability = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))) Zero []
 eraseTy (TVar x) = UVar x
-eraseTy (TArr m a b) = UNode (Succ Zero) Zero [UNom (eraseTy m), eraseTy a, eraseTy b]
+eraseTy (TArr m a b) = UNode (Succ Zero) Zero [UVisibility True, UNom (eraseTy m), eraseTy a, UBind (shiftU Zero (eraseTy b))]
 eraseTy (TAll m k b) = UNode (Succ (Succ Zero)) Zero [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)]
 eraseTy (TExists flag k b) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (existsFlagTag flag) [eraseKind k, UBind (eraseTy b)]
-eraseTy (TPi a b) = UNode (Succ (Succ (Succ Zero))) Zero [eraseTy a, UBind (eraseTy b)]
+eraseTy (TPi vis a b) = UNode (Succ Zero) Zero [UVisibility (retClass vis), UNom (UCon Zero (Succ Zero) []), eraseTy a, UBind (eraseTy b)]
 eraseTy (TCoArr t1 t2 b) = UNode (Succ (Succ (Succ (Succ Zero)))) Zero [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)]
+eraseTy (TPrim p) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))) (primTypeTag p) []
 eraseTy (TCon d) = UNode Zero d []
 eraseTy (TApp f a) = UTyApp (eraseTy f) (eraseTy a)
 eraseTy (TCast t _) = eraseTy t
@@ -159,20 +220,23 @@ eraseE (ECoLam _ _ b) = ULam (eraseE b)
 eraseE (ECoApp f _) =
     UApp
         (eraseE f)
-        (UNode
+        ( UNode
             (Succ (Succ Zero))
             Zero
             [ UNom (UCon Zero (Succ Zero) [])
             , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-            , UBind (UNode (Succ Zero) Zero [UNom (UCon Zero (Succ Zero) []), UVar Zero, UVar Zero])
-            ])
+            , UBind (UNode (Succ Zero) Zero [UVisibility True, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+            ]
+        )
 eraseE (ECast e _) = eraseE e
 eraseE (ECastR e _) = eraseE e
+eraseE (ELit l) = ULit l
 eraseE (EPack _ w e) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))) Zero [eraseTy w, eraseE e]
 eraseE (EUnpackPack _ w e body) =
     UApp (ULam (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (eraseE e)
 eraseE (ECon d i _ ord xs kos es) = UCon (Succ d) i (conArgsUOrd ord xs kos es)
 eraseE (ECaseMatch e _ m u) = UCase (eraseE e) [eraseE m, eraseE u]
+eraseE (ECaseLit e _ keys alts def) = UCaseLit (eraseE e) keys (eraseEs alts) (eraseE def)
 eraseE (ECase e _ alts) = UCase (eraseE e) (eraseEs alts)
 eraseE (ECaseR _ e _ _ alts) = UCaseR (eraseE e) (eraseEs alts)
 eraseE (ELet _ a b) = UApp (ULam (eraseE b)) (eraseE a)
@@ -199,9 +263,11 @@ eraseReflect (ECoLam _ _ _) = Refl
 eraseReflect (ECoApp _ _) = Refl
 eraseReflect (ECast _ _) = Refl
 eraseReflect (ECastR _ _) = Refl
+eraseReflect (ELit _) = Refl
 eraseReflect (EPack _ _ _) = Refl
 eraseReflect (EUnpackPack _ _ _ _) = Refl
 eraseReflect (ECaseMatch _ _ _ _) = Refl
+eraseReflect (ECaseLit _ _ _ _ _) = Refl
 eraseReflect (ECase _ _ _) = Refl
 eraseReflect (ECaseR _ _ _ _ _) = Refl
 eraseReflect (ELet _ _ _) = Refl
@@ -253,13 +319,14 @@ conArgsUOrd (TagTyK : _) [] _ _ = []
 conArgsUOrd (TagTyArr : ord) (x : xs) kos es = eraseTy x : conArgsUOrd ord xs kos es
 conArgsUOrd (TagTyArr : _) [] _ _ = []
 conArgsUOrd (TagCo : ord) xs (_ : kos) es =
-    (UNode
+    ( UNode
         (Succ (Succ Zero))
         Zero
         [ UNom (UCon Zero (Succ Zero) [])
         , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind (UNode (Succ Zero) Zero [UNom (UCon Zero (Succ Zero) []), UVar Zero, UVar Zero])
-        ])
+        , UBind (UNode (Succ Zero) Zero [UVisibility True, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+        ]
+    )
         : conArgsUOrd ord xs kos es
 conArgsUOrd (TagCo : _) _ [] _ = []
 conArgsUOrd (TagTm : ord) xs kos (e : es) = eraseE e : conArgsUOrd ord xs kos es
@@ -277,8 +344,9 @@ eraseUnreflect (TTm _) = Refl
 eraseUnreflect (TArr _ _ _) = Refl
 eraseUnreflect (TAll _ _ _) = Refl
 eraseUnreflect (TExists _ _ _) = Refl
-eraseUnreflect (TPi _ _) = Refl
+eraseUnreflect (TPi _ _ _) = Refl
 eraseUnreflect (TCoArr _ _ _) = Refl
+eraseUnreflect (TPrim _) = Refl
 eraseUnreflect (TCon _) = Refl
 eraseUnreflect (TApp _ _) = Refl
 eraseUnreflect (TCast _ _) = Refl
@@ -301,6 +369,7 @@ conArgsUOrdTagsTmTys (t : ts) = case eraseUnreflect t of
 
 -- | Erasure of a kind commutes with a shift.
 eraseShiftKind :: foreach (c :: Nat) (k :: Kind) -> eraseKind (shiftKind c k) :~: shiftU c (eraseKind k)
+eraseShiftKind _ (KUnboxed _) = Refl
 eraseShiftKind _ KType = Refl
 eraseShiftKind c (KTy a) = case eraseShiftTy c a of
     Refl -> Refl
@@ -316,7 +385,8 @@ eraseShiftTy _ (TVar _) = Refl
 eraseShiftTy c (TArr m a b) = case eraseShiftTy c m of
     Refl -> case eraseShiftTy c a of
         Refl -> case eraseShiftTy c b of
-            Refl -> Refl
+            Refl -> case shiftShiftU (LEZero :: LE Zero c) (eraseTy b) of
+                Refl -> Refl
 eraseShiftTy c (TAll m k b) = case eraseShiftTy c m of
     Refl -> case eraseShiftKind c k of
         Refl -> case eraseShiftTy (Succ c) b of
@@ -324,13 +394,14 @@ eraseShiftTy c (TAll m k b) = case eraseShiftTy c m of
 eraseShiftTy c (TExists _ k b) = case eraseShiftKind c k of
     Refl -> case eraseShiftTy (Succ c) b of
         Refl -> Refl
-eraseShiftTy c (TPi a b) = case eraseShiftTy c a of
+eraseShiftTy c (TPi _ a b) = case eraseShiftTy c a of
     Refl -> case eraseShiftTy (Succ c) b of
         Refl -> Refl
 eraseShiftTy c (TCoArr t1 t2 b) = case eraseShiftTy c t1 of
     Refl -> case eraseShiftTy c t2 of
         Refl -> case eraseShiftTy (Succ c) b of
             Refl -> Refl
+eraseShiftTy _ (TPrim _) = Refl
 eraseShiftTy _ (TCon _) = Refl
 eraseShiftTy c (TApp f a) = case eraseShiftTy c f of
     Refl -> case eraseShiftTy c a of
@@ -369,6 +440,7 @@ eraseShiftE c (ECoApp f _) = case eraseShiftE c f of
     Refl -> Refl
 eraseShiftE c (ECast e _) = eraseShiftE c e
 eraseShiftE c (ECastR e _) = eraseShiftE c e
+eraseShiftE _ (ELit _) = Refl
 eraseShiftE c (EPack _ w e) = case eraseShiftTy c w of
     Refl -> case eraseShiftE c e of
         Refl -> Refl
@@ -383,6 +455,10 @@ eraseShiftE c (ECon _ _ _ ord xs kos es) = case shiftConArgsUOrd c ord xs kos es
 eraseShiftE c (ECaseMatch e _ m u) = case eraseShiftE c e of
     Refl -> case eraseShiftE c m of
         Refl -> case eraseShiftE c u of
+            Refl -> Refl
+eraseShiftE c (ECaseLit e _ _ alts def) = case eraseShiftE c e of
+    Refl -> case eraseShiftEs (Succ c) alts of
+        Refl -> case eraseShiftE (Succ c) def of
             Refl -> Refl
 eraseShiftE c (ECase e _ alts) = case eraseShiftE c e of
     Refl -> case eraseShiftEs c alts of
@@ -438,6 +514,7 @@ eraseShiftEs c (e : es) = case eraseShiftE c e of
 eraseSubstKind ::
     foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (k :: Kind) ->
     eraseKind (substKind c (cohRepl k0 e0) k) :~: substU c (eraseE e0) (eraseKind k)
+eraseSubstKind _ _ _ (KUnboxed _) = Refl
 eraseSubstKind _ _ _ KType = Refl
 eraseSubstKind c k0 e0 (KTy a) = case eraseSubstTy c k0 e0 a of
     Refl -> Refl
@@ -457,7 +534,8 @@ eraseSubstTy c k0 e0 (TVar x) = eraseVarTy k0 e0 (thick c x)
 eraseSubstTy c k0 e0 (TArr m a b) = case eraseSubstTy c k0 e0 m of
     Refl -> case eraseSubstTy c k0 e0 a of
         Refl -> case eraseSubstTy c k0 e0 b of
-            Refl -> Refl
+            Refl -> case shiftSubstU Zero c LEZero (eraseE e0) (eraseTy b) of
+                Refl -> Refl
 eraseSubstTy c k0 e0 (TAll m k b) = case eraseSubstTy c k0 e0 m of
     Refl -> case shiftCohRepl Zero k0 e0 of
         Refl -> case eraseSubstKind c k0 e0 k of
@@ -469,7 +547,7 @@ eraseSubstTy c k0 e0 (TExists _ k b) = case shiftCohRepl Zero k0 e0 of
         Refl -> case eraseSubstTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) b of
             Refl -> case eraseShiftE Zero e0 of
                 Refl -> Refl
-eraseSubstTy c k0 e0 (TPi a b) = case shiftCohRepl Zero k0 e0 of
+eraseSubstTy c k0 e0 (TPi _ a b) = case shiftCohRepl Zero k0 e0 of
     Refl -> case eraseSubstTy c k0 e0 a of
         Refl -> case eraseSubstTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) b of
             Refl -> case eraseShiftE Zero e0 of
@@ -480,6 +558,7 @@ eraseSubstTy c k0 e0 (TCoArr t1 t2 b) = case shiftCohRepl Zero k0 e0 of
             Refl -> case eraseSubstTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) b of
                 Refl -> case eraseShiftE Zero e0 of
                     Refl -> Refl
+eraseSubstTy _ _ _ (TPrim _) = Refl
 eraseSubstTy _ _ _ (TCon _) = Refl
 eraseSubstTy c k0 e0 (TApp f a) = case eraseSubstTy c k0 e0 f of
     Refl -> case eraseSubstTy c k0 e0 a of
@@ -529,6 +608,7 @@ eraseSubstE c k0 e0 (ECoApp f _) = case eraseSubstE c k0 e0 f of
     Refl -> Refl
 eraseSubstE c k0 e0 (ECast e _) = eraseSubstE c k0 e0 e
 eraseSubstE c k0 e0 (ECastR e _) = eraseSubstE c k0 e0 e
+eraseSubstE _ _ _ (ELit _) = Refl
 eraseSubstE c k0 e0 (EPack _ w e) = case eraseSubstTy c k0 e0 w of
     Refl -> case eraseSubstE c k0 e0 e of
         Refl -> Refl
@@ -553,6 +633,12 @@ eraseSubstE c k0 e0 (ECaseMatch e _ m u) = case eraseSubstE c k0 e0 e of
     Refl -> case eraseSubstE c k0 e0 m of
         Refl -> case eraseSubstE c k0 e0 u of
             Refl -> Refl
+eraseSubstE c k0 e0 (ECaseLit e _ _ alts def) = case eraseSubstE c k0 e0 e of
+    Refl -> case underE c k0 e0 def of
+        Refl -> case shiftCohRepl Zero k0 e0 of
+            Refl -> case eraseSubstEs (Succ c) (shiftCo Zero k0) (shiftE Zero e0) alts of
+                Refl -> case eraseShiftE Zero e0 of
+                    Refl -> Refl
 eraseSubstE c k0 e0 (ECase e _ alts) = case eraseSubstE c k0 e0 e of
     Refl -> case eraseSubstEs c k0 e0 alts of
         Refl -> Refl
@@ -632,6 +718,7 @@ eraseNthTy (_ : ts) (Succ p) = eraseNthTy ts p
 eraseSubstParamsKindD ::
     foreach (d :: Nat) (ts :: List Ty) (k :: Kind) ->
     eraseKind (substParamsKindD d ts k) :~: substParamsU (eraseTys ts) (eraseKind k)
+eraseSubstParamsKindD _ _ (KUnboxed _) = Refl
 eraseSubstParamsKindD _ _ KType = Refl
 eraseSubstParamsKindD d ts (KTy a) = case eraseSubstParamsD d ts a of
     Refl -> Refl
@@ -650,7 +737,8 @@ eraseSubstParamsD _ ts (TVar p) = eraseNthTy ts p
 eraseSubstParamsD d ts (TArr m a b) = case eraseSubstParamsD d ts m of
     Refl -> case eraseSubstParamsD d ts a of
         Refl -> case eraseSubstParamsD d ts b of
-            Refl -> Refl
+            Refl -> case paramsWeakenU (eraseTys ts) (eraseTy b) of
+                Refl -> Refl
 eraseSubstParamsD d ts (TAll m k b) = case eraseSubstParamsD d ts m of
     Refl -> case eraseSubstParamsKindD d ts k of
         Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
@@ -660,7 +748,7 @@ eraseSubstParamsD d ts (TExists _ k b) = case eraseSubstParamsKindD d ts k of
     Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
         Refl -> case eraseShiftTys Zero ts of
             Refl -> Refl
-eraseSubstParamsD d ts (TPi a b) = case eraseSubstParamsD d ts a of
+eraseSubstParamsD d ts (TPi _ a b) = case eraseSubstParamsD d ts a of
     Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
         Refl -> case eraseShiftTys Zero ts of
             Refl -> Refl
@@ -669,6 +757,7 @@ eraseSubstParamsD d ts (TCoArr t1 t2 b) = case eraseSubstParamsD d ts t1 of
         Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
             Refl -> case eraseShiftTys Zero ts of
                 Refl -> Refl
+eraseSubstParamsD _ _ (TPrim _) = Refl
 eraseSubstParamsD _ _ (TCon _) = Refl
 eraseSubstParamsD d ts (TApp f a) = case eraseSubstParamsD d ts f of
     Refl -> case eraseSubstParamsD d ts a of
@@ -716,6 +805,7 @@ eraseSubstParamsED d ts (ECoApp f _) = case eraseSubstParamsED d ts f of
     Refl -> Refl
 eraseSubstParamsED d ts (ECast e _) = eraseSubstParamsED d ts e
 eraseSubstParamsED d ts (ECastR e _) = eraseSubstParamsED d ts e
+eraseSubstParamsED _ _ (ELit _) = Refl
 eraseSubstParamsED d ts (EPack _ w e) = case eraseSubstParamsD d ts w of
     Refl -> case eraseSubstParamsED d ts e of
         Refl -> Refl
@@ -735,6 +825,11 @@ eraseSubstParamsED d ts (ECaseMatch e _ m u) = case eraseSubstParamsED d ts e of
     Refl -> case eraseSubstParamsED d ts m of
         Refl -> case eraseSubstParamsED d ts u of
             Refl -> Refl
+eraseSubstParamsED d ts (ECaseLit e _ _ alts def) = case eraseSubstParamsED d ts e of
+    Refl -> case eraseSubstParamsEsD (Succ d) (TVar Zero : shiftTys Zero ts) alts of
+        Refl -> case eraseSubstParamsED (Succ d) (TVar Zero : shiftTys Zero ts) def of
+            Refl -> case eraseShiftTys Zero ts of
+                Refl -> Refl
 eraseSubstParamsED d ts (ECase e _ alts) = case eraseSubstParamsED d ts e of
     Refl -> case eraseSubstParamsEsD d ts alts of
         Refl -> Refl
@@ -812,6 +907,8 @@ insertSubstVarU (Succ c) (y : xs) (_ : ys) v (Succ x) (InsertThere i) = case ins
 paramsShiftInsertedU ::
     foreach (c :: Nat) (xs :: List U) (ys :: List U) (v :: U) (b :: U) ->
     Insert xs c v ys -> substParamsU ys (shiftU c b) :~: substParamsU xs b
+paramsShiftInsertedU _ _ _ _ (UVisibility _) _ = Refl
+paramsShiftInsertedU _ _ _ _ (ULit _) _ = Refl
 paramsShiftInsertedU c xs ys _ (UVar x) i = insertShiftVarU c xs ys x i
 paramsShiftInsertedU c xs ys v (ULam b) i = case paramsShiftInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero v) b (InsertThere (shiftInsertU c xs ys v i)) of
     Refl -> Refl
@@ -832,6 +929,10 @@ paramsShiftInsertedU c xs ys v (UNom a) i = case paramsShiftInsertedU c xs ys v 
 paramsShiftInsertedU c xs ys v (UCase a as) i = case paramsShiftInsertedU c xs ys v a i of
     Refl -> case paramsShiftInsertedUs c xs ys v as i of
         Refl -> Refl
+paramsShiftInsertedU c xs ys v (UCaseLit e _ alts def) i = case paramsShiftInsertedU c xs ys v e i of
+    Refl -> case paramsShiftInsertedUs (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero v) alts (InsertThere (shiftInsertU c xs ys v i)) of
+        Refl -> case paramsShiftInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero v) def (InsertThere (shiftInsertU c xs ys v i)) of
+            Refl -> Refl
 paramsShiftInsertedU c xs ys v (UCaseR a as) i = case paramsShiftInsertedU c xs ys v a i of
     Refl -> case paramsShiftInsertedUs c xs ys v as i of
         Refl -> Refl
@@ -859,6 +960,8 @@ paramsWeakenU xs a = case paramsShiftInsertedU Zero (shiftUs Zero xs) (UVar Zero
 paramsSubstInsertedU ::
     foreach (c :: Nat) (xs :: List U) (ys :: List U) (s :: U) (b :: U) ->
     Insert xs c (substParamsU xs s) ys -> substParamsU xs (substU c s b) :~: substParamsU ys b
+paramsSubstInsertedU _ _ _ _ (UVisibility _) _ = Refl
+paramsSubstInsertedU _ _ _ _ (ULit _) _ = Refl
 paramsSubstInsertedU c xs ys s (UVar x) i = case insertSubstVarU c xs ys (substParamsU xs s) x i of
     Refl -> paramsVarU xs s (thick c x)
 paramsSubstInsertedU c xs ys s (ULam b) i = case paramsWeakenU xs s of
@@ -882,6 +985,11 @@ paramsSubstInsertedU c xs ys s (UNom a) i = case paramsSubstInsertedU c xs ys s 
 paramsSubstInsertedU c xs ys s (UCase a as) i = case paramsSubstInsertedU c xs ys s a i of
     Refl -> case paramsSubstInsertedUs c xs ys s as i of
         Refl -> Refl
+paramsSubstInsertedU c xs ys s (UCaseLit e _ alts def) i = case paramsSubstInsertedU c xs ys s e i of
+    Refl -> case paramsWeakenU xs s of
+        Refl -> case paramsSubstInsertedUs (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero s) alts (InsertThere (shiftInsertU c xs ys (substParamsU xs s) i)) of
+            Refl -> case paramsSubstInsertedU (Succ c) (UVar Zero : shiftUs Zero xs) (UVar Zero : shiftUs Zero ys) (shiftU Zero s) def (InsertThere (shiftInsertU c xs ys (substParamsU xs s) i)) of
+                Refl -> Refl
 paramsSubstInsertedU c xs ys s (UCaseR a as) i = case paramsSubstInsertedU c xs ys s a i of
     Refl -> case paramsSubstInsertedUs c xs ys s as i of
         Refl -> Refl
@@ -1005,13 +1113,14 @@ eraseInstCo ::
     eraseTy (instCo b co)
         :~: substU
                 Zero
-                (UNode
+                ( UNode
                     (Succ (Succ Zero))
                     Zero
                     [ UNom (UCon Zero (Succ Zero) [])
                     , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-                    , UBind (UNode (Succ Zero) Zero [UNom (UCon Zero (Succ Zero) []), UVar Zero, UVar Zero])
-                    ])
+                    , UBind (UNode (Succ Zero) Zero [UVisibility True, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+                    ]
+                )
                 (eraseTy b)
 eraseInstCo b co = eraseSubstTy Zero co (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) b
 
@@ -1050,6 +1159,15 @@ eraseApplyOrd (TagTm : ord) f xs kos (e : es) = eraseApplyOrd ord (EApp f e) xs 
 eraseApplyOrd (TagTm : _) _ _ _ [] = Refl
 eraseApplyOrd (TagRet : ord) f xs kos (e : es) = eraseApplyOrd ord (EApp f e) xs kos es
 eraseApplyOrd (TagRet : _) _ _ _ [] = Refl
+
+-- | Erasure keeps the explicit or default branch selected by a literal.
+eraseBranchAt ::
+    foreach (i :: Maybe Nat) (as :: List Expr) (def :: Expr) ->
+    eraseE (branchAt i as def) :~: branchAt i (eraseEs as) (eraseE def)
+eraseBranchAt Nothing _ _ = Refl
+eraseBranchAt (Just _) [] _ = Refl
+eraseBranchAt (Just Zero) (_ : _) _ = Refl
+eraseBranchAt (Just (Succ i)) (_ : as) def = eraseBranchAt (Just i) as def
 
 -- | The erasure of an alternative at its position.
 eraseLookup :: foreach (alts :: List Expr) -> Lookup alts i alt -> nthU (eraseEs alts) i :~: eraseE alt
@@ -1185,6 +1303,8 @@ substSelfShiftVar (Succ c) (Succ x) = case substSelfShiftVar c x of
 substSelfShiftU ::
     foreach (c :: Nat) (u :: U) ->
     substU c (UVar c) (shiftU (Succ c) u) :~: u
+substSelfShiftU _ (UVisibility _) = Refl
+substSelfShiftU _ (ULit _) = Refl
 substSelfShiftU c (UVar x) = substSelfShiftVar c x
 substSelfShiftU c (ULam b) = case substSelfShiftU (Succ c) b of
     Refl -> Refl
@@ -1205,6 +1325,10 @@ substSelfShiftU c (UNom u) = case substSelfShiftU c u of
 substSelfShiftU c (UCase e alts) = case substSelfShiftU c e of
     Refl -> case substSelfShiftUs c alts of
         Refl -> Refl
+substSelfShiftU c (UCaseLit e _ alts def) = case substSelfShiftU c e of
+    Refl -> case substSelfShiftUs (Succ c) alts of
+        Refl -> case substSelfShiftU (Succ c) def of
+            Refl -> Refl
 substSelfShiftU c (UCaseR e alts) = case substSelfShiftU c e of
     Refl -> case substSelfShiftUs c alts of
         Refl -> Refl

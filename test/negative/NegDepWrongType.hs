@@ -6,10 +6,11 @@
 module NegDepWrongType where
 
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
-import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..), MatchFlag (..))
+import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), Ty (..))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
+import Data.Type.Equality ((:~:) (Refl))
 
 wrong ::
     HasType
@@ -20,6 +21,7 @@ wrong ::
 wrong =
     TyTLam
         WfKType
+        (KArr (KTm TyMatch Refl) (KVarT EHere) (KVarT EHere))
         ( TyLam
             (KVarT EHere)
             (TyVar EHere :: HasType sig [ETerm (TVar Zero), EType KType] (EVar Zero) (TVar (Succ Zero)))

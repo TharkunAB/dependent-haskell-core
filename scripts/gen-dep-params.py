@@ -7,7 +7,7 @@ from gen_dep_binders import under_binders
 from gen_dep_syntax import CTORS, STATIC_FIELDS
 
 TYPE = {
-    'N': 'Nat', 'Tags': 'List SlotTag', 'ExistsFlag': 'ExistsFlag', 'MatchFlag': 'MatchFlag',
+    'N': 'Nat', 'Tags': 'List SlotTag', 'ExistsFlag': 'ExistsFlag', 'MatchFlag': 'MatchFlag', 'RetVis': 'RetVis', 'UnliftedRep': 'UnliftedRep', 'PrimTy': 'PrimTy', 'PrimLit': 'PrimLit', 'PrimKeys': 'List PrimLit',
     'K': 'Kind', 'Ty': 'Ty', 'Co': 'Co', 'RCo': 'RCo', 'RArg': 'RArg', 'E': 'Expr',
     'Tys': 'List Ty', 'Cos': 'List Co', 'RArgs': 'List RArg', 'Es': 'List Expr',
 }
@@ -39,7 +39,6 @@ IFN = {
     'RCo': 'iterSubstRCo', 'RArg': 'iterSubstRArg', 'RArgs': 'iterSubstRArgs',
     'E': 'iterSubstE', 'Es': 'iterSubstEs',
 }
-SPFX = {'K': 'SK', 'Ty': 'STy', 'Co': 'SCo', 'RCo': 'SRCo', 'RArg': 'SRArg', 'E': 'SE'}
 
 ALL = ['K', 'Ty', 'Tys', 'Co', 'Cos', 'RCo', 'RArg', 'RArgs', 'E', 'Es']
 
@@ -116,6 +115,9 @@ import DHCore.Arith
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Reflect (shiftCohRepl (..), shiftReflect (..))
 import DHCore.Dep.Scoped
+import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Sig (Is(..))
+import Data.Fin.Dependent (finToNat(..))
 import DHCore.Dep.Syntax
 import DHCore.Type (shiftVar (..), thick (..))
 import Data.Kind (Type)
@@ -172,10 +174,11 @@ shiftUnreflect _ (TVar _) = Refl
 shiftUnreflect _ (TArr _ _ _) = Refl
 shiftUnreflect _ (TAll _ _ _) = Refl
 shiftUnreflect _ (TExists _ _ _) = Refl
-shiftUnreflect _ (TPi _ _) = Refl
+shiftUnreflect _ (TPi _ _ _) = Refl
 shiftUnreflect _ (TCoArr _ _ _) = Refl
 shiftUnreflect _ (TCon _) = Refl
 shiftUnreflect _ TMatchability = Refl
+shiftUnreflect _ (TPrim _) = Refl
 shiftUnreflect _ (TApp _ _) = Refl
 shiftUnreflect _ (TCast _ _) = Refl
 shiftUnreflect c (TPro _ _ _ fs) = case tagsTmTysShift c fs of
@@ -218,10 +221,11 @@ substUnreflect c k0 e0 (TVar x) ur = unreflectVar k0 e0 (thick c x) ur
 substUnreflect _ _ _ (TArr _ _ _) _ = Refl
 substUnreflect _ _ _ (TAll _ _ _) _ = Refl
 substUnreflect _ _ _ (TExists _ _ _) _ = Refl
-substUnreflect _ _ _ (TPi _ _) _ = Refl
+substUnreflect _ _ _ (TPi _ _ _) _ = Refl
 substUnreflect _ _ _ (TCoArr _ _ _) _ = Refl
 substUnreflect _ _ _ (TCon _) _ = Refl
 substUnreflect _ _ _ TMatchability _ = Refl
+substUnreflect _ _ _ (TPrim _) _ = Refl
 substUnreflect _ _ _ (TApp _ _) _ = Refl
 substUnreflect _ _ _ (TCast _ _) _ = Refl
 substUnreflect c k0 e0 (TPro _ _ _ fs) ur = case tagsTmTysSubst c (cohRepl k0 e0) fs of
@@ -486,10 +490,11 @@ substParamsUnreflectD _ _ (TVar _) = Refl
 substParamsUnreflectD _ _ (TArr _ _ _) = Refl
 substParamsUnreflectD _ _ (TAll _ _ _) = Refl
 substParamsUnreflectD _ _ (TExists _ _ _) = Refl
-substParamsUnreflectD _ _ (TPi _ _) = Refl
+substParamsUnreflectD _ _ (TPi _ _ _) = Refl
 substParamsUnreflectD _ _ (TCoArr _ _ _) = Refl
 substParamsUnreflectD _ _ (TCon _) = Refl
 substParamsUnreflectD _ _ TMatchability = Refl
+substParamsUnreflectD _ _ (TPrim _) = Refl
 substParamsUnreflectD _ _ (TApp _ _) = Refl
 substParamsUnreflectD _ _ (TCast _ _) = Refl
 substParamsUnreflectD d ts (TPro _ _ _ fs) = case tagsTmTysSubstParamsD d ts fs of
@@ -900,45 +905,44 @@ def gen_eq_iter():
             out.append(f"iterDistCons{sort} _ [] _ _ = Refl")
             out.append(f"iterDistCons{sort} d (_ : ts) a as = case iterDistCons{sort} (Succ d) ts a as of\n    Refl -> Refl\n")
 
-    # 2. substParamsEqIter* driven by Scoped*.
+    # Induct on the finite syntax checked at the declaration boundary.
+    scope = "(I.Bounds d (addNat d (lenTys ts)))"
     for sort in ALL:
-        X = TYPE[sort]
-        p = PFN[sort]; it = IFN[sort]
-        out.append(f"substParamsEqIter{sort} :: foreach (d :: Nat) (ts :: List Ty) (t :: {X}) -> AllCanon ts -> Scoped{sort} d (addNat d (lenTys ts)) t -> {p} d (idVarsPrefix d ts) t :~: {it} d ts t")
-        if sort in SORTS or sort in NOVAR_SORTS:
-            pf = SPFX[sort]
-            if sort == 'Ty':
-                out.append("substParamsEqIterTyD d ts (TVar x) ac (STyVar lt) = substParamsEqIterVar d ts x ac lt")
-            elif sort == 'Co':
-                out.append("substParamsEqIterCo d ts (CoVar x) _ (SCoVar lt) = substParamsEqIterCoVar d ts x lt")
-            elif sort == 'E':
-                out.append("substParamsEqIterE d ts (EVar x) _ (SEVar lt) = substParamsEqIterEVar d ts x lt")
-            fnname = "substParamsEqIterTyD" if sort == 'Ty' else f"substParamsEqIter{sort}"
-            if sort == 'Ty':
-                out[-2] = out[-2].replace("substParamsEqIterTy ::", "substParamsEqIterTyD ::")
-            for ctor, fields in CTORS[sort]:
-                t_pats = []; s_pats = []; calls = []; d_args = []
-                for k, (fs, b) in enumerate(fields):
-                    v = f"a{k}"
-                    t_pats.append(v)
-                    d_args.append(v)
-                    if fs in STATIC_FIELDS:
-                        continue
-                    pv = f"p{k}"
-                    s_pats.append(pv)
-                    cfn = "substParamsEqIterTyD" if fs == 'Ty' else f"substParamsEqIter{fs}"
-                    dd = under_binders(b)['d']
-                    calls.append(f"{cfn} {dd} ts {v} ac {pv}")
-                calls.append(f"iterDist{ctor} d ts {' '.join(d_args)}" if d_args else f"iterDist{ctor} d ts")
-                tx = f"({ctor} {' '.join(t_pats)})" if t_pats else ctor
-                sx = f"({pf}{ctor} {' '.join(s_pats)})" if s_pats else f"{pf}{ctor}"
-                acpat = 'ac' if s_pats else '_'
-                out.append(f"{fnname} d ts {tx} {acpat} {sx} = {nest(calls)}")
-        else:
+        raw = TYPE[sort]
+        p, it = PFN[sort], IFN[sort]
+        indexed = f"I.{raw} {scope}" if sort not in LISTS else f"List (I.{TYPE[LISTS[sort][0]]} {scope})"
+        fn = f"scopedIter{sort}"
+        if sort in ('K', 'Ty'):
+            entry = "substParamsEqIterTyD" if sort == 'Ty' else "substParamsEqIterK"
+            out.append(f"{entry} :: foreach (d :: Nat) (ts :: List Ty) (t :: {raw}) -> AllCanon ts -> Scoped{sort} d (addNat d (lenTys ts)) t -> {p} d (idVarsPrefix d ts) t :~: {it} d ts t")
+            out.append(f"{entry} d ts _ ac (I.Image{sort} (Is t) Refl) = {fn} d ts t ac\n")
+        v = f"(I.forget{sort} t)"
+        out.append(f"{fn} :: foreach (d :: Nat) (ts :: List Ty) (t :: {indexed}) -> AllCanon ts -> {p} d (idVarsPrefix d ts) {v} :~: {it} d ts {v}")
+        if sort in LISTS:
             el = LISTS[sort][0]
-            efn = "substParamsEqIterTyD" if el == 'Ty' else f"substParamsEqIter{el}"
-            out.append(f"substParamsEqIter{sort} d ts [] _ S{sort}Nil = case iterDistNil{sort} d ts of\n    Refl -> Refl")
-            out.append(f"substParamsEqIter{sort} d ts (a : as) ac (S{sort}Cons pa pas) = {nest([f'{efn} d ts a ac pa', f'substParamsEqIter{sort} d ts as ac pas', f'iterDistCons{sort} d ts a as'])}")
+            out.append(f"{fn} d ts [] _ = case iterDistNil{sort} d ts of\n    Refl -> Refl")
+            calls = [f"scopedIter{el} d ts x ac", f"{fn} d ts xs ac", f"iterDistCons{sort} d ts (I.forget{el} x) (I.forget{sort} xs)"]
+            out.append(f"{fn} d ts (x : xs) ac = {nest(calls)}")
+        else:
+            if sort in SORTS:
+                var = SORTS[sort][2]
+                callee = {"Ty": "Var", "Co": "CoVar", "E": "EVar"}[sort]
+                canon = " ac" if sort == 'Ty' else ""
+                out.append(f"{fn} d ts (I.{var} i) {canon.strip() or '_'} = substParamsEqIter{callee} d ts (finToNat i){canon} (I.finiteBound i)")
+            for ctor, fields in CTORS[sort]:
+                args = [f"x{k}" for k in range(len(fields))]
+                calls = []
+                projection = []
+                for x, (fs, depth) in zip(args, fields):
+                    if fs in STATIC_FIELDS:
+                        projection.append(x)
+                    else:
+                        calls.append(f"scopedIter{fs} {under_binders(depth)['d']} ts {x} ac")
+                        projection.append(f"(I.forget{fs} {x})")
+                canon = 'ac' if calls else '_'
+                calls.append(" ".join([f"iterDist{ctor} d ts", *projection]))
+                pat = f"(I.{ctor} {' '.join(args)})" if args else f"I.{ctor}"
+                out.append(f"{fn} d ts {pat} {canon} = {nest(calls)}")
         out.append("")
     out.append("-- | Top-level equivalence of 'substParamsKind' and 'iterSubstKind' on scoped kinds.")
     out.append("substParamsEqIterKind :: foreach (ts :: List Ty) (k :: Kind) -> AllCanon ts -> ScopedK Zero (lenTys ts) k -> substParamsKind ts k :~: iterSubstKind Zero ts k")

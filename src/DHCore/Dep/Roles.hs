@@ -274,6 +274,7 @@ bumpTy rt d t RNom rs = bumpTyAct rt d t RNom rs
 
 -- | Bump parameter roles for nominal demands inside a kind.
 bumpKind :: RoleTable -> Nat -> Kind -> List Role -> List Role
+bumpKind _ _ (KUnboxed _) rs = rs
 bumpKind _ _ KType rs = rs
 bumpKind rt d (KTy a) rs = bumpTy rt d a RNom rs
 bumpKind rt d (KFun m k1 k2) rs = bumpTy rt d m RNom (bumpKind rt (Succ d) k2 (bumpKind rt d k1 rs))
@@ -300,10 +301,11 @@ bumpApp _ d (TVar x) req rs = MkBumpSpine Nothing (bumpVar d x req rs)
 bumpApp rt d (TArr m a b) req rs = MkBumpSpine Nothing (bumpTy rt d m RNom (bumpTy rt d b req (bumpTy rt d a req rs)))
 bumpApp rt d (TAll m k b) req rs = MkBumpSpine Nothing (bumpTy rt d m RNom (bumpTy rt (Succ d) b req (bumpKind rt d k rs)))
 bumpApp rt d (TExists _ k b) req rs = MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpKind rt d k rs))
-bumpApp rt d (TPi a b) req rs = MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d a RNom rs))
+bumpApp rt d (TPi _ a b) req rs = MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d a RNom rs))
 bumpApp rt d (TCoArr t1 t2 b) req rs =
     MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs)))
 bumpApp _ _ TMatchability _ rs = MkBumpSpine Nothing rs
+bumpApp _ _ (TPrim _) _ rs = MkBumpSpine Nothing rs
 bumpApp rt _ (TCon dc) _ rs = MkBumpSpine (Just (rolesOf rt dc)) rs
 bumpApp rt d (TApp f a) req rs = bumpAppStep rt d a req (bumpApp rt d f req rs)
 bumpApp rt d (TCast t _) req rs = MkBumpSpine Nothing (bumpTy rt d t req rs)
@@ -338,11 +340,13 @@ bumpExpr rt d (EUnpackPack _ w e body) rs =
     bumpExpr rt (Succ (Succ d)) body (bumpExpr rt d e (bumpTy rt d w RNom rs))
 bumpExpr rt d (ECon _ _ _ _ xs _ es) rs = bumpExprs rt d es (bumpTys rt d xs RNom rs)
 bumpExpr rt d (ECaseMatch e _ m u) rs = bumpExpr rt d u (bumpExpr rt d m (bumpExpr rt d e rs))
+bumpExpr rt d (ECaseLit e _ _ alts def) rs = bumpExpr rt (Succ d) def (bumpExprs rt (Succ d) alts (bumpExpr rt d e rs))
 bumpExpr rt d (ECase e _ alts) rs = bumpExprs rt d alts (bumpExpr rt d e rs)
 bumpExpr rt d (ECaseR _ e _ _ alts) rs = bumpExprs rt d alts (bumpExpr rt d e rs)
 bumpExpr rt d (ELet _ a b) rs = bumpExpr rt (Succ d) b (bumpExpr rt d a rs)
 bumpExpr rt d (EFix _ e) rs = bumpExpr rt (Succ d) e rs
 bumpExpr rt d (ETy t) rs = bumpTy rt d t RNom rs
+bumpExpr _ _ (ELit _) rs = rs
 bumpExpr _ _ (EAbsurd _ _) rs = rs
 
 -- | 'bumpExpr' on a list of expressions.
@@ -514,6 +518,7 @@ bumpTyMono rt d t RNom rs = bumpTyActMono rt d t RNom rs
 
 -- | Monotonicity of 'bumpKind'.
 bumpKindMono :: foreach (rt :: RoleTable) (d :: Nat) (k :: Kind) (rs :: List Role) -> RolesLe rs (bumpKind rt d k rs)
+bumpKindMono _ _ (KUnboxed _) rs = rolesLeRefl rs
 bumpKindMono _ _ KType rs = rolesLeRefl rs
 bumpKindMono rt d (KTy a) rs = bumpTyMono rt d a RNom rs
 bumpKindMono rt d (KFun m k1 k2) rs =
@@ -540,7 +545,7 @@ bumpTyActMono rt d (TAll m k b) req rs =
     rolesLeTrans (rolesLeTrans (bumpKindMono rt d k rs) (bumpTyMono rt (Succ d) b req (bumpKind rt d k rs))) (bumpTyMono rt d m RNom (bumpTy rt (Succ d) b req (bumpKind rt d k rs)))
 bumpTyActMono rt d (TExists _ k b) req rs =
     rolesLeTrans (bumpKindMono rt d k rs) (bumpTyMono rt (Succ d) b req (bumpKind rt d k rs))
-bumpTyActMono rt d (TPi a b) req rs =
+bumpTyActMono rt d (TPi _ a b) req rs =
     rolesLeTrans (bumpTyMono rt d a RNom rs) (bumpTyMono rt (Succ d) b req (bumpTy rt d a RNom rs))
 bumpTyActMono rt d (TCoArr t1 t2 b) req rs =
     rolesLeTrans
@@ -550,6 +555,7 @@ bumpTyActMono rt d (TCoArr t1 t2 b) req rs =
             (bumpTyMono rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs)))
         )
 bumpTyActMono _ _ TMatchability _ rs = rolesLeRefl rs
+bumpTyActMono _ _ (TPrim _) _ rs = rolesLeRefl rs
 bumpTyActMono _ _ (TCon _) _ rs = rolesLeRefl rs
 bumpTyActMono rt d (TApp f a) req rs =
     bumpAppMonoStep rt d a req rs (bumpApp rt d f req rs) (bumpTyActMono rt d f req rs)
@@ -598,6 +604,9 @@ bumpExprMono rt d (ECon _ _ _ _ xs _ es) rs =
 bumpExprMono rt d (ECaseMatch e _ m u) rs =
     let rs1 = bumpExpr rt d e rs
      in rolesLeTrans (bumpExprMono rt d e rs) (rolesLeTrans (bumpExprMono rt d m rs1) (bumpExprMono rt d u (bumpExpr rt d m rs1)))
+bumpExprMono rt d (ECaseLit e _ _ alts def) rs =
+    let rs1 = bumpExpr rt d e rs
+     in rolesLeTrans (bumpExprMono rt d e rs) (rolesLeTrans (bumpExprsMono rt (Succ d) alts rs1) (bumpExprMono rt (Succ d) def (bumpExprs rt (Succ d) alts rs1)))
 bumpExprMono rt d (ECase e _ alts) rs =
     rolesLeTrans (bumpExprMono rt d e rs) (bumpExprsMono rt d alts (bumpExpr rt d e rs))
 bumpExprMono rt d (ECaseR _ e _ _ alts) rs =
@@ -606,6 +615,7 @@ bumpExprMono rt d (ELet _ a b) rs =
     rolesLeTrans (bumpExprMono rt d a rs) (bumpExprMono rt (Succ d) b (bumpExpr rt d a rs))
 bumpExprMono rt d (EFix _ e) rs = bumpExprMono rt (Succ d) e rs
 bumpExprMono rt d (ETy t) rs = bumpTyMono rt d t RNom rs
+bumpExprMono _ _ (ELit _) rs = rolesLeRefl rs
 bumpExprMono _ _ (EAbsurd _ _) rs = rolesLeRefl rs
 
 -- | Monotonicity of 'bumpExprs'.
@@ -735,6 +745,7 @@ bumpKindLe ::
     RolesLe rs rs' ->
     RoleKind rt' (prependNom d rs') k ->
     RolesLe (bumpKind rt d k rs) rs'
+bumpKindLe _ _ (KUnboxed _) _ _ le RKUnboxed = le
 bumpKindLe _ _ KType _ _ le RKType = le
 bumpKindLe rt d (KTy a) rs rtle le (RKTy ra) = bumpTyLe rt d a RNom rs rtle le RGNom ra
 bumpKindLe rt d (KFun m k1 k2) rs rtle le (RKFun rm rk1 rk2) =
@@ -820,13 +831,15 @@ bumpTyActLe rt d t req rs np rtle le greq ok = case ok of
     RTExists rk rb -> case t of
         TExists _ k b -> bumpTyLe rt (Succ d) b req (bumpKind rt d k rs) rtle (bumpKindLe rt d k rs rtle le rk) greq rb
     RTPi ra rb -> case t of
-        TPi a b -> bumpTyLe rt (Succ d) b req (bumpTy rt d a RNom rs) rtle (bumpTyLe rt d a RNom rs rtle le RGNom ra) greq rb
+        TPi _ a b -> bumpTyLe rt (Succ d) b req (bumpTy rt d a RNom rs) rtle (bumpTyLe rt d a RNom rs rtle le RGNom ra) greq rb
     RTCoArr r1 r2 rb -> case t of
         TCoArr t1 t2 b ->
             let le1 = bumpTyLe rt d t1 RNom rs rtle le RGNom r1
                 rs1 = bumpTy rt d t1 RNom rs
                 le2 = bumpTyLe rt d t2 RNom rs1 rtle le1 RGNom r2
              in bumpTyLe rt (Succ d) b req (bumpTy rt d t2 RNom rs1) rtle le2 greq rb
+    RTPrim -> case t of
+        TPrim _ -> le
     RTCon -> case t of
         TCon _ -> le
     RTApp rf ra -> case t of
@@ -912,6 +925,11 @@ bumpExprLe rt d (ECaseMatch e _ m u) rs rtle le (RECaseMatch re rm ru) =
         le1 = bumpExprLe rt d e rs rtle le re
         le2 = bumpExprLe rt d m rs1 rtle le1 rm
      in bumpExprLe rt d u (bumpExpr rt d m rs1) rtle le2 ru
+bumpExprLe rt d (ECaseLit e _ _ alts def) rs rtle le (RECaseLit re ralts rf) =
+    let rs1 = bumpExpr rt d e rs
+        le1 = bumpExprLe rt d e rs rtle le re
+        le2 = bumpExprsLe rt (Succ d) alts rs1 rtle le1 ralts
+     in bumpExprLe rt (Succ d) def (bumpExprs rt (Succ d) alts rs1) rtle le2 rf
 bumpExprLe rt d (ECase e _ alts) rs rtle le (RECase re ralts) =
     bumpExprsLe rt d alts (bumpExpr rt d e rs) rtle (bumpExprLe rt d e rs rtle le re) ralts
 bumpExprLe rt d (ECaseR _ e _ _ alts) rs rtle le (RECaseR re ralts) =
@@ -920,6 +938,7 @@ bumpExprLe rt d (ELet _ a b) rs rtle le (RELet ra rb) =
     bumpExprLe rt (Succ d) b (bumpExpr rt d a rs) rtle (bumpExprLe rt d a rs rtle le ra) rb
 bumpExprLe rt d (EFix _ e) rs rtle le (REFix re) = bumpExprLe rt (Succ d) e rs rtle le re
 bumpExprLe rt d (ETy t) rs rtle le (RETy rt0) = bumpTyLe rt d t RNom rs rtle le RGNom rt0
+bumpExprLe _ _ (ELit _) _ _ le RELit = le
 bumpExprLe _ _ (EAbsurd _ _) _ _ le REAbsurd = le
 
 -- | 'bumpExprs' stays below any sound role table.
@@ -1083,6 +1102,7 @@ bumpKindOk ::
     RolesLe (bumpKind rt d k rs) rsFin ->
     RoleKind rt (prependNom d rsFin) k
 bumpKindOk _ _ KType _ _ _ WfKType _ = RKType
+bumpKindOk _ _ (KTy (TPrim _)) _ _ _ WfKPrimIndex _ = RKTy RTPrim
 bumpKindOk rt d (KTy a) rs sh cl (WfKTy ha) le =
     RKTy (bumpTyOk rt d a RNom rs sh cl ha le)
 bumpKindOk rt d (KFun m k1 k2) rs sh cl (WfKFun km wk1 wk2 _) le =
@@ -1185,6 +1205,12 @@ bumpAppOk _ d (TVar x) req rs _ cl hk le = case hk of
         ExRoleGe lr g -> BARPlain (RTVar lr g)
     KVarO l -> case lookupBumpVar d x req rs cl l le of
         ExRoleGe lr g -> BARPlain (RTVar lr g)
+bumpAppOk rt d (TArr m a (TPrim p)) req rs sh cl (KArrPrim km ha) le =
+    let rs1 = bumpTy rt d a req rs
+        rs2 = bumpTy rt d (TPrim p) req rs1
+        le2 = rolesLeTrans (bumpTyMono rt d m RNom rs2) le
+        le1 = rolesLeTrans (bumpTyMono rt d (TPrim p) req rs1) le2
+     in BARPlain (RTArr (bumpTyOk rt d m RNom rs2 sh cl km le) (bumpTyOk rt d a req rs sh cl ha le1) RTPrim)
 bumpAppOk rt d (TArr m a b) req rs sh cl (KArr km ha hb) le =
     let rs1 = bumpTy rt d a req rs
         rs2 = bumpTy rt d b req rs1
@@ -1215,7 +1241,7 @@ bumpAppOk rt d (TExists _ k b) req rs sh cl (KExists wk hb) le =
                 (bumpKindOk rt d k rs sh cl wk le1)
                 (bumpTyOk rt (Succ d) b req rs1 sh (CLCons cl) hb le)
             )
-bumpAppOk rt d (TPi a b) req rs sh cl (KPi ha hb) le =
+bumpAppOk rt d (TPi _ a b) req rs sh cl (KPi _ ha hb) le =
     let rs1 = bumpTy rt d a RNom rs
         le1 = rolesLeTrans (bumpTyMono rt (Succ d) b req rs1) le
      in BARPlain
@@ -1235,6 +1261,7 @@ bumpAppOk rt d (TCoArr t1 t2 b) req rs sh cl (KCoArr h1 h2 hb) le =
                 (bumpTyOk rt (Succ d) b req rs2 sh (CLCons cl) hb le)
             )
 bumpAppOk _ _ TMatchability _ _ _ _ KMatchability _ = BARPlain RTMatchability
+bumpAppOk _ _ (TPrim _) _ _ _ _ KPrim _ = BARPlain RTPrim
 bumpAppOk rt _ (TCon dc) _ _ sh _ (KCon ld) _ = case shapeLookupAny sh ld of
     ShapeLookup lr _ -> case rolesOfLookup rt lr of
         Refl -> BARCon (Is2 dc []) lr RATNil Refl
@@ -1313,7 +1340,7 @@ bumpExprOk _ d (EVar x) rs _ cl he le = case he of
         ExRoleGe lr g -> REVar lr g
 bumpExprOk rt d (ELam _ b) rs sh cl (TyLam _ hb _) le =
     RELam (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
-bumpExprOk rt d (ELamR _ b) rs sh cl (TyLamR _ hb) le =
+bumpExprOk rt d (ELamR _ b) rs sh cl (TyLamR _ _ hb) le =
     RELamR (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
 bumpExprOk rt d (EApp f a) rs sh cl he le =
     let rs1 = bumpExpr rt d f rs
@@ -1327,7 +1354,7 @@ bumpExprOk rt d (EApp f a) rs sh cl he le =
                 REApp
                     (bumpExprOk rt d f rs sh cl hf le1)
                     (bumpExprOk rt d a rs1 sh cl ha le)
-bumpExprOk rt d (ETLam _ b) rs sh cl (TyTLam _ hb) le =
+bumpExprOk rt d (ETLam _ b) rs sh cl (TyTLam _ _ hb) le =
     RETLam (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
 bumpExprOk rt d (ETApp e t) rs sh cl (TyTApp he ht) le =
     let rs1 = bumpExpr rt d e rs
@@ -1335,12 +1362,16 @@ bumpExprOk rt d (ETApp e t) rs sh cl (TyTApp he ht) le =
      in RETApp
             (bumpExprOk rt d e rs sh cl he le1)
             (bumpTyOk rt d t RNom rs1 sh cl ht le)
-bumpExprOk rt d (ECoLam _ _ b) rs sh cl (TyCoLam _ _ hb) le =
+bumpExprOk rt d (ECoLam _ _ b) rs sh cl (TyCoLam _ _ _ hb) le =
     RECoLam (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
 bumpExprOk rt d (ECoApp f _) rs sh cl (TyCoApp hf _) le =
     RECoApp (bumpExprOk rt d f rs sh cl hf le)
+bumpExprOk rt d (ECast e _) rs sh cl (TyCastPrim he _) le =
+    RECast (bumpExprOk rt d e rs sh cl he le)
 bumpExprOk rt d (ECast e _) rs sh cl (TyCast he _ _) le =
     RECast (bumpExprOk rt d e rs sh cl he le)
+bumpExprOk rt d (ECastR e _) rs sh cl (TyCastRPrim he _) le =
+    RECastR (bumpExprOk rt d e rs sh cl he le)
 bumpExprOk rt d (ECastR e _) rs sh cl (TyCastR he _ _) le =
     RECastR (bumpExprOk rt d e rs sh cl he le)
 bumpExprOk rt d (EPack _ w e) rs sh cl (TyPack _ hw he) le =
@@ -1370,6 +1401,12 @@ bumpExprOk rt d (ECaseMatch e _ m u) rs sh cl (TyCaseMatch he _ hm hu) le =
         le2 = rolesLeTrans (bumpExprMono rt d u rs2) le
         le1 = rolesLeTrans (bumpExprMono rt d m rs1) le2
      in RECaseMatch (bumpExprOk rt d e rs sh cl he le1) (bumpExprOk rt d m rs1 sh cl hm le2) (bumpExprOk rt d u rs2 sh cl hu le)
+bumpExprOk rt d (ECaseLit e _ _ alts def) rs sh cl (TyCaseLit he _ _ ds hf) le =
+    let rs1 = bumpExpr rt d e rs
+        rs2 = bumpExprs rt (Succ d) alts rs1
+        le2 = rolesLeTrans (bumpExprMono rt (Succ d) def rs2) le
+        le1 = rolesLeTrans (bumpExprsMono rt (Succ d) alts rs1) le2
+     in RECaseLit (bumpExprOk rt d e rs sh cl he le1) (bumpLitBranches rt (Succ d) alts rs1 sh (CLCons cl) ds le2) (bumpExprOk rt (Succ d) def rs2 sh (CLCons cl) hf le)
 bumpExprOk rt d (ECase e _ alts) rs sh cl (TyCase he _ _ _ altsOk) le =
     let rs1 = bumpExpr rt d e rs
         le1 = rolesLeTrans (bumpExprsMono rt d alts rs1) le
@@ -1391,6 +1428,7 @@ bumpExprOk rt d (ELet _ a b) rs sh cl (TyLet _ ha hb _) le =
 bumpExprOk rt d (EFix _ e) rs sh cl (TyFix _ he) le =
     REFix (bumpExprOk rt (Succ d) e rs sh (CLCons cl) he le)
 bumpExprOk _ _ (ETy _) _ _ _ he _ = case he of {}
+bumpExprOk _ _ (ELit _) _ _ _ TyLit _ = RELit
 bumpExprOk _ _ (EAbsurd _ _) _ _ _ (TyAbsurd _ _ _) _ = REAbsurd
 
 -- | Soundness of 'bumpTys' on existential arguments from 'SlotsOk'.
@@ -1652,3 +1690,19 @@ inferLeastRoles sig ws =
                     HasLeastRoles
                         fp
                         (MkLeastRoles (stepDeclsOk fp sig fp shFp shFp ws (roleTableLeRefl fp)) (\ok' -> isLe ok'))
+
+-- | Infer nominal roles in each typed literal alternative.
+bumpLitBranches ::
+    foreach (rt :: RoleTable) (d :: Nat) (alts :: List Expr) (rs :: List Role) ->
+    ShapeDecls sig rt ->
+    CtxLen g (prependNom d rsFin) ->
+    LitBranches sig g ks alts r ->
+    RolesLe (bumpExprs rt d alts rs) rsFin ->
+    RoleExprs rt (prependNom d rsFin) alts
+bumpLitBranches _ _ [] _ _ _ LBNil _ = REsNil
+bumpLitBranches rt d (alt : alts) rs sh cl (LBCons halt rest) le =
+    let rs1 = bumpExpr rt d alt rs
+        le1 = rolesLeTrans (bumpExprsMono rt d alts rs1) le
+     in REsCons
+            (bumpExprOk rt d alt rs sh cl halt le1)
+            (bumpLitBranches rt d alts rs1 sh cl rest le)

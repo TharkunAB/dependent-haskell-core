@@ -989,6 +989,14 @@ two incremental slices:
 * **Slice 8f: Scope-indexed syntax migration (`Fin n`).**
   * Migrate `Ty`, `Co`, `RCo`, `Expr`, and their operations to `Fin n` scope-indexed de Bruijn syntax (see "Switching to scope-indexed syntax" below), making scoping structural and removing the separate `Scoped*` proofs.
 
+The current 8d/8e/8f checkpoint checks required and invisible retained
+binders, concrete signed and character literal cases, and ordinary and
+retained case congruence. It stores finite variable positions in declaration
+and expression syntax. It proves that finite substitution and weakening
+project to their raw operations. Extend the finite representation through
+the remaining judgments and reductions. General lexical existential
+opening still depends on transport of an arbitrary packaged witness.
+
 ## Slice 9: Full GHC dependent Core extensions
 
 * **Slice 9a: Representational equality constraints (`~R#` / `Coercible`) and coercion binders.**

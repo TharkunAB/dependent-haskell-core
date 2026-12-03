@@ -52,7 +52,8 @@ import DHCore.Dep.Syntax
 import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))
 import Data.Decision (Dec (..), absurd)
 import Data.Kind (Type)
-import Data.List.Thinning.Dependent (shiftVarMonoLtE)
+import Data.Void (Void)
+import Data.List.Thinning.Dependent (shiftVarMonoLtE, thickLtE)
 import Data.Nat.Dependent (LE (..), LTNat, Nat (..))
 import Data.Nat.Order.Dependent (Neq (..), decNeq, invLTSucc, ltZeroSucc)
 import qualified Data.Nat.Order.Dependent as Ord
@@ -198,6 +199,33 @@ def eqs(lemma, sort, rhs_of, head, varcase):
         res.append(f"{lemma}{sort} {head} {sort}Nil = {sort}Nil")
         res.append(f"{lemma}{sort} {head} ({sort}Cons p q) = {sort}Cons ({rhs_of(el, 0, 'p')}) ({rhs_of(sort, 0, 'q')})")
     return res
+# Adjacent cutoffs shift a fresh term to the same syntax.
+out.extend(["-- | Two adjacent cutoffs act alike on every other variable.",
+            "adjacentShiftVar :: Neq c y -> shiftVar (Succ c) y :~: shiftVar c y",
+            "adjacentShiftVar (NeqLt (LESucc LEZero)) = Refl",
+            "adjacentShiftVar (NeqLt (LESucc (LESucc p))) = case adjacentShiftVar (NeqLt (LESucc p)) of Refl -> Refl",
+            "adjacentShiftVar (NeqGt (LESucc LEZero)) = Refl",
+            "adjacentShiftVar (NeqGt (LESucc (LESucc p))) = case adjacentShiftVar (NeqGt (LESucc p)) of Refl -> Refl", ""])
+for sort in ALL:
+    shift = fn(sort, 'shift')
+    out.append("-- | Moving a shift across a fresh position preserves its result.")
+    out.append(f"adjacentShift{sort} :: Fresh{sort} c t -> {shift} (Succ c) t :~: {shift} c t")
+    if sort in SORTS:
+        out.append(f"adjacentShift{sort} ({PFX[sort]}Var neq) = case adjacentShiftVar neq of Refl -> Refl")
+    if sort in CTORS:
+        for ctor, fields in CTORS[sort]:
+            parts = [(fs, f'p{i}') for i, (fs, _) in enumerate(fields) if fs not in STATIC_FIELDS]
+            args = ' '.join(v for _, v in parts)
+            head = f'({PFX[sort]}{ctor} {args})' if parts else PFX[sort]+ctor
+            rhs = 'Refl'
+            for fs, v in reversed(parts):
+                rhs = f'case adjacentShift{fs} {v} of\n    Refl -> ' + rhs.replace('\n','\n    ')
+            out.append(f'adjacentShift{sort} {head} = {rhs}')
+    else:
+        element = LISTS[sort][0]
+        out.append(f'adjacentShift{sort} {sort}Nil = Refl')
+        out.append(f'adjacentShift{sort} ({sort}Cons p ps) = case adjacentShift{element} p of\n    Refl -> case adjacentShift{sort} ps of\n        Refl -> Refl')
+    out.append('')
 # freshShift: FreshX x t -> FreshX (shiftVar c x) (shiftX c t)
 for sort in ALL:
     sh = fn(sort, 'shift'); X = TYPE[sort]
@@ -287,37 +315,135 @@ for sort in ALL:
         out.append(f"freshSubst{sort} _ [] _ _ {sort}Nil = {sort}Nil")
         out.append(f"freshSubst{sort} c (a : as) lt fr ({sort}Cons p q) = {sort}Cons (freshSubst{el} c a lt fr p) (freshSubst{sort} c as lt fr q)")
     out.append("")
-def nest(calls, final, depth=1):
-    """Nested matches on Maybe results: each call must give Just."""
-    if not calls:
-        return final
-    ind = '    ' * depth
-    call, pat = calls[0]
-    return f"case {call} of\n{ind}Just {pat} -> {nest(calls[1:], final, depth + 1)}\n{ind}Nothing -> Nothing"
-# freshDec: decide the judgment
+# Boolean freshness gives mkRetFun reducible formation equations. Its decision
+# also carries the existing judgment or a refutation of that judgment.
+out.extend(r'''
+-- | A freshness decision and the evidence for its Boolean result.
+data FreshDecision (b :: Bool) (p :: Type) where
+    ProvenFresh :: p -> FreshDecision True p
+    Mentioned :: (p -> Void) -> FreshDecision False p
+
+-- | Freshness of a variable index.
+freshIndex :: Nat -> Nat -> Bool
+freshIndex Zero Zero = False
+freshIndex Zero (Succ _) = True
+freshIndex (Succ _) Zero = True
+freshIndex (Succ x) (Succ y) = freshIndex x y
+
+-- | Decide a variable's freshness and retain its Boolean result.
+indexDecision :: foreach (x :: Nat) (y :: Nat) -> FreshDecision (freshIndex x y) (Neq x y)
+indexDecision Zero Zero = Mentioned neqIrrefl
+indexDecision Zero (Succ _) = ProvenFresh (NeqLt ltZeroSucc)
+indexDecision (Succ _) Zero = ProvenFresh (NeqGt ltZeroSucc)
+indexDecision (Succ x) (Succ y) = case indexDecision x y of
+    ProvenFresh (NeqLt p) -> ProvenFresh (NeqLt (LESucc p))
+    ProvenFresh (NeqGt p) -> ProvenFresh (NeqGt (LESucc p))
+    Mentioned refute -> Mentioned (\q -> refute (neqPred q))
+
+-- | All the children of a constructor must be fresh.
+freshBoth :: Bool -> Bool -> Bool
+freshBoth False _ = False
+freshBoth True b = b
+'''.splitlines())
+
+def freshness_rows(sort):
+    """List each raw constructor, its retained children, and the proof constructor."""
+    if sort not in CTORS:
+        element = LISTS[sort][0]
+        return [
+            ("[]", [], [], sort + "Nil"),
+            (":", ["a", "as"], [(element, 0, "a"), (sort, 0, "as")], sort + "Cons"),
+        ]
+    rows = []
+    for ctor, fields in CTORS[sort]:
+        args = []
+        children = []
+        for i, (field_sort, binders) in enumerate(fields):
+            if field_sort in STATIC_FIELDS:
+                args.append("_")
+            else:
+                arg = f"a{i}"
+                args.append(arg)
+                children.append((field_sort, binders, arg))
+        rows.append((ctor, args, children, PFX[sort] + ctor))
+    return rows
+
+
+def con_app(constructor, args):
+    if constructor == ":":
+        return f"({args[0]} : {args[1]})"
+    if not args:
+        return constructor
+    return "(" + " ".join([constructor, *args]) + ")"
+
+
 for sort in ALL:
-    X = TYPE[sort]
-    out.append(f"-- | {'Decide whether a variable is fresh.' if sort=='Ty' else chr(39)+'freshDecTy'+chr(39)+' for '+X+'.'}")
-    out.append(f"freshDec{sort} :: foreach (x :: Nat) (t :: {X}) -> Maybe (Fresh{sort} x t)")
-    if sort in SORTS or sort in NOVAR_SORTS:
-        if sort in SORTS:
-            V = SORTS[sort][2]
-            out.append(f"freshDec{sort} x ({V} y) = " + nest([("neqDec x y", "n")], f"Just ({PFX[sort]}Var n)"))
-        for ctor, fields in CTORS[sort]:
-            args = []; calls = []; ps = []
-            for k, (fs, b) in enumerate(fields):
-                if fs in STATIC_FIELDS:
-                    args.append('_'); continue
-                args.append(f"a{k}"); ps.append(f"p{k}")
-                calls.append((f"freshDec{fs} {under_binders(b)['x']} a{k}", f"p{k}"))
-            pat = f"({ctor} {' '.join(args)})" if args else ctor
-            res_con = f"({PFX[sort]}{ctor} {' '.join(ps)})" if ps else f"{PFX[sort]}{ctor}"
-            out.append(f"freshDec{sort} x {pat} = " + nest(calls, f"Just {res_con}"))
-    else:
-        el = LISTS[sort][0]
-        out.append(f"freshDec{sort} _ [] = Just {sort}Nil")
-        out.append(f"freshDec{sort} x (a : as) = " + nest([(f"freshDec{el} x a", "p"), (f"freshDec{sort} x as", "q")], f"Just ({sort}Cons p q)"))
+    out.append(f"-- | The free-variable test for {TYPE[sort]}.")
+    out.append(f"freshFlag{sort} :: Nat -> {TYPE[sort]} -> Bool")
+    if sort in SORTS:
+        out.append(f"freshFlag{sort} x ({SORTS[sort][2]} y) = freshIndex x y")
+    for ctor, args, children, _ in freshness_rows(sort):
+        calls = [
+            f"freshFlag{child} {under_binders(binders)['x']} {arg}"
+            for child, binders, arg in children
+        ]
+        result = calls[-1] if calls else "True"
+        for call in reversed(calls[:-1]):
+            result = f"freshBoth ({call}) ({result})"
+        index = "x" if calls else "_"
+        out.append(f"freshFlag{sort} {index} {con_app(ctor, args)} = {result}")
     out.append("")
+
+
+for sort in ALL:
+    out.append(f"-- | Decide freshness and retain its Boolean result for {TYPE[sort]}.")
+    out.append(f"freshDecision{sort} :: foreach (x :: Nat) (t :: {TYPE[sort]}) -> FreshDecision (freshFlag{sort} x t) (Fresh{sort} x t)")
+    rows = freshness_rows(sort)
+    if sort in SORTS:
+        rows.insert(0, (SORTS[sort][2], ["y"], [("Index", 0, "y")], PFX[sort] + "Var"))
+    for ctor, args, children, proof in rows:
+        names = [f"p{i}" for i in range(len(children))]
+        result = "ProvenFresh " + con_app(proof, names)
+        for i, (child, binders, arg) in reversed(list(enumerate(children))):
+            decide = "indexDecision" if child == "Index" else "freshDecision" + child
+            projection = ["_"] * len(children)
+            projection[i] = "p"
+            result = (
+                f"case {decide} {under_binders(binders)['x']} {arg} of\n"
+                f"    Mentioned refute -> Mentioned (\\{con_app(proof, projection)} -> refute p)\n"
+                f"    ProvenFresh {names[i]} -> " + result.replace("\n", "\n    ")
+            )
+        index = "x" if children else "_"
+        out.append(f"freshDecision{sort} {index} {con_app(ctor, args)} = {result}")
+    out.append("")
+    out.append(f"-- | Decide whether an index is fresh in {TYPE[sort]}.")
+    out.append(f"freshDec{sort} :: foreach (x :: Nat) (t :: {TYPE[sort]}) -> Maybe (Fresh{sort} x t)")
+    out.append(f"freshDec{sort} x t = case freshDecision{sort} x t of")
+    out.extend(["    ProvenFresh proof -> Just proof", "    Mentioned _ -> Nothing", ""])
+
+
+# A substitution above x cannot remove occurrences of x from the body.
+for sort in ALL:
+    out.append(f"-- | Reflect freshness below a substitution cutoff in {TYPE[sort]}.")
+    out.append(f"unsubstFresh{sort} :: foreach (x :: Nat) (c :: Nat) (s :: Repl) (t :: {TYPE[sort]}) -> LTNat x c -> Fresh{sort} x ({fn(sort, 'subst')} c s t) -> Fresh{sort} x t")
+    if sort in SORTS:
+        proof = PFX[sort] + "Var"
+        out.extend([
+            f"unsubstFresh{sort} x _ _ ({SORTS[sort][2]} y) lt fresh = case Ord.tri x y of",
+            f"    Ord.TriLt p -> {proof} (NeqLt p)",
+            f"    Ord.TriGt _ eq le -> {proof} (NeqGt (Ord.triGtToLt eq le))",
+            f"    Ord.TriEq Refl -> case thickLtE lt of Refl -> case fresh of {proof} n -> neqIrrefl n",
+        ])
+    for ctor, args, children, proof in freshness_rows(sort):
+        names = [f"p{i}" for i in range(len(children))]
+        calls = []
+        for (child, binders, arg), name in zip(children, names):
+            env = under_binders(binders)
+            calls.append(f"(unsubstFresh{child} {env['x']} {env['c']} {env['s']} {arg} {env['lt']} {name})")
+        indices, order = ("x c s", "lt") if children else ("_ _ _", "_")
+        out.append(f"unsubstFresh{sort} {indices} {con_app(ctor, args)} {order} {con_app(proof, names)} = " + " ".join([proof, *calls]))
+    out.append("")
+
 
 EQ_HEADER = r"""{-# LANGUAGE DependentTypes #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
@@ -331,6 +457,7 @@ table of the constructors.
 module DHCore.Dep.Eq (
     eqKind,
     eqMatchFlag (..),
+    eqRetVis (..),
     eqTags,
     eqTy,
     eqTys,
@@ -343,6 +470,8 @@ module DHCore.Dep.Eq (
     eqEs,
 ) where
 
+import DHCore.Dep.Prim (eqUnliftedRep, eqPrimTy, eqPrimLit)
+import DHCore.Dep.PrimCase (eqPrimKeys)
 import DHCore.Dep.Syntax
 import DHCore.Type (decEqNat)
 import Data.Decision (Dec (..))
@@ -354,6 +483,12 @@ eqKind :: foreach (a :: Kind) (b :: Kind) -> Maybe (a :~: b)
 eqKind = eqK
 
 -- | Syntactic equality of literal matchability flags.
+eqRetVis :: foreach (a :: RetVis) (b :: RetVis) -> Maybe (a :~: b)
+eqRetVis Required Required = Just Refl
+eqRetVis Specified Specified = Just Refl
+eqRetVis Inferred Inferred = Just Refl
+eqRetVis _ _ = Nothing
+
 eqMatchFlag :: foreach (a :: MatchFlag) (b :: MatchFlag) -> Maybe (a :~: b)
 eqMatchFlag Matchable Matchable = Just Refl
 eqMatchFlag Unmatchable Unmatchable = Just Refl
@@ -422,171 +557,76 @@ SCOPED_HEADER = r"""{-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | Scope bounds for the kinds, types, coercions and expressions of the
-second kernel. @ScopedTy d n t@ says that every free type or term variable
-in @t@ is strictly below @n@ and every free coercion variable is strictly
-below @d@.
-
-scripts/gen-dep-fresh.py generates this module (argument @scoped@) from
-the table of the constructors.
--}
+-- | Declaration scope evidence and its forcing functions.
+-- See Note [Bounds of declaration syntax] in DHCore.Dep.Indexed.
 module DHCore.Dep.Scoped (
-    ScopedK (..),
-    ScopedTy (..),
-    ScopedTys (..),
-    ScopedCo (..),
-    ScopedCos (..),
-    ScopedRCo (..),
-    ScopedRArg (..),
-    ScopedRArgs (..),
-    ScopedE (..),
-    ScopedEs (..),
-    checkScopedK,
-    checkScopedTy,
-    checkScopedTys,
-    checkScopedCo,
-    checkScopedCos,
-    checkScopedRCo,
-    checkScopedRArg,
-    checkScopedRArgs,
-    checkScopedE,
-    checkScopedEs,
-    scopedKSize,
-    scopedTySize,
-    scopedTysSize,
-    scopedCoSize,
-    scopedCosSize,
-    scopedRCoSize,
-    scopedRArgSize,
-    scopedRArgsSize,
-    scopedESize,
-    scopedEsSize,
+{exports}
 ) where
 
-import DHCore.Arith (LE (..), LTNat, ltZeroSucc)
+import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Sig (Is(..))
 import DHCore.Dep.Syntax
+import Data.Fin.Dependent (Fin(..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:)(Refl))
 import GHC.List (List)
 
--- | Decide @x < n@.
-decLtNat :: foreach (x :: Nat) (n :: Nat) -> Maybe (LTNat x n)
-decLtNat _ Zero = Nothing
-decLtNat Zero (Succ _) = Just ltZeroSucc
-decLtNat (Succ x) (Succ n) = case decLtNat x n of
-    Just le -> Just (LESucc le)
-    Nothing -> Nothing
+-- | Force a finite variable up to its outermost binder.
+positionSize :: Fin n -> Int
+positionSize FZ = 1
+positionSize (FS i) = 1 + positionSize i
 
--- | Force an order proof.
-leSize :: LE a b -> Int
-leSize LEZero = 1
-leSize (LESucc l) = 1 + leSize l
+-- | Recover the scoped type of a retained index kind.
+indexTypeScope :: ScopedK d n (KTy t) -> ScopedTy d n t
+indexTypeScope (I.ImageK (Is k) eq) = scopedIndex k eq
 
+scopedIndex :: foreach (k :: I.Kind (I.Bounds d n)) -> I.forgetK k :~: KTy t -> ScopedTy d n t
+scopedIndex (I.KTy t) Refl = I.ImageTy (Is t) Refl
+scopedIndex I.KType eq = case eq of {}
+scopedIndex (I.KUnboxed _) eq = case eq of {}
+scopedIndex (I.KFun _ _ _) eq = case eq of {}
 """
-SPFX = {'K': 'SK', 'Ty': 'STy', 'Co': 'SCo', 'RCo': 'SRCo', 'RArg': 'SRArg', 'E': 'SE'}
+
 
 def scoped_module():
     res = []
-    # 1. Data declarations
+    exports = ["indexTypeScope"]
     for sort in ALL:
-        X = TYPE[sort]
-        res.append(f"-- | Scope bound for {X}: type/term variables below @n@, coercion variables below @d@.")
-        res.append(f"type Scoped{sort} :: Nat -> Nat -> {X} -> Type")
-        res.append(f"data Scoped{sort} d n t where")
-        if sort in SORTS or sort in NOVAR_SORTS:
-            pf = SPFX[sort]
-            if sort in SORTS:
-                V = SORTS[sort][2]
-                bound = 'd' if sort == 'Co' else 'n'
-                res.append(f"    {pf}Var :: LTNat x {bound} -> Scoped{sort} d n ({V} x)")
-            for ctor, fields in CTORS[sort]:
-                prems = []
-                args = []
-                for k, (fs, b) in enumerate(fields):
-                    v = f"a{k}"
-                    args.append(v)
-                    if fs in STATIC_FIELDS:
-                        continue
-                    dd = under_binders(b)['d']
-                    nn = under_binders(b)['n']
-                    prems.append(f"Scoped{fs} {dd} {nn} {v}")
-                head = f"({ctor} {' '.join(args)})" if args else ctor
-                typ = " -> ".join(prems + [f"Scoped{sort} d n {head}"])
-                res.append(f"    {pf}{ctor} :: {typ}")
-        else:
+        raw = TYPE[sort]
+        indexed = f"I.{raw} s" if sort not in LISTS else f"List (I.{TYPE[LISTS[sort][0]]} s)"
+        exports.extend([f"Scoped{sort}", f"checkScoped{sort}", f"scoped{sort}Size"])
+        res.extend([
+            f"-- | A scoped {raw} together with its raw projection.",
+            f"type Scoped{sort} :: Nat -> Nat -> {raw} -> Type",
+            f"type Scoped{sort} d n = I.Image{sort} (I.Bounds d n)",
+            "",
+            f"-- | Check the scope of a raw {raw}.",
+            f"checkScoped{sort} :: foreach (d :: Nat) (n :: Nat) (t :: {raw}) -> Maybe (Scoped{sort} d n t)",
+            f"checkScoped{sort} = I.elaborate{sort}",
+            "",
+            f"-- | Force the checked {raw} and its equality proof.",
+            f"scoped{sort}Size :: Scoped{sort} d n t -> Int",
+            f"scoped{sort}Size (I.Image{sort} (Is t) Refl) = size{sort} t",
+            "",
+            f"size{sort} :: {indexed} -> Int",
+        ])
+        if sort in LISTS:
             el = LISTS[sort][0]
-            res.append(f"    S{sort}Nil :: Scoped{sort} d n []")
-            res.append(f"    S{sort}Cons :: Scoped{el} d n a -> Scoped{sort} d n as -> Scoped{sort} d n (a : as)")
-        res.append("")
-
-    # 2. Checkers
-    def nest_chk(fields, ctor_name, depth=1):
-        if not fields:
-            return f"Just {ctor_name}"
-        ind = '    ' * depth
-        fs, v, b, pvar = fields[0]
-        dd = under_binders(b)['d']
-        nn = under_binders(b)['n']
-        return f"case checkScoped{fs} {dd} {nn} {v} of\n{ind}Just {pvar} -> {nest_chk(fields[1:], f'({ctor_name} {pvar})', depth + 1)}\n{ind}Nothing -> Nothing"
-
-    for sort in ALL:
-        X = TYPE[sort]
-        res.append(f"-- | Decide 'Scoped{sort}'.")
-        res.append(f"checkScoped{sort} :: foreach (d :: Nat) (n :: Nat) (t :: {X}) -> Maybe (Scoped{sort} d n t)")
-        if sort in SORTS or sort in NOVAR_SORTS:
-            pf = SPFX[sort]
-            if sort in SORTS:
-                V = SORTS[sort][2]
-                bound = 'd' if sort == 'Co' else 'n'
-                res.append(f"checkScoped{sort} d n ({V} x) = case decLtNat x {bound} of")
-                res.append(f"    Just lt -> Just ({pf}Var lt)")
-                res.append(f"    Nothing -> Nothing")
-            for ctor, fields in CTORS[sort]:
-                pats = []
-                chks = []
-                for k, (fs, b) in enumerate(fields):
-                    if fs in STATIC_FIELDS:
-                        pats.append('_')
-                    else:
-                        v = f"a{k}"
-                        pats.append(v)
-                        chks.append((fs, v, b, f"p{k}"))
-                px = f"({ctor} {' '.join(pats)})" if pats else ctor
-                dpat = 'd' if chks else '_'
-                npat = 'n' if chks else '_'
-                res.append(f"checkScoped{sort} {dpat} {npat} {px} = " + nest_chk(chks, f"{pf}{ctor}"))
+            res.append(f"size{sort} [] = 1")
+            res.append(f"size{sort} (x : xs) = 1 + size{el} x + size{sort} xs")
         else:
-            el = LISTS[sort][0]
-            res.append(f"checkScoped{sort} _ _ [] = Just S{sort}Nil")
-            res.append(f"checkScoped{sort} d n (a : as) = " + nest_chk([(el, 'a', 0, 'pa'), (sort, 'as', 0, 'pas')], f"S{sort}Cons"))
-        res.append("")
-
-    # 3. Forcers
-    for sort in ALL:
-        res.append(f"-- | Force a 'Scoped{sort}' derivation.")
-        res.append(f"scoped{sort}Size :: Scoped{sort} d n t -> Int")
-        if sort in SORTS or sort in NOVAR_SORTS:
-            pf = SPFX[sort]
             if sort in SORTS:
-                res.append(f"scoped{sort}Size ({pf}Var lt) = 1 + leSize lt")
+                var = SORTS[sort][2]
+                res.append(f"size{sort} (I.{var} i) = 1 + positionSize i")
             for ctor, fields in CTORS[sort]:
-                pvs = []
-                terms = ["1"]
-                for k, (fs, _) in enumerate(fields):
-                    if fs in STATIC_FIELDS:
-                        continue
-                    pv = f"p{k}"
-                    pvs.append(pv)
-                    terms.append(f"scoped{fs}Size {pv}")
-                pat = f"({pf}{ctor} {' '.join(pvs)})" if pvs else f"{pf}{ctor}"
-                res.append(f"scoped{sort}Size {pat} = " + " + ".join(terms))
-        else:
-            el = LISTS[sort][0]
-            res.append(f"scoped{sort}Size S{sort}Nil = 1")
-            res.append(f"scoped{sort}Size (S{sort}Cons p ps) = 1 + scoped{el}Size p + scoped{sort}Size ps")
+                args = ["_" if fs in STATIC_FIELDS else f"x{k}" for k, (fs, _) in enumerate(fields)]
+                terms = [f"size{fs} x{k}" for k, (fs, _) in enumerate(fields) if fs not in STATIC_FIELDS]
+                pat = f"(I.{ctor} {' '.join(args)})" if args else f"I.{ctor}"
+                res.append(f"size{sort} {pat} = " + " + ".join(["1", *terms]))
         res.append("")
+    return SCOPED_HEADER.replace("{exports}", "\n".join(f"    {e}," for e in exports)) + "\n" + "\n".join(res)
 
-    return SCOPED_HEADER + "\n".join(res)
 
 import sys
 if sys.argv[1:] == ['eq']:

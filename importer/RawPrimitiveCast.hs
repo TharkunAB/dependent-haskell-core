@@ -1,0 +1,107 @@
+{-# LANGUAGE GADTs #-}
+
+-- | Check expression casts against their Core endpoints and runtime representations.
+module RawPrimitiveCast (main) where
+
+import Control.Monad (unless)
+import Control.Monad.IO.Class (liftIO)
+import DHCore.Dep.Check (Checked (..), CoSynth (..), checkClosed, checkRolesOf, coSynth, synth, wfSig)
+import DHCore.Dep.Prim (PrimTy (..), intLit)
+import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), Ty (..))
+import DHCore.Dep.Typing (Entry (ECoer), HasType (TyCastRPrim, TyLam, TyLit), RCoHas (RCRefl))
+import DHCore.DepImport (Binding (..), Imported (..), importBinds)
+import Data.List (isPrefixOf)
+import Data.Maybe (isNothing)
+import Data.Nat.Dependent (Nat (Zero))
+import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
+import GHC.Builtin.WiredIn.Prim (charPrimTy, intPrimTy)
+import GHC.Builtin.WiredIn.Types (boolTy, intDataCon, manyDataConTy)
+import qualified GHC.Core as Core
+import GHC.Core.Coercion (mkReflCo, mkUnivCo)
+import GHC.Core.DataCon (dataConWorkId)
+import GHC.Core.Lint (lintExpr)
+import GHC.Core.TyCo.Rep (Role (Representational), UnivCoProvenance (PluginProv))
+import GHC.Core.Utils (exprType)
+import GHC.Data.FastString (fsLit)
+import GHC.Driver.Config.Core.Lint (initLintConfig)
+import GHC.Driver.Session (DynFlags)
+import GHC.Types.Id (mkSysLocal)
+import GHC.Types.Literal (mkLitIntUnchecked)
+import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
+import GHC.Utils.Outputable (showSDocUnsafe, vcat)
+import System.Environment (getArgs)
+
+main :: IO ()
+main = do
+    [libdir] <- getArgs
+    runGhc (Just libdir) $ do
+        flags <- getSessionDynFlags
+        _ <- setSessionDynFlags flags
+        liftIO (checkCasts flags)
+
+-- | Exercise the importer before simplification can discard a reflexive cast.
+checkCasts :: DynFlags -> IO ()
+checkCasts flags = do
+    [arg, top, boxed] <- take 3 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'p'
+    let outer = mkSysLocal (fsLit "outer") arg manyDataConTy boolTy
+        rhs e = Core.Lam outer e
+        int = Core.Lit (mkLitIntUnchecked (-7))
+        intRefl = mkReflCo Representational intPrimTy
+        cross = mkUnivCo (PluginProv "primitive cast test") [] Representational intPrimTy charPrimTy
+        translate label e =
+            let b = mkSysLocal (fsLit label) top manyDataConTy (exprType e)
+             in case importBinds [Core.NonRec b e] of
+                    Right (Imported sig [Binding _ ty out]) -> pure (sig, ty, out)
+                    Right _ -> fail (label ++ ": expected one imported binding")
+                    Left err -> fail (label ++ ": " ++ err)
+        reject label reason e = do
+            (_, _, out) <- translate label e
+            case out of
+                Left err | reason `isPrefixOf` err -> pure ()
+                _ -> fail (label ++ ": unexpected translation " ++ show out)
+        reflRhs = rhs (Core.Cast int intRefl)
+    case lintExpr (initLintConfig flags []) reflRhs of
+        Just errs -> fail (showSDocUnsafe (vcat (foldr (:) [] errs)))
+        Nothing -> pure ()
+    (sig, ty, out) <- translate "sameRep" reflRhs
+    case (ty, out) of
+        (Right expected, Right e@(ELam _ (ECastR (ELit l) (RCoRefl (TPrim PInt))))) | l == intLit (-7) ->
+            case checkClosed sig e of
+                Just (Checked _ actual (TyLam _ (TyCastRPrim TyLit RCRefl) _)) | actual == expected -> pure ()
+                _ -> fail "sameRep: the kernel rejected the checked Int# cast"
+        _ -> fail ("sameRep: unexpected translation " ++ show (ty, out))
+
+    -- An unsupported boxed Int field must not invalidate another binding.
+    let boxedRhs = rhs (Core.App (Core.Var (dataConWorkId intDataCon)) int)
+        boxedId = mkSysLocal (fsLit "boxed") boxed manyDataConTy (exprType boxedRhs)
+        leafId = mkSysLocal (fsLit "leaf") top manyDataConTy (exprType reflRhs)
+    case importBinds [Core.NonRec boxedId boxedRhs, Core.NonRec leafId reflRhs] of
+        Right (Imported s [Binding _ (Left err) _, Binding _ (Right expected) (Right leaf)])
+            | "value type requires a lifted representation:" `isPrefixOf` err
+            , Just (Checked _ actual _) <- checkClosed s leaf
+            , actual == expected ->
+                pure ()
+        _ -> fail "boxed: the unsupported Int field invalidated the primitive leaf"
+
+    -- The evidence itself is valid. Its source disagrees with the operand.
+    reject "wrongOperand" "cast operand differs from the coercion source:" (rhs (Core.Cast (Core.Var outer) intRefl))
+    reject "wrongRep" "cast endpoints require the same runtime representation:" (rhs (Core.Cast int cross))
+
+    let wrongPrim = ECastR (ELit (intLit (-7))) (RCoRefl (TPrim PChar))
+    unless (case checkClosed [] wrongPrim of Nothing -> True; Just _ -> False) $
+        fail "wrongPrim: the kernel accepted Int# with Char# evidence"
+    -- An impossible given makes the endpoint equation available to coSynth.
+    -- The term checker still checks the representation of both endpoints.
+    case wfSig [] of
+        Just ws -> do
+            let cr = checkRolesOf [] ws
+                g = [ECoer (TPrim PInt) (TPrim PChar)]
+                given = CoVar Zero
+                e = ELit (intLit (-7))
+            case coSynth [] cr g given of
+                Just (CoSynth (TPrim PInt) (TPrim PChar) _) -> pure ()
+                _ -> fail "assumedRep: the test context lost its coercion assumption"
+            unless (isNothing (synth [] cr g (ECast e given)) && isNothing (synth [] cr g (ECastR e (RCoSub given)))) $
+                fail "assumedRep: the kernel accepted a cast between distinct representations"
+        Nothing -> fail "assumedRep: the empty signature is ill formed"
+    putStrLn "PASS raw primitive cast, mismatched operand, and representation change"

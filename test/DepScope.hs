@@ -1,0 +1,43 @@
+{-# LANGUAGE DependentTypes #-}
+
+-- | Raw syntax at declaration and local binder boundaries.
+module DepScope (scopeTests) where
+
+import DHCore.Dep.Check (checkRCoClosed)
+import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Scoped (checkScopedTy, scopedTySize)
+import DHCore.Dep.Sig (Is (..))
+import qualified DHCore.Dep.Syntax as R
+import Data.Maybe (isNothing)
+import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
+
+-- | Each accepted expression must project back to precisely its input.
+roundTrip :: Nat -> Nat -> R.Expr -> Bool
+roundTrip d n e = case I.elaborateE d n e of
+    Just (I.ImageE (Is tree) Refl) -> I.forgetE tree == e
+    Nothing -> False
+
+-- | Scope tests for local binders and declaration parameters.
+scopeTests :: [(String, Bool)]
+scopeTests =
+    [
+        ( "last finite type position"
+        , case checkScopedTy Zero (Succ (Succ Zero)) (R.TVar (Succ Zero)) of
+            Just tree -> scopedTySize tree > 0
+            Nothing -> False
+        )
+    , ("reject a free index in closed reflexive role evidence", isNothing (checkRCoClosed [] (R.RCoRefl (R.TVar Zero))))
+    , ("reject type position at its bound", isNothing (checkScopedTy Zero (Succ Zero) (R.TVar (Succ Zero))))
+    , ("reject declaration coercion inside reflexivity", isNothing (I.elaborateCo Zero (Succ Zero) (R.CoRefl rawType)))
+    , ("allow local coercion under a declaration binder", roundTrip Zero (Succ Zero) (R.ETLam R.KType rawApp))
+    , ("reject coercion referring past a local binder", isNothing (I.elaborateE Zero (Succ Zero) (R.ETLam R.KType (R.ECoApp (R.EVar Zero) (R.CoVar (Succ Zero))))))
+    , ("two binders in an unpack body", roundTrip Zero Zero (R.EUnpackPack R.TMatchability R.TMatchability flag (R.EVar (Succ Zero))))
+    , ("unpack metadata remains in the outer scope", isNothing (I.elaborateE Zero Zero (R.EUnpackPack (R.TVar Zero) R.TMatchability flag (R.EVar (Succ Zero)))))
+    , ("literal branches bind the observed scrutinee", roundTrip Zero Zero (R.ECaseLit flag R.TMatchability [] [R.EVar Zero] (R.EVar Zero)))
+    , ("literal result annotation remains in the outer scope", isNothing (I.elaborateE Zero Zero (R.ECaseLit flag (R.TVar Zero) [] [] (R.EVar Zero))))
+    ]
+  where
+    flag = R.EMatch R.Matchable
+    rawApp = R.ECoApp (R.EVar Zero) (R.CoVar Zero)
+    rawType = R.TTm rawApp

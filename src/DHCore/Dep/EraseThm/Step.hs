@@ -46,15 +46,17 @@ import DHCore.Dep.Context (Is (..), lookupVal)
 import DHCore.Dep.Ends (coRight (..), conEndOf (..), nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight (..))
 import DHCore.Dep.EraseThm.Runtime
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftInstRTerm, shiftShiftRTerm, substSubstRTerm)
+import DHCore.Dep.Prim (PrimLit)
+import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..), lookupUnique, slotOrder (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), Step (..), Value (..), applyOrd (..))
 import DHCore.Dep.Syntax (
-    MatchFlag (..),
     Co (..),
     ConSpine (..),
     Expr (..),
     Kind (..),
-    RCo (RCoCoInst, RCoCod, RCoDom, RCoInst, RCoInstArr, RCoInstK, RCoInstR, RCoPiDom, RCoSub, RCoSym, RCoTrans),
+    MatchFlag (..),
+    RCo (RCoCoInst, RCoFunDom, RCoFunInst, RCoInst, RCoInstArr, RCoInstK, RCoSub, RCoSym, RCoTrans),
     Repl (..),
     SlotTag (..),
     Ty (..),
@@ -77,6 +79,7 @@ import DHCore.Dep.Typing (
     AltsROk (..),
     Entry (..),
     HasType (..),
+    LitBranches (..),
     Lookup (..),
     LookupEntry (..),
     Sig,
@@ -89,6 +92,19 @@ import Data.Nat.Order.Dependent (LE (..), LTNat)
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
+
+-- | Erasure uses only the operand derivation of a cast.
+type CastOperand :: Sig -> List Entry -> Expr -> Type
+data CastOperand sig g e where
+    CastOperand :: HasType sig g e t -> CastOperand sig g e
+
+nominalOperand :: HasType sig g (ECast e co) t -> CastOperand sig g e
+nominalOperand (TyCast de _ _) = CastOperand de
+nominalOperand (TyCastPrim de _) = CastOperand de
+
+representationalOperand :: HasType sig g (ECastR e co) t -> CastOperand sig g e
+representationalOperand (TyCastR de _ _) = CastOperand de
+representationalOperand (TyCastRPrim de _) = CastOperand de
 
 {- Note [Type erasure with value type lambdas]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -118,12 +134,14 @@ eraseTerm (ECoLam _ _ b) = RCoLam (eraseTerm b)
 eraseTerm (ECoApp f _) = RCoApp (eraseTerm f)
 eraseTerm (ECast e _) = eraseTerm e
 eraseTerm (ECastR e _) = eraseTerm e
+eraseTerm (ELit l) = RLit l
 eraseTerm (EMatch m) = RCon Zero (matchFlagTag m) [] []
 eraseTerm (EPack _ _ payload) = eraseTerm payload
 eraseTerm (EUnpackPack _ _ payload body) =
     RLet (eraseTerm payload) (substRTerm (Succ Zero) RAbsurd (eraseTerm body))
 eraseTerm (ECon d i _ ord _ _ es) = RCon (Succ d) i ord (eraseTerms es)
 eraseTerm (ECaseMatch e _ m u) = RCase (eraseTerm e) [eraseTerm m, eraseTerm u]
+eraseTerm (ECaseLit e _ keys arms def) = RCaseLit (eraseTerm e) keys (eraseTerms arms) (eraseTerm def)
 eraseTerm (ECase e _ alts) = RCase (eraseTerm e) (eraseTerms alts)
 eraseTerm (ECaseR _ e _ _ alts) = RCaseR (eraseTerm e) (eraseTerms alts)
 eraseTerm (ELet _ e b) = RLet (eraseTerm e) (eraseTerm b)
@@ -154,6 +172,7 @@ data RValue r where
     RVLam :: RValue (RLam b)
     RVBox :: RValue (RBox b)
     RVCoLam :: RValue (RCoLam b)
+    RVLit :: RValue (RLit lit)
     RVCon :: RValue (RCon d i ord es)
 
 -- | Single-step call-by-name operational semantics of the erased calculus.
@@ -165,6 +184,8 @@ data RStep r r' where
     RSAppL :: RStep f f' -> RStep (RApp f e) (RApp f' e)
     RSUnboxCong :: RStep e e' -> RStep (RUnbox e) (RUnbox e')
     RSCoAppCong :: RStep f f' -> RStep (RCoApp f) (RCoApp f')
+    RSCaseLitScrut :: RStep e e' -> RStep (RCaseLit e keys arms def) (RCaseLit e' keys arms def)
+    RSLitCase :: RStep (RCaseLit (RLit l) keys arms def) (substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def))
     RSCaseScrut :: RStep e e' -> RStep (RCase e alts) (RCase e' alts)
     RSCase :: Lookup alts i alt -> RStep (RCase (RCon d i ord es) alts) (rApplyOrd ord alt es)
     RSCaseRScrut :: RStep e e' -> RStep (RCaseR e alts) (RCaseR e' alts)
@@ -200,6 +221,7 @@ eraseShift c (ECoApp f _) = case eraseShift c f of Refl -> Refl
 eraseShift c (ECast e _) = eraseShift c e
 eraseShift c (ECastR e _) = eraseShift c e
 eraseShift _ (EMatch _) = Refl
+eraseShift _ (ELit _) = Refl
 eraseShift c (EPack _ _ payload) = eraseShift c payload
 eraseShift c (EUnpackPack _ _ payload body) = case eraseShift c payload of
     Refl -> case eraseShift (Succ (Succ c)) body of
@@ -209,6 +231,9 @@ eraseShift c (ECon _ _ _ _ _ _ es) = case eraseShiftEs c es of Refl -> Refl
 eraseShift c (ECaseMatch e _ m u) = case eraseShift c e of
     Refl -> case eraseShift c m of
         Refl -> case eraseShift c u of Refl -> Refl
+eraseShift c (ECaseLit e _ _ arms def) = case eraseShift c e of
+    Refl -> case eraseShiftEs (Succ c) arms of
+        Refl -> case eraseShift (Succ c) def of Refl -> Refl
 eraseShift c (ECase e _ alts) = case eraseShift c e of
     Refl -> case eraseShiftEs c alts of Refl -> Refl
 eraseShift c (ECaseR _ e _ _ alts) = case eraseShift c e of
@@ -250,6 +275,7 @@ eraseSubst c r (ECoApp f _) = case eraseSubst c r f of Refl -> Refl
 eraseSubst c r (ECast e _) = eraseSubst c r e
 eraseSubst c r (ECastR e _) = eraseSubst c r e
 eraseSubst _ _ (EMatch _) = Refl
+eraseSubst _ _ (ELit _) = Refl
 eraseSubst c r (EPack _ _ payload) = eraseSubst c r payload
 eraseSubst c (Repl rt rc re) (EUnpackPack _ _ payload body) = case eraseSubst c (Repl rt rc re) payload of
     Refl -> case eraseSubst (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero (Repl rt rc re))) body of
@@ -262,6 +288,10 @@ eraseSubst c r (ECon _ _ _ _ _ _ es) = case eraseSubstEs c r es of Refl -> Refl
 eraseSubst c r (ECaseMatch e _ m u) = case eraseSubst c r e of
     Refl -> case eraseSubst c r m of
         Refl -> case eraseSubst c r u of Refl -> Refl
+eraseSubst c r@(Repl _ _ re) (ECaseLit e _ _ arms def) = case eraseSubst c r e of
+    Refl -> case eraseSubstEs (Succ c) (shiftRepl Zero r) arms of
+        Refl -> case eraseSubst (Succ c) (shiftRepl Zero r) def of
+            Refl -> case eraseShift Zero re of Refl -> Refl
 eraseSubst c r (ECase e _ alts) = case eraseSubst c r e of
     Refl -> case eraseSubstEs c r alts of Refl -> Refl
 eraseSubst c r (ECaseR _ e _ _ alts) = case eraseSubst c r e of
@@ -289,6 +319,8 @@ erasePushEsOrd ::
     SlotsOk sig g slots xs kos es ts ->
     eraseTerms (pushEsOrd (slotOrder slots) j co xs0 k kos es kos0 es0) :~: eraseTerms es
 erasePushEsOrd [] _ _ _ _ _ _ _ _ SlotsNil = Refl
+erasePushEsOrd (SEx (KUnboxed _) : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+    erasePushEsOrd slots j co xs0 k kos es kos0 es0 rest
 erasePushEsOrd (SEx KType : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
     erasePushEsOrd slots j co xs0 k kos es kos0 es0 rest
 erasePushEsOrd (SEx (KTy _) : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
@@ -309,6 +341,8 @@ erasePushEsOrdR ::
     SlotsOk sig g slots xs kos es ts ->
     eraseTerms (pushEsOrdR (slotOrder slots) j rco xs0 k kos es kos0 es0) :~: eraseTerms es
 erasePushEsOrdR [] _ _ _ _ _ _ _ _ SlotsNil = Refl
+erasePushEsOrdR (SEx (KUnboxed _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
+    erasePushEsOrdR slots j rco xs0 k kos es kos0 es0 rest
 erasePushEsOrdR (SEx KType : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
     erasePushEsOrdR slots j rco xs0 k kos es kos0 es0 rest
 erasePushEsOrdR (SEx (KTy _) : slots) j rco xs0 k kos es kos0 es0 (SlotsEx _ rest) =
@@ -329,6 +363,8 @@ eraseApplyOrd ::
     SlotsOk sig g slots xs kos es ts ->
     eraseTerm (applyOrd (slotOrder slots) alt xs kos es) :~: rApplyOrd (slotOrder slots) (eraseTerm alt) (eraseTerms es)
 eraseApplyOrd [] _ [] [] [] SlotsNil = Refl
+eraseApplyOrd (SEx (KUnboxed _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
+    eraseApplyOrd slots (ETApp alt x) xs kos es rest
 eraseApplyOrd (SEx KType : slots) alt (x : xs) kos es (SlotsEx _ rest) =
     eraseApplyOrd slots (ETApp alt x) xs kos es rest
 eraseApplyOrd (SEx (KTy _) : slots) alt (x : xs) kos es (SlotsEx _ rest) =
@@ -423,7 +459,7 @@ irrelSubst c s (EVar x) ai (TyVarR l) = irrelSubstVar c x s ai l (\case {}) (\ca
 irrelSubst c s (EVar x) ai (TyVarTR l) = irrelSubstVar c x s ai l (\case {}) (\case {})
 irrelSubst c s (ELam _ b) ai (TyLam _ db _) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
-irrelSubst c s (ELamR _ b) ai (TyLamR _ db) =
+irrelSubst c s (ELamR _ b) ai (TyLamR _ _ db) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
 irrelSubst c s (EApp f e) ai (TyApp df de) =
     case irrelSubst c s f ai df of
@@ -431,17 +467,20 @@ irrelSubst c s (EApp f e) ai (TyApp df de) =
 irrelSubst c s (EApp f e) ai (TyAppR df de) =
     case irrelSubst c s f ai df of
         Refl -> case irrelSubst c s e ai de of Refl -> Refl
-irrelSubst c s (ETLam _ b) ai (TyTLam _ db) =
+irrelSubst c s (ETLam _ b) ai (TyTLam _ _ db) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
 irrelSubst c s (ETApp e _) ai (TyTApp de _) =
     case irrelSubst c s e ai de of Refl -> Refl
-irrelSubst c s (ECoLam _ _ b) ai (TyCoLam _ _ db) =
+irrelSubst c s (ECoLam _ _ b) ai (TyCoLam _ _ _ db) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) b (atIrrelStep ai) db of Refl -> Refl
 irrelSubst c s (ECoApp f _) ai (TyCoApp df _) =
     case irrelSubst c s f ai df of Refl -> Refl
+irrelSubst c s (ECast e _) ai (TyCastPrim de _) = irrelSubst c s e ai de
 irrelSubst c s (ECast e _) ai (TyCast de _ _) = irrelSubst c s e ai de
+irrelSubst c s (ECastR e _) ai (TyCastRPrim de _) = irrelSubst c s e ai de
 irrelSubst c s (ECastR e _) ai (TyCastR de _ _) = irrelSubst c s e ai de
 irrelSubst _ _ (EMatch _) _ TyMatch = Refl
+irrelSubst _ _ (ELit _) _ TyLit = Refl
 irrelSubst c s (EPack _ _ payload) ai (TyPack _ _ dp) = irrelSubst c s payload ai dp
 irrelSubst c s (EUnpackPack _ _ payload body) ai (TyUnpackPack _ (TyPack _ _ dp) db) = case irrelSubst c s payload ai dp of
     Refl -> case substSubstRTerm (Succ Zero) (Succ c) (LESucc LEZero) (shiftRTerm Zero s) RAbsurd (eraseTerm body) of
@@ -454,6 +493,9 @@ irrelSubst c s (ECaseMatch e _ m u) ai (TyCaseMatch de _ dm du) =
     case irrelSubst c s e ai de of
         Refl -> case irrelSubst c s m ai dm of
             Refl -> case irrelSubst c s u ai du of Refl -> Refl
+irrelSubst c s (ECaseLit e _ _ arms def) ai (TyCaseLit de _ _ ds dd) = case irrelSubst c s e ai de of
+    Refl -> case irrelLitArms (Succ c) (shiftRTerm Zero s) arms (atIrrelStep ai) ds of
+        Refl -> case irrelSubst (Succ c) (shiftRTerm Zero s) def (atIrrelStep ai) dd of Refl -> Refl
 irrelSubst c s (ECase e _ alts) ai (TyCase de _ _ _ ok) =
     case irrelSubst c s e ai de of
         Refl -> case irrelSubstAlts c s alts ai ok of Refl -> Refl
@@ -467,6 +509,16 @@ irrelSubst c s (EFix _ e) ai (TyFix _ de) =
     case irrelSubst (Succ c) (shiftRTerm Zero s) e (atIrrelStep ai) de of Refl -> Refl
 irrelSubst _ _ (EAbsurd _ _) _ TyAbsurd{} = Refl
 irrelSubst _ _ (ETy _) _ d = case d of {}
+
+-- | Replacing an irrelevant binder leaves every literal alternative unchanged.
+irrelLitArms ::
+    foreach (c :: Nat) (s :: RTerm) (arms :: List Expr) ->
+    AtIrrel g c ->
+    LitBranches sig g ks arms t ->
+    substRTerms c s (eraseTerms arms) :~: substRTerms c RAbsurd (eraseTerms arms)
+irrelLitArms _ _ [] _ LBNil = Refl
+irrelLitArms c s (b : bs) ir (LBCons db rest) = case irrelSubst c s b ir db of
+    Refl -> case irrelLitArms c s bs ir rest of Refl -> Refl
 
 -- | Irrelevance on the field expressions of a constructor application.
 irrelSubstSlots ::
@@ -517,8 +569,10 @@ eraseValue VTLam = RVBox
 eraseValue VCoLam = RVCoLam
 eraseValue VMatch = RVCon
 eraseValue (VCastR CRVMatch) = RVCon
+eraseValue VLit = RVLit
 eraseValue VCon = RVCon
 eraseValue (VPack vp) = eraseValue vp
+eraseValue (VCastR CRVLit) = RVLit
 eraseValue (VCastR (CRVPack vp)) = eraseValue vp
 eraseValue (VCastR (CRVLam LVLam)) = RVLam
 eraseValue (VCastR (CRVLam LVLamR)) = RVLam
@@ -532,6 +586,7 @@ rValueNoStep :: RValue r -> RStep r r' -> Absurd
 rValueNoStep RVLam st = case st of {}
 rValueNoStep RVBox st = case st of {}
 rValueNoStep RVCoLam st = case st of {}
+rValueNoStep RVLit st = case st of {}
 rValueNoStep RVCon st = case st of {}
 
 -- | Determinism of the runtime step relation.
@@ -548,6 +603,10 @@ rStepUnique (RSCoAppCong st) RSCoBeta = case rValueNoStep RVCoLam st of {}
 rStepUnique (RSAppL s1) (RSAppL s2) = case rStepUnique s1 s2 of Refl -> Refl
 rStepUnique (RSUnboxCong s1) (RSUnboxCong s2) = case rStepUnique s1 s2 of Refl -> Refl
 rStepUnique (RSCoAppCong s1) (RSCoAppCong s2) = case rStepUnique s1 s2 of Refl -> Refl
+rStepUnique (RSCaseLitScrut s1) (RSCaseLitScrut s2) = case rStepUnique s1 s2 of Refl -> Refl
+rStepUnique RSLitCase RSLitCase = Refl
+rStepUnique RSLitCase (RSCaseLitScrut st) = case rValueNoStep RVLit st of {}
+rStepUnique (RSCaseLitScrut st) RSLitCase = case rValueNoStep RVLit st of {}
 rStepUnique (RSCaseScrut s1) (RSCaseScrut s2) = case rStepUnique s1 s2 of Refl -> Refl
 rStepUnique (RSCase _) (RSCaseScrut st) = case rValueNoStep RVCon st of {}
 rStepUnique (RSCaseScrut st) (RSCase _) = case rValueNoStep RVCon st of {}
@@ -616,6 +675,7 @@ headCastWeight (EApp f _) = doubleNat (headCastWeight f)
 headCastWeight (ETApp e _) = doubleNat (headCastWeight e)
 headCastWeight (ECoApp f _) = doubleNat (headCastWeight f)
 headCastWeight (ECaseMatch e _ _ _) = headCastWeight e
+headCastWeight (ECaseLit e _ _ _ _) = headCastWeight e
 headCastWeight (ECase e _ _) = headCastWeight e
 headCastWeight (ECaseR _ e _ _ _) = headCastWeight e
 headCastWeight _ = Zero
@@ -661,7 +721,7 @@ eraseStepW sig e d st = case st of
             Refl -> SimOneW RSBeta
     STBeta -> case e of
         ETApp (ETLam _ b) t -> case d of
-            TyTApp (TyTLam _ db) _ -> case eraseSubst Zero (typeRepl t) b of
+            TyTApp (TyTLam _ _ db) _ -> case eraseSubst Zero (typeRepl t) b of
                 Refl -> case irrelSubst Zero (eraseTerm (replE (typeRepl t))) b (AtIrrelType EHere) db of
                     Refl -> SimOneW RSUnbox
     SCoBeta -> case e of
@@ -686,14 +746,16 @@ eraseStepW sig e d st = case st of
                 SimZeroW Refl lt -> SimZeroW Refl (doubleLT lt)
                 SimOneW rs -> SimOneW (RSCoAppCong rs)
     SCastCong st' -> case e of
-        ECast e0 _ -> case d of
-            TyCast de _ _ -> case eraseStepW sig e0 de st' of
+        ECast e0 _ -> case nominalOperand d of
+            CastOperand de -> case eraseStepW sig e0 de st' of
                 SimZeroW Refl lt -> SimZeroW Refl (LESucc (LESucc lt))
                 SimOneW rs -> SimOneW rs
     SCastLam _ -> case e of
         ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
     SCastMatch -> case e of
         ECast (EMatch _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
+    SCastLit -> case e of
+        ECast (ELit _) _ -> SimZeroW Refl (ltStep1 (Succ Zero))
     SCastPack _ -> case e of
         ECast (EPack _ _ payload) _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight payload)))
     SUnpackPack -> case e of
@@ -707,22 +769,22 @@ eraseStepW sig e d st = case st of
     SCastCon _ -> case e of
         ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
     SPush _ -> case e of
-        ECast (ECon _ j _ _ xs kos es) co -> case d of
-            TyCast (TyCon ld lc _ slotsOk) _ _ -> case conSlotsVal sig ld lc of
+        ECast (ECon _ j _ _ xs kos es) co -> case nominalOperand d of
+            CastOperand (TyCon ld lc _ slotsOk) -> case conSlotsVal sig ld lc of
                 Is slots -> case erasePushEsOrd slots j co xs Zero kos es kos es slotsOk of
                     Refl -> SimZeroW Refl (LESucc LEZero)
     SCastNomR _ -> case e of
         ECast (ECastR v _) _ -> SimZeroW Refl (ltStep2 (Succ (headCastWeight v)))
     SCastRCong st' -> case e of
-        ECastR e0 _ -> case d of
-            TyCastR de _ _ -> case eraseStepW sig e0 de st' of
+        ECastR e0 _ -> case representationalOperand d of
+            CastOperand de -> case eraseStepW sig e0 de st' of
                 SimZeroW Refl lt -> SimZeroW Refl (LESucc lt)
                 SimOneW rs -> SimOneW rs
     SCastRTrans _ -> case e of
         ECastR (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
     SPushRCon _ -> case e of
-        ECastR (ECon _ j _ _ xs kos es) rco -> case d of
-            TyCastR (TyCon ld lc _ slotsOk) _ _ -> case conSlotsVal sig ld lc of
+        ECastR (ECon _ j _ _ xs kos es) rco -> case representationalOperand d of
+            CastOperand (TyCon ld lc _ slotsOk) -> case conSlotsVal sig ld lc of
                 Is slots -> case erasePushEsOrdR slots j rco xs Zero kos es kos es slotsOk of
                     Refl -> SimZeroW Refl (LESucc LEZero)
     SPushRApp -> case e of
@@ -750,6 +812,15 @@ eraseStepW sig e d st = case st of
         ECaseMatch (EMatch Unmatchable) _ _ _ -> SimOneW (RSCase (LThere LHere))
     SCaseMatchCastU -> case e of
         ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ _ -> SimOneW (RSCase (LThere LHere))
+    SCaseLitScrut st' -> case e of
+        ECaseLit e0 _ _ _ _ -> case d of
+            TyCaseLit de _ _ _ _ -> case eraseStepW sig e0 de st' of
+                SimZeroW Refl lt -> SimZeroW Refl lt
+                SimOneW rs -> SimOneW (RSCaseLitScrut rs)
+    SLitCase -> case e of
+        ECaseLit (ELit l) _ keys arms def -> SimOneW (eraseLitCase l keys arms def)
+    SLitCaseCast -> case e of
+        ECaseLit (ECastR (ELit l) _) _ keys arms def -> SimOneW (eraseLitCase l keys arms def)
     SCaseScrut st' -> case e of
         ECase e0 _ _ -> case d of
             TyCase de _ _ _ _ -> case eraseStepW sig e0 de st' of
@@ -793,6 +864,24 @@ eraseStep sig e d st = case eraseStepW sig e d st of
     SimZeroW Refl _ -> OptZero
     SimOneW rs -> OptOne rs
 
+-- | Runtime erasure commutes with selecting a literal branch or the default.
+eraseBranchAt ::
+    foreach (i :: Maybe Nat) (arms :: List Expr) (def :: Expr) ->
+    eraseTerm (branchAt i arms def) :~: branchAt i (eraseTerms arms) (eraseTerm def)
+eraseBranchAt Nothing _ _ = Refl
+eraseBranchAt (Just _) [] _ = Refl
+eraseBranchAt (Just Zero) (_ : _) _ = Refl
+eraseBranchAt (Just (Succ i)) (_ : arms) def = eraseBranchAt (Just i) arms def
+
+-- | A literal case substitutes the observed unboxed value in one runtime step.
+eraseLitCase ::
+    foreach (l :: PrimLit) (keys :: List PrimLit) (arms :: List Expr) (def :: Expr) ->
+    RStep
+        (RCaseLit (RLit l) keys (eraseTerms arms) (eraseTerm def))
+        (eraseTerm (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) arms def)))
+eraseLitCase l keys arms def = case eraseSubst Zero (termRepl (ELit l)) (branchAt (findLit l keys) arms def) of
+    Refl -> case eraseBranchAt (findLit l keys) arms def of Refl -> RSLitCase
+
 -- | Recover the retained target expression of a single 'Step'.
 stepTarget :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> Is e'
 stepTarget sig e st = case st of
@@ -814,6 +903,7 @@ stepTarget sig e st = case st of
             Is e' -> Is (ECast e' co)
     SCastLam _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastMatch -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastLit -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SCastPack _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
     SUnpackPack -> case e of EUnpackPack _ w payload body -> Is (openPackBody w payload body)
     SPackCong st' -> case e of
@@ -832,9 +922,9 @@ stepTarget sig e st = case st of
         ECastR (ECon d j _ ord xs kos es) rco -> case coRightTarget (conEndOf (rcoRight sig rco)) eq of
             Is ts2 -> Is (ECon d j ts2 ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
     SPushRApp -> case e of
-        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoDom rco)))) (RCoCod rco))
+        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
     SPushRAppR -> case e of
-        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoPiDom rco)))) (RCoInstR rco arg))
+        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
     SPushRTApp -> case e of
         ETApp (ECastR v rco) t -> Is (ECastR (ETApp v t) (RCoInst rco t))
     SPushRTAppK -> case e of
@@ -854,6 +944,13 @@ stepTarget sig e st = case st of
         ECaseMatch _ _ _ u -> Is u
     SCaseMatchCastU -> case e of
         ECaseMatch _ _ _ u -> Is u
+    SCaseLitScrut st' -> case e of
+        ECaseLit e0 r keys arms def -> case stepTarget sig e0 st' of
+            Is e' -> Is (ECaseLit e' r keys arms def)
+    SLitCase -> case e of
+        ECaseLit (ELit l) _ keys arms def -> Is (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) arms def))
+    SLitCaseCast -> case e of
+        ECaseLit (ECastR (ELit l) _) _ keys arms def -> Is (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) arms def))
     SCaseScrut st' -> case e of
         ECase e0 r alts -> case stepTarget sig e0 st' of
             Is e' -> Is (ECase e' r alts)
@@ -888,6 +985,10 @@ rStepOf (RCoApp (RCoLam b)) = Just (substRTerm Zero RAbsurd b)
 rStepOf (RCoApp f) = case rStepOf f of
     Just f' -> Just (RCoApp f')
     Nothing -> Nothing
+rStepOf (RCaseLit (RLit l) keys arms def) = Just (substRTerm Zero (RLit l) (branchAt (findLit l keys) arms def))
+rStepOf (RCaseLit e keys arms def) = case rStepOf e of
+    Nothing -> Nothing
+    Just e' -> Just (RCaseLit e' keys arms def)
 rStepOf (RCase (RCon _ i ord es) alts) = case nthMay alts i of
     Just alt -> Just (rApplyOrd ord alt es)
     Nothing -> Nothing
@@ -907,6 +1008,7 @@ rStepOf (RLam _) = Nothing
 rStepOf (RBox _) = Nothing
 rStepOf (RCoLam _) = Nothing
 rStepOf (RCon _ _ _ _) = Nothing
+rStepOf (RLit _) = Nothing
 rStepOf RAbsurd = Nothing
 
 -- | Fuel-bounded runtime evaluator on erased terms.

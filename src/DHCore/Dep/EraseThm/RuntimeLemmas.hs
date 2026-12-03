@@ -41,6 +41,11 @@ substShiftRTerm c s (RCase a0 a1) = case substShiftRTerm c s a0 of
 substShiftRTerm c s (RCaseR a0 a1) = case substShiftRTerm c s a0 of
     Refl -> case substShiftRTerms c s a1 of
         Refl -> Refl
+substShiftRTerm c s (RCaseLit a0 _ a2 a3) = case substShiftRTerm c s a0 of
+    Refl -> case substShiftRTerms (Succ c) (shiftRTerm Zero s) a2 of
+        Refl -> case substShiftRTerm (Succ c) (shiftRTerm Zero s) a3 of
+            Refl -> Refl
+substShiftRTerm _ _ (RLit _) = Refl
 substShiftRTerm c s (RLet a0 a1) = case substShiftRTerm c s a0 of
     Refl -> case substShiftRTerm (Succ c) (shiftRTerm Zero s) a1 of
         Refl -> Refl
@@ -84,6 +89,11 @@ shiftShiftRTerm le (RCase a0 a1) = case shiftShiftRTerm le a0 of
 shiftShiftRTerm le (RCaseR a0 a1) = case shiftShiftRTerm le a0 of
     Refl -> case shiftShiftRTerms le a1 of
         Refl -> Refl
+shiftShiftRTerm le (RCaseLit a0 _ a2 a3) = case shiftShiftRTerm le a0 of
+    Refl -> case shiftShiftRTerms (LESucc le) a2 of
+        Refl -> case shiftShiftRTerm (LESucc le) a3 of
+            Refl -> Refl
+shiftShiftRTerm _ (RLit _) = Refl
 shiftShiftRTerm le (RLet a0 a1) = case shiftShiftRTerm le a0 of
     Refl -> case shiftShiftRTerm (LESucc le) a1 of
         Refl -> Refl
@@ -133,6 +143,12 @@ shiftSubstRTerm i c le s (RCase a0 a1) = case shiftSubstRTerm i c le s a0 of
 shiftSubstRTerm i c le s (RCaseR a0 a1) = case shiftSubstRTerm i c le s a0 of
     Refl -> case shiftSubstRTerms i c le s a1 of
         Refl -> Refl
+shiftSubstRTerm i c le s (RCaseLit a0 _ a2 a3) = case shiftShiftRTerm (LEZero :: LE Zero i) s of
+    Refl -> case shiftSubstRTerm i c le s a0 of
+        Refl -> case shiftSubstRTerms (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) a2 of
+            Refl -> case shiftSubstRTerm (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) a3 of
+                Refl -> Refl
+shiftSubstRTerm _ _ _ _ (RLit _) = Refl
 shiftSubstRTerm i c le s (RLet a0 a1) = case shiftShiftRTerm (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstRTerm i c le s a0 of
         Refl -> case shiftSubstRTerm (Succ i) (Succ c) (LESucc le) (shiftRTerm Zero s) a1 of
@@ -184,6 +200,12 @@ shiftInstRTerm j c le t (RCase a0 a1) = case shiftInstRTerm j c le t a0 of
 shiftInstRTerm j c le t (RCaseR a0 a1) = case shiftInstRTerm j c le t a0 of
     Refl -> case shiftInstRTerms j c le t a1 of
         Refl -> Refl
+shiftInstRTerm j c le t (RCaseLit a0 _ a2 a3) = case shiftShiftRTerm (LEZero :: LE Zero c) t of
+    Refl -> case shiftInstRTerm j c le t a0 of
+        Refl -> case shiftInstRTerms (Succ j) (Succ c) (LESucc le) (shiftRTerm Zero t) a2 of
+            Refl -> case shiftInstRTerm (Succ j) (Succ c) (LESucc le) (shiftRTerm Zero t) a3 of
+                Refl -> Refl
+shiftInstRTerm _ _ _ _ (RLit _) = Refl
 shiftInstRTerm j c le t (RLet a0 a1) = case shiftShiftRTerm (LEZero :: LE Zero c) t of
     Refl -> case shiftInstRTerm j c le t a0 of
         Refl -> case shiftInstRTerm (Succ j) (Succ c) (LESucc le) (shiftRTerm Zero t) a1 of
@@ -238,6 +260,13 @@ substSubstRTerm j c le s t (RCase a0 a1) = case substSubstRTerm j c le s t a0 of
 substSubstRTerm j c le s t (RCaseR a0 a1) = case substSubstRTerm j c le s t a0 of
     Refl -> case substSubstRTerms j c le s t a1 of
         Refl -> Refl
+substSubstRTerm j c le s t (RCaseLit a0 _ a2 a3) = case shiftSubstRTerm Zero c LEZero s t of
+    Refl -> case shiftShiftRTerm (LEZero :: LE Zero j) s of
+        Refl -> case substSubstRTerm j c le s t a0 of
+            Refl -> case substSubstRTerms (Succ j) (Succ c) (LESucc le) (shiftRTerm Zero s) (shiftRTerm Zero t) a2 of
+                Refl -> case substSubstRTerm (Succ j) (Succ c) (LESucc le) (shiftRTerm Zero s) (shiftRTerm Zero t) a3 of
+                    Refl -> Refl
+substSubstRTerm _ _ _ _ _ (RLit _) = Refl
 substSubstRTerm j c le s t (RLet a0 a1) = case shiftSubstRTerm Zero c LEZero s t of
     Refl -> case shiftShiftRTerm (LEZero :: LE Zero j) s of
         Refl -> case substSubstRTerm j c le s t a0 of

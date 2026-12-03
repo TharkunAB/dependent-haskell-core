@@ -20,6 +20,8 @@ import DHCore.Dep.Ends (
     coLefts (..),
     coRight (..),
     coRights (..),
+    domEnd (..),
+    funInstEnd (..),
     instSlotCons (..),
     instSlotOf (..),
     instSlotRCons (..),
@@ -37,8 +39,9 @@ import DHCore.Dep.Ends (
     rcoRight (..),
  )
 import DHCore.Dep.Params (addNatSuccR, addNatZeroR)
+import DHCore.Dep.Retained (FunView (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Is2 (..), Lookup (..), Sig, instSlotAt (..), slotOrder (..))
-import DHCore.Dep.Syntax (Co (..), Expr, Kind (..), RArg (..), RCo (..), Ty (..), addNat (..), applyTyArgs (..), revTys (..), substKind (..), tConSpine (..), typeRepl (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..), addNat (..), applyTyArgs (..), instTm (..), revTys (..), substKind (..), tConSpine (..), typeRepl (..))
 import DHCore.Dep.Typing (CoArgs (..), CoHas (..), Entry (..), HasKind (..), RCoArgs (..), RCoHas (..), TypeRetKind)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -153,6 +156,16 @@ type RCoEndsArgsOk :: Sig -> List RArg -> List Ty -> List Ty -> Type
 data RCoEndsArgsOk sig rargs ts1 ts2 where
     RCoEndsArgsOk :: rcoArgLefts sig rargs :~: Just ts1 -> rcoArgRights sig rargs :~: Just ts2 -> RCoEndsArgsOk sig rargs ts1 ts2
 
+-- | Recover the domain of either function representation.
+viewDomEnd :: FunView t a b -> domEnd (Just t) :~: Just a
+viewDomEnd OrdinaryFun = Refl
+viewDomEnd RetainedFun = Refl
+
+-- | Instantiate the scoped body supplied by a function view.
+viewInstEnd :: foreach (e :: Expr) -> FunView t a b -> funInstEnd e (Just t) :~: Just (instTm b e)
+viewInstEnd _ OrdinaryFun = Refl
+viewInstEnd _ RetainedFun = Refl
+
 -- | The types of a coercion in a coercion-free context are the results of 'coLeft' and 'coRight'.
 coEndsOk :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> NoCoer g -> CoHas sig g co t1 t2 -> CoEndsOk sig co t1 t2
 coEndsOk _ _ (CoRefl _) _ CRefl = CoEndsOk Refl Refl
@@ -174,25 +187,36 @@ coEndsOk sig g (CoAppR co) nc (CAppR _ _ d) = case coEndsOk sig g co nc d of
 coEndsOk sig g (CoPro _ _ _ kos) nc (CPro cs) = case coEndsArgsOk sig g kos nc cs of
     CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk _ _ (CoStep _ _) _ (CStep _ _) = CoEndsOk Refl Refl
+coEndsOk sig g (CoCaseR i _ _ r s ks) nc (CCaseR di dr ds da _ _) = case coEndsOk sig g i nc di of
+    CoEndsOk Refl Refl -> case coEndsOk sig g r nc dr of
+        CoEndsOk Refl Refl -> case coEndsOk sig g s nc ds of
+            CoEndsOk Refl Refl -> case coEndsArgsOk sig g ks nc da of
+                CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoCase r s ks) nc (CCase dr ds da _ _) = case coEndsOk sig g r nc dr of
+    CoEndsOk Refl Refl -> case coEndsOk sig g s nc ds of
+        CoEndsOk Refl Refl -> case coEndsArgsOk sig g ks nc da of
+            CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoCall _ kos) nc (CCall cs) = case coEndsArgsOk sig g kos nc cs of
     CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoArr mf c1 c2) nc (CArr _ d1 d2) = case coEndsOk sig g c1 nc d1 of
     CoEndsOk Refl Refl -> case coEndsOk sig g c2 nc d2 of
         CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoAllFunFlag _ fc _ _ _) nc (CAllFunFlag df _ _ _) = case coEndsOk sig g fc nc df of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoAll mf k co) nc (CAll _ _ d) = case coEndsOk sig (EType k : g) co (NCType nc) d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoExists _ scoped) nc (CExists d _ _) = case coEndsOk sig g scoped nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoPi a co) nc (CPi _ d) = case coEndsOk sig (ERet a : g) co (NCRet nc) d of
+coEndsOk sig g (CoPi _ _ a co) nc (CPi _ _ _ _ d) = case coEndsOk sig (ERet a : g) co (NCRet nc) d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoPiD c1 c2) nc (CPiD d1 _ d2) = case coEnds sig g c1 d1 of
+coEndsOk sig g (CoPiD _ _ c1 c2) nc (CPiD _ d1 _ _ _ _ d2) = case coEnds sig g c1 d1 of
     Is2 a1 _ -> case coEndsOk sig g c1 nc d1 of
         CoEndsOk Refl Refl -> case coEndsOk sig (ERet a1 : g) c2 (NCRet nc) d2 of
             CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoPiDom co) nc (CPiDom d) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoDom co) nc (CDom d) = case coEndsOk sig g co nc d of
-    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoDom co) nc (CDom l r d) = case coEndsOk sig g co nc d of
+    CoEndsOk Refl Refl -> CoEndsOk (viewDomEnd l) (viewDomEnd r)
 coEndsOk sig g (CoCod co) nc (CCod d) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoInst co _) nc (CInst d _) = case coEndsOk sig g co nc d of
@@ -213,20 +237,22 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
                                 Refl -> CoEndsOk Refl Refl
                 TVar _ -> case eq2 of {}
                 TMatchability -> case eq2 of {}
+                TPrim _ -> case eq2 of {}
                 TArr mf _ _ -> case eq2 of {}
                 TAll mf _ _ -> case eq2 of {}
                 TExists _ _ _ -> case eq2 of {}
-                TPi _ _ -> case eq2 of {}
+                TPi _ _ _ -> case eq2 of {}
                 TCoArr _ _ _ -> case eq2 of {}
                 TCast _ _ -> case eq2 of {}
                 TPro _ _ _ _ -> case eq2 of {}
                 TTm _ -> case eq2 of {}
             TVar _ -> case eq1 of {}
             TMatchability -> case eq1 of {}
+            TPrim _ -> case eq1 of {}
             TArr mf _ _ -> case eq1 of {}
             TAll mf _ _ -> case eq1 of {}
             TExists _ _ _ -> case eq1 of {}
-            TPi _ _ -> case eq1 of {}
+            TPi _ _ _ -> case eq1 of {}
             TCoArr _ _ _ -> case eq1 of {}
             TCast _ _ -> case eq1 of {}
             TPro _ _ _ _ -> case eq1 of {}
@@ -286,17 +312,21 @@ rcoEndsOk sig g (RCoAll mf k r) nc (RCAll _ _ d) = case rcoEndsOk sig (EType k :
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoExists _ scoped) nc (RCExists d _ _) = case rcoEndsOk sig g scoped nc d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
-rcoEndsOk sig g (RCoPi a r) nc (RCPi _ d) = case rcoEndsOk sig (ERet a : g) r (NCRet nc) d of
+rcoEndsOk sig g (RCoPi _ _ a r) nc (RCPi _ _ _ d) = case rcoEndsOk sig (ERet a : g) r (NCRet nc) d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
-rcoEndsOk sig g (RCoPiD r1 r2) nc (RCPiD d1 _ d2) = case rcoEnds sig g r1 d1 of
-    Is2 a1 _ -> case rcoEndsOk sig g r1 nc d1 of
-        RCoEndsOk Refl Refl -> case rcoEndsOk sig (ERet a1 : g) r2 (NCRet nc) d2 of
+rcoEndsOk sig g (RCoPiD _ _ c1 r2) nc (RCPiD d1 _ _ _ _ d2) = case coEnds sig g c1 d1 of
+    Is2 a1 _ -> case coEndsOk sig g c1 nc d1 of
+        CoEndsOk Refl Refl -> case rcoEndsOk sig (ERet a1 : g) r2 (NCRet nc) d2 of
             RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoCon _ rargs) nc (RCCon _ _ drs) = case rcoEndsArgsOk sig g rargs nc drs of
     RCoEndsArgsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoApp r co) nc (RCApp d1 d2 _ _) = case rcoEndsOk sig g r nc d1 of
     RCoEndsOk Refl Refl -> case coEndsOk sig g co nc d2 of
         CoEndsOk Refl Refl -> RCoEndsOk Refl Refl
+rcoEndsOk sig g (RCoFunDom r) nc (RCFunDom l r' d) = case rcoEndsOk sig g r nc d of
+    RCoEndsOk Refl Refl -> RCoEndsOk (viewDomEnd l) (viewDomEnd r')
+rcoEndsOk sig g (RCoFunInst r e) nc (RCFunInst l r' d _) = case rcoEndsOk sig g r nc d of
+    RCoEndsOk Refl Refl -> RCoEndsOk (viewInstEnd (ECastR e (RCoSym (RCoFunDom r))) l) (viewInstEnd e r')
 rcoEndsOk sig g (RCoDom r) nc (RCDom d) = case rcoEndsOk sig g r nc d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoCod r) nc (RCCod d) = case rcoEndsOk sig g r nc d of
