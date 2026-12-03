@@ -2441,7 +2441,8 @@ runtime representation of the unopened package. Bind the package in a
 lazy let. Replace each exact repack with that let variable.
 
 A direct ordinary case on the payload keeps its witness binder in the
-arms. The native payload Id identifies that use. The rewrite checks
+arms. A nested opening that discards both payloads keeps both lazy lets.
+The native payload Id identifies each use. The rewrite checks
 each enclosing lambda type for occurrences of either private binder.
 
 The general opening retains the package expression at each use of the
@@ -2525,6 +2526,15 @@ lexicalBody witness payload pkgTy = go
     go e | independent e = Just e
     go (Core.Pack schema (R.TyVarTy w) (Core.Var p))
         | w == witness, p == payload, schema `eqType` pkgTy = Just (Core.Var (setIdType payload pkgTy))
+    go (Core.Unpack w2 p2 (Core.Var owner) rhs)
+        | owner == payload
+        , R.ExistsTy _ binder schema <- coreFullView (idType owner)
+        , isTyVar w2 && Var.isNonCoVarId p2 && not (isJoinId p2)
+        , varType w2 `eqType` varType binder
+        , idType p2 `eqType` TySubst.substTyWith [binder] [R.TyVarTy w2] schema
+        , let fvs = exprFreeVars rhs
+        , all (\v -> not (v `elemVarSet` fvs)) [witness, payload, w2, p2] =
+            Just (Core.Let (Core.NonRec (setIdType p2 pkgTy) (Core.Var (setIdType payload pkgTy))) rhs)
     go e@(Core.Case (Core.Var p) _ _ _)
         | p == payload = Just (Core.Unpack witness payload (Core.Var (setIdType payload pkgTy)) e)
     go (Core.App f x) = Core.App <$> go f <*> go x
@@ -2678,8 +2688,8 @@ trApp env expr = case Core.collectArgs expr of
         | Just m <- nameModule_maybe (idName v)
         , moduleNameString (moduleName m) == "GHC.Exists"
         , getOccString v `elem` ["withExists", "mapExists", "uncurryExists"]
-        , isLiftedTypeKind k
-        , all (isEmptyVarSet . tyCoVarsOfType) [t | Core.Type t <- args] -> do
+        , isTypeRetGhcKind k || any (not . Core.isTypeArg) args
+        , all (\tv -> isJust (bndOf tv env)) [v' | Core.Type t <- args, v' <- nonDetEltsUniqSet (tyCoVarsOfType t)] -> do
             rhs <- lookupExtUnfolding v
             case rhs of
                 Just tmpl
@@ -2702,10 +2712,12 @@ trApp env expr = case Core.collectArgs expr of
     typeArg (Core.Type t) = pure t
     typeArg _ = failM "expected a type argument"
 
-{- Note [Closed applications of existential combinators]
+{- Note [Applications of existential combinators]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 GHC can leave a partial application of an existential combinator in Core.
-Instantiate its actual unfolding at the arguments supplied by the caller.
+Instantiate its actual unfolding if the witness kind returns Type, or an
+actual value argument can expose a supported lexical body. The caller
+binds the free variables of the type arguments.
 A callback can float to a nonrecursive local definition under a visibility
 cast. Keep that cast while exposing its lambda. GHC substitutes the
 arguments without capture. The kernel then checks the result.
@@ -2723,6 +2735,16 @@ argumentFits arg hole = case coreFullView hole of
 -- | Expose a floated callback while preserving its type and visibility cast.
 exposeCallback :: Core.CoreExpr -> M Core.CoreExpr
 exposeCallback (Core.Cast e co) = (\body -> Core.Cast body co) <$> exposeCallback e
+exposeCallback e@Core.App{}
+    | (Core.Var f, args) <- Core.collectArgs e
+    , all Core.isTypeArg args
+    , and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (idType f) args)) = do
+        original <- exposeCallback (Core.Var f)
+        case original of
+            lam@Core.Lam{} ->
+                let actual = simpleOptExpr defaultSimpleOpts (Core.mkApps lam args)
+                 in pure (if exprType actual `eqType` exprType e then actual else e)
+            _ -> pure e
 exposeCallback e@(Core.Var v) = M $ \s ->
     let actual = case Map.lookup (idName v) (stLocalDefs s) of
             Just (_, rhs@Core.Lam{}, False) | exprType rhs `eqType` idType v -> rhs

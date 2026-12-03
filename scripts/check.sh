@@ -507,6 +507,11 @@ for lvl in $(ex_opts 0 2); do
   done
 done
 for lvl in $(ex_opts 0 2); do
+  kind_clients=$(run_dep_example "$ROOT/importer/examples/DepExistsKindClients.hs" "$lvl") || { echo "$kind_clients"; exit 1; }
+  grep -q '^7 checked, 0 failed, 0 outside the subset' <<<"$kind_clients" &&
+    grep -q '^7 changed bindings rejected, 0 accepted, 0 not changed' <<<"$kind_clients" || { echo "$kind_clients"; exit 1; }
+done
+for lvl in $(ex_opts 0 2); do
   index_case=$(run_dep_example "$ROOT/importer/examples/DepExistsIndexConsumer.hs" "$lvl") || { echo "$index_case"; exit 1; }
   grep -q '^OK   useNonempty ::' <<<"$index_case" && grep -q '^OK   useNonempty: the kernel rejects' <<<"$index_case" || {
     echo "$index_case"; echo "FAIL DepExistsIndexConsumer.useNonempty at -O$lvl"; exit 1;

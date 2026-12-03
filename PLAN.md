@@ -996,6 +996,11 @@ two incremental slices:
     continuation after the scrutinee has exposed its real witness. The
     checked trace authenticates the target witness for every later use.
     Repacking with a new observable index before demand remains open.
+  * Specialize the actual `GHC.Exists` unfoldings at a type-returning
+    function kind while preserving open predicate and matchability
+    parameters. At an abstract witness kind a known continuation can ignore
+    the field or repack it unchanged. The fully polymorphic definitions with
+    an arbitrary continuation still require a lexical scope for the witness.
 * **Slice 8d-match (done): Matchability flags (Proposal #378).**
   * Require rigid datatype heads for nominal application projection and application-head apartness. Admit variable-head projections when both heads have checked matchable kinds. Forward congruence needs no inverse evidence.
   * The kernel preserves matchability on ordinary arrows, kind arrows, and foralls, including variable and computed flags. Strict matchability cases retain the exact constructor observed at runtime.

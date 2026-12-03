@@ -7,8 +7,12 @@ Core and STG lint. The importer checks all 19 specialized `GHC.Exists`
 clients at `-O0`, `-O1` and `-O2`. All 19, 18 and 18 applicable mutations
 reject. `DepFunctionWitness` checks 6/6 at `-O0` and 9/11 at `-O2`.
 The two optimized skips are compiler-generated `Addr#` and `absentError`
-bindings. The three unspecialized higher-rank definitions still require
-opening a package at an abstract witness kind.
+bindings. All three library operations check at a fixed function kind with their
+predicates and matchability still universally quantified. The seven
+bindings in `DepExistsKindClients` check and reject their mutations at
+both optimization levels. They include discard and exact identity at an
+abstract kind. Applying an arbitrary continuation at an abstract witness
+kind still needs a general lexical opening.
 
 The finite checker, evaluator, substitutions and erasure simulations share
 one finite telescope. The raw semantic judgments interpret its projections.
@@ -28,16 +32,18 @@ witnesses checks at both optimization levels. The native executable
 returns `True` for the recovered field and `False` when the source
 replaces it. Both source bindings reject their mutations.
 
-The final self-import result is pending. The separate `DHCore.Dep.Ends`
+The final self-import result is pending. Sharing closed local recursive
+method tables checks `DHCore.Dep.Untyped` in 226 seconds, with all 77
+previously accepted bindings and all 41 rejected mutations. The separate `DHCore.Dep.Ends`
 run checks all 109 genuine bindings and rejects all 109 mutations. The
 case split in `ruleAtLookup` covers an empty context by contradiction.
 The importer only specializes an unboxed-unit join when it can identify
 the actual discriminated constructor at the jump. It checks every RHS
 that remains reachable. The fixed suite checks 72/128 native bindings and 9/9 local controls.
 The 57-input compiler survey checks 207/455 with zero failures or timeouts.
-For the preceding 605-test tree, compiler `85da58eb0a` classified 3,632/3,947
-standalone declarations as total (92.02%). It reported 301 unknown,
-14 partial and zero assumed. The count excludes 74 dictionary entries.
+Compiler `85da58eb0a` classified 3,658/3,979 standalone declarations as
+total (91.93%) in 81 kernel modules. It reported 307 unknown, 14 partial
+and zero assumed. The count excludes 74 dictionary entries.
 
 Run `scripts/check.sh full` with the compiler and rebuilt database below.
 Run `python3 scripts/check-totality.py` for the per-binding verdicts.
