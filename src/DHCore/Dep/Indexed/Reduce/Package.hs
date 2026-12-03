@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Open the single demanded occurrence of an existential field in its finite scope.
-module DHCore.Dep.Indexed.Reduce.Package (openCase) where
+module DHCore.Dep.Indexed.Reduce.Package (openCase, releaseField) where
 
 import DHCore.Dep.Indexed
 import qualified DHCore.Dep.Indexed.Operations as O
@@ -56,3 +56,18 @@ openCase sig (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) r arms 
                     ImageTy (Is target) Refl -> case openArms w2 arms of
                         ImageEs (Is as) Refl -> pure (Reduced (ECase (ECastR e (RCoPackPush source target (EPack (TExists f k1 b1) w e) co)) r as) (SOpenCaseCast v))
 openCase _ _ _ _ _ = Nothing
+
+-- | Return a field at the private type of its original package.
+releaseField :: forall {d :: Nat} {n :: Nat}. foreach (sig :: Sig) (schema :: Ty (Bounds d n)) (original :: Expr (Bounds d n)) (current :: Expr (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.EPrivateField (forgetTy schema) (forgetE original) (forgetE current)))
+releaseField sig (TExists _ KType body) original (EPack declared w field) = do
+    v <- value sig field
+    case instantiateType body w of
+        ImageTy (Is source) Refl -> case instantiateType body (THidden original) of
+            ImageTy (Is target) Refl -> pure (Reduced (ECastR field (RCoReplay source target original (EPack declared w field))) (SSuspendPack v))
+releaseField sig (TExists _ KType body) original (ECastR (EPack (TExists f k declared) w field) co) = do
+    v <- value sig field
+    case instantiateType declared w of
+        ImageTy (Is declaredAt) Refl -> case instantiateType body w of
+            ImageTy (Is actualAt) Refl -> case instantiateType body (THidden original) of
+                ImageTy (Is privateAt) Refl -> pure (Reduced (ECastR (ECastR field (RCoPackPush declaredAt actualAt (EPack (TExists f k declared) w field) co)) (RCoReplay actualAt privateAt original (ECastR (EPack (TExists f k declared) w field) co))) (SSuspendCast v))
+releaseField _ _ _ _ = Nothing

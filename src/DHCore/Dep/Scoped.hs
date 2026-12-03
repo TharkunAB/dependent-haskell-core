@@ -79,6 +79,7 @@ scopedTySize (I.ImageTy (Is t) Refl) = sizeTy t
 sizeTy :: I.Ty s -> Int
 sizeTy (I.TVar i) = 1 + positionSize i
 sizeTy I.TMatchability = 1
+sizeTy (I.THidden x0) = 1 + sizeE x0
 sizeTy (I.TArr x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeTy x2
 sizeTy (I.TAll x0 x1 x2) = 1 + sizeTy x0 + sizeK x1 + sizeTy x2
 sizeTy (I.TExists _ x1 x2) = 1 + sizeK x1 + sizeTy x2
@@ -189,6 +190,7 @@ scopedRCoSize (I.ImageRCo (Is t) Refl) = sizeRCo t
 sizeRCo :: I.RCo s -> Int
 sizeRCo (I.RCoVar i) = 1 + positionSize i
 sizeRCo (I.RCoRefl x0) = 1 + sizeTy x0
+sizeRCo (I.RCoReplay x0 x1 x2 x3) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2 + sizeE x3
 sizeRCo (I.RCoPackPush x0 x1 x2 x3) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2 + sizeRCo x3
 sizeRCo (I.RCoSym x0) = 1 + sizeRCo x0
 sizeRCo (I.RCoTrans x0 x1) = 1 + sizeRCo x0 + sizeRCo x1
@@ -272,6 +274,8 @@ sizeE (I.ETApp x0 x1) = 1 + sizeE x0 + sizeTy x1
 sizeE (I.ECoLam x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
 sizeE (I.ECoLamR x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
 sizeE (I.EPack x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
+sizeE (I.EUnpack x0 x1 x2 x3) = 1 + sizeTy x0 + sizeE x1 + sizeTy x2 + sizeE x3
+sizeE (I.EPrivateField x0 x1 x2) = 1 + sizeTy x0 + sizeE x1 + sizeE x2
 sizeE (I.EUnpackCase x0 x1 x2 x3) = 1 + sizeTy x0 + sizeE x1 + sizeTy x2 + sizeEs x3
 sizeE (I.EUnpackPack x0 x1 x2 x3) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2 + sizeE x3
 sizeE (I.ECoApp x0 x1) = 1 + sizeE x0 + sizeCo x1

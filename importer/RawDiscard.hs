@@ -4,6 +4,7 @@ module RawDiscard (main) where
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.EraseThm (eraseTerm)
 import DHCore.Dep.Force (derivSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax (ExistsFlag (ExplicitExists), Expr (..), Kind (KType), MatchFlag (Unmatchable), Ty (..), unmatchableTy)
@@ -66,11 +67,21 @@ checkOpenings flags = do
             Nothing -> fail (label ++ ": Core Lint accepted the negative control")
             Just _ -> translate label (Rep.mkVisFunTyManyU boolTy boolTy) rhs
         importOpening label body = importRhs label (Core.Lam outer (Core.Lam pkg (Core.Unpack witness payload (Core.Var pkg) body)))
-        reject label body = do
-            (_, _, translated) <- importOpening label body
-            case translated of
-                Left err | "existential unpack:" `isPrefixOf` err -> pure ()
-                _ -> fail (label ++ ": expected an unsupported opening, got " ++ show translated)
+        observeOpening label usesField body = do
+            (scope, ty, translated) <- importOpening label body
+            case (ty, translated) of
+                (TArr _ b@(TCon tag) (TArr _ ex@(TExists ExplicitExists KType _) result), Right e) | result == b -> do
+                    let outerValue = ECon tag Zero [] [] [] [] []
+                        fieldValue = ECon tag (Succ Zero) [] [] [] [] []
+                        package = if usesField then EPack ex b fieldValue else EFix ex (EVar Zero)
+                        applied = EApp (EApp e outerValue) package
+                        expected = if usesField then fieldValue else outerValue
+                    case checkClosed scope applied of
+                        Just (Checked ws actual d) | actual == b -> case eval scope ws (iterate Succ Zero !! 24) applied d of
+                            Evaluated v _ _ _ | eraseTerm v == eraseTerm expected -> pure ()
+                            _ -> fail (label ++ ": wrong result or unexpected package demand")
+                        _ -> fail (label ++ ": kernel rejected the applied lexical opening")
+                _ -> fail (label ++ ": unexpected lexical translation " ++ show (ty, translated))
     unless (witness `elemVarSet` exprFreeVars (Core.Var (val local "local" (Rep.TyVarTy witness)))) $
         fail "exprFreeVars missed the witness in a local variable's own type"
     (packSig, packTy, packExpr) <- importRhs "pack" (Core.Lam outer (Core.Pack schema boolTy (Core.Var outer)))
@@ -98,9 +109,9 @@ checkOpenings flags = do
                     _ -> fail "discard: opening forced the looping package"
                 Nothing -> fail "discard: kernel rejected the closed application"
         _ -> fail ("discard: unexpected binding " ++ show (ty, translated))
-    reject "usedPayload" (Core.Var payload)
-    reject "usedWitness" bodyWithTypeArg
-    reject "witnessInUnusedAnnotation" bodyWithAnnotation
+    observeOpening "usedPayload" True (Core.Var payload)
+    observeOpening "usedWitness" False bodyWithTypeArg
+    observeOpening "witnessInUnusedAnnotation" False bodyWithAnnotation
     let closureAt t = Rep.mkVisFunTyManyU (Rep.mkVisFunTyManyU t t) boolTy
         closureSchema = Rep.ExistsTy Var.ExplicitExists hidden (closureAt (Rep.TyVarTy hidden))
         closure = val x "closure" (closureAt (Rep.TyVarTy witness))
@@ -150,4 +161,4 @@ checkOpenings flags = do
     case wrongBinder of
         Left err | "existential unpack:" `isPrefixOf` err -> pure ()
         _ -> fail ("wrongBinder: expected a binder mismatch, got " ++ show wrongBinder)
-    putStrLn "PASS raw existential pack, lazy discard, visible closure and rejection controls"
+    putStrLn "PASS raw existential pack, lexical payload and witness use, lazy openings and rejection controls"

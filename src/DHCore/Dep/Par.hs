@@ -43,6 +43,7 @@ module DHCore.Dep.Par (
     substSelected (..),
     substOrdered (..),
     parNomTargets (..),
+    parNomSubst (..),
     parNomRefl (..),
     parNomRefls (..),
     ParNomStar,
@@ -62,6 +63,7 @@ module DHCore.Dep.Par (
     joinNomLam (..),
     joinNomPack (..),
     joinNomOpen (..),
+    joinNomProjection (..),
     joinNomApp (..),
     litJoinNom (..),
     visibilityJoinNomEq (..),
@@ -1354,6 +1356,10 @@ joinNomOpen f1 f2 a1 a2 (Rew.MkJoin sf1 sf2) (Rew.MkJoin sa1 sa2) = case starNom
             (starTrans (openNomLeft a1 sf1) (openNomRight fm sa1))
             (starTrans (openNomLeft a2 sf2) (openNomRight fm sa2))
 
+-- | Project the same component of two joinable packages.
+joinNomProjection :: foreach (arm :: U) -> JoinNom sig a b -> JoinNom sig (UOpen a arm) (UOpen b arm)
+joinNomProjection arm (Rew.MkJoin x y) = Rew.MkJoin (openNomLeft arm x) (openNomLeft arm y)
+
 -- | Nominal steps of the scrutinee of an ordinary match.
 caseNomScrut :: foreach (alts :: List U) -> ParNomStar sig e1 e2 -> ParNomStar sig (UCase e1 alts) (UCase e2 alts)
 caseNomScrut _ StarRefl = StarRefl
@@ -1900,6 +1906,15 @@ stepParNom sig e st = case st of
              in case erasedPackWitness k2 w mark of
                     Refl -> case eraseDemandArms (adjustPackWitness k2 w mark) (eraseE payload) arms of
                         Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))))
+    SUnpack -> case e of
+        EUnpack schema pkg _ body -> case eraseOpenPackBody (THidden pkg) (EPrivateField schema pkg pkg) body of
+            Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (UOpen (eraseE pkg) (UVar (Succ Zero)))) (eraseE body))) (parNomRefl (UOpen (eraseE pkg) (UVar Zero)))
+    SSuspendScrut st -> case e of
+        EPrivateField _ _ cur -> PNOpen (stepParNom sig cur st) PNVar
+    SSuspendPack _ -> case e of
+        EPrivateField _ _ (EPack _ w x) -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
+    SSuspendCast _ -> case e of
+        EPrivateField _ _ (ECastR (EPack _ w x) _) -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
     SUnpackPack -> case e of
         EUnpackPack _ w payload body -> case eraseOpenPackBody w payload body of
             Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (parNomRefl (eraseE payload))
@@ -2747,6 +2762,8 @@ parRoleSubstParams sig rt rs bs sl t RNom rty pras = case rty of
         TFam _ args -> PRoleNom (PNFamily (parRoleSubstParamsNomTys sig rt rs bs sl args ra pras))
     RTPro _ rfs -> case t of
         TPro _ _ _ fs -> PRoleNom (PNCon (parRoleSubstParamsNomTys sig rt rs bs sl fs rfs pras))
+    RTHidden rp -> case t of
+        THidden p -> PRoleNom (PNOpen (parRoleSubstParamsE sig rt rs bs sl p rp pras) PNVar)
     RTTm re -> case t of
         TTm e -> PRoleNom (parRoleSubstParamsE sig rt rs bs sl e re pras)
 parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
@@ -2864,6 +2881,15 @@ parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
         TFam _ args -> PRoleRep (PRHead EHFamily (PNFamily (parRoleSubstParamsNomTys sig rt rs bs sl args ra pras)))
     RTPro _ rfs -> case t of
         TPro _ _ _ fs -> PRoleRep (PRHead EHCon (PNCon (parRoleSubstParamsNomTys sig rt rs bs sl fs rfs pras)))
+    RTHidden rp -> case t of
+        THidden p ->
+            PRoleRep
+                ( parNomToRep
+                    sig
+                    rt
+                    (UOpen (substParamsU bs (eraseE p)) (UVar (Succ Zero)))
+                    (PNOpen (parRoleSubstParamsE sig rt rs bs sl p rp pras) PNVar)
+                )
     RTTm re -> case t of
         TTm e ->
             PRoleRep
@@ -3021,6 +3047,20 @@ parRoleSubstParamsE sig rt rs bs sl (EPack _ w e) (REPack rw re) pras =
     PNPack
         (unPRoleNom (parRoleSubstParams sig rt rs bs sl w RNom rw pras))
         (parRoleSubstParamsE sig rt rs bs sl e re pras)
+parRoleSubstParamsE sig rt rs bs sl (EPrivateField _ _ cur) (REPrivateField rp) pras = PNOpen (parRoleSubstParamsE sig rt rs bs sl cur rp pras) PNVar
+parRoleSubstParamsE sig rt rs bs sl (EUnpack _ pkg _ body) (REUnpack rp rb) pras =
+    case parRoleArgsTarget sig rt rs bs pras of
+        Is cs -> case paramsOpenU bs (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
+            Refl -> case paramsOpenU cs (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
+                Refl -> case sameLenUShift Zero rs bs of
+                    Refl ->
+                        let w1 = substParamsU bs (UOpen (eraseE pkg) (UVar (Succ Zero)))
+                            pw = PNOpen (parRoleSubstParamsE sig rt rs bs sl pkg rp pras) PNVar
+                            as = UVar Zero : shiftU Zero w1 : shiftUs Zero bs
+                            ps = PRACons (PRoleNom PNVar) (PRACons (PRoleNom (parNomShift Zero w1 pw)) (parRoleArgsShift sig rt Zero rs bs pras))
+                         in PNApp
+                                (PNLam (parRoleSubstParamsE sig rt (RNom : RNom : rs) as sl body rb ps))
+                                (PNOpen (parRoleSubstParamsE sig rt rs bs sl pkg rp pras) PNVar)
 parRoleSubstParamsE sig rt rs bs sl (EUnpackCase _ pkg _ arms) (REUnpackCase rp ra) pras =
     case parRoleArgsTarget sig rt rs bs pras of
         Is cs -> case sameLenUShift Zero rs bs of

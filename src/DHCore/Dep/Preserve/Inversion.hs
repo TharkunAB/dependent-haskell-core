@@ -263,6 +263,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
                 TVar _ -> case eq2 of {}
                 TMatchability -> case eq2 of {}
                 TPrim _ -> case eq2 of {}
+                THidden _ -> case eq2 of {}
                 TFam _ _ -> case eq2 of {}
                 TArr mf _ _ -> case eq2 of {}
                 TAll mf _ _ -> case eq2 of {}
@@ -276,6 +277,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
             TVar _ -> case eq1 of {}
             TMatchability -> case eq1 of {}
             TPrim _ -> case eq1 of {}
+            THidden _ -> case eq1 of {}
             TFam _ _ -> case eq1 of {}
             TArr mf _ _ -> case eq1 of {}
             TAll mf _ _ -> case eq1 of {}
@@ -326,6 +328,7 @@ coEndsArgsOk sig g (co : kos) nc (CoArgsCons c cs) = case coEndsOk sig g co nc c
 rcoEndsOk :: foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) -> NoCoer g -> RCoHas sig g rco t1 t2 -> RCoEndsOk sig rco t1 t2
 rcoEndsOk _ _ (RCoPackPush _ _ _ _) _ (RCPackKind _ _ _ _) = RCoEndsOk Refl Refl
 rcoEndsOk _ _ (RCoPackPush _ _ _ _) _ (RCPackField _ _ _ _) = RCoEndsOk Refl Refl
+rcoEndsOk _ _ (RCoReplay _ _ _ _) _ RCReplay{} = RCoEndsOk Refl Refl
 rcoEndsOk _ _ (RCoRefl _) _ RCRefl = RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoSym r) nc (RCSym d) = case rcoEndsOk sig g r nc d of
     RCoEndsOk l r' -> RCoEndsOk r' l

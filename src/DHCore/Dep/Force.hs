@@ -38,11 +38,12 @@ import DHCore.Dep.Fresh (
  )
 import DHCore.Dep.Scoped (scopedKSize, scopedTySize)
 import DHCore.Dep.Sig (FieldsOf (..))
-import DHCore.Dep.Step (CastRValue (..), LamValue (..), PrimFieldReduction (..), Step (..), Value (..))
+import DHCore.Dep.Step (CastRValue (..), LamValue (..), PackedWitness (..), PrimFieldReduction (..), Step (..), StepsTo, Value (..))
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax (Expr (ELit))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (LE (..))
+import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | Whether the second kernel accepts a closed expression, forcing both derivations.
@@ -67,6 +68,8 @@ derivSize (TyTApp de kt) = 1 + derivSize de + kindSize kt
 derivSize (TyCoLam k1 k2 kb db) = 1 + kindSize k1 + kindSize k2 + kindSize kb + derivSize db
 derivSize (TyCoLamR k1 k2 kb db) = 1 + kindSize k1 + kindSize k2 + kindSize kb + derivSize db
 derivSize (TyPack ks kw de) = 1 + kindSize ks + kindSize kw + derivSize de
+derivSize (TyUnpack k p b) = 1 + kindSize k + derivSize p + derivSize b
+derivSize (TyPrivateField k orig cur tr) = 1 + kindSize k + derivSize orig + derivSize cur + traceSize tr
 derivSize (TyUnpackCase _ _ k p l ka kr arms) = 1 + kindSize k + derivSize p + lookupSize l + kargsSize ka + runtimeTypeSize kr + altsOkSize arms
 derivSize (TyUnpackPack _ dp db) = 1 + derivSize dp + derivSize db
 derivSize (TyCoApp df dco) = 1 + derivSize df + coSize dco
@@ -139,6 +142,7 @@ kindSize (KExists wk b) = 1 + wfKindSize wk + kindSize b
 kindSize (KPi Refl a b) = 1 + kindSize a + kindSize b
 kindSize (KCoArr k1 k2 b) = 1 + kindSize k1 + kindSize k2 + kindSize b
 kindSize (KCoArrR k1 k2 b) = 1 + kindSize k1 + kindSize k2 + kindSize b
+kindSize (KHidden p) = 1 + derivSize p
 kindSize (KFamily l ka) = 1 + lookupSize l + kargsSize ka
 kindSize (KCon l) = 1 + lookupSize l
 kindSize KPrim = 1
@@ -207,6 +211,7 @@ coArgsSize (CoArgsCons c cs) = 1 + coSize c + coArgsSize cs
 
 -- | Force a representational coercion derivation.
 rcoSize :: RCoHas sig g rco t1 t2 -> Int
+rcoSize (RCReplay seen p q kw tr) = 1 + observationSize seen + derivSize p + derivSize q + kindSize kw + traceSize tr
 rcoSize (RCPackKind v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
 rcoSize (RCPackField v dp kt dc) = 1 + valueSize v + derivSize dp + kindSize kt + rcoSize dc
 rcoSize RCRefl = 1
@@ -313,6 +318,7 @@ roleTySize (RTDApp l args) = 1 + lookupSize l + roleArgsSize args
 roleTySize (RTCast rt0) = 1 + roleTySize rt0
 roleTySize (RTFamily rs) = 1 + roleTysSize rs
 roleTySize (RTPro ts fs) = 1 + roleTysSize ts + roleTysSize fs
+roleTySize (RTHidden p) = 1 + roleExprSize p
 roleTySize (RTTm re) = 1 + roleExprSize re
 
 roleExprSize :: RoleExpr rt rs e -> Int
@@ -326,6 +332,8 @@ roleExprSize (RETApp e t) = 1 + roleExprSize e + roleTySize t
 roleExprSize (RECoLam b) = 1 + roleExprSize b
 roleExprSize (RECoLamR b) = 1 + roleExprSize b
 roleExprSize (REPack w e) = 1 + roleTySize w + roleExprSize e
+roleExprSize (REUnpack p b) = 1 + roleExprSize p + roleExprSize b
+roleExprSize (REPrivateField p) = 1 + roleExprSize p
 roleExprSize (REUnpackCase p a) = 1 + roleExprSize p + roleExprsSize a
 roleExprSize (REUnpackPack w e body) = 1 + roleTySize w + roleExprSize e + roleExprSize body
 roleExprSize (RECoApp f) = 1 + roleExprSize f
@@ -416,6 +424,10 @@ stepSize (SCase ready l) = 1 + readySize ready + lookupSize l
 stepSize (SCaseRScrut st) = 1 + stepSize st
 stepSize (SCaseR ready l) = 1 + readySize ready + lookupSize l
 stepSize SLet = 1
+stepSize SUnpack = 1
+stepSize (SSuspendScrut st) = 1 + stepSize st
+stepSize (SSuspendPack v) = 1 + valueSize v
+stepSize (SSuspendCast v) = 1 + valueSize v
 stepSize (SOpenCaseScrut s) = 1 + stepSize s
 stepSize (SOpenCasePack v) = 1 + valueSize v
 stepSize (SOpenCaseCast v) = 1 + valueSize v
@@ -524,6 +536,7 @@ freshTySize FTyTCon = 1
 freshTySize FTyTPrim = 1
 freshTySize (FTyTApp f a) = 1 + freshTySize f + freshTySize a
 freshTySize (FTyTCast t r) = 1 + freshTySize t + freshRCoSize r
+freshTySize (FTyTHidden p) = 1 + freshESize p
 freshTySize (FTyTFam ts) = 1 + freshTysSize ts
 freshTySize (FTyTPro ts fs) = 1 + freshTysSize ts + freshTysSize fs
 freshTySize (FTyTTm e) = 1 + freshESize e
@@ -578,6 +591,7 @@ freshRCoSize (FRCoVar n) = 1 + neqSize n
 freshRCoSize (FRCoRCoRCoArrL p) = 1 + freshRCoSize p
 freshRCoSize (FRCoRCoRCoArrR p) = 1 + freshRCoSize p
 freshRCoSize (FRCoRCoRCoInst p q) = 1 + freshRCoSize p + freshRCoSize q
+freshRCoSize (FRCoRCoReplay a b p q) = 1 + freshTySize a + freshTySize b + freshESize p + freshESize q
 freshRCoSize (FRCoRCoPackPush l r p co) = 1 + freshTySize l + freshTySize r + freshESize p + freshRCoSize co
 freshRCoSize (FRCoRCoRefl t) = 1 + freshTySize t
 freshRCoSize (FRCoRCoSym r) = 1 + freshRCoSize r
@@ -623,6 +637,8 @@ freshESize (FEETApp e t) = 1 + freshESize e + freshTySize t
 freshESize (FEECoLam a b e) = 1 + freshTySize a + freshTySize b + freshESize e
 freshESize (FEECoLamR a b e) = 1 + freshTySize a + freshTySize b + freshESize e
 freshESize (FEEPack schema w e) = 1 + freshTySize schema + freshTySize w + freshESize e
+freshESize (FEEUnpack t p r b) = 1 + freshTySize t + freshESize p + freshTySize r + freshESize b
+freshESize (FEEPrivateField t p q) = 1 + freshTySize t + freshESize p + freshESize q
 freshESize (FEEUnpackCase t p r arms) = 1 + freshTySize t + freshESize p + freshTySize r + freshEsSize arms
 freshESize (FEEUnpackPack schema w e body) = 1 + freshTySize schema + freshTySize w + freshESize e + freshESize body
 freshESize (FEECoApp f c) = 1 + freshESize f + freshCoSize c
@@ -696,3 +712,13 @@ missesSize (MissThere ms) = 1 + missesSize ms
 missSize :: MissU p u -> Int
 missSize (MissHead (Is _) Refl neq) = 1 + neqSize neq
 missSize (MissBelow (Is _) Refl m) = 1 + missesSize m
+
+-- | Force each step of the recorded package computation.
+traceSize :: StepsTo sig p q -> Int
+traceSize StarRefl = 1
+traceSize (StarStep s rest) = 1 + stepSize s + traceSize rest
+
+-- | Force the concrete package value used by a replay.
+observationSize :: PackedWitness sig p w -> Int
+observationSize (BareWitness v) = valueSize v
+observationSize (CastWitness v) = valueSize v

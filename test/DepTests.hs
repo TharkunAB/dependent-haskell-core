@@ -23,6 +23,7 @@ import Data.Type.Equality ((:~:) (Refl))
 import DepFunFlag (funFlagTests)
 import DepIndexedOperations (indexedOperations)
 import DepNewPackage (newPackageTest)
+import DepPrivate (privateTests)
 import DepRepBinderTests (repBinderTests)
 import DepScope (scopeTests)
 import DepStrictFields (strictFieldTests)
@@ -2486,7 +2487,7 @@ dictionaryTests =
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : scopeTests ++ dictionaryTests)
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : scopeTests ++ dictionaryTests ++ privateTests)
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests

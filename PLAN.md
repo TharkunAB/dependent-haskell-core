@@ -982,6 +982,11 @@ two incremental slices:
     `Data.Exists.Dependent` reexports the package operations. The
     definitions of `withExists`, `mapExists`, and `uncurryExists` live in
     `GHC.Exists`; each also quantifies over kinds and matchability.
+  * For a witness of kind `Type`, represent each demanded field separately.
+    The private witness retains the original package. A cast package supplies
+    its adjusted target witness and payload. The checker accepts all 19
+    closed `GHC.Exists` clients. Openings at an abstract reifiable kind still
+    need a rule that preserves the actual witness and lazy field uses.
 * **Slice 8d-match (done): Matchability flags (Proposal #378).**
   * Require rigid datatype heads for nominal application projection and application-head apartness. Admit variable-head projections when both heads have checked matchable kinds. Forward congruence needs no inverse evidence.
   * The kernel preserves matchability on ordinary arrows, kind arrows, and foralls, including variable and computed flags. Strict matchability cases retain the exact constructor observed at runtime.

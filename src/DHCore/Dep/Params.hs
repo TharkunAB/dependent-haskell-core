@@ -112,6 +112,7 @@ shiftUnreflect _ (TCoArrR _ _ _) = Refl
 shiftUnreflect _ (TCon _) = Refl
 shiftUnreflect _ TMatchability = Refl
 shiftUnreflect _ (TPrim _) = Refl
+shiftUnreflect _ (THidden _) = Refl
 shiftUnreflect _ (TFam _ _) = Refl
 shiftUnreflect _ (TApp _ _) = Refl
 shiftUnreflect _ (TCast _ _) = Refl
@@ -161,6 +162,7 @@ substUnreflect _ _ _ (TCoArrR _ _ _) _ = Refl
 substUnreflect _ _ _ (TCon _) _ = Refl
 substUnreflect _ _ _ TMatchability _ = Refl
 substUnreflect _ _ _ (TPrim _) _ = Refl
+substUnreflect _ _ _ (THidden _) _ = Refl
 substUnreflect _ _ _ (TFam _ _) _ = Refl
 substUnreflect _ _ _ (TApp _ _) _ = Refl
 substUnreflect _ _ _ (TCast _ _) _ = Refl
@@ -560,6 +562,7 @@ substParamsUnreflectD _ _ (TCoArrR _ _ _) = Refl
 substParamsUnreflectD _ _ (TCon _) = Refl
 substParamsUnreflectD _ _ TMatchability = Refl
 substParamsUnreflectD _ _ (TPrim _) = Refl
+substParamsUnreflectD _ _ (THidden _) = Refl
 substParamsUnreflectD _ _ (TFam _ _) = Refl
 substParamsUnreflectD _ _ (TApp _ _) = Refl
 substParamsUnreflectD _ _ (TCast _ _) = Refl
@@ -701,6 +704,8 @@ shiftParamsDK d c ts (KFun a0 a1 a2) = case shiftShiftTys (LEZero :: LE Zero (ad
 shiftParamsDTy :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: Ty) -> shiftTy (addNat d c) (substParamsD d ts t) :~: substParamsD d (shiftTys (addNat d c) ts) t
 shiftParamsDTy d c ts (TVar x) = shiftNthTy (addNat d c) ts x
 shiftParamsDTy _ _ _ TMatchability = Refl
+shiftParamsDTy d c ts (THidden a0) = case shiftParamsDE d c ts a0 of
+    Refl -> Refl
 shiftParamsDTy d c ts (TArr a0 a1 a2) = case shiftParamsDTy d c ts a0 of
     Refl -> case shiftParamsDTy d c ts a1 of
         Refl -> case shiftParamsDTy d c ts a2 of
@@ -875,6 +880,11 @@ shiftParamsDRCo :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: RCo) -> s
 shiftParamsDRCo d c _ (RCoVar x) = shiftRCoVarBelow d c x
 shiftParamsDRCo d c ts (RCoRefl a0) = case shiftParamsDTy d c ts a0 of
     Refl -> Refl
+shiftParamsDRCo d c ts (RCoReplay a0 a1 a2 a3) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> case shiftParamsDE d c ts a2 of
+            Refl -> case shiftParamsDE d c ts a3 of
+                Refl -> Refl
 shiftParamsDRCo d c ts (RCoPackPush a0 a1 a2 a3) = case shiftParamsDTy d c ts a0 of
     Refl -> case shiftParamsDTy d c ts a1 of
         Refl -> case shiftParamsDE d c ts a2 of
@@ -1004,6 +1014,17 @@ shiftParamsDE d c ts (EPack a0 a1 a2) = case shiftParamsDTy d c ts a0 of
     Refl -> case shiftParamsDTy d c ts a1 of
         Refl -> case shiftParamsDE d c ts a2 of
             Refl -> Refl
+shiftParamsDE d c ts (EUnpack a0 a1 a2 a3) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftShiftTys (LEZero :: LE Zero (addNat (Succ d) c)) (TVar Zero : shiftTys Zero ts) of
+        Refl -> case shiftParamsDTy d c ts a0 of
+            Refl -> case shiftParamsDE d c ts a1 of
+                Refl -> case shiftParamsDTy d c ts a2 of
+                    Refl -> case shiftParamsDE (Succ (Succ d)) c (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) a3 of
+                        Refl -> Refl
+shiftParamsDE d c ts (EPrivateField a0 a1 a2) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDE d c ts a1 of
+        Refl -> case shiftParamsDE d c ts a2 of
+            Refl -> Refl
 shiftParamsDE d c ts (EUnpackCase a0 a1 a2 a3) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
     Refl -> case shiftParamsDTy d c ts a0 of
         Refl -> case shiftParamsDE d c ts a1 of
@@ -1100,6 +1121,8 @@ substParamsDUK d c k0 e0 ur ts (KFun a0 a1 a2) = case shiftCohEvidence Zero k0 e
 substParamsDUTy :: foreach (d :: Nat) (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Ty) -> substTy (addNat d c) (cohEvidence k0 e0) (substParamsD d ts t) :~: substParamsD d (substTys (addNat d c) (cohEvidence k0 e0) ts) t
 substParamsDUTy d c k0 e0 _ ts (TVar x) = substNthTy (addNat d c) (cohEvidence k0 e0) ts x
 substParamsDUTy _ _ _ _ _ _ TMatchability = Refl
+substParamsDUTy d c k0 e0 ur ts (THidden a0) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> Refl
 substParamsDUTy d c k0 e0 ur ts (TArr a0 a1 a2) = case substParamsDUTy d c k0 e0 ur ts a0 of
     Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
         Refl -> case substParamsDUTy d c k0 e0 ur ts a2 of
@@ -1284,6 +1307,11 @@ substParamsDURCo :: foreach (d :: Nat) (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> u
 substParamsDURCo d c k0 e0 _ _ (RCoVar x) = substRCoVarBelow d c (cohEvidence k0 e0) x
 substParamsDURCo d c k0 e0 ur ts (RCoRefl a0) = case substParamsDUTy d c k0 e0 ur ts a0 of
     Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoReplay a0 a1 a2 a3) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> case substParamsDUE d c k0 e0 ur ts a2 of
+            Refl -> case substParamsDUE d c k0 e0 ur ts a3 of
+                Refl -> Refl
 substParamsDURCo d c k0 e0 ur ts (RCoPackPush a0 a1 a2 a3) = case substParamsDUTy d c k0 e0 ur ts a0 of
     Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
         Refl -> case substParamsDUE d c k0 e0 ur ts a2 of
@@ -1421,6 +1449,19 @@ substParamsDUE d c k0 e0 ur ts (EPack a0 a1 a2) = case substParamsDUTy d c k0 e0
     Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
         Refl -> case substParamsDUE d c k0 e0 ur ts a2 of
             Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (EUnpack a0 a1 a2 a3) = case shiftCohEvidence Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohEvidence k0 e0) ts of
+        Refl -> case shiftCohEvidence Zero (shiftRArg Zero k0) (shiftE Zero e0) of
+            Refl -> case shiftSubstTys Zero (addNat (Succ d) c) LEZero (cohEvidence (shiftRArg Zero k0) (shiftE Zero e0)) (TVar Zero : shiftTys Zero ts) of
+                Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+                    Refl -> case substParamsDUE d c k0 e0 ur ts a1 of
+                        Refl -> case substParamsDUTy d c k0 e0 ur ts a2 of
+                            Refl -> case substParamsDUE (Succ (Succ d)) c (shiftRArg Zero (shiftRArg Zero k0)) (shiftE Zero (shiftE Zero e0)) (shiftUR Zero (shiftE Zero e0) (shiftUR Zero e0 ur)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) a3 of
+                                Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (EPrivateField a0 a1 a2) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUE d c k0 e0 ur ts a1 of
+        Refl -> case substParamsDUE d c k0 e0 ur ts a2 of
+            Refl -> Refl
 substParamsDUE d c k0 e0 ur ts (EUnpackCase a0 a1 a2 a3) = case shiftCohEvidence Zero k0 e0 of
     Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohEvidence k0 e0) ts of
         Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
@@ -1523,6 +1564,8 @@ substParamsInstDK d e0 ur ts (KFun a0 a1 a2) = case shiftCohRepl Zero (CoRefl (T
 substParamsInstDTy :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Ty) -> substTy d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (substParamsD (Succ d) ts t) :~: substParamsD d (substTys d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) t
 substParamsInstDTy d e0 _ ts (TVar x) = substNthTy d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts x
 substParamsInstDTy _ _ _ _ TMatchability = Refl
+substParamsInstDTy d e0 ur ts (THidden a0) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> Refl
 substParamsInstDTy d e0 ur ts (TArr a0 a1 a2) = case substParamsInstDTy d e0 ur ts a0 of
     Refl -> case substParamsInstDTy d e0 ur ts a1 of
         Refl -> case substParamsInstDTy d e0 ur ts a2 of
@@ -1707,6 +1750,11 @@ substParamsInstDRCo :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0)
 substParamsInstDRCo d e0 _ _ (RCoVar x) = substRCoVarBelowDec d e0 x
 substParamsInstDRCo d e0 ur ts (RCoRefl a0) = case substParamsInstDTy d e0 ur ts a0 of
     Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoReplay a0 a1 a2 a3) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> case substParamsInstDE d e0 ur ts a2 of
+            Refl -> case substParamsInstDE d e0 ur ts a3 of
+                Refl -> Refl
 substParamsInstDRCo d e0 ur ts (RCoPackPush a0 a1 a2 a3) = case substParamsInstDTy d e0 ur ts a0 of
     Refl -> case substParamsInstDTy d e0 ur ts a1 of
         Refl -> case substParamsInstDE d e0 ur ts a2 of
@@ -1844,6 +1892,19 @@ substParamsInstDE d e0 ur ts (EPack a0 a1 a2) = case substParamsInstDTy d e0 ur 
     Refl -> case substParamsInstDTy d e0 ur ts a1 of
         Refl -> case substParamsInstDE d e0 ur ts a2 of
             Refl -> Refl
+substParamsInstDE d e0 ur ts (EUnpack a0 a1 a2 a3) = case shiftCohRepl Zero (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case shiftCohRepl Zero (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (shiftE Zero e0) of
+            Refl -> case shiftSubstTys Zero (Succ d) LEZero (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (shiftE Zero e0)) (TVar Zero : shiftTys Zero ts) of
+                Refl -> case substParamsInstDTy d e0 ur ts a0 of
+                    Refl -> case substParamsInstDE d e0 ur ts a1 of
+                        Refl -> case substParamsInstDTy d e0 ur ts a2 of
+                            Refl -> case substParamsInstDE (Succ (Succ d)) (shiftE Zero (shiftE Zero e0)) (shiftUR Zero (shiftE Zero e0) (shiftUR Zero e0 ur)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) a3 of
+                                Refl -> Refl
+substParamsInstDE d e0 ur ts (EPrivateField a0 a1 a2) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDE d e0 ur ts a1 of
+        Refl -> case substParamsInstDE d e0 ur ts a2 of
+            Refl -> Refl
 substParamsInstDE d e0 ur ts (EUnpackCase a0 a1 a2 a3) = case shiftCohRepl Zero (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0 of
     Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts of
         Refl -> case substParamsInstDTy d e0 ur ts a0 of
@@ -1935,6 +1996,8 @@ substParamsShiftDK d c u ts ts' (KFun a0 a1 a2) ins = case substParamsShiftDTy d
 substParamsShiftDTy :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: Ty) -> InsertList (addNat d c) u ts ts' -> substParamsD d ts' (shiftTy (addNat d c) t) :~: substParamsD d ts t
 substParamsShiftDTy d c _ ts ts' (TVar x) ins = insertNthTy (addNat d c) ts ts' x ins
 substParamsShiftDTy _ _ _ _ _ TMatchability _ = Refl
+substParamsShiftDTy d c u ts ts' (THidden a0) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> Refl
 substParamsShiftDTy d c u ts ts' (TArr a0 a1 a2) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
     Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
         Refl -> case substParamsShiftDTy d c u ts ts' a2 ins of
@@ -2099,6 +2162,11 @@ substParamsShiftDRCo :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) 
 substParamsShiftDRCo d c _ _ _ (RCoVar x) _ = rcoVarBelowShift d c x
 substParamsShiftDRCo d c u ts ts' (RCoRefl a0) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
     Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoReplay a0 a1 a2 a3) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDE d c u ts ts' a2 ins of
+            Refl -> case substParamsShiftDE d c u ts ts' a3 ins of
+                Refl -> Refl
 substParamsShiftDRCo d c u ts ts' (RCoPackPush a0 a1 a2 a3) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
     Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
         Refl -> case substParamsShiftDE d c u ts ts' a2 ins of
@@ -2219,6 +2287,15 @@ substParamsShiftDE d c u ts ts' (EPack a0 a1 a2) ins = case substParamsShiftDTy 
     Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
         Refl -> case substParamsShiftDE d c u ts ts' a2 ins of
             Refl -> Refl
+substParamsShiftDE d c u ts ts' (EUnpack a0 a1 a2 a3) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDTy d c u ts ts' a2 ins of
+            Refl -> case substParamsShiftDE (Succ (Succ d)) c (shiftTy Zero (shiftTy Zero u)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts')) a3 (InsLS (insertListShift (addNat (Succ d) c) (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') (InsLS (insertListShift (addNat d c) u ts ts' ins)))) of
+                Refl -> Refl
+substParamsShiftDE d c u ts ts' (EPrivateField a0 a1 a2) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDE d c u ts ts' a2 ins of
+            Refl -> Refl
 substParamsShiftDE d c u ts ts' (EUnpackCase a0 a1 a2 a3) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
     Refl -> case substParamsShiftDE d c u ts ts' a1 ins of
         Refl -> case substParamsShiftDTy d c u ts ts' a2 ins of
@@ -2305,6 +2382,8 @@ substParamsShiftCompDK c d le ts ts' (KFun a0 a1 a2) si = case substParamsShiftC
 substParamsShiftCompDTy :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: Ty) -> ShiftIns c ts ts' -> substParamsD (Succ d) ts' (shiftTy c t) :~: shiftTy c (substParamsD d ts t)
 substParamsShiftCompDTy c _ _ ts ts' (TVar x) si = shiftInsNth c ts ts' x si
 substParamsShiftCompDTy _ _ _ _ _ TMatchability _ = Refl
+substParamsShiftCompDTy c d le ts ts' (THidden a0) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> Refl
 substParamsShiftCompDTy c d le ts ts' (TArr a0 a1 a2) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
     Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
         Refl -> case substParamsShiftCompDTy c d le ts ts' a2 si of
@@ -2471,6 +2550,11 @@ substParamsShiftCompDRCo c d le _ _ (RCoVar x) _ = case shiftRCoVarBelowLe c d l
     Refl -> Refl
 substParamsShiftCompDRCo c d le ts ts' (RCoRefl a0) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
     Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoReplay a0 a1 a2 a3) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDE c d le ts ts' a2 si of
+            Refl -> case substParamsShiftCompDE c d le ts ts' a3 si of
+                Refl -> Refl
 substParamsShiftCompDRCo c d le ts ts' (RCoPackPush a0 a1 a2 a3) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
     Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
         Refl -> case substParamsShiftCompDE c d le ts ts' a2 si of
@@ -2592,6 +2676,15 @@ substParamsShiftCompDE c d le ts ts' (EPack a0 a1 a2) si = case substParamsShift
     Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
         Refl -> case substParamsShiftCompDE c d le ts ts' a2 si of
             Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (EUnpack a0 a1 a2 a3) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDTy c d le ts ts' a2 si of
+            Refl -> case substParamsShiftCompDE (Succ (Succ c)) (Succ (Succ d)) (LESucc (LESucc le)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts')) a3 (SIS (IsList (TVar Zero : shiftTys Zero ts)) (IsList (TVar Zero : shiftTys Zero ts')) (SIS (IsList ts) (IsList ts') si)) of
+                Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (EPrivateField a0 a1 a2) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDE c d le ts ts' a2 si of
+            Refl -> Refl
 substParamsShiftCompDE c d le ts ts' (EUnpackCase a0 a1 a2 a3) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
     Refl -> case substParamsShiftCompDE c d le ts ts' a1 si of
         Refl -> case substParamsShiftCompDTy c d le ts ts' a2 si of
@@ -2672,6 +2765,8 @@ substParamsCompDK d ts us (KFun a0 a1 a2) = case substParamsCompDTy d ts us a0 o
 substParamsCompDTy :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: Ty) -> substParamsD d ts (substParamsD d us t) :~: substParamsD d (substParamsListD d ts us) t
 substParamsCompDTy d ts us (TVar x) = substParamsNthD d ts us x
 substParamsCompDTy _ _ _ TMatchability = Refl
+substParamsCompDTy d ts us (THidden a0) = case substParamsCompDE d ts us a0 of
+    Refl -> Refl
 substParamsCompDTy d ts us (TArr a0 a1 a2) = case substParamsCompDTy d ts us a0 of
     Refl -> case substParamsCompDTy d ts us a1 of
         Refl -> case substParamsCompDTy d ts us a2 of
@@ -2846,6 +2941,11 @@ substParamsCompDRCo :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: 
 substParamsCompDRCo d ts _ (RCoVar x) = rcoVarBelowIdem d ts x
 substParamsCompDRCo d ts us (RCoRefl a0) = case substParamsCompDTy d ts us a0 of
     Refl -> Refl
+substParamsCompDRCo d ts us (RCoReplay a0 a1 a2 a3) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> case substParamsCompDE d ts us a2 of
+            Refl -> case substParamsCompDE d ts us a3 of
+                Refl -> Refl
 substParamsCompDRCo d ts us (RCoPackPush a0 a1 a2 a3) = case substParamsCompDTy d ts us a0 of
     Refl -> case substParamsCompDTy d ts us a1 of
         Refl -> case substParamsCompDE d ts us a2 of
@@ -2975,6 +3075,17 @@ substParamsCompDE d ts us (EPack a0 a1 a2) = case substParamsCompDTy d ts us a0 
     Refl -> case substParamsCompDTy d ts us a1 of
         Refl -> case substParamsCompDE d ts us a2 of
             Refl -> Refl
+substParamsCompDE d ts us (EUnpack a0 a1 a2 a3) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDE d ts us a1 of
+        Refl -> case substParamsCompDTy d ts us a2 of
+            Refl -> case substParamsCompDE (Succ (Succ d)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero us)) a3 of
+                Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+                    Refl -> case substParamsShiftCompDTys Zero (Succ d) LEZero (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) (TVar Zero : shiftTys Zero us) SIZ of
+                        Refl -> Refl
+substParamsCompDE d ts us (EPrivateField a0 a1 a2) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDE d ts us a1 of
+        Refl -> case substParamsCompDE d ts us a2 of
+            Refl -> Refl
 substParamsCompDE d ts us (EUnpackCase a0 a1 a2 a3) = case substParamsCompDTy d ts us a0 of
     Refl -> case substParamsCompDE d ts us a1 of
         Refl -> case substParamsCompDTy d ts us a2 of
@@ -3077,6 +3188,11 @@ iterDistKFun d (_ : ts) a0 a1 a2 = case iterDistKFun (Succ d) ts a0 a1 a2 of
 iterDistTMatchability :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstTy d ts TMatchability :~: TMatchability
 iterDistTMatchability _ [] = Refl
 iterDistTMatchability d (_ : ts) = case iterDistTMatchability (Succ d) ts of
+    Refl -> Refl
+
+iterDistTHidden :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) -> iterSubstTy d ts (THidden a0) :~: THidden (iterSubstE d ts a0)
+iterDistTHidden _ [] _ = Refl
+iterDistTHidden d (_ : ts) a0 = case iterDistTHidden (Succ d) ts a0 of
     Refl -> Refl
 
 iterDistTArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TArr a0 a1 a2) :~: TArr (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstTy d ts a2)
@@ -3339,6 +3455,11 @@ iterDistRCoRefl _ [] _ = Refl
 iterDistRCoRefl d (_ : ts) a0 = case iterDistRCoRefl (Succ d) ts a0 of
     Refl -> Refl
 
+iterDistRCoReplay :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) (a3 :: Expr) -> iterSubstRCo d ts (RCoReplay a0 a1 a2 a3) :~: RCoReplay (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstE d ts a3)
+iterDistRCoReplay _ [] _ _ _ _ = Refl
+iterDistRCoReplay d (_ : ts) a0 a1 a2 a3 = case iterDistRCoReplay (Succ d) ts a0 a1 a2 a3 of
+    Refl -> Refl
+
 iterDistRCoPackPush :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) (a3 :: RCo) -> iterSubstRCo d ts (RCoPackPush a0 a1 a2 a3) :~: RCoPackPush (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstRCo d ts a3)
 iterDistRCoPackPush _ [] _ _ _ _ = Refl
 iterDistRCoPackPush d (_ : ts) a0 a1 a2 a3 = case iterDistRCoPackPush (Succ d) ts a0 a1 a2 a3 of
@@ -3539,6 +3660,16 @@ iterDistEPack _ [] _ _ _ = Refl
 iterDistEPack d (_ : ts) a0 a1 a2 = case iterDistEPack (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
+iterDistEUnpack :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Ty) (a3 :: Expr) -> iterSubstE d ts (EUnpack a0 a1 a2 a3) :~: EUnpack (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstTy d ts a2) (iterSubstE (Succ (Succ d)) ts a3)
+iterDistEUnpack _ [] _ _ _ _ = Refl
+iterDistEUnpack d (_ : ts) a0 a1 a2 a3 = case iterDistEUnpack (Succ d) ts a0 a1 a2 a3 of
+    Refl -> Refl
+
+iterDistEPrivateField :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) -> iterSubstE d ts (EPrivateField a0 a1 a2) :~: EPrivateField (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE d ts a2)
+iterDistEPrivateField _ [] _ _ _ = Refl
+iterDistEPrivateField d (_ : ts) a0 a1 a2 = case iterDistEPrivateField (Succ d) ts a0 a1 a2 of
+    Refl -> Refl
+
 iterDistEUnpackCase :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Ty) (a3 :: List Expr) -> iterSubstE d ts (EUnpackCase a0 a1 a2 a3) :~: EUnpackCase (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstTy d ts a2) (iterSubstEs (Succ d) ts a3)
 iterDistEUnpackCase _ [] _ _ _ _ = Refl
 iterDistEUnpackCase d (_ : ts) a0 a1 a2 a3 = case iterDistEUnpackCase (Succ d) ts a0 a1 a2 a3 of
@@ -3653,6 +3784,9 @@ scopedIterTy :: foreach (d :: Nat) (ts :: List Ty) (t :: I.Ty (I.Bounds d (addNa
 scopedIterTy d ts (I.TVar i) ac = substParamsEqIterVar d ts (finToNat i) ac (I.finiteBound i)
 scopedIterTy d ts I.TMatchability _ = case iterDistTMatchability d ts of
     Refl -> Refl
+scopedIterTy d ts (I.THidden x0) ac = case scopedIterE d ts x0 ac of
+    Refl -> case iterDistTHidden d ts (I.forgetE x0) of
+        Refl -> Refl
 scopedIterTy d ts (I.TArr x0 x1 x2) ac = case scopedIterTy d ts x0 ac of
     Refl -> case scopedIterTy d ts x1 ac of
         Refl -> case scopedIterTy d ts x2 ac of
@@ -3869,6 +4003,12 @@ scopedIterRCo d ts (I.RCoVar i) _ = substParamsEqIterRCoVar d ts (finToNat i) (I
 scopedIterRCo d ts (I.RCoRefl x0) ac = case scopedIterTy d ts x0 ac of
     Refl -> case iterDistRCoRefl d ts (I.forgetTy x0) of
         Refl -> Refl
+scopedIterRCo d ts (I.RCoReplay x0 x1 x2 x3) ac = case scopedIterTy d ts x0 ac of
+    Refl -> case scopedIterTy d ts x1 ac of
+        Refl -> case scopedIterE d ts x2 ac of
+            Refl -> case scopedIterE d ts x3 ac of
+                Refl -> case iterDistRCoReplay d ts (I.forgetTy x0) (I.forgetTy x1) (I.forgetE x2) (I.forgetE x3) of
+                    Refl -> Refl
 scopedIterRCo d ts (I.RCoPackPush x0 x1 x2 x3) ac = case scopedIterTy d ts x0 ac of
     Refl -> case scopedIterTy d ts x1 ac of
         Refl -> case scopedIterE d ts x2 ac of
@@ -4027,6 +4167,17 @@ scopedIterE d ts (I.EPack x0 x1 x2) ac = case scopedIterTy d ts x0 ac of
     Refl -> case scopedIterTy d ts x1 ac of
         Refl -> case scopedIterE d ts x2 ac of
             Refl -> case iterDistEPack d ts (I.forgetTy x0) (I.forgetTy x1) (I.forgetE x2) of
+                Refl -> Refl
+scopedIterE d ts (I.EUnpack x0 x1 x2 x3) ac = case scopedIterTy d ts x0 ac of
+    Refl -> case scopedIterE d ts x1 ac of
+        Refl -> case scopedIterTy d ts x2 ac of
+            Refl -> case scopedIterE (Succ (Succ d)) ts x3 ac of
+                Refl -> case iterDistEUnpack d ts (I.forgetTy x0) (I.forgetE x1) (I.forgetTy x2) (I.forgetE x3) of
+                    Refl -> Refl
+scopedIterE d ts (I.EPrivateField x0 x1 x2) ac = case scopedIterTy d ts x0 ac of
+    Refl -> case scopedIterE d ts x1 ac of
+        Refl -> case scopedIterE d ts x2 ac of
+            Refl -> case iterDistEPrivateField d ts (I.forgetTy x0) (I.forgetE x1) (I.forgetE x2) of
                 Refl -> Refl
 scopedIterE d ts (I.EUnpackCase x0 x1 x2 x3) ac = case scopedIterTy d ts x0 ac of
     Refl -> case scopedIterE d ts x1 ac of

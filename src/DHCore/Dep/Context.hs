@@ -385,6 +385,8 @@ typeOfD sig g (ECoLamR t1 t2 body) (TyCoLamR _ _ _ d) = case typeOfD sig (ECoerR
     Is b -> Is (TCoArrR t1 t2 b)
 typeOfD _ _ (ELit l) TyLit = Is (TPrim (litType l))
 typeOfD _ _ (EPack schema _ _) TyPack{} = Is schema
+typeOfD _ _ (EUnpack _ _ r _) TyUnpack{} = Is r
+typeOfD _ _ (EPrivateField (TExists _ _ b) orig _) TyPrivateField{} = Is (instTy b (THidden orig))
 typeOfD _ _ (EUnpackCase _ _ r _) TyUnpackCase{} = Is r
 typeOfD _ _ (EUnpackPack _ _ _ _) (TyUnpackPack result _ _) = result
 typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df) of
@@ -428,6 +430,7 @@ kindOfD _ _ (TExists _ _ _) KExists{} = Is KType
 kindOfD _ _ (TPi _ _ _) KPi{} = Is KType
 kindOfD _ _ (TCoArr _ _ _) KCoArr{} = Is KType
 kindOfD _ _ (TCoArrR _ _ _) KCoArrR{} = Is KType
+kindOfD _ _ (THidden _) (KHidden _) = Is KType
 kindOfD _ _ (TFam _ _) (KFamily _ _) = Is KType
 kindOfD _ _ (TPrim p) KPrim = Is (KUnboxed (primRep p))
 kindOfD sig _ (TCon _) (KCon l) = case lookupVal sig l of
@@ -593,6 +596,7 @@ coEndsArgs sig g (co : kos) (CoArgsCons c cs) = case coEnds sig g co c of
 rcoEnds :: foreach (sig :: Sig) (g :: List Entry) (rco :: RCo) -> RCoHas sig g rco t1 t2 -> Is2 t1 t2
 rcoEnds _ _ (RCoPackPush l r _ _) (RCPackKind _ _ _ _) = Is2 l r
 rcoEnds _ _ (RCoPackPush l r _ _) (RCPackField _ _ _ _) = Is2 l r
+rcoEnds _ _ (RCoReplay l r _ _) RCReplay{} = Is2 l r
 rcoEnds _ _ (RCoRefl t) RCRefl = Is2 t t
 rcoEnds sig g (RCoSym r) (RCSym d) = case rcoEnds sig g r d of
     Is2 t1 t2 -> Is2 t2 t1
@@ -870,6 +874,7 @@ tConSpineAccSound (TApp f a) acc eq = tConSpineAccSound f (a : acc) eq
 tConSpineAccSound (TVar _) _ eq = case eq of {}
 tConSpineAccSound TMatchability _ eq = case eq of {}
 tConSpineAccSound (TPrim _) _ eq = case eq of {}
+tConSpineAccSound (THidden _) _ eq = case eq of {}
 tConSpineAccSound (TFam _ _) _ eq = case eq of {}
 tConSpineAccSound (TArr _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TAll _ _ _) _ eq = case eq of {}

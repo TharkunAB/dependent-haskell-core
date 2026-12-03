@@ -219,6 +219,7 @@ synthKind sig cr g t =
 
 -- | Check scope-indexed type syntax.
 synthFiniteKind :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (t :: I.Ty (LocalScope g)) -> Maybe (SynthKind sig g (I.forgetTy t))
+synthFiniteKind _ _ _ (I.THidden _) = Nothing
 synthFiniteKind _ _ _ I.TMatchability = Just (SynthKind KType KMatchability)
 synthFiniteKind _ _ g (I.TVar x) =
     case lookupFinite g x of
@@ -421,6 +422,8 @@ castRValOf _ (ECaseLit _ _ _ _ _) _ = Nothing
 castRValOf _ (ECase _ _ _) _ = Nothing
 castRValOf _ (ECaseR _ _ _ _ _) _ = Nothing
 castRValOf _ (ELet _ _ _) _ = Nothing
+castRValOf _ (EUnpack _ _ _ _) _ = Nothing
+castRValOf _ (EPrivateField _ _ _) _ = Nothing
 castRValOf _ (EUnpackCase _ _ _ _) _ = Nothing
 castRValOf _ (EUnpackPack _ _ _ _) _ = Nothing
 castRValOf _ (EFix _ _) _ = Nothing
@@ -524,6 +527,22 @@ stepOf sig (ECaseR i e co r alts) =
     stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
 stepOf sig (EPack schema w payload) =
     stepOf sig payload >>=? \(Stepped e' st) -> Just (Stepped (EPack schema w e') (SPackCong st))
+stepOf _ (EUnpack schema@(TExists _ KType _) p _ body) = Just (Stepped (openPackBody (THidden p) (EPrivateField schema p p) body) SUnpack)
+stepOf _ (EUnpack _ _ _ _) = Nothing
+stepOf sig (EPrivateField schema orig cur) = case valueOf sig cur of
+    Nothing -> stepOf sig cur >>=? \(Stepped q st) -> Just (Stepped (EPrivateField schema orig q) (SSuspendScrut st))
+    Just (VPack v) -> case schema of
+        TExists _ KType b -> case cur of
+            EPack _ w field -> Just (Stepped (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur)) (SSuspendPack v))
+        _ -> Nothing
+    Just (VCastR (CRVPack v)) -> case schema of
+        TExists _ KType b -> case cur of
+            ECastR (EPack source w field) gamma -> case source of
+                TExists f k1 b1 -> case pushedParts f k1 b1 KType b w field gamma of
+                    Is2 _ e2 -> Just (Stepped (ECastR e2 (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur)) (SSuspendCast v))
+                _ -> Nothing
+        _ -> Nothing
+    Just _ -> Nothing
 stepOf sig (EUnpackCase schema p r arms) = case valueOf sig p of
     Just (VPack v) -> case p of EPack _ w e -> Just (Stepped (ECase e r (substEs Zero (typeRepl w) arms)) (SOpenCasePack v))
     Just (VCastR (CRVPack v)) -> case schema of
@@ -1102,6 +1121,14 @@ synthFinite sig cr g (I.EPack declared w payload) = case declared of
                 checkFinite sig cr g payload (instTy (I.forgetTy schema) (I.forgetTy w)) >>=? \dp ->
                     Just (Synth (TExists flag (I.forgetK k) (I.forgetTy schema)) (TyPack kd kw dp))
     _ -> Nothing
+synthFinite _ _ _ (I.EPrivateField _ _ _) = Nothing
+synthFinite sig cr g (I.EUnpack schema p r body) = case schema of
+    I.TExists _ I.KType b ->
+        checkFiniteKind sig cr g schema KType >>=? \ks ->
+            checkFinite sig cr g p (I.forgetTy schema) >>=? \dp ->
+                checkFinite sig cr (ETerm (I.forgetTy b) : EType KType : g) body (shiftTy Zero (shiftTy Zero (I.forgetTy r))) >>=? \db ->
+                    Just (Synth (I.forgetTy r) (TyUnpack ks dp db))
+    _ -> Nothing
 synthFinite sig cr g (I.EUnpackCase schema pkg r arms) = case schema of
     I.TExists _ ki body -> case Is (tConSpine (I.forgetTy body)) of
         Is (IsConSpine d ts) -> case tConSpineSound (I.forgetTy body) Refl of
@@ -1395,6 +1422,7 @@ tyHeadOf (TPro _ _ _ _) = Just (TyHeadOf 5 THPro)
 tyHeadOf (TApp f _) = rigidHead f >>=? \h -> Just (TyHeadOf 6 (THApp h))
 tyHeadOf (TExists _ _ _) = Just (TyHeadOf 7 THExists)
 tyHeadOf TMatchability = Just (TyHeadOf 9 THMatchability)
+tyHeadOf (THidden _) = Nothing
 tyHeadOf (TFam _ _) = Nothing
 tyHeadOf (TVar _) = Nothing
 tyHeadOf (TCast _ _) = Nothing
@@ -1509,6 +1537,7 @@ rcoSynthFinite _ _ g (I.RCoVar x) =
     case lookupFinite g x of
         FoundEntry (ECoerR t1 t2) l -> Just (RCoSynth t1 t2 (RCVar l))
         _ -> Nothing
+rcoSynthFinite _ _ _ (I.RCoReplay _ _ _ _) = Nothing
 rcoSynthFinite _ _ _ (I.RCoPackPush _ _ _ _) = Nothing
 rcoSynthFinite _ _ _ (I.RCoRefl t) = Just (RCoSynth (I.forgetTy t) (I.forgetTy t) RCRefl)
 rcoSynthFinite sig cr g (I.RCoSym rco) = rcoSynthFinite sig cr g rco >>=? \(RCoSynth t1 t2 d) -> Just (RCoSynth t2 t1 (RCSym d))

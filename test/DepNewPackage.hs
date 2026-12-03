@@ -62,6 +62,10 @@ probe sig n param = do
     dcast <- check sig cr [] cast tgt
     dpack <- check sig cr [] (EPack src w payload) src
     ktgt <- checkKind sig cr [] tgt KType
+    generalOpening <- check sig cr [] (EUnpack tgt cast (TCon Zero) body) (TCon Zero)
+    let replayed = case eval sig ws 80 (EUnpack tgt cast (TCon Zero) body) generalOpening of
+            Evaluated result _ _ final -> result == z && derivSize final > 0
+            OutOfFuel _ _ _ -> False
     let arms = [ELam (TCon Zero) (ELam (TVar (Succ Zero)) (EVar (Succ Zero)))]
         demand = EUnpackCase (shiftTy Zero tgt) (EVar Zero) (TCon Zero) (shiftEs (Succ Zero) arms)
         closedDemand = ELet tgt cast demand
@@ -98,7 +102,8 @@ probe sig n param = do
             case eval sig ws 80 opened openedProof of
                 Evaluated v _ _ _ ->
                     pure
-                        ( observing
+                        ( replayed
+                            && observing
                             && lazy
                             && hidden
                             && general

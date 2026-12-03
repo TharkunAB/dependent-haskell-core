@@ -304,6 +304,7 @@ data Ty
       TCon Nat
     | -- | A saturated type or constraint family application.
       TFam Nat (List Ty)
+    | THidden Expr
     | TPrim PrimTy
     | -- | Curried type application.
       TApp Ty Ty
@@ -349,6 +350,7 @@ data ConSpine
 
 -- | Accumulate arguments of a curried type-constructor spine.
 tConSpineAcc :: Ty -> List Ty -> ConSpine
+tConSpineAcc (THidden _) _ = IsCastSpine
 tConSpineAcc (TFam _ _) _ = IsCastSpine
 tConSpineAcc (TCon d) acc = IsConSpine d acc
 tConSpineAcc (TPrim _) _ = NoConSpine
@@ -466,6 +468,7 @@ data RCo
     = RCoVar Nat
     | RCoRefl Ty
     | RCoPackPush Ty Ty Expr RCo
+    | RCoReplay Ty Ty Expr Expr
     | RCoSym RCo
     | RCoTrans RCo RCo
     | -- | Lift a nominal coercion to a representational coercion.
@@ -564,6 +567,8 @@ data Expr
       EUnpackPack Ty Ty Expr Expr
     | -- | Demand the lifted payload by an ordinary case. Its witness scopes over the arms.
       EUnpackCase Ty Expr Ty (List Expr)
+    | EUnpack Ty Expr Ty Expr
+    | EPrivateField Ty Expr Expr
     | ECoApp Expr Co
     | ECoAppR Expr RCo
     | ECast Expr Co
@@ -713,6 +718,7 @@ shiftTy c (TExists flag k b) = TExists flag (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TPi vis a b) = TPi vis (shiftTy c a) (shiftTy (Succ c) b)
 shiftTy c (TCoArr t1 t2 b) = TCoArr (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
 shiftTy c (TCoArrR t1 t2 b) = TCoArrR (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
+shiftTy c (THidden p) = THidden (shiftE c p)
 shiftTy c (TFam f args) = TFam f (shiftTys c args)
 shiftTy _ (TCon d) = TCon d
 shiftTy _ (TPrim p) = TPrim p
@@ -753,6 +759,7 @@ substTy c s (TCoArrR t1 t2 b) =
         (substTy c s t1)
         (substTy c s t2)
         (substTy (Succ c) (shiftRepl Zero s) b)
+substTy c s (THidden p) = THidden (substE c s p)
 substTy c s (TFam f args) = TFam f (substTys c s args)
 substTy _ _ (TCon d) = TCon d
 substTy _ _ (TPrim p) = TPrim p
@@ -910,6 +917,7 @@ shiftRCo c (RCoSub co) = RCoSub (shiftCo c co)
 shiftRCo c (RCoNew d ts) = RCoNew d (shiftTys c ts)
 shiftRCo c (RCoArr mf r1 r2) = RCoArr (shiftTy c mf) (shiftRCo c r1) (shiftRCo c r2)
 shiftRCo c (RCoAll mf k r) = RCoAll (shiftTy c mf) (shiftKind c k) (shiftRCo (Succ c) r)
+shiftRCo c (RCoReplay a b orig cur) = RCoReplay (shiftTy c a) (shiftTy c b) (shiftE c orig) (shiftE c cur)
 shiftRCo c (RCoPackPush l r p co) = RCoPackPush (shiftTy c l) (shiftTy c r) (shiftE c p) (shiftRCo c co)
 shiftRCo c (RCoExists flag r) = RCoExists flag (shiftRCo c r)
 shiftRCo c (RCoPi vl vr a r) = RCoPi vl vr (shiftTy c a) (shiftRCo (Succ c) r)
@@ -966,6 +974,7 @@ substRCo c s (RCoSub co) = RCoSub (substCo c s co)
 substRCo c s (RCoNew d ts) = RCoNew d (substTys c s ts)
 substRCo c s (RCoArr mf r1 r2) = RCoArr (substTy c s mf) (substRCo c s r1) (substRCo c s r2)
 substRCo c s (RCoAll mf k r) = RCoAll (substTy c s mf) (substKind c s k) (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoReplay a b orig cur) = RCoReplay (substTy c s a) (substTy c s b) (substE c s orig) (substE c s cur)
 substRCo c s (RCoPackPush l r p co) = RCoPackPush (substTy c s l) (substTy c s r) (substE c s p) (substRCo c s co)
 substRCo c s (RCoExists flag r) = RCoExists flag (substRCo c s r)
 substRCo c s (RCoPi vl vr a r) = RCoPi vl vr (substTy c s a) (substRCo (Succ c) (shiftRepl Zero s) r)
@@ -1010,6 +1019,8 @@ shiftE c (ETApp e t) = ETApp (shiftE c e) (shiftTy c t)
 shiftE c (ECoLam t1 t2 b) = ECoLam (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (ECoLamR t1 t2 b) = ECoLamR (shiftTy c t1) (shiftTy c t2) (shiftE (Succ c) b)
 shiftE c (EPack ty w e) = EPack (shiftTy c ty) (shiftTy c w) (shiftE c e)
+shiftE c (EUnpack t p r body) = EUnpack (shiftTy c t) (shiftE c p) (shiftTy c r) (shiftE (Succ (Succ c)) body)
+shiftE c (EPrivateField t p q) = EPrivateField (shiftTy c t) (shiftE c p) (shiftE c q)
 shiftE c (EUnpackCase t e r arms) = EUnpackCase (shiftTy c t) (shiftE c e) (shiftTy c r) (shiftEs (Succ c) arms)
 shiftE c (EUnpackPack ty w e body) =
     EUnpackPack (shiftTy c ty) (shiftTy c w) (shiftE c e) (shiftE (Succ (Succ c)) body)
@@ -1061,6 +1072,8 @@ substE c s (ECoLamR t1 t2 b) =
         (substTy c s t2)
         (substE (Succ c) (shiftRepl Zero s) b)
 substE c s (EPack ty w e) = EPack (substTy c s ty) (substTy c s w) (substE c s e)
+substE c s (EUnpack t p r body) = EUnpack (substTy c s t) (substE c s p) (substTy c s r) (substE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) body)
+substE c s (EPrivateField t p q) = EPrivateField (substTy c s t) (substE c s p) (substE c s q)
 substE c s (EUnpackCase t e r arms) = EUnpackCase (substTy c s t) (substE c s e) (substTy c s r) (substEs (Succ c) (shiftRepl Zero s) arms)
 substE c s (EUnpackPack ty w e body) =
     EUnpackPack (substTy c s ty) (substTy c s w) (substE c s e) (substE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) body)
@@ -1114,6 +1127,8 @@ reflect (ETApp e t) = TTm (ETApp e t)
 reflect (ECoLam t1 t2 b) = TTm (ECoLam t1 t2 b)
 reflect (ECoLamR t1 t2 b) = TTm (ECoLamR t1 t2 b)
 reflect (EPack ty w e) = TTm (EPack ty w e)
+reflect (EUnpack t p r body) = TTm (EUnpack t p r body)
+reflect (EPrivateField t p q) = TTm (EPrivateField t p q)
 reflect (EUnpackCase t e r arms) = TTm (EUnpackCase t e r arms)
 reflect (EUnpackPack ty w e body) = TTm (EUnpackPack ty w e body)
 reflect (ECoApp e co) = TTm (ECoApp e co)
@@ -1175,6 +1190,7 @@ unreflect (TExists flag k b) = ETy (TExists flag k b)
 unreflect (TPi vis a b) = ETy (TPi vis a b)
 unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
 unreflect (TCoArrR t1 t2 b) = ETy (TCoArrR t1 t2 b)
+unreflect (THidden p) = ETy (THidden p)
 unreflect (TFam f args) = ETy (TFam f args)
 unreflect (TCon d) = ETy (TCon d)
 unreflect (TPrim p) = ETy (TPrim p)
@@ -1279,6 +1295,7 @@ substParamsD d ts (TCoArr t1 t2 b) =
     TCoArr (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
 substParamsD d ts (TCoArrR t1 t2 b) =
     TCoArrR (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
+substParamsD d ts (THidden p) = THidden (substParamsED d ts p)
 substParamsD d ts (TFam f args) = TFam f (substParamsListD d ts args)
 substParamsD _ _ (TCon d0) = TCon d0
 substParamsD _ _ (TPrim p) = TPrim p
@@ -1347,6 +1364,7 @@ substParamsRCoD d ts (RCoSub co) = RCoSub (substParamsCoD d ts co)
 substParamsRCoD d ts (RCoNew d0 us) = RCoNew d0 (substParamsListD d ts us)
 substParamsRCoD d ts (RCoArr mf r1 r2) = RCoArr (substParamsD d ts mf) (substParamsRCoD d ts r1) (substParamsRCoD d ts r2)
 substParamsRCoD d ts (RCoAll mf k r) = RCoAll (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r)
+substParamsRCoD d ts (RCoReplay a b orig cur) = RCoReplay (substParamsD d ts a) (substParamsD d ts b) (substParamsED d ts orig) (substParamsED d ts cur)
 substParamsRCoD d ts (RCoPackPush l r p co) = RCoPackPush (substParamsD d ts l) (substParamsD d ts r) (substParamsED d ts p) (substParamsRCoD d ts co)
 substParamsRCoD d ts (RCoExists flag r) = RCoExists flag (substParamsRCoD d ts r)
 substParamsRCoD d ts (RCoPi vl vr a r) = RCoPi vl vr (substParamsD d ts a) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r)
@@ -1394,6 +1412,8 @@ substParamsED d ts (ECoLam t1 t2 e) =
 substParamsED d ts (ECoLamR t1 t2 e) =
     ECoLamR (substParamsD d ts t1) (substParamsD d ts t2) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e)
 substParamsED d ts (EPack ty w e) = EPack (substParamsD d ts ty) (substParamsD d ts w) (substParamsED d ts e)
+substParamsED d ts (EUnpack t p r body) = EUnpack (substParamsD d ts t) (substParamsED d ts p) (substParamsD d ts r) (substParamsED (Succ (Succ d)) (TVar Zero : shiftTys Zero (TVar Zero : shiftTys Zero ts)) body)
+substParamsED d ts (EPrivateField t p q) = EPrivateField (substParamsD d ts t) (substParamsED d ts p) (substParamsED d ts q)
 substParamsED d ts (EUnpackCase t e r arms) = EUnpackCase (substParamsD d ts t) (substParamsED d ts e) (substParamsD d ts r) (substParamsEsD (Succ d) (TVar Zero : shiftTys Zero ts) arms)
 substParamsED d ts (EUnpackPack ty w e body) =
     EUnpackPack

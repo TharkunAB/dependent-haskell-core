@@ -99,6 +99,9 @@ eqTy (TVar x) (TVar y) = case decEqNat x y of
     Yes Refl -> Just Refl
     No _ -> Nothing
 eqTy TMatchability TMatchability = Just Refl
+eqTy (THidden a0) (THidden b0) = case eqE a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqTy (TArr a0 a1 a2) (TArr b0 b1 b2) = case eqTy a0 b0 of
     Just Refl -> case eqTy a1 b1 of
         Just Refl -> case eqTy a2 b2 of
@@ -423,6 +426,15 @@ eqRCo (RCoVar x) (RCoVar y) = case decEqNat x y of
 eqRCo (RCoRefl a0) (RCoRefl b0) = case eqTy a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqRCo (RCoReplay a0 a1 a2 a3) (RCoReplay b0 b1 b2 b3) = case eqTy a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> case eqE a3 b3 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqRCo (RCoPackPush a0 a1 a2 a3) (RCoPackPush b0 b1 b2 b3) = case eqTy a0 b0 of
     Just Refl -> case eqTy a1 b1 of
         Just Refl -> case eqE a2 b2 of
@@ -639,6 +651,22 @@ eqE (ECoLamR a0 a1 a2) (ECoLamR b0 b1 b2) = case eqTy a0 b0 of
     Nothing -> Nothing
 eqE (EPack a0 a1 a2) (EPack b0 b1 b2) = case eqTy a0 b0 of
     Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EUnpack a0 a1 a2 a3) (EUnpack b0 b1 b2 b3) = case eqTy a0 b0 of
+    Just Refl -> case eqE a1 b1 of
+        Just Refl -> case eqTy a2 b2 of
+            Just Refl -> case eqE a3 b3 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (EPrivateField a0 a1 a2) (EPrivateField b0 b1 b2) = case eqTy a0 b0 of
+    Just Refl -> case eqE a1 b1 of
         Just Refl -> case eqE a2 b2 of
             Just Refl -> Just Refl
             Nothing -> Nothing

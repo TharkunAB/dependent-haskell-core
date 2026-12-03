@@ -83,6 +83,7 @@ import DHCore.Dep.Context (
     slotVal,
     tConSpineConApp,
     tConSpineSound,
+    typeOfD,
  )
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Erase
@@ -91,6 +92,7 @@ import DHCore.Dep.Family.Select (forgetIndex)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Par
 import DHCore.Dep.Preserve.PackageAgreement
+import DHCore.Dep.Preserve.PrivateAgreement (revealedField)
 import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), litLTIrrefl)
 import DHCore.Dep.Retained (FunView (..), RetFunView (..), SameRetVis (..), lowerFresh, mkRetFun (..), retFunView (..))
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), ListLE (..), RoleLe (..), RolesLe, inferLeastRoles, roleTableLeLookup, rolesOfLookup)
@@ -106,6 +108,7 @@ import DHCore.Dep.Sig (
     rolesOf (..),
     slotOrder (..),
  )
+import DHCore.Dep.Step (PackedWitness (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Untyped
@@ -612,6 +615,8 @@ joinRoleSubstParamsU sig rt rs bs1 bs2 f RNom sl ja rty = case rty of
                     (substParamsUs bs2 (eraseTys fs))
                     (joinRoleSubstParamsNomTysU sig rt rs bs1 bs2 fs sl ja rfs)
                 )
+    RTHidden rp -> case f of
+        THidden p -> JRNom (joinNomProjection (UVar (Succ Zero)) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp))
     RTTm re -> case f of
         TTm e -> JRNom (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
 joinRoleSubstParamsU sig rt rs bs1 bs2 f RRep sl ja rty = case rty of
@@ -814,6 +819,8 @@ joinRoleSubstParamsU sig rt rs bs1 bs2 f RRep sl ja rty = case rty of
                         (joinRoleSubstParamsNomTysU sig rt rs bs1 bs2 fs sl ja rfs)
                     )
                 )
+    RTHidden rp -> case f of
+        THidden p -> JRRep (joinNomToRep sig rt (UOpen (substParamsU bs1 (eraseE p)) (UVar (Succ Zero))) (UOpen (substParamsU bs2 (eraseE p)) (UVar (Succ Zero))) (joinNomProjection (UVar (Succ Zero)) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp)))
     RTTm re -> case f of
         TTm e ->
             JRRep
@@ -899,6 +906,7 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPack _ w e) sl ja (REPack rw re) =
         (substParamsU bs2 (eraseE e))
         (unJRNom (joinRoleSubstParamsU sig rt rs bs1 bs2 w RNom sl ja rw))
         (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EPrivateField _ _ p) sl ja (REPrivateField rp) = joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 p sl ja rp)
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackCase _ pkg _ arms) sl ja (REUnpackCase rp ra) =
     case sameLenUShift Zero rs bs1 of
         Refl ->
@@ -924,6 +932,24 @@ joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackCase _ pkg _ arms) sl ja (REUnpa
                                     joinNomRefl
                                     (joinArgsNomShift Zero as1 as2 (joinRoleSubstParamsEsU sig rt (RNom : rs) ws1 ws2 arms sl js ra))
                                 )
+joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpack _ pkg _ body) sl ja (REUnpack rp rb) =
+    case paramsOpenU bs1 (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
+        Refl -> case paramsOpenU bs2 (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
+            Refl -> case sameLenUShift Zero rs bs1 of
+                Refl ->
+                    let w1 = substParamsU bs1 (UOpen (eraseE pkg) (UVar (Succ Zero)))
+                        w2 = substParamsU bs2 (UOpen (eraseE pkg) (UVar (Succ Zero)))
+                        as = UVar Zero : shiftU Zero w1 : shiftUs Zero bs1
+                        bs = UVar Zero : shiftU Zero w2 : shiftUs Zero bs2
+                        jw = joinNomProjection (UVar (Succ Zero)) (joinRoleSubstParamsEU sig rt rs bs1 bs2 pkg sl ja rp)
+                        js = JRACons (JRNom joinNomRefl) (JRACons (JRNom (joinNomShift Zero w1 w2 jw)) (joinRoleArgsShift sig rt Zero rs bs1 bs2 ja))
+                     in joinNomApp
+                            (ULam (substParamsU as (eraseE body)))
+                            (ULam (substParamsU bs (eraseE body)))
+                            (substParamsU bs1 (UOpen (eraseE pkg) (UVar Zero)))
+                            (substParamsU bs2 (UOpen (eraseE pkg) (UVar Zero)))
+                            (joinNomLam (joinRoleSubstParamsEU sig rt (RNom : RNom : rs) as bs body sl js rb))
+                            (joinNomProjection (UVar Zero) (joinRoleSubstParamsEU sig rt rs bs1 bs2 pkg sl ja rp))
 joinRoleSubstParamsEU sig rt rs bs1 bs2 (EUnpackPack _ w payload body) sl ja (REUnpackPack rw re rb) =
     case paramsOpenU bs1 (eraseTy w) (eraseE body) of
         Refl -> case paramsOpenU bs2 (eraseTy w) (eraseE body) of
@@ -1905,6 +1931,16 @@ completeR ::
     NoCoer g ->
     RCoHas sig g rco t1 t2 ->
     JoinRep sig rt (eraseTy t1) (eraseTy t2)
+completeR sig rt g (RCoReplay _ _ orig current) _ _ _ (RCReplay observed dOrig _ _ trace) = case typeOfD sig g orig dOrig of
+    Is (TExists _ KType b) -> case observed of
+        BareWitness _ -> case current of
+            EPack _ w e -> case eraseInstTy b w of
+                Refl -> case eraseInstTy b (THidden orig) of
+                    Refl -> revealedField sig rt orig current w e b trace Refl
+        CastWitness _ -> case current of
+            ECastR (EPack _ w e) _ -> case eraseInstTy b w of
+                Refl -> case eraseInstTy b (THidden orig) of
+                    Refl -> revealedField sig rt orig current w e b trace Refl
 completeR sig rt g (RCoPackPush _ _ pkg@(EPack (TExists f k1 b1) w _) co) ws lr nc (RCPackKind _ _ _ dc) = case rcoEnds sig g co dc of
     Is2 _ (TExists h k2 b2) ->
         let agreement = packageAgreement sig rt f k1 b1 h k2 b2 (completeR sig rt g co ws lr nc dc)
@@ -2205,6 +2241,7 @@ tConSpineAccCast ::
     tConSpineAcc t acc1 :~: IsCastSpine ->
     tConSpineAcc t acc2 :~: IsCastSpine
 tConSpineAccCast (TFam _ _) _ _ Refl = Refl
+tConSpineAccCast (THidden _) _ _ Refl = Refl
 tConSpineAccCast (TCast _ _) _ _ Refl = Refl
 tConSpineAccCast (TApp f a) acc1 acc2 eq = tConSpineAccCast f (a : acc1) (a : acc2) eq
 tConSpineAccCast (TPrim _) _ _ eq = case eq of {}
@@ -2274,6 +2311,7 @@ closedConWith sig rt ws lr co d ts1 dco kt2 = case coEnds sig [] co dco of
                 TCoArr x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy x1), UNom (eraseTy x2), UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco)
             KCoArrR _ _ _ -> case u2 of
                 TCoArrR x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [eraseTy x1, eraseTy x2, UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco)
+            KHidden _ -> JoinConCast Refl
             KFamily _ _ -> JoinConCast Refl
             KCon _ -> case u2 of
                 TCon d2 -> case conAppJoinNom d d2 (eraseTys ts1) [] (completeN sig rt [] co ws lr NCNil dco) of

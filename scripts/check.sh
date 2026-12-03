@@ -457,7 +457,7 @@ for lvl in $(ex_opts 0 1 2); do
     exit 1
   }
   echo "$discarded"
-  for binding in packExplicit packImplicit discardOuter ignoreLoop visibleClosure repackExplicit delayRepack duplicateRepack repackImplicit usePayload delayDemand twoDemands; do
+  for binding in packExplicit packImplicit discardOuter ignoreLoop visibleClosure repackExplicit delayRepack duplicateRepack repackImplicit usePayload delayDemand twoDemands useWitness useAgain repackWitness witnessOnLoop; do
     if ! grep -q "^OK   $binding ::" <<<"$discarded"; then
       echo "FAIL DepExistsDiscard.hs: missing $binding at -O$lvl"
       exit 1
@@ -468,15 +468,32 @@ done
 for lvl in $(ex_opts 0 1 2); do
   library=$("$build_dir/dhcore-import-dep" -I "${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}" \
     "$("$GHC" --print-libdir)" "$build_dir/import-dep-out/exists-library-$lvl" "$lvl" "$ROOT/importer/examples/DepExistsLibrary.hs" both) || { echo "$library"; exit 1; }
-  for binding in withIgnore withDuplicate withDelay withDemand mapIdentity reexportWith reexportMap partialMap; do
-    grep -q "^OK   $binding ::" <<<"$library" || { echo "$library"; echo "FAIL DepExistsLibrary.$binding at -O$lvl"; exit 1; }
-  done
+  # Every binding in the closed library client has a checked RHS.
+  grep -q '^19 checked, 0 failed, 0 outside the subset' <<<"$library" || {
+    echo "$library"; echo "FAIL DepExistsLibrary at -O$lvl"; exit 1;
+  }
   # The optimized reexport is an alias. The closed nested application then has a mutable body.
   mutations=(withIgnore withDuplicate withDelay withDemand mapIdentity reexportWith partialMap)
   if [[ "$lvl" == 0 ]]; then mutations+=(reexportMap); else mutations+=(visibleNested); fi
   for binding in "${mutations[@]}"; do
     grep -q "^OK   $binding: the kernel rejects" <<<"$library" || { echo "$library"; echo "FAIL DepExistsLibrary.$binding mutation at -O$lvl"; exit 1; }
   done
+done
+# Track the original fully polymorphic signatures separately from closed clients.
+for lvl in $(ex_opts 0 2); do
+  generic=$(run_dep_example "$ROOT/importer/examples/DepExistsPolymorphic.hs" "$lvl") || { echo "$generic"; exit 1; }
+  echo "$generic"
+  for binding in wholeWith wholeMap wholeUncurry; do
+    grep -Eq "^(OK   $binding ::|SKIP $binding \(assumed ::)" <<<"$generic" || {
+      echo "FAIL DepExistsPolymorphic.$binding has no translated type"; exit 1;
+    }
+  done
+done
+for lvl in $(ex_opts 0 2); do
+  index_case=$(run_dep_example "$ROOT/importer/examples/DepExistsIndexConsumer.hs" "$lvl") || { echo "$index_case"; exit 1; }
+  grep -q '^OK   useNonempty ::' <<<"$index_case" && grep -q '^OK   useNonempty: the kernel rejects' <<<"$index_case" || {
+    echo "$index_case"; echo "FAIL DepExistsIndexConsumer.useNonempty at -O$lvl"; exit 1;
+  }
 done
 # All native probes share one GHC API build and link.
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \

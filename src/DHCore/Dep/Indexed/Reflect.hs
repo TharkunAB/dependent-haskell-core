@@ -14,6 +14,7 @@ import GHC.List (List)
 
 -- | Recover a type argument as an expression in its original scope.
 unreflect :: forall {d :: Nat} {n :: Nat}. Ty (Bounds d n) -> Expr (Bounds d n)
+unreflect (THidden p) = ETy (THidden p)
 unreflect TMatchability = ETy TMatchability
 unreflect (TVar x) = EVar x
 unreflect (TPro d i ts fs) = ECon d i ts (R.tagsTmTys (forgetTys fs)) [] [] (unreflects fs)
@@ -36,6 +37,7 @@ unreflects (t : ts) = unreflect t : unreflects ts
 
 -- | Finite type arguments produce the same expression as their raw projection.
 forgetUnreflect :: forall {d :: Nat} {n :: Nat}. foreach (t :: Ty (Bounds d n)) -> forgetE (unreflect t) :~: R.unreflect (forgetTy t)
+forgetUnreflect (THidden _) = Refl
 forgetUnreflect TMatchability = Refl
 forgetUnreflect (TVar x) = Refl
 forgetUnreflect (TPro d i ts fs) = case forgetUnreflects fs of Refl -> Refl

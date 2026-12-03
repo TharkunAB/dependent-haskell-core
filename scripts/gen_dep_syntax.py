@@ -8,7 +8,7 @@ STATIC_FIELDS = ('RetVis', 'N', 'Tags', 'ExistsFlag', 'MatchFlag', 'UnliftedRep'
 
 CTORS = {
     'K': [('KType', []), ('KUnboxed', [('UnliftedRep', 0)]), ('KTy', [('Ty', 0)]), ('KFun', [('Ty', 0), ('K', 0), ('K', 1)])],
-    'Ty': [('TMatchability', []),
+    'Ty': [('TMatchability', []), ('THidden', [('E', 0)]),
         ('TArr', [('Ty', 0), ('Ty', 0), ('Ty', 0)]), ('TAll', [('Ty', 0), ('K', 0), ('Ty', 1)]), ('TExists', [('ExistsFlag', 0), ('K', 0), ('Ty', 1)]), ('TPi', [('RetVis', 0), ('Ty', 0), ('Ty', 1)]),
         ('TCoArr', [('Ty', 0), ('Ty', 0), ('Ty', 1)]), ('TCoArrR', [('Ty', 0), ('Ty', 0), ('Ty', 1)]), ('TCon', [('N', 0)]), ('TFam', [('N', 0), ('Tys', 0)]), ('TPrim', [('PrimTy', 0)]), ('TApp', [('Ty', 0), ('Ty', 0)]),
         ('TCast', [('Ty', 0), ('RCo', 0)]), ('TPro', [('N', 0), ('N', 0), ('Tys', 0), ('Tys', 0)]), ('TTm', [('E', 0)]),
@@ -26,7 +26,7 @@ CTORS = {
         ('CoDom', [('Co', 0)]), ('CoCod', [('Co', 0)]), ('CoInst', [('Co', 0), ('Ty', 0)]), ('CoGRefl', [('Ty', 0), ('Co', 0)]), ('CoGReflFun', [('Ty', 0), ('RCo', 0)]),
     ],
     'RCo': [
-        ('RCoRefl', [('Ty', 0)]), ('RCoPackPush', [('Ty', 0), ('Ty', 0), ('E', 0), ('RCo', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
+        ('RCoRefl', [('Ty', 0)]), ('RCoReplay', [('Ty', 0), ('Ty', 0), ('E', 0), ('E', 0)]), ('RCoPackPush', [('Ty', 0), ('Ty', 0), ('E', 0), ('RCo', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
         ('RCoSub', [('Co', 0)]), ('RCoNew', [('N', 0), ('Tys', 0)]), ('RCoArr', [('Ty', 0), ('RCo', 0), ('RCo', 0)]),
         ('RCoAll', [('Ty', 0), ('K', 0), ('RCo', 1)]), ('RCoExists', [('ExistsFlag', 0), ('RCo', 0)]), ('RCoPi', [('RetVis', 0), ('RetVis', 0), ('Ty', 0), ('RCo', 1)]), ('RCoPiD', [('RetVis', 0), ('RetVis', 0), ('Co', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
         ('RCoApp', [('RCo', 0), ('Co', 0)]), ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]),
@@ -37,7 +37,7 @@ CTORS = {
     'RArg': [('RANom', [('Co', 0)]), ('RARep', [('RCo', 0)]), ('RAPhant', [('Ty', 0), ('Ty', 0)])],
     'E': [('EMatch', [('MatchFlag', 0)]),
         ('ELam', [('Ty', 0), ('E', 1)]), ('ELamR', [('RetVis', 0), ('Ty', 0), ('E', 1)]), ('EApp', [('E', 0), ('E', 0)]), ('ETLam', [('K', 0), ('E', 1)]),
-        ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('ECoLamR', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('EPack', [('Ty', 0), ('Ty', 0), ('E', 0)]), ('EUnpackCase', [('Ty', 0), ('E', 0), ('Ty', 0), ('Es', 1)]), ('EUnpackPack', [('Ty', 0), ('Ty', 0), ('E', 0), ('E', 2)]), ('ECoApp', [('E', 0), ('Co', 0)]), ('ECoAppR', [('E', 0), ('RCo', 0)]),
+        ('ETApp', [('E', 0), ('Ty', 0)]), ('ECoLam', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('ECoLamR', [('Ty', 0), ('Ty', 0), ('E', 1)]), ('EPack', [('Ty', 0), ('Ty', 0), ('E', 0)]), ('EUnpack', [('Ty', 0), ('E', 0), ('Ty', 0), ('E', 2)]), ('EPrivateField', [('Ty', 0), ('E', 0), ('E', 0)]), ('EUnpackCase', [('Ty', 0), ('E', 0), ('Ty', 0), ('Es', 1)]), ('EUnpackPack', [('Ty', 0), ('Ty', 0), ('E', 0), ('E', 2)]), ('ECoApp', [('E', 0), ('Co', 0)]), ('ECoAppR', [('E', 0), ('RCo', 0)]),
         ('ECast', [('E', 0), ('Co', 0)]), ('ECastR', [('E', 0), ('RCo', 0)]),
         ('ECon', [('N', 0), ('N', 0), ('Tys', 0), ('Tags', 0), ('Tys', 0), ('RArgs', 0), ('Es', 0)]),
         ('ECaseLit', [('E', 0), ('Ty', 0), ('PrimKeys', 0), ('Es', 1), ('E', 1)]),

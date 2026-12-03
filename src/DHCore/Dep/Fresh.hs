@@ -152,6 +152,7 @@ type FreshTy :: Nat -> Ty -> Type
 data FreshTy x t where
     FTyVar :: Neq x y -> FreshTy x (TVar y)
     FTyTMatchability :: FreshTy x TMatchability
+    FTyTHidden :: FreshE x a0 -> FreshTy x (THidden a0)
     FTyTArr :: FreshTy x a0 -> FreshTy x a1 -> FreshTy x a2 -> FreshTy x (TArr a0 a1 a2)
     FTyTAll :: FreshTy x a0 -> FreshK x a1 -> FreshTy (Succ x) a2 -> FreshTy x (TAll a0 a1 a2)
     FTyTExists :: FreshK x a1 -> FreshTy (Succ x) a2 -> FreshTy x (TExists a0 a1 a2)
@@ -222,6 +223,7 @@ type FreshRCo :: Nat -> RCo -> Type
 data FreshRCo x t where
     FRCoVar :: Neq x y -> FreshRCo x (RCoVar y)
     FRCoRCoRefl :: FreshTy x a0 -> FreshRCo x (RCoRefl a0)
+    FRCoRCoReplay :: FreshTy x a0 -> FreshTy x a1 -> FreshE x a2 -> FreshE x a3 -> FreshRCo x (RCoReplay a0 a1 a2 a3)
     FRCoRCoPackPush :: FreshTy x a0 -> FreshTy x a1 -> FreshE x a2 -> FreshRCo x a3 -> FreshRCo x (RCoPackPush a0 a1 a2 a3)
     FRCoRCoSym :: FreshRCo x a0 -> FreshRCo x (RCoSym a0)
     FRCoRCoTrans :: FreshRCo x a0 -> FreshRCo x a1 -> FreshRCo x (RCoTrans a0 a1)
@@ -275,6 +277,8 @@ data FreshE x t where
     FEECoLam :: FreshTy x a0 -> FreshTy x a1 -> FreshE (Succ x) a2 -> FreshE x (ECoLam a0 a1 a2)
     FEECoLamR :: FreshTy x a0 -> FreshTy x a1 -> FreshE (Succ x) a2 -> FreshE x (ECoLamR a0 a1 a2)
     FEEPack :: FreshTy x a0 -> FreshTy x a1 -> FreshE x a2 -> FreshE x (EPack a0 a1 a2)
+    FEEUnpack :: FreshTy x a0 -> FreshE x a1 -> FreshTy x a2 -> FreshE (Succ (Succ x)) a3 -> FreshE x (EUnpack a0 a1 a2 a3)
+    FEEPrivateField :: FreshTy x a0 -> FreshE x a1 -> FreshE x a2 -> FreshE x (EPrivateField a0 a1 a2)
     FEEUnpackCase :: FreshTy x a0 -> FreshE x a1 -> FreshTy x a2 -> FreshEs (Succ x) a3 -> FreshE x (EUnpackCase a0 a1 a2 a3)
     FEEUnpackPack :: FreshTy x a0 -> FreshTy x a1 -> FreshE x a2 -> FreshE (Succ (Succ x)) a3 -> FreshE x (EUnpackPack a0 a1 a2 a3)
     FEECoApp :: FreshE x a0 -> FreshCo x a1 -> FreshE x (ECoApp a0 a1)
@@ -320,6 +324,8 @@ adjacentShiftK (FKKFun p0 p1 p2) = case adjacentShiftTy p0 of
 adjacentShiftTy :: FreshTy c t -> shiftTy (Succ c) t :~: shiftTy c t
 adjacentShiftTy (FTyVar neq) = case adjacentShiftVar neq of Refl -> Refl
 adjacentShiftTy FTyTMatchability = Refl
+adjacentShiftTy (FTyTHidden p0) = case adjacentShiftE p0 of
+    Refl -> Refl
 adjacentShiftTy (FTyTArr p0 p1 p2) = case adjacentShiftTy p0 of
     Refl -> case adjacentShiftTy p1 of
         Refl -> case adjacentShiftTy p2 of
@@ -488,6 +494,11 @@ adjacentShiftRCo :: FreshRCo c t -> shiftRCo (Succ c) t :~: shiftRCo c t
 adjacentShiftRCo (FRCoVar neq) = case adjacentShiftVar neq of Refl -> Refl
 adjacentShiftRCo (FRCoRCoRefl p0) = case adjacentShiftTy p0 of
     Refl -> Refl
+adjacentShiftRCo (FRCoRCoReplay p0 p1 p2 p3) = case adjacentShiftTy p0 of
+    Refl -> case adjacentShiftTy p1 of
+        Refl -> case adjacentShiftE p2 of
+            Refl -> case adjacentShiftE p3 of
+                Refl -> Refl
 adjacentShiftRCo (FRCoRCoPackPush p0 p1 p2 p3) = case adjacentShiftTy p0 of
     Refl -> case adjacentShiftTy p1 of
         Refl -> case adjacentShiftE p2 of
@@ -610,6 +621,15 @@ adjacentShiftE (FEEPack p0 p1 p2) = case adjacentShiftTy p0 of
     Refl -> case adjacentShiftTy p1 of
         Refl -> case adjacentShiftE p2 of
             Refl -> Refl
+adjacentShiftE (FEEUnpack p0 p1 p2 p3) = case adjacentShiftTy p0 of
+    Refl -> case adjacentShiftE p1 of
+        Refl -> case adjacentShiftTy p2 of
+            Refl -> case adjacentShiftE p3 of
+                Refl -> Refl
+adjacentShiftE (FEEPrivateField p0 p1 p2) = case adjacentShiftTy p0 of
+    Refl -> case adjacentShiftE p1 of
+        Refl -> case adjacentShiftE p2 of
+            Refl -> Refl
 adjacentShiftE (FEEUnpackCase p0 p1 p2 p3) = case adjacentShiftTy p0 of
     Refl -> case adjacentShiftE p1 of
         Refl -> case adjacentShiftTy p2 of
@@ -689,6 +709,7 @@ freshShiftK c (FKKFun p0 p1 p2) = FKKFun (freshShiftTy c p0) (freshShiftK c p1) 
 freshShiftTy :: forall x t. foreach (c :: Nat) -> FreshTy x t -> FreshTy (shiftVar c x) (shiftTy c t)
 freshShiftTy c (FTyVar n) = FTyVar (neqShift c n)
 freshShiftTy c FTyTMatchability = FTyTMatchability
+freshShiftTy c (FTyTHidden p0) = FTyTHidden (freshShiftE c p0)
 freshShiftTy c (FTyTArr p0 p1 p2) = FTyTArr (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftTy c p2)
 freshShiftTy c (FTyTAll p0 p1 p2) = FTyTAll (freshShiftTy c p0) (freshShiftK c p1) (freshShiftTy (Succ c) p2)
 freshShiftTy c (FTyTExists p1 p2) = FTyTExists (freshShiftK c p1) (freshShiftTy (Succ c) p2)
@@ -755,6 +776,7 @@ freshShiftCos c (CosCons p q) = CosCons (freshShiftCo c p) (freshShiftCos c q)
 freshShiftRCo :: forall x t. foreach (c :: Nat) -> FreshRCo x t -> FreshRCo (shiftVar c x) (shiftRCo c t)
 freshShiftRCo c (FRCoVar n) = FRCoVar (neqShift c n)
 freshShiftRCo c (FRCoRCoRefl p0) = FRCoRCoRefl (freshShiftTy c p0)
+freshShiftRCo c (FRCoRCoReplay p0 p1 p2 p3) = FRCoRCoReplay (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE c p2) (freshShiftE c p3)
 freshShiftRCo c (FRCoRCoPackPush p0 p1 p2 p3) = FRCoRCoPackPush (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE c p2) (freshShiftRCo c p3)
 freshShiftRCo c (FRCoRCoSym p0) = FRCoRCoSym (freshShiftRCo c p0)
 freshShiftRCo c (FRCoRCoTrans p0 p1) = FRCoRCoTrans (freshShiftRCo c p0) (freshShiftRCo c p1)
@@ -805,6 +827,8 @@ freshShiftE c (FEETApp p0 p1) = FEETApp (freshShiftE c p0) (freshShiftTy c p1)
 freshShiftE c (FEECoLam p0 p1 p2) = FEECoLam (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE (Succ c) p2)
 freshShiftE c (FEECoLamR p0 p1 p2) = FEECoLamR (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE (Succ c) p2)
 freshShiftE c (FEEPack p0 p1 p2) = FEEPack (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE c p2)
+freshShiftE c (FEEUnpack p0 p1 p2 p3) = FEEUnpack (freshShiftTy c p0) (freshShiftE c p1) (freshShiftTy c p2) (freshShiftE (Succ (Succ c)) p3)
+freshShiftE c (FEEPrivateField p0 p1 p2) = FEEPrivateField (freshShiftTy c p0) (freshShiftE c p1) (freshShiftE c p2)
 freshShiftE c (FEEUnpackCase p0 p1 p2 p3) = FEEUnpackCase (freshShiftTy c p0) (freshShiftE c p1) (freshShiftTy c p2) (freshShiftEs (Succ c) p3)
 freshShiftE c (FEEUnpackPack p0 p1 p2 p3) = FEEUnpackPack (freshShiftTy c p0) (freshShiftTy c p1) (freshShiftE c p2) (freshShiftE (Succ (Succ c)) p3)
 freshShiftE c (FEECoApp p0 p1) = FEECoApp (freshShiftE c p0) (freshShiftCo c p1)
@@ -843,6 +867,8 @@ freshIndepTy :: forall s s' c t. FreshTy c t -> substTy c s t :~: substTy c s' t
 freshIndepTy (FTyVar n) = case neqThick n of
     Thicked Refl -> Refl
 freshIndepTy FTyTMatchability = Refl
+freshIndepTy (FTyTHidden p0) = case freshIndepE @s @s' p0 of
+    Refl -> Refl
 freshIndepTy (FTyTArr p0 p1 p2) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepTy @s @s' p1 of
         Refl -> case freshIndepTy @s @s' p2 of
@@ -1013,6 +1039,11 @@ freshIndepRCo (FRCoVar n) = case neqThick n of
     Thicked Refl -> Refl
 freshIndepRCo (FRCoRCoRefl p0) = case freshIndepTy @s @s' p0 of
     Refl -> Refl
+freshIndepRCo (FRCoRCoReplay p0 p1 p2 p3) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepTy @s @s' p1 of
+        Refl -> case freshIndepE @s @s' p2 of
+            Refl -> case freshIndepE @s @s' p3 of
+                Refl -> Refl
 freshIndepRCo (FRCoRCoPackPush p0 p1 p2 p3) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepTy @s @s' p1 of
         Refl -> case freshIndepE @s @s' p2 of
@@ -1136,6 +1167,15 @@ freshIndepE (FEEPack p0 p1 p2) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepTy @s @s' p1 of
         Refl -> case freshIndepE @s @s' p2 of
             Refl -> Refl
+freshIndepE (FEEUnpack p0 p1 p2 p3) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepE @s @s' p1 of
+        Refl -> case freshIndepTy @s @s' p2 of
+            Refl -> case freshIndepE @(shiftRepl Zero (shiftRepl Zero s)) @(shiftRepl Zero (shiftRepl Zero s')) p3 of
+                Refl -> Refl
+freshIndepE (FEEPrivateField p0 p1 p2) = case freshIndepTy @s @s' p0 of
+    Refl -> case freshIndepE @s @s' p1 of
+        Refl -> case freshIndepE @s @s' p2 of
+            Refl -> Refl
 freshIndepE (FEEUnpackCase p0 p1 p2 p3) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepE @s @s' p1 of
         Refl -> case freshIndepTy @s @s' p2 of
@@ -1215,6 +1255,7 @@ freshShiftedK c (KFun a0 a1 a2) = FKKFun (freshShiftedTy c a0) (freshShiftedK c 
 freshShiftedTy :: foreach (c :: Nat) (t :: Ty) -> FreshTy c (shiftTy c t)
 freshShiftedTy c (TVar y) = FTyVar (neqShifted c y)
 freshShiftedTy c TMatchability = FTyTMatchability
+freshShiftedTy c (THidden a0) = FTyTHidden (freshShiftedE c a0)
 freshShiftedTy c (TArr a0 a1 a2) = FTyTArr (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedTy c a2)
 freshShiftedTy c (TAll a0 a1 a2) = FTyTAll (freshShiftedTy c a0) (freshShiftedK c a1) (freshShiftedTy (Succ c) a2)
 freshShiftedTy c (TExists _ a1 a2) = FTyTExists (freshShiftedK c a1) (freshShiftedTy (Succ c) a2)
@@ -1281,6 +1322,7 @@ freshShiftedCos c (a : as) = CosCons (freshShiftedCo c a) (freshShiftedCos c as)
 freshShiftedRCo :: foreach (c :: Nat) (t :: RCo) -> FreshRCo c (shiftRCo c t)
 freshShiftedRCo c (RCoVar y) = FRCoVar (neqShifted c y)
 freshShiftedRCo c (RCoRefl a0) = FRCoRCoRefl (freshShiftedTy c a0)
+freshShiftedRCo c (RCoReplay a0 a1 a2 a3) = FRCoRCoReplay (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE c a2) (freshShiftedE c a3)
 freshShiftedRCo c (RCoPackPush a0 a1 a2 a3) = FRCoRCoPackPush (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE c a2) (freshShiftedRCo c a3)
 freshShiftedRCo c (RCoSym a0) = FRCoRCoSym (freshShiftedRCo c a0)
 freshShiftedRCo c (RCoTrans a0 a1) = FRCoRCoTrans (freshShiftedRCo c a0) (freshShiftedRCo c a1)
@@ -1331,6 +1373,8 @@ freshShiftedE c (ETApp a0 a1) = FEETApp (freshShiftedE c a0) (freshShiftedTy c a
 freshShiftedE c (ECoLam a0 a1 a2) = FEECoLam (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE (Succ c) a2)
 freshShiftedE c (ECoLamR a0 a1 a2) = FEECoLamR (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE (Succ c) a2)
 freshShiftedE c (EPack a0 a1 a2) = FEEPack (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE c a2)
+freshShiftedE c (EUnpack a0 a1 a2 a3) = FEEUnpack (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedTy c a2) (freshShiftedE (Succ (Succ c)) a3)
+freshShiftedE c (EPrivateField a0 a1 a2) = FEEPrivateField (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedE c a2)
 freshShiftedE c (EUnpackCase a0 a1 a2 a3) = FEEUnpackCase (freshShiftedTy c a0) (freshShiftedE c a1) (freshShiftedTy c a2) (freshShiftedEs (Succ c) a3)
 freshShiftedE c (EUnpackPack a0 a1 a2 a3) = FEEUnpackPack (freshShiftedTy c a0) (freshShiftedTy c a1) (freshShiftedE c a2) (freshShiftedE (Succ (Succ c)) a3)
 freshShiftedE c (ECoApp a0 a1) = FEECoApp (freshShiftedE c a0) (freshShiftedCo c a1)
@@ -1364,6 +1408,7 @@ freshSubstK c (KFun a0 a1 a2) lt fr (FKKFun p0 p1 p2) = FKKFun (freshSubstTy c a
 freshSubstTy :: forall x s. foreach (c :: Nat) (t :: Ty) -> LTNat x c -> FreshRepl x s -> FreshTy x t -> FreshTy x (substTy c s t)
 freshSubstTy c (TVar y) lt fr (FTyVar n) = freshVarTy fr (thickNeq c y lt n)
 freshSubstTy c TMatchability lt fr FTyTMatchability = FTyTMatchability
+freshSubstTy c (THidden a0) lt fr (FTyTHidden p0) = FTyTHidden (freshSubstE c a0 lt fr p0)
 freshSubstTy c (TArr a0 a1 a2) lt fr (FTyTArr p0 p1 p2) = FTyTArr (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstTy c a2 lt fr p2)
 freshSubstTy c (TAll a0 a1 a2) lt fr (FTyTAll p0 p1 p2) = FTyTAll (freshSubstTy c a0 lt fr p0) (freshSubstK c a1 lt fr p1) (freshSubstTy (Succ c) a2 (LESucc lt) (freshShiftRepl fr) p2)
 freshSubstTy c (TExists _ a1 a2) lt fr (FTyTExists p1 p2) = FTyTExists (freshSubstK c a1 lt fr p1) (freshSubstTy (Succ c) a2 (LESucc lt) (freshShiftRepl fr) p2)
@@ -1430,6 +1475,7 @@ freshSubstCos c (a : as) lt fr (CosCons p q) = CosCons (freshSubstCo c a lt fr p
 freshSubstRCo :: forall x s. foreach (c :: Nat) (t :: RCo) -> LTNat x c -> FreshRepl x s -> FreshRCo x t -> FreshRCo x (substRCo c s t)
 freshSubstRCo c (RCoVar y) lt fr (FRCoVar n) = freshVarRCo fr (thickNeq c y lt n)
 freshSubstRCo c (RCoRefl a0) lt fr (FRCoRCoRefl p0) = FRCoRCoRefl (freshSubstTy c a0 lt fr p0)
+freshSubstRCo c (RCoReplay a0 a1 a2 a3) lt fr (FRCoRCoReplay p0 p1 p2 p3) = FRCoRCoReplay (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE c a2 lt fr p2) (freshSubstE c a3 lt fr p3)
 freshSubstRCo c (RCoPackPush a0 a1 a2 a3) lt fr (FRCoRCoPackPush p0 p1 p2 p3) = FRCoRCoPackPush (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE c a2 lt fr p2) (freshSubstRCo c a3 lt fr p3)
 freshSubstRCo c (RCoSym a0) lt fr (FRCoRCoSym p0) = FRCoRCoSym (freshSubstRCo c a0 lt fr p0)
 freshSubstRCo c (RCoTrans a0 a1) lt fr (FRCoRCoTrans p0 p1) = FRCoRCoTrans (freshSubstRCo c a0 lt fr p0) (freshSubstRCo c a1 lt fr p1)
@@ -1480,6 +1526,8 @@ freshSubstE c (ETApp a0 a1) lt fr (FEETApp p0 p1) = FEETApp (freshSubstE c a0 lt
 freshSubstE c (ECoLam a0 a1 a2) lt fr (FEECoLam p0 p1 p2) = FEECoLam (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE (Succ c) a2 (LESucc lt) (freshShiftRepl fr) p2)
 freshSubstE c (ECoLamR a0 a1 a2) lt fr (FEECoLamR p0 p1 p2) = FEECoLamR (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE (Succ c) a2 (LESucc lt) (freshShiftRepl fr) p2)
 freshSubstE c (EPack a0 a1 a2) lt fr (FEEPack p0 p1 p2) = FEEPack (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE c a2 lt fr p2)
+freshSubstE c (EUnpack a0 a1 a2 a3) lt fr (FEEUnpack p0 p1 p2 p3) = FEEUnpack (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstTy c a2 lt fr p2) (freshSubstE (Succ (Succ c)) a3 (LESucc (LESucc lt)) (freshShiftRepl (freshShiftRepl fr)) p3)
+freshSubstE c (EPrivateField a0 a1 a2) lt fr (FEEPrivateField p0 p1 p2) = FEEPrivateField (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstE c a2 lt fr p2)
 freshSubstE c (EUnpackCase a0 a1 a2 a3) lt fr (FEEUnpackCase p0 p1 p2 p3) = FEEUnpackCase (freshSubstTy c a0 lt fr p0) (freshSubstE c a1 lt fr p1) (freshSubstTy c a2 lt fr p2) (freshSubstEs (Succ c) a3 (LESucc lt) (freshShiftRepl fr) p3)
 freshSubstE c (EUnpackPack a0 a1 a2 a3) lt fr (FEEUnpackPack p0 p1 p2 p3) = FEEUnpackPack (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1) (freshSubstE c a2 lt fr p2) (freshSubstE (Succ (Succ c)) a3 (LESucc (LESucc lt)) (freshShiftRepl (freshShiftRepl fr)) p3)
 freshSubstE c (ECoApp a0 a1) lt fr (FEECoApp p0 p1) = FEECoApp (freshSubstE c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
@@ -1540,6 +1588,7 @@ freshFlagK x (KFun a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFla
 freshFlagTy :: Nat -> Ty -> Bool
 freshFlagTy x (TVar y) = freshIndex x y
 freshFlagTy _ TMatchability = True
+freshFlagTy x (THidden a0) = freshFlagE x a0
 freshFlagTy x (TArr a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagTy x a2))
 freshFlagTy x (TAll a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagK x a1) (freshFlagTy (Succ x) a2))
 freshFlagTy x (TExists _ a1 a2) = freshBoth (freshFlagK x a1) (freshFlagTy (Succ x) a2)
@@ -1606,6 +1655,7 @@ freshFlagCos x (a : as) = freshBoth (freshFlagCo x a) (freshFlagCos x as)
 freshFlagRCo :: Nat -> RCo -> Bool
 freshFlagRCo x (RCoVar y) = freshIndex x y
 freshFlagRCo x (RCoRefl a0) = freshFlagTy x a0
+freshFlagRCo x (RCoReplay a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagE x a2) (freshFlagE x a3)))
 freshFlagRCo x (RCoPackPush a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagE x a2) (freshFlagRCo x a3)))
 freshFlagRCo x (RCoSym a0) = freshFlagRCo x a0
 freshFlagRCo x (RCoTrans a0 a1) = freshBoth (freshFlagRCo x a0) (freshFlagRCo x a1)
@@ -1656,6 +1706,8 @@ freshFlagE x (ETApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagTy x a1)
 freshFlagE x (ECoLam a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE (Succ x) a2))
 freshFlagE x (ECoLamR a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE (Succ x) a2))
 freshFlagE x (EPack a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshFlagE x a2))
+freshFlagE x (EUnpack a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagE x a1) (freshBoth (freshFlagTy x a2) (freshFlagE (Succ (Succ x)) a3)))
+freshFlagE x (EPrivateField a0 a1 a2) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagE x a1) (freshFlagE x a2))
 freshFlagE x (EUnpackCase a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagE x a1) (freshBoth (freshFlagTy x a2) (freshFlagEs (Succ x) a3)))
 freshFlagE x (EUnpackPack a0 a1 a2 a3) = freshBoth (freshFlagTy x a0) (freshBoth (freshFlagTy x a1) (freshBoth (freshFlagE x a2) (freshFlagE (Succ (Succ x)) a3)))
 freshFlagE x (ECoApp a0 a1) = freshBoth (freshFlagE x a0) (freshFlagCo x a1)
@@ -1705,6 +1757,9 @@ freshDecisionTy x (TVar y) = case indexDecision x y of
     Mentioned refute -> Mentioned (\(FTyVar p) -> refute p)
     ProvenFresh p0 -> ProvenFresh (FTyVar p0)
 freshDecisionTy _ TMatchability = ProvenFresh FTyTMatchability
+freshDecisionTy x (THidden a0) = case freshDecisionE x a0 of
+    Mentioned refute -> Mentioned (\(FTyTHidden p) -> refute p)
+    ProvenFresh p0 -> ProvenFresh (FTyTHidden p0)
 freshDecisionTy x (TArr a0 a1 a2) = case freshDecisionTy x a0 of
     Mentioned refute -> Mentioned (\(FTyTArr p _ _) -> refute p)
     ProvenFresh p0 -> case freshDecisionTy x a1 of
@@ -2003,6 +2058,15 @@ freshDecisionRCo x (RCoVar y) = case indexDecision x y of
 freshDecisionRCo x (RCoRefl a0) = case freshDecisionTy x a0 of
     Mentioned refute -> Mentioned (\(FRCoRCoRefl p) -> refute p)
     ProvenFresh p0 -> ProvenFresh (FRCoRCoRefl p0)
+freshDecisionRCo x (RCoReplay a0 a1 a2 a3) = case freshDecisionTy x a0 of
+    Mentioned refute -> Mentioned (\(FRCoRCoReplay p _ _ _) -> refute p)
+    ProvenFresh p0 -> case freshDecisionTy x a1 of
+        Mentioned refute -> Mentioned (\(FRCoRCoReplay _ p _ _) -> refute p)
+        ProvenFresh p1 -> case freshDecisionE x a2 of
+            Mentioned refute -> Mentioned (\(FRCoRCoReplay _ _ p _) -> refute p)
+            ProvenFresh p2 -> case freshDecisionE x a3 of
+                Mentioned refute -> Mentioned (\(FRCoRCoReplay _ _ _ p) -> refute p)
+                ProvenFresh p3 -> ProvenFresh (FRCoRCoReplay p0 p1 p2 p3)
 freshDecisionRCo x (RCoPackPush a0 a1 a2 a3) = case freshDecisionTy x a0 of
     Mentioned refute -> Mentioned (\(FRCoRCoPackPush p _ _ _) -> refute p)
     ProvenFresh p0 -> case freshDecisionTy x a1 of
@@ -2217,6 +2281,22 @@ freshDecisionE x (EPack a0 a1 a2) = case freshDecisionTy x a0 of
         ProvenFresh p1 -> case freshDecisionE x a2 of
             Mentioned refute -> Mentioned (\(FEEPack _ _ p) -> refute p)
             ProvenFresh p2 -> ProvenFresh (FEEPack p0 p1 p2)
+freshDecisionE x (EUnpack a0 a1 a2 a3) = case freshDecisionTy x a0 of
+    Mentioned refute -> Mentioned (\(FEEUnpack p _ _ _) -> refute p)
+    ProvenFresh p0 -> case freshDecisionE x a1 of
+        Mentioned refute -> Mentioned (\(FEEUnpack _ p _ _) -> refute p)
+        ProvenFresh p1 -> case freshDecisionTy x a2 of
+            Mentioned refute -> Mentioned (\(FEEUnpack _ _ p _) -> refute p)
+            ProvenFresh p2 -> case freshDecisionE (Succ (Succ x)) a3 of
+                Mentioned refute -> Mentioned (\(FEEUnpack _ _ _ p) -> refute p)
+                ProvenFresh p3 -> ProvenFresh (FEEUnpack p0 p1 p2 p3)
+freshDecisionE x (EPrivateField a0 a1 a2) = case freshDecisionTy x a0 of
+    Mentioned refute -> Mentioned (\(FEEPrivateField p _ _) -> refute p)
+    ProvenFresh p0 -> case freshDecisionE x a1 of
+        Mentioned refute -> Mentioned (\(FEEPrivateField _ p _) -> refute p)
+        ProvenFresh p1 -> case freshDecisionE x a2 of
+            Mentioned refute -> Mentioned (\(FEEPrivateField _ _ p) -> refute p)
+            ProvenFresh p2 -> ProvenFresh (FEEPrivateField p0 p1 p2)
 freshDecisionE x (EUnpackCase a0 a1 a2 a3) = case freshDecisionTy x a0 of
     Mentioned refute -> Mentioned (\(FEEUnpackCase p _ _ _) -> refute p)
     ProvenFresh p0 -> case freshDecisionE x a1 of
@@ -2357,6 +2437,7 @@ unsubstFreshTy x _ _ (TVar y) lt fresh = case Ord.tri x y of
     Ord.TriGt _ eq le -> FTyVar (NeqGt (Ord.triGtToLt eq le))
     Ord.TriEq Refl -> case thickLtE lt of Refl -> case fresh of FTyVar n -> neqIrrefl n
 unsubstFreshTy _ _ _ TMatchability _ FTyTMatchability = FTyTMatchability
+unsubstFreshTy x c s (THidden a0) lt (FTyTHidden p0) = FTyTHidden (unsubstFreshE x c s a0 lt p0)
 unsubstFreshTy x c s (TArr a0 a1 a2) lt (FTyTArr p0 p1 p2) = FTyTArr (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshTy x c s a2 lt p2)
 unsubstFreshTy x c s (TAll a0 a1 a2) lt (FTyTAll p0 p1 p2) = FTyTAll (unsubstFreshTy x c s a0 lt p0) (unsubstFreshK x c s a1 lt p1) (unsubstFreshTy (Succ x) (Succ c) (shiftRepl Zero s) a2 (LESucc lt) p2)
 unsubstFreshTy x c s (TExists _ a1 a2) lt (FTyTExists p0 p1) = FTyTExists (unsubstFreshK x c s a1 lt p0) (unsubstFreshTy (Succ x) (Succ c) (shiftRepl Zero s) a2 (LESucc lt) p1)
@@ -2429,6 +2510,7 @@ unsubstFreshRCo x _ _ (RCoVar y) lt fresh = case Ord.tri x y of
     Ord.TriGt _ eq le -> FRCoVar (NeqGt (Ord.triGtToLt eq le))
     Ord.TriEq Refl -> case thickLtE lt of Refl -> case fresh of FRCoVar n -> neqIrrefl n
 unsubstFreshRCo x c s (RCoRefl a0) lt (FRCoRCoRefl p0) = FRCoRCoRefl (unsubstFreshTy x c s a0 lt p0)
+unsubstFreshRCo x c s (RCoReplay a0 a1 a2 a3) lt (FRCoRCoReplay p0 p1 p2 p3) = FRCoRCoReplay (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshE x c s a2 lt p2) (unsubstFreshE x c s a3 lt p3)
 unsubstFreshRCo x c s (RCoPackPush a0 a1 a2 a3) lt (FRCoRCoPackPush p0 p1 p2 p3) = FRCoRCoPackPush (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshE x c s a2 lt p2) (unsubstFreshRCo x c s a3 lt p3)
 unsubstFreshRCo x c s (RCoSym a0) lt (FRCoRCoSym p0) = FRCoRCoSym (unsubstFreshRCo x c s a0 lt p0)
 unsubstFreshRCo x c s (RCoTrans a0 a1) lt (FRCoRCoTrans p0 p1) = FRCoRCoTrans (unsubstFreshRCo x c s a0 lt p0) (unsubstFreshRCo x c s a1 lt p1)
@@ -2482,6 +2564,8 @@ unsubstFreshE x c s (ETApp a0 a1) lt (FEETApp p0 p1) = FEETApp (unsubstFreshE x 
 unsubstFreshE x c s (ECoLam a0 a1 a2) lt (FEECoLam p0 p1 p2) = FEECoLam (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshE (Succ x) (Succ c) (shiftRepl Zero s) a2 (LESucc lt) p2)
 unsubstFreshE x c s (ECoLamR a0 a1 a2) lt (FEECoLamR p0 p1 p2) = FEECoLamR (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshE (Succ x) (Succ c) (shiftRepl Zero s) a2 (LESucc lt) p2)
 unsubstFreshE x c s (EPack a0 a1 a2) lt (FEEPack p0 p1 p2) = FEEPack (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshE x c s a2 lt p2)
+unsubstFreshE x c s (EUnpack a0 a1 a2 a3) lt (FEEUnpack p0 p1 p2 p3) = FEEUnpack (unsubstFreshTy x c s a0 lt p0) (unsubstFreshE x c s a1 lt p1) (unsubstFreshTy x c s a2 lt p2) (unsubstFreshE (Succ (Succ x)) (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 (LESucc (LESucc lt)) p3)
+unsubstFreshE x c s (EPrivateField a0 a1 a2) lt (FEEPrivateField p0 p1 p2) = FEEPrivateField (unsubstFreshTy x c s a0 lt p0) (unsubstFreshE x c s a1 lt p1) (unsubstFreshE x c s a2 lt p2)
 unsubstFreshE x c s (EUnpackCase a0 a1 a2 a3) lt (FEEUnpackCase p0 p1 p2 p3) = FEEUnpackCase (unsubstFreshTy x c s a0 lt p0) (unsubstFreshE x c s a1 lt p1) (unsubstFreshTy x c s a2 lt p2) (unsubstFreshEs (Succ x) (Succ c) (shiftRepl Zero s) a3 (LESucc lt) p3)
 unsubstFreshE x c s (EUnpackPack a0 a1 a2 a3) lt (FEEUnpackPack p0 p1 p2 p3) = FEEUnpackPack (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1) (unsubstFreshE x c s a2 lt p2) (unsubstFreshE (Succ (Succ x)) (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 (LESucc (LESucc lt)) p3)
 unsubstFreshE x c s (ECoApp a0 a1) lt (FEECoApp p0 p1) = FEECoApp (unsubstFreshE x c s a0 lt p0) (unsubstFreshCo x c s a1 lt p1)

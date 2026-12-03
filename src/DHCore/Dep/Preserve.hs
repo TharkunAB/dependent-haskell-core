@@ -84,6 +84,7 @@ import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (Star (..), starSingle, starTrans)
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -1016,6 +1017,8 @@ stepReflect (ECoAppR _ _) _ = Refl
 stepReflect (ECast _ _) _ = Refl
 stepReflect (ECastR _ _) _ = Refl
 stepReflect (EPack _ _ _) _ = Refl
+stepReflect (EUnpack _ _ _ _) _ = Refl
+stepReflect (EPrivateField _ _ _) _ = Refl
 stepReflect (EUnpackCase _ _ _ _) _ = Refl
 stepReflect (EUnpackPack _ _ _ _) _ = Refl
 stepReflect (ECaseMatch _ _ _ _) _ = Refl
@@ -1215,6 +1218,19 @@ preserve sig ws (ECastR (ECon d _ ts _ _ _ _) rco) (TyCastRPrim (TyCon l _ _ _) 
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastLam _) = TyCastR dv (RCSub dco) kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastPack _) = TyCastR dv (RCSub dco) kt
+preserve sig _ (EUnpack schema@(TExists _ KType b) p r body) (TyUnpack ks dp db) SUnpack =
+    openVisible sig [] KType b (THidden p) (EPrivateField schema p p) body r (KHidden dp) (TyPrivateField ks dp dp StarRefl) db
+preserve sig ws (EPrivateField _ _ cur) (TyPrivateField ks dp dq tr) (SSuspendScrut st) =
+    TyPrivateField ks dp (preserve sig ws cur dq st) (starTrans tr (starSingle st))
+preserve sig _ (EPrivateField (TExists _ KType b) orig _) (TyPrivateField (KExists _ kb) dp dq@(TyPack _ kw de) tr) (SSuspendPack v) =
+    let token = THidden orig
+        kr = kindSubst sig Zero [EType KType] [] (RANom (CoRefl unitBody)) (unreflect token) b (SZ (Is (EType KType)) (HitType (Is token) (KHidden dp))) kb
+     in TyCastR de (RCReplay (BareWitness v) dp dq kw tr) kr
+preserve sig ws (EPrivateField (TExists _ KType b) orig (ECastR (EPack (TExists f k1 b1) w e) gamma)) (TyPrivateField target@(KExists _ kb) dp dq@(TyCastR src@TyPack{} dc _) tr) (SSuspendCast v) =
+    let token = THidden orig
+        kr = kindSubst sig Zero [EType KType] [] (RANom (CoRefl unitBody)) (unreflect token) b (SZ (Is (EType KType)) (HitType (Is token) (KHidden dp))) kb
+     in case pushedPackageTyping sig f k1 b1 KType b w e gamma ws v src target dc of
+            (kw, de) -> TyCastR de (RCReplay (CastWitness v) dp dq kw tr) kr
 preserve sig ws (EUnpackCase _ p _ _) (TyUnpackCase d ts ks dp l ka kr da) (SOpenCaseScrut st) = TyUnpackCase d ts ks (preserve sig ws p dp st) l ka kr da
 preserve sig _ (EUnpackCase (TExists _ k _) (EPack _ w e) r arms) (TyUnpackCase (Is d) (Is ts) _ (TyPack _ kw de) l ka kr da) (SOpenCasePack _) =
     case lookupVal sig l of Is (MkDecl kinds cs) -> openCaseAtWitness sig [] k d ts kinds cs w e r arms kw de l ka kr da

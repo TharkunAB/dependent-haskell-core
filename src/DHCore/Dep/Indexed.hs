@@ -57,6 +57,7 @@ type Ty :: Scope -> Type
 data Ty s where
     TVar :: Fin n -> Ty (Bounds d n)
     TMatchability :: Ty (Bounds d n)
+    THidden :: Expr (Bounds d n) -> Ty (Bounds d n)
     TArr :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TAll :: Ty (Bounds d n) -> Kind (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TExists :: R.ExistsFlag -> Kind (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
@@ -115,6 +116,7 @@ type RCo :: Scope -> Type
 data RCo s where
     RCoVar :: Fin d -> RCo (Bounds d n)
     RCoRefl :: Ty (Bounds d n) -> RCo (Bounds d n)
+    RCoReplay :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n) -> RCo (Bounds d n)
     RCoPackPush :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> RCo (Bounds d n) -> RCo (Bounds d n)
     RCoSym :: RCo (Bounds d n) -> RCo (Bounds d n)
     RCoTrans :: RCo (Bounds d n) -> RCo (Bounds d n) -> RCo (Bounds d n)
@@ -162,6 +164,8 @@ data Expr s where
     ECoLam :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     ECoLamR :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     EPack :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
+    EUnpack :: Ty (Bounds d n) -> Expr (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ (Succ d)) (Succ (Succ n))) -> Expr (Bounds d n)
+    EPrivateField :: Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
     EUnpackCase :: Ty (Bounds d n) -> Expr (Bounds d n) -> Ty (Bounds d n) -> List (Expr (Bounds (Succ d) (Succ n))) -> Expr (Bounds d n)
     EUnpackPack :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds (Succ (Succ d)) (Succ (Succ n))) -> Expr (Bounds d n)
     ECoApp :: Expr (Bounds d n) -> Co (Bounds d n) -> Expr (Bounds d n)
@@ -190,6 +194,7 @@ forgetK (KFun x0 x1 x2) = R.KFun (forgetTy x0) (forgetK x1) (forgetK x2)
 forgetTy :: forall {s :: Scope}. Ty s -> R.Ty
 forgetTy (TVar i) = R.TVar (finToNat i)
 forgetTy TMatchability = R.TMatchability
+forgetTy (THidden x0) = R.THidden (forgetE x0)
 forgetTy (TArr x0 x1 x2) = R.TArr (forgetTy x0) (forgetTy x1) (forgetTy x2)
 forgetTy (TAll x0 x1 x2) = R.TAll (forgetTy x0) (forgetK x1) (forgetTy x2)
 forgetTy (TExists x0 x1 x2) = R.TExists x0 (forgetK x1) (forgetTy x2)
@@ -246,6 +251,7 @@ forgetCo (CoGReflFun x0 x1) = R.CoGReflFun (forgetTy x0) (forgetRCo x1)
 forgetRCo :: forall {s :: Scope}. RCo s -> R.RCo
 forgetRCo (RCoVar i) = R.RCoVar (finToNat i)
 forgetRCo (RCoRefl x0) = R.RCoRefl (forgetTy x0)
+forgetRCo (RCoReplay x0 x1 x2 x3) = R.RCoReplay (forgetTy x0) (forgetTy x1) (forgetE x2) (forgetE x3)
 forgetRCo (RCoPackPush x0 x1 x2 x3) = R.RCoPackPush (forgetTy x0) (forgetTy x1) (forgetE x2) (forgetRCo x3)
 forgetRCo (RCoSym x0) = R.RCoSym (forgetRCo x0)
 forgetRCo (RCoTrans x0 x1) = R.RCoTrans (forgetRCo x0) (forgetRCo x1)
@@ -291,6 +297,8 @@ forgetE (ETApp x0 x1) = R.ETApp (forgetE x0) (forgetTy x1)
 forgetE (ECoLam x0 x1 x2) = R.ECoLam (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (ECoLamR x0 x1 x2) = R.ECoLamR (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (EPack x0 x1 x2) = R.EPack (forgetTy x0) (forgetTy x1) (forgetE x2)
+forgetE (EUnpack x0 x1 x2 x3) = R.EUnpack (forgetTy x0) (forgetE x1) (forgetTy x2) (forgetE x3)
+forgetE (EPrivateField x0 x1 x2) = R.EPrivateField (forgetTy x0) (forgetE x1) (forgetE x2)
 forgetE (EUnpackCase x0 x1 x2 x3) = R.EUnpackCase (forgetTy x0) (forgetE x1) (forgetTy x2) (forgetEs x3)
 forgetE (EUnpackPack x0 x1 x2 x3) = R.EUnpackPack (forgetTy x0) (forgetTy x1) (forgetE x2) (forgetE x3)
 forgetE (ECoApp x0 x1) = R.ECoApp (forgetE x0) (forgetCo x1)
@@ -358,6 +366,9 @@ elaborateTy :: foreach (d :: Nat) (n :: Nat) (raw :: R.Ty) -> Maybe (ImageTy (Bo
 elaborateTy d n (R.TVar x) = position n x >>=? \(Position i) -> Just (ImageTy (Is (TVar i)) Refl)
 elaborateTy _ _ R.TMatchability =
     Just (ImageTy (Is TMatchability) Refl)
+elaborateTy d n (R.THidden x0) =
+    elaborateE d n x0 >>=? \(ImageE (Is y0) Refl) ->
+        Just (ImageTy (Is (THidden y0)) Refl)
 elaborateTy d n (R.TArr x0 x1 x2) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
@@ -570,6 +581,12 @@ elaborateRCo d n (R.RCoVar x) = position d x >>=? \(Position i) -> Just (ImageRC
 elaborateRCo d n (R.RCoRefl x0) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         Just (ImageRCo (Is (RCoRefl y0)) Refl)
+elaborateRCo d n (R.RCoReplay x0 x1 x2 x3) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
+            elaborateE d n x2 >>=? \(ImageE (Is y2) Refl) ->
+                elaborateE d n x3 >>=? \(ImageE (Is y3) Refl) ->
+                    Just (ImageRCo (Is (RCoReplay y0 y1 y2 y3)) Refl)
 elaborateRCo d n (R.RCoPackPush x0 x1 x2 x3) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
@@ -733,6 +750,17 @@ elaborateE d n (R.EPack x0 x1 x2) =
         elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
             elaborateE d n x2 >>=? \(ImageE (Is y2) Refl) ->
                 Just (ImageE (Is (EPack y0 y1 y2)) Refl)
+elaborateE d n (R.EUnpack x0 x1 x2 x3) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateE d n x1 >>=? \(ImageE (Is y1) Refl) ->
+            elaborateTy d n x2 >>=? \(ImageTy (Is y2) Refl) ->
+                elaborateE (Succ (Succ d)) (Succ (Succ n)) x3 >>=? \(ImageE (Is y3) Refl) ->
+                    Just (ImageE (Is (EUnpack y0 y1 y2 y3)) Refl)
+elaborateE d n (R.EPrivateField x0 x1 x2) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateE d n x1 >>=? \(ImageE (Is y1) Refl) ->
+            elaborateE d n x2 >>=? \(ImageE (Is y2) Refl) ->
+                Just (ImageE (Is (EPrivateField y0 y1 y2)) Refl)
 elaborateE d n (R.EUnpackCase x0 x1 x2 x3) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateE d n x1 >>=? \(ImageE (Is y1) Refl) ->

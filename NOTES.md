@@ -4,6 +4,16 @@ What Dependent Haskell made easy, what was awkward, and the compiler
 limitations and bugs that this spike found. Compiler: the Dependent Haskell
 fork (TharkunAB/dependent-ghc, branch `dependent-haskell`, GHC 10.1; current verified rev `85da58eb0a`).
 
+## Private package witnesses
+
+A delayed field occurrence can outlive its lexical unpack. It keeps both the
+original package and its current reduction state. The original identifies the
+private witness in the types of all occurrences. The current state determines
+the next step of that occurrence. At a package value, consistency recovers
+the field at the target witness, including transport through a cast. The
+private witness has no rigid head. An observable index also needs a typed
+runtime interpretation, so this rule only admits witnesses of kind `Type`.
+
 ## Finite targets and package transport
 
 Weakening a local finite source at its upper bound does not change it.

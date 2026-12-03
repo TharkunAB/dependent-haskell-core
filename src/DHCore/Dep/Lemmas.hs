@@ -94,6 +94,8 @@ substShiftTy :: foreach (c :: Nat) (s :: Repl) (t :: Ty) -> substTy c s (shiftTy
 substShiftTy c _ (TVar x) = case thickShiftVar c x of
     Refl -> Refl
 substShiftTy _ _ TMatchability = Refl
+substShiftTy c s (THidden a0) = case substShiftE c s a0 of
+    Refl -> Refl
 substShiftTy c s (TArr a0 a1 a2) = case substShiftTy c s a0 of
     Refl -> case substShiftTy c s a1 of
         Refl -> case substShiftTy c s a2 of
@@ -266,6 +268,11 @@ substShiftRCo c _ (RCoVar x) = case thickShiftVar c x of
     Refl -> Refl
 substShiftRCo c s (RCoRefl a0) = case substShiftTy c s a0 of
     Refl -> Refl
+substShiftRCo c s (RCoReplay a0 a1 a2 a3) = case substShiftTy c s a0 of
+    Refl -> case substShiftTy c s a1 of
+        Refl -> case substShiftE c s a2 of
+            Refl -> case substShiftE c s a3 of
+                Refl -> Refl
 substShiftRCo c s (RCoPackPush a0 a1 a2 a3) = case substShiftTy c s a0 of
     Refl -> case substShiftTy c s a1 of
         Refl -> case substShiftE c s a2 of
@@ -391,6 +398,15 @@ substShiftE c s (EPack a0 a1 a2) = case substShiftTy c s a0 of
     Refl -> case substShiftTy c s a1 of
         Refl -> case substShiftE c s a2 of
             Refl -> Refl
+substShiftE c s (EUnpack a0 a1 a2 a3) = case substShiftTy c s a0 of
+    Refl -> case substShiftE c s a1 of
+        Refl -> case substShiftTy c s a2 of
+            Refl -> case substShiftE (Succ (Succ c)) (shiftRepl Zero (shiftRepl Zero s)) a3 of
+                Refl -> Refl
+substShiftE c s (EPrivateField a0 a1 a2) = case substShiftTy c s a0 of
+    Refl -> case substShiftE c s a1 of
+        Refl -> case substShiftE c s a2 of
+            Refl -> Refl
 substShiftE c s (EUnpackCase a0 a1 a2 a3) = case substShiftTy c s a0 of
     Refl -> case substShiftE c s a1 of
         Refl -> case substShiftTy c s a2 of
@@ -492,6 +508,8 @@ shiftShiftTy ::
 shiftShiftTy le (TVar x) = case shiftVarShiftVarE le x of
     Refl -> Refl
 shiftShiftTy _ TMatchability = Refl
+shiftShiftTy le (THidden a0) = case shiftShiftE le a0 of
+    Refl -> Refl
 shiftShiftTy le (TArr a0 a1 a2) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftTy le a1 of
         Refl -> case shiftShiftTy le a2 of
@@ -678,6 +696,11 @@ shiftShiftRCo le (RCoVar x) = case shiftVarShiftVarE le x of
     Refl -> Refl
 shiftShiftRCo le (RCoRefl a0) = case shiftShiftTy le a0 of
     Refl -> Refl
+shiftShiftRCo le (RCoReplay a0 a1 a2 a3) = case shiftShiftTy le a0 of
+    Refl -> case shiftShiftTy le a1 of
+        Refl -> case shiftShiftE le a2 of
+            Refl -> case shiftShiftE le a3 of
+                Refl -> Refl
 shiftShiftRCo le (RCoPackPush a0 a1 a2 a3) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftTy le a1 of
         Refl -> case shiftShiftE le a2 of
@@ -813,6 +836,15 @@ shiftShiftE le (EPack a0 a1 a2) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftTy le a1 of
         Refl -> case shiftShiftE le a2 of
             Refl -> Refl
+shiftShiftE le (EUnpack a0 a1 a2 a3) = case shiftShiftTy le a0 of
+    Refl -> case shiftShiftE le a1 of
+        Refl -> case shiftShiftTy le a2 of
+            Refl -> case shiftShiftE (LESucc (LESucc le)) a3 of
+                Refl -> Refl
+shiftShiftE le (EPrivateField a0 a1 a2) = case shiftShiftTy le a0 of
+    Refl -> case shiftShiftE le a1 of
+        Refl -> case shiftShiftE le a2 of
+            Refl -> Refl
 shiftShiftE le (EUnpackCase a0 a1 a2 a3) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftE le a1 of
         Refl -> case shiftShiftTy le a2 of
@@ -920,6 +952,8 @@ shiftSubstTy ::
     substTy (Succ c) (shiftRepl i s) (shiftTy i t) :~: shiftTy i (substTy c s t)
 shiftSubstTy i c le s (TVar x) = shiftSubstVarTy x i c le s (tri x c) (dich i x)
 shiftSubstTy _ _ _ _ TMatchability = Refl
+shiftSubstTy i c le s (THidden a0) = case shiftSubstE i c le s a0 of
+    Refl -> Refl
 shiftSubstTy i c le s (TArr a0 a1 a2) = case shiftSubstTy i c le s a0 of
     Refl -> case shiftSubstTy i c le s a1 of
         Refl -> case shiftSubstTy i c le s a2 of
@@ -1114,6 +1148,11 @@ shiftSubstRCo ::
 shiftSubstRCo i c le s (RCoVar x) = shiftSubstVarRCo x i c le s (tri x c) (dich i x)
 shiftSubstRCo i c le s (RCoRefl a0) = case shiftSubstTy i c le s a0 of
     Refl -> Refl
+shiftSubstRCo i c le s (RCoReplay a0 a1 a2 a3) = case shiftSubstTy i c le s a0 of
+    Refl -> case shiftSubstTy i c le s a1 of
+        Refl -> case shiftSubstE i c le s a2 of
+            Refl -> case shiftSubstE i c le s a3 of
+                Refl -> Refl
 shiftSubstRCo i c le s (RCoPackPush a0 a1 a2 a3) = case shiftSubstTy i c le s a0 of
     Refl -> case shiftSubstTy i c le s a1 of
         Refl -> case shiftSubstE i c le s a2 of
@@ -1256,6 +1295,17 @@ shiftSubstE i c le s (EPack a0 a1 a2) = case shiftSubstTy i c le s a0 of
     Refl -> case shiftSubstTy i c le s a1 of
         Refl -> case shiftSubstE i c le s a2 of
             Refl -> Refl
+shiftSubstE i c le s (EUnpack a0 a1 a2 a3) = case shiftShiftRepl (LEZero :: LE Zero i) s of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero (Succ i)) (shiftRepl Zero s) of
+        Refl -> case shiftSubstTy i c le s a0 of
+            Refl -> case shiftSubstE i c le s a1 of
+                Refl -> case shiftSubstTy i c le s a2 of
+                    Refl -> case shiftSubstE (Succ (Succ i)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftRepl Zero (shiftRepl Zero s)) a3 of
+                        Refl -> Refl
+shiftSubstE i c le s (EPrivateField a0 a1 a2) = case shiftSubstTy i c le s a0 of
+    Refl -> case shiftSubstE i c le s a1 of
+        Refl -> case shiftSubstE i c le s a2 of
+            Refl -> Refl
 shiftSubstE i c le s (EUnpackCase a0 a1 a2 a3) = case shiftShiftRepl (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstTy i c le s a0 of
         Refl -> case shiftSubstE i c le s a1 of
@@ -1369,6 +1419,8 @@ shiftInstTy ::
     shiftTy c (substTy j t b) :~: substTy j (shiftRepl c t) (shiftTy (Succ c) b)
 shiftInstTy j c le t (TVar x) = shiftInstVarTy x j c le t (tri x j)
 shiftInstTy _ _ _ _ TMatchability = Refl
+shiftInstTy j c le t (THidden a0) = case shiftInstE j c le t a0 of
+    Refl -> Refl
 shiftInstTy j c le t (TArr a0 a1 a2) = case shiftInstTy j c le t a0 of
     Refl -> case shiftInstTy j c le t a1 of
         Refl -> case shiftInstTy j c le t a2 of
@@ -1563,6 +1615,11 @@ shiftInstRCo ::
 shiftInstRCo j c le t (RCoVar x) = shiftInstVarRCo x j c le t (tri x j)
 shiftInstRCo j c le t (RCoRefl a0) = case shiftInstTy j c le t a0 of
     Refl -> Refl
+shiftInstRCo j c le t (RCoReplay a0 a1 a2 a3) = case shiftInstTy j c le t a0 of
+    Refl -> case shiftInstTy j c le t a1 of
+        Refl -> case shiftInstE j c le t a2 of
+            Refl -> case shiftInstE j c le t a3 of
+                Refl -> Refl
 shiftInstRCo j c le t (RCoPackPush a0 a1 a2 a3) = case shiftInstTy j c le t a0 of
     Refl -> case shiftInstTy j c le t a1 of
         Refl -> case shiftInstE j c le t a2 of
@@ -1705,6 +1762,17 @@ shiftInstE j c le t (EPack a0 a1 a2) = case shiftInstTy j c le t a0 of
     Refl -> case shiftInstTy j c le t a1 of
         Refl -> case shiftInstE j c le t a2 of
             Refl -> Refl
+shiftInstE j c le t (EUnpack a0 a1 a2 a3) = case shiftShiftRepl (LEZero :: LE Zero c) t of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero (Succ c)) (shiftRepl Zero t) of
+        Refl -> case shiftInstTy j c le t a0 of
+            Refl -> case shiftInstE j c le t a1 of
+                Refl -> case shiftInstTy j c le t a2 of
+                    Refl -> case shiftInstE (Succ (Succ j)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftRepl Zero (shiftRepl Zero t)) a3 of
+                        Refl -> Refl
+shiftInstE j c le t (EPrivateField a0 a1 a2) = case shiftInstTy j c le t a0 of
+    Refl -> case shiftInstE j c le t a1 of
+        Refl -> case shiftInstE j c le t a2 of
+            Refl -> Refl
 shiftInstE j c le t (EUnpackCase a0 a1 a2 a3) = case shiftShiftRepl (LEZero :: LE Zero c) t of
     Refl -> case shiftInstTy j c le t a0 of
         Refl -> case shiftInstE j c le t a1 of
@@ -1819,6 +1887,8 @@ substSubstTy ::
     substTy c s (substTy j t b) :~: substTy j (substRepl c s t) (substTy (Succ c) (shiftRepl j s) b)
 substSubstTy j c le s t (TVar x) = substSubstVarTy x j c le s t (tri x j)
 substSubstTy _ _ _ _ _ TMatchability = Refl
+substSubstTy j c le s t (THidden a0) = case substSubstE j c le s t a0 of
+    Refl -> Refl
 substSubstTy j c le s t (TArr a0 a1 a2) = case substSubstTy j c le s t a0 of
     Refl -> case substSubstTy j c le s t a1 of
         Refl -> case substSubstTy j c le s t a2 of
@@ -2023,6 +2093,11 @@ substSubstRCo ::
 substSubstRCo j c le s t (RCoVar x) = substSubstVarRCo x j c le s t (tri x j)
 substSubstRCo j c le s t (RCoRefl a0) = case substSubstTy j c le s t a0 of
     Refl -> Refl
+substSubstRCo j c le s t (RCoReplay a0 a1 a2 a3) = case substSubstTy j c le s t a0 of
+    Refl -> case substSubstTy j c le s t a1 of
+        Refl -> case substSubstE j c le s t a2 of
+            Refl -> case substSubstE j c le s t a3 of
+                Refl -> Refl
 substSubstRCo j c le s t (RCoPackPush a0 a1 a2 a3) = case substSubstTy j c le s t a0 of
     Refl -> case substSubstTy j c le s t a1 of
         Refl -> case substSubstE j c le s t a2 of
@@ -2171,6 +2246,19 @@ substSubstE j c le s t (ECoLamR a0 a1 a2) = case shiftSubstRepl Zero c LEZero s 
                     Refl -> Refl
 substSubstE j c le s t (EPack a0 a1 a2) = case substSubstTy j c le s t a0 of
     Refl -> case substSubstTy j c le s t a1 of
+        Refl -> case substSubstE j c le s t a2 of
+            Refl -> Refl
+substSubstE j c le s t (EUnpack a0 a1 a2 a3) = case shiftSubstRepl Zero c LEZero s t of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero j) s of
+        Refl -> case shiftSubstRepl Zero (Succ c) LEZero (shiftRepl Zero s) (shiftRepl Zero t) of
+            Refl -> case shiftShiftRepl (LEZero :: LE Zero (Succ j)) (shiftRepl Zero s) of
+                Refl -> case substSubstTy j c le s t a0 of
+                    Refl -> case substSubstE j c le s t a1 of
+                        Refl -> case substSubstTy j c le s t a2 of
+                            Refl -> case substSubstE (Succ (Succ j)) (Succ (Succ c)) (LESucc (LESucc le)) (shiftRepl Zero (shiftRepl Zero s)) (shiftRepl Zero (shiftRepl Zero t)) a3 of
+                                Refl -> Refl
+substSubstE j c le s t (EPrivateField a0 a1 a2) = case substSubstTy j c le s t a0 of
+    Refl -> case substSubstE j c le s t a1 of
         Refl -> case substSubstE j c le s t a2 of
             Refl -> Refl
 substSubstE j c le s t (EUnpackCase a0 a1 a2 a3) = case shiftSubstRepl Zero c LEZero s t of

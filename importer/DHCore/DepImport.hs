@@ -2322,16 +2322,34 @@ trExpr env expr = case expr of
                                      in EUnpackCase <$> trTy env pkgTy <*> varRef env owner <*> trTy env result <*> pure (dropUnused (dropUnused arms))
                             _ -> unsupportedOpening
                 _
+                    | not (isLiftedTypeKind (varType witness))
+                    , (Core.Var consumer, args) <- Core.collectArgs body
+                    , Core.Var used : ts <- reverse args
+                    , used == payload
+                    , all Core.isTypeArg ts -> do
+                        direct <- caseConsumer env consumer args payload
+                        case direct of
+                            Just caseBody -> trExpr env (Core.Unpack witness payload pkg caseBody)
+                            Nothing -> unsupportedOpening
+                _
                     | let fvs = exprFreeVars body
                     , not (witness `elemVarSet` fvs || payload `elemVarSet` fvs) ->
                         -- Keep the scrutinee so the kernel checks it before erasure.
                         ELet <$> trTy env pkgTy <*> trExpr env pkg <*> (shiftE Zero <$> trExpr env body)
                 _
-                    | Just rhs <- lexicalBody witness payload pkgTy body ->
-                        ELet <$> trTy env pkgTy <*> trExpr env pkg <*> trExpr (BPackage (setIdType payload pkgTy) : env) rhs
-                _ -> unsupportedOpening
+                    | Just rhs <- lexicalBody witness payload pkgTy body -> do
+                        strict <- tryM (ELet <$> trTy env pkgTy <*> trExpr env pkg <*> trExpr (BPackage (setIdType payload pkgTy) : env) rhs)
+                        case strict of
+                            Right e -> pure e
+                            Left _ -> privateOpening witness payload pkg body
+                _ -> privateOpening witness payload pkg body
         | otherwise -> unsupportedOpening
   where
+    privateOpening witness payload pkg body = do
+        schema <- trTy env (exprType pkg)
+        case schema of
+            TExists _ KType _ -> EUnpack schema <$> trExpr env pkg <*> trTy env (exprType expr) <*> trExpr (BVar payload : BVar witness : env) body
+            _ -> unsupportedOpening
     unsupportedOpening = failM ("existential unpack: " ++ pp expr)
     -- A retained match binds one coercion after the binders of the
     -- constructor (its existentials, equation coercions, theta, and fields).
@@ -2352,6 +2370,40 @@ payload Id supplies its unique, so reject every other use of either
 private binder, including uses in lambda binder types. Under a lambda
 this keeps the package suspended until the body demands it.
 -}
+
+{- Note [Direct payload case through a consumer]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A vector consumer can receive an erased natural index and a vector at
+that index. At a fully applied call, inspect one real unfolding. Its head
+must case on the supplied payload. Keep every type argument and let the
+ordinary direct-case translator check the result, binders and alternatives.
+-}
+
+-- | Expose a direct case at the head of a fully applied unary consumer.
+caseConsumer :: [Bnd] -> Id -> [Core.CoreExpr] -> Id -> M (Maybe Core.CoreExpr)
+caseConsumer env consumer args payload = do
+    local <- M (\s -> Right (Map.lookup (idName consumer) (stLocalDefs s), s))
+    tmpl <- case local of
+        Just (_, rhs, _) -> pure (Just rhs)
+        Nothing
+            | isNothing (bndOf consumer env) -> lookupExtUnfolding consumer
+            | otherwise -> pure Nothing
+    pure $ do
+        rhs <- tmpl
+        let (binders, body) = Core.collectBinders rhs
+        case (reverse binders, body) of
+            (field : tvs, Core.Case (Core.Var scrutinized) _ _ _)
+                | field == scrutinized
+                , all isTyVar tvs
+                , length binders == length args
+                , exprType rhs `eqType` idType consumer
+                , and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (idType consumer) args)) ->
+                    let scope = mkInScopeSet (exprsFreeVars (rhs : args))
+                        applied = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope (zip binders args)) body
+                     in case applied of
+                            c@(Core.Case (Core.Var actual) _ _ _) | actual == payload -> Just c
+                            _ -> Nothing
+            _ -> Nothing
 
 -- | Replace exact repacks and direct payload demands under applications and lambdas.
 lexicalBody :: Var -> Id -> R.Type -> Core.CoreExpr -> Maybe Core.CoreExpr

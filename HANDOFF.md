@@ -1,5 +1,20 @@
 # Handoff (2026-12-03)
 
+## Lazy existential witnesses of kind `Type` (work in progress)
+
+The kernel checks lexical openings at kind `Type`. Each use retains the
+original package and its current evaluation state. A package cast supplies
+the target witness and field type. Both runtime erasure simulations cover
+delayed, repeated and escaping uses. The general checker rejects private
+witnesses and replay evidence supplied as external syntax.
+
+All 593 kernel tests passed at `-O0` and `-O2`. All 19 closed clients of
+`GHC.Exists` passed at `-O0`, `-O1` and `-O2`. The importer rejected all
+19, 18 and 18 applicable mutations. The three unspecialized higher-rank
+library definitions still have an abstract witness kind. In the fixed
+native suite 62/128 bindings and all 9 local controls check. The separate
+57-input survey checked 206/455. Full self-import verification is pending.
+
 ## Slice 8 work in progress
 
 Both kernel builds passed 585/585 checks with Core and STG lint. The

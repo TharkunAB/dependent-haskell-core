@@ -52,6 +52,14 @@ evidenceAt :: forall {d :: Nat} {n :: Nat}. foreach (k :: RArg (Bounds d n)) -> 
 evidenceAt k = case unitAt of
     UnitAt u Refl -> At (O.Replacement u k (ETy u)) Refl
 
+-- | Instantiate the private witness under the field binder, then replace the field.
+openBody :: forall {d :: Nat} {n :: Nat} sig source. foreach (t :: Ty (Bounds d n)) (x :: Expr (Bounds d n)) (body :: Expr (Bounds (Succ (Succ d)) (Succ (Succ n)))) -> Step sig source (R.openPackBody (forgetTy t) (forgetE x) (forgetE body)) -> Reduced sig (Bounds d n) source
+openBody t x body st = case typeAt t of
+    At witness Refl -> case O.forgetUnderBinder witness of
+        Refl -> case O.forgetSubstE (FS FZ) (FS FZ) Refl (O.underBinder witness) body of
+            Refl -> case termAt x of
+                At r eq -> instantiate r (O.substE (FS FZ) (FS FZ) (O.underBinder witness) body) eq st
+
 -- | Reduce a binder or observe a flag in its finite evaluation context.
 reduceBinder :: forall {d :: Nat} {n :: Nat} sig. foreach (e :: Expr (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (forgetE e))
 reduceBinder (EApp f x) = case f of
@@ -77,11 +85,8 @@ reduceBinder (ECoAppR f k) = case f of
         pure (Reduced (ECoAppR target k) (SCoAppLR st))
 reduceBinder (ELet _ x body) = case termAt x of At r eq -> Just (instantiate r body eq SLet)
 reduceBinder (EFix a body) = case termAt (EFix a body) of At r eq -> Just (instantiate r body eq SFix)
-reduceBinder (EUnpackPack _ t x body) = case typeAt t of
-    At witness Refl -> case O.forgetUnderBinder witness of
-        Refl -> case O.forgetSubstE (FS FZ) (FS FZ) Refl (O.underBinder witness) body of
-            Refl -> case termAt x of
-                At r eq -> Just (instantiate r (O.substE (FS FZ) (FS FZ) (O.underBinder witness) body) eq SUnpackPack)
+reduceBinder (EUnpackPack _ t x body) = Just (openBody t x body SUnpackPack)
+reduceBinder (EUnpack schema@(TExists _ KType _) p _ body) = Just (openBody (THidden p) (EPrivateField schema p p) body SUnpack)
 reduceBinder (EPack schema witness e) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (EPack schema witness target) (SPackCong st))

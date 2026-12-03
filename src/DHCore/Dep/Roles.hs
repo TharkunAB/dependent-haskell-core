@@ -315,6 +315,7 @@ bumpApp rt d (TCast t _) req rs = MkBumpSpine Nothing (bumpTy rt d t req rs)
 bumpApp rt d (TFam _ args) _ rs = MkBumpSpine Nothing (bumpTys rt d args RNom rs)
 bumpApp rt d (TPro _ _ ts fs) _ rs =
     MkBumpSpine Nothing (bumpTys rt d fs RNom (bumpTys rt d ts RNom rs))
+bumpApp rt d (THidden e) _ rs = MkBumpSpine Nothing (bumpExpr rt d e rs)
 bumpApp rt d (TTm e) _ rs = MkBumpSpine Nothing (bumpExpr rt d e rs)
 
 -- | 'bumpTy' at a non-phantom demand.
@@ -342,6 +343,8 @@ bumpExpr rt d (ECoAppR f _) rs = bumpExpr rt d f rs
 bumpExpr rt d (ECast e _) rs = bumpExpr rt d e rs
 bumpExpr rt d (ECastR e _) rs = bumpExpr rt d e rs
 bumpExpr rt d (EPack _ w e) rs = bumpExpr rt d e (bumpTy rt d w RNom rs)
+bumpExpr rt d (EUnpack _ p _ b) rs = bumpExpr rt (Succ (Succ d)) b (bumpExpr rt d p rs)
+bumpExpr rt d (EPrivateField _ _ cur) rs = bumpExpr rt d cur rs
 bumpExpr rt d (EUnpackCase _ p _ arms) rs = bumpExprs rt (Succ d) arms (bumpExpr rt d p rs)
 bumpExpr rt d (EUnpackPack _ w e body) rs =
     bumpExpr rt (Succ (Succ d)) body (bumpExpr rt d e (bumpTy rt d w RNom rs))
@@ -606,6 +609,7 @@ bumpTyActMono rt d (TCast t _) req rs = bumpTyMono rt d t req rs
 bumpTyActMono rt d (TFam _ args) _ rs = bumpTysMono rt d args RNom rs
 bumpTyActMono rt d (TPro _ _ ts fs) _ rs =
     rolesLeTrans (bumpTysMono rt d ts RNom rs) (bumpTysMono rt d fs RNom (bumpTys rt d ts RNom rs))
+bumpTyActMono rt d (THidden e) _ rs = bumpExprMono rt d e rs
 bumpTyActMono rt d (TTm e) _ rs = bumpExprMono rt d e rs
 
 -- | Monotonicity of 'bumpTys'.
@@ -639,6 +643,8 @@ bumpExprMono rt d (ECast e _) rs = bumpExprMono rt d e rs
 bumpExprMono rt d (ECastR e _) rs = bumpExprMono rt d e rs
 bumpExprMono rt d (EPack _ w e) rs =
     rolesLeTrans (bumpTyMono rt d w RNom rs) (bumpExprMono rt d e (bumpTy rt d w RNom rs))
+bumpExprMono rt d (EUnpack _ p _ b) rs = rolesLeTrans (bumpExprMono rt d p rs) (bumpExprMono rt (Succ (Succ d)) b (bumpExpr rt d p rs))
+bumpExprMono rt d (EPrivateField _ _ cur) rs = bumpExprMono rt d cur rs
 bumpExprMono rt d (EUnpackCase _ p _ arms) rs = rolesLeTrans (bumpExprMono rt d p rs) (bumpExprsMono rt (Succ d) arms (bumpExpr rt d p rs))
 bumpExprMono rt d (EUnpackPack _ w e body) rs =
     let rs1 = bumpTy rt d w RNom rs
@@ -931,6 +937,7 @@ bumpTyActLe rt d t req rs np rtle le greq ok = case ok of
     RTPro rts rfs -> case t of
         TPro _ _ ts fs ->
             bumpTysLe rt d fs RNom (bumpTys rt d ts RNom rs) rtle (bumpTysLe rt d ts RNom rs rtle le RGNom rts) RGNom rfs
+    RTHidden re -> case t of THidden e -> bumpExprLe rt d e rs rtle le re
     RTTm re -> case t of
         TTm e -> bumpExprLe rt d e rs rtle le re
 
@@ -979,6 +986,8 @@ bumpExprLe rt d (ECast e _) rs rtle le (RECast re) = bumpExprLe rt d e rs rtle l
 bumpExprLe rt d (ECastR e _) rs rtle le (RECastR re) = bumpExprLe rt d e rs rtle le re
 bumpExprLe rt d (EPack _ w e) rs rtle le (REPack rw re) =
     bumpExprLe rt d e (bumpTy rt d w RNom rs) rtle (bumpTyLe rt d w RNom rs rtle le RGNom rw) re
+bumpExprLe rt d (EUnpack _ p _ b) rs rtle le (REUnpack rp rb) = bumpExprLe rt (Succ (Succ d)) b (bumpExpr rt d p rs) rtle (bumpExprLe rt d p rs rtle le rp) rb
+bumpExprLe rt d (EPrivateField _ _ cur) rs rtle le (REPrivateField rcur) = bumpExprLe rt d cur rs rtle le rcur
 bumpExprLe rt d (EUnpackCase _ p _ arms) rs rtle le (REUnpackCase rp ra) = bumpExprsLe rt (Succ d) arms (bumpExpr rt d p rs) rtle (bumpExprLe rt d p rs rtle le rp) ra
 bumpExprLe rt d (EUnpackPack _ w e body) rs rtle le (REUnpackPack rw re rb) =
     let rs1 = bumpTy rt d w RNom rs
@@ -1362,6 +1371,7 @@ bumpAppOk rt d (TPro _ _ ts fs) _ rs sh cl (KPro _ kts _ _ kfields) le =
                 (bumpKArgsTysOk rt d ts RNom rs sh cl kts le1)
                 (bumpTysOk rt d fs RNom rs1 sh cl kfields le)
             )
+bumpAppOk rt d (THidden e) _ rs sh cl (KHidden he) le = BARPlain (RTHidden (bumpExprOk rt d e rs sh (ctxLenRel cl) he le))
 bumpAppOk rt d (TTm e) _ rs sh cl (KTm he _) le =
     BARPlain (RTTm (bumpExprOk rt d e rs sh (ctxLenRel cl) he le))
 
@@ -1469,6 +1479,11 @@ bumpExprOk rt d (EPack _ w e) rs sh cl (TyPack _ hw he) le =
      in REPack
             (bumpTyOk rt d w RNom rs sh cl hw le1)
             (bumpExprOk rt d e rs1 sh cl he le)
+bumpExprOk rt d (EUnpack _ p _ b) rs sh cl (TyUnpack _ dp db) le =
+    let rs1 = bumpExpr rt d p rs
+        le1 = rolesLeTrans (bumpExprMono rt (Succ (Succ d)) b rs1) le
+     in REUnpack (bumpExprOk rt d p rs sh cl dp le1) (bumpExprOk rt (Succ (Succ d)) b rs1 sh (CLCons (CLCons cl)) db le)
+bumpExprOk rt d (EPrivateField _ _ cur) rs sh cl (TyPrivateField _ _ dq _) le = REPrivateField (bumpExprOk rt d cur rs sh cl dq le)
 bumpExprOk rt d (EUnpackCase _ p _ arms) rs sh cl (TyUnpackCase _ _ _ dp _ _ _ da) le =
     let rs1 = bumpExpr rt d p rs
         le1 = rolesLeTrans (bumpExprsMono rt (Succ d) arms rs1) le

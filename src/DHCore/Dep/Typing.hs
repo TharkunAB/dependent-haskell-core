@@ -107,7 +107,7 @@ import DHCore.Dep.Prim (litLT (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig
-import DHCore.Dep.Step (Step, Value, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
+import DHCore.Dep.Step (PackedWitness, Step, StepsTo, Value, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -356,6 +356,7 @@ data HasKind sig g t k where
     KVarTR :: LookupEntry g x (ETypeR a) -> HasKind sig g (TVar x) (KTy a)
     KVarR :: LookupEntry g x (ERet a) -> HasKind sig g (TVar x) (KTy a)
     KVarO :: LookupEntry g x (ETerm a) -> HasKind sig g (TVar x) (KTy a)
+    KHidden :: HasType sig (relCtx g) pkg (TExists f KType b) -> HasKind sig g (THidden pkg) KType
     KFamily :: Lookup sig f (MkFamilyDecl ks mode rules) -> KArgs sig g args ks [] -> HasKind sig g (TFam f args) KType
     KPrim :: HasKind sig g (TPrim p) (KUnboxed (primRep p))
     KArrPrim :: HasKind sig g mf (KTy TMatchability) -> HasKind sig g a KType -> HasKind sig g (TArr mf a (TPrim p)) KType
@@ -707,6 +708,7 @@ data RoleTy rt rs t req where
     RTCast :: RoleTy rt rs t req -> RoleTy rt rs (TCast t rco) req
     RTFamily :: RoleTys rt rs args RNom -> RoleTy rt rs (TFam f args) req
     RTPro :: RoleTys rt rs ts RNom -> RoleTys rt rs fs RNom -> RoleTy rt rs (TPro d i ts fs) req
+    RTHidden :: RoleExpr rt rs p -> RoleTy rt rs (THidden p) req
     RTTm :: RoleExpr rt rs e -> RoleTy rt rs (TTm e) req
 
 -- | @RoleExpr rt rs e@: every variable surviving erasure of @e@ has role 'RNom' in @rs@.
@@ -723,6 +725,8 @@ data RoleExpr rt rs e where
     RECoLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLam t1 t2 b)
     RECoLamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLamR t1 t2 b)
     REPack :: RoleTy rt rs w RNom -> RoleExpr rt rs e -> RoleExpr rt rs (EPack schema w e)
+    REUnpack :: RoleExpr rt rs p -> RoleExpr rt (RNom : RNom : rs) body -> RoleExpr rt rs (EUnpack schema p r body)
+    REPrivateField :: RoleExpr rt rs current -> RoleExpr rt rs (EPrivateField schema orig current)
     REUnpackCase :: RoleExpr rt rs pkg -> RoleExprs rt (RNom : rs) arms -> RoleExpr rt rs (EUnpackCase schema pkg r arms)
     REUnpackPack ::
         RoleTy rt rs w RNom ->
@@ -865,6 +869,13 @@ data RCoHas sig g rco t1 t2 where
         HasKind sig g (TAll (TTm (EMatch Unmatchable)) k1 b1) KType ->
         HasKind sig g (TAll (TTm (EMatch Unmatchable)) k2 b2) KType ->
         RCoHas sig g (RCoExists flag r) (TExists flag k1 b1) (TExists flag k2 b2)
+    RCReplay ::
+        PackedWitness sig current w ->
+        HasType sig g orig (TExists f KType b) ->
+        HasType sig g current (TExists f KType b) ->
+        HasKind sig g w KType ->
+        StepsTo sig orig current ->
+        RCoHas sig g (RCoReplay (instTy b w) (instTy b (THidden orig)) orig current) (instTy b w) (instTy b (THidden orig))
     RCPackKind ::
         Value sig e ->
         HasType sig g (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
@@ -1186,6 +1197,17 @@ data HasType sig g e a where
         HasKind sig g w k ->
         HasType sig g e (instTy b w) ->
         HasType sig g (EPack (TExists flag k b) w e) (TExists flag k b)
+    TyUnpack ::
+        HasKind sig g (TExists f KType b) KType ->
+        HasType sig g p (TExists f KType b) ->
+        HasType sig (ETerm b : EType KType : g) body (shiftTy Zero (shiftTy Zero r)) ->
+        HasType sig g (EUnpack (TExists f KType b) p r body) r
+    TyPrivateField ::
+        HasKind sig g (TExists f KType b) KType ->
+        HasType sig g orig (TExists f KType b) ->
+        HasType sig g cur (TExists f KType b) ->
+        StepsTo sig orig cur ->
+        HasType sig g (EPrivateField (TExists f KType b) orig cur) (instTy b (THidden orig))
     TyUnpackCase ::
         Is d ->
         Is ts ->

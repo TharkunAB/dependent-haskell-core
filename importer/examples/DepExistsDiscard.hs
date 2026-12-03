@@ -94,3 +94,16 @@ useAgain :: (forall a. Box a -> Bool) -> Hidden -> Bool
 useAgain k pkg = case pkg of
     Exists.Pack (type a) payload -> case payload of
         Box _ -> k @a payload
+
+data Mark a = Mark
+
+type Token = exists (a :: Type) | Mark a
+
+-- | A different package retains the same private witness without using the payload.
+repackWitness :: Hidden -> Token
+repackWitness pkg = case pkg of
+    Exists.Pack (type a) _ -> Exists.Pack (type a) Mark
+
+-- | The polymorphic continuation ignores its type argument.
+witnessOnLoop :: Bool
+witnessOnLoop = useWitness (\b -> b) loop

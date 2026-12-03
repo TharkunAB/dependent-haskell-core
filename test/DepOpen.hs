@@ -2,14 +2,16 @@
 {-# LANGUAGE NoListTuplePuns #-}
 
 -- | Preservation and erasure obligations for the two staged package openings.
-module DepOpen (openVisible (..), eraseOpenPack (..), discardOpenSubst (..), eraseOpenDiscard (..), packagePeak (..)) where
+module DepOpen (openVisible (..), eraseOpenPack (..), discardOpenSubst (..), eraseOpenDiscard (..), packagePeak (..), independentFields (..)) where
 
 import DHCore.Arith (LE (..))
+import DHCore.Dep.Erase (eraseE (..))
 import DHCore.Dep.EraseThm.Step (RStep (RSLet), RTerm (RAbsurd, RLet), eraseOpenPack (..), eraseSubst, eraseTerm (..), substRTerm (..))
 import DHCore.Dep.Lemmas (shiftSubstE, substShiftE)
-import DHCore.Dep.Par (JoinNom, ParNom (..), confluenceNom, parNomRefl)
+import DHCore.Dep.Par (JoinNom, ParNom (..), ParsNom (..), confluenceNom, parNomRefl, stepParNom)
 import DHCore.Dep.Preserve.Open (openVisible (..))
 import DHCore.Dep.Sig (Sig)
+import DHCore.Dep.Step (Step)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Untyped (U (..))
 import Data.Nat.Dependent (Nat (..))
@@ -66,3 +68,18 @@ packagePeak sig =
             (UOpen (UPack w payload) body)
             (starSingle (PNUnpack (parNomRefl w) (parNomRefl payload) (parNomRefl body)))
             (starSingle (PNOpen (PNPack (PNBeta PNVar PNVar) (PNBeta PNVar PNVar)) (parNomRefl body)))
+
+-- | A step of one suspended field preserves the other occurrence's original computation.
+independentFields ::
+    foreach (sig :: Sig) (schema :: Ty) (original :: Expr) (current :: Expr) ->
+    Step sig current next ->
+    ParNom
+        sig
+        (UCon (Succ Zero) Zero [eraseE (EPrivateField schema original current), eraseE (EPrivateField schema original original)])
+        (UCon (Succ Zero) Zero [eraseE (EPrivateField schema original next), eraseE (EPrivateField schema original original)])
+independentFields sig _ original current step =
+    PNCon
+        ( PNCons
+            (PNOpen (stepParNom sig current step) PNVar)
+            (PNCons (PNOpen (parNomRefl (eraseE original)) PNVar) PNNil)
+        )

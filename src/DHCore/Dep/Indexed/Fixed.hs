@@ -68,6 +68,10 @@ fixedTy :: foreach (n :: Nat) (v :: Ty (Bounds n n)) -> R.shiftTy n (forgetTy v)
 fixedTy n (TVar i) = case fixedIndex n i of Refl -> Refl
 fixedTy _ TMatchability =
     Refl
+fixedTy n (THidden x0) =
+    case fixedE n x0 of
+        Refl ->
+            Refl
 fixedTy n (TArr x0 x1 x2) =
     case fixedTy n x0 of
         Refl ->
@@ -368,6 +372,16 @@ fixedRCo n (RCoRefl x0) =
     case fixedTy n x0 of
         Refl ->
             Refl
+fixedRCo n (RCoReplay x0 x1 x2 x3) =
+    case fixedTy n x0 of
+        Refl ->
+            case fixedTy n x1 of
+                Refl ->
+                    case fixedE n x2 of
+                        Refl ->
+                            case fixedE n x3 of
+                                Refl ->
+                                    Refl
 fixedRCo n (RCoPackPush x0 x1 x2 x3) =
     case fixedTy n x0 of
         Refl ->
@@ -591,6 +605,24 @@ fixedE n (EPack x0 x1 x2) =
                     case fixedE n x2 of
                         Refl ->
                             Refl
+fixedE n (EUnpack x0 x1 x2 x3) =
+    case fixedTy n x0 of
+        Refl ->
+            case fixedE n x1 of
+                Refl ->
+                    case fixedTy n x2 of
+                        Refl ->
+                            case fixedE (Succ (Succ n)) x3 of
+                                Refl ->
+                                    Refl
+fixedE n (EPrivateField x0 x1 x2) =
+    case fixedTy n x0 of
+        Refl ->
+            case fixedE n x1 of
+                Refl ->
+                    case fixedE n x2 of
+                        Refl ->
+                            Refl
 fixedE n (EUnpackCase x0 x1 x2 x3) =
     case fixedTy n x0 of
         Refl ->
@@ -780,6 +812,10 @@ recoverTy :: foreach (n :: Nat) (x :: R.Ty) -> R.shiftTy n x :~: x -> ImageTy (B
 recoverTy n (R.TVar x) Refl = case recoverIndex n x Refl of Position i -> ImageTy (Is (TVar i)) Refl
 recoverTy _ R.TMatchability Refl =
     ImageTy (Is TMatchability) Refl
+recoverTy n (R.THidden x0) Refl =
+    case recoverE n x0 Refl of
+        ImageE (Is y0) Refl ->
+            ImageTy (Is (THidden y0)) Refl
 recoverTy n (R.TArr x0 x1 x2) Refl =
     case recoverTy n x0 Refl of
         ImageTy (Is y0) Refl ->
@@ -1080,6 +1116,16 @@ recoverRCo n (R.RCoRefl x0) Refl =
     case recoverTy n x0 Refl of
         ImageTy (Is y0) Refl ->
             ImageRCo (Is (RCoRefl y0)) Refl
+recoverRCo n (R.RCoReplay x0 x1 x2 x3) Refl =
+    case recoverTy n x0 Refl of
+        ImageTy (Is y0) Refl ->
+            case recoverTy n x1 Refl of
+                ImageTy (Is y1) Refl ->
+                    case recoverE n x2 Refl of
+                        ImageE (Is y2) Refl ->
+                            case recoverE n x3 Refl of
+                                ImageE (Is y3) Refl ->
+                                    ImageRCo (Is (RCoReplay y0 y1 y2 y3)) Refl
 recoverRCo n (R.RCoPackPush x0 x1 x2 x3) Refl =
     case recoverTy n x0 Refl of
         ImageTy (Is y0) Refl ->
@@ -1303,6 +1349,24 @@ recoverE n (R.EPack x0 x1 x2) Refl =
                     case recoverE n x2 Refl of
                         ImageE (Is y2) Refl ->
                             ImageE (Is (EPack y0 y1 y2)) Refl
+recoverE n (R.EUnpack x0 x1 x2 x3) Refl =
+    case recoverTy n x0 Refl of
+        ImageTy (Is y0) Refl ->
+            case recoverE n x1 Refl of
+                ImageE (Is y1) Refl ->
+                    case recoverTy n x2 Refl of
+                        ImageTy (Is y2) Refl ->
+                            case recoverE (Succ (Succ n)) x3 Refl of
+                                ImageE (Is y3) Refl ->
+                                    ImageE (Is (EUnpack y0 y1 y2 y3)) Refl
+recoverE n (R.EPrivateField x0 x1 x2) Refl =
+    case recoverTy n x0 Refl of
+        ImageTy (Is y0) Refl ->
+            case recoverE n x1 Refl of
+                ImageE (Is y1) Refl ->
+                    case recoverE n x2 Refl of
+                        ImageE (Is y2) Refl ->
+                            ImageE (Is (EPrivateField y0 y1 y2)) Refl
 recoverE n (R.EUnpackCase x0 x1 x2 x3) Refl =
     case recoverTy n x0 Refl of
         ImageTy (Is y0) Refl ->
