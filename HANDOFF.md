@@ -72,15 +72,27 @@ substituting a local alias. The preceding importer checked all 57 inputs
 and 207/455 bindings.
 
 Run `scripts/check.sh full` with the compiler and rebuilt database below.
-The last public checkpoint at this handoff is `38805e6`. The current
-full verification targets `d1b8fc4`. Its source matches `cfe3612`
-apart from the verification script. The named checks for `shiftKindTRK`
-and `substKindTRK` now run on their defining module, `DHCore.Dep.Sig`.
-Both definitions check and reject their mutations. The corrected full
-verification supersedes the older runs at `46daf5b` and `f3788bb`.
-The last slow rows import `DHCore.Dep.Context` with its ordinary and
-omit modes. The bounded diagnostic for `D:T:substE[10]` reached a
-single neutral case on one side and two nested neutral cases on the other.
+The last public checkpoint at this handoff is `38805e6`. Hold full
+self-hosting until compiler promotion. The run on `85da58eb0a` stopped
+during the native examples. With the new Stage 2 compiler, start in a
+fresh build directory. Use a package database built with that compiler
+or set the dependent library source paths as described below.
+
+The named checks for `shiftKindTRK` and `substKindTRK` run on their defining
+module, `DHCore.Dep.Sig`, since `d1b8fc4`. Its import checks 37/56
+bindings and rejects all 27 mutations. `Typing` checks 20/24 and rejects
+all 18 mutations. The final slow rows import `DHCore.Dep.Context` with
+its ordinary and omit modes. The bounded diagnostic for `D:T:substE[10]`
+reached a single neutral case on one side and two nested neutral cases on
+the other.
+
+The named selector proof in `1a5f3eb` checks the closed call
+`outerTag (prepend b p)`. Its two additional runtime steps match
+observer application and scrutinee evaluation. At both native
+optimization levels it returns the supplied Boolean with a divergent
+package and rejects all four mutations. The scoped alias detector can
+trigger the retained-field panic above before it recognizes its input.
+Run that fixture as well as the closed selector readbacks on the fix.
 Run `python3 scripts/check-totality.py` for the per-binding verdicts.
 
 ## Verified package transport through a parameterized newtype
