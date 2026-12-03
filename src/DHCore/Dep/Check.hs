@@ -56,10 +56,6 @@ derivation, and the derivation is what the proofs use. A wrong rejection is
 a completeness bug, not a soundness bug. The checker therefore returns
 'Maybe'.
 
-The checker splits a retained type with helpers such as 'appHead': a match
-on the retained type in an equation refines the type of the derivation
-argument.
-
 'CoStep' needs the step of its expression: 'stepOf' computes it with its
 derivation, and the checker compares the result with the second
 expression of the coercion.
@@ -115,58 +111,6 @@ wfKind sig cr g (KTy a) = checkKind sig cr g a KType >>=? \ka -> Just (WfKTy ka)
 wfKind sig cr g (KFun k1 k2) =
     bindMaybeDep2 (wfKind sig cr g k1) (wfKind sig cr (EType k1 : g) k2) $ \wk1 wk2 ->
         typeRetKindDec k2 >>=? \trk -> Just (WfKFun wk1 wk2 trk)
-
--- | The derivation of a function at a function type.
-data AppHead (sig :: Sig) (g :: List Entry) (f :: Expr) where
-    HeadArr :: foreach (a :: Ty) (b :: Ty) -> HasType sig g f (TArr a b) -> AppHead sig g f
-    HeadPi :: foreach (a :: Ty) (b :: Ty) -> HasType sig g f (TPi a b) -> AppHead sig g f
-
--- | See 'AppHead'.
-appHead :: foreach (t :: Ty) -> HasType sig g f t -> Maybe (AppHead sig g f)
-appHead (TArr a b) df = Just (HeadArr a b df)
-appHead (TPi a b) df = Just (HeadPi a b df)
-appHead (TVar _) _ = Nothing
-appHead (TAll _ _) _ = Nothing
-appHead (TCoArr _ _ _) _ = Nothing
-appHead (TCon _) _ = Nothing
-appHead (TApp _ _) _ = Nothing
-appHead (TCast _ _) _ = Nothing
-appHead (TPro _ _ _ _) _ = Nothing
-appHead (TTm _) _ = Nothing
-
--- | The derivation of an expression at a universal type.
-data AllHead (sig :: Sig) (g :: List Entry) (e :: Expr) where
-    AllHead :: foreach (k :: Kind) (b :: Ty) -> HasType sig g e (TAll k b) -> AllHead sig g e
-
--- | See 'AllHead'.
-allHead :: foreach (t :: Ty) -> HasType sig g e t -> Maybe (AllHead sig g e)
-allHead (TAll k b) de = Just (AllHead k b de)
-allHead (TVar _) _ = Nothing
-allHead (TArr _ _) _ = Nothing
-allHead (TPi _ _) _ = Nothing
-allHead (TCoArr _ _ _) _ = Nothing
-allHead (TCon _) _ = Nothing
-allHead (TApp _ _) _ = Nothing
-allHead (TCast _ _) _ = Nothing
-allHead (TPro _ _ _ _) _ = Nothing
-allHead (TTm _) _ = Nothing
-
--- | The derivation of an expression at a coercion function type.
-data CoArrHead (sig :: Sig) (g :: List Entry) (e :: Expr) where
-    CoArrHead :: foreach (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> HasType sig g e (TCoArr t1 t2 b) -> CoArrHead sig g e
-
--- | See 'CoArrHead'.
-coArrHead :: foreach (t :: Ty) -> HasType sig g e t -> Maybe (CoArrHead sig g e)
-coArrHead (TCoArr t1 t2 b) de = Just (CoArrHead t1 t2 b de)
-coArrHead (TVar _) _ = Nothing
-coArrHead (TArr _ _) _ = Nothing
-coArrHead (TAll _ _) _ = Nothing
-coArrHead (TPi _ _) _ = Nothing
-coArrHead (TCon _) _ = Nothing
-coArrHead (TApp _ _) _ = Nothing
-coArrHead (TCast _ _) _ = Nothing
-coArrHead (TPro _ _ _ _) _ = Nothing
-coArrHead (TTm _) _ = Nothing
 
 -- | The derivation of an expression at a datatype type.
 data ConHead (sig :: Sig) (g :: List Entry) (e :: Expr) where
@@ -792,21 +736,21 @@ synth sig cr g (ELam a body) =
             Just (Synth (TArr a (lowerTy b)) (TyLam ka db fr))
 synth sig cr g (ELamR a body) = lamR sig cr g a body
 synth sig cr g (EApp f e) =
-    synth sig cr g f >>=? \(Synth tf df0) ->
-        appHead tf df0 >>=? \ah ->
-            case ah of
-                HeadArr a b df -> check sig cr g e a >>=? \de -> Just (Synth b (TyApp df de))
-                HeadPi a b df -> check sig cr g e a >>=? \de -> Just (Synth (instTm b e) (TyAppR df de))
+    synth sig cr g f >>=? \(Synth tf df) ->
+        case tf of
+            TArr a b -> check sig cr g e a >>=? \de -> Just (Synth b (TyApp df de))
+            TPi a b -> check sig cr g e a >>=? \de -> Just (Synth (instTm b e) (TyAppR df de))
+            _ -> Nothing
 synth sig cr g (ETLam k body) =
     bindMaybeDep2
         (wfKind sig cr g k)
         (synth sig cr (EType k : g) body)
         (\wk (Synth b db) -> Just (Synth (TAll k b) (TyTLam wk db)))
 synth sig cr g (ETApp e t) =
-    synth sig cr g e >>=? \(Synth te de0) ->
-        allHead te de0 >>=? \(AllHead k b de) ->
-            checkKind sig cr g t k >>=? \kt ->
-                Just (Synth (instTy b t) (TyTApp de kt))
+    synth sig cr g e >>=? \(Synth te de) ->
+        case te of
+            TAll k b -> checkKind sig cr g t k >>=? \kt -> Just (Synth (instTy b t) (TyTApp de kt))
+            _ -> Nothing
 synth sig cr g (ECoLam t1 t2 body) =
     synthKind sig cr g t1 >>=? \(SynthKind k k1) ->
         bindMaybeDep2
@@ -814,12 +758,14 @@ synth sig cr g (ECoLam t1 t2 body) =
             (synth sig cr (ECoer t1 t2 : g) body)
             (\k2 (Synth b db) -> Just (Synth (TCoArr t1 t2 b) (TyCoLam k1 k2 db)))
 synth sig cr g (ECoApp f co) =
-    synth sig cr g f >>=? \(Synth tf df0) ->
-        coArrHead tf df0 >>=? \(CoArrHead t1 t2 b df) ->
-            coSynth sig cr g co >>=? \(CoSynth u1 u2 dco) ->
-                eqTy t1 u1 >>=? \Refl ->
-                    eqTy t2 u2 >>=? \Refl ->
-                        Just (Synth (instCo b co) (TyCoApp df dco))
+    synth sig cr g f >>=? \(Synth tf df) ->
+        case tf of
+            TCoArr t1 t2 b ->
+                coSynth sig cr g co >>=? \(CoSynth u1 u2 dco) ->
+                    eqTy t1 u1 >>=? \Refl ->
+                        eqTy t2 u2 >>=? \Refl ->
+                            Just (Synth (instCo b co) (TyCoApp df dco))
+            _ -> Nothing
 synth sig cr g (ECast e co) =
     bindMaybeDep2 (synth sig cr g e) (coSynth sig cr g co) $ \(Synth t1 de) (CoSynth u1 u2 dco) ->
         eqTy t1 u1 >>=? \Refl ->

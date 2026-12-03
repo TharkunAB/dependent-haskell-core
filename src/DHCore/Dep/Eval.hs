@@ -35,7 +35,7 @@ import DHCore.Dep.Complete (
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (coRight, pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
-import DHCore.Dep.Preserve (CoEndsOk (..), RCoEndsOk (..), SplitAppKind (..), coEndsOk, rcoEndsOk, splitAppKind)
+import DHCore.Dep.Preserve.Inversion (CoEndsOk (..), RCoEndsOk (..), SplitAppKind (..), coEndsOk, rcoEndsOk, splitAppKind)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
 import DHCore.Dep.Sig (FieldsOf (..), RoleTable, lookupUnique)
 import DHCore.Dep.Step

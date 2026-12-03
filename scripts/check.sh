@@ -10,6 +10,7 @@
 #   scripts/check.sh O0       # run only the -O0 kernel build + full checks without -O2
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+build_dir=${DHCORE_BUILD_DIR:-$ROOT/_build}
 GHC=${DHCORE_GHC:-ghc}
 
 fast_mode=0
@@ -25,7 +26,7 @@ else
   levels=("$@")
 fi
 
-mkdir -p "$ROOT/_build"
+mkdir -p "$build_dir"
 for lvl in "${levels[@]}"; do
   echo "=== -$lvl ==="
   extra=()
@@ -34,8 +35,8 @@ for lvl in "${levels[@]}"; do
     extra=(-dynamic-too)
   fi
   "$ROOT/scripts/ghc.sh" "$lvl" --make "-$lvl" "${extra[@]}" -dcore-lint -dstg-lint -v0 \
-    "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" -o "$ROOT/_build/main-$lvl"
-  "$ROOT/_build/main-$lvl"
+    "$ROOT/test/Main.hs" "$ROOT/src/DHCore/Lemmas.hs" -o "$build_dir/main-$lvl"
+  "$build_dir/main-$lvl"
 done
 
 # The closed evaluator runs the kernel while GHC compiles this module. It
@@ -166,7 +167,7 @@ deptele=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepTele.hs" 0) 
   exit 1
 }
 echo "$deptele"
-depteleomit=$("$ROOT/_build/dhcore-import-dep" "$("$GHC" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepTele.hs" omit)
+depteleomit=$("$build_dir/dhcore-import-dep" "$("$GHC" --print-libdir)" "$build_dir/import-dep-out/O0" 0 "$ROOT/importer/examples/DepTele.hs" omit)
 if grep -q "^SKIP isZero2 .*free or imported variable: patError" <<<"$deptele" &&
   grep -q "^SKIP onlyBRZ .*free or imported variable: patError" <<<"$deptele" &&
   grep -q "^OK   anyBR " <<<"$deptele" &&
@@ -182,7 +183,7 @@ else
 fi
 
 echo "=== DepReject.hs at -O0, failing alternatives dropped ==="
-depreject=$("$ROOT/_build/dhcore-import-dep" "$("$GHC" --print-libdir)" "$ROOT/_build/import-dep-out/O0" 0 "$ROOT/importer/examples/DepReject.hs" omit)
+depreject=$("$build_dir/dhcore-import-dep" "$("$GHC" --print-libdir)" "$build_dir/import-dep-out/O0" 0 "$ROOT/importer/examples/DepReject.hs" omit)
 if grep -q "^OK   noW " <<<"$depreject" &&
   grep -q "^SKIP badW .*omitted alternative without a contradictory equation" <<<"$depreject" &&
   grep -q "^1 checked, 0 failed, 1 outside the subset" <<<"$depreject"; then
@@ -459,7 +460,7 @@ check_negative() {
     expect=$(awk '/^-- EXPECT-ERROR:/{print $3; exit}' "$neg")
     if out=$("$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 "$neg" 2>&1); then
       echo "FAIL $(basename "$neg"): compiled, expected $expect"
-      rm -f "$ROOT/_build/O0/$(basename "${neg%.hs}")."{hi,o,dyn_o,gbc}
+      rm -f "$build_dir/O0/$(basename "${neg%.hs}")."{hi,o,dyn_o,gbc}
       fail=1
     elif ! grep -q "$expect" <<<"$out"; then
       echo "FAIL $(basename "$neg"): wrong diagnostic, expected $expect"
@@ -473,10 +474,10 @@ check_negative() {
 check_negative "$ROOT/test/negative"
 check_negative "$ROOT/test/negative-ct"
 
-if [[ "$fast_mode" -eq 0 && -d "$ROOT/_build/O2/DHCore" ]]; then
+if [[ "$fast_mode" -eq 0 && -d "$build_dir/O2/DHCore" ]]; then
   echo "=== exact TyVarTrap .hi audit ==="
   hits=0
-  for hi in $(find "$ROOT/_build/O2/DHCore" -name '*.hi' | sort); do
+  for hi in $(find "$build_dir/O2/DHCore" -name '*.hi' | sort); do
     out=$("$GHC" --show-iface "$hi" | grep -E 'forall.*::[[:space:]]*\([^)]*->' || true)
     if [[ -n "$out" ]]; then
       echo "TYVAR $hi: $out"

@@ -15,6 +15,7 @@
 #   DEPENDENT_MTL           Path to dependent-mtl/src (default: sibling checkout).
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+build_dir=${DHCORE_BUILD_DIR:-$ROOT/_build}
 GHC=${DHCORE_GHC:-ghc}
 DEPENDENT_BASE=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
 DEPENDENT_MATH=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
@@ -23,9 +24,9 @@ DEPENDENT_TRANSFORMERS=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/de
 DEPENDENT_MTL=${DEPENDENT_MTL:-$ROOT/../dependent-libraries/dependent-mtl/src}
 
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
-  "$ROOT/importer/DepMain.hs" -o "$ROOT/_build/dhcore-import-dep"
+  "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-import-dep"
 libdir=$("$GHC" --print-libdir)
-mkdir -p "$ROOT/_build/import-selfhost/O0" "$ROOT/_build/import-selfhost/O1"
+mkdir -p "$build_dir/import-selfhost/O0" "$build_dir/import-selfhost/O1"
 
 WORK=$(mktemp -d)
 trap 'rm -rf -- "$WORK"' EXIT
@@ -34,9 +35,9 @@ trap 'rm -rf -- "$WORK"' EXIT
 check_module() {
   local stats=$1 label=$2 opt=$3 min_checked=$4 file=$5
   local out checked failed outside rejected accepted
-  out=$("$ROOT/_build/dhcore-import-dep" --no-eval \
+  out=$("$build_dir/dhcore-import-dep" --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
-    "$libdir" "$ROOT/_build/import-selfhost/O$opt" "$opt" "$file" both) || {
+    "$libdir" "$build_dir/import-selfhost/O$opt" "$opt" "$file" both) || {
     echo "FAIL $label (-O$opt)"
     echo "$out"
     exit 1
@@ -65,9 +66,9 @@ check_module() {
 check_module_omit() {
   local stats=$1 label=$2 min_checked=$3 file=$4
   local out checked failed outside
-  out=$("$ROOT/_build/dhcore-import-dep" --no-eval \
+  out=$("$build_dir/dhcore-import-dep" --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
-    "$libdir" "$ROOT/_build/import-selfhost/O0" 0 "$file" omit) || {
+    "$libdir" "$build_dir/import-selfhost/O0" 0 "$file" omit) || {
     echo "FAIL $label (-O0 omit)"
     echo "$out"
     exit 1

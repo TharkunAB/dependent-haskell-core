@@ -41,6 +41,13 @@ check RetainedFieldOrderLint "Core Lint errors" . -O0 -c RetainedFieldOrderLint.
 check ListLitCert "GHC-83865" . -O1 -c ListLitCert.hs
 check DepMatchApp "GHC-62161" . -fno-code DepMatchApp.hs
 check ClosedEvalNumeral "The operand has kind Natural" ClosedEvalNumeral --make -O0 -dynamic-too Client.hs
+# The constructor variant and the standalone numeral must both typecheck.
+if ! (cd "$DIR/ClosedEvalNestedNumeral" && "$GHC" -package-env - \
+  -outputdir "$WORK/ClosedEvalNestedNumeralControl" --make -O0 -dynamic-too Client.hs >/dev/null); then
+  echo "FAIL       ClosedEvalNestedNumeral constructor control"
+  exit 1
+fi
+check ClosedEvalNestedNumeral "GHC-83865" ClosedEvalNestedNumeral --make -O0 -dynamic-too -DNUMERAL Client.hs
 check LocalClosedEval "U:addTwo" LocalClosedEval -O0 -dynamic-too -c Local.hs
 check KindPolyRetained "GHC-83605" . -fno-code KindPolyRetained.hs
 check ConstantInRhsNotCertified "GHC-70565" ConstantInRhsNotCertified --make -O0 Client.hs

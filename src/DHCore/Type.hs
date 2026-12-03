@@ -27,7 +27,7 @@ module DHCore.Type (
 ) where
 
 import Data.Decision (Dec (..))
-import Data.List.Thinning.Dependent.Internal (maybeSucc (..), shiftVar (..), thick (..))
+import Data.List.Thinning.Dependent (maybeSucc (..), shiftVar (..), thick (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)

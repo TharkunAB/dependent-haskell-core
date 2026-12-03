@@ -224,10 +224,11 @@ of PLAN.md).
      (`repros/RetainedReflGiven.hs`).
   3. A match on a retained value in an equation or a dependent case refines
      the types of the other arguments correctly.
-  Thus the checker splits a retained type with helpers such as `appHead`,
-  which match on the type and return the derivation at the refined type.
-  The variable cases of the substitution lemma are helpers with an erased
-  variable. Views that return an equality `:~:` do not work.
+  The original application checker used separate views to refine the
+  function's type. On compiler `72a72fbbf7`, matching the retained type
+  field of `Synth` directly refines its typing derivation in the term,
+  type, and coercion application rules. The variable cases of the
+  substitution lemma still use helpers with an erased variable.
 * **Dependent case on a retained value.** A `case` on a retained value
   must have one alternative for each constructor, with variables as
   fields. In equations, a wildcard pattern for a retained argument expands

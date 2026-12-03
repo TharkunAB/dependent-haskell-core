@@ -275,3 +275,17 @@ checkout of TharkunAB/dependent-libraries next to this repository; set
 `DEPENDENT_BASE`, `DEPENDENT_MATH`, and `DEPENDENT_TRANSFORMERS` to its
 `dependent-base/src/`, `dependent-math/src/`, and `dependent-transformers/src/`
 directories to use another checkout.
+
+To build against installed sibling libraries, set `DHCORE_PACKAGE_DB` to the
+Cabal package database that contains `dependent-base`, `dependent-math`,
+and `dependent-transformers` for the selected compiler. Use a
+`dependent-math` that exports `maybeSucc (..)` from
+`Data.List.Thinning.Dependent`. Set `DHCORE_BUILD_DIR` to a separate
+directory to keep the existing kernel objects. The self-host checks also
+read the sibling Haskell sources as test inputs.
+
+```sh
+export DHCORE_PACKAGE_DB=/path/to/cabal/packagedb/compiler-directory
+export DHCORE_BUILD_DIR="$PWD/_build/packaged"
+scripts/check.sh fast
+```

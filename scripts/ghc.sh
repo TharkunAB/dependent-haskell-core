@@ -4,6 +4,8 @@
 # Usage: scripts/ghc.sh <outdir-tag> [ghc arguments...]
 #
 # Environment:
+#   DHCORE_BUILD_DIR  Build output root (default: _build in the checkout).
+#   DHCORE_PACKAGE_DB  Optional Cabal package database for the sibling libraries.
 #   DHCORE_GHC        Path to the Dependent Haskell ghc (default: ghc on PATH).
 #   DEPENDENT_BASE          Path to the dependent-base src/ directory (default:
 #                           dependent-base/src inside a dependent-libraries
@@ -16,6 +18,7 @@
 #                           dependent-libraries checkout).
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+build_dir=${DHCORE_BUILD_DIR:-$ROOT/_build}
 GHC=${DHCORE_GHC:-ghc}
 DEPENDENT_BASE=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
 DEPENDENT_MATH=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
@@ -34,6 +37,11 @@ done
 if [[ "$has_make" -eq 1 && "$has_j" -eq 0 ]]; then
   jobs_flag=("-j${DHCORE_JOBS:-4}")
 fi
+if [[ -n ${DHCORE_PACKAGE_DB:-} ]]; then
+  dependencies=(-package-db "$DHCORE_PACKAGE_DB" -package dependent-base -package dependent-math -package dependent-transformers)
+else
+  dependencies=(-i"$DEPENDENT_BASE" -i"$DEPENDENT_MATH" -i"$DEPENDENT_TRANSFORMERS")
+fi
 exec "$GHC" -package-env - -package base -package ghc-experimental -package ghc-internal \
-  -i -i"$DEPENDENT_BASE" -i"$DEPENDENT_MATH" -i"$DEPENDENT_TRANSFORMERS" -i"$ROOT/src" -i"$ROOT/test" \
-  -outputdir "$ROOT/_build/$tag" "${jobs_flag[@]}" "$@"
+  -i "${dependencies[@]}" -i"$ROOT/src" -i"$ROOT/test" \
+  -outputdir "$build_dir/$tag" "${jobs_flag[@]}" "$@"
