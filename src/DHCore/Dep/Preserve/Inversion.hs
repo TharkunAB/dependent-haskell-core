@@ -167,9 +167,9 @@ coEndsOk sig g (CoCon _ kos) nc (CCon cs) = case coEndsArgsOk sig g kos nc cs of
 coEndsOk sig g (CoApp c1 c2) nc (CApp d1 d2 _ _) = case coEndsOk sig g c1 nc d1 of
     CoEndsOk Refl Refl -> case coEndsOk sig g c2 nc d2 of
         CoEndsOk Refl Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoAppL co) nc (CAppL d) = case coEndsOk sig g co nc d of
+coEndsOk sig g (CoAppL co) nc (CAppL _ _ d) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoAppR co) nc (CAppR d) = case coEndsOk sig g co nc d of
+coEndsOk sig g (CoAppR co) nc (CAppR _ _ d) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoPro _ _ _ kos) nc (CPro cs) = case coEndsArgsOk sig g kos nc cs of
     CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl

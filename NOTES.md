@@ -29,6 +29,16 @@ open client proof passes at `-O0` and with `NOINLINE` at `-O2`. The
 same pragma on `existsFlagTag` keeps the kernel's erasure equations
 available to downstream proofs.
 
+## Inverse application evidence
+
+A datatype application has a rigid head when its spine ends in `TCon`.
+The checker can project either component of a nominal application
+equality when both heads are rigid. In particular, it can compare
+constructor arguments in an omitted case alternative. An unconstrained
+type function can be constant. An equality between its outputs cannot
+establish equality of its inputs. Forward application congruence keeps
+its existing typing and kinding premises.
+
 ## Easy
 
 * **Intrinsic decision procedures.** `synth` returns either a type with a

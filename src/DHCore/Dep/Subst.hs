@@ -449,8 +449,10 @@ coSubst sig c g g' k0 e0 (CoApp c1 c2) sub (CApp d1 d2 k1 k2) = case coEnds sig 
                 (coSubst sig c g g' k0 e0 c2 sub d2)
                 (kindSubst sig c g g' k0 e0 (TApp f1 a1) sub k1)
                 (kindSubst sig c g g' k0 e0 (TApp f2 a2) sub k2)
-coSubst sig c g g' k0 e0 (CoAppL co) sub (CAppL d) = CAppL (coSubst sig c g g' k0 e0 co sub d)
-coSubst sig c g g' k0 e0 (CoAppR co) sub (CAppR d) = CAppR (coSubst sig c g g' k0 e0 co sub d)
+coSubst sig c g g' k0 e0 (CoAppL co) sub (CAppL h1 h2 d) =
+    CAppL (rigidHeadSubst @c @(cohRepl k0 e0) h1) (rigidHeadSubst @c @(cohRepl k0 e0) h2) (coSubst sig c g g' k0 e0 co sub d)
+coSubst sig c g g' k0 e0 (CoAppR co) sub (CAppR h1 h2 d) =
+    CAppR (rigidHeadSubst @c @(cohRepl k0 e0) h1) (rigidHeadSubst @c @(cohRepl k0 e0) h2) (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoPro _ _ _ kos) sub (CPro ks) = CPro (coArgsSubst sig c g g' k0 e0 kos sub ks)
 coSubst sig c g g' k0 e0 (CoStep e e') sub (CStep st de') = case substReflect c k0 e0 e' of
     Refl -> CStep (stepSubst sig c k0 e0 (hitCanon sig (hitOf sub)) e st) (tySubst sig c (relCtx g) (relCtx g') k0 e0 e' (relSub g g' sub) de')
@@ -1070,6 +1072,11 @@ slotsOkSubst sig c g g' k0 e0 (SRField f : slots) xs kos (e : es) env sub (Slots
         Refl -> case substReflect c k0 e0 e of
             Refl -> SlotsFieldR (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (reflect e : env) sub rest)
 
+-- | A substitution preserves an algebraic application head.
+rigidHeadSubst :: forall (c :: Nat) (s :: Repl) f. RigidHead f -> RigidHead (substTy c s f)
+rigidHeadSubst RigidCon = RigidCon
+rigidHeadSubst (RigidApp h) = RigidApp (rigidHeadSubst @c @s h)
+
 -- | A substitution keeps the outer head tag of a type.
 tyHeadSubst :: forall (c :: Nat) (s :: Repl) t h. TyHead t h -> TyHead (substTy c s t) h
 tyHeadSubst THArr = THArr
@@ -1078,7 +1085,7 @@ tyHeadSubst THPi = THPi
 tyHeadSubst THCoArr = THCoArr
 tyHeadSubst THCon = THCon
 tyHeadSubst THPro = THPro
-tyHeadSubst THApp = THApp
+tyHeadSubst (THApp h) = THApp (rigidHeadSubst @c @s h)
 tyHeadSubst THExists = THExists
 
 -- | A substitution keeps two types with different heads apart.

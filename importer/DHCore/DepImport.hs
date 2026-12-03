@@ -13,10 +13,11 @@ module DHCore.DepImport (
 ) where
 
 import Control.Monad (forM, forM_, unless, when, zipWithM)
+import DHCore.Dep.Check (TyHeadOf (..), tyHeadOf)
 import DHCore.Dep.Scoped (checkScopedTy)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), RArg (..), RCo (..), SlotTag (..), Ty (..), instTm, reflect, revTys, shiftCo, shiftE, shiftKind, shiftTy, substTy, tConApp, tConSpine, termRepl, unreflect)
-import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
+import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import DHCore.DepStep (stepExpr)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (elemIndex, find, findIndex, intercalate, stripPrefix)
@@ -935,8 +936,16 @@ trCo env co = case co of
                     IsConSpine d ts -> CoCon d (map CoRefl ts ++ [k2])
                     _ -> CoApp k1 k2
                 _ -> CoApp k1 k2
-    R.LRCo CLeft c -> CoAppL <$> trCo env c
-    R.LRCo CRight c -> CoAppR <$> trCo env c
+    R.LRCo side c -> do
+        let Pair l r = coercionKind c
+        t1 <- trTy env l
+        t2 <- trTy env r
+        case (t1, t2) of
+            (TApp f _, TApp g _) | rigidHeads f g ->
+                case side of
+                    CLeft -> CoAppL <$> trCo env c
+                    CRight -> CoAppR <$> trCo env c
+            _ -> failM ("application projection without two rigid heads: " ++ pp co)
     R.TyConAppCo R.Nominal tc cos -> do
         mf <- sourceFun env tc
         case mf of
@@ -1971,19 +1980,15 @@ envEqs env = go 0 env
                 Left _ -> more
     go i (_ : rest) = go (i + 1) rest
 
--- | Outer head tag of a type, matching 'DHCore.Dep.Typing.TyHead'.
-outerHeadTag :: Ty -> Maybe Int
-outerHeadTag (TArr _ _) = Just 0
-outerHeadTag (TAll _ _) = Just 1
-outerHeadTag (TPi _ _) = Just 2
-outerHeadTag (TCoArr _ _ _) = Just 3
-outerHeadTag (TCon _) = Just 4
-outerHeadTag (TPro _ _ _ _) = Just 5
-outerHeadTag (TApp _ _) = Just 6
-outerHeadTag (TExists _ _ _) = Just 7
-outerHeadTag (TVar _) = Nothing
-outerHeadTag (TCast _ _) = Nothing
-outerHeadTag (TTm _) = Nothing
+-- | Both applications must support nominal inverse projection.
+rigidHeads :: Ty -> Ty -> Bool
+rigidHeads f g = isJust (rigidHead f) && isJust (rigidHead g)
+
+-- | Use the kernel's apartness test when constructing an omitted alternative.
+outerHeadTag :: Ty -> Maybe Nat
+outerHeadTag t = case tyHeadOf t of
+    Just (TyHeadOf n _) -> Just n
+    Nothing -> Nothing
 
 -- | Whether a type has a rigid outer head constructor.
 hasOuterHead :: Ty -> Bool
@@ -2010,7 +2015,8 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
         (IsConSpine d1 ts, IsConSpine d2 us)
             | d1 == d2 && length ts == length us ->
                 [(t, u, CoNth (nat k) c) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us)]
-        _ -> [(f1, f2, CoAppL c), (a1, a2, CoAppR c)]
+        _ | rigidHeads f1 f2 -> [(f1, f2, CoAppL c), (a1, a2, CoAppR c)]
+        _ -> []
     decomp (TArr a1 b1, TArr a2 b2, c) =
         [(a1, a2, CoDom c), (b1, b2, CoCod c)]
     decomp _ = []
@@ -2060,9 +2066,11 @@ apartCo (TPro d1 i _ fs) (TPro d2 j _ gs)
 apartCo (TCon d1) (TCon d2)
     | d1 /= d2 = Just id
     | otherwise = Nothing
-apartCo (TApp f1 a1) (TApp f2 a2) = case apartCo f1 f2 of
-    Just g -> Just (g . CoAppL)
-    Nothing -> (. CoAppR) <$> apartCo a1 a2
+apartCo (TApp f1 a1) (TApp f2 a2)
+    | rigidHeads f1 f2 = case apartCo f1 f2 of
+        Just g -> Just (g . CoAppL)
+        Nothing -> (. CoAppR) <$> apartCo a1 a2
+    | otherwise = Nothing
 apartCo (TArr a1 b1) (TArr a2 b2) = case apartCo a1 a2 of
     Just f -> Just (f . CoDom)
     Nothing -> (. CoCod) <$> apartCo b1 b2

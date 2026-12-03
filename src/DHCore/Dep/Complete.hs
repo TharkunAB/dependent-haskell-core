@@ -1081,12 +1081,12 @@ completeN sig rt g (CoApp c1 c2) ws lr nc (CApp d1 d2 _ _) = case coEnds sig g c
                 (eraseTy a2)
                 (completeN sig rt g c1 ws lr nc d1)
                 (completeN sig rt g c2 ws lr nc d2)
-completeN sig rt g (CoAppL co) ws lr nc (CAppL d) = case coEnds sig g co d of
+completeN sig rt g (CoAppL co) ws lr nc (CAppL _ _ d) = case coEnds sig g co d of
     Is2 u1 u2 -> case u1 of
         TApp _ _ -> case u2 of
             TApp _ _ -> case tyAppJoinNom (completeN sig rt g co ws lr nc d) of
                 TyAppJoinNom jf _ -> jf
-completeN sig rt g (CoAppR co) ws lr nc (CAppR d) = case coEnds sig g co d of
+completeN sig rt g (CoAppR co) ws lr nc (CAppR _ _ d) = case coEnds sig g co d of
     Is2 u1 u2 -> case u1 of
         TApp _ _ -> case u2 of
             TApp _ _ -> case tyAppJoinNom (completeN sig rt g co ws lr nc d) of
@@ -1823,7 +1823,7 @@ headForm (TPi a b) THPi = HFNode NTPi (Is [eraseTy a, UBind (eraseTy b)])
 headForm (TCoArr t1 t2 b) THCoArr = HFNode NTCoArr (Is [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)])
 headForm (TCon _) THCon = HFNode NTCon (Is [])
 headForm (TPro _ _ _ fs) THPro = HFPro (Is (eraseTys fs))
-headForm (TApp f a) THApp = HFApp (Is (eraseTy f)) (Is (eraseTy a))
+headForm (TApp f a) (THApp _) = HFApp (Is (eraseTy f)) (Is (eraseTy a))
 
 -- | Refute nominal joinability of two types with distinct 'TyHead' tags.
 apartHeadAbsurd ::

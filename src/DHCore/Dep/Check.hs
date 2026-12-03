@@ -15,6 +15,8 @@ module DHCore.Dep.Check (
     checkRolesOf (..),
     wfKind (..),
     checkKind (..),
+    TyHeadOf (..),
+    tyHeadOf (..),
     CoSynth (..),
     coSynth (..),
     RCoSynth (..),
@@ -506,12 +508,14 @@ coSynth sig cr g (CoAllDom rco) = rcoSynth sig cr g rco >>=? \(RCoSynth t1 t2 dr
 
 -- | Left function decomposition of an application coercion.
 coAppLSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoAppL co))
-coAppLSynth (TApp f1 _) (TApp f2 _) d = Just (CoSynth f1 f2 (CAppL d))
+coAppLSynth (TApp f1 _) (TApp f2 _) d =
+    bindMaybeDep2 (rigidHead f1) (rigidHead f2) $ \h1 h2 -> Just (CoSynth f1 f2 (CAppL h1 h2 d))
 coAppLSynth _ _ _ = Nothing
 
 -- | Right argument decomposition of an application coercion.
 coAppRSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoAppR co))
-coAppRSynth (TApp _ a1) (TApp _ a2) d = Just (CoSynth a1 a2 (CAppR d))
+coAppRSynth (TApp f1 a1) (TApp f2 a2) d =
+    bindMaybeDep2 (rigidHead f1) (rigidHead f2) $ \h1 h2 -> Just (CoSynth a1 a2 (CAppR h1 h2 d))
 coAppRSynth _ _ _ = Nothing
 
 -- | Domain decomposition of a nominal dependent function coercion.
@@ -993,7 +997,7 @@ checkSlots _ _ _ _ _ _ _ _ = Nothing
 data TyHeadOf (t :: Ty) where
     TyHeadOf :: foreach (h :: Nat) -> TyHead t h -> TyHeadOf t
 
--- | Compute the outer head tag of a type, if it is not a variable, expression, or cast.
+-- | Compute the tag of a rigid outer type form.
 tyHeadOf :: foreach (t :: Ty) -> Maybe (TyHeadOf t)
 tyHeadOf (TArr _ _) = Just (TyHeadOf 0 THArr)
 tyHeadOf (TAll _ _) = Just (TyHeadOf 1 THAll)
@@ -1001,7 +1005,7 @@ tyHeadOf (TPi _ _) = Just (TyHeadOf 2 THPi)
 tyHeadOf (TCoArr _ _ _) = Just (TyHeadOf 3 THCoArr)
 tyHeadOf (TCon _) = Just (TyHeadOf 4 THCon)
 tyHeadOf (TPro _ _ _ _) = Just (TyHeadOf 5 THPro)
-tyHeadOf (TApp _ _) = Just (TyHeadOf 6 THApp)
+tyHeadOf (TApp f _) = rigidHead f >>=? \h -> Just (TyHeadOf 6 (THApp h))
 tyHeadOf (TExists _ _ _) = Just (TyHeadOf 7 THExists)
 tyHeadOf (TVar _) = Nothing
 tyHeadOf (TCast _ _) = Nothing

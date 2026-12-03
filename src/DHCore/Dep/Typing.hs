@@ -82,6 +82,8 @@ module DHCore.Dep.Typing (
     WfCon (..),
     WfKinds (..),
     WfSlots (..),
+    RigidHead (..),
+    rigidHead (..),
     TyHead (..),
     Apart (..),
 ) where
@@ -373,8 +375,8 @@ data CoHas sig g co t1 t2 where
         HasKind sig g (TApp f1 a1) k ->
         HasKind sig g (TApp f2 a2) k ->
         CoHas sig g (CoApp c1 c2) (TApp f1 a1) (TApp f2 a2)
-    CAppL :: CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppL co) f1 f2
-    CAppR :: CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppR co) a1 a2
+    CAppL :: RigidHead f1 -> RigidHead f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppL co) f1 f2
+    CAppR :: RigidHead f1 -> RigidHead f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppR co) a1 a2
     CPro :: CoArgs sig g kos fs1 fs2 -> CoHas sig g (CoPro d i ts kos) (TPro d i ts fs1) (TPro d i ts fs2)
     CStep :: Step sig e e' -> HasType sig (relCtx g) e' a -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
     CNthCon ::
@@ -857,7 +859,30 @@ types, and 'ParNom' keeps every outer head (including newtypes). So
 'EAbsurd' needs no step. NOTES.md has the argument.
 -}
 
--- | The outer head tag of a type that is not a variable or an expression.
+{- Note [Rigid application heads]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Inverse application at nominal role requires both heads to be matchable.
+The kernel recognizes applications headed by an algebraic type constructor.
+These heads stay rigid under substitution. For example, an equality between
+two applications of an unknown type function cannot establish equality of
+their arguments. A constant function may return the same type at both.
+-}
+
+-- | A bare or partially applied algebraic type constructor.
+type RigidHead :: Ty -> Type
+data RigidHead f where
+    RigidCon :: RigidHead (TCon d)
+    RigidApp :: RigidHead f -> RigidHead (TApp f a)
+
+-- | Decide whether an application head is a type constructor spine.
+rigidHead :: foreach (f :: Ty) -> Maybe (RigidHead f)
+rigidHead (TCon _) = Just RigidCon
+rigidHead (TApp f _) = case rigidHead f of
+    Just h -> Just (RigidApp h)
+    Nothing -> Nothing
+rigidHead _ = Nothing
+
+-- | The outer head tag of a type with a rigid outer form.
 type TyHead :: Ty -> Nat -> Type
 data TyHead t h where
     THArr :: TyHead (TArr a b) Zero
@@ -866,7 +891,7 @@ data TyHead t h where
     THCoArr :: TyHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
     THCon :: TyHead (TCon d) (Succ (Succ (Succ (Succ Zero))))
     THPro :: TyHead (TPro d i ts fs) (Succ (Succ (Succ (Succ (Succ Zero)))))
-    THApp :: TyHead (TApp f a) (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
+    THApp :: RigidHead f -> TyHead (TApp f a) (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
     THExists :: TyHead (TExists flag k b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))
 
 -- | Two types with different outer heads. See Note [Omitted alternatives].

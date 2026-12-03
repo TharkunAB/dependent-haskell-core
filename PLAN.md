@@ -972,7 +972,7 @@ two incremental slices:
     `Data.Exists.Dependent` reexports the package operations. The
     definitions of `withExists`, `mapExists`, and `uncurryExists` live in
     `GHC.Exists`; each also quantifies over kinds and matchability.
-* **Slice 8d-match: Matchability flags (Proposal #378).**
+* **Slice 8d-match (rigid spine checkpoint verified): Matchability flags (Proposal #378).**
   * Require rigid datatype heads for nominal application projection and application-head apartness. Admit variable-head projections when both heads have checked matchable kinds. Forward congruence needs no inverse evidence.
   * Preserve matchability on ordinary arrows, kind arrows, and foralls, including variable or computed flags. Preserve the visibility of the `DepFunTy` binder separately. A visible vacuous dependent arrow normalizes to an ordinary arrow in GHC.
 * **Slice 8d-prim: Unboxed primitives and literals.**

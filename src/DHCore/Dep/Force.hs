@@ -140,8 +140,8 @@ coSize (CTrans d1 d2) = 1 + coSize d1 + coSize d2
 coSize (CVar l) = 1 + entrySize l
 coSize (CCon args) = 1 + coArgsSize args
 coSize (CApp c1 c2 k1 k2) = 1 + coSize c1 + coSize c2 + kindSize k1 + kindSize k2
-coSize (CAppL c) = 1 + coSize c
-coSize (CAppR c) = 1 + coSize c
+coSize (CAppL h1 h2 c) = 1 + rigidHeadSize h1 + rigidHeadSize h2 + coSize c
+coSize (CAppR h1 h2 c) = 1 + rigidHeadSize h1 + rigidHeadSize h2 + coSize c
 coSize (CPro args) = 1 + coArgsSize args
 coSize (CStep st de) = 1 + stepSize st + derivSize de
 coSize (CNthCon d Refl Refl l1 l2) = 1 + coSize d + lookupSize l1 + lookupSize l2
@@ -366,6 +366,11 @@ slotAtSize (SAFieldThere rest) = 1 + slotAtSize rest
 slotAtSize SAFieldRHere = 1
 slotAtSize (SAFieldRThere rest) = 1 + slotAtSize rest
 
+-- | Force the evidence that a type has an algebraic head.
+rigidHeadSize :: RigidHead f -> Int
+rigidHeadSize RigidCon = 1
+rigidHeadSize (RigidApp h) = 1 + rigidHeadSize h
+
 tyHeadSize :: TyHead t h -> Int
 tyHeadSize THArr = 1
 tyHeadSize THAll = 1
@@ -373,7 +378,7 @@ tyHeadSize THPi = 1
 tyHeadSize THCoArr = 1
 tyHeadSize THCon = 1
 tyHeadSize THPro = 1
-tyHeadSize THApp = 1
+tyHeadSize (THApp h) = 1 + rigidHeadSize h
 tyHeadSize THExists = 1
 
 apartSize :: Apart t1 t2 -> Int

@@ -1237,6 +1237,31 @@ slice7SigTests =
         )
         (Just (TAll (kArr KType KType) (TCoArr (TVar n0) (TCon n12) (TArr (TApp (TVar n1) boolTy) (tConApp n12 [boolTy])))))
     , SigTest
+        "unconstrained head cannot project unequal arguments"
+        sigSlice7
+        (ETLam (KFun KType KType) (ECoLam (TApp (TVar n0) natTy) (TApp (TVar n0) boolTy) (EAbsurd boolTy (CoAppR (CoVar n0)))))
+        Nothing
+    , SigTest
+        "unconstrained heads cannot project function equality"
+        sigSlice7
+        ( ETLam
+            (KFun KType KType)
+            ( ETLam
+                (KFun KType KType)
+                ( ECoLam
+                    (TApp (TVar n1) natTy)
+                    (TApp (TVar n0) boolTy)
+                    (ECoApp (ECoLam (TVar n2) (TVar n1) trueE) (CoAppL (CoVar n0)))
+                )
+            )
+        )
+        Nothing
+    , SigTest
+        "unconstrained application can equal a datatype"
+        sigSlice7
+        (ETLam (KFun KType KType) (ECoLam (TApp (TVar n0) boolTy) boolTy (EAbsurd boolTy (CoVar n0))))
+        Nothing
+    , SigTest
         "CoAppL decomposition enables ApartCon on curried applications"
         sigSlice7
         (ECoLam (tConApp n12 [boolTy]) (tConApp n16 [boolTy]) (EAbsurd boolTy (CoAppL (CoVar n0))))

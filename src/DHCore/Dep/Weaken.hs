@@ -170,8 +170,10 @@ coWk sig c g (CoApp c1 c2) ins (CApp d1 d2 k1 k2) = case coEnds sig g c1 d1 of
                 (coWk sig c g c2 ins d2)
                 (kindWk sig c g (TApp f1 a1) ins k1)
                 (kindWk sig c g (TApp f2 a2) ins k2)
-coWk sig c g (CoAppL co) ins (CAppL d) = CAppL (coWk sig c g co ins d)
-coWk sig c g (CoAppR co) ins (CAppR d) = CAppR (coWk sig c g co ins d)
+coWk sig c g (CoAppL co) ins (CAppL h1 h2 d) =
+    CAppL (rigidHeadShift @c h1) (rigidHeadShift @c h2) (coWk sig c g co ins d)
+coWk sig c g (CoAppR co) ins (CAppR h1 h2 d) =
+    CAppR (rigidHeadShift @c h1) (rigidHeadShift @c h2) (coWk sig c g co ins d)
 coWk sig c g (CoPro _ _ _ kos) ins (CPro ks) = CPro (coArgsWk sig c g kos ins ks)
 coWk sig c g (CoStep e e') ins (CStep st de') = case shiftReflect c e' of
     Refl -> CStep (stepShift sig c e st) (tyWk sig c (relCtx g) e' (insertRel g ins) de')
@@ -561,6 +563,11 @@ slotsOkWk sig c g (SRField f : slots) xs kos (e : es) env ins (SlotsFieldR de re
         Refl -> case shiftReflect c e of
             Refl -> SlotsFieldR (tyWk sig c g e ins de) (slotsOkWk sig c g slots xs kos es (reflect e : env) ins rest)
 
+-- | A shift preserves an algebraic application head.
+rigidHeadShift :: forall (c :: Nat) f. RigidHead f -> RigidHead (shiftTy c f)
+rigidHeadShift RigidCon = RigidCon
+rigidHeadShift (RigidApp h) = RigidApp (rigidHeadShift @c h)
+
 -- | A shift keeps the outer head tag of a type.
 tyHeadShift :: forall (c :: Nat) t h. TyHead t h -> TyHead (shiftTy c t) h
 tyHeadShift THArr = THArr
@@ -569,7 +576,7 @@ tyHeadShift THPi = THPi
 tyHeadShift THCoArr = THCoArr
 tyHeadShift THCon = THCon
 tyHeadShift THPro = THPro
-tyHeadShift THApp = THApp
+tyHeadShift (THApp h) = THApp (rigidHeadShift @c h)
 tyHeadShift THExists = THExists
 
 -- | A shift keeps two types with different heads apart.

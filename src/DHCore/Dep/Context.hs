@@ -414,9 +414,9 @@ coEnds sig g (CoCon d kos) (CCon cs) = case coEndsArgs sig g kos cs of
 coEnds sig g (CoApp c1 c2) (CApp d1 d2 _ _) = case coEnds sig g c1 d1 of
     Is2 f1 f2 -> case coEnds sig g c2 d2 of
         Is2 a1 a2 -> Is2 (TApp f1 a1) (TApp f2 a2)
-coEnds sig g (CoAppL co) (CAppL d) = case coEnds sig g co d of
+coEnds sig g (CoAppL co) (CAppL _ _ d) = case coEnds sig g co d of
     Is2 (TApp f1 _) (TApp f2 _) -> Is2 f1 f2
-coEnds sig g (CoAppR co) (CAppR d) = case coEnds sig g co d of
+coEnds sig g (CoAppR co) (CAppR _ _ d) = case coEnds sig g co d of
     Is2 (TApp _ a1) (TApp _ a2) -> Is2 a1 a2
 coEnds sig g (CoPro d i ts kos) (CPro cs) = case coEndsArgs sig g kos cs of
     Is2 fs1 fs2 -> Is2 (TPro d i ts fs1) (TPro d i ts fs2)

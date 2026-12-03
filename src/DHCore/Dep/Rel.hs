@@ -90,8 +90,8 @@ rxCo r (CVar l) = case lookupRelax r l of
     RLSame l' -> CVar l'
 rxCo r (CCon cs) = CCon (rxCoArgs r cs)
 rxCo r (CApp d1 d2 k1 k2) = CApp (rxCo r d1) (rxCo r d2) (rxKind r k1) (rxKind r k2)
-rxCo r (CAppL d) = CAppL (rxCo r d)
-rxCo r (CAppR d) = CAppR (rxCo r d)
+rxCo r (CAppL h1 h2 d) = CAppL h1 h2 (rxCo r d)
+rxCo r (CAppR h1 h2 d) = CAppR h1 h2 (rxCo r d)
 rxCo r (CPro cs) = CPro (rxCoArgs r cs)
 rxCo r (CStep st de) = case relaxRel r of
     Refl -> CStep st de

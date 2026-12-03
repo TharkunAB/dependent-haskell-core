@@ -1,12 +1,12 @@
 # Handoff (2026-12-03)
 
-## Verified existential formation, introduction, discard and visible opening
+## Verified visible package opening and rigid application projection
 
 Compiler `85da58eb0a` and dependent-libraries `bf6f7f5` passed the
-full gate. Both optimization levels passed 345/345 kernel checks with
+full gate. Both optimization levels passed 348/348 kernel checks with
 Core and STG lint. The six closed compile-time propositions passed.
-Self-hosting checked 1,666 bindings across 107 runs of 81 modules and
-rejected all 1,427 mutations. All 11 negative controls passed. The
+Self-hosting checked 1,667 bindings across 107 runs of 81 modules and
+rejected all 1,428 mutations. All 11 negative controls passed. The
 interface audit found zero unexpected quantified function variables.
 
 The kernel checks explicit and implicit existential binders, forward
@@ -24,6 +24,13 @@ the expected Bool for each input. GHC emits the alias for
 `visibleClosure` at all three optimization levels. The importer accepts
 the original binding and rejects its mutation at each level.
 
+Nominal application projection now requires rigid datatype heads on both
+sides of the equality. The same condition protects the importer's two
+inverse paths for omitted alternatives. The checker requires a rigid
+head to conclude apartness from an application's outer constructor.
+The controls retain projections through concrete datatypes and reject
+false argument or function equalities under abstract heads.
+
 The single-step erasure proof, preservation inversion, and reflection
 lemmas now live in separate modules. `DHCore.Dep.Reflect` has the
 reflection and weakening equations shared by erasure and step proofs.
@@ -39,7 +46,7 @@ in `scripts/ghc.sh`. The previous compatible cache can still serve other
 builds.
 
 ```sh
-export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/visible"
+export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/match"
 export DHCORE_PACKAGE_DB="$PWD/_build/wave19-85da58eb0a/cabal/packagedb/ghc-10.1.20261115.1"
 scripts/check.sh full
 repros/check-repros.sh
@@ -51,8 +58,7 @@ repros/check-repros.sh
    constructor containing the payload of a divergent package. It must
    also preserve lexical witness scope through casts and keep the forward
    and converse erasure theorems.
-2. Restrict inverse application projection and head apartness to proven
-   rigid spines. Then admit projections from abstract heads with checked
+2. Preserve actual matchability and admit abstract heads with checked
    matchable kinds. Continue with 8d-prim, 8e, 8f, and slice 9 in plan order.
 
 ## Historical checkpoint before existential types
