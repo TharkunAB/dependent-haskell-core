@@ -3982,6 +3982,7 @@ namedSelector :: Core.CoreExpr -> M (Maybe Expr)
 namedSelector rhs = case Core.collectBinders (selectorAliases rhs) of
     (params, Core.App obs@(Core.Var observer) input)
         | observer `notElem` params && not (isJoinId observer)
+        , not (Core.isTyCoArg input)
         , R.ExistsTy{} <- coreFullView (exprType input) -> do
             unpacked <- expose params obs [] input
             case unpacked of
