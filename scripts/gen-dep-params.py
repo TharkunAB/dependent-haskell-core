@@ -65,6 +65,11 @@ def nest(calls):
     lines.append(f"{'    ' * len(calls)}Refl -> Refl")
     return "\n".join(lines)
 
+def coercion_variables(template):
+    """Instantiate the local declaration-variable proof at each proof role."""
+    return ''.join(template.replace('@co@', sort).replace('@below@', below)
+                   for sort, below in [('Co', 'coVarBelow'), ('RCo', 'rcoVarBelow')])
+
 PRELUDE = r"""{-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
@@ -113,7 +118,7 @@ module DHCore.Dep.Params (
 
 import DHCore.Arith
 import DHCore.Dep.Lemmas
-import DHCore.Dep.Reflect (shiftCohRepl (..), shiftReflect (..))
+import DHCore.Dep.Reflect (shiftCohRepl (..), shiftCohEvidence (..), shiftReflect (..))
 import DHCore.Dep.Scoped
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Sig (Is(..))
@@ -162,11 +167,11 @@ tagsTmTysSubstParamsD d ts (_ : fs) = case tagsTmTysSubstParamsD d ts fs of
 
 -- | Iterated shifting of a coherent replacement keeps it coherent.
 shiftReplNCoh ::
-    foreach (n :: Nat) (k0 :: Co) (e0 :: Expr) ->
-    shiftReplN n (cohRepl k0 e0) :~: cohRepl (shiftCoN n k0) (shiftEN n e0)
+    foreach (n :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    shiftReplN n (cohEvidence k0 e0) :~: cohEvidence (shiftEvidenceN n k0) (shiftEN n e0)
 shiftReplNCoh Zero _ _ = Refl
 shiftReplNCoh (Succ n) k0 e0 = case shiftReplNCoh n k0 e0 of
-    Refl -> shiftCohRepl Zero (shiftCoN n k0) (shiftEN n e0)
+    Refl -> shiftCohEvidence Zero (shiftEvidenceN n k0) (shiftEN n e0)
 
 -- | A shift moves into the canonical expression of a type.
 shiftUnreflect :: foreach (c :: Nat) (t :: Ty) -> shiftE c (unreflect t) :~: unreflect (shiftTy c t)
@@ -176,6 +181,7 @@ shiftUnreflect _ (TAll _ _ _) = Refl
 shiftUnreflect _ (TExists _ _ _) = Refl
 shiftUnreflect _ (TPi _ _ _) = Refl
 shiftUnreflect _ (TCoArr _ _ _) = Refl
+shiftUnreflect _ (TCoArrR _ _ _) = Refl
 shiftUnreflect _ (TCon _) = Refl
 shiftUnreflect _ TMatchability = Refl
 shiftUnreflect _ (TPrim _) = Refl
@@ -205,39 +211,40 @@ shiftUR c e0 ur = case shiftReflect c e0 of
 
 -- | Variable case of 'substUnreflect'.
 unreflectVar ::
-    foreach (k0 :: Co) (e0 :: Expr) (m :: Maybe Nat) ->
+    foreach (k0 :: RArg) (e0 :: Expr) (m :: Maybe Nat) ->
     unreflect (reflect e0) :~: e0 ->
-    substEVar (cohRepl k0 e0) m :~: unreflect (substVar (cohRepl k0 e0) m)
+    substEVar (cohEvidence k0 e0) m :~: unreflect (substVar (cohEvidence k0 e0) m)
 unreflectVar _ _ (Just _) _ = Refl
 unreflectVar _ _ Nothing ur = case ur of
     Refl -> Refl
 
 -- | A coherent substitution moves into the canonical expression of a type.
 substUnreflect ::
-    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (t :: Ty) ->
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (t :: Ty) ->
     unreflect (reflect e0) :~: e0 ->
-    substE c (cohRepl k0 e0) (unreflect t) :~: unreflect (substTy c (cohRepl k0 e0) t)
+    substE c (cohEvidence k0 e0) (unreflect t) :~: unreflect (substTy c (cohEvidence k0 e0) t)
 substUnreflect c k0 e0 (TVar x) ur = unreflectVar k0 e0 (thick c x) ur
 substUnreflect _ _ _ (TArr _ _ _) _ = Refl
 substUnreflect _ _ _ (TAll _ _ _) _ = Refl
 substUnreflect _ _ _ (TExists _ _ _) _ = Refl
 substUnreflect _ _ _ (TPi _ _ _) _ = Refl
 substUnreflect _ _ _ (TCoArr _ _ _) _ = Refl
+substUnreflect _ _ _ (TCoArrR _ _ _) _ = Refl
 substUnreflect _ _ _ (TCon _) _ = Refl
 substUnreflect _ _ _ TMatchability _ = Refl
 substUnreflect _ _ _ (TPrim _) _ = Refl
 substUnreflect _ _ _ (TApp _ _) _ = Refl
 substUnreflect _ _ _ (TCast _ _) _ = Refl
-substUnreflect c k0 e0 (TPro _ _ _ fs) ur = case tagsTmTysSubst c (cohRepl k0 e0) fs of
+substUnreflect c k0 e0 (TPro _ _ _ fs) ur = case tagsTmTysSubst c (cohEvidence k0 e0) fs of
     Refl -> case substUnreflects c k0 e0 fs ur of
         Refl -> Refl
 substUnreflect _ _ _ (TTm _) _ = Refl
 
 -- | 'substUnreflect' on a list of types.
 substUnreflects ::
-    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (ts :: List Ty) ->
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (ts :: List Ty) ->
     unreflect (reflect e0) :~: e0 ->
-    substEs c (cohRepl k0 e0) (unreflects ts) :~: unreflects (substTys c (cohRepl k0 e0) ts)
+    substEs c (cohEvidence k0 e0) (unreflects ts) :~: unreflects (substTys c (cohEvidence k0 e0) ts)
 substUnreflects _ _ _ [] _ = Refl
 substUnreflects c k0 e0 (t : ts) ur = case substUnreflect c k0 e0 t ur of
     Refl -> case substUnreflects c k0 e0 ts ur of
@@ -255,22 +262,22 @@ substNthTy _ _ [] _ = Refl
 substNthTy _ _ (_ : _) Zero = Refl
 substNthTy c s (_ : ts) (Succ x) = substNthTy c s ts x
 
--- | Shifting above @d@ preserves 'coVarBelow'.
-shiftCoVarBelow :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> shiftCo (addNat d c) (coVarBelow d x) :~: coVarBelow d x
-shiftCoVarBelow Zero _ _ = Refl
-shiftCoVarBelow (Succ _) _ Zero = Refl
-shiftCoVarBelow (Succ d) c (Succ x) = shiftCoVarBelowStep d c x (ltNat x d) Refl
+""" + coercion_variables(r"""-- | Shifting above @d@ preserves '@below@'.
+shift@co@VarBelow :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> shift@co@ (addNat d c) (@below@ d x) :~: @below@ d x
+shift@co@VarBelow Zero _ _ = Refl
+shift@co@VarBelow (Succ _) _ Zero = Refl
+shift@co@VarBelow (Succ d) c (Succ x) = shift@co@VarBelowStep d c x (ltNat x d) Refl
 
-shiftCoVarBelowStep ::
+shift@co@VarBelowStep ::
     foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->
     ltNat x d :~: b ->
-    shiftCo (Succ (addNat d c)) (coVarBelowFlag b (Succ x)) :~: coVarBelowFlag b (Succ x)
-shiftCoVarBelowStep d c x True eq = case ltNatToLT x d eq of
+    shift@co@ (Succ (addNat d c)) (@below@Flag b (Succ x)) :~: @below@Flag b (Succ x)
+shift@co@VarBelowStep d c x True eq = case ltNatToLT x d eq of
     lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
         Refl -> Refl
-shiftCoVarBelowStep _ _ _ False _ = Refl
+shift@co@VarBelowStep _ _ _ False _ = Refl
 
--- | Extract 'LTNat' from @ltNat x d :~: True@.
+""") + r"""-- | Extract 'LTNat' from @ltNat x d :~: True@.
 ltNatToLT :: foreach (x :: Nat) (d :: Nat) -> ltNat x d :~: True -> LTNat x d
 ltNatToLT _ Zero eq = case eq of {}
 ltNatToLT Zero (Succ _) Refl = ltZeroSucc
@@ -281,48 +288,48 @@ leAddNat :: foreach (d :: Nat) (c :: Nat) -> LE d (addNat d c)
 leAddNat Zero _ = LEZero
 leAddNat (Succ d) c = LESucc (leAddNat d c)
 
--- | Substituting above @d@ preserves 'coVarBelow'.
-substCoVarBelow :: foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) -> substCo (addNat d c) s (coVarBelow d x) :~: coVarBelow d x
-substCoVarBelow Zero _ _ _ = Refl
-substCoVarBelow (Succ _) _ _ Zero = Refl
-substCoVarBelow (Succ d) c s (Succ x) = substCoVarBelowStep d c s x (ltNat x d) Refl
+""" + coercion_variables(r"""-- | Substituting above @d@ preserves '@below@'.
+subst@co@VarBelow :: foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) -> subst@co@ (addNat d c) s (@below@ d x) :~: @below@ d x
+subst@co@VarBelow Zero _ _ _ = Refl
+subst@co@VarBelow (Succ _) _ _ Zero = Refl
+subst@co@VarBelow (Succ d) c s (Succ x) = subst@co@VarBelowStep d c s x (ltNat x d) Refl
 
-substCoVarBelowStep ::
+subst@co@VarBelowStep ::
     foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) (b :: Bool) ->
     ltNat x d :~: b ->
-    substCo (Succ (addNat d c)) s (coVarBelowFlag b (Succ x)) :~: coVarBelowFlag b (Succ x)
-substCoVarBelowStep d c _ x True eq = case ltNatToLT x d eq of
+    subst@co@ (Succ (addNat d c)) s (@below@Flag b (Succ x)) :~: @below@Flag b (Succ x)
+subst@co@VarBelowStep d c _ x True eq = case ltNatToLT x d eq of
     lt -> case thickLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
         Refl -> Refl
-substCoVarBelowStep _ _ _ _ False _ = Refl
+subst@co@VarBelowStep _ _ _ _ False _ = Refl
 
--- | Substituting closed reflexive junk at @d@ decrements 'coVarBelow' from @Succ d@ to @d@.
-substCoVarBelowDec ::
+-- | Substituting closed reflexive junk at @d@ decrements '@below@' from @Succ d@ to @d@.
+subst@co@VarBelowDec ::
     foreach (d :: Nat) (e0 :: Expr) (x :: Nat) ->
-    substCo d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (coVarBelow (Succ d) x) :~: coVarBelow d x
-substCoVarBelowDec Zero _ Zero = Refl
-substCoVarBelowDec Zero _ (Succ _) = Refl
-substCoVarBelowDec (Succ _) _ Zero = Refl
-substCoVarBelowDec (Succ d) e0 (Succ x) = substCoVarBelowDecStep d e0 x (ltNat x d) (ltNat x (Succ d)) Refl Refl
+    subst@co@ d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (@below@ (Succ d) x) :~: @below@ d x
+subst@co@VarBelowDec Zero _ Zero = Refl
+subst@co@VarBelowDec Zero _ (Succ _) = Refl
+subst@co@VarBelowDec (Succ _) _ Zero = Refl
+subst@co@VarBelowDec (Succ d) e0 (Succ x) = subst@co@VarBelowDecStep d e0 x (ltNat x d) (ltNat x (Succ d)) Refl Refl
 
-substCoVarBelowDecStep ::
+subst@co@VarBelowDecStep ::
     foreach (d :: Nat) (e0 :: Expr) (x :: Nat) (b1 :: Bool) (b2 :: Bool) ->
     ltNat x d :~: b1 ->
     ltNat x (Succ d) :~: b2 ->
-    substCo (Succ d) (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (coVarBelowFlag b2 (Succ x))
-        :~: coVarBelowFlag b1 (Succ x)
-substCoVarBelowDecStep d _ x True True eq1 _ = case ltNatToLT x d eq1 of
+    subst@co@ (Succ d) (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (@below@Flag b2 (Succ x))
+        :~: @below@Flag b1 (Succ x)
+subst@co@VarBelowDecStep d _ x True True eq1 _ = case ltNatToLT x d eq1 of
     lt -> case thickLt d x lt of
         Refl -> Refl
-substCoVarBelowDecStep d _ x False True eq1 eq2 = case ltNatEq d x eq1 eq2 of
+subst@co@VarBelowDecStep d _ x False True eq1 eq2 = case ltNatEq d x eq1 eq2 of
     Refl -> case thickEq x of
         Refl -> Refl
-substCoVarBelowDecStep _ _ _ False False _ _ = Refl
-substCoVarBelowDecStep d _ x True False eq1 eq2 = case ltNatTrue x (Succ d) (ltSuccR (ltNatToLT x d eq1)) of
+subst@co@VarBelowDecStep _ _ _ False False _ _ = Refl
+subst@co@VarBelowDecStep d _ x True False eq1 eq2 = case ltNatTrue x (Succ d) (ltSuccR (ltNatToLT x d eq1)) of
     eqT -> case eqT of
         Refl -> case eq2 of {}
 
--- | @x < d@ implies @ltNat x d = True@.
+""") + r"""-- | @x < d@ implies @ltNat x d = True@.
 ltNatTrue :: foreach (x :: Nat) (d :: Nat) -> LTNat x d -> ltNat x d :~: True
 ltNatTrue _ Zero lt = case lt of {}
 ltNatTrue Zero (Succ _) _ = Refl
@@ -336,21 +343,21 @@ ltNatEq (Succ _) Zero eq1 _ = case eq1 of {}
 ltNatEq (Succ d) (Succ x) eq1 eq2 = case ltNatEq d x eq1 eq2 of
     Refl -> Refl
 
--- | Shifting an index above @d@ does not affect 'coVarBelow'.
-coVarBelowShift :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> coVarBelow d (shiftVar (addNat d c) x) :~: coVarBelow d x
-coVarBelowShift Zero _ _ = Refl
-coVarBelowShift (Succ _) _ Zero = Refl
-coVarBelowShift (Succ d) c (Succ x) = coVarBelowShiftStep d c x (ltNat x d) Refl
+""" + coercion_variables(r"""-- | Shifting an index above @d@ does not affect '@below@'.
+@below@Shift :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> @below@ d (shiftVar (addNat d c) x) :~: @below@ d x
+@below@Shift Zero _ _ = Refl
+@below@Shift (Succ _) _ Zero = Refl
+@below@Shift (Succ d) c (Succ x) = @below@ShiftStep d c x (ltNat x d) Refl
 
-coVarBelowShiftStep ::
+@below@ShiftStep ::
     foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->
     ltNat x d :~: b ->
-    coVarBelowFlag (ltNat (shiftVar (addNat d c) x) d) (Succ (shiftVar (addNat d c) x)) :~: coVarBelowFlag b (Succ x)
-coVarBelowShiftStep d c x True eq = case ltNatToLT x d eq of
+    @below@Flag (ltNat (shiftVar (addNat d c) x) d) (Succ (shiftVar (addNat d c) x)) :~: @below@Flag b (Succ x)
+@below@ShiftStep d c x True eq = case ltNatToLT x d eq of
     lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
         Refl -> case eq of
             Refl -> Refl
-coVarBelowShiftStep d c x False eq = case dich (addNat d c) x of
+@below@ShiftStep d c x False eq = case dich (addNat d c) x of
     DichGt lt -> case shiftVarLt (addNat d c) x lt of
         Refl -> case eq of
             Refl -> Refl
@@ -358,42 +365,42 @@ coVarBelowShiftStep d c x False eq = case dich (addNat d c) x of
         Refl -> case ltNatGeFalse (Succ x) d (leSuccR (leTrans (leAddNat d c) ge)) of
             Refl -> Refl
 
--- | @d <= x@ implies @ltNat x d = False@.
+""") + r"""-- | @d <= x@ implies @ltNat x d = False@.
 ltNatGeFalse :: foreach (x :: Nat) (d :: Nat) -> LE d x -> ltNat x d :~: False
 ltNatGeFalse _ Zero _ = Refl
 ltNatGeFalse Zero (Succ _) le = case le of {}
 ltNatGeFalse (Succ x) (Succ d) (LESucc le) = ltNatGeFalse x d le
 
--- | Shifting at @c <= d@ commutes with 'coVarBelow' while incrementing @d@.
-shiftCoVarBelowLe ::
+""" + coercion_variables(r"""-- | Shifting at @c <= d@ commutes with '@below@' while incrementing @d@.
+shift@co@VarBelowLe ::
     foreach (c :: Nat) (d :: Nat) ->
     LE c d ->
     foreach (x :: Nat) ->
-    shiftCo c (coVarBelow d x) :~: coVarBelow (Succ d) (shiftVar c x)
-shiftCoVarBelowLe Zero d _ x = shiftCoVarBelowZero d x (ltNat x d) Refl
-shiftCoVarBelowLe (Succ _) Zero le _ = case le of {}
-shiftCoVarBelowLe (Succ _) (Succ _) _ Zero = Refl
-shiftCoVarBelowLe (Succ c) (Succ d) (LESucc le) (Succ x) =
-    shiftCoVarBelowLeStep c d le x (ltNat x d) Refl
+    shift@co@ c (@below@ d x) :~: @below@ (Succ d) (shiftVar c x)
+shift@co@VarBelowLe Zero d _ x = shift@co@VarBelowZero d x (ltNat x d) Refl
+shift@co@VarBelowLe (Succ _) Zero le _ = case le of {}
+shift@co@VarBelowLe (Succ _) (Succ _) _ Zero = Refl
+shift@co@VarBelowLe (Succ c) (Succ d) (LESucc le) (Succ x) =
+    shift@co@VarBelowLeStep c d le x (ltNat x d) Refl
 
-shiftCoVarBelowZero ::
+shift@co@VarBelowZero ::
     foreach (d :: Nat) (x :: Nat) (b :: Bool) ->
     ltNat x d :~: b ->
-    shiftCo Zero (coVarBelowFlag b x) :~: coVarBelowFlag b (Succ x)
-shiftCoVarBelowZero _ _ True _ = Refl
-shiftCoVarBelowZero _ _ False _ = Refl
+    shift@co@ Zero (@below@Flag b x) :~: @below@Flag b (Succ x)
+shift@co@VarBelowZero _ _ True _ = Refl
+shift@co@VarBelowZero _ _ False _ = Refl
 
-shiftCoVarBelowLeStep ::
+shift@co@VarBelowLeStep ::
     foreach (c :: Nat) (d :: Nat) ->
     LE c d ->
     foreach (x :: Nat) (b :: Bool) ->
     ltNat x d :~: b ->
-    shiftCo (Succ c) (coVarBelowFlag b (Succ x)) :~: coVarBelowFlag (ltNat (shiftVar c x) (Succ d)) (Succ (shiftVar c x))
-shiftCoVarBelowLeStep c d le x True eq = case ltNatToLT x d eq of
+    shift@co@ (Succ c) (@below@Flag b (Succ x)) :~: @below@Flag (ltNat (shiftVar c x) (Succ d)) (Succ (shiftVar c x))
+shift@co@VarBelowLeStep c d le x True eq = case ltNatToLT x d eq of
     lt -> case shiftVarLtBound c d le x lt of
         lt' -> case ltNatTrue (shiftVar c x) (Succ d) lt' of
             Refl -> Refl
-shiftCoVarBelowLeStep c d le x False eq = case dich c x of
+shift@co@VarBelowLeStep c d le x False eq = case dich c x of
     DichGt lt -> case shiftVarLt c x lt of
         Refl -> case ltNatTrue x d (ltLeTrans lt le) of
             eqT -> case eqT of
@@ -402,26 +409,26 @@ shiftCoVarBelowLeStep c d le x False eq = case dich c x of
         Refl -> case eq of
             Refl -> Refl
 
-shiftVarLtBound :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (x :: Nat) -> LTNat x d -> LTNat (shiftVar c x) (Succ d)
+""") + r"""shiftVarLtBound :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (x :: Nat) -> LTNat x d -> LTNat (shiftVar c x) (Succ d)
 shiftVarLtBound c _ _ x lt = case dich c x of
     DichGt ltc -> case shiftVarLt c x ltc of
         Refl -> ltSuccR lt
     DichLe ge -> case shiftVarGe c x ge of
         Refl -> LESucc lt
 
--- | 'substParamsCoD' is idempotent on 'coVarBelow'.
-coVarBelowIdem :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> substParamsCoD d ts (coVarBelow d x) :~: coVarBelow d x
-coVarBelowIdem d ts x = coVarBelowIdemStep d ts x (ltNat x d) Refl
+""" + coercion_variables(r"""-- | 'substParams@co@D' is idempotent on '@below@'.
+@below@Idem :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> substParams@co@D d ts (@below@ d x) :~: @below@ d x
+@below@Idem d ts x = @below@IdemStep d ts x (ltNat x d) Refl
 
-coVarBelowIdemStep ::
+@below@IdemStep ::
     foreach (d :: Nat) (ts :: List Ty) (x :: Nat) (b :: Bool) ->
     ltNat x d :~: b ->
-    substParamsCoD d ts (coVarBelowFlag b x) :~: coVarBelowFlag b x
-coVarBelowIdemStep d _ x True eq = case eq of
+    substParams@co@D d ts (@below@Flag b x) :~: @below@Flag b x
+@below@IdemStep d _ x True eq = case eq of
     Refl -> Refl
-coVarBelowIdemStep _ _ _ False _ = Refl
+@below@IdemStep _ _ _ False _ = Refl
 
--- | Insertion of one type @u@ at position @c@ in a parameter list.
+""") + r"""-- | Insertion of one type @u@ at position @c@ in a parameter list.
 type InsertList :: Nat -> Ty -> List Ty -> List Ty -> Type
 data InsertList c u ts ts' where
     InsLZ :: InsertList Zero u ts (u : ts)
@@ -492,6 +499,7 @@ substParamsUnreflectD _ _ (TAll _ _ _) = Refl
 substParamsUnreflectD _ _ (TExists _ _ _) = Refl
 substParamsUnreflectD _ _ (TPi _ _ _) = Refl
 substParamsUnreflectD _ _ (TCoArr _ _ _) = Refl
+substParamsUnreflectD _ _ (TCoArrR _ _ _) = Refl
 substParamsUnreflectD _ _ (TCon _) = Refl
 substParamsUnreflectD _ _ TMatchability = Refl
 substParamsUnreflectD _ _ (TPrim _) = Refl
@@ -528,14 +536,14 @@ iterSubstEVarZero _ [] = Refl
 iterSubstEVarZero c (_ : ts) = case iterSubstEVarZero (Succ c) ts of
     Refl -> Refl
 
--- | 'iterSubstCo' at @d@ keeps any @CoVar x@ with @x < d@.
-iterSubstCoVarBelow :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> LTNat x d -> iterSubstCo d ts (CoVar x) :~: CoVar x
-iterSubstCoVarBelow _ [] _ _ = Refl
-iterSubstCoVarBelow d (_ : ts) x lt = case iterSubstCoVarBelow (Succ d) ts x (ltSuccR lt) of
+""" + coercion_variables(r"""-- | 'iterSubst@co@' at @d@ keeps any @@co@Var x@ with @x < d@.
+iterSubst@co@VarBelow :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> LTNat x d -> iterSubst@co@ d ts (@co@Var x) :~: @co@Var x
+iterSubst@co@VarBelow _ [] _ _ = Refl
+iterSubst@co@VarBelow d (_ : ts) x lt = case iterSubst@co@VarBelow (Succ d) ts x (ltSuccR lt) of
     Refl -> case thickLt d x lt of
         Refl -> Refl
 
--- | 'iterSubstTy' commutes with @shiftTy Zero@.
+""") + r"""-- | 'iterSubstTy' commutes with @shiftTy Zero@.
 iterSubstShiftTy ::
     foreach (c :: Nat) (ts :: List Ty) (t :: Ty) ->
     iterSubstTy (Succ c) ts (shiftTy Zero t) :~: shiftTy Zero (iterSubstTy c ts t)
@@ -596,15 +604,15 @@ substParamsEqIterEVar (Succ d) ts (Succ y) lt =
                 Refl -> case substParamsEqIterEVar d ts y (invLTSucc lt) of
                     Refl -> Refl
 
--- | Coercion-variable case of 'substParamsEqIter'.
-substParamsEqIterCoVar ::
+""" + coercion_variables(r"""-- | Coercion-variable case of 'substParamsEqIter'.
+substParamsEqIter@co@Var ::
     foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->
     LTNat x d ->
-    coVarBelow d x :~: iterSubstCo d ts (CoVar x)
-substParamsEqIterCoVar d ts x lt = case ltNatTrue x d lt of
-    Refl -> case iterSubstCoVarBelow d ts x lt of
+    @below@ d x :~: iterSubst@co@ d ts (@co@Var x)
+substParamsEqIter@co@Var d ts x lt = case ltNatTrue x d lt of
+    Refl -> case iterSubst@co@VarBelow d ts x lt of
         Refl -> Refl
-
+""") + r"""
 """
 
 def gen_shift_params():
@@ -616,8 +624,9 @@ def gen_shift_params():
         if sort in SORTS or sort in NOVAR_SORTS:
             if sort == 'Ty':
                 out.append("shiftParamsDTy d c ts (TVar x) = shiftNthTy (addNat d c) ts x")
-            elif sort == 'Co':
-                out.append("shiftParamsDCo d c _ (CoVar x) = shiftCoVarBelow d c x")
+            elif sort in ('Co', 'RCo'):
+                below = 'coVarBelow' if sort == 'Co' else 'rcoVarBelow'
+                out.append(f"shiftParamsD{sort} d c _ ({sort}Var x) = shift{sort}VarBelow d c x")
             elif sort == 'E':
                 out.append("shiftParamsDE d c ts (EVar x) = case shiftUnreflect (addNat d c) (nthTy ts x) of\n    Refl -> case shiftNthTy (addNat d c) ts x of\n        Refl -> Refl")
             for ctor, fields in CTORS[sort]:
@@ -661,14 +670,15 @@ def gen_subst_params():
     for sort in ALL:
         X = TYPE[sort]
         p = PFN[sort]; su = sufn(sort)
-        out.append(f"substParamsDU{sort} :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: {X}) -> {su} (addNat d c) (cohRepl k0 e0) ({p} d ts t) :~: {p} d (substTys (addNat d c) (cohRepl k0 e0) ts) t")
+        out.append(f"substParamsDU{sort} :: foreach (d :: Nat) (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: {X}) -> {su} (addNat d c) (cohEvidence k0 e0) ({p} d ts t) :~: {p} d (substTys (addNat d c) (cohEvidence k0 e0) ts) t")
         if sort in SORTS or sort in NOVAR_SORTS:
             if sort == 'Ty':
-                out.append("substParamsDUTy d c k0 e0 _ ts (TVar x) = substNthTy (addNat d c) (cohRepl k0 e0) ts x")
-            elif sort == 'Co':
-                out.append("substParamsDUCo d c k0 e0 _ _ (CoVar x) = substCoVarBelow d c (cohRepl k0 e0) x")
+                out.append("substParamsDUTy d c k0 e0 _ ts (TVar x) = substNthTy (addNat d c) (cohEvidence k0 e0) ts x")
+            elif sort in ('Co', 'RCo'):
+                below = 'coVarBelow' if sort == 'Co' else 'rcoVarBelow'
+                out.append(f"substParamsDU{sort} d c k0 e0 _ _ ({sort}Var x) = subst{sort}VarBelow d c (cohEvidence k0 e0) x")
             elif sort == 'E':
-                out.append("substParamsDUE d c k0 e0 ur ts (EVar x) = case substUnreflect (addNat d c) k0 e0 (nthTy ts x) ur of\n    Refl -> case substNthTy (addNat d c) (cohRepl k0 e0) ts x of\n        Refl -> Refl")
+                out.append("substParamsDUE d c k0 e0 ur ts (EVar x) = case substUnreflect (addNat d c) k0 e0 (nthTy ts x) ur of\n    Refl -> case substNthTy (addNat d c) (cohEvidence k0 e0) ts x of\n        Refl -> Refl")
             for ctor, fields in CTORS[sort]:
                 pats = []; calls = []
                 for k, (fs, b) in enumerate(fields):
@@ -684,8 +694,8 @@ def gen_subst_params():
                 prefix = []
                 for level in range(depth):
                     scope = under_binders(level)
-                    prefix.append("shiftCohRepl Zero {k0} {e0}".format_map(scope))
-                    prefix.append("shiftSubstTys Zero (addNat {d} c) LEZero (cohRepl {k0} {e0}) {ts}".format_map(scope))
+                    prefix.append("shiftCohEvidence Zero {k0} {e0}".format_map(scope))
+                    prefix.append("shiftSubstTys Zero (addNat {d} c) LEZero (cohEvidence {k0} {e0}) {ts}".format_map(scope))
                 calls = prefix + calls
                 px = f"({ctor} {' '.join(pats)})" if pats else ctor
                 args = "d c k0 e0 ur ts" if calls else "_ _ _ _ _ _"
@@ -696,11 +706,11 @@ def gen_subst_params():
             out.append(f"substParamsDU{sort} d c k0 e0 ur ts (a : as) = {nest([f'substParamsDU{el} d c k0 e0 ur ts a', f'substParamsDU{sort} d c k0 e0 ur ts as'])}")
         out.append("")
     out.append("-- | Top-level wrappers for 'substParamsDU'.")
-    out.append("substParamsKindU :: foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (k :: Kind) -> substKind c (cohRepl k0 e0) (substParamsKind ts k) :~: substParamsKind (substTys c (cohRepl k0 e0) ts) k")
+    out.append("substParamsKindU :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (k :: Kind) -> substKind c (cohEvidence k0 e0) (substParamsKind ts k) :~: substParamsKind (substTys c (cohEvidence k0 e0) ts) k")
     out.append("substParamsKindU c k0 e0 ur ts k = substParamsDUK Zero c k0 e0 ur ts k")
-    out.append("substParamsU :: foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (f :: Ty) -> substTy c (cohRepl k0 e0) (substParams ts f) :~: substParams (substTys c (cohRepl k0 e0) ts) f")
+    out.append("substParamsU :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (f :: Ty) -> substTy c (cohEvidence k0 e0) (substParams ts f) :~: substParams (substTys c (cohEvidence k0 e0) ts) f")
     out.append("substParamsU c k0 e0 ur ts f = substParamsDUTy Zero c k0 e0 ur ts f")
-    out.append("substParamsListU :: foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (us :: List Ty) -> substTys c (cohRepl k0 e0) (substParamsList ts us) :~: substParamsList (substTys c (cohRepl k0 e0) ts) us")
+    out.append("substParamsListU :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (us :: List Ty) -> substTys c (cohEvidence k0 e0) (substParamsList ts us) :~: substParamsList (substTys c (cohEvidence k0 e0) ts) us")
     out.append("substParamsListU c k0 e0 ur ts us = substParamsDUTys Zero c k0 e0 ur ts us\n")
     return "\n".join(out)
 
@@ -714,10 +724,11 @@ def gen_subst_params_inst():
         if sort in SORTS or sort in NOVAR_SORTS:
             if sort == 'Ty':
                 out.append(f"substParamsInstDTy d e0 _ ts (TVar x) = substNthTy d (cohRepl {uc} e0) ts x")
-            elif sort == 'Co':
-                out.append("substParamsInstDCo d e0 _ _ (CoVar x) = substCoVarBelowDec d e0 x")
+            elif sort in ('Co', 'RCo'):
+                below = 'coVarBelow' if sort == 'Co' else 'rcoVarBelow'
+                out.append(f"substParamsInstD{sort} d e0 _ _ ({sort}Var x) = subst{sort}VarBelowDec d e0 x")
             elif sort == 'E':
-                out.append(f"substParamsInstDE d e0 ur ts (EVar x) = case substUnreflect d {uc} e0 (nthTy ts x) ur of\n    Refl -> case substNthTy d (cohRepl {uc} e0) ts x of\n        Refl -> Refl")
+                out.append(f"substParamsInstDE d e0 ur ts (EVar x) = case substUnreflect d (RANom {uc}) e0 (nthTy ts x) ur of\n    Refl -> case substNthTy d (cohRepl {uc} e0) ts x of\n        Refl -> Refl")
             for ctor, fields in CTORS[sort]:
                 pats = []; calls = []
                 for k, (fs, b) in enumerate(fields):
@@ -755,8 +766,9 @@ def gen_subst_params_shift():
         if sort in SORTS or sort in NOVAR_SORTS:
             if sort == 'Ty':
                 out.append("substParamsShiftDTy d c _ ts ts' (TVar x) ins = insertNthTy (addNat d c) ts ts' x ins")
-            elif sort == 'Co':
-                out.append("substParamsShiftDCo d c _ _ _ (CoVar x) _ = coVarBelowShift d c x")
+            elif sort in ('Co', 'RCo'):
+                below = 'coVarBelow' if sort == 'Co' else 'rcoVarBelow'
+                out.append(f"substParamsShiftD{sort} d c _ _ _ ({sort}Var x) _ = {below}Shift d c x")
             elif sort == 'E':
                 out.append("substParamsShiftDE d c _ ts ts' (EVar x) ins = case insertNthTy (addNat d c) ts ts' x ins of\n    Refl -> Refl")
             for ctor, fields in CTORS[sort]:
@@ -799,8 +811,9 @@ def gen_shift_comp():
         if sort in SORTS or sort in NOVAR_SORTS:
             if sort == 'Ty':
                 out.append("substParamsShiftCompDTy c _ _ ts ts' (TVar x) si = shiftInsNth c ts ts' x si")
-            elif sort == 'Co':
-                out.append("substParamsShiftCompDCo c d le _ _ (CoVar x) _ = case shiftCoVarBelowLe c d le x of\n    Refl -> Refl")
+            elif sort in ('Co', 'RCo'):
+                below = 'coVarBelow' if sort == 'Co' else 'rcoVarBelow'
+                out.append(f"substParamsShiftCompD{sort} c d le _ _ ({sort}Var x) _ = case shift{sort}VarBelowLe c d le x of\n    Refl -> Refl")
             elif sort == 'E':
                 out.append("substParamsShiftCompDE c _ _ ts ts' (EVar x) si = case shiftInsNth c ts ts' x si of\n    Refl -> case shiftUnreflect c (nthTy ts x) of\n        Refl -> Refl")
             for ctor, fields in CTORS[sort]:
@@ -835,8 +848,9 @@ def gen_comp():
         if sort in SORTS or sort in NOVAR_SORTS:
             if sort == 'Ty':
                 out.append("substParamsCompDTy d ts us (TVar x) = substParamsNthD d ts us x")
-            elif sort == 'Co':
-                out.append("substParamsCompDCo d ts _ (CoVar x) = coVarBelowIdem d ts x")
+            elif sort in ('Co', 'RCo'):
+                below = 'coVarBelow' if sort == 'Co' else 'rcoVarBelow'
+                out.append(f"substParamsCompD{sort} d ts _ ({sort}Var x) = {below}Idem d ts x")
             elif sort == 'E':
                 out.append("substParamsCompDE d ts us (EVar x) = case substParamsUnreflectD d ts (nthTy us x) of\n    Refl -> case substParamsNthD d ts us x of\n        Refl -> Refl")
             for ctor, fields in CTORS[sort]:
@@ -924,9 +938,9 @@ def gen_eq_iter():
             calls = [f"scopedIter{el} d ts x ac", f"{fn} d ts xs ac", f"iterDistCons{sort} d ts (I.forget{el} x) (I.forget{sort} xs)"]
             out.append(f"{fn} d ts (x : xs) ac = {nest(calls)}")
         else:
-            if sort in SORTS:
-                var = SORTS[sort][2]
-                callee = {"Ty": "Var", "Co": "CoVar", "E": "EVar"}[sort]
+            if sort in SORTS or sort == "RCo":
+                var = "RCoVar" if sort == "RCo" else SORTS[sort][2]
+                callee = {"Ty": "Var", "Co": "CoVar", "RCo": "RCoVar", "E": "EVar"}[sort]
                 canon = " ac" if sort == 'Ty' else ""
                 out.append(f"{fn} d ts (I.{var} i) {canon.strip() or '_'} = substParamsEqIter{callee} d ts (finToNat i){canon} (I.finiteBound i)")
             for ctor, fields in CTORS[sort]:

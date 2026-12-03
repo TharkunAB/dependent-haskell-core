@@ -101,6 +101,7 @@ sizeTy (I.TAll x0 x1 x2) = 1 + sizeTy x0 + sizeK x1 + sizeTy x2
 sizeTy (I.TExists _ x1 x2) = 1 + sizeK x1 + sizeTy x2
 sizeTy (I.TPi _ x1 x2) = 1 + sizeTy x1 + sizeTy x2
 sizeTy (I.TCoArr x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeTy x2
+sizeTy (I.TCoArrR x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeTy x2
 sizeTy (I.TCon _) = 1
 sizeTy (I.TPrim _) = 1
 sizeTy (I.TApp x0 x1) = 1 + sizeTy x0 + sizeTy x1
@@ -148,11 +149,11 @@ sizeCo (I.CoAppR x0) = 1 + sizeCo x0
 sizeCo (I.CoPro _ _ x2 x3) = 1 + sizeTys x2 + sizeCos x3
 sizeCo (I.CoStep x0 x1) = 1 + sizeE x0 + sizeE x1
 sizeCo (I.CoNth _ x1) = 1 + sizeCo x1
-sizeCo (I.CoField _ _ x2 x3 x4 x5) = 1 + sizeTys x2 + sizeCos x3 + sizeEs x4 + sizeCo x5
+sizeCo (I.CoField _ _ x2 x3 x4 x5) = 1 + sizeTys x2 + sizeRArgs x3 + sizeEs x4 + sizeCo x5
 sizeCo (I.CoCall x0 x1) = 1 + sizeE x0 + sizeCos x1
 sizeCo (I.CoCase x0 x1 x2) = 1 + sizeCo x0 + sizeCo x1 + sizeCos x2
 sizeCo (I.CoCaseR x0 x1 x2 x3 x4 x5) = 1 + sizeCo x0 + sizeCo x1 + sizeCo x2 + sizeCo x3 + sizeCo x4 + sizeCos x5
-sizeCo (I.CoFieldR _ _ x2 x3 x4 x5) = 1 + sizeTys x2 + sizeCos x3 + sizeEs x4 + sizeRCo x5
+sizeCo (I.CoFieldR _ _ x2 x3 x4 x5) = 1 + sizeTys x2 + sizeRArgs x3 + sizeEs x4 + sizeRCo x5
 sizeCo (I.CoCoArrL x0) = 1 + sizeRCo x0
 sizeCo (I.CoCoArrR x0) = 1 + sizeRCo x0
 sizeCo (I.CoAllDom x0) = 1 + sizeRCo x0
@@ -167,6 +168,7 @@ sizeCo (I.CoDom x0) = 1 + sizeCo x0
 sizeCo (I.CoCod x0) = 1 + sizeCo x0
 sizeCo (I.CoInst x0 x1) = 1 + sizeCo x0 + sizeTy x1
 sizeCo (I.CoGRefl x0 x1) = 1 + sizeTy x0 + sizeCo x1
+sizeCo (I.CoGReflFun x0 x1) = 1 + sizeTy x0 + sizeRCo x1
 
 -- | A scoped List Co together with its raw projection.
 type ScopedCos :: Nat -> Nat -> List Co -> Type
@@ -197,6 +199,7 @@ scopedRCoSize :: ScopedRCo d n t -> Int
 scopedRCoSize (I.ImageRCo (Is t) Refl) = sizeRCo t
 
 sizeRCo :: I.RCo s -> Int
+sizeRCo (I.RCoVar i) = 1 + positionSize i
 sizeRCo (I.RCoRefl x0) = 1 + sizeTy x0
 sizeRCo (I.RCoSym x0) = 1 + sizeRCo x0
 sizeRCo (I.RCoTrans x0 x1) = 1 + sizeRCo x0 + sizeRCo x1
@@ -219,7 +222,10 @@ sizeRCo (I.RCoFunInst x0 x1) = 1 + sizeRCo x0 + sizeE x1
 sizeRCo (I.RCoPiDom x0) = 1 + sizeRCo x0
 sizeRCo (I.RCoInstR x0 x1) = 1 + sizeRCo x0 + sizeE x1
 sizeRCo (I.RCoCoInst x0 x1) = 1 + sizeRCo x0 + sizeCo x1
-sizeRCo (I.RCoField _ _ x2 x3 x4 x5) = 1 + sizeTys x2 + sizeCos x3 + sizeEs x4 + sizeRCo x5
+sizeRCo (I.RCoRCoArrL x0) = 1 + sizeRCo x0
+sizeRCo (I.RCoRCoArrR x0) = 1 + sizeRCo x0
+sizeRCo (I.RCoRCoInst x0 x1) = 1 + sizeRCo x0 + sizeRCo x1
+sizeRCo (I.RCoField _ _ x2 x3 x4 x5) = 1 + sizeTys x2 + sizeRArgs x3 + sizeEs x4 + sizeRCo x5
 
 -- | A scoped RArg together with its raw projection.
 type ScopedRArg :: Nat -> Nat -> RArg -> Type
@@ -270,17 +276,19 @@ sizeE :: I.Expr s -> Int
 sizeE (I.EVar i) = 1 + positionSize i
 sizeE (I.EMatch _) = 1
 sizeE (I.ELam x0 x1) = 1 + sizeTy x0 + sizeE x1
-sizeE (I.ELamR x0 x1) = 1 + sizeTy x0 + sizeE x1
+sizeE (I.ELamR _ x1 x2) = 1 + sizeTy x1 + sizeE x2
 sizeE (I.EApp x0 x1) = 1 + sizeE x0 + sizeE x1
 sizeE (I.ETLam x0 x1) = 1 + sizeK x0 + sizeE x1
 sizeE (I.ETApp x0 x1) = 1 + sizeE x0 + sizeTy x1
 sizeE (I.ECoLam x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
+sizeE (I.ECoLamR x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
 sizeE (I.EPack x0 x1 x2) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2
 sizeE (I.EUnpackPack x0 x1 x2 x3) = 1 + sizeTy x0 + sizeTy x1 + sizeE x2 + sizeE x3
 sizeE (I.ECoApp x0 x1) = 1 + sizeE x0 + sizeCo x1
+sizeE (I.ECoAppR x0 x1) = 1 + sizeE x0 + sizeRCo x1
 sizeE (I.ECast x0 x1) = 1 + sizeE x0 + sizeCo x1
 sizeE (I.ECastR x0 x1) = 1 + sizeE x0 + sizeRCo x1
-sizeE (I.ECon _ _ x2 _ x4 x5 x6) = 1 + sizeTys x2 + sizeTys x4 + sizeCos x5 + sizeEs x6
+sizeE (I.ECon _ _ x2 _ x4 x5 x6) = 1 + sizeTys x2 + sizeTys x4 + sizeRArgs x5 + sizeEs x6
 sizeE (I.ECaseLit x0 x1 _ x3 x4) = 1 + sizeE x0 + sizeTy x1 + sizeEs x3 + sizeE x4
 sizeE (I.ECase x0 x1 x2) = 1 + sizeE x0 + sizeTy x1 + sizeEs x2
 sizeE (I.ECaseMatch x0 x1 x2 x3) = 1 + sizeE x0 + sizeTy x1 + sizeE x2 + sizeE x3

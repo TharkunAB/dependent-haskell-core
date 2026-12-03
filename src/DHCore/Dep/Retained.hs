@@ -6,6 +6,8 @@
 module DHCore.Dep.Retained (
     SameRetVis (..),
     sameRetVis (..),
+    isDictionary (..),
+    sameDictionary (..),
     FunView (..),
     SomeFun (..),
     someFun (..),
@@ -34,6 +36,7 @@ import Data.Void (absurd)
 -- | Nominal retained equality compares required and invisible binders.
 type SameRetVis :: RetVis -> RetVis -> Type
 data SameRetVis l r where
+    BothDictionary :: SameRetVis Dictionary Dictionary
     BothRequired :: SameRetVis Required Required
     BothSpecified :: SameRetVis Specified Specified
     BothInferred :: SameRetVis Inferred Inferred
@@ -42,12 +45,27 @@ data SameRetVis l r where
 
 -- | Decide nominal compatibility of two retained binder visibilities.
 sameRetVis :: foreach (l :: RetVis) (r :: RetVis) -> Maybe (SameRetVis l r)
+sameRetVis Dictionary Dictionary = Just BothDictionary
 sameRetVis Required Required = Just BothRequired
 sameRetVis Specified Specified = Just BothSpecified
 sameRetVis Inferred Inferred = Just BothInferred
 sameRetVis Specified Inferred = Just SpecifiedInferred
 sameRetVis Inferred Specified = Just InferredSpecified
 sameRetVis _ _ = Nothing
+
+-- | Test the origin of a dependent dictionary binder.
+isDictionary :: RetVis -> Bool
+isDictionary Dictionary = True
+isDictionary _ = False
+
+-- | Require equal binder origins before applying representational congruence.
+sameDictionary :: foreach (l :: RetVis) (r :: RetVis) -> Maybe (isDictionary l :~: isDictionary r)
+sameDictionary l r = equalBool (isDictionary l) (isDictionary r)
+
+equalBool :: foreach (a :: Bool) (b :: Bool) -> Maybe (a :~: b)
+equalBool True True = Just Refl
+equalBool False False = Just Refl
+equalBool _ _ = Nothing
 
 -- | A term function endpoint with its domain and codomain under one binder.
 type FunView :: Ty -> Ty -> Ty -> Type
@@ -59,15 +77,14 @@ data FunView t a b where
 type RetFunView :: RetVis -> Ty -> Ty -> Ty -> Type
 data RetFunView vis a b t where
     RequiredUnused :: FreshTy Zero b -> RetFunView Required a b (TArr (TTm (EMatch Unmatchable)) a (lowerTy b))
-    RequiredUsed :: RetFunView Required a b (TPi Required a b)
-    KeptSpecified :: RetFunView Specified a b (TPi Specified a b)
-    KeptInferred :: RetFunView Inferred a b (TPi Inferred a b)
+    KeptRetained :: RetFunView vis a b (TPi vis a b)
 
 -- | Build a function endpoint. Only an unused required binder collapses.
 mkRetFun :: RetVis -> Ty -> Ty -> Ty
 mkRetFun Required a b = requiredFun a b (freshFlagTy Zero b)
 mkRetFun Specified a b = TPi Specified a b
 mkRetFun Inferred a b = TPi Inferred a b
+mkRetFun Dictionary a b = TPi Dictionary a b
 
 -- | Choose the form of a required binder from its freshness decision.
 requiredFun :: Ty -> Ty -> Bool -> Ty
@@ -78,17 +95,16 @@ requiredFun a b False = TPi Required a b
 retFunView :: foreach (v :: RetVis) (a :: Ty) (b :: Ty) -> RetFunView v a b (mkRetFun v a b)
 retFunView Required _ b = case freshDecisionTy Zero b of
     ProvenFresh f -> RequiredUnused f
-    Mentioned _ -> RequiredUsed
-retFunView Specified _ _ = KeptSpecified
-retFunView Inferred _ _ = KeptInferred
+    Mentioned _ -> KeptRetained
+retFunView Specified _ _ = KeptRetained
+retFunView Inferred _ _ = KeptRetained
+retFunView Dictionary _ _ = KeptRetained
 
 -- | Check the Core Lint invariant for a raw retained function type.
 canonicalRetained :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) -> Maybe (mkRetFun vis a b :~: TPi vis a b)
 canonicalRetained vis a b = case retFunView vis a b of
     RequiredUnused _ -> Nothing
-    RequiredUsed -> Just Refl
-    KeptSpecified -> Just Refl
-    KeptInferred -> Just Refl
+    KeptRetained -> Just Refl
 
 -- | Restoring an unused binder recovers the original scoped body.
 lowerFresh :: foreach (b :: Ty) -> FreshTy Zero b -> shiftTy Zero (lowerTy b) :~: b
@@ -101,6 +117,7 @@ retHeadTag :: RetVis -> Nat
 retHeadTag Required = Zero
 retHeadTag Specified = Succ (Succ Zero)
 retHeadTag Inferred = Succ (Succ Zero)
+retHeadTag Dictionary = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
 
 -- | Equivalent freshness judgments give the same Boolean answer.
 sameFresh :: (p -> q) -> (q -> p) -> FreshDecision bp p -> FreshDecision bq q -> bp :~: bq
@@ -111,8 +128,8 @@ sameFresh _ _ (Mentioned _) (Mentioned _) = Refl
 
 -- | Undo a shift with a closed replacement to recover binder freshness.
 recoverShiftFresh :: foreach (c :: Nat) (b :: Ty) -> FreshTy Zero (shiftTy (Succ c) b) -> FreshTy Zero b
-recoverShiftFresh c b fresh = case substShiftTy (Succ c) (Repl TMatchability (CoRefl TMatchability) (EMatch Unmatchable)) b of
-    Refl -> freshSubstTy (Succ c) (shiftTy (Succ c) b) ltZeroSucc (freshShiftedRepl (Repl TMatchability (CoRefl TMatchability) (EMatch Unmatchable))) fresh
+recoverShiftFresh c b fresh = case substShiftTy (Succ c) (Repl TMatchability (RANom (CoRefl TMatchability)) (EMatch Unmatchable)) b of
+    Refl -> freshSubstTy (Succ c) (shiftTy (Succ c) b) ltZeroSucc (freshShiftedRepl (Repl TMatchability (RANom (CoRefl TMatchability)) (EMatch Unmatchable))) fresh
 
 -- | Moving outer variables leaves the use of the retained binder unchanged.
 shiftRetFun ::
@@ -120,6 +137,7 @@ shiftRetFun ::
     shiftTy c (mkRetFun v a b) :~: mkRetFun v (shiftTy c a) (shiftTy (Succ c) b)
 shiftRetFun _ Specified _ _ = Refl
 shiftRetFun _ Inferred _ _ = Refl
+shiftRetFun _ Dictionary _ _ = Refl
 shiftRetFun c Required _ b = case sameFresh (freshShiftTy (Succ c)) (recoverShiftFresh c b) (freshDecisionTy Zero b) (freshDecisionTy Zero (shiftTy (Succ c) b)) of
     Refl -> case freshDecisionTy Zero b of
         Mentioned _ -> Refl
@@ -131,6 +149,7 @@ substRetFun ::
     substTy c s (mkRetFun v a b) :~: mkRetFun v (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
 substRetFun _ _ Specified _ _ = Refl
 substRetFun _ _ Inferred _ _ = Refl
+substRetFun _ _ Dictionary _ _ = Refl
 substRetFun c s Required _ b = case sameFresh (freshSubstTy (Succ c) b ltZeroSucc (freshShiftedRepl s)) (unsubstFreshTy Zero (Succ c) (shiftRepl Zero s) b ltZeroSucc) (freshDecisionTy Zero b) (freshDecisionTy Zero (substTy (Succ c) (shiftRepl Zero s) b)) of
     Refl -> case freshDecisionTy Zero b of
         Mentioned _ -> Refl
@@ -150,9 +169,7 @@ someFun _ = Nothing
 retFunction :: foreach (vis :: RetVis) (a :: Ty) (b :: Ty) -> FunView (mkRetFun vis a b) a b
 retFunction vis a b = case retFunView vis a b of
     RequiredUnused fresh -> case lowerFresh b fresh of Refl -> OrdinaryFun
-    RequiredUsed -> RetainedFun
-    KeptSpecified -> RetainedFun
-    KeptInferred -> RetainedFun
+    KeptRetained -> RetainedFun
 
 -- | Moving outer variables preserves the function view.
 shiftFunView :: foreach (c :: Nat) (t :: Ty) -> FunView t a b -> FunView (shiftTy c t) (shiftTy c a) (shiftTy (Succ c) b)

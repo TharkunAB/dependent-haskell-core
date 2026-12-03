@@ -62,6 +62,7 @@ data Ty s where
     TExists :: R.ExistsFlag -> Kind (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TPi :: R.RetVis -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TCoArr :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
+    TCoArrR :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TCon :: Nat -> Ty (Bounds d n)
     TPrim :: R.PrimTy -> Ty (Bounds d n)
     TApp :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
@@ -83,11 +84,11 @@ data Co s where
     CoPro :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Co (Bounds d n)) -> Co (Bounds d n)
     CoStep :: Expr (Bounds d n) -> Expr (Bounds d n) -> Co (Bounds d n)
     CoNth :: Nat -> Co (Bounds d n) -> Co (Bounds d n)
-    CoField :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Co (Bounds d n)) -> List (Expr (Bounds d n)) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoField :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> Co (Bounds d n) -> Co (Bounds d n)
     CoCall :: Expr (Bounds d n) -> List (Co (Bounds d n)) -> Co (Bounds d n)
     CoCase :: Co (Bounds d n) -> Co (Bounds d n) -> List (Co (Bounds d n)) -> Co (Bounds d n)
     CoCaseR :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> List (Co (Bounds d n)) -> Co (Bounds d n)
-    CoFieldR :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Co (Bounds d n)) -> List (Expr (Bounds d n)) -> RCo (Bounds d n) -> Co (Bounds d n)
+    CoFieldR :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> RCo (Bounds d n) -> Co (Bounds d n)
     CoCoArrL :: RCo (Bounds d n) -> Co (Bounds d n)
     CoCoArrR :: RCo (Bounds d n) -> Co (Bounds d n)
     CoAllDom :: RCo (Bounds d n) -> Co (Bounds d n)
@@ -102,10 +103,12 @@ data Co s where
     CoCod :: Co (Bounds d n) -> Co (Bounds d n)
     CoInst :: Co (Bounds d n) -> Ty (Bounds d n) -> Co (Bounds d n)
     CoGRefl :: Ty (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoGReflFun :: Ty (Bounds d n) -> RCo (Bounds d n) -> Co (Bounds d n)
 
 -- | The scope-indexed form of 'R.RCo'.
 type RCo :: Scope -> Type
 data RCo s where
+    RCoVar :: Fin d -> RCo (Bounds d n)
     RCoRefl :: Ty (Bounds d n) -> RCo (Bounds d n)
     RCoSym :: RCo (Bounds d n) -> RCo (Bounds d n)
     RCoTrans :: RCo (Bounds d n) -> RCo (Bounds d n) -> RCo (Bounds d n)
@@ -128,7 +131,10 @@ data RCo s where
     RCoPiDom :: RCo (Bounds d n) -> RCo (Bounds d n)
     RCoInstR :: RCo (Bounds d n) -> Expr (Bounds d n) -> RCo (Bounds d n)
     RCoCoInst :: RCo (Bounds d n) -> Co (Bounds d n) -> RCo (Bounds d n)
-    RCoField :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Co (Bounds d n)) -> List (Expr (Bounds d n)) -> RCo (Bounds d n) -> RCo (Bounds d n)
+    RCoRCoArrL :: RCo (Bounds d n) -> RCo (Bounds d n)
+    RCoRCoArrR :: RCo (Bounds d n) -> RCo (Bounds d n)
+    RCoRCoInst :: RCo (Bounds d n) -> RCo (Bounds d n) -> RCo (Bounds d n)
+    RCoField :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> RCo (Bounds d n) -> RCo (Bounds d n)
 
 -- | The scope-indexed form of 'R.RArg'.
 type RArg :: Scope -> Type
@@ -143,17 +149,19 @@ data Expr s where
     EVar :: Fin n -> Expr (Bounds d n)
     EMatch :: R.MatchFlag -> Expr (Bounds d n)
     ELam :: Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
-    ELamR :: Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
+    ELamR :: R.RetVis -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     EApp :: Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
     ETLam :: Kind (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     ETApp :: Expr (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n)
     ECoLam :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
+    ECoLamR :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     EPack :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
     EUnpackPack :: Ty (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds (Succ (Succ d)) (Succ (Succ n))) -> Expr (Bounds d n)
     ECoApp :: Expr (Bounds d n) -> Co (Bounds d n) -> Expr (Bounds d n)
+    ECoAppR :: Expr (Bounds d n) -> RCo (Bounds d n) -> Expr (Bounds d n)
     ECast :: Expr (Bounds d n) -> Co (Bounds d n) -> Expr (Bounds d n)
     ECastR :: Expr (Bounds d n) -> RCo (Bounds d n) -> Expr (Bounds d n)
-    ECon :: Nat -> Nat -> List (Ty (Bounds d n)) -> List R.SlotTag -> List (Ty (Bounds d n)) -> List (Co (Bounds d n)) -> List (Expr (Bounds d n)) -> Expr (Bounds d n)
+    ECon :: Nat -> Nat -> List (Ty (Bounds d n)) -> List R.SlotTag -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> Expr (Bounds d n)
     ECaseLit :: Expr (Bounds d n) -> Ty (Bounds d n) -> List R.PrimLit -> List (Expr (Bounds (Succ d) (Succ n))) -> Expr (Bounds (Succ d) (Succ n)) -> Expr (Bounds d n)
     ECase :: Expr (Bounds d n) -> Ty (Bounds d n) -> List (Expr (Bounds d n)) -> Expr (Bounds d n)
     ECaseMatch :: Expr (Bounds d n) -> Ty (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n) -> Expr (Bounds d n)
@@ -180,6 +188,7 @@ forgetTy (TAll x0 x1 x2) = R.TAll (forgetTy x0) (forgetK x1) (forgetTy x2)
 forgetTy (TExists x0 x1 x2) = R.TExists x0 (forgetK x1) (forgetTy x2)
 forgetTy (TPi x0 x1 x2) = R.TPi x0 (forgetTy x1) (forgetTy x2)
 forgetTy (TCoArr x0 x1 x2) = R.TCoArr (forgetTy x0) (forgetTy x1) (forgetTy x2)
+forgetTy (TCoArrR x0 x1 x2) = R.TCoArrR (forgetTy x0) (forgetTy x1) (forgetTy x2)
 forgetTy (TCon x0) = R.TCon x0
 forgetTy (TPrim x0) = R.TPrim x0
 forgetTy (TApp x0 x1) = R.TApp (forgetTy x0) (forgetTy x1)
@@ -200,11 +209,11 @@ forgetCo (CoAppR x0) = R.CoAppR (forgetCo x0)
 forgetCo (CoPro x0 x1 x2 x3) = R.CoPro x0 x1 (forgetTys x2) (forgetCos x3)
 forgetCo (CoStep x0 x1) = R.CoStep (forgetE x0) (forgetE x1)
 forgetCo (CoNth x0 x1) = R.CoNth x0 (forgetCo x1)
-forgetCo (CoField x0 x1 x2 x3 x4 x5) = R.CoField x0 x1 (forgetTys x2) (forgetCos x3) (forgetEs x4) (forgetCo x5)
+forgetCo (CoField x0 x1 x2 x3 x4 x5) = R.CoField x0 x1 (forgetTys x2) (forgetRArgs x3) (forgetEs x4) (forgetCo x5)
 forgetCo (CoCall x0 x1) = R.CoCall (forgetE x0) (forgetCos x1)
 forgetCo (CoCase x0 x1 x2) = R.CoCase (forgetCo x0) (forgetCo x1) (forgetCos x2)
 forgetCo (CoCaseR x0 x1 x2 x3 x4 x5) = R.CoCaseR (forgetCo x0) (forgetCo x1) (forgetCo x2) (forgetCo x3) (forgetCo x4) (forgetCos x5)
-forgetCo (CoFieldR x0 x1 x2 x3 x4 x5) = R.CoFieldR x0 x1 (forgetTys x2) (forgetCos x3) (forgetEs x4) (forgetRCo x5)
+forgetCo (CoFieldR x0 x1 x2 x3 x4 x5) = R.CoFieldR x0 x1 (forgetTys x2) (forgetRArgs x3) (forgetEs x4) (forgetRCo x5)
 forgetCo (CoCoArrL x0) = R.CoCoArrL (forgetRCo x0)
 forgetCo (CoCoArrR x0) = R.CoCoArrR (forgetRCo x0)
 forgetCo (CoAllDom x0) = R.CoAllDom (forgetRCo x0)
@@ -219,9 +228,11 @@ forgetCo (CoDom x0) = R.CoDom (forgetCo x0)
 forgetCo (CoCod x0) = R.CoCod (forgetCo x0)
 forgetCo (CoInst x0 x1) = R.CoInst (forgetCo x0) (forgetTy x1)
 forgetCo (CoGRefl x0 x1) = R.CoGRefl (forgetTy x0) (forgetCo x1)
+forgetCo (CoGReflFun x0 x1) = R.CoGReflFun (forgetTy x0) (forgetRCo x1)
 
 -- | Forget the finite bounds of RCo.
 forgetRCo :: forall {s :: Scope}. RCo s -> R.RCo
+forgetRCo (RCoVar i) = R.RCoVar (finToNat i)
 forgetRCo (RCoRefl x0) = R.RCoRefl (forgetTy x0)
 forgetRCo (RCoSym x0) = R.RCoSym (forgetRCo x0)
 forgetRCo (RCoTrans x0 x1) = R.RCoTrans (forgetRCo x0) (forgetRCo x1)
@@ -244,7 +255,10 @@ forgetRCo (RCoFunInst x0 x1) = R.RCoFunInst (forgetRCo x0) (forgetE x1)
 forgetRCo (RCoPiDom x0) = R.RCoPiDom (forgetRCo x0)
 forgetRCo (RCoInstR x0 x1) = R.RCoInstR (forgetRCo x0) (forgetE x1)
 forgetRCo (RCoCoInst x0 x1) = R.RCoCoInst (forgetRCo x0) (forgetCo x1)
-forgetRCo (RCoField x0 x1 x2 x3 x4 x5) = R.RCoField x0 x1 (forgetTys x2) (forgetCos x3) (forgetEs x4) (forgetRCo x5)
+forgetRCo (RCoRCoArrL x0) = R.RCoRCoArrL (forgetRCo x0)
+forgetRCo (RCoRCoArrR x0) = R.RCoRCoArrR (forgetRCo x0)
+forgetRCo (RCoRCoInst x0 x1) = R.RCoRCoInst (forgetRCo x0) (forgetRCo x1)
+forgetRCo (RCoField x0 x1 x2 x3 x4 x5) = R.RCoField x0 x1 (forgetTys x2) (forgetRArgs x3) (forgetEs x4) (forgetRCo x5)
 
 -- | Forget the finite bounds of RArg.
 forgetRArg :: forall {s :: Scope}. RArg s -> R.RArg
@@ -257,17 +271,19 @@ forgetE :: forall {s :: Scope}. Expr s -> R.Expr
 forgetE (EVar i) = R.EVar (finToNat i)
 forgetE (EMatch x0) = R.EMatch x0
 forgetE (ELam x0 x1) = R.ELam (forgetTy x0) (forgetE x1)
-forgetE (ELamR x0 x1) = R.ELamR (forgetTy x0) (forgetE x1)
+forgetE (ELamR x0 x1 x2) = R.ELamR x0 (forgetTy x1) (forgetE x2)
 forgetE (EApp x0 x1) = R.EApp (forgetE x0) (forgetE x1)
 forgetE (ETLam x0 x1) = R.ETLam (forgetK x0) (forgetE x1)
 forgetE (ETApp x0 x1) = R.ETApp (forgetE x0) (forgetTy x1)
 forgetE (ECoLam x0 x1 x2) = R.ECoLam (forgetTy x0) (forgetTy x1) (forgetE x2)
+forgetE (ECoLamR x0 x1 x2) = R.ECoLamR (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (EPack x0 x1 x2) = R.EPack (forgetTy x0) (forgetTy x1) (forgetE x2)
 forgetE (EUnpackPack x0 x1 x2 x3) = R.EUnpackPack (forgetTy x0) (forgetTy x1) (forgetE x2) (forgetE x3)
 forgetE (ECoApp x0 x1) = R.ECoApp (forgetE x0) (forgetCo x1)
+forgetE (ECoAppR x0 x1) = R.ECoAppR (forgetE x0) (forgetRCo x1)
 forgetE (ECast x0 x1) = R.ECast (forgetE x0) (forgetCo x1)
 forgetE (ECastR x0 x1) = R.ECastR (forgetE x0) (forgetRCo x1)
-forgetE (ECon x0 x1 x2 x3 x4 x5 x6) = R.ECon x0 x1 (forgetTys x2) x3 (forgetTys x4) (forgetCos x5) (forgetEs x6)
+forgetE (ECon x0 x1 x2 x3 x4 x5 x6) = R.ECon x0 x1 (forgetTys x2) x3 (forgetTys x4) (forgetRArgs x5) (forgetEs x6)
 forgetE (ECaseLit x0 x1 x2 x3 x4) = R.ECaseLit (forgetE x0) (forgetTy x1) x2 (forgetEs x3) (forgetE x4)
 forgetE (ECase x0 x1 x2) = R.ECase (forgetE x0) (forgetTy x1) (forgetEs x2)
 forgetE (ECaseMatch x0 x1 x2 x3) = R.ECaseMatch (forgetE x0) (forgetTy x1) (forgetE x2) (forgetE x3)
@@ -351,6 +367,11 @@ elaborateTy d n (R.TCoArr x0 x1 x2) =
         elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
             elaborateTy (Succ d) (Succ n) x2 >>=? \(ImageTy (Is y2) Refl) ->
                 Just (ImageTy (Is (TCoArr y0 y1 y2)) Refl)
+elaborateTy d n (R.TCoArrR x0 x1 x2) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
+            elaborateTy (Succ d) (Succ n) x2 >>=? \(ImageTy (Is y2) Refl) ->
+                Just (ImageTy (Is (TCoArrR y0 y1 y2)) Refl)
 elaborateTy _ _ (R.TCon x0) =
     Just (ImageTy (Is (TCon x0)) Refl)
 elaborateTy _ _ (R.TPrim x0) =
@@ -415,7 +436,7 @@ elaborateCo d n (R.CoNth x0 x1) =
         Just (ImageCo (Is (CoNth x0 y1)) Refl)
 elaborateCo d n (R.CoField x0 x1 x2 x3 x4 x5) =
     elaborateTys d n x2 >>=? \(ImageTys (Is y2) Refl) ->
-        elaborateCos d n x3 >>=? \(ImageCos (Is y3) Refl) ->
+        elaborateRArgs d n x3 >>=? \(ImageRArgs (Is y3) Refl) ->
             elaborateEs d n x4 >>=? \(ImageEs (Is y4) Refl) ->
                 elaborateCo d n x5 >>=? \(ImageCo (Is y5) Refl) ->
                     Just (ImageCo (Is (CoField x0 x1 y2 y3 y4 y5)) Refl)
@@ -438,7 +459,7 @@ elaborateCo d n (R.CoCaseR x0 x1 x2 x3 x4 x5) =
                             Just (ImageCo (Is (CoCaseR y0 y1 y2 y3 y4 y5)) Refl)
 elaborateCo d n (R.CoFieldR x0 x1 x2 x3 x4 x5) =
     elaborateTys d n x2 >>=? \(ImageTys (Is y2) Refl) ->
-        elaborateCos d n x3 >>=? \(ImageCos (Is y3) Refl) ->
+        elaborateRArgs d n x3 >>=? \(ImageRArgs (Is y3) Refl) ->
             elaborateEs d n x4 >>=? \(ImageEs (Is y4) Refl) ->
                 elaborateRCo d n x5 >>=? \(ImageRCo (Is y5) Refl) ->
                     Just (ImageCo (Is (CoFieldR x0 x1 y2 y3 y4 y5)) Refl)
@@ -496,6 +517,10 @@ elaborateCo d n (R.CoGRefl x0 x1) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
             Just (ImageCo (Is (CoGRefl y0 y1)) Refl)
+elaborateCo d n (R.CoGReflFun x0 x1) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateRCo d n x1 >>=? \(ImageRCo (Is y1) Refl) ->
+            Just (ImageCo (Is (CoGReflFun y0 y1)) Refl)
 
 -- | A scoped value that forgets to the given raw RCo.
 type ImageRCo :: Scope -> R.RCo -> Type
@@ -504,6 +529,7 @@ data ImageRCo s raw where
 
 -- | Elaborate raw RCo and establish its round trip.
 elaborateRCo :: foreach (d :: Nat) (n :: Nat) (raw :: R.RCo) -> Maybe (ImageRCo (Bounds d n) raw)
+elaborateRCo d n (R.RCoVar x) = position d x >>=? \(Position i) -> Just (ImageRCo (Is (RCoVar i)) Refl)
 elaborateRCo d n (R.RCoRefl x0) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         Just (ImageRCo (Is (RCoRefl y0)) Refl)
@@ -584,9 +610,19 @@ elaborateRCo d n (R.RCoCoInst x0 x1) =
     elaborateRCo d n x0 >>=? \(ImageRCo (Is y0) Refl) ->
         elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
             Just (ImageRCo (Is (RCoCoInst y0 y1)) Refl)
+elaborateRCo d n (R.RCoRCoArrL x0) =
+    elaborateRCo d n x0 >>=? \(ImageRCo (Is y0) Refl) ->
+        Just (ImageRCo (Is (RCoRCoArrL y0)) Refl)
+elaborateRCo d n (R.RCoRCoArrR x0) =
+    elaborateRCo d n x0 >>=? \(ImageRCo (Is y0) Refl) ->
+        Just (ImageRCo (Is (RCoRCoArrR y0)) Refl)
+elaborateRCo d n (R.RCoRCoInst x0 x1) =
+    elaborateRCo d n x0 >>=? \(ImageRCo (Is y0) Refl) ->
+        elaborateRCo d n x1 >>=? \(ImageRCo (Is y1) Refl) ->
+            Just (ImageRCo (Is (RCoRCoInst y0 y1)) Refl)
 elaborateRCo d n (R.RCoField x0 x1 x2 x3 x4 x5) =
     elaborateTys d n x2 >>=? \(ImageTys (Is y2) Refl) ->
-        elaborateCos d n x3 >>=? \(ImageCos (Is y3) Refl) ->
+        elaborateRArgs d n x3 >>=? \(ImageRArgs (Is y3) Refl) ->
             elaborateEs d n x4 >>=? \(ImageEs (Is y4) Refl) ->
                 elaborateRCo d n x5 >>=? \(ImageRCo (Is y5) Refl) ->
                     Just (ImageRCo (Is (RCoField x0 x1 y2 y3 y4 y5)) Refl)
@@ -623,10 +659,10 @@ elaborateE d n (R.ELam x0 x1) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateE (Succ d) (Succ n) x1 >>=? \(ImageE (Is y1) Refl) ->
             Just (ImageE (Is (ELam y0 y1)) Refl)
-elaborateE d n (R.ELamR x0 x1) =
-    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
-        elaborateE (Succ d) (Succ n) x1 >>=? \(ImageE (Is y1) Refl) ->
-            Just (ImageE (Is (ELamR y0 y1)) Refl)
+elaborateE d n (R.ELamR x0 x1 x2) =
+    elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
+        elaborateE (Succ d) (Succ n) x2 >>=? \(ImageE (Is y2) Refl) ->
+            Just (ImageE (Is (ELamR x0 y1 y2)) Refl)
 elaborateE d n (R.EApp x0 x1) =
     elaborateE d n x0 >>=? \(ImageE (Is y0) Refl) ->
         elaborateE d n x1 >>=? \(ImageE (Is y1) Refl) ->
@@ -644,6 +680,11 @@ elaborateE d n (R.ECoLam x0 x1 x2) =
         elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
             elaborateE (Succ d) (Succ n) x2 >>=? \(ImageE (Is y2) Refl) ->
                 Just (ImageE (Is (ECoLam y0 y1 y2)) Refl)
+elaborateE d n (R.ECoLamR x0 x1 x2) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
+            elaborateE (Succ d) (Succ n) x2 >>=? \(ImageE (Is y2) Refl) ->
+                Just (ImageE (Is (ECoLamR y0 y1 y2)) Refl)
 elaborateE d n (R.EPack x0 x1 x2) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
@@ -659,6 +700,10 @@ elaborateE d n (R.ECoApp x0 x1) =
     elaborateE d n x0 >>=? \(ImageE (Is y0) Refl) ->
         elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
             Just (ImageE (Is (ECoApp y0 y1)) Refl)
+elaborateE d n (R.ECoAppR x0 x1) =
+    elaborateE d n x0 >>=? \(ImageE (Is y0) Refl) ->
+        elaborateRCo d n x1 >>=? \(ImageRCo (Is y1) Refl) ->
+            Just (ImageE (Is (ECoAppR y0 y1)) Refl)
 elaborateE d n (R.ECast x0 x1) =
     elaborateE d n x0 >>=? \(ImageE (Is y0) Refl) ->
         elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
@@ -670,7 +715,7 @@ elaborateE d n (R.ECastR x0 x1) =
 elaborateE d n (R.ECon x0 x1 x2 x3 x4 x5 x6) =
     elaborateTys d n x2 >>=? \(ImageTys (Is y2) Refl) ->
         elaborateTys d n x4 >>=? \(ImageTys (Is y4) Refl) ->
-            elaborateCos d n x5 >>=? \(ImageCos (Is y5) Refl) ->
+            elaborateRArgs d n x5 >>=? \(ImageRArgs (Is y5) Refl) ->
                 elaborateEs d n x6 >>=? \(ImageEs (Is y6) Refl) ->
                     Just (ImageE (Is (ECon x0 x1 y2 x3 y4 y5 y6)) Refl)
 elaborateE d n (R.ECaseLit x0 x1 x2 x3 x4) =

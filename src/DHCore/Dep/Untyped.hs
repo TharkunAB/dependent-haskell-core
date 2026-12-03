@@ -12,6 +12,7 @@ scripts/gen-dep-untyped.py generates this module from a table of the
 constructors.
 -}
 module DHCore.Dep.Untyped (
+    VisibilityClass (..),
     U (..),
     uBullet (..),
     shiftU (..),
@@ -58,12 +59,16 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
+-- | Nominal classes of value and private dictionary binders.
+data VisibilityClass = VisibleClass | InvisibleClass | DictionaryClass
+    deriving (Eq, Show)
+
 -- | Erased terms. See Note [Erased terms] in "DHCore.Dep.Erase".
 data U
     = -- | A variable.
       UVar Nat
-    | -- | A nominal visibility class. True denotes a visible function.
-      UVisibility Bool
+    | -- | The nominal class of a function binder.
+      UVisibility VisibilityClass
     | -- | An unboxed primitive literal.
       ULit PrimLit
     | -- | A lambda: a term, type or coercion lambda. The body binds index 0.
@@ -153,7 +158,7 @@ uBullet =
         Zero
         [ UNom (UCon Zero (Succ Zero) [])
         , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind (UNode (Succ Zero) Zero [UVisibility True, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+        , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
         ]
 
 -- | An application to many arguments.
@@ -207,7 +212,7 @@ nthU [] _ =
         Zero
         [ UNom (UCon Zero (Succ Zero) [])
         , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind (UNode (Succ Zero) Zero [UVisibility True, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+        , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
         ]
 nthU (a : _) Zero = a
 nthU (_ : as) (Succ i) = nthU as i

@@ -467,7 +467,7 @@ done
 # All native probes share one GHC API build and link.
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \
   -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
-"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs"
+"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs"
 
 for lvl in $(ex_opts 0 1 2); do
   primitive=$(run_dep_example "$ROOT/importer/examples/DepPrimitive.hs" "$lvl") || { echo "$primitive"; exit 1; }
@@ -486,6 +486,14 @@ for lvl in $(ex_opts 0 1 2); do
   grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$indices"
 done
 echo "PASS DepPrimitiveIndex.hs"
+for lvl in $(ex_opts 0 1 2); do
+  words=$(run_dep_example "$ROOT/importer/examples/DepWordIndex.hs" "$lvl") || { echo "$words"; exit 1; }
+  echo "$words"
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$words"
+  grep -q '^4 changed bindings rejected, 0 accepted,' <<<"$words"
+  for name in nonzero atZero unsigned selected observed; do grep -q "^OK   $name ::" <<<"$words"; done
+done
+echo "PASS DepWordIndex.hs"
 
 for spec in 'DepMatchFlag promoted matchable unmatchable choose chosen computed otherIndex other inspect' 'DepMatchFlagClient reuse reuseComputed'; do
   read -r -a fields <<<"$spec"
@@ -509,12 +517,41 @@ grep -q '^7 changed bindings rejected, 0 accepted,' <<<"$visibility"
 grep -q '^OK   nominalShape ::' <<<"$visibility"
 grep -Eq 'chosen = .*ECon' <<<"$visibility"
 echo "PASS DepRetainedVisibility.hs"
+for lvl in $(ex_opts 0 1 2); do
+  methods=$(run_dep_example "$ROOT/importer/examples/DepScopedMethod.hs" "$lvl") || { echo "$methods"; exit 1; }
+  echo "$methods"
+  grep -q ' checked, 0 failed, 0 outside the subset' <<<"$methods"
+  for name in direct curried inherited both observed; do grep -q "^OK   $name ::" <<<"$methods"; done
+done
+echo "PASS DepScopedMethod.hs"
+
+for lvl in $(ex_opts 0 2); do
+  report=$(run_dep_example "$ROOT/importer/examples/SourceFunCoherence.hs" "$lvl") || { echo "$report"; exit 1; }
+  grep -q '^OK   change ::' <<<"$report" || { echo "$report"; exit 1; }
+  grep -q 'checked, 0 failed, 0 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
+  grep -q 'changed bindings rejected, 0 accepted,' <<<"$report" || { echo "$report"; exit 1; }
+done
+echo "PASS SourceFunCoherence.hs"
+
+# These workers receive primitive representational evidence through a boxed dictionary.
+for lvl in $(ex_opts 0 1 2); do
+  for fixture in DepRepBinders DepRepSlots; do
+    report=$("$build_dir/dhcore-import-dep" -I "$ROOT/importer/examples" "$("$GHC" --print-libdir)" "$build_dir/import-dep" "$lvl" "$ROOT/importer/examples/$fixture.hs" both) || { echo "$report"; exit 1; }
+    n=3
+    if [[ $fixture == DepRepBinders ]]; then n=7; fi
+    if [[ $lvl != 0 ]]; then n=$((n + 2)); fi
+    grep -q "^$n checked, 0 failed, 0 outside the subset" <<< "$report" || { echo "$report"; exit 1; }
+    grep -q 'changed bindings rejected, 0 accepted,' <<< "$report" || { echo "$report"; exit 1; }
+  done
+done
+echo "PASS representational evidence in workers and constructor telescopes"
 
 echo "=== DepOutside.hs at -O0 ==="
 depout=$(run_dep_example "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP useTypeFam" <<<"$depout" &&
-  grep -q "^SKIP useCoercible" <<<"$depout" &&
-  grep -q "^1 checked, 0 failed, 3 outside the subset" <<<"$depout"; then
+  grep -q "^OK   useCoercible ::" <<<"$depout" &&
+  grep -q "^OK   useCoercible: the kernel rejects the changed binding" <<<"$depout" &&
+  grep -q "^2 checked, 0 failed, 2 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

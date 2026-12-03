@@ -205,6 +205,7 @@ data Entry
       ERet Ty
     | -- | A coercion variable for @t1 ~ t2@.
       ECoer Ty Ty
+    | ECoerR Ty Ty
     | {- | A type variable of the kind @KTy a@, relevant: the variable can
       occur in expressions at type @a@. Only 'relCtx' makes it. See Note
       [Relevance in types].
@@ -218,6 +219,7 @@ shiftEntry c (EType k) = EType (shiftKind c k)
 shiftEntry c (ETerm a) = ETerm (shiftTy c a)
 shiftEntry c (ERet a) = ERet (shiftTy c a)
 shiftEntry c (ECoer t1 t2) = ECoer (shiftTy c t1) (shiftTy c t2)
+shiftEntry c (ECoerR t1 t2) = ECoerR (shiftTy c t1) (shiftTy c t2)
 shiftEntry c (ETypeR a) = ETypeR (shiftTy c a)
 
 -- | Substitute at position @c@ in the types of an entry.
@@ -226,6 +228,7 @@ substEntry c s (EType k) = EType (substKind c s k)
 substEntry c s (ETerm a) = ETerm (substTy c s a)
 substEntry c s (ERet a) = ERet (substTy c s a)
 substEntry c s (ECoer t1 t2) = ECoer (substTy c s t1) (substTy c s t2)
+substEntry c s (ECoerR t1 t2) = ECoerR (substTy c s t1) (substTy c s t2)
 substEntry c s (ETypeR a) = ETypeR (substTy c s a)
 
 {- Note [Relevance in types]
@@ -261,6 +264,7 @@ relEntry (EType (KFun m k1 k2)) = EType (KFun m k1 k2)
 relEntry (ETerm a) = ETerm a
 relEntry (ERet a) = ERet a
 relEntry (ECoer t1 t2) = ECoer t1 t2
+relEntry (ECoerR t1 t2) = ECoerR t1 t2
 relEntry (ETypeR a) = ETypeR a
 
 -- | @Rel(Γ)@: every entry in its relevant form. See Note [Relevance in types].
@@ -357,6 +361,11 @@ data HasKind sig g t k where
         HasKind sig g t2 k ->
         HasKind sig (ECoer t1 t2 : g) b KType ->
         HasKind sig g (TCoArr t1 t2 b) KType
+    KCoArrR ::
+        HasKind sig g t1 KType ->
+        HasKind sig g t2 KType ->
+        HasKind sig (ECoerR t1 t2 : g) b KType ->
+        HasKind sig g (TCoArrR t1 t2 b) KType
     KCon :: Lookup sig d decl -> HasKind sig g (TCon d) (substParamsKind [] (declKind (declParams decl)))
     KApp ::
         HasKind sig g f (KFun m k1 k2) ->
@@ -533,6 +542,9 @@ data CoHas sig g co t1 t2 where
         CoHas sig g co (TAll mf1 k b1) (TAll mf2 k b2) ->
         HasKind sig g t k ->
         CoHas sig g (CoInst co t) (instTy b1 t) (instTy b2 t)
+    CGReflFun ::
+        HasKind sig g (TCast h scoped) (KFun m a b) ->
+        CoHas sig g (CoGReflFun h scoped) h (TCast h scoped)
     CGRefl ::
         HasKind sig g t (KTy a1) ->
         CoHas sig g co a1 a2 ->
@@ -583,8 +595,11 @@ data SlotAt slots k f r where
     SAExKThere :: SlotAt slots k f r -> SlotAt (SEx (KTy a) : slots) (Succ k) f r
     SAExArrThere :: SlotAt slots k f r -> SlotAt (SEx (KFun m k1 k2) : slots) (Succ k) f r
     SAEqL :: SlotAt (SEq (MkEqn l rt) : slots) Zero l RNom
+    SAEqLRep :: SlotAt (SEqR (MkEqn l rt) : slots) Zero l RRep
     SAEqR :: SlotAt (SEq (MkEqn l rt) : slots) (Succ Zero) rt RNom
+    SAEqRRep :: SlotAt (SEqR (MkEqn l rt) : slots) (Succ Zero) rt RRep
     SAEqThere :: SlotAt slots k f r -> SlotAt (SEq eqn : slots) (Succ (Succ k)) f r
+    SAEqThereRep :: SlotAt slots k f r -> SlotAt (SEqR eqn : slots) (Succ (Succ k)) f r
     SAFieldHere :: SlotAt (SField f : slots) Zero f RRep
     SAFieldThere :: SlotAt slots k f r -> SlotAt (SField a : slots) (Succ k) f r
     SAFieldRHere :: SlotAt (SRField f : slots) Zero f RRep
@@ -642,6 +657,11 @@ data RoleTy rt rs t req where
         RoleTy rt rs t2 RNom ->
         RoleTy rt (RNom : rs) b req ->
         RoleTy rt rs (TCoArr t1 t2 b) req
+    RTCoArrR ::
+        RoleTy rt rs t1 req ->
+        RoleTy rt rs t2 req ->
+        RoleTy rt (RNom : rs) b req ->
+        RoleTy rt rs (TCoArrR t1 t2 b) req
     RTPrim :: RoleTy rt rs (TPrim p) req
     RTCon :: RoleTy rt rs (TCon d) req
     RTApp ::
@@ -663,11 +683,12 @@ data RoleExpr rt rs e where
     REMatch :: RoleExpr rt rs (EMatch m)
     RELit :: RoleExpr rt rs (ELit l)
     RELam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELam a b)
-    RELamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELamR a b)
+    RELamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELamR vis a b)
     REApp :: RoleExpr rt rs f -> RoleExpr rt rs a -> RoleExpr rt rs (EApp f a)
     RETLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ETLam k b)
     RETApp :: RoleExpr rt rs e -> RoleTy rt rs t RNom -> RoleExpr rt rs (ETApp e t)
     RECoLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLam t1 t2 b)
+    RECoLamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLamR t1 t2 b)
     REPack :: RoleTy rt rs w RNom -> RoleExpr rt rs e -> RoleExpr rt rs (EPack schema w e)
     REUnpackPack ::
         RoleTy rt rs w RNom ->
@@ -675,6 +696,7 @@ data RoleExpr rt rs e where
         RoleExpr rt (RNom : RNom : rs) body ->
         RoleExpr rt rs (EUnpackPack schema w payload body)
     RECoApp :: RoleExpr rt rs f -> RoleExpr rt rs (ECoApp f co)
+    RECoAppR :: RoleExpr rt rs f -> RoleExpr rt rs (ECoAppR f co)
     RECast :: RoleExpr rt rs e -> RoleExpr rt rs (ECast e co)
     RECastR :: RoleExpr rt rs e -> RoleExpr rt rs (ECastR e rco)
     RECon :: RoleTys rt rs xs RNom -> RoleExprs rt rs es -> RoleExpr rt rs (ECon d i ts ord xs kos es)
@@ -733,6 +755,11 @@ data RoleSlots rt rs slots where
         RoleTy rt rs r RNom ->
         RoleSlots rt rs slots ->
         RoleSlots rt rs (SEq (MkEqn l r) : slots)
+    RSEqR ::
+        RoleTy rt rs l RRep ->
+        RoleTy rt rs r RRep ->
+        RoleSlots rt rs slots ->
+        RoleSlots rt rs (SEqR (MkEqn l r) : slots)
     RSField ::
         RoleTy rt rs f RRep ->
         RoleSlots rt rs slots ->
@@ -773,6 +800,13 @@ shows @t1 ~R t2@. See Note [Representational coercions].
 type RCoHas :: Sig -> List Entry -> RCo -> Ty -> Ty -> Type
 data RCoHas sig g rco t1 t2 where
     RCRefl :: RCoHas sig g (RCoRefl t) t t
+    RCVar :: LookupEntry g x (ECoerR t1 t2) -> RCoHas sig g (RCoVar x) t1 t2
+    RCCoArrRR ::
+        RCoHas sig g rco (TCoArrR t1 t2 b1) (TCoArrR u1 u2 b2) ->
+        RCoHas sig g (RCoRCoArrR rco) t2 u2
+    RCCoArrLR ::
+        RCoHas sig g rco (TCoArrR t1 t2 b1) (TCoArrR u1 u2 b2) ->
+        RCoHas sig g (RCoRCoArrL rco) t1 u1
     RCSym :: RCoHas sig g rco t1 t2 -> RCoHas sig g (RCoSym rco) t2 t1
     RCTrans :: RCoHas sig g r1 t1 t2 -> RCoHas sig g r2 t2 t3 -> RCoHas sig g (RCoTrans r1 r2) t1 t3
     RCSub :: CoHas sig g co t1 t2 -> RCoHas sig g (RCoSub co) t1 t2
@@ -796,12 +830,14 @@ data RCoHas sig g rco t1 t2 where
         HasKind sig g (TAll (TTm (EMatch Unmatchable)) k2 b2) KType ->
         RCoHas sig g (RCoExists flag r) (TExists flag k1 b1) (TExists flag k2 b2)
     RCPi ::
+        isDictionary vl :~: isDictionary vr ->
         HasKind sig g a KType ->
         HasKind sig (ERet a : g) b1 KType ->
         HasKind sig (ERet a : g) b2 KType ->
         RCoHas sig (ERet a : g) c b1 b2 ->
         RCoHas sig g (RCoPi vl vr a c) (mkRetFun vl a b1) (mkRetFun vr a b2)
     RCPiD ::
+        isDictionary vl :~: isDictionary vr ->
         CoHas sig g c1 a1 a2 ->
         HasKind sig g a1 KType ->
         HasKind sig g a2 KType ->
@@ -880,6 +916,15 @@ data RCoHas sig g rco t1 t2 where
             (RCoCoInst rco co)
             (instCo b1 (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco)))))
             (instCo b2 co)
+    RCCoInstR ::
+        RCoHas sig g rco (TCoArrR t1 t2 b1) (TCoArrR u1 u2 b2) ->
+        RCoHas sig g co u1 u2 ->
+        RCoHas
+            sig
+            g
+            (RCoRCoInst rco co)
+            (instRCo b1 (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco)))))
+            (instRCo b2 co)
     RCField ::
         RCoHas sig g rco u1 u2 ->
         tConSpine u1 :~: IsConSpine d ts1 ->
@@ -923,7 +968,7 @@ current slot (most recent at index 0): a retained field gives the form
 'reflect' of its value. See Note [Constructor telescopes] in
 "DHCore.Dep.Sig".
 -}
-type SlotsOk :: Sig -> List Entry -> List Slot -> List Ty -> List Co -> List Expr -> List Ty -> Type
+type SlotsOk :: Sig -> List Entry -> List Slot -> List Ty -> List RArg -> List Expr -> List Ty -> Type
 data SlotsOk sig g slots xs kos es env where
     SlotsNil :: SlotsOk sig g [] [] [] [] env
     SlotsEx ::
@@ -933,7 +978,11 @@ data SlotsOk sig g slots xs kos es env where
     SlotsEq ::
         CoHas sig g ko (substParams env l) (substParams env rt) ->
         SlotsOk sig g slots xs kos es env ->
-        SlotsOk sig g (SEq (MkEqn l rt) : slots) xs (ko : kos) es env
+        SlotsOk sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env
+    SlotsEqR ::
+        RCoHas sig g ko (substParams env l) (substParams env rt) ->
+        SlotsOk sig g slots xs kos es env ->
+        SlotsOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env
     SlotsField ::
         HasType sig g e (substParams env f) ->
         SlotsOk sig g slots xs kos es env ->
@@ -1013,6 +1062,7 @@ data TyHead t h where
     THAll :: TyHead (TAll mf k b) (Succ Zero)
     THPi :: TyHead (TPi vis a b) (retHeadTag vis)
     THCoArr :: TyHead (TCoArr t1 t2 b) (Succ (Succ (Succ Zero)))
+    THCoArrR :: TyHead (TCoArrR t1 t2 b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))))))
     THCon :: TyHead (TCon d) (Succ (Succ (Succ (Succ Zero))))
     THPro :: TyHead (TPro d i ts fs) (Succ (Succ (Succ (Succ (Succ Zero)))))
     THApp :: RigidHead f -> TyHead (TApp f a) (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
@@ -1056,7 +1106,7 @@ data HasType sig g e a where
         HasType sig (ETerm a : g) e b ->
         FreshTy Zero b ->
         HasType sig g (ELam a e) (TArr (TTm (EMatch Unmatchable)) a (lowerTy b))
-    TyLamR :: HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasType sig (ERet a : g) e b -> HasType sig g (ELamR a e) (mkRetFun Required a b)
+    TyLamR :: HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasType sig (ERet a : g) e b -> HasType sig g (ELamR vis a e) (mkRetFun vis a b)
     TyApp :: HasType sig g f (TArr mf a b) -> HasType sig g e a -> HasType sig g (EApp f e) b
     TyAppR :: HasType sig g f (TPi vis a b) -> HasType sig g e a -> HasType sig g (EApp f e) (instTm b e)
     TyTLam :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasType sig (EType k : g) e b -> HasType sig g (ETLam k e) (TAll (TTm (EMatch Unmatchable)) k b)
@@ -1067,6 +1117,12 @@ data HasType sig g e a where
         HasKind sig (ECoer t1 t2 : g) b KType ->
         HasType sig (ECoer t1 t2 : g) e b ->
         HasType sig g (ECoLam t1 t2 e) (TCoArr t1 t2 b)
+    TyCoLamR ::
+        HasKind sig g t1 KType ->
+        HasKind sig g t2 KType ->
+        HasKind sig (ECoerR t1 t2 : g) b KType ->
+        HasType sig (ECoerR t1 t2 : g) e b ->
+        HasType sig g (ECoLamR t1 t2 e) (TCoArrR t1 t2 b)
     TyPack ::
         HasKind sig g (TExists flag k b) KType ->
         HasKind sig g w k ->
@@ -1078,6 +1134,7 @@ data HasType sig g e a where
         HasType sig (ETerm schema : EType k : g) body (shiftTy Zero (shiftTy Zero r)) ->
         HasType sig g (EUnpackPack (TExists flag k schema) w payload body) r
     TyCoApp :: HasType sig g f (TCoArr t1 t2 b) -> CoHas sig g co t1 t2 -> HasType sig g (ECoApp f co) (instCo b co)
+    TyCoAppR :: HasType sig g f (TCoArrR t1 t2 b) -> RCoHas sig g co t1 t2 -> HasType sig g (ECoAppR f co) (instRCo b co)
     TyCastPrim :: HasType sig g e t -> CoHas sig g co t (TPrim p) -> HasType sig g (ECast e co) (TPrim p)
     TyCast :: HasType sig g e t1 -> CoHas sig g co t1 t2 -> HasKind sig g t2 KType -> HasType sig g (ECast e co) t2
     TyCastRPrim :: HasType sig g e t -> RCoHas sig g rco t (TPrim p) -> HasType sig g (ECastR e rco) (TPrim p)
@@ -1105,7 +1162,7 @@ data HasType sig g e a where
         HasType sig g e (tConApp d ts) ->
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig g ts ks [] ->
-        HasKind sig g r KType ->
+        RuntimeType sig g r ->
         AltsOk sig g alts cs ts r ->
         HasType sig g (ECase e r alts) r
     TyCaseR ::
@@ -1186,6 +1243,7 @@ entryKind (ETypeR a) = KTy a
 entryKind (ETerm a) = KTy a
 entryKind (ERet a) = KTy a
 entryKind (ECoer _ _) = KType
+entryKind (ECoerR _ _) = KType
 
 -- | The kinds of the entries of a context. See 'entryKind'.
 entryKinds :: List Entry -> List Kind
@@ -1225,6 +1283,13 @@ data WfSlots sig ps slots where
         ScopedTy Zero (lenCtx ps) rt ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SEq (MkEqn l rt) : slots)
+    WfSlotsEqR ::
+        HasKind sig ps l KType ->
+        HasKind sig ps rt KType ->
+        ScopedTy Zero (lenCtx ps) l ->
+        ScopedTy Zero (lenCtx ps) rt ->
+        WfSlots sig ps slots ->
+        WfSlots sig ps (SEqR (MkEqn l rt) : slots)
     WfSlotsField ::
         HasKind sig ps f KType ->
         ScopedTy Zero (lenCtx ps) f ->

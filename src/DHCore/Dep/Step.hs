@@ -23,6 +23,7 @@ module DHCore.Dep.Step (
     pushXsOrdR (..),
     pushKosOrdR (..),
     pushEsOrdR (..),
+    applyEvidence (..),
     applySlots (..),
     applyOrd (..),
     Step (..),
@@ -91,9 +92,10 @@ steps ('SCaseRScrut'); see Note [Retained matches] in "DHCore.Dep.Typing".
 type LamValue :: Expr -> Type
 data LamValue e where
     LVLam :: LamValue (ELam a b)
-    LVLamR :: LamValue (ELamR a b)
+    LVLamR :: LamValue (ELamR vis a b)
     LVTLam :: LamValue (ETLam k b)
     LVCoLam :: LamValue (ECoLam t1 t2 b)
+    LVCoLamR :: LamValue (ECoLamR t1 t2 b)
 
 -- | A representational cast that is itself a value (does not step).
 type CastRValue :: Sig -> Expr -> RCo -> Type
@@ -114,9 +116,10 @@ data CastRValue sig v rco where
 type Value :: Sig -> Expr -> Type
 data Value sig e where
     VLam :: Value sig (ELam a b)
-    VLamR :: Value sig (ELamR a b)
+    VLamR :: Value sig (ELamR vis a b)
     VTLam :: Value sig (ETLam k b)
     VCoLam :: Value sig (ECoLam t1 t2 b)
+    VCoLamR :: Value sig (ECoLamR t1 t2 b)
     VLit :: Value sig (ELit l)
     VCon :: Value sig (ECon d i ts ord xs kos es)
     VMatch :: Value sig (EMatch m)
@@ -148,7 +151,7 @@ with 'RCoField'.
 {- | The existential types of a pushed constructor: walk the telescope from
 slot type @k@ on. See Note [The push into a GADT constructor].
 -}
-pushXs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Ty -> List Co -> List Expr -> List Ty
+pushXs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Ty -> List RArg -> List Expr -> List Ty
 pushXs [] _ _ _ _ _ _ _ = []
 pushXs (SEx KType : slots) j co (x : xs) k xs0 kos0 es0 = x : pushXs slots j co xs k xs0 kos0 es0
 pushXs (SEx (KUnboxed _) : slots) j co (x : xs) k xs0 kos0 es0 = x : pushXs slots j co xs k xs0 kos0 es0
@@ -161,21 +164,25 @@ pushXs (SEx (KFun _ _ _) : slots) j co (x : xs) k xs0 kos0 es0 =
     TCast x (RCoSym (RCoSub (CoField j k xs0 kos0 es0 co))) : pushXs slots j co xs (Succ k) xs0 kos0 es0
 pushXs (SEx (KFun _ _ _) : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] (Succ k) xs0 kos0 es0
 pushXs (SEq _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ (Succ k)) xs0 kos0 es0
+pushXs (SEqR _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ (Succ k)) xs0 kos0 es0
 pushXs (SField _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ k) xs0 kos0 es0
 pushXs (SRField _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ k) xs0 kos0 es0
 
 {- | The equation coercions of a pushed constructor: walk the telescope
 from slot type @k@ on. See Note [The push into a GADT constructor].
 -}
-pushKos :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
+pushKos :: List Slot -> Nat -> Co -> List Ty -> Nat -> List RArg -> List Expr -> List RArg -> List Expr -> List RArg
 pushKos [] _ _ _ _ _ _ _ _ = []
 pushKos (SEx KType : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
 pushKos (SEx (KUnboxed _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
 pushKos (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
 pushKos (SEx (KFun _ _ _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
 pushKos (SEq _ : slots) j co xs k (c : kos) es kos0 es0 =
-    CoTrans (CoSym (CoField j k xs kos0 es0 co)) (CoTrans c (CoField j (Succ k) xs kos0 es0 co)) : pushKos slots j co xs (Succ (Succ k)) kos es kos0 es0
+    pushEvidenceNom j co xs k kos0 es0 c : pushKos slots j co xs (Succ (Succ k)) kos es kos0 es0
+pushKos (SEqR _ : slots) j co xs k (c : kos) es kos0 es0 =
+    pushEvidenceNom j co xs k kos0 es0 c : pushKos slots j co xs (Succ (Succ k)) kos es kos0 es0
 pushKos (SEq _ : slots) j co xs k [] es kos0 es0 = pushKos slots j co xs (Succ (Succ k)) [] es kos0 es0
+pushKos (SEqR _ : slots) j co xs k [] es kos0 es0 = pushKos slots j co xs (Succ (Succ k)) [] es kos0 es0
 pushKos (SField _ : slots) j co xs k kos (_ : es) kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
 pushKos (SField _ : slots) j co xs k kos [] kos0 es0 = pushKos slots j co xs (Succ k) kos [] kos0 es0
 pushKos (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
@@ -184,21 +191,23 @@ pushKos (SRField _ : slots) j co xs k kos [] kos0 es0 = pushKos slots j co xs (S
 {- | The fields of a pushed constructor: walk the telescope from slot type
 @k@ on. The field at slot type @k@ is cast with @CoField j k xs kos0 es0 co@.
 -}
-pushEs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
+pushEs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List RArg -> List Expr -> List RArg -> List Expr -> List Expr
 pushEs [] _ _ _ _ _ _ _ _ = []
 pushEs (SEx KType : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
 pushEs (SEx (KUnboxed _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
 pushEs (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SEx (KFun _ _ _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) kos es kos0 es0
+pushEs (SEqR _ : slots) j co xs k (_ : kos) es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) kos es kos0 es0
 pushEs (SEq _ : slots) j co xs k [] es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) [] es kos0 es0
+pushEs (SEqR _ : slots) j co xs k [] es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) [] es kos0 es0
 pushEs (SField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
 pushEs (SRField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
 pushEs (SRField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
 
 -- | The existential types of a constructor pushed through a representational cast.
-pushXsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Ty -> List Co -> List Expr -> List Ty
+pushXsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Ty -> List RArg -> List Expr -> List Ty
 pushXsR [] _ _ _ _ _ _ _ = []
 pushXsR (SEx KType : slots) j rco (x : xs) k xs0 kos0 es0 = x : pushXsR slots j rco xs k xs0 kos0 es0
 pushXsR (SEx (KUnboxed _) : slots) j rco (x : xs) k xs0 kos0 es0 = x : pushXsR slots j rco xs k xs0 kos0 es0
@@ -211,33 +220,39 @@ pushXsR (SEx (KFun _ _ _) : slots) j rco (x : xs) k xs0 kos0 es0 =
     TCast x (RCoSym (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SEx (KFun _ _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
 pushXsR (SEq _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
+pushXsR (SEqR _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsR (SField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 pushXsR (SRField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
 
 -- | The equation coercions of a constructor pushed through a representational cast.
-pushKosR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Co
+pushKosR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List RArg -> List Expr -> List RArg -> List Expr -> List RArg
 pushKosR [] _ _ _ _ _ _ _ _ = []
 pushKosR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
 pushKosR (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
 pushKosR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SEq _ : slots) j rco xs k (c : kos) es kos0 es0 =
-    CoTrans (CoSym (CoFieldR j k xs kos0 es0 rco)) (CoTrans c (CoFieldR j (Succ k) xs kos0 es0 rco)) : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
+    pushEvidenceRep j rco xs k kos0 es0 c : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
+pushKosR (SEqR _ : slots) j rco xs k (c : kos) es kos0 es0 =
+    pushEvidenceRep j rco xs k kos0 es0 c : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushKosR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
+pushKosR (SEqR _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushKosR (SField _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
 pushKosR (SRField _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
 pushKosR (SRField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
 
 -- | The fields of a constructor pushed through a representational cast.
-pushEsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Co -> List Expr -> List Co -> List Expr -> List Expr
+pushEsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List RArg -> List Expr -> List RArg -> List Expr -> List Expr
 pushEsR [] _ _ _ _ _ _ _ _ = []
 pushEsR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
 pushEsR (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
 pushEsR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
+pushEsR (SEqR _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
 pushEsR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
+pushEsR (SEqR _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsR (SField _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
 pushEsR (SField _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs (Succ k) kos [] kos0 es0
 pushEsR (SRField _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
@@ -246,19 +261,27 @@ pushEsR (SRField _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs 
 {- | Apply an alternative to the existential types, the equation coercions
 and the fields of a construction, in telescope order.
 -}
-applySlots :: List Slot -> Expr -> List Ty -> List Co -> List Expr -> Expr
+applyEvidence :: Expr -> RArg -> Expr
+applyEvidence f (RANom c) = ECoApp f c
+applyEvidence f (RARep r) = ECoAppR f r
+applyEvidence f (RAPhant t _) = ECoAppR f (RCoRefl t)
+
+-- | Apply the arguments specified by the constructor telescope.
+applySlots :: List Slot -> Expr -> List Ty -> List RArg -> List Expr -> Expr
 applySlots [] f _ _ _ = f
 applySlots (SEx _ : slots) f (x : xs) kos es = applySlots slots (ETApp f x) xs kos es
 applySlots (SEx _ : _) f [] _ _ = f
-applySlots (SEq _ : slots) f xs (c : kos) es = applySlots slots (ECoApp f c) xs kos es
+applySlots (SEq _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f c) xs kos es
+applySlots (SEqR _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f c) xs kos es
 applySlots (SEq _ : _) f _ [] _ = f
+applySlots (SEqR _ : _) f _ [] _ = f
 applySlots (SField _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
 applySlots (SField _ : _) f _ _ [] = f
 applySlots (SRField _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
 applySlots (SRField _ : _) f _ _ [] = f
 
 -- | 'applySlots' on the tags of a telescope. See 'SlotTag'.
-applyOrd :: List SlotTag -> Expr -> List Ty -> List Co -> List Expr -> Expr
+applyOrd :: List SlotTag -> Expr -> List Ty -> List RArg -> List Expr -> Expr
 applyOrd [] f _ _ _ = f
 applyOrd (TagTy : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
 applyOrd (TagTy : _) f [] _ _ = f
@@ -266,7 +289,7 @@ applyOrd (TagTyK : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
 applyOrd (TagTyK : _) f [] _ _ = f
 applyOrd (TagTyArr : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
 applyOrd (TagTyArr : _) f [] _ _ = f
-applyOrd (TagCo : ord) f xs (c : kos) es = applyOrd ord (ECoApp f c) xs kos es
+applyOrd (TagCo : ord) f xs (c : kos) es = applyOrd ord (applyEvidence f c) xs kos es
 applyOrd (TagCo : _) f _ [] _ = f
 applyOrd (TagTm : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
 applyOrd (TagTm : _) f _ _ [] = f
@@ -277,12 +300,14 @@ applyOrd (TagRet : _) f _ _ [] = f
 type Step :: Sig -> Expr -> Expr -> Type
 data Step sig e e' where
     SBeta :: Step sig (EApp (ELam a b) e) (substE Zero (termRepl e) b)
-    SBetaR :: Step sig (EApp (ELamR a b) e) (substE Zero (termRepl e) b)
+    SBetaR :: Step sig (EApp (ELamR vis a b) e) (substE Zero (termRepl e) b)
     STBeta :: Step sig (ETApp (ETLam k b) t) (substE Zero (typeRepl t) b)
     SCoBeta :: Step sig (ECoApp (ECoLam t1 t2 b) co) (substE Zero (coerRepl co) b)
+    SCoBetaR :: Step sig (ECoAppR (ECoLamR t1 t2 b) co) (substE Zero (repRepl co) b)
     SAppL :: Step sig f f' -> Step sig (EApp f e) (EApp f' e)
     STAppL :: Step sig e e' -> Step sig (ETApp e t) (ETApp e' t)
     SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
+    SCoAppLR :: Step sig f f' -> Step sig (ECoAppR f co) (ECoAppR f' co)
     SUnpackPack :: Step sig (EUnpackPack schema w payload body) (openPackBody w payload body)
     SPackCong :: Step sig e e' -> Step sig (EPack schema w e) (EPack schema w e')
     SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
@@ -332,8 +357,8 @@ data Step sig e e' where
     SPushRAppR ::
         Step
             sig
-            (EApp (ECastR (ELamR a b) rco) e)
-            (ECastR (EApp (ELamR a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
+            (EApp (ECastR (ELamR vis a b) rco) e)
+            (ECastR (EApp (ELamR vis a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
     SPushRTApp ::
         Step
             sig
@@ -354,6 +379,11 @@ data Step sig e e' where
             sig
             (ECoApp (ECastR (ECoLam t1 t2 b) rco) co)
             (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
+    SPushRCoAppR ::
+        Step
+            sig
+            (ECoAppR (ECastR (ECoLamR t1 t2 b) rco) co)
+            (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco))))) (RCoRCoInst rco co))
     SCase :: Lookup alts i alt -> Step sig (ECase (ECon d i ts ord xs kos es) r alts) (applyOrd ord alt xs kos es)
     SCaseMatchScrut :: Step sig e e' -> Step sig (ECaseMatch e r m u) (ECaseMatch e' r m u)
     SCaseMatchM :: Step sig (ECaseMatch (EMatch Matchable) r m u) m
@@ -379,6 +409,7 @@ valueNoStep VLam s = case s of {}
 valueNoStep VLamR s = case s of {}
 valueNoStep VTLam s = case s of {}
 valueNoStep VCoLam s = case s of {}
+valueNoStep VCoLamR s = case s of {}
 valueNoStep VCon s = case s of {}
 valueNoStep VLit s = case s of {}
 valueNoStep (VPack vp) (SPackCong s) = valueNoStep vp s
@@ -402,6 +433,7 @@ lamNoStep LVLam s = case s of {}
 lamNoStep LVLamR s = case s of {}
 lamNoStep LVTLam s = case s of {}
 lamNoStep LVCoLam s = case s of {}
+lamNoStep LVCoLamR s = case s of {}
 
 -- | The step relation is deterministic.
 stepUnique :: Step sig e e1 -> Step sig e e2 -> e1 :~: e2
@@ -434,12 +466,20 @@ stepUnique (STAppL s) SPushRTAppArr = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) (STAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SCoBeta SCoBeta = Refl
+stepUnique SCoBetaR SCoBetaR = Refl
 stepUnique SCoBeta (SCoAppL s) = valueNoStep VCoLam s
+stepUnique SCoBetaR (SCoAppLR s) = valueNoStep VCoLamR s
 stepUnique (SCoAppL s) SCoBeta = valueNoStep VCoLam s
+stepUnique (SCoAppLR s) SCoBetaR = valueNoStep VCoLamR s
 stepUnique SPushRCoApp SPushRCoApp = Refl
+stepUnique SPushRCoAppR SPushRCoAppR = Refl
 stepUnique SPushRCoApp (SCoAppL s) = valueNoStep (VCastR (CRVLam LVCoLam)) s
+stepUnique SPushRCoAppR (SCoAppLR s) = valueNoStep (VCastR (CRVLam LVCoLamR)) s
 stepUnique (SCoAppL s) SPushRCoApp = valueNoStep (VCastR (CRVLam LVCoLam)) s
+stepUnique (SCoAppLR s) SPushRCoAppR = valueNoStep (VCastR (CRVLam LVCoLamR)) s
 stepUnique (SCoAppL s) (SCoAppL t) = case stepUnique s t of
+    Refl -> Refl
+stepUnique (SCoAppLR s) (SCoAppLR t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SUnpackPack SUnpackPack = Refl
 stepUnique (SPackCong s) (SPackCong t) = case stepUnique s t of

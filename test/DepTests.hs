@@ -12,7 +12,7 @@ import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.EraseThm (ReflectSteps (..), eraseSteps, eraseTerm, evalRTerm, reflectSteps)
 import DHCore.Dep.Force (derivSize, kindSize, rcoSize, rolesOkSize, wfSigSize)
 import DHCore.Dep.Preserve.Package (PackageView (..), transportScoped)
-import DHCore.Dep.Prim (charLit, intLit)
+import DHCore.Dep.Prim (charLit, intLit, wordLit)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax
@@ -23,6 +23,7 @@ import Data.Type.Equality ((:~:) (Refl))
 import DepFunFlag (funFlagTests)
 import DepIndexedOperations (indexedOperations)
 import DepNewPackage (newPackageTest)
+import DepRepBinderTests (repBinderTests)
 import DepScope (scopeTests)
 
 -- | The natural numbers @0@ through @11@, for indices and positions.
@@ -122,7 +123,7 @@ mkTag i b = ECon n2 n0 [i] [TagTm] [] [] [b]
 @n ~ C fields@ and casts the result with it, as in the Core of the fork.
 -}
 tagE :: Expr
-tagE = ELamR natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (tagTy (TVar n0)) [altZ, altS])
+tagE = ELamR Required natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (tagTy (TVar n0)) [altZ, altS])
   where
     altZ =
         ECoLam
@@ -131,6 +132,7 @@ tagE = ELamR natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (tagTy (TVar n
             (ECast (mkTag proZ trueE) (CoCon n2 [CoSym (CoVar n0)]))
     altS =
         ELamR
+            Required
             natTy
             ( ECoLam
                 (TVar n1)
@@ -140,20 +142,20 @@ tagE = ELamR natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (tagTy (TVar n
 
 -- | @tagSucc :: foreach (n :: Nat) -> Tag (S n)@, @tagSucc n = tag (S n)@.
 tagSuccE :: Expr
-tagSuccE = ELamR natTy (EApp tagE (succE (EVar n0)))
+tagSuccE = ELamR Required natTy (EApp tagE (succE (EVar n0)))
 
 {- | @keep :: foreach (n :: Nat) -> Tag n -> Tag n@, a retained match
 whose alternatives return the argument at the refined type.
 -}
 keepE :: Expr
-keepE = ELamR natTy (ELam (tagTy (TVar n0)) (ECaseR (TVar n1) (EVar n1) (CoRefl (TVar n1)) (tagTy (TVar n1)) [kZ, kS]))
+keepE = ELamR Required natTy (ELam (tagTy (TVar n0)) (ECaseR (TVar n1) (EVar n1) (CoRefl (TVar n1)) (tagTy (TVar n1)) [kZ, kS]))
   where
     kZ = ECoLam (TVar n1) proZ (EVar n1)
-    kS = ELamR natTy (ECoLam (TVar n2) (proS (TVar n0)) (EVar n2))
+    kS = ELamR Required natTy (ECoLam (TVar n2) (proS (TVar n0)) (EVar n2))
 
 -- | @twice :: foreach (n :: Nat) -> Tag n@, @twice n = keep n (tag n)@.
 twiceE :: Expr
-twiceE = ELamR natTy (EApp (EApp keepE (EVar n0)) (EApp tagE (EVar n0)))
+twiceE = ELamR Required natTy (EApp (EApp keepE (EVar n0)) (EApp tagE (EVar n0)))
 
 {- | @double :: Nat -> Nat@, @double Z = Z@ and @double (S m) = S (S (double m))@.
 In the alternative, variable 0 is @m@, 1 is the argument and 2 is @double@.
@@ -169,7 +171,7 @@ doubleE =
 n@ (slice 1b).
 -}
 tagDoubleE :: Expr
-tagDoubleE = ELamR natTy (EApp tagE (EApp doubleE (EVar n0)))
+tagDoubleE = ELamR Required natTy (EApp tagE (EApp doubleE (EVar n0)))
 
 -- | @id :: Nat -> Nat@.
 idE :: Expr
@@ -183,7 +185,7 @@ funTy = TArr unmatchableTy natTy natTy
 The binder has a function type. The call @f Z@ is the index.
 -}
 useFE :: Expr
-useFE = ELamR funTy (EApp tagE (EApp (EVar n0) zeroE))
+useFE = ELamR Required funTy (EApp tagE (EApp (EVar n0) zeroE))
 
 -- | The field of a @Tag@: @case t of MkTag b -> b@.
 fieldE :: Expr -> Expr
@@ -195,11 +197,11 @@ vecTy a n = tConApp n3 [a, n]
 
 -- | @VNil \@a@: the equation @Z ~ Z@ holds by reflexivity.
 vnilE :: Ty -> Expr
-vnilE a = ECon n3 n0 [a, proZ] [TagCo] [] [CoRefl proZ] []
+vnilE a = ECon n3 n0 [a, proZ] [TagCo] [] [RANom (CoRefl proZ)] []
 
 -- | @VCons \@a \@(S m) \@m x xs@: the equation @S m ~ S m@ holds by reflexivity.
 vconsE :: Ty -> Ty -> Expr -> Expr -> Expr
-vconsE a m x xs = ECon n3 n1 [a, proS m] [TagTyK, TagCo, TagTm, TagTm] [m] [CoRefl (proS m)] [x, xs]
+vconsE a m x xs = ECon n3 n1 [a, proS m] [TagTyK, TagCo, TagTm, TagTm] [m] [RANom (CoRefl (proS m))] [x, xs]
 
 -- | @Box n@.
 boxTy :: Ty -> Ty
@@ -207,7 +209,7 @@ boxTy n = tConApp n4 [n]
 
 -- | @MkBox \@(S Z) \@Z (S Z) True@: its equation sits after its first field.
 boxE :: Expr
-boxE = ECon n4 n0 [proS proZ] [TagTyK, TagTm, TagCo, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE]
+boxE = ECon n4 n0 [proS proZ] [TagTyK, TagTm, TagCo, TagTm] [proZ] [RANom (CoRefl (proS proZ))] [succE zeroE, trueE]
 
 -- | @MkIx (S Z) \@Z (MkTag True)@: its existential binder sits after its first field.
 mkIxE :: Expr
@@ -221,13 +223,13 @@ cmpTy n = tConApp n6 [n]
 field @Z@ before it, by its form.
 -}
 ltE :: Expr
-ltE = ECon n6 n0 [proS proZ] [TagRet, TagCo, TagTm] [] [CoRefl (proS proZ)] [zeroE, trueE]
+ltE = ECon n6 n0 [proS proZ] [TagRet, TagCo, TagTm] [] [RANom (CoRefl (proS proZ))] [zeroE, trueE]
 
 {- | The boolean of a @Cmp@: the alternative binds the retained field, then
 the equation over its successor.
 -}
 unLtE :: Expr -> Expr
-unLtE e = ECase e boolTy [ELamR natTy (ECoLam (proS proZ) (proS (TVar n0)) (ELam boolTy (EVar n0)))]
+unLtE e = ECase e boolTy [ELamR Required natTy (ECoLam (proS proZ) (proS (TVar n0)) (ELam boolTy (EVar n0)))]
 
 {- | Is the first field of an @Ix@ a successor? The alternative binds a
 type after a field, and the match on the field forces the push into it.
@@ -388,6 +390,10 @@ tyTests =
     , TyTest "strict literal case rejects missing branch" (ECaseLit (ELit (intLit 7)) boolTy [intLit 7] [] trueE) Nothing
     , TyTest "strict literal case checks its default at the result type" (ECaseLit (ELit (charLit 'λ')) boolTy [] [] (EVar n0)) Nothing
     , TyTest "a signed literal has unboxed Int# type" (ELit (intLit (-7))) (Just (TPrim PInt))
+    , TyTest "ordinary case rejects a Char# alternative at Word# result" (ECase trueE (TPrim PWord) [ELit (wordLit 65), ELit (charLit 'A')]) Nothing
+    , TyTest "an unsigned machine literal has Word# type" (ELit (wordLit 65)) (Just (TPrim PWord))
+    , TyTest "equal character and word code values have distinct nominal types" (ECast (ELit (charLit 'A')) (CoRefl (TPrim PWord))) Nothing
+    , TyTest "WordRep does not make Word# and Char# representationally equal" (ECastR (ELit (wordLit 65)) (RCoRefl (TPrim PChar))) Nothing
     , TyTest "a character literal has unboxed Char# type" (ELit (charLit 'λ')) (Just (TPrim PChar))
     , TyTest "a lifted function can return Int#" (ELam boolTy (ELit (intLit (-7)))) (Just (TArr unmatchableTy boolTy (TPrim PInt)))
     , TyTest "reject an unboxed ordinary lambda argument" (ELam (TPrim PInt) (EVar n0)) Nothing
@@ -459,21 +465,22 @@ tyTests =
     , TyTest "useF" useFE (Just (TPi Required funTy (tagTy (TTm (EApp (EVar n0) zeroE)))))
     , TyTest
         "reject a retained function variable used directly as an index"
-        (ELamR funTy (mkTag (TVar n0) trueE))
+        (ELamR Required funTy (mkTag (TVar n0) trueE))
         Nothing
     , TyTest
         "reject a non-index call expression used as an index"
-        (ELamR (TArr unmatchableTy natTy funTy) (mkTag (TTm (EApp (EVar n0) zeroE)) trueE))
+        (ELamR Required (TArr unmatchableTy natTy funTy) (mkTag (TTm (EApp (EVar n0) zeroE)) trueE))
         Nothing
     , TyTest
         "reject a non-canonical TTm variable"
-        (ELamR natTy (mkTag (TTm (EVar n0)) trueE))
+        (ELamR Required natTy (mkTag (TTm (EVar n0)) trueE))
         Nothing
     , TyTest
         "a congruence into a call of a retained function variable"
         ( ETLam
             natK
             ( ELamR
+                Required
                 funTy
                 ( ECoLam
                     (TVar n1)
@@ -515,7 +522,7 @@ tyTests =
         Nothing
     , TyTest
         "reject an alternative without its cast"
-        (ELamR natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (tagTy (TVar n0)) [ECoLam (TVar n0) proZ (mkTag proZ trueE), ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) (mkTag (proS (TVar n1)) falseE))]))
+        (ELamR Required natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (tagTy (TVar n0)) [ECoLam (TVar n0) proZ (mkTag proZ trueE), ELamR Required natTy (ECoLam (TVar n1) (proS (TVar n0)) (mkTag (proS (TVar n1)) falseE))]))
         Nothing
     , TyTest
         "reject a coercion argument for other index terms"
@@ -523,15 +530,15 @@ tyTests =
         Nothing
     , TyTest
         "a retained lambda at a function type"
-        (ELamR funTy trueE)
+        (ELamR Required funTy trueE)
         (Just (TArr unmatchableTy funTy boolTy))
     , TyTest
         "a retained match on an ordinary variable"
-        (ELam natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) boolTy [ECoLam (TVar n0) proZ trueE, ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))
+        (ELam natTy (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) boolTy [ECoLam (TVar n0) proZ trueE, ELamR Required natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))
         (Just (TArr unmatchableTy natTy boolTy))
     , TyTest
         "reject a retained match with a coercion to another index"
-        (ELamR natTy (ECaseR (TVar n0) (EVar n0) (CoRefl proZ) boolTy [ECoLam (TVar n0) proZ trueE, ELamR natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))
+        (ELamR Required natTy (ECaseR (TVar n0) (EVar n0) (CoRefl proZ) boolTy [ECoLam (TVar n0) proZ trueE, ELamR Required natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))
         Nothing
     , TyTest "VNil" (vnilE boolTy) (Just (vecTy boolTy proZ))
     , TyTest "VCons" oneE (Just (vecTy boolTy (proS proZ)))
@@ -539,11 +546,11 @@ tyTests =
     , TyTest "tailV" tailVE (Just (TAll unmatchableTy KType (TAll unmatchableTy natK (TArr unmatchableTy (vecTy (TVar n1) (proS (TVar n0))) (vecTy (TVar n1) (TVar n0))))))
     , TyTest
         "reject VCons with a wrong equation coercion"
-        (ECon n3 n1 [boolTy, proS proZ] [TagTyK, TagCo, TagTm, TagTm] [proZ] [CoRefl proZ] [trueE, vnilE boolTy])
+        (ECon n3 n1 [boolTy, proS proZ] [TagTyK, TagCo, TagTm, TagTm] [proZ] [RANom (CoRefl proZ)] [trueE, vnilE boolTy])
         Nothing
     , TyTest
         "reject VCons with a wrong existential type"
-        (ECon n3 n1 [boolTy, proS proZ] [TagTyK, TagCo, TagTm, TagTm] [proS proZ] [CoRefl (proS proZ)] [trueE, vnilE boolTy])
+        (ECon n3 n1 [boolTy, proS proZ] [TagTyK, TagCo, TagTm, TagTm] [proS proZ] [RANom (CoRefl (proS proZ))] [trueE, vnilE boolTy])
         Nothing
     , TyTest
         "reject EAbsurd without different heads"
@@ -576,30 +583,30 @@ tyTests =
     , TyTest "a box with an equation after a field" boxE (Just (boxTy (proS proZ)))
     , TyTest
         "reject a box with a wrong equation coercion"
-        (ECon n4 n0 [proS proZ] [TagTyK, TagTm, TagCo, TagTm] [proZ] [CoRefl proZ] [succE zeroE, trueE])
+        (ECon n4 n0 [proS proZ] [TagTyK, TagTm, TagCo, TagTm] [proZ] [RANom (CoRefl proZ)] [succE zeroE, trueE])
         Nothing
     , TyTest "unbox a box" unboxE (Just boolTy)
     , TyTest
         "reject a box whose tags are in grouped order"
-        (ECon n4 n0 [proS proZ] [TagTyK, TagCo, TagTm, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE])
+        (ECon n4 n0 [proS proZ] [TagTyK, TagCo, TagTm, TagTm] [proZ] [RANom (CoRefl (proS proZ))] [succE zeroE, trueE])
         Nothing
     , TyTest
         "reject a box whose tags are too short"
-        (ECon n4 n0 [proS proZ] [TagTyK, TagTm] [proZ] [CoRefl (proS proZ)] [succE zeroE, trueE])
+        (ECon n4 n0 [proS proZ] [TagTyK, TagTm] [proZ] [RANom (CoRefl (proS proZ))] [succE zeroE, trueE])
         Nothing
     , TyTest "a constructor with a type binder after a field" mkIxE (Just (TCon n5))
     , TyTest "match on a constructor with a type binder after a field" (unIxE mkIxE) (Just boolTy)
     , TyTest "an equation over the successor of a retained field" ltE (Just (cmpTy (proS proZ)))
     , TyTest
         "reject an equation over a retained field with a wrong coercion"
-        (ECon n6 n0 [proS proZ] [TagRet, TagCo, TagTm] [] [CoRefl proZ] [zeroE, trueE])
+        (ECon n6 n0 [proS proZ] [TagRet, TagCo, TagTm] [] [RANom (CoRefl proZ)] [zeroE, trueE])
         Nothing
     , TyTest "match on an equation over a retained field" (unLtE ltE) (Just boolTy)
     , TyTest "newtype identity (Age)" (ELam ageTy (EVar n0)) (Just (TArr unmatchableTy ageTy ageTy))
     , TyTest "parameterized newtype (Endo Bool)" (ELam (endoTy boolTy) (EVar n0)) (Just (TArr unmatchableTy (endoTy boolTy) (endoTy boolTy)))
     , TyTest "index-parameterized newtype (TagW Z)" (ELam (tagWTy proZ) (EVar n0)) (Just (TArr unmatchableTy (tagWTy proZ) (tagWTy proZ)))
     , TyTest "recursive newtype (Rec)" (ELam recTy (EVar n0)) (Just (TArr unmatchableTy recTy recTy))
-    , TyTest "retained binder of a newtype type" (ELamR ageTy trueE) (Just (TArr unmatchableTy ageTy boolTy))
+    , TyTest "retained binder of a newtype type" (ELamR Required ageTy trueE) (Just (TArr unmatchableTy ageTy boolTy))
     , TyTest
         "constructor holding a newtype field"
         (ELam ageTy (ECon n11 n0 [] [TagTm] [] [] [EVar n0]))
@@ -611,7 +618,7 @@ tyTests =
         Nothing
     , TyTest "a newtype as a term kind (KTy Age)" (ETLam (KTy ageTy) trueE) (Just (TAll unmatchableTy (KTy ageTy) boolTy))
     , TyTest "reject an ill-kinded type inside KTy" (ETLam (KTy proZ) trueE) Nothing
-    , TyTest "a retained function variable used directly as a term of kind KTy (Nat -> Nat)" (ELamR funTy (ETApp (ETLam (KTy funTy) trueE) (TVar n0))) (Just (TArr unmatchableTy funTy boolTy))
+    , TyTest "a retained function variable used directly as a term of kind KTy (Nat -> Nat)" (ELamR Required funTy (ETApp (ETLam (KTy funTy) trueE) (TVar n0))) (Just (TArr unmatchableTy funTy boolTy))
     , TyTest "reject a newtype with wrong parameter kind" (ELam (tagWTy boolTy) trueE) Nothing
     , TyTest "reject a newtype with wrong arity" (ELam (TCon n8) trueE) Nothing
     , TyTest "wrap Nat into Age via ECastR" (mkAgeE zeroE) (Just ageTy)
@@ -754,7 +761,7 @@ sigTests =
     , SigTest "reject EAbsurd on identical arrow head" sigTypeEq (EAbsurd boolTy (CoRefl (TArr unmatchableTy natTy boolTy))) Nothing
     , SigTest "reject CoDom on non-arrow" sigTypeEq (ECast zeroE (CoDom (CoRefl natTy))) Nothing
     , SigTest "reject CoInst with wrong argument kind" sigTypeEq (ECast zeroE (CoInst (CoRefl (TAll unmatchableTy KType (TVar n0))) proZ)) Nothing
-    , SigTest "reject forging nominal TyEq Age Nat with CoRefl" sigTypeEq (ECon n12 n0 [ageTy, natTy] [TagCo] [] [CoRefl ageTy] []) Nothing
+    , SigTest "reject forging nominal TyEq Age Nat with CoRefl" sigTypeEq (ECon n12 n0 [ageTy, natTy] [TagCo] [] [RANom (CoRefl ageTy)] []) Nothing
     ]
   where
     n12 = Succ n11
@@ -791,6 +798,7 @@ mkLTag xs b = ECon (Succ (Succ n11)) n0 [xs] [TagTm] [] [] [b]
 isNilListRE :: Expr
 isNilListRE =
     ELamR
+        Required
         (listTy boolTy)
         (ECaseR (TVar n0) (EVar n0) (CoRefl (TVar n0)) (ltagTy (TVar n0)) [altNil, altCons])
   where
@@ -798,8 +806,10 @@ isNilListRE =
     altNil = ECoLam (TVar n0) (proNil boolTy) (ECast (mkLTag (proNil boolTy) trueE) (CoCon n13 [CoSym (CoVar n0)]))
     altCons =
         ELamR
+            Required
             boolTy
             ( ELamR
+                Required
                 (listTy boolTy)
                 ( ECoLam
                     (TVar n2)
@@ -841,13 +851,13 @@ tbTy :: Ty -> Ty
 tbTy a = tConApp (Succ (Succ n11)) [a]
 
 mkTyRefl :: Ty -> Expr
-mkTyRefl a = ECon (Succ n11) n0 [a, a] [TagCo] [] [CoRefl a] []
+mkTyRefl a = ECon (Succ n11) n0 [a, a] [TagCo] [] [RANom (CoRefl a)] []
 
 mkTB :: Expr
-mkTB = ECon (Succ (Succ n11)) n0 [boolTy] [TagCo] [] [CoRefl boolTy] []
+mkTB = ECon (Succ (Succ n11)) n0 [boolTy] [TagCo] [] [RANom (CoRefl boolTy)] []
 
 mkTyBox :: Expr -> Expr
-mkTyBox e = ECon (Succ (Succ (Succ n11))) n0 [natTy] [TagCo, TagTm] [] [CoRefl natTy] [e]
+mkTyBox e = ECon (Succ (Succ (Succ n11))) n0 [natTy] [TagCo, TagTm] [] [RANom (CoRefl natTy)] [e]
 
 symTyEqE :: Expr
 symTyEqE =
@@ -860,7 +870,7 @@ symTyEqE =
                 ( ECase
                     (EVar n0)
                     (tyEqTy (TVar n1) (TVar n2))
-                    [ECoLam (TVar n2) (TVar n1) (ECon (Succ n11) n0 [TVar n2, TVar n3] [TagCo] [] [CoSym (CoVar n0)] [])]
+                    [ECoLam (TVar n2) (TVar n1) (ECon (Succ n11) n0 [TVar n2, TVar n3] [TagCo] [] [RANom (CoSym (CoVar n0))] [])]
                 )
             )
         )
@@ -908,7 +918,7 @@ fieldCaseCo = CoCase (CoRefl natTy) (CoRefl (proS proZ))
 retainedArms :: Ty -> [Expr]
 retainedArms i =
     [ ECoLam i proZ zeroE
-    , ELamR natTy (ECoLam (shiftTy Zero i) (proS (TVar n0)) (EVar n1))
+    , ELamR Required natTy (ECoLam (shiftTy Zero i) (proS (TVar n0)) (EVar n1))
     ]
 
 -- | Each endpoint carries its own refinement coercion.
@@ -957,7 +967,7 @@ coArrFunE =
                 ( ECase
                     (EVar n0)
                     (tyEqTy (TArr unmatchableTy (TVar n2) boolTy) (TArr unmatchableTy (TVar n1) boolTy))
-                    [ECoLam (TVar n2) (TVar n1) (ECon (Succ n11) n0 [TArr unmatchableTy (TVar n3) boolTy, TArr unmatchableTy (TVar n2) boolTy] [TagCo] [] [CoArr unmatchableTy (CoVar n0) (CoRefl boolTy)] [])]
+                    [ECoLam (TVar n2) (TVar n1) (ECon (Succ n11) n0 [TArr unmatchableTy (TVar n3) boolTy, TArr unmatchableTy (TVar n2) boolTy] [TagCo] [] [RANom (CoArr unmatchableTy (CoVar n0) (CoRefl boolTy))] [])]
                 )
             )
         )
@@ -977,7 +987,7 @@ coDomFunE =
                         ( ECase
                             (EVar n0)
                             (tyEqTy (TVar n4) (TVar n2))
-                            [ECoLam (TArr unmatchableTy (TVar n4) (TVar n3)) (TArr unmatchableTy (TVar n2) (TVar n1)) (ECon (Succ n11) n0 [TVar n5, TVar n3] [TagCo] [] [CoDom (CoVar n0)] [])]
+                            [ECoLam (TArr unmatchableTy (TVar n4) (TVar n3)) (TArr unmatchableTy (TVar n2) (TVar n1)) (ECon (Succ n11) n0 [TVar n5, TVar n3] [TagCo] [] [RANom (CoDom (CoVar n0))] [])]
                         )
                     )
                 )
@@ -999,7 +1009,7 @@ coCodFunE =
                         ( ECase
                             (EVar n0)
                             (tyEqTy (TVar n3) (TVar n1))
-                            [ECoLam (TArr unmatchableTy (TVar n4) (TVar n3)) (TArr unmatchableTy (TVar n2) (TVar n1)) (ECon (Succ n11) n0 [TVar n4, TVar n2] [TagCo] [] [CoCod (CoVar n0)] [])]
+                            [ECoLam (TArr unmatchableTy (TVar n4) (TVar n3)) (TArr unmatchableTy (TVar n2) (TVar n1)) (ECon (Succ n11) n0 [TVar n4, TVar n2] [TagCo] [] [RANom (CoCod (CoVar n0))] [])]
                         )
                     )
                 )
@@ -1026,7 +1036,7 @@ coAllInstFunE =
                             [TArr unmatchableTy natTy (TVar n3), TArr unmatchableTy natTy (TVar n2)]
                             [TagCo]
                             []
-                            [CoInst (CoAll unmatchableTy KType (CoArr unmatchableTy (CoRefl (TVar n0)) (CoVar n1))) natTy]
+                            [RANom (CoInst (CoAll unmatchableTy KType (CoArr unmatchableTy (CoRefl (TVar n0)) (CoVar n1))) natTy)]
                             []
                         )
                     ]
@@ -1054,7 +1064,7 @@ coPiFunE =
                             [TArr unmatchableTy natTy (tagTy (TVar n3)), TArr unmatchableTy natTy (tagTy (TVar n2))]
                             [TagCo]
                             []
-                            [CoPi Required Required natTy (CoVar n1)]
+                            [RANom (CoPi Required Required natTy (CoVar n1))]
                             []
                         )
                     ]
@@ -1108,7 +1118,7 @@ polyEqTy :: Ty -> Ty -> Ty -> Ty
 polyEqTy k a b = tConApp n12 [k, a, b]
 
 polyReflE :: Ty -> Ty -> Expr
-polyReflE k a = ECon n12 n0 [k, a, a] [TagCo] [] [CoRefl a] []
+polyReflE k a = ECon n12 n0 [k, a, a] [TagCo] [] [RANom (CoRefl a)] []
 
 symPolyEqE :: Expr
 symPolyEqE =
@@ -1123,7 +1133,7 @@ symPolyEqE =
                     ( ECase
                         (EVar n0)
                         (polyEqTy (TVar n3) (TVar n1) (TVar n2))
-                        [ECoLam (TVar n2) (TVar n1) (ECon n12 n0 [TVar n4, TVar n2, TVar n3] [TagCo] [] [CoSym (CoVar n0)] [])]
+                        [ECoLam (TVar n2) (TVar n1) (ECon n12 n0 [TVar n4, TVar n2, TVar n3] [TagCo] [] [RANom (CoSym (CoVar n0))] [])]
                     )
                 )
             )
@@ -1133,7 +1143,7 @@ isTy :: Ty -> Ty -> Ty
 isTy a x = tConApp n13 [a, x]
 
 mkIsE :: Ty -> Expr -> Expr
-mkIsE a y = ECon n13 n0 [a, reflect y] [TagRet, TagCo] [] [CoRefl (reflect y)] [y]
+mkIsE a y = ECon n13 n0 [a, reflect y] [TagRet, TagCo] [] [RANom (CoRefl (reflect y))] [y]
 
 unIsE :: Expr
 unIsE =
@@ -1146,7 +1156,7 @@ unIsE =
                 ( ECase
                     (EVar n0)
                     (TVar n2)
-                    [ELamR (TVar n2) (ECoLam (TVar n2) (TVar n0) (EVar n1))]
+                    [ELamR Required (TVar n2) (ECoLam (TVar n2) (TVar n0) (EVar n1))]
                 )
             )
         )
@@ -1179,7 +1189,7 @@ pushRepOpenRetE =
         (RCoCon n16 [RARep (RCoNew n7 [])])
 
 unOpenRetNatE :: Expr -> Expr
-unOpenRetNatE e = ECase e natTy [ELamR natTy (ELam boolTy (EVar n1))]
+unOpenRetNatE e = ECase e natTy [ELamR Required natTy (ELam boolTy (EVar n1))]
 
 slice6bSigTests :: [SigTest]
 slice6bSigTests =
@@ -1429,12 +1439,12 @@ slice7SigTests =
     , SigTest
         "reject unsaturated RCoCon in RCoField (sameLenKinds check)"
         sigSlice7
-        (ECastR trueE (RCoField n0 n0 [] [CoRefl proZ] [] (RCoCon n3 [RARep (RCoNew n7 [])])))
+        (ECastR trueE (RCoField n0 n0 [] [RANom (CoRefl proZ)] [] (RCoCon n3 [RARep (RCoNew n7 [])])))
         Nothing
     , SigTest
         "reject unsaturated RCoCon in CoFieldR (sameLenKinds check)"
         sigSlice7
-        (ECast trueE (CoFieldR n0 n0 [] [CoRefl proZ] [] (RCoCon n3 [RARep (RCoNew n7 [])])))
+        (ECast trueE (CoFieldR n0 n0 [] [RANom (CoRefl proZ)] [] (RCoCon n3 [RARep (RCoNew n7 [])])))
         Nothing
     , SigTest
         "higher-kinded cast round-trip (SPushRTAppArr + RCoInstArr + TCast + CRVCast)"
@@ -1556,7 +1566,7 @@ tmVecTy a n = tConApp tmVecD [a, n]
 
 -- | @VNil \@a \@(id Z) :: Vec a (id Z)@ witnessed by @CoStep (id Z) Z@.
 vnilIdZE :: Ty -> Expr
-vnilIdZE a = ECon n3 n0 [a, TTm (EApp idE zeroE)] [TagCo] [] [CoStep (EApp idE zeroE) zeroE] []
+vnilIdZE a = ECon n3 n0 [a, TTm (EApp idE zeroE)] [TagCo] [] [RANom (CoStep (EApp idE zeroE) zeroE)] []
 
 -- | @MkTmBox \@i t :: TmBox i@.
 mkTmBoxE :: Ty -> Expr -> Expr
@@ -1575,7 +1585,7 @@ pushNomTmBoxE =
 
 -- | @MkTmEq \@i \@a co t :: TmEq i@.
 mkTmEqE :: Ty -> Ty -> Co -> Expr -> Expr
-mkTmEqE i a co t = ECon tmEqD n0 [i] [TagTyK, TagCo, TagTm] [a] [co] [t]
+mkTmEqE i a co t = ECon tmEqD n0 [i] [TagTyK, TagCo, TagTm] [a] [RANom co] [t]
 
 -- | Nominal cast pushing @TmEq (id (double (S Z)))@ to @TmEq (double (S Z))@ ('SPush' through a 'TTm' equation).
 pushNomTmEqE :: Expr
@@ -1783,6 +1793,8 @@ evalTests =
     , EvalTest "strict matchability case selects the M arm" (ECaseMatch (EMatch Matchable) boolTy trueE falseE) trueE
     , EvalTest "strict matchability case selects the U arm" (ECaseMatch (EMatch Unmatchable) boolTy trueE falseE) falseE
     , EvalTest "a casted matchability value selects the U arm" (ECaseMatch (ECastR (EMatch Unmatchable) (RCoRefl TMatchability)) boolTy trueE falseE) falseE
+    , EvalTest "ordinary case returns a Word# from the selected constructor" (ECase falseE (TPrim PWord) [ELit (wordLit 1), ELit (wordLit 17)]) (ELit (wordLit 17))
+    , EvalTest "large unsigned case preserves the bound Word# field" (ECaseLit (ELit (wordLit 4294967295)) (TPrim PWord) [wordLit 1, wordLit 4294967295] [ELit (wordLit 0), EVar n0] (ELit (wordLit 2))) (ELit (wordLit 4294967295))
     , EvalTest "strict primitive case selects the signed negative key" (ECaseLit (ELit (intLit (-7))) boolTy [intLit (-7), intLit 7] [trueE, falseE] falseE) trueE
     , EvalTest "strict primitive case returns the observed default integer" (ECaseLit (ELit (intLit 12)) (TPrim PInt) [intLit (-7), intLit 7] [ELit (intLit 1), ELit (intLit 2)] (EVar n0)) (ELit (intLit 12))
     , EvalTest "a literal branch can return its unboxed case binder" (ECaseLit (ELit (charLit 'λ')) (TPrim PChar) [charLit 'x', charLit 'λ'] [ELit (charLit 'a'), EVar n0] (ELit (charLit 'b'))) (ELit (charLit 'λ'))
@@ -1850,7 +1862,7 @@ evalTests =
     , EvalTest "eval field of ageStepTagE (CoStep through ECastR)" (fieldE ageStepTagE) trueE
     , EvalTest
         "eval RCoPiD with a nominal domain step (SPushRAppR, RCoFunDom, RCoFunInst)"
-        (fieldE (EApp (ECastR (ELamR (tagTy (TTm (EApp idE zeroE))) (EVar n0)) (RCoPiD Required Specified tagStepCo (RCoSub tagStepCo))) (mkTag proZ trueE)))
+        (fieldE (EApp (ECastR (ELamR Required (tagTy (TTm (EApp idE zeroE))) (EVar n0)) (RCoPiD Required Specified tagStepCo (RCoSub tagStepCo))) (mkTag proZ trueE)))
         trueE
     , EvalTest
         "eval a dependent result cast with a nominal reflexive domain"
@@ -1860,7 +1872,7 @@ evalTests =
         "eval CoPiD nominal step domain cast applied to Tag Z (SCastNomR + SPushRAppR)"
         ( EApp
             ( ECast
-                (ELamR (tagTy (TTm (EApp idE zeroE))) trueE)
+                (ELamR Required (tagTy (TTm (EApp idE zeroE))) trueE)
                 (CoPiD Required Required (CoCon n2 [CoStep (EApp idE zeroE) zeroE]) (CoRefl boolTy))
             )
             (mkTag proZ falseE)
@@ -2388,7 +2400,7 @@ rcoTests =
         (Just (natTy, natTy))
     , RCoTest
         "constructor field projection RCoField on Vec Age -> Vec Nat"
-        (RCoField n1 n3 [proZ] [CoRefl (proS proZ)] [mkAgeE zeroE, vnilE ageTy] (RCoCon n3 [RARep (RCoNew n7 []), RANom (CoRefl (proS proZ))]))
+        (RCoField n1 n3 [proZ] [RANom (CoRefl (proS proZ))] [mkAgeE zeroE, vnilE ageTy] (RCoCon n3 [RARep (RCoNew n7 []), RANom (CoRefl (proS proZ))]))
         (Just (ageTy, natTy))
     , RCoTest "reject RCoNew on algebraic datatype Nat" (RCoNew n0 []) Nothing
     , RCoTest "reject RCoNew with wrong arity on Endo" (RCoNew n8 []) Nothing
@@ -2434,11 +2446,41 @@ strictDefaultTest = do
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep default-only primitive case demands its scrutinee")
     pure ok
 
+-- | Private dictionary arrows form a distinct nominal visibility class.
+dictionaryTests :: [(String, Bool)]
+dictionaryTests =
+    [
+        ( "dictionary lambda retains its binder class"
+        , case checkClosed [] (ELamR Dictionary TMatchability (EVar n0)) of
+            Just (Checked _ t _) -> t == TPi Dictionary TMatchability TMatchability
+            Nothing -> False
+        )
+    ,
+        ( "private and required function kinds remain distinct"
+        , case checkClosed [] (ECast (ELamR Dictionary TMatchability (EVar n0)) (CoPi Dictionary Required TMatchability (CoRefl TMatchability))) of
+            Nothing -> True
+            Just _ -> False
+        )
+    ,
+        ( "representational congruence cannot change a dictionary binder to an inferred value"
+        , case checkRCoClosed [] (RCoPi Dictionary Inferred TMatchability (RCoRefl TMatchability)) of
+            Nothing -> True
+            Just _ -> False
+        )
+    ,
+        ( "representational congruence can retain a dictionary binder"
+        , case checkRCoClosed [] (RCoPi Dictionary Dictionary TMatchability (RCoRefl TMatchability)) of
+            Just (RCoChecked _ _ _ a b _) -> a == b && a == TPi Dictionary TMatchability TMatchability
+            Nothing -> False
+        )
+    ]
+
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : scopeTests)
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : scopeTests ++ dictionaryTests)
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
+    roleEvidence <- repBinderTests
     strictDefault <- strictDefaultTest
     newPackage <- newPackageTest
     transports <- scopedTransportTests
@@ -2471,7 +2513,7 @@ depTests = do
     ev6b <-
         mapM
             (runEvalSigTest sigSlice6b)
-            [ EvalTest "eval symPolyEq @Nat @Z @Z PolyRefl" (EApp (ETApp (ETApp (ETApp symPolyEqE natTy) proZ) proZ) (polyReflE natTy proZ)) (ECon n12 n0 [natTy, proZ, proZ] [TagCo] [] [CoSym (CoRefl proZ)] [])
+            [ EvalTest "eval symPolyEq @Nat @Z @Z PolyRefl" (EApp (ETApp (ETApp (ETApp symPolyEqE natTy) proZ) proZ) (polyReflE natTy proZ)) (ECon n12 n0 [natTy, proZ, proZ] [TagCo] [] [RANom (CoSym (CoRefl proZ))] [])
             , EvalTest
                 "eval unIs on nominal cast of MkIs (open SRField push)"
                 (EApp (ETApp (ETApp unIsE natTy) proZ) (ECast (mkIsE natTy (EApp idE zeroE)) (CoCon n13 [CoRefl natTy, CoStep (EApp idE zeroE) zeroE])))
@@ -2497,4 +2539,4 @@ depTests = do
             , ("rep push into higher-kinded existential (TagTyArr) erases to 0 steps", pushRepHKExE)
             ]
     ez8c <- mapM (runEraseZeroSigTest sigSlice8c) slice8cEraseZeroTests
-    pure (bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)
+    pure (roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)

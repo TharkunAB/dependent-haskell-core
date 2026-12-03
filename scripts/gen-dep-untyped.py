@@ -16,7 +16,7 @@ import sys
 
 # Fields: 'N' (a number), 'U' (a term), 'B' (a term under a binder), 'Us' (a list).
 CTORS = [
-    ('UVisibility', ['Visibility'], 'A nominal visibility class. True denotes a visible function.'),
+    ('UVisibility', ['Visibility'], 'The nominal class of a function binder.'),
     ('ULit', ['PrimLit'], "An unboxed primitive literal."),
     ('ULam', ['B'], "A lambda: a term, type or coercion lambda. The body binds index 0."),
     ('UApp', ['U', 'U'], "An application to a term, a type or a coercion."),
@@ -46,12 +46,16 @@ def con_pat(c, fields, names=None):
 
 def defs():
     out = []
-    out.append("""-- | Erased terms. See Note [Erased terms] in "DHCore.Dep.Erase".
+    out.append("""-- | Nominal classes of value and private dictionary binders.
+data VisibilityClass = VisibleClass | InvisibleClass | DictionaryClass
+    deriving (Eq, Show)
+
+-- | Erased terms. See Note [Erased terms] in "DHCore.Dep.Erase".
 data U
     = -- | A variable.
       UVar Nat""")
     for c, fs, doc in CTORS:
-        ty = ' '.join({'N': 'Nat', 'PrimLit': 'PrimLit', 'Visibility': 'Bool', 'Keys': '(List PrimLit)', 'Bs': '(List U)', 'U': 'U', 'B': 'U', 'Us': '(List U)'}[f] for f in fs)
+        ty = ' '.join({'N': 'Nat', 'PrimLit': 'PrimLit', 'Visibility': 'VisibilityClass', 'Keys': '(List PrimLit)', 'Bs': '(List U)', 'U': 'U', 'B': 'U', 'Us': '(List U)'}[f] for f in fs)
         out.append(f"    | {{- | {doc}\n      -}}\n      {c} {ty}")
     out.append("    deriving (Eq, Show)\n")
     # shiftU
@@ -272,7 +276,7 @@ substSubstAboveU _ j c le _ _ _ (TriGt z Refl cz) = case thickGt c z cz of
 COERCION_MARKER = r'''    UNode (Succ (Succ Zero)) Zero
         [ UNom (UCon Zero (Succ Zero) [])
         , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-        , UBind (UNode (Succ Zero) Zero [UVisibility True, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+        , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
         ]'''
 
 OPS = r'''-- | Closed dummy erased term (the erasure of 'unitBody', disjoint from @UNode Zero@).
@@ -484,7 +488,7 @@ substSubstParamsUs c s us (a : as) = case substSubstParamsU c s us a of
         Refl -> Refl
 '''.replace('@COERCION_MARKER@', COERCION_MARKER)
 
-NAMES = ['U (..)', 'uBullet (..)', 'shiftU (..)', 'shiftUs (..)', 'substVarU (..)', 'substU (..)', 'substUs (..)',
+NAMES = ['VisibilityClass (..)', 'U (..)', 'uBullet (..)', 'shiftU (..)', 'shiftUs (..)', 'substVarU (..)', 'substU (..)', 'substUs (..)',
          'applyU (..)', 'applyTyU (..)', 'uConApp (..)', 'UConSpine (..)', 'uConSpineAcc (..)', 'uConSpine (..)',
          'nthU (..)', 'shiftApplyU (..)', 'substApplyU (..)', 'shiftApplyTyU (..)', 'substApplyTyU (..)',
          'shiftNthU (..)', 'substNthU (..)',

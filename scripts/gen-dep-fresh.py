@@ -14,9 +14,9 @@ from gen_dep_binders import under_binders
 from gen_dep_syntax import CTORS, STATIC_FIELDS
 SORTS = {'Ty': ('shiftTy', 'substTy', 'TVar', 'substVar', 'Ty'),
          'Co': ('shiftCo', 'substCo', 'CoVar', 'substCoVar', 'Co'),
+         'RCo': ('shiftRCo', 'substRCo', 'RCoVar', 'substRCoVar', 'RCo'),
          'E': ('shiftE', 'substE', 'EVar', 'substEVar', 'Expr')}
 NOVAR_SORTS = {'K': ('shiftKind', 'substKind', 'Kind'),
-               'RCo': ('shiftRCo', 'substRCo', 'RCo'),
                'RArg': ('shiftRArg', 'substRArg', 'RArg')}
 LISTS = {'Tys': ('Ty', 'shiftTys', 'substTys', 'List Ty'),
          'Cos': ('Co', 'shiftCos', 'substCos', 'List Co'),
@@ -131,15 +131,19 @@ thickNeq (Succ c) (Succ y) (LESucc (LESucc lt)) n = thickNeqSucc (thickNeq c y (
 -- | The replacements of a substitution do not mention the variable @x@.
 type FreshRepl :: Nat -> Repl -> Type
 data FreshRepl x s where
-    FreshRepl :: FreshTy x t -> FreshCo x k -> FreshE x e -> FreshRepl x ('Repl t k e)
+    FreshRepl :: FreshTy x t -> FreshRArg x k -> FreshE x e -> FreshRepl x ('Repl t k e)
 
 -- | 'freshShiftTy' for replacements, at the cutoff zero.
 freshShiftRepl :: FreshRepl x s -> FreshRepl (Succ x) (shiftRepl Zero s)
-freshShiftRepl (FreshRepl p q r) = FreshRepl (freshShiftTy Zero p) (freshShiftCo Zero q) (freshShiftE Zero r)
+freshShiftRepl (FreshRepl p q r) = FreshRepl (freshShiftTy Zero p) (freshShiftRArg Zero q) (freshShiftE Zero r)
 
 -- | 'freshShiftedTy' for replacements, at the cutoff zero.
 freshShiftedRepl :: foreach (s :: Repl) -> FreshRepl Zero (shiftRepl Zero s)
-freshShiftedRepl (Repl t k e) = FreshRepl (freshShiftedTy Zero t) (freshShiftedCo Zero k) (freshShiftedE Zero e)
+freshShiftedRepl (Repl t k e) = FreshRepl (freshShiftedTy Zero t) (freshShiftedRArg Zero k) (freshShiftedE Zero e)
+
+-- | The reflexive fallback for an evidence projection is closed.
+freshDummy :: FreshTy x (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
+freshDummy = FTyTAll (FTyTTm FEEMatch) FKKType (FTyTArr (FTyTTm FEEMatch) (FTyVar (NeqGt (LESucc LEZero))) (FTyVar (NeqGt (LESucc LEZero))))
 
 -- | The variable case of 'freshSubstTy'.
 freshVarTy :: FreshRepl x s -> ThickNeq x r -> FreshTy x (substVar s r)
@@ -148,8 +152,17 @@ freshVarTy _ (TNJust n) = FTyVar n
 
 -- | The variable case of 'freshSubstCo'.
 freshVarCo :: FreshRepl x s -> ThickNeq x r -> FreshCo x (substCoVar s r)
-freshVarCo (FreshRepl _ p _) TNNothing = p
+freshVarCo (FreshRepl _ (FRArgRANom p) _) TNNothing = p
+freshVarCo (FreshRepl _ (FRArgRARep _) _) TNNothing = FCoCoRefl freshDummy
+freshVarCo (FreshRepl _ (FRArgRAPhant _ _) _) TNNothing = FCoCoRefl freshDummy
 freshVarCo _ (TNJust n) = FCoVar n
+
+-- | The variable case of 'freshSubstRCo'.
+freshVarRCo :: FreshRepl x s -> ThickNeq x r -> FreshRCo x (substRCoVar s r)
+freshVarRCo (FreshRepl _ (FRArgRANom p) _) TNNothing = FRCoRCoSub p
+freshVarRCo (FreshRepl _ (FRArgRARep p) _) TNNothing = p
+freshVarRCo (FreshRepl _ (FRArgRAPhant _ _) _) TNNothing = FRCoRCoSub (FCoCoRefl freshDummy)
+freshVarRCo _ (TNJust n) = FRCoVar n
 
 -- | The variable case of 'freshSubstE'.
 freshVarE :: FreshRepl x s -> ThickNeq x r -> FreshE x (substEVar s r)
@@ -487,6 +500,7 @@ eqRetVis :: foreach (a :: RetVis) (b :: RetVis) -> Maybe (a :~: b)
 eqRetVis Required Required = Just Refl
 eqRetVis Specified Specified = Just Refl
 eqRetVis Inferred Inferred = Just Refl
+eqRetVis Dictionary Dictionary = Just Refl
 eqRetVis _ _ = Nothing
 
 eqMatchFlag :: foreach (a :: MatchFlag) (b :: MatchFlag) -> Maybe (a :~: b)

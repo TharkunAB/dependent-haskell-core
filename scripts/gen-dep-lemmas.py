@@ -10,17 +10,19 @@ Usage: scripts/gen-dep-lemmas.py > src/DHCore/Dep/Lemmas.hs
        then run fourmolu on the file.
 """
 
+import re
+
 from gen_dep_binders import under_binders
 from gen_dep_syntax import CTORS, STATIC_FIELDS
 # Generate the commutation lemma families of the second kernel (slice 1b).
 SORTS = {
  'Ty': ('shiftTy','substTy','TVar','substVar'),
  'Co': ('shiftCo','substCo','CoVar','substCoVar'),
+ 'RCo': ('shiftRCo','substRCo','RCoVar','substRCoVar'),
  'E':  ('shiftE','substE','EVar','substEVar'),
 }
 NOVAR_SORTS = {
  'K': ('shiftKind','substKind'),
- 'RCo': ('shiftRCo','substRCo'),
  'RArg': ('shiftRArg','substRArg'),
 }
 LISTS = {'Tys':('Ty','shiftTys','substTys','List Ty'),
@@ -69,7 +71,7 @@ PREFIX = {
  'substSubst': ["shiftSubstRepl Zero {c} LEZero {s} {t}", "shiftShiftRepl (LEZero :: LE Zero {j}) {s}"],
 }
 def varcase(fam, sort):
-    V=SORTS[sort][2]; Y={'Ty':'Ty','Co':'Co','E':'E'}[sort]
+    V=SORTS[sort][2]; Y=sort
     n=lname(fam,sort)
     return {
      'substShift': f"{n} c _ ({V} x) = case thickShiftVar c x of\n    Refl -> Refl",
@@ -140,13 +142,10 @@ for fam in ['substShift','shiftShift','shiftSubst','shiftInst','substSubst']:
         'substSubst':"foreach (j :: Nat) (c :: Nat) ->\n    LE j c ->\n    foreach (s :: Repl) (t :: Repl) (b :: Repl) ->\n    substRepl c s (substRepl j t b) :~: substRepl j (substRepl c s t) (substRepl (Succ c) (shiftRepl j s) b)"}[fam]
     out.append(f"-- | '{lname(fam,'Ty')}' for each replacement.")
     out.append(f"{n} ::\n    {rs}" if '\n' in rs or len(rs)>80 else f"{n} :: {rs}")
-    out.append(f"{n} {HEAD[fam]} (Repl a0 a1 a2) = "+chain([call(fam,'Ty','a0',False),call(fam,'Co','a1',False),call(fam,'E','a2',False)]))
+    out.append(f"{n} {HEAD[fam]} (Repl a0 a1 a2) = "+chain([call(fam,'Ty','a0',False),call(fam,'RArg','a1',False),call(fam,'E','a2',False)]))
     out.append("")
 FAMILIES = "\n".join(out)
 
-SORTSV = {'Ty':('shiftTy','substTy','TVar','substVar'),
-         'Co':('shiftCo','substCo','CoVar','substCoVar'),
-         'E':('shiftE','substE','EVar','substEVar')}
 T = r'''
 -- | The variable case of 'shiftSubst@Y@'.
 shiftSubstVar@Y@ ::
@@ -168,7 +167,7 @@ shiftSubstVar@Y@ _ i c le s (TriEq Refl) _ = case thickEq c of
     Refl -> case shiftVarGe i c le of
         Refl -> case thickEq (Succ c) of
             Refl -> case s of
-                Repl _ _ _ -> Refl
+                @REPLCASE@
 shiftSubstVar@Y@ _ i c le _ (TriGt y Refl cy) _ = case thickGt c y cy of
     Refl -> case shiftVarGe i y (leTrans le cy) of
         Refl -> case shiftVarGe i (Succ y) (leSuccR (leTrans le cy)) of
@@ -189,7 +188,7 @@ shiftInstVar@Y@ x j c le _ (TriLt xj) = case thickLt j x xj of
 shiftInstVar@Y@ _ j c le t (TriEq Refl) = case thickEq j of
     Refl -> case shiftVarLt (Succ c) j (leToLtSucc le) of
         Refl -> case t of
-            Repl _ _ _ -> Refl
+            @REPLCASE@
 shiftInstVar@Y@ _ j c _ _ (TriGt y Refl jy) = case thickGt j y jy of
     Refl -> case thickGt j (shiftVar c y) (leTrans jy (leShiftVar c y)) of
         Refl -> Refl
@@ -209,7 +208,7 @@ substSubstVar@Y@ x j c le _ _ (TriLt xj) = case thickLt j x xj of
 substSubstVar@Y@ _ j c le _ t (TriEq Refl) = case thickEq j of
     Refl -> case thickLt (Succ c) j (leToLtSucc le) of
         Refl -> case t of
-            Repl _ _ _ -> Refl
+            @REPLCASE@
 substSubstVar@Y@ _ j c le s t (TriGt y Refl jy) = case thickGt j y jy of
     Refl -> substSubstAbove@Y@ y j c le s t jy (tri y c)
 
@@ -229,17 +228,33 @@ substSubstAbove@Y@ y j c _ _ _ jy (TriLt yc) = case thickLt c y yc of
 substSubstAbove@Y@ _ j c _ s t _ (TriEq Refl) = case thickEq c of
     Refl -> case thickEq (Succ c) of
         Refl -> case s of
-            Repl s0 s1 s2 -> case substShift@Y@ j (substRepl c (Repl s0 s1 s2) t) @PROJ@ of
-                Refl -> Refl
+            @PROJECT@
 substSubstAbove@Y@ _ j c le _ _ _ (TriGt z Refl cz) = case thickGt c z cz of
     Refl -> case thickGt (Succ c) (Succ z) (LESucc cz) of
         Refl -> case thickGt j z (leTrans le cz) of
             Refl -> Refl
 '''
-PROJ={'Ty':'s0','Co':'s1','E':'s2'}
+def variable_proofs(sort):
+    # The variable projections from type and expression positions ignore the evidence role.
+    if sort in ('Ty', 'E'):
+        field = 's0' if sort == 'Ty' else 's2'
+        project = f'Repl s0 s1 s2 -> case substShift{sort} j (substRepl c (Repl s0 s1 s2) t) {field} of\n                Refl -> Refl'
+        return 'Repl _ _ _ -> Refl', project
+    rows = [('RANom k', 'k' if sort == 'Co' else '(RCoSub k)'),
+            ('RARep r', None if sort == 'Co' else 'r'), ('RAPhant _ _', None)]
+    project = []
+    for tag, field in rows:
+        if field is None:
+            project.append(f'Repl _ ({tag}) _ -> Refl')
+        else:
+            project.append(f'Repl s0 ({tag}) s2 -> case substShift{sort} j (substRepl c (Repl s0 ({tag}) s2) t) {field} of\n                Refl -> Refl')
+    return '\n'.join(f'Repl _ ({tag}) _ -> Refl' for tag, _ in rows), '\n            '.join(project)
+
 out=[]
-for Y,(sh,su,V,VF) in SORTSV.items():
-    out.append(T.replace('@Y@',Y).replace('@SH@',sh).replace('@SU@',su).replace('@V@',V).replace('@VF@',VF).replace('@PROJ@',PROJ[Y]))
+for Y,(sh,su,V,VF) in SORTS.items():
+    pat, project = variable_proofs(Y)
+    body = re.sub(r'(?m)^([ ]*)@REPLCASE@', lambda m: '\n'.join(m[1] + line for line in pat.splitlines()), T)
+    out.append(body.replace('@PROJECT@',project).replace('@Y@',Y).replace('@SH@',sh).replace('@SU@',su).replace('@V@',V).replace('@VF@',VF))
 VARS = "\n".join(out)
 
 HEADER = r'''{-# LANGUAGE AllowAmbiguousTypes #-}

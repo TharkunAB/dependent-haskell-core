@@ -98,6 +98,7 @@ data Slot
       SEx Kind
     | -- | An equation.
       SEq Eqn
+    | SEqR Eqn
     | -- | A field of the given type.
       SField Ty
     | {- | A retained field: of an index type @TCon d []@. It has a position
@@ -137,6 +138,7 @@ slotOrder (SEx (KUnboxed _) : slots) = TagTy : slotOrder slots
 slotOrder (SEx (KTy _) : slots) = TagTyK : slotOrder slots
 slotOrder (SEx (KFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
+slotOrder (SEqR _ : slots) = TagCo : slotOrder slots
 slotOrder (SField _ : slots) = TagTm : slotOrder slots
 slotOrder (SRField _ : slots) = TagRet : slotOrder slots
 
@@ -148,6 +150,7 @@ envTysFrom env [] _ _ = env
 envTysFrom env (SEx _ : slots) (x : xs) es = envTysFrom (x : env) slots xs es
 envTysFrom env (SEx _ : _) [] _ = env
 envTysFrom env (SEq _ : slots) xs es = envTysFrom env slots xs es
+envTysFrom env (SEqR _ : slots) xs es = envTysFrom env slots xs es
 envTysFrom env (SRField _ : slots) xs (e : es) = envTysFrom (reflect e : env) slots xs es
 envTysFrom env (SRField _ : _) _ [] = env
 envTysFrom env (SField _ : slots) xs (_ : es) = envTysFrom env slots xs es
@@ -172,8 +175,11 @@ instSlotAt (SEx (KFun m k1 k2) : _) Zero env _ _ =
 instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (x : env) xs es
 instSlotAt (SEx (KFun _ _ _) : _) (Succ _) _ [] _ = Nothing
 instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ = Just (substParams env l)
+instSlotAt (SEqR (MkEqn l _) : _) Zero env _ _ = Just (substParams env l)
 instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParams env r)
+instSlotAt (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParams env r)
 instSlotAt (SEq _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
+instSlotAt (SEqR _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
 instSlotAt (SField f : _) Zero env _ _ = Just (substParams env f)
 instSlotAt (SField _ : slots) (Succ k) env xs (_ : es) = instSlotAt slots k env xs es
 instSlotAt (SField _ : _) (Succ _) _ _ [] = Nothing
@@ -265,5 +271,7 @@ galtTy [] _ r = r
 galtTy (SEx k : slots) env r = TAll (TTm (EMatch Unmatchable)) (substParamsKind env k) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))
 galtTy (SEq (MkEqn l rt) : slots) env r =
     TCoArr (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
+galtTy (SEqR (MkEqn l rt) : slots) env r =
+    TCoArrR (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
 galtTy (SField f : slots) env r = TArr (TTm (EMatch Unmatchable)) (substParams env f) (galtTy slots env r)
 galtTy (SRField f : slots) env r = mkRetFun Required (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))

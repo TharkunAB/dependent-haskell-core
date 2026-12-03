@@ -3,14 +3,14 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Transport a package payload using the universal premise of existential congruence.
-module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportFunFlag (..), transportNewRep (..)) where
+module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportFunFlag (..), transportApplied (..), transportNewRep (..)) where
 
 import DHCore.Dep.Complete (SameKindTag (..), rClosedAllSameKind)
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Eq (eqKind (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
 import DHCore.Dep.Lemmas (substShiftTy (..))
-import DHCore.Dep.Meta (unreflectTyping)
+import DHCore.Dep.Meta (kindedCanon, unreflectTyping)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
 import DHCore.Dep.Syntax
@@ -44,7 +44,7 @@ castPayload ::
     RCoHas sig [] co source (instTy b w) ->
     PackageView sig k b e
 castPayload sig k b w e co kb kw de dc =
-    let resultKind = kindSubst sig Zero [EType k] [] (CoRefl unitBody) (unreflect w) b (SZ (Is (EType k)) (HitType (Is w) kw)) kb
+    let resultKind = kindSubst sig Zero [EType k] [] (RANom (CoRefl unitBody)) (unreflect w) b (SZ (Is (EType k)) (HitType (Is w) kw)) kb
      in PackageView (Is w) (Is (ECastR e co)) kw (TyCastR de dc resultKind) Refl
 
 {- Note [Transport through a scoped existential coercion]
@@ -110,6 +110,22 @@ transportFunFlag sig m1 m2 flagCo a b r w e ws df kr kl kh kw de = case substShi
             kh
             kw
             de
+
+{- | Transport a payload whose schema applies the witness to an outer argument.
+The function can change representationally. Its argument changes nominally.
+-}
+transportApplied ::
+    foreach (w2 :: Ty) (x2 :: Ty) (e :: Expr) (fco :: RCo) (aco :: Co) ->
+    HasKind sig [] w2 k2 ->
+    RCoHas sig [] fco w1 w2 ->
+    CoHas sig [] aco x1 x2 ->
+    HasKind sig [] (TApp w1 x1) KType ->
+    HasKind sig [] (TApp w2 x2) KType ->
+    HasType sig [] e (TApp w1 x1) ->
+    PackageView sig k2 (TApp (TVar Zero) (shiftTy Zero x2)) e
+transportApplied w2 x2 e fco aco kw2 df da kl kh de = case kindedCanon w2 kw2 of
+    Refl -> case substShiftTy Zero (typeRepl w2) x2 of
+        Refl -> PackageView (Is w2) (Is (ECastR e (RCoApp fco aco))) kw2 (TyCastR de (RCApp df da kl kh) kh) Refl
 
 {- | Wrap the source package through the symmetric newtype axiom, change
 the parameter by congruence, and use the forward target axiom.

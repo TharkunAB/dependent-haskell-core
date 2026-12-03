@@ -14,7 +14,7 @@ module DHCore.Dep.Preserve.Inversion (
     splitAppKind (..),
 ) where
 
-import DHCore.Dep.Context (NoCoer (..), coEnds, isConSpineVal, noCoerLookup, rcoEnds)
+import DHCore.Dep.Context (NoCoer (..), coEnds, isConSpineVal, noCoerLookup, noRCoerLookup, rcoEnds)
 import DHCore.Dep.Ends (
     coLeft (..),
     coLefts (..),
@@ -70,7 +70,7 @@ instSlotOfLookup [] _ _ _ _ _ ld _ = case ld of {}
 
 -- | 'instSlotRCons' at a looked-up constructor.
 instSlotRConsLookup ::
-    foreach (cs :: List Con) (a :: Nat) (j :: Nat) (k :: Nat) (env :: List Ty) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    foreach (cs :: List Con) (a :: Nat) (j :: Nat) (k :: Nat) (env :: List Ty) (co :: Co) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     Lookup cs j (MkCon slots) ->
     instSlotRCons cs a j k env co xs kos es
         :~: instSlotAt
@@ -87,7 +87,7 @@ instSlotRConsLookup [] _ _ _ _ _ _ _ _ l = case l of {}
 
 -- | 'instSlotROf' at a looked-up constructor of a signature.
 instSlotROfLookup ::
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (env :: List Ty) (co :: Co) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (env :: List Ty) (co :: Co) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     instSlotROf sig d j k env co xs kos es
@@ -104,7 +104,7 @@ instSlotROfLookup [] _ _ _ _ _ _ _ ld _ = case ld of {}
 
 -- | 'instSlotRRCons' at a looked-up constructor.
 instSlotRRConsLookup ::
-    foreach (cs :: List Con) (a :: Nat) (j :: Nat) (k :: Nat) (env :: List Ty) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    foreach (cs :: List Con) (a :: Nat) (j :: Nat) (k :: Nat) (env :: List Ty) (rco :: RCo) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     Lookup cs j (MkCon slots) ->
     instSlotRRCons cs a j k env rco xs kos es
         :~: instSlotAt
@@ -121,7 +121,7 @@ instSlotRRConsLookup [] _ _ _ _ _ _ _ _ l = case l of {}
 
 -- | 'instSlotRROf' at a looked-up constructor of a signature.
 instSlotRROfLookup ::
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (env :: List Ty) (rco :: RCo) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (env :: List Ty) (rco :: RCo) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     instSlotRROf sig d j k env rco xs kos es
@@ -221,6 +221,7 @@ coEndsOk sig g (CoCod co) nc (CCod d) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoInst co _) nc (CInst d _) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk _ _ (CoGReflFun _ _) _ (CGReflFun _) = CoEndsOk Refl Refl
 coEndsOk _ _ (CoGRefl _ _) _ (CGRefl _ _) = CoEndsOk Refl Refl
 coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g co nc c of
     CoEndsOk Refl Refl -> case coEnds sig g co c of
@@ -243,6 +244,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
                 TExists _ _ _ -> case eq2 of {}
                 TPi _ _ _ -> case eq2 of {}
                 TCoArr _ _ _ -> case eq2 of {}
+                TCoArrR _ _ _ -> case eq2 of {}
                 TCast _ _ -> case eq2 of {}
                 TPro _ _ _ _ -> case eq2 of {}
                 TTm _ -> case eq2 of {}
@@ -254,6 +256,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
             TExists _ _ _ -> case eq1 of {}
             TPi _ _ _ -> case eq1 of {}
             TCoArr _ _ _ -> case eq1 of {}
+            TCoArrR _ _ _ -> case eq1 of {}
             TCast _ _ -> case eq1 of {}
             TPro _ _ _ _ -> case eq1 of {}
             TTm _ -> case eq1 of {}
@@ -301,6 +304,11 @@ rcoEndsOk sig g (RCoSym r) nc (RCSym d) = case rcoEndsOk sig g r nc d of
 rcoEndsOk sig g (RCoTrans r1 r2) nc (RCTrans d1 d2) = case rcoEndsOk sig g r1 nc d1 of
     RCoEndsOk l _ -> case rcoEndsOk sig g r2 nc d2 of
         RCoEndsOk _ r -> RCoEndsOk l r
+rcoEndsOk _ g (RCoVar _) nc (RCVar l) = noRCoerLookup g nc l
+rcoEndsOk sig g (RCoRCoArrL rco) nc (RCCoArrLR r) = case rcoEndsOk sig g rco nc r of
+    RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
+rcoEndsOk sig g (RCoRCoArrR rco) nc (RCCoArrRR r) = case rcoEndsOk sig g rco nc r of
+    RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoSub co) nc (RCSub d) = case coEndsOk sig g co nc d of
     CoEndsOk l r -> RCoEndsOk l r
 rcoEndsOk _ _ (RCoNew _ _) _ (RCNew ld _) = case lookupNthMay ld of
@@ -312,9 +320,9 @@ rcoEndsOk sig g (RCoAll mf k r) nc (RCAll _ _ d) = case rcoEndsOk sig (EType k :
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoExists _ scoped) nc (RCExists d _ _) = case rcoEndsOk sig g scoped nc d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
-rcoEndsOk sig g (RCoPi _ _ a r) nc (RCPi _ _ _ d) = case rcoEndsOk sig (ERet a : g) r (NCRet nc) d of
+rcoEndsOk sig g (RCoPi _ _ a r) nc (RCPi origin _ _ _ d) = case rcoEndsOk sig (ERet a : g) r (NCRet nc) d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
-rcoEndsOk sig g (RCoPiD _ _ c1 r2) nc (RCPiD d1 _ _ _ _ d2) = case coEnds sig g c1 d1 of
+rcoEndsOk sig g (RCoPiD _ _ c1 r2) nc (RCPiD origin d1 _ _ _ _ d2) = case coEnds sig g c1 d1 of
     Is2 a1 _ -> case coEndsOk sig g c1 nc d1 of
         CoEndsOk Refl Refl -> case rcoEndsOk sig (ERet a1 : g) r2 (NCRet nc) d2 of
             RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
@@ -342,6 +350,8 @@ rcoEndsOk sig g (RCoPiDom r) nc (RCPiDom d) = case rcoEndsOk sig g r nc d of
 rcoEndsOk sig g (RCoInstR r _) nc (RCInstR d _) = case rcoEndsOk sig g r nc d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoCoInst r _) nc (RCCoInst d _) = case rcoEndsOk sig g r nc d of
+    RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
+rcoEndsOk sig g (RCoRCoInst r _) nc (RCCoInstR d _) = case rcoEndsOk sig g r nc d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoField j k xs kos es r) nc (RCField d eq1 eq2 ld lc _ _ _ eqL eqR) = case rcoEndsOk sig g r nc d of
     RCoEndsOk Refl Refl -> case rcoEnds sig g r d of

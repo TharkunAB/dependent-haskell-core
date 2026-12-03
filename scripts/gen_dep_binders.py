@@ -12,7 +12,7 @@ def under_binders(depth):
         **{v: '(Succ {' + v + '})' for v in ('c', 'd', 'i', 'j', 'x', 'n')},
         'lt': '(LESucc {lt})', 'le': '(LESucc {le})', 'fr': '(freshShiftRepl {fr})',
         **{v: '(shiftRepl Zero {' + v + '})' for v in ('s', 'sp', 't')},
-        'k0': '(shiftCo Zero {k0})', 'e0': '(shiftE Zero {e0})',
+        'k0': '(shiftRArg Zero {k0})', 'e0': '(shiftE Zero {e0})',
         'ur': '(shiftUR Zero {e0} {ur})', 'u': '(shiftTy Zero {u})',
         **{v: '(TVar Zero : shiftTys Zero {' + v + '})' for v in ('ts', 'ts2', 'us')},
         'ins': '(InsLS (insertListShift (addNat {d} c) {u} {ts} {ts2} {ins}))',

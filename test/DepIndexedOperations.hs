@@ -33,12 +33,12 @@ openTerm =
                 (R.EVar 4)
                 fieldCo
                 (R.TVar 5)
-                [R.ECon 0 0 [R.TVar 4] [R.TagCo] [R.TVar 5] [fieldCo] [R.ECastR (R.EVar 5) fieldRCo]]
+                [R.ECon 0 0 [R.TVar 4] [R.TagCo] [R.TVar 5] [R.RANom fieldCo, R.RARep (R.RCoVar 4)] [R.ECastR (R.EVar 5) fieldRCo]]
             ]
             (R.ECoApp (R.EVar 2) (R.CoVar 4))
         )
   where
-    fieldCo = R.CoCaseR (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0]
+    fieldCo = R.CoCaseR (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0, R.CoGReflFun (R.TVar 5) (R.RCoVar 4)]
     fieldRCo = R.RCoCon 0 [R.RANom fieldCo, R.RARep (R.RCoSub fieldCo), R.RAPhant (R.TVar 4) (R.TVar 5)]
 
 -- | The cutoff has numerical index one in both finite spaces.
@@ -58,6 +58,29 @@ indexedOperations = case I.elaborateE 2 3 openTerm of
                                 && I.forgetE (O.shiftE (FS (FS FZ)) (FS (FS FZ)) e) == R.shiftE 2 openTerm
                                 && promotedConstructor
                                 && retainedConstructor
+                                && representationalReplacement
+                                && functionCoherenceReplacement
+
+-- | Replace a representational assumption below a binder. Its total and local bounds differ.
+representationalReplacement :: Bool
+representationalReplacement =
+    let w = I.RARep (I.RCoSym (I.RCoVar FZ)) :: I.RArg Target
+        e = I.EVar (FS FZ) :: I.Expr Target
+        body = I.ECoLamR I.TMatchability I.TMatchability (I.ECoAppR (I.EVar (FS FZ)) (I.RCoVar (FS (FS FZ)))) :: I.Expr (I.Bounds Two Three)
+        replacement = O.cohEvidence w e
+     in case O.forgetCohEvidence w e of
+            Refl -> case O.forgetSubstE (FS FZ) (FS FZ) Refl replacement body of
+                Refl ->
+                    I.forgetE (O.substE (FS FZ) (FS FZ) replacement body)
+                        == R.ECoLamR R.TMatchability R.TMatchability (R.ECoAppR (R.EVar 1) (R.RCoSym (R.RCoVar 1)))
+
+-- | Replace role evidence inside higher-kinded coherence at an open cutoff.
+functionCoherenceReplacement :: Bool
+functionCoherenceReplacement =
+    let proof = I.CoGReflFun (I.TVar (FS (FS FZ))) (I.RCoVar (FS FZ)) :: I.Co (I.Bounds Two Three)
+        replacement = O.cohEvidence (I.RARep (I.RCoSym (I.RCoVar FZ))) (I.EVar (FS FZ)) :: O.Replacement Target
+     in case O.forgetSubstCo (FS FZ) (FS FZ) Refl replacement proof of
+            Refl -> I.forgetCo (O.substCo (FS FZ) (FS FZ) replacement proof) == R.CoGReflFun (R.TVar 1) (R.RCoSym (R.RCoVar 0))
 
 promotedConstructor :: Bool
 promotedConstructor =

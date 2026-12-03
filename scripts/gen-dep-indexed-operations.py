@@ -5,7 +5,7 @@ from gen_dep_syntax import CTORS, STATIC_FIELDS
 
 NAMES = {"K": "Kind", "Ty": "Ty", "Co": "Co", "RCo": "RCo", "RArg": "RArg", "E": "Expr"}
 LISTS = {"Tys": "Ty", "Cos": "Co", "RArgs": "RArg", "Es": "E"}
-VARIABLES = {"Ty": ("TVar", "t", "substVar"), "Co": ("CoVar", "c", "substCoVar"), "E": ("EVar", "t", "substEVar")}
+VARIABLES = {"Ty": ("TVar", "t", "substVar"), "Co": ("CoVar", "c", "substCoVar"), "RCo": ("RCoVar", "c", "substRCoVar"), "E": ("EVar", "t", "substEVar")}
 SORTS = [*NAMES, *LISTS]
 SMALL = "(Bounds d n)"
 LARGE = "(Bounds (Succ d) (Succ n))"
@@ -37,15 +37,15 @@ positions of both cutoffs. A local binder increments both positions.
 -}
 
 -- | The three replacements at a common target scope.
-data Replacement (s :: Scope) = Replacement (Ty s) (Co s) (Expr s)
+data Replacement (s :: Scope) = Replacement (Ty s) (RArg s) (Expr s)
 
 -- | Forget all finite bounds in a simultaneous replacement.
 forgetReplacement :: forall {s :: Scope}. Replacement s -> R.Repl
-forgetReplacement (Replacement a co e) = R.Repl (forgetTy a) (forgetCo co) (forgetE e)
+forgetReplacement (Replacement a co e) = R.Repl (forgetTy a) (forgetRArg co) (forgetE e)
 
 -- | Move a replacement under a new local binder.
 underBinder :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Replacement (Bounds (Succ d) (Succ n))
-underBinder (Replacement a co e) = Replacement (shiftTy FZ FZ a) (shiftCo FZ FZ co) (shiftE FZ FZ e)
+underBinder (Replacement a co e) = Replacement (shiftTy FZ FZ a) (shiftRArg FZ FZ co) (shiftE FZ FZ e)
 
 -- | Forget the optional remaining finite index.
 forgetPosition :: forall {n :: Nat}. Maybe (Fin n) -> Maybe Nat
@@ -62,7 +62,7 @@ forgetThick cut x = case thickFinView cut x of
 -- | Moving a replacement under a binder commutes with forgetting bounds.
 forgetUnderBinder :: forall {d :: Nat} {n :: Nat}. foreach (s :: Replacement (Bounds d n)) -> forgetReplacement (underBinder s) :~: R.shiftRepl Zero (forgetReplacement s)
 forgetUnderBinder (Replacement a co e) = case forgetShiftTy FZ FZ Refl a of
-    Refl -> case forgetShiftCo FZ FZ Refl co of
+    Refl -> case forgetShiftRArg FZ FZ Refl co of
         Refl -> case forgetShiftE FZ FZ Refl e of Refl -> Refl
 """
 
@@ -113,16 +113,29 @@ def variable_helpers(sort):
     bound = "d" if cutoff == "c" else "n"
     name = "replace" + sort
     target = syntype(sort, SMALL)
+    if sort in ("Co", "RCo"):
+        # The dummy type is closed in every ambient scope.
+        unit = "(TAll (TTm (EMatch R.Unmatchable)) KType (TArr (TTm (EMatch R.Unmatchable)) (TVar FZ) (TVar FZ)))"
+        fallback = f"CoRefl {unit}" if sort == "Co" else f"RCoSub (CoRefl {unit})"
+        nominal = "k" if sort == "Co" else "RCoSub k"
+        repr_ = fallback if sort == "Co" else "r"
+        cases = [(f"RANom k", nominal), ("RARep r", repr_), ("RAPhant _ _", fallback)]
+        hits = [f"{name} (Replacement _ ({tag}) _) Nothing = {body}" for tag, body in cases]
+        proofs = [f"forgetReplace{sort} (Replacement _ ({tag}) _) Nothing = Refl" for tag, _ in cases]
+    else:
+        pos = "a _ _" if sort == "Ty" else "_ _ a"
+        hits = [f"{name} (Replacement {pos}) Nothing = a"]
+        proofs = [f"forgetReplace{sort} (Replacement _ _ _) Nothing = Refl"]
     return [
         f"-- | Replace a removed {NAMES[sort]} variable, or keep its adjusted position.",
         f"{name} :: {FORALL} Replacement {SMALL} -> Maybe (Fin {bound}) -> {target}",
-        f"{name} (Replacement " + " ".join("a" if q == sort else "_" for q in ["Ty", "Co", "E"]) + ") Nothing = a",
+        *hits,
         f"{name} _ (Just i) = {ctor} i",
         "",
         f"-- | The bounded replacement agrees with its raw variable equation.",
         f"forgetReplace{sort} :: {FORALL} foreach (s :: Replacement {SMALL}) (p :: Maybe (Fin {bound})) ->",
         f"    forget{sort} ({name} s p) :~: R.{raw} (forgetReplacement s) (forgetPosition p)",
-        f"forgetReplace{sort} (Replacement _ _ _) Nothing = Refl",
+        *proofs,
         f"forgetReplace{sort} _ (Just _) = Refl",
         "",
     ]
@@ -209,7 +222,7 @@ def reflection():
         "reflectConFlag False d i ts ord es = TTm (ECon d i ts ord [] [] es)",
         "",
         "-- | Use the raw slot-tag test to select the promoted constructor form.",
-        f"reflectCon :: {FORALL} Nat -> Nat -> List (Ty {scope}) -> List R.SlotTag -> List (Ty {scope}) -> List (Co {scope}) -> List (Expr {scope}) -> Ty {scope}",
+        f"reflectCon :: {FORALL} Nat -> Nat -> List (Ty {scope}) -> List R.SlotTag -> List (Ty {scope}) -> List (RArg {scope}) -> List (Expr {scope}) -> Ty {scope}",
         "reflectCon d i ts ord [] [] es = reflectConFlag (R.allTagTmLen ord (forgetEs es)) d i ts ord es",
         "reflectCon d i ts ord (x : xs) kos es = TTm (ECon d i ts ord (x : xs) kos es)",
         "reflectCon d i ts ord [] (k : kos) es = TTm (ECon d i ts ord [] (k : kos) es)",
@@ -220,7 +233,7 @@ def reflection():
         "forgetReflectFlag False _ _ _ _ _ = Refl",
         "",
         "-- | Bounded constructor reflection projects to raw constructor reflection.",
-        f"forgetReflectCon :: {raw} (xs :: List (Ty {scope})) (kos :: List (Co {scope})) {raw_es} -> forgetTy (reflectCon j i ts ord xs kos es) :~: R.reflectCon j i (forgetTys ts) ord (forgetTys xs) (forgetCos kos) (forgetEs es)",
+        f"forgetReflectCon :: {raw} (xs :: List (Ty {scope})) (kos :: List (RArg {scope})) {raw_es} -> forgetTy (reflectCon j i ts ord xs kos es) :~: R.reflectCon j i (forgetTys ts) ord (forgetTys xs) (forgetRArgs kos) (forgetEs es)",
         "forgetReflectCon d i ts ord [] [] es = forgetReflectFlag (R.allTagTmLen ord (forgetEs es)) d i ts ord es",
         "forgetReflectCon _ _ _ _ (_ : _) _ _ = Refl",
         "forgetReflectCon _ _ _ _ [] (_ : _) _ = Refl",
@@ -242,7 +255,15 @@ def reflection():
         "",
         "-- | A coherent replacement uses the same expression at its type and term positions.",
         f"cohReplacement :: {FORALL} Co {scope} -> Expr {scope} -> Replacement {scope}",
-        "cohReplacement co e = Replacement (reflect e) co e",
+        "cohReplacement co e = Replacement (reflect e) (RANom co) e",
+        "",
+        "-- | A coherent replacement retains the role of the supplied evidence.",
+        f"cohEvidence :: {FORALL} RArg {scope} -> Expr {scope} -> Replacement {scope}",
+        "cohEvidence w e = Replacement (reflect e) w e",
+        "",
+        "-- | Forgetting a coherent replacement preserves its evidence role.",
+        f"forgetCohEvidence :: {FORALL} foreach (w :: RArg {scope}) (e :: Expr {scope}) -> forgetReplacement (cohEvidence w e) :~: R.cohEvidence (forgetRArg w) (forgetE e)",
+        "forgetCohEvidence _ e = case forgetReflect e of Refl -> Refl",
         "",
         "-- | The bounded coherence constructor agrees with the raw constructor.",
         f"forgetCohReplacement :: {FORALL} foreach (co :: Co {scope}) (e :: Expr {scope}) -> forgetReplacement (cohReplacement co e) :~: R.cohRepl (forgetCo co) (forgetE e)",

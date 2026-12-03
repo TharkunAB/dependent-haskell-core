@@ -34,7 +34,7 @@ openVisible sig g k schema w payload body r kw dp db =
                             Zero
                             (ETerm (instTy schema w) : g)
                             g
-                            (CoRefl unitBody)
+                            (RANom (CoRefl unitBody))
                             payload
                             (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) body)
                             (SZ (Is (ETerm (instTy schema w))) (HitTerm (Is payload) dp))
@@ -43,7 +43,7 @@ openVisible sig g k schema w payload body r kw dp db =
                                 (Succ Zero)
                                 (ETerm schema : EType k : g)
                                 (ETerm (instTy schema w) : g)
-                                (shiftCo Zero (CoRefl unitBody))
+                                (RANom (shiftCo Zero (CoRefl unitBody)))
                                 (shiftE Zero (unreflect w))
                                 body
                                 (under @(ETerm schema) sig Zero g (SZ (Is (EType k)) (HitType (Is w) kw)))

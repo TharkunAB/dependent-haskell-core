@@ -6,7 +6,7 @@ module DepFunFlag (funFlagTests) where
 import DHCore.Dep.Check
 import DHCore.Dep.EraseThm.Step (eraseTerm)
 import DHCore.Dep.Force
-import DHCore.Dep.Preserve.Package (PackageView (..), transportFunFlag)
+import DHCore.Dep.Preserve.Package (PackageView (..), transportApplied, transportFunFlag)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Maybe (isJust)
@@ -54,6 +54,50 @@ checksAt target = case wfSig sig of
     Just ws -> isJust (check sig (checkRolesOf sig ws) [] (ECastR (ETLam (KFun matchableTy KType KType) (EMatch Unmatchable)) (RCoSub forward)) target)
     Nothing -> False
 
+-- | Recheck the target witness and suspended field after applying both coercions.
+appliedTransport :: foreach (s :: Sig) (m :: Ty) (fco :: RCo) (aco :: Co) -> Bool
+appliedTransport s m fco aco = case wfSig s of
+    Just ws ->
+        let cr = checkRolesOf s ws
+         in case (rcoSynth s cr [] fco, coSynth s cr [] aco) of
+                (Just (RCoSynth w1 w2 df), Just (CoSynth a1 a2 da)) ->
+                    let source = TApp w1 a1
+                        target = TApp w2 a2
+                        original = ECon Zero Zero [a1] [] [] [] []
+                     in case (checkKind s cr [] w2 (KFun m KType KType), checkKind s cr [] source KType, checkKind s cr [] target KType, check s cr [] original source) of
+                            (Just kw2, Just kl, Just kh, Just de) ->
+                                case transportApplied w2 a2 original fco aco kw2 df da kl kh de of
+                                    PackageView (Is w) (Is e) kw' de' Refl ->
+                                        w == w2 && kindSize kw' > 0 && derivSize de' > 0 && eraseTerm e == eraseTerm original && isJust (check s cr [] e target)
+                            _ -> False
+                _ -> False
+    Nothing -> False
+
+-- H has a constructor at every lifted argument. The field of D m hides H.
+appliedSig :: Sig
+appliedSig = [MkDecl [KType] [MkCon []], MkDecl [KTy TMatchability] [MkCon [SField (appliedSchema (TVar Zero))]]]
+
+appliedSchema :: Ty -> Ty
+appliedSchema m = TExists ExplicitExists (KFun m KType KType) (TApp (TVar Zero) TMatchability)
+
+appliedPackage :: Expr
+appliedPackage = EPack (appliedSchema matchableTy) (TCon Zero) (ECon Zero Zero [TMatchability] [] [] [] [])
+
+appliedField :: RCo
+appliedField = RCoField Zero Zero [] [] [appliedPackage] (RCoCon (Succ Zero) [RANom flagCo])
+
+witnessPath :: RCo
+witnessPath = RCoSym (RCoSub forward)
+
+headPath :: RCo
+headPath = RCoSub (CoGReflFun (TCon Zero) witnessPath)
+
+-- | Compare both reconstructed endpoints and force the checked coercion derivation.
+endpointsAt :: RCo -> Ty -> Ty -> Bool
+endpointsAt c l r = case checkRCoClosed appliedSig c of
+    Just (RCoChecked _ _ _ a b dc) -> l == a && r == b && rcoSize dc > 0
+    Nothing -> False
+
 -- | Check the two endpoints, covariance boundary and original package path.
 funFlagTests :: [(String, Bool)]
 funFlagTests =
@@ -71,6 +115,23 @@ funFlagTests =
             _ -> False
         )
     , ("forward kind conversion recovers the target witness and payload", recovered sig flagCo)
+    ,
+        ( "applied package transport changes a nominal datatype argument"
+        , appliedTransport [MkDecl [KType] [MkCon []], MkDecl [KTy TMatchability] []] matchableTy (RCoRefl (TCon Zero)) (CoCon (Succ Zero) [flagCo])
+        )
+    , ("higher-kinded GRefl recovers both witness endpoints", endpointsAt headPath (TCon Zero) (TCast (TCon Zero) witnessPath))
+    , ("application coherence recovers both field types", endpointsAt (RCoApp headPath (CoRefl TMatchability)) (TApp (TCon Zero) TMatchability) (TApp (TCast (TCon Zero) witnessPath) TMatchability))
+    , ("an algebraic field changes the dependent existential schema", endpointsAt appliedField (appliedSchema matchableTy) (appliedSchema (TTm redex)))
+    , ("the hidden witness application rechecks with the original payload erasure", appliedTransport appliedSig (TTm redex) headPath (CoRefl TMatchability))
+    ,
+        ( "the direct cast of the source package has the target schema"
+        , case checkClosed appliedSig (ECastR appliedPackage appliedField) of
+            Just (Checked _ target de) -> derivSize de > 0 && target == appliedSchema (TTm redex)
+            _ -> False
+        )
+    , ("function-kind coherence rejects the reversed witness conversion", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (RCoSub forward))))))
+    , ("function-kind coherence rejects a lifted witness", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun TMatchability witnessPath)))))
+    , ("function-kind coherence rejects evidence without forall endpoints", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (RCoRefl TMatchability))))))
     , ("constant-body forall accepts the changed flag", checksAt (TAll unmatchableTy (KFun (TTm redex) KType KType) TMatchability))
     , ("constant-body forall rejects a changed kind domain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) (KTy TMatchability) KType) TMatchability)))
     , ("constant-body forall rejects a changed kind codomain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) KType (KTy TMatchability)) TMatchability)))

@@ -209,6 +209,7 @@ isReflKernelCo rvs co = case co of
     CoCall _ cs -> all (isReflKernelCo rvs) cs
     CoArr _ c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoAll _ _ c -> isReflKernelCo (map Succ rvs) c
+    CoAllFunFlag _ fc _ _ _ -> isReflKernelCo rvs fc
     CoExists _ c -> isReflKernelCo rvs c
     CoPi vl vr _ c -> vl == vr && isReflKernelCo (map Succ rvs) c
     CoPiD vl vr c1 c2 -> vl == vr && isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
@@ -218,6 +219,7 @@ isReflKernelCo rvs co = case co of
     CoCod c -> isReflKernelCo rvs c
     CoInst c _ -> isReflKernelCo rvs c
     CoGRefl _ _ -> False
+    CoGReflFun _ _ -> False
     CoAllDom c -> isReflKernelRCo rvs c
     _ -> False
 
@@ -226,6 +228,7 @@ it with 'RCoSym' preserves its type).
 -}
 isReflKernelRCo :: [Nat] -> RCo -> Bool
 isReflKernelRCo rvs rco = case rco of
+    RCoVar x -> x `elem` rvs
     RCoRefl _ -> True
     RCoSub c -> isReflKernelCo rvs c
     RCoSym c -> isReflKernelRCo rvs c
@@ -246,6 +249,9 @@ isReflKernelRCo rvs rco = case rco of
     RCoFunDom c -> isReflKernelRCo rvs c
     RCoFunInst c _ -> isReflKernelRCo rvs c
     RCoPiDom c -> isReflKernelRCo rvs c
+    RCoRCoArrL c -> isReflKernelRCo rvs c
+    RCoRCoArrR c -> isReflKernelRCo rvs c
+    RCoRCoInst c _ -> isReflKernelRCo rvs c
     RCoCoInst c _ -> isReflKernelRCo rvs c
     _ -> False
   where
@@ -273,16 +279,22 @@ mutate = go []
         ECoApp f co
             | isReflKernelCo rvs co -> (\f' -> ECoApp f' co) <$> go rvs f
             | otherwise -> Just (ECoApp f (CoSym co))
+        ECoAppR f co
+            | isReflKernelRCo rvs co -> (\f' -> ECoAppR f' co) <$> go rvs f
+            | otherwise -> Just (ECoAppR f (RCoSym co))
         ELam _ b -> Just (ELam (TAll unmatchableTy KType (TVar Zero)) b)
         EMatch _ -> Nothing
         EVar _ -> Nothing
-        ELamR _ b -> Just (ELamR (TAll unmatchableTy KType (TVar Zero)) b)
+        ELamR vis _ b -> Just (ELamR vis (TAll unmatchableTy KType (TVar Zero)) b)
         EApp f e -> (\f' -> EApp f' e) <$> go rvs f <|> EApp f <$> go rvs e
         ETLam k b -> ETLam k <$> go (map Succ rvs) b
         ETApp e t -> (\e' -> ETApp e' t) <$> go rvs e
         ECoLam t1 t2 b ->
             let rvs' = if t1 == t2 then Zero : map Succ rvs else map Succ rvs
              in ECoLam t1 t2 <$> go rvs' b
+        ECoLamR t1 t2 b ->
+            let rvs' = if t1 == t2 then Zero : map Succ rvs else map Succ rvs
+             in ECoLamR t1 t2 <$> go rvs' b
         ECon d i ts ord xs kos es -> ECon d i ts ord xs kos <$> mutateList rvs es
         ECaseMatch e r m u ->
             (\e' -> ECaseMatch e' r m u) <$> go rvs e
@@ -298,7 +310,7 @@ mutate = go []
         EUnpackPack declared w e body ->
             (\e' -> EUnpackPack declared w e' body) <$> go rvs e
                 <|> EUnpackPack declared w e <$> go (map (Succ . Succ) rvs) body
-        ELit l -> Just (ELit (case litType l of PInt -> charLit 'a'; PChar -> intLit 0))
+        ELit l -> Just (ELit (case litType l of PInt -> charLit 'a'; PChar -> intLit 0; PWord -> intLit 0))
         ETy _ -> Nothing
         EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero)))
         ELet a e b -> (\e' -> ELet a e' b) <$> go rvs e <|> ELet a e <$> go (map Succ rvs) b
@@ -331,11 +343,13 @@ prettyTy t = case t of
     TVar x -> "#" ++ show (natToInt x)
     TPrim PInt -> "Int#"
     TPrim PChar -> "Char#"
+    TPrim PWord -> "Word#"
     TArr m a b -> "(" ++ prettyTy a ++ flag m ++ prettyTy b ++ ")"
     TAll m k b -> "(forall " ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
     TPi vis a b -> "(foreach " ++ binder vis (prettyTy a) ++ prettyTy b ++ ")"
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
+    TCoArrR t1 t2 b -> "(" ++ prettyTy t1 ++ " ~R " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d -> "(T" ++ show (natToInt d) ++ ")"
     TApp f a -> case tConSpine t of
         IsConSpine d ts -> "(T" ++ show (natToInt d) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
@@ -345,6 +359,7 @@ prettyTy t = case t of
     TTm _ -> "{expression}"
   where
     binder Required a = a ++ " -> "
+    binder Dictionary a = "(" ++ a ++ ") => "
     binder Specified a = a ++ ". "
     binder Inferred a = "{" ++ a ++ "}. "
     separator ExplicitExists = " | "

@@ -19,14 +19,16 @@ module DHCore.Dep.Prim (
     litLTIrrefl (..),
     intLit,
     charLit,
+    wordLit,
     litInteger,
 ) where
 
 import Data.Char (ord)
+import Numeric.Natural (Natural)
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | The unboxed primitive types that have literal syntax in this fragment.
-data PrimTy = PInt | PChar
+data PrimTy = PInt | PChar | PWord
     deriving (Eq, Show)
 
 -- | The machine representations of the supported primitive types.
@@ -37,6 +39,7 @@ data UnliftedRep = IntRep | WordRep
 primRep :: PrimTy -> UnliftedRep
 primRep PInt = IntRep
 primRep PChar = WordRep
+primRep PWord = WordRep
 
 {- Note [Canonical binary literals]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -66,19 +69,21 @@ data CodePoint = CodePoint Binary
 codePointBits :: CodePoint -> Binary
 codePointBits (CodePoint n) = n
 
--- | An Int# or Char# literal.
-data PrimLit = LInt Signed | LChar CodePoint
+-- | An Int#, Char# or Word# literal.
+data PrimLit = LInt Signed | LChar CodePoint | LWord Binary
     deriving (Eq, Show)
 
 -- | The exact primitive type of a literal.
 litType :: PrimLit -> PrimTy
 litType (LInt _) = PInt
 litType (LChar _) = PChar
+litType (LWord _) = PWord
 
 -- | Decide equality of primitive types.
 eqPrimTy :: foreach (a :: PrimTy) (b :: PrimTy) -> Maybe (a :~: b)
 eqPrimTy PInt PInt = Just Refl
 eqPrimTy PChar PChar = Just Refl
+eqPrimTy PWord PWord = Just Refl
 eqPrimTy _ _ = Nothing
 
 -- | Decide equality of unlifted representations.
@@ -116,6 +121,9 @@ eqPrimLit (LInt a) (LInt b) = case eqSigned a b of
 eqPrimLit (LChar (CodePoint a)) (LChar (CodePoint b)) = case eqBinary a b of
     Just Refl -> Just Refl
     Nothing -> Nothing
+eqPrimLit (LWord a) (LWord b) = case eqBinary a b of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqPrimLit _ _ = Nothing
 
 -- | Strict numeric order of two magnitudes.
@@ -136,6 +144,7 @@ litLT (LInt (Nonnegative a)) (LInt (Nonnegative b)) = binaryLT a b
 litLT (LInt (Negative a)) (LInt (Negative b)) = binaryLT b a
 litLT (LInt (Negative _)) (LInt (Nonnegative _)) = True
 litLT (LChar (CodePoint a)) (LChar (CodePoint b)) = binaryLT a b
+litLT (LWord a) (LWord b) = binaryLT a b
 litLT _ _ = False
 
 -- | No magnitude is less than itself in the binary literal order.
@@ -149,6 +158,7 @@ litLTIrrefl :: foreach (a :: PrimLit) -> litLT a a :~: False
 litLTIrrefl (LInt (Nonnegative a)) = binaryLTIrrefl a
 litLTIrrefl (LInt (Negative a)) = binaryLTIrrefl a
 litLTIrrefl (LChar (CodePoint a)) = binaryLTIrrefl a
+litLTIrrefl (LWord a) = binaryLTIrrefl a
 
 -- | Encode a nonnegative host magnitude.
 binary :: Integer -> Binary
@@ -168,6 +178,10 @@ intLit n
 charLit :: Char -> PrimLit
 charLit c = LChar (CodePoint (binary (toInteger (ord c))))
 
+-- | Encode an unsigned magnitude after the importer checks the target width.
+wordLit :: Natural -> PrimLit
+wordLit n = LWord (binary (toInteger n))
+
 -- | Decode a binary magnitude.
 binaryInteger :: Binary -> Integer
 binaryInteger BZero = 0
@@ -179,3 +193,4 @@ litInteger :: PrimLit -> Integer
 litInteger (LInt (Nonnegative n)) = binaryInteger n
 litInteger (LInt (Negative n)) = negate (binaryInteger n + 1)
 litInteger (LChar (CodePoint n)) = binaryInteger n
+litInteger (LWord n) = binaryInteger n

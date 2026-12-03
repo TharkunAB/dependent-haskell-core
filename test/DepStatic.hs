@@ -182,7 +182,7 @@ depDerivRCoPiD ::
         (TPi Specified (TCon Zero) (TCon (Succ Zero)))
         (TPi Inferred (TCon Zero) (TCon Zero))
 depDerivRCoPiD =
-    RCPiD CRefl (KCon LHere) (KCon LHere) (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil)
+    RCPiD Refl CRefl (KCon LHere) (KCon LHere) (KCon (LThere LHere)) (KCon LHere) (RCNew (LThere LHere) KArgsNil)
 
 -- | Lift @Age ~R Nat@ under the witness binder of an explicit existential.
 depDerivRCoExists ::

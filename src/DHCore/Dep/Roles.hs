@@ -304,6 +304,8 @@ bumpApp rt d (TExists _ k b) req rs = MkBumpSpine Nothing (bumpTy rt (Succ d) b 
 bumpApp rt d (TPi _ a b) req rs = MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d a RNom rs))
 bumpApp rt d (TCoArr t1 t2 b) req rs =
     MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs)))
+bumpApp rt d (TCoArrR t1 t2 b) req rs =
+    MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
 bumpApp _ _ TMatchability _ rs = MkBumpSpine Nothing rs
 bumpApp _ _ (TPrim _) _ rs = MkBumpSpine Nothing rs
 bumpApp rt _ (TCon dc) _ rs = MkBumpSpine (Just (rolesOf rt dc)) rs
@@ -327,12 +329,14 @@ bumpExpr :: RoleTable -> Nat -> Expr -> List Role -> List Role
 bumpExpr _ _ (EMatch _) rs = rs
 bumpExpr _ d (EVar x) rs = bumpVar d x RNom rs
 bumpExpr rt d (ELam _ b) rs = bumpExpr rt (Succ d) b rs
-bumpExpr rt d (ELamR _ b) rs = bumpExpr rt (Succ d) b rs
+bumpExpr rt d (ELamR vis _ b) rs = bumpExpr rt (Succ d) b rs
 bumpExpr rt d (EApp f a) rs = bumpExpr rt d a (bumpExpr rt d f rs)
 bumpExpr rt d (ETLam _ b) rs = bumpExpr rt (Succ d) b rs
 bumpExpr rt d (ETApp e t) rs = bumpTy rt d t RNom (bumpExpr rt d e rs)
 bumpExpr rt d (ECoLam _ _ b) rs = bumpExpr rt (Succ d) b rs
+bumpExpr rt d (ECoLamR _ _ b) rs = bumpExpr rt (Succ d) b rs
 bumpExpr rt d (ECoApp f _) rs = bumpExpr rt d f rs
+bumpExpr rt d (ECoAppR f _) rs = bumpExpr rt d f rs
 bumpExpr rt d (ECast e _) rs = bumpExpr rt d e rs
 bumpExpr rt d (ECastR e _) rs = bumpExpr rt d e rs
 bumpExpr rt d (EPack _ w e) rs = bumpExpr rt d e (bumpTy rt d w RNom rs)
@@ -369,6 +373,7 @@ bumpSlots :: RoleTable -> Nat -> List Slot -> List Role -> List Role
 bumpSlots _ _ [] rs = rs
 bumpSlots rt d (SEx k : slots) rs = bumpSlots rt (Succ d) slots (bumpKind rt d k rs)
 bumpSlots rt d (SEq (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r RNom (bumpTy rt d l RNom rs))
+bumpSlots rt d (SEqR (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r RRep (bumpTy rt d l RRep rs))
 bumpSlots rt d (SField f : slots) rs = bumpSlots rt d slots (bumpTy rt d f RRep rs)
 bumpSlots rt d (SRField f : slots) rs = bumpSlots rt (Succ d) slots (bumpTy rt d f RRep rs)
 
@@ -554,6 +559,13 @@ bumpTyActMono rt d (TCoArr t1 t2 b) req rs =
             (bumpTyMono rt d t2 RNom (bumpTy rt d t1 RNom rs))
             (bumpTyMono rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs)))
         )
+bumpTyActMono rt d (TCoArrR t1 t2 b) req rs =
+    rolesLeTrans
+        (bumpTyMono rt d t1 req rs)
+        ( rolesLeTrans
+            (bumpTyMono rt d t2 req (bumpTy rt d t1 req rs))
+            (bumpTyMono rt (Succ d) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
+        )
 bumpTyActMono _ _ TMatchability _ rs = rolesLeRefl rs
 bumpTyActMono _ _ (TPrim _) _ rs = rolesLeRefl rs
 bumpTyActMono _ _ (TCon _) _ rs = rolesLeRefl rs
@@ -581,14 +593,16 @@ bumpExprMono ::
 bumpExprMono _ _ (EMatch _) rs = rolesLeRefl rs
 bumpExprMono _ d (EVar x) rs = bumpVarMono d x RNom rs
 bumpExprMono rt d (ELam _ b) rs = bumpExprMono rt (Succ d) b rs
-bumpExprMono rt d (ELamR _ b) rs = bumpExprMono rt (Succ d) b rs
+bumpExprMono rt d (ELamR vis _ b) rs = bumpExprMono rt (Succ d) b rs
 bumpExprMono rt d (EApp f a) rs =
     rolesLeTrans (bumpExprMono rt d f rs) (bumpExprMono rt d a (bumpExpr rt d f rs))
 bumpExprMono rt d (ETLam _ b) rs = bumpExprMono rt (Succ d) b rs
 bumpExprMono rt d (ETApp e t) rs =
     rolesLeTrans (bumpExprMono rt d e rs) (bumpTyMono rt d t RNom (bumpExpr rt d e rs))
 bumpExprMono rt d (ECoLam _ _ b) rs = bumpExprMono rt (Succ d) b rs
+bumpExprMono rt d (ECoLamR _ _ b) rs = bumpExprMono rt (Succ d) b rs
 bumpExprMono rt d (ECoApp f _) rs = bumpExprMono rt d f rs
+bumpExprMono rt d (ECoAppR f _) rs = bumpExprMono rt d f rs
 bumpExprMono rt d (ECast e _) rs = bumpExprMono rt d e rs
 bumpExprMono rt d (ECastR e _) rs = bumpExprMono rt d e rs
 bumpExprMono rt d (EPack _ w e) rs =
@@ -654,6 +668,12 @@ bumpSlotsMono rt d (SEq (MkEqn l r) : slots) rs =
      in rolesLeTrans
             (bumpTyMono rt d l RNom rs)
             (rolesLeTrans (bumpTyMono rt d r RNom rs1) (bumpSlotsMono rt d slots rs2))
+bumpSlotsMono rt d (SEqR (MkEqn l r) : slots) rs =
+    let rs1 = bumpTy rt d l RRep rs
+        rs2 = bumpTy rt d r RRep rs1
+     in rolesLeTrans
+            (bumpTyMono rt d l RRep rs)
+            (rolesLeTrans (bumpTyMono rt d r RRep rs1) (bumpSlotsMono rt d slots rs2))
 bumpSlotsMono rt d (SField f : slots) rs =
     rolesLeTrans (bumpTyMono rt d f RRep rs) (bumpSlotsMono rt d slots (bumpTy rt d f RRep rs))
 bumpSlotsMono rt d (SRField f : slots) rs =
@@ -838,6 +858,12 @@ bumpTyActLe rt d t req rs np rtle le greq ok = case ok of
                 rs1 = bumpTy rt d t1 RNom rs
                 le2 = bumpTyLe rt d t2 RNom rs1 rtle le1 RGNom r2
              in bumpTyLe rt (Succ d) b req (bumpTy rt d t2 RNom rs1) rtle le2 greq rb
+    RTCoArrR r1 r2 rb -> case t of
+        TCoArrR t1 t2 b ->
+            let le1 = bumpTyLe rt d t1 req rs rtle le greq r1
+                rs1 = bumpTy rt d t1 req rs
+                le2 = bumpTyLe rt d t2 req rs1 rtle le1 greq r2
+             in bumpTyLe rt (Succ d) b req (bumpTy rt d t2 req rs1) rtle le2 greq rb
     RTPrim -> case t of
         TPrim _ -> le
     RTCon -> case t of
@@ -902,14 +928,16 @@ bumpExprLe ::
 bumpExprLe _ _ (EMatch _) _ _ le REMatch = le
 bumpExprLe _ d (EVar x) rs _ le (REVar l g) = bumpVarLe d x RNom rs le l g
 bumpExprLe rt d (ELam _ b) rs rtle le (RELam rb) = bumpExprLe rt (Succ d) b rs rtle le rb
-bumpExprLe rt d (ELamR _ b) rs rtle le (RELamR rb) = bumpExprLe rt (Succ d) b rs rtle le rb
+bumpExprLe rt d (ELamR vis _ b) rs rtle le (RELamR rb) = bumpExprLe rt (Succ d) b rs rtle le rb
 bumpExprLe rt d (EApp f a) rs rtle le (REApp rf ra) =
     bumpExprLe rt d a (bumpExpr rt d f rs) rtle (bumpExprLe rt d f rs rtle le rf) ra
 bumpExprLe rt d (ETLam _ b) rs rtle le (RETLam rb) = bumpExprLe rt (Succ d) b rs rtle le rb
 bumpExprLe rt d (ETApp e t) rs rtle le (RETApp re rt0) =
     bumpTyLe rt d t RNom (bumpExpr rt d e rs) rtle (bumpExprLe rt d e rs rtle le re) RGNom rt0
 bumpExprLe rt d (ECoLam _ _ b) rs rtle le (RECoLam rb) = bumpExprLe rt (Succ d) b rs rtle le rb
+bumpExprLe rt d (ECoLamR _ _ b) rs rtle le (RECoLamR rb) = bumpExprLe rt (Succ d) b rs rtle le rb
 bumpExprLe rt d (ECoApp f _) rs rtle le (RECoApp rf) = bumpExprLe rt d f rs rtle le rf
+bumpExprLe rt d (ECoAppR f _) rs rtle le (RECoAppR rf) = bumpExprLe rt d f rs rtle le rf
 bumpExprLe rt d (ECast e _) rs rtle le (RECast re) = bumpExprLe rt d e rs rtle le re
 bumpExprLe rt d (ECastR e _) rs rtle le (RECastR re) = bumpExprLe rt d e rs rtle le re
 bumpExprLe rt d (EPack _ w e) rs rtle le (REPack rw re) =
@@ -980,6 +1008,11 @@ bumpSlotsLe rt d (SEq (MkEqn l r) : slots) rs rtle le (RSEq rl rr rest) =
         rs1 = bumpTy rt d l RNom rs
         le2 = bumpTyLe rt d r RNom rs1 rtle le1 RGNom rr
      in bumpSlotsLe rt d slots (bumpTy rt d r RNom rs1) rtle le2 rest
+bumpSlotsLe rt d (SEqR (MkEqn l r) : slots) rs rtle le (RSEqR rl rr rest) =
+    let le1 = bumpTyLe rt d l RRep rs rtle le RGRep rl
+        rs1 = bumpTy rt d l RRep rs
+        le2 = bumpTyLe rt d r RRep rs1 rtle le1 RGRep rr
+     in bumpSlotsLe rt d slots (bumpTy rt d r RRep rs1) rtle le2 rest
 bumpSlotsLe rt d (SField f : slots) rs rtle le (RSField rf rest) =
     bumpSlotsLe rt d slots (bumpTy rt d f RRep rs) rtle (bumpTyLe rt d f RRep rs rtle le RGRep rf) rest
 bumpSlotsLe rt d (SRField f : slots) rs rtle le (RSFieldR rf rest) =
@@ -1260,6 +1293,17 @@ bumpAppOk rt d (TCoArr t1 t2 b) req rs sh cl (KCoArr h1 h2 hb) le =
                 (bumpTyOk rt d t2 RNom rs1 sh cl h2 le2)
                 (bumpTyOk rt (Succ d) b req rs2 sh (CLCons cl) hb le)
             )
+bumpAppOk rt d (TCoArrR t1 t2 b) req rs sh cl (KCoArrR h1 h2 hb) le =
+    let rs1 = bumpTy rt d t1 req rs
+        rs2 = bumpTy rt d t2 req rs1
+        le2 = rolesLeTrans (bumpTyMono rt (Succ d) b req rs2) le
+        le1 = rolesLeTrans (bumpTyMono rt d t2 req rs1) le2
+     in BARPlain
+            ( RTCoArrR
+                (bumpTyOk rt d t1 req rs sh cl h1 le1)
+                (bumpTyOk rt d t2 req rs1 sh cl h2 le2)
+                (bumpTyOk rt (Succ d) b req rs2 sh (CLCons cl) hb le)
+            )
 bumpAppOk _ _ TMatchability _ _ _ _ KMatchability _ = BARPlain RTMatchability
 bumpAppOk _ _ (TPrim _) _ _ _ _ KPrim _ = BARPlain RTPrim
 bumpAppOk rt _ (TCon dc) _ _ sh _ (KCon ld) _ = case shapeLookupAny sh ld of
@@ -1340,7 +1384,7 @@ bumpExprOk _ d (EVar x) rs _ cl he le = case he of
         ExRoleGe lr g -> REVar lr g
 bumpExprOk rt d (ELam _ b) rs sh cl (TyLam _ hb _) le =
     RELam (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
-bumpExprOk rt d (ELamR _ b) rs sh cl (TyLamR _ _ hb) le =
+bumpExprOk rt d (ELamR vis _ b) rs sh cl (TyLamR _ _ hb) le =
     RELamR (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
 bumpExprOk rt d (EApp f a) rs sh cl he le =
     let rs1 = bumpExpr rt d f rs
@@ -1364,8 +1408,12 @@ bumpExprOk rt d (ETApp e t) rs sh cl (TyTApp he ht) le =
             (bumpTyOk rt d t RNom rs1 sh cl ht le)
 bumpExprOk rt d (ECoLam _ _ b) rs sh cl (TyCoLam _ _ _ hb) le =
     RECoLam (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
+bumpExprOk rt d (ECoLamR _ _ b) rs sh cl (TyCoLamR _ _ _ hb) le =
+    RECoLamR (bumpExprOk rt (Succ d) b rs sh (CLCons cl) hb le)
 bumpExprOk rt d (ECoApp f _) rs sh cl (TyCoApp hf _) le =
     RECoApp (bumpExprOk rt d f rs sh cl hf le)
+bumpExprOk rt d (ECoAppR f _) rs sh cl (TyCoAppR hf _) le =
+    RECoAppR (bumpExprOk rt d f rs sh cl hf le)
 bumpExprOk rt d (ECast e _) rs sh cl (TyCastPrim he _) le =
     RECast (bumpExprOk rt d e rs sh cl he le)
 bumpExprOk rt d (ECast e _) rs sh cl (TyCast he _ _) le =
@@ -1447,6 +1495,7 @@ bumpSlotsOkXs rt d (x : xs) rs sh cl (SlotsEx hx rest) le =
             (bumpTyOk rt d x RNom rs sh cl hx le1)
             (bumpSlotsOkXs rt d xs rs1 sh cl rest le)
 bumpSlotsOkXs rt d xs rs sh cl (SlotsEq _ rest) le = bumpSlotsOkXs rt d xs rs sh cl rest le
+bumpSlotsOkXs rt d xs rs sh cl (SlotsEqR _ rest) le = bumpSlotsOkXs rt d xs rs sh cl rest le
 bumpSlotsOkXs rt d xs rs sh cl (SlotsField _ rest) le = bumpSlotsOkXs rt d xs rs sh cl rest le
 bumpSlotsOkXs rt d xs rs sh cl (SlotsFieldR _ rest) le = bumpSlotsOkXs rt d xs rs sh cl rest le
 
@@ -1461,6 +1510,7 @@ bumpSlotsOkEs ::
 bumpSlotsOkEs _ _ [] _ _ _ SlotsNil _ = REsNil
 bumpSlotsOkEs rt d es rs sh cl (SlotsEx _ rest) le = bumpSlotsOkEs rt d es rs sh cl rest le
 bumpSlotsOkEs rt d es rs sh cl (SlotsEq _ rest) le = bumpSlotsOkEs rt d es rs sh cl rest le
+bumpSlotsOkEs rt d es rs sh cl (SlotsEqR _ rest) le = bumpSlotsOkEs rt d es rs sh cl rest le
 bumpSlotsOkEs rt d (e : es) rs sh cl (SlotsField he rest) le =
     let rs1 = bumpExpr rt d e rs
         le1 = rolesLeTrans (bumpExprsMono rt d es rs1) le
@@ -1549,6 +1599,15 @@ bumpSlotsOk rt d (SEq (MkEqn l r) : slots) rs sh cl (WfSlotsEq hl hr _ _ rest) l
      in RSEq
             (bumpTyOk rt d l RNom rs sh cl hl le1)
             (bumpTyOk rt d r RNom rs1 sh cl hr le2)
+            (bumpSlotsOk rt d slots rs2 sh cl rest le)
+bumpSlotsOk rt d (SEqR (MkEqn l r) : slots) rs sh cl (WfSlotsEqR hl hr _ _ rest) le =
+    let rs1 = bumpTy rt d l RRep rs
+        rs2 = bumpTy rt d r RRep rs1
+        le2 = rolesLeTrans (bumpSlotsMono rt d slots rs2) le
+        le1 = rolesLeTrans (bumpTyMono rt d r RRep rs1) le2
+     in RSEqR
+            (bumpTyOk rt d l RRep rs sh cl hl le1)
+            (bumpTyOk rt d r RRep rs1 sh cl hr le2)
             (bumpSlotsOk rt d slots rs2 sh cl rest le)
 bumpSlotsOk rt d (SField f : slots) rs sh cl (WfSlotsField hf _ rest) le =
     let rs1 = bumpTy rt d f RRep rs

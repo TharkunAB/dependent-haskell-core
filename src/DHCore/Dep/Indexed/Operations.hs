@@ -23,15 +23,15 @@ positions of both cutoffs. A local binder increments both positions.
 -}
 
 -- | The three replacements at a common target scope.
-data Replacement (s :: Scope) = Replacement (Ty s) (Co s) (Expr s)
+data Replacement (s :: Scope) = Replacement (Ty s) (RArg s) (Expr s)
 
 -- | Forget all finite bounds in a simultaneous replacement.
 forgetReplacement :: forall {s :: Scope}. Replacement s -> R.Repl
-forgetReplacement (Replacement a co e) = R.Repl (forgetTy a) (forgetCo co) (forgetE e)
+forgetReplacement (Replacement a co e) = R.Repl (forgetTy a) (forgetRArg co) (forgetE e)
 
 -- | Move a replacement under a new local binder.
 underBinder :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Replacement (Bounds (Succ d) (Succ n))
-underBinder (Replacement a co e) = Replacement (shiftTy FZ FZ a) (shiftCo FZ FZ co) (shiftE FZ FZ e)
+underBinder (Replacement a co e) = Replacement (shiftTy FZ FZ a) (shiftRArg FZ FZ co) (shiftE FZ FZ e)
 
 -- | Forget the optional remaining finite index.
 forgetPosition :: forall {n :: Nat}. Maybe (Fin n) -> Maybe Nat
@@ -50,7 +50,7 @@ forgetThick cut x = case thickFinView cut x of
 -- | Moving a replacement under a binder commutes with forgetting bounds.
 forgetUnderBinder :: forall {d :: Nat} {n :: Nat}. foreach (s :: Replacement (Bounds d n)) -> forgetReplacement (underBinder s) :~: R.shiftRepl Zero (forgetReplacement s)
 forgetUnderBinder (Replacement a co e) = case forgetShiftTy FZ FZ Refl a of
-    Refl -> case forgetShiftCo FZ FZ Refl co of
+    Refl -> case forgetShiftRArg FZ FZ Refl co of
         Refl -> case forgetShiftE FZ FZ Refl e of Refl -> Refl
 
 -- | The type denoted by an expression in the same telescope.
@@ -58,14 +58,16 @@ reflect :: forall {d :: Nat} {n :: Nat}. Expr (Bounds d n) -> Ty (Bounds d n)
 reflect (EVar i) = TVar i
 reflect (EMatch x0) = TTm (EMatch x0)
 reflect (ELam x0 x1) = TTm (ELam x0 x1)
-reflect (ELamR x0 x1) = TTm (ELamR x0 x1)
+reflect (ELamR x0 x1 x2) = TTm (ELamR x0 x1 x2)
 reflect (EApp x0 x1) = TTm (EApp x0 x1)
 reflect (ETLam x0 x1) = TTm (ETLam x0 x1)
 reflect (ETApp x0 x1) = TTm (ETApp x0 x1)
 reflect (ECoLam x0 x1 x2) = TTm (ECoLam x0 x1 x2)
+reflect (ECoLamR x0 x1 x2) = TTm (ECoLamR x0 x1 x2)
 reflect (EPack x0 x1 x2) = TTm (EPack x0 x1 x2)
 reflect (EUnpackPack x0 x1 x2 x3) = TTm (EUnpackPack x0 x1 x2 x3)
 reflect (ECoApp x0 x1) = TTm (ECoApp x0 x1)
+reflect (ECoAppR x0 x1) = TTm (ECoAppR x0 x1)
 reflect (ECast x0 x1) = TTm (ECast x0 x1)
 reflect (ECastR x0 x1) = TTm (ECastR x0 x1)
 reflect (ECon x0 x1 x2 x3 x4 x5 x6) = reflectCon x0 x1 x2 x3 x4 x5 x6
@@ -90,7 +92,7 @@ reflectConFlag True d i ts _ es = TPro d i ts (reflects es)
 reflectConFlag False d i ts ord es = TTm (ECon d i ts ord [] [] es)
 
 -- | Use the raw slot-tag test to select the promoted constructor form.
-reflectCon :: forall {d :: Nat} {n :: Nat}. Nat -> Nat -> List (Ty (Bounds d n)) -> List R.SlotTag -> List (Ty (Bounds d n)) -> List (Co (Bounds d n)) -> List (Expr (Bounds d n)) -> Ty (Bounds d n)
+reflectCon :: forall {d :: Nat} {n :: Nat}. Nat -> Nat -> List (Ty (Bounds d n)) -> List R.SlotTag -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> Ty (Bounds d n)
 reflectCon d i ts ord [] [] es = reflectConFlag (R.allTagTmLen ord (forgetEs es)) d i ts ord es
 reflectCon d i ts ord (x : xs) kos es = TTm (ECon d i ts ord (x : xs) kos es)
 reflectCon d i ts ord [] (k : kos) es = TTm (ECon d i ts ord [] (k : kos) es)
@@ -101,7 +103,7 @@ forgetReflectFlag True _ _ _ _ es = case forgetReflects es of Refl -> Refl
 forgetReflectFlag False _ _ _ _ _ = Refl
 
 -- | Bounded constructor reflection projects to raw constructor reflection.
-forgetReflectCon :: forall {d :: Nat} {n :: Nat}. foreach (j :: Nat) (i :: Nat) (ts :: List (Ty (Bounds d n))) (ord :: List R.SlotTag) (xs :: List (Ty (Bounds d n))) (kos :: List (Co (Bounds d n))) (es :: List (Expr (Bounds d n))) -> forgetTy (reflectCon j i ts ord xs kos es) :~: R.reflectCon j i (forgetTys ts) ord (forgetTys xs) (forgetCos kos) (forgetEs es)
+forgetReflectCon :: forall {d :: Nat} {n :: Nat}. foreach (j :: Nat) (i :: Nat) (ts :: List (Ty (Bounds d n))) (ord :: List R.SlotTag) (xs :: List (Ty (Bounds d n))) (kos :: List (RArg (Bounds d n))) (es :: List (Expr (Bounds d n))) -> forgetTy (reflectCon j i ts ord xs kos es) :~: R.reflectCon j i (forgetTys ts) ord (forgetTys xs) (forgetRArgs kos) (forgetEs es)
 forgetReflectCon d i ts ord [] [] es = forgetReflectFlag (R.allTagTmLen ord (forgetEs es)) d i ts ord es
 forgetReflectCon _ _ _ _ (_ : _) _ _ = Refl
 forgetReflectCon _ _ _ _ [] (_ : _) _ = Refl
@@ -111,14 +113,16 @@ forgetReflect :: forall {d :: Nat} {n :: Nat}. foreach (e :: Expr (Bounds d n)) 
 forgetReflect (EVar _) = Refl
 forgetReflect (EMatch _) = Refl
 forgetReflect (ELam _ _) = Refl
-forgetReflect (ELamR _ _) = Refl
+forgetReflect (ELamR _ _ _) = Refl
 forgetReflect (EApp _ _) = Refl
 forgetReflect (ETLam _ _) = Refl
 forgetReflect (ETApp _ _) = Refl
 forgetReflect (ECoLam _ _ _) = Refl
+forgetReflect (ECoLamR _ _ _) = Refl
 forgetReflect (EPack _ _ _) = Refl
 forgetReflect (EUnpackPack _ _ _ _) = Refl
 forgetReflect (ECoApp _ _) = Refl
+forgetReflect (ECoAppR _ _) = Refl
 forgetReflect (ECast _ _) = Refl
 forgetReflect (ECastR _ _) = Refl
 forgetReflect (ECon x0 x1 x2 x3 x4 x5 x6) = forgetReflectCon x0 x1 x2 x3 x4 x5 x6
@@ -139,7 +143,15 @@ forgetReflects (e : es) = case forgetReflect e of Refl -> case forgetReflects es
 
 -- | A coherent replacement uses the same expression at its type and term positions.
 cohReplacement :: forall {d :: Nat} {n :: Nat}. Co (Bounds d n) -> Expr (Bounds d n) -> Replacement (Bounds d n)
-cohReplacement co e = Replacement (reflect e) co e
+cohReplacement co e = Replacement (reflect e) (RANom co) e
+
+-- | A coherent replacement retains the role of the supplied evidence.
+cohEvidence :: forall {d :: Nat} {n :: Nat}. RArg (Bounds d n) -> Expr (Bounds d n) -> Replacement (Bounds d n)
+cohEvidence w e = Replacement (reflect e) w e
+
+-- | Forgetting a coherent replacement preserves its evidence role.
+forgetCohEvidence :: forall {d :: Nat} {n :: Nat}. foreach (w :: RArg (Bounds d n)) (e :: Expr (Bounds d n)) -> forgetReplacement (cohEvidence w e) :~: R.cohEvidence (forgetRArg w) (forgetE e)
+forgetCohEvidence _ e = case forgetReflect e of Refl -> Refl
 
 -- | The bounded coherence constructor agrees with the raw constructor.
 forgetCohReplacement :: forall {d :: Nat} {n :: Nat}. foreach (co :: Co (Bounds d n)) (e :: Expr (Bounds d n)) -> forgetReplacement (cohReplacement co e) :~: R.cohRepl (forgetCo co) (forgetE e)
@@ -160,7 +172,9 @@ forgetReplaceTy _ (Just _) = Refl
 
 -- | Replace a removed Co variable, or keep its adjusted position.
 replaceCo :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Maybe (Fin d) -> Co (Bounds d n)
-replaceCo (Replacement _ a _) Nothing = a
+replaceCo (Replacement _ (RANom k) _) Nothing = k
+replaceCo (Replacement _ (RARep r) _) Nothing = CoRefl (TAll (TTm (EMatch R.Unmatchable)) KType (TArr (TTm (EMatch R.Unmatchable)) (TVar FZ) (TVar FZ)))
+replaceCo (Replacement _ (RAPhant _ _) _) Nothing = CoRefl (TAll (TTm (EMatch R.Unmatchable)) KType (TArr (TTm (EMatch R.Unmatchable)) (TVar FZ) (TVar FZ)))
 replaceCo _ (Just i) = CoVar i
 
 -- | The bounded replacement agrees with its raw variable equation.
@@ -168,8 +182,27 @@ forgetReplaceCo ::
     forall {d :: Nat} {n :: Nat}.
     foreach (s :: Replacement (Bounds d n)) (p :: Maybe (Fin d)) ->
     forgetCo (replaceCo s p) :~: R.substCoVar (forgetReplacement s) (forgetPosition p)
-forgetReplaceCo (Replacement _ _ _) Nothing = Refl
+forgetReplaceCo (Replacement _ (RANom k) _) Nothing = Refl
+forgetReplaceCo (Replacement _ (RARep r) _) Nothing = Refl
+forgetReplaceCo (Replacement _ (RAPhant _ _) _) Nothing = Refl
 forgetReplaceCo _ (Just _) = Refl
+
+-- | Replace a removed RCo variable, or keep its adjusted position.
+replaceRCo :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Maybe (Fin d) -> RCo (Bounds d n)
+replaceRCo (Replacement _ (RANom k) _) Nothing = RCoSub k
+replaceRCo (Replacement _ (RARep r) _) Nothing = r
+replaceRCo (Replacement _ (RAPhant _ _) _) Nothing = RCoSub (CoRefl (TAll (TTm (EMatch R.Unmatchable)) KType (TArr (TTm (EMatch R.Unmatchable)) (TVar FZ) (TVar FZ))))
+replaceRCo _ (Just i) = RCoVar i
+
+-- | The bounded replacement agrees with its raw variable equation.
+forgetReplaceRCo ::
+    forall {d :: Nat} {n :: Nat}.
+    foreach (s :: Replacement (Bounds d n)) (p :: Maybe (Fin d)) ->
+    forgetRCo (replaceRCo s p) :~: R.substRCoVar (forgetReplacement s) (forgetPosition p)
+forgetReplaceRCo (Replacement _ (RANom k) _) Nothing = Refl
+forgetReplaceRCo (Replacement _ (RARep r) _) Nothing = Refl
+forgetReplaceRCo (Replacement _ (RAPhant _ _) _) Nothing = Refl
+forgetReplaceRCo _ (Just _) = Refl
 
 -- | Replace a removed Expr variable, or keep its adjusted position.
 replaceE :: forall {d :: Nat} {n :: Nat}. Replacement (Bounds d n) -> Maybe (Fin n) -> Expr (Bounds d n)
@@ -200,6 +233,7 @@ shiftTy c t (TAll x0 x1 x2) = (TAll (shiftTy c t x0) (shiftK c t x1) (shiftTy (F
 shiftTy c t (TExists x0 x1 x2) = (TExists x0 (shiftK c t x1) (shiftTy (FS c) (FS t) x2))
 shiftTy c t (TPi x0 x1 x2) = (TPi x0 (shiftTy c t x1) (shiftTy (FS c) (FS t) x2))
 shiftTy c t (TCoArr x0 x1 x2) = (TCoArr (shiftTy c t x0) (shiftTy c t x1) (shiftTy (FS c) (FS t) x2))
+shiftTy c t (TCoArrR x0 x1 x2) = (TCoArrR (shiftTy c t x0) (shiftTy c t x1) (shiftTy (FS c) (FS t) x2))
 shiftTy _ _ (TCon x0) = (TCon x0)
 shiftTy _ _ (TPrim x0) = (TPrim x0)
 shiftTy c t (TApp x0 x1) = (TApp (shiftTy c t x0) (shiftTy c t x1))
@@ -220,11 +254,11 @@ shiftCo c t (CoAppR x0) = (CoAppR (shiftCo c t x0))
 shiftCo c t (CoPro x0 x1 x2 x3) = (CoPro x0 x1 (shiftTys c t x2) (shiftCos c t x3))
 shiftCo c t (CoStep x0 x1) = (CoStep (shiftE c t x0) (shiftE c t x1))
 shiftCo c t (CoNth x0 x1) = (CoNth x0 (shiftCo c t x1))
-shiftCo c t (CoField x0 x1 x2 x3 x4 x5) = (CoField x0 x1 (shiftTys c t x2) (shiftCos c t x3) (shiftEs c t x4) (shiftCo c t x5))
+shiftCo c t (CoField x0 x1 x2 x3 x4 x5) = (CoField x0 x1 (shiftTys c t x2) (shiftRArgs c t x3) (shiftEs c t x4) (shiftCo c t x5))
 shiftCo c t (CoCall x0 x1) = (CoCall (shiftE c t x0) (shiftCos c t x1))
 shiftCo c t (CoCase x0 x1 x2) = (CoCase (shiftCo c t x0) (shiftCo c t x1) (shiftCos c t x2))
 shiftCo c t (CoCaseR x0 x1 x2 x3 x4 x5) = (CoCaseR (shiftCo c t x0) (shiftCo c t x1) (shiftCo c t x2) (shiftCo c t x3) (shiftCo c t x4) (shiftCos c t x5))
-shiftCo c t (CoFieldR x0 x1 x2 x3 x4 x5) = (CoFieldR x0 x1 (shiftTys c t x2) (shiftCos c t x3) (shiftEs c t x4) (shiftRCo c t x5))
+shiftCo c t (CoFieldR x0 x1 x2 x3 x4 x5) = (CoFieldR x0 x1 (shiftTys c t x2) (shiftRArgs c t x3) (shiftEs c t x4) (shiftRCo c t x5))
 shiftCo c t (CoCoArrL x0) = (CoCoArrL (shiftRCo c t x0))
 shiftCo c t (CoCoArrR x0) = (CoCoArrR (shiftRCo c t x0))
 shiftCo c t (CoAllDom x0) = (CoAllDom (shiftRCo c t x0))
@@ -239,9 +273,11 @@ shiftCo c t (CoDom x0) = (CoDom (shiftCo c t x0))
 shiftCo c t (CoCod x0) = (CoCod (shiftCo c t x0))
 shiftCo c t (CoInst x0 x1) = (CoInst (shiftCo c t x0) (shiftTy c t x1))
 shiftCo c t (CoGRefl x0 x1) = (CoGRefl (shiftTy c t x0) (shiftCo c t x1))
+shiftCo c t (CoGReflFun x0 x1) = (CoGReflFun (shiftTy c t x0) (shiftRCo c t x1))
 
 -- | Shift a bounded RCo.
 shiftRCo :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> RCo (Bounds d n) -> RCo (Bounds (Succ d) (Succ n))
+shiftRCo c _ (RCoVar x) = RCoVar (shiftFinAt c x)
 shiftRCo c t (RCoRefl x0) = (RCoRefl (shiftTy c t x0))
 shiftRCo c t (RCoSym x0) = (RCoSym (shiftRCo c t x0))
 shiftRCo c t (RCoTrans x0 x1) = (RCoTrans (shiftRCo c t x0) (shiftRCo c t x1))
@@ -264,7 +300,10 @@ shiftRCo c t (RCoFunInst x0 x1) = (RCoFunInst (shiftRCo c t x0) (shiftE c t x1))
 shiftRCo c t (RCoPiDom x0) = (RCoPiDom (shiftRCo c t x0))
 shiftRCo c t (RCoInstR x0 x1) = (RCoInstR (shiftRCo c t x0) (shiftE c t x1))
 shiftRCo c t (RCoCoInst x0 x1) = (RCoCoInst (shiftRCo c t x0) (shiftCo c t x1))
-shiftRCo c t (RCoField x0 x1 x2 x3 x4 x5) = (RCoField x0 x1 (shiftTys c t x2) (shiftCos c t x3) (shiftEs c t x4) (shiftRCo c t x5))
+shiftRCo c t (RCoRCoArrL x0) = (RCoRCoArrL (shiftRCo c t x0))
+shiftRCo c t (RCoRCoArrR x0) = (RCoRCoArrR (shiftRCo c t x0))
+shiftRCo c t (RCoRCoInst x0 x1) = (RCoRCoInst (shiftRCo c t x0) (shiftRCo c t x1))
+shiftRCo c t (RCoField x0 x1 x2 x3 x4 x5) = (RCoField x0 x1 (shiftTys c t x2) (shiftRArgs c t x3) (shiftEs c t x4) (shiftRCo c t x5))
 
 -- | Shift a bounded RArg.
 shiftRArg :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> RArg (Bounds d n) -> RArg (Bounds (Succ d) (Succ n))
@@ -277,17 +316,19 @@ shiftE :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Expr (Bo
 shiftE _ t (EVar x) = EVar (shiftFinAt t x)
 shiftE _ _ (EMatch x0) = (EMatch x0)
 shiftE c t (ELam x0 x1) = (ELam (shiftTy c t x0) (shiftE (FS c) (FS t) x1))
-shiftE c t (ELamR x0 x1) = (ELamR (shiftTy c t x0) (shiftE (FS c) (FS t) x1))
+shiftE c t (ELamR x0 x1 x2) = (ELamR x0 (shiftTy c t x1) (shiftE (FS c) (FS t) x2))
 shiftE c t (EApp x0 x1) = (EApp (shiftE c t x0) (shiftE c t x1))
 shiftE c t (ETLam x0 x1) = (ETLam (shiftK c t x0) (shiftE (FS c) (FS t) x1))
 shiftE c t (ETApp x0 x1) = (ETApp (shiftE c t x0) (shiftTy c t x1))
 shiftE c t (ECoLam x0 x1 x2) = (ECoLam (shiftTy c t x0) (shiftTy c t x1) (shiftE (FS c) (FS t) x2))
+shiftE c t (ECoLamR x0 x1 x2) = (ECoLamR (shiftTy c t x0) (shiftTy c t x1) (shiftE (FS c) (FS t) x2))
 shiftE c t (EPack x0 x1 x2) = (EPack (shiftTy c t x0) (shiftTy c t x1) (shiftE c t x2))
 shiftE c t (EUnpackPack x0 x1 x2 x3) = (EUnpackPack (shiftTy c t x0) (shiftTy c t x1) (shiftE c t x2) (shiftE (FS (FS c)) (FS (FS t)) x3))
 shiftE c t (ECoApp x0 x1) = (ECoApp (shiftE c t x0) (shiftCo c t x1))
+shiftE c t (ECoAppR x0 x1) = (ECoAppR (shiftE c t x0) (shiftRCo c t x1))
 shiftE c t (ECast x0 x1) = (ECast (shiftE c t x0) (shiftCo c t x1))
 shiftE c t (ECastR x0 x1) = (ECastR (shiftE c t x0) (shiftRCo c t x1))
-shiftE c t (ECon x0 x1 x2 x3 x4 x5 x6) = (ECon x0 x1 (shiftTys c t x2) x3 (shiftTys c t x4) (shiftCos c t x5) (shiftEs c t x6))
+shiftE c t (ECon x0 x1 x2 x3 x4 x5 x6) = (ECon x0 x1 (shiftTys c t x2) x3 (shiftTys c t x4) (shiftRArgs c t x5) (shiftEs c t x6))
 shiftE c t (ECaseLit x0 x1 x2 x3 x4) = (ECaseLit (shiftE c t x0) (shiftTy c t x1) x2 (shiftEs (FS c) (FS t) x3) (shiftE (FS c) (FS t) x4))
 shiftE c t (ECase x0 x1 x2) = (ECase (shiftE c t x0) (shiftTy c t x1) (shiftEs c t x2))
 shiftE c t (ECaseMatch x0 x1 x2 x3) = (ECaseMatch (shiftE c t x0) (shiftTy c t x1) (shiftE c t x2) (shiftE c t x3))
@@ -352,6 +393,10 @@ forgetShiftTy c t Refl (TCoArr x0 x1 x2) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftTy c t Refl x1 of
         Refl -> case forgetShiftTy (FS c) (FS t) Refl x2 of
             Refl -> Refl
+forgetShiftTy c t Refl (TCoArrR x0 x1 x2) = case forgetShiftTy c t Refl x0 of
+    Refl -> case forgetShiftTy c t Refl x1 of
+        Refl -> case forgetShiftTy (FS c) (FS t) Refl x2 of
+            Refl -> Refl
 forgetShiftTy _ _ _ (TCon _) = Refl
 forgetShiftTy _ _ _ (TPrim _) = Refl
 forgetShiftTy c t Refl (TApp x0 x1) = case forgetShiftTy c t Refl x0 of
@@ -395,7 +440,7 @@ forgetShiftCo c t Refl (CoStep x0 x1) = case forgetShiftE c t Refl x0 of
 forgetShiftCo c t Refl (CoNth _ x1) = case forgetShiftCo c t Refl x1 of
     Refl -> Refl
 forgetShiftCo c t Refl (CoField _ _ x2 x3 x4 x5) = case forgetShiftTys c t Refl x2 of
-    Refl -> case forgetShiftCos c t Refl x3 of
+    Refl -> case forgetShiftRArgs c t Refl x3 of
         Refl -> case forgetShiftEs c t Refl x4 of
             Refl -> case forgetShiftCo c t Refl x5 of
                 Refl -> Refl
@@ -414,7 +459,7 @@ forgetShiftCo c t Refl (CoCaseR x0 x1 x2 x3 x4 x5) = case forgetShiftCo c t Refl
                     Refl -> case forgetShiftCos c t Refl x5 of
                         Refl -> Refl
 forgetShiftCo c t Refl (CoFieldR _ _ x2 x3 x4 x5) = case forgetShiftTys c t Refl x2 of
-    Refl -> case forgetShiftCos c t Refl x3 of
+    Refl -> case forgetShiftRArgs c t Refl x3 of
         Refl -> case forgetShiftEs c t Refl x4 of
             Refl -> case forgetShiftRCo c t Refl x5 of
                 Refl -> Refl
@@ -458,9 +503,14 @@ forgetShiftCo c t Refl (CoInst x0 x1) = case forgetShiftCo c t Refl x0 of
 forgetShiftCo c t Refl (CoGRefl x0 x1) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftCo c t Refl x1 of
         Refl -> Refl
+forgetShiftCo c t Refl (CoGReflFun x0 x1) = case forgetShiftTy c t Refl x0 of
+    Refl -> case forgetShiftRCo c t Refl x1 of
+        Refl -> Refl
 
 -- | Shift and then forget the bounds, or shift the raw syntax.
 forgetShiftRCo :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (v :: RCo (Bounds d n)) -> forgetRCo (shiftRCo c t v) :~: R.shiftRCo (finToNat t) (forgetRCo v)
+forgetShiftRCo c t Refl (RCoVar x) = case finToNatShift c x of
+    Refl -> Refl
 forgetShiftRCo c t Refl (RCoRefl x0) = case forgetShiftTy c t Refl x0 of
     Refl -> Refl
 forgetShiftRCo c t Refl (RCoSym x0) = case forgetShiftRCo c t Refl x0 of
@@ -519,8 +569,15 @@ forgetShiftRCo c t Refl (RCoInstR x0 x1) = case forgetShiftRCo c t Refl x0 of
 forgetShiftRCo c t Refl (RCoCoInst x0 x1) = case forgetShiftRCo c t Refl x0 of
     Refl -> case forgetShiftCo c t Refl x1 of
         Refl -> Refl
+forgetShiftRCo c t Refl (RCoRCoArrL x0) = case forgetShiftRCo c t Refl x0 of
+    Refl -> Refl
+forgetShiftRCo c t Refl (RCoRCoArrR x0) = case forgetShiftRCo c t Refl x0 of
+    Refl -> Refl
+forgetShiftRCo c t Refl (RCoRCoInst x0 x1) = case forgetShiftRCo c t Refl x0 of
+    Refl -> case forgetShiftRCo c t Refl x1 of
+        Refl -> Refl
 forgetShiftRCo c t Refl (RCoField _ _ x2 x3 x4 x5) = case forgetShiftTys c t Refl x2 of
-    Refl -> case forgetShiftCos c t Refl x3 of
+    Refl -> case forgetShiftRArgs c t Refl x3 of
         Refl -> case forgetShiftEs c t Refl x4 of
             Refl -> case forgetShiftRCo c t Refl x5 of
                 Refl -> Refl
@@ -543,8 +600,8 @@ forgetShiftE _ _ _ (EMatch _) = Refl
 forgetShiftE c t Refl (ELam x0 x1) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftE (FS c) (FS t) Refl x1 of
         Refl -> Refl
-forgetShiftE c t Refl (ELamR x0 x1) = case forgetShiftTy c t Refl x0 of
-    Refl -> case forgetShiftE (FS c) (FS t) Refl x1 of
+forgetShiftE c t Refl (ELamR _ x1 x2) = case forgetShiftTy c t Refl x1 of
+    Refl -> case forgetShiftE (FS c) (FS t) Refl x2 of
         Refl -> Refl
 forgetShiftE c t Refl (EApp x0 x1) = case forgetShiftE c t Refl x0 of
     Refl -> case forgetShiftE c t Refl x1 of
@@ -556,6 +613,10 @@ forgetShiftE c t Refl (ETApp x0 x1) = case forgetShiftE c t Refl x0 of
     Refl -> case forgetShiftTy c t Refl x1 of
         Refl -> Refl
 forgetShiftE c t Refl (ECoLam x0 x1 x2) = case forgetShiftTy c t Refl x0 of
+    Refl -> case forgetShiftTy c t Refl x1 of
+        Refl -> case forgetShiftE (FS c) (FS t) Refl x2 of
+            Refl -> Refl
+forgetShiftE c t Refl (ECoLamR x0 x1 x2) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftTy c t Refl x1 of
         Refl -> case forgetShiftE (FS c) (FS t) Refl x2 of
             Refl -> Refl
@@ -571,6 +632,9 @@ forgetShiftE c t Refl (EUnpackPack x0 x1 x2 x3) = case forgetShiftTy c t Refl x0
 forgetShiftE c t Refl (ECoApp x0 x1) = case forgetShiftE c t Refl x0 of
     Refl -> case forgetShiftCo c t Refl x1 of
         Refl -> Refl
+forgetShiftE c t Refl (ECoAppR x0 x1) = case forgetShiftE c t Refl x0 of
+    Refl -> case forgetShiftRCo c t Refl x1 of
+        Refl -> Refl
 forgetShiftE c t Refl (ECast x0 x1) = case forgetShiftE c t Refl x0 of
     Refl -> case forgetShiftCo c t Refl x1 of
         Refl -> Refl
@@ -579,7 +643,7 @@ forgetShiftE c t Refl (ECastR x0 x1) = case forgetShiftE c t Refl x0 of
         Refl -> Refl
 forgetShiftE c t Refl (ECon _ _ x2 _ x4 x5 x6) = case forgetShiftTys c t Refl x2 of
     Refl -> case forgetShiftTys c t Refl x4 of
-        Refl -> case forgetShiftCos c t Refl x5 of
+        Refl -> case forgetShiftRArgs c t Refl x5 of
             Refl -> case forgetShiftEs c t Refl x6 of
                 Refl -> Refl
 forgetShiftE c t Refl (ECaseLit x0 x1 _ x3 x4) = case forgetShiftE c t Refl x0 of
@@ -660,6 +724,7 @@ substTy c t s (TAll x0 x1 x2) = (TAll (substTy c t s x0) (substK c t s x1) (subs
 substTy c t s (TExists x0 x1 x2) = (TExists x0 (substK c t s x1) (substTy (FS c) (FS t) (underBinder s) x2))
 substTy c t s (TPi x0 x1 x2) = (TPi x0 (substTy c t s x1) (substTy (FS c) (FS t) (underBinder s) x2))
 substTy c t s (TCoArr x0 x1 x2) = (TCoArr (substTy c t s x0) (substTy c t s x1) (substTy (FS c) (FS t) (underBinder s) x2))
+substTy c t s (TCoArrR x0 x1 x2) = (TCoArrR (substTy c t s x0) (substTy c t s x1) (substTy (FS c) (FS t) (underBinder s) x2))
 substTy _ _ _ (TCon x0) = (TCon x0)
 substTy _ _ _ (TPrim x0) = (TPrim x0)
 substTy c t s (TApp x0 x1) = (TApp (substTy c t s x0) (substTy c t s x1))
@@ -680,11 +745,11 @@ substCo c t s (CoAppR x0) = (CoAppR (substCo c t s x0))
 substCo c t s (CoPro x0 x1 x2 x3) = (CoPro x0 x1 (substTys c t s x2) (substCos c t s x3))
 substCo c t s (CoStep x0 x1) = (CoStep (substE c t s x0) (substE c t s x1))
 substCo c t s (CoNth x0 x1) = (CoNth x0 (substCo c t s x1))
-substCo c t s (CoField x0 x1 x2 x3 x4 x5) = (CoField x0 x1 (substTys c t s x2) (substCos c t s x3) (substEs c t s x4) (substCo c t s x5))
+substCo c t s (CoField x0 x1 x2 x3 x4 x5) = (CoField x0 x1 (substTys c t s x2) (substRArgs c t s x3) (substEs c t s x4) (substCo c t s x5))
 substCo c t s (CoCall x0 x1) = (CoCall (substE c t s x0) (substCos c t s x1))
 substCo c t s (CoCase x0 x1 x2) = (CoCase (substCo c t s x0) (substCo c t s x1) (substCos c t s x2))
 substCo c t s (CoCaseR x0 x1 x2 x3 x4 x5) = (CoCaseR (substCo c t s x0) (substCo c t s x1) (substCo c t s x2) (substCo c t s x3) (substCo c t s x4) (substCos c t s x5))
-substCo c t s (CoFieldR x0 x1 x2 x3 x4 x5) = (CoFieldR x0 x1 (substTys c t s x2) (substCos c t s x3) (substEs c t s x4) (substRCo c t s x5))
+substCo c t s (CoFieldR x0 x1 x2 x3 x4 x5) = (CoFieldR x0 x1 (substTys c t s x2) (substRArgs c t s x3) (substEs c t s x4) (substRCo c t s x5))
 substCo c t s (CoCoArrL x0) = (CoCoArrL (substRCo c t s x0))
 substCo c t s (CoCoArrR x0) = (CoCoArrR (substRCo c t s x0))
 substCo c t s (CoAllDom x0) = (CoAllDom (substRCo c t s x0))
@@ -699,9 +764,11 @@ substCo c t s (CoDom x0) = (CoDom (substCo c t s x0))
 substCo c t s (CoCod x0) = (CoCod (substCo c t s x0))
 substCo c t s (CoInst x0 x1) = (CoInst (substCo c t s x0) (substTy c t s x1))
 substCo c t s (CoGRefl x0 x1) = (CoGRefl (substTy c t s x0) (substCo c t s x1))
+substCo c t s (CoGReflFun x0 x1) = (CoGReflFun (substTy c t s x0) (substRCo c t s x1))
 
 -- | Subst a bounded RCo.
 substRCo :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> RCo (Bounds (Succ d) (Succ n)) -> RCo (Bounds d n)
+substRCo c _ s (RCoVar x) = replaceRCo s (thickFin c x)
 substRCo c t s (RCoRefl x0) = (RCoRefl (substTy c t s x0))
 substRCo c t s (RCoSym x0) = (RCoSym (substRCo c t s x0))
 substRCo c t s (RCoTrans x0 x1) = (RCoTrans (substRCo c t s x0) (substRCo c t s x1))
@@ -724,7 +791,10 @@ substRCo c t s (RCoFunInst x0 x1) = (RCoFunInst (substRCo c t s x0) (substE c t 
 substRCo c t s (RCoPiDom x0) = (RCoPiDom (substRCo c t s x0))
 substRCo c t s (RCoInstR x0 x1) = (RCoInstR (substRCo c t s x0) (substE c t s x1))
 substRCo c t s (RCoCoInst x0 x1) = (RCoCoInst (substRCo c t s x0) (substCo c t s x1))
-substRCo c t s (RCoField x0 x1 x2 x3 x4 x5) = (RCoField x0 x1 (substTys c t s x2) (substCos c t s x3) (substEs c t s x4) (substRCo c t s x5))
+substRCo c t s (RCoRCoArrL x0) = (RCoRCoArrL (substRCo c t s x0))
+substRCo c t s (RCoRCoArrR x0) = (RCoRCoArrR (substRCo c t s x0))
+substRCo c t s (RCoRCoInst x0 x1) = (RCoRCoInst (substRCo c t s x0) (substRCo c t s x1))
+substRCo c t s (RCoField x0 x1 x2 x3 x4 x5) = (RCoField x0 x1 (substTys c t s x2) (substRArgs c t s x3) (substEs c t s x4) (substRCo c t s x5))
 
 -- | Subst a bounded RArg.
 substRArg :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacement (Bounds d n) -> RArg (Bounds (Succ d) (Succ n)) -> RArg (Bounds d n)
@@ -737,17 +807,19 @@ substE :: forall {d :: Nat} {n :: Nat}. Fin (Succ d) -> Fin (Succ n) -> Replacem
 substE _ t s (EVar x) = replaceE s (thickFin t x)
 substE _ _ _ (EMatch x0) = (EMatch x0)
 substE c t s (ELam x0 x1) = (ELam (substTy c t s x0) (substE (FS c) (FS t) (underBinder s) x1))
-substE c t s (ELamR x0 x1) = (ELamR (substTy c t s x0) (substE (FS c) (FS t) (underBinder s) x1))
+substE c t s (ELamR x0 x1 x2) = (ELamR x0 (substTy c t s x1) (substE (FS c) (FS t) (underBinder s) x2))
 substE c t s (EApp x0 x1) = (EApp (substE c t s x0) (substE c t s x1))
 substE c t s (ETLam x0 x1) = (ETLam (substK c t s x0) (substE (FS c) (FS t) (underBinder s) x1))
 substE c t s (ETApp x0 x1) = (ETApp (substE c t s x0) (substTy c t s x1))
 substE c t s (ECoLam x0 x1 x2) = (ECoLam (substTy c t s x0) (substTy c t s x1) (substE (FS c) (FS t) (underBinder s) x2))
+substE c t s (ECoLamR x0 x1 x2) = (ECoLamR (substTy c t s x0) (substTy c t s x1) (substE (FS c) (FS t) (underBinder s) x2))
 substE c t s (EPack x0 x1 x2) = (EPack (substTy c t s x0) (substTy c t s x1) (substE c t s x2))
 substE c t s (EUnpackPack x0 x1 x2 x3) = (EUnpackPack (substTy c t s x0) (substTy c t s x1) (substE c t s x2) (substE (FS (FS c)) (FS (FS t)) (underBinder (underBinder s)) x3))
 substE c t s (ECoApp x0 x1) = (ECoApp (substE c t s x0) (substCo c t s x1))
+substE c t s (ECoAppR x0 x1) = (ECoAppR (substE c t s x0) (substRCo c t s x1))
 substE c t s (ECast x0 x1) = (ECast (substE c t s x0) (substCo c t s x1))
 substE c t s (ECastR x0 x1) = (ECastR (substE c t s x0) (substRCo c t s x1))
-substE c t s (ECon x0 x1 x2 x3 x4 x5 x6) = (ECon x0 x1 (substTys c t s x2) x3 (substTys c t s x4) (substCos c t s x5) (substEs c t s x6))
+substE c t s (ECon x0 x1 x2 x3 x4 x5 x6) = (ECon x0 x1 (substTys c t s x2) x3 (substTys c t s x4) (substRArgs c t s x5) (substEs c t s x6))
 substE c t s (ECaseLit x0 x1 x2 x3 x4) = (ECaseLit (substE c t s x0) (substTy c t s x1) x2 (substEs (FS c) (FS t) (underBinder s) x3) (substE (FS c) (FS t) (underBinder s) x4))
 substE c t s (ECase x0 x1 x2) = (ECase (substE c t s x0) (substTy c t s x1) (substEs c t s x2))
 substE c t s (ECaseMatch x0 x1 x2 x3) = (ECaseMatch (substE c t s x0) (substTy c t s x1) (substE c t s x2) (substE c t s x3))
@@ -818,6 +890,11 @@ forgetSubstTy c t Refl s (TCoArr x0 x1 x2) = case forgetSubstTy c t Refl s x0 of
         Refl -> case forgetSubstTy (FS c) (FS t) Refl (underBinder s) x2 of
             Refl -> case forgetUnderBinder s of
                 Refl -> Refl
+forgetSubstTy c t Refl s (TCoArrR x0 x1 x2) = case forgetSubstTy c t Refl s x0 of
+    Refl -> case forgetSubstTy c t Refl s x1 of
+        Refl -> case forgetSubstTy (FS c) (FS t) Refl (underBinder s) x2 of
+            Refl -> case forgetUnderBinder s of
+                Refl -> Refl
 forgetSubstTy _ _ _ _ (TCon _) = Refl
 forgetSubstTy _ _ _ _ (TPrim _) = Refl
 forgetSubstTy c t Refl s (TApp x0 x1) = case forgetSubstTy c t Refl s x0 of
@@ -862,7 +939,7 @@ forgetSubstCo c t Refl s (CoStep x0 x1) = case forgetSubstE c t Refl s x0 of
 forgetSubstCo c t Refl s (CoNth _ x1) = case forgetSubstCo c t Refl s x1 of
     Refl -> Refl
 forgetSubstCo c t Refl s (CoField _ _ x2 x3 x4 x5) = case forgetSubstTys c t Refl s x2 of
-    Refl -> case forgetSubstCos c t Refl s x3 of
+    Refl -> case forgetSubstRArgs c t Refl s x3 of
         Refl -> case forgetSubstEs c t Refl s x4 of
             Refl -> case forgetSubstCo c t Refl s x5 of
                 Refl -> Refl
@@ -881,7 +958,7 @@ forgetSubstCo c t Refl s (CoCaseR x0 x1 x2 x3 x4 x5) = case forgetSubstCo c t Re
                     Refl -> case forgetSubstCos c t Refl s x5 of
                         Refl -> Refl
 forgetSubstCo c t Refl s (CoFieldR _ _ x2 x3 x4 x5) = case forgetSubstTys c t Refl s x2 of
-    Refl -> case forgetSubstCos c t Refl s x3 of
+    Refl -> case forgetSubstRArgs c t Refl s x3 of
         Refl -> case forgetSubstEs c t Refl s x4 of
             Refl -> case forgetSubstRCo c t Refl s x5 of
                 Refl -> Refl
@@ -929,9 +1006,15 @@ forgetSubstCo c t Refl s (CoInst x0 x1) = case forgetSubstCo c t Refl s x0 of
 forgetSubstCo c t Refl s (CoGRefl x0 x1) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstCo c t Refl s x1 of
         Refl -> Refl
+forgetSubstCo c t Refl s (CoGReflFun x0 x1) = case forgetSubstTy c t Refl s x0 of
+    Refl -> case forgetSubstRCo c t Refl s x1 of
+        Refl -> Refl
 
 -- | Subst and then forget the bounds, or subst the raw syntax.
 forgetSubstRCo :: forall {d :: Nat} {n :: Nat}. foreach (c :: Fin (Succ d)) (t :: Fin (Succ n)) -> finToNat c :~: finToNat t -> foreach (s :: Replacement (Bounds d n)) (v :: RCo (Bounds (Succ d) (Succ n))) -> forgetRCo (substRCo c t s v) :~: R.substRCo (finToNat t) (forgetReplacement s) (forgetRCo v)
+forgetSubstRCo c t Refl s (RCoVar x) = case forgetThick c x of
+    Refl -> case forgetReplaceRCo s (thickFin c x) of
+        Refl -> Refl
 forgetSubstRCo c t Refl s (RCoRefl x0) = case forgetSubstTy c t Refl s x0 of
     Refl -> Refl
 forgetSubstRCo c t Refl s (RCoSym x0) = case forgetSubstRCo c t Refl s x0 of
@@ -993,8 +1076,15 @@ forgetSubstRCo c t Refl s (RCoInstR x0 x1) = case forgetSubstRCo c t Refl s x0 o
 forgetSubstRCo c t Refl s (RCoCoInst x0 x1) = case forgetSubstRCo c t Refl s x0 of
     Refl -> case forgetSubstCo c t Refl s x1 of
         Refl -> Refl
+forgetSubstRCo c t Refl s (RCoRCoArrL x0) = case forgetSubstRCo c t Refl s x0 of
+    Refl -> Refl
+forgetSubstRCo c t Refl s (RCoRCoArrR x0) = case forgetSubstRCo c t Refl s x0 of
+    Refl -> Refl
+forgetSubstRCo c t Refl s (RCoRCoInst x0 x1) = case forgetSubstRCo c t Refl s x0 of
+    Refl -> case forgetSubstRCo c t Refl s x1 of
+        Refl -> Refl
 forgetSubstRCo c t Refl s (RCoField _ _ x2 x3 x4 x5) = case forgetSubstTys c t Refl s x2 of
-    Refl -> case forgetSubstCos c t Refl s x3 of
+    Refl -> case forgetSubstRArgs c t Refl s x3 of
         Refl -> case forgetSubstEs c t Refl s x4 of
             Refl -> case forgetSubstRCo c t Refl s x5 of
                 Refl -> Refl
@@ -1019,8 +1109,8 @@ forgetSubstE c t Refl s (ELam x0 x1) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstE (FS c) (FS t) Refl (underBinder s) x1 of
         Refl -> case forgetUnderBinder s of
             Refl -> Refl
-forgetSubstE c t Refl s (ELamR x0 x1) = case forgetSubstTy c t Refl s x0 of
-    Refl -> case forgetSubstE (FS c) (FS t) Refl (underBinder s) x1 of
+forgetSubstE c t Refl s (ELamR _ x1 x2) = case forgetSubstTy c t Refl s x1 of
+    Refl -> case forgetSubstE (FS c) (FS t) Refl (underBinder s) x2 of
         Refl -> case forgetUnderBinder s of
             Refl -> Refl
 forgetSubstE c t Refl s (EApp x0 x1) = case forgetSubstE c t Refl s x0 of
@@ -1034,6 +1124,11 @@ forgetSubstE c t Refl s (ETApp x0 x1) = case forgetSubstE c t Refl s x0 of
     Refl -> case forgetSubstTy c t Refl s x1 of
         Refl -> Refl
 forgetSubstE c t Refl s (ECoLam x0 x1 x2) = case forgetSubstTy c t Refl s x0 of
+    Refl -> case forgetSubstTy c t Refl s x1 of
+        Refl -> case forgetSubstE (FS c) (FS t) Refl (underBinder s) x2 of
+            Refl -> case forgetUnderBinder s of
+                Refl -> Refl
+forgetSubstE c t Refl s (ECoLamR x0 x1 x2) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstTy c t Refl s x1 of
         Refl -> case forgetSubstE (FS c) (FS t) Refl (underBinder s) x2 of
             Refl -> case forgetUnderBinder s of
@@ -1052,6 +1147,9 @@ forgetSubstE c t Refl s (EUnpackPack x0 x1 x2 x3) = case forgetSubstTy c t Refl 
 forgetSubstE c t Refl s (ECoApp x0 x1) = case forgetSubstE c t Refl s x0 of
     Refl -> case forgetSubstCo c t Refl s x1 of
         Refl -> Refl
+forgetSubstE c t Refl s (ECoAppR x0 x1) = case forgetSubstE c t Refl s x0 of
+    Refl -> case forgetSubstRCo c t Refl s x1 of
+        Refl -> Refl
 forgetSubstE c t Refl s (ECast x0 x1) = case forgetSubstE c t Refl s x0 of
     Refl -> case forgetSubstCo c t Refl s x1 of
         Refl -> Refl
@@ -1060,7 +1158,7 @@ forgetSubstE c t Refl s (ECastR x0 x1) = case forgetSubstE c t Refl s x0 of
         Refl -> Refl
 forgetSubstE c t Refl s (ECon _ _ x2 _ x4 x5 x6) = case forgetSubstTys c t Refl s x2 of
     Refl -> case forgetSubstTys c t Refl s x4 of
-        Refl -> case forgetSubstCos c t Refl s x5 of
+        Refl -> case forgetSubstRArgs c t Refl s x5 of
             Refl -> case forgetSubstEs c t Refl s x6 of
                 Refl -> Refl
 forgetSubstE c t Refl s (ECaseLit x0 x1 _ x3 x4) = case forgetSubstE c t Refl s x0 of

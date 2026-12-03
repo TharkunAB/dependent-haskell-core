@@ -40,6 +40,7 @@ eqRetVis :: foreach (a :: RetVis) (b :: RetVis) -> Maybe (a :~: b)
 eqRetVis Required Required = Just Refl
 eqRetVis Specified Specified = Just Refl
 eqRetVis Inferred Inferred = Just Refl
+eqRetVis Dictionary Dictionary = Just Refl
 eqRetVis _ _ = Nothing
 
 eqMatchFlag :: foreach (a :: MatchFlag) (b :: MatchFlag) -> Maybe (a :~: b)
@@ -126,6 +127,13 @@ eqTy (TPi a0 a1 a2) (TPi b0 b1 b2) = case eqRetVis a0 b0 of
         Nothing -> Nothing
     Nothing -> Nothing
 eqTy (TCoArr a0 a1 a2) (TCoArr b0 b1 b2) = case eqTy a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqTy a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy (TCoArrR a0 a1 a2) (TCoArrR b0 b1 b2) = case eqTy a0 b0 of
     Just Refl -> case eqTy a1 b1 of
         Just Refl -> case eqTy a2 b2 of
             Just Refl -> Just Refl
@@ -226,7 +234,7 @@ eqCo (CoNth a0 a1) (CoNth b0 b1) = case decEqNat a0 b0 of
 eqCo (CoField a0 a1 a2 a3 a4 a5) (CoField b0 b1 b2 b3 b4 b5) = case decEqNat a0 b0 of
     Yes Refl -> case decEqNat a1 b1 of
         Yes Refl -> case eqTys a2 b2 of
-            Just Refl -> case eqCos a3 b3 of
+            Just Refl -> case eqRArgs a3 b3 of
                 Just Refl -> case eqEs a4 b4 of
                     Just Refl -> case eqCo a5 b5 of
                         Just Refl -> Just Refl
@@ -264,7 +272,7 @@ eqCo (CoCaseR a0 a1 a2 a3 a4 a5) (CoCaseR b0 b1 b2 b3 b4 b5) = case eqCo a0 b0 o
 eqCo (CoFieldR a0 a1 a2 a3 a4 a5) (CoFieldR b0 b1 b2 b3 b4 b5) = case decEqNat a0 b0 of
     Yes Refl -> case decEqNat a1 b1 of
         Yes Refl -> case eqTys a2 b2 of
-            Just Refl -> case eqCos a3 b3 of
+            Just Refl -> case eqRArgs a3 b3 of
                 Just Refl -> case eqEs a4 b4 of
                     Just Refl -> case eqRCo a5 b5 of
                         Just Refl -> Just Refl
@@ -350,6 +358,11 @@ eqCo (CoGRefl a0 a1) (CoGRefl b0 b1) = case eqTy a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+eqCo (CoGReflFun a0 a1) (CoGReflFun b0 b1) = case eqTy a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqCo _ _ = Nothing
 
 -- | 'eqTy' for List Co.
@@ -364,6 +377,9 @@ eqCos _ _ = Nothing
 
 -- | 'eqTy' for RCo.
 eqRCo :: foreach (a :: RCo) (b :: RCo) -> Maybe (a :~: b)
+eqRCo (RCoVar x) (RCoVar y) = case decEqNat x y of
+    Yes Refl -> Just Refl
+    No _ -> Nothing
 eqRCo (RCoRefl a0) (RCoRefl b0) = case eqTy a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
@@ -472,10 +488,21 @@ eqRCo (RCoCoInst a0 a1) (RCoCoInst b0 b1) = case eqRCo a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+eqRCo (RCoRCoArrL a0) (RCoRCoArrL b0) = case eqRCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRCo (RCoRCoArrR a0) (RCoRCoArrR b0) = case eqRCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
+eqRCo (RCoRCoInst a0 a1) (RCoRCoInst b0 b1) = case eqRCo a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqRCo (RCoField a0 a1 a2 a3 a4 a5) (RCoField b0 b1 b2 b3 b4 b5) = case decEqNat a0 b0 of
     Yes Refl -> case decEqNat a1 b1 of
         Yes Refl -> case eqTys a2 b2 of
-            Just Refl -> case eqCos a3 b3 of
+            Just Refl -> case eqRArgs a3 b3 of
                 Just Refl -> case eqEs a4 b4 of
                     Just Refl -> case eqRCo a5 b5 of
                         Just Refl -> Just Refl
@@ -525,9 +552,11 @@ eqE (ELam a0 a1) (ELam b0 b1) = case eqTy a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
-eqE (ELamR a0 a1) (ELamR b0 b1) = case eqTy a0 b0 of
-    Just Refl -> case eqE a1 b1 of
-        Just Refl -> Just Refl
+eqE (ELamR a0 a1 a2) (ELamR b0 b1 b2) = case eqRetVis a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 eqE (EApp a0 a1) (EApp b0 b1) = case eqE a0 b0 of
@@ -546,6 +575,13 @@ eqE (ETApp a0 a1) (ETApp b0 b1) = case eqE a0 b0 of
         Nothing -> Nothing
     Nothing -> Nothing
 eqE (ECoLam a0 a1 a2) (ECoLam b0 b1 b2) = case eqTy a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqE a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqE (ECoLamR a0 a1 a2) (ECoLamR b0 b1 b2) = case eqTy a0 b0 of
     Just Refl -> case eqTy a1 b1 of
         Just Refl -> case eqE a2 b2 of
             Just Refl -> Just Refl
@@ -573,6 +609,11 @@ eqE (ECoApp a0 a1) (ECoApp b0 b1) = case eqE a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+eqE (ECoAppR a0 a1) (ECoAppR b0 b1) = case eqE a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqE (ECast a0 a1) (ECast b0 b1) = case eqE a0 b0 of
     Just Refl -> case eqCo a1 b1 of
         Just Refl -> Just Refl
@@ -588,7 +629,7 @@ eqE (ECon a0 a1 a2 a3 a4 a5 a6) (ECon b0 b1 b2 b3 b4 b5 b6) = case decEqNat a0 b
         Yes Refl -> case eqTys a2 b2 of
             Just Refl -> case eqTags a3 b3 of
                 Just Refl -> case eqTys a4 b4 of
-                    Just Refl -> case eqCos a5 b5 of
+                    Just Refl -> case eqRArgs a5 b5 of
                         Just Refl -> case eqEs a6 b6 of
                             Just Refl -> Just Refl
                             Nothing -> Nothing

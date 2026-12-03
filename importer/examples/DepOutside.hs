@@ -2,9 +2,7 @@
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE TypeOperators #-}
 
-{- | Dependent Core outside the subset of the second kernel (slice 8c):
-a closed type family and a representational equality class ('Coercible').
--}
+-- | Compare a closed type family with checked representational evidence.
 module DepOutside where
 
 import Data.Coerce (Coercible, coerce)
@@ -26,6 +24,6 @@ type family F a :: Type where
 useTypeFam :: F Bool -> Nat
 useTypeFam n = n
 
--- | Outside the subset: representational equality class (non-nominal ~R# constraint).
+-- | The kernel checks the primitive representational witness inside Coercible.
 useCoercible :: forall (a :: Type) (b :: Type). (Coercible a b) => a -> b
 useCoercible = coerce

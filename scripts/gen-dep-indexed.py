@@ -5,7 +5,7 @@ from gen_dep_syntax import CTORS, STATIC_FIELDS
 
 NAMES = {"K": "Kind", "Ty": "Ty", "Co": "Co", "RCo": "RCo", "RArg": "RArg", "E": "Expr"}
 LISTS = {"Tys": "Ty", "Cos": "Co", "RArgs": "RArg", "Es": "E"}
-VARIABLES = {"Ty": ("TVar", "n"), "Co": ("CoVar", "d"), "E": ("EVar", "n")}
+VARIABLES = {"Ty": ("TVar", "n"), "Co": ("CoVar", "d"), "RCo": ("RCoVar", "d"), "E": ("EVar", "n")}
 STATIC = {name: "R." + name for name in STATIC_FIELDS}
 STATIC.update(N="Nat", Tags="List R.SlotTag", PrimKeys="List R.PrimLit")
 

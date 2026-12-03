@@ -14,6 +14,7 @@ module DHCore.Dep.Context (
     Is2 (..),
     NoCoer (..),
     noCoerLookup (..),
+    noRCoerLookup (..),
     lookupVal (..),
     entryAt (..),
     shiftShiftEntry (..),
@@ -44,7 +45,9 @@ module DHCore.Dep.Context (
     AllParts (..),
     allParts (..),
     CoArrParts (..),
+    RCoArrParts (..),
     coArrParts (..),
+    rcoArrParts (..),
     ProParts (..),
     proParts (..),
     funParts (..),
@@ -54,8 +57,11 @@ module DHCore.Dep.Context (
     piBody (..),
     allBody (..),
     coArrL (..),
+    rcoArrL (..),
     coArrR (..),
+    rcoArrR (..),
     coArrBody (..),
+    rcoArrBody (..),
     proArgs (..),
     isConSpineVal (..),
     applyArgsSplit (..),
@@ -127,6 +133,21 @@ noCoerLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
 noCoerLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
     Is (ECoer _ _) -> noCoerLookup g' nc l'
 
+noRCoerLookup ::
+    foreach (g :: List Entry) ->
+    NoCoer g ->
+    LookupEntry g x (ECoerR t1 t2) ->
+    a
+noRCoerLookup [] NCNil l = case l of {}
+noRCoerLookup (_ : g') (NCType nc) (EThere l') = case entryAt g' l' of
+    Is (ECoerR _ _) -> noRCoerLookup g' nc l'
+noRCoerLookup (_ : g') (NCTerm nc) (EThere l') = case entryAt g' l' of
+    Is (ECoerR _ _) -> noRCoerLookup g' nc l'
+noRCoerLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
+    Is (ECoerR _ _) -> noRCoerLookup g' nc l'
+noRCoerLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
+    Is (ECoerR _ _) -> noRCoerLookup g' nc l'
+
 -- | The entry of a lookup, as a retained value.
 entryAt :: foreach (g :: List Entry) -> LookupEntry g x en -> Is en
 entryAt (b : _) EHere = Is (shiftEntry Zero b)
@@ -149,6 +170,9 @@ shiftShiftEntry le (ERet a) = case shiftShiftTy le a of
 shiftShiftEntry le (ECoer t1 t2) = case shiftShiftTy le t1 of
     Refl -> case shiftShiftTy le t2 of
         Refl -> Refl
+shiftShiftEntry le (ECoerR t1 t2) = case shiftShiftTy le t1 of
+    Refl -> case shiftShiftTy le t2 of
+        Refl -> Refl
 shiftShiftEntry le (ETypeR a) = case shiftShiftTy le a of
     Refl -> Refl
 
@@ -163,6 +187,9 @@ substShiftEntry c s (ETerm a) = case substShiftTy c s a of
 substShiftEntry c s (ERet a) = case substShiftTy c s a of
     Refl -> Refl
 substShiftEntry c s (ECoer t1 t2) = case substShiftTy c s t1 of
+    Refl -> case substShiftTy c s t2 of
+        Refl -> Refl
+substShiftEntry c s (ECoerR t1 t2) = case substShiftTy c s t1 of
     Refl -> case substShiftTy c s t2 of
         Refl -> Refl
 substShiftEntry c s (ETypeR a) = case substShiftTy c s a of
@@ -181,6 +208,9 @@ shiftSubstEntry i c le s (ETerm a) = case shiftSubstTy i c le s a of
 shiftSubstEntry i c le s (ERet a) = case shiftSubstTy i c le s a of
     Refl -> Refl
 shiftSubstEntry i c le s (ECoer t1 t2) = case shiftSubstTy i c le s t1 of
+    Refl -> case shiftSubstTy i c le s t2 of
+        Refl -> Refl
+shiftSubstEntry i c le s (ECoerR t1 t2) = case shiftSubstTy i c le s t1 of
     Refl -> case shiftSubstTy i c le s t2 of
         Refl -> Refl
 shiftSubstEntry i c le s (ETypeR a) = case shiftSubstTy i c le s a of
@@ -222,6 +252,7 @@ relShiftEntry (EType (KFun _ _ _)) = Refl
 relShiftEntry (ETerm _) = Refl
 relShiftEntry (ERet _) = Refl
 relShiftEntry (ECoer _ _) = Refl
+relShiftEntry (ECoerR _ _) = Refl
 relShiftEntry (ETypeR _) = Refl
 
 -- | 'relEntry' commutes with a substitution.
@@ -233,6 +264,7 @@ relSubstEntry _ _ (EType (KFun _ _ _)) = Refl
 relSubstEntry _ _ (ETerm _) = Refl
 relSubstEntry _ _ (ERet _) = Refl
 relSubstEntry _ _ (ECoer _ _) = Refl
+relSubstEntry _ _ (ECoerR _ _) = Refl
 relSubstEntry _ _ (ETypeR _) = Refl
 
 -- | A lookup in @Rel(Γ)@ finds the relevant form of the entry.
@@ -273,6 +305,7 @@ relaxAll (EType (KFun _ _ _) : g) = RSame (relaxAll g)
 relaxAll (ETerm _ : g) = RSame (relaxAll g)
 relaxAll (ERet _ : g) = RSame (relaxAll g)
 relaxAll (ECoer _ _ : g) = RSame (relaxAll g)
+relaxAll (ECoerR _ _ : g) = RSame (relaxAll g)
 relaxAll (ETypeR _ : g) = RSame (relaxAll g)
 
 -- | Two related contexts have the same relevant form.
@@ -317,6 +350,10 @@ coVarEnds :: forall x t1 t2. foreach (g :: List Entry) -> LookupEntry g x (ECoer
 coVarEnds g l = case entryAt g l of
     Is (ECoer u1 u2) -> Is2 u1 u2
 
+rcoVarEnds :: forall x t1 t2. foreach (g :: List Entry) -> LookupEntry g x (ECoerR t1 t2) -> Is2 t1 t2
+rcoVarEnds g l = case entryAt g l of
+    Is (ECoerR u1 u2) -> Is2 u1 u2
+
 -- | The type of a relevant type variable, as a retained value.
 relTypeAt :: forall x a. foreach (g :: List Entry) -> LookupEntry g x (ETypeR a) -> Is a
 relTypeAt g l = case entryAt g l of
@@ -332,8 +369,8 @@ typeOfD _ g (EVar _) (TyVarR l) = retTypeAt g l
 typeOfD _ g (EVar _) (TyVarTR l) = relTypeAt g l
 typeOfD sig g (ELam a body) (TyLam _ d _) = case typeOfD sig (ETerm a : g) body d of
     Is b -> Is (TArr (TTm (EMatch Unmatchable)) a (lowerTy b))
-typeOfD sig g (ELamR a body) (TyLamR _ _ d) = case typeOfD sig (ERet a : g) body d of
-    Is b -> Is (mkRetFun Required a b)
+typeOfD sig g (ELamR vis a body) (TyLamR _ _ d) = case typeOfD sig (ERet a : g) body d of
+    Is b -> Is (mkRetFun vis a b)
 typeOfD sig g (EApp f _) (TyApp df _) = arrResult (typeOfD sig g f df)
 typeOfD sig g (EApp f e) (TyAppR df _) = case piBody (typeOfD sig g f df) of
     Is b -> Is (instTm b e)
@@ -343,11 +380,15 @@ typeOfD sig g (ETApp e t) (TyTApp de _) = case allBody (typeOfD sig g e de) of
     Is b -> Is (instTy b t)
 typeOfD sig g (ECoLam t1 t2 body) (TyCoLam _ _ _ d) = case typeOfD sig (ECoer t1 t2 : g) body d of
     Is b -> Is (TCoArr t1 t2 b)
+typeOfD sig g (ECoLamR t1 t2 body) (TyCoLamR _ _ _ d) = case typeOfD sig (ECoerR t1 t2 : g) body d of
+    Is b -> Is (TCoArrR t1 t2 b)
 typeOfD _ _ (ELit l) TyLit = Is (TPrim (litType l))
 typeOfD _ _ (EPack schema _ _) TyPack{} = Is schema
 typeOfD _ _ (EUnpackPack _ _ _ _) (TyUnpackPack result _ _) = result
 typeOfD sig g (ECoApp f co) (TyCoApp df _) = case coArrBody (typeOfD sig g f df) of
     Is b -> Is (instCo b co)
+typeOfD sig g (ECoAppR f co) (TyCoAppR df _) = case rcoArrBody (typeOfD sig g f df) of
+    Is b -> Is (instRCo b co)
 typeOfD sig g (ECast _ co) (TyCastPrim _ d) = case coEnds sig g co d of
     Is2 _ t -> Is t
 typeOfD sig g (ECast _ co) (TyCast _ c _) = case coEnds sig g co c of
@@ -384,6 +425,7 @@ kindOfD _ _ (TAll _ _ _) KAll{} = Is KType
 kindOfD _ _ (TExists _ _ _) KExists{} = Is KType
 kindOfD _ _ (TPi _ _ _) KPi{} = Is KType
 kindOfD _ _ (TCoArr _ _ _) KCoArr{} = Is KType
+kindOfD _ _ (TCoArrR _ _ _) KCoArrR{} = Is KType
 kindOfD _ _ (TPrim p) KPrim = Is (KUnboxed (primRep p))
 kindOfD sig _ (TCon _) (KCon l) = case lookupVal sig l of
     Is decl -> Is (substParamsKind [] (declKind (declParams decl)))
@@ -410,8 +452,11 @@ slotAtVal (SEx (KUnboxed _) : slots) (SAExUThere sa) = slotAtVal slots sa
 slotAtVal (SEx (KTy _) : slots) (SAExKThere sa) = slotAtVal slots sa
 slotAtVal (SEx (KFun _ _ _) : slots) (SAExArrThere sa) = slotAtVal slots sa
 slotAtVal (SEq (MkEqn l _) : _) SAEqL = Is l
+slotAtVal (SEqR (MkEqn l _) : _) SAEqLRep = Is l
 slotAtVal (SEq (MkEqn _ rt) : _) SAEqR = Is rt
+slotAtVal (SEqR (MkEqn _ rt) : _) SAEqRRep = Is rt
 slotAtVal (SEq _ : slots) (SAEqThere sa) = slotAtVal slots sa
+slotAtVal (SEqR _ : slots) (SAEqThereRep sa) = slotAtVal slots sa
 slotAtVal (SField f : _) SAFieldHere = Is f
 slotAtVal (SField _ : slots) (SAFieldThere sa) = slotAtVal slots sa
 slotAtVal (SRField f : _) SAFieldRHere = Is f
@@ -473,6 +518,7 @@ coEnds sig g (CoCod co) (CCod d) = case coEnds sig g co d of
     Is2 (TArr _ _ b1) (TArr _ _ b2) -> Is2 b1 b2
 coEnds sig g (CoInst co t) (CInst d _) = case coEnds sig g co d of
     Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
+coEnds _ _ (CoGReflFun t co) (CGReflFun _) = Is2 t (TCast t co)
 coEnds _ _ (CoGRefl t co) (CGRefl _ _) = Is2 t (TTm (ECast (unreflect t) co))
 coEnds sig g (CoNth _ co) (CNthCon c eq1 eq2 l1 l2) = case coEnds sig g co c of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eq1 of
@@ -538,6 +584,11 @@ rcoEnds sig g (RCoSym r) (RCSym d) = case rcoEnds sig g r d of
 rcoEnds sig g (RCoTrans r1 r2) (RCTrans d1 d2) = case rcoEnds sig g r1 d1 of
     Is2 t1 _ -> case rcoEnds sig g r2 d2 of
         Is2 _ t3 -> Is2 t1 t3
+rcoEnds _ g (RCoVar _) (RCVar l) = rcoVarEnds g l
+rcoEnds sig g (RCoRCoArrL r) (RCCoArrLR d) = case rcoEnds sig g r d of
+    Is2 (TCoArrR a _ _) (TCoArrR b _ _) -> Is2 a b
+rcoEnds sig g (RCoRCoArrR r) (RCCoArrRR d) = case rcoEnds sig g r d of
+    Is2 (TCoArrR _ a _) (TCoArrR _ b _) -> Is2 a b
 rcoEnds sig g (RCoSub co) (RCSub d) = coEnds sig g co d
 rcoEnds sig _ (RCoNew d ts) (RCNew ld _) = case lookupVal sig ld of
     Is decl -> case decl of
@@ -549,9 +600,9 @@ rcoEnds sig g (RCoAll mf k r) (RCAll _ _ d) = case rcoEnds sig (EType k : g) r d
     Is2 b1 b2 -> Is2 (TAll mf k b1) (TAll mf k b2)
 rcoEnds sig g (RCoExists flag scoped) (RCExists d _ _) = case rcoEnds sig g scoped d of
     Is2 (TAll _ k1 b1) (TAll _ k2 b2) -> Is2 (TExists flag k1 b1) (TExists flag k2 b2)
-rcoEnds sig g (RCoPi vl vr a r) (RCPi _ _ _ d) = case rcoEnds sig (ERet a : g) r d of
+rcoEnds sig g (RCoPi vl vr a r) (RCPi origin _ _ _ d) = case rcoEnds sig (ERet a : g) r d of
     Is2 b1 b2 -> Is2 (mkRetFun vl a b1) (mkRetFun vr a b2)
-rcoEnds sig g (RCoPiD vl vr r1 r2) (RCPiD d1 _ _ _ _ d2) = case coEnds sig g r1 d1 of
+rcoEnds sig g (RCoPiD vl vr r1 r2) (RCPiD origin d1 _ _ _ _ d2) = case coEnds sig g r1 d1 of
     Is2 a1 a2 -> case rcoEnds sig (ERet a1 : g) r2 d2 of
         Is2 b1 b2 -> Is2 (mkRetFun vl a1 b1) (mkRetFun vr a2 (instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (CoSym (shiftCo Zero r1)))))
 rcoEnds sig g (RCoCon d rargs) (RCCon _ _ drs) = case rcoArgsEnds sig g rargs drs of
@@ -586,6 +637,11 @@ rcoEnds sig g (RCoCoInst r co) (RCCoInst d _) = case rcoEnds sig g r d of
         Is2
             (instCo b1 (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r)))))
             (instCo b2 co)
+rcoEnds sig g (RCoRCoInst r co) (RCCoInstR d _) = case rcoEnds sig g r d of
+    Is2 (TCoArrR _ _ b1) (TCoArrR _ _ b2) ->
+        Is2
+            (instRCo b1 (RCoTrans (RCoRCoArrL r) (RCoTrans co (RCoSym (RCoRCoArrR r)))))
+            (instRCo b2 co)
 rcoEnds sig g (RCoField j k xs kos es r) (RCField d eqSp1 eqSp2 ld lc _ sa _ eq1 eq2) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
@@ -662,9 +718,16 @@ type CoArrParts :: Ty -> Type
 data CoArrParts t where
     CoArrParts :: foreach (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> CoArrParts (TCoArr t1 t2 b)
 
+type RCoArrParts :: Ty -> Type
+data RCoArrParts t where
+    RCoArrParts :: foreach (t1 :: Ty) (t2 :: Ty) (b :: Ty) -> RCoArrParts (TCoArrR t1 t2 b)
+
 -- | Extract @t1@, @t2@ and @b@ of @TCoArr t1 t2 b@.
 coArrParts :: Is (TCoArr t1 t2 b) -> CoArrParts (TCoArr t1 t2 b)
 coArrParts (Is (TCoArr t1 t2 b)) = CoArrParts t1 t2 b
+
+rcoArrParts :: Is (TCoArrR t1 t2 b) -> RCoArrParts (TCoArrR t1 t2 b)
+rcoArrParts (Is (TCoArrR t1 t2 b)) = RCoArrParts t1 t2 b
 
 -- | Retained parts of @TPro d i ts fs@.
 type ProParts :: Ty -> Type
@@ -699,13 +762,22 @@ allBody (Is (TAll _ _ b)) = Is b
 coArrL :: Is (TCoArr t1 t2 b) -> Is t1
 coArrL (Is (TCoArr t1 _ _)) = Is t1
 
+rcoArrL :: Is (TCoArrR t1 t2 b) -> Is t1
+rcoArrL (Is (TCoArrR t1 _ _)) = Is t1
+
 -- | The right index type of a coercion function type, as a retained value.
 coArrR :: Is (TCoArr t1 t2 b) -> Is t2
 coArrR (Is (TCoArr _ t2 _)) = Is t2
 
+rcoArrR :: Is (TCoArrR t1 t2 b) -> Is t2
+rcoArrR (Is (TCoArrR _ t2 _)) = Is t2
+
 -- | The body of a coercion function type, as a retained value.
 coArrBody :: Is (TCoArr t1 t2 b) -> Is b
 coArrBody (Is (TCoArr _ _ b)) = Is b
+
+rcoArrBody :: Is (TCoArrR t1 t2 b) -> Is b
+rcoArrBody (Is (TCoArrR _ _ b)) = Is b
 
 -- | The field arguments of a promoted constructor, as a retained value.
 proArgs :: Is (TPro d i ts fs) -> Is fs
@@ -788,6 +860,7 @@ tConSpineAccSound (TAll _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TExists _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TPi _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCoArr _ _ _) _ eq = case eq of {}
+tConSpineAccSound (TCoArrR _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCast _ _) _ eq = case eq of {}
 tConSpineAccSound (TPro _ _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TTm _) _ eq = case eq of {}
@@ -859,6 +932,7 @@ fieldsVal (SField f : slots) (FieldsOfCons fo) = case fieldsVal slots fo of
     Is fs -> Is (f : fs)
 fieldsVal (SEx _ : _) fo = case fo of {}
 fieldsVal (SEq _ : _) fo = case fo of {}
+fieldsVal (SEqR _ : _) fo = case fo of {}
 fieldsVal (SRField _ : _) fo = case fo of {}
 
 -- | A shift moves into the kind of an entry.
@@ -868,6 +942,7 @@ entryKindShift (ETypeR _) = Refl
 entryKindShift (ETerm _) = Refl
 entryKindShift (ERet _) = Refl
 entryKindShift (ECoer _ _) = Refl
+entryKindShift (ECoerR _ _) = Refl
 
 -- | Recover a function domain and its scoped codomain.
 funParts :: foreach (t :: Ty) -> FunView t a b -> Is2 a b

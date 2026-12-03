@@ -4,12 +4,12 @@
 module RawPrimitiveIndex (main) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)
-import DHCore.Dep.Prim (PrimTy (..), charLit, intLit)
+import DHCore.Dep.Prim (PrimTy (..), charLit, intLit, wordLit)
 import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..))
 import DHCore.DepImport (Binding (..), Imported (..), emptyExtEnv, importBindsFor)
 import Data.List (find, isPrefixOf)
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Prim (charPrimTy, intPrimTy)
+import GHC.Builtin.WiredIn.Prim (charPrimTy, intPrimTy, wordPrimTy)
 import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, manyDataConTy, trueDataCon)
 import qualified GHC.Core as Core
 import GHC.Core.DataCon (dataConWorkId)
@@ -93,7 +93,13 @@ checkIndices platform = do
     rejects target32 intPrimTy (int 2147483648) "Int# literal outside target range:"
     rejects target32 intPrimTy (int (-2147483649)) "Int# literal outside target range:"
     rejects platform charPrimTy bareChar "unsupported type:"
-    rejects platform intPrimTy (R.LitTy (R.WordPrimTyLit 7)) "unsupported type:"
+    let word = R.LitTy . R.WordPrimTyLit
+    accepts target32 wordPrimTy (word 4294967295) PWord (wordLit 4294967295)
+    accepts target64 wordPrimTy (word 18446744073709551615) PWord (wordLit 18446744073709551615)
+    rejects target32 wordPrimTy (word 4294967296) "Word# literal outside target range:"
+    rejects target64 wordPrimTy (word 18446744073709551616) "Word# literal outside target range:"
+    rejects target64 wordPrimTy (word (-1)) "Word# literal outside target range:"
+
 
 -- | Remove one constructor from the actual source case, preserving alternative types.
 dropAlternative :: String -> Core.CoreExpr -> Core.CoreExpr

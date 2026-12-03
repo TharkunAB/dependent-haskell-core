@@ -32,6 +32,7 @@ nextIndex (Just i) = Just (Succ i)
 sameLit :: PrimLit -> PrimLit -> Bool
 sameLit a@(LInt _) b@(LInt _) = sameOrder (litLT a b) (litLT b a)
 sameLit a@(LChar _) b@(LChar _) = sameOrder (litLT a b) (litLT b a)
+sameLit a@(LWord _) b@(LWord _) = sameOrder (litLT a b) (litLT b a)
 sameLit _ _ = False
 
 -- | Two values are equal if neither precedes the other.
@@ -61,6 +62,7 @@ validKeysNil _ = Refl
 samePrim :: PrimTy -> PrimTy -> Bool
 samePrim PInt PInt = True
 samePrim PChar PChar = True
+samePrim PWord PWord = True
 samePrim _ _ = False
 
 -- | Strict ordering also excludes duplicates and keys from different types.
