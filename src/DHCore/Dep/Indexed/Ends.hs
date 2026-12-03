@@ -43,6 +43,7 @@ spineArguments (TExists _ _ _) _ eq = noSpine eq
 spineArguments (TPi _ _ _) _ eq = noSpine eq
 spineArguments (TCoArr _ _ _) _ eq = noSpine eq
 spineArguments (TCoArrR _ _ _) _ eq = noSpine eq
+spineArguments (THidden _) _ eq = castSpine eq
 spineArguments (TFam _ _) _ eq = castSpine eq
 spineArguments (TPrim _) _ eq = noSpine eq
 spineArguments (TCast _ _) _ eq = castSpine eq
