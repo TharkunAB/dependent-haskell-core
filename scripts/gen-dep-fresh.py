@@ -431,8 +431,180 @@ def eq_module():
             res.append(f"eq{sort} _ _ = Nothing")
         res.append("")
     return EQ_HEADER + "\n".join(res)
+SCOPED_HEADER = r"""{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
+{- | Scope bounds for the kinds, types, coercions and expressions of the
+second kernel. @ScopedTy d n t@ says that every free type or term variable
+in @t@ is strictly below @n@ and every free coercion variable is strictly
+below @d@.
+
+scripts/gen-dep-fresh.py generates this module (argument @scoped@) from
+the table of the constructors.
+-}
+module DHCore.Dep.Scoped (
+    ScopedK (..),
+    ScopedTy (..),
+    ScopedTys (..),
+    ScopedCo (..),
+    ScopedCos (..),
+    ScopedRCo (..),
+    ScopedRArg (..),
+    ScopedRArgs (..),
+    ScopedE (..),
+    ScopedEs (..),
+    checkScopedK,
+    checkScopedTy,
+    checkScopedTys,
+    checkScopedCo,
+    checkScopedCos,
+    checkScopedRCo,
+    checkScopedRArg,
+    checkScopedRArgs,
+    checkScopedE,
+    checkScopedEs,
+    scopedKSize,
+    scopedTySize,
+    scopedTysSize,
+    scopedCoSize,
+    scopedCosSize,
+    scopedRCoSize,
+    scopedRArgSize,
+    scopedRArgsSize,
+    scopedESize,
+    scopedEsSize,
+) where
+
+import DHCore.Arith (LE (..), LTNat, ltZeroSucc)
+import DHCore.Dep.Syntax
+import Data.Kind (Type)
+import Data.Nat.Dependent (Nat (..))
+import GHC.List (List)
+
+-- | Decide @x < n@.
+decLtNat :: foreach (x :: Nat) (n :: Nat) -> Maybe (LTNat x n)
+decLtNat _ Zero = Nothing
+decLtNat Zero (Succ _) = Just ltZeroSucc
+decLtNat (Succ x) (Succ n) = case decLtNat x n of
+    Just le -> Just (LESucc le)
+    Nothing -> Nothing
+
+-- | Force an order proof.
+leSize :: LE a b -> Int
+leSize LEZero = 1
+leSize (LESucc l) = 1 + leSize l
+
+"""
+SPFX = {'K': 'SK', 'Ty': 'STy', 'Co': 'SCo', 'RCo': 'SRCo', 'RArg': 'SRArg', 'E': 'SE'}
+
+def scoped_module():
+    res = []
+    # 1. Data declarations
+    for sort in ALL:
+        X = TYPE[sort]
+        res.append(f"-- | Scope bound for {X}: type/term variables below @n@, coercion variables below @d@.")
+        res.append(f"type Scoped{sort} :: Nat -> Nat -> {X} -> Type")
+        res.append(f"data Scoped{sort} d n t where")
+        if sort in SORTS or sort in NOVAR_SORTS:
+            pf = SPFX[sort]
+            if sort in SORTS:
+                V = SORTS[sort][2]
+                bound = 'd' if sort == 'Co' else 'n'
+                res.append(f"    {pf}Var :: LTNat x {bound} -> Scoped{sort} d n ({V} x)")
+            for ctor, fields in CTORS[sort]:
+                prems = []
+                args = []
+                for k, (fs, b) in enumerate(fields):
+                    v = f"a{k}"
+                    args.append(v)
+                    if fs in ('N', 'Tags'):
+                        continue
+                    dd = "(Succ d)" if b else "d"
+                    nn = "(Succ n)" if b else "n"
+                    prems.append(f"Scoped{fs} {dd} {nn} {v}")
+                head = f"({ctor} {' '.join(args)})" if args else ctor
+                typ = " -> ".join(prems + [f"Scoped{sort} d n {head}"])
+                res.append(f"    {pf}{ctor} :: {typ}")
+        else:
+            el = LISTS[sort][0]
+            res.append(f"    S{sort}Nil :: Scoped{sort} d n []")
+            res.append(f"    S{sort}Cons :: Scoped{el} d n a -> Scoped{sort} d n as -> Scoped{sort} d n (a : as)")
+        res.append("")
+
+    # 2. Checkers
+    def nest_chk(fields, ctor_name, depth=1):
+        if not fields:
+            return f"Just {ctor_name}"
+        ind = '    ' * depth
+        fs, v, b, pvar = fields[0]
+        dd = "(Succ d)" if b else "d"
+        nn = "(Succ n)" if b else "n"
+        return f"case checkScoped{fs} {dd} {nn} {v} of\n{ind}Just {pvar} -> {nest_chk(fields[1:], f'({ctor_name} {pvar})', depth + 1)}\n{ind}Nothing -> Nothing"
+
+    for sort in ALL:
+        X = TYPE[sort]
+        res.append(f"-- | Decide 'Scoped{sort}'.")
+        res.append(f"checkScoped{sort} :: foreach (d :: Nat) (n :: Nat) (t :: {X}) -> Maybe (Scoped{sort} d n t)")
+        if sort in SORTS or sort in NOVAR_SORTS:
+            pf = SPFX[sort]
+            if sort in SORTS:
+                V = SORTS[sort][2]
+                bound = 'd' if sort == 'Co' else 'n'
+                res.append(f"checkScoped{sort} d n ({V} x) = case decLtNat x {bound} of")
+                res.append(f"    Just lt -> Just ({pf}Var lt)")
+                res.append(f"    Nothing -> Nothing")
+            for ctor, fields in CTORS[sort]:
+                pats = []
+                chks = []
+                for k, (fs, b) in enumerate(fields):
+                    if fs in ('N', 'Tags'):
+                        pats.append('_')
+                    else:
+                        v = f"a{k}"
+                        pats.append(v)
+                        chks.append((fs, v, b, f"p{k}"))
+                px = f"({ctor} {' '.join(pats)})" if pats else ctor
+                dpat = 'd' if chks else '_'
+                npat = 'n' if chks else '_'
+                res.append(f"checkScoped{sort} {dpat} {npat} {px} = " + nest_chk(chks, f"{pf}{ctor}"))
+        else:
+            el = LISTS[sort][0]
+            res.append(f"checkScoped{sort} _ _ [] = Just S{sort}Nil")
+            res.append(f"checkScoped{sort} d n (a : as) = " + nest_chk([(el, 'a', 0, 'pa'), (sort, 'as', 0, 'pas')], f"S{sort}Cons"))
+        res.append("")
+
+    # 3. Forcers
+    for sort in ALL:
+        res.append(f"-- | Force a 'Scoped{sort}' derivation.")
+        res.append(f"scoped{sort}Size :: Scoped{sort} d n t -> Int")
+        if sort in SORTS or sort in NOVAR_SORTS:
+            pf = SPFX[sort]
+            if sort in SORTS:
+                res.append(f"scoped{sort}Size ({pf}Var lt) = 1 + leSize lt")
+            for ctor, fields in CTORS[sort]:
+                pvs = []
+                terms = ["1"]
+                for k, (fs, _) in enumerate(fields):
+                    if fs in ('N', 'Tags'):
+                        continue
+                    pv = f"p{k}"
+                    pvs.append(pv)
+                    terms.append(f"scoped{fs}Size {pv}")
+                pat = f"({pf}{ctor} {' '.join(pvs)})" if pvs else f"{pf}{ctor}"
+                res.append(f"scoped{sort}Size {pat} = " + " + ".join(terms))
+        else:
+            el = LISTS[sort][0]
+            res.append(f"scoped{sort}Size S{sort}Nil = 1")
+            res.append(f"scoped{sort}Size (S{sort}Cons p ps) = 1 + scoped{el}Size p + scoped{sort}Size ps")
+        res.append("")
+
+    return SCOPED_HEADER + "\n".join(res)
+
 import sys
 if sys.argv[1:] == ['eq']:
     print(eq_module())
+elif sys.argv[1:] == ['scoped']:
+    print(scoped_module())
 else:
     print(HEADER + "\n".join(out))

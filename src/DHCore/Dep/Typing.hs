@@ -19,9 +19,8 @@ module DHCore.Dep.Typing (
     Lookup (..),
     LE (..),
     LTNat,
-    NoTmKind (..),
-    NoTmTy (..),
-    NoTmTys (..),
+    ScopedK (..),
+    ScopedTy (..),
     Role (..),
     RoleTable,
     composeRole (..),
@@ -41,6 +40,7 @@ module DHCore.Dep.Typing (
     declKindTRK (..),
     shiftKindTRK (..),
     substKindTRK (..),
+    substParamsKindDTRK (..),
     substParamsKindTRK (..),
     sameLenKinds (..),
     sameLenKindsShift (..),
@@ -57,6 +57,8 @@ module DHCore.Dep.Typing (
     RoleKinds (..),
     RoleTy (..),
     RoleTys (..),
+    RoleExpr (..),
+    RoleExprs (..),
     RoleArgs (..),
     RoleSlots (..),
     RoleCons (..),
@@ -68,6 +70,7 @@ module DHCore.Dep.Typing (
     SlotsOk (..),
     AltsOk (..),
     AltsROk (..),
+    lenCtx (..),
     paramCtxAcc (..),
     paramCtx (..),
     entryKind (..),
@@ -84,6 +87,7 @@ module DHCore.Dep.Typing (
 ) where
 
 import DHCore.Dep.Fresh (FreshTy, Neq)
+import DHCore.Dep.Scoped (ScopedK (..), ScopedTy (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Step (Step, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
 import DHCore.Dep.Syntax
@@ -249,10 +253,14 @@ substKindTRK :: forall (c :: Nat) (s :: Repl) k. TypeRetKind k -> TypeRetKind (s
 substKindTRK TRKType = TRKType
 substKindTRK TRKFun = TRKFun
 
+-- | Depth-tracked parameter substitution preserves 'TypeRetKind'.
+substParamsKindDTRK :: forall (d :: Nat) (env :: List Ty) k. TypeRetKind k -> TypeRetKind (substParamsKindD d env k)
+substParamsKindDTRK TRKType = TRKType
+substParamsKindDTRK TRKFun = TRKFun
+
 -- | Parameter substitution preserves 'TypeRetKind'.
 substParamsKindTRK :: forall (env :: List Ty) k. TypeRetKind k -> TypeRetKind (substParamsKind env k)
-substParamsKindTRK TRKType = TRKType
-substParamsKindTRK TRKFun = TRKFun
+substParamsKindTRK = substParamsKindDTRK @Zero @env
 
 -- | True when a parameter-kind telescope and a type-argument list have the same length.
 sameLenKinds :: List Kind -> List Ty -> Bool
@@ -377,7 +385,6 @@ data CoHas sig g co t1 t2 where
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
         SlotAt slots k f r ->
-        NoTmTy f ->
         SlotsOk sig g slots xs kos es (revTys ts1) ->
         instSlotAt slots k (revTys ts1) xs es :~: Just t1 ->
         instSlotAt
@@ -436,7 +443,6 @@ data CoHas sig g co t1 t2 where
         Lookup cs j (MkCon slots) ->
         sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f RNom ->
-        NoTmTy f ->
         SlotsOk sig g slots xs kos es (revTys ts1) ->
         instSlotAt slots k (revTys ts1) xs es :~: Just t1 ->
         instSlotAt
@@ -539,7 +545,36 @@ data RoleTy rt rs t req where
         Lookup rt d drs ->
         RoleArgs rt rs us drs req ->
         RoleTy rt rs (tConApp d us) req
+    RTCast :: RoleTy rt rs t req -> RoleTy rt rs (TCast t rco) req
     RTPro :: RoleTys rt rs ts RNom -> RoleTys rt rs fs RNom -> RoleTy rt rs (TPro d i ts fs) req
+    RTTm :: RoleExpr rt rs e -> RoleTy rt rs (TTm e) req
+
+-- | @RoleExpr rt rs e@: every variable surviving erasure of @e@ has role 'RNom' in @rs@.
+type RoleExpr :: RoleTable -> List Role -> Expr -> Type
+data RoleExpr rt rs e where
+    REVar :: Lookup rs x r -> RoleGe r RNom -> RoleExpr rt rs (EVar x)
+    RELam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELam a b)
+    RELamR :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELamR a b)
+    REApp :: RoleExpr rt rs f -> RoleExpr rt rs a -> RoleExpr rt rs (EApp f a)
+    RETLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ETLam k b)
+    RETApp :: RoleExpr rt rs e -> RoleTy rt rs t RNom -> RoleExpr rt rs (ETApp e t)
+    RECoLam :: RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ECoLam t1 t2 b)
+    RECoApp :: RoleExpr rt rs f -> RoleExpr rt rs (ECoApp f co)
+    RECast :: RoleExpr rt rs e -> RoleExpr rt rs (ECast e co)
+    RECastR :: RoleExpr rt rs e -> RoleExpr rt rs (ECastR e rco)
+    RECon :: RoleTys rt rs xs RNom -> RoleExprs rt rs es -> RoleExpr rt rs (ECon d i ts ord xs kos es)
+    RECase :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECase e r alts)
+    RECaseR :: RoleExpr rt rs e -> RoleExprs rt rs alts -> RoleExpr rt rs (ECaseR i e co r alts)
+    RELet :: RoleExpr rt rs a -> RoleExpr rt (RNom : rs) b -> RoleExpr rt rs (ELet ty a b)
+    REFix :: RoleExpr rt (RNom : rs) e -> RoleExpr rt rs (EFix a e)
+    RETy :: RoleTy rt rs t RNom -> RoleExpr rt rs (ETy t)
+    REAbsurd :: RoleExpr rt rs (EAbsurd r co)
+
+-- | 'RoleExpr' on each expression of a list.
+type RoleExprs :: RoleTable -> List Role -> List Expr -> Type
+data RoleExprs rt rs es where
+    REsNil :: RoleExprs rt rs []
+    REsCons :: RoleExpr rt rs e -> RoleExprs rt rs es -> RoleExprs rt rs (e : es)
 
 -- | 'RoleTy' on a prefix of arguments of a type constructor against its declared roles.
 type RoleArgs :: RoleTable -> List Role -> List Ty -> List Role -> Role -> Type
@@ -713,7 +748,6 @@ data RCoHas sig g rco t1 t2 where
         Lookup cs j (MkCon slots) ->
         sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f r ->
-        NoTmTy f ->
         SlotsOk sig g slots xs kos es (revTys ts1) ->
         instSlotAt slots k (revTys ts1) xs es :~: Just t1 ->
         instSlotAt
@@ -891,6 +925,11 @@ data AltsROk sig g alts cs ts i d j r where
         AltsROk sig g alts cs ts i d (Succ j) r ->
         AltsROk sig g (alt : alts) (MkCon slots : cs) ts i d j r
 
+-- | The number of entries in a context.
+lenCtx :: List Entry -> Nat
+lenCtx [] = Zero
+lenCtx (_ : g) = Succ (lenCtx g)
+
 {- | Build a parameter telescope context by consing each parameter kind in
 source order (so the last parameter is at index 0).
 -}
@@ -920,7 +959,7 @@ entryKinds :: List Entry -> List Kind
 entryKinds [] = []
 entryKinds (en : ps) = entryKind en : entryKinds ps
 
-{- | Each kind of a parameter telescope is well formed and 'TTm'-free in the
+{- | Each kind of a parameter telescope is well formed and scoped in the
 earlier parameters.
 -}
 type WfKinds :: Sig -> List Entry -> List Kind -> Type
@@ -928,40 +967,39 @@ data WfKinds sig ps ks where
     WfKindsNil :: WfKinds sig ps []
     WfKindsCons ::
         WfKind sig ps k ->
-        NoTmKind k ->
+        ScopedK Zero (lenCtx ps) k ->
         WfKinds sig (EType k : ps) ks ->
         WfKinds sig ps (k : ks)
 
-{- | @WfSlots sig ps slots@: each slot is well formed in @ps@. An 'SEx' or
-'SRField' slot conses its entry onto @ps@ (standard de Bruijn telescope
-order), so a slot type mentions only the parameters and the 'SEx'/'SRField'
-slots before it (Note [Constructor telescopes] in "DHCore.Dep.Sig"). Each
-existential kind, equation side and field type is 'TTm'-free ('NoTmKind',
-'NoTmTy'; Note [Slot and representation types] in "DHCore.Dep.Sig").
+{- | @WfSlots sig ps slots@: each slot is well formed and scoped in @ps@. An
+'SEx' or 'SRField' slot conses its entry onto @ps@ (standard de Bruijn
+telescope order), so a slot type mentions only the parameters and the
+'SEx'/'SRField' slots before it (Note [Constructor telescopes] in
+"DHCore.Dep.Sig").
 -}
 type WfSlots :: Sig -> List Entry -> List Slot -> Type
 data WfSlots sig ps slots where
     WfSlotsNil :: WfSlots sig ps []
     WfSlotsEx ::
         WfKind sig ps k ->
-        NoTmKind k ->
+        ScopedK Zero (lenCtx ps) k ->
         WfSlots sig (EType k : ps) slots ->
         WfSlots sig ps (SEx k : slots)
     WfSlotsEq ::
         HasKind sig ps l k ->
         HasKind sig ps rt k ->
-        NoTmTy l ->
-        NoTmTy rt ->
+        ScopedTy Zero (lenCtx ps) l ->
+        ScopedTy Zero (lenCtx ps) rt ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SEq (MkEqn l rt) : slots)
     WfSlotsField ::
         HasKind sig ps f KType ->
-        NoTmTy f ->
+        ScopedTy Zero (lenCtx ps) f ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SField f : slots)
     WfSlotsFieldR ::
         HasKind sig ps f KType ->
-        NoTmTy f ->
+        ScopedTy Zero (lenCtx ps) f ->
         WfSlots sig (ERet f : ps) slots ->
         WfSlots sig ps (SRField f : slots)
 
@@ -986,15 +1024,12 @@ data WfCons sig ks cs where
 A newtype declaration @MkNewDecl ks rep@ introduces a type constructor of
 parameter kinds @ks@ and representation type @rep@. Unlike an algebraic
 datatype ('MkDecl'), it has no runtime constructors: 'TyCon', 'TyCase',
-'TyCaseR', 'CField' and 'KPro' all require 'MkDecl'. Only 'KNew' kinds an
-application of a newtype.
+'TyCaseR', 'CField' and 'KPro' all require 'MkDecl'.
 
-Well-formedness ('WfNew') checks that each parameter kind is well formed,
-that @rep@ has kind 'KType' in @paramCtx ks@, and that @rep@ satisfies
-'NoTmTy' (it contains no 'TTm'). Because 'substParams' drops 'TTm',
-'NoTmTy' ensures that parameter instantiation preserves the representation
-type. Recursive newtypes are well formed because @rep@ is checked against
-the whole signature @sig@.
+Well-formedness ('WfNew') checks that each parameter kind is well formed
+and scoped, that @rep@ has kind 'KType' in @paramCtx ks@, and that @rep@ is
+scoped in @paramCtx ks@ ('ScopedTy'). Recursive newtypes are well formed
+because @rep@ is checked against the whole signature @sig@.
 -}
 
 {- | A newtype declaration is well formed for the parameter kinds @ks@. See
@@ -1005,7 +1040,7 @@ data WfNew sig ks rep where
     WfNew ::
         WfKinds sig [] ks ->
         HasKind sig (paramCtx ks) rep KType ->
-        NoTmTy rep ->
+        ScopedTy Zero (lenCtx (paramCtx ks)) rep ->
         WfNew sig ks rep
 
 {- | Each declaration is well formed: each datatype checks its parameter

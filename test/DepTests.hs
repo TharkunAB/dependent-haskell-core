@@ -574,7 +574,7 @@ sigTests :: [SigTest]
 sigTests =
     [ SigTest "reject newtype with free type variable" (sigTag ++ [MkNewDecl [] (TVar n0)]) trueE Nothing
     , SigTest "reject newtype with index-kinded rep" (sigTag ++ [MkNewDecl [] proZ]) trueE Nothing
-    , SigTest "reject newtype with TTm in rep" (sigTag ++ [MkNewDecl [] (tagTy (TTm (EApp doubleE zeroE)))]) trueE Nothing
+    , SigTest "accept newtype with TTm in rep" (sigTag ++ [MkNewDecl [] (tagTy (TTm (EApp doubleE zeroE)))]) trueE (Just boolTy)
     , SigTest "accept newtype with newtype parameter kind (KTy Age)" (sigTag ++ [MkNewDecl [KTy ageTy] boolTy]) trueE (Just boolTy)
     , SigTest "accept datatype with newtype parameter kind (KTy Age)" (sigTag ++ [MkDecl [KTy ageTy] [MkCon []]]) trueE (Just boolTy)
     , SigTest "accept datatype with dependent parameter kind (KTy (TVar 0))" (sigTag ++ [MkDecl [KType, KTy (TVar n0)] [MkCon []]]) trueE (Just boolTy)
@@ -596,10 +596,10 @@ sigTests =
         isNilListRE
         (Just (TPi (listTy boolTy) (ltagTy (TVar n0))))
     , SigTest
-        "reject datatype with TTm in constructor field"
+        "accept datatype with TTm in constructor field"
         (sigTag ++ [MkDecl [] [MkCon [SField (tagTy (TTm (EApp idE zeroE)))]]])
         trueE
-        Nothing
+        (Just boolTy)
     , SigTest
         "accept datatype with higher-order (TArr, TAll, TPi, TCoArr) fields"
         ( sigTag
@@ -1333,6 +1333,240 @@ slice7EvalTests =
     , EvalTest "eval unHKExBoolE pushRepHKExE (SPushRCon + TagTyArr + CoFieldR)" (unHKExBoolE pushRepHKExE) trueE
     ]
 
+{- | Slice 8c signature extending 'sigTag' with expressions ('TTm') in
+constructor slots, equations, existential kinds, and newtype representations:
+(12) @data TmBox (n :: Nat) = MkTmBox (Tag (id n))@ (role @[RPhant]@, because @Tag@ is phantom),
+(13) @data TmEq (n :: Nat) where MkTmEq :: forall (a :: Nat). (n ~ double a) => Tag a -> TmEq n@ (role @[RNom]@),
+(14) @data TmEx (n :: Nat) where MkTmEx :: forall (t :: Tag (id n)). Bool -> TmEx n@ (role @[RNom]@),
+(15) @newtype TmNew (n :: Nat) = MkTmNew (Vec Bool (id n))@ (role @[RNom]@ via 'RTTm'/'RoleExpr'),
+(16) @data TmVec (a :: Type) (n :: Nat) = MkTmVec (Vec a (id n))@ (role @[RRep, RNom]@).
+-}
+sigSlice8c :: Sig
+sigSlice8c =
+    sigTag
+        ++ [ MkDecl [natK] [MkCon [SField (tagTy (TTm (EApp idE (EVar n0))))]]
+           , MkDecl
+                [natK]
+                [ MkCon
+                    [ SEx natK
+                    , SEq (MkEqn (TVar n1) (TTm (EApp doubleE (EVar n0))))
+                    , SField (tagTy (TVar n0))
+                    ]
+                ]
+           , MkDecl [natK] [MkCon [SEx (KTy (tagTy (TTm (EApp idE (EVar n0))))), SField boolTy]]
+           , MkNewDecl [natK] (vecTy boolTy (TTm (EApp idE (EVar n0))))
+           , MkDecl [KType, natK] [MkCon [SField (vecTy (TVar n1) (TTm (EApp idE (EVar n0))))]]
+           ]
+
+tmBoxD, tmEqD, tmExD, tmNewD, tmVecD :: Nat
+tmBoxD = Succ n11
+tmEqD = Succ tmBoxD
+tmExD = Succ tmEqD
+tmNewD = Succ tmExD
+tmVecD = Succ tmNewD
+
+tmBoxTy, tmEqTy, tmExTy, tmNewTy :: Ty -> Ty
+tmBoxTy n = tConApp tmBoxD [n]
+tmEqTy n = tConApp tmEqD [n]
+tmExTy n = tConApp tmExD [n]
+tmNewTy n = tConApp tmNewD [n]
+
+tmVecTy :: Ty -> Ty -> Ty
+tmVecTy a n = tConApp tmVecD [a, n]
+
+-- | @VNil \@a \@(id Z) :: Vec a (id Z)@ witnessed by @CoStep (id Z) Z@.
+vnilIdZE :: Ty -> Expr
+vnilIdZE a = ECon n3 n0 [a, TTm (EApp idE zeroE)] [TagCo] [] [CoStep (EApp idE zeroE) zeroE] []
+
+-- | @MkTmBox \@i t :: TmBox i@.
+mkTmBoxE :: Ty -> Expr -> Expr
+mkTmBoxE i t = ECon tmBoxD n0 [i] [TagTm] [] [] [t]
+
+-- | @unTmBox :: TmBox Z -> Bool@.
+unTmBoxE :: Expr -> Expr
+unTmBoxE e = ECase e boolTy [ELam (tagTy (TTm (EApp idE zeroE))) (fieldE (EVar n0))]
+
+-- | Nominal cast pushing @TmBox (id Z)@ to @TmBox Z@ ('SPush' through a 'TTm' field slot).
+pushNomTmBoxE :: Expr
+pushNomTmBoxE =
+    ECast
+        (mkTmBoxE (TTm (EApp idE zeroE)) (mkTag (TTm (EApp idE (EApp idE zeroE))) trueE))
+        (CoCon tmBoxD [CoStep (EApp idE zeroE) zeroE])
+
+-- | @MkTmEq \@i \@a co t :: TmEq i@.
+mkTmEqE :: Ty -> Ty -> Co -> Expr -> Expr
+mkTmEqE i a co t = ECon tmEqD n0 [i] [TagTyK, TagCo, TagTm] [a] [co] [t]
+
+-- | Nominal cast pushing @TmEq (id (double (S Z)))@ to @TmEq (double (S Z))@ ('SPush' through a 'TTm' equation).
+pushNomTmEqE :: Expr
+pushNomTmEqE =
+    ECast
+        ( mkTmEqE
+            (TTm (EApp idE (EApp doubleE (succE zeroE))))
+            (proS proZ)
+            (CoStep (EApp idE (EApp doubleE (succE zeroE))) (EApp doubleE (succE zeroE)))
+            (mkTag (proS proZ) trueE)
+        )
+        (CoCon tmEqD [CoStep (EApp idE (EApp doubleE (succE zeroE))) (EApp doubleE (succE zeroE))])
+
+-- | Unpack @TmEq (double (S Z))@ and read the boolean from its @Tag a@ field.
+unTmEqE :: Expr -> Expr
+unTmEqE e =
+    ECase
+        e
+        boolTy
+        [ ETLam
+            natK
+            ( ECoLam
+                (TTm (EApp doubleE (succE zeroE)))
+                (TTm (EApp doubleE (EVar n0)))
+                (ELam (tagTy (TVar n1)) (fieldE (EVar n0)))
+            )
+        ]
+
+-- | Nominal cast pushing @TmEx (id Z)@ to @TmEx Z@ ('SPush' + 'TagTyK' through a 'TTm' existential kind).
+pushNomTmExE :: Expr
+pushNomTmExE =
+    ECast
+        ( ECon
+            tmExD
+            n0
+            [TTm (EApp idE zeroE)]
+            [TagTyK, TagTm]
+            [TPro n2 n0 [TTm (EApp idE (EApp idE zeroE))] [TPro n1 n0 [] []]]
+            []
+            [trueE]
+        )
+        (CoCon tmExD [CoStep (EApp idE zeroE) zeroE])
+
+-- | Unpack @TmEx Z@ to its boolean field.
+unTmExE :: Expr -> Expr
+unTmExE e = ECase e boolTy [ETLam (KTy (tagTy (TTm (EApp idE zeroE)))) (ELam boolTy (EVar n0))]
+
+-- | Representational cast pushing @TmVec Age Z@ to @TmVec Nat Z@ ('SPushRCon' + 'RCField' through a 'TTm' field).
+pushRepTmVecE :: Expr
+pushRepTmVecE =
+    ECastR
+        (ECon tmVecD n0 [ageTy, proZ] [TagTm] [] [] [vnilIdZE ageTy])
+        (RCoCon tmVecD [RARep (RCoNew n7 []), RANom (CoRefl proZ)])
+
+-- | Unpack @TmVec Nat Z@ and check that its @Vec Nat (id Z)@ field is @VNil@.
+unTmVecE :: Expr -> Expr
+unTmVecE e =
+    ECase
+        e
+        boolTy
+        [ ELam
+            (vecTy natTy (TTm (EApp idE zeroE)))
+            (isNilAtE natTy (ECast (EVar n0) (CoCon n3 [CoRefl natTy, CoStep (EApp idE zeroE) zeroE])))
+        ]
+
+-- | Wrap and unwrap @TmNew Z@ via 'RCoNew' (newtype with nominal 'TTm' representation).
+wrapUnwrapTmNewE :: Expr
+wrapUnwrapTmNewE =
+    ECastR
+        (ECastR (vnilIdZE boolTy) (RCoSym (RCoNew tmNewD [proZ])))
+        (RCoNew tmNewD [proZ])
+
+slice8cSigTests :: [SigTest]
+slice8cSigTests =
+    [ SigTest "accept sigSlice8c with TTm in field, equation, existential kind, and newtype rep" sigSlice8c trueE (Just boolTy)
+    , SigTest
+        "reject out-of-scope variable in TTm constructor field"
+        (sigTag ++ [MkDecl [natK] [MkCon [SField (tagTy (TTm (EApp idE (EVar n1))))]]])
+        trueE
+        Nothing
+    , SigTest
+        "reject out-of-scope variable in TTm newtype rep"
+        (sigTag ++ [MkNewDecl [] (tagTy (TTm (EApp idE (EVar n0))))])
+        trueE
+        Nothing
+    , SigTest
+        "reject ill-typed TTm in constructor field"
+        (sigTag ++ [MkDecl [] [MkCon [SField (tagTy (TTm (EApp idE trueE)))]]])
+        trueE
+        Nothing
+    , SigTest "nominal push through TTm field slot (TmBox)" sigSlice8c (unTmBoxE pushNomTmBoxE) (Just boolTy)
+    , SigTest "nominal push through TTm equation slot (TmEq)" sigSlice8c (unTmEqE pushNomTmEqE) (Just boolTy)
+    , SigTest "nominal push through TTm existential kind (TmEx)" sigSlice8c (unTmExE pushNomTmExE) (Just boolTy)
+    , SigTest "rep push through TTm field slot (TmVec)" sigSlice8c (unTmVecE pushRepTmVecE) (Just boolTy)
+    , SigTest
+        "newtype wrap/unwrap with TTm rep (TmNew)"
+        sigSlice8c
+        (isNilAtE boolTy (ECast wrapUnwrapTmNewE (CoCon n3 [CoRefl boolTy, CoStep (EApp idE zeroE) zeroE])))
+        (Just boolTy)
+    ]
+
+slice8cRoleTests :: [RoleTest]
+slice8cRoleTests =
+    [ RoleTest
+        "infer least roles on sigSlice8c (phantom Tag shields TTm, nominal Vec forces RNom via RoleExpr)"
+        sigSlice8c
+        [ []
+        , []
+        , [RPhant]
+        , [RRep, RNom]
+        , [RNom]
+        , []
+        , [RNom]
+        , []
+        , [RRep]
+        , [RPhant]
+        , []
+        , []
+        , [RPhant]
+        , [RNom]
+        , [RNom]
+        , [RNom]
+        , [RRep, RNom]
+        ]
+    ]
+
+slice8cRCoTests :: [RCoTest]
+slice8cRCoTests =
+    [ RCoTest
+        "accept phantom coercion when TTm sits under phantom Tag (TmBox)"
+        (RCoCon tmBoxD [RAPhant proZ (proS proZ)])
+        (Just (tmBoxTy proZ, tmBoxTy (proS proZ)))
+    , RCoTest
+        "reject phantom coercion on parameter used in nominal TTm newtype rep (TmNew)"
+        (RCoCon tmNewD [RAPhant proZ (proS proZ)])
+        Nothing
+    , RCoTest
+        "reject phantom coercion on parameter used in nominal TTm field (TmVec)"
+        (RCoCon tmVecD [RARep (RCoNew n7 []), RAPhant proZ (proS proZ)])
+        Nothing
+    , RCoTest
+        "accept rep first arg + nominal TTm second arg (TmVec)"
+        (RCoCon tmVecD [RARep (RCoNew n7 []), RANom (CoRefl proZ)])
+        (Just (tmVecTy ageTy proZ, tmVecTy natTy proZ))
+    , RCoTest
+        "newtype axiom with TTm representation (TmNew Z ~R Vec Bool (id Z))"
+        (RCoNew tmNewD [proZ])
+        (Just (tmNewTy proZ, vecTy boolTy (TTm (EApp idE zeroE))))
+    ]
+
+slice8cEvalTests :: [EvalTest]
+slice8cEvalTests =
+    [ EvalTest "eval unTmBoxE pushNomTmBoxE (SPush + CField through TTm field)" (unTmBoxE pushNomTmBoxE) trueE
+    , EvalTest "eval unTmEqE pushNomTmEqE (SPush through TTm equation)" (unTmEqE pushNomTmEqE) trueE
+    , EvalTest "eval unTmExE pushNomTmExE (SPush + TagTyK through TTm existential kind)" (unTmExE pushNomTmExE) trueE
+    , EvalTest "eval unTmVecE pushRepTmVecE (SPushRCon + RCField through TTm field)" (unTmVecE pushRepTmVecE) trueE
+    , EvalTest
+        "eval wrapUnwrapTmNewE (newtype with TTm rep)"
+        (isNilAtE boolTy (ECast wrapUnwrapTmNewE (CoCon n3 [CoRefl boolTy, CoStep (EApp idE zeroE) zeroE])))
+        trueE
+    ]
+
+slice8cEraseZeroTests :: [(String, Expr)]
+slice8cEraseZeroTests =
+    [ ("nominal push through TTm field (TmBox) erases to 0 steps", pushNomTmBoxE)
+    , ("nominal push through TTm equation (TmEq) erases to 0 steps", pushNomTmEqE)
+    , ("nominal push through TTm existential kind (TmEx) erases to 0 steps", pushNomTmExE)
+    , ("rep push through TTm field (TmVec) erases to 0 steps", pushRepTmVecE)
+    , ("newtype wrap/unwrap with TTm rep (TmNew) erases to 0 steps", wrapUnwrapTmNewE)
+    ]
+
 runSigTest :: SigTest -> IO Bool
 runSigTest (SigTest name sig e expected) = do
     let actual = kernelType sig e
@@ -1800,10 +2034,11 @@ runRCoTest = runRCoSigTest sigTag
 depTests :: IO [Bool]
 depTests = do
     ty <- mapM runTyTest tyTests
-    sg <- mapM runSigTest (sigTests ++ slice6bSigTests ++ slice7SigTests)
-    rl <- mapM runRoleTest (roleTests ++ slice7RoleTests)
+    sg <- mapM runSigTest (sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests)
+    rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests)
     rc <- mapM runRCoTest rcoTests
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests
+    rc8c <- mapM (runRCoSigTest sigSlice8c) slice8cRCoTests
     rcTyEq <-
         runRCoSigTest
             sigTypeEq
@@ -1837,6 +2072,7 @@ depTests = do
             , EvalTest "eval unOpenRetNat on rep cast (SPushRCon + open SRField + RCField)" (unOpenRetNatE pushRepOpenRetE) zeroE
             ]
     ev7 <- mapM (runEvalSigTest sigSlice7) slice7EvalTests
+    ev8c <- mapM (runEvalSigTest sigSlice8c) slice8cEvalTests
     ez <- mapM runEraseZeroTest eraseZeroTests
     ez6b <-
         mapM
@@ -1851,4 +2087,5 @@ depTests = do
             [ ("nominal push into higher-kinded existential (TagTyArr) erases to 0 steps", pushNomHKExE)
             , ("rep push into higher-kinded existential (TagTyArr) erases to 0 steps", pushRepHKExE)
             ]
-    pure (ty ++ sg ++ rl ++ rc ++ rc7 ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ez ++ ez6b ++ ez7)
+    ez8c <- mapM (runEraseZeroSigTest sigSlice8c) slice8cEraseZeroTests
+    pure (ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)

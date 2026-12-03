@@ -96,7 +96,7 @@ rxCo r (CStep st de) = case relaxRel r of
     Refl -> CStep st de
 rxCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (rxCo r c) eq1 eq2 l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
-rxCo r (CField c eqSp1 eqSp2 ld lc sa fo ok eq1 eq2) = CField (rxCo r c) eqSp1 eqSp2 ld lc sa fo (rxSlotsOk r ok) eq1 eq2
+rxCo r (CField c eqSp1 eqSp2 ld lc sa ok eq1 eq2) = CField (rxCo r c) eqSp1 eqSp2 ld lc sa (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
 rxCo r (CArr d1 d2) = CArr (rxCo r d1) (rxCo r d2)
 rxCo r (CAll wk d) = CAll (rxWfKind r wk) (rxCo (RSame r) d)
@@ -107,7 +107,7 @@ rxCo r (CDom d) = CDom (rxCo r d)
 rxCo r (CCod d) = CCod (rxCo r d)
 rxCo r (CInst d kt) = CInst (rxCo r d) (rxKind r kt)
 rxCo r (CGRefl kt d) = CGRefl (rxKind r kt) (rxCo r d)
-rxCo r (CFieldR d eqSp1 eqSp2 ld lc sl sa fo ok eq1 eq2) = CFieldR (rxRCo r d) eqSp1 eqSp2 ld lc sl sa fo (rxSlotsOk r ok) eq1 eq2
+rxCo r (CFieldR d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = CFieldR (rxRCo r d) eqSp1 eqSp2 ld lc sl sa (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCoArrL d) = CCoArrL (rxRCo r d)
 rxCo r (CCoArrR d) = CCoArrR (rxRCo r d)
 rxCo r (CAllDom d) = CAllDom (rxRCo r d)
@@ -138,7 +138,7 @@ rxRCo r (RCInstArr d kt) = RCInstArr (rxRCo r d) (rxKind r kt)
 rxRCo r (RCPiDom d) = RCPiDom (rxRCo r d)
 rxRCo r (RCInstR d de) = RCInstR (rxRCo r d) (rxTy r de)
 rxRCo r (RCCoInst d dco) = RCCoInst (rxRCo r d) (rxCo r dco)
-rxRCo r (RCField d eqSp1 eqSp2 ld lc sl sa fo ok eq1 eq2) = RCField (rxRCo r d) eqSp1 eqSp2 ld lc sl sa fo (rxSlotsOk r ok) eq1 eq2
+rxRCo r (RCField d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = RCField (rxRCo r d) eqSp1 eqSp2 ld lc sl sa (rxSlotsOk r ok) eq1 eq2
 
 -- | 'rxRCo' on the arguments of 'RCoCon'.
 rxRCoArgs :: Relax g g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2

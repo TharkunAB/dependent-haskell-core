@@ -204,7 +204,7 @@ coWk sig c g (CoInst co t) ins (CInst d kt) = case coEnds sig g co d of
                     Refl -> CInst (coWk sig c g co ins d) (kindWk sig c g t ins kt)
 coWk sig c g (CoGRefl t co) ins (CGRefl kt d) = case shiftUnreflect c t of
     Refl -> CGRefl (kindWk sig c g t ins kt) (coWk sig c g co ins d)
-coWk sig c g (CoField j k xs kos es co) ins (CField dk eqSp1 eqSp2 ld lc sa fo ok eq1 eq2) = case coEnds sig g co dk of
+coWk sig c g (CoField j k xs kos es co) ins (CField dk eqSp1 eqSp2 ld lc sa ok eq1 eq2) = case coEnds sig g co dk of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case slotVal sig ld lc sa of
@@ -220,7 +220,6 @@ coWk sig c g (CoField j k xs kos es co) ins (CField dk eqSp1 eqSp2 ld lc sa fo o
                                         ld
                                         lc
                                         sa
-                                        fo
                                         (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
                                         (shiftInstSlotAt c slots k (revTys ts1) xs es eq1)
                                         ( shiftInstSlotAt
@@ -232,7 +231,7 @@ coWk sig c g (CoField j k xs kos es co) ins (CField dk eqSp1 eqSp2 ld lc sa fo o
                                             (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
                                             eq2
                                         )
-coWk sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa fo ok eq1 eq2) = case rcoEnds sig g rco r of
+coWk sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case declKinds sig ld of
@@ -251,7 +250,6 @@ coWk sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa
                                                 lc
                                                 sl
                                                 sa
-                                                fo
                                                 (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
                                                 (shiftInstSlotAt c slots k (revTys ts1) xs es eq1)
                                                 ( shiftInstSlotAt
@@ -346,7 +344,7 @@ rcoWk sig c g (RCoCoInst r co) ins (RCCoInst d dco) = case rcoEnds sig g r d of
     Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) -> case shiftInstTy Zero c LEZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b1 of
         Refl -> case shiftInstTy Zero c LEZero (coerRepl co) b2 of
             Refl -> RCCoInst (rcoWk sig c g r ins d) (coWk sig c g co ins dco)
-rcoWk sig c g (RCoField j k xs kos es r) ins (RCField d eqSp1 eqSp2 ld lc sl sa fo ok eq1 eq2) = case rcoEnds sig g r d of
+rcoWk sig c g (RCoField j k xs kos es r) ins (RCField d eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case declKinds sig ld of
@@ -365,7 +363,6 @@ rcoWk sig c g (RCoField j k xs kos es r) ins (RCField d eqSp1 eqSp2 ld lc sl sa 
                                                 lc
                                                 sl
                                                 sa
-                                                fo
                                                 (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
                                                 (shiftInstSlotAt c slots k (revTys ts1) xs es eq1)
                                                 ( shiftInstSlotAt

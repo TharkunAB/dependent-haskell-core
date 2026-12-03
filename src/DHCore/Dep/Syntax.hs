@@ -70,9 +70,39 @@ module DHCore.Dep.Syntax (
     unreflect (..),
     unreflects (..),
     nthTy (..),
+    addNat (..),
+    ltNat (..),
+    coVarBelowFlag (..),
+    coVarBelow (..),
+    shiftReplN (..),
+    shiftTyN (..),
+    shiftTysN (..),
+    shiftEN (..),
+    shiftCoN (..),
+    idVarsPrefix (..),
+    substParamsKindD (..),
+    substParamsD (..),
+    substParamsListD (..),
+    substParamsCoD (..),
+    substParamsCosD (..),
+    substParamsRCoD (..),
+    substParamsRArgD (..),
+    substParamsRArgsD (..),
+    substParamsED (..),
+    substParamsEsD (..),
     substParamsKind (..),
     substParams (..),
     substParamsList (..),
+    iterSubstKind (..),
+    iterSubstTy (..),
+    iterSubstTys (..),
+    iterSubstCo (..),
+    iterSubstCos (..),
+    iterSubstRCo (..),
+    iterSubstRArg (..),
+    iterSubstRArgs (..),
+    iterSubstE (..),
+    iterSubstEs (..),
     revAppendTys (..),
     revTys (..),
     altTy (..),
@@ -910,33 +940,249 @@ nthTy [] _ = TAll KType (TArr (TVar Zero) (TVar Zero))
 nthTy (t : _) Zero = t
 nthTy (_ : ts) (Succ x) = nthTy ts x
 
+-- | Natural number addition.
+addNat :: Nat -> Nat -> Nat
+addNat Zero n = n
+addNat (Succ m) n = Succ (addNat m n)
+
+-- | Boolean strict inequality @x < d@.
+ltNat :: Nat -> Nat -> Bool
+ltNat _ Zero = False
+ltNat Zero (Succ _) = True
+ltNat (Succ x) (Succ d) = ltNat x d
+
+-- | Dispatch helper for 'coVarBelow'.
+coVarBelowFlag :: Bool -> Nat -> Co
+coVarBelowFlag True x = CoVar x
+coVarBelowFlag False _ = CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))
+
+{- | Keep local coercion variables below binder depth @d@, and map all
+other coercion variable indices to closed reflexive junk.
+-}
+coVarBelow :: Nat -> Nat -> Co
+coVarBelow d x = coVarBelowFlag (ltNat x d) x
+
+-- | Shift a replacement @n@ times at cutoff @Zero@.
+shiftReplN :: Nat -> Repl -> Repl
+shiftReplN Zero s = s
+shiftReplN (Succ n) s = shiftRepl Zero (shiftReplN n s)
+
+-- | Shift a type @n@ times at cutoff @Zero@.
+shiftTyN :: Nat -> Ty -> Ty
+shiftTyN Zero t = t
+shiftTyN (Succ n) t = shiftTy Zero (shiftTyN n t)
+
+-- | Shift a list of types @n@ times at cutoff @Zero@.
+shiftTysN :: Nat -> List Ty -> List Ty
+shiftTysN Zero ts = ts
+shiftTysN (Succ n) ts = shiftTys Zero (shiftTysN n ts)
+
+-- | Shift an expression @n@ times at cutoff @Zero@.
+shiftEN :: Nat -> Expr -> Expr
+shiftEN Zero e = e
+shiftEN (Succ n) e = shiftE Zero (shiftEN n e)
+
+-- | Shift a coercion @n@ times at cutoff @Zero@.
+shiftCoN :: Nat -> Co -> Co
+shiftCoN Zero co = co
+shiftCoN (Succ n) co = shiftCo Zero (shiftCoN n co)
+
+-- | Extend parameter list @ts@ under @d@ local binders.
+idVarsPrefix :: Nat -> List Ty -> List Ty
+idVarsPrefix Zero ts = ts
+idVarsPrefix (Succ d) ts = TVar Zero : shiftTys Zero (idVarsPrefix d ts)
+
+-- | 'substParamsD' on a kind at local binder depth @d@.
+substParamsKindD :: Nat -> List Ty -> Kind -> Kind
+substParamsKindD _ _ KType = KType
+substParamsKindD d ts (KTy a) = KTy (substParamsD d ts a)
+substParamsKindD d ts (KFun k1 k2) =
+    KFun (substParamsKindD d ts k1) (substParamsKindD (Succ d) (TVar Zero : shiftTys Zero ts) k2)
+
+{- | Substitute the arguments of a datatype for its parameters at local
+binder depth @d@. Parameter @j@ is @TVar j@ at depth @Zero@. Under a
+binder, index 0 is the bound variable, depth increments by one, and the
+arguments move up by one. Coercion variables below @d@ stay bound.
+-}
+substParamsD :: Nat -> List Ty -> Ty -> Ty
+substParamsD _ ts (TVar x) = nthTy ts x
+substParamsD d ts (TArr a b) = TArr (substParamsD d ts a) (substParamsD d ts b)
+substParamsD d ts (TAll k b) = TAll (substParamsKindD d ts k) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
+substParamsD d ts (TPi a b) = TPi (substParamsD d ts a) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
+substParamsD d ts (TCoArr t1 t2 b) =
+    TCoArr (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
+substParamsD _ _ (TCon d0) = TCon d0
+substParamsD d ts (TApp f a) = TApp (substParamsD d ts f) (substParamsD d ts a)
+substParamsD d ts (TCast t rco) = TCast (substParamsD d ts t) (substParamsRCoD d ts rco)
+substParamsD d ts (TPro d0 i us fs) = TPro d0 i (substParamsListD d ts us) (substParamsListD d ts fs)
+substParamsD d ts (TTm e) = TTm (substParamsED d ts e)
+
+-- | 'substParamsD' on each type of a list.
+substParamsListD :: Nat -> List Ty -> List Ty -> List Ty
+substParamsListD _ _ [] = []
+substParamsListD d ts (u : us) = substParamsD d ts u : substParamsListD d ts us
+
+-- | 'substParamsD' on a nominal coercion.
+substParamsCoD :: Nat -> List Ty -> Co -> Co
+substParamsCoD d _ (CoVar x) = coVarBelow d x
+substParamsCoD d ts (CoRefl t) = CoRefl (substParamsD d ts t)
+substParamsCoD d ts (CoSym k) = CoSym (substParamsCoD d ts k)
+substParamsCoD d ts (CoTrans k1 k2) = CoTrans (substParamsCoD d ts k1) (substParamsCoD d ts k2)
+substParamsCoD d ts (CoCon d0 ks) = CoCon d0 (substParamsCosD d ts ks)
+substParamsCoD d ts (CoApp c1 c2) = CoApp (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoAppL co) = CoAppL (substParamsCoD d ts co)
+substParamsCoD d ts (CoAppR co) = CoAppR (substParamsCoD d ts co)
+substParamsCoD d ts (CoPro d0 i us ks) = CoPro d0 i (substParamsListD d ts us) (substParamsCosD d ts ks)
+substParamsCoD d ts (CoStep e e') = CoStep (substParamsED d ts e) (substParamsED d ts e')
+substParamsCoD d ts (CoNth k co) = CoNth k (substParamsCoD d ts co)
+substParamsCoD d ts (CoField j k xs kos es co) =
+    CoField j k (substParamsListD d ts xs) (substParamsCosD d ts kos) (substParamsEsD d ts es) (substParamsCoD d ts co)
+substParamsCoD d ts (CoCall f ks) = CoCall (substParamsED d ts f) (substParamsCosD d ts ks)
+substParamsCoD d ts (CoFieldR j k xs kos es rco) =
+    CoFieldR j k (substParamsListD d ts xs) (substParamsCosD d ts kos) (substParamsEsD d ts es) (substParamsRCoD d ts rco)
+substParamsCoD d ts (CoCoArrL rco) = CoCoArrL (substParamsRCoD d ts rco)
+substParamsCoD d ts (CoCoArrR rco) = CoCoArrR (substParamsRCoD d ts rco)
+substParamsCoD d ts (CoAllDom rco) = CoAllDom (substParamsRCoD d ts rco)
+substParamsCoD d ts (CoArr c1 c2) = CoArr (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoAll k co) = CoAll (substParamsKindD d ts k) (substParamsCoD (Succ d) (TVar Zero : shiftTys Zero ts) co)
+substParamsCoD d ts (CoPi a co) = CoPi (substParamsD d ts a) (substParamsCoD (Succ d) (TVar Zero : shiftTys Zero ts) co)
+substParamsCoD d ts (CoPiD c1 c2) = CoPiD (substParamsCoD d ts c1) (substParamsCoD (Succ d) (TVar Zero : shiftTys Zero ts) c2)
+substParamsCoD d ts (CoPiDom co) = CoPiDom (substParamsCoD d ts co)
+substParamsCoD d ts (CoDom co) = CoDom (substParamsCoD d ts co)
+substParamsCoD d ts (CoCod co) = CoCod (substParamsCoD d ts co)
+substParamsCoD d ts (CoInst co t) = CoInst (substParamsCoD d ts co) (substParamsD d ts t)
+substParamsCoD d ts (CoGRefl t co) = CoGRefl (substParamsD d ts t) (substParamsCoD d ts co)
+
+-- | 'substParamsCoD' on each coercion of a list.
+substParamsCosD :: Nat -> List Ty -> List Co -> List Co
+substParamsCosD _ _ [] = []
+substParamsCosD d ts (k : ks) = substParamsCoD d ts k : substParamsCosD d ts ks
+
+-- | 'substParamsD' on a representational coercion.
+substParamsRCoD :: Nat -> List Ty -> RCo -> RCo
+substParamsRCoD d ts (RCoRefl t) = RCoRefl (substParamsD d ts t)
+substParamsRCoD d ts (RCoSym r) = RCoSym (substParamsRCoD d ts r)
+substParamsRCoD d ts (RCoTrans r1 r2) = RCoTrans (substParamsRCoD d ts r1) (substParamsRCoD d ts r2)
+substParamsRCoD d ts (RCoSub co) = RCoSub (substParamsCoD d ts co)
+substParamsRCoD d ts (RCoNew d0 us) = RCoNew d0 (substParamsListD d ts us)
+substParamsRCoD d ts (RCoArr r1 r2) = RCoArr (substParamsRCoD d ts r1) (substParamsRCoD d ts r2)
+substParamsRCoD d ts (RCoAll k r) = RCoAll (substParamsKindD d ts k) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r)
+substParamsRCoD d ts (RCoPi a r) = RCoPi (substParamsD d ts a) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r)
+substParamsRCoD d ts (RCoPiD r1 r2) = RCoPiD (substParamsRCoD d ts r1) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r2)
+substParamsRCoD d ts (RCoCon d0 rargs) = RCoCon d0 (substParamsRArgsD d ts rargs)
+substParamsRCoD d ts (RCoApp r co) = RCoApp (substParamsRCoD d ts r) (substParamsCoD d ts co)
+substParamsRCoD d ts (RCoDom r) = RCoDom (substParamsRCoD d ts r)
+substParamsRCoD d ts (RCoCod r) = RCoCod (substParamsRCoD d ts r)
+substParamsRCoD d ts (RCoInst r t) = RCoInst (substParamsRCoD d ts r) (substParamsD d ts t)
+substParamsRCoD d ts (RCoInstK r t) = RCoInstK (substParamsRCoD d ts r) (substParamsD d ts t)
+substParamsRCoD d ts (RCoInstArr r t) = RCoInstArr (substParamsRCoD d ts r) (substParamsD d ts t)
+substParamsRCoD d ts (RCoPiDom r) = RCoPiDom (substParamsRCoD d ts r)
+substParamsRCoD d ts (RCoInstR r e) = RCoInstR (substParamsRCoD d ts r) (substParamsED d ts e)
+substParamsRCoD d ts (RCoCoInst r co) = RCoCoInst (substParamsRCoD d ts r) (substParamsCoD d ts co)
+substParamsRCoD d ts (RCoField j k xs kos es r) =
+    RCoField j k (substParamsListD d ts xs) (substParamsCosD d ts kos) (substParamsEsD d ts es) (substParamsRCoD d ts r)
+
+-- | 'substParamsD' on one argument of 'RCoCon'.
+substParamsRArgD :: Nat -> List Ty -> RArg -> RArg
+substParamsRArgD d ts (RANom co) = RANom (substParamsCoD d ts co)
+substParamsRArgD d ts (RARep r) = RARep (substParamsRCoD d ts r)
+substParamsRArgD d ts (RAPhant t1 t2) = RAPhant (substParamsD d ts t1) (substParamsD d ts t2)
+
+-- | 'substParamsRArgD' on each argument of a list.
+substParamsRArgsD :: Nat -> List Ty -> List RArg -> List RArg
+substParamsRArgsD _ _ [] = []
+substParamsRArgsD d ts (a : as) = substParamsRArgD d ts a : substParamsRArgsD d ts as
+
+-- | 'substParamsD' on an expression.
+substParamsED :: Nat -> List Ty -> Expr -> Expr
+substParamsED _ ts (EVar x) = unreflect (nthTy ts x)
+substParamsED d ts (ELam a e) = ELam (substParamsD d ts a) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e)
+substParamsED d ts (ELamR a e) = ELamR (substParamsD d ts a) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e)
+substParamsED d ts (EApp f a) = EApp (substParamsED d ts f) (substParamsED d ts a)
+substParamsED d ts (ETLam k e) = ETLam (substParamsKindD d ts k) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e)
+substParamsED d ts (ETApp e t) = ETApp (substParamsED d ts e) (substParamsD d ts t)
+substParamsED d ts (ECoLam t1 t2 e) =
+    ECoLam (substParamsD d ts t1) (substParamsD d ts t2) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e)
+substParamsED d ts (ECoApp f k) = ECoApp (substParamsED d ts f) (substParamsCoD d ts k)
+substParamsED d ts (ECast e k) = ECast (substParamsED d ts e) (substParamsCoD d ts k)
+substParamsED d ts (ECastR e r) = ECastR (substParamsED d ts e) (substParamsRCoD d ts r)
+substParamsED d ts (ECon d0 i us ord xs kos es) =
+    ECon d0 i (substParamsListD d ts us) ord (substParamsListD d ts xs) (substParamsCosD d ts kos) (substParamsEsD d ts es)
+substParamsED d ts (ECase e r alts) = ECase (substParamsED d ts e) (substParamsD d ts r) (substParamsEsD d ts alts)
+substParamsED d ts (ECaseR i e k r alts) =
+    ECaseR (substParamsD d ts i) (substParamsED d ts e) (substParamsCoD d ts k) (substParamsD d ts r) (substParamsEsD d ts alts)
+substParamsED d ts (ELet a e1 e2) =
+    ELet (substParamsD d ts a) (substParamsED d ts e1) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e2)
+substParamsED d ts (EFix a e) = EFix (substParamsD d ts a) (substParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e)
+substParamsED d ts (ETy t) = ETy (substParamsD d ts t)
+substParamsED d ts (EAbsurd r k) = EAbsurd (substParamsD d ts r) (substParamsCoD d ts k)
+
+-- | 'substParamsED' on each expression of a list.
+substParamsEsD :: Nat -> List Ty -> List Expr -> List Expr
+substParamsEsD _ _ [] = []
+substParamsEsD d ts (e : es) = substParamsED d ts e : substParamsEsD d ts es
+
 -- | 'substParams' on a kind.
 substParamsKind :: List Ty -> Kind -> Kind
-substParamsKind _ KType = KType
-substParamsKind ts (KTy a) = KTy (substParams ts a)
-substParamsKind ts (KFun k1 k2) = KFun (substParamsKind ts k1) (substParamsKind (TVar Zero : shiftTys Zero ts) k2)
+substParamsKind ts k = substParamsKindD Zero ts k
 
-{- | Substitute the arguments of a datatype for its parameters in the type
-of a constructor field. Parameter @j@ is @TVar j@ in the field types. Under
-a binder, index 0 is the bound variable and the arguments move up by one.
--}
+-- | 'substParamsD' at top-level depth @Zero@.
 substParams :: List Ty -> Ty -> Ty
-substParams ts (TVar x) = nthTy ts x
-substParams ts (TArr a b) = TArr (substParams ts a) (substParams ts b)
-substParams ts (TAll k b) = TAll (substParamsKind ts k) (substParams (TVar Zero : shiftTys Zero ts) b)
-substParams ts (TPi a b) = TPi (substParams ts a) (substParams (TVar Zero : shiftTys Zero ts) b)
-substParams ts (TCoArr t1 t2 b) =
-    TCoArr (substParams ts t1) (substParams ts t2) (substParams (TVar Zero : shiftTys Zero ts) b)
-substParams _ (TCon d) = TCon d
-substParams ts (TApp f a) = TApp (substParams ts f) (substParams ts a)
-substParams _ (TCast _ _) = TAll KType (TArr (TVar Zero) (TVar Zero))
-substParams ts (TPro d i us fs) = TPro d i (substParamsList ts us) (substParamsList ts fs)
-substParams _ (TTm _) = TAll KType (TArr (TVar Zero) (TVar Zero))
+substParams ts t = substParamsD Zero ts t
 
 -- | 'substParams' on each type of a list.
 substParamsList :: List Ty -> List Ty -> List Ty
-substParamsList _ [] = []
-substParamsList ts (u : us) = substParams ts u : substParamsList ts us
+substParamsList ts us = substParamsListD Zero ts us
+
+-- | Iterated single-variable substitution on a kind from cutoff @c@.
+iterSubstKind :: Nat -> List Ty -> Kind -> Kind
+iterSubstKind _ [] k = k
+iterSubstKind c (u : us) k = substKind c (shiftReplN c (typeRepl u)) (iterSubstKind (Succ c) us k)
+
+-- | Iterated single-variable substitution on a type from cutoff @c@.
+iterSubstTy :: Nat -> List Ty -> Ty -> Ty
+iterSubstTy _ [] t = t
+iterSubstTy c (u : us) t = substTy c (shiftReplN c (typeRepl u)) (iterSubstTy (Succ c) us t)
+
+-- | 'iterSubstTy' on a list of types.
+iterSubstTys :: Nat -> List Ty -> List Ty -> List Ty
+iterSubstTys _ [] ts = ts
+iterSubstTys c (u : us) ts = substTys c (shiftReplN c (typeRepl u)) (iterSubstTys (Succ c) us ts)
+
+-- | Iterated single-variable substitution on a nominal coercion from cutoff @c@.
+iterSubstCo :: Nat -> List Ty -> Co -> Co
+iterSubstCo _ [] co = co
+iterSubstCo c (u : us) co = substCo c (shiftReplN c (typeRepl u)) (iterSubstCo (Succ c) us co)
+
+-- | 'iterSubstCo' on a list of nominal coercions.
+iterSubstCos :: Nat -> List Ty -> List Co -> List Co
+iterSubstCos _ [] cos = cos
+iterSubstCos c (u : us) cos = substCos c (shiftReplN c (typeRepl u)) (iterSubstCos (Succ c) us cos)
+
+-- | Iterated single-variable substitution on a representational coercion from cutoff @c@.
+iterSubstRCo :: Nat -> List Ty -> RCo -> RCo
+iterSubstRCo _ [] r = r
+iterSubstRCo c (u : us) r = substRCo c (shiftReplN c (typeRepl u)) (iterSubstRCo (Succ c) us r)
+
+-- | 'iterSubstRCo' on one argument of 'RCoCon'.
+iterSubstRArg :: Nat -> List Ty -> RArg -> RArg
+iterSubstRArg _ [] a = a
+iterSubstRArg c (u : us) a = substRArg c (shiftReplN c (typeRepl u)) (iterSubstRArg (Succ c) us a)
+
+-- | 'iterSubstRArg' on a list of arguments.
+iterSubstRArgs :: Nat -> List Ty -> List RArg -> List RArg
+iterSubstRArgs _ [] as = as
+iterSubstRArgs c (u : us) as = substRArgs c (shiftReplN c (typeRepl u)) (iterSubstRArgs (Succ c) us as)
+
+-- | Iterated single-variable substitution on an expression from cutoff @c@.
+iterSubstE :: Nat -> List Ty -> Expr -> Expr
+iterSubstE _ [] e = e
+iterSubstE c (u : us) e = substE c (shiftReplN c (typeRepl u)) (iterSubstE (Succ c) us e)
+
+-- | 'iterSubstE' on a list of expressions.
+iterSubstEs :: Nat -> List Ty -> List Expr -> List Expr
+iterSubstEs _ [] es = es
+iterSubstEs c (u : us) es = substEs c (shiftReplN c (typeRepl u)) (iterSubstEs (Succ c) us es)
 
 -- | Reverse @us@ onto @acc@.
 revAppendTys :: List Ty -> List Ty -> List Ty

@@ -54,6 +54,11 @@ module DHCore.Dep.Par (
     joinNomStep (..),
     joinNomNode (..),
     joinNomCon (..),
+    joinNomLam (..),
+    joinNomApp (..),
+    joinNomCase (..),
+    joinNomCaseR (..),
+    joinNomFix (..),
     joinNomTyApp (..),
     joinNomApplyTy (..),
     joinNomConApp (..),
@@ -140,7 +145,7 @@ import DHCore.Dep.Roles (rolesOfLookup)
 import DHCore.Dep.Sig (Decl (..), Is (..), Is2 (..), Lookup (..), Role (..), RoleTable, Sig, lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..))
 import DHCore.Dep.Step (Step (..))
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RCo (..), SlotTag (..), Ty (..), applyTyArgs (..), tConApp (..), unreflect (..))
-import DHCore.Dep.Typing (RoleArgs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
+import DHCore.Dep.Typing (RoleArgs (..), RoleExpr (..), RoleExprs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
 import Data.Kind (Type)
@@ -926,6 +931,72 @@ joinNomBind = Rew.joinImage @UBind PNBind
 -- | Joinable payloads give a joinable 'UNom' under 'ParNom'.
 joinNomNom :: JoinNom a b -> JoinNom (UNom a) (UNom b)
 joinNomNom = Rew.joinImage @UNom PNNom
+
+-- | Joinable bodies give a joinable lambda under 'ParNom'.
+joinNomLam :: JoinNom a b -> JoinNom (ULam a) (ULam b)
+joinNomLam = Rew.joinImage @ULam PNLam
+
+-- | Joinable bodies give a joinable fixed point under 'ParNom'.
+joinNomFix :: JoinNom a b -> JoinNom (UFix a) (UFix b)
+joinNomFix = Rew.joinImage @UFix PNFix
+
+-- | Joinable head and argument give a joinable expression application under 'ParNom'.
+joinNomApp ::
+    foreach (f1 :: U) (f2 :: U) (a1 :: U) (a2 :: U) ->
+    JoinNom f1 f2 ->
+    JoinNom a1 a2 ->
+    JoinNom (UApp f1 a1) (UApp f2 a2)
+joinNomApp f1 f2 a1 a2 (Rew.MkJoin sf1 sf2) (Rew.MkJoin sa1 sa2) = case starNomTarget f1 sf1 of
+    Is fm ->
+        Rew.MkJoin
+            (starTrans (appNomLeft a1 sf1) (appNomRight fm sa1))
+            (starTrans (appNomLeft a2 sf2) (appNomRight fm sa2))
+
+-- | Nominal steps of the scrutinee of an ordinary match.
+caseNomScrut :: foreach (alts :: List U) -> ParNomStar e1 e2 -> ParNomStar (UCase e1 alts) (UCase e2 alts)
+caseNomScrut _ StarRefl = StarRefl
+caseNomScrut alts (StarStep p rest) = StarStep (PNCase p (parNomRefls alts)) (caseNomScrut alts rest)
+
+-- | Nominal steps of the alternatives of an ordinary match.
+caseNomAlts :: foreach (e :: U) -> ParsNomStar as bs -> ParNomStar (UCase e as) (UCase e bs)
+caseNomAlts _ StarRefl = StarRefl
+caseNomAlts e (StarStep ps rest) = StarStep (PNCase (parNomRefl e) ps) (caseNomAlts e rest)
+
+-- | Joinable scrutinee and alternatives give a joinable ordinary match under 'ParNom'.
+joinNomCase ::
+    foreach (e1 :: U) (e2 :: U) (as :: List U) (bs :: List U) ->
+    JoinNom e1 e2 ->
+    JoinArgsNom as bs ->
+    JoinNom (UCase e1 as) (UCase e2 bs)
+joinNomCase e1 e2 as bs (Rew.MkJoin se1 se2) ja = case starNomTarget e1 se1 of
+    Is em -> case splitJoinNom as bs ja of
+        SplitJoinNom sa sb ->
+            Rew.MkJoin
+                (starTrans (caseNomScrut as se1) (caseNomAlts em (starArgsNomToPars as sa)))
+                (starTrans (caseNomScrut bs se2) (caseNomAlts em (starArgsNomToPars bs sb)))
+
+-- | Nominal steps of the scrutinee of a retained match.
+caseRNomScrut :: foreach (alts :: List U) -> ParNomStar e1 e2 -> ParNomStar (UCaseR e1 alts) (UCaseR e2 alts)
+caseRNomScrut _ StarRefl = StarRefl
+caseRNomScrut alts (StarStep p rest) = StarStep (PNCaseR p (parNomRefls alts)) (caseRNomScrut alts rest)
+
+-- | Nominal steps of the alternatives of a retained match.
+caseRNomAlts :: foreach (e :: U) -> ParsNomStar as bs -> ParNomStar (UCaseR e as) (UCaseR e bs)
+caseRNomAlts _ StarRefl = StarRefl
+caseRNomAlts e (StarStep ps rest) = StarStep (PNCaseR (parNomRefl e) ps) (caseRNomAlts e rest)
+
+-- | Joinable scrutinee and alternatives give a joinable retained match under 'ParNom'.
+joinNomCaseR ::
+    foreach (e1 :: U) (e2 :: U) (as :: List U) (bs :: List U) ->
+    JoinNom e1 e2 ->
+    JoinArgsNom as bs ->
+    JoinNom (UCaseR e1 as) (UCaseR e2 bs)
+joinNomCaseR e1 e2 as bs (Rew.MkJoin se1 se2) ja = case starNomTarget e1 se1 of
+    Is em -> case splitJoinNom as bs ja of
+        SplitJoinNom sa sb ->
+            Rew.MkJoin
+                (starTrans (caseRNomScrut as se1) (caseRNomAlts em (starArgsNomToPars as sa)))
+                (starTrans (caseRNomScrut bs se2) (caseRNomAlts em (starArgsNomToPars bs sb)))
 
 -- | Many nominal steps under a shift.
 starNomShift :: foreach (c :: Nat) (a :: U) -> ParNomStar a b -> ParNomStar (shiftU c a) (shiftU c b)
@@ -2053,8 +2124,12 @@ parRoleSubstParams sig rt rs bs sl t RNom rty pras = case rty of
                                     (PNNode PNNil :: ParNom (UNode Zero d []) (UNode Zero d []))
                                     (parRoleSubstParamsNomArgs sig rt rs bs sl us rargs pras)
                                 )
+    RTCast rt0 -> case t of
+        TCast u _ -> parRoleSubstParams sig rt rs bs sl u RNom rt0 pras
     RTPro _ rfs -> case t of
         TPro _ _ _ fs -> PRoleNom (PNCon (parRoleSubstParamsNomTys sig rt rs bs sl fs rfs pras))
+    RTTm re -> case t of
+        TTm e -> PRoleNom (parRoleSubstParamsE sig rt rs bs sl e re pras)
 parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
     RTVar l ge -> case t of
         TVar p -> parRoleArgsNth sig rt rs bs p RRep sl l ge pras
@@ -2127,8 +2202,19 @@ parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
                                         (uConSpineConApp d (substParamsUs bs (eraseTys us)))
                                         (parRoleSubstParamsRepArgs sig rt rs bs sl us (rolesOf rt d) rargs pras)
                                     )
+    RTCast rt0 -> case t of
+        TCast u _ -> parRoleSubstParams sig rt rs bs sl u RRep rt0 pras
     RTPro _ rfs -> case t of
         TPro _ _ _ fs -> PRoleRep (PRHead EHCon (PNCon (parRoleSubstParamsNomTys sig rt rs bs sl fs rfs pras)))
+    RTTm re -> case t of
+        TTm e ->
+            PRoleRep
+                ( parNomToRep
+                    sig
+                    rt
+                    (substParamsU bs (eraseE e))
+                    (parRoleSubstParamsE sig rt rs bs sl e re pras)
+                )
 
 -- | 'parRoleSubstParams' on a kind at nominal polarity.
 parRoleSubstParamsKindNom ::
@@ -2212,6 +2298,137 @@ parRoleSubstParamsNomTys sig rt rs bs sl (u : us) (RTysCons ru rest) pras =
     PNCons
         (unPRoleNom (parRoleSubstParams sig rt rs bs sl u RNom ru pras))
         (parRoleSubstParamsNomTys sig rt rs bs sl us rest pras)
+
+-- | 'parRoleSubstParams' on an expression at nominal polarity.
+parRoleSubstParamsE ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (bs :: List U) ->
+    sameLenU rs bs :~: True ->
+    foreach (e :: Expr) ->
+    RoleExpr rt rs e ->
+    ParRoleArgs sig rt rs bs cs ->
+    ParNom (substParamsU bs (eraseE e)) (substParamsU cs (eraseE e))
+parRoleSubstParamsE sig rt rs bs sl (EVar p) (REVar l ge) pras =
+    unPRoleNom (parRoleArgsNth sig rt rs bs p RNom sl l ge pras)
+parRoleSubstParamsE sig rt rs bs sl (ELam _ b) (RELam rb) pras = case sameLenUShift Zero rs bs of
+    Refl ->
+        let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+         in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
+parRoleSubstParamsE sig rt rs bs sl (ELamR _ b) (RELamR rb) pras = case sameLenUShift Zero rs bs of
+    Refl ->
+        let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+         in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
+parRoleSubstParamsE sig rt rs bs sl (EApp f a) (REApp rf ra) pras =
+    PNApp
+        (parRoleSubstParamsE sig rt rs bs sl f rf pras)
+        (parRoleSubstParamsE sig rt rs bs sl a ra pras)
+parRoleSubstParamsE sig rt rs bs sl (ETLam _ b) (RETLam rb) pras = case sameLenUShift Zero rs bs of
+    Refl ->
+        let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+         in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
+parRoleSubstParamsE sig rt rs bs sl (ETApp e t) (RETApp re rt0) pras =
+    PNApp
+        (parRoleSubstParamsE sig rt rs bs sl e re pras)
+        (unPRoleNom (parRoleSubstParams sig rt rs bs sl t RNom rt0 pras))
+parRoleSubstParamsE sig rt rs bs sl (ECoLam _ _ b) (RECoLam rb) pras = case sameLenUShift Zero rs bs of
+    Refl ->
+        let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+         in PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras')
+parRoleSubstParamsE sig rt rs bs sl (ECoApp f _) (RECoApp rf) pras =
+    PNApp
+        (parRoleSubstParamsE sig rt rs bs sl f rf pras)
+        ( PNNode
+            ( PNCons
+                (PNNode PNNil)
+                (PNCons (PNBind (PNNode (PNCons PNVar (PNCons PNVar PNNil)))) PNNil)
+            )
+        )
+parRoleSubstParamsE sig rt rs bs sl (ECast e _) (RECast re) pras =
+    parRoleSubstParamsE sig rt rs bs sl e re pras
+parRoleSubstParamsE sig rt rs bs sl (ECastR e _) (RECastR re) pras =
+    parRoleSubstParamsE sig rt rs bs sl e re pras
+parRoleSubstParamsE sig rt rs bs sl (ECon _ _ _ ord xs kos es) (RECon rxs res) pras =
+    PNCon (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
+parRoleSubstParamsE sig rt rs bs sl (ECase e _ alts) (RECase re ralts) pras =
+    PNCase
+        (parRoleSubstParamsE sig rt rs bs sl e re pras)
+        (parRoleSubstParamsEs sig rt rs bs sl alts ralts pras)
+parRoleSubstParamsE sig rt rs bs sl (ECaseR _ e _ _ alts) (RECaseR re ralts) pras =
+    PNCaseR
+        (parRoleSubstParamsE sig rt rs bs sl e re pras)
+        (parRoleSubstParamsEs sig rt rs bs sl alts ralts pras)
+parRoleSubstParamsE sig rt rs bs sl (ELet _ a b) (RELet ra rb) pras = case sameLenUShift Zero rs bs of
+    Refl ->
+        let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+         in PNApp
+                (PNLam (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b rb pras'))
+                (parRoleSubstParamsE sig rt rs bs sl a ra pras)
+parRoleSubstParamsE sig rt rs bs sl (EFix _ e) (REFix re) pras = case sameLenUShift Zero rs bs of
+    Refl ->
+        let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+         in PNFix (parRoleSubstParamsE sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl e re pras')
+parRoleSubstParamsE sig rt rs bs sl (ETy t) (RETy rt0) pras =
+    unPRoleNom (parRoleSubstParams sig rt rs bs sl t RNom rt0 pras)
+parRoleSubstParamsE _ _ _ _ _ (EAbsurd _ _) REAbsurd _ = PNNode PNNil
+
+-- | 'parRoleSubstParamsE' on a list of expressions.
+parRoleSubstParamsEs ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (bs :: List U) ->
+    sameLenU rs bs :~: True ->
+    foreach (es :: List Expr) ->
+    RoleExprs rt rs es ->
+    ParRoleArgs sig rt rs bs cs ->
+    ParsNom (substParamsUs bs (eraseEs es)) (substParamsUs cs (eraseEs es))
+parRoleSubstParamsEs _ _ _ _ _ [] REsNil _ = PNNil
+parRoleSubstParamsEs sig rt rs bs sl (e : es) (REsCons re rest) pras =
+    PNCons
+        (parRoleSubstParamsE sig rt rs bs sl e re pras)
+        (parRoleSubstParamsEs sig rt rs bs sl es rest pras)
+
+-- | 'parRoleSubstParams' on constructor arguments in telescope order.
+parRoleSubstParamsConArgs ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (bs :: List U) ->
+    sameLenU rs bs :~: True ->
+    foreach (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    RoleTys rt rs xs RNom ->
+    RoleExprs rt rs es ->
+    ParRoleArgs sig rt rs bs cs ->
+    ParsNom (substParamsUs bs (conArgsUOrd ord xs kos es)) (substParamsUs cs (conArgsUOrd ord xs kos es))
+parRoleSubstParamsConArgs _ _ _ _ _ [] _ _ _ _ _ _ = PNNil
+parRoleSubstParamsConArgs sig rt rs bs sl (TagTy : ord) (x : xs) kos es (RTysCons rx rxs) res pras =
+    PNCons
+        (unPRoleNom (parRoleSubstParams sig rt rs bs sl x RNom rx pras))
+        (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
+parRoleSubstParamsConArgs _ _ _ _ _ (TagTy : _) [] _ _ _ _ _ = PNNil
+parRoleSubstParamsConArgs sig rt rs bs sl (TagTyK : ord) (x : xs) kos es (RTysCons rx rxs) res pras =
+    PNCons
+        (unPRoleNom (parRoleSubstParams sig rt rs bs sl x RNom rx pras))
+        (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
+parRoleSubstParamsConArgs _ _ _ _ _ (TagTyK : _) [] _ _ _ _ _ = PNNil
+parRoleSubstParamsConArgs sig rt rs bs sl (TagTyArr : ord) (x : xs) kos es (RTysCons rx rxs) res pras =
+    PNCons
+        (unPRoleNom (parRoleSubstParams sig rt rs bs sl x RNom rx pras))
+        (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
+parRoleSubstParamsConArgs _ _ _ _ _ (TagTyArr : _) [] _ _ _ _ _ = PNNil
+parRoleSubstParamsConArgs sig rt rs bs sl (TagCo : ord) xs (_ : kos) es rxs res pras =
+    PNCons
+        ( PNNode
+            ( PNCons
+                (PNNode PNNil)
+                (PNCons (PNBind (PNNode (PNCons PNVar (PNCons PNVar PNNil)))) PNNil)
+            )
+        )
+        (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
+parRoleSubstParamsConArgs _ _ _ _ _ (TagCo : _) _ [] _ _ _ _ = PNNil
+parRoleSubstParamsConArgs sig rt rs bs sl (TagTm : ord) xs kos (e : es) rxs (REsCons re res) pras =
+    PNCons
+        (parRoleSubstParamsE sig rt rs bs sl e re pras)
+        (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
+parRoleSubstParamsConArgs _ _ _ _ _ (TagTm : _) _ _ [] _ _ _ = PNNil
+parRoleSubstParamsConArgs sig rt rs bs sl (TagRet : ord) xs kos (e : es) rxs (REsCons re res) pras =
+    PNCons
+        (parRoleSubstParamsE sig rt rs bs sl e re pras)
+        (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
+parRoleSubstParamsConArgs _ _ _ _ _ (TagRet : _) _ _ [] _ _ _ = PNNil
 
 -- | Intermediate spine state for structural complete development 'devRep'.
 data DevSpineRes

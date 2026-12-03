@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Signatures of the second kernel: datatype declarations, list lookups,
-and 'TTm'-free slot and representation types.
+and role tables.
 
 See Note [Slot and representation types].
 -}
@@ -25,9 +25,6 @@ module DHCore.Dep.Sig (
     lookupUnique,
     LE (..),
     LTNat,
-    NoTmKind (..),
-    NoTmTy (..),
-    NoTmTys (..),
     Role (..),
     RoleTable,
     composeRole (..),
@@ -49,17 +46,20 @@ import GHC.List (List)
 
 {- Note [Slot and representation types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A constructor slot type (equation side or field type) or a newtype
-representation type contains no expression form ('NoTmTy', no 'TTm').
-Because 'substParams' drops 'TTm', 'NoTmTy' ensures that parameter
-instantiation preserves kinding, agreement, and joinability on every
-slot and representation type, including higher-order function fields
-('TArr', 'TAll', 'TPi', 'TCoArr'). The kinding of each slot type or
-representation type in its parameter context scopes it.
+A constructor slot type (existential kind, equation side, or field type) or
+a newtype representation type can contain any well-kinded type form,
+including expressions ('TTm') and kind casts ('TCast'). Signature
+well-formedness ('WfKinds', 'WfSlots', 'WfNew' in "DHCore.Dep.Typing") pairs
+kinding with syntactic scoping ('ScopedK', 'ScopedTy' in "DHCore.Dep.Scoped")
+so that every variable in a slot or representation type stays within the
+parameter, existential, and retained-field telescope before it, and every
+coercion variable is bound locally. 'substParams' substitutes across all
+syntax categories and agrees with iterated single-variable substitution on
+scoped types ("DHCore.Dep.Params").
 
 A constructor is a telescope (Note [Constructor telescopes]). The sides of
-its equations and its fields are 'TTm'-free types over the parameters, the
-existential slots and the retained fields before them.
+its equations and its fields are scoped types over the parameters, the
+existential slots, and the retained fields before them.
 -}
 
 {- Note [Constructor telescopes]
@@ -209,35 +209,6 @@ lookupVal :: forall a i (x :: a). foreach (xs :: List a) -> Lookup xs i x -> Is 
 lookupVal (y : _) LHere = Is y
 lookupVal (_ : ys) (LThere l) = lookupVal ys l
 lookupVal [] l = case l of {}
-
--- | @NoTmKind k@: @k@ contains no expression form ('TTm') or kind cast ('TCast').
-type NoTmKind :: Kind -> Type
-data NoTmKind k where
-    NoTmKType :: NoTmKind KType
-    NoTmKTy :: NoTmTy a -> NoTmKind (KTy a)
-    NoTmKFun :: NoTmKind k1 -> NoTmKind k2 -> NoTmKind (KFun k1 k2)
-
-{- | @NoTmTy t@: @t@ contains no expression form ('TTm') or kind cast ('TCast').
-Constructor slot types and newtype representation types satisfy this predicate
-so that 'substParams' instantiates parameters without dropping terms or casts.
-See Note [Slot and representation types].
--}
-type NoTmTy :: Ty -> Type
-data NoTmTy t where
-    NoTmVar :: NoTmTy (TVar x)
-    NoTmArr :: NoTmTy a -> NoTmTy b -> NoTmTy (TArr a b)
-    NoTmAll :: NoTmKind k -> NoTmTy b -> NoTmTy (TAll k b)
-    NoTmPi :: NoTmTy a -> NoTmTy b -> NoTmTy (TPi a b)
-    NoTmCoArr :: NoTmTy t1 -> NoTmTy t2 -> NoTmTy b -> NoTmTy (TCoArr t1 t2 b)
-    NoTmCon :: NoTmTy (TCon d)
-    NoTmApp :: NoTmTy f -> NoTmTy a -> NoTmTy (TApp f a)
-    NoTmPro :: NoTmTys ts -> NoTmTys fs -> NoTmTy (TPro d i ts fs)
-
--- | 'NoTmTy' on each type of a list.
-type NoTmTys :: List Ty -> Type
-data NoTmTys us where
-    NoTmNil :: NoTmTys []
-    NoTmCons :: NoTmTy u -> NoTmTys us -> NoTmTys (u : us)
 
 -- | The role of a type parameter: phantom, representational, or nominal.
 data Role

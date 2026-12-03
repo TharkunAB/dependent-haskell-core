@@ -397,20 +397,46 @@ if grep -q "^OK   castPiDom " <<<"$depdepfun" &&
   grep -q "^OK   evalCastPiStep " <<<"$depdepfun" &&
   grep -q "^OK   evalCastPiBoxStep " <<<"$depdepfun" &&
   grep -q "^OK   evalCastPiStepAndNewtype " <<<"$depdepfun" &&
-  grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depdepfun" &&
-  { [[ "$fast_mode" -eq 1 ]] || { grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$depdepfun" && grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depdepfun"; }; }; then
+  grep -q "^15 checked, 0 failed, 0 outside the subset" <<<"$depdepfun" &&
+  { [[ "$fast_mode" -eq 1 ]] || { grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depdepfun" && grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depdepfun"; }; }; then
   echo "PASS DepDepFunCo.hs"
 else
   echo "FAIL DepDepFunCo.hs: expected all DepDepFunCo bindings in the subset"
   exit 1
 fi
 
+# shellcheck disable=SC2046
+depslottm=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepSlotTm.hs" $(ex_opts 0 1 2)) || {
+  echo "$depslottm"
+  exit 1
+}
+echo "$depslottm"
+if grep -q "^OK   pair " <<<"$depslottm" &&
+  grep -q "^OK   unpackTwo " <<<"$depslottm" &&
+  grep -q "^OK   useTmBox " <<<"$depslottm" &&
+  grep -q "^OK   castTmBox " <<<"$depslottm" &&
+  grep -q "^OK   unwrapTmWrap " <<<"$depslottm" &&
+  grep -q "^OK   useTmEx " <<<"$depslottm" &&
+  grep -q "^OK   evenTag " <<<"$depslottm" &&
+  grep -q "^OK   oddTag " <<<"$depslottm" &&
+  grep -q "^OK   evalPair " <<<"$depslottm" &&
+  grep -q "^OK   evalCastTmBox " <<<"$depslottm" &&
+  grep -q "^OK   evalTmWrap " <<<"$depslottm" &&
+  grep -q "^OK   evalTmEx " <<<"$depslottm" &&
+  grep -q "^OK   evalEvenTag " <<<"$depslottm" &&
+  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depslottm" &&
+  { [[ "$fast_mode" -eq 1 ]] || grep -q "^16 checked, 0 failed, 4 outside the subset" <<<"$depslottm"; }; then
+  echo "PASS DepSlotTm.hs"
+else
+  echo "FAIL DepSlotTm.hs: expected 19 bindings at -O0 and 16 at -O1/-O2 in the subset"
+  exit 1
+fi
+
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
-if grep -q "^SKIP useTmBox" <<<"$depout" &&
-  grep -q "^SKIP useTypeFam" <<<"$depout" &&
+if grep -q "^SKIP useTypeFam" <<<"$depout" &&
   grep -q "^SKIP useCoercible" <<<"$depout" &&
-  grep -q "^2 checked, 0 failed, 4 outside the subset" <<<"$depout"; then
+  grep -q "^1 checked, 0 failed, 3 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"

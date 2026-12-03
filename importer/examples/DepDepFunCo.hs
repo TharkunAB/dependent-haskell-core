@@ -105,10 +105,7 @@ evalCastPiBoxStep = case castPiBoxStep (S Z) (MkPiBox (\_ -> MkKeep True)) of
     MkPiBox f -> case f (MkTag False) of
         MkKeep b -> b
 
-sampleTag :: Tag (S Z)
-sampleTag = MkTag False
-
 evalCastPiStepAndNewtype :: Bool
 evalCastPiStepAndNewtype =
-    case castPiStepAndNewtype (S Z) (\_ -> MkBoxKeep (MkKeep True)) sampleTag of
+    case castPiStepAndNewtype (S Z) (\_ -> MkBoxKeep (MkKeep True)) (MkTag False) of
         MkKeep b -> b

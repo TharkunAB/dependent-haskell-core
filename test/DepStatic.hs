@@ -19,11 +19,15 @@ module DepStatic (
     depDerivRCoPiD (..),
     depDerivCoPiDom (..),
     depDerivCoGRefl (..),
+    tmSlotSig (..),
+    wfTmSlotSig (..),
 ) where
 
+import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
+import DHCore.Dep.Scoped (ScopedE (..), ScopedK (..), ScopedTy (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..))
 import DHCore.Dep.Typing
@@ -130,9 +134,9 @@ wfAgeSig =
         WfKindsNil
         ( WfConsCons
             (WfCon WfSlotsNil)
-            (WfConsCons (WfCon (WfSlotsField (KCon LHere) NoTmCon WfSlotsNil)) WfConsNil)
+            (WfConsCons (WfCon (WfSlotsField (KCon LHere) STyTCon WfSlotsNil)) WfConsNil)
         )
-        (WfDeclsNew (WfNew WfKindsNil (KCon LHere) NoTmCon) WfDeclsNil)
+        (WfDeclsNew (WfNew WfKindsNil (KCon LHere) STyTCon) WfDeclsNil)
 
 -- | Converse erasure simulation ('reflectSteps') on @(/\a. \(x :: a). x) \@Nat Z@ checked at compile time.
 depReflectIdApp ::
@@ -181,3 +185,54 @@ depDerivCoGRefl ::
         (TPro Zero Zero [] [])
         (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoRefl (TCon Zero))))
 depDerivCoGRefl = CGRefl (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) CRefl
+
+{- | A signature with @Nat@ (0), @Tag (n :: Nat) = MkTag Nat@ (1), and
+@TmBox (n :: Nat) = MkTmBox (Tag ((\x -> x) n))@ (2), containing a 'TTm'
+expression referencing parameter @n@ inside a constructor field slot (slice 8c).
+-}
+tmSlotSig :: Sig
+tmSlotSig =
+    MkDecl [] (MkCon [] : MkCon (SField (TCon Zero) : []) : [])
+        : MkDecl (KTy (TCon Zero) : []) (MkCon (SField (TCon Zero) : []) : [])
+        : MkDecl
+            (KTy (TCon Zero) : [])
+            (MkCon (SField (TApp (TCon (Succ Zero)) (TTm (EApp (ELam (TCon Zero) (EVar Zero)) (EVar Zero)))) : []) : [])
+        : []
+
+-- | Compile-time well-formedness derivation for 'tmSlotSig' (slice 8c).
+wfTmSlotSig :: WfSig tmSlotSig
+wfTmSlotSig =
+    WfDeclsCons
+        WfKindsNil
+        ( WfConsCons
+            (WfCon WfSlotsNil)
+            (WfConsCons (WfCon (WfSlotsField (KCon LHere) STyTCon WfSlotsNil)) WfConsNil)
+        )
+        ( WfDeclsCons
+            (WfKindsCons (WfKTy (KCon LHere)) (SKKTy STyTCon) WfKindsNil)
+            (WfConsCons (WfCon (WfSlotsField (KCon LHere) STyTCon WfSlotsNil)) WfConsNil)
+            ( WfDeclsCons
+                (WfKindsCons (WfKTy (KCon LHere)) (SKKTy STyTCon) WfKindsNil)
+                ( WfConsCons
+                    ( WfCon
+                        ( WfSlotsField
+                            ( KApp
+                                (KCon (LThere LHere))
+                                ( KTm
+                                    ( TyApp
+                                        (TyLam (KCon LHere) (TyVar EHere) FTyTCon)
+                                        (TyVarTR EHere)
+                                    )
+                                    Refl
+                                )
+                                TRKType
+                            )
+                            (STyTApp STyTCon (STyTTm (SEEApp (SEELam STyTCon (SEVar (LESucc LEZero))) (SEVar (LESucc LEZero)))))
+                            WfSlotsNil
+                        )
+                    )
+                    WfConsNil
+                )
+                WfDeclsNil
+            )
+        )

@@ -1,13 +1,13 @@
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
-Usage: dhcore-import-dep LIBDIR OUTDIR OPTLEVEL FILE [mutate|omit]
+Usage: dhcore-import-dep [--no-eval] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
 
 The program compiles FILE to Core with the GHC API (with Core Lint, and with
 build products in OUTDIR), translates each top-level binding with
 "DHCore.DepImport", checks it with the second kernel in the context of the
 earlier bindings, and compares the kernel type with the GHC type of the
 binder. It then evaluates each closed binding of a datatype
-type with the kernel evaluator. It exits with a failure when the kernel
+type with the kernel evaluator unless @--no-eval@ is set. It exits with a failure when the kernel
 rejects a translated binding or gives it another type.
 
 With @mutate@, the program changes each binding before the check
@@ -23,11 +23,11 @@ module Main (main) where
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless)
 import Control.Monad.IO.Class (liftIO)
-import DHCore.Dep.Check (Checked (..), Synth (..), checkClosed, checkRolesOf, synth, wfSig)
+import DHCore.Dep.Check (Synth (..), checkRolesOf, synth, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..), tConSpine)
-import DHCore.Dep.Typing (Entry (..), Sig)
+import DHCore.Dep.Typing (Entry (..))
 import DHCore.DepImport
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -60,21 +60,23 @@ one compilation, or check the bindings with the failing alternatives dropped
 data Mode = Plain | Mutate | Both | Omit
     deriving (Eq)
 
--- | Split leading @-I DIR@ flags from the positional arguments.
-parseIncludeFlags :: [String] -> ([FilePath], [String])
-parseIncludeFlags ("-I" : d : rest) =
-    let (ds, pos) = parseIncludeFlags rest in (d : ds, pos)
-parseIncludeFlags rest = ([], rest)
+-- | Read include directories and the evaluation flag before the positional arguments.
+parseFlags :: [String] -> ([FilePath], Bool, [String])
+parseFlags ("-I" : d : rest) =
+    let (ds, evaluateValues, pos) = parseFlags rest in (d : ds, evaluateValues, pos)
+parseFlags ("--no-eval" : rest) =
+    let (ds, _, pos) = parseFlags rest in (ds, False, pos)
+parseFlags rest = ([], True, rest)
 
 main :: IO ()
 main = do
-    (incDirs, posArgs) <- parseIncludeFlags <$> getArgs
+    (incDirs, evaluateValues, posArgs) <- parseFlags <$> getArgs
     (libdir, out, opt, file, mode) <- case posArgs of
         [l, d, o, f] -> pure (l, d, read o, f, Plain)
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
+        _ -> putStrLn "usage: dhcore-import-dep [--no-eval] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
         extraPkgs = map exposePkg ["base", "ghc-experimental", "ghc-internal"]
     -- See "Main" of the first importer for the backend settings.
@@ -121,8 +123,16 @@ main = do
     let synthTy g e = case synth sig cr g e of
             Just (Synth a d) | derivSize d > 0 -> Just a
             _ -> Nothing
+    let fuel = iterate Succ Zero !! 10000
+        evalClosed e = case synth sig cr [] e of
+            Nothing -> "not evaluated: the kernel rejects the closed expression"
+            Just (Synth _ d) ->
+                derivSize d `seq` case eval sig ws fuel e d of
+                    OutOfFuel _ _ _ -> "out of fuel"
+                    Evaluated v _ _ dv -> derivSize dv `seq` show v
+        evaluator = if evaluateValues then Just evalClosed else Nothing
     let runPass m = do
-            (_, _, outcomes) <- foldM (checkBinding m sig synthTy) ([], [], []) (importedBindings imp)
+            (_, _, outcomes) <- foldM (checkBinding m evaluator synthTy) ([], [], []) (importedBindings imp)
             let count o = length (filter (== o) outcomes)
             putStrLn $ case m of
                 Mutate -> show (count Passed) ++ " changed bindings rejected, " ++ show (count Failed) ++ " accepted, " ++ show (count Skipped) ++ " not changed"
@@ -139,7 +149,7 @@ so far.
 -}
 checkBinding ::
     Mode ->
-    Sig ->
+    Maybe (Expr -> String) ->
     ([Entry] -> Expr -> Maybe Ty) ->
     ([Entry], [Maybe (Ty, Expr)], [Outcome]) ->
     Binding ->
@@ -158,7 +168,7 @@ checkBinding Mutate _ synthTy (g, prev, outs) (Binding name (Right ty) (Right e)
 checkBinding Mutate _ _ (g, prev, outs) (Binding _ tyRes _) = case tyRes of
     Right ty -> pure (ETerm ty : g, Nothing : prev, Skipped : outs)
     Left _ -> pure (g, prev, Skipped : outs)
-checkBinding _ sig synthTy (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
+checkBinding _ evaluator synthTy (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
     (Left err, _) -> do
         putStrLn ("SKIP " ++ name ++ ": " ++ err)
         pure (g, prev, Skipped : outs)
@@ -172,7 +182,7 @@ checkBinding _ sig synthTy (g, prev, outs) (Binding name tyRes exprRes) = case (
         Just a
             | a == ty -> do
                 putStrLn ("OK   " ++ name ++ " :: " ++ prettyTy a)
-                evalBinding sig name a e prev
+                evalBinding evaluator name a e prev
                 pure (ETerm ty : g, Just (ty, e) : prev, Passed : outs)
             | otherwise -> do
                 putStrLn ("FAIL " ++ name ++ ": kernel type " ++ prettyTy a ++ ", GHC type " ++ prettyTy ty)
@@ -278,25 +288,12 @@ mutate = go []
 {- | Evaluate a binding of a datatype type, when all earlier bindings are in
 the subset. The earlier bindings become an outer chain of 'ELet'.
 -}
-evalBinding :: Sig -> String -> Ty -> Expr -> [Maybe (Ty, Expr)] -> IO ()
-evalBinding sig name ty e prev = case (tConSpine ty, sequence prev) of
-    (IsConSpine _ _, Just earlier) -> do
+evalBinding :: Maybe (Expr -> String) -> String -> Ty -> Expr -> [Maybe (Ty, Expr)] -> IO ()
+evalBinding evaluator name ty e prev = case (evaluator, tConSpine ty, sequence prev) of
+    (Just evalClosed, IsConSpine _ _, Just earlier) -> do
         let closed = foldl (\body (t, ex) -> ELet t ex body) e earlier
-        putStrLn ("     " ++ name ++ " = " ++ evalClosed sig closed)
+        putStrLn ("     " ++ name ++ " = " ++ evalClosed closed)
     _ -> pure ()
-
--- | Type check and evaluate a closed expression to a value.
-evalClosed :: Sig -> Expr -> String
-evalClosed sig e = case checkClosed sig e of
-    Nothing -> "not evaluated: the kernel rejects the closed expression"
-    Just (Checked ws _ d) ->
-        wfSigSize ws `seq`
-            derivSize d `seq`
-                case eval sig ws fuel e d of
-                    OutOfFuel _ _ _ -> "out of fuel"
-                    Evaluated v _ _ dv -> derivSize dv `seq` show v
-  where
-    fuel = iterate Succ Zero !! 10000
 
 -- | Print a type with de Bruijn indices.
 prettyTy :: Ty -> String

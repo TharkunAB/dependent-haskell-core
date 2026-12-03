@@ -42,7 +42,8 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Type erasure theorem (thesis 5.11 + System DC Lemma 5.13), derivation forcing, and second-kernel compile-time checks | done (`DHCore.Dep.EraseThm` forward + converse simulation, `DHCore.Dep.Force`, `test/DepStatic.hs`, `test/CompileTime.hs`) |
 | Type-class dictionaries (`UnaryClassTyCon` and multi-method `DataTyCon`, superclasses, constrained GADTs/existentials, `DFun` instances) | done (importer-only, zero kernel changes; `importer/examples/DepClass.hs` -O0 to -O2; unlocks `Data.Sigma.Dependent`, `Data.Category.Yoneda.Dependent`, `Data.Category.Topos.Dependent`, `Control.Monad.Lawful.Dependent`, `Control.Monad.Error.Class.Dependent`, and more bindings in `Category`/`Functor`/`Syntax`) |
 | Non-reflexive `DepFunCo` (`CoPiD`, `RCoPiD`, `CoPiDom`), `CoGRefl` (Pico `Co_Coherence`), and `R.CastTy` | done (`importer/examples/DepDepFunCo.hs` -O0 to -O2, compile-time checks in `test/DepStatic.hs`) |
-| `TTm` in constructor slots, `ExistsTy`, matchability flags, unboxed literals, `Co_Case`, `Fin n` syntax | in progress (Slices `8c`–`8f` in `PLAN.md`) |
+| Expressions (`TTm`) in constructor slots, equations, and newtype representations (`Scoped*`, `Params`, `RoleExpr`) | done (`importer/examples/DepSlotTm.hs` -O0 to -O2, `wfTmSlotSig`, `Data.Sequence.Dependent` 67/71, `Data.Tree.AVL.Dependent` 20/21, `Data.Algebra.Dependent` 54/68) |
+| `ExistsTy`, matchability flags, unboxed literals, `Co_Case`, `Fin n` syntax, and Slice 9 full Core extensions | planned (Slices `8d-exists`–`8f` and `9a`–`9e` in `PLAN.md`) |
 
 ## Design
 
@@ -136,12 +137,12 @@ trace for a concrete program can be checked at compile time
 **Caveat: totality.** Haskell is lazy and partial, so `Typed a undefined`
 has the same type as a real result. A derivation is evidence only when it is
 a total value. The tests force each derivation (`derivSize`). GHC's totality
-checker (`-fwrite-totality -ddump-totality`) verifies `DHCore.Check.synth`
-and the plain kernel proofs (and most second-kernel proof modules, including
-consistency, progress, and evaluation), but the 4,096 call-graph size-change
-cap still leaves `DHCore.Dep.Check` and `DHCore.Dep.Weaken` `unknown`
-(NOTES.md records the exact breakdown). Lean4Lean has the same gap in another
-form: its checker is a `partial def`.
+checker (`-fwrite-totality -ddump-totality`) verifies `DHCore.Check.synth`,
+all 10/10 plain kernel modules, and 100% of every proof and metatheory module
+in both kernels as `total`; only the non-SCT checking SCC in `DHCore.Dep.Check`
+(and `DHCore.Dep.Force.accepts`) remains `unknown` (NOTES.md records the exact
+breakdown). Lean4Lean has the same gap in another form: its checker is a
+`partial def`.
 
 **Caveat: signatures.** The typing rules do not check the signature. With a
 field type that has a free type variable, a constructor can hide a `Bool`

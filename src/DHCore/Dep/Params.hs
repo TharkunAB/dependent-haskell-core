@@ -1,0 +1,3002 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
+{- | Commutation lemmas for parameter substitution ('substParamsD') across
+all syntax categories, and equivalence with iterated single-variable
+substitution ('iterSubstTy') on scoped syntax ('DHCore.Dep.Scoped').
+
+scripts/gen-dep-params.py generates this module from the table of
+constructors.
+-}
+module DHCore.Dep.Params (
+    shiftCohRepl (..),
+    shiftUR (..),
+    shiftUnreflect (..),
+    shiftUnreflects (..),
+    substUnreflect (..),
+    substUnreflects (..),
+    shiftNthTy (..),
+    substNthTy (..),
+    shiftParamsKindU (..),
+    shiftParamsU (..),
+    shiftParamsListU (..),
+    substParamsKindU (..),
+    substParamsU (..),
+    substParamsListU (..),
+    substParamsInstDK (..),
+    InsertList (..),
+    insertListShift (..),
+    insertNthTy (..),
+    substParamsShiftKind (..),
+    substParamsShiftTy (..),
+    substParamsShiftTys (..),
+    substParamsKindComp (..),
+    substParamsComp (..),
+    substParamsListComp (..),
+    lenTys (..),
+    AllCanon (..),
+    substParamsEqIterKind (..),
+    substParamsEqIterTy (..),
+    shiftReplNCoh (..),
+    addNatZeroR (..),
+    addNatSuccR (..),
+) where
+
+import DHCore.Arith
+import DHCore.Dep.Lemmas
+import DHCore.Dep.Scoped
+import DHCore.Dep.Syntax
+import DHCore.Type (shiftVar (..), thick (..))
+import Data.Kind (Type)
+import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
+import GHC.List (List)
+
+-- | Right unit of 'addNat'.
+addNatZeroR :: foreach (d :: Nat) -> addNat d Zero :~: d
+addNatZeroR Zero = Refl
+addNatZeroR (Succ d) = case addNatZeroR d of
+    Refl -> Refl
+
+-- | Right successor law for 'addNat'.
+addNatSuccR :: foreach (d :: Nat) (n :: Nat) -> addNat d (Succ n) :~: Succ (addNat d n)
+addNatSuccR Zero _ = Refl
+addNatSuccR (Succ d) n = case addNatSuccR d n of
+    Refl -> Refl
+
+-- | Length of a list of types.
+lenTys :: List Ty -> Nat
+lenTys [] = Zero
+lenTys (_ : ts) = Succ (lenTys ts)
+
+-- | Shifting preserves 'tagsTmTys'.
+tagsTmTysShift :: foreach (c :: Nat) (ts :: List Ty) -> tagsTmTys (shiftTys c ts) :~: tagsTmTys ts
+tagsTmTysShift _ [] = Refl
+tagsTmTysShift c (_ : ts) = case tagsTmTysShift c ts of
+    Refl -> Refl
+
+-- | Substitution preserves 'tagsTmTys'.
+tagsTmTysSubst :: foreach (c :: Nat) (s :: Repl) (ts :: List Ty) -> tagsTmTys (substTys c s ts) :~: tagsTmTys ts
+tagsTmTysSubst _ _ [] = Refl
+tagsTmTysSubst c s (_ : ts) = case tagsTmTysSubst c s ts of
+    Refl -> Refl
+
+-- | Parameter substitution preserves 'tagsTmTys'.
+tagsTmTysSubstParamsD :: foreach (d :: Nat) (ts :: List Ty) (fs :: List Ty) -> tagsTmTys (substParamsListD d ts fs) :~: tagsTmTys fs
+tagsTmTysSubstParamsD _ _ [] = Refl
+tagsTmTysSubstParamsD d ts (_ : fs) = case tagsTmTysSubstParamsD d ts fs of
+    Refl -> Refl
+
+-- | A shift moves into 'reflect' (helper for 'shiftCohRepl').
+shiftReflectLocal :: foreach (c :: Nat) (e :: Expr) -> shiftTy c (reflect e) :~: reflect (shiftE c e)
+shiftReflectLocal _ (EVar _) = Refl
+shiftReflectLocal c (ECon d i ts ord xs kos es) = shiftReflectConLocal c d i ts ord xs kos es
+shiftReflectLocal _ (ELam _ _) = Refl
+shiftReflectLocal _ (ELamR _ _) = Refl
+shiftReflectLocal _ (EApp _ _) = Refl
+shiftReflectLocal _ (ETLam _ _) = Refl
+shiftReflectLocal _ (ETApp _ _) = Refl
+shiftReflectLocal _ (ECoLam _ _ _) = Refl
+shiftReflectLocal _ (ECoApp _ _) = Refl
+shiftReflectLocal _ (ECast _ _) = Refl
+shiftReflectLocal _ (ECastR _ _) = Refl
+shiftReflectLocal _ (ECase _ _ _) = Refl
+shiftReflectLocal _ (ECaseR _ _ _ _ _) = Refl
+shiftReflectLocal _ (ELet _ _ _) = Refl
+shiftReflectLocal _ (EFix _ _) = Refl
+shiftReflectLocal _ (ETy _) = Refl
+shiftReflectLocal _ (EAbsurd _ _) = Refl
+
+allTagTmLenShiftLocal :: foreach (c :: Nat) (ord :: List SlotTag) (es :: List Expr) -> allTagTmLen ord (shiftEs c es) :~: allTagTmLen ord es
+allTagTmLenShiftLocal _ [] [] = Refl
+allTagTmLenShiftLocal _ [] (_ : _) = Refl
+allTagTmLenShiftLocal _ (TagTy : _) _ = Refl
+allTagTmLenShiftLocal _ (TagTyK : _) _ = Refl
+allTagTmLenShiftLocal _ (TagTyArr : _) _ = Refl
+allTagTmLenShiftLocal _ (TagCo : _) _ = Refl
+allTagTmLenShiftLocal _ (TagRet : _) _ = Refl
+allTagTmLenShiftLocal _ (TagTm : _) [] = Refl
+allTagTmLenShiftLocal c (TagTm : ord) (_ : es) = allTagTmLenShiftLocal c ord es
+
+shiftReflectsLocal :: foreach (c :: Nat) (es :: List Expr) -> shiftTys c (reflects es) :~: reflects (shiftEs c es)
+shiftReflectsLocal _ [] = Refl
+shiftReflectsLocal c (e : es) = case shiftReflectLocal c e of
+    Refl -> case shiftReflectsLocal c es of
+        Refl -> Refl
+
+shiftReflectConFlagLocal ::
+    foreach (c :: Nat) (b :: Bool) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) ->
+    shiftTy c (reflectConFlag b d i ts ord es) :~: reflectConFlag b d i (shiftTys c ts) ord (shiftEs c es)
+shiftReflectConFlagLocal c True _ _ _ _ es = case shiftReflectsLocal c es of
+    Refl -> Refl
+shiftReflectConFlagLocal _ False _ _ _ _ _ = Refl
+
+shiftReflectConLocal ::
+    foreach (c :: Nat) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List Co) (es :: List Expr) ->
+    shiftTy c (reflectCon d i ts ord xs kos es) :~: reflectCon d i (shiftTys c ts) ord (shiftTys c xs) (shiftCos c kos) (shiftEs c es)
+shiftReflectConLocal c d i ts ord [] [] es = case allTagTmLenShiftLocal c ord es of
+    Refl -> shiftReflectConFlagLocal c (allTagTmLen ord es) d i ts ord es
+shiftReflectConLocal _ _ _ _ _ (_ : _) _ _ = Refl
+shiftReflectConLocal _ _ _ _ _ [] (_ : _) _ = Refl
+
+-- | Shifting a coherent replacement keeps it coherent.
+shiftCohRepl ::
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    shiftRepl c (cohRepl k0 e0) :~: cohRepl (shiftCo c k0) (shiftE c e0)
+shiftCohRepl c _ e0 = case shiftReflectLocal c e0 of
+    Refl -> Refl
+
+-- | Iterated shifting of a coherent replacement keeps it coherent.
+shiftReplNCoh ::
+    foreach (n :: Nat) (k0 :: Co) (e0 :: Expr) ->
+    shiftReplN n (cohRepl k0 e0) :~: cohRepl (shiftCoN n k0) (shiftEN n e0)
+shiftReplNCoh Zero _ _ = Refl
+shiftReplNCoh (Succ n) k0 e0 = case shiftReplNCoh n k0 e0 of
+    Refl -> shiftCohRepl Zero (shiftCoN n k0) (shiftEN n e0)
+
+-- | A shift moves into the canonical expression of a type.
+shiftUnreflect :: foreach (c :: Nat) (t :: Ty) -> shiftE c (unreflect t) :~: unreflect (shiftTy c t)
+shiftUnreflect _ (TVar _) = Refl
+shiftUnreflect _ (TArr _ _) = Refl
+shiftUnreflect _ (TAll _ _) = Refl
+shiftUnreflect _ (TPi _ _) = Refl
+shiftUnreflect _ (TCoArr _ _ _) = Refl
+shiftUnreflect _ (TCon _) = Refl
+shiftUnreflect _ (TApp _ _) = Refl
+shiftUnreflect _ (TCast _ _) = Refl
+shiftUnreflect c (TPro _ _ _ fs) = case tagsTmTysShift c fs of
+    Refl -> case shiftUnreflects c fs of
+        Refl -> Refl
+shiftUnreflect _ (TTm _) = Refl
+
+-- | 'shiftUnreflect' on a list of types.
+shiftUnreflects :: foreach (c :: Nat) (ts :: List Ty) -> shiftEs c (unreflects ts) :~: unreflects (shiftTys c ts)
+shiftUnreflects _ [] = Refl
+shiftUnreflects c (t : ts) = case shiftUnreflect c t of
+    Refl -> case shiftUnreflects c ts of
+        Refl -> Refl
+
+-- | Shifting preserves canonical unreflection.
+shiftUR ::
+    foreach (c :: Nat) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    unreflect (reflect (shiftE c e0)) :~: shiftE c e0
+shiftUR c e0 ur = case shiftReflectLocal c e0 of
+    Refl -> case shiftUnreflect c (reflect e0) of
+        Refl -> case ur of
+            Refl -> Refl
+
+-- | Variable case of 'substUnreflect'.
+unreflectVar ::
+    foreach (k0 :: Co) (e0 :: Expr) (m :: Maybe Nat) ->
+    unreflect (reflect e0) :~: e0 ->
+    substEVar (cohRepl k0 e0) m :~: unreflect (substVar (cohRepl k0 e0) m)
+unreflectVar _ _ (Just _) _ = Refl
+unreflectVar _ _ Nothing ur = case ur of
+    Refl -> Refl
+
+-- | A coherent substitution moves into the canonical expression of a type.
+substUnreflect ::
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (t :: Ty) ->
+    unreflect (reflect e0) :~: e0 ->
+    substE c (cohRepl k0 e0) (unreflect t) :~: unreflect (substTy c (cohRepl k0 e0) t)
+substUnreflect c k0 e0 (TVar x) ur = unreflectVar k0 e0 (thick c x) ur
+substUnreflect _ _ _ (TArr _ _) _ = Refl
+substUnreflect _ _ _ (TAll _ _) _ = Refl
+substUnreflect _ _ _ (TPi _ _) _ = Refl
+substUnreflect _ _ _ (TCoArr _ _ _) _ = Refl
+substUnreflect _ _ _ (TCon _) _ = Refl
+substUnreflect _ _ _ (TApp _ _) _ = Refl
+substUnreflect _ _ _ (TCast _ _) _ = Refl
+substUnreflect c k0 e0 (TPro _ _ _ fs) ur = case tagsTmTysSubst c (cohRepl k0 e0) fs of
+    Refl -> case substUnreflects c k0 e0 fs ur of
+        Refl -> Refl
+substUnreflect _ _ _ (TTm _) _ = Refl
+
+-- | 'substUnreflect' on a list of types.
+substUnreflects ::
+    foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) (ts :: List Ty) ->
+    unreflect (reflect e0) :~: e0 ->
+    substEs c (cohRepl k0 e0) (unreflects ts) :~: unreflects (substTys c (cohRepl k0 e0) ts)
+substUnreflects _ _ _ [] _ = Refl
+substUnreflects c k0 e0 (t : ts) ur = case substUnreflect c k0 e0 t ur of
+    Refl -> case substUnreflects c k0 e0 ts ur of
+        Refl -> Refl
+
+-- | A shift moves into 'nthTy'.
+shiftNthTy :: foreach (c :: Nat) (ts :: List Ty) (x :: Nat) -> shiftTy c (nthTy ts x) :~: nthTy (shiftTys c ts) x
+shiftNthTy _ [] _ = Refl
+shiftNthTy _ (_ : _) Zero = Refl
+shiftNthTy c (_ : ts) (Succ x) = shiftNthTy c ts x
+
+-- | A substitution moves into 'nthTy'.
+substNthTy :: foreach (c :: Nat) (s :: Repl) (ts :: List Ty) (x :: Nat) -> substTy c s (nthTy ts x) :~: nthTy (substTys c s ts) x
+substNthTy _ _ [] _ = Refl
+substNthTy _ _ (_ : _) Zero = Refl
+substNthTy c s (_ : ts) (Succ x) = substNthTy c s ts x
+
+-- | Shifting above @d@ preserves 'coVarBelow'.
+shiftCoVarBelow :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> shiftCo (addNat d c) (coVarBelow d x) :~: coVarBelow d x
+shiftCoVarBelow Zero _ _ = Refl
+shiftCoVarBelow (Succ _) _ Zero = Refl
+shiftCoVarBelow (Succ d) c (Succ x) = shiftCoVarBelowStep d c x (ltNat x d) Refl
+
+shiftCoVarBelowStep ::
+    foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    shiftCo (Succ (addNat d c)) (coVarBelowFlag b (Succ x)) :~: coVarBelowFlag b (Succ x)
+shiftCoVarBelowStep d c x True eq = case ltNatToLT x d eq of
+    lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
+        Refl -> Refl
+shiftCoVarBelowStep _ _ _ False _ = Refl
+
+-- | Extract 'LTNat' from @ltNat x d :~: True@.
+ltNatToLT :: foreach (x :: Nat) (d :: Nat) -> ltNat x d :~: True -> LTNat x d
+ltNatToLT _ Zero eq = case eq of {}
+ltNatToLT Zero (Succ _) Refl = ltZeroSucc
+ltNatToLT (Succ x) (Succ d) eq = LESucc (ltNatToLT x d eq)
+
+-- | @d <= addNat d c@.
+leAddNat :: foreach (d :: Nat) (c :: Nat) -> LE d (addNat d c)
+leAddNat Zero _ = LEZero
+leAddNat (Succ d) c = LESucc (leAddNat d c)
+
+-- | Substituting above @d@ preserves 'coVarBelow'.
+substCoVarBelow :: foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) -> substCo (addNat d c) s (coVarBelow d x) :~: coVarBelow d x
+substCoVarBelow Zero _ _ _ = Refl
+substCoVarBelow (Succ _) _ _ Zero = Refl
+substCoVarBelow (Succ d) c s (Succ x) = substCoVarBelowStep d c s x (ltNat x d) Refl
+
+substCoVarBelowStep ::
+    foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    substCo (Succ (addNat d c)) s (coVarBelowFlag b (Succ x)) :~: coVarBelowFlag b (Succ x)
+substCoVarBelowStep d c _ x True eq = case ltNatToLT x d eq of
+    lt -> case thickLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
+        Refl -> Refl
+substCoVarBelowStep _ _ _ _ False _ = Refl
+
+-- | Substituting closed reflexive junk at @d@ decrements 'coVarBelow' from @Succ d@ to @d@.
+substCoVarBelowDec ::
+    foreach (d :: Nat) (e0 :: Expr) (x :: Nat) ->
+    substCo d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (coVarBelow (Succ d) x) :~: coVarBelow d x
+substCoVarBelowDec Zero _ Zero = Refl
+substCoVarBelowDec Zero _ (Succ _) = Refl
+substCoVarBelowDec (Succ _) _ Zero = Refl
+substCoVarBelowDec (Succ d) e0 (Succ x) = substCoVarBelowDecStep d e0 x (ltNat x d) (ltNat x (Succ d)) Refl Refl
+
+substCoVarBelowDecStep ::
+    foreach (d :: Nat) (e0 :: Expr) (x :: Nat) (b1 :: Bool) (b2 :: Bool) ->
+    ltNat x d :~: b1 ->
+    ltNat x (Succ d) :~: b2 ->
+    substCo (Succ d) (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (coVarBelowFlag b2 (Succ x))
+        :~: coVarBelowFlag b1 (Succ x)
+substCoVarBelowDecStep d _ x True True eq1 _ = case ltNatToLT x d eq1 of
+    lt -> case thickLt d x lt of
+        Refl -> Refl
+substCoVarBelowDecStep d _ x False True eq1 eq2 = case ltNatEq d x eq1 eq2 of
+    Refl -> case thickEq x of
+        Refl -> Refl
+substCoVarBelowDecStep _ _ _ False False _ _ = Refl
+substCoVarBelowDecStep d _ x True False eq1 eq2 = case ltNatTrue x (Succ d) (ltSuccR (ltNatToLT x d eq1)) of
+    eqT -> case eqT of
+        Refl -> case eq2 of {}
+
+-- | @x < d@ implies @ltNat x d = True@.
+ltNatTrue :: foreach (x :: Nat) (d :: Nat) -> LTNat x d -> ltNat x d :~: True
+ltNatTrue _ Zero lt = case lt of {}
+ltNatTrue Zero (Succ _) _ = Refl
+ltNatTrue (Succ x) (Succ d) lt = ltNatTrue x d (invLTSucc lt)
+
+-- | @not (x < d)@ and @x < Succ d@ imply @x = d@.
+ltNatEq :: foreach (d :: Nat) (x :: Nat) -> ltNat x d :~: False -> ltNat x (Succ d) :~: True -> x :~: d
+ltNatEq Zero Zero _ _ = Refl
+ltNatEq Zero (Succ _) _ eq2 = case eq2 of {}
+ltNatEq (Succ _) Zero eq1 _ = case eq1 of {}
+ltNatEq (Succ d) (Succ x) eq1 eq2 = case ltNatEq d x eq1 eq2 of
+    Refl -> Refl
+
+-- | Shifting an index above @d@ does not affect 'coVarBelow'.
+coVarBelowShift :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> coVarBelow d (shiftVar (addNat d c) x) :~: coVarBelow d x
+coVarBelowShift Zero _ _ = Refl
+coVarBelowShift (Succ _) _ Zero = Refl
+coVarBelowShift (Succ d) c (Succ x) = coVarBelowShiftStep d c x (ltNat x d) Refl
+
+coVarBelowShiftStep ::
+    foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    coVarBelowFlag (ltNat (shiftVar (addNat d c) x) d) (Succ (shiftVar (addNat d c) x)) :~: coVarBelowFlag b (Succ x)
+coVarBelowShiftStep d c x True eq = case ltNatToLT x d eq of
+    lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of
+        Refl -> case eq of
+            Refl -> Refl
+coVarBelowShiftStep d c x False eq = case dich (addNat d c) x of
+    DichGt lt -> case shiftVarLt (addNat d c) x lt of
+        Refl -> case eq of
+            Refl -> Refl
+    DichLe ge -> case shiftVarGe (addNat d c) x ge of
+        Refl -> case ltNatGeFalse (Succ x) d (leSuccR (leTrans (leAddNat d c) ge)) of
+            Refl -> Refl
+
+-- | @d <= x@ implies @ltNat x d = False@.
+ltNatGeFalse :: foreach (x :: Nat) (d :: Nat) -> LE d x -> ltNat x d :~: False
+ltNatGeFalse _ Zero _ = Refl
+ltNatGeFalse Zero (Succ _) le = case le of {}
+ltNatGeFalse (Succ x) (Succ d) (LESucc le) = ltNatGeFalse x d le
+
+-- | Shifting at @c <= d@ commutes with 'coVarBelow' while incrementing @d@.
+shiftCoVarBelowLe ::
+    foreach (c :: Nat) (d :: Nat) ->
+    LE c d ->
+    foreach (x :: Nat) ->
+    shiftCo c (coVarBelow d x) :~: coVarBelow (Succ d) (shiftVar c x)
+shiftCoVarBelowLe Zero d _ x = shiftCoVarBelowZero d x (ltNat x d) Refl
+shiftCoVarBelowLe (Succ _) Zero le _ = case le of {}
+shiftCoVarBelowLe (Succ _) (Succ _) _ Zero = Refl
+shiftCoVarBelowLe (Succ c) (Succ d) (LESucc le) (Succ x) =
+    shiftCoVarBelowLeStep c d le x (ltNat x d) Refl
+
+shiftCoVarBelowZero ::
+    foreach (d :: Nat) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    shiftCo Zero (coVarBelowFlag b x) :~: coVarBelowFlag b (Succ x)
+shiftCoVarBelowZero _ _ True _ = Refl
+shiftCoVarBelowZero _ _ False _ = Refl
+
+shiftCoVarBelowLeStep ::
+    foreach (c :: Nat) (d :: Nat) ->
+    LE c d ->
+    foreach (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    shiftCo (Succ c) (coVarBelowFlag b (Succ x)) :~: coVarBelowFlag (ltNat (shiftVar c x) (Succ d)) (Succ (shiftVar c x))
+shiftCoVarBelowLeStep c d le x True eq = case ltNatToLT x d eq of
+    lt -> case shiftVarLtBound c d le x lt of
+        lt' -> case ltNatTrue (shiftVar c x) (Succ d) lt' of
+            Refl -> Refl
+shiftCoVarBelowLeStep c d le x False eq = case dich c x of
+    DichGt lt -> case shiftVarLt c x lt of
+        Refl -> case ltNatTrue x d (ltLeTrans lt le) of
+            eqT -> case eqT of
+                Refl -> case eq of {}
+    DichLe ge -> case shiftVarGe c x ge of
+        Refl -> case eq of
+            Refl -> Refl
+
+shiftVarLtBound :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (x :: Nat) -> LTNat x d -> LTNat (shiftVar c x) (Succ d)
+shiftVarLtBound c _ _ x lt = case dich c x of
+    DichGt ltc -> case shiftVarLt c x ltc of
+        Refl -> ltSuccR lt
+    DichLe ge -> case shiftVarGe c x ge of
+        Refl -> LESucc lt
+
+-- | 'substParamsCoD' is idempotent on 'coVarBelow'.
+coVarBelowIdem :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> substParamsCoD d ts (coVarBelow d x) :~: coVarBelow d x
+coVarBelowIdem d ts x = coVarBelowIdemStep d ts x (ltNat x d) Refl
+
+coVarBelowIdemStep ::
+    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) (b :: Bool) ->
+    ltNat x d :~: b ->
+    substParamsCoD d ts (coVarBelowFlag b x) :~: coVarBelowFlag b x
+coVarBelowIdemStep d _ x True eq = case eq of
+    Refl -> Refl
+coVarBelowIdemStep _ _ _ False _ = Refl
+
+-- | Insertion of one type @u@ at position @c@ in a parameter list.
+type InsertList :: Nat -> Ty -> List Ty -> List Ty -> Type
+data InsertList c u ts ts' where
+    InsLZ :: InsertList Zero u ts (u : ts)
+    InsLS :: InsertList c u ts ts' -> InsertList (Succ c) u (t : ts) (t : ts')
+
+-- | Shifting preserves 'InsertList'.
+insertListShift ::
+    foreach (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) ->
+    InsertList c u ts ts' ->
+    InsertList c (shiftTy Zero u) (shiftTys Zero ts) (shiftTys Zero ts')
+insertListShift Zero _ _ _ InsLZ = InsLZ
+insertListShift (Succ c) u (_ : ts) (_ : ts') (InsLS ins) = InsLS (insertListShift c u ts ts' ins)
+
+-- | Looking up a shifted index in an inserted list returns the original entry.
+insertNthTy ::
+    foreach (c :: Nat) (ts :: List Ty) (ts' :: List Ty) (x :: Nat) ->
+    InsertList c u ts ts' ->
+    nthTy ts' (shiftVar c x) :~: nthTy ts x
+insertNthTy Zero _ _ _ InsLZ = Refl
+insertNthTy (Succ _) (_ : _) (_ : _) Zero (InsLS _) = Refl
+insertNthTy (Succ c) (_ : ts) (_ : ts') (Succ x) (InsLS ins) = insertNthTy c ts ts' x ins
+
+-- | Retained copy of a type list.
+type IsList :: List Ty -> Type
+data IsList ts where
+    IsList :: foreach (ts :: List Ty) -> IsList ts
+
+-- | Extension of a parameter list by shifting at @c@ and inserting @TVar c@.
+type ShiftIns :: Nat -> List Ty -> List Ty -> Type
+data ShiftIns c ts ts' where
+    SIZ :: ShiftIns Zero ts (TVar Zero : shiftTys Zero ts)
+    SIS ::
+        IsList ts ->
+        IsList ts' ->
+        ShiftIns c ts ts' ->
+        ShiftIns (Succ c) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts')
+
+-- | Lookup law for 'ShiftIns'.
+shiftInsNth ::
+    foreach (c :: Nat) (ts :: List Ty) (ts' :: List Ty) (x :: Nat) ->
+    ShiftIns c ts ts' ->
+    nthTy ts' (shiftVar c x) :~: shiftTy c (nthTy ts x)
+shiftInsNth Zero ts _ x SIZ = case shiftNthTy Zero ts x of
+    Refl -> Refl
+shiftInsNth (Succ _) _ _ Zero (SIS _ _ _) = Refl
+shiftInsNth (Succ c) _ _ (Succ x) (SIS (IsList ts) (IsList ts') si) =
+    case shiftNthTy Zero ts' (shiftVar c x) of
+        Refl -> case shiftInsNth c ts ts' x si of
+            Refl -> case shiftNthTy Zero ts x of
+                Refl -> case shiftShiftTy (LEZero :: LE Zero c) (nthTy ts x) of
+                    Refl -> Refl
+
+-- | 'substParamsD' distributes over 'nthTy'.
+substParamsNthD ::
+    foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (x :: Nat) ->
+    substParamsD d ts (nthTy us x) :~: nthTy (substParamsListD d ts us) x
+substParamsNthD _ _ [] _ = Refl
+substParamsNthD _ _ (_ : _) Zero = Refl
+substParamsNthD d ts (_ : us) (Succ x) = substParamsNthD d ts us x
+
+-- | 'substParamsED' commutes with 'unreflect'.
+substParamsUnreflectD ::
+    foreach (d :: Nat) (ts :: List Ty) (u :: Ty) ->
+    substParamsED d ts (unreflect u) :~: unreflect (substParamsD d ts u)
+substParamsUnreflectD _ _ (TVar _) = Refl
+substParamsUnreflectD _ _ (TArr _ _) = Refl
+substParamsUnreflectD _ _ (TAll _ _) = Refl
+substParamsUnreflectD _ _ (TPi _ _) = Refl
+substParamsUnreflectD _ _ (TCoArr _ _ _) = Refl
+substParamsUnreflectD _ _ (TCon _) = Refl
+substParamsUnreflectD _ _ (TApp _ _) = Refl
+substParamsUnreflectD _ _ (TCast _ _) = Refl
+substParamsUnreflectD d ts (TPro _ _ _ fs) = case tagsTmTysSubstParamsD d ts fs of
+    Refl -> case substParamsUnreflectsD d ts fs of
+        Refl -> Refl
+substParamsUnreflectD _ _ (TTm _) = Refl
+
+substParamsUnreflectsD ::
+    foreach (d :: Nat) (ts :: List Ty) (fs :: List Ty) ->
+    substParamsEsD d ts (unreflects fs) :~: unreflects (substParamsListD d ts fs)
+substParamsUnreflectsD _ _ [] = Refl
+substParamsUnreflectsD d ts (f : fs) = case substParamsUnreflectD d ts f of
+    Refl -> case substParamsUnreflectsD d ts fs of
+        Refl -> Refl
+
+-- | Every type in a parameter list is canonical (@reflect (unreflect t) = t@).
+type AllCanon :: List Ty -> Type
+data AllCanon ts where
+    ACNil :: AllCanon []
+    ACCons :: reflect (unreflect t) :~: t -> AllCanon ts -> AllCanon (t : ts)
+
+-- | 'iterSubstTy' above @Zero@ keeps @TVar Zero@.
+iterSubstVarZero :: foreach (c :: Nat) (ts :: List Ty) -> iterSubstTy (Succ c) ts (TVar Zero) :~: TVar Zero
+iterSubstVarZero _ [] = Refl
+iterSubstVarZero c (_ : ts) = case iterSubstVarZero (Succ c) ts of
+    Refl -> Refl
+
+-- | 'iterSubstE' above @Zero@ keeps @EVar Zero@.
+iterSubstEVarZero :: foreach (c :: Nat) (ts :: List Ty) -> iterSubstE (Succ c) ts (EVar Zero) :~: EVar Zero
+iterSubstEVarZero _ [] = Refl
+iterSubstEVarZero c (_ : ts) = case iterSubstEVarZero (Succ c) ts of
+    Refl -> Refl
+
+-- | 'iterSubstCo' at @d@ keeps any @CoVar x@ with @x < d@.
+iterSubstCoVarBelow :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> LTNat x d -> iterSubstCo d ts (CoVar x) :~: CoVar x
+iterSubstCoVarBelow _ [] _ _ = Refl
+iterSubstCoVarBelow d (_ : ts) x lt = case iterSubstCoVarBelow (Succ d) ts x (ltSuccR lt) of
+    Refl -> case thickLt d x lt of
+        Refl -> Refl
+
+-- | 'iterSubstTy' commutes with @shiftTy Zero@.
+iterSubstShiftTy ::
+    foreach (c :: Nat) (ts :: List Ty) (t :: Ty) ->
+    iterSubstTy (Succ c) ts (shiftTy Zero t) :~: shiftTy Zero (iterSubstTy c ts t)
+iterSubstShiftTy _ [] _ = Refl
+iterSubstShiftTy c (u : ts) t = case iterSubstShiftTy (Succ c) ts t of
+    Refl -> case shiftSubstTy Zero c LEZero (shiftReplN c (typeRepl u)) (iterSubstTy (Succ c) ts t) of
+        Refl -> Refl
+
+-- | 'iterSubstE' commutes with @shiftE Zero@.
+iterSubstShiftE ::
+    foreach (c :: Nat) (ts :: List Ty) (e :: Expr) ->
+    iterSubstE (Succ c) ts (shiftE Zero e) :~: shiftE Zero (iterSubstE c ts e)
+iterSubstShiftE _ [] _ = Refl
+iterSubstShiftE c (u : ts) e = case iterSubstShiftE (Succ c) ts e of
+    Refl -> case shiftSubstE Zero c LEZero (shiftReplN c (typeRepl u)) (iterSubstE (Succ c) ts e) of
+        Refl -> Refl
+
+-- | Type-variable case of 'substParamsEqIter'.
+substParamsEqIterVar ::
+    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->
+    AllCanon ts ->
+    LTNat x (addNat d (lenTys ts)) ->
+    nthTy (idVarsPrefix d ts) x :~: iterSubstTy d ts (TVar x)
+substParamsEqIterVar Zero [] _ _ lt = case lt of {}
+substParamsEqIterVar Zero (u : us) Zero (ACCons canon _) _ = case iterSubstVarZero Zero us of
+    Refl -> case canon of
+        Refl -> Refl
+substParamsEqIterVar Zero (u : us) (Succ y) (ACCons _ ac) lt =
+    case iterSubstShiftTy Zero us (TVar y) of
+        Refl -> case substShiftTy Zero (typeRepl u) (iterSubstTy Zero us (TVar y)) of
+            Refl -> substParamsEqIterVar Zero us y ac (invLTSucc lt)
+substParamsEqIterVar (Succ d) ts Zero _ _ = case iterSubstVarZero d ts of
+    Refl -> Refl
+substParamsEqIterVar (Succ d) ts (Succ y) ac lt =
+    case shiftNthTy Zero (idVarsPrefix d ts) y of
+        Refl -> case iterSubstShiftTy d ts (TVar y) of
+            Refl -> case substParamsEqIterVar d ts y ac (invLTSucc lt) of
+                Refl -> Refl
+
+-- | Expression-variable case of 'substParamsEqIter'.
+substParamsEqIterEVar ::
+    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->
+    LTNat x (addNat d (lenTys ts)) ->
+    unreflect (nthTy (idVarsPrefix d ts) x) :~: iterSubstE d ts (EVar x)
+substParamsEqIterEVar Zero [] _ lt = case lt of {}
+substParamsEqIterEVar Zero (_ : us) Zero _ = case iterSubstEVarZero Zero us of
+    Refl -> Refl
+substParamsEqIterEVar Zero (u : us) (Succ y) lt =
+    case iterSubstShiftE Zero us (EVar y) of
+        Refl -> case substShiftE Zero (typeRepl u) (iterSubstE Zero us (EVar y)) of
+            Refl -> substParamsEqIterEVar Zero us y (invLTSucc lt)
+substParamsEqIterEVar (Succ d) ts Zero _ = case iterSubstEVarZero d ts of
+    Refl -> Refl
+substParamsEqIterEVar (Succ d) ts (Succ y) lt =
+    case shiftNthTy Zero (idVarsPrefix d ts) y of
+        Refl -> case shiftUnreflect Zero (nthTy (idVarsPrefix d ts) y) of
+            Refl -> case iterSubstShiftE d ts (EVar y) of
+                Refl -> case substParamsEqIterEVar d ts y (invLTSucc lt) of
+                    Refl -> Refl
+
+-- | Coercion-variable case of 'substParamsEqIter'.
+substParamsEqIterCoVar ::
+    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->
+    LTNat x d ->
+    coVarBelow d x :~: iterSubstCo d ts (CoVar x)
+substParamsEqIterCoVar d ts x lt = case ltNatTrue x d lt of
+    Refl -> case iterSubstCoVarBelow d ts x lt of
+        Refl -> Refl
+
+shiftParamsDK :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: Kind) -> shiftKind (addNat d c) (substParamsKindD d ts t) :~: substParamsKindD d (shiftTys (addNat d c) ts) t
+shiftParamsDK _ _ _ KType = Refl
+shiftParamsDK d c ts (KTy a0) = case shiftParamsDTy d c ts a0 of
+    Refl -> Refl
+shiftParamsDK d c ts (KFun a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDK d c ts a0 of
+        Refl -> case shiftParamsDK (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+
+shiftParamsDTy :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: Ty) -> shiftTy (addNat d c) (substParamsD d ts t) :~: substParamsD d (shiftTys (addNat d c) ts) t
+shiftParamsDTy d c ts (TVar x) = shiftNthTy (addNat d c) ts x
+shiftParamsDTy d c ts (TArr a0 a1) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> Refl
+shiftParamsDTy d c ts (TAll a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDK d c ts a0 of
+        Refl -> case shiftParamsDTy (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDTy d c ts (TPi a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDTy (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDTy d c ts (TCoArr a0 a1 a2) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDTy d c ts a1 of
+            Refl -> case shiftParamsDTy (Succ d) c (TVar Zero : shiftTys Zero ts) a2 of
+                Refl -> Refl
+shiftParamsDTy _ _ _ (TCon _) = Refl
+shiftParamsDTy d c ts (TApp a0 a1) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> Refl
+shiftParamsDTy d c ts (TCast a0 a1) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDRCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDTy d c ts (TPro _ _ a2 a3) = case shiftParamsDTys d c ts a2 of
+    Refl -> case shiftParamsDTys d c ts a3 of
+        Refl -> Refl
+shiftParamsDTy d c ts (TTm a0) = case shiftParamsDE d c ts a0 of
+    Refl -> Refl
+
+shiftParamsDTys :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: List Ty) -> shiftTys (addNat d c) (substParamsListD d ts t) :~: substParamsListD d (shiftTys (addNat d c) ts) t
+shiftParamsDTys _ _ _ [] = Refl
+shiftParamsDTys d c ts (a : as) = case shiftParamsDTy d c ts a of
+    Refl -> case shiftParamsDTys d c ts as of
+        Refl -> Refl
+
+shiftParamsDCo :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: Co) -> shiftCo (addNat d c) (substParamsCoD d ts t) :~: substParamsCoD d (shiftTys (addNat d c) ts) t
+shiftParamsDCo d c _ (CoVar x) = shiftCoVarBelow d c x
+shiftParamsDCo d c ts (CoRefl a0) = case shiftParamsDTy d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoSym a0) = case shiftParamsDCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoTrans a0 a1) = case shiftParamsDCo d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDCo d c ts (CoCon _ a1) = case shiftParamsDCos d c ts a1 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoApp a0 a1) = case shiftParamsDCo d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDCo d c ts (CoAppL a0) = case shiftParamsDCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoAppR a0) = case shiftParamsDCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoPro _ _ a2 a3) = case shiftParamsDTys d c ts a2 of
+    Refl -> case shiftParamsDCos d c ts a3 of
+        Refl -> Refl
+shiftParamsDCo d c ts (CoStep a0 a1) = case shiftParamsDE d c ts a0 of
+    Refl -> case shiftParamsDE d c ts a1 of
+        Refl -> Refl
+shiftParamsDCo d c ts (CoNth _ a1) = case shiftParamsDCo d c ts a1 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoField _ _ a2 a3 a4 a5) = case shiftParamsDTys d c ts a2 of
+    Refl -> case shiftParamsDCos d c ts a3 of
+        Refl -> case shiftParamsDEs d c ts a4 of
+            Refl -> case shiftParamsDCo d c ts a5 of
+                Refl -> Refl
+shiftParamsDCo d c ts (CoCall a0 a1) = case shiftParamsDE d c ts a0 of
+    Refl -> case shiftParamsDCos d c ts a1 of
+        Refl -> Refl
+shiftParamsDCo d c ts (CoFieldR _ _ a2 a3 a4 a5) = case shiftParamsDTys d c ts a2 of
+    Refl -> case shiftParamsDCos d c ts a3 of
+        Refl -> case shiftParamsDEs d c ts a4 of
+            Refl -> case shiftParamsDRCo d c ts a5 of
+                Refl -> Refl
+shiftParamsDCo d c ts (CoCoArrL a0) = case shiftParamsDRCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoCoArrR a0) = case shiftParamsDRCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoAllDom a0) = case shiftParamsDRCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoArr a0 a1) = case shiftParamsDCo d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDCo d c ts (CoAll a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDK d c ts a0 of
+        Refl -> case shiftParamsDCo (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDCo d c ts (CoPi a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDCo (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDCo d c ts (CoPiD a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDCo d c ts a0 of
+        Refl -> case shiftParamsDCo (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDCo d c ts (CoPiDom a0) = case shiftParamsDCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoDom a0) = case shiftParamsDCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoCod a0) = case shiftParamsDCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDCo d c ts (CoInst a0 a1) = case shiftParamsDCo d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> Refl
+shiftParamsDCo d c ts (CoGRefl a0 a1) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+
+shiftParamsDCos :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: List Co) -> shiftCos (addNat d c) (substParamsCosD d ts t) :~: substParamsCosD d (shiftTys (addNat d c) ts) t
+shiftParamsDCos _ _ _ [] = Refl
+shiftParamsDCos d c ts (a : as) = case shiftParamsDCo d c ts a of
+    Refl -> case shiftParamsDCos d c ts as of
+        Refl -> Refl
+
+shiftParamsDRCo :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: RCo) -> shiftRCo (addNat d c) (substParamsRCoD d ts t) :~: substParamsRCoD d (shiftTys (addNat d c) ts) t
+shiftParamsDRCo d c ts (RCoRefl a0) = case shiftParamsDTy d c ts a0 of
+    Refl -> Refl
+shiftParamsDRCo d c ts (RCoSym a0) = case shiftParamsDRCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDRCo d c ts (RCoTrans a0 a1) = case shiftParamsDRCo d c ts a0 of
+    Refl -> case shiftParamsDRCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDRCo d c ts (RCoSub a0) = case shiftParamsDCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDRCo d c ts (RCoNew _ a1) = case shiftParamsDTys d c ts a1 of
+    Refl -> Refl
+shiftParamsDRCo d c ts (RCoArr a0 a1) = case shiftParamsDRCo d c ts a0 of
+    Refl -> case shiftParamsDRCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDRCo d c ts (RCoAll a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDK d c ts a0 of
+        Refl -> case shiftParamsDRCo (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDRCo d c ts (RCoPi a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDRCo (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDRCo d c ts (RCoPiD a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDRCo d c ts a0 of
+        Refl -> case shiftParamsDRCo (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDRCo d c ts (RCoCon _ a1) = case shiftParamsDRArgs d c ts a1 of
+    Refl -> Refl
+shiftParamsDRCo d c ts (RCoApp a0 a1) = case shiftParamsDRCo d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDRCo d c ts (RCoDom a0) = case shiftParamsDRCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDRCo d c ts (RCoCod a0) = case shiftParamsDRCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDRCo d c ts (RCoInst a0 a1) = case shiftParamsDRCo d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> Refl
+shiftParamsDRCo d c ts (RCoInstK a0 a1) = case shiftParamsDRCo d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> Refl
+shiftParamsDRCo d c ts (RCoInstArr a0 a1) = case shiftParamsDRCo d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> Refl
+shiftParamsDRCo d c ts (RCoPiDom a0) = case shiftParamsDRCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDRCo d c ts (RCoInstR a0 a1) = case shiftParamsDRCo d c ts a0 of
+    Refl -> case shiftParamsDE d c ts a1 of
+        Refl -> Refl
+shiftParamsDRCo d c ts (RCoCoInst a0 a1) = case shiftParamsDRCo d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDRCo d c ts (RCoField _ _ a2 a3 a4 a5) = case shiftParamsDTys d c ts a2 of
+    Refl -> case shiftParamsDCos d c ts a3 of
+        Refl -> case shiftParamsDEs d c ts a4 of
+            Refl -> case shiftParamsDRCo d c ts a5 of
+                Refl -> Refl
+
+shiftParamsDRArg :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: RArg) -> shiftRArg (addNat d c) (substParamsRArgD d ts t) :~: substParamsRArgD d (shiftTys (addNat d c) ts) t
+shiftParamsDRArg d c ts (RANom a0) = case shiftParamsDCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDRArg d c ts (RARep a0) = case shiftParamsDRCo d c ts a0 of
+    Refl -> Refl
+shiftParamsDRArg d c ts (RAPhant a0 a1) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> Refl
+
+shiftParamsDRArgs :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: List RArg) -> shiftRArgs (addNat d c) (substParamsRArgsD d ts t) :~: substParamsRArgsD d (shiftTys (addNat d c) ts) t
+shiftParamsDRArgs _ _ _ [] = Refl
+shiftParamsDRArgs d c ts (a : as) = case shiftParamsDRArg d c ts a of
+    Refl -> case shiftParamsDRArgs d c ts as of
+        Refl -> Refl
+
+shiftParamsDE :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: Expr) -> shiftE (addNat d c) (substParamsED d ts t) :~: substParamsED d (shiftTys (addNat d c) ts) t
+shiftParamsDE d c ts (EVar x) = case shiftUnreflect (addNat d c) (nthTy ts x) of
+    Refl -> case shiftNthTy (addNat d c) ts x of
+        Refl -> Refl
+shiftParamsDE d c ts (ELam a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDE (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDE d c ts (ELamR a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDE (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDE d c ts (EApp a0 a1) = case shiftParamsDE d c ts a0 of
+    Refl -> case shiftParamsDE d c ts a1 of
+        Refl -> Refl
+shiftParamsDE d c ts (ETLam a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDK d c ts a0 of
+        Refl -> case shiftParamsDE (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDE d c ts (ETApp a0 a1) = case shiftParamsDE d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> Refl
+shiftParamsDE d c ts (ECoLam a0 a1 a2) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDTy d c ts a1 of
+            Refl -> case shiftParamsDE (Succ d) c (TVar Zero : shiftTys Zero ts) a2 of
+                Refl -> Refl
+shiftParamsDE d c ts (ECoApp a0 a1) = case shiftParamsDE d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDE d c ts (ECast a0 a1) = case shiftParamsDE d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDE d c ts (ECastR a0 a1) = case shiftParamsDE d c ts a0 of
+    Refl -> case shiftParamsDRCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDE d c ts (ECon _ _ a2 _ a4 a5 a6) = case shiftParamsDTys d c ts a2 of
+    Refl -> case shiftParamsDTys d c ts a4 of
+        Refl -> case shiftParamsDCos d c ts a5 of
+            Refl -> case shiftParamsDEs d c ts a6 of
+                Refl -> Refl
+shiftParamsDE d c ts (ECase a0 a1 a2) = case shiftParamsDE d c ts a0 of
+    Refl -> case shiftParamsDTy d c ts a1 of
+        Refl -> case shiftParamsDEs d c ts a2 of
+            Refl -> Refl
+shiftParamsDE d c ts (ECaseR a0 a1 a2 a3 a4) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDE d c ts a1 of
+        Refl -> case shiftParamsDCo d c ts a2 of
+            Refl -> case shiftParamsDTy d c ts a3 of
+                Refl -> case shiftParamsDEs d c ts a4 of
+                    Refl -> Refl
+shiftParamsDE d c ts (ELet a0 a1 a2) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDE d c ts a1 of
+            Refl -> case shiftParamsDE (Succ d) c (TVar Zero : shiftTys Zero ts) a2 of
+                Refl -> Refl
+shiftParamsDE d c ts (EFix a0 a1) = case shiftShiftTys (LEZero :: LE Zero (addNat d c)) ts of
+    Refl -> case shiftParamsDTy d c ts a0 of
+        Refl -> case shiftParamsDE (Succ d) c (TVar Zero : shiftTys Zero ts) a1 of
+            Refl -> Refl
+shiftParamsDE d c ts (ETy a0) = case shiftParamsDTy d c ts a0 of
+    Refl -> Refl
+shiftParamsDE d c ts (EAbsurd a0 a1) = case shiftParamsDTy d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+
+shiftParamsDEs :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: List Expr) -> shiftEs (addNat d c) (substParamsEsD d ts t) :~: substParamsEsD d (shiftTys (addNat d c) ts) t
+shiftParamsDEs _ _ _ [] = Refl
+shiftParamsDEs d c ts (a : as) = case shiftParamsDE d c ts a of
+    Refl -> case shiftParamsDEs d c ts as of
+        Refl -> Refl
+
+-- | Top-level wrappers for 'shiftParamsD'.
+shiftParamsKindU :: foreach (c :: Nat) (ts :: List Ty) (k :: Kind) -> shiftKind c (substParamsKind ts k) :~: substParamsKind (shiftTys c ts) k
+shiftParamsKindU c ts k = shiftParamsDK Zero c ts k
+
+shiftParamsU :: foreach (c :: Nat) (ts :: List Ty) (f :: Ty) -> shiftTy c (substParams ts f) :~: substParams (shiftTys c ts) f
+shiftParamsU c ts f = shiftParamsDTy Zero c ts f
+shiftParamsListU :: foreach (c :: Nat) (ts :: List Ty) (us :: List Ty) -> shiftTys c (substParamsList ts us) :~: substParamsList (shiftTys c ts) us
+shiftParamsListU c ts us = shiftParamsDTys Zero c ts us
+substParamsDUK :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Kind) -> substKind (addNat d c) (cohRepl k0 e0) (substParamsKindD d ts t) :~: substParamsKindD d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDUK _ _ _ _ _ _ KType = Refl
+substParamsDUK d c k0 e0 ur ts (KTy a0) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUK d c k0 e0 ur ts (KFun a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUK d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUK (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+
+substParamsDUTy :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Ty) -> substTy (addNat d c) (cohRepl k0 e0) (substParamsD d ts t) :~: substParamsD d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDUTy d c k0 e0 _ ts (TVar x) = substNthTy (addNat d c) (cohRepl k0 e0) ts x
+substParamsDUTy d c k0 e0 ur ts (TArr a0 a1) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUTy d c k0 e0 ur ts (TAll a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUK d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUTy (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDUTy d c k0 e0 ur ts (TPi a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUTy (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDUTy d c k0 e0 ur ts (TCoArr a0 a1 a2) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+                Refl -> case substParamsDUTy (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a2 of
+                    Refl -> Refl
+substParamsDUTy _ _ _ _ _ _ (TCon _) = Refl
+substParamsDUTy d c k0 e0 ur ts (TApp a0 a1) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUTy d c k0 e0 ur ts (TCast a0 a1) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDURCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUTy d c k0 e0 ur ts (TPro _ _ a2 a3) = case substParamsDUTys d c k0 e0 ur ts a2 of
+    Refl -> case substParamsDUTys d c k0 e0 ur ts a3 of
+        Refl -> Refl
+substParamsDUTy d c k0 e0 ur ts (TTm a0) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> Refl
+
+substParamsDUTys :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: List Ty) -> substTys (addNat d c) (cohRepl k0 e0) (substParamsListD d ts t) :~: substParamsListD d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDUTys _ _ _ _ _ _ [] = Refl
+substParamsDUTys d c k0 e0 ur ts (a : as) = case substParamsDUTy d c k0 e0 ur ts a of
+    Refl -> case substParamsDUTys d c k0 e0 ur ts as of
+        Refl -> Refl
+
+substParamsDUCo :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Co) -> substCo (addNat d c) (cohRepl k0 e0) (substParamsCoD d ts t) :~: substParamsCoD d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDUCo d c k0 e0 _ _ (CoVar x) = substCoVarBelow d c (cohRepl k0 e0) x
+substParamsDUCo d c k0 e0 ur ts (CoRefl a0) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoSym a0) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoTrans a0 a1) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoCon _ a1) = case substParamsDUCos d c k0 e0 ur ts a1 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoApp a0 a1) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoAppL a0) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoAppR a0) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoPro _ _ a2 a3) = case substParamsDUTys d c k0 e0 ur ts a2 of
+    Refl -> case substParamsDUCos d c k0 e0 ur ts a3 of
+        Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoStep a0 a1) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUE d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoNth _ a1) = case substParamsDUCo d c k0 e0 ur ts a1 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoField _ _ a2 a3 a4 a5) = case substParamsDUTys d c k0 e0 ur ts a2 of
+    Refl -> case substParamsDUCos d c k0 e0 ur ts a3 of
+        Refl -> case substParamsDUEs d c k0 e0 ur ts a4 of
+            Refl -> case substParamsDUCo d c k0 e0 ur ts a5 of
+                Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoCall a0 a1) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCos d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoFieldR _ _ a2 a3 a4 a5) = case substParamsDUTys d c k0 e0 ur ts a2 of
+    Refl -> case substParamsDUCos d c k0 e0 ur ts a3 of
+        Refl -> case substParamsDUEs d c k0 e0 ur ts a4 of
+            Refl -> case substParamsDURCo d c k0 e0 ur ts a5 of
+                Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoCoArrL a0) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoCoArrR a0) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoAllDom a0) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoArr a0 a1) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoAll a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUK d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUCo (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoPi a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUCo (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoPiD a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUCo d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUCo (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoPiDom a0) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoDom a0) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoCod a0) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoInst a0 a1) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoGRefl a0 a1) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+
+substParamsDUCos :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: List Co) -> substCos (addNat d c) (cohRepl k0 e0) (substParamsCosD d ts t) :~: substParamsCosD d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDUCos _ _ _ _ _ _ [] = Refl
+substParamsDUCos d c k0 e0 ur ts (a : as) = case substParamsDUCo d c k0 e0 ur ts a of
+    Refl -> case substParamsDUCos d c k0 e0 ur ts as of
+        Refl -> Refl
+
+substParamsDURCo :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: RCo) -> substRCo (addNat d c) (cohRepl k0 e0) (substParamsRCoD d ts t) :~: substParamsRCoD d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDURCo d c k0 e0 ur ts (RCoRefl a0) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoSym a0) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoTrans a0 a1) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDURCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoSub a0) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoNew _ a1) = case substParamsDUTys d c k0 e0 ur ts a1 of
+    Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoArr a0 a1) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDURCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoAll a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUK d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDURCo (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoPi a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDURCo (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoPiD a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDURCo d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDURCo (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoCon _ a1) = case substParamsDURArgs d c k0 e0 ur ts a1 of
+    Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoApp a0 a1) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoDom a0) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoCod a0) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoInst a0 a1) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoInstK a0 a1) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoInstArr a0 a1) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoPiDom a0) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoInstR a0 a1) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUE d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoCoInst a0 a1) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDURCo d c k0 e0 ur ts (RCoField _ _ a2 a3 a4 a5) = case substParamsDUTys d c k0 e0 ur ts a2 of
+    Refl -> case substParamsDUCos d c k0 e0 ur ts a3 of
+        Refl -> case substParamsDUEs d c k0 e0 ur ts a4 of
+            Refl -> case substParamsDURCo d c k0 e0 ur ts a5 of
+                Refl -> Refl
+
+substParamsDURArg :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: RArg) -> substRArg (addNat d c) (cohRepl k0 e0) (substParamsRArgD d ts t) :~: substParamsRArgD d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDURArg d c k0 e0 ur ts (RANom a0) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDURArg d c k0 e0 ur ts (RARep a0) = case substParamsDURCo d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDURArg d c k0 e0 ur ts (RAPhant a0 a1) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> Refl
+
+substParamsDURArgs :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: List RArg) -> substRArgs (addNat d c) (cohRepl k0 e0) (substParamsRArgsD d ts t) :~: substParamsRArgsD d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDURArgs _ _ _ _ _ _ [] = Refl
+substParamsDURArgs d c k0 e0 ur ts (a : as) = case substParamsDURArg d c k0 e0 ur ts a of
+    Refl -> case substParamsDURArgs d c k0 e0 ur ts as of
+        Refl -> Refl
+
+substParamsDUE :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Expr) -> substE (addNat d c) (cohRepl k0 e0) (substParamsED d ts t) :~: substParamsED d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDUE d c k0 e0 ur ts (EVar x) = case substUnreflect (addNat d c) k0 e0 (nthTy ts x) ur of
+    Refl -> case substNthTy (addNat d c) (cohRepl k0 e0) ts x of
+        Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ELam a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUE (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ELamR a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUE (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (EApp a0 a1) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUE d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ETLam a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUK d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUE (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ETApp a0 a1) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ECoLam a0 a1 a2) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+                Refl -> case substParamsDUE (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a2 of
+                    Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ECoApp a0 a1) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ECast a0 a1) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ECastR a0 a1) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDURCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ECon _ _ a2 _ a4 a5 a6) = case substParamsDUTys d c k0 e0 ur ts a2 of
+    Refl -> case substParamsDUTys d c k0 e0 ur ts a4 of
+        Refl -> case substParamsDUCos d c k0 e0 ur ts a5 of
+            Refl -> case substParamsDUEs d c k0 e0 ur ts a6 of
+                Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ECase a0 a1 a2) = case substParamsDUE d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+        Refl -> case substParamsDUEs d c k0 e0 ur ts a2 of
+            Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ECaseR a0 a1 a2 a3 a4) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUE d c k0 e0 ur ts a1 of
+        Refl -> case substParamsDUCo d c k0 e0 ur ts a2 of
+            Refl -> case substParamsDUTy d c k0 e0 ur ts a3 of
+                Refl -> case substParamsDUEs d c k0 e0 ur ts a4 of
+                    Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ELet a0 a1 a2) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUE d c k0 e0 ur ts a1 of
+                Refl -> case substParamsDUE (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a2 of
+                    Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (EFix a0 a1) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case shiftSubstTys Zero (addNat d c) LEZero (cohRepl k0 e0) ts of
+        Refl -> case substParamsDUTy d c k0 e0 ur ts a0 of
+            Refl -> case substParamsDUE (Succ d) c (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (ETy a0) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> Refl
+substParamsDUE d c k0 e0 ur ts (EAbsurd a0 a1) = case substParamsDUTy d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+
+substParamsDUEs :: foreach (d :: Nat) (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: List Expr) -> substEs (addNat d c) (cohRepl k0 e0) (substParamsEsD d ts t) :~: substParamsEsD d (substTys (addNat d c) (cohRepl k0 e0) ts) t
+substParamsDUEs _ _ _ _ _ _ [] = Refl
+substParamsDUEs d c k0 e0 ur ts (a : as) = case substParamsDUE d c k0 e0 ur ts a of
+    Refl -> case substParamsDUEs d c k0 e0 ur ts as of
+        Refl -> Refl
+
+-- | Top-level wrappers for 'substParamsDU'.
+substParamsKindU :: foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (k :: Kind) -> substKind c (cohRepl k0 e0) (substParamsKind ts k) :~: substParamsKind (substTys c (cohRepl k0 e0) ts) k
+substParamsKindU c k0 e0 ur ts k = substParamsDUK Zero c k0 e0 ur ts k
+
+substParamsU :: foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (f :: Ty) -> substTy c (cohRepl k0 e0) (substParams ts f) :~: substParams (substTys c (cohRepl k0 e0) ts) f
+substParamsU c k0 e0 ur ts f = substParamsDUTy Zero c k0 e0 ur ts f
+substParamsListU :: foreach (c :: Nat) (k0 :: Co) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (us :: List Ty) -> substTys c (cohRepl k0 e0) (substParamsList ts us) :~: substParamsList (substTys c (cohRepl k0 e0) ts) us
+substParamsListU c k0 e0 ur ts us = substParamsDUTys Zero c k0 e0 ur ts us
+substParamsInstDK :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Kind) -> substKind d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsKindD (Succ d) ts t) :~: substParamsKindD d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDK _ _ _ _ KType = Refl
+substParamsInstDK d e0 ur ts (KTy a0) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDK d e0 ur ts (KFun a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDK d e0 ur ts a0 of
+            Refl -> case substParamsInstDK (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+
+substParamsInstDTy :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Ty) -> substTy d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsD (Succ d) ts t) :~: substParamsD d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDTy d e0 _ ts (TVar x) = substNthTy d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts x
+substParamsInstDTy d e0 ur ts (TArr a0 a1) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDTy d e0 ur ts (TAll a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDK d e0 ur ts a0 of
+            Refl -> case substParamsInstDTy (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDTy d e0 ur ts (TPi a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDTy (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDTy d e0 ur ts (TCoArr a0 a1 a2) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDTy d e0 ur ts a1 of
+                Refl -> case substParamsInstDTy (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a2 of
+                    Refl -> Refl
+substParamsInstDTy _ _ _ _ (TCon _) = Refl
+substParamsInstDTy d e0 ur ts (TApp a0 a1) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDTy d e0 ur ts (TCast a0 a1) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDRCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDTy d e0 ur ts (TPro _ _ a2 a3) = case substParamsInstDTys d e0 ur ts a2 of
+    Refl -> case substParamsInstDTys d e0 ur ts a3 of
+        Refl -> Refl
+substParamsInstDTy d e0 ur ts (TTm a0) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> Refl
+
+substParamsInstDTys :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: List Ty) -> substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsListD (Succ d) ts t) :~: substParamsListD d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDTys _ _ _ _ [] = Refl
+substParamsInstDTys d e0 ur ts (a : as) = case substParamsInstDTy d e0 ur ts a of
+    Refl -> case substParamsInstDTys d e0 ur ts as of
+        Refl -> Refl
+
+substParamsInstDCo :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Co) -> substCo d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsCoD (Succ d) ts t) :~: substParamsCoD d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDCo d e0 _ _ (CoVar x) = substCoVarBelowDec d e0 x
+substParamsInstDCo d e0 ur ts (CoRefl a0) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoSym a0) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoTrans a0 a1) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoCon _ a1) = case substParamsInstDCos d e0 ur ts a1 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoApp a0 a1) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoAppL a0) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoAppR a0) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoPro _ _ a2 a3) = case substParamsInstDTys d e0 ur ts a2 of
+    Refl -> case substParamsInstDCos d e0 ur ts a3 of
+        Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoStep a0 a1) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> case substParamsInstDE d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoNth _ a1) = case substParamsInstDCo d e0 ur ts a1 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoField _ _ a2 a3 a4 a5) = case substParamsInstDTys d e0 ur ts a2 of
+    Refl -> case substParamsInstDCos d e0 ur ts a3 of
+        Refl -> case substParamsInstDEs d e0 ur ts a4 of
+            Refl -> case substParamsInstDCo d e0 ur ts a5 of
+                Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoCall a0 a1) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> case substParamsInstDCos d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoFieldR _ _ a2 a3 a4 a5) = case substParamsInstDTys d e0 ur ts a2 of
+    Refl -> case substParamsInstDCos d e0 ur ts a3 of
+        Refl -> case substParamsInstDEs d e0 ur ts a4 of
+            Refl -> case substParamsInstDRCo d e0 ur ts a5 of
+                Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoCoArrL a0) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoCoArrR a0) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoAllDom a0) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoArr a0 a1) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoAll a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDK d e0 ur ts a0 of
+            Refl -> case substParamsInstDCo (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoPi a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDCo (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoPiD a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDCo d e0 ur ts a0 of
+            Refl -> case substParamsInstDCo (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoPiDom a0) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoDom a0) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoCod a0) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoInst a0 a1) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDCo d e0 ur ts (CoGRefl a0 a1) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts a1 of
+        Refl -> Refl
+
+substParamsInstDCos :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: List Co) -> substCos d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsCosD (Succ d) ts t) :~: substParamsCosD d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDCos _ _ _ _ [] = Refl
+substParamsInstDCos d e0 ur ts (a : as) = case substParamsInstDCo d e0 ur ts a of
+    Refl -> case substParamsInstDCos d e0 ur ts as of
+        Refl -> Refl
+
+substParamsInstDRCo :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: RCo) -> substRCo d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsRCoD (Succ d) ts t) :~: substParamsRCoD d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDRCo d e0 ur ts (RCoRefl a0) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoSym a0) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoTrans a0 a1) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDRCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoSub a0) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoNew _ a1) = case substParamsInstDTys d e0 ur ts a1 of
+    Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoArr a0 a1) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDRCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoAll a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDK d e0 ur ts a0 of
+            Refl -> case substParamsInstDRCo (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoPi a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDRCo (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoPiD a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDRCo d e0 ur ts a0 of
+            Refl -> case substParamsInstDRCo (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoCon _ a1) = case substParamsInstDRArgs d e0 ur ts a1 of
+    Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoApp a0 a1) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoDom a0) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoCod a0) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoInst a0 a1) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoInstK a0 a1) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoInstArr a0 a1) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoPiDom a0) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoInstR a0 a1) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDE d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoCoInst a0 a1) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDRCo d e0 ur ts (RCoField _ _ a2 a3 a4 a5) = case substParamsInstDTys d e0 ur ts a2 of
+    Refl -> case substParamsInstDCos d e0 ur ts a3 of
+        Refl -> case substParamsInstDEs d e0 ur ts a4 of
+            Refl -> case substParamsInstDRCo d e0 ur ts a5 of
+                Refl -> Refl
+
+substParamsInstDRArg :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: RArg) -> substRArg d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsRArgD (Succ d) ts t) :~: substParamsRArgD d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDRArg d e0 ur ts (RANom a0) = case substParamsInstDCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDRArg d e0 ur ts (RARep a0) = case substParamsInstDRCo d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDRArg d e0 ur ts (RAPhant a0 a1) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> Refl
+
+substParamsInstDRArgs :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: List RArg) -> substRArgs d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsRArgsD (Succ d) ts t) :~: substParamsRArgsD d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDRArgs _ _ _ _ [] = Refl
+substParamsInstDRArgs d e0 ur ts (a : as) = case substParamsInstDRArg d e0 ur ts a of
+    Refl -> case substParamsInstDRArgs d e0 ur ts as of
+        Refl -> Refl
+
+substParamsInstDE :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: Expr) -> substE d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsED (Succ d) ts t) :~: substParamsED d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDE d e0 ur ts (EVar x) = case substUnreflect d (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 (nthTy ts x) ur of
+    Refl -> case substNthTy d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts x of
+        Refl -> Refl
+substParamsInstDE d e0 ur ts (ELam a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDE (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDE d e0 ur ts (ELamR a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDE (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDE d e0 ur ts (EApp a0 a1) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> case substParamsInstDE d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDE d e0 ur ts (ETLam a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDK d e0 ur ts a0 of
+            Refl -> case substParamsInstDE (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDE d e0 ur ts (ETApp a0 a1) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDE d e0 ur ts (ECoLam a0 a1 a2) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDTy d e0 ur ts a1 of
+                Refl -> case substParamsInstDE (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a2 of
+                    Refl -> Refl
+substParamsInstDE d e0 ur ts (ECoApp a0 a1) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDE d e0 ur ts (ECast a0 a1) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDE d e0 ur ts (ECastR a0 a1) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> case substParamsInstDRCo d e0 ur ts a1 of
+        Refl -> Refl
+substParamsInstDE d e0 ur ts (ECon _ _ a2 _ a4 a5 a6) = case substParamsInstDTys d e0 ur ts a2 of
+    Refl -> case substParamsInstDTys d e0 ur ts a4 of
+        Refl -> case substParamsInstDCos d e0 ur ts a5 of
+            Refl -> case substParamsInstDEs d e0 ur ts a6 of
+                Refl -> Refl
+substParamsInstDE d e0 ur ts (ECase a0 a1 a2) = case substParamsInstDE d e0 ur ts a0 of
+    Refl -> case substParamsInstDTy d e0 ur ts a1 of
+        Refl -> case substParamsInstDEs d e0 ur ts a2 of
+            Refl -> Refl
+substParamsInstDE d e0 ur ts (ECaseR a0 a1 a2 a3 a4) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDE d e0 ur ts a1 of
+        Refl -> case substParamsInstDCo d e0 ur ts a2 of
+            Refl -> case substParamsInstDTy d e0 ur ts a3 of
+                Refl -> case substParamsInstDEs d e0 ur ts a4 of
+                    Refl -> Refl
+substParamsInstDE d e0 ur ts (ELet a0 a1 a2) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDE d e0 ur ts a1 of
+                Refl -> case substParamsInstDE (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a2 of
+                    Refl -> Refl
+substParamsInstDE d e0 ur ts (EFix a0 a1) = case shiftCohRepl Zero (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0 of
+    Refl -> case shiftSubstTys Zero d LEZero (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts of
+        Refl -> case substParamsInstDTy d e0 ur ts a0 of
+            Refl -> case substParamsInstDE (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (TVar Zero : shiftTys Zero ts) a1 of
+                Refl -> Refl
+substParamsInstDE d e0 ur ts (ETy a0) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> Refl
+substParamsInstDE d e0 ur ts (EAbsurd a0 a1) = case substParamsInstDTy d e0 ur ts a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts a1 of
+        Refl -> Refl
+
+substParamsInstDEs :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: List Expr) -> substEs d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) (substParamsEsD (Succ d) ts t) :~: substParamsEsD d (substTys d (cohRepl (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e0) ts) t
+substParamsInstDEs _ _ _ _ [] = Refl
+substParamsInstDEs d e0 ur ts (a : as) = case substParamsInstDE d e0 ur ts a of
+    Refl -> case substParamsInstDEs d e0 ur ts as of
+        Refl -> Refl
+substParamsShiftDK :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: Kind) -> InsertList (addNat d c) u ts ts' -> substParamsKindD d ts' (shiftKind (addNat d c) t) :~: substParamsKindD d ts t
+substParamsShiftDK _ _ _ _ _ KType _ = Refl
+substParamsShiftDK d c u ts ts' (KTy a0) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDK d c u ts ts' (KFun a0 a1) ins = case substParamsShiftDK d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDK (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+
+substParamsShiftDTy :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: Ty) -> InsertList (addNat d c) u ts ts' -> substParamsD d ts' (shiftTy (addNat d c) t) :~: substParamsD d ts t
+substParamsShiftDTy d c _ ts ts' (TVar x) ins = insertNthTy (addNat d c) ts ts' x ins
+substParamsShiftDTy d c u ts ts' (TArr a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDTy d c u ts ts' (TAll a0 a1) ins = case substParamsShiftDK d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDTy d c u ts ts' (TPi a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDTy d c u ts ts' (TCoArr a0 a1 a2) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDTy (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a2 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+            Refl -> Refl
+substParamsShiftDTy _ _ _ _ _ (TCon _) _ = Refl
+substParamsShiftDTy d c u ts ts' (TApp a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDTy d c u ts ts' (TCast a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDRCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDTy d c u ts ts' (TPro _ _ a2 a3) ins = case substParamsShiftDTys d c u ts ts' a2 ins of
+    Refl -> case substParamsShiftDTys d c u ts ts' a3 ins of
+        Refl -> Refl
+substParamsShiftDTy d c u ts ts' (TTm a0) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> Refl
+
+substParamsShiftDTys :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: List Ty) -> InsertList (addNat d c) u ts ts' -> substParamsListD d ts' (shiftTys (addNat d c) t) :~: substParamsListD d ts t
+substParamsShiftDTys _ _ _ _ _ [] _ = Refl
+substParamsShiftDTys d c u ts ts' (a : as) ins = case substParamsShiftDTy d c u ts ts' a ins of
+    Refl -> case substParamsShiftDTys d c u ts ts' as ins of
+        Refl -> Refl
+
+substParamsShiftDCo :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: Co) -> InsertList (addNat d c) u ts ts' -> substParamsCoD d ts' (shiftCo (addNat d c) t) :~: substParamsCoD d ts t
+substParamsShiftDCo d c _ _ _ (CoVar x) _ = coVarBelowShift d c x
+substParamsShiftDCo d c u ts ts' (CoRefl a0) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoSym a0) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoTrans a0 a1) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoCon _ a1) ins = case substParamsShiftDCos d c u ts ts' a1 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoApp a0 a1) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoAppL a0) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoAppR a0) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoPro _ _ a2 a3) ins = case substParamsShiftDTys d c u ts ts' a2 ins of
+    Refl -> case substParamsShiftDCos d c u ts ts' a3 ins of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoStep a0 a1) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoNth _ a1) ins = case substParamsShiftDCo d c u ts ts' a1 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoField _ _ a2 a3 a4 a5) ins = case substParamsShiftDTys d c u ts ts' a2 ins of
+    Refl -> case substParamsShiftDCos d c u ts ts' a3 ins of
+        Refl -> case substParamsShiftDEs d c u ts ts' a4 ins of
+            Refl -> case substParamsShiftDCo d c u ts ts' a5 ins of
+                Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoCall a0 a1) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCos d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoFieldR _ _ a2 a3 a4 a5) ins = case substParamsShiftDTys d c u ts ts' a2 ins of
+    Refl -> case substParamsShiftDCos d c u ts ts' a3 ins of
+        Refl -> case substParamsShiftDEs d c u ts ts' a4 ins of
+            Refl -> case substParamsShiftDRCo d c u ts ts' a5 ins of
+                Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoCoArrL a0) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoCoArrR a0) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoAllDom a0) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoArr a0 a1) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoAll a0 a1) ins = case substParamsShiftDK d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoPi a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoPiD a0 a1) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoPiDom a0) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoDom a0) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoCod a0) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoInst a0 a1) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoGRefl a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+
+substParamsShiftDCos :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: List Co) -> InsertList (addNat d c) u ts ts' -> substParamsCosD d ts' (shiftCos (addNat d c) t) :~: substParamsCosD d ts t
+substParamsShiftDCos _ _ _ _ _ [] _ = Refl
+substParamsShiftDCos d c u ts ts' (a : as) ins = case substParamsShiftDCo d c u ts ts' a ins of
+    Refl -> case substParamsShiftDCos d c u ts ts' as ins of
+        Refl -> Refl
+
+substParamsShiftDRCo :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: RCo) -> InsertList (addNat d c) u ts ts' -> substParamsRCoD d ts' (shiftRCo (addNat d c) t) :~: substParamsRCoD d ts t
+substParamsShiftDRCo d c u ts ts' (RCoRefl a0) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoSym a0) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoTrans a0 a1) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDRCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoSub a0) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoNew _ a1) ins = case substParamsShiftDTys d c u ts ts' a1 ins of
+    Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoArr a0 a1) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDRCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoAll a0 a1) ins = case substParamsShiftDK d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDRCo (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoPi a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDRCo (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoPiD a0 a1) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDRCo (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoCon _ a1) ins = case substParamsShiftDRArgs d c u ts ts' a1 ins of
+    Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoApp a0 a1) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoDom a0) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoCod a0) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoInst a0 a1) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoInstK a0 a1) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoInstArr a0 a1) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoPiDom a0) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoInstR a0 a1) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoCoInst a0 a1) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDRCo d c u ts ts' (RCoField _ _ a2 a3 a4 a5) ins = case substParamsShiftDTys d c u ts ts' a2 ins of
+    Refl -> case substParamsShiftDCos d c u ts ts' a3 ins of
+        Refl -> case substParamsShiftDEs d c u ts ts' a4 ins of
+            Refl -> case substParamsShiftDRCo d c u ts ts' a5 ins of
+                Refl -> Refl
+
+substParamsShiftDRArg :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: RArg) -> InsertList (addNat d c) u ts ts' -> substParamsRArgD d ts' (shiftRArg (addNat d c) t) :~: substParamsRArgD d ts t
+substParamsShiftDRArg d c u ts ts' (RANom a0) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDRArg d c u ts ts' (RARep a0) ins = case substParamsShiftDRCo d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDRArg d c u ts ts' (RAPhant a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> Refl
+
+substParamsShiftDRArgs :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: List RArg) -> InsertList (addNat d c) u ts ts' -> substParamsRArgsD d ts' (shiftRArgs (addNat d c) t) :~: substParamsRArgsD d ts t
+substParamsShiftDRArgs _ _ _ _ _ [] _ = Refl
+substParamsShiftDRArgs d c u ts ts' (a : as) ins = case substParamsShiftDRArg d c u ts ts' a ins of
+    Refl -> case substParamsShiftDRArgs d c u ts ts' as ins of
+        Refl -> Refl
+
+substParamsShiftDE :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: Expr) -> InsertList (addNat d c) u ts ts' -> substParamsED d ts' (shiftE (addNat d c) t) :~: substParamsED d ts t
+substParamsShiftDE d c _ ts ts' (EVar x) ins = case insertNthTy (addNat d c) ts ts' x ins of
+    Refl -> Refl
+substParamsShiftDE d c u ts ts' (ELam a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDE d c u ts ts' (ELamR a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDE d c u ts ts' (EApp a0 a1) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDE d c u ts ts' (ETLam a0 a1) ins = case substParamsShiftDK d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDE d c u ts ts' (ETApp a0 a1) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDE d c u ts ts' (ECoLam a0 a1 a2) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDE (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a2 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+            Refl -> Refl
+substParamsShiftDE d c u ts ts' (ECoApp a0 a1) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDE d c u ts ts' (ECast a0 a1) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDE d c u ts ts' (ECastR a0 a1) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDRCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDE d c u ts ts' (ECon _ _ a2 _ a4 a5 a6) ins = case substParamsShiftDTys d c u ts ts' a2 ins of
+    Refl -> case substParamsShiftDTys d c u ts ts' a4 ins of
+        Refl -> case substParamsShiftDCos d c u ts ts' a5 ins of
+            Refl -> case substParamsShiftDEs d c u ts ts' a6 ins of
+                Refl -> Refl
+substParamsShiftDE d c u ts ts' (ECase a0 a1 a2) ins = case substParamsShiftDE d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDEs d c u ts ts' a2 ins of
+            Refl -> Refl
+substParamsShiftDE d c u ts ts' (ECaseR a0 a1 a2 a3 a4) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDCo d c u ts ts' a2 ins of
+            Refl -> case substParamsShiftDTy d c u ts ts' a3 ins of
+                Refl -> case substParamsShiftDEs d c u ts ts' a4 ins of
+                    Refl -> Refl
+substParamsShiftDE d c u ts ts' (ELet a0 a1 a2) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDE (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a2 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+            Refl -> Refl
+substParamsShiftDE d c u ts ts' (EFix a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDE (Succ d) c (shiftTy Zero u) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (InsLS (insertListShift (addNat d c) u ts ts' ins)) of
+        Refl -> Refl
+substParamsShiftDE d c u ts ts' (ETy a0) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> Refl
+substParamsShiftDE d c u ts ts' (EAbsurd a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+
+substParamsShiftDEs :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: List Expr) -> InsertList (addNat d c) u ts ts' -> substParamsEsD d ts' (shiftEs (addNat d c) t) :~: substParamsEsD d ts t
+substParamsShiftDEs _ _ _ _ _ [] _ = Refl
+substParamsShiftDEs d c u ts ts' (a : as) ins = case substParamsShiftDE d c u ts ts' a ins of
+    Refl -> case substParamsShiftDEs d c u ts ts' as ins of
+        Refl -> Refl
+
+substParamsShiftKind :: foreach (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (k :: Kind) -> InsertList c u ts ts' -> substParamsKind ts' (shiftKind c k) :~: substParamsKind ts k
+substParamsShiftKind c u ts ts' k ins = substParamsShiftDK Zero c u ts ts' k ins
+substParamsShiftTy :: foreach (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: Ty) -> InsertList c u ts ts' -> substParams ts' (shiftTy c t) :~: substParams ts t
+substParamsShiftTy c u ts ts' t ins = substParamsShiftDTy Zero c u ts ts' t ins
+substParamsShiftTys :: foreach (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (us :: List Ty) -> InsertList c u ts ts' -> substParamsList ts' (shiftTys c us) :~: substParamsList ts us
+substParamsShiftTys c u ts ts' us ins = substParamsShiftDTys Zero c u ts ts' us ins
+substParamsShiftCompDK :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: Kind) -> ShiftIns c ts ts' -> substParamsKindD (Succ d) ts' (shiftKind c t) :~: shiftKind c (substParamsKindD d ts t)
+substParamsShiftCompDK _ _ _ _ _ KType _ = Refl
+substParamsShiftCompDK c d le ts ts' (KTy a0) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDK c d le ts ts' (KFun a0 a1) si = case substParamsShiftCompDK c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDK (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+
+substParamsShiftCompDTy :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: Ty) -> ShiftIns c ts ts' -> substParamsD (Succ d) ts' (shiftTy c t) :~: shiftTy c (substParamsD d ts t)
+substParamsShiftCompDTy c _ _ ts ts' (TVar x) si = shiftInsNth c ts ts' x si
+substParamsShiftCompDTy c d le ts ts' (TArr a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDTy c d le ts ts' (TAll a0 a1) si = case substParamsShiftCompDK c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDTy c d le ts ts' (TPi a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDTy c d le ts ts' (TCoArr a0 a1 a2) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDTy (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a2 (SIS (IsList ts) (IsList ts') si) of
+            Refl -> Refl
+substParamsShiftCompDTy _ _ _ _ _ (TCon _) _ = Refl
+substParamsShiftCompDTy c d le ts ts' (TApp a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDTy c d le ts ts' (TCast a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDRCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDTy c d le ts ts' (TPro _ _ a2 a3) si = case substParamsShiftCompDTys c d le ts ts' a2 si of
+    Refl -> case substParamsShiftCompDTys c d le ts ts' a3 si of
+        Refl -> Refl
+substParamsShiftCompDTy c d le ts ts' (TTm a0) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> Refl
+
+substParamsShiftCompDTys :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: List Ty) -> ShiftIns c ts ts' -> substParamsListD (Succ d) ts' (shiftTys c t) :~: shiftTys c (substParamsListD d ts t)
+substParamsShiftCompDTys _ _ _ _ _ [] _ = Refl
+substParamsShiftCompDTys c d le ts ts' (a : as) si = case substParamsShiftCompDTy c d le ts ts' a si of
+    Refl -> case substParamsShiftCompDTys c d le ts ts' as si of
+        Refl -> Refl
+
+substParamsShiftCompDCo :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: Co) -> ShiftIns c ts ts' -> substParamsCoD (Succ d) ts' (shiftCo c t) :~: shiftCo c (substParamsCoD d ts t)
+substParamsShiftCompDCo c d le _ _ (CoVar x) _ = case shiftCoVarBelowLe c d le x of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoRefl a0) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoSym a0) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoTrans a0 a1) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoCon _ a1) si = case substParamsShiftCompDCos c d le ts ts' a1 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoApp a0 a1) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoAppL a0) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoAppR a0) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoPro _ _ a2 a3) si = case substParamsShiftCompDTys c d le ts ts' a2 si of
+    Refl -> case substParamsShiftCompDCos c d le ts ts' a3 si of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoStep a0 a1) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoNth _ a1) si = case substParamsShiftCompDCo c d le ts ts' a1 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoField _ _ a2 a3 a4 a5) si = case substParamsShiftCompDTys c d le ts ts' a2 si of
+    Refl -> case substParamsShiftCompDCos c d le ts ts' a3 si of
+        Refl -> case substParamsShiftCompDEs c d le ts ts' a4 si of
+            Refl -> case substParamsShiftCompDCo c d le ts ts' a5 si of
+                Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoCall a0 a1) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCos c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoFieldR _ _ a2 a3 a4 a5) si = case substParamsShiftCompDTys c d le ts ts' a2 si of
+    Refl -> case substParamsShiftCompDCos c d le ts ts' a3 si of
+        Refl -> case substParamsShiftCompDEs c d le ts ts' a4 si of
+            Refl -> case substParamsShiftCompDRCo c d le ts ts' a5 si of
+                Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoCoArrL a0) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoCoArrR a0) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoAllDom a0) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoArr a0 a1) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoAll a0 a1) si = case substParamsShiftCompDK c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoPi a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoPiD a0 a1) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoPiDom a0) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoDom a0) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoCod a0) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoInst a0 a1) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoGRefl a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+
+substParamsShiftCompDCos :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: List Co) -> ShiftIns c ts ts' -> substParamsCosD (Succ d) ts' (shiftCos c t) :~: shiftCos c (substParamsCosD d ts t)
+substParamsShiftCompDCos _ _ _ _ _ [] _ = Refl
+substParamsShiftCompDCos c d le ts ts' (a : as) si = case substParamsShiftCompDCo c d le ts ts' a si of
+    Refl -> case substParamsShiftCompDCos c d le ts ts' as si of
+        Refl -> Refl
+
+substParamsShiftCompDRCo :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: RCo) -> ShiftIns c ts ts' -> substParamsRCoD (Succ d) ts' (shiftRCo c t) :~: shiftRCo c (substParamsRCoD d ts t)
+substParamsShiftCompDRCo c d le ts ts' (RCoRefl a0) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoSym a0) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoTrans a0 a1) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDRCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoSub a0) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoNew _ a1) si = case substParamsShiftCompDTys c d le ts ts' a1 si of
+    Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoArr a0 a1) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDRCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoAll a0 a1) si = case substParamsShiftCompDK c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDRCo (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoPi a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDRCo (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoPiD a0 a1) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDRCo (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoCon _ a1) si = case substParamsShiftCompDRArgs c d le ts ts' a1 si of
+    Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoApp a0 a1) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoDom a0) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoCod a0) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoInst a0 a1) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoInstK a0 a1) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoInstArr a0 a1) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoPiDom a0) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoInstR a0 a1) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoCoInst a0 a1) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDRCo c d le ts ts' (RCoField _ _ a2 a3 a4 a5) si = case substParamsShiftCompDTys c d le ts ts' a2 si of
+    Refl -> case substParamsShiftCompDCos c d le ts ts' a3 si of
+        Refl -> case substParamsShiftCompDEs c d le ts ts' a4 si of
+            Refl -> case substParamsShiftCompDRCo c d le ts ts' a5 si of
+                Refl -> Refl
+
+substParamsShiftCompDRArg :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: RArg) -> ShiftIns c ts ts' -> substParamsRArgD (Succ d) ts' (shiftRArg c t) :~: shiftRArg c (substParamsRArgD d ts t)
+substParamsShiftCompDRArg c d le ts ts' (RANom a0) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDRArg c d le ts ts' (RARep a0) si = case substParamsShiftCompDRCo c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDRArg c d le ts ts' (RAPhant a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> Refl
+
+substParamsShiftCompDRArgs :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: List RArg) -> ShiftIns c ts ts' -> substParamsRArgsD (Succ d) ts' (shiftRArgs c t) :~: shiftRArgs c (substParamsRArgsD d ts t)
+substParamsShiftCompDRArgs _ _ _ _ _ [] _ = Refl
+substParamsShiftCompDRArgs c d le ts ts' (a : as) si = case substParamsShiftCompDRArg c d le ts ts' a si of
+    Refl -> case substParamsShiftCompDRArgs c d le ts ts' as si of
+        Refl -> Refl
+
+substParamsShiftCompDE :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: Expr) -> ShiftIns c ts ts' -> substParamsED (Succ d) ts' (shiftE c t) :~: shiftE c (substParamsED d ts t)
+substParamsShiftCompDE c _ _ ts ts' (EVar x) si = case shiftInsNth c ts ts' x si of
+    Refl -> case shiftUnreflect c (nthTy ts x) of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ELam a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ELamR a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (EApp a0 a1) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ETLam a0 a1) si = case substParamsShiftCompDK c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ETApp a0 a1) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ECoLam a0 a1 a2) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDE (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a2 (SIS (IsList ts) (IsList ts') si) of
+            Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ECoApp a0 a1) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ECast a0 a1) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ECastR a0 a1) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDRCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ECon _ _ a2 _ a4 a5 a6) si = case substParamsShiftCompDTys c d le ts ts' a2 si of
+    Refl -> case substParamsShiftCompDTys c d le ts ts' a4 si of
+        Refl -> case substParamsShiftCompDCos c d le ts ts' a5 si of
+            Refl -> case substParamsShiftCompDEs c d le ts ts' a6 si of
+                Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ECase a0 a1 a2) si = case substParamsShiftCompDE c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDEs c d le ts ts' a2 si of
+            Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ECaseR a0 a1 a2 a3 a4) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDCo c d le ts ts' a2 si of
+            Refl -> case substParamsShiftCompDTy c d le ts ts' a3 si of
+                Refl -> case substParamsShiftCompDEs c d le ts ts' a4 si of
+                    Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ELet a0 a1 a2) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDE (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a2 (SIS (IsList ts) (IsList ts') si) of
+            Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (EFix a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDE (Succ c) (Succ d) (LESucc le) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts') a1 (SIS (IsList ts) (IsList ts') si) of
+        Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (ETy a0) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> Refl
+substParamsShiftCompDE c d le ts ts' (EAbsurd a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+
+substParamsShiftCompDEs :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: List Expr) -> ShiftIns c ts ts' -> substParamsEsD (Succ d) ts' (shiftEs c t) :~: shiftEs c (substParamsEsD d ts t)
+substParamsShiftCompDEs _ _ _ _ _ [] _ = Refl
+substParamsShiftCompDEs c d le ts ts' (a : as) si = case substParamsShiftCompDE c d le ts ts' a si of
+    Refl -> case substParamsShiftCompDEs c d le ts ts' as si of
+        Refl -> Refl
+substParamsCompDK :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: Kind) -> substParamsKindD d ts (substParamsKindD d us t) :~: substParamsKindD d (substParamsListD d ts us) t
+substParamsCompDK _ _ _ KType = Refl
+substParamsCompDK d ts us (KTy a0) = case substParamsCompDTy d ts us a0 of
+    Refl -> Refl
+substParamsCompDK d ts us (KFun a0 a1) = case substParamsCompDK d ts us a0 of
+    Refl -> case substParamsCompDK (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+
+substParamsCompDTy :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: Ty) -> substParamsD d ts (substParamsD d us t) :~: substParamsD d (substParamsListD d ts us) t
+substParamsCompDTy d ts us (TVar x) = substParamsNthD d ts us x
+substParamsCompDTy d ts us (TArr a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> Refl
+substParamsCompDTy d ts us (TAll a0 a1) = case substParamsCompDK d ts us a0 of
+    Refl -> case substParamsCompDTy (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDTy d ts us (TPi a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDTy (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDTy d ts us (TCoArr a0 a1 a2) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> case substParamsCompDTy (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a2 of
+            Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+                Refl -> Refl
+substParamsCompDTy _ _ _ (TCon _) = Refl
+substParamsCompDTy d ts us (TApp a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> Refl
+substParamsCompDTy d ts us (TCast a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDRCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDTy d ts us (TPro _ _ a2 a3) = case substParamsCompDTys d ts us a2 of
+    Refl -> case substParamsCompDTys d ts us a3 of
+        Refl -> Refl
+substParamsCompDTy d ts us (TTm a0) = case substParamsCompDE d ts us a0 of
+    Refl -> Refl
+
+substParamsCompDTys :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: List Ty) -> substParamsListD d ts (substParamsListD d us t) :~: substParamsListD d (substParamsListD d ts us) t
+substParamsCompDTys _ _ _ [] = Refl
+substParamsCompDTys d ts us (a : as) = case substParamsCompDTy d ts us a of
+    Refl -> case substParamsCompDTys d ts us as of
+        Refl -> Refl
+
+substParamsCompDCo :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: Co) -> substParamsCoD d ts (substParamsCoD d us t) :~: substParamsCoD d (substParamsListD d ts us) t
+substParamsCompDCo d ts _ (CoVar x) = coVarBelowIdem d ts x
+substParamsCompDCo d ts us (CoRefl a0) = case substParamsCompDTy d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoSym a0) = case substParamsCompDCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoTrans a0 a1) = case substParamsCompDCo d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDCo d ts us (CoCon _ a1) = case substParamsCompDCos d ts us a1 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoApp a0 a1) = case substParamsCompDCo d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDCo d ts us (CoAppL a0) = case substParamsCompDCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoAppR a0) = case substParamsCompDCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoPro _ _ a2 a3) = case substParamsCompDTys d ts us a2 of
+    Refl -> case substParamsCompDCos d ts us a3 of
+        Refl -> Refl
+substParamsCompDCo d ts us (CoStep a0 a1) = case substParamsCompDE d ts us a0 of
+    Refl -> case substParamsCompDE d ts us a1 of
+        Refl -> Refl
+substParamsCompDCo d ts us (CoNth _ a1) = case substParamsCompDCo d ts us a1 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoField _ _ a2 a3 a4 a5) = case substParamsCompDTys d ts us a2 of
+    Refl -> case substParamsCompDCos d ts us a3 of
+        Refl -> case substParamsCompDEs d ts us a4 of
+            Refl -> case substParamsCompDCo d ts us a5 of
+                Refl -> Refl
+substParamsCompDCo d ts us (CoCall a0 a1) = case substParamsCompDE d ts us a0 of
+    Refl -> case substParamsCompDCos d ts us a1 of
+        Refl -> Refl
+substParamsCompDCo d ts us (CoFieldR _ _ a2 a3 a4 a5) = case substParamsCompDTys d ts us a2 of
+    Refl -> case substParamsCompDCos d ts us a3 of
+        Refl -> case substParamsCompDEs d ts us a4 of
+            Refl -> case substParamsCompDRCo d ts us a5 of
+                Refl -> Refl
+substParamsCompDCo d ts us (CoCoArrL a0) = case substParamsCompDRCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoCoArrR a0) = case substParamsCompDRCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoAllDom a0) = case substParamsCompDRCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoArr a0 a1) = case substParamsCompDCo d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDCo d ts us (CoAll a0 a1) = case substParamsCompDK d ts us a0 of
+    Refl -> case substParamsCompDCo (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDCo d ts us (CoPi a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDCo (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDCo d ts us (CoPiD a0 a1) = case substParamsCompDCo d ts us a0 of
+    Refl -> case substParamsCompDCo (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDCo d ts us (CoPiDom a0) = case substParamsCompDCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoDom a0) = case substParamsCompDCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoCod a0) = case substParamsCompDCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDCo d ts us (CoInst a0 a1) = case substParamsCompDCo d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> Refl
+substParamsCompDCo d ts us (CoGRefl a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+
+substParamsCompDCos :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: List Co) -> substParamsCosD d ts (substParamsCosD d us t) :~: substParamsCosD d (substParamsListD d ts us) t
+substParamsCompDCos _ _ _ [] = Refl
+substParamsCompDCos d ts us (a : as) = case substParamsCompDCo d ts us a of
+    Refl -> case substParamsCompDCos d ts us as of
+        Refl -> Refl
+
+substParamsCompDRCo :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: RCo) -> substParamsRCoD d ts (substParamsRCoD d us t) :~: substParamsRCoD d (substParamsListD d ts us) t
+substParamsCompDRCo d ts us (RCoRefl a0) = case substParamsCompDTy d ts us a0 of
+    Refl -> Refl
+substParamsCompDRCo d ts us (RCoSym a0) = case substParamsCompDRCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDRCo d ts us (RCoTrans a0 a1) = case substParamsCompDRCo d ts us a0 of
+    Refl -> case substParamsCompDRCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDRCo d ts us (RCoSub a0) = case substParamsCompDCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDRCo d ts us (RCoNew _ a1) = case substParamsCompDTys d ts us a1 of
+    Refl -> Refl
+substParamsCompDRCo d ts us (RCoArr a0 a1) = case substParamsCompDRCo d ts us a0 of
+    Refl -> case substParamsCompDRCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDRCo d ts us (RCoAll a0 a1) = case substParamsCompDK d ts us a0 of
+    Refl -> case substParamsCompDRCo (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDRCo d ts us (RCoPi a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDRCo (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDRCo d ts us (RCoPiD a0 a1) = case substParamsCompDRCo d ts us a0 of
+    Refl -> case substParamsCompDRCo (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDRCo d ts us (RCoCon _ a1) = case substParamsCompDRArgs d ts us a1 of
+    Refl -> Refl
+substParamsCompDRCo d ts us (RCoApp a0 a1) = case substParamsCompDRCo d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDRCo d ts us (RCoDom a0) = case substParamsCompDRCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDRCo d ts us (RCoCod a0) = case substParamsCompDRCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDRCo d ts us (RCoInst a0 a1) = case substParamsCompDRCo d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> Refl
+substParamsCompDRCo d ts us (RCoInstK a0 a1) = case substParamsCompDRCo d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> Refl
+substParamsCompDRCo d ts us (RCoInstArr a0 a1) = case substParamsCompDRCo d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> Refl
+substParamsCompDRCo d ts us (RCoPiDom a0) = case substParamsCompDRCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDRCo d ts us (RCoInstR a0 a1) = case substParamsCompDRCo d ts us a0 of
+    Refl -> case substParamsCompDE d ts us a1 of
+        Refl -> Refl
+substParamsCompDRCo d ts us (RCoCoInst a0 a1) = case substParamsCompDRCo d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDRCo d ts us (RCoField _ _ a2 a3 a4 a5) = case substParamsCompDTys d ts us a2 of
+    Refl -> case substParamsCompDCos d ts us a3 of
+        Refl -> case substParamsCompDEs d ts us a4 of
+            Refl -> case substParamsCompDRCo d ts us a5 of
+                Refl -> Refl
+
+substParamsCompDRArg :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: RArg) -> substParamsRArgD d ts (substParamsRArgD d us t) :~: substParamsRArgD d (substParamsListD d ts us) t
+substParamsCompDRArg d ts us (RANom a0) = case substParamsCompDCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDRArg d ts us (RARep a0) = case substParamsCompDRCo d ts us a0 of
+    Refl -> Refl
+substParamsCompDRArg d ts us (RAPhant a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> Refl
+
+substParamsCompDRArgs :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: List RArg) -> substParamsRArgsD d ts (substParamsRArgsD d us t) :~: substParamsRArgsD d (substParamsListD d ts us) t
+substParamsCompDRArgs _ _ _ [] = Refl
+substParamsCompDRArgs d ts us (a : as) = case substParamsCompDRArg d ts us a of
+    Refl -> case substParamsCompDRArgs d ts us as of
+        Refl -> Refl
+
+substParamsCompDE :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: Expr) -> substParamsED d ts (substParamsED d us t) :~: substParamsED d (substParamsListD d ts us) t
+substParamsCompDE d ts us (EVar x) = case substParamsUnreflectD d ts (nthTy us x) of
+    Refl -> case substParamsNthD d ts us x of
+        Refl -> Refl
+substParamsCompDE d ts us (ELam a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDE (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDE d ts us (ELamR a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDE (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDE d ts us (EApp a0 a1) = case substParamsCompDE d ts us a0 of
+    Refl -> case substParamsCompDE d ts us a1 of
+        Refl -> Refl
+substParamsCompDE d ts us (ETLam a0 a1) = case substParamsCompDK d ts us a0 of
+    Refl -> case substParamsCompDE (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDE d ts us (ETApp a0 a1) = case substParamsCompDE d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> Refl
+substParamsCompDE d ts us (ECoLam a0 a1 a2) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> case substParamsCompDE (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a2 of
+            Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+                Refl -> Refl
+substParamsCompDE d ts us (ECoApp a0 a1) = case substParamsCompDE d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDE d ts us (ECast a0 a1) = case substParamsCompDE d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDE d ts us (ECastR a0 a1) = case substParamsCompDE d ts us a0 of
+    Refl -> case substParamsCompDRCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDE d ts us (ECon _ _ a2 _ a4 a5 a6) = case substParamsCompDTys d ts us a2 of
+    Refl -> case substParamsCompDTys d ts us a4 of
+        Refl -> case substParamsCompDCos d ts us a5 of
+            Refl -> case substParamsCompDEs d ts us a6 of
+                Refl -> Refl
+substParamsCompDE d ts us (ECase a0 a1 a2) = case substParamsCompDE d ts us a0 of
+    Refl -> case substParamsCompDTy d ts us a1 of
+        Refl -> case substParamsCompDEs d ts us a2 of
+            Refl -> Refl
+substParamsCompDE d ts us (ECaseR a0 a1 a2 a3 a4) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDE d ts us a1 of
+        Refl -> case substParamsCompDCo d ts us a2 of
+            Refl -> case substParamsCompDTy d ts us a3 of
+                Refl -> case substParamsCompDEs d ts us a4 of
+                    Refl -> Refl
+substParamsCompDE d ts us (ELet a0 a1 a2) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDE d ts us a1 of
+        Refl -> case substParamsCompDE (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a2 of
+            Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+                Refl -> Refl
+substParamsCompDE d ts us (EFix a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDE (Succ d) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero us) a1 of
+        Refl -> case substParamsShiftCompDTys Zero d LEZero ts (TVar Zero : shiftTys Zero ts) us SIZ of
+            Refl -> Refl
+substParamsCompDE d ts us (ETy a0) = case substParamsCompDTy d ts us a0 of
+    Refl -> Refl
+substParamsCompDE d ts us (EAbsurd a0 a1) = case substParamsCompDTy d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+
+substParamsCompDEs :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: List Expr) -> substParamsEsD d ts (substParamsEsD d us t) :~: substParamsEsD d (substParamsListD d ts us) t
+substParamsCompDEs _ _ _ [] = Refl
+substParamsCompDEs d ts us (a : as) = case substParamsCompDE d ts us a of
+    Refl -> case substParamsCompDEs d ts us as of
+        Refl -> Refl
+
+substParamsKindComp :: foreach (ts :: List Ty) (us :: List Ty) (k :: Kind) -> substParamsKind ts (substParamsKind us k) :~: substParamsKind (substParamsList ts us) k
+substParamsKindComp ts us k = substParamsCompDK Zero ts us k
+substParamsComp :: foreach (ts :: List Ty) (us :: List Ty) (f :: Ty) -> substParams ts (substParams us f) :~: substParams (substParamsList ts us) f
+substParamsComp ts us f = substParamsCompDTy Zero ts us f
+substParamsListComp :: foreach (ts :: List Ty) (us :: List Ty) (vs :: List Ty) -> substParamsList ts (substParamsList us vs) :~: substParamsList (substParamsList ts us) vs
+substParamsListComp ts us vs = substParamsCompDTys Zero ts us vs
+iterDistKType :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstKind d ts KType :~: KType
+iterDistKType _ [] = Refl
+iterDistKType d (_ : ts) = case iterDistKType (Succ d) ts of
+    Refl -> Refl
+
+iterDistKTy :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) -> iterSubstKind d ts (KTy a0) :~: KTy (iterSubstTy d ts a0)
+iterDistKTy _ [] _ = Refl
+iterDistKTy d (_ : ts) a0 = case iterDistKTy (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistKFun :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Kind) (a1 :: Kind) -> iterSubstKind d ts (KFun a0 a1) :~: KFun (iterSubstKind d ts a0) (iterSubstKind (Succ d) ts a1)
+iterDistKFun _ [] _ _ = Refl
+iterDistKFun d (_ : ts) a0 a1 = case iterDistKFun (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistTArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) -> iterSubstTy d ts (TArr a0 a1) :~: TArr (iterSubstTy d ts a0) (iterSubstTy d ts a1)
+iterDistTArr _ [] _ _ = Refl
+iterDistTArr d (_ : ts) a0 a1 = case iterDistTArr (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistTAll :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Kind) (a1 :: Ty) -> iterSubstTy d ts (TAll a0 a1) :~: TAll (iterSubstKind d ts a0) (iterSubstTy (Succ d) ts a1)
+iterDistTAll _ [] _ _ = Refl
+iterDistTAll d (_ : ts) a0 a1 = case iterDistTAll (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistTPi :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) -> iterSubstTy d ts (TPi a0 a1) :~: TPi (iterSubstTy d ts a0) (iterSubstTy (Succ d) ts a1)
+iterDistTPi _ [] _ _ = Refl
+iterDistTPi d (_ : ts) a0 a1 = case iterDistTPi (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistTCoArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TCoArr a0 a1 a2) :~: TCoArr (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstTy (Succ d) ts a2)
+iterDistTCoArr _ [] _ _ _ = Refl
+iterDistTCoArr d (_ : ts) a0 a1 a2 = case iterDistTCoArr (Succ d) ts a0 a1 a2 of
+    Refl -> Refl
+
+iterDistTCon :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) -> iterSubstTy d ts (TCon a0) :~: TCon a0
+iterDistTCon _ [] _ = Refl
+iterDistTCon d (_ : ts) a0 = case iterDistTCon (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistTApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) -> iterSubstTy d ts (TApp a0 a1) :~: TApp (iterSubstTy d ts a0) (iterSubstTy d ts a1)
+iterDistTApp _ [] _ _ = Refl
+iterDistTApp d (_ : ts) a0 a1 = case iterDistTApp (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistTCast :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: RCo) -> iterSubstTy d ts (TCast a0 a1) :~: TCast (iterSubstTy d ts a0) (iterSubstRCo d ts a1)
+iterDistTCast _ [] _ _ = Refl
+iterDistTCast d (_ : ts) a0 a1 = case iterDistTCast (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistTPro :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Ty) -> iterSubstTy d ts (TPro a0 a1 a2 a3) :~: TPro a0 a1 (iterSubstTys d ts a2) (iterSubstTys d ts a3)
+iterDistTPro _ [] _ _ _ _ = Refl
+iterDistTPro d (_ : ts) a0 a1 a2 a3 = case iterDistTPro (Succ d) ts a0 a1 a2 a3 of
+    Refl -> Refl
+
+iterDistTTm :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) -> iterSubstTy d ts (TTm a0) :~: TTm (iterSubstE d ts a0)
+iterDistTTm _ [] _ = Refl
+iterDistTTm d (_ : ts) a0 = case iterDistTTm (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistNilTys :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstTys d ts [] :~: []
+iterDistNilTys _ [] = Refl
+iterDistNilTys d (_ : ts) = case iterDistNilTys (Succ d) ts of
+    Refl -> Refl
+
+iterDistConsTys :: foreach (d :: Nat) (ts :: List Ty) (a :: Ty) (as :: List Ty) -> iterSubstTys d ts (a : as) :~: iterSubstTy d ts a : iterSubstTys d ts as
+iterDistConsTys _ [] _ _ = Refl
+iterDistConsTys d (_ : ts) a as = case iterDistConsTys (Succ d) ts a as of
+    Refl -> Refl
+
+iterDistCoRefl :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) -> iterSubstCo d ts (CoRefl a0) :~: CoRefl (iterSubstTy d ts a0)
+iterDistCoRefl _ [] _ = Refl
+iterDistCoRefl d (_ : ts) a0 = case iterDistCoRefl (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoSym :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoSym a0) :~: CoSym (iterSubstCo d ts a0)
+iterDistCoSym _ [] _ = Refl
+iterDistCoSym d (_ : ts) a0 = case iterDistCoSym (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoTrans :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoTrans a0 a1) :~: CoTrans (iterSubstCo d ts a0) (iterSubstCo d ts a1)
+iterDistCoTrans _ [] _ _ = Refl
+iterDistCoTrans d (_ : ts) a0 a1 = case iterDistCoTrans (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoCon :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: List Co) -> iterSubstCo d ts (CoCon a0 a1) :~: CoCon a0 (iterSubstCos d ts a1)
+iterDistCoCon _ [] _ _ = Refl
+iterDistCoCon d (_ : ts) a0 a1 = case iterDistCoCon (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoApp a0 a1) :~: CoApp (iterSubstCo d ts a0) (iterSubstCo d ts a1)
+iterDistCoApp _ [] _ _ = Refl
+iterDistCoApp d (_ : ts) a0 a1 = case iterDistCoApp (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoAppL :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoAppL a0) :~: CoAppL (iterSubstCo d ts a0)
+iterDistCoAppL _ [] _ = Refl
+iterDistCoAppL d (_ : ts) a0 = case iterDistCoAppL (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoAppR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoAppR a0) :~: CoAppR (iterSubstCo d ts a0)
+iterDistCoAppR _ [] _ = Refl
+iterDistCoAppR d (_ : ts) a0 = case iterDistCoAppR (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoPro :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Co) -> iterSubstCo d ts (CoPro a0 a1 a2 a3) :~: CoPro a0 a1 (iterSubstTys d ts a2) (iterSubstCos d ts a3)
+iterDistCoPro _ [] _ _ _ _ = Refl
+iterDistCoPro d (_ : ts) a0 a1 a2 a3 = case iterDistCoPro (Succ d) ts a0 a1 a2 a3 of
+    Refl -> Refl
+
+iterDistCoStep :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Expr) -> iterSubstCo d ts (CoStep a0 a1) :~: CoStep (iterSubstE d ts a0) (iterSubstE d ts a1)
+iterDistCoStep _ [] _ _ = Refl
+iterDistCoStep d (_ : ts) a0 a1 = case iterDistCoStep (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoNth :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Co) -> iterSubstCo d ts (CoNth a0 a1) :~: CoNth a0 (iterSubstCo d ts a1)
+iterDistCoNth _ [] _ _ = Refl
+iterDistCoNth d (_ : ts) a0 a1 = case iterDistCoNth (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoField :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Co) (a4 :: List Expr) (a5 :: Co) -> iterSubstCo d ts (CoField a0 a1 a2 a3 a4 a5) :~: CoField a0 a1 (iterSubstTys d ts a2) (iterSubstCos d ts a3) (iterSubstEs d ts a4) (iterSubstCo d ts a5)
+iterDistCoField _ [] _ _ _ _ _ _ = Refl
+iterDistCoField d (_ : ts) a0 a1 a2 a3 a4 a5 = case iterDistCoField (Succ d) ts a0 a1 a2 a3 a4 a5 of
+    Refl -> Refl
+
+iterDistCoCall :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: List Co) -> iterSubstCo d ts (CoCall a0 a1) :~: CoCall (iterSubstE d ts a0) (iterSubstCos d ts a1)
+iterDistCoCall _ [] _ _ = Refl
+iterDistCoCall d (_ : ts) a0 a1 = case iterDistCoCall (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoFieldR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Co) (a4 :: List Expr) (a5 :: RCo) -> iterSubstCo d ts (CoFieldR a0 a1 a2 a3 a4 a5) :~: CoFieldR a0 a1 (iterSubstTys d ts a2) (iterSubstCos d ts a3) (iterSubstEs d ts a4) (iterSubstRCo d ts a5)
+iterDistCoFieldR _ [] _ _ _ _ _ _ = Refl
+iterDistCoFieldR d (_ : ts) a0 a1 a2 a3 a4 a5 = case iterDistCoFieldR (Succ d) ts a0 a1 a2 a3 a4 a5 of
+    Refl -> Refl
+
+iterDistCoCoArrL :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstCo d ts (CoCoArrL a0) :~: CoCoArrL (iterSubstRCo d ts a0)
+iterDistCoCoArrL _ [] _ = Refl
+iterDistCoCoArrL d (_ : ts) a0 = case iterDistCoCoArrL (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoCoArrR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstCo d ts (CoCoArrR a0) :~: CoCoArrR (iterSubstRCo d ts a0)
+iterDistCoCoArrR _ [] _ = Refl
+iterDistCoCoArrR d (_ : ts) a0 = case iterDistCoCoArrR (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoAllDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstCo d ts (CoAllDom a0) :~: CoAllDom (iterSubstRCo d ts a0)
+iterDistCoAllDom _ [] _ = Refl
+iterDistCoAllDom d (_ : ts) a0 = case iterDistCoAllDom (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoArr a0 a1) :~: CoArr (iterSubstCo d ts a0) (iterSubstCo d ts a1)
+iterDistCoArr _ [] _ _ = Refl
+iterDistCoArr d (_ : ts) a0 a1 = case iterDistCoArr (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoAll :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Kind) (a1 :: Co) -> iterSubstCo d ts (CoAll a0 a1) :~: CoAll (iterSubstKind d ts a0) (iterSubstCo (Succ d) ts a1)
+iterDistCoAll _ [] _ _ = Refl
+iterDistCoAll d (_ : ts) a0 a1 = case iterDistCoAll (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoPi :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Co) -> iterSubstCo d ts (CoPi a0 a1) :~: CoPi (iterSubstTy d ts a0) (iterSubstCo (Succ d) ts a1)
+iterDistCoPi _ [] _ _ = Refl
+iterDistCoPi d (_ : ts) a0 a1 = case iterDistCoPi (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoPiD :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoPiD a0 a1) :~: CoPiD (iterSubstCo d ts a0) (iterSubstCo (Succ d) ts a1)
+iterDistCoPiD _ [] _ _ = Refl
+iterDistCoPiD d (_ : ts) a0 a1 = case iterDistCoPiD (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoPiDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoPiDom a0) :~: CoPiDom (iterSubstCo d ts a0)
+iterDistCoPiDom _ [] _ = Refl
+iterDistCoPiDom d (_ : ts) a0 = case iterDistCoPiDom (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoDom a0) :~: CoDom (iterSubstCo d ts a0)
+iterDistCoDom _ [] _ = Refl
+iterDistCoDom d (_ : ts) a0 = case iterDistCoDom (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoCod :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoCod a0) :~: CoCod (iterSubstCo d ts a0)
+iterDistCoCod _ [] _ = Refl
+iterDistCoCod d (_ : ts) a0 = case iterDistCoCod (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistCoInst :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Ty) -> iterSubstCo d ts (CoInst a0 a1) :~: CoInst (iterSubstCo d ts a0) (iterSubstTy d ts a1)
+iterDistCoInst _ [] _ _ = Refl
+iterDistCoInst d (_ : ts) a0 a1 = case iterDistCoInst (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoGRefl :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Co) -> iterSubstCo d ts (CoGRefl a0 a1) :~: CoGRefl (iterSubstTy d ts a0) (iterSubstCo d ts a1)
+iterDistCoGRefl _ [] _ _ = Refl
+iterDistCoGRefl d (_ : ts) a0 a1 = case iterDistCoGRefl (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistNilCos :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstCos d ts [] :~: []
+iterDistNilCos _ [] = Refl
+iterDistNilCos d (_ : ts) = case iterDistNilCos (Succ d) ts of
+    Refl -> Refl
+
+iterDistConsCos :: foreach (d :: Nat) (ts :: List Ty) (a :: Co) (as :: List Co) -> iterSubstCos d ts (a : as) :~: iterSubstCo d ts a : iterSubstCos d ts as
+iterDistConsCos _ [] _ _ = Refl
+iterDistConsCos d (_ : ts) a as = case iterDistConsCos (Succ d) ts a as of
+    Refl -> Refl
+
+iterDistRCoRefl :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) -> iterSubstRCo d ts (RCoRefl a0) :~: RCoRefl (iterSubstTy d ts a0)
+iterDistRCoRefl _ [] _ = Refl
+iterDistRCoRefl d (_ : ts) a0 = case iterDistRCoRefl (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistRCoSym :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoSym a0) :~: RCoSym (iterSubstRCo d ts a0)
+iterDistRCoSym _ [] _ = Refl
+iterDistRCoSym d (_ : ts) a0 = case iterDistRCoSym (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistRCoTrans :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: RCo) -> iterSubstRCo d ts (RCoTrans a0 a1) :~: RCoTrans (iterSubstRCo d ts a0) (iterSubstRCo d ts a1)
+iterDistRCoTrans _ [] _ _ = Refl
+iterDistRCoTrans d (_ : ts) a0 a1 = case iterDistRCoTrans (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoSub :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstRCo d ts (RCoSub a0) :~: RCoSub (iterSubstCo d ts a0)
+iterDistRCoSub _ [] _ = Refl
+iterDistRCoSub d (_ : ts) a0 = case iterDistRCoSub (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistRCoNew :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: List Ty) -> iterSubstRCo d ts (RCoNew a0 a1) :~: RCoNew a0 (iterSubstTys d ts a1)
+iterDistRCoNew _ [] _ _ = Refl
+iterDistRCoNew d (_ : ts) a0 a1 = case iterDistRCoNew (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: RCo) -> iterSubstRCo d ts (RCoArr a0 a1) :~: RCoArr (iterSubstRCo d ts a0) (iterSubstRCo d ts a1)
+iterDistRCoArr _ [] _ _ = Refl
+iterDistRCoArr d (_ : ts) a0 a1 = case iterDistRCoArr (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoAll :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Kind) (a1 :: RCo) -> iterSubstRCo d ts (RCoAll a0 a1) :~: RCoAll (iterSubstKind d ts a0) (iterSubstRCo (Succ d) ts a1)
+iterDistRCoAll _ [] _ _ = Refl
+iterDistRCoAll d (_ : ts) a0 a1 = case iterDistRCoAll (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoPi :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: RCo) -> iterSubstRCo d ts (RCoPi a0 a1) :~: RCoPi (iterSubstTy d ts a0) (iterSubstRCo (Succ d) ts a1)
+iterDistRCoPi _ [] _ _ = Refl
+iterDistRCoPi d (_ : ts) a0 a1 = case iterDistRCoPi (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoPiD :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: RCo) -> iterSubstRCo d ts (RCoPiD a0 a1) :~: RCoPiD (iterSubstRCo d ts a0) (iterSubstRCo (Succ d) ts a1)
+iterDistRCoPiD _ [] _ _ = Refl
+iterDistRCoPiD d (_ : ts) a0 a1 = case iterDistRCoPiD (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoCon :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: List RArg) -> iterSubstRCo d ts (RCoCon a0 a1) :~: RCoCon a0 (iterSubstRArgs d ts a1)
+iterDistRCoCon _ [] _ _ = Refl
+iterDistRCoCon d (_ : ts) a0 a1 = case iterDistRCoCon (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Co) -> iterSubstRCo d ts (RCoApp a0 a1) :~: RCoApp (iterSubstRCo d ts a0) (iterSubstCo d ts a1)
+iterDistRCoApp _ [] _ _ = Refl
+iterDistRCoApp d (_ : ts) a0 a1 = case iterDistRCoApp (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoDom a0) :~: RCoDom (iterSubstRCo d ts a0)
+iterDistRCoDom _ [] _ = Refl
+iterDistRCoDom d (_ : ts) a0 = case iterDistRCoDom (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistRCoCod :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoCod a0) :~: RCoCod (iterSubstRCo d ts a0)
+iterDistRCoCod _ [] _ = Refl
+iterDistRCoCod d (_ : ts) a0 = case iterDistRCoCod (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistRCoInst :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Ty) -> iterSubstRCo d ts (RCoInst a0 a1) :~: RCoInst (iterSubstRCo d ts a0) (iterSubstTy d ts a1)
+iterDistRCoInst _ [] _ _ = Refl
+iterDistRCoInst d (_ : ts) a0 a1 = case iterDistRCoInst (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoInstK :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Ty) -> iterSubstRCo d ts (RCoInstK a0 a1) :~: RCoInstK (iterSubstRCo d ts a0) (iterSubstTy d ts a1)
+iterDistRCoInstK _ [] _ _ = Refl
+iterDistRCoInstK d (_ : ts) a0 a1 = case iterDistRCoInstK (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoInstArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Ty) -> iterSubstRCo d ts (RCoInstArr a0 a1) :~: RCoInstArr (iterSubstRCo d ts a0) (iterSubstTy d ts a1)
+iterDistRCoInstArr _ [] _ _ = Refl
+iterDistRCoInstArr d (_ : ts) a0 a1 = case iterDistRCoInstArr (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoPiDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoPiDom a0) :~: RCoPiDom (iterSubstRCo d ts a0)
+iterDistRCoPiDom _ [] _ = Refl
+iterDistRCoPiDom d (_ : ts) a0 = case iterDistRCoPiDom (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistRCoInstR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Expr) -> iterSubstRCo d ts (RCoInstR a0 a1) :~: RCoInstR (iterSubstRCo d ts a0) (iterSubstE d ts a1)
+iterDistRCoInstR _ [] _ _ = Refl
+iterDistRCoInstR d (_ : ts) a0 a1 = case iterDistRCoInstR (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoCoInst :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Co) -> iterSubstRCo d ts (RCoCoInst a0 a1) :~: RCoCoInst (iterSubstRCo d ts a0) (iterSubstCo d ts a1)
+iterDistRCoCoInst _ [] _ _ = Refl
+iterDistRCoCoInst d (_ : ts) a0 a1 = case iterDistRCoCoInst (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistRCoField :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Co) (a4 :: List Expr) (a5 :: RCo) -> iterSubstRCo d ts (RCoField a0 a1 a2 a3 a4 a5) :~: RCoField a0 a1 (iterSubstTys d ts a2) (iterSubstCos d ts a3) (iterSubstEs d ts a4) (iterSubstRCo d ts a5)
+iterDistRCoField _ [] _ _ _ _ _ _ = Refl
+iterDistRCoField d (_ : ts) a0 a1 a2 a3 a4 a5 = case iterDistRCoField (Succ d) ts a0 a1 a2 a3 a4 a5 of
+    Refl -> Refl
+
+iterDistRANom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstRArg d ts (RANom a0) :~: RANom (iterSubstCo d ts a0)
+iterDistRANom _ [] _ = Refl
+iterDistRANom d (_ : ts) a0 = case iterDistRANom (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistRARep :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRArg d ts (RARep a0) :~: RARep (iterSubstRCo d ts a0)
+iterDistRARep _ [] _ = Refl
+iterDistRARep d (_ : ts) a0 = case iterDistRARep (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistRAPhant :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) -> iterSubstRArg d ts (RAPhant a0 a1) :~: RAPhant (iterSubstTy d ts a0) (iterSubstTy d ts a1)
+iterDistRAPhant _ [] _ _ = Refl
+iterDistRAPhant d (_ : ts) a0 a1 = case iterDistRAPhant (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistNilRArgs :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstRArgs d ts [] :~: []
+iterDistNilRArgs _ [] = Refl
+iterDistNilRArgs d (_ : ts) = case iterDistNilRArgs (Succ d) ts of
+    Refl -> Refl
+
+iterDistConsRArgs :: foreach (d :: Nat) (ts :: List Ty) (a :: RArg) (as :: List RArg) -> iterSubstRArgs d ts (a : as) :~: iterSubstRArg d ts a : iterSubstRArgs d ts as
+iterDistConsRArgs _ [] _ _ = Refl
+iterDistConsRArgs d (_ : ts) a as = case iterDistConsRArgs (Succ d) ts a as of
+    Refl -> Refl
+
+iterDistELam :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) -> iterSubstE d ts (ELam a0 a1) :~: ELam (iterSubstTy d ts a0) (iterSubstE (Succ d) ts a1)
+iterDistELam _ [] _ _ = Refl
+iterDistELam d (_ : ts) a0 a1 = case iterDistELam (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistELamR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) -> iterSubstE d ts (ELamR a0 a1) :~: ELamR (iterSubstTy d ts a0) (iterSubstE (Succ d) ts a1)
+iterDistELamR _ [] _ _ = Refl
+iterDistELamR d (_ : ts) a0 a1 = case iterDistELamR (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistEApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Expr) -> iterSubstE d ts (EApp a0 a1) :~: EApp (iterSubstE d ts a0) (iterSubstE d ts a1)
+iterDistEApp _ [] _ _ = Refl
+iterDistEApp d (_ : ts) a0 a1 = case iterDistEApp (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistETLam :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Kind) (a1 :: Expr) -> iterSubstE d ts (ETLam a0 a1) :~: ETLam (iterSubstKind d ts a0) (iterSubstE (Succ d) ts a1)
+iterDistETLam _ [] _ _ = Refl
+iterDistETLam d (_ : ts) a0 a1 = case iterDistETLam (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistETApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Ty) -> iterSubstE d ts (ETApp a0 a1) :~: ETApp (iterSubstE d ts a0) (iterSubstTy d ts a1)
+iterDistETApp _ [] _ _ = Refl
+iterDistETApp d (_ : ts) a0 a1 = case iterDistETApp (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistECoLam :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (ECoLam a0 a1 a2) :~: ECoLam (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE (Succ d) ts a2)
+iterDistECoLam _ [] _ _ _ = Refl
+iterDistECoLam d (_ : ts) a0 a1 a2 = case iterDistECoLam (Succ d) ts a0 a1 a2 of
+    Refl -> Refl
+
+iterDistECoApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Co) -> iterSubstE d ts (ECoApp a0 a1) :~: ECoApp (iterSubstE d ts a0) (iterSubstCo d ts a1)
+iterDistECoApp _ [] _ _ = Refl
+iterDistECoApp d (_ : ts) a0 a1 = case iterDistECoApp (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistECast :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Co) -> iterSubstE d ts (ECast a0 a1) :~: ECast (iterSubstE d ts a0) (iterSubstCo d ts a1)
+iterDistECast _ [] _ _ = Refl
+iterDistECast d (_ : ts) a0 a1 = case iterDistECast (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistECastR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: RCo) -> iterSubstE d ts (ECastR a0 a1) :~: ECastR (iterSubstE d ts a0) (iterSubstRCo d ts a1)
+iterDistECastR _ [] _ _ = Refl
+iterDistECastR d (_ : ts) a0 a1 = case iterDistECastR (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistECon :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List SlotTag) (a4 :: List Ty) (a5 :: List Co) (a6 :: List Expr) -> iterSubstE d ts (ECon a0 a1 a2 a3 a4 a5 a6) :~: ECon a0 a1 (iterSubstTys d ts a2) a3 (iterSubstTys d ts a4) (iterSubstCos d ts a5) (iterSubstEs d ts a6)
+iterDistECon _ [] _ _ _ _ _ _ _ = Refl
+iterDistECon d (_ : ts) a0 a1 a2 a3 a4 a5 a6 = case iterDistECon (Succ d) ts a0 a1 a2 a3 a4 a5 a6 of
+    Refl -> Refl
+
+iterDistECase :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Ty) (a2 :: List Expr) -> iterSubstE d ts (ECase a0 a1 a2) :~: ECase (iterSubstE d ts a0) (iterSubstTy d ts a1) (iterSubstEs d ts a2)
+iterDistECase _ [] _ _ _ = Refl
+iterDistECase d (_ : ts) a0 a1 a2 = case iterDistECase (Succ d) ts a0 a1 a2 of
+    Refl -> Refl
+
+iterDistECaseR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Co) (a3 :: Ty) (a4 :: List Expr) -> iterSubstE d ts (ECaseR a0 a1 a2 a3 a4) :~: ECaseR (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstCo d ts a2) (iterSubstTy d ts a3) (iterSubstEs d ts a4)
+iterDistECaseR _ [] _ _ _ _ _ = Refl
+iterDistECaseR d (_ : ts) a0 a1 a2 a3 a4 = case iterDistECaseR (Succ d) ts a0 a1 a2 a3 a4 of
+    Refl -> Refl
+
+iterDistELet :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) -> iterSubstE d ts (ELet a0 a1 a2) :~: ELet (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE (Succ d) ts a2)
+iterDistELet _ [] _ _ _ = Refl
+iterDistELet d (_ : ts) a0 a1 a2 = case iterDistELet (Succ d) ts a0 a1 a2 of
+    Refl -> Refl
+
+iterDistEFix :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) -> iterSubstE d ts (EFix a0 a1) :~: EFix (iterSubstTy d ts a0) (iterSubstE (Succ d) ts a1)
+iterDistEFix _ [] _ _ = Refl
+iterDistEFix d (_ : ts) a0 a1 = case iterDistEFix (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistETy :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) -> iterSubstE d ts (ETy a0) :~: ETy (iterSubstTy d ts a0)
+iterDistETy _ [] _ = Refl
+iterDistETy d (_ : ts) a0 = case iterDistETy (Succ d) ts a0 of
+    Refl -> Refl
+
+iterDistEAbsurd :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Co) -> iterSubstE d ts (EAbsurd a0 a1) :~: EAbsurd (iterSubstTy d ts a0) (iterSubstCo d ts a1)
+iterDistEAbsurd _ [] _ _ = Refl
+iterDistEAbsurd d (_ : ts) a0 a1 = case iterDistEAbsurd (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistNilEs :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstEs d ts [] :~: []
+iterDistNilEs _ [] = Refl
+iterDistNilEs d (_ : ts) = case iterDistNilEs (Succ d) ts of
+    Refl -> Refl
+
+iterDistConsEs :: foreach (d :: Nat) (ts :: List Ty) (a :: Expr) (as :: List Expr) -> iterSubstEs d ts (a : as) :~: iterSubstE d ts a : iterSubstEs d ts as
+iterDistConsEs _ [] _ _ = Refl
+iterDistConsEs d (_ : ts) a as = case iterDistConsEs (Succ d) ts a as of
+    Refl -> Refl
+
+substParamsEqIterK :: foreach (d :: Nat) (ts :: List Ty) (t :: Kind) -> AllCanon ts -> ScopedK d (addNat d (lenTys ts)) t -> substParamsKindD d (idVarsPrefix d ts) t :~: iterSubstKind d ts t
+substParamsEqIterK d ts KType _ SKKType = case iterDistKType d ts of
+    Refl -> Refl
+substParamsEqIterK d ts (KTy a0) ac (SKKTy p0) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case iterDistKTy d ts a0 of
+        Refl -> Refl
+substParamsEqIterK d ts (KFun a0 a1) ac (SKKFun p0 p1) = case substParamsEqIterK d ts a0 ac p0 of
+    Refl -> case substParamsEqIterK (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistKFun d ts a0 a1 of
+            Refl -> Refl
+
+substParamsEqIterTyD :: foreach (d :: Nat) (ts :: List Ty) (t :: Ty) -> AllCanon ts -> ScopedTy d (addNat d (lenTys ts)) t -> substParamsD d (idVarsPrefix d ts) t :~: iterSubstTy d ts t
+substParamsEqIterTyD d ts (TVar x) ac (STyVar lt) = substParamsEqIterVar d ts x ac lt
+substParamsEqIterTyD d ts (TArr a0 a1) ac (STyTArr p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case iterDistTArr d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterTyD d ts (TAll a0 a1) ac (STyTAll p0 p1) = case substParamsEqIterK d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistTAll d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterTyD d ts (TPi a0 a1) ac (STyTPi p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistTPi d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterTyD d ts (TCoArr a0 a1 a2) ac (STyTCoArr p0 p1 p2) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case substParamsEqIterTyD (Succ d) ts a2 ac p2 of
+            Refl -> case iterDistTCoArr d ts a0 a1 a2 of
+                Refl -> Refl
+substParamsEqIterTyD d ts (TCon a0) _ STyTCon = case iterDistTCon d ts a0 of
+    Refl -> Refl
+substParamsEqIterTyD d ts (TApp a0 a1) ac (STyTApp p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case iterDistTApp d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterTyD d ts (TCast a0 a1) ac (STyTCast p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterRCo d ts a1 ac p1 of
+        Refl -> case iterDistTCast d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterTyD d ts (TPro a0 a1 a2 a3) ac (STyTPro p2 p3) = case substParamsEqIterTys d ts a2 ac p2 of
+    Refl -> case substParamsEqIterTys d ts a3 ac p3 of
+        Refl -> case iterDistTPro d ts a0 a1 a2 a3 of
+            Refl -> Refl
+substParamsEqIterTyD d ts (TTm a0) ac (STyTTm p0) = case substParamsEqIterE d ts a0 ac p0 of
+    Refl -> case iterDistTTm d ts a0 of
+        Refl -> Refl
+
+substParamsEqIterTys :: foreach (d :: Nat) (ts :: List Ty) (t :: List Ty) -> AllCanon ts -> ScopedTys d (addNat d (lenTys ts)) t -> substParamsListD d (idVarsPrefix d ts) t :~: iterSubstTys d ts t
+substParamsEqIterTys d ts [] _ STysNil = case iterDistNilTys d ts of
+    Refl -> Refl
+substParamsEqIterTys d ts (a : as) ac (STysCons pa pas) = case substParamsEqIterTyD d ts a ac pa of
+    Refl -> case substParamsEqIterTys d ts as ac pas of
+        Refl -> case iterDistConsTys d ts a as of
+            Refl -> Refl
+
+substParamsEqIterCo :: foreach (d :: Nat) (ts :: List Ty) (t :: Co) -> AllCanon ts -> ScopedCo d (addNat d (lenTys ts)) t -> substParamsCoD d (idVarsPrefix d ts) t :~: iterSubstCo d ts t
+substParamsEqIterCo d ts (CoVar x) _ (SCoVar lt) = substParamsEqIterCoVar d ts x lt
+substParamsEqIterCo d ts (CoRefl a0) ac (SCoCoRefl p0) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case iterDistCoRefl d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoSym a0) ac (SCoCoSym p0) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case iterDistCoSym d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoTrans a0 a1) ac (SCoCoTrans p0 p1) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo d ts a1 ac p1 of
+        Refl -> case iterDistCoTrans d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoCon a0 a1) ac (SCoCoCon p1) = case substParamsEqIterCos d ts a1 ac p1 of
+    Refl -> case iterDistCoCon d ts a0 a1 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoApp a0 a1) ac (SCoCoApp p0 p1) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo d ts a1 ac p1 of
+        Refl -> case iterDistCoApp d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoAppL a0) ac (SCoCoAppL p0) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case iterDistCoAppL d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoAppR a0) ac (SCoCoAppR p0) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case iterDistCoAppR d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoPro a0 a1 a2 a3) ac (SCoCoPro p2 p3) = case substParamsEqIterTys d ts a2 ac p2 of
+    Refl -> case substParamsEqIterCos d ts a3 ac p3 of
+        Refl -> case iterDistCoPro d ts a0 a1 a2 a3 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoStep a0 a1) ac (SCoCoStep p0 p1) = case substParamsEqIterE d ts a0 ac p0 of
+    Refl -> case substParamsEqIterE d ts a1 ac p1 of
+        Refl -> case iterDistCoStep d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoNth a0 a1) ac (SCoCoNth p1) = case substParamsEqIterCo d ts a1 ac p1 of
+    Refl -> case iterDistCoNth d ts a0 a1 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoField a0 a1 a2 a3 a4 a5) ac (SCoCoField p2 p3 p4 p5) = case substParamsEqIterTys d ts a2 ac p2 of
+    Refl -> case substParamsEqIterCos d ts a3 ac p3 of
+        Refl -> case substParamsEqIterEs d ts a4 ac p4 of
+            Refl -> case substParamsEqIterCo d ts a5 ac p5 of
+                Refl -> case iterDistCoField d ts a0 a1 a2 a3 a4 a5 of
+                    Refl -> Refl
+substParamsEqIterCo d ts (CoCall a0 a1) ac (SCoCoCall p0 p1) = case substParamsEqIterE d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCos d ts a1 ac p1 of
+        Refl -> case iterDistCoCall d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoFieldR a0 a1 a2 a3 a4 a5) ac (SCoCoFieldR p2 p3 p4 p5) = case substParamsEqIterTys d ts a2 ac p2 of
+    Refl -> case substParamsEqIterCos d ts a3 ac p3 of
+        Refl -> case substParamsEqIterEs d ts a4 ac p4 of
+            Refl -> case substParamsEqIterRCo d ts a5 ac p5 of
+                Refl -> case iterDistCoFieldR d ts a0 a1 a2 a3 a4 a5 of
+                    Refl -> Refl
+substParamsEqIterCo d ts (CoCoArrL a0) ac (SCoCoCoArrL p0) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case iterDistCoCoArrL d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoCoArrR a0) ac (SCoCoCoArrR p0) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case iterDistCoCoArrR d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoAllDom a0) ac (SCoCoAllDom p0) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case iterDistCoAllDom d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoArr a0 a1) ac (SCoCoArr p0 p1) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo d ts a1 ac p1 of
+        Refl -> case iterDistCoArr d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoAll a0 a1) ac (SCoCoAll p0 p1) = case substParamsEqIterK d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistCoAll d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoPi a0 a1) ac (SCoCoPi p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistCoPi d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoPiD a0 a1) ac (SCoCoPiD p0 p1) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistCoPiD d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoPiDom a0) ac (SCoCoPiDom p0) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case iterDistCoPiDom d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoDom a0) ac (SCoCoDom p0) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case iterDistCoDom d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoCod a0) ac (SCoCoCod p0) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case iterDistCoCod d ts a0 of
+        Refl -> Refl
+substParamsEqIterCo d ts (CoInst a0 a1) ac (SCoCoInst p0 p1) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case iterDistCoInst d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterCo d ts (CoGRefl a0 a1) ac (SCoCoGRefl p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo d ts a1 ac p1 of
+        Refl -> case iterDistCoGRefl d ts a0 a1 of
+            Refl -> Refl
+
+substParamsEqIterCos :: foreach (d :: Nat) (ts :: List Ty) (t :: List Co) -> AllCanon ts -> ScopedCos d (addNat d (lenTys ts)) t -> substParamsCosD d (idVarsPrefix d ts) t :~: iterSubstCos d ts t
+substParamsEqIterCos d ts [] _ SCosNil = case iterDistNilCos d ts of
+    Refl -> Refl
+substParamsEqIterCos d ts (a : as) ac (SCosCons pa pas) = case substParamsEqIterCo d ts a ac pa of
+    Refl -> case substParamsEqIterCos d ts as ac pas of
+        Refl -> case iterDistConsCos d ts a as of
+            Refl -> Refl
+
+substParamsEqIterRCo :: foreach (d :: Nat) (ts :: List Ty) (t :: RCo) -> AllCanon ts -> ScopedRCo d (addNat d (lenTys ts)) t -> substParamsRCoD d (idVarsPrefix d ts) t :~: iterSubstRCo d ts t
+substParamsEqIterRCo d ts (RCoRefl a0) ac (SRCoRCoRefl p0) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case iterDistRCoRefl d ts a0 of
+        Refl -> Refl
+substParamsEqIterRCo d ts (RCoSym a0) ac (SRCoRCoSym p0) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case iterDistRCoSym d ts a0 of
+        Refl -> Refl
+substParamsEqIterRCo d ts (RCoTrans a0 a1) ac (SRCoRCoTrans p0 p1) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterRCo d ts a1 ac p1 of
+        Refl -> case iterDistRCoTrans d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoSub a0) ac (SRCoRCoSub p0) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case iterDistRCoSub d ts a0 of
+        Refl -> Refl
+substParamsEqIterRCo d ts (RCoNew a0 a1) ac (SRCoRCoNew p1) = case substParamsEqIterTys d ts a1 ac p1 of
+    Refl -> case iterDistRCoNew d ts a0 a1 of
+        Refl -> Refl
+substParamsEqIterRCo d ts (RCoArr a0 a1) ac (SRCoRCoArr p0 p1) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterRCo d ts a1 ac p1 of
+        Refl -> case iterDistRCoArr d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoAll a0 a1) ac (SRCoRCoAll p0 p1) = case substParamsEqIterK d ts a0 ac p0 of
+    Refl -> case substParamsEqIterRCo (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistRCoAll d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoPi a0 a1) ac (SRCoRCoPi p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterRCo (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistRCoPi d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoPiD a0 a1) ac (SRCoRCoPiD p0 p1) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterRCo (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistRCoPiD d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoCon a0 a1) ac (SRCoRCoCon p1) = case substParamsEqIterRArgs d ts a1 ac p1 of
+    Refl -> case iterDistRCoCon d ts a0 a1 of
+        Refl -> Refl
+substParamsEqIterRCo d ts (RCoApp a0 a1) ac (SRCoRCoApp p0 p1) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo d ts a1 ac p1 of
+        Refl -> case iterDistRCoApp d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoDom a0) ac (SRCoRCoDom p0) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case iterDistRCoDom d ts a0 of
+        Refl -> Refl
+substParamsEqIterRCo d ts (RCoCod a0) ac (SRCoRCoCod p0) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case iterDistRCoCod d ts a0 of
+        Refl -> Refl
+substParamsEqIterRCo d ts (RCoInst a0 a1) ac (SRCoRCoInst p0 p1) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case iterDistRCoInst d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoInstK a0 a1) ac (SRCoRCoInstK p0 p1) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case iterDistRCoInstK d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoInstArr a0 a1) ac (SRCoRCoInstArr p0 p1) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case iterDistRCoInstArr d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoPiDom a0) ac (SRCoRCoPiDom p0) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case iterDistRCoPiDom d ts a0 of
+        Refl -> Refl
+substParamsEqIterRCo d ts (RCoInstR a0 a1) ac (SRCoRCoInstR p0 p1) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterE d ts a1 ac p1 of
+        Refl -> case iterDistRCoInstR d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoCoInst a0 a1) ac (SRCoRCoCoInst p0 p1) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo d ts a1 ac p1 of
+        Refl -> case iterDistRCoCoInst d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterRCo d ts (RCoField a0 a1 a2 a3 a4 a5) ac (SRCoRCoField p2 p3 p4 p5) = case substParamsEqIterTys d ts a2 ac p2 of
+    Refl -> case substParamsEqIterCos d ts a3 ac p3 of
+        Refl -> case substParamsEqIterEs d ts a4 ac p4 of
+            Refl -> case substParamsEqIterRCo d ts a5 ac p5 of
+                Refl -> case iterDistRCoField d ts a0 a1 a2 a3 a4 a5 of
+                    Refl -> Refl
+
+substParamsEqIterRArg :: foreach (d :: Nat) (ts :: List Ty) (t :: RArg) -> AllCanon ts -> ScopedRArg d (addNat d (lenTys ts)) t -> substParamsRArgD d (idVarsPrefix d ts) t :~: iterSubstRArg d ts t
+substParamsEqIterRArg d ts (RANom a0) ac (SRArgRANom p0) = case substParamsEqIterCo d ts a0 ac p0 of
+    Refl -> case iterDistRANom d ts a0 of
+        Refl -> Refl
+substParamsEqIterRArg d ts (RARep a0) ac (SRArgRARep p0) = case substParamsEqIterRCo d ts a0 ac p0 of
+    Refl -> case iterDistRARep d ts a0 of
+        Refl -> Refl
+substParamsEqIterRArg d ts (RAPhant a0 a1) ac (SRArgRAPhant p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case iterDistRAPhant d ts a0 a1 of
+            Refl -> Refl
+
+substParamsEqIterRArgs :: foreach (d :: Nat) (ts :: List Ty) (t :: List RArg) -> AllCanon ts -> ScopedRArgs d (addNat d (lenTys ts)) t -> substParamsRArgsD d (idVarsPrefix d ts) t :~: iterSubstRArgs d ts t
+substParamsEqIterRArgs d ts [] _ SRArgsNil = case iterDistNilRArgs d ts of
+    Refl -> Refl
+substParamsEqIterRArgs d ts (a : as) ac (SRArgsCons pa pas) = case substParamsEqIterRArg d ts a ac pa of
+    Refl -> case substParamsEqIterRArgs d ts as ac pas of
+        Refl -> case iterDistConsRArgs d ts a as of
+            Refl -> Refl
+
+substParamsEqIterE :: foreach (d :: Nat) (ts :: List Ty) (t :: Expr) -> AllCanon ts -> ScopedE d (addNat d (lenTys ts)) t -> substParamsED d (idVarsPrefix d ts) t :~: iterSubstE d ts t
+substParamsEqIterE d ts (EVar x) _ (SEVar lt) = substParamsEqIterEVar d ts x lt
+substParamsEqIterE d ts (ELam a0 a1) ac (SEELam p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterE (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistELam d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterE d ts (ELamR a0 a1) ac (SEELamR p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterE (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistELamR d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterE d ts (EApp a0 a1) ac (SEEApp p0 p1) = case substParamsEqIterE d ts a0 ac p0 of
+    Refl -> case substParamsEqIterE d ts a1 ac p1 of
+        Refl -> case iterDistEApp d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterE d ts (ETLam a0 a1) ac (SEETLam p0 p1) = case substParamsEqIterK d ts a0 ac p0 of
+    Refl -> case substParamsEqIterE (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistETLam d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterE d ts (ETApp a0 a1) ac (SEETApp p0 p1) = case substParamsEqIterE d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case iterDistETApp d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterE d ts (ECoLam a0 a1 a2) ac (SEECoLam p0 p1 p2) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case substParamsEqIterE (Succ d) ts a2 ac p2 of
+            Refl -> case iterDistECoLam d ts a0 a1 a2 of
+                Refl -> Refl
+substParamsEqIterE d ts (ECoApp a0 a1) ac (SEECoApp p0 p1) = case substParamsEqIterE d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo d ts a1 ac p1 of
+        Refl -> case iterDistECoApp d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterE d ts (ECast a0 a1) ac (SEECast p0 p1) = case substParamsEqIterE d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo d ts a1 ac p1 of
+        Refl -> case iterDistECast d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterE d ts (ECastR a0 a1) ac (SEECastR p0 p1) = case substParamsEqIterE d ts a0 ac p0 of
+    Refl -> case substParamsEqIterRCo d ts a1 ac p1 of
+        Refl -> case iterDistECastR d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterE d ts (ECon a0 a1 a2 a3 a4 a5 a6) ac (SEECon p2 p4 p5 p6) = case substParamsEqIterTys d ts a2 ac p2 of
+    Refl -> case substParamsEqIterTys d ts a4 ac p4 of
+        Refl -> case substParamsEqIterCos d ts a5 ac p5 of
+            Refl -> case substParamsEqIterEs d ts a6 ac p6 of
+                Refl -> case iterDistECon d ts a0 a1 a2 a3 a4 a5 a6 of
+                    Refl -> Refl
+substParamsEqIterE d ts (ECase a0 a1 a2) ac (SEECase p0 p1 p2) = case substParamsEqIterE d ts a0 ac p0 of
+    Refl -> case substParamsEqIterTyD d ts a1 ac p1 of
+        Refl -> case substParamsEqIterEs d ts a2 ac p2 of
+            Refl -> case iterDistECase d ts a0 a1 a2 of
+                Refl -> Refl
+substParamsEqIterE d ts (ECaseR a0 a1 a2 a3 a4) ac (SEECaseR p0 p1 p2 p3 p4) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterE d ts a1 ac p1 of
+        Refl -> case substParamsEqIterCo d ts a2 ac p2 of
+            Refl -> case substParamsEqIterTyD d ts a3 ac p3 of
+                Refl -> case substParamsEqIterEs d ts a4 ac p4 of
+                    Refl -> case iterDistECaseR d ts a0 a1 a2 a3 a4 of
+                        Refl -> Refl
+substParamsEqIterE d ts (ELet a0 a1 a2) ac (SEELet p0 p1 p2) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterE d ts a1 ac p1 of
+        Refl -> case substParamsEqIterE (Succ d) ts a2 ac p2 of
+            Refl -> case iterDistELet d ts a0 a1 a2 of
+                Refl -> Refl
+substParamsEqIterE d ts (EFix a0 a1) ac (SEEFix p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterE (Succ d) ts a1 ac p1 of
+        Refl -> case iterDistEFix d ts a0 a1 of
+            Refl -> Refl
+substParamsEqIterE d ts (ETy a0) ac (SEETy p0) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case iterDistETy d ts a0 of
+        Refl -> Refl
+substParamsEqIterE d ts (EAbsurd a0 a1) ac (SEEAbsurd p0 p1) = case substParamsEqIterTyD d ts a0 ac p0 of
+    Refl -> case substParamsEqIterCo d ts a1 ac p1 of
+        Refl -> case iterDistEAbsurd d ts a0 a1 of
+            Refl -> Refl
+
+substParamsEqIterEs :: foreach (d :: Nat) (ts :: List Ty) (t :: List Expr) -> AllCanon ts -> ScopedEs d (addNat d (lenTys ts)) t -> substParamsEsD d (idVarsPrefix d ts) t :~: iterSubstEs d ts t
+substParamsEqIterEs d ts [] _ SEsNil = case iterDistNilEs d ts of
+    Refl -> Refl
+substParamsEqIterEs d ts (a : as) ac (SEsCons pa pas) = case substParamsEqIterE d ts a ac pa of
+    Refl -> case substParamsEqIterEs d ts as ac pas of
+        Refl -> case iterDistConsEs d ts a as of
+            Refl -> Refl
+
+-- | Top-level equivalence of 'substParamsKind' and 'iterSubstKind' on scoped kinds.
+substParamsEqIterKind :: foreach (ts :: List Ty) (k :: Kind) -> AllCanon ts -> ScopedK Zero (lenTys ts) k -> substParamsKind ts k :~: iterSubstKind Zero ts k
+substParamsEqIterKind ts k ac sc = substParamsEqIterK Zero ts k ac sc
+
+-- | Top-level equivalence of 'substParams' and 'iterSubstTy' on scoped types.
+substParamsEqIterTy :: foreach (ts :: List Ty) (t :: Ty) -> AllCanon ts -> ScopedTy Zero (lenTys ts) t -> substParams ts t :~: iterSubstTy Zero ts t
+substParamsEqIterTy ts t ac sc = substParamsEqIterTyD Zero ts t ac sc

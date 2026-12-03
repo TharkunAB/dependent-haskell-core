@@ -4,9 +4,9 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-Status below is on rev `0f45ea860f` (Wave 12, GHC 10.1.20261115.1): 2 open fork issues (`CseListLitCert.hs`, `O0DepDropUnfoldings.hs` — both queued for Wave 13), 1 stock GHC (`#15450`), 35 changed.
+Status below is on rev `17a91696fa` (Wave 17, GHC 10.1.20261115.1): 0 open fork issues, 1 stock GHC (`#15450`), 39 changed.
 
-| Repro | Kind | Status (`0f45ea860f`) | Summary |
+| Repro | Kind | Status (`17a91696fa`) | Summary |
 | --- | --- | --- | --- |
 | `PolyRecAccumNotCertified.hs` | limitation | fixed (compiles) | A recursive call on a nested type that changes the index and also changes another argument is not certified (GHC-68947). |
 | `NonRecIndexedNotCertified/` | limitation | fixed (compiles) | A non-recursive function on a `Nat`-indexed datatype gets no source table, so other modules cannot reduce it in types at -O0. |
@@ -46,5 +46,5 @@ Status below is on rev `0f45ea860f` (Wave 12, GHC 10.1.20261115.1): 2 open fork 
 | `PartialPromotedCtorIface/` | bug (`-O2` iface) | fixed (`e45530b2f9`) | Exporting a function whose `-O2` unfolding passes a partially applied promoted constructor containing a `foreach` variable (e.g. `@('Node t)`) to a polymorphic function fails `typecheckIface` in importers with `Invalid retained constructor fields in interface`. |
 | `CseListLitCert.hs` | bug (`-O2` certification) | fixed (`3f4bda2ef3`) | A recursive function using a list literal `[V Z, V Z]` identical to an exported 0-ary constant `c` in the same module compiles at `-O0` and `-O2 -fno-cse`, but fails at `-O2` with GHC-68947 because CSE shares `c` and post-Simplifier `finalCoreSourceFamilies` withdraws the source table. |
 | `O0DepDropUnfoldings.hs` | bug (`-O0` unfoldings) | fixed (`3f4bda2ef3`) | Any module containing a genuine `DepFunTy` (`foreach (x :: a) -> x :~: x`) skips both `simpleOptPgm` and `Simplifier` at `-O0`, leaving all top-level bindings in Desugar's monolithic `Rec` block and writing `0` unfoldings to `.hi` even with `-fexpose-all-unfoldings -fno-omit-interface-pragmas`. |
-| `CorePrepCallIndexDefaultLint/` | bug (`CorePrep` Lint) | open (`dd5962eb9c`, fixed Wave 16 `af11ec6ad1`) | Matching on a nested call `th c (sh (S c) x)` inside a retained proof fails `-dcore-lint` after `CorePrep` at both `-O0` and `-O1` (`Invalid nominal index alias evidence`), because `CorePrep` ANF-lifts `sh (S c) x` into a `let` while keeping `call_index ~# T:th c (T:sh (S c) x)` on the `__DEFAULT` alias. |
-| `CorePrepRetainedCoerceArg.hs` | limit (`CorePrep` `sorry!`) | open (`dd5962eb9c`) | Applying a `coerce`-casted `foreach`-returning function directly to an inline constructed retained argument (`MkTag False`) crashes in `CorePrep` with `sorry! Native dependent Core cannot transport constructed retained indices through the domain of a computed retained argument in CorePrep`. Binding `tagFalse = MkTag False` at top level compiles cleanly. |
+| `CorePrepCallIndexDefaultLint/` | bug (`CorePrep` Lint) | fixed (`dd81c9d3e2`) | Matching on a nested call `th c (sh (S c) x)` inside a retained proof fails `-dcore-lint` after `CorePrep` at both `-O0` and `-O1` (`Invalid nominal index alias evidence`), because `CorePrep` ANF-lifts `sh (S c) x` into a `let` while keeping `call_index ~# T:th c (T:sh (S c) x)` on the `__DEFAULT` alias. |
+| `CorePrepRetainedCoerceArg.hs` | limit (`CorePrep` `sorry!`) | fixed (`dd81c9d3e2`) | Applying a `coerce`-casted `foreach`-returning function directly to an inline constructed retained argument (`MkTag False`) crashes in `CorePrep` with `sorry! Native dependent Core cannot transport constructed retained indices through the domain of a computed retained argument in CorePrep`. Binding `tagFalse = MkTag False` at top level compiles cleanly. |

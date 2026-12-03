@@ -2,6 +2,7 @@
 # Check real modules from dependent-libraries and this repository with the
 # dependent Core importer, in plain+mutate ("both") and omit modes. Runs the
 # -O0 and -O1 suites in parallel against disjoint output directories.
+# These checks count typing and mutation results, so skip evaluation of closed values.
 #
 # Usage: scripts/import-selfhost.sh
 #
@@ -33,7 +34,7 @@ trap 'rm -rf -- "$WORK"' EXIT
 check_module() {
   local stats=$1 label=$2 opt=$3 min_checked=$4 file=$5
   local out checked failed outside rejected accepted
-  out=$("$ROOT/_build/dhcore-import-dep" \
+  out=$("$ROOT/_build/dhcore-import-dep" --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$ROOT/_build/import-selfhost/O$opt" "$opt" "$file" both) || {
     echo "FAIL $label (-O$opt)"
@@ -64,7 +65,7 @@ check_module() {
 check_module_omit() {
   local stats=$1 label=$2 min_checked=$3 file=$4
   local out checked failed outside
-  out=$("$ROOT/_build/dhcore-import-dep" \
+  out=$("$ROOT/_build/dhcore-import-dep" --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$ROOT/_build/import-selfhost/O0" 0 "$file" omit) || {
     echo "FAIL $label (-O0 omit)"
@@ -137,7 +138,7 @@ run_O0() {
   check_module "$s" "Data.Fin.Dependent" 0 8 "$DEPENDENT_BASE/Data/Fin/Dependent.hs"
   check_module "$s" "Data.Vec.Dependent" 0 16 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
   check_module_omit "$s" "Data.Vec.Dependent" 20 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
-  check_module "$s" "Data.Nat.Dependent.Properties" 0 19 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs"
+  check_module "$s" "Data.Nat.Dependent.Properties" 0 21 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs"
   check_module "$s" "Data.List.Dependent.Properties" 0 4 "$DEPENDENT_BASE/Data/List/Dependent/Properties.hs"
   check_module "$s" "Data.List.Dependent.All" 0 13 "$DEPENDENT_BASE/Data/List/Dependent/All.hs"
   check_module_omit "$s" "Data.List.Dependent.All" 20 "$DEPENDENT_BASE/Data/List/Dependent/All.hs"
@@ -151,12 +152,12 @@ run_O0() {
   check_module_omit "$s" "Data.List.Env.Dependent.Internal" 7 "$DEPENDENT_MATH/Data/List/Env/Dependent/Internal.hs"
   check_module "$s" "Data.List.Env.Dependent" 0 10 "$DEPENDENT_MATH/Data/List/Env/Dependent.hs"
   check_module "$s" "Data.Nat.Order.Dependent" 0 32 "$DEPENDENT_MATH/Data/Nat/Order/Dependent.hs"
-  check_module "$s" "Data.Iso.Dependent" 0 28 "$DEPENDENT_MATH/Data/Iso/Dependent.hs"
+  check_module "$s" "Data.Iso.Dependent" 0 42 "$DEPENDENT_MATH/Data/Iso/Dependent.hs"
   check_module "$s" "Data.Relation.Dependent" 0 19 "$DEPENDENT_MATH/Data/Relation/Dependent.hs"
   check_module_omit "$s" "Data.Relation.Dependent" 20 "$DEPENDENT_MATH/Data/Relation/Dependent.hs"
   check_module "$s" "Data.Relation.Rewriting.Dependent" 0 50 "$DEPENDENT_MATH/Data/Relation/Rewriting/Dependent.hs"
   check_module "$s" "Data.Relation.WellFounded.Dependent" 0 3 "$DEPENDENT_MATH/Data/Relation/WellFounded/Dependent.hs"
-  check_module "$s" "Data.Algebra.Dependent" 0 22 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs"
+  check_module "$s" "Data.Algebra.Dependent" 0 54 "$DEPENDENT_MATH/Data/Algebra/Dependent.hs"
   check_module "$s" "Data.Lattice.Order.Dependent" 0 23 "$DEPENDENT_MATH/Data/Lattice/Order/Dependent.hs"
   check_module "$s" "Data.Lattice.FixedPoint.Dependent.Internal" 0 1 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent/Internal.hs"
   check_module "$s" "Data.Lattice.FixedPoint.Dependent" 0 3 "$DEPENDENT_MATH/Data/Lattice/FixedPoint/Dependent.hs"
@@ -174,12 +175,17 @@ run_O0() {
   check_module "$s" "Data.Tree.Dependent" 0 13 "$DEPENDENT_CONTAINERS/Data/Tree/Dependent.hs"
   check_module "$s" "Data.Trie.Dependent.Internal" 0 23 "$DEPENDENT_CONTAINERS/Data/Trie/Dependent/Internal.hs"
   check_module "$s" "Data.Tree.BST.Dependent.Internal" 0 14 "$DEPENDENT_CONTAINERS/Data/Tree/BST/Dependent/Internal.hs"
-  check_module "$s" "Data.Tree.BST.Dependent" 0 2 "$DEPENDENT_CONTAINERS/Data/Tree/BST/Dependent.hs"
-  check_module "$s" "Data.Heap.Dependent" 0 1 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs"
-  check_module "$s" "Data.List.Sorted.Dependent" 0 3 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent.hs"
-  check_module "$s" "Data.Deque.Dependent" 0 1 "$DEPENDENT_CONTAINERS/Data/Deque/Dependent.hs"
+  check_module "$s" "Data.Tree.BST.Dependent" 0 10 "$DEPENDENT_CONTAINERS/Data/Tree/BST/Dependent.hs"
+  check_module "$s" "Data.Tree.AVL.Dependent" 0 20 "$DEPENDENT_CONTAINERS/Data/Tree/AVL/Dependent.hs"
+  check_module "$s" "Data.Tree.RedBlack.Dependent" 0 19 "$DEPENDENT_CONTAINERS/Data/Tree/RedBlack/Dependent.hs"
+  check_module "$s" "Data.Heap.Dependent" 0 16 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs"
+  check_module "$s" "Data.List.Sorted.Dependent" 0 4 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent.hs"
+  check_module "$s" "Data.Queue.Dependent" 0 12 "$DEPENDENT_CONTAINERS/Data/Queue/Dependent.hs"
+  check_module "$s" "Data.Deque.Dependent" 0 11 "$DEPENDENT_CONTAINERS/Data/Deque/Dependent.hs"
   check_module "$s" "Data.Graph.Dependent" 0 9 "$DEPENDENT_CONTAINERS/Data/Graph/Dependent.hs"
-  check_module "$s" "Data.Sequence.Dependent" 0 10 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs"
+  check_module "$s" "Data.Sequence.Dependent" 0 67 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs"
+  check_module "$s" "Data.Map.Dependent" 0 4 "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs"
+  check_module "$s" "Data.Set.Dependent" 0 3 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs"
   check_module "$s" "Control.Monad.Chain.Dependent" 0 19 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
   check_module "$s" "Control.Monad.Lawful.Dependent" 0 10 "$DEPENDENT_TRANSFORMERS/Control/Monad/Lawful/Dependent.hs"
   check_module "$s" "Control.Monad.Trans.Identity.Dependent" 0 1 "$DEPENDENT_TRANSFORMERS/Control/Monad/Trans/Identity/Dependent.hs"

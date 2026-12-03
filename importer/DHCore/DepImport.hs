@@ -13,6 +13,7 @@ module DHCore.DepImport (
 ) where
 
 import Control.Monad (forM, forM_, unless, when, zipWithM)
+import DHCore.Dep.Scoped (checkScopedTy)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RArg (..), RCo (..), SlotTag (..), Ty (..), instTm, reflect, revTys, shiftCo, shiftE, shiftKind, shiftTy, substTy, tConApp, tConSpine, termRepl, unreflect)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
@@ -21,7 +22,7 @@ import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (elemIndex, find, findIndex, intercalate, stripPrefix)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
-import Data.Nat.Dependent (Nat (..), natToInt)
+import Data.Nat.Dependent (Nat (..))
 import GHC.Builtin.WiredIn.Types (eqDataCon, eqTyCon)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
@@ -65,18 +66,19 @@ Supported:
     selective monomorphisation only when a parameter is instantiated to a
     closed @Type@-returning kind), and promoted vanilla constructors
     (including parameterized datatypes such as @List a@ and @Maybe a@);
-  * coercions: nominal coercions (reflexivity, symmetry, transitivity,
-    coercion variables, 'R.SelCo' at nominal role for type constructors,
-    promoted constructors, and arrows, congruence under arrows, @forall@,
-    'R.DepFunCo' with reflexive domain, datatypes, newtypes, promoted
-    constructors, or calls of functions with source tables or retained
-    function variables, universal instantiation 'R.InstCo' with a reflexive
-    argument, and source-table axioms with reflexive arguments) and
-    representational coercions (reflexivity, symmetry, transitivity,
-    'R.SubCo', newtype axioms including eta-reduced axioms under 'R.AppCo',
-    congruence under arrows, @forall@, 'R.DepFunCo' with reflexive domain,
-    and type constructors at their GHC roles, including phantom 'R.UnivCo' at
-    phantom parameters, sub-multiplicity casts, and arrow and universal
+  * coercions: nominal coercions (reflexivity, coherence 'R.GRefl' with a
+    nominal kind coercion, symmetry, transitivity, coercion variables,
+    'R.SelCo' at nominal role for type constructors, promoted constructors,
+    and arrows, congruence under arrows, @forall@, 'R.DepFunCo' (reflexive
+    and non-reflexive domain), datatypes, newtypes, promoted constructors,
+    or calls of functions with source tables or retained function variables,
+    universal instantiation 'R.InstCo' with a reflexive argument, and
+    source-table axioms with reflexive arguments) and representational
+    coercions (reflexivity, symmetry, transitivity, 'R.SubCo', newtype
+    axioms including eta-reduced axioms under 'R.AppCo', congruence under
+    arrows, @forall@, 'R.DepFunCo' (reflexive and non-reflexive domain),
+    and type constructors at their GHC roles, including phantom 'R.UnivCo'
+    at phantom parameters, sub-multiplicity casts, and arrow and universal
     decomposition);
   * expressions: the forms of the first importer, nominal casts ('ECast')
     and representational casts ('ECastR'), newtype constructors, type-class
@@ -99,12 +101,12 @@ retained match can be any expression of a vanilla algebraic datatype. The
 call of a function @f@ of the module in a type (the source-table family
 @T:f@, or 'R.TermAppTy') becomes the type form ('reflect') of the call. A
 retained match gets the type form of its scrutinee as its index, and the
-reflexive coercion. Declaration parameter kinds, existential slot kinds, and
-retained constructor field types can depend on earlier binders in the
-telescope (slice 6b), as long as they contain no expression form ('TTm'). A
-'R.DepFunCo' with a non-reflexive domain coercion, open/closed type families,
-promoted @ClassAppTy@, representational equality constraints (@~R#@ /
-@Coercible@), unsaturated promoted constructors, unboxed literals,
+reflexive coercion. Declaration parameter kinds, existential slot kinds,
+constructor equations, retained and ordinary constructor field types, and
+newtype representations can depend on earlier binders in the telescope and
+contain arbitrary scoped expressions ('TTm', slice 8c). Open/closed type
+families, promoted @ClassAppTy@, representational equality constraints
+(@~R#@ / @Coercible@), unsaturated promoted constructors, unboxed literals,
 existential @Pack@/@Unpack@, a type variable of kind 'Type' in a call, and
 non-phantom 'R.UnivCo' coercions are outside the subset. An erased type
 variable can occur in an expression in a type: the kernel checks such an
@@ -170,6 +172,8 @@ data St = St
     , stDecls :: Map.Map Int Decl
     , stNext :: Int
     , stExt :: ExtEnv
+    , stLocalDefs :: Map.Map Name (Id, Core.CoreExpr, Bool)
+    , stLocalSourceTcs :: Map.Map Name Id
     , stSeen :: [Name]
     }
 
@@ -291,15 +295,24 @@ varRef env v = case bndOf v env of
         Just j -> pure (groupProj i (map snd members) j)
         Nothing -> failM ("importer bug: missing member in group binder: " ++ pp v)
     Just (i, _) -> pure (EVar (nat i))
-    Nothing -> inlineExt env v
+    Nothing -> do
+        mLocal <- M (\s -> Right (Map.lookup (idName v) (stLocalDefs s), s))
+        case mLocal of
+            Just (f, rhs, isRec) -> do
+                seen <- M (\s -> Right (stSeen s, s))
+                when (length seen >= 8) $ failM ("local unfolding depth limit exceeded: " ++ pp v)
+                inlineDef env f rhs isRec
+            Nothing -> inlineExt env v
 
 -- | The definition of a function with a source table, in the scope of its use.
 inlineDef :: [Bnd] -> Id -> Core.CoreExpr -> Bool -> M Expr
-inlineDef env f rhs isRec
-    | isRec = do
-        a <- trTy env (idType f)
-        EFix a <$> trExpr (BVar f : env) rhs
-    | otherwise = withSeen (idName f) (trExpr env rhs)
+inlineDef env f rhs isRec =
+    withSeen (idName f) $
+        if isRec
+            then do
+                a <- trTy env (idType f)
+                EFix a <$> trExpr (BVar f : env) rhs
+            else trExpr env rhs
 
 -- | Look up the Core unfolding of an imported identifier from its 'IdInfo' or 'ExtEnv'.
 lookupExtUnfolding :: Id -> M (Maybe Core.CoreExpr)
@@ -531,12 +544,20 @@ sourceFun env tc = do
     case collect exactVar of
         v : _ -> pure (Just v)
         [] -> do
-            ext <- M (\s -> Right (stExt s, s))
-            case Map.lookup tcNm (extSourceTcs ext) of
+            localTc <- M (\s -> Right (Map.lookup tcNm (stLocalSourceTcs s), s))
+            case localTc of
                 Just v -> pure (Just v)
-                Nothing -> case collect sameModOcc of
-                    v : _ -> pure (Just v)
-                    [] -> pure Nothing
+                Nothing -> do
+                    ext <- M (\s -> Right (stExt s, s))
+                    case Map.lookup tcNm (extSourceTcs ext) of
+                        Just v -> pure (Just v)
+                        Nothing -> case collect sameModOcc of
+                            v : _ -> pure (Just v)
+                            [] -> do
+                                localDefs <- M (\s -> Right (stLocalDefs s, s))
+                                case [v | (v, _, _) <- Map.elems localDefs, sameModOcc v] of
+                                    v : _ -> pure (Just v)
+                                    [] -> pure Nothing
 
 -- | Whether a type is a call 'R.TermAppTy', with more arguments by 'R.AppTy'.
 isTermApp :: R.Type -> Bool
@@ -618,7 +639,7 @@ tyExpr env t = case t of
         | otherwise = varRef env v
 
 {- | Translate a list of parameter variables in telescope order, checking each
-kind in the reversed environment of earlier parameters and rejecting 'TTm'.
+kind in the reversed environment of earlier parameters.
 Returns the translated kinds in source order and the final reversed environment.
 -}
 trParamKinds :: TySubst.Subst -> [Var] -> M ([Kind], [Bnd])
@@ -627,13 +648,11 @@ trParamKinds kSubst = go []
     go env [] = pure ([], env)
     go env (v : vs) = do
         k <- trKind env (TySubst.substTy kSubst (tyVarKind v))
-        when (hasTmKind k) $ failM ("expression in declaration parameter kind: " ++ pp v)
         (ks, env') <- go (BVar v : env) vs
         pure (k : ks, env')
 
 {- | Translate a list of existential variables in telescope order under an
-initial reversed environment @env@, checking each kind in scope and rejecting
-'TTm'.
+initial reversed environment @env@.
 -}
 trExKinds :: TySubst.Subst -> [Bnd] -> [Var] -> M ([Kind], [Bnd])
 trExKinds kSubst = go
@@ -641,7 +660,6 @@ trExKinds kSubst = go
     go env [] = pure ([], env)
     go env (x : xs) = do
         k <- trKind env (TySubst.substTy kSubst (tyVarKind x))
-        when (hasTmKind k) $ failM ("expression in existential kind: " ++ pp x)
         (ks, env') <- go (BVar x : env) xs
         pure (k : ks, env')
 
@@ -669,31 +687,10 @@ trDeclMasked tc mask
                 let allTys = [maybe (R.TyVarTy v) id m | (m, v) <- zip mask tvs]
                     repTy = newTyConInstRhs tc allTys
                 rep <- trTy paramEnv repTy
-                when (hasTmTy rep) $ failM ("newtype representation contains a type-level expression: " ++ pp tc)
                 pure (MkNewDecl valKs rep)
             else do
                 cons <- forM (tyConDataCons tc) (trConMasked mask)
                 pure (MkDecl valKs cons)
-
--- | Whether a kernel kind contains a 'TTm' or 'TCast' node.
-hasTmKind :: Kind -> Bool
-hasTmKind KType = False
-hasTmKind (KTy a) = hasTmTy a
-hasTmKind (KFun k1 k2) = hasTmKind k1 || hasTmKind k2
-
--- | Whether a kernel type contains a 'TTm' or 'TCast' node.
-hasTmTy :: Ty -> Bool
-hasTmTy t = case t of
-    TVar _ -> False
-    TArr a b -> hasTmTy a || hasTmTy b
-    TAll k b -> hasTmKind k || hasTmTy b
-    TPi a b -> hasTmTy a || hasTmTy b
-    TCoArr t1 t2 b -> hasTmTy t1 || hasTmTy t2 || hasTmTy b
-    TCon _ -> False
-    TApp f a -> hasTmTy f || hasTmTy a
-    TCast _ _ -> True
-    TPro _ _ ts fs -> any hasTmTy ts || any hasTmTy fs
-    TTm _ -> True
 
 {- | Translate a constructor with the given kind-instantiation mask to its
 telescope (Note [Constructor telescopes] in "DHCore.Dep.Sig").
@@ -712,12 +709,10 @@ trThetaSlot dc kSubst env p0 = do
             unless (k1 == k2) $ failM ("heterogeneous equation in a constructor: " ++ pp dc)
             l' <- trTy env l
             r' <- trTy env r
-            when (hasTmTy l' || hasTmTy r') $ failM ("expression in constructor equation: " ++ pp dc)
             pure (SEq (MkEqn l' r'))
         Just _ -> failM ("non-nominal equality constraint in constructor: " ++ pp dc)
         Nothing -> do
             ty <- trTy env p
-            when (hasTmTy ty) $ failM ("expression in constructor constraint: " ++ pp dc)
             pure (SField ty)
 
 -- | The telescope slots of a constructor with the given kind-instantiation mask.
@@ -738,7 +733,6 @@ trSlotsMasked mask dc = do
             eqs <- mapM (trEqSpecMasked dc kSubst env) eqSpec
             thetaSlots <- mapM (trThetaSlot dc kSubst env) theta
             fs <- mapM (trTy env . TySubst.substTy kSubst . R.scaledThing) args
-            when (any hasTmTy fs) $ failM ("expression in constructor field type: " ++ pp dc)
             pure (map SEx xks ++ map SEq eqs ++ thetaSlots ++ map SField fs)
 
 -- | Whether a constructor has retained fields or telescope binders.
@@ -755,7 +749,6 @@ trEqSpecMasked dc kSubst env eq = do
     unless (k1 == k2) $ failM ("heterogeneous equation in a constructor: " ++ pp dc)
     l <- trTy env lhsGhc
     r <- trTy env rhsGhc
-    when (hasTmTy l || hasTmTy r) $ failM ("expression in constructor equation: " ++ pp dc)
     pure (MkEqn l r)
 
 {- | The slots of a retained constructor under kind substitution @kSubst@.
@@ -778,7 +771,6 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
             (mb, a) : rest -> do
                 let ghcTy = TySubst.substTy kSubst (R.scaledThing a)
                 f <- trTy env1 ghcTy
-                when (hasTmTy f) $ failM ("expression in constructor field type: " ++ pp dc)
                 (slot, env2) <- case mb of
                     Nothing -> pure (SField f, env1)
                     Just b -> pure (SRField f, BVar b : env1)
@@ -794,7 +786,6 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
     teleSlot env b
         | isTyVar (ctb_var b) = do
             k <- trKind env (TySubst.substTy kSubst (tyVarKind (ctb_var b)))
-            when (hasTmKind k) $ failM ("expression in existential kind: " ++ pp dc)
             pure (SEx k, BVar (ctb_var b) : env)
         | otherwise = do
             s <- trThetaSlot dc kSubst env (varType (ctb_var b))
@@ -835,9 +826,14 @@ trCo env co = case co of
             if u1 == u2
                 then pure (CoRefl u1)
                 else failM ("unsupported nominal FunCo: " ++ pp co)
-    R.SelCo (R.SelTyCon k R.Nominal) c -> do
-        k' <- selTyConIndex c k
-        CoNth (nat k') <$> trCo env c
+    R.SelCo (R.SelTyCon k R.Nominal) c
+        | Just cNom <- unSubNomCo c -> do
+            k' <- selTyConIndex c k
+            CoNth (nat k') <$> trCo env cNom
+        | R.TyConAppCo R.Representational _ cos <- c
+        , k < length cos
+        , coercionRole (cos !! k) == R.Nominal ->
+            trCo env (cos !! k)
     R.SelCo (R.SelFun sel) c
         | Just c' <- selFunNomCo sel c -> trCo env c'
     R.SelCo (R.SelFun R.SelArg) c
@@ -954,6 +950,17 @@ trCo env co = case co of
                     d <- tyConIndexMasked tc mask
                     CoCon (nat d) <$> mapM (trCo env) (unmasked mask cos)
     _ -> failM ("unsupported nominal coercion: " ++ pp co)
+
+-- | Unwrap 'R.SubCo' layers around a nominal coercion for a nominal 'R.SelTyCon' projection.
+unSubNomCo :: R.Coercion -> Maybe R.Coercion
+unSubNomCo c
+    | coercionRole c == R.Nominal = Just c
+unSubNomCo (R.SubCo c) = Just c
+unSubNomCo (R.Refl t) = Just (R.Refl t)
+unSubNomCo (R.GRefl _ t R.MRefl) = Just (R.Refl t)
+unSubNomCo (R.SymCo c) = R.SymCo <$> unSubNomCo c
+unSubNomCo (R.TransCo c1 c2) = R.TransCo <$> unSubNomCo c1 <*> unSubNomCo c2
+unSubNomCo _ = Nothing
 
 -- | Simplify a nominal @SelCo:Fun@ over a reflexive, symmetric, transitive, or nominal 'R.FunCo'.
 selFunNomCo :: R.FunSel -> R.Coercion -> Maybe R.Coercion
@@ -2202,26 +2209,6 @@ splitRecBinds pairs = map toBind (stronglyConnComp nodes)
     toBind (AcyclicSCC (v, rhs)) = Core.NonRec v rhs
     toBind (CyclicSCC ps) = Core.Rec ps
 
--- | Whether a kernel kind has no free variables at depth @d@.
-closedKind :: Int -> Kind -> Bool
-closedKind _ KType = True
-closedKind d (KTy a) = closedTy d a
-closedKind d (KFun k1 k2) = closedKind d k1 && closedKind (d + 1) k2
-
--- | Whether a kernel type has no free variables at depth @d@.
-closedTy :: Int -> Ty -> Bool
-closedTy d t = case t of
-    TVar x -> natToInt x < d
-    TArr a b -> closedTy d a && closedTy d b
-    TAll k b -> closedKind d k && closedTy (d + 1) b
-    TPi a b -> closedTy d a && closedTy (d + 1) b
-    TCoArr t1 t2 b -> closedTy d t1 && closedTy d t2 && closedTy (d + 1) b
-    TCon _ -> True
-    TApp f a -> closedTy d f && closedTy d a
-    TCast _ _ -> False
-    TPro _ _ ts fs -> all (closedTy d) ts && all (closedTy d) fs
-    TTm _ -> False
-
 -- | Translate a local @let rec@ split into topological SCCs.
 trLetRec :: [Bnd] -> [Core.CoreBind] -> Core.CoreExpr -> M Expr
 trLetRec env [] body = trExpr env body
@@ -2234,8 +2221,8 @@ trLetRec env (Core.Rec [(b, rhs)] : rest) body = do
 trLetRec env (Core.Rec pairs : rest) body = do
     let vs = map fst pairs
     tys <- mapM (trTy env . idType) vs
-    unless (all (\t -> not (hasTmTy t) && closedTy 0 t) tys) $
-        failM "mutually recursive let with open or expression-containing type"
+    unless (all (\t -> isJust (checkScopedTy Zero Zero t)) tys) $
+        failM "mutually recursive let with open type"
     d <- newDecl (MkDecl [] [MkCon (map SField tys)])
     let groupTy = TCon (nat d)
         members = zip vs tys
@@ -2252,16 +2239,32 @@ importBinds = importBindsWithExt emptyExtEnv
 
 {- | Translate the top-level bindings of a module with external unfoldings from
 'ExtEnv'. Recursive blocks are split into topological SCCs; genuine mutually
-recursive groups with closed, 'TTm'-free types are encoded via a tuple
-fixed point.
+recursive groups with closed types are encoded via a tuple fixed point.
 -}
 importBindsWithExt :: ExtEnv -> [Core.CoreBind] -> Either String Imported
-importBindsWithExt ext binds = case m (St Map.empty Map.empty 0 ext []) of
+importBindsWithExt ext binds = case m (St Map.empty Map.empty 0 ext localDefs localSourceTcs []) of
     Left err -> Left err
     Right ((bs, sig), _) -> Right (Imported sig bs)
   where
+    splitBinds = concatMap splitTop binds
+    localDefs =
+        Map.fromList
+            [ (idName v, (v, rhs, isRec))
+            | b <- splitBinds
+            , (v, rhs, isRec) <- case b of
+                Core.NonRec v rhs -> [(v, rhs, False)]
+                Core.Rec [(v, rhs)] -> [(v, rhs, True)]
+                Core.Rec _ -> []
+            , not (maybe False (isUnaryClassTyCon . classTyCon) (isClassOpId_maybe v))
+            ]
+    localSourceTcs =
+        Map.fromList
+            [ (tyConName tc, v)
+            | (v, _, _) <- Map.elems localDefs
+            , Just tc <- [sourceTableId_maybe v]
+            ]
     M m = do
-        bs <- go [] (concatMap splitTop binds)
+        bs <- go [] splitBinds
         sig <- currentSig
         pure (bs, sig)
     splitTop (Core.Rec pairs) = splitRecBinds pairs
@@ -2301,9 +2304,9 @@ importBindsWithExt ext binds = case m (St Map.empty Map.empty 0 ext []) of
             Right tys' ->
                 let members = zip vs tys'
                     groupName = intercalate "+" (map getOccString vs)
-                 in if not (all (\t -> not (hasTmTy t) && closedTy 0 t) tys')
+                 in if not (all (\t -> isJust (checkScopedTy Zero Zero t)) tys')
                         then do
-                            let msg = "mutually recursive group with open or expression-containing type"
+                            let msg = "mutually recursive group with open type"
                                 here = [Binding (getOccString v) (Right ty) (Left msg) | (v, ty) <- members]
                                 env' = foldl (\acc v -> BVar v : acc) env vs
                             (here ++) <$> go env' rest

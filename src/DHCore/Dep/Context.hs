@@ -449,7 +449,7 @@ coEnds sig g (CoNth _ co) (CNthPro c l1 l2) = case coEnds sig g co c of
     Is2 (TPro _ _ _ fs1) (TPro _ _ _ fs2) -> case lookupVal fs1 l1 of
         Is f1 -> case lookupVal fs2 l2 of
             Is f2 -> Is2 f1 f2
-coEnds sig g (CoField j k xs kos es co) (CField c eqSp1 eqSp2 ld lc sa _ _ eq1 eq2) = case coEnds sig g co c of
+coEnds sig g (CoField j k xs kos es co) (CField c eqSp1 eqSp2 ld lc sa _ eq1 eq2) = case coEnds sig g co c of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case slotVal sig ld lc sa of
@@ -465,7 +465,7 @@ coEnds sig g (CoField j k xs kos es co) (CField c eqSp1 eqSp2 ld lc sa _ _ eq1 e
                             )
                             eq2 of
                             Is t2 -> Is2 t1 t2
-coEnds sig g (CoFieldR j k xs kos es rco) (CFieldR r eqSp1 eqSp2 ld lc _ sa _ _ eq1 eq2) = case rcoEnds sig g rco r of
+coEnds sig g (CoFieldR j k xs kos es rco) (CFieldR r eqSp1 eqSp2 ld lc _ sa _ eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case slotVal sig ld lc sa of
@@ -541,7 +541,7 @@ rcoEnds sig g (RCoCoInst r co) (RCCoInst d _) = case rcoEnds sig g r d of
         Is2
             (instCo b1 (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r)))))
             (instCo b2 co)
-rcoEnds sig g (RCoField j k xs kos es r) (RCField d eqSp1 eqSp2 ld lc _ sa _ _ eq1 eq2) = case rcoEnds sig g r d of
+rcoEnds sig g (RCoField j k xs kos es r) (RCField d eqSp1 eqSp2 ld lc _ sa _ eq1 eq2) = case rcoEnds sig g r d of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case slotVal sig ld lc sa of
