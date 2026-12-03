@@ -9,6 +9,20 @@ Self-hosting checked 1,667 bindings across 107 runs of 81 modules and
 rejected all 1,428 mutations. All 11 negative controls passed. The
 interface audit found zero unexpected quantified function variables.
 
+On this revision the compiler proved 2,760 of 2,800 standalone kernel
+functions total (98.57%) across 44 source modules. It reported 39 unknown
+functions in the checker and one in `DHCore.Dep.Force` (`accepts`).
+It reported zero partial and zero assumed-total functions. The count
+excludes 46 dictionary entries. All three functions in the scoped
+package transport module have total verdicts.
+
+The self-host harness checked 1,667 of 3,237 emitted binding occurrences
+across its 107 runs (51.5%). It skipped 1,570. The separate producer
+audit checked 24 of 128 bindings in 14 positive compiler fixtures at
+`-O0` and skipped 104. Two local controls added eight checked and two
+skipped. All modules compiled and neither audit had a kernel failure.
+Each optimization level or omitted-alternative run counts separately.
+
 The kernel checks explicit and implicit existential binders, forward
 nominal and representational existential congruence, and package
 introduction. It preserves representational casts around package values.
@@ -128,6 +142,7 @@ in PLAN.md.
 ## How to run
 
 - **Compiler:** use `85da58eb0a` for the next checkpoint. Select a separate build directory after an incompatible interface-format change.
+- **Totality:** `DHCORE_GHC=<fork ghc> python3 scripts/check-totality.py`. This builds source dependencies with totality metadata. The output directory contains per-module counts and one row per open verdict.
 - **Fast dev gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh fast`. Shares one `-O0 -dynamic-too` build (`-j4`) across kernel tests, `CompileTime.hs`, both importers (`both` mode compiles each module once for plain + mutate), `-O0` examples, and all 11 negative controls.
 - **Full milestone gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh` (or `scripts/check.sh full`). Adds `-O2 -dcore-lint -dstg-lint` (`-j4`), multi-opt examples, `scripts/import-selfhost.sh` (parallel `-O0`/`-O1` with `both` mode), and the exact `TyVarTrap` `.hi` audit. Run as a queued memory-capped job, and do not edit the tree while it runs.
 - **Importers:** `scripts/import.sh FILE [OPT ...]` (plain kernel) and `scripts/import-dep.sh FILE [OPT ...]` (second kernel).

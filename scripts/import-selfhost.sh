@@ -59,7 +59,7 @@ check_module() {
     exit 1
   fi
   echo "PASS $label (-O$opt): $checked checked, $outside outside, $rejected mutated rejected"
-  printf '%s %d %d\n' "$label" "$checked" "$rejected" >>"$stats"
+  printf '%s %d %d %d\n' "$label" "$checked" "$rejected" "$outside" >>"$stats"
 }
 
 # check_module_omit STATS_FILE LABEL MIN_CHECKED FILE
@@ -82,7 +82,7 @@ check_module_omit() {
     exit 1
   fi
   echo "PASS $label (-O0 omit): $checked checked, $outside outside"
-  printf '%s %d 0\n' "$label" "$checked" >>"$stats"
+  printf '%s %d 0 %d\n' "$label" "$checked" "$outside" >>"$stats"
 }
 
 echo "=== real-world self-hosting milestones (second kernel) ==="
@@ -219,7 +219,7 @@ if [[ "$rc_o0" -ne 0 || "$rc_o1" -ne 0 ]]; then
   exit 1
 fi
 
-read -r total_modules distinct_modules total_checked total_rejected < <(
-  awk '{ n++; seen[$1]=1; c+=$2; r+=$3 } END { print n+0, length(seen), c+0, r+0 }' "$WORK/o0.stats" "$WORK/o1.stats"
+read -r total_modules distinct_modules total_checked total_rejected total_outside < <(
+  awk '{ n++; seen[$1]=1; c+=$2; r+=$3; outside+=$4 } END { print n+0, length(seen), c+0, r+0, outside+0 }' "$WORK/o0.stats" "$WORK/o1.stats"
 )
-echo "PASS selfhost: $total_modules runs ($distinct_modules distinct modules), $total_checked bindings checked (0 failed), $total_rejected mutated rejected"
+echo "PASS selfhost: $total_modules runs ($distinct_modules distinct modules), $total_checked bindings checked (0 failed), $total_rejected mutated rejected, $total_outside of $((total_checked + total_outside)) bindings outside the subset"

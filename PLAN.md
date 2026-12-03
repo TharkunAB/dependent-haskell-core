@@ -67,6 +67,11 @@ goes through a coercion in a cast. A kernel for this Core needs coercion
 checking, but no conversion checker (no evaluator in type equality), until
 it must justify axioms in closed coercions (slice 3).
 
+At each verified checkpoint, record standalone compiler totality verdicts,
+kernel test counts at both optimization levels, self-hosted binding coverage
+and mutation results, and coverage of the native compiler fixtures.
+Report skipped bindings and keep the two corpora separate.
+
 ## Design of the second kernel
 
 **One namespace.** Types mention term variables, so the kernel uses one
