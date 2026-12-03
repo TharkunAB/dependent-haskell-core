@@ -36,6 +36,7 @@ import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
+import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), Ty (..), lowerTy (..))
 import DHCore.Dep.Typing
 import Data.Fin.Dependent (Fin (..))
@@ -109,8 +110,8 @@ depTraceUnwrapAge ::
         (ECon Zero Zero [] [] [] [] [])
 depTraceUnwrapAge =
     StarStep
-        (SCastRTrans (CRVNew (NeqLt ltZeroSucc :: Neq Zero (Succ Zero)) (Refl :: conEndOf (rcoRight AgeSig (RCoSym (RCoNew (Succ Zero) []))) :~: IsConSpine (Succ Zero) [])))
-        (StarStep (SPushRCon Refl) StarRefl)
+        (SCastRTrans (CRVNew ReadyEnd (NeqLt ltZeroSucc :: Neq Zero (Succ Zero)) (Refl :: conEndOf (rcoRight AgeSig (RCoSym (RCoNew (Succ Zero) []))) :~: IsConSpine (Succ Zero) [])))
+        (StarStep (SPushRCon ReadyEnd Refl) StarRefl)
 
 {- | After type erasure, @unAge (MkAge Z)@ and @Z@ are already equal,
 requiring zero runtime steps.

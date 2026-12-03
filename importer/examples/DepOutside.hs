@@ -20,7 +20,7 @@ type family F a :: Type where
     F Bool = Nat
     F Nat = Bool
 
--- | Outside the subset: closed type family.
+-- | The first closed family equation gives the result type.
 useTypeFam :: F Bool -> Nat
 useTypeFam n = n
 

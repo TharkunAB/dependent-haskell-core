@@ -14,6 +14,7 @@ module DHCore.Dep.Typing (
     Con (..),
     Decl (..),
     declParams (..),
+    rigidDecl (..),
     declKind (..),
     Sig,
     Lookup (..),
@@ -80,6 +81,7 @@ module DHCore.Dep.Typing (
     entryKinds (..),
     WfSig,
     WfDecls (..),
+    WfFamilyRules (..),
     WfNew (..),
     WfCons (..),
     WfCon (..),
@@ -94,6 +96,10 @@ module DHCore.Dep.Typing (
     Apart (..),
 ) where
 
+import DHCore.Dep.Erase (eraseTys (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules (..), nextVar (..), patternArgs (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..))
+import DHCore.Dep.Family.Select (SelectedAt)
 import DHCore.Dep.Fresh (FreshTy, Neq)
 import DHCore.Dep.Prim (litLT (..))
 import DHCore.Dep.PrimCase (validKeys (..))
@@ -349,6 +355,7 @@ data HasKind sig g t k where
     KVarTR :: LookupEntry g x (ETypeR a) -> HasKind sig g (TVar x) (KTy a)
     KVarR :: LookupEntry g x (ERet a) -> HasKind sig g (TVar x) (KTy a)
     KVarO :: LookupEntry g x (ETerm a) -> HasKind sig g (TVar x) (KTy a)
+    KFamily :: Lookup sig f (MkFamilyDecl ks mode rules) -> KArgs sig g args ks [] -> HasKind sig g (TFam f args) KType
     KPrim :: HasKind sig g (TPrim p) (KUnboxed (primRep p))
     KArrPrim :: HasKind sig g mf (KTy TMatchability) -> HasKind sig g a KType -> HasKind sig g (TArr mf a (TPrim p)) KType
     KMatchability :: HasKind sig g TMatchability KType
@@ -366,7 +373,7 @@ data HasKind sig g t k where
         HasKind sig g t2 KType ->
         HasKind sig (ECoerR t1 t2 : g) b KType ->
         HasKind sig g (TCoArrR t1 t2 b) KType
-    KCon :: Lookup sig d decl -> HasKind sig g (TCon d) (substParamsKind [] (declKind (declParams decl)))
+    KCon :: (rigidDecl decl ~ True) => Lookup sig d decl -> HasKind sig g (TCon d) (substParamsKind [] (declKind (declParams decl)))
     KApp ::
         HasKind sig g f (KFun m k1 k2) ->
         HasKind sig g a k1 ->
@@ -424,6 +431,18 @@ data CoHas sig g co t1 t2 where
     CSym :: CoHas sig g co t1 t2 -> CoHas sig g (CoSym co) t2 t1
     CTrans :: CoHas sig g c1 t1 t2 -> CoHas sig g c2 t2 t3 -> CoHas sig g (CoTrans c1 c2) t1 t3
     CVar :: LookupEntry g x (ECoer t1 t2) -> CoHas sig g (CoVar x) t1 t2
+    CFamily ::
+        Lookup sig f (MkFamilyDecl ks mode rules) ->
+        Lookup rules i (MkFamilyRule binds ps rhs) ->
+        KArgs sig g ts binds [] ->
+        SelectedAt rules i (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) rhs (eraseTys (revTys ts)) ->
+        CoHas sig g (CoFamily f i ts (substParamsList (revTys ts) (patternArgs Zero ps))) (TFam f (substParamsList (revTys ts) (patternArgs Zero ps))) (substParams (revTys ts) rhs)
+    CFamilyCong ::
+        Lookup sig f (MkFamilyDecl ks mode rules) ->
+        CoArgs sig g cs as bs ->
+        KArgs sig g as ks [] ->
+        KArgs sig g bs ks [] ->
+        CoHas sig g (CoFamilyCong f cs) (TFam f as) (TFam f bs)
     CCon :: CoArgs sig g kos ts1 ts2 -> CoHas sig g (CoCon d kos) (tConApp d ts1) (tConApp d ts2)
     CApp ::
         CoHas sig g c1 f1 f2 ->
@@ -490,6 +509,17 @@ data CoHas sig g co t1 t2 where
         CoHas sig g c1 a1 a2 ->
         CoHas sig g c2 b1 b2 ->
         CoHas sig g (CoArr mf c1 c2) (TArr mf a1 b1) (TArr mf a2 b2)
+    CAllFunBody ::
+        CoHas sig g fc m1 m2 ->
+        HasKind sig g (TAll mf (KFun m1 a b) r) KType ->
+        HasKind sig g (TAll mf (KFun m2 a b) (AdjustedBody (RCoSub (CoAllFunFlag mf fc a b TMatchability)) r)) KType ->
+        CoHas sig g (CoAllFunBody mf fc a b r) (TAll mf (KFun m1 a b) r) (TAll mf (KFun m2 a b) (AdjustedBody (RCoSub (CoAllFunFlag mf fc a b TMatchability)) r))
+    CAllIndexDom ::
+        CoHas sig g dc a1 a2 ->
+        HasKind sig g r KType ->
+        HasKind sig g (TAll mf (KFun m (KTy a1) KType) (shiftTy Zero r)) KType ->
+        HasKind sig g (TAll mf (KFun m (KTy a2) KType) (shiftTy Zero r)) KType ->
+        CoHas sig g (CoAllIndexDom mf m dc r) (TAll mf (KFun m (KTy a1) KType) (shiftTy Zero r)) (TAll mf (KFun m (KTy a2) KType) (shiftTy Zero r))
     CAllFunFlag ::
         CoHas sig g fc m1 m2 ->
         HasKind sig g r KType ->
@@ -600,6 +630,7 @@ data SlotAt slots k f r where
     SAEqRRep :: SlotAt (SEqR (MkEqn l rt) : slots) (Succ Zero) rt RRep
     SAEqThere :: SlotAt slots k f r -> SlotAt (SEq eqn : slots) (Succ (Succ k)) f r
     SAEqThereRep :: SlotAt slots k f r -> SlotAt (SEqR eqn : slots) (Succ (Succ k)) f r
+    SAPrimThere :: SlotAt slots k f r -> SlotAt (SPrimField p : slots) (Succ k) f r
     SAFieldHere :: SlotAt (SField f : slots) Zero f RRep
     SAFieldThere :: SlotAt slots k f r -> SlotAt (SField a : slots) (Succ k) f r
     SAFieldRHere :: SlotAt (SRField f : slots) Zero f RRep
@@ -673,6 +704,7 @@ data RoleTy rt rs t req where
         RoleArgs rt rs us drs req ->
         RoleTy rt rs (tConApp d us) req
     RTCast :: RoleTy rt rs t req -> RoleTy rt rs (TCast t rco) req
+    RTFamily :: RoleTys rt rs args RNom -> RoleTy rt rs (TFam f args) req
     RTPro :: RoleTys rt rs ts RNom -> RoleTys rt rs fs RNom -> RoleTy rt rs (TPro d i ts fs) req
     RTTm :: RoleExpr rt rs e -> RoleTy rt rs (TTm e) req
 
@@ -760,6 +792,7 @@ data RoleSlots rt rs slots where
         RoleTy rt rs r RRep ->
         RoleSlots rt rs slots ->
         RoleSlots rt rs (SEqR (MkEqn l r) : slots)
+    RSPrim :: RoleSlots rt rs slots -> RoleSlots rt rs (SPrimField p : slots)
     RSField ::
         RoleTy rt rs f RRep ->
         RoleSlots rt rs slots ->
@@ -778,6 +811,7 @@ data RoleCons rt rs cs where
 -- | Role checking on a list of declarations against the role table @rt@.
 type RolesOk :: Sig -> RoleTable -> List Decl -> RoleTable -> Type
 data RolesOk sig rt ds rts where
+    RolesFamily :: RolesOk sig rt ds rts -> RolesOk sig rt (MkFamilyDecl ks mode rules : ds) (nominalParams ks : rts)
     RolesNil :: RolesOk sig rt [] []
     RolesDecl ::
         RoleKinds rt rs ks [] ->
@@ -983,6 +1017,7 @@ data SlotsOk sig g slots xs kos es env where
         RCoHas sig g ko (substParams env l) (substParams env rt) ->
         SlotsOk sig g slots xs kos es env ->
         SlotsOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env
+    SlotsPrim :: HasType sig g e (TPrim p) -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g (SPrimField p : slots) xs kos (e : es) env
     SlotsField ::
         HasType sig g e (substParams env f) ->
         SlotsOk sig g slots xs kos es env ->
@@ -1290,6 +1325,7 @@ data WfSlots sig ps slots where
         ScopedTy Zero (lenCtx ps) rt ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SEqR (MkEqn l rt) : slots)
+    WfSlotsPrim :: WfSlots sig ps slots -> WfSlots sig ps (SPrimField p : slots)
     WfSlotsField ::
         HasKind sig ps f KType ->
         ScopedTy Zero (lenCtx ps) f ->
@@ -1347,6 +1383,7 @@ newtype checks its parameter kinds and representation type.
 -}
 type WfDecls :: Sig -> List Decl -> Type
 data WfDecls sig ds where
+    WfDeclsFamily :: WfKinds sig [] ks -> consistentRules mode rules :~: True -> WfFamilyRules sig ks rules -> WfDecls sig ds -> WfDecls sig (MkFamilyDecl ks mode rules : ds)
     WfDeclsNil :: WfDecls sig []
     WfDeclsCons :: WfKinds sig [] ks -> WfCons sig ks cs -> WfDecls sig ds -> WfDecls sig (MkDecl ks cs : ds)
     WfDeclsNew :: WfNew sig ks rep -> WfDecls sig ds -> WfDecls sig (MkNewDecl ks rep : ds)
@@ -1354,3 +1391,16 @@ data WfDecls sig ds where
 -- | A well-formed signature.
 type WfSig :: Sig -> Type
 type WfSig sig = WfDecls sig sig
+
+-- | Every branch scopes and kinds its captures and checks both endpoints.
+type WfFamilyRules :: Sig -> List Kind -> List FamilyRule -> Type
+data WfFamilyRules sig ks rules where
+    WfRulesNil :: WfFamilyRules sig ks []
+    WfRulesCons ::
+        WfKinds sig [] binds ->
+        nextVar Zero ps :~: lenCtx (paramCtx binds) ->
+        KArgs sig (paramCtx binds) (patternArgs Zero ps) ks [] ->
+        HasKind sig (paramCtx binds) rhs KType ->
+        ScopedTy Zero (lenCtx (paramCtx binds)) rhs ->
+        WfFamilyRules sig ks rs ->
+        WfFamilyRules sig ks (MkFamilyRule binds ps rhs : rs)

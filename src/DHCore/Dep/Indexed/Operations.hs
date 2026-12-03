@@ -235,6 +235,7 @@ shiftTy c t (TPi x0 x1 x2) = (TPi x0 (shiftTy c t x1) (shiftTy (FS c) (FS t) x2)
 shiftTy c t (TCoArr x0 x1 x2) = (TCoArr (shiftTy c t x0) (shiftTy c t x1) (shiftTy (FS c) (FS t) x2))
 shiftTy c t (TCoArrR x0 x1 x2) = (TCoArrR (shiftTy c t x0) (shiftTy c t x1) (shiftTy (FS c) (FS t) x2))
 shiftTy _ _ (TCon x0) = (TCon x0)
+shiftTy c t (TFam x0 x1) = (TFam x0 (shiftTys c t x1))
 shiftTy _ _ (TPrim x0) = (TPrim x0)
 shiftTy c t (TApp x0 x1) = (TApp (shiftTy c t x0) (shiftTy c t x1))
 shiftTy c t (TCast x0 x1) = (TCast (shiftTy c t x0) (shiftRCo c t x1))
@@ -248,6 +249,8 @@ shiftCo c t (CoRefl x0) = (CoRefl (shiftTy c t x0))
 shiftCo c t (CoSym x0) = (CoSym (shiftCo c t x0))
 shiftCo c t (CoTrans x0 x1) = (CoTrans (shiftCo c t x0) (shiftCo c t x1))
 shiftCo c t (CoCon x0 x1) = (CoCon x0 (shiftCos c t x1))
+shiftCo c t (CoFamily x0 x1 x2 x3) = (CoFamily x0 x1 (shiftTys c t x2) (shiftTys c t x3))
+shiftCo c t (CoFamilyCong x0 x1) = (CoFamilyCong x0 (shiftCos c t x1))
 shiftCo c t (CoApp x0 x1) = (CoApp (shiftCo c t x0) (shiftCo c t x1))
 shiftCo c t (CoAppL x0) = (CoAppL (shiftCo c t x0))
 shiftCo c t (CoAppR x0) = (CoAppR (shiftCo c t x0))
@@ -263,7 +266,9 @@ shiftCo c t (CoCoArrL x0) = (CoCoArrL (shiftRCo c t x0))
 shiftCo c t (CoCoArrR x0) = (CoCoArrR (shiftRCo c t x0))
 shiftCo c t (CoAllDom x0) = (CoAllDom (shiftRCo c t x0))
 shiftCo c t (CoArr x0 x1 x2) = (CoArr (shiftTy c t x0) (shiftCo c t x1) (shiftCo c t x2))
+shiftCo c t (CoAllIndexDom x0 x1 x2 x3) = (CoAllIndexDom (shiftTy c t x0) (shiftTy c t x1) (shiftCo c t x2) (shiftTy c t x3))
 shiftCo c t (CoAllFunFlag x0 x1 x2 x3 x4) = (CoAllFunFlag (shiftTy c t x0) (shiftCo c t x1) (shiftK c t x2) (shiftK (FS c) (FS t) x3) (shiftTy c t x4))
+shiftCo c t (CoAllFunBody x0 x1 x2 x3 x4) = (CoAllFunBody (shiftTy c t x0) (shiftCo c t x1) (shiftK c t x2) (shiftK (FS c) (FS t) x3) (shiftTy (FS c) (FS t) x4))
 shiftCo c t (CoAll x0 x1 x2) = (CoAll (shiftTy c t x0) (shiftK c t x1) (shiftCo (FS c) (FS t) x2))
 shiftCo c t (CoExists x0 x1) = (CoExists x0 (shiftCo c t x1))
 shiftCo c t (CoPi x0 x1 x2 x3) = (CoPi x0 x1 (shiftTy c t x2) (shiftCo (FS c) (FS t) x3))
@@ -398,6 +403,8 @@ forgetShiftTy c t Refl (TCoArrR x0 x1 x2) = case forgetShiftTy c t Refl x0 of
         Refl -> case forgetShiftTy (FS c) (FS t) Refl x2 of
             Refl -> Refl
 forgetShiftTy _ _ _ (TCon _) = Refl
+forgetShiftTy c t Refl (TFam _ x1) = case forgetShiftTys c t Refl x1 of
+    Refl -> Refl
 forgetShiftTy _ _ _ (TPrim _) = Refl
 forgetShiftTy c t Refl (TApp x0 x1) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftTy c t Refl x1 of
@@ -423,6 +430,11 @@ forgetShiftCo c t Refl (CoTrans x0 x1) = case forgetShiftCo c t Refl x0 of
     Refl -> case forgetShiftCo c t Refl x1 of
         Refl -> Refl
 forgetShiftCo c t Refl (CoCon _ x1) = case forgetShiftCos c t Refl x1 of
+    Refl -> Refl
+forgetShiftCo c t Refl (CoFamily _ _ x2 x3) = case forgetShiftTys c t Refl x2 of
+    Refl -> case forgetShiftTys c t Refl x3 of
+        Refl -> Refl
+forgetShiftCo c t Refl (CoFamilyCong _ x1) = case forgetShiftCos c t Refl x1 of
     Refl -> Refl
 forgetShiftCo c t Refl (CoApp x0 x1) = case forgetShiftCo c t Refl x0 of
     Refl -> case forgetShiftCo c t Refl x1 of
@@ -473,11 +485,22 @@ forgetShiftCo c t Refl (CoArr x0 x1 x2) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftCo c t Refl x1 of
         Refl -> case forgetShiftCo c t Refl x2 of
             Refl -> Refl
+forgetShiftCo c t Refl (CoAllIndexDom x0 x1 x2 x3) = case forgetShiftTy c t Refl x0 of
+    Refl -> case forgetShiftTy c t Refl x1 of
+        Refl -> case forgetShiftCo c t Refl x2 of
+            Refl -> case forgetShiftTy c t Refl x3 of
+                Refl -> Refl
 forgetShiftCo c t Refl (CoAllFunFlag x0 x1 x2 x3 x4) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftCo c t Refl x1 of
         Refl -> case forgetShiftK c t Refl x2 of
             Refl -> case forgetShiftK (FS c) (FS t) Refl x3 of
                 Refl -> case forgetShiftTy c t Refl x4 of
+                    Refl -> Refl
+forgetShiftCo c t Refl (CoAllFunBody x0 x1 x2 x3 x4) = case forgetShiftTy c t Refl x0 of
+    Refl -> case forgetShiftCo c t Refl x1 of
+        Refl -> case forgetShiftK c t Refl x2 of
+            Refl -> case forgetShiftK (FS c) (FS t) Refl x3 of
+                Refl -> case forgetShiftTy (FS c) (FS t) Refl x4 of
                     Refl -> Refl
 forgetShiftCo c t Refl (CoAll x0 x1 x2) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftK c t Refl x1 of
@@ -726,6 +749,7 @@ substTy c t s (TPi x0 x1 x2) = (TPi x0 (substTy c t s x1) (substTy (FS c) (FS t)
 substTy c t s (TCoArr x0 x1 x2) = (TCoArr (substTy c t s x0) (substTy c t s x1) (substTy (FS c) (FS t) (underBinder s) x2))
 substTy c t s (TCoArrR x0 x1 x2) = (TCoArrR (substTy c t s x0) (substTy c t s x1) (substTy (FS c) (FS t) (underBinder s) x2))
 substTy _ _ _ (TCon x0) = (TCon x0)
+substTy c t s (TFam x0 x1) = (TFam x0 (substTys c t s x1))
 substTy _ _ _ (TPrim x0) = (TPrim x0)
 substTy c t s (TApp x0 x1) = (TApp (substTy c t s x0) (substTy c t s x1))
 substTy c t s (TCast x0 x1) = (TCast (substTy c t s x0) (substRCo c t s x1))
@@ -739,6 +763,8 @@ substCo c t s (CoRefl x0) = (CoRefl (substTy c t s x0))
 substCo c t s (CoSym x0) = (CoSym (substCo c t s x0))
 substCo c t s (CoTrans x0 x1) = (CoTrans (substCo c t s x0) (substCo c t s x1))
 substCo c t s (CoCon x0 x1) = (CoCon x0 (substCos c t s x1))
+substCo c t s (CoFamily x0 x1 x2 x3) = (CoFamily x0 x1 (substTys c t s x2) (substTys c t s x3))
+substCo c t s (CoFamilyCong x0 x1) = (CoFamilyCong x0 (substCos c t s x1))
 substCo c t s (CoApp x0 x1) = (CoApp (substCo c t s x0) (substCo c t s x1))
 substCo c t s (CoAppL x0) = (CoAppL (substCo c t s x0))
 substCo c t s (CoAppR x0) = (CoAppR (substCo c t s x0))
@@ -754,7 +780,9 @@ substCo c t s (CoCoArrL x0) = (CoCoArrL (substRCo c t s x0))
 substCo c t s (CoCoArrR x0) = (CoCoArrR (substRCo c t s x0))
 substCo c t s (CoAllDom x0) = (CoAllDom (substRCo c t s x0))
 substCo c t s (CoArr x0 x1 x2) = (CoArr (substTy c t s x0) (substCo c t s x1) (substCo c t s x2))
+substCo c t s (CoAllIndexDom x0 x1 x2 x3) = (CoAllIndexDom (substTy c t s x0) (substTy c t s x1) (substCo c t s x2) (substTy c t s x3))
 substCo c t s (CoAllFunFlag x0 x1 x2 x3 x4) = (CoAllFunFlag (substTy c t s x0) (substCo c t s x1) (substK c t s x2) (substK (FS c) (FS t) (underBinder s) x3) (substTy c t s x4))
+substCo c t s (CoAllFunBody x0 x1 x2 x3 x4) = (CoAllFunBody (substTy c t s x0) (substCo c t s x1) (substK c t s x2) (substK (FS c) (FS t) (underBinder s) x3) (substTy (FS c) (FS t) (underBinder s) x4))
 substCo c t s (CoAll x0 x1 x2) = (CoAll (substTy c t s x0) (substK c t s x1) (substCo (FS c) (FS t) (underBinder s) x2))
 substCo c t s (CoExists x0 x1) = (CoExists x0 (substCo c t s x1))
 substCo c t s (CoPi x0 x1 x2 x3) = (CoPi x0 x1 (substTy c t s x2) (substCo (FS c) (FS t) (underBinder s) x3))
@@ -896,6 +924,8 @@ forgetSubstTy c t Refl s (TCoArrR x0 x1 x2) = case forgetSubstTy c t Refl s x0 o
             Refl -> case forgetUnderBinder s of
                 Refl -> Refl
 forgetSubstTy _ _ _ _ (TCon _) = Refl
+forgetSubstTy c t Refl s (TFam _ x1) = case forgetSubstTys c t Refl s x1 of
+    Refl -> Refl
 forgetSubstTy _ _ _ _ (TPrim _) = Refl
 forgetSubstTy c t Refl s (TApp x0 x1) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstTy c t Refl s x1 of
@@ -922,6 +952,11 @@ forgetSubstCo c t Refl s (CoTrans x0 x1) = case forgetSubstCo c t Refl s x0 of
     Refl -> case forgetSubstCo c t Refl s x1 of
         Refl -> Refl
 forgetSubstCo c t Refl s (CoCon _ x1) = case forgetSubstCos c t Refl s x1 of
+    Refl -> Refl
+forgetSubstCo c t Refl s (CoFamily _ _ x2 x3) = case forgetSubstTys c t Refl s x2 of
+    Refl -> case forgetSubstTys c t Refl s x3 of
+        Refl -> Refl
+forgetSubstCo c t Refl s (CoFamilyCong _ x1) = case forgetSubstCos c t Refl s x1 of
     Refl -> Refl
 forgetSubstCo c t Refl s (CoApp x0 x1) = case forgetSubstCo c t Refl s x0 of
     Refl -> case forgetSubstCo c t Refl s x1 of
@@ -972,11 +1007,23 @@ forgetSubstCo c t Refl s (CoArr x0 x1 x2) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstCo c t Refl s x1 of
         Refl -> case forgetSubstCo c t Refl s x2 of
             Refl -> Refl
+forgetSubstCo c t Refl s (CoAllIndexDom x0 x1 x2 x3) = case forgetSubstTy c t Refl s x0 of
+    Refl -> case forgetSubstTy c t Refl s x1 of
+        Refl -> case forgetSubstCo c t Refl s x2 of
+            Refl -> case forgetSubstTy c t Refl s x3 of
+                Refl -> Refl
 forgetSubstCo c t Refl s (CoAllFunFlag x0 x1 x2 x3 x4) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstCo c t Refl s x1 of
         Refl -> case forgetSubstK c t Refl s x2 of
             Refl -> case forgetSubstK (FS c) (FS t) Refl (underBinder s) x3 of
                 Refl -> case forgetSubstTy c t Refl s x4 of
+                    Refl -> case forgetUnderBinder s of
+                        Refl -> Refl
+forgetSubstCo c t Refl s (CoAllFunBody x0 x1 x2 x3 x4) = case forgetSubstTy c t Refl s x0 of
+    Refl -> case forgetSubstCo c t Refl s x1 of
+        Refl -> case forgetSubstK c t Refl s x2 of
+            Refl -> case forgetSubstK (FS c) (FS t) Refl (underBinder s) x3 of
+                Refl -> case forgetSubstTy (FS c) (FS t) Refl (underBinder s) x4 of
                     Refl -> case forgetUnderBinder s of
                         Refl -> Refl
 forgetSubstCo c t Refl s (CoAll x0 x1 x2) = case forgetSubstTy c t Refl s x0 of

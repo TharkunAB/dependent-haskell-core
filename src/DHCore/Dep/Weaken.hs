@@ -26,11 +26,14 @@ module DHCore.Dep.Weaken (
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Erase (eraseShiftTys (..), eraseTys (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
+import DHCore.Dep.Par (shiftSelected (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
-import DHCore.Dep.StepLemmas (shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, shiftUnreflects, stepShift)
+import DHCore.Dep.StepLemmas (shiftAdjusted, shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, shiftUnreflects, stepShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -121,6 +124,8 @@ kindWk sig c g (TApp f a) ins (KApp hf ha trk) = case kindOfD sig g f hf of
                 Refl -> KApp (kindWk sig c g f ins hf) (kindWk sig c g a ins ha) (shiftKindTRK @(Succ c) trk)
 kindWk sig c g (TCast t rco) ins (KCast ht hr) =
     KCast (kindWk sig c g t ins ht) (rcoWk sig c g rco ins hr)
+kindWk sig c g (TFam _ args) ins (KFamily l ka) = case lookupVal sig l of
+    Is (MkFamilyDecl ks _ _) -> KFamily l (kargsWk sig c g args ks [] ins ka)
 kindWk sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) = case declKinds sig l of
     Is ks -> case consVal sig l of
         Is cs -> case lookupVal cs lc of
@@ -173,6 +178,17 @@ coWk _ _ _ (CoRefl _) _ CRefl = CRefl
 coWk sig c g (CoSym co) ins (CSym k) = CSym (coWk sig c g co ins k)
 coWk sig c g (CoTrans co1 co2) ins (CTrans k1 k2) = CTrans (coWk sig c g co1 ins k1) (coWk sig c g co2 ins k2)
 coWk _ _ g (CoVar _) ins (CVar l) = CVar (lookupWk g ins l)
+coWk sig c g (CoFamily _ _ ts _) ins (CFamily l li ka chosen) = case lookupVal sig l of
+    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+        Is (MkFamilyRule binds ps rhs) -> case shiftRevTys c ts of
+            Refl -> case shiftParamsListU c (revTys ts) (patternArgs Zero ps) of
+                Refl -> case shiftParamsU c (revTys ts) rhs of
+                    Refl -> case eraseShiftTys c (substParamsList (revTys ts) (patternArgs Zero ps)) of
+                        Refl -> case eraseShiftTys c (revTys ts) of
+                            Refl -> CFamily l li (kargsWk sig c g ts binds [] ins ka) (shiftSelected c rules (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) chosen)
+coWk sig c g (CoFamilyCong _ cs) ins (CFamilyCong l ds ka kb) = case lookupVal sig l of
+    Is (MkFamilyDecl ks _ _) -> case coEndsArgs sig g cs ds of
+        Is2 as bs -> CFamilyCong l (coArgsWk sig c g cs ins ds) (kargsWk sig c g as ks [] ins ka) (kargsWk sig c g bs ks [] ins kb)
 coWk sig c g (CoCon d kos) ins (CCon ks) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case shiftApplyTyArgs c (TCon d) ts1 of
         Refl -> case shiftApplyTyArgs c (TCon d) ts2 of
@@ -238,6 +254,16 @@ coWk sig c g (CoCall f kos) ins (CCall ks) = case coEndsArgs sig g kos ks of
         Refl -> case shiftCall c f ts2 of
             Refl -> CCall (coArgsWk sig c g kos ins ks)
 coWk sig c g (CoArr m c1 c2) ins (CArr km d1 d2) = CArr (kindWk sig c g m ins km) (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
+coWk sig c g (CoAllFunBody mf fc a b r) ins (CAllFunBody df kl kh) = case coEnds sig g fc df of
+    Is2 m1 m2 -> case shiftAdjusted c (RCoSub (CoAllFunFlag mf fc a b TMatchability)) r of
+        Refl ->
+            CAllFunBody
+                (coWk sig c g fc ins df)
+                (kindWk sig c g (TAll mf (KFun m1 a b) r) ins kl)
+                (kindWk sig c g (TAll mf (KFun m2 a b) (instTy (shiftTy (Succ Zero) r) (TCast (TVar Zero) (shiftRCo Zero (RCoSub (CoAllFunFlag mf fc a b TMatchability)))))) ins kh)
+coWk sig c g (CoAllIndexDom mf m dc r) ins (CAllIndexDom df kr kl kh) = case coEnds sig g dc df of
+    Is2 a1 a2 -> case shiftShiftTy (LEZero :: LE Zero c) r of
+        Refl -> CAllIndexDom (coWk sig c g dc ins df) (kindWk sig c g r ins kr) (kindWk sig c g (TAll mf (KFun m (KTy a1) KType) (shiftTy Zero r)) ins kl) (kindWk sig c g (TAll mf (KFun m (KTy a2) KType) (shiftTy Zero r)) ins kh)
 coWk sig c g (CoAllFunFlag mf fc a b r) ins (CAllFunFlag df kr kl kh) = case coEnds sig g fc df of
     Is2 m1 m2 -> case shiftShiftTy (LEZero :: LE Zero c) r of
         Refl ->
@@ -689,6 +715,8 @@ slotsOkWk sig c g (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es env ins (Slo
 slotsOkWk sig c g (SField f : slots) xs kos (e : es) env ins (SlotsField de rest) =
     case shiftParamsU c env f of
         Refl -> SlotsField (tyWk sig c g e ins de) (slotsOkWk sig c g slots xs kos es env ins rest)
+slotsOkWk sig c g (SPrimField _ : slots) xs kos (e : es) env ins (SlotsPrim de rest) =
+    SlotsPrim (tyWk sig c g e ins de) (slotsOkWk sig c g slots xs kos es env ins rest)
 slotsOkWk sig c g (SRField f : slots) xs kos (e : es) env ins (SlotsFieldR de rest) =
     case shiftParamsU c env f of
         Refl -> case shiftReflect c e of
@@ -745,6 +773,7 @@ shiftGAltTy c (SEqR (MkEqn l rt) : slots) env r =
                 Refl -> case shiftParamsU c env l of
                     Refl -> case shiftParamsU c env rt of
                         Refl -> Refl
+shiftGAltTy c (SPrimField _ : slots) env r = case shiftGAltTy c slots env r of Refl -> Refl
 shiftGAltTy c (SField f : slots) env r =
     case shiftGAltTy c slots env r of
         Refl -> case shiftParamsU c env f of

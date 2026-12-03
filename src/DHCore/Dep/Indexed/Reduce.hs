@@ -33,6 +33,7 @@ unreflect (TExists flag k b) = ETy (TExists flag k b)
 unreflect (TPi vis a b) = ETy (TPi vis a b)
 unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
 unreflect (TCoArrR t1 t2 b) = ETy (TCoArrR t1 t2 b)
+unreflect (TFam f args) = ETy (TFam f args)
 unreflect (TCon d) = ETy (TCon d)
 unreflect (TPrim p) = ETy (TPrim p)
 unreflect (TApp f a) = ETy (TApp f a)
@@ -54,6 +55,7 @@ forgetUnreflect (TExists flag k b) = Refl
 forgetUnreflect (TPi vis a b) = Refl
 forgetUnreflect (TCoArr t1 t2 b) = Refl
 forgetUnreflect (TCoArrR t1 t2 b) = Refl
+forgetUnreflect (TFam _ _) = Refl
 forgetUnreflect (TCon d) = Refl
 forgetUnreflect (TPrim p) = Refl
 forgetUnreflect (TApp f a) = Refl
@@ -95,6 +97,11 @@ typeAt :: forall {d :: Nat} {n :: Nat}. foreach (t :: Ty (Bounds d n)) -> Replac
 typeAt t = case forgetUnreflect t of
     Refl -> case termAt (unreflect t) of At value eq -> At value eq
 
+-- | Replace evidence at its original role and close its unused positions.
+evidenceAt :: forall {d :: Nat} {n :: Nat}. foreach (k :: RArg (Bounds d n)) -> ReplacementAt (Bounds d n) ('R.Repl (R.TAll (R.TTm (R.EMatch R.Unmatchable)) R.KType (R.TArr (R.TTm (R.EMatch R.Unmatchable)) (R.TVar Zero) (R.TVar Zero))) (forgetRArg k) (R.ETy (R.TAll (R.TTm (R.EMatch R.Unmatchable)) R.KType (R.TArr (R.TTm (R.EMatch R.Unmatchable)) (R.TVar Zero) (R.TVar Zero)))))
+evidenceAt k = case unitAt of
+    UnitAt u Refl -> At (O.Replacement u k (ETy u)) Refl
+
 -- | Eliminate a binder without changing the scope of its enclosing expression.
 reduceBinder :: forall {d :: Nat} {n :: Nat} sig. foreach (e :: Expr (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (forgetE e))
 reduceBinder (EApp f x) = case f of
@@ -105,10 +112,10 @@ reduceBinder (ETApp f t) = case f of
     ETLam _ body -> case typeAt t of At r eq -> Just (instantiate r body eq STBeta)
     _ -> Nothing
 reduceBinder (ECoApp f k) = case f of
-    ECoLam _ _ body -> case unitAt of UnitAt u Refl -> Just (instantiate (O.Replacement u (RANom k) (ETy u)) body Refl SCoBeta)
+    ECoLam _ _ body -> case evidenceAt (RANom k) of At value eq -> Just (instantiate value body eq SCoBeta)
     _ -> Nothing
 reduceBinder (ECoAppR f k) = case f of
-    ECoLamR _ _ body -> case unitAt of UnitAt u Refl -> Just (instantiate (O.Replacement u (RARep k) (ETy u)) body Refl SCoBetaR)
+    ECoLamR _ _ body -> case evidenceAt (RARep k) of At value eq -> Just (instantiate value body eq SCoBetaR)
     _ -> Nothing
 reduceBinder (ELet _ x body) = case termAt x of At r eq -> Just (instantiate r body eq SLet)
 reduceBinder (EFix a body) = case termAt (EFix a body) of At r eq -> Just (instantiate r body eq SFix)

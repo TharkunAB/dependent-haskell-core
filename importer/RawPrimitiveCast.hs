@@ -7,7 +7,7 @@ import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), CoSynth (..), checkClosed, checkRolesOf, coSynth, synth, wfSig)
 import DHCore.Dep.Prim (PrimTy (..), intLit)
-import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), Ty (..))
+import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), SlotTag (TagPrim), Ty (..))
 import DHCore.Dep.Typing (Entry (ECoer), HasType (TyCastRPrim, TyLam, TyLit), RCoHas (RCRefl))
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
@@ -71,17 +71,19 @@ checkCasts flags = do
                 _ -> fail "sameRep: the kernel rejected the checked Int# cast"
         _ -> fail ("sameRep: unexpected translation " ++ show (ty, out))
 
-    -- An unsupported boxed Int field must not invalidate another binding.
+    -- The boxed Int and the independent unboxed leaf both check.
     let boxedRhs = rhs (Core.App (Core.Var (dataConWorkId intDataCon)) int)
         boxedId = mkSysLocal (fsLit "boxed") boxed manyDataConTy (exprType boxedRhs)
         leafId = mkSysLocal (fsLit "leaf") top manyDataConTy (exprType reflRhs)
     case importBinds [Core.NonRec boxedId boxedRhs, Core.NonRec leafId reflRhs] of
-        Right (Imported s [Binding _ (Left err) _, Binding _ (Right expected) (Right leaf)])
-            | "value type requires a lifted representation:" `isPrefixOf` err
+        Right (Imported s [Binding _ (Right boxedTy) (Right box@(ELam _ (ECon _ _ _ [TagPrim] _ _ [ELit l]))), Binding _ (Right expected) (Right leaf)])
+            | l == intLit (-7)
+            , Just (Checked _ actualBox _) <- checkClosed s box
+            , actualBox == boxedTy
             , Just (Checked _ actual _) <- checkClosed s leaf
             , actual == expected ->
                 pure ()
-        _ -> fail "boxed: the unsupported Int field invalidated the primitive leaf"
+        _ -> fail "boxed: expected a checked strict Int field and a checked primitive leaf"
 
     -- The evidence itself is valid. Its source disagrees with the operand.
     reject "wrongOperand" "cast operand differs from the coercion source:" (rhs (Core.Cast (Core.Var outer) intRefl))

@@ -28,6 +28,7 @@ CTORS = [
     ('UCase', ['U', 'Us'], "An ordinary match."),
     ('UCaseLit', ['U', 'Keys', 'Bs', 'B'], 'A strict literal match. Each branch binds the observed literal.'),
     ('UCaseR', ['U', 'Us'], "A retained match: an alternative also gets a constant."),
+    ('UFam', ['N', 'Us'], "A saturated family application with nominal arguments."),
     ('UFix', ['B'], "A fixed point. The body binds index 0."),
 ]
 
@@ -321,6 +322,7 @@ uConSpineAcc (UNom _) _ = NoUConSpine
 uConSpineAcc (UCase _ _) _ = NoUConSpine
 uConSpineAcc (UCaseLit _ _ _ _) _ = NoUConSpine
 uConSpineAcc (UCaseR _ _) _ = NoUConSpine
+uConSpineAcc (UFam _ _) _ = NoUConSpine
 uConSpineAcc (UFix _) _ = NoUConSpine
 
 -- | Decompose an erased type-constructor spine @uConApp d as@.
@@ -385,6 +387,7 @@ substParamsU us (UNom a) = UNom (substParamsU us a)
 substParamsU us (UCase s alts) = UCase (substParamsU us s) (substParamsUs us alts)
 substParamsU us (UCaseLit s keys alts def) = UCaseLit (substParamsU us s) keys (substParamsUs (UVar Zero : shiftUs Zero us) alts) (substParamsU (UVar Zero : shiftUs Zero us) def)
 substParamsU us (UCaseR s alts) = UCaseR (substParamsU us s) (substParamsUs us alts)
+substParamsU us (UFam f args) = UFam f (substParamsUs us args)
 substParamsU us (UFix b) = UFix (substParamsU (UVar Zero : shiftUs Zero us) b)
 
 -- | 'substParamsU' on each term of a list.
@@ -431,6 +434,7 @@ shiftParamsU c us (UCaseLit s _ alts def) = case shiftParamsU c us s of
 shiftParamsU c us (UCaseR s alts) = case shiftParamsU c us s of
     Refl -> case shiftParamsUs c us alts of
         Refl -> Refl
+shiftParamsU c us (UFam _ args) = case shiftParamsUs c us args of Refl -> Refl
 shiftParamsU c us (UFix b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
@@ -476,6 +480,7 @@ substSubstParamsU c s us (UCaseLit s0 _ alts def) = case substSubstParamsU c s u
 substSubstParamsU c s us (UCaseR s0 alts) = case substSubstParamsU c s us s0 of
     Refl -> case substSubstParamsUs c s us alts of
         Refl -> Refl
+substSubstParamsU c s us (UFam _ args) = case substSubstParamsUs c s us args of Refl -> Refl
 substSubstParamsU c s us (UFix b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl

@@ -12,6 +12,7 @@ import DHCore.Dep.Typing
 import Data.Maybe (isJust)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
+import DepFunDomain (domainTests)
 
 -- H :: Type -> Type. The field of D m hides a witness of kind KFun m Type Type.
 sig :: Sig
@@ -98,44 +99,83 @@ endpointsAt c l r = case checkRCoClosed appliedSig c of
     Just (RCoChecked _ _ _ a b dc) -> l == a && r == b && rcoSize dc > 0
     Nothing -> False
 
+-- The body of the nested forall uses the binder whose function kind changes.
+nestedPoly :: Ty -> Ty
+nestedPoly m = TAll unmatchableTy (KFun m KType KType) (TApp (TVar Zero) TMatchability)
+
+nestedSchema :: Ty -> Ty
+nestedSchema m = TExists ExplicitExists KType (nestedPoly (shiftTy Zero m))
+
+nestedSig :: Sig
+nestedSig = [MkDecl [KTy TMatchability] [MkCon [SField (nestedSchema (TVar Zero))]]]
+
+nestedProof :: Co
+nestedProof =
+    let scoped = RCoSub forward
+        rhsHead = CoGReflFun (TVar Zero) (shiftRCo Zero scoped)
+        adjusted = CoAllFunBody unmatchableTy flagCo KType KType (TApp (TVar Zero) TMatchability)
+        bridge = CoAll unmatchableTy (KFun (TTm redex) KType KType) (CoApp (CoSym rhsHead) (CoRefl TMatchability))
+     in CoTrans adjusted bridge
+
+nestedPackage :: Bool
+nestedPackage =
+    let original = EFix (nestedPoly matchableTy) (EVar Zero)
+        source = EPack (nestedSchema matchableTy) TMatchability original
+        algebraic = RCoField Zero Zero [] [] [source] (RCoCon Zero [RANom flagCo])
+        target = nestedSchema (TTm redex)
+        suspended = ECastR original (RCoSub nestedProof)
+     in case (checkClosed nestedSig (ECastR source algebraic), checkClosed nestedSig (EPack target TMatchability suspended)) of
+            (Just (Checked _ l dl), Just (Checked _ r dr)) -> l == target && r == target && derivSize dl > 0 && derivSize dr > 0 && eraseTerm suspended == eraseTerm original
+            _ -> False
+
 -- | Check the two endpoints, covariance boundary and original package path.
 funFlagTests :: [(String, Bool)]
 funFlagTests =
-    [
-        ( "algebraic field and forward existential congruence have the same endpoints"
-        , case (checkRCoClosed sig fieldCo, checkRCoClosed sig (RCoExists ExplicitExists (RCoSub forward))) of
-            (Just (RCoChecked ws _ _ l r d), Just (RCoChecked _ _ _ l' r' d')) ->
-                wfSigSize ws > 0 && rcoSize d > 0 && rcoSize d' > 0 && l == l' && r == r' && l == schema matchableTy && r == schema (TTm redex)
-            _ -> False
-        )
-    ,
-        ( "original opaque cast has the target schema"
-        , case checkClosed sig (ECastR sourcePackage fieldCo) of
-            Just (Checked _ t d) -> derivSize d > 0 && t == schema (TTm redex)
-            _ -> False
-        )
-    , ("forward kind conversion recovers the target witness and payload", recovered sig flagCo)
-    ,
-        ( "applied package transport changes a nominal datatype argument"
-        , appliedTransport [MkDecl [KType] [MkCon []], MkDecl [KTy TMatchability] []] matchableTy (RCoRefl (TCon Zero)) (CoCon (Succ Zero) [flagCo])
-        )
-    , ("higher-kinded GRefl recovers both witness endpoints", endpointsAt headPath (TCon Zero) (TCast (TCon Zero) witnessPath))
-    , ("application coherence recovers both field types", endpointsAt (RCoApp headPath (CoRefl TMatchability)) (TApp (TCon Zero) TMatchability) (TApp (TCast (TCon Zero) witnessPath) TMatchability))
-    , ("an algebraic field changes the dependent existential schema", endpointsAt appliedField (appliedSchema matchableTy) (appliedSchema (TTm redex)))
-    , ("the hidden witness application rechecks with the original payload erasure", appliedTransport appliedSig (TTm redex) headPath (CoRefl TMatchability))
-    ,
-        ( "the direct cast of the source package has the target schema"
-        , case checkClosed appliedSig (ECastR appliedPackage appliedField) of
-            Just (Checked _ target de) -> derivSize de > 0 && target == appliedSchema (TTm redex)
-            _ -> False
-        )
-    , ("function-kind coherence rejects the reversed witness conversion", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (RCoSub forward))))))
-    , ("function-kind coherence rejects a lifted witness", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun TMatchability witnessPath)))))
-    , ("function-kind coherence rejects evidence without forall endpoints", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (RCoRefl TMatchability))))))
-    , ("constant-body forall accepts the changed flag", checksAt (TAll unmatchableTy (KFun (TTm redex) KType KType) TMatchability))
-    , ("constant-body forall rejects a changed kind domain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) (KTy TMatchability) KType) TMatchability)))
-    , ("constant-body forall rejects a changed kind codomain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) KType (KTy TMatchability)) TMatchability)))
-    , ("constant-body forall rejects a binder-dependent body", not (checksAt (TAll unmatchableTy (KFun (TTm redex) KType KType) (TApp (TVar Zero) TMatchability))))
-    , ("constant-body forall rejects a non-lifted body", not (isJust (checkRCoClosed sig (RCoSub (CoAllFunFlag unmatchableTy flagCo KType KType (TPrim PInt))))))
-    , ("constant-body forall rejects metadata at Type", not (isJust (checkRCoClosed sig (RCoSub (CoAllFunFlag unmatchableTy (CoRefl TMatchability) KType KType TMatchability)))))
-    ]
+    domainTests
+        ++ [
+               ( "algebraic field and forward existential congruence have the same endpoints"
+               , case (checkRCoClosed sig fieldCo, checkRCoClosed sig (RCoExists ExplicitExists (RCoSub forward))) of
+                    (Just (RCoChecked ws _ _ l r d), Just (RCoChecked _ _ _ l' r' d')) ->
+                        wfSigSize ws > 0 && rcoSize d > 0 && rcoSize d' > 0 && l == l' && r == r' && l == schema matchableTy && r == schema (TTm redex)
+                    _ -> False
+               )
+           ,
+               ( "original opaque cast has the target schema"
+               , case checkClosed sig (ECastR sourcePackage fieldCo) of
+                    Just (Checked _ t d) -> derivSize d > 0 && t == schema (TTm redex)
+                    _ -> False
+               )
+           , ("forward kind conversion recovers the target witness and payload", recovered sig flagCo)
+           ,
+               ( "applied package transport changes a nominal datatype argument"
+               , appliedTransport [MkDecl [KType] [MkCon []], MkDecl [KTy TMatchability] []] matchableTy (RCoRefl (TCon Zero)) (CoCon (Succ Zero) [flagCo])
+               )
+           , ("higher-kinded GRefl recovers both witness endpoints", endpointsAt headPath (TCon Zero) (TCast (TCon Zero) witnessPath))
+           , ("application coherence recovers both field types", endpointsAt (RCoApp headPath (CoRefl TMatchability)) (TApp (TCon Zero) TMatchability) (TApp (TCast (TCon Zero) witnessPath) TMatchability))
+           , ("an algebraic field changes the dependent existential schema", endpointsAt appliedField (appliedSchema matchableTy) (appliedSchema (TTm redex)))
+           , ("the hidden witness application rechecks with the original payload erasure", appliedTransport appliedSig (TTm redex) headPath (CoRefl TMatchability))
+           ,
+               ( "the direct cast of the source package has the target schema"
+               , case checkClosed appliedSig (ECastR appliedPackage appliedField) of
+                    Just (Checked _ target de) -> derivSize de > 0 && target == appliedSchema (TTm redex)
+                    _ -> False
+               )
+           , ("function-kind coherence rejects the reversed witness conversion", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (RCoSub forward))))))
+           , ("function-kind coherence rejects a lifted witness", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun TMatchability witnessPath)))))
+           , ("function-kind coherence rejects evidence without forall endpoints", not (isJust (checkRCoClosed appliedSig (RCoSub (CoGReflFun (TCon Zero) (RCoRefl TMatchability))))))
+           ,
+               ( "forward quantified dependent body has its two original endpoints"
+               , case checkRCoClosed nestedSig (RCoSub nestedProof) of
+                    Just (RCoChecked _ _ _ l r dc) -> l == nestedPoly matchableTy && r == nestedPoly (TTm redex) && rcoSize dc > 0
+                    _ -> False
+               )
+           , ("an algebraic package with a divergent quantified payload transports without forcing", nestedPackage)
+           , ("dependent reflexive forall rejects an unlifted body", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllFunBody unmatchableTy flagCo KType KType (TPrim PInt))))))
+           , ("dependent reflexive forall rejects a witness applied at the wrong kind", not (isJust (checkRCoClosed nestedSig (RCoSub (CoAllFunBody unmatchableTy flagCo KType KType (TApp (TVar Zero) (TTm (EMatch Matchable))))))))
+           , ("constant-body forall accepts the changed flag", checksAt (TAll unmatchableTy (KFun (TTm redex) KType KType) TMatchability))
+           , ("constant-body forall rejects a changed kind domain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) (KTy TMatchability) KType) TMatchability)))
+           , ("constant-body forall rejects a changed kind codomain", not (checksAt (TAll unmatchableTy (KFun (TTm redex) KType (KTy TMatchability)) TMatchability)))
+           , ("constant-body forall rejects a binder-dependent body", not (checksAt (TAll unmatchableTy (KFun (TTm redex) KType KType) (TApp (TVar Zero) TMatchability))))
+           , ("constant-body forall rejects a non-lifted body", not (isJust (checkRCoClosed sig (RCoSub (CoAllFunFlag unmatchableTy flagCo KType KType (TPrim PInt))))))
+           , ("constant-body forall rejects metadata at Type", not (isJust (checkRCoClosed sig (RCoSub (CoAllFunFlag unmatchableTy (CoRefl TMatchability) KType KType TMatchability)))))
+           ]

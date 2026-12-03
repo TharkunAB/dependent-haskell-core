@@ -13,6 +13,10 @@ module DHCore.Dep.Sig (
     Con (..),
     Decl (..),
     declParams (..),
+    rigidDecl (..),
+    familyRules (..),
+    familyRulesAt (..),
+    nominalParams (..),
     declKind (..),
     envTysFrom (..),
     instSlotAt (..),
@@ -37,6 +41,8 @@ module DHCore.Dep.Sig (
     lookupVal (..),
 ) where
 
+import DHCore.Dep.Family.Equation (FamilyRule)
+import DHCore.Dep.Family.Pattern (FamilyMode)
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
@@ -92,6 +98,22 @@ typing rule ties @ord@ to the telescope of the constructor.
 data Eqn = MkEqn Ty Ty
     deriving (Eq, Show)
 
+{- Note [Strict primitive constructor fields]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A strict primitive field stores a term of the fixed type TPrim p. It
+adds no declaration binder. TagPrim records its position among the
+ordinary, retained, and erased arguments. The typed and runtime
+semantics demand such fields from left to right. A constructor value
+contains a bare literal at each of these positions.
+
+The alternative receives the observed literal through a constant
+function of type TMatchability -> TPrim p. The alternative's ordinary
+lambda binds this lifted function. Reading the native pattern
+variable applies that function to EMatch Matchable. Construct the
+function only after observing the constructor. A constructor cast
+leaves this field unchanged because TPrim p contains no parameters.
+-}
+
 -- | One slot of a constructor telescope. See Note [Constructor telescopes].
 data Slot
     = -- | An existential type variable of the given kind.
@@ -101,6 +123,8 @@ data Slot
     | SEqR Eqn
     | -- | A field of the given type.
       SField Ty
+    | -- | A strict field of a fixed primitive type. See Note [Strict primitive constructor fields].
+      SPrimField PrimTy
     | {- | A retained field: of an index type @TCon d []@. It has a position
       after the slots before it, and later slot types can mention the
       field value at that position.
@@ -118,12 +142,35 @@ data Decl
       MkDecl (List Kind) (List Con)
     | -- | A newtype: the kinds of the parameters, and the representation type.
       MkNewDecl (List Kind) Ty
+    | -- | A saturated lifted family with its complete declaration-order rule list.
+      MkFamilyDecl (List Kind) FamilyMode (List FamilyRule)
     deriving (Eq, Show)
 
 -- | The parameter kinds of a declaration.
 declParams :: Decl -> List Kind
 declParams (MkDecl ks _) = ks
 declParams (MkNewDecl ks _) = ks
+declParams (MkFamilyDecl ks _ _) = ks
+
+-- | A bare constructor application can only refer to an algebraic datatype or newtype.
+rigidDecl :: Decl -> Bool
+rigidDecl (MkDecl _ _) = True
+rigidDecl (MkNewDecl _ _) = True
+rigidDecl (MkFamilyDecl _ _ _) = False
+
+-- | The nominal family table. Algebraic and newtype entries have no family equations.
+{-# NOINLINE familyRules #-}
+familyRules :: Sig -> Nat -> List FamilyRule
+familyRules [] _ = []
+familyRules (MkDecl _ _ : _) Zero = []
+familyRules (MkNewDecl _ _ : _) Zero = []
+familyRules (MkFamilyDecl _ _ rules : _) Zero = rules
+familyRules (_ : ds) (Succ i) = familyRules ds i
+
+-- | A family requires nominal evidence for each argument.
+nominalParams :: List Kind -> List Role
+nominalParams [] = []
+nominalParams (_ : ks) = RNom : nominalParams ks
 
 -- | The curried dependent kind of a type constructor from its parameter telescope.
 declKind :: List Kind -> Kind
@@ -139,6 +186,7 @@ slotOrder (SEx (KTy _) : slots) = TagTyK : slotOrder slots
 slotOrder (SEx (KFun _ _ _) : slots) = TagTyArr : slotOrder slots
 slotOrder (SEq _ : slots) = TagCo : slotOrder slots
 slotOrder (SEqR _ : slots) = TagCo : slotOrder slots
+slotOrder (SPrimField _ : slots) = TagPrim : slotOrder slots
 slotOrder (SField _ : slots) = TagTm : slotOrder slots
 slotOrder (SRField _ : slots) = TagRet : slotOrder slots
 
@@ -153,6 +201,8 @@ envTysFrom env (SEq _ : slots) xs es = envTysFrom env slots xs es
 envTysFrom env (SEqR _ : slots) xs es = envTysFrom env slots xs es
 envTysFrom env (SRField _ : slots) xs (e : es) = envTysFrom (reflect e : env) slots xs es
 envTysFrom env (SRField _ : _) _ [] = env
+envTysFrom env (SPrimField _ : slots) xs (_ : es) = envTysFrom env slots xs es
+envTysFrom env (SPrimField _ : _) _ [] = env
 envTysFrom env (SField _ : slots) xs (_ : es) = envTysFrom env slots xs es
 envTysFrom env (SField _ : _) _ [] = env
 
@@ -180,6 +230,9 @@ instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParams env r)
 instSlotAt (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParams env r)
 instSlotAt (SEq _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
 instSlotAt (SEqR _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
+instSlotAt (SPrimField _ : _) Zero _ _ _ = Nothing
+instSlotAt (SPrimField _ : slots) (Succ k) env xs (_ : es) = instSlotAt slots k env xs es
+instSlotAt (SPrimField _ : _) (Succ _) _ _ [] = Nothing
 instSlotAt (SField f : _) Zero env _ _ = Just (substParams env f)
 instSlotAt (SField _ : slots) (Succ k) env xs (_ : es) = instSlotAt slots k env xs es
 instSlotAt (SField _ : _) (Succ _) _ _ [] = Nothing
@@ -273,5 +326,13 @@ galtTy (SEq (MkEqn l rt) : slots) env r =
     TCoArr (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
 galtTy (SEqR (MkEqn l rt) : slots) env r =
     TCoArrR (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
+galtTy (SPrimField p : slots) env r = TArr (TTm (EMatch Unmatchable)) (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim p)) (galtTy slots env r)
 galtTy (SField f : slots) env r = TArr (TTm (EMatch Unmatchable)) (substParams env f) (galtTy slots env r)
 galtTy (SRField f : slots) env r = mkRetFun Required (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))
+
+-- | A signature lookup identifies the ordered equations used in nominal reduction.
+familyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> familyRules sig f :~: rules
+familyRulesAt (MkFamilyDecl _ _ _ : _) LHere = Refl
+familyRulesAt (MkDecl _ _ : rest) (LThere l) = familyRulesAt rest l
+familyRulesAt (MkNewDecl _ _ : rest) (LThere l) = familyRulesAt rest l
+familyRulesAt (MkFamilyDecl _ _ _ : rest) (LThere l) = familyRulesAt rest l

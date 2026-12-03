@@ -42,7 +42,7 @@ done
 # The closed evaluator runs the kernel while GHC compiles this module. It
 # reuses _build/O0's -dynamic-too objects without rebuilding the kernel.
 echo "=== compile-time checks ==="
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 "$ROOT/test/CompileTime.hs"
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 "$ROOT/test/CompileTime.hs" "$ROOT/test/FamilySelect.hs"
 echo "PASS CompileTime.hs"
 
 if [[ "$fast_mode" -eq 1 ]]; then
@@ -467,7 +467,7 @@ done
 # All native probes share one GHC API build and link.
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \
   -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
-"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs"
+"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs"
 
 for lvl in $(ex_opts 0 1 2); do
   primitive=$(run_dep_example "$ROOT/importer/examples/DepPrimitive.hs" "$lvl") || { echo "$primitive"; exit 1; }
@@ -494,6 +494,14 @@ for lvl in $(ex_opts 0 1 2); do
   for name in nonzero atZero unsigned selected observed; do grep -q "^OK   $name ::" <<<"$words"; done
 done
 echo "PASS DepWordIndex.hs"
+
+for lvl in $(ex_opts 0 1 2); do
+  floating=$(run_dep_example "$ROOT/importer/examples/DepFloating.hs" "$lvl") || { echo "$floating"; exit 1; }
+  echo "$floating"
+  grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$floating"
+  grep -q '^2 changed bindings rejected, 0 accepted,' <<<"$floating"
+done
+echo "PASS DepFloating.hs"
 
 for spec in 'DepMatchFlag promoted matchable unmatchable choose chosen computed otherIndex other inspect' 'DepMatchFlagClient reuse reuseComputed'; do
   read -r -a fields <<<"$spec"
@@ -525,13 +533,25 @@ for lvl in $(ex_opts 0 1 2); do
 done
 echo "PASS DepScopedMethod.hs"
 
-for lvl in $(ex_opts 0 2); do
-  report=$(run_dep_example "$ROOT/importer/examples/SourceFunCoherence.hs" "$lvl") || { echo "$report"; exit 1; }
+for lvl in $(ex_opts 0 1 2); do
+  promoted=$(run_dep_example "$ROOT/importer/examples/DepPromotedGadt.hs" "$lvl") || { echo "$promoted"; exit 1; }
+  grep -q '^3 checked, 0 failed, 0 outside the subset' <<<"$promoted" || { echo "$promoted"; exit 1; }
+  grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$promoted"
+done
+echo "PASS DepPromotedGadt.hs"
+
+for fixture in SourceFunCoherence SourceForAllBody SourceForAllCompose SourceForAllDomain; do
+ for lvl in $(ex_opts 0 2); do
+  report=$(run_dep_example "$ROOT/importer/examples/$fixture.hs" "$lvl") || { echo "$report"; exit 1; }
   grep -q '^OK   change ::' <<<"$report" || { echo "$report"; exit 1; }
   grep -q 'checked, 0 failed, 0 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
   grep -q 'changed bindings rejected, 0 accepted,' <<<"$report" || { echo "$report"; exit 1; }
 done
-echo "PASS SourceFunCoherence.hs"
+done
+echo "PASS higher-kinded coherence and the dependent forall body"
+report=$(run_dep_example "$ROOT/importer/examples/SourceForAllDomainApplied.hs" 0)
+grep -q '^SKIP change ' <<<"$report" && grep -q '^0 checked, 0 failed, 1 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
+
 
 # These workers receive primitive representational evidence through a boxed dictionary.
 for lvl in $(ex_opts 0 1 2); do
@@ -546,12 +566,66 @@ for lvl in $(ex_opts 0 1 2); do
 done
 echo "PASS representational evidence in workers and constructor telescopes"
 
+for opt in $(ex_opts 0 2); do
+  family=$("$build_dir/dhcore-import-dep" --no-eval "$("$GHC" --print-libdir)" "$build_dir/family-import-$opt" "$opt" "$ROOT/importer/examples/FamilyWitnesses.hs" both) || { echo "$family"; exit 1; }
+  echo "$family"
+  for binding in haskObject oppAtType1 oppAtType first later; do
+    grep -q "^OK   $binding ::" <<<"$family"
+  done
+  grep -q '^SKIP compatible.*earlier closed family branch has no rigid mismatch' <<<"$family"
+  grep -q '^SKIP openCompatible.*overlap' <<<"$family"
+  grep -q '^8 changed bindings rejected, 0 accepted,' <<<"$family"
+  if [[ $opt == 0 ]]; then
+    grep -q '^8 checked, 0 failed, 4 outside the subset' <<<"$family"
+  else
+    grep -q '^9 checked, 0 failed, 4 outside the subset' <<<"$family"
+  fi
+done
+for check in stuck conflict; do
+  extra=()
+  [[ $check == conflict ]] && extra=(-DCONFLICT)
+  negdir="$build_dir/family-negative-$check"
+  mkdir -p "$negdir"
+  if "$GHC" -package-env - -package base -O0 -fno-code --make -v0 -i"$ROOT/importer/examples" -outputdir "$negdir" "${extra[@]}" \
+      "$ROOT/importer/examples/FamilyCounterexamples.hs" >"$negdir/diagnostic" 2>&1; then
+    echo "FAIL FamilyCounterexamples.hs $check"
+    exit 1
+  fi
+  if [[ $check == conflict ]]; then
+    grep -q 'Conflicting family instance' "$negdir/diagnostic"
+  else
+    grep -q 'badVariable' "$negdir/diagnostic"
+    grep -q 'badFamily' "$negdir/diagnostic"
+  fi
+done
+echo "PASS saturated open and closed family equations"
+
+# Primitive field order and the three wired boxes at the normal importer entry point.
+for lvl in $(ex_opts 0 1 2); do
+  strict=$(run_dep_example "$ROOT/importer/examples/DepStrictPrimitive.hs" "$lvl") || { echo "$strict"; exit 1; }
+  wordbox=$(run_dep_example "$ROOT/importer/examples/DepStrictWord.hs" "$lvl") || { echo "$wordbox"; exit 1; }
+  if [[ $lvl == 0 ]]; then
+    grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$strict"
+    grep -Eq 'observe = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]' <<<"$strict"
+    grep -q '^3 checked, 0 failed, 0 outside the subset' <<<"$wordbox"
+    grep -Eq 'observedInteger = ECon .*\[TagPrim\].*ELit \(LInt' <<<"$strict"
+    grep -Eq 'observedCharacter = ECon .*\[TagPrim\].*ELit \(LChar' <<<"$strict"
+  else
+    grep -q '^11 checked, 0 failed, 3 outside the subset' <<<"$strict"
+    grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$wordbox"
+  fi
+  grep -Eq 'chosen = ECon .*\[TagPrim\].*ELit \(LWord' <<<"$wordbox"
+  grep -q 'changed bindings rejected, 0 accepted,' <<<"$strict"
+  grep -q 'changed bindings rejected, 0 accepted,' <<<"$wordbox"
+done
+echo "PASS strict primitive constructor fields"
+
 echo "=== DepOutside.hs at -O0 ==="
 depout=$(run_dep_example "$ROOT/importer/examples/DepOutside.hs" 0)
-if grep -q "^SKIP useTypeFam" <<<"$depout" &&
+if grep -q "^OK   useTypeFam ::" <<<"$depout" &&
   grep -q "^OK   useCoercible ::" <<<"$depout" &&
   grep -q "^OK   useCoercible: the kernel rejects the changed binding" <<<"$depout" &&
-  grep -q "^2 checked, 0 failed, 2 outside the subset" <<<"$depout"; then
+  grep -q "^4 checked, 0 failed, 0 outside the subset" <<<"$depout"; then
   echo "PASS DepOutside.hs"
 else
   echo "FAIL DepOutside.hs"
@@ -559,9 +633,6 @@ else
   exit 1
 fi
 
-if [[ "$fast_mode" -eq 0 ]]; then
-  "$ROOT/scripts/import-selfhost.sh"
-fi
 
 echo "=== negative controls ==="
 fail=0
@@ -605,4 +676,10 @@ if [[ "$fast_mode" -eq 0 && -d "$build_dir/O2/DHCore" ]]; then
   echo "PASS TyVarTrap: 0 hits"
 fi
 
-exit "$fail"
+if [[ "$fail" -ne 0 ]]; then
+  exit "$fail"
+fi
+
+if [[ "$fast_mode" -eq 0 ]]; then
+  "$ROOT/scripts/import-selfhost.sh"
+fi

@@ -38,6 +38,10 @@ module DHCore.Dep.Par (
     ParNom (..),
     ParsNom (..),
     parNomTarget (..),
+    shiftOrdered (..),
+    shiftSelected (..),
+    substSelected (..),
+    substOrdered (..),
     parNomTargets (..),
     parNomRefl (..),
     parNomRefls (..),
@@ -54,6 +58,7 @@ module DHCore.Dep.Par (
     joinNomStep (..),
     joinNomNode (..),
     joinNomCon (..),
+    joinNomFamily (..),
     joinNomLam (..),
     joinNomApp (..),
     litJoinNom (..),
@@ -145,11 +150,18 @@ import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (RolesNewAt (..), rolesNewAt)
 import DHCore.Dep.Ends (lookupNthMay, nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Erase
+import DHCore.Dep.Family.Development
+import DHCore.Dep.Family.Equation
+import DHCore.Dep.Family.Match (MatchU (..), MatchesU (..), MissU (..), MissesU (..))
+import DHCore.Dep.Family.Pattern (FamilyPat (..))
+import DHCore.Dep.Family.Redex (developAtLaw (..))
+import DHCore.Dep.Family.Select
 import DHCore.Dep.Prim (PrimLit)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Roles (rolesOfLookup)
-import DHCore.Dep.Sig (Decl (..), Is (..), Is2 (..), Lookup (..), Role (..), RoleTable, Sig, lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..))
-import DHCore.Dep.Step (Step (..))
+import DHCore.Dep.Sig (Decl (..), Is (..), Is2 (..), Lookup (..), Role (..), RoleTable, Sig, familyRules (..), lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..))
+import DHCore.Dep.Step (PrimFieldReduction (..), Step (..))
+import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), Ty (..), applyTyArgs (..), substE (..), tConApp (..), termRepl (..), unreflect (..))
 import DHCore.Dep.Typing (RoleArgs (..), RoleExpr (..), RoleExprs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
 import DHCore.Dep.Untyped
@@ -263,6 +275,7 @@ uConSpineAccSound (UNom _) _ eq = case eq of {}
 uConSpineAccSound (UCase _ _) _ eq = case eq of {}
 uConSpineAccSound (UCaseLit _ _ _ _) _ eq = case eq of {}
 uConSpineAccSound (UCaseR _ _) _ eq = case eq of {}
+uConSpineAccSound (UFam _ _) _ eq = case eq of {}
 uConSpineAccSound (UFix _) _ eq = case eq of {}
 
 -- | Soundness of 'uConSpine'.
@@ -332,6 +345,7 @@ uConSpineAccSplit (UNom _) _ eq = case eq of {}
 uConSpineAccSplit (UCase _ _) _ eq = case eq of {}
 uConSpineAccSplit (UCaseLit _ _ _ _) _ eq = case eq of {}
 uConSpineAccSplit (UCaseR _ _) _ eq = case eq of {}
+uConSpineAccSplit (UFam _ _) _ eq = case eq of {}
 uConSpineAccSplit (UFix _) _ eq = case eq of {}
 
 -- | Append an element onto a 'uConSpine'.
@@ -349,42 +363,52 @@ uConSpineSnoc f a eq = case uConSpineVal f eq of
 --------------------------------------------------------------------------------
 
 -- | Nominal parallel reduction. See Note [Two-polarity parallel reduction].
-type ParNom :: U -> U -> Type
-data ParNom a b where
-    PNVisibility :: ParNom (UVisibility l) (UVisibility l)
-    PNLit :: ParNom (ULit l) (ULit l)
-    PNVar :: ParNom (UVar x) (UVar x)
-    PNLam :: ParNom b b' -> ParNom (ULam b) (ULam b')
-    PNApp :: ParNom f f' -> ParNom a a' -> ParNom (UApp f a) (UApp f' a')
-    PNCon :: ParsNom as as' -> ParNom (UCon d i as) (UCon d i as')
-    PNNode :: ParsNom as as' -> ParNom (UNode t d as) (UNode t d as')
-    PNTyApp :: ParNom f f' -> ParNom a a' -> ParNom (UTyApp f a) (UTyApp f' a')
-    PNBind :: ParNom b b' -> ParNom (UBind b) (UBind b')
-    PNNom :: ParNom u u' -> ParNom (UNom u) (UNom u')
-    PNCase :: ParNom s s' -> ParsNom alts alts' -> ParNom (UCase s alts) (UCase s' alts')
+type ParNom :: Sig -> U -> U -> Type
+data ParNom (sig :: Sig) a b where
+    PNVisibility :: ParNom sig (UVisibility l) (UVisibility l)
+    PNLit :: ParNom sig (ULit l) (ULit l)
+    PNVar :: ParNom sig (UVar x) (UVar x)
+    PNLam :: ParNom sig b b' -> ParNom sig (ULam b) (ULam b')
+    PNApp :: ParNom sig f f' -> ParNom sig a a' -> ParNom sig (UApp f a) (UApp f' a')
+    PNCon :: ParsNom sig as as' -> ParNom sig (UCon d i as) (UCon d i as')
+    PNNode :: ParsNom sig as as' -> ParNom sig (UNode t d as) (UNode t d as')
+    PNTyApp :: ParNom sig f f' -> ParNom sig a a' -> ParNom sig (UTyApp f a) (UTyApp f' a')
+    PNBind :: ParNom sig b b' -> ParNom sig (UBind b) (UBind b')
+    PNNom :: ParNom sig u u' -> ParNom sig (UNom u) (UNom u')
+    PNCase :: ParNom sig s s' -> ParsNom sig alts alts' -> ParNom sig (UCase s alts) (UCase s' alts')
     PNCaseLit ::
-        ParNom s s' ->
-        ParsNom arms arms' ->
-        ParNom def def' ->
-        ParNom (UCaseLit s keys arms def) (UCaseLit s' keys arms' def')
+        ParNom sig s s' ->
+        ParsNom sig arms arms' ->
+        ParNom sig def def' ->
+        ParNom sig (UCaseLit s keys arms def) (UCaseLit s' keys arms' def')
     PNMatchLit ::
-        ParsNom arms arms' ->
-        ParNom def def' ->
-        ParNom (UCaseLit (ULit l) keys arms def) (substU Zero (ULit l) (branchAt (findLit l keys) arms' def'))
-    PNCaseR :: ParNom s s' -> ParsNom alts alts' -> ParNom (UCaseR s alts) (UCaseR s' alts')
-    PNFix :: ParNom b b' -> ParNom (UFix b) (UFix b')
-    PNBeta :: ParNom b b' -> ParNom a a' -> ParNom (UApp (ULam b) a) (substU Zero a' b')
-    PNMatch :: ParsNom as as' -> ParsNom alts alts' -> ParNom (UCase (UCon d i as) alts) (applyU (nthU alts' i) as')
+        ParsNom sig arms arms' ->
+        ParNom sig def def' ->
+        ParNom sig (UCaseLit (ULit l) keys arms def) (substU Zero (ULit l) (branchAt (findLit l keys) arms' def'))
+    PNCaseR :: ParNom sig s s' -> ParsNom sig alts alts' -> ParNom sig (UCaseR s alts) (UCaseR s' alts')
+    PNFamily :: ParsNom sig as bs -> ParNom sig (UFam f as) (UFam f bs)
+    PNFamilyBeta ::
+        Is (familyRules sig f) ->
+        Is rhs ->
+        Is env2 ->
+        OrderedMatch (familyRules sig f) args rhs env ->
+        ParsNom sig args args2 ->
+        OrderedMatch (familyRules sig f) args2 rhs env2 ->
+        ParNom sig (UFam f args) (substParamsU env2 (eraseTy rhs))
+    PNFix :: ParNom sig b b' -> ParNom sig (UFix b) (UFix b')
+    PNBeta :: ParNom sig b b' -> ParNom sig a a' -> ParNom sig (UApp (ULam b) a) (substU Zero a' b')
+    PNMatch :: ParsNom sig as as' -> ParsNom sig alts alts' -> ParNom sig (UCase (UCon d i as) alts) (applyU (nthU alts' i) as')
     PNMatchR ::
-        ParsNom as as' ->
-        ParsNom alts alts' ->
+        ParsNom sig as as' ->
+        ParsNom sig alts alts' ->
         ParNom
+            sig
             (UCaseR (UCon d i as) alts)
             ( UApp
                 (applyU (nthU alts' i) as')
                 (nthU [] Zero)
             )
-    PNUnroll :: ParNom b b' -> ParNom (UFix b) (substU Zero (UFix b') b')
+    PNUnroll :: ParNom sig b b' -> ParNom sig (UFix b) (substU Zero (UFix b') b')
 
 -- | Shifting the selected body gives the selection of the shifted bodies.
 shiftBranchAt ::
@@ -407,7 +431,7 @@ substBranchAt c s (Just (Succ i)) (_ : as) def = substBranchAt c s (Just i) as d
 -- | The selected bodies take a parallel step even when selection uses the default.
 parNomBranchAt ::
     foreach (i :: Maybe Nat) (as :: List U) ->
-    ParsNom as bs -> ParNom x y -> ParNom (branchAt i as x) (branchAt i bs y)
+    ParsNom sig as bs -> ParNom sig x y -> ParNom sig (branchAt i as x) (branchAt i bs y)
 parNomBranchAt Nothing _ _ p = p
 parNomBranchAt (Just _) [] PNNil p = p
 parNomBranchAt (Just Zero) (_ : _) (PNCons q _) _ = q
@@ -415,28 +439,28 @@ parNomBranchAt (Just (Succ i)) (_ : as) (PNCons _ qs) p = parNomBranchAt (Just i
 
 -- | A nominal function step keeps visibility and reduces matchability nominally.
 parNomFun ::
-    ParNom m1 m2 ->
-    ParNom a1 a2 ->
-    ParNom b1 b2 ->
-    ParNom (funNode vis m1 a1 b1) (funNode vis m2 a2 b2)
+    ParNom sig m1 m2 ->
+    ParNom sig a1 a2 ->
+    ParNom sig b1 b2 ->
+    ParNom sig (funNode vis m1 a1 b1) (funNode vis m2 a2 b2)
 parNomFun pm pa pb = PNNode (PNCons PNVisibility (PNCons (PNNom pm) (PNCons pa (PNCons (PNBind pb) PNNil))))
 
 -- | A representational function step can change the visibility class.
 parRepFun ::
     foreach (vis2 :: VisibilityClass) ->
-    ParNom m1 m2 ->
+    ParNom sig m1 m2 ->
     ParRep sig rt a1 a2 ->
     ParRep sig rt b1 b2 ->
     ParRep sig rt (funNode vis1 m1 a1 b1) (funNode vis2 m2 a2 b2)
 parRepFun vis2 pm pa pb = PRNodeSucc (PRCons (PRVisibility (Is vis2)) (PRCons (PRNom pm) (PRCons pa (PRCons (PRBind pb) PRNil))))
 
 -- | Nominal reduction preserves the visibility class at every step.
-visibilityNomStar :: ParNomStar (UVisibility a) u -> UVisibility a :~: u
+visibilityNomStar :: ParNomStar sig (UVisibility a) u -> UVisibility a :~: u
 visibilityNomStar StarRefl = Refl
 visibilityNomStar (StarStep PNVisibility rest) = visibilityNomStar rest
 
 -- | Nominally joinable visibility classes are identical.
-visibilityJoinNomEq :: JoinNom (UVisibility a) (UVisibility b) -> a :~: b
+visibilityJoinNomEq :: JoinNom sig (UVisibility a) (UVisibility b) -> a :~: b
 visibilityJoinNomEq (Rew.MkJoin x y) = case visibilityNomStar x of
     Refl -> case visibilityNomStar y of Refl -> Refl
 
@@ -445,17 +469,145 @@ visibilityJoinRep :: JoinRep sig rt (UVisibility a) (UVisibility b)
 visibilityJoinRep = Rew.MkJoin (StarStep (PRVisibility (Is VisibleClass)) StarRefl) (StarStep (PRVisibility (Is VisibleClass)) StarRefl)
 
 -- | Reflexive 'ParNom' step on the closed dummy term 'uBullet'.
-parNomReflBullet :: ParNom (nthU [] Zero) (nthU [] Zero)
+parNomReflBullet :: ParNom sig (nthU [] Zero) (nthU [] Zero)
 parNomReflBullet = parNomRefl (nthU [] Zero)
 
 -- | 'ParNom' on each term of a list.
-type ParsNom :: List U -> List U -> Type
-data ParsNom as bs where
-    PNNil :: ParsNom [] []
-    PNCons :: ParNom a b -> ParsNom as bs -> ParsNom (a : as) (b : bs)
+type ParsNom :: Sig -> List U -> List U -> Type
+data ParsNom (sig :: Sig) as bs where
+    PNNil :: ParsNom sig [] []
+    PNCons :: ParNom sig a b -> ParsNom sig as bs -> ParsNom sig (a : as) (b : bs)
+
+-- | A parallel step of a curried nominal application.
+type AppliedNom :: Sig -> U -> List U -> U -> Type
+data AppliedNom sig f args target where
+    AppliedNom :: Is f' -> Is args' -> ParNom sig f f' -> ParsNom sig args args' -> AppliedNom sig f args (applyTyU f' args')
+
+-- | Recover the head and argument steps at a curried application.
+appliedNom :: foreach (f :: U) (args :: List U) -> ParNom sig (applyTyU f args) target -> AppliedNom sig f args target
+appliedNom f [] p = case parNomTarget f p of
+    Is f' -> AppliedNom (Is f') (Is []) p PNNil
+appliedNom f (a : args) p = case appliedNom (UTyApp f a) args p of
+    AppliedNom (Is fa) (Is bs) step rest -> case step of
+        PNTyApp pf pa -> case fa of
+            UTyApp f' b -> AppliedNom (Is f') (Is (b : bs)) pf (PNCons pa rest)
+
+-- | A nominal data head persists and its arguments step nominally.
+type NominalSpine :: Sig -> Nat -> List U -> U -> Type
+data NominalSpine sig d args target where
+    NominalSpine :: Is args' -> uConSpine target :~: IsUConSpine d args' -> ParsNom sig args args' -> NominalSpine sig d args target
+
+nominalSpine :: foreach (u :: U) -> uConSpine u :~: IsUConSpine d args -> ParNom sig u b -> NominalSpine sig d args b
+nominalSpine u eq step = case uConSpineVal u eq of
+    Is2 d args -> case uConSpineSound u eq of
+        Refl -> case appliedNom (UNode Zero d []) args step of
+            AppliedNom _ (Is bs) (PNNode PNNil) rest -> NominalSpine (Is bs) (uConSpineConApp d bs) rest
+
+-- | A selected clause still matches after the arguments and suffix step.
+type MatchedStep :: Sig -> List U -> (List U -> Type) -> Type
+data MatchedStep sig env proof where
+    MatchedStep :: Is next -> proof next -> ParsNom sig env next -> MatchedStep sig env proof
+
+stepFamilyMatch ::
+    foreach (p :: FamilyPat) (u :: U) (suffix :: List U) ->
+    MatchU p u suf env -> ParNom sig u v -> ParsNom sig suf suffix -> MatchedStep sig env (MatchU p v suffix)
+stepFamilyMatch Capture u suffix MatchCapture uv tailStep = case parNomTarget u uv of
+    Is v -> MatchedStep (Is (v : suffix)) MatchCapture (PNCons uv tailStep)
+stepFamilyMatch (Constructor _ ps) u suffix (MatchCon (Is args) eq matches) uv tailStep = case nominalSpine u eq uv of
+    NominalSpine (Is bs) target psStep -> case stepFamilyMatches ps args suffix matches psStep tailStep of
+        MatchedStep env match step -> MatchedStep env (MatchCon (Is bs) target match) step
+
+stepFamilyMatches ::
+    foreach (ps :: List FamilyPat) (us :: List U) (suffix :: List U) ->
+    MatchesU ps us suf env -> ParsNom sig us vs -> ParsNom sig suf suffix -> MatchedStep sig env (MatchesU ps vs suffix)
+stepFamilyMatches [] [] suffix MatchNil PNNil tailStep = MatchedStep (Is suffix) MatchNil tailStep
+stepFamilyMatches (p : ps) (u : us) suffix (MatchCons _ headMatch tailMatch) (PNCons uv rest) tailStep =
+    case stepFamilyMatches ps us suffix tailMatch rest tailStep of
+        MatchedStep (Is mid) nextTail midStep -> case stepFamilyMatch p u mid headMatch uv midStep of
+            MatchedStep env nextHead envStep -> MatchedStep env (MatchCons (Is mid) nextHead nextTail) envStep
+
+-- | A verified constructor mismatch persists under nominal reduction.
+stepFamilyMiss :: foreach (p :: FamilyPat) (u :: U) -> MissU p u -> ParNom sig u v -> MissU p v
+stepFamilyMiss (Constructor _ _) u (MissHead _ eq neq) uv = case nominalSpine u eq uv of
+    NominalSpine args next _ -> MissHead args next neq
+stepFamilyMiss (Constructor _ ps) u (MissBelow (Is args) eq miss) uv = case nominalSpine u eq uv of
+    NominalSpine nextArgs next rest -> MissBelow nextArgs next (stepFamilyMisses ps args miss rest)
+
+stepFamilyMisses :: foreach (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> ParsNom sig us vs -> MissesU ps vs
+stepFamilyMisses (p : _) (u : _) (MissHere miss) (PNCons step _) = MissHere (stepFamilyMiss p u miss step)
+stepFamilyMisses (_ : ps) (_ : us) (MissThere miss) (PNCons _ rest) = MissThere (stepFamilyMisses ps us miss rest)
+
+-- | Shifting all arguments and captures preserves a match.
+shiftFamilyMatch :: foreach (c :: Nat) (p :: FamilyPat) (u :: U) -> MatchU p u suf env -> MatchU p (shiftU c u) (shiftUs c suf) (shiftUs c env)
+shiftFamilyMatch c Capture _ MatchCapture = MatchCapture
+shiftFamilyMatch c (Constructor _ ps) u (MatchCon (Is as) eq mp) =
+    MatchCon (Is (shiftUs c as)) (shiftUConSpine c u eq) (shiftFamilyMatches c ps as mp)
+
+shiftFamilyMatches :: foreach (c :: Nat) (ps :: List FamilyPat) (us :: List U) -> MatchesU ps us suf env -> MatchesU ps (shiftUs c us) (shiftUs c suf) (shiftUs c env)
+shiftFamilyMatches c [] [] MatchNil = MatchNil
+shiftFamilyMatches c (p : ps) (u : us) (MatchCons (Is mid) m ms) =
+    MatchCons (Is (shiftUs c mid)) (shiftFamilyMatch c p u m) (shiftFamilyMatches c ps us ms)
+
+shiftFamilyMiss :: foreach (c :: Nat) (p :: FamilyPat) (u :: U) -> MissU p u -> MissU p (shiftU c u)
+shiftFamilyMiss c (Constructor _ _) u (MissHead (Is as) eq neq) =
+    MissHead (Is (shiftUs c as)) (shiftUConSpine c u eq) neq
+shiftFamilyMiss c (Constructor _ ps) u (MissBelow (Is as) eq miss) =
+    MissBelow (Is (shiftUs c as)) (shiftUConSpine c u eq) (shiftFamilyMisses c ps as miss)
+
+shiftFamilyMisses :: foreach (c :: Nat) (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> MissesU ps (shiftUs c us)
+shiftFamilyMisses c (p : _) (u : _) (MissHere m) = MissHere (shiftFamilyMiss c p u m)
+shiftFamilyMisses c (_ : ps) (_ : us) (MissThere m) = MissThere (shiftFamilyMisses c ps us m)
+
+-- | Substituting all arguments and captures preserves a match.
+substFamilyMatch :: foreach (c :: Nat) (s :: U) (p :: FamilyPat) (u :: U) -> MatchU p u suf env -> MatchU p (substU c s u) (substUs c s suf) (substUs c s env)
+substFamilyMatch c s Capture _ MatchCapture = MatchCapture
+substFamilyMatch c s (Constructor _ ps) u (MatchCon (Is as) eq mp) =
+    MatchCon (Is (substUs c s as)) (substUConSpine c s u eq) (substFamilyMatches c s ps as mp)
+
+substFamilyMatches :: foreach (c :: Nat) (s :: U) (ps :: List FamilyPat) (us :: List U) -> MatchesU ps us suf env -> MatchesU ps (substUs c s us) (substUs c s suf) (substUs c s env)
+substFamilyMatches c s [] [] MatchNil = MatchNil
+substFamilyMatches c s (p : ps) (u : us) (MatchCons (Is mid) m ms) =
+    MatchCons (Is (substUs c s mid)) (substFamilyMatch c s p u m) (substFamilyMatches c s ps us ms)
+
+substFamilyMiss :: foreach (c :: Nat) (s :: U) (p :: FamilyPat) (u :: U) -> MissU p u -> MissU p (substU c s u)
+substFamilyMiss c s (Constructor _ _) u (MissHead (Is as) eq neq) =
+    MissHead (Is (substUs c s as)) (substUConSpine c s u eq) neq
+substFamilyMiss c s (Constructor _ ps) u (MissBelow (Is as) eq miss) =
+    MissBelow (Is (substUs c s as)) (substUConSpine c s u eq) (substFamilyMisses c s ps as miss)
+
+substFamilyMisses :: foreach (c :: Nat) (s :: U) (ps :: List FamilyPat) (us :: List U) -> MissesU ps us -> MissesU ps (substUs c s us)
+substFamilyMisses c s (p : _) (u : _) (MissHere m) = MissHere (substFamilyMiss c s p u m)
+substFamilyMisses c s (_ : ps) (_ : us) (MissThere m) = MissThere (substFamilyMisses c s ps us m)
+
+-- | Transport priority evidence and the selected capture environment along the arguments.
+stepOrdered :: foreach (rules :: List FamilyRule) (us :: List U) -> OrderedMatch rules us rhs env -> ParsNom sig us vs -> MatchedStep sig env (OrderedMatch rules vs rhs)
+stepOrdered (MkFamilyRule _ ps _ : _) us (MatchHere m) steps = case stepFamilyMatches ps us [] m steps PNNil of
+    MatchedStep env chosen caps -> MatchedStep env (MatchHere chosen) caps
+stepOrdered (MkFamilyRule _ ps _ : rs) us (SkipMiss miss chosen) steps = case stepOrdered rs us chosen steps of
+    MatchedStep env kept caps -> MatchedStep env (SkipMiss (stepFamilyMisses ps us miss steps) kept) caps
+
+-- | Keep the requested branch index across a context extension.
+shiftSelected :: foreach (c :: Nat) (rules :: List FamilyRule) (us :: List U) -> SelectedAt rules i us rhs env -> SelectedAt rules i (shiftUs c us) rhs (shiftUs c env)
+shiftSelected c (MkFamilyRule _ ps _ : _) us (AtFirst m) = AtFirst (shiftFamilyMatches c ps us m)
+shiftSelected c (MkFamilyRule _ ps _ : rs) us (AtLater m rest) = AtLater (shiftFamilyMisses c ps us m) (shiftSelected c rs us rest)
+
+-- | A substitution preserves evidence for exactly the requested branch.
+substSelected :: foreach (c :: Nat) (v :: U) (rules :: List FamilyRule) (us :: List U) -> SelectedAt rules i us rhs env -> SelectedAt rules i (substUs c v us) rhs (substUs c v env)
+substSelected c v (MkFamilyRule _ ps _ : _) us (AtFirst m) = AtFirst (substFamilyMatches c v ps us m)
+substSelected c v (MkFamilyRule _ ps _ : rs) us (AtLater m rest) = AtLater (substFamilyMisses c v ps us m) (substSelected c v rs us rest)
+
+-- | Scope extension preserves a selected equation.
+shiftOrdered :: foreach (c :: Nat) (rules :: List FamilyRule) (us :: List U) -> OrderedMatch rules us rhs env -> OrderedMatch rules (shiftUs c us) rhs (shiftUs c env)
+shiftOrdered c (MkFamilyRule _ ps _ : _) us (MatchHere m) = MatchHere (shiftFamilyMatches c ps us m)
+shiftOrdered c (MkFamilyRule _ ps _ : rs) us (SkipMiss m chosen) = SkipMiss (shiftFamilyMisses c ps us m) (shiftOrdered c rs us chosen)
+
+-- | A substitution cannot invalidate the exclusion of an earlier equation.
+substOrdered :: foreach (c :: Nat) (s :: U) (rules :: List FamilyRule) (us :: List U) -> OrderedMatch rules us rhs env -> OrderedMatch rules (substUs c s us) rhs (substUs c s env)
+substOrdered c s (MkFamilyRule _ ps _ : _) us (MatchHere m) = MatchHere (substFamilyMatches c s ps us m)
+substOrdered c s (MkFamilyRule _ ps _ : rs) us (SkipMiss m chosen) = SkipMiss (substFamilyMisses c s ps us m) (substOrdered c s rs us chosen)
 
 -- | The target of a nominal parallel reduction.
-parNomTarget :: foreach (a :: U) -> ParNom a b -> Is b
+parNomTarget :: foreach (a :: U) -> ParNom sig a b -> Is b
 parNomTarget a p = case p of
     PNVisibility -> case a of
         UVisibility l -> Is (UVisibility l)
@@ -503,6 +655,9 @@ parNomTarget a p = case p of
         UCaseR s alts -> case parNomTarget s ps of
             Is s' -> case parNomTargets alts palts of
                 Is alts' -> Is (UCaseR s' alts')
+    PNFamily ps -> case a of
+        UFam f as -> case parNomTargets as ps of Is bs -> Is (UFam f bs)
+    PNFamilyBeta _ (Is rhs) (Is env2) _ _ _ -> Is (substParamsU env2 (eraseTy rhs))
     PNFix pb -> case a of
         UFix b -> case parNomTarget b pb of
             Is b' -> Is (UFix b')
@@ -528,14 +683,14 @@ parNomTarget a p = case p of
             Is b' -> Is (substU Zero (UFix b') b')
 
 -- | 'parNomTarget' on a list.
-parNomTargets :: foreach (as :: List U) -> ParsNom as bs -> Is bs
+parNomTargets :: foreach (as :: List U) -> ParsNom sig as bs -> Is bs
 parNomTargets [] PNNil = Is []
 parNomTargets (a : as) (PNCons p ps) = case parNomTarget a p of
     Is b -> case parNomTargets as ps of
         Is bs -> Is (b : bs)
 
 -- | Every term reduces to itself under 'ParNom'.
-parNomRefl :: foreach (a :: U) -> ParNom a a
+parNomRefl :: foreach (a :: U) -> ParNom sig a a
 parNomRefl (UVisibility _) = PNVisibility
 parNomRefl (ULit _) = PNLit
 parNomRefl (UVar _) = PNVar
@@ -549,31 +704,32 @@ parNomRefl (UNom u) = PNNom (parNomRefl u)
 parNomRefl (UCase s alts) = PNCase (parNomRefl s) (parNomRefls alts)
 parNomRefl (UCaseLit s _ as def) = PNCaseLit (parNomRefl s) (parNomRefls as) (parNomRefl def)
 parNomRefl (UCaseR s alts) = PNCaseR (parNomRefl s) (parNomRefls alts)
+parNomRefl (UFam _ as) = PNFamily (parNomRefls as)
 parNomRefl (UFix b) = PNFix (parNomRefl b)
 
 -- | 'parNomRefl' on a list.
-parNomRefls :: foreach (as :: List U) -> ParsNom as as
+parNomRefls :: foreach (as :: List U) -> ParsNom sig as as
 parNomRefls [] = PNNil
 parNomRefls (a : as) = PNCons (parNomRefl a) (parNomRefls as)
 
 -- | Nominal reductions of a function and its arguments.
-parNomApply :: ParNom f f' -> ParsNom as as' -> ParNom (applyU f as) (applyU f' as')
+parNomApply :: ParNom sig f f' -> ParsNom sig as as' -> ParNom sig (applyU f as) (applyU f' as')
 parNomApply pf PNNil = pf
 parNomApply pf (PNCons p ps) = parNomApply (PNApp pf p) ps
 
 -- | Nominal reductions of a type constructor head and its curried arguments.
-parNomApplyTy :: ParNom f f' -> ParsNom as as' -> ParNom (applyTyU f as) (applyTyU f' as')
+parNomApplyTy :: ParNom sig f f' -> ParsNom sig as as' -> ParNom sig (applyTyU f as) (applyTyU f' as')
 parNomApplyTy pf PNNil = pf
 parNomApplyTy pf (PNCons p ps) = parNomApplyTy (PNTyApp pf p) ps
 
 -- | Nominal reduction at a position of a list.
-parNomNth :: ParsNom alts alts' -> foreach (i :: Nat) -> ParNom (nthU alts i) (nthU alts' i)
+parNomNth :: ParsNom sig alts alts' -> foreach (i :: Nat) -> ParNom sig (nthU alts i) (nthU alts' i)
 parNomNth PNNil _ = parNomReflBullet
 parNomNth (PNCons p _) Zero = p
 parNomNth (PNCons _ ps) (Succ i) = parNomNth ps i
 
 -- | Shifting preserves 'ParNom'.
-parNomShift :: foreach (c :: Nat) (a :: U) -> ParNom a b -> ParNom (shiftU c a) (shiftU c b)
+parNomShift :: foreach (c :: Nat) (a :: U) -> ParNom sig a b -> ParNom sig (shiftU c a) (shiftU c b)
 parNomShift c a p = case p of
     PNVisibility -> case a of
         UVisibility _ -> PNVisibility
@@ -607,6 +763,12 @@ parNomShift c a p = case p of
                         Refl -> PNMatchLit (parNomShifts (Succ c) as pa) (parNomShift (Succ c) def pd)
     PNCaseR ps palts -> case a of
         UCaseR s alts -> PNCaseR (parNomShift c s ps) (parNomShifts c alts palts)
+    PNFamily ps -> case a of
+        UFam _ as -> PNFamily (parNomShifts c as ps)
+    PNFamilyBeta (Is rules) (Is rhs) (Is env2) chosen steps chosen2 -> case a of
+        UFam _ args -> case parNomTargets args steps of
+            Is args2 -> case shiftParamsU c env2 (eraseTy rhs) of
+                Refl -> PNFamilyBeta (Is rules) (Is rhs) (Is (shiftUs c env2)) (shiftOrdered c rules args chosen) (parNomShifts c args steps) (shiftOrdered c rules args2 chosen2)
     PNFix pb -> case a of
         UFix b -> PNFix (parNomShift (Succ c) b pb)
     PNBeta pb pa -> case a of
@@ -632,12 +794,12 @@ parNomShift c a p = case p of
                 Refl -> PNUnroll (parNomShift (Succ c) b pb)
 
 -- | 'parNomShift' on a list.
-parNomShifts :: foreach (c :: Nat) (as :: List U) -> ParsNom as bs -> ParsNom (shiftUs c as) (shiftUs c bs)
+parNomShifts :: foreach (c :: Nat) (as :: List U) -> ParsNom sig as bs -> ParsNom sig (shiftUs c as) (shiftUs c bs)
 parNomShifts _ [] PNNil = PNNil
 parNomShifts c (a : as) (PNCons p ps) = PNCons (parNomShift c a p) (parNomShifts c as ps)
 
 -- | Parallel substitution for 'ParNom'.
-parNomSubst :: foreach (c :: Nat) (s :: U) -> ParNom s s' -> foreach (a :: U) -> ParNom a a' -> ParNom (substU c s a) (substU c s' a')
+parNomSubst :: foreach (c :: Nat) (s :: U) -> ParNom sig s s' -> foreach (a :: U) -> ParNom sig a a' -> ParNom sig (substU c s a) (substU c s' a')
 parNomSubst c s ps a p = case p of
     PNVisibility -> case a of
         UVisibility _ -> PNVisibility
@@ -676,6 +838,13 @@ parNomSubst c s ps a p = case p of
                                  in PNMatchLit (parNomSubsts (Succ c) (shiftU Zero s) ps' as pa) (parNomSubst (Succ c) (shiftU Zero s) ps' def pd)
     PNCaseR p0 palts -> case a of
         UCaseR s0 alts -> PNCaseR (parNomSubst c s ps s0 p0) (parNomSubsts c s ps alts palts)
+    PNFamily steps -> case a of
+        UFam _ as -> PNFamily (parNomSubsts c s ps as steps)
+    PNFamilyBeta (Is rules) (Is rhs) (Is env2) chosen steps chosen2 -> case a of
+        UFam _ args -> case parNomTarget s ps of
+            Is s2 -> case parNomTargets args steps of
+                Is args2 -> case substSubstParamsU c s2 env2 (eraseTy rhs) of
+                    Refl -> PNFamilyBeta (Is rules) (Is rhs) (Is (substUs c s2 env2)) (substOrdered c s rules args chosen) (parNomSubsts c s ps args steps) (substOrdered c s2 rules args2 chosen2)
     PNFix pb -> case a of
         UFix b -> PNFix (parNomSubst (Succ c) (shiftU Zero s) (parNomShift Zero s ps) b pb)
     PNBeta pb pa -> case a of
@@ -705,21 +874,21 @@ parNomSubst c s ps a p = case p of
                     Refl -> PNUnroll (parNomSubst (Succ c) (shiftU Zero s) (parNomShift Zero s ps) b pb)
 
 -- | The variable case of 'parNomSubst'.
-parNomVar :: foreach (s :: U) -> ParNom s s' -> foreach (m :: Maybe Nat) -> ParNom (substVarU s m) (substVarU s' m)
+parNomVar :: foreach (s :: U) -> ParNom sig s s' -> foreach (m :: Maybe Nat) -> ParNom sig (substVarU s m) (substVarU s' m)
 parNomVar _ ps Nothing = ps
 parNomVar _ _ (Just _) = PNVar
 
 -- | 'parNomSubst' on a list.
-parNomSubsts :: foreach (c :: Nat) (s :: U) -> ParNom s s' -> foreach (as :: List U) -> ParsNom as as' -> ParsNom (substUs c s as) (substUs c s' as')
+parNomSubsts :: foreach (c :: Nat) (s :: U) -> ParNom sig s s' -> foreach (as :: List U) -> ParsNom sig as as' -> ParsNom sig (substUs c s as) (substUs c s' as')
 parNomSubsts _ _ _ [] PNNil = PNNil
 parNomSubsts c s ps (a : as) (PNCons p pas) = PNCons (parNomSubst c s ps a p) (parNomSubsts c s ps as pas)
 
 -- | Nominal parallel reductions of parameter arguments lift through 'substParamsU'.
 parNomSubstParamsU ::
     foreach (as :: List U) ->
-    ParsNom as bs ->
+    ParsNom sig as bs ->
     foreach (u :: U) ->
-    ParNom (substParamsU as u) (substParamsU bs u)
+    ParNom sig (substParamsU as u) (substParamsU bs u)
 parNomSubstParamsU _ _ (UVisibility _) = PNVisibility
 parNomSubstParamsU _ _ (ULit _) = PNLit
 parNomSubstParamsU _ pas (UVar x) = parNomNth pas x
@@ -736,176 +905,101 @@ parNomSubstParamsU as pas (UCaseLit e _ arms def) =
         pbs = PNCons PNVar (parNomShifts Zero as pas)
      in PNCaseLit (parNomSubstParamsU as pas e) (parNomSubstParamsUs bs pbs arms) (parNomSubstParamsU bs pbs def)
 parNomSubstParamsU as pas (UCaseR s alts) = PNCaseR (parNomSubstParamsU as pas s) (parNomSubstParamsUs as pas alts)
+parNomSubstParamsU as pas (UFam _ args) = PNFamily (parNomSubstParamsUs as pas args)
 parNomSubstParamsU as pas (UFix b) = PNFix (parNomSubstParamsU (UVar Zero : shiftUs Zero as) (PNCons PNVar (parNomShifts Zero as pas)) b)
 
 -- | 'parNomSubstParamsU' on a list.
 parNomSubstParamsUs ::
     foreach (as :: List U) ->
-    ParsNom as bs ->
+    ParsNom sig as bs ->
     foreach (us :: List U) ->
-    ParsNom (substParamsUs as us) (substParamsUs bs us)
+    ParsNom sig (substParamsUs as us) (substParamsUs bs us)
 parNomSubstParamsUs _ _ [] = PNNil
 parNomSubstParamsUs as pas (u : us) = PNCons (parNomSubstParamsU as pas u) (parNomSubstParamsUs as pas us)
 
--- | Complete development for 'ParNom'.
-devNom :: U -> U
-devNom (UVisibility l) = UVisibility l
-devNom (ULit l) = ULit l
-devNom (UVar x) = UVar x
-devNom (ULam b) = ULam (devNom b)
-devNom (UApp f a) = devNomApp f (devNom a)
-devNom (UCon d i as) = UCon d i (devsNom as)
-devNom (UNode t d as) = UNode t d (devsNom as)
-devNom (UTyApp f a) = UTyApp (devNom f) (devNom a)
-devNom (UBind b) = UBind (devNom b)
-devNom (UNom u) = UNom (devNom u)
-devNom (UCase s alts) = devNomCase s (devsNom alts)
-devNom (UCaseLit e keys arms def) = devNomCaseLit e keys (devsNom arms) (devNom def)
-devNom (UCaseR s alts) = devNomCaseR s (devsNom alts)
-devNom (UFix b) = substU Zero (UFix (devNom b)) (devNom b)
-
--- | 'devNom' of an application.
-devNomApp :: U -> U -> U
-devNomApp (ULam b) a' = substU Zero a' (devNom b)
-devNomApp (UVisibility l) a' = UApp (UVisibility l) a'
-devNomApp (ULit l) a' = UApp (ULit l) a'
-devNomApp (UVar x) a' = UApp (UVar x) a'
-devNomApp (UApp f g) a' = UApp (devNom (UApp f g)) a'
-devNomApp (UCon d i as) a' = UApp (UCon d i (devsNom as)) a'
-devNomApp (UNode t d as) a' = UApp (UNode t d (devsNom as)) a'
-devNomApp (UTyApp f g) a' = UApp (UTyApp (devNom f) (devNom g)) a'
-devNomApp (UBind b) a' = UApp (UBind (devNom b)) a'
-devNomApp (UNom u) a' = UApp (UNom (devNom u)) a'
-devNomApp (UCase s alts) a' = UApp (devNom (UCase s alts)) a'
-devNomApp (UCaseLit s alts ks df) a' = UApp (devNom (UCaseLit s alts ks df)) a'
-devNomApp (UCaseR s alts) a' = UApp (devNom (UCaseR s alts)) a'
-devNomApp (UFix b) a' = UApp (devNom (UFix b)) a'
-
--- | 'devNom' of a match.
-devNomCase :: U -> List U -> U
-devNomCase (UCon _ i as) alts' = applyU (nthU alts' i) (devsNom as)
-devNomCase (UVisibility l) alts' = UCase (UVisibility l) alts'
-devNomCase (ULit l) alts' = UCase (ULit l) alts'
-devNomCase (UVar x) alts' = UCase (UVar x) alts'
-devNomCase (ULam b) alts' = UCase (ULam (devNom b)) alts'
-devNomCase (UApp f a) alts' = UCase (devNom (UApp f a)) alts'
-devNomCase (UNode t d as) alts' = UCase (UNode t d (devsNom as)) alts'
-devNomCase (UTyApp f a) alts' = UCase (UTyApp (devNom f) (devNom a)) alts'
-devNomCase (UBind b) alts' = UCase (UBind (devNom b)) alts'
-devNomCase (UNom u) alts' = UCase (UNom (devNom u)) alts'
-devNomCase (UCase s alts) alts' = UCase (devNom (UCase s alts)) alts'
-devNomCase (UCaseLit s alts ks df) alts' = UCase (devNom (UCaseLit s alts ks df)) alts'
-devNomCase (UCaseR s alts) alts' = UCase (devNom (UCaseR s alts)) alts'
-devNomCase (UFix b) alts' = UCase (devNom (UFix b)) alts'
-
--- | Develop all visible redexes of a literal case.
-devNomCaseLit :: U -> List PrimLit -> List U -> U -> U
-devNomCaseLit (UVisibility v) keys arms def = UCaseLit (UVisibility v) keys arms def
-devNomCaseLit (ULit l) keys arms def = substU Zero (ULit l) (branchAt (findLit l keys) arms def)
-devNomCaseLit (UVar x) keys arms def = UCaseLit (devNom (UVar x)) keys arms def
-devNomCaseLit (ULam b) keys arms def = UCaseLit (devNom (ULam b)) keys arms def
-devNomCaseLit (UApp f a) keys arms def = UCaseLit (devNom (UApp f a)) keys arms def
-devNomCaseLit (UCon d i as) keys arms def = UCaseLit (devNom (UCon d i as)) keys arms def
-devNomCaseLit (UNode t d as) keys arms def = UCaseLit (devNom (UNode t d as)) keys arms def
-devNomCaseLit (UTyApp f a) keys arms def = UCaseLit (devNom (UTyApp f a)) keys arms def
-devNomCaseLit (UBind b) keys arms def = UCaseLit (devNom (UBind b)) keys arms def
-devNomCaseLit (UNom u) keys arms def = UCaseLit (devNom (UNom u)) keys arms def
-devNomCaseLit (UCase s as) keys arms def = UCaseLit (devNom (UCase s as)) keys arms def
-devNomCaseLit (UCaseR s as) keys arms def = UCaseLit (devNom (UCaseR s as)) keys arms def
-devNomCaseLit (UCaseLit s ks as df) keys arms def = UCaseLit (devNom (UCaseLit s ks as df)) keys arms def
-devNomCaseLit (UFix b) keys arms def = UCaseLit (devNom (UFix b)) keys arms def
-
--- | 'devNom' of a retained match.
-devNomCaseR :: U -> List U -> U
-devNomCaseR (UCon _ i as) alts' =
-    UApp
-        (applyU (nthU alts' i) (devsNom as))
-        (nthU [] Zero)
-devNomCaseR (UVisibility l) alts' = UCaseR (UVisibility l) alts'
-devNomCaseR (ULit l) alts' = UCaseR (ULit l) alts'
-devNomCaseR (UVar x) alts' = UCaseR (UVar x) alts'
-devNomCaseR (ULam b) alts' = UCaseR (ULam (devNom b)) alts'
-devNomCaseR (UApp f a) alts' = UCaseR (devNom (UApp f a)) alts'
-devNomCaseR (UNode t d as) alts' = UCaseR (UNode t d (devsNom as)) alts'
-devNomCaseR (UTyApp f a) alts' = UCaseR (UTyApp (devNom f) (devNom a)) alts'
-devNomCaseR (UBind b) alts' = UCaseR (UBind (devNom b)) alts'
-devNomCaseR (UNom u) alts' = UCaseR (UNom (devNom u)) alts'
-devNomCaseR (UCase s alts) alts' = UCaseR (devNom (UCase s alts)) alts'
-devNomCaseR (UCaseLit s alts ks df) alts' = UCaseR (devNom (UCaseLit s alts ks df)) alts'
-devNomCaseR (UCaseR s alts) alts' = UCaseR (devNom (UCaseR s alts)) alts'
-devNomCaseR (UFix b) alts' = UCaseR (devNom (UFix b)) alts'
-
--- | 'devNom' on a list.
-devsNom :: List U -> List U
-devsNom [] = []
-devsNom (a : as) = devNom a : devsNom as
-
 -- | Triangle property for 'ParNom'.
-triangleNom :: foreach (a :: U) -> ParNom a b -> ParNom b (devNom a)
-triangleNom (UVisibility _) PNVisibility = PNVisibility
-triangleNom (ULit _) PNLit = PNLit
-triangleNom (UVar _) PNVar = PNVar
-triangleNom (ULam b) (PNLam p) = PNLam (triangleNom b p)
-triangleNom (UApp f a) p = triangleNomApp f a p
-triangleNom (UCon _ _ as) (PNCon ps) = PNCon (trianglesNom as ps)
-triangleNom (UNode _ _ as) (PNNode ps) = PNNode (trianglesNom as ps)
-triangleNom (UTyApp f a) (PNTyApp pf pa) = PNTyApp (triangleNom f pf) (triangleNom a pa)
-triangleNom (UBind b) (PNBind p) = PNBind (triangleNom b p)
-triangleNom (UNom u) (PNNom p) = PNNom (triangleNom u p)
-triangleNom (UCase s alts) p = triangleNomCase s alts p
-triangleNom (UCaseLit e keys arms def) p = triangleNomCaseLit e keys arms def p
-triangleNom (UCaseR s alts) p = triangleNomCaseR s alts p
-triangleNom (UFix b) (PNFix p) = PNUnroll (triangleNom b p)
-triangleNom (UFix b) (PNUnroll p) = case parNomTarget b p of
-    Is b' -> parNomSubst Zero (UFix b') (PNFix (triangleNom b p)) b' (triangleNom b p)
+triangleNom :: foreach (sig :: Sig) -> foreach (a :: U) -> ParNom sig a b -> ParNom sig b (devNom sig a)
+triangleNom sig (UVisibility _) PNVisibility = PNVisibility
+triangleNom sig (ULit _) PNLit = PNLit
+triangleNom sig (UVar _) PNVar = PNVar
+triangleNom sig (ULam b) (PNLam p) = PNLam (triangleNom sig b p)
+triangleNom sig (UApp f a) p = triangleNomApp sig f a p
+triangleNom sig (UCon _ _ as) (PNCon ps) = PNCon (trianglesNom sig as ps)
+triangleNom sig (UNode _ _ as) (PNNode ps) = PNNode (trianglesNom sig as ps)
+triangleNom sig (UTyApp f a) (PNTyApp pf pa) = PNTyApp (triangleNom sig f pf) (triangleNom sig a pa)
+triangleNom sig (UBind b) (PNBind p) = PNBind (triangleNom sig b p)
+triangleNom sig (UNom u) (PNNom p) = PNNom (triangleNom sig u p)
+triangleNom sig (UCase s alts) p = triangleNomCase sig s alts p
+triangleNom sig (UCaseLit e keys arms def) p = triangleNomCaseLit sig e keys arms def p
+triangleNom sig (UCaseR s alts) p = triangleNomCaseR sig s alts p
+triangleNom sig (UFam f args) (PNFamily steps) = case developAtLaw sig f args (devsNom sig args) of
+    Refl -> case selectBranch (familyRules sig f) args of
+        Waiting -> PNFamily (trianglesNom sig args steps)
+        Chosen (Is rhs) _ chosen -> case stepOrdered (familyRules sig f) args chosen steps of
+            MatchedStep _ chosen2 _ -> case parNomTargets args steps of
+                Is args2 -> case stepOrdered (familyRules sig f) args2 chosen2 (trianglesNom sig args steps) of
+                    MatchedStep (Is env3) chosen3 _ -> case reflectBranch (familyRules sig f) (devsNom sig args) chosen3 of
+                        Refl -> PNFamilyBeta (Is (familyRules sig f)) (Is rhs) (Is env3) chosen2 (trianglesNom sig args steps) chosen3
+triangleNom sig (UFam f args) (PNFamilyBeta _ (Is rhs) (Is env2) chosen steps chosen2) = case developAtLaw sig f args (devsNom sig args) of
+    Refl -> case reflectBranch (familyRules sig f) args chosen of
+        Refl -> case parNomTargets args steps of
+            Is args2 -> case stepOrdered (familyRules sig f) args2 chosen2 (trianglesNom sig args steps) of
+                MatchedStep _ end captures -> case reflectBranch (familyRules sig f) (devsNom sig args) end of
+                    Refl -> parNomSubstParamsU env2 captures (eraseTy rhs)
+triangleNom sig (UFix b) (PNFix p) = PNUnroll (triangleNom sig b p)
+triangleNom sig (UFix b) (PNUnroll p) = case parNomTarget b p of
+    Is b' -> parNomSubst Zero (UFix b') (PNFix (triangleNom sig b p)) b' (triangleNom sig b p)
 
 -- | 'triangleNom' for an application (one equation per head; see repros/DepMatchApp.hs).
-triangleNomApp :: foreach (f :: U) (a :: U) -> ParNom (UApp f a) b -> ParNom b (devNomApp f (devNom a))
-triangleNomApp (ULam b) a (PNApp pf pa) = case pf of
-    PNLam pb -> PNBeta (triangleNom b pb) (triangleNom a pa)
-triangleNomApp (ULam b) a (PNBeta pb pa) = case parNomTarget a pa of
+triangleNomApp :: foreach (sig :: Sig) -> foreach (f :: U) (a :: U) -> ParNom sig (UApp f a) b -> ParNom sig b (devNom sig (UApp f a))
+triangleNomApp sig (ULam b) a (PNApp pf pa) = case pf of
+    PNLam pb -> PNBeta (triangleNom sig b pb) (triangleNom sig a pa)
+triangleNomApp sig (ULam b) a (PNBeta pb pa) = case parNomTarget a pa of
     Is a' -> case parNomTarget b pb of
-        Is b' -> parNomSubst Zero a' (triangleNom a pa) b' (triangleNom b pb)
-triangleNomApp (UVisibility l) a (PNApp pf pa) = PNApp (triangleNom (UVisibility l) pf) (triangleNom a pa)
-triangleNomApp (ULit l) a (PNApp pf pa) = PNApp (triangleNom (ULit l) pf) (triangleNom a pa)
-triangleNomApp (UVar x) a (PNApp pf pa) = PNApp (triangleNom (UVar x) pf) (triangleNom a pa)
-triangleNomApp (UApp g h) a (PNApp pf pa) = PNApp (triangleNom (UApp g h) pf) (triangleNom a pa)
-triangleNomApp (UCon d i as) a (PNApp pf pa) = PNApp (triangleNom (UCon d i as) pf) (triangleNom a pa)
-triangleNomApp (UNode t d as) a (PNApp pf pa) = PNApp (triangleNom (UNode t d as) pf) (triangleNom a pa)
-triangleNomApp (UTyApp g h) a (PNApp pf pa) = PNApp (triangleNom (UTyApp g h) pf) (triangleNom a pa)
-triangleNomApp (UBind b) a (PNApp pf pa) = PNApp (triangleNom (UBind b) pf) (triangleNom a pa)
-triangleNomApp (UNom u) a (PNApp pf pa) = PNApp (triangleNom (UNom u) pf) (triangleNom a pa)
-triangleNomApp (UCase s alts) a (PNApp pf pa) = PNApp (triangleNom (UCase s alts) pf) (triangleNom a pa)
-triangleNomApp (UCaseLit s alts ks df) a (PNApp pf pa) = PNApp (triangleNom (UCaseLit s alts ks df) pf) (triangleNom a pa)
-triangleNomApp (UCaseR s alts) a (PNApp pf pa) = PNApp (triangleNom (UCaseR s alts) pf) (triangleNom a pa)
-triangleNomApp (UFix b) a (PNApp pf pa) = PNApp (triangleNom (UFix b) pf) (triangleNom a pa)
+        Is b' -> parNomSubst Zero a' (triangleNom sig a pa) b' (triangleNom sig b pb)
+triangleNomApp sig (UVisibility l) a (PNApp pf pa) = PNApp (triangleNom sig (UVisibility l) pf) (triangleNom sig a pa)
+triangleNomApp sig (ULit l) a (PNApp pf pa) = PNApp (triangleNom sig (ULit l) pf) (triangleNom sig a pa)
+triangleNomApp sig (UVar x) a (PNApp pf pa) = PNApp (triangleNom sig (UVar x) pf) (triangleNom sig a pa)
+triangleNomApp sig (UApp g h) a (PNApp pf pa) = PNApp (triangleNom sig (UApp g h) pf) (triangleNom sig a pa)
+triangleNomApp sig (UCon d i as) a (PNApp pf pa) = PNApp (triangleNom sig (UCon d i as) pf) (triangleNom sig a pa)
+triangleNomApp sig (UNode t d as) a (PNApp pf pa) = PNApp (triangleNom sig (UNode t d as) pf) (triangleNom sig a pa)
+triangleNomApp sig (UTyApp g h) a (PNApp pf pa) = PNApp (triangleNom sig (UTyApp g h) pf) (triangleNom sig a pa)
+triangleNomApp sig (UBind b) a (PNApp pf pa) = PNApp (triangleNom sig (UBind b) pf) (triangleNom sig a pa)
+triangleNomApp sig (UNom u) a (PNApp pf pa) = PNApp (triangleNom sig (UNom u) pf) (triangleNom sig a pa)
+triangleNomApp sig (UCase s alts) a (PNApp pf pa) = PNApp (triangleNom sig (UCase s alts) pf) (triangleNom sig a pa)
+triangleNomApp sig (UCaseLit s alts ks df) a (PNApp pf pa) = PNApp (triangleNom sig (UCaseLit s alts ks df) pf) (triangleNom sig a pa)
+triangleNomApp sig (UCaseR s alts) a (PNApp pf pa) = PNApp (triangleNom sig (UCaseR s alts) pf) (triangleNom sig a pa)
+triangleNomApp sig (UFam f us) a (PNApp pf pa) = PNApp (triangleNom sig (UFam f us) pf) (triangleNom sig a pa)
+triangleNomApp sig (UFix b) a (PNApp pf pa) = PNApp (triangleNom sig (UFix b) pf) (triangleNom sig a pa)
 
 -- | 'triangleNom' for a match.
-triangleNomCase :: foreach (s :: U) (alts :: List U) -> ParNom (UCase s alts) b -> ParNom b (devNomCase s (devsNom alts))
-triangleNomCase (UCon _ i as) alts (PNCase ps palts) = case ps of
-    PNCon pas -> PNMatch (trianglesNom as pas) (trianglesNom alts palts)
-triangleNomCase (UCon _ i as) alts (PNMatch pas palts) = parNomApply (parNomNth (trianglesNom alts palts) i) (trianglesNom as pas)
-triangleNomCase (UVisibility l) alts (PNCase ps palts) = PNCase (triangleNom (UVisibility l) ps) (trianglesNom alts palts)
-triangleNomCase (ULit l) alts (PNCase ps palts) = PNCase (triangleNom (ULit l) ps) (trianglesNom alts palts)
-triangleNomCase (UVar x) alts (PNCase ps palts) = PNCase (triangleNom (UVar x) ps) (trianglesNom alts palts)
-triangleNomCase (ULam b) alts (PNCase ps palts) = PNCase (triangleNom (ULam b) ps) (trianglesNom alts palts)
-triangleNomCase (UApp f a) alts (PNCase ps palts) = PNCase (triangleNom (UApp f a) ps) (trianglesNom alts palts)
-triangleNomCase (UNode t d as) alts (PNCase ps palts) = PNCase (triangleNom (UNode t d as) ps) (trianglesNom alts palts)
-triangleNomCase (UTyApp f a) alts (PNCase ps palts) = PNCase (triangleNom (UTyApp f a) ps) (trianglesNom alts palts)
-triangleNomCase (UBind b) alts (PNCase ps palts) = PNCase (triangleNom (UBind b) ps) (trianglesNom alts palts)
-triangleNomCase (UNom u) alts (PNCase ps palts) = PNCase (triangleNom (UNom u) ps) (trianglesNom alts palts)
-triangleNomCase (UCase s0 alts0) alts (PNCase ps palts) = PNCase (triangleNom (UCase s0 alts0) ps) (trianglesNom alts palts)
-triangleNomCase (UCaseLit s0 alts0 ks df) alts (PNCase ps palts) = PNCase (triangleNom (UCaseLit s0 alts0 ks df) ps) (trianglesNom alts palts)
-triangleNomCase (UCaseR s0 alts0) alts (PNCase ps palts) = PNCase (triangleNom (UCaseR s0 alts0) ps) (trianglesNom alts palts)
-triangleNomCase (UFix b) alts (PNCase ps palts) = PNCase (triangleNom (UFix b) ps) (trianglesNom alts palts)
+triangleNomCase :: foreach (sig :: Sig) -> foreach (s :: U) (alts :: List U) -> ParNom sig (UCase s alts) b -> ParNom sig b (devNom sig (UCase s alts))
+triangleNomCase sig (UCon _ i as) alts (PNCase ps palts) = case ps of
+    PNCon pas -> PNMatch (trianglesNom sig as pas) (trianglesNom sig alts palts)
+triangleNomCase sig (UCon _ i as) alts (PNMatch pas palts) = parNomApply (parNomNth (trianglesNom sig alts palts) i) (trianglesNom sig as pas)
+triangleNomCase sig (UVisibility l) alts (PNCase ps palts) = PNCase (triangleNom sig (UVisibility l) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (ULit l) alts (PNCase ps palts) = PNCase (triangleNom sig (ULit l) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UVar x) alts (PNCase ps palts) = PNCase (triangleNom sig (UVar x) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (ULam b) alts (PNCase ps palts) = PNCase (triangleNom sig (ULam b) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UApp f a) alts (PNCase ps palts) = PNCase (triangleNom sig (UApp f a) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UNode t d as) alts (PNCase ps palts) = PNCase (triangleNom sig (UNode t d as) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UTyApp f a) alts (PNCase ps palts) = PNCase (triangleNom sig (UTyApp f a) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UBind b) alts (PNCase ps palts) = PNCase (triangleNom sig (UBind b) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UNom u) alts (PNCase ps palts) = PNCase (triangleNom sig (UNom u) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UCase s0 alts0) alts (PNCase ps palts) = PNCase (triangleNom sig (UCase s0 alts0) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UCaseLit s0 alts0 ks df) alts (PNCase ps palts) = PNCase (triangleNom sig (UCaseLit s0 alts0 ks df) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UCaseR s0 alts0) alts (PNCase ps palts) = PNCase (triangleNom sig (UCaseR s0 alts0) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UFam f us) alts (PNCase ps palts) = PNCase (triangleNom sig (UFam f us) ps) (trianglesNom sig alts palts)
+triangleNomCase sig (UFix b) alts (PNCase ps palts) = PNCase (triangleNom sig (UFix b) ps) (trianglesNom sig alts palts)
 
 -- | Each parallel reduct of a literal case reaches its complete development.
 triangleNomCaseLit ::
+    foreach (sig :: Sig) ->
     foreach (e :: U) (keys :: List PrimLit) (arms :: List U) (def :: U) ->
-    ParNom (UCaseLit e keys arms def) b -> ParNom b (devNomCaseLit e keys (devsNom arms) (devNom def))
-triangleNomCaseLit (UVisibility v) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UVisibility v) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (ULit l) _ arms def (PNCaseLit PNLit pa pd) = PNMatchLit (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (ULit l) keys arms def (PNMatchLit pa pd) = case parNomTargets arms pa of
+    ParNom sig (UCaseLit e keys arms def) b -> ParNom sig b (devNom sig (UCaseLit e keys arms def))
+triangleNomCaseLit sig (UVisibility v) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UVisibility v) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (ULit l) _ arms def (PNCaseLit PNLit pa pd) = PNMatchLit (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (ULit l) keys arms def (PNMatchLit pa pd) = case parNomTargets arms pa of
     Is arms' -> case parNomTarget def pd of
         Is def' ->
             parNomSubst
@@ -913,133 +1007,135 @@ triangleNomCaseLit (ULit l) keys arms def (PNMatchLit pa pd) = case parNomTarget
                 (ULit l)
                 PNLit
                 (branchAt (findLit l keys) arms' def')
-                (parNomBranchAt (findLit l keys) arms' (trianglesNom arms pa) (triangleNom def pd))
-triangleNomCaseLit (UVar x) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UVar x) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (ULam b) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (ULam b) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UApp f a) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UApp f a) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UCon d i as) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UCon d i as) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UNode t d as) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UNode t d as) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UTyApp f a) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UTyApp f a) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UBind b) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UBind b) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UNom u) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UNom u) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UCase s as) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UCase s as) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UCaseR s as) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UCaseR s as) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UCaseLit s ks as df) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UCaseLit s ks as df) pe) (trianglesNom arms pa) (triangleNom def pd)
-triangleNomCaseLit (UFix b) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom (UFix b) pe) (trianglesNom arms pa) (triangleNom def pd)
+                (parNomBranchAt (findLit l keys) arms' (trianglesNom sig arms pa) (triangleNom sig def pd))
+triangleNomCaseLit sig (UVar x) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UVar x) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (ULam b) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (ULam b) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UApp f a) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UApp f a) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UCon d i as) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UCon d i as) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UNode t d as) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UNode t d as) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UTyApp f a) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UTyApp f a) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UBind b) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UBind b) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UNom u) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UNom u) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UCase s as) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UCase s as) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UCaseR s as) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UCaseR s as) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UCaseLit s ks as df) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UCaseLit s ks as df) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UFam f us) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UFam f us) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
+triangleNomCaseLit sig (UFix b) _ arms def (PNCaseLit pe pa pd) = PNCaseLit (triangleNom sig (UFix b) pe) (trianglesNom sig arms pa) (triangleNom sig def pd)
 
 -- | 'triangleNom' for a retained match.
-triangleNomCaseR :: foreach (s :: U) (alts :: List U) -> ParNom (UCaseR s alts) b -> ParNom b (devNomCaseR s (devsNom alts))
-triangleNomCaseR (UCon _ i as) alts (PNCaseR ps palts) = case ps of
-    PNCon pas -> PNMatchR (trianglesNom as pas) (trianglesNom alts palts)
-triangleNomCaseR (UCon _ i as) alts (PNMatchR pas palts) = PNApp (parNomApply (parNomNth (trianglesNom alts palts) i) (trianglesNom as pas)) parNomReflBullet
-triangleNomCaseR (UVisibility l) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UVisibility l) ps) (trianglesNom alts palts)
-triangleNomCaseR (ULit l) alts (PNCaseR ps palts) = PNCaseR (triangleNom (ULit l) ps) (trianglesNom alts palts)
-triangleNomCaseR (UVar x) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UVar x) ps) (trianglesNom alts palts)
-triangleNomCaseR (ULam b) alts (PNCaseR ps palts) = PNCaseR (triangleNom (ULam b) ps) (trianglesNom alts palts)
-triangleNomCaseR (UApp f a) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UApp f a) ps) (trianglesNom alts palts)
-triangleNomCaseR (UNode t d as) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UNode t d as) ps) (trianglesNom alts palts)
-triangleNomCaseR (UTyApp f a) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UTyApp f a) ps) (trianglesNom alts palts)
-triangleNomCaseR (UBind b) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UBind b) ps) (trianglesNom alts palts)
-triangleNomCaseR (UNom u) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UNom u) ps) (trianglesNom alts palts)
-triangleNomCaseR (UCase s0 alts0) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UCase s0 alts0) ps) (trianglesNom alts palts)
-triangleNomCaseR (UCaseLit s0 alts0 ks df) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UCaseLit s0 alts0 ks df) ps) (trianglesNom alts palts)
-triangleNomCaseR (UCaseR s0 alts0) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UCaseR s0 alts0) ps) (trianglesNom alts palts)
-triangleNomCaseR (UFix b) alts (PNCaseR ps palts) = PNCaseR (triangleNom (UFix b) ps) (trianglesNom alts palts)
+triangleNomCaseR :: foreach (sig :: Sig) -> foreach (s :: U) (alts :: List U) -> ParNom sig (UCaseR s alts) b -> ParNom sig b (devNom sig (UCaseR s alts))
+triangleNomCaseR sig (UCon _ i as) alts (PNCaseR ps palts) = case ps of
+    PNCon pas -> PNMatchR (trianglesNom sig as pas) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UCon _ i as) alts (PNMatchR pas palts) = PNApp (parNomApply (parNomNth (trianglesNom sig alts palts) i) (trianglesNom sig as pas)) parNomReflBullet
+triangleNomCaseR sig (UVisibility l) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UVisibility l) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (ULit l) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (ULit l) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UVar x) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UVar x) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (ULam b) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (ULam b) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UApp f a) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UApp f a) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UNode t d as) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UNode t d as) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UTyApp f a) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UTyApp f a) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UBind b) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UBind b) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UNom u) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UNom u) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UCase s0 alts0) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UCase s0 alts0) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UCaseLit s0 alts0 ks df) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UCaseLit s0 alts0 ks df) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UCaseR s0 alts0) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UCaseR s0 alts0) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UFam f us) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UFam f us) ps) (trianglesNom sig alts palts)
+triangleNomCaseR sig (UFix b) alts (PNCaseR ps palts) = PNCaseR (triangleNom sig (UFix b) ps) (trianglesNom sig alts palts)
 
 -- | 'triangleNom' on a list.
-trianglesNom :: foreach (as :: List U) -> ParsNom as bs -> ParsNom bs (devsNom as)
-trianglesNom [] PNNil = PNNil
-trianglesNom (a : as) (PNCons p ps) = PNCons (triangleNom a p) (trianglesNom as ps)
+trianglesNom :: foreach (sig :: Sig) -> foreach (as :: List U) -> ParsNom sig as bs -> ParsNom sig bs (devsNom sig as)
+trianglesNom sig [] PNNil = PNNil
+trianglesNom sig (a : as) (PNCons p ps) = PNCons (triangleNom sig a p) (trianglesNom sig as ps)
 
 -- | Many nominal parallel reduction steps.
-type ParNomStar = Star ParNom
+type ParNomStar sig = Star (ParNom sig)
 
 -- | Many nominal steps of each term of a list.
-type StarArgsNom = All2 ParNomStar
+type StarArgsNom sig = All2 (ParNomStar sig)
 
 -- | Two terms with a common reduct under 'ParNom'.
-type JoinNom = Rew.Join ParNom
+type JoinNom sig = Rew.Join (ParNom sig)
 
 -- | A literal has no proper nominal reduct.
-fromLitNom :: ParNomStar (ULit a) u -> u :~: ULit a
+fromLitNom :: ParNomStar sig (ULit a) u -> u :~: ULit a
 fromLitNom StarRefl = Refl
 fromLitNom (StarStep PNLit rest) = fromLitNom rest
 
 -- | Nominally joinable literal values are equal.
-litJoinNom :: JoinNom (ULit a) (ULit b) -> a :~: b
+litJoinNom :: JoinNom sig (ULit a) (ULit b) -> a :~: b
 litJoinNom (Rew.MkJoin x y) = case fromLitNom x of
     Refl -> case fromLitNom y of
         Refl -> Refl
 
 -- | Two lists with a common reduct under 'ParNom', term by term.
-type JoinArgsNom = All2 JoinNom
+type JoinArgsNom sig = All2 (JoinNom sig)
 
 -- | The target of many nominal steps.
-starNomTarget :: foreach (a :: U) -> ParNomStar a b -> Is b
+starNomTarget :: foreach (a :: U) -> ParNomStar sig a b -> Is b
 starNomTarget a StarRefl = Is a
 starNomTarget a (StarStep p rest) = case parNomTarget a p of
     Is b -> starNomTarget b rest
 
 -- | Target recovery in 'Inspect' form for 'triangleToConfluentR'.
-parNomTargetInspect :: foreach (a :: U) -> ParNom a b -> Inspect b
+parNomTargetInspect :: foreach (a :: U) -> ParNom sig a b -> Inspect b
 parNomTargetInspect a p = case parNomTarget a p of
     Is b -> Reveal b Refl
 
 -- | Confluence of 'ParNom'.
-confluenceNom :: foreach (a :: U) -> ParNomStar a b -> ParNomStar a c -> JoinNom b c
-confluenceNom = triangleToConfluentR @devNom parNomTargetInspect triangleNom
+confluenceNom :: foreach (sig :: Sig) -> foreach (a :: U) -> ParNomStar sig a b -> ParNomStar sig a c -> JoinNom sig b c
+confluenceNom sig = triangleToConfluentR @(devNom sig) parNomTargetInspect (triangleNom sig)
 
 -- | Every term joins itself under 'ParNom'.
-joinNomRefl :: JoinNom a a
+joinNomRefl :: JoinNom sig a a
 joinNomRefl = Rew.joinRefl
 
 -- | Nominal joinability is symmetric.
-joinNomSym :: JoinNom a b -> JoinNom b a
+joinNomSym :: JoinNom sig a b -> JoinNom sig b a
 joinNomSym = Rew.joinSym
 
 -- | Nominal joinability is transitive.
-joinNomTrans :: foreach (b :: U) -> JoinNom a b -> JoinNom b c -> JoinNom a c
-joinNomTrans = joinTransR confluenceNom
+joinNomTrans :: foreach (sig :: Sig) -> foreach (b :: U) -> JoinNom sig a b -> JoinNom sig b c -> JoinNom sig a c
+joinNomTrans sig = joinTransR (confluenceNom sig)
 
 -- | A nominal step gives nominal joinability.
-joinNomStep :: ParNom a b -> JoinNom a b
+joinNomStep :: ParNom sig a b -> JoinNom sig a b
 joinNomStep p = Rew.MkJoin (starSingle p) StarRefl
 
 -- | Many nominal parallel steps on a list of terms.
-type ParsNomStar = Star ParsNom
+type ParsNomStar sig = Star (ParsNom sig)
 
 -- | Steps of the head of a list under 'ParNom'.
-parsNomStarHead :: foreach (as :: List U) -> ParNomStar a b -> ParsNomStar (a : as) (b : as)
+parsNomStarHead :: foreach (as :: List U) -> ParNomStar sig a b -> ParsNomStar sig (a : as) (b : as)
 parsNomStarHead _ StarRefl = StarRefl
 parsNomStarHead as (StarStep p rest) = StarStep (PNCons p (parNomRefls as)) (parsNomStarHead as rest)
 
 -- | Steps of the tail of a list under 'ParNom'.
-parsNomStarTail :: foreach (b :: U) -> ParsNomStar as bs -> ParsNomStar (b : as) (b : bs)
+parsNomStarTail :: foreach (b :: U) -> ParsNomStar sig as bs -> ParsNomStar sig (b : as) (b : bs)
 parsNomStarTail _ StarRefl = StarRefl
 parsNomStarTail b (StarStep ps rest) = StarStep (PNCons (parNomRefl b) ps) (parsNomStarTail b rest)
 
 -- | Combine element-wise nominal reductions into a list reduction.
-starArgsNomToPars :: foreach (as :: List U) -> StarArgsNom as bs -> ParsNomStar as bs
+starArgsNomToPars :: foreach (as :: List U) -> StarArgsNom sig as bs -> ParsNomStar sig as bs
 starArgsNomToPars [] ANil2 = StarRefl
 starArgsNomToPars (a : as) (ACons2 s ss) = case starNomTarget a s of
     Is b -> starTrans (parsNomStarHead as s) (parsNomStarTail b (starArgsNomToPars as ss))
 
 -- | Lift a list reduction to a former under 'ParNom'.
-parsNomStarNode :: forall t d as bs. ParsNomStar as bs -> ParNomStar (UNode t d as) (UNode t d bs)
+parsNomStarNode :: forall t d as bs sig. ParsNomStar sig as bs -> ParNomStar sig (UNode t d as) (UNode t d bs)
 parsNomStarNode StarRefl = StarRefl
 parsNomStarNode (StarStep ps rest) = StarStep (PNNode ps) (parsNomStarNode rest)
 
 -- | Lift a list reduction to a constructor under 'ParNom'.
-parsNomStarCon :: forall d i as bs. ParsNomStar as bs -> ParNomStar (UCon d i as) (UCon d i bs)
+parsNomStarCon :: forall d i as bs sig. ParsNomStar sig as bs -> ParNomStar sig (UCon d i as) (UCon d i bs)
 parsNomStarCon StarRefl = StarRefl
 parsNomStarCon (StarStep ps rest) = StarStep (PNCon ps) (parsNomStarCon rest)
 
 -- | Split 'JoinArgsNom' into two 'StarArgsNom' reaching common targets.
-data SplitJoinNom (as :: List U) (bs :: List U) where
-    SplitJoinNom :: StarArgsNom as us -> StarArgsNom bs us -> SplitJoinNom as bs
+data SplitJoinNom (sig :: Sig) (as :: List U) (bs :: List U) where
+    SplitJoinNom :: StarArgsNom sig as us -> StarArgsNom sig bs us -> SplitJoinNom sig as bs
 
 -- | See 'SplitJoinNom'.
-splitJoinNom :: foreach (as :: List U) (bs :: List U) -> JoinArgsNom as bs -> SplitJoinNom as bs
+splitJoinNom :: foreach (as :: List U) (bs :: List U) -> JoinArgsNom sig as bs -> SplitJoinNom sig as bs
 splitJoinNom [] [] ANil2 = SplitJoinNom ANil2 ANil2
 splitJoinNom (_ : as) (_ : bs) (ACons2 (Rew.MkJoin x y) ja) = case splitJoinNom as bs ja of
     SplitJoinNom sa sb -> SplitJoinNom (ACons2 x sa) (ACons2 y sb)
@@ -1047,31 +1143,40 @@ splitJoinNom [] (_ : _) ja = case ja of {}
 splitJoinNom (_ : _) [] ja = case ja of {}
 
 -- | Joinable arguments give a joinable former under 'ParNom'.
-joinNomNode :: foreach (t :: Nat) (d :: Nat) (as :: List U) (bs :: List U) -> JoinArgsNom as bs -> JoinNom (UNode t d as) (UNode t d bs)
+joinNomNode :: foreach (t :: Nat) (d :: Nat) (as :: List U) (bs :: List U) -> JoinArgsNom sig as bs -> JoinNom sig (UNode t d as) (UNode t d bs)
 joinNomNode _ _ as bs ja = case splitJoinNom as bs ja of
     SplitJoinNom sa sb -> Rew.MkJoin (parsNomStarNode (starArgsNomToPars as sa)) (parsNomStarNode (starArgsNomToPars bs sb))
 
 -- | Joinable arguments give a joinable constructor under 'ParNom'.
-joinNomCon :: foreach (d :: Nat) (i :: Nat) (as :: List U) (bs :: List U) -> JoinArgsNom as bs -> JoinNom (UCon d i as) (UCon d i bs)
+joinNomCon :: foreach (d :: Nat) (i :: Nat) (as :: List U) (bs :: List U) -> JoinArgsNom sig as bs -> JoinNom sig (UCon d i as) (UCon d i bs)
 joinNomCon _ _ as bs ja = case splitJoinNom as bs ja of
     SplitJoinNom sa sb -> Rew.MkJoin (parsNomStarCon (starArgsNomToPars as sa)) (parsNomStarCon (starArgsNomToPars bs sb))
 
+-- | Nominally joinable arguments yield a forward join through a saturated family.
+joinNomFamily :: foreach (f :: Nat) (as :: List U) (bs :: List U) -> JoinArgsNom sig as bs -> JoinNom sig (UFam f as) (UFam f bs)
+joinNomFamily _ as bs ja = case splitJoinNom as bs ja of
+    SplitJoinNom sa sb -> Rew.MkJoin (parsNomStarFamily (starArgsNomToPars as sa)) (parsNomStarFamily (starArgsNomToPars bs sb))
+
+parsNomStarFamily :: Star (ParsNom sig) as bs -> ParNomStar sig (UFam f as) (UFam f bs)
+parsNomStarFamily StarRefl = StarRefl
+parsNomStarFamily (StarStep p rest) = StarStep (PNFamily p) (parsNomStarFamily rest)
+
 -- | Nominal steps of the function of a curried type application.
-tyAppNomLeft :: foreach (a :: U) -> ParNomStar f g -> ParNomStar (UTyApp f a) (UTyApp g a)
+tyAppNomLeft :: foreach (a :: U) -> ParNomStar sig f g -> ParNomStar sig (UTyApp f a) (UTyApp g a)
 tyAppNomLeft _ StarRefl = StarRefl
 tyAppNomLeft a (StarStep p rest) = StarStep (PNTyApp p (parNomRefl a)) (tyAppNomLeft a rest)
 
 -- | Nominal steps of the argument of a curried type application.
-tyAppNomRight :: foreach (f :: U) -> ParNomStar a b -> ParNomStar (UTyApp f a) (UTyApp f b)
+tyAppNomRight :: foreach (f :: U) -> ParNomStar sig a b -> ParNomStar sig (UTyApp f a) (UTyApp f b)
 tyAppNomRight _ StarRefl = StarRefl
 tyAppNomRight f (StarStep p rest) = StarStep (PNTyApp (parNomRefl f) p) (tyAppNomRight f rest)
 
 -- | Joinable head and argument give a joinable curried type application under 'ParNom'.
 joinNomTyApp ::
     foreach (f1 :: U) (f2 :: U) (a1 :: U) (a2 :: U) ->
-    JoinNom f1 f2 ->
-    JoinNom a1 a2 ->
-    JoinNom (UTyApp f1 a1) (UTyApp f2 a2)
+    JoinNom sig f1 f2 ->
+    JoinNom sig a1 a2 ->
+    JoinNom sig (UTyApp f1 a1) (UTyApp f2 a2)
 joinNomTyApp f1 f2 a1 a2 (Rew.MkJoin sf1 sf2) (Rew.MkJoin sa1 sa2) = case starNomTarget f1 sf1 of
     Is fm ->
         Rew.MkJoin
@@ -1081,9 +1186,9 @@ joinNomTyApp f1 f2 a1 a2 (Rew.MkJoin sf1 sf2) (Rew.MkJoin sa1 sa2) = case starNo
 -- | Joinable head and argument list give a joinable iterated type application under 'ParNom'.
 joinNomApplyTy ::
     foreach (f1 :: U) (f2 :: U) (as :: List U) (bs :: List U) ->
-    JoinNom f1 f2 ->
-    JoinArgsNom as bs ->
-    JoinNom (applyTyU f1 as) (applyTyU f2 bs)
+    JoinNom sig f1 f2 ->
+    JoinArgsNom sig as bs ->
+    JoinNom sig (applyTyU f1 as) (applyTyU f2 bs)
 joinNomApplyTy _ _ [] [] jf ANil2 = jf
 joinNomApplyTy f1 f2 (a : as) (b : bs) jf (ACons2 ja rest) =
     joinNomApplyTy (UTyApp f1 a) (UTyApp f2 b) as bs (joinNomTyApp f1 f2 a b jf ja) rest
@@ -1093,32 +1198,32 @@ joinNomApplyTy _ _ (_ : _) [] _ ja = case ja of {}
 -- | Joinable arguments give a joinable curried type-constructor application under 'ParNom'.
 joinNomConApp ::
     foreach (d :: Nat) (as :: List U) (bs :: List U) ->
-    JoinArgsNom as bs ->
-    JoinNom (uConApp d as) (uConApp d bs)
+    JoinArgsNom sig as bs ->
+    JoinNom sig (uConApp d as) (uConApp d bs)
 joinNomConApp d as bs = joinNomApplyTy (UNode Zero d []) (UNode Zero d []) as bs joinNomRefl
 
 -- | Joinable bodies give a joinable binder under 'ParNom'.
-joinNomBind :: JoinNom a b -> JoinNom (UBind a) (UBind b)
+joinNomBind :: JoinNom sig a b -> JoinNom sig (UBind a) (UBind b)
 joinNomBind = Rew.joinImage @UBind PNBind
 
 -- | Joinable payloads give a joinable 'UNom' under 'ParNom'.
-joinNomNom :: JoinNom a b -> JoinNom (UNom a) (UNom b)
+joinNomNom :: JoinNom sig a b -> JoinNom sig (UNom a) (UNom b)
 joinNomNom = Rew.joinImage @UNom PNNom
 
 -- | Joinable bodies give a joinable lambda under 'ParNom'.
-joinNomLam :: JoinNom a b -> JoinNom (ULam a) (ULam b)
+joinNomLam :: JoinNom sig a b -> JoinNom sig (ULam a) (ULam b)
 joinNomLam = Rew.joinImage @ULam PNLam
 
 -- | Joinable bodies give a joinable fixed point under 'ParNom'.
-joinNomFix :: JoinNom a b -> JoinNom (UFix a) (UFix b)
+joinNomFix :: JoinNom sig a b -> JoinNom sig (UFix a) (UFix b)
 joinNomFix = Rew.joinImage @UFix PNFix
 
 -- | Joinable head and argument give a joinable expression application under 'ParNom'.
 joinNomApp ::
     foreach (f1 :: U) (f2 :: U) (a1 :: U) (a2 :: U) ->
-    JoinNom f1 f2 ->
-    JoinNom a1 a2 ->
-    JoinNom (UApp f1 a1) (UApp f2 a2)
+    JoinNom sig f1 f2 ->
+    JoinNom sig a1 a2 ->
+    JoinNom sig (UApp f1 a1) (UApp f2 a2)
 joinNomApp f1 f2 a1 a2 (Rew.MkJoin sf1 sf2) (Rew.MkJoin sa1 sa2) = case starNomTarget f1 sf1 of
     Is fm ->
         Rew.MkJoin
@@ -1126,21 +1231,21 @@ joinNomApp f1 f2 a1 a2 (Rew.MkJoin sf1 sf2) (Rew.MkJoin sa1 sa2) = case starNomT
             (starTrans (appNomLeft a2 sf2) (appNomRight fm sa2))
 
 -- | Nominal steps of the scrutinee of an ordinary match.
-caseNomScrut :: foreach (alts :: List U) -> ParNomStar e1 e2 -> ParNomStar (UCase e1 alts) (UCase e2 alts)
+caseNomScrut :: foreach (alts :: List U) -> ParNomStar sig e1 e2 -> ParNomStar sig (UCase e1 alts) (UCase e2 alts)
 caseNomScrut _ StarRefl = StarRefl
 caseNomScrut alts (StarStep p rest) = StarStep (PNCase p (parNomRefls alts)) (caseNomScrut alts rest)
 
 -- | Nominal steps of the alternatives of an ordinary match.
-caseNomAlts :: foreach (e :: U) -> ParsNomStar as bs -> ParNomStar (UCase e as) (UCase e bs)
+caseNomAlts :: foreach (e :: U) -> ParsNomStar sig as bs -> ParNomStar sig (UCase e as) (UCase e bs)
 caseNomAlts _ StarRefl = StarRefl
 caseNomAlts e (StarStep ps rest) = StarStep (PNCase (parNomRefl e) ps) (caseNomAlts e rest)
 
 -- | Joinable scrutinee and alternatives give a joinable ordinary match under 'ParNom'.
 joinNomCase ::
     foreach (e1 :: U) (e2 :: U) (as :: List U) (bs :: List U) ->
-    JoinNom e1 e2 ->
-    JoinArgsNom as bs ->
-    JoinNom (UCase e1 as) (UCase e2 bs)
+    JoinNom sig e1 e2 ->
+    JoinArgsNom sig as bs ->
+    JoinNom sig (UCase e1 as) (UCase e2 bs)
 joinNomCase e1 e2 as bs (Rew.MkJoin se1 se2) ja = case starNomTarget e1 se1 of
     Is em -> case splitJoinNom as bs ja of
         SplitJoinNom sa sb ->
@@ -1151,7 +1256,7 @@ joinNomCase e1 e2 as bs (Rew.MkJoin se1 se2) ja = case starNomTarget e1 se1 of
 -- | Lift a sequence of scrutinee steps through a literal case.
 caseLitNomScrut ::
     foreach (arms :: List U) (def :: U) ->
-    ParNomStar a b -> ParNomStar (UCaseLit a keys arms def) (UCaseLit b keys arms def)
+    ParNomStar sig a b -> ParNomStar sig (UCaseLit a keys arms def) (UCaseLit b keys arms def)
 caseLitNomScrut _ _ StarRefl = StarRefl
 caseLitNomScrut arms def (StarStep p rest) =
     StarStep (PNCaseLit p (parNomRefls arms) (parNomRefl def)) (caseLitNomScrut arms def rest)
@@ -1159,7 +1264,7 @@ caseLitNomScrut arms def (StarStep p rest) =
 -- | Lift simultaneous steps of all the branches, including the default.
 caseLitNomArms ::
     foreach (e :: U) ->
-    ParsNomStar (d : as) (d' : bs) -> ParNomStar (UCaseLit e keys as d) (UCaseLit e keys bs d')
+    ParsNomStar sig (d : as) (d' : bs) -> ParNomStar sig (UCaseLit e keys as d) (UCaseLit e keys bs d')
 caseLitNomArms _ StarRefl = StarRefl
 caseLitNomArms e (StarStep (PNCons pd ps) rest) =
     StarStep (PNCaseLit (parNomRefl e) ps pd) (caseLitNomArms e rest)
@@ -1167,10 +1272,10 @@ caseLitNomArms e (StarStep (PNCons pd ps) rest) =
 -- | Literal cases with joinable scrutinees and branches are joinable.
 joinNomCaseLit ::
     foreach (a :: U) (b :: U) (as :: List U) (bs :: List U) (d :: U) (d' :: U) ->
-    JoinNom a b ->
-    JoinArgsNom as bs ->
-    JoinNom d d' ->
-    JoinNom (UCaseLit a keys as d) (UCaseLit b keys bs d')
+    JoinNom sig a b ->
+    JoinArgsNom sig as bs ->
+    JoinNom sig d d' ->
+    JoinNom sig (UCaseLit a keys as d) (UCaseLit b keys bs d')
 joinNomCaseLit a b as bs d d' (Rew.MkJoin pa pb) ja jd = case starNomTarget a pa of
     Is e -> case splitJoinNom (d : as) (d' : bs) (ACons2 jd ja) of
         SplitJoinNom (ACons2 pd pas) (ACons2 pd' pbs) ->
@@ -1179,21 +1284,21 @@ joinNomCaseLit a b as bs d d' (Rew.MkJoin pa pb) ja jd = case starNomTarget a pa
                 (starTrans (caseLitNomScrut bs d' pb) (caseLitNomArms e (starArgsNomToPars (d' : bs) (ACons2 pd' pbs))))
 
 -- | Nominal steps of the scrutinee of a retained match.
-caseRNomScrut :: foreach (alts :: List U) -> ParNomStar e1 e2 -> ParNomStar (UCaseR e1 alts) (UCaseR e2 alts)
+caseRNomScrut :: foreach (alts :: List U) -> ParNomStar sig e1 e2 -> ParNomStar sig (UCaseR e1 alts) (UCaseR e2 alts)
 caseRNomScrut _ StarRefl = StarRefl
 caseRNomScrut alts (StarStep p rest) = StarStep (PNCaseR p (parNomRefls alts)) (caseRNomScrut alts rest)
 
 -- | Nominal steps of the alternatives of a retained match.
-caseRNomAlts :: foreach (e :: U) -> ParsNomStar as bs -> ParNomStar (UCaseR e as) (UCaseR e bs)
+caseRNomAlts :: foreach (e :: U) -> ParsNomStar sig as bs -> ParNomStar sig (UCaseR e as) (UCaseR e bs)
 caseRNomAlts _ StarRefl = StarRefl
 caseRNomAlts e (StarStep ps rest) = StarStep (PNCaseR (parNomRefl e) ps) (caseRNomAlts e rest)
 
 -- | Joinable scrutinee and alternatives give a joinable retained match under 'ParNom'.
 joinNomCaseR ::
     foreach (e1 :: U) (e2 :: U) (as :: List U) (bs :: List U) ->
-    JoinNom e1 e2 ->
-    JoinArgsNom as bs ->
-    JoinNom (UCaseR e1 as) (UCaseR e2 bs)
+    JoinNom sig e1 e2 ->
+    JoinArgsNom sig as bs ->
+    JoinNom sig (UCaseR e1 as) (UCaseR e2 bs)
 joinNomCaseR e1 e2 as bs (Rew.MkJoin se1 se2) ja = case starNomTarget e1 se1 of
     Is em -> case splitJoinNom as bs ja of
         SplitJoinNom sa sb ->
@@ -1202,34 +1307,34 @@ joinNomCaseR e1 e2 as bs (Rew.MkJoin se1 se2) ja = case starNomTarget e1 se1 of
                 (starTrans (caseRNomScrut bs se2) (caseRNomAlts em (starArgsNomToPars bs sb)))
 
 -- | Many nominal steps under a shift.
-starNomShift :: foreach (c :: Nat) (a :: U) -> ParNomStar a b -> ParNomStar (shiftU c a) (shiftU c b)
+starNomShift :: foreach (c :: Nat) (a :: U) -> ParNomStar sig a b -> ParNomStar sig (shiftU c a) (shiftU c b)
 starNomShift _ _ StarRefl = StarRefl
 starNomShift c a (StarStep p rest) = case parNomTarget a p of
     Is a1 -> StarStep (parNomShift c a p) (starNomShift c a1 rest)
 
 -- | Shifting preserves 'JoinNom'.
-joinNomShift :: foreach (c :: Nat) (a :: U) (b :: U) -> JoinNom a b -> JoinNom (shiftU c a) (shiftU c b)
+joinNomShift :: foreach (c :: Nat) (a :: U) (b :: U) -> JoinNom sig a b -> JoinNom sig (shiftU c a) (shiftU c b)
 joinNomShift c a b (Rew.MkJoin x y) = Rew.MkJoin (starNomShift c a x) (starNomShift c b y)
 
 -- | 'joinNomShift' on lists.
-joinArgsNomShift :: foreach (c :: Nat) (as :: List U) (bs :: List U) -> JoinArgsNom as bs -> JoinArgsNom (shiftUs c as) (shiftUs c bs)
+joinArgsNomShift :: foreach (c :: Nat) (as :: List U) (bs :: List U) -> JoinArgsNom sig as bs -> JoinArgsNom sig (shiftUs c as) (shiftUs c bs)
 joinArgsNomShift _ [] [] ANil2 = ANil2
 joinArgsNomShift c (a : as) (b : bs) (ACons2 j ja) = ACons2 (joinNomShift c a b j) (joinArgsNomShift c as bs ja)
 joinArgsNomShift _ [] (_ : _) ja = case ja of {}
 joinArgsNomShift _ (_ : _) [] ja = case ja of {}
 
 -- | Many nominal steps under a substitution.
-starNomSubst :: foreach (c :: Nat) (s :: U) (a :: U) -> ParNomStar a b -> ParNomStar (substU c s a) (substU c s b)
+starNomSubst :: foreach (c :: Nat) (s :: U) (a :: U) -> ParNomStar sig a b -> ParNomStar sig (substU c s a) (substU c s b)
 starNomSubst _ _ _ StarRefl = StarRefl
 starNomSubst c s a (StarStep p rest) = case parNomTarget a p of
     Is a1 -> StarStep (parNomSubst c s (parNomRefl s) a p) (starNomSubst c s a1 rest)
 
 -- | Substitution preserves 'JoinNom'.
-joinNomSubst :: foreach (c :: Nat) (s :: U) (a :: U) (b :: U) -> JoinNom a b -> JoinNom (substU c s a) (substU c s b)
+joinNomSubst :: foreach (c :: Nat) (s :: U) (a :: U) (b :: U) -> JoinNom sig a b -> JoinNom sig (substU c s a) (substU c s b)
 joinNomSubst c s a b (Rew.MkJoin x y) = Rew.MkJoin (starNomSubst c s a x) (starNomSubst c s b y)
 
 -- | Lift a list reduction through 'substParamsU'.
-parsNomStarSubstParams :: foreach (as :: List U) (u :: U) -> ParsNomStar as bs -> ParNomStar (substParamsU as u) (substParamsU bs u)
+parsNomStarSubstParams :: foreach (as :: List U) (u :: U) -> ParsNomStar sig as bs -> ParNomStar sig (substParamsU as u) (substParamsU bs u)
 parsNomStarSubstParams _ _ StarRefl = StarRefl
 parsNomStarSubstParams as u (StarStep pas rest) = case parNomTargets as pas of
     Is as1 -> StarStep (parNomSubstParamsU as pas u) (parsNomStarSubstParams as1 u rest)
@@ -1237,8 +1342,8 @@ parsNomStarSubstParams as u (StarStep pas rest) = case parNomTargets as pas of
 -- | Joinable parameter lists lift through 'substParamsU' under 'ParNom'.
 joinNomSubstParamsU ::
     foreach (as :: List U) (bs :: List U) (u :: U) ->
-    JoinArgsNom as bs ->
-    JoinNom (substParamsU as u) (substParamsU bs u)
+    JoinArgsNom sig as bs ->
+    JoinNom sig (substParamsU as u) (substParamsU bs u)
 joinNomSubstParamsU as bs u ja = case splitJoinNom as bs ja of
     SplitJoinNom sa sb ->
         Rew.MkJoin
@@ -1246,26 +1351,26 @@ joinNomSubstParamsU as bs u ja = case splitJoinNom as bs ja of
             (parsNomStarSubstParams bs u (starArgsNomToPars bs sb))
 
 -- | Every list joins itself under 'ParNom'.
-joinArgsNomRefl :: foreach (as :: List U) -> JoinArgsNom as as
+joinArgsNomRefl :: foreach (as :: List U) -> JoinArgsNom sig as as
 joinArgsNomRefl = all2Refl (\_ -> Rew.joinRefl)
 
 -- | Reverse-append two 'JoinArgsNom' lists.
-joinArgsNomRevAppend :: JoinArgsNom as1 bs1 -> JoinArgsNom as2 bs2 -> JoinArgsNom (revAppendUs as1 as2) (revAppendUs bs1 bs2)
+joinArgsNomRevAppend :: JoinArgsNom sig as1 bs1 -> JoinArgsNom sig as2 bs2 -> JoinArgsNom sig (revAppendUs as1 as2) (revAppendUs bs1 bs2)
 joinArgsNomRevAppend ANil2 jb = jb
 joinArgsNomRevAppend (ACons2 j ja) jb = joinArgsNomRevAppend ja (ACons2 j jb)
 
 -- | Reverse a 'JoinArgsNom' list.
-joinArgsNomRev :: JoinArgsNom as bs -> JoinArgsNom (revUs as) (revUs bs)
+joinArgsNomRev :: JoinArgsNom sig as bs -> JoinArgsNom sig (revUs as) (revUs bs)
 joinArgsNomRev ja = joinArgsNomRevAppend ja ANil2
 
 -- | Nominal joinability at a position of a list.
-joinNomNth :: JoinArgsNom as bs -> foreach (k :: Nat) -> JoinNom (nthU as k) (nthU bs k)
+joinNomNth :: JoinArgsNom sig as bs -> foreach (k :: Nat) -> JoinNom sig (nthU as k) (nthU bs k)
 joinNomNth ANil2 _ = joinNomRefl
 joinNomNth (ACons2 j _) Zero = j
 joinNomNth (ACons2 _ ja) (Succ k) = joinNomNth ja k
 
 -- | Joinable arguments of an application give a joinable application under 'ParNom'.
-joinNomApply :: foreach (f :: U) (as :: List U) (bs :: List U) -> JoinArgsNom as bs -> JoinNom (applyU f as) (applyU f bs)
+joinNomApply :: foreach (f :: U) (as :: List U) (bs :: List U) -> JoinArgsNom sig as bs -> JoinNom sig (applyU f as) (applyU f bs)
 joinNomApply _ [] [] ANil2 = joinNomRefl
 joinNomApply f (a : as) (_ : bs) (ACons2 (Rew.MkJoin x y) ja) = case starNomTarget a x of
     Is u -> case joinNomApply (UApp f u) as bs ja of
@@ -1277,138 +1382,138 @@ joinNomApply _ [] (_ : _) ja = case ja of {}
 joinNomApply _ (_ : _) [] ja = case ja of {}
 
 -- | Nominal steps of the argument of an application.
-appNomRight :: foreach (f :: U) -> ParNomStar a b -> ParNomStar (UApp f a) (UApp f b)
+appNomRight :: foreach (f :: U) -> ParNomStar sig a b -> ParNomStar sig (UApp f a) (UApp f b)
 appNomRight _ StarRefl = StarRefl
 appNomRight f (StarStep p rest) = StarStep (PNApp (parNomRefl f) p) (appNomRight f rest)
 
 -- | Nominal steps of the function of a single application.
-appNomLeft :: foreach (a :: U) -> ParNomStar f g -> ParNomStar (UApp f a) (UApp g a)
+appNomLeft :: foreach (a :: U) -> ParNomStar sig f g -> ParNomStar sig (UApp f a) (UApp g a)
 appNomLeft _ StarRefl = StarRefl
 appNomLeft a (StarStep p rest) = StarStep (PNApp p (parNomRefl a)) (appNomLeft a rest)
 
 -- | Nominal steps of the function of an iterated application.
-applyNomLeft :: foreach (as :: List U) -> ParNomStar f g -> ParNomStar (applyU f as) (applyU g as)
+applyNomLeft :: foreach (as :: List U) -> ParNomStar sig f g -> ParNomStar sig (applyU f as) (applyU g as)
 applyNomLeft [] s = s
 applyNomLeft (a : as) s = applyNomLeft as (appNomLeft a s)
 
 -- | No nominal steps of each term.
-starArgsNomRefl :: foreach (as :: List U) -> StarArgsNom as as
+starArgsNomRefl :: foreach (as :: List U) -> StarArgsNom sig as as
 starArgsNomRefl = all2Refl (\_ -> StarRefl)
 
 -- | One nominal step of each term, then more steps.
-starArgsNomCons :: ParsNom as bs -> StarArgsNom bs cs -> StarArgsNom as cs
+starArgsNomCons :: ParsNom sig as bs -> StarArgsNom sig bs cs -> StarArgsNom sig as cs
 starArgsNomCons PNNil ANil2 = ANil2
 starArgsNomCons (PNCons p ps) (ACons2 s ss) = ACons2 (StarStep p s) (starArgsNomCons ps ss)
 
 -- | Meet two 'StarArgsNom' with the same target list.
-meetArgsNom :: StarArgsNom as us -> StarArgsNom bs us -> JoinArgsNom as bs
+meetArgsNom :: StarArgsNom sig as us -> StarArgsNom sig bs us -> JoinArgsNom sig as bs
 meetArgsNom ANil2 ANil2 = ANil2
 meetArgsNom (ACons2 x sa) (ACons2 y sb) = ACons2 (Rew.MkJoin x y) (meetArgsNom sa sb)
 
 -- | Steps from any former keep its tag and datum under 'ParNom'.
-data FromNodeNom (t :: Nat) (d :: Nat) (as :: List U) (u :: U) where
-    FromNodeNom :: StarArgsNom as bs -> FromNodeNom t d as (UNode t d bs)
+data FromNodeNom (sig :: Sig) (t :: Nat) (d :: Nat) (as :: List U) (u :: U) where
+    FromNodeNom :: StarArgsNom sig as bs -> FromNodeNom sig t d as (UNode t d bs)
 
 -- | See 'FromNodeNom'.
-fromNodeNom :: foreach (as :: List U) -> ParNomStar (UNode t d as) u -> FromNodeNom t d as u
+fromNodeNom :: foreach (as :: List U) -> ParNomStar sig (UNode t d as) u -> FromNodeNom sig t d as u
 fromNodeNom as StarRefl = FromNodeNom (starArgsNomRefl as)
 fromNodeNom as (StarStep (PNNode ps) rest) = case parNomTargets as ps of
     Is bs -> case fromNodeNom bs rest of
         FromNodeNom ss -> FromNodeNom (starArgsNomCons ps ss)
 
 -- | Result of 'nodeJoinNom'.
-data NodeJoinNom (t1 :: Nat) (d1 :: Nat) (as :: List U) (b :: U) where
-    NodeJoinNom :: JoinArgsNom as bs -> NodeJoinNom t d as (UNode t d bs)
+data NodeJoinNom (sig :: Sig) (t1 :: Nat) (d1 :: Nat) (as :: List U) (b :: U) where
+    NodeJoinNom :: JoinArgsNom sig as bs -> NodeJoinNom sig t d as (UNode t d bs)
 
 -- | Two 'ParNom'-joinable formers (any tag, including tag 0) have the same tag and datum.
-nodeJoinNom :: foreach (as :: List U) (bs :: List U) -> JoinNom (UNode t1 d1 as) (UNode t2 d2 bs) -> NodeJoinNom t1 d1 as (UNode t2 d2 bs)
+nodeJoinNom :: foreach (as :: List U) (bs :: List U) -> JoinNom sig (UNode t1 d1 as) (UNode t2 d2 bs) -> NodeJoinNom sig t1 d1 as (UNode t2 d2 bs)
 nodeJoinNom as bs (Rew.MkJoin x y) = case fromNodeNom as x of
     FromNodeNom sa -> case fromNodeNom bs y of
         FromNodeNom sb -> NodeJoinNom (meetArgsNom sa sb)
 
 -- | Steps from a constructor keep its head under 'ParNom'.
-data FromConNom (d :: Nat) (i :: Nat) (as :: List U) (u :: U) where
-    FromConNom :: StarArgsNom as bs -> FromConNom d i as (UCon d i bs)
+data FromConNom (sig :: Sig) (d :: Nat) (i :: Nat) (as :: List U) (u :: U) where
+    FromConNom :: StarArgsNom sig as bs -> FromConNom sig d i as (UCon d i bs)
 
 -- | See 'FromConNom'.
-fromConNom :: foreach (as :: List U) -> ParNomStar (UCon d i as) u -> FromConNom d i as u
+fromConNom :: foreach (as :: List U) -> ParNomStar sig (UCon d i as) u -> FromConNom sig d i as u
 fromConNom as StarRefl = FromConNom (starArgsNomRefl as)
 fromConNom as (StarStep (PNCon ps) rest) = case parNomTargets as ps of
     Is bs -> case fromConNom bs rest of
         FromConNom ss -> FromConNom (starArgsNomCons ps ss)
 
 -- | Result of 'conJoinNom'.
-data ConJoinNom (d1 :: Nat) (i1 :: Nat) (as :: List U) (b :: U) where
-    ConJoinNom :: JoinArgsNom as bs -> ConJoinNom d i as (UCon d i bs)
+data ConJoinNom (sig :: Sig) (d1 :: Nat) (i1 :: Nat) (as :: List U) (b :: U) where
+    ConJoinNom :: JoinArgsNom sig as bs -> ConJoinNom sig d i as (UCon d i bs)
 
 -- | Two 'ParNom'-joinable constructors are the same constructor with joinable arguments.
-conJoinNom :: foreach (as :: List U) (bs :: List U) -> JoinNom (UCon d1 i1 as) (UCon d2 i2 bs) -> ConJoinNom d1 i1 as (UCon d2 i2 bs)
+conJoinNom :: foreach (as :: List U) (bs :: List U) -> JoinNom sig (UCon d1 i1 as) (UCon d2 i2 bs) -> ConJoinNom sig d1 i1 as (UCon d2 i2 bs)
 conJoinNom as bs (Rew.MkJoin x y) = case fromConNom as x of
     FromConNom sa -> case fromConNom bs y of
         FromConNom sb -> ConJoinNom (meetArgsNom sa sb)
 
 -- | A former cannot join a constructor under 'ParNom'.
-nodeNotConNom :: foreach (as :: List U) (bs :: List U) -> JoinNom (UNode t d as) (UCon d' i bs) -> r
+nodeNotConNom :: foreach (as :: List U) (bs :: List U) -> JoinNom sig (UNode t d as) (UCon d' i bs) -> r
 nodeNotConNom as bs (Rew.MkJoin x y) = case fromNodeNom as x of
     FromNodeNom _ -> case fromConNom bs y of {}
 
 -- | Targets of a 'StarArgsNom'.
-starArgsNomTarget :: foreach (as :: List U) -> StarArgsNom as bs -> Is bs
+starArgsNomTarget :: foreach (as :: List U) -> StarArgsNom sig as bs -> Is bs
 starArgsNomTarget [] ANil2 = Is []
 starArgsNomTarget (a : as) (ACons2 s ss) = case starNomTarget a s of
     Is b -> case starArgsNomTarget as ss of
         Is bs -> Is (b : bs)
 
 -- | Steps from a curried type application keep 'UTyApp' under 'ParNom'.
-data FromTyAppNom (f :: U) (a :: U) (u :: U) where
-    FromTyAppNom :: ParNomStar f f' -> ParNomStar a a' -> FromTyAppNom f a (UTyApp f' a')
+data FromTyAppNom (sig :: Sig) (f :: U) (a :: U) (u :: U) where
+    FromTyAppNom :: ParNomStar sig f f' -> ParNomStar sig a a' -> FromTyAppNom sig f a (UTyApp f' a')
 
 -- | See 'FromTyAppNom'.
-fromTyAppNom :: ParNomStar (UTyApp f a) u -> FromTyAppNom f a u
+fromTyAppNom :: ParNomStar sig (UTyApp f a) u -> FromTyAppNom sig f a u
 fromTyAppNom StarRefl = FromTyAppNom StarRefl StarRefl
 fromTyAppNom (StarStep (PNTyApp pf pa) rest) = case fromTyAppNom rest of
     FromTyAppNom sf sa -> FromTyAppNom (StarStep pf sf) (StarStep pa sa)
 
 -- | Result of 'tyAppJoinNom'.
-data TyAppJoinNom (f1 :: U) (a1 :: U) (f2 :: U) (a2 :: U) where
-    TyAppJoinNom :: JoinNom f1 f2 -> JoinNom a1 a2 -> TyAppJoinNom f1 a1 f2 a2
+data TyAppJoinNom (sig :: Sig) (f1 :: U) (a1 :: U) (f2 :: U) (a2 :: U) where
+    TyAppJoinNom :: JoinNom sig f1 f2 -> JoinNom sig a1 a2 -> TyAppJoinNom sig f1 a1 f2 a2
 
 -- | Two 'ParNom'-joinable curried type applications have joinable heads and arguments.
-tyAppJoinNom :: JoinNom (UTyApp f1 a1) (UTyApp f2 a2) -> TyAppJoinNom f1 a1 f2 a2
+tyAppJoinNom :: JoinNom sig (UTyApp f1 a1) (UTyApp f2 a2) -> TyAppJoinNom sig f1 a1 f2 a2
 tyAppJoinNom (Rew.MkJoin x y) = case fromTyAppNom x of
     FromTyAppNom sf1 sa1 -> case fromTyAppNom y of
         FromTyAppNom sf2 sa2 -> TyAppJoinNom (Rew.MkJoin sf1 sf2) (Rew.MkJoin sa1 sa2)
 
 -- | A curried type application cannot join a former under 'ParNom'.
-tyAppNotNodeNom :: foreach (bs :: List U) -> JoinNom (UTyApp f a) (UNode t d bs) -> r
+tyAppNotNodeNom :: foreach (bs :: List U) -> JoinNom sig (UTyApp f a) (UNode t d bs) -> r
 tyAppNotNodeNom bs (Rew.MkJoin x y) = case fromTyAppNom x of
     FromTyAppNom _ _ -> case fromNodeNom bs y of {}
 
 -- | A curried type application cannot join a constructor under 'ParNom'.
-tyAppNotConNom :: foreach (bs :: List U) -> JoinNom (UTyApp f a) (UCon d i bs) -> r
+tyAppNotConNom :: foreach (bs :: List U) -> JoinNom sig (UTyApp f a) (UCon d i bs) -> r
 tyAppNotConNom bs (Rew.MkJoin x y) = case fromTyAppNom x of
     FromTyAppNom _ _ -> case fromConNom bs y of {}
 
 -- | Steps from an iterated curried type application under 'ParNom'.
-data FromApplyTyNom (f :: U) (as :: List U) (u :: U) where
-    FromApplyTyNom :: ParNomStar f g -> StarArgsNom as bs -> FromApplyTyNom f as (applyTyU g bs)
+data FromApplyTyNom (sig :: Sig) (f :: U) (as :: List U) (u :: U) where
+    FromApplyTyNom :: ParNomStar sig f g -> StarArgsNom sig as bs -> FromApplyTyNom sig f as (applyTyU g bs)
 
 -- | See 'FromApplyTyNom'.
-fromApplyTyNom :: forall f u. foreach (as :: List U) -> ParNomStar (applyTyU f as) u -> FromApplyTyNom f as u
+fromApplyTyNom :: forall f u sig. foreach (as :: List U) -> ParNomStar sig (applyTyU f as) u -> FromApplyTyNom sig f as u
 fromApplyTyNom [] s = FromApplyTyNom s ANil2
 fromApplyTyNom (a : as) s = case fromApplyTyNom @(UTyApp f a) as s of
     FromApplyTyNom sfa sas -> case fromTyAppNom sfa of
         FromTyAppNom sf sa -> FromApplyTyNom sf (ACons2 sa sas)
 
 -- | Result of 'conAppJoinNom'.
-data ConAppJoinNom (d1 :: Nat) (as :: List U) (d2 :: Nat) (bs :: List U) where
-    ConAppJoinNom :: JoinArgsNom as bs -> ConAppJoinNom d as d bs
+data ConAppJoinNom (sig :: Sig) (d1 :: Nat) (as :: List U) (d2 :: Nat) (bs :: List U) where
+    ConAppJoinNom :: JoinArgsNom sig as bs -> ConAppJoinNom sig d as d bs
 
 -- | Two 'ParNom'-joinable curried type-constructor applications have the same head and joinable arguments.
 conAppJoinNom ::
     foreach (d1 :: Nat) (d2 :: Nat) (as :: List U) (bs :: List U) ->
-    JoinNom (uConApp d1 as) (uConApp d2 bs) ->
-    ConAppJoinNom d1 as d2 bs
+    JoinNom sig (uConApp d1 as) (uConApp d2 bs) ->
+    ConAppJoinNom sig d1 as d2 bs
 conAppJoinNom d1 d2 as bs (Rew.MkJoin x y) = case fromApplyTyNom @(UNode Zero d1 []) as x of
     FromApplyTyNom sf1 sa1 -> case fromNodeNom [] sf1 of
         FromNodeNom ANil2 -> case fromApplyTyNom @(UNode Zero d2 []) bs y of
@@ -1426,7 +1531,7 @@ absurdSpine eq = case eq of {}
 -- | A curried type-constructor application cannot join a non-zero-tag former under 'ParNom'.
 conAppNotNodeSuccNom ::
     foreach (d1 :: Nat) (as :: List U) (bs :: List U) ->
-    JoinNom (uConApp d1 as) (UNode (Succ t2) d2 bs) ->
+    JoinNom sig (uConApp d1 as) (UNode (Succ t2) d2 bs) ->
     r
 conAppNotNodeSuccNom d1 as bs (Rew.MkJoin x y) = case fromApplyTyNom @(UNode Zero d1 []) as x of
     FromApplyTyNom sf1 sa1 -> case fromNodeNom [] sf1 of
@@ -1437,7 +1542,7 @@ conAppNotNodeSuccNom d1 as bs (Rew.MkJoin x y) = case fromApplyTyNom @(UNode Zer
 -- | A curried type-constructor application cannot join a value constructor under 'ParNom'.
 conAppNotConNom ::
     foreach (d1 :: Nat) (as :: List U) (bs :: List U) ->
-    JoinNom (uConApp d1 as) (UCon d2 i bs) ->
+    JoinNom sig (uConApp d1 as) (UCon d2 i bs) ->
     r
 conAppNotConNom d1 as bs (Rew.MkJoin x y) = case fromApplyTyNom @(UNode Zero d1 []) as x of
     FromApplyTyNom sf1 sa1 -> case fromNodeNom [] sf1 of
@@ -1446,33 +1551,33 @@ conAppNotConNom d1 as bs (Rew.MkJoin x y) = case fromApplyTyNom @(UNode Zero d1 
                 Is us1 -> absurdSpine (uConSpineConApp d1 us1)
 
 -- | Steps from a binder keep the binder under 'ParNom'.
-data FromBindNom (a :: U) (u :: U) where
-    FromBindNom :: ParNomStar a b -> FromBindNom a (UBind b)
+data FromBindNom (sig :: Sig) (a :: U) (u :: U) where
+    FromBindNom :: ParNomStar sig a b -> FromBindNom sig a (UBind b)
 
 -- | See 'FromBindNom'.
-fromBindNom :: ParNomStar (UBind a) u -> FromBindNom a u
+fromBindNom :: ParNomStar sig (UBind a) u -> FromBindNom sig a u
 fromBindNom StarRefl = FromBindNom StarRefl
 fromBindNom (StarStep (PNBind p) rest) = case fromBindNom rest of
     FromBindNom s -> FromBindNom (StarStep p s)
 
 -- | Two 'ParNom'-joinable binders have joinable bodies.
-bindJoinNom :: JoinNom (UBind a) (UBind b) -> JoinNom a b
+bindJoinNom :: JoinNom sig (UBind a) (UBind b) -> JoinNom sig a b
 bindJoinNom (Rew.MkJoin x y) = case fromBindNom x of
     FromBindNom sa -> case fromBindNom y of
         FromBindNom sb -> Rew.MkJoin sa sb
 
 -- | Steps from 'UNom' keep 'UNom' under 'ParNom'.
-data FromNomNom (a :: U) (u :: U) where
-    FromNomNom :: ParNomStar a b -> FromNomNom a (UNom b)
+data FromNomNom (sig :: Sig) (a :: U) (u :: U) where
+    FromNomNom :: ParNomStar sig a b -> FromNomNom sig a (UNom b)
 
 -- | See 'FromNomNom'.
-fromNomNom :: ParNomStar (UNom a) u -> FromNomNom a u
+fromNomNom :: ParNomStar sig (UNom a) u -> FromNomNom sig a u
 fromNomNom StarRefl = FromNomNom StarRefl
 fromNomNom (StarStep (PNNom p) rest) = case fromNomNom rest of
     FromNomNom s -> FromNomNom (StarStep p s)
 
 -- | Two 'ParNom'-joinable 'UNom' terms have joinable payloads.
-nomJoinNom :: JoinNom (UNom a) (UNom b) -> JoinNom a b
+nomJoinNom :: JoinNom sig (UNom a) (UNom b) -> JoinNom sig a b
 nomJoinNom (Rew.MkJoin x y) = case fromNomNom x of
     FromNomNom sa -> case fromNomNom y of
         FromNomNom sb -> Rew.MkJoin sa sb
@@ -1481,6 +1586,7 @@ nomJoinNom (Rew.MkJoin x y) = case fromNomNom x of
 parsNomConArgsPush ::
     foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xsAll :: List Ty) (kosAll :: List RArg) (esAll :: List Expr) (xs :: List Ty) (k :: Nat) (kos :: List RArg) (es :: List Expr) ->
     ParsNom
+        sig
         (conArgsUOrd ord xs kos es)
         ( conArgsUOrd
             ord
@@ -1507,7 +1613,11 @@ parsNomConArgsPush (TagCo : ord) j co xsAll kosAll esAll xs k [] es = case pushK
     Refl -> PNNil
 parsNomConArgsPush (TagTm : ord) j co xsAll kosAll esAll xs k kos (e : es) =
     PNCons (parNomRefl (eraseE e)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
+parsNomConArgsPush (TagPrim : ord) j co xsAll kosAll esAll xs k kos (e : es) =
+    PNCons (parNomRefl (ULam (shiftU Zero (eraseE e)))) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
 parsNomConArgsPush (TagTm : ord) j co xsAll kosAll esAll xs k kos [] = case pushEsOrdNil ord j co xsAll (Succ k) kos kosAll esAll of
+    Refl -> PNNil
+parsNomConArgsPush (TagPrim : ord) j co xsAll kosAll esAll xs k kos [] = case pushEsOrdNil ord j co xsAll (Succ k) kos kosAll esAll of
     Refl -> PNNil
 parsNomConArgsPush (TagRet : ord) j co xsAll kosAll esAll xs k kos (e : es) =
     PNCons (parNomRefl (eraseE e)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
@@ -1518,6 +1628,7 @@ parsNomConArgsPush (TagRet : ord) j co xsAll kosAll esAll xs k kos [] = case pus
 parsNomConArgsPushR ::
     foreach (ord :: List SlotTag) (j :: Nat) (rco :: RCo) (xsAll :: List Ty) (kosAll :: List RArg) (esAll :: List Expr) (xs :: List Ty) (k :: Nat) (kos :: List RArg) (es :: List Expr) ->
     ParsNom
+        sig
         (conArgsUOrd ord xs kos es)
         ( conArgsUOrd
             ord
@@ -1544,7 +1655,11 @@ parsNomConArgsPushR (TagCo : ord) j rco xsAll kosAll esAll xs k [] es = case pus
     Refl -> PNNil
 parsNomConArgsPushR (TagTm : ord) j rco xsAll kosAll esAll xs k kos (e : es) =
     PNCons (parNomRefl (eraseE e)) (parsNomConArgsPushR ord j rco xsAll kosAll esAll xs (Succ k) kos es)
+parsNomConArgsPushR (TagPrim : ord) j rco xsAll kosAll esAll xs k kos (e : es) =
+    PNCons (parNomRefl (ULam (shiftU Zero (eraseE e)))) (parsNomConArgsPushR ord j rco xsAll kosAll esAll xs (Succ k) kos es)
 parsNomConArgsPushR (TagTm : ord) j rco xsAll kosAll esAll xs k kos [] = case pushEsOrdRNil ord j rco xsAll (Succ k) kos kosAll esAll of
+    Refl -> PNNil
+parsNomConArgsPushR (TagPrim : ord) j rco xsAll kosAll esAll xs k kos [] = case pushEsOrdRNil ord j rco xsAll (Succ k) kos kosAll esAll of
     Refl -> PNNil
 parsNomConArgsPushR (TagRet : ord) j rco xsAll kosAll esAll xs k kos (e : es) =
     PNCons (parNomRefl (eraseE e)) (parsNomConArgsPushR ord j rco xsAll kosAll esAll xs (Succ k) kos es)
@@ -1555,15 +1670,44 @@ parsNomConArgsPushR (TagRet : ord) j rco xsAll kosAll esAll xs k kos [] = case p
 parLitCase ::
     foreach (l :: PrimLit) (keys :: List PrimLit) (arms :: List Expr) (def :: Expr) ->
     ParNom
+        sig
         (UCaseLit (ULit l) keys (eraseEs arms) (eraseE def))
         (eraseE (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) arms def)))
 parLitCase l keys arms def = case eraseSubstE Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (ELit l) (branchAt (findLit l keys) arms def) of
     Refl -> case eraseBranchAt (findLit l keys) arms def of
         Refl -> PNMatchLit (parNomRefls (eraseEs arms)) (parNomRefl (eraseE def))
 
+-- | An observed strict field preserves nominal parallel reduction under its constant function.
+fieldPar ::
+    foreach (sig :: Sig) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    FieldStep ELit (PrimFieldReduction sig) ord es fs -> ParsNom sig (conArgsUOrd ord xs kos es) (conArgsUOrd ord xs kos fs)
+fieldPar sig (TagPrim : ord) xs kos (e : es) (FieldHere (FieldReduces st)) = PNCons (PNLam (parNomShift Zero (eraseE e) (stepParNom sig e st))) (parNomRefls (conArgsUOrd ord xs kos es))
+fieldPar sig (TagPrim : ord) xs kos (ECastR (ELit l) _ : es) (FieldHere FieldDropsCast) = parNomRefls (conArgsUOrd (TagPrim : ord) xs kos (ELit l : es))
+fieldPar sig (TagPrim : ord) xs kos (ELit l : es) (FieldPastPrim s) = PNCons (parNomRefl (ULam (shiftU Zero (ULit l)))) (fieldPar sig ord xs kos es s)
+fieldPar sig (TagTm : ord) xs kos (e : es) (FieldPastLazy LazyTm s) = PNCons (parNomRefl (eraseE e)) (fieldPar sig ord xs kos es s)
+fieldPar sig (TagRet : ord) xs kos (e : es) (FieldPastLazy LazyRet s) = PNCons (parNomRefl (eraseE e)) (fieldPar sig ord xs kos es s)
+fieldPar sig (TagTy : ord) [] kos es (FieldPastErased EraseTy s) = PNNil
+fieldPar sig (TagTy : ord) (x : xs) kos es (FieldPastErased EraseTy s) = PNCons (parNomRefl (eraseTy x)) (fieldPar sig ord xs kos es s)
+fieldPar sig (TagTyK : ord) [] kos es (FieldPastErased EraseTyK s) = PNNil
+fieldPar sig (TagTyK : ord) (x : xs) kos es (FieldPastErased EraseTyK s) = PNCons (parNomRefl (eraseTy x)) (fieldPar sig ord xs kos es s)
+fieldPar sig (TagTyArr : ord) [] kos es (FieldPastErased EraseTyArr s) = PNNil
+fieldPar sig (TagTyArr : ord) (x : xs) kos es (FieldPastErased EraseTyArr s) = PNCons (parNomRefl (eraseTy x)) (fieldPar sig ord xs kos es s)
+fieldPar sig (TagCo : ord) xs [] es (FieldPastErased EraseCo _) = PNNil
+fieldPar sig (TagCo : ord) xs (k : kos) es (FieldPastErased EraseCo s) = case parNomRefls (conArgsUOrd [TagCo] [] [k] []) of
+    PNCons h _ -> PNCons h (fieldPar sig ord xs kos es s)
+fieldPar _ (TagPrim : _) _ _ _ (FieldPastErased t _) = case t of {}
+fieldPar _ (TagTm : _) _ _ _ (FieldPastErased t _) = case t of {}
+fieldPar _ (TagRet : _) _ _ _ (FieldPastErased t _) = case t of {}
+fieldPar _ (TagPrim : _) _ _ _ (FieldPastLazy t _) = case t of {}
+fieldPar _ (TagTy : _) _ _ _ (FieldPastLazy t _) = case t of {}
+fieldPar _ (TagTyK : _) _ _ _ (FieldPastLazy t _) = case t of {}
+fieldPar _ (TagTyArr : _) _ _ _ (FieldPastLazy t _) = case t of {}
+fieldPar _ (TagCo : _) _ _ _ (FieldPastLazy t _) = case t of {}
+
 -- | Every evaluation step is one 'ParNom' step of the erasure.
-stepParNom :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> ParNom (eraseE e) (eraseE e')
+stepParNom :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> ParNom sig (eraseE e) (eraseE e')
 stepParNom sig e st = case st of
+    SConField change -> case e of ECon _ _ _ ord xs kos es -> PNCon (fieldPar sig ord xs kos es change)
     SBeta -> case e of
         EApp (ELam _ b) a -> case eraseSubstE Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) a b of
             Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a))
@@ -1592,7 +1736,7 @@ stepParNom sig e st = case st of
         ECast e0 _ -> stepParNom sig e0 st'
     SCastLam _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastCon _ -> case e of
+    SCastCon _ _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SCastMatch -> PNCon PNNil
     SCastLit -> case e of
@@ -1604,7 +1748,7 @@ stepParNom sig e st = case st of
     SUnpackPack -> case e of
         EUnpackPack _ w payload body -> case eraseOpenPackBody w payload body of
             Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (parNomRefl (eraseE payload))
-    SPush _ -> case e of
+    SPush _ _ -> case e of
         ECast (ECon _ j _ ord xs kos es) co -> PNCon (parsNomConArgsPush ord j co xs kos es xs Zero kos es)
     SCastNomR _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
@@ -1612,7 +1756,7 @@ stepParNom sig e st = case st of
         ECastR e0 _ -> stepParNom sig e0 st'
     SCastRTrans _ -> case e of
         ECastR e0 _ -> parNomRefl (eraseE e0)
-    SPushRCon _ -> case e of
+    SPushRCon _ _ -> case e of
         ECastR (ECon _ j _ ord xs kos es) rco -> PNCon (parsNomConArgsPushR ord j rco xs kos es xs Zero kos es)
     SPushRApp -> parNomRefl (eraseE e)
     SPushRAppR -> parNomRefl (eraseE e)
@@ -1641,14 +1785,14 @@ stepParNom sig e st = case st of
         ECaseLit (ECastR (ELit l) _) _ keys arms def -> parLitCase l keys arms def
     SCaseScrut st' -> case e of
         ECase e0 _ alts -> PNCase (stepParNom sig e0 st') (parNomRefls (eraseEs alts))
-    SCase l -> case e of
+    SCase _ l -> case e of
         ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts l of
             Is alt -> case eraseApplyOrd ord alt xs kos es of
                 Refl -> case eraseLookup alts l of
                     Refl -> PNMatch (parNomRefls (conArgsUOrd ord xs kos es)) (parNomRefls (eraseEs alts))
     SCaseRScrut st' -> case e of
         ECaseR _ e0 _ _ alts -> PNCaseR (stepParNom sig e0 st') (parNomRefls (eraseEs alts))
-    SCaseR l -> case e of
+    SCaseR _ l -> case e of
         ECaseR _ (ECon _ _ _ ord [] [] es) _ _ alts -> case lookupVal alts l of
             Is alt -> case eraseApplyOrd ord alt [] [] es of
                 Refl -> case eraseLookup alts l of
@@ -1848,6 +1992,7 @@ data ExprHead u where
     EHCase :: ExprHead (UCase s alts)
     EHCaseLit :: ExprHead (UCaseLit e keys as def)
     EHCaseR :: ExprHead (UCaseR s alts)
+    EHFamily :: ExprHead (UFam f args)
     EHFix :: ExprHead (UFix b)
 
 -- | Shifting preserves 'ExprHead'.
@@ -1858,6 +2003,7 @@ exprHeadShift EHCon = EHCon
 exprHeadShift EHCase = EHCase
 exprHeadShift EHCaseLit = EHCaseLit
 exprHeadShift EHCaseR = EHCaseR
+exprHeadShift EHFamily = EHFamily
 exprHeadShift EHFix = EHFix
 
 -- | Substitution preserves 'ExprHead'.
@@ -1868,12 +2014,13 @@ exprHeadSubst EHCon = EHCon
 exprHeadSubst EHCase = EHCase
 exprHeadSubst EHCaseLit = EHCaseLit
 exprHeadSubst EHCaseR = EHCaseR
+exprHeadSubst EHFamily = EHFamily
 exprHeadSubst EHFix = EHFix
 
 -- | Role-indexed parallel step for one argument of a type constructor.
 type ParRole :: Sig -> RoleTable -> Role -> U -> U -> Type
 data ParRole sig rt r a b where
-    PRoleNom :: ParNom a b -> ParRole sig rt RNom a b
+    PRoleNom :: ParNom sig a b -> ParRole sig rt RNom a b
     PRoleRep :: ParRep sig rt a b -> ParRole sig rt RRep a b
     PRolePhant :: Is b -> ParRole sig rt RPhant a b
 
@@ -1976,15 +2123,15 @@ data ParRep sig rt a b where
         ParRep sig rt u (substParamsU (revUs bs) (eraseTy rep))
     PRApp ::
         ParRep sig rt f1 f2 ->
-        ParNom a1 a2 ->
+        ParNom sig a1 a2 ->
         ParRep sig rt (UTyApp f1 a1) (UTyApp f2 a2)
     PRNodeZeroBad ::
-        ParsNom (a : as) bs ->
+        ParsNom sig (a : as) bs ->
         ParRep sig rt (UNode Zero d (a : as)) (UNode Zero d bs)
     PRNodeSucc :: ParsRep sig rt as bs -> ParRep sig rt (UNode (Succ t) d as) (UNode (Succ t) d bs)
     PRBind :: ParRep sig rt b b' -> ParRep sig rt (UBind b) (UBind b')
-    PRNom :: ParNom a b -> ParRep sig rt (UNom a) (UNom b)
-    PRHead :: ExprHead a -> ParNom a b -> ParRep sig rt a b
+    PRNom :: ParNom sig a b -> ParRep sig rt (UNom a) (UNom b)
+    PRHead :: ExprHead a -> ParNom sig a b -> ParRep sig rt a b
 
 -- | 'ParRep' on each term of a list.
 type ParsRep :: Sig -> RoleTable -> List U -> List U -> Type
@@ -2079,6 +2226,7 @@ parRepRefl _ _ (UCon d i as) = PRHead EHCon (parNomRefl (UCon d i as))
 parRepRefl _ _ (UCase s alts) = PRHead EHCase (parNomRefl (UCase s alts))
 parRepRefl _ _ (UCaseLit s ks alts def) = PRHead EHCaseLit (parNomRefl (UCaseLit s ks alts def))
 parRepRefl _ _ (UCaseR s alts) = PRHead EHCaseR (parNomRefl (UCaseR s alts))
+parRepRefl _ _ (UFam f args) = PRHead EHFamily (parNomRefl (UFam f args))
 parRepRefl _ _ (UFix b) = PRHead EHFix (parNomRefl (UFix b))
 
 -- | 'parRepRefl' on a list.
@@ -2087,7 +2235,7 @@ parsRepRefl _ _ [] = PRNil
 parsRepRefl sig rt (a : as) = PRCons (parRepRefl sig rt a) (parsRepRefl sig rt as)
 
 -- | Lift a 'ParNom' step to 'ParRep'.
-parNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) -> ParNom a b -> ParRep sig rt a b
+parNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) -> ParNom sig a b -> ParRep sig rt a b
 parNomToRep sig rt a p = case p of
     PNVisibility -> case a of UVisibility v -> PRVisibility (Is v)
     PNLit -> PRLit
@@ -2109,6 +2257,8 @@ parNomToRep sig rt a p = case p of
     PNCaseLit ps pa pd -> PRHead EHCaseLit (PNCaseLit ps pa pd)
     PNMatchLit pa pd -> PRHead EHCaseLit (PNMatchLit pa pd)
     PNCaseR ps palts -> PRHead EHCaseR (PNCaseR ps palts)
+    PNFamily steps -> PRHead EHFamily (PNFamily steps)
+    PNFamilyBeta rules rhs env chosen steps chosen2 -> PRHead EHFamily (PNFamilyBeta rules rhs env chosen steps chosen2)
     PNFix pb -> PRHead EHFix (PNFix pb)
     PNBeta pb pa -> PRHead EHApp (PNBeta pb pa)
     PNMatch pas palts -> PRHead EHCase (PNMatch pas palts)
@@ -2116,12 +2266,12 @@ parNomToRep sig rt a p = case p of
     PNUnroll pb -> PRHead EHFix (PNUnroll pb)
 
 -- | Lift 'ParsNom' to 'ParsRep'.
-parsNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (as :: List U) -> ParsNom as bs -> ParsRep sig rt as bs
+parsNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (as :: List U) -> ParsNom sig as bs -> ParsRep sig rt as bs
 parsNomToRep _ _ [] PNNil = PRNil
 parsNomToRep sig rt (a : as) (PNCons p ps) = PRCons (parNomToRep sig rt a p) (parsNomToRep sig rt as ps)
 
 -- | Lift a 'ParNom' step to 'ParRole' at any role.
-parNomToRole :: foreach (sig :: Sig) (rt :: RoleTable) (r :: Role) (a :: U) -> ParNom a b -> ParRole sig rt r a b
+parNomToRole :: foreach (sig :: Sig) (rt :: RoleTable) (r :: Role) (a :: U) -> ParNom sig a b -> ParRole sig rt r a b
 parNomToRole _ _ RNom _ p = PRoleNom p
 parNomToRole sig rt RRep a p = PRoleRep (parNomToRep sig rt a p)
 parNomToRole _ _ RPhant a p = PRolePhant (parNomTarget a p)
@@ -2178,7 +2328,7 @@ parsRepShift sig rt c (a : as) (PRCons p ps) = PRCons (parRepShift sig rt c a p)
 -- | Substitution of a 'ParNom'-stepping replacement preserves 'ParRole'.
 parRoleSubst ::
     foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (s :: U) ->
-    ParNom s s' ->
+    ParNom sig s s' ->
     foreach (r :: Role) (a :: U) ->
     ParRole sig rt r a b ->
     ParRole sig rt r (substU c s a) (substU c s' b)
@@ -2190,7 +2340,7 @@ parRoleSubst _ _ c s ps RPhant _ (PRolePhant (Is b)) = case parNomTarget s ps of
 -- | Substitution of a 'ParNom'-stepping replacement preserves 'ParRoleArgs'.
 parRoleArgsSubst ::
     foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (s :: U) ->
-    ParNom s s' ->
+    ParNom sig s s' ->
     foreach (rs :: List Role) (as :: List U) ->
     ParRoleArgs sig rt rs as bs ->
     ParRoleArgs sig rt rs (substUs c s as) (substUs c s' bs)
@@ -2202,7 +2352,7 @@ parRoleArgsSubst _ _ _ _ _ [] (_ : _) p = case p of {}
 -- | Substitution of a 'ParNom'-stepping replacement preserves 'ParRep'.
 parRepSubst ::
     foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (s :: U) ->
-    ParNom s s' ->
+    ParNom sig s s' ->
     foreach (a :: U) ->
     ParRep sig rt a b ->
     ParRep sig rt (substU c s a) (substU c s' b)
@@ -2239,14 +2389,14 @@ parRepSubst sig rt c s ps a p = case p of
     PRHead eh pn -> PRHead (exprHeadSubst @c @s eh) (parNomSubst c s ps a pn)
 
 -- | Variable case of 'parRepSubst'.
-parRepVar :: foreach (sig :: Sig) (rt :: RoleTable) (s :: U) -> ParNom s s' -> foreach (m :: Maybe Nat) -> ParRep sig rt (substVarU s m) (substVarU s' m)
+parRepVar :: foreach (sig :: Sig) (rt :: RoleTable) (s :: U) -> ParNom sig s s' -> foreach (m :: Maybe Nat) -> ParRep sig rt (substVarU s m) (substVarU s' m)
 parRepVar sig rt s ps Nothing = parNomToRep sig rt s ps
 parRepVar _ _ _ _ (Just _) = PRVar
 
 -- | 'parRepSubst' on a list.
 parsRepSubst ::
     foreach (sig :: Sig) (rt :: RoleTable) (c :: Nat) (s :: U) ->
-    ParNom s s' ->
+    ParNom sig s s' ->
     foreach (as :: List U) ->
     ParsRep sig rt as bs ->
     ParsRep sig rt (substUs c s as) (substUs c s' bs)
@@ -2279,7 +2429,7 @@ parRoleArgsNth sig rt (_ : rs) (_ : bs) (Succ p) req sl (LThere l) ge (PRACons _
 parRoleArgsNth _ _ [] (_ : _) _ _ sl _ _ _ = case sl of {}
 
 -- | Extract 'ParNom' from 'ParRole' at 'RNom'.
-unPRoleNom :: ParRole sig rt RNom a b -> ParNom a b
+unPRoleNom :: ParRole sig rt RNom a b -> ParNom sig a b
 unPRoleNom (PRoleNom p) = p
 
 -- | Extract 'ParRep' from 'ParRole' at 'RRep'.
@@ -2422,11 +2572,13 @@ parRoleSubstParams sig rt rs bs sl t RNom rty pras = case rty of
                         Refl ->
                             PRoleNom
                                 ( parNomApplyTy
-                                    (PNNode PNNil :: ParNom (UNode Zero d []) (UNode Zero d []))
+                                    (PNNode PNNil :: ParNom sig (UNode Zero d []) (UNode Zero d []))
                                     (parRoleSubstParamsNomArgs sig rt rs bs sl us rargs pras)
                                 )
     RTCast rt0 -> case t of
         TCast u _ -> parRoleSubstParams sig rt rs bs sl u RNom rt0 pras
+    RTFamily ra -> case t of
+        TFam _ args -> PRoleNom (PNFamily (parRoleSubstParamsNomTys sig rt rs bs sl args ra pras))
     RTPro _ rfs -> case t of
         TPro _ _ _ fs -> PRoleNom (PNCon (parRoleSubstParamsNomTys sig rt rs bs sl fs rfs pras))
     RTTm re -> case t of
@@ -2542,6 +2694,8 @@ parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
                                     )
     RTCast rt0 -> case t of
         TCast u _ -> parRoleSubstParams sig rt rs bs sl u RRep rt0 pras
+    RTFamily ra -> case t of
+        TFam _ args -> PRoleRep (PRHead EHFamily (PNFamily (parRoleSubstParamsNomTys sig rt rs bs sl args ra pras)))
     RTPro _ rfs -> case t of
         TPro _ _ _ fs -> PRoleRep (PRHead EHCon (PNCon (parRoleSubstParamsNomTys sig rt rs bs sl fs rfs pras)))
     RTTm re -> case t of
@@ -2561,7 +2715,7 @@ parRoleSubstParamsKindNom ::
     foreach (k :: Kind) ->
     RoleKind rt rs k ->
     ParRoleArgs sig rt rs bs cs ->
-    ParNom (substParamsU bs (eraseKind k)) (substParamsU cs (eraseKind k))
+    ParNom sig (substParamsU bs (eraseKind k)) (substParamsU cs (eraseKind k))
 parRoleSubstParamsKindNom _ _ _ _ _ (KUnboxed _) RKUnboxed _ = PNNode PNNil
 parRoleSubstParamsKindNom _ _ _ _ _ KType RKType _ = PNNode PNNil
 parRoleSubstParamsKindNom sig rt rs bs sl (KTy a) (RKTy ra) pras =
@@ -2609,7 +2763,7 @@ parRoleSubstParamsNomArgs ::
     foreach (us :: List Ty) ->
     RoleArgs rt rs us drs RNom ->
     ParRoleArgs sig rt rs bs cs ->
-    ParsNom (substParamsUs bs (eraseTys us)) (substParamsUs cs (eraseTys us))
+    ParsNom sig (substParamsUs bs (eraseTys us)) (substParamsUs cs (eraseTys us))
 parRoleSubstParamsNomArgs _ _ _ _ _ [] RANil _ = PNNil
 parRoleSubstParamsNomArgs sig rt rs bs sl (u : us) (RACons ru rest) pras =
     PNCons
@@ -2638,7 +2792,7 @@ parRoleSubstParamsNomTys ::
     foreach (us :: List Ty) ->
     RoleTys rt rs us RNom ->
     ParRoleArgs sig rt rs bs cs ->
-    ParsNom (substParamsUs bs (eraseTys us)) (substParamsUs cs (eraseTys us))
+    ParsNom sig (substParamsUs bs (eraseTys us)) (substParamsUs cs (eraseTys us))
 parRoleSubstParamsNomTys _ _ _ _ _ [] RTysNil _ = PNNil
 parRoleSubstParamsNomTys sig rt rs bs sl (u : us) (RTysCons ru rest) pras =
     PNCons
@@ -2652,7 +2806,7 @@ parRoleSubstParamsE ::
     foreach (e :: Expr) ->
     RoleExpr rt rs e ->
     ParRoleArgs sig rt rs bs cs ->
-    ParNom (substParamsU bs (eraseE e)) (substParamsU cs (eraseE e))
+    ParNom sig (substParamsU bs (eraseE e)) (substParamsU cs (eraseE e))
 parRoleSubstParamsE _ _ _ _ _ (EMatch _) REMatch _ = PNCon PNNil
 parRoleSubstParamsE _ _ _ _ _ (ELit _) RELit _ = PNLit
 parRoleSubstParamsE sig rt rs bs sl (EVar p) (REVar l ge) pras =
@@ -2762,7 +2916,7 @@ parRoleSubstParamsEs ::
     foreach (es :: List Expr) ->
     RoleExprs rt rs es ->
     ParRoleArgs sig rt rs bs cs ->
-    ParsNom (substParamsUs bs (eraseEs es)) (substParamsUs cs (eraseEs es))
+    ParsNom sig (substParamsUs bs (eraseEs es)) (substParamsUs cs (eraseEs es))
 parRoleSubstParamsEs _ _ _ _ _ [] REsNil _ = PNNil
 parRoleSubstParamsEs sig rt rs bs sl (e : es) (REsCons re rest) pras =
     PNCons
@@ -2777,7 +2931,7 @@ parRoleSubstParamsConArgs ::
     RoleTys rt rs xs RNom ->
     RoleExprs rt rs es ->
     ParRoleArgs sig rt rs bs cs ->
-    ParsNom (substParamsUs bs (conArgsUOrd ord xs kos es)) (substParamsUs cs (conArgsUOrd ord xs kos es))
+    ParsNom sig (substParamsUs bs (conArgsUOrd ord xs kos es)) (substParamsUs cs (conArgsUOrd ord xs kos es))
 parRoleSubstParamsConArgs _ _ _ _ _ [] _ _ _ _ _ _ = PNNil
 parRoleSubstParamsConArgs sig rt rs bs sl (TagTy : ord) (x : xs) kos es (RTysCons rx rxs) res pras =
     PNCons
@@ -2803,7 +2957,15 @@ parRoleSubstParamsConArgs sig rt rs bs sl (TagTm : ord) xs kos (e : es) rxs (REs
     PNCons
         (parRoleSubstParamsE sig rt rs bs sl e re pras)
         (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
+parRoleSubstParamsConArgs sig rt rs bs sl (TagPrim : ord) xs kos (e : es) rxs (REsCons re res) pras = case parRoleArgsTarget sig rt rs bs pras of
+    Is cs -> case paramsWeakenU bs (eraseE e) of
+        Refl -> case paramsWeakenU cs (eraseE e) of
+            Refl ->
+                PNCons
+                    (PNLam (parNomShift Zero (substParamsU bs (eraseE e)) (parRoleSubstParamsE sig rt rs bs sl e re pras)))
+                    (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
 parRoleSubstParamsConArgs _ _ _ _ _ (TagTm : _) _ _ [] _ _ _ = PNNil
+parRoleSubstParamsConArgs _ _ _ _ _ (TagPrim : _) _ _ [] _ _ _ = PNNil
 parRoleSubstParamsConArgs sig rt rs bs sl (TagRet : ord) xs kos (e : es) rxs (REsCons re res) pras =
     PNCons
         (parRoleSubstParamsE sig rt rs bs sl e re pras)
@@ -2818,14 +2980,14 @@ data DevSpineRes
 
 -- | Complete development for one role-tagged argument.
 devRole :: Sig -> RoleTable -> Role -> U -> U
-devRole _ _ RNom u = devNom u
+devRole sig _ RNom u = devNom sig u
 devRole sig rt RRep u = devRep sig rt u
 devRole _ _ RPhant _ = UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
 
 -- | Complete development for role-tagged arguments.
 devRoleArgs :: Sig -> RoleTable -> List Role -> List U -> List U
 devRoleArgs _ _ _ [] = []
-devRoleArgs sig rt [] (a : as) = devNom a : devRoleArgs sig rt [] as
+devRoleArgs sig rt [] (a : as) = devNom sig a : devRoleArgs sig rt [] as
 devRoleArgs sig rt (r : rs) (a : as) = devRole sig rt r a : devRoleArgs sig rt rs as
 
 -- | Finalize a developed constructor spine by its remaining unapplied roles.
@@ -2837,6 +2999,7 @@ devRepFinishCon _ d (_ : _) revArgs = uConApp d (revUs revArgs)
 devRepNode :: Nat -> List U -> Maybe Decl -> U
 devRepNode d revArgs Nothing = uConApp d (revUs revArgs)
 devRepNode d revArgs (Just (MkDecl _ _)) = uConApp d (revUs revArgs)
+devRepNode d revArgs (Just (MkFamilyDecl _ _ _)) = uConApp d (revUs revArgs)
 devRepNode _ revArgs (Just (MkNewDecl _ rep)) = substParamsU revArgs (eraseTy rep)
 
 -- | Step a developed spine through one curried type application.
@@ -2844,9 +3007,9 @@ devRepSpineStep :: Sig -> RoleTable -> U -> DevSpineRes -> DevSpineRes
 devRepSpineStep sig rt a (DevSpineCon d (r : drs) revArgs) =
     DevSpineCon d drs (devRole sig rt r a : revArgs)
 devRepSpineStep sig _ a (DevSpineCon d [] revArgs) =
-    DevSpineOther (UTyApp (devRepFinishCon sig d [] revArgs) (devNom a))
-devRepSpineStep _ _ a (DevSpineOther f') =
-    DevSpineOther (UTyApp f' (devNom a))
+    DevSpineOther (UTyApp (devRepFinishCon sig d [] revArgs) (devNom sig a))
+devRepSpineStep sig _ a (DevSpineOther f') =
+    DevSpineOther (UTyApp f' (devNom sig a))
 
 -- | Structural spine development for 'ParRep'.
 devRepSpine :: Sig -> RoleTable -> U -> DevSpineRes
@@ -2854,18 +3017,19 @@ devRepSpine _ _ (UVisibility _) = DevSpineOther (UVisibility VisibleClass)
 devRepSpine _ _ (ULit l) = DevSpineOther (ULit l)
 devRepSpine _ _ (UVar x) = DevSpineOther (UVar x)
 devRepSpine _ rt (UNode Zero d []) = DevSpineCon d (rolesOf rt d) []
-devRepSpine _ _ (UNode Zero d (a : as)) = DevSpineOther (UNode Zero d (devsNom (a : as)))
+devRepSpine sig _ (UNode Zero d (a : as)) = DevSpineOther (UNode Zero d (devsNom sig (a : as)))
 devRepSpine sig rt (UNode (Succ t) d as) = DevSpineOther (UNode (Succ t) d (devsRep sig rt as))
 devRepSpine sig rt (UTyApp f a) = devRepSpineStep sig rt a (devRepSpine sig rt f)
 devRepSpine sig rt (UBind b) = DevSpineOther (UBind (devRep sig rt b))
-devRepSpine _ _ (UNom u) = DevSpineOther (UNom (devNom u))
-devRepSpine _ _ (ULam b) = DevSpineOther (devNom (ULam b))
-devRepSpine _ _ (UApp f a) = DevSpineOther (devNom (UApp f a))
-devRepSpine _ _ (UCon d i as) = DevSpineOther (devNom (UCon d i as))
-devRepSpine _ _ (UCase s alts) = DevSpineOther (devNom (UCase s alts))
-devRepSpine _ _ (UCaseLit s ks alts def) = DevSpineOther (devNom (UCaseLit s ks alts def))
-devRepSpine _ _ (UCaseR s alts) = DevSpineOther (devNom (UCaseR s alts))
-devRepSpine _ _ (UFix b) = DevSpineOther (devNom (UFix b))
+devRepSpine sig _ (UNom u) = DevSpineOther (UNom (devNom sig u))
+devRepSpine sig _ (ULam b) = DevSpineOther (devNom sig (ULam b))
+devRepSpine sig _ (UApp f a) = DevSpineOther (devNom sig (UApp f a))
+devRepSpine sig _ (UCon d i as) = DevSpineOther (devNom sig (UCon d i as))
+devRepSpine sig _ (UCase s alts) = DevSpineOther (devNom sig (UCase s alts))
+devRepSpine sig _ (UCaseLit s ks alts def) = DevSpineOther (devNom sig (UCaseLit s ks alts def))
+devRepSpine sig _ (UCaseR s alts) = DevSpineOther (devNom sig (UCaseR s alts))
+devRepSpine sig _ (UFam f args) = DevSpineOther (devNom sig (UFam f args))
+devRepSpine sig _ (UFix b) = DevSpineOther (devNom sig (UFix b))
 
 -- | Convert a developed spine state back into a term.
 devRepFinish :: Sig -> DevSpineRes -> U
@@ -2908,6 +3072,7 @@ devRepSpineOfConPrefix _ _ _ (_ : _) _ [] _ sl = case sl of {}
 -- | Classification of declaration @d@ in @sig@.
 type SigAt :: Sig -> Nat -> Type
 data SigAt sig d where
+    SigFamily :: nthMay sig d :~: Just (MkFamilyDecl ks mode rules) -> SigAt sig d
     SigNone :: nthMay sig d :~: Nothing -> SigAt sig d
     SigData :: Lookup sig d (MkDecl ks cs) -> nthMay sig d :~: Just (MkDecl ks cs) -> SigAt sig d
     SigNew :: Is rep -> Lookup sig d (MkNewDecl ks rep) -> nthMay sig d :~: Just (MkNewDecl ks rep) -> SigAt sig d
@@ -2915,10 +3080,12 @@ data SigAt sig d where
 -- | Classify declaration @d@ in @sig@.
 sigAt :: foreach (sig :: Sig) (d :: Nat) -> SigAt sig d
 sigAt [] _ = SigNone Refl
+sigAt (MkFamilyDecl _ _ _ : _) Zero = SigFamily Refl
 sigAt (MkDecl _ _ : _) Zero = SigData LHere Refl
 sigAt (MkNewDecl _ rep : _) Zero = SigNew (Is rep) LHere Refl
 sigAt (_ : sig) (Succ d) = case sigAt sig d of
     SigNone eq -> SigNone eq
+    SigFamily eq -> SigFamily eq
     SigData l eq -> SigData (LThere l) eq
     SigNew irep l eq -> SigNew irep (LThere l) eq
 
@@ -2951,6 +3118,7 @@ triSpineFinish sig _ (DevSpineCon d drsRest revArgs) (TSCon (Is drsUsed) _ eqB e
         Refl -> case eqRoles of
             Refl -> case sigAt sig d of
                 SigNone Refl -> PRCon eqB pras
+                SigFamily Refl -> PRCon eqB pras
                 SigData _ Refl -> PRCon eqB pras
                 SigNew _ ld Refl -> case revUsRevUs revArgs of
                     Refl -> PRNew eqB ld sl pras
@@ -2970,10 +3138,10 @@ triNewNil _ _ _ (_ : _) _ sl _ = case sl of {}
 -- | Finish a 'ParNom' triangle step lifted to any role using precomputed 'ParRep'.
 finishRoleNom ::
     foreach (sig :: Sig) (rt :: RoleTable) (r :: Role) (a :: U) ->
-    ParNom a a' ->
+    ParNom sig a a' ->
     ParRep sig rt a' (devRep sig rt a) ->
     ParRole sig rt r a' (devRole sig rt r a)
-finishRoleNom _ _ RNom a pa _ = PRoleNom (triangleNom a pa)
+finishRoleNom sig _ RNom a pa _ = PRoleNom (triangleNom sig a pa)
 finishRoleNom _ _ RRep _ _ paRep = PRoleRep paRep
 finishRoleNom _ _ RPhant _ _ _ = PRolePhant (Is (UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []))
 
@@ -2981,15 +3149,15 @@ finishRoleNom _ _ RPhant _ _ _ = PRolePhant (Is (UNode (Succ (Succ (Succ (Succ (
 triangleRepAppStep ::
     foreach (sig :: Sig) (rt :: RoleTable) (a :: U) (f' :: U) (res :: DevSpineRes) ->
     TriSpine sig rt f' res ->
-    ParNom a a' ->
+    ParNom sig a a' ->
     ParRep sig rt a' (devRep sig rt a) ->
     TriSpine sig rt (UTyApp f' a') (devRepSpineStep sig rt a res)
-triangleRepAppStep _ _ a _ (DevSpineOther _) (TSOther pfDev) pa _ =
-    TSOther (PRApp pfDev (triangleNom a pa))
-triangleRepAppStep _ _ a _ (DevSpineCon _ [] _) (TSNew pfDev) pa _ =
-    TSOther (PRApp pfDev (triangleNom a pa))
+triangleRepAppStep sig _ a _ (DevSpineOther _) (TSOther pfDev) pa _ =
+    TSOther (PRApp pfDev (triangleNom sig a pa))
+triangleRepAppStep sig _ a _ (DevSpineCon _ [] _) (TSNew pfDev) pa _ =
+    TSOther (PRApp pfDev (triangleNom sig a pa))
 triangleRepAppStep sig rt a _ (DevSpineCon d [] revArgs) ts@(TSCon _ _ _ _ _ _) pa _ =
-    TSOther (PRApp (triSpineFinish sig rt (DevSpineCon d [] revArgs) ts) (triangleNom a pa))
+    TSOther (PRApp (triSpineFinish sig rt (DevSpineCon d [] revArgs) ts) (triangleNom sig a pa))
 triangleRepAppStep sig rt a f' (DevSpineCon d (r : drs) revArgs) (TSCon (Is drsU) (Is bs) eqF' eqRoles pras sl) pa paRep =
     case parNomTarget a pa of
         Is a' -> case appendRolesAssoc drsU [r] drs of
@@ -3035,8 +3203,8 @@ triangleRepSpine _ _ _ (UVar _) (PRHead eh _) = case eh of {}
 triangleRepSpine _ _ _ (UNode Zero _ []) (PRCon Refl PRANil) = TSCon (Is []) (Is []) Refl Refl PRANil Refl
 triangleRepSpine sig rt _ (UNode Zero d []) (PRNew Refl ld sl PRANil) = triNewNil sig rt d (rolesOf rt d) Refl sl ld
 triangleRepSpine _ _ _ (UNode Zero _ []) (PRHead eh _) = case eh of {}
-triangleRepSpine _ _ _ (UNode Zero _ (a : as)) (PRNodeZeroBad (PNCons p0 ps0)) =
-    TSOther (PRNodeZeroBad (PNCons (triangleNom a p0) (trianglesNom as ps0)))
+triangleRepSpine sig _ _ (UNode Zero _ (a : as)) (PRNodeZeroBad (PNCons p0 ps0)) =
+    TSOther (PRNodeZeroBad (PNCons (triangleNom sig a p0) (trianglesNom sig as ps0)))
 triangleRepSpine _ _ _ (UNode Zero _ (_ : _)) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (UNode Zero _ (_ : _)) (PRNew eq _ _ _) = case eq of {}
 triangleRepSpine _ _ _ (UNode Zero _ (_ : _)) (PRHead eh _) = case eh of {}
@@ -3072,7 +3240,7 @@ triangleRepSpine sig rt rsig (UTyApp f a) (PRCon eqU pras) = case uConSpineAccSp
                                                         Refl ->
                                                             let paRole :: ParRole sig rt r bLast (devRole sig rt r a)
                                                                 paRole = case pa of
-                                                                    PRoleNom p -> PRoleNom (triangleNom a p)
+                                                                    PRoleNom p -> PRoleNom (triangleNom sig a p)
                                                                     PRoleRep p -> PRoleRep (triSpineFinish sig rt (devRepSpine sig rt a) (triangleRepSpine sig rt rsig a p))
                                                                     PRolePhant _ -> PRolePhant (Is (UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []))
                                                              in TSCon
@@ -3106,7 +3274,7 @@ triangleRepSpine sig rt rsig (UTyApp f a) (PRNew eqU ld sl pras) = case uConSpin
                                                                             slRev = sameLenURev (appendRoles drsU' [r]) bsFull slFull
                                                                             paRole :: ParRole sig rt r bLast (devRole sig rt r a)
                                                                             paRole = case pa of
-                                                                                PRoleNom p -> PRoleNom (triangleNom a p)
+                                                                                PRoleNom p -> PRoleNom (triangleNom sig a p)
                                                                                 PRoleRep p -> PRoleRep (triSpineFinish sig rt (devRepSpine sig rt a) (triangleRepSpine sig rt rsig a p))
                                                                                 PRolePhant _ -> PRolePhant (Is (UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []))
                                                                          in case revUsCons (devRole sig rt r a) (revUs (devRoleArgs sig rt drsUsed as0)) of
@@ -3138,36 +3306,40 @@ triangleRepSpine sig rt rsig (UBind b) (PRBind p) =
 triangleRepSpine _ _ _ (UBind _) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (UBind _) (PRNew eq _ _ _) = case eq of {}
 triangleRepSpine _ _ _ (UBind _) (PRHead eh _) = case eh of {}
-triangleRepSpine _ _ _ (UNom u) (PRNom p) = TSOther (PRNom (triangleNom u p))
+triangleRepSpine sig _ _ (UNom u) (PRNom p) = TSOther (PRNom (triangleNom sig u p))
 triangleRepSpine _ _ _ (UNom _) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (UNom _) (PRNew eq _ _ _) = case eq of {}
 triangleRepSpine _ _ _ (UNom _) (PRHead eh _) = case eh of {}
 triangleRepSpine sig rt _ (ULam b) (PRHead EHLam p) = case parNomTarget (ULam b) p of
-    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom (ULam b) p))
+    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom sig (ULam b) p))
 triangleRepSpine _ _ _ (ULam _) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (ULam _) (PRNew eq _ _ _) = case eq of {}
 triangleRepSpine sig rt _ (UApp f a) (PRHead EHApp p) = case parNomTarget (UApp f a) p of
-    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom (UApp f a) p))
+    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom sig (UApp f a) p))
 triangleRepSpine _ _ _ (UApp _ _) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (UApp _ _) (PRNew eq _ _ _) = case eq of {}
 triangleRepSpine sig rt _ (UCon d i as) (PRHead EHCon p) = case parNomTarget (UCon d i as) p of
-    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom (UCon d i as) p))
+    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom sig (UCon d i as) p))
 triangleRepSpine _ _ _ (UCon _ _ _) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (UCon _ _ _) (PRNew eq _ _ _) = case eq of {}
 triangleRepSpine sig rt _ (UCase s alts) (PRHead EHCase p) = case parNomTarget (UCase s alts) p of
-    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom (UCase s alts) p))
+    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom sig (UCase s alts) p))
 triangleRepSpine _ _ _ (UCase _ _) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (UCase _ _) (PRNew eq _ _ _) = case eq of {}
 triangleRepSpine sig rt _ (UCaseLit s ks alts def) (PRHead EHCaseLit p) = case parNomTarget (UCaseLit s ks alts def) p of
-    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom (UCaseLit s ks alts def) p))
+    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom sig (UCaseLit s ks alts def) p))
 triangleRepSpine sig rt _ (UCaseR s alts) (PRHead EHCaseR p) = case parNomTarget (UCaseR s alts) p of
-    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom (UCaseR s alts) p))
+    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom sig (UCaseR s alts) p))
 triangleRepSpine _ _ _ (UCaseLit _ _ _ _) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (UCaseR _ _) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (UCaseLit _ _ _ _) (PRNew eq _ _ _) = case eq of {}
 triangleRepSpine _ _ _ (UCaseR _ _) (PRNew eq _ _ _) = case eq of {}
+triangleRepSpine sig rt _ (UFam f args) (PRHead EHFamily p) = case parNomTarget (UFam f args) p of
+    Is b -> TSOther (parNomToRep sig rt b (triangleNom sig (UFam f args) p))
+triangleRepSpine _ _ _ (UFam _ _) (PRCon eq _) = case eq of {}
+triangleRepSpine _ _ _ (UFam _ _) (PRNew eq _ _ _) = case eq of {}
 triangleRepSpine sig rt _ (UFix b) (PRHead EHFix p) = case parNomTarget (UFix b) p of
-    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom (UFix b) p))
+    Is b' -> TSOther (parNomToRep sig rt b' (triangleNom sig (UFix b) p))
 triangleRepSpine _ _ _ (UFix _) (PRCon eq _) = case eq of {}
 triangleRepSpine _ _ _ (UFix _) (PRNew eq _ _ _) = case eq of {}
 
@@ -3191,7 +3363,7 @@ type StarArgsRep sig rt = All2 (ParRepStar sig rt)
 -- | Many role-indexed steps on one argument.
 type StarRole :: Sig -> RoleTable -> Role -> U -> U -> Type
 data StarRole sig rt r a b where
-    SRNom :: ParNomStar a b -> StarRole sig rt RNom a b
+    SRNom :: ParNomStar sig a b -> StarRole sig rt RNom a b
     SRRep :: ParRepStar sig rt a b -> StarRole sig rt RRep a b
     SRPhant :: Is b -> StarRole sig rt RPhant a b
 
@@ -3215,7 +3387,7 @@ type JoinArgsRep sig rt = All2 (JoinRep sig rt)
 -- | Role-indexed joinability.
 type JoinRole :: Sig -> RoleTable -> Role -> U -> U -> Type
 data JoinRole sig rt r a b where
-    JRNom :: JoinNom a b -> JoinRole sig rt RNom a b
+    JRNom :: JoinNom sig a b -> JoinRole sig rt RNom a b
     JRRep :: JoinRep sig rt a b -> JoinRole sig rt RRep a b
     JRPhant :: JoinRole sig rt RPhant a b
 
@@ -3288,11 +3460,11 @@ joinRepStep :: ParRep sig rt a b -> JoinRep sig rt a b
 joinRepStep p = Rew.MkJoin (starSingle p) StarRefl
 
 -- | Lift 'ParNomStar' to 'ParRepStar'.
-starNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) -> ParNomStar a b -> ParRepStar sig rt a b
+starNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) -> ParNomStar sig a b -> ParRepStar sig rt a b
 starNomToRep sig rt = Rew.starMapR parNomTargetInspect (\u p -> parNomToRep sig rt u p)
 
 -- | Lift 'JoinNom' to 'JoinRep'.
-joinNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) (b :: U) -> JoinNom a b -> JoinRep sig rt a b
+joinNomToRep :: foreach (sig :: Sig) (rt :: RoleTable) (a :: U) (b :: U) -> JoinNom sig a b -> JoinRep sig rt a b
 joinNomToRep sig rt = Rew.joinMapR parNomTargetInspect (\u p -> parNomToRep sig rt u p)
 
 -- | Many representational steps on a list.
@@ -3437,7 +3609,7 @@ tyAppRepLeft _ StarRefl = StarRefl
 tyAppRepLeft a (StarStep p rest) = StarStep (PRApp p (parNomRefl a)) (tyAppRepLeft a rest)
 
 -- | Nominal steps of the argument of a curried type application under 'ParRep'.
-tyAppRepRight :: foreach (sig :: Sig) (rt :: RoleTable) (f :: U) -> ParNomStar a b -> ParRepStar sig rt (UTyApp f a) (UTyApp f b)
+tyAppRepRight :: foreach (sig :: Sig) (rt :: RoleTable) (f :: U) -> ParNomStar sig a b -> ParRepStar sig rt (UTyApp f a) (UTyApp f b)
 tyAppRepRight _ _ _ StarRefl = StarRefl
 tyAppRepRight sig rt f (StarStep p rest) = StarStep (PRApp (parRepRefl sig rt f) p) (tyAppRepRight sig rt f rest)
 
@@ -3445,7 +3617,7 @@ tyAppRepRight sig rt f (StarStep p rest) = StarStep (PRApp (parRepRefl sig rt f)
 joinRepTyApp ::
     foreach (sig :: Sig) (rt :: RoleTable) (f1 :: U) (f2 :: U) (a1 :: U) (a2 :: U) ->
     JoinRep sig rt f1 f2 ->
-    JoinNom a1 a2 ->
+    JoinNom sig a1 a2 ->
     JoinRep sig rt (UTyApp f1 a1) (UTyApp f2 a2)
 joinRepTyApp sig rt f1 f2 a1 a2 (Rew.MkJoin sf1 sf2) (Rew.MkJoin sa1 sa2) = case starRepTarget sig rt f1 sf1 of
     Is fm ->
@@ -3458,7 +3630,7 @@ joinRepBind :: JoinRep sig rt a b -> JoinRep sig rt (UBind a) (UBind b)
 joinRepBind = Rew.joinImage @UBind PRBind
 
 -- | Nominally joinable payloads give a joinable 'UNom' under 'ParRep'.
-joinRepNom :: JoinNom a b -> JoinRep sig rt (UNom a) (UNom b)
+joinRepNom :: JoinNom sig a b -> JoinRep sig rt (UNom a) (UNom b)
 joinRepNom = Rew.joinImage @UNom PRNom
 
 -- | Many representational steps under a shift.
@@ -3848,11 +4020,11 @@ bindJoinRep (Rew.MkJoin x y) = case fromBindRep x of
         FromBindRep sb -> Rew.MkJoin sa sb
 
 -- | Steps from 'UNom' under 'ParRep' stay 'UNom' and step strictly by 'ParNom'.
-data FromNomRep (a :: U) (u :: U) where
-    FromNomRep :: ParNomStar a b -> FromNomRep a (UNom b)
+data FromNomRep (sig :: Sig) (a :: U) (u :: U) where
+    FromNomRep :: ParNomStar sig a b -> FromNomRep sig a (UNom b)
 
 -- | See 'FromNomRep'.
-fromNomRep :: ParRepStar sig rt (UNom a) u -> FromNomRep a u
+fromNomRep :: ParRepStar sig rt (UNom a) u -> FromNomRep sig a u
 fromNomRep StarRefl = FromNomRep StarRefl
 fromNomRep (StarStep (PRNom p) rest) = case fromNomRep rest of
     FromNomRep s -> FromNomRep (StarStep p s)
@@ -3861,7 +4033,7 @@ fromNomRep (StarStep (PRNew eq _ _ _) _) = case eq of {}
 fromNomRep (StarStep (PRHead eh _) _) = case eh of {}
 
 -- | The 'UNom' barrier: 'ParRep'-joinable 'UNom' terms are 'ParNom'-joinable.
-nomJoinFromRep :: JoinRep sig rt (UNom a) (UNom b) -> JoinNom a b
+nomJoinFromRep :: JoinRep sig rt (UNom a) (UNom b) -> JoinNom sig a b
 nomJoinFromRep (Rew.MkJoin x y) = case fromNomRep x of
     FromNomRep sa -> case fromNomRep y of
         FromNomRep sb -> Rew.MkJoin sa sb

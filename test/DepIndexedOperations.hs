@@ -38,7 +38,7 @@ openTerm =
             (R.ECoApp (R.EVar 2) (R.CoVar 4))
         )
   where
-    fieldCo = R.CoCaseR (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0, R.CoGReflFun (R.TVar 5) (R.RCoVar 4)]
+    fieldCo = R.CoCaseR (R.CoVar 4) (R.CoVar 3) (R.CoRefl (R.TVar 4)) (R.CoVar 2) (R.CoVar 1) [R.CoVar 0, R.CoGReflFun (R.TVar 5) (R.RCoVar 4), R.CoAllIndexDom R.unmatchableTy (R.TVar 5) (R.CoVar 4) (R.TVar 5), R.CoAllFunBody R.unmatchableTy (R.CoVar 4) R.KType R.KType (R.TApp (R.TVar 0) (R.TVar 6))]
     fieldRCo = R.RCoCon 0 [R.RANom fieldCo, R.RARep (R.RCoSub fieldCo), R.RAPhant (R.TVar 4) (R.TVar 5)]
 
 -- | The cutoff has numerical index one in both finite spaces.

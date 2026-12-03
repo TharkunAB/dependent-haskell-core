@@ -18,6 +18,7 @@ module DHCore.Dep.Subst (
     under (..),
     wfKindSubst (..),
     kindSubst (..),
+    adjustedKind (..),
     coSubst (..),
     rcoSubst (..),
     rcoArgsSubst (..),
@@ -27,13 +28,16 @@ module DHCore.Dep.Subst (
 import DHCore.Arith (LE (..), ltZeroSucc, thickEq)
 import DHCore.Dep.Context
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, typedCanon, unreflectTyping)
+import DHCore.Dep.Par (substSelected (..))
 import DHCore.Dep.Rel (relWk, relWkCo, relWkKind, relWkRCo)
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (slotOrder (..))
-import DHCore.Dep.StepLemmas (shiftCohEvidence, shiftCohRepl, shiftUnreflect, stepSubst, substApplyTyArgs, substCall, substCanonTm, substCohRepl, substInstSlotAt, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrd, substPushEsOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substUnreflect, substUnreflects)
+import DHCore.Dep.StepLemmas (shiftCohEvidence, shiftCohRepl, shiftUnreflect, stepSubst, substAdjusted, substApplyTyArgs, substCall, substCanonTm, substCohRepl, substInstSlotAt, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrd, substPushEsOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substUnreflect, substUnreflects)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Weaken
@@ -416,6 +420,8 @@ kindSubst sig c g g' k0 e0 (TApp f a) sub (KApp hf ha trk) = case kindOfD sig g 
                         (substKindTRK @(Succ c) @(shiftRepl Zero (cohEvidence k0 e0)) trk)
 kindSubst sig c g g' k0 e0 (TCast t rco) sub (KCast ht hr) =
     KCast (kindSubst sig c g g' k0 e0 t sub ht) (rcoSubst sig c g g' k0 e0 rco sub hr)
+kindSubst sig c g g' k0 e0 (TFam _ args) sub (KFamily l ka) = case lookupVal sig l of
+    Is (MkFamilyDecl ks _ _) -> KFamily l (kargsSubst sig c g g' k0 e0 args ks [] sub ka)
 kindSubst sig c g g' k0 e0 (TPro d _ ts fs) sub (KPro l ka lc fo kf) = case declKinds sig l of
     Is ks -> case consVal sig l of
         Is cs -> case lookupVal cs lc of
@@ -476,6 +482,17 @@ coSubst _ c g _ _ _ (CoVar _) sub (CVar l) = case lookupSubst g sub l of
     LSHit Refl -> case thickEq c of
         Refl -> case hitOf sub of
             HitCoer _ k -> k
+coSubst sig c g g' k0 e0 (CoFamily _ _ ts _) sub (CFamily l li ka chosen) = case lookupVal sig l of
+    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+        Is (MkFamilyRule binds ps rhs) -> case substRevTys c (cohEvidence k0 e0) ts of
+            Refl -> case substParamsListU c k0 e0 (hitCanon sig (hitOf sub)) (revTys ts) (patternArgs Zero ps) of
+                Refl -> case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) (revTys ts) rhs of
+                    Refl -> case eraseSubstTys c k0 e0 (substParamsList (revTys ts) (patternArgs Zero ps)) of
+                        Refl -> case eraseSubstTys c k0 e0 (revTys ts) of
+                            Refl -> CFamily l li (kargsSubst sig c g g' k0 e0 ts binds [] sub ka) (substSelected c (eraseE e0) rules (eraseTys (substParamsList (revTys ts) (patternArgs Zero ps))) chosen)
+coSubst sig c g g' k0 e0 (CoFamilyCong _ cs) sub (CFamilyCong l ds ka kb) = case lookupVal sig l of
+    Is (MkFamilyDecl ks _ _) -> case coEndsArgs sig g cs ds of
+        Is2 as bs -> CFamilyCong l (coArgsSubst sig c g g' k0 e0 cs sub ds) (kargsSubst sig c g g' k0 e0 as ks [] sub ka) (kargsSubst sig c g g' k0 e0 bs ks [] sub kb)
 coSubst sig c g g' k0 e0 (CoCon d kos) sub (CCon ks) = case coEndsArgs sig g kos ks of
     Is2 ts1 ts2 -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts1 of
         Refl -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts2 of
@@ -543,6 +560,16 @@ coSubst sig c g g' k0 e0 (CoCall f kos) sub (CCall ks) = case coEndsArgs sig g k
             Refl -> CCall (coArgsSubst sig c g g' k0 e0 kos sub ks)
 coSubst sig c g g' k0 e0 (CoArr m c1 c2) sub (CArr km d1 d2) =
     CArr (kindSubst sig c g g' k0 e0 m sub km) (coSubst sig c g g' k0 e0 c1 sub d1) (coSubst sig c g g' k0 e0 c2 sub d2)
+coSubst sig c g g' k0 e0 (CoAllFunBody mf fc a b r) sub (CAllFunBody df kl kh) = case coEnds sig g fc df of
+    Is2 m1 m2 -> case substAdjusted c k0 e0 (RCoSub (CoAllFunFlag mf fc a b TMatchability)) r of
+        Refl ->
+            CAllFunBody
+                (coSubst sig c g g' k0 e0 fc sub df)
+                (kindSubst sig c g g' k0 e0 (TAll mf (KFun m1 a b) r) sub kl)
+                (kindSubst sig c g g' k0 e0 (TAll mf (KFun m2 a b) (instTy (shiftTy (Succ Zero) r) (TCast (TVar Zero) (shiftRCo Zero (RCoSub (CoAllFunFlag mf fc a b TMatchability)))))) sub kh)
+coSubst sig c g g' k0 e0 (CoAllIndexDom mf m dc r) sub (CAllIndexDom df kr kl kh) = case coEnds sig g dc df of
+    Is2 a1 a2 -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
+        Refl -> CAllIndexDom (coSubst sig c g g' k0 e0 dc sub df) (kindSubst sig c g g' k0 e0 r sub kr) (kindSubst sig c g g' k0 e0 (TAll mf (KFun m (KTy a1) KType) (shiftTy Zero r)) sub kl) (kindSubst sig c g g' k0 e0 (TAll mf (KFun m (KTy a2) KType) (shiftTy Zero r)) sub kh)
 coSubst sig c g g' k0 e0 (CoAllFunFlag mf fc a b r) sub (CAllFunFlag df kr kl kh) = case coEnds sig g fc df of
     Is2 m1 m2 -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
         Refl ->
@@ -1239,6 +1266,8 @@ slotsOkSubst sig c g g' k0 e0 (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es 
 slotsOkSubst sig c g g' k0 e0 (SField f : slots) xs kos (e : es) env sub (SlotsField de rest) =
     case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) env f of
         Refl -> SlotsField (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
+slotsOkSubst sig c g g' k0 e0 (SPrimField _ : slots) xs kos (e : es) env sub (SlotsPrim de rest) =
+    SlotsPrim (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
 slotsOkSubst sig c g g' k0 e0 (SRField f : slots) xs kos (e : es) env sub (SlotsFieldR de rest) =
     case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) env f of
         Refl -> case substReflect c k0 e0 e of
@@ -1279,3 +1308,29 @@ runtimeSubst _ _ _ _ _ _ (TPrim _) _ PrimitiveResult = PrimitiveResult
 litBranchesSubst :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (es :: List Expr) -> SubstAt sig c g g' k0 e0 h -> LitBranches sig g ks es t -> LitBranches sig g' ks (substEs c (cohEvidence k0 e0) es) (substTy c (cohEvidence k0 e0) t)
 litBranchesSubst _ _ _ _ _ _ [] _ LBNil = LBNil
 litBranchesSubst sig c g g' k0 e0 (e : es) sub (LBCons de ds) = LBCons (tySubst sig c g g' k0 e0 e sub de) (litBranchesSubst sig c g g' k0 e0 es sub ds)
+
+-- | Place the adjusted type in the right context using only existing structural rules.
+adjustedKind ::
+    foreach (sig :: Sig) (g :: List Entry) (gamma :: RCo) (m1 :: Ty) (m2 :: Ty) (a :: Kind) (b :: Kind) (body :: Ty) ->
+    RCoHas sig g gamma (TAll ml (KFun m1 a b) l) (TAll mr (KFun m2 a b) r) ->
+    HasKind sig (EType (KFun m1 a b) : g) body KType ->
+    HasKind sig (EType (KFun m2 a b) : g) (AdjustedBody gamma body) KType
+adjustedKind sig g gamma m1 m2 a b body dg kb =
+    let k1 = KFun m1 a b
+        k2 = KFun m2 a b
+        h = TCast (TVar Zero) (shiftRCo Zero gamma)
+        right = EType k2 : g
+        old = EType (shiftKind Zero k1)
+        kh :: HasKind sig (EType (KFun m2 a b) : g) (TCast (TVar Zero) (shiftRCo Zero gamma)) (shiftKind Zero (KFun m1 a b))
+        kh = KCast (KVarT EHere) (rcoWk sig Zero g gamma InsZ dg)
+        inserted = kindWk sig (Succ Zero) (EType k1 : g) body (InsS InsZ) kb
+     in kindSubst
+            sig
+            Zero
+            (old : right)
+            right
+            (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
+            (unreflect h)
+            (shiftTy (Succ Zero) body)
+            (SZ (Is old) (HitType (Is h) kh))
+            inserted

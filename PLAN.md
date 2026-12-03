@@ -990,12 +990,13 @@ two incremental slices:
   * Migrate `Ty`, `Co`, `RCo`, `Expr`, and their operations to `Fin n` scope-indexed de Bruijn syntax (see "Switching to scope-indexed syntax" below), making scoping structural and removing the separate `Scoped*` proofs.
 
 The current 8d/8e/8f checkpoint checks required and invisible retained
-binders, concrete signed and character literal cases, and ordinary and
-retained case congruence. It stores finite variable positions in declaration
-and expression syntax. It proves that finite substitution and weakening
-project to their raw operations. Extend the finite representation through
-the remaining judgments and reductions. General lexical existential
-opening still depends on transport of an arbitrary packaged witness.
+binders, strict signed and character literal cases, and ordinary and
+retained case congruence. It stores finite variable positions in the
+syntax for declarations, expressions, types, kinds and coercions. Synthesis
+uses the finite syntax. Direct binder reductions preserve both bounds.
+Extend the other operational rules and the preservation judgments to
+finite syntax. General lexical existential opening still needs transport
+of an arbitrary packaged witness.
 
 ## Slice 9: Full GHC dependent Core extensions
 
@@ -1012,6 +1013,19 @@ opening still depends on transport of an arbitrary packaged witness.
 * **Slice 9e: Levity/multiplicity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), arrow multiplicities, unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, pure `PrimOp` rules).
   * Non-phantom `UnivCo` (`unsafeCoerce#`, plugin/hole coercions) and impure `IO`/FFI primops remain permanently outside the sound kernel by design.
+
+The current implementation checks representational evidence binders and
+constructor slots, scoped class selectors, selected nonreflexive forall
+coercions, and saturated promoted GADT constructors. The family checker
+admits saturated nominal equations whose earlier branches have a rigid
+mismatch. It treats families as non-injective. The remaining cases include
+compatible overlaps, multiple object-kind instantiations of a family,
+heterogeneous constructor equations and signed numeric evidence.
+The primitive fragment includes machine words, IEEE literals and strict
+primitive constructor fields. Open runtime representations, general
+multiplicities, unpacked lifted fields, and the remaining pure primops
+still need rules. General Pico congruence and the remaining scope-indexed
+proofs are open.
 
 ## After slices 8 and 9
 

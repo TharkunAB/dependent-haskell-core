@@ -54,6 +54,7 @@ allTagTmLenShift _ (TagTyK : _) _ = Refl
 allTagTmLenShift _ (TagTyArr : _) _ = Refl
 allTagTmLenShift _ (TagCo : _) _ = Refl
 allTagTmLenShift _ (TagRet : _) _ = Refl
+allTagTmLenShift _ (TagPrim : _) _ = Refl
 allTagTmLenShift _ (TagTm : _) [] = Refl
 allTagTmLenShift c (TagTm : ord) (_ : es) = allTagTmLenShift c ord es
 

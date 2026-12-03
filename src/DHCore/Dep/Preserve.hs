@@ -75,6 +75,7 @@ import DHCore.Dep.StepLemmas (
     pushXsOrdRSlotOrder,
     pushXsOrdSlotOrder,
  )
+import DHCore.Dep.StrictFields
 import DHCore.Dep.Subst
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -111,6 +112,7 @@ wfKindsAt WfDeclsNil l = case l of {}
 wfKindsAt (WfDeclsCons wk _ _) LHere = wk
 wfKindsAt (WfDeclsCons _ _ wd) (LThere l) = wfKindsAt wd l
 wfKindsAt (WfDeclsNew _ wd) (LThere l) = wfKindsAt wd l
+wfKindsAt (WfDeclsFamily _ _ _ wd) (LThere l) = wfKindsAt wd l
 
 -- | Well-kinded/well-typed closed parameter and slot environment against a reversed telescope context.
 type EnvOk :: Sig -> List Entry -> List Ty -> Type
@@ -418,6 +420,9 @@ data SlotPrefix k allSlots env0 xs0 es0 slots env xs es where
     SPField ::
         SlotPrefix k allSlots env0 xs0 es0 (SField f : slots) env xs (e : es) ->
         SlotPrefix (Succ k) allSlots env0 xs0 es0 slots env xs es
+    SPPrim ::
+        SlotPrefix k allSlots env0 xs0 es0 (SPrimField p : slots) env xs (e : es) ->
+        SlotPrefix (Succ k) allSlots env0 xs0 es0 slots env xs es
     SPFieldR ::
         SlotPrefix k allSlots env0 xs0 es0 (SRField f : slots) env xs (e : es) ->
         SlotPrefix (Succ k) allSlots env0 xs0 es0 slots (reflect e : env) xs es
@@ -434,6 +439,7 @@ spSlotAt (SPExArr sp) sa = spSlotAt sp (SAExArrThere sa)
 spSlotAt (SPEq sp) sa = spSlotAt sp (SAEqThere sa)
 spSlotAt (SPEqRep sp) sa = spSlotAt sp (SAEqThereRep sa)
 spSlotAt (SPField sp) sa = spSlotAt sp (SAFieldThere sa)
+spSlotAt (SPPrim sp) sa = spSlotAt sp (SAPrimThere sa)
 spSlotAt (SPFieldR sp) sa = spSlotAt sp (SAFieldRThere sa)
 
 -- | 'instSlotAt' at offset @plusR k m@ of the full telescope agrees with local offset @m@.
@@ -448,6 +454,7 @@ spInst (SPExArr sp) m = spInst sp (Succ m)
 spInst (SPEq sp) m = spInst sp (Succ (Succ m))
 spInst (SPEqRep sp) m = spInst sp (Succ (Succ m))
 spInst (SPField sp) m = spInst sp (Succ m)
+spInst (SPPrim sp) m = spInst sp (Succ m)
 spInst (SPFieldR sp) m = spInst sp (Succ m)
 
 -- | Convert an 'AppChain' over @substParamsKind env (declKind ks)@ into 'KArgs'.
@@ -677,6 +684,10 @@ pushSlotsOk sig allSlots (SEqR (MkEqn l rt) : slots) xsAll kosAll esAll xs (_ : 
                  in SlotsEqR
                         (RCTrans (RCSym (RCSub cL)) (RCTrans dk (RCSub cR)))
                         (pushSlotsOk sig allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 co j okAll dco eqSp1 eqSp2 ld lc (SPEqRep sp1) (SPEqRep sp2) eok2 wf rest)
+pushSlotsOk sig allSlots (SPrimField _ : slots) xsAll kosAll esAll xs kos (_ : es) env env2 ps k ts ts2 co j okAll dco eqSp1 eqSp2 ld lc sp1 sp2 eok2 (WfSlotsPrim wf) (SlotsPrim de rest) =
+    SlotsPrim
+        de
+        (pushSlotsOk sig allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ k) ts ts2 co j okAll dco eqSp1 eqSp2 ld lc (SPPrim sp1) (SPPrim sp2) eok2 wf rest)
 pushSlotsOk sig allSlots (SField f : slots) xsAll kosAll esAll xs kos (_ : es) env env2 ps k ts ts2 co j okAll dco eqSp1 eqSp2 ld lc sp1 sp2 eok2 (WfSlotsField kf scF wf) (SlotsField de rest) =
     case plusRZero k of
         Refl ->
@@ -900,6 +911,10 @@ pushSlotsOkR sig allSlots (SEqR (MkEqn l rt) : slots) xsAll kosAll esAll xs (_ :
                  in SlotsEqR
                         (RCTrans (RCSym cL) (RCTrans dk cR))
                         (pushSlotsOkR sig allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ (Succ k)) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK (SPEqRep sp1) (SPEqRep sp2) eok2 wf rest)
+pushSlotsOkR sig allSlots (SPrimField _ : slots) xsAll kosAll esAll xs kos (_ : es) env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsPrim wf) (SlotsPrim de rest) =
+    SlotsPrim
+        de
+        (pushSlotsOkR sig allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ k) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK (SPPrim sp1) (SPPrim sp2) eok2 wf rest)
 pushSlotsOkR sig allSlots (SField f : slots) xsAll kosAll esAll xs kos (_ : es) env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsField kf scF wf) (SlotsField de rest) =
     case plusRZero k of
         Refl ->
@@ -958,11 +973,32 @@ kindsVal sig ld = case lookupVal sig ld of
 {- | An expression that steps is not a variable, a constructor or a type, so
 its type form is 'TTm'.
 -}
+
+-- | A constructor that steps in a primitive slot cannot promote all its fields.
+fieldNotPromoted ::
+    foreach (ord :: List SlotTag) (es :: List Expr) ->
+    FieldStep ELit red ord es fs -> allTagTmLen ord es :~: False
+fieldNotPromoted [] _ s = case s of {}
+fieldNotPromoted (TagTm : ord) es s = case s of
+    FieldPastLazy LazyTm q -> case es of _ : rest -> fieldNotPromoted ord rest q
+    FieldPastErased t _ -> case t of {}
+fieldNotPromoted (TagPrim : _) _ _ = Refl
+fieldNotPromoted (TagRet : _) _ _ = Refl
+fieldNotPromoted (TagTy : _) _ _ = Refl
+fieldNotPromoted (TagTyK : _) _ _ = Refl
+fieldNotPromoted (TagTyArr : _) _ _ = Refl
+fieldNotPromoted (TagCo : _) _ _ = Refl
+
+-- | A stepping expression has the embedded term form.
 stepReflect :: forall sig e'. foreach (e :: Expr) -> Step sig e e' -> reflect e :~: TTm e
 stepReflect (EMatch _) st = case st of {}
 stepReflect (ELit _) st = case st of {}
 stepReflect (EVar _) st = case st of {}
-stepReflect (ECon _ _ _ _ _ _ _) st = case st of {}
+stepReflect (ECon _ _ _ ord xs kos es) (SConField st) = case xs of
+    _ : _ -> Refl
+    [] -> case kos of
+        _ : _ -> Refl
+        [] -> case fieldNotPromoted ord es st of Refl -> Refl
 stepReflect (EAbsurd _ _) st = absurdNoStep st
 stepReflect (ETy _) st = case st of {}
 stepReflect (ELam _ _) _ = Refl
@@ -1048,6 +1084,9 @@ preserve ::
     HasType sig [] e a ->
     Step sig e e' ->
     HasType sig [] e' a
+preserve sig ws (ECon _ _ _ _ _ _ es) (TyCon ld lc ka ok) (SConField field) = case lookupVal sig ld of
+    Is (MkDecl _ cs) -> case lookupVal cs lc of
+        Is (MkCon slots) -> TyCon ld lc ka (preserveFields sig ws slots es ok field)
 preserve sig _ (EApp (ELam a body) e) (TyApp (TyLam _ db fr) de) SBeta =
     case freshIndepTy @(termRepl e) @('Repl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))) (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) fr of
         Refl -> tySubst sig Zero [ETerm a] [] (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e body (SZ (Is (ETerm a)) (HitTerm (Is e) de)) db
@@ -1157,17 +1196,17 @@ preserve _ _ (ECast _ _) (TyCastPrim dv dco) SCastMatch = TyCastRPrim dv (RCSub 
 preserve _ _ (ECast _ _) (TyCastPrim dv dco) SCastLit = TyCastRPrim dv (RCSub dco)
 preserve _ _ (ECast _ _) (TyCastPrim dv dco) (SCastLam _) = TyCastRPrim dv (RCSub dco)
 preserve _ _ (ECast _ _) (TyCastPrim dv dco) (SCastPack _) = TyCastRPrim dv (RCSub dco)
-preserve _ _ (ECast _ _) (TyCastPrim dv dco) (SCastCon _) = TyCastRPrim dv (RCSub dco)
+preserve _ _ (ECast _ _) (TyCastPrim dv dco) (SCastCon _ _) = TyCastRPrim dv (RCSub dco)
 preserve _ _ (ECast (ECastR _ _) _) (TyCast (TyCastRPrim dv drco) dco kt) (SCastNomR _) = TyCastR dv (RCTrans drco (RCSub dco)) kt
 preserve _ _ (ECast (ECastR _ _) _) (TyCastPrim (TyCastR dv drco _) dco) (SCastNomR _) = TyCastRPrim dv (RCTrans drco (RCSub dco))
 preserve _ _ (ECast (ECastR _ _) _) (TyCastPrim (TyCastRPrim dv drco) dco) (SCastNomR _) = TyCastRPrim dv (RCTrans drco (RCSub dco))
-preserve sig ws (ECast (ECon d _ ts _ _ _ _) co) (TyCastPrim (TyCon l _ _ _) dco) (SPush _) = case inferLeastRoles sig ws of
+preserve sig ws (ECast (ECon d _ ts _ _ _ _) co) (TyCastPrim (TyCon l _ _ _) dco) (SPush _ _) = case inferLeastRoles sig ws of
     HasLeastRoles rt lr -> rClosedDataNotPrim sig rt (RCoSub co) d ts ws lr l (RCSub dco)
 preserve sig ws (ECastR e _) (TyCastRPrim de drco) (SCastRCong st) = TyCastRPrim (preserve sig ws e de st) drco
 preserve _ _ (ECastR (ECastR _ _) _) (TyCastR (TyCastRPrim dv dr1) dr2 kt) (SCastRTrans _) = TyCastR dv (RCTrans dr1 dr2) kt
 preserve _ _ (ECastR (ECastR _ _) _) (TyCastRPrim (TyCastR dv dr1 _) dr2) (SCastRTrans _) = TyCastRPrim dv (RCTrans dr1 dr2)
 preserve _ _ (ECastR (ECastR _ _) _) (TyCastRPrim (TyCastRPrim dv dr1) dr2) (SCastRTrans _) = TyCastRPrim dv (RCTrans dr1 dr2)
-preserve sig ws (ECastR (ECon d _ ts _ _ _ _) rco) (TyCastRPrim (TyCon l _ _ _) drco) (SPushRCon _) = case inferLeastRoles sig ws of
+preserve sig ws (ECastR (ECon d _ ts _ _ _ _) rco) (TyCastRPrim (TyCon l _ _ _) drco) (SPushRCon _ _) = case inferLeastRoles sig ws of
     HasLeastRoles rt lr -> rClosedDataNotPrim sig rt rco d ts ws lr l drco
 preserve sig ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserve sig ws e de st) dco kt
 preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastLam _) = TyCastR dv (RCSub dco) kt
@@ -1176,10 +1215,10 @@ preserve sig _ (EUnpackPack (TExists _ k schema) w payload body) (TyUnpackPack (
     openVisible sig [] k schema w payload body r kw dp db
 preserve sig ws (EPack _ _ payload) (TyPack kd kw dp) (SPackCong st) =
     TyPack kd kw (preserve sig ws payload dp st)
-preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastCon _) = TyCastR dv (RCSub dco) kt
+preserve _ _ (ECast _ _) (TyCast dv dco kt) (SCastCon _ _) = TyCastR dv (RCSub dco) kt
 preserve _ _ (ECast (ECastR _ _) _) (TyCast (TyCastR dv drco _) dco kt) (SCastNomR _) =
     TyCastR dv (RCTrans drco (RCSub dco)) kt
-preserve sig ws (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc _ slotsOk) dco kt) (SPush eq) =
+preserve sig ws (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc _ slotsOk) dco kt) (SPush _ eq) =
     case closedCon sig ws co d ts dco kt of
         JoinConCast eqCast -> case coEndsOk sig [] co NCNil dco of
             CoEndsOk _ eqR -> case eqR of
@@ -1239,7 +1278,7 @@ preserve sig ws (ECast (ECon d j ts ord xs kos es) co) (TyCast (TyCon l lc _ slo
 preserve sig ws (ECastR e _) (TyCastR de drco kt) (SCastRCong st) = TyCastR (preserve sig ws e de st) drco kt
 preserve _ _ (ECastR (ECastR _ _) _) (TyCastR (TyCastR dv dr1 _) dr2 kt) (SCastRTrans _) =
     TyCastR dv (RCTrans dr1 dr2) kt
-preserve sig ws (ECastR (ECon d j ts ord xs kos es) rco) (TyCastR (TyCon l lc ka1 slotsOk) drco kt) (SPushRCon eq) =
+preserve sig ws (ECastR (ECon d j ts ord xs kos es) rco) (TyCastR (TyCon l lc ka1 slotsOk) drco kt) (SPushRCon _ eq) =
     case rcoEndsOk sig [] rco NCNil drco of
         RCoEndsOk _ eqR -> case eqR of
             Refl -> case rcoEnds sig [] rco drco of
@@ -1305,17 +1344,17 @@ preserve sig ws (ECaseLit (ECastR (ELit l) rco) r keys arms def) (TyCaseLit (TyC
         HasLeastRoles rt lr -> case rClosedPrimEq sig rt rco ws lr dco of
             Refl -> openLiteral sig l r keys arms def ds df
 preserve _ _ (ECaseLit (ECastR (ELit _) _) _ _ _ _) (TyCaseLit (TyCastR _ _ kt) _ _ _ _) SLitCaseCast = case kt of {}
-preserve sig _ (ECase (ECon d i ts ord xs kos es) r alts) (TyCase (TyCon l' lc _ slotsOk) l ka _ ok) (SCase la) =
+preserve sig _ (ECase (ECon d i ts ord xs kos es) r alts) (TyCase (TyCon l' lc _ slotsOk) l ka _ ok) (SCase _ la) =
     case tConAppInjKArgs d ts l ka Refl of
         ConAppEq -> case lookupUnique l l' of
             Refl -> case lookupVal alts la of
                 Is alt -> case conVal sig l lc of
                     Is con -> case con of
                         MkCon slots -> case applyOrdSlotOrder slots alt xs kos es of
-                            Refl -> applyGAlt sig alt slots xs kos es (revTys ts) r (altAt ok lc la) slotsOk
+                            Refl -> applyGAlt sig [] alt slots xs kos es (revTys ts) r (altAt ok lc la) slotsOk
 preserve sig ws (ECase e _ _) (TyCase de l ka kr ok) (SCaseScrut st) =
     TyCase (preserve sig ws e de st) l ka kr ok
-preserve sig _ (ECaseR i (ECon d j ts ord [] [] es) co r alts) (TyCaseR (TyCon l' lc _ slotsOk) _ dco l ka _ ok) (SCaseR la) =
+preserve sig _ (ECaseR i (ECon d j ts ord [] [] es) co r alts) (TyCaseR (TyCon l' lc _ slotsOk) _ dco l ka _ ok) (SCaseR _ la) =
     case tConAppInjKArgs d ts l ka Refl of
         ConAppEq -> case lookupUnique l l' of
             Refl -> case conVal sig l lc of
@@ -1347,9 +1386,39 @@ preserve _ _ (ELamR vis _ _) _ st = case st of {}
 preserve _ _ (ETLam _ _) _ st = case st of {}
 preserve _ _ (ECoLam _ _ _) _ st = case st of {}
 preserve _ _ (ECoLamR _ _ _) _ st = case st of {}
-preserve _ _ (ECon _ _ _ _ _ _ _) _ st = case st of {}
 preserve _ _ (EAbsurd _ _) _ st = absurdNoStep st
 preserve _ _ (ETy _) d _ = case d of {}
+
+-- | Replacing a strict primitive field preserves the constructor telescope.
+preserveFields ::
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (slots :: List Slot) (es :: List Expr) ->
+    SlotsOk sig [] slots xs kos es env ->
+    FieldStep ELit (PrimFieldReduction sig) (slotOrder slots) es fs ->
+    SlotsOk sig [] slots xs kos fs env
+preserveFields _ _ [] [] SlotsNil st = case st of {}
+preserveFields sig ws (SEx k : slots) es (SlotsEx kx rest) st = case k of
+    KType -> SlotsEx kx (preserveFields sig ws slots es rest (pastErased EraseTy st))
+    KUnboxed _ -> SlotsEx kx (preserveFields sig ws slots es rest (pastErased EraseTy st))
+    KTy _ -> SlotsEx kx (preserveFields sig ws slots es rest (pastErased EraseTyK st))
+    KFun _ _ _ -> SlotsEx kx (preserveFields sig ws slots es rest (pastErased EraseTyArr st))
+preserveFields sig ws (SEq _ : slots) es (SlotsEq k rest) st = SlotsEq k (preserveFields sig ws slots es rest (pastErased EraseCo st))
+preserveFields sig ws (SEqR _ : slots) es (SlotsEqR k rest) st = SlotsEqR k (preserveFields sig ws slots es rest (pastErased EraseCo st))
+preserveFields sig ws (SField _ : slots) (_ : es) (SlotsField d rest) st = case pastLazy LazyTm st of
+    LazyTail s -> SlotsField d (preserveFields sig ws slots es rest s)
+preserveFields sig ws (SRField _ : slots) (_ : es) (SlotsFieldR d rest) st = case pastLazy LazyRet st of
+    LazyTail s -> SlotsFieldR d (preserveFields sig ws slots es rest s)
+preserveFields sig ws (SPrimField _ : slots) (e : es) (SlotsPrim d rest) st = case st of
+    FieldHere (FieldReduces s) -> SlotsPrim (preserve sig ws e d s) rest
+    FieldHere FieldDropsCast -> case e of
+        ECastR (ELit _) r -> case d of
+            TyCastRPrim TyLit dc -> case inferLeastRoles sig ws of
+                HasLeastRoles rt lr -> case rClosedPrimEq sig rt r ws lr dc of Refl -> SlotsPrim TyLit rest
+            TyCastR _ _ kt -> case kt of {}
+    FieldPastPrim s -> SlotsPrim d (preserveFields sig ws slots es rest s)
+    FieldPastLazy l _ -> case l of {}
+    FieldPastErased n _ -> case n of {}
 
 -- | Preservation for the match step of a retained match.
 caseRPres ::
@@ -1369,7 +1438,7 @@ caseRPres sig i d j ts _ slots es co r alts slotsOk Refl dco _ lc ok la =
             Refl -> case lookupVal alts la of
                 Is alt -> case fieldsVal slots fo of
                     Is fts -> case applyOrdSlotOrder slots alt [] [] es of
-                        Refl -> case applySlotsFields slots alt es slotsOk of
+                        Refl -> case applySlotsFields slots alt es fo slotsOk of
                             Refl -> case substShiftTy Zero (coerRepl co) r of
                                 Refl ->
                                     TyCoApp

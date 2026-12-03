@@ -23,9 +23,8 @@ DEPENDENT_CONTAINERS=${DEPENDENT_CONTAINERS:-$ROOT/../dependent-libraries/depend
 DEPENDENT_TRANSFORMERS=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
 DEPENDENT_MTL=${DEPENDENT_MTL:-$ROOT/../dependent-libraries/dependent-mtl/src}
 
-# Reuse the optimized kernel objects for the self-hosting importer.
-"$ROOT/scripts/ghc.sh" O2 --make -O2 -rtsopts -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
-  "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-selfhost"
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
+  "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-import-dep"
 libdir=$("$GHC" --print-libdir)
 mkdir -p "$build_dir/import-selfhost/O0" "$build_dir/import-selfhost/O1"
 
@@ -36,7 +35,7 @@ trap 'rm -rf -- "$WORK"' EXIT
 check_module() {
   local stats=$1 label=$2 opt=$3 min_checked=$4 file=$5
   local out checked failed outside rejected accepted
-  out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+  out=$("$build_dir/dhcore-import-dep" --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$build_dir/import-selfhost/O$opt" "$opt" "$file" both) || {
     echo "FAIL $label (-O$opt)"
@@ -79,7 +78,7 @@ check_module() {
 check_module_omit() {
   local stats=$1 label=$2 min_checked=$3 file=$4
   local out checked failed outside
-  out=$("$build_dir/dhcore-selfhost" +RTS -M10500m -F1.25 -A4m -RTS --no-eval \
+  out=$("$build_dir/dhcore-import-dep" --no-eval \
     -I "$DEPENDENT_BASE" -I "$DEPENDENT_MATH" -I "$DEPENDENT_CONTAINERS" -I "$DEPENDENT_TRANSFORMERS" -I "$DEPENDENT_MTL" -I "$ROOT/src" \
     "$libdir" "$build_dir/import-selfhost/O0" 0 "$file" omit) || {
     echo "FAIL $label (-O0 omit)"

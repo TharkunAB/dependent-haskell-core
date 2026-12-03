@@ -2,11 +2,13 @@
 module RawChecks (main) where
 
 import qualified RawDiscard
+import qualified RawFamily
 import qualified RawFunCoherence
 import qualified RawMatch
 import qualified RawPrimitiveCast
 import qualified RawPrimitiveIndex
 import qualified RawScopedMethod
+import qualified RawStrictFields
 import qualified RawVisibility
 import System.Environment (getArgs, withArgs)
 
@@ -15,6 +17,12 @@ main :: IO ()
 main = do
     args <- getArgs
     case args of
+        [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile] -> do
+            withArgs [libdir, out, file, dictOut, dictFile, familyFile, familyOut] main
+            withArgs [libdir, strictOut, strictFile] RawStrictFields.main
+        [libdir, out, file, dictOut, dictFile, familyFile, familyOut] -> do
+            withArgs [libdir, out, file, dictOut, dictFile] main
+            withArgs [libdir, familyFile, familyOut] RawFamily.main
         [libdir, out, file, dictOut, dictFile] -> do
             withArgs [libdir] $ do
                 RawFunCoherence.main
@@ -24,4 +32,4 @@ main = do
                 RawVisibility.main
             withArgs [libdir, out, file] RawPrimitiveIndex.main
             withArgs [libdir, dictOut, dictFile] RawScopedMethod.main
-        _ -> fail "expected LIBDIR OUTPUT-DIRECTORY PRIMITIVE-INDEX-FILE DICT-OUTPUT DICT-FILE"
+        _ -> fail "expected LIBDIR OUTPUT-DIRECTORY PRIMITIVE-INDEX-FILE DICT-OUTPUT DICT-FILE [FAMILY-FILE FAMILY-OUTPUT [FIELDS-OUTPUT FIELDS-FILE]]"

@@ -50,11 +50,13 @@ branchAt (Just (Succ i)) (_ : bs) fallback = branchAt (Just i) bs fallback
 -- | All keys have the scrutinee type and increase in GHC's literal order.
 validKeys :: PrimTy -> List PrimLit -> Bool
 validKeys _ [] = True
+validKeys PFloat (_ : _) = False
+validKeys PDouble (_ : _) = False
 validKeys p (key : keys) = case samePrim p (litType key) of
     True -> orderedAfter key keys
     False -> False
 
--- | A default-only case is valid for either primitive type.
+-- | A default-only case is valid for every primitive type.
 validKeysNil :: foreach (p :: PrimTy) -> validKeys p [] :~: True
 validKeysNil _ = Refl
 

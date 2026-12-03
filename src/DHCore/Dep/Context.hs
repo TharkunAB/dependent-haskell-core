@@ -87,6 +87,7 @@ module DHCore.Dep.Context (
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (instSlotAt (..), slotOrder (..))
@@ -426,6 +427,7 @@ kindOfD _ _ (TExists _ _ _) KExists{} = Is KType
 kindOfD _ _ (TPi _ _ _) KPi{} = Is KType
 kindOfD _ _ (TCoArr _ _ _) KCoArr{} = Is KType
 kindOfD _ _ (TCoArrR _ _ _) KCoArrR{} = Is KType
+kindOfD _ _ (TFam _ _) (KFamily _ _) = Is KType
 kindOfD _ _ (TPrim p) KPrim = Is (KUnboxed (primRep p))
 kindOfD sig _ (TCon _) (KCon l) = case lookupVal sig l of
     Is decl -> Is (substParamsKind [] (declKind (declParams decl)))
@@ -459,6 +461,7 @@ slotAtVal (SEq _ : slots) (SAEqThere sa) = slotAtVal slots sa
 slotAtVal (SEqR _ : slots) (SAEqThereRep sa) = slotAtVal slots sa
 slotAtVal (SField f : _) SAFieldHere = Is f
 slotAtVal (SField _ : slots) (SAFieldThere sa) = slotAtVal slots sa
+slotAtVal (SPrimField _ : slots) (SAPrimThere sa) = slotAtVal slots sa
 slotAtVal (SRField f : _) SAFieldRHere = Is f
 slotAtVal (SRField _ : slots) (SAFieldRThere sa) = slotAtVal slots sa
 
@@ -471,6 +474,11 @@ coEnds sig g (CoTrans co1 co2) (CTrans c1 c2) = case coEnds sig g co1 c1 of
     Is2 t1 _ -> case coEnds sig g co2 c2 of
         Is2 _ t3 -> Is2 t1 t3
 coEnds _ g (CoVar _) (CVar l) = coVarEnds g l
+coEnds sig _ (CoFamily f _ ts _) (CFamily l li _ _) = case lookupVal sig l of
+    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+        Is (MkFamilyRule _ ps rhs) -> Is2 (TFam f (substParamsList (revTys ts) (patternArgs Zero ps))) (substParams (revTys ts) rhs)
+coEnds sig g (CoFamilyCong f cs) (CFamilyCong _ ds _ _) = case coEndsArgs sig g cs ds of
+    Is2 as bs -> Is2 (TFam f as) (TFam f bs)
 coEnds sig g (CoCon d kos) (CCon cs) = case coEndsArgs sig g kos cs of
     Is2 ts1 ts2 -> Is2 (tConApp d ts1) (tConApp d ts2)
 coEnds sig g (CoApp c1 c2) (CApp d1 d2 _ _) = case coEnds sig g c1 d1 of
@@ -497,6 +505,10 @@ coEnds sig g (CoCall f kos) (CCall cs) = case coEndsArgs sig g kos cs of
 coEnds sig g (CoArr mf c1 c2) (CArr _ d1 d2) = case coEnds sig g c1 d1 of
     Is2 a1 a2 -> case coEnds sig g c2 d2 of
         Is2 b1 b2 -> Is2 (TArr mf a1 b1) (TArr mf a2 b2)
+coEnds sig g (CoAllFunBody mf fc a b r) (CAllFunBody df _ _) = case coEnds sig g fc df of
+    Is2 m1 m2 -> Is2 (TAll mf (KFun m1 a b) r) (TAll mf (KFun m2 a b) (instTy (shiftTy (Succ Zero) r) (TCast (TVar Zero) (shiftRCo Zero (RCoSub (CoAllFunFlag mf fc a b TMatchability))))))
+coEnds sig g (CoAllIndexDom mf m dc r) (CAllIndexDom df _ _ _) = case coEnds sig g dc df of
+    Is2 a1 a2 -> Is2 (TAll mf (KFun m (KTy a1) KType) (shiftTy Zero r)) (TAll mf (KFun m (KTy a2) KType) (shiftTy Zero r))
 coEnds sig g (CoAllFunFlag mf fc a b r) (CAllFunFlag df _ _ _) = case coEnds sig g fc df of
     Is2 l h -> Is2 (TAll mf (KFun l a b) (shiftTy Zero r)) (TAll mf (KFun h a b) (shiftTy Zero r))
 coEnds sig g (CoAll mf k co) (CAll _ _ d) = case coEnds sig (EType k : g) co d of
@@ -855,6 +867,7 @@ tConSpineAccSound (TApp f a) acc eq = tConSpineAccSound f (a : acc) eq
 tConSpineAccSound (TVar _) _ eq = case eq of {}
 tConSpineAccSound TMatchability _ eq = case eq of {}
 tConSpineAccSound (TPrim _) _ eq = case eq of {}
+tConSpineAccSound (TFam _ _) _ eq = case eq of {}
 tConSpineAccSound (TArr _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TAll _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TExists _ _ _) _ eq = case eq of {}
@@ -878,6 +891,7 @@ wfDeclAt WfDeclsNil l = case l of {}
 wfDeclAt (WfDeclsCons _ wc _) LHere = wc
 wfDeclAt (WfDeclsCons _ _ wd) (LThere l) = wfDeclAt wd l
 wfDeclAt (WfDeclsNew _ wd) (LThere l) = wfDeclAt wd l
+wfDeclAt (WfDeclsFamily _ _ _ wd) (LThere l) = wfDeclAt wd l
 
 -- | Role evidence for an algebraic datatype declaration in a role-checked signature.
 type RolesDeclAt :: RoleTable -> RoleTable -> Nat -> List Kind -> List Con -> Type
@@ -892,6 +906,8 @@ rolesDeclAt (RolesDecl _ _ rest) (LThere l) = case rolesDeclAt rest l of
     RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
 rolesDeclAt (RolesNew _ _ rest) (LThere l) = case rolesDeclAt rest l of
     RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+rolesDeclAt (RolesFamily rest) (LThere l) = case rolesDeclAt rest l of
+    RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
 
 -- | Role evidence for a newtype declaration in a role-checked signature.
 type RolesNewAt :: RoleTable -> RoleTable -> Nat -> List Kind -> Ty -> Type
@@ -905,6 +921,8 @@ rolesNewAt (RolesDecl _ _ rest) (LThere l) = case rolesNewAt rest l of
     RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
 rolesNewAt (RolesNew rk rrep _) LHere = RolesNewAt LHere rk rrep
 rolesNewAt (RolesNew _ _ rest) (LThere l) = case rolesNewAt rest l of
+    RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
+rolesNewAt (RolesFamily rest) (LThere l) = case rolesNewAt rest l of
     RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
 
 -- | The well-formedness of the fields of a constructor.

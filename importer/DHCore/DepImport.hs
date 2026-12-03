@@ -1,3 +1,5 @@
+{-# LANGUAGE LambdaCase #-}
+
 {- | Translate the Core of a @-XDependentTypes@ module into the syntax of the
 second kernel.
 
@@ -11,46 +13,52 @@ module DHCore.DepImport (
     importBinds,
     importBindsWithExt,
     importBindsFor,
+    importBindsForFamilies,
 ) where
 
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, forM, forM_, unless, when, zipWithM)
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf)
-import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..), charLit, intLit, wordLit)
+import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules)
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..), charLit, doubleBits, floatBits, intLit, wordLit)
 import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.Scoped (checkScopedTy)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instTm, reflect, revTys, shiftCo, shiftE, shiftKind, shiftRArg, shiftTy, substE, substParams, substTy, tConApp, tConSpine, termRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substParams, substTy, tConApp, tConSpine, termRepl, unmatchableTy, unreflect)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
+import qualified DHCore.DepImport.Family as Fam
 import DHCore.DepStep (stepExpr)
 import Data.Graph (SCC (..), stronglyConnComp)
 import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, nub, stripPrefix)
 import qualified Data.Map.Lazy as LazyMap
 import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust, isNothing)
-import Data.Nat.Dependent (Nat (..))
-import GHC.Builtin.WiredIn.Prim (charPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
-import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, eqDataCon, eqTyCon, intRepDataConTy, liftedTypeKind, matchabilityTy, matchabilityTyCon, matchableDataCon, unmatchableDataCon, wordRepDataConTy)
+import Data.Nat.Dependent (Nat (..), natToInt)
+import GHC.Builtin.WiredIn.Prim (charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
+import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, matchabilityTy, matchabilityTyCon, matchableDataCon, unmatchableDataCon, wordRepDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, isReflMCo, isReflexiveCo, matchableAppProjectionRule, ordinaryAppProjection_maybe)
-import GHC.Core.Coercion.Axiom (CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), matchableProjectionDirection)
-import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
+import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
+import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprsFreeVars)
 import GHC.Core.Predicate (getEqPredTys_maybe)
 import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
-import GHC.Core.TyCon (TyCon, isAlgTyCon, isNewTyCon, isPromotedDataCon_maybe, isUnaryClassTyCon, tyConDataCons, tyConName, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (TyCon, isAlgTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeFamilyTyCon, isUnaryClassTyCon, tyConBinders, tyConDataCons, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (coreFullView, coreView, isLiftedTypeKind, isManyTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, kindRep_maybe, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType)
 import GHC.Data.Pair (Pair (..))
+import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, platformMaxInt, platformMaxWord, platformMinInt)
 import GHC.Types.Basic (LeftOrRight (..))
 import GHC.Types.Id (Id, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, sourceTableId_maybe)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
+import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, nameModule_maybe)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isId, isTyVar, tyVarKind, varType)
@@ -116,9 +124,11 @@ retained match gets the type form of its scrutinee as its index, and the
 reflexive coercion. Declaration parameter kinds, existential slot kinds,
 constructor equations, retained and ordinary constructor field types, and
 newtype representations can depend on earlier binders in the telescope and
-contain arbitrary scoped expressions ('TTm', slice 8c). Open/closed type
-families, unsaturated promoted constructors, constructor fields of unlifted
-type, primitive operations and literals other than @Int#@, @Char#@ and @Word#@
+contain arbitrary scoped expressions ('TTm', slice 8c). Saturated open and
+closed families have lifted results and nominal arguments. Open equations
+must have disjoint constructor patterns. A closed branch needs a rigid
+mismatch with every earlier branch. Unsaturated promoted constructors, constructor fields of unlifted
+type, primitive operations and literals other than @Int#@, @Char#@, @Word#@, @Float#@ and @Double#@
 are outside the subset. The importer supports scoped dictionary selection and
 homogeneous representational evidence binders. Other excluded forms include
 openings that use a binder of an opaque existential package, a type
@@ -188,6 +198,7 @@ data St = St
     , stNext :: Int
     , stExternalGroups :: Map.Map Module (Map.Map Name [(Id, Core.CoreExpr)])
     , stExternalMembers :: Map.Map Name Expr
+    , stFamily :: Fam.FamilyEnv
     , stExt :: ExtEnv
     , stLocalDefs :: Map.Map Name (Id, Core.CoreExpr, Bool)
     , stLocalSourceTcs :: Map.Map Name Id
@@ -264,6 +275,7 @@ an inlined group fixed point.
 -}
 data Bnd
     = BVar Var
+    | BPrimVar Var
     | BAnon
     | BDef Id Core.CoreExpr Bool
     | BGroup Int [(Id, Ty)]
@@ -274,6 +286,7 @@ indexOf :: Var -> [Bnd] -> Maybe Int
 indexOf v = findIndex is
   where
     is (BVar w) = w == v
+    is (BPrimVar w) = w == v
     is (BDef w _ _) = w == v
     is (BGroup _ members) = any ((== v) . fst) members
     is (BDefGroup w _ _ _ _) = w == v
@@ -315,6 +328,7 @@ varRef env v = case bndOf v env of
     Just (i, BGroup _ members) -> case elemIndex v (map fst members) of
         Just j -> pure (groupProj i (map snd members) j)
         Nothing -> failM ("importer bug: missing member in group binder: " ++ pp v)
+    Just (i, BPrimVar _) -> pure (EApp (EVar (nat i)) (EMatch Matchable))
     Just (i, _) -> pure (EVar (nat i))
     Nothing -> do
         mLocal <- M (\s -> Right (Map.lookup (idName v) (stLocalDefs s), s))
@@ -539,6 +553,8 @@ trKind env k
     | isLiftedTypeKind k = pure KType
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r intRepDataConTy = pure (KUnboxed IntRep)
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r wordRepDataConTy = pure (KUnboxed WordRep)
+    | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r floatRepDataConTy = pure (KUnboxed FloatRep)
+    | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r doubleRepDataConTy = pure (KUnboxed DoubleRep)
     | isTypeRetGhcKind k = case k of
         R.FunTy R.FTF_T_T m _ k1 k2 -> KFun <$> trMatchFlag env m <*> trKind env k1 <*> trKind (BAnon : env) k2
         R.ForAllTy m (Bndr v _) k2
@@ -601,7 +617,7 @@ trRetVis (Var.DepFunInvisibleSpec Var.InferredSpec) = Inferred
 -- | Translate a type.
 trTy :: [Bnd] -> R.Type -> M Ty
 trTy env t
-    | Just l <- literalIndex t = TTm . ELit <$> trLiteral l
+    | Just l <- literalIndex t = TTm . ELit <$> l
     | Just t' <- coreView t = trTy env t'
 trTy env t = case t of
     R.TyConApp tc [] | Just t0 <- matchBuiltinTy tc -> pure t0
@@ -634,6 +650,15 @@ trTy env t = case t of
     R.ExistsTy flag v body -> TExists (trExistsFlag flag) <$> trKind env (tyVarKind v) <*> trTy (BVar v : env) body
     R.ForAllTy m (Bndr v _) body
         | isCoVar v
+        , Just (l, r) <- eqSides (varType v) -> do
+            flag <- trMatchFlag env m
+            unless (flag == unmatchableTy) $ failM ("matchable coercion forall: " ++ pp t)
+            k1 <- trKind env (typeKind l)
+            k2 <- trKind env (typeKind r)
+            unless (k1 == k2) $ failM ("heterogeneous coercion forall: " ++ pp t)
+            TCoArr <$> trTy env l <*> trTy env r <*> trTy (BVar v : env) body
+    R.ForAllTy m (Bndr v _) body
+        | isCoVar v
         , Just (R.Representational, l, r) <- getEqPredTys_maybe (varType v) -> do
             flag <- trMatchFlag env m
             unless (flag == unmatchableTy) $ failM ("matchable coercion forall: " ++ pp t)
@@ -643,14 +668,18 @@ trTy env t = case t of
         when (isCoVar v) $ failM ("forall over a coercion: " ++ pp t)
         k <- trKind env (tyVarKind v)
         TAll flag k <$> trTy (BVar v : env) body
-    R.TyConApp tc [] | tc == intPrimTyCon -> pure (TPrim PInt)
-    R.TyConApp tc [] | tc == charPrimTyCon -> pure (TPrim PChar)
-    R.TyConApp tc [] | tc == wordPrimTyCon -> pure (TPrim PWord)
+    R.TyConApp tc [] | Just p <- primitiveType tc -> pure (TPrim p)
     R.TyConApp tc args -> do
         mf <- sourceFun env tc
         case mf of
             Just _ -> callTy env t
+            Nothing | isTypeFamilyTyCon tc -> do
+                let mask = maskOf tc args
+                unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
+                f <- tyConIndexMasked tc mask
+                TFam (nat f) <$> mapM (trTy env) (unmasked mask args)
             Nothing -> case isPromotedDataCon_maybe tc of
+                Just dc | not (isVanillaDataCon dc) -> reflect <$> promotedGadt env tc dc args t
                 Just dc -> do
                     let dtc = dataConTyCon dc
                         ntvs = length (tyConTyVars dtc)
@@ -662,7 +691,13 @@ trTy env t = case t of
                         failM ("unsaturated promoted constructor: " ++ pp t)
                     let mask = maskOf dtc paramArgs
                     d <- tyConIndexMasked dtc mask
-                    TPro (nat d) (nat (dataConTag dc - 1)) <$> mapM (trTy env) (unmasked mask paramArgs) <*> mapM (trTy env) fieldArgs
+                    slots <- trSlotsMasked mask dc
+                    ts' <- mapM (trTy env) (unmasked mask paramArgs)
+                    if any isPrimSlot slots
+                        then do
+                            es <- mapM (tyExpr env) fieldArgs
+                            pure (reflect (ECon (nat d) (nat (dataConTag dc - 1)) ts' (slotOrder slots) [] [] es))
+                        else TPro (nat d) (nat (dataConTag dc - 1)) ts' <$> mapM (trTy env) fieldArgs
                 Nothing -> do
                     supportedTyCon tc
                     let ntvs = length (tyConTyVars tc)
@@ -685,6 +720,7 @@ trTy env t = case t of
             TCast <$> trTy env inner <*> trFunWitnessCast env inner co
     _ -> failM ("unsupported type: " ++ pp t)
   where
+    var v | Just (i, BPrimVar _) <- bndOf v env = pure (reflect (EApp (EVar (nat i)) (EMatch Matchable)))
     var v = case indexOf v env of
         Just i -> pure (TVar (nat i))
         Nothing -> failM ("free variable in a type: " ++ pp v)
@@ -710,6 +746,7 @@ sourceFun env tc = do
                 && maybe False (== getOccString v) stripped
         collect p = reverse (concatMap (cand p) env)
         cand p (BVar v) = [v | p v]
+        cand _ (BPrimVar _) = []
         cand p (BDef v _ _) = [v | p v]
         cand p (BDefGroup v _ _ _ _) = [v | p v]
         cand p (BGroup _ members) = [v | (v, _) <- members, p v]
@@ -799,7 +836,7 @@ scopedSelector env sel insts dictTy operand kind = do
 -- | A term in a type, as an expression: a variable, a call or a constructor tree.
 tyExpr :: [Bnd] -> R.Type -> M Expr
 tyExpr env t
-    | Just l <- literalIndex t = ELit <$> trLiteral l
+    | Just l <- literalIndex t = ELit <$> l
     | Just t' <- coreView t = tyExpr env t'
 tyExpr env t = case t of
     R.TyConApp tc [] | Just f <- isPromotedDataCon_maybe tc >>= matchLiteral -> pure (EMatch f)
@@ -823,6 +860,7 @@ tyExpr env t = case t of
                 f' <- varRef env f
                 applyCallArgs env (idType f) f' args
             Nothing -> case isPromotedDataCon_maybe tc of
+                Just dc | not (isVanillaDataCon dc) -> promotedGadt env tc dc args t
                 Just dc
                     | isVanillaDataCon dc
                     , not (retainedTele dc) -> do
@@ -836,7 +874,8 @@ tyExpr env t = case t of
                         d <- tyConIndexMasked dtc mask
                         ts' <- mapM (trTy env) (unmasked mask paramArgs)
                         es' <- mapM (tyExpr env) fieldArgs
-                        pure (ECon (nat d) (nat (dataConTag dc - 1)) ts' (map (const TagTm) fieldArgs) [] [] es')
+                        slots <- trSlotsMasked mask dc
+                        pure (ECon (nat d) (nat (dataConTag dc - 1)) ts' (slotOrder slots) [] [] es')
                 _ -> failM ("unsupported term in a type: " ++ pp t)
     _ -> failM ("unsupported term in a type: " ++ pp t)
   where
@@ -847,6 +886,38 @@ tyExpr env t = case t of
                 KTy _ -> varRef env v
                 _ -> failM ("a non-term type variable in a call: " ++ pp v)
         | otherwise = varRef env v
+
+{- | Interpret a saturated promoted GADT constructor as its checked value.
+The result kind supplies the parent parameters. The promoted telescope
+supplies the existential arguments. The wrapper equations must be reflexive
+at this instantiation. The kernel checks these equations and all field types.
+-}
+promotedGadt :: [Bnd] -> TyCon -> DataCon -> [R.Type] -> R.Type -> M Expr
+promotedGadt env promoted dc args app = do
+    let parent = dataConTyCon dc
+        userVars = dataConUserTyVars dc
+        (universals, existentials, equations, theta, fields, _) = dataConFullSig dc
+        (userArgs, fieldArgs) = splitAt (length userVars) args
+        binders = [v | Bndr v _ <- tyConBinders promoted]
+    supportedAlgTyCon parent
+    unless (null theta && not (retainedTele dc) && all isTyVar existentials
+        && take (length userVars) binders == userVars && length binders == length userVars + length fields) $
+        failM ("unsupported promoted constructor telescope: " ++ pp dc)
+    unless (length args == length binders) $
+        failM ("unsaturated promoted constructor: " ++ pp app)
+    case splitTyConApp_maybe (typeKind app) of
+        Just (result, params) | result == parent && length params == length universals -> do
+            let subst = TySubst.zipTvSubst userVars userArgs
+                specialize = TySubst.substTy subst
+                mask = maskOf parent params
+            ts <- mapM (trTy env) (unmasked mask params)
+            xs <- mapM (trTy env . specialize . R.TyVarTy) existentials
+            es <- mapM (tyExpr env) fieldArgs
+            evidence <- mapM (fmap (RANom . CoRefl) . trTy env . specialize . eqSpecType) equations
+            d <- tyConIndexMasked parent mask
+            slots <- trSlotsMasked mask dc
+            pure (ECon (nat d) (nat (dataConTag dc - 1)) ts (slotOrder slots) xs evidence es)
+        _ -> failM ("promoted constructor result disagrees with its datatype: " ++ pp app)
 
 {- | Translate a list of parameter variables in telescope order, checking each
 kind in the reversed environment of earlier parameters.
@@ -879,6 +950,16 @@ telescope order (later parameters at smaller indices, most recent at 0).
 -}
 trDeclMasked :: TyCon -> [Maybe R.Type] -> M Decl
 trDeclMasked tc mask
+    | isTypeFamilyTyCon tc = do
+        families <- M (\st -> Right (stFamily st, st))
+        decl <- either failM pure (Fam.lookupFamily families tc)
+        let tvs = tyConTyVars tc
+            mode = case Fam.familyFlavour decl of Fam.OpenFamily -> OpenEquations; Fam.ClosedFamily -> ClosedEquations
+        unless (isLiftedTypeKind (TySubst.substTy (maskSubst mask tvs) (tyConResKind tc))) (failM "family result requires a lifted representation")
+        (ks, _) <- trParamKinds (maskSubst mask tvs) (unmasked mask tvs)
+        rules <- mapM (fmap snd . trFamilyRule mask . snd) (Fam.familyBranches decl)
+        unless (consistentRules mode rules) (failM "family equations overlap after kind specialization")
+        pure (MkFamilyDecl ks mode rules)
     | isBoxedEqTyCon tc = case mask of
         [Nothing, Nothing, Nothing] ->
             pure (MkDecl [KType, KTy (TVar 0), KTy (TVar 1)] [MkCon [SEq (MkEqn (TVar 1) (TVar 0))]])
@@ -908,6 +989,15 @@ telescope (Note [Constructor telescopes] in "DHCore.Dep.Sig").
 trConMasked :: [Maybe R.Type] -> DataCon -> M Con
 trConMasked mask dc = MkCon <$> trSlotsMasked mask dc
 
+-- | Store a concrete primitive field strictly. All other fields must be lifted.
+trValueSlot :: [Bnd] -> R.Type -> M Slot
+trValueSlot env t
+    | isLiftedTypeKind (typeKind t) = SField <$> trLiftedTy env t
+    | otherwise =
+        trTy env t >>= \case
+            TPrim p -> pure (SPrimField p)
+            _ -> failM ("unsupported unlifted constructor field: " ++ pp t)
+
 -- | Translate one constraint predicate of a constructor's @theta@ to an 'SEq' or dictionary 'SField' slot.
 trThetaSlot :: DataCon -> TySubst.Subst -> [Bnd] -> R.Type -> M Slot
 trThetaSlot dc kSubst env p0 = do
@@ -936,6 +1026,9 @@ trSlotsMasked mask dc = do
         kSubst = maskSubst mask univ
         univValTvs = unmasked mask univ
         paramEnv = reverse (map BVar univValTvs)
+    -- The worker can replace a lifted source field with several unboxed fields.
+    when (or (zipWith (\arg bang -> isUnpacked bang && isLiftedTypeKind (typeKind (TySubst.substTy kSubst (R.scaledThing arg)))) args (dataConImplBangs dc))) $
+        failM ("unpacked lifted constructor field requires a worker representation: " ++ pp dc)
     when (any isCoVar exs) $ failM ("constructor with a coercion field: " ++ pp dc)
     if retainedTele dc
         then do
@@ -946,8 +1039,8 @@ trSlotsMasked mask dc = do
             (xks, env) <- trExKinds kSubst paramEnv exs
             eqs <- mapM (trEqSpecMasked dc kSubst env) eqSpec
             thetaSlots <- mapM (trThetaSlot dc kSubst env) theta
-            fs <- mapM (trLiftedTy env . TySubst.substTy kSubst . R.scaledThing) args
-            pure (map SEx xks ++ map SEq eqs ++ thetaSlots ++ map SField fs)
+            fs <- mapM (trValueSlot env . TySubst.substTy kSubst . R.scaledThing) args
+            pure (map SEx xks ++ map SEq eqs ++ thetaSlots ++ fs)
 
 -- | Whether a constructor has retained fields or telescope binders.
 retainedTele :: DataCon -> Bool
@@ -984,10 +1077,13 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
             [] -> (eslots ++) <$> mapM (fmap SEq . trEqSpecMasked dc kSubst env1) eqSpec
             (mb, a) : rest -> do
                 let ghcTy = TySubst.substTy kSubst (R.scaledThing a)
-                f <- trLiftedTy env1 ghcTy
                 (slot, env2) <- case mb of
-                    Nothing -> pure (SField f, env1)
-                    Just b -> pure (SRField f, BVar b : env1)
+                    Nothing -> do
+                        f <- trValueSlot env1 ghcTy
+                        pure (f, env1)
+                    Just b -> do
+                        f <- trLiftedTy env1 ghcTy
+                        pure (SRField f, BVar b : env1)
                 slots <- go env2 (i + 1) rest tele'
                 pure (eslots ++ slot : slots)
     teleAt env i (b : bs)
@@ -1062,31 +1158,91 @@ trRetDomain env vr b d body co = do
             Just proof -> pure (domain, Just proof)
             Nothing -> failM ("unsupported simplification of retained function endpoint: " ++ pp co)
 
--- | Lift a nominal matchability change when the quantified body ignores its binder.
-trConstantFunForAll :: [Bnd] -> Var -> R.Coercion -> R.Coercion -> R.Coercion -> M Co
-trConstantFunForAll env tv mf kindCo bodyCo = do
-    let Pair left _ = coercionKind kindCo
-        Pair body _ = coercionKind bodyCo
-    unless (isTyVar tv && tyVarKind tv `eqType` left && isReflCo bodyCo && not (tv `elemVarSet` tyCoVarsOfType body)) $
-        failM "function-kind forall requires an unused binder and a reflexive body"
-    flag <- trMatchFlagCo env mf
-    outer <- trLiftedTy env body
-    trFunKindFlag env flag outer kindCo
+-- | The supported changes to an ordinary nominal function-kind coercion.
+data FunKindChange = FunFlag Co Kind Kind | IndexDomain Ty Co
 
--- | Convert the flag of an ordinary function kind. Its argument and result kinds must be unchanged.
-trFunKindFlag :: [Bnd] -> Ty -> Ty -> R.Coercion -> M Co
-trFunKindFlag env flag outer (R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T fc mult arg result)
-    | all isReflCo [mult, arg, result]
-    , all ((== R.Nominal) . coercionRole) [fc, mult, arg, result]
+-- | Place a kind conversion under a constant lifted body.
+constantForAll :: FunKindChange -> Ty -> Ty -> Co
+constantForAll (FunFlag fc a b) mf r = CoAllFunFlag mf fc a b r
+constantForAll (IndexDomain m dc) mf r = CoAllIndexDom mf m dc r
+
+{- Note [Factoring a function-kind ForAllCo]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The body coercion lives under the source binder. First lift that coercion
+at the old kind. Then change the binder kind at the intermediate right
+body. Only the second link requires a nominal coercion when the enclosing
+ForAllCo is representational. The kernel checks the composed evidence.
+-}
+trFunForAll :: [Bnd] -> R.Role -> R.Coercion -> Var -> R.Coercion -> R.Coercion -> R.Coercion -> M (Ty, Kind, Co)
+trFunForAll env role whole tv mf kindCo bodyCo = do
+    let Pair left right = coercionKind kindCo
+        Pair oldBody newBody = coercionKind bodyCo
+        Pair source target = coercionKind whole
+        inner = BVar tv : env
+    unless (coercionRole bodyCo == role) $ failM "wrong body role in function-kind forall"
+    unless (isTyVar tv && tyVarKind tv `eqType` left) $
+        failM "function-kind forall requires a type variable at the source kind"
+    flag <- trMatchFlagCo env mf
+    change <- trFunKindChange env kindCo
+    oldKind <- trKind env left
+    newKind <- trKind env right
+    lhs <- trLiftedTy env source
+    rhs <- trLiftedTy env target
+    l <- trLiftedTy inner oldBody
+    r <- trLiftedTy inner newBody
+    case source of
+        R.ForAllTy q binder _ -> do
+            middle <- trLiftedTy env (R.ForAllTy q binder newBody)
+            unless (lhs == TAll flag oldKind l && middle == TAll flag oldKind r) $
+                failM "function-kind forall has incompatible source or intermediate endpoints"
+        _ -> failM "function-kind conversion without a quantified source"
+    suffix <- case change of
+        IndexDomain{}
+            | not (isReflCo bodyCo) || tv `elemVarSet` tyCoVarsOfType newBody ->
+                failM "a changed index domain requires a constant reflexive forall body"
+        _ | not (tv `elemVarSet` tyCoVarsOfType newBody) -> do
+            outer <- trLiftedTy env newBody
+            unless (rhs == TAll flag newKind (shiftTy 0 outer)) $
+                failM "function-kind forall has an incompatible constant target"
+            pure (constantForAll change flag outer)
+        FunFlag fc a b -> do
+            let gamma = RCoSub (constantForAll change flag TMatchability)
+                binder = TCast (TVar 0) (shiftRCo 0 gamma)
+                adjusted = instTy (shiftTy 1 r) binder
+                forward = CoAllFunBody flag fc a b r
+                raw = TAll flag newKind adjusted
+            if raw == rhs
+                then pure forward
+                else case bridgeCastTy raw rhs of
+                    Just bridge -> pure (CoTrans forward bridge)
+                    Nothing -> failM ("unsupported simplification of the adjusted forall body: " ++ pp whole)
+        IndexDomain{} -> failM "a changed index domain requires a constant reflexive forall body"
+    pure (flag, oldKind, suffix)
+
+-- | A nominal function-kind conversion changes one supported component.
+trFunKindChange :: [Bnd] -> R.Coercion -> M FunKindChange
+trFunKindChange env co@(R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T fc mult arg result)
+    | all ((== R.Nominal) . coercionRole) [fc, mult, arg, result]
+    , isReflCo mult
+    , isReflCo result
     , Pair multiplicity _ <- coercionKind mult
     , isManyTy multiplicity
-    , Pair k1 _ <- coercionKind arg
+    , Pair k1 k1' <- coercionKind arg
     , Pair k2 _ <- coercionKind result
     , Pair m1 m2 <- coercionKind fc
     , typeKind m1 `eqType` matchabilityTy
     , typeKind m2 `eqType` matchabilityTy =
-        CoAllFunFlag flag <$> trCo env fc <*> trKind env k1 <*> trKind (BAnon : env) k2 <*> pure outer
-trFunKindFlag _ _ _ c = failM ("unsupported function-kind conversion: " ++ pp c)
+        if isReflCo arg
+            then FunFlag <$> trCo env fc <*> trKind env k1 <*> trKind (BAnon : env) k2
+            else do
+                unless (isReflCo fc && isLiftedTypeKind k2) $
+                    failM ("unsupported function-kind conversion: " ++ pp co)
+                d1 <- trKind env k1
+                d2 <- trKind env k1'
+                case (d1, d2) of
+                    (KTy{}, KTy{}) -> IndexDomain <$> trMatchFlagCo env fc <*> trCo env arg
+                    _ -> failM ("unsupported function-kind conversion: " ++ pp co)
+trFunKindChange _ c = failM ("unsupported function-kind conversion: " ++ pp c)
 
 -- | The kernel stores the scoped evidence with the witness kind on its right.
 trFunWitnessCast :: [Bnd] -> R.Type -> R.Coercion -> M RCo
@@ -1102,7 +1258,9 @@ trFunWitnessCast env witness co = do
   where
     scoped (R.SymCo c) = RCoSym <$> scoped c
     scoped (R.SelCo (R.SelForAll R.SelKind) c) = RCoSym <$> trRCo env c
-    scoped c = RCoSym . RCoSub <$> trFunKindFlag env unmatchableTy TMatchability c
+    scoped c = do
+        change <- trFunKindChange env c
+        pure (RCoSym (RCoSub (constantForAll change unmatchableTy TMatchability)))
 
 -- | Translate a nominal coercion.
 trCo :: [Bnd] -> R.Coercion -> M Co
@@ -1190,6 +1348,7 @@ trCo env co = case co of
     -- A ForAllCo that only changes binder visibility translates to 'CoRefl';
     -- otherwise a kind-reflexive type quantification yields 'CoAll'.
     R.ForAllCo tv _ _ ma kindCo bodyCo -> do
+        unless (coercionRole bodyCo == R.Nominal) $ failM "wrong body role in function-kind forall"
         flag <- trMatchFlagCo env ma
         let Pair l r = coercionKind co
         u1 <- trTy env l
@@ -1202,7 +1361,13 @@ trCo env co = case co of
                         k <- trKind env (tyVarKind tv)
                         CoAll flag k <$> trCo (BVar tv : env) bodyCo
                     else case kindCo of
-                        R.MCo kco -> trConstantFunForAll env tv ma kco bodyCo
+                        R.MCo kco -> do
+                            (outer, k, suffix) <- trFunForAll env R.Nominal co tv ma kco bodyCo
+                            if isReflCo bodyCo
+                                then pure suffix
+                                else do
+                                    body <- trCo (BVar tv : env) bodyCo
+                                    pure (CoTrans (CoAll outer k body) suffix)
                         _ -> failM ("unsupported nominal ForAllCo: " ++ pp co)
     R.AxiomCo rule@(BuiltInRule name _ _ _) args
         | name == fst classAppCongRule -> case args of
@@ -1226,16 +1391,14 @@ trCo env co = case co of
                         CLeft -> CoAppL <$> trCo env parent
                         CRight -> CoAppR <$> trCo env parent
                 _ -> failM ("matchable projection without matching nominal application evidence: " ++ pp co)
-    R.AxiomCo _ cos
-        | all isReflCo cos -> do
-            let Pair l r = coercionKind co
-            t1 <- trTy env l
-            t2 <- trTy env r
-            sig <- currentSig
-            case joinTys sig t1 t2 of
-                Just c -> pure c
-                Nothing -> failM ("no reduction for the axiom: " ++ pp co)
-        | otherwise -> failM ("an axiom with a non-reflexive argument: " ++ pp co)
+    R.AxiomCo rule cos
+        | Just tc <- Fam.ordinaryRuleTyCon rule
+        , isTypeFamilyTyCon tc -> do
+            owner <- sourceFun env tc
+            case owner of
+                Just _ -> trReducingAxiom env co cos
+                Nothing -> trRegisteredAxiom env rule cos
+    R.AxiomCo _ cos | all isReflCo cos -> trReducingAxiom env co cos
     R.TermAppCo f c ->
         if isReflCo c
             then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
@@ -1255,6 +1418,11 @@ trCo env co = case co of
                 then do
                     let Pair leftArg rightArg = coercionKind c2
                         Pair left right = coercionKind co
+                    case (coreFullView (typeKind leftHead), coreFullView (typeKind rightHead)) of
+                        (R.FunTy _ _ _ a _, R.FunTy _ _ _ b _)
+                            | not (a `eqType` b) ->
+                                failM "application through a changed function-kind domain"
+                        _ -> pure ()
                     rawLeft <- TApp <$> trTy env leftHead <*> trTy env leftArg
                     rawRight <- TApp <$> trTy env rightHead <*> trTy env rightArg
                     l <- trTy env left
@@ -1289,6 +1457,7 @@ trCo env co = case co of
                 if all isReflCo cos
                     then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                     else trCallCo env co f cos
+            Nothing | isTypeFamilyTyCon tc -> trFamilyCong env tc cos
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc -> do
                     let dtc = dataConTyCon dc
@@ -1312,6 +1481,78 @@ trCo env co = case co of
                     d <- tyConIndexMasked tc mask
                     CoCon (nat d) <$> mapM (trCo env) (unmasked mask cos)
     _ -> failM ("unsupported nominal coercion: " ++ pp co)
+
+-- | The source-table and built-in cases retain their existing reduction proof.
+trReducingAxiom :: [Bnd] -> R.Coercion -> [R.Coercion] -> M Co
+trReducingAxiom env co cos = do
+    unless (all isReflCo cos) (failM "non-reflexive reduction axiom")
+    let Pair l r = coercionKind co
+    t1 <- trTy env l
+    t2 <- trTy env r
+    sig <- currentSig
+    maybe (failM ("no reduction for the axiom: " ++ pp co)) pure (joinTys sig t1 t2)
+
+-- | A family application accepts only nominal congruence, including under SubCo.
+trFamilyCong :: [Bnd] -> TyCon -> [R.Coercion] -> M Co
+trFamilyCong env tc cos = do
+    unless (length cos == length (tyConTyVars tc) && all ((== R.Nominal) . coercionRole) cos) (failM "family congruence arity or role mismatch")
+    mask <- maskOfCos tc cos
+    f <- tyConIndexMasked tc mask
+    CoFamilyCong (nat f) <$> mapM (trCo env) (unmasked mask cos)
+
+-- | Resolve the authentic branch, specialize the kind mask and reorder its captures.
+trRegisteredAxiom :: [Bnd] -> CoAxiomRule -> [R.Coercion] -> M Co
+trRegisteredAxiom env rule cos = do
+    families <- M (\st -> Right (stFamily st, st))
+    use <- either failM pure (Fam.decodeFamily families rule cos)
+    let decl = Fam.useDecl use
+        tc = Fam.familyTyCon decl
+        mask = maskOf tc (Fam.useLhs use)
+        i = Fam.useBranch use
+    b <- case drop i (Fam.familyBranches decl) of
+        (_, b) : _ -> pure b
+        [] -> failM "missing canonical family branch"
+    f <- tyConIndexMasked tc mask
+    (vars, _) <- trFamilyRule mask b
+    let inst = zip (coAxBranchTyVars b) (Fam.useArguments use)
+    args <- mapM (\v -> maybe (failM "family substitution omits captured variable") (trTy env) (lookup v inst)) vars
+    lhs <- mapM (trTy env) (unmasked mask (Fam.useLhs use))
+    pure (CoFamily (nat f) (nat i) args lhs)
+
+-- | Represent every branch using a fresh variable at each first-order pattern leaf.
+trFamilyRule :: [Maybe R.Type] -> CoAxBranch -> M ([Var], FamilyRule)
+trFamilyRule mask branch = do
+    let lhs = coAxBranchLHS branch
+        tvs = coAxBranchTyVars branch
+    unless (length mask == length lhs && null (cab_eta_tvs branch) && null (coAxBranchCoVars branch) && coAxBranchRoles branch == replicate (length tvs) R.Nominal) (failM "unsupported family branch telescope")
+    fixed <- foldM fixKind [] [(t, k) | (t, Just k) <- zip lhs mask]
+    let ksub = TySubst.zipTvSubst (map fst fixed) (map snd fixed)
+        free = filter (\v -> isNothing (lookup v fixed)) tvs
+        patternEnv = map BVar free
+    fields <- mapM (trTy patternEnv . TySubst.substTy ksub) (unmasked mask lhs)
+    pairs <- mapM (patternOf free) fields
+    let captures = concatMap snd pairs
+        binders = reverse captures
+    unless (length (nub captures) == length captures && length captures == length free && all (`elem` free) captures) (failM "family patterns must determine every branch variable exactly once")
+    (ks, env) <- trParamKinds ksub binders
+    rhs <- trLiftedTy env (TySubst.substTy ksub (coAxBranchRHS branch))
+    pure (binders, MkFamilyRule ks (map fst pairs) rhs)
+  where
+    fixKind acc (p, k) = case coreFullView p of
+        R.TyVarTy v | v `elem` coAxBranchTyVars branch -> case lookup v acc of
+            Nothing -> pure ((v, k) : acc)
+            Just prev | eqType prev k -> pure acc
+            _ -> failM "inconsistent family kind specialization"
+        actual | eqType actual k -> pure acc
+        _ -> failM "unsupported family specialization at a fixed kind pattern"
+    patternOf free (TVar n) = case drop (natToInt n) free of
+        v : _ -> pure (Capture, [v])
+        [] -> failM "unbound family pattern variable"
+    patternOf free t = case tConSpine t of
+        IsConSpine d ts -> do
+            sub <- mapM (patternOf free) ts
+            pure (Constructor d (map fst sub), concatMap snd sub)
+        _ -> failM "family pattern requires a generative type constructor or a variable"
 
 -- | Unwrap 'R.SubCo' layers around a nominal coercion for a nominal 'R.SelTyCon' projection.
 unSubNomCo :: R.Coercion -> Maybe R.Coercion
@@ -1420,6 +1661,7 @@ bridgeCastTy (TExists f1 k1 b1) (TExists f2 k2 b2)
 bridgeCastTy (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2)
     | d1 == d2 && i1 == i2 && ts1 == ts2 && length fs1 == length fs2 =
         CoPro d1 i1 ts1 <$> zipWithM bridgeCastTy fs1 fs2
+bridgeCastTy (TApp f _) (TApp g _) | indexDomainHead f || indexDomainHead g = Nothing
 bridgeCastTy t1@(TApp f1 a1) t2@(TApp f2 a2) = case (tConSpine t1, tConSpine t2) of
     (IsConSpine d1 ts1, IsConSpine d2 ts2)
         | d1 == d2 && length ts1 == length ts2 ->
@@ -1433,6 +1675,15 @@ bridgeCastTy (TTm e1) (TTm e2)
     , length as1 == length as2 =
         CoCall h1 <$> zipWithM (\x y -> bridgeCastTy (reflect x) (reflect y)) as1 as2
 bridgeCastTy _ _ = Nothing
+
+-- | A direct index-domain conversion supports a constant payload at this stage.
+indexDomainHead :: Ty -> Bool
+indexDomainHead (TCast _ scoped) = changed scoped
+  where
+    changed (RCoSym c) = changed c
+    changed (RCoSub CoAllIndexDom{}) = True
+    changed _ = False
+indexDomainHead _ = False
 
 -- | Strip nested nominal casts from a value-kinded kernel type, returning base and inner-to-outer coercions.
 stripCastTys :: Ty -> (Ty, [Co])
@@ -1519,7 +1770,13 @@ trRCo env co = case co of
                 (RCoRefl a, RCoRefl b) -> RCoRefl (TArr flag a b)
                 _ -> RCoArr flag rArg rRes
     R.ForAllCo tv _ _ ma (R.MCo kco) bodyCo
-        | not (isReflexiveCo kco) -> RCoSub <$> trConstantFunForAll env tv ma kco bodyCo
+        | not (isReflexiveCo kco) -> do
+            (outer, k, suffix) <- trFunForAll env R.Representational co tv ma kco bodyCo
+            if isReflCo bodyCo
+                then pure (RCoSub suffix)
+                else do
+                    body <- trRCo (BVar tv : env) bodyCo
+                    pure (RCoTrans (RCoAll outer k body) (RCoSub suffix))
     R.ForAllCo tv _ _ ma kindCo bodyCo
         | not (isCoVar tv) && isReflMCo kindCo -> do
             flag <- trMatchFlagCo env ma
@@ -1537,6 +1794,7 @@ trRCo env co = case co of
                 let raw = RCoPiD (trRetVis vl) (trRetVis vr) domain r
                 pure (maybe raw (RCoTrans raw . RCoSub) bridge)
     R.TyConAppCo R.Representational tc [] | Just t0 <- matchBuiltinTy tc -> pure (RCoRefl t0)
+    R.TyConAppCo R.Representational tc cos | isTypeFamilyTyCon tc -> RCoSub <$> trFamilyCong env tc cos
     R.TyConAppCo R.Representational tc cos
         | Nothing <- isPromotedDataCon_maybe tc -> do
             supportedTyCon tc
@@ -1667,12 +1925,24 @@ importer].
 isRetained :: Id -> Core.CoreExpr -> Bool
 isRetained b body = b `elemVarSet` tyCoVarsOfType (exprType body)
 
+-- | Match the exact wired-in primitive constructor.
+primitiveType :: TyCon -> Maybe PrimTy
+primitiveType tc
+    | tc == intPrimTyCon = Just PInt
+    | tc == charPrimTyCon = Just PChar
+    | tc == wordPrimTyCon = Just PWord
+    | tc == floatPrimTyCon = Just PFloat
+    | tc == doublePrimTyCon = Just PDouble
+    | otherwise = Nothing
+
 -- | Recognize the Core encoding of an unboxed literal used as a type index.
-literalIndex :: R.Type -> Maybe Literal
-literalIndex (R.LitTy (R.WordPrimTyLit n)) = Just (LitNumber LitNumWord n)
-literalIndex (R.LitTy (R.IntPrimTyLit n)) = Just (LitNumber LitNumInt n)
+literalIndex :: R.Type -> Maybe (M PrimLit)
+literalIndex (R.LitTy (R.WordPrimTyLit n)) = Just (trLiteral (LitNumber LitNumWord n))
+literalIndex (R.LitTy (R.IntPrimTyLit n)) = Just (trLiteral (LitNumber LitNumInt n))
+literalIndex (R.LitTy (R.FloatPrimTyLit bits)) = Just (pure (floatBits bits))
+literalIndex (R.LitTy (R.DoublePrimTyLit bits)) = Just (pure (doubleBits bits))
 literalIndex (R.TyConApp tc [arg])
-    | tc == charPrimLitTyCon, R.LitTy (R.CharTyLit c) <- coreFullView arg = Just (LitChar c)
+    | tc == charPrimLitTyCon, R.LitTy (R.CharTyLit c) <- coreFullView arg = Just (pure (charLit c))
 literalIndex _ = Nothing
 
 -- | Translate the primitive values shared by literals and case keys.
@@ -1686,6 +1956,8 @@ trLiteral (LitNumber LitNumWord n) = do
     unless (0 <= n && n <= maxUnsigned bounds) $ failM ("Word# literal outside target range: " ++ show n)
     pure (wordLit (fromInteger n))
 trLiteral (LitChar c) = pure (charLit c)
+trLiteral (LitFloating LitFloat f) = pure (floatBits (castFloatToWord32 (litFloatingToHostFloat f)))
+trLiteral (LitFloating LitDouble f) = pure (doubleBits (castDoubleToWord64 (litFloatingToHostDouble f)))
 trLiteral l = failM ("literal: " ++ pp l)
 
 {- | Translate a strict literal case. Every alternative binds the whole case Id.
@@ -1711,6 +1983,8 @@ trCaseLit env scrut binder result alts p = do
         Nothing -> do
             bounds <- M (\st -> Right (stLiteralBounds st, st))
             let cardinality = case p of
+                    PFloat -> 2 ^ (32 :: Int)
+                    PDouble -> 2 ^ (64 :: Int)
                     PInt -> maxSigned bounds - minSigned bounds + 1
                     PWord -> maxUnsigned bounds + 1
                     PChar -> toInteger (fromEnum (maxBound :: Char)) + 1
@@ -1773,7 +2047,7 @@ trExpr env expr = case expr of
             ELamR Dictionary <$> trTy env (idType b) <*> trExpr (BVar b : env) body
         | isRetained b body ->
             ELamR Required <$> trTy env (idType b) <*> trExpr (BVar b : env) body
-        | otherwise -> ELam <$> trTy env (idType b) <*> trExpr (BVar b : env) body
+        | otherwise -> ELam <$> trLiftedTy env (idType b) <*> trExpr (BVar b : env) body
     -- GHC names a visible package before opening it. Inline the alias when
     -- its only occurrence is the scrutinee. Check the binder types too.
     Core.Let (Core.NonRec b pkg@(Core.Pack declared _ _)) (Core.Unpack w p (Core.Var scrut) body)
@@ -1795,8 +2069,8 @@ trExpr env expr = case expr of
     Core.Case scrut b resTy alts
         | exprType scrut `eqType` matchabilityTy -> trCaseMatch env scrut b resTy alts
         | Just (tc, []) <- splitTyConApp_maybe (idType b)
-        , tc == intPrimTyCon || tc == charPrimTyCon || tc == wordPrimTyCon ->
-            trCaseLit env scrut b resTy alts (if tc == intPrimTyCon then PInt else if tc == charPrimTyCon then PChar else PWord)
+        , Just p <- primitiveType tc ->
+            trCaseLit env scrut b resTy alts p
         | any retainedAlt alts -> trCaseR env scrut b resTy alts
         | otherwise -> trCase env scrut b resTy alts
     Core.Tick _ e -> trExpr env e
@@ -1890,8 +2164,47 @@ trApp env expr = case Core.collectArgs expr of
 
 -- | Instantiate argument domains in one pass so dependent calls keep their expected types.
 applyCoreArgs :: [Bnd] -> R.Type -> Expr -> [Core.CoreExpr] -> M Expr
-applyCoreArgs env funTy acc args = foldM apply acc (zip args (applyTypeToArgHoles TySubst.emptySubst funTy args))
+applyCoreArgs env funTy acc args = do
+    -- GHC can remove a reflexive cast before it exposes the next domain.
+    -- Start from the original telescope if a later domain uses its evidence.
+    original <-
+        if any isEvidence args && hasEvidenceBinder args funTy
+            then either (const Nothing) Just <$> tryM (trTy env funTy)
+            else pure Nothing
+    go original acc (zip args (applyTypeToArgHoles TySubst.emptySubst funTy args))
   where
+    isEvidence Core.Coercion{} = True
+    isEvidence _ = False
+    hasEvidenceBinder [] _ = False
+    hasEvidenceBinder (_ : rest) t = case coreFullView t of
+        R.ForAllTy _ (Bndr v _) body -> isCoVar v || hasEvidenceBinder rest body
+        R.FunTy _ _ _ _ body -> hasEvidenceBinder rest body
+        R.DepFunTy _ _ body -> hasEvidenceBinder rest body
+        R.DepDictTy _ body -> hasEvidenceBinder rest body
+        _ -> False
+    go _ f [] = pure f
+    go domain f (arg@(source, _) : rest) = do
+        plain <- apply f arg
+        (applied, result) <- case (domain, plain, source) of
+            (Just (TCoArr expectedL expectedR body), ECoApp _ evidence, Core.Coercion co) -> do
+                let Pair left right = coercionKind co
+                l <- trTy env left
+                r <- trTy env right
+                prefix <- bridge expectedL l
+                suffix <- bridge r expectedR
+                let rightProof = maybe evidence (CoTrans evidence) suffix
+                    adjusted = maybe rightProof (\leftProof -> CoTrans leftProof rightProof) prefix
+                pure (ECoApp f adjusted, Just (instCo body adjusted))
+            (Just (TCoArrR _ _ body), ECoAppR _ evidence, _) -> pure (plain, Just (instRCo body evidence))
+            (Just (TAll _ _ body), ETApp _ t, _) -> pure (plain, Just (instTy body t))
+            (Just (TPi _ _ body), EApp _ e, _) -> pure (plain, Just (instTm body e))
+            (Just (TArr _ _ body), EApp{}, _) -> pure (plain, Just body)
+            _ -> pure (plain, Nothing)
+        go result applied rest
+    bridge l r
+        | l == r = pure Nothing
+        | Just co <- bridgeCastTy l r = pure (Just co)
+        | otherwise = failM "dependent coercion argument has incompatible endpoints"
     apply f (Core.Type t, _) = ETApp f <$> trTy env t
     apply f (Core.Coercion co, holeTy) = do
         predTy <- case coreFullView holeTy of
@@ -2177,6 +2490,7 @@ takeSlotArgs dc env slots params lead synthAtEnd synth = go params lead 0 slots
                                 Nothing -> failM ("no conversion for constructor field at a casted witness: " ++ pp dc)
                     _ -> pure original
             (e, next) <- case slot of
+                SPrimField _ -> pure (original, ts)
                 SField t -> do e <- field t; pure (e, ts)
                 SRField t -> do e <- field t; pure (e, reflect e : ts)
             (ys, kos, es) <- go next xs ie ss as'
@@ -2260,6 +2574,7 @@ trConAppWithTail dc mask tys xsTele kos es tailKos = do
         (remSlots, tailSlots) = splitAt (length remSlots0 - nTail) remSlots0
         isEqSlot (SEq _) = True
         isEqSlot _ = False
+    when (any isPrimSlot remSlots) $ failM ("unsaturated primitive constructor field: " ++ pp dc)
     unless (nTail <= length remSlots0 && all isEqSlot tailSlots) $
         failM ("importer bug: trailing wrapper equations do not match telescope: " ++ pp dc)
     let m = length remSlots
@@ -2291,6 +2606,11 @@ trConAppWithTail dc mask tys xsTele kos es tailKos = do
                 (map (shifted (shiftRArg . nat)) kos ++ fillKos ++ map (RANom . shifted (shiftCo . nat)) tailKos)
                 (map (shifted (shiftE . nat)) es ++ fillEs)
     teleLams dc remSlots gty con
+
+-- | Primitive fields require a supplied operand.
+isPrimSlot :: Slot -> Bool
+isPrimSlot (SPrimField _) = True
+isPrimSlot _ = False
 
 -- | The prefix of a telescope consumed by the given types, coercions and fields.
 splitSlots :: [Slot] -> Int -> Int -> Int -> ([Slot], [Slot])
@@ -2428,6 +2748,11 @@ altLams env dc (SEqR _ : slots) (x : xs) k
         ECoLamR <$> trLiftedTy env l <*> trLiftedTy env r <*> altLams (BVar x : env) dc slots xs k
 altLams env dc (SRField _ : slots) (x : xs) k
     | not (isTyVar x) && not (isCoVar x) = ELamR Required <$> trTy env (varType x) <*> altLams (BVar x : env) dc slots xs k
+altLams env dc (SPrimField p : slots) (x : xs) k
+    | not (isTyVar x || isCoVar x) = do
+        t <- trTy env (varType x)
+        unless (t == TPrim p) $ failM ("wrong primitive field binder: " ++ pp x)
+        ELam (TArr unmatchableTy TMatchability (TPrim p)) <$> altLams (BPrimVar x : env) dc slots xs k
 altLams env dc (SField _ : slots) (x : xs) k
     | not (isTyVar x) && not (isCoVar x) = ELam <$> trTy env (varType x) <*> altLams (BVar x : env) dc slots xs k
 altLams _ dc _ _ _ = failM ("alternative binders do not match their constructor: " ++ pp dc)
@@ -2443,6 +2768,7 @@ defaultAlt env dc (SEx _ : slots) (TAll (TTm (EMatch Unmatchable)) kd b) k = ETL
 defaultAlt env dc (SEq _ : slots) (TCoArr t1 t2 b) k = ECoLam t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt env dc (SEqR _ : slots) (TCoArrR t1 t2 b) k = ECoLamR t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt env dc (SField _ : slots) (TArr (TTm (EMatch Unmatchable)) a b) k = ELam a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
+defaultAlt env dc (SPrimField _ : slots) (TArr (TTm (EMatch Unmatchable)) a b) k = ELam a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
 defaultAlt env dc (SRField _ : slots) ty k | Just (a, b) <- requiredField ty = ELamR Required a <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt _ dc _ _ _ = failM ("importer bug: an alternative type does not match its constructor: " ++ pp dc)
 
@@ -2467,6 +2793,7 @@ absurdAlt env0 dc slots ty = do
                 Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
                 Nothing -> ECoLam t1 t2 <$> go eqs' ss b
     go eqs (SField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) = ELam a <$> go (shiftEqs eqs) ss (shiftTy 0 b)
+    go eqs (SPrimField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) = ELam a <$> go (shiftEqs eqs) ss (shiftTy 0 b)
     go eqs (SRField _ : ss) field | Just (a, b) <- requiredField field = ELamR Required a <$> go (shiftEqs eqs) ss b
     go eqs [] r = case findApartCo eqs of
         Just co -> pure (EAbsurd r co)
@@ -2806,15 +3133,19 @@ importBinds = importBindsWithExt emptyExtEnv
 recursive groups with closed types are encoded via a tuple fixed point.
 -}
 importBindsWithExt :: ExtEnv -> [Core.CoreBind] -> Either String Imported
-importBindsWithExt = importWithBounds (LiteralBounds (toInteger (minBound :: Int)) (toInteger (maxBound :: Int)) (toInteger (maxBound :: Word)))
+importBindsWithExt = importWithBounds (LiteralBounds (toInteger (minBound :: Int)) (toInteger (maxBound :: Int)) (toInteger (maxBound :: Word))) Fam.emptyFamilyEnv
 
 -- | Import Core for the target selected by the GHC driver.
 importBindsFor :: Platform -> ExtEnv -> [Core.CoreBind] -> Either String Imported
-importBindsFor platform = importWithBounds (LiteralBounds (platformMinInt platform) (platformMaxInt platform) (platformMaxWord platform))
+importBindsFor platform = importBindsForFamilies platform Fam.emptyFamilyEnv
+
+-- | Import ordinary user families against the authentic declarations loaded by GHC.
+importBindsForFamilies :: Platform -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String Imported
+importBindsForFamilies platform = importWithBounds (LiteralBounds (platformMinInt platform) (platformMaxInt platform) (platformMaxWord platform))
 
 -- | Use the target ranges for raw Int# and Word# literals.
-importWithBounds :: LiteralBounds -> ExtEnv -> [Core.CoreBind] -> Either String Imported
-importWithBounds bounds ext binds = case m (St Map.empty Map.empty 0 (externalGroups ext) Map.empty ext localDefs localSourceTcs [] bounds) of
+importWithBounds :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String Imported
+importWithBounds bounds families ext binds = case m (St Map.empty Map.empty 0 (externalGroups ext) Map.empty families ext localDefs localSourceTcs [] bounds) of
     Left err -> Left err
     Right ((bs, sig), _) -> Right (Imported sig bs)
   where

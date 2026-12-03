@@ -30,6 +30,7 @@ import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), tConSpine, unmatchableTy)
 import DHCore.Dep.Typing (Entry (..))
 import DHCore.DepImport
+import DHCore.DepImport.Family (getFamilyEnv)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
 import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynFlags, runGhc, setSessionDynFlags)
@@ -81,7 +82,7 @@ main = do
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
         extraPkgs = map exposePkg ["base", "ghc-experimental", "ghc-internal"]
     -- See "Main" of the first importer for the backend settings.
-    (cm, ext, target) <- runGhc (Just libdir) $ do
+    (cm, ext, families, target) <- runGhc (Just libdir) $ do
         dflags <- getSessionDynFlags
         let opt0Extra = [Opt_ExposeAllUnfoldings | opt == 0]
             dflags' =
@@ -111,9 +112,10 @@ main = do
         let allIds = hptIds ++ typeEnvIds (eps_PTE eps)
             idMap = Map.fromList [(idName v, v) | v <- allIds]
             srcMap = Map.fromList [(tyConName tc, v) | v <- allIds, Just tc <- [sourceTableId_maybe v]]
-        pure (cm, ExtEnv idMap srcMap, targetPlatform dflags')
+        families <- liftIO (getFamilyEnv hscEnv (cm_types cm))
+        pure (cm, ExtEnv idMap srcMap, families, targetPlatform dflags')
     let binds = if mode == Omit then map (omitBind []) (cm_binds cm) else cm_binds cm
-    imp <- case importBindsFor target ext binds of
+    imp <- case importBindsForFamilies target families ext binds of
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
         Right imp -> pure imp
     let sig = importedSig imp
@@ -199,6 +201,8 @@ isReflKernelCo rvs co = case co of
     CoVar x -> x `elem` rvs
     CoSym c -> isReflKernelCo rvs c
     CoTrans c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
+    CoFamily _ _ _ _ -> False
+    CoFamilyCong _ cs -> all (isReflKernelCo rvs) cs
     CoCon _ cs -> all (isReflKernelCo rvs) cs
     CoApp c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoAppL c -> isReflKernelCo rvs c
@@ -209,6 +213,8 @@ isReflKernelCo rvs co = case co of
     CoCall _ cs -> all (isReflKernelCo rvs) cs
     CoArr _ c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoAll _ _ c -> isReflKernelCo (map Succ rvs) c
+    CoAllFunBody{} -> False
+    CoAllIndexDom _ _ dc _ -> isReflKernelCo rvs dc
     CoAllFunFlag _ fc _ _ _ -> isReflKernelCo rvs fc
     CoExists _ c -> isReflKernelCo rvs c
     CoPi vl vr _ c -> vl == vr && isReflKernelCo (map Succ rvs) c
@@ -310,7 +316,7 @@ mutate = go []
         EUnpackPack declared w e body ->
             (\e' -> EUnpackPack declared w e' body) <$> go rvs e
                 <|> EUnpackPack declared w e <$> go (map (Succ . Succ) rvs) body
-        ELit l -> Just (ELit (case litType l of PInt -> charLit 'a'; PChar -> intLit 0; PWord -> intLit 0))
+        ELit l -> Just (ELit (case litType l of PInt -> charLit 'a'; _ -> intLit 0))
         ETy _ -> Nothing
         EAbsurd r _ -> Just (EAbsurd r (CoRefl (TCon Zero)))
         ELet a e b -> (\e' -> ELet a e' b) <$> go rvs e <|> ELet a e <$> go (map Succ rvs) b
@@ -344,6 +350,8 @@ prettyTy t = case t of
     TPrim PInt -> "Int#"
     TPrim PChar -> "Char#"
     TPrim PWord -> "Word#"
+    TPrim PFloat -> "Float#"
+    TPrim PDouble -> "Double#"
     TArr m a b -> "(" ++ prettyTy a ++ flag m ++ prettyTy b ++ ")"
     TAll m k b -> "(forall " ++ prettyKind k ++ forallFlag m ++ prettyTy b ++ ")"
     TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
@@ -351,6 +359,7 @@ prettyTy t = case t of
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCoArrR t1 t2 b -> "(" ++ prettyTy t1 ++ " ~R " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d -> "(T" ++ show (natToInt d) ++ ")"
+    TFam f args -> "(F" ++ show (natToInt f) ++ concatMap ((' ' :) . prettyTy) args ++ ")"
     TApp f a -> case tConSpine t of
         IsConSpine d ts -> "(T" ++ show (natToInt d) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
         _ -> "(" ++ prettyTy f ++ " " ++ prettyTy a ++ ")"
@@ -366,6 +375,8 @@ prettyTy t = case t of
     separator ImplicitExists = ". "
     prettyKind (KUnboxed IntRep) = "TYPE IntRep"
     prettyKind (KUnboxed WordRep) = "TYPE WordRep"
+    prettyKind (KUnboxed FloatRep) = "TYPE FloatRep"
+    prettyKind (KUnboxed DoubleRep) = "TYPE DoubleRep"
     prettyKind KType = "Type"
     prettyKind (KTy a) = prettyTy a
     prettyKind (KFun m k1 k2) = "(" ++ prettyKind k1 ++ flag m ++ prettyKind k2 ++ ")"

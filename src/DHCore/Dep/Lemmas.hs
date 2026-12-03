@@ -117,6 +117,8 @@ substShiftTy c s (TCoArrR a0 a1 a2) = case substShiftTy c s a0 of
         Refl -> case substShiftTy (Succ c) (shiftRepl Zero s) a2 of
             Refl -> Refl
 substShiftTy _ _ (TCon _) = Refl
+substShiftTy c s (TFam _ a1) = case substShiftTys c s a1 of
+    Refl -> Refl
 substShiftTy _ _ (TPrim _) = Refl
 substShiftTy c s (TApp a0 a1) = case substShiftTy c s a0 of
     Refl -> case substShiftTy c s a1 of
@@ -150,6 +152,11 @@ substShiftCo c s (CoTrans a0 a1) = case substShiftCo c s a0 of
     Refl -> case substShiftCo c s a1 of
         Refl -> Refl
 substShiftCo c s (CoCon _ a1) = case substShiftCos c s a1 of
+    Refl -> Refl
+substShiftCo c s (CoFamily _ _ a2 a3) = case substShiftTys c s a2 of
+    Refl -> case substShiftTys c s a3 of
+        Refl -> Refl
+substShiftCo c s (CoFamilyCong _ a1) = case substShiftCos c s a1 of
     Refl -> Refl
 substShiftCo c s (CoApp a0 a1) = case substShiftCo c s a0 of
     Refl -> case substShiftCo c s a1 of
@@ -200,11 +207,22 @@ substShiftCo c s (CoArr a0 a1 a2) = case substShiftTy c s a0 of
     Refl -> case substShiftCo c s a1 of
         Refl -> case substShiftCo c s a2 of
             Refl -> Refl
+substShiftCo c s (CoAllIndexDom a0 a1 a2 a3) = case substShiftTy c s a0 of
+    Refl -> case substShiftTy c s a1 of
+        Refl -> case substShiftCo c s a2 of
+            Refl -> case substShiftTy c s a3 of
+                Refl -> Refl
 substShiftCo c s (CoAllFunFlag a0 a1 a2 a3 a4) = case substShiftTy c s a0 of
     Refl -> case substShiftCo c s a1 of
         Refl -> case substShiftK c s a2 of
             Refl -> case substShiftK (Succ c) (shiftRepl Zero s) a3 of
                 Refl -> case substShiftTy c s a4 of
+                    Refl -> Refl
+substShiftCo c s (CoAllFunBody a0 a1 a2 a3 a4) = case substShiftTy c s a0 of
+    Refl -> case substShiftCo c s a1 of
+        Refl -> case substShiftK c s a2 of
+            Refl -> case substShiftK (Succ c) (shiftRepl Zero s) a3 of
+                Refl -> case substShiftTy (Succ c) (shiftRepl Zero s) a4 of
                     Refl -> Refl
 substShiftCo c s (CoAll a0 a1 a2) = case substShiftTy c s a0 of
     Refl -> case substShiftK c s a1 of
@@ -487,6 +505,8 @@ shiftShiftTy le (TCoArrR a0 a1 a2) = case shiftShiftTy le a0 of
         Refl -> case shiftShiftTy (LESucc le) a2 of
             Refl -> Refl
 shiftShiftTy _ (TCon _) = Refl
+shiftShiftTy le (TFam _ a1) = case shiftShiftTys le a1 of
+    Refl -> Refl
 shiftShiftTy _ (TPrim _) = Refl
 shiftShiftTy le (TApp a0 a1) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftTy le a1 of
@@ -527,6 +547,11 @@ shiftShiftCo le (CoTrans a0 a1) = case shiftShiftCo le a0 of
     Refl -> case shiftShiftCo le a1 of
         Refl -> Refl
 shiftShiftCo le (CoCon _ a1) = case shiftShiftCos le a1 of
+    Refl -> Refl
+shiftShiftCo le (CoFamily _ _ a2 a3) = case shiftShiftTys le a2 of
+    Refl -> case shiftShiftTys le a3 of
+        Refl -> Refl
+shiftShiftCo le (CoFamilyCong _ a1) = case shiftShiftCos le a1 of
     Refl -> Refl
 shiftShiftCo le (CoApp a0 a1) = case shiftShiftCo le a0 of
     Refl -> case shiftShiftCo le a1 of
@@ -577,11 +602,22 @@ shiftShiftCo le (CoArr a0 a1 a2) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftCo le a1 of
         Refl -> case shiftShiftCo le a2 of
             Refl -> Refl
+shiftShiftCo le (CoAllIndexDom a0 a1 a2 a3) = case shiftShiftTy le a0 of
+    Refl -> case shiftShiftTy le a1 of
+        Refl -> case shiftShiftCo le a2 of
+            Refl -> case shiftShiftTy le a3 of
+                Refl -> Refl
 shiftShiftCo le (CoAllFunFlag a0 a1 a2 a3 a4) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftCo le a1 of
         Refl -> case shiftShiftK le a2 of
             Refl -> case shiftShiftK (LESucc le) a3 of
                 Refl -> case shiftShiftTy le a4 of
+                    Refl -> Refl
+shiftShiftCo le (CoAllFunBody a0 a1 a2 a3 a4) = case shiftShiftTy le a0 of
+    Refl -> case shiftShiftCo le a1 of
+        Refl -> case shiftShiftK le a2 of
+            Refl -> case shiftShiftK (LESucc le) a3 of
+                Refl -> case shiftShiftTy (LESucc le) a4 of
                     Refl -> Refl
 shiftShiftCo le (CoAll a0 a1 a2) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftK le a1 of
@@ -892,6 +928,8 @@ shiftSubstTy i c le s (TCoArrR a0 a1 a2) = case shiftShiftRepl (LEZero :: LE Zer
             Refl -> case shiftSubstTy (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a2 of
                 Refl -> Refl
 shiftSubstTy _ _ _ _ (TCon _) = Refl
+shiftSubstTy i c le s (TFam _ a1) = case shiftSubstTys i c le s a1 of
+    Refl -> Refl
 shiftSubstTy _ _ _ _ (TPrim _) = Refl
 shiftSubstTy i c le s (TApp a0 a1) = case shiftSubstTy i c le s a0 of
     Refl -> case shiftSubstTy i c le s a1 of
@@ -931,6 +969,11 @@ shiftSubstCo i c le s (CoTrans a0 a1) = case shiftSubstCo i c le s a0 of
     Refl -> case shiftSubstCo i c le s a1 of
         Refl -> Refl
 shiftSubstCo i c le s (CoCon _ a1) = case shiftSubstCos i c le s a1 of
+    Refl -> Refl
+shiftSubstCo i c le s (CoFamily _ _ a2 a3) = case shiftSubstTys i c le s a2 of
+    Refl -> case shiftSubstTys i c le s a3 of
+        Refl -> Refl
+shiftSubstCo i c le s (CoFamilyCong _ a1) = case shiftSubstCos i c le s a1 of
     Refl -> Refl
 shiftSubstCo i c le s (CoApp a0 a1) = case shiftSubstCo i c le s a0 of
     Refl -> case shiftSubstCo i c le s a1 of
@@ -981,12 +1024,24 @@ shiftSubstCo i c le s (CoArr a0 a1 a2) = case shiftSubstTy i c le s a0 of
     Refl -> case shiftSubstCo i c le s a1 of
         Refl -> case shiftSubstCo i c le s a2 of
             Refl -> Refl
+shiftSubstCo i c le s (CoAllIndexDom a0 a1 a2 a3) = case shiftSubstTy i c le s a0 of
+    Refl -> case shiftSubstTy i c le s a1 of
+        Refl -> case shiftSubstCo i c le s a2 of
+            Refl -> case shiftSubstTy i c le s a3 of
+                Refl -> Refl
 shiftSubstCo i c le s (CoAllFunFlag a0 a1 a2 a3 a4) = case shiftShiftRepl (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstTy i c le s a0 of
         Refl -> case shiftSubstCo i c le s a1 of
             Refl -> case shiftSubstK i c le s a2 of
                 Refl -> case shiftSubstK (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a3 of
                     Refl -> case shiftSubstTy i c le s a4 of
+                        Refl -> Refl
+shiftSubstCo i c le s (CoAllFunBody a0 a1 a2 a3 a4) = case shiftShiftRepl (LEZero :: LE Zero i) s of
+    Refl -> case shiftSubstTy i c le s a0 of
+        Refl -> case shiftSubstCo i c le s a1 of
+            Refl -> case shiftSubstK i c le s a2 of
+                Refl -> case shiftSubstK (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a3 of
+                    Refl -> case shiftSubstTy (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a4 of
                         Refl -> Refl
 shiftSubstCo i c le s (CoAll a0 a1 a2) = case shiftShiftRepl (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstTy i c le s a0 of
@@ -1311,6 +1366,8 @@ shiftInstTy j c le t (TCoArrR a0 a1 a2) = case shiftShiftRepl (LEZero :: LE Zero
             Refl -> case shiftInstTy (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a2 of
                 Refl -> Refl
 shiftInstTy _ _ _ _ (TCon _) = Refl
+shiftInstTy j c le t (TFam _ a1) = case shiftInstTys j c le t a1 of
+    Refl -> Refl
 shiftInstTy _ _ _ _ (TPrim _) = Refl
 shiftInstTy j c le t (TApp a0 a1) = case shiftInstTy j c le t a0 of
     Refl -> case shiftInstTy j c le t a1 of
@@ -1350,6 +1407,11 @@ shiftInstCo j c le t (CoTrans a0 a1) = case shiftInstCo j c le t a0 of
     Refl -> case shiftInstCo j c le t a1 of
         Refl -> Refl
 shiftInstCo j c le t (CoCon _ a1) = case shiftInstCos j c le t a1 of
+    Refl -> Refl
+shiftInstCo j c le t (CoFamily _ _ a2 a3) = case shiftInstTys j c le t a2 of
+    Refl -> case shiftInstTys j c le t a3 of
+        Refl -> Refl
+shiftInstCo j c le t (CoFamilyCong _ a1) = case shiftInstCos j c le t a1 of
     Refl -> Refl
 shiftInstCo j c le t (CoApp a0 a1) = case shiftInstCo j c le t a0 of
     Refl -> case shiftInstCo j c le t a1 of
@@ -1400,12 +1462,24 @@ shiftInstCo j c le t (CoArr a0 a1 a2) = case shiftInstTy j c le t a0 of
     Refl -> case shiftInstCo j c le t a1 of
         Refl -> case shiftInstCo j c le t a2 of
             Refl -> Refl
+shiftInstCo j c le t (CoAllIndexDom a0 a1 a2 a3) = case shiftInstTy j c le t a0 of
+    Refl -> case shiftInstTy j c le t a1 of
+        Refl -> case shiftInstCo j c le t a2 of
+            Refl -> case shiftInstTy j c le t a3 of
+                Refl -> Refl
 shiftInstCo j c le t (CoAllFunFlag a0 a1 a2 a3 a4) = case shiftShiftRepl (LEZero :: LE Zero c) t of
     Refl -> case shiftInstTy j c le t a0 of
         Refl -> case shiftInstCo j c le t a1 of
             Refl -> case shiftInstK j c le t a2 of
                 Refl -> case shiftInstK (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a3 of
                     Refl -> case shiftInstTy j c le t a4 of
+                        Refl -> Refl
+shiftInstCo j c le t (CoAllFunBody a0 a1 a2 a3 a4) = case shiftShiftRepl (LEZero :: LE Zero c) t of
+    Refl -> case shiftInstTy j c le t a0 of
+        Refl -> case shiftInstCo j c le t a1 of
+            Refl -> case shiftInstK j c le t a2 of
+                Refl -> case shiftInstK (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a3 of
+                    Refl -> case shiftInstTy (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a4 of
                         Refl -> Refl
 shiftInstCo j c le t (CoAll a0 a1 a2) = case shiftShiftRepl (LEZero :: LE Zero c) t of
     Refl -> case shiftInstTy j c le t a0 of
@@ -1736,6 +1810,8 @@ substSubstTy j c le s t (TCoArrR a0 a1 a2) = case shiftSubstRepl Zero c LEZero s
                 Refl -> case substSubstTy (Succ j) (Succ c) (LESucc le) (shiftRepl Zero s) (shiftRepl Zero t) a2 of
                     Refl -> Refl
 substSubstTy _ _ _ _ _ (TCon _) = Refl
+substSubstTy j c le s t (TFam _ a1) = case substSubstTys j c le s t a1 of
+    Refl -> Refl
 substSubstTy _ _ _ _ _ (TPrim _) = Refl
 substSubstTy j c le s t (TApp a0 a1) = case substSubstTy j c le s t a0 of
     Refl -> case substSubstTy j c le s t a1 of
@@ -1775,6 +1851,11 @@ substSubstCo j c le s t (CoTrans a0 a1) = case substSubstCo j c le s t a0 of
     Refl -> case substSubstCo j c le s t a1 of
         Refl -> Refl
 substSubstCo j c le s t (CoCon _ a1) = case substSubstCos j c le s t a1 of
+    Refl -> Refl
+substSubstCo j c le s t (CoFamily _ _ a2 a3) = case substSubstTys j c le s t a2 of
+    Refl -> case substSubstTys j c le s t a3 of
+        Refl -> Refl
+substSubstCo j c le s t (CoFamilyCong _ a1) = case substSubstCos j c le s t a1 of
     Refl -> Refl
 substSubstCo j c le s t (CoApp a0 a1) = case substSubstCo j c le s t a0 of
     Refl -> case substSubstCo j c le s t a1 of
@@ -1825,6 +1906,11 @@ substSubstCo j c le s t (CoArr a0 a1 a2) = case substSubstTy j c le s t a0 of
     Refl -> case substSubstCo j c le s t a1 of
         Refl -> case substSubstCo j c le s t a2 of
             Refl -> Refl
+substSubstCo j c le s t (CoAllIndexDom a0 a1 a2 a3) = case substSubstTy j c le s t a0 of
+    Refl -> case substSubstTy j c le s t a1 of
+        Refl -> case substSubstCo j c le s t a2 of
+            Refl -> case substSubstTy j c le s t a3 of
+                Refl -> Refl
 substSubstCo j c le s t (CoAllFunFlag a0 a1 a2 a3 a4) = case shiftSubstRepl Zero c LEZero s t of
     Refl -> case shiftShiftRepl (LEZero :: LE Zero j) s of
         Refl -> case substSubstTy j c le s t a0 of
@@ -1832,6 +1918,14 @@ substSubstCo j c le s t (CoAllFunFlag a0 a1 a2 a3 a4) = case shiftSubstRepl Zero
                 Refl -> case substSubstK j c le s t a2 of
                     Refl -> case substSubstK (Succ j) (Succ c) (LESucc le) (shiftRepl Zero s) (shiftRepl Zero t) a3 of
                         Refl -> case substSubstTy j c le s t a4 of
+                            Refl -> Refl
+substSubstCo j c le s t (CoAllFunBody a0 a1 a2 a3 a4) = case shiftSubstRepl Zero c LEZero s t of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero j) s of
+        Refl -> case substSubstTy j c le s t a0 of
+            Refl -> case substSubstCo j c le s t a1 of
+                Refl -> case substSubstK j c le s t a2 of
+                    Refl -> case substSubstK (Succ j) (Succ c) (LESucc le) (shiftRepl Zero s) (shiftRepl Zero t) a3 of
+                        Refl -> case substSubstTy (Succ j) (Succ c) (LESucc le) (shiftRepl Zero s) (shiftRepl Zero t) a4 of
                             Refl -> Refl
 substSubstCo j c le s t (CoAll a0 a1 a2) = case shiftSubstRepl Zero c LEZero s t of
     Refl -> case shiftShiftRepl (LEZero :: LE Zero j) s of

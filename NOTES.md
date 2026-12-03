@@ -4,6 +4,22 @@ What Dependent Haskell made easy, what was awkward, and the compiler
 limitations and bugs that this spike found. Compiler: the Dependent Haskell
 fork (TharkunAB/dependent-ghc, branch `dependent-haskell`, GHC 10.1; current verified rev `85da58eb0a`).
 
+## Primitive fields and family equations
+
+A constructor with a primitive field evaluates the field before it becomes
+a value. The typed and erased step relations select the first pending
+primitive field in the same order. A cast around a ready literal can take
+a typed step with no erased step. Removing that cast reduces the measure
+used by the reverse simulation. The importer checks the worker layout
+against the source slots. An unpacked lifted field needs a separate rule.
+
+Each family axiom identifies its declaration and branch. The kernel checks
+the specialized arguments against the branch left-hand side and obtains
+the right-hand side from the declaration. An earlier closed branch must
+have a rigid mismatch before the checker can select a later branch.
+Families do not support the inverse projections of generative type heads.
+The current checker skips compatible overlap.
+
 ## Finite local scopes and recursive interface definitions
 
 A declaration can mention its parameters as type variables. Its coercion

@@ -95,6 +95,8 @@ data U
       UCaseLit U (List PrimLit) (List U) U
     | -- | A retained match: an alternative also gets a constant.
       UCaseR U (List U)
+    | -- | A saturated family application with nominal arguments.
+      UFam Nat (List U)
     | -- | A fixed point. The body binds index 0.
       UFix U
     deriving (Eq, Show)
@@ -114,6 +116,7 @@ shiftU c (UNom a0) = UNom (shiftU c a0)
 shiftU c (UCase a0 a1) = UCase (shiftU c a0) (shiftUs c a1)
 shiftU c (UCaseLit a0 a1 a2 a3) = UCaseLit (shiftU c a0) a1 (shiftUs (Succ c) a2) (shiftU (Succ c) a3)
 shiftU c (UCaseR a0 a1) = UCaseR (shiftU c a0) (shiftUs c a1)
+shiftU c (UFam a0 a1) = UFam a0 (shiftUs c a1)
 shiftU c (UFix a0) = UFix (shiftU (Succ c) a0)
 
 -- | 'shiftU' on each term of a list.
@@ -143,6 +146,7 @@ substU c s (UNom a0) = UNom (substU c s a0)
 substU c s (UCase a0 a1) = UCase (substU c s a0) (substUs c s a1)
 substU c s (UCaseLit a0 a1 a2 a3) = UCaseLit (substU c s a0) a1 (substUs (Succ c) (shiftU Zero s) a2) (substU (Succ c) (shiftU Zero s) a3)
 substU c s (UCaseR a0 a1) = UCaseR (substU c s a0) (substUs c s a1)
+substU c s (UFam a0 a1) = UFam a0 (substUs c s a1)
 substU c s (UFix a0) = UFix (substU (Succ c) (shiftU Zero s) a0)
 
 -- | 'substU' on each term of a list.
@@ -198,6 +202,7 @@ uConSpineAcc (UNom _) _ = NoUConSpine
 uConSpineAcc (UCase _ _) _ = NoUConSpine
 uConSpineAcc (UCaseLit _ _ _ _) _ = NoUConSpine
 uConSpineAcc (UCaseR _ _) _ = NoUConSpine
+uConSpineAcc (UFam _ _) _ = NoUConSpine
 uConSpineAcc (UFix _) _ = NoUConSpine
 
 -- | Decompose an erased type-constructor spine @uConApp d as@.
@@ -268,6 +273,7 @@ substParamsU us (UNom a) = UNom (substParamsU us a)
 substParamsU us (UCase s alts) = UCase (substParamsU us s) (substParamsUs us alts)
 substParamsU us (UCaseLit s keys alts def) = UCaseLit (substParamsU us s) keys (substParamsUs (UVar Zero : shiftUs Zero us) alts) (substParamsU (UVar Zero : shiftUs Zero us) def)
 substParamsU us (UCaseR s alts) = UCaseR (substParamsU us s) (substParamsUs us alts)
+substParamsU us (UFam f args) = UFam f (substParamsUs us args)
 substParamsU us (UFix b) = UFix (substParamsU (UVar Zero : shiftUs Zero us) b)
 
 -- | 'substParamsU' on each term of a list.
@@ -314,6 +320,7 @@ shiftParamsU c us (UCaseLit s _ alts def) = case shiftParamsU c us s of
 shiftParamsU c us (UCaseR s alts) = case shiftParamsU c us s of
     Refl -> case shiftParamsUs c us alts of
         Refl -> Refl
+shiftParamsU c us (UFam _ args) = case shiftParamsUs c us args of Refl -> Refl
 shiftParamsU c us (UFix b) = case shiftShiftUs (LEZero :: LE Zero c) us of
     Refl -> case shiftParamsU (Succ c) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
@@ -359,6 +366,7 @@ substSubstParamsU c s us (UCaseLit s0 _ alts def) = case substSubstParamsU c s u
 substSubstParamsU c s us (UCaseR s0 alts) = case substSubstParamsU c s us s0 of
     Refl -> case substSubstParamsUs c s us alts of
         Refl -> Refl
+substSubstParamsU c s us (UFam _ args) = case substSubstParamsUs c s us args of Refl -> Refl
 substSubstParamsU c s us (UFix b) = case shiftSubstUs Zero c LEZero s us of
     Refl -> case substSubstParamsU (Succ c) (shiftU Zero s) (UVar Zero : shiftUs Zero us) b of
         Refl -> Refl
@@ -402,6 +410,8 @@ substShiftU c s (UCaseLit a0 _ a2 a3) = case substShiftU c s a0 of
 substShiftU c s (UCaseR a0 a1) = case substShiftU c s a0 of
     Refl -> case substShiftUs c s a1 of
         Refl -> Refl
+substShiftU c s (UFam _ a1) = case substShiftUs c s a1 of
+    Refl -> Refl
 substShiftU c s (UFix a0) = case substShiftU (Succ c) (shiftU Zero s) a0 of
     Refl -> Refl
 
@@ -448,6 +458,8 @@ shiftShiftU le (UCaseLit a0 _ a2 a3) = case shiftShiftU le a0 of
 shiftShiftU le (UCaseR a0 a1) = case shiftShiftU le a0 of
     Refl -> case shiftShiftUs le a1 of
         Refl -> Refl
+shiftShiftU le (UFam _ a1) = case shiftShiftUs le a1 of
+    Refl -> Refl
 shiftShiftU le (UFix a0) = case shiftShiftU (LESucc le) a0 of
     Refl -> Refl
 
@@ -500,6 +512,8 @@ shiftSubstU i c le s (UCaseLit a0 _ a2 a3) = case shiftShiftU (LEZero :: LE Zero
 shiftSubstU i c le s (UCaseR a0 a1) = case shiftSubstU i c le s a0 of
     Refl -> case shiftSubstUs i c le s a1 of
         Refl -> Refl
+shiftSubstU i c le s (UFam _ a1) = case shiftSubstUs i c le s a1 of
+    Refl -> Refl
 shiftSubstU i c le s (UFix a0) = case shiftShiftU (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstU (Succ i) (Succ c) (LESucc le) (shiftU Zero s) a0 of
         Refl -> Refl
@@ -553,6 +567,8 @@ shiftInstU j c le t (UCaseLit a0 _ a2 a3) = case shiftShiftU (LEZero :: LE Zero 
 shiftInstU j c le t (UCaseR a0 a1) = case shiftInstU j c le t a0 of
     Refl -> case shiftInstUs j c le t a1 of
         Refl -> Refl
+shiftInstU j c le t (UFam _ a1) = case shiftInstUs j c le t a1 of
+    Refl -> Refl
 shiftInstU j c le t (UFix a0) = case shiftShiftU (LEZero :: LE Zero c) t of
     Refl -> case shiftInstU (Succ j) (Succ c) (LESucc le) (shiftU Zero t) a0 of
         Refl -> Refl
@@ -609,6 +625,8 @@ substSubstU j c le s t (UCaseLit a0 _ a2 a3) = case shiftSubstU Zero c LEZero s 
 substSubstU j c le s t (UCaseR a0 a1) = case substSubstU j c le s t a0 of
     Refl -> case substSubstUs j c le s t a1 of
         Refl -> Refl
+substSubstU j c le s t (UFam _ a1) = case substSubstUs j c le s t a1 of
+    Refl -> Refl
 substSubstU j c le s t (UFix a0) = case shiftSubstU Zero c LEZero s t of
     Refl -> case shiftShiftU (LEZero :: LE Zero j) s of
         Refl -> case substSubstU (Succ j) (Succ c) (LESucc le) (shiftU Zero s) (shiftU Zero t) a0 of

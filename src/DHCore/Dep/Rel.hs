@@ -69,6 +69,7 @@ rxKind r (KExists wk kb) = KExists (rxWfKind r wk) (rxKind (RSame r) kb)
 rxKind r (KPi canonical ka kb) = KPi canonical (rxKind r ka) (rxKind (RSame r) kb)
 rxKind r (KCoArr k1 k2 kb) = KCoArr (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
 rxKind r (KCoArrR k1 k2 kb) = KCoArrR (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb)
+rxKind r (KFamily l ka) = KFamily l (rxKArgs r ka)
 rxKind _ (KCon ld) = KCon ld
 rxKind r (KApp hf ha trk) = KApp (rxKind r hf) (rxKind r ha) trk
 rxKind r (KCast ht hr) = KCast (rxKind r ht) (rxRCo r hr)
@@ -98,6 +99,8 @@ rxCo r (CSym c) = CSym (rxCo r c)
 rxCo r (CTrans c1 c2) = CTrans (rxCo r c1) (rxCo r c2)
 rxCo r (CVar l) = case lookupRelax r l of
     RLSame l' -> CVar l'
+rxCo r (CFamily l i ka sel) = CFamily l i (rxKArgs r ka) sel
+rxCo r (CFamilyCong l ds ka kb) = CFamilyCong l (rxCoArgs r ds) (rxKArgs r ka) (rxKArgs r kb)
 rxCo r (CCon cs) = CCon (rxCoArgs r cs)
 rxCo r (CApp d1 d2 k1 k2) = CApp (rxCo r d1) (rxCo r d2) (rxKind r k1) (rxKind r k2)
 rxCo r (CAppL h1 h2 d) = CAppL (rxMatchHead r h1) (rxMatchHead r h2) (rxCo r d)
@@ -114,6 +117,8 @@ rxCo r (CCase dr ds ks dl du) = case relaxRel r of
     Refl -> CCase (rxCo r dr) (rxCo r ds) (rxCoArgs r ks) dl du
 rxCo r (CCall cs) = CCall (rxCoArgs r cs)
 rxCo r (CArr km d1 d2) = CArr (rxKind r km) (rxCo r d1) (rxCo r d2)
+rxCo r (CAllFunBody df kl kh) = CAllFunBody (rxCo r df) (rxKind r kl) (rxKind r kh)
+rxCo r (CAllIndexDom df kr kl kh) = CAllIndexDom (rxCo r df) (rxKind r kr) (rxKind r kl) (rxKind r kh)
 rxCo r (CAllFunFlag df kr kl kh) = CAllFunFlag (rxCo r df) (rxKind r kr) (rxKind r kl) (rxKind r kh)
 rxCo r (CAll km wk d) = CAll (rxKind r km) (rxWfKind r wk) (rxCo (RSame r) d)
 rxCo r (CExists d h1 h2) = CExists (rxCo r d) (rxKind r h1) (rxKind r h2)
@@ -180,6 +185,7 @@ rxSlotsOk r (SlotsEx kx rest) = SlotsEx (rxKind r kx) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsEq dk rest) = SlotsEq (rxCo r dk) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsEqR dk rest) = SlotsEqR (rxRCo r dk) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsField de rest) = SlotsField (rxTy r de) (rxSlotsOk r rest)
+rxSlotsOk r (SlotsPrim de rest) = SlotsPrim (rxTy r de) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsFieldR de rest) = SlotsFieldR (rxTy r de) (rxSlotsOk r rest)
 
 -- | Typing in a relaxed context.

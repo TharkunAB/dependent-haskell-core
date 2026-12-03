@@ -37,10 +37,22 @@ import DHCore.Dep.Ends (
     rcoArgRights (..),
     rcoLeft (..),
     rcoRight (..),
+    ruleAtLookup (..),
  )
+import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Params (addNatSuccR, addNatZeroR)
 import DHCore.Dep.Retained (FunView (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Is2 (..), Lookup (..), Sig, instSlotAt (..), slotOrder (..))
+import DHCore.Dep.Sig (
+    Con (..),
+    Decl (..),
+    Is (..),
+    Is2 (..),
+    Lookup (..),
+    Sig,
+    instSlotAt (..),
+    lookupVal (..),
+    slotOrder (..),
+ )
 import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..), addNat (..), applyTyArgs (..), instTm (..), revTys (..), substKind (..), tConSpine (..), typeRepl (..))
 import DHCore.Dep.Typing (CoArgs (..), CoHas (..), Entry (..), HasKind (..), RCoArgs (..), RCoHas (..), TypeRetKind)
 import Data.Kind (Type)
@@ -66,6 +78,7 @@ instSlotOfLookup ::
 instSlotOfLookup (MkDecl _ cs : _) j k env xs es LHere lc = instSlotConsLookup cs j k env xs es lc
 instSlotOfLookup (MkDecl _ _ : sig) j k env xs es (LThere ld) lc = instSlotOfLookup sig j k env xs es ld lc
 instSlotOfLookup (MkNewDecl _ _ : sig) j k env xs es (LThere ld) lc = instSlotOfLookup sig j k env xs es ld lc
+instSlotOfLookup (MkFamilyDecl _ _ _ : sig) j k env xs es (LThere ld) lc = instSlotOfLookup sig j k env xs es ld lc
 instSlotOfLookup [] _ _ _ _ _ ld _ = case ld of {}
 
 -- | 'instSlotRCons' at a looked-up constructor.
@@ -100,6 +113,7 @@ instSlotROfLookup ::
 instSlotROfLookup (MkDecl _ cs : _) j k env co xs kos es LHere lc = instSlotRConsLookup cs Zero j k env co xs kos es lc
 instSlotROfLookup (MkDecl _ _ : sig) j k env co xs kos es (LThere ld) lc = instSlotROfLookup sig j k env co xs kos es ld lc
 instSlotROfLookup (MkNewDecl _ _ : sig) j k env co xs kos es (LThere ld) lc = instSlotROfLookup sig j k env co xs kos es ld lc
+instSlotROfLookup (MkFamilyDecl _ _ _ : sig) j k env co xs kos es (LThere ld) lc = instSlotROfLookup sig j k env co xs kos es ld lc
 instSlotROfLookup [] _ _ _ _ _ _ _ ld _ = case ld of {}
 
 -- | 'instSlotRRCons' at a looked-up constructor.
@@ -134,6 +148,7 @@ instSlotRROfLookup ::
 instSlotRROfLookup (MkDecl _ cs : _) j k env rco xs kos es LHere lc = instSlotRRConsLookup cs Zero j k env rco xs kos es lc
 instSlotRROfLookup (MkDecl _ _ : sig) j k env rco xs kos es (LThere ld) lc = instSlotRROfLookup sig j k env rco xs kos es ld lc
 instSlotRROfLookup (MkNewDecl _ _ : sig) j k env rco xs kos es (LThere ld) lc = instSlotRROfLookup sig j k env rco xs kos es ld lc
+instSlotRROfLookup (MkFamilyDecl _ _ _ : sig) j k env rco xs kos es (LThere ld) lc = instSlotRROfLookup sig j k env rco xs kos es ld lc
 instSlotRROfLookup [] _ _ _ _ _ _ _ ld _ = case ld of {}
 
 -- | 'coLeft' and 'coRight' compute the types of a coercion in a coercion-free context.
@@ -175,6 +190,11 @@ coEndsOk sig g (CoTrans c1 c2) nc (CTrans d1 d2) = case coEndsOk sig g c1 nc d1 
     CoEndsOk l _ -> case coEndsOk sig g c2 nc d2 of
         CoEndsOk _ r -> CoEndsOk l r
 coEndsOk _ g (CoVar _) nc (CVar l) = noCoerLookup g nc l
+coEndsOk sig _ (CoFamily _ _ _ _) _ (CFamily l li _ _) = case lookupVal sig l of
+    Is (MkFamilyDecl _ _ rules) -> case lookupVal rules li of
+        Is (MkFamilyRule _ _ _) -> case ruleAtLookup sig l li of Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoFamilyCong _ cs) nc (CFamilyCong _ ds _ _) = case coEndsArgsOk sig g cs nc ds of
+    CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoCon _ kos) nc (CCon cs) = case coEndsArgsOk sig g kos nc cs of
     CoEndsArgsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoApp c1 c2) nc (CApp d1 d2 _ _) = case coEndsOk sig g c1 nc d1 of
@@ -201,6 +221,10 @@ coEndsOk sig g (CoCall _ kos) nc (CCall cs) = case coEndsArgsOk sig g kos nc cs 
 coEndsOk sig g (CoArr mf c1 c2) nc (CArr _ d1 d2) = case coEndsOk sig g c1 nc d1 of
     CoEndsOk Refl Refl -> case coEndsOk sig g c2 nc d2 of
         CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoAllFunBody _ fc _ _ _) nc (CAllFunBody df _ _) = case coEndsOk sig g fc nc df of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoAllIndexDom _ _ dc _) nc (CAllIndexDom df _ _ _) = case coEndsOk sig g dc nc df of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoAllFunFlag _ fc _ _ _) nc (CAllFunFlag df _ _ _) = case coEndsOk sig g fc nc df of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoAll mf k co) nc (CAll _ _ d) = case coEndsOk sig (EType k : g) co (NCType nc) d of
@@ -239,6 +263,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
                 TVar _ -> case eq2 of {}
                 TMatchability -> case eq2 of {}
                 TPrim _ -> case eq2 of {}
+                TFam _ _ -> case eq2 of {}
                 TArr mf _ _ -> case eq2 of {}
                 TAll mf _ _ -> case eq2 of {}
                 TExists _ _ _ -> case eq2 of {}
@@ -251,6 +276,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
             TVar _ -> case eq1 of {}
             TMatchability -> case eq1 of {}
             TPrim _ -> case eq1 of {}
+            TFam _ _ -> case eq1 of {}
             TArr mf _ _ -> case eq1 of {}
             TAll mf _ _ -> case eq1 of {}
             TExists _ _ _ -> case eq1 of {}

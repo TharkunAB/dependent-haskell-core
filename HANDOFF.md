@@ -1,28 +1,39 @@
 # Handoff (2026-12-03)
 
-## Local checkpoint for retained cases and finite expression checking
+## Local slice 8 and 9 checkpoint
 
-This checkpoint is WIP until the full self-hosting gate finishes. The last
-published checkpoint before this work was `38805e6`. Both kernel builds
-passed 441/441 tests with Core and STG lint. The fixed native corpus checked
-27/128 bindings and the two local controls checked 7/9. The compiler
-classified 3,159/3,246 standalone bindings as total. It reported 87 unknown,
-zero partial and zero assumed, excluding 62 dictionary entries.
+The combined kernel passed 521/521 checks at `-O0` with Core and STG lint.
+The same build passed all 12 raw Core probe groups. All 14 fixed native
+modules compiled. The importer checked 60/128 bindings and skipped 68.
+It retained every previously checked binding. The two local controls
+checked 7/9. The 57-module stock survey on the earlier 488-test checkpoint
+checked 139/455 bindings and skipped 316. Neither audit recorded a failure.
 
-The proof covers retained visibility, primitive Int#/Char# cases and index
-apartness, ordinary and retained case congruence, finite expression checking
-and forward constant-body forall transport. The importer recovers closed
-monomorphic mutually recursive interface definitions. The endpoint module
-checks 66/93 and rejects all 66 mutations. The untyped module checks 68/94
-and rejects all 36 mutations. The full gate includes 107 runs of 81 modules.
-The Typing input spends substantial time translating the shift and
-substitution components before the kernel checks its bindings.
+The finite checker covers expressions, types, kinds and both coercion roles.
+Direct binder reductions carry finite bounds. The remaining operational
+rules and the preservation proof still use raw projections. The checker
+supports role-specific evidence binders, strict primitive fields, target
+word sizes, IEEE literal bits, guarded family axioms, selected forall
+coercions, and saturated promoted constructors with supported telescopes.
+The strict-field proof covers evaluation order, preservation and both
+directions of erasure. The importer distinguishes a primitive field from
+a lifted field that GHC unpacked in a constructor worker.
 
-Use the compiler and library setup below and run `scripts/check.sh full`
-and `python3 scripts/check-totality.py`. The current proof, corpus and
-publication receipts are in the local build directory recorded in FINDINGS.
-The subsequent local work covers finite kind and coercion checking, family
-equations, scoped dictionaries, role evidence and broader unboxed Core.
+The public checkpoint at the start of this work is `38805e6`. The current
+changes are WIP. The 488-test checkpoint passed at both optimization
+levels. Its self-host gate and the older 441-test gate spent substantial
+time in the importer. On the older checkpoint the endpoint module checked
+66/93 and rejected all 66 mutations. The untyped module checked 68/94
+and rejected all 36 mutations. The Typing import alone did not finish in
+ten minutes. It visited the ten-member shift and substitution components.
+Scope any performance fix to the importer and keep those named successes.
+
+Use the pinned compiler and library setup below. Run `scripts/check.sh full`
+and `python3 scripts/check-totality.py`. The full gate runs the negative
+controls and the interface audit before its 107 self-host runs. See the
+local FINDINGS and INSTRUCTIONS files for the exact build paths, job
+receipts and publication status. The remaining slice obligations are in
+PLAN.md. System DE follows both slices.
 
 ## Verified package transport through a parameterized newtype
 

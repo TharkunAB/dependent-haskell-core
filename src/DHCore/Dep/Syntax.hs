@@ -60,6 +60,7 @@ module DHCore.Dep.Syntax (
     substTy (..),
     substTys (..),
     instTy (..),
+    AdjustedBody,
     instTm (..),
     lowerTy (..),
     instCo (..),
@@ -296,6 +297,8 @@ data Ty
     | TCoArrR Ty Ty Ty
     | -- | A 0-ary type constructor (applied to arguments via 'TApp').
       TCon Nat
+    | -- | A saturated type or constraint family application.
+      TFam Nat (List Ty)
     | TPrim PrimTy
     | -- | Curried type application.
       TApp Ty Ty
@@ -335,11 +338,13 @@ tConApp d ts = applyTyArgs (TCon d) ts
 data ConSpine
     = NoConSpine
     | IsConSpine Nat (List Ty)
-    | IsCastSpine
+    | -- | An opaque endpoint headed by a kind cast or a saturated family.
+      IsCastSpine
     deriving (Eq, Show)
 
 -- | Accumulate arguments of a curried type-constructor spine.
 tConSpineAcc :: Ty -> List Ty -> ConSpine
+tConSpineAcc (TFam _ _) _ = IsCastSpine
 tConSpineAcc (TCon d) acc = IsConSpine d acc
 tConSpineAcc (TPrim _) _ = NoConSpine
 tConSpineAcc (TApp f a) acc = tConSpineAcc f (a : acc)
@@ -372,6 +377,10 @@ data Co
     | CoTrans Co Co
     | -- | Congruence through a datatype.
       CoCon Nat (List Co)
+    | -- | The branch index, its substitution and its checked left-hand argument vector.
+      CoFamily Nat Nat (List Ty) (List Ty)
+    | -- | Nominal congruence in every argument of a saturated family.
+      CoFamilyCong Nat (List Co)
     | -- | Homogeneous curried type-application congruence.
       CoApp Co Co
     | -- | Left decomposition of a type-application coercion.
@@ -417,6 +426,10 @@ data Co
       CoAll Ty Kind Co
     | -- | Lift a nominal flag conversion into the kind of an unused forall binder.
       CoAllFunFlag Ty Co Kind Kind Ty
+    | -- | Lift nominal equality between two index domains of a function kind.
+      CoAllIndexDom Ty Ty Co Ty
+    | -- | Change a quantified function kind and substitute its cast binder in the body.
+      CoAllFunBody Ty Co Kind Kind Ty
     | -- | Convert the endpoints of a nominal universal coercion to existential types.
       CoExists ExistsFlag Co
     | -- | Nominal congruence under a dependent function binder (fixed domain).
@@ -515,6 +528,7 @@ data SlotTag
     | TagTyArr
     | TagCo
     | TagTm
+    | TagPrim
     | TagRet
     deriving (Eq, Show)
 
@@ -691,6 +705,7 @@ shiftTy c (TExists flag k b) = TExists flag (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TPi vis a b) = TPi vis (shiftTy c a) (shiftTy (Succ c) b)
 shiftTy c (TCoArr t1 t2 b) = TCoArr (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
 shiftTy c (TCoArrR t1 t2 b) = TCoArrR (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
+shiftTy c (TFam f args) = TFam f (shiftTys c args)
 shiftTy _ (TCon d) = TCon d
 shiftTy _ (TPrim p) = TPrim p
 shiftTy c (TApp f a) = TApp (shiftTy c f) (shiftTy c a)
@@ -730,6 +745,7 @@ substTy c s (TCoArrR t1 t2 b) =
         (substTy c s t1)
         (substTy c s t2)
         (substTy (Succ c) (shiftRepl Zero s) b)
+substTy c s (TFam f args) = TFam f (substTys c s args)
 substTy _ _ (TCon d) = TCon d
 substTy _ _ (TPrim p) = TPrim p
 substTy c s (TApp f a) = TApp (substTy c s f) (substTy c s a)
@@ -791,6 +807,8 @@ shiftCo c (CoVar x) = CoVar (shiftVar c x)
 shiftCo c (CoRefl t) = CoRefl (shiftTy c t)
 shiftCo c (CoSym k) = CoSym (shiftCo c k)
 shiftCo c (CoTrans k1 k2) = CoTrans (shiftCo c k1) (shiftCo c k2)
+shiftCo c (CoFamily f i ts as) = CoFamily f i (shiftTys c ts) (shiftTys c as)
+shiftCo c (CoFamilyCong f cs) = CoFamilyCong f (shiftCos c cs)
 shiftCo c (CoCon d ks) = CoCon d (shiftCos c ks)
 shiftCo c (CoApp c1 c2) = CoApp (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoAppL co) = CoAppL (shiftCo c co)
@@ -807,6 +825,8 @@ shiftCo c (CoCoArrL rco) = CoCoArrL (shiftRCo c rco)
 shiftCo c (CoCoArrR rco) = CoCoArrR (shiftRCo c rco)
 shiftCo c (CoAllDom rco) = CoAllDom (shiftRCo c rco)
 shiftCo c (CoArr mf c1 c2) = CoArr (shiftTy c mf) (shiftCo c c1) (shiftCo c c2)
+shiftCo c (CoAllFunBody mf fc a b r) = CoAllFunBody (shiftTy c mf) (shiftCo c fc) (shiftKind c a) (shiftKind (Succ c) b) (shiftTy (Succ c) r)
+shiftCo c (CoAllIndexDom mf m dc r) = CoAllIndexDom (shiftTy c mf) (shiftTy c m) (shiftCo c dc) (shiftTy c r)
 shiftCo c (CoAllFunFlag mf fc a b r) = CoAllFunFlag (shiftTy c mf) (shiftCo c fc) (shiftKind c a) (shiftKind (Succ c) b) (shiftTy c r)
 shiftCo c (CoAll mf k co) = CoAll (shiftTy c mf) (shiftKind c k) (shiftCo (Succ c) co)
 shiftCo c (CoExists flag co) = CoExists flag (shiftCo c co)
@@ -835,6 +855,8 @@ substCo c s (CoVar x) = substCoVar s (thick c x)
 substCo c s (CoRefl t) = CoRefl (substTy c s t)
 substCo c s (CoSym k) = CoSym (substCo c s k)
 substCo c s (CoTrans k1 k2) = CoTrans (substCo c s k1) (substCo c s k2)
+substCo c s (CoFamily f i ts as) = CoFamily f i (substTys c s ts) (substTys c s as)
+substCo c s (CoFamilyCong f cs) = CoFamilyCong f (substCos c s cs)
 substCo c s (CoCon d ks) = CoCon d (substCos c s ks)
 substCo c s (CoApp c1 c2) = CoApp (substCo c s c1) (substCo c s c2)
 substCo c s (CoAppL co) = CoAppL (substCo c s co)
@@ -851,6 +873,8 @@ substCo c s (CoCoArrL rco) = CoCoArrL (substRCo c s rco)
 substCo c s (CoCoArrR rco) = CoCoArrR (substRCo c s rco)
 substCo c s (CoAllDom rco) = CoAllDom (substRCo c s rco)
 substCo c s (CoArr mf c1 c2) = CoArr (substTy c s mf) (substCo c s c1) (substCo c s c2)
+substCo c s (CoAllFunBody mf fc a b r) = CoAllFunBody (substTy c s mf) (substCo c s fc) (substKind c s a) (substKind (Succ c) (shiftRepl Zero s) b) (substTy (Succ c) (shiftRepl Zero s) r)
+substCo c s (CoAllIndexDom mf m dc r) = CoAllIndexDom (substTy c s mf) (substTy c s m) (substCo c s dc) (substTy c s r)
 substCo c s (CoAllFunFlag mf fc a b r) = CoAllFunFlag (substTy c s mf) (substCo c s fc) (substKind c s a) (substKind (Succ c) (shiftRepl Zero s) b) (substTy c s r)
 substCo c s (CoAll mf k co) = CoAll (substTy c s mf) (substKind c s k) (substCo (Succ c) (shiftRepl Zero s) co)
 substCo c s (CoExists flag co) = CoExists flag (substCo c s co)
@@ -908,6 +932,15 @@ shiftRArg c (RAPhant t1 t2) = RAPhant (shiftTy c t1) (shiftTy c t2)
 shiftRArgs :: Nat -> List RArg -> List RArg
 shiftRArgs _ [] = []
 shiftRArgs c (a : as) = shiftRArg c a : shiftRArgs c as
+
+{- Note [Adjusted forall body]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A quantified type can use a function witness whose kind changes. The new
+binder has the target kind. Cast it back to the source kind with the
+forward scoped forall evidence. Insert space for the new binder under the
+old binder before substituting. This preserves outer variable indices.
+-}
+type AdjustedBody gamma b = instTy (shiftTy (Succ Zero) b) (TCast (TVar Zero) (shiftRCo Zero gamma))
 
 -- | Select the representational replacement when the variable matches the cutoff.
 substRCoVar :: Repl -> Maybe Nat -> RCo
@@ -1095,6 +1128,7 @@ allTagTmLen (TagTyK : _) _ = False
 allTagTmLen (TagTyArr : _) _ = False
 allTagTmLen (TagCo : _) _ = False
 allTagTmLen (TagRet : _) _ = False
+allTagTmLen (TagPrim : _) _ = False
 
 -- | Dispatch 'reflectCon' on whether all slots are ordinary fields.
 reflectConFlag :: Bool -> Nat -> Nat -> List Ty -> List SlotTag -> List Expr -> Ty
@@ -1128,6 +1162,7 @@ unreflect (TExists flag k b) = ETy (TExists flag k b)
 unreflect (TPi vis a b) = ETy (TPi vis a b)
 unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
 unreflect (TCoArrR t1 t2 b) = ETy (TCoArrR t1 t2 b)
+unreflect (TFam f args) = ETy (TFam f args)
 unreflect (TCon d) = ETy (TCon d)
 unreflect (TPrim p) = ETy (TPrim p)
 unreflect (TApp f a) = ETy (TApp f a)
@@ -1231,6 +1266,7 @@ substParamsD d ts (TCoArr t1 t2 b) =
     TCoArr (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
 substParamsD d ts (TCoArrR t1 t2 b) =
     TCoArrR (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
+substParamsD d ts (TFam f args) = TFam f (substParamsListD d ts args)
 substParamsD _ _ (TCon d0) = TCon d0
 substParamsD _ _ (TPrim p) = TPrim p
 substParamsD d ts (TApp f a) = TApp (substParamsD d ts f) (substParamsD d ts a)
@@ -1249,6 +1285,8 @@ substParamsCoD d _ (CoVar x) = coVarBelow d x
 substParamsCoD d ts (CoRefl t) = CoRefl (substParamsD d ts t)
 substParamsCoD d ts (CoSym k) = CoSym (substParamsCoD d ts k)
 substParamsCoD d ts (CoTrans k1 k2) = CoTrans (substParamsCoD d ts k1) (substParamsCoD d ts k2)
+substParamsCoD d ts (CoFamily f i args lhs) = CoFamily f i (substParamsListD d ts args) (substParamsListD d ts lhs)
+substParamsCoD d ts (CoFamilyCong f cs) = CoFamilyCong f (substParamsCosD d ts cs)
 substParamsCoD d ts (CoCon d0 ks) = CoCon d0 (substParamsCosD d ts ks)
 substParamsCoD d ts (CoApp c1 c2) = CoApp (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoAppL co) = CoAppL (substParamsCoD d ts co)
@@ -1267,6 +1305,8 @@ substParamsCoD d ts (CoCoArrL rco) = CoCoArrL (substParamsRCoD d ts rco)
 substParamsCoD d ts (CoCoArrR rco) = CoCoArrR (substParamsRCoD d ts rco)
 substParamsCoD d ts (CoAllDom rco) = CoAllDom (substParamsRCoD d ts rco)
 substParamsCoD d ts (CoArr mf c1 c2) = CoArr (substParamsD d ts mf) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
+substParamsCoD d ts (CoAllFunBody mf fc a b r) = CoAllFunBody (substParamsD d ts mf) (substParamsCoD d ts fc) (substParamsKindD d ts a) (substParamsKindD (Succ d) (TVar Zero : shiftTys Zero ts) b) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) r)
+substParamsCoD d ts (CoAllIndexDom mf m dc r) = CoAllIndexDom (substParamsD d ts mf) (substParamsD d ts m) (substParamsCoD d ts dc) (substParamsD d ts r)
 substParamsCoD d ts (CoAllFunFlag mf fc a b r) = CoAllFunFlag (substParamsD d ts mf) (substParamsCoD d ts fc) (substParamsKindD d ts a) (substParamsKindD (Succ d) (TVar Zero : shiftTys Zero ts) b) (substParamsD d ts r)
 substParamsCoD d ts (CoAll mf k co) = CoAll (substParamsD d ts mf) (substParamsKindD d ts k) (substParamsCoD (Succ d) (TVar Zero : shiftTys Zero ts) co)
 substParamsCoD d ts (CoExists flag co) = CoExists flag (substParamsCoD d ts co)

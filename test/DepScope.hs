@@ -5,6 +5,7 @@ module DepScope (scopeTests) where
 
 import DHCore.Dep.Check (CheckRoles (NoRoles), checkRCoClosed, coSynth, rcoSynth)
 import qualified DHCore.Dep.Indexed as I
+import qualified DHCore.Dep.Indexed.Reduce as I
 import DHCore.Dep.Scoped (checkScopedTy, scopedTySize)
 import DHCore.Dep.Sig (Is (..))
 import qualified DHCore.Dep.Syntax as R
@@ -19,6 +20,14 @@ roundTrip d n e = case I.elaborateE d n e of
     Just (I.ImageE (Is tree) Refl) -> I.forgetE tree == e
     Nothing -> False
 
+-- | Reduce a binder through finite substitution and inspect its raw projection.
+reducesTo :: R.Expr -> R.Expr -> Bool
+reducesTo source expected = case I.elaborateE Zero Zero source of
+    Just (I.ImageE (Is e) Refl) -> case I.reduceBinder e of
+        Just (I.Reduced target _) -> I.forgetE target == expected
+        Nothing -> False
+    Nothing -> False
+
 -- | Scope tests for local binders and declaration parameters.
 scopeTests :: [(String, Bool)]
 scopeTests =
@@ -29,6 +38,8 @@ scopeTests =
             Nothing -> False
         )
     , ("reject a free index in closed reflexive role evidence", isNothing (checkRCoClosed [] (R.RCoRefl (R.TVar Zero))))
+    , ("finite nominal evidence beta reaches its body", reducesTo (R.ECoApp (R.ECoLam R.TMatchability R.TMatchability flag) (R.CoRefl R.TMatchability)) flag)
+    , ("finite representational evidence beta reaches its body", reducesTo (R.ECoAppR (R.ECoLamR R.TMatchability R.TMatchability flag) (R.RCoRefl R.TMatchability)) flag)
     , ("nominal reflexivity checks the scope of its entire operand", isNothing (coSynth [] NoRoles [] (R.CoRefl rawType)))
     , ("representational reflexivity checks the scope of its entire operand", isNothing (rcoSynth [] NoRoles [] (R.RCoRefl rawType)))
     , ("nominal coercion refers to the last local assumption", isJust (coSynth [] NoRoles [ETerm R.TMatchability, ECoer R.TMatchability R.TMatchability] (R.CoVar (Succ Zero))))

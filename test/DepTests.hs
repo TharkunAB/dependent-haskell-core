@@ -12,7 +12,7 @@ import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.EraseThm (ReflectSteps (..), eraseSteps, eraseTerm, evalRTerm, reflectSteps)
 import DHCore.Dep.Force (derivSize, kindSize, rcoSize, rolesOkSize, wfSigSize)
 import DHCore.Dep.Preserve.Package (PackageView (..), transportScoped)
-import DHCore.Dep.Prim (charLit, intLit, wordLit)
+import DHCore.Dep.Prim (charLit, doubleBits, floatBits, intLit, wordLit)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax
@@ -25,6 +25,7 @@ import DepIndexedOperations (indexedOperations)
 import DepNewPackage (newPackageTest)
 import DepRepBinderTests (repBinderTests)
 import DepScope (scopeTests)
+import DepStrictFields (strictFieldTests)
 
 -- | The natural numbers @0@ through @11@, for indices and positions.
 n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11 :: Nat
@@ -391,6 +392,11 @@ tyTests =
     , TyTest "strict literal case checks its default at the result type" (ECaseLit (ELit (charLit 'λ')) boolTy [] [] (EVar n0)) Nothing
     , TyTest "a signed literal has unboxed Int# type" (ELit (intLit (-7))) (Just (TPrim PInt))
     , TyTest "ordinary case rejects a Char# alternative at Word# result" (ECase trueE (TPrim PWord) [ELit (wordLit 65), ELit (charLit 'A')]) Nothing
+    , TyTest "floating literal alternatives require DEFAULT only" (ECaseLit (ELit (floatBits 0)) boolTy [floatBits 0] [trueE] falseE) Nothing
+    , TyTest "an IEEE binary64 cannot be cast with binary32 evidence" (ECastR (ELit (doubleBits 0)) (RCoRefl (TPrim PFloat))) Nothing
+    , litApartTest "signed zero has distinct promoted binary32 bits" (floatBits 0x80000000) (floatBits 0) True
+    , litApartTest "different NaN payloads are distinct promoted binary64 indices" (doubleBits 0x7ff8000000000001) (doubleBits 0x7ff8000000000002) True
+    , litApartTest "the same NaN payload is one promoted index" (floatBits 0x7fc00001) (floatBits 0x7fc00001) False
     , TyTest "an unsigned machine literal has Word# type" (ELit (wordLit 65)) (Just (TPrim PWord))
     , TyTest "equal character and word code values have distinct nominal types" (ECast (ELit (charLit 'A')) (CoRefl (TPrim PWord))) Nothing
     , TyTest "WordRep does not make Word# and Char# representationally equal" (ECastR (ELit (wordLit 65)) (RCoRefl (TPrim PChar))) Nothing
@@ -1794,6 +1800,8 @@ evalTests =
     , EvalTest "strict matchability case selects the U arm" (ECaseMatch (EMatch Unmatchable) boolTy trueE falseE) falseE
     , EvalTest "a casted matchability value selects the U arm" (ECaseMatch (ECastR (EMatch Unmatchable) (RCoRefl TMatchability)) boolTy trueE falseE) falseE
     , EvalTest "ordinary case returns a Word# from the selected constructor" (ECase falseE (TPrim PWord) [ELit (wordLit 1), ELit (wordLit 17)]) (ELit (wordLit 17))
+    , EvalTest "a strict DEFAULT preserves floating negative zero" (ECaseLit (ELit (doubleBits 0x8000000000000000)) (TPrim PDouble) [] [] (EVar n0)) (ELit (doubleBits 0x8000000000000000))
+    , EvalTest "a strict DEFAULT preserves subnormal and NaN bits" (ECaseLit (ELit (floatBits 0x7fc00001)) (TPrim PFloat) [] [] (EVar n0)) (ELit (floatBits 0x7fc00001))
     , EvalTest "large unsigned case preserves the bound Word# field" (ECaseLit (ELit (wordLit 4294967295)) (TPrim PWord) [wordLit 1, wordLit 4294967295] [ELit (wordLit 0), EVar n0] (ELit (wordLit 2))) (ELit (wordLit 4294967295))
     , EvalTest "strict primitive case selects the signed negative key" (ECaseLit (ELit (intLit (-7))) boolTy [intLit (-7), intLit 7] [trueE, falseE] falseE) trueE
     , EvalTest "strict primitive case returns the observed default integer" (ECaseLit (ELit (intLit 12)) (TPrim PInt) [intLit (-7), intLit 7] [ELit (intLit 1), ELit (intLit 2)] (EVar n0)) (ELit (intLit 12))
@@ -2480,6 +2488,7 @@ depTests :: IO [Bool]
 depTests = do
     bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : scopeTests ++ dictionaryTests)
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
+    strictFields <- strictFieldTests
     roleEvidence <- repBinderTests
     strictDefault <- strictDefaultTest
     newPackage <- newPackageTest
@@ -2539,4 +2548,4 @@ depTests = do
             , ("rep push into higher-kinded existential (TagTyArr) erases to 0 steps", pushRepHKExE)
             ]
     ez8c <- mapM (runEraseZeroSigTest sigSlice8c) slice8cEraseZeroTests
-    pure (roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)
+    pure (strictFields ++ roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)

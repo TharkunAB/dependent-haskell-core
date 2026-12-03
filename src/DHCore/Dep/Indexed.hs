@@ -64,6 +64,7 @@ data Ty s where
     TCoArr :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TCoArrR :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n)
     TCon :: Nat -> Ty (Bounds d n)
+    TFam :: Nat -> List (Ty (Bounds d n)) -> Ty (Bounds d n)
     TPrim :: R.PrimTy -> Ty (Bounds d n)
     TApp :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TCast :: Ty (Bounds d n) -> RCo (Bounds d n) -> Ty (Bounds d n)
@@ -78,6 +79,8 @@ data Co s where
     CoSym :: Co (Bounds d n) -> Co (Bounds d n)
     CoTrans :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoCon :: Nat -> List (Co (Bounds d n)) -> Co (Bounds d n)
+    CoFamily :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Co (Bounds d n)
+    CoFamilyCong :: Nat -> List (Co (Bounds d n)) -> Co (Bounds d n)
     CoApp :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoAppL :: Co (Bounds d n) -> Co (Bounds d n)
     CoAppR :: Co (Bounds d n) -> Co (Bounds d n)
@@ -93,7 +96,9 @@ data Co s where
     CoCoArrR :: RCo (Bounds d n) -> Co (Bounds d n)
     CoAllDom :: RCo (Bounds d n) -> Co (Bounds d n)
     CoArr :: Ty (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoAllIndexDom :: Ty (Bounds d n) -> Ty (Bounds d n) -> Co (Bounds d n) -> Ty (Bounds d n) -> Co (Bounds d n)
     CoAllFunFlag :: Ty (Bounds d n) -> Co (Bounds d n) -> Kind (Bounds d n) -> Kind (Bounds (Succ d) (Succ n)) -> Ty (Bounds d n) -> Co (Bounds d n)
+    CoAllFunBody :: Ty (Bounds d n) -> Co (Bounds d n) -> Kind (Bounds d n) -> Kind (Bounds (Succ d) (Succ n)) -> Ty (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
     CoAll :: Ty (Bounds d n) -> Kind (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
     CoExists :: R.ExistsFlag -> Co (Bounds d n) -> Co (Bounds d n)
     CoPi :: R.RetVis -> R.RetVis -> Ty (Bounds d n) -> Co (Bounds (Succ d) (Succ n)) -> Co (Bounds d n)
@@ -190,6 +195,7 @@ forgetTy (TPi x0 x1 x2) = R.TPi x0 (forgetTy x1) (forgetTy x2)
 forgetTy (TCoArr x0 x1 x2) = R.TCoArr (forgetTy x0) (forgetTy x1) (forgetTy x2)
 forgetTy (TCoArrR x0 x1 x2) = R.TCoArrR (forgetTy x0) (forgetTy x1) (forgetTy x2)
 forgetTy (TCon x0) = R.TCon x0
+forgetTy (TFam x0 x1) = R.TFam x0 (forgetTys x1)
 forgetTy (TPrim x0) = R.TPrim x0
 forgetTy (TApp x0 x1) = R.TApp (forgetTy x0) (forgetTy x1)
 forgetTy (TCast x0 x1) = R.TCast (forgetTy x0) (forgetRCo x1)
@@ -203,6 +209,8 @@ forgetCo (CoRefl x0) = R.CoRefl (forgetTy x0)
 forgetCo (CoSym x0) = R.CoSym (forgetCo x0)
 forgetCo (CoTrans x0 x1) = R.CoTrans (forgetCo x0) (forgetCo x1)
 forgetCo (CoCon x0 x1) = R.CoCon x0 (forgetCos x1)
+forgetCo (CoFamily x0 x1 x2 x3) = R.CoFamily x0 x1 (forgetTys x2) (forgetTys x3)
+forgetCo (CoFamilyCong x0 x1) = R.CoFamilyCong x0 (forgetCos x1)
 forgetCo (CoApp x0 x1) = R.CoApp (forgetCo x0) (forgetCo x1)
 forgetCo (CoAppL x0) = R.CoAppL (forgetCo x0)
 forgetCo (CoAppR x0) = R.CoAppR (forgetCo x0)
@@ -218,7 +226,9 @@ forgetCo (CoCoArrL x0) = R.CoCoArrL (forgetRCo x0)
 forgetCo (CoCoArrR x0) = R.CoCoArrR (forgetRCo x0)
 forgetCo (CoAllDom x0) = R.CoAllDom (forgetRCo x0)
 forgetCo (CoArr x0 x1 x2) = R.CoArr (forgetTy x0) (forgetCo x1) (forgetCo x2)
+forgetCo (CoAllIndexDom x0 x1 x2 x3) = R.CoAllIndexDom (forgetTy x0) (forgetTy x1) (forgetCo x2) (forgetTy x3)
 forgetCo (CoAllFunFlag x0 x1 x2 x3 x4) = R.CoAllFunFlag (forgetTy x0) (forgetCo x1) (forgetK x2) (forgetK x3) (forgetTy x4)
+forgetCo (CoAllFunBody x0 x1 x2 x3 x4) = R.CoAllFunBody (forgetTy x0) (forgetCo x1) (forgetK x2) (forgetK x3) (forgetTy x4)
 forgetCo (CoAll x0 x1 x2) = R.CoAll (forgetTy x0) (forgetK x1) (forgetCo x2)
 forgetCo (CoExists x0 x1) = R.CoExists x0 (forgetCo x1)
 forgetCo (CoPi x0 x1 x2 x3) = R.CoPi x0 x1 (forgetTy x2) (forgetCo x3)
@@ -374,6 +384,9 @@ elaborateTy d n (R.TCoArrR x0 x1 x2) =
                 Just (ImageTy (Is (TCoArrR y0 y1 y2)) Refl)
 elaborateTy _ _ (R.TCon x0) =
     Just (ImageTy (Is (TCon x0)) Refl)
+elaborateTy d n (R.TFam x0 x1) =
+    elaborateTys d n x1 >>=? \(ImageTys (Is y1) Refl) ->
+        Just (ImageTy (Is (TFam x0 y1)) Refl)
 elaborateTy _ _ (R.TPrim x0) =
     Just (ImageTy (Is (TPrim x0)) Refl)
 elaborateTy d n (R.TApp x0 x1) =
@@ -413,6 +426,13 @@ elaborateCo d n (R.CoTrans x0 x1) =
 elaborateCo d n (R.CoCon x0 x1) =
     elaborateCos d n x1 >>=? \(ImageCos (Is y1) Refl) ->
         Just (ImageCo (Is (CoCon x0 y1)) Refl)
+elaborateCo d n (R.CoFamily x0 x1 x2 x3) =
+    elaborateTys d n x2 >>=? \(ImageTys (Is y2) Refl) ->
+        elaborateTys d n x3 >>=? \(ImageTys (Is y3) Refl) ->
+            Just (ImageCo (Is (CoFamily x0 x1 y2 y3)) Refl)
+elaborateCo d n (R.CoFamilyCong x0 x1) =
+    elaborateCos d n x1 >>=? \(ImageCos (Is y1) Refl) ->
+        Just (ImageCo (Is (CoFamilyCong x0 y1)) Refl)
 elaborateCo d n (R.CoApp x0 x1) =
     elaborateCo d n x0 >>=? \(ImageCo (Is y0) Refl) ->
         elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
@@ -477,6 +497,12 @@ elaborateCo d n (R.CoArr x0 x1 x2) =
         elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
             elaborateCo d n x2 >>=? \(ImageCo (Is y2) Refl) ->
                 Just (ImageCo (Is (CoArr y0 y1 y2)) Refl)
+elaborateCo d n (R.CoAllIndexDom x0 x1 x2 x3) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
+            elaborateCo d n x2 >>=? \(ImageCo (Is y2) Refl) ->
+                elaborateTy d n x3 >>=? \(ImageTy (Is y3) Refl) ->
+                    Just (ImageCo (Is (CoAllIndexDom y0 y1 y2 y3)) Refl)
 elaborateCo d n (R.CoAllFunFlag x0 x1 x2 x3 x4) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
@@ -484,6 +510,13 @@ elaborateCo d n (R.CoAllFunFlag x0 x1 x2 x3 x4) =
                 elaborateK (Succ d) (Succ n) x3 >>=? \(ImageK (Is y3) Refl) ->
                     elaborateTy d n x4 >>=? \(ImageTy (Is y4) Refl) ->
                         Just (ImageCo (Is (CoAllFunFlag y0 y1 y2 y3 y4)) Refl)
+elaborateCo d n (R.CoAllFunBody x0 x1 x2 x3 x4) =
+    elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
+        elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
+            elaborateK d n x2 >>=? \(ImageK (Is y2) Refl) ->
+                elaborateK (Succ d) (Succ n) x3 >>=? \(ImageK (Is y3) Refl) ->
+                    elaborateTy (Succ d) (Succ n) x4 >>=? \(ImageTy (Is y4) Refl) ->
+                        Just (ImageCo (Is (CoAllFunBody y0 y1 y2 y3 y4)) Refl)
 elaborateCo d n (R.CoAll x0 x1 x2) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateK d n x1 >>=? \(ImageK (Is y1) Refl) ->

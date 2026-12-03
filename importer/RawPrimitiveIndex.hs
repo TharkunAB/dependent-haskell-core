@@ -4,21 +4,24 @@
 module RawPrimitiveIndex (main) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)
-import DHCore.Dep.Prim (PrimTy (..), charLit, intLit, wordLit)
+import DHCore.Dep.Prim (PrimTy (..), charLit, doubleBits, floatBits, intLit, wordLit)
 import DHCore.Dep.Syntax (Expr (..), Kind (..), Ty (..))
 import DHCore.DepImport (Binding (..), Imported (..), emptyExtEnv, importBindsFor)
 import Data.List (find, isPrefixOf)
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Prim (charPrimTy, intPrimTy, wordPrimTy)
-import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, manyDataConTy, trueDataCon)
+import GHC.Builtin.WiredIn.Prim (charPrimTy, doublePrimTy, floatPrimTy, intPrimTy, wordPrimTy)
+import GHC.Builtin.WiredIn.Types (boolTy, charPrimLitTyCon, manyDataConTy, trueDataCon)
 import qualified GHC.Core as Core
 import GHC.Core.DataCon (dataConWorkId)
 import qualified GHC.Core.TyCo.Rep as R
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
 import GHC.Driver.Session (DynFlags (..), GhcLink (NoLink))
+import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 import GHC.Platform (Platform (..), PlatformWordSize (..))
 import GHC.Types.Id (mkSysLocal)
+import GHC.Types.Literal (Literal (LitFloating))
+import GHC.Types.Literal.Floating (LitFloatingType (..), doubleToLitFloating, floatToLitFloating)
 import GHC.Types.Name (getOccString, mkSysTvName)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
 import GHC.Types.Var (mkTyVar)
@@ -77,6 +80,14 @@ checkIndices platform = do
                 Right term@(ETApp (ETLam (KTy (TPrim p')) _) (TTm (ELit n)))
                     | p' == p, value == n, Just (Checked _ actual _) <- checkClosed sig term, ty == actual -> pure ()
                 _ -> fail ("index: wrong typed literal " ++ show rhs)
+        literal value expected = do
+            let argument = mkSysLocal (fsLit "ignored") k manyDataConTy boolTy
+                term = Core.Lam argument (Core.Lit value)
+                v = mkSysLocal (fsLit "scalar") top manyDataConTy (exprType term)
+            case importBindsFor platform emptyExtEnv [Core.NonRec v term] of
+                Right (Imported sig [Binding _ (Right ty) (Right e@(ELam _ (ELit n)))])
+                    | expected == n, Just (Checked _ actual _) <- checkClosed sig e, actual == ty -> pure ()
+                _ -> fail "floating literal did not preserve its bits"
         rejects target kind lit reason = do
             (_, _, rhs) <- translate target kind lit
             case rhs of
@@ -100,6 +111,18 @@ checkIndices platform = do
     rejects target64 wordPrimTy (word 18446744073709551616) "Word# literal outside target range:"
     rejects target64 wordPrimTy (word (-1)) "Word# literal outside target range:"
 
+    mapM_
+        ( \bits -> do
+            accepts platform floatPrimTy (R.LitTy (R.FloatPrimTyLit bits)) PFloat (floatBits bits)
+            literal (LitFloating LitFloat (floatToLitFloating (castWord32ToFloat bits))) (floatBits bits)
+        )
+        [0, 0x80000000, 0x3fc00000, 1, 0x7f800000, 0xff800000, 0x7fc00001, 0x7fc00002]
+    mapM_
+        ( \bits -> do
+            accepts platform doublePrimTy (R.LitTy (R.DoublePrimTyLit bits)) PDouble (doubleBits bits)
+            literal (LitFloating LitDouble (doubleToLitFloating (castWord64ToDouble bits))) (doubleBits bits)
+        )
+        [0, 0x8000000000000000, 0x3ff8000000000000, 1, 0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000001, 0x7ff8000000000002]
 
 -- | Remove one constructor from the actual source case, preserving alternative types.
 dropAlternative :: String -> Core.CoreExpr -> Core.CoreExpr

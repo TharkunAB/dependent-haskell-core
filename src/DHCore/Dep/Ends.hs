@@ -30,6 +30,8 @@ module DHCore.Dep.Ends (
     arrJust (..),
     allEnd (..),
     allFunFlagEnd (..),
+    allIndexDomEnd (..),
+    allFunBodyEnd (..),
     existsEnd (..),
     existsArg (..),
     piEnd (..),
@@ -72,6 +74,10 @@ module DHCore.Dep.Ends (
     consEnd (..),
     consJust (..),
     conEnd (..),
+    ruleAt (..),
+    ruleAtLookup (..),
+    familyRight (..),
+    familyEnd (..),
     conEndOf (..),
     appEnd (..),
     appJust (..),
@@ -112,6 +118,7 @@ module DHCore.Dep.Ends (
     callEnd (..),
 ) where
 
+import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.Syntax
@@ -140,6 +147,7 @@ consCon :: Maybe Decl -> Nat -> Maybe Con
 consCon Nothing _ = Nothing
 consCon (Just (MkDecl _ cs)) j = nthMay cs j
 consCon (Just (MkNewDecl _ _)) _ = Nothing
+consCon (Just (MkFamilyDecl _ _ _)) _ = Nothing
 
 {- | The existential types of a pushed constructor, by its tags: a 'TagTy'
 existential (kind 'KType') stays unchanged, and a 'TagTyK' existential (kind
@@ -157,6 +165,7 @@ pushXsOrd (TagTyArr : ord) j co (x : xs) k xs0 kos0 es0 =
 pushXsOrd (TagTyArr : ord) j co [] k xs0 kos0 es0 = pushXsOrd ord j co [] (Succ k) xs0 kos0 es0
 pushXsOrd (TagCo : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ (Succ k)) xs0 kos0 es0
 pushXsOrd (TagTm : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
+pushXsOrd (TagPrim : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
 pushXsOrd (TagRet : ord) j co xs k xs0 kos0 es0 = pushXsOrd ord j co xs (Succ k) xs0 kos0 es0
 
 {- | The equation coercions of a pushed constructor, by its tags: walk the
@@ -173,7 +182,9 @@ pushKosOrd (TagCo : ord) j co xs k (c : kos) es kos0 es0 =
     pushEvidenceNom j co xs k kos0 es0 c : pushKosOrd ord j co xs (Succ (Succ k)) kos es kos0 es0
 pushKosOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushKosOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
 pushKosOrd (TagTm : ord) j co xs k kos (_ : es) kos0 es0 = pushKosOrd ord j co xs (Succ k) kos es kos0 es0
+pushKosOrd (TagPrim : ord) j co xs k kos (_ : es) kos0 es0 = pushKosOrd ord j co xs (Succ k) kos es kos0 es0
 pushKosOrd (TagTm : ord) j co xs k kos [] kos0 es0 = pushKosOrd ord j co xs (Succ k) kos [] kos0 es0
+pushKosOrd (TagPrim : ord) j co xs k kos [] kos0 es0 = pushKosOrd ord j co xs (Succ k) kos [] kos0 es0
 pushKosOrd (TagRet : ord) j co xs k kos (_ : es) kos0 es0 = pushKosOrd ord j co xs (Succ k) kos es kos0 es0
 pushKosOrd (TagRet : ord) j co xs k kos [] kos0 es0 = pushKosOrd ord j co xs (Succ k) kos [] kos0 es0
 
@@ -186,7 +197,9 @@ pushEsOrd (TagTyArr : ord) j co xs k kos es kos0 es0 = pushEsOrd ord j co xs (Su
 pushEsOrd (TagCo : ord) j co xs k (_ : kos) es kos0 es0 = pushEsOrd ord j co xs (Succ (Succ k)) kos es kos0 es0
 pushEsOrd (TagCo : ord) j co xs k [] es kos0 es0 = pushEsOrd ord j co xs (Succ (Succ k)) [] es kos0 es0
 pushEsOrd (TagTm : ord) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
+pushEsOrd (TagPrim : ord) j co xs k kos (e : es) kos0 es0 = e : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
 pushEsOrd (TagTm : ord) j co xs k kos [] kos0 es0 = pushEsOrd ord j co xs (Succ k) kos [] kos0 es0
+pushEsOrd (TagPrim : ord) j co xs k kos [] kos0 es0 = pushEsOrd ord j co xs (Succ k) kos [] kos0 es0
 pushEsOrd (TagRet : ord) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEsOrd ord j co xs (Succ k) kos es kos0 es0
 pushEsOrd (TagRet : ord) j co xs k kos [] kos0 es0 = pushEsOrd ord j co xs (Succ k) kos [] kos0 es0
 
@@ -203,6 +216,7 @@ pushXsOrdR (TagTyArr : ord) j rco (x : xs) k xs0 kos0 es0 =
 pushXsOrdR (TagTyArr : ord) j rco [] k xs0 kos0 es0 = pushXsOrdR ord j rco [] (Succ k) xs0 kos0 es0
 pushXsOrdR (TagCo : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsOrdR (TagTm : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
+pushXsOrdR (TagPrim : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
 pushXsOrdR (TagRet : ord) j rco xs k xs0 kos0 es0 = pushXsOrdR ord j rco xs (Succ k) xs0 kos0 es0
 
 -- | The equation coercions of a constructor pushed through a representational cast.
@@ -215,7 +229,9 @@ pushKosOrdR (TagCo : ord) j rco xs k (c : kos) es kos0 es0 =
     pushEvidenceRep j rco xs k kos0 es0 c : pushKosOrdR ord j rco xs (Succ (Succ k)) kos es kos0 es0
 pushKosOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushKosOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
 pushKosOrdR (TagTm : ord) j rco xs k kos (_ : es) kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos es kos0 es0
+pushKosOrdR (TagPrim : ord) j rco xs k kos (_ : es) kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushKosOrdR (TagTm : ord) j rco xs k kos [] kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos [] kos0 es0
+pushKosOrdR (TagPrim : ord) j rco xs k kos [] kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos [] kos0 es0
 pushKosOrdR (TagRet : ord) j rco xs k kos (_ : es) kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushKosOrdR (TagRet : ord) j rco xs k kos [] kos0 es0 = pushKosOrdR ord j rco xs (Succ k) kos [] kos0 es0
 
@@ -228,7 +244,9 @@ pushEsOrdR (TagTyArr : ord) j rco xs k kos es kos0 es0 = pushEsOrdR ord j rco xs
 pushEsOrdR (TagCo : ord) j rco xs k (_ : kos) es kos0 es0 = pushEsOrdR ord j rco xs (Succ (Succ k)) kos es kos0 es0
 pushEsOrdR (TagCo : ord) j rco xs k [] es kos0 es0 = pushEsOrdR ord j rco xs (Succ (Succ k)) [] es kos0 es0
 pushEsOrdR (TagTm : ord) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
+pushEsOrdR (TagPrim : ord) j rco xs k kos (e : es) kos0 es0 = e : pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushEsOrdR (TagTm : ord) j rco xs k kos [] kos0 es0 = pushEsOrdR ord j rco xs (Succ k) kos [] kos0 es0
+pushEsOrdR (TagPrim : ord) j rco xs k kos [] kos0 es0 = pushEsOrdR ord j rco xs (Succ k) kos [] kos0 es0
 pushEsOrdR (TagRet : ord) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsOrdR ord j rco xs (Succ k) kos es kos0 es0
 pushEsOrdR (TagRet : ord) j rco xs k kos [] kos0 es0 = pushEsOrdR ord j rco xs (Succ k) kos [] kos0 es0
 
@@ -242,6 +260,8 @@ coLeft _ (CoVar _) = Nothing
 coLeft _ (CoRefl t) = Just t
 coLeft sig (CoSym co) = coRight sig co
 coLeft sig (CoTrans c1 _) = coLeft sig c1
+coLeft _ (CoFamily f _ _ as) = Just (TFam f as)
+coLeft sig (CoFamilyCong f cs) = familyEnd f (coLefts sig cs)
 coLeft sig (CoCon d kos) = conEnd d (coLefts sig kos)
 coLeft sig (CoApp c1 c2) = appEnd (coLeft sig c1) (coLeft sig c2)
 coLeft sig (CoAppL co) = appLEnd (coLeft sig co)
@@ -258,6 +278,8 @@ coLeft sig (CoCoArrL rco) = coArrEndL (rcoLeft sig rco)
 coLeft sig (CoCoArrR rco) = coArrEndR (rcoLeft sig rco)
 coLeft sig (CoAllDom rco) = allDomEnd (rcoLeft sig rco)
 coLeft sig (CoArr mf c1 c2) = arrEnd mf (coLeft sig c1) (coLeft sig c2)
+coLeft sig (CoAllFunBody mf fc a b r) = allFunBodyEnd mf a b r (coLeft sig fc)
+coLeft sig (CoAllIndexDom mf m dc r) = allIndexDomEnd mf m r (coLeft sig dc)
 coLeft sig (CoAllFunFlag mf fc a b r) = allFunFlagEnd mf a b r (coLeft sig fc)
 coLeft sig (CoAll mf k co) = allEnd mf k (coLeft sig co)
 coLeft sig (CoExists flag scoped) = existsEnd flag (coLeft sig scoped)
@@ -276,6 +298,8 @@ coRight _ (CoVar _) = Nothing
 coRight _ (CoRefl t) = Just t
 coRight sig (CoSym co) = coLeft sig co
 coRight sig (CoTrans _ c2) = coRight sig c2
+coRight sig (CoFamily f i ts _) = familyRight (ruleAt sig f i) ts
+coRight sig (CoFamilyCong f cs) = familyEnd f (coRights sig cs)
 coRight sig (CoCon d kos) = conEnd d (coRights sig kos)
 coRight sig (CoApp c1 c2) = appEnd (coRight sig c1) (coRight sig c2)
 coRight sig (CoAppL co) = appLEnd (coRight sig co)
@@ -292,6 +316,8 @@ coRight sig (CoCoArrL rco) = coArrEndL (rcoRight sig rco)
 coRight sig (CoCoArrR rco) = coArrEndR (rcoRight sig rco)
 coRight sig (CoAllDom rco) = allDomEnd (rcoRight sig rco)
 coRight sig (CoArr mf c1 c2) = arrEnd mf (coRight sig c1) (coRight sig c2)
+coRight sig (CoAllFunBody mf fc a b r) = allFunBodyEnd mf a b (instTy (shiftTy (Succ Zero) r) (TCast (TVar Zero) (shiftRCo Zero (RCoSub (CoAllFunFlag mf fc a b TMatchability))))) (coRight sig fc)
+coRight sig (CoAllIndexDom mf m dc r) = allIndexDomEnd mf m r (coRight sig dc)
 coRight sig (CoAllFunFlag mf fc a b r) = allFunFlagEnd mf a b r (coRight sig fc)
 coRight sig (CoAll mf k co) = allEnd mf k (coRight sig co)
 coRight sig (CoExists flag scoped) = existsEnd flag (coRight sig scoped)
@@ -394,6 +420,7 @@ newRepEnd sig d ts = newRepDecl (nthMay sig d) ts
 newRepDecl :: Maybe Decl -> List Ty -> Maybe Ty
 newRepDecl Nothing _ = Nothing
 newRepDecl (Just (MkDecl _ _)) _ = Nothing
+newRepDecl (Just (MkFamilyDecl _ _ _)) _ = Nothing
 newRepDecl (Just (MkNewDecl _ rep)) ts = Just (substParams (revTys ts) rep)
 
 -- | Arrow type from two optional types.
@@ -416,6 +443,16 @@ existsEnd :: ExistsFlag -> Maybe Ty -> Maybe Ty
 existsEnd _ Nothing = Nothing
 existsEnd flag (Just t) = existsArg flag t
 
+-- | Build one forall endpoint with its body in the corresponding binder context.
+allFunBodyEnd :: Ty -> Kind -> Kind -> Ty -> Maybe Ty -> Maybe Ty
+allFunBodyEnd _ _ _ _ Nothing = Nothing
+allFunBodyEnd mf a b r (Just m) = Just (TAll mf (KFun m a b) r)
+
+-- | Build the constant forall endpoint from one index-domain endpoint.
+allIndexDomEnd :: Ty -> Ty -> Ty -> Maybe Ty -> Maybe Ty
+allIndexDomEnd _ _ _ Nothing = Nothing
+allIndexDomEnd mf m r (Just a) = Just (TAll mf (KFun m (KTy a) KType) (shiftTy Zero r))
+
 -- | Build the constant-body forall endpoint from its flag coercion endpoint.
 allFunFlagEnd :: Ty -> Kind -> Kind -> Ty -> Maybe Ty -> Maybe Ty
 allFunFlagEnd _ _ _ _ Nothing = Nothing
@@ -428,6 +465,7 @@ existsArg _ (TAll _ _ _) = Nothing
 existsArg _ (TVar _) = Nothing
 existsArg _ TMatchability = Nothing
 existsArg _ (TPrim _) = Nothing
+existsArg _ (TFam _ _) = Nothing
 existsArg _ (TArr _ _ _) = Nothing
 existsArg _ (TExists _ _ _) = Nothing
 existsArg _ (TPi _ _ _) = Nothing
@@ -476,6 +514,7 @@ domArg (TArr _ a _) = Just a
 domArg (TVar _) = Nothing
 domArg TMatchability = Nothing
 domArg (TPrim _) = Nothing
+domArg (TFam _ _) = Nothing
 domArg (TExists _ _ _) = Nothing
 domArg (TAll _ _ _) = Nothing
 domArg (TPi _ a _) = Just a
@@ -498,6 +537,7 @@ codArg (TArr _ _ b) = Just b
 codArg (TVar _) = Nothing
 codArg TMatchability = Nothing
 codArg (TPrim _) = Nothing
+codArg (TFam _ _) = Nothing
 codArg (TExists _ _ _) = Nothing
 codArg (TAll _ _ _) = Nothing
 codArg (TPi _ _ _) = Nothing
@@ -520,6 +560,7 @@ instArg t (TAll _ _ b) = Just (instTy b t)
 instArg _ (TVar _) = Nothing
 instArg _ TMatchability = Nothing
 instArg _ (TPrim _) = Nothing
+instArg _ (TFam _ _) = Nothing
 instArg _ (TExists _ _ _) = Nothing
 instArg _ (TArr _ _ _) = Nothing
 instArg _ (TPi _ _ _) = Nothing
@@ -542,6 +583,7 @@ piDomArg (TPi _ a _) = Just a
 piDomArg (TVar _) = Nothing
 piDomArg TMatchability = Nothing
 piDomArg (TPrim _) = Nothing
+piDomArg (TFam _ _) = Nothing
 piDomArg (TExists _ _ _) = Nothing
 piDomArg (TArr _ _ _) = Nothing
 piDomArg (TAll _ _ _) = Nothing
@@ -564,6 +606,7 @@ instRLeftArg r e (TPi _ _ b) = Just (instTm b (ECastR e (RCoSym (RCoPiDom r))))
 instRLeftArg _ _ (TVar _) = Nothing
 instRLeftArg _ _ TMatchability = Nothing
 instRLeftArg _ _ (TPrim _) = Nothing
+instRLeftArg _ _ (TFam _ _) = Nothing
 instRLeftArg _ _ (TExists _ _ _) = Nothing
 instRLeftArg _ _ (TArr _ _ _) = Nothing
 instRLeftArg _ _ (TAll _ _ _) = Nothing
@@ -586,6 +629,7 @@ instRRightArg e (TPi _ _ b) = Just (instTm b e)
 instRRightArg _ (TVar _) = Nothing
 instRRightArg _ TMatchability = Nothing
 instRRightArg _ (TPrim _) = Nothing
+instRRightArg _ (TFam _ _) = Nothing
 instRRightArg _ (TExists _ _ _) = Nothing
 instRRightArg _ (TArr _ _ _) = Nothing
 instRRightArg _ (TAll _ _ _) = Nothing
@@ -608,6 +652,7 @@ funInstArg e (TPi _ _ b) = Just (instTm b e)
 funInstArg _ (TVar _) = Nothing
 funInstArg _ TMatchability = Nothing
 funInstArg _ (TPrim _) = Nothing
+funInstArg _ (TFam _ _) = Nothing
 funInstArg _ (TExists _ _ _) = Nothing
 funInstArg e (TArr _ _ b) = Just (instTm (shiftTy Zero b) e)
 funInstArg _ (TAll _ _ _) = Nothing
@@ -632,6 +677,7 @@ coInstLeftArg _ _ (TCoArrR _ _ _) = Nothing
 coInstLeftArg _ _ (TVar _) = Nothing
 coInstLeftArg _ _ TMatchability = Nothing
 coInstLeftArg _ _ (TPrim _) = Nothing
+coInstLeftArg _ _ (TFam _ _) = Nothing
 coInstLeftArg _ _ (TExists _ _ _) = Nothing
 coInstLeftArg _ _ (TArr _ _ _) = Nothing
 coInstLeftArg _ _ (TAll _ _ _) = Nothing
@@ -654,6 +700,7 @@ coInstRightArg _ (TCoArrR _ _ _) = Nothing
 coInstRightArg _ (TVar _) = Nothing
 coInstRightArg _ TMatchability = Nothing
 coInstRightArg _ (TPrim _) = Nothing
+coInstRightArg _ (TFam _ _) = Nothing
 coInstRightArg _ (TExists _ _ _) = Nothing
 coInstRightArg _ (TArr _ _ _) = Nothing
 coInstRightArg _ (TAll _ _ _) = Nothing
@@ -676,6 +723,7 @@ coArrArgL (TCoArrR _ _ _) = Nothing
 coArrArgL (TVar _) = Nothing
 coArrArgL TMatchability = Nothing
 coArrArgL (TPrim _) = Nothing
+coArrArgL (TFam _ _) = Nothing
 coArrArgL (TExists _ _ _) = Nothing
 coArrArgL (TArr _ _ _) = Nothing
 coArrArgL (TAll _ _ _) = Nothing
@@ -698,6 +746,7 @@ coArrArgR (TCoArrR _ _ _) = Nothing
 coArrArgR (TVar _) = Nothing
 coArrArgR TMatchability = Nothing
 coArrArgR (TPrim _) = Nothing
+coArrArgR (TFam _ _) = Nothing
 coArrArgR (TExists _ _ _) = Nothing
 coArrArgR (TArr _ _ _) = Nothing
 coArrArgR (TAll _ _ _) = Nothing
@@ -722,6 +771,7 @@ allDomArg (TAll _ (KFun _ _ _) _) = Nothing
 allDomArg (TVar _) = Nothing
 allDomArg TMatchability = Nothing
 allDomArg (TPrim _) = Nothing
+allDomArg (TFam _ _) = Nothing
 allDomArg (TExists _ _ _) = Nothing
 allDomArg (TArr _ _ _) = Nothing
 allDomArg (TPi _ _ _) = Nothing
@@ -754,6 +804,7 @@ appLArg (TApp f _) = Just f
 appLArg (TVar _) = Nothing
 appLArg TMatchability = Nothing
 appLArg (TPrim _) = Nothing
+appLArg (TFam _ _) = Nothing
 appLArg (TExists _ _ _) = Nothing
 appLArg (TArr _ _ _) = Nothing
 appLArg (TAll _ _ _) = Nothing
@@ -776,6 +827,7 @@ appRArg (TApp _ a) = Just a
 appRArg (TVar _) = Nothing
 appRArg TMatchability = Nothing
 appRArg (TPrim _) = Nothing
+appRArg (TFam _ _) = Nothing
 appRArg (TExists _ _ _) = Nothing
 appRArg (TArr _ _ _) = Nothing
 appRArg (TAll _ _ _) = Nothing
@@ -847,6 +899,7 @@ nthArg _ (TCast _ _) = Nothing
 nthArg _ (TVar _) = Nothing
 nthArg _ TMatchability = Nothing
 nthArg _ (TPrim _) = Nothing
+nthArg _ (TFam _ _) = Nothing
 nthArg _ (TExists _ _ _) = Nothing
 nthArg _ (TArr _ _ _) = Nothing
 nthArg _ (TAll _ _ _) = Nothing
@@ -884,6 +937,7 @@ instSlotOf (_ : sig) (Succ d) j k env xs es = instSlotOf sig d j k env xs es
 instSlotDecl :: Decl -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
 instSlotDecl (MkDecl _ cs) j k env xs es = instSlotCons cs j k env xs es
 instSlotDecl (MkNewDecl _ _) _ _ _ _ _ = Nothing
+instSlotDecl (MkFamilyDecl _ _ _) _ _ _ _ _ = Nothing
 
 -- | See 'instSlotOf'.
 instSlotCons :: List Con -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
@@ -919,6 +973,7 @@ instSlotROf (_ : sig) (Succ d) j k env co xs kos es = instSlotROf sig d j k env 
 instSlotRDecl :: Decl -> Nat -> Nat -> List Ty -> Co -> List Ty -> List RArg -> List Expr -> Maybe Ty
 instSlotRDecl (MkDecl _ cs) j k env co xs kos es = instSlotRCons cs Zero j k env co xs kos es
 instSlotRDecl (MkNewDecl _ _) _ _ _ _ _ _ _ = Nothing
+instSlotRDecl (MkFamilyDecl _ _ _) _ _ _ _ _ _ _ = Nothing
 
 -- | See 'instSlotROf'.
 instSlotRCons :: List Con -> Nat -> Nat -> Nat -> List Ty -> Co -> List Ty -> List RArg -> List Expr -> Maybe Ty
@@ -957,6 +1012,7 @@ instSlotRROf (_ : sig) (Succ d) j k env rco xs kos es = instSlotRROf sig d j k e
 instSlotRRDecl :: Decl -> Nat -> Nat -> List Ty -> RCo -> List Ty -> List RArg -> List Expr -> Maybe Ty
 instSlotRRDecl (MkDecl _ cs) j k env rco xs kos es = instSlotRRCons cs Zero j k env rco xs kos es
 instSlotRRDecl (MkNewDecl _ _) _ _ _ _ _ _ _ = Nothing
+instSlotRRDecl (MkFamilyDecl _ _ _) _ _ _ _ _ _ _ = Nothing
 
 -- | See 'instSlotRROf'.
 instSlotRRCons :: List Con -> Nat -> Nat -> Nat -> List Ty -> RCo -> List Ty -> List RArg -> List Expr -> Maybe Ty
@@ -1027,3 +1083,27 @@ pushEvidenceRep :: Nat -> RCo -> List Ty -> Nat -> List RArg -> List Expr -> RAr
 pushEvidenceRep j rco xs k kos0 es0 (RANom c) = RANom (CoTrans (CoSym (CoFieldR j k xs kos0 es0 rco)) (CoTrans c (CoFieldR j (Succ k) xs kos0 es0 rco)))
 pushEvidenceRep j rco xs k kos0 es0 (RARep c) = RARep (RCoTrans (RCoSym (RCoField j k xs kos0 es0 rco)) (RCoTrans c (RCoField j (Succ k) xs kos0 es0 rco)))
 pushEvidenceRep _ _ _ _ _ _ (RAPhant t u) = RAPhant t u
+
+-- | Instantiate the right endpoint from the registered branch.
+familyRight :: Maybe FamilyRule -> List Ty -> Maybe Ty
+familyRight Nothing _ = Nothing
+familyRight (Just (MkFamilyRule _ _ rhs)) ts = Just (substParams (revTys ts) rhs)
+
+familyEnd :: Nat -> Maybe (List Ty) -> Maybe Ty
+familyEnd _ Nothing = Nothing
+familyEnd f (Just ts) = Just (TFam f ts)
+
+-- | Look up one family equation without relying on type-function composition.
+ruleAt :: Sig -> Nat -> Nat -> Maybe FamilyRule
+ruleAt [] _ _ = Nothing
+ruleAt (MkDecl _ _ : _) Zero _ = Nothing
+ruleAt (MkNewDecl _ _ : _) Zero _ = Nothing
+ruleAt (MkFamilyDecl _ _ rules : _) Zero i = nthMay rules i
+ruleAt (_ : ds) (Succ f) i = ruleAt ds f i
+
+-- | The executable lookup retrieves exactly the equation certified by both indices.
+ruleAtLookup :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> Lookup rules i rule -> ruleAt sig f i :~: Just rule
+ruleAtLookup (MkFamilyDecl _ _ _ : _) LHere p = lookupNthMay p
+ruleAtLookup (MkDecl _ _ : ds) (LThere l) p = ruleAtLookup ds l p
+ruleAtLookup (MkNewDecl _ _ : ds) (LThere l) p = ruleAtLookup ds l p
+ruleAtLookup (MkFamilyDecl _ _ _ : ds) (LThere l) p = ruleAtLookup ds l p

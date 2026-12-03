@@ -1,4 +1,5 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
@@ -39,6 +40,9 @@ import Control.Monad.Chain.Dependent (bindDecMaybe, bindMaybeDep2, (>>=?))
 import DHCore.Dep.Context (tConSpineSound)
 import DHCore.Dep.Ends (coRight, conEndOf (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight)
 import DHCore.Dep.Eq
+import DHCore.Dep.Erase (eraseTys (..))
+import DHCore.Dep.Family.Equation
+import DHCore.Dep.Family.Select (selectAt)
 import DHCore.Dep.Fresh (freshDecTy, neqDec)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Reduce as I
@@ -49,6 +53,7 @@ import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Scoped (checkScopedK, checkScopedTy)
 import DHCore.Dep.Sig (galtTy (..), instSlotAt (..), slotOrder (..))
 import DHCore.Dep.Step
+import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (decEqNat)
@@ -169,6 +174,7 @@ data ConFields (slots :: List Slot) where
 
 -- | Check that every slot of a telescope is a field.
 fieldsOfCheck :: foreach (slots :: List Slot) -> Maybe (ConFields slots)
+fieldsOfCheck (SPrimField _ : _) = Nothing
 fieldsOfCheck [] = Just (ConFields [] FieldsOfNil)
 fieldsOfCheck (SField f : slots) = fieldsOfCheck slots >>=? \(ConFields fs fo) -> Just (ConFields (f : fs) (FieldsOfCons fo))
 fieldsOfCheck (SEx _ : _) = Nothing
@@ -195,6 +201,7 @@ proKind sig cr g d i ts fs =
                                     (checkFiniteKFields sig cr g fs (substParamsList (revTys (I.forgetTys ts)) fts))
                                     (\kts kf -> Just (KPro l kts lc fo kf))
             MkNewDecl _ _ -> Nothing
+            MkFamilyDecl _ _ _ -> Nothing
 
 -- | A type with its synthesized kind.
 data SynthKind (sig :: Sig) (g :: List Entry) (t :: Ty) where
@@ -254,9 +261,14 @@ synthFiniteKind sig cr g (I.TCoArrR t1 t2 b) =
             (checkFiniteKind sig cr (ECoerR (I.forgetTy t1) (I.forgetTy t2) : g) b KType)
             (\k2 kb -> Just (SynthKind KType (KCoArrR k1 k2 kb)))
 synthFiniteKind _ _ _ (I.TPrim p) = Just (SynthKind (KUnboxed (primRep p)) KPrim)
+synthFiniteKind sig cr g (I.TFam f args) =
+    lookupAt sig f >>=? \(Found decl l) -> case decl of
+        MkFamilyDecl ks _ _ -> checkFiniteKArgs sig cr g args ks [] >>=? \ka -> Just (SynthKind KType (KFamily l ka))
+        MkDecl _ _ -> Nothing
+        MkNewDecl _ _ -> Nothing
 synthFiniteKind sig _ _ (I.TCon d) =
     lookupAt sig d >>=? \(Found decl l) ->
-        Just (SynthKind (substParamsKind [] (declKind (declParams decl))) (KCon l))
+        isTrue (rigidDecl decl) Refl >>=? \Refl -> Just (SynthKind (substParamsKind [] (declKind (declParams decl))) (KCon l))
 synthFiniteKind sig cr g (I.TApp f a) =
     synthFiniteKind sig cr g f >>=? \(SynthKind kf df) ->
         case kf of
@@ -352,6 +364,22 @@ stepFinite sig e = case I.reduceBinder e of
     Just (I.Reduced target step) -> Just (Stepped (I.forgetE target) step)
     Nothing -> stepOf sig (I.forgetE e)
 
+-- | Take an ordinary step or remove a representational cast at a strict field.
+fieldObservation :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Observation ELit (PrimFieldReduction sig) e)
+fieldObservation _ (ELit l) = Just (Observed (Is l))
+fieldObservation _ (ECastR (ELit l) _) = Just (Reduces (Is (ELit l)) FieldDropsCast)
+fieldObservation sig e = stepOf sig e >>=? \(Stepped v st) -> Just (Reduces (Is v) (FieldReduces st))
+
+-- | Check that every strict constructor field contains a bare literal.
+fieldsReady :: foreach (ord :: List SlotTag) (es :: List Expr) -> Maybe (FieldsReady ELit ord es)
+fieldsReady ord es = case scanFields onlyLiteral ord es of
+    Just (AllReady ready) -> Just ready
+    _ -> Nothing
+  where
+    onlyLiteral :: foreach (e :: Expr) -> Maybe (Observation ELit (PrimFieldReduction []) e)
+    onlyLiteral (ELit l) = Just (Observed (Is l))
+    onlyLiteral _ = Nothing
+
 -- | Recognize the values that the step rules require inside a package.
 valueOf :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Value sig e)
 valueOf _ (EMatch _) = Just VMatch
@@ -360,7 +388,7 @@ valueOf _ (ELamR vis _ _) = Just VLamR
 valueOf _ (ETLam _ _) = Just VTLam
 valueOf _ (ECoLam _ _ _) = Just VCoLam
 valueOf _ (ECoLamR _ _ _) = Just VCoLamR
-valueOf _ (ECon _ _ _ _ _ _ _) = Just VCon
+valueOf _ (ECon _ _ _ ord _ _ es) = VCon <$> fieldsReady ord es
 valueOf _ (ELit _) = Just VLit
 valueOf sig (ECastR v rco) = castRValOf sig v rco >>=? \cv -> Just (VCastR cv)
 valueOf sig (EPack _ _ payload) = valueOf sig payload >>=? \vp -> Just (VPack vp)
@@ -376,7 +404,7 @@ castRValOf _ (ETLam _ _) _ = Just (CRVLam LVTLam)
 castRValOf _ (ECoLam _ _ _) _ = Just (CRVLam LVCoLam)
 castRValOf _ (ECoLamR _ _ _) _ = Just (CRVLam LVCoLamR)
 castRValOf sig (EPack _ _ payload) _ = valueOf sig payload >>=? \vp -> Just (CRVPack vp)
-castRValOf sig (ECon d _ _ _ _ _ _) rco = castRValSpine d rco (conEndOf (rcoRight sig rco)) Refl
+castRValOf sig (ECon d _ _ ord _ _ es) rco = fieldsReady ord es >>=? \ready -> castRValSpine d rco (conEndOf (rcoRight sig rco)) Refl ready
 castRValOf _ (EVar _) _ = Nothing
 castRValOf _ (EApp _ _) _ = Nothing
 castRValOf _ (ETApp _ _) _ = Nothing
@@ -399,10 +427,11 @@ castRValSpine ::
     forall sig j ts ord xs kos es.
     foreach (d :: Nat) (rco :: RCo) (sp :: ConSpine) ->
     sp :~: conEndOf (rcoRight sig rco) ->
+    FieldsReady ELit ord es ->
     Maybe (CastRValue sig (ECon d j ts ord xs kos es) rco)
-castRValSpine d _ (IsConSpine d' _) Refl = neqDec d d' >>=? \neq -> Just (CRVNew neq Refl)
-castRValSpine _ _ IsCastSpine Refl = Just (CRVCast Refl)
-castRValSpine _ _ NoConSpine _ = Nothing
+castRValSpine d _ (IsConSpine d' _) Refl ready = neqDec d d' >>=? \neq -> Just (CRVNew ready neq Refl)
+castRValSpine _ _ IsCastSpine Refl ready = Just (CRVCast ready Refl)
+castRValSpine _ _ NoConSpine _ _ = Nothing
 
 {- | The step of an expression, if it takes one. It needs no types; the
 checker uses it for 'CoStep'.
@@ -454,9 +483,15 @@ stepOf sig (ECast (EPack schema w payload) co) = case valueOf sig payload of
 stepOf sig (ECast (ECastR v rco) co) = case castRValOf sig v rco of
     Just crv -> Just (Stepped (ECastR v (RCoTrans rco (RCoSub co))) (SCastNomR crv))
     Nothing -> stepOf sig (ECastR v rco) >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
-stepOf sig (ECast (ECon d j ts ord xs kos es) co) = pushOf sig d j ts ord xs kos es co (conEndOf (coRight sig co)) Refl
+stepOf sig (ECast (ECon d j ts ord xs kos es) co) =
+    scanFields (fieldObservation sig) ord es >>=? \case
+        AllReady ready -> pushOf sig d j ts ord xs kos es co (conEndOf (coRight sig co)) Refl ready
+        NextField (Is fs) st -> Just (Stepped (ECast (ECon d j ts ord xs kos fs) co) (SCastCong (SConField st)))
 stepOf sig (ECast e co) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
-stepOf sig (ECastR (ECon d j _ ord xs kos es) rco) = pushROf sig d j ord xs kos es rco (conEndOf (rcoRight sig rco)) Refl
+stepOf sig (ECastR (ECon d j ts ord xs kos es) rco) =
+    scanFields (fieldObservation sig) ord es >>=? \case
+        AllReady ready -> pushROf sig d j ord xs kos es rco (conEndOf (rcoRight sig rco)) Refl ready
+        NextField (Is fs) st -> Just (Stepped (ECastR (ECon d j ts ord xs kos fs) rco) (SCastRCong (SConField st)))
 stepOf sig (ECastR (ECastR v r1) r2) = case castRValOf sig v r1 of
     Just crv -> Just (Stepped (ECastR v (RCoTrans r1 r2)) (SCastRTrans crv))
     Nothing -> stepOf sig (ECastR v r1) >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' r2) (SCastRCong st))
@@ -469,11 +504,17 @@ stepOf sig (ECaseMatch e r m u) = stepOf sig e >>=? \(Stepped e' st) -> Just (St
 stepOf _ (ECaseLit (ELit l) _ keys alts def) = Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) alts def)) SLitCase)
 stepOf _ (ECaseLit (ECastR (ELit l) _) _ keys alts def) = Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) alts def)) SLitCaseCast)
 stepOf sig (ECaseLit e r keys alts def) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseLit e' r keys alts def) (SCaseLitScrut st))
-stepOf _ (ECase (ECon _ i _ ord xs kos es) _ alts) =
-    lookupAt alts i >>=? \(Found alt la) -> Just (Stepped (applyOrd ord alt xs kos es) (SCase la))
+stepOf sig (ECase (ECon d i ts ord xs kos es) r alts) =
+    scanFields (fieldObservation sig) ord es >>=? \case
+        AllReady ready -> lookupAt alts i >>=? \(Found alt la) -> Just (Stepped (applyOrd ord alt xs kos es) (SCase ready la))
+        NextField (Is fs) st -> Just (Stepped (ECase (ECon d i ts ord xs kos fs) r alts) (SCaseScrut (SConField st)))
 stepOf sig (ECase e r alts) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECase e' r alts) (SCaseScrut st))
-stepOf _ (ECaseR _ (ECon _ j _ ord [] [] es) co _ alts) =
-    lookupAt alts j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR la))
+stepOf sig (ECaseR i e@(ECon d j ts ord [] [] es) co r alts) =
+    scanFields (fieldObservation sig) ord es >>=? \case
+        AllReady ready -> lookupAt alts j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR ready la))
+        NextField (Is fs) st ->
+            let e' = ECon d j ts ord [] [] fs
+             in Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut (SConField st)))
 stepOf sig (ECaseR i e co r alts) =
     stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
 stepOf sig (EPack schema w payload) =
@@ -487,7 +528,10 @@ stepOf _ (ELamR vis _ _) = Nothing
 stepOf _ (ETLam _ _) = Nothing
 stepOf _ (ECoLam _ _ _) = Nothing
 stepOf _ (ECoLamR _ _ _) = Nothing
-stepOf _ (ECon _ _ _ _ _ _ _) = Nothing
+stepOf sig (ECon d i ts ord xs kos es) =
+    scanFields (fieldObservation sig) ord es >>=? \case
+        AllReady _ -> Nothing
+        NextField (Is fs) st -> Just (Stepped (ECon d i ts ord xs kos fs) (SConField st))
 stepOf _ (ETy _) = Nothing
 stepOf _ (EAbsurd _ _) = Nothing
 
@@ -497,33 +541,35 @@ the computed right-endpoint spine of the coercion.
 pushOf ::
     foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (co :: Co) (sp :: ConSpine) ->
     sp :~: conEndOf (coRight sig co) ->
+    FieldsReady ELit ord es ->
     Maybe (Stepped sig (ECast (ECon d j ts ord xs kos es) co))
-pushOf _ d j _ ord xs kos es co (IsConSpine d' ts') Refl =
+pushOf _ d j _ ord xs kos es co (IsConSpine d' ts') Refl ready =
     bindDecMaybe (decEqNat d d') $ \Refl ->
         Just
             ( Stepped
                 (ECon d j ts' ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
-                (SPush Refl)
+                (SPush ready Refl)
             )
-pushOf _ d j ts ord xs kos es co IsCastSpine Refl =
-    Just (Stepped (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon Refl))
-pushOf _ _ _ _ _ _ _ _ _ NoConSpine _ = Nothing
+pushOf _ d j ts ord xs kos es co IsCastSpine Refl ready =
+    Just (Stepped (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon ready Refl))
+pushOf _ _ _ _ _ _ _ _ _ NoConSpine _ _ = Nothing
 
 -- | The push of a representational cast into a constructor.
 pushROf ::
     forall ts.
     foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (rco :: RCo) (sp :: ConSpine) ->
     sp :~: conEndOf (rcoRight sig rco) ->
+    FieldsReady ELit ord es ->
     Maybe (Stepped sig (ECastR (ECon d j ts ord xs kos es) rco))
-pushROf _ d j ord xs kos es rco (IsConSpine d' ts') Refl =
+pushROf _ d j ord xs kos es rco (IsConSpine d' ts') Refl ready =
     bindDecMaybe (decEqNat d d') $ \Refl ->
         Just
             ( Stepped
                 (ECon d j ts' ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
-                (SPushRCon Refl)
+                (SPushRCon ready Refl)
             )
-pushROf _ _ _ _ _ _ _ _ IsCastSpine _ = Nothing
-pushROf _ _ _ _ _ _ _ _ NoConSpine _ = Nothing
+pushROf _ _ _ _ _ _ _ _ IsCastSpine _ _ = Nothing
+pushROf _ _ _ _ _ _ _ _ NoConSpine _ _ = Nothing
 
 -- | A coercion with its two types.
 data CoSynth (sig :: Sig) (g :: List Entry) (co :: Co) where
@@ -554,6 +600,24 @@ coSynthFinite _ _ g (I.CoVar x) =
                 ETerm _ -> Nothing
                 ERet _ -> Nothing
                 ETypeR _ -> Nothing
+coSynthFinite sig cr g (I.CoFamily f i ts actual) =
+    lookupAt sig f >>=? \(Found decl l) -> case decl of
+        MkFamilyDecl _ _ rules ->
+            lookupAt rules i >>=? \(Found rule li) -> case rule of
+                MkFamilyRule binds ps rhs ->
+                    checkFiniteKArgs sig cr g ts binds [] >>=? \ka ->
+                        selectAt rules i (eraseTys (substParamsList (revTys (I.forgetTys ts)) (patternArgs Zero ps))) (eraseTys (revTys (I.forgetTys ts))) li >>=? \chosen ->
+                            eqTys (I.forgetTys actual) (substParamsList (revTys (I.forgetTys ts)) (patternArgs Zero ps)) >>=? \Refl -> Just (CoSynth (TFam f (substParamsList (revTys (I.forgetTys ts)) (patternArgs Zero ps))) (substParams (revTys (I.forgetTys ts)) rhs) (CFamily l li ka chosen))
+        MkDecl _ _ -> Nothing
+        MkNewDecl _ _ -> Nothing
+coSynthFinite sig cr g (I.CoFamilyCong f cs) =
+    lookupAt sig f >>=? \(Found decl l) -> case decl of
+        MkFamilyDecl ks _ _ ->
+            coArgsSynth sig cr g cs >>=? \(CoArgsSynth as bs es) ->
+                bindMaybeDep2 (checkKArgs sig cr g as ks []) (checkKArgs sig cr g bs ks []) $ \ka kb ->
+                    Just (CoSynth (TFam f as) (TFam f bs) (CFamilyCong l es ka kb))
+        MkDecl _ _ -> Nothing
+        MkNewDecl _ _ -> Nothing
 coSynthFinite sig cr g (I.CoCon d kos) =
     coArgsSynth sig cr g kos >>=? \(CoArgsSynth ts1 ts2 ks) -> Just (CoSynth (tConApp d ts1) (tConApp d ts2) (CCon ks))
 coSynthFinite sig cr g (I.CoApp c1 c2) =
@@ -597,6 +661,30 @@ coSynthFinite sig cr g (I.CoArr mf c1 c2) =
             (coSynthFinite sig cr g c1)
             (coSynthFinite sig cr g c2)
             (\(CoSynth a1 a2 d1) (CoSynth b1 b2 d2) -> Just (CoSynth (TArr (I.forgetTy mf) a1 b1) (TArr (I.forgetTy mf) a2 b2) (CArr km d1 d2)))
+coSynthFinite sig cr g (I.CoAllFunBody mf fc a b r) =
+    coSynthFinite sig cr g fc >>=? \(CoSynth m1 m2 df) ->
+        let outer = I.forgetTy mf
+            domain = I.forgetK a
+            codomain = I.forgetK b
+            body = I.forgetTy r
+            gamma = RCoSub (CoAllFunFlag outer (I.forgetCo fc) domain codomain TMatchability)
+            adjusted = instTy (shiftTy (Succ Zero) body) (TCast (TVar Zero) (shiftRCo Zero gamma))
+            left = TAll outer (KFun m1 domain codomain) body
+            right = TAll outer (KFun m2 domain codomain) adjusted
+         in bindMaybeDep2
+                (checkKind sig cr g left KType)
+                (checkKind sig cr g right KType)
+                (\kl kh -> Just (CoSynth left right (CAllFunBody df kl kh)))
+coSynthFinite sig cr g (I.CoAllIndexDom mf m dc r) =
+    coSynthFinite sig cr g dc >>=? \(CoSynth a1 a2 df) ->
+        checkFiniteKind sig cr g r KType >>=? \kr ->
+            let result = shiftTy Zero (I.forgetTy r)
+                left = TAll (I.forgetTy mf) (KFun (I.forgetTy m) (KTy a1) KType) result
+                right = TAll (I.forgetTy mf) (KFun (I.forgetTy m) (KTy a2) KType) result
+             in bindMaybeDep2
+                    (checkKind sig cr g left KType)
+                    (checkKind sig cr g right KType)
+                    (\kl kh -> Just (CoSynth left right (CAllIndexDom df kr kl kh)))
 coSynthFinite sig cr g (I.CoAllFunFlag mf fc a b r) =
     coSynthFinite sig cr g fc >>=? \(CoSynth m1 m2 df) ->
         checkFiniteKind sig cr g r KType >>=? \kr ->
@@ -765,8 +853,10 @@ findSlot (SEq (MkEqn _ rt) : _) (Succ Zero) = Just (FoundSlot rt RNom SAEqR)
 findSlot (SEqR (MkEqn _ rt) : _) (Succ Zero) = Just (FoundSlot rt RRep SAEqRRep)
 findSlot (SEq (MkEqn _ _) : slots) (Succ (Succ k)) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAEqThere sa))
 findSlot (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAEqThereRep sa))
+findSlot (SPrimField _ : _) Zero = Nothing
 findSlot (SField f : _) Zero = Just (FoundSlot f RRep SAFieldHere)
 findSlot (SField _ : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAFieldThere sa))
+findSlot (SPrimField _ : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAPrimThere sa))
 findSlot (SRField f : _) Zero = Just (FoundSlot f RRep SAFieldRHere)
 findSlot (SRField _ : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAFieldRThere sa))
 
@@ -822,6 +912,7 @@ fieldConSynth sig cr j k g xs kos es co dco (IsConSpine d1 ts1) Refl (IsConSpine
                                                 >>=? \(IsJust u2 eq2) ->
                                                     Just (CoSynth u1 u2 (CField dco Refl Refl ld lc sa ok eq1 eq2))
                 MkNewDecl _ _ -> Nothing
+                MkFamilyDecl _ _ _ -> Nothing
 fieldConSynth _ _ _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | The types of a nominal slot coercion extracted from a representational coercion.
@@ -872,6 +963,7 @@ fieldRConSynth sig cr j k g xs kos es rco drco (IsConSpine d1 ts1) Refl (IsConSp
                                             RRep -> Nothing
                                             RPhant -> Nothing
                 MkNewDecl _ _ -> Nothing
+                MkFamilyDecl _ _ _ -> Nothing
 fieldRConSynth _ _ _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | Left nominal endpoint decomposition of a coercion-arrow representational coercion.
@@ -1046,6 +1138,7 @@ synthFinite sig cr g (I.ECon d i ts ord xs kos es) =
                                 eqTags ord (slotOrder slots) >>=? \Refl ->
                                     Just (Synth (tConApp d (I.forgetTys ts)) (TyCon l lc ka slotsOk))
             MkNewDecl _ _ -> Nothing
+            MkFamilyDecl _ _ _ -> Nothing
 synthFinite sig cr g (I.ECaseMatch e r m u) =
     bindMaybeDep2 (checkFinite sig cr g e TMatchability) (checkRuntimeType sig cr g (I.forgetTy r)) $ \de kr ->
         bindMaybeDep2 (checkFinite sig cr g m (I.forgetTy r)) (checkFinite sig cr g u (I.forgetTy r)) $ \dm du ->
@@ -1068,6 +1161,7 @@ synthFinite sig cr g (I.ECase e r alts) =
                             checkAlts sig cr g alts cs ts (I.forgetTy r) >>=? \ok ->
                                 Just (Synth (I.forgetTy r) (TyCase de l ka kr ok))
                     MkNewDecl _ _ -> Nothing
+                    MkFamilyDecl _ _ _ -> Nothing
 synthFinite sig cr g (I.ECaseR i e co r alts) =
     synthFinite sig cr g e >>=? \(Synth te de0) ->
         conHead te de0 >>=? \(ConHead d ts de) ->
@@ -1083,6 +1177,7 @@ synthFinite sig cr g (I.ECaseR i e co r alts) =
                                             (checkAltsR sig cr g alts cs ts (I.forgetTy i) d Zero (I.forgetTy r))
                                             (\kr ok -> Just (Synth (I.forgetTy r) (TyCaseR de ki dco l ka kr ok)))
                     MkNewDecl _ _ -> Nothing
+                    MkFamilyDecl _ _ _ -> Nothing
 synthFinite sig cr g (I.ELet a e b) =
     bindMaybeDep2 (checkFiniteKind sig cr g a KType) (checkFinite sig cr g e (I.forgetTy a)) $ \ka de ->
         synthFinite sig cr (ETerm (I.forgetTy a) : g) b >>=? \(Synth r db) ->
@@ -1188,6 +1283,7 @@ wfSlots sig ps (SEqR (MkEqn l rt) : slots) =
         bindMaybeDep2 (checkKind sig NoRoles ps rt KType) (checkScopedTy Zero (lenCtx ps) l) $ \kr sl ->
             bindMaybeDep2 (checkScopedTy Zero (lenCtx ps) rt) (wfSlots sig ps slots) $ \sr ws ->
                 Just (WfSlotsEqR kl kr sl sr ws)
+wfSlots sig ps (SPrimField _ : slots) = wfSlots sig ps slots >>=? \ws -> Just (WfSlotsPrim ws)
 wfSlots sig ps (SField f : slots) =
     bindMaybeDep2 (checkKind sig NoRoles ps f KType) (checkScopedTy Zero (lenCtx ps) f) $ \k sc ->
         wfSlots sig ps slots >>=? \ws ->
@@ -1232,6 +1328,8 @@ checkFiniteSlots sig cr g (SEqR (MkEqn l rt) : slots) xs (arg : kos) es env = ca
                     checkFiniteSlots sig cr g slots xs kos es env >>=? \rest ->
                         Just (SlotsEqR dk rest)
     _ -> Nothing
+checkFiniteSlots sig cr g (SPrimField p : slots) xs kos (e : es) env =
+    bindMaybeDep2 (checkFinite sig cr g e (TPrim p)) (checkFiniteSlots sig cr g slots xs kos es env) (\de rest -> Just (SlotsPrim de rest))
 checkFiniteSlots sig cr g (SField f : slots) xs kos (e : es) env =
     bindMaybeDep2
         (checkFinite sig cr g e (substParams env f))
@@ -1261,6 +1359,7 @@ tyHeadOf (TPro _ _ _ _) = Just (TyHeadOf 5 THPro)
 tyHeadOf (TApp f _) = rigidHead f >>=? \h -> Just (TyHeadOf 6 (THApp h))
 tyHeadOf (TExists _ _ _) = Just (TyHeadOf 7 THExists)
 tyHeadOf TMatchability = Just (TyHeadOf 9 THMatchability)
+tyHeadOf (TFam _ _) = Nothing
 tyHeadOf (TVar _) = Nothing
 tyHeadOf (TCast _ _) = Nothing
 tyHeadOf (TTm _) = Nothing
@@ -1295,10 +1394,23 @@ wfDecls sig (decl : ds) = case decl of
     MkDecl ks cs ->
         bindMaybeDep2 (wfKinds sig [] ks) (wfCons sig ks cs) $ \wks wc ->
             wfDecls sig ds >>=? \wd -> Just (WfDeclsCons wks wc wd)
+    MkFamilyDecl ks mode rules ->
+        isTrue (consistentRules mode rules) Refl >>=? \disjoint ->
+            bindMaybeDep2 (wfKinds sig [] ks) (wfFamilyRules sig ks rules) $ \wk wr ->
+                wfDecls sig ds >>=? \wd -> Just (WfDeclsFamily wk disjoint wr wd)
     MkNewDecl ks rep ->
         bindMaybeDep2 (wfKinds sig [] ks) (checkKind sig NoRoles (paramCtx ks) rep KType) $ \wks krep ->
             bindMaybeDep2 (checkScopedTy Zero (lenCtx (paramCtx ks)) rep) (wfDecls sig ds) $ \sc wd ->
                 Just (WfDeclsNew (WfNew wks krep sc) wd)
+
+-- | Check each branch under its own ordinary type telescope.
+wfFamilyRules :: foreach (sig :: Sig) (ks :: List Kind) (rules :: List FamilyRule) -> Maybe (WfFamilyRules sig ks rules)
+wfFamilyRules _ _ [] = Just WfRulesNil
+wfFamilyRules sig ks (MkFamilyRule binds ps rhs : rs) =
+    bindDecMaybe (decEqNat (nextVar Zero ps) (lenCtx (paramCtx binds))) $ \arity ->
+        bindMaybeDep2 (wfKinds sig [] binds) (checkKArgs sig NoRoles (paramCtx binds) (patternArgs Zero ps) ks []) $ \wb lhs ->
+            bindMaybeDep2 (checkKind sig NoRoles (paramCtx binds) rhs KType) (checkScopedTy Zero (lenCtx (paramCtx binds)) rhs) $ \kr sc ->
+                wfFamilyRules sig ks rs >>=? \rest -> Just (WfRulesCons wb arity lhs kr sc rest)
 
 -- | Check that a signature is well formed.
 wfSig :: foreach (sig :: Sig) -> Maybe (WfSig sig)
@@ -1350,6 +1462,7 @@ rcoSynthFinite sig cr g (I.RCoNew d ts) =
                 checkFiniteKArgs sig cr g ts ks [] >>=? \kargs ->
                     Just (RCoSynth (tConApp d (I.forgetTys ts)) (substParams (revTys (I.forgetTys ts)) rep) (RCNew ld kargs))
             MkDecl _ _ -> Nothing
+            MkFamilyDecl _ _ _ -> Nothing
 rcoSynthFinite sig cr g (I.RCoArr mf r1 r2) =
     checkFiniteKind sig cr g mf (KTy TMatchability) >>=? \km ->
         bindMaybeDep2
@@ -1610,6 +1723,7 @@ rcoFieldConSynth sig cr j k g xs kos es rco drco (IsConSpine d1 ts1) Refl (IsCon
                                                     >>=? \(IsJust u2 eq2) ->
                                                         Just (RCoSynth u1 u2 (RCField drco Refl Refl ld lc slK sa ok eq1 eq2))
                 MkNewDecl _ _ -> Nothing
+                MkFamilyDecl _ _ _ -> Nothing
 rcoFieldConSynth _ _ _ _ _ _ _ _ _ _ _ _ _ _ = Nothing
 
 -- | A closed representational coercion with its least role table and endpoints.

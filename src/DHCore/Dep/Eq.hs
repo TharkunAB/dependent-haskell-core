@@ -61,6 +61,7 @@ eqTag TagTyK TagTyK = Just Refl
 eqTag TagTyArr TagTyArr = Just Refl
 eqTag TagCo TagCo = Just Refl
 eqTag TagTm TagTm = Just Refl
+eqTag TagPrim TagPrim = Just Refl
 eqTag TagRet TagRet = Just Refl
 eqTag _ _ = Nothing
 
@@ -143,6 +144,11 @@ eqTy (TCoArrR a0 a1 a2) (TCoArrR b0 b1 b2) = case eqTy a0 b0 of
 eqTy (TCon a0) (TCon b0) = case decEqNat a0 b0 of
     Yes Refl -> Just Refl
     No _ -> Nothing
+eqTy (TFam a0 a1) (TFam b0 b1) = case decEqNat a0 b0 of
+    Yes Refl -> case eqTys a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    No _ -> Nothing
 eqTy (TPrim a0) (TPrim b0) = case eqPrimTy a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
@@ -197,6 +203,20 @@ eqCo (CoTrans a0 a1) (CoTrans b0 b1) = case eqCo a0 b0 of
         Nothing -> Nothing
     Nothing -> Nothing
 eqCo (CoCon a0 a1) (CoCon b0 b1) = case decEqNat a0 b0 of
+    Yes Refl -> case eqCos a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    No _ -> Nothing
+eqCo (CoFamily a0 a1 a2 a3) (CoFamily b0 b1 b2 b3) = case decEqNat a0 b0 of
+    Yes Refl -> case decEqNat a1 b1 of
+        Yes Refl -> case eqTys a2 b2 of
+            Just Refl -> case eqTys a3 b3 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        No _ -> Nothing
+    No _ -> Nothing
+eqCo (CoFamilyCong a0 a1) (CoFamilyCong b0 b1) = case decEqNat a0 b0 of
     Yes Refl -> case eqCos a1 b1 of
         Just Refl -> Just Refl
         Nothing -> Nothing
@@ -298,7 +318,27 @@ eqCo (CoArr a0 a1 a2) (CoArr b0 b1 b2) = case eqTy a0 b0 of
             Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
+eqCo (CoAllIndexDom a0 a1 a2 a3) (CoAllIndexDom b0 b1 b2 b3) = case eqTy a0 b0 of
+    Just Refl -> case eqTy a1 b1 of
+        Just Refl -> case eqCo a2 b2 of
+            Just Refl -> case eqTy a3 b3 of
+                Just Refl -> Just Refl
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqCo (CoAllFunFlag a0 a1 a2 a3 a4) (CoAllFunFlag b0 b1 b2 b3 b4) = case eqTy a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
+        Just Refl -> case eqKind a2 b2 of
+            Just Refl -> case eqKind a3 b3 of
+                Just Refl -> case eqTy a4 b4 of
+                    Just Refl -> Just Refl
+                    Nothing -> Nothing
+                Nothing -> Nothing
+            Nothing -> Nothing
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqCo (CoAllFunBody a0 a1 a2 a3 a4) (CoAllFunBody b0 b1 b2 b3 b4) = case eqTy a0 b0 of
     Just Refl -> case eqCo a1 b1 of
         Just Refl -> case eqKind a2 b2 of
             Just Refl -> case eqKind a3 b3 of
