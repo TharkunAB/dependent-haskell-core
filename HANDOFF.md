@@ -6,8 +6,17 @@ The combined kernel passed 521/521 checks at `-O0` with Core and STG lint.
 The same build passed all 12 raw Core probe groups. All 14 fixed native
 modules compiled. The importer checked 60/128 bindings and skipped 68.
 It retained every previously checked binding. The two local controls
-checked 7/9. The 57-module stock survey on the earlier 488-test checkpoint
-checked 139/455 bindings and skipped 316. Neither audit recorded a failure.
+checked 7/9. Across 57 stock compiler inputs the importer checked
+203/455, up from 139/455 on the 488-test checkpoint. It skipped 252,
+with zero failures or timeouts. That survey used the combined importer
+before the open-family mask refinement.
+
+The compiler classified 3,418/3,685 standalone bindings total (92.75%)
+in 59 kernel modules. It reported 253 unknown, 14 partial, and zero
+assumed. This excludes 74 dictionary entries. All 14 partial verdicts
+cite calls to `completeR` in the closed head-discrimination lemmas.
+The compiler reports `completeR` itself as unknown. The per-binding
+diagnostics and their source modules are in the local totality report.
 
 The finite checker covers expressions, types, kinds and both coercion roles.
 Direct binder reductions carry finite bounds. The remaining operational
@@ -19,13 +28,21 @@ The strict-field proof covers evaluation order, preservation and both
 directions of erasure. The importer distinguishes a primitive field from
 a lifted field that GHC unpacked in a constructor worker.
 
+An open family can specialize its registry to a closed object kind.
+The importer checks the claimed axiom in the full native registry.
+It then drops branches only at a rigid nominal mismatch and maps the
+authentic selected branch to its new position. Closed family order is
+preserved. The real six-equation `CatObj` client checks 1/4 bindings.
+The other three reach an unsupported `TYPE` in an eligible declaration.
+
 The public checkpoint at the start of this work is `38805e6`. The current
 changes are WIP. The 488-test checkpoint passed at both optimization
 levels. Its self-host gate and the older 441-test gate spent substantial
 time in the importer. On the older checkpoint the endpoint module checked
 66/93 and rejected all 66 mutations. The untyped module checked 68/94
 and rejected all 36 mutations. The Typing import alone did not finish in
-ten minutes. It visited the ten-member shift and substitution components.
+ten minutes. A binder trace reached the right-hand side of `substKindTRK`
+after translating the ten-member shift and substitution components.
 Scope any performance fix to the importer and keep those named successes.
 
 Use the pinned compiler and library setup below. Run `scripts/check.sh full`

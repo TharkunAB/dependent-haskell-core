@@ -13,11 +13,14 @@ import Data.Kind (Constraint, Type)
 import Data.Proxy (Proxy)
 import Data.Type.Equality ((:~:) (Refl))
 
+data BoolObj (a :: Bool) (b :: Bool) = BoolObj
+
 data HaskObj (a :: Type) (b :: Type) = HaskObj
 data Opp (hom :: k -> k -> Type) (a :: k) (b :: k) = Opp (hom b a)
 data Dict (c :: Constraint) where Dict :: (c) => Dict c
 
 type family CatObj (hom :: k -> k -> Type) (a :: k) :: Constraint
+type instance CatObj BoolObj a = ()
 type instance CatObj HaskObj a = ()
 type instance CatObj (Opp hom) a = CatObj hom a
 

@@ -4,16 +4,16 @@ module RawFamily (main) where
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.DepImport.Family
-import Data.List (find)
+import Data.List (elemIndex, find)
 import FamilyConformance (checkFamilyKernel)
 import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Types (boolTy, maybeTyCon)
+import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, maybeTyCon)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (mkReflCo)
 import GHC.Core.Coercion.Axiom
 import qualified GHC.Core.TyCo.Rep as R
 import GHC.Core.TyCon (FamTyConFlav (..), famTyConFlav_maybe, tyConName)
-import GHC.Core.Type (mkTyConApp, mkTyConTy)
+import GHC.Core.Type (mkTyConApp, mkTyConTy, mkTyVarTy)
 import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), gopt_set, gopt_unset)
 import GHC.Driver.Session (updOptLevel)
 import GHC.Types.Name (getOccString)
@@ -55,8 +55,26 @@ main = do
     outside "openCompatible" "open family equations have no rigid mismatch"
     pick <- named "Pick"
     whole <- mkTyConTy <$> named "Whole"
+    case uses "haskObject" of
+        [(UnbranchedAxiom ax, args)] -> do
+            use <- either fail pure (red (UnbranchedAxiom ax) args)
+            let decl = useDecl use
+                mask k = [Just k, Nothing, Nothing]
+                indices k = map fst (specializedBranches (mask k) decl)
+                original = useBranch use
+                b = coAxiomSingleBranch ax
+                forged = ax{co_ax_branches = unbranched b{cab_rhs = whole}}
+            require "genuine axiom shifts after a rigid kind omission" (length (familyBranches decl) == 3 && length (indices liftedTypeKind) == 2 && maybe False (< original) (elemIndex original (indices liftedTypeKind)))
+            require "family-headed mask cannot exclude an equation" (length (indices (mkTyConApp pick [boolTy])) == 3)
+            case coAxBranchTyVars b of
+                v : _ -> require "open mask cannot exclude an equation" (length (indices (mkTyVarTy v)) == 3)
+                [] -> fail "expected an open branch variable"
+            reject "forged selected open RHS" "family endpoints disagree with the registered declaration" (red (UnbranchedAxiom forged) args)
+        _ -> fail "expected one native open axiom for HaskObj"
     case famTyConFlav_maybe pick of
         Just (ClosedTypeFamilyTyCon (CTF (Just ax))) -> do
+            decl <- either fail pure (lookupFamily env pick)
+            require "closed family keeps its full branch order" (map fst (specializedBranches [Just liftedTypeKind] decl) == [0, 1])
             let rule = BranchedAxiom ax 1
                 maybeBool = mkTyConApp maybeTyCon [boolTy]
                 args = [mkReflCo Nominal maybeBool]
@@ -73,7 +91,7 @@ main = do
             reject "missing earlier equation" "family instantiation arity or role mismatch" (red (BranchedAxiom truncated 0) args)
         _ -> fail "expected a closed family declaration for Pick"
     checkFamilyKernel
-    putStrLn "PASS 5 native family applications, 2 conservative boundaries, 8 forged applications rejected"
+    putStrLn "PASS 5 native family applications, 2 conservative boundaries, 9 forged applications rejected, open kind mask and authentic branch remap"
 
 -- | These cast and application forms occur in the small source fixture.
 exprAxioms :: Core.CoreExpr -> [(CoAxiomRule, [R.Coercion])]

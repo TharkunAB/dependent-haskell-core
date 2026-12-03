@@ -957,7 +957,7 @@ trDeclMasked tc mask
             mode = case Fam.familyFlavour decl of Fam.OpenFamily -> OpenEquations; Fam.ClosedFamily -> ClosedEquations
         unless (isLiftedTypeKind (TySubst.substTy (maskSubst mask tvs) (tyConResKind tc))) (failM "family result requires a lifted representation")
         (ks, _) <- trParamKinds (maskSubst mask tvs) (unmasked mask tvs)
-        rules <- mapM (fmap snd . trFamilyRule mask . snd) (Fam.familyBranches decl)
+        rules <- mapM (fmap snd . trFamilyRule mask . snd . snd) (Fam.specializedBranches mask decl)
         unless (consistentRules mode rules) (failM "family equations overlap after kind specialization")
         pure (MkFamilyDecl ks mode rules)
     | isBoxedEqTyCon tc = case mask of
@@ -1508,10 +1508,10 @@ trRegisteredAxiom env rule cos = do
     let decl = Fam.useDecl use
         tc = Fam.familyTyCon decl
         mask = maskOf tc (Fam.useLhs use)
-        i = Fam.useBranch use
-    b <- case drop i (Fam.familyBranches decl) of
-        (_, b) : _ -> pure b
-        [] -> failM "missing canonical family branch"
+        branches = Fam.specializedBranches mask decl
+    (i, b) <- case [(j, branch) | (j, (sourceIndex, (_, branch))) <- zip [0 ..] branches, sourceIndex == Fam.useBranch use] of
+        [(j, branch)] -> pure (j, branch)
+        _ -> failM "canonical family branch is absent at this kind specialization"
     f <- tyConIndexMasked tc mask
     (vars, _) <- trFamilyRule mask b
     let inst = zip (coAxBranchTyVars b) (Fam.useArguments use)

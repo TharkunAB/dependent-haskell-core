@@ -1019,8 +1019,10 @@ constructor slots, scoped class selectors, selected nonreflexive forall
 coercions, and saturated promoted GADT constructors. The family checker
 admits saturated nominal equations whose earlier branches have a rigid
 mismatch. It treats families as non-injective. The remaining cases include
-compatible overlaps, multiple object-kind instantiations of a family,
-heterogeneous constructor equations and signed numeric evidence.
+compatible overlaps, eligible family equations at an unsupported runtime
+representation, heterogeneous constructor equations and signed numeric
+evidence. The importer can specialize an open registry at a closed object
+kind. It preserves the identity of each selected compiler axiom.
 The primitive fragment includes machine words, IEEE literals and strict
 primitive constructor fields. Open runtime representations, general
 multiplicities, unpacked lifted fields, and the remaining pure primops

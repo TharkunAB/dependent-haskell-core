@@ -8,6 +8,7 @@ module DHCore.DepImport.Family (
     FamilyFlavour (..),
     FamilyUse (..),
     lookupFamily,
+    specializedBranches,
     decodeFamily,
 ) where
 
@@ -20,15 +21,17 @@ import GHC.Core.Coercion (coercionLKind, coercionRole, isReflCo)
 import GHC.Core.Coercion.Axiom
 import GHC.Core.FamInstEnv (famInstAxiom, famInstEnvElts)
 import GHC.Core.TyCo.Compare (eqType, eqTypes)
+import GHC.Core.TyCo.FVs (tyCoVarsOfType)
 import GHC.Core.TyCo.Rep (Coercion, Type)
 import qualified GHC.Core.TyCo.Subst as Subst
-import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isPromotedDataCon, tyConArity, tyConName)
+import GHC.Core.TyCon (FamTyConFlav (..), TyCon, famTyConFlav_maybe, isAlgTyCon, isPrimTyCon, isPromotedDataCon, tyConArity, tyConName)
 import GHC.Core.Type (coreFullView, isLiftedTypeKind, splitTyConApp_maybe, typeKind)
 import GHC.Driver.Env (HscEnv, hscEPS, hsc_HPT)
 import GHC.Types.Id (sourceTableId_maybe)
 import GHC.Types.Name (Name, stableNameCmp)
 import GHC.Types.TypeEnv (TypeEnv, typeEnvCoAxioms, typeEnvIds, typeEnvTyCons)
 import GHC.Types.Var (tyVarKind)
+import GHC.Types.Var.Set (isEmptyVarSet)
 import GHC.Unit.External (eps_PTE, eps_fam_inst_env)
 import GHC.Unit.Home.ModInfo (hm_details)
 import GHC.Unit.Home.PackageTable (concatHpt)
@@ -114,13 +117,36 @@ lookupFamily (FamilyEnv types open source) claimed = do
 
 -- | Certify a mismatch at a generative nominal constructor position.
 rigidMismatch :: Type -> Type -> Bool
-rigidMismatch l r = case (headArgs l, headArgs r) of
-    (Just (a, as), Just (b, bs)) -> a /= b || or (zipWith rigidMismatch as bs)
+rigidMismatch = rigidMismatchBy (\tc -> isAlgTyCon tc || isPromotedDataCon tc)
+
+-- | Rigid nominal constructors are injective in each argument.
+rigidMismatchBy :: (TyCon -> Bool) -> Type -> Type -> Bool
+rigidMismatchBy rigid l r = case (headArgs l, headArgs r) of
+    (Just (a, as), Just (b, bs)) -> a /= b || or (zipWith (rigidMismatchBy rigid) as bs)
     _ -> False
   where
     headArgs t = do
         h@(tc, _) <- splitTyConApp_maybe (coreFullView t)
-        if isAlgTyCon tc || isPromotedDataCon tc then Just h else Nothing
+        if rigid tc then Just h else Nothing
+
+{- Note [Open family kind specialization]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A closed mask fixes the object kind of the kernel family. Keep the
+original registry index beside each retained branch. Only a mismatch
+between rigid nominal constructors can exclude an open equation.
+A type variable or a family application supplies no mismatch.
+-}
+specializedBranches :: [Maybe Type] -> FamilyDecl -> [(Int, (Name, CoAxBranch))]
+specializedBranches mask decl =
+    [ entry
+    | entry@(_, (_, b)) <- zip [0 ..] (familyBranches decl)
+    , familyFlavour decl == ClosedFamily || not (omits (coAxBranchLHS b))
+    ]
+  where
+    omits lhs = length lhs == length mask && or (zipWith apart mask lhs)
+    apart (Just k) pat = isEmptyVarSet (tyCoVarsOfType k) && rigidMismatchBy rigid k pat
+    apart Nothing _ = False
+    rigid tc = isAlgTyCon tc || isPromotedDataCon tc || isPrimTyCon tc
 
 -- | Decode a branch without using the axiom application's cached incompatibility list.
 decodeFamily :: FamilyEnv -> CoAxiomRule -> [Coercion] -> Either String FamilyUse
