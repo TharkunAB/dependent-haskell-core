@@ -968,6 +968,7 @@ two incremental slices:
     can return a constructor whose field mentions the payload even if the
     package diverges. A rule that evaluates the scrutinee first fails the
     existing `eraseStepW` and `reflectStep` theorems for this case.
+  * The closed transport theorem for the scoped forall premise returns a target witness, a typed payload at the instantiated target schema, and equality of runtime erasures. Recover this view for arbitrary existential coercions, including a newtype around the existential itself, before adding general lexical opening.
   * Cover the two binder flags and both coercion roles with real Core.
     `Data.Exists.Dependent` reexports the package operations. The
     definitions of `withExists`, `mapExists`, and `uncurryExists` live in
@@ -997,6 +998,20 @@ two incremental slices:
 * **Slice 9e: Levity/multiplicity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), arrow multiplicities, unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, pure `PrimOp` rules).
   * Non-phantom `UnivCo` (`unsafeCoerce#`, plugin/hole coercions) and impure `IO`/FFI primops remain permanently outside the sound kernel by design.
+
+## After slices 8 and 9
+
+Run a second proof cleanup after both slices pass their gates. Consolidate
+repeated binder traversal and inversion lemmas against the completed rules.
+Keep GHC-specific binder decoding in the importer. Check the generated
+proofs, both erasure simulations and the producer coverage again.
+
+Integrate the `system-de` branch after these slices. Its logical and
+programmatic modes constrain arguments of ordinary, retained and erased
+binders. Termination mode, matchability, visibility and multiplicity are
+separate properties. Extend the judgments that check logical arguments
+and the binder-specific proofs there. Keep the current slices on their
+pinned compiler.
 
 ## Compiler limitations that shape the design
 

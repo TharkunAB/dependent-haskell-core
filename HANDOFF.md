@@ -1,9 +1,9 @@
 # Handoff (2026-12-03)
 
-## Verified visible package opening and rigid application projection
+## Verified scoped package transport and rigid application projection
 
 Compiler `85da58eb0a` and dependent-libraries `bf6f7f5` passed the
-full gate. Both optimization levels passed 348/348 kernel checks with
+full gate. Both optimization levels passed 351/351 kernel checks with
 Core and STG lint. The six closed compile-time propositions passed.
 Self-hosting checked 1,667 bindings across 107 runs of 81 modules and
 rejected all 1,428 mutations. All 11 negative controls passed. The
@@ -31,6 +31,13 @@ head to conclude apartness from an application's outer constructor.
 The controls retain projections through concrete datatypes and reject
 false argument or function equalities under abstract heads.
 
+The universal premise of existential congruence now transports a closed
+witness and its suspended payload to the target schema. The tests force
+the result's kinding and typing derivations, compare its runtime erasure,
+and evaluate the payload. They cover equal lifted kinds and distinct
+index and function kinds. The latter cases construct the universal
+premise through a parameterized newtype.
+
 The single-step erasure proof, preservation inversion, and reflection
 lemmas now live in separate modules. `DHCore.Dep.Reflect` has the
 reflection and weakening equations shared by erasure and step proofs.
@@ -46,7 +53,7 @@ in `scripts/ghc.sh`. The previous compatible cache can still serve other
 builds.
 
 ```sh
-export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/match"
+export DHCORE_BUILD_DIR="$PWD/_build/wave19-85da58eb0a/scoped"
 export DHCORE_PACKAGE_DB="$PWD/_build/wave19-85da58eb0a/cabal/packagedb/ghc-10.1.20261115.1"
 scripts/check.sh full
 repros/check-repros.sh
@@ -54,10 +61,11 @@ repros/check-repros.sh
 
 ### Next proof and importer work
 
-1. General opening must handle a continuation that returns a lambda or
-   constructor containing the payload of a divergent package. It must
-   also preserve lexical witness scope through casts and keep the forward
-   and converse erasure theorems.
+1. Extend transport to an arbitrary closed representational coercion
+   between existential types. In particular, derive payload transport
+   when a parameterized newtype wraps the existential itself. General
+   opening must keep its private witness scoped and preserve the
+   forward and converse erasure simulations for each demanded occurrence.
 2. Preserve actual matchability and admit abstract heads with checked
    matchable kinds. Continue with 8d-prim, 8e, 8f, and slice 9 in plan order.
 
@@ -112,6 +120,10 @@ Recent verified highlights:
    - `9c`: Open and closed type/constraint families (`AxiomCo` with decidable consistency check in `WfSig`; unlocks `CatObj` in `Data.Category.Functor.Dependent` / `Data.Category.Monad.Dependent`).
    - `9d`: General kind polymorphism (`KVar`, lifting `Type`-only monomorphisation), unsaturated/curried and non-vanilla promoted constructors, `ClassAppTy` and scoped `DepDictTy` evidence.
    - `9e`: Levity/multiplicity polymorphism (`RuntimeRep`, arrow multiplicities), unboxed tuples/sums, and remaining pure primitives (`Word#`, `Double#`, `Float#`, `Addr#`, pure `PrimOp`s). Non-phantom `UnivCo` and impure `IO`/FFI primops stay outside the sound kernel by design.
+
+After slices 8 and 9 pass their producer and proof gates, run a second
+proof cleanup before integrating the System DE branch. See the roadmap
+in PLAN.md.
 
 ## How to run
 

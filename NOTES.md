@@ -22,6 +22,14 @@ consistency proof retains the witness under a lambda and takes one
 parallel beta step. Both proofs apply when the payload is a closure
 that captures a variable from the outer context.
 
+For the universal premise of existential congruence, the witness at
+the source kind is available. At equal kinds, instantiate the forward
+coercion with that witness. At different index or function kinds, first
+reverse the universal coercion, then instantiate it and reverse the
+payload coercion. Its source is now the original payload type. The
+resulting payload has the same runtime erasure by reflexivity.
+`DHCore.Dep.Preserve.Package` states this boundary.
+
 At `-O2`, inlining a flag-tag helper can suppress the source equation of
 its caller. In `repros/OptimizedFlagEquations`, the provider still exports
 the helper equation but loses the list-producing caller equation. The

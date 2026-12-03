@@ -6,15 +6,16 @@ expressions (@tag (double n)@, slice 1b).
 -}
 module DepTests (depTests) where
 
-import DHCore.Dep.Check (Checked (..), RCoChecked (..), checkClosed, checkRCoClosed, wfSig)
+import DHCore.Dep.Check (Checked (..), RCoChecked (..), check, checkClosed, checkKind, checkRCoClosed, checkRolesOf, wfSig)
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.EraseThm (ReflectSteps (..), eraseSteps, eraseTerm, evalRTerm, reflectSteps)
-import DHCore.Dep.Force (derivSize, rcoSize, rolesOkSize, wfSigSize)
+import DHCore.Dep.Force (derivSize, kindSize, rcoSize, rolesOkSize, wfSigSize)
+import DHCore.Dep.Preserve.Package (PackageView (..), transportScoped)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax
-import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Role (..), RoleTable, Sig, Slot (..))
+import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Is (..), Role (..), RoleTable, Sig, Slot (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -1886,6 +1887,45 @@ openClosureE =
 closureE :: Expr
 closureE = ELam (TArr boolTy boolTy) (EApp (EVar n0) trueE)
 
+-- | Transport and evaluate a suspended payload using the universal premise.
+scopedTransportTests :: IO [Bool]
+scopedTransportTests =
+    sequence
+        [ run "equal Type kinds unwrap Age" sigTag (RCoAll KType (RCoNew n7 [])) boolTy (mkAgeE zeroE) KType boolTy natTy zeroE
+        , run "index kind changes from Tag (id Z) to Tag Z" (signature KTy) co indexWitness trueE (KTy (tagTy proZ)) indexCast boolTy trueE
+        , run "function domain changes from Tag (id Z) to Tag Z" (signature domain) co (TCon n13) falseE (domain (tagTy proZ)) (TCast (TCon n13) (RCoSym co)) boolTy falseE
+        ]
+  where
+    call = EApp idE zeroE
+    computed = TTm call
+    domain t = kArr (KTy t) KType
+    signature binder = sigTag ++ [MkNewDecl [natK] (TAll (binder (tagTy (TVar n0))) boolTy), MkDecl [KTy (tagTy computed)] []]
+    co = RCoTrans (RCoSym (RCoNew n12 [computed])) (RCoTrans (RCoCon n12 [RANom (CoStep call zeroE)]) (RCoNew n12 [proZ]))
+    indexWitness = reflect (mkTag computed trueE)
+    indexCast = TTm (ECast (unreflect indexWitness) (CoSym (CoAllDom (RCoSym co))))
+    run :: String -> Sig -> RCo -> Ty -> Expr -> Kind -> Ty -> Ty -> Expr -> IO Bool
+    run label sig scoped w e expectedKind expectedWitness expectedType expectedValue = do
+        let result = case checkRCoClosed sig scoped of
+                Just (RCoChecked ws _ _ (TAll k1 b1) (TAll k2 b2) dc) ->
+                    let cr = checkRolesOf sig ws
+                     in case (checkKind sig cr [] (TAll k2 b2) KType, checkKind sig cr [] w k1, check sig cr [] e (instTy b1 w)) of
+                            (Just kb, Just kw, Just de) -> case transportScoped sig k1 k2 b2 scoped w e ws dc kb kw de of
+                                PackageView (Is w2) (Is e2) kw2 de2 Refl
+                                    | k2 /= expectedKind || w2 /= expectedWitness -> Left ("unexpected witness " ++ show (w2, k2))
+                                    | instTy b2 w2 /= expectedType || kindSize kw2 <= 0 || derivSize de2 <= 0 -> Left "incorrect payload type or missing derivation"
+                                    | eraseTerm e2 /= eraseTerm e -> Left "payload erasure changed"
+                                    | otherwise -> case checkRCoClosed sig (RCoExists ExplicitExists scoped) of
+                                        Just (RCoChecked _ _ _ l r proof)
+                                            | l == TExists ExplicitExists k1 b1 && r == TExists ExplicitExists k2 b2 && rcoSize proof > 0 ->
+                                                case evalClosed sig e2 of
+                                                    Right (v, t, _, _) | v == expectedValue && t == expectedType -> Right ()
+                                                    other -> Left ("unexpected payload evaluation " ++ show other)
+                                        _ -> Left "the enclosing existential congruence failed"
+                            _ -> Left "the source witness, source payload or target schema failed"
+                _ -> Left "the universal transport premise failed"
+        putStrLn ((either (const "FAIL ") (const "PASS ") result) ++ "dep scoped transport: " ++ label ++ either (": " ++) (const "") result)
+        pure (either (const False) (const True) result)
+
 -- | Formation and elimination boundaries of erased existential types.
 existsTyTests :: [TyTest]
 existsTyTests =
@@ -2181,6 +2221,7 @@ runRCoTest = runRCoSigTest sigTag
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
+    transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
     sg <- mapM runSigTest (sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests)
@@ -2236,4 +2277,4 @@ depTests = do
             , ("rep push into higher-kinded existential (TagTyArr) erases to 0 steps", pushRepHKExE)
             ]
     ez8c <- mapM (runEraseZeroSigTest sigSlice8c) slice8cEraseZeroTests
-    pure (ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)
+    pure (transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)
