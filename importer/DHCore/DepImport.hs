@@ -22,7 +22,7 @@ import Control.Monad (foldM, forM, forM_, unless, when, zipWithM)
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules)
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
-import DHCore.Dep.Fresh (freshDecEs)
+import DHCore.Dep.Fresh (freshFlagEs)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..))
 import DHCore.Dep.PrimCase (validKeys)
@@ -289,7 +289,7 @@ data Bnd
     | BAnon
     | BDef Id Core.CoreExpr Bool
     | BGroup Int [(Id, Ty)]
-    | BDefGroup Id Int [(Id, Ty)] [(Id, Core.CoreExpr)] Int
+    | BDefGroup Id Int [(Id, Ty)] [(Id, Core.CoreExpr)] Int (Maybe Expr)
 
 -- | The de Bruijn index of a binder.
 indexOf :: Var -> [Bnd] -> Maybe Int
@@ -301,7 +301,7 @@ indexOf v = findIndex is
     is (BUnitJoin w) = w == v
     is (BDef w _ _) = w == v
     is (BGroup _ members) = any ((== v) . fst) members
-    is (BDefGroup w _ _ _ _) = w == v
+    is (BDefGroup w _ _ _ _ _) = w == v
     is BAnon = False
 
 {- | The binder of a variable, the first in scope. See Note [Functions with
@@ -340,7 +340,9 @@ source table, or an imported unfolding from 'ExtEnv'.
 varRef :: [Bnd] -> Var -> M Expr
 varRef env v = case bndOf v env of
     Just (_, BDef f rhs isRec) -> inlineDef env f rhs isRec
-    Just (_, BDefGroup _ d members pairs j) -> inlineGroup env d members pairs j
+    Just (_, BDefGroup _ d members pairs j cached) -> case cached of
+        Just table -> pure (projectGroup table (map snd members) j)
+        Nothing -> inlineGroup env d members pairs j
     Just (i, BGroup _ members) -> case elemIndex v (map fst members) of
         Just j -> pure (groupProj i (map snd members) j)
         Nothing -> failM ("importer bug: missing member in group binder: " ++ pp v)
@@ -434,6 +436,18 @@ tableDependencies st owner env rhs = Map.elems (visit bound Map.empty (exprAllVa
 sharedMethod :: Module -> [Bnd] -> Ty -> (Id, Core.CoreExpr) -> M Expr
 sharedMethod owner env declared (method, rhs) = do
     deps <- M (\st -> Right (tableDependencies st owner env rhs, st))
+    bindTables deps env declared (method, rhs)
+
+-- | Share closed local tables at value occurrences in a recursive method.
+sharedLocalMethod :: [Bnd] -> Ty -> (Id, Core.CoreExpr) -> M Expr
+sharedLocalMethod env ty method@(_, rhs) = bindTables (Map.elems deps) env ty method
+  where
+    names = Set.fromList (exprAllVarNames rhs)
+    deps = Map.fromList [(d, (d, members, table)) | BDefGroup f d members _ _ (Just table) <- env, idName f `Set.member` names]
+
+-- | Substitute a table binder only when its method keeps its declared type.
+bindTables :: [(Int, [(Id, Ty)], Expr)] -> [Bnd] -> Ty -> (Id, Core.CoreExpr) -> M Expr
+bindTables deps env declared (method, rhs) =
     case deps of
         [] -> trExpr env rhs
         _ -> do
@@ -823,7 +837,7 @@ sourceFun env tc = do
         cand _ (BPrimVar _) = []
         cand _ (BUnitJoin _) = []
         cand p (BDef v _ _) = [v | p v]
-        cand p (BDefGroup v _ _ _ _) = [v | p v]
+        cand p (BDefGroup v _ _ _ _ _) = [v | p v]
         cand p (BGroup _ members) = [v | (v, _) <- members, p v]
         cand _ BAnon = []
         cand _ (BPackage _) = []
@@ -897,7 +911,7 @@ scopedSelector env sel insts dictTy operand kind = do
     actual <- case bndOf dict env of
         Just (_, BVar v) -> pure v
         Just (_, BDef v _ _) -> pure v
-        Just (_, BDefGroup v _ _ _ _) -> pure v
+        Just (_, BDefGroup v _ _ _ _ _) -> pure v
         Just (_, BGroup _ members) | Just (v, _) <- find ((== dict) . fst) members -> pure v
         _ -> failM "free scoped class dictionary"
     unless (isNativeClassDictionaryId actual && varType actual `eqType` varType dict) $
@@ -1598,7 +1612,7 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 = do
     mf <- sourceFun env tc
     f <- maybe (failM "not a source-table function") pure mf
     (d, members) <- case bndOf f env of
-        Just (_, BDefGroup _ d members _ _) -> pure (d, members)
+        Just (_, BDefGroup _ d members _ _ _) -> pure (d, members)
         _ -> do
             group <- M $ \st ->
                 Right
@@ -2333,7 +2347,7 @@ trExpr env expr = case expr of
                         found <- tryM $ do
                             let inner = BVar p2 : BVar w2 : BVar payload : BVar witness : env
                                 dropAt n es
-                                    | isJust (freshDecEs n es) = pure (substEs n (termRepl (ETy TMatchability)) es)
+                                    | freshFlagEs n es = pure (substEs n (termRepl (ETy TMatchability)) es)
                                     | otherwise = unsupportedOpening
                             let observed = case pkg of
                                     Core.Var root | isJust (bndOf root env) -> exactNestedRepack root witness payload w2 p2 cb alts
@@ -2369,8 +2383,8 @@ trExpr env expr = case expr of
                         matched <- trCase (BVar payload : BVar witness : env) (Core.Var payload) caseBinder result alternatives
                         case matched of
                             ELet _ (EVar Zero) (ECase (EVar Zero) _ arms)
-                                | isJust (freshDecEs Zero arms)
-                                , isJust (freshDecEs (Succ Zero) arms) ->
+                                | freshFlagEs Zero arms
+                                , freshFlagEs (Succ Zero) arms ->
                                     let dropUnused = substEs Zero (termRepl (ETy TMatchability))
                                      in EUnpackCase <$> trTy env pkgTy <*> varRef env owner <*> trTy env result <*> pure (dropUnused (dropUnused arms))
                                 | otherwise -> do
@@ -3821,7 +3835,7 @@ importGroup env (Core.Rec pairs) = do
                             d <- newDecl (MkDecl [] [MkCon (map SField tys')])
                             let groupTy = TCon (nat d)
                                 tags = map (const TagTm) tys'
-                            rhss <- mapM (trExpr (BGroup d members : env) . snd) pairs
+                            rhss <- zipWithM (sharedLocalMethod (BGroup d members : env)) tys' pairs
                             pure (d, groupTy, EFix groupTy (ECon (nat d) 0 [] tags [] [] rhss))
                         case groupRes of
                             Left err -> do
@@ -3833,9 +3847,13 @@ importGroup env (Core.Rec pairs) = do
                                         [ Binding (getOccString v) (Right ty) (Right (groupProj j tys' j))
                                         | (j, (v, ty)) <- zip [0 ..] members
                                         ]
+                                    -- A closed tuple has the same de Bruijn indices at every use site.
+                                    closedTable = case I.elaborateE Zero Zero groupE of
+                                        Just _ -> Just groupE
+                                        Nothing -> Nothing
                                     env' =
                                         foldl
-                                            (\acc (j, (v, _)) -> pushGroupMember v d members pairs j acc)
+                                            (\acc (j, (v, _)) -> pushGroupMember v d members pairs j closedTable acc)
                                             (BAnon : env)
                                             (zip [0 ..] members)
                                 pure (Binding groupName (Right groupTy) (Right groupE) : projs, env')
@@ -3852,9 +3870,9 @@ pushNoDef :: Var -> Either String Ty -> [Bnd] -> [Bnd]
 pushNoDef v (Right _) env = BVar v : env
 pushNoDef _ (Left _) env = env
 
-pushGroupMember :: Id -> Int -> [(Id, Ty)] -> [(Id, Core.CoreExpr)] -> Int -> [Bnd] -> [Bnd]
-pushGroupMember v d members pairs j env
-    | Just _ <- sourceTableId_maybe v = BDefGroup v d members pairs j : env
+pushGroupMember :: Id -> Int -> [(Id, Ty)] -> [(Id, Core.CoreExpr)] -> Int -> Maybe Expr -> [Bnd] -> [Bnd]
+pushGroupMember v d members pairs j closedTable env
+    | Just _ <- sourceTableId_maybe v = BDefGroup v d members pairs j closedTable : env
     | otherwise = BVar v : env
 
 -- | The signature so far. See Note [Axioms as reductions].
