@@ -79,7 +79,8 @@ expressions:
     via curried 'UTyApp', and other type formers are 'UNode' with a tag
     (1 for function, 2 for @forall@ with 'eraseKind', 3 for @foreach@, 4 for
     coercion function, 5 for @EAbsurd@, and 6 for kinds: 0='KType', 1='KTy',
-    2='KFun'), with 'UBind' for a bound body and 'UNom' wrapping the two
+    2='KFun'). Tag 7 is an existential. Its datum records the visibility flag.
+    Use 'UBind' for a bound body and 'UNom' around the two
     nominal sides of 'TCoArr' and the type inside 'KTy'.
 
 Erasure is independent of roles: phantom dropping and newtype unfolding
@@ -110,6 +111,7 @@ eraseTy :: Ty -> U
 eraseTy (TVar x) = UVar x
 eraseTy (TArr a b) = UNode (Succ Zero) Zero [eraseTy a, eraseTy b]
 eraseTy (TAll k b) = UNode (Succ (Succ Zero)) Zero [eraseKind k, UBind (eraseTy b)]
+eraseTy (TExists flag k b) = UNode (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))) (existsFlagTag flag) [eraseKind k, UBind (eraseTy b)]
 eraseTy (TPi a b) = UNode (Succ (Succ (Succ Zero))) Zero [eraseTy a, UBind (eraseTy b)]
 eraseTy (TCoArr t1 t2 b) = UNode (Succ (Succ (Succ (Succ Zero)))) Zero [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)]
 eraseTy (TCon d) = UNode Zero d []
@@ -244,6 +246,7 @@ eraseUnreflect (TPro _ _ _ fs) = case conArgsUOrdTagsTmTys fs of
 eraseUnreflect (TTm _) = Refl
 eraseUnreflect (TArr _ _) = Refl
 eraseUnreflect (TAll _ _) = Refl
+eraseUnreflect (TExists _ _ _) = Refl
 eraseUnreflect (TPi _ _) = Refl
 eraseUnreflect (TCoArr _ _ _) = Refl
 eraseUnreflect (TCon _) = Refl
@@ -282,6 +285,9 @@ eraseShiftTy c (TArr a b) = case eraseShiftTy c a of
     Refl -> case eraseShiftTy c b of
         Refl -> Refl
 eraseShiftTy c (TAll k b) = case eraseShiftKind c k of
+    Refl -> case eraseShiftTy (Succ c) b of
+        Refl -> Refl
+eraseShiftTy c (TExists _ k b) = case eraseShiftKind c k of
     Refl -> case eraseShiftTy (Succ c) b of
         Refl -> Refl
 eraseShiftTy c (TPi a b) = case eraseShiftTy c a of
@@ -402,6 +408,11 @@ eraseSubstTy c k0 e0 (TArr a b) = case eraseSubstTy c k0 e0 a of
     Refl -> case eraseSubstTy c k0 e0 b of
         Refl -> Refl
 eraseSubstTy c k0 e0 (TAll k b) = case shiftCohRepl Zero k0 e0 of
+    Refl -> case eraseSubstKind c k0 e0 k of
+        Refl -> case eraseSubstTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) b of
+            Refl -> case eraseShiftE Zero e0 of
+                Refl -> Refl
+eraseSubstTy c k0 e0 (TExists _ k b) = case shiftCohRepl Zero k0 e0 of
     Refl -> case eraseSubstKind c k0 e0 k of
         Refl -> case eraseSubstTy (Succ c) (shiftCo Zero k0) (shiftE Zero e0) b of
             Refl -> case eraseShiftE Zero e0 of
@@ -563,6 +574,10 @@ eraseSubstParamsD d ts (TArr a b) = case eraseSubstParamsD d ts a of
     Refl -> case eraseSubstParamsD d ts b of
         Refl -> Refl
 eraseSubstParamsD d ts (TAll k b) = case eraseSubstParamsKindD d ts k of
+    Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
+        Refl -> case eraseShiftTys Zero ts of
+            Refl -> Refl
+eraseSubstParamsD d ts (TExists _ k b) = case eraseSubstParamsKindD d ts k of
     Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
         Refl -> case eraseShiftTys Zero ts of
             Refl -> Refl

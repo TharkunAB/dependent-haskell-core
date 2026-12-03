@@ -98,6 +98,8 @@ kindWk _ _ g (TVar _) ins (KVarO l) = KVarO (lookupWk g ins l)
 kindWk sig c g (TArr a b) ins (KArr ka kb) = KArr (kindWk sig c g a ins ka) (kindWk sig c g b ins kb)
 kindWk sig c g (TAll k b) ins (KAll wk kb) =
     KAll (wfKindWk sig c g k ins wk) (kindWk sig (Succ c) (EType k : g) b (InsS ins) kb)
+kindWk sig c g (TExists _ k b) ins (KExists wk kb) =
+    KExists (wfKindWk sig c g k ins wk) (kindWk sig (Succ c) (EType k : g) b (InsS ins) kb)
 kindWk sig c g (TPi a b) ins (KPi ka kb) =
     KPi (kindWk sig c g a ins ka) (kindWk sig (Succ c) (ERet a : g) b (InsS ins) kb)
 kindWk sig c g (TCoArr t1 t2 b) ins (KCoArr k1 k2 kb) =
@@ -188,6 +190,12 @@ coWk sig c g (CoCall f kos) ins (CCall ks) = case coEndsArgs sig g kos ks of
             Refl -> CCall (coArgsWk sig c g kos ins ks)
 coWk sig c g (CoArr c1 c2) ins (CArr d1 d2) = CArr (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
 coWk sig c g (CoAll k co) ins (CAll wk d) = CAll (wfKindWk sig c g k ins wk) (coWk sig (Succ c) (EType k : g) co (InsS ins) d)
+coWk sig c g (CoExists _ scoped) ins (CExists d h1 h2) = case coEnds sig g scoped d of
+    Is2 (TAll k1 b1) (TAll k2 b2) ->
+        CExists
+            (coWk sig c g scoped ins d)
+            (kindWk sig c g (TAll k1 b1) ins h1)
+            (kindWk sig c g (TAll k2 b2) ins h2)
 coWk sig c g (CoPi a co) ins (CPi ka d) = CPi (kindWk sig c g a ins ka) (coWk sig (Succ c) (ERet a : g) co (InsS ins) d)
 coWk sig c g (CoPiD c1 c2) ins (CPiD d1 ka d2) = case coEnds sig g c1 d1 of
     Is2 a1 _ -> case coEnds sig (ERet a1 : g) c2 d2 of
@@ -294,6 +302,12 @@ rcoWk sig c g (RCoNew d ts) ins (RCNew ld ka) = case lookupVal sig ld of
                     Refl -> RCNew ld (kargsWk sig c g ts ks [] ins ka)
 rcoWk sig c g (RCoArr r1 r2) ins (RCArr d1 d2) = RCArr (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
 rcoWk sig c g (RCoAll k r) ins (RCAll wk d) = RCAll (wfKindWk sig c g k ins wk) (rcoWk sig (Succ c) (EType k : g) r (InsS ins) d)
+rcoWk sig c g (RCoExists _ scoped) ins (RCExists d h1 h2) = case rcoEnds sig g scoped d of
+    Is2 (TAll k1 b1) (TAll k2 b2) ->
+        RCExists
+            (rcoWk sig c g scoped ins d)
+            (kindWk sig c g (TAll k1 b1) ins h1)
+            (kindWk sig c g (TAll k2 b2) ins h2)
 rcoWk sig c g (RCoPi a r) ins (RCPi ka d) = RCPi (kindWk sig c g a ins ka) (rcoWk sig (Succ c) (ERet a : g) r (InsS ins) d)
 rcoWk sig c g (RCoPiD r1 r2) ins (RCPiD d1 ka d2) = case rcoEnds sig g r1 d1 of
     Is2 a1 _ -> case rcoEnds sig (ERet a1 : g) r2 d2 of
@@ -539,6 +553,7 @@ tyHeadShift THCoArr = THCoArr
 tyHeadShift THCon = THCon
 tyHeadShift THPro = THPro
 tyHeadShift THApp = THApp
+tyHeadShift THExists = THExists
 
 -- | A shift keeps two types with different heads apart.
 apartShift :: forall (c :: Nat) t1 t2. Apart t1 t2 -> Apart (shiftTy c t1) (shiftTy c t2)

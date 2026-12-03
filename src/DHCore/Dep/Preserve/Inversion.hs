@@ -181,6 +181,8 @@ coEndsOk sig g (CoArr c1 c2) nc (CArr d1 d2) = case coEndsOk sig g c1 nc d1 of
         CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoAll k co) nc (CAll _ d) = case coEndsOk sig (EType k : g) co (NCType nc) d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoExists _ scoped) nc (CExists d _ _) = case coEndsOk sig g scoped nc d of
+    CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoPi a co) nc (CPi _ d) = case coEndsOk sig (ERet a : g) co (NCRet nc) d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk sig g (CoPiD c1 c2) nc (CPiD d1 _ d2) = case coEnds sig g c1 d1 of
@@ -212,6 +214,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
                 TVar _ -> case eq2 of {}
                 TArr _ _ -> case eq2 of {}
                 TAll _ _ -> case eq2 of {}
+                TExists _ _ _ -> case eq2 of {}
                 TPi _ _ -> case eq2 of {}
                 TCoArr _ _ _ -> case eq2 of {}
                 TCast _ _ -> case eq2 of {}
@@ -220,6 +223,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
             TVar _ -> case eq1 of {}
             TArr _ _ -> case eq1 of {}
             TAll _ _ -> case eq1 of {}
+            TExists _ _ _ -> case eq1 of {}
             TPi _ _ -> case eq1 of {}
             TCoArr _ _ _ -> case eq1 of {}
             TCast _ _ -> case eq1 of {}
@@ -277,6 +281,8 @@ rcoEndsOk sig g (RCoArr r1 r2) nc (RCArr d1 d2) = case rcoEndsOk sig g r1 nc d1 
     RCoEndsOk Refl Refl -> case rcoEndsOk sig g r2 nc d2 of
         RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoAll k r) nc (RCAll _ d) = case rcoEndsOk sig (EType k : g) r (NCType nc) d of
+    RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
+rcoEndsOk sig g (RCoExists _ scoped) nc (RCExists d _ _) = case rcoEndsOk sig g scoped nc d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl
 rcoEndsOk sig g (RCoPi a r) nc (RCPi _ d) = case rcoEndsOk sig (ERet a : g) r (NCRet nc) d of
     RCoEndsOk Refl Refl -> RCoEndsOk Refl Refl

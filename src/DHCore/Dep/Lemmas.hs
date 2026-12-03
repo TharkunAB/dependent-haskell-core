@@ -97,6 +97,9 @@ substShiftTy c s (TArr a0 a1) = case substShiftTy c s a0 of
 substShiftTy c s (TAll a0 a1) = case substShiftK c s a0 of
     Refl -> case substShiftTy (Succ c) (shiftRepl Zero s) a1 of
         Refl -> Refl
+substShiftTy c s (TExists _ a1 a2) = case substShiftK c s a1 of
+    Refl -> case substShiftTy (Succ c) (shiftRepl Zero s) a2 of
+        Refl -> Refl
 substShiftTy c s (TPi a0 a1) = case substShiftTy c s a0 of
     Refl -> case substShiftTy (Succ c) (shiftRepl Zero s) a1 of
         Refl -> Refl
@@ -178,6 +181,8 @@ substShiftCo c s (CoArr a0 a1) = case substShiftCo c s a0 of
 substShiftCo c s (CoAll a0 a1) = case substShiftK c s a0 of
     Refl -> case substShiftCo (Succ c) (shiftRepl Zero s) a1 of
         Refl -> Refl
+substShiftCo c s (CoExists _ a1) = case substShiftCo c s a1 of
+    Refl -> Refl
 substShiftCo c s (CoPi a0 a1) = case substShiftTy c s a0 of
     Refl -> case substShiftCo (Succ c) (shiftRepl Zero s) a1 of
         Refl -> Refl
@@ -224,6 +229,8 @@ substShiftRCo c s (RCoArr a0 a1) = case substShiftRCo c s a0 of
 substShiftRCo c s (RCoAll a0 a1) = case substShiftK c s a0 of
     Refl -> case substShiftRCo (Succ c) (shiftRepl Zero s) a1 of
         Refl -> Refl
+substShiftRCo c s (RCoExists _ a1) = case substShiftRCo c s a1 of
+    Refl -> Refl
 substShiftRCo c s (RCoPi a0 a1) = case substShiftTy c s a0 of
     Refl -> case substShiftRCo (Succ c) (shiftRepl Zero s) a1 of
         Refl -> Refl
@@ -384,6 +391,9 @@ shiftShiftTy le (TArr a0 a1) = case shiftShiftTy le a0 of
 shiftShiftTy le (TAll a0 a1) = case shiftShiftK le a0 of
     Refl -> case shiftShiftTy (LESucc le) a1 of
         Refl -> Refl
+shiftShiftTy le (TExists _ a1 a2) = case shiftShiftK le a1 of
+    Refl -> case shiftShiftTy (LESucc le) a2 of
+        Refl -> Refl
 shiftShiftTy le (TPi a0 a1) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftTy (LESucc le) a1 of
         Refl -> Refl
@@ -472,6 +482,8 @@ shiftShiftCo le (CoArr a0 a1) = case shiftShiftCo le a0 of
 shiftShiftCo le (CoAll a0 a1) = case shiftShiftK le a0 of
     Refl -> case shiftShiftCo (LESucc le) a1 of
         Refl -> Refl
+shiftShiftCo le (CoExists _ a1) = case shiftShiftCo le a1 of
+    Refl -> Refl
 shiftShiftCo le (CoPi a0 a1) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftCo (LESucc le) a1 of
         Refl -> Refl
@@ -525,6 +537,8 @@ shiftShiftRCo le (RCoArr a0 a1) = case shiftShiftRCo le a0 of
 shiftShiftRCo le (RCoAll a0 a1) = case shiftShiftK le a0 of
     Refl -> case shiftShiftRCo (LESucc le) a1 of
         Refl -> Refl
+shiftShiftRCo le (RCoExists _ a1) = case shiftShiftRCo le a1 of
+    Refl -> Refl
 shiftShiftRCo le (RCoPi a0 a1) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftRCo (LESucc le) a1 of
         Refl -> Refl
@@ -702,6 +716,10 @@ shiftSubstTy i c le s (TAll a0 a1) = case shiftShiftRepl (LEZero :: LE Zero i) s
     Refl -> case shiftSubstK i c le s a0 of
         Refl -> case shiftSubstTy (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a1 of
             Refl -> Refl
+shiftSubstTy i c le s (TExists _ a1 a2) = case shiftShiftRepl (LEZero :: LE Zero i) s of
+    Refl -> case shiftSubstK i c le s a1 of
+        Refl -> case shiftSubstTy (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a2 of
+            Refl -> Refl
 shiftSubstTy i c le s (TPi a0 a1) = case shiftShiftRepl (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstTy i c le s a0 of
         Refl -> case shiftSubstTy (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a1 of
@@ -792,6 +810,8 @@ shiftSubstCo i c le s (CoAll a0 a1) = case shiftShiftRepl (LEZero :: LE Zero i) 
     Refl -> case shiftSubstK i c le s a0 of
         Refl -> case shiftSubstCo (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a1 of
             Refl -> Refl
+shiftSubstCo i c le s (CoExists _ a1) = case shiftSubstCo i c le s a1 of
+    Refl -> Refl
 shiftSubstCo i c le s (CoPi a0 a1) = case shiftShiftRepl (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstTy i c le s a0 of
         Refl -> case shiftSubstCo (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a1 of
@@ -848,6 +868,8 @@ shiftSubstRCo i c le s (RCoAll a0 a1) = case shiftShiftRepl (LEZero :: LE Zero i
     Refl -> case shiftSubstK i c le s a0 of
         Refl -> case shiftSubstRCo (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a1 of
             Refl -> Refl
+shiftSubstRCo i c le s (RCoExists _ a1) = case shiftSubstRCo i c le s a1 of
+    Refl -> Refl
 shiftSubstRCo i c le s (RCoPi a0 a1) = case shiftShiftRepl (LEZero :: LE Zero i) s of
     Refl -> case shiftSubstTy i c le s a0 of
         Refl -> case shiftSubstRCo (Succ i) (Succ c) (LESucc le) (shiftRepl Zero s) a1 of
@@ -1032,6 +1054,10 @@ shiftInstTy j c le t (TAll a0 a1) = case shiftShiftRepl (LEZero :: LE Zero c) t 
     Refl -> case shiftInstK j c le t a0 of
         Refl -> case shiftInstTy (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a1 of
             Refl -> Refl
+shiftInstTy j c le t (TExists _ a1 a2) = case shiftShiftRepl (LEZero :: LE Zero c) t of
+    Refl -> case shiftInstK j c le t a1 of
+        Refl -> case shiftInstTy (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a2 of
+            Refl -> Refl
 shiftInstTy j c le t (TPi a0 a1) = case shiftShiftRepl (LEZero :: LE Zero c) t of
     Refl -> case shiftInstTy j c le t a0 of
         Refl -> case shiftInstTy (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a1 of
@@ -1122,6 +1148,8 @@ shiftInstCo j c le t (CoAll a0 a1) = case shiftShiftRepl (LEZero :: LE Zero c) t
     Refl -> case shiftInstK j c le t a0 of
         Refl -> case shiftInstCo (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a1 of
             Refl -> Refl
+shiftInstCo j c le t (CoExists _ a1) = case shiftInstCo j c le t a1 of
+    Refl -> Refl
 shiftInstCo j c le t (CoPi a0 a1) = case shiftShiftRepl (LEZero :: LE Zero c) t of
     Refl -> case shiftInstTy j c le t a0 of
         Refl -> case shiftInstCo (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a1 of
@@ -1178,6 +1206,8 @@ shiftInstRCo j c le t (RCoAll a0 a1) = case shiftShiftRepl (LEZero :: LE Zero c)
     Refl -> case shiftInstK j c le t a0 of
         Refl -> case shiftInstRCo (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a1 of
             Refl -> Refl
+shiftInstRCo j c le t (RCoExists _ a1) = case shiftInstRCo j c le t a1 of
+    Refl -> Refl
 shiftInstRCo j c le t (RCoPi a0 a1) = case shiftShiftRepl (LEZero :: LE Zero c) t of
     Refl -> case shiftInstTy j c le t a0 of
         Refl -> case shiftInstRCo (Succ j) (Succ c) (LESucc le) (shiftRepl Zero t) a1 of
@@ -1364,6 +1394,11 @@ substSubstTy j c le s t (TAll a0 a1) = case shiftSubstRepl Zero c LEZero s t of
         Refl -> case substSubstK j c le s t a0 of
             Refl -> case substSubstTy (Succ j) (Succ c) (LESucc le) (shiftRepl Zero s) (shiftRepl Zero t) a1 of
                 Refl -> Refl
+substSubstTy j c le s t (TExists _ a1 a2) = case shiftSubstRepl Zero c LEZero s t of
+    Refl -> case shiftShiftRepl (LEZero :: LE Zero j) s of
+        Refl -> case substSubstK j c le s t a1 of
+            Refl -> case substSubstTy (Succ j) (Succ c) (LESucc le) (shiftRepl Zero s) (shiftRepl Zero t) a2 of
+                Refl -> Refl
 substSubstTy j c le s t (TPi a0 a1) = case shiftSubstRepl Zero c LEZero s t of
     Refl -> case shiftShiftRepl (LEZero :: LE Zero j) s of
         Refl -> case substSubstTy j c le s t a0 of
@@ -1457,6 +1492,8 @@ substSubstCo j c le s t (CoAll a0 a1) = case shiftSubstRepl Zero c LEZero s t of
         Refl -> case substSubstK j c le s t a0 of
             Refl -> case substSubstCo (Succ j) (Succ c) (LESucc le) (shiftRepl Zero s) (shiftRepl Zero t) a1 of
                 Refl -> Refl
+substSubstCo j c le s t (CoExists _ a1) = case substSubstCo j c le s t a1 of
+    Refl -> Refl
 substSubstCo j c le s t (CoPi a0 a1) = case shiftSubstRepl Zero c LEZero s t of
     Refl -> case shiftShiftRepl (LEZero :: LE Zero j) s of
         Refl -> case substSubstTy j c le s t a0 of
@@ -1516,6 +1553,8 @@ substSubstRCo j c le s t (RCoAll a0 a1) = case shiftSubstRepl Zero c LEZero s t 
         Refl -> case substSubstK j c le s t a0 of
             Refl -> case substSubstRCo (Succ j) (Succ c) (LESucc le) (shiftRepl Zero s) (shiftRepl Zero t) a1 of
                 Refl -> Refl
+substSubstRCo j c le s t (RCoExists _ a1) = case substSubstRCo j c le s t a1 of
+    Refl -> Refl
 substSubstRCo j c le s t (RCoPi a0 a1) = case shiftSubstRepl Zero c LEZero s t of
     Refl -> case shiftShiftRepl (LEZero :: LE Zero j) s of
         Refl -> case substSubstTy j c le s t a0 of

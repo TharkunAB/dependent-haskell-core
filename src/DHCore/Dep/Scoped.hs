@@ -75,6 +75,7 @@ data ScopedTy d n t where
     STyVar :: LTNat x n -> ScopedTy d n (TVar x)
     STyTArr :: ScopedTy d n a0 -> ScopedTy d n a1 -> ScopedTy d n (TArr a0 a1)
     STyTAll :: ScopedK d n a0 -> ScopedTy (Succ d) (Succ n) a1 -> ScopedTy d n (TAll a0 a1)
+    STyTExists :: ScopedK d n a1 -> ScopedTy (Succ d) (Succ n) a2 -> ScopedTy d n (TExists a0 a1 a2)
     STyTPi :: ScopedTy d n a0 -> ScopedTy (Succ d) (Succ n) a1 -> ScopedTy d n (TPi a0 a1)
     STyTCoArr :: ScopedTy d n a0 -> ScopedTy d n a1 -> ScopedTy (Succ d) (Succ n) a2 -> ScopedTy d n (TCoArr a0 a1 a2)
     STyTCon :: ScopedTy d n (TCon a0)
@@ -111,6 +112,7 @@ data ScopedCo d n t where
     SCoCoAllDom :: ScopedRCo d n a0 -> ScopedCo d n (CoAllDom a0)
     SCoCoArr :: ScopedCo d n a0 -> ScopedCo d n a1 -> ScopedCo d n (CoArr a0 a1)
     SCoCoAll :: ScopedK d n a0 -> ScopedCo (Succ d) (Succ n) a1 -> ScopedCo d n (CoAll a0 a1)
+    SCoCoExists :: ScopedCo d n a1 -> ScopedCo d n (CoExists a0 a1)
     SCoCoPi :: ScopedTy d n a0 -> ScopedCo (Succ d) (Succ n) a1 -> ScopedCo d n (CoPi a0 a1)
     SCoCoPiD :: ScopedCo d n a0 -> ScopedCo (Succ d) (Succ n) a1 -> ScopedCo d n (CoPiD a0 a1)
     SCoCoPiDom :: ScopedCo d n a0 -> ScopedCo d n (CoPiDom a0)
@@ -135,6 +137,7 @@ data ScopedRCo d n t where
     SRCoRCoNew :: ScopedTys d n a1 -> ScopedRCo d n (RCoNew a0 a1)
     SRCoRCoArr :: ScopedRCo d n a0 -> ScopedRCo d n a1 -> ScopedRCo d n (RCoArr a0 a1)
     SRCoRCoAll :: ScopedK d n a0 -> ScopedRCo (Succ d) (Succ n) a1 -> ScopedRCo d n (RCoAll a0 a1)
+    SRCoRCoExists :: ScopedRCo d n a1 -> ScopedRCo d n (RCoExists a0 a1)
     SRCoRCoPi :: ScopedTy d n a0 -> ScopedRCo (Succ d) (Succ n) a1 -> ScopedRCo d n (RCoPi a0 a1)
     SRCoRCoPiD :: ScopedRCo d n a0 -> ScopedRCo (Succ d) (Succ n) a1 -> ScopedRCo d n (RCoPiD a0 a1)
     SRCoRCoCon :: ScopedRArgs d n a1 -> ScopedRCo d n (RCoCon a0 a1)
@@ -214,6 +217,11 @@ checkScopedTy d n (TArr a0 a1) = case checkScopedTy d n a0 of
 checkScopedTy d n (TAll a0 a1) = case checkScopedK d n a0 of
     Just p0 -> case checkScopedTy (Succ d) (Succ n) a1 of
         Just p1 -> Just ((STyTAll p0) p1)
+        Nothing -> Nothing
+    Nothing -> Nothing
+checkScopedTy d n (TExists _ a1 a2) = case checkScopedK d n a1 of
+    Just p1 -> case checkScopedTy (Succ d) (Succ n) a2 of
+        Just p2 -> Just ((STyTExists p1) p2)
         Nothing -> Nothing
     Nothing -> Nothing
 checkScopedTy d n (TPi a0 a1) = case checkScopedTy d n a0 of
@@ -342,6 +350,9 @@ checkScopedCo d n (CoAll a0 a1) = case checkScopedK d n a0 of
         Just p1 -> Just ((SCoCoAll p0) p1)
         Nothing -> Nothing
     Nothing -> Nothing
+checkScopedCo d n (CoExists _ a1) = case checkScopedCo d n a1 of
+    Just p1 -> Just (SCoCoExists p1)
+    Nothing -> Nothing
 checkScopedCo d n (CoPi a0 a1) = case checkScopedTy d n a0 of
     Just p0 -> case checkScopedCo (Succ d) (Succ n) a1 of
         Just p1 -> Just ((SCoCoPi p0) p1)
@@ -409,6 +420,9 @@ checkScopedRCo d n (RCoAll a0 a1) = case checkScopedK d n a0 of
     Just p0 -> case checkScopedRCo (Succ d) (Succ n) a1 of
         Just p1 -> Just ((SRCoRCoAll p0) p1)
         Nothing -> Nothing
+    Nothing -> Nothing
+checkScopedRCo d n (RCoExists _ a1) = case checkScopedRCo d n a1 of
+    Just p1 -> Just (SRCoRCoExists p1)
     Nothing -> Nothing
 checkScopedRCo d n (RCoPi a0 a1) = case checkScopedTy d n a0 of
     Just p0 -> case checkScopedRCo (Succ d) (Succ n) a1 of
@@ -615,6 +629,7 @@ scopedTySize :: ScopedTy d n t -> Int
 scopedTySize (STyVar lt) = 1 + leSize lt
 scopedTySize (STyTArr p0 p1) = 1 + scopedTySize p0 + scopedTySize p1
 scopedTySize (STyTAll p0 p1) = 1 + scopedKSize p0 + scopedTySize p1
+scopedTySize (STyTExists p1 p2) = 1 + scopedKSize p1 + scopedTySize p2
 scopedTySize (STyTPi p0 p1) = 1 + scopedTySize p0 + scopedTySize p1
 scopedTySize (STyTCoArr p0 p1 p2) = 1 + scopedTySize p0 + scopedTySize p1 + scopedTySize p2
 scopedTySize STyTCon = 1
@@ -649,6 +664,7 @@ scopedCoSize (SCoCoCoArrR p0) = 1 + scopedRCoSize p0
 scopedCoSize (SCoCoAllDom p0) = 1 + scopedRCoSize p0
 scopedCoSize (SCoCoArr p0 p1) = 1 + scopedCoSize p0 + scopedCoSize p1
 scopedCoSize (SCoCoAll p0 p1) = 1 + scopedKSize p0 + scopedCoSize p1
+scopedCoSize (SCoCoExists p1) = 1 + scopedCoSize p1
 scopedCoSize (SCoCoPi p0 p1) = 1 + scopedTySize p0 + scopedCoSize p1
 scopedCoSize (SCoCoPiD p0 p1) = 1 + scopedCoSize p0 + scopedCoSize p1
 scopedCoSize (SCoCoPiDom p0) = 1 + scopedCoSize p0
@@ -671,6 +687,7 @@ scopedRCoSize (SRCoRCoSub p0) = 1 + scopedCoSize p0
 scopedRCoSize (SRCoRCoNew p1) = 1 + scopedTysSize p1
 scopedRCoSize (SRCoRCoArr p0 p1) = 1 + scopedRCoSize p0 + scopedRCoSize p1
 scopedRCoSize (SRCoRCoAll p0 p1) = 1 + scopedKSize p0 + scopedRCoSize p1
+scopedRCoSize (SRCoRCoExists p1) = 1 + scopedRCoSize p1
 scopedRCoSize (SRCoRCoPi p0 p1) = 1 + scopedTySize p0 + scopedRCoSize p1
 scopedRCoSize (SRCoRCoPiD p0 p1) = 1 + scopedRCoSize p0 + scopedRCoSize p1
 scopedRCoSize (SRCoRCoCon p1) = 1 + scopedRArgsSize p1

@@ -1847,6 +1847,71 @@ runRoleTest (RoleTest name sig expected) = do
     putStrLn ((if ok then "PASS " else "FAIL ") ++ "dep " ++ name ++ ": " ++ maybe "ill-formed" show actual)
     pure ok
 
+-- | Formation and elimination boundaries of erased existential types.
+existsTyTests :: [TyTest]
+existsTyTests =
+    [ TyTest "explicit existential binds a type witness" (ELam exType (EVar n0)) (Just (TArr exType exType))
+    , TyTest "implicit existential binds an index witness" (ELam exIndex (EVar n0)) (Just (TArr exIndex exIndex))
+    , TyTest "reject an existential payload of index kind" (ELam (TExists ExplicitExists natK (TVar n0)) trueE) Nothing
+    , TyTest "reject an existential with a free witness kind" (ELam (TExists ExplicitExists (KTy (TVar n0)) boolTy) trueE) Nothing
+    , TyTest "reject type application of an existential package" (ELam exType (ETApp (EVar n0) boolTy)) Nothing
+    , TyTest
+        "a universal and an existential have distinct nominal heads"
+        (ECoLam allType exType (EAbsurd natTy (CoVar n0)))
+        (Just (TCoArr allType exType natTy))
+    ]
+  where
+    exType = TExists ExplicitExists KType (TVar n0)
+    allType = TAll KType (TVar n0)
+    exIndex = TExists ImplicitExists natK (tagTy (TVar n0))
+
+-- | Forward existential congruence at both roles and its malformed premises.
+existsRCoTests :: [RCoTest]
+existsRCoTests =
+    [ RCoTest
+        "nominal existential congruence over a composite coercion"
+        (RCoSub (CoExists ExplicitExists (CoSym (CoAll KType (CoArr (CoRefl (TVar n0)) (CoCon n2 [CoStep call zeroE]))))))
+        (Just (explicit (tagTy proZ), explicit (tagTy (TTm call))))
+    , RCoTest
+        "representational existential congruence over a newtype"
+        (RCoExists ImplicitExists (RCoAll KType (RCoArr (RCoRefl (TVar n0)) (RCoNew n7 []))))
+        (Just (implicit ageTy, implicit natTy))
+    , RCoTest
+        "reject transitivity between different existential flags"
+        (RCoTrans (RCoExists ExplicitExists scoped) (RCoExists ImplicitExists scoped))
+        Nothing
+    , RCoTest "reject existential congruence without a universal premise" (RCoExists ExplicitExists (RCoRefl natTy)) Nothing
+    , RCoTest
+        "reject nominal existential congruence with an ill-kinded payload"
+        (RCoSub (CoExists ExplicitExists (CoRefl (TAll natK (TVar n0)))))
+        Nothing
+    , RCoTest
+        "reject a malformed left existential endpoint"
+        (RCoExists ExplicitExists (RCoAll KType (RCoCon n2 [RAPhant boolTy proZ])))
+        Nothing
+    , RCoTest
+        "reject a malformed right existential endpoint"
+        (RCoExists ExplicitExists (RCoAll KType (RCoCon n2 [RAPhant proZ boolTy])))
+        Nothing
+    , RCoTest
+        "reject nominal instantiation of existential evidence"
+        (RCoSub (CoInst (CoExists ExplicitExists (CoRefl (TAll KType (TVar n0)))) boolTy))
+        Nothing
+    , RCoTest
+        "reject representational instantiation of existential evidence"
+        (RCoInst (RCoExists ImplicitExists scoped) boolTy)
+        Nothing
+    , RCoTest
+        "reject universal domain projection from existential evidence"
+        (RCoSub (CoAllDom (RCoExists ExplicitExists (RCoRefl (TAll natK (tagTy (TVar n0)))))))
+        Nothing
+    ]
+  where
+    call = EApp idE zeroE
+    explicit t = TExists ExplicitExists KType (TArr (TVar n0) t)
+    implicit t = TExists ImplicitExists KType (TArr (TVar n0) t)
+    scoped = RCoRefl (TAll KType (TVar n0))
+
 -- | A representational coercion test: a name, an RCo, and its expected endpoint pair.
 data RCoTest = RCoTest String RCo (Maybe (Ty, Ty))
 
@@ -2033,10 +2098,10 @@ runRCoTest = runRCoSigTest sigTag
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    ty <- mapM runTyTest tyTests
+    ty <- mapM runTyTest (tyTests ++ existsTyTests)
     sg <- mapM runSigTest (sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests)
-    rc <- mapM runRCoTest rcoTests
+    rc <- mapM runRCoTest (rcoTests ++ existsRCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests
     rc8c <- mapM (runRCoSigTest sigSlice8c) slice8cRCoTests
     rcTyEq <-

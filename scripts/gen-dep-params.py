@@ -8,6 +8,7 @@ import importlib.util
 
 # Reuse the single source of truth CTORS/SORTS/LISTS/TYPE from gen-dep-lemmas.py.
 TYPE = {
+    'N': 'Nat', 'Tags': 'List SlotTag', 'ExistsFlag': 'ExistsFlag',
     'K': 'Kind', 'Ty': 'Ty', 'Co': 'Co', 'RCo': 'RCo', 'RArg': 'RArg', 'E': 'Expr',
     'Tys': 'List Ty', 'Cos': 'List Co', 'RArgs': 'List RArg', 'Es': 'List Expr',
 }
@@ -41,10 +42,11 @@ IFN = {
 }
 SPFX = {'K': 'SK', 'Ty': 'STy', 'Co': 'SCo', 'RCo': 'SRCo', 'RArg': 'SRArg', 'E': 'SE'}
 
+STATIC_FIELDS = ('N', 'Tags', 'ExistsFlag')
 CTORS = {
     'K': [('KType', []), ('KTy', [('Ty', 0)]), ('KFun', [('K', 0), ('K', 1)])],
     'Ty': [
-        ('TArr', [('Ty', 0), ('Ty', 0)]), ('TAll', [('K', 0), ('Ty', 1)]), ('TPi', [('Ty', 0), ('Ty', 1)]),
+        ('TArr', [('Ty', 0), ('Ty', 0)]), ('TAll', [('K', 0), ('Ty', 1)]), ('TExists', [('ExistsFlag', 0), ('K', 0), ('Ty', 1)]), ('TPi', [('Ty', 0), ('Ty', 1)]),
         ('TCoArr', [('Ty', 0), ('Ty', 0), ('Ty', 1)]), ('TCon', [('N', 0)]), ('TApp', [('Ty', 0), ('Ty', 0)]),
         ('TCast', [('Ty', 0), ('RCo', 0)]), ('TPro', [('N', 0), ('N', 0), ('Tys', 0), ('Tys', 0)]), ('TTm', [('E', 0)]),
     ],
@@ -54,14 +56,14 @@ CTORS = {
         ('CoPro', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0)]), ('CoStep', [('E', 0), ('E', 0)]), ('CoNth', [('N', 0), ('Co', 0)]),
         ('CoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('Co', 0)]), ('CoCall', [('E', 0), ('Cos', 0)]),
         ('CoFieldR', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)]), ('CoCoArrL', [('RCo', 0)]), ('CoCoArrR', [('RCo', 0)]), ('CoAllDom', [('RCo', 0)]),
-        ('CoArr', [('Co', 0), ('Co', 0)]), ('CoAll', [('K', 0), ('Co', 1)]), ('CoPi', [('Ty', 0), ('Co', 1)]),
+        ('CoArr', [('Co', 0), ('Co', 0)]), ('CoAll', [('K', 0), ('Co', 1)]), ('CoExists', [('ExistsFlag', 0), ('Co', 0)]), ('CoPi', [('Ty', 0), ('Co', 1)]),
         ('CoPiD', [('Co', 0), ('Co', 1)]), ('CoPiDom', [('Co', 0)]),
         ('CoDom', [('Co', 0)]), ('CoCod', [('Co', 0)]), ('CoInst', [('Co', 0), ('Ty', 0)]), ('CoGRefl', [('Ty', 0), ('Co', 0)]),
     ],
     'RCo': [
         ('RCoRefl', [('Ty', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
         ('RCoSub', [('Co', 0)]), ('RCoNew', [('N', 0), ('Tys', 0)]), ('RCoArr', [('RCo', 0), ('RCo', 0)]),
-        ('RCoAll', [('K', 0), ('RCo', 1)]), ('RCoPi', [('Ty', 0), ('RCo', 1)]), ('RCoPiD', [('RCo', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
+        ('RCoAll', [('K', 0), ('RCo', 1)]), ('RCoExists', [('ExistsFlag', 0), ('RCo', 0)]), ('RCoPi', [('Ty', 0), ('RCo', 1)]), ('RCoPiD', [('RCo', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
         ('RCoApp', [('RCo', 0), ('Co', 0)]), ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]),
         ('RCoInst', [('RCo', 0), ('Ty', 0)]), ('RCoInstK', [('RCo', 0), ('Ty', 0)]), ('RCoInstArr', [('RCo', 0), ('Ty', 0)]),
         ('RCoPiDom', [('RCo', 0)]), ('RCoInstR', [('RCo', 0), ('E', 0)]), ('RCoCoInst', [('RCo', 0), ('Co', 0)]),
@@ -267,6 +269,7 @@ shiftUnreflect :: foreach (c :: Nat) (t :: Ty) -> shiftE c (unreflect t) :~: unr
 shiftUnreflect _ (TVar _) = Refl
 shiftUnreflect _ (TArr _ _) = Refl
 shiftUnreflect _ (TAll _ _) = Refl
+shiftUnreflect _ (TExists _ _ _) = Refl
 shiftUnreflect _ (TPi _ _) = Refl
 shiftUnreflect _ (TCoArr _ _ _) = Refl
 shiftUnreflect _ (TCon _) = Refl
@@ -311,6 +314,7 @@ substUnreflect ::
 substUnreflect c k0 e0 (TVar x) ur = unreflectVar k0 e0 (thick c x) ur
 substUnreflect _ _ _ (TArr _ _) _ = Refl
 substUnreflect _ _ _ (TAll _ _) _ = Refl
+substUnreflect _ _ _ (TExists _ _ _) _ = Refl
 substUnreflect _ _ _ (TPi _ _) _ = Refl
 substUnreflect _ _ _ (TCoArr _ _ _) _ = Refl
 substUnreflect _ _ _ (TCon _) _ = Refl
@@ -577,6 +581,7 @@ substParamsUnreflectD ::
 substParamsUnreflectD _ _ (TVar _) = Refl
 substParamsUnreflectD _ _ (TArr _ _) = Refl
 substParamsUnreflectD _ _ (TAll _ _) = Refl
+substParamsUnreflectD _ _ (TExists _ _ _) = Refl
 substParamsUnreflectD _ _ (TPi _ _) = Refl
 substParamsUnreflectD _ _ (TCoArr _ _ _) = Refl
 substParamsUnreflectD _ _ (TCon _) = Refl
@@ -708,7 +713,7 @@ def gen_shift_params():
             for ctor, fields in CTORS[sort]:
                 pats = []; calls = []; has_b = False
                 for k, (fs, b) in enumerate(fields):
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
@@ -755,7 +760,7 @@ def gen_subst_params():
             for ctor, fields in CTORS[sort]:
                 pats = []; calls = []; has_b = False
                 for k, (fs, b) in enumerate(fields):
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
@@ -801,7 +806,7 @@ def gen_subst_params_inst():
             for ctor, fields in CTORS[sort]:
                 pats = []; calls = []; has_b = False
                 for k, (fs, b) in enumerate(fields):
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
@@ -839,7 +844,7 @@ def gen_subst_params_shift():
             for ctor, fields in CTORS[sort]:
                 pats = []; calls = []
                 for k, (fs, b) in enumerate(fields):
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
@@ -884,7 +889,7 @@ def gen_shift_comp():
             for ctor, fields in CTORS[sort]:
                 pats = []; calls = []
                 for k, (fs, b) in enumerate(fields):
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
@@ -921,7 +926,7 @@ def gen_comp():
             for ctor, fields in CTORS[sort]:
                 pats = []; calls = []; has_b = False
                 for k, (fs, b) in enumerate(fields):
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
@@ -963,11 +968,11 @@ def gen_eq_iter():
                     out.append(f"iterDist{ctor} d (_ : ts) = case iterDist{ctor} (Succ d) ts of\n    Refl -> Refl\n")
                 else:
                     vs = [f"a{k}" for k in range(len(fields))]
-                    ftypes = [f"({vs[k]} :: {'Nat' if fs=='N' else ('List SlotTag' if fs=='Tags' else TYPE[fs])})" for k, (fs, _) in enumerate(fields)]
+                    ftypes = [f"({vs[k]} :: {TYPE[fs]})" for k, (fs, _) in enumerate(fields)]
                     rhs_args = []
                     for k, (fs, b) in enumerate(fields):
                         v = vs[k]
-                        if fs in ('N', 'Tags'):
+                        if fs in STATIC_FIELDS:
                             rhs_args.append(v)
                         else:
                             dd = "(Succ d)" if b else "d"
@@ -1006,7 +1011,7 @@ def gen_eq_iter():
                     v = f"a{k}"
                     t_pats.append(v)
                     d_args.append(v)
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         continue
                     pv = f"p{k}"
                     s_pats.append(pv)

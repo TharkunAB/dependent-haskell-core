@@ -15,7 +15,7 @@ module DHCore.DepImport (
 import Control.Monad (forM, forM_, unless, when, zipWithM)
 import DHCore.Dep.Scoped (checkScopedTy)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RArg (..), RCo (..), SlotTag (..), Ty (..), instTm, reflect, revTys, shiftCo, shiftE, shiftKind, shiftTy, substTy, tConApp, tConSpine, termRepl, unreflect)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), RArg (..), RCo (..), SlotTag (..), Ty (..), instTm, reflect, revTys, shiftCo, shiftE, shiftKind, shiftTy, substTy, tConApp, tConSpine, termRepl, unreflect)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.DepStep (stepExpr)
 import Data.Graph (SCC (..), stronglyConnComp)
@@ -26,7 +26,7 @@ import Data.Nat.Dependent (Nat (..))
 import GHC.Builtin.WiredIn.Types (eqDataCon, eqTyCon)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
-import GHC.Core.Coercion (coVarTypes, coercionKind, coercionRole, isReflCo, isReflMCo, isReflexiveCo)
+import GHC.Core.Coercion (coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, isReflMCo, isReflexiveCo)
 import GHC.Core.Coercion.Axiom (CoAxiom (co_ax_tc), CoAxiomRule (UnbranchedAxiom))
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, eqSpecTyVar, eqSpecType, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprsFreeVars)
@@ -44,6 +44,7 @@ import GHC.Types.Id (Id, idName, idType, isClassOpId_maybe, isDataConWorkId_mayb
 import GHC.Types.Name (Name, getOccString, nameModule_maybe)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isId, isTyVar, tyVarKind, varType)
+import qualified GHC.Types.Var as Var
 import GHC.Types.Var.Set (elemVarSet, isEmptyVarSet)
 import GHC.Utils.Outputable (Outputable, ppr, showSDocUnsafe)
 
@@ -472,6 +473,7 @@ trTy env t = case t of
         | otherwise -> failM ("constraint arrow: " ++ pp t)
     R.DepFunTy _ b body ->
         TPi <$> trTy env (idType b) <*> trTy (BVar b : env) body
+    R.ExistsTy flag v body -> TExists (trExistsFlag flag) <$> trKind env (tyVarKind v) <*> trTy (BVar v : env) body
     R.ForAllTy _ (Bndr v _) body -> do
         when (isCoVar v) $ failM ("forall over a coercion: " ++ pp t)
         k <- trKind env (tyVarKind v)
@@ -791,6 +793,18 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
             s <- trThetaSlot dc kSubst env (varType (ctb_var b))
             pure (s, env)
 
+-- | Preserve the binder flag of a native existential.
+trExistsFlag :: Var.ExistsTyFlag -> ExistsFlag
+trExistsFlag Var.ExplicitExists = ExplicitExists
+trExistsFlag Var.ImplicitExists = ImplicitExists
+
+-- | Identify the two builtin existential rules at the requested role.
+existsRuleFlag :: R.Role -> CoAxiomRule -> Maybe ExistsFlag
+existsRuleFlag role rule
+    | rule == snd (existsCoRule Var.ExplicitExists role) = Just ExplicitExists
+    | rule == snd (existsCoRule Var.ImplicitExists role) = Just ImplicitExists
+    | otherwise = Nothing
+
 -- | Translate a nominal coercion.
 trCo :: [Bnd] -> R.Coercion -> M Co
 trCo env co = case co of
@@ -890,6 +904,8 @@ trCo env co = case co of
                         k <- trKind env (tyVarKind tv)
                         CoAll k <$> trCo (BVar tv : env) bodyCo
                     else failM ("unsupported nominal ForAllCo: " ++ pp co)
+    R.AxiomCo rule [scoped]
+        | Just flag <- existsRuleFlag R.Nominal rule -> CoExists flag <$> trCo env scoped
     R.AxiomCo _ cos
         | all isReflCo cos -> do
             let Pair l r = coercionKind co
@@ -1050,6 +1066,8 @@ bridgeCastTy (TPi a1 b1) (TPi a2 b2)
     | a1 == a2 = CoPi a1 <$> bridgeCastTy b1 b2
 bridgeCastTy (TAll k1 b1) (TAll k2 b2)
     | k1 == k2 = CoAll k1 <$> bridgeCastTy b1 b2
+bridgeCastTy (TExists f1 k1 b1) (TExists f2 k2 b2)
+    | f1 == f2 && k1 == k2 = CoExists f1 . CoAll k1 <$> bridgeCastTy b1 b2
 bridgeCastTy (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2)
     | d1 == d2 && i1 == i2 && ts1 == ts2 && length fs1 == length fs2 =
         CoPro d1 i1 ts1 <$> zipWithM bridgeCastTy fs1 fs2
@@ -1184,6 +1202,8 @@ trRCo env co = case co of
                 roles = unmasked mask (tyConRoles tc)
             unless (length valCos <= length roles) $ failM ("tycon role arity mismatch: " ++ pp co)
             RCoCon (nat d) <$> zipWithM (trRArg env) roles valCos
+    R.AxiomCo rule [scoped]
+        | Just flag <- existsRuleFlag R.Representational rule -> RCoExists flag <$> trRCo env scoped
     R.AxiomCo (UnbranchedAxiom ax) cos
         | let tc = co_ax_tc ax
         , isNewTyCon tc ->
@@ -1935,6 +1955,7 @@ outerHeadTag (TCoArr _ _ _) = Just 3
 outerHeadTag (TCon _) = Just 4
 outerHeadTag (TPro _ _ _ _) = Just 5
 outerHeadTag (TApp _ _) = Just 6
+outerHeadTag (TExists _ _ _) = Just 7
 outerHeadTag (TVar _) = Nothing
 outerHeadTag (TCast _ _) = Nothing
 outerHeadTag (TTm _) = Nothing

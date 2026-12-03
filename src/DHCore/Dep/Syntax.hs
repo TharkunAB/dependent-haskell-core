@@ -11,6 +11,8 @@ Note [Expressions in types] and Note [Coherent replacements].
 module DHCore.Dep.Syntax (
     Kind (..),
     kArr (..),
+    ExistsFlag (..),
+    existsFlagTag (..),
     Ty (..),
     unitBody (..),
     applyTyArgs (..),
@@ -119,8 +121,8 @@ Types mention term variables ('TVar' is also the form of @TermVarTy@), so
 type variables, term variables and coercion variables share one de Bruijn
 namespace, as in GHC Core and in the DC calculus. A context is a telescope
 of entries (see "DHCore.Dep.Typing"). Each binder of each syntax category
-binds index 0: 'TAll' binds a type variable, 'TPi' a retained term variable,
-'TCoArr' a coercion variable, and 'ELam', 'ELamR', 'ETLam', 'ECoLam',
+binds index 0: 'TAll' and 'TExists' bind a type variable, 'TPi' binds a
+retained term variable, 'TCoArr' binds a coercion variable, and 'ELam', 'ELamR', 'ETLam', 'ECoLam',
 'ELet' and 'EFix' bind the variable of their kind.
 
 Thus one shift function and one substitution function on each syntax
@@ -214,6 +216,15 @@ data Kind
 kArr :: Kind -> Kind -> Kind
 kArr k1 k2 = KFun k1 (shiftKind Zero k2)
 
+-- | The source mode of an erased existential. GHC compares it in type equality.
+data ExistsFlag = ExplicitExists | ImplicitExists
+    deriving (Eq, Show)
+
+-- | Distinguish the two existential forms in coercion erasure.
+existsFlagTag :: ExistsFlag -> Nat
+existsFlagTag ExplicitExists = Zero
+existsFlagTag ImplicitExists = Succ Zero
+
 -- | Types and index terms.
 data Ty
     = {- | A variable: a type variable, or a retained term variable
@@ -224,6 +235,8 @@ data Ty
       TArr Ty Ty
     | -- | An erased universal type (@forall@). The body binds index 0.
       TAll Kind Ty
+    | -- | An erased existential. The witness binds index 0 in the payload type.
+      TExists ExistsFlag Kind Ty
     | {- | A dependent function type (@foreach@). The body binds index 0, a
       retained term variable of the domain type.
       -}
@@ -280,6 +293,7 @@ tConSpineAcc (TApp f a) acc = tConSpineAcc f (a : acc)
 tConSpineAcc (TVar _) _ = NoConSpine
 tConSpineAcc (TArr _ _) _ = NoConSpine
 tConSpineAcc (TAll _ _) _ = NoConSpine
+tConSpineAcc (TExists _ _ _) _ = NoConSpine
 tConSpineAcc (TPi _ _) _ = NoConSpine
 tConSpineAcc (TCoArr _ _ _) _ = NoConSpine
 tConSpineAcc (TCast _ _) _ = IsCastSpine
@@ -344,6 +358,8 @@ data Co
       CoArr Co Co
     | -- | Nominal congruence under a universal quantifier.
       CoAll Kind Co
+    | -- | Convert the endpoints of a nominal universal coercion to existential types.
+      CoExists ExistsFlag Co
     | -- | Nominal congruence under a dependent function binder (fixed domain).
       CoPi Ty Co
     | -- | Nominal congruence under a dependent function binder (varying domain).
@@ -379,6 +395,8 @@ data RCo
       RCoArr RCo RCo
     | -- | Congruence under a universal quantifier.
       RCoAll Kind RCo
+    | -- | Convert the endpoints of a representational universal coercion to existential types.
+      RCoExists ExistsFlag RCo
     | -- | Congruence under a dependent function binder (fixed domain).
       RCoPi Ty RCo
     | -- | Congruence under a dependent function binder (varying domain).
@@ -559,6 +577,7 @@ shiftTy :: Nat -> Ty -> Ty
 shiftTy c (TVar x) = TVar (shiftVar c x)
 shiftTy c (TArr a b) = TArr (shiftTy c a) (shiftTy c b)
 shiftTy c (TAll k b) = TAll (shiftKind c k) (shiftTy (Succ c) b)
+shiftTy c (TExists flag k b) = TExists flag (shiftKind c k) (shiftTy (Succ c) b)
 shiftTy c (TPi a b) = TPi (shiftTy c a) (shiftTy (Succ c) b)
 shiftTy c (TCoArr t1 t2 b) = TCoArr (shiftTy c t1) (shiftTy c t2) (shiftTy (Succ c) b)
 shiftTy _ (TCon d) = TCon d
@@ -585,6 +604,7 @@ substTy :: Nat -> Repl -> Ty -> Ty
 substTy c s (TVar x) = substVar s (thick c x)
 substTy c s (TArr a b) = TArr (substTy c s a) (substTy c s b)
 substTy c s (TAll k b) = TAll (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
+substTy c s (TExists flag k b) = TExists flag (substKind c s k) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TPi a b) =
     TPi (substTy c s a) (substTy (Succ c) (shiftRepl Zero s) b)
 substTy c s (TCoArr t1 t2 b) =
@@ -663,6 +683,7 @@ shiftCo c (CoCoArrR rco) = CoCoArrR (shiftRCo c rco)
 shiftCo c (CoAllDom rco) = CoAllDom (shiftRCo c rco)
 shiftCo c (CoArr c1 c2) = CoArr (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoAll k co) = CoAll (shiftKind c k) (shiftCo (Succ c) co)
+shiftCo c (CoExists flag co) = CoExists flag (shiftCo c co)
 shiftCo c (CoPi a co) = CoPi (shiftTy c a) (shiftCo (Succ c) co)
 shiftCo c (CoPiD c1 c2) = CoPiD (shiftCo c c1) (shiftCo (Succ c) c2)
 shiftCo c (CoPiDom co) = CoPiDom (shiftCo c co)
@@ -702,6 +723,7 @@ substCo c s (CoCoArrR rco) = CoCoArrR (substRCo c s rco)
 substCo c s (CoAllDom rco) = CoAllDom (substRCo c s rco)
 substCo c s (CoArr c1 c2) = CoArr (substCo c s c1) (substCo c s c2)
 substCo c s (CoAll k co) = CoAll (substKind c s k) (substCo (Succ c) (shiftRepl Zero s) co)
+substCo c s (CoExists flag co) = CoExists flag (substCo c s co)
 substCo c s (CoPi a co) = CoPi (substTy c s a) (substCo (Succ c) (shiftRepl Zero s) co)
 substCo c s (CoPiD c1 c2) = CoPiD (substCo c s c1) (substCo (Succ c) (shiftRepl Zero s) c2)
 substCo c s (CoPiDom co) = CoPiDom (substCo c s co)
@@ -724,6 +746,7 @@ shiftRCo c (RCoSub co) = RCoSub (shiftCo c co)
 shiftRCo c (RCoNew d ts) = RCoNew d (shiftTys c ts)
 shiftRCo c (RCoArr r1 r2) = RCoArr (shiftRCo c r1) (shiftRCo c r2)
 shiftRCo c (RCoAll k r) = RCoAll (shiftKind c k) (shiftRCo (Succ c) r)
+shiftRCo c (RCoExists flag r) = RCoExists flag (shiftRCo c r)
 shiftRCo c (RCoPi a r) = RCoPi (shiftTy c a) (shiftRCo (Succ c) r)
 shiftRCo c (RCoPiD r1 r2) = RCoPiD (shiftRCo c r1) (shiftRCo (Succ c) r2)
 shiftRCo c (RCoCon d rargs) = RCoCon d (shiftRArgs c rargs)
@@ -758,6 +781,7 @@ substRCo c s (RCoSub co) = RCoSub (substCo c s co)
 substRCo c s (RCoNew d ts) = RCoNew d (substTys c s ts)
 substRCo c s (RCoArr r1 r2) = RCoArr (substRCo c s r1) (substRCo c s r2)
 substRCo c s (RCoAll k r) = RCoAll (substKind c s k) (substRCo (Succ c) (shiftRepl Zero s) r)
+substRCo c s (RCoExists flag r) = RCoExists flag (substRCo c s r)
 substRCo c s (RCoPi a r) = RCoPi (substTy c s a) (substRCo (Succ c) (shiftRepl Zero s) r)
 substRCo c s (RCoPiD r1 r2) = RCoPiD (substRCo c s r1) (substRCo (Succ c) (shiftRepl Zero s) r2)
 substRCo c s (RCoCon d rargs) = RCoCon d (substRArgs c s rargs)
@@ -921,6 +945,7 @@ unreflect (TPro d i ts fs) = ECon d i ts (tagsTmTys fs) [] [] (unreflects fs)
 unreflect (TTm e) = e
 unreflect (TArr a b) = ETy (TArr a b)
 unreflect (TAll k b) = ETy (TAll k b)
+unreflect (TExists flag k b) = ETy (TExists flag k b)
 unreflect (TPi a b) = ETy (TPi a b)
 unreflect (TCoArr t1 t2 b) = ETy (TCoArr t1 t2 b)
 unreflect (TCon d) = ETy (TCon d)
@@ -1008,6 +1033,7 @@ substParamsD :: Nat -> List Ty -> Ty -> Ty
 substParamsD _ ts (TVar x) = nthTy ts x
 substParamsD d ts (TArr a b) = TArr (substParamsD d ts a) (substParamsD d ts b)
 substParamsD d ts (TAll k b) = TAll (substParamsKindD d ts k) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
+substParamsD d ts (TExists flag k b) = TExists flag (substParamsKindD d ts k) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
 substParamsD d ts (TPi a b) = TPi (substParamsD d ts a) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
 substParamsD d ts (TCoArr t1 t2 b) =
     TCoArr (substParamsD d ts t1) (substParamsD d ts t2) (substParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b)
@@ -1045,6 +1071,7 @@ substParamsCoD d ts (CoCoArrR rco) = CoCoArrR (substParamsRCoD d ts rco)
 substParamsCoD d ts (CoAllDom rco) = CoAllDom (substParamsRCoD d ts rco)
 substParamsCoD d ts (CoArr c1 c2) = CoArr (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoAll k co) = CoAll (substParamsKindD d ts k) (substParamsCoD (Succ d) (TVar Zero : shiftTys Zero ts) co)
+substParamsCoD d ts (CoExists flag co) = CoExists flag (substParamsCoD d ts co)
 substParamsCoD d ts (CoPi a co) = CoPi (substParamsD d ts a) (substParamsCoD (Succ d) (TVar Zero : shiftTys Zero ts) co)
 substParamsCoD d ts (CoPiD c1 c2) = CoPiD (substParamsCoD d ts c1) (substParamsCoD (Succ d) (TVar Zero : shiftTys Zero ts) c2)
 substParamsCoD d ts (CoPiDom co) = CoPiDom (substParamsCoD d ts co)
@@ -1067,6 +1094,7 @@ substParamsRCoD d ts (RCoSub co) = RCoSub (substParamsCoD d ts co)
 substParamsRCoD d ts (RCoNew d0 us) = RCoNew d0 (substParamsListD d ts us)
 substParamsRCoD d ts (RCoArr r1 r2) = RCoArr (substParamsRCoD d ts r1) (substParamsRCoD d ts r2)
 substParamsRCoD d ts (RCoAll k r) = RCoAll (substParamsKindD d ts k) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r)
+substParamsRCoD d ts (RCoExists flag r) = RCoExists flag (substParamsRCoD d ts r)
 substParamsRCoD d ts (RCoPi a r) = RCoPi (substParamsD d ts a) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r)
 substParamsRCoD d ts (RCoPiD r1 r2) = RCoPiD (substParamsRCoD d ts r1) (substParamsRCoD (Succ d) (TVar Zero : shiftTys Zero ts) r2)
 substParamsRCoD d ts (RCoCon d0 rargs) = RCoCon d0 (substParamsRArgsD d ts rargs)

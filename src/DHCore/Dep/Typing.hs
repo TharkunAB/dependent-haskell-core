@@ -301,6 +301,7 @@ data HasKind sig g t k where
     KVarO :: LookupEntry g x (ETerm a) -> HasKind sig g (TVar x) (KTy a)
     KArr :: HasKind sig g a KType -> HasKind sig g b KType -> HasKind sig g (TArr a b) KType
     KAll :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TAll k b) KType
+    KExists :: WfKind sig g k -> HasKind sig (EType k : g) b KType -> HasKind sig g (TExists flag k b) KType
     KPi :: HasKind sig g a KType -> HasKind sig (ERet a : g) b KType -> HasKind sig g (TPi a b) KType
     KCoArr ::
         HasKind sig g t1 k ->
@@ -342,6 +343,16 @@ type KFields :: Sig -> List Entry -> List Ty -> List Ty -> Type
 data KFields sig g fs fts where
     KFieldsNil :: KFields sig g [] []
     KFieldsCons :: HasKind sig g t (KTy ft) -> KFields sig g fs fts -> KFields sig g (t : fs) (ft : fts)
+
+{- Note [Existential congruence]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'CExists' and 'RCExists' follow the Core rule for lifting equality under
+an erased existential. The premise relates two universal types at the
+role of the conclusion. Each universal type binds its own witness.
+The conclusion reuses those binders and payloads and gives both packages
+the same existential flag. Both endpoints require kinding derivations
+because reflexive coercions admit any type.
+-}
 
 {- | Coercions: @CoHas sig g co t1 t2@ says that @co@ shows @t1 ~ t2@. The
 rule for reflexivity does not check the kind of its type; the typing rules
@@ -404,6 +415,11 @@ data CoHas sig g co t1 t2 where
         WfKind sig g k ->
         CoHas sig (EType k : g) c b1 b2 ->
         CoHas sig g (CoAll k c) (TAll k b1) (TAll k b2)
+    CExists ::
+        CoHas sig g c (TAll k1 b1) (TAll k2 b2) ->
+        HasKind sig g (TAll k1 b1) KType ->
+        HasKind sig g (TAll k2 b2) KType ->
+        CoHas sig g (CoExists flag c) (TExists flag k1 b1) (TExists flag k2 b2)
     CPi ::
         HasKind sig g a KType ->
         CoHas sig (ERet a : g) c b1 b2 ->
@@ -530,6 +546,7 @@ data RoleTy rt rs t req where
     RTVar :: Lookup rs x r -> RoleGe r req -> RoleTy rt rs (TVar x) req
     RTArr :: RoleTy rt rs a req -> RoleTy rt rs b req -> RoleTy rt rs (TArr a b) req
     RTAll :: RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TAll k b) req
+    RTExists :: RoleKind rt rs k -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TExists flag k b) req
     RTPi :: RoleTy rt rs a RNom -> RoleTy rt (RNom : rs) b req -> RoleTy rt rs (TPi a b) req
     RTCoArr ::
         RoleTy rt rs t1 RNom ->
@@ -671,6 +688,11 @@ data RCoHas sig g rco t1 t2 where
         WfKind sig g k ->
         RCoHas sig (EType k : g) r b1 b2 ->
         RCoHas sig g (RCoAll k r) (TAll k b1) (TAll k b2)
+    RCExists ::
+        RCoHas sig g r (TAll k1 b1) (TAll k2 b2) ->
+        HasKind sig g (TAll k1 b1) KType ->
+        HasKind sig g (TAll k2 b2) KType ->
+        RCoHas sig g (RCoExists flag r) (TExists flag k1 b1) (TExists flag k2 b2)
     RCPi ::
         HasKind sig g a KType ->
         RCoHas sig (ERet a : g) r b1 b2 ->
@@ -839,6 +861,7 @@ data TyHead t h where
     THCon :: TyHead (TCon d) (Succ (Succ (Succ (Succ Zero))))
     THPro :: TyHead (TPro d i ts fs) (Succ (Succ (Succ (Succ (Succ Zero)))))
     THApp :: TyHead (TApp f a) (Succ (Succ (Succ (Succ (Succ (Succ Zero))))))
+    THExists :: TyHead (TExists flag k b) (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))
 
 -- | Two types with different outer heads. See Note [Omitted alternatives].
 type Apart :: Ty -> Ty -> Type

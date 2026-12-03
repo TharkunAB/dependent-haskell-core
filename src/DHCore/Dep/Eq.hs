@@ -31,6 +31,12 @@ import GHC.List (List)
 eqKind :: foreach (a :: Kind) (b :: Kind) -> Maybe (a :~: b)
 eqKind = eqK
 
+-- | Syntactic equality of existential flags.
+eqExistsFlag :: foreach (a :: ExistsFlag) (b :: ExistsFlag) -> Maybe (a :~: b)
+eqExistsFlag ExplicitExists ExplicitExists = Just Refl
+eqExistsFlag ImplicitExists ImplicitExists = Just Refl
+eqExistsFlag _ _ = Nothing
+
 -- | Syntactic equality of slot tags.
 eqTag :: foreach (a :: SlotTag) (b :: SlotTag) -> Maybe (a :~: b)
 eqTag TagTy TagTy = Just Refl
@@ -77,6 +83,13 @@ eqTy (TArr a0 a1) (TArr b0 b1) = case eqTy a0 b0 of
 eqTy (TAll a0 a1) (TAll b0 b1) = case eqKind a0 b0 of
     Just Refl -> case eqTy a1 b1 of
         Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqTy (TExists a0 a1 a2) (TExists b0 b1 b2) = case eqExistsFlag a0 b0 of
+    Just Refl -> case eqKind a1 b1 of
+        Just Refl -> case eqTy a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 eqTy (TPi a0 a1) (TPi b0 b1) = case eqTy a0 b0 of
@@ -229,6 +242,11 @@ eqCo (CoAll a0 a1) (CoAll b0 b1) = case eqKind a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+eqCo (CoExists a0 a1) (CoExists b0 b1) = case eqExistsFlag a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
 eqCo (CoPi a0 a1) (CoPi b0 b1) = case eqTy a0 b0 of
     Just Refl -> case eqCo a1 b1 of
         Just Refl -> Just Refl
@@ -297,6 +315,11 @@ eqRCo (RCoArr a0 a1) (RCoArr b0 b1) = case eqRCo a0 b0 of
         Nothing -> Nothing
     Nothing -> Nothing
 eqRCo (RCoAll a0 a1) (RCoAll b0 b1) = case eqKind a0 b0 of
+    Just Refl -> case eqRCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqRCo (RCoExists a0 a1) (RCoExists b0 b1) = case eqExistsFlag a0 b0 of
     Just Refl -> case eqRCo a1 b1 of
         Just Refl -> Just Refl
         Nothing -> Nothing

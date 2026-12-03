@@ -364,6 +364,7 @@ kindOfD _ g (TVar _) (KVarO l) = case entryAt g l of
     Is (ETerm a) -> Is (KTy a)
 kindOfD _ _ (TArr _ _) KArr{} = Is KType
 kindOfD _ _ (TAll _ _) KAll{} = Is KType
+kindOfD _ _ (TExists _ _ _) KExists{} = Is KType
 kindOfD _ _ (TPi _ _) KPi{} = Is KType
 kindOfD _ _ (TCoArr _ _ _) KCoArr{} = Is KType
 kindOfD sig _ (TCon _) (KCon l) = case lookupVal sig l of
@@ -425,6 +426,8 @@ coEnds sig g (CoArr c1 c2) (CArr d1 d2) = case coEnds sig g c1 d1 of
         Is2 b1 b2 -> Is2 (TArr a1 b1) (TArr a2 b2)
 coEnds sig g (CoAll k co) (CAll _ d) = case coEnds sig (EType k : g) co d of
     Is2 b1 b2 -> Is2 (TAll k b1) (TAll k b2)
+coEnds sig g (CoExists flag scoped) (CExists d _ _) = case coEnds sig g scoped d of
+    Is2 (TAll k1 b1) (TAll k2 b2) -> Is2 (TExists flag k1 b1) (TExists flag k2 b2)
 coEnds sig g (CoPi a co) (CPi _ d) = case coEnds sig (ERet a : g) co d of
     Is2 b1 b2 -> Is2 (TPi a b1) (TPi a b2)
 coEnds sig g (CoPiD c1 c2) (CPiD d1 _ d2) = case coEnds sig g c1 d1 of
@@ -512,6 +515,8 @@ rcoEnds sig g (RCoArr r1 r2) (RCArr d1 d2) = case rcoEnds sig g r1 d1 of
         Is2 b1 b2 -> Is2 (TArr a1 b1) (TArr a2 b2)
 rcoEnds sig g (RCoAll k r) (RCAll _ d) = case rcoEnds sig (EType k : g) r d of
     Is2 b1 b2 -> Is2 (TAll k b1) (TAll k b2)
+rcoEnds sig g (RCoExists flag scoped) (RCExists d _ _) = case rcoEnds sig g scoped d of
+    Is2 (TAll k1 b1) (TAll k2 b2) -> Is2 (TExists flag k1 b1) (TExists flag k2 b2)
 rcoEnds sig g (RCoPi a r) (RCPi _ d) = case rcoEnds sig (ERet a : g) r d of
     Is2 b1 b2 -> Is2 (TPi a b1) (TPi a b2)
 rcoEnds sig g (RCoPiD r1 r2) (RCPiD d1 _ d2) = case rcoEnds sig g r1 d1 of
@@ -738,6 +743,7 @@ tConSpineAccSound (TApp f a) acc eq = tConSpineAccSound f (a : acc) eq
 tConSpineAccSound (TVar _) _ eq = case eq of {}
 tConSpineAccSound (TArr _ _) _ eq = case eq of {}
 tConSpineAccSound (TAll _ _) _ eq = case eq of {}
+tConSpineAccSound (TExists _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TPi _ _) _ eq = case eq of {}
 tConSpineAccSound (TCoArr _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCast _ _) _ eq = case eq of {}

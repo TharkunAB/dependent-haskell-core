@@ -314,6 +314,7 @@ shiftTConSpineAcc ::
 shiftTConSpineAcc _ (TCon _) _ Refl = Refl
 shiftTConSpineAcc c (TApp f a) acc eq = shiftTConSpineAcc c f (a : acc) eq
 shiftTConSpineAcc _ (TVar _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TExists _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TArr _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TAll _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TPi _ _) _ eq = case eq of {}
@@ -330,6 +331,7 @@ substTConSpineAcc ::
 substTConSpineAcc _ _ (TCon _) _ Refl = Refl
 substTConSpineAcc c s (TApp f a) acc eq = substTConSpineAcc c s f (a : acc) eq
 substTConSpineAcc _ _ (TVar _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TExists _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TArr _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TAll _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TPi _ _) _ eq = case eq of {}
@@ -361,6 +363,7 @@ shiftTConSpineCastAcc _ (TCast _ _) _ Refl = Refl
 shiftTConSpineCastAcc c (TApp f a) acc eq = shiftTConSpineCastAcc c f (a : acc) eq
 shiftTConSpineCastAcc _ (TCon _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TVar _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TExists _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TArr _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TAll _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TPi _ _) _ eq = case eq of {}
@@ -377,6 +380,7 @@ substTConSpineCastAcc _ _ (TCast _ _) _ Refl = Refl
 substTConSpineCastAcc c s (TApp f a) acc eq = substTConSpineCastAcc c s f (a : acc) eq
 substTConSpineCastAcc _ _ (TCon _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TVar _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TExists _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TArr _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TAll _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TPi _ _) _ eq = case eq of {}
@@ -997,6 +1001,26 @@ allEndJust :: forall t. foreach (k :: Kind) (m :: Maybe Ty) -> allEnd k m :~: Ju
 allEndJust _ Nothing eq = case eq of {}
 allEndJust _ (Just u) _ = IsJust u
 
+-- | A successful existential endpoint identifies the original universal binder.
+type ExistsEndpoint :: ExistsFlag -> Maybe Ty -> Ty -> Type
+data ExistsEndpoint flag m t where
+    ExistsEndpoint :: ExistsEndpoint flag (Just (TAll k b)) (TExists flag k b)
+
+-- | Invert 'existsEnd' for the shift and substitution proofs.
+existsEndView :: foreach (flag :: ExistsFlag) (m :: Maybe Ty) -> existsEnd flag m :~: Just t -> ExistsEndpoint flag m t
+existsEndView _ Nothing eq = case eq of {}
+existsEndView _ (Just (TAll _ _)) Refl = ExistsEndpoint
+existsEndView _ (Just (TVar _)) eq = case eq of {}
+existsEndView _ (Just (TArr _ _)) eq = case eq of {}
+existsEndView _ (Just (TExists _ _ _)) eq = case eq of {}
+existsEndView _ (Just (TPi _ _)) eq = case eq of {}
+existsEndView _ (Just (TCoArr _ _ _)) eq = case eq of {}
+existsEndView _ (Just (TCon _)) eq = case eq of {}
+existsEndView _ (Just (TApp _ _)) eq = case eq of {}
+existsEndView _ (Just (TCast _ _)) eq = case eq of {}
+existsEndView _ (Just (TPro _ _ _ _)) eq = case eq of {}
+existsEndView _ (Just (TTm _)) eq = case eq of {}
+
 -- | Extract the 'Just' input of 'piEnd'.
 piEndJust :: forall t. foreach (a :: Ty) (m :: Maybe Ty) -> piEnd a m :~: Just t -> IsJust m
 piEndJust _ Nothing eq = case eq of {}
@@ -1258,6 +1282,9 @@ shiftCoLeft sig c (CoAll k co) eq = case allEndJust k (coLeft sig co) eq of
     IsJust _ -> case shiftCoLeft sig (Succ c) co Refl of
         Refl -> case eq of
             Refl -> Refl
+shiftCoLeft sig c (CoExists flag scoped) eq = case existsEndView flag (coLeft sig scoped) eq of
+    ExistsEndpoint -> case shiftCoLeft sig c scoped Refl of
+        Refl -> Refl
 shiftCoLeft sig c (CoPi a co) eq = case piEndJust a (coLeft sig co) eq of
     IsJust _ -> case shiftCoLeft sig (Succ c) co Refl of
         Refl -> case eq of
@@ -1345,6 +1372,9 @@ shiftCoRight sig c (CoAll k co) eq = case allEndJust k (coRight sig co) eq of
     IsJust _ -> case shiftCoRight sig (Succ c) co Refl of
         Refl -> case eq of
             Refl -> Refl
+shiftCoRight sig c (CoExists flag scoped) eq = case existsEndView flag (coRight sig scoped) eq of
+    ExistsEndpoint -> case shiftCoRight sig c scoped Refl of
+        Refl -> Refl
 shiftCoRight sig c (CoPi a co) eq = case piEndJust a (coRight sig co) eq of
     IsJust _ -> case shiftCoRight sig (Succ c) co Refl of
         Refl -> case eq of
@@ -1403,6 +1433,9 @@ shiftRCoLeft sig c (RCoAll k r) eq = case allEndJust k (rcoLeft sig r) eq of
     IsJust _ -> case shiftRCoLeft sig (Succ c) r Refl of
         Refl -> case eq of
             Refl -> Refl
+shiftRCoLeft sig c (RCoExists flag scoped) eq = case existsEndView flag (rcoLeft sig scoped) eq of
+    ExistsEndpoint -> case shiftRCoLeft sig c scoped Refl of
+        Refl -> Refl
 shiftRCoLeft sig c (RCoPi a r) eq = case piEndJust a (rcoLeft sig r) eq of
     IsJust _ -> case shiftRCoLeft sig (Succ c) r Refl of
         Refl -> case eq of
@@ -1471,6 +1504,9 @@ shiftRCoRight sig c (RCoAll k r) eq = case allEndJust k (rcoRight sig r) eq of
     IsJust _ -> case shiftRCoRight sig (Succ c) r Refl of
         Refl -> case eq of
             Refl -> Refl
+shiftRCoRight sig c (RCoExists flag scoped) eq = case existsEndView flag (rcoRight sig scoped) eq of
+    ExistsEndpoint -> case shiftRCoRight sig c scoped Refl of
+        Refl -> Refl
 shiftRCoRight sig c (RCoPi a r) eq = case piEndJust a (rcoRight sig r) eq of
     IsJust _ -> case shiftRCoRight sig (Succ c) r Refl of
         Refl -> case eq of
@@ -1585,6 +1621,7 @@ shiftAppLArg ::
     appLArg (shiftTy c u) :~: Just (shiftTy c t)
 shiftAppLArg _ (TApp _ _) Refl = Refl
 shiftAppLArg _ (TVar _) eq = case eq of {}
+shiftAppLArg _ (TExists _ _ _) eq = case eq of {}
 shiftAppLArg _ (TArr _ _) eq = case eq of {}
 shiftAppLArg _ (TAll _ _) eq = case eq of {}
 shiftAppLArg _ (TPi _ _) eq = case eq of {}
@@ -1602,6 +1639,7 @@ shiftAppRArg ::
     appRArg (shiftTy c u) :~: Just (shiftTy c t)
 shiftAppRArg _ (TApp _ _) Refl = Refl
 shiftAppRArg _ (TVar _) eq = case eq of {}
+shiftAppRArg _ (TExists _ _ _) eq = case eq of {}
 shiftAppRArg _ (TArr _ _) eq = case eq of {}
 shiftAppRArg _ (TAll _ _) eq = case eq of {}
 shiftAppRArg _ (TPi _ _) eq = case eq of {}
@@ -1619,6 +1657,7 @@ shiftDomArg ::
     domArg (shiftTy c u) :~: Just (shiftTy c t)
 shiftDomArg _ (TArr _ _) Refl = Refl
 shiftDomArg _ (TVar _) eq = case eq of {}
+shiftDomArg _ (TExists _ _ _) eq = case eq of {}
 shiftDomArg _ (TAll _ _) eq = case eq of {}
 shiftDomArg _ (TPi _ _) eq = case eq of {}
 shiftDomArg _ (TCoArr _ _ _) eq = case eq of {}
@@ -1636,6 +1675,7 @@ shiftCodArg ::
     codArg (shiftTy c u) :~: Just (shiftTy c t)
 shiftCodArg _ (TArr _ _) Refl = Refl
 shiftCodArg _ (TVar _) eq = case eq of {}
+shiftCodArg _ (TExists _ _ _) eq = case eq of {}
 shiftCodArg _ (TAll _ _) eq = case eq of {}
 shiftCodArg _ (TPi _ _) eq = case eq of {}
 shiftCodArg _ (TCoArr _ _ _) eq = case eq of {}
@@ -1656,6 +1696,7 @@ shiftInstArg c arg (TAll _ b) Refl = case shiftInstTy Zero c LEZero (typeRepl ar
         Refl -> case shiftUnreflect c arg of
             Refl -> Refl
 shiftInstArg _ _ (TVar _) eq = case eq of {}
+shiftInstArg _ _ (TExists _ _ _) eq = case eq of {}
 shiftInstArg _ _ (TArr _ _) eq = case eq of {}
 shiftInstArg _ _ (TPi _ _) eq = case eq of {}
 shiftInstArg _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -1673,6 +1714,7 @@ shiftPiDomArg ::
     piDomArg (shiftTy c u) :~: Just (shiftTy c t)
 shiftPiDomArg _ (TPi _ _) Refl = Refl
 shiftPiDomArg _ (TVar _) eq = case eq of {}
+shiftPiDomArg _ (TExists _ _ _) eq = case eq of {}
 shiftPiDomArg _ (TArr _ _) eq = case eq of {}
 shiftPiDomArg _ (TAll _ _) eq = case eq of {}
 shiftPiDomArg _ (TCoArr _ _ _) eq = case eq of {}
@@ -1693,6 +1735,7 @@ shiftInstRLeftArg c r e (TPi _ b) Refl =
         Refl -> case shiftCohRepl c (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (ECastR e (RCoSym (RCoPiDom r))) of
             Refl -> Refl
 shiftInstRLeftArg _ _ _ (TVar _) eq = case eq of {}
+shiftInstRLeftArg _ _ _ (TExists _ _ _) eq = case eq of {}
 shiftInstRLeftArg _ _ _ (TArr _ _) eq = case eq of {}
 shiftInstRLeftArg _ _ _ (TAll _ _) eq = case eq of {}
 shiftInstRLeftArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -1712,6 +1755,7 @@ shiftInstRRightArg c e (TPi _ b) Refl = case shiftInstTy Zero c LEZero (termRepl
     Refl -> case shiftCohRepl c (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e of
         Refl -> Refl
 shiftInstRRightArg _ _ (TVar _) eq = case eq of {}
+shiftInstRRightArg _ _ (TExists _ _ _) eq = case eq of {}
 shiftInstRRightArg _ _ (TArr _ _) eq = case eq of {}
 shiftInstRRightArg _ _ (TAll _ _) eq = case eq of {}
 shiftInstRRightArg _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -1731,6 +1775,7 @@ shiftCoInstLeftArg c r co (TCoArr _ _ b) Refl =
     case shiftInstTy Zero c LEZero (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b of
         Refl -> Refl
 shiftCoInstLeftArg _ _ _ (TVar _) eq = case eq of {}
+shiftCoInstLeftArg _ _ _ (TExists _ _ _) eq = case eq of {}
 shiftCoInstLeftArg _ _ _ (TArr _ _) eq = case eq of {}
 shiftCoInstLeftArg _ _ _ (TAll _ _) eq = case eq of {}
 shiftCoInstLeftArg _ _ _ (TPi _ _) eq = case eq of {}
@@ -1749,6 +1794,7 @@ shiftCoInstRightArg ::
 shiftCoInstRightArg c co (TCoArr _ _ b) Refl = case shiftInstTy Zero c LEZero (coerRepl co) b of
     Refl -> Refl
 shiftCoInstRightArg _ _ (TVar _) eq = case eq of {}
+shiftCoInstRightArg _ _ (TExists _ _ _) eq = case eq of {}
 shiftCoInstRightArg _ _ (TArr _ _) eq = case eq of {}
 shiftCoInstRightArg _ _ (TAll _ _) eq = case eq of {}
 shiftCoInstRightArg _ _ (TPi _ _) eq = case eq of {}
@@ -1766,6 +1812,7 @@ shiftCoArrArgL ::
     coArrArgL (shiftTy c u) :~: Just (shiftTy c t)
 shiftCoArrArgL _ (TCoArr _ _ _) Refl = Refl
 shiftCoArrArgL _ (TVar _) eq = case eq of {}
+shiftCoArrArgL _ (TExists _ _ _) eq = case eq of {}
 shiftCoArrArgL _ (TArr _ _) eq = case eq of {}
 shiftCoArrArgL _ (TAll _ _) eq = case eq of {}
 shiftCoArrArgL _ (TPi _ _) eq = case eq of {}
@@ -1783,6 +1830,7 @@ shiftCoArrArgR ::
     coArrArgR (shiftTy c u) :~: Just (shiftTy c t)
 shiftCoArrArgR _ (TCoArr _ _ _) Refl = Refl
 shiftCoArrArgR _ (TVar _) eq = case eq of {}
+shiftCoArrArgR _ (TExists _ _ _) eq = case eq of {}
 shiftCoArrArgR _ (TArr _ _) eq = case eq of {}
 shiftCoArrArgR _ (TAll _ _) eq = case eq of {}
 shiftCoArrArgR _ (TPi _ _) eq = case eq of {}
@@ -1802,6 +1850,7 @@ shiftAllDomArg _ (TAll (KTy _) _) Refl = Refl
 shiftAllDomArg _ (TAll KType _) eq = case eq of {}
 shiftAllDomArg _ (TAll (KFun _ _) _) eq = case eq of {}
 shiftAllDomArg _ (TVar _) eq = case eq of {}
+shiftAllDomArg _ (TExists _ _ _) eq = case eq of {}
 shiftAllDomArg _ (TArr _ _) eq = case eq of {}
 shiftAllDomArg _ (TPi _ _) eq = case eq of {}
 shiftAllDomArg _ (TCoArr _ _ _) eq = case eq of {}
@@ -1880,6 +1929,7 @@ shiftNthArg c k (TPro _ _ _ fs) eq = shiftNthMay c fs k eq
 shiftNthArg c k (TCon d) eq = shiftNthConSpine c k (TCon d) (tConSpine (TCon d)) Refl eq
 shiftNthArg c k (TApp f a) eq = shiftNthConSpine c k (TApp f a) (tConSpine (TApp f a)) Refl eq
 shiftNthArg _ _ (TVar _) eq = case eq of {}
+shiftNthArg _ _ (TExists _ _ _) eq = case eq of {}
 shiftNthArg _ _ (TArr _ _) eq = case eq of {}
 shiftNthArg _ _ (TAll _ _) eq = case eq of {}
 shiftNthArg _ _ (TPi _ _) eq = case eq of {}
@@ -2158,6 +2208,9 @@ substCoLeft sig c k0 e0 ur (CoAll k co) eq = case shiftCohRepl Zero k0 e0 of
         IsJust _ -> case substCoLeft sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) co Refl of
             Refl -> case eq of
                 Refl -> Refl
+substCoLeft sig c k0 e0 ur (CoExists flag scoped) eq = case existsEndView flag (coLeft sig scoped) eq of
+    ExistsEndpoint -> case substCoLeft sig c k0 e0 ur scoped Refl of
+        Refl -> Refl
 substCoLeft sig c k0 e0 ur (CoPi a co) eq = case shiftCohRepl Zero k0 e0 of
     Refl -> case piEndJust a (coLeft sig co) eq of
         IsJust _ -> case substCoLeft sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) co Refl of
@@ -2250,6 +2303,9 @@ substCoRight sig c k0 e0 ur (CoAll k co) eq = case shiftCohRepl Zero k0 e0 of
         IsJust _ -> case substCoRight sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) co Refl of
             Refl -> case eq of
                 Refl -> Refl
+substCoRight sig c k0 e0 ur (CoExists flag scoped) eq = case existsEndView flag (coRight sig scoped) eq of
+    ExistsEndpoint -> case substCoRight sig c k0 e0 ur scoped Refl of
+        Refl -> Refl
 substCoRight sig c k0 e0 ur (CoPi a co) eq = case shiftCohRepl Zero k0 e0 of
     Refl -> case piEndJust a (coRight sig co) eq of
         IsJust _ -> case substCoRight sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) co Refl of
@@ -2313,6 +2369,9 @@ substRCoLeft sig c k0 e0 ur (RCoAll k r) eq = case shiftCohRepl Zero k0 e0 of
         IsJust _ -> case substRCoLeft sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) r Refl of
             Refl -> case eq of
                 Refl -> Refl
+substRCoLeft sig c k0 e0 ur (RCoExists flag scoped) eq = case existsEndView flag (rcoLeft sig scoped) eq of
+    ExistsEndpoint -> case substRCoLeft sig c k0 e0 ur scoped Refl of
+        Refl -> Refl
 substRCoLeft sig c k0 e0 ur (RCoPi a r) eq = case shiftCohRepl Zero k0 e0 of
     Refl -> case piEndJust a (rcoLeft sig r) eq of
         IsJust _ -> case substRCoLeft sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) r Refl of
@@ -2386,6 +2445,9 @@ substRCoRight sig c k0 e0 ur (RCoAll k r) eq = case shiftCohRepl Zero k0 e0 of
         IsJust _ -> case substRCoRight sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) r Refl of
             Refl -> case eq of
                 Refl -> Refl
+substRCoRight sig c k0 e0 ur (RCoExists flag scoped) eq = case existsEndView flag (rcoRight sig scoped) eq of
+    ExistsEndpoint -> case substRCoRight sig c k0 e0 ur scoped Refl of
+        Refl -> Refl
 substRCoRight sig c k0 e0 ur (RCoPi a r) eq = case shiftCohRepl Zero k0 e0 of
     Refl -> case piEndJust a (rcoRight sig r) eq of
         IsJust _ -> case substRCoRight sig (Succ c) (shiftCo Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) r Refl of
@@ -2512,6 +2574,7 @@ substAppLArg ::
     appLArg (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
 substAppLArg _ _ _ (TApp _ _) Refl = Refl
 substAppLArg _ _ _ (TVar _) eq = case eq of {}
+substAppLArg _ _ _ (TExists _ _ _) eq = case eq of {}
 substAppLArg _ _ _ (TArr _ _) eq = case eq of {}
 substAppLArg _ _ _ (TAll _ _) eq = case eq of {}
 substAppLArg _ _ _ (TPi _ _) eq = case eq of {}
@@ -2529,6 +2592,7 @@ substAppRArg ::
     appRArg (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
 substAppRArg _ _ _ (TApp _ _) Refl = Refl
 substAppRArg _ _ _ (TVar _) eq = case eq of {}
+substAppRArg _ _ _ (TExists _ _ _) eq = case eq of {}
 substAppRArg _ _ _ (TArr _ _) eq = case eq of {}
 substAppRArg _ _ _ (TAll _ _) eq = case eq of {}
 substAppRArg _ _ _ (TPi _ _) eq = case eq of {}
@@ -2546,6 +2610,7 @@ substDomArg ::
     domArg (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
 substDomArg _ _ _ (TArr _ _) Refl = Refl
 substDomArg _ _ _ (TVar _) eq = case eq of {}
+substDomArg _ _ _ (TExists _ _ _) eq = case eq of {}
 substDomArg _ _ _ (TAll _ _) eq = case eq of {}
 substDomArg _ _ _ (TPi _ _) eq = case eq of {}
 substDomArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -2563,6 +2628,7 @@ substCodArg ::
     codArg (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
 substCodArg _ _ _ (TArr _ _) Refl = Refl
 substCodArg _ _ _ (TVar _) eq = case eq of {}
+substCodArg _ _ _ (TExists _ _ _) eq = case eq of {}
 substCodArg _ _ _ (TAll _ _) eq = case eq of {}
 substCodArg _ _ _ (TPi _ _) eq = case eq of {}
 substCodArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -2585,6 +2651,7 @@ substInstArg c k0 e0 ur arg (TAll _ b) Refl = case substSubstTy Zero c LEZero (c
         Refl -> case substUnreflect c k0 e0 arg ur of
             Refl -> Refl
 substInstArg _ _ _ _ _ (TVar _) eq = case eq of {}
+substInstArg _ _ _ _ _ (TExists _ _ _) eq = case eq of {}
 substInstArg _ _ _ _ _ (TArr _ _) eq = case eq of {}
 substInstArg _ _ _ _ _ (TPi _ _) eq = case eq of {}
 substInstArg _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -2602,6 +2669,7 @@ substPiDomArg ::
     piDomArg (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
 substPiDomArg _ _ _ (TPi _ _) Refl = Refl
 substPiDomArg _ _ _ (TVar _) eq = case eq of {}
+substPiDomArg _ _ _ (TExists _ _ _) eq = case eq of {}
 substPiDomArg _ _ _ (TArr _ _) eq = case eq of {}
 substPiDomArg _ _ _ (TAll _ _) eq = case eq of {}
 substPiDomArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -2622,6 +2690,7 @@ substInstRLeftArg c k0 e0 r e (TPi _ b) Refl =
         Refl -> case substCohRepl c k0 e0 (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) (ECastR e (RCoSym (RCoPiDom r))) of
             Refl -> Refl
 substInstRLeftArg _ _ _ _ _ (TVar _) eq = case eq of {}
+substInstRLeftArg _ _ _ _ _ (TExists _ _ _) eq = case eq of {}
 substInstRLeftArg _ _ _ _ _ (TArr _ _) eq = case eq of {}
 substInstRLeftArg _ _ _ _ _ (TAll _ _) eq = case eq of {}
 substInstRLeftArg _ _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -2641,6 +2710,7 @@ substInstRRightArg c k0 e0 e (TPi _ b) Refl = case substSubstTy Zero c LEZero (c
     Refl -> case substCohRepl c k0 e0 (CoRefl (TAll KType (TArr (TVar Zero) (TVar Zero)))) e of
         Refl -> Refl
 substInstRRightArg _ _ _ _ (TVar _) eq = case eq of {}
+substInstRRightArg _ _ _ _ (TExists _ _ _) eq = case eq of {}
 substInstRRightArg _ _ _ _ (TArr _ _) eq = case eq of {}
 substInstRRightArg _ _ _ _ (TAll _ _) eq = case eq of {}
 substInstRRightArg _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -2660,6 +2730,7 @@ substCoInstLeftArg c k0 e0 r co (TCoArr _ _ b) Refl =
     case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl (CoTrans (CoCoArrL r) (CoTrans co (CoSym (CoCoArrR r))))) b of
         Refl -> Refl
 substCoInstLeftArg _ _ _ _ _ (TVar _) eq = case eq of {}
+substCoInstLeftArg _ _ _ _ _ (TExists _ _ _) eq = case eq of {}
 substCoInstLeftArg _ _ _ _ _ (TArr _ _) eq = case eq of {}
 substCoInstLeftArg _ _ _ _ _ (TAll _ _) eq = case eq of {}
 substCoInstLeftArg _ _ _ _ _ (TPi _ _) eq = case eq of {}
@@ -2678,6 +2749,7 @@ substCoInstRightArg ::
 substCoInstRightArg c k0 e0 co (TCoArr _ _ b) Refl = case substSubstTy Zero c LEZero (cohRepl k0 e0) (coerRepl co) b of
     Refl -> Refl
 substCoInstRightArg _ _ _ _ (TVar _) eq = case eq of {}
+substCoInstRightArg _ _ _ _ (TExists _ _ _) eq = case eq of {}
 substCoInstRightArg _ _ _ _ (TArr _ _) eq = case eq of {}
 substCoInstRightArg _ _ _ _ (TAll _ _) eq = case eq of {}
 substCoInstRightArg _ _ _ _ (TPi _ _) eq = case eq of {}
@@ -2695,6 +2767,7 @@ substCoArrArgL ::
     coArrArgL (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
 substCoArrArgL _ _ _ (TCoArr _ _ _) Refl = Refl
 substCoArrArgL _ _ _ (TVar _) eq = case eq of {}
+substCoArrArgL _ _ _ (TExists _ _ _) eq = case eq of {}
 substCoArrArgL _ _ _ (TArr _ _) eq = case eq of {}
 substCoArrArgL _ _ _ (TAll _ _) eq = case eq of {}
 substCoArrArgL _ _ _ (TPi _ _) eq = case eq of {}
@@ -2712,6 +2785,7 @@ substCoArrArgR ::
     coArrArgR (substTy c (cohRepl k0 e0) u) :~: Just (substTy c (cohRepl k0 e0) t)
 substCoArrArgR _ _ _ (TCoArr _ _ _) Refl = Refl
 substCoArrArgR _ _ _ (TVar _) eq = case eq of {}
+substCoArrArgR _ _ _ (TExists _ _ _) eq = case eq of {}
 substCoArrArgR _ _ _ (TArr _ _) eq = case eq of {}
 substCoArrArgR _ _ _ (TAll _ _) eq = case eq of {}
 substCoArrArgR _ _ _ (TPi _ _) eq = case eq of {}
@@ -2731,6 +2805,7 @@ substAllDomArg _ _ _ (TAll (KTy _) _) Refl = Refl
 substAllDomArg _ _ _ (TAll KType _) eq = case eq of {}
 substAllDomArg _ _ _ (TAll (KFun _ _) _) eq = case eq of {}
 substAllDomArg _ _ _ (TVar _) eq = case eq of {}
+substAllDomArg _ _ _ (TExists _ _ _) eq = case eq of {}
 substAllDomArg _ _ _ (TArr _ _) eq = case eq of {}
 substAllDomArg _ _ _ (TPi _ _) eq = case eq of {}
 substAllDomArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
@@ -2792,6 +2867,7 @@ substNthArg c k0 e0 k (TPro _ _ _ fs) eq = substNthMay c (cohRepl k0 e0) fs k eq
 substNthArg c k0 e0 k (TCon d) eq = substNthConSpine c k0 e0 k (TCon d) (tConSpine (TCon d)) Refl eq
 substNthArg c k0 e0 k (TApp f a) eq = substNthConSpine c k0 e0 k (TApp f a) (tConSpine (TApp f a)) Refl eq
 substNthArg _ _ _ _ (TVar _) eq = case eq of {}
+substNthArg _ _ _ _ (TExists _ _ _) eq = case eq of {}
 substNthArg _ _ _ _ (TArr _ _) eq = case eq of {}
 substNthArg _ _ _ _ (TAll _ _) eq = case eq of {}
 substNthArg _ _ _ _ (TPi _ _) eq = case eq of {}

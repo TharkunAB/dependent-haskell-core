@@ -19,9 +19,10 @@ LISTS = {'Tys': ('Ty', 'shiftTys', 'substTys', 'List Ty'),
          'Cos': ('Co', 'shiftCos', 'substCos', 'List Co'),
          'RArgs': ('RArg', 'shiftRArgs', 'substRArgs', 'List RArg'),
          'Es': ('E', 'shiftEs', 'substEs', 'List Expr')}
+STATIC_FIELDS = ('N', 'Tags', 'ExistsFlag')
 CTORS = {
  'K': [('KType', []), ('KTy', [('Ty', 0)]), ('KFun', [('K', 0), ('K', 1)])],
- 'Ty': [('TArr', [('Ty', 0), ('Ty', 0)]), ('TAll', [('K', 0), ('Ty', 1)]), ('TPi', [('Ty', 0), ('Ty', 1)]),
+ 'Ty': [('TArr', [('Ty', 0), ('Ty', 0)]), ('TAll', [('K', 0), ('Ty', 1)]), ('TExists', [('ExistsFlag', 0), ('K', 0), ('Ty', 1)]), ('TPi', [('Ty', 0), ('Ty', 1)]),
         ('TCoArr', [('Ty', 0), ('Ty', 0), ('Ty', 1)]), ('TCon', [('N', 0)]), ('TApp', [('Ty', 0), ('Ty', 0)]),
         ('TCast', [('Ty', 0), ('RCo', 0)]), ('TPro', [('N', 0), ('N', 0), ('Tys', 0), ('Tys', 0)]),
         ('TTm', [('E', 0)])],
@@ -30,12 +31,12 @@ CTORS = {
         ('CoPro', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0)]), ('CoStep', [('E', 0), ('E', 0)]), ('CoNth', [('N', 0), ('Co', 0)]),
         ('CoField', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('Co', 0)]), ('CoCall', [('E', 0), ('Cos', 0)]),
         ('CoFieldR', [('N', 0), ('N', 0), ('Tys', 0), ('Cos', 0), ('Es', 0), ('RCo', 0)]), ('CoCoArrL', [('RCo', 0)]), ('CoCoArrR', [('RCo', 0)]), ('CoAllDom', [('RCo', 0)]),
-        ('CoArr', [('Co', 0), ('Co', 0)]), ('CoAll', [('K', 0), ('Co', 1)]), ('CoPi', [('Ty', 0), ('Co', 1)]),
+        ('CoArr', [('Co', 0), ('Co', 0)]), ('CoAll', [('K', 0), ('Co', 1)]), ('CoExists', [('ExistsFlag', 0), ('Co', 0)]), ('CoPi', [('Ty', 0), ('Co', 1)]),
         ('CoPiD', [('Co', 0), ('Co', 1)]), ('CoPiDom', [('Co', 0)]),
         ('CoDom', [('Co', 0)]), ('CoCod', [('Co', 0)]), ('CoInst', [('Co', 0), ('Ty', 0)]), ('CoGRefl', [('Ty', 0), ('Co', 0)])],
  'RCo': [('RCoRefl', [('Ty', 0)]), ('RCoSym', [('RCo', 0)]), ('RCoTrans', [('RCo', 0), ('RCo', 0)]),
          ('RCoSub', [('Co', 0)]), ('RCoNew', [('N', 0), ('Tys', 0)]), ('RCoArr', [('RCo', 0), ('RCo', 0)]),
-         ('RCoAll', [('K', 0), ('RCo', 1)]), ('RCoPi', [('Ty', 0), ('RCo', 1)]), ('RCoPiD', [('RCo', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
+         ('RCoAll', [('K', 0), ('RCo', 1)]), ('RCoExists', [('ExistsFlag', 0), ('RCo', 0)]), ('RCoPi', [('Ty', 0), ('RCo', 1)]), ('RCoPiD', [('RCo', 0), ('RCo', 1)]), ('RCoCon', [('N', 0), ('RArgs', 0)]),
          ('RCoApp', [('RCo', 0), ('Co', 0)]), ('RCoDom', [('RCo', 0)]), ('RCoCod', [('RCo', 0)]),
          ('RCoInst', [('RCo', 0), ('Ty', 0)]), ('RCoInstK', [('RCo', 0), ('Ty', 0)]), ('RCoInstArr', [('RCo', 0), ('Ty', 0)]),
          ('RCoPiDom', [('RCo', 0)]), ('RCoInstR', [('RCo', 0), ('E', 0)]), ('RCoCoInst', [('RCo', 0), ('Co', 0)]),
@@ -196,7 +197,7 @@ for sort in ALL:
             args = []; prem = []
             for k, (fs, b) in enumerate(fields):
                 v = f"a{k}"; args.append(v)
-                if fs in ('N', 'Tags'): continue
+                if fs in STATIC_FIELDS: continue
                 prem.append(f"Fresh{fs} {'(Succ x)' if b else 'x'} {v}")
             pat = f"({ctor} {' '.join(args)})" if args else ctor
             out.append(f"    {PFX[sort]}{ctor} :: " + " -> ".join(prem + [f"{J} x {pat}"]))
@@ -214,7 +215,7 @@ def eqs(lemma, sort, rhs_of, head, varcase):
         for ctor, fields in CTORS[sort]:
             pnames = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'Tags'): continue
+                if fs in STATIC_FIELDS: continue
                 p = f"p{k}"; pnames.append(p); calls.append(rhs_of(fs, b, p))
             pat = f"({PFX[sort]}{ctor} {' '.join(pnames)})" if pnames else f"{PFX[sort]}{ctor}"
             res.append(f"{lemma}{sort} {head} {pat} = " + (f"{PFX[sort]}{ctor} " + " ".join(f"({c})" for c in calls) if calls else f"{PFX[sort]}{ctor}"))
@@ -245,7 +246,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             pnames = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'Tags'): continue
+                if fs in STATIC_FIELDS: continue
                 p = f"p{k}"; pnames.append(p)
                 calls.append(f"freshIndep{fs} @{'(shiftRepl Zero s)' if b else 's'} @{chr(40)+'shiftRepl Zero s'+chr(39)+chr(41) if b else 's'+chr(39)} {p}")
             pat = f"({PFX[sort]}{ctor} {' '.join(pnames)})" if pnames else f"{PFX[sort]}{ctor}"
@@ -275,7 +276,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             args = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'Tags'):
+                if fs in STATIC_FIELDS:
                     args.append('_'); continue
                 v = f"a{k}"; args.append(v)
                 calls.append(f"freshShifted{fs} {'(Succ c)' if b else 'c'} {v}")
@@ -298,7 +299,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             args = []; pn = []; calls = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'Tags'):
+                if fs in STATIC_FIELDS:
                     args.append('_'); continue
                 v = f"a{k}"; args.append(v); pn.append(f"p{k}")
                 if b:
@@ -332,7 +333,7 @@ for sort in ALL:
         for ctor, fields in CTORS[sort]:
             args = []; calls = []; ps = []
             for k, (fs, b) in enumerate(fields):
-                if fs in ('N', 'Tags'):
+                if fs in STATIC_FIELDS:
                     args.append('_'); continue
                 args.append(f"a{k}"); ps.append(f"p{k}")
                 calls.append((f"freshDec{fs} {'(Succ x)' if b else 'x'} a{k}", f"p{k}"))
@@ -377,6 +378,12 @@ import GHC.List (List)
 -- | Syntactic equality of kinds.
 eqKind :: foreach (a :: Kind) (b :: Kind) -> Maybe (a :~: b)
 eqKind = eqK
+
+-- | Syntactic equality of existential flags.
+eqExistsFlag :: foreach (a :: ExistsFlag) (b :: ExistsFlag) -> Maybe (a :~: b)
+eqExistsFlag ExplicitExists ExplicitExists = Just Refl
+eqExistsFlag ImplicitExists ImplicitExists = Just Refl
+eqExistsFlag _ _ = Nothing
 
 -- | Syntactic equality of slot tags.
 eqTag :: foreach (a :: SlotTag) (b :: SlotTag) -> Maybe (a :~: b)
@@ -518,7 +525,7 @@ def scoped_module():
                 for k, (fs, b) in enumerate(fields):
                     v = f"a{k}"
                     args.append(v)
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         continue
                     dd = "(Succ d)" if b else "d"
                     nn = "(Succ n)" if b else "n"
@@ -558,7 +565,7 @@ def scoped_module():
                 pats = []
                 chks = []
                 for k, (fs, b) in enumerate(fields):
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         pats.append('_')
                     else:
                         v = f"a{k}"
@@ -586,7 +593,7 @@ def scoped_module():
                 pvs = []
                 terms = ["1"]
                 for k, (fs, _) in enumerate(fields):
-                    if fs in ('N', 'Tags'):
+                    if fs in STATIC_FIELDS:
                         continue
                     pv = f"p{k}"
                     pvs.append(pv)

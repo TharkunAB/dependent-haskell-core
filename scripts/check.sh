@@ -433,6 +433,21 @@ else
   exit 1
 fi
 
+for lvl in $(ex_opts 0 1 2); do
+  depexists=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepExists.hs" "$lvl") || {
+    echo "$depexists"
+    exit 1
+  }
+  echo "$depexists"
+  for binding in transportExplicit congImplicit; do
+    if ! grep -q "^OK   $binding ::" <<<"$depexists"; then
+      echo "FAIL DepExists.hs: missing $binding at -O$lvl"
+      exit 1
+    fi
+  done
+done
+echo "PASS DepExists.hs"
+
 echo "=== DepOutside.hs at -O0 ==="
 depout=$("$ROOT/scripts/import-dep.sh" "$ROOT/importer/examples/DepOutside.hs" 0)
 if grep -q "^SKIP useTypeFam" <<<"$depout" &&

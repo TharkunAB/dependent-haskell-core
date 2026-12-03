@@ -299,6 +299,7 @@ bumpApp :: RoleTable -> Nat -> Ty -> Role -> List Role -> BumpSpineRes
 bumpApp _ d (TVar x) req rs = MkBumpSpine Nothing (bumpVar d x req rs)
 bumpApp rt d (TArr a b) req rs = MkBumpSpine Nothing (bumpTy rt d b req (bumpTy rt d a req rs))
 bumpApp rt d (TAll k b) req rs = MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpKind rt d k rs))
+bumpApp rt d (TExists _ k b) req rs = MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpKind rt d k rs))
 bumpApp rt d (TPi a b) req rs = MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d a RNom rs))
 bumpApp rt d (TCoArr t1 t2 b) req rs =
     MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d t2 RNom (bumpTy rt d t1 RNom rs)))
@@ -530,6 +531,8 @@ bumpTyActMono _ d (TVar x) req rs = bumpVarMono d x req rs
 bumpTyActMono rt d (TArr a b) req rs =
     rolesLeTrans (bumpTyMono rt d a req rs) (bumpTyMono rt d b req (bumpTy rt d a req rs))
 bumpTyActMono rt d (TAll k b) req rs =
+    rolesLeTrans (bumpKindMono rt d k rs) (bumpTyMono rt (Succ d) b req (bumpKind rt d k rs))
+bumpTyActMono rt d (TExists _ k b) req rs =
     rolesLeTrans (bumpKindMono rt d k rs) (bumpTyMono rt (Succ d) b req (bumpKind rt d k rs))
 bumpTyActMono rt d (TPi a b) req rs =
     rolesLeTrans (bumpTyMono rt d a RNom rs) (bumpTyMono rt (Succ d) b req (bumpTy rt d a RNom rs))
@@ -794,6 +797,8 @@ bumpTyActLe rt d t req rs np rtle le greq ok = case ok of
         TArr a b -> bumpTyLe rt d b req (bumpTy rt d a req rs) rtle (bumpTyLe rt d a req rs rtle le greq ra) greq rb
     RTAll rk rb -> case t of
         TAll k b -> bumpTyLe rt (Succ d) b req (bumpKind rt d k rs) rtle (bumpKindLe rt d k rs rtle le rk) greq rb
+    RTExists rk rb -> case t of
+        TExists _ k b -> bumpTyLe rt (Succ d) b req (bumpKind rt d k rs) rtle (bumpKindLe rt d k rs rtle le rk) greq rb
     RTPi ra rb -> case t of
         TPi a b -> bumpTyLe rt (Succ d) b req (bumpTy rt d a RNom rs) rtle (bumpTyLe rt d a RNom rs rtle le RGNom ra) greq rb
     RTCoArr r1 r2 rb -> case t of
@@ -1158,6 +1163,14 @@ bumpAppOk rt d (TAll k b) req rs sh cl (KAll wk hb) le =
         le1 = rolesLeTrans (bumpTyMono rt (Succ d) b req rs1) le
      in BARPlain
             ( RTAll
+                (bumpKindOk rt d k rs sh cl wk le1)
+                (bumpTyOk rt (Succ d) b req rs1 sh (CLCons cl) hb le)
+            )
+bumpAppOk rt d (TExists _ k b) req rs sh cl (KExists wk hb) le =
+    let rs1 = bumpKind rt d k rs
+        le1 = rolesLeTrans (bumpTyMono rt (Succ d) b req rs1) le
+     in BARPlain
+            ( RTExists
                 (bumpKindOk rt d k rs sh cl wk le1)
                 (bumpTyOk rt (Succ d) b req rs1 sh (CLCons cl) hb le)
             )

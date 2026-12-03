@@ -28,6 +28,7 @@ import DHCore.Dep.Complete (
     rClosedDataNotAll,
     rClosedDataNotArr,
     rClosedDataNotCoArr,
+    rClosedDataNotExists,
     rClosedDataNotPi,
     rClosedPiNotCoArr,
     tConSpineAccCast,
@@ -444,6 +445,8 @@ castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TArr a b) _ l drco (KArr _ _) =
     rClosedDataNotArr sig rt rco d ts a b ws lr l drco
 castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TAll k b) _ l drco (KAll _ _) =
     rClosedDataNotAll sig rt rco d ts k b ws lr l drco
+castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TExists _ k b) _ l drco (KExists _ _) =
+    rClosedDataNotExists sig rt rco d ts k b ws lr l drco
 castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TPi a b) _ l drco (KPi _ _) =
     rClosedDataNotPi sig rt rco d ts a b ws lr l drco
 castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TCoArr t1 t2 b) _ l drco (KCoArr _ _ _) =

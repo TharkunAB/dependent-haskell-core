@@ -325,6 +325,21 @@ kindSubst sig c g g' k0 e0 (TAll k b) sub (KAll wk kb) = case shiftCohRepl Zero 
                 (under sig c g' sub)
                 kb
             )
+kindSubst sig c g g' k0 e0 (TExists _ k b) sub (KExists wk kb) = case shiftCohRepl Zero k0 e0 of
+    Refl ->
+        KExists
+            (wfKindSubst sig c g g' k0 e0 k sub wk)
+            ( kindSubst
+                sig
+                (Succ c)
+                (EType k : g)
+                (EType (substKind c (cohRepl k0 e0) k) : g')
+                (shiftCo Zero k0)
+                (shiftE Zero e0)
+                b
+                (under sig c g' sub)
+                kb
+            )
 kindSubst sig c g g' k0 e0 (TPi a b) sub (KPi ka kb) = case shiftCohRepl Zero k0 e0 of
     Refl ->
         KPi
@@ -470,6 +485,12 @@ coSubst sig c g g' k0 e0 (CoAll k co) sub (CAll wk d) = case shiftCohRepl Zero k
                 (under sig c g' sub)
                 d
             )
+coSubst sig c g g' k0 e0 (CoExists _ scoped) sub (CExists d h1 h2) = case coEnds sig g scoped d of
+    Is2 (TAll k1 b1) (TAll k2 b2) ->
+        CExists
+            (coSubst sig c g g' k0 e0 scoped sub d)
+            (kindSubst sig c g g' k0 e0 (TAll k1 b1) sub h1)
+            (kindSubst sig c g g' k0 e0 (TAll k2 b2) sub h2)
 coSubst sig c g g' k0 e0 (CoPi a co) sub (CPi ka d) = case shiftCohRepl Zero k0 e0 of
     Refl ->
         CPi
@@ -631,6 +652,12 @@ rcoSubst sig c g g' k0 e0 (RCoAll k r) sub (RCAll wk d) = case shiftCohRepl Zero
                 (under sig c g' sub)
                 d
             )
+rcoSubst sig c g g' k0 e0 (RCoExists _ scoped) sub (RCExists d h1 h2) = case rcoEnds sig g scoped d of
+    Is2 (TAll k1 b1) (TAll k2 b2) ->
+        RCExists
+            (rcoSubst sig c g g' k0 e0 scoped sub d)
+            (kindSubst sig c g g' k0 e0 (TAll k1 b1) sub h1)
+            (kindSubst sig c g g' k0 e0 (TAll k2 b2) sub h2)
 rcoSubst sig c g g' k0 e0 (RCoPi a r) sub (RCPi ka d) = case shiftCohRepl Zero k0 e0 of
     Refl ->
         RCPi
@@ -1023,6 +1050,7 @@ tyHeadSubst THCoArr = THCoArr
 tyHeadSubst THCon = THCon
 tyHeadSubst THPro = THPro
 tyHeadSubst THApp = THApp
+tyHeadSubst THExists = THExists
 
 -- | A substitution keeps two types with different heads apart.
 apartSubst :: forall (c :: Nat) (s :: Repl) t1 t2. Apart t1 t2 -> Apart (substTy c s t1) (substTy c s t2)

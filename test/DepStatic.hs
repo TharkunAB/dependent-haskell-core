@@ -19,6 +19,7 @@ module DepStatic (
     depDerivRCoPiD (..),
     depDerivCoPiDom (..),
     depDerivCoGRefl (..),
+    depDerivRCoExists (..),
     tmSlotSig (..),
     wfTmSlotSig (..),
 ) where
@@ -29,7 +30,7 @@ import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), 
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import DHCore.Dep.Scoped (ScopedE (..), ScopedK (..), ScopedTy (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..))
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), RCo (..), Ty (..), lowerTy (..))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
@@ -165,6 +166,20 @@ depDerivRCoPiD =
         (RCNew (LThere LHere) KArgsNil)
         (KCon (LThere LHere))
         (RCNew (LThere LHere) KArgsNil)
+
+-- | Lift @Age ~R Nat@ under the witness binder of an explicit existential.
+depDerivRCoExists ::
+    RCoHas
+        AgeSig
+        []
+        (RCoExists ExplicitExists (RCoAll KType (RCoNew (Succ Zero) [])))
+        (TExists ExplicitExists KType (TCon (Succ Zero)))
+        (TExists ExplicitExists KType (TCon Zero))
+depDerivRCoExists =
+    RCExists
+        (RCAll WfKType (RCNew (LThere LHere) KArgsNil))
+        (KAll WfKType (KCon (LThere LHere)))
+        (KAll WfKType (KCon LHere))
 
 -- | Nominal domain decomposition 'CoPiDom' checked at compile time.
 depDerivCoPiDom ::

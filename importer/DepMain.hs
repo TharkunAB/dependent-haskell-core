@@ -26,7 +26,7 @@ import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Synth (..), checkRolesOf, synth, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import DHCore.Dep.Run (EvalResult (..), eval)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..), tConSpine)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..), tConSpine)
 import DHCore.Dep.Typing (Entry (..))
 import DHCore.DepImport
 import qualified Data.Map.Strict as Map
@@ -206,6 +206,7 @@ isReflKernelCo rvs co = case co of
     CoCall _ cs -> all (isReflKernelCo rvs) cs
     CoArr c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo rvs c2
     CoAll _ c -> isReflKernelCo (map Succ rvs) c
+    CoExists _ c -> isReflKernelCo rvs c
     CoPi _ c -> isReflKernelCo (map Succ rvs) c
     CoPiD c1 c2 -> isReflKernelCo rvs c1 && isReflKernelCo (map Succ rvs) c2
     CoPiDom c -> isReflKernelCo rvs c
@@ -228,6 +229,7 @@ isReflKernelRCo rvs rco = case rco of
     RCoTrans c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
     RCoArr c1 c2 -> isReflKernelRCo rvs c1 && isReflKernelRCo rvs c2
     RCoAll _ c -> isReflKernelRCo (map Succ rvs) c
+    RCoExists _ c -> isReflKernelRCo rvs c
     RCoPi _ c -> isReflKernelRCo (map Succ rvs) c
     RCoPiD r1 r2 -> isReflKernelRCo rvs r1 && isReflKernelRCo (map Succ rvs) r2
     RCoCon _ rargs -> all isReflRArg rargs
@@ -301,6 +303,7 @@ prettyTy t = case t of
     TVar x -> "#" ++ show (natToInt x)
     TArr a b -> "(" ++ prettyTy a ++ " -> " ++ prettyTy b ++ ")"
     TAll k b -> "(forall " ++ prettyKind k ++ ". " ++ prettyTy b ++ ")"
+    TExists f k b -> "(exists " ++ prettyKind k ++ separator f ++ prettyTy b ++ ")"
     TPi a b -> "(foreach " ++ prettyTy a ++ ". " ++ prettyTy b ++ ")"
     TCoArr t1 t2 b -> "(" ++ prettyTy t1 ++ " ~ " ++ prettyTy t2 ++ " => " ++ prettyTy b ++ ")"
     TCon d -> "(T" ++ show (natToInt d) ++ ")"
@@ -311,6 +314,8 @@ prettyTy t = case t of
     TPro d i ts fs -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((" @" ++) . prettyTy) ts ++ concatMap ((' ' :) . prettyTy) fs ++ ")"
     TTm _ -> "{expression}"
   where
+    separator ExplicitExists = " | "
+    separator ImplicitExists = ". "
     prettyKind KType = "Type"
     prettyKind (KTy a) = prettyTy a
     prettyKind (KFun k1 k2) = "(" ++ prettyKind k1 ++ " -> " ++ prettyKind k2 ++ ")"

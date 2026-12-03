@@ -187,6 +187,11 @@ synthKind sig cr g (TAll k b) =
         (wfKind sig cr g k)
         (checkKind sig cr (EType k : g) b KType)
         (\wk kb -> Just (SynthKind KType (KAll wk kb)))
+synthKind sig cr g (TExists _ k b) =
+    bindMaybeDep2
+        (wfKind sig cr g k)
+        (checkKind sig cr (EType k : g) b KType)
+        (\wk kb -> Just (SynthKind KType (KExists wk kb)))
 synthKind sig cr g (TPi a b) =
     bindMaybeDep2
         (checkKind sig cr g a KType)
@@ -447,6 +452,8 @@ coSynth sig cr g (CoAll k co) =
         (wfKind sig cr g k)
         (coSynth sig cr (EType k : g) co)
         (\wk (CoSynth b1 b2 d) -> Just (CoSynth (TAll k b1) (TAll k b2) (CAll wk d)))
+coSynth sig cr g (CoExists flag scoped) =
+    coSynth sig cr g scoped >>=? \(CoSynth t1 t2 d) -> coExistsSynth sig cr g flag t1 t2 d
 coSynth sig cr g (CoPi a co) =
     bindMaybeDep2
         (checkKind sig cr g a KType)
@@ -502,6 +509,20 @@ coDomSynth _ _ _ = Nothing
 coCodSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> CoHas sig g co t1 t2 -> Maybe (CoSynth sig g (CoCod co))
 coCodSynth (TArr _ b1) (TArr _ b2) d = Just (CoSynth b1 b2 (CCod d))
 coCodSynth _ _ _ = Nothing
+
+-- | Lift a nominal equality between well-kinded universal types.
+coExistsSynth ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (flag :: ExistsFlag) (t1 :: Ty) (t2 :: Ty) ->
+    CoHas sig g scoped t1 t2 ->
+    Maybe (CoSynth sig g (CoExists flag scoped))
+coExistsSynth sig cr g flag (TAll k1 b1) (TAll k2 b2) d =
+    bindMaybeDep2
+        (checkKind sig cr g (TAll k1 b1) KType)
+        (checkKind sig cr g (TAll k2 b2) KType)
+        (\h1 h2 -> Just (CoSynth (TExists flag k1 b1) (TExists flag k2 b2) (CExists d h1 h2)))
+coExistsSynth _ _ _ _ _ _ _ = Nothing
 
 -- | Instantiation of a nominal universal coercion.
 coInstSynth ::
@@ -940,13 +961,14 @@ data TyHeadOf (t :: Ty) where
 
 -- | Compute the outer head tag of a type, if it is not a variable, expression, or cast.
 tyHeadOf :: foreach (t :: Ty) -> Maybe (TyHeadOf t)
-tyHeadOf (TArr _ _) = Just (TyHeadOf Zero THArr)
-tyHeadOf (TAll _ _) = Just (TyHeadOf (Succ Zero) THAll)
-tyHeadOf (TPi _ _) = Just (TyHeadOf (Succ (Succ Zero)) THPi)
-tyHeadOf (TCoArr _ _ _) = Just (TyHeadOf (Succ (Succ (Succ Zero))) THCoArr)
-tyHeadOf (TCon _) = Just (TyHeadOf (Succ (Succ (Succ (Succ Zero)))) THCon)
-tyHeadOf (TPro _ _ _ _) = Just (TyHeadOf (Succ (Succ (Succ (Succ (Succ Zero))))) THPro)
-tyHeadOf (TApp _ _) = Just (TyHeadOf (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) THApp)
+tyHeadOf (TArr _ _) = Just (TyHeadOf 0 THArr)
+tyHeadOf (TAll _ _) = Just (TyHeadOf 1 THAll)
+tyHeadOf (TPi _ _) = Just (TyHeadOf 2 THPi)
+tyHeadOf (TCoArr _ _ _) = Just (TyHeadOf 3 THCoArr)
+tyHeadOf (TCon _) = Just (TyHeadOf 4 THCon)
+tyHeadOf (TPro _ _ _ _) = Just (TyHeadOf 5 THPro)
+tyHeadOf (TApp _ _) = Just (TyHeadOf 6 THApp)
+tyHeadOf (TExists _ _ _) = Just (TyHeadOf 7 THExists)
 tyHeadOf (TVar _) = Nothing
 tyHeadOf (TCast _ _) = Nothing
 tyHeadOf (TTm _) = Nothing
@@ -1031,6 +1053,8 @@ rcoSynth sig cr g (RCoAll k r) =
         (wfKind sig cr g k)
         (rcoSynth sig cr (EType k : g) r)
         (\wk (RCoSynth b1 b2 d) -> Just (RCoSynth (TAll k b1) (TAll k b2) (RCAll wk d)))
+rcoSynth sig cr g (RCoExists flag scoped) =
+    rcoSynth sig cr g scoped >>=? \(RCoSynth t1 t2 d) -> rcoExistsSynth sig cr g flag t1 t2 d
 rcoSynth sig cr g (RCoPi a r) =
     bindMaybeDep2
         (checkKind sig cr g a KType)
@@ -1109,6 +1133,20 @@ rcoDomSynth _ _ _ = Nothing
 rcoCodSynth :: foreach (t1 :: Ty) (t2 :: Ty) -> RCoHas sig g rco t1 t2 -> Maybe (RCoSynth sig g (RCoCod rco))
 rcoCodSynth (TArr _ b1) (TArr _ b2) d = Just (RCoSynth b1 b2 (RCCod d))
 rcoCodSynth _ _ _ = Nothing
+
+-- | Lift a representational equality between well-kinded universal types.
+rcoExistsSynth ::
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    foreach (g :: List Entry) (flag :: ExistsFlag) (t1 :: Ty) (t2 :: Ty) ->
+    RCoHas sig g scoped t1 t2 ->
+    Maybe (RCoSynth sig g (RCoExists flag scoped))
+rcoExistsSynth sig cr g flag (TAll k1 b1) (TAll k2 b2) d =
+    bindMaybeDep2
+        (checkKind sig cr g (TAll k1 b1) KType)
+        (checkKind sig cr g (TAll k2 b2) KType)
+        (\h1 h2 -> Just (RCoSynth (TExists flag k1 b1) (TExists flag k2 b2) (RCExists d h1 h2)))
+rcoExistsSynth _ _ _ _ _ _ _ = Nothing
 
 -- | Instantiation of a universal representational coercion.
 rcoInstSynth ::

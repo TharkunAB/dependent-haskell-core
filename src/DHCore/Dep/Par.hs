@@ -2079,6 +2079,20 @@ parRoleSubstParams sig rt rs bs sl t RNom rty pras = case rty of
                                 )
                             )
                         )
+    RTExists rk rb -> case t of
+        TExists _ k b -> case sameLenUShift Zero rs bs of
+            Refl ->
+                let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+                 in PRoleNom
+                        ( PNNode
+                            ( PNCons
+                                (parRoleSubstParamsKindNom sig rt rs bs sl k rk pras)
+                                ( PNCons
+                                    (PNBind (unPRoleNom (parRoleSubstParams sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b RNom rb pras')))
+                                    PNNil
+                                )
+                            )
+                        )
     RTPi ra rb -> case t of
         TPi a b -> case sameLenUShift Zero rs bs of
             Refl ->
@@ -2144,6 +2158,20 @@ parRoleSubstParams sig rt rs bs sl t RRep rty pras = case rty of
                 )
     RTAll rk rb -> case t of
         TAll k b -> case sameLenUShift Zero rs bs of
+            Refl ->
+                let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
+                 in PRoleRep
+                        ( PRNodeSucc
+                            ( PRCons
+                                (parRoleSubstParamsKindRep sig rt rs bs sl k rk pras)
+                                ( PRCons
+                                    (PRBind (unPRoleRep (parRoleSubstParams sig rt (RNom : rs) (UVar Zero : shiftUs Zero bs) sl b RRep rb pras')))
+                                    PRNil
+                                )
+                            )
+                        )
+    RTExists rk rb -> case t of
+        TExists _ k b -> case sameLenUShift Zero rs bs of
             Refl ->
                 let pras' = PRACons (PRoleNom PNVar) (parRoleArgsShift sig rt Zero rs bs pras)
                  in PRoleRep
