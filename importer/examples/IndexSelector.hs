@@ -53,3 +53,12 @@ escapingSelector b p = case p of
 opaqueSelector :: (Hidden -> Bool) -> Bool -> Hidden -> Bool
 opaqueSelector callback b p = case p of
     G.Pack (type n) xs -> callback (G.Pack (type ('S n)) (Cons b xs))
+
+-- | The call site uses both independently named functions.
+{-# NOINLINE composedSelector #-}
+composedSelector :: Bool -> Hidden -> Bool
+composedSelector b p = outerTag (prepend b p)
+
+-- | This binding observes the head of the transformed cyclic package.
+composedCyclic :: Bool
+composedCyclic = outerTag (prepend True bad)

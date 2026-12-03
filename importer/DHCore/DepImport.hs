@@ -29,6 +29,7 @@ import DHCore.Dep.Prim (PrimLit, PrimTy (..), UnliftedRep (..))
 import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
+import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftEs, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substTy, tConApp, tConSpine, termRepl, unmatchableTy, unreflect)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
@@ -3879,15 +3880,19 @@ certificate selects the constructor and checks the independent outer
 result. Keep the original lazy package binding in the returned term.
 -}
 
--- | Try the checked selector on an independent ordinary binding.
-trScopedSelector :: Core.CoreExpr -> M (Maybe Expr)
-trScopedSelector (Core.Let (Core.NonRec alias ref@(Core.Var owner)) body)
+-- | Substitute the type-preserving aliases that the simplifier places before a binding.
+selectorAliases :: Core.CoreExpr -> Core.CoreExpr
+selectorAliases (Core.Let (Core.NonRec alias ref@(Core.Var owner)) body)
     | Var.isNonCoVarId alias && Var.isNonCoVarId owner
     , not (isJoinId alias || isJoinId owner)
     , alias /= owner && idType alias `eqType` idType owner =
         let scope = mkInScopeSet (exprsFreeVars [ref, body])
-         in trScopedSelector (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(alias, ref)]) body)
-trScopedSelector rhs = case Core.collectBinders rhs of
+         in selectorAliases (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(alias, ref)]) body)
+selectorAliases body = body
+
+-- | Try the checked selector on an independent ordinary binding.
+trScopedSelector :: Bool -> Core.CoreExpr -> M (Maybe Expr)
+trScopedSelector named initial = case Core.collectBinders rhs of
     (params, src@(Core.Unpack w field p (Core.App (Core.Var selector) producer@(Core.Pack _ _ _))))
         | ordinaryParams rhs
         , isTyVar w && Var.isNonCoVarId field && not (isJoinId field || isJoinId selector)
@@ -3909,6 +3914,9 @@ trScopedSelector rhs = case Core.collectBinders rhs of
                         packed <- trExpr (BVar field : BVar w : env) producer
                         frame <- trExpr (BPackage arg : env) obs
                         result <- trTy env (exprType src)
+                        when named $ case prefixes orig packed frame of
+                            Just (Prefixes runtime nominal) -> runtime `seq` nominal `seq` pure ()
+                            Nothing -> failM "named selector: its package argument recurs under an alternative"
                         sig <- currentSig
                         case Kernel.wfSig sig of
                             Just ws -> case certifySelector (nat 32) sig (Kernel.checkRolesOf sig ws) ctx input orig output packed frame result of
@@ -3919,24 +3927,61 @@ trScopedSelector rhs = case Core.collectBinders rhs of
                 _ -> pure Nothing
     _ -> pure Nothing
   where
+    rhs = selectorAliases initial
     ordinaryParams (Core.Lam v body) = Var.isNonCoVarId v && not (isJoinId v || isRetained v body) && ordinaryParams body
     ordinaryParams _ = True
     parameter (env, ctx, domains) v = do
         a <- trLiftedTy env (idType v)
         pure (BVar v : env, D.ETerm a : ctx, a : domains)
-    selectorTemplate seen v
-        | idName v `elem` seen = pure Nothing
-        | otherwise = do
-            local <- M (\st -> Right (Map.lookup (idName v) (stLocalDefs st), st))
-            body <- case local of
-                Just (_, def, False) -> pure (Just def)
-                Just{} -> pure Nothing
-                Nothing -> lookupExtUnfolding v
-            case body of
-                Just def | exprType def `eqType` idType v -> case def of
-                    Core.Var next -> selectorTemplate (idName v : seen) next
-                    _ -> pure (Just def)
+
+-- | Recover a concrete nonrecursive definition, following only type-correct aliases.
+selectorTemplate :: [Name] -> Id -> M (Maybe Core.CoreExpr)
+selectorTemplate seen v
+    | idName v `elem` seen = pure Nothing
+    | otherwise = do
+        local <- M (\st -> Right (Map.lookup (idName v) (stLocalDefs st), st))
+        body <- case local of
+            Just (_, def, False) -> pure (Just def)
+            Just{} -> pure Nothing
+            Nothing -> lookupExtUnfolding v
+        case body of
+            Just def | exprType def `eqType` idType v -> case selectorAliases def of
+                Core.Var next -> selectorTemplate (idName v : seen) next
+                exposed -> pure (Just exposed)
+            _ -> pure Nothing
+
+-- | Expose both sides of an ordinary call before replaying its checked selector.
+namedSelector :: Core.CoreExpr -> M (Maybe Expr)
+namedSelector rhs = case Core.collectBinders (selectorAliases rhs) of
+    (params, Core.App obs@(Core.Var observer) input)
+        | observer `notElem` params && not (isJoinId observer)
+        , R.ExistsTy{} <- coreFullView (exprType input) -> do
+            unpacked <- expose params obs [] input
+            case unpacked of
+                Just (Core.Unpack w field p constructor@Core.Pack{})
+                    | w /= observer && field /= observer ->
+                        trScopedSelector True (Core.mkLams params (Core.Unpack w field p (Core.App obs constructor)))
                 _ -> pure Nothing
+    _ -> pure Nothing
+  where
+    expose params obs seen input
+        | (Core.Var owner, args) <- Core.collectArgs input
+        , owner `notElem` params && idName owner `notElem` seen && not (isJoinId owner) = do
+            def <- selectorTemplate [] owner
+            case def of
+                Just body
+                    | null args
+                    , Core.App{} <- body ->
+                        expose params obs (idName owner : seen) body
+                    | (binders, body0@Core.Unpack{}) <- Core.collectBinders body
+                    , length binders == length args
+                    , all Var.isNonCoVarId binders
+                    , and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (idType owner) args)) ->
+                        let names = mkInScopeSet (exprsFreeVars (obs : body : args))
+                            applied = CoreSubst.substExpr (CoreSubst.mkOpenSubst names (zip binders args)) body0
+                         in pure (if exprType applied `eqType` exprType input then Just applied else Nothing)
+                _ -> pure Nothing
+        | otherwise = pure Nothing
 
 -- | Translate one strongly connected component and extend the source environment.
 importGroup :: [Bnd] -> Core.CoreBind -> M ([Binding], [Bnd])
@@ -3948,15 +3993,19 @@ importGroup env (Core.NonRec v rhs)
         pure ([Binding (getOccString v) ty e], pushNoDef v ty env)
     | otherwise = do
         ty <- tryM (trTy env (idType v))
-        ordinary <- tryM (trBinderRhs env v rhs)
-        e <- case ordinary of
-            Right _ -> pure ordinary
-            Left _ -> do
-                fused <- tryM (trScopedSelector rhs)
-                pure $ case fused of
-                    Right (Just value) -> Right value
-                    Right Nothing -> ordinary
-                    Left err -> Left err
+        named <- tryM (namedSelector rhs)
+        e <- case named of
+            Right (Just checked) -> pure (Right checked)
+            _ -> do
+                ordinary <- tryM (trBinderRhs env v rhs)
+                case ordinary of
+                    Right _ -> pure ordinary
+                    Left _ -> do
+                        fused <- tryM (trScopedSelector False rhs)
+                        pure $ case fused of
+                            Right (Just value) -> Right value
+                            Right Nothing -> ordinary
+                            Left err -> Left err
         pure ([Binding (getOccString v) ty e], push v rhs False ty env)
 importGroup env (Core.Rec [(v, rhs)])
     | Just cls <- isClassOpId_maybe v

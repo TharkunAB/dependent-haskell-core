@@ -533,9 +533,12 @@ for lvl in $(ex_opts 0 2); do
 done
 for lvl in $(ex_opts 0 2); do
   selector=$(run_dep_example "$ROOT/importer/examples/IndexSelector.hs" "$lvl") || { echo "$selector"; exit 1; }
-  grep -q '^OK   directSelector ::' <<<"$selector" && grep -q '^OK   directSelector: the kernel rejects' <<<"$selector" || {
-    echo "$selector"; echo "FAIL IndexSelector.directSelector at -O$lvl"; exit 1;
-  }
+  for binding in directSelector composedSelector; do
+    grep -q "^OK   $binding ::" <<<"$selector" && grep -q "^OK   $binding: the kernel rejects" <<<"$selector" || {
+      echo "$selector"; echo "FAIL IndexSelector.$binding at -O$lvl"; exit 1;
+    }
+  done
+  grep -q '^OK   composedCyclic ::' <<<"$selector" || { echo "$selector"; echo "FAIL IndexSelector.composedCyclic at -O$lvl"; exit 1; }
   for binding in prepend escapingSelector opaqueSelector; do
     grep -q "^SKIP $binding " <<<"$selector" || { echo "$selector"; echo "FAIL IndexSelector.$binding crossed the scoped selector boundary"; exit 1; }
   done
