@@ -44,6 +44,7 @@ import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import qualified Data.Set as Set
+import GHC.Arr (Array, listArray, (!))
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, matchabilityTy, matchabilityTyCon, matchableDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordRepDataConTy)
 import qualified GHC.Core as Core
@@ -213,6 +214,9 @@ data St = St
     , stSharedDefs :: Map.Map Name SharedDef
     , stSharedGroups :: Map.Map Name SharedDef
     , stSharedFailed :: Set.Set Name
+    , stExtProofGroups :: Map.Map Name ExtProofGroup
+    , stExtProofFailed :: Set.Set Name
+    , stExtProofReach :: Map.Map Name [Id]
     , stFamily :: Fam.FamilyEnv
     , stExt :: ExtEnv
     , stLocalDefs :: Map.Map Name (Id, Core.CoreExpr, Bool)
@@ -285,7 +289,7 @@ data SharedGroup = SharedGroup
     , sgBodyDeps :: [Name]
     , sgIds :: [Id]
     , sgParamTys :: [Ty]
-    , sgOpenMethods :: [Expr]
+    , sgOpenMethods :: [(Expr, [Int])]
     }
 
 -- | Shape of a closed definition cached for sharing and definitional unfolding.
@@ -303,6 +307,19 @@ data SharedDef = SharedDef
     , sdDeps :: [Name]
     , sdClosed :: Expr
     , sdKind :: SharedKind
+    }
+
+{- | A closed imported mutually recursive group that uses axioms or type-level
+helper dependencies, parameterized over its shared helper dependencies.
+See Note [Sharing imported proof groups].
+-}
+data ExtProofGroup = ExtProofGroup
+    { epgKey :: Name
+    , epgDecl :: Int
+    , epgTypeDeps :: [SharedDef]
+    , epgIds :: [Id]
+    , epgParamTys :: [Ty]
+    , epgClosed :: Expr
     }
 
 -- | Recipe for unfolding a shared recursive function or group from flat 'ECoLam' binders in scope.
@@ -324,10 +341,20 @@ data SharedEqRecipe
         , eqGroupDecl :: Int
         , eqGroupClosed :: Expr
         , eqGroupDepTys :: [Ty]
-        , eqGroupMLvls :: [(Int, Int, Expr)]
+        , eqGroupMLvls :: [(Int, Int, Expr, [Int])]
+        , eqGroupFLvls :: [(Int, Int)]
         , eqGroupDefAtVars :: Expr
         , eqGroupDepVarsAtG :: [Expr]
         , eqGroupDepLvls :: [Either Expr Int]
+        }
+    | EqGroupMember
+        { eqMemName :: Name
+        , eqMemTy :: Ty
+        , eqMemGroupDecl :: Int
+        , eqMemGroupLvl :: Int
+        , eqMemGroupTys :: [Ty]
+        , eqMemIndex :: Int
+        , eqMemClosed :: Expr
         }
 
 -- | Ranges of machine literals on the target.
@@ -387,8 +414,20 @@ tryM (M m) =
 pp :: (Outputable a) => a -> String
 pp = showSDocUnsafe . ppr
 
+-- | Upper bound of the statically shared unary 'Nat' cache.
+natCacheLimit :: Int
+natCacheLimit = 2048
+
+-- | Statically shared 'Nat' spine so index lookups reuse existing 'Succ' cells.
+natCache :: Array Int Nat
+natCache = listArray (0, natCacheLimit) (iterate Succ Zero)
+
+-- | Convert a non-negative host 'Int' to a shared unary 'Nat'.
 nat :: Int -> Nat
-nat = fromIntegral
+nat n
+    | n <= 0 = Zero
+    | n <= natCacheLimit = natCache ! n
+    | otherwise = iterate Succ (natCache ! natCacheLimit) !! (n - natCacheLimit)
 
 {- | The binders in scope, most recent first: one de Bruijn namespace, as in
 the second kernel. 'BAnon' is a binder that the source cannot mention (a
@@ -515,10 +554,7 @@ instantiateShared :: [Bnd] -> SharedDef -> M Expr
 instantiateShared env sd = case sdKind sd of
     SKNonRec openBody -> do
         st <- M (\s -> Right (s, s))
-        let lookupDep k = case Map.lookup k (stSharedGroups st) of
-                Just g -> Just g
-                Nothing -> Map.lookup k (stSharedDefs st)
-            resolve k = case lookupDep k of
+        let resolve k = case Map.lookup k (stSharedDefs st) of
                 Just dep -> case sharedVarIndex dep env of
                     Just i -> Just (sdTy dep, EVar (nat i))
                     Nothing -> Just (sdTy dep, sdClosed dep)
@@ -538,13 +574,170 @@ expandRecKeys defs = nub . concatMap go
             _ -> [canonSharedKey sd]
         Nothing -> []
 
--- | Shift an expression by @k@ binders at index zero.
-shiftEN :: Int -> Expr -> Expr
-shiftEN k e = iterate (shiftE Zero) e !! k
+-- | Expand 'SharedDef' keys through non-recursive definitions to individual recursive member keys.
+expandMemberKeys :: Map.Map Name SharedDef -> [Name] -> [Name]
+expandMemberKeys defs = nub . concatMap go
+  where
+    go k = case Map.lookup k defs of
+        Just sd -> case sdKind sd of
+            SKNonRec _ -> concatMap go (sdDeps sd)
+            SKGroupTuple sg -> map idName (sgIds sg)
+            _ -> [sdKey sd]
+        Nothing -> []
 
--- | Shift a type by @k@ binders at index zero.
+-- | Shift an expression by @k@ binders at index zero in one traversal.
+shiftEN :: Int -> Expr -> Expr
+shiftEN k e
+    | k <= 0 = e
+    | otherwise = shiftByE k 0 e
+
+-- | Shift a type by @k@ binders at index zero in one traversal.
 shiftTyN :: Int -> Ty -> Ty
-shiftTyN k t = iterate (shiftTy Zero) t !! k
+shiftTyN k t
+    | k <= 0 = t
+    | otherwise = shiftByTy k 0 t
+
+-- | Shift a de Bruijn index by @k@ at cutoff @c@, sharing the resulting 'Nat' spine.
+shiftVarBy :: Int -> Int -> Nat -> Nat
+shiftVarBy k c x =
+    let xi = natToInt x
+     in if xi < c then nat xi else nat (xi + k)
+
+-- | Shift a kind by @k@ binders at cutoff @c@.
+shiftByKind :: Int -> Int -> Kind -> Kind
+shiftByKind _ _ KType = KType
+shiftByKind _ _ (KUnboxed rep) = KUnboxed rep
+shiftByKind k c (KTy a) = KTy (shiftByTy k c a)
+shiftByKind k c (KFun m k1 k2) = KFun (shiftByTy k c m) (shiftByKind k c k1) (shiftByKind k (c + 1) k2)
+
+-- | Shift a type by @k@ binders at cutoff @c@.
+shiftByTy :: Int -> Int -> Ty -> Ty
+shiftByTy _ _ TMatchability = TMatchability
+shiftByTy k c (TVar x) = TVar (shiftVarBy k c x)
+shiftByTy k c (TArr mf a b) = TArr (shiftByTy k c mf) (shiftByTy k c a) (shiftByTy k c b)
+shiftByTy k c (TAll mf ka b) = TAll (shiftByTy k c mf) (shiftByKind k c ka) (shiftByTy k (c + 1) b)
+shiftByTy k c (TExists flag ka b) = TExists flag (shiftByKind k c ka) (shiftByTy k (c + 1) b)
+shiftByTy k c (TPi vis a b) = TPi vis (shiftByTy k c a) (shiftByTy k (c + 1) b)
+shiftByTy k c (TCoArr t1 t2 b) = TCoArr (shiftByTy k c t1) (shiftByTy k c t2) (shiftByTy k (c + 1) b)
+shiftByTy k c (TCoArrR t1 t2 b) = TCoArrR (shiftByTy k c t1) (shiftByTy k c t2) (shiftByTy k (c + 1) b)
+shiftByTy k c (THidden p) = THidden (shiftByE k c p)
+shiftByTy k c (TFam f args) = TFam f (map (shiftByTy k c) args)
+shiftByTy _ _ (TCon d) = TCon d
+shiftByTy _ _ (TPrim p) = TPrim p
+shiftByTy k c (TApp f a) = TApp (shiftByTy k c f) (shiftByTy k c a)
+shiftByTy k c (TCast t rco) = TCast (shiftByTy k c t) (shiftByRCo k c rco)
+shiftByTy k c (TPro d i ts fs) = TPro d i (map (shiftByTy k c) ts) (map (shiftByTy k c) fs)
+shiftByTy k c (TTm e) = TTm (shiftByE k c e)
+
+-- | Shift a nominal coercion by @k@ binders at cutoff @c@.
+shiftByCo :: Int -> Int -> Co -> Co
+shiftByCo k c (CoVar x) = CoVar (shiftVarBy k c x)
+shiftByCo k c (CoRefl t) = CoRefl (shiftByTy k c t)
+shiftByCo k c (CoSym co) = CoSym (shiftByCo k c co)
+shiftByCo k c (CoTrans c1 c2) = CoTrans (shiftByCo k c c1) (shiftByCo k c c2)
+shiftByCo k c (CoFamily f i ts as) = CoFamily f i (map (shiftByTy k c) ts) (map (shiftByTy k c) as)
+shiftByCo k c (CoFamilyCong f cs) = CoFamilyCong f (map (shiftByCo k c) cs)
+shiftByCo k c (CoCon d ks) = CoCon d (map (shiftByCo k c) ks)
+shiftByCo k c (CoApp c1 c2) = CoApp (shiftByCo k c c1) (shiftByCo k c c2)
+shiftByCo k c (CoAppL co) = CoAppL (shiftByCo k c co)
+shiftByCo k c (CoAppR co) = CoAppR (shiftByCo k c co)
+shiftByCo k c (CoPro d i ts ks) = CoPro d i (map (shiftByTy k c) ts) (map (shiftByCo k c) ks)
+shiftByCo k c (CoStep e e') = CoStep (shiftByE k c e) (shiftByE k c e')
+shiftByCo k c (CoNth n co) = CoNth n (shiftByCo k c co)
+shiftByCo k c (CoField j n xs kos es co) = CoField j n (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es) (shiftByCo k c co)
+shiftByCo k c (CoCaseR i k1 k2 r s0 ks) = CoCaseR (shiftByCo k c i) (shiftByCo k c k1) (shiftByCo k c k2) (shiftByCo k c r) (shiftByCo k c s0) (map (shiftByCo k c) ks)
+shiftByCo k c (CoCase r s0 ks) = CoCase (shiftByCo k c r) (shiftByCo k c s0) (map (shiftByCo k c) ks)
+shiftByCo k c (CoCall f ks) = CoCall (shiftByE k c f) (map (shiftByCo k c) ks)
+shiftByCo k c (CoFieldR j n xs kos es rco) = CoFieldR j n (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es) (shiftByRCo k c rco)
+shiftByCo k c (CoCoArrL rco) = CoCoArrL (shiftByRCo k c rco)
+shiftByCo k c (CoCoArrR rco) = CoCoArrR (shiftByRCo k c rco)
+shiftByCo k c (CoAllDom rco) = CoAllDom (shiftByRCo k c rco)
+shiftByCo k c (CoArr mf c1 c2) = CoArr (shiftByTy k c mf) (shiftByCo k c c1) (shiftByCo k c c2)
+shiftByCo k c (CoAllFunBody mf fc a b r) = CoAllFunBody (shiftByTy k c mf) (shiftByCo k c fc) (shiftByKind k c a) (shiftByKind k (c + 1) b) (shiftByTy k (c + 1) r)
+shiftByCo k c (CoAllIndexDom mf m dc r) = CoAllIndexDom (shiftByTy k c mf) (shiftByTy k c m) (shiftByCo k c dc) (shiftByTy k c r)
+shiftByCo k c (CoAllFunFlag mf fc a b r) = CoAllFunFlag (shiftByTy k c mf) (shiftByCo k c fc) (shiftByKind k c a) (shiftByKind k (c + 1) b) (shiftByTy k (c + 1) r)
+shiftByCo k c (CoAll mf ka co) = CoAll (shiftByTy k c mf) (shiftByKind k c ka) (shiftByCo k (c + 1) co)
+shiftByCo k c (CoExists flag co) = CoExists flag (shiftByCo k c co)
+shiftByCo k c (CoPi vl vr a co) = CoPi vl vr (shiftByTy k c a) (shiftByCo k (c + 1) co)
+shiftByCo k c (CoPiD vl vr c1 c2) = CoPiD vl vr (shiftByCo k c c1) (shiftByCo k (c + 1) c2)
+shiftByCo k c (CoPiDom co) = CoPiDom (shiftByCo k c co)
+shiftByCo k c (CoDom co) = CoDom (shiftByCo k c co)
+shiftByCo k c (CoCod co) = CoCod (shiftByCo k c co)
+shiftByCo k c (CoInst co t) = CoInst (shiftByCo k c co) (shiftByTy k c t)
+shiftByCo k c (CoGReflFun t co) = CoGReflFun (shiftByTy k c t) (shiftByRCo k c co)
+shiftByCo k c (CoGRefl t co) = CoGRefl (shiftByTy k c t) (shiftByCo k c co)
+
+-- | Shift a representational coercion by @k@ binders at cutoff @c@.
+shiftByRCo :: Int -> Int -> RCo -> RCo
+shiftByRCo k c (RCoVar x) = RCoVar (shiftVarBy k c x)
+shiftByRCo k c (RCoRefl t) = RCoRefl (shiftByTy k c t)
+shiftByRCo k c (RCoSym r) = RCoSym (shiftByRCo k c r)
+shiftByRCo k c (RCoTrans r1 r2) = RCoTrans (shiftByRCo k c r1) (shiftByRCo k c r2)
+shiftByRCo k c (RCoSub co) = RCoSub (shiftByCo k c co)
+shiftByRCo k c (RCoNew d ts) = RCoNew d (map (shiftByTy k c) ts)
+shiftByRCo k c (RCoArr mf r1 r2) = RCoArr (shiftByTy k c mf) (shiftByRCo k c r1) (shiftByRCo k c r2)
+shiftByRCo k c (RCoAll mf ka r) = RCoAll (shiftByTy k c mf) (shiftByKind k c ka) (shiftByRCo k (c + 1) r)
+shiftByRCo k c (RCoReplay a b orig cur) = RCoReplay (shiftByTy k c a) (shiftByTy k c b) (shiftByE k c orig) (shiftByE k c cur)
+shiftByRCo k c (RCoPackPush l r p co) = RCoPackPush (shiftByTy k c l) (shiftByTy k c r) (shiftByE k c p) (shiftByRCo k c co)
+shiftByRCo k c (RCoExists flag r) = RCoExists flag (shiftByRCo k c r)
+shiftByRCo k c (RCoPi vl vr a r) = RCoPi vl vr (shiftByTy k c a) (shiftByRCo k (c + 1) r)
+shiftByRCo k c (RCoPiD vl vr c1 r2) = RCoPiD vl vr (shiftByCo k c c1) (shiftByRCo k (c + 1) r2)
+shiftByRCo k c (RCoCon d rargs) = RCoCon d (map (shiftByRArg k c) rargs)
+shiftByRCo k c (RCoApp r co) = RCoApp (shiftByRCo k c r) (shiftByCo k c co)
+shiftByRCo k c (RCoDom r) = RCoDom (shiftByRCo k c r)
+shiftByRCo k c (RCoCod r) = RCoCod (shiftByRCo k c r)
+shiftByRCo k c (RCoInst r t) = RCoInst (shiftByRCo k c r) (shiftByTy k c t)
+shiftByRCo k c (RCoInstK r t) = RCoInstK (shiftByRCo k c r) (shiftByTy k c t)
+shiftByRCo k c (RCoInstArr r t) = RCoInstArr (shiftByRCo k c r) (shiftByTy k c t)
+shiftByRCo k c (RCoPiDom r) = RCoPiDom (shiftByRCo k c r)
+shiftByRCo k c (RCoFunDom r) = RCoFunDom (shiftByRCo k c r)
+shiftByRCo k c (RCoRCoArrL r) = RCoRCoArrL (shiftByRCo k c r)
+shiftByRCo k c (RCoRCoArrR r) = RCoRCoArrR (shiftByRCo k c r)
+shiftByRCo k c (RCoInstR r e) = RCoInstR (shiftByRCo k c r) (shiftByE k c e)
+shiftByRCo k c (RCoFunInst r e) = RCoFunInst (shiftByRCo k c r) (shiftByE k c e)
+shiftByRCo k c (RCoCoInst r co) = RCoCoInst (shiftByRCo k c r) (shiftByCo k c co)
+shiftByRCo k c (RCoRCoInst r co) = RCoRCoInst (shiftByRCo k c r) (shiftByRCo k c co)
+shiftByRCo k c (RCoField j n xs kos es r) = RCoField j n (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es) (shiftByRCo k c r)
+
+-- | Shift a representational argument by @k@ binders at cutoff @c@.
+shiftByRArg :: Int -> Int -> RArg -> RArg
+shiftByRArg k c (RANom co) = RANom (shiftByCo k c co)
+shiftByRArg k c (RARep r) = RARep (shiftByRCo k c r)
+shiftByRArg k c (RAPhant t1 t2) = RAPhant (shiftByTy k c t1) (shiftByTy k c t2)
+
+-- | Shift an expression by @k@ binders at cutoff @c@.
+shiftByE :: Int -> Int -> Expr -> Expr
+shiftByE _ _ (EMatch m) = EMatch m
+shiftByE k c (EVar x) = EVar (shiftVarBy k c x)
+shiftByE k c (ELam a b) = ELam (shiftByTy k c a) (shiftByE k (c + 1) b)
+shiftByE k c (ELamR vis a b) = ELamR vis (shiftByTy k c a) (shiftByE k (c + 1) b)
+shiftByE k c (EApp f e) = EApp (shiftByE k c f) (shiftByE k c e)
+shiftByE k c (ETLam ka b) = ETLam (shiftByKind k c ka) (shiftByE k (c + 1) b)
+shiftByE k c (ETApp e t) = ETApp (shiftByE k c e) (shiftByTy k c t)
+shiftByE k c (ECoLam t1 t2 b) = ECoLam (shiftByTy k c t1) (shiftByTy k c t2) (shiftByE k (c + 1) b)
+shiftByE k c (ECoLamR t1 t2 b) = ECoLamR (shiftByTy k c t1) (shiftByTy k c t2) (shiftByE k (c + 1) b)
+shiftByE k c (EPack ty w e) = EPack (shiftByTy k c ty) (shiftByTy k c w) (shiftByE k c e)
+shiftByE k c (EUnpack t p r body) = EUnpack (shiftByTy k c t) (shiftByE k c p) (shiftByTy k c r) (shiftByE k (c + 2) body)
+shiftByE k c (EObservedField t p q) = EObservedField (shiftByTy k c t) (shiftByE k c p) (shiftByE k c q)
+shiftByE k c (EPrivateField t p q) = EPrivateField (shiftByTy k c t) (shiftByE k c p) (shiftByE k c q)
+shiftByE k c (EObservedCase t p e r arms) = EObservedCase (shiftByTy k c t) (shiftByE k c p) (shiftByE k c e) (shiftByTy k c r) (map (shiftByE k (c + 2)) arms)
+shiftByE k c (EUnpackNested t e r arms) = EUnpackNested (shiftByTy k c t) (shiftByE k c e) (shiftByTy k c r) (map (shiftByE k (c + 2)) arms)
+shiftByE k c (EUnpackCase t e r arms) = EUnpackCase (shiftByTy k c t) (shiftByE k c e) (shiftByTy k c r) (map (shiftByE k (c + 1)) arms)
+shiftByE k c (EUnpackPack ty w e body) = EUnpackPack (shiftByTy k c ty) (shiftByTy k c w) (shiftByE k c e) (shiftByE k (c + 2) body)
+shiftByE k c (ECoApp e co) = ECoApp (shiftByE k c e) (shiftByCo k c co)
+shiftByE k c (ECoAppR e co) = ECoAppR (shiftByE k c e) (shiftByRCo k c co)
+shiftByE k c (ECast e co) = ECast (shiftByE k c e) (shiftByCo k c co)
+shiftByE k c (ECastR e r) = ECastR (shiftByE k c e) (shiftByRCo k c r)
+shiftByE k c (ECon d i ts ord xs kos es) = ECon d i (map (shiftByTy k c) ts) ord (map (shiftByTy k c) xs) (map (shiftByRArg k c) kos) (map (shiftByE k c) es)
+shiftByE k c (ECaseMatch e r m u) = ECaseMatch (shiftByE k c e) (shiftByTy k c r) (shiftByE k c m) (shiftByE k c u)
+shiftByE k c (ECaseLit e r keys alts def) = ECaseLit (shiftByE k c e) (shiftByTy k c r) keys (map (shiftByE k (c + 1)) alts) (shiftByE k (c + 1) def)
+shiftByE k c (ECase e r alts) = ECase (shiftByE k c e) (shiftByTy k c r) (map (shiftByE k c) alts)
+shiftByE k c (ECaseR i e co r alts) = ECaseR (shiftByTy k c i) (shiftByE k c e) (shiftByCo k c co) (shiftByTy k c r) (map (shiftByE k c) alts)
+shiftByE k c (ELet a e b) = ELet (shiftByTy k c a) (shiftByE k c e) (shiftByE k (c + 1) b)
+shiftByE _ _ (ELit l) = ELit l
+shiftByE k c (EFix a e) = EFix (shiftByTy k c a) (shiftByE k (c + 1) e)
+shiftByE k c (ETy t) = ETy (shiftByTy k c t)
+shiftByE k c (EAbsurd r co) = EAbsurd (shiftByTy k c r) (shiftByCo k c co)
 
 -- | Chain a non-empty list of nominal coercions with 'CoTrans'.
 chainTrans :: [Co] -> Co
@@ -653,6 +846,24 @@ mkGroupCombinator d tys depTys = (mCurriedTys, mkGroup)
             )
     mkGroup = foldr (ELamR Specified) (foldr (ELamR Specified) fixBody depTys) mCurriedTys
 
+{- | Translate one open group method body with only the group members it actually
+references in scope as 'BVar's, unpacking only those members once at entry.
+-}
+trOpenGroupMethod :: Ty -> [Id] -> [Ty] -> [Ty] -> [Bnd] -> Core.CoreExpr -> M (Expr, [Int])
+trOpenGroupMethod groupTy ids tys depTys depEnv rhsCore = do
+    let varSet = Set.fromList (exprAllVarNames rhsCore)
+    tcFuns <- mapM (sourceFun depEnv) (nub (exprTyCons rhsCore))
+    let tcSet = Set.fromList [idName f | Just f <- tcFuns]
+        usedSet = Set.union varSet tcSet
+        usedIdxs = [k | (k, v) <- zip [0 ..] ids, idName v `Set.member` usedSet]
+        usedBnds = reverse [BVar (ids !! k) | k <- usedIdxs]
+        usedTys = [tys !! k | k <- usedIdxs]
+    rhs <- trExpr (usedBnds ++ (BAnon : depEnv)) rhsCore
+    let innerLam = foldr (ELamR Specified) rhs usedTys
+        applied = foldl EApp innerLam [projectGroup (EVar Zero) tys k | k <- usedIdxs]
+        openMethod = foldr (ELamR Specified) (ELamR Specified groupTy applied) depTys
+    pure (openMethod, usedIdxs)
+
 -- | Collect source-table function names referenced by user datatype/newtype declarations mentioned in @tcs@.
 sigBlockedFuns :: [Bnd] -> [TyCon] -> M (Set.Set Name)
 sigBlockedFuns env tcs = do
@@ -721,6 +932,21 @@ sharedBndClosed :: SharedDef -> Bnd
 sharedBndClosed sd = case sdKind sd of
     SKGroupTuple sg -> BGroup (sgDecl sg) (zip (sgIds sg) (sgParamTys sg))
     _ -> BVar (sdId sd)
+
+-- | Whether a member or single-recursive key in 'stSharedDefs' is eligible as a shared dependency.
+usableMemberDep :: St -> Set.Set Name -> Name -> Maybe SharedDef
+usableMemberDep st blocked k = do
+    sd <- Map.lookup k (stSharedDefs st)
+    let canon = canonSharedKey sd
+    guard (not (canon `Set.member` blocked))
+    guard (isClosedTy (sdTy sd))
+    case sdKind sd of
+        SKNonRec _ -> Nothing
+        SKGroupMember sg _ -> do
+            guard (null (sgTypeDeps sg) && not (null (sgOpenMethods sg)))
+            Just sd
+        SKGroupTuple _ -> Nothing
+        SKSingleRec{} -> Just sd
 
 -- | Collect candidate helper 'Id's referenced in a list of types and expressions.
 collectHelperIds :: [Bnd] -> [R.Type] -> [Core.CoreExpr] -> M [Id]
@@ -858,17 +1084,8 @@ buildSharedSingle outerEnv f rhs isRec = withSeen (idName f) $ do
     depMbs <- mapM (fmap (either (const Nothing) id) . tryM . ensureShared outerEnv) candIds'
     st1 <- M (\s -> Right (s, s))
     blocked <- sigBlockedFuns outerEnv (nonDetEltsUniqSet (tyConsOfType (idType f)) ++ exprTyCons rhs)
-    let rawKeys = expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- depMbs]
-        usableKey k = case lookupSharedCanon st1 k of
-            Just sd ->
-                not (k `Set.member` blocked)
-                    && isClosedTy (sdTy sd)
-                    && case sdKind sd of
-                        SKNonRec _ -> False
-                        SKGroupTuple sg -> null (sgTypeDeps sg) && not (null (sgOpenMethods sg))
-                        _ -> True
-            Nothing -> False
-        directDeps = [sd | k <- rawKeys, usableKey k, Just sd <- [lookupSharedCanon st1 k]]
+    let rawKeys = expandMemberKeys (stSharedDefs st1) [sdKey sd | Just sd <- depMbs]
+        directDeps = [sd | k <- rawKeys, Just sd <- [usableMemberDep st1 blocked k]]
     -- Only share single functions that transitively depend on a mutually recursive group.
     when (null directDeps) $ failM "no shared group dependency"
     let depEnv = reverse (map sharedBndClosed directDeps) ++ localDefEnv
@@ -921,17 +1138,9 @@ buildSharedExtGroup root pairs = case map fst pairs of
             bodyDepMbs <- mapM (fmap (either (const Nothing) id) . tryM . ensureShared []) (filt bodyCandIds)
             st1 <- M (\s -> Right (s, s))
             blocked <- sigBlockedFuns [] (concatMap (nonDetEltsUniqSet . tyConsOfType . idType) ids ++ concatMap (exprTyCons . snd) pairs)
-            let usableKey k = case lookupSharedCanon st1 k of
-                    Just sd ->
-                        not (k `Set.member` blocked)
-                            && isClosedTy (sdTy sd)
-                            && case sdKind sd of
-                                SKNonRec _ -> False
-                                SKGroupTuple sg -> null (sgTypeDeps sg) && not (null (sgOpenMethods sg))
-                                _ -> True
-                    Nothing -> False
-                bodyDepKeys = [k | k <- expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- bodyDepMbs], usableKey k]
-                bodyDeps = [sd | k <- bodyDepKeys, Just sd <- [lookupSharedCanon st1 k]]
+            let rawKeys = expandMemberKeys (stSharedDefs st1) [sdKey sd | Just sd <- bodyDepMbs]
+                bodyDeps = [sd | k <- rawKeys, Just sd <- [usableMemberDep st1 blocked k]]
+                bodyDepKeys = map sdKey bodyDeps
             sgParamTys <- mapM (trTy [] . idType) ids
             unless (all isClosedTy sgParamTys) $
                 failM "open type in an imported recursive group"
@@ -941,9 +1150,8 @@ buildSharedExtGroup root pairs = case map fst pairs of
                 groupTy = TCon (nat d)
                 members = zip ids sgParamTys
                 (_, mkGroup) = mkGroupCombinator d sgParamTys depTys
-            rhss <- mapM (trExpr (BGroup d members : depEnv) . snd) pairs
-            let openMethods = [foldr (ELamR Specified) (ELamR Specified groupTy rhs) depTys | rhs <- rhss]
-                closedTuple = foldl EApp (foldl EApp mkGroup openMethods) (map sdClosed bodyDeps)
+            openMethods <- mapM (trOpenGroupMethod groupTy ids sgParamTys depTys depEnv . snd) pairs
+            let closedTuple = foldl EApp (foldl EApp mkGroup (map fst openMethods)) (map sdClosed bodyDeps)
             unless (reflect closedTuple == TTm closedTuple && isJust (I.elaborateE Zero Zero closedTuple)) $
                 failM "non-closed imported recursive group"
             let sg = SharedGroup key d [] bodyDepKeys ids sgParamTys openMethods
@@ -974,6 +1182,211 @@ buildSharedExtGroup root pairs = case map fst pairs of
         M (\s -> Right ((), s{stSeen = oldSeen}))
         either failM pure res
 
+{- Note [Sharing imported proof groups]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Imported mutually recursive proof groups use source-table axioms in their
+bodies and mention computational helper tables in their types, so
+'buildSharedExtGroup' skips them. Inlining an unshared copy via
+'inlineExternalGroup' embeds the closed computational tables inside every
+member type, every axiom step, and every call site.
+
+To keep both 'Sig' and caller bindings compact without changing the kernel:
+
+  1. Parameterize the synthetic tuple declaration over the closed shared
+     helper tables that occur in the member types ('epgTypeDeps').
+  2. Translate the group once in the empty context with
+     'withSharedGroupWrapper', producing a closed tuple 'epgClosed' that
+     shares its computational helpers and nested proof groups internally.
+  3. Inside a caller wrapper ('withSharedWrapper' or 'withSharedGroupWrapper'),
+     discover reachable imported proof groups (directly or through
+     non-recursive external unfoldings) and bind each group once with 'ELet',
+     casting 'epgClosed' via 'CoCon' from closed helper tables to the wrapper's
+     in-scope helper variables. Every call site inside the caller then projects
+     from that single 'BGroup' binder instead of re-embedding the group.
+-}
+
+{- | Collect representative 'Id's of imported proof groups reachable from @exprs@
+(including through non-recursive external unfoldings) that do not appear as
+source-table heads in @tys@ or axiom coercions.
+-}
+collectExtProofGroupIds :: [Bnd] -> Set.Set Name -> [R.Type] -> [Core.CoreExpr] -> M [Id]
+collectExtProofGroupIds env excludeNames tys exprs = do
+    let typeTcs = Set.fromList (map tyConName (concatMap (nonDetEltsUniqSet . tyConsOfType) tys))
+        axiomTcs = Set.fromList (map tyConName (concatMap exprCoRuleTyCons exprs))
+        blockedTcs = Set.union typeTcs axiomTcs
+        boundNames =
+            Set.fromList $
+                concatMap
+                    ( \case
+                        BVar w -> [idName w]
+                        BPrimVar w -> [idName w]
+                        BPackage w -> [idName w]
+                        BCaseDef w _ -> [idName w]
+                        BUnitJoin w -> [idName w]
+                        BDef w _ _ -> [idName w]
+                        BGroup _ ms -> map (idName . fst) ms
+                        BDefGroup w _ _ _ _ _ -> [idName w]
+                        _ -> []
+                    )
+                    env
+    M $ \st ->
+        let extMap = extIds (stExt st)
+            localMap = stLocalDefs st
+            sharedMap = stSharedDefs st
+            extGroups = stExternalGroups st
+            seenStack = Set.fromList (stSeen st)
+            skip = Set.unions [excludeNames, boundNames, seenStack]
+            -- Memoized per-Name reachability to external recursive group representatives.
+            reachOf cache nm = case Map.lookup nm cache of
+                Just reps -> (reps, cache)
+                Nothing ->
+                    let (reps, _) = dfs Set.empty Set.empty [] [nm]
+                     in (reps, Map.insert nm reps cache)
+            dfs _ _ acc [] = (reverse acc, ())
+            dfs seen seenG acc (x : xs)
+                | x `Set.member` seen || Map.member x localMap || Map.member x sharedMap =
+                    dfs seen seenG acc xs
+                | otherwise =
+                    let seen' = Set.insert x seen
+                     in case nameModule_maybe x >>= (`Map.lookup` extGroups) >>= Map.lookup x of
+                            Just ((firstId, _) : _) ->
+                                let gKey = idName firstId
+                                 in if gKey `Set.member` seenG || Map.member gKey sharedMap
+                                        then dfs seen' seenG acc xs
+                                        else dfs seen' (Set.insert gKey seenG) (firstId : acc) xs
+                            _ -> case Map.lookup x extMap >>= Core.maybeUnfoldingTemplate . realIdUnfolding of
+                                Just body -> dfs seen' seenG acc (exprAllVarNames body ++ xs)
+                                Nothing -> dfs seen' seenG acc xs
+            eligible firstId =
+                let gKey = idName firstId
+                    ids = maybe [firstId] (map fst) (nameModule_maybe gKey >>= (`Map.lookup` extGroups) >>= Map.lookup gKey)
+                    tcBlocked = any (maybe False ((`Set.member` blockedTcs) . tyConName) . sourceTableId_maybe) ids
+                    inSkip = any ((`Set.member` skip) . idName) ids
+                 in not tcBlocked && not inSkip && not (Map.member gKey sharedMap)
+            step (cache, seenG, found) nm
+                | nm `Set.member` skip || Map.member nm localMap || Map.member nm sharedMap || not (Map.member nm extMap) =
+                    (cache, seenG, found)
+                | otherwise =
+                    let (reps, cache') = reachOf cache nm
+                        addRep (sg, acc) r
+                            | idName r `Set.member` sg || not (eligible r) = (sg, acc)
+                            | otherwise = (Set.insert (idName r) sg, r : acc)
+                        (seenG', found') = foldl addRep (seenG, found) reps
+                     in (cache', seenG', found')
+            (reach', _, revFound) = foldl step (stExtProofReach st, Set.empty, []) (concatMap exprAllVarNames exprs)
+         in Right (reverse revFound, st{stExtProofReach = reach'})
+
+-- | Build and cache a compact parameterized 'ExtProofGroup' for an imported recursive group.
+ensureExtProofGroup :: Id -> M (Maybe ExtProofGroup)
+ensureExtProofGroup v = do
+    let nm = idName v
+    st0 <- M (\s -> Right (s, s))
+    case Map.lookup nm (stExtProofGroups st0) of
+        Just epg -> pure (Just epg)
+        Nothing
+            | nm `Set.member` stExtProofFailed st0
+                || Map.member nm (stSharedDefs st0)
+                || nm `elem` stSeen st0 ->
+                pure Nothing
+            | Just modl <- nameModule_maybe nm
+            , Just pairs@((firstId, _) : _) <- Map.lookup modl (stExternalGroups st0) >>= Map.lookup nm -> do
+                let ids = map fst pairs
+                    key = idName firstId
+                    hasSourceTable = any (isJust . sourceTableId_maybe) ids
+                    hasBodyAxioms = not (null (concatMap (exprCoRuleTyCons . snd) pairs))
+                if any ((`elem` stSeen st0) . idName) ids
+                    then pure Nothing
+                    else
+                        if hasSourceTable && not hasBodyAxioms
+                            then do
+                                _ <- tryM (ensureSharedExt v)
+                                pure Nothing
+                            else do
+                                oldSeen <- M (\s -> Right (stSeen s, s))
+                                M (\s -> Right ((), s{stSeen = key : oldSeen}))
+                                res <- tryM (buildExtProofGroup key ids pairs)
+                                M (\s -> Right ((), s{stSeen = oldSeen}))
+                                case res of
+                                    Right epg -> do
+                                        let entries = Map.fromList [(idName u, epg) | u <- ids]
+                                        M (\s -> Right ((), s{stExtProofGroups = Map.union entries (stExtProofGroups s)}))
+                                        pure (Just epg)
+                                    Left _ -> do
+                                        when (null oldSeen) $
+                                            M (\s -> Right ((), s{stExtProofFailed = Set.union (Set.fromList (map idName ids)) (stExtProofFailed s)}))
+                                        pure Nothing
+            | otherwise -> pure Nothing
+
+-- | Translate an imported proof group once, parameterized over its shared helper type dependencies.
+buildExtProofGroup :: Name -> [Id] -> [(Id, Core.CoreExpr)] -> M ExtProofGroup
+buildExtProofGroup key ids pairs = do
+    unless (all (isLiftedTypeKind . typeKind . idType) ids) $
+        failM "unlifted field in an imported proof group"
+    let selfSet = Set.fromList (map idName ids)
+        filt = filter (\u -> not (idName u `Set.member` selfSet))
+    typeCandIds <- collectHelperIds [] (map idType ids) []
+    typeDepMbs <- mapM (fmap (either (const Nothing) id) . tryM . ensureShared []) (filt typeCandIds)
+    st1 <- M (\s -> Right (s, s))
+    blocked <- sigBlockedFuns [] (concatMap (nonDetEltsUniqSet . tyConsOfType . idType) ids ++ concatMap (exprTyCons . snd) pairs)
+    let rawKeys = expandMemberKeys (stSharedDefs st1) [sdKey sd | Just sd <- typeDepMbs]
+        typeDeps = [sd | k <- rawKeys, Just sd <- [usableMemberDep st1 blocked k]]
+        p = length typeDeps
+        typeEnv = reverse (map sharedBndClosed typeDeps)
+    sgParamTys <- mapM (trTy typeEnv . idType) ids
+    unless (all (isScopedTy p) sgParamTys) $
+        failM "open parameterized type in an imported proof group"
+    d <- newDecl (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (map SField sgParamTys)])
+    wrapped <- withSharedGroupWrapper [] d typeDeps ids pairs
+    unless (isJust (I.elaborateE Zero Zero wrapped)) $
+        failM "non-closed imported proof group"
+    pure
+        ExtProofGroup
+            { epgKey = key
+            , epgDecl = d
+            , epgTypeDeps = typeDeps
+            , epgIds = ids
+            , epgParamTys = sgParamTys
+            , epgClosed = wrapped
+            }
+
+{- | Bind each imported proof group once via 'ELet' inside a sharing wrapper,
+casting its closed parameters to the wrapper's in-scope shared variables.
+-}
+bindExtProofGroups :: [Bnd] -> [ExtProofGroup] -> M ([Bnd], Expr -> Expr)
+bindExtProofGroups env0 epgs = foldM step (env0, id) (dedupBy epgKey epgs)
+  where
+    dedupBy _ [] = []
+    dedupBy keyFn (x : xs) = x : dedupBy keyFn (filter ((/= keyFn x) . keyFn) xs)
+    isCoRefl CoRefl{} = True
+    isCoRefl _ = False
+    step st@(curEnv, curWrap) epg
+        | any (\case BGroup d _ -> d == epgDecl epg; _ -> False) curEnv = pure st
+        | otherwise = do
+            (typeArgs, coArgs) <- fmap unzip . forM (epgTypeDeps epg) $ \sd ->
+                case sharedVarIndex sd curEnv of
+                    Just valIdx
+                        | valIdx > 0
+                        , BSharedEq recipe <- curEnv !! (valIdx - 1) -> do
+                            cToClosed <- sharedToClosedCo curEnv (valIdx - 1) recipe
+                            pure (TVar (nat valIdx), CoSym cToClosed)
+                    _ -> pure (TTm (sdClosed sd), CoRefl (TTm (sdClosed sd)))
+            let d = epgDecl epg
+                groupTyAtEnv = tConApp (nat d) typeArgs
+                valAtEnv
+                    | all isCoRefl coArgs = epgClosed epg
+                    | otherwise = ECast (epgClosed epg) (CoCon (nat d) coArgs)
+                tysAtEnv = map (substParams (revTys typeArgs)) (epgParamTys epg)
+                membersAtEnv = zip (epgIds epg) tysAtEnv
+            pure (BGroup d membersAtEnv : curEnv, \inner -> curWrap (ELet groupTyAtEnv valAtEnv inner))
+
+-- | Project one member from a cached 'ExtProofGroup' in a context without a sharing wrapper.
+extProofProjection :: ExtProofGroup -> Id -> M Expr
+extProofProjection epg v = do
+    j <- maybe (failM "missing imported proof group member") pure (elemIndex (idName v) (map idName (epgIds epg)))
+    let typeArgs = [TTm (sdClosed sd) | sd <- epgTypeDeps epg]
+        tys = map (substParams (revTys typeArgs)) (epgParamTys epg)
+    pure (projectGroup (epgClosed epg) tys j)
+
 {- | Wrap an expression in a flat definitional sharing wrapper for all eligible closed helpers.
 See Note [Flat definitional sharing wrappers].
 -}
@@ -983,10 +1396,13 @@ withSharedWrapper env tys exprs buildBody = do
         then buildBody env
         else do
             candIds <- collectHelperIds env tys exprs
-            if null candIds
+            depMbs <- mapM (fmap (either (const Nothing) id) . tryM . ensureShared env) candIds
+            extProofIds <- collectExtProofGroupIds env Set.empty tys exprs
+            epgMbs <- mapM ensureExtProofGroup extProofIds
+            let epgs = [epg | Just epg <- epgMbs]
+            if null depMbs && null epgs
                 then buildBody env
                 else do
-                    depMbs <- mapM (fmap (either (const Nothing) id) . tryM . ensureShared env) candIds
                     st1 <- M (\s -> Right (s, s))
                     let allTcs = concatMap (nonDetEltsUniqSet . tyConsOfType) tys ++ concatMap exprTyCons exprs
                     blocked <- sigBlockedFuns env allTcs
@@ -994,9 +1410,10 @@ withSharedWrapper env tys exprs buildBody = do
                     axiomFuns <- mapM (sourceFun env) axiomTcs
                     let axiomNames = Set.fromList [idName f | Just f <- axiomFuns]
                         alreadyBound nm = any (\case BVar w -> idName w == nm; BGroup _ ms -> any ((== nm) . idName . fst) ms; _ -> False) env
+                        epgRoots = map canonSharedKey (concatMap epgTypeDeps epgs)
                         rootKeys =
                             [ k
-                            | k <- expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- depMbs]
+                            | k <- nub (expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- depMbs] ++ epgRoots)
                             , not (k `Set.member` blocked)
                             , not (alreadyBound k)
                             ]
@@ -1011,11 +1428,12 @@ withSharedWrapper env tys exprs buildBody = do
                                 SKGroupTuple sg -> null (sgTypeDeps sg) && not (null (sgOpenMethods sg))
                                 _ -> isClosedTy (sdTy sd)
                             ]
-                    if null ordered
+                    if null ordered && null epgs
                         then buildBody env
                         else do
-                            (env', wrapFn) <- buildWrapperLayers env axiomNames ordered
-                            wrapFn <$> buildBody env'
+                            (env1, wrap1) <- if null ordered then pure (env, id) else buildWrapperLayers env axiomNames ordered
+                            (env2, wrap2) <- bindExtProofGroups env1 epgs
+                            wrap1 . wrap2 <$> buildBody env2
 
 -- | Build a flat sharing wrapper around a local mutually recursive group body.
 withSharedGroupWrapper :: [Bnd] -> Int -> [SharedDef] -> [Id] -> [(Id, Core.CoreExpr)] -> M Expr
@@ -1028,6 +1446,9 @@ withSharedGroupWrapper env d typeDeps ids pairs = case ids of
         let selfSet = Set.fromList (map idName ids)
             candIds' = filter (\v -> not (idName v `Set.member` selfSet)) candIds
         depMbs <- mapM (fmap (either (const Nothing) id) . tryM . ensureShared env) candIds'
+        extProofIds <- collectExtProofGroupIds env selfSet tys exprs
+        epgMbs <- mapM ensureExtProofGroup extProofIds
+        let epgs = [epg | Just epg <- epgMbs]
         st1 <- M (\s -> Right (s, s))
         let allTcs = concatMap (nonDetEltsUniqSet . tyConsOfType) tys ++ concatMap exprTyCons exprs
         blocked <- sigBlockedFuns env allTcs
@@ -1035,11 +1456,12 @@ withSharedGroupWrapper env d typeDeps ids pairs = case ids of
         axiomFuns <- mapM (sourceFun env) axiomTcs
         let axiomNames = Set.fromList [idName f | Just f <- axiomFuns]
             alreadyBound nm = any (\case BVar w -> idName w == nm; BGroup _ ms -> any ((== nm) . idName . fst) ms; _ -> False) env
+            epgRoots = map canonSharedKey (concatMap epgTypeDeps epgs)
             rootKeys =
                 nub $
                     map canonSharedKey typeDeps
                         ++ [ k
-                           | k <- expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- depMbs]
+                           | k <- expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- depMbs] ++ epgRoots
                            , not (k `Set.member` blocked)
                            , not (alreadyBound k)
                            ]
@@ -1054,16 +1476,17 @@ withSharedGroupWrapper env d typeDeps ids pairs = case ids of
                     SKGroupTuple sg -> null (sgTypeDeps sg) && not (null (sgOpenMethods sg))
                     _ -> isClosedTy (sdTy sd)
                 ]
-        (env', wrapFn) <- buildWrapperLayers env axiomNames ordered
-        let lookupTypeArg td = case sharedVarIndex td env' of
+        (env1, wrap1) <- buildWrapperLayers env axiomNames ordered
+        (env2, wrap2) <- bindExtProofGroups env1 epgs
+        let lookupTypeArg td = case sharedVarIndex td env2 of
                 Just i -> pure (TVar (nat i))
                 Nothing -> pure (TTm (sdClosed td))
         typeArgs <- mapM lookupTypeArg typeDeps
         let groupTyAtEnv = tConApp (nat d) typeArgs
-        tysAtEnv <- mapM (trTy env' . idType) ids
+        tysAtEnv <- mapM (trTy env2 . idType) ids
         let tysUnderFix = map (shiftTy Zero) tysAtEnv
             tags = map (const TagTm) ids
-            rhsEnv = reverse (map BVar ids) ++ (BAnon : env')
+            rhsEnv = reverse (map BVar ids) ++ (BAnon : env2)
             mkUnpacked k rhs =
                 ECase
                     (EVar Zero)
@@ -1072,30 +1495,30 @@ withSharedGroupWrapper env d typeDeps ids pairs = case ids of
         rawRhss <- mapM (trExpr rhsEnv . snd) pairs
         let rhss = zipWith mkUnpacked [0 ..] rawRhss
             groupBody = EFix groupTyAtEnv (ECon (nat d) Zero (map (shiftTy Zero) typeArgs) tags [] [] rhss)
-        pure (wrapFn groupBody)
+        pure (wrap1 (wrap2 groupBody))
 
 {- | Fold ordered 'SharedDef's into a flat value/equality prefix ('ELamR Specified' + 'ECoLam')
 with outer 'CoRefl' applications, followed by flat pre-proved unfolding equalities ('BSharedUnfold').
 -}
 buildWrapperLayers :: [Bnd] -> Set.Set Name -> [SharedDef] -> M ([Bnd], Expr -> Expr)
 buildWrapperLayers env0 neededAxioms ordered = do
-    (envFlat, lamFlat, appFlat, _) <- foldM pushFlat (env0, id, id, Map.empty) ordered
+    (envFlat, wrapFlat, _) <- foldM pushFlat (env0, id, Map.empty) ordered
     let dBase = length env0
         dFlat = length envFlat
         flatRecipes = reverse (collectStage1Eqs (dFlat - dBase) 0 envFlat)
     sig <- currentSig
     -- Stage 2a (flat): prove v_G ~ fixAtVars once per needed EqGroup.
     (env2a, lam2a, app2a, gFixMap) <- foldM (pushGroupFix sig envFlat neededAxioms) (envFlat, id, id, Map.empty) flatRecipes
-    -- Stage 2b (flat): prove proj_j v_G ~ rhs_j[v_G] and v_f ~ rhs[v_f] once per needed function.
+    -- Stage 2b (flat): prove v_f ~ rhs_j[v_f] once per needed function.
     (env2b, lam2b, app2b) <- foldM (pushUnfoldEqs sig dFlat env2a neededAxioms gFixMap) (env2a, id, id) flatRecipes
-    pure (env2b, \body -> appFlat (lamFlat (app2a (lam2a (app2b (lam2b body))))))
+    pure (env2b, \body -> wrapFlat (app2a (lam2a (app2b (lam2b body)))))
   where
     collectStage1Eqs 0 _ _ = []
     collectStage1Eqs remN idx (BSharedEq recipe : rest) = (idx, recipe) : collectStage1Eqs (remN - 1) (idx + 1) rest
     collectStage1Eqs remN idx (_ : rest) = collectStage1Eqs (remN - 1) (idx + 1) rest
     collectStage1Eqs _ _ [] = []
 
-    pushGroupFix sig envFlat needed st@(curEnv, curLam, curApp, gMap) (eqIdxAtFlat, EqGroup ids _ _ _ depTys _ gDef0 _ _)
+    pushGroupFix sig envFlat needed st@(curEnv, curLam, curApp, gMap) (eqIdxAtFlat, EqGroup ids _ _ _ depTys _ _ gDef0 _ _)
         | any (\v -> idName v `Set.member` needed) ids =
             let n = length ids
                 m = length depTys
@@ -1147,7 +1570,7 @@ buildWrapperLayers env0 neededAxioms ordered = do
                                     Just rhsAtVf ->
                                         let proof = chainTrans [cToFix, cFixStep, cBackVf, cM1, cM2, cM3, CoStep (EApp openLam2a vF) rhsAtVf]
                                          in pure (appendUnfold env2a st nm fTy (TVar (nat fIdx2a)) rhsAtVf proof)
-        EqGroup ids tys d _ depTys mLvls _ depVarsAtG _ ->
+        EqGroup ids tys d _ depTys mLvls fLvls _ depVarsAtG _ ->
             let gEqLvl = dFlat - 1 - eqIdxAtFlat
              in case Map.lookup gEqLvl gMap of
                     Nothing -> pure st
@@ -1161,9 +1584,15 @@ buildWrapperLayers env0 neededAxioms ordered = do
                             m = length depTys
                             fixAt2a = shiftEN (d2a - dFlat) fixAtFlat
                             depVars2a = map (shiftEN (eqIdx2a + 2)) depVarsAtG
+                            peelApps 0 e = Just e
+                            peelApps k (EApp f _) = peelApps (k - 1) f
+                            peelApps _ _ = Nothing
                             neededMembers = [j | (j, v) <- zip [0 ..] ids, idName v `Set.member` needed]
                             addMember accSt j =
-                                let (mVLvl, mEqLvl, lamJ) = mLvls !! j
+                                let (mVLvl, mEqLvl, lamJ, usedIdxs) = mLvls !! j
+                                    (fVLvl, fEqLvl) = fLvls !! j
+                                    fIdx = d2a - 1 - fVLvl
+                                    fEqIdx = d2a - 1 - fEqLvl
                                     mIdx = d2a - 1 - mVLvl
                                     mEqIdx = d2a - 1 - mEqLvl
                                     vM = EVar (nat mIdx)
@@ -1172,6 +1601,7 @@ buildWrapperLayers env0 neededAxioms ordered = do
                                     projAt e = projectGroup e tys j
                                     projLam = ELamR Specified groupTy (projectGroup (EVar Zero) (map (shiftTy Zero) tys) j)
                                     cGFix = CoVar (nat gFixIdx2a)
+                                    cF0 = CoVar (nat fEqIdx)
                                     cP1 = CoSym (CoStep (EApp projLam vG) (projAt vG))
                                     cP2 = CoCall projLam [cGFix]
                                     cP3 = CoStep (EApp projLam fixAt2a) (projAt fixAt2a)
@@ -1187,12 +1617,27 @@ buildWrapperLayers env0 neededAxioms ordered = do
                                                         (EApp (foldl EApp (EVar Zero) (map (shiftE Zero) depVars2a)) (shiftE Zero vG))
                                                 cM1 = CoSym (CoStep (EApp lamApply vM) (EApp appliedM vG))
                                                 cM2 = CoCall lamApply [CoVar (nat mEqIdx)]
-                                                cM3 = CoStep (EApp lamApply lamJ) (EApp (foldl EApp lamJ depVars2a) vG)
-                                             in case betaChain sig (EApp (foldl EApp lamJ depVars2a) vG) (m + 1) of
+                                                appliedLamJ = EApp (foldl EApp lamJ depVars2a) vG
+                                                cM3 = CoStep (EApp lamApply lamJ) appliedLamJ
+                                             in case betaChain sig appliedLamJ (m + 1) of
                                                     Nothing -> accSt
-                                                    Just (cBetaM, rhsAtVg) ->
-                                                        let proof = chainTrans [cP1, cP2, cP3, cP4, cP5, cM1, cM2, cM3, cBetaM]
-                                                         in appendUnfold env2a accSt (idName (ids !! j)) (tys !! j) (TTm (projAt vG)) rhsAtVg proof
+                                                    Just (cBeta1, unpackedAtG) ->
+                                                        if null usedIdxs
+                                                            then
+                                                                let proof = chainTrans [cF0, cP1, cP2, cP3, cP4, cP5, cM1, cM2, cM3, cBeta1]
+                                                                 in appendUnfold env2a accSt (idName (ids !! j)) (tys !! j) (TVar (nat fIdx)) unpackedAtG proof
+                                                            else case peelApps (length usedIdxs) unpackedAtG of
+                                                                Nothing -> accSt
+                                                                Just innerLam ->
+                                                                    let usedVars = [EVar (nat (d2a - 1 - fst (fLvls !! k))) | k <- usedIdxs]
+                                                                        usedCos = [CoSym (CoVar (nat (d2a - 1 - snd (fLvls !! k)))) | k <- usedIdxs]
+                                                                        cToVars = CoCall innerLam usedCos
+                                                                        appliedInner = foldl EApp innerLam usedVars
+                                                                     in case betaChain sig appliedInner (length usedIdxs) of
+                                                                            Nothing -> accSt
+                                                                            Just (cBeta2, rhsAtVf) ->
+                                                                                let proof = chainTrans [cF0, cP1, cP2, cP3, cP4, cP5, cM1, cM2, cM3, cBeta1, cToVars, cBeta2]
+                                                                                 in appendUnfold env2a accSt (idName (ids !! j)) (tys !! j) (TVar (nat fIdx)) rhsAtVf proof
                          in pure (foldl addMember st neededMembers)
         _ -> pure st
 
@@ -1204,7 +1649,7 @@ buildWrapperLayers env0 neededAxioms ordered = do
             app' fn = ECoApp (curApp fn) proofBase
          in (BSharedUnfold nm ty rhsExprHere : curEnv, lam', app')
 
-    pushFlat st@(env, lamP, appS, wMap) sd = case sdKind sd of
+    pushFlat st@(env, wrapFlat, wMap) sd = case sdKind sd of
         SKSingleRec openLam openClosed -> do
             let nm = sdKey sd
                 ty = sdTy sd
@@ -1214,12 +1659,13 @@ buildWrapperLayers env0 neededAxioms ordered = do
                 openLamClosed = foldr (ELamR Specified) openLam depTys
                 openLvl = length env
                 openEqLvl = openLvl + 1
-                (env1, lam1, app1) = pushValAndEq env lamP appS BAnon BAnon openTy openAtVars openClosed
+                (env1, lam1, app1) = pushValAndEq env id id BAnon BAnon openTy openAtVars openAtVars
                 fixAtOpen = EApp fixComb (EVar (Succ Zero))
+                fixAtEnv = EApp fixComb openAtVars
                 recipe = EqSingleRec nm ty (sdClosed sd) openLvl openEqLvl openLamClosed depLvls openAtVars fixAtOpen
                 fLvl = length env1
-                (env2, lam2, app2) = pushValAndEq env1 lam1 app1 (BVar (sdId sd)) (BSharedEq recipe) ty fixAtOpen (sdClosed sd)
-            pure (env2, lam2, app2, Map.insert nm fLvl wMap)
+                (env2, lam2, app2) = pushValAndEq env1 lam1 app1 (BVar (sdId sd)) (BSharedEq recipe) ty fixAtOpen fixAtEnv
+            pure (env2, \inner -> wrapFlat (app2 (lam2 inner)), Map.insert nm fLvl wMap)
         SKGroupTuple sg | null (sgTypeDeps sg) && not (null (sgOpenMethods sg)) -> do
             let d = sgDecl sg
                 ids = sgIds sg
@@ -1227,23 +1673,36 @@ buildWrapperLayers env0 neededAxioms ordered = do
                 groupTy = TCon (nat d)
             (depVars, depTys, depLvls) <- lookupDepVars (length env) wMap (sgBodyDeps sg)
             let (mCurriedTys, mkGroup) = mkGroupCombinator d tys depTys
-                bindMethod (curEnv, curLam, curApp, accLvls) (mTy, lamJ) =
+                bindMethod (curEnv, curLam, curApp, accLvls) (mTy, (lamJ, usedIdxs)) =
                     let vLvl = length curEnv
                         eqLvl = vLvl + 1
                         (e1, l1, a1) = pushValAndEq curEnv curLam curApp BAnon BAnon mTy lamJ lamJ
-                     in (e1, l1, a1, (vLvl, eqLvl, lamJ) : accLvls)
-                (envM, lamM, appM, revLvls) = foldl bindMethod (env, lamP, appS, []) (zip mCurriedTys (sgOpenMethods sg))
+                     in (e1, l1, a1, (vLvl, eqLvl, lamJ, usedIdxs) : accLvls)
+                (envM, lamM, appM, revLvls) = foldl bindMethod (env, id, id, []) (zip mCurriedTys (sgOpenMethods sg))
                 mLvls = reverse revLvls
                 depthM = length envM
                 shiftM = depthM - length env
                 depVarsAtM = map (shiftEN shiftM) depVars
-                methodVarsAtM = [EVar (nat (depthM - 1 - vLvl)) | (vLvl, _, _) <- mLvls]
+                methodVarsAtM = [EVar (nat (depthM - 1 - vLvl)) | (vLvl, _, _, _) <- mLvls]
                 defAtVarsG = foldl EApp (foldl EApp mkGroup methodVarsAtM) depVarsAtM
-                recipe = EqGroup ids tys d (sdClosed sd) depTys mLvls defAtVarsG depVarsAtM depLvls
+                groupAtEnv = foldl EApp (foldl EApp mkGroup (map fst (sgOpenMethods sg))) depVars
                 gLvl = depthM
+                fLvls = [(gLvl + 2 + 2 * j, gLvl + 3 + 2 * j) | j <- [0 .. length ids - 1]]
+                recipe = EqGroup ids tys d (sdClosed sd) depTys mLvls fLvls defAtVarsG depVarsAtM depLvls
                 members = zip ids tys
-                (envG, lamG, appG) = pushValAndEq envM lamM appM (BGroup d members) (BSharedEq recipe) groupTy defAtVarsG (sdClosed sd)
-            pure (envG, lamG, appG, Map.insert (sgKey sg) gLvl wMap)
+                (envG, lamG, appG) = pushValAndEq envM lamM appM (BGroup d members) (BSharedEq recipe) groupTy defAtVarsG groupAtEnv
+                -- Stage 1b: bind individual group members inside v_G's scope by projecting
+                -- from v_G (index 1 at envG) so sdClosed is never duplicated per member.
+                bindMember (curEnv, curLam, curApp) (j, (v, t)) =
+                    let gIdxHere = length curEnv - 1 - gLvl
+                        projAtG = projectGroup (EVar (nat gIdxHere)) tys j
+                        projAtEnvG = projectGroup (EVar (nat 1)) tys j
+                        projClosed = projectGroup (sdClosed sd) tys j
+                        memRecipe = EqGroupMember (idName v) t d gLvl tys j projClosed
+                     in pushValAndEq curEnv curLam curApp (BVar v) (BSharedEq memRecipe) t projAtG projAtEnvG
+                (envF, lamF, appF) = foldl bindMember (envG, id, id) (zip [0 ..] members)
+                wMap' = foldl (\m' (v, (fVLvl, _)) -> Map.insert (idName v) fVLvl m') wMap (zip ids fLvls)
+            pure (envF, \inner -> wrapFlat (appG (lamG (appF (lamF inner)))), wMap')
         _ -> pure st
 
     pushValAndEq curEnv curLam curApp valBnd eqBnd ty defAtVars defClosed =
@@ -1253,7 +1712,7 @@ buildWrapperLayers env0 neededAxioms ordered = do
 
     lookupDepVars curDepth wMap depKeys = do
         st <- M (\s -> Right (s, s))
-        fmap unzip3 . forM depKeys $ \k -> case lookupSharedCanon st k of
+        fmap unzip3 . forM depKeys $ \k -> case Map.lookup k (stSharedDefs st) of
             Just d -> case Map.lookup k wMap of
                 Just lvl -> pure (EVar (nat (curDepth - 1 - lvl)), sdTy d, Right lvl)
                 Nothing -> pure (sdClosed d, sdTy d, Left (sdClosed d))
@@ -1272,11 +1731,29 @@ sharedToClosedCo env eqIdx recipe = case recipe of
                     depCos <- mapM depToClosed openDepLvls
                     pure (CoTrans (CoVar (nat openEqIdx)) (CoCall openLamClosed depCos))
         pure (CoTrans (CoVar (nat eqIdx)) (CoCall fixComb [cOpen]))
-    EqGroup _ tys d _ depTys mLvls _ _ depLvls -> do
+    EqGroup _ tys d _ depTys mLvls _ _ _ depLvls -> do
         let (_, mkGroup) = mkGroupCombinator d tys depTys
-            mCos = [CoVar (nat (curDepth - 1 - mEqLvl)) | (_, mEqLvl, _) <- mLvls]
+            mCos = [CoVar (nat (curDepth - 1 - mEqLvl)) | (_, mEqLvl, _, _) <- mLvls]
         depCos <- mapM depToClosed depLvls
         pure (CoTrans (CoVar (nat eqIdx)) (CoCall mkGroup (mCos ++ depCos)))
+    EqGroupMember _ _ d gLvl tys j _ -> do
+        let gIdx = curDepth - 1 - gLvl
+            gEqIdx = curDepth - 1 - (gLvl + 1)
+            vG = EVar (nat gIdx)
+            groupTy = TCon (nat d)
+            projLam = ELamR Specified groupTy (projectGroup (EVar Zero) (map (shiftTy Zero) tys) j)
+        (cG, closedG) <- case env !! gEqIdx of
+            BSharedEq gr@EqGroup{} -> do
+                c <- sharedToClosedCo env gEqIdx gr
+                pure (c, eqGroupClosed gr)
+            _ -> failM "missing group equality binder for shared member"
+        pure $
+            chainTrans
+                [ CoVar (nat eqIdx)
+                , CoSym (CoStep (EApp projLam vG) (projectGroup vG tys j))
+                , CoCall projLam [cG]
+                , CoStep (EApp projLam closedG) (projectGroup closedG tys j)
+                ]
   where
     curDepth = length env
     depToClosed (Left closedE) = pure (CoRefl (TTm closedE))
@@ -1320,7 +1797,8 @@ bridgeEnvVar env i w rawExpr =
     maskAbove _ [] = []
 
     recipeNames (EqSingleRec nm _ _ _ _ _ _ _ _) = [nm]
-    recipeNames (EqGroup ids _ _ _ _ _ _ _ _) = map idName ids
+    recipeNames (EqGroup ids _ _ _ _ _ _ _ _ _) = map idName ids
+    recipeNames (EqGroupMember nm _ _ _ _ _ _) = [nm]
 
 -- | Build a nominal coercion relating the outer-scope translation of a type to its wrapper-scope translation.
 trTyBridge :: [Bnd] -> [Bnd] -> [(Int, SharedEqRecipe, Bnd)] -> R.Type -> M Co
@@ -1396,10 +1874,12 @@ trTyBridge envC envO eqs t
     shiftEqs = map (\(ix, r, vb) -> (ix + 1, r, vb))
 
     recipeValTy (EqSingleRec _ ty _ _ _ _ _ _ _) = ty
-    recipeValTy (EqGroup _ _ d _ _ _ _ _ _) = TCon (nat d)
+    recipeValTy (EqGroup _ _ d _ _ _ _ _ _ _) = TCon (nat d)
+    recipeValTy (EqGroupMember _ ty _ _ _ _ _) = ty
 
     recipeClosed (EqSingleRec _ _ cl _ _ _ _ _ _) = cl
-    recipeClosed (EqGroup _ _ _ cl _ _ _ _ _) = cl
+    recipeClosed (EqGroup _ _ _ cl _ _ _ _ _ _) = cl
+    recipeClosed (EqGroupMember _ _ _ _ _ _ cl) = cl
 
     bridgeTerm cEnv oEnv activeEqs termTy = do
         leftE <- tyExpr cEnv termTy
@@ -1407,7 +1887,7 @@ trTyBridge envC envO eqs t
         if leftE == rightE
             then pure (CoRefl (reflect rightE))
             else do
-                let used = filter (\(eqIdx, _, _) -> not (freshFlagEs (nat (eqIdx + 1)) [rightE])) activeEqs
+                let used = reverse (filter (\(eqIdx, _, _) -> not (freshFlagEs (nat (eqIdx + 1)) [rightE])) activeEqs)
                 when (null used) $ failM "wrapper bridge term differs without shared variables"
                 let lamEnv = reverse [vb | (_, _, vb) <- used] ++ cEnv
                     argTys = [recipeValTy r | (_, r, _) <- used]
@@ -1581,32 +2061,43 @@ inlineExt env v = do
     case cachedShared of
         Just sd -> instantiateShared env sd
         Nothing -> do
-            cached <- M (\s -> Right (Map.lookup (idName v) (stExternalMembers s), s))
-            case cached of
-                Just e -> pure e
+            cachedProof <- M (\s -> Right (Map.lookup (idName v) (stExtProofGroups s), s))
+            case cachedProof of
+                Just epg -> extProofProjection epg v
                 Nothing -> do
-                    shared <- tryM (ensureSharedExt v)
-                    case shared of
-                        Right (Just sd) -> instantiateShared env sd
-                        _ -> do
-                            result <- tryM (inlineSingle env v)
-                            case result of
-                                Right e -> pure e
-                                Left err
-                                    | any (`isPrefixOf` err) ["cyclic imported unfolding:", "imported unfolding depth limit exceeded:"] -> do
-                                        group <-
-                                            M
-                                                ( \s ->
-                                                    Right
-                                                        ( do
-                                                            modl <- nameModule_maybe (idName v)
-                                                            pairs <- Map.lookup modl (stExternalGroups s) >>= Map.lookup (idName v)
-                                                            if any ((`elem` stSeen s) . idName . fst) pairs then Nothing else Just pairs
-                                                        , s
-                                                        )
-                                                )
-                                        maybe (failM err) (inlineExternalGroup v) group
-                                    | otherwise -> failM err
+                    cached <- M (\s -> Right (Map.lookup (idName v) (stExternalMembers s), s))
+                    case cached of
+                        Just e -> pure e
+                        Nothing -> do
+                            shared <- tryM (ensureSharedExt v)
+                            case shared of
+                                Right (Just sd) -> instantiateShared env sd
+                                _ -> do
+                                    proofRes <- tryM (ensureExtProofGroup v)
+                                    case proofRes of
+                                        Right (Just epg) -> extProofProjection epg v
+                                        _ -> do
+                                            failedProof <- M (\s -> Right (idName v `Set.member` stExtProofFailed s, s))
+                                            when failedProof $
+                                                failM ("imported proof group outside the subset: " ++ pp v)
+                                            result <- tryM (inlineSingle env v)
+                                            case result of
+                                                Right e -> pure e
+                                                Left err
+                                                    | any (`isPrefixOf` err) ["cyclic imported unfolding:", "imported unfolding depth limit exceeded:"] -> do
+                                                        group <-
+                                                            M
+                                                                ( \s ->
+                                                                    Right
+                                                                        ( do
+                                                                            modl <- nameModule_maybe (idName v)
+                                                                            pairs <- Map.lookup modl (stExternalGroups s) >>= Map.lookup (idName v)
+                                                                            if any ((`elem` stSeen s) . idName . fst) pairs then Nothing else Just pairs
+                                                                        , s
+                                                                        )
+                                                                )
+                                                        maybe (failM err) (inlineExternalGroup v) group
+                                                    | otherwise -> failM err
 
 -- | Expand a single imported unfolding, using a fixed point for self-reference.
 inlineSingle :: [Bnd] -> Id -> M Expr
@@ -5123,7 +5614,7 @@ importWithBounds bounds families ext binds = do
 -- | Split the source groups and initialize the same declaration tables for both consumers.
 prepareImport :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> (St, [Core.CoreBind])
 prepareImport bounds families ext binds =
-    (St Map.empty Map.empty 0 (externalGroups ext) Map.empty Map.empty Map.empty Set.empty families ext localDefs localSourceTcs [] bounds, splitBinds)
+    (St Map.empty Map.empty 0 (externalGroups ext) Map.empty Map.empty Map.empty Set.empty Map.empty Set.empty Map.empty families ext localDefs localSourceTcs [] bounds, splitBinds)
   where
     splitBinds = concatMap splitTop binds
     localDefs =
@@ -5396,21 +5887,19 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
     st1 <- M (\s -> Right (s, s))
     blocked <- sigBlockedFuns env (concatMap (nonDetEltsUniqSet . tyConsOfType . idType) vs ++ concatMap (exprTyCons . snd) pairs)
     let alreadyBound nm = any (\case BVar w -> idName w == nm; BGroup _ ms -> any ((== nm) . idName . fst) ms; _ -> False) env
-        closedTypeKey k = case lookupSharedCanon st1 k of
-            Just sd ->
-                not (k `Set.member` blocked)
-                    && not (alreadyBound k)
-                    && isClosedTy (sdTy sd)
-                    && case sdKind sd of
-                        SKNonRec _ -> False
-                        SKGroupTuple sg -> null (sgTypeDeps sg) && not (null (sgOpenMethods sg))
-                        _ -> True
-            Nothing -> False
-        typeDepKeys = [k | k <- expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- typeDepMbs], closedTypeKey k]
-        typeDeps = [sd | k <- typeDepKeys, Just sd <- [lookupSharedCanon st1 k]]
-        typeDepSet = Set.fromList typeDepKeys
-        bodyDepKeys = [k | k <- expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- bodyDepMbs], closedTypeKey k, not (k `Set.member` typeDepSet)]
-        bodyDeps = [sd | k <- bodyDepKeys, Just sd <- [lookupSharedCanon st1 k]]
+        usableLocalDep k = do
+            sd <- usableMemberDep st1 blocked k
+            guard (not (alreadyBound (canonSharedKey sd)) && not (alreadyBound (sdKey sd)))
+            Just sd
+        typeDeps = [sd | k <- expandMemberKeys (stSharedDefs st1) [sdKey sd | Just sd <- typeDepMbs], Just sd <- [usableLocalDep k]]
+        typeDepSet = Set.fromList (map sdKey typeDeps)
+        bodyDeps =
+            [ sd
+            | k <- expandMemberKeys (stSharedDefs st1) [sdKey sd | Just sd <- bodyDepMbs]
+            , not (k `Set.member` typeDepSet)
+            , Just sd <- [usableLocalDep k]
+            ]
+        bodyDepKeys = map sdKey bodyDeps
         hasSourceTable = any (isJust . sourceTableId_maybe) vs
         hasBodyAxioms = not (null (concatMap (exprCoRuleTyCons . snd) pairs))
         members = zip vs tys'
@@ -5459,9 +5948,8 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
                         depTys = map sdTy bodyDeps
                         (_, mkGroup) = mkGroupCombinator d tys' depTys
                     openRes <- tryM $ do
-                        rhss <- mapM (trExpr (BGroup d members : depEnv) . snd) pairs
-                        let openMethods = [foldr (ELamR Specified) (ELamR Specified groupTy rhs) depTys | rhs <- rhss]
-                            closedTuple = foldl EApp (foldl EApp mkGroup openMethods) (map sdClosed bodyDeps)
+                        openMethods <- mapM (trOpenGroupMethod groupTy vs tys' depTys depEnv . snd) pairs
+                        let closedTuple = foldl EApp (foldl EApp mkGroup (map fst openMethods)) (map sdClosed bodyDeps)
                         unless (reflect closedTuple == TTm closedTuple && isJust (I.elaborateE Zero Zero closedTuple)) $
                             failM "open local source-table group"
                         pure (openMethods, closedTuple)
@@ -5495,14 +5983,17 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
                         hasLargeCase _ = False
                     if hasSourceTable && isJust closedTable && (length vs >= 3 || any (hasLargeCase . snd) pairs)
                         then do
-                            let (_, mkGroup) = mkGroupCombinator d tys' []
-                                openMethods = map (ELamR Specified groupTy) rhss
-                                closedTuple = foldl EApp mkGroup openMethods
-                            if reflect closedTuple == TTm closedTuple && isJust (I.elaborateE Zero Zero closedTuple)
-                                then do
-                                    registerGroup d [] openMethods closedTuple
-                                    pure (d, groupTy, closedTuple, Just closedTuple)
-                                else pure (d, groupTy, groupE, closedTable)
+                            openRes <- tryM (mapM (trOpenGroupMethod groupTy vs tys' [] localDefEnv . snd) pairs)
+                            case openRes of
+                                Right openMethods -> do
+                                    let (_, mkGroup) = mkGroupCombinator d tys' []
+                                        closedTuple = foldl EApp mkGroup (map fst openMethods)
+                                    if reflect closedTuple == TTm closedTuple && isJust (I.elaborateE Zero Zero closedTuple)
+                                        then do
+                                            registerGroup d [] openMethods closedTuple
+                                            pure (d, groupTy, closedTuple, Just closedTuple)
+                                        else pure (d, groupTy, groupE, closedTable)
+                                Left _ -> pure (d, groupTy, groupE, closedTable)
                         else pure (d, groupTy, groupE, closedTable)
 
 -- A binder enters the scope of later bindings only when its type is in
