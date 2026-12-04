@@ -8,6 +8,9 @@ module DepLexicalNesting (
     finite,
     diverging,
     lazyLoop,
+    valueUnderLoop,
+    locallyBlocked,
+    demandedLoop,
     enterLambda,
     demandInner,
     demandOuter,
@@ -18,9 +21,10 @@ module DepLexicalNesting (
 
 import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.Fresh (FreshTy (..))
+import DHCore.Dep.ScopedSelector.Closing (closeValue)
 import DHCore.Dep.ScopedSelector.Nesting
 import DHCore.Dep.ScopedSelector.Scope (ClosedR, Scope (..))
-import DHCore.Dep.Step (PackedWitness, Step (..), StepsTo)
+import DHCore.Dep.Step (PackedWitness, Step (..), StepsTo, Value)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -114,3 +118,15 @@ noLoopObservation (StarStep SFix rest) obs = noLoopObservation rest obs
 noNeutralObservation :: StepsTo sig (EVar n) terminal -> PackedWitness sig terminal schema w -> Void
 noNeutralObservation StarRefl obs = case obs of {}
 noNeutralObservation (StarStep st _) _ = case st of {}
+
+-- | Every local value stays a value when the suspended outer package loops.
+valueUnderLoop :: foreach (schema :: Ty) (body :: Expr) -> Value sig body -> RValue (ClosedR (EFix schema (EVar Zero)) body)
+valueUnderLoop schema body v = closeValue [EFix schema (EVar Zero)] body v
+
+-- | The private field alone cannot take a local step.
+locallyBlocked :: RStep (RVar Zero) b -> Void
+locallyBlocked st = case st of {}
+
+-- | Closing that field with the typed loop above introduces an actual runtime step.
+demandedLoop :: RStep (ClosedR Loop (EVar Zero)) (RFix (RVar Zero))
+demandedLoop = RSFix
