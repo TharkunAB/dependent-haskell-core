@@ -6,7 +6,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Recover endpoint kinds from coercion evidence in the original typing context.
-module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, Entries, End (..), localEnd, nominalEnd, repEnd, appKind, functionKind, instKind, fromField, rightField, NthOrigin (..), nthOrigin, canonical, funDomain, arrCodomain, indexDomain) where
+module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, Entries, End (..), localEnd, nominalEnd, repEnd, appKind, functionKind, instKind, fromField, rightField, NthOrigin (..), nthOrigin, projectPromoted, canonical, funDomain, arrCodomain, indexDomain) where
 
 import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent ((>>=?))
@@ -455,6 +455,7 @@ projectSpine sig entries g u eq l whole = case isConSpineVal (tConSpine u) eq of
             (spineArg sig g (TCon d) ts l <$> whole) <|> case lookupVal ts l of
                 Is a -> canonical sig entries g a
 
+-- | Recover a field kind from a checked promoted constructor or its canonical type.
 projectPromoted :: foreach (sig :: Sig) -> Entries -> foreach (g :: List Entry) (fs :: List Ty) -> Lookup fs i a -> Maybe (SynthKind sig g (TPro d j ts fs)) -> Maybe (SynthKind sig g a)
 projectPromoted sig entries g fs l whole =
     (whole >>=? \(SynthKind _ (KPro _ _ _ _ hs)) -> Just (promotedArg sig g fs l hs)) <|> case lookupVal fs l of

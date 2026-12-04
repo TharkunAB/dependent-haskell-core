@@ -156,7 +156,7 @@ run_O0() {
   check_module "$s" "Data.Fin.Dependent" 0 8 "$DEPENDENT_BASE/Data/Fin/Dependent.hs"
   check_module "$s" "Data.Vec.Dependent" 0 16 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
   check_module_omit "$s" "Data.Vec.Dependent" 20 "$DEPENDENT_BASE/Data/Vec/Dependent.hs"
-  check_module "$s" "Data.Nat.Dependent.Properties" 0 21 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs"
+  check_module "$s" "Data.Nat.Dependent.Properties" 0 21 "$DEPENDENT_BASE/Data/Nat/Dependent/Properties.hs" plusComm mulComm
   check_module "$s" "Data.List.Dependent.Properties" 0 4 "$DEPENDENT_BASE/Data/List/Dependent/Properties.hs"
   check_module "$s" "Data.List.Dependent.All" 0 13 "$DEPENDENT_BASE/Data/List/Dependent/All.hs"
   check_module_omit "$s" "Data.List.Dependent.All" 20 "$DEPENDENT_BASE/Data/List/Dependent/All.hs"
@@ -169,7 +169,7 @@ run_O0() {
   check_module "$s" "Data.List.Env.Dependent.Internal" 0 4 "$DEPENDENT_MATH/Data/List/Env/Dependent/Internal.hs"
   check_module_omit "$s" "Data.List.Env.Dependent.Internal" 7 "$DEPENDENT_MATH/Data/List/Env/Dependent/Internal.hs"
   check_module "$s" "Data.List.Env.Dependent" 0 10 "$DEPENDENT_MATH/Data/List/Env/Dependent.hs"
-  check_module "$s" "Data.Nat.Order.Dependent" 0 32 "$DEPENDENT_MATH/Data/Nat/Order/Dependent.hs"
+  check_module "$s" "Data.Nat.Order.Dependent" 0 32 "$DEPENDENT_MATH/Data/Nat/Order/Dependent.hs" ltAddR addLeLt
   check_module "$s" "Data.Iso.Dependent" 0 42 "$DEPENDENT_MATH/Data/Iso/Dependent.hs"
   check_module "$s" "Data.Relation.Dependent" 0 19 "$DEPENDENT_MATH/Data/Relation/Dependent.hs"
   check_module_omit "$s" "Data.Relation.Dependent" 20 "$DEPENDENT_MATH/Data/Relation/Dependent.hs"
@@ -201,7 +201,7 @@ run_O0() {
   check_module "$s" "Data.Queue.Dependent" 0 12 "$DEPENDENT_CONTAINERS/Data/Queue/Dependent.hs"
   check_module "$s" "Data.Deque.Dependent" 0 11 "$DEPENDENT_CONTAINERS/Data/Deque/Dependent.hs"
   check_module "$s" "Data.Graph.Dependent" 0 9 "$DEPENDENT_CONTAINERS/Data/Graph/Dependent.hs"
-  check_module "$s" "Data.Sequence.Dependent" 0 67 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs"
+  check_module "$s" "Data.Sequence.Dependent" 0 67 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs" splitFin
   check_module "$s" "Data.Map.Dependent" 0 4 "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs"
   check_module "$s" "Data.Set.Dependent" 0 3 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs"
   check_module "$s" "Control.Monad.Chain.Dependent" 0 19 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"

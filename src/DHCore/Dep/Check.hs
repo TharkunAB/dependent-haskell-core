@@ -45,12 +45,13 @@ module DHCore.Dep.Check (
     checkClosed (..),
 ) where
 
+import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent (bindDecMaybe, bindMaybeDep2, (>>=?))
 import DHCore.Dep.Check.DeclarationOrder (DeclarationRequest (..), Resolver (..), bootstrap)
 import DHCore.Dep.Check.Slots (CoArgChecks (..), TermChecks (..), TypeChecks (..), checkSlots)
 import DHCore.Dep.Check.KnownSchemes (Candidate (..), Generic (..), KnownScheme (..), Use, Uses (..), candidates, findScheme, lookupScheme, nominalUses, reprUses, projectedUse, resolveUse)
 import DHCore.Dep.Check.FieldKinds (nomProjection, repProjection)
-import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, fromField, rightField, functionKind, instKind, kindFromEntry, localEnd, nominalEnd, repEnd)
+import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, arrCodomain, fromField, rightField, functionKind, instKind, kindFromEntry, localEnd, projectPromoted, nominalEnd, repEnd)
 import DHCore.Dep.Context (Insert (InsZ), coEnds, coEndsArgs, rcoEnds, kindOfD, typeOfD, tConSpineConApp, tConSpineSound)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, typedCanon, unreflectTyping)
 import DHCore.Dep.ContextRelevance (relWfCtx)
@@ -331,6 +332,21 @@ nominalKind sig cr g wg co t dc side = case co of
                 LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetEs es) t ws le le ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd)
                 RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetEs es) t ws le re ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd) (representationalKind sig cr g wg c dst d RightEnd)
                     (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl ok)
+    I.CoInst c x -> case dc of
+        CInst d kx -> case coEnds sig g (I.forgetCo c) d of
+            Is2 left@(TAll _ k body) right@(TAll _ j other) -> case side of
+                LeftEnd -> (instKind sig g k body (I.forgetTy x) kx <$> nominalKind sig cr g wg c left d LeftEnd) <|> existing
+                RightEnd -> (instKind sig g j other (I.forgetTy x) kx <$> nominalKind sig cr g wg c right d RightEnd) <|> existing
+    I.CoDom c -> case dc of
+        CDom left right d -> case coEnds sig g (I.forgetCo c) d of
+            Is2 a b -> case side of
+                LeftEnd -> (funDomain left <$> nominalKind sig cr g wg c a d LeftEnd) <|> existing
+                RightEnd -> (funDomain right <$> nominalKind sig cr g wg c b d RightEnd) <|> existing
+    I.CoCod c -> case dc of
+        CCod d -> case coEnds sig g (I.forgetCo c) d of
+            Is2 a@(TArr _ _ x) b@(TArr _ _ y) -> case side of
+                LeftEnd -> (arrCodomain x <$> nominalKind sig cr g wg c a d LeftEnd) <|> existing
+                RightEnd -> (arrCodomain y <$> nominalKind sig cr g wg c b d RightEnd) <|> existing
     I.CoNth i c -> case scopedNth i c dc side of
         Just k -> Just k
         Nothing -> existing
@@ -347,8 +363,10 @@ nominalKind sig cr g wg co t dc side = case co of
     scopedNth :: foreach (i :: Nat) (child :: I.Co (LocalScope g)) -> CoHas sig g (CoNth i (I.forgetCo child)) a b -> End a b t -> Maybe (SynthKind sig g t)
     scopedNth i child (CNthCon d _ _ _ _) LeftEnd = selectedSource sig cr g wg i child t d LeftEnd
     scopedNth i child (CNthCon d _ _ _ _) RightEnd = selectedSource sig cr g wg i child t d RightEnd
-    scopedNth i child (CNthPro d _ _) LeftEnd = selectedSource sig cr g wg i child t d LeftEnd
-    scopedNth i child (CNthPro d _ _) RightEnd = selectedSource sig cr g wg i child t d RightEnd
+    scopedNth i child (CNthPro d l _) LeftEnd = case coEnds sig g (I.forgetCo child) d of
+        Is2 u@(TPro _ _ _ fs) _ -> selectedSource sig cr g wg i child t d LeftEnd <|> projectPromoted sig lookupEntry g fs l (nominalKind sig cr g wg child u d LeftEnd)
+    scopedNth i child (CNthPro d _ l) RightEnd = case coEnds sig g (I.forgetCo child) d of
+        Is2 _ u@(TPro _ _ _ fs) -> selectedSource sig cr g wg i child t d RightEnd <|> projectPromoted sig lookupEntry g fs l (nominalKind sig cr g wg child u d RightEnd)
 
 -- | Follow the chosen side of a projection to its original scoped constructor argument.
 selectedSource :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
@@ -363,6 +381,7 @@ selectedSource sig cr g wg i (I.CoPro _ _ _ cs) want (CPro hs) LeftEnd = selecte
 selectedSource sig cr g wg i (I.CoPro _ _ _ cs) want (CPro hs) RightEnd = selectedArgument sig cr g wg i cs want hs RightEnd
 selectedSource _ _ _ _ _ _ _ _ _ = Nothing
 
+-- | Recover the kind of the selected original argument on the requested side.
 selectedArgument :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
     foreach (i :: Nat) (cs :: List (I.Co (LocalScope g))) (want :: Ty) -> CoArgs sig g (I.forgetCos cs) as bs -> End as bs chosen -> Maybe (SynthKind sig g want)
 selectedArgument _ _ _ _ _ [] _ CoArgsNil _ = Nothing
