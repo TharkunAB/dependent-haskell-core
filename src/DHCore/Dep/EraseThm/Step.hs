@@ -25,6 +25,7 @@ module DHCore.Dep.EraseThm.Step (
     SimStepW (..),
     doubleNat (..),
     headCastWeight (..),
+    readyWeight,
     eraseShift (..),
     eraseShiftEs (..),
     eraseSubst (..),

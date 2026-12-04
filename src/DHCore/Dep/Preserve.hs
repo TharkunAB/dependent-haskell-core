@@ -18,6 +18,8 @@ module DHCore.Dep.Preserve (
     splitAppKind (..),
     stepReflect (..),
     preserve (..),
+    observeCase,
+    observeCaseR,
 ) where
 
 import DHCore.Dep.Complete (
@@ -1401,22 +1403,12 @@ preserve sig ws (ECaseLit (ECastR (ELit l) rco) r keys arms def) (TyCaseLit (TyC
         HasLeastRoles rt lr -> case rClosedPrimEq sig rt rco ws lr dco of
             Refl -> openLiteral sig l r keys arms def ds df
 preserve _ _ (ECaseLit (ECastR (ELit _) _) _ _ _ _) (TyCaseLit (TyCastR _ _ kt) _ _ _ _) SLitCaseCast = case kt of {}
-preserve sig _ (ECase (ECon d i ts ord xs kos es) r alts) (TyCase (TyCon l' lc _ slotsOk) l ka _ ok) (SCase _ la) =
-    case tConAppInjKArgs d ts l ka Refl of
-        ConAppEq -> case lookupUnique l l' of
-            Refl -> case lookupVal alts la of
-                Is alt -> case conVal sig l lc of
-                    Is con -> case con of
-                        MkCon slots -> case applyOrdSlotOrder slots alt xs kos es of
-                            Refl -> applyGAlt sig [] alt slots xs kos es (revTys ts) r (altAt ok lc la) slotsOk
+preserve sig _ (ECase (ECon d i ts ord xs kos es) r alts) derivation (SCase _ la) =
+    observeCase sig [] d i ts ord xs kos es r alts derivation la
 preserve sig ws (ECase e _ _) (TyCase de l ka kr ok) (SCaseScrut st) =
     TyCase (preserve sig ws e de st) l ka kr ok
-preserve sig _ (ECaseR i (ECon d j ts ord [] [] es) co r alts) (TyCaseR (TyCon l' lc _ slotsOk) _ dco l ka _ ok) (SCaseR _ la) =
-    case tConAppInjKArgs d ts l ka Refl of
-        ConAppEq -> case lookupUnique l l' of
-            Refl -> case conVal sig l lc of
-                Is con -> case con of
-                    MkCon slots -> caseRPres sig i d j ts ord slots es co r alts slotsOk Refl dco l lc ok la
+preserve sig _ (ECaseR i (ECon d j ts ord [] [] es) co r alts) derivation (SCaseR _ la) =
+    observeCaseR sig [] i d j ts ord es co r alts derivation la
 preserve sig ws (ECaseR _ e _ _ _) (TyCaseR de ki dco l ka kr ok) (SCaseRScrut st) =
     case stepReflect e st of
         Refl ->
@@ -1479,16 +1471,16 @@ preserveFields sig ws (SPrimField _ : slots) (e : es) (SlotsPrim d rest) st = ca
 
 -- | Preservation for the match step of a retained match.
 caseRPres ::
-    forall ks cs alt.
+    forall g ks cs alt.
     foreach (sig :: Sig) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (slots :: List Slot) (es :: List Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
-    SlotsOk sig [] slots [] [] es (revTys ts) ->
+    SlotsOk sig g slots [] [] es (revTys ts) ->
     ord :~: slotOrder slots ->
-    CoHas sig [] co i (reflect (ECon d j ts ord [] [] es)) ->
+    CoHas sig g co i (reflect (ECon d j ts ord [] [] es)) ->
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
-    AltsROk sig [] alts cs ts i d Zero r ->
+    AltsROk sig g alts cs ts i d Zero r ->
     Lookup alts j alt ->
-    HasType sig [] (ECoApp (applyOrd ord alt [] [] es) co) r
+    HasType sig g (ECoApp (applyOrd ord alt [] [] es) co) r
 caseRPres sig i d j ts _ slots es co r alts slotsOk Refl dco _ lc ok la =
     case altRAt ok la lc (plusZeroR la) of
         AltRHit fo dalt -> case fieldsOfAllTagTm fo slotsOk of
@@ -1564,3 +1556,27 @@ pushRetained sig rco e source ka df dc (KPi _ _ kb) de = case rcoEnds sig [] rco
     Is2 src (TPi _ a b) ->
         let result = kindSubst sig Zero [ERet a] [] (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e b (SZ (Is (ERet a)) (HitRet (Is e) de)) kb
          in pushFunction src rco e source RetainedFun ka df dc de (LiftedResult result)
+
+-- | Type the selected constructor alternative in its original open context.
+observeCase ::
+    foreach (sig :: Sig) (g :: List Entry) (d :: Nat) (i :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (r :: Ty) (alts :: List Expr) ->
+    HasType sig g (ECase (ECon d i ts ord xs kos es) r alts) t -> Lookup alts i alt -> HasType sig g (applyOrd ord alt xs kos es) t
+observeCase sig g d i ts ord xs kos es r alts (TyCase (TyCon l' lc _ slotsOk) l ka _ ok) la =
+    case tConAppInjKArgs d ts l ka Refl of
+        ConAppEq -> case lookupUnique l l' of
+            Refl -> case lookupVal alts la of
+                Is alt -> case conVal sig l lc of
+                    Is con -> case con of
+                        MkCon slots -> case applyOrdSlotOrder slots alt xs kos es of
+                            Refl -> applyGAlt sig g alt slots xs kos es (revTys ts) r (altAt ok lc la) slotsOk
+
+-- | Type the selected constructor alternative in its original open context.
+observeCaseR ::
+    foreach (sig :: Sig) (g :: List Entry) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (es :: List Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
+    HasType sig g (ECaseR i (ECon d j ts ord [] [] es) co r alts) t -> Lookup alts j alt -> HasType sig g (ECoApp (applyOrd ord alt [] [] es) co) t
+observeCaseR sig _ i d j ts ord es co r alts (TyCaseR (TyCon l' lc _ slotsOk) _ dco l ka _ ok) la =
+    case tConAppInjKArgs d ts l ka Refl of
+        ConAppEq -> case lookupUnique l l' of
+            Refl -> case conVal sig l lc of
+                Is con -> case con of
+                    MkCon slots -> caseRPres sig i d j ts ord slots es co r alts slotsOk Refl dco l lc ok la
