@@ -2,12 +2,30 @@
 
 ## Slice 8 verification and Slice 9 resumption
 
-The December 4 compiler at `e396308254` rebuilt the 120-module totality
-audit from scratch at `-j8`. At source revision `468bd9a`, all 4,294
-kernel values were total. The run took 127.72 seconds, including
-107.15 seconds to build the interfaces and 19.60 seconds to read the
-100 kernel interfaces. The per-module results match the previous
-compiler byte for byte.
+Compiler `e396308254` certified **4,296/4,296** standalone kernel
+values at `621ac41`. All 2,768 source-named values and 1,528 generated
+values are total. The report lists 74 dictionaries separately and has
+zero open verdicts. The clean audit took 73.73 seconds at `-j8`.
+The importer now checks 208/455 bindings in 57 native modules. It
+rejects all 157 applicable mutations. Of the 208 checked bindings,
+157 have no skipped local dependencies and 51 use an assumed local
+signature. The fixed corpus checks 91/147 in 16 modules, with no
+skipped local dependencies among the 91.
+
+`replicateUpTo2` in `NativeNestedRetainedCoverage` accounts for the
+one new broad binding. The importer validates nested one-token jumps
+and recovers the constructor contradiction from the actual branch.
+A reachable pattern failure still skips. Both optimized and unoptimized
+exported fixtures check the binding without a local assumption. GHC
+removes the unexported binding at `-O2`.
+
+The self-import driver retains a proof for each validated telescope
+prefix and reuses it for the original binding and its mutation.
+The previous signature-discovery strategy also repeated large searches
+for already skipped groups. The driver now reuses the established skips.
+The `DHCore.Dep.Context` regression passed its focused checks with
+12/60 original bindings and 12 rejected mutations in ordinary mode,
+and 38/60 in omit mode. Run `scripts/check.sh full` for the whole suite.
 
 Two compile-time counterexamples in `test/DepLexicalNominal.hs`
 identify a remaining existential boundary. A neutral case cannot
@@ -15,7 +33,11 @@ commute with a package, and a neutral opening cannot distribute over
 a package's fields. The native `NativeExistsInferredResult.fromList`
 needs its actual private witness even when its recursive tail diverges.
 Preserve that witness and advance the demanded field occurrence.
-The ordinary importer still skips this binding.
+The ordinary importer still skips this binding. The approved extension
+must prove source correspondence in both directions, compose nested
+scopes, characterize the resulting values, and give a decreasing measure
+for steps that leave the runtime term unchanged. Check nonlinear uses of
+the same field, neutral and diverging packages, and the totality audit.
 
 For Slice 9, start with the table in **Resume Slice 9** in `PLAN.md`.
 It maps the native inputs to the missing rules and their negative

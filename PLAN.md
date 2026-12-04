@@ -1126,8 +1126,9 @@ evidence. Integer, code-point and IEEE conversions live in `DHCoreHost.Prim`.
 ### Resume Slice 9
 
 Use the promoted compiler and preserve both the native binder type and
-the first reason for each skip. The December 4 baseline includes 455
-bindings in 57 modules at `-O0`. Run each new positive at `-O0` and
+the first reason for each skip. At `621ac41` the corpus checks 208 of 455
+bindings in 57 modules at `-O0`, including 51 that use skipped local
+signatures. Run each new positive at `-O0` and
 `-O2` and reject a changed operand using the same producer. A binding
 that the optimizer removes has no result at that level.
 
