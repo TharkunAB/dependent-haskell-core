@@ -1186,6 +1186,30 @@ separate properties. Extend the judgments that check logical arguments
 and the binder-specific proofs there. Keep the current slices on their
 pinned compiler.
 
+## Slice 10: Normalization by Evaluation and logical soundness
+
+Type safety and erasure allow `EFix` to inhabit `Void`. Bridging to logical
+soundness (consistency: `Void` is uninhabited in the logical fragment) needs
+four ingredients, also tracked in `GOALS.md`:
+
+1. **Termination modality (`system-de`):** Ban `EFix`, partial matches, and
+   effects from the logical fragment, keeping only structural or well-founded
+   recursion, and prove mode separation.
+2. **Strict positivity:** Require strictly positive logical datatypes and
+   guarded recursive newtypes in `WfSig`.
+3. **Universe stratification:** Replace `Type :: Type` with stratified
+   universes (`Type 0 : Type 1 : ...`) in the logical fragment to rule out
+   Hurkens' paradox.
+4. **Normalization by Evaluation (NbE):**
+   - **Slice 10a (viable before `system-de` merges):** Formalize an
+     `EFix`-free, strictly positive, universe-stratified logical sub-judgment
+     over `DHCore.Dep.Syntax`, build a semantic NbE model (domains,
+     reification, reflection, fundamental theorem), and derive canonical forms
+     and consistency (`Not (LogicalHasType sig [] e Void)`).
+   - **Slice 10b (after `system-de` integration):** Connect the compiler's
+     logical modality, positivity checks, and universe discipline to the
+     Slice 10a NbE proof.
+
 ## Compiler limitations that shape the design
 
 * Plain de Bruijn syntax (`repros/PolyRecAccumNotCertified.hs`,

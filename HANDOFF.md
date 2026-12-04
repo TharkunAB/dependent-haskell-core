@@ -2,18 +2,22 @@
 
 ## Current checkpoint
 
-Use compiler `d70a2b528a`. Source revision `1203f81` (kernel `4c1a04c`,
-importer `1203f81`, on top of `c5fd5d2`) has 4,477/4,477 standalone kernel
-values certified total across 109 modules. This includes 2,835 source-named
-values and 1,642 generated values. The reporter lists 74 dictionaries
-separately and found no unknown, partial or assumed verdicts. The clean
-audit took 55.07 seconds at `-j8`.
+Use compiler `d70a2b528a`. The kernel has 4,559/4,559 standalone kernel
+values certified total across 110 modules (including `DHCore.Dep.Env`).
+This includes 2,907 source-named values and 1,652 generated values. The
+reporter lists 74 dictionaries separately and found no unknown, partial or
+assumed verdicts. The clean audit took 56.22 seconds at `-j8`.
 
-The full gate (`scripts/check.sh full`) passes cleanly in 5m 18s total:
-754/754 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
+The full gate (`scripts/check.sh full`) passes cleanly in 5m 44s total:
+757/757 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
 `CompileTime.hs` and `FamilySelect.hs`, all `-O0`/`-O1`/`-O2` examples,
-all 14 negative controls, exact `TyVarTrap` `.hi` audit (0 hits), and all
-107/107 self-import runs.
+decoupled `.ohs` export (`dhcore-export`) and GHC-free verification
+(`dhcore-check`, including tamper rejection and transparent `CheckedEnv`
+unfolding), all 14 negative controls, exact `TyVarTrap` `.hi` audit (0
+hits), and all 107/107 self-import runs.
+
+See `GOALS.md` for the full list of satisfied, active, and long-term goals
+(including Slice 10 Normalization by Evaluation and logical soundness).
 
 ### Slice 8d: lazy existential opening
 

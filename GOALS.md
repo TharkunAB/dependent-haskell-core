@@ -1,0 +1,85 @@
+# Goals
+
+This document tracks the goals of `dependent-haskell-core`, which ones are
+satisfied, and which ones remain active or long-term.
+
+The project follows the Lean4Lean model: build a small, independently verified
+kernel for Dependent GHC's Core language, written in Dependent Haskell itself,
+and check real compiled modules against that kernel.
+
+## Satisfied goals
+
+| Goal | Status | Evidence |
+| --- | --- | --- |
+| **Plain System F kernel** (`DHCore.*`) | Satisfied | Syntax, typing, substitution, evaluation, progress, preservation, decidable checker, and Core importer (`importer/Main.hs`). |
+| **Dependent Core kernel** (`DHCore.Dep.*`, Pico / System DC) | Satisfied | Dependent functions (`DepFunTy`), `TermVarTy`, promoted constructors, retained matches, GADTs, nominal and representational coercions, roles, newtypes, casts, primitives, matchability, erased existentials, and open/closed type families. |
+| **Type safety and erasure metatheory** | Satisfied | Machine-checked progress, preservation, coercion consistency (`DHCore.Dep.Complete`), and forward/converse type-erasure simulation (`DHCore.Dep.EraseThm`). |
+| **100% compiler-checked kernel totality** | Satisfied | Every standalone value in all kernel modules is certified `total` by GHC (`python3 scripts/check-totality.py`: 0 unknown, 0 partial, 0 assumed). |
+| **Compile-time kernel verification** | Satisfied | `DHCore.Dep.Force.accepts` runs the kernel and forces its derivations inside GHC's type checker (`test/CompileTime.hs`, `test/FamilySelect.hs`), with 14 negative rejection controls. |
+| **Proof suite at `-O0` and `-O2` with Core and STG lint** | Satisfied | `scripts/check.sh full` passes all proof tests at both optimization levels with `-dcore-lint -dstg-lint` and `0` `TyVarTrap` interface hits. |
+| **Real-world self-hosting (Slice 8f)** | Satisfied | `scripts/import-selfhost.sh` passes all 107/107 runs across 81 distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules including `Roles` and `Context`), checking 2,058 bindings with 0 failures and 1,736 rejected mutations. |
+| **Decoupled `.ohs` artifact and `CheckedEnv`** | Satisfied | Kernel module `DHCore.Dep.Env` defines `CheckedDefs` and `CheckedEnv` storing both verified types and verified bodies (opaque and transparent), with a proven closing theorem (`closeCheckedDefs`) into closed `HasType`. `dhcore-export` emits hash-consed binary `.ohs` files; `dhcore-check` verifies `.ohs` files without linking `-package ghc`. |
+
+## Active and near-term goals
+
+- **Slice 8d — General lazy existential opening:** Complete the arbitrary
+  consumer transition in `DHCore.Dep.ScopedSelector` (including strict fields
+  preceded by silent casts, packages defined under older lexical frames,
+  cast-headed consumers, both erasure simulations, and silent-step descent),
+  then enable general opening in the importer.
+- **Slice 9 — Broader GHC Core coverage:** Extend the kernel and importer to
+  cover the remaining GHC Core forms recorded in `PLAN.md` (9a representational
+  evidence, 9b heterogeneous equality and kind coercions, 9c broader open/closed
+  families, 9d kind polymorphism and scoped dictionary selectors, 9e broader
+  unboxed/primitive contracts and sequential `IO` correspondence).
+- **Cross-module incremental `.ohs` imports:** Extend `DepImport` so importing
+  a previously exported upstream `.ohs` module binds directly into
+  `CheckedEnv` (opaque `DefChecked` for proofs and transparent `DefTransparent`
+  for type-level functions) instead of re-importing definitions from GHC `.hi`
+  files.
+- **Shrink the Core-to-DHCore translation gap:** Move more explicit evidence
+  generation closer to GHC Core so less elaboration lives in the untrusted
+  importer.
+
+## Long-term goals: from type safety to logical soundness
+
+Today the kernel proves **type safety and erasure**: well-typed programs do not
+get stuck, closed coercions are consistent, and erasing types and coercions
+preserves runtime behavior. That does **not** yet give **logical soundness**
+(consistency of the type system as a logic), because `EFix` inhabits every type,
+including `Void`.
+
+Bridging type safety to logical soundness requires four additions, tracked as
+**Slice 10** and **System DE integration** in `PLAN.md`:
+
+1. **Termination modality and mode separation (`system-de`):** Separate
+   **logical** (`%L`) and **programmatic** (`%P`) bindings. Exclude `EFix`,
+   incomplete matches, exceptions, `IO`, and unsafe casts from the logical
+   fragment. Allow only structural or well-founded recursion in logical
+   definitions, and prove that programmatic terms cannot enter logical
+   positions (including erased arguments and logical equality witnesses).
+2. **Strict positivity and guarded recursive newtypes:** Enforce strict
+   positivity on logical datatypes in `WfSig` and forbid unguarded recursive
+   newtypes in the logical fragment, preventing non-terminating terms built
+   from negative recursion without `EFix`.
+3. **Universe stratification in the logical fragment:** Both Dependent GHC and
+   `DHCore.Dep` currently collapse universes (`Type :: Type`), which admits
+   Hurkens' paradox even without `EFix` or negative datatypes. Logical
+   consistency requires stratified universes (`Type 0 : Type 1 : ...`) or a
+   predicative level discipline for logical quantification.
+4. **Slice 10 — Normalization by Evaluation (NbE) and logical consistency:**
+   - **Slice 10a (viable before System DE merges):** Define the `EFix`-free,
+     strictly positive, universe-stratified logical sub-judgment over
+     `DHCore.Dep.Syntax`, and prove Normalization by Evaluation (semantic
+     domains, reification, reflection, fundamental theorem, and canonical
+     forms). Together with progress, this yields logical consistency
+     (`Not (LogicalHasType sig [] e Void)`).
+   - **Slice 10b (with System DE):** Connect `system-de`'s surface and Core
+     termination modality, positivity checks, and logical universe discipline
+     to the Slice 10a NbE theorem, establishing end-to-end logical soundness
+     for the logical fragment.
+
+Note on metatheoretic strength: by Gödel's second incompleteness theorem,
+proving normalization and consistency for universe levels below `n` requires a
+metatheory strictly stronger than level `n` (for example, `n + 1` universes, or
+checking the logical-fragment metatheory in a universe-stratified prover).
