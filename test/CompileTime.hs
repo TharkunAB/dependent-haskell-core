@@ -24,6 +24,7 @@ import qualified DHCore.Dep.Typing as DT
 import DHCore.Expr (Expr (..))
 import DHCore.Type (Ty (..))
 import DHCore.Typing (Decl (..))
+import DepCallByNeed ()
 import DepIOTrace ()
 import DepLexicalFocus ()
 import DepLexicalNesting ()

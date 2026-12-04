@@ -22,6 +22,7 @@ import DHCoreHost.Prim (charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
+import DepCallByNeed (callByNeedTests)
 import DepDeclarationEndpoints (declarationEndpointTests)
 import DepDeclarationPositions (positionFormationChecks)
 import DepEndpointKinds (endpointTests)
@@ -2540,7 +2541,7 @@ dictionaryTests =
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : firstDemandTests ++ lexicalFocusTests ++ scopeTests ++ envTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : callByNeedTests ++ firstDemandTests ++ lexicalFocusTests ++ scopeTests ++ envTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests
