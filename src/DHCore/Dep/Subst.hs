@@ -25,6 +25,7 @@ module DHCore.Dep.Subst (
     rcoSubst (..),
     rcoArgsSubst (..),
     tySubst (..),
+    runtimeSubst (..),
 ) where
 
 import DHCore.Arith (LE (..), ltZeroSucc, thickEq)

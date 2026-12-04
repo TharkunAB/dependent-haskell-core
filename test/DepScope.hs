@@ -68,14 +68,16 @@ castVariableTests =
     , ("cast variable rejects a target free at its declaration", isNothing (infer [ECoer ty (R.TVar 0)] (R.ECast flag (R.CoVar 0))))
     , ("cast variable checks the source kind in a raw context", isNothing (infer [ETerm (R.TTm flag), ECoer (R.TTm flag) ty] (R.ECast (R.EVar 0) (R.CoVar 1))))
     , ("nominal primitive cast permits equal representations", infer (prim ECoer PWord PChar) (R.ECast (R.EVar 0) (R.CoVar 1)) == Just (R.TPrim PChar))
-    , ("representational primitive cast checks an open source kind", infer [ETerm (R.TVar 1), ECoerR (R.TVar 0) (R.TPrim PChar), EType (R.KUnboxed WordRep)] (R.ECastR (R.EVar 0) (R.RCoVar 1)) == Just (R.TPrim PChar))
+    , ("representational primitive cast permits equal representations", infer (prim ECoerR PWord PChar) (R.ECastR (R.EVar 0) (R.RCoVar 1)) == Just (R.TPrim PChar))
+    , ("abstract unboxed variable rejected in a raw context", isNothing (infer [ETerm (R.TVar 1), ECoerR (R.TVar 0) (R.TPrim PChar), EType (R.KUnboxed WordRep)] (R.ECastR (R.EVar 0) (R.RCoVar 1))))
+    , ("unused free entry invalidates the raw context", isNothing (infer [ETerm ty, ETerm (R.TVar 99), ECoer ty (R.TVar 0), EType R.KType] (R.ECast flag (R.CoVar 2))))
     , ("primitive cast variable rejects unequal representations", isNothing (infer (prim ECoerR PInt PChar) (R.ECastR (R.EVar 0) (R.RCoVar 1))))
     ]
   where
     ty = R.TMatchability
     flag = R.EMatch R.Matchable
     indexed = R.TApp (R.TCon 0) (R.TTm (R.ECast flag (R.CoVar 0)))
-    deep entry = [ETerm ty, ETerm (R.TVar 99), entry ty (R.TVar 0), EType R.KType]
+    deep entry = [ETerm ty, ETerm (R.TVar 1), entry ty (R.TVar 0), EType R.KType]
     prim entry a b = [ETerm (R.TPrim a), entry (R.TPrim a) (R.TPrim b)]
     infer g e = case synth [MkDecl [R.KTy ty] []] NoRoles g e of
         Just (Synth result proof) | derivSize proof > 0 -> Just result

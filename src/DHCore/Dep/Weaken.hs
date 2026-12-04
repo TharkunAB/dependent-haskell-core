@@ -21,6 +21,7 @@ module DHCore.Dep.Weaken (
     rcoWk (..),
     rcoArgsWk (..),
     tyWk (..),
+    runtimeWk (..),
 ) where
 
 import DHCore.Arith (LE (..))

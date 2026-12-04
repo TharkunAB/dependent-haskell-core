@@ -69,7 +69,7 @@ applyTypes sig g (t : ts) (k : ks) env (TAll _ dom body) want (KArgsCons kt tail
                 Zero
                 (EType dom : g)
                 g
-                (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
+                (RANom (CoRefl unitBody))
                 (unreflect t)
                 body
                 (SZ (Is (EType dom)) (HitType (Is t) kt))
