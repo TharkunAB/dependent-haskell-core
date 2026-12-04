@@ -1,6 +1,46 @@
 # Handoff (2026-12-04)
 
-## Checker totality and native coverage
+## Finite checker and native coverage
+
+Compiler `ce6e542e11` checked commit `468bd9a` with Core and STG lint at
+`-O0` and `-O2`. Both runs passed 744/744 kernel tests. Its 57-module
+native corpus checked 207 of 455 bindings with zero failures. The
+fixed corpus checked 72/128 bindings in 14 native modules and all 19
+bindings in two local modules. The 248 broad skips comprise 159 binder
+types and 89 bodies. Of these, 107 are `main` or numbered IO workers
+whose types contain `State# RealWorld`.
+
+The direct totality audit of the exact checker source certified all
+161 named functions, including `wfSig`, `coSynthFinite`,
+`rcoSynthFinite` and `checkClosed`. All 61 retained values in the
+interface have total verdicts. The signature validator discharges
+generic equations and newtypes in declaration order when possible.
+It distinguishes rigid argument positions and validates each
+optional specialization request. The checker obtains local coercion
+endpoint kinds from the validated context. The slot traversal stores
+a check of each original operand and consumes it at the type required
+by the declaration.
+
+The repository-wide totality audit and full self-import are in progress.
+Use `python3 scripts/check-totality.py` and `scripts/check.sh full`
+with the promoted compiler. The previous complete development audit
+found 4,153/4,261 total, 108 unknown, zero partial and zero assumed.
+That audit predates the checker certificate. The finite checker replaces
+the older status below. Slice 8f still needs the full self-import.
+Slice 8d still has open cases for transformed repacking and arbitrary
+continuations over observable witnesses.
+
+Slice 9e has two acceptance fixtures. `importer/examples/SequentialIO.hs`
+contains real state-token workers and a source-level echo.
+`test/DepIOTrace.hs` proves that every completed echo in a sequential
+character model writes its input. Both functions in that specification
+have totality certificates. A proof relating the native worker to the
+model remains open. `importer/examples/OpaqueDependency.hs` demonstrates
+a checked caller whose local callee has only an assumed signature.
+The IO and trust boundaries, including the reference semantics, are
+recorded in `PLAN.md`.
+
+## Earlier checker totality and native coverage
 
 Compiler `9f2fa4406d` checked commit `6cb2120` at both `-O0` and
 `-O2`. Each kernel suite passed 643/643 with Core and STG lint. The
