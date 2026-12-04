@@ -70,6 +70,15 @@ import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 
 {- Note [Canonical SKI expansion and Barker Iota encoding]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Classical combinatory logic (Schönfinkel 1924, Math. Ann. 92:305-316,
+DOI: 10.1007/BF01448013; Curry & Feys 1958) shows that @S@ and @K@ form a
+complete basis, and one-combinator bases (Smullyan 1985; Fokker 1992,
+FAC 4(6):776-780, DOI: 10.1007/BF03180572; Chris Barker, "Iota and Jot", 2001)
+collapse @S@/@K@/@I@ to a single universal combinator @ι = λf. f S K@. Prefix
+binary tree serialization (@1@ = @ι@, @0 L R@ = application) follows Barker
+(2001) and binary combinatory logic (Tromp 2008,
+DOI: 10.1142/9789812770837_0014).
+
 The expansion table in 'expandCombOp' matches the standard MicroHs / Combinate
 algebra definitions:
 

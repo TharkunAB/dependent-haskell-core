@@ -64,7 +64,12 @@ import GHC.Float (castWord32ToFloat, castWord64ToDouble)
 {- Note [Scott constructor encoding for RTerm]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Every algebraic constructor @RCon d i ord es@ encodes as a Scott eliminator
-selector in declaration order, matching MicroHs (@MicroHs.EncodeData@):
+selector in declaration order (Scott 1962; Mogensen 1992, JFP 2(3):345-364,
+DOI: 10.1017/S0956796800000423), matching Lennart Augustsson's MicroHs
+(@MicroHs.EncodeData@, https://github.com/augustss/MicroHs) and Turner-style
+bracket abstraction (Turner 1979, SPE 9(1):31-49, DOI: 10.1002/spe.4380090105;
+Peyton Jones 1987, Ch. 16; Kiselyov 2018, FLOPS,
+DOI: 10.1007/978-3-319-90686-7_3):
 
   * @RCon Zero i [] []@ encodes 'MatchFlag' with @n = 2@ constructors
     (@0 = Matchable = K@, @1 = Unmatchable = A@).

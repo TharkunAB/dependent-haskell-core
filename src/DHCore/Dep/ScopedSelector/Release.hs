@@ -53,15 +53,17 @@ import GHC.List (List)
 
 {- Note [Releasing a package under inner frames]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A demanded field can belong to an outer existential frame that sits beneath
-several inner frames. Once that outer package reaches a checked witness in
-its parent scope, substitute the witness and 'EObservedField' through every
-inner package and through the innermost body.
+In our extension of Pico (Eisenberg 2016, Ch. 5) and System DC
+(Weirich et al. 2017, ICFP) with lazy erased existentials, a demanded field
+can belong to an outer existential frame that sits beneath several inner
+frames. Once that outer package reaches a checked witness in its parent scope,
+substitute the witness and 'EObservedField' through every inner package and
+through the innermost body.
 
 Each inner frame shifts both substitutions by two indices (for its own type
 and term binders). At runtime, 'composeAt' commutes the depth-@c@ substitution
-past each inner frame closure, so 'closeFrames' stays identical while the
-frame stack becomes one frame shorter.
+past each inner frame closure (where erased witnesses occupy 'RAbsurd'), so
+'closeFrames' stays identical while the frame stack becomes one frame shorter.
 -}
 
 -- | Close a runtime term at depth @c@ with term @p@ and erased witness 'RAbsurd'.

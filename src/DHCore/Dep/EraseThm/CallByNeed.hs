@@ -91,25 +91,47 @@ import GHC.List (List)
 
 {- Note [Call-by-need via shared RLet bindings]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Modeling call-by-need directly on 'RTerm' (Ariola & Felleisen 1997; Maraist,
-Odersky & Wadler 1998) avoids maintaining a separate global pointer store and
-keeps every term closed under the existing de Bruijn operations:
+Pico (Eisenberg 2016, PhD thesis, Ch. 5; arXiv:1610.07978) and System DC
+(Weirich et al. 2017, ICFP; DOI: 10.1145/3110275) specify Dependent Haskell
+Core operational semantics and type erasure ('DHCore.Dep.Step' and
+'DHCore.Dep.EraseThm.Step.RStep') using call-by-name reduction over erased
+terms with zero-bit type and coercion markers ('RBox'/'RUnbox',
+'RCoLam'/'RCoApp'). Real execution targets — GHC's STG machine, MicroHs
+combinator graph reduction, and call-by-need Iota evaluators — execute
+call-by-need with lazy sharing and in-place thunk updates.
+
+Following Ariola & Felleisen (1997, JFP 7(3):265-301;
+DOI: 10.1017/S0956796897002724) and Maraist, Odersky & Wadler (1998,
+JFP 8(3):275-317; DOI: 10.1017/S0956796898003037), this module models
+call-by-need directly on 'RTerm' via explicit shared 'RLet' bindings instead of
+a separate global pointer store. This syntactic telescopic 'RLet' stack
+corresponds to Launchbury's acyclic heap (Launchbury 1993, POPL;
+DOI: 10.1145/158511.158618; Sestoft 1997, JFP 7(3):231-264;
+DOI: 10.1017/S0956796897002712; Breitner 2018, JFP 28 e2;
+DOI: 10.1017/S0956796817000144) while keeping every term closed under the
+existing de Bruijn operations of 'DHCore.Dep.EraseThm.Runtime':
 
   * 'NBeta' turns @RApp (RLam b) e@ into @RLet e b@ without duplicating @e@.
-  * 'NFix' turns @RFix e@ into @RLet (RFix e) e@ without duplicating @RFix e@.
+  * 'NFix' turns @RFix e@ into @RLet (RFix e) e@ without duplicating @RFix e@,
+    keeping the telescope strictly acyclic while sharing the fixpoint node.
   * 'NForce' evaluates a demanded @RLet@-bound thunk in place, advancing all
-    shared occurrences at once under 'ParR' via 'parRSubst'.
-  * 'NDeref' copies a bound term only once it is already an 'RValue', leaving
+    shared occurrences at once under parallel reduction 'ParR' via 'parRSubst'
+    (matching the parallel-reduction technique of 'DHCore.Dep.Par').
+  * 'NDeref' copies a bound term only after it reaches an 'RValue', leaving
     'flatten' definitionally unchanged ('Refl').
-  * 'NLift*' floats an inner 'RLet' out of any demanded position so 'Answer's
-    remain exposed; every lift step leaves 'flatten' definitionally unchanged.
+  * 'NLift*' (Ariola-Felleisen / MOW associate rules) floats an inner 'RLet'
+    out of any demanded position so 'Answer's remain exposed; every lift step
+    leaves 'flatten' definitionally unchanged.
 
 Because 'flatten' contracts every 'RLet' by substitution, every call-by-need
 step simulates as either 0 steps ('Refl') or 1 parallel step ('ParR') on
 'flatten'. Together with 'toFlatten' (@Star ParR e (flatten e)@) and
-'flattenAnswer', this establishes call-by-need soundness and head agreement
-relative to 'ParR', and 'needProgress' guarantees call-by-need never gets
-stuck while the flattened call-by-name term can reduce.
+'flattenAnswer', this proves call-by-need soundness and observable head
+agreement ('SameHead') relative to 'ParR', and 'needProgress' proves
+call-by-need never gets stuck while the flattened call-by-name term can reduce
+(terminating structurally on the measure @heapLetSize hs + letSize core@).
+Converse completeness (via 'ParR' confluence and standardization) is planned
+in @combinators.md@.
 -}
 
 -- | Shift a runtime term upward by @n@ indices at cutoff 'Zero'.

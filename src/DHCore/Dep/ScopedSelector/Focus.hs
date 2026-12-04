@@ -57,6 +57,12 @@ import GHC.List (List)
 
 {- Note [Exhaustive lexical focus via typed step lifting]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Erased existentials ('TExists', 'EPack', 'EUnpackCase') extend the Pico
+(Eisenberg 2016, PhD thesis, Ch. 5; arXiv:1610.07978) and System DC
+(Weirich et al. 2017, ICFP; DOI: 10.1145/3110275) core calculus with lazy
+package opening while preserving the System DC type-erasure contract
+('DHCore.Dep.EraseThm').
+
 'Occurrence.active' lifts every runtime demand path into one of the 17
 source evaluation edges (including nominal and representational casts,
 retained matches, nested package cases, and strict constructor fields

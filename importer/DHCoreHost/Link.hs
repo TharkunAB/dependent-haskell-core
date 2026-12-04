@@ -75,13 +75,17 @@ import Data.Word (Word8)
 
 {- Note [Multi-module .ohs signature merging]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Each @.ohs@ v1 file carries its own 0-indexed 'Sig' of anonymous 'Decl' values.
-In the kernel ("DHCore.Dep.Typing"), datatypes, newtypes, and type families are
-nominal by their 'Sig' index. When downstream module @B@ calls an upstream
-binding from module @A@, every shared datatype in @B@ must map to the exact
-same declaration index in the combined signature as in @A@. At the same time,
-two distinct datatypes with the same structural shape (for example @Bool@ and a
-local two-constructor enumeration) must never collide within the same module.
+Following the decoupled binary-artifact architecture of Lean4Lean (Carneiro
+2024, arXiv:2403.14064) and MetaCoq's global-environment checking (Sozeau et
+al. 2020, POPL; DOI: 10.1145/3371076), each @.ohs@ v1 file carries its own
+0-indexed 'Sig' of anonymous 'Decl' values (following Pico's nominal
+signatures; Eisenberg 2016, Ch. 5). In the kernel ("DHCore.Dep.Typing"),
+datatypes, newtypes, and type families are nominal by their 'Sig' index. When
+downstream module @B@ calls an upstream binding from module @A@, every shared
+datatype in @B@ must map to the exact same declaration index in the combined
+signature as in @A@. At the same time, two distinct datatypes with the same
+structural shape (for example @Bool@ and a local two-constructor enumeration)
+must never collide within the same module.
 
 We preserve both invariants without changing the @.ohs@ v1 format:
 

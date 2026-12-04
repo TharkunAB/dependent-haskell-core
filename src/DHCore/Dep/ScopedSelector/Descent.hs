@@ -36,6 +36,21 @@ import Data.Relation.WellFounded.Dependent (Acc (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
+{- Note [Well-founded silent descent under erased existentials]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In System DC (Weirich et al. 2017, ICFP; DOI: 10.1145/3110275) and Pico
+(Eisenberg 2016, Ch. 5; arXiv:1610.07978), coercion-pushing steps and
+existential frame releases erase to zero runtime steps ('RStep'). To prove
+converse erasure simulation without losing termination, every silent step
+('Pop', 'PopAt', 'Body') must strictly decrease a well-founded measure.
+
+'accessible' proves well-foundedness ('Data.Relation.WellFounded.Dependent.Acc')
+under the lexicographic measure @(length ps, headCastWeight e)@: frame exits
+and arbitrary-depth releases ('PopAt') strictly shorten the frame stack @ps@,
+while silent local steps ('Body') keep @ps@ fixed and strictly decrease
+'headCastWeight'.
+-}
+
 -- | The newest package is at the head of the frame stack.
 data State = At (List Expr) Expr
 
