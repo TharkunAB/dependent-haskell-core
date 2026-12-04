@@ -1,5 +1,31 @@
 # Handoff (2026-12-04)
 
+## Slice 8 verification and Slice 9 resumption
+
+The December 4 compiler at `e396308254` rebuilt the 120-module totality
+audit from scratch at `-j8`. At source revision `468bd9a`, all 4,294
+kernel values were total. The run took 127.72 seconds, including
+107.15 seconds to build the interfaces and 19.60 seconds to read the
+100 kernel interfaces. The per-module results match the previous
+compiler byte for byte.
+
+Two compile-time counterexamples in `test/DepLexicalNominal.hs`
+identify a remaining existential boundary. A neutral case cannot
+commute with a package, and a neutral opening cannot distribute over
+a package's fields. The native `NativeExistsInferredResult.fromList`
+needs its actual private witness even when its recursive tail diverges.
+Preserve that witness and advance the demanded field occurrence.
+The ordinary importer still skips this binding.
+
+For Slice 9, start with the table in **Resume Slice 9** in `PLAN.md`.
+It maps the native inputs to the missing rules and their negative
+controls. Keep the 57-module corpus fixed for comparisons. In particular,
+107 state-token workers represent IO. The checked echo trace in
+`test/DepIOTrace.hs` supplies the specification for the native worker.
+The worker-to-trace theorem and the external-operation contracts remain
+open. Complete the Slice 9 proof and producer gates before integrating
+System DE.
+
 ## Finite checker and native coverage
 
 Compiler `ce6e542e11` checked commit `468bd9a` with Core and STG lint at
@@ -308,7 +334,7 @@ in PLAN.md.
 
 ## How to run
 
-- **Compiler:** use `85da58eb0a` for the next checkpoint. Select a separate build directory after an incompatible interface-format change.
+- **Compiler:** use the promoted compiler (`e396308254` for this checkpoint). Select a separate build directory after an incompatible interface-format change.
 - **Totality:** `DHCORE_GHC=<fork ghc> python3 scripts/check-totality.py`. This builds source dependencies with totality metadata. The output directory contains per-module counts and one row per open verdict.
 - **Fast dev gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh fast`. Shares one `-O0 -dynamic-too` build (`-j4`) across kernel tests, `CompileTime.hs`, both importers (`both` mode compiles each module once for plain + mutate), `-O0` examples, and all 11 negative controls.
 - **Full milestone gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh` (or `scripts/check.sh full`). Adds `-O2 -dcore-lint -dstg-lint` (`-j4`), multi-opt examples, `scripts/import-selfhost.sh` (parallel `-O0`/`-O1` with `both` mode), and the exact `TyVarTrap` `.hi` audit. Run as a queued memory-capped job, and do not edit the tree while it runs.

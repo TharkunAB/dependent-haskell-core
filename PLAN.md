@@ -1000,7 +1000,12 @@ two incremental slices:
     observer in their respective scopes. Each typed step in the finite
     certificate has a runtime counterpart or exits the private scope
     with exact erasure equality. Check the final expression in the outer
-    context. Standalone transformed repacking remains open.
+    context. Standalone transformed repacking remains open. The
+    compile-time tests in `DepLexicalNominal.hs` rule out two shortcuts.
+    Moving a package through a neutral case changes its nominal reduct.
+    Distributing an opening over the fields of a package can also yield
+    disjoint reducts. A translation must preserve the private witness
+    when a recursive call suspends the payload.
   * A let-bound callback can expose the same payload case. Check that
     its free variables still refer to the bindings at its definition.
     A one-witness `withExists` callback can then pass the original field
@@ -1117,6 +1122,28 @@ magnitude. The importer checks actual large signed `Integer` constants
 through `IS`, `IP` and `IN`. Arbitrary byte-array alternatives and primops
 remain open. `NegativeLiteral` at an abstract target still requires native
 evidence. Integer, code-point and IEEE conversions live in `DHCoreHost.Prim`.
+
+### Resume Slice 9
+
+Use the promoted compiler and preserve both the native binder type and
+the first reason for each skip. The December 4 baseline includes 455
+bindings in 57 modules at `-O0`. Run each new positive at `-O0` and
+`-O2` and reject a changed operand using the same producer. A binding
+that the optimizer removes has no result at that level.
+
+| Work item | First input or check | Acceptance condition |
+| --- | --- | --- |
+| 9a, representational evidence | Re-run the representational binder and constructor-slot examples already in the gate. | Each supported projection has the role of its actual premise. Record any newly observed binder form before adding a rule. |
+| 9b, heterogeneous equality | Start with the six broad skips on heterogeneous `VLam` constructor types. | Check both endpoint kinds and the native coercion. Reject a changed kind witness. Keep same-kind case congruence as the 8e control. |
+| 9c, families | Use the six unlifted-result skips, three arity skips and three unsupported family forms. | Check the selected compiler axiom, its arity, branch order and result kind. Reject an incompatible overlap and a forged axiom. |
+| 9d, kinds and constructors | Use the existing kind-polymorphic package clients and scoped dictionary selectors. | Preserve kind, matchability, visibility and dictionary identity through application. A result at a specialized kind covers only that specialization. |
+| 9e, representations and operations | The broad inventory has 115 runtime-representation skips, including 107 `State# RealWorld` bindings. Start pure operations with the actual GHC primitive signatures. | Keep an inventory of external contracts. Reject an operand of the wrong representation. For IO, relate `echoWorker` to the sequential trace above before crediting its body. |
+
+Some external-name skips are ordinary library helpers. Classify them by
+their actual definitions before adding primitive contracts. Record the
+local assumption closure and the producer's Safe Haskell mode separately.
+Use the known unsafe provider, its transitive caller and the independent
+binding in `OpaqueDependency.hs` as controls. System DE follows Slice 9.
 
 ## After slices 8 and 9
 

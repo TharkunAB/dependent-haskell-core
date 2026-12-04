@@ -24,9 +24,10 @@ import qualified DHCore.Dep.Typing as DT
 import DHCore.Expr (Expr (..))
 import DHCore.Type (Ty (..))
 import DHCore.Typing (Decl (..))
--- The closed evaluator needs the Nat constructors in scope to decode numerals.
 import DepIOTrace ()
+import DepLexicalNominal ()
 
+-- The closed evaluator needs the Nat constructors in scope to decode numerals.
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 
