@@ -6,8 +6,6 @@ expressions (@tag (double n)@, slice 1b).
 -}
 module DepTests (depTests) where
 
-import DepDeclarationEndpoints (declarationEndpointTests)
-import DepDeclarationPositions (positionFormationChecks)
 import DHCore.Dep.Check (Checked (..), RCoChecked (..), check, checkClosed, checkKind, checkRCoClosed, checkRolesOf, wfSig)
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
@@ -24,15 +22,18 @@ import DHCoreHost.Prim (charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..))
 import Data.Type.Equality ((:~:) (Refl))
+import DepDeclarationEndpoints (declarationEndpointTests)
+import DepDeclarationPositions (positionFormationChecks)
 import DepEndpointKinds (endpointTests)
 import DepEnv (envTests)
+import DepFirstDemand (firstDemandTests)
 import DepFunFlag (funFlagTests)
 import DepIndexedOperations (indexedOperations)
+import DepLexicalFocus (lexicalFocusTests)
 import DepNewPackage (newPackageTest)
 import DepPrivate (privateTests)
 import DepRepBinderTests (repBinderTests)
 import DepScope (scopeTests)
-import DepFirstDemand (firstDemandTests)
 import DepScopedSelector (selectorTests)
 import DepStrictFields (strictFieldTests)
 
@@ -2539,7 +2540,7 @@ dictionaryTests =
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : firstDemandTests ++ scopeTests ++ envTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : firstDemandTests ++ lexicalFocusTests ++ scopeTests ++ envTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests

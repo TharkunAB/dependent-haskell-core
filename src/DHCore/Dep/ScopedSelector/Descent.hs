@@ -1,19 +1,30 @@
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE GADTs #-}
-{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Accessibility of silent exits, authentic releases, and silent local steps.
-module DHCore.Dep.ScopedSelector.Descent (State (..), Quiet, exit, release, inside, runtime (..), unchanged, accessible) where
+module DHCore.Dep.ScopedSelector.Descent (
+    State (..),
+    Quiet (..),
+    QuietStep (..),
+    exit,
+    release,
+    releaseFrame,
+    inside,
+    runtime (..),
+    unchanged,
+    accessible,
+) where
 
 import DHCore.Arith (LE (..), LTNat, ltLeTrans)
 import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.Preserve.Open (openVisible)
 import DHCore.Dep.ScopedSelector.Closing (closeFrames (..))
 import DHCore.Dep.ScopedSelector.Nesting (Frames, Nested (..), enter)
+import DHCore.Dep.ScopedSelector.Release (ReleasedFrame (..), Removed (..))
 import DHCore.Dep.ScopedSelector.Scope (ClosedR, Scope (..))
 import qualified DHCore.Dep.ScopedSelector.Suffix as S
 import DHCore.Dep.Step (PackedWitness, Step, StepsTo)
@@ -40,6 +51,14 @@ data Quiet (sig :: Sig) (g :: List Entry) (r :: Ty) (next :: State) (current :: 
         Nested sig g r ps u ->
         ClosedR p e :~: eraseTerm u ->
         Quiet sig g r (At ps u) (At (p : ps) e)
+    PopAt ::
+        Is ps' ->
+        Is u ->
+        Removed ps ps' ->
+        Nested sig g r ps e ->
+        Nested sig g r ps' u ->
+        closeFrames ps (eraseTerm e) :~: closeFrames ps' (eraseTerm u) ->
+        Quiet sig g r (At ps' u) (At ps e)
     Body ::
         Is u ->
         Nested sig g r ps e ->
@@ -48,6 +67,18 @@ data Quiet (sig :: Sig) (g :: List Entry) (r :: Ty) (next :: State) (current :: 
         eraseTerm e :~: eraseTerm u ->
         LTNat (headCastWeight u) (headCastWeight e) ->
         Quiet sig g r (At ps u) (At ps e)
+
+-- | Existentially packaged silent transition out of a configuration.
+data QuietStep sig g r cur where
+    QuietStep :: Is next -> Quiet sig g r next cur -> QuietStep sig g r cur
+
+-- | Lift an arbitrary-depth 'ReleasedFrame' into a well-founded 'Quiet' transition.
+releaseFrame ::
+    Nested sig g r ps e ->
+    ReleasedFrame sig g r ps e ->
+    QuietStep sig g r (At ps e)
+releaseFrame cur (ReleasedFrame (Is ps') (Is e') rem' next eq) =
+    QuietStep (Is (At ps' e')) (PopAt (Is ps') (Is e') rem' cur next eq)
 
 -- | Discharge an existing suffix exit checked in the parent scope.
 exit ::
@@ -103,38 +134,57 @@ inside sig e u frames de du st = case eraseStepW sig e de st of
 -- | The complete nested runtime interpretation is unchanged.
 unchanged :: foreach (next :: State) (cur :: State) -> Quiet sig g r next cur -> runtime cur :~: runtime next
 unchanged (At _ _) (At (_ : _) _) (Pop _ _ _ Refl) = Refl
+unchanged (At _ _) (At _ _) (PopAt _ _ _ _ _ eq) = eq
 unchanged (At _ _) (At _ _) (Body _ _ _ _ Refl _) = Refl
 
 {- Note [Silent lexical transitions]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Order configurations first by the number of frames and then by headCastWeight.
 A local SimZeroW step reduces the weight. An exit or an authenticated release
-removes the innermost frame. Release can increase the weight of the body.
-The induction on the frame stack therefore allows every weight in the parent.
+at any stack depth removes one frame ('Pop' or 'PopAt'). Release can increase
+the weight of the body. The primary induction on the frame count therefore
+allows every weight in the shorter stack.
 
 The relation contains no rule that pushes a frame or advances a witness cursor.
 A real erased step can return to the same runtime expression. Its SimOneW
 derivation excludes it from this relation even when its endpoints are equal.
 -}
 
--- | After the newest frame is removed, all body weights are accessible in its parent.
-data Parent sig g r ps where
-    Root :: Parent sig g r []
-    Above :: (foreach (u :: Expr) -> Acc (Quiet sig g r) (At ps u)) -> Parent sig g r (p : ps)
+-- | Number of suspended package frames on the stack.
+stackLen :: List Expr -> Nat
+stackLen [] = Zero
+stackLen (_ : ps) = Succ (stackLen ps)
 
--- | A body step reduces the computed upper bound. Popping a frame resets it.
-atWeight :: Parent sig g r ps -> foreach (n :: Nat) -> LE (headCastWeight e) n -> Acc (Quiet sig g r) (At ps e)
-atWeight parent n bound = Acc $ \case
-    Pop (Is u) _ _ _ -> case parent of Above lower -> lower u
-    Body _ _ _ _ _ smaller -> case n of
-        Zero -> case notLtZero (ltLeTrans smaller bound) of {}
-        Succ m -> atWeight parent m (ltSuccToLe (ltLeTrans smaller bound))
+-- | Removing a frame at any depth strictly reduces 'stackLen' by one.
+removedLen :: foreach (ps :: List Expr) (ps' :: List Expr) -> Removed ps ps' -> Succ (stackLen ps') :~: stackLen ps
+removedLen (_ : _) _ DropHere = Refl
+removedLen (_ : ps) (_ : ps') (DropThere rem') = case removedLen ps ps' rem' of Refl -> Refl
 
--- | Closing one frame can expose a body of any weight in the smaller stack.
-parents :: foreach (ps :: List Expr) -> Parent sig g r ps
-parents [] = Root
-parents (_ : ps) = let previous = parents ps in Above (\u -> atWeight previous (headCastWeight u) (leRefl (headCastWeight u)))
+-- | All states whose frame count is at most @d@ and body weight is at most @n@ are accessible.
+atDepthWeight ::
+    foreach (d :: Nat) (ps :: List Expr) ->
+    LE (stackLen ps) d ->
+    foreach (n :: Nat) (e :: Expr) ->
+    LE (headCastWeight e) n ->
+    Acc (Quiet sig g r) (At ps e)
+atDepthWeight d ps dBound n e wBound =
+    Acc
+        ( \step -> case step of
+            Pop (Is u) _ _ _ -> case ps of
+                _ : ps0 -> case d of
+                    Zero -> case dBound of {}
+                    Succ d' -> case dBound of
+                        LESucc dBound' -> atDepthWeight d' ps0 dBound' (headCastWeight u) u (leRefl (headCastWeight u))
+            PopAt (Is ps') (Is u) rem' _ _ _ -> case removedLen ps ps' rem' of
+                Refl -> case d of
+                    Zero -> case dBound of {}
+                    Succ d' -> case dBound of
+                        LESucc dBound' -> atDepthWeight d' ps' dBound' (headCastWeight u) u (leRefl (headCastWeight u))
+            Body (Is u) _ _ _ _ smaller -> case n of
+                Zero -> case notLtZero (ltLeTrans smaller wBound) of {}
+                Succ n' -> atDepthWeight d ps dBound n' u (ltSuccToLe (ltLeTrans smaller wBound))
+        )
 
--- | The primary induction is on the actual frame stack. The secondary induction uses the body's weight.
+-- | The primary induction is on the frame count. The secondary induction uses the body's weight.
 accessible :: foreach (ps :: List Expr) (e :: Expr) -> Acc (Quiet sig g r) (At ps e)
-accessible ps e = atWeight (parents ps) (headCastWeight e) (leRefl (headCastWeight e))
+accessible ps e = atDepthWeight (stackLen ps) ps (leRefl (stackLen ps)) (headCastWeight e) e (leRefl (headCastWeight e))
