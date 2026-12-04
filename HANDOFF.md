@@ -1,4 +1,33 @@
-# Handoff (2026-12-03)
+# Handoff (2026-12-04)
+
+## Checker totality and native coverage
+
+Compiler `9f2fa4406d` checked commit `6cb2120` at both `-O0` and
+`-O2`. Each kernel suite passed 643/643 with Core and STG lint. The
+complete interface audit covered 91 kernel modules. It classified
+4,009/4,084 declarations as total (98.16%) and 75 as unknown. It found
+zero partial declarations and zero assumptions. The count excludes
+74 dictionary entries. Run `python3 scripts/check-totality.py` for the
+per-binding results.
+
+The hidden-type spine case discharged 17 earlier obligations, including
+the finite reducer and evaluator. Checked declaration schemes supply
+family and newtype endpoint kinds at open use sites. Application,
+quantified and case coercions reuse typing or kinding evidence from
+their operands. The checker still has a mutually recursive group that
+exceeds the compiler's size-change graph limit. Signature validation
+can revisit an ill-formed family or newtype. The next step is to carry
+validated local contexts and previously checked generic declarations
+through these calls. A valid family can depend on a more specific
+instance of itself. Rejecting every repeated family reference loses
+that case.
+
+At this checkpoint the importer processed all 57 broad native inputs.
+It checked 207/455 bindings and skipped 248. The fixed corpus checked
+72/128 bindings in 14 native modules and 19/19 in two local modules.
+Both runs reported zero failures and zero timeouts. The full self-import
+with the promoted compiler is still pending. Slice 8f remains open at
+that gate. The open existential cases below remain part of Slice 8.
 
 ## Slice 8 checkpoint in progress
 
