@@ -810,6 +810,70 @@ grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$ohs_trans" &&
 }
 echo "PASS decoupled .ohs export, GHC-free check, tamper rejection, and transparent CheckedEnv"
 
+echo "=== multi-module .ohs linking (reusing .ohs v1 directly) ==="
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" -main-is TestOhsLink "$ROOT/importer/TestOhsLink.hs" -o "$build_dir/test-ohs-link"
+if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/test-ohs-link" | grep -Eq 'libHSghc-[0-9]'; then
+  echo "FAIL test-ohs-link: unexpectedly linked libHSghc"
+  exit 1
+fi
+mkdir -p "$build_dir/ohs-link"
+"$build_dir/dhcore-export" "$("$GHC" --print-libdir)" "$build_dir/ohs-link/o0-out" 0 \
+  "$ROOT/importer/examples/DepLinkUp.hs" "$build_dir/ohs-link/DepLinkUp.ohs"
+"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  "$("$GHC" --print-libdir)" "$build_dir/ohs-link/o0-out" 0 \
+  "$ROOT/importer/examples/DepLinkDown.hs" "$build_dir/ohs-link/DepLinkDown.ohs"
+ohs_link_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  "$build_dir/ohs-link/DepLinkDown.ohs" both) || { echo "$ohs_link_down"; exit 1; }
+grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$ohs_link_down" &&
+  grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$ohs_link_down" &&
+  grep -q 'evalCrossModule = ECon (Succ (Succ (Succ Zero))) Zero' <<<"$ohs_link_down" || {
+  echo "$ohs_link_down"; echo "FAIL multi-module .ohs DepLinkDown.hs"; exit 1;
+}
+if "$build_dir/dhcore-check" --no-eval "$build_dir/ohs-link/DepLinkDown.ohs" >"$build_dir/ohs-link/missing-dep.log" 2>&1; then
+  cat "$build_dir/ohs-link/missing-dep.log"
+  echo "FAIL dhcore-check accepted DepLinkDown.ohs without --dep DepLinkUp.ohs"
+  exit 1
+fi
+"$build_dir/test-ohs-link" "$build_dir/ohs-link/DepLinkUp.ohs" "$build_dir/ohs-link/DepLinkDown.ohs"
+echo "PASS multi-module .ohs linking (GHC-free)"
+
+echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/DepComb.hs" -o "$build_dir/dhcore-comb"
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/TestComb.hs" -o "$build_dir/test-comb"
+if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/dhcore-comb" | grep -Eq 'libHSghc-[0-9]'; then
+  echo "FAIL dhcore-comb: unexpectedly linked libHSghc"
+  exit 1
+fi
+if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/test-comb" | grep -Eq 'libHSghc-[0-9]'; then
+  echo "FAIL test-comb: unexpectedly linked libHSghc"
+  exit 1
+fi
+mkdir -p "$build_dir/comb-check"
+"$build_dir/dhcore-export" "$("$GHC" --print-libdir)" "$build_dir/comb-check/deptag-out" 0 \
+  "$ROOT/importer/examples/DepTag.hs" "$build_dir/comb-check/DepTag.ohs"
+"$build_dir/test-comb" --ohs "$build_dir/comb-check/DepTag.ohs" deepTwo
+comb_tag_eval=$("$build_dir/dhcore-comb" --entry deepTwo --format eval "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_tag_eval"; exit 1; }
+grep -q 'status:    AGREE' <<<"$comb_tag_eval" || {
+  echo "$comb_tag_eval"; echo "FAIL dhcore-comb eval DepTag.deepTwo"; exit 1;
+}
+comb_link_eval=$("$build_dir/dhcore-comb" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  --entry evalCrossModule --format eval "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$comb_link_eval"; exit 1; }
+grep -q 'status:    AGREE' <<<"$comb_link_eval" || {
+  echo "$comb_link_eval"; echo "FAIL dhcore-comb multi-module DepLinkDown.evalCrossModule"; exit 1;
+}
+if "$build_dir/dhcore-comb" --format eval "$build_dir/ohs-check/tampered.ohs" >"$build_dir/comb-check/tampered.log" 2>&1; then
+  cat "$build_dir/comb-check/tampered.log"
+  echo "FAIL dhcore-comb accepted tampered .ohs"
+  exit 1
+fi
+echo "PASS MicroHs combinator and Iota compilation, 1-rule eval, and multi-module closure"
+
 
 echo "=== negative controls ==="
 fail=0
