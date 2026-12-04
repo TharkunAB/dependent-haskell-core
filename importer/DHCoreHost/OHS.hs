@@ -1,0 +1,1419 @@
+{-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE LambdaCase #-}
+
+{- | Binary @.ohs@ module artifact format for the second kernel.
+
+An @.ohs@ file serializes one translated (or kernel-checked) module: its
+signature, its ordered bindings (types and bodies), and an interned topological
+DAG table of all syntax nodes ('Kind', 'Ty', 'Co', 'RCo', 'RArg', 'Expr').
+
+This module depends only on kernel syntax and boot libraries; it has no GHC
+API dependency.
+
+See Note [Topological DAG serialization in .ohs].
+-}
+module DHCoreHost.OHS (
+    ohsMagic,
+    ohsFormatVersion,
+    OhsStatus (..),
+    OhsBinding (..),
+    OhsModule (..),
+    OhsStats (..),
+    encodeOhs,
+    decodeOhs,
+    writeOhsFile,
+    readOhsFile,
+    inspectOhsBytes,
+) where
+
+import Control.Monad (foldM, replicateM)
+import DHCore.Dep.Family.Equation (FamilyRule (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
+import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
+import DHCore.Dep.Prim.Internal (Binary (..), Bits32 (..), Bits64 (..), CodePoint (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
+import DHCore.Dep.Syntax (
+    Co (..),
+    ExistsFlag (..),
+    Expr (..),
+    Kind (..),
+    MatchFlag (..),
+    RArg (..),
+    RCo (..),
+    RetVis (..),
+    SlotTag (..),
+    Ty (..),
+ )
+import Data.Array (Array, listArray, (!))
+import Data.Binary (Binary (..), Get, Put, getWord8, putWord8)
+import Data.Binary.Get (getByteString, getWord32be, runGetOrFail)
+import Data.Binary.Put (putByteString, putWord32be, runPut)
+import qualified Data.ByteString as BS
+import qualified Data.ByteString.Lazy as LBS
+import qualified Data.IntMap.Strict as IntMap
+import qualified Data.Map.Strict as Map
+import Data.Nat.Dependent (Nat (..), natToInt)
+import Data.Word (Word32, Word8)
+import GHC.Generics (Generic)
+
+{- Note [Topological DAG serialization in .ohs]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Kernel terms and types contain heavy structural sharing (for example shared
+recursive-group signatures, types, and Peano 'Nat' spines). Flattening them as
+trees on disk blows up file size and loses pointer sharing on reload.
+
+We therefore serialize every 'Kind', 'Ty', 'Co', 'RCo', 'RArg', and 'Expr'
+bottom-up into one unified topological node table indexed by 'NodeId'
+('Word32'):
+
+1. Every child index inside node @i@ is strictly smaller than @i@.
+2. Repeated equal subtrees share a single 'NodeId' in the file and decode to a
+   single shared heap closure in the decoded 'Array Int DecodedNode'.
+3. Decoding validates @child < i@ and the expected syntax category tag at every
+   reference, so malformed or cyclic @.ohs@ files fail cleanly with an error
+   message rather than looping or crashing.
+4. Peano 'Nat' values serialize as 'Word32' integers and decode through a
+   shared spine table so 'Nat.Succ' chains stay shared in memory.
+5. The 'ohsKernelChecked' flag is advisory metadata only; 'dhcore-check' never
+   trusts it and always re-checks every verified binding from scratch.
+-}
+
+-- | 4-byte magic prefix identifying an @.ohs@ artifact.
+ohsMagic :: BS.ByteString
+ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
+
+-- | Current binary format version.
+ohsFormatVersion :: Word32
+ohsFormatVersion = 1
+
+-- | Verification status of one binding inside an @.ohs@ module.
+data OhsStatus
+    = -- | Opaque binding whose body must be checked by the kernel.
+      OhsVerified
+    | -- | Transparent binding whose body and unfolding equality enter 'CheckedEnv'.
+      OhsTransparent
+    | -- | Only the type is checked; the body is outside the subset.
+      OhsAssumed
+    | -- | Both type and body are outside the subset.
+      OhsSkipped
+    deriving (Eq, Ord, Show, Generic)
+
+instance Data.Binary.Binary OhsStatus
+
+-- | One top-level binding stored in an @.ohs@ artifact.
+data OhsBinding = OhsBinding
+    { ohbName :: !String
+    , ohbStatus :: !OhsStatus
+    , ohbType :: !(Maybe Ty)
+    , ohbBody :: !(Maybe Expr)
+    , ohbReason :: !String
+    }
+    deriving (Eq, Show)
+
+-- | One serialized module artifact (@.ohs@).
+data OhsModule = OhsModule
+    { ohsVersion :: !Word32
+    , ohsModuleName :: !String
+    , ohsOptLevel :: !Word8
+    , ohsSafeMode :: !String
+    , ohsImports :: ![String]
+    , ohsSig :: !Sig
+    , ohsBindings :: ![OhsBinding]
+    , ohsKernelChecked :: !Bool
+    }
+    deriving (Eq, Show)
+
+-- | Summary statistics extracted from a serialized @.ohs@ payload.
+data OhsStats = OhsStats
+    { stVersion :: !Word32
+    , stModuleName :: !String
+    , stOptLevel :: !Word8
+    , stSafeMode :: !String
+    , stImports :: ![String]
+    , stKernelChecked :: !Bool
+    , stNodeCount :: !Int
+    , stDeclCount :: !Int
+    , stVerifiedCount :: !Int
+    , stTransparentCount :: !Int
+    , stAssumedCount :: !Int
+    , stSkippedCount :: !Int
+    , stBytes :: !Int
+    }
+    deriving (Eq, Show)
+
+type NodeId = Word32
+
+-- | Shared Peano 'Nat' spine cache for decoding.
+natCacheSize :: Int
+natCacheSize = 4096
+
+natCache :: Array Int Nat
+natCache = listArray (0, natCacheSize - 1) (iterate Succ Zero)
+
+decodeNat :: Word32 -> Nat
+decodeNat w
+    | i < natCacheSize = natCache ! i
+    | otherwise = go (i - (natCacheSize - 1)) (natCache ! (natCacheSize - 1))
+  where
+    i = fromIntegral w
+    go 0 acc = acc
+    go n acc = go (n - 1) (Succ acc)
+
+encodeNat :: Nat -> Word32
+encodeNat = fromIntegral . natToInt
+
+-- ---------------------------------------------------------------------------
+-- Flat serializable mirrors for small enums, literals, and declarations
+-- ---------------------------------------------------------------------------
+
+data FPrimTy = FPInt | FPChar | FPWord | FPFloat | FPDouble | FPByteArray
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FPrimTy
+
+data FUnliftedRep = FIntRep | FWordRep | FFloatRep | FDoubleRep | FBoxedUnliftedRep
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FUnliftedRep
+
+data FBinary = FBZero | FB1 !FBinary | FB2 !FBinary
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FBinary
+
+data FSigned = FNonnegative !FBinary | FNegative !FBinary
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FSigned
+
+data FPrimLit
+    = FLInt !FSigned
+    | FLChar !FBinary
+    | FLWord !FBinary
+    | FLFloat !FBinary
+    | FLDouble !FBinary
+    | FLBigNat !FBinary
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FPrimLit
+
+data FMatchFlag = FMatchable | FUnmatchable
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FMatchFlag
+
+data FRetVis = FRequired | FSpecified | FInferred | FDictionary
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FRetVis
+
+data FExistsFlag = FExplicitExists | FImplicitExists
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FExistsFlag
+
+data FSlotTag = FTagTy | FTagTyK | FTagTyArr | FTagCo | FTagTm | FTagPrim | FTagRet
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FSlotTag
+
+data FFamilyMode = FOpenEquations | FClosedEquations
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FFamilyMode
+
+data FFamilyPat = FCapture | FConstructor !Word32 ![FFamilyPat]
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FFamilyPat
+
+data FFamilyRule = FMkFamilyRule ![NodeId] ![FFamilyPat] !NodeId
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FFamilyRule
+
+data FEqn = FMkEqn !NodeId !NodeId
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FEqn
+
+data FSlot
+    = FSEx !NodeId
+    | FSEq !FEqn
+    | FSEqR !FEqn
+    | FSField !NodeId
+    | FSPrimField !FPrimTy
+    | FSRField !NodeId
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FSlot
+
+newtype FCon = FMkCon [FSlot]
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FCon
+
+data FDecl
+    = FMkDecl ![NodeId] ![FCon]
+    | FMkNewDecl ![NodeId] !NodeId
+    | FMkFamilyDecl ![NodeId] !FFamilyMode ![FFamilyRule]
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FDecl
+
+data FBinding = FBinding
+    { fbName :: !String
+    , fbStatus :: !OhsStatus
+    , fbType :: !(Maybe NodeId)
+    , fbBody :: !(Maybe NodeId)
+    , fbReason :: !String
+    }
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FBinding
+
+-- ---------------------------------------------------------------------------
+-- Flat hash-consed DAG nodes for Kind, Ty, Co, RCo, RArg, Expr
+-- ---------------------------------------------------------------------------
+
+data FlatNode
+    = -- Kind
+      NKType
+    | NKUnboxed !FUnliftedRep
+    | NKTy !NodeId
+    | NKFun !NodeId !NodeId !NodeId
+    | -- Ty
+      NTVar !Word32
+    | NTMatchability
+    | NTArr !NodeId !NodeId !NodeId
+    | NTAll !NodeId !NodeId !NodeId
+    | NTExists !FExistsFlag !NodeId !NodeId
+    | NTPi !FRetVis !NodeId !NodeId
+    | NTCoArr !NodeId !NodeId !NodeId
+    | NTCoArrR !NodeId !NodeId !NodeId
+    | NTCon !Word32
+    | NTFam !Word32 ![NodeId]
+    | NTHidden !NodeId
+    | NTPrim !FPrimTy
+    | NTApp !NodeId !NodeId
+    | NTCast !NodeId !NodeId
+    | NTPro !Word32 !Word32 ![NodeId] ![NodeId]
+    | NTTm !NodeId
+    | -- Co
+      NCoVar !Word32
+    | NCoRefl !NodeId
+    | NCoSym !NodeId
+    | NCoTrans !NodeId !NodeId
+    | NCoCon !Word32 ![NodeId]
+    | NCoFamily !Word32 !Word32 ![NodeId] ![NodeId]
+    | NCoFamilyCong !Word32 ![NodeId]
+    | NCoApp !NodeId !NodeId
+    | NCoAppL !NodeId
+    | NCoAppR !NodeId
+    | NCoPro !Word32 !Word32 ![NodeId] ![NodeId]
+    | NCoStep !NodeId !NodeId
+    | NCoNth !Word32 !NodeId
+    | NCoField !Word32 !Word32 ![NodeId] ![NodeId] ![NodeId] !NodeId
+    | NCoCall !NodeId ![NodeId]
+    | NCoCase !NodeId !NodeId ![NodeId]
+    | NCoCaseR !NodeId !NodeId !NodeId !NodeId !NodeId ![NodeId]
+    | NCoFieldR !Word32 !Word32 ![NodeId] ![NodeId] ![NodeId] !NodeId
+    | NCoCoArrL !NodeId
+    | NCoCoArrR !NodeId
+    | NCoAllDom !NodeId
+    | NCoArr !NodeId !NodeId !NodeId
+    | NCoAll !NodeId !NodeId !NodeId
+    | NCoAllFunFlag !NodeId !NodeId !NodeId !NodeId !NodeId
+    | NCoAllIndexDom !NodeId !NodeId !NodeId !NodeId
+    | NCoAllFunBody !NodeId !NodeId !NodeId !NodeId !NodeId
+    | NCoExists !FExistsFlag !NodeId
+    | NCoPi !FRetVis !FRetVis !NodeId !NodeId
+    | NCoPiD !FRetVis !FRetVis !NodeId !NodeId
+    | NCoPiDom !NodeId
+    | NCoDom !NodeId
+    | NCoCod !NodeId
+    | NCoInst !NodeId !NodeId
+    | NCoGRefl !NodeId !NodeId
+    | NCoGReflFun !NodeId !NodeId
+    | -- RCo
+      NRCoVar !Word32
+    | NRCoRefl !NodeId
+    | NRCoPackPush !NodeId !NodeId !NodeId !NodeId
+    | NRCoReplay !NodeId !NodeId !NodeId !NodeId
+    | NRCoSym !NodeId
+    | NRCoTrans !NodeId !NodeId
+    | NRCoSub !NodeId
+    | NRCoNew !Word32 ![NodeId]
+    | NRCoArr !NodeId !NodeId !NodeId
+    | NRCoAll !NodeId !NodeId !NodeId
+    | NRCoExists !FExistsFlag !NodeId
+    | NRCoPi !FRetVis !FRetVis !NodeId !NodeId
+    | NRCoPiD !FRetVis !FRetVis !NodeId !NodeId
+    | NRCoCon !Word32 ![NodeId]
+    | NRCoApp !NodeId !NodeId
+    | NRCoDom !NodeId
+    | NRCoCod !NodeId
+    | NRCoInst !NodeId !NodeId
+    | NRCoInstK !NodeId !NodeId
+    | NRCoInstArr !NodeId !NodeId
+    | NRCoPiDom !NodeId
+    | NRCoFunDom !NodeId
+    | NRCoFunInst !NodeId !NodeId
+    | NRCoInstR !NodeId !NodeId
+    | NRCoCoInst !NodeId !NodeId
+    | NRCoRCoArrL !NodeId
+    | NRCoRCoArrR !NodeId
+    | NRCoRCoInst !NodeId !NodeId
+    | NRCoField !Word32 !Word32 ![NodeId] ![NodeId] ![NodeId] !NodeId
+    | -- RArg
+      NRANom !NodeId
+    | NRARep !NodeId
+    | NRAPhant !NodeId !NodeId
+    | -- Expr
+      NEVar !Word32
+    | NEMatch !FMatchFlag
+    | NELam !NodeId !NodeId
+    | NELamR !FRetVis !NodeId !NodeId
+    | NEApp !NodeId !NodeId
+    | NETLam !NodeId !NodeId
+    | NETApp !NodeId !NodeId
+    | NECoLam !NodeId !NodeId !NodeId
+    | NECoLamR !NodeId !NodeId !NodeId
+    | NEPack !NodeId !NodeId !NodeId
+    | NEUnpackPack !NodeId !NodeId !NodeId !NodeId
+    | NEUnpackCase !NodeId !NodeId !NodeId ![NodeId]
+    | NEUnpackNested !NodeId !NodeId !NodeId ![NodeId]
+    | NEUnpack !NodeId !NodeId !NodeId !NodeId
+    | NEPrivateField !NodeId !NodeId !NodeId
+    | NEObservedCase !NodeId !NodeId !NodeId !NodeId ![NodeId]
+    | NEObservedField !NodeId !NodeId !NodeId
+    | NECoApp !NodeId !NodeId
+    | NECoAppR !NodeId !NodeId
+    | NECast !NodeId !NodeId
+    | NECastR !NodeId !NodeId
+    | NECon !Word32 !Word32 ![NodeId] ![FSlotTag] ![NodeId] ![NodeId] ![NodeId]
+    | NECase !NodeId !NodeId ![NodeId]
+    | NECaseMatch !NodeId !NodeId !NodeId !NodeId
+    | NECaseR !NodeId !NodeId !NodeId !NodeId ![NodeId]
+    | NECaseLit !NodeId !NodeId ![FPrimLit] ![NodeId] !NodeId
+    | NELet !NodeId !NodeId !NodeId
+    | NEFix !NodeId !NodeId
+    | NELit !FPrimLit
+    | NETy !NodeId
+    | NEAbsurd !NodeId !NodeId
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FlatNode
+
+-- ---------------------------------------------------------------------------
+-- Enum / literal conversions
+-- ---------------------------------------------------------------------------
+
+toFPrimTy :: PrimTy -> FPrimTy
+toFPrimTy PInt = FPInt
+toFPrimTy PChar = FPChar
+toFPrimTy PWord = FPWord
+toFPrimTy PFloat = FPFloat
+toFPrimTy PDouble = FPDouble
+toFPrimTy PByteArray = FPByteArray
+
+fromFPrimTy :: FPrimTy -> PrimTy
+fromFPrimTy FPInt = PInt
+fromFPrimTy FPChar = PChar
+fromFPrimTy FPWord = PWord
+fromFPrimTy FPFloat = PFloat
+fromFPrimTy FPDouble = PDouble
+fromFPrimTy FPByteArray = PByteArray
+
+toFRep :: UnliftedRep -> FUnliftedRep
+toFRep IntRep = FIntRep
+toFRep WordRep = FWordRep
+toFRep FloatRep = FFloatRep
+toFRep DoubleRep = FDoubleRep
+toFRep BoxedUnliftedRep = FBoxedUnliftedRep
+
+fromFRep :: FUnliftedRep -> UnliftedRep
+fromFRep FIntRep = IntRep
+fromFRep FWordRep = WordRep
+fromFRep FFloatRep = FloatRep
+fromFRep FDoubleRep = DoubleRep
+fromFRep FBoxedUnliftedRep = BoxedUnliftedRep
+
+toFBinary :: DHCore.Dep.Prim.Internal.Binary -> FBinary
+toFBinary BZero = FBZero
+toFBinary (B1 b) = FB1 (toFBinary b)
+toFBinary (B2 b) = FB2 (toFBinary b)
+
+fromFBinary :: FBinary -> DHCore.Dep.Prim.Internal.Binary
+fromFBinary FBZero = BZero
+fromFBinary (FB1 b) = B1 (fromFBinary b)
+fromFBinary (FB2 b) = B2 (fromFBinary b)
+
+toFSigned :: Signed -> FSigned
+toFSigned (Nonnegative b) = FNonnegative (toFBinary b)
+toFSigned (Negative b) = FNegative (toFBinary b)
+
+fromFSigned :: FSigned -> Signed
+fromFSigned (FNonnegative b) = Nonnegative (fromFBinary b)
+fromFSigned (FNegative b) = Negative (fromFBinary b)
+
+toFPrimLit :: PrimLit -> FPrimLit
+toFPrimLit (LInt s) = FLInt (toFSigned s)
+toFPrimLit (LChar (CodePoint b)) = FLChar (toFBinary b)
+toFPrimLit (LWord b) = FLWord (toFBinary b)
+toFPrimLit (LFloat (Bits32 b)) = FLFloat (toFBinary b)
+toFPrimLit (LDouble (Bits64 b)) = FLDouble (toFBinary b)
+toFPrimLit (LBigNat b) = FLBigNat (toFBinary b)
+
+fromFPrimLit :: FPrimLit -> PrimLit
+fromFPrimLit (FLInt s) = LInt (fromFSigned s)
+fromFPrimLit (FLChar b) = LChar (CodePoint (fromFBinary b))
+fromFPrimLit (FLWord b) = LWord (fromFBinary b)
+fromFPrimLit (FLFloat b) = LFloat (Bits32 (fromFBinary b))
+fromFPrimLit (FLDouble b) = LDouble (Bits64 (fromFBinary b))
+fromFPrimLit (FLBigNat b) = LBigNat (fromFBinary b)
+
+toFMatchFlag :: MatchFlag -> FMatchFlag
+toFMatchFlag Matchable = FMatchable
+toFMatchFlag Unmatchable = FUnmatchable
+
+fromFMatchFlag :: FMatchFlag -> MatchFlag
+fromFMatchFlag FMatchable = Matchable
+fromFMatchFlag FUnmatchable = Unmatchable
+
+toFRetVis :: RetVis -> FRetVis
+toFRetVis Required = FRequired
+toFRetVis Specified = FSpecified
+toFRetVis Inferred = FInferred
+toFRetVis Dictionary = FDictionary
+
+fromFRetVis :: FRetVis -> RetVis
+fromFRetVis FRequired = Required
+fromFRetVis FSpecified = Specified
+fromFRetVis FInferred = Inferred
+fromFRetVis FDictionary = Dictionary
+
+toFExistsFlag :: ExistsFlag -> FExistsFlag
+toFExistsFlag ExplicitExists = FExplicitExists
+toFExistsFlag ImplicitExists = FImplicitExists
+
+fromFExistsFlag :: FExistsFlag -> ExistsFlag
+fromFExistsFlag FExplicitExists = ExplicitExists
+fromFExistsFlag FImplicitExists = ImplicitExists
+
+toFSlotTag :: SlotTag -> FSlotTag
+toFSlotTag TagTy = FTagTy
+toFSlotTag TagTyK = FTagTyK
+toFSlotTag TagTyArr = FTagTyArr
+toFSlotTag TagCo = FTagCo
+toFSlotTag TagTm = FTagTm
+toFSlotTag TagPrim = FTagPrim
+toFSlotTag TagRet = FTagRet
+
+fromFSlotTag :: FSlotTag -> SlotTag
+fromFSlotTag FTagTy = TagTy
+fromFSlotTag FTagTyK = TagTyK
+fromFSlotTag FTagTyArr = TagTyArr
+fromFSlotTag FTagCo = TagCo
+fromFSlotTag FTagTm = TagTm
+fromFSlotTag FTagPrim = TagPrim
+fromFSlotTag FTagRet = TagRet
+
+toFFamilyMode :: FamilyMode -> FFamilyMode
+toFFamilyMode OpenEquations = FOpenEquations
+toFFamilyMode ClosedEquations = FClosedEquations
+
+fromFFamilyMode :: FFamilyMode -> FamilyMode
+fromFFamilyMode FOpenEquations = OpenEquations
+fromFFamilyMode FClosedEquations = ClosedEquations
+
+toFFamilyPat :: FamilyPat -> FFamilyPat
+toFFamilyPat Capture = FCapture
+toFFamilyPat (Constructor d ps) = FConstructor (encodeNat d) (map toFFamilyPat ps)
+
+fromFFamilyPat :: FFamilyPat -> FamilyPat
+fromFFamilyPat FCapture = Capture
+fromFFamilyPat (FConstructor d ps) = Constructor (decodeNat d) (map fromFFamilyPat ps)
+
+-- ---------------------------------------------------------------------------
+-- Bottom-up DAG interning (encoder)
+-- ---------------------------------------------------------------------------
+
+data InternSt = InternSt
+    { isMap :: !(Map.Map FlatNode NodeId)
+    , isRev :: ![FlatNode]
+    , isNext :: !NodeId
+    }
+
+emptyIntern :: InternSt
+emptyIntern = InternSt Map.empty [] 0
+
+newtype IM a = IM {runIM :: InternSt -> (a, InternSt)}
+
+instance Functor IM where
+    fmap f (IM g) = IM $ \s -> let (a, s') = g s in (f a, s')
+
+instance Applicative IM where
+    pure a = IM $ \s -> (a, s)
+    IM gf <*> IM ga = IM $ \s ->
+        let (f, s1) = gf s
+            (a, s2) = ga s1
+         in (f a, s2)
+
+instance Monad IM where
+    IM ga >>= k = IM $ \s ->
+        let (a, s1) = ga s
+         in runIM (k a) s1
+
+internNode :: FlatNode -> IM NodeId
+internNode node = IM $ \st ->
+    case Map.lookup node (isMap st) of
+        Just nid -> (nid, st)
+        Nothing ->
+            let !nid = isNext st
+                !st' =
+                    InternSt
+                        { isMap = Map.insert node nid (isMap st)
+                        , isRev = node : isRev st
+                        , isNext = nid + 1
+                        }
+             in (nid, st')
+
+internKind :: Kind -> IM NodeId
+internKind KType = internNode NKType
+internKind (KUnboxed r) = internNode (NKUnboxed (toFRep r))
+internKind (KTy t) = internTy t >>= internNode . NKTy
+internKind (KFun m k1 k2) = do
+    m' <- internTy m
+    k1' <- internKind k1
+    k2' <- internKind k2
+    internNode (NKFun m' k1' k2')
+
+internTy :: Ty -> IM NodeId
+internTy ty = case ty of
+    TVar n -> internNode (NTVar (encodeNat n))
+    TMatchability -> internNode NTMatchability
+    TArr m a b -> do
+        m' <- internTy m
+        a' <- internTy a
+        b' <- internTy b
+        internNode (NTArr m' a' b')
+    TAll m k b -> do
+        m' <- internTy m
+        k' <- internKind k
+        b' <- internTy b
+        internNode (NTAll m' k' b')
+    TExists f k b -> do
+        k' <- internKind k
+        b' <- internTy b
+        internNode (NTExists (toFExistsFlag f) k' b')
+    TPi vis a b -> do
+        a' <- internTy a
+        b' <- internTy b
+        internNode (NTPi (toFRetVis vis) a' b')
+    TCoArr t1 t2 b -> do
+        t1' <- internTy t1
+        t2' <- internTy t2
+        b' <- internTy b
+        internNode (NTCoArr t1' t2' b')
+    TCoArrR t1 t2 b -> do
+        t1' <- internTy t1
+        t2' <- internTy t2
+        b' <- internTy b
+        internNode (NTCoArrR t1' t2' b')
+    TCon d -> internNode (NTCon (encodeNat d))
+    TFam f args -> do
+        args' <- mapM internTy args
+        internNode (NTFam (encodeNat f) args')
+    THidden e -> internExpr e >>= internNode . NTHidden
+    TPrim p -> internNode (NTPrim (toFPrimTy p))
+    TApp f a -> do
+        f' <- internTy f
+        a' <- internTy a
+        internNode (NTApp f' a')
+    TCast u rco -> do
+        u' <- internTy u
+        rco' <- internRCo rco
+        internNode (NTCast u' rco')
+    TPro d i ts fs -> do
+        ts' <- mapM internTy ts
+        fs' <- mapM internTy fs
+        internNode (NTPro (encodeNat d) (encodeNat i) ts' fs')
+    TTm e -> internExpr e >>= internNode . NTTm
+
+internCo :: Co -> IM NodeId
+internCo co = case co of
+    CoVar n -> internNode (NCoVar (encodeNat n))
+    CoRefl t -> internTy t >>= internNode . NCoRefl
+    CoSym c -> internCo c >>= internNode . NCoSym
+    CoTrans c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoTrans c1' c2')
+    CoCon d cs -> mapM internCo cs >>= internNode . NCoCon (encodeNat d)
+    CoFamily f br sub lhs -> do
+        sub' <- mapM internTy sub
+        lhs' <- mapM internTy lhs
+        internNode (NCoFamily (encodeNat f) (encodeNat br) sub' lhs')
+    CoFamilyCong f cs -> mapM internCo cs >>= internNode . NCoFamilyCong (encodeNat f)
+    CoApp c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoApp c1' c2')
+    CoAppL c -> internCo c >>= internNode . NCoAppL
+    CoAppR c -> internCo c >>= internNode . NCoAppR
+    CoPro d i ts cs -> do
+        ts' <- mapM internTy ts
+        cs' <- mapM internCo cs
+        internNode (NCoPro (encodeNat d) (encodeNat i) ts' cs')
+    CoStep e1 e2 -> do
+        e1' <- internExpr e1
+        e2' <- internExpr e2
+        internNode (NCoStep e1' e2')
+    CoNth k c -> internCo c >>= internNode . NCoNth (encodeNat k)
+    CoField j k xs kos es c -> do
+        xs' <- mapM internTy xs
+        kos' <- mapM internRArg kos
+        es' <- mapM internExpr es
+        c' <- internCo c
+        internNode (NCoField (encodeNat j) (encodeNat k) xs' kos' es' c')
+    CoCall f cs -> do
+        f' <- internExpr f
+        cs' <- mapM internCo cs
+        internNode (NCoCall f' cs')
+    CoCase r s cs -> do
+        r' <- internCo r
+        s' <- internCo s
+        cs' <- mapM internCo cs
+        internNode (NCoCase r' s' cs')
+    CoCaseR i k1 k2 r s cs -> do
+        i' <- internCo i
+        k1' <- internCo k1
+        k2' <- internCo k2
+        r' <- internCo r
+        s' <- internCo s
+        cs' <- mapM internCo cs
+        internNode (NCoCaseR i' k1' k2' r' s' cs')
+    CoFieldR j k xs kos es rco -> do
+        xs' <- mapM internTy xs
+        kos' <- mapM internRArg kos
+        es' <- mapM internExpr es
+        rco' <- internRCo rco
+        internNode (NCoFieldR (encodeNat j) (encodeNat k) xs' kos' es' rco')
+    CoCoArrL rco -> internRCo rco >>= internNode . NCoCoArrL
+    CoCoArrR rco -> internRCo rco >>= internNode . NCoCoArrR
+    CoAllDom rco -> internRCo rco >>= internNode . NCoAllDom
+    CoArr m c1 c2 -> do
+        m' <- internTy m
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoArr m' c1' c2')
+    CoAll m k c -> do
+        m' <- internTy m
+        k' <- internKind k
+        c' <- internCo c
+        internNode (NCoAll m' k' c')
+    CoAllFunFlag m fc k1 k2 b -> do
+        m' <- internTy m
+        fc' <- internCo fc
+        k1' <- internKind k1
+        k2' <- internKind k2
+        b' <- internTy b
+        internNode (NCoAllFunFlag m' fc' k1' k2' b')
+    CoAllIndexDom m1 m2 dc b -> do
+        m1' <- internTy m1
+        m2' <- internTy m2
+        dc' <- internCo dc
+        b' <- internTy b
+        internNode (NCoAllIndexDom m1' m2' dc' b')
+    CoAllFunBody m fc k1 k2 b -> do
+        m' <- internTy m
+        fc' <- internCo fc
+        k1' <- internKind k1
+        k2' <- internKind k2
+        b' <- internTy b
+        internNode (NCoAllFunBody m' fc' k1' k2' b')
+    CoExists f c -> internCo c >>= internNode . NCoExists (toFExistsFlag f)
+    CoPi v1 v2 a c -> do
+        a' <- internTy a
+        c' <- internCo c
+        internNode (NCoPi (toFRetVis v1) (toFRetVis v2) a' c')
+    CoPiD v1 v2 c1 c2 -> do
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoPiD (toFRetVis v1) (toFRetVis v2) c1' c2')
+    CoPiDom c -> internCo c >>= internNode . NCoPiDom
+    CoDom c -> internCo c >>= internNode . NCoDom
+    CoCod c -> internCo c >>= internNode . NCoCod
+    CoInst c t -> do
+        c' <- internCo c
+        t' <- internTy t
+        internNode (NCoInst c' t')
+    CoGRefl t c -> do
+        t' <- internTy t
+        c' <- internCo c
+        internNode (NCoGRefl t' c')
+    CoGReflFun t rco -> do
+        t' <- internTy t
+        rco' <- internRCo rco
+        internNode (NCoGReflFun t' rco')
+
+internRCo :: RCo -> IM NodeId
+internRCo rco = case rco of
+    RCoVar n -> internNode (NRCoVar (encodeNat n))
+    RCoRefl t -> internTy t >>= internNode . NRCoRefl
+    RCoPackPush t1 t2 e r -> do
+        t1' <- internTy t1
+        t2' <- internTy t2
+        e' <- internExpr e
+        r' <- internRCo r
+        internNode (NRCoPackPush t1' t2' e' r')
+    RCoReplay t1 t2 e1 e2 -> do
+        t1' <- internTy t1
+        t2' <- internTy t2
+        e1' <- internExpr e1
+        e2' <- internExpr e2
+        internNode (NRCoReplay t1' t2' e1' e2')
+    RCoSym r -> internRCo r >>= internNode . NRCoSym
+    RCoTrans r1 r2 -> do
+        r1' <- internRCo r1
+        r2' <- internRCo r2
+        internNode (NRCoTrans r1' r2')
+    RCoSub c -> internCo c >>= internNode . NRCoSub
+    RCoNew d ts -> mapM internTy ts >>= internNode . NRCoNew (encodeNat d)
+    RCoArr m r1 r2 -> do
+        m' <- internTy m
+        r1' <- internRCo r1
+        r2' <- internRCo r2
+        internNode (NRCoArr m' r1' r2')
+    RCoAll m k r -> do
+        m' <- internTy m
+        k' <- internKind k
+        r' <- internRCo r
+        internNode (NRCoAll m' k' r')
+    RCoExists f r -> internRCo r >>= internNode . NRCoExists (toFExistsFlag f)
+    RCoPi v1 v2 a r -> do
+        a' <- internTy a
+        r' <- internRCo r
+        internNode (NRCoPi (toFRetVis v1) (toFRetVis v2) a' r')
+    RCoPiD v1 v2 c r -> do
+        c' <- internCo c
+        r' <- internRCo r
+        internNode (NRCoPiD (toFRetVis v1) (toFRetVis v2) c' r')
+    RCoCon d args -> mapM internRArg args >>= internNode . NRCoCon (encodeNat d)
+    RCoApp r c -> do
+        r' <- internRCo r
+        c' <- internCo c
+        internNode (NRCoApp r' c')
+    RCoDom r -> internRCo r >>= internNode . NRCoDom
+    RCoCod r -> internRCo r >>= internNode . NRCoCod
+    RCoInst r t -> do
+        r' <- internRCo r
+        t' <- internTy t
+        internNode (NRCoInst r' t')
+    RCoInstK r t -> do
+        r' <- internRCo r
+        t' <- internTy t
+        internNode (NRCoInstK r' t')
+    RCoInstArr r t -> do
+        r' <- internRCo r
+        t' <- internTy t
+        internNode (NRCoInstArr r' t')
+    RCoPiDom r -> internRCo r >>= internNode . NRCoPiDom
+    RCoFunDom r -> internRCo r >>= internNode . NRCoFunDom
+    RCoFunInst r e -> do
+        r' <- internRCo r
+        e' <- internExpr e
+        internNode (NRCoFunInst r' e')
+    RCoInstR r e -> do
+        r' <- internRCo r
+        e' <- internExpr e
+        internNode (NRCoInstR r' e')
+    RCoCoInst r c -> do
+        r' <- internRCo r
+        c' <- internCo c
+        internNode (NRCoCoInst r' c')
+    RCoRCoArrL r -> internRCo r >>= internNode . NRCoRCoArrL
+    RCoRCoArrR r -> internRCo r >>= internNode . NRCoRCoArrR
+    RCoRCoInst r1 r2 -> do
+        r1' <- internRCo r1
+        r2' <- internRCo r2
+        internNode (NRCoRCoInst r1' r2')
+    RCoField j k xs kos es r -> do
+        xs' <- mapM internTy xs
+        kos' <- mapM internRArg kos
+        es' <- mapM internExpr es
+        r' <- internRCo r
+        internNode (NRCoField (encodeNat j) (encodeNat k) xs' kos' es' r')
+
+internRArg :: RArg -> IM NodeId
+internRArg (RANom c) = internCo c >>= internNode . NRANom
+internRArg (RARep r) = internRCo r >>= internNode . NRARep
+internRArg (RAPhant t1 t2) = do
+    t1' <- internTy t1
+    t2' <- internTy t2
+    internNode (NRAPhant t1' t2')
+
+internExpr :: Expr -> IM NodeId
+internExpr expr = case expr of
+    EVar n -> internNode (NEVar (encodeNat n))
+    EMatch f -> internNode (NEMatch (toFMatchFlag f))
+    ELam a b -> do
+        a' <- internTy a
+        b' <- internExpr b
+        internNode (NELam a' b')
+    ELamR vis a b -> do
+        a' <- internTy a
+        b' <- internExpr b
+        internNode (NELamR (toFRetVis vis) a' b')
+    EApp f a -> do
+        f' <- internExpr f
+        a' <- internExpr a
+        internNode (NEApp f' a')
+    ETLam k b -> do
+        k' <- internKind k
+        b' <- internExpr b
+        internNode (NETLam k' b')
+    ETApp e t -> do
+        e' <- internExpr e
+        t' <- internTy t
+        internNode (NETApp e' t')
+    ECoLam t1 t2 b -> do
+        t1' <- internTy t1
+        t2' <- internTy t2
+        b' <- internExpr b
+        internNode (NECoLam t1' t2' b')
+    ECoLamR t1 t2 b -> do
+        t1' <- internTy t1
+        t2' <- internTy t2
+        b' <- internExpr b
+        internNode (NECoLamR t1' t2' b')
+    EPack d w e -> do
+        d' <- internTy d
+        w' <- internTy w
+        e' <- internExpr e
+        internNode (NEPack d' w' e')
+    EUnpackPack d w e b -> do
+        d' <- internTy d
+        w' <- internTy w
+        e' <- internExpr e
+        b' <- internExpr b
+        internNode (NEUnpackPack d' w' e' b')
+    EUnpackCase sc p r arms -> do
+        sc' <- internTy sc
+        p' <- internExpr p
+        r' <- internTy r
+        arms' <- mapM internExpr arms
+        internNode (NEUnpackCase sc' p' r' arms')
+    EUnpackNested sc p r arms -> do
+        sc' <- internTy sc
+        p' <- internExpr p
+        r' <- internTy r
+        arms' <- mapM internExpr arms
+        internNode (NEUnpackNested sc' p' r' arms')
+    EUnpack sc p r b -> do
+        sc' <- internTy sc
+        p' <- internExpr p
+        r' <- internTy r
+        b' <- internExpr b
+        internNode (NEUnpack sc' p' r' b')
+    EPrivateField sc o c -> do
+        sc' <- internTy sc
+        o' <- internExpr o
+        c' <- internExpr c
+        internNode (NEPrivateField sc' o' c')
+    EObservedCase sc o c r arms -> do
+        sc' <- internTy sc
+        o' <- internExpr o
+        c' <- internExpr c
+        r' <- internTy r
+        arms' <- mapM internExpr arms
+        internNode (NEObservedCase sc' o' c' r' arms')
+    EObservedField sc o c -> do
+        sc' <- internTy sc
+        o' <- internExpr o
+        c' <- internExpr c
+        internNode (NEObservedField sc' o' c')
+    ECoApp f c -> do
+        f' <- internExpr f
+        c' <- internCo c
+        internNode (NECoApp f' c')
+    ECoAppR f r -> do
+        f' <- internExpr f
+        r' <- internRCo r
+        internNode (NECoAppR f' r')
+    ECast e c -> do
+        e' <- internExpr e
+        c' <- internCo c
+        internNode (NECast e' c')
+    ECastR e r -> do
+        e' <- internExpr e
+        r' <- internRCo r
+        internNode (NECastR e' r')
+    ECon d i ts ord xs kos es -> do
+        ts' <- mapM internTy ts
+        xs' <- mapM internTy xs
+        kos' <- mapM internRArg kos
+        es' <- mapM internExpr es
+        internNode (NECon (encodeNat d) (encodeNat i) ts' (map toFSlotTag ord) xs' kos' es')
+    ECase s r alts -> do
+        s' <- internExpr s
+        r' <- internTy r
+        alts' <- mapM internExpr alts
+        internNode (NECase s' r' alts')
+    ECaseMatch s r m u -> do
+        s' <- internExpr s
+        r' <- internTy r
+        m' <- internExpr m
+        u' <- internExpr u
+        internNode (NECaseMatch s' r' m' u')
+    ECaseR i s c r alts -> do
+        i' <- internTy i
+        s' <- internExpr s
+        c' <- internCo c
+        r' <- internTy r
+        alts' <- mapM internExpr alts
+        internNode (NECaseR i' s' c' r' alts')
+    ECaseLit s r keys arms def -> do
+        s' <- internExpr s
+        r' <- internTy r
+        arms' <- mapM internExpr arms
+        def' <- internExpr def
+        internNode (NECaseLit s' r' (map toFPrimLit keys) arms' def')
+    ELet a e b -> do
+        a' <- internTy a
+        e' <- internExpr e
+        b' <- internExpr b
+        internNode (NELet a' e' b')
+    EFix a e -> do
+        a' <- internTy a
+        e' <- internExpr e
+        internNode (NEFix a' e')
+    ELit l -> internNode (NELit (toFPrimLit l))
+    ETy t -> internTy t >>= internNode . NETy
+    EAbsurd r c -> do
+        r' <- internTy r
+        c' <- internCo c
+        internNode (NEAbsurd r' c')
+
+internSlot :: Slot -> IM FSlot
+internSlot (SEx k) = FSEx <$> internKind k
+internSlot (SEq (MkEqn l r)) = do
+    l' <- internTy l
+    r' <- internTy r
+    pure (FSEq (FMkEqn l' r'))
+internSlot (SEqR (MkEqn l r)) = do
+    l' <- internTy l
+    r' <- internTy r
+    pure (FSEqR (FMkEqn l' r'))
+internSlot (SField t) = FSField <$> internTy t
+internSlot (SPrimField p) = pure (FSPrimField (toFPrimTy p))
+internSlot (SRField t) = FSRField <$> internTy t
+
+internDecl :: Decl -> IM FDecl
+internDecl (MkDecl ks cs) = do
+    ks' <- mapM internKind ks
+    cs' <- mapM (\(MkCon slots) -> FMkCon <$> mapM internSlot slots) cs
+    pure (FMkDecl ks' cs')
+internDecl (MkNewDecl ks rep) = do
+    ks' <- mapM internKind ks
+    rep' <- internTy rep
+    pure (FMkNewDecl ks' rep')
+internDecl (MkFamilyDecl ks mode rules) = do
+    ks' <- mapM internKind ks
+    rules' <-
+        mapM
+            ( \(MkFamilyRule rks pats rhs) -> do
+                rks' <- mapM internKind rks
+                rhs' <- internTy rhs
+                pure (FMkFamilyRule rks' (map toFFamilyPat pats) rhs')
+            )
+            rules
+    pure (FMkFamilyDecl ks' (toFFamilyMode mode) rules')
+
+internBinding :: OhsBinding -> IM FBinding
+internBinding b = do
+    tyId <- traverse internTy (ohbType b)
+    bodyId <- traverse internExpr (ohbBody b)
+    pure
+        FBinding
+            { fbName = ohbName b
+            , fbStatus = ohbStatus b
+            , fbType = tyId
+            , fbBody = bodyId
+            , fbReason = ohbReason b
+            }
+
+-- ---------------------------------------------------------------------------
+-- Topological DAG decoding (cycle-safe and category-checked)
+-- ---------------------------------------------------------------------------
+
+data DecodedNode
+    = DK !Kind
+    | DT !Ty
+    | DC !Co
+    | DR !RCo
+    | DA !RArg
+    | DE !Expr
+
+decodeTableFast :: Int -> [FlatNode] -> Either String (Array Int DecodedNode)
+decodeTableFast total flatNodes = do
+    (imap, revVals) <- foldM step (IntMap.empty, []) (zip [0 ..] flatNodes)
+    let _ = imap
+    pure (listArray (0, total - 1) (reverse revVals))
+  where
+    step (!imap, acc) (!idx, node) = do
+        let getNode :: NodeId -> Either String DecodedNode
+            getNode w =
+                let j = fromIntegral w
+                 in if j < idx
+                        then case IntMap.lookup j imap of
+                            Just v -> Right v
+                            Nothing -> Left ("missing node " ++ show w ++ " at node " ++ show idx)
+                        else Left ("invalid or cyclic node reference " ++ show w ++ " at node " ++ show idx)
+            getK w = getNode w >>= \case DK k -> Right k; _ -> Left ("expected Kind at node " ++ show w)
+            getT w = getNode w >>= \case DT t -> Right t; _ -> Left ("expected Ty at node " ++ show w)
+            getC w = getNode w >>= \case DC c -> Right c; _ -> Left ("expected Co at node " ++ show w)
+            getR w = getNode w >>= \case DR r -> Right r; _ -> Left ("expected RCo at node " ++ show w)
+            getA w = getNode w >>= \case DA a -> Right a; _ -> Left ("expected RArg at node " ++ show w)
+            getE w = getNode w >>= \case DE e -> Right e; _ -> Left ("expected Expr at node " ++ show w)
+        val <- case node of
+            NKType -> Right (DK KType)
+            NKUnboxed r -> Right (DK (KUnboxed (fromFRep r)))
+            NKTy t -> DK . KTy <$> getT t
+            NKFun m k1 k2 -> (\m' k1' k2' -> DK (KFun m' k1' k2')) <$> getT m <*> getK k1 <*> getK k2
+            NTVar n -> Right (DT (TVar (decodeNat n)))
+            NTMatchability -> Right (DT TMatchability)
+            NTArr m a b -> (\m' a' b' -> DT (TArr m' a' b')) <$> getT m <*> getT a <*> getT b
+            NTAll m k b -> (\m' k' b' -> DT (TAll m' k' b')) <$> getT m <*> getK k <*> getT b
+            NTExists f k b -> (\k' b' -> DT (TExists (fromFExistsFlag f) k' b')) <$> getK k <*> getT b
+            NTPi vis a b -> (\a' b' -> DT (TPi (fromFRetVis vis) a' b')) <$> getT a <*> getT b
+            NTCoArr t1 t2 b -> (\t1' t2' b' -> DT (TCoArr t1' t2' b')) <$> getT t1 <*> getT t2 <*> getT b
+            NTCoArrR t1 t2 b -> (\t1' t2' b' -> DT (TCoArrR t1' t2' b')) <$> getT t1 <*> getT t2 <*> getT b
+            NTCon d -> Right (DT (TCon (decodeNat d)))
+            NTFam f args -> DT . TFam (decodeNat f) <$> mapM getT args
+            NTHidden e -> DT . THidden <$> getE e
+            NTPrim p -> Right (DT (TPrim (fromFPrimTy p)))
+            NTApp f a -> (\f' a' -> DT (TApp f' a')) <$> getT f <*> getT a
+            NTCast u r -> (\u' r' -> DT (TCast u' r')) <$> getT u <*> getR r
+            NTPro d i ts fs -> (\ts' fs' -> DT (TPro (decodeNat d) (decodeNat i) ts' fs')) <$> mapM getT ts <*> mapM getT fs
+            NTTm e -> DT . TTm <$> getE e
+            NCoVar n -> Right (DC (CoVar (decodeNat n)))
+            NCoRefl t -> DC . CoRefl <$> getT t
+            NCoSym c -> DC . CoSym <$> getC c
+            NCoTrans c1 c2 -> (\c1' c2' -> DC (CoTrans c1' c2')) <$> getC c1 <*> getC c2
+            NCoCon d cs -> DC . CoCon (decodeNat d) <$> mapM getC cs
+            NCoFamily f br sub lhs -> (\sub' lhs' -> DC (CoFamily (decodeNat f) (decodeNat br) sub' lhs')) <$> mapM getT sub <*> mapM getT lhs
+            NCoFamilyCong f cs -> DC . CoFamilyCong (decodeNat f) <$> mapM getC cs
+            NCoApp c1 c2 -> (\c1' c2' -> DC (CoApp c1' c2')) <$> getC c1 <*> getC c2
+            NCoAppL c -> DC . CoAppL <$> getC c
+            NCoAppR c -> DC . CoAppR <$> getC c
+            NCoPro d i ts cs -> (\ts' cs' -> DC (CoPro (decodeNat d) (decodeNat i) ts' cs')) <$> mapM getT ts <*> mapM getC cs
+            NCoStep e1 e2 -> (\e1' e2' -> DC (CoStep e1' e2')) <$> getE e1 <*> getE e2
+            NCoNth k c -> DC . CoNth (decodeNat k) <$> getC c
+            NCoField j k xs kos es c ->
+                (\xs' kos' es' c' -> DC (CoField (decodeNat j) (decodeNat k) xs' kos' es' c'))
+                    <$> mapM getT xs
+                    <*> mapM getA kos
+                    <*> mapM getE es
+                    <*> getC c
+            NCoCall f cs -> (\f' cs' -> DC (CoCall f' cs')) <$> getE f <*> mapM getC cs
+            NCoCase r s cs -> (\r' s' cs' -> DC (CoCase r' s' cs')) <$> getC r <*> getC s <*> mapM getC cs
+            NCoCaseR i k1 k2 r s cs ->
+                (\i' k1' k2' r' s' cs' -> DC (CoCaseR i' k1' k2' r' s' cs'))
+                    <$> getC i
+                    <*> getC k1
+                    <*> getC k2
+                    <*> getC r
+                    <*> getC s
+                    <*> mapM getC cs
+            NCoFieldR j k xs kos es r ->
+                (\xs' kos' es' r' -> DC (CoFieldR (decodeNat j) (decodeNat k) xs' kos' es' r'))
+                    <$> mapM getT xs
+                    <*> mapM getA kos
+                    <*> mapM getE es
+                    <*> getR r
+            NCoCoArrL r -> DC . CoCoArrL <$> getR r
+            NCoCoArrR r -> DC . CoCoArrR <$> getR r
+            NCoAllDom r -> DC . CoAllDom <$> getR r
+            NCoArr m c1 c2 -> (\m' c1' c2' -> DC (CoArr m' c1' c2')) <$> getT m <*> getC c1 <*> getC c2
+            NCoAll m k c -> (\m' k' c' -> DC (CoAll m' k' c')) <$> getT m <*> getK k <*> getC c
+            NCoAllFunFlag m fc k1 k2 b ->
+                (\m' fc' k1' k2' b' -> DC (CoAllFunFlag m' fc' k1' k2' b')) <$> getT m <*> getC fc <*> getK k1 <*> getK k2 <*> getT b
+            NCoAllIndexDom m1 m2 dc b ->
+                (\m1' m2' dc' b' -> DC (CoAllIndexDom m1' m2' dc' b')) <$> getT m1 <*> getT m2 <*> getC dc <*> getT b
+            NCoAllFunBody m fc k1 k2 b ->
+                (\m' fc' k1' k2' b' -> DC (CoAllFunBody m' fc' k1' k2' b')) <$> getT m <*> getC fc <*> getK k1 <*> getK k2 <*> getT b
+            NCoExists f c -> DC . CoExists (fromFExistsFlag f) <$> getC c
+            NCoPi v1 v2 a c -> (\a' c' -> DC (CoPi (fromFRetVis v1) (fromFRetVis v2) a' c')) <$> getT a <*> getC c
+            NCoPiD v1 v2 c1 c2 -> (\c1' c2' -> DC (CoPiD (fromFRetVis v1) (fromFRetVis v2) c1' c2')) <$> getC c1 <*> getC c2
+            NCoPiDom c -> DC . CoPiDom <$> getC c
+            NCoDom c -> DC . CoDom <$> getC c
+            NCoCod c -> DC . CoCod <$> getC c
+            NCoInst c t -> (\c' t' -> DC (CoInst c' t')) <$> getC c <*> getT t
+            NCoGRefl t c -> (\t' c' -> DC (CoGRefl t' c')) <$> getT t <*> getC c
+            NCoGReflFun t r -> (\t' r' -> DC (CoGReflFun t' r')) <$> getT t <*> getR r
+            NRCoVar n -> Right (DR (RCoVar (decodeNat n)))
+            NRCoRefl t -> DR . RCoRefl <$> getT t
+            NRCoPackPush t1 t2 e r -> (\t1' t2' e' r' -> DR (RCoPackPush t1' t2' e' r')) <$> getT t1 <*> getT t2 <*> getE e <*> getR r
+            NRCoReplay t1 t2 e1 e2 -> (\t1' t2' e1' e2' -> DR (RCoReplay t1' t2' e1' e2')) <$> getT t1 <*> getT t2 <*> getE e1 <*> getE e2
+            NRCoSym r -> DR . RCoSym <$> getR r
+            NRCoTrans r1 r2 -> (\r1' r2' -> DR (RCoTrans r1' r2')) <$> getR r1 <*> getR r2
+            NRCoSub c -> DR . RCoSub <$> getC c
+            NRCoNew d ts -> DR . RCoNew (decodeNat d) <$> mapM getT ts
+            NRCoArr m r1 r2 -> (\m' r1' r2' -> DR (RCoArr m' r1' r2')) <$> getT m <*> getR r1 <*> getR r2
+            NRCoAll m k r -> (\m' k' r' -> DR (RCoAll m' k' r')) <$> getT m <*> getK k <*> getR r
+            NRCoExists f r -> DR . RCoExists (fromFExistsFlag f) <$> getR r
+            NRCoPi v1 v2 a r -> (\a' r' -> DR (RCoPi (fromFRetVis v1) (fromFRetVis v2) a' r')) <$> getT a <*> getR r
+            NRCoPiD v1 v2 c r -> (\c' r' -> DR (RCoPiD (fromFRetVis v1) (fromFRetVis v2) c' r')) <$> getC c <*> getR r
+            NRCoCon d args -> DR . RCoCon (decodeNat d) <$> mapM getA args
+            NRCoApp r c -> (\r' c' -> DR (RCoApp r' c')) <$> getR r <*> getC c
+            NRCoDom r -> DR . RCoDom <$> getR r
+            NRCoCod r -> DR . RCoCod <$> getR r
+            NRCoInst r t -> (\r' t' -> DR (RCoInst r' t')) <$> getR r <*> getT t
+            NRCoInstK r t -> (\r' t' -> DR (RCoInstK r' t')) <$> getR r <*> getT t
+            NRCoInstArr r t -> (\r' t' -> DR (RCoInstArr r' t')) <$> getR r <*> getT t
+            NRCoPiDom r -> DR . RCoPiDom <$> getR r
+            NRCoFunDom r -> DR . RCoFunDom <$> getR r
+            NRCoFunInst r e -> (\r' e' -> DR (RCoFunInst r' e')) <$> getR r <*> getE e
+            NRCoInstR r e -> (\r' e' -> DR (RCoInstR r' e')) <$> getR r <*> getE e
+            NRCoCoInst r c -> (\r' c' -> DR (RCoCoInst r' c')) <$> getR r <*> getC c
+            NRCoRCoArrL r -> DR . RCoRCoArrL <$> getR r
+            NRCoRCoArrR r -> DR . RCoRCoArrR <$> getR r
+            NRCoRCoInst r1 r2 -> (\r1' r2' -> DR (RCoRCoInst r1' r2')) <$> getR r1 <*> getR r2
+            NRCoField j k xs kos es r ->
+                (\xs' kos' es' r' -> DR (RCoField (decodeNat j) (decodeNat k) xs' kos' es' r'))
+                    <$> mapM getT xs
+                    <*> mapM getA kos
+                    <*> mapM getE es
+                    <*> getR r
+            NRANom c -> DA . RANom <$> getC c
+            NRARep r -> DA . RARep <$> getR r
+            NRAPhant t1 t2 -> (\t1' t2' -> DA (RAPhant t1' t2')) <$> getT t1 <*> getT t2
+            NEVar n -> Right (DE (EVar (decodeNat n)))
+            NEMatch f -> Right (DE (EMatch (fromFMatchFlag f)))
+            NELam a b -> (\a' b' -> DE (ELam a' b')) <$> getT a <*> getE b
+            NELamR vis a b -> (\a' b' -> DE (ELamR (fromFRetVis vis) a' b')) <$> getT a <*> getE b
+            NEApp f a -> (\f' a' -> DE (EApp f' a')) <$> getE f <*> getE a
+            NETLam k b -> (\k' b' -> DE (ETLam k' b')) <$> getK k <*> getE b
+            NETApp e t -> (\e' t' -> DE (ETApp e' t')) <$> getE e <*> getT t
+            NECoLam t1 t2 b -> (\t1' t2' b' -> DE (ECoLam t1' t2' b')) <$> getT t1 <*> getT t2 <*> getE b
+            NECoLamR t1 t2 b -> (\t1' t2' b' -> DE (ECoLamR t1' t2' b')) <$> getT t1 <*> getT t2 <*> getE b
+            NEPack d w e -> (\d' w' e' -> DE (EPack d' w' e')) <$> getT d <*> getT w <*> getE e
+            NEUnpackPack d w e b -> (\d' w' e' b' -> DE (EUnpackPack d' w' e' b')) <$> getT d <*> getT w <*> getE e <*> getE b
+            NEUnpackCase sc p r arms -> (\sc' p' r' arms' -> DE (EUnpackCase sc' p' r' arms')) <$> getT sc <*> getE p <*> getT r <*> mapM getE arms
+            NEUnpackNested sc p r arms -> (\sc' p' r' arms' -> DE (EUnpackNested sc' p' r' arms')) <$> getT sc <*> getE p <*> getT r <*> mapM getE arms
+            NEUnpack sc p r b -> (\sc' p' r' b' -> DE (EUnpack sc' p' r' b')) <$> getT sc <*> getE p <*> getT r <*> getE b
+            NEPrivateField sc o c -> (\sc' o' c' -> DE (EPrivateField sc' o' c')) <$> getT sc <*> getE o <*> getE c
+            NEObservedCase sc o c r arms ->
+                (\sc' o' c' r' arms' -> DE (EObservedCase sc' o' c' r' arms')) <$> getT sc <*> getE o <*> getE c <*> getT r <*> mapM getE arms
+            NEObservedField sc o c -> (\sc' o' c' -> DE (EObservedField sc' o' c')) <$> getT sc <*> getE o <*> getE c
+            NECoApp f c -> (\f' c' -> DE (ECoApp f' c')) <$> getE f <*> getC c
+            NECoAppR f r -> (\f' r' -> DE (ECoAppR f' r')) <$> getE f <*> getR r
+            NECast e c -> (\e' c' -> DE (ECast e' c')) <$> getE e <*> getC c
+            NECastR e r -> (\e' r' -> DE (ECastR e' r')) <$> getE e <*> getR r
+            NECon d i ts ord xs kos es ->
+                (\ts' xs' kos' es' -> DE (ECon (decodeNat d) (decodeNat i) ts' (map fromFSlotTag ord) xs' kos' es'))
+                    <$> mapM getT ts
+                    <*> mapM getT xs
+                    <*> mapM getA kos
+                    <*> mapM getE es
+            NECase s r alts -> (\s' r' alts' -> DE (ECase s' r' alts')) <$> getE s <*> getT r <*> mapM getE alts
+            NECaseMatch s r m u -> (\s' r' m' u' -> DE (ECaseMatch s' r' m' u')) <$> getE s <*> getT r <*> getE m <*> getE u
+            NECaseR i s c r alts -> (\i' s' c' r' alts' -> DE (ECaseR i' s' c' r' alts')) <$> getT i <*> getE s <*> getC c <*> getT r <*> mapM getE alts
+            NECaseLit s r keys arms def ->
+                (\s' r' arms' def' -> DE (ECaseLit s' r' (map fromFPrimLit keys) arms' def'))
+                    <$> getE s
+                    <*> getT r
+                    <*> mapM getE arms
+                    <*> getE def
+            NELet a e b -> (\a' e' b' -> DE (ELet a' e' b')) <$> getT a <*> getE e <*> getE b
+            NEFix a e -> (\a' e' -> DE (EFix a' e')) <$> getT a <*> getE e
+            NELit l -> Right (DE (ELit (fromFPrimLit l)))
+            NETy t -> DE . ETy <$> getT t
+            NEAbsurd r c -> (\r' c' -> DE (EAbsurd r' c')) <$> getT r <*> getC c
+        pure (IntMap.insert idx val imap, val : acc)
+
+-- ---------------------------------------------------------------------------
+-- Public encode / decode API
+-- ---------------------------------------------------------------------------
+
+data RawOhs = RawOhs
+    { rawVersion :: !Word32
+    , rawModuleName :: !String
+    , rawOptLevel :: !Word8
+    , rawSafeMode :: !String
+    , rawImports :: ![String]
+    , rawKernelChecked :: !Bool
+    , rawNodes :: ![FlatNode]
+    , rawDecls :: ![FDecl]
+    , rawBindings :: ![FBinding]
+    }
+
+putRawOhs :: RawOhs -> Put
+putRawOhs r = do
+    putByteString ohsMagic
+    putWord32be (rawVersion r)
+    put (rawModuleName r)
+    putWord8 (rawOptLevel r)
+    put (rawSafeMode r)
+    put (rawImports r)
+    put (rawKernelChecked r)
+    putWord32be (fromIntegral (length (rawNodes r)))
+    mapM_ put (rawNodes r)
+    put (rawDecls r)
+    put (rawBindings r)
+
+getRawOhs :: Get RawOhs
+getRawOhs = do
+    magic <- getByteString 4
+    if magic /= ohsMagic
+        then fail "not an .ohs file (bad magic header)"
+        else do
+            ver <- getWord32be
+            if ver /= ohsFormatVersion
+                then fail ("unsupported .ohs version " ++ show ver ++ " (expected " ++ show ohsFormatVersion ++ ")")
+                else do
+                    modName <- get
+                    optLvl <- getWord8
+                    safeMode <- get
+                    imports <- get
+                    checked <- get
+                    nNodes <- fromIntegral <$> getWord32be
+                    nodes <- replicateM nNodes get
+                    decls <- get
+                    bindings <- get
+                    pure
+                        RawOhs
+                            { rawVersion = ver
+                            , rawModuleName = modName
+                            , rawOptLevel = optLvl
+                            , rawSafeMode = safeMode
+                            , rawImports = imports
+                            , rawKernelChecked = checked
+                            , rawNodes = nodes
+                            , rawDecls = decls
+                            , rawBindings = bindings
+                            }
+
+-- | Serialize a module into a hash-consed binary @.ohs@ byte string.
+encodeOhs :: OhsModule -> LBS.ByteString
+encodeOhs m =
+    let ((fDecls, fBinds), st) =
+            runIM
+                ( do
+                    ds <- mapM internDecl (ohsSig m)
+                    bs <- mapM internBinding (ohsBindings m)
+                    pure (ds, bs)
+                )
+                emptyIntern
+        raw =
+            RawOhs
+                { rawVersion = ohsFormatVersion
+                , rawModuleName = ohsModuleName m
+                , rawOptLevel = ohsOptLevel m
+                , rawSafeMode = ohsSafeMode m
+                , rawImports = ohsImports m
+                , rawKernelChecked = ohsKernelChecked m
+                , rawNodes = reverse (isRev st)
+                , rawDecls = fDecls
+                , rawBindings = fBinds
+                }
+     in runPut (putRawOhs raw)
+
+-- | Inspect header and table statistics without rebuilding all syntax trees.
+inspectOhsBytes :: LBS.ByteString -> Either String OhsStats
+inspectOhsBytes lbs = case runGetOrFail getRawOhs lbs of
+    Left (_, _, err) -> Left err
+    Right (rest, _, raw)
+        | not (LBS.null rest) -> Left "trailing bytes after .ohs payload"
+        | otherwise ->
+            let bs = rawBindings raw
+                count st = length (filter ((== st) . fbStatus) bs)
+             in Right
+                    OhsStats
+                        { stVersion = rawVersion raw
+                        , stModuleName = rawModuleName raw
+                        , stOptLevel = rawOptLevel raw
+                        , stSafeMode = rawSafeMode raw
+                        , stImports = rawImports raw
+                        , stKernelChecked = rawKernelChecked raw
+                        , stNodeCount = length (rawNodes raw)
+                        , stDeclCount = length (rawDecls raw)
+                        , stVerifiedCount = count OhsVerified
+                        , stTransparentCount = count OhsTransparent
+                        , stAssumedCount = count OhsAssumed
+                        , stSkippedCount = count OhsSkipped
+                        , stBytes = fromIntegral (LBS.length lbs)
+                        }
+
+-- | Decode a binary @.ohs@ payload, validating DAG acyclicity and node tags.
+decodeOhs :: LBS.ByteString -> Either String OhsModule
+decodeOhs lbs = case runGetOrFail getRawOhs lbs of
+    Left (_, _, err) -> Left err
+    Right (rest, _, raw)
+        | not (LBS.null rest) -> Left "trailing bytes after .ohs payload"
+        | otherwise -> do
+            let nNodes = length (rawNodes raw)
+            arr <- decodeTableFast nNodes (rawNodes raw)
+            let lookupNode w =
+                    let j = fromIntegral w
+                     in if j < nNodes
+                            then Right (arr ! j)
+                            else Left ("node reference out of bounds: " ++ show w)
+                getK w = lookupNode w >>= \case DK k -> Right k; _ -> Left ("expected Kind at node " ++ show w)
+                getT w = lookupNode w >>= \case DT t -> Right t; _ -> Left ("expected Ty at node " ++ show w)
+                getE w = lookupNode w >>= \case DE e -> Right e; _ -> Left ("expected Expr at node " ++ show w)
+                decSlot (FSEx k) = SEx <$> getK k
+                decSlot (FSEq (FMkEqn l r)) = (\l' r' -> SEq (MkEqn l' r')) <$> getT l <*> getT r
+                decSlot (FSEqR (FMkEqn l r)) = (\l' r' -> SEqR (MkEqn l' r')) <$> getT l <*> getT r
+                decSlot (FSField t) = SField <$> getT t
+                decSlot (FSPrimField p) = Right (SPrimField (fromFPrimTy p))
+                decSlot (FSRField t) = SRField <$> getT t
+                decDecl (FMkDecl ks cs) = do
+                    ks' <- mapM getK ks
+                    cs' <- mapM (\(FMkCon ss) -> MkCon <$> mapM decSlot ss) cs
+                    Right (MkDecl ks' cs')
+                decDecl (FMkNewDecl ks rep) = MkNewDecl <$> mapM getK ks <*> getT rep
+                decDecl (FMkFamilyDecl ks mode rules) = do
+                    ks' <- mapM getK ks
+                    rules' <-
+                        mapM
+                            ( \(FMkFamilyRule rks pats rhs) ->
+                                MkFamilyRule <$> mapM getK rks <*> pure (map fromFFamilyPat pats) <*> getT rhs
+                            )
+                            rules
+                    Right (MkFamilyDecl ks' (fromFFamilyMode mode) rules')
+                decBind b = do
+                    ty' <- traverse getT (fbType b)
+                    body' <- traverse getE (fbBody b)
+                    Right
+                        OhsBinding
+                            { ohbName = fbName b
+                            , ohbStatus = fbStatus b
+                            , ohbType = ty'
+                            , ohbBody = body'
+                            , ohbReason = fbReason b
+                            }
+            sig <- mapM decDecl (rawDecls raw)
+            binds <- mapM decBind (rawBindings raw)
+            Right
+                OhsModule
+                    { ohsVersion = rawVersion raw
+                    , ohsModuleName = rawModuleName raw
+                    , ohsOptLevel = rawOptLevel raw
+                    , ohsSafeMode = rawSafeMode raw
+                    , ohsImports = rawImports raw
+                    , ohsSig = sig
+                    , ohsBindings = binds
+                    , ohsKernelChecked = rawKernelChecked raw
+                    }
+
+-- | Write an @.ohs@ artifact to disk.
+writeOhsFile :: FilePath -> OhsModule -> IO ()
+writeOhsFile path m = LBS.writeFile path (encodeOhs m)
+
+-- | Read and decode an @.ohs@ artifact from disk.
+readOhsFile :: FilePath -> IO (Either String OhsModule)
+readOhsFile path = decodeOhs <$> LBS.readFile path

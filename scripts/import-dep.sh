@@ -9,8 +9,9 @@ build_dir=${DHCORE_BUILD_DIR:-$ROOT/_build}
 GHC=${DHCORE_GHC:-ghc}
 # Build once for all examples in the full gate, or once for a standalone run.
 build_dep_importer() {
-  "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
-    "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-import-dep"
+  "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
+    -package ghc -package array -package binary -package bytestring -package containers \
+    -i"$ROOT/importer" "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-import-dep"
 }
 
 run_dep_example() {

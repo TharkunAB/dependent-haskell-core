@@ -25,8 +25,9 @@ DEPENDENT_MTL=${DEPENDENT_MTL:-$ROOT/../dependent-libraries/dependent-mtl/src}
 
 # Recursive groups can produce large typing derivations. Optimize the host
 # checker independently of the input module optimization level.
-"$ROOT/scripts/ghc.sh" O2 --make -O2 -rtsopts -v0 -dcore-lint -dstg-lint -package ghc -i"$ROOT/importer" \
-  "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-selfhost"
+"$ROOT/scripts/ghc.sh" O2 --make -O2 -rtsopts -v0 -dcore-lint -dstg-lint \
+  -package ghc -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/DepMain.hs" -o "$build_dir/dhcore-selfhost"
 libdir=$("$GHC" --print-libdir)
 mkdir -p "$build_dir/import-selfhost/O0" "$build_dir/import-selfhost/O1"
 

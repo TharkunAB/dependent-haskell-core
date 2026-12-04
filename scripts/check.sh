@@ -768,6 +768,48 @@ else
   exit 1
 fi
 
+echo "=== decoupled .ohs export and GHC-free kernel check ==="
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/DepCheck.hs" -o "$build_dir/dhcore-check"
+if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/dhcore-check" | grep -Eq 'libHSghc-[0-9]'; then
+  echo "FAIL dhcore-check: unexpectedly linked libHSghc"
+  exit 1
+fi
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
+  -package ghc -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/DepExport.hs" -o "$build_dir/dhcore-export"
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" -main-is RawOhs "$ROOT/importer/RawOhs.hs" -o "$build_dir/raw-ohs"
+mkdir -p "$build_dir/ohs-check"
+"$build_dir/dhcore-export" "$("$GHC" --print-libdir)" "$build_dir/ohs-check/hk-out" 0 \
+  "$ROOT/importer/examples/DepHigherKind.hs" "$build_dir/ohs-check/DepHigherKind.ohs"
+ohs_hk=$("$build_dir/dhcore-check" --write-checked "$build_dir/ohs-check/DepHigherKind.checked.ohs" \
+  "$build_dir/ohs-check/DepHigherKind.ohs" both) || { echo "$ohs_hk"; exit 1; }
+grep -q '^30 checked, 0 failed, 0 outside the subset' <<<"$ohs_hk" &&
+  grep -q '^22 changed bindings rejected, 0 accepted,' <<<"$ohs_hk" || {
+  echo "$ohs_hk"; echo "FAIL staged .ohs DepHigherKind.hs"; exit 1;
+}
+ohs_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-check/DepHigherKind.checked.ohs")
+grep -q 'checked=True' <<<"$ohs_info" || { echo "$ohs_info"; echo "FAIL .ohs checked metadata"; exit 1; }
+"$build_dir/raw-ohs" \
+  "$build_dir/ohs-check/DepHigherKind.checked.ohs" \
+  "$build_dir/ohs-check/tampered.ohs" \
+  "$build_dir/ohs-check/transparent.ohs"
+if "$build_dir/dhcore-check" --no-eval "$build_dir/ohs-check/tampered.ohs" >"$build_dir/ohs-check/tampered.log" 2>&1; then
+  cat "$build_dir/ohs-check/tampered.log"
+  echo "FAIL dhcore-check accepted tampered .ohs with checked=True"
+  exit 1
+fi
+ohs_trans=$("$build_dir/dhcore-check" "$build_dir/ohs-check/transparent.ohs" both) || { echo "$ohs_trans"; exit 1; }
+grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$ohs_trans" &&
+  grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$ohs_trans" &&
+  grep -q 'useTransparent = ECon' <<<"$ohs_trans" || {
+  echo "$ohs_trans"; echo "FAIL transparent .ohs CheckedEnv check"; exit 1;
+}
+echo "PASS decoupled .ohs export, GHC-free check, tamper rejection, and transparent CheckedEnv"
+
 
 echo "=== negative controls ==="
 fail=0
