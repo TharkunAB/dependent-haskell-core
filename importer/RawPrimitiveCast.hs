@@ -10,9 +10,9 @@ import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), SlotTag (TagPrim), Ty (..))
 import DHCore.Dep.Typing (Entry (ECoer), HasType (TyCastRPrim, TyLam, TyLit), RCoHas (RCRefl))
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
-import DHCoreHost.Prim (bigNatLit, intLit)
+import DHCoreHost.Prim (bigNatLit, intLit, wordLit)
 import Data.List (isPrefixOf)
-import Data.Maybe (isNothing)
+import Data.Maybe (isJust, isNothing)
 import Data.Nat.Dependent (Nat (Zero))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
 import GHC.Builtin.PrimOps (PrimOp (SizeofByteArrayOp))
@@ -118,18 +118,25 @@ checkCasts flags = do
     let wrongPrim = ECastR (ELit (intLit (-7))) (RCoRefl (TPrim PChar))
     unless (case checkClosed [] wrongPrim of Nothing -> True; Just _ -> False) $
         fail "wrongPrim: the kernel accepted Int# with Char# evidence"
-    -- An impossible given makes the endpoint equation available to coSynth.
-    -- The term checker still checks the representation of both endpoints.
+    -- Char# and Word# share a runtime representation. Int# has a different one.
     case wfSig [] of
         Just ws -> do
             let cr = checkRolesOf [] ws
-                g = [ECoer (TPrim PInt) (TPrim PChar)]
+                good = [ECoer (TPrim PWord) (TPrim PChar)]
+                bad = [ECoer (TPrim PInt) (TPrim PChar)]
                 given = CoVar Zero
-                e = ELit (intLit (-7))
-            case coSynth [] cr g given of
-                Just (CoSynth (TPrim PInt) (TPrim PChar) _) -> pure ()
-                _ -> fail "assumedRep: the test context lost its coercion assumption"
-            unless (isNothing (synth [] cr g (ECast e given)) && isNothing (synth [] cr g (ECastR e (RCoSub given)))) $
-                fail "assumedRep: the kernel accepted a cast between distinct representations"
+                word = ELit (wordLit 7)
+                intValue = ELit (intLit (-7))
+            case coSynth [] cr good given of
+                Just (CoSynth (TPrim PWord) (TPrim PChar) _) -> pure ()
+                _ -> fail "assumedRep: the checker lost a well-kinded local coercion"
+            unless (isJust (synth [] cr good (ECast word given)) && isJust (synth [] cr good (ECastR word (RCoSub given)))) $
+                fail "assumedRep: the checker rejected a cast between equal representations"
+            unless
+                ( isNothing (coSynth [] cr bad given)
+                    && isNothing (synth [] cr bad (ECast intValue given))
+                    && isNothing (synth [] cr bad (ECastR intValue (RCoSub given)))
+                )
+                $ fail "assumedRep: the checker accepted an ill-kinded local coercion"
         Nothing -> fail "assumedRep: the empty signature is ill formed"
     putStrLn "PASS raw primitive cast, mismatched operand, and representation change"
