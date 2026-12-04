@@ -1592,12 +1592,13 @@ trReducingAxiom env co cos = do
     let Pair l r = coercionKind co
     t1 <- trTy env l
     t2 <- trTy env r
-    compact <- tryM (abstractFixAxiom env l r t1)
+    sig <- currentSig
+    let failure = failM ("no reduction for the axiom: " ++ pp co)
+    compact <- tryM (abstractFixAxiom env l r t1 (separateNormalForms sig t1 t2))
     case compact of
-        Right c -> pure c
-        Left _ -> do
-            sig <- currentSig
-            maybe (failM ("no reduction for the axiom: " ++ pp co)) pure (joinTys sig t1 t2)
+        Right (Just c) -> pure c
+        Right Nothing -> failure
+        Left _ -> maybe failure pure (joinTys sig t1 t2)
 
 {- Note [Checking recursive source-table equations]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1615,8 +1616,8 @@ coercion with the same rules as any other nominal evidence.
 -}
 
 -- | Reconstruct the equation of one member of a recursive group.
-abstractFixAxiom :: [Bnd] -> R.Type -> R.Type -> Ty -> M Co
-abstractFixAxiom env (R.TyConApp tc args) r t1 = do
+abstractFixAxiom :: [Bnd] -> R.Type -> R.Type -> Ty -> Bool -> M (Maybe Co)
+abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
     mf <- sourceFun env tc
     f <- maybe (failM "not a source-table function") pure mf
     (d, members) <- case bndOf f env of
@@ -1667,11 +1668,14 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 = do
                     (small, _) <- maybe (failM "fixed point did not step") pure (stepTy sig t1)
                     pure (small, Nothing, open)
             left <- reflect <$> applyCallArgs scoped (idType f) inner args
-            c <- maybe (failM "no open reduction for method") pure (joinCall sig left right)
-            let calculation = maybe c (\p -> CoTrans p c) entry
-            pure (CoTrans front (CoInst (CoAll unmatchableTy (KTy t) calculation) (reflect table)))
+            case joinCall sig left right of
+                Just c -> do
+                    let calculation = maybe c (\p -> CoTrans p c) entry
+                    pure (Just (CoTrans front (CoInst (CoAll unmatchableTy (KTy t) calculation) (reflect table))))
+                Nothing | apart -> pure Nothing
+                Nothing -> failM "no open reduction for method"
         _ -> failM "not a fixed-point projection"
-abstractFixAxiom _ _ _ _ = failM "not a source-table application"
+abstractFixAxiom _ _ _ _ _ = failM "not a source-table application"
 
 {- | Compare equal call heads before reducing their arguments independently.
 All evidence consists of ordinary congruences and checked kernel steps.
@@ -3846,16 +3850,32 @@ can release each expression after checking it and its mutation.
 importBindsForCheck :: Platform -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String (Sig, [Either String Binding])
 importBindsForCheck platform families ext binds = do
     let (initial, groups) = prepareImport (targetBounds platform) families ext binds
-        M signature = foldM (\env group -> snd <$> importGroup env group) [] groups >> currentSig
-    (sig, _) <- signature initial
-    pure (sig, replay initial [] groups)
+        M discover = collect [] [] groups
+    fst <$> discover initial
   where
-    replay _ _ [] = []
-    replay st env (group : rest) =
+    collect plans _ [] = do
+        sig <- currentSig
+        pure (sig, concatMap replay (reverse plans))
+    collect plans env (group : rest) = do
+        before <- M (\st -> Right (st, st))
+        (rows, next) <- importGroup env group
+        let plan
+                | all outside rows = RejectedRows rows
+                | otherwise = ReimportGroup before env group
+        plan `seq` collect (plan : plans) next rest
+
+    outside (Binding _ _ (Left _)) = True
+    outside _ = False
+
+    replay (RejectedRows rows) = map Right rows
+    replay (ReimportGroup before env group) =
         let M step = importGroup env group
-         in case step st of
+         in case step before of
                 Left err -> [Left err]
-                Right ((here, next), st') -> map Right here ++ replay st' next rest
+                Right ((rows, _), _) -> map Right rows
+
+-- | Keep established skips. Regenerate accepted expressions in their original scope.
+data ReplayGroup = RejectedRows [Binding] | ReimportGroup St [Bnd] Core.CoreBind
 
 -- | Target widths for Core literals.
 targetBounds :: Platform -> LiteralBounds
@@ -4179,6 +4199,20 @@ stepTy sig t = case t of
         Nothing -> do
             (cs, us') <- stepArgs us
             pure (CoRefl u : cs, u : us')
+
+{- | If two deterministic reduction paths meet, their remaining steps agree.
+Distinct normal forms therefore exclude a common reduct. When either path
+reaches the search bound, retain the original bounded join search.
+-}
+separateNormalForms :: Sig -> Ty -> Ty -> Bool
+separateNormalForms sig a b = case (normal fuel a, normal fuel b) of
+    (Just x, Just y) -> x /= y
+    _ -> False
+  where
+    normal n t = case stepTy sig t of
+        Nothing -> Just t
+        Just (_, u) | n > 0 -> normal (n - 1) u
+        _ -> Nothing
 
 -- | The types that a type reaches, with a coercion from it to each.
 reducts :: Sig -> Ty -> [(Ty, Co)]

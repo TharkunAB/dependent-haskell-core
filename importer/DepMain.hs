@@ -37,6 +37,7 @@ import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), tConSpine, unmatchableTy)
 import DHCore.DepImport
 import DHCore.DepImport.Family (getFamilyEnv)
+import qualified DHCoreHost.BindingScope as Scope
 import DHCoreHost.Prim (charLit, intLit)
 import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
@@ -139,9 +140,7 @@ main = do
     let cr = checkedRolesOf sig ws
     let synthTy :: BindingContext -> Expr -> Maybe Ty
         synthTy (BindingContext (Is n) ctx _) e = case I.elaborateE n n e of
-            Just (I.ImageE (Is term) Refl) -> case synthIn sig cr ctx term of
-                Just (InferredIn (Is a) d) | derivSize d > 0 -> Just (I.forgetTy a)
-                _ -> Nothing
+            Just (I.ImageE (Is term) Refl) -> Scope.infer ctx term
             Nothing -> Nothing
     let fuel = iterate Succ Zero !! 10000
         evalClosed e = case I.elaborateE Zero Zero e of
@@ -154,7 +153,7 @@ main = do
             Nothing -> "not evaluated: the kernel rejects the closed expression"
         evaluator = if evaluateValues then Just evalClosed else Nothing
     let provenance = if explain && mode /= Mutate then Just [] else Nothing
-        start = (BindingContext (Is Zero) I.Empty provenance, [], [], [])
+        start = (BindingContext (Is Zero) (Scope.empty sig cr) provenance, [], [], [])
     let checkRow _ (Left err) = putStrLn ("importer failed during replay: " ++ err) >> exitFailure
         checkRow st (Right row) = checkBinding mode evaluator synthTy st row
     (_, _, plain, mutations) <- foldM checkRow start rows
@@ -166,7 +165,7 @@ main = do
 
 -- | Inferred and assumed bindings extend the same finite telescope.
 data BindingContext where
-    BindingContext :: Is (n :: Nat) -> I.Context n -> Maybe [Set.Set Assumption] -> BindingContext
+    BindingContext :: Is (n :: Nat) -> Scope.Scope n -> Maybe [Set.Set Assumption] -> BindingContext
 
 {- Note [Local assumption reports]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -240,7 +239,7 @@ checkBinding mode evaluator synthTy (g@(BindingContext (Is n) ctx provenance), p
                             (Passed, Right e) -> localAssumptions ty (Just e) past
                             _ -> Set.insert (name, 1 + natToInt n) (localAssumptions ty Nothing past)
                     reports = extend <$> provenance
-                    next = BindingContext (Is (Succ n)) (I.Extend (I.TermVar t) ctx) reports
+                    next = BindingContext (Is (Succ n)) (Scope.extend ctx t) reports
                 case reports of
                     Just (roots : _) -> roots `seq` when (outcome == Passed) (reportAssumptions name roots)
                     _ -> pure ()

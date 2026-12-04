@@ -3,7 +3,7 @@
 -- | Finite typing, structural rules, and scope-preserving evaluation.
 module DepFiniteTyping (finiteTypingTests) where
 
-import DHCore.Dep.Check (CheckRoles (NoRoles), InferredIn (..), checkIn, synthIn)
+import DHCore.Dep.Check (CheckRoles (NoRoles), InferredIn (..), checkIn, extendTermContext, synthIn, synthInContext)
 import qualified DHCore.Dep.Context as RC
 import qualified DHCore.Dep.EraseThm as E
 import DHCore.Dep.Force (derivSize)
@@ -14,6 +14,8 @@ import qualified DHCore.Dep.Indexed.Erasure as IE
 import qualified DHCore.Dep.Indexed.Params as P
 import qualified DHCore.Dep.Indexed.Reflect as F
 import qualified DHCore.Dep.Indexed.Typing as T
+import DHCore.Dep.LocalContext (WfCtx (EmptyCtx))
+import DHCore.Dep.Prim (PrimTy (PInt))
 import DHCore.Dep.Run (FiniteResult (..), evalFinite)
 import DHCore.Dep.Sig (Is (..))
 import qualified DHCore.Dep.Subst as Raw
@@ -28,6 +30,9 @@ finiteTypingTests :: [(String, Bool)]
 finiteTypingTests =
     [ ("finite lookup weakens annotations from the declaration site", lookupDepends)
     , ("finite inference returns a type in the input telescope", inferLocal)
+    , ("a checked telescope accepts a lifted variable", storedType I.TMatchability == Just R.TMatchability)
+    , ("a checked telescope accepts an unboxed variable", storedType (I.TPrim PInt) == Just (R.TPrim PInt))
+    , ("an ill-kinded assumption cannot extend a checked telescope", isNothing (storedType (I.TApp I.TMatchability I.TMatchability)))
     , ("finite checking refuses a coercion variable as a term", isNothing (checkIn [] NoRoles (C.Extend (C.NominalVar I.TMatchability I.TMatchability) C.Empty) (I.EVar FZ) I.TMatchability))
     , ("finite weakening preserves a typing derivation", weakened)
     , ("finite substitution instantiates both the term and its derivation", substituted)
@@ -116,3 +121,11 @@ nestedSubstitution :: Bool
 nestedSubstitution = case F.unitAt of
     F.UnitAt u Refl -> case A.forgetSubstitution [] (A.ReplaceUnder (Is FZ) (Is (C.TermVar I.TMatchability)) (Is C.Empty) (Is (I.RANom (I.CoRefl u))) (Is (I.EMatch R.Matchable)) (A.ReplaceHere (Is (C.TermVar I.TMatchability)) (Raw.HitTerm (Is (R.EMatch R.Matchable)) Raw.TyMatch))) of
         Raw.SS _ _ (Raw.SZ _ _) -> True
+
+-- | Demand the stored assumption through the same finite variable lookup as the importer.
+storedType :: foreach (t :: I.Ty (C.Local Zero)) -> Maybe R.Ty
+storedType t = case extendTermContext [] NoRoles C.Empty EmptyCtx t of
+    Nothing -> Nothing
+    Just wg -> case synthInContext [] NoRoles (C.Extend (C.TermVar t) C.Empty) wg (I.EVar FZ) of
+        Just (InferredIn (Is a) d) | derivSize d > 0 -> Just (I.forgetTy a)
+        _ -> Nothing

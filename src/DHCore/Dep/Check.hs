@@ -34,6 +34,8 @@ module DHCore.Dep.Check (
     synth (..),
     InferredIn (..),
     synthIn (..),
+    synthInContext (..),
+    extendTermContext (..),
     checkIn (..),
     check (..),
     wfSig (..),
@@ -2213,12 +2215,23 @@ data InferredIn (sig :: Sig) (g :: IC.Context n) (e :: I.Expr (IC.Local n)) wher
 
 -- | Synthesize in a finite telescope and retain the result at that scope.
 synthIn :: forall {n :: Nat}. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: IC.Context n) (e :: I.Expr (IC.Local n)) -> Maybe (InferredIn sig g e)
-synthIn sig roles g e = let cr = prepareRoles sig roles in case IC.contextLength g of
-    Refl -> case validatedContext sig cr (IC.forgetContext g) >>=? (\scope -> synthFinite sig cr (IC.forgetContext g) scope e) of
+synthIn sig roles g e =
+    let cr = prepareRoles sig roles
+     in validatedContext sig cr (IC.forgetContext g) >>=? \wg -> synthInContext sig cr g wg e
+
+-- | Check a finite expression using the validated prefix of its binding telescope.
+synthInContext :: forall {n :: Nat}. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: IC.Context n) -> WfCtx sig (IC.forgetContext g) -> foreach (e :: I.Expr (IC.Local n)) -> Maybe (InferredIn sig g e)
+synthInContext sig cr g wg e = case IC.contextLength g of
+    Refl -> case synthFinite sig cr (IC.forgetContext g) wg e of
         Just (Synth a d) -> case I.elaborateTy (lenCtx (IC.forgetContext g)) (lenCtx (IC.forgetContext g)) a of
             Just (I.ImageTy (Is t) Refl) -> Just (InferredIn (Is t) d)
             Nothing -> Nothing
         Nothing -> Nothing
+
+-- | Validate one term declaration against the already checked outer telescope.
+extendTermContext :: forall {n :: Nat}. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: IC.Context n) -> WfCtx sig (IC.forgetContext g) -> foreach (t :: I.Ty (IC.Local n)) -> Maybe (WfCtx sig (IC.forgetContext (IC.Extend (IC.TermVar t) g)))
+extendTermContext sig cr g wg t = case IC.contextLength g of
+    Refl -> checkRuntimeType sig cr (IC.forgetContext g) wg t >>=? \r -> Just (ExtendCtx (TermEntry r) wg)
 
 -- | Check a finite expression against an expected type in the same telescope.
 checkIn :: forall {n :: Nat}. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: IC.Context n) (e :: I.Expr (IC.Local n)) (a :: I.Ty (IC.Local n)) -> Maybe (HasType sig (IC.forgetContext g) (I.forgetE e) (I.forgetTy a))
