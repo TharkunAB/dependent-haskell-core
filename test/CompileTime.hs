@@ -25,6 +25,7 @@ import DHCore.Expr (Expr (..))
 import DHCore.Type (Ty (..))
 import DHCore.Typing (Decl (..))
 import DepIOTrace ()
+import DepLexicalNesting ()
 import DepLexicalNominal ()
 
 -- The closed evaluator needs the Nat constructors in scope to decode numerals.
