@@ -1028,6 +1028,15 @@ telescope and preserve all four judgments. Keep raw wire syntax
 and the projected judgments for compatibility and for the shared
 consistency and erasure proofs.
 
+The finite checker validates context entries against the preceding
+telescope. Kinding a coercion endpoint uses the original coercion
+operands, the checked context, or a previously validated declaration.
+The default signature validator tracks rigid argument positions for each
+declaration. It also checks optional specialization requests supplied to
+`wfSigPlan`. Keep computed family arguments, projections through local
+coercion variables and cyclic malformed declarations in the acceptance
+tests.
+
 The closed package transport theorem handles arbitrary representational
 paths at a concrete package value. The witness and its unevaluated field
 keep their checked target types. Both erasure simulations cover lazy lexical openings at type-returning
@@ -1048,7 +1057,37 @@ Arbitrary openings at observable indices remain open.
   * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, `ClassAppTy`, and scoped evidence in `DepDictTy` (including signed numeric evidence and partial applications).
 * **Slice 9e: Levity/multiplicity polymorphism and broader unboxed Core.**
   * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), arrow multiplicities, unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, pure `PrimOp` rules).
-  * Non-phantom `UnivCo` (`unsafeCoerce#`, plugin/hole coercions) and impure `IO`/FFI primops remain permanently outside the sound kernel by design.
+  * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.
+
+* **Sequential IO workers and observations (9e).** Check the native Core of
+  `returnWorker`, `echoWorker` and `echo` in
+  `importer/examples/SequentialIO.hs`. Give the state token and the unboxed
+  result tuple their GHC representations. Validate each external operation
+  against an explicit signature. Report the external assumptions of a
+  checked binding, including those inherited from its callees. A skipped
+  body supplies no implementation proof. Keep arbitrary non-phantom
+  coercions and unchecked foreign or unsafe implementations outside the
+  trusted operations.
+* Relate the checked worker to a sequential read/write semantics with
+  observable events. For every successful run of `getChar >>= putChar`,
+  the output character must equal the input character and the read must
+  precede the write. Accept every possible input character. Keep blocking
+  and failed requests distinct from successful runs. Check how the
+  optimized state-token worker implements these transitions. The
+  specification and the native fixture have separate verification
+  results. See Simon Peyton Jones, sections 2.5–2.7 and Figure 3 of
+  [*Tackling the Awkward Squad*](https://simon.peytonjones.org/assets/pdfs/tackling-awkward-squad.pdf).
+
+The standalone model in `test/DepIOTrace.hs` stores the most recently
+read character and permits writing that character or a literal. It
+certifies `echoRun` for each input and `echoTrace` for every completed
+run of the two commands. The negative control rejects a write of a
+different character. A native worker-to-model correspondence theorem
+remains open. For importer coverage, retain the origin of each external
+or skipped dependency. `importer/examples/OpaqueDependency.hs` gives
+a caller whose callee has a translated signature and an opaque unsafe
+body. Record GHC's effective Safe Haskell mode and package trust as
+provenance. Checking a caller still requires the callee's contract.
 
 The current implementation checks representational evidence binders and
 constructor slots, scoped class selectors, selected nonreflexive forall
