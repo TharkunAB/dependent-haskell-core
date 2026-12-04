@@ -8,9 +8,10 @@ Because GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeC
 
 ## Highlights
 
-* **Machine-checked type safety and erasure:** `DHCore.Dep.*` proves progress, preservation, closed coercion consistency (`DHCore.Dep.Complete`), forward and converse type-erasure simulation (`DHCore.Dep.EraseThm`), and closed module-environment soundness (`DHCore.Dep.Env.closeCheckedDefs`).
-* **100% compiler-checked kernel totality:** `python3 scripts/check-totality.py` certifies all **4,744 / 4,744** standalone values across **113** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with zero `unknown`, `partial`, or `assumed` entries.
-* **Decoupled `.ohs` verification without GHC:** `dhcore-export` translates simplified Dependent Core into hash-consed binary `.ohs` files (analogous to Lean's `.olean` artifacts). `dhcore-check` verifies `.ohs` files, builds kernel `CheckedEnv` values storing verified types and bodies, and runs negative mutation tests without linking `-package ghc`. On `-O2` `DHCore.Dep.Indexed.Context`, `Context.ohs` is `904 KB`, export takes `5.89s`, and GHC-free checking takes `11.99s` at `511 MiB` peak RSS.
+* **Machine-checked type safety, erasure, and call-by-need soundness:** `DHCore.Dep.*` proves progress, preservation, closed coercion consistency (`DHCore.Dep.Complete`), forward and converse type-erasure simulation (`DHCore.Dep.EraseThm`), call-by-need soundness and unconditional progress over shared `RLet` bindings (`DHCore.Dep.EraseThm.CallByNeed`), and closed module-environment soundness (`DHCore.Dep.Env.closeCheckedDefs`).
+* **100% compiler-checked kernel totality:** `python3 scripts/check-totality.py` certifies all **4,882 / 4,882** standalone values across **114** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with zero `unknown`, `partial`, or `assumed` entries.
+* **Decoupled single- and multi-module `.ohs` verification without GHC:** `dhcore-export` translates simplified Dependent Core into hash-consed binary `.ohs` v1 files (analogous to Lean's `.olean` artifacts), supporting `--dep UPSTREAM.ohs` to link across modules using `.ohs` directly. `dhcore-check` verifies single- and multi-module `.ohs` closures, builds kernel `CheckedEnv` values storing verified types and bodies, and runs negative mutation tests without linking `-package ghc`. On `-O2` `DHCore.Dep.Indexed.Context`, `Context.ohs` is `904 KB`, export takes `5.89s`, and GHC-free checking takes `11.99s` at `511 MiB` peak RSS.
+* **GHC-free execution via MicroHs combinators and Barker's Iota calculus:** `dhcore-comb` (`importer/DepComb.hs`) compiles independently verified `.ohs` closures (single- or multi-module) to Lennart Augustsson's standard MicroHs combinator set (`.comb` `v8.4` compatible with `eval.c`, plus structured JSON) and down to Chris Barker's single-combinator Iota calculus (`ι = λf. f S K`) with a minimal 1-rule evaluator, removing GHC's backend and RTS from the execution trust layer.
 * **Real-world self-hosting:** `scripts/import-selfhost.sh` passes **107 / 107** runs across **81** distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules), checking **2,058** bindings with **0** failures and rejecting **1,736** injected mutations.
 * **Compile-time kernel execution:** `DHCore.Dep.Force.accepts` runs the checker inside GHC's type checker (`accepts sig e :~: True`) with negative compile-time controls.
 
@@ -41,8 +42,9 @@ Because GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeC
 
 ### Importer and `.ohs` tools (`importer/`)
 
-* `dhcore-export` (`importer/DepExport.hs`): compiles a module with the GHC API, translates simplified Dependent Core via `DHCore.DepImport` (including type-class dictionaries, `$W` wrappers, source-table `T:f` equations, and mutually recursive groups), and writes a binary `.ohs` artifact (`DHCoreHost.OHS`).
-* `dhcore-check` (`importer/DepCheck.hs`): links only `DHCore.Dep.*` and GHC-free host modules (`DHCoreHost.OHS`, `DHCoreHost.CheckedEnv`, `DHCoreHost.Mutate`). It never trusts the advisory `ohsKernelChecked` header bit on disk; it checks `WfSig` and every binding from scratch, reports assumed dependencies (`--show-assumptions`), runs mutation checks (`plain`, `mutate`, or `both`), inspects artifacts (`--inspect`), and writes checked `.ohs` files (`--write-checked`).
+* `dhcore-export` (`importer/DepExport.hs`): compiles a module with the GHC API, translates simplified Dependent Core via `DHCore.DepImport` (including type-class dictionaries, `$W` wrappers, source-table `T:f` equations, mutually recursive groups, and `--dep UPSTREAM.ohs` cross-module references), and writes a binary `.ohs` artifact (`DHCoreHost.OHS`).
+* `dhcore-check` (`importer/DepCheck.hs`): links only `DHCore.Dep.*` and GHC-free host modules (`DHCoreHost.OHS`, `DHCoreHost.Link`, `DHCoreHost.CheckedEnv`, `DHCoreHost.Mutate`). It never trusts the advisory `ohsKernelChecked` header bit on disk; it independently checks `WfSig` and every upstream `--dep` and target binding from scratch, reports assumed dependencies (`--show-assumptions`), runs mutation checks (`plain`, `mutate`, or `both`), inspects artifacts (`--inspect`), and writes checked `.ohs` files (`--write-checked`).
+* `dhcore-comb` (`importer/DepComb.hs`): GHC-free combinator compiler and evaluator over verified `.ohs` closures (`DHCoreHost.Combinators`, `DHCoreHost.Iota`). Emits MicroHs `.comb` (`v8.4`), structured JSON, Barker Iota prefix bit-code (`0`/`1`), s-expressions, and differential `evalRTerm` / `evalComb` / 1-rule `evalIota` verification.
 * `dhcore-import-dep` (`importer/DepMain.hs`, `scripts/import-dep.sh`): combined single-process export and check driver for quick iteration.
 
 ## Quick start
@@ -127,12 +129,12 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
    * *Explicit assumptions:* skipped top-level bindings whose types translate cleanly enter the module telescope as `DefAssumed` (`assumed :: ...`); `--show-assumptions` reports every assumed dependency and GHC's effective Safe Haskell mode.
    * *No `UnivCo` escape hatch:* the kernel has no `UnivCo` rule, so non-phantom `UnivCo` coercions — including `unsafeCoerce` and `PluginProv` coercions from type-checker plugins — are rejected even when GHC accepts them under `-dcore-lint`.
 
-4. **Single-module `.ohs` checking.**
-   `dhcore-export` and `dhcore-check` currently operate one module at a time, translating imported definitions from GHC interfaces. Incremental cross-module `.ohs` linking (loading upstream `.checked.ohs` environments directly into `CheckedEnv`) is planned in [GOALS.md](GOALS.md).
+4. **Multi-module `.ohs` linking and self-hosting scale.**
+   `dhcore-export --dep` and GHC-free `dhcore-check --dep` now link and independently verify multi-module `.ohs` v1 closures (including signature merging, structural twin separation, and cross-module `OhsTransparent` unfolding). Whole-package DAG builds over `dependent-base` and larger libraries are not yet automated end-to-end.
 
 5. **Remaining Core coverage and operational semantics.**
    * Remaining parts of general lazy existential opening (Slice 8d: open `BodyStep` reflection under unresolved frames, multi-frame cursor stepping for non-outermost packages, and importer enablement) and remaining GHC Core forms (Slice 9: broader representational evidence, heterogeneous kind coercions, broader open/closed families, scoped dictionary selectors, and broader unboxed/primitive and `IO` contracts) remain open in [PLAN.md](PLAN.md).
-   * `DHCore.Dep.Step` models call-by-name reduction rather than GHC's call-by-need heap semantics with observable sharing, `seq`, and asynchronous exceptions.
+   * `DHCore.Dep.EraseThm.CallByNeed` proves call-by-need soundness and unconditional progress over shared `RLet` bindings, while full call-by-need completeness (converse termination via `ParR` confluence and standardization) and verified bracket abstraction remain open in [combinators.md](combinators.md).
 
 ## Academic foundations and prior art
 
@@ -141,6 +143,8 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
 * **System DE and logical equality reflection:** Yiyun Liu and Stephanie Weirich, [*Dependently-Typed Programming with Logical Equality Reflection*](https://doi.org/10.1145/3607852) (ICFP 2023; [Coq mechanization](https://github.com/yiyunliu/LogicProgram)). Defines the logical/programmatic termination modality targeted for future logical soundness.
 * **Lean4Lean:** Mario Carneiro, [*Lean4Lean: Verifying a Typechecker for Lean, in Lean*](https://arxiv.org/abs/2403.14064) (2024; [GitHub](https://github.com/digama0/lean4lean)). Inspires writing a self-hosted kernel and decoupled binary artifact checker (`.olean` / `.ohs`) in the language itself.
 * **MetaCoq:** Matthieu Sozeau, Simon Boulier, Yannick Forster, Nicolas Tabareau, and Théo Winterhalter, [*Coq Coq Correct! Verification of Type Checking and Erasure for Coq, in Coq*](https://doi.org/10.1145/3371076) (POPL 2020; [project site](https://metacoq.github.io/)). Verified type checking and erasure for a proof-assistant kernel.
+* **Call-by-need lambda calculus:** Zena M. Ariola and Matthias Felleisen, [*The Call-by-Need Lambda Calculus*](https://doi.org/10.1017/S0956796897002724) (JFP 1997); John Maraist, Martin Odersky, and Philip Wadler, [*The Call-by-Need Lambda Calculus*](https://doi.org/10.1017/S0956796898003037) (JFP 1998); John Launchbury (POPL 1993); Joachim Breitner ([JFP 2018](https://doi.org/10.1017/S0956796817000144)). Basis for `DHCore.Dep.EraseThm.CallByNeed`.
+* **Combinators, MicroHs, and Iota:** D. A. Turner ([SPE 1979](https://doi.org/10.1002/spe.4380090105)), Lennart Augustsson's [MicroHs](https://github.com/augustss/MicroHs), Jeroen Fokker ([FAC 1992](https://doi.org/10.1007/BF03180572)), Chris Barker's *Iota and Jot* (2001), and John Tromp's *Binary Lambda Calculus and Combinatory Logic* ([2008](https://doi.org/10.1142/9789812770837_0014)). See [combinators.md](combinators.md) for the full bibliography.
 * **GHC Proposal #378:** Richard A. Eisenberg et al., [*Dependent Type Design Principles*](https://ghc-proposals.readthedocs.io/en/latest/proposals/0378-dependent-type-design.html). Separates dependent types in Haskell from whole-program termination.
 * **PLFA:** Philip Wadler, Wen Kokke, and Jeremy G. Siek, [*Programming Language Foundations in Agda*](https://plfa.github.io/). Influences the de Bruijn encoding, intrinsic typing, and decision-procedure style used throughout the kernels.
 
@@ -148,6 +152,7 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
 
 * [GOALS.md](GOALS.md) — satisfied, active, and long-term goals (including the path from type safety to logical soundness).
 * [PLAN.md](PLAN.md) — slice-by-slice specification, checkpoints, and remaining proof obligations.
+* [combinators.md](combinators.md) — call-by-need adequacy, multi-module `.ohs` linking, MicroHs combinators, Barker's Iota calculus, and full references.
 * [NOTES.md](NOTES.md) — detailed design notes, projection boundaries, and every deviation from Eisenberg's thesis.
 * [HANDOFF.md](HANDOFF.md) — operational status, recent verification runs, and developer notes.
 * [repros/](repros/) — standalone compiler reproducers discovered while developing the kernel.

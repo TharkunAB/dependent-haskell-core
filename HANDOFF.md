@@ -5,20 +5,22 @@
 Use compiler `c2d60c0dc5` (`hiVersion 85`, same interface ABI as `d70a2b528a`;
 fixes unconditional pre/post-inlining of live table-owning `Id`s in
 `RetainedCore` at `-O2`, which previously triggered Core Lint on
-un-parameterized `test/DepEnv.hs`). The kernel has 4,744/4,744 standalone
-kernel values certified total across 113 modules (including `DHCore.Dep.Env`
-and the new `DHCore.Dep.ScopedSelector.{Release,Focus,Transition}` modules).
-This includes 2,982 source-named values and 1,762 generated values. The
-reporter lists 74 dictionaries separately and found no unknown, partial or
-assumed verdicts.
+un-parameterized `test/DepEnv.hs`). The kernel has 4,882/4,882 standalone
+kernel values certified total across 114 modules (including `DHCore.Dep.Env`,
+`DHCore.Dep.ScopedSelector.{Release,Focus,Transition}`, and
+`DHCore.Dep.EraseThm.CallByNeed`). This includes 3,001 source-named values and
+1,881 generated values. The reporter lists 74 dictionaries separately and found
+no unknown, partial or assumed verdicts.
 
 The full gate (`scripts/check.sh full`) passes cleanly:
-762/762 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
+766/766 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
 `CompileTime.hs` and `FamilySelect.hs`, all `-O0`/`-O1`/`-O2` examples,
-decoupled `.ohs` export (`dhcore-export`) and GHC-free verification
-(`dhcore-check`, including tamper rejection and transparent `CheckedEnv`
-unfolding), all 14 negative controls, exact `TyVarTrap` `.hi` audit (0
-hits), and all 107/107 self-import runs.
+decoupled `.ohs` export (`dhcore-export`) and GHC-free single- and multi-module
+verification (`dhcore-check --dep`, `test-ohs-link`), GHC-free MicroHs
+combinator and Barker Iota compilation and 1-rule evaluation (`dhcore-comb`,
+`test-comb`, including multi-module `.ohs` closure and `accepts` proof-to-Iota
+trees), all 14 negative controls, exact `TyVarTrap` `.hi` audit (0 hits), and
+all 107/107 self-import runs.
 
 ### Decoupled `.ohs` artifacts, `CheckedEnv`, and docs
 
