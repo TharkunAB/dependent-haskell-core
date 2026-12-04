@@ -8,6 +8,9 @@ standalone kernel values certified total across 109 modules. This includes
 74 dictionaries separately and found no unknown, partial or assumed
 verdicts. The clean audit took 74.81 seconds at `-j8`.
 
+The final proof suite passed 754/754 at both `-O0` and `-O2` with Core
+and STG lint. The normal `--make -O0 -dynamic-too` compile-time gate passed.
+
 ### Slice 8d: lazy existential opening
 
 The kernel handles visible, discarded and several demanded package openings.
@@ -42,6 +45,15 @@ projection. The full gate explicitly checks `plusComm`, `mulComm`,
 `ltAddR`, `addLeLt` and `splitFin` and rejects their mutations.
 
 The aggregate gate on the exact repaired revision is running. It builds the kernels, exercises the importers and negative controls, audits the interfaces, then runs the self-import rows. Only its final PASS closes 8f. The later lexical proof modules have a separate final-source audit and kernel suite.
+
+The compiler team is changing generated Core for its next promotion.
+All timings and results above refer to `e396308254`. After promotion,
+recompile the same `DHCore.Dep.Context.substShiftEntry` source and compare
+its recursive source-table coercion `D:T:substE[10]` with the old output.
+Record whether its body checks, how long the importer spends constructing
+evidence and how long the kernel takes to check it. Re-run ordinary and
+omit modes and retain the mutation controls. A smaller output alone does
+not establish that the binding checks.
 
 The repaired importer checked 208/455 bindings across all 57 broad native
 modules, with zero failures or timeouts. Of the 208, 157 have no skipped
