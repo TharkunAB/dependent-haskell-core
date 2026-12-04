@@ -951,7 +951,7 @@ two incremental slices:
   * Add `RoleExpr`/`RoleExprs` and `RTCast`/`RTTm` in `DHCore.Dep.Typing`, `DHCore.Dep.Roles`, `DHCore.Dep.Par`, `DHCore.Dep.Complete`, and `DHCore.Dep.Force` so parameters inside `TTm` at nominal/representational positions receive `RNom` while phantom type-constructor arguments still shield `TTm`.
   * Remove `hasTm*`/`closedTy` guards in `DHCore.DepImport`, add local top-level function inlining (`stLocalDefs`/`stLocalSourceTcs`) for declarations referencing module-local functions, and add `unSubNomCo` for nominal `SelTyCon` projections through `SubCo`.
   * Add compile-time (`wfTmSlotSig`), runtime (`sigSlice8c`), and real-Core (`importer/examples/DepSlotTm.hs`) tests, and expand `scripts/import-selfhost.sh` across `Data.Sequence.Dependent` (`67/71`), `Data.Tree.AVL.Dependent` (`20/21`), `Data.Tree.RedBlack.Dependent` (`19/23`), `Data.Algebra.Dependent` (`54/68`), `Data.Iso.Dependent` (`42/51`), `Data.Heap.Dependent` (`16/20`), `Data.Queue.Dependent`, `Data.Deque.Dependent`, `Data.Tree.BST.Dependent`, `Data.Map.Dependent`, and `Data.Set.Dependent`.
-* **Slice 8d-exists (formation, introduction, discard, visible opening and lexical case demand verified): First-class existential types and packages.**
+* **Slice 8d-exists (metatheory complete; importer boundary explicit): First-class existential types and packages.**
   * Preserve the explicit or implicit Core binder flag in `TExists flag k b`.
     The witness is in scope in the payload type. `CoExists` and `RCoExists`
     lift equality between well-kinded universal endpoints at the same role.
@@ -1027,13 +1027,41 @@ two incremental slices:
     connects these pieces into `stepSingleFrame`, `stepFocusCursor`
     (full forward and converse simulation for any active 17-context
     focus), `stepNestedOutermost`, and accessibility-guided
-    `drainOutermost` (exercised in `test/DepLexicalFocus.hs`).
-  * **Remaining acceptance gate.** Generalize open `BodyStep` reflection
-    under unresolved frames beyond `Principal`, add multi-frame cursor
-    stepping for packages with non-empty `parents`, prove full multi-frame
-    progress and converse simulation, and then check authentic native
-    source correspondence before admitting general `withExists`,
-    `mapExists`, `uncurryExists` or transformed `fromList`.
+    `drainOutermost`.
+  * **Complete multi-frame metatheory (`OpenReflect` and `MultiFocus`).**
+    Consistency (`Complete.rOpen*`, `Par.{conAppNotVarAppNom,nodeJoinRepDataNotVarApp}`),
+    package push typing (`Preserve.Package.pushedPackageTypingOpen`), and
+    preservation (`Preserve.preserveOpen`) generalize to arbitrary
+    coercion-free contexts (`NoCoer g`, including every `Frames` local
+    context via `framesNoCoer`). `OpenReflect` proves runtime-guided open
+    progress (`progressRValueOpen`, `progressRStepOpen`), unconditional
+    open progress (`progressOpen` with `OpenBlocked`), open head
+    observation (`observeHeadOpen`, `witnessKindOpen`), general open
+    `BodyStep` reflection (`reflectOpenStep` beyond `Principal`), and open
+    strict-field cast stripping (`stripLitCastsOpen`). `Release` adds
+    `FrameSplit`, `liftStackOpened`, and `releaseFocusStack` (trace
+    shifting across enclosing frames). `Focus.liftStepsOpen` lifts focus
+    traces under `NoCoer g`. `MultiFocus` proves universal non-outermost
+    `Head` release (`releaseAnyHeadStack`, `releaseAnyHead`), depth-`c`
+    context opening (`openContextAt`, `openFocusAt`, `openCtxReadyAt`,
+    `sameSiblingsFromOpen`), nested active focus chains (`ActiveFocus` =
+    `DirectFocus` | `ChainFocus`), unconditional multi-frame progress
+    (`progressNested`, `progressMachine`), and complete single- and
+    multi-step converse erasure simulation (`reflectMachineStep`,
+    `reflectMachineSteps`, re-exported via `Transition.reflectNestedStep`
+    and `reflectNestedSteps`) with zero stuck residuals (exercised by 9
+    proof-carrying tests in `test/DepLexicalFocus.hs`).
+  * **Importer boundary.** The ordinary importer (`DHCore.DepImport`)
+    already checks visible, discarded, single-layer and nested case,
+    callback-exposed, and `TypeRetKind` (`EUnpack`) openings across all 19
+    closed `GHC.Exists` clients. Unspecialized polymorphic `GHC.Exists`
+    definitions (`withExists`, `mapExists`, `uncurryExists`) additionally
+    quantify over kind variables `{k}` (Slice 9d), opaque `KTy a`
+    callbacks execute lazily through the `ScopedSelector` lexical frame
+    machine rather than eager `THidden` substitution (because `KTy a`
+    witnesses cannot be unreflected from an unevaluated package), and
+    `NativeExistsInferredResult.fromList` stays outside until its
+    recursive private witness is preserved on neutral and diverging tails.
   * A let-bound callback can expose the same payload case. Check that
     its free variables still refer to the bindings at its definition.
     A one-witness `withExists` callback can then pass the original field

@@ -20,14 +20,15 @@ and check real compiled modules against that kernel.
 | **Real-world self-hosting (Slice 8f)** | Satisfied | `scripts/import-selfhost.sh` passes all 107/107 runs across 81 distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules including `Roles` and `Context`), checking 2,058 bindings with 0 failures and 1,736 rejected mutations. |
 | **Decoupled `.ohs` artifact, `CheckedEnv`, and multi-module linking** | Satisfied | Kernel module `DHCore.Dep.Env` defines `CheckedDefs` and `CheckedEnv` storing both verified types and verified bodies (opaque and transparent), with a proven closing theorem (`closeCheckedDefs`) into closed `HasType`. `dhcore-export --dep` emits hash-consed binary `.ohs` v1 files; GHC-free `dhcore-check --dep` links and independently verifies multi-module `.ohs` closures without linking `-package ghc`. |
 | **Call-by-need soundness and progress + MicroHs / Iota execution** | Satisfied (Phase 1) | `DHCore.Dep.EraseThm.CallByNeed` (`105/105` total) proves `RLet`-based call-by-need soundness against `ParR` and unconditional progress on `RTerm`. GHC-free `dhcore-comb` compiles verified single- and multi-module `.ohs` closures to MicroHs `.comb` `v8.4` (verified live on `eval.c`), JSON, and Barker Iota bit-code trees evaluated by a 1-rule reducer (`combinators.md`). |
+| **Multi-frame lazy existential metatheory (Slice 8d)** | Satisfied | `DHCore.Dep.ScopedSelector.{OpenReflect,Release,Focus,MultiFocus,Transition}` generalize consistency and preservation to arbitrary `NoCoer` contexts and prove general open `BodyStep` reflection, universal non-outermost `Head` release, nested `ActiveFocus` cursor chains across all 17 evaluation contexts, unconditional multi-frame progress (`progressNested`, `progressMachine`), and complete single- and multi-step converse erasure simulation (`reflectMachineStep`, `reflectMachineSteps`), all 100% `total` (9 tests in `test/DepLexicalFocus.hs`). |
 
 ## Active and near-term goals
 
-- **Slice 8d — General lazy existential opening:** `DHCore.Dep.ScopedSelector.{Focus,Release,Descent,Transition}` now cover all 17 evaluation contexts (including cast-headed consumers, retained matches, strict fields preceded by silent casts, and nonlinear siblings), arbitrary-depth frame release (`releaseAt`/`releaseClosed`), lexicographic silent descent (`PopAt`), and accessibility-guided transition/drainage (`stepSingleFrame`, `stepFocusCursor`, `drainOutermost`). What remains is general open `BodyStep` reflection under unresolved frames, multi-frame cursor stepping for non-outermost packages, and enabling general opening in `DHCore.DepImport`.
 - **Slice 9 — Broader GHC Core coverage:** Extend the kernel and importer to
   cover the remaining GHC Core forms recorded in `PLAN.md` (9a representational
   evidence, 9b heterogeneous equality and kind coercions, 9c broader open/closed
-  families, 9d kind polymorphism and scoped dictionary selectors, 9e broader
+  families, 9d kind polymorphism — including unspecialized kind-polymorphic
+  `GHC.Exists` combinators — and scoped dictionary selectors, 9e broader
   unboxed/primitive contracts and sequential `IO` correspondence).
 - **Cross-module incremental `.ohs` imports:** Extend `DepImport` so importing
   a previously exported upstream `.ohs` module binds directly into

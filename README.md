@@ -8,8 +8,8 @@ Because GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeC
 
 ## Highlights
 
-* **Machine-checked type safety, erasure, and call-by-need soundness:** `DHCore.Dep.*` proves progress, preservation, closed coercion consistency (`DHCore.Dep.Complete`), forward and converse type-erasure simulation (`DHCore.Dep.EraseThm`), call-by-need soundness and unconditional progress over shared `RLet` bindings (`DHCore.Dep.EraseThm.CallByNeed`), and closed module-environment soundness (`DHCore.Dep.Env.closeCheckedDefs`).
-* **100% compiler-checked kernel totality:** `python3 scripts/check-totality.py` certifies all **4,882 / 4,882** standalone values across **114** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with zero `unknown`, `partial`, or `assumed` entries.
+* **Machine-checked type safety, erasure, lazy existentials, and call-by-need soundness:** `DHCore.Dep.*` proves progress, preservation, closed and coercion-free open coercion consistency (`DHCore.Dep.Complete`), forward and converse type-erasure simulation (`DHCore.Dep.EraseThm`), complete multi-frame lazy existential progress and converse erasure across all 17 evaluation contexts (`DHCore.Dep.ScopedSelector.{OpenReflect,MultiFocus,Transition}`), call-by-need soundness and unconditional progress over shared `RLet` bindings (`DHCore.Dep.EraseThm.CallByNeed`), and closed module-environment soundness (`DHCore.Dep.Env.closeCheckedDefs`).
+* **100% compiler-checked kernel totality:** `python3 scripts/check-totality.py` certifies all **5,121 / 5,121** standalone values across **116** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with zero `unknown`, `partial`, or `assumed` entries.
 * **Decoupled single- and multi-module `.ohs` verification without GHC:** `dhcore-export` translates simplified Dependent Core into hash-consed binary `.ohs` v1 files (analogous to Lean's `.olean` artifacts), supporting `--dep UPSTREAM.ohs` to link across modules using `.ohs` directly. `dhcore-check` verifies single- and multi-module `.ohs` closures, builds kernel `CheckedEnv` values storing verified types and bodies, and runs negative mutation tests without linking `-package ghc`. On `-O2` `DHCore.Dep.Indexed.Context`, `Context.ohs` is `904 KB`, export takes `5.89s`, and GHC-free checking takes `11.99s` at `511 MiB` peak RSS.
 * **GHC-free execution via MicroHs combinators and Barker's Iota calculus:** `dhcore-comb` (`importer/DepComb.hs`) compiles independently verified `.ohs` closures (single- or multi-module) to Lennart Augustsson's standard MicroHs combinator set (`.comb` `v8.4` compatible with `eval.c`, plus structured JSON) and down to Chris Barker's single-combinator Iota calculus (`ι = λf. f S K`) with a minimal 1-rule evaluator, removing GHC's backend and RTS from the execution trust layer.
 * **Real-world self-hosting:** `scripts/import-selfhost.sh` passes **107 / 107** runs across **81** distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules), checking **2,058** bindings with **0** failures and rejecting **1,736** injected mutations.
@@ -59,7 +59,7 @@ scripts/check.sh full
 # Fast -O0 iteration suite
 scripts/check.sh fast
 
-# Certify 100% totality across all 113 kernel modules
+# Certify 100% totality across all 116 kernel modules
 python3 scripts/check-totality.py
 
 # Check a single Dependent Haskell module with mutation controls
@@ -118,7 +118,7 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
    * *Normalization to consistency:* prove Normalization by Evaluation (or a semantic logical-relations model) for the logical fragment so progress and canonical forms yield uninhabitedness of `Void`, within Gödel's second incompleteness bound on metatheory universe strength.
 
 2. **Trusted Computing Base (TCB) boundaries.**
-   * *Host compiler and totality checker:* Haskell is lazy and partial, so a derivation is evidence only as a total value. GHC's totality checker certifies all 4,744/4,744 standalone kernel values as `total` and tests force returned derivations (`DHCore.Dep.Force`), but trust still rests on Dependent GHC's type checker, totality checker, and runtime evaluation.
+   * *Host compiler and totality checker:* Haskell is lazy and partial, so a derivation is evidence only as a total value. GHC's totality checker certifies all 5,121/5,121 standalone kernel values as `total` and tests force returned derivations (`DHCore.Dep.Force`), but trust still rests on Dependent GHC's type checker, totality checker, and runtime evaluation.
    * *Untrusted importer (`dhcore-export` / `DHCore.DepImport`):* translation from GHC Core to `.ohs` is outside the kernel TCB. A translation bug cannot make `dhcore-check` accept an ill-typed `.ohs` term, but equivalence between GHC Core and the emitted `.ohs` IR is not yet mechanically proved.
    * *Signature well-formedness:* `HasType` assumes `WfSig sig`; every checker entry point validates `WfSig sig` first (Note `[Well-formed signatures]` in `DHCore.Typing`).
 
@@ -133,7 +133,7 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
    `dhcore-export --dep` and GHC-free `dhcore-check --dep` now link and independently verify multi-module `.ohs` v1 closures (including signature merging, structural twin separation, and cross-module `OhsTransparent` unfolding). Whole-package DAG builds over `dependent-base` and larger libraries are not yet automated end-to-end.
 
 5. **Remaining Core coverage and operational semantics.**
-   * Remaining parts of general lazy existential opening (Slice 8d: open `BodyStep` reflection under unresolved frames, multi-frame cursor stepping for non-outermost packages, and importer enablement) and remaining GHC Core forms (Slice 9: broader representational evidence, heterogeneous kind coercions, broader open/closed families, scoped dictionary selectors, and broader unboxed/primitive and `IO` contracts) remain open in [PLAN.md](PLAN.md).
+   * Remaining GHC Core forms in Slice 9 (broader representational evidence, heterogeneous kind coercions, broader open/closed families, kind polymorphism — including unspecialized kind-polymorphic `GHC.Exists` combinators — scoped dictionary selectors, and broader unboxed/primitive and `IO` contracts) remain open in [PLAN.md](PLAN.md).
    * `DHCore.Dep.EraseThm.CallByNeed` proves call-by-need soundness and unconditional progress over shared `RLet` bindings, while full call-by-need completeness (converse termination via `ParR` confluence and standardization) and verified bracket abstraction remain open in [combinators.md](combinators.md).
 
 ## Academic foundations and prior art

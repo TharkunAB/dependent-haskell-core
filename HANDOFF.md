@@ -2,18 +2,18 @@
 
 ## Current checkpoint
 
-Use compiler `c2d60c0dc5` (`hiVersion 85`, same interface ABI as `d70a2b528a`;
-fixes unconditional pre/post-inlining of live table-owning `Id`s in
-`RetainedCore` at `-O2`, which previously triggered Core Lint on
-un-parameterized `test/DepEnv.hs`). The kernel has 4,882/4,882 standalone
-kernel values certified total across 114 modules (including `DHCore.Dep.Env`,
-`DHCore.Dep.ScopedSelector.{Release,Focus,Transition}`, and
-`DHCore.Dep.EraseThm.CallByNeed`). This includes 3,001 source-named values and
-1,881 generated values. The reporter lists 74 dictionaries separately and found
-no unknown, partial or assumed verdicts.
+Use compiler `3d21de8fc5` (`hiVersion 85`, same interface ABI as `c2d60c0dc5`;
+fixes `collectCoreAnnotationVars` binder-`Unique` caching across sibling
+bindings in `GHC.Core.FVs` and dependent `RULE` type preservation in
+`GHC.Core.Rules` for `-O2` `SpecConstr`). The kernel has 5,121/5,121
+standalone kernel values certified total across 116 modules (including
+`DHCore.Dep.Env`, `DHCore.Dep.ScopedSelector.{OpenReflect,Release,Focus,MultiFocus,Transition}`,
+and `DHCore.Dep.EraseThm.CallByNeed`). This includes 3,183 source-named
+values and 1,938 generated values. The reporter lists 74 dictionaries
+separately and found no unknown, partial or assumed verdicts.
 
 The full gate (`scripts/check.sh full`) passes cleanly:
-766/766 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
+770/770 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
 `CompileTime.hs` and `FamilySelect.hs`, all `-O0`/`-O1`/`-O2` examples,
 decoupled `.ohs` export (`dhcore-export`) and GHC-free single- and multi-module
 verification (`dhcore-check --dep`, `test-ohs-link`), GHC-free MicroHs
@@ -47,31 +47,32 @@ all 107/107 self-import runs.
   Evaluation and logical soundness in `PLAN.md`). `README.md` presents the
   architecture, quick start, current limitations, and academic citations.
 
-### Slice 8d: lazy existential opening
+### Slice 8d: lazy existential opening (metatheory complete)
 
-The kernel handles visible, discarded and several demanded package openings.
-The unfinished case is an arbitrary consumer whose first runtime step needs
-a suspended private field. The checked pieces are in `DHCore.Dep.ScopedSelector`:
+The kernel handles visible, discarded, case-demanded, and `TypeRetKind`
+package openings in `DHCore.DepImport`, and proves the complete multi-frame
+lazy existential metatheory in `DHCore.Dep.ScopedSelector`:
 
 | Module | What is proved |
 | --- | --- |
 | `Nesting`, `Closing` | Opening a returned package preserves typing and exact runtime erasure. Closing any finite stack preserves values and existing runtime steps. |
 | `Demand`, `Occurrence`, `Origin` | Each step of a closed body either comes from an open step or identifies the first demanded field. That field has a typed source occurrence and an original package in a strictly shorter stack. |
 | `Observation`, `Cursor` | A closed package whose erasure is a value reaches a genuine bare or cast package. An authenticated cursor advances just one field through an application head, a matchability scrutinee, or a package payload. |
-| `Focus` | First-order `Context` and `FocusCursor` bridge `Occurrence.Active` across **all 17 evaluation contexts** (including `ECast`/`ECastR` cast-headed consumers, `ECaseR` via `CoStep`, and strict constructor fields preceded by silent casts via `stripLitCasts` and `FieldDropsCast`), keeping inactive nonlinear siblings at `orig` and releasing via typed step lifting with `ParNom` preservation (`133/133` total). |
-| `Release` | `composeAt`, `OpenAt`, `Removed`, `releaseAt`, and `releaseClosed` release any authenticated package at arbitrary depth `FieldFrame` beneath inner frames, preserving typing and exact `closeFrames` runtime erasure (`25/25` total). |
-| `Principal`, `Descent` | Specified beta steps, constructor matches and visible package openings preserve the frame stack and determine the runtime target. Checked exits, arbitrary-depth releases (`PopAt` / `releaseFrame`), and silent local steps have a lexicographic well-founded measure `(stackLen, headCastWeight)` (`16/16` total). |
-| `Transition` | `stepSingleFrame`, `stepFocusCursor`, `stepNestedOutermost`, and `drainOutermost` connect `Demand.first`, `Occurrence.active`, `Origin.origin`, `Observation.observeHead`, `Focus`, `Release`, `Descent.accessible`, and `EraseThm.reflectStep` into verified single-frame, 17-context cursor, and accessibility-guided nested release transitions (`15/15` total; 5 runtime/compile-time tests in `test/DepLexicalFocus.hs`). |
+| `OpenReflect` | Generalizes consistency (`Complete.rOpen*`), package push typing (`Preserve.Package.pushedPackageTypingOpen`), and preservation (`Preserve.preserveOpen`) to any coercion-free context (`NoCoer g`, including every `Frames` local context via `framesNoCoer`). Proves runtime-guided open progress (`progressRValueOpen`, `progressRStepOpen`), unconditional open progress (`progressOpen`), open head observation (`observeHeadOpen`, `witnessKindOpen`), general open `BodyStep` reflection (`reflectOpenStep` beyond `Principal`), and open literal cast stripping (`stripLitCastsOpen`). |
+| `Focus` | First-order `Context` and `FocusCursor` bridge `Occurrence.Active` across **all 17 evaluation contexts** (including `ECast`/`ECastR` cast-headed consumers, `ECaseR` via `CoStep`, and strict constructor fields preceded by silent casts via `stripLitCasts` and `FieldDropsCast`), keeping inactive nonlinear siblings at `orig` and releasing via typed step lifting (`liftSteps` and `NoCoer`-generalized `liftStepsOpen`) with `ParNom` preservation. |
+| `Release` | `composeAt`, `OpenAt`, `Removed`, `FrameSplit`, `liftStackOpened`, `releaseFocusStack`, `releaseAt`, and `releaseClosed` release any authenticated package at arbitrary depth `FieldFrame` beneath inner frames, shift observed-field traces upward, and preserve typing and exact `closeFrames` runtime erasure. |
+| `MultiFocus` | Universal non-outermost `Head` release (`releaseAnyHeadStack`, `releaseAnyHead`), depth-`c` context opening (`openContextAt`, `openFocusAt`, `openCtxReadyAt`, `sameSiblingsFromOpen`), nested active focus chains (`ActiveFocus` = `DirectFocus` \| `ChainFocus`), unconditional multi-frame progress (`progressNested`, `progressMachine`), and complete single- and multi-step converse erasure simulation (`reflectMachineStep`, `reflectMachineSteps`) with zero stuck residuals. |
+| `Principal`, `Descent` | Specified beta steps, constructor matches and visible package openings preserve the frame stack and determine the runtime target. Checked exits, arbitrary-depth releases (`PopAt` / `releaseFrame`), and silent local steps have a lexicographic well-founded measure `(stackLen, headCastWeight)`. |
+| `Transition` | Connects single-frame (`stepSingleFrame`, `stepFocusCursor`), outermost drainage (`stepNestedOutermost`, `drainOutermost`), and complete multi-frame progress and converse erasure simulation (`reflectNestedStep`, `reflectNestedSteps`, `progressNested`, `progressMachine`; 9 proof-carrying tests in `test/DepLexicalFocus.hs`). |
 
-To finish Slice 8d, generalize open `BodyStep` reflection under unresolved
-frames beyond `Principal` (covering arbitrary open-context steps), add
-multi-frame cursor stepping for non-outermost packages (`parents` non-empty)
-so full multi-frame converse erasure closes end-to-end, and then enable
-general opening in the ordinary importer and check the actual `GHC.Exists`
-clients at both optimization levels. Keep `NativeExistsInferredResult.fromList`
-outside until its recursive private witness is preserved on neutral and
-diverging tails. Its retained-length replacement has an incompatible nominal
-image.
+Importer boundary: `DHCore.DepImport` checks all 19 closed `GHC.Exists`
+clients at `-O0` and `-O2`. Fully kind-polymorphic `GHC.Exists` definitions
+(`withExists`, `mapExists`, `uncurryExists`) also require kind variables `{k}`
+(Slice 9d), opaque `KTy a` callbacks execute lazily via the `ScopedSelector`
+frame machine rather than eager `THidden` substitution, and
+`NativeExistsInferredResult.fromList` stays outside until its recursive
+private witness is preserved on neutral and diverging tails (its
+retained-length replacement has an incompatible nominal image).
 
 ### Slice 8f: finite scopes and self-import
 
