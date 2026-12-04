@@ -10,6 +10,8 @@ computes it.
 -}
 module DHCore.Dep.Eval (
     Progress (..),
+    VisiblePackage (..),
+    observePackage (..),
     progress (..),
 ) where
 
