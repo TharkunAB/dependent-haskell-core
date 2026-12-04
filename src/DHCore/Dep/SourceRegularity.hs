@@ -83,8 +83,8 @@ sourceRuntime _ _ (ECaseMatch _ _ _ _) _ _ (TyCaseMatch _ kr _ _) = kr
 sourceRuntime _ _ (ECaseLit _ _ _ _ _) _ _ (TyCaseLit _ kr _ _ _) = kr
 sourceRuntime _ _ (ECase _ _ _) _ _ (TyCase _ _ _ kr _) = kr
 sourceRuntime _ _ (ECaseR _ _ _ _ _) _ _ (TyCaseR _ _ _ _ _ kr _) = LiftedResult kr
-sourceRuntime sig g (ELet a e b) wg ok (TyLet ka de db fr) = case typeOfD sig (ETerm a : g) b db of
-    Is r -> lowerTermResult sig g a r e fr de (sourceRuntime sig (ETerm a : g) b (ExtendCtx (TermEntry (LiftedResult ka)) wg) ok db)
+sourceRuntime sig g (ELet a _ b) wg ok (TyLet ka _ db fr) = case typeOfD sig (ETerm a : g) b db of
+    Is r -> lowerFreshTerm sig g a r ka fr (sourceRuntime sig (ETerm a : g) b (ExtendCtx (TermEntry (LiftedResult ka)) wg) ok db)
 sourceRuntime _ _ (EFix _ _) _ _ (TyFix ka _) = LiftedResult ka
 sourceRuntime _ _ (EAbsurd _ _) _ _ (TyAbsurd _ _ kr) = LiftedResult kr
 sourceRuntime _ _ (ETy _) _ _ d = case d of {}

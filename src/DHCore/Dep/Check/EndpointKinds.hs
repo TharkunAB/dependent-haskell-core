@@ -6,7 +6,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Recover endpoint kinds from coercion evidence in the original typing context.
-module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, Entries, End (..), localEnd, nominalEnd, repEnd, appKind, functionKind, instKind, fromField, rightField, NthOrigin (..), nthOrigin, projectPromoted, canonical, funDomain, arrCodomain, indexDomain) where
+module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, Entries, End (..), localEnd, nominalEnd, repEnd, appKind, functionKind, instKind, fromField, rightField, NthOrigin (..), nthOrigin, projectSpine, projectPromoted, canonical, funDomain, arrCodomain, indexDomain) where
 
 import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent ((>>=?))

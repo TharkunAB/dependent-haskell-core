@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Runtime sorts for formation and elimination of functions and packages.
-module DHCore.Dep.Regularity (lowerTermResult, lambdaResult, retainedResult, openResult, schemaResult, appResult, appRetResult, appTypeResult, appCoResult, appRCoResult) where
+module DHCore.Dep.Regularity (lowerTermResult, lowerFreshTerm, lambdaResult, retainedResult, openResult, schemaResult, appResult, appRetResult, appTypeResult, appCoResult, appRCoResult) where
 
 import DHCore.Dep.Context
 import DHCore.Dep.Fresh (FreshTy, freshIndepTy)
@@ -21,12 +21,39 @@ type Unit = TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable
 
 type Lower = 'Repl Unit (RANom (CoRefl Unit)) (ETy Unit)
 
+{- Note [Drop fresh term binder with a dummy fixpoint]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'lowerTermResult' eliminates an unused 'ETerm a' binder from the runtime sort
+of a type @b@ using 'freshIndepTy' and 'runtimeSubst'. Because index 0 is
+fresh in @b@, the substituted expression is never hit during 'runtimeSubst',
+but 'Subst.under' and 'Subst.relSub' still shift the expression and weaken its
+typing derivation when crossing binders inside @b@.
+
+Passing the actual bound expression @e@ of an 'ELet' (for example a shared
+proof group) forces 'derivSize' to shift @e@ and weaken its typing derivation
+at every binder inside @b@. Callers that hold @ka :: HasKind sig g a KType@
+therefore use 'lowerFreshTerm', which supplies the constant-size dummy witness
+@EFix a (EVar Zero)@.
+-}
+
 -- | Remove a fresh ordinary binder with an actual typed argument.
 lowerTermResult ::
     foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (b :: Ty) (e :: Expr) ->
     FreshTy Zero b -> HasType sig g e a -> RuntimeType sig (ETerm a : g) b -> RuntimeType sig g (lowerTy b)
 lowerTermResult sig g a b e fresh de kb = case freshIndepTy @(termRepl e) @Lower fresh of
     Refl -> runtimeSubst sig Zero (ETerm a : g) g (RANom (CoRefl unitBody)) e b (SZ (Is (ETerm a)) (HitTerm (Is e) de)) kb
+
+{- | Remove a fresh ordinary binder using a constant-size dummy witness of type @a@.
+See Note [Drop fresh term binder with a dummy fixpoint].
+-}
+lowerFreshTerm ::
+    foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (b :: Ty) ->
+    HasKind sig g a KType ->
+    FreshTy Zero b ->
+    RuntimeType sig (ETerm a : g) b ->
+    RuntimeType sig g (lowerTy b)
+lowerFreshTerm sig g a b ka fresh kb =
+    lowerTermResult sig g a b (EFix a (EVar Zero)) fresh (TyFix ka (TyVar EHere)) kb
 
 -- | Construct the kind of an ordinary lambda result.
 lambdaResult ::
@@ -35,7 +62,7 @@ lambdaResult ::
     FreshTy Zero b ->
     RuntimeType sig (ETerm a : g) b ->
     HasKind sig g (TArr (TTm (EMatch Unmatchable)) a (lowerTy b)) KType
-lambdaResult sig g a b ka fresh kb = case lowerTermResult sig g a b (EFix a (EVar Zero)) fresh (TyFix ka (TyVar EHere)) kb of
+lambdaResult sig g a b ka fresh kb = case lowerFreshTerm sig g a b ka fresh kb of
     LiftedResult kr -> KArr (KTm TyMatch Refl) ka kr
     PrimitiveResult -> KArrPrim (KTm TyMatch Refl) ka
 

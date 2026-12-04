@@ -228,22 +228,49 @@ data Insert c en g g' where
     InsZ :: Insert Zero en g (en : g)
     InsS :: Insert c en g g' -> Insert (Succ c) en (b : g) (shiftEntry c b : g')
 
--- | A lookup moves past an inserted entry.
+{- Note [Single-pass weakening and relevance lookups]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'lookupWk' and 'lookupRel' previously called 'entryAt' at each 'EThere' step,
+shifting the target entry O(c * k) or O(k^2) times. 'lookupWkWith' and
+'lookupRelWith' return the retained entry alongside the resulting lookup so
+each step shifts once. 'lookupWk' keeps an O(1) fast path at 'InsZ'.
+-}
+
+-- | A weakened lookup paired with its retained original entry.
+type LookupWkWith :: Nat -> List Entry -> Nat -> Entry -> Type
+data LookupWkWith c g' x e where
+    LookupWkWith :: Is e -> LookupEntry g' (shiftVar c x) (shiftEntry c e) -> LookupWkWith c g' x e
+
+-- | Move a lookup past an inserted entry in one traversal.
+lookupWkWith ::
+    forall c en g' x e.
+    foreach (g :: List Entry) ->
+    Insert c en g g' ->
+    LookupEntry g x e ->
+    LookupWkWith c g' x e
+lookupWkWith g ins l = case ins of
+    InsZ -> case entryAt g l of
+        Is e0 -> LookupWkWith (Is e0) (EThere l)
+    InsS (ins' :: Insert c0 en g0 g0') -> case g of
+        b : g1 -> case l of
+            EHere -> case shiftShiftEntry (LEZero :: LE Zero c0) b of
+                Refl -> LookupWkWith (Is (shiftEntry Zero b)) EHere
+            EThere l' -> case lookupWkWith g1 ins' l' of
+                LookupWkWith (Is e0) l'' -> case shiftShiftEntry (LEZero :: LE Zero c0) e0 of
+                    Refl -> LookupWkWith (Is (shiftEntry Zero e0)) (EThere l'')
+
+{- | A lookup moves past an inserted entry.
+See Note [Single-pass weakening and relevance lookups].
+-}
 lookupWk ::
     forall c en g' x e.
     foreach (g :: List Entry) ->
     Insert c en g g' ->
     LookupEntry g x e ->
     LookupEntry g' (shiftVar c x) (shiftEntry c e)
-lookupWk g ins l = case ins of
-    InsZ -> EThere l
-    InsS (ins' :: Insert c0 en g0 g0') -> case g of
-        b : g1 -> case l of
-            EHere -> case shiftShiftEntry (LEZero :: LE Zero c0) b of
-                Refl -> EHere
-            EThere l' -> case entryAt g1 l' of
-                Is e0 -> case shiftShiftEntry (LEZero :: LE Zero c0) e0 of
-                    Refl -> EThere (lookupWk g1 ins' l')
+lookupWk _ InsZ l = EThere l
+lookupWk g ins@(InsS _) l = case lookupWkWith g ins l of
+    LookupWkWith _ l' -> l'
 
 -- | 'relEntry' commutes with a shift. See Note [Relevance in types] in "DHCore.Dep.Typing".
 relShiftEntry :: forall (c :: Nat). foreach (en :: Entry) -> relEntry (shiftEntry c en) :~: shiftEntry c (relEntry en)
@@ -269,14 +296,26 @@ relSubstEntry _ _ (ECoer _ _) = Refl
 relSubstEntry _ _ (ECoerR _ _) = Refl
 relSubstEntry _ _ (ETypeR _) = Refl
 
--- | A lookup in @Rel(Γ)@ finds the relevant form of the entry.
+-- | A relevance lookup paired with its retained original entry.
+type LookupRelWith :: List Entry -> Nat -> Entry -> Type
+data LookupRelWith g x en where
+    LookupRelWith :: Is en -> LookupEntry (relCtx g) x (relEntry en) -> LookupRelWith g x en
+
+-- | Move a lookup into @Rel(Γ)@ in one traversal.
+lookupRelWith :: foreach (g :: List Entry) -> LookupEntry g x en -> LookupRelWith g x en
+lookupRelWith (b : _) EHere = case relShiftEntry @Zero b of
+    Refl -> LookupRelWith (Is (shiftEntry Zero b)) EHere
+lookupRelWith (_ : g) (EThere l) = case lookupRelWith g l of
+    LookupRelWith (Is en) l' -> case relShiftEntry @Zero en of
+        Refl -> LookupRelWith (Is (shiftEntry Zero en)) (EThere l')
+lookupRelWith [] l = case l of {}
+
+{- | A lookup in @Rel(Γ)@ finds the relevant form of the entry.
+See Note [Single-pass weakening and relevance lookups].
+-}
 lookupRel :: foreach (g :: List Entry) -> LookupEntry g x en -> LookupEntry (relCtx g) x (relEntry en)
-lookupRel (b : _) EHere = case relShiftEntry @Zero b of
-    Refl -> EHere
-lookupRel (_ : g) (EThere l) = case entryAt g l of
-    Is en -> case relShiftEntry @Zero en of
-        Refl -> EThere (lookupRel g l)
-lookupRel [] l = case l of {}
+lookupRel g l = case lookupRelWith g l of
+    LookupRelWith _ l' -> l'
 
 -- | An insertion in @Rel(Γ)@ inserts the relevant form of the entry.
 insertRel :: forall c en g'. foreach (g :: List Entry) -> Insert c en g g' -> Insert c (relEntry en) (relCtx g) (relCtx g')

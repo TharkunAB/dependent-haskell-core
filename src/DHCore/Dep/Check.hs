@@ -51,7 +51,7 @@ import DHCore.Dep.Check.DeclarationOrder (DeclarationRequest (..), Resolver (..)
 import DHCore.Dep.Check.Slots (CoArgChecks (..), TermChecks (..), TypeChecks (..), checkSlots)
 import DHCore.Dep.Check.KnownSchemes (Candidate (..), Generic (..), KnownScheme (..), Use, Uses (..), candidates, findScheme, lookupScheme, nominalUses, reprUses, projectedUse, resolveUse)
 import DHCore.Dep.Check.FieldKinds (nomProjection, repProjection)
-import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, arrCodomain, fromField, rightField, functionKind, instKind, kindFromEntry, localEnd, projectPromoted, nominalEnd, repEnd)
+import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, arrCodomain, fromField, rightField, functionKind, instKind, kindFromEntry, localEnd, projectSpine, projectPromoted, nominalEnd, repEnd)
 import DHCore.Dep.Context (Insert (InsZ), coEnds, coEndsArgs, rcoEnds, kindOfD, typeOfD, tConSpineConApp, tConSpineSound)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, typedCanon, unreflectTyping)
 import DHCore.Dep.ContextRelevance (relWfCtx)
@@ -361,8 +361,10 @@ nominalKind sig cr g wg co t dc side = case co of
                     Just k -> Just k
                     Nothing -> canonical sig lookupEntry g t
     scopedNth :: foreach (i :: Nat) (child :: I.Co (LocalScope g)) -> CoHas sig g (CoNth i (I.forgetCo child)) a b -> End a b t -> Maybe (SynthKind sig g t)
-    scopedNth i child (CNthCon d _ _ _ _) LeftEnd = selectedSource sig cr g wg i child t d LeftEnd
-    scopedNth i child (CNthCon d _ _ _ _) RightEnd = selectedSource sig cr g wg i child t d RightEnd
+    scopedNth i child (CNthCon d le _ l _) LeftEnd = case coEnds sig g (I.forgetCo child) d of
+        Is2 u _ -> selectedSource sig cr g wg i child t d LeftEnd <|> projectSpine sig lookupEntry g u le l (nominalKind sig cr g wg child u d LeftEnd)
+    scopedNth i child (CNthCon d _ re _ l) RightEnd = case coEnds sig g (I.forgetCo child) d of
+        Is2 _ u -> selectedSource sig cr g wg i child t d RightEnd <|> projectSpine sig lookupEntry g u re l (nominalKind sig cr g wg child u d RightEnd)
     scopedNth i child (CNthPro d l _) LeftEnd = case coEnds sig g (I.forgetCo child) d of
         Is2 u@(TPro _ _ _ fs) _ -> selectedSource sig cr g wg i child t d LeftEnd <|> projectPromoted sig lookupEntry g fs l (nominalKind sig cr g wg child u d LeftEnd)
     scopedNth i child (CNthPro d _ l) RightEnd = case coEnds sig g (I.forgetCo child) d of
@@ -1560,9 +1562,9 @@ synthScoped sig _ g wg (I.EVar x) =
     case lookupFinite g x of
         FoundEntry en l ->
             case en of
-                ETerm a -> case lookupEntryWf sig g wg l of TermEntry kr -> Just (TypedSynth a (TyVar l) kr)
-                ERet a -> case lookupEntryWf sig g wg l of RetEntry kr -> Just (TypedSynth a (TyVarR l) kr)
-                ETypeR a -> case lookupEntryWf sig g wg l of RelevantEntry kr -> Just (TypedSynth a (TyVarTR l) kr)
+                ETerm a -> Just (TypedSynth a (TyVar l) (lookupTermRuntime sig g wg l))
+                ERet a -> Just (TypedSynth a (TyVarR l) (lookupRetRuntime sig g wg l))
+                ETypeR a -> Just (TypedSynth a (TyVarTR l) (lookupRelRuntime sig g wg l))
                 EType _ -> Nothing
                 ECoer _ _ -> Nothing
                 ECoerR _ _ -> Nothing
@@ -1770,7 +1772,7 @@ synthScoped sig cr g wg (I.ELet a e b) =
     bindMaybeDep2 (checkFiniteKind sig cr g wg a KType) (checkFinite sig cr g wg e (I.forgetTy a)) $ \ka de ->
         synthScoped sig cr (ETerm (I.forgetTy a) : g) (ExtendCtx (TermEntry (LiftedResult ka)) wg) b >>=? \(TypedSynth r db kr) ->
             freshDecTy Zero r >>=? \fr ->
-                Just (TypedSynth (lowerTy r) (TyLet ka de db fr) (lowerTermResult sig g (I.forgetTy a) r (I.forgetE e) fr de kr))
+                Just (TypedSynth (lowerTy r) (TyLet ka de db fr) (lowerFreshTerm sig g (I.forgetTy a) r ka fr kr))
 synthScoped sig cr g wg (I.EFix a e) =
     checkFiniteKind sig cr g wg a KType >>=? \ka ->
         checkFinite sig cr (ETerm (I.forgetTy a) : g) (ExtendCtx (TermEntry (LiftedResult ka)) wg) e (shiftTy Zero (I.forgetTy a)) >>=? \de ->

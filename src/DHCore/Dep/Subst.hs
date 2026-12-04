@@ -230,8 +230,49 @@ under ::
         (shiftEntry Zero h)
 under sig c g' sub = SS (Is c) (hitWk sig g' (hitOf sub)) sub
 
+{- Note [Single-pass substitution lookup]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'lookupSubst' previously called 'entryAt' at each 'SS' / 'EThere' step, which
+shifted the target entry O(c * k) times when looking up a variable at depth k
+under c binders. 'lookupSubstWith' returns the retained entry alongside the
+'LookupSub' derivation so each step shifts once (O(k)).
+-}
+
+-- | A substitution lookup paired with the retained target entry.
+type LookupSubWith :: Nat -> Repl -> Entry -> List Entry -> Nat -> Entry -> Type
+data LookupSubWith c s h g' x en where
+    LookupSubWith :: Is en -> LookupSub c s h g' x en -> LookupSubWith c s h g' x en
+
+-- | Perform a lookup under a substitution in one traversal.
+lookupSubstWith ::
+    forall sig c g' k0 e0 h x en.
+    foreach (g :: List Entry) ->
+    SubstAt sig c g g' k0 e0 h ->
+    LookupEntry g x en ->
+    LookupSubWith c (cohEvidence k0 e0) h g' x en
+lookupSubstWith g sub l = case sub of
+    SZ (Is h) hit -> case hitKE hit of
+        IsKE k e -> case l of
+            EHere -> case substShiftEntry Zero (cohEvidence k e) h of
+                Refl -> LookupSubWith (Is (shiftEntry Zero h)) (LSHit Refl)
+            EThere l' -> case g of
+                _ : g0 -> case entryAt g0 l' of
+                    Is en0 -> case substShiftEntry Zero (cohEvidence k e) en0 of
+                        Refl -> LookupSubWith (Is (shiftEntry Zero en0)) (LSMiss ThZ l')
+    SS (Is c0) _ sub' -> case hitKE (hitOf sub') of
+        IsKE k e -> case shiftCohEvidence Zero k e of
+            Refl -> case g of
+                b : g0 -> case l of
+                    EHere -> case shiftSubstEntry Zero c0 LEZero (cohEvidence k e) b of
+                        Refl -> LookupSubWith (Is (shiftEntry Zero b)) (LSMiss ThS0 EHere)
+                    EThere l' -> case lookupSubstWith g0 sub' l' of
+                        LookupSubWith (Is en0) res -> case shiftSubstEntry Zero c0 LEZero (cohEvidence k e) en0 of
+                            Refl -> LookupSubWith (Is (shiftEntry Zero en0)) $ case res of
+                                LSMiss th l'' -> LSMiss (ThSS th) (EThere l'')
+                                LSHit Refl -> LSHit Refl
+
 {- | A lookup in the context of a substitution. See Note [Substitution
-derivations].
+derivations] and Note [Single-pass substitution lookup].
 -}
 lookupSubst ::
     forall sig c g' k0 e0 h x en.
@@ -239,26 +280,8 @@ lookupSubst ::
     SubstAt sig c g g' k0 e0 h ->
     LookupEntry g x en ->
     LookupSub c (cohEvidence k0 e0) h g' x en
-lookupSubst g sub l = case sub of
-    SZ (Is h) hit -> case hitKE hit of
-        IsKE k e -> case l of
-            EHere -> case substShiftEntry Zero (cohEvidence k e) h of
-                Refl -> LSHit Refl
-            EThere l' -> case g of
-                _ : g0 -> case entryAt g0 l' of
-                    Is en0 -> case substShiftEntry Zero (cohEvidence k e) en0 of
-                        Refl -> LSMiss ThZ l'
-    SS (Is c0) _ sub' -> case hitKE (hitOf sub') of
-        IsKE k e -> case shiftCohEvidence Zero k e of
-            Refl -> case g of
-                b : g0 -> case l of
-                    EHere -> case shiftSubstEntry Zero c0 LEZero (cohEvidence k e) b of
-                        Refl -> LSMiss ThS0 EHere
-                    EThere l' -> case entryAt g0 l' of
-                        Is en0 -> case shiftSubstEntry Zero c0 LEZero (cohEvidence k e) en0 of
-                            Refl -> case lookupSubst g0 sub' l' of
-                                LSMiss th l'' -> LSMiss (ThSS th) (EThere l'')
-                                LSHit Refl -> LSHit Refl
+lookupSubst g sub l = case lookupSubstWith g sub l of
+    LookupSubWith _ res -> res
 
 -- | A lookup moves into a list of types under a substitution.
 lookupSubstTy :: forall (c :: Nat) (s :: Repl) ts k t. Lookup ts k t -> Lookup (substTys c s ts) k (substTy c s t)
