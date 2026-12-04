@@ -22,11 +22,7 @@ and check real compiled modules against that kernel.
 
 ## Active and near-term goals
 
-- **Slice 8d — General lazy existential opening:** Complete the arbitrary
-  consumer transition in `DHCore.Dep.ScopedSelector` (including strict fields
-  preceded by silent casts, packages defined under older lexical frames,
-  cast-headed consumers, both erasure simulations, and silent-step descent),
-  then enable general opening in the importer.
+- **Slice 8d — General lazy existential opening:** `DHCore.Dep.ScopedSelector.{Focus,Release,Descent,Transition}` now cover all 17 evaluation contexts (including cast-headed consumers, retained matches, strict fields preceded by silent casts, and nonlinear siblings), arbitrary-depth frame release (`releaseAt`/`releaseClosed`), lexicographic silent descent (`PopAt`), and accessibility-guided transition/drainage (`stepSingleFrame`, `stepFocusCursor`, `drainOutermost`). What remains is general open `BodyStep` reflection under unresolved frames, multi-frame cursor stepping for non-outermost packages, and enabling general opening in `DHCore.DepImport`.
 - **Slice 9 — Broader GHC Core coverage:** Extend the kernel and importer to
   cover the remaining GHC Core forms recorded in `PLAN.md` (9a representational
   evidence, 9b heterogeneous equality and kind coercions, 9c broader open/closed

@@ -5,14 +5,15 @@
 Use compiler `c2d60c0dc5` (`hiVersion 85`, same interface ABI as `d70a2b528a`;
 fixes unconditional pre/post-inlining of live table-owning `Id`s in
 `RetainedCore` at `-O2`, which previously triggered Core Lint on
-un-parameterized `test/DepEnv.hs`). The kernel has 4,559/4,559 standalone
-kernel values certified total across 110 modules (including `DHCore.Dep.Env`).
-This includes 2,907 source-named values and 1,652 generated values. The
+un-parameterized `test/DepEnv.hs`). The kernel has 4,744/4,744 standalone
+kernel values certified total across 113 modules (including `DHCore.Dep.Env`
+and the new `DHCore.Dep.ScopedSelector.{Release,Focus,Transition}` modules).
+This includes 2,982 source-named values and 1,762 generated values. The
 reporter lists 74 dictionaries separately and found no unknown, partial or
-assumed verdicts. The clean audit took 56.22 seconds at `-j8`.
+assumed verdicts.
 
-The full gate (`scripts/check.sh full`) passes cleanly in 5m 44s total:
-757/757 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
+The full gate (`scripts/check.sh full`) passes cleanly:
+762/762 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
 `CompileTime.hs` and `FamilySelect.hs`, all `-O0`/`-O1`/`-O2` examples,
 decoupled `.ohs` export (`dhcore-export`) and GHC-free verification
 (`dhcore-check`, including tamper rejection and transparent `CheckedEnv`
@@ -55,17 +56,20 @@ a suspended private field. The checked pieces are in `DHCore.Dep.ScopedSelector`
 | `Nesting`, `Closing` | Opening a returned package preserves typing and exact runtime erasure. Closing any finite stack preserves values and existing runtime steps. |
 | `Demand`, `Occurrence`, `Origin` | Each step of a closed body either comes from an open step or identifies the first demanded field. That field has a typed source occurrence and an original package in a strictly shorter stack. |
 | `Observation`, `Cursor` | A closed package whose erasure is a value reaches a genuine bare or cast package. An authenticated cursor advances just one field through an application head, a matchability scrutinee, or a package payload. |
-| `Principal`, `Descent` | Specified beta steps, constructor matches and visible package openings preserve the frame stack and determine the runtime target. Checked exits, authentic releases and silent local steps have a well-founded measure. |
+| `Focus` | First-order `Context` and `FocusCursor` bridge `Occurrence.Active` across **all 17 evaluation contexts** (including `ECast`/`ECastR` cast-headed consumers, `ECaseR` via `CoStep`, and strict constructor fields preceded by silent casts via `stripLitCasts` and `FieldDropsCast`), keeping inactive nonlinear siblings at `orig` and releasing via typed step lifting with `ParNom` preservation (`133/133` total). |
+| `Release` | `composeAt`, `OpenAt`, `Removed`, `releaseAt`, and `releaseClosed` release any authenticated package at arbitrary depth `FieldFrame` beneath inner frames, preserving typing and exact `closeFrames` runtime erasure (`25/25` total). |
+| `Principal`, `Descent` | Specified beta steps, constructor matches and visible package openings preserve the frame stack and determine the runtime target. Checked exits, arbitrary-depth releases (`PopAt` / `releaseFrame`), and silent local steps have a lexicographic well-founded measure `(stackLen, headCastWeight)` (`16/16` total). |
+| `Transition` | `stepSingleFrame`, `stepFocusCursor`, `stepNestedOutermost`, and `drainOutermost` connect `Demand.first`, `Occurrence.active`, `Origin.origin`, `Observation.observeHead`, `Focus`, `Release`, `Descent.accessible`, and `EraseThm.reflectStep` into verified single-frame, 17-context cursor, and accessibility-guided nested release transitions (`15/15` total; 5 runtime/compile-time tests in `test/DepLexicalFocus.hs`). |
 
-To finish, connect the exhaustive occurrence witness to a typed transition
-for **every** evaluation context, including a strict field preceded by a
-silent cast. Resolve a package defined under older frames. Handle cast-headed
-consumers and prove both simulations for the resulting evaluator, including
-the measure for silent transitions. Then enable general opening in the
-ordinary importer and check the actual `GHC.Exists` clients at both
-optimization levels. Keep `NativeExistsInferredResult.fromList` outside
-until its recursive private witness is preserved on neutral and diverging
-tails. Its retained-length replacement has an incompatible nominal image.
+To finish Slice 8d, generalize open `BodyStep` reflection under unresolved
+frames beyond `Principal` (covering arbitrary open-context steps), add
+multi-frame cursor stepping for non-outermost packages (`parents` non-empty)
+so full multi-frame converse erasure closes end-to-end, and then enable
+general opening in the ordinary importer and check the actual `GHC.Exists`
+clients at both optimization levels. Keep `NativeExistsInferredResult.fromList`
+outside until its recursive private witness is preserved on neutral and
+diverging tails. Its retained-length replacement has an incompatible nominal
+image.
 
 ### Slice 8f: finite scopes and self-import
 

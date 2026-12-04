@@ -9,7 +9,7 @@ Because GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeC
 ## Highlights
 
 * **Machine-checked type safety and erasure:** `DHCore.Dep.*` proves progress, preservation, closed coercion consistency (`DHCore.Dep.Complete`), forward and converse type-erasure simulation (`DHCore.Dep.EraseThm`), and closed module-environment soundness (`DHCore.Dep.Env.closeCheckedDefs`).
-* **100% compiler-checked kernel totality:** `python3 scripts/check-totality.py` certifies all **4,559 / 4,559** standalone values across **110** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with zero `unknown`, `partial`, or `assumed` entries.
+* **100% compiler-checked kernel totality:** `python3 scripts/check-totality.py` certifies all **4,744 / 4,744** standalone values across **113** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with zero `unknown`, `partial`, or `assumed` entries.
 * **Decoupled `.ohs` verification without GHC:** `dhcore-export` translates simplified Dependent Core into hash-consed binary `.ohs` files (analogous to Lean's `.olean` artifacts). `dhcore-check` verifies `.ohs` files, builds kernel `CheckedEnv` values storing verified types and bodies, and runs negative mutation tests without linking `-package ghc`. On `-O2` `DHCore.Dep.Indexed.Context`, `Context.ohs` is `904 KB`, export takes `5.89s`, and GHC-free checking takes `11.99s` at `511 MiB` peak RSS.
 * **Real-world self-hosting:** `scripts/import-selfhost.sh` passes **107 / 107** runs across **81** distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules), checking **2,058** bindings with **0** failures and rejecting **1,736** injected mutations.
 * **Compile-time kernel execution:** `DHCore.Dep.Force.accepts` runs the checker inside GHC's type checker (`accepts sig e :~: True`) with negative compile-time controls.
@@ -57,7 +57,7 @@ scripts/check.sh full
 # Fast -O0 iteration suite
 scripts/check.sh fast
 
-# Certify 100% totality across all 110 kernel modules
+# Certify 100% totality across all 113 kernel modules
 python3 scripts/check-totality.py
 
 # Check a single Dependent Haskell module with mutation controls
@@ -116,7 +116,7 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
    * *Normalization to consistency:* prove Normalization by Evaluation (or a semantic logical-relations model) for the logical fragment so progress and canonical forms yield uninhabitedness of `Void`, within Gödel's second incompleteness bound on metatheory universe strength.
 
 2. **Trusted Computing Base (TCB) boundaries.**
-   * *Host compiler and totality checker:* Haskell is lazy and partial, so a derivation is evidence only as a total value. GHC's totality checker certifies all 4,559/4,559 standalone kernel values as `total` and tests force returned derivations (`DHCore.Dep.Force`), but trust still rests on Dependent GHC's type checker, totality checker, and runtime evaluation.
+   * *Host compiler and totality checker:* Haskell is lazy and partial, so a derivation is evidence only as a total value. GHC's totality checker certifies all 4,744/4,744 standalone kernel values as `total` and tests force returned derivations (`DHCore.Dep.Force`), but trust still rests on Dependent GHC's type checker, totality checker, and runtime evaluation.
    * *Untrusted importer (`dhcore-export` / `DHCore.DepImport`):* translation from GHC Core to `.ohs` is outside the kernel TCB. A translation bug cannot make `dhcore-check` accept an ill-typed `.ohs` term, but equivalence between GHC Core and the emitted `.ohs` IR is not yet mechanically proved.
    * *Signature well-formedness:* `HasType` assumes `WfSig sig`; every checker entry point validates `WfSig sig` first (Note `[Well-formed signatures]` in `DHCore.Typing`).
 
@@ -131,7 +131,7 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
    `dhcore-export` and `dhcore-check` currently operate one module at a time, translating imported definitions from GHC interfaces. Incremental cross-module `.ohs` linking (loading upstream `.checked.ohs` environments directly into `CheckedEnv`) is planned in [GOALS.md](GOALS.md).
 
 5. **Remaining Core coverage and operational semantics.**
-   * General lazy existential opening (Slice 8d, e.g. cast-headed consumers and arbitrary lexical frames) and remaining GHC Core forms (Slice 9: broader representational evidence, heterogeneous kind coercions, broader open/closed families, scoped dictionary selectors, and broader unboxed/primitive and `IO` contracts) remain open in [PLAN.md](PLAN.md).
+   * Remaining parts of general lazy existential opening (Slice 8d: open `BodyStep` reflection under unresolved frames, multi-frame cursor stepping for non-outermost packages, and importer enablement) and remaining GHC Core forms (Slice 9: broader representational evidence, heterogeneous kind coercions, broader open/closed families, scoped dictionary selectors, and broader unboxed/primitive and `IO` contracts) remain open in [PLAN.md](PLAN.md).
    * `DHCore.Dep.Step` models call-by-name reduction rather than GHC's call-by-need heap semantics with observable sharing, `seq`, and asynchronous exceptions.
 
 ## Academic foundations and prior art

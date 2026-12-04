@@ -1012,15 +1012,27 @@ two incremental slices:
     body. `Occurrence` and `Origin` recover that field's typed occurrence
     and original package. `Observation` recovers the authentic witness
     for a closed, runtime-ready package. `Cursor` handles application
-    heads, matchability scrutinees and package payloads. `Principal`
-    covers exposed beta, constructor and returned-package observations.
-    `Descent` bounds silent local steps, exits and authenticated releases.
-  * **Remaining acceptance gate.** Connect these results into one typed
-    evaluator for all evaluation contexts. Account for silent work in
-    preceding strict fields, cast-headed consumers, packages defined under
-    older frames, and nonlinear field uses. Prove progress and both
-    erasure simulations for the same configurations, then check authentic
-    native source correspondence before admitting general `withExists`,
+    heads, matchability scrutinees and package payloads. `Focus` bridges
+    `Occurrence.Active` across all 17 source evaluation contexts (including
+    `ECast`/`ECastR` cast-headed consumers, `ECaseR` via `CoStep`, and
+    strict constructor fields preceded by silent casts via `stripLitCasts`
+    and `FieldDropsCast`), keeping inactive nonlinear siblings untouched
+    and releasing via typed step lifting with `ParNom` preservation.
+    `Release` substitutes any authenticated package at arbitrary depth
+    `FieldFrame` beneath inner frames while preserving exact `closeFrames`
+    erasure. `Principal` covers exposed beta, constructor and
+    returned-package observations. `Descent` bounds silent local steps,
+    exits, and arbitrary-depth releases (`Pop` and `PopAt`) by
+    lexicographic `(stackLen, headCastWeight)` accessibility. `Transition`
+    connects these pieces into `stepSingleFrame`, `stepFocusCursor`
+    (full forward and converse simulation for any active 17-context
+    focus), `stepNestedOutermost`, and accessibility-guided
+    `drainOutermost` (exercised in `test/DepLexicalFocus.hs`).
+  * **Remaining acceptance gate.** Generalize open `BodyStep` reflection
+    under unresolved frames beyond `Principal`, add multi-frame cursor
+    stepping for packages with non-empty `parents`, prove full multi-frame
+    progress and converse simulation, and then check authentic native
+    source correspondence before admitting general `withExists`,
     `mapExists`, `uncurryExists` or transformed `fromList`.
   * A let-bound callback can expose the same payload case. Check that
     its free variables still refer to the bindings at its definition.
