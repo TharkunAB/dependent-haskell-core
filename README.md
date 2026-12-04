@@ -9,7 +9,7 @@ Because GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeC
 ## Highlights
 
 * **Machine-checked type safety, erasure, lazy existentials, and call-by-need soundness:** `DHCore.Dep.*` proves progress, preservation, closed and coercion-free open coercion consistency (`DHCore.Dep.Complete`), forward and converse type-erasure simulation (`DHCore.Dep.EraseThm`), complete multi-frame lazy existential progress and converse erasure across all 17 evaluation contexts (`DHCore.Dep.ScopedSelector.{OpenReflect,MultiFocus,Transition}`), call-by-need soundness and unconditional progress over shared `RLet` bindings (`DHCore.Dep.EraseThm.CallByNeed`), and closed module-environment soundness (`DHCore.Dep.Env.closeCheckedDefs`).
-* **100% compiler-checked kernel totality:** `python3 scripts/check-totality.py` certifies all **5,121 / 5,121** standalone values across **116** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with zero `unknown`, `partial`, or `assumed` entries.
+* **100% compiler-checked kernel totality:** `runhaskell -package-env=- scripts/check-totality.hs` (or `./scripts/check-totality.hs`) certifies all **5,121 / 5,121** standalone values across **116** kernel modules (`DHCore.*` and `DHCore.Dep.*`) as `total` under GHC's totality checker, with zero `unknown`, `partial`, or `assumed` entries.
 * **Decoupled single- and multi-module `.ohs` verification without GHC:** `dhcore-export` translates simplified Dependent Core into hash-consed binary `.ohs` v1 files (analogous to Lean's `.olean` artifacts), supporting `--dep UPSTREAM.ohs` to link across modules using `.ohs` directly. `dhcore-check` verifies single- and multi-module `.ohs` closures, builds kernel `CheckedEnv` values storing verified types and bodies, and runs negative mutation tests without linking `-package ghc`. On `-O2` `DHCore.Dep.Indexed.Context`, `Context.ohs` is `904 KB`, export takes `5.89s`, and GHC-free checking takes `11.99s` at `511 MiB` peak RSS.
 * **GHC-free execution via MicroHs combinators and Barker's Iota calculus:** `dhcore-comb` (`importer/DepComb.hs`) compiles independently verified `.ohs` closures (single- or multi-module) to Lennart Augustsson's standard MicroHs combinator set (`.comb` `v8.4` compatible with `eval.c`, plus structured JSON) and down to Chris Barker's single-combinator Iota calculus (`ι = λf. f S K`) with a minimal 1-rule evaluator, removing GHC's backend and RTS from the execution trust layer.
 * **Real-world self-hosting:** `scripts/import-selfhost.sh` passes **107 / 107** runs across **81** distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules), checking **2,058** bindings with **0** failures and rejecting **1,736** injected mutations.
@@ -60,7 +60,7 @@ scripts/check.sh full
 scripts/check.sh fast
 
 # Certify 100% totality across all 116 kernel modules
-python3 scripts/check-totality.py
+./scripts/check-totality.hs
 
 # Check a single Dependent Haskell module with mutation controls
 scripts/import-dep.sh importer/examples/DepTag.hs 0 1

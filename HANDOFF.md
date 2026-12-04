@@ -137,7 +137,7 @@ mutations were rejected. Re-run the totality audit and full gate with
 the same fork compiler:
 
 ```sh
-python3 scripts/check-totality.py
+./scripts/check-totality.hs
 scripts/check.sh full
 scripts/import-dep.sh importer/examples/DepExistsBoolCallback.hs 0 2
 ```
@@ -173,7 +173,7 @@ The complete interface audit certified 4,294/4,294 standalone values in
 100 kernel modules. It includes all 2,766 source-named values and 1,528
 compiler-generated values. It lists 74 dictionary entries separately.
 There are zero unknown, partial or assumed verdicts. Reproduce the report
-with `python3 scripts/check-totality.py`. The promoted full self-import
+with `./scripts/check-totality.hs`. The promoted full self-import
 is still required for Slice 8f. Slice 8d has open cases for transformed
 repacking and arbitrary continuations over observable witnesses. Two
 observed `GHC.Exists` cases now pass in `DepExistsBoolCallback.hs` at
@@ -202,7 +202,7 @@ Compiler `9f2fa4406d` checked commit `6cb2120` at both `-O0` and
 complete interface audit covered 91 kernel modules. It classified
 4,009/4,084 declarations as total (98.16%) and 75 as unknown. It found
 zero partial declarations and zero assumptions. The count excludes
-74 dictionary entries. Run `python3 scripts/check-totality.py` for the
+74 dictionary entries. Run `./scripts/check-totality.hs` for the
 per-binding results.
 
 The hidden-type spine case discharged 17 earlier obligations, including
@@ -322,7 +322,7 @@ respectively. Both named-selector readbacks still pass. The three
 declarations in the additional call proof have total verdicts on
 interface version 85. The 88-module totality percentage above predates
 this proof module.
-Run `python3 scripts/check-totality.py` for the per-binding verdicts.
+Run `./scripts/check-totality.hs` for the per-binding verdicts.
 
 ## Verified package transport through a parameterized newtype
 
@@ -457,7 +457,7 @@ in PLAN.md.
 ## How to run
 
 - **Compiler:** use the promoted compiler (`e396308254` for this checkpoint). Select a separate build directory after an incompatible interface-format change.
-- **Totality:** `DHCORE_GHC=<fork ghc> python3 scripts/check-totality.py`. This builds source dependencies with totality metadata. The output directory contains per-module counts and one row per open verdict.
+- **Totality:** `DHCORE_GHC=<fork ghc> ./scripts/check-totality.hs` (or `runhaskell -package-env=- scripts/check-totality.hs`). This builds source dependencies with totality metadata. The output directory contains per-module counts and one row per open verdict.
 - **Fast dev gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh fast`. Shares one `-O0 -dynamic-too` build (`-j4`) across kernel tests, `CompileTime.hs`, both importers (`both` mode compiles each module once for plain + mutate), `-O0` examples, and all 11 negative controls.
 - **Full milestone gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh` (or `scripts/check.sh full`). Adds `-O2 -dcore-lint -dstg-lint` (`-j4`), multi-opt examples, `scripts/import-selfhost.sh` (parallel `-O0`/`-O1` with `both` mode), and the exact `TyVarTrap` `.hi` audit. Run as a queued memory-capped job, and do not edit the tree while it runs.
 - **Importers:** `scripts/import.sh FILE [OPT ...]` (plain kernel) and `scripts/import-dep.sh FILE [OPT ...]` (second kernel).
