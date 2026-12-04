@@ -4,7 +4,7 @@
 module RawScopedMethod (main, numeric) where
 
 import Control.Monad (unless)
-import DHCore.Dep.Check (Checked (..), check, checkClosed, checkRolesOf, wfSig)
+import DHCore.Dep.Check (Checked (..), check, checkClosed, checkedRolesOf, wfSig)
 import DHCore.Dep.Typing (Entry (ETerm))
 import DHCore.DepImport (Binding (..), Imported (..), emptyExtEnv, importBindsFor)
 import Data.List (find, isPrefixOf)
@@ -68,7 +68,7 @@ numeric = do
     let accepted e = case importBindsFor platform emptyExtEnv [Core.NonRec nv ne, Core.NonRec signed e] of
             Right (Imported sg [Binding _ (Right t0) (Right e0), Binding _ (Right t1) (Right e1)]) -> case wfSig sg of
                 Just ws ->
-                    let cr = checkRolesOf sg ws
+                    let cr = checkedRolesOf sg ws
                      in Just (isJust (check sg cr [] e0 t0) && isJust (check sg cr [ETerm t0] e1 t1))
                 Nothing -> Nothing
             _ -> Nothing

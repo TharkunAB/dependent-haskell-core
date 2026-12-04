@@ -3,7 +3,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Instantiate a checked family branch at arguments in an arbitrary context.
-module DHCore.Dep.Check.Declarations (EndKinds (..), familyKinds, newtypeKinds) where
+module DHCore.Dep.Check.Declarations (EndKinds (..), familyKinds, newtypeKinds, instantiateKind) where
 
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Context (Insert (..))
@@ -69,7 +69,7 @@ applyTypes sig g (t : ts) (k : ks) env (TAll _ dom body) want (KArgsCons kt tail
                 Zero
                 (EType dom : g)
                 g
-                (RANom (CoRefl unitBody))
+                (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
                 (unreflect t)
                 body
                 (SZ (Is (EType dom)) (HitType (Is t) kt))

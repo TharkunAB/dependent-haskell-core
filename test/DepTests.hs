@@ -6,12 +6,14 @@ expressions (@tag (double n)@, slice 1b).
 -}
 module DepTests (depTests) where
 
+import DepDeclarationEndpoints (declarationEndpointTests)
+import DepDeclarationPositions (positionFormationChecks)
 import DHCore.Dep.Check (Checked (..), RCoChecked (..), check, checkClosed, checkKind, checkRCoClosed, checkRolesOf, wfSig)
 import DHCore.Dep.Complete (completeR)
 import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.EraseThm (ReflectSteps (..), eraseSteps, eraseTerm, evalRTerm, reflectSteps)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
-import DHCore.Dep.Family.Pattern (FamilyMode (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Force (derivSize, kindSize, rcoSize, rolesOkSize, wfSigSize)
 import DHCore.Dep.Preserve.Package (PackageView (..), transportScoped)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles (..), inferLeastRoles)
@@ -684,6 +686,30 @@ familyIndexTests =
         , SigTest "reject a term-index family result before entering its own cast" [family (TTm cast)] flag Nothing
         , SigTest "reject a nested family index with the wrong nominal cast target" (indexed cast) flag Nothing
         , SigTest "reject a nested family index with the wrong representational cast target" (indexed (ECastR operand (RCoSub ax))) flag Nothing
+        ]
+
+-- | Repeated constructor-headed instantiations need the checked generic identity scheme.
+declarationOrderTests :: [SigTest]
+declarationOrderTests =
+    let familyId = MkFamilyDecl [KType] ClosedEquations [MkFamilyRule [KType] [Capture] (TVar n0)]
+        demand f a = ECast (EFix (TFam f [a]) (EVar n0)) (CoFamily f n0 [a] [a])
+        decls f t tag box =
+            let a = TCon t
+                inner = TApp (TCon tag) (TTm (demand f a))
+                outer = TApp (TCon box) (TTm (demand f inner))
+             in (MkDecl [KTy a] [], MkDecl [KTy inner] [], MkNewDecl [] outer)
+        (oldTag, oldBox, oldNew) = decls n0 n4 n1 n2
+        (lateTag, lateBox, lateNew) = decls n4 n1 n2 n3
+        base = MkDecl [] []
+        good = Just TMatchability
+        flag = EMatch Matchable
+        f = TFam n0 []
+        rhsCo = CoFamily n0 n0 [] []
+        rhs = TApp (TCon n1) (TTm (ECast (EFix f (EVar n0)) (CoSym (CoSym rhsCo))))
+        bad = [MkFamilyDecl [] ClosedEquations [MkFamilyRule [] [] rhs], MkDecl [KTy rhs] []]
+     in [ SigTest "prior generic family checks repeated same-rank instances" [familyId, oldTag, oldBox, oldNew, base] flag good
+        , SigTest "later generic family checks repeated same-rank instances" [lateNew, base, lateTag, lateBox, familyId] flag good
+        , SigTest "reject required self-cast under two symmetries" bad flag Nothing
         ]
 
 sigTests :: [SigTest]
@@ -2507,7 +2533,7 @@ dictionaryTests =
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : scopeTests ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : scopeTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests
@@ -2515,7 +2541,7 @@ depTests = do
     newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
-    sg <- mapM runSigTest (familyIndexTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests)
+    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests)
     rc <- mapM runRCoTest (rcoTests ++ existsRCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests

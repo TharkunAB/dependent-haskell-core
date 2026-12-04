@@ -26,7 +26,7 @@ module Main (main) where
 import Control.Applicative ((<|>))
 import Control.Monad (foldM, unless, when)
 import Control.Monad.IO.Class (liftIO)
-import DHCore.Dep.Check (InferredIn (..), checkRolesOf, synthIn, wfSig)
+import DHCore.Dep.Check (InferredIn (..), checkedRolesOf, synthIn, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as I
@@ -131,7 +131,7 @@ main = do
     ws <- case wfSig sig of
         Just ws | wfSigSize ws > 0 -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure ws
         _ -> putStrLn "importer bug: the kernel rejects the signature" >> exitFailure
-    let cr = checkRolesOf sig ws
+    let cr = checkedRolesOf sig ws
     let synthTy :: BindingContext -> Expr -> Maybe Ty
         synthTy (BindingContext (Is n) ctx) e = case I.elaborateE n n e of
             Just (I.ImageE (Is term) Refl) -> case synthIn sig cr ctx term of

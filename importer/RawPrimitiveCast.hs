@@ -5,7 +5,7 @@ module RawPrimitiveCast (main) where
 
 import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
-import DHCore.Dep.Check (Checked (..), CoSynth (..), checkClosed, checkRolesOf, coSynth, synth, wfSig)
+import DHCore.Dep.Check (Checked (..), CoSynth (..), checkClosed, checkedRolesOf, coSynth, synth, wfSig)
 import DHCore.Dep.Prim (PrimTy (..))
 import DHCore.Dep.Syntax (Co (CoVar), Expr (..), RCo (..), SlotTag (TagPrim), Ty (..))
 import DHCore.Dep.Typing (Entry (ECoer), HasType (TyCastRPrim, TyLam, TyLit), RCoHas (RCRefl))
@@ -121,7 +121,7 @@ checkCasts flags = do
     -- Char# and Word# share a runtime representation. Int# has a different one.
     case wfSig [] of
         Just ws -> do
-            let cr = checkRolesOf [] ws
+            let cr = checkedRolesOf [] ws
                 good = [ECoer (TPrim PWord) (TPrim PChar)]
                 bad = [ECoer (TPrim PInt) (TPrim PChar)]
                 given = CoVar Zero
@@ -132,11 +132,9 @@ checkCasts flags = do
                 _ -> fail "assumedRep: the checker lost a well-kinded local coercion"
             unless (isJust (synth [] cr good (ECast word given)) && isJust (synth [] cr good (ECastR word (RCoSub given)))) $
                 fail "assumedRep: the checker rejected a cast between equal representations"
-            unless
-                ( isNothing (coSynth [] cr bad given)
+            unless (isNothing (coSynth [] cr bad given)
                     && isNothing (synth [] cr bad (ECast intValue given))
-                    && isNothing (synth [] cr bad (ECastR intValue (RCoSub given)))
-                )
-                $ fail "assumedRep: the checker accepted an ill-kinded local coercion"
+                    && isNothing (synth [] cr bad (ECastR intValue (RCoSub given)))) $
+                fail "assumedRep: the checker accepted an ill-kinded local coercion"
         Nothing -> fail "assumedRep: the empty signature is ill formed"
     putStrLn "PASS raw primitive cast, mismatched operand, and representation change"

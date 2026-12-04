@@ -3946,7 +3946,7 @@ trScopedSelector named initial = case Core.collectBinders rhs of
                             Nothing -> failM "named selector: its package argument recurs under an alternative"
                         sig <- currentSig
                         case Kernel.wfSig sig of
-                            Just ws -> case certifySelector (nat 32) sig (Kernel.checkRolesOf sig ws) ctx input orig output packed frame result of
+                            Just ws -> case certifySelector (nat 32) sig (Kernel.checkedRolesOf sig ws) ctx input orig output packed frame result of
                                 Just (Certified (D.Is outer) _ _ _ _ _ _) ->
                                     pure (Just (foldl (flip ELam) (ELet input orig (shiftE Zero outer)) domains))
                                 _ -> failM "scoped selector: the kernel rejects the producer, observer, or finite local trace"

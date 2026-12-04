@@ -1,17 +1,28 @@
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE RankNTypes #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Recover endpoint kinds from coercion evidence in the original typing context.
-module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, Entries, End (..), nominalEnd, repEnd, appKind) where
+module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, Entries, End (..), localEnd, nominalEnd, repEnd, appKind, functionKind, instKind, fromField, rightField, NthOrigin (..), nthOrigin, canonical, funDomain, arrCodomain, indexDomain) where
 
+import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Check.Declarations (EndKinds (..), familyKinds, newtypeKinds)
-import DHCore.Dep.Context (coEnds, kindOfD, rcoEnds)
-import DHCore.Dep.Eq (eqKind)
+import DHCore.Dep.Check.FieldKinds (FieldKind (..), Project, fieldKind, nomProjection, repProjection, rightFieldKind)
+import DHCore.Dep.Check.RetainedKinds (castBodyKind, domainKind, retainedKind)
+import DHCore.Dep.Context (typeOfD, coEnds, funParts, isConSpineVal, kindOfD, rcoEnds, tConSpineSound)
+import DHCore.Dep.Eq (eqKind, eqTy)
+import DHCore.Dep.Fresh (FreshDecision (..), freshDecisionTy)
+import DHCore.Dep.Lemmas (substShiftTy)
+import DHCore.Dep.LocalContext (WfCtx, WfEntry(..), lookupEntryWf)
+import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, unreflectTyping)
 import DHCore.Dep.Prim (primRep (..))
-import DHCore.Dep.Sig (Found (..), lookupAt, typeRetKindDec)
+import DHCore.Dep.Rel (relWkCo, relWkKind)
+import DHCore.Dep.Retained (FunView (..), canonicalRetained, lowerFresh)
+import DHCore.Dep.Sig (Found (..), lookupAt, lookupVal, typeRetKindDec)
 import DHCore.Dep.Subst (Hit (..), SubstAt (..), kindSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -75,7 +86,42 @@ canonical sig _ _ (TCon d) =
         Is True -> Just (SynthKind (substParamsKind [] (declKind (declParams decl))) (KCon ld))
         Is False -> Nothing
 canonical sig entries g (TApp f a) = canonical sig entries g f >>=? \kf -> canonical sig entries g a >>=? appKind a kf
+canonical sig entries g (TArr m a b) =
+    canonical sig entries g m >>=? \km -> case km of
+        SynthKind (KTy TMatchability) flag -> canonical sig entries g a >>=? \ka -> canonical sig entries g b >>=? arrow flag ka
+        _ -> Nothing
+canonical sig entries g (TPi vis a b) =
+    canonicalRetained vis a b >>=? \ok ->
+        canonical sig entries g a >>=? \ka ->
+            canonical sig entries (ERet a : g) b >>=? \kb -> case (ka, kb) of
+                (SynthKind KType da, SynthKind KType db) -> Just (SynthKind KType (KPi ok da db))
+                _ -> Nothing
+canonical sig entries g (TCoArr a b r) =
+    canonical sig entries g a >>=? \(SynthKind k da) ->
+        canonical sig entries g b >>=? \(SynthKind j db) ->
+            eqKind k j >>=? \Refl ->
+                canonical sig entries (ECoer a b : g) r >>=? \case
+                    SynthKind KType dr -> Just (SynthKind KType (KCoArr da db dr))
+                    _ -> Nothing
+canonical sig entries g (TCoArrR a b r) =
+    canonical sig entries g a >>=? \ka ->
+        canonical sig entries g b >>=? \kb ->
+            canonical sig entries (ECoerR a b : g) r >>=? \kr -> case (ka, kb, kr) of
+                (SynthKind KType da, SynthKind KType db, SynthKind KType dr) -> Just (SynthKind KType (KCoArrR da db dr))
+                _ -> Nothing
+canonical sig entries g (TFam f as) = lookupAt sig f >>=? \(Found decl ld) -> case decl of
+    MkFamilyDecl ks _ _ -> canonicalArgs sig entries g as ks [] >>=? \ka -> Just (SynthKind KType (KFamily ld ka))
+    _ -> Nothing
 canonical _ _ _ _ = Nothing
+
+-- | Check a family head's arguments without expanding any equation.
+canonicalArgs :: foreach (sig :: Sig) -> Entries -> foreach (g :: List Entry) (as :: List Ty) (ks :: List Kind) (env :: List Ty) -> Maybe (KArgs sig g as ks env)
+canonicalArgs _ _ _ [] [] _ = Just KArgsNil
+canonicalArgs sig entries g (a : as) (k : ks) env =
+    canonical sig entries g a >>=? \(SynthKind j ka) ->
+        eqKind (substParamsKind env k) j >>=? \Refl ->
+            canonicalArgs sig entries g as ks (a : env) >>=? \rest -> Just (KArgsCons ka rest)
+canonicalArgs _ _ _ _ _ _ = Nothing
 
 allKind :: HasKind sig g mf (KTy TMatchability) -> WfKind sig g k -> SynthKind sig (EType k : g) a -> Maybe (SynthKind sig g (TAll mf k a))
 allKind m wk (SynthKind KType a) = Just (SynthKind KType (KAll m wk a))
@@ -111,8 +157,308 @@ stored sig g t h = case kindOfD sig g t h of Is k -> SynthKind k h
 functionKind :: foreach (sig :: Sig) (g :: List Entry) (f :: Ty) -> SynthKind sig g (TApp f x) -> SynthKind sig g f
 functionKind sig g f (SynthKind _ (KApp hf _ _)) = stored sig g f hf
 
+-- | A typed matchable head already has its own kind, even when the argument lacks one.
+projectFunction :: foreach (sig :: Sig) (g :: List Entry) (f :: Ty) -> MatchHead sig g f -> Maybe (SynthKind sig g (TApp f x)) -> Maybe (SynthKind sig g f)
+projectFunction sig g f (MHTyped hf) _ = Just (stored sig g f hf)
+projectFunction sig g f (MHRigid _) app = functionKind sig g f <$> app
+
 argumentKind :: foreach (sig :: Sig) (g :: List Entry) (x :: Ty) -> SynthKind sig g (TApp f x) -> SynthKind sig g x
 argumentKind sig g x (SynthKind _ (KApp _ hx _)) = stored sig g x hx
+
+funDomain :: FunView t a b -> SynthKind sig g t -> SynthKind sig g a
+funDomain view (SynthKind _ kt) = SynthKind KType (domainKind view kt)
+
+arrCodomain :: foreach (b :: Ty) -> SynthKind sig g (TArr m a b) -> SynthKind sig g b
+arrCodomain b (SynthKind _ hk) = case hk of
+    KArr _ _ kb -> SynthKind KType kb
+    KArrPrim _ _ -> case b of TPrim p -> SynthKind (KUnboxed (primRep p)) KPrim
+
+indexDomain :: foreach (a :: Ty) -> SynthKind sig g (TAll m (KTy a) b) -> SynthKind sig g a
+indexDomain a (SynthKind _ (KAll _ wk _)) = case wk of
+    WfKTy ka -> SynthKind KType ka
+    WfKPrimIndex -> case a of TPrim p -> SynthKind (KUnboxed (primRep p)) KPrim
+
+{- | Substitute the checked binder into the body's kind and its type.
+An independent body can have a kind even if the binder has no inhabitant.
+-}
+instantiateBody ::
+    foreach (sig :: Sig) ->
+    Entries ->
+    foreach (g :: List Entry) (en :: Entry) (b :: Ty) (q :: RArg) (e :: Expr) ->
+    Maybe (Hit sig g q e en) -> Maybe (SynthKind sig (en : g) b) -> Maybe (SynthKind sig g (substTy Zero (cohEvidence q e) b))
+instantiateBody sig entries g en b q e hit known = independent <|> checked
+  where
+    checked =
+        hit >>=? \h ->
+            (known <|> canonical sig entries (en : g) b) >>=? \(SynthKind k kb) ->
+                Just (SynthKind (substKind Zero (cohEvidence q e) k) (kindSubst sig Zero (en : g) g q e b (SZ (Is en) h) kb))
+    independent = case freshDecisionTy Zero b of
+        Mentioned _ -> Nothing
+        ProvenFresh p -> case lowerFresh b p of
+            Refl -> case substShiftTy Zero (cohEvidence q e) (lowerTy b) of
+                Refl -> canonical sig entries g (lowerTy b)
+
+-- | Use the checked kind of a forall body or infer it in its own binder.
+instantiateForall ::
+    foreach (sig :: Sig) ->
+    Entries ->
+    foreach (g :: List Entry) (k :: Kind) (b :: Ty) (t :: Ty) ->
+    Maybe (HasKind sig g t k) -> Maybe (SynthKind sig g (TAll m k b)) -> Maybe (SynthKind sig g (instTy b t))
+instantiateForall sig entries g k b t kt whole =
+    instantiateBody
+        sig
+        entries
+        g
+        (EType k)
+        b
+        (RANom (replCo (termRepl (unreflect t))))
+        (unreflect t)
+        (HitType (Is t) <$> kt)
+        (whole >>=? \(SynthKind _ (KAll _ _ kb)) -> Just (SynthKind KType kb))
+
+-- | An inserted cast must also pass the checker's source representation check.
+castTarget :: Maybe (SynthKind sig g src) -> Maybe (SynthKind sig g dst) -> Maybe (WfKind sig g (KTy dst))
+castTarget src dst =
+    src >>=? \(SynthKind k _) ->
+        dst >>=? \(SynthKind j d) ->
+            eqKind k j >>=? \Refl -> case j of
+                KType -> Just (WfKTy d)
+                KUnboxed _ -> case d of
+                    KPrim -> Just WfKPrimIndex
+                    _ -> Nothing
+                _ -> Nothing
+
+-- | Transport an index in the relevant context, including a primitive index.
+castIndexKind ::
+    foreach (g :: List Entry) (t :: Ty) (c :: RCo) ->
+    HasKind sig g t (KTy a2) ->
+    RCoHas sig g c (TAll m (KTy a) b) (TAll m2 (KTy a2) b2) ->
+    Maybe (WfKind sig g (KTy a)) ->
+    Maybe (HasKind sig g (TTm (ECast (unreflect t) (CoSym (CoAllDom c)))) (KTy a))
+castIndexKind g t c kt d target =
+    let source = unreflectTyping g t kt
+        equality = relWkCo g (CSym (CAllDom d))
+     in target >>=? \case
+            WfKTy ka -> Just (KTm (TyCast source equality (relWkKind g ka)) Refl)
+            WfKPrimIndex -> Just (KTm (TyCastPrim source equality) Refl)
+
+-- | The application cast can target a concrete primitive under a raw local assumption.
+castArgument :: HasType sig g e src -> RCoHas sig g c src dst -> Maybe (SynthKind sig g src) -> Maybe (SynthKind sig g dst) -> Maybe (HasType sig g (ECastR e c) dst)
+castArgument de dc src dst =
+    castTarget src dst >>=? \case
+        WfKTy kd -> Just (TyCastR de dc kd)
+        WfKPrimIndex -> Just (TyCastRPrim de dc)
+
+domainAt :: foreach (sig :: Sig) -> Entries -> foreach (g :: List Entry) (f :: Ty) -> FunView f a b -> Maybe (SynthKind sig g f) -> Maybe (SynthKind sig g a)
+domainAt sig entries g f view whole = case funParts f view of
+    Is2 a _ -> (funDomain view <$> whole) <|> canonical sig entries g a
+
+-- | Ordinary codomains keep their own kind. A retained codomain substitutes the term.
+instantiateFun ::
+    foreach (sig :: Sig) ->
+    Entries ->
+    foreach (g :: List Entry) (f :: Ty) ->
+    FunView f a b ->
+    foreach (e :: Expr) ->
+    Maybe (SynthKind sig g f) -> (Maybe (SynthKind sig g a) -> Maybe (HasType sig g e a)) -> Maybe (SynthKind sig g (instTm b e))
+instantiateFun sig entries g (TArr _ _ b) OrdinaryFun e whole _ = case substShiftTy Zero (termRepl e) b of
+    Refl -> (arrCodomain b <$> whole) <|> canonical sig entries g b
+instantiateFun sig entries g (TPi _ a b) RetainedFun e whole argument =
+    let domain = (funDomain RetainedFun <$> whole) <|> canonical sig entries g a
+        body = whole >>=? \(SynthKind _ (KPi _ _ kb)) -> Just (SynthKind KType kb)
+     in instantiateBody sig entries g (ERet a) b (RANom (replCo (termRepl e))) e (HitRet (Is e) <$> argument domain) body
+
+-- | Instantiate a nominal equality binder with its checked evidence.
+instantiateNomCo ::
+    foreach (sig :: Sig) ->
+    Entries ->
+    foreach (g :: List Entry) (a :: Ty) (z :: Ty) (b :: Ty) (c :: Co) ->
+    CoHas sig g c a z -> Maybe (SynthKind sig g (TCoArr a z b)) -> Maybe (SynthKind sig g (instCo b c))
+instantiateNomCo sig entries g a z b c dc whole =
+    instantiateBody
+        sig
+        entries
+        g
+        (ECoer a z)
+        b
+        (RANom c)
+        (replE (coerRepl c))
+        (Just (HitCoer (Is c) dc))
+        (whole >>=? \(SynthKind _ (KCoArr _ _ kb)) -> Just (SynthKind KType kb))
+
+-- | Instantiate a representational equality binder with its checked evidence.
+instantiateRepCo ::
+    foreach (sig :: Sig) ->
+    Entries ->
+    foreach (g :: List Entry) (a :: Ty) (z :: Ty) (b :: Ty) (c :: RCo) ->
+    RCoHas sig g c a z -> Maybe (SynthKind sig g (TCoArrR a z b)) -> Maybe (SynthKind sig g (instRCo b c))
+instantiateRepCo sig entries g a z b c dc whole =
+    instantiateBody
+        sig
+        entries
+        g
+        (ECoerR a z)
+        b
+        (RARep c)
+        (replE (repRepl c))
+        (Just (HitRep (Is c) dc))
+        (whole >>=? \(SynthKind _ (KCoArrR _ _ kb)) -> Just (SynthKind KType kb))
+
+-- | The input coercion and the demanded side of a constructor argument.
+data NthOrigin sig g t where
+    NthOrigin :: Is c -> CoHas sig g c a b -> End a b t -> NthOrigin sig g t
+
+argOrigin :: foreach (sig :: Sig) (g :: List Entry) (i :: Nat) (cs :: List Co) (want :: Ty) -> CoArgs sig g cs as bs -> End as bs chosen -> Maybe (NthOrigin sig g want)
+argOrigin _ _ _ [] _ CoArgsNil _ = Nothing
+argOrigin sig g Zero (c : _) want (CoArgsCons h _) LeftEnd = case coEnds sig g c h of
+    Is2 a _ -> eqTy a want >>=? \Refl -> Just (NthOrigin (Is c) h LeftEnd)
+argOrigin sig g Zero (c : _) want (CoArgsCons h _) RightEnd = case coEnds sig g c h of
+    Is2 _ b -> eqTy b want >>=? \Refl -> Just (NthOrigin (Is c) h RightEnd)
+argOrigin sig g (Succ i) (_ : cs) want (CoArgsCons _ rest) LeftEnd = argOrigin sig g i cs want rest LeftEnd
+argOrigin sig g (Succ i) (_ : cs) want (CoArgsCons _ rest) RightEnd = argOrigin sig g i cs want rest RightEnd
+
+-- | Preserve the selected raw argument through symmetry and transitivity.
+nthOrigin :: foreach (sig :: Sig) (g :: List Entry) (i :: Nat) (c :: Co) (want :: Ty) -> CoHas sig g c a b -> End a b chosen -> Maybe (NthOrigin sig g want)
+nthOrigin sig g i (CoSym c) want (CSym h) end = nthOrigin sig g i c want h (reverseEnd end)
+nthOrigin sig g i (CoTrans c _) want (CTrans h _) LeftEnd = nthOrigin sig g i c want h LeftEnd
+nthOrigin sig g i (CoTrans _ c) want (CTrans _ h) RightEnd = nthOrigin sig g i c want h RightEnd
+nthOrigin sig g i (CoCon _ cs) want (CCon hs) LeftEnd = argOrigin sig g i cs want hs LeftEnd
+nthOrigin sig g i (CoCon _ cs) want (CCon hs) RightEnd = argOrigin sig g i cs want hs RightEnd
+nthOrigin sig g i (CoPro _ _ _ cs) want (CPro hs) LeftEnd = argOrigin sig g i cs want hs LeftEnd
+nthOrigin sig g i (CoPro _ _ _ cs) want (CPro hs) RightEnd = argOrigin sig g i cs want hs RightEnd
+nthOrigin _ _ _ _ _ _ _ = Nothing
+
+{- Note [The source of a projected coercion]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A projection may demand one argument while a sibling has no kind.
+'nthOrigin' returns the source coercion for the declaration checker.
+'originKind' follows that same path inside the recursive kind extractor.
+Matching the argument list there keeps the recursive call on a visible subterm.
+-}
+
+-- | Follow the source syntax so recursive endpoint demands decrease on a real coercion child.
+originKind :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (i :: Nat) (c :: Co) (want :: Ty) -> CoHas sig g c a b -> End a b chosen -> Maybe (SynthKind sig g want)
+originKind sig entries ws g i (CoSym c) want (CSym h) end = originKind sig entries ws g i c want h (reverseEnd end)
+originKind sig entries ws g i (CoTrans c _) want (CTrans h _) LeftEnd = originKind sig entries ws g i c want h LeftEnd
+originKind sig entries ws g i (CoTrans _ c) want (CTrans _ h) RightEnd = originKind sig entries ws g i c want h RightEnd
+originKind sig entries ws g i (CoCon _ cs) want (CCon hs) LeftEnd = argKindAt sig entries ws g i cs want hs LeftEnd
+originKind sig entries ws g i (CoCon _ cs) want (CCon hs) RightEnd = argKindAt sig entries ws g i cs want hs RightEnd
+originKind sig entries ws g i (CoPro _ _ _ cs) want (CPro hs) LeftEnd = argKindAt sig entries ws g i cs want hs LeftEnd
+originKind sig entries ws g i (CoPro _ _ _ cs) want (CPro hs) RightEnd = argKindAt sig entries ws g i cs want hs RightEnd
+originKind _ _ _ _ _ _ _ _ _ = Nothing
+
+argKindAt :: foreach (sig :: Sig) -> Entries -> Maybe (WfSig sig) -> foreach (g :: List Entry) (i :: Nat) (cs :: List Co) (want :: Ty) -> CoArgs sig g cs as bs -> End as bs chosen -> Maybe (SynthKind sig g want)
+argKindAt _ _ _ _ _ [] _ CoArgsNil _ = Nothing
+argKindAt sig entries ws g Zero (c : _) want (CoArgsCons h _) LeftEnd = case coEnds sig g c h of
+    Is2 a _ -> eqTy a want >>=? \Refl -> nominalEnd sig entries ws g c h LeftEnd
+argKindAt sig entries ws g Zero (c : _) want (CoArgsCons h _) RightEnd = case coEnds sig g c h of
+    Is2 _ b -> eqTy b want >>=? \Refl -> nominalEnd sig entries ws g c h RightEnd
+argKindAt sig entries ws g (Succ i) (_ : cs) want (CoArgsCons _ hs) LeftEnd = argKindAt sig entries ws g i cs want hs LeftEnd
+argKindAt sig entries ws g (Succ i) (_ : cs) want (CoArgsCons _ hs) RightEnd = argKindAt sig entries ws g i cs want hs RightEnd
+
+{- | Instantiate a declared slot against the requested datatype's arguments.
+The prefix evidence describes the supplied fields before any cast pushes.
+-}
+fromField ::
+    foreach (sig :: Sig) (g :: List Entry) (src :: Ty) (u :: Ty) (xs :: List Ty) (es :: List Expr) (want :: Ty) ->
+    WfSig sig ->
+    tConSpine src :~: IsConSpine d ts1 ->
+    tConSpine u :~: IsConSpine d ts ->
+    Lookup sig d (MkDecl ks cs) ->
+    Lookup cs j (MkCon slots) ->
+    SlotAt slots k f r ->
+    SlotsOk sig g slots xs rs es (revTys ts1) ->
+    Maybe (SynthKind sig g u) ->
+    Maybe (SynthKind sig g want)
+fromField sig g src u xs es want ws left side ld lc sa ok wrapped = case isConSpineVal (tConSpine src) left of
+    Is2 _ ts1 -> case isConSpineVal (tConSpine u) side of
+        Is2 _ ts -> case lookupVal sig ld of
+            Is (MkDecl ks _) ->
+                wrapped >>=? \case
+                    SynthKind KType hk -> fieldKind sig g ts (revTys ts1) xs es want ws ld lc sa (kindToKArgs u Refl (Is ks) ld hk side) ok >>=? \(FieldKind kw) -> Just (stored sig g want kw)
+                    _ -> Nothing
+
+-- | Transport the checked prefix through the earlier slot projections under its actual local context.
+rightField ::
+    foreach (sig :: Sig) (g :: List Entry) (src :: Ty) (dst :: Ty) (xs :: List Ty) (es :: List Expr) (want :: Ty) ->
+    WfSig sig ->
+    tConSpine src :~: IsConSpine d as ->
+    tConSpine dst :~: IsConSpine d bs ->
+    Lookup sig d (MkDecl ks cs) ->
+    Lookup cs j (MkCon slots) ->
+    SlotAt slots k f r ->
+    SlotsOk sig g slots xs rs es (revTys as) ->
+    Maybe (SynthKind sig g src) ->
+    Maybe (SynthKind sig g dst) ->
+    (Is slots -> Is as -> Is bs -> Project sig g slots) ->
+    Maybe (SynthKind sig g want)
+rightField sig g src dst xs es want ws le re ld lc sa ok source target project = case isConSpineVal (tConSpine src) le of
+    Is2 _ as -> case isConSpineVal (tConSpine dst) re of
+        Is2 _ bs -> case lookupVal sig ld of
+            Is (MkDecl ks cs) -> case lookupVal cs lc of
+                Is (MkCon slots) ->
+                    target >>=? \case
+                        SynthKind KType hr ->
+                            let sourceArgs :: Maybe (KArgs sig g as ks [])
+                                sourceArgs = case eqTy src dst of
+                                    Just Refl -> Just (kindToKArgs src Refl (Is ks) ld hr le)
+                                    Nothing -> source >>=? \case
+                                        SynthKind KType hl -> Just (kindToKArgs src Refl (Is ks) ld hl le)
+                                        _ -> Nothing
+                             in rightFieldKind sig g as bs xs es want ws ld lc sa sourceArgs (kindToKArgs dst Refl (Is ks) ld hr re) ok (project (Is slots) (Is as) (Is bs)) >>=? \(FieldKind kw) -> Just (stored sig g want kw)
+                        _ -> Nothing
+
+-- | Invert the checked applications that follow the requested function head.
+spineHead :: foreach (sig :: Sig) (g :: List Entry) (f :: Ty) (ts :: List Ty) -> SynthKind sig g (applyTyArgs f ts) -> SynthKind sig g f
+spineHead _ _ _ [] h = h
+spineHead sig g f (a : as) h = functionKind sig g f (spineHead sig g (TApp f a) as h)
+
+-- | Select one kind from a checked curried application, including an unsaturated one.
+spineArg :: foreach (sig :: Sig) (g :: List Entry) (f :: Ty) (ts :: List Ty) -> Lookup ts i a -> SynthKind sig g (applyTyArgs f ts) -> SynthKind sig g a
+spineArg sig g f (a : as) LHere h = argumentKind sig g a (spineHead sig g (TApp f a) as h)
+spineArg sig g f (a : as) (LThere l) h = spineArg sig g (TApp f a) as l h
+spineArg _ _ _ [] l _ = case l of {}
+
+-- | Read the exact field kind from a checked promoted constructor.
+promotedArg :: foreach (sig :: Sig) (g :: List Entry) (fs :: List Ty) -> Lookup fs i a -> KFields sig g fs ts -> SynthKind sig g a
+promotedArg sig g (a : _) LHere (KFieldsCons h _) = stored sig g a h
+promotedArg sig g (_ : fs) (LThere l) (KFieldsCons _ hs) = promotedArg sig g fs l hs
+promotedArg _ _ [] l _ = case l of {}
+
+-- | Follow a projected local equality to the endpoint kind stored in the checked context.
+-- Symmetry changes the selected side. Transitivity skips the other proof.
+localEnd :: foreach (sig :: Sig) (g :: List Entry) -> WfCtx sig g -> foreach (c :: Co) (t :: Ty) -> CoHas sig g c a b -> End a b t -> Maybe (SynthKind sig g t)
+localEnd sig g wg (CoVar _) t (CVar l) LeftEnd = case lookupEntryWf sig g wg l of
+    NomEntry ka _ -> Just (stored sig g t ka)
+localEnd sig g wg (CoVar _) t (CVar l) RightEnd = case lookupEntryWf sig g wg l of
+    NomEntry _ kb -> Just (stored sig g t kb)
+localEnd sig g wg (CoSym c) t (CSym h) end = localEnd sig g wg c t h (reverseEnd end)
+localEnd sig g wg (CoTrans c _) t (CTrans h _) LeftEnd = localEnd sig g wg c t h LeftEnd
+localEnd sig g wg (CoTrans _ c) t (CTrans _ h) RightEnd = localEnd sig g wg c t h RightEnd
+localEnd sig g wg (CoNth _ c) _ (CNthCon h le _ l _) LeftEnd = case coEnds sig g c h of
+    Is2 u _ -> localEnd sig g wg c u h LeftEnd >>=? \whole -> case isConSpineVal (tConSpine u) le of
+        Is2 d ts -> case tConSpineSound u le of Refl -> Just (spineArg sig g (TCon d) ts l whole)
+localEnd sig g wg (CoNth _ c) _ (CNthCon h _ re _ l) RightEnd = case coEnds sig g c h of
+    Is2 _ u -> localEnd sig g wg c u h RightEnd >>=? \whole -> case isConSpineVal (tConSpine u) re of
+        Is2 d ts -> case tConSpineSound u re of Refl -> Just (spineArg sig g (TCon d) ts l whole)
+localEnd sig g wg (CoNth _ c) _ (CNthPro h l _) LeftEnd = case coEnds sig g c h of
+    Is2 u@(TPro _ _ _ fs) _ -> localEnd sig g wg c u h LeftEnd >>=? \(SynthKind _ (KPro _ _ _ _ hs)) -> Just (promotedArg sig g fs l hs)
+localEnd sig g wg (CoNth _ c) _ (CNthPro h _ l) RightEnd = case coEnds sig g c h of
+    Is2 _ u@(TPro _ _ _ fs) -> localEnd sig g wg c u h RightEnd >>=? \(SynthKind _ (KPro _ _ _ _ hs)) -> Just (promotedArg sig g fs l hs)
+localEnd _ _ _ _ _ _ _ = Nothing
+
+-- | A projection requests one argument of the spine, even when another argument lacks a kind.
+projectSpine :: foreach (sig :: Sig) -> Entries -> foreach (g :: List Entry) (u :: Ty) -> tConSpine u :~: IsConSpine d ts -> Lookup ts i a -> Maybe (SynthKind sig g u) -> Maybe (SynthKind sig g a)
+projectSpine sig entries g u eq l whole = case isConSpineVal (tConSpine u) eq of
+    Is2 d ts -> case tConSpineSound u eq of
+        Refl ->
+            (spineArg sig g (TCon d) ts l <$> whole) <|> case lookupVal ts l of
+                Is a -> canonical sig entries g a
+
+projectPromoted :: foreach (sig :: Sig) -> Entries -> foreach (g :: List Entry) (fs :: List Ty) -> Lookup fs i a -> Maybe (SynthKind sig g (TPro d j ts fs)) -> Maybe (SynthKind sig g a)
+projectPromoted sig entries g fs l whole =
+    (whole >>=? \(SynthKind _ (KPro _ _ _ _ hs)) -> Just (promotedArg sig g fs l hs)) <|> case lookupVal fs l of
+        Is a -> canonical sig entries g a
 
 -- | Apply the selected constructor arguments in declaration order.
 nomSpine ::
@@ -160,10 +506,10 @@ nominalEnd sig entries ws g (CoTrans a _) (CTrans da _) LeftEnd = nominalEnd sig
 nominalEnd sig entries ws g (CoTrans _ b) (CTrans _ db) RightEnd = nominalEnd sig entries ws g b db RightEnd
 nominalEnd sig _ (Just ws) g (CoFamily f _ ts _) (CFamily ld li ka _) end = lifted end <$> familyKinds sig g f ts ws ld li ka
 nominalEnd _ _ _ _ (CoFamilyCong _ _) (CFamilyCong ld _ a b) end = Just (lifted end (EndKinds (KFamily ld a) (KFamily ld b)))
-nominalEnd sig entries ws g (CoAppL c) (CAppL _ _ d) LeftEnd = case coEnds sig g c d of
-    Is2 (TApp z _) _ -> functionKind sig g z <$> nominalEnd sig entries ws g c d LeftEnd
-nominalEnd sig entries ws g (CoAppL c) (CAppL _ _ d) RightEnd = case coEnds sig g c d of
-    Is2 _ (TApp z _) -> functionKind sig g z <$> nominalEnd sig entries ws g c d RightEnd
+nominalEnd sig entries ws g (CoAppL c) (CAppL l _ d) LeftEnd = case coEnds sig g c d of
+    Is2 (TApp z _) _ -> projectFunction sig g z l (nominalEnd sig entries ws g c d LeftEnd)
+nominalEnd sig entries ws g (CoAppL c) (CAppL _ r d) RightEnd = case coEnds sig g c d of
+    Is2 _ (TApp z _) -> projectFunction sig g z r (nominalEnd sig entries ws g c d RightEnd)
 nominalEnd sig entries ws g (CoAppR c) (CAppR _ _ d) LeftEnd = case coEnds sig g c d of
     Is2 (TApp _ z) _ -> argumentKind sig g z <$> nominalEnd sig entries ws g c d LeftEnd
 nominalEnd sig entries ws g (CoAppR c) (CAppR _ _ d) RightEnd = case coEnds sig g c d of
@@ -179,6 +525,114 @@ nominalEnd sig entries ws g (CoAll _ k c) (CAll m wk d) RightEnd = nominalEnd si
 nominalEnd sig entries ws g (CoInst c t) (CInst d kt) RightEnd = case coEnds sig g c d of
     Is2 _ (TAll _ k body) -> instKind sig g k body t kt <$> nominalEnd sig entries ws g c d RightEnd
 nominalEnd _ _ _ _ (CoExists _ _) (CExists _ (KAll _ wk a) (KAll _ wj b)) end = Just (lifted end (EndKinds (KExists wk a) (KExists wj b)))
+nominalEnd _ _ _ _ (CoAllFunBody _ _ _ _ _) (CAllFunBody _ a b) end = Just (lifted end (EndKinds a b))
+nominalEnd _ _ _ _ (CoAllIndexDom _ _ _ _) (CAllIndexDom _ _ a b) end = Just (lifted end (EndKinds a b))
+nominalEnd _ _ _ _ (CoAllFunFlag _ _ _ _ _) (CAllFunFlag _ _ a b) end = Just (lifted end (EndKinds a b))
+nominalEnd sig _ _ g (CoGReflFun h _) (CGReflFun (KCast kh _)) LeftEnd = Just (stored sig g h kh)
+nominalEnd sig _ _ g (CoGReflFun h c) (CGReflFun kt) RightEnd = Just (stored sig g (TCast h c) kt)
+nominalEnd sig _ _ g (CoGRefl t _) (CGRefl kt _) LeftEnd = Just (stored sig g t kt)
+nominalEnd sig _ _ g (CoPi vl _ a c) (CPi _ ka kb _ d) LeftEnd = case coEnds sig (ERet a : g) c d of
+    Is2 b _ -> Just (SynthKind KType (retainedKind sig g vl a b ka kb))
+nominalEnd sig _ _ g (CoPiD vl _ c c2) (CPiD _ dc ka _ kb _ d) LeftEnd = case coEnds sig g c dc of
+    Is2 a _ -> case coEnds sig (ERet a : g) c2 d of
+        Is2 b _ -> Just (SynthKind KType (retainedKind sig g vl a b ka kb))
+nominalEnd sig entries ws g (CoPiDom c) (CPiDom d) LeftEnd = funDomain RetainedFun <$> nominalEnd sig entries ws g c d LeftEnd
+nominalEnd sig entries ws g (CoDom c) (CDom view _ d) LeftEnd = funDomain view <$> nominalEnd sig entries ws g c d LeftEnd
+nominalEnd sig entries ws g (CoCod c) (CCod d) LeftEnd = case coEnds sig g c d of
+    Is2 (TArr _ _ b) _ -> arrCodomain b <$> nominalEnd sig entries ws g c d LeftEnd
+nominalEnd sig entries ws g (CoAllDom c) (CAllDom d) LeftEnd = case rcoEnds sig g c d of
+    Is2 (TAll _ (KTy a) _) _ -> indexDomain a <$> repEnd sig entries ws g c d LeftEnd
+nominalEnd sig entries ws g (CoCoArrL c) (CCoArrL d) LeftEnd = case rcoEnds sig g c d of
+    Is2 (TCoArr t _ _) _ -> repEnd sig entries ws g c d LeftEnd >>=? \(SynthKind _ (KCoArr kt _ _)) -> Just (stored sig g t kt)
+nominalEnd sig entries ws g (CoCoArrR c) (CCoArrR d) LeftEnd = case rcoEnds sig g c d of
+    Is2 (TCoArr _ t _) _ -> repEnd sig entries ws g c d LeftEnd >>=? \(SynthKind _ (KCoArr _ kt _)) -> Just (stored sig g t kt)
+nominalEnd sig _ _ g (CoPi _ vr a c) (CPi _ ka _ kb d) RightEnd = case coEnds sig (ERet a : g) c d of
+    Is2 _ b -> Just (SynthKind KType (retainedKind sig g vr a b ka kb))
+nominalEnd sig _ _ g (CoPiD _ vr c c2) (CPiD _ dc ka ka' _ kb d) RightEnd = case coEnds sig g c dc of
+    Is2 a a' -> case coEnds sig (ERet a : g) c2 d of
+        Is2 _ b -> Just (SynthKind KType (retainedKind sig g vr a' (instTm (shiftTy (Succ Zero) b) (ECast (EVar Zero) (CoSym (shiftCo Zero c)))) ka' (castBodyKind sig g a a' c b dc ka kb)))
+nominalEnd sig entries ws g (CoPiDom c) (CPiDom d) RightEnd = funDomain RetainedFun <$> nominalEnd sig entries ws g c d RightEnd
+nominalEnd sig entries ws g (CoDom c) (CDom _ view d) RightEnd = funDomain view <$> nominalEnd sig entries ws g c d RightEnd
+nominalEnd sig entries ws g (CoCod c) (CCod d) RightEnd = case coEnds sig g c d of
+    Is2 _ (TArr _ _ b) -> arrCodomain b <$> nominalEnd sig entries ws g c d RightEnd
+nominalEnd sig entries ws g (CoAllDom c) (CAllDom d) RightEnd = case rcoEnds sig g c d of
+    Is2 _ (TAll _ (KTy a) _) -> indexDomain a <$> repEnd sig entries ws g c d RightEnd
+nominalEnd sig entries ws g (CoCoArrL c) (CCoArrL d) RightEnd = case rcoEnds sig g c d of
+    Is2 _ (TCoArr t _ _) -> repEnd sig entries ws g c d RightEnd >>=? \(SynthKind _ (KCoArr kt _ _)) -> Just (stored sig g t kt)
+nominalEnd sig entries ws g (CoCoArrR c) (CCoArrR d) RightEnd = case rcoEnds sig g c d of
+    Is2 _ (TCoArr _ t _) -> repEnd sig entries ws g c d RightEnd >>=? \(SynthKind _ (KCoArr _ kt _)) -> Just (stored sig g t kt)
+nominalEnd sig entries ws g (CoNth i c) (CNthCon d eq _ l _) LeftEnd = case coEnds sig g c d of
+    Is2 u _ -> case isConSpineVal (tConSpine u) eq of
+        Is2 _ ts -> case lookupVal ts l of
+            Is want -> originKind sig entries ws g i c want d LeftEnd <|> projectSpine sig entries g u eq l (nominalEnd sig entries ws g c d LeftEnd)
+nominalEnd sig entries ws g (CoNth i c) (CNthCon d _ eq _ l) RightEnd = case coEnds sig g c d of
+    Is2 _ u -> case isConSpineVal (tConSpine u) eq of
+        Is2 _ ts -> case lookupVal ts l of
+            Is want -> originKind sig entries ws g i c want d RightEnd <|> projectSpine sig entries g u eq l (nominalEnd sig entries ws g c d RightEnd)
+nominalEnd sig entries ws g (CoNth i c) (CNthPro d l _) LeftEnd = case coEnds sig g c d of
+    Is2 (TPro _ _ _ fs) _ -> case lookupVal fs l of
+        Is want -> originKind sig entries ws g i c want d LeftEnd <|> projectPromoted sig entries g fs l (nominalEnd sig entries ws g c d LeftEnd)
+nominalEnd sig entries ws g (CoNth i c) (CNthPro d _ l) RightEnd = case coEnds sig g c d of
+    Is2 _ (TPro _ _ _ fs) -> case lookupVal fs l of
+        Is want -> originKind sig entries ws g i c want d RightEnd <|> projectPromoted sig entries g fs l (nominalEnd sig entries ws g c d RightEnd)
+nominalEnd sig entries (Just ws) g c@(CoField _ _ xs _ es operand) h@(CField d le _ ld lc sa ok _ _) LeftEnd = case coEnds sig g operand d of
+    Is2 l _ -> case coEnds sig g c h of
+        Is2 want _ -> fromField sig g l l xs es want ws le le ld lc sa ok (nominalEnd sig entries (Just ws) g operand d LeftEnd)
+nominalEnd sig entries (Just ws) g c@(CoField j _ xs kos es operand) h@(CField d le re ld lc sa ok _ _) RightEnd = case coEnds sig g operand d of
+    Is2 l r -> case coEnds sig g c h of
+        Is2 _ want ->
+            rightField
+                sig
+                g
+                l
+                r
+                xs
+                es
+                want
+                ws
+                le
+                re
+                ld
+                lc
+                sa
+                ok
+                (nominalEnd sig entries (Just ws) g operand d LeftEnd)
+                (nominalEnd sig entries (Just ws) g operand d RightEnd)
+                (\(Is slots) (Is as) (Is bs) -> nomProjection slots j operand as bs xs kos es d le re ld lc ok)
+nominalEnd sig entries (Just ws) g c@(CoFieldR _ _ xs _ es operand) h@(CFieldR d le _ ld lc _ sa ok _ _) LeftEnd = case rcoEnds sig g operand d of
+    Is2 l _ -> case coEnds sig g c h of
+        Is2 want _ -> fromField sig g l l xs es want ws le le ld lc sa ok (repEnd sig entries (Just ws) g operand d LeftEnd)
+nominalEnd sig entries (Just ws) g c@(CoFieldR j _ xs kos es operand) h@(CFieldR d le re ld lc sl sa ok _ _) RightEnd = case rcoEnds sig g operand d of
+    Is2 l r -> case coEnds sig g c h of
+        Is2 _ want ->
+            rightField
+                sig
+                g
+                l
+                r
+                xs
+                es
+                want
+                ws
+                le
+                re
+                ld
+                lc
+                sa
+                ok
+                (repEnd sig entries (Just ws) g operand d LeftEnd)
+                (repEnd sig entries (Just ws) g operand d RightEnd)
+                (\(Is slots) (Is as) (Is bs) -> repProjection slots j operand as bs xs kos es d le re ld lc sl ok)
+nominalEnd sig _ _ g c@(CoCase _ _ _) d@(CCase _ _ _ l _) LeftEnd = case coEnds sig g c d of
+    Is2 (TTm e) _ -> case typeOfD sig (relCtx g) e l of Is t -> Just (SynthKind (KTy t) (KTm l Refl))
+nominalEnd sig _ _ g c@(CoCase _ _ _) d@(CCase _ _ _ _ r) RightEnd = case coEnds sig g c d of
+    Is2 _ (TTm e) -> case typeOfD sig (relCtx g) e r of Is t -> Just (SynthKind (KTy t) (KTm r Refl))
+nominalEnd sig _ _ g c@(CoCaseR _ _ _ _ _ _) d@(CCaseR _ _ _ _ l _) LeftEnd = case coEnds sig g c d of
+    Is2 (TTm e) _ -> case typeOfD sig (relCtx g) e l of Is t -> Just (SynthKind (KTy t) (KTm l Refl))
+nominalEnd sig _ _ g c@(CoCaseR _ _ _ _ _ _) d@(CCaseR _ _ _ _ _ r) RightEnd = case coEnds sig g c d of
+    Is2 _ (TTm e) -> case typeOfD sig (relCtx g) e r of Is t -> Just (SynthKind (KTy t) (KTm r Refl))
+nominalEnd sig _ _ g (CoStep _ e) (CStep _ d) RightEnd = case typeOfD sig (relCtx g) e d of
+    Is t -> eqTy (reflect e) (TTm e) >>=? \Refl -> Just (SynthKind (KTy t) (KTm d Refl))
 nominalEnd _ _ _ _ _ _ _ = Nothing
 
 -- | Recover a representational endpoint kind from its demanded premises.
@@ -190,7 +644,9 @@ repEnd sig entries ws g (RCoSym c) (RCSym d) end = repEnd sig entries ws g c d (
 repEnd sig entries ws g (RCoTrans a _) (RCTrans da _) LeftEnd = repEnd sig entries ws g a da LeftEnd
 repEnd sig entries ws g (RCoTrans _ b) (RCTrans _ db) RightEnd = repEnd sig entries ws g b db RightEnd
 repEnd sig entries ws g (RCoSub c) (RCSub d) end = nominalEnd sig entries ws g c d end
-repEnd sig _ (Just ws) g (RCoNew d ts) (RCNew ld ka) end = lifted end <$> newtypeKinds sig g d ts ws ld ka
+repEnd sig _ _ _ (RCoNew d ts) (RCNew ld ka) LeftEnd = case lookupVal sig ld of
+    Is (MkNewDecl ks _) -> Just (SynthKind KType (kArgsToKind d ts ks Refl ld ka))
+repEnd sig _ (Just ws) g (RCoNew d ts) (RCNew ld ka) RightEnd = lifted RightEnd <$> newtypeKinds sig g d ts ws ld ka
 repEnd sig _ _ g c@(RCoApp _ _) d@(RCApp _ _ l _) LeftEnd = case rcoEnds sig g c d of Is2 t _ -> Just (stored sig g t l)
 repEnd sig entries ws g (RCoArr _ a b) (RCArr m da db) LeftEnd = repEnd sig entries ws g a da LeftEnd >>=? \ka -> repEnd sig entries ws g b db LeftEnd >>=? arrow m ka
 repEnd sig entries ws g (RCoAll _ k c) (RCAll m wk d) LeftEnd = repEnd sig entries ws (EType k : g) c d LeftEnd >>=? allKind m wk
@@ -202,4 +658,80 @@ repEnd sig entries ws g (RCoAll _ k c) (RCAll m wk d) RightEnd = repEnd sig entr
 repEnd sig entries ws g (RCoInst c t) (RCInst d kt) RightEnd = case rcoEnds sig g c d of
     Is2 _ (TAll _ k body) -> instKind sig g k body t kt <$> repEnd sig entries ws g c d RightEnd
 repEnd _ _ _ _ (RCoExists _ _) (RCExists _ (KAll _ wk a) (KAll _ wj b)) end = Just (lifted end (EndKinds (KExists wk a) (KExists wj b)))
+repEnd sig _ _ g (RCoPi vl _ a c) (RCPi _ ka kb _ d) LeftEnd = case rcoEnds sig (ERet a : g) c d of
+    Is2 b _ -> Just (SynthKind KType (retainedKind sig g vl a b ka kb))
+repEnd sig _ _ g (RCoPiD vl _ c c2) (RCPiD _ dc ka _ kb _ d) LeftEnd = case coEnds sig g c dc of
+    Is2 a _ -> case rcoEnds sig (ERet a : g) c2 d of
+        Is2 b _ -> Just (SynthKind KType (retainedKind sig g vl a b ka kb))
+repEnd sig entries ws g (RCoPiDom c) (RCPiDom d) LeftEnd = funDomain RetainedFun <$> repEnd sig entries ws g c d LeftEnd
+repEnd sig entries ws g (RCoFunDom c) (RCFunDom view _ d) LeftEnd = funDomain view <$> repEnd sig entries ws g c d LeftEnd
+repEnd sig entries ws g (RCoDom c) (RCDom d) LeftEnd = funDomain OrdinaryFun <$> repEnd sig entries ws g c d LeftEnd
+repEnd sig entries ws g (RCoCod c) (RCCod d) LeftEnd = case rcoEnds sig g c d of
+    Is2 (TArr _ _ b) _ -> arrCodomain b <$> repEnd sig entries ws g c d LeftEnd
+repEnd sig entries ws g (RCoRCoArrL c) (RCCoArrLR d) LeftEnd = repEnd sig entries ws g c d LeftEnd >>=? \(SynthKind _ (KCoArrR kt _ _)) -> Just (SynthKind KType kt)
+repEnd sig entries ws g (RCoRCoArrR c) (RCCoArrRR d) LeftEnd = repEnd sig entries ws g c d LeftEnd >>=? \(SynthKind _ (KCoArrR _ kt _)) -> Just (SynthKind KType kt)
+repEnd sig _ _ g (RCoPi _ vr a c) (RCPi _ ka _ kb d) RightEnd = case rcoEnds sig (ERet a : g) c d of
+    Is2 _ b -> Just (SynthKind KType (retainedKind sig g vr a b ka kb))
+repEnd sig _ _ g (RCoPiD _ vr c c2) (RCPiD _ dc ka ka' _ kb d) RightEnd = case coEnds sig g c dc of
+    Is2 a a' -> case rcoEnds sig (ERet a : g) c2 d of
+        Is2 _ b -> Just (SynthKind KType (retainedKind sig g vr a' (instTm (shiftTy (Succ Zero) b) (ECast (EVar Zero) (CoSym (shiftCo Zero c)))) ka' (castBodyKind sig g a a' c b dc ka kb)))
+repEnd sig entries ws g (RCoPiDom c) (RCPiDom d) RightEnd = funDomain RetainedFun <$> repEnd sig entries ws g c d RightEnd
+repEnd sig entries ws g (RCoFunDom c) (RCFunDom _ view d) RightEnd = funDomain view <$> repEnd sig entries ws g c d RightEnd
+repEnd sig entries ws g (RCoDom c) (RCDom d) RightEnd = funDomain OrdinaryFun <$> repEnd sig entries ws g c d RightEnd
+repEnd sig entries ws g (RCoCod c) (RCCod d) RightEnd = case rcoEnds sig g c d of
+    Is2 _ (TArr _ _ b) -> arrCodomain b <$> repEnd sig entries ws g c d RightEnd
+repEnd sig entries ws g (RCoRCoArrL c) (RCCoArrLR d) RightEnd = repEnd sig entries ws g c d RightEnd >>=? \(SynthKind _ (KCoArrR kt _ _)) -> Just (SynthKind KType kt)
+repEnd sig entries ws g (RCoRCoArrR c) (RCCoArrRR d) RightEnd = repEnd sig entries ws g c d RightEnd >>=? \(SynthKind _ (KCoArrR _ kt _)) -> Just (SynthKind KType kt)
+repEnd sig entries ws g (RCoInstK c t) (RCInstK d kt) LeftEnd = case rcoEnds sig g c d of
+    Is2 (TAll _ (KTy a) b) (TAll _ (KTy a2) _) ->
+        let whole = repEnd sig entries ws g c d LeftEnd
+            target = (indexDomain a <$> whole) <|> canonical sig entries g a
+            source = (indexDomain a2 <$> repEnd sig entries ws g c d RightEnd) <|> canonical sig entries g a2
+         in instantiateForall sig entries g (KTy a) b (TTm (ECast (unreflect t) (CoSym (CoAllDom c)))) (castIndexKind g t c kt d (castTarget source target)) whole
+repEnd sig entries ws g (RCoInstK c t) (RCInstK d kt) RightEnd = case rcoEnds sig g c d of
+    Is2 _ (TAll _ k b) -> instantiateForall sig entries g k b t (Just kt) (repEnd sig entries ws g c d RightEnd)
+repEnd sig entries ws g (RCoInstArr c t) (RCInstArr d kt) LeftEnd = case rcoEnds sig g c d of
+    Is2 (TAll _ k b) _ -> instantiateForall sig entries g k b (TCast t c) (Just (KCast kt d)) (repEnd sig entries ws g c d LeftEnd)
+repEnd sig entries ws g (RCoInstArr c t) (RCInstArr d kt) RightEnd = case rcoEnds sig g c d of
+    Is2 _ (TAll _ k b) -> instantiateForall sig entries g k b t (Just kt) (repEnd sig entries ws g c d RightEnd)
+repEnd sig entries ws g (RCoFunInst c e) (RCFunInst v1 v2 d de) LeftEnd = case rcoEnds sig g c d of
+    Is2 f z -> instantiateFun sig entries g f v1 (ECastR e (RCoSym (RCoFunDom c))) (repEnd sig entries ws g c d LeftEnd) (castArgument de (RCSym (RCFunDom v1 v2 d)) (domainAt sig entries g z v2 (repEnd sig entries ws g c d RightEnd)))
+repEnd sig entries ws g (RCoFunInst c e) (RCFunInst _ v2 d de) RightEnd = case rcoEnds sig g c d of
+    Is2 _ f -> instantiateFun sig entries g f v2 e (repEnd sig entries ws g c d RightEnd) (const (Just de))
+repEnd sig entries ws g (RCoInstR c e) (RCInstR d de) LeftEnd = case rcoEnds sig g c d of
+    Is2 f z -> instantiateFun sig entries g f RetainedFun (ECastR e (RCoSym (RCoPiDom c))) (repEnd sig entries ws g c d LeftEnd) (castArgument de (RCSym (RCPiDom d)) (domainAt sig entries g z RetainedFun (repEnd sig entries ws g c d RightEnd)))
+repEnd sig entries ws g (RCoInstR c e) (RCInstR d de) RightEnd = case rcoEnds sig g c d of
+    Is2 _ f -> instantiateFun sig entries g f RetainedFun e (repEnd sig entries ws g c d RightEnd) (const (Just de))
+repEnd sig entries ws g (RCoCoInst c co) (RCCoInst d dc) LeftEnd = case rcoEnds sig g c d of
+    Is2 (TCoArr a z b) _ -> instantiateNomCo sig entries g a z b (CoTrans (CoCoArrL c) (CoTrans co (CoSym (CoCoArrR c)))) (CTrans (CCoArrL d) (CTrans dc (CSym (CCoArrR d)))) (repEnd sig entries ws g c d LeftEnd)
+repEnd sig entries ws g (RCoCoInst c co) (RCCoInst d dc) RightEnd = case rcoEnds sig g c d of
+    Is2 _ (TCoArr a z b) -> instantiateNomCo sig entries g a z b co dc (repEnd sig entries ws g c d RightEnd)
+repEnd sig entries ws g (RCoRCoInst c co) (RCCoInstR d dc) LeftEnd = case rcoEnds sig g c d of
+    Is2 (TCoArrR a z b) _ -> instantiateRepCo sig entries g a z b (RCoTrans (RCoRCoArrL c) (RCoTrans co (RCoSym (RCoRCoArrR c)))) (RCTrans (RCCoArrLR d) (RCTrans dc (RCSym (RCCoArrRR d)))) (repEnd sig entries ws g c d LeftEnd)
+repEnd sig entries ws g (RCoRCoInst c co) (RCCoInstR d dc) RightEnd = case rcoEnds sig g c d of
+    Is2 _ (TCoArrR a z b) -> instantiateRepCo sig entries g a z b co dc (repEnd sig entries ws g c d RightEnd)
+repEnd sig entries (Just ws) g c@(RCoField _ _ xs _ es operand) h@(RCField d le _ ld lc _ sa ok _ _) LeftEnd = case rcoEnds sig g operand d of
+    Is2 l _ -> case rcoEnds sig g c h of
+        Is2 want _ -> fromField sig g l l xs es want ws le le ld lc sa ok (repEnd sig entries (Just ws) g operand d LeftEnd)
+repEnd sig entries (Just ws) g c@(RCoField j _ xs kos es operand) h@(RCField d le re ld lc sl sa ok _ _) RightEnd = case rcoEnds sig g operand d of
+    Is2 l r -> case rcoEnds sig g c h of
+        Is2 _ want ->
+            rightField
+                sig
+                g
+                l
+                r
+                xs
+                es
+                want
+                ws
+                le
+                re
+                ld
+                lc
+                sa
+                ok
+                (repEnd sig entries (Just ws) g operand d LeftEnd)
+                (repEnd sig entries (Just ws) g operand d RightEnd)
+                (\(Is slots) (Is as) (Is bs) -> repProjection slots j operand as bs xs kos es d le re ld lc sl ok)
 repEnd _ _ _ _ _ _ _ = Nothing
