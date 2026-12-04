@@ -44,25 +44,52 @@ coercion through instantiation, domain/codomain selection and constructor
 projection. The full gate explicitly checks `plusComm`, `mulComm`,
 `ltAddR`, `addLeLt` and `splitFin` and rejects their mutations.
 
-**8f remains open.** The full run at `008ece5` on compiler `e396308254`
-ended with **104 passed, one failed and two unfinished** out of 107
-module/mode rows. All 20 optimized rows passed. Of 87 unoptimized rows,
-84 passed. The `DHCore.Dep.Roles` self-import exhausted its 10,500 MiB
-RTS heap after validating its 63-declaration signature. It printed 37
-successful binding checks before exhausting the heap. It did not produce
-a module verdict or a mutation summary. The run was canceled after this
-failure. The ordinary and omit rows for `DHCore.Dep.Context` have no
-verdict from this run. All nine previously failing library modules passed.
-The 754-test final kernel suite and its totality audit are separate checks.
+**8f remains open for `DHCore.Dep.Context`.** Flat definitional sharing
+wrappers in `importer/DHCore/DepImport.hs` (with a pass-through in
+`importer/DepMain.hs` and zero changes to `src/`) share closed computational
+mutually recursive source-table groups and their dependent helpers through
+`ELamR Specified` and `ECoLam` prefixes, pre-proved `BSharedUnfold`
+equalities, and apartness pre-pruning in `trCaseR`. The kernel in `src/`
+stays identical to `7890458` (`4,463/4,463` standalone values total across
+109 modules).
 
-The compiler team is changing generated Core for its Wave 22 promotion.
-All timings and results above refer to `e396308254`. After promotion,
-recompile the same `DHCore.Dep.Context.substShiftEntry` source and compare
-its recursive source-table coercion `D:T:substE[10]` with the old output.
-Record whether its body checks, how long the importer spends constructing
-evidence and how long the kernel takes to check it. Re-run ordinary and
-omit modes and retain the mutation controls. A smaller output alone does
-not establish that the binding checks.
+On promoted compiler `d70a2b528a` at `-O0` (`both` mode, Core/STG-linted
+`-O2` importer):
+
+- `DHCore.Dep.Roles` (previously exhausted `10,500 MiB` RTS heap on
+  `e396308254`) now passes: `75` checked, `0` failed, `36` outside, `75/75`
+  mutations rejected in `31.09s` and `1.60 GiB` RSS.
+- Isolated `DHCore.Dep.Context.relShiftEntry` drops from `302.7s` and
+  `5.64 GiB` RSS to `1.49s` and `361 MiB` RSS (`1/1` checked, `1/1`
+  mutation rejected).
+- `DHCore.Dep.Untyped` passes: `86` checked, `0` failed, `15` outside,
+  `50/50` mutations rejected in `31.32s` and `1.15 GiB` RSS.
+- All nine previously failing library modules (`Data.Nat.Dependent.Properties`,
+  `Data.Nat.Order.Dependent`, `Data.Algebra.Dependent`,
+  `Data.Lattice.Order.Dependent`, `Data.Lattice.FixedPoint.Dependent`,
+  `Data.NatMap.Dependent`, `Data.Queue.Dependent`, `Data.Deque.Dependent`,
+  `Data.Sequence.Dependent`) and `DHCore.Dep.Syntax`, `Sig`, `Untyped`,
+  `Ends`, `Step`, `Typing`, and `Roles` pass with `0` failures and `0`
+  accepted mutations.
+- `DepHigherKind.hs` (with kernel evaluation enabled) passes `30/30`
+  (`22/22` mutations rejected) in `1.01s` and `181 MiB` RSS.
+- The fast suite (`RawLocalGroup`, `RawChecks`, `CompileTime`, `-O0`
+  examples, `--show-assumptions`, and all 14 negative controls) passes,
+  with two `d70a2b528a` compiler observations: `DepTeleKind.hs` now checks
+  `18/18` at `-O0` (up from `17/18`, exceeding the literal `^17 checked`
+  check in `scripts/check.sh`), and `DepDepFunCo.hs` fails `6/18`
+  identically on unmodified `5d7c6c0` because `d70a2b528a` emits
+  `Univ(nominal (zapped)[co])` inside `DepFunCo`.
+
+`DHCore.Dep.Context` remains open. Compiler `d70a2b528a` aligns `-O0`
+unfoldings in `Lemmas.hi` with source equations, which unlocks
+`relShiftEntry` and `relSubstEntry`, plus three proofs (`shiftShiftEntry`,
+`substShiftEntry`, and `shiftSubstEntry`) that call imported 10-member
+mutually recursive proof groups from `Lemmas.hi`. Re-inlining and
+re-checking all 10 imported proof bodies inside a single `Context` binding
+still takes more than 120 seconds in `Scope.infer`. Finishing
+`DHCore.Dep.Context` cleanly requires cross-module reuse of checked module
+signatures and bindings instead of re-inlining imported proof groups.
 
 The repaired importer checked 208/455 bindings across all 57 broad native
 modules, with zero failures or timeouts. Of the 208, 157 have no skipped

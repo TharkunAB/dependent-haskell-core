@@ -369,6 +369,9 @@ mutate = go []
         ELam _ b -> Just (ELam (TAll unmatchableTy KType (TVar Zero)) b)
         EMatch _ -> Nothing
         EVar _ -> Nothing
+        ELamR Specified a (ECoLam (TVar Zero) rhs body) ->
+            ((\body' -> ELamR Specified a (ECoLam (TVar Zero) rhs body')) <$> go (map (Succ . Succ) rvs) body)
+                <|> Just (ELamR Specified (TAll unmatchableTy KType (TVar Zero)) (ECoLam (TVar Zero) rhs body))
         ELamR vis _ b -> Just (ELamR vis (TAll unmatchableTy KType (TVar Zero)) b)
         EApp f e -> (\f' -> EApp f' e) <$> go rvs f <|> EApp f <$> go rvs e
         ETLam k b -> ETLam k <$> go (map Succ rvs) b
