@@ -145,13 +145,21 @@ indexSort a wk = case wk of
 
 indexWitness :: foreach (g :: List Entry) (a :: Ty) (b :: Ty) (x :: Ty) (c :: Co) -> WfKind sig g (KTy a) -> WfKind sig g (KTy b) -> HasKind sig g x (KTy a) -> CoHas sig g c a b -> Maybe (Witness sig g (KTy b))
 indexWitness g a b x c wa wb kx dc =
-    eqKind (indexSort a wa) (indexSort b wb) >>=? \Refl ->
-        let value = unreflectTyping g x kx
-            claim = relWkCo g dc
-            e = ECast (unreflect x) c
-         in case wb of
-                WfKTy kb -> Just (Witness (TTm e) (KTm (TyCast value claim (relWkKind g kb)) Refl))
-                WfKPrimIndex -> Just (Witness (TTm e) (KTm (TyCastPrim value claim) Refl))
+    if sameSort (indexSort a wa) (indexSort b wb)
+        then
+            let value = unreflectTyping g x kx
+                claim = relWkCo g dc
+                e = ECast (unreflect x) c
+             in case wb of
+                    WfKTy kb -> Just (Witness (TTm e) (KTm (TyCast value claim (relWkKind g kb)) Refl))
+                    WfKPrimIndex -> Just (Witness (TTm e) (KTm (TyCastPrim value claim) Refl))
+        else Nothing
+
+-- | Compare runtime sorts before constructing the destination cast.
+sameSort :: Kind -> Kind -> Bool
+sameSort a b = case eqKind a b of
+    Just Refl -> True
+    Nothing -> False
 
 castWitness :: foreach (g :: List Entry) (k :: Kind) (j :: Kind) (x :: Ty) -> WfKind sig g k -> WfKind sig g j -> HasKind sig g x k -> Maybe (Projection sig g) -> Maybe (Witness sig g j)
 castWitness g k j x wa wb kx cast = case cast of

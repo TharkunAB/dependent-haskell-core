@@ -3,50 +3,52 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Check constructor arguments in declaration order.
-module DHCore.Dep.Check.Slots (checkSlots) where
+module DHCore.Dep.Check.Slots (TypeChecks (..), TermChecks (..), CoArgChecks (..), checkSlots) where
 
-import Control.Monad.Chain.Dependent (bindMaybeDep2, (>>=?))
-import qualified DHCore.Dep.Indexed as I
+import Control.Monad.Chain.Dependent (bindMaybeDep2)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import GHC.List (List)
 
--- | Consume one slot and its corresponding argument at each step.
+-- | One kind check per original type child, in source order.
+data TypeChecks sig g ts where
+    NoTypeChecks :: TypeChecks sig g []
+    CheckType ::
+        Is t ->
+        (foreach (k :: Kind) -> Maybe (HasKind sig g t k)) ->
+        TypeChecks sig g ts ->
+        TypeChecks sig g (t : ts)
+
+-- | Store the field or alternative and its expected-type check.
+data TermChecks sig g es where
+    NoTermChecks :: TermChecks sig g []
+    CheckTerm :: Is e -> (foreach (t :: Ty) -> Maybe (HasType sig g e t)) -> TermChecks sig g es -> TermChecks sig g (e : es)
+
+-- | A constructor equation requires a nominal or representational argument.
+data CoArgChecks sig g args where
+    NoCoArgChecks :: CoArgChecks sig g []
+    CheckNom :: (foreach (l :: Ty) (r :: Ty) -> Maybe (CoHas sig g c l r)) -> CoArgChecks sig g cs -> CoArgChecks sig g (RANom c : cs)
+    CheckRep :: (foreach (l :: Ty) (r :: Ty) -> Maybe (RCoHas sig g c l r)) -> CoArgChecks sig g cs -> CoArgChecks sig g (RARep c : cs)
+    PhantomArg :: CoArgChecks sig g (RAPhant l r : cs)
+
+-- | Consume the check for the argument required by each constructor slot.
 checkSlots ::
-    (foreach (x :: I.Ty s) (k :: Kind) -> Maybe (HasKind sig g (I.forgetTy x) k)) ->
-    (foreach (c :: I.Co s) (l :: Ty) (r :: Ty) -> Maybe (CoHas sig g (I.forgetCo c) l r)) ->
-    (foreach (c :: I.RCo s) (l :: Ty) (r :: Ty) -> Maybe (RCoHas sig g (I.forgetRCo c) l r)) ->
-    (foreach (e :: I.Expr s) (a :: Ty) -> Maybe (HasType sig g (I.forgetE e) a)) ->
-    foreach (slots :: List Slot) (xs :: List (I.Ty s)) (kos :: List (I.RArg s)) (es :: List (I.Expr s)) (env :: List Ty) ->
-    Maybe (SlotsOk sig g slots (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) env)
-checkSlots ty nom rep term slots xs kos es env = case slots of
-    [] -> case xs of
-        [] -> case kos of
-            [] -> case es of
-                [] -> Just SlotsNil
-                _ -> Nothing
-            _ -> Nothing
-        _ -> Nothing
-    slot : rest -> case slot of
-        SEx k -> case xs of
-            x : more -> bindMaybeDep2 (ty x (substParamsKind env k)) (checkSlots ty nom rep term rest more kos es (I.forgetTy x : env)) (\d ds -> Just (SlotsEx d ds))
-            [] -> Nothing
-        SEq (MkEqn l r) -> case kos of
-            arg : more -> case arg of
-                I.RANom c -> bindMaybeDep2 (nom c (substParams env l) (substParams env r)) (checkSlots ty nom rep term rest xs more es env) (\d ds -> Just (SlotsEq d ds))
-                _ -> Nothing
-            _ -> Nothing
-        SEqR (MkEqn l r) -> case kos of
-            arg : more -> case arg of
-                I.RARep c -> bindMaybeDep2 (rep c (substParams env l) (substParams env r)) (checkSlots ty nom rep term rest xs more es env) (\d ds -> Just (SlotsEqR d ds))
-                _ -> Nothing
-            _ -> Nothing
-        SPrimField p -> case es of
-            e : more -> bindMaybeDep2 (term e (TPrim p)) (checkSlots ty nom rep term rest xs kos more env) (\d ds -> Just (SlotsPrim d ds))
-            [] -> Nothing
-        SField f -> case es of
-            e : more -> bindMaybeDep2 (term e (substParams env f)) (checkSlots ty nom rep term rest xs kos more env) (\d ds -> Just (SlotsField d ds))
-            [] -> Nothing
-        SRField f -> case es of
-            e : more -> bindMaybeDep2 (term e (substParams env f)) (checkSlots ty nom rep term rest xs kos more (reflect (I.forgetE e) : env)) (\d ds -> Just (SlotsFieldR d ds))
-            [] -> Nothing
+    foreach (slots :: List Slot) ->
+    TypeChecks sig g xs ->
+    CoArgChecks sig g kos ->
+    TermChecks sig g es ->
+    foreach (env :: List Ty) -> Maybe (SlotsOk sig g slots xs kos es env)
+checkSlots [] NoTypeChecks NoCoArgChecks NoTermChecks _ = Just SlotsNil
+checkSlots (SEx k : slots) (CheckType (Is x) atKind xs) kos es env =
+    bindMaybeDep2 (atKind (substParamsKind env k)) (checkSlots slots xs kos es (x : env)) (\d ds -> Just (SlotsEx d ds))
+checkSlots (SEq (MkEqn l r) : slots) xs (CheckNom atEnds kos) es env =
+    bindMaybeDep2 (atEnds (substParams env l) (substParams env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEq d ds))
+checkSlots (SEqR (MkEqn l r) : slots) xs (CheckRep atEnds kos) es env =
+    bindMaybeDep2 (atEnds (substParams env l) (substParams env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEqR d ds))
+checkSlots (SPrimField p : slots) xs kos (CheckTerm _ atType es) env =
+    bindMaybeDep2 (atType (TPrim p)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsPrim d ds))
+checkSlots (SField f : slots) xs kos (CheckTerm _ atType es) env =
+    bindMaybeDep2 (atType (substParams env f)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsField d ds))
+checkSlots (SRField f : slots) xs kos (CheckTerm (Is e) atType es) env =
+    bindMaybeDep2 (atType (substParams env f)) (checkSlots slots xs kos es (reflect e : env)) (\d ds -> Just (SlotsFieldR d ds))
+checkSlots _ _ _ _ _ = Nothing

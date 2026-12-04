@@ -132,9 +132,11 @@ checkCasts flags = do
                 _ -> fail "assumedRep: the checker lost a well-kinded local coercion"
             unless (isJust (synth [] cr good (ECast word given)) && isJust (synth [] cr good (ECastR word (RCoSub given)))) $
                 fail "assumedRep: the checker rejected a cast between equal representations"
-            unless (isNothing (coSynth [] cr bad given)
+            unless
+                ( isNothing (coSynth [] cr bad given)
                     && isNothing (synth [] cr bad (ECast intValue given))
-                    && isNothing (synth [] cr bad (ECastR intValue (RCoSub given)))) $
-                fail "assumedRep: the checker accepted an ill-kinded local coercion"
+                    && isNothing (synth [] cr bad (ECastR intValue (RCoSub given)))
+                )
+                $ fail "assumedRep: the checker accepted an ill-kinded local coercion"
         Nothing -> fail "assumedRep: the empty signature is ill formed"
     putStrLn "PASS raw primitive cast, mismatched operand, and representation change"

@@ -554,6 +554,10 @@ tyTests =
         (ELamR Required natTy (ECaseR (TVar n0) (EVar n0) (CoRefl proZ) boolTy [ECoLam (TVar n0) proZ trueE, ELamR Required natTy (ECoLam (TVar n1) (proS (TVar n0)) falseE)]))
         Nothing
     , TyTest "VNil" (vnilE boolTy) (Just (vecTy boolTy proZ))
+    , TyTest "VNil rejects a representational equality slot" (ECon n3 n0 [boolTy, proZ] [TagCo] [] [RARep (RCoRefl proZ)] []) Nothing
+    , TyTest "VNil rejects a phantom equality slot" (ECon n3 n0 [boolTy, proZ] [TagCo] [] [RAPhant proZ proZ] []) Nothing
+    , TyTest "VNil rejects an absent equality argument" (ECon n3 n0 [boolTy, proZ] [TagCo] [] [] []) Nothing
+    , TyTest "VNil rejects an extra field" (ECon n3 n0 [boolTy, proZ] [TagCo] [] [RANom (CoRefl proZ)] [trueE]) Nothing
     , TyTest "VCons" oneE (Just (vecTy boolTy (proS proZ)))
     , TyTest "headV" headVE (Just (TAll unmatchableTy KType (TAll unmatchableTy natK (TArr unmatchableTy (vecTy (TVar n1) (proS (TVar n0))) (TVar n1)))))
     , TyTest "tailV" tailVE (Just (TAll unmatchableTy KType (TAll unmatchableTy natK (TArr unmatchableTy (vecTy (TVar n1) (proS (TVar n0))) (vecTy (TVar n1) (TVar n0))))))

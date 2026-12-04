@@ -45,7 +45,7 @@ module DHCore.Dep.Check (
 
 import Control.Monad.Chain.Dependent (bindDecMaybe, bindMaybeDep2, (>>=?))
 import DHCore.Dep.Check.DeclarationOrder (DeclarationRequest (..), Resolver (..), bootstrap)
-import DHCore.Dep.Check.Slots (checkSlots)
+import DHCore.Dep.Check.Slots (CoArgChecks (..), TermChecks (..), TypeChecks (..), checkSlots)
 import DHCore.Dep.Check.KnownSchemes (Candidate (..), Generic (..), KnownScheme (..), Use, Uses (..), candidates, findScheme, lookupScheme, nominalUses, reprUses, projectedUse, resolveUse)
 import DHCore.Dep.Check.FieldKinds (nomProjection, repProjection)
 import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, fromField, rightField, functionKind, instKind, kindFromEntry, localEnd, nominalEnd, repEnd)
@@ -665,12 +665,6 @@ checkKArgs ::
 checkKArgs sig cr g wg ts ks env =
     I.elaborateTys (lenCtx g) (lenCtx g) ts >>=? \(I.ImageTys (Is trees) Refl) ->
         checkFiniteKArgs (checksForTypes sig cr g wg trees) ks env
-
--- | One kind check per original type child, in source order.
-data TypeChecks sig g ts where
-    NoTypeChecks :: TypeChecks sig g []
-    CheckType :: Is t -> (foreach (k :: Kind) -> Maybe (HasKind sig g t k)) ->
-        TypeChecks sig g ts -> TypeChecks sig g (t : ts)
 
 -- | Check type arguments at the kinds instantiated by the preceding arguments.
 checkFiniteKArgs :: TypeChecks sig g ts -> foreach (ks :: List Kind) (env :: List Ty) -> Maybe (KArgs sig g ts ks env)
@@ -1486,11 +1480,10 @@ witnessContext wg (KExists wk _) = ExtendCtx (TypeEntry wk) wg
 nestedContext :: WfCtx sig g -> HasKind sig g (TExists f k1 (TExists h k2 b)) KType -> WfCtx sig (EType k2 : EType k1 : g)
 nestedContext wg (KExists wk1 (KExists wk2 _)) = ExtendCtx (TypeEntry wk2) (ExtendCtx (TypeEntry wk1) wg)
 
-data PackedKinds sig g k b w where
-    PackedKinds :: HasKind sig g (TExists f k b) KType -> HasKind sig (EType k : g) b KType -> HasKind sig g w k -> PackedKinds sig g k b w
-
-packedKinds :: HasType sig g (EPack (TExists f k b) w p) (TExists f k b) -> PackedKinds sig g k b w
-packedKinds (TyPack ks@(KExists _ kb) kw _) = PackedKinds ks kb kw
+-- | Form a package only after checking its schema, witness, and payload in order.
+formPack :: Maybe (HasKind sig g (TExists f k b) KType) -> Maybe (HasKind sig g w k) -> Maybe (HasType sig g e (instTy b w)) ->
+    (HasKind sig g (TExists f k b) KType -> HasKind sig g w k -> HasType sig g (EPack (TExists f k b) w e) (TExists f k b) -> Maybe a) -> Maybe a
+formPack schema witness payload use = schema >>=? \ks -> witness >>=? \kw -> payload >>=? \de -> use ks kw (TyPack ks kw de)
 
 -- | A datatype scrutinee and the kind proof for its actual arguments.
 data ConScrutinee sig g e where
@@ -1552,10 +1545,11 @@ synthScoped sig cr g wg (I.ETApp e t) =
             _ -> Nothing
 synthScoped sig cr g wg (I.EPack declared w payload) = case declared of
     I.TExists flag k schema ->
-        checkFiniteKind sig cr g wg declared KType >>=? \kd ->
-            checkFiniteKind sig cr g wg w (I.forgetK k) >>=? \kw ->
-                checkFinite sig cr g wg payload (instTy (I.forgetTy schema) (I.forgetTy w)) >>=? \dp ->
-                    Just (TypedSynth (TExists flag (I.forgetK k) (I.forgetTy schema)) (TyPack kd kw dp) (LiftedResult kd))
+        formPack
+            (checkFiniteKind sig cr g wg declared KType)
+            (checkFiniteKind sig cr g wg w (I.forgetK k))
+            (checkFinite sig cr g wg payload (instTy (I.forgetTy schema) (I.forgetTy w))) $ \ks _ dp ->
+                Just (TypedSynth (TExists flag (I.forgetK k) (I.forgetTy schema)) dp (LiftedResult ks))
     _ -> Nothing
 synthScoped _ _ _ wg (I.EPrivateField _ _ _) = Nothing
 synthScoped sig cr g wg (I.EUnpack schema p r body) = case schema of
@@ -1618,12 +1612,14 @@ synthScoped sig cr g wg (I.EUnpackCase schema pkg r arms) = case schema of
     _ -> Nothing
 synthScoped sig cr g wg (I.EUnpackPack declared w payload body) = case declared of
     I.TExists flag k schema ->
-        checkFinite sig cr g wg (I.EPack declared w payload) (TExists flag (I.forgetK k) (I.forgetTy schema)) >>=? \dp -> case packedKinds dp of
-            PackedKinds ks kb kw ->
+        formPack
+            (checkFiniteKind sig cr g wg declared KType)
+            (checkFiniteKind sig cr g wg w (I.forgetK k))
+            (checkFinite sig cr g wg payload (instTy (I.forgetTy schema) (I.forgetTy w))) $ \ks kw dp ->
                 synthScoped sig cr (ETerm (I.forgetTy schema) : EType (I.forgetK k) : g) (packageContext wg ks) body >>=? \(TypedSynth rb db bodySort) ->
                     let r = lowerTy (lowerTy rb)
                      in eqTy rb (shiftTy Zero (shiftTy Zero r)) >>=? \Refl ->
-                            Just (TypedSynth r (TyUnpackPack (Is r) dp db) (openResult sig g (I.forgetK k) (I.forgetTy schema) (I.forgetTy w) r kb kw bodySort))
+                            Just (TypedSynth r (TyUnpackPack (Is r) dp db) (openResult sig g (I.forgetK k) (I.forgetTy schema) (I.forgetTy w) r (schemaBodyKind ks) kw bodySort))
     _ -> Nothing
 synthScoped sig cr g wg (I.ECoLam t1 t2 body) =
     synthFiniteKind sig cr g wg t1 >>=? \(SynthKind k k1) ->
@@ -1774,23 +1770,17 @@ checkRuntimeType sig cr g wg r = case r of
         Just k -> Just (LiftedResult @sig @g @(I.forgetTy r) k)
         Nothing -> Nothing
 
--- | Check one branch for each key in the extended context.
--- | One expected-type check per source alternative.
-data TermChecks sig g es where
-    NoTermChecks :: TermChecks sig g []
-    CheckTerm :: (foreach (t :: Ty) -> Maybe (HasType sig g e t)) -> TermChecks sig g es -> TermChecks sig g (e : es)
-
 -- | Check each literal alternative at the same result type.
 checkLitBranches :: foreach (ks :: List PrimLit) -> TermChecks sig g es -> foreach (t :: Ty) -> Maybe (LitBranches sig g ks es t)
 checkLitBranches [] NoTermChecks _ = Just LBNil
-checkLitBranches (_ : ks) (CheckTerm atType es) t =
+checkLitBranches (_ : ks) (CheckTerm _ atType es) t =
     bindMaybeDep2 (atType t) (checkLitBranches ks es t) (\de ds -> Just (LBCons de ds))
 checkLitBranches _ _ _ = Nothing
 
 -- | Check each ordinary alternative at the type determined by its constructor slots.
 checkAlts :: TermChecks sig g alts -> foreach (cs :: List Con) (ts :: List Ty) (r :: Ty) -> Maybe (AltsOk sig g alts cs ts r)
 checkAlts NoTermChecks [] _ _ = Just AltsNil
-checkAlts (CheckTerm atType alts) (MkCon slots : cs) ts r =
+checkAlts (CheckTerm _ atType alts) (MkCon slots : cs) ts r =
     bindMaybeDep2 (atType (galtTy slots (revTys ts) r)) (checkAlts alts cs ts r) (\d ds -> Just (AltsCons d ds))
 checkAlts _ _ _ _ = Nothing
 
@@ -1798,16 +1788,16 @@ checkAlts _ _ _ _ = Nothing
 checkAltsR :: TermChecks sig g alts -> foreach (cs :: List Con) (ts :: List Ty) (i :: Ty) (d :: Nat) (j :: Nat) (r :: Ty) ->
     Maybe (AltsROk sig g alts cs ts i d j r)
 checkAltsR NoTermChecks [] _ _ _ _ _ = Just AltsRNil
-checkAltsR (CheckTerm atType alts) (MkCon slots : cs) ts i d j r =
+checkAltsR (CheckTerm _ atType alts) (MkCon slots : cs) ts i d j r =
     fieldsOfCheck slots >>=? \(ConFields fs fo) ->
         bindMaybeDep2 (atType (altTy fs i d j ts r [])) (checkAltsR alts cs ts i d (Succ j) r) (\da ds -> Just (AltsRCons fo da ds))
 checkAltsR _ _ _ _ _ _ _ = Nothing
 
--- | Capture each finite expression in the context in which its arm is checked.
+-- | Capture each expression in the context of its field or alternative.
 checksForTerms :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
     foreach (es :: List (I.Expr (LocalScope g))) -> TermChecks sig g (I.forgetEs es)
 checksForTerms _ _ _ _ [] = NoTermChecks
-checksForTerms sig cr g wg (e : es) = CheckTerm (\t -> checkFinite sig cr g wg e t) (checksForTerms sig cr g wg es)
+checksForTerms sig cr g wg (e : es) = CheckTerm (Is (I.forgetE e)) (\t -> checkFinite sig cr g wg e t) (checksForTerms sig cr g wg es)
 
 -- | Check a finite expression against the supplied result type.
 checkFinite :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (e :: I.Expr (LocalScope g)) (a :: Ty) -> Maybe (HasType sig g (I.forgetE e) a)
@@ -2071,14 +2061,20 @@ checkFiniteSlots ::
     foreach (g :: List Entry) -> WfCtx sig g -> foreach (slots :: List Slot) (xs :: List (I.Ty (LocalScope g))) (kos :: List (I.RArg (LocalScope g))) (es :: List (I.Expr (LocalScope g))) (env :: List Ty) ->
     Maybe (SlotsOk sig g slots (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) env)
 checkFiniteSlots sig cr g wg slots xs kos es env =
-    checkSlots
-        (\x k -> checkFiniteKind sig cr g wg x k)
-        (\c l r -> coSynthFinite sig cr g wg c >>=? \(CoSynth a b d) ->
-            eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just d)
-        (\c l r -> rcoSynthFinite sig cr g wg c >>=? \(RCoSynth a b d) ->
-            eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just d)
-        (\e t -> checkFinite sig cr g wg e t)
-        slots xs kos es env
+    checkSlots slots (checksForTypes sig cr g wg xs) (checksForCoArgs sig cr g wg kos) (checksForTerms sig cr g wg es) env
+
+-- | Capture each equality argument before the slot supplies its endpoints.
+checksForCoArgs :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
+    foreach (args :: List (I.RArg (LocalScope g))) -> CoArgChecks sig g (I.forgetRArgs args)
+checksForCoArgs _ _ _ _ [] = NoCoArgChecks
+checksForCoArgs sig cr g wg (arg : cs) = case arg of
+    I.RANom c ->
+        CheckNom (\l r -> coSynthFinite sig cr g wg c >>=? \(CoSynth a b d) ->
+            eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just d) (checksForCoArgs sig cr g wg cs)
+    I.RARep c ->
+        CheckRep (\l r -> rcoSynthFinite sig cr g wg c >>=? \(RCoSynth a b d) ->
+            eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just d) (checksForCoArgs sig cr g wg cs)
+    I.RAPhant _ _ -> PhantomArg
 
 -- | Outer head tag witness for a type.
 data TyHeadOf (t :: Ty) where

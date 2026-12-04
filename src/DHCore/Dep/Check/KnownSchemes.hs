@@ -8,7 +8,7 @@ module DHCore.Dep.Check.KnownSchemes (KnownScheme (..), Generic (..), lookupSche
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Check.DeclarationOrder (Permit, familyPermit, representationPermit)
 import DHCore.Dep.Check.Declarations (instantiateKind)
-import DHCore.Dep.Check.EndpointKinds (End (..), NthOrigin (..), SynthKind (..), arrCodomain, funDomain, indexDomain, nthOrigin)
+import DHCore.Dep.Check.EndpointKinds (End (..), SynthKind (..), arrCodomain, funDomain, indexDomain)
 import DHCore.Dep.Context (coEnds, rcoEnds)
 import DHCore.Dep.Eq (eqKind, eqTy)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
@@ -106,12 +106,31 @@ argumentCount (_ : xs) = Succ (argumentCount xs)
 selectedUses :: foreach (sig :: Sig) (g :: List Entry) (i :: Nat) (co :: Co) -> CoHas sig g co a b -> Is2 x y -> Uses sig g x y
 selectedUses sig g i co d (Is2 x y) =
     Uses
-        (nthOrigin sig g i co x d LeftEnd >>=? originUse sig g)
-        (nthOrigin sig g i co y d RightEnd >>=? originUse sig g)
+        (selectedUse sig g i co x d LeftEnd)
+        (selectedUse sig g i co y d RightEnd)
 
-originUse :: foreach (sig :: Sig) (g :: List Entry) -> NthOrigin sig g t -> Maybe (Use sig g t)
-originUse sig g (NthOrigin (Is c) d LeftEnd) = case nominalUses sig g c d of Uses left _ -> left
-originUse sig g (NthOrigin (Is c) d RightEnd) = case nominalUses sig g c d of Uses _ right -> right
+-- | Follow the chosen end through symmetry and transitivity before projecting its argument.
+selectedUse :: foreach (sig :: Sig) (g :: List Entry) (i :: Nat) (co :: Co) (t :: Ty) -> CoHas sig g co a b -> End a b whole -> Maybe (Use sig g t)
+selectedUse sig g i (CoSym c) t (CSym h) LeftEnd = selectedUse sig g i c t h RightEnd
+selectedUse sig g i (CoSym c) t (CSym h) RightEnd = selectedUse sig g i c t h LeftEnd
+selectedUse sig g i (CoTrans c _) t (CTrans h _) LeftEnd = selectedUse sig g i c t h LeftEnd
+selectedUse sig g i (CoTrans _ c) t (CTrans _ h) RightEnd = selectedUse sig g i c t h RightEnd
+selectedUse sig g i (CoCon _ cs) t (CCon hs) LeftEnd = argumentUse sig g i cs t hs LeftEnd
+selectedUse sig g i (CoCon _ cs) t (CCon hs) RightEnd = argumentUse sig g i cs t hs RightEnd
+selectedUse sig g i (CoPro _ _ _ cs) t (CPro hs) LeftEnd = argumentUse sig g i cs t hs LeftEnd
+selectedUse sig g i (CoPro _ _ _ cs) t (CPro hs) RightEnd = argumentUse sig g i cs t hs RightEnd
+selectedUse _ _ _ _ _ _ _ = Nothing
+
+-- | The requested argument and its evidence are subterms of the original coercion.
+argumentUse :: foreach (sig :: Sig) (g :: List Entry) (i :: Nat) (cs :: List Co) (t :: Ty) -> CoArgs sig g cs as bs -> End as bs chosen -> Maybe (Use sig g t)
+argumentUse _ _ _ [] _ CoArgsNil _ = Nothing
+argumentUse sig g Zero (c : _) t (CoArgsCons h _) LeftEnd = case coEnds sig g c h of
+    Is2 a _ -> eqTy a t >>=? \Refl -> case nominalUses sig g c h of Uses left _ -> left
+argumentUse sig g Zero (c : _) t (CoArgsCons h _) RightEnd = case coEnds sig g c h of
+    Is2 _ b -> eqTy b t >>=? \Refl -> case nominalUses sig g c h of Uses _ right -> right
+argumentUse sig g (Succ i) (_ : cs) t (CoArgsCons _ hs) LeftEnd = argumentUse sig g i cs t hs LeftEnd
+argumentUse sig g (Succ i) (_ : cs) t (CoArgsCons _ hs) RightEnd = argumentUse sig g i cs t hs RightEnd
+
 sameKinds :: foreach (as :: List Kind) (bs :: List Kind) -> Maybe (as :~: bs)
 sameKinds [] [] = Just Refl
 sameKinds (a : as) (b : bs) = eqKind a b >>=? \Refl -> sameKinds as bs >>=? \Refl -> Just Refl
