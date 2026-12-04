@@ -2,8 +2,11 @@
 
 ## Current checkpoint
 
-Use compiler `d70a2b528a`. The kernel has 4,559/4,559 standalone kernel
-values certified total across 110 modules (including `DHCore.Dep.Env`).
+Use compiler `c2d60c0dc5` (`hiVersion 85`, same interface ABI as `d70a2b528a`;
+fixes unconditional pre/post-inlining of live table-owning `Id`s in
+`RetainedCore` at `-O2`, which previously triggered Core Lint on
+un-parameterized `test/DepEnv.hs`). The kernel has 4,559/4,559 standalone
+kernel values certified total across 110 modules (including `DHCore.Dep.Env`).
 This includes 2,907 source-named values and 1,652 generated values. The
 reporter lists 74 dictionaries separately and found no unknown, partial or
 assumed verdicts. The clean audit took 56.22 seconds at `-j8`.
@@ -16,8 +19,30 @@ decoupled `.ohs` export (`dhcore-export`) and GHC-free verification
 unfolding), all 14 negative controls, exact `TyVarTrap` `.hi` audit (0
 hits), and all 107/107 self-import runs.
 
-See `GOALS.md` for the full list of satisfied, active, and long-term goals
-(including Slice 10 Normalization by Evaluation and logical soundness).
+### Decoupled `.ohs` artifacts, `CheckedEnv`, and docs
+
+- **Kernel `CheckedEnv` (`src/DHCore/Dep/Env.hs`, `39a8d68`):** defines
+  `CheckedDefs` (`DefsEmpty`, `DefAssumed`, `DefChecked` opaque,
+  `DefTransparent` with body equality), `checkedDefsWf`, `checkedDefsSize`,
+  `extendAssumedIn`, `extendCheckedIn`, `extendTransparentIn`, and the proved
+  closing theorem `closeCheckedDefs` into closed `HasType sig []`. Tested in
+  `test/DepEnv.hs` (`757/757` kernel tests at `-O0` and `-O2`).
+- **Binary `.ohs` pipeline (`18e6e5e`):** `importer/DHCoreHost/OHS.hs`
+  implements the hash-consed binary `.ohs` v1 format (topological DAG table
+  with `child < parent` validation and an advisory `ohsKernelChecked` bit
+  that `dhcore-check` never trusts). `dhcore-export` (`importer/DepExport.hs`)
+  links `-package ghc` and writes `.ohs`; `dhcore-check`
+  (`importer/DepCheck.hs`) never links `-package ghc` (verified via `ldd` in
+  `scripts/check.sh`), verifies `WfSig` and every binding into `CheckedEnv`,
+  runs GHC-free mutations, and supports `--write-checked` and `--inspect`.
+  Staged `-O2` benchmark on `DHCore.Dep.Context`: `Context.ohs` is `904 KB`
+  (`49,880` DAG nodes), `dhcore-export` takes `5.89s` (`556 MiB` RSS), and
+  GHC-free `dhcore-check` (`both` + `--write-checked`) takes `11.99s` at
+  `511 MiB` peak RSS (`42/42` checked, `42/42` mutations rejected).
+- **Goals and landing page (`8d73b13`, `909f763`):** `GOALS.md` tracks
+  satisfied, active, and long-term goals (including Slice 10 Normalization by
+  Evaluation and logical soundness in `PLAN.md`). `README.md` presents the
+  architecture, quick start, current limitations, and academic citations.
 
 ### Slice 8d: lazy existential opening
 

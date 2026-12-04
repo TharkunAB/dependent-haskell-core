@@ -939,3 +939,24 @@ existing modules, `2,276/2,314` = 98.4% `total`, 0 `partial`). Only the
 genuinely non-SCT 6-function checking SCC in `DHCore.Dep.Check` (which feeds
 synthesized types back into `checkKind`, cascading to `DHCore.Dep.Force.accepts`)
 remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
+
+## 2026-12-04 update: 100% totality, `CheckedEnv`, `.ohs`, and `c2d60c0dc5`
+
+* **100% kernel totality:** The `DHCore.Dep.Check` and `DHCore.Dep.Force.accepts`
+  `unknown` verdicts recorded above are resolved. `python3 scripts/check-totality.py`
+  now certifies all **4,559 / 4,559** standalone values across **110** kernel
+  modules (including `DHCore.Dep.Check`, `DHCore.Dep.Force`, and
+  `DHCore.Dep.Env`) as `total`, with `0` unknown, `0` partial, and `0` assumed
+  verdicts.
+* **Kernel `CheckedEnv` and `.ohs` boundary:** `DHCore.Dep.Env` stores verified
+  types and verified bodies (`DefAssumed`, opaque `DefChecked`, transparent
+  `DefTransparent`) and proves `closeCheckedDefs` into closed `HasType sig []`.
+  Binary `.ohs` artifacts (`importer/DHCoreHost/OHS.hs`) carry an advisory
+  `ohsKernelChecked` header flag for `--inspect`, which `dhcore-check` ignores
+  so every standalone verification checks `WfSig` and every binding from
+  scratch without linking `-package ghc`.
+* **Compiler fix `c2d60c0dc5`:** Fixed a `-O2` Simplifier Core Lint failure hit
+  in `test/DepEnv.hs` where `preInlineLetUnconditionally` inlined a non-exported
+  `UninterpTableId` (`U:mkTagE`) into a protected retained argument.
+  `preInlineLetUnconditionally` and `postInlineUnconditionally` now keep live
+  table-owning bindings out of unconditional inlining in `RetainedCore` mode.
