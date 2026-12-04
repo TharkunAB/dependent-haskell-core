@@ -67,7 +67,7 @@ import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, platformMaxInt, platformMaxWord, platformMinInt)
 import GHC.Types.Basic (LeftOrRight (..))
-import GHC.Types.Id (Id, idJoinArity, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, setIdType, sourceTableId_maybe)
+import GHC.Types.Id (Id, idJoinArity, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, setIdType, sourceTableId_maybe, zapJoinId)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, nameModule_maybe)
@@ -291,6 +291,7 @@ data Bnd
     | BCaseDef Id Core.CoreExpr
     | BPackage Id
     | BUnitJoin Id
+    | BRefinement Ty Ty
     | BAnon
     | BDef Id Core.CoreExpr Bool
     | BGroup Int [(Id, Ty)]
@@ -308,6 +309,7 @@ indexOf v = findIndex is
     is (BDef w _ _) = w == v
     is (BGroup _ members) = any ((== v) . fst) members
     is (BDefGroup w _ _ _ _ _) = w == v
+    is (BRefinement _ _) = False
     is BAnon = False
 
 {- | The binder of a variable, the first in scope. See Note [Functions with
@@ -846,6 +848,7 @@ sourceFun env tc = do
         cand p (BDef v _ _) = [v | p v]
         cand p (BDefGroup v _ _ _ _ _) = [v | p v]
         cand p (BGroup _ members) = [v | (v, _) <- members, p v]
+        cand _ (BRefinement _ _) = []
         cand _ BAnon = []
         cand _ (BPackage _) = []
     case collect exactVar of
@@ -2318,6 +2321,11 @@ trExpr env expr = case expr of
         , Just p <- primitiveType tc ->
             trCaseLit env scrut b resTy alts p
         | any retainedAlt alts -> trCaseR env scrut b resTy alts
+        | null alts -> do
+            eqs <- envEqs env
+            case findApartCo eqs of
+                Just proof -> EAbsurd <$> trTy env resTy <*> pure proof
+                Nothing -> trCase env scrut b resTy []
         | otherwise -> trCase env scrut b resTy alts
     Core.Tick _ e -> trExpr env e
     Core.Cast e co -> do
@@ -2604,6 +2612,12 @@ the call site can diverge, so require the actual unit worker at each use.
 A dominating case identifies its scrutinee and case binder with the
 selected constructor. A repeated case can select that arm using the
 original field binders. The dominating case still evaluates the scrutinee.
+
+A jump in the body of a nested join remains in tail position when every
+use of that join is also a saturated tail jump. If the shared result
+cannot be checked before its caller supplies a refinement, replace these
+jumps with the original right-hand side by capture-avoiding substitution.
+An empty case can then use the nominal equalities in its own branch.
 -}
 
 -- | Check the join signature and the absence of the token in terms and types.
@@ -2622,20 +2636,27 @@ isUnitToken :: Core.CoreExpr -> Bool
 isUnitToken (Core.Var v) = v == dataConWorkId unboxedUnitDataCon && idType v `eqType` unboxedUnitTy
 isUnitToken _ = False
 
-{- | Verify every jump before discarding an unreachable arm. A jump uses the
-tail position of the enclosing case or let. A lambda would let it escape.
+{- | Replace validated jumps with a variable of the result type. A jump can
+occur in the tail of a case, let, or nested join. Check all occurrences
+before selecting an arm. See Note [Unboxed unit join arguments].
 -}
-unitJumps :: Id -> Core.CoreExpr -> Bool
-unitJumps join = go
+stripUnitJumps :: Id -> R.Type -> Core.CoreExpr -> Maybe Core.CoreExpr
+stripUnitJumps join result = go
   where
     mentions e = join `elemVarSet` exprFreeVars e
-    go e | not (mentions e) = True
-    go (Core.App (Core.Var f) arg) = f == join && isUnitToken arg
-    go (Core.Case scrut binder ty alts) =
-        not (mentions scrut || mentions (Core.Type ty) || annotation binder)
-            && all (\(Core.Alt _ bs e) -> not (any annotation bs) && go e) alts
-    go (Core.Let bind e) = not (any mentions (Core.rhssOfBind bind)) && not (any annotation (Core.bindersOf bind)) && go e
-    go _ = False
+    go e | not (mentions e) = Just e
+    go (Core.App (Core.Var f) arg) | f == join, idType f `eqType` idType join, isUnitToken arg = Just (Core.Var (setIdType (zapJoinId join) result))
+    go (Core.Case scrut binder ty alts)
+        | not (mentions scrut || mentions (Core.Type ty) || annotation binder) =
+            Core.Case scrut binder ty <$> mapM arm alts
+    go (Core.Let (Core.NonRec inner fun@(Core.Lam token rhs)) body)
+        | unitJoin inner fun token rhs, not (annotation inner || annotation token), isJust (stripUnitJumps inner (exprType rhs) body) =
+            Core.Let <$> (Core.NonRec inner . Core.Lam token <$> go rhs) <*> go body
+    go (Core.Let bind e)
+        | not (any mentions (Core.rhssOfBind bind)) && not (any annotation (Core.bindersOf bind)) = Core.Let bind <$> go e
+    go _ = Nothing
+    arm (Core.Alt tag bs rhs) | not (any annotation bs) = Core.Alt tag bs <$> go rhs
+    arm _ = Nothing
     annotation v = mentions (Core.Type (varType v)) || Var.isNonCoVarId v && mentions (Core.Type (Var.idMult v))
 
 -- | Specialize repeated cases on the paths to a one-token join.
@@ -2689,15 +2710,26 @@ specialiseUnitJoin join rhs body = do
 trNonRecLet :: [Bnd] -> Id -> Core.CoreExpr -> Core.CoreExpr -> ([Bnd] -> M Expr) -> M Expr
 trNonRecLet env join fun@(Core.Lam token rhs) body rest
     | unitJoin join fun token rhs = do
-        unless (unitJumps join body) (failM "unsaturated or non-tail unboxed-unit join: expected its literal unit argument")
+        jumps <- maybe (failM "unsaturated or non-tail unboxed-unit join: expected its literal unit argument") pure (stripUnitJumps join (exprType rhs) body)
         case specialiseUnitJoin join rhs body of
             Just chosen -> trExpr env chosen
-            Nothing -> ELet <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env)
-trNonRecLet env b rhs _ rest =
+            Nothing -> do
+                shared <- tryM (ELet <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env))
+                case shared of
+                    Right e -> pure e
+                    Left _ -> do
+                        let scope = mkInScopeSet (exprsFreeVars [rhs,jumps])
+                        trExpr env (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(setIdType (zapJoinId join) (exprType rhs), rhs)]) jumps)
+trNonRecLet env b rhs source rest = do
     let binder
             | not (isJoinId b), Just _ <- caseLambda rhs = BCaseDef b rhs
             | otherwise = BVar b
-     in ELet <$> trTy env (idType b) <*> trBinderRhs env b rhs <*> rest (binder : env)
+    ty <- trTy env (idType b)
+    value <- trBinderRhs env b rhs
+    body <- rest (binder : env)
+    pure $ case rhs of
+        Core.Var _ | b `elemVarSet` exprFreeVars source, freshFlagEs Zero [body] -> substE Zero (termRepl value) body
+        _ -> ELet ty value body
 
 -- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr
@@ -3502,6 +3534,10 @@ envEqs :: [Bnd] -> M [(Ty, Ty, Co)]
 envEqs env = go 0 env
   where
     go _ [] = pure []
+    go i (BRefinement l r : rest) = do
+        more <- go (i + 1) rest
+        let liftSide t = iterate (shiftTy Zero) t !! (i + 1)
+        pure ((liftSide l, liftSide r, CoVar (nat i)) : more)
     go i (BVar v : rest)
         | isCoVar v
         , Just (l, r) <- eqSides (varType v) = do
@@ -3559,12 +3595,12 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
         [] -> Nothing
     search rounds edges
         | Just co <- direct edges = Just co
-        | rounds <= 0 = Nothing
         | otherwise =
             let starts = [a | (a, _, _) <- edges, hasOuterHead a]
                 reached = concatMap (bfs edges) starts
              in case [f c | (a, b, c) <- reached, Just f <- [apartCo a b]] of
                     co : _ -> Just co
+                    [] | rounds <= 0 -> Nothing
                     [] ->
                         let extra = concatMap decomp reached
                          in if null extra then Nothing else search (rounds - 1) (edges ++ extra)
@@ -3659,7 +3695,8 @@ trCaseR env scrut b resTy alts = do
                             fields = [TVar (nat i) | i <- reverse [0 .. k - 1]]
                             lhs = iterate (shiftTy 0) (reflect scrut') !! k
                             tsShifted = map (\t -> iterate (shiftTy 0) t !! k) ts
-                        ECoLam lhs (TPro (nat d) (nat (dataConTag dc - 1)) tsShifted fields) <$> trExpr (BAnon : env') rhs
+                            target = TPro (nat d) (nat (dataConTag dc - 1)) tsShifted fields
+                        ECoLam lhs target <$> trExpr (BRefinement lhs target : env') rhs
             _ -> failM ("alternative of a retained match without a coercion: " ++ pp dc)
         Nothing -> do
             let valSubst = TySubst.zipTvSubst (dataConUnivTyVars dc) tyArgs
@@ -3673,7 +3710,7 @@ trCaseR env scrut b resTy alts = do
                 proTy = TPro (nat d) (nat (dataConTag dc - 1)) tsShifted fields
             case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
                 [rhs] -> do
-                    body <- trExpr (BAnon : anon ++ env) rhs
+                    body <- trExpr (BRefinement lhs proTy : anon ++ env) rhs
                     pure (foldr (ELamR Required) (ECoLam lhs proTy body) fs)
                 _ -> do
                     eqs0 <- envEqs env

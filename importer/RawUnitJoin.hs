@@ -154,6 +154,21 @@ probe flags = do
         Right (ECon _ 1 [] [] [] [] []) -> pure ()
         other -> fail ("unreachable jump remained: " ++ show other)
     reject "literal unit" (nested forceToken)
+    let inner = asJoinId (local "inner" b1U (mkVisFunTyManyU unboxedUnitTy boolTy)) 1
+        innerToken = local "innerToken" b2U unboxedUnitTy
+        nestedJoin nestedBinder innerRhs use = term (bind (bit True) (Core.Let (Core.NonRec nestedBinder (Core.Lam innerToken innerRhs)) use))
+        innerJump = Core.App (Core.Var inner) unit
+        genuine = nestedJoin inner (jump unit) innerJump
+    lint genuine
+    (sg, g) <- checked (Core.App genuine (bit False))
+    case reduce 64 sg g of
+        Right (ECon _ 1 [] [] [] [] []) -> pure ()
+        other -> fail ("nested tail jump did not return its outer result: " ++ show other)
+    reject "literal unit" (nestedJoin inner (jump forceToken) innerJump)
+    reject "literal unit" (nestedJoin inner (jump unit) (Core.App (Core.Var inner) forceToken))
+    reject "literal unit" (nestedJoin inner (jump unit) (Core.Var inner))
+    let ordinaryFn = local "ordinary" b1U (mkVisFunTyManyU unboxedUnitTy boolTy)
+    reject "literal unit" (nestedJoin ordinaryFn (jump unit) (Core.App (Core.Var ordinaryFn) unit))
     let y = local "resultArgument" x1U boolTy
         returnsFun = asJoinId (local "returnsFun" joinU (mkVisFunTyManyU unboxedUnitTy (mkVisFunTyManyU boolTy boolTy))) 1
         overapplied =
@@ -165,4 +180,4 @@ probe flags = do
     reject "non-tail" (term (bind (Core.Var outer) (Core.Lam y (jump unit))))
     reject "literal unit" overapplied
     reject "lifted representation" (term (bind typedUse (jump unit)))
-    putStrLn "PASS literal unit join, scope, demand, repeated and distinct scrutinees, dead jumps, and nine rejection controls"
+    putStrLn "PASS literal unit join, scope, demand, repeated and distinct scrutinees, dead jumps, nested tail joins, and thirteen rejection controls"
