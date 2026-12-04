@@ -331,7 +331,12 @@ nominalKind sig cr g wg co t dc side = case co of
                 LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetEs es) t ws le le ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd)
                 RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetEs es) t ws le re ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd) (representationalKind sig cr g wg c dst d RightEnd)
                     (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl ok)
-    _ -> case nominalEnd sig lookupEntry (knownSignature cr) g (I.forgetCo co) dc side of
+    I.CoNth i c -> case scopedNth i c dc side of
+        Just k -> Just k
+        Nothing -> existing
+    _ -> existing
+  where
+    existing = case nominalEnd sig lookupEntry (knownSignature cr) g (I.forgetCo co) dc side of
         Just k -> Just k
         Nothing -> case localEnd sig g wg (I.forgetCo co) t dc side of
             Just k -> Just k
@@ -339,6 +344,34 @@ nominalKind sig cr g wg co t dc side = case co of
                 case sourceFamilyHead sig cr g wg co t side of
                     Just k -> Just k
                     Nothing -> canonical sig lookupEntry g t
+    scopedNth :: foreach (i :: Nat) (child :: I.Co (LocalScope g)) -> CoHas sig g (CoNth i (I.forgetCo child)) a b -> End a b t -> Maybe (SynthKind sig g t)
+    scopedNth i child (CNthCon d _ _ _ _) LeftEnd = selectedSource sig cr g wg i child t d LeftEnd
+    scopedNth i child (CNthCon d _ _ _ _) RightEnd = selectedSource sig cr g wg i child t d RightEnd
+    scopedNth i child (CNthPro d _ _) LeftEnd = selectedSource sig cr g wg i child t d LeftEnd
+    scopedNth i child (CNthPro d _ _) RightEnd = selectedSource sig cr g wg i child t d RightEnd
+
+-- | Follow the chosen side of a projection to its original scoped constructor argument.
+selectedSource :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
+    foreach (i :: Nat) (c :: I.Co (LocalScope g)) (want :: Ty) -> CoHas sig g (I.forgetCo c) a b -> End a b chosen -> Maybe (SynthKind sig g want)
+selectedSource sig cr g wg i (I.CoSym c) want (CSym h) LeftEnd = selectedSource sig cr g wg i c want h RightEnd
+selectedSource sig cr g wg i (I.CoSym c) want (CSym h) RightEnd = selectedSource sig cr g wg i c want h LeftEnd
+selectedSource sig cr g wg i (I.CoTrans c _) want (CTrans h _) LeftEnd = selectedSource sig cr g wg i c want h LeftEnd
+selectedSource sig cr g wg i (I.CoTrans _ c) want (CTrans _ h) RightEnd = selectedSource sig cr g wg i c want h RightEnd
+selectedSource sig cr g wg i (I.CoCon _ cs) want (CCon hs) LeftEnd = selectedArgument sig cr g wg i cs want hs LeftEnd
+selectedSource sig cr g wg i (I.CoCon _ cs) want (CCon hs) RightEnd = selectedArgument sig cr g wg i cs want hs RightEnd
+selectedSource sig cr g wg i (I.CoPro _ _ _ cs) want (CPro hs) LeftEnd = selectedArgument sig cr g wg i cs want hs LeftEnd
+selectedSource sig cr g wg i (I.CoPro _ _ _ cs) want (CPro hs) RightEnd = selectedArgument sig cr g wg i cs want hs RightEnd
+selectedSource _ _ _ _ _ _ _ _ _ = Nothing
+
+selectedArgument :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
+    foreach (i :: Nat) (cs :: List (I.Co (LocalScope g))) (want :: Ty) -> CoArgs sig g (I.forgetCos cs) as bs -> End as bs chosen -> Maybe (SynthKind sig g want)
+selectedArgument _ _ _ _ _ [] _ CoArgsNil _ = Nothing
+selectedArgument sig cr g wg Zero (c : _) want (CoArgsCons h _) LeftEnd = case coEnds sig g (I.forgetCo c) h of
+    Is2 a _ -> eqTy a want >>=? \Refl -> nominalKind sig cr g wg c want h LeftEnd
+selectedArgument sig cr g wg Zero (c : _) want (CoArgsCons h _) RightEnd = case coEnds sig g (I.forgetCo c) h of
+    Is2 _ b -> eqTy b want >>=? \Refl -> nominalKind sig cr g wg c want h RightEnd
+selectedArgument sig cr g wg (Succ i) (_ : cs) want (CoArgsCons _ hs) LeftEnd = selectedArgument sig cr g wg i cs want hs LeftEnd
+selectedArgument sig cr g wg (Succ i) (_ : cs) want (CoArgsCons _ hs) RightEnd = selectedArgument sig cr g wg i cs want hs RightEnd
 
 -- | These projections preserve the context of their source coercion.
 data FamilySelection = FamilyNth Nat | FamilyFunction | FamilyArgument
