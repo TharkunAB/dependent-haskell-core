@@ -166,6 +166,15 @@ cleanly contribute their translated types as assumptions (`assumed :: ...`)
 for downstream bindings in the same module. Multi-mode self-hosting totals
 report both runs and distinct modules.
 
+Pass `--show-assumptions` to `dhcore-import-dep` to list the skipped
+local definitions used by each checked binding. The importer follows
+references in the translated type and body, including dependencies of
+earlier callers. In `OpaqueDependency.hs`, both callers report
+`opaque@1`. The number is the one-based telescope position. The
+independent binding reports `none`. The report also gives GHC's effective
+Safe Haskell mode for the module. External contracts, module trust and
+the fidelity of the Core translation have separate proof obligations.
+
 **Type safety.** `progress` and `preserve` are theorems for closed
 expressions in a well-formed signature, with the totality caveat above. The
 proofs use `synth` to recover the types that a lemma needs at runtime

@@ -79,6 +79,17 @@ ex_opts() {
 source "$ROOT/scripts/import-dep.sh"
 build_dep_importer
 
+assumptions=$("$build_dir/dhcore-import-dep" --no-eval --show-assumptions "$("$GHC" --print-libdir)" "$build_dir/import-assumptions" 0 "$ROOT/importer/examples/OpaqueDependency.hs") || { echo "$assumptions"; exit 1; }
+opaque=$(sed -n 's/^LOCAL ASSUMPTIONS caller: //p' <<<"$assumptions")
+if [[ "$opaque" =~ ^opaque@[0-9]+$ ]] &&
+   grep -Fxq "LOCAL ASSUMPTIONS throughCaller: $opaque" <<<"$assumptions" &&
+   grep -Fxq 'LOCAL ASSUMPTIONS independent: none' <<<"$assumptions"; then
+  echo "PASS direct and transitive local assumptions"
+else
+  echo "$assumptions"
+  exit 1
+fi
+
 deptag=$(run_dep_example "$ROOT/importer/examples/DepTag.hs" $(ex_opts 0 1)) || {
   echo "$deptag"
   exit 1

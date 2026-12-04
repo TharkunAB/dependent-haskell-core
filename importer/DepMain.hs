@@ -3,7 +3,7 @@
 
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
-Usage: dhcore-import-dep [--no-eval] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
+Usage: dhcore-import-dep [--no-eval] [--show-assumptions] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
 
 The program compiles FILE to Core with the GHC API (with Core Lint, and with
 build products in OUTDIR), translates each top-level binding with
@@ -28,6 +28,7 @@ import Control.Monad (foldM, unless, when)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (InferredIn (..), checkedRolesOf, synthIn, wfSig)
 import DHCore.Dep.Force (derivSize, wfSigSize)
+import DHCore.Dep.Fresh (freshFlagE, freshFlagTy)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as I
 import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (..), litType)
@@ -37,8 +38,10 @@ import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Ki
 import DHCore.DepImport
 import DHCore.DepImport.Family (getFamilyEnv)
 import DHCoreHost.Prim (charLit, intLit)
+import Data.List (intercalate)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
+import qualified Data.Set as Set
 import Data.Type.Equality ((:~:) (Refl))
 import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynFlags, runGhc, setSessionDynFlags)
 import qualified GHC.Core as Core
@@ -69,23 +72,24 @@ one compilation, or check the bindings with the failing alternatives dropped
 data Mode = Plain | Mutate | Both | Omit
     deriving (Eq)
 
--- | Read include directories and the evaluation flag before the positional arguments.
-parseFlags :: [String] -> ([FilePath], Bool, [String])
-parseFlags ("-I" : d : rest) =
-    let (ds, evaluateValues, pos) = parseFlags rest in (d : ds, evaluateValues, pos)
-parseFlags ("--no-eval" : rest) =
-    let (ds, _, pos) = parseFlags rest in (ds, False, pos)
-parseFlags rest = ([], True, rest)
+-- | Read importer options before the positional arguments.
+parseFlags :: [String] -> ([FilePath], Bool, Bool, [String])
+parseFlags = go [] True False
+  where
+    go dirs evaluate explain ("-I" : dir : rest) = go (dir : dirs) evaluate explain rest
+    go dirs _ explain ("--no-eval" : rest) = go dirs False explain rest
+    go dirs evaluate _ ("--show-assumptions" : rest) = go dirs evaluate True rest
+    go dirs evaluate explain pos = (reverse dirs, evaluate, explain, pos)
 
 main :: IO ()
 main = do
-    (incDirs, evaluateValues, posArgs) <- parseFlags <$> getArgs
+    (incDirs, evaluateValues, explain, posArgs) <- parseFlags <$> getArgs
     (libdir, out, opt, file, mode) <- case posArgs of
         [l, d, o, f] -> pure (l, d, read o, f, Plain)
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep [--no-eval] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
+        _ -> putStrLn "usage: dhcore-import-dep [--no-eval] [--show-assumptions] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
     let exposePkg p = ExposePackage ("-package " ++ p) (PackageArg p) (ModRenaming True [])
         extraPkgs = map exposePkg ["base", "ghc-experimental", "ghc-internal"]
     -- See "Main" of the first importer for the backend settings.
@@ -121,6 +125,7 @@ main = do
             srcMap = Map.fromList [(tyConName tc, v) | v <- allIds, Just tc <- [sourceTableId_maybe v]]
         families <- liftIO (getFamilyEnv hscEnv (cm_types cm))
         pure (cm, ExtEnv idMap srcMap, families, targetPlatform dflags')
+    when explain $ putStrLn ("GHC Safe Haskell mode: " ++ show (cm_safe cm))
     let binds = if mode == Omit then map (omitBind []) (cm_binds cm) else cm_binds cm
     let imported
             | evaluateValues = (\imp -> (importedSig imp, map Right (importedBindings imp))) <$> importBindsForFamilies target families ext binds
@@ -133,7 +138,7 @@ main = do
         _ -> putStrLn "importer bug: the kernel rejects the signature" >> exitFailure
     let cr = checkedRolesOf sig ws
     let synthTy :: BindingContext -> Expr -> Maybe Ty
-        synthTy (BindingContext (Is n) ctx) e = case I.elaborateE n n e of
+        synthTy (BindingContext (Is n) ctx _) e = case I.elaborateE n n e of
             Just (I.ImageE (Is term) Refl) -> case synthIn sig cr ctx term of
                 Just (InferredIn (Is a) d) | derivSize d > 0 -> Just (I.forgetTy a)
                 _ -> Nothing
@@ -148,7 +153,8 @@ main = do
                 Nothing -> "not evaluated: the kernel rejects the closed expression"
             Nothing -> "not evaluated: the kernel rejects the closed expression"
         evaluator = if evaluateValues then Just evalClosed else Nothing
-    let start = (BindingContext (Is Zero) I.Empty, [], [], [])
+    let provenance = if explain && mode /= Mutate then Just [] else Nothing
+        start = (BindingContext (Is Zero) I.Empty provenance, [], [], [])
     let checkRow _ (Left err) = putStrLn ("importer failed during replay: " ++ err) >> exitFailure
         checkRow st (Right row) = checkBinding mode evaluator synthTy st row
     (_, _, plain, mutations) <- foldM checkRow start rows
@@ -160,7 +166,39 @@ main = do
 
 -- | Inferred and assumed bindings extend the same finite telescope.
 data BindingContext where
-    BindingContext :: Is (n :: Nat) -> I.Context n -> BindingContext
+    BindingContext :: Is (n :: Nat) -> I.Context n -> Maybe [Set.Set Assumption] -> BindingContext
+
+{- Note [Local assumption reports]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A translated binder type enters the telescope even if the body is skipped.
+Store its name and position as an assumption. For a checked binding, use
+freshness under binders to find references in its type and body. Union the
+assumptions of those references. An empty set describes local dependencies
+in the projected kernel syntax. External contracts and the translation
+from GHC Core have their own proof obligations.
+-}
+
+-- | The position distinguishes separate Core bindings with the same occurrence name.
+type Assumption = (String, Int)
+
+-- | Find previously assumed local bindings mentioned in the translated type or body.
+localAssumptions :: Ty -> Maybe Expr -> [Set.Set Assumption] -> Set.Set Assumption
+localAssumptions ty body = walk Zero
+  where
+    walk _ [] = Set.empty
+    walk index (roots : rest)
+        | Set.null roots || (freshFlagTy index ty && maybe True (freshFlagE index) body) = later
+        | otherwise = Set.union roots later
+      where
+        later = walk (Succ index) rest
+
+-- | Show the transitive local assumptions of one successfully checked binding.
+reportAssumptions :: String -> Set.Set Assumption -> IO ()
+reportAssumptions name roots = putStrLn ("LOCAL ASSUMPTIONS " ++ name ++ ": " ++ listed)
+  where
+    listed
+        | Set.null roots = "none"
+        | otherwise = intercalate ", " [n ++ "@" ++ show ix | (n, ix) <- Set.toAscList roots]
 
 -- | Print the binding or mutation totals in the normal output format.
 report :: Mode -> [Outcome] -> IO ()
@@ -187,7 +225,7 @@ checkBinding ::
     (BindingContext, [Maybe (Ty, Expr)], [Outcome], [(Outcome, Maybe String)]) ->
     Binding ->
     IO (BindingContext, [Maybe (Ty, Expr)], [Outcome], [(Outcome, Maybe String)])
-checkBinding mode evaluator synthTy (g@(BindingContext (Is n) ctx), prev, outs, mutations) (Binding name tyRes exprRes) =
+checkBinding mode evaluator synthTy (g@(BindingContext (Is n) ctx provenance), prev, outs, mutations) (Binding name tyRes exprRes) =
     case tyRes of
         Left err -> do
             when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ ": " ++ err))
@@ -195,8 +233,17 @@ checkBinding mode evaluator synthTy (g@(BindingContext (Is n) ctx), prev, outs, 
         Right ty -> case I.elaborateTy n n ty of
             Nothing -> putStrLn ("FAIL " ++ name ++ ": declaration refers outside its Core context") >> exitFailure
             Just (I.ImageTy (Is t) Refl) -> do
-                let next = BindingContext (Is (Succ n)) (I.Extend (I.TermVar t) ctx)
                 outcome <- if mode == Mutate then pure Skipped else checkOriginal ty
+                let extend past = roots : past
+                      where
+                        roots = case (outcome, exprRes) of
+                            (Passed, Right e) -> localAssumptions ty (Just e) past
+                            _ -> Set.insert (name, 1 + natToInt n) (localAssumptions ty Nothing past)
+                    reports = extend <$> provenance
+                    next = BindingContext (Is (Succ n)) (I.Extend (I.TermVar t) ctx) reports
+                case reports of
+                    Just (roots : _) -> roots `seq` when (outcome == Passed) (reportAssumptions name roots)
+                    _ -> pure ()
                 let previous = case (evaluator, outcome, exprRes) of
                         (Nothing, _, _) -> []
                         (Just _, Passed, Right e) -> Just (ty, e) : prev
