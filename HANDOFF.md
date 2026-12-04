@@ -73,13 +73,17 @@ On promoted compiler `d70a2b528a` at `-O0` (`both` mode, Core/STG-linted
   accepted mutations.
 - `DepHigherKind.hs` (with kernel evaluation enabled) passes `30/30`
   (`22/22` mutations rejected) in `1.01s` and `181 MiB` RSS.
-- The fast suite (`RawLocalGroup`, `RawChecks`, `CompileTime`, `-O0`
-  examples, `--show-assumptions`, and all 14 negative controls) passes,
-  with two `d70a2b528a` compiler observations: `DepTeleKind.hs` now checks
-  `18/18` at `-O0` (up from `17/18`, exceeding the literal `^17 checked`
-  check in `scripts/check.sh`), and `DepDepFunCo.hs` fails `6/18`
-  identically on unmodified `5d7c6c0` because `d70a2b528a` emits
-  `Univ(nominal (zapped)[co])` inside `DepFunCo`.
+- The fast suite (`scripts/check.sh fast`: `RawLocalGroup`, `RawChecks`,
+  `CompileTime`, all `-O0` examples, `--show-assumptions`, and all 14
+  negative controls) passes cleanly on `d70a2b528a`. `DepDepFunCo.hs`
+  passes `16/16` at `-O0` (`15/15` mutations rejected) and `19/19` at
+  `-O1` and `-O2` (`16/16` mutations rejected) after bridging
+  cast-proof differences across `R.TransCo` and `Core.Cast` via
+  `bridgeCastTy` in `importer/DHCore/DepImport.hs`; under
+  `-fno-zap-coercions`, `d70a2b528a` emits zero `ZappedProv` coercions
+  and passes `-dcore-lint -dstg-lint -dcmm-lint` at `-O0`, `-O1`, and
+  `-O2`. `DepTeleKind.hs` checks `18/18` at `-O0` on `d70a2b528a`, and
+  `scripts/check.sh` accepts both `e396308254` and `d70a2b528a` counts.
 
 `DHCore.Dep.Context` remains open. Compiler `d70a2b528a` aligns `-O0`
 unfoldings in `Lemmas.hi` with source equations, which unlocks

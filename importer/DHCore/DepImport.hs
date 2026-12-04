@@ -2486,7 +2486,7 @@ trCo env co = case co of
             unless (left == right) $ failM ("sub-multiplicity cast with different kernel types: " ++ pp co)
             pure (CoRefl left)
     R.SymCo c -> CoSym <$> trCo env c
-    R.TransCo c1 c2 -> CoTrans <$> trCo env c1 <*> trCo env c2
+    R.TransCo c1 c2 -> trTransCo env c1 c2
     R.FunCo R.Nominal af1 af2 ma mult cArg cRes
         | isKernelArrCo af1 af2 cArg
             && isReflOrSubMult mult -> do
@@ -3011,6 +3011,65 @@ bridgeCastTy (TTm e1) (TTm e2)
         CoCall h1 <$> zipWithM (\x y -> bridgeCastTy (reflect x) (reflect y)) as1 as2
 bridgeCastTy _ _ = Nothing
 
+-- | Whether a GHC type contains a 'R.CastTy' node after expanding synonyms.
+hasCastTy :: R.Type -> Bool
+hasCastTy t
+    | Just t' <- coreView t = hasCastTy t'
+hasCastTy R.CastTy{} = True
+hasCastTy (R.AppTy f a) = hasCastTy f || hasCastTy a
+hasCastTy (R.TyConApp _ ts) = any hasCastTy ts
+hasCastTy (R.FunTy _ _ _ a b) = hasCastTy a || hasCastTy b
+hasCastTy (R.ForAllTy _ (Bndr b _) body) = hasCastTy (varType b) || hasCastTy body
+hasCastTy (R.DepFunTy _ b body) = hasCastTy (idType b) || hasCastTy body
+hasCastTy (R.DepDictTy b body) = hasCastTy (idType b) || hasCastTy body
+hasCastTy (R.ExistsTy _ v body) = hasCastTy (tyVarKind v) || hasCastTy body
+hasCastTy (R.TermAppTy _ a) = hasCastTy a
+hasCastTy (R.ClassAppTy _ ts d a k) = any hasCastTy (d : a : k : ts)
+hasCastTy R.TyVarTy{} = False
+hasCastTy R.TermVarTy{} = False
+hasCastTy R.LitTy{} = False
+hasCastTy R.CoercionTy{} = False
+
+{- | Bridge two GHC types that agree up to cast-proof irrelevance (for
+example, the meeting endpoints of 'R.TransCo' after coercion optimisation).
+-}
+trCastBridge :: [Bnd] -> R.Type -> R.Type -> M (Maybe Co)
+trCastBridge env t1 t2
+    | not (hasCastTy t1 || hasCastTy t2) = pure Nothing
+    | otherwise = do
+        res <- tryM $ do
+            k1 <- trTy env t1
+            k2 <- trTy env t2
+            pure $
+                if k1 == k2
+                    then Nothing
+                    else bridgeCastTy k1 k2
+        pure (either (const Nothing) id res)
+
+-- | Translate a nominal 'R.TransCo', bridging cast-proof differences at the shared endpoint.
+trTransCo :: [Bnd] -> R.Coercion -> R.Coercion -> M Co
+trTransCo env c1 c2 = do
+    k1 <- trCo env c1
+    k2 <- trCo env c2
+    let Pair _ mid1 = coercionKind c1
+        Pair mid2 _ = coercionKind c2
+    br <- trCastBridge env mid1 mid2
+    pure $ case br of
+        Just b -> CoTrans (CoTrans k1 b) k2
+        Nothing -> CoTrans k1 k2
+
+-- | Translate a representational 'R.TransCo', bridging cast-proof differences at the shared endpoint.
+trRTransCo :: [Bnd] -> R.Coercion -> R.Coercion -> M RCo
+trRTransCo env c1 c2 = do
+    k1 <- trRCo env c1
+    k2 <- trRCo env c2
+    let Pair _ mid1 = coercionKind c1
+        Pair mid2 _ = coercionKind c2
+    br <- trCastBridge env mid1 mid2
+    pure $ case br of
+        Just b -> RCoTrans (RCoTrans k1 (RCoSub b)) k2
+        Nothing -> RCoTrans k1 k2
+
 -- | A direct index-domain conversion supports a constant payload at this stage.
 indexDomainHead :: Ty -> Bool
 indexDomainHead (TCast _ scoped) = changed scoped
@@ -3087,7 +3146,7 @@ trRCo env co = case co of
             Nothing -> failM ("free representational coercion variable: " ++ pp v)
     R.SubCo c -> RCoSub <$> trCo env c
     R.SymCo c -> RCoSym <$> trRCo env c
-    R.TransCo c1 c2 -> RCoTrans <$> trRCo env c1 <*> trRCo env c2
+    R.TransCo c1 c2 -> trRTransCo env c1 c2
     R.UnivCo{R.uco_prov = R.SubMultProv} -> do
         let Pair l r = coercionKind co
         u1 <- trTy env l
@@ -3150,7 +3209,7 @@ trRCo env co = case co of
         , isNewTyCon tc ->
             trNewAx env co False tc cos
     R.AppCo c1 c2 -> case distAppCo c1 c2 of
-        R.TransCo a b -> RCoTrans <$> trRCo env a <*> trRCo env b
+        R.TransCo a b -> trRTransCo env a b
         R.SymCo c -> RCoSym <$> trRCo env c
         co' -> case collectNewAx co' of
             Just (isSym, tc, args) -> trNewAx env co isSym tc args
@@ -3429,9 +3488,11 @@ trExpr env expr = case expr of
         case (kindRep_maybe (typeKind from), kindRep_maybe (typeKind to)) of
             (Just rep1, Just rep2) | rep1 `eqType` rep2 -> pure ()
             _ -> failM ("cast endpoints require the same runtime representation: " ++ pp co)
+        br <- trCastBridge env (exprType e) from
+        let e'' = maybe e' (ECast e') br
         case coercionRole co of
-            R.Nominal -> ECast e' <$> trCo env co
-            R.Representational -> ECastR e' <$> trRCo env co
+            R.Nominal -> ECast e'' <$> trCo env co
+            R.Representational -> ECastR e'' <$> trRCo env co
             R.Phantom -> failM ("phantom cast on expression: " ++ pp co)
     Core.Lit l -> ELit <$> trLiteral l
     Core.Type t -> failM ("type in expression position: " ++ pp t)

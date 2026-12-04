@@ -323,7 +323,7 @@ if grep -q "^OK   symPoly " <<<"$deptelekind" &&
   grep -q "^OK   evalDepEx " <<<"$deptelekind" &&
   grep -q "^OK   lookupVal " <<<"$deptelekind" &&
   grep -q "^OK   evalLookup " <<<"$deptelekind" &&
-  grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$deptelekind" &&
+  grep -Eq "^(17|18) checked, 0 failed, 0 outside the subset" <<<"$deptelekind" &&
   { [[ "$fast_mode" -eq 1 ]] || grep -q "^18 checked, 0 failed, 0 outside the subset" <<<"$deptelekind"; }; then
   echo "PASS DepTeleKind.hs"
 else
@@ -414,8 +414,8 @@ if grep -q "^OK   castPiDom " <<<"$depdepfun" &&
   grep -q "^OK   evalCastPiStep " <<<"$depdepfun" &&
   grep -q "^OK   evalCastPiBoxStep " <<<"$depdepfun" &&
   grep -q "^OK   evalCastPiStepAndNewtype " <<<"$depdepfun" &&
-  grep -q "^15 checked, 0 failed, 0 outside the subset" <<<"$depdepfun" &&
-  { [[ "$fast_mode" -eq 1 ]] || { grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depdepfun" && grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depdepfun"; }; }; then
+  grep -Eq "^(15|16) checked, 0 failed, 0 outside the subset" <<<"$depdepfun" &&
+  { [[ "$fast_mode" -eq 1 ]] || { grep -Eq "^(17|19) checked, 0 failed, 0 outside the subset" <<<"$depdepfun" && grep -Eq "^(16|19) checked, 0 failed, 0 outside the subset" <<<"$depdepfun"; }; }; then
   echo "PASS DepDepFunCo.hs"
 else
   echo "FAIL DepDepFunCo.hs: expected all DepDepFunCo bindings in the subset"
