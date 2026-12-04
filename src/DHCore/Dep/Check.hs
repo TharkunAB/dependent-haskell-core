@@ -35,6 +35,7 @@ module DHCore.Dep.Check (
     InferredIn (..),
     synthIn (..),
     synthInContext (..),
+    checkRuntimeTypeIn (..),
     extendTermContext (..),
     checkIn (..),
     check (..),
@@ -2282,10 +2283,14 @@ synthInContext sig cr g wg e = case IC.contextLength g of
             Nothing -> Nothing
         Nothing -> Nothing
 
+-- | Validate one runtime declaration type against the checked outer telescope.
+checkRuntimeTypeIn :: forall {n :: Nat}. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: IC.Context n) -> WfCtx sig (IC.forgetContext g) -> foreach (t :: I.Ty (IC.Local n)) -> Maybe (RuntimeType sig (IC.forgetContext g) (I.forgetTy t))
+checkRuntimeTypeIn sig cr g wg t = case IC.contextLength g of
+    Refl -> checkRuntimeType sig cr (IC.forgetContext g) wg t
+
 -- | Validate one term declaration against the already checked outer telescope.
 extendTermContext :: forall {n :: Nat}. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: IC.Context n) -> WfCtx sig (IC.forgetContext g) -> foreach (t :: I.Ty (IC.Local n)) -> Maybe (WfCtx sig (IC.forgetContext (IC.Extend (IC.TermVar t) g)))
-extendTermContext sig cr g wg t = case IC.contextLength g of
-    Refl -> checkRuntimeType sig cr (IC.forgetContext g) wg t >>=? \r -> Just (ExtendCtx (TermEntry r) wg)
+extendTermContext sig cr g wg t = checkRuntimeTypeIn sig cr g wg t >>=? \r -> Just (ExtendCtx (TermEntry r) wg)
 
 -- | Check a finite expression against an expected type in the same telescope.
 checkIn :: forall {n :: Nat}. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: IC.Context n) (e :: I.Expr (IC.Local n)) (a :: I.Ty (IC.Local n)) -> Maybe (HasType sig (IC.forgetContext g) (I.forgetE e) (I.forgetTy a))
