@@ -16,7 +16,9 @@ module DHCoreHost.CheckedEnv (
     CheckedEnv,
     initCheckedEnv,
     checkedEnvSig,
+    checkedEnvDepth,
     checkedEnvEntries,
+    setCheckedEnvEval,
     inferInCheckedEnv,
     evalInCheckedEnv,
     checkAndExtendEnv,
@@ -124,9 +126,22 @@ initCheckedEnv keepBodies evalEnabled trackAssumptions sig =
 checkedEnvSig :: CheckedEnv -> Sig
 checkedEnvSig = ceSigRaw
 
+-- | Current de Bruijn telescope depth of a 'CheckedEnv'.
+checkedEnvDepth :: CheckedEnv -> Int
+checkedEnvDepth env = case ceScope env of
+    EnvScope (Is n) _ _ _ _ _ -> natToInt n
+
 -- | All recorded bindings in declaration order.
 checkedEnvEntries :: CheckedEnv -> [CheckedEntry]
 checkedEnvEntries = reverse . ceEntriesRev
+
+-- | Enable or disable closed-term evaluation while preserving stored closure steps.
+setCheckedEnvEval :: Bool -> CheckedEnv -> CheckedEnv
+setCheckedEnvEval evalEnabled env =
+    env
+        { ceEvalEnabled = evalEnabled
+        , ceKeepBodies = ceKeepBodies env || evalEnabled
+        }
 
 -- | Infer the type of an expression in the current telescope, forcing its derivation.
 inferInCheckedEnv :: CheckedEnv -> Expr -> Maybe Ty
@@ -239,7 +254,7 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                                                     scope' = EnvScope (Is (Succ (Succ n))) sig g2 ws cr (Just wg2)
                                                     assump' = fmap (\past -> let roots = localAssumptions ty (Just expr) past in Set.empty : roots : past) (ceAssumptions env)
                                                     reported = fmap (\past -> localAssumptions ty (Just expr) past) (ceAssumptions env)
-                                                    chain' = if ceEvalEnabled env then fmap (CloseTransparent ty expr :) (ceCloseChain env) else Nothing
+                                                    chain' = if ceKeepBodies env then fmap (CloseTransparent ty expr :) (ceCloseChain env) else Nothing
                                                     storedBody = if ceKeepBodies env then Just expr else Nothing
                                                     entry = CheckedEntry name OhsTransparent ty storedBody ""
                                                     env' =
@@ -258,7 +273,7 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                                                     scope' = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar t) g) ws cr (Just wg')
                                                     reported = fmap (\past -> localAssumptions ty (Just expr) past) (ceAssumptions env)
                                                     assump' = fmap (\past -> localAssumptions ty (Just expr) past : past) (ceAssumptions env)
-                                                    chain' = if ceEvalEnabled env then fmap (CloseOpaque ty expr :) (ceCloseChain env) else Nothing
+                                                    chain' = if ceKeepBodies env then fmap (CloseOpaque ty expr :) (ceCloseChain env) else Nothing
                                                     storedBody = if ceKeepBodies env then Just expr else Nothing
                                                     entry = CheckedEntry name OhsVerified ty storedBody ""
                                                     env' =

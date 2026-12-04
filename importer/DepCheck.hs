@@ -2,12 +2,12 @@
 
 {- | Standalone kernel verifier for binary @.ohs@ module artifacts.
 
-Usage: @dhcore-check [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] FILE.ohs [plain|mutate|both]@
+Usage: @dhcore-check [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] FILE.ohs [plain|mutate|both]@
 
 This executable links only the verified kernel ("DHCore.Dep.*") and the
 GHC-free host modules ("DHCoreHost.OHS", "DHCoreHost.CheckedEnv",
-"DHCoreHost.Mutate"). It never links @-package ghc@ and never trusts the
-advisory 'ohsKernelChecked' flag stored on disk.
+"DHCoreHost.Link", "DHCoreHost.Mutate"). It never links @-package ghc@ and
+never trusts the advisory 'ohsKernelChecked' flag stored on disk.
 -}
 module Main (main) where
 
@@ -22,6 +22,12 @@ import DHCoreHost.CheckedEnv (
     initCheckedEnv,
     toCheckedOhs,
  )
+import DHCoreHost.Link (
+    LinkedModule (..),
+    LinkedOhs (..),
+    linkOhsModules,
+    verifyLinkedUpstreams,
+ )
 import DHCoreHost.Mutate (mutate, prettyTy)
 import DHCoreHost.OHS (
     OhsBinding (..),
@@ -33,6 +39,7 @@ import DHCoreHost.OHS (
     writeOhsFile,
  )
 import qualified Data.ByteString.Lazy as LBS
+import Data.List (intercalate)
 import Data.Maybe (isJust)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -44,20 +51,22 @@ data Mode = Plain | Mutate | Both
     deriving (Eq)
 
 data CheckOpts = CheckOpts
-    { optEval :: !Bool
+    { optDeps :: ![FilePath]
+    , optEval :: !Bool
     , optExplain :: !Bool
     , optInspect :: !Bool
     , optWriteChecked :: !(Maybe FilePath)
     }
 
 parseFlags :: [String] -> (CheckOpts, [String])
-parseFlags = go (CheckOpts True False False Nothing)
+parseFlags = go (CheckOpts [] True False False Nothing)
   where
+    go o ("--dep" : path : rest) = go o{optDeps = path : optDeps o} rest
     go o ("--no-eval" : rest) = go o{optEval = False} rest
     go o ("--show-assumptions" : rest) = go o{optExplain = True} rest
     go o ("--inspect" : rest) = go o{optInspect = True} rest
     go o ("--write-checked" : path : rest) = go o{optWriteChecked = Just path} rest
-    go o pos = (o, pos)
+    go o pos = (o{optDeps = reverse (optDeps o)}, pos)
 
 report :: Mode -> [Outcome] -> IO ()
 report mode outcomes = do
@@ -129,7 +138,9 @@ main = do
         [f, "plain"] -> pure (f, Plain)
         [f, "mutate"] -> pure (f, Mutate)
         [f, "both"] -> pure (f, Both)
-        _ -> putStrLn "usage: dhcore-check [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] FILE.ohs [plain|mutate|both]" >> exitFailure
+        _ ->
+            putStrLn "usage: dhcore-check [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] FILE.ohs [plain|mutate|both]"
+                >> exitFailure
     if optInspect opts
         then do
             bytes <- LBS.readFile ohsPath
@@ -138,6 +149,8 @@ main = do
                 Right st -> do
                     putStrLn ("module: " ++ stModuleName st ++ " (ohs v" ++ show (stVersion st) ++ ", -O" ++ show (stOptLevel st) ++ ", checked=" ++ show (stKernelChecked st) ++ ")")
                     putStrLn ("safe mode: " ++ stSafeMode st)
+                    unless (null (stImports st)) $
+                        putStrLn ("imports: " ++ intercalate ", " (stImports st))
                     putStrLn
                         ( "size: "
                             ++ show (stBytes st)
@@ -163,12 +176,30 @@ main = do
             when (optExplain opts) $ putStrLn ("GHC Safe Haskell mode: " ++ ohsSafeMode ohs)
             let keepBodies = optEval opts || isJust (optWriteChecked opts)
                 trackAssump = optExplain opts && mode /= Mutate
-            env0 <- case initCheckedEnv keepBodies (optEval opts) trackAssump (ohsSig ohs) of
-                Left err -> putStrLn ("kernel check failed: " ++ err) >> exitFailure
-                Right e -> do
-                    putStrLn ("signature: " ++ show (length (ohsSig ohs)) ++ " datatypes, well formed")
-                    pure e
-            (envFinal, plainRev, mutRev, outBindsRev) <- foldM (checkRow mode) (env0, [], [], []) (ohsBindings ohs)
+            (env0, targetBinds, outImports) <-
+                if null (optDeps opts) && null (ohsImports ohs)
+                    then case initCheckedEnv keepBodies (optEval opts) trackAssump (ohsSig ohs) of
+                        Left err -> putStrLn ("kernel check failed: " ++ err) >> exitFailure
+                        Right e -> do
+                            putStrLn ("signature: " ++ show (length (ohsSig ohs)) ++ " datatypes, well formed")
+                            pure (e, ohsBindings ohs, ohsImports ohs)
+                    else do
+                        depMods <-
+                            mapM
+                                (\p -> readOhsFile p >>= either (\err -> putStrLn ("invalid --dep .ohs (" ++ p ++ "): " ++ err) >> exitFailure) pure)
+                                (optDeps opts)
+                        linked <- case linkOhsModules depMods ohs of
+                            Left err -> putStrLn ("linking failed: " ++ err) >> exitFailure
+                            Right l -> pure l
+                        envUp <- case verifyLinkedUpstreams keepBodies (optEval opts) trackAssump linked of
+                            Left err -> putStrLn ("upstream kernel check failed: " ++ err) >> exitFailure
+                            Right e -> pure e
+                        let nUpMods = length (loUpstreams linked)
+                            nUpBinds = sum [length (lmBindings u) | u <- loUpstreams linked]
+                        putStrLn ("signature: " ++ show (length (loSig linked)) ++ " datatypes, well formed")
+                        putStrLn ("upstreams: " ++ show nUpMods ++ " modules verified (" ++ show nUpBinds ++ " bindings)")
+                        pure (envUp, lmBindings (loTarget linked), map lmName (loUpstreams linked))
+            (envFinal, plainRev, mutRev, outBindsRev) <- foldM (checkRow mode) (env0, [], [], []) targetBinds
             when (mode /= Mutate) (report mode plainRev)
             when (mode == Both || mode == Mutate) $ do
                 let results = reverse mutRev
@@ -183,7 +214,7 @@ main = do
                                 (ohsModuleName ohs)
                                 (ohsOptLevel ohs)
                                 (ohsSafeMode ohs)
-                                (ohsImports ohs)
+                                outImports
                                 (reverse outBindsRev)
                     writeOhsFile outPath checkedOhs
                     putStrLn ("WROTE checked .ohs -> " ++ outPath)

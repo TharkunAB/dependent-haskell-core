@@ -8,6 +8,9 @@ See Note [The dependent Core subset of the importer].
 module DHCore.DepImport (
     ExtEnv (..),
     emptyExtEnv,
+    UpstreamBinding (..),
+    UpstreamEnv (..),
+    emptyUpstreamEnv,
     Imported (..),
     Binding (..),
     importBinds,
@@ -15,10 +18,11 @@ module DHCore.DepImport (
     importBindsFor,
     importBindsForFamilies,
     importBindsForCheck,
+    importBindsForCheckWithUpstream,
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (foldM, forM, forM_, guard, unless, when, zipWithM)
+import Control.Monad (foldM, forM, forM_, guard, unless, when, zipWithM, zipWithM_)
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import qualified DHCore.Dep.Check as Kernel
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules)
@@ -203,6 +207,26 @@ data ExtEnv = ExtEnv
 -- | Empty external environment (no cross-module unfoldings).
 emptyExtEnv :: ExtEnv
 emptyExtEnv = ExtEnv Map.empty Map.empty
+
+-- | One non-skipped upstream binding from a linked @.ohs@ module.
+data UpstreamBinding = UpstreamBinding
+    { ubModule :: !String
+    , ubName :: !String
+    , ubTransparent :: !Bool
+    , ubAssumed :: !Bool
+    , ubType :: !Ty
+    , ubBody :: !(Maybe Expr)
+    }
+
+-- | Linked upstream signature and ordered bindings for @--dep@ export.
+data UpstreamEnv = UpstreamEnv
+    { ueSig :: !Sig
+    , ueBindings :: ![UpstreamBinding]
+    }
+
+-- | Empty upstream @.ohs@ environment.
+emptyUpstreamEnv :: UpstreamEnv
+emptyUpstreamEnv = UpstreamEnv [] []
 
 -- | The state of the importer, as in "DHCore.Import", keyed by type constructor and kind-instantiation mask.
 data St = St
@@ -457,6 +481,8 @@ data Bnd
     | BSharedEq SharedEqRecipe
     | BSharedUnfold Name Ty Expr
     | BSharedApplied Name Int [AppliedArg] Expr
+    | BUpDef Id Int Expr
+    | BUpTransparent Name Int Ty Expr
 
 -- | The de Bruijn index of a binder.
 indexOf :: Var -> [Bnd] -> Maybe Int
@@ -468,6 +494,7 @@ indexOf v = findIndex is
     is (BCaseDef w _) = w == v
     is (BUnitJoin w) = w == v
     is (BDef w _ _) = w == v
+    is (BUpDef w _ _) = w == v
     is (BGroup _ members) = any ((== v) . fst) members
     is (BDefGroup w _ _ _ _ _) = w == v
     is (BRefinement _ _) = False
@@ -475,6 +502,7 @@ indexOf v = findIndex is
     is BSharedEq{} = False
     is BSharedUnfold{} = False
     is BSharedApplied{} = False
+    is BUpTransparent{} = False
 
 {- | The binder of a variable, the first in scope. See Note [Functions with
 source tables].
@@ -516,6 +544,7 @@ source table, or an imported unfolding from 'ExtEnv'.
 varRef :: [Bnd] -> Var -> M Expr
 varRef env v = case bndOf v env of
     Just (_, BDef f rhs isRec) -> inlineDef env f rhs isRec
+    Just (_, BUpDef _ dBase body) -> pure (shiftEN (length env - dBase) body)
     Just (_, BDefGroup _ d members pairs j cached) -> case cached of
         Just table -> pure (projectGroup table (map snd members) j)
         Nothing -> inlineGroup env d members pairs j
@@ -1029,6 +1058,7 @@ ensureShared env v = do
             | nm `Set.member` stSharedFailed st0 -> pure Nothing
             | nm `elem` stSeen st0 -> pure Nothing
             | Just (_, BVar _) <- bndOf v env -> pure Nothing
+            | Just (_, BUpDef{}) <- bndOf v env -> pure Nothing
             | Just (_, BGroup _ _) <- bndOf v env -> pure Nothing
             | otherwise -> case bndOf v env of
                 Just (_, BDefGroup{}) -> pure Nothing
@@ -1262,6 +1292,7 @@ collectExtProofGroupIds env excludeNames tys exprs = do
                         BCaseDef w _ -> [idName w]
                         BUnitJoin w -> [idName w]
                         BDef w _ _ -> [idName w]
+                        BUpDef w _ _ -> [idName w]
                         BGroup _ ms -> map (idName . fst) ms
                         BDefGroup w _ _ _ _ _ -> [idName w]
                         _ -> []
@@ -2267,7 +2298,29 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = do
         Nothing -> do
             (fTy, rhsInEnv, cUnfold) <- case findSharedUnfold (idName f) 0 env of
                 Just (ieq, fTy, rhs0) -> pure (fTy, shiftEN (ieq + 1) rhs0, CoVar (nat ieq))
-                Nothing -> failM "no pre-proved shared unfolding in scope"
+                Nothing -> case findUpTransparent (idName f) 0 env of
+                    Just (ieq, fTy0, body0) ->
+                        let shiftAmt = ieq + 2
+                            fTy = shiftTyN shiftAmt fTy0
+                            body = shiftEN shiftAmt body0
+                            cEq = CoVar (nat ieq)
+                            fVar = EVar (nat (ieq + 1))
+                         in case body of
+                                EFix a bodyLam ->
+                                    let unrolledFix = substE Zero (termRepl body) bodyLam
+                                        unrolledVar = substE Zero (termRepl fVar) bodyLam
+                                        w = ELamR Specified a bodyLam
+                                        cRec =
+                                            chainTrans
+                                                [ cEq
+                                                , CoStep body unrolledFix
+                                                , CoSym (CoStep (EApp w body) unrolledFix)
+                                                , CoCall w [CoSym cEq]
+                                                , CoStep (EApp w fVar) unrolledVar
+                                                ]
+                                     in pure (fTy, unrolledVar, cRec)
+                                _ -> pure (fTy, body, cEq)
+                    Nothing -> failM "no pre-proved shared unfolding in scope"
             lhsExpr <- applyCallArgs env (idType f) fExpr args
             wrapBody <- applyCallArgs (BAnon : env) (idType f) (EVar Zero) args
             let wrap = ELamR Specified fTy wrapBody
@@ -2289,6 +2342,9 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = do
     findSharedUnfold _ _ [] = Nothing
     findSharedUnfold nm i (BSharedUnfold k ty rhs : _) | k == nm = Just (i, ty, rhs)
     findSharedUnfold nm i (_ : rest) = findSharedUnfold nm (i + 1) rest
+    findUpTransparent _ _ [] = Nothing
+    findUpTransparent nm i (BUpTransparent k _ ty body : _) | k == nm = Just (i, ty, body)
+    findUpTransparent nm i (_ : rest) = findUpTransparent nm (i + 1) rest
     matchAppliedArgs _ _ [] [] = pure (Just [])
     matchAppliedArgs curEnv fTy (arg : rest) (spec : specs)
         | Just fTy' <- coreView fTy = matchAppliedArgs curEnv fTy' (arg : rest) (spec : specs)
@@ -2805,6 +2861,7 @@ sourceFun env tc = do
         cand _ (BPrimVar _) = []
         cand _ (BUnitJoin _) = []
         cand p (BDef v _ _) = [v | p v]
+        cand p (BUpDef v _ _) = [v | p v]
         cand p (BDefGroup v _ _ _ _ _) = [v | p v]
         cand p (BGroup _ members) = [v | (v, _) <- members, p v]
         cand _ (BRefinement _ _) = []
@@ -2813,6 +2870,7 @@ sourceFun env tc = do
         cand _ BSharedEq{} = []
         cand _ BSharedUnfold{} = []
         cand _ BSharedApplied{} = []
+        cand _ BUpTransparent{} = []
     case collect exactVar of
         v : _ -> pure (Just v)
         [] -> do
@@ -2884,6 +2942,7 @@ scopedSelector env sel insts dictTy operand kind = do
         Just (_, BVar v) -> pure v
         Just (_, BCaseDef v _) -> pure v
         Just (_, BDef v _ _) -> pure v
+        Just (_, BUpDef v _ _) -> pure v
         Just (_, BDefGroup v _ _ _ _ _) -> pure v
         Just (_, BGroup _ members) | Just (v, _) <- find ((== dict) . fst) members -> pure v
         _ -> failM "free scoped class dictionary"
@@ -6028,29 +6087,336 @@ can release each expression after checking it and its mutation.
 importBindsForCheck :: Platform -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String (Sig, [Either String Binding])
 importBindsForCheck platform families ext binds = do
     let (initial, groups) = prepareImport (targetBounds platform) families ext binds
-        M discover = collect [] [] groups
+        M discover = collectForCheck [] [] groups
     fst <$> discover initial
+
+{- | Like 'importBindsForCheck', but seeds the declaration signature and initial
+binding telescope from pre-linked upstream @.ohs@ modules. Upstream bindings
+whose module, name, and kernel type match GHC's 'Id' are bound in the base
+telescope so downstream bindings reference them directly by de Bruijn variable
+instead of re-inlining their Core bodies from @.hi@.
+-}
+importBindsForCheckWithUpstream ::
+    Platform ->
+    Fam.FamilyEnv ->
+    ExtEnv ->
+    UpstreamEnv ->
+    [Core.CoreBind] ->
+    Either String (Sig, [Either String Binding])
+importBindsForCheckWithUpstream platform families ext up binds
+    | null (ueSig up) && null (ueBindings up) = importBindsForCheck platform families ext binds
+    | otherwise = do
+        let (initial0, groups) = prepareImport (targetBounds platform) families ext binds
+            upSig = ueSig up
+            initial =
+                initial0
+                    { stDecls = Map.fromList (zip [0 ..] upSig)
+                    , stNext = length upSig
+                    }
+            M discover = do
+                env0 <- initUpstreamEnv ext up binds
+                collectForCheck [] env0 groups
+        fst <$> discover initial
+
+collectForCheck :: [ReplayGroup] -> [Bnd] -> [Core.CoreBind] -> M (Sig, [Either String Binding])
+collectForCheck plans _ [] = do
+    sig <- currentSig
+    pure (sig, concatMap replay (reverse plans))
   where
-    collect plans _ [] = do
-        sig <- currentSig
-        pure (sig, concatMap replay (reverse plans))
-    collect plans env (group : rest) = do
-        before <- M (\st -> Right (st, st))
-        (rows, next) <- importGroup env group
-        let plan
-                | all outside rows = RejectedRows rows
-                | otherwise = ReimportGroup before env group
-        plan `seq` collect (plan : plans) next rest
-
-    outside (Binding _ _ (Left _)) = True
-    outside _ = False
-
     replay (RejectedRows rows) = map Right rows
     replay (ReimportGroup before env group) =
         let M step = importGroup env group
          in case step before of
                 Left err -> [Left err]
                 Right ((rows, _), _) -> map Right rows
+collectForCheck plans env (group : rest) = do
+    before <- M (\st -> Right (st, st))
+    (rows, next) <- importGroup env group
+    let plan
+            | all outside rows = RejectedRows rows
+            | otherwise = ReimportGroup before env group
+    plan `seq` collectForCheck (plan : plans) next rest
+  where
+    outside (Binding _ _ (Left _)) = True
+    outside _ = False
+
+-- | Run an importer action without keeping any state updates.
+peekM :: M a -> M (Either String a)
+peekM (M m) = M $ \s -> case m s of
+    Left err -> Right (Left err, s)
+    Right (a, _) -> Right (Right a, s)
+
+-- | Collect all module-qualified 'Id's referenced inside a Core expression.
+exprGlobalIds :: Core.CoreExpr -> [Id]
+exprGlobalIds = go
+  where
+    go (Core.Var v) = [v | isJust (nameModule_maybe (idName v))]
+    go (Core.Lit _) = []
+    go (Core.App f a) = go f ++ go a
+    go (Core.Lam _ e) = go e
+    go (Core.Let (Core.NonRec _ rhs) body) = go rhs ++ go body
+    go (Core.Let (Core.Rec ps) body) = concatMap (go . snd) ps ++ go body
+    go (Core.Case s _ _ alts) = go s ++ concatMap (\(Core.Alt _ _ rhs) -> go rhs) alts
+    go (Core.Cast e _) = go e
+    go (Core.Tick _ e) = go e
+    go (Core.Type _) = []
+    go (Core.Coercion _) = []
+    go (Core.Pack _ _ e) = go e
+    go (Core.Unpack _ _ scrut body) = go scrut ++ go body
+
+-- | Seed 'stIndex' from upstream @.ohs@ signatures and build the initial base telescope.
+initUpstreamEnv :: ExtEnv -> UpstreamEnv -> [Core.CoreBind] -> M [Bnd]
+initUpstreamEnv ext up binds = do
+    let upSig = ueSig up
+        upSigLen = length upSig
+        flatBinds = Core.flattenBinds binds
+        allCands =
+            Map.elems (extIds ext)
+                ++ Map.elems (extSourceTcs ext)
+                ++ concatMap (exprGlobalIds . snd) flatBinds
+        byModOcc =
+            Map.map dedupIds $
+                Map.fromListWith
+                    (++)
+                    [ ((moduleNameString (moduleName m), getOccString v), [v])
+                    | v <- allCands
+                    , isNothing (isDataConWorkId_maybe v)
+                    , Just m <- [nameModule_maybe (idName v)]
+                    ]
+        matchedCands =
+            [ v
+            | ub <- ueBindings up
+            , v <- Map.findWithDefault [] (ubModule ub, ubName ub) byModOcc
+            ]
+        downTypeTcs =
+            Set.fromList
+                ( map
+                    tyConName
+                    ( concatMap (nonDetEltsUniqSet . tyConsOfType . idType . fst) flatBinds
+                        ++ concatMap (exprTyCons . snd) flatBinds
+                        ++ concatMap (exprCoTyCons True . snd) flatBinds
+                        ++ concatMap (nonDetEltsUniqSet . tyConsOfType . idType) matchedCands
+                    )
+                )
+        seedPass =
+            forM_ (ueBindings up) $ \ub ->
+                forM_ (Map.findWithDefault [] (ubModule ub, ubName ub) byModOcc) $ \v ->
+                    seedTyFromUpstream upSig upSigLen (idType v) (ubType ub)
+        seedFixpoint 0 = pure ()
+        seedFixpoint n = do
+            before <- M (\s -> Right (Map.size (stIndex s), s))
+            seedPass
+            after <- M (\s -> Right (Map.size (stIndex s), s))
+            when (after > before) $ seedFixpoint (n - 1)
+    seedFixpoint (4 :: Int)
+    fst <$> foldM (pushUpstream byModOcc downTypeTcs) ([], 0) (ueBindings up)
+  where
+    dedupIds = go Set.empty
+      where
+        go _ [] = []
+        go seen (v : vs)
+            | idName v `Set.member` seen = go seen vs
+            | otherwise = v : go (Set.insert (idName v) seen) vs
+
+    findMatchingId env ub cands = go cands
+      where
+        go [] = pure Nothing
+        go (v : vs) = do
+            res <- peekM (trTy env (idType v))
+            case res of
+                Right ty' | ty' == ubType ub -> pure (Just v)
+                _ -> go vs
+
+    pushUpstream byModOcc downTypeTcs (env, depth) ub = do
+        let cands = Map.findWithDefault [] (ubModule ub, ubName ub) byModOcc
+        mv <- findMatchingId env ub cands
+        if ubTransparent ub
+            then case (mv, ubBody ub) of
+                (Just v, Just body) ->
+                    pure (BUpTransparent (idName v) depth (ubType ub) body : BVar v : env, depth + 2)
+                _ -> pure (BAnon : BAnon : env, depth + 2)
+            else
+                if ubAssumed ub
+                    then case mv of
+                        Just v -> pure (BVar v : env, depth + 1)
+                        Nothing -> pure (BAnon : env, depth + 1)
+                    else case mv of
+                        Just v
+                            | Just tc <- sourceTableId_maybe v
+                            , tyConName tc `Set.member` downTypeTcs
+                            , Just body <- ubBody ub ->
+                                pure (BUpDef v depth body : env, depth + 1)
+                            | otherwise -> pure (BVar v : env, depth + 1)
+                        Nothing -> pure (BAnon : env, depth + 1)
+
+-- | Match a GHC type against a pre-linked kernel type to seed 'stIndex' with upstream indices.
+seedTyFromUpstream :: Sig -> Int -> R.Type -> Ty -> M ()
+seedTyFromUpstream upSig upSigLen = seedTy
+  where
+    registerSeed tc mask d
+        | d < 0 || d >= upSigLen = pure ()
+        | length mask /= length (tyConTyVars tc) = pure ()
+        | otherwise = do
+            mkeyRes <- peekM (mapM (traverse (fmap show . trKind [])) mask)
+            case mkeyRes of
+                Left _ -> pure ()
+                Right mkey -> do
+                    let key = (tyConName tc, mkey)
+                    existing <- M (\s -> Right (Map.lookup key (stIndex s), s))
+                    case existing of
+                        Just _ -> pure ()
+                        Nothing -> do
+                            M (\s -> Right ((), s{stIndex = Map.insert key d (stIndex s)}))
+                            seedDecl tc mask d
+
+    seedKind g k
+        | Just g' <- coreView g = seedKind g' k
+    seedKind g (KTy t) = seedTy g t
+    seedKind (R.FunTy R.FTF_T_T m _ k1 k2) (KFun mf a b) =
+        seedTy m mf >> seedKind k1 a >> seedKind k2 b
+    seedKind (R.ForAllTy m (Bndr v _) k2) (KFun mf a b) =
+        seedTy m mf >> seedKind (tyVarKind v) a >> seedKind k2 b
+    seedKind _ _ = pure ()
+
+    seedTy g t
+        | Just g' <- coreView g = seedTy g' t
+    seedTy (R.FunTy _ m _ a r) (TArr mf a' r') =
+        seedTy m mf >> seedTy a a' >> seedTy r r'
+    seedTy (R.FunTy _ _ _ a r) (TCoArr l' r' b')
+        | Just (l, rt) <- eqSides a = seedTy l l' >> seedTy rt r' >> seedTy r b'
+    seedTy (R.FunTy _ _ _ a r) (TCoArrR l' r' b')
+        | Just (R.Representational, l, rt) <- getEqPredTys_maybe a = seedTy l l' >> seedTy rt r' >> seedTy r b'
+    seedTy (R.DepDictTy b body) (TPi _ a' b') = seedTy (idType b) a' >> seedTy body b'
+    seedTy (R.DepFunTy _ b body) (TPi _ a' b') = seedTy (idType b) a' >> seedTy body b'
+    seedTy (R.ExistsTy _ v body) (TExists _ k' b') = seedKind (tyVarKind v) k' >> seedTy body b'
+    seedTy (R.ForAllTy _ (Bndr v _) body) (TCoArr l' r' b')
+        | isCoVar v
+        , Just (l, rt) <- eqSides (varType v) =
+            seedTy l l' >> seedTy rt r' >> seedTy body b'
+    seedTy (R.ForAllTy _ (Bndr v _) body) (TCoArrR l' r' b')
+        | isCoVar v
+        , Just (R.Representational, l, rt) <- getEqPredTys_maybe (varType v) =
+            seedTy l l' >> seedTy rt r' >> seedTy body b'
+    seedTy (R.ForAllTy m (Bndr v _) body) (TAll mf k' b') =
+        seedTy m mf >> seedKind (tyVarKind v) k' >> seedTy body b'
+    seedTy (R.TyConApp tc args) (TFam f args')
+        | isTypeFamilyTyCon tc = do
+            let mask = maskOf tc args
+            registerSeed tc mask (natToInt f)
+            zipWithM_ seedTy (unmasked mask args) args'
+    seedTy (R.TyConApp tc args) (TPro d _ ts' fs')
+        | Just dc <- isPromotedDataCon_maybe tc = do
+            let dtc = dataConTyCon dc
+                ntvs = length (tyConTyVars dtc)
+                (pArgs, fArgs) = splitAt ntvs args
+                mask = maskOf dtc pArgs
+            registerSeed dtc mask (natToInt d)
+            zipWithM_ seedTy (unmasked mask pArgs) ts'
+            zipWithM_ seedTy fArgs fs'
+    seedTy g@(R.TyConApp tc _) (TTm (ECon d _ ts' _ _ _ _))
+        | Just dc <- isPromotedDataCon_maybe tc
+        , Just (parent, params) <- splitTyConApp_maybe (typeKind g)
+        , parent == dataConTyCon dc = do
+            let mask = maskOf parent params
+            registerSeed parent mask (natToInt d)
+            zipWithM_ seedTy (unmasked mask params) ts'
+    seedTy (R.TyConApp tc args) t
+        | IsConSpine d tArgs <- tConSpine t
+        , not (isTypeFamilyTyCon tc)
+        , isNothing (isPromotedDataCon_maybe tc)
+        , tc /= matchabilityTyCon
+        , isNothing (matchBuiltinTy tc)
+        , isNothing (primitiveType tc) = do
+            let mask = maskOf tc args
+            registerSeed tc mask (natToInt d)
+            zipWithM_ seedTy (unmasked mask args) tArgs
+    seedTy (R.AppTy f a) (TApp f' a') = seedTy f f' >> seedTy a a'
+    seedTy (R.CastTy inner _) (TCast inner' _) = seedTy inner inner'
+    seedTy _ _ = pure ()
+
+    seedDecl tc mask d = do
+        let decl = upSig !! d
+            tvs = tyConTyVars tc
+            kSubst = maskSubst mask tvs
+            valTvs = unmasked mask tvs
+            paramKs = case decl of
+                MkDecl ks _ -> ks
+                MkNewDecl ks _ -> ks
+                MkFamilyDecl ks _ _ -> ks
+        zipWithM_ (\tv k -> seedKind (TySubst.substTy kSubst (tyVarKind tv)) k) valTvs paramKs
+        case decl of
+            MkNewDecl _ rep | isNewTyCon tc -> do
+                let allTys = [maybe (R.TyVarTy v) id m | (m, v) <- zip mask tvs]
+                seedTy (newTyConInstRhs tc allTys) rep
+            MkDecl _ cons
+                | isAlgTyCon tc && not (isNewTyCon tc) && not (isBoxedEqTyCon tc) ->
+                    zipWithM_ (seedCon mask) (tyConDataCons tc) cons
+            MkFamilyDecl _ _ rules | isTypeFamilyTyCon tc -> do
+                families <- M (\st -> Right (stFamily st, st))
+                case Fam.lookupFamily families tc of
+                    Left _ -> pure ()
+                    Right fdecl ->
+                        zipWithM_
+                            ( \(_, (_, branch)) (MkFamilyRule rks pats rhs) -> do
+                                zipWithM_ (\tv k -> seedKind (tyVarKind tv) k) (coAxBranchTyVars branch) rks
+                                zipWithM_ seedPat (unmasked mask (coAxBranchLHS branch)) pats
+                                seedTy (coAxBranchRHS branch) rhs
+                            )
+                            (Fam.specializedBranches mask fdecl)
+                            rules
+            _ -> pure ()
+
+    seedPat g p
+        | Just g' <- coreView g = seedPat g' p
+    seedPat (R.TyConApp ptc pargs) (Constructor dp ps) = do
+        let pmask = maskOf ptc pargs
+        registerSeed ptc pmask (natToInt dp)
+        zipWithM_ seedPat (unmasked pmask pargs) ps
+    seedPat _ _ = pure ()
+
+    seedTheta p s = case (getEqPredTys_maybe p, s) of
+        (Just (R.Nominal, l, r), SEq (MkEqn l' r')) -> seedTy l l' >> seedTy r r'
+        (Just (R.Representational, l, r), SEqR (MkEqn l' r')) -> seedTy l l' >> seedTy r r'
+        (Nothing, SField ft) -> seedTy p ft
+        _ -> pure ()
+
+    seedCon mask dc (MkCon slots) = do
+        let (univ, exs, eqSpec, theta, args, _) = dataConFullSig dc
+            kSubst = maskSubst mask univ
+            subst = TySubst.substTy kSubst
+        if retainedTele dc
+            then seedTeleSlots dc subst exs eqSpec theta args slots
+            else do
+                let (sEx, r1) = splitAt (length exs) slots
+                    (sEq, r2) = splitAt (length eqSpec) r1
+                    (sTh, sFields) = splitAt (length theta) r2
+                zipWithM_ (\x s -> case s of SEx k -> seedKind (subst (tyVarKind x)) k; _ -> pure ()) exs sEx
+                zipWithM_ (\eq s -> case s of SEq (MkEqn _ r) -> seedTy (subst (eqSpecType eq)) r; _ -> pure ()) eqSpec sEq
+                zipWithM_ (seedTheta . subst) theta sTh
+                zipWithM_ (\a s -> case s of SField ft -> seedTy (subst (R.scaledThing a)) ft; _ -> pure ()) args sFields
+
+    seedTeleSlots dc subst exs eqSpec theta args slots0 = do
+        let (sEx, r1) = splitAt (length exs) slots0
+            (sTh, r2) = splitAt (length theta) r1
+        zipWithM_ (\x s -> case s of SEx k -> seedKind (subst (tyVarKind x)) k; _ -> pure ()) exs sEx
+        zipWithM_ (seedTheta . subst) theta sTh
+        go 0 (zip (dataConRepArgBinders dc) args) (dataConTeleBndrs dc) r2
+      where
+        go _ [] [] ss =
+            zipWithM_ (\eq s -> case s of SEq (MkEqn _ r) -> seedTy (subst (eqSpecType eq)) r; _ -> pure ()) eqSpec ss
+        go i fields (b : bs) (s : ss)
+            | ctb_after b <= i = do
+                if isTyVar (ctb_var b)
+                    then case s of SEx k -> seedKind (subst (tyVarKind (ctb_var b))) k; _ -> pure ()
+                    else seedTheta (subst (varType (ctb_var b))) s
+                go i fields bs ss
+        go i ((_, a) : rest) tele (s : ss) = do
+            case s of
+                SField ft -> seedTy (subst (R.scaledThing a)) ft
+                SRField ft -> seedTy (subst (R.scaledThing a)) ft
+                _ -> pure ()
+            go (i + 1) rest tele ss
+        go _ _ _ _ = pure ()
 
 -- | Keep established skips. Regenerate accepted expressions in their original scope.
 data ReplayGroup = RejectedRows [Binding] | ReimportGroup St [Bnd] Core.CoreBind

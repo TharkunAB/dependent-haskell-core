@@ -3,25 +3,72 @@
 {- | Export one Dependent Haskell module from GHC Core to a binary @.ohs@
 artifact without running the kernel checker.
 
-Usage: @dhcore-export [--omit] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs@
+Usage: @dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs@
 
 This executable isolates the GHC API and the untrusted "DHCore.DepImport"
 translator from the standalone @dhcore-check@ kernel verifier.
 -}
 module Main (main) where
 
-import DHCore.DepImport (Binding (..), importBindsForCheck)
+import DHCore.DepImport (
+    Binding (..),
+    UpstreamBinding (..),
+    UpstreamEnv (..),
+    importBindsForCheck,
+    importBindsForCheckWithUpstream,
+ )
 import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore, omitBind)
-import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..), ohsFormatVersion, writeOhsFile)
+import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..), linkUpstreamOhs)
+import DHCoreHost.OHS (
+    OhsBinding (..),
+    OhsModule (..),
+    OhsStatus (..),
+    ohsFormatVersion,
+    readOhsFile,
+    writeOhsFile,
+ )
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
-parseFlags :: [String] -> ([FilePath], Bool, [String])
-parseFlags = go [] False
+data ExportOpts = ExportOpts
+    { eoIncDirs :: ![FilePath]
+    , eoDepPaths :: ![FilePath]
+    , eoOmit :: !Bool
+    }
+
+parseFlags :: [String] -> (ExportOpts, [String])
+parseFlags = go (ExportOpts [] [] False)
   where
-    go dirs omit ("-I" : dir : rest) = go (dir : dirs) omit rest
-    go dirs _ ("--omit" : rest) = go dirs True rest
-    go dirs omit pos = (reverse dirs, omit, pos)
+    go o ("-I" : dir : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
+    go o ("--dep" : path : rest) = go o{eoDepPaths = path : eoDepPaths o} rest
+    go o ("--omit" : rest) = go o{eoOmit = True} rest
+    go o pos =
+        ( o
+            { eoIncDirs = reverse (eoIncDirs o)
+            , eoDepPaths = reverse (eoDepPaths o)
+            }
+        , pos
+        )
+
+toUpstreamEnv :: LinkedUpstream -> UpstreamEnv
+toUpstreamEnv lu =
+    UpstreamEnv
+        { ueSig = luSig lu
+        , ueBindings =
+            [ UpstreamBinding
+                { ubModule = lmName lm
+                , ubName = ohbName b
+                , ubTransparent = ohbStatus b == OhsTransparent
+                , ubAssumed = ohbStatus b == OhsAssumed
+                , ubType = ty
+                , ubBody = ohbBody b
+                }
+            | lm <- luModules lu
+            , b <- lmBindings lm
+            , ohbStatus b /= OhsSkipped
+            , Just ty <- [ohbType b]
+            ]
+        }
 
 bindingToOhs :: Binding -> OhsBinding
 bindingToOhs (Binding name tyRes exprRes) = case (tyRes, exprRes) of
@@ -52,13 +99,28 @@ bindingToOhs (Binding name tyRes exprRes) = case (tyRes, exprRes) of
 
 main :: IO ()
 main = do
-    (incDirs, omitMode, posArgs) <- parseFlags <$> getArgs
+    (opts, posArgs) <- parseFlags <$> getArgs
     (libdir, outDir, opt, file, outOhs) <- case posArgs of
         [l, d, o, f, oh] -> pure (l, d, read o, f, oh)
-        _ -> putStrLn "usage: dhcore-export [--omit] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs" >> exitFailure
-    cc <- compileToDependentCore incDirs libdir outDir opt file
-    let binds = if omitMode then map (omitBind []) (ccBinds cc) else ccBinds cc
-    (sig, rows) <- case importBindsForCheck (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds of
+        _ ->
+            putStrLn "usage: dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs"
+                >> exitFailure
+    depMods <-
+        mapM
+            (\p -> readOhsFile p >>= either (\err -> putStrLn ("invalid --dep .ohs (" ++ p ++ "): " ++ err) >> exitFailure) pure)
+            (eoDepPaths opts)
+    linkedUp <-
+        if null depMods
+            then pure Nothing
+            else case linkUpstreamOhs depMods of
+                Left err -> putStrLn ("failed to link upstream .ohs dependencies: " ++ err) >> exitFailure
+                Right lu -> pure (Just lu)
+    cc <- compileToDependentCore (eoIncDirs opts) libdir outDir opt file
+    let binds = if eoOmit opts then map (omitBind []) (ccBinds cc) else ccBinds cc
+        imported = case linkedUp of
+            Nothing -> importBindsForCheck (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
+            Just lu -> importBindsForCheckWithUpstream (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) (toUpstreamEnv lu) binds
+    (sig, rows) <- case imported of
         Left err -> putStrLn ("exporter failed: " ++ err) >> exitFailure
         Right res -> pure res
     ohsBinds <- case sequence rows of
@@ -70,7 +132,7 @@ main = do
                 , ohsModuleName = ccModuleName cc
                 , ohsOptLevel = fromIntegral opt
                 , ohsSafeMode = ccSafeMode cc
-                , ohsImports = []
+                , ohsImports = map ohsModuleName depMods
                 , ohsSig = sig
                 , ohsBindings = ohsBinds
                 , ohsKernelChecked = False
@@ -79,6 +141,10 @@ main = do
     let nVer = length [() | b <- ohsBinds, ohbStatus b == OhsVerified || ohbStatus b == OhsTransparent]
         nAssumed = length [() | b <- ohsBinds, ohbStatus b == OhsAssumed]
         nSkip = length [() | b <- ohsBinds, ohbStatus b == OhsSkipped]
+        depSuffix =
+            if null depMods
+                then ""
+                else ", " ++ show (length depMods) ++ " deps"
     putStrLn
         ( "EXPORTED "
             ++ ccModuleName cc
@@ -92,5 +158,7 @@ main = do
             ++ show nAssumed
             ++ " assumed, "
             ++ show nSkip
-            ++ " skipped)"
+            ++ " skipped"
+            ++ depSuffix
+            ++ ")"
         )
