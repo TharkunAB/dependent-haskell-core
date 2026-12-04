@@ -182,17 +182,19 @@ deptele=$(run_dep_example "$ROOT/importer/examples/DepTele.hs" 0) || {
 }
 echo "$deptele"
 depteleomit=$("$build_dir/dhcore-import-dep" "$("$GHC" --print-libdir)" "$build_dir/import-dep-out/O0" 0 "$ROOT/importer/examples/DepTele.hs" omit)
-if grep -q "^SKIP isZero2 .*free or imported variable: patError" <<<"$deptele" &&
-  grep -q "^SKIP onlyBRZ .*free or imported variable: patError" <<<"$deptele" &&
+if grep -q "^OK   isZero2 ::" <<<"$deptele" &&
+  grep -q "^OK   isZero2: the kernel rejects the changed binding" <<<"$deptele" &&
+  grep -q "^OK   onlyBRZ ::" <<<"$deptele" &&
+  grep -q "^OK   onlyBRZ: the kernel rejects the changed binding" <<<"$deptele" &&
   grep -q "^OK   anyBR " <<<"$deptele" &&
   grep -q "^OK   mkIxR " <<<"$deptele" &&
-  grep -q "^17 checked, 0 failed, 2 outside the subset" <<<"$deptele" &&
+  grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$deptele" &&
   grep -q "^OK   isZero2" <<<"$depteleomit" &&
   grep -q "^OK   onlyBRZ" <<<"$depteleomit" &&
   grep -q "^19 checked, 0 failed, 0 outside the subset" <<<"$depteleomit"; then
   echo "PASS DepTele.hs"
 else
-  echo "FAIL DepTele.hs: expected 17 bindings in the subset at -O0, and 19 in the omit mode"
+  echo "FAIL DepTele.hs: expected all 19 bindings in ordinary and omit modes"
   exit 1
 fi
 

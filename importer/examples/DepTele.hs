@@ -48,8 +48,8 @@ pairB = pairTag pairOne
 {- | Two constructors over one index: at a successor the second is
 impossible, and at zero the first (its contradictory equation sits
 after its retained field) is. GHC omits the second alternative and
-keeps a @patError@ alternative for the first, so @isZero2@ checks in
-the omit mode of the importer.
+keeps a @patError@ alternative for the first. Its branch equation
+contradicts the zero index. The kernel checks this in both modes.
 -}
 data C2 (n :: Nat) where
     MkSucc :: foreach (z :: Nat) -> (n ~ S z) => C2 n
