@@ -1006,13 +1006,22 @@ two incremental slices:
     Distributing an opening over the fields of a package can also yield
     disjoint reducts. A translation must preserve the private witness
     when a recursive call suspends the payload.
-  * `ScopedSelector.Nesting` proves that opening the result of a scoped
-    producer preserves typing and runtime erasure. `ScopedSelector.Closing`
-    proves closure under values and existing runtime steps for any finite
-    stack of such packages. The remaining case is a body whose next
-    runtime step comes from demanding a private field. Prove forward and
-    backward simulation for these demands, including nested, nonlinear
-    uses, before generalizing the ordinary importer.
+  * `Nesting` and `Closing` prove typed nesting and closure under values
+    and local steps for a finite stack. `Demand` classifies every erased
+    step and identifies the first field needed by an otherwise blocked
+    body. `Occurrence` and `Origin` recover that field's typed occurrence
+    and original package. `Observation` recovers the authentic witness
+    for a closed, runtime-ready package. `Cursor` handles application
+    heads, matchability scrutinees and package payloads. `Principal`
+    covers exposed beta, constructor and returned-package observations.
+    `Descent` bounds silent local steps, exits and authenticated releases.
+  * **Remaining acceptance gate.** Connect these results into one typed
+    evaluator for all evaluation contexts. Account for silent work in
+    preceding strict fields, cast-headed consumers, packages defined under
+    older frames, and nonlinear field uses. Prove progress and both
+    erasure simulations for the same configurations, then check authentic
+    native source correspondence before admitting general `withExists`,
+    `mapExists`, `uncurryExists` or transformed `fromList`.
   * A let-bound callback can expose the same payload case. Check that
     its free variables still refer to the bindings at its definition.
     A one-witness `withExists` callback can then pass the original field
@@ -1062,6 +1071,12 @@ paths at a concrete package value. The witness and its unevaluated field
 keep their checked target types. Both erasure simulations cover lazy lexical openings at type-returning
 kinds and direct constructor demands at one or two observable witnesses.
 Arbitrary openings at observable indices remain open.
+
+The checker shares a validated prefix between each binding and its
+mutation. At `008ece5`, using the actual finite coercion operands
+restored 29 rejected bindings across nine library modules. Keep the
+named arithmetic proofs and `Data.Sequence.Dependent.splitFin` as
+self-import controls. The repaired aggregate run is pending. Require its final self-import PASS before closing 8f.
 
 ## Slice 9: Full GHC dependent Core extensions
 

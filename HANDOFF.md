@@ -1,75 +1,69 @@
 # Handoff (2026-12-04)
 
-## Slice 8 verification and Slice 9 resumption
+## Current checkpoint
 
-Compiler `e396308254` certified **4,310/4,310** standalone kernel
-values at `371155e`. All 2,777 source-named values and 1,533 generated
-values are total across 102 kernel modules. The 74 dictionaries appear
-separately. The clean audit took 68.00 seconds at `-j8`.
-The importer now checks 208/455 bindings in 57 native modules. It
-rejects all 157 applicable mutations. Of the 208 checked bindings,
-157 have no skipped local dependencies and 51 use an assumed local
-signature. The fixed corpus checks 91/147 in 16 modules, with no
-skipped local dependencies among the 91.
+Use compiler `e396308254`. Source revision `7890458` has 4,463/4,463
+standalone kernel values certified total across 109 modules. This includes
+2,827 source-named values and 1,636 generated values. The reporter lists
+74 dictionaries separately and found no unknown, partial or assumed
+verdicts. The clean audit took 74.81 seconds at `-j8`.
 
-`replicateUpTo2` in `NativeNestedRetainedCoverage` accounts for the
-one new broad binding. The importer validates nested one-token jumps
-and recovers the constructor contradiction from the actual branch.
-A reachable pattern failure still skips. Both optimized and unoptimized
-exported fixtures check the binding without a local assumption. GHC
-removes the unexported binding at `-O2`.
+### Slice 8d: lazy existential opening
 
-The self-import driver retains a proof for each validated telescope
-prefix and reuses it for the original binding and its mutation.
-The previous signature-discovery strategy also repeated large searches
-for already skipped groups. The driver now reuses the established skips.
-The `DHCore.Dep.Context` regression passed its focused checks with
-12/60 original bindings and 12 rejected mutations in ordinary mode,
-and 38/60 in omit mode. Run `scripts/check.sh full` for the whole suite.
+The kernel handles visible, discarded and several demanded package openings.
+The unfinished case is an arbitrary consumer whose first runtime step needs
+a suspended private field. The checked pieces are in `DHCore.Dep.ScopedSelector`:
 
-Two compile-time counterexamples in `test/DepLexicalNominal.hs`
-identify a remaining existential boundary. A neutral case cannot
-commute with a package, and a neutral opening cannot distribute over
-a package's fields. The native `NativeExistsInferredResult.fromList`
-needs its actual private witness even when its recursive tail diverges.
-Preserve that witness and advance the demanded field occurrence.
-The ordinary importer still skips this binding. The approved extension
-must prove source correspondence in both directions, compose nested
-scopes, characterize the resulting values, and give a decreasing measure
-for steps that leave the runtime term unchanged. Check nonlinear uses of
-the same field, neutral and diverging packages, and the totality audit.
+| Module | What is proved |
+| --- | --- |
+| `Nesting`, `Closing` | Opening a returned package preserves typing and exact runtime erasure. Closing any finite stack preserves values and existing runtime steps. |
+| `Demand`, `Occurrence`, `Origin` | Each step of a closed body either comes from an open step or identifies the first demanded field. That field has a typed source occurrence and an original package in a strictly shorter stack. |
+| `Observation`, `Cursor` | A closed package whose erasure is a value reaches a genuine bare or cast package. An authenticated cursor advances just one field through an application head, a matchability scrutinee, or a package payload. |
+| `Principal`, `Descent` | Specified beta steps, constructor matches and visible package openings preserve the frame stack and determine the runtime target. Checked exits, authentic releases and silent local steps have a well-founded measure. |
 
-The `Nesting` module types an opening under another package's actual
-private context and proves exact runtime erasure. The `Closing` module
-proves that values and existing runtime steps survive closing any number
-of frames. For an open body with a step, determinism identifies the
-unique closed target. A free field can gain its first step only after
-closing. `DepLexicalNesting` checks this case with a typed looping
-package. The general evaluation and simulation argument for such a
-demand remains open. Pico's progress and backward-erasure theorems
-C.78 and C.86 assume a context containing only irrelevant variables.
+To finish, connect the exhaustive occurrence witness to a typed transition
+for **every** evaluation context, including a strict field preceded by a
+silent cast. Resolve a package defined under older frames. Handle cast-headed
+consumers and prove both simulations for the resulting evaluator, including
+the measure for silent transitions. Then enable general opening in the
+ordinary importer and check the actual `GHC.Exists` clients at both
+optimization levels. Keep `NativeExistsInferredResult.fromList` outside
+until its recursive private witness is preserved on neutral and diverging
+tails. Its retained-length replacement has an incompatible nominal image.
 
-The complete self-import at `dccf742` is red. Both kernel optimization
-levels passed 747/747, as did the compile-time checks. Nine unoptimized
-library module runs had 29 rejected translations. Two were in
-`dependent-base`, 13 in `dependent-math` and 14 in
-`dependent-containers`. Start with `Data.Nat.Dependent.Properties`:
-`plusComm` and `mulComm` both require the source of a computation step
-after projection from composed congruences. A targeted checker
-experiment recovered both and gave 24 checked, zero failed, three
-skipped. Verify all nine real module inputs and run the complete gate
-before closing 8f. Keep genuine kernel rejections separate from skips.
+### Slice 8f: finite scopes and self-import
 
-For Slice 9, start with the table in **Resume Slice 9** in `PLAN.md`.
-It maps the native inputs to the missing rules and their negative
-controls. Keep the 57-module corpus fixed for comparisons. In particular,
-107 state-token workers represent IO. The checked echo trace in
-`test/DepIOTrace.hs` supplies the specification for the native worker.
-The worker-to-trace theorem and the external-operation contracts remain
-open. Complete the Slice 9 proof and producer gates before integrating
-System DE.
+The checker returns a typing certificate at the input telescope. Reduction,
+preservation, weakening and substitution use those scopes. At `008ece5`
+the checker recovered all 29 formerly rejected unoptimized library bindings
+in focused runs. It now obtains endpoint kinds from the original scoped
+coercion through instantiation, domain/codomain selection and constructor
+projection. The full gate explicitly checks `plusComm`, `mulComm`,
+`ltAddR`, `addLeLt` and `splitFin` and rejects their mutations.
 
-## Finite checker and native coverage
+The aggregate gate on the exact repaired revision is running. It builds the kernels, exercises the importers and negative controls, audits the interfaces, then runs the self-import rows. Only its final PASS closes 8f. The later lexical proof modules have a separate final-source audit and kernel suite.
+
+The repaired importer checked 208/455 bindings across all 57 broad native
+modules, with zero failures or timeouts. Of the 208, 157 have no skipped
+local dependencies and 51 rely on at least one skipped local definition.
+All 157 applicable mutations were rejected. The fixed corpus checked
+72/128 native bindings and 19/19 local controls. All 77 applicable
+mutations were rejected. Re-run the totality audit and full gate with
+the same fork compiler:
+
+```sh
+python3 scripts/check-totality.py
+scripts/check.sh full
+scripts/import-dep.sh importer/examples/DepExistsBoolCallback.hs 0 2
+```
+
+Set `DHCORE_GHC` to the promoted compiler and use a build directory
+compatible with its interfaces. For Slice 9, use **Resume Slice 9** in
+`PLAN.md`. It maps each remaining feature to native fixtures and rejection
+controls. The sequential IO model is checked. Its correspondence to
+the state-token worker remains open. System DE follows Slice 9.
+
+## Earlier finite checker and native coverage
 
 Compiler `ce6e542e11` checked commit `468bd9a` with Core and STG lint at
 `-O0` and `-O2`. Both runs passed 744/744 kernel tests. Its 57-module
