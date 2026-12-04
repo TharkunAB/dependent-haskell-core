@@ -14,17 +14,24 @@ import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.Force (derivSize)
 import DHCore.Dep.Fresh (FreshE (..), FreshK (..), FreshTy (..))
 import DHCore.Dep.Prim (Binary (..))
+import DHCore.Dep.ScopedSelector.Closing (closeFrames (..))
 import DHCore.Dep.ScopedSelector.Descent (State (..))
 import DHCore.Dep.ScopedSelector.Focus (Context (..), FieldPath (..))
 import DHCore.Dep.ScopedSelector.Nesting (Frames (..), Nested (..))
 import DHCore.Dep.ScopedSelector.Scope (Scope (..))
 import DHCore.Dep.ScopedSelector.Transition (
+    ActiveFocus (..),
     CursorTransition (..),
     DrainedNested (..),
+    MachineProgress (..),
+    MachineState (..),
+    MachineTransition (..),
     QuietTrace (..),
     SingleTransition (..),
     drainOutermost,
+    progressMachine,
     quietTraceUnchanged,
+    reflectNestedStep,
     stepFocusCursor,
     stepSingleFrame,
  )
@@ -35,7 +42,7 @@ import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
-import GHC.Tuple (Tuple2)
+import GHC.Tuple (Tuple2, Tuple3)
 
 type N0 = Zero
 type N1 = Succ N0
@@ -367,6 +374,171 @@ testNestedDepthRelease = case wfSig [] of
                             _ -> False
                 _ -> False
 
+-- 6. General open BodyStep (ELet + ECast beyond Principal) under a diverging KTy frame.
+
+type DivProdMK = EFix SchemaMK (EVar N0)
+type OpenBodyMK = ELet TMatchability (ECast (EMatch Matchable) (CoRefl TMatchability)) (EVar N0)
+
+nestedOpenBody :: Nested [] [] TMatchability [DivProdMK] OpenBodyMK
+nestedOpenBody =
+    let kSchema = KExists (WfKTy KMatchability) KMatchability
+        dDiv = TyFix kSchema (TyVar EHere)
+        dBody =
+            TyLet
+                KMatchability
+                (TyCast TyMatch CRefl KMatchability)
+                (TyVar EHere)
+                FTyTMatchability
+     in Nested (Push dDiv Base) dBody
+
+-- | Drive 'progressMachine' for at most @fuel@ steps, returning (realSteps, quietReleases, finalValue).
+runMachine ::
+    foreach (sig :: Sig) (r :: Ty) (rt :: RTerm) ->
+    Nat ->
+    WfSig sig ->
+    MachineState sig r rt ->
+    Maybe (Tuple3 Nat Nat RTerm)
+runMachine _ _ _ Zero _ _ = Nothing
+runMachine sig r rt (Succ fuel) ws st = case progressMachine sig r rt ws st of
+    MachineValue _ -> Just (Zero, Zero, rt)
+    MachineSteps (Is out) _ (MachineTransition q st') -> case runMachine sig r out fuel ws st' of
+        Nothing -> Nothing
+        Just (steps, quiet, finalRt) -> Just (Succ steps, addNat q quiet, finalRt)
+
+-- | General open BodyStep reflects ELet + silent ECast without forcing a diverging KTy package.
+testOpenBodyDivergingFrame :: Bool
+testOpenBodyDivergingFrame = case wfSig [] of
+    Nothing -> False
+    Just ws ->
+        let divP = EFix (TExists ExplicitExists (KTy TMatchability) TMatchability) (EVar Zero)
+            bodyE = ELet TMatchability (ECast (EMatch Matchable) (CoRefl TMatchability)) (EVar Zero)
+         in case progressMachine [] TMatchability (eraseTerm bodyE) ws (Plain (Is [divP]) (Is bodyE) nestedOpenBody) of
+                MachineSteps (Is out1) _ (MachineTransition Zero st1@(Plain (Is [_]) _ _)) ->
+                    case progressMachine [] TMatchability out1 ws st1 of
+                        MachineValue _ -> out1 == eraseTerm (EMatch Matchable)
+                        _ -> False
+                _ -> False
+
+-- 7. Non-outermost Head release with non-empty parents (inner package depends on outer package).
+
+type DemandInnerBody = ECaseMatch (EVar N0) TMatchability (EMatch Unmatchable) (EMatch Matchable)
+
+nestedInnerHead :: Nested [] [] TMatchability [InnerM, OuterM] DemandInnerBody
+nestedInnerHead =
+    let kSchema = KExists (WfKTy KMatchability) KMatchability
+        dOuter = TyPack kSchema (KTm (TyMatch :: HasType [] [] (EMatch Matchable) TMatchability) Refl) TyMatch
+        dInner = TyPack kSchema (KVarT (EThere EHere)) (TyVar EHere)
+        frames = Push dInner (Push dOuter Base)
+        de = TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) TyMatch TyMatch
+     in Nested frames de
+
+-- | Demanding an inner package whose payload is an outer value package pops both frames silently and reflects the case step.
+testNonOutermostHeadRelease :: Bool
+testNonOutermostHeadRelease = case wfSig [] of
+    Nothing -> False
+    Just ws ->
+        let outerE = EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TTm (EMatch Matchable)) (EMatch Matchable)
+            innerE = EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EVar Zero)
+            bodyE = ECaseMatch (EVar Zero) TMatchability (EMatch Unmatchable) (EMatch Matchable)
+         in case reflectNestedStep [] TMatchability [innerE, outerE] bodyE ws nestedInnerHead (RSCase ReadyEnd LHere) of
+                MachineTransition quiet (Plain (Is []) (Is eFinal) (Nested Base deFinal)) ->
+                    quiet == Succ (Succ Zero)
+                        && derivSize deFinal > 0
+                        && eraseTerm eFinal == eraseTerm (EMatch Unmatchable)
+                _ -> False
+
+-- 8. Multi-frame ChainFocus -> DirectFocus -> Plain -> MachineValue with nonlinear siblings across 2 frames.
+
+type OuterStep = ELet TMatchability (EMatch Matchable) (EPack SchemaMK (TTm (EMatch Matchable)) (EVar N0))
+type InnerStep =
+    ECaseMatch
+        (EVar N0)
+        SchemaMK
+        (EPack SchemaMK (TVar N1) (EVar N0))
+        (EPack SchemaMK (TVar N1) (EMatch Unmatchable))
+type ChainBody = ECaseMatch (EVar N0) TMatchability (EVar N0) (EVar N2)
+
+nestedChain :: Nested [] [] TMatchability [InnerStep, OuterStep] ChainBody
+nestedChain =
+    let kSchema = KExists (WfKTy KMatchability) KMatchability
+        dOuter =
+            TyLet
+                KMatchability
+                TyMatch
+                (TyPack kSchema (KTm (TyMatch :: HasType [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
+                (FTyTExists (FKKTy FTyTMatchability) FTyTMatchability)
+        dInner =
+            TyCaseMatch
+                (TyVar EHere)
+                (LiftedResult kSchema)
+                (TyPack kSchema (KVarT (EThere EHere)) (TyVar EHere))
+                (TyPack kSchema (KVarT (EThere EHere)) TyMatch)
+        frames = Push dInner (Push dOuter Base)
+        de = TyCaseMatch (TyVar EHere) (LiftedResult KMatchability) (TyVar EHere) (TyVar (EThere (EThere EHere)))
+     in Nested frames de
+
+-- | Multi-frame ChainFocus steps outer package beneath inner package, preserves nonlinear siblings, and runs to MachineValue.
+testMultiFrameChainFocus :: Bool
+testMultiFrameChainFocus = case wfSig [] of
+    Nothing -> False
+    Just ws ->
+        let outerE =
+                ELet
+                    TMatchability
+                    (EMatch Matchable)
+                    (EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TTm (EMatch Matchable)) (EVar Zero))
+            innerE =
+                ECaseMatch
+                    (EVar Zero)
+                    (TExists ExplicitExists (KTy TMatchability) TMatchability)
+                    (EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EVar Zero))
+                    (EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EMatch Unmatchable))
+            bodyE = ECaseMatch (EVar Zero) TMatchability (EVar Zero) (EVar (Succ (Succ Zero)))
+            fuel = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))))
+         in case progressMachine [] TMatchability (closeFrames [innerE, outerE] (eraseTerm bodyE)) ws (Plain (Is [innerE, outerE]) (Is bodyE) nestedChain) of
+                MachineSteps (Is out1) _ (MachineTransition Zero st1@(Focused _ _ _ _ ChainFocus{})) ->
+                    case runMachine [] TMatchability out1 fuel ws st1 of
+                        Just (Succ _, Succ (Succ _), finalRt) -> finalRt == eraseTerm (EMatch Matchable)
+                        _ -> False
+                _ -> False
+
+-- 9. Polymorphic KTy callback consumer evaluated lazily through open BodyStep and DirectFocus.
+
+type CallbackBody = EApp (ETApp (ETLam (KTy TMatchability) (ELam TMatchability (EVar N0))) (TVar N1)) (EVar N0)
+
+nestedCallback :: Nested [] [] TMatchability [OuterStep] CallbackBody
+nestedCallback =
+    let kSchema = KExists (WfKTy KMatchability) KMatchability
+        dOuter =
+            TyLet
+                KMatchability
+                TyMatch
+                (TyPack kSchema (KTm (TyMatch :: HasType [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
+                (FTyTExists (FKKTy FTyTMatchability) FTyTMatchability)
+        dLam =
+            TyTLam
+                (WfKTy KMatchability)
+                (KArr (KTm TyMatch Refl) KMatchability KMatchability)
+                (TyLam KMatchability (TyVar EHere) FTyTMatchability)
+        dBody = TyApp (TyTApp dLam (KVarT (EThere EHere))) (TyVar EHere)
+     in Nested (Push dOuter Base) dBody
+
+-- | Polymorphic KTy continuation evaluates open type/term beta steps before focusing the package lazily.
+testPolymorphicKTyCallback :: Bool
+testPolymorphicKTyCallback = case wfSig [] of
+    Nothing -> False
+    Just ws ->
+        let outerE =
+                ELet
+                    TMatchability
+                    (EMatch Matchable)
+                    (EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TTm (EMatch Matchable)) (EVar Zero))
+            bodyE = EApp (ETApp (ETLam (KTy TMatchability) (ELam TMatchability (EVar Zero))) (TVar (Succ Zero))) (EVar Zero)
+            fuel = Succ (Succ (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))))
+         in case runMachine [] TMatchability (closeFrames [outerE] (eraseTerm bodyE)) fuel ws (Plain (Is [outerE]) (Is bodyE) nestedCallback) of
+                Just (Succ (Succ (Succ Zero)), _, finalRt) -> finalRt == eraseTerm (EMatch Matchable)
+                _ -> False
+
 -- | Runtime test list for exhaustive lexical focus and arbitrary-depth frame release.
 lexicalFocusTests :: List (Tuple2 String Bool)
 lexicalFocusTests =
@@ -375,4 +547,8 @@ lexicalFocusTests =
     , ("retained match reflects focused cast-wrapped package via CoStep", testRetainedCaseFocus)
     , ("valued single frame releases silently via Quiet and reflects step", testValuedSingleRelease)
     , ("nested two-frame release pops outer package beneath dependent inner frame", testNestedDepthRelease)
+    , ("general open BodyStep reflects ELet and ECast under diverging KTy frame", testOpenBodyDivergingFrame)
+    , ("non-outermost Head release pops outer then inner dependent frames silently", testNonOutermostHeadRelease)
+    , ("multi-frame ChainFocus steps nested packages with nonlinear siblings to MachineValue", testMultiFrameChainFocus)
+    , ("polymorphic KTy callback steps lazily through open BodyStep and DirectFocus", testPolymorphicKTyCallback)
     ]

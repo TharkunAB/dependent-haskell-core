@@ -20,6 +20,18 @@ module DHCore.Dep.ScopedSelector.Transition (
     stepNestedOutermost,
     DrainedNested (..),
     drainOutermost,
+    ActiveFocus (..),
+    MachineState (..),
+    MachineTransition (..),
+    RStepOut (..),
+    MachineProgress (..),
+    releaseAnyHead,
+    reflectMachineStep,
+    reflectMachineSteps,
+    reflectNestedStep,
+    reflectNestedSteps,
+    progressNested,
+    progressMachine,
 ) where
 
 import DHCore.Arith (LE, ltLeTrans)
@@ -28,6 +40,7 @@ import DHCore.Dep.Erase (eraseE (..))
 import DHCore.Dep.EraseThm (ReflectSteps (..), reflectStep)
 import DHCore.Dep.EraseThm.Step (
     RStep,
+    RStepsTo,
     RTerm,
     SimStepW (..),
     eraseStepW,
@@ -66,6 +79,18 @@ import DHCore.Dep.ScopedSelector.Focus (
     initialRuntime,
     runtimeAt (..),
     runtimeStep,
+ )
+import DHCore.Dep.ScopedSelector.MultiFocus (
+    ActiveFocus (..),
+    MachineProgress (..),
+    MachineState (..),
+    MachineTransition (..),
+    RStepOut (..),
+    progressMachine,
+    progressNested,
+    reflectMachineStep,
+    reflectMachineSteps,
+    releaseAnyHead,
  )
 import DHCore.Dep.ScopedSelector.Nesting (Frames (..), Nested (..))
 import DHCore.Dep.ScopedSelector.Observation (WitnessAt (..), observeHead)
@@ -108,9 +133,14 @@ context via 'Focus.finish' before reflecting @out@.
 For arbitrary nested frame stacks, 'stepNestedOutermost' pops any demanded
 outermost value package from beneath arbitrarily many inner frames using
 'Release.releaseClosed' and 'Descent.releaseFrame'. 'drainOutermost' iterates
-that silent pop along the well-founded accessibility proof 'Descent.accessible'
-until the stack either becomes closed (reflecting @out@), enters a single-frame
-'FocusCursor', takes an open 'BodyStep', or demands a deeper unresolved frame.
+that silent pop along the well-founded accessibility proof 'Descent.accessible'.
+
+For full multi-frame closure without stuck residuals, 'MultiFocus' combines
+general open 'BodyStep' reflection ('OpenReflect.reflectOpenStep'), universal
+non-outermost 'Head' release ('releaseAnyHead'), and arbitrary-depth cursor
+chains ('ActiveFocus') into total multi-frame progress ('progressNested',
+'progressMachine') and converse erasure simulation ('reflectNestedStep',
+'reflectNestedSteps', 'reflectMachineStep', 'reflectMachineSteps').
 -}
 
 -- | Multi-step type preservation for closed expressions.
@@ -497,3 +527,23 @@ drainOutermost ::
     RStep (closeFrames ps (eraseTerm e)) out ->
     DrainedNested sig r ps e out
 drainOutermost sig r ps e ws = drainAcc sig r ps e ws (accessible ps e)
+
+-- | Reflect one closed runtime step of any nested lexical configuration into the multi-frame machine.
+reflectNestedStep ::
+    foreach (sig :: Sig) (r :: Ty) (ps :: List Expr) (e :: Expr) ->
+    WfSig sig ->
+    Nested sig [] r ps e ->
+    RStep (closeFrames ps (eraseTerm e)) out ->
+    MachineTransition sig r (closeFrames ps (eraseTerm e)) out
+reflectNestedStep sig r ps e ws nested =
+    reflectMachineStep sig r (closeFrames ps (eraseTerm e)) ws (Plain (Is ps) (Is e) nested)
+
+-- | Reflect any finite multi-step runtime trace of a nested lexical configuration.
+reflectNestedSteps ::
+    foreach (sig :: Sig) (r :: Ty) (ps :: List Expr) (e :: Expr) (out :: RTerm) ->
+    WfSig sig ->
+    Nested sig [] r ps e ->
+    RStepsTo (closeFrames ps (eraseTerm e)) out ->
+    MachineTransition sig r (closeFrames ps (eraseTerm e)) out
+reflectNestedSteps sig r ps e out ws nested =
+    reflectMachineSteps sig r (closeFrames ps (eraseTerm e)) out ws (Plain (Is ps) (Is e) nested)

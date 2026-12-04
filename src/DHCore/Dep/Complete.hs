@@ -14,43 +14,77 @@ module DHCore.Dep.Complete (
     completeR (..),
     ClosedFunSpine (..),
     closedFunSpine (..),
+    OpenFunSpine (..),
+    openFunSpine (..),
     tConSpineAccCast (..),
     JoinCon (..),
+    openCon (..),
+    openConWith (..),
     closedCon (..),
     closedConWith (..),
+    absurdOpen (..),
+    absurdOpenWith (..),
     absurdClosed (..),
     absurdClosedWith (..),
     proIndex (..),
     SameKindTag (..),
     kindFunFlagJoin (..),
+    rOpenAllSameKind (..),
     rClosedAllSameKind (..),
+    rOpenDataEq (..),
     rClosedDataEq (..),
     NonPrimHead (..),
+    rOpenPrimNotHead (..),
     rClosedPrimNotHead (..),
+    rOpenDataNotPrim (..),
     rClosedDataNotPrim (..),
+    rOpenDataNotVarApp (..),
+    rOpenPrimEq (..),
     rClosedPrimEq (..),
+    rOpenDataNotArr (..),
     rClosedDataNotArr (..),
+    rOpenDataNotAll (..),
     rClosedDataNotAll (..),
+    rOpenDataNotExists (..),
     rClosedDataNotExists (..),
+    rOpenDataNotPi (..),
     rClosedDataNotPi (..),
+    rOpenCoArrRoles (..),
     rClosedCoArrRoles (..),
+    rOpenDataNotCoArr (..),
     rClosedDataNotCoArr (..),
+    rOpenDataNotCoArrR (..),
     rClosedDataNotCoArrR (..),
+    rOpenArrNotAll (..),
     rClosedArrNotAll (..),
+    rOpenArrNotCoArr (..),
     rClosedArrNotCoArr (..),
+    rOpenArrNotCoArrR (..),
     rClosedArrNotCoArrR (..),
+    rOpenAllNotPi (..),
     rClosedAllNotPi (..),
+    rOpenAllNotCoArr (..),
     rClosedAllNotCoArr (..),
+    rOpenAllNotCoArrR (..),
     rClosedAllNotCoArrR (..),
+    rOpenExistsNotAll (..),
     rClosedExistsNotAll (..),
     NonMatchHead (..),
+    rOpenMatchNotHead (..),
     rClosedMatchNotHead (..),
+    rOpenDataNotMatch (..),
     rClosedDataNotMatch (..),
+    rOpenExistsNotArr (..),
     rClosedExistsNotArr (..),
+    rOpenExistsNotCoArr (..),
     rClosedExistsNotCoArr (..),
+    rOpenExistsNotCoArrR (..),
     rClosedExistsNotCoArrR (..),
+    rOpenExistsNotPi (..),
     rClosedExistsNotPi (..),
+    rOpenPiNotCoArr (..),
     rClosedPiNotCoArr (..),
+    rOpenPiNotCoArrR (..),
     rClosedPiNotCoArrR (..),
 ) where
 
@@ -2334,11 +2368,93 @@ closedFunSpine (TApp f a) (KApp kf _ _) = case closedFunSpine f kf of
 closedFunSpine (THidden _) (KHidden TRKFun _) = CFSCast Refl
 closedFunSpine (TCast _ _) (KCast _ _) = CFSCast Refl
 
--- | Result of 'closedCon': the right type is either a spine of the same type constructor or a 'TCast' spine.
+-- | Open spine classification for any type of arrow kind 'KFun'.
+type OpenFunSpine :: Ty -> Type
+data OpenFunSpine t where
+    OFSCon :: foreach (d :: Nat) (ts :: List Ty) -> t :~: tConApp d ts -> OpenFunSpine t
+    OFSCast :: tConSpine t :~: IsCastSpine -> OpenFunSpine t
+    OFSVar :: foreach (x :: Nat) (ts :: List Ty) -> t :~: applyTyArgs (TVar x) ts -> OpenFunSpine t
+
+-- | An open function-kind head is a datatype, a cast/private witness, or a type variable spine.
+openFunSpine ::
+    forall sig g m k1 k2.
+    foreach (t :: Ty) ->
+    HasKind sig g t (KFun m k1 k2) ->
+    OpenFunSpine t
+openFunSpine (TVar x) (KVarT _) = OFSVar x [] Refl
+openFunSpine (TCon d) (KCon _) = OFSCon d [] Refl
+openFunSpine (TApp f a) (KApp kf _ _) = case openFunSpine f kf of
+    OFSCon d ts Refl -> case applyTyArgsAppend (TCon d) ts [a] of
+        Refl -> OFSCon d (appendTys ts [a]) Refl
+    OFSCast eq -> OFSCast (tConSpineAccCast f [] [a] eq)
+    OFSVar x ts Refl -> case applyTyArgsAppend (TVar x) ts [a] of
+        Refl -> OFSVar x (appendTys ts [a]) Refl
+openFunSpine (THidden _) (KHidden TRKFun _) = OFSCast Refl
+openFunSpine (TCast _ _) (KCast _ _) = OFSCast Refl
+
+-- | Result of 'openCon' and 'closedCon': the right type is either a spine of the same type constructor or a 'TCast' spine.
 type JoinCon :: Nat -> Ty -> Type
 data JoinCon d t2 where
     JoinCon :: foreach (ts2 :: List Ty) -> tConSpine t2 :~: IsConSpine d ts2 -> JoinCon d t2
     JoinConCast :: tConSpine t2 :~: IsCastSpine -> JoinCon d t2
+
+-- | Consistency for datatype heads under coercion-free open nominal coercions (given inferred roles).
+openConWith ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    foreach (co :: Co) (d :: Nat) (ts1 :: List Ty) ->
+    CoHas sig g co (tConApp d ts1) t2 ->
+    HasKind sig g t2 KType ->
+    JoinCon d t2
+openConWith sig rt g ws lr nc co d ts1 dco kt2 = case coEnds sig g co dco of
+    Is2 _ u2 -> case eraseTConApp d ts1 of
+        Refl -> case kt2 of
+            KVarT _ -> case u2 of
+                TVar x -> conAppNotVarAppNom d (eraseTys ts1) x [] (completeN sig rt g co ws lr nc dco)
+            KMatchability -> conAppNotNodeSuccNom d (eraseTys ts1) [] (completeN sig rt g co ws lr nc dco)
+            KArr _ _ _ -> case u2 of
+                TArr m a b -> conAppNotNodeSuccNom d (eraseTys ts1) (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b))) (completeN sig rt g co ws lr nc dco)
+            KArrPrim _ _ -> case u2 of
+                TArr m a b -> conAppNotNodeSuccNom d (eraseTys ts1) (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b))) (completeN sig rt g co ws lr nc dco)
+            KAll _ _ _ -> case u2 of
+                TAll m k b -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)] (completeN sig rt g co ws lr nc dco)
+            KExists _ _ -> case u2 of
+                TExists _ k b -> conAppNotNodeSuccNom d (eraseTys ts1) [eraseKind k, UBind (eraseTy b)] (completeN sig rt g co ws lr nc dco)
+            KPi _ _ _ -> case u2 of
+                TPi vis a b -> conAppNotNodeSuccNom d (eraseTys ts1) (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b)) (completeN sig rt g co ws lr nc dco)
+            KCoArr _ _ _ -> case u2 of
+                TCoArr x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy x1), UNom (eraseTy x2), UBind (eraseTy b)] (completeN sig rt g co ws lr nc dco)
+            KCoArrR _ _ _ -> case u2 of
+                TCoArrR x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [eraseTy x1, eraseTy x2, UBind (eraseTy b)] (completeN sig rt g co ws lr nc dco)
+            KHidden _ _ -> JoinConCast Refl
+            KFamily _ _ -> JoinConCast Refl
+            KCon _ -> case u2 of
+                TCon d2 -> case conAppJoinNom d d2 (eraseTys ts1) [] (completeN sig rt g co ws lr nc dco) of
+                    ConAppJoinNom _ -> JoinCon [] Refl
+            KApp kf _ _ -> case u2 of
+                TApp f a -> case openFunSpine f kf of
+                    OFSCon d2 ts2' Refl -> case applyTyArgsAppend (TCon d2) ts2' [a] of
+                        Refl -> case eraseTConApp d2 (appendTys ts2' [a]) of
+                            Refl -> case conAppJoinNom d d2 (eraseTys ts1) (eraseTys (appendTys ts2' [a])) (completeN sig rt g co ws lr nc dco) of
+                                ConAppJoinNom _ -> JoinCon (appendTys ts2' [a]) (tConSpineConApp d (appendTys ts2' [a]))
+                    OFSCast eq -> JoinConCast (tConSpineAccCast f [] [a] eq)
+                    OFSVar x ts2' Refl -> case applyTyArgsAppend (TVar x) ts2' [a] of
+                        Refl -> case eraseApplyTyArgs (TVar x) (appendTys ts2' [a]) of
+                            Refl -> conAppNotVarAppNom d (eraseTys ts1) x (eraseTys (appendTys ts2' [a])) (completeN sig rt g co ws lr nc dco)
+
+-- | Consistency for datatype heads under coercion-free open nominal coercions.
+openCon ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    WfSig sig ->
+    NoCoer g ->
+    foreach (co :: Co) (d :: Nat) (ts1 :: List Ty) ->
+    CoHas sig g co (tConApp d ts1) t2 ->
+    HasKind sig g t2 KType ->
+    JoinCon d t2
+openCon sig g ws nc co d ts1 dco kt2 = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> openConWith sig rt g ws lr nc co d ts1 dco kt2
 
 -- | Consistency for datatype heads under closed nominal coercions (given inferred roles).
 closedConWith ::
@@ -2349,37 +2465,7 @@ closedConWith ::
     CoHas sig [] co (tConApp d ts1) t2 ->
     HasKind sig [] t2 KType ->
     JoinCon d t2
-closedConWith sig rt ws lr co d ts1 dco kt2 = case coEnds sig [] co dco of
-    Is2 _ u2 -> case eraseTConApp d ts1 of
-        Refl -> case kt2 of
-            KVarT l -> case l of {}
-            KMatchability -> conAppNotNodeSuccNom d (eraseTys ts1) [] (completeN sig rt [] co ws lr NCNil dco)
-            KArr _ _ _ -> case u2 of
-                TArr m a b -> conAppNotNodeSuccNom d (eraseTys ts1) (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b))) (completeN sig rt [] co ws lr NCNil dco)
-            KArrPrim _ _ -> case u2 of
-                TArr m a b -> conAppNotNodeSuccNom d (eraseTys ts1) (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b))) (completeN sig rt [] co ws lr NCNil dco)
-            KAll _ _ _ -> case u2 of
-                TAll m k b -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco)
-            KExists _ _ -> case u2 of
-                TExists _ k b -> conAppNotNodeSuccNom d (eraseTys ts1) [eraseKind k, UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco)
-            KPi _ _ _ -> case u2 of
-                TPi vis a b -> conAppNotNodeSuccNom d (eraseTys ts1) (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b)) (completeN sig rt [] co ws lr NCNil dco)
-            KCoArr _ _ _ -> case u2 of
-                TCoArr x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [UNom (eraseTy x1), UNom (eraseTy x2), UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco)
-            KCoArrR _ _ _ -> case u2 of
-                TCoArrR x1 x2 b -> conAppNotNodeSuccNom d (eraseTys ts1) [eraseTy x1, eraseTy x2, UBind (eraseTy b)] (completeN sig rt [] co ws lr NCNil dco)
-            KHidden _ _ -> JoinConCast Refl
-            KFamily _ _ -> JoinConCast Refl
-            KCon _ -> case u2 of
-                TCon d2 -> case conAppJoinNom d d2 (eraseTys ts1) [] (completeN sig rt [] co ws lr NCNil dco) of
-                    ConAppJoinNom _ -> JoinCon [] Refl
-            KApp kf _ _ -> case u2 of
-                TApp f a -> case closedFunSpine f kf of
-                    CFSCon d2 ts2' Refl -> case applyTyArgsAppend (TCon d2) ts2' [a] of
-                        Refl -> case eraseTConApp d2 (appendTys ts2' [a]) of
-                            Refl -> case conAppJoinNom d d2 (eraseTys ts1) (eraseTys (appendTys ts2' [a])) (completeN sig rt [] co ws lr NCNil dco) of
-                                ConAppJoinNom _ -> JoinCon (appendTys ts2' [a]) (tConSpineConApp d (appendTys ts2' [a]))
-                    CFSCast eq -> JoinConCast (tConSpineAccCast f [] [a] eq)
+closedConWith sig rt ws lr = openConWith sig rt [] ws lr NCNil
 
 -- | Consistency for datatype heads under closed nominal coercions.
 closedCon ::
@@ -2389,8 +2475,7 @@ closedCon ::
     CoHas sig [] co (tConApp d ts1) t2 ->
     HasKind sig [] t2 KType ->
     JoinCon d t2
-closedCon sig ws co d ts1 dco kt2 = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> closedConWith sig rt ws lr co d ts1 dco kt2
+closedCon sig ws = openCon sig [] ws NCNil
 
 -- | Correspondence between a non-promoted 'TyHead' tag and its erased 'UNode' tag.
 type NatTag :: Nat -> Nat -> Type
@@ -2487,6 +2572,54 @@ apartHeadAbsurd t1 t2 h1 h2 neq j = case headForm t1 h1 of
         HFPro (Is as2) -> tyAppNotConNom as2 j
         HFApp _ _ -> neqIrrefl neq
 
+-- | An 'EAbsurd' in a coercion-free context is uninhabited (given inferred roles).
+absurdOpenWith ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    foreach (co :: Co) ->
+    CoHas sig g co t1 t2 ->
+    Apart t1 t2 ->
+    a
+absurdOpenWith sig rt g ws lr nc co dco ap = case coEnds sig g co dco of
+    Is2 u1 u2 -> case ap of
+        ApartLit _ order -> case litJoinNom (completeN sig rt g co ws lr nc dco) of
+            Refl -> case u1 of
+                TTm (ELit a) -> case litLTIrrefl a of
+                    Refl -> case order of
+                        Left impossible -> case impossible of {}
+                        Right impossible -> case impossible of {}
+        ApartMatch neq -> case conJoinNom [] [] (completeN sig rt g co ws lr nc dco) of
+            ConJoinNom _ -> neqIrrefl neq
+        ApartArrMatch neq -> case u1 of
+            TArr m a b -> case u2 of
+                TArr u c d -> case nodeJoinNom
+                    (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b)))
+                    (funFields VisibleClass (eraseTy u) (eraseTy c) (shiftU Zero (eraseTy d)))
+                    (completeN sig rt g co ws lr nc dco) of
+                    NodeJoinNom (ACons2 _ (ACons2 flags _)) -> case conJoinNom [] [] (nomJoinNom flags) of
+                        ConJoinNom _ -> neqIrrefl neq
+        ApartPro neq -> case proArgs (Is u1) of
+            Is ts1 -> case proArgs (Is u2) of
+                Is ts2 -> case conJoinNom (eraseTys ts1) (eraseTys ts2) (completeN sig rt g co ws lr nc dco) of
+                    ConJoinNom _ -> neqIrrefl neq
+        ApartCon neq -> case nodeJoinNom [] [] (completeN sig rt g co ws lr nc dco) of
+            NodeJoinNom _ -> neqIrrefl neq
+        ApartHead h1 h2 neq -> apartHeadAbsurd u1 u2 h1 h2 neq (completeN sig rt g co ws lr nc dco)
+
+-- | An 'EAbsurd' in a coercion-free context is uninhabited.
+absurdOpen ::
+    foreach (sig :: Sig) (g :: List Entry) ->
+    WfSig sig ->
+    NoCoer g ->
+    foreach (co :: Co) ->
+    CoHas sig g co t1 t2 ->
+    Apart t1 t2 ->
+    a
+absurdOpen sig g ws nc co dco ap = case inferLeastRoles sig ws of
+    HasLeastRoles rt lr -> absurdOpenWith sig rt g ws lr nc co dco ap
+
 -- | A closed 'EAbsurd' is uninhabited (given inferred roles).
 absurdClosedWith ::
     foreach (sig :: Sig) (rt :: RoleTable) ->
@@ -2496,31 +2629,7 @@ absurdClosedWith ::
     CoHas sig [] co t1 t2 ->
     Apart t1 t2 ->
     a
-absurdClosedWith sig rt ws lr co dco ap = case coEnds sig [] co dco of
-    Is2 u1 u2 -> case ap of
-        ApartLit _ order -> case litJoinNom (completeN sig rt [] co ws lr NCNil dco) of
-            Refl -> case u1 of
-                TTm (ELit a) -> case litLTIrrefl a of
-                    Refl -> case order of
-                        Left impossible -> case impossible of {}
-                        Right impossible -> case impossible of {}
-        ApartMatch neq -> case conJoinNom [] [] (completeN sig rt [] co ws lr NCNil dco) of
-            ConJoinNom _ -> neqIrrefl neq
-        ApartArrMatch neq -> case u1 of
-            TArr m a b -> case u2 of
-                TArr u c d -> case nodeJoinNom
-                    (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b)))
-                    (funFields VisibleClass (eraseTy u) (eraseTy c) (shiftU Zero (eraseTy d)))
-                    (completeN sig rt [] co ws lr NCNil dco) of
-                    NodeJoinNom (ACons2 _ (ACons2 flags _)) -> case conJoinNom [] [] (nomJoinNom flags) of
-                        ConJoinNom _ -> neqIrrefl neq
-        ApartPro neq -> case proArgs (Is u1) of
-            Is ts1 -> case proArgs (Is u2) of
-                Is ts2 -> case conJoinNom (eraseTys ts1) (eraseTys ts2) (completeN sig rt [] co ws lr NCNil dco) of
-                    ConJoinNom _ -> neqIrrefl neq
-        ApartCon neq -> case nodeJoinNom [] [] (completeN sig rt [] co ws lr NCNil dco) of
-            NodeJoinNom _ -> neqIrrefl neq
-        ApartHead h1 h2 neq -> apartHeadAbsurd u1 u2 h1 h2 neq (completeN sig rt [] co ws lr NCNil dco)
+absurdClosedWith sig rt ws lr = absurdOpenWith sig rt [] ws lr NCNil
 
 -- | A closed 'EAbsurd' is uninhabited.
 absurdClosed ::
@@ -2530,8 +2639,7 @@ absurdClosed ::
     CoHas sig [] co t1 t2 ->
     Apart t1 t2 ->
     a
-absurdClosed sig ws co dco ap = case inferLeastRoles sig ws of
-    HasLeastRoles rt lr -> absurdClosedWith sig rt ws lr co dco ap
+absurdClosed sig ws = absurdOpen sig [] ws NCNil
 
 -- | Consistency of promoted constructors: a closed nominal coercion equates their indices.
 proIndex ::
@@ -2604,14 +2712,15 @@ kindFunFlagJoin sig rt m1 a1 b1 m2 a2 b2 jk =
         jk of
         NodeJoinRepSucc (ACons2 jm _) -> nomJoinFromRep jm
 
--- | A closed representational coercion between two 'TAll' types gives kinds with the same tag.
-rClosedAllSameKind ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
+-- | A coercion-free representational coercion between two 'TAll' types gives kinds with the same tag.
+rOpenAllSameKind ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
     WfSig sig ->
     LeastRoles sig rt ->
-    RCoHas sig [] rco (TAll m1 k1 b1) (TAll m2 k2 b2) ->
+    NoCoer g ->
+    RCoHas sig g rco (TAll m1 k1 b1) (TAll m2 k2 b2) ->
     SameKindTag k1 k2
-rClosedAllSameKind sig rt rco ws lr c = case rcoEnds sig [] rco c of
+rOpenAllSameKind sig rt g rco ws lr nc c = case rcoEnds sig g rco c of
     Is2 u1 u2 -> case allParts (Is u1) of
         AllParts m1 k1 b1 -> case allParts (Is u2) of
             AllParts m2 k2 b2 ->
@@ -2620,19 +2729,29 @@ rClosedAllSameKind sig rt rco ws lr c = case rcoEnds sig [] rco c of
                     rt
                     [UNom (eraseTy m1), eraseKind k1, UBind (eraseTy b1)]
                     [UNom (eraseTy m2), eraseKind k2, UBind (eraseTy b2)]
-                    (completeR sig rt [] rco ws lr NCNil c) of
+                    (completeR sig rt g rco ws lr nc c) of
                     NodeJoinRepSucc (ACons2 _ (ACons2 jk _)) -> sameKindTagFromJoin sig rt k1 k2 jk
 
--- | A closed representational coercion between two algebraic datatypes equates them.
-rClosedDataEq ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d1 :: Nat) (ts1 :: List Ty) (d2 :: Nat) (ts2 :: List Ty) ->
+-- | A closed representational coercion between two 'TAll' types gives kinds with the same tag.
+rClosedAllSameKind ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    RCoHas sig [] rco (TAll m1 k1 b1) (TAll m2 k2 b2) ->
+    SameKindTag k1 k2
+rClosedAllSameKind sig rt rco ws lr = rOpenAllSameKind sig rt [] rco ws lr NCNil
+
+-- | A coercion-free representational coercion between two algebraic datatypes equates them.
+rOpenDataEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d1 :: Nat) (ts1 :: List Ty) (d2 :: Nat) (ts2 :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
     Lookup sig d1 (MkDecl ks1 cs1) ->
     Lookup sig d2 (MkDecl ks2 cs2) ->
-    RCoHas sig [] rco (tConApp d1 ts1) (tConApp d2 ts2) ->
+    RCoHas sig g rco (tConApp d1 ts1) (tConApp d2 ts2) ->
     d1 :~: d2
-rClosedDataEq sig rt rco d1 ts1 d2 ts2 ws lr l1 l2 c = case eraseTConApp d1 ts1 of
+rOpenDataEq sig rt g rco d1 ts1 d2 ts2 ws lr nc l1 l2 c = case eraseTConApp d1 ts1 of
     Refl -> case eraseTConApp d2 ts2 of
         Refl ->
             case nodeJoinRepData
@@ -2644,9 +2763,20 @@ rClosedDataEq sig rt rco d1 ts1 d2 ts2 ws lr l1 l2 c = case eraseTConApp d1 ts1 
                 (eraseTys ts2)
                 l1
                 l2
-                (completeR sig rt [] rco ws lr NCNil c) of
+                (completeR sig rt g rco ws lr nc c) of
                 NodeJoinRepData _ -> Refl
                 NodeJoinRepDataOver _ _ -> Refl
+
+-- | A closed representational coercion between two algebraic datatypes equates them.
+rClosedDataEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d1 :: Nat) (ts1 :: List Ty) (d2 :: Nat) (ts2 :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    Lookup sig d1 (MkDecl ks1 cs1) ->
+    Lookup sig d2 (MkDecl ks2 cs2) ->
+    RCoHas sig [] rco (tConApp d1 ts1) (tConApp d2 ts2) ->
+    d1 :~: d2
+rClosedDataEq sig rt rco d1 ts1 d2 ts2 ws lr = rOpenDataEq sig rt [] rco d1 ts1 d2 ts2 ws lr NCNil
 
 -- | Rigid value type heads disjoint from matchability.
 type NonMatchHead :: Ty -> Type
@@ -2658,6 +2788,30 @@ data NonMatchHead t where
     NMCoArrR :: NonMatchHead (TCoArrR a b c)
     NMExists :: NonMatchHead (TExists f k b)
 
+-- | A coercion-free representational coercion cannot change matchability to one of these heads.
+rOpenMatchNotHead ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco TMatchability t ->
+    NonMatchHead t ->
+    a
+rOpenMatchNotHead sig rt g rco ws lr nc d h = case rcoEnds sig g rco d of
+    Is2 TMatchability t -> case h of
+        NMArr -> case t of
+            TArr m a b -> case nodeJoinRepSucc sig rt [] (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b))) (completeR sig rt g rco ws lr nc d) of {}
+        NMAll -> case t of
+            TAll m k b -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)] (completeR sig rt g rco ws lr nc d) of {}
+        NMPi -> case t of
+            TPi vis a b -> case nodeJoinRepSucc sig rt [] (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b)) (completeR sig rt g rco ws lr nc d) of {}
+        NMCoArr -> case t of
+            TCoArr a b c -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy a), UNom (eraseTy b), UBind (eraseTy c)] (completeR sig rt g rco ws lr nc d) of {}
+        NMCoArrR -> case t of
+            TCoArrR a b c -> case nodeJoinRepSucc sig rt [] [eraseTy a, eraseTy b, UBind (eraseTy c)] (completeR sig rt g rco ws lr nc d) of {}
+        NMExists -> case t of
+            TExists _ k b -> case nodeJoinRepSucc sig rt [] [eraseKind k, UBind (eraseTy b)] (completeR sig rt g rco ws lr nc d) of {}
+
 -- | A closed representational coercion cannot change matchability to one of these heads.
 rClosedMatchNotHead ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
@@ -2666,20 +2820,20 @@ rClosedMatchNotHead ::
     RCoHas sig [] rco TMatchability t ->
     NonMatchHead t ->
     a
-rClosedMatchNotHead sig rt rco ws lr d h = case rcoEnds sig [] rco d of
-    Is2 TMatchability t -> case h of
-        NMArr -> case t of
-            TArr m a b -> case nodeJoinRepSucc sig rt [] (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b))) (completeR sig rt [] rco ws lr NCNil d) of {}
-        NMAll -> case t of
-            TAll m k b -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)] (completeR sig rt [] rco ws lr NCNil d) of {}
-        NMPi -> case t of
-            TPi vis a b -> case nodeJoinRepSucc sig rt [] (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b)) (completeR sig rt [] rco ws lr NCNil d) of {}
-        NMCoArr -> case t of
-            TCoArr a b c -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy a), UNom (eraseTy b), UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil d) of {}
-        NMCoArrR -> case t of
-            TCoArrR a b c -> case nodeJoinRepSucc sig rt [] [eraseTy a, eraseTy b, UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil d) of {}
-        NMExists -> case t of
-            TExists _ k b -> case nodeJoinRepSucc sig rt [] [eraseKind k, UBind (eraseTy b)] (completeR sig rt [] rco ws lr NCNil d) of {}
+rClosedMatchNotHead sig rt rco ws lr = rOpenMatchNotHead sig rt [] rco ws lr NCNil
+
+-- | An algebraic datatype cannot be representationally equal to matchability in a coercion-free context.
+rOpenDataNotMatch ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    Lookup sig d (MkDecl ks cs) ->
+    RCoHas sig g rco (tConApp d ts) TMatchability ->
+    a
+rOpenDataNotMatch sig rt g rco d ts ws lr nc l co = case rcoEnds sig g rco co of
+    Is2 _ TMatchability -> case eraseTConApp d ts of
+        Refl -> nodeJoinRepDataSucc sig rt d (eraseTys ts) [] l (completeR sig rt g rco ws lr nc co)
 
 -- | An algebraic datatype cannot be representationally equal to matchability.
 rClosedDataNotMatch ::
@@ -2689,9 +2843,7 @@ rClosedDataNotMatch ::
     Lookup sig d (MkDecl ks cs) ->
     RCoHas sig [] rco (tConApp d ts) TMatchability ->
     a
-rClosedDataNotMatch sig rt rco d ts ws lr l co = case rcoEnds sig [] rco co of
-    Is2 _ TMatchability -> case eraseTConApp d ts of
-        Refl -> nodeJoinRepDataSucc sig rt d (eraseTys ts) [] l (completeR sig rt [] rco ws lr NCNil co)
+rClosedDataNotMatch sig rt rco d ts ws lr = rOpenDataNotMatch sig rt [] rco d ts ws lr NCNil
 
 {- | Rigid value type heads disjoint from primitive types.
 A newtype's declared head does not establish this property.
@@ -2706,6 +2858,18 @@ data NonPrimHead t where
     NPCoArrR :: NonPrimHead (TCoArrR a b c)
     NPExists :: NonPrimHead (TExists f k b)
 
+-- | A coercion-free representational equality preserves the primitive type tag.
+rOpenPrimEq ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TPrim p) (TPrim q) ->
+    p :~: q
+rOpenPrimEq sig rt g rco ws lr nc d = case rcoEnds sig g rco d of
+    Is2 (TPrim p) (TPrim q) -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt g rco ws lr nc d) of
+        NodeJoinRepSucc _ -> primitiveTagInj p q Refl
+
 -- | A closed representational equality preserves the primitive type tag.
 rClosedPrimEq ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
@@ -2713,9 +2877,7 @@ rClosedPrimEq ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TPrim p) (TPrim q) ->
     p :~: q
-rClosedPrimEq sig rt rco ws lr d = case rcoEnds sig [] rco d of
-    Is2 (TPrim p) (TPrim q) -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt [] rco ws lr NCNil d) of
-        NodeJoinRepSucc _ -> primitiveTagInj p q Refl
+rClosedPrimEq sig rt rco ws lr = rOpenPrimEq sig rt [] rco ws lr NCNil
 
 -- | Recover a concrete PrimTy from its erasure tag.
 primitiveAt :: Nat -> PrimTy
@@ -2759,9 +2921,34 @@ repAtTag BoxedUnliftedRep = Refl
 repTagInj :: foreach (p :: UnliftedRep) (q :: UnliftedRep) -> repTag p :~: repTag q -> p :~: q
 repTagInj p q Refl = case repAtTag p of Refl -> case repAtTag q of Refl -> Refl
 
-{- | A primitive type cannot have a closed representational equality to a
+{- | A primitive type cannot have a coercion-free representational equality to a
 function, quantifier, or existential.
 -}
+rOpenPrimNotHead ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TPrim p) t ->
+    NonPrimHead t ->
+    a
+rOpenPrimNotHead sig rt g rco ws lr nc d h = case rcoEnds sig g rco d of
+    Is2 (TPrim _) t -> case h of
+        NPMatchability -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt g rco ws lr nc d) of {}
+        NPArr -> case t of
+            TArr m a b -> case nodeJoinRepSucc sig rt [] (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b))) (completeR sig rt g rco ws lr nc d) of {}
+        NPAll -> case t of
+            TAll m k b -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)] (completeR sig rt g rco ws lr nc d) of {}
+        NPPi -> case t of
+            TPi vis a b -> case nodeJoinRepSucc sig rt [] (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b)) (completeR sig rt g rco ws lr nc d) of {}
+        NPCoArr -> case t of
+            TCoArr a b c -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy a), UNom (eraseTy b), UBind (eraseTy c)] (completeR sig rt g rco ws lr nc d) of {}
+        NPCoArrR -> case t of
+            TCoArrR a b c -> case nodeJoinRepSucc sig rt [] [eraseTy a, eraseTy b, UBind (eraseTy c)] (completeR sig rt g rco ws lr nc d) of {}
+        NPExists -> case t of
+            TExists _ k b -> case nodeJoinRepSucc sig rt [] [eraseKind k, UBind (eraseTy b)] (completeR sig rt g rco ws lr nc d) of {}
+
+-- | Closed specialization of 'rOpenPrimNotHead'.
 rClosedPrimNotHead ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
     WfSig sig ->
@@ -2769,21 +2956,20 @@ rClosedPrimNotHead ::
     RCoHas sig [] rco (TPrim p) t ->
     NonPrimHead t ->
     a
-rClosedPrimNotHead sig rt rco ws lr d h = case rcoEnds sig [] rco d of
-    Is2 (TPrim _) t -> case h of
-        NPMatchability -> case nodeJoinRepSucc sig rt [] [] (completeR sig rt [] rco ws lr NCNil d) of {}
-        NPArr -> case t of
-            TArr m a b -> case nodeJoinRepSucc sig rt [] (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b))) (completeR sig rt [] rco ws lr NCNil d) of {}
-        NPAll -> case t of
-            TAll m k b -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)] (completeR sig rt [] rco ws lr NCNil d) of {}
-        NPPi -> case t of
-            TPi vis a b -> case nodeJoinRepSucc sig rt [] (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b)) (completeR sig rt [] rco ws lr NCNil d) of {}
-        NPCoArr -> case t of
-            TCoArr a b c -> case nodeJoinRepSucc sig rt [] [UNom (eraseTy a), UNom (eraseTy b), UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil d) of {}
-        NPCoArrR -> case t of
-            TCoArrR a b c -> case nodeJoinRepSucc sig rt [] [eraseTy a, eraseTy b, UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil d) of {}
-        NPExists -> case t of
-            TExists _ k b -> case nodeJoinRepSucc sig rt [] [eraseKind k, UBind (eraseTy b)] (completeR sig rt [] rco ws lr NCNil d) of {}
+rClosedPrimNotHead sig rt rco ws lr = rOpenPrimNotHead sig rt [] rco ws lr NCNil
+
+-- | An algebraic datatype cannot be representationally equal to a primitive in a coercion-free context.
+rOpenDataNotPrim ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    Lookup sig d (MkDecl ks cs) ->
+    RCoHas sig g rco (tConApp d ts) (TPrim p) ->
+    a
+rOpenDataNotPrim sig rt g rco d ts ws lr nc l co = case rcoEnds sig g rco co of
+    Is2 _ (TPrim _) -> case eraseTConApp d ts of
+        Refl -> nodeJoinRepDataSucc sig rt d (eraseTys ts) [] l (completeR sig rt g rco ws lr nc co)
 
 -- | An algebraic datatype cannot be representationally equal to a primitive.
 rClosedDataNotPrim ::
@@ -2793,19 +2979,31 @@ rClosedDataNotPrim ::
     Lookup sig d (MkDecl ks cs) ->
     RCoHas sig [] rco (tConApp d ts) (TPrim p) ->
     a
-rClosedDataNotPrim sig rt rco d ts ws lr l co = case rcoEnds sig [] rco co of
-    Is2 _ (TPrim _) -> case eraseTConApp d ts of
-        Refl -> nodeJoinRepDataSucc sig rt d (eraseTys ts) [] l (completeR sig rt [] rco ws lr NCNil co)
+rClosedDataNotPrim sig rt rco d ts ws lr = rOpenDataNotPrim sig rt [] rco d ts ws lr NCNil
 
--- | An algebraic datatype is not representationally equal to an arrow type.
-rClosedDataNotArr ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
+-- | An algebraic datatype cannot be representationally equal to a variable-headed type application in a coercion-free context.
+rOpenDataNotVarApp ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (x :: Nat) (us :: List Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    NoCoer g ->
     Lookup sig d (MkDecl ks cs) ->
-    RCoHas sig [] rco (tConApp d ts) (TArr m1 a b) ->
+    RCoHas sig g rco (tConApp d ts) (applyTyArgs (TVar x) us) ->
     r
-rClosedDataNotArr sig rt rco d ts a b ws lr ld c = case rcoEnds sig [] rco c of
+rOpenDataNotVarApp sig rt g rco d ts x us ws lr nc ld c = case eraseTConApp d ts of
+    Refl -> case eraseApplyTyArgs (TVar x) us of
+        Refl -> nodeJoinRepDataNotVarApp sig rt d (eraseTys ts) x (eraseTys us) ld (completeR sig rt g rco ws lr nc c)
+
+-- | An algebraic datatype is not representationally equal to an arrow type in a coercion-free context.
+rOpenDataNotArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    Lookup sig d (MkDecl ks cs) ->
+    RCoHas sig g rco (tConApp d ts) (TArr m1 a b) ->
+    r
+rOpenDataNotArr sig rt g rco d ts a b ws lr nc ld c = case rcoEnds sig g rco c of
     Is2 _ (TArr m _ _) -> case eraseTConApp d ts of
         Refl ->
             nodeJoinRepDataSucc
@@ -2815,17 +3013,28 @@ rClosedDataNotArr sig rt rco d ts a b ws lr ld c = case rcoEnds sig [] rco c of
                 (eraseTys ts)
                 (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy b)))
                 ld
-                (completeR sig rt [] rco ws lr NCNil c)
+                (completeR sig rt g rco ws lr nc c)
 
--- | An algebraic datatype is not representationally equal to a universal type.
-rClosedDataNotAll ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (k :: Kind) (b :: Ty) ->
+-- | An algebraic datatype is not representationally equal to an arrow type.
+rClosedDataNotArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
     Lookup sig d (MkDecl ks cs) ->
-    RCoHas sig [] rco (tConApp d ts) (TAll m1 k b) ->
+    RCoHas sig [] rco (tConApp d ts) (TArr m1 a b) ->
     r
-rClosedDataNotAll sig rt rco d ts k b ws lr ld c = case rcoEnds sig [] rco c of
+rClosedDataNotArr sig rt rco d ts a b ws lr = rOpenDataNotArr sig rt [] rco d ts a b ws lr NCNil
+
+-- | An algebraic datatype is not representationally equal to a universal type in a coercion-free context.
+rOpenDataNotAll ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (k :: Kind) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    Lookup sig d (MkDecl ks cs) ->
+    RCoHas sig g rco (tConApp d ts) (TAll m1 k b) ->
+    r
+rOpenDataNotAll sig rt g rco d ts k b ws lr nc ld c = case rcoEnds sig g rco c of
     Is2 _ (TAll m _ _) -> case eraseTConApp d ts of
         Refl ->
             nodeJoinRepDataSucc
@@ -2835,7 +3044,37 @@ rClosedDataNotAll sig rt rco d ts k b ws lr ld c = case rcoEnds sig [] rco c of
                 (eraseTys ts)
                 [UNom (eraseTy m), eraseKind k, UBind (eraseTy b)]
                 ld
-                (completeR sig rt [] rco ws lr NCNil c)
+                (completeR sig rt g rco ws lr nc c)
+
+-- | An algebraic datatype is not representationally equal to a universal type.
+rClosedDataNotAll ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (k :: Kind) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    Lookup sig d (MkDecl ks cs) ->
+    RCoHas sig [] rco (tConApp d ts) (TAll m1 k b) ->
+    r
+rClosedDataNotAll sig rt rco d ts k b ws lr = rOpenDataNotAll sig rt [] rco d ts k b ws lr NCNil
+
+-- | An algebraic datatype is not representationally equal to an existential type in a coercion-free context.
+rOpenDataNotExists ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (k :: Kind) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    Lookup sig d (MkDecl ks cs) ->
+    RCoHas sig g rco (tConApp d ts) (TExists flag k b) ->
+    r
+rOpenDataNotExists sig rt g rco d ts k b ws lr nc ld c = case eraseTConApp d ts of
+    Refl ->
+        nodeJoinRepDataSucc
+            sig
+            rt
+            d
+            (eraseTys ts)
+            [eraseKind k, UBind (eraseTy b)]
+            ld
+            (completeR sig rt g rco ws lr nc c)
 
 -- | An algebraic datatype is not representationally equal to an existential type.
 rClosedDataNotExists ::
@@ -2845,26 +3084,18 @@ rClosedDataNotExists ::
     Lookup sig d (MkDecl ks cs) ->
     RCoHas sig [] rco (tConApp d ts) (TExists flag k b) ->
     r
-rClosedDataNotExists sig rt rco d ts k b ws lr ld c = case eraseTConApp d ts of
-    Refl ->
-        nodeJoinRepDataSucc
-            sig
-            rt
-            d
-            (eraseTys ts)
-            [eraseKind k, UBind (eraseTy b)]
-            ld
-            (completeR sig rt [] rco ws lr NCNil c)
+rClosedDataNotExists sig rt rco d ts k b ws lr = rOpenDataNotExists sig rt [] rco d ts k b ws lr NCNil
 
--- | An algebraic datatype is not representationally equal to a dependent function type.
-rClosedDataNotPi ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
+-- | An algebraic datatype is not representationally equal to a dependent function type in a coercion-free context.
+rOpenDataNotPi ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    NoCoer g ->
     Lookup sig d (MkDecl ks cs) ->
-    RCoHas sig [] rco (tConApp d ts) (TPi vis a b) ->
+    RCoHas sig g rco (tConApp d ts) (TPi vis a b) ->
     r
-rClosedDataNotPi sig rt rco d ts a b ws lr ld c = case rcoEnds sig [] rco c of
+rOpenDataNotPi sig rt g rco d ts a b ws lr nc ld c = case rcoEnds sig g rco c of
     Is2 _ (TPi vis _ _) -> case eraseTConApp d ts of
         Refl ->
             nodeJoinRepDataSucc
@@ -2874,7 +3105,37 @@ rClosedDataNotPi sig rt rco d ts a b ws lr ld c = case rcoEnds sig [] rco c of
                 (eraseTys ts)
                 (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b))
                 ld
-                (completeR sig rt [] rco ws lr NCNil c)
+                (completeR sig rt g rco ws lr nc c)
+
+-- | An algebraic datatype is not representationally equal to a dependent function type.
+rClosedDataNotPi ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (a :: Ty) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    Lookup sig d (MkDecl ks cs) ->
+    RCoHas sig [] rco (tConApp d ts) (TPi vis a b) ->
+    r
+rClosedDataNotPi sig rt rco d ts a b ws lr = rOpenDataNotPi sig rt [] rco d ts a b ws lr NCNil
+
+-- | An algebraic datatype is not representationally equal to a coercion arrow type in a coercion-free context.
+rOpenDataNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    Lookup sig d (MkDecl ks cs) ->
+    RCoHas sig g rco (tConApp d ts) (TCoArr t1 t2 b) ->
+    r
+rOpenDataNotCoArr sig rt g rco d ts t1 t2 b ws lr nc ld c = case eraseTConApp d ts of
+    Refl ->
+        nodeJoinRepDataSucc
+            sig
+            rt
+            d
+            (eraseTys ts)
+            [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)]
+            ld
+            (completeR sig rt g rco ws lr nc c)
 
 -- | An algebraic datatype is not representationally equal to a coercion arrow type.
 rClosedDataNotCoArr ::
@@ -2884,25 +3145,17 @@ rClosedDataNotCoArr ::
     Lookup sig d (MkDecl ks cs) ->
     RCoHas sig [] rco (tConApp d ts) (TCoArr t1 t2 b) ->
     r
-rClosedDataNotCoArr sig rt rco d ts t1 t2 b ws lr ld c = case eraseTConApp d ts of
-    Refl ->
-        nodeJoinRepDataSucc
-            sig
-            rt
-            d
-            (eraseTys ts)
-            [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b)]
-            ld
-            (completeR sig rt [] rco ws lr NCNil c)
+rClosedDataNotCoArr sig rt rco d ts t1 t2 b ws lr = rOpenDataNotCoArr sig rt [] rco d ts t1 t2 b ws lr NCNil
 
-rClosedDataNotCoArrR ::
-    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
+rOpenDataNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (d :: Nat) (ts :: List Ty) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
     WfSig sig ->
     LeastRoles sig rt ->
+    NoCoer g ->
     Lookup sig d (MkDecl ks cs) ->
-    RCoHas sig [] rco (tConApp d ts) (TCoArrR t1 t2 b) ->
+    RCoHas sig g rco (tConApp d ts) (TCoArrR t1 t2 b) ->
     r
-rClosedDataNotCoArrR sig rt rco d ts t1 t2 b ws lr ld c = case eraseTConApp d ts of
+rOpenDataNotCoArrR sig rt g rco d ts t1 t2 b ws lr nc ld c = case eraseTConApp d ts of
     Refl ->
         nodeJoinRepDataSucc
             sig
@@ -2911,7 +3164,28 @@ rClosedDataNotCoArrR sig rt rco d ts t1 t2 b ws lr ld c = case eraseTConApp d ts
             (eraseTys ts)
             [eraseTy t1, eraseTy t2, UBind (eraseTy b)]
             ld
-            (completeR sig rt [] rco ws lr NCNil c)
+            (completeR sig rt g rco ws lr nc c)
+
+rClosedDataNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (d :: Nat) (ts :: List Ty) (t1 :: Ty) (t2 :: Ty) (b :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    Lookup sig d (MkDecl ks cs) ->
+    RCoHas sig [] rco (tConApp d ts) (TCoArrR t1 t2 b) ->
+    r
+rClosedDataNotCoArrR sig rt rco d ts t1 t2 b ws lr = rOpenDataNotCoArrR sig rt [] rco d ts t1 t2 b ws lr NCNil
+
+-- | Coercion-free representational equality keeps an existential distinct from an ordinary arrow.
+rOpenExistsNotArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TExists flag k b) (TArr m1 a c) ->
+    r
+rOpenExistsNotArr sig rt g rco ws lr nc co = case rcoEnds sig g rco co of
+    Is2 (TExists _ k b) (TArr m a c) ->
+        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy c))) (completeR sig rt g rco ws lr nc co) of {}
 
 -- | Closed representational equality keeps an existential distinct from an ordinary arrow.
 rClosedExistsNotArr ::
@@ -2920,9 +3194,19 @@ rClosedExistsNotArr ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TExists flag k b) (TArr m1 a c) ->
     r
-rClosedExistsNotArr sig rt rco ws lr co = case rcoEnds sig [] rco co of
-    Is2 (TExists _ k b) (TArr m a c) ->
-        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] (funFields VisibleClass (eraseTy m) (eraseTy a) (shiftU Zero (eraseTy c))) (completeR sig rt [] rco ws lr NCNil co) of {}
+rClosedExistsNotArr sig rt rco ws lr = rOpenExistsNotArr sig rt [] rco ws lr NCNil
+
+-- | Coercion-free representational equality keeps an existential distinct from a dependent arrow.
+rOpenExistsNotPi ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TExists flag k b) (TPi vis a c) ->
+    r
+rOpenExistsNotPi sig rt g rco ws lr nc co = case rcoEnds sig g rco co of
+    Is2 (TExists _ k b) (TPi vis a c) ->
+        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy c)) (completeR sig rt g rco ws lr nc co) of {}
 
 -- | Closed representational equality keeps an existential distinct from a dependent arrow.
 rClosedExistsNotPi ::
@@ -2931,9 +3215,19 @@ rClosedExistsNotPi ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TExists flag k b) (TPi vis a c) ->
     r
-rClosedExistsNotPi sig rt rco ws lr co = case rcoEnds sig [] rco co of
-    Is2 (TExists _ k b) (TPi vis a c) ->
-        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy c)) (completeR sig rt [] rco ws lr NCNil co) of {}
+rClosedExistsNotPi sig rt rco ws lr = rOpenExistsNotPi sig rt [] rco ws lr NCNil
+
+-- | Coercion-free representational equality keeps an existential distinct from a universal type.
+rOpenExistsNotAll ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TExists flag k b) (TAll m1 k2 c) ->
+    r
+rOpenExistsNotAll sig rt g rco ws lr nc co = case rcoEnds sig g rco co of
+    Is2 (TExists _ k b) (TAll m k2 c) ->
+        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [UNom (eraseTy m), eraseKind k2, UBind (eraseTy c)] (completeR sig rt g rco ws lr nc co) of {}
 
 -- | Closed representational equality keeps an existential distinct from a universal type.
 rClosedExistsNotAll ::
@@ -2942,9 +3236,19 @@ rClosedExistsNotAll ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TExists flag k b) (TAll m1 k2 c) ->
     r
-rClosedExistsNotAll sig rt rco ws lr co = case rcoEnds sig [] rco co of
-    Is2 (TExists _ k b) (TAll m k2 c) ->
-        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [UNom (eraseTy m), eraseKind k2, UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil co) of {}
+rClosedExistsNotAll sig rt rco ws lr = rOpenExistsNotAll sig rt [] rco ws lr NCNil
+
+-- | Coercion-free representational equality keeps an existential distinct from a coercion arrow.
+rOpenExistsNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TExists flag k b) (TCoArr a1 a2 c) ->
+    r
+rOpenExistsNotCoArr sig rt g rco ws lr nc co = case rcoEnds sig g rco co of
+    Is2 (TExists _ k b) (TCoArr a1 a2 c) ->
+        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [UNom (eraseTy a1), UNom (eraseTy a2), UBind (eraseTy c)] (completeR sig rt g rco ws lr nc co) of {}
 
 -- | Closed representational equality keeps an existential distinct from a coercion arrow.
 rClosedExistsNotCoArr ::
@@ -2953,9 +3257,18 @@ rClosedExistsNotCoArr ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TExists flag k b) (TCoArr a1 a2 c) ->
     r
-rClosedExistsNotCoArr sig rt rco ws lr co = case rcoEnds sig [] rco co of
-    Is2 (TExists _ k b) (TCoArr a1 a2 c) ->
-        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [UNom (eraseTy a1), UNom (eraseTy a2), UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil co) of {}
+rClosedExistsNotCoArr sig rt rco ws lr = rOpenExistsNotCoArr sig rt [] rco ws lr NCNil
+
+rOpenExistsNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TExists flag k b) (TCoArrR a1 a2 c) ->
+    r
+rOpenExistsNotCoArrR sig rt g rco ws lr nc co = case rcoEnds sig g rco co of
+    Is2 (TExists _ k b) (TCoArrR a1 a2 c) ->
+        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [eraseTy a1, eraseTy a2, UBind (eraseTy c)] (completeR sig rt g rco ws lr nc co) of {}
 
 rClosedExistsNotCoArrR ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) ->
@@ -2963,9 +3276,24 @@ rClosedExistsNotCoArrR ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TExists flag k b) (TCoArrR a1 a2 c) ->
     r
-rClosedExistsNotCoArrR sig rt rco ws lr co = case rcoEnds sig [] rco co of
-    Is2 (TExists _ k b) (TCoArrR a1 a2 c) ->
-        case nodeJoinRepSucc sig rt [eraseKind k, UBind (eraseTy b)] [eraseTy a1, eraseTy a2, UBind (eraseTy c)] (completeR sig rt [] rco ws lr NCNil co) of {}
+rClosedExistsNotCoArrR sig rt rco ws lr = rOpenExistsNotCoArrR sig rt [] rco ws lr NCNil
+
+-- | An arrow type is not representationally equal to a universal type in a coercion-free context.
+rOpenArrNotAll ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (k :: Kind) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TArr m1 a b) (TAll m2 k c) ->
+    r
+rOpenArrNotAll sig rt g rco a b k c ws lr nc d = case rcoEnds sig g rco d of
+    Is2 (TArr m1 _ _) (TAll m2 _ _) ->
+        case nodeJoinRepSucc
+            sig
+            rt
+            (funFields VisibleClass (eraseTy m1) (eraseTy a) (shiftU Zero (eraseTy b)))
+            [UNom (eraseTy m2), eraseKind k, UBind (eraseTy c)]
+            (completeR sig rt g rco ws lr nc d) of
 
 -- | An arrow type is not representationally equal to a universal type.
 rClosedArrNotAll ::
@@ -2974,14 +3302,24 @@ rClosedArrNotAll ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TArr m1 a b) (TAll m2 k c) ->
     r
-rClosedArrNotAll sig rt rco a b k c ws lr d = case rcoEnds sig [] rco d of
-    Is2 (TArr m1 _ _) (TAll m2 _ _) ->
+rClosedArrNotAll sig rt rco a b k c ws lr = rOpenArrNotAll sig rt [] rco a b k c ws lr NCNil
+
+-- | An arrow type is not representationally equal to a coercion arrow type in a coercion-free context.
+rOpenArrNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TArr m1 a b) (TCoArr t1 t2 c) ->
+    r
+rOpenArrNotCoArr sig rt g rco a b t1 t2 c ws lr nc p = case rcoEnds sig g rco p of
+    Is2 (TArr m1 _ _) _ ->
         case nodeJoinRepSucc
             sig
             rt
             (funFields VisibleClass (eraseTy m1) (eraseTy a) (shiftU Zero (eraseTy b)))
-            [UNom (eraseTy m2), eraseKind k, UBind (eraseTy c)]
-            (completeR sig rt [] rco ws lr NCNil d) of
+            [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy c)]
+            (completeR sig rt g rco ws lr nc p) of
 
 -- | An arrow type is not representationally equal to a coercion arrow type.
 rClosedArrNotCoArr ::
@@ -2990,14 +3328,23 @@ rClosedArrNotCoArr ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TArr m1 a b) (TCoArr t1 t2 c) ->
     r
-rClosedArrNotCoArr sig rt rco a b t1 t2 c ws lr p = case rcoEnds sig [] rco p of
+rClosedArrNotCoArr sig rt rco a b t1 t2 c ws lr = rOpenArrNotCoArr sig rt [] rco a b t1 t2 c ws lr NCNil
+
+rOpenArrNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TArr m1 a b) (TCoArrR t1 t2 c) ->
+    r
+rOpenArrNotCoArrR sig rt g rco a b t1 t2 c ws lr nc p = case rcoEnds sig g rco p of
     Is2 (TArr m1 _ _) _ ->
         case nodeJoinRepSucc
             sig
             rt
             (funFields VisibleClass (eraseTy m1) (eraseTy a) (shiftU Zero (eraseTy b)))
-            [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy c)]
-            (completeR sig rt [] rco ws lr NCNil p) of
+            [eraseTy t1, eraseTy t2, UBind (eraseTy c)]
+            (completeR sig rt g rco ws lr nc p) of
 
 rClosedArrNotCoArrR ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
@@ -3005,14 +3352,24 @@ rClosedArrNotCoArrR ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TArr m1 a b) (TCoArrR t1 t2 c) ->
     r
-rClosedArrNotCoArrR sig rt rco a b t1 t2 c ws lr p = case rcoEnds sig [] rco p of
-    Is2 (TArr m1 _ _) _ ->
+rClosedArrNotCoArrR sig rt rco a b t1 t2 c ws lr = rOpenArrNotCoArrR sig rt [] rco a b t1 t2 c ws lr NCNil
+
+-- | A universal type is not representationally equal to a dependent function type in a coercion-free context.
+rOpenAllNotPi ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (k :: Kind) (b :: Ty) (a :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TAll m1 k b) (TPi vis a c) ->
+    r
+rOpenAllNotPi sig rt g rco k b a c ws lr nc p = case rcoEnds sig g rco p of
+    Is2 (TAll m1 _ _) (TPi vis _ _) ->
         case nodeJoinRepSucc
             sig
             rt
-            (funFields VisibleClass (eraseTy m1) (eraseTy a) (shiftU Zero (eraseTy b)))
-            [eraseTy t1, eraseTy t2, UBind (eraseTy c)]
-            (completeR sig rt [] rco ws lr NCNil p) of
+            [UNom (eraseTy m1), eraseKind k, UBind (eraseTy b)]
+            (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy c))
+            (completeR sig rt g rco ws lr nc p) of
 
 -- | A universal type is not representationally equal to a dependent function type.
 rClosedAllNotPi ::
@@ -3021,14 +3378,24 @@ rClosedAllNotPi ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TAll m1 k b) (TPi vis a c) ->
     r
-rClosedAllNotPi sig rt rco k b a c ws lr p = case rcoEnds sig [] rco p of
-    Is2 (TAll m1 _ _) (TPi vis _ _) ->
+rClosedAllNotPi sig rt rco k b a c ws lr = rOpenAllNotPi sig rt [] rco k b a c ws lr NCNil
+
+-- | A universal type is not representationally equal to a coercion arrow type in a coercion-free context.
+rOpenAllNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (k :: Kind) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TAll m1 k b) (TCoArr t1 t2 c) ->
+    r
+rOpenAllNotCoArr sig rt g rco k b t1 t2 c ws lr nc p = case rcoEnds sig g rco p of
+    Is2 (TAll m1 _ _) _ ->
         case nodeJoinRepSucc
             sig
             rt
             [UNom (eraseTy m1), eraseKind k, UBind (eraseTy b)]
-            (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy c))
-            (completeR sig rt [] rco ws lr NCNil p) of
+            [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy c)]
+            (completeR sig rt g rco ws lr nc p) of
 
 -- | A universal type is not representationally equal to a coercion arrow type.
 rClosedAllNotCoArr ::
@@ -3037,14 +3404,23 @@ rClosedAllNotCoArr ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TAll m1 k b) (TCoArr t1 t2 c) ->
     r
-rClosedAllNotCoArr sig rt rco k b t1 t2 c ws lr p = case rcoEnds sig [] rco p of
+rClosedAllNotCoArr sig rt rco k b t1 t2 c ws lr = rOpenAllNotCoArr sig rt [] rco k b t1 t2 c ws lr NCNil
+
+rOpenAllNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (k :: Kind) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TAll m1 k b) (TCoArrR t1 t2 c) ->
+    r
+rOpenAllNotCoArrR sig rt g rco k b t1 t2 c ws lr nc p = case rcoEnds sig g rco p of
     Is2 (TAll m1 _ _) _ ->
         case nodeJoinRepSucc
             sig
             rt
             [UNom (eraseTy m1), eraseKind k, UBind (eraseTy b)]
-            [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy c)]
-            (completeR sig rt [] rco ws lr NCNil p) of
+            [eraseTy t1, eraseTy t2, UBind (eraseTy c)]
+            (completeR sig rt g rco ws lr nc p) of
 
 rClosedAllNotCoArrR ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (k :: Kind) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
@@ -3052,14 +3428,23 @@ rClosedAllNotCoArrR ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TAll m1 k b) (TCoArrR t1 t2 c) ->
     r
-rClosedAllNotCoArrR sig rt rco k b t1 t2 c ws lr p = case rcoEnds sig [] rco p of
-    Is2 (TAll m1 _ _) _ ->
-        case nodeJoinRepSucc
-            sig
-            rt
-            [UNom (eraseTy m1), eraseKind k, UBind (eraseTy b)]
-            [eraseTy t1, eraseTy t2, UBind (eraseTy c)]
-            (completeR sig rt [] rco ws lr NCNil p) of
+rClosedAllNotCoArrR sig rt rco k b t1 t2 c ws lr = rOpenAllNotCoArrR sig rt [] rco k b t1 t2 c ws lr NCNil
+
+-- | A dependent function type is not representationally equal to a coercion arrow type in a coercion-free context.
+rOpenPiNotCoArr ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TPi vis a b) (TCoArr t1 t2 c) ->
+    r
+rOpenPiNotCoArr sig rt g rco a b t1 t2 c ws lr nc p = case rcoEnds sig g rco p of
+    Is2 (TPi vis _ _) _ -> case nodeJoinRepSucc
+        sig
+        rt
+        (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b))
+        [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy c)]
+        (completeR sig rt g rco ws lr nc p) of
 
 -- | A dependent function type is not representationally equal to a coercion arrow type.
 rClosedPiNotCoArr ::
@@ -3068,13 +3453,22 @@ rClosedPiNotCoArr ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TPi vis a b) (TCoArr t1 t2 c) ->
     r
-rClosedPiNotCoArr sig rt rco a b t1 t2 c ws lr p = case rcoEnds sig [] rco p of
+rClosedPiNotCoArr sig rt rco a b t1 t2 c ws lr = rOpenPiNotCoArr sig rt [] rco a b t1 t2 c ws lr NCNil
+
+rOpenPiNotCoArrR ::
+    foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
+    WfSig sig ->
+    LeastRoles sig rt ->
+    NoCoer g ->
+    RCoHas sig g rco (TPi vis a b) (TCoArrR t1 t2 c) ->
+    r
+rOpenPiNotCoArrR sig rt g rco a b t1 t2 c ws lr nc p = case rcoEnds sig g rco p of
     Is2 (TPi vis _ _) _ -> case nodeJoinRepSucc
         sig
         rt
         (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b))
-        [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy c)]
-        (completeR sig rt [] rco ws lr NCNil p) of
+        [eraseTy t1, eraseTy t2, UBind (eraseTy c)]
+        (completeR sig rt g rco ws lr nc p) of
 
 rClosedPiNotCoArrR ::
     foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) (a :: Ty) (b :: Ty) (t1 :: Ty) (t2 :: Ty) (c :: Ty) ->
@@ -3082,15 +3476,13 @@ rClosedPiNotCoArrR ::
     LeastRoles sig rt ->
     RCoHas sig [] rco (TPi vis a b) (TCoArrR t1 t2 c) ->
     r
-rClosedPiNotCoArrR sig rt rco a b t1 t2 c ws lr p = case rcoEnds sig [] rco p of
-    Is2 (TPi vis _ _) _ -> case nodeJoinRepSucc
-        sig
-        rt
-        (funFields (retClass vis) (UCon Zero (Succ Zero) []) (eraseTy a) (eraseTy b))
-        [eraseTy t1, eraseTy t2, UBind (eraseTy c)]
-        (completeR sig rt [] rco ws lr NCNil p) of
+rClosedPiNotCoArrR sig rt rco a b t1 t2 c ws lr = rOpenPiNotCoArrR sig rt [] rco a b t1 t2 c ws lr NCNil
+
+-- | The two equality roles have distinct rigid constraint-arrow heads in a coercion-free context.
+rOpenCoArrRoles :: foreach (sig :: Sig) (rt :: RoleTable) (g :: List Entry) (rco :: RCo) -> WfSig sig -> LeastRoles sig rt -> NoCoer g -> RCoHas sig g rco (TCoArr a b c) (TCoArrR x y z) -> r
+rOpenCoArrRoles sig rt g rco ws lr nc proof = case rcoEnds sig g rco proof of
+    Is2 (TCoArr a b c) (TCoArrR x y z) -> case nodeJoinRepSucc sig rt [UNom (eraseTy a), UNom (eraseTy b), UBind (eraseTy c)] [eraseTy x, eraseTy y, UBind (eraseTy z)] (completeR sig rt g rco ws lr nc proof) of {}
 
 -- | The two equality roles have distinct rigid constraint-arrow heads.
 rClosedCoArrRoles :: foreach (sig :: Sig) (rt :: RoleTable) (rco :: RCo) -> WfSig sig -> LeastRoles sig rt -> RCoHas sig [] rco (TCoArr a b c) (TCoArrR x y z) -> r
-rClosedCoArrRoles sig rt rco ws lr proof = case rcoEnds sig [] rco proof of
-    Is2 (TCoArr a b c) (TCoArrR x y z) -> case nodeJoinRepSucc sig rt [UNom (eraseTy a), UNom (eraseTy b), UBind (eraseTy c)] [eraseTy x, eraseTy y, UBind (eraseTy z)] (completeR sig rt [] rco ws lr NCNil proof) of {}
+rClosedCoArrRoles sig rt rco ws lr = rOpenCoArrRoles sig rt [] rco ws lr NCNil

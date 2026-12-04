@@ -20,6 +20,18 @@ module DHCore.Dep.ScopedSelector.Focus (
     runtimeAt (..),
     runtimeStep,
     initialRuntime,
+    FieldTyped (..),
+    fieldTyping,
+    eraseFieldCtx (..),
+    eraseCtx (..),
+    eraseFillField,
+    eraseFill,
+    preserveStepsOpen,
+    LiftedStep (..),
+    liftStepsOpen,
+    FromActive (..),
+    fromActiveContext,
+    observedSteps,
     FocusCursor (..),
     EnteredFocus (..),
     fromActive,
@@ -35,15 +47,17 @@ module DHCore.Dep.ScopedSelector.Focus (
 
 import DHCore.Arith (LE (..), ltLeTrans)
 import DHCore.Dep.Complete (NonPrimHead (..), rClosedPrimNotHead)
+import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.Erase (eraseE (..))
 import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Par (ParNom (..), stepParNom)
-import DHCore.Dep.Preserve (preserve)
+import DHCore.Dep.Preserve (preserve, preserveOpen)
 import DHCore.Dep.Preserve.Open (openVisible)
 import DHCore.Dep.Preserve.Package (pushedPackageTyping)
 import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.ScopedSelector.Occurrence (Active (..), Edge (..), Field (..))
+import DHCore.Dep.ScopedSelector.OpenReflect (OpenStrippedLit (..), stripLitCastsOpen)
 import DHCore.Dep.Sig (Is (..), lookupVal, slotOrder (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
@@ -710,6 +724,18 @@ sameSiblings p w s (CaseR _ q _ _ _) r0 h eq = case eq of Refl -> case sameSibli
 sameSiblings p w s (ConField _ _ _ _ _ _ fp q) r0 h eq = case eq of
     Refl -> case sameFieldSiblings p w s fp q r0 h Refl of Refl -> Refl
 
+-- | Preservation across a multi-step typed trace in any coercion-free context.
+preserveStepsOpen ::
+    foreach (sig :: Sig) (g :: List Entry) (a :: Expr) (b :: Expr) ->
+    WfSig sig ->
+    NoCoer g ->
+    HasType sig g a r ->
+    StepsTo sig a b ->
+    HasType sig g b r
+preserveStepsOpen _ _ _ _ _ _ da StarRefl = da
+preserveStepsOpen sig g a b ws nc da (StarStep st rest) = case stepTarget sig a st of
+    Is mid -> preserveStepsOpen sig g mid b ws nc (preserveOpen sig g ws nc a da st) rest
+
 -- | Preservation across a multi-step typed trace.
 preserveSteps ::
     foreach (sig :: Sig) (a :: Expr) (b :: Expr) ->
@@ -717,9 +743,7 @@ preserveSteps ::
     HasType sig [] a r ->
     StepsTo sig a b ->
     HasType sig [] b r
-preserveSteps _ _ _ _ da StarRefl = da
-preserveSteps sig a b ws da (StarStep st rest) = case stepTarget sig a st of
-    Is mid -> preserveSteps sig mid b ws (preserve sig ws a da st) rest
+preserveSteps sig a b ws = preserveStepsOpen sig [] a b ws NCNil
 
 -- | Convert a multi-step typed trace into parallel nominal steps.
 stepsParNom ::
@@ -856,25 +880,26 @@ liftConPastErased ::
 liftConPastErased _ StarRefl = StarRefl
 liftConPastErased tag (StarStep (SConField fs) more) = StarStep (SConField (FieldPastErased tag fs)) (liftConPastErased tag more)
 
--- | Strip silent casts from every 'FAfterPrim' field preceding the active slot.
-stripFieldPrefix ::
-    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ts :: List Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (fp :: FieldPath) (e0 :: Expr) ->
+-- | Strip silent casts from every 'FAfterPrim' field preceding the active slot in any coercion-free context.
+stripFieldPrefixOpen ::
+    foreach (sig :: Sig) (g :: List Entry) (d :: Nat) (j :: Nat) (ts :: List Ty) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (fp :: FieldPath) (e0 :: Expr) ->
     WfSig sig ->
+    NoCoer g ->
     FieldReady (slotOrder slots) fp ->
-    SlotsOk sig [] slots xs kos (fillField fp e0) env ->
+    SlotsOk sig g slots xs kos (fillField fp e0) env ->
     BarePrefix sig d j ts (slotOrder slots) xs kos fp e0
-stripFieldPrefix _ _ _ _ [] _ _ _ _ _ fr _ = case fr of {}
-stripFieldPrefix sig d j ts (slot : slots) xs kos fp e0 ws fr ok = case slot of
+stripFieldPrefixOpen _ _ _ _ _ [] _ _ _ _ _ _ fr _ = case fr of {}
+stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case slot of
     SPrimField _ -> case fp of
         FHere rest -> case fr of
             FRHere -> BarePrefix (Is (FHere rest)) FBHere StarRefl (\_ -> Refl)
         FAfterPrim x restFp -> case fr of
             FRAfterPrim eq restFr -> case ok of
                 SlotsPrim dx srest -> case litVal x eq of
-                    Is l -> case stripLitCasts sig x ws dx eq of
-                        StrippedLit reds ->
+                    Is l -> case stripLitCastsOpen sig g x ws nc dx eq of
+                        OpenStrippedLit reds ->
                             let headSteps = liftHeadPrim sig d j ts (slotOrder slots) xs kos x (ELit l) (fillField restFp e0) reds
-                             in case stripFieldPrefix sig d j ts slots xs kos restFp e0 ws restFr srest of
+                             in case stripFieldPrefixOpen sig g d j ts slots xs kos restFp e0 ws nc restFr srest of
                                     BarePrefix (Is fp') fb' tailSteps eqTail ->
                                         let allSteps = starTrans headSteps (liftConPastPrim tailSteps)
                                          in case eq of
@@ -889,7 +914,7 @@ stripFieldPrefix sig d j ts (slot : slots) xs kos fp e0 ws fr ok = case slot of
     SField _ -> case fp of
         FAfterLazy x restFp -> case fr of
             FRAfterLazy tag restFr -> case ok of
-                SlotsField _ srest -> case stripFieldPrefix sig d j ts slots xs kos restFp e0 ws restFr srest of
+                SlotsField _ srest -> case stripFieldPrefixOpen sig g d j ts slots xs kos restFp e0 ws nc restFr srest of
                     BarePrefix (Is fp') fb' tailSteps eqTail ->
                         BarePrefix
                             (Is (FAfterLazy x fp'))
@@ -902,7 +927,7 @@ stripFieldPrefix sig d j ts (slot : slots) xs kos fp e0 ws fr ok = case slot of
     SRField _ -> case fp of
         FAfterLazy x restFp -> case fr of
             FRAfterLazy tag restFr -> case ok of
-                SlotsFieldR _ srest -> case stripFieldPrefix sig d j ts slots xs kos restFp e0 ws restFr srest of
+                SlotsFieldR _ srest -> case stripFieldPrefixOpen sig g d j ts slots xs kos restFp e0 ws nc restFr srest of
                     BarePrefix (Is fp') fb' tailSteps eqTail ->
                         BarePrefix
                             (Is (FAfterLazy x fp'))
@@ -917,7 +942,7 @@ stripFieldPrefix sig d j ts (slot : slots) xs kos fp e0 ws fr ok = case slot of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
                     SlotsEx _ srest -> case xs of
-                        _ : xs' -> case stripFieldPrefix sig d j ts slots xs' kos restFp e0 ws restFr srest of
+                        _ : xs' -> case stripFieldPrefixOpen sig g d j ts slots xs' kos restFp e0 ws nc restFr srest of
                             BarePrefix (Is fp') fb' tailSteps eqTail ->
                                 BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
@@ -927,7 +952,7 @@ stripFieldPrefix sig d j ts (slot : slots) xs kos fp e0 ws fr ok = case slot of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
                     SlotsEx _ srest -> case xs of
-                        _ : xs' -> case stripFieldPrefix sig d j ts slots xs' kos restFp e0 ws restFr srest of
+                        _ : xs' -> case stripFieldPrefixOpen sig g d j ts slots xs' kos restFp e0 ws nc restFr srest of
                             BarePrefix (Is fp') fb' tailSteps eqTail ->
                                 BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTy l
@@ -937,7 +962,7 @@ stripFieldPrefix sig d j ts (slot : slots) xs kos fp e0 ws fr ok = case slot of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
                     SlotsEx _ srest -> case xs of
-                        _ : xs' -> case stripFieldPrefix sig d j ts slots xs' kos restFp e0 ws restFr srest of
+                        _ : xs' -> case stripFieldPrefixOpen sig g d j ts slots xs' kos restFp e0 ws nc restFr srest of
                             BarePrefix (Is fp') fb' tailSteps eqTail ->
                                 BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyK l
@@ -947,7 +972,7 @@ stripFieldPrefix sig d j ts (slot : slots) xs kos fp e0 ws fr ok = case slot of
             FAfterErased restFp -> case fr of
                 FRAfterErased tag restFr -> case ok of
                     SlotsEx _ srest -> case xs of
-                        _ : xs' -> case stripFieldPrefix sig d j ts slots xs' kos restFp e0 ws restFr srest of
+                        _ : xs' -> case stripFieldPrefixOpen sig g d j ts slots xs' kos restFp e0 ws nc restFr srest of
                             BarePrefix (Is fp') fb' tailSteps eqTail ->
                                 BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
             FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseTyArr l
@@ -957,7 +982,7 @@ stripFieldPrefix sig d j ts (slot : slots) xs kos fp e0 ws fr ok = case slot of
         FAfterErased restFp -> case fr of
             FRAfterErased tag restFr -> case ok of
                 SlotsEq _ srest -> case kos of
-                    _ : kos' -> case stripFieldPrefix sig d j ts slots xs kos' restFp e0 ws restFr srest of
+                    _ : kos' -> case stripFieldPrefixOpen sig g d j ts slots xs kos' restFp e0 ws nc restFr srest of
                         BarePrefix (Is fp') fb' tailSteps eqTail ->
                             BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
         FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseCo l
@@ -967,7 +992,7 @@ stripFieldPrefix sig d j ts (slot : slots) xs kos fp e0 ws fr ok = case slot of
         FAfterErased restFp -> case fr of
             FRAfterErased tag restFr -> case ok of
                 SlotsEqR _ srest -> case kos of
-                    _ : kos' -> case stripFieldPrefix sig d j ts slots xs kos' restFp e0 ws restFr srest of
+                    _ : kos' -> case stripFieldPrefixOpen sig g d j ts slots xs kos' restFp e0 ws nc restFr srest of
                         BarePrefix (Is fp') fb' tailSteps eqTail ->
                             BarePrefix (Is (FAfterErased fp')) (FBAfterErased tag fb') (liftConPastErased tag tailSteps) eqTail
         FAfterLazy _ _ -> case fr of FRAfterLazy l _ -> disjointFields EraseCo l
@@ -1059,63 +1084,64 @@ liftWrapSteps :: foreach (w :: Wrap) -> StepsTo sig a b -> StepsTo sig (applyWra
 liftWrapSteps _ StarRefl = StarRefl
 liftWrapSteps w (StarStep st rest) = StarStep (stepWrap w st) (liftWrapSteps w rest)
 
--- | Lift a single focus step through any closed 'Context', stripping preceding strict-field casts if needed.
-liftSingleStep ::
-    foreach (sig :: Sig) (q :: Context) (e :: Expr) (e' :: Expr) ->
+-- | Lift a single focus step through any 'Context' in a coercion-free context, stripping preceding strict-field casts if needed.
+liftSingleStepOpen ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Context) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
+    NoCoer g ->
     CtxReady q ->
-    HasType sig [] (fill q e) r ->
+    HasType sig g (fill q e) r ->
     Step sig e e' ->
     LiftedStep sig q e e'
-liftSingleStep _ Hole _ _ _ CRHole _ st = LiftedStep (Is Hole) CRHole (StarStep st StarRefl) (\_ -> Refl)
-liftSingleStep sig (Fun q arg) e e' ws (CRFun rq) d st = case d of
-    TyApp df _ -> case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen _ _ Hole _ _ _ _ CRHole _ st = LiftedStep (Is Hole) CRHole (StarStep st StarRefl) (\_ -> Refl)
+liftSingleStepOpen sig g (Fun q arg) e e' ws nc (CRFun rq) d st = case d of
+    TyApp df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Fun q' arg)) (CRFun rq') (liftWrapSteps (WFun arg) ss) (\h -> case eq h of Refl -> Refl)
-    TyAppR df _ -> case liftSingleStep sig q e e' ws rq df st of
+    TyAppR df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Fun q' arg)) (CRFun rq') (liftWrapSteps (WFun arg) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (CtxTApp q t) e e' ws (CRTApp rq) (TyTApp df _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (CtxTApp q t) e e' ws nc (CRTApp rq) (TyTApp df _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CtxTApp q' t)) (CRTApp rq') (liftWrapSteps (WTApp t) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (CtxCoApp q co) e e' ws (CRCoApp rq) (TyCoApp df _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (CtxCoApp q co) e e' ws nc (CRCoApp rq) (TyCoApp df _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CtxCoApp q' co)) (CRCoApp rq') (liftWrapSteps (WCoApp co) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (CtxCoAppR q rco) e e' ws (CRCoAppR rq) (TyCoAppR df _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (CtxCoAppR q rco) e e' ws nc (CRCoAppR rq) (TyCoAppR df _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CtxCoAppR q' rco)) (CRCoAppR rq') (liftWrapSteps (WCoAppR rco) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (Cast q co) e e' ws (CRCast rq) d st = case d of
-    TyCast df _ _ -> case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (Cast q co) e e' ws nc (CRCast rq) d st = case d of
+    TyCast df _ _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Cast q' co)) (CRCast rq') (liftWrapSteps (WCast co) ss) eq
-    TyCastPrim df _ -> case liftSingleStep sig q e e' ws rq df st of
+    TyCastPrim df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Cast q' co)) (CRCast rq') (liftWrapSteps (WCast co) ss) eq
-liftSingleStep sig (CastR q rco) e e' ws (CRCastR rq) d st = case d of
-    TyCastR df _ _ -> case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (CastR q rco) e e' ws nc (CRCastR rq) d st = case d of
+    TyCastR df _ _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CastR q' rco)) (CRCastR rq') (liftWrapSteps (WCastR rco) ss) eq
-    TyCastRPrim df _ -> case liftSingleStep sig q e e' ws rq df st of
+    TyCastRPrim df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
         LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CastR q' rco)) (CRCastR rq') (liftWrapSteps (WCastR rco) ss) eq
-liftSingleStep sig (Pack s w q) e e' ws (CRPack rq) (TyPack _ _ df) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (Pack s w q) e e' ws nc (CRPack rq) (TyPack _ _ df) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Pack s w q')) (CRPack rq') (liftWrapSteps (WPack s w) ss) eq
-liftSingleStep sig (PrivateField s orig q) e e' ws (CRPrivateField rq) (TyPrivateField _ _ _ df _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (PrivateField s orig q) e e' ws nc (CRPrivateField rq) (TyPrivateField _ _ _ df _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (PrivateField s orig q')) (CRPrivateField rq') (liftWrapSteps (WPrivateField s orig) ss) eq
-liftSingleStep sig (ObservedField s q end) e e' ws (CRObservedField rq) (TyObservedField _ df _ _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (ObservedField s q end) e e' ws nc (CRObservedField rq) (TyObservedField _ df _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (ObservedField s q' end)) (CRObservedField rq') (liftWrapSteps (WObservedField s end) ss) eq
-liftSingleStep sig (ObservedCase s orig q r arms) e e' ws (CRObservedCase rq) (TyObservedCase _ _ _ _ df _ _ _ _ _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (ObservedCase s orig q r arms) e e' ws nc (CRObservedCase rq) (TyObservedCase _ _ _ _ df _ _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (ObservedCase s orig q' r arms)) (CRObservedCase rq') (liftWrapSteps (WObservedCase s orig r arms) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (UnpackNested s q r arms) e e' ws (CRUnpackNested rq) (TyUnpackNested _ _ _ df _ _ _ _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (UnpackNested s q r arms) e e' ws nc (CRUnpackNested rq) (TyUnpackNested _ _ _ df _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (UnpackNested s q' r arms)) (CRUnpackNested rq') (liftWrapSteps (WUnpackNested s r arms) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (UnpackCase s q r arms) e e' ws (CRUnpackCase rq) (TyUnpackCase _ _ _ df _ _ _ _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (UnpackCase s q r arms) e e' ws nc (CRUnpackCase rq) (TyUnpackCase _ _ _ df _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (UnpackCase s q' r arms)) (CRUnpackCase rq') (liftWrapSteps (WUnpackCase s r arms) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (Match q r m u) e e' ws (CRMatch rq) (TyCaseMatch df _ _ _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (Match q r m u) e e' ws nc (CRMatch rq) (TyCaseMatch df _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Match q' r m u)) (CRMatch rq') (liftWrapSteps (WMatch r m u) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (CaseLit q r ks arms def) e e' ws (CRCaseLit rq) (TyCaseLit df _ _ _ _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (CaseLit q r ks arms def) e e' ws nc (CRCaseLit rq) (TyCaseLit df _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CaseLit q' r ks arms def)) (CRCaseLit rq') (liftWrapSteps (WCaseLit r ks arms def) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (Case q r arms) e e' ws (CRCase rq) (TyCase df _ _ _ _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (Case q r arms) e e' ws nc (CRCase rq) (TyCase df _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Case q' r arms)) (CRCase rq') (liftWrapSteps (WCase r arms) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (CaseR i q co r arms) e e' ws (CRCaseR rq) (TyCaseR df _ _ _ _ _ _) st = case liftSingleStep sig q e e' ws rq df st of
+liftSingleStepOpen sig g (CaseR i q co r arms) e e' ws nc (CRCaseR rq) (TyCaseR df _ _ _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> case liftCaseRSteps sig i (fill q e) (fill q' e') co r arms ss of
         CaseRSteps (Is co') css -> LiftedStep (Is (CaseR i q' co' r arms)) (CRCaseR rq') css (\h -> case eq h of Refl -> Refl)
-liftSingleStep sig (ConField d j ts _ xs kos fp q) e e' ws (CRConField fr rq) (TyCon ld lc _ ok) st =
+liftSingleStepOpen sig g (ConField d j ts _ xs kos fp q) e e' ws nc (CRConField fr rq) (TyCon ld lc _ ok) st =
     case lookupVal sig ld of
         Is (MkDecl _ cs) -> case lookupVal cs lc of
             Is (MkCon slots) -> case fieldTyping sig slots fp (fill q e) fr ok of
-                FieldTyped dq -> case stripFieldPrefix sig d j ts slots xs kos fp (fill q e) ws fr ok of
-                    BarePrefix (Is fp') fb' preSteps eqPre -> case liftSingleStep sig q e e' ws rq dq st of
+                FieldTyped dq -> case stripFieldPrefixOpen sig g d j ts slots xs kos fp (fill q e) ws nc fr ok of
+                    BarePrefix (Is fp') fb' preSteps eqPre -> case liftSingleStepOpen sig g q e e' ws nc rq dq st of
                         LiftedStep (Is q') rq' subSteps eqSub ->
                             let focusSteps = liftBareSteps d j ts (slotOrder slots) xs kos fp' fb' subSteps
                              in LiftedStep
@@ -1150,6 +1176,24 @@ liftBareSteps _ _ _ _ _ _ _ _ StarRefl = StarRefl
 liftBareSteps d j ts ord xs kos fp fb (StarStep st rest) =
     StarStep (SConField (bareFieldStep fb st)) (liftBareSteps d j ts ord xs kos fp fb rest)
 
+-- | Lift an entire 'StepsTo' trace through any 'Context' in a coercion-free context.
+liftStepsOpen ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Context) (e :: Expr) (e' :: Expr) ->
+    WfSig sig ->
+    NoCoer g ->
+    CtxReady q ->
+    HasType sig g (fill q e) r ->
+    StepsTo sig e e' ->
+    LiftedStep sig q e e'
+liftStepsOpen _ _ q _ _ _ _ rq _ StarRefl = LiftedStep (Is q) rq StarRefl (\_ -> Refl)
+liftStepsOpen sig g q e e' ws nc rq d (StarStep st rest) = case stepTarget sig e st of
+    Is mid -> case liftSingleStepOpen sig g q e mid ws nc rq d st of
+        LiftedStep (Is q1) rq1 ss1 eq1 ->
+            let d1 = preserveStepsOpen sig g (fill q e) (fill q1 mid) ws nc d ss1
+             in case liftStepsOpen sig g q1 mid e' ws nc rq1 d1 rest of
+                    LiftedStep (Is q2) rq2 ss2 eq2 ->
+                        LiftedStep (Is q2) rq2 (starTrans ss1 ss2) (\h -> case eq1 h of Refl -> eq2 h)
+
 -- | Lift an entire 'StepsTo' trace through any closed 'Context'.
 liftSteps ::
     foreach (sig :: Sig) (q :: Context) (e :: Expr) (e' :: Expr) ->
@@ -1158,14 +1202,7 @@ liftSteps ::
     HasType sig [] (fill q e) r ->
     StepsTo sig e e' ->
     LiftedStep sig q e e'
-liftSteps _ q _ _ _ rq _ StarRefl = LiftedStep (Is q) rq StarRefl (\_ -> Refl)
-liftSteps sig q e e' ws rq d (StarStep st rest) = case stepTarget sig e st of
-    Is mid -> case liftSingleStep sig q e mid ws rq d st of
-        LiftedStep (Is q1) rq1 ss1 eq1 ->
-            let d1 = preserveSteps sig (fill q e) (fill q1 mid) ws d ss1
-             in case liftSteps sig q1 mid e' ws rq1 d1 rest of
-                    LiftedStep (Is q2) rq2 ss2 eq2 ->
-                        LiftedStep (Is q2) rq2 (starTrans ss1 ss2) (\h -> case eq1 h of Refl -> eq2 h)
+liftSteps sig q e e' ws = liftStepsOpen sig [] q e e' ws NCNil
 
 -- | Convert an 'Occurrence.Field' into a first-order 'FieldPath' and 'FieldReady'.
 data FromField ord es e where

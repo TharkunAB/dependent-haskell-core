@@ -101,6 +101,7 @@ module DHCore.Dep.Par (
     tyAppNotConNom (..),
     conAppNotNodeSuccNom (..),
     conAppNotConNom (..),
+    conAppNotVarAppNom (..),
     stepParNom (..),
 
     -- * Representational parallel reduction
@@ -146,6 +147,7 @@ module DHCore.Dep.Par (
     NodeJoinRepData (..),
     nodeJoinRepData (..),
     nodeJoinRepDataSucc (..),
+    nodeJoinRepDataNotVarApp (..),
     bindJoinRep (..),
     nomJoinFromRep (..),
 ) where
@@ -1688,6 +1690,30 @@ conAppNotNodeSuccNom d1 as bs (Rew.MkJoin x y) = case fromApplyTyNom @(UNode Zer
         FromNodeNom ANil2 -> case fromNodeNom bs y of
             FromNodeNom _ -> case starArgsNomTarget as sa1 of
                 Is us1 -> absurdSpine (uConSpineConApp d1 us1)
+
+-- | A variable-headed curried type application has no datatype spine.
+uConSpineApplyVar :: foreach (x :: Nat) (as :: List U) -> uConSpine (applyTyU (UVar x) as) :~: NoUConSpine
+uConSpineApplyVar x as = case uConSpineAccApply (UVar x) as [] of
+    Refl -> Refl
+
+-- | Nominal parallel steps from a variable stay at that variable.
+fromVarNom :: ParNomStar sig (UVar x) u -> u :~: UVar x
+fromVarNom StarRefl = Refl
+fromVarNom (StarStep PNVar rest) = fromVarNom rest
+
+-- | A curried type-constructor application cannot join a variable-headed type application under 'ParNom'.
+conAppNotVarAppNom ::
+    foreach (d :: Nat) (as :: List U) (x :: Nat) (bs :: List U) ->
+    JoinNom sig (uConApp d as) (applyTyU (UVar x) bs) ->
+    r
+conAppNotVarAppNom d as x bs (Rew.MkJoin p1 p2) = case fromApplyTyNom @(UNode Zero d []) as p1 of
+    FromApplyTyNom sf1 sa1 -> case fromNodeNom [] sf1 of
+        FromNodeNom ANil2 -> case starArgsNomTarget as sa1 of
+            Is us1 -> case fromApplyTyNom @(UVar x) bs p2 of
+                FromApplyTyNom sf2 sa2 -> case fromVarNom sf2 of
+                    Refl -> case starArgsNomTarget bs sa2 of
+                        Is us2 -> case uConSpineApplyVar x us2 of
+                            Refl -> absurdSpine (uConSpineConApp d us1)
 
 -- | A curried type-constructor application cannot join a value constructor under 'ParNom'.
 conAppNotConNom ::
@@ -4286,6 +4312,56 @@ nodeJoinRepDataSucc sig rt d1 as bs l1 (Rew.MkJoin x y) = case fromNodeRepData s
         FromNodeRepSucc _ -> absurdSpine (uConSpineConApp d1 us1)
     FromNodeRepDataOver (Is us1) _ _ -> case fromNodeRepSucc sig rt bs y of
         FromNodeRepSucc _ -> absurdSpine (uConSpineConApp d1 us1)
+
+-- | Steps from a variable-headed curried type application keep the variable head under 'ParRep'.
+data FromApplyVarRep (sig :: Sig) (rt :: RoleTable) (x :: Nat) (u :: U) where
+    FromApplyVarRep :: Is bs -> FromApplyVarRep sig rt x (applyTyU (UVar x) bs)
+
+-- | One 'ParRep' step from a variable-headed type application keeps the variable head.
+parRepApplyVarStep ::
+    foreach (sig :: Sig) (rt :: RoleTable) (x :: Nat) (bs :: List U) ->
+    ParRep sig rt (applyTyU (UVar x) bs) u ->
+    FromApplyVarRep sig rt x u
+parRepApplyVarStep sig rt x bs p = case viewSnocU bs of
+    VSNil -> case p of
+        PRVar -> FromApplyVarRep (Is [])
+        PRCon eq _ -> case eq of {}
+        PRNew eq _ _ _ -> case eq of {}
+        PRHead eh _ -> case eh of {}
+    VSSnoc (Is bs0) (Is b) Refl -> case applyTyUAppend (UVar x) bs0 [b] of
+        Refl -> case p of
+            PRCon eq _ -> case uConSpineApplyVar x (appendUs bs0 [b]) of
+                Refl -> case eq of {}
+            PRNew eq _ _ _ -> case uConSpineApplyVar x (appendUs bs0 [b]) of
+                Refl -> case eq of {}
+            PRApp pf pa -> case parRepApplyVarStep sig rt x bs0 pf of
+                FromApplyVarRep (Is bs0') -> case parNomTarget b pa of
+                    Is b' -> case applyTyUAppend (UVar x) bs0' [b'] of
+                        Refl -> FromApplyVarRep (Is (appendUs bs0' [b']))
+            PRHead eh _ -> case eh of {}
+
+-- | Multi-step 'ParRep' reduction from a variable-headed type application keeps the variable head.
+fromApplyVarRep ::
+    foreach (sig :: Sig) (rt :: RoleTable) (x :: Nat) (bs :: List U) ->
+    ParRepStar sig rt (applyTyU (UVar x) bs) u ->
+    FromApplyVarRep sig rt x u
+fromApplyVarRep _ _ _ bs StarRefl = FromApplyVarRep (Is bs)
+fromApplyVarRep sig rt x bs (StarStep p rest) = case parRepApplyVarStep sig rt x bs p of
+    FromApplyVarRep (Is bs') -> fromApplyVarRep sig rt x bs' rest
+
+-- | An algebraic datatype former cannot join a variable-headed type application under 'ParRep'.
+nodeJoinRepDataNotVarApp ::
+    foreach (sig :: Sig) (rt :: RoleTable) (d :: Nat) (as :: List U) (x :: Nat) (bs :: List U) ->
+    Lookup sig d (MkDecl ks cs) ->
+    JoinRep sig rt (uConApp d as) (applyTyU (UVar x) bs) ->
+    r
+nodeJoinRepDataNotVarApp sig rt d as x bs ld (Rew.MkJoin p1 p2) = case fromNodeRepData sig rt d as ld p1 of
+    FromNodeRepData (Is us1) _ -> case fromApplyVarRep sig rt x bs p2 of
+        FromApplyVarRep (Is us2) -> case uConSpineApplyVar x us2 of
+            Refl -> absurdSpine (uConSpineConApp d us1)
+    FromNodeRepDataOver (Is us1) _ _ -> case fromApplyVarRep sig rt x bs p2 of
+        FromApplyVarRep (Is us2) -> case uConSpineApplyVar x us2 of
+            Refl -> absurdSpine (uConSpineConApp d us1)
 
 -- | Steps from a binder keep the binder under 'ParRep'.
 data FromBindRep (sig :: Sig) (rt :: RoleTable) (a :: U) (u :: U) where
