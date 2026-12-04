@@ -31,8 +31,8 @@ main = do
         fail "missing primitive field in the imported constructor telescope"
     case find ((== "unboxInt") . bindingName) (importedBindings translated) of
         Just binding -> case bindingExpr binding of
-            Right (ELam source (ELet alias (EVar 0) (ECase (EVar 0) (TPrim PInt) [ELam domain (EApp (EVar 0) (EMatch Matchable))])))
-                | source == alias && domain == TArr unmatchableTy TMatchability (TPrim PInt) -> pure ()
+            Right (ELam _ (ECase (EVar 0) (TPrim PInt) [ELam domain (EApp (EVar 0) (EMatch Matchable))]))
+                | domain == TArr unmatchableTy TMatchability (TPrim PInt) -> pure ()
             other -> fail ("unexpected unboxInt expression: " ++ show other)
         Nothing -> fail "missing unboxInt binding"
     putStrLn "PASS native primitive slot order and observed Int# case binder"
