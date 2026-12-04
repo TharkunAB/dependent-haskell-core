@@ -1006,6 +1006,13 @@ two incremental slices:
     Distributing an opening over the fields of a package can also yield
     disjoint reducts. A translation must preserve the private witness
     when a recursive call suspends the payload.
+  * `ScopedSelector.Nesting` proves that opening the result of a scoped
+    producer preserves typing and runtime erasure. `ScopedSelector.Closing`
+    proves closure under values and existing runtime steps for any finite
+    stack of such packages. The remaining case is a body whose next
+    runtime step comes from demanding a private field. Prove forward and
+    backward simulation for these demands, including nested, nonlinear
+    uses, before generalizing the ordinary importer.
   * A let-bound callback can expose the same payload case. Check that
     its free variables still refer to the bindings at its definition.
     A one-witness `withExists` callback can then pass the original field

@@ -2,10 +2,10 @@
 
 ## Slice 8 verification and Slice 9 resumption
 
-Compiler `e396308254` certified **4,296/4,296** standalone kernel
-values at `621ac41`. All 2,768 source-named values and 1,528 generated
-values are total. The report lists 74 dictionaries separately and has
-zero open verdicts. The clean audit took 73.73 seconds at `-j8`.
+Compiler `e396308254` certified **4,310/4,310** standalone kernel
+values at `371155e`. All 2,777 source-named values and 1,533 generated
+values are total across 102 kernel modules. The 74 dictionaries appear
+separately. The clean audit took 68.00 seconds at `-j8`.
 The importer now checks 208/455 bindings in 57 native modules. It
 rejects all 157 applicable mutations. Of the 208 checked bindings,
 157 have no skipped local dependencies and 51 use an assumed local
@@ -38,6 +38,27 @@ must prove source correspondence in both directions, compose nested
 scopes, characterize the resulting values, and give a decreasing measure
 for steps that leave the runtime term unchanged. Check nonlinear uses of
 the same field, neutral and diverging packages, and the totality audit.
+
+The `Nesting` module types an opening under another package's actual
+private context and proves exact runtime erasure. The `Closing` module
+proves that values and existing runtime steps survive closing any number
+of frames. For an open body with a step, determinism identifies the
+unique closed target. A free field can gain its first step only after
+closing. `DepLexicalNesting` checks this case with a typed looping
+package. The general evaluation and simulation argument for such a
+demand remains open. Pico's progress and backward-erasure theorems
+C.78 and C.86 assume a context containing only irrelevant variables.
+
+The complete self-import at `dccf742` is red. Both kernel optimization
+levels passed 747/747, as did the compile-time checks. Nine unoptimized
+library module runs had 29 rejected translations. Two were in
+`dependent-base`, 13 in `dependent-math` and 14 in
+`dependent-containers`. Start with `Data.Nat.Dependent.Properties`:
+`plusComm` and `mulComm` both require the source of a computation step
+after projection from composed congruences. A targeted checker
+experiment recovered both and gave 24 checked, zero failed, three
+skipped. Verify all nine real module inputs and run the complete gate
+before closing 8f. Keep genuine kernel rejections separate from skips.
 
 For Slice 9, start with the table in **Resume Slice 9** in `PLAN.md`.
 It maps the native inputs to the missing rules and their negative
