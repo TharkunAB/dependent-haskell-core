@@ -1001,6 +1001,14 @@ two incremental slices:
     certificate has a runtime counterpart or exits the private scope
     with exact erasure equality. Check the final expression in the outer
     context. Standalone transformed repacking remains open.
+  * A let-bound callback can expose the same payload case. Check that
+    its free variables still refer to the bindings at its definition.
+    A one-witness `withExists` callback can then pass the original field
+    to its continuation. After a nested opening, an `uncurryExists`
+    callback can construct a fresh field at both observed indices.
+    `DepExistsBoolCallback.hs` checks both at `-O0` and `-O2`. An
+    arbitrary callback can ignore a diverging package, so its opening
+    must preserve that behavior.
   * Specialize the actual `GHC.Exists` unfoldings at a type-returning
     function kind while preserving open predicate and matchability
     parameters. At an abstract witness kind a known continuation can ignore

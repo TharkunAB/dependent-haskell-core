@@ -18,7 +18,7 @@ module DHCore.DepImport (
 ) where
 
 import Control.Applicative ((<|>))
-import Control.Monad (foldM, forM, forM_, unless, when, zipWithM)
+import Control.Monad (foldM, forM, forM_, guard, unless, when, zipWithM)
 import DHCore.Dep.Check (TyHeadOf (..), apartDec, tyHeadOf, typeRetKindDec)
 import qualified DHCore.Dep.Check as Kernel
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules)
@@ -288,6 +288,7 @@ an inlined group fixed point.
 data Bnd
     = BVar Var
     | BPrimVar Var
+    | BCaseDef Id Core.CoreExpr
     | BPackage Id
     | BUnitJoin Id
     | BAnon
@@ -302,6 +303,7 @@ indexOf v = findIndex is
     is (BVar w) = w == v
     is (BPrimVar w) = w == v
     is (BPackage w) = w == v
+    is (BCaseDef w _) = w == v
     is (BUnitJoin w) = w == v
     is (BDef w _ _) = w == v
     is (BGroup _ members) = any ((== v) . fst) members
@@ -838,6 +840,7 @@ sourceFun env tc = do
                 && maybe False (== getOccString v) stripped
         collect p = reverse (concatMap (cand p) env)
         cand p (BVar v) = [v | p v]
+        cand p (BCaseDef v _) = [v | p v]
         cand _ (BPrimVar _) = []
         cand _ (BUnitJoin _) = []
         cand p (BDef v _ _) = [v | p v]
@@ -914,6 +917,7 @@ scopedSelector env sel insts dictTy operand kind = do
         _ -> failM "expected a scoped class dictionary variable"
     actual <- case bndOf dict env of
         Just (_, BVar v) -> pure v
+        Just (_, BCaseDef v _) -> pure v
         Just (_, BDef v _ _) -> pure v
         Just (_, BDefGroup v _ _ _ _ _) -> pure v
         Just (_, BGroup _ members) | Just (v, _) <- find ((== dict) . fst) members -> pure v
@@ -2377,6 +2381,19 @@ trExpr env expr = case expr of
                         case found of
                             Right closed -> pure closed
                             Left _ -> privateOpening witness payload pkg body
+                _
+                    | Core.Unpack w2 p2 inner@(Core.Var owner) call <- body
+                    , owner == payload
+                    , isTyVar w2 && Var.isNonCoVarId p2 && not (isJoinId p2)
+                    , not (isLiftedTypeKind (varType w2))
+                    , (Core.Var consumer, args) <- Core.collectArgs call
+                    , Core.Var used : ts <- reverse args
+                    , used == p2
+                    , all Core.isTypeArg ts -> do
+                        direct <- caseConsumer (BVar p2 : BVar w2 : BVar payload : BVar witness : env) consumer args p2
+                        case direct of
+                            Just caseBody -> trExpr env (Core.Unpack witness payload pkg (Core.Unpack w2 p2 inner caseBody))
+                            Nothing -> privateOpening witness payload pkg body
                 Core.Var owner
                     | Just (_, BPackage _) <- bndOf owner env
                     , Core.Case (Core.Var demanded) caseBinder result alternatives <- body
@@ -2404,7 +2421,7 @@ trExpr env expr = case expr of
                     , Core.Var used : ts <- reverse args
                     , used == payload
                     , all Core.isTypeArg ts -> do
-                        direct <- caseConsumer env consumer args payload
+                        direct <- caseConsumer (BVar payload : BVar witness : env) consumer args payload
                         case direct of
                             Just caseBody -> trExpr env (Core.Unpack witness payload pkg caseBody)
                             Nothing -> privateOpening witness payload pkg body
@@ -2462,33 +2479,44 @@ A vector consumer can receive an erased natural index and a vector at
 that index. At a fully applied call, inspect one real unfolding. Its head
 must case on the supplied payload. Keep every type argument and let the
 ordinary direct-case translator check the result, binders and alternatives.
+For a let-bound lambda, its free variables must still name their original
+binders at the call. A nested consumer may use both observed witnesses.
 -}
 
 -- | Expose a direct case at the head of a fully applied unary consumer.
 caseConsumer :: [Bnd] -> Id -> [Core.CoreExpr] -> Id -> M (Maybe Core.CoreExpr)
 caseConsumer env consumer args payload = do
     local <- M (\s -> Right (Map.lookup (idName consumer) (stLocalDefs s), s))
-    tmpl <- case local of
-        Just (_, rhs, _) -> pure (Just rhs)
-        Nothing
-            | isNothing (bndOf consumer env) -> lookupExtUnfolding consumer
+    tmpl <- case bndOf consumer env of
+        Just (depth, BCaseDef _ rhs)
+            | let intervening = take (depth + 1) env
+            , all (\v -> isNothing (indexOf v intervening)) (nonDetEltsUniqSet (exprFreeVars rhs)) ->
+                pure (Just rhs)
             | otherwise -> pure Nothing
+        _ -> case local of
+            Just (_, rhs, _) -> pure (Just rhs)
+            Nothing
+                | isNothing (bndOf consumer env) -> lookupExtUnfolding consumer
+                | otherwise -> pure Nothing
     pure $ do
         rhs <- tmpl
-        let (binders, body) = Core.collectBinders rhs
-        case (reverse binders, body) of
-            (field : tvs, Core.Case (Core.Var scrutinized) _ _ _)
-                | field == scrutinized
-                , all isTyVar tvs
-                , length binders == length args
-                , exprType rhs `eqType` idType consumer
-                , and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (idType consumer) args)) ->
-                    let scope = mkInScopeSet (exprsFreeVars (rhs : args))
-                        applied = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope (zip binders args)) body
-                     in case applied of
-                            c@(Core.Case (Core.Var actual) _ _ _) | actual == payload -> Just c
-                            _ -> Nothing
+        (binders, body) <- caseLambda rhs
+        guard (length binders == length args && exprType rhs `eqType` idType consumer)
+        guard (and (zipWith argumentFits args (applyTypeToArgHoles TySubst.emptySubst (idType consumer) args)))
+        let scope = mkInScopeSet (exprsFreeVars (rhs : args))
+            applied = CoreSubst.substExpr (CoreSubst.mkOpenSubst scope (zip binders args)) body
+        case applied of
+            c@(Core.Case (Core.Var actual) _ _ _) | actual == payload -> Just c
             _ -> Nothing
+
+-- | A consumer first inspects its final term argument. Earlier binders are erased.
+caseLambda :: Core.CoreExpr -> Maybe ([Var], Core.CoreExpr)
+caseLambda rhs = case Core.collectBinders rhs of
+    (binders, body@(Core.Case (Core.Var tested) _ _ _))
+        | field : tvs <- reverse binders
+        , Var.isNonCoVarId field && field == tested && all isTyVar tvs ->
+            Just (binders, body)
+    _ -> Nothing
 
 {- Note [Repacking both observed witnesses]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -2662,7 +2690,10 @@ trNonRecLet env join fun@(Core.Lam token rhs) body rest
             Just chosen -> trExpr env chosen
             Nothing -> ELet <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env)
 trNonRecLet env b rhs _ rest =
-    ELet <$> trTy env (idType b) <*> trBinderRhs env b rhs <*> rest (BVar b : env)
+    let binder
+            | not (isJoinId b), Just _ <- caseLambda rhs = BCaseDef b rhs
+            | otherwise = BVar b
+     in ELet <$> trTy env (idType b) <*> trBinderRhs env b rhs <*> rest (binder : env)
 
 -- | Translate an application spine.
 trApp :: [Bnd] -> Core.CoreExpr -> M Expr

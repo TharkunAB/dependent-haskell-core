@@ -507,6 +507,20 @@ for lvl in $(ex_opts 0 1 2); do
     grep -q "^OK   $binding: the kernel rejects" <<<"$library" || { echo "$library"; echo "FAIL DepExistsLibrary.$binding mutation at -O$lvl"; exit 1; }
   done
 done
+# Both callbacks receive an observed Bool index. The nested callback uses a fresh field.
+for lvl in $(ex_opts 0 2); do
+  callbacks=$(run_dep_example "$ROOT/importer/examples/DepExistsBoolCallback.hs" "$lvl") || { echo "$callbacks"; exit 1; }
+  for binding in afterWith afterUncurryFresh; do
+    grep -q "^OK   $binding ::" <<<"$callbacks" && grep -q "^OK   $binding: the kernel rejects" <<<"$callbacks" || {
+      echo "$callbacks"; echo "FAIL DepExistsBoolCallback.$binding at -O$lvl"; exit 1;
+    }
+  done
+  for binding in arbitraryWith arbitraryMap arbitraryUncurry; do
+    grep -Eq "^(OK   $binding ::|SKIP $binding \(assumed ::)" <<<"$callbacks" || {
+      echo "$callbacks"; echo "FAIL DepExistsBoolCallback.$binding has no translated type"; exit 1;
+    }
+  done
+done
 # Track the original fully polymorphic signatures separately from closed clients.
 for lvl in $(ex_opts 0 2); do
   generic=$(run_dep_example "$ROOT/importer/examples/DepExistsPolymorphic.hs" "$lvl") || { echo "$generic"; exit 1; }
