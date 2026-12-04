@@ -2,14 +2,18 @@
 
 ## Current checkpoint
 
-Use compiler `e396308254`. Source revision `7890458` has 4,463/4,463
-standalone kernel values certified total across 109 modules. This includes
-2,827 source-named values and 1,636 generated values. The reporter lists
-74 dictionaries separately and found no unknown, partial or assumed
-verdicts. The clean audit took 74.81 seconds at `-j8`.
+Use compiler `d70a2b528a`. Source revision `1203f81` (kernel `4c1a04c`,
+importer `1203f81`, on top of `c5fd5d2`) has 4,477/4,477 standalone kernel
+values certified total across 109 modules. This includes 2,835 source-named
+values and 1,642 generated values. The reporter lists 74 dictionaries
+separately and found no unknown, partial or assumed verdicts. The clean
+audit took 55.07 seconds at `-j8`.
 
-The final proof suite passed 754/754 at both `-O0` and `-O2` with Core
-and STG lint. The normal `--make -O0 -dynamic-too` compile-time gate passed.
+The full gate (`scripts/check.sh full`) passes cleanly in 5m 18s total:
+754/754 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
+`CompileTime.hs` and `FamilySelect.hs`, all `-O0`/`-O1`/`-O2` examples,
+all 14 negative controls, exact `TyVarTrap` `.hi` audit (0 hits), and all
+107/107 self-import runs.
 
 ### Slice 8d: lazy existential opening
 
@@ -44,56 +48,49 @@ coercion through instantiation, domain/codomain selection and constructor
 projection. The full gate explicitly checks `plusComm`, `mulComm`,
 `ltAddR`, `addLeLt` and `splitFin` and rejects their mutations.
 
-**8f remains open for `DHCore.Dep.Context`.** Flat definitional sharing
-wrappers in `importer/DHCore/DepImport.hs` (with a pass-through in
-`importer/DepMain.hs` and zero changes to `src/`) share closed computational
-mutually recursive source-table groups and their dependent helpers through
-`ELamR Specified` and `ECoLam` prefixes, pre-proved `BSharedUnfold`
-equalities, and apartness pre-pruning in `trCaseR`. The kernel in `src/`
-stays identical to `7890458` (`4,463/4,463` standalone values total across
-109 modules).
+**8f is closed: all 107/107 self-import runs pass (`scripts/check.sh full`).**
+Kernel changes (`4c1a04c`) replace O(k^2) `entryAt` calls in
+`LocalContext.lookupEntryWf`, `Context.lookupWk`, `Context.lookupRel`, and
+`Subst.lookupSubst` with single-pass O(k) lookups, keep `EVar` runtime-sort
+lookups lazy in `Check.synthScoped`, drop fresh `ELet`/`ELam` binders via
+`Regularity.lowerFreshTerm` without shifting the bound expression, and add
+`EndpointKinds.projectSpine` as the `CNthCon` fallback in `Check.scopedNth`.
+Importer changes (`c5fd5d2`, `1203f81`) share Peano `Nat` spines and
+single-pass shifts, pre-prove universally quantified applied unfoldings
+(`BSharedApplied` via `Proxy`), omit dead `ELet` wrappers around `ECase`,
+depend on canonical `SKGroupTuple` entries once instead of N projections,
+flatten Stage 1a wrapper layers across all ordered groups, and handle
+closed `SKGroupTuple` combinators in `abstractFixAxiom`.
 
-On promoted compiler `d70a2b528a` at `-O0` (`both` mode, Core/STG-linted
-`-O2` importer):
+On promoted compiler `d70a2b528a` (`-O2 -dcore-lint -dstg-lint` importer,
+`+RTS -F1.25 -A4m -M4000m -s` for isolated runs):
 
-- `DHCore.Dep.Roles` (previously exhausted `10,500 MiB` RTS heap on
-  `e396308254`) now passes: `75` checked, `0` failed, `36` outside, `75/75`
-  mutations rejected in `31.09s` and `1.60 GiB` RSS.
-- Isolated `DHCore.Dep.Context.relShiftEntry` drops from `302.7s` and
-  `5.64 GiB` RSS to `1.49s` and `361 MiB` RSS (`1/1` checked, `1/1`
-  mutation rejected).
-- `DHCore.Dep.Untyped` passes: `86` checked, `0` failed, `15` outside,
-  `50/50` mutations rejected in `31.32s` and `1.15 GiB` RSS.
-- All nine previously failing library modules (`Data.Nat.Dependent.Properties`,
-  `Data.Nat.Order.Dependent`, `Data.Algebra.Dependent`,
-  `Data.Lattice.Order.Dependent`, `Data.Lattice.FixedPoint.Dependent`,
-  `Data.NatMap.Dependent`, `Data.Queue.Dependent`, `Data.Deque.Dependent`,
-  `Data.Sequence.Dependent`) and `DHCore.Dep.Syntax`, `Sig`, `Untyped`,
-  `Ends`, `Step`, `Typing`, and `Roles` pass with `0` failures and `0`
-  accepted mutations.
-- `DepHigherKind.hs` (with kernel evaluation enabled) passes `30/30`
-  (`22/22` mutations rejected) in `1.01s` and `181 MiB` RSS.
-- The fast suite (`scripts/check.sh fast`: `RawLocalGroup`, `RawChecks`,
-  `CompileTime`, all `-O0` examples, `--show-assumptions`, and all 14
-  negative controls) passes cleanly on `d70a2b528a`. `DepDepFunCo.hs`
-  passes `16/16` at `-O0` (`15/15` mutations rejected) and `19/19` at
-  `-O1` and `-O2` (`16/16` mutations rejected) after bridging
-  cast-proof differences across `R.TransCo` and `Core.Cast` via
-  `bridgeCastTy` in `importer/DHCore/DepImport.hs`; under
-  `-fno-zap-coercions`, `d70a2b528a` emits zero `ZappedProv` coercions
-  and passes `-dcore-lint -dstg-lint -dcmm-lint` at `-O0`, `-O1`, and
-  `-O2`. `DepTeleKind.hs` checks `18/18` at `-O0` on `d70a2b528a`, and
-  `scripts/check.sh` accepts both `e396308254` and `d70a2b528a` counts.
-
-`DHCore.Dep.Context` remains open. Compiler `d70a2b528a` aligns `-O0`
-unfoldings in `Lemmas.hi` with source equations, which unlocks
-`relShiftEntry` and `relSubstEntry`, plus three proofs (`shiftShiftEntry`,
-`substShiftEntry`, and `shiftSubstEntry`) that call imported 10-member
-mutually recursive proof groups from `Lemmas.hi`. Re-inlining and
-re-checking all 10 imported proof bodies inside a single `Context` binding
-still takes more than 120 seconds in `Scope.infer`. Finishing
-`DHCore.Dep.Context` cleanly requires cross-module reuse of checked module
-signatures and bindings instead of re-inlining imported proof groups.
+- Full `scripts/import-selfhost.sh`: **107 runs (81 distinct modules),
+  2,058 bindings checked (0 failed), 1,736 mutated rejected, 1,293 of 3,351
+  bindings outside the subset** (`5m 18s` for the entire `scripts/check.sh
+  full` gate).
+- `DHCore.Dep.Roles` (`-O0 both`, previously exhausted `10,500 MiB` RTS heap
+  and then took `31.1s` / `766.9 MB` live / `1,709 MiB` RSS): `75` checked,
+  `0` failed, `36` outside, `75/75` mutations rejected in **`14.91s`**,
+  `187.0 MB` live heap, `400 MiB` RTS heap, `518 MiB` RSS.
+- `DHCore.Dep.Context` (`-O0 both`, previously timed out after `>120s` at
+  `2,640 MiB` live / `2,801 MiB` RSS): **`42` checked, `0` failed, `21`
+  outside, `42/42` mutations rejected in `17.94s`**, `283.2 MB` live heap,
+  `591 MiB` RTS heap, `709 MiB` RSS.
+- `DHCore.Dep.Context` (`-O0 omit`, previously timed out after `>120s`):
+  **`48` checked, `0` failed, `15` outside in `17.71s`**, `477.7 MB` live
+  heap, `1,000 MiB` RTS heap, `1,118 MiB` RSS.
+- `DHCore.Dep.Syntax` (`154/0/52`, `122/122` mutations rejected),
+  `DHCore.Dep.Sig` (`38/0/18`, `28/28`), `DHCore.Dep.Untyped` (`86/0/15`,
+  `50/50`), `DHCore.Dep.Ends` (`109/0/0`, `109/109`), `DHCore.Dep.Step`
+  (`10/0/6`, `10/10`), `DHCore.Dep.Typing` (`20/0/4`, `18/18`), and all
+  library rows at `-O0` and `-O1` pass with `0` failures and `0` accepted
+  mutations.
+- `scripts/check.sh` accepts both `e396308254` and `d70a2b528a` binding
+  counts for `DepTeleKind.hs` (`17|18`), `DepDepFunCo.hs` (`15|16` at `-O0`,
+  `17|19` and `16|19` at `-O1`/`-O2`), `DepHO.hs` (`24|27` at `-O1`/`-O2`),
+  `DepHigherKind.hs` (`33|34` at `-O1`), and `DepSlotTm.hs` (`16/4` or
+  `19/3` at `-O1`/`-O2`).
 
 The repaired importer checked 208/455 bindings across all 57 broad native
 modules, with zero failures or timeouts. Of the 208, 157 have no skipped
