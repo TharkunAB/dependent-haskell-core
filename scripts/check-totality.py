@@ -25,14 +25,23 @@ VERDICTS = (
 def module_verdicts(ghc: str, iface: Path) -> list[tuple[str, str, str]]:
     """Read each declaration's verdict and retain its diagnostic."""
     text = subprocess.check_output([ghc, "--show-iface", iface], text=True)
+    return read_verdicts(iface, text)
+
+
+def read_verdicts(iface: Path, text: str) -> list[tuple[str, str, str]]:
+    """Each printed value declaration needs its own verdict."""
     records: list[tuple[str, str, str]] = []
-    binding = ""
-    for line in text.splitlines():
-        if match := re.match(r"^  (\S+) ::", line):
-            binding = match[1]
-        if not line.startswith("  Totality: "):
+    for declaration in re.split(r"^[0-9a-f]{32}\n", text, flags=re.MULTILINE)[1:]:
+        signature = re.match(r"  (\S+) ::", declaration)
+        status = re.search(r"^  Totality: (.+)$", declaration, re.MULTILINE)
+        if signature is None:
+            if status is not None:
+                raise ValueError(f"{iface}: totality verdict without a value declaration")
             continue
-        description = line.removeprefix("  Totality: ")
+        binding = signature[1]
+        if status is None:
+            raise ValueError(f"{iface}: missing totality verdict for {binding}")
+        description = status[1]
         for verdict in VERDICTS:
             if description == verdict or description.startswith(verdict + " "):
                 records.append((binding, verdict, description))
@@ -67,11 +76,14 @@ def main() -> None:
     modules: list[tuple[str, int, int, int, int, int]] = []
     exceptions: list[tuple[str, str, str, str]] = []
     totals: Counter[str] = Counter()
+    source_names: Counter[str] = Counter()
     for source in sources:
         rel = source.relative_to(ROOT / "src")
         counts: Counter[str] = Counter()
         for binding, verdict, detail in module_verdicts(ghc, (out / rel).with_suffix(".hi")):
             counts[verdict] += 1
+            if not binding.startswith("$") and verdict not in {"dfun", "default"}:
+                source_names[verdict] += 1
             if verdict not in {"total", "dfun", "default"}:
                 exceptions.append((str(rel), binding, verdict, detail))
         totals.update(counts)
@@ -88,6 +100,7 @@ def main() -> None:
     print(f"{len(sources)} kernel modules: {totals['total']}/{standalone} total "
           f"({100 * totals['total'] / standalone:.2f}%), {totals['unknown']} unknown, "
           f"{totals['not total']} partial, {assumed} assumed. {dictionaries} dictionary entries.")
+    print(f"Bindings with source names: {source_names['total']}/{sum(source_names.values())} total.")
     print(f"Per-module counts and open verdicts: {out}")
 
 
