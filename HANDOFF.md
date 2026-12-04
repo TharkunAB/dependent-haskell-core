@@ -44,9 +44,18 @@ coercion through instantiation, domain/codomain selection and constructor
 projection. The full gate explicitly checks `plusComm`, `mulComm`,
 `ltAddR`, `addLeLt` and `splitFin` and rejects their mutations.
 
-The aggregate gate on the exact repaired revision is running. It builds the kernels, exercises the importers and negative controls, audits the interfaces, then runs the self-import rows. Only its final PASS closes 8f. The later lexical proof modules have a separate final-source audit and kernel suite.
+**8f remains open.** The full run at `008ece5` on compiler `e396308254`
+ended with **104 passed, one failed and two unfinished** out of 107
+module/mode rows. All 20 optimized rows passed. Of 87 unoptimized rows,
+84 passed. The `DHCore.Dep.Roles` self-import exhausted its 10,500 MiB
+RTS heap after validating its 63-declaration signature. It printed 37
+successful binding checks before exhausting the heap. It did not produce
+a module verdict or a mutation summary. The run was canceled after this
+failure. The ordinary and omit rows for `DHCore.Dep.Context` have no
+verdict from this run. All nine previously failing library modules passed.
+The 754-test final kernel suite and its totality audit are separate checks.
 
-The compiler team is changing generated Core for its next promotion.
+The compiler team is changing generated Core for its Wave 22 promotion.
 All timings and results above refer to `e396308254`. After promotion,
 recompile the same `DHCore.Dep.Context.substShiftEntry` source and compare
 its recursive source-table coercion `D:T:substE[10]` with the old output.
