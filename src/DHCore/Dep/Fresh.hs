@@ -10,7 +10,7 @@ datatype type can occur in a type, and the body type of an ordinary
 function must not mention its binder. The substitution lemma keeps this
 side condition with 'freshSubstTy'.
 
-scripts/gen-dep-fresh.py generates this module from a table of the
+scripts/gen-dep.hs fresh generates this module from a table of the
 constructors.
 -}
 module DHCore.Dep.Fresh (

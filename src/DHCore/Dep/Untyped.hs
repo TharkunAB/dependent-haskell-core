@@ -8,7 +8,7 @@ expressions, without type annotations, casts and coercions. The shift and
 substitution functions have the lemmas of "DHCore.Lemmas". See Note
 [Variable lemmas by comparison] in "DHCore.Arith".
 
-scripts/gen-dep-untyped.py generates this module from a table of the
+scripts/gen-dep.hs untyped generates this module from a table of the
 constructors.
 -}
 module DHCore.Dep.Untyped (

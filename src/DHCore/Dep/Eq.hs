@@ -4,7 +4,7 @@
 {- | Syntactic equality of the kinds, types, coercions and expressions of the
 second kernel, with evidence. The checker of "DHCore.Dep.Check" uses it.
 
-scripts/gen-dep-fresh.py generates this module (argument @eq@) from the
+scripts/gen-dep.hs eq generates this module from the
 table of the constructors.
 -}
 module DHCore.Dep.Eq (

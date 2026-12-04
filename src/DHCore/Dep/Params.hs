@@ -7,7 +7,7 @@
 all syntax categories, and equivalence with iterated single-variable
 substitution ('iterSubstTy') on finite syntax ('DHCore.Dep.Indexed').
 
-scripts/gen-dep-params.py generates this module from the table of
+scripts/gen-dep.hs params generates this module from the table of
 constructors.
 -}
 module DHCore.Dep.Params (

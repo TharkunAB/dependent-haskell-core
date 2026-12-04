@@ -9,7 +9,7 @@ expression ('TTm'). The lemmas have the statements of "DHCore.Lemmas",
 with replacements ('Repl') for the substituted variable. See Note
 [Variable lemmas by comparison] in "DHCore.Arith".
 
-scripts/gen-dep-lemmas.py generates this module from a table of the
+scripts/gen-dep.hs lemmas generates this module from a table of the
 constructors.
 -}
 module DHCore.Dep.Lemmas (

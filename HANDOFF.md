@@ -463,14 +463,9 @@ in PLAN.md.
 - **Importers:** `scripts/import.sh FILE [OPT ...]` (plain kernel) and `scripts/import-dep.sh FILE [OPT ...]` (second kernel).
 - **Repros:** `DHCORE_GHC=<ghc> repros/check-repros.sh` checks the recorded markers for 42 compiler examples.
 - **Single module check:** `scripts/ghc.sh O0 --make -O0 -dynamic-too -c src/DHCore/Dep/X.hs` (reuses `_build/O0` without triggering unnecessary rebuilds).
-- **Generated modules** (update `CTORS` tables and regenerate whenever `Kind`, `Ty`, `Co`, `RCo`, `RArg`, or `Expr` constructors change):
-  - `scripts/gen-dep-lemmas.py > src/DHCore/Dep/Lemmas.hs`;
-  - `scripts/gen-dep-fresh.py > src/DHCore/Dep/Fresh.hs`;
-  - `scripts/gen-dep-fresh.py eq > src/DHCore/Dep/Eq.hs`;
-  - `scripts/gen-dep-fresh.py scoped > src/DHCore/Dep/Scoped.hs`;
-  - `scripts/gen-dep-params.py > src/DHCore/Dep/Params.hs`;
-  - `scripts/gen-dep-untyped.py > src/DHCore/Dep/Untyped.hs`;
-  - `scripts/gen-dep-untyped.py runtime > src/DHCore/Dep/EraseThm/RuntimeLemmas.hs`.
+- **Generated modules** (update `ctors` in `scripts/GenDep/Syntax.hs` — or `untypedCtors`/`runtimeCtors` in `scripts/GenDep/Untyped.hs` — and regenerate whenever `Kind`, `Ty`, `Co`, `RCo`, `RArg`, `Expr`, `U`, or `RTerm` constructors change):
+  - `./scripts/gen-dep.hs --write all` regenerates all 11 modules (`Lemmas.hs`, `Fresh.hs`, `Eq.hs`, `Scoped.hs`, `Params.hs`, `Untyped.hs`, `EraseThm/RuntimeLemmas.hs`, `Indexed.hs`, `Indexed/Fixed.hs`, `Indexed/Operations.hs`, `Indexed/Params.hs`) in one command using only GHC boot packages (`runhaskell -package-env=-`).
+  - `./scripts/gen-dep.hs <target>` writes a single target (`lemmas`, `fresh`, `eq`, `scoped`, `params`, `untyped`, `runtime`, `indexed`, `indexed-fixed`, `indexed-operations`, `indexed-params`) to stdout, and `./scripts/gen-dep.hs --write <target>` writes it in place.
   Format each generated module with `fourmolu --mode inplace` (built against the fork; supports `f (..)` exports).
 
 ## Compiler notes and conventions
