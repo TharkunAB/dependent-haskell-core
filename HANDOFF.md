@@ -21,14 +21,21 @@ endpoint kinds from the validated context. The slot traversal stores
 a check of each original operand and consumes it at the type required
 by the declaration.
 
-The repository-wide totality audit and full self-import are in progress.
-Use `python3 scripts/check-totality.py` and `scripts/check.sh full`
-with the promoted compiler. The previous complete development audit
-found 4,153/4,261 total, 108 unknown, zero partial and zero assumed.
-That audit predates the checker certificate. The finite checker replaces
-the older status below. Slice 8f still needs the full self-import.
-Slice 8d still has open cases for transformed repacking and arbitrary
-continuations over observable witnesses.
+The complete interface audit certified 4,294/4,294 standalone values in
+100 kernel modules. It includes all 2,766 source-named values and 1,528
+compiler-generated values. It lists 74 dictionary entries separately.
+There are zero unknown, partial or assumed verdicts. Reproduce the report
+with `python3 scripts/check-totality.py`. The promoted full self-import
+is still required for Slice 8f. Slice 8d has open cases for transformed
+repacking and arbitrary continuations over observable witnesses. Two
+observed `GHC.Exists` cases now pass in `DepExistsBoolCallback.hs` at
+both optimization levels.
+
+Of the 207 checked bindings in the broad native corpus, 156 have no
+skipped local dependencies and 51 use an assumed local signature.
+Run the importer with `--show-assumptions` to see the names and
+telescope positions. The report also shows the producer module's
+effective Safe Haskell mode.
 
 Slice 9e has two acceptance fixtures. `importer/examples/SequentialIO.hs`
 contains real state-token workers and a source-level echo.
