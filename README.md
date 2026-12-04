@@ -5,14 +5,15 @@ A small trusted kernel for a subset of GHC Core, written in Dependent Haskell.
 The idea follows Lean4Lean: write the kernel of a language in a language with
 dependent types, so that the kernel has a specification and the
 implementation is checked against it. Here the language that is checked is
-GHC Core (at first, a small subset), and the language of the kernel is the
-Dependent Haskell fork of GHC (`-XDependentTypes`). The kernel is also one
-more consumer of the fork: it uses dependent pattern matching, retained
+GHC Core, and the language of the kernel is the Dependent Haskell fork of GHC
+(`-XDependentTypes`). The kernel uses dependent pattern matching, retained
 `foreach` arguments, term functions in types, and decision procedures with
 evidence.
 
-This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
-[repros/](repros/) for the compiler limitations and bugs that we found.
+See [GOALS.md](GOALS.md) for satisfied, active, and long-term goals,
+[PLAN.md](PLAN.md) for the slice-by-slice roadmap, [NOTES.md](NOTES.md) for
+design notes and deviations from Pico, [HANDOFF.md](HANDOFF.md) for current
+status and commands, and [repros/](repros/) for compiler bugs and reproducers.
 
 ## Status
 
@@ -43,8 +44,11 @@ This is a spike. See [NOTES.md](NOTES.md) for what we learned, and
 | Type-class dictionaries (`UnaryClassTyCon` and multi-method `DataTyCon`, superclasses, constrained GADTs/existentials, `DFun` instances) | done (importer-only, zero kernel changes; `importer/examples/DepClass.hs` -O0 to -O2; unlocks `Data.Sigma.Dependent`, `Data.Category.Yoneda.Dependent`, `Data.Category.Topos.Dependent`, `Control.Monad.Lawful.Dependent`, `Control.Monad.Error.Class.Dependent`, and more bindings in `Category`/`Functor`/`Syntax`) |
 | Non-reflexive `DepFunCo` (`CoPiD`, `RCoPiD`, `CoPiDom`), `CoGRefl` (Pico `Co_Coherence`), and `R.CastTy` | done (`importer/examples/DepDepFunCo.hs` -O0 to -O2, compile-time checks in `test/DepStatic.hs`) |
 | Expressions (`TTm`) in constructor slots, equations, and newtype representations (`Scoped*`, `Params`, `RoleExpr`) | done (`importer/examples/DepSlotTm.hs` -O0 to -O2, `wfTmSlotSig`, `Data.Sequence.Dependent` 67/71, `Data.Tree.AVL.Dependent` 20/21, `Data.Algebra.Dependent` 54/68) |
-| Matchability, unboxed integer and character literals, and Pico case congruence | checked for typed matchability operands and projections, strict literal cases and defaults, and nominal congruence of ordinary and retained datatype matches |
-| Existential packages, scope-indexed syntax, and broader Core forms | `PLAN.md` records the implemented fragments and remaining proof obligations in slices 8 and 9 |
+| Matchability, unboxed integer and character literals, and Pico case congruence | done: typed matchability operands and projections, strict literal cases and defaults, and nominal congruence of ordinary and retained datatype matches |
+| Open/closed type families, erased existentials, and real-world self-hosting (Slice 8f) | done: `scripts/import-selfhost.sh` passes 107/107 runs across 81 distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules), checking 2,058 bindings with 0 failures and 1,736 rejected mutations |
+| 100% compiler-checked kernel totality | done: `python3 scripts/check-totality.py` certifies 4,559/4,559 standalone values across all 110 kernel modules as `total` (0 unknown, 0 partial, 0 assumed) |
+| Kernel `CheckedEnv`, binary `.ohs` format, and decoupled `dhcore-export` / `dhcore-check` | done: `DHCore.Dep.Env` stores verified types and bodies with `closeCheckedDefs`; `dhcore-export` writes hash-consed `.ohs` files; GHC-free `dhcore-check` verifies `.ohs` files and mutations without linking `-package ghc` |
+| General existential opening (Slice 8d), broader Core forms (Slice 9), and logical soundness / NbE (Slice 10) | open: tracked in [GOALS.md](GOALS.md) and [PLAN.md](PLAN.md) |
 
 `DHCore.Dep.Prim` contains the algebraic primitive types and literal
 magnitudes. `DHCoreHost.Prim` converts host numbers and characters at the
@@ -113,24 +117,44 @@ one de Bruijn namespace for type, term and coercion variables:
   weakening, one substitution lemma for type, term, retained and coercion
   variables, and `preserve`. `DHCore.Dep.Eval` has `progress`, and
   `DHCore.Dep.Run` the typed evaluator.
-* `DHCore.Dep.Check`: a checker that returns a derivation or nothing.
-* `importer/DHCore/DepImport.hs` and `importer/DepMain.hs`
-  (`scripts/import-dep.sh`): the importer for the Core of
-  `-XDependentTypes` modules.
+* `DHCore.Dep.Check`: a sound kernel checker that returns a typing derivation
+  or `Nothing`.
+* `DHCore.Dep.Env`: verified module environments (`CheckedDefs` and
+  `CheckedEnv`) that store both verified types and verified bodies
+  (`DefAssumed`, opaque `DefChecked`, and transparent `DefTransparent` with a
+  body equality), together with `closeCheckedDefs`, a proved theorem that
+  closes open derivations back to the empty context `[]` by substitution.
+* `DHCore.Dep.Force`: derivation forcing (`wfSigSize`, `derivSize`, `rcoSize`)
+  and compile-time entry point `accepts`.
+* Decoupled `.ohs` pipeline (analogous to Lean's `.olean` split):
+  * `importer/DepExport.hs` (`dhcore-export`) links `-package ghc`, compiles a
+    module to simplified Dependent Core, translates it via
+    `importer/DHCore/DepImport.hs`, and writes a hash-consed binary `.ohs`
+    artifact (`importer/DHCoreHost/OHS.hs`).
+  * `importer/DepCheck.hs` (`dhcore-check`) never links `-package ghc`. It
+    reads the `.ohs` artifact, ignores the advisory on-disk `ohsKernelChecked`
+    flag, validates `WfSig`, checks every binding into a kernel `CheckedEnv`
+    (`importer/DHCoreHost/CheckedEnv.hs`), runs negative mutation checks
+    (`importer/DHCoreHost/Mutate.hs`), and can emit a checked `.ohs` file with
+    `--write-checked` or inspect an artifact with `--inspect`. On the `-O2`
+    `DHCore.Dep.Indexed.Context` self-host module, `Context.ohs` is `904 KB`,
+    `dhcore-export` takes `5.89s`, and GHC-free `dhcore-check` takes `11.99s`
+    at `511 MiB` peak RSS.
+  * `importer/DepMain.hs` (`scripts/import-dep.sh`) runs the combined
+    export-and-check pipeline in one process for quick iteration.
 
 The second kernel follows Pico (Eisenberg's thesis, chapter 5): any
 expression of any type of kind `Type` can occur in a type, a cast of a
 constructor moves into its fields, and type safety rests on the consistency
-of closed coercions. PLAN.md (slices 1b through 7) has the design, with the
-sections and lemmas of the thesis that each part follows.
+of closed coercions. [PLAN.md](PLAN.md) (slices 1b through 10) gives the full
+design and the sections and lemmas of the thesis that each part follows.
 
-The totality caveat below applies to the second kernel too. Its checker
-returns `Just` only after the checks of all premises returned `Just`, and
-builds the derivation from their results. The tests force every derivation
-with `DHCore.Dep.Force` (`wfSigSize`, `derivSize`, `rcoSize`), verify
-multi-step type erasure (`DHCore.Dep.EraseThm.eraseSteps` and `evalRTerm`),
-and include compile-time checks (`test/DepStatic.hs`, `test/CompileTime.hs`,
-`test/negative-ct/NegDepAcceptsWrong.hs`).
+The second kernel's checker returns `Just` only after all premise checks
+return `Just`, and constructs the derivation from their results. The tests
+force every derivation with `DHCore.Dep.Force` (`wfSigSize`, `derivSize`,
+`rcoSize`), verify multi-step type erasure (`DHCore.Dep.EraseThm.eraseSteps`
+and `evalRTerm`), and include compile-time checks (`test/DepStatic.hs`,
+`test/CompileTime.hs`, `test/negative-ct/NegDepAcceptsWrong.hs`).
 
 The typing and reduction rules use term functions in their indices: the
 rule for type application gives the type `instTy b t`, and the beta rule
@@ -139,49 +163,106 @@ equations, so the rules reduce in types, and a derivation or a reduction
 trace for a concrete program can be checked at compile time
 (`test/Static.hs`).
 
-**Caveat: totality.** Haskell is lazy and partial, so `Typed a undefined`
-has the same type as a real result. A derivation is evidence only when it is
-a total value. The tests force each derivation (`derivSize`). GHC's totality
-checker (`-fwrite-totality -ddump-totality`) verifies `DHCore.Check.synth`,
-all 10/10 plain kernel modules, and 100% of every proof and metatheory module
-in both kernels as `total`; only the non-SCT checking SCC in `DHCore.Dep.Check`
-(and `DHCore.Dep.Force.accepts`) remains `unknown` (NOTES.md records the exact
-breakdown). Lean4Lean has the same gap in another form: its checker is a
-`partial def`.
+**Type safety and erasure.** `progress`, `preserve`, coercion consistency
+(`DHCore.Dep.Complete`), and forward/converse erasure simulation
+(`DHCore.Dep.EraseThm`) are machine-checked theorems for closed expressions in
+a well-formed signature, subject to the limitations below. The plain kernel
+proofs use `synth` to recover types needed at runtime (Note [Retained types in
+typing lemmas] in `DHCore.Preservation`).
 
-**Caveat: signatures.** The typing rules do not check the signature. With a
-field type that has a free type variable, a constructor can hide a `Bool`
-and a case can give it back as a `Nat`. A derivation is evidence only
-together with `WfSig sig`; `checkClosed` and the importer check it (Note
-[Well-formed signatures] in `DHCore.Typing`).
+## Current limitations
 
-**Caveat: importer projection boundaries.** `importer/DHCore/DepImport.hs`
-checks a strict subset of GHC Core and projects three GHC features explicitly
-(documented in `NOTES.md`, "Explicit importer projection boundaries"):
-type translation projects linearity multiplicities and retains arrow
-matchability. A `DEFAULT`-only
-newtype `case` translates to call-by-name `ELet` (erasing strict evaluation on
-bottoming scrutinees), and skipped top-level bindings whose types translate
-cleanly contribute their translated types as assumptions (`assumed :: ...`)
-for downstream bindings in the same module. Multi-mode self-hosting totals
-report both runs and distinct modules.
+### 1. Type safety and erasure, not yet logical soundness
 
-Pass `--show-assumptions` to `dhcore-import-dep` to list the skipped
-local definitions used by each checked binding. The importer follows
-references in the translated type and body, including dependencies of
-earlier callers. In `OpaqueDependency.hs`, both callers report
-`opaque@1`. The number is the one-based telescope position. The
-independent binding reports `none`. The report also gives GHC's effective
-Safe Haskell mode for the module. External contracts, module trust and
-the fidelity of the Core translation have separate proof obligations.
+The kernel proves **type safety and erasure**: well-typed programs do not get
+stuck, closed coercions are consistent, and erasing types and coercions
+preserves runtime behavior. It does **not** yet prove **logical consistency**
+(that `Void` is uninhabited), because `EFix` inhabits every type and the
+calculus collapses universes (`Type :: Type`). Bridging to logical soundness
+requires four additions tracked in [GOALS.md](GOALS.md) and
+[PLAN.md](PLAN.md) (Slice 10):
 
-**Type safety.** `progress` and `preserve` are theorems for closed
-expressions in a well-formed signature, with the totality caveat above. The
-proofs use `synth` to recover the types that a lemma needs at runtime
-(Note [Retained types in typing lemmas] in `DHCore.Preservation`). An
-earlier version of `eval` re-ran `synth` after each step instead; with an
-unchecked, ill-formed signature, that check found the type change of the
-example in Note [Well-formed signatures] at the first step.
+1. **Termination modality and mode separation:** separate logical (`%L`) and
+   programmatic (`%P`) bindings, exclude `EFix`, partial matches, exceptions,
+   `IO`, and unsafe casts from `%L`, and prove that `%P` terms cannot enter
+   logical positions (including erased arguments and equality witnesses).
+2. **Strict positivity and guarded recursive newtypes:** enforce strict
+   positivity on logical datatypes in `WfSig` and reject unguarded recursive
+   newtypes in the logical fragment.
+3. **Universe stratification:** replace `Type :: Type` in the logical fragment
+   with stratified universes (`Type 0 : Type 1 : ...`), because an
+   impredicative self-typed universe admits Hurkens' paradox even without
+   `EFix` or negative datatypes.
+4. **Normalization to consistency (Slice 10):** prove Normalization by
+   Evaluation (or a semantic logical-relations model) for the logical fragment
+   so progress and canonical forms yield uninhabitedness of `Void`, within
+   Gödel's second incompleteness bound on metatheory universe strength.
+
+### 2. Trusted Computing Base (TCB) boundaries
+
+* **Host compiler and totality checker.** Haskell is lazy and partial, so
+  `Typed a undefined` has the same type as a real derivation. A derivation is
+  evidence only when it is a total value. GHC's totality checker
+  (`python3 scripts/check-totality.py`, `-fwrite-totality -ddump-totality`)
+  certifies **4,559/4,559 (100%)** standalone values across all 110 kernel
+  modules (`DHCore.*` and `DHCore.Dep.*`, including `DHCore.Dep.Check`,
+  `DHCore.Dep.Force`, and `DHCore.Dep.Env`) as `total`, and the test suite
+  forces every returned derivation (`derivSize`, `wfSigSize`, `rcoSize`).
+  Trust still rests on Dependent GHC's type checker, totality checker, and
+  runtime evaluation.
+* **Untrusted importer and translation fidelity.** `dhcore-export` and
+  `importer/DHCore/DepImport.hs` are outside the kernel TCB. Because
+  `dhcore-check` validates `.ohs` independently without `-package ghc`, an
+  importer bug cannot make `dhcore-check` accept an ill-typed `.ohs` term.
+  However, the fidelity of the translation from GHC Core to `.ohs` is not yet
+  mechanically verified.
+* **Signature well-formedness.** The typing rules assume `WfSig sig`. With an
+  ill-formed signature (for example, a field type with a free type variable),
+  a constructor can hide a `Bool` and a case can return it as a `Nat`. Every
+  checker entry point (`checkClosed`, `dhcore-check`, `dhcore-import-dep`)
+  verifies `WfSig sig` before checking bindings (Note [Well-formed signatures]
+  in `DHCore.Typing`).
+
+### 3. Explicit importer projection boundaries
+
+`importer/DHCore/DepImport.hs` accepts a strict subset of GHC Core and makes
+four explicit boundary choices (detailed in [NOTES.md](NOTES.md)):
+
+* **Linearity vs. matchability:** type translation projects linearity
+  multiplicities away while retaining arrow matchability.
+* **Newtype `DEFAULT` cases:** a `DEFAULT`-only newtype `case` translates to
+  call-by-name `ELet`, which drops strict evaluation on bottoming scrutinees.
+* **Assumed bindings:** skipped top-level bindings whose types translate
+  cleanly enter the module telescope as explicit assumptions (`DefAssumed` /
+  `assumed :: ...`) for downstream bindings. Pass `--show-assumptions` to
+  `dhcore-check` or `dhcore-import-dep` to list every assumed dependency (by
+  one-based telescope position, e.g. `opaque@1`) and GHC's Safe Haskell mode.
+* **No `UnivCo` escape hatch:** the kernel has no `UnivCo` rule, so
+  `DepImport` rejects non-phantom `UnivCo` coercions — including
+  `unsafeCoerce` and `PluginProv` coercions emitted by type-checker plugins —
+  even when GHC accepts them under `-dcore-lint`.
+
+### 4. Single-module `.ohs` artifacts (no cross-module linking yet)
+
+`dhcore-export` and `dhcore-check` currently export and verify one module at a
+time, translating imported definitions into that module's environment from GHC
+interfaces. Incremental cross-module `.ohs` linking (loading pre-checked
+upstream `.checked.ohs` environments directly into `CheckedEnv` across a
+module graph) is a planned next step in [GOALS.md](GOALS.md).
+
+### 5. Remaining GHC Core and semantics gaps
+
+* **General lazy existential opening (Slice 8d):** arbitrary consumer
+  transitions in `DHCore.Dep.ScopedSelector` (cast-headed consumers, strict
+  fields preceded by silent casts, and packages under older lexical frames)
+  remain open.
+* **Broader GHC Core coverage (Slice 9):** remaining representational evidence
+  forms, heterogeneous equality and kind coercions, broader open/closed type
+  families, scoped dictionary selectors, and broader unboxed/primitive and
+  `IO` contracts are tracked in [PLAN.md](PLAN.md).
+* **Call-by-name vs. call-by-need semantics:** `DHCore.Dep.Step` models
+  call-by-name reduction rather than GHC's call-by-need heap semantics with
+  observable sharing, `seq`, and asynchronous exceptions.
 
 ## Example: checking real GHC Core
 
@@ -234,29 +315,24 @@ and `Dependent.hs` show the reports for bindings outside the subset
 
 ## Target calculus and plan
 
-1. **System F** (done). The core of GHC Core without data and coercions.
-2. **System F with algebraic datatypes** (done): a signature of datatype
-   declarations, saturated constructors, `case`, `let` and `fix`. This is
-   GHC Core without casts, coercions and literals. Next: literals and
-   primitive types, mutual recursion (`letrec` with several bindings), and a
-   check of the signature itself.
-3. **Evaluation** (done): call-by-name reduction, progress and
-   preservation. Next: an evaluator with sharing (call by need), and a proof
-   that it agrees with `Step`.
-4. **Importer** (done for a small subset): `importer/`. Next: literals and
-   primitive types, and newtypes and casts, which need coercions.
-5. **System FC**: kinds, coercion types, `Cast`, coercion abstraction and
-   application, and the coercion forms that GADT matches use. The first
-   slice is newtypes and casts.
-6. **Dependent Core**: the constructs of the fork (`DepFunTy`, `TermVarTy`,
-   `TermAppTy`, `ExistsTy`, and `Matchability` on arrows), following the DC
-   calculus of Weirich et al. (ICFP 2017) and its successors. Slice 1 (done)
-   is the second kernel: retained functions, retained matches, coercions
-   and casts, with progress and preservation.
+1. **System F with algebraic datatypes** (done): `DHCore.*` with `WfSig`,
+   `synth`, call-by-name `Step`, `progress`, `preserve`, and Core importer.
+2. **Dependent Core / Pico** (done through Slice 8f): `DHCore.Dep.*` covering
+   general kinds, curried datatypes, promoted constructors, retained
+   functions and matches, nominal and representational coercions, roles,
+   newtypes, casts, primitives, matchability, open/closed type families,
+   erased existentials, coercion consistency, erasure simulation, 100%
+   compiler-checked totality, kernel `CheckedEnv`, binary `.ohs` artifacts,
+   and GHC-free `dhcore-check`.
+3. **Active extensions** (open): general lazy existential opening (Slice 8d),
+   broader GHC Core coverage (Slice 9), and incremental cross-module `.ohs`
+   linking.
+4. **Logical soundness** (long-term, Slice 10): an `EFix`-free, strictly
+   positive, universe-stratified logical sub-judgment with Normalization by
+   Evaluation (NbE) connected to System DE's termination modality.
 
-[PLAN.md](PLAN.md) describes steps 5 and 6 in detail: what changes in the
-syntax and the judgments, which parts of the proof grow, and which compiler
-limitations shape the design.
+See [GOALS.md](GOALS.md) for the tracked goal checklist and [PLAN.md](PLAN.md)
+for the slice-by-slice specification and proof obligations.
 
 ## Prior art
 
@@ -277,10 +353,27 @@ limitations shape the design.
 ## Build and test
 
 ```sh
-scripts/check.sh          # -O0 and -O2 builds with -dcore-lint -dstg-lint, runs, negative controls
+scripts/check.sh full             # -O0 and -O2 builds with -dcore-lint -dstg-lint, runs, negative controls, self-host, .ohs roundtrip
+scripts/check.sh fast             # -O0 fast iteration suite
+python3 scripts/check-totality.py # certify 100% totality across all 110 kernel modules
 scripts/ghc.sh O0 --make -fno-code test/Static.hs   # only the compile-time tests
-scripts/import.sh importer/examples/Demo.hs 0 1 2   # the Core importer
-scripts/import-dep.sh importer/examples/DepTag.hs 0 1   # the dependent Core importer
+scripts/import.sh importer/examples/Demo.hs 0 1 2   # plain Core importer
+scripts/import-dep.sh importer/examples/DepTag.hs 0 1   # combined dependent Core importer
+scripts/import-selfhost.sh        # 107-run self-hosting suite across dependent-libraries and DHCore.*
+```
+
+For the decoupled `.ohs` pipeline (after building `dhcore-export` and `dhcore-check`
+via `scripts/check.sh`):
+
+```sh
+# 1. Export GHC Core to a binary .ohs artifact (uses GHC API)
+_build/O2/dhcore-export "$LIBDIR" "$OUTDIR" 2 importer/examples/DepTag.hs DepTag.ohs
+
+# 2. Verify .ohs and mutations without linking -package ghc, writing a checked .ohs
+_build/O2/dhcore-check --show-assumptions --write-checked DepTag.checked.ohs DepTag.ohs both
+
+# 3. Inspect a raw or checked .ohs artifact
+_build/O2/dhcore-check --inspect DepTag.checked.ohs
 ```
 
 Set `DHCORE_GHC` to the `ghc` of the Dependent Haskell fork
