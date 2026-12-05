@@ -1528,6 +1528,45 @@ Order:
     checked a second time.
   - Acceptance: each row is confirmed, or it moves to 11a to 11i.
 
+## Cross-module `.ohs` imports
+
+The goal is in `GOALS.md`: a downstream module binds the rows of each `--dep`
+`.ohs` artifact in `CheckedEnv`, and does not translate the `.hi` unfoldings
+of the upstream modules again. The increments, in order:
+
+1. **Pinned imports, format v2.** Done.
+2. **No `.hi` unfoldings of `--dep` modules.** Done.
+3. **Transparent source-table functions.**
+   - **3a.** Done. A source-table function outside a mutually recursive group
+     is a transparent row with two context entries (the value and its
+     equation). The exporter writes `OhsTransparent`. No binding uses the
+     equation yet.
+   - **3b.** The defining module refers to the value slot of a transparent
+     row and proves reductions with its equation. It does not translate the
+     Core definition again at each use. Then the types of the module refer to
+     the slot, and a downstream module can use the slot too. Acceptance:
+     `DepLinkDown.ohs` has no copy of the body of `plus`; the checked and
+     mutation counts of `DepLinkDown`, `DepLinkTop` and the self-host do not
+     go down; the `+RTS -s` allocation and time of the self-import of
+     `DHCore.Dep.Roles` and `DHCore.Dep.Context` do not regress.
+4. **Stale-upstream check.** Compare the exported Ids of each `--dep` module
+   with the rows of its `.ohs`. This also finds a use that GHC inlines before
+   the translation.
+5. **`--dep` for `dhcore-import-dep`.**
+6. **Transparent mutually recursive source-table groups (`BDefGroup`,
+   `SKGroupTuple`).** Committed. It starts after increment 4 and does not
+   depend on increment 5. Real Core needs it: the census at -O0 (compiler
+   `3d21de8fc5`) finds 24 such groups with 89 source-table functions in 9 of
+   the 81 self-host modules. `DHCore.Dep.Syntax` has 5 groups (35
+   functions), `DHCore.Dep.Ends` 1 group (10), and `DHCore.Dep.Roles` 1 group
+   (8). Until then, these functions are `OhsVerified` rows, and each use
+   copies the body. Cost: a context layout for a group (the group value and
+   its equation, then each member), its `.ohs` form, the changes in
+   `CheckedEnv` and `pushUpstream`, and sharing wrappers that still depend on
+   each group once. It needs heap measurements on `DHCore.Dep.Syntax`,
+   `DHCore.Dep.Roles` and `DHCore.Dep.Context`. A QUESTION gives the layout
+   before the code.
+
 ## Compiler limitations that shape the design
 
 * Plain de Bruijn syntax (`repros/PolyRecAccumNotCertified.hs`,
