@@ -36,7 +36,10 @@ Work on the local branches, in their planned order:
   - Increments 4 (a stale `--dep` artifact stops the export) and 5
     (`--dep` for `dhcore-import-dep`) are on `main`. A full gate of the
     combined tree with 11a passed (1,782 PASS, 0 FAIL).
-  - On the branch after them: increment 6 in progress (not gated).
+  - On the branch after them: increment 6 (`702708c..0d26545`). Its
+    gate failed in one raw check: `RawLocalGroup` still expects the old
+    shape of a local group ("unexpected closed-table sharing"). Update
+    the test or find the cause, then run the gate again.
   - Now: increment 6. Then, in order:
     - 11g for withheld bodies: functions without an axiom get no
       reduction (the transparent row of a source-table function is
