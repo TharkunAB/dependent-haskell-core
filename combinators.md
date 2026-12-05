@@ -198,7 +198,10 @@ format across export, verification, linking, and combinator compilation.
    * When translating a downstream module, checks whether an imported `Id` is
      already provided by a `--dep` `.ohs` file; if so, references it as an
      imported binding in the shared telescope rather than re-inlining its
-     unfolding from GHC `.hi`.
+     unfolding from GHC `.hi`. The exporter removes the `.hi` unfoldings of
+     `--dep` modules, so a use of an upstream `Id` without a slot is outside
+     the subset (Note [Upstream unfoldings in --dep exports] in
+     `DHCoreHost.GhcExport`).
    * Exports each checked binding as `OhsVerified` (`DefChecked`). It does not
      yet export `OhsTransparent` (`DefTransparent`) rows: a downstream module
      copies the upstream body of a type-level function where it needs the

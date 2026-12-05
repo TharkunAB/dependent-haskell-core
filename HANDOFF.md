@@ -58,6 +58,16 @@ all 107/107 self-import runs.
   tests a stale `-O1` `DepLinkUp`, a checked upstream and the chain
   `DepLinkUp -> DepLinkDown -> DepLinkTop`; `TestOhsLink` tests swapped
   upstream bindings, also through a chain.
+- **No `.hi` unfoldings of `--dep` modules:** `dhcore-export` removes the
+  unfolding of each Id of a `--dep` module before the translation
+  (`stripUpstreamUnfoldings` in `importer/DHCoreHost/GhcExport.hs`). An
+  upstream Id without an `.ohs` slot then has no body, so each binding that
+  uses it is assumed or skipped. Before, the translator copied the `.hi`
+  body into the downstream module. `scripts/check.sh` tests this with
+  `importer/examples/DepLinkStale.hs`, which uses a function that is added to
+  a copy of `DepLinkUp` after the export of `DepLinkUp.ohs`. Limit: the
+  unfolding templates of modules without an `.ohs` artifact are not
+  rewritten. See Note [Upstream unfoldings in --dep exports].
 - **Goals and landing page (`8d73b13`, `909f763`):** `GOALS.md` tracks
   satisfied, active, and long-term goals (including Slice 10 Normalization by
   Evaluation and logical soundness in `PLAN.md`). `README.md` presents the
