@@ -574,7 +574,7 @@ scratch build directory such as `/tmp/desc-spike-build` so `_build/` and
 - **Fast dev gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh fast`. Shares one `-O0 -dynamic-too` build (`-j4`) across kernel tests, `CompileTime.hs`, both importers (`both` mode compiles each module once for plain + mutate), `-O0` examples, and all 11 negative controls.
 - **Full milestone gate:** `DHCORE_GHC=<fork ghc> scripts/check.sh` (or `scripts/check.sh full`). Adds `-O2 -dcore-lint -dstg-lint` (`-j4`), multi-opt examples, `scripts/import-selfhost.sh` (parallel `-O0`/`-O1` with `both` mode), and the exact `TyVarTrap` `.hi` audit. Run as a queued memory-capped job, and do not edit the tree while it runs.
 - **Importers:** `scripts/import.sh FILE [OPT ...]` (plain kernel) and `scripts/import-dep.sh FILE [OPT ...]` (second kernel).
-- **Repros:** `DHCORE_GHC=<ghc> repros/check-repros.sh` checks the recorded markers for 45 compiler examples.
+- **Repros:** `DHCORE_GHC=<ghc> repros/check-repros.sh` checks the recorded markers for 47 compiler examples.
 - **Single module check:** `scripts/ghc.sh O0 --make -O0 -dynamic-too -c src/DHCore/Dep/X.hs` (reuses `_build/O0` without triggering unnecessary rebuilds).
 - **Generated modules** (update `ctors` in `scripts/GenDep/Syntax.hs` — or `untypedCtors`/`runtimeCtors` in `scripts/GenDep/Untyped.hs` — and regenerate whenever `Kind`, `Ty`, `Co`, `RCo`, `RArg`, `Expr`, `U`, or `RTerm` constructors change):
   - `./scripts/gen-dep.hs --write all` regenerates all 11 modules (`Lemmas.hs`, `Fresh.hs`, `Eq.hs`, `Scoped.hs`, `Params.hs`, `Untyped.hs`, `EraseThm/RuntimeLemmas.hs`, `Indexed.hs`, `Indexed/Fixed.hs`, `Indexed/Operations.hs`, `Indexed/Params.hs`) in one command using only GHC boot packages (`runhaskell -package-env=-`).
