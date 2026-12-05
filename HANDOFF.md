@@ -1,5 +1,81 @@
 # Handoff (2026-12-05)
 
+## In flight (update this section at each integration)
+
+`main` is at `ba16803`. It is local only. `origin/main` is at `64143ea`, so
+the 26 commits from `d6c5278` to `ba16803` need a push. Each integration
+on `main` passed the full gate. The two PLAN-only commits did not need
+one.
+
+Work on the local branches, in their planned order:
+
+- **Slice 9b** (branch `team/slice9`). Census commit: `8ff7925`.
+  - Step 1 of 9b-1 is built but not committed. Every constructor
+    telescope now takes an environment of Pico arguments
+    (`Arg = ArgTy Ty | ArgCo Co`). The rules and the kernel build pass.
+    Totality, the full gate and the self-host counts are next.
+  - One lemma, `substParamsInstD`, needs the premise that its entry is a
+    type entry. Every use satisfies it by `Refl`.
+  - Then steps 2 to 5 of PLAN 9b-1:
+    - `SEq` entries;
+    - `γ@ω`;
+    - a contextual `Step` with Pico's typing premises, so that
+      preservation no longer needs `NoCoer g`;
+    - `S_KPush` through `build_kpush_co`.
+  - Then 9b items 2 to 4, then the merge of `SField` and `SRField`.
+  - After that, Slices 11c and 11d probably go to the same workstream,
+    because they change the same proofs.
+- **`.ohs` imports** (branch `team/ohs`). The integrated work:
+  - 3a, 3b and 3c: transparent source-table rows, uses through slots,
+    and groups over slots;
+  - the cascade fix.
+  - On the branch:
+    - increment 4: a stale `--dep` artifact stops the export. Its gate is
+      queued.
+    - increment 5: `--dep` for `dhcore-import-dep`. Work in progress.
+  - Approved and not started:
+    - increment 6, with layout L1. The group row and each member row
+      become transparent rows. Conditions:
+      - the reason against L2 is the fold-back, not cost;
+      - a rejecting control for a false reduction;
+      - a note that a native `letrec` from Slice 11f replaces L1's
+        encoding.
+    - form A (declarations over slots), after increment 6. A declaration
+      gets a parameter for each slot that it mentions, as 3c does for
+      groups. Until then, the declaration pins stay.
+- **Slices 11a and 11b** (branch `team/align`, `5fbb3ad` and `a83a8d9`).
+  - 11a: the `SelMatch` crash is fixed, and the other selector forms fail
+    closed with a reason.
+  - 11b: NOTES now agrees with the code.
+  - Before integration: a correction to the NOTES section on `CoHas`
+    (the importer is not a trusted consumer), then a full gate on the
+    rebased branch.
+  - Next: 11h part 1:
+    - `-Werror=incomplete-patterns` for the importer;
+    - reject `Float#` and `Double#` literal alternatives;
+    - the result kind of unlifted datatypes;
+    - assumptions on `OK` lines.
+    Then 11h part 2: `Tick`, dead joins and `SubMultProv`.
+- **Slice 11j**, the open rows of the audit. A read-only verification is
+  in progress. Its NOT COVERED rows go to the item of 11a to 11i that
+  owns them.
+- **The `Desc` spike** (untracked `spike/`) is on hold. It waits for two
+  compiler fixes to be promoted:
+  - source tables for constructors with a retained field that is the
+    result index, or that the result index computes;
+  - case refinement on `foreach` values.
+  Then finish the spike in the retained-field form, and after it the
+  `Is`-box cleanup.
+
+Decisions of 2026-12-05 that the work above depends on:
+
+- The scope is the union of Pico (with the extensions of thesis section
+  5.13) and the Core of the fork. The forms that the corpora show do not
+  decide the scope.
+- Cost does not decide a design. A fast path first is acceptable.
+- System DE work (PLAN Slice 10 and the `system-de` branch) is out of
+  scope for now.
+
 ## Current checkpoint
 
 Use compiler `3d21de8fc5` (`hiVersion 85`, same interface ABI as `c2d60c0dc5`;
@@ -507,15 +583,18 @@ Recent verified highlights:
 
 ## Next, in the order of PLAN.md
 
-1. Run the isolated generic syntax-with-binding universe (`Desc`) spike below
-   before deciding whether to replace any of the 11 generated modules in
-   `src/DHCore/Dep/`.
+1. Finish the isolated generic syntax-with-binding universe (`Desc`) spike
+   below when the compiler fixes that it waits for are promoted (see "In
+   flight"). Then decide whether to replace any of the 11 generated
+   modules in `src/DHCore/Dep/`.
 2. Continue Slice 9. Slice 9a (homogeneous representational evidence) is
    closed; NOTES.md has its role table. Next are heterogeneous equality
    9b (including the `HEq#` existential kind coercion), families 9c,
    kinds/constructors 9d, and representations/IO 9e. `PLAN.md` ("Resume
    Slice 9") has the corpus baseline on `3d21de8fc5`, the skips per work
    item, and the accepted fragments and open cases.
+3. Slice 11 (alignment with Pico and the fork) runs next to Slice 9, in
+   the order that PLAN.md gives.
 
 After slices 8 and 9 pass their producer and proof gates, run a second
 proof cleanup before integrating the System DE branch. See the roadmap
