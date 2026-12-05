@@ -705,11 +705,26 @@ The rules of `CoHas` (`DHCore.Dep.Typing`) give the two endpoints of a
 coercion, and they do not check the kinds of the endpoints. For example,
 `CRefl` accepts any type, and `CApp` checks only the kind of the two
 applications. Pico's rules carry kinding premises. The kernel instead
-makes each consumer of a coercion check the kinds: the cast rules, the
-rules of `CStep` and `CoCall`, and the importer. This keeps the rules small
-and the lemmas about `CoHas` free of kinding derivations. The cost is that
-a rule that uses a coercion without a kind check can accept an ill-kinded
-endpoint. Slice 11c plans Pico's kinding premises.
+makes each rule that uses a coercion check the kinds of the endpoints that
+it uses. Today these rules check an endpoint kind:
+
+* `TyCast` and `TyCastR` check the right endpoint at `KType`. The left
+  endpoint is the type of the cast expression. `TyCastPrim` and
+  `TyCastRPrim` use a primitive right endpoint.
+* `TyCaseR` checks the index `i` at `KTy (tConApp d ts)`. The right
+  endpoint is `reflect e`, the reflection of the typed scrutinee.
+* `KCast` (`TCast`) takes the kinds from the two `TAll` endpoints of its
+  `RCoHas`.
+* `CApp` and `RCApp` check the kind of both applications.
+
+These rules use a coercion and do not check the kinds of its endpoints:
+`TyCoApp` and `TyCoAppR` (the endpoints are the premises of the type of
+the function), `TyAbsurd` (it checks only the result type `r`), and the
+coercion arguments of `CoArgs` and `RCoArgs`.
+
+Invariant: each rule that uses a coercion must check the kinds of the
+endpoints that it uses. A new rule without that check can accept an
+ill-kinded endpoint. Slice 11c adds Pico's kinding premises.
 
 ### What the erasure for the consistency proof drops
 
