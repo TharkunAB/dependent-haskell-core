@@ -42,7 +42,7 @@ import qualified DHCore.DepImport.Family as Fam
 import DHCore.DepStep (stepExpr)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, nub, partition, stripPrefix)
+import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, mapAccumL, nub, partition, stripPrefix)
 import qualified Data.Map.Lazy as LazyMap
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
@@ -6735,7 +6735,10 @@ importGroup env (Core.Rec pairs) = do
     tys <- mapM (tryM . trTy env . idType) vs
     case sequence tys of
         Left err -> do
-            let here = [Binding (getOccString v) ty (Left err) False | (v, ty) <- zip vs tys]
+            -- Each member type is at the row of its member. A member with a
+            -- type takes one entry.
+            let atRows = snd (mapAccumL (\k ty -> either (\e -> (k, Left e)) (\t -> (k + 1, Right (shiftTyN k t))) ty) 0 tys)
+                here = [Binding (getOccString v) ty (Left err) False | (v, ty) <- zip vs atRows]
                 env' = foldl (\acc (v, ty) -> pushNoDef v ty acc) env (zip vs tys)
             pure (here, env')
         Right tys' ->
@@ -6746,7 +6749,9 @@ importGroup env (Core.Rec pairs) = do
                     groupRes <- tryM (if closed then buildLocalGroup env vs tys' pairs else buildOpenGroup env vs tys' pairs)
                     case groupRes of
                         Left err -> do
-                            let here = [Binding (getOccString v) (Right ty) (Left ("member of the group " ++ groupName)) False | (v, ty) <- members]
+                            -- Member j is j entries after the scope of the member
+                            -- types. The group row takes no entry.
+                            let here = [Binding (getOccString v) (Right (shiftTyN j ty)) (Left ("member of the group " ++ groupName)) False | (j, (v, ty)) <- zip [0 ..] members]
                                 env' = foldl (\acc v -> BVar v : acc) env vs
                             pure (Binding groupName (Left err) (Left err) False : here, env')
                         Right (d, typeDeps, sgParamTys, groupTy, groupE, closedTable) -> do
@@ -6918,6 +6923,9 @@ projections. A member of such a group is a 'BVar' in later scopes. It does
 not unfold, so a source-table member of an open group does not reduce in a
 type. Transparent groups (PLAN.md, "Cross-module .ohs imports", increment 6)
 change this.
+
+If a group fails, each member is an assumed row. The failed group takes no
+entry, so the importer shifts the type of member @j@ by @j@.
 -}
 
 {- | The value slots that translated types mention, and the slots that the types
