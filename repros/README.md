@@ -4,9 +4,10 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-On revision `85da58eb0a`, 40 of 42 examples changed relative to their
-recorded diagnostics. `DepMatchApp` and `OptimizedFlagEquations` still
-reproduce. The table gives earlier revision-specific results where marked.
+On revision `3d21de8fc5`, 41 of 42 older examples changed relative to their
+recorded diagnostics. `DepMatchApp` still reproduces (stock GHC).
+`RetainedFieldIndexedNoTable/` is new on that revision and reproduces. The
+table gives earlier revision-specific results where marked.
 
 | Repro | Kind | Status | Summary |
 | --- | --- | --- | --- |
@@ -24,7 +25,7 @@ reproduce. The table gives earlier revision-specific results where marked.
 | `RetainedFieldOrderLint.hs` | bug (Core Lint) | fixed (compiles) | A match on a constructor with a retained field fails Core Lint after desugaring when the field types mention the type parameters in another order than the declaration. |
 | `ClosedEvalNumeral/` | limitation | changed (numeral now reduces to `S Z`; fails GHC-83865 because `Provider` lacks `addTwo (..)`) | The closed compile-time evaluator rejects a numeral argument at kind `Nat` ("The operand has kind Natural"). |
 | `ClosedEvalNestedNumeral/` | limitation | fixed on `85da58eb0a` (reproduced on `17a91696fa` and `72a72fbbf7`) | With the function body exported, a closed call reduces on an explicit successor but stays stuck on the same numeral inside a constructor. Compile the client with and without `-DNUMERAL`. |
-| `OptimizedFlagEquations/` | source tables | reproduces on `85da58eb0a` | At `-O2` an open equation for a function returning a singleton list loses its source axiom when GHC inlines the element conversion. Both `-O0` and `NOINLINE` on the conversion at `-O2` pass. |
+| `OptimizedFlagEquations/` | source tables | fixed on `3d21de8fc5` (reproduced on `85da58eb0a`) | At `-O2` an open equation for a function returning a singleton list loses its source axiom when GHC inlines the element conversion. Both `-O0` and `NOINLINE` on the conversion at `-O2` pass. |
 | `KindPolyRetained.hs` | limitation | fixed (`f6670ee449`, compiles) | A retained field of a kind-variable type that appears in the result type (`Is :: foreach (y :: a) -> Is y`) is rejected (GHC-83605). |
 | `GeneratedInaccessible.hs` | bug (diagnostics) | fixed (`06c5df8c9a`, compiles) | Nested constructor patterns on a retained argument give `-Winaccessible-code` warnings for generated case alternatives, with generated names. |
 | `TotalityVsCertification/` | limitation | changed (mutual recursion now reports `total`; cross-module without `-fwrite-totality` still unknown) | `-ddump-totality` reports mutual recursion and calls of imported functions as unknown, but the source-table certifier accepts the same functions. |
@@ -52,3 +53,4 @@ reproduce. The table gives earlier revision-specific results where marked.
 | `O0DepDropUnfoldings.hs` | bug (`-O0` unfoldings) | fixed (`3f4bda2ef3`) | Any module containing a genuine `DepFunTy` (`foreach (x :: a) -> x :~: x`) skips both `simpleOptPgm` and `Simplifier` at `-O0`, leaving all top-level bindings in Desugar's monolithic `Rec` block and writing `0` unfoldings to `.hi` even with `-fexpose-all-unfoldings -fno-omit-interface-pragmas`. |
 | `CorePrepCallIndexDefaultLint/` | bug (`CorePrep` Lint) | fixed (`dd81c9d3e2`) | Matching on a nested call `th c (sh (S c) x)` inside a retained proof fails `-dcore-lint` after `CorePrep` at both `-O0` and `-O1` (`Invalid nominal index alias evidence`), because `CorePrep` ANF-lifts `sh (S c) x` into a `let` while keeping `call_index ~# T:th c (T:sh (S c) x)` on the `__DEFAULT` alias. |
 | `CorePrepRetainedCoerceArg.hs` | limit (`CorePrep` `sorry!`) | fixed (`dd81c9d3e2`) | Applying a `coerce`-casted `foreach`-returning function directly to an inline constructed retained argument (`MkTag False`) crashes in `CorePrep` with `sorry! Native dependent Core cannot transport constructed retained indices through the domain of a computed retained argument in CorePrep`. Binding `tagFalse = MkTag False` at top level compiles cleanly. |
+| `RetainedFieldIndexedNoTable/` | limitation (source tables) | reproduces on `3d21de8fc5` | A function on an indexed GADT gets no source table when a constructor of the GADT has a retained (`foreach`) field, also when no index mentions the field. The function is total, but other modules cannot reduce it in types (GHC-83865). The same function on a GADT with an ordinary field gets a table. The guard is `indexedAlt` in `GHC.Tc.Gen.SourceClosure` (`null (dataConRepArgBinders con)`). |
