@@ -1312,6 +1312,178 @@ four ingredients, also tracked in `GOALS.md`:
      logical modality, positivity checks, and universe discipline to the
      Slice 10a NbE proof.
 
+## Slice 11: Alignment with Pico and the fork
+
+An audit on 2026-12-05 compared the second kernel and `DHCore.DepImport`
+with all of Pico (thesis, chapter 5, Appendices B and C, and the
+extensions of section 5.13) and with the Core of the fork (compiler
+`3d21de8fc5`, `docs/dependent-haskell/CORE.md`, `GHC.Core.Lint`). The
+audit found no case in which the kernel accepts a false equality or an
+ill-typed closed program. It found many rules that differ from Pico and
+many forms that the kernel cannot express.
+
+Scope rules for this slice:
+
+* The scope is the union of Pico and the fork. A Pico form that the fork
+  does not emit is in scope. The forms that the corpora show do not
+  decide the scope.
+* Cost does not decide a design. Soundness and fidelity decide. Where
+  Pico and the fork differ, the more general form wins. A fast path
+  first is acceptable.
+* Slice 9b already holds these items:
+  - coercion binders in constructor telescopes;
+  - heterogeneous equality, `KindCo` and non-reflexive `ForAllCo` kind
+    coercions;
+  - coercion arguments in types (`τ γ`, `Ty_CApp`, `Co_CApp`, `Co_PiCo`);
+  - instantiation with a coercion (`γ@ω`);
+  - `Co_Lam`, `Co_CLam`, `Co_Fix` and `Co_Let` congruence;
+  - push rules with Pico's typing premises and `build_kpush_co`, so that
+    preservation holds in every context.
+  Slice 11 holds the rest.
+
+Order:
+1. 11a and 11b come first; they are small.
+2. 11c and 11d follow the push step of 9b, because they change the same
+   proofs.
+3. 11h can run in parallel; it changes only the importer.
+4. 11e, 11f and 11g come after 9b, in step with 9c to 9e.
+
+* **11a: importer crash.**
+  - The fault: `selFunNomCo` has no `SelMatch` case. A nominal
+    `SelCo (SelFun SelMatch)` over a `FunCo` stops the import run with an
+    exception.
+  - The work: translate `SelFun SelMatch`, `SelFun SelMult`, `SelFAMatch`
+    and the representational `SelTyCon`. Until a form is translated,
+    reject it with a reason.
+  - Acceptance:
+    - an example module makes the fork emit each form;
+    - no run crashes at `-O0` or `-O2`;
+    - each form checks, or is skipped with its reason.
+* **11b: documentation.** Correct NOTES.md where it disagrees with the
+  code:
+  - `WfSig` and `Sig_ADT`: the kernel checks each declaration against the
+    whole signature. This is a wider form that mutual recursion needs.
+    Record it as a deviation.
+  - "matching Pico" for kinds: the kernel has no `Type : Type` (see
+    11e).
+  - The constructor list of `Kind`.
+  - `KPro` and `IdxDecl`.
+  - The same-kind `CApp` and `Co_AppIrrel`: Pico allows two kinds.
+  - Until 11c, record the design of `CoHas`: the rules have unkinded
+    endpoints, and the consumers check the kinds.
+  - The annotations that the consistency erasure drops (Note [Erased
+    terms] in `DHCore.Dep.Erase`).
+  - A possible gap in the thesis, marked unconfirmed: the statement of
+    Lemma C.83 has no typing premise, but its proof (case `S_BetaIrrel`)
+    uses Lemma C.81, which needs one.
+  - Correct item 3 of Slice 10: the kernel has no `Type :: Type` today.
+  - Acceptance: each statement matches the code.
+* **11c: kinded coercions and regularity.**
+  - Add Pico's kinding premises:
+    - `Co_Refl` (`CRefl`);
+    - `Co_NthRel` and `Co_NthIrrel` (`CNthCon`, `CNthPro`);
+    - `Co_Left`, `Co_RightRel` and `Co_RightIrrel` (`CAppL`, `CAppR`,
+      with the η premise);
+    - `Co_Coherence` (the right endpoint of `CGRefl`);
+    - `Co_Con` (`CCon`, `CPro`);
+    - `Co_AppRel` (`CCall`);
+    - `Co_Step` (`CStep` types its redex at one kind);
+    - `RAPhant`;
+    - `CFieldR` (`RolesSig`).
+  - Prove proposition regularity (C.44), kind regularity for every form
+    (C.43), and both parts of completeness (C.62).
+  - Acceptance:
+    - the three lemmas with the statements of Appendix C;
+    - the full gate passes;
+    - totality is 0/0/0;
+    - no checked count goes down.
+* **11d: theorem statements.** Each theorem of Appendix C gets a kernel
+  theorem with the same statement or a stronger one. Today these differ:
+  - the context lemmas C.5 to C.10, and part 6 of C.35 and C.36;
+  - substitution for every replacement, not only coherent ones (C.34);
+  - C.33, C.52 and C.59;
+  - C.75 to C.77;
+  - the open form of C.86;
+  - the thesis form of progress (C.78);
+  - the lemmas on vectors of coercions.
+  Acceptance: a table in NOTES.md maps each statement of Appendix C to
+  its kernel theorem.
+* **11e: Pico coverage.**
+  - `Type : Type` (`Tc_Type`): `Type` becomes a type of kind `Type`, and
+    terms of kind `Type` check. The 2026-12-05 census counts 309
+    self-host and 27 broad skips of this group.
+  - Case in types (`Ty_Case`), and the full `Alt_Default`.
+  - The nominal forms of `Co_InstRel` and `Co_CInst`.
+  - The decompositions under coercion lambdas: `Co_ArgKLam`,
+    `Co_CArgKLam1`, `Co_CArgKLam2`, `Co_ResLam`, `Co_InstLamRel`,
+    `Co_InstLamIrrel` and `Co_CInstLam`.
+  - Non-linear family patterns (`Ty_Equals`, `Co_AxEquals`).
+  - The `Cev_*` judgments.
+  - Relevance on datatype parameters (`Tc_ADT`).
+  - Pico's `fix` with its rules, next to the binder form: `S_Unroll`,
+    `S_FPush`, `S_Fix` congruence, `E_Unroll`, `R_Fix` and `R_Unroll`.
+  - Acceptance:
+    - each rule has a kernel counterpart with Pico's premises;
+    - each rule has an accepting kernel test and a rejecting control;
+    - where the fork emits the form, an example module checks at `-O0`
+      and `-O2`.
+* **11f: the extensions of section 5.13.**
+  - `let` and `letrec` (5.13.1): compare `ELet` and `EFix` with the
+    thesis, and add a recursive group of several bindings.
+  - The primitive equality check (5.13.2): `Ty_Equals`, `Co_AxEquals`,
+    `Co_AxApart`, `S_EqTrue` and `S_EqFalse`.
+  - Split type applications (5.13.3).
+  - Levity polymorphism (5.13.4), together with 9e.
+  - The `(→)` type constant (5.13.5): `Tc_Arrow`, `Co_Arrow`, `C_Arrow1`
+    and `C_Arrow2`.
+  - Acceptance: as for 11e.
+* **11g: fork coverage.**
+  - The proof alternatives of the fork: the strict retained record, the
+    indexed-constructor proof, and the `DEFAULT [cv]` alias.
+  - The type literals `Nat`, `Symbol` and `Char`, and the `typeNat`
+    rules.
+  - `CoercionTy` (with `τ γ` of 9b), and `InstCo` with a non-reflexive
+    argument (with `γ@ω` of 9b).
+  - These built-in rules with non-reflexive arguments: the scoped
+    closure rules, `FromNaturalNum` and `BoxedPairReconstruction`.
+  - Runtime `Type` pattern matching, and the closure tables.
+  - A global `TermVarTy`.
+  - Data families (with 9c).
+  - Type lets and coercion lets.
+  - Free type variables in types: 311 self-host skips, 204 of them
+    instance methods.
+  - Free coercion variables from a case on a computed index (12 skips,
+    `cmpOrdW`).
+  - Export withholding, interface unfoldings, and a `U:f` family without
+    equations.
+  - Acceptance:
+    - an example module for each form, at `-O0` and `-O2`;
+    - an accepting check and a rejecting control for each;
+    - the census counts go down.
+* **11h: the importer checks the program that GHC compiles.**
+  - `Tick`: keep it as an identity, and check breakpoint ids as Lint
+    does.
+  - Dead join points: translate and check the right side.
+  - Keep the evaluation of the known-tag case, of the scrutinee of an
+    empty case, and of a newtype `DEFAULT` case, or prove each rewrite in
+    the kernel.
+  - Translate a `let` as written; do not inline it in the importer.
+  - Multiplicities: carry them, and check usage as the Lint of the fork
+    does when the check is on.
+  - An injective type translation: keep `ForAllTyFlag`, `FunTyFlag`, and
+    `Type` against `Constraint`. Then the reflexive shortcuts for
+    `ForAllCo`, `FunCo` and `AppCo` compare the real endpoints.
+  - Translate the sub-coercions of these shortcuts. Check the shape and
+    the dependencies of the representational `SubMultProv` arm.
+  - Unlifted datatypes: check the result kind, and keep the levity.
+  - `Float#` and `Double#` literal alternatives: reject them, as Lint
+    does.
+  - Each `OK` line names its assumed bindings by default.
+  - Acceptance:
+    - for each item, an example in which the old and the new paths
+      differ;
+    - no checked count goes down.
+
 ## Compiler limitations that shape the design
 
 * Plain de Bruijn syntax (`repros/PolyRecAccumNotCertified.hs`,
