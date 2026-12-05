@@ -38,12 +38,13 @@ and check real compiled modules against that kernel.
   files. Done: each import is pinned to the fingerprint of the upstream
   artifact, so a stale or swapped upstream fails to link; and the exporter
   removes the `.hi` unfoldings of `--dep` modules, so the translator does not
-  copy the body of an upstream binding without a slot. Open: GHC itself can
-  still inline a small upstream function that the upstream `.ohs` does not
-  contain; a source-table function in the reference component of a mutually
-  recursive group or of a function that a declaration mentions stays an
-  `OhsVerified` row, and a downstream module copies its body at each use; and `dhcore-import-dep` has no `--dep`. A
-  transparent row (`OhsTransparent`) is a slot in its module and downstream.
+  copy the body of an upstream binding without a slot; and the exporter stops
+  if a `--dep` module exports an Id that its `.ohs` has no row for. Open: a
+  source-table function in the reference component of a mutually recursive
+  group or of a function that a declaration mentions stays an `OhsVerified`
+  row, and a downstream module copies its body at each use; and
+  `dhcore-import-dep` has no `--dep`. A transparent row (`OhsTransparent`)
+  is a slot in its module and downstream.
 - **Shrink the Core-to-DHCore translation gap:** Move more explicit evidence
   generation closer to GHC Core so less elaboration lives in the untrusted
   importer.

@@ -159,12 +159,18 @@ all 107/107 self-import runs.
   upstream Id without an `.ohs` slot then has no body, so each binding that
   uses it in the Core is assumed or skipped. Before, the translator copied
   the `.hi` body into the downstream module. `scripts/check.sh` tests this
-  with `importer/examples/DepLinkStale.hs`, which uses a function that is
-  added to a copy of `DepLinkUp` after the export of `DepLinkUp.ohs`.
-  Limits: GHC still inlines small non-recursive upstream functions at -O0
-  before the translation, so such a use is not detected; the unfolding
-  templates of modules without an `.ohs` artifact are not rewritten. See
-  Note [Upstream unfoldings in --dep exports].
+  with `importer/examples/DepLinkStale.hs` and an artifact whose row for
+  `double` has another type. Limit: the unfolding templates of modules
+  without an `.ohs` artifact are not rewritten. See Note [Upstream
+  unfoldings in --dep exports].
+- **Stale `--dep` artifacts (increment 4):** `dhcore-export` compares the
+  exported Ids of each `--dep` module with the rows of its `.ohs` and stops
+  if an Id has no row ("stale --dep artifact for U: no row for the exported
+  Ids ..."). This also finds an upstream function that GHC inlines before
+  the translation. The check uses names only, and only for home modules.
+  `scripts/check.sh` tests it with `DepLinkStale` against `DepLinkUp.ohs`,
+  which has no row for `double`. See Note [Stale --dep artifacts] in
+  `importer/DHCoreHost/GhcExport.hs`.
 - **Transparent source-table rows (increments 3a and 3b):** the importer
   makes a top-level source-table function a transparent row when its type
   and its body are in the subset and the function is not pinned

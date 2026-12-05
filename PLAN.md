@@ -1606,9 +1606,11 @@ of the upstream modules again. The increments, in the order of the work:
   type. A later row that mentions the entry fails, and the other rows are
   checked. Before, every later row failed with "preceding declaration
   failed validation".
-- **Increment 4: stale-upstream check.** Compare the exported Ids of each
-  `--dep` module with the rows of its `.ohs`. This also finds a use that GHC
-  inlines before the translation.
+- **Increment 4: stale-upstream check.** Done. `dhcore-export` compares the
+  exported Ids of each `--dep` module with the rows of its `.ohs` and stops
+  if an Id has no row. This also finds a use that GHC inlines before the
+  translation. Names only: a body that changed with the same type is not
+  found.
 - **Increment 6: transparent mutually recursive source-table groups
   (`BDefGroup`, `SKGroupTuple`).** Committed. It removes the group pins of
   3b. The declaration pins stay.
