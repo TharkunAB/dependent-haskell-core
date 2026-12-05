@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE LambdaCase #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Translate the Core of a @-XDependentTypes@ module into the syntax of the
 second kernel.
@@ -4363,6 +4363,15 @@ trCaseLit env scrut binder result alts p = do
             key <- trLiteral l
             pure (key, rhs)
         _ -> failM "unexpected constructor or pattern binder in a literal case"
+    -- GHC.Core.Lint rejects this shape: "Scrutinising floating-point
+    -- expression with literal pattern in case analysis (see #9238)".
+    -- See Note [Case expression invariants] item (5) in GHC.Core.
+    let isFloating = case p of
+            PFloat -> True
+            PDouble -> True
+            _ -> False
+    when (isFloating && not (null pairs)) $
+        failM "floating-point scrutinee with literal alternatives (GHC.Core.Lint, #9238)"
     let (keys, rhss) = unzip pairs
     unless (validKeys p keys) $ failM "literal case keys must have the scrutinee type and increase strictly"
     e <- trExpr env scrut
@@ -4374,8 +4383,8 @@ trCaseLit env scrut binder result alts p = do
                 covered = case e of
                     ELit l -> l `elem` keys
                     _ -> case p of
-                        PFloat -> covers (2 ^ (32 :: Int))
-                        PDouble -> covers (2 ^ (64 :: Int))
+                        PFloat -> False
+                        PDouble -> False
                         PInt -> covers (maxSigned bounds - minSigned bounds + 1)
                         PWord -> covers (maxUnsigned bounds + 1)
                         PChar -> covers (toInteger (fromEnum (maxBound :: Char)) + 1)
