@@ -2,8 +2,8 @@
 
 ## In flight (update this section at each integration)
 
-`main` is at the commit that last changed this section. It is local only. `origin/main` is at `64143ea`, so
-the commits from `d6c5278` on need a push. Each integration
+`origin/main` was pushed at `a3d9d79`. Later commits on `main` are
+local until the next push. Each integration
 on `main` passed the full gate. The two PLAN-only commits did not need
 one.
 
