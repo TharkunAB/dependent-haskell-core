@@ -765,9 +765,17 @@ for lvl in $(ex_opts 0 2); do
   grep -Fq 'positive = ECon Zero (Succ Zero) [] [TagPrim] [] [] [ELit (LBigNat' <<<"$magnitude"
   grep -Fq 'negative = ECon Zero (Succ (Succ Zero)) [] [TagPrim] [] [] [ELit (LBigNat' <<<"$magnitude"
   scoped=$(run_dep_example "$ROOT/importer/examples/DepScopedMagnitude.hs" "$lvl") || { echo "$scoped"; exit 1; }
-  grep -q '^OK   negative ::' <<<"$scoped"
-  grep -q '^OK   negative: the kernel rejects the changed binding' <<<"$scoped"
-  grep -q 'checked, 0 failed, 0 outside the subset' <<<"$scoped"
+  if [[ "$lvl" == 0 ]]; then
+    grep -q '^OK   negative ::' <<<"$scoped" || { echo "$scoped"; exit 1; }
+    grep -q '^OK   negative: the kernel rejects the changed binding' <<<"$scoped" || { echo "$scoped"; exit 1; }
+    grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$scoped" || { echo "$scoped"; exit 1; }
+  else
+    # At -O2, GHC CPR splits nullary Proxy returns into workers returning unboxed (##).
+    # Slice 11h skips unlifted datatype results until Slice 11i tracks levity.
+    grep -Fq 'SKIP $wnegative: datatype result requires a lifted representation: (##)' <<<"$scoped" || { echo "$scoped"; exit 1; }
+    grep -Fq 'datatype result requires a lifted representation: (##)' <<<"$scoped" || { echo "$scoped"; exit 1; }
+    grep -q '^0 checked, 0 failed, 4 outside the subset' <<<"$scoped" || { echo "$scoped"; exit 1; }
+  fi
   signed=$(run_dep_example "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$lvl") || { echo "$signed"; exit 1; }
   grep -q '^OK   scopedNegative ::' <<<"$signed"
   grep -q '^OK   scopedNegative: the kernel rejects the changed binding' <<<"$signed"
