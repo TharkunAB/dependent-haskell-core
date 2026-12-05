@@ -12,6 +12,7 @@ Exercises:
    @ohsKernelChecked = True@.
 7. Pinned imports: a stale or swapped upstream fails to link, also through an
    import chain; the advisory fields do not change the fingerprint.
+   The reader rejects an artifact of an earlier format version.
 8. Optional end-to-end verification of exported @DepLinkUp.ohs@ and
    @DepLinkDown.ohs@ artifacts, confirming upstream variable references,
    import pins, cross-module mutation rejection, and tamper rejection.
@@ -59,6 +60,7 @@ import DHCoreHost.OHS (
     ohsFormatVersion,
     readOhsFile,
  )
+import qualified Data.ByteString.Lazy as LBS
 import Data.List (isInfixOf)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import System.Environment (getArgs)
@@ -401,6 +403,15 @@ testPinnedImports = do
     _ <- expectRight (checkLinkedOhs False False False [upAdvisory] down) "upstream with other advisory fields"
     putStrLn "PASS TestOhsLink: pinned imports reject stale and swapped upstreams, also in a chain"
 
+-- | The reader rejects a format-1 artifact and asks for a new export.
+testOldFormat :: IO ()
+testOldFormat = do
+    let bytes = encodeOhs (mkMod "OldFormat" [] [] [])
+        -- Bytes 4 to 7 hold the format version (big endian), after the magic.
+        v1 = LBS.take 4 bytes <> LBS.pack [0, 0, 0, 1] <> LBS.drop 8 bytes
+    expectLeftWith "re-export" (decodeOhs v1) "a format-1 artifact must be rejected with a re-export hint"
+    putStrLn "PASS TestOhsLink: the reader rejects .ohs format 1 and asks for a new export"
+
 -- | Count free de Bruijn variable references in an expression above @cutoff@.
 countFreeVars :: Int -> Expr -> Int
 countFreeVars = goE
@@ -550,6 +561,7 @@ main = do
     testDiamondAndReorder
     testSyntheticTamper
     testPinnedImports
+    testOldFormat
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath
