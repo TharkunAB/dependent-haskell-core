@@ -34,7 +34,7 @@ all 107/107 self-import runs.
   closing theorem `closeCheckedDefs` into closed `HasType sig []`. Tested in
   `test/DepEnv.hs` (`757/757` kernel tests at `-O0` and `-O2`).
 - **Binary `.ohs` pipeline (`18e6e5e`):** `importer/DHCoreHost/OHS.hs`
-  implements the hash-consed binary `.ohs` v1 format (topological DAG table
+  implements the hash-consed binary `.ohs` format (topological DAG table
   with `child < parent` validation and an advisory `ohsKernelChecked` bit
   that `dhcore-check` never trusts). `dhcore-export` (`importer/DepExport.hs`)
   links `-package ghc` and writes `.ohs`; `dhcore-check`
@@ -45,6 +45,19 @@ all 107/107 self-import runs.
   (`49,880` DAG nodes), `dhcore-export` takes `5.89s` (`556 MiB` RSS), and
   GHC-free `dhcore-check` (`both` + `--write-checked`) takes `11.99s` at
   `511 MiB` peak RSS (`42/42` checked, `42/42` mutations rejected).
+- **Pinned `.ohs` imports (format v2):** each entry of `ohsImports` is an
+  `OhsImport`: the upstream module name and the `ohsFingerprint` (MD5 from
+  `GHC.Fingerprint`) of the upstream artifact that `dhcore-export` linked. The
+  fingerprint ignores the advisory fields (`ohsKernelChecked`, reasons, `-O`
+  level, Safe Haskell mode), so a `--write-checked` copy of a module without
+  imports keeps it. `DHCoreHost.Link.linkOneModule` rejects an import whose
+  pin differs from the linked upstream ("fingerprint mismatch"), in
+  `dhcore-export`, `dhcore-check` and `dhcore-comb`. The pin identifies an
+  artifact; `dhcore-check` still verifies every upstream binding again. See
+  Note [Pinned .ohs imports] in `importer/DHCoreHost/OHS.hs`. `scripts/check.sh`
+  tests a stale `-O1` `DepLinkUp`, a checked upstream and the chain
+  `DepLinkUp -> DepLinkDown -> DepLinkTop`; `TestOhsLink` tests swapped
+  upstream bindings, also through a chain.
 - **Goals and landing page (`8d73b13`, `909f763`):** `GOALS.md` tracks
   satisfied, active, and long-term goals (including Slice 10 Normalization by
   Evaluation and logical soundness in `PLAN.md`). `README.md` presents the

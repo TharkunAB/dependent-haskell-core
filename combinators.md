@@ -42,7 +42,7 @@ binary tree.
   Dependent Haskell (.hs)
          │  dhcore-export (untrusted GHC API translator)
          ▼
-  .ohs module artifact(s)  ◄── multi-module .ohs linking (reuses .ohs v1)
+  .ohs module artifact(s)  ◄── multi-module .ohs linking (pinned imports)
          │  dhcore-check (GHC-free verified kernel; CheckedEnv + closeCheckedDefs)
          ▼
   Closed Expr + HasType sig [] e a  (progress, preservation, consistency)
@@ -171,7 +171,7 @@ of an external pointer heap:
 ### Design constraint
 
 Do **not** invent a separate interface or summary file format. Upstream modules
-are shared directly as `.ohs` v1 files (`DHCoreHost.OHS`). While slightly less
+are shared directly as `.ohs` files (`DHCoreHost.OHS`). While slightly less
 compact than a bespoke interface format, reusing `.ohs` keeps one artifact
 format across export, verification, linking, and combinator compilation.
 
@@ -191,14 +191,18 @@ format across export, verification, linking, and combinator compilation.
        telescope (matching `DHCore.Dep.Env.CheckedDefs`).
 2. **Exporter integration (`dhcore-export --dep UPSTREAM.ohs`):**
    * Accepts one or more `--dep FILE.ohs` flags (in dependency order).
-   * Records upstream module names in `ohsImports`.
+   * Records each upstream module name and the fingerprint of the linked
+     upstream artifact in `ohsImports` (`.ohs` v2). The linker rejects an
+     import whose fingerprint differs from the linked upstream (Note
+     [Pinned .ohs imports] in `DHCoreHost.OHS`).
    * When translating a downstream module, checks whether an imported `Id` is
      already provided by a `--dep` `.ohs` file; if so, references it as an
      imported binding in the shared telescope rather than re-inlining its
      unfolding from GHC `.hi`.
-   * Marks proof/opaque upstream bindings as `OhsVerified` (`DefChecked`) and
-     type-level computational definitions needed for unfolding as
-     `OhsTransparent` (`DefTransparent`).
+   * Exports each checked binding as `OhsVerified` (`DefChecked`). It does not
+     yet export `OhsTransparent` (`DefTransparent`) rows: a downstream module
+     copies the upstream body of a type-level function where it needs the
+     unfolding.
 3. **Verifier integration (`dhcore-check --dep UPSTREAM.ohs`):**
    * Remains **100% GHC-free** (zero `-package ghc` dependency).
    * Loads and independently verifies every `--dep` `.ohs` file in order
@@ -339,12 +343,13 @@ resulting combinator or Iota tree and compare against `evalRTerm`.
    `needSoundStar`, `needSound`, and unconditional `needProgress` across
    arbitrary nested `RLet` stacks.
 2. **Milestone 2 — Multi-module `.ohs` linking (done):**
-   Reuses `.ohs` v1 directly via `importer/DHCoreHost/Link.hs`,
+   Uses `.ohs` files directly via `importer/DHCoreHost/Link.hs`,
    `dhcore-export --dep UPSTREAM.ohs`, GHC-free `dhcore-check --dep`, and
    GHC-free `dhcore-comb --dep`. Verified in `scripts/check.sh` with
    `DepLinkUp -> DepLinkDown` (including structural twin separation,
    cross-module `OhsTransparent` unfolding, mutation rejection, missing-dep
-   rejection, and upstream tamper rejection).
+   rejection, and upstream tamper rejection), and with stale-upstream
+   rejection through the chain `DepLinkUp -> DepLinkDown -> DepLinkTop`.
 3. **Milestone 3 — `RTerm -> MicroHs -> Iota` compiler and evaluator (done):**
    `importer/DHCoreHost/Combinators.hs`, `importer/DHCoreHost/Iota.hs`,
    `importer/DepComb.hs`, and `importer/TestComb.hs` (100% GHC-free, verified

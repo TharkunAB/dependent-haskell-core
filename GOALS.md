@@ -18,7 +18,7 @@ and check real compiled modules against that kernel.
 | **Compile-time kernel verification** | Satisfied | `DHCore.Dep.Force.accepts` runs the kernel and forces its derivations inside GHC's type checker (`test/CompileTime.hs`, `test/FamilySelect.hs`), with 14 negative rejection controls. |
 | **Proof suite at `-O0` and `-O2` with Core and STG lint** | Satisfied | `scripts/check.sh full` passes all proof tests at both optimization levels with `-dcore-lint -dstg-lint` and `0` `TyVarTrap` interface hits. |
 | **Real-world self-hosting (Slice 8f)** | Satisfied | `scripts/import-selfhost.sh` passes all 107/107 runs across 81 distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules including `Roles` and `Context`), checking 2,058 bindings with 0 failures and 1,736 rejected mutations. |
-| **Decoupled `.ohs` artifact, `CheckedEnv`, and multi-module linking** | Satisfied | Kernel module `DHCore.Dep.Env` defines `CheckedDefs` and `CheckedEnv` storing both verified types and verified bodies (opaque and transparent), with a proven closing theorem (`closeCheckedDefs`) into closed `HasType`. `dhcore-export --dep` emits hash-consed binary `.ohs` v1 files; GHC-free `dhcore-check --dep` links and independently verifies multi-module `.ohs` closures without linking `-package ghc`. |
+| **Decoupled `.ohs` artifact, `CheckedEnv`, and multi-module linking** | Satisfied | Kernel module `DHCore.Dep.Env` defines `CheckedDefs` and `CheckedEnv` storing both verified types and verified bodies (opaque and transparent), with a proven closing theorem (`closeCheckedDefs`) into closed `HasType`. `dhcore-export --dep` emits hash-consed binary `.ohs` v2 files whose imports are pinned to the fingerprint of each upstream artifact; GHC-free `dhcore-check --dep` links and independently verifies multi-module `.ohs` closures without linking `-package ghc`. |
 | **Call-by-need soundness and progress + MicroHs / Iota execution** | Satisfied (Phase 1) | `DHCore.Dep.EraseThm.CallByNeed` (`105/105` total) proves `RLet`-based call-by-need soundness against `ParR` and unconditional progress on `RTerm`. GHC-free `dhcore-comb` compiles verified single- and multi-module `.ohs` closures to MicroHs `.comb` `v8.4` (verified live on `eval.c`), JSON, and Barker Iota bit-code trees evaluated by a 1-rule reducer (`combinators.md`). |
 | **Multi-frame lazy existential metatheory (Slice 8d)** | Satisfied | `DHCore.Dep.ScopedSelector.{OpenReflect,Release,Focus,MultiFocus,Transition}` generalize consistency and preservation to arbitrary `NoCoer` contexts and prove general open `BodyStep` reflection, universal non-outermost `Head` release, nested `ActiveFocus` cursor chains across all 17 evaluation contexts, unconditional multi-frame progress (`progressNested`, `progressMachine`), and complete single- and multi-step converse erasure simulation (`reflectMachineStep`, `reflectMachineSteps`), all 100% `total` (9 tests in `test/DepLexicalFocus.hs`). |
 
@@ -34,7 +34,12 @@ and check real compiled modules against that kernel.
   a previously exported upstream `.ohs` module binds directly into
   `CheckedEnv` (opaque `DefChecked` for proofs and transparent `DefTransparent`
   for type-level functions) instead of re-importing definitions from GHC `.hi`
-  files.
+  files. Done: each import is pinned to the fingerprint of the upstream
+  artifact, so a stale or swapped upstream fails to link. Open: the exporter
+  emits no `OhsTransparent` rows, so a downstream module copies the upstream
+  body of each type-level function it unfolds; nothing stops a fallback to
+  `.hi` unfoldings for an upstream binding without a slot; and
+  `dhcore-import-dep` has no `--dep`.
 - **Shrink the Core-to-DHCore translation gap:** Move more explicit evidence
   generation closer to GHC Core so less elaboration lives in the untrusted
   importer.
