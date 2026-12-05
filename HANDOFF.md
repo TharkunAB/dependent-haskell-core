@@ -67,9 +67,11 @@ Work on the local branches, in their planned order:
     - 11a: the `SelMatch` crash is fixed, and the other selector forms
       fail closed with a reason;
     - 11b: NOTES agrees with the code.
-  - One NOTES correction is still to come. The section on `CoHas` names
-    the importer as a consumer that checks kinds, but the importer is not
-    trusted.
+  - The NOTES section on `CoHas` lists the kernel rules that check the
+    endpoint kinds and the rules that do not (`TyCoApp`, `TyCoAppR`,
+    `TyAbsurd`, `CoArgs`, `RCoArgs`). Slice 11c adds Pico's kinding
+    premises to all of them.
+  - 11h part 1 has not started.
   - Next: 11h part 1:
     - `-Werror=incomplete-patterns` for the importer;
     - reject `Float#` and `Double#` literal alternatives;
