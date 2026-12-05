@@ -9,9 +9,12 @@ one.
 
 Work on the local branches, in their planned order:
 
-- **Slice 9b** (branch `team/slice9`, head `d0204c1` on `8ff7925`, the
+- **Slice 9b** (branch `team/slice9`, head `2e08137` on `8ff7925`, the
   census commit).
-  - `d0204c1` is step 1 of 9b-1, not yet gated. Every constructor
+  - `d0204c1` is step 1 of 9b-1. Totality passes (5,164/5,164, 0/0/0).
+    The first full gate failed because a local `tyArgs` in
+    `DHCore.DepImport` shadowed the kernel function. `2e08137` fixes
+    that, and its full gate is queued. Every constructor
     telescope takes an environment of Pico arguments
     (`Arg = ArgTy Ty | ArgCo Co`).
   - Gate it like this:
