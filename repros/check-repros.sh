@@ -107,6 +107,8 @@ check CorePrepCallIndexDefaultLint "Invalid nominal index alias evidence" CorePr
   --make -O0 -dcore-lint A.hs B.hs
 check CorePrepRetainedCoerceArg "cannot transport constructed retained indices" . \
   -O0 -c CorePrepRetainedCoerceArg.hs
+check ExistsPatSynBuilderIface "does not match its declared type" ExistsPatSynBuilderIface \
+  --make -O1 Client.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
