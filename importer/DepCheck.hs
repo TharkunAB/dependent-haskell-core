@@ -45,6 +45,7 @@ import DHCoreHost.OHS (
 import qualified Data.ByteString.Lazy as LBS
 import Data.List (intercalate)
 import Data.Maybe (isJust)
+import qualified Data.Set as Set
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
@@ -82,10 +83,11 @@ report mode outcomes = do
 
 checkRow ::
     Mode ->
+    Bool ->
     (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding]) ->
     OhsBinding ->
     IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding])
-checkRow mode (env, outs, muts, outBinds) b = case ohbStatus b of
+checkRow mode explain (env, outs, muts, outBinds) b = case ohbStatus b of
     OhsSkipped -> do
         when (mode /= Mutate) (putStrLn ("SKIP " ++ ohbName b ++ ": " ++ ohbReason b))
         pure (env, Skipped : outs, skipMut, b : outBinds)
@@ -123,11 +125,14 @@ checkRow mode (env, outs, muts, outBinds) b = case ohbStatus b of
                             failedBind = b{ohbStatus = OhsAssumed, ohbBody = Nothing, ohbReason = msg}
                         pure (env', Failed : outs, muts', failedBind : outBinds)
                     CheckPassed env' mRoots mVal -> do
-                        putStrLn ("OK   " ++ ohbName b ++ " :: " ++ prettyTy ty)
+                        let assumpSuffix = case mRoots of
+                                Just roots | not (Set.null roots) -> " [assumes: " ++ formatAssumptions roots ++ "]"
+                                _ -> ""
+                        putStrLn ("OK   " ++ ohbName b ++ " :: " ++ prettyTy ty ++ assumpSuffix)
                         case mVal of
                             Just valStr -> putStrLn ("     " ++ ohbName b ++ " = " ++ valStr)
                             Nothing -> pure ()
-                        case mRoots of
+                        when explain $ case mRoots of
                             Just roots -> roots `seq` putStrLn ("LOCAL ASSUMPTIONS " ++ ohbName b ++ ": " ++ formatAssumptions roots)
                             Nothing -> pure ()
                         let muts' = maybe muts (: muts) mutRes
@@ -186,7 +191,7 @@ main = do
             ohs <- readOhsFile ohsPath >>= either (\err -> putStrLn ("invalid .ohs: " ++ err) >> exitFailure) pure
             when (optExplain opts) $ putStrLn ("GHC Safe Haskell mode: " ++ ohsSafeMode ohs)
             let keepBodies = optEval opts || isJust (optWriteChecked opts)
-                trackAssump = optExplain opts && mode /= Mutate
+                trackAssump = mode /= Mutate
             (env0, targetBinds, outImports) <-
                 if null (optDeps opts) && null (ohsImports ohs)
                     then case initCheckedEnv keepBodies (optEval opts) trackAssump (ohsSig ohs) of
@@ -210,7 +215,7 @@ main = do
                         putStrLn ("signature: " ++ show (length (loSig linked)) ++ " datatypes, well formed")
                         putStrLn ("upstreams: " ++ show nUpMods ++ " modules verified (" ++ show nUpBinds ++ " bindings)")
                         pure (envUp, lmBindings (loTarget linked), [OhsImport (ohsModuleName m) (ohsFingerprint m) | m <- depMods])
-            (envFinal, plainRev, mutRev, outBindsRev) <- foldM (checkRow mode) (env0, [], [], []) targetBinds
+            (envFinal, plainRev, mutRev, outBindsRev) <- foldM (checkRow mode (optExplain opts)) (env0, [], [], []) targetBinds
             when (mode /= Mutate) (report mode plainRev)
             when (mode == Both || mode == Mutate) $ do
                 let results = reverse mutRev

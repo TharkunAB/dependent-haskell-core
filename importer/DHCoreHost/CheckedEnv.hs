@@ -1,3 +1,4 @@
+{-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
@@ -44,6 +45,8 @@ import DHCore.Dep.Syntax (
     ConSpine (..),
     Expr (..),
     Kind (..),
+    RArg (..),
+    RCo (..),
     RetVis (..),
     Ty (..),
     reflect,
@@ -54,6 +57,7 @@ import DHCore.Dep.Syntax (
 import DHCore.Dep.Typing (WfSig)
 import DHCoreHost.Mutate (prettyTy)
 import DHCoreHost.OHS (OhsBinding (..), OhsImport, OhsModule (..), OhsStatus (..), ohsFormatVersion)
+import qualified Data.IntMap.Strict as IntMap
 import Data.List (intercalate)
 import Data.Maybe (listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -95,7 +99,7 @@ data CheckedEnv = CheckedEnv
     , ceKeepBodies :: !Bool
     , ceEvalEnabled :: !Bool
     , ceScope :: !EnvScope
-    , ceAssumptions :: !(Maybe [Set.Set Assumption])
+    , ceAssumptions :: !(Maybe (Bool, [Set.Set Assumption]))
     , ceCloseChain :: !(Maybe [CloseStep])
     , ceEntriesRev :: ![CheckedEntry]
     , ceIllKinded :: ![(Int, String)]
@@ -124,7 +128,7 @@ initCheckedEnv keepBodies evalEnabled trackAssumptions sig =
                             , ceKeepBodies = keepBodies || evalEnabled
                             , ceEvalEnabled = evalEnabled
                             , ceScope = scope
-                            , ceAssumptions = if trackAssumptions then Just [] else Nothing
+                            , ceAssumptions = if trackAssumptions then Just (False, []) else Nothing
                             , ceCloseChain = Just []
                             , ceEntriesRev = []
                             , ceIllKinded = []
@@ -192,16 +196,194 @@ evalInCheckedEnv env ty e
                         Nothing -> "not evaluated: the kernel rejects the closed expression"
                     Nothing -> "not evaluated: the kernel rejects the closed expression"
 
--- | Find previously assumed local bindings mentioned in a type or expression.
+{- | Find previously assumed local bindings mentioned in a type or expression
+in a single traversal, with an @O(1)@ fast path when no earlier entry carries
+assumptions.
+-}
 localAssumptions :: Ty -> Maybe Expr -> [Set.Set Assumption] -> Set.Set Assumption
-localAssumptions ty body = walk Zero
+localAssumptions ty mBody past
+    | IntMap.null initial = Set.empty
+    | otherwise = snd (goMaybeExpr 0 mBody (goTy 0 ty (initial, Set.empty)))
   where
-    walk _ [] = Set.empty
-    walk index (roots : rest)
-        | Set.null roots || (freshFlagTy index ty && maybe True (freshFlagE index) body) = later
-        | otherwise = Set.union roots later
-      where
-        later = walk (Succ index) rest
+    !initial = IntMap.fromList [(ix, s) | (ix, s) <- zip [0 ..] past, not (Set.null s)]
+
+    freeOffset :: Int -> Nat -> Int
+    freeOffset !d n
+        | d == 0 = natToInt n
+        | otherwise = case n of
+            Zero -> -1
+            Succ n' -> freeOffset (d - 1) n'
+
+    goVar :: Int -> Nat -> (IntMap.IntMap (Set.Set Assumption), Set.Set Assumption) -> (IntMap.IntMap (Set.Set Assumption), Set.Set Assumption)
+    goVar !d n st@(remMap, acc)
+        | IntMap.null remMap = st
+        | otherwise =
+            let !ix = freeOffset d n
+             in if ix < 0
+                    then st
+                    else case IntMap.updateLookupWithKey (\_ _ -> Nothing) ix remMap of
+                        (Just roots, remMap') ->
+                            let !acc' = Set.union roots acc
+                             in (remMap', acc')
+                        (Nothing, _) -> st
+
+    goList ::
+        (Int -> a -> (IntMap.IntMap (Set.Set Assumption), Set.Set Assumption) -> (IntMap.IntMap (Set.Set Assumption), Set.Set Assumption)) ->
+        Int ->
+        [a] ->
+        (IntMap.IntMap (Set.Set Assumption), Set.Set Assumption) ->
+        (IntMap.IntMap (Set.Set Assumption), Set.Set Assumption)
+    goList _ _ [] st = st
+    goList f !d (x : xs) st
+        | IntMap.null (fst st) = st
+        | otherwise = goList f d xs (f d x st)
+
+    goMaybeExpr !d mExpr st = case mExpr of
+        Nothing -> st
+        Just e -> goExpr d e st
+
+    goKind !d k st
+        | IntMap.null (fst st) = st
+        | otherwise = case k of
+            KType -> st
+            KUnboxed _ -> st
+            KTy a -> goTy d a st
+            KFun m k1 k2 -> goKind (d + 1) k2 (goKind d k1 (goTy d m st))
+
+    goTy !d t st
+        | IntMap.null (fst st) = st
+        | otherwise = case t of
+            TVar y -> goVar d y st
+            TMatchability -> st
+            THidden e -> goExpr d e st
+            TArr m a b -> goTy d b (goTy d a (goTy d m st))
+            TAll m k b -> goTy (d + 1) b (goKind d k (goTy d m st))
+            TExists _ k b -> goTy (d + 1) b (goKind d k st)
+            TPi _ a b -> goTy (d + 1) b (goTy d a st)
+            TCoArr t1 t2 b -> goTy (d + 1) b (goTy d t2 (goTy d t1 st))
+            TCoArrR t1 t2 b -> goTy (d + 1) b (goTy d t2 (goTy d t1 st))
+            TCon _ -> st
+            TFam _ args -> goList goTy d args st
+            TPrim _ -> st
+            TApp f a -> goTy d a (goTy d f st)
+            TCast u rco -> goRCo d rco (goTy d u st)
+            TCo co -> goCo d co st
+            TPro _ _ ts fs -> goList goTy d fs (goList goTy d ts st)
+            TTm e -> goExpr d e st
+
+    goCo !d c st
+        | IntMap.null (fst st) = st
+        | otherwise = case c of
+            CoVar y -> goVar d y st
+            CoRefl t -> goTy d t st
+            CoSym c1 -> goCo d c1 st
+            CoTrans c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoCon _ cs -> goList goCo d cs st
+            CoFamily _ _ ts lhs -> goList goTy d lhs (goList goTy d ts st)
+            CoFamilyCong _ cs -> goList goCo d cs st
+            CoApp c1 c2 -> goCo d c2 (goCo d c1 st)
+            CoAppL c1 -> goCo d c1 st
+            CoAppR c1 -> goCo d c1 st
+            CoPro _ _ ts cs -> goList goCo d cs (goList goTy d ts st)
+            CoStep e1 e2 -> goExpr d e2 (goExpr d e1 st)
+            CoNth _ c1 -> goCo d c1 st
+            CoField _ _ xs kos es c1 -> goCo d c1 (goList goExpr d es (goList goRArg d kos (goList goTy d xs st)))
+            CoCall f cs -> goList goCo d cs (goExpr d f st)
+            CoCase c1 c2 cs -> goList goCo d cs (goCo d c2 (goCo d c1 st))
+            CoCaseR c1 c2 c3 c4 c5 cs -> goList goCo d cs (goCo d c5 (goCo d c4 (goCo d c3 (goCo d c2 (goCo d c1 st)))))
+            CoFieldR _ _ xs kos es rco -> goRCo d rco (goList goExpr d es (goList goRArg d kos (goList goTy d xs st)))
+            CoCoArrL rco -> goRCo d rco st
+            CoCoArrR rco -> goRCo d rco st
+            CoAllDom rco -> goRCo d rco st
+            CoArr m c1 c2 -> goCo d c2 (goCo d c1 (goTy d m st))
+            CoAllIndexDom mf m dc r -> goTy d r (goCo d dc (goTy d m (goTy d mf st)))
+            CoAllFunFlag mf fc a b r -> goTy d r (goKind (d + 1) b (goKind d a (goCo d fc (goTy d mf st))))
+            CoAllFunBody mf fc a b r -> goTy (d + 1) r (goKind (d + 1) b (goKind d a (goCo d fc (goTy d mf st))))
+            CoAll mf k c1 -> goCo (d + 1) c1 (goKind d k (goTy d mf st))
+            CoExists _ c1 -> goCo d c1 st
+            CoPi _ _ a c1 -> goCo (d + 1) c1 (goTy d a st)
+            CoPiD _ _ c1 c2 -> goCo (d + 1) c2 (goCo d c1 st)
+            CoPiDom c1 -> goCo d c1 st
+            CoDom c1 -> goCo d c1 st
+            CoCod c1 -> goCo d c1 st
+            CoInst c1 t -> goTy d t (goCo d c1 st)
+            CoGRefl t c1 -> goCo d c1 (goTy d t st)
+            CoGReflFun t rco -> goRCo d rco (goTy d t st)
+
+    goRCo !d rc st
+        | IntMap.null (fst st) = st
+        | otherwise = case rc of
+            RCoVar y -> goVar d y st
+            RCoRefl t -> goTy d t st
+            RCoReplay t1 t2 e1 e2 -> goExpr d e2 (goExpr d e1 (goTy d t2 (goTy d t1 st)))
+            RCoPackPush t1 t2 e r1 -> goRCo d r1 (goExpr d e (goTy d t2 (goTy d t1 st)))
+            RCoSym r1 -> goRCo d r1 st
+            RCoTrans r1 r2 -> goRCo d r2 (goRCo d r1 st)
+            RCoSub c1 -> goCo d c1 st
+            RCoNew _ ts -> goList goTy d ts st
+            RCoArr m r1 r2 -> goRCo d r2 (goRCo d r1 (goTy d m st))
+            RCoAll mf k r1 -> goRCo (d + 1) r1 (goKind d k (goTy d mf st))
+            RCoExists _ r1 -> goRCo d r1 st
+            RCoPi _ _ a r1 -> goRCo (d + 1) r1 (goTy d a st)
+            RCoPiD _ _ c1 r2 -> goRCo (d + 1) r2 (goCo d c1 st)
+            RCoCon _ rargs -> goList goRArg d rargs st
+            RCoApp r1 c2 -> goCo d c2 (goRCo d r1 st)
+            RCoDom r1 -> goRCo d r1 st
+            RCoCod r1 -> goRCo d r1 st
+            RCoInst r1 t -> goTy d t (goRCo d r1 st)
+            RCoInstK r1 t -> goTy d t (goRCo d r1 st)
+            RCoInstArr r1 t -> goTy d t (goRCo d r1 st)
+            RCoFunDom r1 -> goRCo d r1 st
+            RCoFunInst r1 e -> goExpr d e (goRCo d r1 st)
+            RCoPiDom r1 -> goRCo d r1 st
+            RCoInstR r1 e -> goExpr d e (goRCo d r1 st)
+            RCoCoInst r1 c1 -> goCo d c1 (goRCo d r1 st)
+            RCoRCoArrL r1 -> goRCo d r1 st
+            RCoRCoArrR r1 -> goRCo d r1 st
+            RCoRCoInst r1 r2 -> goRCo d r2 (goRCo d r1 st)
+            RCoField _ _ xs kos es r1 -> goRCo d r1 (goList goExpr d es (goList goRArg d kos (goList goTy d xs st)))
+
+    goRArg !d arg st
+        | IntMap.null (fst st) = st
+        | otherwise = case arg of
+            RANom c1 -> goCo d c1 st
+            RARep r1 -> goRCo d r1 st
+            RAPhant t1 t2 -> goTy d t2 (goTy d t1 st)
+
+    goExpr !d e st
+        | IntMap.null (fst st) = st
+        | otherwise = case e of
+            EVar y -> goVar d y st
+            EMatch _ -> st
+            ELam a b -> goExpr (d + 1) b (goTy d a st)
+            ELamR _ a b -> goExpr (d + 1) b (goTy d a st)
+            EApp f x -> goExpr d x (goExpr d f st)
+            ETLam k b -> goExpr (d + 1) b (goKind d k st)
+            ETApp f t -> goTy d t (goExpr d f st)
+            ECoLam t1 t2 b -> goExpr (d + 1) b (goTy d t2 (goTy d t1 st))
+            ECoLamR t1 t2 b -> goExpr (d + 1) b (goTy d t2 (goTy d t1 st))
+            EPack s w x -> goExpr d x (goTy d w (goTy d s st))
+            EUnpack s p r b -> goExpr (d + 2) b (goTy d r (goExpr d p (goTy d s st)))
+            EObservedCase s orig cur r arms -> goList goExpr (d + 2) arms (goTy d r (goExpr d cur (goExpr d orig (goTy d s st))))
+            EObservedField s cur term -> goExpr d term (goExpr d cur (goTy d s st))
+            EPrivateField s orig cur -> goExpr d cur (goExpr d orig (goTy d s st))
+            EUnpackNested s pkg r arms -> goList goExpr (d + 2) arms (goTy d r (goExpr d pkg (goTy d s st)))
+            EUnpackCase s pkg r arms -> goList goExpr (d + 1) arms (goTy d r (goExpr d pkg (goTy d s st)))
+            EUnpackPack s w payload b -> goExpr (d + 2) b (goExpr d payload (goTy d w (goTy d s st)))
+            ECoApp f c1 -> goCo d c1 (goExpr d f st)
+            ECoAppR f r1 -> goRCo d r1 (goExpr d f st)
+            ECast x c1 -> goCo d c1 (goExpr d x st)
+            ECastR x r1 -> goRCo d r1 (goExpr d x st)
+            ECon _ _ ts _ xs kos es -> goList goExpr d es (goList goRArg d kos (goList goTy d xs (goList goTy d ts st)))
+            ECaseLit x r _ arms def -> goExpr (d + 1) def (goList goExpr (d + 1) arms (goTy d r (goExpr d x st)))
+            ECase x r alts -> goList goExpr d alts (goTy d r (goExpr d x st))
+            ECaseMatch x r m u -> goExpr d u (goExpr d m (goTy d r (goExpr d x st)))
+            ECaseR i x c1 r alts -> goList goExpr d alts (goTy d r (goCo d c1 (goExpr d x (goTy d i st))))
+            ELet a x b -> goExpr (d + 1) b (goExpr d x (goTy d a st))
+            EFix a b -> goExpr (d + 1) b (goTy d a st)
+            ELit _ -> st
+            ETy t -> goTy d t st
+            EAbsurd r c1 -> goCo d c1 (goTy d r st)
 
 -- | Render an assumption set in the standard diagnostic format.
 formatAssumptions :: Set.Set Assumption -> String
@@ -270,7 +452,13 @@ extendAssumedInEnv :: CheckedEnv -> String -> Ty -> String -> CheckOutcome
 extendAssumedInEnv env name ty reason = case assumeEntry env name ty of
     Left err -> CheckScopeError err
     Right (env1, kinded) ->
-        let assump' = fmap (\past -> Set.insert (name, 1 + checkedEnvDepth env) (localAssumptions ty Nothing past) : past) (ceAssumptions env)
+        let assump' =
+                fmap
+                    ( \(hasAny, past) ->
+                        let roots = if hasAny then localAssumptions ty Nothing past else Set.empty
+                         in (True, Set.insert (name, 1 + checkedEnvDepth env) roots : past)
+                    )
+                    (ceAssumptions env)
             msg = case illKindedIn env (`freshFlagTy` ty) of
                 bad : _ -> name ++ ": the type uses " ++ bad ++ ", whose type does not kind-check"
                 [] -> name ++ ": the type does not kind-check"
@@ -281,7 +469,7 @@ extendAssumedInEnv env name ty reason = case assumeEntry env name ty of
                     , ceCloseChain = Nothing
                     , ceEntriesRev = entry : ceEntriesRev env
                     }
-         in if kinded then CheckPassed env' (assump' >>= listToMaybe) Nothing else CheckFailed env' msg
+         in if kinded then CheckPassed env' (assump' >>= listToMaybe . snd) Nothing else CheckFailed env' msg
 
 {- Note [Rejected transparent rows]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -316,7 +504,13 @@ extendEquationPlaceholder env name ty = do
     (env', _) <- assumeEntry env name (shiftTy Zero ty)
     Right
         env'
-            { ceAssumptions = fmap (Set.singleton (name, 1 + checkedEnvDepth env) :) (ceAssumptions env)
+            { ceAssumptions =
+                fmap
+                    ( \(_, past) ->
+                        let prev = maybe Set.empty id (listToMaybe past)
+                         in (True, Set.insert (name, 1 + checkedEnvDepth env) prev : past)
+                    )
+                    (ceAssumptions env)
             , ceCloseChain = Nothing
             }
 
@@ -329,7 +523,13 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
             let failExtend msg = case assumeEntry env name ty of
                     Left err -> CheckScopeError err
                     Right (env1, _) ->
-                        let assump' = fmap (\past -> Set.insert (name, 1 + natToInt n) (localAssumptions ty Nothing past) : past) (ceAssumptions env)
+                        let assump' =
+                                fmap
+                                    ( \(hasAny, past) ->
+                                        let roots = if hasAny then localAssumptions ty Nothing past else Set.empty
+                                         in (True, Set.insert (name, 1 + natToInt n) roots : past)
+                                    )
+                                    (ceAssumptions env)
                             entry = CheckedEntry name OhsAssumed ty Nothing msg
                             env' =
                                 env1
@@ -359,8 +559,11 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                                             | runtimeTypeSize rt > 0 && derivSize de > 0 ->
                                                 let evalRes = evalInCheckedEnv env ty expr
                                                     scope' = EnvScope (Is (Succ (Succ n))) sig g2 ws cr (Just wg2)
-                                                    assump' = fmap (\past -> let roots = localAssumptions ty (Just expr) past in Set.empty : roots : past) (ceAssumptions env)
-                                                    reported = fmap (\past -> localAssumptions ty (Just expr) past) (ceAssumptions env)
+                                                    (reported, assump') = case ceAssumptions env of
+                                                        Nothing -> (Nothing, Nothing)
+                                                        Just (hasAny, past) ->
+                                                            let !roots = if hasAny then localAssumptions ty (Just expr) past else Set.empty
+                                                             in (Just roots, Just (hasAny, roots : roots : past))
                                                     chain' = if ceKeepBodies env then fmap (CloseTransparent ty expr :) (ceCloseChain env) else Nothing
                                                     storedBody = if ceKeepBodies env then Just expr else Nothing
                                                     entry = CheckedEntry name OhsTransparent ty storedBody ""
@@ -378,8 +581,11 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                                             | runtimeTypeSize rt > 0 && derivSize de > 0 ->
                                                 let evalRes = evalInCheckedEnv env ty expr
                                                     scope' = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar t) g) ws cr (Just wg')
-                                                    reported = fmap (\past -> localAssumptions ty (Just expr) past) (ceAssumptions env)
-                                                    assump' = fmap (\past -> localAssumptions ty (Just expr) past : past) (ceAssumptions env)
+                                                    (reported, assump') = case ceAssumptions env of
+                                                        Nothing -> (Nothing, Nothing)
+                                                        Just (hasAny, past) ->
+                                                            let !roots = if hasAny then localAssumptions ty (Just expr) past else Set.empty
+                                                             in (Just roots, Just (hasAny, roots : past))
                                                     chain' = if ceKeepBodies env then fmap (CloseOpaque ty expr :) (ceCloseChain env) else Nothing
                                                     storedBody = if ceKeepBodies env then Just expr else Nothing
                                                     entry = CheckedEntry name OhsVerified ty storedBody ""

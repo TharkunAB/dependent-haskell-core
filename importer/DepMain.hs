@@ -50,6 +50,7 @@ import DHCoreHost.Link (LinkedUpstream (..), linkUpstreamOhs, verifyUpstreamModu
 import DHCoreHost.Mutate (mutate, prettyTy)
 import DHCoreHost.OHS (OhsBinding (..), OhsImport (..), OhsModule (..), OhsStatus (..), ohsFingerprint, readOhsFile, writeOhsFile)
 import Data.Maybe (isJust)
+import qualified Data.Set as Set
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
@@ -96,10 +97,11 @@ report mode outcomes = do
 checkBinding ::
     Mode ->
     Bool ->
+    Bool ->
     (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding]) ->
     Binding ->
     IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding])
-checkBinding mode keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exprRes transparent) =
+checkBinding mode explain keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exprRes transparent) =
     case tyRes of
         Left err -> do
             when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ ": " ++ err))
@@ -139,11 +141,14 @@ checkBinding mode keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exp
                                 ohsRev' = if keepOhs then OhsBinding name OhsAssumed (Just ty) Nothing msg : ohsRev else ohsRev
                             pure (env', Failed : outs, muts', ohsRev')
                         CheckPassed env' mRoots mVal -> do
-                            putStrLn ("OK   " ++ name ++ " :: " ++ prettyTy ty)
+                            let assumpSuffix = case mRoots of
+                                    Just roots | not (Set.null roots) -> " [assumes: " ++ formatAssumptions roots ++ "]"
+                                    _ -> ""
+                            putStrLn ("OK   " ++ name ++ " :: " ++ prettyTy ty ++ assumpSuffix)
                             case mVal of
                                 Just valStr -> putStrLn ("     " ++ name ++ " = " ++ valStr)
                                 Nothing -> pure ()
-                            case mRoots of
+                            when explain $ case mRoots of
                                 Just roots -> roots `seq` putStrLn ("LOCAL ASSUMPTIONS " ++ name ++ ": " ++ formatAssumptions roots)
                                 Nothing -> pure ()
                             let muts' = maybe mutations (: mutations) mutRes
@@ -184,7 +189,7 @@ main = do
     (sig, rows) <- case imported of
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
         Right result -> pure result
-    let trackAssump = moExplain opts && mode /= Mutate
+    let trackAssump = mode /= Mutate
     -- The signature extends the linked upstream signature, and the rows
     -- refer to the upstream rows first.
     let initEnv = case linkedUp of
@@ -194,7 +199,7 @@ main = do
         Left err -> putStrLn ("importer bug: " ++ err) >> exitFailure
         Right e -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure e
     let checkRow _ (Left err) = putStrLn ("importer failed during replay: " ++ err) >> exitFailure
-        checkRow st (Right row) = checkBinding mode keepOhs st row
+        checkRow st (Right row) = checkBinding mode (moExplain opts) keepOhs st row
     (envFinal, plain, mutations, ohsRev) <- foldM checkRow (env0, [], [], []) rows
     when (mode /= Mutate) (report mode plain)
     when (mode == Both || mode == Mutate) $ do

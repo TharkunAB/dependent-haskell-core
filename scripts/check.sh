@@ -79,12 +79,27 @@ ex_opts() {
 source "$ROOT/scripts/import-dep.sh"
 build_dep_importer
 
+assumptions_default=$("$build_dir/dhcore-import-dep" --no-eval "$("$GHC" --print-libdir)" "$build_dir/import-assumptions" 0 "$ROOT/importer/examples/OpaqueDependency.hs") || { echo "$assumptions_default"; exit 1; }
+opaque_default=$(sed -n 's/^OK   caller :: .* \[assumes: \([^]]*\)\]$/\1/p' <<<"$assumptions_default")
+if [[ "$opaque_default" =~ ^opaque@[0-9]+$ ]] &&
+   grep -Eq "^OK   throughCaller :: .* \[assumes: $opaque_default\]$" <<<"$assumptions_default" &&
+   grep -q '^OK   independent :: ' <<<"$assumptions_default" &&
+   ! grep -q '^OK   independent :: .*\[assumes:' <<<"$assumptions_default" &&
+   ! grep -q '^LOCAL ASSUMPTIONS ' <<<"$assumptions_default" &&
+   ! grep -q '^GHC Safe Haskell mode:' <<<"$assumptions_default"; then
+  echo "PASS default OK-line assumptions (direct and transitive)"
+else
+  echo "$assumptions_default"
+  exit 1
+fi
+
 assumptions=$("$build_dir/dhcore-import-dep" --no-eval --show-assumptions "$("$GHC" --print-libdir)" "$build_dir/import-assumptions" 0 "$ROOT/importer/examples/OpaqueDependency.hs") || { echo "$assumptions"; exit 1; }
 opaque=$(sed -n 's/^LOCAL ASSUMPTIONS caller: //p' <<<"$assumptions")
 if [[ "$opaque" =~ ^opaque@[0-9]+$ ]] &&
+   grep -q '^GHC Safe Haskell mode:' <<<"$assumptions" &&
    grep -Fxq "LOCAL ASSUMPTIONS throughCaller: $opaque" <<<"$assumptions" &&
    grep -Fxq 'LOCAL ASSUMPTIONS independent: none' <<<"$assumptions"; then
-  echo "PASS direct and transitive local assumptions"
+  echo "PASS direct and transitive local assumptions (--show-assumptions)"
 else
   echo "$assumptions"
   exit 1
@@ -1020,6 +1035,40 @@ grep -q '^8 checked, 0 failed, 3 outside the subset' <<<"$group_out" &&
   echo "$group_out"; echo "FAIL DepLinkGroup.ohs: halfPlus, two groups, their members and afterE must check"; exit 1;
 }
 echo "PASS --dep groups over a transparent upstream row: pingV+pongV and pingH+pongH check, and afterE checks after pingE+pongE"
+
+echo "=== --dep upstream assumed bindings on OK lines ==="
+mkdir -p "$build_dir/ohs-assump"
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-assump/o0-out" 0 \
+  "$ROOT/importer/examples/OpaqueDependency.hs" "$build_dir/ohs-assump/OpaqueDependency.ohs"
+"$build_dir/dhcore-export" --dep "$build_dir/ohs-assump/OpaqueDependency.ohs" \
+  "$ohs_libdir" "$build_dir/ohs-assump/o0-out" 0 \
+  "$ROOT/importer/examples/OpaqueDownstream.hs" "$build_dir/ohs-assump/OpaqueDownstream.ohs"
+dep_assump_check=$("$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-assump/OpaqueDependency.ohs" \
+  "$build_dir/ohs-assump/OpaqueDownstream.ohs" plain) || { echo "$dep_assump_check"; exit 1; }
+up_opaque=$(sed -n 's/^OK   downDirect :: .* \[assumes: \([^]]*\)\]$/\1/p' <<<"$dep_assump_check")
+if [[ "$up_opaque" =~ ^OpaqueDependency\.opaque@[0-9]+$ ]] &&
+   grep -Eq "^OK   downTransitive :: .* \[assumes: $up_opaque\]$" <<<"$dep_assump_check" &&
+   grep -q '^OK   downClean :: ' <<<"$dep_assump_check" &&
+   ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$dep_assump_check" &&
+   ! grep -q '^LOCAL ASSUMPTIONS ' <<<"$dep_assump_check"; then
+  echo "PASS dhcore-check --dep OK-line upstream assumptions"
+else
+  echo "$dep_assump_check"
+  echo "FAIL dhcore-check --dep OK-line upstream assumptions"
+  exit 1
+fi
+dep_assump_import=$("$build_dir/dhcore-import-dep" --no-eval --dep "$build_dir/ohs-assump/OpaqueDependency.ohs" \
+  "$ohs_libdir" "$build_dir/ohs-assump/import-out" 0 "$ROOT/importer/examples/OpaqueDownstream.hs") || { echo "$dep_assump_import"; exit 1; }
+if grep -Eq "^OK   downDirect :: .* \[assumes: $up_opaque\]$" <<<"$dep_assump_import" &&
+   grep -Eq "^OK   downTransitive :: .* \[assumes: $up_opaque\]$" <<<"$dep_assump_import" &&
+   grep -q '^OK   downClean :: ' <<<"$dep_assump_import" &&
+   ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$dep_assump_import"; then
+  echo "PASS dhcore-import-dep --dep OK-line upstream assumptions"
+else
+  echo "$dep_assump_import"
+  echo "FAIL dhcore-import-dep --dep OK-line upstream assumptions"
+  exit 1
+fi
 
 echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
