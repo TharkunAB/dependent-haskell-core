@@ -53,7 +53,7 @@ import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTy
 import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, matchabilityTy, matchabilityTyCon, matchableDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordRepDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
-import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, isReflMCo, isReflexiveCo, matchableAppProjectionRule, ordinaryAppProjection_maybe)
+import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, isReflMCo, isReflexiveCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, eqSpecTyVar, eqSpecType, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprsFreeVars)
@@ -5100,9 +5100,35 @@ applyCoreArgs env funTy acc args = do
             _ -> failM ("coercion argument disagrees with its binder: " ++ pp co)
     apply f (a, holeTy) = case coreFullView holeTy of
         R.FunTy _ _ _ dom _ -> EApp f <$> trExprAt env dom a
-        R.DepFunTy _ b _ -> EApp f <$> trExprAt env (idType b) a
+        R.DepFunTy _ b _ -> EApp f <$> trExprAt env (idType b) (nominalIndexCast a)
         R.DepDictTy b _ -> EApp f <$> trExprAt env (idType b) a
         _ -> EApp f <$> trExpr env a
+
+{- Note [Retained arguments under a Sub cast]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC can pass a retained argument as @e |> Sub delta@, where @delta@ is
+nominal. The type of the call then contains the index @e |> delta@. See
+Note [Nominal native index casts] in GHC.Core of the compiler.
+
+The kernel rule for a dependent application substitutes the argument
+term into the result type. A representational cast 'ECastR' does not
+give the index of GHC. Thus the importer gives the argument as the
+nominal cast @ECast e delta@. Its type is the same, and the substituted
+result type then agrees with the translation of @e |> delta@.
+
+Recover @delta@ only with 'setNominalRole_maybe', as GHC does. Keep any
+other representational cast.
+-}
+
+{- | Give a representational cast of a retained argument as a nominal cast.
+See Note [Retained arguments under a Sub cast].
+-}
+nominalIndexCast :: Core.CoreExpr -> Core.CoreExpr
+nominalIndexCast (Core.Cast e co)
+    | coercionRole co == R.Representational
+    , Just delta <- setNominalRole_maybe R.Representational co =
+        Core.Cast e delta
+nominalIndexCast e = e
 
 -- | Split leading @forall@ type/coercion variables from a GHC type, discarding matchability flags.
 splitForAllVars :: R.Type -> ([Var], R.Type)

@@ -1234,6 +1234,23 @@ the `fromList` package boundary. The corpus records the first reason
 only, at `-O0` only. A binding can need a second work item after the
 first one.
 
+Follow-up outside 9a to 9e, closed: a retained argument under a `Sub`
+cast. From compiler `d70a2b528a`, GHC at `-O0` with exposed unfoldings
+keeps calls such as `observe @m (xs |> Sub delta)`, where `delta` is
+nominal and the argument is retained. The type of the call contains the
+index `xs |> delta`. The importer gave the argument as a
+representational cast, so the result type of the kernel application did
+not agree with that index. The kernel rejected `branchVector` and
+`observePair` in the testsuite module `NativeRetainedCastDomainWorker`,
+and the four bindings of `NativeRetainedCast` that inline them
+(`literalCut` at `-O0`; `main10`, `main12` and `main14` at `-O2`). No
+importer commit caused the change: the importers at `621ac41`,
+`5d7c6c0`, `7083c24` and `64143ea` all fail with the current compiler.
+The importers at `621ac41` and `5d7c6c0` pass with compiler
+`e396308254`. The importer now gives such an argument as a nominal cast
+(Note [Retained arguments under a Sub cast] in `DHCore.DepImport`). The
+gate runs `DepRetainedSubCast.hs` at `-O0` and `-O2`.
+
 | Work item | First input or check | Acceptance condition |
 | --- | --- | --- |
 | 9a, representational evidence | Done. The gate runs `DepRepBinders.hs` and `DepRepSlots.hs` at `-O0`, `-O1` and `-O2`. | Met. Each projection has the role of its premise. NOTES.md ("Slice 9a: representational evidence binders") names the accepting and the rejecting control of each projection. The `HEq#` existential coercion is the one newly observed binder form. It moved to 9b. |

@@ -654,6 +654,14 @@ for lvl in $(ex_opts 0 1 2); do
 done
 echo "PASS DepPromotedGadt.hs"
 
+for lvl in $(ex_opts 0 2); do
+  report=$(run_dep_example "$ROOT/importer/examples/DepRetainedSubCast.hs" "$lvl") || { echo "$report"; exit 1; }
+  grep -q '^OK   branch ::' <<<"$report" || { echo "$report"; exit 1; }
+  grep -q '^4 checked, 0 failed, 0 outside the subset' <<<"$report" || { echo "$report"; exit 1; }
+  grep -q 'changed bindings rejected, 0 accepted,' <<<"$report" || { echo "$report"; exit 1; }
+done
+echo "PASS DepRetainedSubCast.hs"
+
 for fixture in SourceFunCoherence SourceForAllBody SourceForAllCompose SourceForAllDomain; do
  for lvl in $(ex_opts 0 2); do
   report=$(run_dep_example "$ROOT/importer/examples/$fixture.hs" "$lvl") || { echo "$report"; exit 1; }
