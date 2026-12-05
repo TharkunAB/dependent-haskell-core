@@ -1346,15 +1346,24 @@ Order:
 2. 11c and 11d follow the push step of 9b, because they change the same
    proofs.
 3. 11h can run in parallel; it changes only the importer.
-4. 11e, 11f and 11g come after 9b, in step with 9c to 9e.
+4. 11i comes after the contextual `Step` of 9b. It needs a QUESTION
+   first.
+5. 11e, 11f and 11g come after 9b, in step with 9c to 9e.
+6. 11j can run at any time.
 
-* **11a: importer crash.**
+* **11a: importer crashes.**
   - The fault: `selFunNomCo` has no `SelMatch` case. A nominal
     `SelCo (SelFun SelMatch)` over a `FunCo` stops the import run with an
     exception.
-  - The work: translate `SelFun SelMatch`, `SelFun SelMult`, `SelFAMatch`
-    and the representational `SelTyCon`. Until a form is translated,
-    reject it with a reason.
+  - The work:
+    1. Write a red example first; nobody has run the crash yet.
+    2. Build the importer with `-Wincomplete-patterns` and fix every
+       hit. The audit found one case by reading; the warning finds the
+       whole class.
+    3. Fail closed: reject each form with a reason. Translate
+       `SelFun SelMatch`, `SelFAMatch` and the representational
+       `SelTyCon` where the kernel has the form. `SelFun SelMult` waits
+       for the multiplicity decision of 11i.
   - Acceptance:
     - an example module makes the fork emit each form;
     - no run crashes at `-O0` or `-O2`;
@@ -1398,20 +1407,28 @@ Order:
     - totality is 0/0/0;
     - no checked count goes down.
 * **11d: theorem statements.** Each theorem of Appendix C gets a kernel
-  theorem with the same statement or a stronger one. Today these differ:
-  - the context lemmas C.5 to C.10, and part 6 of C.35 and C.36;
-  - substitution for every replacement, not only coherent ones (C.34);
-  - C.33, C.52 and C.59;
-  - C.75 to C.77;
-  - the open form of C.86;
-  - the thesis form of progress (C.78);
-  - the lemmas on vectors of coercions.
-  Acceptance: a table in NOTES.md maps each statement of Appendix C to
-  its kernel theorem.
+  theorem with the same statement or a stronger one.
+  - First step: read each statement from the PDF of the thesis. Several
+    statements in the audit were transcribed by a helper and nobody
+    checked them.
+  - The audit lists these as different. Confirm each one before you
+    change anything:
+    - the context lemmas C.5 to C.10, and part 6 of C.35 and C.36;
+    - substitution for every replacement, not only coherent ones (C.34);
+    - C.33, C.52 and C.59;
+    - C.75;
+    - the open form of C.86;
+    - the thesis form of progress (C.78);
+    - the lemmas on vectors of coercions.
+  - Acceptance: a table in NOTES.md maps each statement of Appendix C to
+    its kernel theorem.
 * **11e: Pico coverage.**
   - `Type : Type` (`Tc_Type`): `Type` becomes a type of kind `Type`, and
-    terms of kind `Type` check. The 2026-12-05 census counts 309
-    self-host and 27 broad skips of this group.
+    terms of kind `Type` check. The 2026-12-05 census has 309 self-host
+    and 27 broad skips with the reason "not an algebraic datatype:
+    `TYPE`". "Resume Slice 9" calls part of this group large
+    elimination. First confirm on a few skipped bindings that `Tc_Type`
+    covers them.
   - Case in types (`Ty_Case`), and the full `Alt_Default`.
   - The nominal forms of `Co_InstRel` and `Co_CInst`.
   - The decompositions under coercion lambdas: `Co_ArgKLam`,
@@ -1460,29 +1477,56 @@ Order:
     - an example module for each form, at `-O0` and `-O2`;
     - an accepting check and a rejecting control for each;
     - the census counts go down.
-* **11h: the importer checks the program that GHC compiles.**
-  - `Tick`: keep it as an identity, and check breakpoint ids as Lint
-    does.
+* **11h: the importer checks the program that GHC compiles (importer
+  part).**
+  - `Tick`: check breakpoint ids as Lint does, then drop the tick.
   - Dead join points: translate and check the right side.
-  - Keep the evaluation of the known-tag case, of the scrutinee of an
-    empty case, and of a newtype `DEFAULT` case, or prove each rewrite in
-    the kernel.
-  - Translate a `let` as written; do not inline it in the importer.
-  - Multiplicities: carry them, and check usage as the Lint of the fork
-    does when the check is on.
-  - An injective type translation: keep `ForAllTyFlag`, `FunTyFlag`, and
-    `Type` against `Constraint`. Then the reflexive shortcuts for
-    `ForAllCo`, `FunCo` and `AppCo` compare the real endpoints.
-  - Translate the sub-coercions of these shortcuts. Check the shape and
-    the dependencies of the representational `SubMultProv` arm.
-  - Unlifted datatypes: check the result kind, and keep the levity.
+  - Translate the sub-coercions of the reflexive shortcuts for
+    `ForAllCo`, `FunCo` and `AppCo`. Check the shape and the dependencies
+    of the representational `SubMultProv` arm.
+  - Unlifted datatypes: check the result kind. Skip an unlifted datatype
+    with a reason until 11i keeps the levity.
   - `Float#` and `Double#` literal alternatives: reject them, as Lint
     does.
   - Each `OK` line names its assumed bindings by default.
   - Acceptance:
     - for each item, an example in which the old and the new paths
       differ;
-    - no checked count goes down.
+    - a checked count goes down only by listed rows, each with a reason.
+      For example, a binding that checked only because a dead join was
+      dropped moves to "skipped".
+* **11i: the importer checks the program that GHC compiles (kernel
+  part).** These need kernel forms. Write a QUESTION first.
+  - Multiplicities: carry them, and check usage as the Lint of the fork
+    does when the check is on.
+  - An injective type translation: keep `ForAllTyFlag`, `FunTyFlag`, and
+    `Type` against `Constraint`. Then the reflexive shortcuts compare the
+    real endpoints.
+  - Levity of unlifted datatypes (with 9e and 11f).
+  - The evaluation of the known-tag case, of the scrutinee of an empty
+    case, and of a newtype `DEFAULT` case: keep it, or prove each rewrite
+    in the kernel.
+  - A single-use `let` in a case scrutinee: the importer inlines it today
+    to stop a self-host blowup (AGENTS.md, section 8, rule 4). Keep the
+    `let` and remove the blowup in the kernel, or prove the inlining in
+    the kernel. A blowup is a bug to fix, not a reason to rewrite the
+    input.
+  - Acceptance: as for 11h.
+* **11j: the open rows of the audit.**
+  - Rows that the audit could not confirm:
+    - `trTransCo`;
+    - the premises of `K-Exists` and `EPack` against CORE.md;
+    - `trFunForAll`, `trFunWitnessCast` and `trRetDomain`;
+    - the binder order of a worker against `dataConFullSig`;
+    - the lookup of a `U:f` family without equations.
+  - A retained argument: the kernel admits more arguments than
+    `lintRetainedArgument`. Check that each one is sound, or add the
+    premise.
+  - An interface unfolding of a body that the fork withholds can reach
+    the kernel. Confirm or refute this.
+  - Check again the 46 rows that the audit marks "covered". Only 2 were
+    checked a second time.
+  - Acceptance: each row is confirmed, or it moves to 11a to 11i.
 
 ## Compiler limitations that shape the design
 
