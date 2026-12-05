@@ -6,7 +6,8 @@ Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
 On revision `3d21de8fc5`, 41 of 42 older examples changed relative to their
 recorded diagnostics. `DepMatchApp` still reproduces (stock GHC).
-`RetainedFieldIndexedNoTable/` is new on that revision and reproduces. The
+`RetainedFieldIndexedNoTable/` and `FixedIndexEqSpecNoTable/` are new on that
+revision and reproduce. The
 table gives earlier revision-specific results where marked.
 
 | Repro | Kind | Status | Summary |
@@ -54,3 +55,4 @@ table gives earlier revision-specific results where marked.
 | `CorePrepCallIndexDefaultLint/` | bug (`CorePrep` Lint) | fixed (`dd81c9d3e2`) | Matching on a nested call `th c (sh (S c) x)` inside a retained proof fails `-dcore-lint` after `CorePrep` at both `-O0` and `-O1` (`Invalid nominal index alias evidence`), because `CorePrep` ANF-lifts `sh (S c) x` into a `let` while keeping `call_index ~# T:th c (T:sh (S c) x)` on the `__DEFAULT` alias. |
 | `CorePrepRetainedCoerceArg.hs` | limit (`CorePrep` `sorry!`) | fixed (`dd81c9d3e2`) | Applying a `coerce`-casted `foreach`-returning function directly to an inline constructed retained argument (`MkTag False`) crashes in `CorePrep` with `sorry! Native dependent Core cannot transport constructed retained indices through the domain of a computed retained argument in CorePrep`. Binding `tagFalse = MkTag False` at top level compiles cleanly. |
 | `RetainedFieldIndexedNoTable/` | limitation (source tables) | reproduces on `3d21de8fc5` | A function on an indexed GADT gets no source table when a constructor of the GADT has a retained (`foreach`) field, also when no index mentions the field. The function is total, but other modules cannot reduce it in types (GHC-83865). The same function on a GADT with an ordinary field gets a table. The guard is `indexedAlt` in `GHC.Tc.Gen.SourceClosure` (`null (dataConRepArgBinders con)`). |
+| `FixedIndexEqSpecNoTable/` | limitation (source tables) | reproduces on `3d21de8fc5` | A function whose result type has a fixed index (`Nat -> Tm STy`) gets no source table when its body applies a GADT constructor with an equality on that index (`TVar :: Nat -> Tm STy`), also inside a list or under `(s ~ STy) =>`. Other modules cannot reduce it in types (GHC-83865). The same constructor gives a table when the index comes from a pattern match, and a constructor without an equality gives a table at a fixed index. |

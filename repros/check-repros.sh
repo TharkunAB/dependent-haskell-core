@@ -60,6 +60,7 @@ for variant in O0 O2; do
 done
 check OptimizedFlagEquations "GHC-83865" OptimizedFlagEquations --make -O2 Client.hs
 check RetainedFieldIndexedNoTable "GHC-83865" RetainedFieldIndexedNoTable --make -O0 Client.hs
+check FixedIndexEqSpecNoTable "GHC-83865" FixedIndexEqSpecNoTable --make -O0 Client.hs
 check LocalClosedEval "U:addTwo" LocalClosedEval -O0 -dynamic-too -c Local.hs
 check KindPolyRetained "GHC-83605" . -fno-code KindPolyRetained.hs
 check ConstantInRhsNotCertified "GHC-70565" ConstantInRhsNotCertified --make -O0 Client.hs
