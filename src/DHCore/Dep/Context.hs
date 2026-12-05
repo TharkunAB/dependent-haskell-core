@@ -593,13 +593,13 @@ coEnds sig g (CoField j k xs kos es co) (CField c eqSp1 eqSp2 ld lc sa _ eq1 eq2
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case slotVal sig ld lc sa of
-                Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
+                Is2 slots _ -> case justVal (instSlotAt slots k (tyArgs (revTys ts1)) xs es) eq1 of
                     Is t1 ->
                         case justVal
                             ( instSlotAt
                                 slots
                                 k
-                                (revTys ts2)
+                                (tyArgs (revTys ts2))
                                 (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
                                 (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
                             )
@@ -609,13 +609,13 @@ coEnds sig g (CoFieldR j k xs kos es rco) (CFieldR r eqSp1 eqSp2 ld lc _ sa _ eq
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case slotVal sig ld lc sa of
-                Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
+                Is2 slots _ -> case justVal (instSlotAt slots k (tyArgs (revTys ts1)) xs es) eq1 of
                     Is t1 ->
                         case justVal
                             ( instSlotAt
                                 slots
                                 k
-                                (revTys ts2)
+                                (tyArgs (revTys ts2))
                                 (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
                                 (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
                             )
@@ -708,13 +708,13 @@ rcoEnds sig g (RCoField j k xs kos es r) (RCField d eqSp1 eqSp2 ld lc _ sa _ eq1
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
             Is2 _ ts2 -> case slotVal sig ld lc sa of
-                Is2 slots _ -> case justVal (instSlotAt slots k (revTys ts1) xs es) eq1 of
+                Is2 slots _ -> case justVal (instSlotAt slots k (tyArgs (revTys ts1)) xs es) eq1 of
                     Is t1 ->
                         case justVal
                             ( instSlotAt
                                 slots
                                 k
-                                (revTys ts2)
+                                (tyArgs (revTys ts2))
                                 (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
                                 (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
                             )

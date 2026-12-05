@@ -10,6 +10,7 @@ module DHCore.Dep.Indexed.Params where
 import DHCore.Dep.Indexed
 import qualified DHCore.Dep.Indexed.Operations as O
 import DHCore.Dep.Indexed.Reflect (UnitAt (..), forgetUnreflect, unitAt, unreflect)
+import DHCore.Dep.Params (argCoTyArgs (..), shiftTyArgs (..))
 import DHCore.Dep.Sig (Is (..))
 import qualified DHCore.Dep.Syntax as R
 import Data.Fin.Dependent (Fin (..), finToNat (..))
@@ -21,7 +22,9 @@ import GHC.List (List)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Type and expression variables select from the argument list. An index
 past its end selects the closed default used by the raw operation.
-A coercion variable can refer only to a binder inside the declaration.
+A coercion variable can refer only to a binder inside the declaration:
+the argument list has only type entries, so an outside coercion
+variable reads the closed default.
 Each binder extends the target telescope and the local prefix together.
 The image includes the equation with the raw result. In particular,
 looking up an arbitrary raw declaration cannot introduce a free variable.
@@ -45,7 +48,7 @@ atDepth (Under p) (Succ x) = case atDepth p x of
     Outside Refl -> Outside Refl
 
 -- | A parameter lookup returns an existing finite argument or the closed default.
-parameter :: forall {c :: Nat} {n :: Nat}. foreach (ts :: List (Ty (Bounds c n))) (x :: Nat) -> ImageTy (Bounds c n) (R.nthTy (forgetTys ts) x)
+parameter :: forall {c :: Nat} {n :: Nat}. foreach (ts :: List (Ty (Bounds c n))) (x :: Nat) -> ImageTy (Bounds c n) (R.argTy (R.argAt (R.tyArgs (forgetTys ts)) x))
 parameter [] _ = case unitAt of UnitAt t Refl -> ImageTy (Is t) Refl
 parameter (t : _) Zero = ImageTy (Is t) Refl
 parameter (_ : ts) (Succ x) = parameter ts x
@@ -59,7 +62,7 @@ reverseInto [] acc = ImageTys (Is acc) Refl
 reverseInto (t : ts) acc = reverseInto ts (t : acc)
 
 -- | Instantiate R.Kind while preserving its raw parameter equation.
-instantiateK :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.Kind) -> ImageK (Bounds c n) (R.substParamsKindD d (forgetTys ts) raw)
+instantiateK :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.Kind) -> ImageK (Bounds c n) (R.substParamsKindD d (R.tyArgs (forgetTys ts)) raw)
 instantiateK _ _ _ R.KType =
     ImageK (Is KType) Refl
 instantiateK _ _ _ (R.KUnboxed x0) =
@@ -71,16 +74,18 @@ instantiateK d p ts (R.KTy x0) =
 instantiateK d p ts (R.KFun x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateK d p ts x1 of
-                        ImageK (Is y1) Refl ->
-                            case instantiateK (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                                ImageK (Is y2) Refl ->
-                                    ImageK (Is (KFun y0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateK d p ts x1 of
+                                ImageK (Is y1) Refl ->
+                                    case instantiateK (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                        ImageK (Is y2) Refl ->
+                                            ImageK (Is (KFun y0 y1 y2)) Refl
 
 -- | Instantiate R.Ty while preserving its raw parameter equation.
-instantiateTy :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.Ty) -> ImageTy (Bounds c n) (R.substParamsD d (forgetTys ts) raw)
+instantiateTy :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.Ty) -> ImageTy (Bounds c n) (R.substParamsD d (R.tyArgs (forgetTys ts)) raw)
 instantiateTy _ _ ts (R.TVar x) = parameter ts x
 instantiateTy _ _ _ R.TMatchability =
     ImageTy (Is TMatchability) Refl
@@ -99,49 +104,59 @@ instantiateTy d p ts (R.TArr x0 x1 x2) =
 instantiateTy d p ts (R.TAll x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateK d p ts x1 of
+                                ImageK (Is y1) Refl ->
+                                    case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                        ImageTy (Is y2) Refl ->
+                                            ImageTy (Is (TAll y0 y1 y2)) Refl
+instantiateTy d p ts (R.TExists x0 x1 x2) =
+    case O.forgetShiftTys FZ FZ Refl ts of
+        Refl ->
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
                     case instantiateK d p ts x1 of
                         ImageK (Is y1) Refl ->
                             case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
                                 ImageTy (Is y2) Refl ->
-                                    ImageTy (Is (TAll y0 y1 y2)) Refl
-instantiateTy d p ts (R.TExists x0 x1 x2) =
-    case O.forgetShiftTys FZ FZ Refl ts of
-        Refl ->
-            case instantiateK d p ts x1 of
-                ImageK (Is y1) Refl ->
-                    case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                        ImageTy (Is y2) Refl ->
-                            ImageTy (Is (TExists x0 y1 y2)) Refl
+                                    ImageTy (Is (TExists x0 y1 y2)) Refl
 instantiateTy d p ts (R.TPi x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x1 of
-                ImageTy (Is y1) Refl ->
-                    case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                        ImageTy (Is y2) Refl ->
-                            ImageTy (Is (TPi x0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x1 of
+                        ImageTy (Is y1) Refl ->
+                            case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                ImageTy (Is y2) Refl ->
+                                    ImageTy (Is (TPi x0 y1 y2)) Refl
 instantiateTy d p ts (R.TCoArr x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateTy d p ts x1 of
-                        ImageTy (Is y1) Refl ->
-                            case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                                ImageTy (Is y2) Refl ->
-                                    ImageTy (Is (TCoArr y0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateTy d p ts x1 of
+                                ImageTy (Is y1) Refl ->
+                                    case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                        ImageTy (Is y2) Refl ->
+                                            ImageTy (Is (TCoArr y0 y1 y2)) Refl
 instantiateTy d p ts (R.TCoArrR x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateTy d p ts x1 of
-                        ImageTy (Is y1) Refl ->
-                            case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                                ImageTy (Is y2) Refl ->
-                                    ImageTy (Is (TCoArrR y0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateTy d p ts x1 of
+                                ImageTy (Is y1) Refl ->
+                                    case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                        ImageTy (Is y2) Refl ->
+                                            ImageTy (Is (TCoArrR y0 y1 y2)) Refl
 instantiateTy _ _ _ (R.TCon x0) =
     ImageTy (Is (TCon x0)) Refl
 instantiateTy d p ts (R.TFam x0 x1) =
@@ -178,10 +193,10 @@ instantiateTy d p ts (R.TTm x0) =
             ImageTy (Is (TTm y0)) Refl
 
 -- | Instantiate R.Co while preserving its raw parameter equation.
-instantiateCo :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.Co) -> ImageCo (Bounds c n) (R.substParamsCoD d (forgetTys ts) raw)
-instantiateCo _ p _ (R.CoVar x) = case atDepth p x of
+instantiateCo :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.Co) -> ImageCo (Bounds c n) (R.substParamsCoD d (R.tyArgs (forgetTys ts)) raw)
+instantiateCo _ p ts (R.CoVar x) = case atDepth p x of
     Within (Is i) Refl Refl -> ImageCo (Is (CoVar i)) Refl
-    Outside Refl -> case unitAt of UnitAt t Refl -> ImageCo (Is (CoRefl t)) Refl
+    Outside Refl -> case argCoTyArgs (forgetTys ts) x of Refl -> case unitAt of UnitAt t Refl -> ImageCo (Is (CoRefl t)) Refl
 instantiateCo d p ts (R.CoRefl x0) =
     case instantiateTy d p ts x0 of
         ImageTy (Is y0) Refl ->
@@ -321,41 +336,47 @@ instantiateCo d p ts (R.CoAllIndexDom x0 x1 x2 x3) =
 instantiateCo d p ts (R.CoAllFunFlag x0 x1 x2 x3 x4) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateCo d p ts x1 of
-                        ImageCo (Is y1) Refl ->
-                            case instantiateK d p ts x2 of
-                                ImageK (Is y2) Refl ->
-                                    case instantiateK (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
-                                        ImageK (Is y3) Refl ->
-                                            case instantiateTy d p ts x4 of
-                                                ImageTy (Is y4) Refl ->
-                                                    ImageCo (Is (CoAllFunFlag y0 y1 y2 y3 y4)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateCo d p ts x1 of
+                                ImageCo (Is y1) Refl ->
+                                    case instantiateK d p ts x2 of
+                                        ImageK (Is y2) Refl ->
+                                            case instantiateK (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
+                                                ImageK (Is y3) Refl ->
+                                                    case instantiateTy d p ts x4 of
+                                                        ImageTy (Is y4) Refl ->
+                                                            ImageCo (Is (CoAllFunFlag y0 y1 y2 y3 y4)) Refl
 instantiateCo d p ts (R.CoAllFunBody x0 x1 x2 x3 x4) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateCo d p ts x1 of
-                        ImageCo (Is y1) Refl ->
-                            case instantiateK d p ts x2 of
-                                ImageK (Is y2) Refl ->
-                                    case instantiateK (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
-                                        ImageK (Is y3) Refl ->
-                                            case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x4 of
-                                                ImageTy (Is y4) Refl ->
-                                                    ImageCo (Is (CoAllFunBody y0 y1 y2 y3 y4)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateCo d p ts x1 of
+                                ImageCo (Is y1) Refl ->
+                                    case instantiateK d p ts x2 of
+                                        ImageK (Is y2) Refl ->
+                                            case instantiateK (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
+                                                ImageK (Is y3) Refl ->
+                                                    case instantiateTy (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x4 of
+                                                        ImageTy (Is y4) Refl ->
+                                                            ImageCo (Is (CoAllFunBody y0 y1 y2 y3 y4)) Refl
 instantiateCo d p ts (R.CoAll x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateK d p ts x1 of
-                        ImageK (Is y1) Refl ->
-                            case instantiateCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                                ImageCo (Is y2) Refl ->
-                                    ImageCo (Is (CoAll y0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateK d p ts x1 of
+                                ImageK (Is y1) Refl ->
+                                    case instantiateCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                        ImageCo (Is y2) Refl ->
+                                            ImageCo (Is (CoAll y0 y1 y2)) Refl
 instantiateCo d p ts (R.CoExists x0 x1) =
     case instantiateCo d p ts x1 of
         ImageCo (Is y1) Refl ->
@@ -363,19 +384,23 @@ instantiateCo d p ts (R.CoExists x0 x1) =
 instantiateCo d p ts (R.CoPi x0 x1 x2 x3) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x2 of
-                ImageTy (Is y2) Refl ->
-                    case instantiateCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
-                        ImageCo (Is y3) Refl ->
-                            ImageCo (Is (CoPi x0 x1 y2 y3)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x2 of
+                        ImageTy (Is y2) Refl ->
+                            case instantiateCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
+                                ImageCo (Is y3) Refl ->
+                                    ImageCo (Is (CoPi x0 x1 y2 y3)) Refl
 instantiateCo d p ts (R.CoPiD x0 x1 x2 x3) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateCo d p ts x2 of
-                ImageCo (Is y2) Refl ->
-                    case instantiateCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
-                        ImageCo (Is y3) Refl ->
-                            ImageCo (Is (CoPiD x0 x1 y2 y3)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateCo d p ts x2 of
+                        ImageCo (Is y2) Refl ->
+                            case instantiateCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
+                                ImageCo (Is y3) Refl ->
+                                    ImageCo (Is (CoPiD x0 x1 y2 y3)) Refl
 instantiateCo d p ts (R.CoPiDom x0) =
     case instantiateCo d p ts x0 of
         ImageCo (Is y0) Refl ->
@@ -408,10 +433,10 @@ instantiateCo d p ts (R.CoGReflFun x0 x1) =
                     ImageCo (Is (CoGReflFun y0 y1)) Refl
 
 -- | Instantiate R.RCo while preserving its raw parameter equation.
-instantiateRCo :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.RCo) -> ImageRCo (Bounds c n) (R.substParamsRCoD d (forgetTys ts) raw)
-instantiateRCo _ p _ (R.RCoVar x) = case atDepth p x of
+instantiateRCo :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.RCo) -> ImageRCo (Bounds c n) (R.substParamsRCoD d (R.tyArgs (forgetTys ts)) raw)
+instantiateRCo _ p ts (R.RCoVar x) = case atDepth p x of
     Within (Is i) Refl Refl -> ImageRCo (Is (RCoVar i)) Refl
-    Outside Refl -> case unitAt of UnitAt t Refl -> ImageRCo (Is (RCoSub (CoRefl t))) Refl
+    Outside Refl -> case argCoTyArgs (forgetTys ts) x of Refl -> case unitAt of UnitAt t Refl -> ImageRCo (Is (RCoSub (CoRefl t))) Refl
 instantiateRCo d p ts (R.RCoRefl x0) =
     case instantiateTy d p ts x0 of
         ImageTy (Is y0) Refl ->
@@ -465,13 +490,15 @@ instantiateRCo d p ts (R.RCoArr x0 x1 x2) =
 instantiateRCo d p ts (R.RCoAll x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateK d p ts x1 of
-                        ImageK (Is y1) Refl ->
-                            case instantiateRCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                                ImageRCo (Is y2) Refl ->
-                                    ImageRCo (Is (RCoAll y0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateK d p ts x1 of
+                                ImageK (Is y1) Refl ->
+                                    case instantiateRCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                        ImageRCo (Is y2) Refl ->
+                                            ImageRCo (Is (RCoAll y0 y1 y2)) Refl
 instantiateRCo d p ts (R.RCoExists x0 x1) =
     case instantiateRCo d p ts x1 of
         ImageRCo (Is y1) Refl ->
@@ -479,19 +506,23 @@ instantiateRCo d p ts (R.RCoExists x0 x1) =
 instantiateRCo d p ts (R.RCoPi x0 x1 x2 x3) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x2 of
-                ImageTy (Is y2) Refl ->
-                    case instantiateRCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
-                        ImageRCo (Is y3) Refl ->
-                            ImageRCo (Is (RCoPi x0 x1 y2 y3)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x2 of
+                        ImageTy (Is y2) Refl ->
+                            case instantiateRCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
+                                ImageRCo (Is y3) Refl ->
+                                    ImageRCo (Is (RCoPi x0 x1 y2 y3)) Refl
 instantiateRCo d p ts (R.RCoPiD x0 x1 x2 x3) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateCo d p ts x2 of
-                ImageCo (Is y2) Refl ->
-                    case instantiateRCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
-                        ImageRCo (Is y3) Refl ->
-                            ImageRCo (Is (RCoPiD x0 x1 y2 y3)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateCo d p ts x2 of
+                        ImageCo (Is y2) Refl ->
+                            case instantiateRCo (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
+                                ImageRCo (Is y3) Refl ->
+                                    ImageRCo (Is (RCoPiD x0 x1 y2 y3)) Refl
 instantiateRCo d p ts (R.RCoCon x0 x1) =
     case instantiateRArgs d p ts x1 of
         ImageRArgs (Is y1) Refl ->
@@ -580,7 +611,7 @@ instantiateRCo d p ts (R.RCoField x0 x1 x2 x3 x4 x5) =
                                     ImageRCo (Is (RCoField x0 x1 y2 y3 y4 y5)) Refl
 
 -- | Instantiate R.RArg while preserving its raw parameter equation.
-instantiateRArg :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.RArg) -> ImageRArg (Bounds c n) (R.substParamsRArgD d (forgetTys ts) raw)
+instantiateRArg :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.RArg) -> ImageRArg (Bounds c n) (R.substParamsRArgD d (R.tyArgs (forgetTys ts)) raw)
 instantiateRArg d p ts (R.RANom x0) =
     case instantiateCo d p ts x0 of
         ImageCo (Is y0) Refl ->
@@ -597,26 +628,30 @@ instantiateRArg d p ts (R.RAPhant x0 x1) =
                     ImageRArg (Is (RAPhant y0 y1)) Refl
 
 -- | Instantiate R.Expr while preserving its raw parameter equation.
-instantiateE :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.Expr) -> ImageE (Bounds c n) (R.substParamsED d (forgetTys ts) raw)
+instantiateE :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: R.Expr) -> ImageE (Bounds c n) (R.substParamsED d (R.tyArgs (forgetTys ts)) raw)
 instantiateE _ _ ts (R.EVar x) = case parameter ts x of ImageTy (Is t) Refl -> case forgetUnreflect t of Refl -> ImageE (Is (unreflect t)) Refl
 instantiateE _ _ _ (R.EMatch x0) =
     ImageE (Is (EMatch x0)) Refl
 instantiateE d p ts (R.ELam x0 x1) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x1 of
-                        ImageE (Is y1) Refl ->
-                            ImageE (Is (ELam y0 y1)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x1 of
+                                ImageE (Is y1) Refl ->
+                                    ImageE (Is (ELam y0 y1)) Refl
 instantiateE d p ts (R.ELamR x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x1 of
-                ImageTy (Is y1) Refl ->
-                    case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                        ImageE (Is y2) Refl ->
-                            ImageE (Is (ELamR x0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x1 of
+                        ImageTy (Is y1) Refl ->
+                            case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                ImageE (Is y2) Refl ->
+                                    ImageE (Is (ELamR x0 y1 y2)) Refl
 instantiateE d p ts (R.EApp x0 x1) =
     case instantiateE d p ts x0 of
         ImageE (Is y0) Refl ->
@@ -626,11 +661,13 @@ instantiateE d p ts (R.EApp x0 x1) =
 instantiateE d p ts (R.ETLam x0 x1) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateK d p ts x0 of
-                ImageK (Is y0) Refl ->
-                    case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x1 of
-                        ImageE (Is y1) Refl ->
-                            ImageE (Is (ETLam y0 y1)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateK d p ts x0 of
+                        ImageK (Is y0) Refl ->
+                            case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x1 of
+                                ImageE (Is y1) Refl ->
+                                    ImageE (Is (ETLam y0 y1)) Refl
 instantiateE d p ts (R.ETApp x0 x1) =
     case instantiateE d p ts x0 of
         ImageE (Is y0) Refl ->
@@ -640,23 +677,27 @@ instantiateE d p ts (R.ETApp x0 x1) =
 instantiateE d p ts (R.ECoLam x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateTy d p ts x1 of
-                        ImageTy (Is y1) Refl ->
-                            case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                                ImageE (Is y2) Refl ->
-                                    ImageE (Is (ECoLam y0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateTy d p ts x1 of
+                                ImageTy (Is y1) Refl ->
+                                    case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                        ImageE (Is y2) Refl ->
+                                            ImageE (Is (ECoLam y0 y1 y2)) Refl
 instantiateE d p ts (R.ECoLamR x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateTy d p ts x1 of
-                        ImageTy (Is y1) Refl ->
-                            case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                                ImageE (Is y2) Refl ->
-                                    ImageE (Is (ECoLamR y0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateTy d p ts x1 of
+                                ImageTy (Is y1) Refl ->
+                                    case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                        ImageE (Is y2) Refl ->
+                                            ImageE (Is (ECoLamR y0 y1 y2)) Refl
 instantiateE d p ts (R.EPack x0 x1 x2) =
     case instantiateTy d p ts x0 of
         ImageTy (Is y0) Refl ->
@@ -668,33 +709,41 @@ instantiateE d p ts (R.EPack x0 x1 x2) =
 instantiateE d p ts (R.EUnpack x0 x1 x2 x3) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case O.forgetShiftTys FZ FZ Refl (TVar FZ : O.shiftTys FZ FZ ts) of
+            case shiftTyArgs Zero (forgetTys ts) of
                 Refl ->
-                    case instantiateTy d p ts x0 of
-                        ImageTy (Is y0) Refl ->
-                            case instantiateE d p ts x1 of
-                                ImageE (Is y1) Refl ->
-                                    case instantiateTy d p ts x2 of
-                                        ImageTy (Is y2) Refl ->
-                                            case instantiateE (Succ (Succ d)) (Under (Under p)) (TVar FZ : O.shiftTys FZ FZ (TVar FZ : O.shiftTys FZ FZ ts)) x3 of
-                                                ImageE (Is y3) Refl ->
-                                                    ImageE (Is (EUnpack y0 y1 y2 y3)) Refl
+                    case O.forgetShiftTys FZ FZ Refl (TVar FZ : O.shiftTys FZ FZ ts) of
+                        Refl ->
+                            case shiftTyArgs Zero (forgetTys (TVar FZ : O.shiftTys FZ FZ ts)) of
+                                Refl ->
+                                    case instantiateTy d p ts x0 of
+                                        ImageTy (Is y0) Refl ->
+                                            case instantiateE d p ts x1 of
+                                                ImageE (Is y1) Refl ->
+                                                    case instantiateTy d p ts x2 of
+                                                        ImageTy (Is y2) Refl ->
+                                                            case instantiateE (Succ (Succ d)) (Under (Under p)) (TVar FZ : O.shiftTys FZ FZ (TVar FZ : O.shiftTys FZ FZ ts)) x3 of
+                                                                ImageE (Is y3) Refl ->
+                                                                    ImageE (Is (EUnpack y0 y1 y2 y3)) Refl
 instantiateE d p ts (R.EObservedCase x0 x1 x2 x3 x4) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case O.forgetShiftTys FZ FZ Refl (TVar FZ : O.shiftTys FZ FZ ts) of
+            case shiftTyArgs Zero (forgetTys ts) of
                 Refl ->
-                    case instantiateTy d p ts x0 of
-                        ImageTy (Is y0) Refl ->
-                            case instantiateE d p ts x1 of
-                                ImageE (Is y1) Refl ->
-                                    case instantiateE d p ts x2 of
-                                        ImageE (Is y2) Refl ->
-                                            case instantiateTy d p ts x3 of
-                                                ImageTy (Is y3) Refl ->
-                                                    case instantiateEs (Succ (Succ d)) (Under (Under p)) (TVar FZ : O.shiftTys FZ FZ (TVar FZ : O.shiftTys FZ FZ ts)) x4 of
-                                                        ImageEs (Is y4) Refl ->
-                                                            ImageE (Is (EObservedCase y0 y1 y2 y3 y4)) Refl
+                    case O.forgetShiftTys FZ FZ Refl (TVar FZ : O.shiftTys FZ FZ ts) of
+                        Refl ->
+                            case shiftTyArgs Zero (forgetTys (TVar FZ : O.shiftTys FZ FZ ts)) of
+                                Refl ->
+                                    case instantiateTy d p ts x0 of
+                                        ImageTy (Is y0) Refl ->
+                                            case instantiateE d p ts x1 of
+                                                ImageE (Is y1) Refl ->
+                                                    case instantiateE d p ts x2 of
+                                                        ImageE (Is y2) Refl ->
+                                                            case instantiateTy d p ts x3 of
+                                                                ImageTy (Is y3) Refl ->
+                                                                    case instantiateEs (Succ (Succ d)) (Under (Under p)) (TVar FZ : O.shiftTys FZ FZ (TVar FZ : O.shiftTys FZ FZ ts)) x4 of
+                                                                        ImageEs (Is y4) Refl ->
+                                                                            ImageE (Is (EObservedCase y0 y1 y2 y3 y4)) Refl
 instantiateE d p ts (R.EObservedField x0 x1 x2) =
     case instantiateTy d p ts x0 of
         ImageTy (Is y0) Refl ->
@@ -714,7 +763,25 @@ instantiateE d p ts (R.EPrivateField x0 x1 x2) =
 instantiateE d p ts (R.EUnpackNested x0 x1 x2 x3) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case O.forgetShiftTys FZ FZ Refl (TVar FZ : O.shiftTys FZ FZ ts) of
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case O.forgetShiftTys FZ FZ Refl (TVar FZ : O.shiftTys FZ FZ ts) of
+                        Refl ->
+                            case shiftTyArgs Zero (forgetTys (TVar FZ : O.shiftTys FZ FZ ts)) of
+                                Refl ->
+                                    case instantiateTy d p ts x0 of
+                                        ImageTy (Is y0) Refl ->
+                                            case instantiateE d p ts x1 of
+                                                ImageE (Is y1) Refl ->
+                                                    case instantiateTy d p ts x2 of
+                                                        ImageTy (Is y2) Refl ->
+                                                            case instantiateEs (Succ (Succ d)) (Under (Under p)) (TVar FZ : O.shiftTys FZ FZ (TVar FZ : O.shiftTys FZ FZ ts)) x3 of
+                                                                ImageEs (Is y3) Refl ->
+                                                                    ImageE (Is (EUnpackNested y0 y1 y2 y3)) Refl
+instantiateE d p ts (R.EUnpackCase x0 x1 x2 x3) =
+    case O.forgetShiftTys FZ FZ Refl ts of
+        Refl ->
+            case shiftTyArgs Zero (forgetTys ts) of
                 Refl ->
                     case instantiateTy d p ts x0 of
                         ImageTy (Is y0) Refl ->
@@ -722,35 +789,27 @@ instantiateE d p ts (R.EUnpackNested x0 x1 x2 x3) =
                                 ImageE (Is y1) Refl ->
                                     case instantiateTy d p ts x2 of
                                         ImageTy (Is y2) Refl ->
-                                            case instantiateEs (Succ (Succ d)) (Under (Under p)) (TVar FZ : O.shiftTys FZ FZ (TVar FZ : O.shiftTys FZ FZ ts)) x3 of
+                                            case instantiateEs (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
                                                 ImageEs (Is y3) Refl ->
-                                                    ImageE (Is (EUnpackNested y0 y1 y2 y3)) Refl
-instantiateE d p ts (R.EUnpackCase x0 x1 x2 x3) =
-    case O.forgetShiftTys FZ FZ Refl ts of
-        Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateE d p ts x1 of
-                        ImageE (Is y1) Refl ->
-                            case instantiateTy d p ts x2 of
-                                ImageTy (Is y2) Refl ->
-                                    case instantiateEs (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
-                                        ImageEs (Is y3) Refl ->
-                                            ImageE (Is (EUnpackCase y0 y1 y2 y3)) Refl
+                                                    ImageE (Is (EUnpackCase y0 y1 y2 y3)) Refl
 instantiateE d p ts (R.EUnpackPack x0 x1 x2 x3) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case O.forgetShiftTys FZ FZ Refl (TVar FZ : O.shiftTys FZ FZ ts) of
+            case shiftTyArgs Zero (forgetTys ts) of
                 Refl ->
-                    case instantiateTy d p ts x0 of
-                        ImageTy (Is y0) Refl ->
-                            case instantiateTy d p ts x1 of
-                                ImageTy (Is y1) Refl ->
-                                    case instantiateE d p ts x2 of
-                                        ImageE (Is y2) Refl ->
-                                            case instantiateE (Succ (Succ d)) (Under (Under p)) (TVar FZ : O.shiftTys FZ FZ (TVar FZ : O.shiftTys FZ FZ ts)) x3 of
-                                                ImageE (Is y3) Refl ->
-                                                    ImageE (Is (EUnpackPack y0 y1 y2 y3)) Refl
+                    case O.forgetShiftTys FZ FZ Refl (TVar FZ : O.shiftTys FZ FZ ts) of
+                        Refl ->
+                            case shiftTyArgs Zero (forgetTys (TVar FZ : O.shiftTys FZ FZ ts)) of
+                                Refl ->
+                                    case instantiateTy d p ts x0 of
+                                        ImageTy (Is y0) Refl ->
+                                            case instantiateTy d p ts x1 of
+                                                ImageTy (Is y1) Refl ->
+                                                    case instantiateE d p ts x2 of
+                                                        ImageE (Is y2) Refl ->
+                                                            case instantiateE (Succ (Succ d)) (Under (Under p)) (TVar FZ : O.shiftTys FZ FZ (TVar FZ : O.shiftTys FZ FZ ts)) x3 of
+                                                                ImageE (Is y3) Refl ->
+                                                                    ImageE (Is (EUnpackPack y0 y1 y2 y3)) Refl
 instantiateE d p ts (R.ECoApp x0 x1) =
     case instantiateE d p ts x0 of
         ImageE (Is y0) Refl ->
@@ -788,15 +847,17 @@ instantiateE d p ts (R.ECon x0 x1 x2 x3 x4 x5 x6) =
 instantiateE d p ts (R.ECaseLit x0 x1 x2 x3 x4) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateE d p ts x0 of
-                ImageE (Is y0) Refl ->
-                    case instantiateTy d p ts x1 of
-                        ImageTy (Is y1) Refl ->
-                            case instantiateEs (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
-                                ImageEs (Is y3) Refl ->
-                                    case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x4 of
-                                        ImageE (Is y4) Refl ->
-                                            ImageE (Is (ECaseLit y0 y1 x2 y3 y4)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateE d p ts x0 of
+                        ImageE (Is y0) Refl ->
+                            case instantiateTy d p ts x1 of
+                                ImageTy (Is y1) Refl ->
+                                    case instantiateEs (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x3 of
+                                        ImageEs (Is y3) Refl ->
+                                            case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x4 of
+                                                ImageE (Is y4) Refl ->
+                                                    ImageE (Is (ECaseLit y0 y1 x2 y3 y4)) Refl
 instantiateE d p ts (R.ECase x0 x1 x2) =
     case instantiateE d p ts x0 of
         ImageE (Is y0) Refl ->
@@ -830,21 +891,25 @@ instantiateE d p ts (R.ECaseR x0 x1 x2 x3 x4) =
 instantiateE d p ts (R.ELet x0 x1 x2) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateE d p ts x1 of
-                        ImageE (Is y1) Refl ->
-                            case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
-                                ImageE (Is y2) Refl ->
-                                    ImageE (Is (ELet y0 y1 y2)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateE d p ts x1 of
+                                ImageE (Is y1) Refl ->
+                                    case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x2 of
+                                        ImageE (Is y2) Refl ->
+                                            ImageE (Is (ELet y0 y1 y2)) Refl
 instantiateE d p ts (R.EFix x0 x1) =
     case O.forgetShiftTys FZ FZ Refl ts of
         Refl ->
-            case instantiateTy d p ts x0 of
-                ImageTy (Is y0) Refl ->
-                    case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x1 of
-                        ImageE (Is y1) Refl ->
-                            ImageE (Is (EFix y0 y1)) Refl
+            case shiftTyArgs Zero (forgetTys ts) of
+                Refl ->
+                    case instantiateTy d p ts x0 of
+                        ImageTy (Is y0) Refl ->
+                            case instantiateE (Succ d) (Under p) (TVar FZ : O.shiftTys FZ FZ ts) x1 of
+                                ImageE (Is y1) Refl ->
+                                    ImageE (Is (EFix y0 y1)) Refl
 instantiateE _ _ _ (R.ELit x0) =
     ImageE (Is (ELit x0)) Refl
 instantiateE d p ts (R.ETy x0) =
@@ -859,7 +924,7 @@ instantiateE d p ts (R.EAbsurd x0 x1) =
                     ImageE (Is (EAbsurd y0 y1)) Refl
 
 -- | Instantiate List R.Ty while preserving its raw parameter equation.
-instantiateTys :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: List R.Ty) -> ImageTys (Bounds c n) (R.substParamsListD d (forgetTys ts) raw)
+instantiateTys :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: List R.Ty) -> ImageTys (Bounds c n) (R.substParamsListD d (R.tyArgs (forgetTys ts)) raw)
 instantiateTys _ _ _ [] =
     ImageTys (Is []) Refl
 instantiateTys d p ts (x0 : x1) =
@@ -870,7 +935,7 @@ instantiateTys d p ts (x0 : x1) =
                     ImageTys (Is (y0 : y1)) Refl
 
 -- | Instantiate List R.Co while preserving its raw parameter equation.
-instantiateCos :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: List R.Co) -> ImageCos (Bounds c n) (R.substParamsCosD d (forgetTys ts) raw)
+instantiateCos :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: List R.Co) -> ImageCos (Bounds c n) (R.substParamsCosD d (R.tyArgs (forgetTys ts)) raw)
 instantiateCos _ _ _ [] =
     ImageCos (Is []) Refl
 instantiateCos d p ts (x0 : x1) =
@@ -881,7 +946,7 @@ instantiateCos d p ts (x0 : x1) =
                     ImageCos (Is (y0 : y1)) Refl
 
 -- | Instantiate List R.RArg while preserving its raw parameter equation.
-instantiateRArgs :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: List R.RArg) -> ImageRArgs (Bounds c n) (R.substParamsRArgsD d (forgetTys ts) raw)
+instantiateRArgs :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: List R.RArg) -> ImageRArgs (Bounds c n) (R.substParamsRArgsD d (R.tyArgs (forgetTys ts)) raw)
 instantiateRArgs _ _ _ [] =
     ImageRArgs (Is []) Refl
 instantiateRArgs d p ts (x0 : x1) =
@@ -892,7 +957,7 @@ instantiateRArgs d p ts (x0 : x1) =
                     ImageRArgs (Is (y0 : y1)) Refl
 
 -- | Instantiate List R.Expr while preserving its raw parameter equation.
-instantiateEs :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: List R.Expr) -> ImageEs (Bounds c n) (R.substParamsEsD d (forgetTys ts) raw)
+instantiateEs :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: List R.Expr) -> ImageEs (Bounds c n) (R.substParamsEsD d (R.tyArgs (forgetTys ts)) raw)
 instantiateEs _ _ _ [] =
     ImageEs (Is []) Refl
 instantiateEs d p ts (x0 : x1) =

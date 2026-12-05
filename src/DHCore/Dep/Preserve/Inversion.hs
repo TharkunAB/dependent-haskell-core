@@ -53,7 +53,7 @@ import DHCore.Dep.Sig (
     lookupVal (..),
     slotOrder (..),
  )
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..), addNat (..), applyTyArgs (..), instTm (..), revTys (..), substKind (..), tConSpine (..), typeRepl (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RArg (..), RCo (..), Ty (..), addNat (..), applyTyArgs (..), instTm (..), revTys (..), substKind (..), tConSpine (..), tyArgs (..), typeRepl (..))
 import DHCore.Dep.Typing (CoArgs (..), CoHas (..), Entry (..), HasKind (..), RCoArgs (..), RCoHas (..), TypeRetKind)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -64,7 +64,7 @@ import GHC.List (List)
 instSlotConsLookup ::
     foreach (cs :: List Con) (j :: Nat) (k :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
     Lookup cs j (MkCon slots) ->
-    instSlotCons cs j k env xs es :~: instSlotAt slots k env xs es
+    instSlotCons cs j k env xs es :~: instSlotAt slots k (tyArgs env) xs es
 instSlotConsLookup (MkCon _ : _) Zero _ _ _ _ LHere = Refl
 instSlotConsLookup (MkCon _ : cs) (Succ j) k env xs es (LThere l) = instSlotConsLookup cs j k env xs es l
 instSlotConsLookup [] _ _ _ _ _ l = case l of {}
@@ -74,7 +74,7 @@ instSlotOfLookup ::
     foreach (sig :: Sig) (j :: Nat) (k :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
-    instSlotOf sig d j k env xs es :~: instSlotAt slots k env xs es
+    instSlotOf sig d j k env xs es :~: instSlotAt slots k (tyArgs env) xs es
 instSlotOfLookup (MkDecl _ cs : _) j k env xs es LHere lc = instSlotConsLookup cs j k env xs es lc
 instSlotOfLookup (MkDecl _ _ : sig) j k env xs es (LThere ld) lc = instSlotOfLookup sig j k env xs es ld lc
 instSlotOfLookup (MkNewDecl _ _ : sig) j k env xs es (LThere ld) lc = instSlotOfLookup sig j k env xs es ld lc
@@ -89,7 +89,7 @@ instSlotRConsLookup ::
         :~: instSlotAt
                 slots
                 k
-                env
+                (tyArgs env)
                 (pushXsOrd (slotOrder slots) (addNat a j) co xs Zero xs kos es)
                 (pushEsOrd (slotOrder slots) (addNat a j) co xs Zero kos es kos es)
 instSlotRConsLookup (MkCon _ : _) a Zero _ _ _ _ _ _ LHere = case addNatZeroR a of
@@ -107,7 +107,7 @@ instSlotROfLookup ::
         :~: instSlotAt
                 slots
                 k
-                env
+                (tyArgs env)
                 (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
                 (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
 instSlotROfLookup (MkDecl _ cs : _) j k env co xs kos es LHere lc = instSlotRConsLookup cs Zero j k env co xs kos es lc
@@ -124,7 +124,7 @@ instSlotRRConsLookup ::
         :~: instSlotAt
                 slots
                 k
-                env
+                (tyArgs env)
                 (pushXsOrdR (slotOrder slots) (addNat a j) rco xs Zero xs kos es)
                 (pushEsOrdR (slotOrder slots) (addNat a j) rco xs Zero kos es kos es)
 instSlotRRConsLookup (MkCon _ : _) a Zero _ _ _ _ _ _ LHere = case addNatZeroR a of
@@ -142,7 +142,7 @@ instSlotRROfLookup ::
         :~: instSlotAt
                 slots
                 k
-                env
+                (tyArgs env)
                 (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
                 (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
 instSlotRROfLookup (MkDecl _ cs : _) j k env rco xs kos es LHere lc = instSlotRRConsLookup cs Zero j k env rco xs kos es lc

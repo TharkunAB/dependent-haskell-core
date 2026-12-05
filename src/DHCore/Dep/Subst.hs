@@ -37,6 +37,7 @@ import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Meta (kindedCanon, reflectKind, substAltTy, substGAltTy, typedCanon, unreflectTyping)
 import DHCore.Dep.Par (substSelected (..))
+import DHCore.Dep.Params (substParamsDUK, substParamsDUTy, substTyArgs)
 import DHCore.Dep.Rel (relWk, relWkCo, relWkKind, relWkRCo)
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (slotOrder (..))
@@ -1380,34 +1381,45 @@ altsRSubst _ _ _ _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
 altsRSubst _ _ _ _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 
 -- | Substitution on the arguments of a construction.
+slotsOkSubstEnv ::
+    forall h.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) ->
+    foreach (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
+    SubstAt sig c g g' k0 e0 h ->
+    SlotsOk sig g slots xs kos es env ->
+    SlotsOk sig g' slots (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) (substArgs c (cohEvidence k0 e0) env)
+slotsOkSubstEnv _ _ _ _ _ _ [] [] [] [] _ _ SlotsNil = SlotsNil
+slotsOkSubstEnv sig c g g' k0 e0 (SEx k : slots) (x : xs) kos es env sub (SlotsEx kx rest) =
+    case substParamsDUK Zero c k0 e0 (hitCanon sig (hitOf sub)) env k of
+        Refl -> SlotsEx (kindSubst sig c g g' k0 e0 x sub kx) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgTy x : env) sub rest)
+slotsOkSubstEnv sig c g g' k0 e0 (SEq (MkEqn l rt) : slots) xs (RANom k : kos) es env sub (SlotsEq dk rest) =
+    case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env l of
+        Refl -> case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env rt of
+            Refl -> SlotsEq (coSubst sig c g g' k0 e0 k sub dk) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub rest)
+slotsOkSubstEnv sig c g g' k0 e0 (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es env sub (SlotsEqR dk rest) =
+    case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env l of
+        Refl -> case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env rt of
+            Refl -> SlotsEqR (rcoSubst sig c g g' k0 e0 k sub dk) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub rest)
+slotsOkSubstEnv sig c g g' k0 e0 (SField f : slots) xs kos (e : es) env sub (SlotsField de rest) =
+    case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env f of
+        Refl -> SlotsField (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub rest)
+slotsOkSubstEnv sig c g g' k0 e0 (SPrimField _ : slots) xs kos (e : es) env sub (SlotsPrim de rest) =
+    SlotsPrim (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub rest)
+slotsOkSubstEnv sig c g g' k0 e0 (SRField f : slots) xs kos (e : es) env sub (SlotsFieldR de rest) =
+    case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env f of
+        Refl -> case substReflect c k0 e0 e of
+            Refl -> SlotsFieldR (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgTy (reflect e) : env) sub rest)
+
+-- | 'slotsOkSubstEnv' at an environment of type entries.
 slotsOkSubst ::
     forall h.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) ->
     foreach (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Ty) ->
     SubstAt sig c g g' k0 e0 h ->
-    SlotsOk sig g slots xs kos es env ->
-    SlotsOk sig g' slots (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) (substTys c (cohEvidence k0 e0) env)
-slotsOkSubst _ _ _ _ _ _ [] [] [] [] _ _ SlotsNil = SlotsNil
-slotsOkSubst sig c g g' k0 e0 (SEx k : slots) (x : xs) kos es env sub (SlotsEx kx rest) =
-    case substParamsKindU c k0 e0 (hitCanon sig (hitOf sub)) env k of
-        Refl -> SlotsEx (kindSubst sig c g g' k0 e0 x sub kx) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (x : env) sub rest)
-slotsOkSubst sig c g g' k0 e0 (SEq (MkEqn l rt) : slots) xs (RANom k : kos) es env sub (SlotsEq dk rest) =
-    case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) env l of
-        Refl -> case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) env rt of
-            Refl -> SlotsEq (coSubst sig c g g' k0 e0 k sub dk) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
-slotsOkSubst sig c g g' k0 e0 (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es env sub (SlotsEqR dk rest) =
-    case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) env l of
-        Refl -> case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) env rt of
-            Refl -> SlotsEqR (rcoSubst sig c g g' k0 e0 k sub dk) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
-slotsOkSubst sig c g g' k0 e0 (SField f : slots) xs kos (e : es) env sub (SlotsField de rest) =
-    case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) env f of
-        Refl -> SlotsField (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
-slotsOkSubst sig c g g' k0 e0 (SPrimField _ : slots) xs kos (e : es) env sub (SlotsPrim de rest) =
-    SlotsPrim (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub rest)
-slotsOkSubst sig c g g' k0 e0 (SRField f : slots) xs kos (e : es) env sub (SlotsFieldR de rest) =
-    case substParamsU c k0 e0 (hitCanon sig (hitOf sub)) env f of
-        Refl -> case substReflect c k0 e0 e of
-            Refl -> SlotsFieldR (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubst sig c g g' k0 e0 slots xs kos es (reflect e : env) sub rest)
+    SlotsOk sig g slots xs kos es (tyArgs env) ->
+    SlotsOk sig g' slots (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) (tyArgs (substTys c (cohEvidence k0 e0) env))
+slotsOkSubst sig c g g' k0 e0 slots xs kos es env sub ok = case substTyArgs c (cohEvidence k0 e0) env of
+    Refl -> slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (tyArgs env) sub ok
 
 -- | A substitution preserves an algebraic application head.
 rigidHeadSubst :: forall (c :: Nat) (s :: Repl) f. RigidHead f -> RigidHead (substTy c s f)

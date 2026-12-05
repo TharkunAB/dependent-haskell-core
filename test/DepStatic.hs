@@ -27,6 +27,9 @@ module DepStatic (
     nestedBound (..),
     tmSlotSig (..),
     wfTmSlotSig (..),
+    substKeepsEntry (..),
+    coVarReadsEntry (..),
+    coVarBelowBound (..),
 ) where
 
 import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
@@ -37,7 +40,7 @@ import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RCo (..), RetVis (..), Ty (..), lowerTy (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), substArgs (..), substCo (..), substParamsCoD (..))
 import DHCore.Dep.Typing
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
@@ -289,3 +292,24 @@ inferredFresh = Refl
 -- | An inner binder can shadow the retained binder.
 nestedBound :: mkRetFun Required TMatchability (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero)) :~: TArr (TTm (EMatch Unmatchable)) TMatchability (TAll (TTm (EMatch Unmatchable)) KType (TVar Zero))
 nestedBound = Refl
+
+{- | A substitution keeps the constructor of an environment entry. The type
+entry stays a type entry, so the coercion variable reads the same junk
+before and after the substitution. With a list of types as the environment
+and 'TCo' as a coercion entry, this law failed: the substitution turned the
+type entry into @TCo co@, and the read of the coercion variable changed.
+See Note [Parameter environment entries] in "DHCore.Dep.Syntax".
+-}
+substKeepsEntry ::
+    foreach (co :: Co) (k :: RArg) ->
+    substCo Zero (cohEvidence k (ETy (TCo co))) (substParamsCoD Zero [ArgTy (TVar Zero)] (CoVar Zero))
+        :~: substParamsCoD Zero (substArgs Zero (cohEvidence k (ETy (TCo co))) [ArgTy (TVar Zero)]) (CoVar Zero)
+substKeepsEntry _ _ = Refl
+
+-- | A coercion variable at or above the local depth reads its coercion entry.
+coVarReadsEntry :: foreach (co :: Co) -> substParamsCoD Zero [ArgTy (TVar Zero), ArgCo co] (CoVar (Succ Zero)) :~: co
+coVarReadsEntry _ = Refl
+
+-- | A coercion variable below the local depth stays bound.
+coVarBelowBound :: foreach (co :: Co) -> substParamsCoD (Succ Zero) [ArgCo co] (CoVar Zero) :~: CoVar Zero
+coVarBelowBound _ = Refl

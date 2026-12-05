@@ -1144,14 +1144,18 @@ self-import before closing 8f.
   * Add heterogeneous coercions / `KindCo` (supporting GHC's `~~` / `~#` across differing kinds and `ForAllCo` with non-reflexive kind coercions) and general expression congruence (`Co_Lam`, `Co_Fix`, `Co_Let` alongside `8e`'s `Co_Case`).
   * Include the existential kind coercion of the `HEq#` worker (from 9a).
   * Note: the kernel's homogeneous `CoHas` + `CoGRefl` already covers homogeneous dependent Core; `9b` extends it where GHC Core emits genuinely heterogeneous equality or non-reflexive `ForAllCo` kind coercions.
-  * Scope: the Core of Pico (thesis, chapter 5) and every form that the fork emits. The steps, in order:
-    1. 9b-1: a coercion binder of a constructor telescope.
-       * Step 1a (done): `TCo co` as an entry of a slot environment, without a kinding rule, and `eraseSubstParamsTCo` (an erased slot type does not depend on the coercions of `TCo` entries). NOTES.md, "Slice 9b: coercion entries in slot environments".
-       * Step 1b: in a slot type, a coercion variable at or above the local depth reads its `TCo` entry.
-       * Then the typing of a coercion slot, the push and preservation, and the importer worker view for a constructor with a coercion existential.
-    2. Typed `TCo` with a kinding rule (`Πc:φ.κ`, `τ γ`, thesis section 5.6.2, rule Ty_CApp).
-    3. Heterogeneous binders, `KindCo`, and `ForAllCo` with a non-reflexive kind coercion.
-    4. `Co_Lam`, `Co_Fix` and `Co_Let`, beside 8e's `Co_Case`.
+  * Scope: the Core of Pico (thesis, chapter 5) and every form that the fork emits. Slice 11 relies on 9b for these items: coercion binders in constructor telescopes; the typed push (Pico's typing premises and `build_kpush_co`, so that preservation holds in every context); `γ@ω`; coercion arguments in types (`τ γ`, Ty_CApp, Co_CApp, Co_PiCo); `Co_Lam`, `Co_CLam`, `Co_Fix` and `Co_Let` congruence; heterogeneous equality, `KindCo` and non-reflexive `ForAllCo` kind coercions. 11c (kinding premises on the coercion rules, and regularity) and 11d (the statements of Appendix C) follow the push step and change the same proofs. The push step must leave them open: its premises use the coercion judgment as it is, so that 11c can add kinding premises to that judgment without a change to the step. The steps, in order:
+    1. 9b-1: a coercion binder of a constructor telescope. The steps, in the approved order (QUESTION 04:14, (a) and (b)). Each step keeps the gate green and totality at 0/0/0.
+       * Step 1 (done): a parameter environment entry is Pico's argument ψ (`Arg`: `ArgTy t` or `ArgCo co`). A type variable reads the type of its entry, and a coercion variable at or above the local depth reads the coercion of its entry. `TCo co` is Pico's coercion argument `τ γ`, not an entry. No instantiation result changes. NOTES.md, "Slice 9b: parameter environments and coercion arguments".
+       * Step 2: an `SEq` slot binds its coercion and pushes an `ArgCo` entry, and the slot types after it are re-indexed. This covers the telescope of a promoted constructor (`KPro`, `TPro`) as well as that of a construction (`ECon`). Pico's `K:(Δ;T)` has `c:φ` in `Δ`, and the fork plans an equality binder `(s ~ sortOf o)` in the promoted telescope of a retained constructor with a computed result index.
+       * Step 3: the coercion instantiation `γ@ω` with a coercion argument (rules Co_InstRel and Co_CInst; GHC `InstCo co arg_co`). The kernel has only `CoInst co t`, the instantiation at one type.
+       * Step 4: the contextual step with typing premises (Pico's push rules). Acceptance (D-S23): `preserveOpen` no longer needs `NoCoer g`, so preservation holds in every context (Theorem C.46). In the same step, correct NOTES.md ("The push into a GADT constructor"): drop the size reason and the claim that the two forms are equivalent in strength.
+       * Step 5: `S_KPush` through `build_kpush_co` (thesis, Figure 5.14). It replaces `CoField`, `CoFieldR` and `RCoField` in the push.
+       * After step 5, in the PLAN rewrite: merge `SField` and `SRField`. The split is scoping only.
+       * Then the importer worker view for a constructor with a coercion existential (the `HEq#` worker).
+    2. Coercion arguments in types: a kinding rule for `TCo` (`Πc:φ.κ` and `τ γ`, thesis section 5.6.2, rule Ty_CApp), and the coercion rules Co_CApp and Co_PiCo. The acceptance includes the regularity lemma for the kinded `TCo`.
+    3. Heterogeneous equality: heterogeneous binders, `KindCo`, and `ForAllCo` with a non-reflexive kind coercion.
+    4. `Co_Lam`, `Co_CLam`, `Co_Fix` and `Co_Let` congruence, beside 8e's `Co_Case`.
   * Each general form gets an example module in `importer/examples/` that makes the fork emit it, with an accepting check and a rejecting control. Where the fork does not emit a form, a kernel test in `test/` stands in, and FINDINGS.md says why.
   * Census of the "outside the subset" reasons (kernel and importer of step 1a). The census only orders the steps. A binding counts once, under its first reason, so a form behind an earlier reason does not show. Self-host: the 107 runs of `scripts/import-selfhost.sh` (1,293 skips). Broad and fixed: the two corpora of the 9a bisect (240 and 57 skips).
 

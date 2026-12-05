@@ -1028,22 +1028,42 @@ separate (see "Representational coercions are a second judgment" above).
   `ck :: k ~# l` and then the equation `(a |> ck) ~# b`, so the slot
   after `ck` casts by a kind coercion.
 
-### Slice 9b: coercion entries in slot environments (a deviation from Pico)
+### Slice 9b: parameter environments and coercion arguments
 
-Pico binds a coercion variable in a telescope with `c:φ` (thesis,
-section 5.2). A type applies to a coercion with rule Ty_CApp
-(section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
+Pico instantiates a telescope with a list of arguments
+`ψ ::= τ | {τ} | γ` (thesis, section 5.2). A type applies to a coercion
+with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
 
-* **Entry.** The slot environment of a constructor is a list of types,
-  with one entry for each binder. `TCo co` is the entry of a coercion
-  binder. In this step `TCo` has no kinding rule, so a well-kinded type
-  does not contain it. This is the deviation. The typed `TCo` (rule
-  Ty_CApp) is a later step of Slice 9b (PLAN.md).
-* **Erasure.** `eraseTy` gives the erased coercion marker for every
-  `TCo` (thesis, section 5.8.3, and Definition C.47). `eraseSubstParamsTCo`
-  in `DHCore.Dep.Erase` proves that an erased slot type depends on its
-  environment only through the erasure of the entries. Thus the
-  coercions of the `TCo` entries do not change it.
+* **Environment.** A parameter environment is a list of `Arg`, Pico's ψ.
+  `ArgTy t` is a type argument and `ArgCo co` is a nominal coercion
+  argument. The kernel has no constructor for `{τ}`, because the slot tag
+  of the binder gives the relevance. A type or expression variable reads
+  the type of its entry (`argTy`), and a coercion variable reads the
+  coercion of its entry (`argCo`). Shift and substitution keep the
+  constructor of each entry, so a substitution does not change what a
+  variable reads. See Note [Parameter environment entries] in
+  `DHCore.Dep.Syntax`.
+* **Two environments.** The parameters of a datatype are types, so
+  `substParams`, `substParamsKind` and `substParamsList` take a list of
+  types and apply `tyArgs`. The functions on a constructor telescope
+  (`instSlotAt`, `galtTy`, `envTysFrom` and `SlotsOk`) take a list of
+  `Arg`, because a telescope can bind a coercion. In this step every
+  entry that the kernel and the importer push is a type entry, so no
+  instantiation result changes.
+* **The instantiation lemma.** `substParamsInstD` (generated in
+  `DHCore.Dep.Params`) has the premise that entry `d` is a type entry
+  (`argCo (argAt ts d) = unitCo`). Before the substitution, a coercion
+  variable at `d` is local and takes the coercion of the replacement.
+  After it, the variable reads the coercion of entry `d`. The two agree
+  only for a type entry. Each use instantiates the entry of a type binder.
+* **`TCo`.** `TCo co` is Pico's coercion argument of a type application,
+  `τ γ`. It is not an environment entry. It has no kinding rule yet, so a
+  well-kinded type does not contain it. The kinding rule (Ty_CApp) is a
+  later step of Slice 9b (PLAN.md). `eraseTy` gives the erased coercion
+  marker for it (thesis, section 5.8.3, and Definition C.47).
+* **Erasure.** `eraseArgs` erases the type of each entry. A coercion entry
+  erases to the erasure of its junk type, so the erasure of a slot type
+  does not depend on the coercions of the entries.
 * **`.ohs`.** Format version 3 adds the node `NTCo`.
 
 ## Compiler limitations and bugs

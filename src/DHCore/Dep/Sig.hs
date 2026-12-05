@@ -233,13 +233,13 @@ slotOrder (SRField _ : slots) = TagRet : slotOrder slots
 {- | The entries of a telescope consed onto the front of a reversed environment
 @env@ in telescope order (most recent entry at index 0).
 -}
-envTysFrom :: List Ty -> List Slot -> List Ty -> List Expr -> List Ty
+envTysFrom :: List Arg -> List Slot -> List Ty -> List Expr -> List Arg
 envTysFrom env [] _ _ = env
-envTysFrom env (SEx _ : slots) (x : xs) es = envTysFrom (x : env) slots xs es
+envTysFrom env (SEx _ : slots) (x : xs) es = envTysFrom (ArgTy x : env) slots xs es
 envTysFrom env (SEx _ : _) [] _ = env
 envTysFrom env (SEq _ : slots) xs es = envTysFrom env slots xs es
 envTysFrom env (SEqR _ : slots) xs es = envTysFrom env slots xs es
-envTysFrom env (SRField _ : slots) xs (e : es) = envTysFrom (reflect e : env) slots xs es
+envTysFrom env (SRField _ : slots) xs (e : es) = envTysFrom (ArgTy (reflect e) : env) slots xs es
 envTysFrom env (SRField _ : _) _ [] = env
 envTysFrom env (SPrimField _ : slots) xs (_ : es) = envTysFrom env slots xs es
 envTysFrom env (SPrimField _ : _) _ [] = env
@@ -251,33 +251,33 @@ entries in scope before slot @k@. 'SEx' at 'KType' emits no slot type; 'SEx'
 at 'KTy' emits its domain type; 'SEq' emits its left and right sides; 'SField'
 and 'SRField' emit their field types.
 -}
-instSlotAt :: List Slot -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
+instSlotAt :: List Slot -> Nat -> List Arg -> List Ty -> List Expr -> Maybe Ty
 instSlotAt [] _ _ _ _ = Nothing
-instSlotAt (SEx KType : slots) k env (x : xs) es = instSlotAt slots k (x : env) xs es
-instSlotAt (SEx (KUnboxed _) : slots) k env (x : xs) es = instSlotAt slots k (x : env) xs es
+instSlotAt (SEx KType : slots) k env (x : xs) es = instSlotAt slots k (ArgTy x : env) xs es
+instSlotAt (SEx (KUnboxed _) : slots) k env (x : xs) es = instSlotAt slots k (ArgTy x : env) xs es
 instSlotAt (SEx KType : _) _ _ [] _ = Nothing
 instSlotAt (SEx (KUnboxed _) : _) _ _ [] _ = Nothing
-instSlotAt (SEx (KTy f) : _) Zero env _ _ = Just (substParams env f)
-instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (x : env) xs es
+instSlotAt (SEx (KTy f) : _) Zero env _ _ = Just (substParamsD Zero env f)
+instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (ArgTy x : env) xs es
 instSlotAt (SEx (KTy _) : _) (Succ _) _ [] _ = Nothing
 instSlotAt (SEx (KFun m k1 k2) : _) Zero env _ _ =
-    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKind env (KFun m k1 k2)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
-instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (x : env) xs es
+    Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KFun m k1 k2)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (ArgTy x : env) xs es
 instSlotAt (SEx (KFun _ _ _) : _) (Succ _) _ [] _ = Nothing
-instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ = Just (substParams env l)
-instSlotAt (SEqR (MkEqn l _) : _) Zero env _ _ = Just (substParams env l)
-instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParams env r)
-instSlotAt (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParams env r)
+instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ = Just (substParamsD Zero env l)
+instSlotAt (SEqR (MkEqn l _) : _) Zero env _ _ = Just (substParamsD Zero env l)
+instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParamsD Zero env r)
+instSlotAt (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParamsD Zero env r)
 instSlotAt (SEq _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
 instSlotAt (SEqR _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
 instSlotAt (SPrimField _ : _) Zero _ _ _ = Nothing
 instSlotAt (SPrimField _ : slots) (Succ k) env xs (_ : es) = instSlotAt slots k env xs es
 instSlotAt (SPrimField _ : _) (Succ _) _ _ [] = Nothing
-instSlotAt (SField f : _) Zero env _ _ = Just (substParams env f)
+instSlotAt (SField f : _) Zero env _ _ = Just (substParamsD Zero env f)
 instSlotAt (SField _ : slots) (Succ k) env xs (_ : es) = instSlotAt slots k env xs es
 instSlotAt (SField _ : _) (Succ _) _ _ [] = Nothing
-instSlotAt (SRField f : _) Zero env _ _ = Just (substParams env f)
-instSlotAt (SRField _ : slots) (Succ k) env xs (e : es) = instSlotAt slots k (reflect e : env) xs es
+instSlotAt (SRField f : _) Zero env _ _ = Just (substParamsD Zero env f)
+instSlotAt (SRField _ : slots) (Succ k) env xs (e : es) = instSlotAt slots k (ArgTy (reflect e) : env) xs es
 instSlotAt (SRField _ : _) (Succ _) _ _ [] = Nothing
 
 {- | @FieldsOf slots fs@: every slot is a field, with the field types @fs@.
@@ -359,16 +359,16 @@ the telescope @slots@, when the scrutinee has the reversed environment @env@
 and the match has the result type @r@: a function of the slots in telescope
 order. Each existential or retained-field binder conses index 0 onto @env@.
 -}
-galtTy :: List Slot -> List Ty -> Ty -> Ty
+galtTy :: List Slot -> List Arg -> Ty -> Ty
 galtTy [] _ r = r
-galtTy (SEx k : slots) env r = TAll (TTm (EMatch Unmatchable)) (substParamsKind env k) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))
+galtTy (SEx k : slots) env r = TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env k) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SEq (MkEqn l rt) : slots) env r =
-    TCoArr (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
+    TCoArr (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots (shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SEqR (MkEqn l rt) : slots) env r =
-    TCoArrR (substParams env l) (substParams env rt) (galtTy slots (shiftTys Zero env) (shiftTy Zero r))
+    TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots (shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SPrimField p : slots) env r = TArr (TTm (EMatch Unmatchable)) (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim p)) (galtTy slots env r)
-galtTy (SField f : slots) env r = TArr (TTm (EMatch Unmatchable)) (substParams env f) (galtTy slots env r)
-galtTy (SRField f : slots) env r = mkRetFun Required (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r))
+galtTy (SField f : slots) env r = TArr (TTm (EMatch Unmatchable)) (substParamsD Zero env f) (galtTy slots env r)
+galtTy (SRField f : slots) env r = mkRetFun Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 
 -- | A signature lookup identifies the ordered equations used in nominal reduction.
 familyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> familyRules sig f :~: rules

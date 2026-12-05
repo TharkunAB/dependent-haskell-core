@@ -238,6 +238,7 @@ underBinders depth = iterate step base !! depth
             , "u"
             , "ins"
             , "si"
+            , "te"
             ]
         ]
             ++ [("sp", "s'"), ("ts2", "ts'")]
@@ -253,11 +254,12 @@ underBinders depth = iterate step base !! depth
             ++ [ ("k0", "(shiftRArg Zero {k0})")
                , ("e0", "(shiftE Zero {e0})")
                , ("ur", "(shiftUR Zero {e0} {ur})")
-               , ("u", "(shiftTy Zero {u})")
+               , ("u", "(shiftArg Zero {u})")
                ]
-            ++ [(v, "(TVar Zero : shiftTys Zero {" ++ v ++ "})") | v <- ["ts", "ts2", "us"]]
+            ++ [(v, "(ArgTy (TVar Zero) : shiftArgs Zero {" ++ v ++ "})") | v <- ["ts", "ts2", "us"]]
             ++ [ ("ins", "(InsLS (insertListShift (addNat {d} c) {u} {ts} {ts2} {ins}))")
                , ("si", "(SIS (IsList {ts}) (IsList {ts2}) {si})")
+               , ("te", "(typeEntryShift {ts} {d} {te})")
                ]
     step env = [(name, fmt env tmpl) | (name, tmpl) <- liftTemplates]
 

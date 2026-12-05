@@ -84,7 +84,7 @@ genShiftParams =
     intercalate "\n" (concatMap perSort allSorts ++ wrappers)
   where
     perSort sort =
-        [ "shiftParamsD" ++ sort ++ " :: foreach (d :: Nat) (c :: Nat) (ts :: List Ty) (t :: " ++ typeOf sort ++ ") -> " ++ shiftFn sort ++ " (addNat d c) (" ++ paramFn sort ++ " d ts t) :~: " ++ paramFn sort ++ " d (shiftTys (addNat d c) ts) t"
+        [ "shiftParamsD" ++ sort ++ " :: foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (t :: " ++ typeOf sort ++ ") -> " ++ shiftFn sort ++ " (addNat d c) (" ++ paramFn sort ++ " d ts t) :~: " ++ paramFn sort ++ " d (shiftArgs (addNat d c) ts) t"
         ]
             ++ body
             ++ [""]
@@ -96,10 +96,10 @@ genShiftParams =
                 ]
             Nothing -> varLine ++ map ctorLine (ctorsOf sort)
         varLine = case sort of
-            "Ty" -> ["shiftParamsDTy d c ts (TVar x) = shiftNthTy (addNat d c) ts x"]
-            "Co" -> ["shiftParamsDCo d c _ (CoVar x) = shiftCoVarBelow d c x"]
-            "RCo" -> ["shiftParamsDRCo d c _ (RCoVar x) = shiftRCoVarBelow d c x"]
-            "E" -> ["shiftParamsDE d c ts (EVar x) = case shiftUnreflect (addNat d c) (nthTy ts x) of\n    Refl -> case shiftNthTy (addNat d c) ts x of\n        Refl -> Refl"]
+            "Ty" -> ["shiftParamsDTy d c ts (TVar x) = shiftArgTyAt (addNat d c) ts x"]
+            "Co" -> ["shiftParamsDCo d c ts (CoVar x) = shiftCoVarBelow d c ts x"]
+            "RCo" -> ["shiftParamsDRCo d c ts (RCoVar x) = shiftRCoVarBelow d c ts x"]
+            "E" -> ["shiftParamsDE d c ts (EVar x) = case shiftUnreflect (addNat d c) (argTy (argAt ts x)) of\n    Refl -> case shiftArgTyAt (addNat d c) ts x of\n        Refl -> Refl"]
             _ -> []
         ctorLine (ctor, fields) =
             let indexed = zip [0 :: Int ..] fields
@@ -110,7 +110,7 @@ genShiftParams =
                     , not (isStatic fs)
                     ]
                 prefix =
-                    [ fmt (underBinders lvl) "shiftShiftTys (LEZero :: LE Zero (addNat {d} c)) {ts}"
+                    [ fmt (underBinders lvl) "shiftShiftArgs (LEZero :: LE Zero (addNat {d} c)) {ts}"
                     | lvl <- [0 .. maxDepth fields - 1]
                     ]
                 calls = prefix ++ fieldCalls
@@ -118,13 +118,13 @@ genShiftParams =
                 hdr = if null calls then "_ _ _" else "d c ts"
              in "shiftParamsD" ++ sort ++ " " ++ hdr ++ " " ++ px ++ " = " ++ nestRefl calls
     wrappers =
-        [ "-- | Top-level wrappers for 'shiftParamsD'."
+        [ "-- | Top-level wrappers for 'shiftParamsD' with an environment of type entries."
         , "shiftParamsKindU :: foreach (c :: Nat) (ts :: List Ty) (k :: Kind) -> shiftKind c (substParamsKind ts k) :~: substParamsKind (shiftTys c ts) k"
-        , "shiftParamsKindU c ts k = shiftParamsDK Zero c ts k"
+        , "shiftParamsKindU c ts k = case shiftParamsDK Zero c (tyArgs ts) k of\n    Refl -> case shiftTyArgs c ts of\n        Refl -> Refl"
         , "shiftParamsU :: foreach (c :: Nat) (ts :: List Ty) (f :: Ty) -> shiftTy c (substParams ts f) :~: substParams (shiftTys c ts) f"
-        , "shiftParamsU c ts f = shiftParamsDTy Zero c ts f"
+        , "shiftParamsU c ts f = case shiftParamsDTy Zero c (tyArgs ts) f of\n    Refl -> case shiftTyArgs c ts of\n        Refl -> Refl"
         , "shiftParamsListU :: foreach (c :: Nat) (ts :: List Ty) (us :: List Ty) -> shiftTys c (substParamsList ts us) :~: substParamsList (shiftTys c ts) us"
-        , "shiftParamsListU c ts us = shiftParamsDTys Zero c ts us\n"
+        , "shiftParamsListU c ts us = case shiftParamsDTys Zero c (tyArgs ts) us of\n    Refl -> case shiftTyArgs c ts of\n        Refl -> Refl\n"
         ]
 
 genSubstParams :: String
@@ -132,7 +132,7 @@ genSubstParams =
     intercalate "\n" (concatMap perSort allSorts ++ wrappers)
   where
     perSort sort =
-        [ "substParamsDU" ++ sort ++ " :: foreach (d :: Nat) (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: " ++ typeOf sort ++ ") -> " ++ substFn sort ++ " (addNat d c) (cohEvidence k0 e0) (" ++ paramFn sort ++ " d ts t) :~: " ++ paramFn sort ++ " d (substTys (addNat d c) (cohEvidence k0 e0) ts) t"
+        [ "substParamsDU" ++ sort ++ " :: foreach (d :: Nat) (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Arg) (t :: " ++ typeOf sort ++ ") -> " ++ substFn sort ++ " (addNat d c) (cohEvidence k0 e0) (" ++ paramFn sort ++ " d ts t) :~: " ++ paramFn sort ++ " d (substArgs (addNat d c) (cohEvidence k0 e0) ts) t"
         ]
             ++ body
             ++ [""]
@@ -144,10 +144,10 @@ genSubstParams =
                 ]
             Nothing -> varLine ++ map ctorLine (ctorsOf sort)
         varLine = case sort of
-            "Ty" -> ["substParamsDUTy d c k0 e0 _ ts (TVar x) = substNthTy (addNat d c) (cohEvidence k0 e0) ts x"]
-            "Co" -> ["substParamsDUCo d c k0 e0 _ _ (CoVar x) = substCoVarBelow d c (cohEvidence k0 e0) x"]
-            "RCo" -> ["substParamsDURCo d c k0 e0 _ _ (RCoVar x) = substRCoVarBelow d c (cohEvidence k0 e0) x"]
-            "E" -> ["substParamsDUE d c k0 e0 ur ts (EVar x) = case substUnreflect (addNat d c) k0 e0 (nthTy ts x) ur of\n    Refl -> case substNthTy (addNat d c) (cohEvidence k0 e0) ts x of\n        Refl -> Refl"]
+            "Ty" -> ["substParamsDUTy d c k0 e0 _ ts (TVar x) = substArgTyAt (addNat d c) (cohEvidence k0 e0) ts x"]
+            "Co" -> ["substParamsDUCo d c k0 e0 _ ts (CoVar x) = substCoVarBelow d c (cohEvidence k0 e0) ts x"]
+            "RCo" -> ["substParamsDURCo d c k0 e0 _ ts (RCoVar x) = substRCoVarBelow d c (cohEvidence k0 e0) ts x"]
+            "E" -> ["substParamsDUE d c k0 e0 ur ts (EVar x) = case substUnreflect (addNat d c) k0 e0 (argTy (argAt ts x)) ur of\n    Refl -> case substArgTyAt (addNat d c) (cohEvidence k0 e0) ts x of\n        Refl -> Refl"]
             _ -> []
         ctorLine (ctor, fields) =
             let indexed = zip [0 :: Int ..] fields
@@ -161,7 +161,7 @@ genSubstParams =
                     concat
                         [ let env = underBinders lvl
                            in [ fmt env "shiftCohEvidence Zero {k0} {e0}"
-                              , fmt env "shiftSubstTys Zero (addNat {d} c) LEZero (cohEvidence {k0} {e0}) {ts}"
+                              , fmt env "shiftSubstArgs Zero (addNat {d} c) LEZero (cohEvidence {k0} {e0}) {ts}"
                               ]
                         | lvl <- [0 .. maxDepth fields - 1]
                         ]
@@ -170,41 +170,41 @@ genSubstParams =
                 hdr = if null calls then "_ _ _ _ _ _" else "d c k0 e0 ur ts"
              in "substParamsDU" ++ sort ++ " " ++ hdr ++ " " ++ px ++ " = " ++ nestRefl calls
     wrappers =
-        [ "-- | Top-level wrappers for 'substParamsDU'."
+        [ "-- | Top-level wrappers for 'substParamsDU' with an environment of type entries."
         , "substParamsKindU :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (k :: Kind) -> substKind c (cohEvidence k0 e0) (substParamsKind ts k) :~: substParamsKind (substTys c (cohEvidence k0 e0) ts) k"
-        , "substParamsKindU c k0 e0 ur ts k = substParamsDUK Zero c k0 e0 ur ts k"
+        , "substParamsKindU c k0 e0 ur ts k = case substParamsDUK Zero c k0 e0 ur (tyArgs ts) k of\n    Refl -> case substTyArgs c (cohEvidence k0 e0) ts of\n        Refl -> Refl"
         , "substParamsU :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (f :: Ty) -> substTy c (cohEvidence k0 e0) (substParams ts f) :~: substParams (substTys c (cohEvidence k0 e0) ts) f"
-        , "substParamsU c k0 e0 ur ts f = substParamsDUTy Zero c k0 e0 ur ts f"
+        , "substParamsU c k0 e0 ur ts f = case substParamsDUTy Zero c k0 e0 ur (tyArgs ts) f of\n    Refl -> case substTyArgs c (cohEvidence k0 e0) ts of\n        Refl -> Refl"
         , "substParamsListU :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (us :: List Ty) -> substTys c (cohEvidence k0 e0) (substParamsList ts us) :~: substParamsList (substTys c (cohEvidence k0 e0) ts) us"
-        , "substParamsListU c k0 e0 ur ts us = substParamsDUTys Zero c k0 e0 ur ts us\n"
+        , "substParamsListU c k0 e0 ur ts us = case substParamsDUTys Zero c k0 e0 ur (tyArgs ts) us of\n    Refl -> case substTyArgs c (cohEvidence k0 e0) ts of\n        Refl -> Refl\n"
         ]
 
 genSubstParamsInst :: String
 genSubstParamsInst = intercalate "\n" (concatMap perSort allSorts)
   where
     perSort sort =
-        [ "substParamsInstD" ++ sort ++ " :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Ty) (t :: " ++ typeOf sort ++ ") -> " ++ substFn sort ++ " d (cohRepl " ++ unitCo ++ " e0) (" ++ paramFn sort ++ " (Succ d) ts t) :~: " ++ paramFn sort ++ " d (substTys d (cohRepl " ++ unitCo ++ " e0) ts) t"
+        [ "substParamsInstD" ++ sort ++ " :: foreach (d :: Nat) (e0 :: Expr) -> unreflect (reflect e0) :~: e0 -> foreach (ts :: List Arg) -> argCo (argAt ts d) :~: " ++ unitCo ++ " -> foreach (t :: " ++ typeOf sort ++ ") -> " ++ substFn sort ++ " d (cohRepl " ++ unitCo ++ " e0) (" ++ paramFn sort ++ " (Succ d) ts t) :~: " ++ paramFn sort ++ " d (substArgs d (cohRepl " ++ unitCo ++ " e0) ts) t"
         ]
             ++ body
             ++ [""]
       where
         body = case lookup sort listElem of
             Just el ->
-                [ "substParamsInstD" ++ sort ++ " _ _ _ _ [] = Refl"
-                , "substParamsInstD" ++ sort ++ " d e0 ur ts (a : as) = " ++ nestRefl ["substParamsInstD" ++ el ++ " d e0 ur ts a", "substParamsInstD" ++ sort ++ " d e0 ur ts as"]
+                [ "substParamsInstD" ++ sort ++ " _ _ _ _ _ [] = Refl"
+                , "substParamsInstD" ++ sort ++ " d e0 ur ts te (a : as) = " ++ nestRefl ["substParamsInstD" ++ el ++ " d e0 ur ts te a", "substParamsInstD" ++ sort ++ " d e0 ur ts te as"]
                 ]
             Nothing -> varLine ++ map ctorLine (ctorsOf sort)
         varLine = case sort of
-            "Ty" -> ["substParamsInstDTy d e0 _ ts (TVar x) = substNthTy d (cohRepl " ++ unitCo ++ " e0) ts x"]
-            "Co" -> ["substParamsInstDCo d e0 _ _ (CoVar x) = substCoVarBelowDec d e0 x"]
-            "RCo" -> ["substParamsInstDRCo d e0 _ _ (RCoVar x) = substRCoVarBelowDec d e0 x"]
-            "E" -> ["substParamsInstDE d e0 ur ts (EVar x) = case substUnreflect d (RANom " ++ unitCo ++ ") e0 (nthTy ts x) ur of\n    Refl -> case substNthTy d (cohRepl " ++ unitCo ++ " e0) ts x of\n        Refl -> Refl"]
+            "Ty" -> ["substParamsInstDTy d e0 _ ts _ (TVar x) = substArgTyAt d (cohRepl " ++ unitCo ++ " e0) ts x"]
+            "Co" -> ["substParamsInstDCo d e0 _ ts te (CoVar x) = substCoVarBelowDec d e0 ts x te"]
+            "RCo" -> ["substParamsInstDRCo d e0 _ ts te (RCoVar x) = substRCoVarBelowDec d e0 ts x te"]
+            "E" -> ["substParamsInstDE d e0 ur ts _ (EVar x) = case substUnreflect d (RANom " ++ unitCo ++ ") e0 (argTy (argAt ts x)) ur of\n    Refl -> case substArgTyAt d (cohRepl " ++ unitCo ++ " e0) ts x of\n        Refl -> Refl"]
             _ -> []
         ctorLine (ctor, fields) =
             let indexed = zip [0 :: Int ..] fields
                 pats = [if isStatic fs then "_" else "a" ++ show k | (k, (fs, _)) <- indexed]
                 fieldCalls =
-                    [ "substParamsInstD" ++ fs ++ " " ++ fmt (underBinders b) "{d} {e0} {ur} {ts}" ++ " a" ++ show k
+                    [ "substParamsInstD" ++ fs ++ " " ++ fmt (underBinders b) "{d} {e0} {ur} {ts} {te}" ++ " a" ++ show k
                     | (k, (fs, b)) <- indexed
                     , not (isStatic fs)
                     ]
@@ -212,13 +212,13 @@ genSubstParamsInst = intercalate "\n" (concatMap perSort allSorts)
                     concat
                         [ let env = underBinders lvl
                            in [ fmt env ("shiftCohRepl Zero " ++ unitCo ++ " {e0}")
-                              , fmt env ("shiftSubstTys Zero {d} LEZero (cohRepl " ++ unitCo ++ " {e0}) {ts}")
+                              , fmt env ("shiftSubstArgs Zero {d} LEZero (cohRepl " ++ unitCo ++ " {e0}) {ts}")
                               ]
                         | lvl <- [0 .. maxDepth fields - 1]
                         ]
                 calls = prefix ++ fieldCalls
                 px = conApp ctor pats
-                hdr = if null calls then "_ _ _ _" else "d e0 ur ts"
+                hdr = if null calls then "_ _ _ _ _" else "d e0 ur ts te"
              in "substParamsInstD" ++ sort ++ " " ++ hdr ++ " " ++ px ++ " = " ++ nestRefl calls
 
 genSubstParamsShift :: String
@@ -226,7 +226,7 @@ genSubstParamsShift =
     intercalate "\n" (concatMap perSort allSorts ++ wrappers)
   where
     perSort sort =
-        [ "substParamsShiftD" ++ sort ++ " :: foreach (d :: Nat) (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: " ++ typeOf sort ++ ") -> InsertList (addNat d c) u ts ts' -> " ++ paramFn sort ++ " d ts' (" ++ shiftFn sort ++ " (addNat d c) t) :~: " ++ paramFn sort ++ " d ts t"
+        [ "substParamsShiftD" ++ sort ++ " :: foreach (d :: Nat) (c :: Nat) (u :: Arg) (ts :: List Arg) (ts' :: List Arg) (t :: " ++ typeOf sort ++ ") -> InsertList (addNat d c) u ts ts' -> " ++ paramFn sort ++ " d ts' (" ++ shiftFn sort ++ " (addNat d c) t) :~: " ++ paramFn sort ++ " d ts t"
         ]
             ++ body
             ++ [""]
@@ -238,10 +238,10 @@ genSubstParamsShift =
                 ]
             Nothing -> varLine ++ map ctorLine (ctorsOf sort)
         varLine = case sort of
-            "Ty" -> ["substParamsShiftDTy d c _ ts ts' (TVar x) ins = insertNthTy (addNat d c) ts ts' x ins"]
-            "Co" -> ["substParamsShiftDCo d c _ _ _ (CoVar x) _ = coVarBelowShift d c x"]
-            "RCo" -> ["substParamsShiftDRCo d c _ _ _ (RCoVar x) _ = rcoVarBelowShift d c x"]
-            "E" -> ["substParamsShiftDE d c _ ts ts' (EVar x) ins = case insertNthTy (addNat d c) ts ts' x ins of\n    Refl -> Refl"]
+            "Ty" -> ["substParamsShiftDTy d c _ ts ts' (TVar x) ins = case insertArgAt (addNat d c) ts ts' x ins of\n    Refl -> Refl"]
+            "Co" -> ["substParamsShiftDCo d c _ ts ts' (CoVar x) ins = coVarBelowShift d c ts ts' x ins"]
+            "RCo" -> ["substParamsShiftDRCo d c _ ts ts' (RCoVar x) ins = rcoVarBelowShift d c ts ts' x ins"]
+            "E" -> ["substParamsShiftDE d c _ ts ts' (EVar x) ins = case insertArgAt (addNat d c) ts ts' x ins of\n    Refl -> Refl"]
             _ -> []
         ctorLine (ctor, fields) =
             let indexed = zip [0 :: Int ..] fields
@@ -257,19 +257,29 @@ genSubstParamsShift =
                     then "substParamsShiftD" ++ sort ++ " _ _ _ _ _ " ++ px ++ " _ = Refl"
                     else "substParamsShiftD" ++ sort ++ " d c u ts ts' " ++ px ++ " ins = " ++ nestRefl calls
     wrappers =
-        [ "substParamsShiftKind :: foreach (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (k :: Kind) -> InsertList c u ts ts' -> substParamsKind ts' (shiftKind c k) :~: substParamsKind ts k"
+        [ "substParamsShiftKind :: foreach (c :: Nat) (u :: Arg) (ts :: List Arg) (ts' :: List Arg) (k :: Kind) -> InsertList c u ts ts' -> substParamsKindD Zero ts' (shiftKind c k) :~: substParamsKindD Zero ts k"
         , "substParamsShiftKind c u ts ts' k ins = substParamsShiftDK Zero c u ts ts' k ins"
-        , "substParamsShiftTy :: foreach (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (t :: Ty) -> InsertList c u ts ts' -> substParams ts' (shiftTy c t) :~: substParams ts t"
+        , "substParamsShiftTy :: foreach (c :: Nat) (u :: Arg) (ts :: List Arg) (ts' :: List Arg) (t :: Ty) -> InsertList c u ts ts' -> substParamsD Zero ts' (shiftTy c t) :~: substParamsD Zero ts t"
         , "substParamsShiftTy c u ts ts' t ins = substParamsShiftDTy Zero c u ts ts' t ins"
-        , "substParamsShiftTys :: foreach (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) (us :: List Ty) -> InsertList c u ts ts' -> substParamsList ts' (shiftTys c us) :~: substParamsList ts us"
+        , "substParamsShiftTys :: foreach (c :: Nat) (u :: Arg) (ts :: List Arg) (ts' :: List Arg) (us :: List Ty) -> InsertList c u ts ts' -> substParamsListD Zero ts' (shiftTys c us) :~: substParamsListD Zero ts us"
         , "substParamsShiftTys c u ts ts' us ins = substParamsShiftDTys Zero c u ts ts' us ins\n"
         ]
 
 genShiftComp :: String
-genShiftComp = intercalate "\n" (concatMap perSort allSorts)
+genShiftComp = intercalate "\n" (concatMap perSort allSorts ++ argLines)
   where
+    argLines =
+        [ "substParamsShiftCompDArg :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Arg) (ts' :: List Arg) (t :: Arg) -> ShiftIns c ts ts' -> substParamsArgD (Succ d) ts' (shiftArg c t) :~: shiftArg c (substParamsArgD d ts t)"
+        , "substParamsShiftCompDArg c d le ts ts' (ArgTy a) si = case substParamsShiftCompDTy c d le ts ts' a si of\n    Refl -> Refl"
+        , "substParamsShiftCompDArg c d le ts ts' (ArgCo a) si = case substParamsShiftCompDCo c d le ts ts' a si of\n    Refl -> Refl"
+        , ""
+        , "substParamsShiftCompDArgs :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Arg) (ts' :: List Arg) (t :: List Arg) -> ShiftIns c ts ts' -> substParamsArgsD (Succ d) ts' (shiftArgs c t) :~: shiftArgs c (substParamsArgsD d ts t)"
+        , "substParamsShiftCompDArgs _ _ _ _ _ [] _ = Refl"
+        , "substParamsShiftCompDArgs c d le ts ts' (a : as) si = case substParamsShiftCompDArg c d le ts ts' a si of\n    Refl -> case substParamsShiftCompDArgs c d le ts ts' as si of\n        Refl -> Refl"
+        , ""
+        ]
     perSort sort =
-        [ "substParamsShiftCompD" ++ sort ++ " :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Ty) (ts' :: List Ty) (t :: " ++ typeOf sort ++ ") -> ShiftIns c ts ts' -> " ++ paramFn sort ++ " (Succ d) ts' (" ++ shiftFn sort ++ " c t) :~: " ++ shiftFn sort ++ " c (" ++ paramFn sort ++ " d ts t)"
+        [ "substParamsShiftCompD" ++ sort ++ " :: foreach (c :: Nat) (d :: Nat) -> LE c d -> foreach (ts :: List Arg) (ts' :: List Arg) (t :: " ++ typeOf sort ++ ") -> ShiftIns c ts ts' -> " ++ paramFn sort ++ " (Succ d) ts' (" ++ shiftFn sort ++ " c t) :~: " ++ shiftFn sort ++ " c (" ++ paramFn sort ++ " d ts t)"
         ]
             ++ body
             ++ [""]
@@ -281,10 +291,10 @@ genShiftComp = intercalate "\n" (concatMap perSort allSorts)
                 ]
             Nothing -> varLine ++ map ctorLine (ctorsOf sort)
         varLine = case sort of
-            "Ty" -> ["substParamsShiftCompDTy c _ _ ts ts' (TVar x) si = shiftInsNth c ts ts' x si"]
-            "Co" -> ["substParamsShiftCompDCo c d le _ _ (CoVar x) _ = case shiftCoVarBelowLe c d le x of\n    Refl -> Refl"]
-            "RCo" -> ["substParamsShiftCompDRCo c d le _ _ (RCoVar x) _ = case shiftRCoVarBelowLe c d le x of\n    Refl -> Refl"]
-            "E" -> ["substParamsShiftCompDE c _ _ ts ts' (EVar x) si = case shiftInsNth c ts ts' x si of\n    Refl -> case shiftUnreflect c (nthTy ts x) of\n        Refl -> Refl"]
+            "Ty" -> ["substParamsShiftCompDTy c _ _ ts ts' (TVar x) si = case shiftInsArgAt c ts ts' x si of\n    Refl -> argTyShift c (argAt ts x)"]
+            "Co" -> ["substParamsShiftCompDCo c d le ts ts' (CoVar x) si = case shiftCoVarBelowLe c d le ts ts' x si of\n    Refl -> Refl"]
+            "RCo" -> ["substParamsShiftCompDRCo c d le ts ts' (RCoVar x) si = case shiftRCoVarBelowLe c d le ts ts' x si of\n    Refl -> Refl"]
+            "E" -> ["substParamsShiftCompDE c _ _ ts ts' (EVar x) si = case shiftInsArgAt c ts ts' x si of\n    Refl -> case argTyShift c (argAt ts x) of\n        Refl -> case shiftUnreflect c (argTy (argAt ts x)) of\n            Refl -> Refl"]
             _ -> []
         ctorLine (ctor, fields) =
             let indexed = zip [0 :: Int ..] fields
@@ -305,7 +315,7 @@ genComp =
     intercalate "\n" (concatMap perSort allSorts ++ wrappers)
   where
     perSort sort =
-        [ "substParamsCompD" ++ sort ++ " :: foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (t :: " ++ typeOf sort ++ ") -> " ++ paramFn sort ++ " d ts (" ++ paramFn sort ++ " d us t) :~: " ++ paramFn sort ++ " d (substParamsListD d ts us) t"
+        [ "substParamsCompD" ++ sort ++ " :: foreach (d :: Nat) (ts :: List Arg) (us :: List Arg) (t :: " ++ typeOf sort ++ ") -> " ++ paramFn sort ++ " d ts (" ++ paramFn sort ++ " d us t) :~: " ++ paramFn sort ++ " d (substParamsArgsD d ts us) t"
         ]
             ++ body
             ++ [""]
@@ -317,10 +327,10 @@ genComp =
                 ]
             Nothing -> varLine ++ map ctorLine (ctorsOf sort)
         varLine = case sort of
-            "Ty" -> ["substParamsCompDTy d ts us (TVar x) = substParamsNthD d ts us x"]
-            "Co" -> ["substParamsCompDCo d ts _ (CoVar x) = coVarBelowIdem d ts x"]
-            "RCo" -> ["substParamsCompDRCo d ts _ (RCoVar x) = rcoVarBelowIdem d ts x"]
-            "E" -> ["substParamsCompDE d ts us (EVar x) = case substParamsUnreflectD d ts (nthTy us x) of\n    Refl -> case substParamsNthD d ts us x of\n        Refl -> Refl"]
+            "Ty" -> ["substParamsCompDTy d ts us (TVar x) = substParamsArgTyAt d ts us x"]
+            "Co" -> ["substParamsCompDCo d ts us (CoVar x) = coVarBelowIdem d ts us x"]
+            "RCo" -> ["substParamsCompDRCo d ts us (RCoVar x) = rcoVarBelowIdem d ts us x"]
+            "E" -> ["substParamsCompDE d ts us (EVar x) = case substParamsUnreflectD d ts (argTy (argAt us x)) of\n    Refl -> case substParamsArgTyAt d ts us x of\n        Refl -> Refl"]
             _ -> []
         ctorLine (ctor, fields) =
             let indexed = zip [0 :: Int ..] fields
@@ -331,7 +341,7 @@ genComp =
                     , not (isStatic fs)
                     ]
                 suffix =
-                    [ fmt (underBinders lvl) "substParamsShiftCompDTys Zero {d} LEZero {ts} (TVar Zero : shiftTys Zero {ts}) {us} SIZ"
+                    [ fmt (underBinders lvl) "substParamsShiftCompDArgs Zero {d} LEZero {ts} (ArgTy (TVar Zero) : shiftArgs Zero {ts}) {us} SIZ"
                     | lvl <- [0 .. maxDepth fields - 1]
                     ]
                 calls = fieldCalls ++ suffix
@@ -339,11 +349,11 @@ genComp =
                 hdr = if null calls then "_ _ _" else "d ts us"
              in "substParamsCompD" ++ sort ++ " " ++ hdr ++ " " ++ px ++ " = " ++ nestRefl calls
     wrappers =
-        [ "substParamsKindComp :: foreach (ts :: List Ty) (us :: List Ty) (k :: Kind) -> substParamsKind ts (substParamsKind us k) :~: substParamsKind (substParamsList ts us) k"
+        [ "substParamsKindComp :: foreach (ts :: List Arg) (us :: List Arg) (k :: Kind) -> substParamsKindD Zero ts (substParamsKindD Zero us k) :~: substParamsKindD Zero (substParamsArgsD Zero ts us) k"
         , "substParamsKindComp ts us k = substParamsCompDK Zero ts us k"
-        , "substParamsComp :: foreach (ts :: List Ty) (us :: List Ty) (f :: Ty) -> substParams ts (substParams us f) :~: substParams (substParamsList ts us) f"
+        , "substParamsComp :: foreach (ts :: List Arg) (us :: List Arg) (f :: Ty) -> substParamsD Zero ts (substParamsD Zero us f) :~: substParamsD Zero (substParamsArgsD Zero ts us) f"
         , "substParamsComp ts us f = substParamsCompDTy Zero ts us f"
-        , "substParamsListComp :: foreach (ts :: List Ty) (us :: List Ty) (vs :: List Ty) -> substParamsList ts (substParamsList us vs) :~: substParamsList (substParamsList ts us) vs"
+        , "substParamsListComp :: foreach (ts :: List Arg) (us :: List Arg) (vs :: List Ty) -> substParamsListD Zero ts (substParamsListD Zero us vs) :~: substParamsListD Zero (substParamsArgsD Zero ts us) vs"
         , "substParamsListComp ts us vs = substParamsCompDTys Zero ts us vs\n"
         ]
 
@@ -466,8 +476,22 @@ prelude =
         , "    shiftUnreflects (..),"
         , "    substUnreflect (..),"
         , "    substUnreflects (..),"
-        , "    shiftNthTy (..),"
-        , "    substNthTy (..),"
+        , "    shiftArgTyAt (..),"
+        , "    substArgTyAt (..),"
+        , "    shiftArgCoAt (..),"
+        , "    substArgCoAt (..),"
+        , "    argCoTyArgs (..),"
+        , "    shiftTyArgs (..),"
+        , "    substTyArgs (..),"
+        , "    shiftShiftArgs (..),"
+        , "    shiftSubstArgs (..),"
+        , "    substShiftArgs (..),"
+        , "    shiftParamsDK (..),"
+        , "    shiftParamsDTy (..),"
+        , "    shiftParamsDTys (..),"
+        , "    substParamsDUK (..),"
+        , "    substParamsDUTy (..),"
+        , "    substParamsDUTys (..),"
         , "    shiftParamsKindU (..),"
         , "    shiftParamsU (..),"
         , "    shiftParamsListU (..),"
@@ -477,7 +501,7 @@ prelude =
         , "    substParamsInstDK (..),"
         , "    InsertList (..),"
         , "    insertListShift (..),"
-        , "    insertNthTy (..),"
+        , "    insertArgAt (..),"
         , "    substParamsShiftKind (..),"
         , "    substParamsShiftTy (..),"
         , "    substParamsShiftTys (..),"
@@ -536,7 +560,7 @@ prelude =
         , "    Refl -> Refl"
         , ""
         , "-- | Parameter substitution preserves 'tagsTmTys'."
-        , "tagsTmTysSubstParamsD :: foreach (d :: Nat) (ts :: List Ty) (fs :: List Ty) -> tagsTmTys (substParamsListD d ts fs) :~: tagsTmTys fs"
+        , "tagsTmTysSubstParamsD :: foreach (d :: Nat) (ts :: List Arg) (fs :: List Ty) -> tagsTmTys (substParamsListD d ts fs) :~: tagsTmTys fs"
         , "tagsTmTysSubstParamsD _ _ [] = Refl"
         , "tagsTmTysSubstParamsD d ts (_ : fs) = case tagsTmTysSubstParamsD d ts fs of"
         , "    Refl -> Refl"
@@ -632,35 +656,132 @@ prelude =
         , "    Refl -> case substUnreflects c k0 e0 ts ur of"
         , "        Refl -> Refl"
         , ""
-        , "-- | A shift moves into 'nthTy'."
-        , "shiftNthTy :: foreach (c :: Nat) (ts :: List Ty) (x :: Nat) -> shiftTy c (nthTy ts x) :~: nthTy (shiftTys c ts) x"
-        , "shiftNthTy _ [] _ = Refl"
-        , "shiftNthTy _ (_ : _) Zero = Refl"
-        , "shiftNthTy c (_ : ts) (Succ x) = shiftNthTy c ts x"
+        , "-- | A shift moves into the type of an entry."
+        , "shiftArgTyAt :: foreach (c :: Nat) (ts :: List Arg) (x :: Nat) -> shiftTy c (argTy (argAt ts x)) :~: argTy (argAt (shiftArgs c ts) x)"
+        , "shiftArgTyAt _ [] _ = Refl"
+        , "shiftArgTyAt _ (ArgTy _ : _) Zero = Refl"
+        , "shiftArgTyAt _ (ArgCo _ : _) Zero = Refl"
+        , "shiftArgTyAt c (_ : ts) (Succ x) = shiftArgTyAt c ts x"
         , ""
-        , "-- | A substitution moves into 'nthTy'."
-        , "substNthTy :: foreach (c :: Nat) (s :: Repl) (ts :: List Ty) (x :: Nat) -> substTy c s (nthTy ts x) :~: nthTy (substTys c s ts) x"
-        , "substNthTy _ _ [] _ = Refl"
-        , "substNthTy _ _ (_ : _) Zero = Refl"
-        , "substNthTy c s (_ : ts) (Succ x) = substNthTy c s ts x"
+        , "-- | A shift moves into the coercion of an entry."
+        , "shiftArgCoAt :: foreach (c :: Nat) (ts :: List Arg) (x :: Nat) -> shiftCo c (argCo (argAt ts x)) :~: argCo (argAt (shiftArgs c ts) x)"
+        , "shiftArgCoAt _ [] _ = Refl"
+        , "shiftArgCoAt _ (ArgTy _ : _) Zero = Refl"
+        , "shiftArgCoAt _ (ArgCo _ : _) Zero = Refl"
+        , "shiftArgCoAt c (_ : ts) (Succ x) = shiftArgCoAt c ts x"
+        , ""
+        , "-- | A substitution moves into the type of an entry."
+        , "substArgTyAt :: foreach (c :: Nat) (s :: Repl) (ts :: List Arg) (x :: Nat) -> substTy c s (argTy (argAt ts x)) :~: argTy (argAt (substArgs c s ts) x)"
+        , "substArgTyAt _ _ [] _ = Refl"
+        , "substArgTyAt _ _ (ArgTy _ : _) Zero = Refl"
+        , "substArgTyAt _ _ (ArgCo _ : _) Zero = Refl"
+        , "substArgTyAt c s (_ : ts) (Succ x) = substArgTyAt c s ts x"
+        , ""
+        , "-- | A substitution moves into the coercion of an entry."
+        , "substArgCoAt :: foreach (c :: Nat) (s :: Repl) (ts :: List Arg) (x :: Nat) -> substCo c s (argCo (argAt ts x)) :~: argCo (argAt (substArgs c s ts) x)"
+        , "substArgCoAt _ _ [] _ = Refl"
+        , "substArgCoAt _ _ (ArgTy _ : _) Zero = Refl"
+        , "substArgCoAt _ _ (ArgCo _ : _) Zero = Refl"
+        , "substArgCoAt c s (_ : ts) (Succ x) = substArgCoAt c s ts x"
+        , ""
+        , "-- | A shift moves into the entry at a position."
+        , "shiftArgAt :: foreach (c :: Nat) (ts :: List Arg) (x :: Nat) -> argAt (shiftArgs c ts) x :~: shiftArg c (argAt ts x)"
+        , "shiftArgAt _ [] _ = Refl"
+        , "shiftArgAt _ (_ : _) Zero = Refl"
+        , "shiftArgAt c (_ : ts) (Succ x) = shiftArgAt c ts x"
+        , ""
+        , "-- | The type of a shifted entry."
+        , "argTyShift :: foreach (c :: Nat) (a :: Arg) -> argTy (shiftArg c a) :~: shiftTy c (argTy a)"
+        , "argTyShift _ (ArgTy _) = Refl"
+        , "argTyShift _ (ArgCo _) = Refl"
+        , ""
+        , "-- | The coercion of a shifted entry."
+        , "argCoShift :: foreach (c :: Nat) (a :: Arg) -> argCo (shiftArg c a) :~: shiftCo c (argCo a)"
+        , "argCoShift _ (ArgTy _) = Refl"
+        , "argCoShift _ (ArgCo _) = Refl"
+        , ""
+        , "-- | Shifting keeps a type entry at position @x@ a type entry."
+        , "typeEntryShift :: foreach (ts :: List Arg) (x :: Nat) -> argCo (argAt ts x) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) -> argCo (argAt (shiftArgs Zero ts) x) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))"
+        , "typeEntryShift ts x te = case shiftArgCoAt Zero ts x of"
+        , "    Refl -> case te of"
+        , "        Refl -> Refl"
+        , ""
+        , "-- | An environment of type entries has no coercion entry."
+        , "argCoTyArgs :: foreach (ts :: List Ty) (x :: Nat) -> argCo (argAt (tyArgs ts) x) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))"
+        , "argCoTyArgs [] _ = Refl"
+        , "argCoTyArgs (_ : _) Zero = Refl"
+        , "argCoTyArgs (_ : ts) (Succ x) = argCoTyArgs ts x"
+        , ""
+        , "-- | 'tyArgs' commutes with shifting."
+        , "shiftTyArgs :: foreach (c :: Nat) (ts :: List Ty) -> shiftArgs c (tyArgs ts) :~: tyArgs (shiftTys c ts)"
+        , "shiftTyArgs _ [] = Refl"
+        , "shiftTyArgs c (_ : ts) = case shiftTyArgs c ts of"
+        , "    Refl -> Refl"
+        , ""
+        , "-- | 'tyArgs' commutes with substitution."
+        , "substTyArgs :: foreach (c :: Nat) (s :: Repl) (ts :: List Ty) -> substArgs c s (tyArgs ts) :~: tyArgs (substTys c s ts)"
+        , "substTyArgs _ _ [] = Refl"
+        , "substTyArgs c s (_ : ts) = case substTyArgs c s ts of"
+        , "    Refl -> Refl"
+        , ""
+        , "-- | 'shiftShiftTy' on an entry."
+        , "shiftShiftArg :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (a :: Arg) -> shiftArg (Succ c) (shiftArg i a) :~: shiftArg i (shiftArg c a)"
+        , "shiftShiftArg le (ArgTy t) = case shiftShiftTy le t of"
+        , "    Refl -> Refl"
+        , "shiftShiftArg le (ArgCo co) = case shiftShiftCo le co of"
+        , "    Refl -> Refl"
+        , ""
+        , "-- | 'shiftShiftArg' on each entry of a list."
+        , "shiftShiftArgs :: forall (i :: Nat) (c :: Nat). LE i c -> foreach (ts :: List Arg) -> shiftArgs (Succ c) (shiftArgs i ts) :~: shiftArgs i (shiftArgs c ts)"
+        , "shiftShiftArgs _ [] = Refl"
+        , "shiftShiftArgs le (a : as) = case shiftShiftArg le a of"
+        , "    Refl -> case shiftShiftArgs le as of"
+        , "        Refl -> Refl"
+        , ""
+        , "-- | 'shiftSubstTy' on an entry."
+        , "shiftSubstArg :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (a :: Arg) -> substArg (Succ c) (shiftRepl i s) (shiftArg i a) :~: shiftArg i (substArg c s a)"
+        , "shiftSubstArg i c le s (ArgTy t) = case shiftSubstTy i c le s t of"
+        , "    Refl -> Refl"
+        , "shiftSubstArg i c le s (ArgCo co) = case shiftSubstCo i c le s co of"
+        , "    Refl -> Refl"
+        , ""
+        , "-- | 'shiftSubstArg' on each entry of a list."
+        , "shiftSubstArgs :: foreach (i :: Nat) (c :: Nat) -> LE i c -> foreach (s :: Repl) (ts :: List Arg) -> substArgs (Succ c) (shiftRepl i s) (shiftArgs i ts) :~: shiftArgs i (substArgs c s ts)"
+        , "shiftSubstArgs _ _ _ _ [] = Refl"
+        , "shiftSubstArgs i c le s (a : as) = case shiftSubstArg i c le s a of"
+        , "    Refl -> case shiftSubstArgs i c le s as of"
+        , "        Refl -> Refl"
+        , ""
+        , "-- | 'substShiftTy' on an entry."
+        , "substShiftArg :: foreach (c :: Nat) (s :: Repl) (a :: Arg) -> substArg c s (shiftArg c a) :~: a"
+        , "substShiftArg c s (ArgTy t) = case substShiftTy c s t of"
+        , "    Refl -> Refl"
+        , "substShiftArg c s (ArgCo co) = case substShiftCo c s co of"
+        , "    Refl -> Refl"
+        , ""
+        , "-- | 'substShiftArg' on each entry of a list."
+        , "substShiftArgs :: foreach (c :: Nat) (s :: Repl) (ts :: List Arg) -> substArgs c s (shiftArgs c ts) :~: ts"
+        , "substShiftArgs _ _ [] = Refl"
+        , "substShiftArgs c s (a : as) = case substShiftArg c s a of"
+        , "    Refl -> case substShiftArgs c s as of"
+        , "        Refl -> Refl"
         , ""
         ]
         ++ coercionVariables
             ( unlines
-                [ "-- | Shifting above @d@ preserves '@below@'."
-                , "shift@co@VarBelow :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> shift@co@ (addNat d c) (@below@ d x) :~: @below@ d x"
-                , "shift@co@VarBelow Zero _ _ = Refl"
-                , "shift@co@VarBelow (Succ _) _ Zero = Refl"
-                , "shift@co@VarBelow (Succ d) c (Succ x) = shift@co@VarBelowStep d c x (ltNat x d) Refl"
+                [ "-- | A shift above @d@ moves into '@below@'."
+                , "shift@co@VarBelow :: foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (x :: Nat) -> shift@co@ (addNat d c) (@below@ d ts x) :~: @below@ d (shiftArgs (addNat d c) ts) x"
+                , "shift@co@VarBelow d c ts x = shift@co@VarBelowStep d c ts x (ltNat x d) Refl"
                 , ""
                 , "shift@co@VarBelowStep ::"
-                , "    foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->"
+                , "    foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (x :: Nat) (b :: Bool) ->"
                 , "    ltNat x d :~: b ->"
-                , "    shift@co@ (Succ (addNat d c)) (@below@Flag b (Succ x)) :~: @below@Flag b (Succ x)"
-                , "shift@co@VarBelowStep d c x True eq = case ltNatToLT x d eq of"
+                , "    shift@co@ (addNat d c) (@below@Flag b ts x) :~: @below@Flag b (shiftArgs (addNat d c) ts) x"
+                , "shift@co@VarBelowStep d c _ x True eq = case ltNatToLT x d eq of"
                 , "    lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of"
                 , "        Refl -> Refl"
-                , "shift@co@VarBelowStep _ _ _ False _ = Refl"
+                , "shift@co@VarBelowStep d c ts x False _ = case shiftArgCoAt (addNat d c) ts x of"
+                , "    Refl -> Refl"
                 , ""
                 ]
             )
@@ -679,44 +800,47 @@ prelude =
             ]
         ++ coercionVariables
             ( unlines
-                [ "-- | Substituting above @d@ preserves '@below@'."
-                , "subst@co@VarBelow :: foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) -> subst@co@ (addNat d c) s (@below@ d x) :~: @below@ d x"
-                , "subst@co@VarBelow Zero _ _ _ = Refl"
-                , "subst@co@VarBelow (Succ _) _ _ Zero = Refl"
-                , "subst@co@VarBelow (Succ d) c s (Succ x) = subst@co@VarBelowStep d c s x (ltNat x d) Refl"
+                [ "-- | A substitution above @d@ moves into '@below@'."
+                , "subst@co@VarBelow :: foreach (d :: Nat) (c :: Nat) (s :: Repl) (ts :: List Arg) (x :: Nat) -> subst@co@ (addNat d c) s (@below@ d ts x) :~: @below@ d (substArgs (addNat d c) s ts) x"
+                , "subst@co@VarBelow d c s ts x = subst@co@VarBelowStep d c s ts x (ltNat x d) Refl"
                 , ""
                 , "subst@co@VarBelowStep ::"
-                , "    foreach (d :: Nat) (c :: Nat) (s :: Repl) (x :: Nat) (b :: Bool) ->"
+                , "    foreach (d :: Nat) (c :: Nat) (s :: Repl) (ts :: List Arg) (x :: Nat) (b :: Bool) ->"
                 , "    ltNat x d :~: b ->"
-                , "    subst@co@ (Succ (addNat d c)) s (@below@Flag b (Succ x)) :~: @below@Flag b (Succ x)"
-                , "subst@co@VarBelowStep d c _ x True eq = case ltNatToLT x d eq of"
+                , "    subst@co@ (addNat d c) s (@below@Flag b ts x) :~: @below@Flag b (substArgs (addNat d c) s ts) x"
+                , "subst@co@VarBelowStep d c _ _ x True eq = case ltNatToLT x d eq of"
                 , "    lt -> case thickLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of"
                 , "        Refl -> Refl"
-                , "subst@co@VarBelowStep _ _ _ _ False _ = Refl"
+                , "subst@co@VarBelowStep d c s ts x False _ = case substArgCoAt (addNat d c) s ts x of"
+                , "    Refl -> Refl"
                 , ""
-                , "-- | Substituting closed reflexive junk at @d@ decrements '@below@' from @Succ d@ to @d@."
+                , "{- | Substituting closed reflexive junk at @d@ moves '@below@' from @Succ d@"
+                , "to @d@, if the entry at @d@ is a type entry."
+                , "-}"
                 , "subst@co@VarBelowDec ::"
-                , "    foreach (d :: Nat) (e0 :: Expr) (x :: Nat) ->"
-                , "    subst@co@ d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (@below@ (Succ d) x) :~: @below@ d x"
-                , "subst@co@VarBelowDec Zero _ Zero = Refl"
-                , "subst@co@VarBelowDec Zero _ (Succ _) = Refl"
-                , "subst@co@VarBelowDec (Succ _) _ Zero = Refl"
-                , "subst@co@VarBelowDec (Succ d) e0 (Succ x) = subst@co@VarBelowDecStep d e0 x (ltNat x d) (ltNat x (Succ d)) Refl Refl"
+                , "    foreach (d :: Nat) (e0 :: Expr) (ts :: List Arg) (x :: Nat) ->"
+                , "    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->"
+                , "    subst@co@ d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (@below@ (Succ d) ts x) :~: @below@ d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) x"
+                , "subst@co@VarBelowDec d e0 ts x te = subst@co@VarBelowDecStep d e0 ts x (ltNat x d) (ltNat x (Succ d)) Refl Refl te"
                 , ""
                 , "subst@co@VarBelowDecStep ::"
-                , "    foreach (d :: Nat) (e0 :: Expr) (x :: Nat) (b1 :: Bool) (b2 :: Bool) ->"
+                , "    foreach (d :: Nat) (e0 :: Expr) (ts :: List Arg) (x :: Nat) (b1 :: Bool) (b2 :: Bool) ->"
                 , "    ltNat x d :~: b1 ->"
                 , "    ltNat x (Succ d) :~: b2 ->"
-                , "    subst@co@ (Succ d) (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (@below@Flag b2 (Succ x))"
-                , "        :~: @below@Flag b1 (Succ x)"
-                , "subst@co@VarBelowDecStep d _ x True True eq1 _ = case ltNatToLT x d eq1 of"
+                , "    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->"
+                , "    subst@co@ d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (@below@Flag b2 ts x)"
+                , "        :~: @below@Flag b1 (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) x"
+                , "subst@co@VarBelowDecStep d _ _ x True True eq1 _ _ = case ltNatToLT x d eq1 of"
                 , "    lt -> case thickLt d x lt of"
                 , "        Refl -> Refl"
-                , "subst@co@VarBelowDecStep d _ x False True eq1 eq2 = case ltNatEq d x eq1 eq2 of"
+                , "subst@co@VarBelowDecStep d e0 ts x False True eq1 eq2 te = case ltNatEq d x eq1 eq2 of"
                 , "    Refl -> case thickEq x of"
-                , "        Refl -> Refl"
-                , "subst@co@VarBelowDecStep _ _ _ False False _ _ = Refl"
-                , "subst@co@VarBelowDecStep d _ x True False eq1 eq2 = case ltNatTrue x (Succ d) (ltSuccR (ltNatToLT x d eq1)) of"
+                , "        Refl -> case substArgCoAt d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts x of"
+                , "            Refl -> case te of"
+                , "                Refl -> Refl"
+                , "subst@co@VarBelowDecStep d e0 ts x False False _ _ _ = case substArgCoAt d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts x of"
+                , "    Refl -> Refl"
+                , "subst@co@VarBelowDecStep d _ _ x True False eq1 eq2 _ = case ltNatTrue x (Succ d) (ltSuccR (ltNatToLT x d eq1)) of"
                 , "    eqT -> case eqT of"
                 , "        Refl -> case eq2 of {}"
                 , ""
@@ -740,27 +864,32 @@ prelude =
             ]
         ++ coercionVariables
             ( unlines
-                [ "-- | Shifting an index above @d@ does not affect '@below@'."
-                , "@below@Shift :: foreach (d :: Nat) (c :: Nat) (x :: Nat) -> @below@ d (shiftVar (addNat d c) x) :~: @below@ d x"
-                , "@below@Shift Zero _ _ = Refl"
-                , "@below@Shift (Succ _) _ Zero = Refl"
-                , "@below@Shift (Succ d) c (Succ x) = @below@ShiftStep d c x (ltNat x d) Refl"
+                [ "-- | Shifting an index above @d@ into an inserted environment does not affect '@below@'."
+                , "@below@Shift ::"
+                , "    foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (ts' :: List Arg) (x :: Nat) ->"
+                , "    InsertList (addNat d c) u ts ts' ->"
+                , "    @below@ d ts' (shiftVar (addNat d c) x) :~: @below@ d ts x"
+                , "@below@Shift d c ts ts' x ins = @below@ShiftStep d c ts ts' x ins (ltNat x d) Refl"
                 , ""
                 , "@below@ShiftStep ::"
-                , "    foreach (d :: Nat) (c :: Nat) (x :: Nat) (b :: Bool) ->"
+                , "    foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (ts' :: List Arg) (x :: Nat) ->"
+                , "    InsertList (addNat d c) u ts ts' ->"
+                , "    foreach (b :: Bool) ->"
                 , "    ltNat x d :~: b ->"
-                , "    @below@Flag (ltNat (shiftVar (addNat d c) x) d) (Succ (shiftVar (addNat d c) x)) :~: @below@Flag b (Succ x)"
-                , "@below@ShiftStep d c x True eq = case ltNatToLT x d eq of"
+                , "    @below@Flag (ltNat (shiftVar (addNat d c) x) d) ts' (shiftVar (addNat d c) x) :~: @below@Flag b ts x"
+                , "@below@ShiftStep d c _ _ x _ True eq = case ltNatToLT x d eq of"
                 , "    lt -> case shiftVarLt (addNat d c) x (ltLeTrans lt (leAddNat d c)) of"
                 , "        Refl -> case eq of"
                 , "            Refl -> Refl"
-                , "@below@ShiftStep d c x False eq = case dich (addNat d c) x of"
+                , "@below@ShiftStep d c ts ts' x ins False eq = case dich (addNat d c) x of"
                 , "    DichGt lt -> case shiftVarLt (addNat d c) x lt of"
                 , "        Refl -> case eq of"
-                , "            Refl -> Refl"
+                , "            Refl -> case insertArgAt (addNat d c) ts ts' x ins of"
+                , "                Refl -> Refl"
                 , "    DichLe ge -> case shiftVarGe (addNat d c) x ge of"
                 , "        Refl -> case ltNatGeFalse (Succ x) d (leSuccR (leTrans (leAddNat d c) ge)) of"
-                , "            Refl -> Refl"
+                , "            Refl -> case insertArgAt (addNat d c) ts ts' x ins of"
+                , "                Refl -> Refl"
                 , ""
                 ]
             )
@@ -778,39 +907,31 @@ prelude =
                 , "shift@co@VarBelowLe ::"
                 , "    foreach (c :: Nat) (d :: Nat) ->"
                 , "    LE c d ->"
-                , "    foreach (x :: Nat) ->"
-                , "    shift@co@ c (@below@ d x) :~: @below@ (Succ d) (shiftVar c x)"
-                , "shift@co@VarBelowLe Zero d _ x = shift@co@VarBelowZero d x (ltNat x d) Refl"
-                , "shift@co@VarBelowLe (Succ _) Zero le _ = case le of {}"
-                , "shift@co@VarBelowLe (Succ _) (Succ _) _ Zero = Refl"
-                , "shift@co@VarBelowLe (Succ c) (Succ d) (LESucc le) (Succ x) ="
-                , "    shift@co@VarBelowLeStep c d le x (ltNat x d) Refl"
-                , ""
-                , "shift@co@VarBelowZero ::"
-                , "    foreach (d :: Nat) (x :: Nat) (b :: Bool) ->"
-                , "    ltNat x d :~: b ->"
-                , "    shift@co@ Zero (@below@Flag b x) :~: @below@Flag b (Succ x)"
-                , "shift@co@VarBelowZero _ _ True _ = Refl"
-                , "shift@co@VarBelowZero _ _ False _ = Refl"
+                , "    foreach (ts :: List Arg) (ts' :: List Arg) (x :: Nat) ->"
+                , "    ShiftIns c ts ts' ->"
+                , "    shift@co@ c (@below@ d ts x) :~: @below@ (Succ d) ts' (shiftVar c x)"
+                , "shift@co@VarBelowLe c d le ts ts' x si = shift@co@VarBelowLeStep c d le ts ts' x si (ltNat x d) Refl"
                 , ""
                 , "shift@co@VarBelowLeStep ::"
                 , "    foreach (c :: Nat) (d :: Nat) ->"
                 , "    LE c d ->"
-                , "    foreach (x :: Nat) (b :: Bool) ->"
+                , "    foreach (ts :: List Arg) (ts' :: List Arg) (x :: Nat) ->"
+                , "    ShiftIns c ts ts' ->"
+                , "    foreach (b :: Bool) ->"
                 , "    ltNat x d :~: b ->"
-                , "    shift@co@ (Succ c) (@below@Flag b (Succ x)) :~: @below@Flag (ltNat (shiftVar c x) (Succ d)) (Succ (shiftVar c x))"
-                , "shift@co@VarBelowLeStep c d le x True eq = case ltNatToLT x d eq of"
-                , "    lt -> case shiftVarLtBound c d le x lt of"
-                , "        lt' -> case ltNatTrue (shiftVar c x) (Succ d) lt' of"
-                , "            Refl -> Refl"
-                , "shift@co@VarBelowLeStep c d le x False eq = case dich c x of"
-                , "    DichGt lt -> case shiftVarLt c x lt of"
-                , "        Refl -> case ltNatTrue x d (ltLeTrans lt le) of"
-                , "            eqT -> case eqT of"
-                , "                Refl -> case eq of {}"
+                , "    shift@co@ c (@below@Flag b ts x) :~: @below@Flag (ltNat (shiftVar c x) (Succ d)) ts' (shiftVar c x)"
+                , "shift@co@VarBelowLeStep c d le _ _ x _ True eq = case ltNatToLT x d eq of"
+                , "    lt -> case ltNatTrue (shiftVar c x) (Succ d) (shiftVarLtBound c d le x lt) of"
+                , "        Refl -> Refl"
+                , "shift@co@VarBelowLeStep c d le ts ts' x si False eq = case dich c x of"
+                , "    DichGt lt -> case ltNatTrue x d (ltLeTrans lt le) of"
+                , "        eqT -> case eqT of"
+                , "            Refl -> case eq of {}"
                 , "    DichLe ge -> case shiftVarGe c x ge of"
                 , "        Refl -> case eq of"
-                , "            Refl -> Refl"
+                , "            Refl -> case shiftInsArgAt c ts ts' x si of"
+                , "                Refl -> case argCoShift c (argAt ts x) of"
+                , "                    Refl -> Refl"
                 , ""
                 ]
             )
@@ -825,85 +946,95 @@ prelude =
             ]
         ++ coercionVariables
             ( unlines
-                [ "-- | 'substParams@co@D' is idempotent on '@below@'."
-                , "@below@Idem :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> substParams@co@D d ts (@below@ d x) :~: @below@ d x"
-                , "@below@Idem d ts x = @below@IdemStep d ts x (ltNat x d) Refl"
+                [ "-- | 'substParams@co@D' moves into '@below@'."
+                , "@below@Idem :: foreach (d :: Nat) (ts :: List Arg) (us :: List Arg) (x :: Nat) -> substParams@co@D d ts (@below@ d us x) :~: @below@ d (substParamsArgsD d ts us) x"
+                , "@below@Idem d ts us x = @below@IdemStep d ts us x (ltNat x d) Refl"
                 , ""
                 , "@below@IdemStep ::"
-                , "    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) (b :: Bool) ->"
+                , "    foreach (d :: Nat) (ts :: List Arg) (us :: List Arg) (x :: Nat) (b :: Bool) ->"
                 , "    ltNat x d :~: b ->"
-                , "    substParams@co@D d ts (@below@Flag b x) :~: @below@Flag b x"
-                , "@below@IdemStep d _ x True eq = case eq of"
+                , "    substParams@co@D d ts (@below@Flag b us x) :~: @below@Flag b (substParamsArgsD d ts us) x"
+                , "@below@IdemStep _ _ _ _ True eq = case eq of"
                 , "    Refl -> Refl"
-                , "@below@IdemStep _ _ _ False _ = Refl"
+                , "@below@IdemStep d ts us x False _ = case substParamsArgCoAt d ts us x of"
+                , "    Refl -> Refl"
                 , ""
                 ]
             )
         ++ unlines
-            [ "-- | Insertion of one type @u@ at position @c@ in a parameter list."
-            , "type InsertList :: Nat -> Ty -> List Ty -> List Ty -> Type"
+            [ "-- | Insertion of one entry @u@ at position @c@ in a parameter environment."
+            , "type InsertList :: Nat -> Arg -> List Arg -> List Arg -> Type"
             , "data InsertList c u ts ts' where"
             , "    InsLZ :: InsertList Zero u ts (u : ts)"
             , "    InsLS :: InsertList c u ts ts' -> InsertList (Succ c) u (t : ts) (t : ts')"
             , ""
             , "-- | Shifting preserves 'InsertList'."
             , "insertListShift ::"
-            , "    foreach (c :: Nat) (u :: Ty) (ts :: List Ty) (ts' :: List Ty) ->"
+            , "    foreach (c :: Nat) (u :: Arg) (ts :: List Arg) (ts' :: List Arg) ->"
             , "    InsertList c u ts ts' ->"
-            , "    InsertList c (shiftTy Zero u) (shiftTys Zero ts) (shiftTys Zero ts')"
+            , "    InsertList c (shiftArg Zero u) (shiftArgs Zero ts) (shiftArgs Zero ts')"
             , "insertListShift Zero _ _ _ InsLZ = InsLZ"
             , "insertListShift (Succ c) u (_ : ts) (_ : ts') (InsLS ins) = InsLS (insertListShift c u ts ts' ins)"
             , ""
-            , "-- | Looking up a shifted index in an inserted list returns the original entry."
-            , "insertNthTy ::"
-            , "    foreach (c :: Nat) (ts :: List Ty) (ts' :: List Ty) (x :: Nat) ->"
+            , "-- | Looking up a shifted index in an inserted environment returns the original entry."
+            , "insertArgAt ::"
+            , "    foreach (c :: Nat) (ts :: List Arg) (ts' :: List Arg) (x :: Nat) ->"
             , "    InsertList c u ts ts' ->"
-            , "    nthTy ts' (shiftVar c x) :~: nthTy ts x"
-            , "insertNthTy Zero _ _ _ InsLZ = Refl"
-            , "insertNthTy (Succ _) (_ : _) (_ : _) Zero (InsLS _) = Refl"
-            , "insertNthTy (Succ c) (_ : ts) (_ : ts') (Succ x) (InsLS ins) = insertNthTy c ts ts' x ins"
+            , "    argAt ts' (shiftVar c x) :~: argAt ts x"
+            , "insertArgAt Zero _ _ _ InsLZ = Refl"
+            , "insertArgAt (Succ _) (_ : _) (_ : _) Zero (InsLS _) = Refl"
+            , "insertArgAt (Succ c) (_ : ts) (_ : ts') (Succ x) (InsLS ins) = insertArgAt c ts ts' x ins"
             , ""
-            , "-- | Retained copy of a type list."
-            , "type IsList :: List Ty -> Type"
+            , "-- | Retained copy of a parameter environment."
+            , "type IsList :: List Arg -> Type"
             , "data IsList ts where"
-            , "    IsList :: foreach (ts :: List Ty) -> IsList ts"
+            , "    IsList :: foreach (ts :: List Arg) -> IsList ts"
             , ""
-            , "-- | Extension of a parameter list by shifting at @c@ and inserting @TVar c@."
-            , "type ShiftIns :: Nat -> List Ty -> List Ty -> Type"
+            , "-- | Extension of a parameter environment by shifting at @c@ and inserting @TVar c@."
+            , "type ShiftIns :: Nat -> List Arg -> List Arg -> Type"
             , "data ShiftIns c ts ts' where"
-            , "    SIZ :: ShiftIns Zero ts (TVar Zero : shiftTys Zero ts)"
+            , "    SIZ :: ShiftIns Zero ts (ArgTy (TVar Zero) : shiftArgs Zero ts)"
             , "    SIS ::"
             , "        IsList ts ->"
             , "        IsList ts' ->"
             , "        ShiftIns c ts ts' ->"
-            , "        ShiftIns (Succ c) (TVar Zero : shiftTys Zero ts) (TVar Zero : shiftTys Zero ts')"
+            , "        ShiftIns (Succ c) (ArgTy (TVar Zero) : shiftArgs Zero ts) (ArgTy (TVar Zero) : shiftArgs Zero ts')"
             , ""
             , "-- | Lookup law for 'ShiftIns'."
-            , "shiftInsNth ::"
-            , "    foreach (c :: Nat) (ts :: List Ty) (ts' :: List Ty) (x :: Nat) ->"
+            , "shiftInsArgAt ::"
+            , "    foreach (c :: Nat) (ts :: List Arg) (ts' :: List Arg) (x :: Nat) ->"
             , "    ShiftIns c ts ts' ->"
-            , "    nthTy ts' (shiftVar c x) :~: shiftTy c (nthTy ts x)"
-            , "shiftInsNth Zero ts _ x SIZ = case shiftNthTy Zero ts x of"
-            , "    Refl -> Refl"
-            , "shiftInsNth (Succ _) _ _ Zero (SIS _ _ _) = Refl"
-            , "shiftInsNth (Succ c) _ _ (Succ x) (SIS (IsList ts) (IsList ts') si) ="
-            , "    case shiftNthTy Zero ts' (shiftVar c x) of"
-            , "        Refl -> case shiftInsNth c ts ts' x si of"
-            , "            Refl -> case shiftNthTy Zero ts x of"
-            , "                Refl -> case shiftShiftTy (LEZero :: LE Zero c) (nthTy ts x) of"
+            , "    argAt ts' (shiftVar c x) :~: shiftArg c (argAt ts x)"
+            , "shiftInsArgAt Zero ts _ x SIZ = shiftArgAt Zero ts x"
+            , "shiftInsArgAt (Succ _) _ _ Zero (SIS _ _ _) = Refl"
+            , "shiftInsArgAt (Succ c) _ _ (Succ x) (SIS (IsList ts) (IsList ts') si) ="
+            , "    case shiftArgAt Zero ts' (shiftVar c x) of"
+            , "        Refl -> case shiftInsArgAt c ts ts' x si of"
+            , "            Refl -> case shiftArgAt Zero ts x of"
+            , "                Refl -> case shiftShiftArg (LEZero :: LE Zero c) (argAt ts x) of"
             , "                    Refl -> Refl"
             , ""
-            , "-- | 'substParamsD' distributes over 'nthTy'."
-            , "substParamsNthD ::"
-            , "    foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) (x :: Nat) ->"
-            , "    substParamsD d ts (nthTy us x) :~: nthTy (substParamsListD d ts us) x"
-            , "substParamsNthD _ _ [] _ = Refl"
-            , "substParamsNthD _ _ (_ : _) Zero = Refl"
-            , "substParamsNthD d ts (_ : us) (Succ x) = substParamsNthD d ts us x"
+            , "-- | 'substParamsD' moves into the type of an entry."
+            , "substParamsArgTyAt ::"
+            , "    foreach (d :: Nat) (ts :: List Arg) (us :: List Arg) (x :: Nat) ->"
+            , "    substParamsD d ts (argTy (argAt us x)) :~: argTy (argAt (substParamsArgsD d ts us) x)"
+            , "substParamsArgTyAt _ _ [] _ = Refl"
+            , "substParamsArgTyAt _ _ (ArgTy _ : _) Zero = Refl"
+            , "substParamsArgTyAt _ _ (ArgCo _ : _) Zero = Refl"
+            , "substParamsArgTyAt d ts (_ : us) (Succ x) = substParamsArgTyAt d ts us x"
+            , ""
+            , "-- | 'substParamsCoD' moves into the coercion of an entry."
+            , "substParamsArgCoAt ::"
+            , "    foreach (d :: Nat) (ts :: List Arg) (us :: List Arg) (x :: Nat) ->"
+            , "    substParamsCoD d ts (argCo (argAt us x)) :~: argCo (argAt (substParamsArgsD d ts us) x)"
+            , "substParamsArgCoAt _ _ [] _ = Refl"
+            , "substParamsArgCoAt _ _ (ArgTy _ : _) Zero = Refl"
+            , "substParamsArgCoAt _ _ (ArgCo _ : _) Zero = Refl"
+            , "substParamsArgCoAt d ts (_ : us) (Succ x) = substParamsArgCoAt d ts us x"
             , ""
             , "-- | 'substParamsED' commutes with 'unreflect'."
             , "substParamsUnreflectD ::"
-            , "    foreach (d :: Nat) (ts :: List Ty) (u :: Ty) ->"
+            , "    foreach (d :: Nat) (ts :: List Arg) (u :: Ty) ->"
             , "    substParamsED d ts (unreflect u) :~: unreflect (substParamsD d ts u)"
             , "substParamsUnreflectD _ _ (TVar _) = Refl"
             , "substParamsUnreflectD _ _ (TArr _ _ _) = Refl"
@@ -926,7 +1057,7 @@ prelude =
             , "substParamsUnreflectD _ _ (TTm _) = Refl"
             , ""
             , "substParamsUnreflectsD ::"
-            , "    foreach (d :: Nat) (ts :: List Ty) (fs :: List Ty) ->"
+            , "    foreach (d :: Nat) (ts :: List Arg) (fs :: List Ty) ->"
             , "    substParamsEsD d ts (unreflects fs) :~: unreflects (substParamsListD d ts fs)"
             , "substParamsUnreflectsD _ _ [] = Refl"
             , "substParamsUnreflectsD d ts (f : fs) = case substParamsUnreflectD d ts f of"
@@ -987,7 +1118,7 @@ prelude =
             , "    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->"
             , "    AllCanon ts ->"
             , "    LTNat x (addNat d (lenTys ts)) ->"
-            , "    nthTy (idVarsPrefix d ts) x :~: iterSubstTy d ts (TVar x)"
+            , "    argTy (argAt (idVarsPrefix d ts) x) :~: iterSubstTy d ts (TVar x)"
             , "substParamsEqIterVar Zero [] _ _ lt = case lt of {}"
             , "substParamsEqIterVar Zero (u : us) Zero (ACCons canon _) _ = case iterSubstVarZero Zero us of"
             , "    Refl -> case canon of"
@@ -999,7 +1130,7 @@ prelude =
             , "substParamsEqIterVar (Succ d) ts Zero _ _ = case iterSubstVarZero d ts of"
             , "    Refl -> Refl"
             , "substParamsEqIterVar (Succ d) ts (Succ y) ac lt ="
-            , "    case shiftNthTy Zero (idVarsPrefix d ts) y of"
+            , "    case shiftArgTyAt Zero (idVarsPrefix d ts) y of"
             , "        Refl -> case iterSubstShiftTy d ts (TVar y) of"
             , "            Refl -> case substParamsEqIterVar d ts y ac (invLTSucc lt) of"
             , "                Refl -> Refl"
@@ -1008,7 +1139,7 @@ prelude =
             , "substParamsEqIterEVar ::"
             , "    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->"
             , "    LTNat x (addNat d (lenTys ts)) ->"
-            , "    unreflect (nthTy (idVarsPrefix d ts) x) :~: iterSubstE d ts (EVar x)"
+            , "    unreflect (argTy (argAt (idVarsPrefix d ts) x)) :~: iterSubstE d ts (EVar x)"
             , "substParamsEqIterEVar Zero [] _ lt = case lt of {}"
             , "substParamsEqIterEVar Zero (_ : us) Zero _ = case iterSubstEVarZero Zero us of"
             , "    Refl -> Refl"
@@ -1019,8 +1150,8 @@ prelude =
             , "substParamsEqIterEVar (Succ d) ts Zero _ = case iterSubstEVarZero d ts of"
             , "    Refl -> Refl"
             , "substParamsEqIterEVar (Succ d) ts (Succ y) lt ="
-            , "    case shiftNthTy Zero (idVarsPrefix d ts) y of"
-            , "        Refl -> case shiftUnreflect Zero (nthTy (idVarsPrefix d ts) y) of"
+            , "    case shiftArgTyAt Zero (idVarsPrefix d ts) y of"
+            , "        Refl -> case shiftUnreflect Zero (argTy (argAt (idVarsPrefix d ts) y)) of"
             , "            Refl -> case iterSubstShiftE d ts (EVar y) of"
             , "                Refl -> case substParamsEqIterEVar d ts y (invLTSucc lt) of"
             , "                    Refl -> Refl"
@@ -1032,7 +1163,7 @@ prelude =
                 , "substParamsEqIter@co@Var ::"
                 , "    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->"
                 , "    LTNat x d ->"
-                , "    @below@ d x :~: iterSubst@co@ d ts (@co@Var x)"
+                , "    @below@ d (idVarsPrefix d ts) x :~: iterSubst@co@ d ts (@co@Var x)"
                 , "substParamsEqIter@co@Var d ts x lt = case ltNatTrue x d lt of"
                 , "    Refl -> case iterSubst@co@VarBelow d ts x lt of"
                 , "        Refl -> Refl"

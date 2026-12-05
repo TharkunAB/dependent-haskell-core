@@ -269,7 +269,7 @@ synthFiniteKind sig cr g wg (I.TApp f a) =
 synthFiniteKind sig cr g wg (I.TCast t rco) =
     rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 drco) ->
         tcastKindSynth sig cr g wg t u1 u2 drco
--- 'TCo' has no kinding rule. See Note [Coercion entries in slot environments] in "DHCore.Dep.Syntax".
+-- 'TCo' has no kinding rule. See Note [Coercion arguments in types] in "DHCore.Dep.Syntax".
 synthFiniteKind _ _ _ _ (I.TCo _) = Nothing
 synthFiniteKind sig cr g wg (I.TPro d i ts fs) = proKind sig cr g wg d i ts fs >>=? \kt -> Just (SynthKind (KTy (tConApp d (I.forgetTys ts))) kt)
 synthFiniteKind sig cr g wg (I.TTm e) =
@@ -638,7 +638,7 @@ canonicalReflection e de = eqTy (reflect e) (TTm e) >>=? \Refl -> Just (KTm de R
 -- | Each promoted field uses its original term typing and its declared field type.
 reflectedFields :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
     foreach (es :: List (I.Expr (LocalScope g))) (env :: List Ty) -> FieldsOf slots fts ->
-    SlotsOk sig (relCtx g) slots [] [] (I.forgetEs es) env -> Maybe (KFields sig g (reflects (I.forgetEs es)) (substParamsList env fts))
+    SlotsOk sig (relCtx g) slots [] [] (I.forgetEs es) (tyArgs env) -> Maybe (KFields sig g (reflects (I.forgetEs es)) (substParamsList env fts))
 reflectedFields _ _ _ _ [] _ FieldsOfNil SlotsNil = Just KFieldsNil
 reflectedFields sig cr g wg (e : es) env (FieldsOfCons fs) (SlotsField d ds) =
     bindMaybeDep2 (reflectedKind sig cr g wg e d) (reflectedFields sig cr g wg es env fs ds) (\k ks -> Just (KFieldsCons k ks))
@@ -1400,31 +1400,31 @@ fieldSlot sig j k a b = case Is (tConSpine a) of
 -- | Synthesize a nominal field projection.
 fieldSynth :: foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (co :: Co) (t1 :: Ty) (t2 :: Ty) ->
     CoHas sig g co t1 t2 ->
-    (foreach (ss :: List Slot) (env :: List Ty) -> Maybe (SlotsOk sig g ss xs kos es env)) ->
+    (foreach (ss :: List Slot) (env :: List Arg) -> Maybe (SlotsOk sig g ss xs kos es env)) ->
     Maybe (CoSynth sig g (CoField j k xs kos es co))
 fieldSynth sig j k xs kos es co t1 t2 dc arguments =
     fieldSlot sig j k t1 t2 >>=? \(FieldSlot (Is as) (Is bs) (Is ks) (Is slots) (Is role) le re ld lc sa) ->
-        arguments slots (revTys as) >>=? \ok ->
-            isJust (instSlotAt slots k (revTys as) xs es) >>=? \(IsJust a left) ->
+        arguments slots (tyArgs (revTys as)) >>=? \ok ->
+            isJust (instSlotAt slots k (tyArgs (revTys as)) xs es) >>=? \(IsJust a left) ->
                 let pushedTypes = pushXsOrd (slotOrder slots) j co xs Zero xs kos es
                     pushedTerms = pushEsOrd (slotOrder slots) j co xs Zero kos es kos es
-                 in isJust (instSlotAt slots k (revTys bs) pushedTypes pushedTerms) >>=? \(IsJust b right) ->
+                 in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedTerms) >>=? \(IsJust b right) ->
                         Just (CoSynth a b (CField dc le re ld lc sa ok left right))
 
 -- | The types of a nominal slot coercion extracted from a representational coercion.
 fieldRSynth :: foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
-    (foreach (ss :: List Slot) (env :: List Ty) -> Maybe (SlotsOk sig g ss xs kos es env)) ->
+    (foreach (ss :: List Slot) (env :: List Arg) -> Maybe (SlotsOk sig g ss xs kos es env)) ->
     Maybe (CoSynth sig g (CoFieldR j k xs kos es rco))
 fieldRSynth sig j k xs kos es rco t1 t2 dc arguments =
     fieldSlot sig j k t1 t2 >>=? \(FieldSlot (Is as) (Is bs) (Is ks) (Is slots) (Is role) le re ld lc sa) -> case role of
         RNom ->
             checkSameLenKinds ks as >>=? \sl ->
-                arguments slots (revTys as) >>=? \ok ->
-                    isJust (instSlotAt slots k (revTys as) xs es) >>=? \(IsJust a left) ->
+                arguments slots (tyArgs (revTys as)) >>=? \ok ->
+                    isJust (instSlotAt slots k (tyArgs (revTys as)) xs es) >>=? \(IsJust a left) ->
                         let pushedTypes = pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es
                             pushedTerms = pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es
-                         in isJust (instSlotAt slots k (revTys bs) pushedTypes pushedTerms) >>=? \(IsJust b right) ->
+                         in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedTerms) >>=? \(IsJust b right) ->
                                 Just (CoSynth a b (CFieldR dc le re ld lc sl sa ok left right))
         _ -> Nothing
 
@@ -1725,7 +1725,7 @@ synthScoped sig cr g wg (I.ECon d i ts ord xs kos es) =
                 lookupAt cs i >>=? \(Found con lc) ->
                     case con of
                         MkCon slots ->
-                            bindMaybeDep2 (checkFiniteKArgs (checksForTypes sig cr g wg ts) ks []) (checkFiniteSlots sig cr g wg slots xs kos es (revTys (I.forgetTys ts))) $ \ka slotsOk ->
+                            bindMaybeDep2 (checkFiniteKArgs (checksForTypes sig cr g wg ts) ks []) (checkFiniteSlots sig cr g wg slots xs kos es (tyArgs (revTys (I.forgetTys ts)))) $ \ka slotsOk ->
                                 eqTags ord (slotOrder slots) >>=? \Refl ->
                                     Just (TypedSynth (tConApp d (I.forgetTys ts)) (TyCon l lc ka slotsOk) (LiftedResult (kArgsToKind d (I.forgetTys ts) ks Refl l ka)))
             MkNewDecl _ _ -> Nothing
@@ -1840,7 +1840,7 @@ checkLitBranches _ _ _ = Nothing
 checkAlts :: TermChecks sig g alts -> foreach (cs :: List Con) (ts :: List Ty) (r :: Ty) -> Maybe (AltsOk sig g alts cs ts r)
 checkAlts NoTermChecks [] _ _ = Just AltsNil
 checkAlts (CheckTerm _ atType alts) (MkCon slots : cs) ts r =
-    bindMaybeDep2 (atType (galtTy slots (revTys ts) r)) (checkAlts alts cs ts r) (\d ds -> Just (AltsCons d ds))
+    bindMaybeDep2 (atType (galtTy slots (tyArgs (revTys ts)) r)) (checkAlts alts cs ts r) (\d ds -> Just (AltsCons d ds))
 checkAlts _ _ _ _ = Nothing
 
 -- | Check each retained alternative with the constructor number and scrutinee index.
@@ -1948,7 +1948,7 @@ unreflectedTerm _ _ _ _ _ = Nothing
 -- | Only ordinary fields have the tags emitted by unreflection.
 unreflectedFields :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
     foreach (fs :: List (I.Ty (LocalScope g))) (env :: List Ty) (fts :: List Ty) -> FieldsOf slots fts ->
-    Maybe (SlotsOk sig (relCtx g) slots [] [] (unreflects (I.forgetTys fs)) env)
+    Maybe (SlotsOk sig (relCtx g) slots [] [] (unreflects (I.forgetTys fs)) (tyArgs env))
 unreflectedFields _ _ _ _ [] _ [] FieldsOfNil = Just SlotsNil
 unreflectedFields sig cr g wg (f : fs) env (a : as) (FieldsOfCons fo) =
     unreflectedTerm sig cr g wg f >>=? \(Synth ty value) ->
@@ -2010,7 +2010,7 @@ ordinaryArms :: foreach (arms :: List Ty) (cs :: List Con) (ts :: List Ty) (r ::
     TypedArms sig g arms -> Maybe (AltsOk sig g (unreflects arms) cs ts r)
 ordinaryArms [] [] _ _ NoArms = Just AltsNil
 ordinaryArms (_ : arms) (MkCon slots : cs) ts r (NextArm (Synth a h) hs) =
-    eqTy a (galtTy slots (revTys ts) r) >>=? \Refl ->
+    eqTy a (galtTy slots (tyArgs (revTys ts)) r) >>=? \Refl ->
         ordinaryArms arms cs ts r hs >>=? \rest -> Just (AltsCons h rest)
 ordinaryArms _ _ _ _ _ = Nothing
 
@@ -2117,7 +2117,7 @@ wfKinds sig cr ps wps (k : ks) =
 checkFiniteSlots ::
     foreach (sig :: Sig) ->
     CheckRoles sig ->
-    foreach (g :: List Entry) -> WfCtx sig g -> foreach (slots :: List Slot) (xs :: List (I.Ty (LocalScope g))) (kos :: List (I.RArg (LocalScope g))) (es :: List (I.Expr (LocalScope g))) (env :: List Ty) ->
+    foreach (g :: List Entry) -> WfCtx sig g -> foreach (slots :: List Slot) (xs :: List (I.Ty (LocalScope g))) (kos :: List (I.RArg (LocalScope g))) (es :: List (I.Expr (LocalScope g))) (env :: List Arg) ->
     Maybe (SlotsOk sig g slots (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) env)
 checkFiniteSlots sig cr g wg slots xs kos es env =
     checkSlots slots (checksForTypes sig cr g wg xs) (checksForCoArgs sig cr g wg kos) (checksForTerms sig cr g wg es) env
@@ -2559,16 +2559,16 @@ rcoRCoInstSynth _ _ _ _ _ _ = Nothing
 -- | The types of a representational field coercion.
 rcoFieldSynth :: foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) ->
     RCoHas sig g rco t1 t2 ->
-    (foreach (ss :: List Slot) (env :: List Ty) -> Maybe (SlotsOk sig g ss xs kos es env)) ->
+    (foreach (ss :: List Slot) (env :: List Arg) -> Maybe (SlotsOk sig g ss xs kos es env)) ->
     Maybe (RCoSynth sig g (RCoField j k xs kos es rco))
 rcoFieldSynth sig j k xs kos es rco t1 t2 dc arguments =
     fieldSlot sig j k t1 t2 >>=? \(FieldSlot (Is as) (Is bs) (Is ks) (Is slots) (Is role) le re ld lc sa) ->
         checkSameLenKinds ks as >>=? \sl ->
-            arguments slots (revTys as) >>=? \ok ->
-                isJust (instSlotAt slots k (revTys as) xs es) >>=? \(IsJust a left) ->
+            arguments slots (tyArgs (revTys as)) >>=? \ok ->
+                isJust (instSlotAt slots k (tyArgs (revTys as)) xs es) >>=? \(IsJust a left) ->
                     let pushedTypes = pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es
                         pushedTerms = pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es
-                     in isJust (instSlotAt slots k (revTys bs) pushedTypes pushedTerms) >>=? \(IsJust b right) ->
+                     in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedTerms) >>=? \(IsJust b right) ->
                             Just (RCoSynth a b (RCField dc le re ld lc sl sa ok left right))
 
 -- | A closed representational coercion with its least role table and endpoints.

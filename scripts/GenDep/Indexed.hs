@@ -703,7 +703,7 @@ renderIndexedParams =
     emitSort sort =
         [ ""
         , "-- | Instantiate " ++ raw ++ " while preserving its raw parameter equation."
-        , "instantiate" ++ sort ++ " :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: " ++ raw ++ ") -> Image" ++ sort ++ " (Bounds c n) (R." ++ rawParamFn sort ++ " d (forgetTys ts) raw)"
+        , "instantiate" ++ sort ++ " :: forall {c :: Nat} {n :: Nat}. foreach (d :: Nat) -> Prefix d c -> foreach (ts :: List (Ty (Bounds c n))) (raw :: " ++ raw ++ ") -> Image" ++ sort ++ " (Bounds c n) (R." ++ rawParamFn sort ++ " d (R.tyArgs (forgetTys ts)) raw)"
         ]
             ++ varLines
             ++ concatMap ctorLines equations
@@ -713,14 +713,14 @@ renderIndexedParams =
             "Ty" -> ["instantiateTy _ _ ts (R.TVar x) = parameter ts x"]
             "E" -> ["instantiateE _ _ ts (R.EVar x) = case parameter ts x of ImageTy (Is t) Refl -> case forgetUnreflect t of Refl -> ImageE (Is (unreflect t)) Refl"]
             "Co" ->
-                [ "instantiateCo _ p _ (R.CoVar x) = case atDepth p x of"
+                [ "instantiateCo _ p ts (R.CoVar x) = case atDepth p x of"
                 , "    Within (Is i) Refl Refl -> ImageCo (Is (CoVar i)) Refl"
-                , "    Outside Refl -> case unitAt of UnitAt t Refl -> ImageCo (Is (CoRefl t)) Refl"
+                , "    Outside Refl -> case argCoTyArgs (forgetTys ts) x of Refl -> case unitAt of UnitAt t Refl -> ImageCo (Is (CoRefl t)) Refl"
                 ]
             "RCo" ->
-                [ "instantiateRCo _ p _ (R.RCoVar x) = case atDepth p x of"
+                [ "instantiateRCo _ p ts (R.RCoVar x) = case atDepth p x of"
                 , "    Within (Is i) Refl Refl -> ImageRCo (Is (RCoVar i)) Refl"
-                , "    Outside Refl -> case unitAt of UnitAt t Refl -> ImageRCo (Is (RCoSub (CoRefl t))) Refl"
+                , "    Outside Refl -> case argCoTyArgs (forgetTys ts) x of Refl -> case unitAt of UnitAt t Refl -> ImageRCo (Is (RCoSub (CoRefl t))) Refl"
                 ]
             _ -> []
         equations = case lookup sort listElem of
@@ -734,7 +734,11 @@ renderIndexedParams =
                 deps = iterate (\s -> "(Succ " ++ s ++ ")") "d"
                 pfxs = iterate (\s -> "(Under " ++ s ++ ")") "p"
                 envs = iterate (\s -> "(TVar FZ : O.shiftTys FZ FZ " ++ s ++ ")") "ts"
-                envCalls = [("O.forgetShiftTys FZ FZ Refl " ++ (envs !! (k - 1)), "Refl") | k <- [1 .. depth]]
+                envCalls =
+                    concat
+                        [ [("O.forgetShiftTys FZ FZ Refl " ++ (envs !! (k - 1)), "Refl"), ("shiftTyArgs Zero (forgetTys " ++ (envs !! (k - 1)) ++ ")", "Refl")]
+                        | k <- [1 .. depth]
+                        ]
                 fieldCalls =
                     [ ("instantiate" ++ f ++ " " ++ (deps !! k) ++ " " ++ (pfxs !! k) ++ " " ++ (envs !! k) ++ " x" ++ show i, "Image" ++ f ++ " (Is y" ++ show i ++ ") Refl")
                     | (i, (f, k)) <- indexed
@@ -769,6 +773,7 @@ indexedParamsHeader =
         , "import DHCore.Dep.Indexed"
         , "import qualified DHCore.Dep.Indexed.Operations as O"
         , "import DHCore.Dep.Indexed.Reflect (UnitAt (..), unitAt, unreflect, forgetUnreflect)"
+        , "import DHCore.Dep.Params (argCoTyArgs (..), shiftTyArgs (..))"
         , "import DHCore.Dep.Sig (Is (..))"
         , "import qualified DHCore.Dep.Syntax as R"
         , "import Data.Fin.Dependent (Fin (..), finToNat (..))"
@@ -780,7 +785,9 @@ indexedParamsHeader =
         , "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
         , "Type and expression variables select from the argument list. An index"
         , "past its end selects the closed default used by the raw operation."
-        , "A coercion variable can refer only to a binder inside the declaration."
+        , "A coercion variable can refer only to a binder inside the declaration:"
+        , "the argument list has only type entries, so an outside coercion"
+        , "variable reads the closed default."
         , "Each binder extends the target telescope and the local prefix together."
         , "The image includes the equation with the raw result. In particular,"
         , "looking up an arbitrary raw declaration cannot introduce a free variable."
@@ -804,7 +811,7 @@ indexedParamsHeader =
         , "    Outside Refl -> Outside Refl"
         , ""
         , "-- | A parameter lookup returns an existing finite argument or the closed default."
-        , "parameter :: forall {c :: Nat} {n :: Nat}. foreach (ts :: List (Ty (Bounds c n))) (x :: Nat) -> ImageTy (Bounds c n) (R.nthTy (forgetTys ts) x)"
+        , "parameter :: forall {c :: Nat} {n :: Nat}. foreach (ts :: List (Ty (Bounds c n))) (x :: Nat) -> ImageTy (Bounds c n) (R.argTy (R.argAt (R.tyArgs (forgetTys ts)) x))"
         , "parameter [] _ = case unitAt of UnitAt t Refl -> ImageTy (Is t) Refl"
         , "parameter (t : _) Zero = ImageTy (Is t) Refl"
         , "parameter (_ : ts) (Succ x) = parameter ts x"

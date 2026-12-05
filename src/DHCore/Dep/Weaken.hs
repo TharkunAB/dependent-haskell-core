@@ -32,6 +32,7 @@ import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Par (shiftSelected (..))
+import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftShiftArgs, shiftTyArgs)
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
 import DHCore.Dep.Step (witnessOfPack)
@@ -773,33 +774,43 @@ altsRWk _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
 altsRWk _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 
 -- | Weakening on the arguments of a construction.
+slotsOkWkEnv ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Arg) ->
+    Insert c en g g' ->
+    SlotsOk sig g slots xs kos es env ->
+    SlotsOk sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftArgs c env)
+slotsOkWkEnv _ _ _ [] [] [] [] _ _ SlotsNil = SlotsNil
+slotsOkWkEnv sig c g (SEx k : slots) (x : xs) kos es env ins (SlotsEx kx rest) =
+    case shiftParamsDK Zero c env k of
+        Refl -> SlotsEx (kindWk sig c g x ins kx) (slotsOkWkEnv sig c g slots xs kos es (ArgTy x : env) ins rest)
+slotsOkWkEnv sig c g (SEq (MkEqn l rt) : slots) xs (RANom k : kos) es env ins (SlotsEq dk rest) =
+    case shiftParamsDTy Zero c env l of
+        Refl -> case shiftParamsDTy Zero c env rt of
+            Refl -> SlotsEq (coWk sig c g k ins dk) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
+slotsOkWkEnv sig c g (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es env ins (SlotsEqR dk rest) =
+    case shiftParamsDTy Zero c env l of
+        Refl -> case shiftParamsDTy Zero c env rt of
+            Refl -> SlotsEqR (rcoWk sig c g k ins dk) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
+slotsOkWkEnv sig c g (SField f : slots) xs kos (e : es) env ins (SlotsField de rest) =
+    case shiftParamsDTy Zero c env f of
+        Refl -> SlotsField (tyWk sig c g e ins de) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
+slotsOkWkEnv sig c g (SPrimField _ : slots) xs kos (e : es) env ins (SlotsPrim de rest) =
+    SlotsPrim (tyWk sig c g e ins de) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
+slotsOkWkEnv sig c g (SRField f : slots) xs kos (e : es) env ins (SlotsFieldR de rest) =
+    case shiftParamsDTy Zero c env f of
+        Refl -> case shiftReflect c e of
+            Refl -> SlotsFieldR (tyWk sig c g e ins de) (slotsOkWkEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
+
+-- | 'slotsOkWkEnv' at an environment of type entries.
 slotsOkWk ::
     forall en g'.
     foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (slots :: List Slot) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Ty) ->
     Insert c en g g' ->
-    SlotsOk sig g slots xs kos es env ->
-    SlotsOk sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftTys c env)
-slotsOkWk _ _ _ [] [] [] [] _ _ SlotsNil = SlotsNil
-slotsOkWk sig c g (SEx k : slots) (x : xs) kos es env ins (SlotsEx kx rest) =
-    case shiftParamsKindU c env k of
-        Refl -> SlotsEx (kindWk sig c g x ins kx) (slotsOkWk sig c g slots xs kos es (x : env) ins rest)
-slotsOkWk sig c g (SEq (MkEqn l rt) : slots) xs (RANom k : kos) es env ins (SlotsEq dk rest) =
-    case shiftParamsU c env l of
-        Refl -> case shiftParamsU c env rt of
-            Refl -> SlotsEq (coWk sig c g k ins dk) (slotsOkWk sig c g slots xs kos es env ins rest)
-slotsOkWk sig c g (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es env ins (SlotsEqR dk rest) =
-    case shiftParamsU c env l of
-        Refl -> case shiftParamsU c env rt of
-            Refl -> SlotsEqR (rcoWk sig c g k ins dk) (slotsOkWk sig c g slots xs kos es env ins rest)
-slotsOkWk sig c g (SField f : slots) xs kos (e : es) env ins (SlotsField de rest) =
-    case shiftParamsU c env f of
-        Refl -> SlotsField (tyWk sig c g e ins de) (slotsOkWk sig c g slots xs kos es env ins rest)
-slotsOkWk sig c g (SPrimField _ : slots) xs kos (e : es) env ins (SlotsPrim de rest) =
-    SlotsPrim (tyWk sig c g e ins de) (slotsOkWk sig c g slots xs kos es env ins rest)
-slotsOkWk sig c g (SRField f : slots) xs kos (e : es) env ins (SlotsFieldR de rest) =
-    case shiftParamsU c env f of
-        Refl -> case shiftReflect c e of
-            Refl -> SlotsFieldR (tyWk sig c g e ins de) (slotsOkWk sig c g slots xs kos es (reflect e : env) ins rest)
+    SlotsOk sig g slots xs kos es (tyArgs env) ->
+    SlotsOk sig g' slots (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (tyArgs (shiftTys c env))
+slotsOkWk sig c g slots xs kos es env ins ok = case shiftTyArgs c env of
+    Refl -> slotsOkWkEnv sig c g slots xs kos es (tyArgs env) ins ok
 
 -- | A shift preserves an algebraic application head.
 rigidHeadShift :: forall (c :: Nat) f. RigidHead f -> RigidHead (shiftTy c f)
@@ -830,42 +841,49 @@ apartShift (ApartCon n) = ApartCon n
 apartShift (ApartHead h1 h2 n) = ApartHead (tyHeadShift @c h1) (tyHeadShift @c h2) n
 
 -- | A shift moves into the type of an alternative of an ordinary match.
+shiftGAltTyEnv ::
+    foreach (c :: Nat) (slots :: List Slot) (env :: List Arg) (r :: Ty) ->
+    shiftTy c (galtTy slots env r) :~: galtTy slots (shiftArgs c env) (shiftTy c r)
+shiftGAltTyEnv _ [] _ _ = Refl
+shiftGAltTyEnv c (SEx k : slots) env r =
+    case shiftGAltTyEnv (Succ c) slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
+        Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                Refl -> case shiftParamsDK Zero c env k of
+                    Refl -> Refl
+shiftGAltTyEnv c (SEq (MkEqn l rt) : slots) env r =
+    case shiftGAltTyEnv (Succ c) slots (shiftArgs Zero env) (shiftTy Zero r) of
+        Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                Refl -> case shiftParamsDTy Zero c env l of
+                    Refl -> case shiftParamsDTy Zero c env rt of
+                        Refl -> Refl
+shiftGAltTyEnv c (SEqR (MkEqn l rt) : slots) env r =
+    case shiftGAltTyEnv (Succ c) slots (shiftArgs Zero env) (shiftTy Zero r) of
+        Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
+            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                Refl -> case shiftParamsDTy Zero c env l of
+                    Refl -> case shiftParamsDTy Zero c env rt of
+                        Refl -> Refl
+shiftGAltTyEnv c (SPrimField _ : slots) env r = case shiftGAltTyEnv c slots env r of Refl -> Refl
+shiftGAltTyEnv c (SField f : slots) env r =
+    case shiftGAltTyEnv c slots env r of
+        Refl -> case shiftParamsDTy Zero c env f of
+            Refl -> Refl
+shiftGAltTyEnv c (SRField f : slots) env r = case shiftRetFun c Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
+    Refl ->
+        case shiftGAltTyEnv (Succ c) slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
+            Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
+                Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
+                    Refl -> case shiftParamsDTy Zero c env f of
+                        Refl -> Refl
+
+-- | 'shiftGAltTyEnv' at an environment of type entries.
 shiftGAltTy ::
     foreach (c :: Nat) (slots :: List Slot) (env :: List Ty) (r :: Ty) ->
-    shiftTy c (galtTy slots env r) :~: galtTy slots (shiftTys c env) (shiftTy c r)
-shiftGAltTy _ [] _ _ = Refl
-shiftGAltTy c (SEx k : slots) env r =
-    case shiftGAltTy (Succ c) slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r) of
-        Refl -> case shiftShiftTys (LEZero :: LE Zero c) env of
-            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                Refl -> case shiftParamsKindU c env k of
-                    Refl -> Refl
-shiftGAltTy c (SEq (MkEqn l rt) : slots) env r =
-    case shiftGAltTy (Succ c) slots (shiftTys Zero env) (shiftTy Zero r) of
-        Refl -> case shiftShiftTys (LEZero :: LE Zero c) env of
-            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                Refl -> case shiftParamsU c env l of
-                    Refl -> case shiftParamsU c env rt of
-                        Refl -> Refl
-shiftGAltTy c (SEqR (MkEqn l rt) : slots) env r =
-    case shiftGAltTy (Succ c) slots (shiftTys Zero env) (shiftTy Zero r) of
-        Refl -> case shiftShiftTys (LEZero :: LE Zero c) env of
-            Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                Refl -> case shiftParamsU c env l of
-                    Refl -> case shiftParamsU c env rt of
-                        Refl -> Refl
-shiftGAltTy c (SPrimField _ : slots) env r = case shiftGAltTy c slots env r of Refl -> Refl
-shiftGAltTy c (SField f : slots) env r =
-    case shiftGAltTy c slots env r of
-        Refl -> case shiftParamsU c env f of
-            Refl -> Refl
-shiftGAltTy c (SRField f : slots) env r = case shiftRetFun c Required (substParams env f) (galtTy slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r)) of
-    Refl ->
-        case shiftGAltTy (Succ c) slots (TVar Zero : shiftTys Zero env) (shiftTy Zero r) of
-            Refl -> case shiftShiftTys (LEZero :: LE Zero c) env of
-                Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
-                    Refl -> case shiftParamsU c env f of
-                        Refl -> Refl
+    shiftTy c (galtTy slots (tyArgs env) r) :~: galtTy slots (tyArgs (shiftTys c env)) (shiftTy c r)
+shiftGAltTy c slots env r = case shiftTyArgs c env of
+    Refl -> shiftGAltTyEnv c slots (tyArgs env) r
 
 -- | Weaken a runtime result type.
 runtimeWk :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (t :: Ty) -> Insert c en g g' -> RuntimeType sig g t -> RuntimeType sig g' (shiftTy c t)

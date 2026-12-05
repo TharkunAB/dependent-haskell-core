@@ -19,7 +19,10 @@ module DHCore.Dep.Erase (
     eraseEs (..),
     eraseSubstParamsKind (..),
     eraseSubstParams (..),
-    eraseSubstParamsTCo (..),
+    eraseSubstParamsKindD (..),
+    eraseSubstParamsD (..),
+    eraseArgs (..),
+    eraseTyArgs (..),
     eraseReflect (..),
     eraseUnreflect (..),
     eraseUnreflects (..),
@@ -238,6 +241,11 @@ eraseTy (TTm e) = eraseE e
 eraseTys :: List Ty -> List U
 eraseTys [] = []
 eraseTys (t : ts) = eraseTy t : eraseTys ts
+
+-- | Erase the type of each entry of a parameter environment.
+eraseArgs :: List Arg -> List U
+eraseArgs [] = []
+eraseArgs (a : as) = eraseTy (argTy a) : eraseArgs as
 
 -- | The erasure of an expression. See Note [Erased terms].
 eraseE :: Expr -> U
@@ -866,59 +874,75 @@ substConArgsUOrd c k0 e0 (TagRet : ord) xs kos (e : es) = case eraseSubstE c k0 
         Refl -> Refl
 substConArgsUOrd _ _ _ (TagRet : _) _ _ [] = Refl
 
--- | Erasure of 'nthTy' matches 'nthU' on 'eraseTys'.
-eraseNthTy :: foreach (ts :: List Ty) (p :: Nat) -> eraseTy (nthTy ts p) :~: nthU (eraseTys ts) p
-eraseNthTy [] _ = Refl
-eraseNthTy (_ : _) Zero = Refl
-eraseNthTy (_ : ts) (Succ p) = eraseNthTy ts p
+-- | Erasure of the type of an entry matches 'nthU' on 'eraseArgs'.
+eraseArgAt :: foreach (ts :: List Arg) (p :: Nat) -> eraseTy (argTy (argAt ts p)) :~: nthU (eraseArgs ts) p
+eraseArgAt [] _ = Refl
+eraseArgAt (_ : _) Zero = Refl
+eraseArgAt (_ : ts) (Succ p) = eraseArgAt ts p
+
+-- | Erasure commutes with 'shiftArgs'.
+eraseShiftArgs :: foreach (c :: Nat) (ts :: List Arg) -> eraseArgs (shiftArgs c ts) :~: shiftUs c (eraseArgs ts)
+eraseShiftArgs _ [] = Refl
+eraseShiftArgs c (ArgTy t : ts) = case eraseShiftTy c t of
+    Refl -> case eraseShiftArgs c ts of
+        Refl -> Refl
+eraseShiftArgs c (ArgCo _ : ts) = case eraseShiftTy c unitBody of
+    Refl -> case eraseShiftArgs c ts of
+        Refl -> Refl
+
+-- | 'eraseArgs' of type entries is 'eraseTys'.
+eraseTyArgs :: foreach (ts :: List Ty) -> eraseArgs (tyArgs ts) :~: eraseTys ts
+eraseTyArgs [] = Refl
+eraseTyArgs (_ : ts) = case eraseTyArgs ts of
+    Refl -> Refl
 
 -- | Erasure commutes with 'substParamsKindD'.
 eraseSubstParamsKindD ::
-    foreach (d :: Nat) (ts :: List Ty) (k :: Kind) ->
-    eraseKind (substParamsKindD d ts k) :~: substParamsU (eraseTys ts) (eraseKind k)
+    foreach (d :: Nat) (ts :: List Arg) (k :: Kind) ->
+    eraseKind (substParamsKindD d ts k) :~: substParamsU (eraseArgs ts) (eraseKind k)
 eraseSubstParamsKindD _ _ (KUnboxed _) = Refl
 eraseSubstParamsKindD _ _ KType = Refl
 eraseSubstParamsKindD d ts (KTy a) = case eraseSubstParamsD d ts a of
     Refl -> Refl
 eraseSubstParamsKindD d ts (KFun m k1 k2) = case eraseSubstParamsD d ts m of
     Refl -> case eraseSubstParamsKindD d ts k1 of
-        Refl -> case eraseSubstParamsKindD (Succ d) (TVar Zero : shiftTys Zero ts) k2 of
-            Refl -> case eraseShiftTys Zero ts of
+        Refl -> case eraseSubstParamsKindD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) k2 of
+            Refl -> case eraseShiftArgs Zero ts of
                 Refl -> Refl
 
 -- | Erasure commutes with 'substParamsD'.
 eraseSubstParamsD ::
-    foreach (d :: Nat) (ts :: List Ty) (t :: Ty) ->
-    eraseTy (substParamsD d ts t) :~: substParamsU (eraseTys ts) (eraseTy t)
+    foreach (d :: Nat) (ts :: List Arg) (t :: Ty) ->
+    eraseTy (substParamsD d ts t) :~: substParamsU (eraseArgs ts) (eraseTy t)
 eraseSubstParamsD _ _ TMatchability = Refl
-eraseSubstParamsD _ ts (TVar p) = eraseNthTy ts p
+eraseSubstParamsD _ ts (TVar p) = eraseArgAt ts p
 eraseSubstParamsD d ts (TArr m a b) = case eraseSubstParamsD d ts m of
     Refl -> case eraseSubstParamsD d ts a of
         Refl -> case eraseSubstParamsD d ts b of
-            Refl -> case paramsWeakenU (eraseTys ts) (eraseTy b) of
+            Refl -> case paramsWeakenU (eraseArgs ts) (eraseTy b) of
                 Refl -> Refl
 eraseSubstParamsD d ts (TAll m k b) = case eraseSubstParamsD d ts m of
     Refl -> case eraseSubstParamsKindD d ts k of
-        Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
-            Refl -> case eraseShiftTys Zero ts of
+        Refl -> case eraseSubstParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+            Refl -> case eraseShiftArgs Zero ts of
                 Refl -> Refl
 eraseSubstParamsD d ts (TExists _ k b) = case eraseSubstParamsKindD d ts k of
-    Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
-        Refl -> case eraseShiftTys Zero ts of
+    Refl -> case eraseSubstParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+        Refl -> case eraseShiftArgs Zero ts of
             Refl -> Refl
 eraseSubstParamsD d ts (TPi _ a b) = case eraseSubstParamsD d ts a of
-    Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
-        Refl -> case eraseShiftTys Zero ts of
+    Refl -> case eraseSubstParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+        Refl -> case eraseShiftArgs Zero ts of
             Refl -> Refl
 eraseSubstParamsD d ts (TCoArr t1 t2 b) = case eraseSubstParamsD d ts t1 of
     Refl -> case eraseSubstParamsD d ts t2 of
-        Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
-            Refl -> case eraseShiftTys Zero ts of
+        Refl -> case eraseSubstParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+            Refl -> case eraseShiftArgs Zero ts of
                 Refl -> Refl
 eraseSubstParamsD d ts (TCoArrR t1 t2 b) = case eraseSubstParamsD d ts t1 of
     Refl -> case eraseSubstParamsD d ts t2 of
-        Refl -> case eraseSubstParamsD (Succ d) (TVar Zero : shiftTys Zero ts) b of
-            Refl -> case eraseShiftTys Zero ts of
+        Refl -> case eraseSubstParamsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+            Refl -> case eraseShiftArgs Zero ts of
                 Refl -> Refl
 eraseSubstParamsD _ _ (TPrim _) = Refl
 eraseSubstParamsD d ts (TFam _ args) = case eraseSubstParamsListD d ts args of Refl -> Refl
@@ -935,8 +959,8 @@ eraseSubstParamsD d ts (TTm e) = eraseSubstParamsED d ts e
 
 -- | 'eraseSubstParamsD' on a list of types.
 eraseSubstParamsListD ::
-    foreach (d :: Nat) (ts :: List Ty) (us :: List Ty) ->
-    eraseTys (substParamsListD d ts us) :~: substParamsUs (eraseTys ts) (eraseTys us)
+    foreach (d :: Nat) (ts :: List Arg) (us :: List Ty) ->
+    eraseTys (substParamsListD d ts us) :~: substParamsUs (eraseArgs ts) (eraseTys us)
 eraseSubstParamsListD _ _ [] = Refl
 eraseSubstParamsListD d ts (u : us) = case eraseSubstParamsD d ts u of
     Refl -> case eraseSubstParamsListD d ts us of
@@ -944,31 +968,31 @@ eraseSubstParamsListD d ts (u : us) = case eraseSubstParamsD d ts u of
 
 -- | Erasure commutes with 'substParamsED'.
 eraseSubstParamsED ::
-    foreach (d :: Nat) (ts :: List Ty) (e :: Expr) ->
-    eraseE (substParamsED d ts e) :~: substParamsU (eraseTys ts) (eraseE e)
+    foreach (d :: Nat) (ts :: List Arg) (e :: Expr) ->
+    eraseE (substParamsED d ts e) :~: substParamsU (eraseArgs ts) (eraseE e)
 eraseSubstParamsED _ _ (EMatch _) = Refl
-eraseSubstParamsED _ ts (EVar p) = case eraseUnreflect (nthTy ts p) of
-    Refl -> eraseNthTy ts p
-eraseSubstParamsED d ts (ELam _ b) = case eraseSubstParamsED (Succ d) (TVar Zero : shiftTys Zero ts) b of
-    Refl -> case eraseShiftTys Zero ts of
+eraseSubstParamsED _ ts (EVar p) = case eraseUnreflect (argTy (argAt ts p)) of
+    Refl -> eraseArgAt ts p
+eraseSubstParamsED d ts (ELam _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+    Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
-eraseSubstParamsED d ts (ELamR vis _ b) = case eraseSubstParamsED (Succ d) (TVar Zero : shiftTys Zero ts) b of
-    Refl -> case eraseShiftTys Zero ts of
+eraseSubstParamsED d ts (ELamR vis _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+    Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
 eraseSubstParamsED d ts (EApp f a) = case eraseSubstParamsED d ts f of
     Refl -> case eraseSubstParamsED d ts a of
         Refl -> Refl
-eraseSubstParamsED d ts (ETLam _ b) = case eraseSubstParamsED (Succ d) (TVar Zero : shiftTys Zero ts) b of
-    Refl -> case eraseShiftTys Zero ts of
+eraseSubstParamsED d ts (ETLam _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+    Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
 eraseSubstParamsED d ts (ETApp e t) = case eraseSubstParamsED d ts e of
     Refl -> case eraseSubstParamsD d ts t of
         Refl -> Refl
-eraseSubstParamsED d ts (ECoLam _ _ b) = case eraseSubstParamsED (Succ d) (TVar Zero : shiftTys Zero ts) b of
-    Refl -> case eraseShiftTys Zero ts of
+eraseSubstParamsED d ts (ECoLam _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+    Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
-eraseSubstParamsED d ts (ECoLamR _ _ b) = case eraseSubstParamsED (Succ d) (TVar Zero : shiftTys Zero ts) b of
-    Refl -> case eraseShiftTys Zero ts of
+eraseSubstParamsED d ts (ECoLamR _ _ b) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+    Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
 eraseSubstParamsED d ts (ECoApp f _) = case eraseSubstParamsED d ts f of
     Refl -> Refl
@@ -983,52 +1007,52 @@ eraseSubstParamsED d ts (EPack _ w e) = case eraseSubstParamsD d ts w of
 eraseSubstParamsED d ts (EObservedField _ pkg _) = case eraseSubstParamsED d ts pkg of Refl -> Refl
 eraseSubstParamsED d ts (EPrivateField _ _ pkg) = case eraseSubstParamsED d ts pkg of Refl -> Refl
 eraseSubstParamsED d ts (EObservedCase _ p q _ arms) =
-    let ts1 = TVar Zero : shiftTys Zero ts
-        us = eraseTys ts
+    let ts1 = ArgTy (TVar Zero) : shiftArgs Zero ts
+        us = eraseArgs ts
         x = UOpen (eraseE p) (UVar Zero)
         w = UOpen (eraseE q) (UVar (Succ Zero))
      in case eraseSubstParamsED d ts p of
             Refl -> case eraseSubstParamsED d ts q of
-                Refl -> case eraseSubstParamsEsD (Succ (Succ d)) (TVar Zero : shiftTys Zero ts1) arms of
-                    Refl -> case eraseShiftTys Zero ts1 of
-                        Refl -> case eraseShiftTys Zero ts of
+                Refl -> case eraseSubstParamsEsD (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero ts1) arms of
+                    Refl -> case eraseShiftArgs Zero ts1 of
+                        Refl -> case eraseShiftArgs Zero ts of
                             Refl -> case paramsObservedArms us w x (eraseEs arms) of
                                 Refl -> case openParamsArms us w x (eraseEs arms) of Refl -> Refl
 eraseSubstParamsED d ts (EUnpackNested _ p _ arms) =
-    let ts1 = TVar Zero : shiftTys Zero ts
-        xs1 = UVar Zero : shiftUs Zero (eraseTys ts)
+    let ts1 = ArgTy (TVar Zero) : shiftArgs Zero ts
+        xs1 = UVar Zero : shiftUs Zero (eraseArgs ts)
         xs2 = UVar Zero : shiftUs Zero xs1
         xs3 = UVar Zero : shiftUs Zero xs2
      in case eraseSubstParamsED d ts p of
-            Refl -> case eraseSubstParamsEsD (Succ (Succ d)) (TVar Zero : shiftTys Zero ts1) arms of
-                Refl -> case eraseShiftTys Zero ts1 of
-                    Refl -> case eraseShiftTys Zero ts of
+            Refl -> case eraseSubstParamsEsD (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero ts1) arms of
+                Refl -> case eraseShiftArgs Zero ts1 of
+                    Refl -> case eraseShiftArgs Zero ts of
                         Refl -> case paramsWeakenUs xs3 (shiftUs (Succ Zero) (eraseEs arms)) of
                             Refl -> case paramsWeakenInnerArms xs1 (eraseEs arms) of
                                 Refl -> Refl
 eraseSubstParamsED d ts (EUnpackCase _ pkg _ arms) = case eraseSubstParamsED d ts pkg of
-    Refl -> case eraseSubstParamsEsD (Succ d) (TVar Zero : shiftTys Zero ts) arms of
-        Refl -> case eraseShiftTys Zero ts of
-            Refl -> case paramsWeakenUs (UVar Zero : shiftUs Zero (eraseTys ts)) (eraseEs arms) of
+    Refl -> case eraseSubstParamsEsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) arms of
+        Refl -> case eraseShiftArgs Zero ts of
+            Refl -> case paramsWeakenUs (UVar Zero : shiftUs Zero (eraseArgs ts)) (eraseEs arms) of
                 Refl -> Refl
 eraseSubstParamsED d ts (EUnpack _ pkg _ body) =
-    let ts1 = TVar Zero : shiftTys Zero ts
+    let ts1 = ArgTy (TVar Zero) : shiftArgs Zero ts
      in case eraseSubstParamsED d ts pkg of
-            Refl -> case eraseSubstParamsED (Succ (Succ d)) (TVar Zero : shiftTys Zero ts1) body of
-                Refl -> case eraseShiftTys Zero ts1 of
-                    Refl -> case eraseShiftTys Zero ts of
-                        Refl -> case openParamsU (eraseTys ts) (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
-                            Refl -> case paramsOpenU (eraseTys ts) (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
+            Refl -> case eraseSubstParamsED (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero ts1) body of
+                Refl -> case eraseShiftArgs Zero ts1 of
+                    Refl -> case eraseShiftArgs Zero ts of
+                        Refl -> case openParamsU (eraseArgs ts) (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
+                            Refl -> case paramsOpenU (eraseArgs ts) (UOpen (eraseE pkg) (UVar (Succ Zero))) (eraseE body) of
                                 Refl -> Refl
 eraseSubstParamsED d ts (EUnpackPack _ w e body) =
-    let ts1 = TVar Zero : shiftTys Zero ts
+    let ts1 = ArgTy (TVar Zero) : shiftArgs Zero ts
      in case eraseSubstParamsD d ts w of
             Refl -> case eraseSubstParamsED d ts e of
-                Refl -> case eraseSubstParamsED (Succ (Succ d)) (TVar Zero : shiftTys Zero ts1) body of
-                    Refl -> case eraseShiftTys Zero ts1 of
-                        Refl -> case eraseShiftTys Zero ts of
-                            Refl -> case openParamsU (eraseTys ts) (eraseTy w) (eraseE body) of
-                                Refl -> case paramsOpenU (eraseTys ts) (eraseTy w) (eraseE body) of
+                Refl -> case eraseSubstParamsED (Succ (Succ d)) (ArgTy (TVar Zero) : shiftArgs Zero ts1) body of
+                    Refl -> case eraseShiftArgs Zero ts1 of
+                        Refl -> case eraseShiftArgs Zero ts of
+                            Refl -> case openParamsU (eraseArgs ts) (eraseTy w) (eraseE body) of
+                                Refl -> case paramsOpenU (eraseArgs ts) (eraseTy w) (eraseE body) of
                                     Refl -> Refl
 eraseSubstParamsED d ts (ECon _ _ _ ord xs kos es) = case eraseSubstParamsConArgs d ts ord xs kos es of
     Refl -> Refl
@@ -1037,9 +1061,9 @@ eraseSubstParamsED d ts (ECaseMatch e _ m u) = case eraseSubstParamsED d ts e of
         Refl -> case eraseSubstParamsED d ts u of
             Refl -> Refl
 eraseSubstParamsED d ts (ECaseLit e _ _ alts def) = case eraseSubstParamsED d ts e of
-    Refl -> case eraseSubstParamsEsD (Succ d) (TVar Zero : shiftTys Zero ts) alts of
-        Refl -> case eraseSubstParamsED (Succ d) (TVar Zero : shiftTys Zero ts) def of
-            Refl -> case eraseShiftTys Zero ts of
+    Refl -> case eraseSubstParamsEsD (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) alts of
+        Refl -> case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) def of
+            Refl -> case eraseShiftArgs Zero ts of
                 Refl -> Refl
 eraseSubstParamsED d ts (ECase e _ alts) = case eraseSubstParamsED d ts e of
     Refl -> case eraseSubstParamsEsD d ts alts of
@@ -1048,11 +1072,11 @@ eraseSubstParamsED d ts (ECaseR _ e _ _ alts) = case eraseSubstParamsED d ts e o
     Refl -> case eraseSubstParamsEsD d ts alts of
         Refl -> Refl
 eraseSubstParamsED d ts (ELet _ a b) = case eraseSubstParamsED d ts a of
-    Refl -> case eraseSubstParamsED (Succ d) (TVar Zero : shiftTys Zero ts) b of
-        Refl -> case eraseShiftTys Zero ts of
+    Refl -> case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) b of
+        Refl -> case eraseShiftArgs Zero ts of
             Refl -> Refl
-eraseSubstParamsED d ts (EFix _ e) = case eraseSubstParamsED (Succ d) (TVar Zero : shiftTys Zero ts) e of
-    Refl -> case eraseShiftTys Zero ts of
+eraseSubstParamsED d ts (EFix _ e) = case eraseSubstParamsED (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) e of
+    Refl -> case eraseShiftArgs Zero ts of
         Refl -> Refl
 eraseSubstParamsED d ts (ETy t) = eraseSubstParamsD d ts t
 eraseSubstParamsED _ _ (EAbsurd _ _) = Refl
@@ -1310,8 +1334,8 @@ paramsOpenU xs w b = case paramsWeakenU xs w of
 
 -- | 'eraseSubstParamsED' on a list of expressions.
 eraseSubstParamsEsD ::
-    foreach (d :: Nat) (ts :: List Ty) (es :: List Expr) ->
-    eraseEs (substParamsEsD d ts es) :~: substParamsUs (eraseTys ts) (eraseEs es)
+    foreach (d :: Nat) (ts :: List Arg) (es :: List Expr) ->
+    eraseEs (substParamsEsD d ts es) :~: substParamsUs (eraseArgs ts) (eraseEs es)
 eraseSubstParamsEsD _ _ [] = Refl
 eraseSubstParamsEsD d ts (e : es) = case eraseSubstParamsED d ts e of
     Refl -> case eraseSubstParamsEsD d ts es of
@@ -1319,9 +1343,9 @@ eraseSubstParamsEsD d ts (e : es) = case eraseSubstParamsED d ts e of
 
 -- | 'eraseSubstParamsD' on constructor arguments in telescope order.
 eraseSubstParamsConArgs ::
-    foreach (d :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    foreach (d :: Nat) (ts :: List Arg) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     conArgsUOrd ord (substParamsListD d ts xs) (substParamsRArgsD d ts kos) (substParamsEsD d ts es)
-        :~: substParamsUs (eraseTys ts) (conArgsUOrd ord xs kos es)
+        :~: substParamsUs (eraseArgs ts) (conArgsUOrd ord xs kos es)
 eraseSubstParamsConArgs _ _ [] _ _ _ = Refl
 eraseSubstParamsConArgs d ts (TagTy : ord) (x : xs) kos es = case eraseSubstParamsD d ts x of
     Refl -> case eraseSubstParamsConArgs d ts ord xs kos es of
@@ -1343,7 +1367,7 @@ eraseSubstParamsConArgs d ts (TagTm : ord) xs kos (e : es) = case eraseSubstPara
         Refl -> Refl
 eraseSubstParamsConArgs d ts (TagPrim : ord) xs kos (e : es) = case eraseSubstParamsED d ts e of
     Refl -> case eraseSubstParamsConArgs d ts ord xs kos es of
-        Refl -> case paramsWeakenU (eraseTys ts) (eraseE e) of Refl -> Refl
+        Refl -> case paramsWeakenU (eraseArgs ts) (eraseE e) of Refl -> Refl
 eraseSubstParamsConArgs _ _ (TagTm : _) _ _ [] = Refl
 eraseSubstParamsConArgs _ _ (TagPrim : _) _ _ [] = Refl
 eraseSubstParamsConArgs d ts (TagRet : ord) xs kos (e : es) = case eraseSubstParamsED d ts e of
@@ -1355,33 +1379,25 @@ eraseSubstParamsConArgs _ _ (TagRet : _) _ _ [] = Refl
 eraseSubstParamsKind ::
     foreach (ts :: List Ty) (k :: Kind) ->
     eraseKind (substParamsKind ts k) :~: substParamsU (eraseTys ts) (eraseKind k)
-eraseSubstParamsKind ts k = eraseSubstParamsKindD Zero ts k
+eraseSubstParamsKind ts k = case eraseSubstParamsKindD Zero (tyArgs ts) k of
+    Refl -> case eraseTyArgs ts of
+        Refl -> Refl
 
 -- | Erasure commutes with 'substParams'.
 eraseSubstParams ::
     foreach (ts :: List Ty) (t :: Ty) ->
     eraseTy (substParams ts t) :~: substParamsU (eraseTys ts) (eraseTy t)
-eraseSubstParams ts t = eraseSubstParamsD Zero ts t
-
-{- | The erasure of an instantiated slot type depends on the environment
-only through the erasure of its entries. Two environments that differ only
-in the coercions of their 'TCo' entries have the same erasure, so they give
-the same erased slot type. See Note [Coercion entries in slot environments]
-in "DHCore.Dep.Syntax".
--}
-eraseSubstParamsTCo ::
-    foreach (ts :: List Ty) (us :: List Ty) (t :: Ty) ->
-    eraseTys ts :~: eraseTys us ->
-    eraseTy (substParams ts t) :~: eraseTy (substParams us t)
-eraseSubstParamsTCo ts us t Refl = case eraseSubstParams ts t of
-    Refl -> case eraseSubstParams us t of
+eraseSubstParams ts t = case eraseSubstParamsD Zero (tyArgs ts) t of
+    Refl -> case eraseTyArgs ts of
         Refl -> Refl
 
 -- | 'eraseSubstParams' on a list of types.
 eraseSubstParamsList ::
     foreach (ts :: List Ty) (us :: List Ty) ->
     eraseTys (substParamsList ts us) :~: substParamsUs (eraseTys ts) (eraseTys us)
-eraseSubstParamsList ts us = eraseSubstParamsListD Zero ts us
+eraseSubstParamsList ts us = case eraseSubstParamsListD Zero (tyArgs ts) us of
+    Refl -> case eraseTyArgs ts of
+        Refl -> Refl
 
 -- | Erasure of 'instTy' matches 'substU'.
 eraseInstTy ::

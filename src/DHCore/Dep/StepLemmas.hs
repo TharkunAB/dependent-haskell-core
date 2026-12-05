@@ -69,8 +69,6 @@ module DHCore.Dep.StepLemmas (
     substPiDRightR (..),
     lookupShiftE (..),
     lookupSubstE (..),
-    shiftNthTy (..),
-    substNthTy (..),
     shiftParamsKindU (..),
     shiftParamsU (..),
     shiftParamsListU (..),
@@ -102,17 +100,21 @@ import DHCore.Dep.Ends
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Params (
-    shiftNthTy (..),
+    shiftParamsDK (..),
+    shiftParamsDTy (..),
     shiftParamsKindU (..),
     shiftParamsListU (..),
     shiftParamsU (..),
+    shiftTyArgs (..),
     shiftUR (..),
     shiftUnreflect (..),
     shiftUnreflects (..),
-    substNthTy (..),
+    substParamsDUK (..),
+    substParamsDUTy (..),
     substParamsKindU (..),
     substParamsListU (..),
     substParamsU (..),
+    substTyArgs (..),
     substUnreflect (..),
     substUnreflects (..),
  )
@@ -2494,46 +2496,55 @@ shiftNthArg _ _ (TCo _) eq = case eq of {}
 shiftNthArg _ _ (TTm _) eq = case eq of {}
 
 -- | A shift moves into slot instantiation 'instSlotAt'.
+shiftInstSlotAtEnv ::
+    forall t.
+    foreach (c :: Nat) (slots :: List Slot) (k :: Nat) (env :: List Arg) (xs :: List Ty) (es :: List Expr) ->
+    instSlotAt slots k env xs es :~: Just t ->
+    instSlotAt slots k (shiftArgs c env) (shiftTys c xs) (shiftEs c es) :~: Just (shiftTy c t)
+shiftInstSlotAtEnv _ [] _ _ _ _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEx KType : slots) k env (x : xs) es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs es eq
+shiftInstSlotAtEnv c (SEx (KUnboxed _) : slots) k env (x : xs) es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs es eq
+shiftInstSlotAtEnv _ (SEx KType : _) _ _ [] _ eq = case eq of {}
+shiftInstSlotAtEnv _ (SEx (KUnboxed _) : _) _ _ [] _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEx (KTy f) : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env f of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SEx (KTy _) : slots) (Succ k) env (x : xs) es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs es eq
+shiftInstSlotAtEnv _ (SEx (KTy _) : _) (Succ _) _ [] _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEx (KFun m k1 k2) : _) Zero env _ _ Refl = case shiftParamsDK Zero c env (KFun m k1 k2) of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs es eq
+shiftInstSlotAtEnv _ (SEx (KFun _ _ _) : _) (Succ _) _ [] _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEq (MkEqn l _) : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env l of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SEqR (MkEqn l _) : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env l of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case shiftParamsDTy Zero c env r of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case shiftParamsDTy Zero c env r of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = shiftInstSlotAtEnv c slots k env xs es eq
+shiftInstSlotAtEnv c (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = shiftInstSlotAtEnv c slots k env xs es eq
+shiftInstSlotAtEnv c (SField f : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env f of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SPrimField _ : _) Zero env _ _ eq = case eq of {}
+shiftInstSlotAtEnv c (SField _ : slots) (Succ k) env xs (_ : es) eq = shiftInstSlotAtEnv c slots k env xs es eq
+shiftInstSlotAtEnv c (SPrimField _ : slots) (Succ k) env xs (_ : es) eq = shiftInstSlotAtEnv c slots k env xs es eq
+shiftInstSlotAtEnv _ (SField _ : _) (Succ _) _ _ [] eq = case eq of {}
+shiftInstSlotAtEnv _ (SPrimField _ : _) (Succ _) _ _ [] eq = case eq of {}
+shiftInstSlotAtEnv c (SRField f : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env f of
+    Refl -> Refl
+shiftInstSlotAtEnv c (SRField _ : slots) (Succ k) env xs (e : es) eq = case shiftReflect c e of
+    Refl -> shiftInstSlotAtEnv c slots k (ArgTy (reflect e) : env) xs es eq
+shiftInstSlotAtEnv _ (SRField _ : _) (Succ _) _ _ [] eq = case eq of {}
+
+-- | 'shiftInstSlotAtEnv' at an environment of type entries.
 shiftInstSlotAt ::
     forall t.
     foreach (c :: Nat) (slots :: List Slot) (k :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
-    instSlotAt slots k env xs es :~: Just t ->
-    instSlotAt slots k (shiftTys c env) (shiftTys c xs) (shiftEs c es) :~: Just (shiftTy c t)
-shiftInstSlotAt _ [] _ _ _ _ eq = case eq of {}
-shiftInstSlotAt c (SEx KType : slots) k env (x : xs) es eq = shiftInstSlotAt c slots k (x : env) xs es eq
-shiftInstSlotAt c (SEx (KUnboxed _) : slots) k env (x : xs) es eq = shiftInstSlotAt c slots k (x : env) xs es eq
-shiftInstSlotAt _ (SEx KType : _) _ _ [] _ eq = case eq of {}
-shiftInstSlotAt _ (SEx (KUnboxed _) : _) _ _ [] _ eq = case eq of {}
-shiftInstSlotAt c (SEx (KTy f) : _) Zero env _ _ Refl = case shiftParamsU c env f of
-    Refl -> Refl
-shiftInstSlotAt c (SEx (KTy _) : slots) (Succ k) env (x : xs) es eq = shiftInstSlotAt c slots k (x : env) xs es eq
-shiftInstSlotAt _ (SEx (KTy _) : _) (Succ _) _ [] _ eq = case eq of {}
-shiftInstSlotAt c (SEx (KFun m k1 k2) : _) Zero env _ _ Refl = case shiftParamsKindU c env (KFun m k1 k2) of
-    Refl -> Refl
-shiftInstSlotAt c (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es eq = shiftInstSlotAt c slots k (x : env) xs es eq
-shiftInstSlotAt _ (SEx (KFun _ _ _) : _) (Succ _) _ [] _ eq = case eq of {}
-shiftInstSlotAt c (SEq (MkEqn l _) : _) Zero env _ _ Refl = case shiftParamsU c env l of
-    Refl -> Refl
-shiftInstSlotAt c (SEqR (MkEqn l _) : _) Zero env _ _ Refl = case shiftParamsU c env l of
-    Refl -> Refl
-shiftInstSlotAt c (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case shiftParamsU c env r of
-    Refl -> Refl
-shiftInstSlotAt c (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case shiftParamsU c env r of
-    Refl -> Refl
-shiftInstSlotAt c (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = shiftInstSlotAt c slots k env xs es eq
-shiftInstSlotAt c (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = shiftInstSlotAt c slots k env xs es eq
-shiftInstSlotAt c (SField f : _) Zero env _ _ Refl = case shiftParamsU c env f of
-    Refl -> Refl
-shiftInstSlotAt c (SPrimField _ : _) Zero env _ _ eq = case eq of {}
-shiftInstSlotAt c (SField _ : slots) (Succ k) env xs (_ : es) eq = shiftInstSlotAt c slots k env xs es eq
-shiftInstSlotAt c (SPrimField _ : slots) (Succ k) env xs (_ : es) eq = shiftInstSlotAt c slots k env xs es eq
-shiftInstSlotAt _ (SField _ : _) (Succ _) _ _ [] eq = case eq of {}
-shiftInstSlotAt _ (SPrimField _ : _) (Succ _) _ _ [] eq = case eq of {}
-shiftInstSlotAt c (SRField f : _) Zero env _ _ Refl = case shiftParamsU c env f of
-    Refl -> Refl
-shiftInstSlotAt c (SRField _ : slots) (Succ k) env xs (e : es) eq = case shiftReflect c e of
-    Refl -> shiftInstSlotAt c slots k (reflect e : env) xs es eq
-shiftInstSlotAt _ (SRField _ : _) (Succ _) _ _ [] eq = case eq of {}
+    instSlotAt slots k (tyArgs env) xs es :~: Just t ->
+    instSlotAt slots k (tyArgs (shiftTys c env)) (shiftTys c xs) (shiftEs c es) :~: Just (shiftTy c t)
+shiftInstSlotAt c slots k env xs es eq = case shiftTyArgs c env of
+    Refl -> shiftInstSlotAtEnv c slots k (tyArgs env) xs es eq
 
 -- | A shift moves into 'instSlotOf'.
 shiftInstSlotOf ::
@@ -2687,48 +2698,59 @@ shiftFieldArgRR ::
 shiftFieldArgRR sig j k rco xs kos es c u eq = shiftFieldSpineRR sig j k rco xs kos es c u (tConSpine u) Refl eq
 
 -- | A coherent substitution moves into slot instantiation 'instSlotAt'.
+substInstSlotAtEnv ::
+    forall t.
+    foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    unreflect (reflect e0) :~: e0 ->
+    foreach (slots :: List Slot) (k :: Nat) (env :: List Arg) (xs :: List Ty) (es :: List Expr) ->
+    instSlotAt slots k env xs es :~: Just t ->
+    instSlotAt slots k (substArgs c (cohEvidence k0 e0) env) (substTys c (cohEvidence k0 e0) xs) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
+substInstSlotAtEnv _ _ _ _ [] _ _ _ _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEx KType : slots) k env (x : xs) es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs es eq
+substInstSlotAtEnv c k0 e0 ur (SEx (KUnboxed _) : slots) k env (x : xs) es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs es eq
+substInstSlotAtEnv _ _ _ _ (SEx KType : _) _ _ [] _ eq = case eq of {}
+substInstSlotAtEnv _ _ _ _ (SEx (KUnboxed _) : _) _ _ [] _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEx (KTy f) : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SEx (KTy _) : slots) (Succ k) env (x : xs) es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs es eq
+substInstSlotAtEnv _ _ _ _ (SEx (KTy _) : _) (Succ _) _ [] _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEx (KFun m k1 k2) : _) Zero env _ _ Refl = case substParamsDUK Zero c k0 e0 ur env (KFun m k1 k2) of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs es eq
+substInstSlotAtEnv _ _ _ _ (SEx (KFun _ _ _) : _) (Succ _) _ [] _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn l _) : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env l of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn l _) : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env l of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env r of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env r of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = substInstSlotAtEnv c k0 e0 ur slots k env xs es eq
+substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = substInstSlotAtEnv c k0 e0 ur slots k env xs es eq
+substInstSlotAtEnv c k0 e0 ur (SField f : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SPrimField _ : _) Zero env _ _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SField _ : slots) (Succ k) env xs (_ : es) eq = substInstSlotAtEnv c k0 e0 ur slots k env xs es eq
+substInstSlotAtEnv c k0 e0 ur (SPrimField _ : slots) (Succ k) env xs (_ : es) eq = substInstSlotAtEnv c k0 e0 ur slots k env xs es eq
+substInstSlotAtEnv _ _ _ _ (SField _ : _) (Succ _) _ _ [] eq = case eq of {}
+substInstSlotAtEnv _ _ _ _ (SPrimField _ : _) (Succ _) _ _ [] eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SRField f : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
+    Refl -> Refl
+substInstSlotAtEnv c k0 e0 ur (SRField _ : slots) (Succ k) env xs (e : es) eq = case substReflect c k0 e0 e of
+    Refl -> substInstSlotAtEnv c k0 e0 ur slots k (ArgTy (reflect e) : env) xs es eq
+substInstSlotAtEnv _ _ _ _ (SRField _ : _) (Succ _) _ _ [] eq = case eq of {}
+
+-- | 'substInstSlotAtEnv' at an environment of type entries.
 substInstSlotAt ::
     forall t.
     foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (slots :: List Slot) (k :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
-    instSlotAt slots k env xs es :~: Just t ->
-    instSlotAt slots k (substTys c (cohEvidence k0 e0) env) (substTys c (cohEvidence k0 e0) xs) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
-substInstSlotAt _ _ _ _ [] _ _ _ _ eq = case eq of {}
-substInstSlotAt c k0 e0 ur (SEx KType : slots) k env (x : xs) es eq = substInstSlotAt c k0 e0 ur slots k (x : env) xs es eq
-substInstSlotAt c k0 e0 ur (SEx (KUnboxed _) : slots) k env (x : xs) es eq = substInstSlotAt c k0 e0 ur slots k (x : env) xs es eq
-substInstSlotAt _ _ _ _ (SEx KType : _) _ _ [] _ eq = case eq of {}
-substInstSlotAt _ _ _ _ (SEx (KUnboxed _) : _) _ _ [] _ eq = case eq of {}
-substInstSlotAt c k0 e0 ur (SEx (KTy f) : _) Zero env _ _ Refl = case substParamsU c k0 e0 ur env f of
-    Refl -> Refl
-substInstSlotAt c k0 e0 ur (SEx (KTy _) : slots) (Succ k) env (x : xs) es eq = substInstSlotAt c k0 e0 ur slots k (x : env) xs es eq
-substInstSlotAt _ _ _ _ (SEx (KTy _) : _) (Succ _) _ [] _ eq = case eq of {}
-substInstSlotAt c k0 e0 ur (SEx (KFun m k1 k2) : _) Zero env _ _ Refl = case substParamsKindU c k0 e0 ur env (KFun m k1 k2) of
-    Refl -> Refl
-substInstSlotAt c k0 e0 ur (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es eq = substInstSlotAt c k0 e0 ur slots k (x : env) xs es eq
-substInstSlotAt _ _ _ _ (SEx (KFun _ _ _) : _) (Succ _) _ [] _ eq = case eq of {}
-substInstSlotAt c k0 e0 ur (SEq (MkEqn l _) : _) Zero env _ _ Refl = case substParamsU c k0 e0 ur env l of
-    Refl -> Refl
-substInstSlotAt c k0 e0 ur (SEqR (MkEqn l _) : _) Zero env _ _ Refl = case substParamsU c k0 e0 ur env l of
-    Refl -> Refl
-substInstSlotAt c k0 e0 ur (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case substParamsU c k0 e0 ur env r of
-    Refl -> Refl
-substInstSlotAt c k0 e0 ur (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case substParamsU c k0 e0 ur env r of
-    Refl -> Refl
-substInstSlotAt c k0 e0 ur (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = substInstSlotAt c k0 e0 ur slots k env xs es eq
-substInstSlotAt c k0 e0 ur (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = substInstSlotAt c k0 e0 ur slots k env xs es eq
-substInstSlotAt c k0 e0 ur (SField f : _) Zero env _ _ Refl = case substParamsU c k0 e0 ur env f of
-    Refl -> Refl
-substInstSlotAt c k0 e0 ur (SPrimField _ : _) Zero env _ _ eq = case eq of {}
-substInstSlotAt c k0 e0 ur (SField _ : slots) (Succ k) env xs (_ : es) eq = substInstSlotAt c k0 e0 ur slots k env xs es eq
-substInstSlotAt c k0 e0 ur (SPrimField _ : slots) (Succ k) env xs (_ : es) eq = substInstSlotAt c k0 e0 ur slots k env xs es eq
-substInstSlotAt _ _ _ _ (SField _ : _) (Succ _) _ _ [] eq = case eq of {}
-substInstSlotAt _ _ _ _ (SPrimField _ : _) (Succ _) _ _ [] eq = case eq of {}
-substInstSlotAt c k0 e0 ur (SRField f : _) Zero env _ _ Refl = case substParamsU c k0 e0 ur env f of
-    Refl -> Refl
-substInstSlotAt c k0 e0 ur (SRField _ : slots) (Succ k) env xs (e : es) eq = case substReflect c k0 e0 e of
-    Refl -> substInstSlotAt c k0 e0 ur slots k (reflect e : env) xs es eq
-substInstSlotAt _ _ _ _ (SRField _ : _) (Succ _) _ _ [] eq = case eq of {}
+    instSlotAt slots k (tyArgs env) xs es :~: Just t ->
+    instSlotAt slots k (tyArgs (substTys c (cohEvidence k0 e0) env)) (substTys c (cohEvidence k0 e0) xs) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
+substInstSlotAt c k0 e0 ur slots k env xs es eq = case substTyArgs c (cohEvidence k0 e0) env of
+    Refl -> substInstSlotAtEnv c k0 e0 ur slots k (tyArgs env) xs es eq
 
 {- | A coherent substitution moves into the left type of a coercion, when it exists. The
 lemmas on 'coLeft' and 'coRight' use first-order 'IsJust' extractors so

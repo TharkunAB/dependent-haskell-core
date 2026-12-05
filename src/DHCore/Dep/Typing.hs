@@ -42,7 +42,6 @@ module DHCore.Dep.Typing (
     shiftKindTRK (..),
     substKindTRK (..),
     substParamsKindDTRK (..),
-    substParamsKindTRK (..),
     sameLenKinds (..),
     sameLenKindsShift (..),
     sameLenKindsSubst (..),
@@ -294,13 +293,9 @@ declKindTRK [] = TRKType
 declKindTRK (_ : _) = TRKFun
 
 -- | Depth-tracked parameter substitution preserves 'TypeRetKind'.
-substParamsKindDTRK :: forall (d :: Nat) (env :: List Ty) k. TypeRetKind k -> TypeRetKind (substParamsKindD d env k)
+substParamsKindDTRK :: forall (d :: Nat) (env :: List Arg) k. TypeRetKind k -> TypeRetKind (substParamsKindD d env k)
 substParamsKindDTRK TRKType = TRKType
 substParamsKindDTRK TRKFun = TRKFun
-
--- | Parameter substitution preserves 'TypeRetKind'.
-substParamsKindTRK :: forall (env :: List Ty) k. TypeRetKind k -> TypeRetKind (substParamsKind env k)
-substParamsKindTRK = substParamsKindDTRK @Zero @env
 
 -- | True when a parameter-kind telescope and a type-argument list have the same length.
 sameLenKinds :: List Kind -> List Ty -> Bool
@@ -459,12 +454,12 @@ data CoHas sig g co t1 t2 where
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
         SlotAt slots k f r ->
-        SlotsOk sig g slots xs kos es (revTys ts1) ->
-        instSlotAt slots k (revTys ts1) xs es :~: Just t1 ->
+        SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
+        instSlotAt slots k (tyArgs (revTys ts1)) xs es :~: Just t1 ->
         instSlotAt
             slots
             k
-            (revTys ts2)
+            (tyArgs (revTys ts2))
             (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
             (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
             :~: Just t2 ->
@@ -573,12 +568,12 @@ data CoHas sig g co t1 t2 where
         Lookup cs j (MkCon slots) ->
         sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f RNom ->
-        SlotsOk sig g slots xs kos es (revTys ts1) ->
-        instSlotAt slots k (revTys ts1) xs es :~: Just t1 ->
+        SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
+        instSlotAt slots k (tyArgs (revTys ts1)) xs es :~: Just t1 ->
         instSlotAt
             slots
             k
-            (revTys ts2)
+            (tyArgs (revTys ts2))
             (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
             (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
             :~: Just t2 ->
@@ -985,12 +980,12 @@ data RCoHas sig g rco t1 t2 where
         Lookup cs j (MkCon slots) ->
         sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f r ->
-        SlotsOk sig g slots xs kos es (revTys ts1) ->
-        instSlotAt slots k (revTys ts1) xs es :~: Just t1 ->
+        SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
+        instSlotAt slots k (tyArgs (revTys ts1)) xs es :~: Just t1 ->
         instSlotAt
             slots
             k
-            (revTys ts2)
+            (tyArgs (revTys ts2))
             (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
             (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
             :~: Just t2 ->
@@ -1020,29 +1015,29 @@ current slot (most recent at index 0): a retained field gives the form
 'reflect' of its value. See Note [Constructor telescopes] in
 "DHCore.Dep.Sig".
 -}
-type SlotsOk :: Sig -> List Entry -> List Slot -> List Ty -> List RArg -> List Expr -> List Ty -> Type
+type SlotsOk :: Sig -> List Entry -> List Slot -> List Ty -> List RArg -> List Expr -> List Arg -> Type
 data SlotsOk sig g slots xs kos es env where
     SlotsNil :: SlotsOk sig g [] [] [] [] env
     SlotsEx ::
-        HasKind sig g x (substParamsKind env k) ->
-        SlotsOk sig g slots xs kos es (x : env) ->
+        HasKind sig g x (substParamsKindD Zero env k) ->
+        SlotsOk sig g slots xs kos es (ArgTy x : env) ->
         SlotsOk sig g (SEx k : slots) (x : xs) kos es env
     SlotsEq ::
-        CoHas sig g ko (substParams env l) (substParams env rt) ->
+        CoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env rt) ->
         SlotsOk sig g slots xs kos es env ->
         SlotsOk sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env
     SlotsEqR ::
-        RCoHas sig g ko (substParams env l) (substParams env rt) ->
+        RCoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env rt) ->
         SlotsOk sig g slots xs kos es env ->
         SlotsOk sig g (SEqR (MkEqn l rt) : slots) xs (RARep ko : kos) es env
     SlotsPrim :: HasType sig g e (TPrim p) -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g (SPrimField p : slots) xs kos (e : es) env
     SlotsField ::
-        HasType sig g e (substParams env f) ->
+        HasType sig g e (substParamsD Zero env f) ->
         SlotsOk sig g slots xs kos es env ->
         SlotsOk sig g (SField f : slots) xs kos (e : es) env
     SlotsFieldR ::
-        HasType sig g e (substParams env f) ->
-        SlotsOk sig g slots xs kos es (reflect e : env) ->
+        HasType sig g e (substParamsD Zero env f) ->
+        SlotsOk sig g slots xs kos es (ArgTy (reflect e) : env) ->
         SlotsOk sig g (SRField f : slots) xs kos (e : es) env
 
 {- Note [Congruence into calls]
@@ -1252,7 +1247,7 @@ data HasType sig g e a where
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs i (MkCon slots) ->
         KArgs sig g ts ks [] ->
-        SlotsOk sig g slots xs kos es (revTys ts) ->
+        SlotsOk sig g slots xs kos es (tyArgs (revTys ts)) ->
         HasType sig g (ECon d i ts (slotOrder slots) xs kos es) (tConApp d ts)
     TyCaseMatch ::
         HasType sig g e TMatchability ->
@@ -1308,7 +1303,7 @@ type AltsOk :: Sig -> List Entry -> List Expr -> List Con -> List Ty -> Ty -> Ty
 data AltsOk sig g alts cs ts r where
     AltsNil :: AltsOk sig g [] [] ts r
     AltsCons ::
-        HasType sig g alt (galtTy slots (revTys ts) r) ->
+        HasType sig g alt (galtTy slots (tyArgs (revTys ts)) r) ->
         AltsOk sig g alts cs ts r ->
         AltsOk sig g (alt : alts) (MkCon slots : cs) ts r
 

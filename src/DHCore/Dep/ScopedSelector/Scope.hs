@@ -62,7 +62,7 @@ plug sig g e a r frame (Scope (Is k) (Is b) dp de) df =
 
 -- | Select the actual alternative and type it at the constructor telescope.
 data Chosen sig g alts i slots ts r where
-    Chosen :: Is alt -> Lookup alts i alt -> HasType sig g alt (galtTy slots (revTys ts) r) -> Chosen sig g alts i slots ts r
+    Chosen :: Is alt -> Lookup alts i alt -> HasType sig g alt (galtTy slots (tyArgs (revTys ts)) r) -> Chosen sig g alts i slots ts r
 
 choose :: foreach (alts :: List Expr) -> AltsOk sig g alts cs ts r -> Lookup cs i (MkCon slots) -> Chosen sig g alts i slots ts r
 choose [] AltsNil hit = case hit of {}
@@ -103,7 +103,7 @@ observe sig g schema w d i ts ord xs kos es r arms ready (Scope (Is k) (Is b) dp
                                         Is (MkDecl _ cons) -> case lookupVal cons hit of
                                             Is (MkCon slots) -> case choose alts branches hit of
                                                 Chosen (Is alt) at dal -> case applyOrdSlotOrder slots alt xs kos es of
-                                                    Refl -> Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) (StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)) (Scope (Is k) (Is b) dp (applyGAlt sig ctx alt slots xs kos es (revTys ts) result dal slotsOk))
+                                                    Refl -> Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) (StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)) (Scope (Is k) (Is b) dp (applyGAlt sig ctx alt slots xs kos es (tyArgs (revTys ts)) result dal slotsOk))
 
 -- | Close only the erased term, where the private type has no runtime representation.
 type ClosedR p e = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm e))

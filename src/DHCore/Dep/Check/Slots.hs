@@ -8,6 +8,7 @@ module DHCore.Dep.Check.Slots (TypeChecks (..), TermChecks (..), CoArgChecks (..
 import Control.Monad.Chain.Dependent (bindMaybeDep2)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
+import Data.Nat.Dependent (Nat (..))
 import GHC.List (List)
 
 -- | One kind check per original type child, in source order.
@@ -37,18 +38,18 @@ checkSlots ::
     TypeChecks sig g xs ->
     CoArgChecks sig g kos ->
     TermChecks sig g es ->
-    foreach (env :: List Ty) -> Maybe (SlotsOk sig g slots xs kos es env)
+    foreach (env :: List Arg) -> Maybe (SlotsOk sig g slots xs kos es env)
 checkSlots [] NoTypeChecks NoCoArgChecks NoTermChecks _ = Just SlotsNil
 checkSlots (SEx k : slots) (CheckType (Is x) atKind xs) kos es env =
-    bindMaybeDep2 (atKind (substParamsKind env k)) (checkSlots slots xs kos es (x : env)) (\d ds -> Just (SlotsEx d ds))
+    bindMaybeDep2 (atKind (substParamsKindD Zero env k)) (checkSlots slots xs kos es (ArgTy x : env)) (\d ds -> Just (SlotsEx d ds))
 checkSlots (SEq (MkEqn l r) : slots) xs (CheckNom atEnds kos) es env =
-    bindMaybeDep2 (atEnds (substParams env l) (substParams env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEq d ds))
+    bindMaybeDep2 (atEnds (substParamsD Zero env l) (substParamsD Zero env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEq d ds))
 checkSlots (SEqR (MkEqn l r) : slots) xs (CheckRep atEnds kos) es env =
-    bindMaybeDep2 (atEnds (substParams env l) (substParams env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEqR d ds))
+    bindMaybeDep2 (atEnds (substParamsD Zero env l) (substParamsD Zero env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEqR d ds))
 checkSlots (SPrimField p : slots) xs kos (CheckTerm _ atType es) env =
     bindMaybeDep2 (atType (TPrim p)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsPrim d ds))
 checkSlots (SField f : slots) xs kos (CheckTerm _ atType es) env =
-    bindMaybeDep2 (atType (substParams env f)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsField d ds))
+    bindMaybeDep2 (atType (substParamsD Zero env f)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsField d ds))
 checkSlots (SRField f : slots) xs kos (CheckTerm (Is e) atType es) env =
-    bindMaybeDep2 (atType (substParams env f)) (checkSlots slots xs kos es (reflect e : env)) (\d ds -> Just (SlotsFieldR d ds))
+    bindMaybeDep2 (atType (substParamsD Zero env f)) (checkSlots slots xs kos es (ArgTy (reflect e) : env)) (\d ds -> Just (SlotsFieldR d ds))
 checkSlots _ _ _ _ _ = Nothing

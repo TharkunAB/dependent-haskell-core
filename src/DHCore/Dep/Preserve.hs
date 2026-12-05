@@ -49,6 +49,7 @@ import DHCore.Dep.Params (
     substParamsEqIterKind,
     substParamsEqIterTy,
     substParamsInstDK,
+    substShiftArgs,
  )
 import qualified DHCore.Dep.Params as Params
 import DHCore.Dep.Preserve.Inversion (
@@ -488,7 +489,7 @@ spSlotAt (SPFieldR sp) sa = spSlotAt sp (SAFieldRThere sa)
 spInst ::
     SlotPrefix k allSlots env0 xs0 es0 slots env xs es ->
     foreach (m :: Nat) ->
-    instSlotAt allSlots (plusR k m) env0 xs0 es0 :~: instSlotAt slots m env xs es
+    instSlotAt allSlots (plusR k m) (tyArgs env0) xs0 es0 :~: instSlotAt slots m (tyArgs env) xs es
 spInst SPZ _ = Refl
 spInst (SPExT sp) m = spInst sp m
 spInst (SPExK sp) m = spInst sp (Succ m)
@@ -508,8 +509,8 @@ appChainToKArgs ::
 appChainToKArgs _ [] [] _ ACNil = KArgsNil
 appChainToKArgs f (t : ts) (k0 : ks) env (ACCons ka _ rest) =
     case kindedCanon t ka of
-        Refl -> case substParamsInstDK Zero (unreflect t) Refl (TVar Zero : shiftTys Zero env) (declKind ks) of
-            Refl -> case substShiftTys Zero (typeRepl t) env of
+        Refl -> case substParamsInstDK Zero (unreflect t) Refl (ArgTy (TVar Zero) : shiftArgs Zero (tyArgs env)) Refl (declKind ks) of
+            Refl -> case substShiftArgs Zero (typeRepl t) (tyArgs env) of
                 Refl -> KArgsCons ka (appChainToKArgs (TApp f t) ts ks (t : env) rest)
 appChainToKArgs _ (_ : _) [] _ ac = case ac of {}
 appChainToKArgs _ [] (_ : _) _ ac = case ac of {}
@@ -560,7 +561,7 @@ kargsSameLenKinds (KArgsCons _ rest) = kargsSameLenKinds rest
 pushSlotsOk ::
     forall d ks cs.
     foreach (sig :: Sig) (g :: List Entry) (allSlots :: List Slot) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List RArg) (esAll :: List Expr) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (co :: Co) (j :: Nat) ->
-    SlotsOk sig g allSlots xsAll kosAll esAll (revTys ts) ->
+    SlotsOk sig g allSlots xsAll kosAll esAll (tyArgs (revTys ts)) ->
     CoHas sig g co (tConApp d ts) (tConApp d ts2) ->
     tConSpine (tConApp d ts) :~: IsConSpine d ts ->
     tConSpine (tConApp d ts2) :~: IsConSpine d ts2 ->
@@ -579,7 +580,7 @@ pushSlotsOk ::
         (pushEs slots j co xsAll k kos es kosAll esAll) ->
     EnvOk sig g ps env2 ->
     WfSlots sig ps slots ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOk sig g slots xs kos es (tyArgs env) ->
     SlotsOk
         sig
         g
@@ -587,7 +588,7 @@ pushSlotsOk ::
         (pushXs slots j co xs k xsAll kosAll esAll)
         (pushKos slots j co xsAll k kos es kosAll esAll)
         (pushEs slots j co xsAll k kos es kosAll esAll)
-        env2
+        (tyArgs env2)
 pushSlotsOk _ _ _ [] _ _ _ [] [] [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ WfSlotsNil SlotsNil = SlotsNil
 pushSlotsOk _ _ _ (SEx (KUnboxed _) : _) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (WfSlotsEx wk _ _) _ = case wk of {}
 pushSlotsOk sig g allSlots (SEx KType : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 co j okAll dco eqSp1 eqSp2 ld lc sp1 sp2 eok2 (WfSlotsEx WfKType sc wf) (SlotsEx kx rest) =
@@ -788,7 +789,7 @@ pushSlotsOk sig g allSlots (SRField f : slots) xsAll kosAll esAll xs kos (e : es
 pushSlotsOkR ::
     forall d ks cs.
     foreach (sig :: Sig) (g :: List Entry) (allSlots :: List Slot) (slots :: List Slot) (xsAll :: List Ty) (kosAll :: List RArg) (esAll :: List Expr) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (env :: List Ty) (env2 :: List Ty) (ps :: List Entry) (k :: Nat) (ts :: List Ty) (ts2 :: List Ty) (rco :: RCo) (j :: Nat) ->
-    SlotsOk sig g allSlots xsAll kosAll esAll (revTys ts) ->
+    SlotsOk sig g allSlots xsAll kosAll esAll (tyArgs (revTys ts)) ->
     RCoHas sig g rco (tConApp d ts) (tConApp d ts2) ->
     tConSpine (tConApp d ts) :~: IsConSpine d ts ->
     tConSpine (tConApp d ts2) :~: IsConSpine d ts2 ->
@@ -808,7 +809,7 @@ pushSlotsOkR ::
         (pushEsR slots j rco xsAll k kos es kosAll esAll) ->
     EnvOk sig g ps env2 ->
     WfSlots sig ps slots ->
-    SlotsOk sig g slots xs kos es env ->
+    SlotsOk sig g slots xs kos es (tyArgs env) ->
     SlotsOk
         sig
         g
@@ -816,7 +817,7 @@ pushSlotsOkR ::
         (pushXsR slots j rco xs k xsAll kosAll esAll)
         (pushKosR slots j rco xsAll k kos es kosAll esAll)
         (pushEsR slots j rco xsAll k kos es kosAll esAll)
-        env2
+        (tyArgs env2)
 pushSlotsOkR _ _ _ [] _ _ _ [] [] [] _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ WfSlotsNil SlotsNil = SlotsNil
 pushSlotsOkR _ _ _ (SEx (KUnboxed _) : _) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ (WfSlotsEx wk _ _) _ = case wk of {}
 pushSlotsOkR sig g allSlots (SEx KType : slots) xsAll kosAll esAll (x : xs) kos es env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsEx WfKType sc wf) (SlotsEx kx rest) =
@@ -1102,7 +1103,7 @@ altAt ::
     AltsOk sig g alts cs ts r ->
     Lookup cs i (MkCon slots) ->
     Lookup alts i alt ->
-    HasType sig g alt (galtTy slots (revTys ts) r)
+    HasType sig g alt (galtTy slots (tyArgs (revTys ts)) r)
 altAt AltsNil lc _ = case lc of {}
 altAt (AltsCons d _) LHere LHere = d
 altAt (AltsCons _ ok) (LThere lc) (LThere la) = altAt ok lc la
@@ -1538,7 +1539,7 @@ preserveFields sig g ws nc (SPrimField _ : slots) (e : es) (SlotsPrim d rest) st
 caseRPres ::
     forall g ks cs alt.
     foreach (sig :: Sig) (i :: Ty) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (slots :: List Slot) (es :: List Expr) (co :: Co) (r :: Ty) (alts :: List Expr) ->
-    SlotsOk sig g slots [] [] es (revTys ts) ->
+    SlotsOk sig g slots [] [] es (tyArgs (revTys ts)) ->
     ord :~: slotOrder slots ->
     CoHas sig g co i (reflect (ECon d j ts ord [] [] es)) ->
     Lookup sig d (MkDecl ks cs) ->
@@ -1633,7 +1634,7 @@ observeCase sig g d i ts ord xs kos es r alts (TyCase (TyCon l' lc _ slotsOk) l 
                 Is alt -> case conVal sig l lc of
                     Is con -> case con of
                         MkCon slots -> case applyOrdSlotOrder slots alt xs kos es of
-                            Refl -> applyGAlt sig g alt slots xs kos es (revTys ts) r (altAt ok lc la) slotsOk
+                            Refl -> applyGAlt sig g alt slots xs kos es (tyArgs (revTys ts)) r (altAt ok lc la) slotsOk
 
 -- | Type the selected constructor alternative in its original open context.
 observeCaseR ::

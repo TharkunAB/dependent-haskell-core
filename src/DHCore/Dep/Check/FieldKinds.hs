@@ -100,12 +100,12 @@ data Inputs sig g where
     TermInput :: foreach (e :: Expr) (a :: Ty) -> HasType sig g e a -> Maybe (Projection sig g) -> Inputs sig g -> Inputs sig g
 
 prefix ::
-    foreach (sig :: Sig) (g :: List Entry) (slots :: List Slot) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
+    foreach (sig :: Sig) (g :: List Entry) (slots :: List Slot) (env :: List Arg) (xs :: List Ty) (es :: List Expr) ->
     SlotAt slots k f r -> SlotsOk sig g slots xs cs es env -> Project sig g slots -> Inputs sig g
 prefix _ _ [] _ _ _ sa _ _ = case sa of {}
 prefix sig g (SEx _ : slots) env (x : xs) es sa (SlotsEx kx rest) at =
     let more :: forall pos field demand. SlotAt slots pos field demand -> Maybe (Projection sig g) -> Project sig g slots -> Inputs sig g
-        more s cast below = case kindOfD sig g x kx of Is k -> TypeInput x k kx cast (prefix sig g slots (x : env) xs es s rest below)
+        more s cast below = case kindOfD sig g x kx of Is k -> TypeInput x k kx cast (prefix sig g slots (ArgTy x : env) xs es s rest below)
      in case sa of
             SAExKHere -> EndInputs
             SAExArrHere -> EndInputs
@@ -127,7 +127,7 @@ prefix sig g (SField _ : slots) env xs (_ : es) sa (SlotsField _ rest) at = case
     SAFieldThere s -> prefix sig g slots env xs es s rest (\i r p -> at (Succ i) r (SAFieldThere p))
 prefix sig g (SRField f : slots) env xs (e : es) sa (SlotsFieldR de rest) at = case sa of
     SAFieldRHere -> EndInputs
-    SAFieldRThere s -> TermInput e (substParams env f) de (at Zero RRep SAFieldRHere) (prefix sig g slots (reflect e : env) xs es s rest (\i r p -> at (Succ i) r (SAFieldRThere p)))
+    SAFieldRThere s -> TermInput e (substParamsD Zero env f) de (at Zero RRep SAFieldRHere) (prefix sig g slots (ArgTy (reflect e) : env) xs es s rest (\i r p -> at (Succ i) r (SAFieldRThere p)))
 
 -- | A substituted witness at the requested kind.
 data Witness sig g k where
@@ -223,7 +223,7 @@ paramKinds (WfDeclsFamily _ _ _ tailDecls) (LThere l) = paramKinds tailDecls l
 The final equality checks that these witnesses give the requested endpoint.
 -}
 fieldKind ::
-    foreach (sig :: Sig) (g :: List Entry) (ts :: List Ty) (env :: List Ty) (xs :: List Ty) (es :: List Expr) (want :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (ts :: List Ty) (env :: List Arg) (xs :: List Ty) (es :: List Expr) (want :: Ty) ->
     WfSig sig ->
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
@@ -240,14 +240,14 @@ fieldKind sig g ts env xs es want ws ld lc sa ka checked = case lookupVal sig ld
                         applyPrefix sig g (substParams (revTys ts) generic) want hk (prefix sig g slots env xs es sa checked (\_ _ _ -> Nothing))
 
 -- | Specialize the same declaration at both parameter environments before pushing its prefix.
-rightFieldKind :: foreach (sig :: Sig) (g :: List Entry) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (es :: List Expr) (want :: Ty) -> WfSig sig -> Lookup sig d (MkDecl ks cs) -> Lookup cs j (MkCon slots) -> SlotAt slots k f r -> Maybe (KArgs sig g as ks []) -> KArgs sig g bs ks [] -> SlotsOk sig g slots xs ev es (revTys as) -> Project sig g slots -> Maybe (FieldKind sig g want)
+rightFieldKind :: foreach (sig :: Sig) (g :: List Entry) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (es :: List Expr) (want :: Ty) -> WfSig sig -> Lookup sig d (MkDecl ks cs) -> Lookup cs j (MkCon slots) -> SlotAt slots k f r -> Maybe (KArgs sig g as ks []) -> KArgs sig g bs ks [] -> SlotsOk sig g slots xs ev es (tyArgs (revTys as)) -> Project sig g slots -> Maybe (FieldKind sig g want)
 rightFieldKind sig g as bs xs es want ws ld lc sa ka kb ok project = case lookupVal sig ld of
     Is (MkDecl ks cs) -> case lookupVal cs lc of
         Is (MkCon slots) -> case wfConAt (wfDeclAt ws ld) lc of
             WfCon telescope -> case slotSchema slots sa telescope of
                 Schema generic proof ->
                     let wk = paramKinds ws ld
-                        inputs = prefix sig g slots (revTys as) xs es sa ok project
+                        inputs = prefix sig g slots (tyArgs (revTys as)) xs es sa ok project
                         target = substParams (revTys bs) generic
                      in instantiateKind sig g ks bs generic wk proof kb >>=? \hr ->
                             applyPrefix sig g target want hr inputs
@@ -257,21 +257,21 @@ rightFieldKind sig g as bs xs es want ws ld lc sa ka kb ok project = case lookup
                                     )
 
 -- | Project an earlier slot of the same nominal coercion.
-nomProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: Co) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> CoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> Lookup sig d (MkDecl ps cs) -> Lookup cs j (MkCon slots) -> SlotsOk sig g slots xs ks es (revTys as) -> Project sig g slots
+nomProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: Co) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> CoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> Lookup sig d (MkDecl ps cs) -> Lookup cs j (MkCon slots) -> SlotsOk sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
 nomProjection slots j c as bs xs ks es dc le re ld lc ok n _ sa =
     let ord = slotOrder slots
-     in case Is (instSlotAt slots n (revTys as) xs es) of
-            Is (Just a) -> case Is (instSlotAt slots n (revTys bs) (pushXsOrd ord j c xs Zero xs ks es) (pushEsOrd ord j c xs Zero ks es ks es)) of
+     in case Is (instSlotAt slots n (tyArgs (revTys as)) xs es) of
+            Is (Just a) -> case Is (instSlotAt slots n (tyArgs (revTys bs)) (pushXsOrd ord j c xs Zero xs ks es) (pushEsOrd ord j c xs Zero ks es ks es)) of
                 Is (Just b) -> Just (NomProjection (Is (CoField j n xs ks es c)) (Is2 a b) (CField dc le re ld lc sa ok Refl Refl))
                 _ -> Nothing
             _ -> Nothing
 
 -- | Project an earlier slot at its required role from a representational coercion.
-repProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: RCo) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> RCoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> Lookup sig d (MkDecl ps cs) -> Lookup cs j (MkCon slots) -> sameLenKinds ps as :~: True -> SlotsOk sig g slots xs ks es (revTys as) -> Project sig g slots
+repProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: RCo) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> RCoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> Lookup sig d (MkDecl ps cs) -> Lookup cs j (MkCon slots) -> sameLenKinds ps as :~: True -> SlotsOk sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
 repProjection slots j c as bs xs ks es dc le re ld lc sl ok n roleTag sa =
     let ord = slotOrder slots
-     in case Is (instSlotAt slots n (revTys as) xs es) of
-            Is (Just a) -> case Is (instSlotAt slots n (revTys bs) (pushXsOrdR ord j c xs Zero xs ks es) (pushEsOrdR ord j c xs Zero ks es ks es)) of
+     in case Is (instSlotAt slots n (tyArgs (revTys as)) xs es) of
+            Is (Just a) -> case Is (instSlotAt slots n (tyArgs (revTys bs)) (pushXsOrdR ord j c xs Zero xs ks es) (pushEsOrdR ord j c xs Zero ks es ks es)) of
                 Is (Just b) -> case roleTag of
                     RNom -> Just (NomProjection (Is (CoFieldR j n xs ks es c)) (Is2 a b) (CFieldR dc le re ld lc sl sa ok Refl Refl))
                     RRep -> Just (RepProjection (Is (RCoField j n xs ks es c)) (Is2 a b) (RCField dc le re ld lc sl sa ok Refl Refl))

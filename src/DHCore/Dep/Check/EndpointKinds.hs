@@ -367,7 +367,7 @@ fromField ::
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     SlotAt slots k f r ->
-    SlotsOk sig g slots xs rs es (revTys ts1) ->
+    SlotsOk sig g slots xs rs es (tyArgs (revTys ts1)) ->
     Maybe (SynthKind sig g u) ->
     Maybe (SynthKind sig g want)
 fromField sig g src u xs es want ws left side ld lc sa ok wrapped = case isConSpineVal (tConSpine src) left of
@@ -375,7 +375,7 @@ fromField sig g src u xs es want ws left side ld lc sa ok wrapped = case isConSp
         Is2 _ ts -> case lookupVal sig ld of
             Is (MkDecl ks _) ->
                 wrapped >>=? \case
-                    SynthKind KType hk -> fieldKind sig g ts (revTys ts1) xs es want ws ld lc sa (kindToKArgs u Refl (Is ks) ld hk side) ok >>=? \(FieldKind kw) -> Just (stored sig g want kw)
+                    SynthKind KType hk -> fieldKind sig g ts (tyArgs (revTys ts1)) xs es want ws ld lc sa (kindToKArgs u Refl (Is ks) ld hk side) ok >>=? \(FieldKind kw) -> Just (stored sig g want kw)
                     _ -> Nothing
 
 -- | Transport the checked prefix through the earlier slot projections under its actual local context.
@@ -387,7 +387,7 @@ rightField ::
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     SlotAt slots k f r ->
-    SlotsOk sig g slots xs rs es (revTys as) ->
+    SlotsOk sig g slots xs rs es (tyArgs (revTys as)) ->
     Maybe (SynthKind sig g src) ->
     Maybe (SynthKind sig g dst) ->
     (Is slots -> Is as -> Is bs -> Project sig g slots) ->

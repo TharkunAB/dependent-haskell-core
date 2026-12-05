@@ -978,7 +978,7 @@ instSlotDecl (MkFamilyDecl _ _ _) _ _ _ _ _ = Nothing
 -- | See 'instSlotOf'.
 instSlotCons :: List Con -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
 instSlotCons [] _ _ _ _ _ = Nothing
-instSlotCons (MkCon slots : _) Zero k env xs es = instSlotAt slots k env xs es
+instSlotCons (MkCon slots : _) Zero k env xs es = instSlotAt slots k (tyArgs env) xs es
 instSlotCons (_ : cs) (Succ j) k env xs es = instSlotCons cs j k env xs es
 
 {- | The right type of slot @k@ of constructor @j@: the slot type at the
@@ -1018,7 +1018,7 @@ instSlotRCons (MkCon slots : _) j Zero k env co xs kos es =
     instSlotAt
         slots
         k
-        env
+        (tyArgs env)
         (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
         (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
 instSlotRCons (_ : cs) j (Succ i) k env co xs kos es = instSlotRCons cs (Succ j) i k env co xs kos es
@@ -1057,7 +1057,7 @@ instSlotRRCons (MkCon slots : _) j Zero k env rco xs kos es =
     instSlotAt
         slots
         k
-        env
+        (tyArgs env)
         (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
         (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
 instSlotRRCons (_ : cs) j (Succ i) k env rco xs kos es = instSlotRRCons cs (Succ j) i k env rco xs kos es
