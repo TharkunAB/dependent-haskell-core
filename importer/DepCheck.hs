@@ -31,10 +31,12 @@ import DHCoreHost.Link (
 import DHCoreHost.Mutate (mutate, prettyTy)
 import DHCoreHost.OHS (
     OhsBinding (..),
+    OhsImport (..),
     OhsModule (..),
     OhsStats (..),
     OhsStatus (..),
     inspectOhsBytes,
+    ohsFingerprint,
     readOhsFile,
     writeOhsFile,
  )
@@ -150,7 +152,7 @@ main = do
                     putStrLn ("module: " ++ stModuleName st ++ " (ohs v" ++ show (stVersion st) ++ ", -O" ++ show (stOptLevel st) ++ ", checked=" ++ show (stKernelChecked st) ++ ")")
                     putStrLn ("safe mode: " ++ stSafeMode st)
                     unless (null (stImports st)) $
-                        putStrLn ("imports: " ++ intercalate ", " (stImports st))
+                        putStrLn ("imports: " ++ intercalate ", " [oiModule i ++ "@" ++ show (oiFingerprint i) | i <- stImports st])
                     putStrLn
                         ( "size: "
                             ++ show (stBytes st)
@@ -198,7 +200,7 @@ main = do
                             nUpBinds = sum [length (lmBindings u) | u <- loUpstreams linked]
                         putStrLn ("signature: " ++ show (length (loSig linked)) ++ " datatypes, well formed")
                         putStrLn ("upstreams: " ++ show nUpMods ++ " modules verified (" ++ show nUpBinds ++ " bindings)")
-                        pure (envUp, lmBindings (loTarget linked), map lmName (loUpstreams linked))
+                        pure (envUp, lmBindings (loTarget linked), [OhsImport (ohsModuleName m) (ohsFingerprint m) | m <- depMods])
             (envFinal, plainRev, mutRev, outBindsRev) <- foldM (checkRow mode) (env0, [], [], []) targetBinds
             when (mode /= Mutate) (report mode plainRev)
             when (mode == Both || mode == Mutate) $ do

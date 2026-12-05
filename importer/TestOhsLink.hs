@@ -48,10 +48,12 @@ import DHCoreHost.Link (
 import DHCoreHost.Mutate (mutate)
 import DHCoreHost.OHS (
     OhsBinding (..),
+    OhsImport (..),
     OhsModule (..),
     OhsStatus (..),
     decodeOhs,
     encodeOhs,
+    ohsFingerprint,
     ohsFormatVersion,
     readOhsFile,
  )
@@ -67,14 +69,15 @@ n2 = Succ (Succ Zero)
 uFlag :: Ty
 uFlag = TTm (EMatch Unmatchable)
 
-mkMod :: String -> [String] -> Sig -> [OhsBinding] -> OhsModule
-mkMod name imps sig binds =
+-- | A synthetic module that pins each of its upstream modules.
+mkMod :: String -> [OhsModule] -> Sig -> [OhsBinding] -> OhsModule
+mkMod name ups sig binds =
     OhsModule
         { ohsVersion = ohsFormatVersion
         , ohsModuleName = name
         , ohsOptLevel = 0
         , ohsSafeMode = "None"
-        , ohsImports = imps
+        , ohsImports = [OhsImport (ohsModuleName u) (ohsFingerprint u) | u <- ups]
         , ohsSig = sig
         , ohsBindings = binds
         , ohsKernelChecked = False
@@ -120,7 +123,7 @@ testNonPrefixRemap = do
         downMod =
             mkMod
                 "DownNonPrefix"
-                ["UpNonPrefix"]
+                [upMod]
                 [boolDecl, natDeclAt n1, tagDeclAt n1]
                 [ OhsBinding "oneVal" OhsVerified (Just downNat) (Just downOne) ""
                 , OhsBinding "trueVal" OhsVerified (Just (TCon n0)) (Just downTrue) ""
@@ -164,7 +167,7 @@ testStructuralTwins = do
         downMod =
             mkMod
                 "DownSwitch"
-                ["UpBool"]
+                [upMod]
                 [enumDecl, enumDecl, famDecl]
                 [ OhsBinding
                     "switchToBool"
@@ -197,7 +200,7 @@ testTransparentCrossModule = do
         downMod =
             mkMod
                 "DownTrans"
-                ["UpTrans"]
+                [upMod]
                 [natDecl, tagDecl]
                 [ OhsBinding
                     "useUpTransparent"
@@ -242,14 +245,14 @@ testDiamondAndReorder = do
         modB =
             mkMod
                 "ModB"
-                ["ModA"]
+                [modA]
                 [natDecl]
                 [OhsBinding "incB" OhsVerified (Just natTy) (Just (sE (EVar n0))) ""]
         -- C imports A: incC = S (S ModA.baseNat) (expects ModA.baseNat at idx 0)
         modC =
             mkMod
                 "ModC"
-                ["ModA"]
+                [modA]
                 [natDecl]
                 [OhsBinding "incC" OhsVerified (Just natTy) (Just (sE (sE (EVar n0)))) ""]
         -- D imports [ModA, ModB, ModC]: uses ModC.incC (idx 0), ModB.incB (idx 1), ModA.baseNat (idx 2).
@@ -260,7 +263,7 @@ testDiamondAndReorder = do
         modB' =
             mkMod
                 "ModB"
-                ["ModA"]
+                [modA]
                 [natDecl, boolDecl]
                 [ OhsBinding
                     "flagB"
@@ -272,7 +275,7 @@ testDiamondAndReorder = do
         modC' =
             mkMod
                 "ModC"
-                ["ModA"]
+                [modA]
                 [natDecl]
                 [OhsBinding "numC" OhsVerified (Just natTy) (Just (sE (EVar n0))) ""]
         pairTy = tConApp n2 [TCon n1, natTy]
@@ -280,7 +283,7 @@ testDiamondAndReorder = do
         modD =
             mkMod
                 "ModD"
-                ["ModA", "ModB", "ModC"]
+                [modA, modB', modC']
                 [natDecl, boolDecl, pairDecl]
                 [ OhsBinding
                     "pairBC"
@@ -319,7 +322,7 @@ testSyntheticTamper = do
         downGood =
             mkMod
                 "DownTamper"
-                ["UpTamper"]
+                [upGood]
                 [natDecl, boolDecl]
                 [OhsBinding "useV" OhsVerified (Just (TCon n0)) (Just (EVar n0)) ""]
         downBad =
@@ -405,8 +408,8 @@ testExportedPair :: FilePath -> FilePath -> IO ()
 testExportedPair upPath downPath = do
     up <- readOhsFile upPath >>= flip expectRight ("read " ++ upPath)
     down <- readOhsFile downPath >>= flip expectRight ("read " ++ downPath)
-    expect (ohsVersion up == ohsFormatVersion && ohsVersion down == ohsFormatVersion) "must reuse .ohs v1 format"
-    expect (ohsImports down == [ohsModuleName up]) ("expected ohsImports = [" ++ ohsModuleName up ++ "], got " ++ show (ohsImports down))
+    expect (ohsVersion up == ohsFormatVersion && ohsVersion down == ohsFormatVersion) "must use the current .ohs format"
+    expect (map oiModule (ohsImports down) == [ohsModuleName up]) ("expected ohsImports = [" ++ ohsModuleName up ++ "], got " ++ show (ohsImports down))
     -- Round-trip encode/decode check for downstream .ohs with non-empty ohsImports.
     downRT <- expectRight (decodeOhs (encodeOhs down)) "downstream round-trip decode"
     expect (downRT == down) "downstream .ohs round-trip mismatch"

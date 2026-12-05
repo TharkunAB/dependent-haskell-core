@@ -21,8 +21,10 @@ import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore, omitBind
 import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..), linkUpstreamOhs)
 import DHCoreHost.OHS (
     OhsBinding (..),
+    OhsImport (..),
     OhsModule (..),
     OhsStatus (..),
+    ohsFingerprint,
     ohsFormatVersion,
     readOhsFile,
     writeOhsFile,
@@ -132,7 +134,7 @@ main = do
                 , ohsModuleName = ccModuleName cc
                 , ohsOptLevel = fromIntegral opt
                 , ohsSafeMode = ccSafeMode cc
-                , ohsImports = map ohsModuleName depMods
+                , ohsImports = [OhsImport (ohsModuleName m) (ohsFingerprint m) | m <- depMods]
                 , ohsSig = sig
                 , ohsBindings = ohsBinds
                 , ohsKernelChecked = False

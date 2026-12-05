@@ -49,7 +49,7 @@ import DHCore.Dep.Syntax (
  )
 import DHCore.Dep.Typing (WfSig)
 import DHCoreHost.Mutate (prettyTy)
-import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..), ohsFormatVersion)
+import DHCoreHost.OHS (OhsBinding (..), OhsImport, OhsModule (..), OhsStatus (..), ohsFormatVersion)
 import Data.List (intercalate)
 import Data.Maybe (listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
@@ -287,7 +287,7 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                                         _ -> onFail
 
 -- | Assemble a kernel-checked 'OhsModule' from a validated 'CheckedEnv' and ordered bindings.
-toCheckedOhs :: CheckedEnv -> String -> Word8 -> String -> [String] -> [OhsBinding] -> OhsModule
+toCheckedOhs :: CheckedEnv -> String -> Word8 -> String -> [OhsImport] -> [OhsBinding] -> OhsModule
 toCheckedOhs env modName optLvl safeMode imports binds =
     OhsModule
         { ohsVersion = ohsFormatVersion

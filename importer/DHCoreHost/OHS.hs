@@ -11,15 +11,18 @@ DAG table of all syntax nodes ('Kind', 'Ty', 'Co', 'RCo', 'RArg', 'Expr').
 This module depends only on kernel syntax and boot libraries; it has no GHC
 API dependency.
 
-See Note [Topological DAG serialization in .ohs].
+See Note [Topological DAG serialization in .ohs] and
+Note [Pinned .ohs imports].
 -}
 module DHCoreHost.OHS (
     ohsMagic,
     ohsFormatVersion,
     OhsStatus (..),
     OhsBinding (..),
+    OhsImport (..),
     OhsModule (..),
     OhsStats (..),
+    ohsFingerprint,
     encodeOhs,
     decodeOhs,
     writeOhsFile,
@@ -55,7 +58,10 @@ import qualified Data.IntMap.Strict as IntMap
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Word (Word32, Word8)
+import Foreign.Ptr (castPtr)
+import GHC.Fingerprint (Fingerprint, fingerprintData)
 import GHC.Generics (Generic)
+import System.IO.Unsafe (unsafeDupablePerformIO)
 
 {- Note [Topological DAG serialization in .ohs]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -79,13 +85,33 @@ bottom-up into one unified topological node table indexed by 'NodeId'
    trusts it and always re-checks every verified binding from scratch.
 -}
 
+{- Note [Pinned .ohs imports]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A downstream @.ohs@ module refers to an upstream binding only by its de Bruijn
+position (see Note [Multi-module de Bruijn telescope re-indexing] in
+"DHCoreHost.Link"). A module name does not identify the upstream artifact. A
+new export of the upstream module can add, move or swap bindings. The
+downstream then refers to other definitions, and it can still type check.
+
+Each import therefore records the upstream module name and the
+'ohsFingerprint' of the upstream artifact that the exporter linked. The
+fingerprint is the MD5 hash ("GHC.Fingerprint") of the canonical encoding with
+the advisory fields cleared: 'ohsKernelChecked', 'ohsOptLevel', 'ohsSafeMode'
+and each 'ohbReason'. Thus it covers the module name, the import pins of the
+module, the signature, and the name, status, type and body of each binding.
+Because it covers the import pins, a change propagates along an import chain.
+
+The fingerprint identifies an artifact. It is not a trust boundary. MD5 is not
+collision resistant, and @dhcore-check@ verifies each upstream binding again.
+-}
+
 -- | 4-byte magic prefix identifying an @.ohs@ artifact.
 ohsMagic :: BS.ByteString
 ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version.
 ohsFormatVersion :: Word32
-ohsFormatVersion = 1
+ohsFormatVersion = 2
 
 -- | Verification status of one binding inside an @.ohs@ module.
 data OhsStatus
@@ -111,13 +137,24 @@ data OhsBinding = OhsBinding
     }
     deriving (Eq, Show)
 
+{- | One import of an @.ohs@ module: the upstream module name and the
+fingerprint of the upstream artifact. See Note [Pinned .ohs imports].
+-}
+data OhsImport = OhsImport
+    { oiModule :: !String
+    , oiFingerprint :: !Fingerprint
+    }
+    deriving (Eq, Show, Generic)
+
+instance Data.Binary.Binary OhsImport
+
 -- | One serialized module artifact (@.ohs@).
 data OhsModule = OhsModule
     { ohsVersion :: !Word32
     , ohsModuleName :: !String
     , ohsOptLevel :: !Word8
     , ohsSafeMode :: !String
-    , ohsImports :: ![String]
+    , ohsImports :: ![OhsImport]
     , ohsSig :: !Sig
     , ohsBindings :: ![OhsBinding]
     , ohsKernelChecked :: !Bool
@@ -130,7 +167,7 @@ data OhsStats = OhsStats
     , stModuleName :: !String
     , stOptLevel :: !Word8
     , stSafeMode :: !String
-    , stImports :: ![String]
+    , stImports :: ![OhsImport]
     , stKernelChecked :: !Bool
     , stNodeCount :: !Int
     , stDeclCount :: !Int
@@ -1244,7 +1281,7 @@ data RawOhs = RawOhs
     , rawModuleName :: !String
     , rawOptLevel :: !Word8
     , rawSafeMode :: !String
-    , rawImports :: ![String]
+    , rawImports :: ![OhsImport]
     , rawKernelChecked :: !Bool
     , rawNodes :: ![FlatNode]
     , rawDecls :: ![FDecl]
@@ -1321,6 +1358,20 @@ encodeOhs m =
                 , rawBindings = fBinds
                 }
      in runPut (putRawOhs raw)
+
+-- | The fingerprint of a module artifact. See Note [Pinned .ohs imports].
+ohsFingerprint :: OhsModule -> Fingerprint
+ohsFingerprint m =
+    let canonical =
+            m
+                { ohsOptLevel = 0
+                , ohsSafeMode = ""
+                , ohsKernelChecked = False
+                , ohsBindings = [b{ohbReason = ""} | b <- ohsBindings m]
+                }
+        bytes = LBS.toStrict (encodeOhs canonical)
+     in -- The MD5 hash of an immutable buffer is a pure function of the bytes.
+        unsafeDupablePerformIO (BS.useAsCStringLen bytes (\(p, n) -> fingerprintData (castPtr p) n))
 
 -- | Inspect header and table statistics without rebuilding all syntax trees.
 inspectOhsBytes :: LBS.ByteString -> Either String OhsStats

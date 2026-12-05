@@ -4,7 +4,7 @@
 
 {- | GHC-free multi-module @.ohs@ linking and independent verification.
 
-This module links a topological list of upstream @.ohs@ v1 artifacts together
+This module links a topological list of upstream @.ohs@ artifacts together
 with a target @.ohs@ module without any @-package ghc@ dependency:
 
 1. Merges all module signatures ('Sig') into one combined signature, building
@@ -61,6 +61,7 @@ import DHCoreHost.CheckedEnv (
  )
 import DHCoreHost.OHS (
     OhsBinding (..),
+    OhsImport (..),
     OhsModule (..),
     OhsStatus (..),
  )
@@ -77,7 +78,7 @@ import Data.Word (Word8)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Following the decoupled binary-artifact architecture of Lean4Lean (Carneiro
 2024, arXiv:2403.14064) and MetaCoq's global-environment checking (Sozeau et
-al. 2020, POPL; DOI: 10.1145/3371076), each @.ohs@ v1 file carries its own
+al. 2020, POPL; DOI: 10.1145/3371076), each @.ohs@ file carries its own
 0-indexed 'Sig' of anonymous 'Decl' values (following Pico's nominal
 signatures; Eisenberg 2016, Ch. 5). In the kernel ("DHCore.Dep.Typing"),
 datatypes, newtypes, and type families are nominal by their 'Sig' index. When
@@ -87,7 +88,7 @@ signature as in @A@. At the same time, two distinct datatypes with the same
 structural shape (for example @Bool@ and a local two-constructor enumeration)
 must never collide within the same module.
 
-We preserve both invariants without changing the @.ohs@ v1 format:
+We preserve both invariants with two rules:
 
 1. Exact import-prefix match. When module @M@ has non-empty 'ohsImports', we
    compute the linked signature @impSig@ of its declared imports in import
@@ -806,7 +807,7 @@ computePrefixMap :: LinkState -> OhsModule -> Maybe (IntMap.IntMap Int)
 computePrefixMap st m
     | null (ohsImports m) = Nothing
     | otherwise = do
-        impPlaced <- mapM (`Map.lookup` lsPlaced st) (ohsImports m)
+        impPlaced <- mapM ((`Map.lookup` lsPlaced st) . oiModule) (ohsImports m)
         Right impSt <- Just (foldM linkOneModule emptyLinkState (map pmOrig impPlaced))
         let impLen = lsNextDecl impSt
             impSig = [lsDecls impSt IntMap.! k | k <- [0 .. impLen - 1]]
@@ -931,7 +932,7 @@ linkOneModule st m = do
         Left ("duplicate module name in link set: " ++ name)
     validateOhsBindings name (ohsBindings m)
     -- Verify every declared import is already present and unique in ohsImports.
-    (expectedBase, levelMap) <- buildImportLevelMap name (lsPlaced st) (ohsImports m)
+    (expectedBase, levelMap) <- buildImportLevelMap name (lsPlaced st) (map oiModule (ohsImports m))
     let mPrefix = computePrefixMap st m
     (decls', next', declMap) <- mergeSig (lsDecls st) (lsNextDecl st) mPrefix (ohsSig m)
     let currentTotal = lsTotalSlots st
@@ -968,7 +969,7 @@ linkOneModule st m = do
                 { lmName = name
                 , lmOptLevel = ohsOptLevel m
                 , lmSafeMode = ohsSafeMode m
-                , lmImports = ohsImports m
+                , lmImports = map oiModule (ohsImports m)
                 , lmDeclMap = declMap
                 , lmBaseLevel = currentTotal
                 , lmSlotWidth = modWidth

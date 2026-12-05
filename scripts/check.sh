@@ -810,7 +810,7 @@ grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$ohs_trans" &&
 }
 echo "PASS decoupled .ohs export, GHC-free check, tamper rejection, and transparent CheckedEnv"
 
-echo "=== multi-module .ohs linking (reusing .ohs v1 directly) ==="
+echo "=== multi-module .ohs linking ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
   -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" -main-is TestOhsLink "$ROOT/importer/TestOhsLink.hs" -o "$build_dir/test-ohs-link"
