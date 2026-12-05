@@ -2,7 +2,7 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` was pushed at `e805e07`. Later commits on `main` are
+`origin/main` was pushed at `90355a0`. Later commits on `main` are
 local until the next push. Each integration
 on `main` passed the full gate. The two PLAN-only commits did not need
 one.
@@ -12,7 +12,7 @@ Work on the local branches, in their planned order:
 - **Slice 9b.** Step 1 of 9b-1 is on `main` (`13b41a5`, `2988f42`).
   Every constructor telescope takes an environment of Pico arguments
   (`Arg = ArgTy Ty | ArgCo Co`). Totality: 5,164/5,164, 0/0/0. Self-host:
-  2,071 checked, 0 failed. A gate of the combined tree is queued.
+  2,071 checked, 0 failed. The gate of the combined tree passed.
   - Accepted deviation: `substParamsInstD` has the premise that its
     entry is a type entry (`argCo (argAt ts d) :~: unitCo`). Each use
     satisfies it by `Refl`. The premises of the step 4 push use the
