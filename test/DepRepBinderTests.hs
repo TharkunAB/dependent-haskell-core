@@ -56,6 +56,8 @@ repBinderTests = do
             , ("representational projection of nominal binder", not (ok (ECastR v (RCoRCoArrL (RCoRefl (TCoArr bit bit bit))))))
             , ("representational instantiation of representational binder", ok (ECastR v (RCoRCoInst (RCoRefl (TCoArrR age bit bit)) n)))
             , ("representational instantiation of nominal binder", not (ok (ECastR v (RCoRCoInst (RCoRefl (TCoArr age bit bit)) n))))
+            , ("nominal instantiation of nominal binder", ok (ECastR v (RCoCoInst (RCoRefl (TCoArr bit bit bit)) (CoRefl bit))))
+            , ("nominal instantiation of representational binder", not (ok (ECastR v (RCoCoInst (RCoRefl (TCoArrR bit bit bit)) (CoRefl bit)))))
             , ("representational application of nominal abstraction", not (ok (ECoAppR (ECoLam bit bit v) (RCoRefl bit))))
             , ("nominal application of representational abstraction", not (ok (ECoApp (ECoLamR bit bit v) (CoRefl bit))))
             , ("lifted nominal evidence for representational abstraction", ok (ECoAppR (ECoLamR bit bit v) (RCoSub (CoRefl bit))))
