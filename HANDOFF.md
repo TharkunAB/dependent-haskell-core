@@ -2,8 +2,8 @@
 
 ## In flight (update this section at each integration)
 
-`main` is at `ba16803`. It is local only. `origin/main` is at `64143ea`, so
-the 26 commits from `d6c5278` to `ba16803` need a push. Each integration
+`main` is at the commit that last changed this section. It is local only. `origin/main` is at `64143ea`, so
+the commits from `d6c5278` on need a push. Each integration
 on `main` passed the full gate. The two PLAN-only commits did not need
 one.
 
@@ -32,9 +32,8 @@ Work on the local branches, in their planned order:
   - the cascade fix.
   - On the branch: increment 4 (a stale `--dep` artifact stops the
     export) and increment 5 (`--dep` for `dhcore-import-dep`). One gate
-    for both is queued. An earlier gate of increment 4 failed two kernel
-    tests at `-O0`, but the branch changes no kernel file. The cause is
-    not yet known.
+    for both is queued. An earlier gate failed because its directory was
+    removed while it ran. There was no fault in the code.
   - Next: the fix for withheld bodies (11g, X7).
   - Approved and not started:
     - increment 6, with layout L1. The group row and each member row
@@ -46,13 +45,14 @@ Work on the local branches, in their planned order:
     - form A (declarations over slots), after increment 6. A declaration
       gets a parameter for each slot that it mentions, as 3c does for
       groups. Until then, the declaration pins stay.
-- **Slices 11a and 11b** (branch `team/align`, `5fbb3ad` and `a83a8d9`).
-  - 11a: the `SelMatch` crash is fixed, and the other selector forms fail
-    closed with a reason.
-  - 11b: NOTES now agrees with the code.
-  - Before integration: a correction to the NOTES section on `CoHas`
-    (the importer is not a trusted consumer), then a full gate on the
-    rebased branch.
+- **Slice 11 importer work** (branch `team/align`).
+  - 11a and 11b are on `main`:
+    - 11a: the `SelMatch` crash is fixed, and the other selector forms
+      fail closed with a reason;
+    - 11b: NOTES agrees with the code.
+  - One NOTES correction is still to come. The section on `CoHas` names
+    the importer as a consumer that checks kinds, but the importer is not
+    trusted.
   - Next: 11h part 1:
     - `-Werror=incomplete-patterns` for the importer;
     - reject `Float#` and `Double#` literal alternatives;
