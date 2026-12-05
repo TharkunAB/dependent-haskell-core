@@ -6477,7 +6477,7 @@ importWithBounds bounds families ext binds = do
 -- | Split the source groups and initialize the same declaration tables for both consumers.
 prepareImport :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> (St, [Core.CoreBind])
 prepareImport bounds families ext binds =
-    (St Map.empty Map.empty 0 (externalGroups ext) Map.empty Map.empty Map.empty Set.empty Map.empty Set.empty Map.empty Nothing families ext localDefs localSourceTcs [] bounds (pinnedSourceDefs localDefs localSourceTcs splitBinds), splitBinds)
+    (St Map.empty Map.empty 0 (externalGroups ext) Map.empty Map.empty Map.empty Set.empty Map.empty Set.empty Map.empty Nothing families ext localDefs localSourceTcs [] bounds (pinnedSourceDefs families localDefs localSourceTcs splitBinds), splitBinds)
   where
     splitBinds = concatMap splitTop binds
     localDefs =
@@ -6499,14 +6499,15 @@ prepareImport bounds families ext binds =
     splitTop (Core.Rec pairs) = splitRecBinds pairs
     splitTop b = [b]
 
-{- | The names of the members of the mutually recursive groups of a module,
-and of each local source-table function in the reference component of such a
-member. The component links the references of these definitions (in types,
+{- | The names of the members of the mutually recursive groups of a module, of
+each local source-table function that a declaration of the signature
+mentions, and of each local source-table function in the reference component
+of these. The component links the references of these definitions (in types,
 bodies and coercions) in both directions. The functions in this set stay
 'BDef' rows. See Note [Transparent source-table rows].
 -}
-pinnedSourceDefs :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Map.Map Name Id -> [Core.CoreBind] -> Set.Set Name
-pinnedSourceDefs localDefs localSourceTcs binds = reach Set.empty (Set.toList groupNames)
+pinnedSourceDefs :: Fam.FamilyEnv -> Map.Map Name (Id, Core.CoreExpr, Bool) -> Map.Map Name Id -> [Core.CoreBind] -> Set.Set Name
+pinnedSourceDefs families localDefs localSourceTcs binds = reach Set.empty (Set.toList groupNames ++ declRoots)
   where
     groupPairs = [(v, rhs) | Core.Rec pairs@(_ : _ : _) <- binds, (v, rhs) <- pairs]
     groupNames = Set.fromList (map (idName . fst) groupPairs)
@@ -6530,6 +6531,25 @@ pinnedSourceDefs localDefs localSourceTcs binds = reach Set.empty (Set.toList gr
     reach seen (nm : rest)
         | nm `Set.member` seen = reach seen rest
         | otherwise = reach (Set.insert nm seen) (Map.findWithDefault [] nm links ++ rest)
+    -- The declarations that the module can use, and the types that they
+    -- contain: constructor types, and the equations of type families.
+    declRoots =
+        [ idName f
+        | tc <- Map.elems (declTcs Map.empty (concat [nonDetEltsUniqSet (tyConsOfType (idType v)) ++ exprTyCons rhs ++ exprCoTyCons True rhs | (v, rhs) <- Core.flattenBinds binds]))
+        , t <- declTypes tc
+        , tc' <- nonDetEltsUniqSet (tyConsOfType t)
+        , Just f <- [Map.lookup (tyConName tc') nodeTcs]
+        ]
+    declTcs seen [] = seen
+    declTcs seen (tc : rest)
+        | tyConName tc `Map.member` seen = declTcs seen rest
+        | otherwise = declTcs (Map.insert (tyConName tc) tc seen) (concatMap (nonDetEltsUniqSet . tyConsOfType) (declTypes tc) ++ rest)
+    declTypes tc
+        | isTypeFamilyTyCon tc = case Fam.lookupFamily families tc of
+            Right decl -> concat [coAxBranchRHS br : coAxBranchLHS br | (_, br) <- Fam.familyBranches decl]
+            Left _ -> []
+        | isAlgTyCon tc = map (idType . dataConWorkId) (tyConDataCons tc)
+        | otherwise = []
 
 {- Note [Certifying an exposed existential selector]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -7004,7 +7024,10 @@ value slot again. A 'CoStep' holds both ends of a step, so the coercion of
 each reduction contains the body.
 
 Pinned functions. The translator must not use a function as a slot in one
-place and as a copy in another. Two parts of the translator need copies:
+place and as a copy in another. Three parts of the translator need copies:
+  * A declaration of the signature (a datatype, a newtype or a type family)
+    is closed ('trDeclMasked'). The translator copies each source-table
+    function that its constructor types or its equations mention.
   * A mutually recursive group becomes a declaration of the signature, so
     the types of its members must be closed ('importGroup'). The translator
     copies each source-table function that the group uses.
@@ -7013,8 +7036,8 @@ place and as a copy in another. Two parts of the translator need copies:
     'EFix' body.
 Thus 'pinnedSourceDefs' keeps a local source-table function as a 'BDef' (a
 verified row, copied at each use) when its reference component has a member
-of a mutually recursive group. The component links the references in both
-directions. The rule is static, because 'push' binds the dependencies of a
+of a mutually recursive group, or a function that a declaration mentions.
+The component links the references in both directions. The rule is static, because 'push' binds the dependencies of a
 function before the function. The plan makes the groups transparent and then
 removes the pins (PLAN.md, "Cross-module .ohs imports", increment 6).
 
