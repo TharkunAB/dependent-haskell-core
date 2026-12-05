@@ -20,6 +20,7 @@ Exercises:
 module TestOhsLink (main) where
 
 import Control.Monad (foldM, unless, when)
+import DHCore.Dep.Erase (eraseE)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
@@ -505,6 +506,18 @@ testExportedPair upPath downPath = do
     -- row (Note [Transparent source-table rows] in "DHCore.DepImport").
     let plusRows = [ohbStatus b | b <- ohsBindings up, ohbName b == "plus"]
     expect (plusRows == [OhsTransparent]) ("expected plus as one transparent row in DepLinkUp.ohs, got " ++ show plusRows)
+    -- The downstream refers to the slots of plus. A type has no copy of its
+    -- body, and a term has a copy only in a coercion: the coercion of a
+    -- reduction step names the body of the equation.
+    let plusCopies = case [ohbBody b | b <- ohsBindings up, ohbName b == "plus"] of
+            [Just plusBody] ->
+                [ ohbName b
+                | b <- ohsBindings down
+                , show plusBody `isInfixOf` show (ohbType b)
+                    || maybe False (\e -> show (eraseE plusBody) `isInfixOf` show (eraseE e)) (ohbBody b)
+                ]
+            _ -> []
+    expect (null plusCopies) ("expected no copy of the body of plus in DepLinkDown.ohs, got copies in " ++ show plusCopies)
     -- Missing --dep must be rejected.
     expectLeft (linkOhsModules [] down) "checking DepLinkDown.ohs without --dep must fail"
     -- Link and verify both modules from scratch!
