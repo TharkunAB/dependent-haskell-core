@@ -586,7 +586,8 @@ for lvl in $(ex_opts 0 2); do
   done
 done
 # All native probes share one GHC API build and link.
-"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint -package ghc \
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
+  -package ghc -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
 "$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs" "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$ROOT/importer/examples/LocalGroups.hs" "$build_dir/scoped-selector-import" "$ROOT/importer/examples/IndexSelector.hs"
 

@@ -18,6 +18,15 @@ Note [Pinned .ohs imports].
 module DHCoreHost.OHS (
     ohsMagic,
     ohsFormatVersion,
+    ModuleName,
+    OccName,
+    NamedKindKey,
+    DeclKey (..),
+    GlobalKey (..),
+    OhsSlotRef (..),
+    declKeyModule,
+    globalKeyModule,
+    encodeNamedKind,
     OhsStatus (..),
     OhsBinding (..),
     OhsImport (..),
@@ -49,6 +58,7 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     Ty (..),
  )
+import DHCoreHost.Traverse (kindRefs, remapKind)
 import Data.Array (Array, listArray, (!))
 import Data.Binary (Binary (..), Get, Put, getWord8, putWord8)
 import Data.Binary.Get (getByteString, getWord32be, runGetOrFail)
@@ -56,6 +66,7 @@ import Data.Binary.Put (putByteString, putWord32be, runPut)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
 import qualified Data.IntMap.Strict as IntMap
+import qualified Data.IntSet as IntSet
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Word (Word32, Word8)
@@ -114,6 +125,57 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 -- | Current binary format version.
 ohsFormatVersion :: Word32
 ohsFormatVersion = 3
+
+-- | GHC-free module name used in canonical declaration and global keys.
+type ModuleName = String
+
+-- | GHC-free occurrence name used in canonical declaration and global keys.
+type OccName = String
+
+{- | Canonical binary serialization of a closed 'Kind' with declaration
+references replaced by 'DeclKey' values (never local signature indices).
+-}
+type NamedKindKey = BS.ByteString
+
+-- | Canonical name identifying a signature declaration across modules.
+data DeclKey
+    = DKTyCon !ModuleName !OccName ![Maybe NamedKindKey]
+    | DKGroup !ModuleName ![OccName]
+    | DKSynth !ModuleName !String
+    | DKProxy
+    deriving (Eq, Ord, Show, Generic)
+
+instance Data.Binary.Binary DeclKey
+
+-- | Canonical name identifying a top-level binding or recursive group across modules.
+data GlobalKey
+    = GKBinding !ModuleName !OccName
+    | GKGroup !ModuleName ![OccName]
+    deriving (Eq, Ord, Show, Generic)
+
+instance Data.Binary.Binary GlobalKey
+
+-- | Which telescope slot of an upstream global binding a consumer references.
+data OhsSlotRef
+    = -- | The value slot ('ETerm' or 'ERet').
+      SlotVal
+    | -- | The unfolding equation slot ('ECoer') of an 'OhsTransparent' binding.
+      SlotEq
+    deriving (Eq, Ord, Show, Generic)
+
+instance Data.Binary.Binary OhsSlotRef
+
+-- | Return the owning module of a 'DeclKey', if any ('DKProxy' is shared).
+declKeyModule :: DeclKey -> Maybe ModuleName
+declKeyModule (DKTyCon m _ _) = Just m
+declKeyModule (DKGroup m _) = Just m
+declKeyModule (DKSynth m _) = Just m
+declKeyModule DKProxy = Nothing
+
+-- | Return the owning module of a 'GlobalKey'.
+globalKeyModule :: GlobalKey -> ModuleName
+globalKeyModule (GKBinding m _) = m
+globalKeyModule (GKGroup m _) = m
 
 -- | Verification status of one binding inside an @.ohs@ module.
 data OhsStatus
@@ -1345,6 +1407,30 @@ getRawOhs = do
                             , rawDecls = decls
                             , rawBindings = bindings
                             }
+
+-- | Serialize a closed 'Kind' canonically with 'DeclKey' names instead of local indices.
+encodeNamedKind :: IntMap.IntMap DeclKey -> Kind -> Either String NamedKindKey
+encodeNamedKind declKeys k = do
+    let refIdxs = IntSet.toList (kindRefs k)
+    keyPairs <-
+        mapM
+            ( \i -> case IntMap.lookup i declKeys of
+                Just dk -> Right (dk, i)
+                Nothing -> Left ("encodeNamedKind: missing declaration key for index " ++ show i)
+            )
+            refIdxs
+    let sortedKeys = Map.keys (Map.fromList keyPairs)
+        keyToPos = Map.fromList (zip sortedKeys [0 :: Int ..])
+        idxToPos = IntMap.fromList [(i, keyToPos Map.! dk) | (dk, i) <- keyPairs]
+    canonK <- remapKind idxToPos k
+    let (rootId, st) = runIM (internKind canonK) emptyIntern
+        nodes = reverse (isRev st)
+        payload = runPut $ do
+            put sortedKeys
+            putWord32be (fromIntegral (length nodes))
+            mapM_ put nodes
+            putWord32be rootId
+    Right (LBS.toStrict payload)
 
 -- | Serialize a module into a hash-consed binary @.ohs@ byte string.
 encodeOhs :: OhsModule -> LBS.ByteString

@@ -14,12 +14,15 @@ module DHCore.DepImport (
     emptyUpstreamEnv,
     Imported (..),
     Binding (..),
+    CheckImportResult (..),
     importBinds,
     importBindsWithExt,
     importBindsFor,
     importBindsForFamilies,
     importBindsForCheck,
+    importBindsForCheckNamed,
     importBindsForCheckWithUpstream,
+    importBindsForCheckWithUpstreamNamed,
 ) where
 
 import Control.Applicative ((<|>))
@@ -42,9 +45,11 @@ import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHe
 import qualified DHCore.Dep.Typing as D
 import qualified DHCore.DepImport.Family as Fam
 import DHCore.DepStep (stepExpr)
+import DHCoreHost.OHS (DeclKey (..), GlobalKey (..), ModuleName, encodeNamedKind)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.Graph (SCC (..), stronglyConnComp)
-import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, mapAccumL, nub, partition, stripPrefix)
+import qualified Data.IntMap.Strict as IntMap
+import Data.List (elemIndex, find, findIndex, genericLength, intercalate, isPrefixOf, mapAccumL, nub, partition, sort, stripPrefix)
 import qualified Data.Map.Lazy as LazyMap
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
@@ -230,11 +235,14 @@ data UpstreamEnv = UpstreamEnv
 emptyUpstreamEnv :: UpstreamEnv
 emptyUpstreamEnv = UpstreamEnv [] []
 
--- | The state of the importer, as in "DHCore.Import", keyed by type constructor and kind-instantiation mask.
+-- | The state of the importer, as in "DHCore.Import", keyed by canonical 'DeclKey'.
 data St = St
-    { stIndex :: Map.Map (Name, [Maybe String]) Int
+    { stModuleName :: !ModuleName
+    , stIndex :: Map.Map DeclKey Int
+    , stDeclKeys :: IntMap.IntMap DeclKey
     , stDecls :: Map.Map Int Decl
     , stNext :: Int
+    , stCurrentOwner :: !String
     , stExternalGroups :: Map.Map Module (Map.Map Name [(Id, Core.CoreExpr)])
     , stExternalMembers :: Map.Map Name Expr
     , stSharedDefs :: Map.Map Name SharedDef
@@ -391,11 +399,55 @@ data SharedEqRecipe
 -- | Ranges of machine literals on the target.
 data LiteralBounds = LiteralBounds {minSigned :: Integer, maxSigned :: Integer, maxUnsigned :: Integer}
 
--- | Add a synthetic declaration (for example a mutually recursive group tuple).
-newDecl :: Decl -> M Int
-newDecl decl = M $ \s ->
-    let i = stNext s
-     in Right (i, s{stDecls = Map.insert i decl (stDecls s), stNext = i + 1})
+-- | Extract a module name from a GHC 'Name', falling back to the current module.
+nameModOf :: ModuleName -> Name -> ModuleName
+nameModOf fallback nm = case nameModule_maybe nm of
+    Just m -> moduleNameString (moduleName m)
+    Nothing -> fallback
+
+-- | Allocate a declaration under a canonical 'DeclKey', disambiguating only on collision.
+allocDeclWithKey :: DeclKey -> Decl -> M Int
+allocDeclWithKey key0 decl = M $ \s ->
+    let key = pickUnique s key0
+        i = stNext s
+     in Right
+            ( i
+            , s
+                { stIndex = Map.insert key i (stIndex s)
+                , stDeclKeys = IntMap.insert i key (stDeclKeys s)
+                , stDecls = Map.insert i decl (stDecls s)
+                , stNext = i + 1
+                }
+            )
+  where
+    pickUnique s k
+        | not (Map.member k (stIndex s)) = k
+        | otherwise =
+            let base = case k of
+                    DKSynth _ tag -> tag
+                    DKGroup m occs -> "group:" ++ m ++ ":" ++ intercalate "+" occs
+                    DKTyCon m occ _ -> "tycon:" ++ m ++ ":" ++ occ
+                    DKProxy -> "proxy"
+             in head
+                    [ cand
+                    | n <- [1 :: Int ..]
+                    , let cand = DKSynth (stModuleName s) (base ++ "#" ++ show n)
+                    , not (Map.member cand (stIndex s))
+                    ]
+
+-- | Allocate a synthetic declaration scoped to the current module.
+allocSynthDecl :: String -> Decl -> M Int
+allocSynthDecl tag decl = do
+    curMod <- M (\s -> Right (stModuleName s, s))
+    allocDeclWithKey (DKSynth curMod tag) decl
+
+-- | Reuse an existing declaration if its key and body match, otherwise allocate.
+reuseOrAllocDecl :: DeclKey -> Decl -> M Int
+reuseOrAllocDecl key decl = do
+    existing <- M (\s -> Right (Map.lookup key (stIndex s) >>= \i -> (,) i <$> Map.lookup i (stDecls s), s))
+    case existing of
+        Just (i, d) | d == decl -> pure i
+        _ -> allocDeclWithKey key decl
 
 -- | Guard against cyclic external unfolding expansion.
 withSeen :: Name -> M a -> M a
@@ -1222,7 +1274,10 @@ buildSharedExtGroup root pairs = case map fst pairs of
             sgParamTys <- mapM (trTy [] . idType) ids
             unless (all isClosedTy sgParamTys) $
                 failM "open type in an imported recursive group"
-            d <- newDecl (MkDecl [] [MkCon (map SField sgParamTys)])
+            curMod <- M (\s -> Right (stModuleName s, s))
+            let extMod = nameModOf curMod (idName firstId)
+                grpKey = DKGroup extMod (sort (map getOccString ids))
+            d <- reuseOrAllocDecl grpKey (MkDecl [] [MkCon (map SField sgParamTys)])
             let depEnv = reverse (map sharedBndClosed bodyDeps)
                 depTys = map sdTy bodyDeps
                 groupTy = TCon (nat d)
@@ -1414,7 +1469,10 @@ buildExtProofGroup key ids pairs = do
     sgParamTys <- mapM (trTy typeEnv . idType) ids
     unless (all (isScopedTy p) sgParamTys) $
         failM "open parameterized type in an imported proof group"
-    d <- newDecl (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (map SField sgParamTys)])
+    curMod <- M (\s -> Right (stModuleName s, s))
+    let extMod = nameModOf curMod key
+        tag = "ext-proof:" ++ extMod ++ ":" ++ intercalate "+" (sort (map getOccString ids))
+    d <- allocSynthDecl tag (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (map SField sgParamTys)])
     wrapped <- withSharedGroupWrapper [] d typeDeps sgParamTys ids pairs
     unless (isJust (I.elaborateE Zero Zero wrapped)) $
         failM "non-closed imported proof group"
@@ -1909,7 +1967,7 @@ ensureProxyDecl = do
     case stProxyDecl st of
         Just d -> pure d
         Nothing -> do
-            d <- newDecl (MkDecl [KType, KTy (TVar Zero)] [])
+            d <- reuseOrAllocDecl DKProxy (MkDecl [KType, KTy (TVar Zero)] [])
             M (\s -> Right (d, s{stProxyDecl = Just d}))
 
 -- | Peel leading type and lifted term lambdas from a shared unfolding alongside its kernel type.
@@ -2485,7 +2543,10 @@ inlineExternalGroup root pairs = do
     unless (all (isLiftedTypeKind . typeKind . idType) ids) $ failM "unlifted field in an imported recursive group"
     tys <- mapM (trTy [] . idType) ids
     unless (all (\t -> isJust (I.elaborateTy Zero Zero t)) tys) $ failM "open type in an imported recursive group"
-    d <- newDecl (MkDecl [] [MkCon (map SField tys)])
+    curMod <- M (\s -> Right (stModuleName s, s))
+    let extMod = nameModOf curMod (idName root)
+        occKey = intercalate "+" (sort (map getOccString ids))
+    d <- allocSynthDecl ("ext-tuple:" ++ extMod ++ ":" ++ occKey) (MkDecl [] [MkCon (map SField tys)])
     let members = zip ids tys
     rhss <- case nameModule_maybe (idName root) of
         Nothing -> mapM (trExpr [BGroup d members] . snd) pairs
@@ -2493,7 +2554,7 @@ inlineExternalGroup root pairs = do
     let record = TCon (nat d)
         methods = map (TArr unmatchableTy record) tys
         tags = map (const TagTm) tys
-    m <- newDecl (MkDecl [] [MkCon (map SField methods)])
+    m <- allocSynthDecl ("ext-methods:" ++ extMod ++ ":" ++ occKey) (MkDecl [] [MkCon (map SField methods)])
     let methodTable = ECon (nat m) 0 [] tags [] [] (map (ELam record) rhss)
         applyMethod j = EApp (projectGroup (EVar Zero) methods j) (EVar (Succ Zero))
         fields = ECon (nat d) 0 [] tags [] [] (map applyMethod [0 .. length tys - 1])
@@ -2641,15 +2702,30 @@ tyConIndexMasked tc _ | tc == matchabilityTyCon = failM "generic datatype operat
 tyConIndexMasked tc mask = do
     unless (length mask == length (tyConTyVars tc)) $
         failM ("type argument count mismatch for " ++ pp tc)
-    mkey <- mapM (traverse (fmap show . trKind [])) mask
-    let key = (tyConName tc, mkey)
+    mkey <-
+        mapM
+            ( traverse $ \rk -> do
+                k <- trKind [] rk
+                dks <- M (\s -> Right (stDeclKeys s, s))
+                either failM pure (encodeNamedKind dks k)
+            )
+            mask
+    curMod <- M (\s -> Right (stModuleName s, s))
+    let key = DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) mkey
     known <- M (\s -> Right (Map.lookup key (stIndex s), s))
     case known of
         Just i -> pure i
         Nothing -> do
             i <- M $ \s ->
                 let i = stNext s
-                 in Right (i, s{stIndex = Map.insert key i (stIndex s), stNext = i + 1})
+                 in Right
+                        ( i
+                        , s
+                            { stIndex = Map.insert key i (stIndex s)
+                            , stDeclKeys = IntMap.insert i key (stDeclKeys s)
+                            , stNext = i + 1
+                            }
+                        )
             decl <- trDeclMasked tc mask
             M (\s -> Right ((), s{stDecls = Map.insert i decl (stDecls s)}))
             pure i
@@ -6042,6 +6118,13 @@ data Imported = Imported
     , importedBindings :: [Binding]
     }
 
+-- | Completed signature, canonical declaration keys, and on-demand named bindings.
+data CheckImportResult = CheckImportResult
+    { cirSig :: !Sig
+    , cirDeclKeys :: !(IntMap.IntMap DeclKey)
+    , cirBindings :: ![Either String (GlobalKey, Binding)]
+    }
+
 -- | Collect all type constructors occurring in a Core expression's types and coercions.
 exprTyCons :: Core.CoreExpr -> [TyCon]
 exprTyCons = go
@@ -6147,7 +6230,9 @@ trLetRec env (Core.Rec pairs : rest) body = do
     tys <- mapM (trLiftedTy env . idType) vs
     unless (all (\t -> isJust (I.elaborateTy Zero Zero t)) tys) $
         failM "mutually recursive let with open type"
-    d <- newDecl (MkDecl [] [MkCon (map SField tys)])
+    owner <- M (\s -> Right (stCurrentOwner s, s))
+    let tag = "letrec:" ++ owner ++ ":" ++ intercalate "+" (sort (map getOccString vs))
+    d <- allocSynthDecl tag (MkDecl [] [MkCon (map SField tys)])
     let groupTy = TCon (nat d)
         members = zip vs tys
         tags = map (const TagTm) tys
@@ -6181,8 +6266,20 @@ can release each expression after checking it and its mutation.
 -}
 importBindsForCheck :: Platform -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String (Sig, [Either String Binding])
 importBindsForCheck platform families ext binds = do
-    let (initial, groups) = prepareImport (targetBounds platform) families ext binds
-        M discover = collectForCheck [] [] groups
+    res <- importBindsForCheckNamed Nothing platform families ext binds
+    Right (cirSig res, map (fmap snd) (cirBindings res))
+
+-- | Like 'importBindsForCheck', returning canonical 'DeclKey's and 'GlobalKey's.
+importBindsForCheckNamed ::
+    Maybe ModuleName ->
+    Platform ->
+    Fam.FamilyEnv ->
+    ExtEnv ->
+    [Core.CoreBind] ->
+    Either String CheckImportResult
+importBindsForCheckNamed mMod platform families ext binds = do
+    let (initial, groups) = prepareImport mMod (targetBounds platform) families ext binds
+        M discover = collectForCheck 0 [] [] groups
     fst <$> discover initial
 
 {- | Like 'importBindsForCheck', but seeds the declaration signature and initial
@@ -6198,25 +6295,48 @@ importBindsForCheckWithUpstream ::
     UpstreamEnv ->
     [Core.CoreBind] ->
     Either String (Sig, [Either String Binding])
-importBindsForCheckWithUpstream platform families ext up binds
-    | null (ueSig up) && null (ueBindings up) = importBindsForCheck platform families ext binds
+importBindsForCheckWithUpstream platform families ext up binds = do
+    res <- importBindsForCheckWithUpstreamNamed Nothing platform families ext up binds
+    Right (cirSig res, map (fmap snd) (cirBindings res))
+
+-- | Like 'importBindsForCheckWithUpstream', returning canonical 'DeclKey's and 'GlobalKey's.
+importBindsForCheckWithUpstreamNamed ::
+    Maybe ModuleName ->
+    Platform ->
+    Fam.FamilyEnv ->
+    ExtEnv ->
+    UpstreamEnv ->
+    [Core.CoreBind] ->
+    Either String CheckImportResult
+importBindsForCheckWithUpstreamNamed mMod platform families ext up binds
+    | null (ueSig up) && null (ueBindings up) = importBindsForCheckNamed mMod platform families ext binds
     | otherwise = do
-        let (initial0, groups) = prepareImport (targetBounds platform) families ext binds
+        let (initial0, groups) = prepareImport mMod (targetBounds platform) families ext binds
             upSig = ueSig up
+            upLen = length upSig
             initial =
                 initial0
                     { stDecls = Map.fromList (zip [0 ..] upSig)
-                    , stNext = length upSig
+                    , stNext = upLen
                     }
             M discover = do
                 env0 <- initUpstreamEnv ext up binds
-                collectForCheck [] env0 groups
+                collectForCheck upLen [] env0 groups
         fst <$> discover initial
 
-collectForCheck :: [ReplayGroup] -> [Bnd] -> [Core.CoreBind] -> M (Sig, [Either String Binding])
-collectForCheck plans _ [] = do
+collectForCheck :: Int -> [ReplayGroup] -> [Bnd] -> [Core.CoreBind] -> M CheckImportResult
+collectForCheck upLen plans _ [] = do
     sig <- currentSig
-    pure (sig, concatMap replay (reverse plans))
+    dks <- M (\s -> Right (stDeclKeys s, s))
+    let missing = [i | i <- [upLen .. length sig - 1], not (IntMap.member i dks)]
+    unless (null missing) $
+        failM ("importer bug: missing DeclKey for declarations " ++ show missing)
+    pure
+        CheckImportResult
+            { cirSig = sig
+            , cirDeclKeys = dks
+            , cirBindings = concatMap replay (reverse plans)
+            }
   where
     replay (RejectedRows rows) = map Right rows
     replay (ReimportGroup before env group) =
@@ -6224,13 +6344,13 @@ collectForCheck plans _ [] = do
          in case step before of
                 Left err -> [Left err]
                 Right ((rows, _), _) -> map Right rows
-collectForCheck plans env (group : rest) = do
+collectForCheck upLen plans env (group : rest) = do
     before <- M (\st -> Right (st, st))
     (rows, next) <- importGroup env group
     let plan
-            | all outside rows = RejectedRows rows
+            | all (outside . snd) rows = RejectedRows rows
             | otherwise = ReimportGroup before env group
-    plan `seq` collectForCheck (plan : plans) next rest
+    plan `seq` collectForCheck upLen (plan : plans) next rest
   where
     outside (Binding _ _ (Left _) _) = True
     outside _ = False
@@ -6350,16 +6470,34 @@ seedTyFromUpstream upSig upSigLen = seedTy
         | d < 0 || d >= upSigLen = pure ()
         | length mask /= length (tyConTyVars tc) = pure ()
         | otherwise = do
-            mkeyRes <- peekM (mapM (traverse (fmap show . trKind [])) mask)
+            mkeyRes <-
+                peekM $
+                    mapM
+                        ( traverse $ \rk -> do
+                            k <- trKind [] rk
+                            dks <- M (\s -> Right (stDeclKeys s, s))
+                            either failM pure (encodeNamedKind dks k)
+                        )
+                        mask
             case mkeyRes of
                 Left _ -> pure ()
                 Right mkey -> do
-                    let key = (tyConName tc, mkey)
+                    curMod <- M (\s -> Right (stModuleName s, s))
+                    let key = DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) mkey
                     existing <- M (\s -> Right (Map.lookup key (stIndex s), s))
                     case existing of
                         Just _ -> pure ()
                         Nothing -> do
-                            M (\s -> Right ((), s{stIndex = Map.insert key d (stIndex s)}))
+                            M
+                                ( \s ->
+                                    Right
+                                        ( ()
+                                        , s
+                                            { stIndex = Map.insert key d (stIndex s)
+                                            , stDeclKeys = IntMap.insert d key (stDeclKeys s)
+                                            }
+                                        )
+                                )
                             seedDecl tc mask d
 
     seedKind g k
@@ -6512,7 +6650,7 @@ seedTyFromUpstream upSig upSigLen = seedTy
         go _ _ _ _ = pure ()
 
 -- | Keep established skips. Regenerate accepted expressions in their original scope.
-data ReplayGroup = RejectedRows [Binding] | ReimportGroup St [Bnd] Core.CoreBind
+data ReplayGroup = RejectedRows [(GlobalKey, Binding)] | ReimportGroup St [Bnd] Core.CoreBind
 
 -- | Target widths for Core literals.
 targetBounds :: Platform -> LiteralBounds
@@ -6521,11 +6659,11 @@ targetBounds platform = LiteralBounds (platformMinInt platform) (platformMaxInt 
 -- | Use the target ranges for raw Int# and Word# literals.
 importWithBounds :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> Either String Imported
 importWithBounds bounds families ext binds = do
-    let (initial, groups) = prepareImport bounds families ext binds
+    let (initial, groups) = prepareImport Nothing bounds families ext binds
         M run = do
             bs <- go [] groups
             sig <- currentSig
-            pure (Imported sig bs)
+            pure (Imported sig (map snd bs))
     fst <$> run initial
   where
     go _ [] = pure []
@@ -6534,10 +6672,44 @@ importWithBounds bounds families ext binds = do
         (here ++) <$> go next rest
 
 -- | Split the source groups and initialize the same declaration tables for both consumers.
-prepareImport :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> (St, [Core.CoreBind])
-prepareImport bounds families ext binds =
-    (St Map.empty Map.empty 0 (externalGroups ext) Map.empty Map.empty Map.empty Set.empty Map.empty Set.empty Map.empty Nothing families ext localDefs localSourceTcs [] bounds (pinnedSourceDefs families localDefs localSourceTcs splitBinds), splitBinds)
+prepareImport :: Maybe ModuleName -> LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> (St, [Core.CoreBind])
+prepareImport mMod bounds families ext binds =
+    ( St
+        modName
+        Map.empty
+        IntMap.empty
+        Map.empty
+        0
+        ""
+        (externalGroups ext)
+        Map.empty
+        Map.empty
+        Map.empty
+        Set.empty
+        Map.empty
+        Set.empty
+        Map.empty
+        Nothing
+        families
+        ext
+        localDefs
+        localSourceTcs
+        []
+        bounds
+        (pinnedSourceDefs families localDefs localSourceTcs splitBinds)
+    , splitBinds
+    )
   where
+    modName =
+        fromMaybe
+            ( fromMaybe "" $
+                listToMaybe
+                    [ moduleNameString (moduleName m)
+                    | (v, _) <- Core.flattenBinds binds
+                    , Just m <- [nameModule_maybe (idName v)]
+                    ]
+            )
+            mMod
     splitBinds = concatMap splitTop binds
     localDefs =
         Map.fromList
@@ -6752,14 +6924,19 @@ namedSelector rhs = case Core.collectBinders (selectorAliases rhs) of
         | otherwise = pure Nothing
 
 -- | Translate one strongly connected component and extend the source environment.
-importGroup :: [Bnd] -> Core.CoreBind -> M ([Binding], [Bnd])
+importGroup :: [Bnd] -> Core.CoreBind -> M ([(GlobalKey, Binding)], [Bnd])
 importGroup env (Core.NonRec v rhs)
     | Just cls <- isClassOpId_maybe v
     , isUnaryClassTyCon (classTyCon cls) = do
+        M (\s -> Right ((), s{stCurrentOwner = getOccString v}))
+        curMod <- M (\s -> Right (stModuleName s, s))
         ty <- tryM (trTy env (idType v))
         e <- tryM (classOpApp env cls v [] [])
-        pure ([Binding (getOccString v) ty e False], pushNoDef v ty env)
+        let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
+        pure ([(gk, Binding (getOccString v) ty e False)], pushNoDef v ty env)
     | otherwise = do
+        M (\s -> Right ((), s{stCurrentOwner = getOccString v}))
+        curMod <- M (\s -> Right (stModuleName s, s))
         ty0 <- tryM (trTy env (idType v))
         named <- tryM (namedSelector rhs)
         (ty, e) <- case named of
@@ -6782,14 +6959,20 @@ importGroup env (Core.NonRec v rhs)
                                     Left err -> Left err
                         pure (ty0, res)
         transparent <- isTransparentRow v ty e
-        pure ([Binding (getOccString v) ty e transparent], push v rhs False ty e transparent env)
+        let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
+        pure ([(gk, Binding (getOccString v) ty e transparent)], push v rhs False ty e transparent env)
 importGroup env (Core.Rec [(v, rhs)])
     | Just cls <- isClassOpId_maybe v
     , isUnaryClassTyCon (classTyCon cls) = do
+        M (\s -> Right ((), s{stCurrentOwner = getOccString v}))
+        curMod <- M (\s -> Right (stModuleName s, s))
         ty <- tryM (trTy env (idType v))
         e <- tryM (classOpApp env cls v [] [])
-        pure ([Binding (getOccString v) ty e False], pushNoDef v ty env)
+        let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
+        pure ([(gk, Binding (getOccString v) ty e False)], pushNoDef v ty env)
     | otherwise = do
+        M (\s -> Right ((), s{stCurrentOwner = getOccString v}))
+        curMod <- M (\s -> Right (stModuleName s, s))
         ty0 <- tryM (trTy env (idType v))
         (ty, e) <- case ty0 of
             Left err -> pure (ty0, Left err)
@@ -6808,16 +6991,22 @@ importGroup env (Core.Rec [(v, rhs)])
                         e0 <- tryM (EFix a <$> trBinderRhs (BVar v : env) v rhs)
                         pure (ty0, e0)
         transparent <- isTransparentRow v ty e
-        pure ([Binding (getOccString v) ty e transparent], push v rhs True ty e transparent env)
+        let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
+        pure ([(gk, Binding (getOccString v) ty e transparent)], push v rhs True ty e transparent env)
 importGroup env (Core.Rec pairs) = do
     let vs = map fst pairs
+        sortedOccs = sort (map getOccString vs)
+    M (\s -> Right ((), s{stCurrentOwner = intercalate "+" sortedOccs}))
+    curMod <- M (\s -> Right (stModuleName s, s))
+    let gKey = GKGroup curMod sortedOccs
+        mKey v = GKBinding (nameModOf curMod (idName v)) (getOccString v)
     tys <- mapM (tryM . trTy env . idType) vs
     case sequence tys of
         Left err -> do
             -- Each member type is at the row of its member. A member with a
             -- type takes one entry.
             let atRows = snd (mapAccumL (\k ty -> either (\e -> (k, Left e)) (\t -> (k + 1, Right (shiftTyN k t))) ty) 0 tys)
-                here = [Binding (getOccString v) ty (Left err) False | (v, ty) <- zip vs atRows]
+                here = [(mKey v, Binding (getOccString v) ty (Left err) False) | (v, ty) <- zip vs atRows]
                 env' = foldl (\acc (v, ty) -> pushNoDef v ty acc) env (zip vs tys)
             pure (here, env')
         Right tys' ->
@@ -6830,9 +7019,9 @@ importGroup env (Core.Rec pairs) = do
                         Left err -> do
                             -- Member j is j entries after the scope of the member
                             -- types. The group row takes no entry.
-                            let here = [Binding (getOccString v) (Right (shiftTyN j ty)) (Left ("member of the group " ++ groupName)) False | (j, (v, ty)) <- zip [0 ..] members]
+                            let here = [(mKey v, Binding (getOccString v) (Right (shiftTyN j ty)) (Left ("member of the group " ++ groupName)) False) | (j, (v, ty)) <- zip [0 ..] members]
                                 env' = foldl (\acc v -> BVar v : acc) env vs
-                            pure (Binding groupName (Left err) (Left err) False : here, env')
+                            pure ((gKey, Binding groupName (Left err) (Left err) False) : here, env')
                         Right (d, typeDeps, sgParamTys, groupTy, groupE, closedTable) -> do
                             tysFinal <- either (const tys') id <$> tryM (mapM (trTy env . idType) vs)
                             let membersFinal = zip vs tysFinal
@@ -6845,13 +7034,13 @@ importGroup env (Core.Rec pairs) = do
                                     if null typeDeps
                                         then pure (groupProj j (map atRow tysFinal) j)
                                         else either (const (groupProj j tysFinal j)) id <$> tryM (buildSharedGroupProj env d typeDeps sgParamTys j)
-                                pure (Binding (getOccString v) (Right (atRow ty)) (Right projE) False)
+                                pure (mKey v, Binding (getOccString v) (Right (atRow ty)) (Right projE) False)
                             -- A member of an open group does not unfold. See Note [Groups over slots].
                             let pushMember acc (j, (v, _))
                                     | closed = pushGroupMember v d membersFinal pairs j closedTable acc
                                     | otherwise = BVar v : acc
                                 env' = foldl pushMember (BAnon : env) (zip [0 ..] membersFinal)
-                            pure (Binding groupName (Right groupTy) (Right groupE) False : projs, env')
+                            pure ((gKey, Binding groupName (Right groupTy) (Right groupE) False) : projs, env')
 
 {- | Translate a closed local mutually recursive group, sharing closed helper tables
 and registering closed source-table groups in 'stSharedDefs' for later bindings.
@@ -6913,7 +7102,9 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
             sgParamTys <- mapM (trTy typeEnv . idType) vs
             unless (all (isScopedTy p) sgParamTys) $
                 failM "open parameterized type in a local recursive group"
-            d <- newDecl (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (map SField sgParamTys)])
+            curMod <- M (\s -> Right (stModuleName s, s))
+            let grpKey = DKGroup curMod (sort (map getOccString vs))
+            d <- allocDeclWithKey grpKey (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (map SField sgParamTys)])
             let groupTy = tConApp (nat d) [TTm (sdClosed td) | td <- typeDeps]
             wrapped <- withSharedGroupWrapper env d typeDeps sgParamTys vs pairs
             let closedTable = case I.elaborateE Zero Zero wrapped of
@@ -6924,7 +7115,9 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
             if hasSourceTable && not (null bodyDeps)
                 then do
                     -- Computational source-table group with closed helper deps: build curried method-split SharedGroup.
-                    d <- newDecl (MkDecl [] [MkCon (map SField tys')])
+                    curMod <- M (\s -> Right (stModuleName s, s))
+                    let grpKey = DKGroup curMod (sort (map getOccString vs))
+                    d <- allocDeclWithKey grpKey (MkDecl [] [MkCon (map SField tys')])
                     let groupTy = TCon (nat d)
                         depEnv = reverse (map sharedBndClosed bodyDeps) ++ localDefEnv
                         depTys = map sdTy bodyDeps
@@ -6948,7 +7141,9 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
                             pure (d, [], tys', groupTy, groupE, closedTable)
                 else do
                     -- Ordinary local recursive group (preserves EFix shape for closed local tables).
-                    d <- newDecl (MkDecl [] [MkCon (map SField tys')])
+                    curMod <- M (\s -> Right (stModuleName s, s))
+                    let grpKey = DKGroup curMod (sort (map getOccString vs))
+                    d <- allocDeclWithKey grpKey (MkDecl [] [MkCon (map SField tys')])
                     let groupTy = TCon (nat d)
                     rhss <- zipWithM (sharedLocalMethod (BGroup d members : env)) tys' pairs
                     let groupE = EFix groupTy (ECon (nat d) 0 [] tags [] [] rhss)
@@ -7049,7 +7244,9 @@ buildOpenGroup env vs tys' pairs = do
     paramTys <- mapM (strengthenTy env keep) tys'
     let args = [reflect (EVar (nat i)) | (i, _) <- slots]
     unless (map (substParams (revTys args)) paramTys == tys') $ failM "the member types of a local recursive group differ from its declaration"
-    d <- newDecl (MkDecl kinds [MkCon (map SField paramTys)])
+    curMod <- M (\s -> Right (stModuleName s, s))
+    let grpKey = DKGroup curMod (sort (map getOccString vs))
+    d <- allocDeclWithKey grpKey (MkDecl kinds [MkCon (map SField paramTys)])
     let groupTy = tConApp (nat d) args
     rhss <- zipWithM (sharedLocalMethod (BGroup d (zip vs tys') : env)) tys' pairs
     let groupE = EFix groupTy (ECon (nat d) 0 (map (shiftTyN 1) args) (map (const TagTm) tys') [] [] rhss)
