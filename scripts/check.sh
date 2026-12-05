@@ -776,6 +776,22 @@ else
   exit 1
 fi
 
+echo "=== DepUnliftedData.hs at -O0 ==="
+depunlifted=$(run_dep_example "$ROOT/importer/examples/DepUnliftedData.hs" 0) || {
+  echo "$depunlifted"
+  exit 1
+}
+if grep -q "^SKIP mkU: datatype result requires a lifted representation: U" <<<"$depunlifted" &&
+  grep -q "^SKIP mkUN: datatype result requires a lifted representation: UN" <<<"$depunlifted" &&
+  grep -q "^OK   okBool ::" <<<"$depunlifted" &&
+  grep -q "^2 checked, 0 failed, 2 outside the subset" <<<"$depunlifted"; then
+  echo "PASS DepUnliftedData.hs"
+else
+  echo "FAIL DepUnliftedData.hs"
+  echo "$depunlifted"
+  exit 1
+fi
+
 echo "=== decoupled .ohs export and GHC-free kernel check ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
   -package array -package binary -package bytestring -package containers \

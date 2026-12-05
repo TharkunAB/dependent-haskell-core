@@ -3109,6 +3109,8 @@ trDeclMasked tc mask
         let tvs = tyConTyVars tc
             kSubst = maskSubst mask tvs
             valTvs = unmasked mask tvs
+        unless (isLiftedTypeKind (TySubst.substTy kSubst (tyConResKind tc))) $
+            failM ("datatype result requires a lifted representation: " ++ pp tc)
         (valKs, paramEnv) <- trParamKinds kSubst valTvs
         if isNewTyCon tc
             then do
