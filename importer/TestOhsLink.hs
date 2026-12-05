@@ -501,6 +501,10 @@ testExportedPair upPath downPath = do
         upRefCounts = countUpRefs 0 (ohsBindings down)
         totalUpRefs = sum (map snd upRefCounts)
     expect (totalUpRefs > 0) ("expected downstream .ohs bindings to reference upstream telescope slots, got " ++ show upRefCounts)
+    -- The upstream exports the source-table function plus as a transparent
+    -- row (Note [Transparent source-table rows] in "DHCore.DepImport").
+    let plusRows = [ohbStatus b | b <- ohsBindings up, ohbName b == "plus"]
+    expect (plusRows == [OhsTransparent]) ("expected plus as one transparent row in DepLinkUp.ohs, got " ++ show plusRows)
     -- Missing --dep must be rejected.
     expectLeft (linkOhsModules [] down) "checking DepLinkDown.ohs without --dep must fail"
     -- Link and verify both modules from scratch!
