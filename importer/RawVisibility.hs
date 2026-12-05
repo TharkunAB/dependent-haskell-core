@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Check raw retained coercions before the simplifier drops reflexivity evidence.
 module RawVisibility (main) where

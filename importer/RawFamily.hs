@@ -1,4 +1,5 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
 -- | Check raw family indices, telescopes and declaration identities on real compiler axioms.
 module RawFamily (main) where
 

@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Shared GHC API compilation and Core extraction for both @dhcore-export@
 and @dhcore-import-dep@. This module isolates all @-package ghc@ session setup

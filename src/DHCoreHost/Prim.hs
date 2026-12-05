@@ -1,3 +1,5 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
 -- | Convert between host numbers and the algebraic Core literal representation.
 module DHCoreHost.Prim (bigNatLit, intLit, charLit, wordLit, litInteger, floatBits, doubleBits) where
 

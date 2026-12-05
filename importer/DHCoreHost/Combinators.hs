@@ -1,7 +1,7 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Compile erased runtime terms ('RTerm') to standard MicroHs combinators.
 

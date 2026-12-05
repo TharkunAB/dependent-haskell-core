@@ -1,4 +1,5 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
 -- | Decode ordinary family equations from the compiler's declaration environment.
 module DHCore.DepImport.Family (
     FamilyEnv,

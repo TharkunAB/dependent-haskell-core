@@ -1,7 +1,7 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Lower MicroHs combinators to Chris Barker's Iota calculus and evaluate
 Iota trees with the minimal one-rule evaluator.

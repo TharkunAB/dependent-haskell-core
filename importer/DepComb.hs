@@ -1,6 +1,6 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE LambdaCase #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Standalone GHC-free compiler and evaluator from verified @.ohs@ artifacts
 to MicroHs combinators (@.comb@ @v8.4@ and Combinate JSON) and Chris Barker's

@@ -1,6 +1,6 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Host-side checked module environment backed by "DHCore.Dep.Env".
 

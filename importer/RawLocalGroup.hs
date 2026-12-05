@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Check lexical sharing and capture in local recursive source tables.
 module RawLocalGroup (run) where

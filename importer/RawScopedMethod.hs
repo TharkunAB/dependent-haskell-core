@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Verify the dictionary identity and stored metadata of a native selector index.
 module RawScopedMethod (main, numeric) where

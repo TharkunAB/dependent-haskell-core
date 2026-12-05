@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Evaluate the translated native selector at both Booleans on a cyclic package.
 module RawScopedSelector (main) where

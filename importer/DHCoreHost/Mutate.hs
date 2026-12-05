@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Mutation and pretty-printing helpers for dependent Core expressions and
 types. This module depends only on the kernel syntax and has no GHC API

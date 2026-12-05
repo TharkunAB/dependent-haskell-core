@@ -1,7 +1,7 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE LambdaCase #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Binary @.ohs@ module artifact format for the second kernel.
 

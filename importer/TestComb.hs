@@ -1,6 +1,6 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE LambdaCase #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Differential test suite for the @RTerm -> MicroHs combinators -> Iota@
 pipeline.

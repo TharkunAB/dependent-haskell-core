@@ -1,4 +1,5 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
 -- | Run the raw Core importer controls in one executable.
 module RawChecks (main) where
 

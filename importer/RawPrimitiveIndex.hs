@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Check exact primitive indices and the evidence for omitted GADT alternatives.
 module RawPrimitiveIndex (main) where

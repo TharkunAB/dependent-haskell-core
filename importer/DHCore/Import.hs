@@ -1,4 +1,5 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
 {- | Translate a small subset of GHC Core into the kernel language.
 
 See Note [The Core subset of the importer].

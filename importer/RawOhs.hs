@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | GHC-free checks for @.ohs@ serialization round-trips, transparent
 'CheckedEnv' unfolding through @.ohs@, tamper generation with

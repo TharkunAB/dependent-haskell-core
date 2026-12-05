@@ -1,5 +1,5 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE DependentTypes #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | The step of the second kernel as a plain function, for the importer.
 The importer is not trusted: the kernel checks each step that it gives.

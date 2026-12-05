@@ -1,7 +1,7 @@
-{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE DependentTypes #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Each imported declaration is checked in the telescope of the preceding bindings.
 module DHCoreHost.BindingScope (Scope, empty, extend, infer) where
