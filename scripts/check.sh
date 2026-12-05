@@ -958,6 +958,33 @@ grep -q '^0 checked, 0 failed, 3 outside the subset' <<<"$guard_out" &&
 }
 echo "PASS upstream unfoldings: each use of double, whose row in DepLinkUp-b.ohs has another type, is outside the subset"
 
+echo "=== dhcore-import-dep --dep ==="
+# dhcore-import-dep binds the rows of DepLinkUp.ohs as dhcore-export does, and
+# checks DepLinkDown in one run. dhcore-check accepts the .ohs that it writes.
+import_down=$("$build_dir/dhcore-import-dep" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  --emit-ohs "$build_dir/ohs-link/DepLinkDown.import.ohs" \
+  "$ohs_libdir" "$build_dir/ohs-link/import-out" 0 "$ROOT/importer/examples/DepLinkDown.hs" both) || {
+  echo "$import_down"; exit 1;
+}
+grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$import_down" &&
+  grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$import_down" &&
+  grep -q 'evalCrossModule = ECon (Succ (Succ (Succ Zero))) Zero' <<<"$import_down" || {
+  echo "$import_down"; echo "FAIL dhcore-import-dep --dep DepLinkUp.ohs on DepLinkDown.hs"; exit 1;
+}
+recheck_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  "$build_dir/ohs-link/DepLinkDown.import.ohs" plain) || { echo "$recheck_down"; exit 1; }
+grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$recheck_down" || {
+  echo "$recheck_down"; echo "FAIL dhcore-check --dep on the .ohs of dhcore-import-dep"; exit 1;
+}
+if stale_import=$("$build_dir/dhcore-import-dep" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$build_dir/ohs-guard/src" \
+  "$ohs_libdir" "$build_dir/ohs-guard/import-out" 0 "$ROOT/importer/examples/DepLinkStale.hs" 2>&1); then
+  echo "$stale_import"; echo "FAIL dhcore-import-dep accepted a --dep artifact without a row for double"; exit 1;
+fi
+grep -q '^stale --dep artifact for DepLinkUp: no row for the exported Ids double$' <<<"$stale_import" || {
+  echo "$stale_import"; echo "FAIL dhcore-import-dep must name double as an exported Id without a row"; exit 1;
+}
+echo "PASS dhcore-import-dep --dep: DepLinkDown checks against DepLinkUp.ohs, its .ohs checks, and a stale artifact stops it"
+
 echo "=== a --dep group whose member types mention an upstream transparent row ==="
 # The member types of pingV and pongV mention plus, a transparent row of
 # DepLinkUp.ohs. The member types of pingH and pongH mention plus through the
