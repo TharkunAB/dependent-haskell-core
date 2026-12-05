@@ -88,7 +88,7 @@ all 107/107 self-import runs.
   function that a declaration of the signature mentions, is pinned: it
   stays a verified row and is copied at each use (`pinnedSourceDefs`). A
   declaration is closed, so it copies the functions that it mentions.
-  Increment 6 removes the group pins. At -O0, 246 of the 390 candidate rows
+  Increment 6 removes the group pins. At -O0, 241 of the 390 candidate rows
   of the self-host are transparent. See Note [Transparent source-table rows]
   in `importer/DHCore/DepImport.hs`.
 - **Groups over slots (increment 3c):** if the member types of a mutually

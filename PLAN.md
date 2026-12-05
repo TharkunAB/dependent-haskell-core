@@ -1576,8 +1576,9 @@ of the upstream modules again. The increments, in the order of the work:
   Real Core needs it: the census at -O0 (compiler `3d21de8fc5`) finds 24
   such groups with 89 source-table functions in 9 of the 81 self-host
   modules. `DHCore.Dep.Syntax` has 5 groups (35 functions), `DHCore.Dep.Ends`
-  1 group (10), and `DHCore.Dep.Roles` 1 group (8). Under the pin rule, 144 of
-  the 390 transparent rows of 3a stay verified rows. Cost: a context layout
+  1 group (10), and `DHCore.Dep.Roles` 1 group (8). Under the pin rule, 149 of
+  the 390 transparent rows of 3a stay verified rows. The group pins alone
+  keep 144. The declaration pins keep at least 5 more. Cost: a context layout
   for a group (the group value and its equation, then each member), its
   `.ohs` form, the changes in `CheckedEnv` and `pushUpstream`, and sharing
   wrappers that still depend on each group once. It needs heap measurements
