@@ -62,7 +62,10 @@ Work on the local branches, in their planned order:
     endpoint kinds and the rules that do not (`TyCoApp`, `TyCoAppR`,
     `TyAbsurd`, `CoArgs`, `RCoArgs`). Slice 11c adds Pico's kinding
     premises to all of them.
-  - 11h part 1 has not started.
+  - 11h part 1, items a and b, are on `team/align` and not gated:
+    `9017371` (`-Werror=incomplete-patterns` in each importer module)
+    and `60ffabb` (reject floating-point literal alternatives). Items c
+    and d remain.
   - Next: 11h part 1:
     - `-Werror=incomplete-patterns` for the importer;
     - reject `Float#` and `Double#` literal alternatives;
