@@ -197,6 +197,27 @@ order, see Note [First-order field types] in "DHCore.Dep.Sig"), so
 without a scoping premise.
 -}
 
+{- Note [Coercion entries in slot environments]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A GADT worker of the compiler can bind a nominal kind proof as an
+existential coercion variable. Later index equations of the worker mention
+it (Note [Kind evidence in GADT workers] in GHC.Core.DataCon). Slice 9b
+gives such a binder a slot. A slot environment is a 'List Ty' with one
+entry for each binder in scope. 'TCo' @co@ is the entry of a coercion
+binder: it holds the coercion that the binder stands for.
+
+'TCo' has no kinding rule, so a well-kinded type never contains it. Pico
+has coercion arguments in types with a kinding rule (Eisenberg's thesis,
+section 5.6.2, rule Ty_CApp, @τ γ : κ[γ/c]@ for @τ : Πc:φ.κ@). That typed
+form is a later step of Slice 9b. Until then 'TCo' is a deviation from
+Pico. NOTES.md records it.
+
+Erasure removes coercions (thesis, section 5.8.3, and Definition C.47).
+Thus 'eraseTy' gives the erased coercion marker for every 'TCo', and the
+erasure of a slot type does not depend on the coercions of the 'TCo'
+entries of its environment ('eraseSubstParamsTCo' in "DHCore.Dep.Erase").
+-}
+
 {- Note [Coherent replacements]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A substitution keeps canonical forms, @substTy c s (reflect e) = reflect
@@ -314,6 +335,10 @@ data Ty
       are 'KFun'.
       -}
       TCast Ty RCo
+    | {- | A nominal coercion as an entry of a slot environment. It has no
+      kinding rule. See Note [Coercion entries in slot environments].
+      -}
+      TCo Co
     | {- | A promoted vanilla constructor: the datatype, the constructor,
       the datatype parameter types, and the index terms of the fields.
       -}
@@ -365,6 +390,7 @@ tConSpineAcc (TPi _ _ _) _ = NoConSpine
 tConSpineAcc (TCoArr _ _ _) _ = NoConSpine
 tConSpineAcc (TCoArrR _ _ _) _ = NoConSpine
 tConSpineAcc (TCast _ _) _ = IsCastSpine
+tConSpineAcc (TCo _) _ = NoConSpine
 tConSpineAcc (TPro _ _ _ _) _ = NoConSpine
 tConSpineAcc (TTm _) _ = NoConSpine
 
@@ -735,6 +761,7 @@ shiftTy _ (TCon d) = TCon d
 shiftTy _ (TPrim p) = TPrim p
 shiftTy c (TApp f a) = TApp (shiftTy c f) (shiftTy c a)
 shiftTy c (TCast t rco) = TCast (shiftTy c t) (shiftRCo c rco)
+shiftTy c (TCo co) = TCo (shiftCo c co)
 shiftTy c (TPro d i ts fs) = TPro d i (shiftTys c ts) (shiftTys c fs)
 shiftTy c (TTm e) = TTm (shiftE c e)
 
@@ -776,6 +803,7 @@ substTy _ _ (TCon d) = TCon d
 substTy _ _ (TPrim p) = TPrim p
 substTy c s (TApp f a) = TApp (substTy c s f) (substTy c s a)
 substTy c s (TCast t rco) = TCast (substTy c s t) (substRCo c s rco)
+substTy c s (TCo co) = TCo (substCo c s co)
 substTy c s (TPro d i ts fs) = TPro d i (substTys c s ts) (substTys c s fs)
 substTy c s (TTm e) = TTm (substE c s e)
 
@@ -1216,6 +1244,7 @@ unreflect (TCon d) = ETy (TCon d)
 unreflect (TPrim p) = ETy (TPrim p)
 unreflect (TApp f a) = ETy (TApp f a)
 unreflect (TCast t rco) = ETy (TCast t rco)
+unreflect (TCo co) = ETy (TCo co)
 
 -- | 'unreflect' on each type of a list.
 unreflects :: List Ty -> List Expr
@@ -1321,6 +1350,7 @@ substParamsD _ _ (TCon d0) = TCon d0
 substParamsD _ _ (TPrim p) = TPrim p
 substParamsD d ts (TApp f a) = TApp (substParamsD d ts f) (substParamsD d ts a)
 substParamsD d ts (TCast t rco) = TCast (substParamsD d ts t) (substParamsRCoD d ts rco)
+substParamsD d ts (TCo co) = TCo (substParamsCoD d ts co)
 substParamsD d ts (TPro d0 i us fs) = TPro d0 i (substParamsListD d ts us) (substParamsListD d ts fs)
 substParamsD d ts (TTm e) = TTm (substParamsED d ts e)
 

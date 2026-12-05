@@ -49,6 +49,7 @@ spineArguments (TPrim _) _ eq = noSpine eq
 spineArguments (TCast _ _) _ eq = castSpine eq
 spineArguments (TPro _ _ _ _) _ eq = noSpine eq
 spineArguments (TTm _) _ eq = noSpine eq
+spineArguments (TCo _) _ eq = noSpine eq
 
 noSpine :: R.NoConSpine :~: R.IsConSpine d ts -> a
 noSpine eq = case eq of {}

@@ -297,6 +297,7 @@ shiftTConSpineAcc _ (TPi _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TCoArr _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TCoArrR _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TCast _ _) _ eq = case eq of {}
+shiftTConSpineAcc _ (TCo _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TPro _ _ _ _) _ eq = case eq of {}
 shiftTConSpineAcc _ (TTm _) _ eq = case eq of {}
 
@@ -319,6 +320,7 @@ substTConSpineAcc _ _ (TPi _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TCoArr _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TCoArrR _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TCast _ _) _ eq = case eq of {}
+substTConSpineAcc _ _ (TCo _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TPro _ _ _ _) _ eq = case eq of {}
 substTConSpineAcc _ _ (TTm _) _ eq = case eq of {}
 
@@ -357,6 +359,7 @@ shiftTConSpineCastAcc _ (TCoArr _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TCoArrR _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TPro _ _ _ _) _ eq = case eq of {}
 shiftTConSpineCastAcc _ (TTm _) _ eq = case eq of {}
+shiftTConSpineCastAcc _ (TCo _) _ eq = case eq of {}
 
 -- | A substitution keeps 'IsCastSpine'.
 substTConSpineCastAcc ::
@@ -379,6 +382,7 @@ substTConSpineCastAcc _ _ (TCoArr _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TCoArrR _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TPro _ _ _ _) _ eq = case eq of {}
 substTConSpineCastAcc _ _ (TTm _) _ eq = case eq of {}
+substTConSpineCastAcc _ _ (TCo _) _ eq = case eq of {}
 
 -- | A shift keeps 'IsCastSpine' on 'tConSpine'.
 shiftTConSpineCast ::
@@ -1205,6 +1209,7 @@ existsEndView _ (Just (TAll mf _ _)) eq = case mf of
     (TCon _) -> case eq of {}
     (TApp _ _) -> case eq of {}
     (TCast _ _) -> case eq of {}
+    (TCo _) -> case eq of {}
     (TPro _ _ _ _) -> case eq of {}
 existsEndView _ (Just (TVar _)) eq = case eq of {}
 existsEndView _ (Just TMatchability) eq = case eq of {}
@@ -1219,6 +1224,7 @@ existsEndView _ (Just (TCoArrR _ _ _)) eq = case eq of {}
 existsEndView _ (Just (TCon _)) eq = case eq of {}
 existsEndView _ (Just (TApp _ _)) eq = case eq of {}
 existsEndView _ (Just (TCast _ _)) eq = case eq of {}
+existsEndView _ (Just (TCo _)) eq = case eq of {}
 existsEndView _ (Just (TPro _ _ _ _)) eq = case eq of {}
 existsEndView _ (Just (TTm _)) eq = case eq of {}
 
@@ -1983,6 +1989,7 @@ shiftAppLArg _ (TCoArr _ _ _) eq = case eq of {}
 shiftAppLArg _ (TCoArrR _ _ _) eq = case eq of {}
 shiftAppLArg _ (TCon _) eq = case eq of {}
 shiftAppLArg _ (TCast _ _) eq = case eq of {}
+shiftAppLArg _ (TCo _) eq = case eq of {}
 shiftAppLArg _ (TPro _ _ _ _) eq = case eq of {}
 shiftAppLArg _ (TTm _) eq = case eq of {}
 
@@ -2006,6 +2013,7 @@ shiftAppRArg _ (TCoArr _ _ _) eq = case eq of {}
 shiftAppRArg _ (TCoArrR _ _ _) eq = case eq of {}
 shiftAppRArg _ (TCon _) eq = case eq of {}
 shiftAppRArg _ (TCast _ _) eq = case eq of {}
+shiftAppRArg _ (TCo _) eq = case eq of {}
 shiftAppRArg _ (TPro _ _ _ _) eq = case eq of {}
 shiftAppRArg _ (TTm _) eq = case eq of {}
 
@@ -2029,6 +2037,7 @@ shiftDomArg _ (TCoArrR _ _ _) eq = case eq of {}
 shiftDomArg _ (TCon _) eq = case eq of {}
 shiftDomArg _ (TApp _ _) eq = case eq of {}
 shiftDomArg _ (TCast _ _) eq = case eq of {}
+shiftDomArg _ (TCo _) eq = case eq of {}
 shiftDomArg _ (TPro _ _ _ _) eq = case eq of {}
 shiftDomArg _ (TTm _) eq = case eq of {}
 
@@ -2052,6 +2061,7 @@ shiftCodArg _ (TCoArrR _ _ _) eq = case eq of {}
 shiftCodArg _ (TCon _) eq = case eq of {}
 shiftCodArg _ (TApp _ _) eq = case eq of {}
 shiftCodArg _ (TCast _ _) eq = case eq of {}
+shiftCodArg _ (TCo _) eq = case eq of {}
 shiftCodArg _ (TPro _ _ _ _) eq = case eq of {}
 shiftCodArg _ (TTm _) eq = case eq of {}
 
@@ -2078,6 +2088,7 @@ shiftInstArg _ _ (TCoArrR _ _ _) eq = case eq of {}
 shiftInstArg _ _ (TCon _) eq = case eq of {}
 shiftInstArg _ _ (TApp _ _) eq = case eq of {}
 shiftInstArg _ _ (TCast _ _) eq = case eq of {}
+shiftInstArg _ _ (TCo _) eq = case eq of {}
 shiftInstArg _ _ (TPro _ _ _ _) eq = case eq of {}
 shiftInstArg _ _ (TTm _) eq = case eq of {}
 
@@ -2101,6 +2112,7 @@ shiftPiDomArg _ (TCoArrR _ _ _) eq = case eq of {}
 shiftPiDomArg _ (TCon _) eq = case eq of {}
 shiftPiDomArg _ (TApp _ _) eq = case eq of {}
 shiftPiDomArg _ (TCast _ _) eq = case eq of {}
+shiftPiDomArg _ (TCo _) eq = case eq of {}
 shiftPiDomArg _ (TPro _ _ _ _) eq = case eq of {}
 shiftPiDomArg _ (TTm _) eq = case eq of {}
 
@@ -2127,6 +2139,7 @@ shiftInstRLeftArg _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 shiftInstRLeftArg _ _ _ (TCon _) eq = case eq of {}
 shiftInstRLeftArg _ _ _ (TApp _ _) eq = case eq of {}
 shiftInstRLeftArg _ _ _ (TCast _ _) eq = case eq of {}
+shiftInstRLeftArg _ _ _ (TCo _) eq = case eq of {}
 shiftInstRLeftArg _ _ _ (TPro _ _ _ _) eq = case eq of {}
 shiftInstRLeftArg _ _ _ (TTm _) eq = case eq of {}
 
@@ -2152,6 +2165,7 @@ shiftInstRRightArg _ _ (TCoArrR _ _ _) eq = case eq of {}
 shiftInstRRightArg _ _ (TCon _) eq = case eq of {}
 shiftInstRRightArg _ _ (TApp _ _) eq = case eq of {}
 shiftInstRRightArg _ _ (TCast _ _) eq = case eq of {}
+shiftInstRRightArg _ _ (TCo _) eq = case eq of {}
 shiftInstRRightArg _ _ (TPro _ _ _ _) eq = case eq of {}
 shiftInstRRightArg _ _ (TTm _) eq = case eq of {}
 
@@ -2179,6 +2193,7 @@ shiftFunInstArg _ _ (TCoArrR _ _ _) eq = case eq of {}
 shiftFunInstArg _ _ (TCon _) eq = case eq of {}
 shiftFunInstArg _ _ (TApp _ _) eq = case eq of {}
 shiftFunInstArg _ _ (TCast _ _) eq = case eq of {}
+shiftFunInstArg _ _ (TCo _) eq = case eq of {}
 shiftFunInstArg _ _ (TPro _ _ _ _) eq = case eq of {}
 shiftFunInstArg _ _ (TTm _) eq = case eq of {}
 
@@ -2204,6 +2219,7 @@ shiftCoInstLeftArg _ _ _ (TPi _ _ _) eq = case eq of {}
 shiftCoInstLeftArg _ _ _ (TCon _) eq = case eq of {}
 shiftCoInstLeftArg _ _ _ (TApp _ _) eq = case eq of {}
 shiftCoInstLeftArg _ _ _ (TCast _ _) eq = case eq of {}
+shiftCoInstLeftArg _ _ _ (TCo _) eq = case eq of {}
 shiftCoInstLeftArg _ _ _ (TPro _ _ _ _) eq = case eq of {}
 shiftCoInstLeftArg _ _ _ (TTm _) eq = case eq of {}
 
@@ -2226,6 +2242,7 @@ shiftRCoInstLeftArg _ _ _ (TPi _ _ _) eq = case eq of {}
 shiftRCoInstLeftArg _ _ _ (TCon _) eq = case eq of {}
 shiftRCoInstLeftArg _ _ _ (TApp _ _) eq = case eq of {}
 shiftRCoInstLeftArg _ _ _ (TCast _ _) eq = case eq of {}
+shiftRCoInstLeftArg _ _ _ (TCo _) eq = case eq of {}
 shiftRCoInstLeftArg _ _ _ (TPro _ _ _ _) eq = case eq of {}
 shiftRCoInstLeftArg _ _ _ (TTm _) eq = case eq of {}
 
@@ -2250,6 +2267,7 @@ shiftCoInstRightArg _ _ (TPi _ _ _) eq = case eq of {}
 shiftCoInstRightArg _ _ (TCon _) eq = case eq of {}
 shiftCoInstRightArg _ _ (TApp _ _) eq = case eq of {}
 shiftCoInstRightArg _ _ (TCast _ _) eq = case eq of {}
+shiftCoInstRightArg _ _ (TCo _) eq = case eq of {}
 shiftCoInstRightArg _ _ (TPro _ _ _ _) eq = case eq of {}
 shiftCoInstRightArg _ _ (TTm _) eq = case eq of {}
 
@@ -2271,6 +2289,7 @@ shiftRCoInstRightArg _ _ (TPi _ _ _) eq = case eq of {}
 shiftRCoInstRightArg _ _ (TCon _) eq = case eq of {}
 shiftRCoInstRightArg _ _ (TApp _ _) eq = case eq of {}
 shiftRCoInstRightArg _ _ (TCast _ _) eq = case eq of {}
+shiftRCoInstRightArg _ _ (TCo _) eq = case eq of {}
 shiftRCoInstRightArg _ _ (TPro _ _ _ _) eq = case eq of {}
 shiftRCoInstRightArg _ _ (TTm _) eq = case eq of {}
 
@@ -2294,6 +2313,7 @@ shiftCoArrArgL _ (TPi _ _ _) eq = case eq of {}
 shiftCoArrArgL _ (TCon _) eq = case eq of {}
 shiftCoArrArgL _ (TApp _ _) eq = case eq of {}
 shiftCoArrArgL _ (TCast _ _) eq = case eq of {}
+shiftCoArrArgL _ (TCo _) eq = case eq of {}
 shiftCoArrArgL _ (TPro _ _ _ _) eq = case eq of {}
 shiftCoArrArgL _ (TTm _) eq = case eq of {}
 
@@ -2314,6 +2334,7 @@ shiftRCoArrArgL _ (TPi _ _ _) eq = case eq of {}
 shiftRCoArrArgL _ (TCon _) eq = case eq of {}
 shiftRCoArrArgL _ (TApp _ _) eq = case eq of {}
 shiftRCoArrArgL _ (TCast _ _) eq = case eq of {}
+shiftRCoArrArgL _ (TCo _) eq = case eq of {}
 shiftRCoArrArgL _ (TPro _ _ _ _) eq = case eq of {}
 shiftRCoArrArgL _ (TTm _) eq = case eq of {}
 
@@ -2337,6 +2358,7 @@ shiftCoArrArgR _ (TPi _ _ _) eq = case eq of {}
 shiftCoArrArgR _ (TCon _) eq = case eq of {}
 shiftCoArrArgR _ (TApp _ _) eq = case eq of {}
 shiftCoArrArgR _ (TCast _ _) eq = case eq of {}
+shiftCoArrArgR _ (TCo _) eq = case eq of {}
 shiftCoArrArgR _ (TPro _ _ _ _) eq = case eq of {}
 shiftCoArrArgR _ (TTm _) eq = case eq of {}
 
@@ -2357,6 +2379,7 @@ shiftRCoArrArgR _ (TPi _ _ _) eq = case eq of {}
 shiftRCoArrArgR _ (TCon _) eq = case eq of {}
 shiftRCoArrArgR _ (TApp _ _) eq = case eq of {}
 shiftRCoArrArgR _ (TCast _ _) eq = case eq of {}
+shiftRCoArrArgR _ (TCo _) eq = case eq of {}
 shiftRCoArrArgR _ (TPro _ _ _ _) eq = case eq of {}
 shiftRCoArrArgR _ (TTm _) eq = case eq of {}
 
@@ -2383,6 +2406,7 @@ shiftAllDomArg _ (TCoArrR _ _ _) eq = case eq of {}
 shiftAllDomArg _ (TCon _) eq = case eq of {}
 shiftAllDomArg _ (TApp _ _) eq = case eq of {}
 shiftAllDomArg _ (TCast _ _) eq = case eq of {}
+shiftAllDomArg _ (TCo _) eq = case eq of {}
 shiftAllDomArg _ (TPro _ _ _ _) eq = case eq of {}
 shiftAllDomArg _ (TTm _) eq = case eq of {}
 
@@ -2466,6 +2490,7 @@ shiftNthArg _ _ (TPi _ _ _) eq = case eq of {}
 shiftNthArg _ _ (TCoArr _ _ _) eq = case eq of {}
 shiftNthArg _ _ (TCoArrR _ _ _) eq = case eq of {}
 shiftNthArg _ _ (TCast _ _) eq = case eq of {}
+shiftNthArg _ _ (TCo _) eq = case eq of {}
 shiftNthArg _ _ (TTm _) eq = case eq of {}
 
 -- | A shift moves into slot instantiation 'instSlotAt'.
@@ -3247,6 +3272,7 @@ substAppLArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
 substAppLArg _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substAppLArg _ _ _ (TCon _) eq = case eq of {}
 substAppLArg _ _ _ (TCast _ _) eq = case eq of {}
+substAppLArg _ _ _ (TCo _) eq = case eq of {}
 substAppLArg _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substAppLArg _ _ _ (TTm _) eq = case eq of {}
 
@@ -3270,6 +3296,7 @@ substAppRArg _ _ _ (TCoArr _ _ _) eq = case eq of {}
 substAppRArg _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substAppRArg _ _ _ (TCon _) eq = case eq of {}
 substAppRArg _ _ _ (TCast _ _) eq = case eq of {}
+substAppRArg _ _ _ (TCo _) eq = case eq of {}
 substAppRArg _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substAppRArg _ _ _ (TTm _) eq = case eq of {}
 
@@ -3293,6 +3320,7 @@ substDomArg _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substDomArg _ _ _ (TCon _) eq = case eq of {}
 substDomArg _ _ _ (TApp _ _) eq = case eq of {}
 substDomArg _ _ _ (TCast _ _) eq = case eq of {}
+substDomArg _ _ _ (TCo _) eq = case eq of {}
 substDomArg _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substDomArg _ _ _ (TTm _) eq = case eq of {}
 
@@ -3316,6 +3344,7 @@ substCodArg _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substCodArg _ _ _ (TCon _) eq = case eq of {}
 substCodArg _ _ _ (TApp _ _) eq = case eq of {}
 substCodArg _ _ _ (TCast _ _) eq = case eq of {}
+substCodArg _ _ _ (TCo _) eq = case eq of {}
 substCodArg _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substCodArg _ _ _ (TTm _) eq = case eq of {}
 
@@ -3344,6 +3373,7 @@ substInstArg _ _ _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substInstArg _ _ _ _ _ (TCon _) eq = case eq of {}
 substInstArg _ _ _ _ _ (TApp _ _) eq = case eq of {}
 substInstArg _ _ _ _ _ (TCast _ _) eq = case eq of {}
+substInstArg _ _ _ _ _ (TCo _) eq = case eq of {}
 substInstArg _ _ _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substInstArg _ _ _ _ _ (TTm _) eq = case eq of {}
 
@@ -3367,6 +3397,7 @@ substPiDomArg _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substPiDomArg _ _ _ (TCon _) eq = case eq of {}
 substPiDomArg _ _ _ (TApp _ _) eq = case eq of {}
 substPiDomArg _ _ _ (TCast _ _) eq = case eq of {}
+substPiDomArg _ _ _ (TCo _) eq = case eq of {}
 substPiDomArg _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substPiDomArg _ _ _ (TTm _) eq = case eq of {}
 
@@ -3393,6 +3424,7 @@ substInstRLeftArg _ _ _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substInstRLeftArg _ _ _ _ _ (TCon _) eq = case eq of {}
 substInstRLeftArg _ _ _ _ _ (TApp _ _) eq = case eq of {}
 substInstRLeftArg _ _ _ _ _ (TCast _ _) eq = case eq of {}
+substInstRLeftArg _ _ _ _ _ (TCo _) eq = case eq of {}
 substInstRLeftArg _ _ _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substInstRLeftArg _ _ _ _ _ (TTm _) eq = case eq of {}
 
@@ -3418,6 +3450,7 @@ substInstRRightArg _ _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substInstRRightArg _ _ _ _ (TCon _) eq = case eq of {}
 substInstRRightArg _ _ _ _ (TApp _ _) eq = case eq of {}
 substInstRRightArg _ _ _ _ (TCast _ _) eq = case eq of {}
+substInstRRightArg _ _ _ _ (TCo _) eq = case eq of {}
 substInstRRightArg _ _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substInstRRightArg _ _ _ _ (TTm _) eq = case eq of {}
 
@@ -3445,6 +3478,7 @@ substFunInstArg _ _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substFunInstArg _ _ _ _ (TCon _) eq = case eq of {}
 substFunInstArg _ _ _ _ (TApp _ _) eq = case eq of {}
 substFunInstArg _ _ _ _ (TCast _ _) eq = case eq of {}
+substFunInstArg _ _ _ _ (TCo _) eq = case eq of {}
 substFunInstArg _ _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substFunInstArg _ _ _ _ (TTm _) eq = case eq of {}
 
@@ -3470,6 +3504,7 @@ substCoInstLeftArg _ _ _ _ _ (TPi _ _ _) eq = case eq of {}
 substCoInstLeftArg _ _ _ _ _ (TCon _) eq = case eq of {}
 substCoInstLeftArg _ _ _ _ _ (TApp _ _) eq = case eq of {}
 substCoInstLeftArg _ _ _ _ _ (TCast _ _) eq = case eq of {}
+substCoInstLeftArg _ _ _ _ _ (TCo _) eq = case eq of {}
 substCoInstLeftArg _ _ _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substCoInstLeftArg _ _ _ _ _ (TTm _) eq = case eq of {}
 
@@ -3492,6 +3527,7 @@ substRCoInstLeftArg _ _ _ _ _ (TPi _ _ _) eq = case eq of {}
 substRCoInstLeftArg _ _ _ _ _ (TCon _) eq = case eq of {}
 substRCoInstLeftArg _ _ _ _ _ (TApp _ _) eq = case eq of {}
 substRCoInstLeftArg _ _ _ _ _ (TCast _ _) eq = case eq of {}
+substRCoInstLeftArg _ _ _ _ _ (TCo _) eq = case eq of {}
 substRCoInstLeftArg _ _ _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substRCoInstLeftArg _ _ _ _ _ (TTm _) eq = case eq of {}
 
@@ -3516,6 +3552,7 @@ substCoInstRightArg _ _ _ _ (TPi _ _ _) eq = case eq of {}
 substCoInstRightArg _ _ _ _ (TCon _) eq = case eq of {}
 substCoInstRightArg _ _ _ _ (TApp _ _) eq = case eq of {}
 substCoInstRightArg _ _ _ _ (TCast _ _) eq = case eq of {}
+substCoInstRightArg _ _ _ _ (TCo _) eq = case eq of {}
 substCoInstRightArg _ _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substCoInstRightArg _ _ _ _ (TTm _) eq = case eq of {}
 
@@ -3537,6 +3574,7 @@ substRCoInstRightArg _ _ _ _ (TPi _ _ _) eq = case eq of {}
 substRCoInstRightArg _ _ _ _ (TCon _) eq = case eq of {}
 substRCoInstRightArg _ _ _ _ (TApp _ _) eq = case eq of {}
 substRCoInstRightArg _ _ _ _ (TCast _ _) eq = case eq of {}
+substRCoInstRightArg _ _ _ _ (TCo _) eq = case eq of {}
 substRCoInstRightArg _ _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substRCoInstRightArg _ _ _ _ (TTm _) eq = case eq of {}
 
@@ -3560,6 +3598,7 @@ substCoArrArgL _ _ _ (TPi _ _ _) eq = case eq of {}
 substCoArrArgL _ _ _ (TCon _) eq = case eq of {}
 substCoArrArgL _ _ _ (TApp _ _) eq = case eq of {}
 substCoArrArgL _ _ _ (TCast _ _) eq = case eq of {}
+substCoArrArgL _ _ _ (TCo _) eq = case eq of {}
 substCoArrArgL _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substCoArrArgL _ _ _ (TTm _) eq = case eq of {}
 
@@ -3580,6 +3619,7 @@ substRCoArrArgL _ _ _ (TPi _ _ _) eq = case eq of {}
 substRCoArrArgL _ _ _ (TCon _) eq = case eq of {}
 substRCoArrArgL _ _ _ (TApp _ _) eq = case eq of {}
 substRCoArrArgL _ _ _ (TCast _ _) eq = case eq of {}
+substRCoArrArgL _ _ _ (TCo _) eq = case eq of {}
 substRCoArrArgL _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substRCoArrArgL _ _ _ (TTm _) eq = case eq of {}
 
@@ -3603,6 +3643,7 @@ substCoArrArgR _ _ _ (TPi _ _ _) eq = case eq of {}
 substCoArrArgR _ _ _ (TCon _) eq = case eq of {}
 substCoArrArgR _ _ _ (TApp _ _) eq = case eq of {}
 substCoArrArgR _ _ _ (TCast _ _) eq = case eq of {}
+substCoArrArgR _ _ _ (TCo _) eq = case eq of {}
 substCoArrArgR _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substCoArrArgR _ _ _ (TTm _) eq = case eq of {}
 
@@ -3623,6 +3664,7 @@ substRCoArrArgR _ _ _ (TPi _ _ _) eq = case eq of {}
 substRCoArrArgR _ _ _ (TCon _) eq = case eq of {}
 substRCoArrArgR _ _ _ (TApp _ _) eq = case eq of {}
 substRCoArrArgR _ _ _ (TCast _ _) eq = case eq of {}
+substRCoArrArgR _ _ _ (TCo _) eq = case eq of {}
 substRCoArrArgR _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substRCoArrArgR _ _ _ (TTm _) eq = case eq of {}
 
@@ -3649,6 +3691,7 @@ substAllDomArg _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substAllDomArg _ _ _ (TCon _) eq = case eq of {}
 substAllDomArg _ _ _ (TApp _ _) eq = case eq of {}
 substAllDomArg _ _ _ (TCast _ _) eq = case eq of {}
+substAllDomArg _ _ _ (TCo _) eq = case eq of {}
 substAllDomArg _ _ _ (TPro _ _ _ _) eq = case eq of {}
 substAllDomArg _ _ _ (TTm _) eq = case eq of {}
 
@@ -3715,6 +3758,7 @@ substNthArg _ _ _ _ (TPi _ _ _) eq = case eq of {}
 substNthArg _ _ _ _ (TCoArr _ _ _) eq = case eq of {}
 substNthArg _ _ _ _ (TCoArrR _ _ _) eq = case eq of {}
 substNthArg _ _ _ _ (TCast _ _) eq = case eq of {}
+substNthArg _ _ _ _ (TCo _) eq = case eq of {}
 substNthArg _ _ _ _ (TTm _) eq = case eq of {}
 
 -- | A coherent substitution moves into 'instSlotOf'.

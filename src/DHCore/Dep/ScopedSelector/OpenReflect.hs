@@ -336,6 +336,7 @@ castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TCoArrR t1 t2 b) _ l drco
 castRConStepOpen sig rt g ws lr nc d _ ts _ _ _ _ rco (TVar x) _ l drco (KVarT _) _ =
     rOpenDataNotVarApp sig rt g rco d ts x [] ws lr nc l drco
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TCast _ _) _ _ _ kt _ = case kt of {}
+castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TCo _) _ _ _ kt _ = case kt of {}
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ kt _ = case kt of {}
 castRConStepOpen _ _ _ _ _ _ _ _ _ _ _ _ _ _ (TTm _) _ _ _ kt _ = case kt of {}
 

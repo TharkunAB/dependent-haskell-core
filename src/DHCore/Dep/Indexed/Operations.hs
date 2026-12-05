@@ -252,6 +252,7 @@ shiftTy c t (TFam x0 x1) = (TFam x0 (shiftTys c t x1))
 shiftTy _ _ (TPrim x0) = (TPrim x0)
 shiftTy c t (TApp x0 x1) = (TApp (shiftTy c t x0) (shiftTy c t x1))
 shiftTy c t (TCast x0 x1) = (TCast (shiftTy c t x0) (shiftRCo c t x1))
+shiftTy c t (TCo x0) = (TCo (shiftCo c t x0))
 shiftTy c t (TPro x0 x1 x2 x3) = (TPro x0 x1 (shiftTys c t x2) (shiftTys c t x3))
 shiftTy c t (TTm x0) = (TTm (shiftE c t x0))
 
@@ -435,6 +436,8 @@ forgetShiftTy c t Refl (TApp x0 x1) = case forgetShiftTy c t Refl x0 of
 forgetShiftTy c t Refl (TCast x0 x1) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftRCo c t Refl x1 of
         Refl -> Refl
+forgetShiftTy c t Refl (TCo x0) = case forgetShiftCo c t Refl x0 of
+    Refl -> Refl
 forgetShiftTy c t Refl (TPro _ _ x2 x3) = case forgetShiftTys c t Refl x2 of
     Refl -> case forgetShiftTys c t Refl x3 of
         Refl -> Refl
@@ -816,6 +819,7 @@ substTy c t s (TFam x0 x1) = (TFam x0 (substTys c t s x1))
 substTy _ _ _ (TPrim x0) = (TPrim x0)
 substTy c t s (TApp x0 x1) = (TApp (substTy c t s x0) (substTy c t s x1))
 substTy c t s (TCast x0 x1) = (TCast (substTy c t s x0) (substRCo c t s x1))
+substTy c t s (TCo x0) = (TCo (substCo c t s x0))
 substTy c t s (TPro x0 x1 x2 x3) = (TPro x0 x1 (substTys c t s x2) (substTys c t s x3))
 substTy c t s (TTm x0) = (TTm (substE c t s x0))
 
@@ -1006,6 +1010,8 @@ forgetSubstTy c t Refl s (TApp x0 x1) = case forgetSubstTy c t Refl s x0 of
 forgetSubstTy c t Refl s (TCast x0 x1) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstRCo c t Refl s x1 of
         Refl -> Refl
+forgetSubstTy c t Refl s (TCo x0) = case forgetSubstCo c t Refl s x0 of
+    Refl -> Refl
 forgetSubstTy c t Refl s (TPro _ _ x2 x3) = case forgetSubstTys c t Refl s x2 of
     Refl -> case forgetSubstTys c t Refl s x3 of
         Refl -> Refl

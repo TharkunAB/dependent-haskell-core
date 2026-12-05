@@ -1144,6 +1144,15 @@ self-import before closing 8f.
   * Add heterogeneous coercions / `KindCo` (supporting GHC's `~~` / `~#` across differing kinds and `ForAllCo` with non-reflexive kind coercions) and general expression congruence (`Co_Lam`, `Co_Fix`, `Co_Let` alongside `8e`'s `Co_Case`).
   * Include the existential kind coercion of the `HEq#` worker (from 9a).
   * Note: the kernel's homogeneous `CoHas` + `CoGRefl` already covers homogeneous dependent Core; `9b` extends it where GHC Core emits genuinely heterogeneous equality or non-reflexive `ForAllCo` kind coercions.
+  * Scope: the Core of Pico (thesis, chapter 5) and every form that the fork emits. The steps, in order:
+    1. 9b-1: a coercion binder of a constructor telescope.
+       * Step 1a (done): `TCo co` as an entry of a slot environment, without a kinding rule, and `eraseSubstParamsTCo` (an erased slot type does not depend on the coercions of `TCo` entries). NOTES.md, "Slice 9b: coercion entries in slot environments".
+       * Step 1b: in a slot type, a coercion variable at or above the local depth reads its `TCo` entry.
+       * Then the typing of a coercion slot, the push and preservation, and the importer worker view for a constructor with a coercion existential.
+    2. Typed `TCo` with a kinding rule (`Πc:φ.κ`, `τ γ`, thesis section 5.6.2, rule Ty_CApp).
+    3. Heterogeneous binders, `KindCo`, and `ForAllCo` with a non-reflexive kind coercion.
+    4. `Co_Lam`, `Co_Fix` and `Co_Let`, beside 8e's `Co_Case`.
+  * Each general form gets an example module in `importer/examples/` that makes the fork emit it, with an accepting check and a rejecting control. Where the fork does not emit a form, a kernel test in `test/` stands in, and FINDINGS.md says why.
 * **Slice 9c: Open and closed type/constraint families (`AxiomCo`).**
   * Add consistent type/constraint family axiom declarations to `Sig` with a decidable consistency check in `WfSig` (non-overlapping LHS for open families, apartness for closed families).
   * Unlocks `CatObj` (`Data.Category.Functor.Dependent`, `Data.Category.Monad.Dependent`) and open/closed type families in `DHCore.DepImport`.

@@ -206,6 +206,7 @@ prettyTy t = case t of
         IsConSpine d ts -> "(T" ++ show (natToInt d) ++ concatMap ((' ' :) . prettyTy) ts ++ ")"
         _ -> "(" ++ prettyTy f ++ " " ++ prettyTy a ++ ")"
     TCast u _ -> "(cast " ++ prettyTy u ++ ")"
+    TCo _ -> "{coercion}"
     TPro d i ts fs -> "('C" ++ show (natToInt d) ++ "_" ++ show (natToInt i) ++ concatMap ((" @" ++) . prettyTy) ts ++ concatMap ((' ' :) . prettyTy) fs ++ ")"
     TTm _ -> "{expression}"
   where

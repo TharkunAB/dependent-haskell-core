@@ -308,6 +308,7 @@ bumpApp rt d (TCoArr t1 t2 b) req rs =
 bumpApp rt d (TCoArrR t1 t2 b) req rs =
     MkBumpSpine Nothing (bumpTy rt (Succ d) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
 bumpApp _ _ TMatchability _ rs = MkBumpSpine Nothing rs
+bumpApp _ _ (TCo _) _ rs = MkBumpSpine Nothing rs
 bumpApp _ _ (TPrim _) _ rs = MkBumpSpine Nothing rs
 bumpApp rt _ (TCon dc) _ rs = MkBumpSpine (Just (rolesOf rt dc)) rs
 bumpApp rt d (TApp f a) req rs = bumpAppStep rt d a req (bumpApp rt d f req rs)
@@ -604,6 +605,7 @@ bumpTyActMono rt d (TCoArrR t1 t2 b) req rs =
             (bumpTyMono rt (Succ d) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
         )
 bumpTyActMono _ _ TMatchability _ rs = rolesLeRefl rs
+bumpTyActMono _ _ (TCo _) _ rs = rolesLeRefl rs
 bumpTyActMono _ _ (TPrim _) _ rs = rolesLeRefl rs
 bumpTyActMono _ _ (TCon _) _ rs = rolesLeRefl rs
 bumpTyActMono rt d (TApp f a) req rs =

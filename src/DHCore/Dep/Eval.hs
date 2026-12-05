@@ -739,6 +739,7 @@ castRConStep sig rt ws lr d _ ts _ _ _ _ rco (TCoArrR t1 t2 b) _ l drco (KCoArrR
     rClosedDataNotCoArrR sig rt rco d ts t1 t2 b ws lr l drco
 castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TVar _) _ _ _ (KVarT l) ready = case l of {}
 castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TCast _ _) _ _ _ kt ready = case kt of {}
+castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TCo _) _ _ _ kt ready = case kt of {}
 castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TPro _ _ _ _) _ _ _ kt ready = case kt of {}
 castRConStep _ _ _ _ _ _ _ _ _ _ _ _ (TTm _) _ _ _ kt ready = case kt of {}
 

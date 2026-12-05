@@ -128,6 +128,8 @@ substShiftTy c s (TApp a0 a1) = case substShiftTy c s a0 of
 substShiftTy c s (TCast a0 a1) = case substShiftTy c s a0 of
     Refl -> case substShiftRCo c s a1 of
         Refl -> Refl
+substShiftTy c s (TCo a0) = case substShiftCo c s a0 of
+    Refl -> Refl
 substShiftTy c s (TPro _ _ a2 a3) = case substShiftTys c s a2 of
     Refl -> case substShiftTys c s a3 of
         Refl -> Refl
@@ -557,6 +559,8 @@ shiftShiftTy le (TApp a0 a1) = case shiftShiftTy le a0 of
 shiftShiftTy le (TCast a0 a1) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftRCo le a1 of
         Refl -> Refl
+shiftShiftTy le (TCo a0) = case shiftShiftCo le a0 of
+    Refl -> Refl
 shiftShiftTy le (TPro _ _ a2 a3) = case shiftShiftTys le a2 of
     Refl -> case shiftShiftTys le a3 of
         Refl -> Refl
@@ -1021,6 +1025,8 @@ shiftSubstTy i c le s (TApp a0 a1) = case shiftSubstTy i c le s a0 of
 shiftSubstTy i c le s (TCast a0 a1) = case shiftSubstTy i c le s a0 of
     Refl -> case shiftSubstRCo i c le s a1 of
         Refl -> Refl
+shiftSubstTy i c le s (TCo a0) = case shiftSubstCo i c le s a0 of
+    Refl -> Refl
 shiftSubstTy i c le s (TPro _ _ a2 a3) = case shiftSubstTys i c le s a2 of
     Refl -> case shiftSubstTys i c le s a3 of
         Refl -> Refl
@@ -1507,6 +1513,8 @@ shiftInstTy j c le t (TApp a0 a1) = case shiftInstTy j c le t a0 of
 shiftInstTy j c le t (TCast a0 a1) = case shiftInstTy j c le t a0 of
     Refl -> case shiftInstRCo j c le t a1 of
         Refl -> Refl
+shiftInstTy j c le t (TCo a0) = case shiftInstCo j c le t a0 of
+    Refl -> Refl
 shiftInstTy j c le t (TPro _ _ a2 a3) = case shiftInstTys j c le t a2 of
     Refl -> case shiftInstTys j c le t a3 of
         Refl -> Refl
@@ -1999,6 +2007,8 @@ substSubstTy j c le s t (TApp a0 a1) = case substSubstTy j c le s t a0 of
 substSubstTy j c le s t (TCast a0 a1) = case substSubstTy j c le s t a0 of
     Refl -> case substSubstRCo j c le s t a1 of
         Refl -> Refl
+substSubstTy j c le s t (TCo a0) = case substSubstCo j c le s t a0 of
+    Refl -> Refl
 substSubstTy j c le s t (TPro _ _ a2 a3) = case substSubstTys j c le s t a2 of
     Refl -> case substSubstTys j c le s t a3 of
         Refl -> Refl

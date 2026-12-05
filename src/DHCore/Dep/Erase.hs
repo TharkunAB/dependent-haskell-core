@@ -19,6 +19,7 @@ module DHCore.Dep.Erase (
     eraseEs (..),
     eraseSubstParamsKind (..),
     eraseSubstParams (..),
+    eraseSubstParamsTCo (..),
     eraseReflect (..),
     eraseUnreflect (..),
     eraseUnreflects (..),
@@ -85,7 +86,7 @@ import GHC.List (List)
 
 {- Note [Erased coercion marker]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-The marker in eraseE, conArgsUOrd and eraseInstCo is the closed value
+The marker in eraseTy, eraseE, conArgsUOrd and eraseInstCo is the closed value
 of nthU [] Zero. Keep the constructor form in these equations. At -O2,
 using nthU here can prevent the compiler from exporting the recursive
 erasure equations needed by the substitution proofs.
@@ -221,6 +222,14 @@ eraseTy (TFam f args) = UFam f (eraseTys args)
 eraseTy (TCon d) = UNode Zero d []
 eraseTy (TApp f a) = UTyApp (eraseTy f) (eraseTy a)
 eraseTy (TCast t _) = eraseTy t
+eraseTy (TCo _) =
+    UNode
+        (Succ (Succ Zero))
+        Zero
+        [ UNom (UCon Zero (Succ Zero) [])
+        , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
+        , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
+        ]
 eraseTy (TPro d i _ fs) = UCon (Succ d) i (eraseTys fs)
 eraseTy (THidden pkg) = UOpen (eraseE pkg) (UVar (Succ Zero))
 eraseTy (TTm e) = eraseE e
@@ -408,6 +417,7 @@ eraseUnreflect (TFam _ _) = Refl
 eraseUnreflect (TCon _) = Refl
 eraseUnreflect (TApp _ _) = Refl
 eraseUnreflect (TCast _ _) = Refl
+eraseUnreflect (TCo _) = Refl
 
 -- | 'eraseUnreflect' on each type of a list.
 eraseUnreflects :: foreach (ts :: List Ty) -> eraseEs (unreflects ts) :~: eraseTys ts
@@ -470,6 +480,7 @@ eraseShiftTy c (TApp f a) = case eraseShiftTy c f of
     Refl -> case eraseShiftTy c a of
         Refl -> Refl
 eraseShiftTy c (TCast t _) = eraseShiftTy c t
+eraseShiftTy _ (TCo _) = Refl
 eraseShiftTy c (TPro _ _ _ fs) = case eraseShiftTys c fs of
     Refl -> Refl
 eraseShiftTy c (THidden pkg) = case eraseShiftE c pkg of Refl -> Refl
@@ -663,6 +674,7 @@ eraseSubstTy c k0 e0 (TApp f a) = case eraseSubstTy c k0 e0 f of
     Refl -> case eraseSubstTy c k0 e0 a of
         Refl -> Refl
 eraseSubstTy c k0 e0 (TCast t _) = eraseSubstTy c k0 e0 t
+eraseSubstTy _ _ _ (TCo _) = Refl
 eraseSubstTy c k0 e0 (TPro _ _ _ fs) = case eraseSubstTys c k0 e0 fs of
     Refl -> Refl
 eraseSubstTy c k0 e0 (THidden pkg) = case eraseSubstE c k0 e0 pkg of Refl -> Refl
@@ -915,6 +927,7 @@ eraseSubstParamsD d ts (TApp f a) = case eraseSubstParamsD d ts f of
     Refl -> case eraseSubstParamsD d ts a of
         Refl -> Refl
 eraseSubstParamsD d ts (TCast t _) = eraseSubstParamsD d ts t
+eraseSubstParamsD _ _ (TCo _) = Refl
 eraseSubstParamsD d ts (TPro _ _ _ fs) = case eraseSubstParamsListD d ts fs of
     Refl -> Refl
 eraseSubstParamsD d ts (THidden pkg) = case eraseSubstParamsED d ts pkg of Refl -> Refl
@@ -1349,6 +1362,20 @@ eraseSubstParams ::
     foreach (ts :: List Ty) (t :: Ty) ->
     eraseTy (substParams ts t) :~: substParamsU (eraseTys ts) (eraseTy t)
 eraseSubstParams ts t = eraseSubstParamsD Zero ts t
+
+{- | The erasure of an instantiated slot type depends on the environment
+only through the erasure of its entries. Two environments that differ only
+in the coercions of their 'TCo' entries have the same erasure, so they give
+the same erased slot type. See Note [Coercion entries in slot environments]
+in "DHCore.Dep.Syntax".
+-}
+eraseSubstParamsTCo ::
+    foreach (ts :: List Ty) (us :: List Ty) (t :: Ty) ->
+    eraseTys ts :~: eraseTys us ->
+    eraseTy (substParams ts t) :~: eraseTy (substParams us t)
+eraseSubstParamsTCo ts us t Refl = case eraseSubstParams ts t of
+    Refl -> case eraseSubstParams us t of
+        Refl -> Refl
 
 -- | 'eraseSubstParams' on a list of types.
 eraseSubstParamsList ::

@@ -2346,6 +2346,7 @@ tConSpineAccCast (TCoArrR _ _ _) _ _ eq = case eq of {}
 tConSpineAccCast (TCon _) _ _ eq = case eq of {}
 tConSpineAccCast (TPro _ _ _ _) _ _ eq = case eq of {}
 tConSpineAccCast (TTm _) _ _ eq = case eq of {}
+tConSpineAccCast (TCo _) _ _ eq = case eq of {}
 
 -- | Closed spine classification for any type of arrow kind 'KFun'.
 type ClosedFunSpine :: Ty -> Type

@@ -69,6 +69,7 @@ data Ty s where
     TPrim :: R.PrimTy -> Ty (Bounds d n)
     TApp :: Ty (Bounds d n) -> Ty (Bounds d n) -> Ty (Bounds d n)
     TCast :: Ty (Bounds d n) -> RCo (Bounds d n) -> Ty (Bounds d n)
+    TCo :: Co (Bounds d n) -> Ty (Bounds d n)
     TPro :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Ty (Bounds d n)) -> Ty (Bounds d n)
     TTm :: Expr (Bounds d n) -> Ty (Bounds d n)
 
@@ -209,6 +210,7 @@ forgetTy (TFam x0 x1) = R.TFam x0 (forgetTys x1)
 forgetTy (TPrim x0) = R.TPrim x0
 forgetTy (TApp x0 x1) = R.TApp (forgetTy x0) (forgetTy x1)
 forgetTy (TCast x0 x1) = R.TCast (forgetTy x0) (forgetRCo x1)
+forgetTy (TCo x0) = R.TCo (forgetCo x0)
 forgetTy (TPro x0 x1 x2 x3) = R.TPro x0 x1 (forgetTys x2) (forgetTys x3)
 forgetTy (TTm x0) = R.TTm (forgetE x0)
 
@@ -418,6 +420,9 @@ elaborateTy d n (R.TCast x0 x1) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateRCo d n x1 >>=? \(ImageRCo (Is y1) Refl) ->
             Just (ImageTy (Is (TCast y0 y1)) Refl)
+elaborateTy d n (R.TCo x0) =
+    elaborateCo d n x0 >>=? \(ImageCo (Is y0) Refl) ->
+        Just (ImageTy (Is (TCo y0)) Refl)
 elaborateTy d n (R.TPro x0 x1 x2 x3) =
     elaborateTys d n x2 >>=? \(ImageTys (Is y2) Refl) ->
         elaborateTys d n x3 >>=? \(ImageTys (Is y3) Refl) ->

@@ -91,6 +91,7 @@ sizeTy (I.TFam _ x1) = 1 + sizeTys x1
 sizeTy (I.TPrim _) = 1
 sizeTy (I.TApp x0 x1) = 1 + sizeTy x0 + sizeTy x1
 sizeTy (I.TCast x0 x1) = 1 + sizeTy x0 + sizeRCo x1
+sizeTy (I.TCo x0) = 1 + sizeCo x0
 sizeTy (I.TPro _ _ x2 x3) = 1 + sizeTys x2 + sizeTys x3
 sizeTy (I.TTm x0) = 1 + sizeE x0
 

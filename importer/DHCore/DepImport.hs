@@ -678,6 +678,7 @@ shiftByTy _ _ (TCon d) = TCon d
 shiftByTy _ _ (TPrim p) = TPrim p
 shiftByTy k c (TApp f a) = TApp (shiftByTy k c f) (shiftByTy k c a)
 shiftByTy k c (TCast t rco) = TCast (shiftByTy k c t) (shiftByRCo k c rco)
+shiftByTy k c (TCo co) = TCo (shiftByCo k c co)
 shiftByTy k c (TPro d i ts fs) = TPro d i (map (shiftByTy k c) ts) (map (shiftByTy k c) fs)
 shiftByTy k c (TTm e) = TTm (shiftByE k c e)
 

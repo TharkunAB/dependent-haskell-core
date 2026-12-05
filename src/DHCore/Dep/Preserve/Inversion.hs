@@ -272,6 +272,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
                 TCoArr _ _ _ -> case eq2 of {}
                 TCoArrR _ _ _ -> case eq2 of {}
                 TCast _ _ -> case eq2 of {}
+                TCo _ -> case eq2 of {}
                 TPro _ _ _ _ -> case eq2 of {}
                 TTm _ -> case eq2 of {}
             TVar _ -> case eq1 of {}
@@ -286,6 +287,7 @@ coEndsOk sig g (CoNth _ co) nc (CNthCon c eq1 eq2 l1 l2) = case coEndsOk sig g c
             TCoArr _ _ _ -> case eq1 of {}
             TCoArrR _ _ _ -> case eq1 of {}
             TCast _ _ -> case eq1 of {}
+            TCo _ -> case eq1 of {}
             TPro _ _ _ _ -> case eq1 of {}
             TTm _ -> case eq1 of {}
 coEndsOk sig g (CoNth _ co) nc (CNthPro c l1 l2) = case coEndsOk sig g co nc c of

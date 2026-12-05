@@ -479,6 +479,7 @@ existsArg _ (TCoArrR _ _ _) = Nothing
 existsArg _ (TCon _) = Nothing
 existsArg _ (TApp _ _) = Nothing
 existsArg _ (TCast _ _) = Nothing
+existsArg _ (TCo _) = Nothing
 existsArg _ (TPro _ _ _ _) = Nothing
 existsArg _ (TTm _) = Nothing
 
@@ -529,6 +530,7 @@ domArg (TCoArrR _ _ _) = Nothing
 domArg (TCon _) = Nothing
 domArg (TApp _ _) = Nothing
 domArg (TCast _ _) = Nothing
+domArg (TCo _) = Nothing
 domArg (TPro _ _ _ _) = Nothing
 domArg (TTm _) = Nothing
 
@@ -553,6 +555,7 @@ codArg (TCoArrR _ _ _) = Nothing
 codArg (TCon _) = Nothing
 codArg (TApp _ _) = Nothing
 codArg (TCast _ _) = Nothing
+codArg (TCo _) = Nothing
 codArg (TPro _ _ _ _) = Nothing
 codArg (TTm _) = Nothing
 
@@ -577,6 +580,7 @@ instArg _ (TCoArrR _ _ _) = Nothing
 instArg _ (TCon _) = Nothing
 instArg _ (TApp _ _) = Nothing
 instArg _ (TCast _ _) = Nothing
+instArg _ (TCo _) = Nothing
 instArg _ (TPro _ _ _ _) = Nothing
 instArg _ (TTm _) = Nothing
 
@@ -601,6 +605,7 @@ piDomArg (TCoArrR _ _ _) = Nothing
 piDomArg (TCon _) = Nothing
 piDomArg (TApp _ _) = Nothing
 piDomArg (TCast _ _) = Nothing
+piDomArg (TCo _) = Nothing
 piDomArg (TPro _ _ _ _) = Nothing
 piDomArg (TTm _) = Nothing
 
@@ -625,6 +630,7 @@ instRLeftArg _ _ (TCoArrR _ _ _) = Nothing
 instRLeftArg _ _ (TCon _) = Nothing
 instRLeftArg _ _ (TApp _ _) = Nothing
 instRLeftArg _ _ (TCast _ _) = Nothing
+instRLeftArg _ _ (TCo _) = Nothing
 instRLeftArg _ _ (TPro _ _ _ _) = Nothing
 instRLeftArg _ _ (TTm _) = Nothing
 
@@ -649,6 +655,7 @@ instRRightArg _ (TCoArrR _ _ _) = Nothing
 instRRightArg _ (TCon _) = Nothing
 instRRightArg _ (TApp _ _) = Nothing
 instRRightArg _ (TCast _ _) = Nothing
+instRRightArg _ (TCo _) = Nothing
 instRRightArg _ (TPro _ _ _ _) = Nothing
 instRRightArg _ (TTm _) = Nothing
 
@@ -673,6 +680,7 @@ funInstArg _ (TCoArrR _ _ _) = Nothing
 funInstArg _ (TCon _) = Nothing
 funInstArg _ (TApp _ _) = Nothing
 funInstArg _ (TCast _ _) = Nothing
+funInstArg _ (TCo _) = Nothing
 funInstArg _ (TPro _ _ _ _) = Nothing
 funInstArg _ (TTm _) = Nothing
 
@@ -698,6 +706,7 @@ coInstLeftArg _ _ (TPi _ _ _) = Nothing
 coInstLeftArg _ _ (TCon _) = Nothing
 coInstLeftArg _ _ (TApp _ _) = Nothing
 coInstLeftArg _ _ (TCast _ _) = Nothing
+coInstLeftArg _ _ (TCo _) = Nothing
 coInstLeftArg _ _ (TPro _ _ _ _) = Nothing
 coInstLeftArg _ _ (TTm _) = Nothing
 
@@ -722,6 +731,7 @@ coInstRightArg _ (TPi _ _ _) = Nothing
 coInstRightArg _ (TCon _) = Nothing
 coInstRightArg _ (TApp _ _) = Nothing
 coInstRightArg _ (TCast _ _) = Nothing
+coInstRightArg _ (TCo _) = Nothing
 coInstRightArg _ (TPro _ _ _ _) = Nothing
 coInstRightArg _ (TTm _) = Nothing
 
@@ -746,6 +756,7 @@ coArrArgL (TPi _ _ _) = Nothing
 coArrArgL (TCon _) = Nothing
 coArrArgL (TApp _ _) = Nothing
 coArrArgL (TCast _ _) = Nothing
+coArrArgL (TCo _) = Nothing
 coArrArgL (TPro _ _ _ _) = Nothing
 coArrArgL (TTm _) = Nothing
 
@@ -770,6 +781,7 @@ coArrArgR (TPi _ _ _) = Nothing
 coArrArgR (TCon _) = Nothing
 coArrArgR (TApp _ _) = Nothing
 coArrArgR (TCast _ _) = Nothing
+coArrArgR (TCo _) = Nothing
 coArrArgR (TPro _ _ _ _) = Nothing
 coArrArgR (TTm _) = Nothing
 
@@ -797,6 +809,7 @@ allDomArg (TCoArrR _ _ _) = Nothing
 allDomArg (TCon _) = Nothing
 allDomArg (TApp _ _) = Nothing
 allDomArg (TCast _ _) = Nothing
+allDomArg (TCo _) = Nothing
 allDomArg (TPro _ _ _ _) = Nothing
 allDomArg (TTm _) = Nothing
 
@@ -831,6 +844,7 @@ appLArg (TCoArr _ _ _) = Nothing
 appLArg (TCoArrR _ _ _) = Nothing
 appLArg (TCon _) = Nothing
 appLArg (TCast _ _) = Nothing
+appLArg (TCo _) = Nothing
 appLArg (TPro _ _ _ _) = Nothing
 appLArg (TTm _) = Nothing
 
@@ -855,6 +869,7 @@ appRArg (TCoArr _ _ _) = Nothing
 appRArg (TCoArrR _ _ _) = Nothing
 appRArg (TCon _) = Nothing
 appRArg (TCast _ _) = Nothing
+appRArg (TCo _) = Nothing
 appRArg (TPro _ _ _ _) = Nothing
 appRArg (TTm _) = Nothing
 
@@ -915,6 +930,7 @@ nthArg k (TApp f a) = nthConSpine k (tConSpine (TApp f a))
 nthArg k (TPro _ _ _ fs) = nthMay fs k
 nthArg _ (TCon _) = Nothing
 nthArg _ (TCast _ _) = Nothing
+nthArg _ (TCo _) = Nothing
 nthArg _ (TVar _) = Nothing
 nthArg _ TMatchability = Nothing
 nthArg _ (TPrim _) = Nothing

@@ -192,7 +192,7 @@ format across export, verification, linking, and combinator compilation.
 2. **Exporter integration (`dhcore-export --dep UPSTREAM.ohs`):**
    * Accepts one or more `--dep FILE.ohs` flags (in dependency order).
    * Records each upstream module name and the fingerprint of the linked
-     upstream artifact in `ohsImports` (`.ohs` v2). The linker rejects an
+     upstream artifact in `ohsImports` (since `.ohs` v2). The linker rejects an
      import whose fingerprint differs from the linked upstream (Note
      [Pinned .ohs imports] in `DHCoreHost.OHS`).
    * When translating a downstream module, checks whether an imported `Id` is

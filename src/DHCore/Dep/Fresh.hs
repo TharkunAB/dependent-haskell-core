@@ -164,6 +164,7 @@ data FreshTy x t where
     FTyTPrim :: FreshTy x (TPrim a0)
     FTyTApp :: FreshTy x a0 -> FreshTy x a1 -> FreshTy x (TApp a0 a1)
     FTyTCast :: FreshTy x a0 -> FreshRCo x a1 -> FreshTy x (TCast a0 a1)
+    FTyTCo :: FreshCo x a0 -> FreshTy x (TCo a0)
     FTyTPro :: FreshTys x a2 -> FreshTys x a3 -> FreshTy x (TPro a0 a1 a2 a3)
     FTyTTm :: FreshE x a0 -> FreshTy x (TTm a0)
 
@@ -361,6 +362,8 @@ adjacentShiftTy (FTyTApp p0 p1) = case adjacentShiftTy p0 of
 adjacentShiftTy (FTyTCast p0 p1) = case adjacentShiftTy p0 of
     Refl -> case adjacentShiftRCo p1 of
         Refl -> Refl
+adjacentShiftTy (FTyTCo p0) = case adjacentShiftCo p0 of
+    Refl -> Refl
 adjacentShiftTy (FTyTPro p2 p3) = case adjacentShiftTys p2 of
     Refl -> case adjacentShiftTys p3 of
         Refl -> Refl
@@ -739,6 +742,7 @@ freshShiftTy c (FTyTFam p1) = FTyTFam (freshShiftTys c p1)
 freshShiftTy c FTyTPrim = FTyTPrim
 freshShiftTy c (FTyTApp p0 p1) = FTyTApp (freshShiftTy c p0) (freshShiftTy c p1)
 freshShiftTy c (FTyTCast p0 p1) = FTyTCast (freshShiftTy c p0) (freshShiftRCo c p1)
+freshShiftTy c (FTyTCo p0) = FTyTCo (freshShiftCo c p0)
 freshShiftTy c (FTyTPro p2 p3) = FTyTPro (freshShiftTys c p2) (freshShiftTys c p3)
 freshShiftTy c (FTyTTm p0) = FTyTTm (freshShiftE c p0)
 
@@ -922,6 +926,8 @@ freshIndepTy (FTyTApp p0 p1) = case freshIndepTy @s @s' p0 of
 freshIndepTy (FTyTCast p0 p1) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepRCo @s @s' p1 of
         Refl -> Refl
+freshIndepTy (FTyTCo p0) = case freshIndepCo @s @s' p0 of
+    Refl -> Refl
 freshIndepTy (FTyTPro p2 p3) = case freshIndepTys @s @s' p2 of
     Refl -> case freshIndepTys @s @s' p3 of
         Refl -> Refl
@@ -1303,6 +1309,7 @@ freshShiftedTy c (TFam _ a1) = FTyTFam (freshShiftedTys c a1)
 freshShiftedTy c (TPrim _) = FTyTPrim
 freshShiftedTy c (TApp a0 a1) = FTyTApp (freshShiftedTy c a0) (freshShiftedTy c a1)
 freshShiftedTy c (TCast a0 a1) = FTyTCast (freshShiftedTy c a0) (freshShiftedRCo c a1)
+freshShiftedTy c (TCo a0) = FTyTCo (freshShiftedCo c a0)
 freshShiftedTy c (TPro _ _ a2 a3) = FTyTPro (freshShiftedTys c a2) (freshShiftedTys c a3)
 freshShiftedTy c (TTm a0) = FTyTTm (freshShiftedE c a0)
 
@@ -1459,6 +1466,7 @@ freshSubstTy c (TFam _ a1) lt fr (FTyTFam p1) = FTyTFam (freshSubstTys c a1 lt f
 freshSubstTy c (TPrim _) lt fr FTyTPrim = FTyTPrim
 freshSubstTy c (TApp a0 a1) lt fr (FTyTApp p0 p1) = FTyTApp (freshSubstTy c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
 freshSubstTy c (TCast a0 a1) lt fr (FTyTCast p0 p1) = FTyTCast (freshSubstTy c a0 lt fr p0) (freshSubstRCo c a1 lt fr p1)
+freshSubstTy c (TCo a0) lt fr (FTyTCo p0) = FTyTCo (freshSubstCo c a0 lt fr p0)
 freshSubstTy c (TPro _ _ a2 a3) lt fr (FTyTPro p2 p3) = FTyTPro (freshSubstTys c a2 lt fr p2) (freshSubstTys c a3 lt fr p3)
 freshSubstTy c (TTm a0) lt fr (FTyTTm p0) = FTyTTm (freshSubstE c a0 lt fr p0)
 
@@ -1642,6 +1650,7 @@ freshFlagTy x (TFam _ a1) = freshFlagTys x a1
 freshFlagTy _ (TPrim _) = True
 freshFlagTy x (TApp a0 a1) = freshBoth (freshFlagTy x a0) (freshFlagTy x a1)
 freshFlagTy x (TCast a0 a1) = freshBoth (freshFlagTy x a0) (freshFlagRCo x a1)
+freshFlagTy x (TCo a0) = freshFlagCo x a0
 freshFlagTy x (TPro _ _ a2 a3) = freshBoth (freshFlagTys x a2) (freshFlagTys x a3)
 freshFlagTy x (TTm a0) = freshFlagE x a0
 
@@ -1858,6 +1867,9 @@ freshDecisionTy x (TCast a0 a1) = case freshDecisionTy x a0 of
     ProvenFresh p0 -> case freshDecisionRCo x a1 of
         Mentioned refute -> Mentioned (\(FTyTCast _ p) -> refute p)
         ProvenFresh p1 -> ProvenFresh (FTyTCast p0 p1)
+freshDecisionTy x (TCo a0) = case freshDecisionCo x a0 of
+    Mentioned refute -> Mentioned (\(FTyTCo p) -> refute p)
+    ProvenFresh p0 -> ProvenFresh (FTyTCo p0)
 freshDecisionTy x (TPro _ _ a2 a3) = case freshDecisionTys x a2 of
     Mentioned refute -> Mentioned (\(FTyTPro p _) -> refute p)
     ProvenFresh p0 -> case freshDecisionTys x a3 of
@@ -2521,6 +2533,7 @@ unsubstFreshTy x c s (TFam _ a1) lt (FTyTFam p0) = FTyTFam (unsubstFreshTys x c 
 unsubstFreshTy _ _ _ (TPrim _) _ FTyTPrim = FTyTPrim
 unsubstFreshTy x c s (TApp a0 a1) lt (FTyTApp p0 p1) = FTyTApp (unsubstFreshTy x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1)
 unsubstFreshTy x c s (TCast a0 a1) lt (FTyTCast p0 p1) = FTyTCast (unsubstFreshTy x c s a0 lt p0) (unsubstFreshRCo x c s a1 lt p1)
+unsubstFreshTy x c s (TCo a0) lt (FTyTCo p0) = FTyTCo (unsubstFreshCo x c s a0 lt p0)
 unsubstFreshTy x c s (TPro _ _ a2 a3) lt (FTyTPro p0 p1) = FTyTPro (unsubstFreshTys x c s a2 lt p0) (unsubstFreshTys x c s a3 lt p1)
 unsubstFreshTy x c s (TTm a0) lt (FTyTTm p0) = FTyTTm (unsubstFreshE x c s a0 lt p0)
 

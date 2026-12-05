@@ -45,7 +45,7 @@ all 107/107 self-import runs.
   (`49,880` DAG nodes), `dhcore-export` takes `5.89s` (`556 MiB` RSS), and
   GHC-free `dhcore-check` (`both` + `--write-checked`) takes `11.99s` at
   `511 MiB` peak RSS (`42/42` checked, `42/42` mutations rejected).
-- **Pinned `.ohs` imports (format v2):** each entry of `ohsImports` is an
+- **Pinned `.ohs` imports (since format v2):** each entry of `ohsImports` is an
   `OhsImport`: the upstream module name and the `ohsFingerprint` (MD5 from
   `GHC.Fingerprint`) of the upstream artifact that `dhcore-export` linked. The
   fingerprint ignores the advisory fields (`ohsKernelChecked`, reasons, `-O`

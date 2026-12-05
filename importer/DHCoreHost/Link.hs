@@ -254,6 +254,7 @@ tyRefs (THidden e) = exprRefs e
 tyRefs (TPrim _) = IntSet.empty
 tyRefs (TApp f a) = IntSet.union (tyRefs f) (tyRefs a)
 tyRefs (TCast u rco) = IntSet.union (tyRefs u) (rcoRefs rco)
+tyRefs (TCo co) = coRefs co
 tyRefs (TPro d _ ts fs) = IntSet.insert (natToInt d) (IntSet.unions (map tyRefs ts ++ map tyRefs fs))
 tyRefs (TTm e) = exprRefs e
 
@@ -431,6 +432,7 @@ remapTy dm (THidden e) = THidden <$> remapExpr dm e
 remapTy _ (TPrim p) = Right (TPrim p)
 remapTy dm (TApp f a) = TApp <$> remapTy dm f <*> remapTy dm a
 remapTy dm (TCast u rco) = TCast <$> remapTy dm u <*> remapRCo dm rco
+remapTy dm (TCo co) = TCo <$> remapCo dm co
 remapTy dm (TPro d i ts fs) =
     TPro <$> remapIdx dm d <*> pure i <*> mapM (remapTy dm) ts <*> mapM (remapTy dm) fs
 remapTy dm (TTm e) = TTm <$> remapExpr dm e
@@ -637,6 +639,7 @@ reindexTy _ _ (TCon d) = TCon d
 reindexTy _ _ (TPrim p) = TPrim p
 reindexTy f c (TApp fun a) = TApp (reindexTy f c fun) (reindexTy f c a)
 reindexTy f c (TCast t rco) = TCast (reindexTy f c t) (reindexRCo f c rco)
+reindexTy f c (TCo co) = TCo (reindexCo f c co)
 reindexTy f c (TPro d i ts fs) = TPro d i (map (reindexTy f c) ts) (map (reindexTy f c) fs)
 reindexTy f c (TTm e) = TTm (reindexExpr f c e)
 

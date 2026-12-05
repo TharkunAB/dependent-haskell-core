@@ -926,6 +926,7 @@ tConSpineAccSound (TPi _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCoArr _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCoArrR _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TCast _ _) _ eq = case eq of {}
+tConSpineAccSound (TCo _) _ eq = case eq of {}
 tConSpineAccSound (TPro _ _ _ _) _ eq = case eq of {}
 tConSpineAccSound (TTm _) _ eq = case eq of {}
 

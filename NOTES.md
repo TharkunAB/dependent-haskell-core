@@ -953,6 +953,24 @@ separate (see "Representational coercions are a second judgment" above).
   `ck :: k ~# l` and then the equation `(a |> ck) ~# b`, so the slot
   after `ck` casts by a kind coercion.
 
+### Slice 9b: coercion entries in slot environments (a deviation from Pico)
+
+Pico binds a coercion variable in a telescope with `c:φ` (thesis,
+section 5.2). A type applies to a coercion with rule Ty_CApp
+(section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
+
+* **Entry.** The slot environment of a constructor is a list of types,
+  with one entry for each binder. `TCo co` is the entry of a coercion
+  binder. In this step `TCo` has no kinding rule, so a well-kinded type
+  does not contain it. This is the deviation. The typed `TCo` (rule
+  Ty_CApp) is a later step of Slice 9b (PLAN.md).
+* **Erasure.** `eraseTy` gives the erased coercion marker for every
+  `TCo` (thesis, section 5.8.3, and Definition C.47). `eraseSubstParamsTCo`
+  in `DHCore.Dep.Erase` proves that an erased slot type depends on its
+  environment only through the erasure of the entries. Thus the
+  coercions of the `TCo` entries do not change it.
+* **`.ohs`.** Format version 3 adds the node `NTCo`.
+
 ## Compiler limitations and bugs
 
 `repros/check-repros.sh` runs every repro and reports whether it still

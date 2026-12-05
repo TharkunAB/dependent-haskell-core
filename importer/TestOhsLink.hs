@@ -436,6 +436,7 @@ countFreeVars = goE
         TPrim _ -> 0
         TApp f a -> goT c f + goT c a
         TCast u _ -> goT c u
+        TCo _ -> 0
         TPro _ _ ts fs -> sum (map (goT c) ts) + sum (map (goT c) fs)
         TTm e -> goE c e
     goE c e = case e of

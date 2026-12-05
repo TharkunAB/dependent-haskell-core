@@ -552,6 +552,7 @@ freshTySize FTyTCon = 1
 freshTySize FTyTPrim = 1
 freshTySize (FTyTApp f a) = 1 + freshTySize f + freshTySize a
 freshTySize (FTyTCast t r) = 1 + freshTySize t + freshRCoSize r
+freshTySize (FTyTCo c) = 1 + freshCoSize c
 freshTySize (FTyTHidden p) = 1 + freshESize p
 freshTySize (FTyTFam ts) = 1 + freshTysSize ts
 freshTySize (FTyTPro ts fs) = 1 + freshTysSize ts + freshTysSize fs

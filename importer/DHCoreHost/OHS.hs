@@ -112,7 +112,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version.
 ohsFormatVersion :: Word32
-ohsFormatVersion = 2
+ohsFormatVersion = 3
 
 -- | Verification status of one binding inside an @.ohs@ module.
 data OhsStatus
@@ -336,6 +336,7 @@ data FlatNode
     | NTPrim !FPrimTy
     | NTApp !NodeId !NodeId
     | NTCast !NodeId !NodeId
+    | NTCo !NodeId
     | NTPro !Word32 !Word32 ![NodeId] ![NodeId]
     | NTTm !NodeId
     | -- Co
@@ -674,6 +675,7 @@ internTy ty = case ty of
         u' <- internTy u
         rco' <- internRCo rco
         internNode (NTCast u' rco')
+    TCo co -> internCo co >>= internNode . NTCo
     TPro d i ts fs -> do
         ts' <- mapM internTy ts
         fs' <- mapM internTy fs
@@ -1135,6 +1137,7 @@ decodeTableFast total flatNodes = do
             NTPrim p -> Right (DT (TPrim (fromFPrimTy p)))
             NTApp f a -> (\f' a' -> DT (TApp f' a')) <$> getT f <*> getT a
             NTCast u r -> (\u' r' -> DT (TCast u' r')) <$> getT u <*> getR r
+            NTCo c -> DT . TCo <$> getC c
             NTPro d i ts fs -> (\ts' fs' -> DT (TPro (decodeNat d) (decodeNat i) ts' fs')) <$> mapM getT ts <*> mapM getT fs
             NTTm e -> DT . TTm <$> getE e
             NCoVar n -> Right (DC (CoVar (decodeNat n)))

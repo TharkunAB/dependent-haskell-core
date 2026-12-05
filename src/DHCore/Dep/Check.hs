@@ -269,6 +269,8 @@ synthFiniteKind sig cr g wg (I.TApp f a) =
 synthFiniteKind sig cr g wg (I.TCast t rco) =
     rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 drco) ->
         tcastKindSynth sig cr g wg t u1 u2 drco
+-- 'TCo' has no kinding rule. See Note [Coercion entries in slot environments] in "DHCore.Dep.Syntax".
+synthFiniteKind _ _ _ _ (I.TCo _) = Nothing
 synthFiniteKind sig cr g wg (I.TPro d i ts fs) = proKind sig cr g wg d i ts fs >>=? \kt -> Just (SynthKind (KTy (tConApp d (I.forgetTys ts))) kt)
 synthFiniteKind sig cr g wg (I.TTm e) =
     synthRelevant sig cr g wg e >>=? \(Synth a de) ->
@@ -2154,6 +2156,7 @@ tyHeadOf (THidden _) = Nothing
 tyHeadOf (TFam _ _) = Nothing
 tyHeadOf (TVar _) = Nothing
 tyHeadOf (TCast _ _) = Nothing
+tyHeadOf (TCo _) = Nothing
 tyHeadOf (TTm _) = Nothing
 
 -- | Decide that two types have distinct outer heads.

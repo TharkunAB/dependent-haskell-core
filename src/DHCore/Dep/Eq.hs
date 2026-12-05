@@ -165,6 +165,9 @@ eqTy (TCast a0 a1) (TCast b0 b1) = case eqTy a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     Nothing -> Nothing
+eqTy (TCo a0) (TCo b0) = case eqCo a0 b0 of
+    Just Refl -> Just Refl
+    Nothing -> Nothing
 eqTy (TPro a0 a1 a2 a3) (TPro b0 b1 b2 b3) = case decEqNat a0 b0 of
     Yes Refl -> case decEqNat a1 b1 of
         Yes Refl -> case eqTys a2 b2 of

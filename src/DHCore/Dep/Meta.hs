@@ -170,6 +170,7 @@ kindedCanon (THidden _) _ = Refl
 kindedCanon (TFam _ _) _ = Refl
 kindedCanon (TApp _ _) _ = Refl
 kindedCanon (TCast _ _) _ = Refl
+kindedCanon (TCo _) _ = Refl
 
 -- | The tags of an all-fields telescope at the index terms of a promoted constructor.
 fieldsOfTagsT ::
@@ -606,6 +607,7 @@ kindSpineWalk (TPi _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCoArr _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCoArrR _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TCast _ _) _ _ _ _ _ eq = case eq of {}
+kindSpineWalk (TCo _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TPro _ _ _ _) _ _ _ _ _ eq = case eq of {}
 kindSpineWalk (TTm _) _ _ _ _ _ eq = case eq of {}
 

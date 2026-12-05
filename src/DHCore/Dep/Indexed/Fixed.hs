@@ -141,6 +141,10 @@ fixedBoundTy d n le (TCast x0 x1) =
             case fixedBoundRCo d n le x1 of
                 Refl ->
                     Refl
+fixedBoundTy d n le (TCo x0) =
+    case fixedBoundCo d n le x0 of
+        Refl ->
+            Refl
 fixedBoundTy d n le (TPro x0 x1 x2 x3) =
     case fixedBoundTys d n le x2 of
         Refl ->
@@ -955,6 +959,10 @@ recoverTy n (R.TCast x0 x1) Refl =
             case recoverRCo n x1 Refl of
                 ImageRCo (Is y1) Refl ->
                     ImageTy (Is (TCast y0 y1)) Refl
+recoverTy n (R.TCo x0) Refl =
+    case recoverCo n x0 Refl of
+        ImageCo (Is y0) Refl ->
+            ImageTy (Is (TCo y0)) Refl
 recoverTy n (R.TPro x0 x1 x2 x3) Refl =
     case recoverTys n x2 Refl of
         ImageTys (Is y2) Refl ->

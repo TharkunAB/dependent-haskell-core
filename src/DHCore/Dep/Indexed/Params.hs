@@ -162,6 +162,10 @@ instantiateTy d p ts (R.TCast x0 x1) =
             case instantiateRCo d p ts x1 of
                 ImageRCo (Is y1) Refl ->
                     ImageTy (Is (TCast y0 y1)) Refl
+instantiateTy d p ts (R.TCo x0) =
+    case instantiateCo d p ts x0 of
+        ImageCo (Is y0) Refl ->
+            ImageTy (Is (TCo y0)) Refl
 instantiateTy d p ts (R.TPro x0 x1 x2 x3) =
     case instantiateTys d p ts x2 of
         ImageTys (Is y2) Refl ->
