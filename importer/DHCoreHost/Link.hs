@@ -28,6 +28,24 @@ module DHCoreHost.Link (
     LinkedUpstream (..),
     bindingSlotWidth,
     moduleSlotWidth,
+    traverseDeclsDecl,
+    traverseDeclsCon,
+    traverseDeclsSlot,
+    traverseDeclsRule,
+    traverseDeclsPat,
+    traverseDeclsKind,
+    traverseDeclsTy,
+    traverseDeclsCo,
+    traverseDeclsRCo,
+    traverseDeclsRArg,
+    traverseDeclsExpr,
+    traverseVarsKind,
+    traverseVarsTy,
+    traverseVarsCo,
+    traverseVarsRCo,
+    traverseVarsRArg,
+    traverseVarsExpr,
+    declRefs,
     remapDecl,
     remapKind,
     remapTy,
@@ -72,6 +90,7 @@ import DHCoreHost.OHS (
     ohsFingerprint,
  )
 import Data.Array (Array, listArray, (!))
+import Data.Functor.Identity (Identity (..))
 import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
@@ -204,176 +223,252 @@ moduleSlotWidth :: OhsModule -> Int
 moduleSlotWidth m = sum (map (bindingSlotWidth . ohbStatus) (ohsBindings m))
 
 -- ---------------------------------------------------------------------------
--- Declaration-index collection
+-- Declaration-index traversal, collection, and remapping
 -- ---------------------------------------------------------------------------
 
+-- | Strict accumulator 'Applicative' for collecting 'IntSet.IntSet' indices.
+newtype CollectIntSet a = CollectIntSet {runCollectIntSet :: IntSet.IntSet -> IntSet.IntSet}
+
+instance Functor CollectIntSet where
+    fmap _ (CollectIntSet g) = CollectIntSet g
+
+instance Applicative CollectIntSet where
+    pure _ = CollectIntSet id
+    CollectIntSet f <*> CollectIntSet g = CollectIntSet (\ !s -> let !s1 = f s in g s1)
+
+collectDecls ::
+    ((Nat -> CollectIntSet Nat) -> a -> CollectIntSet a) ->
+    a ->
+    IntSet.IntSet
+collectDecls trav x = runCollectIntSet (trav (\d -> CollectIntSet (IntSet.insert (natToInt d))) x) IntSet.empty
+
+-- | Traverse all declaration indices inside a signature declaration.
+traverseDeclsDecl :: (Applicative f) => (Nat -> f Nat) -> Decl -> f Decl
+traverseDeclsDecl f (MkDecl ks cons) =
+    MkDecl <$> traverse (traverseDeclsKind f) ks <*> traverse (traverseDeclsCon f) cons
+traverseDeclsDecl f (MkNewDecl ks rep) =
+    MkNewDecl <$> traverse (traverseDeclsKind f) ks <*> traverseDeclsTy f rep
+traverseDeclsDecl f (MkFamilyDecl ks mode rules) =
+    MkFamilyDecl <$> traverse (traverseDeclsKind f) ks <*> pure mode <*> traverse (traverseDeclsRule f) rules
+
+-- | Traverse all declaration indices inside a constructor declaration.
+traverseDeclsCon :: (Applicative f) => (Nat -> f Nat) -> Con -> f Con
+traverseDeclsCon f (MkCon slots) = MkCon <$> traverse (traverseDeclsSlot f) slots
+
+-- | Traverse all declaration indices inside a constructor slot.
+traverseDeclsSlot :: (Applicative f) => (Nat -> f Nat) -> Slot -> f Slot
+traverseDeclsSlot f (SEx k) = SEx <$> traverseDeclsKind f k
+traverseDeclsSlot f (SEq (MkEqn l r)) = SEq <$> (MkEqn <$> traverseDeclsTy f l <*> traverseDeclsTy f r)
+traverseDeclsSlot f (SEqR (MkEqn l r)) = SEqR <$> (MkEqn <$> traverseDeclsTy f l <*> traverseDeclsTy f r)
+traverseDeclsSlot f (SField t) = SField <$> traverseDeclsTy f t
+traverseDeclsSlot _ (SPrimField p) = pure (SPrimField p)
+traverseDeclsSlot f (SRField t) = SRField <$> traverseDeclsTy f t
+
+-- | Traverse all declaration indices inside a type-family rule.
+traverseDeclsRule :: (Applicative f) => (Nat -> f Nat) -> FamilyRule -> f FamilyRule
+traverseDeclsRule f (MkFamilyRule ks pats rhs) =
+    MkFamilyRule <$> traverse (traverseDeclsKind f) ks <*> traverse (traverseDeclsPat f) pats <*> traverseDeclsTy f rhs
+
+-- | Traverse all declaration indices inside a type-family pattern.
+traverseDeclsPat :: (Applicative f) => (Nat -> f Nat) -> FamilyPat -> f FamilyPat
+traverseDeclsPat _ Capture = pure Capture
+traverseDeclsPat f (Constructor d ps) = Constructor <$> f d <*> traverse (traverseDeclsPat f) ps
+
+-- | Traverse all declaration indices inside a kind.
+traverseDeclsKind :: (Applicative f) => (Nat -> f Nat) -> Kind -> f Kind
+traverseDeclsKind _ KType = pure KType
+traverseDeclsKind _ (KUnboxed r) = pure (KUnboxed r)
+traverseDeclsKind f (KTy t) = KTy <$> traverseDeclsTy f t
+traverseDeclsKind f (KFun m k1 k2) =
+    KFun <$> traverseDeclsTy f m <*> traverseDeclsKind f k1 <*> traverseDeclsKind f k2
+
+-- | Traverse all declaration indices inside a type.
+traverseDeclsTy :: (Applicative f) => (Nat -> f Nat) -> Ty -> f Ty
+traverseDeclsTy _ (TVar x) = pure (TVar x)
+traverseDeclsTy _ TMatchability = pure TMatchability
+traverseDeclsTy f (TArr m a b) = TArr <$> traverseDeclsTy f m <*> traverseDeclsTy f a <*> traverseDeclsTy f b
+traverseDeclsTy f (TAll m k b) = TAll <$> traverseDeclsTy f m <*> traverseDeclsKind f k <*> traverseDeclsTy f b
+traverseDeclsTy f (TExists fl k b) = TExists fl <$> traverseDeclsKind f k <*> traverseDeclsTy f b
+traverseDeclsTy f (TPi vis a b) = TPi vis <$> traverseDeclsTy f a <*> traverseDeclsTy f b
+traverseDeclsTy f (TCoArr t1 t2 b) = TCoArr <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsTy f b
+traverseDeclsTy f (TCoArrR t1 t2 b) = TCoArrR <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsTy f b
+traverseDeclsTy f (TCon d) = TCon <$> f d
+traverseDeclsTy f (TFam fam args) = TFam <$> f fam <*> traverse (traverseDeclsTy f) args
+traverseDeclsTy f (THidden e) = THidden <$> traverseDeclsExpr f e
+traverseDeclsTy _ (TPrim p) = pure (TPrim p)
+traverseDeclsTy f (TApp fun a) = TApp <$> traverseDeclsTy f fun <*> traverseDeclsTy f a
+traverseDeclsTy f (TCast u rco) = TCast <$> traverseDeclsTy f u <*> traverseDeclsRCo f rco
+traverseDeclsTy f (TCo co) = TCo <$> traverseDeclsCo f co
+traverseDeclsTy f (TPro d i ts fs) =
+    TPro <$> f d <*> pure i <*> traverse (traverseDeclsTy f) ts <*> traverse (traverseDeclsTy f) fs
+traverseDeclsTy f (TTm e) = TTm <$> traverseDeclsExpr f e
+
+-- | Traverse all declaration indices inside a nominal coercion.
+traverseDeclsCo :: (Applicative f) => (Nat -> f Nat) -> Co -> f Co
+traverseDeclsCo _ (CoVar x) = pure (CoVar x)
+traverseDeclsCo f (CoRefl t) = CoRefl <$> traverseDeclsTy f t
+traverseDeclsCo f (CoSym c) = CoSym <$> traverseDeclsCo f c
+traverseDeclsCo f (CoTrans c1 c2) = CoTrans <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoCon d cs) = CoCon <$> f d <*> traverse (traverseDeclsCo f) cs
+traverseDeclsCo f (CoFamily fam br sub lhs) =
+    CoFamily <$> f fam <*> pure br <*> traverse (traverseDeclsTy f) sub <*> traverse (traverseDeclsTy f) lhs
+traverseDeclsCo f (CoFamilyCong fam cs) = CoFamilyCong <$> f fam <*> traverse (traverseDeclsCo f) cs
+traverseDeclsCo f (CoApp c1 c2) = CoApp <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoAppL c) = CoAppL <$> traverseDeclsCo f c
+traverseDeclsCo f (CoAppR c) = CoAppR <$> traverseDeclsCo f c
+traverseDeclsCo f (CoPro d i ts cs) =
+    CoPro <$> f d <*> pure i <*> traverse (traverseDeclsTy f) ts <*> traverse (traverseDeclsCo f) cs
+traverseDeclsCo f (CoStep e1 e2) = CoStep <$> traverseDeclsExpr f e1 <*> traverseDeclsExpr f e2
+traverseDeclsCo f (CoNth k c) = CoNth k <$> traverseDeclsCo f c
+traverseDeclsCo f (CoField j k xs kos es c) =
+    CoField j k
+        <$> traverse (traverseDeclsTy f) xs
+        <*> traverse (traverseDeclsRArg f) kos
+        <*> traverse (traverseDeclsExpr f) es
+        <*> traverseDeclsCo f c
+traverseDeclsCo f (CoCall fun cs) = CoCall <$> traverseDeclsExpr f fun <*> traverse (traverseDeclsCo f) cs
+traverseDeclsCo f (CoCase r s cs) = CoCase <$> traverseDeclsCo f r <*> traverseDeclsCo f s <*> traverse (traverseDeclsCo f) cs
+traverseDeclsCo f (CoCaseR i k1 k2 r s cs) =
+    CoCaseR
+        <$> traverseDeclsCo f i
+        <*> traverseDeclsCo f k1
+        <*> traverseDeclsCo f k2
+        <*> traverseDeclsCo f r
+        <*> traverseDeclsCo f s
+        <*> traverse (traverseDeclsCo f) cs
+traverseDeclsCo f (CoFieldR j k xs kos es rco) =
+    CoFieldR j k
+        <$> traverse (traverseDeclsTy f) xs
+        <*> traverse (traverseDeclsRArg f) kos
+        <*> traverse (traverseDeclsExpr f) es
+        <*> traverseDeclsRCo f rco
+traverseDeclsCo f (CoCoArrL rco) = CoCoArrL <$> traverseDeclsRCo f rco
+traverseDeclsCo f (CoCoArrR rco) = CoCoArrR <$> traverseDeclsRCo f rco
+traverseDeclsCo f (CoAllDom rco) = CoAllDom <$> traverseDeclsRCo f rco
+traverseDeclsCo f (CoArr m c1 c2) = CoArr <$> traverseDeclsTy f m <*> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoAll m k c) = CoAll <$> traverseDeclsTy f m <*> traverseDeclsKind f k <*> traverseDeclsCo f c
+traverseDeclsCo f (CoAllFunFlag m fc k1 k2 b) =
+    CoAllFunFlag <$> traverseDeclsTy f m <*> traverseDeclsCo f fc <*> traverseDeclsKind f k1 <*> traverseDeclsKind f k2 <*> traverseDeclsTy f b
+traverseDeclsCo f (CoAllIndexDom m1 m2 dc b) =
+    CoAllIndexDom <$> traverseDeclsTy f m1 <*> traverseDeclsTy f m2 <*> traverseDeclsCo f dc <*> traverseDeclsTy f b
+traverseDeclsCo f (CoAllFunBody m fc k1 k2 b) =
+    CoAllFunBody <$> traverseDeclsTy f m <*> traverseDeclsCo f fc <*> traverseDeclsKind f k1 <*> traverseDeclsKind f k2 <*> traverseDeclsTy f b
+traverseDeclsCo f (CoExists fl c) = CoExists fl <$> traverseDeclsCo f c
+traverseDeclsCo f (CoPi v1 v2 a c) = CoPi v1 v2 <$> traverseDeclsTy f a <*> traverseDeclsCo f c
+traverseDeclsCo f (CoPiD v1 v2 c1 c2) = CoPiD v1 v2 <$> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
+traverseDeclsCo f (CoPiDom c) = CoPiDom <$> traverseDeclsCo f c
+traverseDeclsCo f (CoDom c) = CoDom <$> traverseDeclsCo f c
+traverseDeclsCo f (CoCod c) = CoCod <$> traverseDeclsCo f c
+traverseDeclsCo f (CoInst c t) = CoInst <$> traverseDeclsCo f c <*> traverseDeclsTy f t
+traverseDeclsCo f (CoGRefl t c) = CoGRefl <$> traverseDeclsTy f t <*> traverseDeclsCo f c
+traverseDeclsCo f (CoGReflFun t rco) = CoGReflFun <$> traverseDeclsTy f t <*> traverseDeclsRCo f rco
+
+-- | Traverse all declaration indices inside a representational coercion.
+traverseDeclsRCo :: (Applicative f) => (Nat -> f Nat) -> RCo -> f RCo
+traverseDeclsRCo _ (RCoVar x) = pure (RCoVar x)
+traverseDeclsRCo f (RCoRefl t) = RCoRefl <$> traverseDeclsTy f t
+traverseDeclsRCo f (RCoPackPush t1 t2 e r) =
+    RCoPackPush <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsExpr f e <*> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoReplay t1 t2 e1 e2) =
+    RCoReplay <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsExpr f e1 <*> traverseDeclsExpr f e2
+traverseDeclsRCo f (RCoSym r) = RCoSym <$> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoTrans r1 r2) = RCoTrans <$> traverseDeclsRCo f r1 <*> traverseDeclsRCo f r2
+traverseDeclsRCo f (RCoSub c) = RCoSub <$> traverseDeclsCo f c
+traverseDeclsRCo f (RCoNew d ts) = RCoNew <$> f d <*> traverse (traverseDeclsTy f) ts
+traverseDeclsRCo f (RCoArr m r1 r2) = RCoArr <$> traverseDeclsTy f m <*> traverseDeclsRCo f r1 <*> traverseDeclsRCo f r2
+traverseDeclsRCo f (RCoAll m k r) = RCoAll <$> traverseDeclsTy f m <*> traverseDeclsKind f k <*> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoExists fl r) = RCoExists fl <$> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoPi v1 v2 a r) = RCoPi v1 v2 <$> traverseDeclsTy f a <*> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoPiD v1 v2 c r) = RCoPiD v1 v2 <$> traverseDeclsCo f c <*> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoCon d args) = RCoCon <$> f d <*> traverse (traverseDeclsRArg f) args
+traverseDeclsRCo f (RCoApp r c) = RCoApp <$> traverseDeclsRCo f r <*> traverseDeclsCo f c
+traverseDeclsRCo f (RCoDom r) = RCoDom <$> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoCod r) = RCoCod <$> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoInst r t) = RCoInst <$> traverseDeclsRCo f r <*> traverseDeclsTy f t
+traverseDeclsRCo f (RCoInstK r t) = RCoInstK <$> traverseDeclsRCo f r <*> traverseDeclsTy f t
+traverseDeclsRCo f (RCoInstArr r t) = RCoInstArr <$> traverseDeclsRCo f r <*> traverseDeclsTy f t
+traverseDeclsRCo f (RCoPiDom r) = RCoPiDom <$> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoFunDom r) = RCoFunDom <$> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoFunInst r e) = RCoFunInst <$> traverseDeclsRCo f r <*> traverseDeclsExpr f e
+traverseDeclsRCo f (RCoInstR r e) = RCoInstR <$> traverseDeclsRCo f r <*> traverseDeclsExpr f e
+traverseDeclsRCo f (RCoCoInst r c) = RCoCoInst <$> traverseDeclsRCo f r <*> traverseDeclsCo f c
+traverseDeclsRCo f (RCoRCoArrL r) = RCoRCoArrL <$> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoRCoArrR r) = RCoRCoArrR <$> traverseDeclsRCo f r
+traverseDeclsRCo f (RCoRCoInst r1 r2) = RCoRCoInst <$> traverseDeclsRCo f r1 <*> traverseDeclsRCo f r2
+traverseDeclsRCo f (RCoField j k xs kos es r) =
+    RCoField j k
+        <$> traverse (traverseDeclsTy f) xs
+        <*> traverse (traverseDeclsRArg f) kos
+        <*> traverse (traverseDeclsExpr f) es
+        <*> traverseDeclsRCo f r
+
+-- | Traverse all declaration indices inside a representational argument.
+traverseDeclsRArg :: (Applicative f) => (Nat -> f Nat) -> RArg -> f RArg
+traverseDeclsRArg f (RANom c) = RANom <$> traverseDeclsCo f c
+traverseDeclsRArg f (RARep r) = RARep <$> traverseDeclsRCo f r
+traverseDeclsRArg f (RAPhant t1 t2) = RAPhant <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2
+
+-- | Traverse all declaration indices inside an expression.
+traverseDeclsExpr :: (Applicative f) => (Nat -> f Nat) -> Expr -> f Expr
+traverseDeclsExpr _ (EVar x) = pure (EVar x)
+traverseDeclsExpr _ (EMatch fl) = pure (EMatch fl)
+traverseDeclsExpr f (ELam a b) = ELam <$> traverseDeclsTy f a <*> traverseDeclsExpr f b
+traverseDeclsExpr f (ELamR vis a b) = ELamR vis <$> traverseDeclsTy f a <*> traverseDeclsExpr f b
+traverseDeclsExpr f (EApp fun a) = EApp <$> traverseDeclsExpr f fun <*> traverseDeclsExpr f a
+traverseDeclsExpr f (ETLam k b) = ETLam <$> traverseDeclsKind f k <*> traverseDeclsExpr f b
+traverseDeclsExpr f (ETApp e t) = ETApp <$> traverseDeclsExpr f e <*> traverseDeclsTy f t
+traverseDeclsExpr f (ECoLam t1 t2 b) = ECoLam <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsExpr f b
+traverseDeclsExpr f (ECoLamR t1 t2 b) = ECoLamR <$> traverseDeclsTy f t1 <*> traverseDeclsTy f t2 <*> traverseDeclsExpr f b
+traverseDeclsExpr f (EPack d w e) = EPack <$> traverseDeclsTy f d <*> traverseDeclsTy f w <*> traverseDeclsExpr f e
+traverseDeclsExpr f (EUnpackPack d w e b) =
+    EUnpackPack <$> traverseDeclsTy f d <*> traverseDeclsTy f w <*> traverseDeclsExpr f e <*> traverseDeclsExpr f b
+traverseDeclsExpr f (EUnpackCase sc p r arms) =
+    EUnpackCase <$> traverseDeclsTy f sc <*> traverseDeclsExpr f p <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) arms
+traverseDeclsExpr f (EUnpackNested sc p r arms) =
+    EUnpackNested <$> traverseDeclsTy f sc <*> traverseDeclsExpr f p <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) arms
+traverseDeclsExpr f (EUnpack sc p r b) =
+    EUnpack <$> traverseDeclsTy f sc <*> traverseDeclsExpr f p <*> traverseDeclsTy f r <*> traverseDeclsExpr f b
+traverseDeclsExpr f (EPrivateField sc o c) =
+    EPrivateField <$> traverseDeclsTy f sc <*> traverseDeclsExpr f o <*> traverseDeclsExpr f c
+traverseDeclsExpr f (EObservedCase sc o c r arms) =
+    EObservedCase
+        <$> traverseDeclsTy f sc
+        <*> traverseDeclsExpr f o
+        <*> traverseDeclsExpr f c
+        <*> traverseDeclsTy f r
+        <*> traverse (traverseDeclsExpr f) arms
+traverseDeclsExpr f (EObservedField sc o c) =
+    EObservedField <$> traverseDeclsTy f sc <*> traverseDeclsExpr f o <*> traverseDeclsExpr f c
+traverseDeclsExpr f (ECoApp fun c) = ECoApp <$> traverseDeclsExpr f fun <*> traverseDeclsCo f c
+traverseDeclsExpr f (ECoAppR fun r) = ECoAppR <$> traverseDeclsExpr f fun <*> traverseDeclsRCo f r
+traverseDeclsExpr f (ECast e c) = ECast <$> traverseDeclsExpr f e <*> traverseDeclsCo f c
+traverseDeclsExpr f (ECastR e r) = ECastR <$> traverseDeclsExpr f e <*> traverseDeclsRCo f r
+traverseDeclsExpr f (ECon d i ts ord xs kos es) =
+    ECon
+        <$> f d
+        <*> pure i
+        <*> traverse (traverseDeclsTy f) ts
+        <*> pure ord
+        <*> traverse (traverseDeclsTy f) xs
+        <*> traverse (traverseDeclsRArg f) kos
+        <*> traverse (traverseDeclsExpr f) es
+traverseDeclsExpr f (ECase s r alts) =
+    ECase <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) alts
+traverseDeclsExpr f (ECaseMatch s r m u) =
+    ECaseMatch <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> traverseDeclsExpr f m <*> traverseDeclsExpr f u
+traverseDeclsExpr f (ECaseR i s c r alts) =
+    ECaseR <$> traverseDeclsTy f i <*> traverseDeclsExpr f s <*> traverseDeclsCo f c <*> traverseDeclsTy f r <*> traverse (traverseDeclsExpr f) alts
+traverseDeclsExpr f (ECaseLit s r keys arms def) =
+    ECaseLit <$> traverseDeclsExpr f s <*> traverseDeclsTy f r <*> pure keys <*> traverse (traverseDeclsExpr f) arms <*> traverseDeclsExpr f def
+traverseDeclsExpr f (ELet a e b) = ELet <$> traverseDeclsTy f a <*> traverseDeclsExpr f e <*> traverseDeclsExpr f b
+traverseDeclsExpr f (EFix a e) = EFix <$> traverseDeclsTy f a <*> traverseDeclsExpr f e
+traverseDeclsExpr _ (ELit l) = pure (ELit l)
+traverseDeclsExpr f (ETy t) = ETy <$> traverseDeclsTy f t
+traverseDeclsExpr f (EAbsurd r c) = EAbsurd <$> traverseDeclsTy f r <*> traverseDeclsCo f c
+
+-- | Collect all declaration indices referenced by a signature declaration.
 declRefs :: Decl -> IntSet.IntSet
-declRefs (MkDecl ks cons) =
-    IntSet.unions (map kindRefs ks ++ map conRefs cons)
-declRefs (MkNewDecl ks rep) =
-    IntSet.unions (tyRefs rep : map kindRefs ks)
-declRefs (MkFamilyDecl ks _ rules) =
-    IntSet.unions (map kindRefs ks ++ map ruleRefs rules)
-
-conRefs :: Con -> IntSet.IntSet
-conRefs (MkCon slots) = IntSet.unions (map slotRefs slots)
-
-slotRefs :: Slot -> IntSet.IntSet
-slotRefs (SEx k) = kindRefs k
-slotRefs (SEq (MkEqn l r)) = IntSet.union (tyRefs l) (tyRefs r)
-slotRefs (SEqR (MkEqn l r)) = IntSet.union (tyRefs l) (tyRefs r)
-slotRefs (SField t) = tyRefs t
-slotRefs (SPrimField _) = IntSet.empty
-slotRefs (SRField t) = tyRefs t
-
-ruleRefs :: FamilyRule -> IntSet.IntSet
-ruleRefs (MkFamilyRule ks pats rhs) =
-    IntSet.unions (tyRefs rhs : map kindRefs ks ++ map patRefs pats)
-
-patRefs :: FamilyPat -> IntSet.IntSet
-patRefs Capture = IntSet.empty
-patRefs (Constructor d ps) = IntSet.insert (natToInt d) (IntSet.unions (map patRefs ps))
-
-kindRefs :: Kind -> IntSet.IntSet
-kindRefs KType = IntSet.empty
-kindRefs (KUnboxed _) = IntSet.empty
-kindRefs (KTy t) = tyRefs t
-kindRefs (KFun m k1 k2) = IntSet.unions [tyRefs m, kindRefs k1, kindRefs k2]
-
-tyRefs :: Ty -> IntSet.IntSet
-tyRefs (TVar _) = IntSet.empty
-tyRefs TMatchability = IntSet.empty
-tyRefs (TArr m a b) = IntSet.unions [tyRefs m, tyRefs a, tyRefs b]
-tyRefs (TAll m k b) = IntSet.unions [tyRefs m, kindRefs k, tyRefs b]
-tyRefs (TExists _ k b) = IntSet.union (kindRefs k) (tyRefs b)
-tyRefs (TPi _ a b) = IntSet.union (tyRefs a) (tyRefs b)
-tyRefs (TCoArr t1 t2 b) = IntSet.unions [tyRefs t1, tyRefs t2, tyRefs b]
-tyRefs (TCoArrR t1 t2 b) = IntSet.unions [tyRefs t1, tyRefs t2, tyRefs b]
-tyRefs (TCon d) = IntSet.singleton (natToInt d)
-tyRefs (TFam f args) = IntSet.insert (natToInt f) (IntSet.unions (map tyRefs args))
-tyRefs (THidden e) = exprRefs e
-tyRefs (TPrim _) = IntSet.empty
-tyRefs (TApp f a) = IntSet.union (tyRefs f) (tyRefs a)
-tyRefs (TCast u rco) = IntSet.union (tyRefs u) (rcoRefs rco)
-tyRefs (TCo co) = coRefs co
-tyRefs (TPro d _ ts fs) = IntSet.insert (natToInt d) (IntSet.unions (map tyRefs ts ++ map tyRefs fs))
-tyRefs (TTm e) = exprRefs e
-
-coRefs :: Co -> IntSet.IntSet
-coRefs (CoVar _) = IntSet.empty
-coRefs (CoRefl t) = tyRefs t
-coRefs (CoSym c) = coRefs c
-coRefs (CoTrans c1 c2) = IntSet.union (coRefs c1) (coRefs c2)
-coRefs (CoCon d cs) = IntSet.insert (natToInt d) (IntSet.unions (map coRefs cs))
-coRefs (CoFamily f _ sub lhs) = IntSet.insert (natToInt f) (IntSet.unions (map tyRefs sub ++ map tyRefs lhs))
-coRefs (CoFamilyCong f cs) = IntSet.insert (natToInt f) (IntSet.unions (map coRefs cs))
-coRefs (CoApp c1 c2) = IntSet.union (coRefs c1) (coRefs c2)
-coRefs (CoAppL c) = coRefs c
-coRefs (CoAppR c) = coRefs c
-coRefs (CoPro d _ ts cs) = IntSet.insert (natToInt d) (IntSet.unions (map tyRefs ts ++ map coRefs cs))
-coRefs (CoStep e1 e2) = IntSet.union (exprRefs e1) (exprRefs e2)
-coRefs (CoNth _ c) = coRefs c
-coRefs (CoField _ _ xs kos es c) =
-    IntSet.unions (coRefs c : map tyRefs xs ++ map rargRefs kos ++ map exprRefs es)
-coRefs (CoCall f cs) = IntSet.unions (exprRefs f : map coRefs cs)
-coRefs (CoCase r s cs) = IntSet.unions (coRefs r : coRefs s : map coRefs cs)
-coRefs (CoCaseR i k1 k2 r s cs) =
-    IntSet.unions (coRefs i : coRefs k1 : coRefs k2 : coRefs r : coRefs s : map coRefs cs)
-coRefs (CoFieldR _ _ xs kos es rco) =
-    IntSet.unions (rcoRefs rco : map tyRefs xs ++ map rargRefs kos ++ map exprRefs es)
-coRefs (CoCoArrL rco) = rcoRefs rco
-coRefs (CoCoArrR rco) = rcoRefs rco
-coRefs (CoAllDom rco) = rcoRefs rco
-coRefs (CoArr m c1 c2) = IntSet.unions [tyRefs m, coRefs c1, coRefs c2]
-coRefs (CoAll m k c) = IntSet.unions [tyRefs m, kindRefs k, coRefs c]
-coRefs (CoAllFunFlag m fc k1 k2 b) = IntSet.unions [tyRefs m, coRefs fc, kindRefs k1, kindRefs k2, tyRefs b]
-coRefs (CoAllIndexDom m1 m2 dc b) = IntSet.unions [tyRefs m1, tyRefs m2, coRefs dc, tyRefs b]
-coRefs (CoAllFunBody m fc k1 k2 b) = IntSet.unions [tyRefs m, coRefs fc, kindRefs k1, kindRefs k2, tyRefs b]
-coRefs (CoExists _ c) = coRefs c
-coRefs (CoPi _ _ a c) = IntSet.union (tyRefs a) (coRefs c)
-coRefs (CoPiD _ _ c1 c2) = IntSet.union (coRefs c1) (coRefs c2)
-coRefs (CoPiDom c) = coRefs c
-coRefs (CoDom c) = coRefs c
-coRefs (CoCod c) = coRefs c
-coRefs (CoInst c t) = IntSet.union (coRefs c) (tyRefs t)
-coRefs (CoGRefl t c) = IntSet.union (tyRefs t) (coRefs c)
-coRefs (CoGReflFun t rco) = IntSet.union (tyRefs t) (rcoRefs rco)
-
-rcoRefs :: RCo -> IntSet.IntSet
-rcoRefs (RCoVar _) = IntSet.empty
-rcoRefs (RCoRefl t) = tyRefs t
-rcoRefs (RCoPackPush t1 t2 e r) = IntSet.unions [tyRefs t1, tyRefs t2, exprRefs e, rcoRefs r]
-rcoRefs (RCoReplay t1 t2 e1 e2) = IntSet.unions [tyRefs t1, tyRefs t2, exprRefs e1, exprRefs e2]
-rcoRefs (RCoSym r) = rcoRefs r
-rcoRefs (RCoTrans r1 r2) = IntSet.union (rcoRefs r1) (rcoRefs r2)
-rcoRefs (RCoSub c) = coRefs c
-rcoRefs (RCoNew d ts) = IntSet.insert (natToInt d) (IntSet.unions (map tyRefs ts))
-rcoRefs (RCoArr m r1 r2) = IntSet.unions [tyRefs m, rcoRefs r1, rcoRefs r2]
-rcoRefs (RCoAll m k r) = IntSet.unions [tyRefs m, kindRefs k, rcoRefs r]
-rcoRefs (RCoExists _ r) = rcoRefs r
-rcoRefs (RCoPi _ _ a r) = IntSet.union (tyRefs a) (rcoRefs r)
-rcoRefs (RCoPiD _ _ c r) = IntSet.union (coRefs c) (rcoRefs r)
-rcoRefs (RCoCon d args) = IntSet.insert (natToInt d) (IntSet.unions (map rargRefs args))
-rcoRefs (RCoApp r c) = IntSet.union (rcoRefs r) (coRefs c)
-rcoRefs (RCoDom r) = rcoRefs r
-rcoRefs (RCoCod r) = rcoRefs r
-rcoRefs (RCoInst r t) = IntSet.union (rcoRefs r) (tyRefs t)
-rcoRefs (RCoInstK r t) = IntSet.union (rcoRefs r) (tyRefs t)
-rcoRefs (RCoInstArr r t) = IntSet.union (rcoRefs r) (tyRefs t)
-rcoRefs (RCoPiDom r) = rcoRefs r
-rcoRefs (RCoFunDom r) = rcoRefs r
-rcoRefs (RCoFunInst r e) = IntSet.union (rcoRefs r) (exprRefs e)
-rcoRefs (RCoInstR r e) = IntSet.union (rcoRefs r) (exprRefs e)
-rcoRefs (RCoCoInst r c) = IntSet.union (rcoRefs r) (coRefs c)
-rcoRefs (RCoRCoArrL r) = rcoRefs r
-rcoRefs (RCoRCoArrR r) = rcoRefs r
-rcoRefs (RCoRCoInst r1 r2) = IntSet.union (rcoRefs r1) (rcoRefs r2)
-rcoRefs (RCoField _ _ xs kos es r) =
-    IntSet.unions (rcoRefs r : map tyRefs xs ++ map rargRefs kos ++ map exprRefs es)
-
-rargRefs :: RArg -> IntSet.IntSet
-rargRefs (RANom c) = coRefs c
-rargRefs (RARep r) = rcoRefs r
-rargRefs (RAPhant t1 t2) = IntSet.union (tyRefs t1) (tyRefs t2)
-
-exprRefs :: Expr -> IntSet.IntSet
-exprRefs (EVar _) = IntSet.empty
-exprRefs (EMatch _) = IntSet.empty
-exprRefs (ELam a b) = IntSet.union (tyRefs a) (exprRefs b)
-exprRefs (ELamR _ a b) = IntSet.union (tyRefs a) (exprRefs b)
-exprRefs (EApp f a) = IntSet.union (exprRefs f) (exprRefs a)
-exprRefs (ETLam k b) = IntSet.union (kindRefs k) (exprRefs b)
-exprRefs (ETApp e t) = IntSet.union (exprRefs e) (tyRefs t)
-exprRefs (ECoLam t1 t2 b) = IntSet.unions [tyRefs t1, tyRefs t2, exprRefs b]
-exprRefs (ECoLamR t1 t2 b) = IntSet.unions [tyRefs t1, tyRefs t2, exprRefs b]
-exprRefs (EPack d w e) = IntSet.unions [tyRefs d, tyRefs w, exprRefs e]
-exprRefs (EUnpackPack d w e b) = IntSet.unions [tyRefs d, tyRefs w, exprRefs e, exprRefs b]
-exprRefs (EUnpackCase sc p r arms) = IntSet.unions (tyRefs sc : exprRefs p : tyRefs r : map exprRefs arms)
-exprRefs (EUnpackNested sc p r arms) = IntSet.unions (tyRefs sc : exprRefs p : tyRefs r : map exprRefs arms)
-exprRefs (EUnpack sc p r b) = IntSet.unions [tyRefs sc, exprRefs p, tyRefs r, exprRefs b]
-exprRefs (EPrivateField sc o c) = IntSet.unions [tyRefs sc, exprRefs o, exprRefs c]
-exprRefs (EObservedCase sc o c r arms) =
-    IntSet.unions (tyRefs sc : exprRefs o : exprRefs c : tyRefs r : map exprRefs arms)
-exprRefs (EObservedField sc o c) = IntSet.unions [tyRefs sc, exprRefs o, exprRefs c]
-exprRefs (ECoApp f c) = IntSet.union (exprRefs f) (coRefs c)
-exprRefs (ECoAppR f r) = IntSet.union (exprRefs f) (rcoRefs r)
-exprRefs (ECast e c) = IntSet.union (exprRefs e) (coRefs c)
-exprRefs (ECastR e r) = IntSet.union (exprRefs e) (rcoRefs r)
-exprRefs (ECon d _ ts _ xs kos es) =
-    IntSet.insert (natToInt d) (IntSet.unions (map tyRefs ts ++ map tyRefs xs ++ map rargRefs kos ++ map exprRefs es))
-exprRefs (ECase s r alts) = IntSet.unions (exprRefs s : tyRefs r : map exprRefs alts)
-exprRefs (ECaseMatch s r m u) = IntSet.unions [exprRefs s, tyRefs r, exprRefs m, exprRefs u]
-exprRefs (ECaseR i s c r alts) = IntSet.unions (tyRefs i : exprRefs s : coRefs c : tyRefs r : map exprRefs alts)
-exprRefs (ECaseLit s r _ arms def) = IntSet.unions (exprRefs s : tyRefs r : exprRefs def : map exprRefs arms)
-exprRefs (ELet a e b) = IntSet.unions [tyRefs a, exprRefs e, exprRefs b]
-exprRefs (EFix a e) = IntSet.union (tyRefs a) (exprRefs e)
-exprRefs (ELit _) = IntSet.empty
-exprRefs (ETy t) = tyRefs t
-exprRefs (EAbsurd r c) = IntSet.union (tyRefs r) (coRefs c)
-
--- ---------------------------------------------------------------------------
--- Declaration-index remapping across all kernel syntax categories
--- ---------------------------------------------------------------------------
+declRefs = collectDecls traverseDeclsDecl
 
 remapIdx :: IntMap.IntMap Int -> Nat -> Either String Nat
 remapIdx dm d =
@@ -384,221 +479,31 @@ remapIdx dm d =
 
 -- | Remap all declaration indices inside a signature declaration.
 remapDecl :: IntMap.IntMap Int -> Decl -> Either String Decl
-remapDecl dm (MkDecl ks cons) =
-    MkDecl <$> mapM (remapKind dm) ks <*> mapM (remapCon dm) cons
-remapDecl dm (MkNewDecl ks rep) =
-    MkNewDecl <$> mapM (remapKind dm) ks <*> remapTy dm rep
-remapDecl dm (MkFamilyDecl ks mode rules) =
-    MkFamilyDecl <$> mapM (remapKind dm) ks <*> pure mode <*> mapM (remapRule dm) rules
-
-remapCon :: IntMap.IntMap Int -> Con -> Either String Con
-remapCon dm (MkCon slots) = MkCon <$> mapM (remapSlot dm) slots
-
-remapSlot :: IntMap.IntMap Int -> Slot -> Either String Slot
-remapSlot dm (SEx k) = SEx <$> remapKind dm k
-remapSlot dm (SEq (MkEqn l r)) = SEq <$> (MkEqn <$> remapTy dm l <*> remapTy dm r)
-remapSlot dm (SEqR (MkEqn l r)) = SEqR <$> (MkEqn <$> remapTy dm l <*> remapTy dm r)
-remapSlot dm (SField t) = SField <$> remapTy dm t
-remapSlot _ (SPrimField p) = Right (SPrimField p)
-remapSlot dm (SRField t) = SRField <$> remapTy dm t
-
-remapRule :: IntMap.IntMap Int -> FamilyRule -> Either String FamilyRule
-remapRule dm (MkFamilyRule ks pats rhs) =
-    MkFamilyRule <$> mapM (remapKind dm) ks <*> mapM (remapPat dm) pats <*> remapTy dm rhs
-
-remapPat :: IntMap.IntMap Int -> FamilyPat -> Either String FamilyPat
-remapPat _ Capture = Right Capture
-remapPat dm (Constructor d ps) = Constructor <$> remapIdx dm d <*> mapM (remapPat dm) ps
+remapDecl dm = traverseDeclsDecl (remapIdx dm)
 
 -- | Remap all declaration indices inside a kind.
 remapKind :: IntMap.IntMap Int -> Kind -> Either String Kind
-remapKind _ KType = Right KType
-remapKind _ (KUnboxed r) = Right (KUnboxed r)
-remapKind dm (KTy t) = KTy <$> remapTy dm t
-remapKind dm (KFun m k1 k2) = KFun <$> remapTy dm m <*> remapKind dm k1 <*> remapKind dm k2
+remapKind dm = traverseDeclsKind (remapIdx dm)
 
 -- | Remap all declaration indices inside a type.
 remapTy :: IntMap.IntMap Int -> Ty -> Either String Ty
-remapTy _ (TVar x) = Right (TVar x)
-remapTy _ TMatchability = Right TMatchability
-remapTy dm (TArr m a b) = TArr <$> remapTy dm m <*> remapTy dm a <*> remapTy dm b
-remapTy dm (TAll m k b) = TAll <$> remapTy dm m <*> remapKind dm k <*> remapTy dm b
-remapTy dm (TExists f k b) = TExists f <$> remapKind dm k <*> remapTy dm b
-remapTy dm (TPi vis a b) = TPi vis <$> remapTy dm a <*> remapTy dm b
-remapTy dm (TCoArr t1 t2 b) = TCoArr <$> remapTy dm t1 <*> remapTy dm t2 <*> remapTy dm b
-remapTy dm (TCoArrR t1 t2 b) = TCoArrR <$> remapTy dm t1 <*> remapTy dm t2 <*> remapTy dm b
-remapTy dm (TCon d) = TCon <$> remapIdx dm d
-remapTy dm (TFam f args) = TFam <$> remapIdx dm f <*> mapM (remapTy dm) args
-remapTy dm (THidden e) = THidden <$> remapExpr dm e
-remapTy _ (TPrim p) = Right (TPrim p)
-remapTy dm (TApp f a) = TApp <$> remapTy dm f <*> remapTy dm a
-remapTy dm (TCast u rco) = TCast <$> remapTy dm u <*> remapRCo dm rco
-remapTy dm (TCo co) = TCo <$> remapCo dm co
-remapTy dm (TPro d i ts fs) =
-    TPro <$> remapIdx dm d <*> pure i <*> mapM (remapTy dm) ts <*> mapM (remapTy dm) fs
-remapTy dm (TTm e) = TTm <$> remapExpr dm e
+remapTy dm = traverseDeclsTy (remapIdx dm)
 
 -- | Remap all declaration indices inside a nominal coercion.
 remapCo :: IntMap.IntMap Int -> Co -> Either String Co
-remapCo _ (CoVar x) = Right (CoVar x)
-remapCo dm (CoRefl t) = CoRefl <$> remapTy dm t
-remapCo dm (CoSym c) = CoSym <$> remapCo dm c
-remapCo dm (CoTrans c1 c2) = CoTrans <$> remapCo dm c1 <*> remapCo dm c2
-remapCo dm (CoCon d cs) = CoCon <$> remapIdx dm d <*> mapM (remapCo dm) cs
-remapCo dm (CoFamily f br sub lhs) =
-    CoFamily <$> remapIdx dm f <*> pure br <*> mapM (remapTy dm) sub <*> mapM (remapTy dm) lhs
-remapCo dm (CoFamilyCong f cs) = CoFamilyCong <$> remapIdx dm f <*> mapM (remapCo dm) cs
-remapCo dm (CoApp c1 c2) = CoApp <$> remapCo dm c1 <*> remapCo dm c2
-remapCo dm (CoAppL c) = CoAppL <$> remapCo dm c
-remapCo dm (CoAppR c) = CoAppR <$> remapCo dm c
-remapCo dm (CoPro d i ts cs) =
-    CoPro <$> remapIdx dm d <*> pure i <*> mapM (remapTy dm) ts <*> mapM (remapCo dm) cs
-remapCo dm (CoStep e1 e2) = CoStep <$> remapExpr dm e1 <*> remapExpr dm e2
-remapCo dm (CoNth k c) = CoNth k <$> remapCo dm c
-remapCo dm (CoField j k xs kos es c) =
-    CoField j k
-        <$> mapM (remapTy dm) xs
-        <*> mapM (remapRArg dm) kos
-        <*> mapM (remapExpr dm) es
-        <*> remapCo dm c
-remapCo dm (CoCall f cs) = CoCall <$> remapExpr dm f <*> mapM (remapCo dm) cs
-remapCo dm (CoCase r s cs) = CoCase <$> remapCo dm r <*> remapCo dm s <*> mapM (remapCo dm) cs
-remapCo dm (CoCaseR i k1 k2 r s cs) =
-    CoCaseR
-        <$> remapCo dm i
-        <*> remapCo dm k1
-        <*> remapCo dm k2
-        <*> remapCo dm r
-        <*> remapCo dm s
-        <*> mapM (remapCo dm) cs
-remapCo dm (CoFieldR j k xs kos es rco) =
-    CoFieldR j k
-        <$> mapM (remapTy dm) xs
-        <*> mapM (remapRArg dm) kos
-        <*> mapM (remapExpr dm) es
-        <*> remapRCo dm rco
-remapCo dm (CoCoArrL rco) = CoCoArrL <$> remapRCo dm rco
-remapCo dm (CoCoArrR rco) = CoCoArrR <$> remapRCo dm rco
-remapCo dm (CoAllDom rco) = CoAllDom <$> remapRCo dm rco
-remapCo dm (CoArr m c1 c2) = CoArr <$> remapTy dm m <*> remapCo dm c1 <*> remapCo dm c2
-remapCo dm (CoAll m k c) = CoAll <$> remapTy dm m <*> remapKind dm k <*> remapCo dm c
-remapCo dm (CoAllFunFlag m fc k1 k2 b) =
-    CoAllFunFlag <$> remapTy dm m <*> remapCo dm fc <*> remapKind dm k1 <*> remapKind dm k2 <*> remapTy dm b
-remapCo dm (CoAllIndexDom m1 m2 dc b) =
-    CoAllIndexDom <$> remapTy dm m1 <*> remapTy dm m2 <*> remapCo dm dc <*> remapTy dm b
-remapCo dm (CoAllFunBody m fc k1 k2 b) =
-    CoAllFunBody <$> remapTy dm m <*> remapCo dm fc <*> remapKind dm k1 <*> remapKind dm k2 <*> remapTy dm b
-remapCo dm (CoExists f c) = CoExists f <$> remapCo dm c
-remapCo dm (CoPi v1 v2 a c) = CoPi v1 v2 <$> remapTy dm a <*> remapCo dm c
-remapCo dm (CoPiD v1 v2 c1 c2) = CoPiD v1 v2 <$> remapCo dm c1 <*> remapCo dm c2
-remapCo dm (CoPiDom c) = CoPiDom <$> remapCo dm c
-remapCo dm (CoDom c) = CoDom <$> remapCo dm c
-remapCo dm (CoCod c) = CoCod <$> remapCo dm c
-remapCo dm (CoInst c t) = CoInst <$> remapCo dm c <*> remapTy dm t
-remapCo dm (CoGRefl t c) = CoGRefl <$> remapTy dm t <*> remapCo dm c
-remapCo dm (CoGReflFun t rco) = CoGReflFun <$> remapTy dm t <*> remapRCo dm rco
+remapCo dm = traverseDeclsCo (remapIdx dm)
 
 -- | Remap all declaration indices inside a representational coercion.
 remapRCo :: IntMap.IntMap Int -> RCo -> Either String RCo
-remapRCo _ (RCoVar x) = Right (RCoVar x)
-remapRCo dm (RCoRefl t) = RCoRefl <$> remapTy dm t
-remapRCo dm (RCoPackPush t1 t2 e r) =
-    RCoPackPush <$> remapTy dm t1 <*> remapTy dm t2 <*> remapExpr dm e <*> remapRCo dm r
-remapRCo dm (RCoReplay t1 t2 e1 e2) =
-    RCoReplay <$> remapTy dm t1 <*> remapTy dm t2 <*> remapExpr dm e1 <*> remapExpr dm e2
-remapRCo dm (RCoSym r) = RCoSym <$> remapRCo dm r
-remapRCo dm (RCoTrans r1 r2) = RCoTrans <$> remapRCo dm r1 <*> remapRCo dm r2
-remapRCo dm (RCoSub c) = RCoSub <$> remapCo dm c
-remapRCo dm (RCoNew d ts) = RCoNew <$> remapIdx dm d <*> mapM (remapTy dm) ts
-remapRCo dm (RCoArr m r1 r2) = RCoArr <$> remapTy dm m <*> remapRCo dm r1 <*> remapRCo dm r2
-remapRCo dm (RCoAll m k r) = RCoAll <$> remapTy dm m <*> remapKind dm k <*> remapRCo dm r
-remapRCo dm (RCoExists f r) = RCoExists f <$> remapRCo dm r
-remapRCo dm (RCoPi v1 v2 a r) = RCoPi v1 v2 <$> remapTy dm a <*> remapRCo dm r
-remapRCo dm (RCoPiD v1 v2 c r) = RCoPiD v1 v2 <$> remapCo dm c <*> remapRCo dm r
-remapRCo dm (RCoCon d args) = RCoCon <$> remapIdx dm d <*> mapM (remapRArg dm) args
-remapRCo dm (RCoApp r c) = RCoApp <$> remapRCo dm r <*> remapCo dm c
-remapRCo dm (RCoDom r) = RCoDom <$> remapRCo dm r
-remapRCo dm (RCoCod r) = RCoCod <$> remapRCo dm r
-remapRCo dm (RCoInst r t) = RCoInst <$> remapRCo dm r <*> remapTy dm t
-remapRCo dm (RCoInstK r t) = RCoInstK <$> remapRCo dm r <*> remapTy dm t
-remapRCo dm (RCoInstArr r t) = RCoInstArr <$> remapRCo dm r <*> remapTy dm t
-remapRCo dm (RCoPiDom r) = RCoPiDom <$> remapRCo dm r
-remapRCo dm (RCoFunDom r) = RCoFunDom <$> remapRCo dm r
-remapRCo dm (RCoFunInst r e) = RCoFunInst <$> remapRCo dm r <*> remapExpr dm e
-remapRCo dm (RCoInstR r e) = RCoInstR <$> remapRCo dm r <*> remapExpr dm e
-remapRCo dm (RCoCoInst r c) = RCoCoInst <$> remapRCo dm r <*> remapCo dm c
-remapRCo dm (RCoRCoArrL r) = RCoRCoArrL <$> remapRCo dm r
-remapRCo dm (RCoRCoArrR r) = RCoRCoArrR <$> remapRCo dm r
-remapRCo dm (RCoRCoInst r1 r2) = RCoRCoInst <$> remapRCo dm r1 <*> remapRCo dm r2
-remapRCo dm (RCoField j k xs kos es r) =
-    RCoField j k
-        <$> mapM (remapTy dm) xs
-        <*> mapM (remapRArg dm) kos
-        <*> mapM (remapExpr dm) es
-        <*> remapRCo dm r
+remapRCo dm = traverseDeclsRCo (remapIdx dm)
 
 -- | Remap all declaration indices inside a representational argument.
 remapRArg :: IntMap.IntMap Int -> RArg -> Either String RArg
-remapRArg dm (RANom c) = RANom <$> remapCo dm c
-remapRArg dm (RARep r) = RARep <$> remapRCo dm r
-remapRArg dm (RAPhant t1 t2) = RAPhant <$> remapTy dm t1 <*> remapTy dm t2
+remapRArg dm = traverseDeclsRArg (remapIdx dm)
 
 -- | Remap all declaration indices inside an expression.
 remapExpr :: IntMap.IntMap Int -> Expr -> Either String Expr
-remapExpr _ (EVar x) = Right (EVar x)
-remapExpr _ (EMatch f) = Right (EMatch f)
-remapExpr dm (ELam a b) = ELam <$> remapTy dm a <*> remapExpr dm b
-remapExpr dm (ELamR vis a b) = ELamR vis <$> remapTy dm a <*> remapExpr dm b
-remapExpr dm (EApp f a) = EApp <$> remapExpr dm f <*> remapExpr dm a
-remapExpr dm (ETLam k b) = ETLam <$> remapKind dm k <*> remapExpr dm b
-remapExpr dm (ETApp e t) = ETApp <$> remapExpr dm e <*> remapTy dm t
-remapExpr dm (ECoLam t1 t2 b) = ECoLam <$> remapTy dm t1 <*> remapTy dm t2 <*> remapExpr dm b
-remapExpr dm (ECoLamR t1 t2 b) = ECoLamR <$> remapTy dm t1 <*> remapTy dm t2 <*> remapExpr dm b
-remapExpr dm (EPack d w e) = EPack <$> remapTy dm d <*> remapTy dm w <*> remapExpr dm e
-remapExpr dm (EUnpackPack d w e b) =
-    EUnpackPack <$> remapTy dm d <*> remapTy dm w <*> remapExpr dm e <*> remapExpr dm b
-remapExpr dm (EUnpackCase sc p r arms) =
-    EUnpackCase <$> remapTy dm sc <*> remapExpr dm p <*> remapTy dm r <*> mapM (remapExpr dm) arms
-remapExpr dm (EUnpackNested sc p r arms) =
-    EUnpackNested <$> remapTy dm sc <*> remapExpr dm p <*> remapTy dm r <*> mapM (remapExpr dm) arms
-remapExpr dm (EUnpack sc p r b) =
-    EUnpack <$> remapTy dm sc <*> remapExpr dm p <*> remapTy dm r <*> remapExpr dm b
-remapExpr dm (EPrivateField sc o c) =
-    EPrivateField <$> remapTy dm sc <*> remapExpr dm o <*> remapExpr dm c
-remapExpr dm (EObservedCase sc o c r arms) =
-    EObservedCase
-        <$> remapTy dm sc
-        <*> remapExpr dm o
-        <*> remapExpr dm c
-        <*> remapTy dm r
-        <*> mapM (remapExpr dm) arms
-remapExpr dm (EObservedField sc o c) =
-    EObservedField <$> remapTy dm sc <*> remapExpr dm o <*> remapExpr dm c
-remapExpr dm (ECoApp f c) = ECoApp <$> remapExpr dm f <*> remapCo dm c
-remapExpr dm (ECoAppR f r) = ECoAppR <$> remapExpr dm f <*> remapRCo dm r
-remapExpr dm (ECast e c) = ECast <$> remapExpr dm e <*> remapCo dm c
-remapExpr dm (ECastR e r) = ECastR <$> remapExpr dm e <*> remapRCo dm r
-remapExpr dm (ECon d i ts ord xs kos es) =
-    ECon
-        <$> remapIdx dm d
-        <*> pure i
-        <*> mapM (remapTy dm) ts
-        <*> pure ord
-        <*> mapM (remapTy dm) xs
-        <*> mapM (remapRArg dm) kos
-        <*> mapM (remapExpr dm) es
-remapExpr dm (ECase s r alts) = ECase <$> remapExpr dm s <*> remapTy dm r <*> mapM (remapExpr dm) alts
-remapExpr dm (ECaseMatch s r m u) =
-    ECaseMatch <$> remapExpr dm s <*> remapTy dm r <*> remapExpr dm m <*> remapExpr dm u
-remapExpr dm (ECaseR i s c r alts) =
-    ECaseR <$> remapTy dm i <*> remapExpr dm s <*> remapCo dm c <*> remapTy dm r <*> mapM (remapExpr dm) alts
-remapExpr dm (ECaseLit s r keys arms def) =
-    ECaseLit <$> remapExpr dm s <*> remapTy dm r <*> pure keys <*> mapM (remapExpr dm) arms <*> remapExpr dm def
-remapExpr dm (ELet a e b) = ELet <$> remapTy dm a <*> remapExpr dm e <*> remapExpr dm b
-remapExpr dm (EFix a e) = EFix <$> remapTy dm a <*> remapExpr dm e
-remapExpr _ (ELit l) = Right (ELit l)
-remapExpr dm (ETy t) = ETy <$> remapTy dm t
-remapExpr dm (EAbsurd r c) = EAbsurd <$> remapTy dm r <*> remapCo dm c
+remapExpr dm = traverseDeclsExpr (remapIdx dm)
 
 -- | Remap all declaration indices inside one binding.
 remapBinding :: IntMap.IntMap Int -> OhsBinding -> Either String OhsBinding
@@ -608,170 +513,255 @@ remapBinding dm b = do
     Right b{ohbType = ty', ohbBody = body'}
 
 -- ---------------------------------------------------------------------------
--- De Bruijn variable re-indexing across module telescopes
+-- De Bruijn variable traversal and re-indexing across module telescopes
 -- ---------------------------------------------------------------------------
 
 -- | Re-index de Bruijn variables in one binding given a binder-depth-aware mapping.
 reindexBinding :: (Int -> Nat -> Nat) -> OhsBinding -> OhsBinding
 reindexBinding f b =
     b
-        { ohbType = fmap (reindexTy f 0) (ohbType b)
-        , ohbBody = fmap (reindexExpr f 0) (ohbBody b)
+        { ohbType = fmap (runIdentity . traverseVarsTy (\c x -> Identity (f c x)) 0) (ohbType b)
+        , ohbBody = fmap (runIdentity . traverseVarsExpr (\c x -> Identity (f c x)) 0) (ohbBody b)
         }
 
-reindexKind :: (Int -> Nat -> Nat) -> Int -> Kind -> Kind
-reindexKind _ _ KType = KType
-reindexKind _ _ (KUnboxed rep) = KUnboxed rep
-reindexKind f c (KTy a) = KTy (reindexTy f c a)
-reindexKind f c (KFun m k1 k2) = KFun (reindexTy f c m) (reindexKind f c k1) (reindexKind f (c + 1) k2)
+-- | Traverse de Bruijn variables inside a kind with the current binder depth.
+traverseVarsKind :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> Kind -> f Kind
+traverseVarsKind _ _ KType = pure KType
+traverseVarsKind _ _ (KUnboxed rep) = pure (KUnboxed rep)
+traverseVarsKind f c (KTy a) = KTy <$> traverseVarsTy f c a
+traverseVarsKind f c (KFun m k1 k2) =
+    KFun <$> traverseVarsTy f c m <*> traverseVarsKind f c k1 <*> traverseVarsKind f (c + 1) k2
 
-reindexTy :: (Int -> Nat -> Nat) -> Int -> Ty -> Ty
-reindexTy _ _ TMatchability = TMatchability
-reindexTy f c (TVar x) = TVar (f c x)
-reindexTy f c (TArr mf a b) = TArr (reindexTy f c mf) (reindexTy f c a) (reindexTy f c b)
-reindexTy f c (TAll mf ka b) = TAll (reindexTy f c mf) (reindexKind f c ka) (reindexTy f (c + 1) b)
-reindexTy f c (TExists flag ka b) = TExists flag (reindexKind f c ka) (reindexTy f (c + 1) b)
-reindexTy f c (TPi vis a b) = TPi vis (reindexTy f c a) (reindexTy f (c + 1) b)
-reindexTy f c (TCoArr t1 t2 b) = TCoArr (reindexTy f c t1) (reindexTy f c t2) (reindexTy f (c + 1) b)
-reindexTy f c (TCoArrR t1 t2 b) = TCoArrR (reindexTy f c t1) (reindexTy f c t2) (reindexTy f (c + 1) b)
-reindexTy f c (THidden p) = THidden (reindexExpr f c p)
-reindexTy f c (TFam fam args) = TFam fam (map (reindexTy f c) args)
-reindexTy _ _ (TCon d) = TCon d
-reindexTy _ _ (TPrim p) = TPrim p
-reindexTy f c (TApp fun a) = TApp (reindexTy f c fun) (reindexTy f c a)
-reindexTy f c (TCast t rco) = TCast (reindexTy f c t) (reindexRCo f c rco)
-reindexTy f c (TCo co) = TCo (reindexCo f c co)
-reindexTy f c (TPro d i ts fs) = TPro d i (map (reindexTy f c) ts) (map (reindexTy f c) fs)
-reindexTy f c (TTm e) = TTm (reindexExpr f c e)
+-- | Traverse de Bruijn variables inside a type with the current binder depth.
+traverseVarsTy :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> Ty -> f Ty
+traverseVarsTy _ _ TMatchability = pure TMatchability
+traverseVarsTy f c (TVar x) = TVar <$> f c x
+traverseVarsTy f c (TArr mf a b) = TArr <$> traverseVarsTy f c mf <*> traverseVarsTy f c a <*> traverseVarsTy f c b
+traverseVarsTy f c (TAll mf ka b) =
+    TAll <$> traverseVarsTy f c mf <*> traverseVarsKind f c ka <*> traverseVarsTy f (c + 1) b
+traverseVarsTy f c (TExists flag ka b) =
+    TExists flag <$> traverseVarsKind f c ka <*> traverseVarsTy f (c + 1) b
+traverseVarsTy f c (TPi vis a b) = TPi vis <$> traverseVarsTy f c a <*> traverseVarsTy f (c + 1) b
+traverseVarsTy f c (TCoArr t1 t2 b) =
+    TCoArr <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2 <*> traverseVarsTy f (c + 1) b
+traverseVarsTy f c (TCoArrR t1 t2 b) =
+    TCoArrR <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2 <*> traverseVarsTy f (c + 1) b
+traverseVarsTy f c (THidden p) = THidden <$> traverseVarsExpr f c p
+traverseVarsTy f c (TFam fam args) = TFam fam <$> traverse (traverseVarsTy f c) args
+traverseVarsTy _ _ (TCon d) = pure (TCon d)
+traverseVarsTy _ _ (TPrim p) = pure (TPrim p)
+traverseVarsTy f c (TApp fun a) = TApp <$> traverseVarsTy f c fun <*> traverseVarsTy f c a
+traverseVarsTy f c (TCast t rco) = TCast <$> traverseVarsTy f c t <*> traverseVarsRCo f c rco
+traverseVarsTy f c (TCo co) = TCo <$> traverseVarsCo f c co
+traverseVarsTy f c (TPro d i ts fs) =
+    TPro d i <$> traverse (traverseVarsTy f c) ts <*> traverse (traverseVarsTy f c) fs
+traverseVarsTy f c (TTm e) = TTm <$> traverseVarsExpr f c e
 
-reindexCo :: (Int -> Nat -> Nat) -> Int -> Co -> Co
-reindexCo f c (CoVar x) = CoVar (f c x)
-reindexCo f c (CoRefl t) = CoRefl (reindexTy f c t)
-reindexCo f c (CoSym co) = CoSym (reindexCo f c co)
-reindexCo f c (CoTrans c1 c2) = CoTrans (reindexCo f c c1) (reindexCo f c c2)
-reindexCo f c (CoFamily fam i ts as) = CoFamily fam i (map (reindexTy f c) ts) (map (reindexTy f c) as)
-reindexCo f c (CoFamilyCong fam cs) = CoFamilyCong fam (map (reindexCo f c) cs)
-reindexCo f c (CoCon d ks) = CoCon d (map (reindexCo f c) ks)
-reindexCo f c (CoApp c1 c2) = CoApp (reindexCo f c c1) (reindexCo f c c2)
-reindexCo f c (CoAppL co) = CoAppL (reindexCo f c co)
-reindexCo f c (CoAppR co) = CoAppR (reindexCo f c co)
-reindexCo f c (CoPro d i ts ks) = CoPro d i (map (reindexTy f c) ts) (map (reindexCo f c) ks)
-reindexCo f c (CoStep e1 e2) = CoStep (reindexExpr f c e1) (reindexExpr f c e2)
-reindexCo f c (CoNth n co) = CoNth n (reindexCo f c co)
-reindexCo f c (CoField j n xs kos es co) =
-    CoField j n (map (reindexTy f c) xs) (map (reindexRArg f c) kos) (map (reindexExpr f c) es) (reindexCo f c co)
-reindexCo f c (CoCaseR i k1 k2 r s0 ks) =
+-- | Traverse de Bruijn variables inside a nominal coercion with the current binder depth.
+traverseVarsCo :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> Co -> f Co
+traverseVarsCo f c (CoVar x) = CoVar <$> f c x
+traverseVarsCo f c (CoRefl t) = CoRefl <$> traverseVarsTy f c t
+traverseVarsCo f c (CoSym co) = CoSym <$> traverseVarsCo f c co
+traverseVarsCo f c (CoTrans c1 c2) = CoTrans <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoFamily fam i ts as) =
+    CoFamily fam i <$> traverse (traverseVarsTy f c) ts <*> traverse (traverseVarsTy f c) as
+traverseVarsCo f c (CoFamilyCong fam cs) = CoFamilyCong fam <$> traverse (traverseVarsCo f c) cs
+traverseVarsCo f c (CoCon d ks) = CoCon d <$> traverse (traverseVarsCo f c) ks
+traverseVarsCo f c (CoApp c1 c2) = CoApp <$> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoAppL co) = CoAppL <$> traverseVarsCo f c co
+traverseVarsCo f c (CoAppR co) = CoAppR <$> traverseVarsCo f c co
+traverseVarsCo f c (CoPro d i ts ks) =
+    CoPro d i <$> traverse (traverseVarsTy f c) ts <*> traverse (traverseVarsCo f c) ks
+traverseVarsCo f c (CoStep e1 e2) = CoStep <$> traverseVarsExpr f c e1 <*> traverseVarsExpr f c e2
+traverseVarsCo f c (CoNth n co) = CoNth n <$> traverseVarsCo f c co
+traverseVarsCo f c (CoField j n xs kos es co) =
+    CoField j n
+        <$> traverse (traverseVarsTy f c) xs
+        <*> traverse (traverseVarsRArg f c) kos
+        <*> traverse (traverseVarsExpr f c) es
+        <*> traverseVarsCo f c co
+traverseVarsCo f c (CoCaseR i k1 k2 r s0 ks) =
     CoCaseR
-        (reindexCo f c i)
-        (reindexCo f c k1)
-        (reindexCo f c k2)
-        (reindexCo f c r)
-        (reindexCo f c s0)
-        (map (reindexCo f c) ks)
-reindexCo f c (CoCase r s0 ks) = CoCase (reindexCo f c r) (reindexCo f c s0) (map (reindexCo f c) ks)
-reindexCo f c (CoCall fun ks) = CoCall (reindexExpr f c fun) (map (reindexCo f c) ks)
-reindexCo f c (CoFieldR j n xs kos es rco) =
-    CoFieldR j n (map (reindexTy f c) xs) (map (reindexRArg f c) kos) (map (reindexExpr f c) es) (reindexRCo f c rco)
-reindexCo f c (CoCoArrL rco) = CoCoArrL (reindexRCo f c rco)
-reindexCo f c (CoCoArrR rco) = CoCoArrR (reindexRCo f c rco)
-reindexCo f c (CoAllDom rco) = CoAllDom (reindexRCo f c rco)
-reindexCo f c (CoArr mf c1 c2) = CoArr (reindexTy f c mf) (reindexCo f c c1) (reindexCo f c c2)
-reindexCo f c (CoAllFunBody mf fc a b r) =
-    CoAllFunBody (reindexTy f c mf) (reindexCo f c fc) (reindexKind f c a) (reindexKind f (c + 1) b) (reindexTy f (c + 1) r)
-reindexCo f c (CoAllIndexDom mf m dc r) =
-    CoAllIndexDom (reindexTy f c mf) (reindexTy f c m) (reindexCo f c dc) (reindexTy f c r)
-reindexCo f c (CoAllFunFlag mf fc a b r) =
-    CoAllFunFlag (reindexTy f c mf) (reindexCo f c fc) (reindexKind f c a) (reindexKind f (c + 1) b) (reindexTy f (c + 1) r)
-reindexCo f c (CoAll mf ka co) = CoAll (reindexTy f c mf) (reindexKind f c ka) (reindexCo f (c + 1) co)
-reindexCo f c (CoExists flag co) = CoExists flag (reindexCo f c co)
-reindexCo f c (CoPi vl vr a co) = CoPi vl vr (reindexTy f c a) (reindexCo f (c + 1) co)
-reindexCo f c (CoPiD vl vr c1 c2) = CoPiD vl vr (reindexCo f c c1) (reindexCo f (c + 1) c2)
-reindexCo f c (CoPiDom co) = CoPiDom (reindexCo f c co)
-reindexCo f c (CoDom co) = CoDom (reindexCo f c co)
-reindexCo f c (CoCod co) = CoCod (reindexCo f c co)
-reindexCo f c (CoInst co t) = CoInst (reindexCo f c co) (reindexTy f c t)
-reindexCo f c (CoGReflFun t co) = CoGReflFun (reindexTy f c t) (reindexRCo f c co)
-reindexCo f c (CoGRefl t co) = CoGRefl (reindexTy f c t) (reindexCo f c co)
+        <$> traverseVarsCo f c i
+        <*> traverseVarsCo f c k1
+        <*> traverseVarsCo f c k2
+        <*> traverseVarsCo f c r
+        <*> traverseVarsCo f c s0
+        <*> traverse (traverseVarsCo f c) ks
+traverseVarsCo f c (CoCase r s0 ks) =
+    CoCase <$> traverseVarsCo f c r <*> traverseVarsCo f c s0 <*> traverse (traverseVarsCo f c) ks
+traverseVarsCo f c (CoCall fun ks) = CoCall <$> traverseVarsExpr f c fun <*> traverse (traverseVarsCo f c) ks
+traverseVarsCo f c (CoFieldR j n xs kos es rco) =
+    CoFieldR j n
+        <$> traverse (traverseVarsTy f c) xs
+        <*> traverse (traverseVarsRArg f c) kos
+        <*> traverse (traverseVarsExpr f c) es
+        <*> traverseVarsRCo f c rco
+traverseVarsCo f c (CoCoArrL rco) = CoCoArrL <$> traverseVarsRCo f c rco
+traverseVarsCo f c (CoCoArrR rco) = CoCoArrR <$> traverseVarsRCo f c rco
+traverseVarsCo f c (CoAllDom rco) = CoAllDom <$> traverseVarsRCo f c rco
+traverseVarsCo f c (CoArr mf c1 c2) =
+    CoArr <$> traverseVarsTy f c mf <*> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
+traverseVarsCo f c (CoAllFunBody mf fc a b r) =
+    CoAllFunBody
+        <$> traverseVarsTy f c mf
+        <*> traverseVarsCo f c fc
+        <*> traverseVarsKind f c a
+        <*> traverseVarsKind f (c + 1) b
+        <*> traverseVarsTy f (c + 1) r
+traverseVarsCo f c (CoAllIndexDom mf m dc r) =
+    CoAllIndexDom
+        <$> traverseVarsTy f c mf
+        <*> traverseVarsTy f c m
+        <*> traverseVarsCo f c dc
+        <*> traverseVarsTy f c r
+traverseVarsCo f c (CoAllFunFlag mf fc a b r) =
+    CoAllFunFlag
+        <$> traverseVarsTy f c mf
+        <*> traverseVarsCo f c fc
+        <*> traverseVarsKind f c a
+        <*> traverseVarsKind f (c + 1) b
+        <*> traverseVarsTy f c r
+traverseVarsCo f c (CoAll mf ka co) =
+    CoAll <$> traverseVarsTy f c mf <*> traverseVarsKind f c ka <*> traverseVarsCo f (c + 1) co
+traverseVarsCo f c (CoExists flag co) = CoExists flag <$> traverseVarsCo f c co
+traverseVarsCo f c (CoPi vl vr a co) = CoPi vl vr <$> traverseVarsTy f c a <*> traverseVarsCo f (c + 1) co
+traverseVarsCo f c (CoPiD vl vr c1 c2) = CoPiD vl vr <$> traverseVarsCo f c c1 <*> traverseVarsCo f (c + 1) c2
+traverseVarsCo f c (CoPiDom co) = CoPiDom <$> traverseVarsCo f c co
+traverseVarsCo f c (CoDom co) = CoDom <$> traverseVarsCo f c co
+traverseVarsCo f c (CoCod co) = CoCod <$> traverseVarsCo f c co
+traverseVarsCo f c (CoInst co t) = CoInst <$> traverseVarsCo f c co <*> traverseVarsTy f c t
+traverseVarsCo f c (CoGReflFun t co) = CoGReflFun <$> traverseVarsTy f c t <*> traverseVarsRCo f c co
+traverseVarsCo f c (CoGRefl t co) = CoGRefl <$> traverseVarsTy f c t <*> traverseVarsCo f c co
 
-reindexRCo :: (Int -> Nat -> Nat) -> Int -> RCo -> RCo
-reindexRCo f c (RCoVar x) = RCoVar (f c x)
-reindexRCo f c (RCoRefl t) = RCoRefl (reindexTy f c t)
-reindexRCo f c (RCoSym r) = RCoSym (reindexRCo f c r)
-reindexRCo f c (RCoTrans r1 r2) = RCoTrans (reindexRCo f c r1) (reindexRCo f c r2)
-reindexRCo f c (RCoSub co) = RCoSub (reindexCo f c co)
-reindexRCo f c (RCoNew d ts) = RCoNew d (map (reindexTy f c) ts)
-reindexRCo f c (RCoArr mf r1 r2) = RCoArr (reindexTy f c mf) (reindexRCo f c r1) (reindexRCo f c r2)
-reindexRCo f c (RCoAll mf ka r) = RCoAll (reindexTy f c mf) (reindexKind f c ka) (reindexRCo f (c + 1) r)
-reindexRCo f c (RCoReplay a b orig cur) =
-    RCoReplay (reindexTy f c a) (reindexTy f c b) (reindexExpr f c orig) (reindexExpr f c cur)
-reindexRCo f c (RCoPackPush l r p co) =
-    RCoPackPush (reindexTy f c l) (reindexTy f c r) (reindexExpr f c p) (reindexRCo f c co)
-reindexRCo f c (RCoExists flag r) = RCoExists flag (reindexRCo f c r)
-reindexRCo f c (RCoPi vl vr a r) = RCoPi vl vr (reindexTy f c a) (reindexRCo f (c + 1) r)
-reindexRCo f c (RCoPiD vl vr c1 r2) = RCoPiD vl vr (reindexCo f c c1) (reindexRCo f (c + 1) r2)
-reindexRCo f c (RCoCon d rargs) = RCoCon d (map (reindexRArg f c) rargs)
-reindexRCo f c (RCoApp r co) = RCoApp (reindexRCo f c r) (reindexCo f c co)
-reindexRCo f c (RCoDom r) = RCoDom (reindexRCo f c r)
-reindexRCo f c (RCoCod r) = RCoCod (reindexRCo f c r)
-reindexRCo f c (RCoInst r t) = RCoInst (reindexRCo f c r) (reindexTy f c t)
-reindexRCo f c (RCoInstK r t) = RCoInstK (reindexRCo f c r) (reindexTy f c t)
-reindexRCo f c (RCoInstArr r t) = RCoInstArr (reindexRCo f c r) (reindexTy f c t)
-reindexRCo f c (RCoPiDom r) = RCoPiDom (reindexRCo f c r)
-reindexRCo f c (RCoFunDom r) = RCoFunDom (reindexRCo f c r)
-reindexRCo f c (RCoRCoArrL r) = RCoRCoArrL (reindexRCo f c r)
-reindexRCo f c (RCoRCoArrR r) = RCoRCoArrR (reindexRCo f c r)
-reindexRCo f c (RCoInstR r e) = RCoInstR (reindexRCo f c r) (reindexExpr f c e)
-reindexRCo f c (RCoFunInst r e) = RCoFunInst (reindexRCo f c r) (reindexExpr f c e)
-reindexRCo f c (RCoCoInst r co) = RCoCoInst (reindexRCo f c r) (reindexCo f c co)
-reindexRCo f c (RCoRCoInst r co) = RCoRCoInst (reindexRCo f c r) (reindexRCo f c co)
-reindexRCo f c (RCoField j n xs kos es r) =
-    RCoField j n (map (reindexTy f c) xs) (map (reindexRArg f c) kos) (map (reindexExpr f c) es) (reindexRCo f c r)
+-- | Traverse de Bruijn variables inside a representational coercion with the current binder depth.
+traverseVarsRCo :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> RCo -> f RCo
+traverseVarsRCo f c (RCoVar x) = RCoVar <$> f c x
+traverseVarsRCo f c (RCoRefl t) = RCoRefl <$> traverseVarsTy f c t
+traverseVarsRCo f c (RCoSym r) = RCoSym <$> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoTrans r1 r2) = RCoTrans <$> traverseVarsRCo f c r1 <*> traverseVarsRCo f c r2
+traverseVarsRCo f c (RCoSub co) = RCoSub <$> traverseVarsCo f c co
+traverseVarsRCo f c (RCoNew d ts) = RCoNew d <$> traverse (traverseVarsTy f c) ts
+traverseVarsRCo f c (RCoArr mf r1 r2) =
+    RCoArr <$> traverseVarsTy f c mf <*> traverseVarsRCo f c r1 <*> traverseVarsRCo f c r2
+traverseVarsRCo f c (RCoAll mf ka r) =
+    RCoAll <$> traverseVarsTy f c mf <*> traverseVarsKind f c ka <*> traverseVarsRCo f (c + 1) r
+traverseVarsRCo f c (RCoReplay a b orig cur) =
+    RCoReplay <$> traverseVarsTy f c a <*> traverseVarsTy f c b <*> traverseVarsExpr f c orig <*> traverseVarsExpr f c cur
+traverseVarsRCo f c (RCoPackPush l r p co) =
+    RCoPackPush <$> traverseVarsTy f c l <*> traverseVarsTy f c r <*> traverseVarsExpr f c p <*> traverseVarsRCo f c co
+traverseVarsRCo f c (RCoExists flag r) = RCoExists flag <$> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoPi vl vr a r) = RCoPi vl vr <$> traverseVarsTy f c a <*> traverseVarsRCo f (c + 1) r
+traverseVarsRCo f c (RCoPiD vl vr c1 r2) =
+    RCoPiD vl vr <$> traverseVarsCo f c c1 <*> traverseVarsRCo f (c + 1) r2
+traverseVarsRCo f c (RCoCon d rargs) = RCoCon d <$> traverse (traverseVarsRArg f c) rargs
+traverseVarsRCo f c (RCoApp r co) = RCoApp <$> traverseVarsRCo f c r <*> traverseVarsCo f c co
+traverseVarsRCo f c (RCoDom r) = RCoDom <$> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoCod r) = RCoCod <$> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoInst r t) = RCoInst <$> traverseVarsRCo f c r <*> traverseVarsTy f c t
+traverseVarsRCo f c (RCoInstK r t) = RCoInstK <$> traverseVarsRCo f c r <*> traverseVarsTy f c t
+traverseVarsRCo f c (RCoInstArr r t) = RCoInstArr <$> traverseVarsRCo f c r <*> traverseVarsTy f c t
+traverseVarsRCo f c (RCoPiDom r) = RCoPiDom <$> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoFunDom r) = RCoFunDom <$> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoRCoArrL r) = RCoRCoArrL <$> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoRCoArrR r) = RCoRCoArrR <$> traverseVarsRCo f c r
+traverseVarsRCo f c (RCoInstR r e) = RCoInstR <$> traverseVarsRCo f c r <*> traverseVarsExpr f c e
+traverseVarsRCo f c (RCoFunInst r e) = RCoFunInst <$> traverseVarsRCo f c r <*> traverseVarsExpr f c e
+traverseVarsRCo f c (RCoCoInst r co) = RCoCoInst <$> traverseVarsRCo f c r <*> traverseVarsCo f c co
+traverseVarsRCo f c (RCoRCoInst r co) = RCoRCoInst <$> traverseVarsRCo f c r <*> traverseVarsRCo f c co
+traverseVarsRCo f c (RCoField j n xs kos es r) =
+    RCoField j n
+        <$> traverse (traverseVarsTy f c) xs
+        <*> traverse (traverseVarsRArg f c) kos
+        <*> traverse (traverseVarsExpr f c) es
+        <*> traverseVarsRCo f c r
 
-reindexRArg :: (Int -> Nat -> Nat) -> Int -> RArg -> RArg
-reindexRArg f c (RANom co) = RANom (reindexCo f c co)
-reindexRArg f c (RARep r) = RARep (reindexRCo f c r)
-reindexRArg f c (RAPhant t1 t2) = RAPhant (reindexTy f c t1) (reindexTy f c t2)
+-- | Traverse de Bruijn variables inside a representational argument with the current binder depth.
+traverseVarsRArg :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> RArg -> f RArg
+traverseVarsRArg f c (RANom co) = RANom <$> traverseVarsCo f c co
+traverseVarsRArg f c (RARep r) = RARep <$> traverseVarsRCo f c r
+traverseVarsRArg f c (RAPhant t1 t2) = RAPhant <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2
 
-reindexExpr :: (Int -> Nat -> Nat) -> Int -> Expr -> Expr
-reindexExpr _ _ (EMatch m) = EMatch m
-reindexExpr f c (EVar x) = EVar (f c x)
-reindexExpr f c (ELam a b) = ELam (reindexTy f c a) (reindexExpr f (c + 1) b)
-reindexExpr f c (ELamR vis a b) = ELamR vis (reindexTy f c a) (reindexExpr f (c + 1) b)
-reindexExpr f c (EApp fun e) = EApp (reindexExpr f c fun) (reindexExpr f c e)
-reindexExpr f c (ETLam ka b) = ETLam (reindexKind f c ka) (reindexExpr f (c + 1) b)
-reindexExpr f c (ETApp e t) = ETApp (reindexExpr f c e) (reindexTy f c t)
-reindexExpr f c (ECoLam t1 t2 b) = ECoLam (reindexTy f c t1) (reindexTy f c t2) (reindexExpr f (c + 1) b)
-reindexExpr f c (ECoLamR t1 t2 b) = ECoLamR (reindexTy f c t1) (reindexTy f c t2) (reindexExpr f (c + 1) b)
-reindexExpr f c (EPack ty w e) = EPack (reindexTy f c ty) (reindexTy f c w) (reindexExpr f c e)
-reindexExpr f c (EUnpack t p r body) = EUnpack (reindexTy f c t) (reindexExpr f c p) (reindexTy f c r) (reindexExpr f (c + 2) body)
-reindexExpr f c (EObservedField t p q) = EObservedField (reindexTy f c t) (reindexExpr f c p) (reindexExpr f c q)
-reindexExpr f c (EPrivateField t p q) = EPrivateField (reindexTy f c t) (reindexExpr f c p) (reindexExpr f c q)
-reindexExpr f c (EObservedCase t p e r arms) =
-    EObservedCase (reindexTy f c t) (reindexExpr f c p) (reindexExpr f c e) (reindexTy f c r) (map (reindexExpr f (c + 2)) arms)
-reindexExpr f c (EUnpackNested t e r arms) =
-    EUnpackNested (reindexTy f c t) (reindexExpr f c e) (reindexTy f c r) (map (reindexExpr f (c + 2)) arms)
-reindexExpr f c (EUnpackCase t e r arms) =
-    EUnpackCase (reindexTy f c t) (reindexExpr f c e) (reindexTy f c r) (map (reindexExpr f (c + 1)) arms)
-reindexExpr f c (EUnpackPack ty w e body) =
-    EUnpackPack (reindexTy f c ty) (reindexTy f c w) (reindexExpr f c e) (reindexExpr f (c + 2) body)
-reindexExpr f c (ECoApp e co) = ECoApp (reindexExpr f c e) (reindexCo f c co)
-reindexExpr f c (ECoAppR e co) = ECoAppR (reindexExpr f c e) (reindexRCo f c co)
-reindexExpr f c (ECast e co) = ECast (reindexExpr f c e) (reindexCo f c co)
-reindexExpr f c (ECastR e r) = ECastR (reindexExpr f c e) (reindexRCo f c r)
-reindexExpr f c (ECon d i ts ord xs kos es) =
-    ECon d i (map (reindexTy f c) ts) ord (map (reindexTy f c) xs) (map (reindexRArg f c) kos) (map (reindexExpr f c) es)
-reindexExpr f c (ECaseMatch e r m u) =
-    ECaseMatch (reindexExpr f c e) (reindexTy f c r) (reindexExpr f c m) (reindexExpr f c u)
-reindexExpr f c (ECaseLit e r keys alts def) =
-    ECaseLit (reindexExpr f c e) (reindexTy f c r) keys (map (reindexExpr f (c + 1)) alts) (reindexExpr f (c + 1) def)
-reindexExpr f c (ECase e r alts) = ECase (reindexExpr f c e) (reindexTy f c r) (map (reindexExpr f c) alts)
-reindexExpr f c (ECaseR i e co r alts) =
-    ECaseR (reindexTy f c i) (reindexExpr f c e) (reindexCo f c co) (reindexTy f c r) (map (reindexExpr f c) alts)
-reindexExpr f c (ELet a e b) = ELet (reindexTy f c a) (reindexExpr f c e) (reindexExpr f (c + 1) b)
-reindexExpr _ _ (ELit l) = ELit l
-reindexExpr f c (EFix a e) = EFix (reindexTy f c a) (reindexExpr f (c + 1) e)
-reindexExpr f c (ETy t) = ETy (reindexTy f c t)
-reindexExpr f c (EAbsurd r co) = EAbsurd (reindexTy f c r) (reindexCo f c co)
+-- | Traverse de Bruijn variables inside an expression with the current binder depth.
+traverseVarsExpr :: (Applicative f) => (Int -> Nat -> f Nat) -> Int -> Expr -> f Expr
+traverseVarsExpr _ _ (EMatch m) = pure (EMatch m)
+traverseVarsExpr f c (EVar x) = EVar <$> f c x
+traverseVarsExpr f c (ELam a b) = ELam <$> traverseVarsTy f c a <*> traverseVarsExpr f (c + 1) b
+traverseVarsExpr f c (ELamR vis a b) = ELamR vis <$> traverseVarsTy f c a <*> traverseVarsExpr f (c + 1) b
+traverseVarsExpr f c (EApp fun e) = EApp <$> traverseVarsExpr f c fun <*> traverseVarsExpr f c e
+traverseVarsExpr f c (ETLam ka b) = ETLam <$> traverseVarsKind f c ka <*> traverseVarsExpr f (c + 1) b
+traverseVarsExpr f c (ETApp e t) = ETApp <$> traverseVarsExpr f c e <*> traverseVarsTy f c t
+traverseVarsExpr f c (ECoLam t1 t2 b) =
+    ECoLam <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2 <*> traverseVarsExpr f (c + 1) b
+traverseVarsExpr f c (ECoLamR t1 t2 b) =
+    ECoLamR <$> traverseVarsTy f c t1 <*> traverseVarsTy f c t2 <*> traverseVarsExpr f (c + 1) b
+traverseVarsExpr f c (EPack ty w e) = EPack <$> traverseVarsTy f c ty <*> traverseVarsTy f c w <*> traverseVarsExpr f c e
+traverseVarsExpr f c (EUnpack t p r body) =
+    EUnpack <$> traverseVarsTy f c t <*> traverseVarsExpr f c p <*> traverseVarsTy f c r <*> traverseVarsExpr f (c + 2) body
+traverseVarsExpr f c (EObservedField t p q) =
+    EObservedField <$> traverseVarsTy f c t <*> traverseVarsExpr f c p <*> traverseVarsExpr f c q
+traverseVarsExpr f c (EPrivateField t p q) =
+    EPrivateField <$> traverseVarsTy f c t <*> traverseVarsExpr f c p <*> traverseVarsExpr f c q
+traverseVarsExpr f c (EObservedCase t p e r arms) =
+    EObservedCase
+        <$> traverseVarsTy f c t
+        <*> traverseVarsExpr f c p
+        <*> traverseVarsExpr f c e
+        <*> traverseVarsTy f c r
+        <*> traverse (traverseVarsExpr f (c + 2)) arms
+traverseVarsExpr f c (EUnpackNested t e r arms) =
+    EUnpackNested
+        <$> traverseVarsTy f c t
+        <*> traverseVarsExpr f c e
+        <*> traverseVarsTy f c r
+        <*> traverse (traverseVarsExpr f (c + 2)) arms
+traverseVarsExpr f c (EUnpackCase t e r arms) =
+    EUnpackCase
+        <$> traverseVarsTy f c t
+        <*> traverseVarsExpr f c e
+        <*> traverseVarsTy f c r
+        <*> traverse (traverseVarsExpr f (c + 1)) arms
+traverseVarsExpr f c (EUnpackPack ty w e body) =
+    EUnpackPack
+        <$> traverseVarsTy f c ty
+        <*> traverseVarsTy f c w
+        <*> traverseVarsExpr f c e
+        <*> traverseVarsExpr f (c + 2) body
+traverseVarsExpr f c (ECoApp e co) = ECoApp <$> traverseVarsExpr f c e <*> traverseVarsCo f c co
+traverseVarsExpr f c (ECoAppR e co) = ECoAppR <$> traverseVarsExpr f c e <*> traverseVarsRCo f c co
+traverseVarsExpr f c (ECast e co) = ECast <$> traverseVarsExpr f c e <*> traverseVarsCo f c co
+traverseVarsExpr f c (ECastR e r) = ECastR <$> traverseVarsExpr f c e <*> traverseVarsRCo f c r
+traverseVarsExpr f c (ECon d i ts ord xs kos es) =
+    ECon d i
+        <$> traverse (traverseVarsTy f c) ts
+        <*> pure ord
+        <*> traverse (traverseVarsTy f c) xs
+        <*> traverse (traverseVarsRArg f c) kos
+        <*> traverse (traverseVarsExpr f c) es
+traverseVarsExpr f c (ECaseMatch e r m u) =
+    ECaseMatch <$> traverseVarsExpr f c e <*> traverseVarsTy f c r <*> traverseVarsExpr f c m <*> traverseVarsExpr f c u
+traverseVarsExpr f c (ECaseLit e r keys alts def) =
+    ECaseLit
+        <$> traverseVarsExpr f c e
+        <*> traverseVarsTy f c r
+        <*> pure keys
+        <*> traverse (traverseVarsExpr f (c + 1)) alts
+        <*> traverseVarsExpr f (c + 1) def
+traverseVarsExpr f c (ECase e r alts) =
+    ECase <$> traverseVarsExpr f c e <*> traverseVarsTy f c r <*> traverse (traverseVarsExpr f c) alts
+traverseVarsExpr f c (ECaseR i e co r alts) =
+    ECaseR
+        <$> traverseVarsTy f c i
+        <*> traverseVarsExpr f c e
+        <*> traverseVarsCo f c co
+        <*> traverseVarsTy f c r
+        <*> traverse (traverseVarsExpr f c) alts
+traverseVarsExpr f c (ELet a e b) =
+    ELet <$> traverseVarsTy f c a <*> traverseVarsExpr f c e <*> traverseVarsExpr f (c + 1) b
+traverseVarsExpr _ _ (ELit l) = pure (ELit l)
+traverseVarsExpr f c (EFix a e) = EFix <$> traverseVarsTy f c a <*> traverseVarsExpr f (c + 1) e
+traverseVarsExpr f c (ETy t) = ETy <$> traverseVarsTy f c t
+traverseVarsExpr f c (EAbsurd r co) = EAbsurd <$> traverseVarsTy f c r <*> traverseVarsCo f c co
 
 -- ---------------------------------------------------------------------------
 -- Signature merging and module-graph linking
