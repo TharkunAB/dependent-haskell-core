@@ -40,8 +40,10 @@ and check real compiled modules against that kernel.
   removes the `.hi` unfoldings of `--dep` modules, so the translator does not
   copy the body of an upstream binding without a slot. Open: GHC itself can
   still inline a small upstream function that the upstream `.ohs` does not
-  contain; the exporter emits no `OhsTransparent` rows, so a downstream module
-  copies the upstream body of each type-level function it unfolds; and
+  contain; the exporter writes a source-table function as an `OhsTransparent`
+  row, but no binding uses its equation yet, so a downstream module copies
+  the upstream body of each type-level function it unfolds; mutually
+  recursive source-table functions stay `OhsVerified` rows; and
   `dhcore-import-dep` has no `--dep`.
 - **Shrink the Core-to-DHCore translation gap:** Move more explicit evidence
   generation closer to GHC Core so less elaboration lives in the untrusted

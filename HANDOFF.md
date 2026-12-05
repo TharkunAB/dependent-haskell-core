@@ -70,6 +70,21 @@ all 107/107 self-import runs.
   before the translation, so such a use is not detected; the unfolding
   templates of modules without an `.ohs` artifact are not rewritten. See
   Note [Upstream unfoldings in --dep exports].
+- **Transparent source-table rows (increment 3a):** the importer marks a
+  top-level source-table function outside a mutually recursive group as
+  transparent when its type and its body are in the subset
+  (`bindingTransparent`). Such a row has two context entries: the value, and
+  the equation between the value and its body (`DefTransparent`).
+  `dhcore-export` writes it as `OhsTransparent`, and `dhcore-import-dep`
+  checks it with `extendTransparentIn`. If the body does not reflect or
+  kind-check, the row fails; before, it was a verified row. A rejected or
+  assumed transparent row still has two entries (Note [Rejected transparent
+  rows] in `importer/DHCoreHost/CheckedEnv.hs`). No binding uses the
+  equation slot yet. The defining module unfolds the function through its
+  Core definition, so its types contain copies of the body, and a downstream
+  module still copies the body (`BUpDef`). Increment 3b makes the defining
+  module refer to the value slot and use the equation. See Note [Transparent
+  source-table rows] in `importer/DHCore/DepImport.hs`.
 - **Goals and landing page (`8d73b13`, `909f763`):** `GOALS.md` tracks
   satisfied, active, and long-term goals (including Slice 10 Normalization by
   Evaluation and logical soundness in `PLAN.md`). `README.md` presents the
