@@ -804,7 +804,8 @@ grep -q 'checked=True' <<<"$ohs_info" || { echo "$ohs_info"; echo "FAIL .ohs che
 "$build_dir/raw-ohs" \
   "$build_dir/ohs-check/DepHigherKind.checked.ohs" \
   "$build_dir/ohs-check/tampered.ohs" \
-  "$build_dir/ohs-check/transparent.ohs"
+  "$build_dir/ohs-check/transparent.ohs" \
+  "$build_dir/ohs-check/ill-kinded.ohs"
 if "$build_dir/dhcore-check" --no-eval "$build_dir/ohs-check/tampered.ohs" >"$build_dir/ohs-check/tampered.log" 2>&1; then
   cat "$build_dir/ohs-check/tampered.log"
   echo "FAIL dhcore-check accepted tampered .ohs with checked=True"
@@ -817,6 +818,19 @@ grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$ohs_trans" &&
   echo "$ohs_trans"; echo "FAIL transparent .ohs CheckedEnv check"; exit 1;
 }
 echo "PASS decoupled .ohs export, GHC-free check, tamper rejection, and transparent CheckedEnv"
+# The type of the assumed row badRow does not kind-check. The row fails, and
+# usesBad, which uses it, fails. The other rows check.
+if ill_out=$("$build_dir/dhcore-check" "$build_dir/ohs-check/ill-kinded.ohs" plain); then
+  echo "$ill_out"; echo "FAIL dhcore-check accepted an assumed row whose type does not kind-check"; exit 1;
+fi
+grep -q '^2 checked, 2 failed, 0 outside the subset' <<<"$ill_out" &&
+  grep -q '^FAIL badRow: ' <<<"$ill_out" &&
+  grep -q '^OK   zeroRow ' <<<"$ill_out" &&
+  grep -q '^FAIL usesBad: .*badRow' <<<"$ill_out" &&
+  grep -q '^OK   oneRow ' <<<"$ill_out" || {
+  echo "$ill_out"; echo "FAIL ill-kinded .ohs: only badRow and usesBad may fail"; exit 1;
+}
+echo "PASS an assumed row whose type does not kind-check fails alone with the rows that use it"
 
 echo "=== multi-module .ohs linking ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \

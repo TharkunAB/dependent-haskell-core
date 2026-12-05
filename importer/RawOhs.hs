@@ -1,14 +1,14 @@
 {-# LANGUAGE GADTs #-}
 
 {- | GHC-free checks for @.ohs@ serialization round-trips, transparent
-'CheckedEnv' unfolding through @.ohs@, and tamper generation with
-@ohsKernelChecked = True@.
+'CheckedEnv' unfolding through @.ohs@, tamper generation with
+@ohsKernelChecked = True@, and an assumed row whose type does not kind-check.
 -}
 module RawOhs (main) where
 
 import Control.Monad (unless)
 import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), Ty (..), tConApp)
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), SlotTag (..), Ty (..), tConApp)
 import DHCoreHost.Mutate (mutate)
 import DHCoreHost.OHS (
     OhsBinding (..),
@@ -54,6 +54,35 @@ transparentSample =
             , ohsKernelChecked = False
             }
 
+{- | An assumed row whose type does not kind-check, and later rows. Only the row
+that uses the assumed row fails with it (Note [Assumed rows whose types do not
+kind-check] in "DHCoreHost.CheckedEnv").
+-}
+illKindedSample :: OhsModule
+illKindedSample =
+    let natTy = TCon n0
+        zeroE = ECon n0 n0 [] [] [] [] []
+        oneE = ECon n0 n1 [] [TagTm] [] [] [zeroE]
+        sig :: Sig
+        sig = [MkDecl [] [MkCon [], MkCon [SField natTy]]]
+        -- Nat has no parameters, so Nat Nat does not kind-check.
+        b0 = OhsBinding "badRow" OhsAssumed (Just (TApp natTy natTy)) Nothing "assumed"
+        b1 = OhsBinding "zeroRow" OhsVerified (Just natTy) (Just zeroE) ""
+        -- Uses badRow (index 1). With any type for badRow of the form
+        -- forall a. a -> a, this term has the type Nat.
+        b2 = OhsBinding "usesBad" OhsVerified (Just natTy) (Just (EApp (ETApp (EVar n1) natTy) zeroE)) ""
+        b3 = OhsBinding "oneRow" OhsVerified (Just natTy) (Just oneE) ""
+     in OhsModule
+            { ohsVersion = ohsFormatVersion
+            , ohsModuleName = "RawOhsIllKinded"
+            , ohsOptLevel = 0
+            , ohsSafeMode = "None"
+            , ohsImports = []
+            , ohsSig = sig
+            , ohsBindings = [b0, b1, b2, b3]
+            , ohsKernelChecked = False
+            }
+
 tamperFirst :: [OhsBinding] -> Maybe [OhsBinding]
 tamperFirst [] = Nothing
 tamperFirst (b : bs)
@@ -65,7 +94,7 @@ tamperFirst (b : bs)
 
 main :: IO ()
 main = do
-    [checkedPath, tamperedPath, transparentPath] <- getArgs
+    [checkedPath, tamperedPath, transparentPath, illKindedPath] <- getArgs
     m <- readOhsFile checkedPath >>= either fail pure
     unless (ohsKernelChecked m) $ fail "expected ohsKernelChecked = True on checked input"
     case decodeOhs (encodeOhs m) of
@@ -75,4 +104,5 @@ main = do
     -- Keep ohsKernelChecked = True to verify dhcore-check never trusts the disk flag.
     writeOhsFile tamperedPath m{ohsBindings = tamperedBinds, ohsKernelChecked = True}
     writeOhsFile transparentPath transparentSample
-    putStrLn "PASS .ohs round-trip, tamper generation, and transparent sample generation"
+    writeOhsFile illKindedPath illKindedSample
+    putStrLn "PASS .ohs round-trip, tamper generation, and transparent and ill-kinded sample generation"
