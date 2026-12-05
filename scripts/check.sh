@@ -914,7 +914,7 @@ grep -q '^0 checked, 0 failed, 3 outside the subset' <<<"$guard_out" &&
   [ "$(grep -c '^SKIP .*: free or imported variable: double$' <<<"$guard_out")" -eq 3 ] || {
   echo "$guard_out"; echo "FAIL DepLinkStale.ohs: a use of double must not copy its .hi unfolding"; exit 1;
 }
-echo "PASS upstream unfoldings: each use of an upstream function without an .ohs binding is outside the subset"
+echo "PASS upstream unfoldings: each use of double, which DepLinkUp.ohs lacks, is outside the subset"
 
 echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \

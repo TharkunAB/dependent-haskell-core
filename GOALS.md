@@ -36,10 +36,12 @@ and check real compiled modules against that kernel.
   for type-level functions) instead of re-importing definitions from GHC `.hi`
   files. Done: each import is pinned to the fingerprint of the upstream
   artifact, so a stale or swapped upstream fails to link; and the exporter
-  removes the `.hi` unfoldings of `--dep` modules, so a use of an upstream
-  binding without a slot is outside the subset. Open: the exporter emits no
-  `OhsTransparent` rows, so a downstream module copies the upstream body of
-  each type-level function it unfolds; and `dhcore-import-dep` has no `--dep`.
+  removes the `.hi` unfoldings of `--dep` modules, so the translator does not
+  copy the body of an upstream binding without a slot. Open: GHC itself can
+  still inline a small upstream function that the upstream `.ohs` does not
+  contain; the exporter emits no `OhsTransparent` rows, so a downstream module
+  copies the upstream body of each type-level function it unfolds; and
+  `dhcore-import-dep` has no `--dep`.
 - **Shrink the Core-to-DHCore translation gap:** Move more explicit evidence
   generation closer to GHC Core so less elaboration lives in the untrusted
   importer.

@@ -109,18 +109,21 @@ of @U@ after the export of @U.ohs@.
 
 'stripUpstreamUnfoldings' removes the unfolding of each Id of a @--dep@ module
 before the translation. The translator then finds no body for an upstream Id
-without a slot. Each binding that uses such an Id becomes an assumed or a
-skipped row ("free or imported variable"). A binding that uses only slots does
-not change.
+without a slot. Each binding whose Core uses such an Id becomes an assumed or
+a skipped row ("free or imported variable"). A binding that uses only slots
+does not change.
 
 The function rewrites each Id in the Core program and in 'ExtEnv': in terms,
 in types and coercions, and in the types of binders. It does not rewrite the
 unfolding templates of Ids from other modules. Thus a module without an @.ohs@
 artifact can still bring in an upstream body through its own unfolding.
 
-GHC can also inline an upstream unfolding before the translation, because the
-session keeps interface pragmas. That code is part of the downstream module,
-and the kernel checks it there.
+The function does not stop GHC. GHC can inline an upstream unfolding before
+the translation, because 'compileToDependentCore' keeps interface pragmas. At
+-O0 it inlines small functions that are not recursive. That code is part of the
+downstream module, and the kernel checks it there. But the downstream module
+then uses a definition that @U.ohs@ possibly does not contain. Only a check
+that compares the Ids of @U@ with the rows of @U.ohs@ can find that.
 -}
 
 {- | Remove the unfolding of each Id of the named modules from the Core program
