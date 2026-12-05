@@ -2,7 +2,7 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` was pushed at `a3d9d79`. Later commits on `main` are
+`origin/main` was pushed at `e805e07`. Later commits on `main` are
 local until the next push. Each integration
 on `main` passed the full gate. The two PLAN-only commits did not need
 one.
@@ -47,7 +47,7 @@ Work on the local branches, in their planned order:
   - the cascade fix.
   - Increments 4 (a stale `--dep` artifact stops the export) and 5
     (`--dep` for `dhcore-import-dep`) are on `main`. A full gate of the
-    combined tree with 11a is queued; push only after it passes.
+    combined tree with 11a passed (1,782 PASS, 0 FAIL).
   - On the branch after them: increment 6 in progress (not gated).
   - Now: increment 6. Then, in order:
     - 11g for withheld bodies: functions without an axiom get no
