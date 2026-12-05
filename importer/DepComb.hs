@@ -146,7 +146,10 @@ validateOhsModule ohs = do
         OhsSkipped -> Right env
         OhsAssumed -> case ohbType b of
             Nothing -> Left (ohbName b ++ ": assumed binding missing type in .ohs")
-            Just ty -> fst <$> extendAssumedInEnv env (ohbName b) ty (ohbReason b)
+            Just ty -> case extendAssumedInEnv env (ohbName b) ty (ohbReason b) of
+                CheckPassed env' _ _ -> Right env'
+                CheckFailed _ e -> Left e
+                CheckScopeError e -> Left e
         st -> case (ohbType b, ohbBody b) of
             (Just ty, Just expr) -> case checkAndExtendEnv env (ohbName b) st ty expr of
                 CheckScopeError err -> Left err

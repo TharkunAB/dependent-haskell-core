@@ -1079,7 +1079,10 @@ verifyLinkedModule env0 lm = foldM step env0 (lmBindings lm)
         OhsSkipped -> Right env
         OhsAssumed -> case ohbType b of
             Nothing -> Left (qual b ++ ": assumed binding missing type in .ohs")
-            Just ty -> fst <$> extendAssumedInEnv env (qual b) ty (ohbReason b)
+            Just ty -> case extendAssumedInEnv env (qual b) ty (ohbReason b) of
+                CheckPassed env' _ _ -> Right env'
+                CheckFailed _ msg -> Left ("verification failed in " ++ lmName lm ++ ": " ++ msg)
+                CheckScopeError msg -> Left ("scope error in " ++ lmName lm ++ ": " ++ msg)
         st -> case (ohbType b, ohbBody b) of
             (Just ty, Just expr) -> case checkAndExtendEnv env (qual b) st ty expr of
                 CheckPassed env' _ _ -> Right env'

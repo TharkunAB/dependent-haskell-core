@@ -90,11 +90,15 @@ checkRow mode (env, outs, muts, outBinds) b = case ohbStatus b of
         pure (env, Skipped : outs, skipMut, b : outBinds)
     OhsAssumed -> case ohbType b of
         Nothing -> putStrLn ("FAIL " ++ ohbName b ++ ": assumed binding missing type in .ohs") >> exitFailure
-        Just ty -> do
-            when (mode /= Mutate) (putStrLn ("SKIP " ++ ohbName b ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ ohbReason b))
-            case extendAssumedInEnv env (ohbName b) ty (ohbReason b) of
-                Left err -> putStrLn ("FAIL " ++ err) >> exitFailure
-                Right (env', _) -> pure (env', Skipped : outs, skipMut, b : outBinds)
+        Just ty -> case extendAssumedInEnv env (ohbName b) ty (ohbReason b) of
+            CheckScopeError err -> putStrLn ("FAIL " ++ err) >> exitFailure
+            -- See Note [Assumed rows whose types do not kind-check] in "DHCoreHost.CheckedEnv".
+            CheckFailed env' msg -> do
+                when (mode /= Mutate) (putStrLn ("FAIL " ++ msg))
+                pure (env', Failed : outs, skipMut, b : outBinds)
+            CheckPassed env' _ _ -> do
+                when (mode /= Mutate) (putStrLn ("SKIP " ++ ohbName b ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ ohbReason b))
+                pure (env', Skipped : outs, skipMut, b : outBinds)
     st -> case (ohbType b, ohbBody b) of
         (Just ty, Just expr) -> do
             let mutRes =
@@ -103,9 +107,13 @@ checkRow mode (env, outs, muts, outBinds) b = case ohbStatus b of
                         else Nothing
             case mode of
                 Mutate -> case extendAssumedRowInEnv env (ohbName b) st ty "" of
-                    Left err -> putStrLn ("FAIL " ++ err) >> exitFailure
-                    Right (env', _) ->
-                        let m = maybe (Skipped, Nothing) id mutRes
+                    CheckScopeError err -> putStrLn ("FAIL " ++ err) >> exitFailure
+                    outcome ->
+                        let env' = case outcome of
+                                CheckFailed e _ -> e
+                                CheckPassed e _ _ -> e
+                                CheckScopeError _ -> env
+                            m = maybe (Skipped, Nothing) id mutRes
                          in fst m `seq` pure (env', Skipped : outs, m : muts, b : outBinds)
                 _ -> case checkAndExtendEnv env (ohbName b) st ty expr of
                     CheckScopeError err -> putStrLn ("FAIL " ++ err) >> exitFailure

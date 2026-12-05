@@ -528,9 +528,10 @@ testExportedPair upPath downPath = do
     let stepMut (env, rej, acc) b = case ohbStatus b of
             OhsSkipped -> pure (env, rej, acc)
             OhsAssumed -> case ohbType b of
-                Just ty -> do
-                    (env', _) <- expectRight (extendAssumedInEnv env (ohbName b) ty (ohbReason b)) "extendAssumed"
-                    pure (env', rej, acc)
+                Just ty -> case extendAssumedInEnv env (ohbName b) ty (ohbReason b) of
+                    CheckPassed env' _ _ -> pure (env', rej, acc)
+                    CheckFailed env' msg -> expect False ("extendAssumed: " ++ msg) >> pure (env', rej, acc)
+                    CheckScopeError msg -> expect False ("extendAssumed: " ++ msg) >> pure (env, rej, acc)
                 Nothing -> expect False "missing assumed type" >> pure (env, rej, acc)
             st -> case (ohbType b, ohbBody b) of
                 (Just ty, Just expr) -> do

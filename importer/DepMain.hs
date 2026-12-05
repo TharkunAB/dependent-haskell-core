@@ -97,13 +97,17 @@ checkBinding mode keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exp
             let ohsRev' = if keepOhs then OhsBinding name OhsSkipped Nothing Nothing err : ohsRev else ohsRev
             pure (env, Skipped : outs, skippedMutation, ohsRev')
         Right ty -> case exprRes of
-            Left err -> do
-                when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ err))
-                case extendAssumedInEnv env name ty err of
-                    Left scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
-                    Right (env', _) ->
-                        let ohsRev' = if keepOhs then OhsBinding name OhsAssumed (Just ty) Nothing err : ohsRev else ohsRev
-                         in pure (env', Skipped : outs, skippedMutation, ohsRev')
+            Left err -> case extendAssumedInEnv env name ty err of
+                CheckScopeError scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
+                -- See Note [Assumed rows whose types do not kind-check] in "DHCoreHost.CheckedEnv".
+                CheckFailed env' msg -> do
+                    when (mode /= Mutate) (putStrLn ("FAIL " ++ msg))
+                    let ohsRev' = if keepOhs then OhsBinding name OhsAssumed (Just ty) Nothing msg : ohsRev else ohsRev
+                    pure (env', Failed : outs, skippedMutation, ohsRev')
+                CheckPassed env' _ _ -> do
+                    when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ err))
+                    let ohsRev' = if keepOhs then OhsBinding name OhsAssumed (Just ty) Nothing err : ohsRev else ohsRev
+                    pure (env', Skipped : outs, skippedMutation, ohsRev')
             Right expr -> do
                 let mutRes =
                         if mode == Both || mode == Mutate
@@ -111,9 +115,13 @@ checkBinding mode keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exp
                             else Nothing
                 case mode of
                     Mutate -> case extendAssumedRowInEnv env name status ty "" of
-                        Left scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
-                        Right (env', _) ->
-                            let m = maybe (Skipped, Nothing) id mutRes
+                        CheckScopeError scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
+                        outcome ->
+                            let env' = case outcome of
+                                    CheckFailed e _ -> e
+                                    CheckPassed e _ _ -> e
+                                    CheckScopeError _ -> env
+                                m = maybe (Skipped, Nothing) id mutRes
                              in fst m `seq` pure (env', Skipped : outs, m : mutations, ohsRev)
                     _ -> case checkAndExtendEnv env name status ty expr of
                         CheckScopeError scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure

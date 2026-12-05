@@ -42,11 +42,13 @@ import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
     Expr (..),
+    Kind (..),
     RetVis (..),
     Ty (..),
     reflect,
     shiftTy,
     tConSpine,
+    unmatchableTy,
  )
 import DHCore.Dep.Typing (WfSig)
 import DHCoreHost.Mutate (prettyTy)
@@ -95,6 +97,10 @@ data CheckedEnv = CheckedEnv
     , ceAssumptions :: !(Maybe [Set.Set Assumption])
     , ceCloseChain :: !(Maybe [CloseStep])
     , ceEntriesRev :: ![CheckedEntry]
+    , ceIllKinded :: ![(Int, String)]
+    {- ^ The level and the name of each entry whose type does not kind-check.
+    See Note [Assumed rows whose types do not kind-check].
+    -}
     }
 
 -- | Outcome of validating and extending one binding in a 'CheckedEnv'.
@@ -120,6 +126,7 @@ initCheckedEnv keepBodies evalEnabled trackAssumptions sig =
                             , ceAssumptions = if trackAssumptions then Just [] else Nothing
                             , ceCloseChain = Just []
                             , ceEntriesRev = []
+                            , ceIllKinded = []
                             }
         _ -> Left "the kernel rejects the signature"
 
@@ -149,11 +156,13 @@ inferInCheckedEnv :: CheckedEnv -> Expr -> Maybe Ty
 inferInCheckedEnv env e = case ceScope env of
     EnvScope (Is n) sig g _ cr mwg -> case mwg of
         Nothing -> Nothing
-        Just wg -> case I.elaborateE n n e of
-            Just (I.ImageE (Is term) Refl) -> case synthInContext sig cr g wg term of
-                Just (InferredIn (Is a) d) | derivSize d > 0 -> Just (I.forgetTy a)
-                _ -> Nothing
-            Nothing -> Nothing
+        Just wg
+            | not (null (illKindedIn env (`freshFlagE` e))) -> Nothing
+            | otherwise -> case I.elaborateE n n e of
+                Just (I.ImageE (Is term) Refl) -> case synthInContext sig cr g wg term of
+                    Just (InferredIn (Is a) d) | derivSize d > 0 -> Just (I.forgetTy a)
+                    _ -> Nothing
+                Nothing -> Nothing
 
 -- | Evaluate a closed datatype expression by closing it over the stored bodies in 'CheckedEnv'.
 evalInCheckedEnv :: CheckedEnv -> Ty -> Expr -> Maybe String
@@ -199,24 +208,79 @@ formatAssumptions roots
     | Set.null roots = "none"
     | otherwise = intercalate ", " [n ++ "@" ++ show ix | (n, ix) <- Set.toAscList roots]
 
--- | Extend a 'CheckedEnv' with an assumed declaration whose body is outside the subset.
-extendAssumedInEnv :: CheckedEnv -> String -> Ty -> String -> Either String (CheckedEnv, Maybe (Set.Set Assumption))
-extendAssumedInEnv env name ty reason = case ceScope env of
-    EnvScope (Is n) sig g ws cr mwg -> case I.elaborateTy n n ty of
-        Nothing -> Left (name ++ ": declaration refers outside its Core context")
-        Just (I.ImageTy (Is t) Refl) ->
-            let mwg' = mwg >>= \wg -> extendAssumedIn sig cr g wg t >>= \rt -> Just (ExtendCtx (TermEntry rt) wg)
-                scope' = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar t) g) ws cr mwg'
-                assump' = fmap (\past -> Set.insert (name, 1 + natToInt n) (localAssumptions ty Nothing past) : past) (ceAssumptions env)
-                entry = CheckedEntry name OhsAssumed ty Nothing reason
-                env' =
-                    env
-                        { ceScope = scope'
-                        , ceAssumptions = assump'
-                        , ceCloseChain = Nothing
-                        , ceEntriesRev = entry : ceEntriesRev env
-                        }
-             in Right (env', assump' >>= listToMaybe)
+{- Note [Assumed rows whose types do not kind-check]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The translator fixes the de Bruijn layout of the rows before the kernel checks
+them. So an assumed row, and a row that the kernel rejects, must still add an
+entry to the kernel context. The kernel adds an assumed entry only if its
+type kind-checks ('extendAssumedIn').
+
+If the type does not kind-check, the row fails. Its entry gets the type
+'placeholderTy', @forall (a :: Type). a -> a@, and 'ceIllKinded' records the
+entry. The placeholder type is inhabited, so the entry adds no assumption
+that the kernel cannot prove. A later row that mentions the entry fails, and
+if its type mentions the entry, its own entry gets the placeholder type too.
+'inferInCheckedEnv' rejects a term that mentions the entry. The other later
+rows are checked as usual. Before, the context lost its well-formedness
+derivation, and each later row failed with "preceding declaration failed
+validation".
+-}
+
+{- | The type of an entry whose type does not kind-check. See Note [Assumed rows
+whose types do not kind-check].
+-}
+placeholderTy :: Ty
+placeholderTy = TAll unmatchableTy KType (TArr unmatchableTy (TVar Zero) (TVar Zero))
+
+{- | The names of the entries whose types do not kind-check and that are not
+fresh by the given test. See Note [Assumed rows whose types do not
+kind-check].
+-}
+illKindedIn :: CheckedEnv -> (Nat -> Bool) -> [String]
+illKindedIn env fresh = [name | (level, name) <- ceIllKinded env, not (fresh (iterate Succ Zero !! (checkedEnvDepth env - 1 - level)))]
+
+{- | Add an assumed entry of the given type. The flag is 'False' when the type
+does not kind-check or mentions an entry whose type does not kind-check. Then
+the entry has 'placeholderTy'. See Note [Assumed rows whose types do not
+kind-check].
+-}
+assumeEntry :: CheckedEnv -> String -> Ty -> Either String (CheckedEnv, Bool)
+assumeEntry env name ty = case ceScope env of
+    EnvScope (Is n) sig g ws cr mwg -> case (I.elaborateTy n n ty, I.elaborateTy n n placeholderTy) of
+        (Just (I.ImageTy (Is t) Refl), Just (I.ImageTy (Is p) Refl)) -> case mwg of
+            Nothing -> Right (env{ceScope = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar t) g) ws cr Nothing}, True)
+            Just wg -> case (if null (illKindedIn env (`freshFlagTy` ty)) then extendAssumedIn sig cr g wg t else Nothing) of
+                Just rt -> Right (env{ceScope = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar t) g) ws cr (Just (ExtendCtx (TermEntry rt) wg))}, True)
+                Nothing ->
+                    Right
+                        ( env
+                            { ceScope = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar p) g) ws cr (extendAssumedIn sig cr g wg p >>= \rp -> Just (ExtendCtx (TermEntry rp) wg))
+                            , ceIllKinded = (natToInt n, name) : ceIllKinded env
+                            }
+                        , False
+                        )
+        _ -> Left (name ++ ": declaration refers outside its Core context")
+
+{- | Extend a 'CheckedEnv' with an assumed declaration whose body is outside the
+subset. The row fails if its type does not kind-check. See Note [Assumed rows
+whose types do not kind-check].
+-}
+extendAssumedInEnv :: CheckedEnv -> String -> Ty -> String -> CheckOutcome
+extendAssumedInEnv env name ty reason = case assumeEntry env name ty of
+    Left err -> CheckScopeError err
+    Right (env1, kinded) ->
+        let assump' = fmap (\past -> Set.insert (name, 1 + checkedEnvDepth env) (localAssumptions ty Nothing past) : past) (ceAssumptions env)
+            msg = case illKindedIn env (`freshFlagTy` ty) of
+                bad : _ -> name ++ ": the type uses " ++ bad ++ ", whose type does not kind-check"
+                [] -> name ++ ": the type does not kind-check"
+            entry = CheckedEntry name OhsAssumed ty Nothing (if kinded then reason else msg)
+            env' =
+                env1
+                    { ceAssumptions = assump'
+                    , ceCloseChain = Nothing
+                    , ceEntriesRev = entry : ceEntriesRev env
+                    }
+         in if kinded then CheckPassed env' (assump' >>= listToMaybe) Nothing else CheckFailed env' msg
 
 {- Note [Rejected transparent rows]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -237,28 +301,23 @@ assumptions, and the module has one 'CheckedEntry' for the row.
 {- | Extend a 'CheckedEnv' with an assumed row. A transparent row takes two
 entries. See Note [Rejected transparent rows].
 -}
-extendAssumedRowInEnv :: CheckedEnv -> String -> OhsStatus -> Ty -> String -> Either String (CheckedEnv, Maybe (Set.Set Assumption))
-extendAssumedRowInEnv env name status ty reason = do
-    (env', roots) <- extendAssumedInEnv env name ty reason
-    case status of
-        OhsTransparent -> (\env'' -> (env'', roots)) <$> extendEquationPlaceholder env' name ty
-        _ -> Right (env', roots)
+extendAssumedRowInEnv :: CheckedEnv -> String -> OhsStatus -> Ty -> String -> CheckOutcome
+extendAssumedRowInEnv env name status ty reason = case (extendAssumedInEnv env name ty reason, status) of
+    (CheckPassed env' roots val, OhsTransparent) -> either CheckScopeError (\env'' -> CheckPassed env'' roots val) (extendEquationPlaceholder env' name ty)
+    (CheckFailed env' msg, OhsTransparent) -> either CheckScopeError (`CheckFailed` msg) (extendEquationPlaceholder env' name ty)
+    (outcome, _) -> outcome
 
 {- | Add the assumed entry that stands in for the equation of a transparent row
 whose value is the most recent entry. See Note [Rejected transparent rows].
 -}
 extendEquationPlaceholder :: CheckedEnv -> String -> Ty -> Either String CheckedEnv
-extendEquationPlaceholder env name ty = case ceScope env of
-    EnvScope (Is n) sig g ws cr mwg -> case I.elaborateTy n n (shiftTy Zero ty) of
-        Nothing -> Left (name ++ ": declaration refers outside its Core context")
-        Just (I.ImageTy (Is t) Refl) ->
-            let mwg' = mwg >>= \wg -> extendAssumedIn sig cr g wg t >>= \rt -> Just (ExtendCtx (TermEntry rt) wg)
-             in Right
-                    env
-                        { ceScope = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar t) g) ws cr mwg'
-                        , ceAssumptions = fmap (Set.singleton (name, 1 + natToInt n) :) (ceAssumptions env)
-                        , ceCloseChain = Nothing
-                        }
+extendEquationPlaceholder env name ty = do
+    (env', _) <- assumeEntry env name (shiftTy Zero ty)
+    Right
+        env'
+            { ceAssumptions = fmap (Set.singleton (name, 1 + checkedEnvDepth env) :) (ceAssumptions env)
+            , ceCloseChain = Nothing
+            }
 
 -- | Check a binding (opaque or transparent) against its expected type and extend 'CheckedEnv'.
 checkAndExtendEnv :: CheckedEnv -> String -> OhsStatus -> Ty -> Expr -> CheckOutcome
@@ -266,25 +325,26 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
     EnvScope (Is n) sig g ws cr mwg -> case I.elaborateTy n n ty of
         Nothing -> CheckScopeError (name ++ ": declaration refers outside its Core context")
         Just (I.ImageTy (Is t) Refl) ->
-            let failExtend msg =
-                    let mwg' = mwg >>= \wg -> extendAssumedIn sig cr g wg t >>= \rt -> Just (ExtendCtx (TermEntry rt) wg)
-                        scope' = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar t) g) ws cr mwg'
-                        assump' = fmap (\past -> Set.insert (name, 1 + natToInt n) (localAssumptions ty Nothing past) : past) (ceAssumptions env)
-                        entry = CheckedEntry name OhsAssumed ty Nothing msg
-                        env' =
-                            env
-                                { ceScope = scope'
-                                , ceAssumptions = assump'
-                                , ceCloseChain = Nothing
-                                , ceEntriesRev = entry : ceEntriesRev env
-                                }
-                     in -- See Note [Rejected transparent rows].
-                        case status of
-                            OhsTransparent -> either CheckScopeError (`CheckFailed` msg) (extendEquationPlaceholder env' name ty)
-                            _ -> CheckFailed env' msg
-             in case mwg of
-                    Nothing -> failExtend (name ++ ": preceding declaration failed validation")
-                    Just wg -> case I.elaborateE n n expr of
+            let failExtend msg = case assumeEntry env name ty of
+                    Left err -> CheckScopeError err
+                    Right (env1, _) ->
+                        let assump' = fmap (\past -> Set.insert (name, 1 + natToInt n) (localAssumptions ty Nothing past) : past) (ceAssumptions env)
+                            entry = CheckedEntry name OhsAssumed ty Nothing msg
+                            env' =
+                                env1
+                                    { ceAssumptions = assump'
+                                    , ceCloseChain = Nothing
+                                    , ceEntriesRev = entry : ceEntriesRev env
+                                    }
+                         in -- See Note [Rejected transparent rows].
+                            case status of
+                                OhsTransparent -> either CheckScopeError (`CheckFailed` msg) (extendEquationPlaceholder env' name ty)
+                                _ -> CheckFailed env' msg
+             in -- See Note [Assumed rows whose types do not kind-check].
+                case (mwg, illKindedIn env (\x -> freshFlagTy x ty && freshFlagE x expr)) of
+                    (Nothing, _) -> failExtend (name ++ ": preceding declaration failed validation")
+                    (Just _, bad : _) -> failExtend (name ++ ": uses " ++ bad ++ ", whose type does not kind-check")
+                    (Just wg, []) -> case I.elaborateE n n expr of
                         Nothing -> failExtend (name ++ ": the kernel rejects the translation")
                         Just (I.ImageE (Is term) Refl) ->
                             let onFail = case synthInContext sig cr g wg term of
