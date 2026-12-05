@@ -12,13 +12,11 @@ module Main (main) where
 
 import DHCore.DepImport (
     Binding (..),
-    UpstreamBinding (..),
-    UpstreamEnv (..),
     importBindsForCheck,
     importBindsForCheckWithUpstream,
  )
-import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore, omitBind, staleUpstreamIds, stripUpstreamUnfoldings)
-import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..), linkUpstreamOhs)
+import DHCoreHost.GhcExport (CompiledCore (..), compileWithDeps, omitBind, toUpstreamEnv)
+import DHCoreHost.Link (linkUpstreamOhs)
 import DHCoreHost.OHS (
     OhsBinding (..),
     OhsImport (..),
@@ -51,26 +49,6 @@ parseFlags = go (ExportOpts [] [] False)
             }
         , pos
         )
-
-toUpstreamEnv :: LinkedUpstream -> UpstreamEnv
-toUpstreamEnv lu =
-    UpstreamEnv
-        { ueSig = luSig lu
-        , ueBindings =
-            [ UpstreamBinding
-                { ubModule = lmName lm
-                , ubName = ohbName b
-                , ubTransparent = ohbStatus b == OhsTransparent
-                , ubAssumed = ohbStatus b == OhsAssumed
-                , ubType = ty
-                , ubBody = ohbBody b
-                }
-            | lm <- luModules lu
-            , b <- lmBindings lm
-            , ohbStatus b /= OhsSkipped
-            , Just ty <- [ohbType b]
-            ]
-        }
 
 bindingToOhs :: Binding -> OhsBinding
 bindingToOhs (Binding name tyRes exprRes transparent) = case (tyRes, exprRes) of
@@ -118,15 +96,7 @@ main = do
             else case linkUpstreamOhs depMods of
                 Left err -> putStrLn ("failed to link upstream .ohs dependencies: " ++ err) >> exitFailure
                 Right lu -> pure (Just lu)
-    -- See Note [Upstream unfoldings in --dep exports] in "DHCoreHost.GhcExport".
-    cc <- stripUpstreamUnfoldings (map ohsModuleName depMods) <$> compileToDependentCore (eoIncDirs opts) libdir outDir opt file
-    -- See Note [Stale --dep artifacts] in "DHCoreHost.GhcExport".
-    case staleUpstreamIds depMods cc of
-        [] -> pure ()
-        stale -> do
-            mapM_ (\(m, ids) -> putStrLn ("stale --dep artifact for " ++ m ++ ": no row for the exported Ids " ++ unwords ids)) stale
-            putStrLn "export each stale --dep module again"
-            exitFailure
+    cc <- compileWithDeps depMods (eoIncDirs opts) libdir outDir opt file >>= either (\errs -> mapM_ putStrLn errs >> exitFailure) pure
     let binds = if eoOmit opts then map (omitBind []) (ccBinds cc) else ccBinds cc
         imported = case linkedUp of
             Nothing -> importBindsForCheck (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds

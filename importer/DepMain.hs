@@ -3,7 +3,7 @@
 
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
-Usage: dhcore-import-dep [--no-eval] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
+Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
 
 The program compiles FILE to Core with the GHC API (with Core Lint, and with
 build products in OUTDIR), translates each top-level binding with
@@ -23,11 +23,16 @@ translation to exercise omitted-alternative checking.
 
 With @--emit-ohs OUT.ohs@, the program also writes the verified 'CheckedEnv'
 (signature, types, and checked bodies) to a binary @.ohs@ artifact.
+
+With @--dep UPSTREAM.ohs@, the program links the upstream artifacts, verifies
+their rows again, and binds them before the bindings of FILE, as
+@dhcore-export --dep@ followed by @dhcore-check --dep@ does. The written
+@.ohs@ pins each upstream artifact.
 -}
 module Main (main) where
 
 import Control.Monad (foldM, unless, when)
-import DHCore.DepImport (Binding (..), Imported (..), importBindsForCheck, importBindsForFamilies)
+import DHCore.DepImport (Binding (..), Imported (..), importBindsForCheck, importBindsForCheckWithUpstream, importBindsForFamilies)
 import DHCoreHost.CheckedEnv (
     CheckOutcome (..),
     CheckedEnv,
@@ -39,9 +44,10 @@ import DHCoreHost.CheckedEnv (
     initCheckedEnv,
     toCheckedOhs,
  )
-import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore, omitBind)
+import DHCoreHost.GhcExport (CompiledCore (..), compileWithDeps, omitBind, toUpstreamEnv)
+import DHCoreHost.Link (LinkedUpstream (..), linkUpstreamOhs, verifyUpstreamModules)
 import DHCoreHost.Mutate (mutate, prettyTy)
-import DHCoreHost.OHS (OhsBinding (..), OhsStatus (..), writeOhsFile)
+import DHCoreHost.OHS (OhsBinding (..), OhsImport (..), OhsModule (..), OhsStatus (..), ohsFingerprint, readOhsFile, writeOhsFile)
 import Data.Maybe (isJust)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -62,17 +68,19 @@ data MainOpts = MainOpts
     , moEval :: !Bool
     , moExplain :: !Bool
     , moEmitOhs :: !(Maybe FilePath)
+    , moDeps :: ![FilePath]
     }
 
 -- | Read importer options before the positional arguments.
 parseFlags :: [String] -> (MainOpts, [String])
-parseFlags = go (MainOpts [] True False Nothing)
+parseFlags = go (MainOpts [] True False Nothing [])
   where
     go o ("-I" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
+    go o ("--dep" : path : rest) = go o{moDeps = path : moDeps o} rest
     go o ("--no-eval" : rest) = go o{moEval = False} rest
     go o ("--show-assumptions" : rest) = go o{moExplain = True} rest
     go o ("--emit-ohs" : path : rest) = go o{moEmitOhs = Just path} rest
-    go o pos = (o{moIncDirs = reverse (moIncDirs o)}, pos)
+    go o pos = (o{moIncDirs = reverse (moIncDirs o), moDeps = reverse (moDeps o)}, pos)
 
 -- | Print the binding or mutation totals in the normal output format.
 report :: Mode -> [Outcome] -> IO ()
@@ -159,19 +167,30 @@ main = do
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep [--no-eval] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
-    cc <- compileToDependentCore (moIncDirs opts) libdir out opt file
+        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
+    depMods <- mapM (\p -> readOhsFile p >>= either (\err -> putStrLn ("invalid --dep .ohs (" ++ p ++ "): " ++ err) >> exitFailure) pure) (moDeps opts)
+    linkedUp <-
+        if null depMods
+            then pure Nothing
+            else either (\err -> putStrLn ("failed to link upstream .ohs dependencies: " ++ err) >> exitFailure) (pure . Just) (linkUpstreamOhs depMods)
+    cc <- compileWithDeps depMods (moIncDirs opts) libdir out opt file >>= either (\errs -> mapM_ putStrLn errs >> exitFailure) pure
     when (moExplain opts) $ putStrLn ("GHC Safe Haskell mode: " ++ ccSafeMode cc)
     let binds = if mode == Omit then map (omitBind []) (ccBinds cc) else ccBinds cc
         keepOhs = isJust (moEmitOhs opts)
         imported
+            | Just lu <- linkedUp = importBindsForCheckWithUpstream (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) (toUpstreamEnv lu) binds
             | moEval opts = (\imp -> (importedSig imp, map Right (importedBindings imp))) <$> importBindsForFamilies (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
             | otherwise = importBindsForCheck (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
     (sig, rows) <- case imported of
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
         Right result -> pure result
     let trackAssump = moExplain opts && mode /= Mutate
-    env0 <- case initCheckedEnv keepOhs (moEval opts) trackAssump sig of
+    -- The signature extends the linked upstream signature, and the rows
+    -- refer to the upstream rows first.
+    let initEnv = case linkedUp of
+            Nothing -> initCheckedEnv keepOhs (moEval opts) trackAssump sig
+            Just lu -> verifyUpstreamModules keepOhs (moEval opts) trackAssump sig (luModules lu)
+    env0 <- case initEnv of
         Left err -> putStrLn ("importer bug: " ++ err) >> exitFailure
         Right e -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure e
     let checkRow _ (Left err) = putStrLn ("importer failed during replay: " ++ err) >> exitFailure
@@ -185,6 +204,7 @@ main = do
     case moEmitOhs opts of
         Nothing -> pure ()
         Just outPath -> do
-            let checkedOhs = toCheckedOhs envFinal (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) [] (reverse ohsRev)
+            let imports = [OhsImport (ohsModuleName m) (ohsFingerprint m) | m <- depMods]
+                checkedOhs = toCheckedOhs envFinal (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) imports (reverse ohsRev)
             writeOhsFile outPath checkedOhs
             putStrLn ("WROTE checked .ohs -> " ++ outPath)

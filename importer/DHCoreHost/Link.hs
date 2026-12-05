@@ -40,6 +40,7 @@ module DHCoreHost.Link (
     linkUpstreamOhs,
     linkOhsModules,
     verifyLinkedUpstreams,
+    verifyUpstreamModules,
     checkLinkedOhs,
 ) where
 
@@ -1094,11 +1095,18 @@ verifyLinkedModule env0 lm = foldM step env0 (lmBindings lm)
 @.ohs@ module into one 'CheckedEnv', never trusting 'ohsKernelChecked'.
 -}
 verifyLinkedUpstreams :: Bool -> Bool -> Bool -> LinkedOhs -> Either String CheckedEnv
-verifyLinkedUpstreams keepBodies evalEnabled trackAssumptions linked = do
+verifyLinkedUpstreams keepBodies evalEnabled trackAssumptions linked =
+    verifyUpstreamModules keepBodies evalEnabled trackAssumptions (loSig linked) (loUpstreams linked)
+
+{- | Validate a signature and independently verify the given upstream modules
+into one 'CheckedEnv'. The signature must extend the signature of the modules.
+-}
+verifyUpstreamModules :: Bool -> Bool -> Bool -> Sig -> [LinkedModule] -> Either String CheckedEnv
+verifyUpstreamModules keepBodies evalEnabled trackAssumptions sig ups = do
     -- Keep bodies for cross-module closure when evalEnabled is set, but defer
     -- closed-term evaluation until target-module checking.
-    env0 <- initCheckedEnv (keepBodies || evalEnabled) False trackAssumptions (loSig linked)
-    envUp <- foldM verifyLinkedModule env0 (loUpstreams linked)
+    env0 <- initCheckedEnv (keepBodies || evalEnabled) False trackAssumptions sig
+    envUp <- foldM verifyLinkedModule env0 ups
     Right (setCheckedEnvEval evalEnabled envUp)
 
 {- | Link and independently verify all upstream @.ohs@ modules and the target

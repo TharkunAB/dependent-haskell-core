@@ -8,16 +8,17 @@ of the GHC API.
 module DHCoreHost.GhcExport (
     CompiledCore (..),
     compileToDependentCore,
-    stripUpstreamUnfoldings,
-    staleUpstreamIds,
+    compileWithDeps,
+    toUpstreamEnv,
     omitBind,
     omitFailing,
 ) where
 
 import Control.Monad.IO.Class (liftIO)
-import DHCore.DepImport (ExtEnv (..))
+import DHCore.DepImport (ExtEnv (..), UpstreamBinding (..), UpstreamEnv (..))
 import DHCore.DepImport.Family (FamilyEnv, getFamilyEnv)
-import DHCoreHost.OHS (OhsBinding (..), OhsModule (..))
+import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..))
+import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..))
 import Data.Data (Data, gmapT)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -115,6 +116,43 @@ compileToDependentCore incDirs libdir out opt file = do
         , not (isImplicitId v)
         , Just m <- [nameModule_maybe (idName v)]
         ]
+
+{- | Compile a file against @--dep@ artifacts: remove the unfoldings of their
+modules, and fail with one line for each stale artifact. With no artifacts,
+this is 'compileToDependentCore'. See Note [Upstream unfoldings in --dep
+exports] and Note [Stale --dep artifacts].
+-}
+compileWithDeps :: [OhsModule] -> [FilePath] -> FilePath -> FilePath -> Int -> FilePath -> IO (Either [String] CompiledCore)
+compileWithDeps deps incDirs libdir out opt file = do
+    cc <- stripUpstreamUnfoldings (map ohsModuleName deps) <$> compileToDependentCore incDirs libdir out opt file
+    pure $ case staleUpstreamIds deps cc of
+        [] -> Right cc
+        stale ->
+            Left
+                ( ["stale --dep artifact for " ++ m ++ ": no row for the exported Ids " ++ unwords ids | (m, ids) <- stale]
+                    ++ ["export each stale --dep module again"]
+                )
+
+-- | The rows of linked upstream modules that the translator can bind.
+toUpstreamEnv :: LinkedUpstream -> UpstreamEnv
+toUpstreamEnv lu =
+    UpstreamEnv
+        { ueSig = luSig lu
+        , ueBindings =
+            [ UpstreamBinding
+                { ubModule = lmName lm
+                , ubName = ohbName b
+                , ubTransparent = ohbStatus b == OhsTransparent
+                , ubAssumed = ohbStatus b == OhsAssumed
+                , ubType = ty
+                , ubBody = ohbBody b
+                }
+            | lm <- luModules lu
+            , b <- lmBindings lm
+            , ohbStatus b /= OhsSkipped
+            , Just ty <- [ohbType b]
+            ]
+        }
 
 {- Note [Upstream unfoldings in --dep exports]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
