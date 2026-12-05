@@ -19,10 +19,9 @@ Work on the local branches, in their planned order:
     coercion judgment as it is today.
   - The build script must exit with GHC's status. An earlier script
     ended with `grep -c`, and a failed build showed as a success.
-  - One lemma, `substParamsInstD`, needs the premise that its entry is a
-    type entry. Every use satisfies it by `Refl`.
-  - Then steps 2 to 5 of PLAN 9b-1:
-    - `SEq` entries;
+  - Next, steps 2 to 5 of PLAN 9b-1, on a new branch from `main`:
+    - `SEq` entries, including the equation binders of promoted
+      constructor telescopes (`KPro`, `TPro`);
     - `γ@ω`;
     - a contextual `Step` with Pico's typing premises, so that
       preservation no longer needs `NoCoer g`;
