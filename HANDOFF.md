@@ -1,98 +1,79 @@
-# Handoff (2026-12-05)
+# Handoff (2026-12-06)
 
 ## In flight (update this section at each integration)
 
-`origin/main` was pushed at `90355a0`. Later commits on `main` are
-local until the next push. Each integration
-on `main` passed the full gate. The two PLAN-only commits did not need
-one.
+`origin/main` includes `ad88ea5` (Slice 11h part 1 + NOTES/audit fixes;
+full gate `1,788 PASS, 0 FAIL`, 779/779 at `-O0` and `-O2`, 5,164/5,164
+total with 0/0/0, self-host 2,071 checked / 0 failed / 1,737 mutated
+rejected).
 
 Work on the local branches, in their planned order:
 
-- **Slice 9b.** Step 1 of 9b-1 is on `main` (`13b41a5`, `2988f42`).
-  Every constructor telescope takes an environment of Pico arguments
-  (`Arg = ArgTy Ty | ArgCo Co`). Totality: 5,164/5,164, 0/0/0. Self-host:
-  2,071 checked, 0 failed. The gate of the combined tree passed.
+- **Slice 9b** (branch `team/slice9`). Step 1 of 9b-1 is on `main`
+  (`13b41a5`, `2988f42`). Every constructor telescope takes an
+  environment of Pico arguments (`Arg = ArgTy Ty | ArgCo Co`).
   - Accepted deviation: `substParamsInstD` has the premise that its
     entry is a type entry (`argCo (argAt ts d) :~: unitCo`). Each use
-    satisfies it by `Refl`. The premises of the step 4 push use the
-    coercion judgment as it is today.
-  - The build script must exit with GHC's status. An earlier script
-    ended with `grep -c`, and a failed build showed as a success.
-  - Next, steps 2 to 5 of PLAN 9b-1, on a new branch from `main`:
-    - `SEq` entries, including the equation binders of promoted
-      constructor telescopes (`KPro`, `TPro`);
-    - `γ@ω`;
-    - a contextual `Step` with Pico's typing premises, so that
-      preservation no longer needs `NoCoer g`;
-    - `S_KPush` through `build_kpush_co`.
-  - Then 9b items 2 to 4, then the merge of `SField` and `SRField`.
-  - After that, Slices 11c and 11d probably go to the same workstream,
-    because they change the same proofs.
-- **`.ohs` imports** (branch `team/ohs`). The integrated work:
-  - 3a, 3b and 3c: transparent source-table rows, uses through slots,
-    and groups over slots;
-  - the cascade fix.
-  - Increments 4 (a stale `--dep` artifact stops the export) and 5
-    (`--dep` for `dhcore-import-dep`) are on `main`. A full gate of the
-    combined tree with 11a passed (1,782 PASS, 0 FAIL).
-  - On the branch after them: increment 6 (`702708c..0d26545`). Its
-    gate failed in one raw check: `RawLocalGroup` still expects the old
-    shape of a local group ("unexpected closed-table sharing"). Update
-    the test or find the cause, then run the gate again.
-  - Now: increment 6. Then, in order:
-    - 11g for withheld bodies: functions without an axiom get no
-      reduction (the transparent row of a source-table function is
-      faithful and stays);
-    - the CSE alias at `-O2`;
-    - form A.
-  - Approved and not started:
-    - increment 6, with layout L1. The group row and each member row
-      become transparent rows. Conditions:
-      - the reason against L2 is the fold-back, not cost;
-      - a rejecting control for a false reduction;
-      - a note that a native `letrec` from Slice 11f replaces L1's
-        encoding.
-    - form A (declarations over slots), after increment 6. A declaration
-      gets a parameter for each slot that it mentions, as 3c does for
-      groups. Until then, the declaration pins stay.
+    satisfies it by `Refl`.
+  - In progress: Step 2 of 9b-1 (`SEq` entries in constructor
+    telescopes). Only `SEq` (not `SEqR`) binds its coercion and pushes
+    `ArgCo`. `TPro`/`KPro` stay vanilla-only (all-field constructors);
+    promoted constructors with `SEq` or `SRField` use `TTm (ECon ...)`
+    via `KTm (TyCon ...)`.
+  - Next: Step 3 (`γ@ω`), Step 4 (contextual `Step` with Pico's typing
+    premises, dropping `NoCoer g`), Step 5 (`S_KPush` via
+    `build_kpush_co` for nominal `CoField` and resolving representational
+    push), then 9b items 2 to 4 and the `SField`/`SRField` merge.
+  - After that, Slices 11c and 11d follow on the same workstream.
+- **`.ohs` imports** (branch `team/ohs`). Increments 3a–3c, cascade
+  fix, and increments 4–5 are on `main`.
+  - In progress: Named `.ohs` v4 redesign (Slices 1–3) — GHC-free
+    independent proof witnesses with global `DeclKey`/`GlobalKey`
+    references and per-item ABI hashes, replacing positional signature
+    merging (`computePrefixMap`, `mergeSig`) and `seedTyFromUpstream`
+    without changing `src/DHCore/Dep/*`.
+  - Next: Slice 4 (salvage transparent recursive groups onto canonical
+    `GKGroup`/`DKGroup`, fix `RawLocalGroup`, `unfoldGroupMember`, and
+    external `SKGroupTuple` sharing), then 11g withheld bodies, the
+    `-O2` CSE alias, and Form A (declarations over slots).
 - **Slice 11 importer work** (branch `team/align`).
-  - 11a and 11b are on `main`:
-    - 11a: the `SelMatch` crash is fixed, and the other selector forms
-      fail closed with a reason;
-    - 11b: NOTES agrees with the code.
-  - The NOTES section on `CoHas` lists the kernel rules that check the
-    endpoint kinds and the rules that do not (`TyCoApp`, `TyCoAppR`,
-    `TyAbsurd`, `CoArgs`, `RCoArgs`). Slice 11c adds Pico's kinding
-    premises to all of them.
-  - 11h part 1, items a and b, are on `team/align` and not gated:
-    `9017371` (`-Werror=incomplete-patterns` in each importer module)
-    and `60ffabb` (reject floating-point literal alternatives). Items c
-    and d remain.
-  - Next: 11h part 1:
-    - `-Werror=incomplete-patterns` for the importer;
-    - reject `Float#` and `Double#` literal alternatives;
-    - the result kind of unlifted datatypes;
-    - assumptions on `OK` lines.
-    Then 11h part 2: `Tick`, dead joins and `SubMultProv`.
-- **Slice 11j** is done. PLAN Slice 11 records the results. The
-  withheld-body work of 11g is in the `.ohs` workstream.
+  - 11a, 11b, and 11h part 1 are on `main` (`ad88ea5`):
+    - `-Werror=incomplete-patterns` across all importer modules and
+      `DHCoreHost.Prim`;
+    - `NOTES.md` `CoHas`/`RCoHas` endpoint-kind inventory and remaining
+      11b claims match `src/DHCore/Dep/Typing.hs`;
+    - raw Core tests for `SelMatch` (`11a`) and `Float#`/`Double#`
+      literal alternatives (`11h` item b);
+    - `trDeclMasked` skips unlifted datatypes and newtypes until 11i
+      tracks levity (`DepScopedMagnitude.hs` at `-O2` skips 4 CPR
+      workers returning unboxed `(##)`);
+    - `OK` lines report assumed bindings by default (`[assumes: ...]`)
+      in `dhcore-import-dep` and `dhcore-check`, including equation
+      slots of `OhsTransparent` rows, via a single-pass `IntMap` scan.
+  - Next: 11h part 2 (`Tick` breakpoint-id check, dead join checking,
+    sub-coercion translation in reflexive shortcuts, and `SubMultProv`
+    shape/dependency checks).
+- **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4
+  are on `main`.
+  - In progress: Milestone 5a — `ParR` complete-development confluence,
+    standardization (`Star ParR -> RStepsTo`), full call-by-need
+    soundness to `RStep`, and converse termination transfer in
+    `DHCore.Dep.EraseThm.CallByNeed.*` (100% total).
+  - Next: Milestone 5b (verified Scott encoding, MicroHs bracket
+    abstraction, and Iota simulation inside `DHCore.Dep.*`).
+- **Slice 11j** is done. PLAN Slice 11 records the results.
 - **The `Desc` spike** (untracked `spike/`) is on hold. It waits for two
   compiler fixes to be promoted:
   - source tables for constructors with a retained field that is the
     result index, or that the result index computes;
   - case refinement on `foreach` values.
-  Then finish the spike in the retained-field form, and after it the
-  `Is`-box cleanup.
   - Until the compiler supports a computed result index, the spike
-    writes the constructor in the explicit form
-    `Con :: foreach (o :: Op) -> (s ~ sortOf o) => Args (arity o) -> Tm s`.
-    This is Pico's form, with an equation binder in the telescope.
+    writes `Con :: foreach (o :: Op) -> (s ~ sortOf o) => Args (arity o) -> Tm s`.
   - A known compiler panic (`extendTCvSubst`) occurs if GHC infers the
     kind of a `'Con` application. Annotate the kind, for example
     `('Con OAll as :: Tm STy)`.
 
-Decisions of 2026-12-05 that the work above depends on:
+Decisions of 2026-12-05 and 2026-12-06 that the work above depends on:
 
 - The scope is the union of Pico (with the extensions of thesis section
   5.13) and the Core of the fork. The forms that the corpora show do not
@@ -100,6 +81,10 @@ Decisions of 2026-12-05 that the work above depends on:
 - Cost does not decide a design. A fast path first is acceptable.
 - System DE work (PLAN Slice 10 and the `system-de` branch) is out of
   scope for now.
+- Slice 9b-1 Step 2 keeps `TPro`/`KPro` vanilla-only and represents
+  promoted `SEq`/`SRField` constructors via `TTm (ECon ...)`.
+- `.ohs` v4 uses global `DeclKey`/`GlobalKey` names and per-item ABI
+  hashes as GHC-free independent proof witnesses.
 
 ## Current checkpoint
 
