@@ -448,10 +448,12 @@ Recent verified highlights:
 1. Run the isolated generic syntax-with-binding universe (`Desc`) spike below
    before deciding whether to replace any of the 11 generated modules in
    `src/DHCore/Dep/`.
-2. Continue Slice 9 (starting by finishing the remaining representational
-   equality / coercion-binder cases in Slice 9a, then heterogeneous equality
-   9b, families 9c, kinds/constructors 9d, and representations/IO 9e).
-   `PLAN.md` describes the accepted fragments and open cases.
+2. Continue Slice 9. Slice 9a (homogeneous representational evidence) is
+   closed; NOTES.md has its role table. Next are heterogeneous equality
+   9b (including the `HEq#` existential kind coercion), families 9c,
+   kinds/constructors 9d, and representations/IO 9e. `PLAN.md` ("Resume
+   Slice 9") has the corpus baseline on `3d21de8fc5`, the skips per work
+   item, and the accepted fragments and open cases.
 
 After slices 8 and 9 pass their producer and proof gates, run a second
 proof cleanup before integrating the System DE branch. See the roadmap

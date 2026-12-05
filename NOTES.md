@@ -889,7 +889,7 @@ documented here rather than hidden:
 Type-class dictionaries require zero changes to the second kernel because GHC 9.14+ represents every class — both multi-method classes (`DataTyCon`) and unary classes (`UnaryClassTyCon`, Note [Unary class magic] in GHC) — as a single-constructor algebraic datatype in Core (`MkDecl`), with `Constraint` unified with `Type` at kind `KType` and `FTF_C_T`/`FTF_C_C`/`FTF_T_C` constraint arrows translated to ordinary `TArr` (except primitive nominal equality `~#`, which stays `TCoArr`):
 
 * **Class selectors (`ClassOpId`).** For a unary class, GHC emits a self-looping top-level Core RHS (`op = \ @a d -> op @a d`) that CoreToStg erases. `DepImport.hs` translates every unary top-level selector and every imported or kind-masked `ClassOpId` into the real single-alternative `ECase` projecting slot `valIdx` of the dictionary constructor, so closed kernel evaluation reduces dictionary calls directly. Equality superclass selectors (including `eq_sel` and user-defined nominal equality superclasses) generalize via `selBindAlt` in `trCase`.
-* **Constructor `theta` constraints and `DFun` unfoldings.** `trSlotsMasked` and `trTeleSlotsMasked` translate each `theta` predicate to `SEq` (for nominal `~#`) or `SField` (for class constraints, rejecting representational `~R#` / `Coercible` cleanly). `Core.maybeUnfoldingTemplate` already expands `DFunUnfolding` for imported instances.
+* **Constructor `theta` constraints and `DFun` unfoldings.** `trSlotsMasked` and `trTeleSlotsMasked` translate each `theta` predicate to `SEq` (for nominal `~#`), `SEqR` (for representational `~R#` between lifted types, added in Slice 9a) or `SField` (for class constraints, including a boxed `Coercible` dictionary). `Core.maybeUnfoldingTemplate` already expands `DFunUnfolding` for imported instances.
 * **Unsaturated promoted constructors (boundary note).** The two remaining skipped bindings in `Data.Relation.Rewriting.Dependent` (`starAll2With` and `joinAll2With`) pass unsaturated `'(:)` at kind `a -> [a] -> [a]`. GHC equates `('(:) @a) u ws` with `u : ws` definitionally without a coercion, whereas kernel `TPro` is saturated and eta-expanding to `ELam` would require beta steps (`CoStep`); supporting unsaturated promoted constructors cleanly requires curried `TPro` in the kernel rather than an importer-only trick.
 
 ### Slice 8b: Non-reflexive `DepFunCo`, `CoGRefl`, and `CastTy`
@@ -904,6 +904,54 @@ Type-class dictionaries require zero changes to the second kernel because GHC 9.
 * **Unconditional erasure of parameter substitution.** `eraseSubstParams*` in `DHCore.Dep.Erase` holds for all `Kind`, `Ty`, and `Expr` with zero `NoTm` or `Scoped` hypotheses (`substParamsU bs uBullet == uBullet` definitionally, using `eraseUnreflect` on `EVar` and `eraseSubstParamsConArgs` on `ECon`), allowing `joinRoleSubstParams` in `DHCore.Dep.Complete` to run directly on erased terms.
 * **Roles of expressions (`RoleExpr`/`RoleExprs`, `RTTm`, `RTCast`).** In `DHCore.Dep.Typing` and `DHCore.Dep.Roles`, `RTTm` checks the expression inside `TTm e` via `RoleExpr` (requiring `RNom` for every free variable in `e`, matching GHC's `ir_type` / nominal coercion rules on terms). Because `RTPhant` still applies at phantom positions, a phantom datatype argument (such as `Tag (id n)`) keeps its parameter phantom (`[RPhant]`), whereas a nominal position (such as `Vec a (id n)`, an equation `SEq`, or an existential kind `SEx (KTy ...)`) forces `RNom`.
 * **Importer local definitions and `SubCo`-wrapped `SelTyCon`.** When translating datatype declarations in `trDeclMasked`, `paramEnv` omits top-level bindings so parameter indices stay below `lenCtx ps`. Storing local top-level definitions and source tables in `stLocalDefs`/`stLocalSourceTcs` lets `sourceFun` and `varRef` inline module-local functions (such as `plus` in `Pair :: Cell a -> Cell b -> Two (plus a b)`) as closed `EFix` terms identical to `BDef` inlining in normal bindings. Unwrapping `R.SubCo` layers in `R.SelCo (R.SelTyCon k R.Nominal)` (`unSubNomCo`) recovers nominal projections that GHC wraps in `SubCo` on `(:~:)`/`(~)`, unlocking 57+ additional bindings in `Data.Sequence.Dependent` (`67/71`), `Data.Algebra.Dependent` (`54/68`), `Data.Tree.AVL.Dependent` (`20/21`), and `Data.Nat.Dependent.Properties` (`plusComm`, `mulComm`).
+
+### Slice 9a: representational evidence binders
+
+Pico omits roles (thesis, section 5.1.4), so its coercion binders
+(section 5.8.2) bind nominal evidence only. GHC Core also binds
+representational evidence `co :: a ~R# b`. The kernel adds a
+representational binder with the role-indexed equality constraint of
+System DR (Weirich, Choudhury, Voizard and Eisenberg, "A Role for
+Dependent Types in Haskell", ICFP 2019). It keeps the two judgments
+separate (see "Representational coercions are a second judgment" above).
+
+* **Binders.** `TCoArrR t1 t2 b`, `ECoLamR t1 t2 e` and `ECoAppR e rco`
+  are the representational forms of `TCoArr`, `ECoLam` and `ECoApp`. The
+  binder enters the context as `ECoerR t1 t2`. Only `RCVar` can look it
+  up, so `CoHas` never gets nominal evidence from it. Both endpoints have
+  kind `KType`. The importer rejects other endpoints.
+* **Constructor evidence.** `SEqR` is a representational equation slot.
+  It keeps its position in the constructor telescope, also between a
+  field and a nominal `SEq` slot. A case on a boxed `Coercible`
+  dictionary stays strict.
+* **Erasure and evaluation.** `ECoLamR` erases to a lambda and
+  `ECoAppR` to an application, as the nominal forms do. `SCoBetaR`
+  substitutes the evidence with `RARep`. `SPushRCoAppR` pushes a
+  representational cast through an evidence application. Closed
+  consistency excludes `ECoerR` entries (`noRCoerLookup`).
+* **Roles of projections.** `eraseTy` wraps the endpoints of `TCoArr` in
+  `UNom`, but not the endpoints of `TCoArrR`. Thus a representational
+  coercion between two `TCoArr` types joins their endpoints nominally,
+  and one between two `TCoArrR` types joins them representationally.
+  This matches the roles of GHC's `~#` (all nominal) and `~R#` (nominal
+  kinds, representational types). Each projection has the role that its
+  premise allows:
+
+  | Projection | Rule | Premise | Result | Accepting control | Rejecting control |
+  | --- | --- | --- | --- | --- | --- |
+  | `CoCoArrL`, `CoCoArrR` | `CCoArrL`, `CCoArrR` | representational, between `TCoArr` | nominal | `DepEndpointKinds` | `DepRepBinderTests`: at `TCoArrR` |
+  | `RCoRCoArrL`, `RCoRCoArrR` | `RCCoArrLR`, `RCCoArrRR` | representational, between `TCoArrR` | representational | `DepEndpointKinds`, `DepRepBinderTests` | `DepRepBinderTests`: at `TCoArr` |
+  | `RCoCoInst` | `RCCoInst` | representational, between `TCoArr`, with nominal evidence | representational | `DepTests`, `DepEndpointKinds` | `DepTests`: not a coercion arrow |
+  | `RCoRCoInst` | `RCCoInstR` | representational, between `TCoArrR`, with representational evidence | representational | `DepEndpointKinds`, `DepRepBinderTests` | `DepRepBinderTests`: at `TCoArr` |
+  | `CoFieldR` | `CFieldR` | representational, at an `SEq` slot | nominal | `DepTests`, `DepFieldEndpointKinds` | `DepRepBinderTests`: at an `SEqR` slot; `DepTests`: at a field |
+  | `RCoField` | `RCField` | representational, at a field or `SEqR` slot | representational | `DepRepBinderTests` | none needed (no stronger role) |
+
+  The importer does not emit the coercion-arrow projections or
+  instantiations. Only the push rules in `DHCore.Dep.Step` create them.
+* **Outside this slice.** A coercion variable that a constructor binds
+  as an existential belongs to Slice 9b. The fork's `HEq#` worker binds
+  `ck :: k ~# l` and then the equation `(a |> ck) ~# b`, so the slot
+  after `ck` casts by a kind coercion.
 
 ## Compiler limitations and bugs
 

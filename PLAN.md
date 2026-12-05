@@ -1124,10 +1124,25 @@ self-import before closing 8f.
 
 ## Slice 9: Full GHC dependent Core extensions
 
-* **Slice 9a: Representational equality constraints (`~R#` / `Coercible`) and coercion binders.**
-  * Add `TCoArrR`, `ECoLamR`, `ECoAppR`, `SEqR`, and `RCoVar` (representational coercion variables) to the kernel, plus `CoVar` in constructors and `forall` over coercions in `DHCore.DepImport`.
+* **Slice 9a: Representational equality constraints (`~R#` / `Coercible`) and coercion binders (done).**
+  * Scope: homogeneous evidence between two lifted (`KType`) types.
+  * Kernel: the syntax has `TCoArrR`, `ECoLamR`, `ECoAppR` and `RCoVar`. The
+    context entry `ECoerR` binds representational evidence, and only
+    `RCoHas` can look it up. `SEqR` is a constructor slot in `Sig`, not a
+    syntax constructor.
+  * Importer: `DHCore.DepImport` translates a `~R#` binder in a type
+    (`ForAllTy` over a coercion variable, or a constraint `FunTy`), in a
+    lambda, in an application, in a case alternative and in a constructor
+    context. A case on a boxed `Coercible` dictionary stays strict.
+  * Roles: each projection has the role of its premise. NOTES.md
+    ("Slice 9a: representational evidence binders") gives the table.
+  * Moved to 9b: an existential coercion variable in a constructor
+    telescope. The observed form is the `HEq#` worker of the fork,
+    `forall k l (a :: k) (b :: l). forall (ck :: k ~# l). (a |> ck) ~# b => a ~~ b`.
+    The importer reports "constructor with a coercion field" for it.
 * **Slice 9b: Heterogeneous equality, kind coercions, and full Pico expression congruence.**
   * Add heterogeneous coercions / `KindCo` (supporting GHC's `~~` / `~#` across differing kinds and `ForAllCo` with non-reflexive kind coercions) and general expression congruence (`Co_Lam`, `Co_Fix`, `Co_Let` alongside `8e`'s `Co_Case`).
+  * Include the existential kind coercion of the `HEq#` worker (from 9a).
   * Note: the kernel's homogeneous `CoHas` + `CoGRefl` already covers homogeneous dependent Core; `9b` extends it where GHC Core emits genuinely heterogeneous equality or non-reflexive `ForAllCo` kind coercions.
 * **Slice 9c: Open and closed type/constraint families (`AxiomCo`).**
   * Add consistent type/constraint family axiom declarations to `Sig` with a decidable consistency check in `WfSig` (non-overlapping LHS for open families, apartness for closed families).
@@ -1192,19 +1207,40 @@ evidence. Integer, code-point and IEEE conversions live in `DHCoreHost.Prim`.
 ### Resume Slice 9
 
 Use the promoted compiler and preserve both the native binder type and
-the first reason for each skip. At `621ac41` the corpus checks 208 of 455
-bindings in 57 modules at `-O0`, including 51 that use skipped local
-signatures. Run each new positive at `-O0` and
+the first reason for each skip. Run each new positive at `-O0` and
 `-O2` and reject a changed operand using the same producer. A binding
 that the optimizer removes has no result at that level.
 
+The baseline is `293c838` on compiler `3d21de8fc5`, at `-O0`. The broad
+corpus has 57 eligible modules. In 56 modules the importer checks 208 of
+448 bindings, including 52 that use skipped local signatures, and rejects
+all 157 changed bindings. `NativeExistsPatSynArg` stops on a compiler
+interface error (`repros/ExistsPatSynBuilderIface/`). The fixed corpus
+checks 73 of 130 bindings and the two local controls check 19 of 19.
+The first skip reasons fall into these work items:
+
+| Work item | Broad skips | Fixed skips |
+| --- | --- | --- |
+| 9a | 0 | 0 |
+| 9b | 6 | 0 |
+| 9c | 12 | 14 |
+| 9d | 0 | 4 |
+| 9e | 181 | 34 |
+| None of 9a to 9e | 41 | 5 |
+
+Of the 41 broad skips outside 9a to 9e, 27 are terms of type `Type`
+(large elimination), 13 call library helpers such as `++`, and one is
+the `fromList` package boundary. The corpus records the first reason
+only, at `-O0` only. A binding can need a second work item after the
+first one.
+
 | Work item | First input or check | Acceptance condition |
 | --- | --- | --- |
-| 9a, representational evidence | Re-run the representational binder and constructor-slot examples already in the gate. | Each supported projection has the role of its actual premise. Record any newly observed binder form before adding a rule. |
-| 9b, heterogeneous equality | Start with the six broad skips on heterogeneous `VLam` constructor types. | Check both endpoint kinds and the native coercion. Reject a changed kind witness. Keep same-kind case congruence as the 8e control. |
+| 9a, representational evidence | Done. The gate runs `DepRepBinders.hs` and `DepRepSlots.hs` at `-O0`, `-O1` and `-O2`. | Met. `test/DepRepBinderTests.hs` accepts each projection at the role of its premise and rejects it at the other role. The `HEq#` existential coercion is the one newly observed binder form. It moved to 9b. |
+| 9b, heterogeneous equality | Start with the six broad skips on heterogeneous `VLam` constructor types and the `HEq#` worker. | Check both endpoint kinds and the native coercion. Reject a changed kind witness. Keep same-kind case congruence as the 8e control. |
 | 9c, families | Use the six unlifted-result skips, three arity skips and three unsupported family forms. | Check the selected compiler axiom, its arity, branch order and result kind. Reject an incompatible overlap and a forged axiom. |
 | 9d, kinds and constructors | Use the existing kind-polymorphic package clients and scoped dictionary selectors. | Preserve kind, matchability, visibility and dictionary identity through application. A result at a specialized kind covers only that specialization. |
-| 9e, representations and operations | The broad inventory has 115 runtime-representation skips, including 107 `State# RealWorld` bindings. Start pure operations with the actual GHC primitive signatures. | Keep an inventory of external contracts. Reject an operand of the wrong representation. For IO, relate `echoWorker` to the sequential trace above before crediting its body. |
+| 9e, representations and operations | The broad inventory has 111 runtime-representation skips, including 103 `State# RealWorld` bindings. Start pure operations with the actual GHC primitive signatures. | Keep an inventory of external contracts. Reject an operand of the wrong representation. For IO, relate `echoWorker` to the sequential trace above before crediting its body. |
 
 Some external-name skips are ordinary library helpers. Classify them by
 their actual definitions before adding primitive contracts. Record the
