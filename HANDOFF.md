@@ -42,10 +42,10 @@ Work on the local branches, in their planned order:
   - 3a, 3b and 3c: transparent source-table rows, uses through slots,
     and groups over slots;
   - the cascade fix.
-  - On the branch: increment 4 (a stale `--dep` artifact stops the
-    export) and increment 5 (`--dep` for `dhcore-import-dep`). One gate
-    for both is queued. An earlier gate failed because its directory was
-    removed while it ran. There was no fault in the code.
+  - Increments 4 (a stale `--dep` artifact stops the export) and 5
+    (`--dep` for `dhcore-import-dep`) are on `main`. A full gate of the
+    combined tree with 11a is queued; push only after it passes.
+  - On the branch after them: increment 6 in progress (not gated).
   - Now: increment 6. Then, in order:
     - 11g for withheld bodies: functions without an axiom get no
       reduction (the transparent row of a source-table function is
