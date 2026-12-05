@@ -10,10 +10,11 @@ one.
 Work on the local branches, in their planned order:
 
 - **Slice 9b** (branch `team/slice9`). Census commit: `8ff7925`.
-  - Step 1 of 9b-1 is built but not committed. Every constructor
-    telescope now takes an environment of Pico arguments
-    (`Arg = ArgTy Ty | ArgCo Co`). The rules and the kernel build pass.
-    Totality, the full gate and the self-host counts are next.
+  - Step 1 of 9b-1 is not committed. Every constructor telescope now
+    takes an environment of Pico arguments (`Arg = ArgTy Ty | ArgCo Co`).
+    The first full build found 5 call sites that still passed a type
+    list. They are fixed. The build, totality and the full gate are
+    queued, and then the self-host counts.
   - One lemma, `substParamsInstD`, needs the premise that its entry is a
     type entry. Every use satisfies it by `Refl`.
   - Then steps 2 to 5 of PLAN 9b-1:
