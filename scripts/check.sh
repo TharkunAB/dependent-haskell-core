@@ -929,17 +929,20 @@ echo "=== a --dep group whose member types mention an upstream transparent row =
 # DepLinkUp.ohs. The member types of pingH and pongH mention plus through the
 # copy of the local function halfPlus. The declaration of each group needs a
 # parameter for the slot of plus, because the member types are not closed.
+# The group pingE+pongE is outside the subset. Its members are assumed rows,
+# each with its open type at its own row, and afterE checks.
 mkdir -p "$build_dir/ohs-group"
 "$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
   "$ohs_libdir" "$build_dir/ohs-group/o0-out" 0 \
   "$ROOT/importer/examples/DepLinkGroup.hs" "$build_dir/ohs-group/DepLinkGroup.ohs"
 group_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
   "$build_dir/ohs-group/DepLinkGroup.ohs" both) || { echo "$group_out"; exit 1; }
-grep -q '^7 checked, 0 failed, 0 outside the subset' <<<"$group_out" &&
-  grep -q '^7 changed bindings rejected, 0 accepted' <<<"$group_out" || {
-  echo "$group_out"; echo "FAIL DepLinkGroup.ohs: halfPlus, both groups and their members must check"; exit 1;
+grep -q '^8 checked, 0 failed, 3 outside the subset' <<<"$group_out" &&
+  grep -q '^7 changed bindings rejected, 0 accepted' <<<"$group_out" &&
+  grep -q '^OK   afterE ' <<<"$group_out" || {
+  echo "$group_out"; echo "FAIL DepLinkGroup.ohs: halfPlus, two groups, their members and afterE must check"; exit 1;
 }
-echo "PASS --dep groups over a transparent upstream row: pingV+pongV and pingH+pongH check"
+echo "PASS --dep groups over a transparent upstream row: pingV+pongV and pingH+pongH check, and afterE checks after pingE+pongE"
 
 echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
