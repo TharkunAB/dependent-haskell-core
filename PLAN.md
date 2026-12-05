@@ -1153,6 +1153,38 @@ self-import before closing 8f.
     3. Heterogeneous binders, `KindCo`, and `ForAllCo` with a non-reflexive kind coercion.
     4. `Co_Lam`, `Co_Fix` and `Co_Let`, beside 8e's `Co_Case`.
   * Each general form gets an example module in `importer/examples/` that makes the fork emit it, with an accepting check and a rejecting control. Where the fork does not emit a form, a kernel test in `test/` stands in, and FINDINGS.md says why.
+  * Census of the "outside the subset" reasons (kernel and importer of step 1a). The census only orders the steps. A binding counts once, under its first reason, so a form behind an earlier reason does not show. Self-host: the 107 runs of `scripts/import-selfhost.sh` (1,293 skips). Broad and fixed: the two corpora of the 9a bisect (240 and 57 skips).
+
+    | Reason | Self-host | Broad | Fixed | Slice |
+    | --- | ---: | ---: | ---: | --- |
+    | free or imported variable (primitive operations, levity-polymorphic bottoms, library helpers) | 288 | 76 | 17 | 9e, and other |
+    | not an algebraic datatype: `TYPE` (a term of kind `Type`) | 309 | 27 | 5 | unassigned; fixed: 9c (4), 9d (1) |
+    | free variable in a type (204 instance methods, and functions such as `catchE`) | 311 | 0 | 0 | unassigned |
+    | value type requires a lifted representation | 0 | 111 | 10 | 9e |
+    | family result requires a lifted representation | 101 | 6 | 5 | 9c |
+    | member of a recursive group with a skipped member | 55 | 0 | 0 | follows another reason |
+    | unsaturated promoted constructor | 50 | 0 | 0 | 9d |
+    | unsaturated or oversaturated family | 43 | 3 | 0 | 9c |
+    | not an algebraic datatype: `Addr#` | 22 | 5 | 6 | 9e |
+    | outside ordinary open and closed type families | 22 | 3 | 1 | 9c |
+    | retained match on non-vanilla constructor | 18 | 0 | 0 | 9d |
+    | unsupported term in a type | 14 | 0 | 1 | unassigned |
+    | heterogeneous equation in a constructor (the worker binds a kind proof `ck`) | 8 | 6 | 0 | 9b-1 |
+    | free coercion variable (a case on a computed index, for example `cmpOrdW`) | 12 | 0 | 0 | unassigned |
+    | unpacked lifted constructor field requires a worker representation | 4 | 2 | 5 | 9e |
+    | polymorphic imported recursive group | 11 | 0 | 0 | importer |
+    | not an algebraic datatype: `LTNat` | 8 | 0 | 0 | unassigned |
+    | omitted alternative without a contradictory equation | 7 | 0 | 0 | unassigned |
+    | imported proof group outside the subset | 5 | 0 | 0 | follows another reason |
+    | not an algebraic datatype: data family | 0 | 0 | 2 | 9c |
+    | family declaration absent from the compiler environment | 0 | 0 | 3 | 9d |
+    | family pattern requires a generative type constructor or a variable | 0 | 0 | 2 | 9c |
+    | unsupported type: type-level string | 2 | 0 | 0 | unassigned |
+    | no reduction for the axiom | 2 | 0 | 0 | 9c |
+    | unsupported nominal coercion: `Sym` (`congApp`) | 1 | 0 | 0 | 9b candidate |
+    | existential unpack | 0 | 1 | 0 | 8d boundary |
+
+    No skip names a form of steps 2 to 4 (typed `TCo`, heterogeneous binders and `KindCo`, `Co_Lam`/`Co_Fix`/`Co_Let`). They stay in 9b for generality (INSTRUCTIONS 02:48), in the order above.
 * **Slice 9c: Open and closed type/constraint families (`AxiomCo`).**
   * Add consistent type/constraint family axiom declarations to `Sig` with a decidable consistency check in `WfSig` (non-overlapping LHS for open families, apartness for closed families).
   * Unlocks `CatObj` (`Data.Category.Functor.Dependent`, `Data.Category.Monad.Dependent`) and open/closed type families in `DHCore.DepImport`.
