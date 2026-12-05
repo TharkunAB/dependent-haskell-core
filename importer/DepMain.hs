@@ -122,15 +122,14 @@ checkBinding mode keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exp
                             then Just (checkMutation ty expr)
                             else Nothing
                 case mode of
-                    Mutate -> case extendAssumedRowInEnv env name status ty "" of
-                        CheckScopeError scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
-                        outcome ->
-                            let env' = case outcome of
-                                    CheckFailed e _ -> e
-                                    CheckPassed e _ _ -> e
-                                    CheckScopeError _ -> env
-                                m = maybe (Skipped, Nothing) id mutRes
-                             in fst m `seq` pure (env', Skipped : outs, m : mutations, ohsRev)
+                    Mutate ->
+                        let next env' =
+                                let m = maybe (Skipped, Nothing) id mutRes
+                                 in fst m `seq` pure (env', Skipped : outs, m : mutations, ohsRev)
+                         in case extendAssumedRowInEnv env name status ty "" of
+                                CheckScopeError scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
+                                CheckFailed env' _ -> next env'
+                                CheckPassed env' _ _ -> next env'
                     _ -> case checkAndExtendEnv env name status ty expr of
                         CheckScopeError scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
                         CheckFailed env' msg -> do

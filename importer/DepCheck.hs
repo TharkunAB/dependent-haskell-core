@@ -106,15 +106,14 @@ checkRow mode (env, outs, muts, outBinds) b = case ohbStatus b of
                         then Just (runMut ty expr)
                         else Nothing
             case mode of
-                Mutate -> case extendAssumedRowInEnv env (ohbName b) st ty "" of
-                    CheckScopeError err -> putStrLn ("FAIL " ++ err) >> exitFailure
-                    outcome ->
-                        let env' = case outcome of
-                                CheckFailed e _ -> e
-                                CheckPassed e _ _ -> e
-                                CheckScopeError _ -> env
-                            m = maybe (Skipped, Nothing) id mutRes
-                         in fst m `seq` pure (env', Skipped : outs, m : muts, b : outBinds)
+                Mutate ->
+                    let next env' =
+                            let m = maybe (Skipped, Nothing) id mutRes
+                             in fst m `seq` pure (env', Skipped : outs, m : muts, b : outBinds)
+                     in case extendAssumedRowInEnv env (ohbName b) st ty "" of
+                            CheckScopeError err -> putStrLn ("FAIL " ++ err) >> exitFailure
+                            CheckFailed env' _ -> next env'
+                            CheckPassed env' _ _ -> next env'
                 _ -> case checkAndExtendEnv env (ohbName b) st ty expr of
                     CheckScopeError err -> putStrLn ("FAIL " ++ err) >> exitFailure
                     CheckFailed env' msg -> do
