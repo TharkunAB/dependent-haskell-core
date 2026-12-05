@@ -163,6 +163,12 @@ all 107/107 self-import runs.
   `double` has another type. Limit: the unfolding templates of modules
   without an `.ohs` artifact are not rewritten. See Note [Upstream
   unfoldings in --dep exports].
+- **`dhcore-import-dep --dep` (increment 5):** links and verifies the
+  upstream artifacts, translates the module against their rows, and checks
+  it in one run. It shares the `--dep` front end with `dhcore-export`
+  (`compileWithDeps`: no upstream unfoldings, the stale check).
+  `scripts/check.sh` checks `DepLinkDown` with it, and checks the `.ohs`
+  that it writes with `dhcore-check --dep`.
 - **Stale `--dep` artifacts (increment 4):** `dhcore-export` compares the
   exported Ids of each `--dep` module with the rows of its `.ohs` and stops
   if an Id has no row ("stale --dep artifact for U: no row for the exported

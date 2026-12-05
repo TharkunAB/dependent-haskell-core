@@ -1638,7 +1638,10 @@ of the upstream modules again. The increments, in the order of the work:
   declaration that needs a reduction of the function, and a knot where
   the type of the function mentions the declaration (the pin stays the
   fallback).
-- **Increment 5: `--dep` for `dhcore-import-dep`.**
+- **Increment 5: `--dep` for `dhcore-import-dep`.** Done. It links and
+  verifies the upstream artifacts, translates the module against their
+  rows, and checks it in one run (`compileWithDeps` and `toUpstreamEnv` in
+  `DHCoreHost.GhcExport`, `verifyUpstreamModules` in `DHCoreHost.Link`).
 
 ## Compiler limitations that shape the design
 

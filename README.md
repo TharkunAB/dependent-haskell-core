@@ -45,7 +45,7 @@ Because GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeC
 * `dhcore-export` (`importer/DepExport.hs`): compiles a module with the GHC API, translates simplified Dependent Core via `DHCore.DepImport` (including type-class dictionaries, `$W` wrappers, source-table `T:f` equations, mutually recursive groups, and `--dep UPSTREAM.ohs` cross-module references), and writes a binary `.ohs` artifact (`DHCoreHost.OHS`).
 * `dhcore-check` (`importer/DepCheck.hs`): links only `DHCore.Dep.*` and GHC-free host modules (`DHCoreHost.OHS`, `DHCoreHost.Link`, `DHCoreHost.CheckedEnv`, `DHCoreHost.Mutate`). It never trusts the advisory `ohsKernelChecked` header bit on disk; it independently checks `WfSig` and every upstream `--dep` and target binding from scratch, reports assumed dependencies (`--show-assumptions`), runs mutation checks (`plain`, `mutate`, or `both`), inspects artifacts (`--inspect`), and writes checked `.ohs` files (`--write-checked`).
 * `dhcore-comb` (`importer/DepComb.hs`): GHC-free combinator compiler and evaluator over verified `.ohs` closures (`DHCoreHost.Combinators`, `DHCoreHost.Iota`). Emits MicroHs `.comb` (`v8.4`), structured JSON, Barker Iota prefix bit-code (`0`/`1`), s-expressions, and differential `evalRTerm` / `evalComb` / 1-rule `evalIota` verification.
-* `dhcore-import-dep` (`importer/DepMain.hs`, `scripts/import-dep.sh`): combined single-process export and check driver for quick iteration.
+* `dhcore-import-dep` (`importer/DepMain.hs`, `scripts/import-dep.sh`): combined single-process export and check driver for quick iteration. With `--dep UPSTREAM.ohs`, it checks the module against verified upstream artifacts, as `dhcore-export --dep` followed by `dhcore-check --dep` does.
 
 ## Quick start
 
