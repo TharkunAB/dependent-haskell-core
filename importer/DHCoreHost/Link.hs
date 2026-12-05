@@ -15,6 +15,10 @@ with a target @.ohs@ module without any @-package ghc@ dependency:
 3. Independently verifies every upstream @.ohs@ artifact from scratch into
    'CheckedEnv', never trusting the advisory 'ohsKernelChecked' flag on disk.
 
+Each import must match the fingerprint of the linked upstream module (see
+Note [Pinned .ohs imports] in "DHCoreHost.OHS"). @dhcore-export@,
+@dhcore-check@ and @dhcore-comb@ share this check through 'linkOneModule'.
+
 See Note [Multi-module .ohs signature merging] and
 Note [Multi-module de Bruijn telescope re-indexing].
 -}
@@ -64,6 +68,7 @@ import DHCoreHost.OHS (
     OhsImport (..),
     OhsModule (..),
     OhsStatus (..),
+    ohsFingerprint,
  )
 import Data.Array (Array, listArray, (!))
 import Data.Graph (SCC (..), stronglyConnComp)
@@ -73,6 +78,7 @@ import Data.List (permutations)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Word (Word8)
+import GHC.Fingerprint (Fingerprint)
 
 {- Note [Multi-module .ohs signature merging]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -769,6 +775,8 @@ reindexExpr f c (EAbsurd r co) = EAbsurd (reindexTy f c r) (reindexCo f c co)
 
 data PlacedMod = PlacedMod
     { pmOrig :: !OhsModule
+    , pmFingerprint :: Fingerprint
+    -- ^ Lazy: only a module that another module imports needs it.
     , pmDeclMap :: !(IntMap.IntMap Int)
     , pmBaseLevel :: !Int
     , pmSlotWidth :: !Int
@@ -931,8 +939,9 @@ linkOneModule st m = do
     unless (not (Map.member name (lsPlaced st))) $
         Left ("duplicate module name in link set: " ++ name)
     validateOhsBindings name (ohsBindings m)
-    -- Verify every declared import is already present and unique in ohsImports.
-    (expectedBase, levelMap) <- buildImportLevelMap name (lsPlaced st) (map oiModule (ohsImports m))
+    -- Verify every declared import is already present, unique and pinned to
+    -- the placed module. See Note [Pinned .ohs imports] in "DHCoreHost.OHS".
+    (expectedBase, levelMap) <- buildImportLevelMap name (lsPlaced st) (ohsImports m)
     let mPrefix = computePrefixMap st m
     (decls', next', declMap) <- mergeSig (lsDecls st) (lsNextDecl st) mPrefix (ohsSig m)
     let currentTotal = lsTotalSlots st
@@ -960,6 +969,7 @@ linkOneModule st m = do
     let placed =
             PlacedMod
                 { pmOrig = m
+                , pmFingerprint = ohsFingerprint m
                 , pmDeclMap = declMap
                 , pmBaseLevel = currentTotal
                 , pmSlotWidth = modWidth
@@ -987,17 +997,33 @@ linkOneModule st m = do
 buildImportLevelMap ::
     String ->
     Map.Map String PlacedMod ->
-    [String] ->
+    [OhsImport] ->
     Either String (Int, IntMap.IntMap Int)
 buildImportLevelMap modName placed = go 0 IntMap.empty Map.empty
   where
     go !expOff !lmap _ [] = Right (expOff, lmap)
-    go !expOff !lmap !seen (imp : rest)
+    go !expOff !lmap !seen (OhsImport imp pin : rest)
         | Map.member imp seen =
             Left ("duplicate import " ++ imp ++ " in module " ++ modName)
         | otherwise = case Map.lookup imp placed of
             Nothing ->
                 Left ("missing imported .ohs dependency: " ++ imp ++ " (required by " ++ modName ++ ")")
+            Just pm
+                | pmFingerprint pm /= pin ->
+                    Left
+                        ( "fingerprint mismatch for import "
+                            ++ imp
+                            ++ " of "
+                            ++ modName
+                            ++ ": "
+                            ++ modName
+                            ++ " was exported against "
+                            ++ show pin
+                            ++ ", the linked "
+                            ++ imp
+                            ++ " has "
+                            ++ show (pmFingerprint pm)
+                        )
             Just pm ->
                 let w = pmSlotWidth pm
                     base = pmBaseLevel pm
