@@ -1564,9 +1564,11 @@ of the upstream modules again. The increments, in the order of the work:
     members, as before 3b (7 bodies). After the failed group
     `pingE`+`pongE`, `afterE` checks.
   - 3a, 3b and 3c go to `main` together.
-- **Cascade fault.** If the type of an assumed row does not kind-check,
-  `CheckedEnv` loses its well-formedness derivation, and every later row
-  fails with "preceding declaration failed validation". Fix this.
+- **Cascade fault.** Done. If the type of an assumed row does not
+  kind-check, the row fails, and its entry gets an inhabited placeholder
+  type. A later row that mentions the entry fails, and the other rows are
+  checked. Before, every later row failed with "preceding declaration
+  failed validation".
 - **Increment 4: stale-upstream check.** Compare the exported Ids of each
   `--dep` module with the rows of its `.ohs`. This also finds a use that GHC
   inlines before the translation.

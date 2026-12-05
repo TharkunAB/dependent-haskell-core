@@ -91,6 +91,13 @@ all 107/107 self-import runs.
   Increment 6 removes the group pins. At -O0, 241 of the 390 candidate rows
   of the self-host are transparent. See Note [Transparent source-table rows]
   in `importer/DHCore/DepImport.hs`.
+- **Assumed rows whose types do not kind-check:** such a row fails, and
+  `CheckedEnv` gives its entry the type `forall (a :: Type). a -> a`
+  (`ceIllKinded`). A later row that mentions the entry fails, and the other
+  rows are checked. `extendAssumedInEnv` returns a `CheckOutcome`.
+  `scripts/check.sh` tests this with `ill-kinded.ohs` from `raw-ohs`. See
+  Note [Assumed rows whose types do not kind-check] in
+  `importer/DHCoreHost/CheckedEnv.hs`.
 - **Groups over slots (increment 3c):** if the member types of a mutually
   recursive group mention value slots, for example a transparent row of a
   `--dep` module, the declaration of the group takes a parameter for each
