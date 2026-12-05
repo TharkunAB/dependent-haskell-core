@@ -16,7 +16,7 @@ boot packages only (`scripts/check-totality.hs` and `scripts/gen-dep.hs` +
 `scripts/GenDep/*.hs`, zero Python scripts).
 
 The full gate (`scripts/check.sh full`) passes cleanly:
-770/770 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
+779/779 kernel proofs at both `-O0` and `-O2` with Core and STG lint,
 `CompileTime.hs` and `FamilySelect.hs`, all `-O0`/`-O1`/`-O2` examples,
 decoupled `.ohs` export (`dhcore-export`) and GHC-free single- and multi-module
 verification (`dhcore-check --dep`, `test-ohs-link`), GHC-free MicroHs

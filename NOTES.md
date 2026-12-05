@@ -941,7 +941,7 @@ separate (see "Representational coercions are a second judgment" above).
   | --- | --- | --- | --- | --- | --- |
   | `CoCoArrL`, `CoCoArrR` | `CCoArrL`, `CCoArrR` | representational, between `TCoArr` | nominal | `DepEndpointKinds` | `DepRepBinderTests`: at `TCoArrR` |
   | `RCoRCoArrL`, `RCoRCoArrR` | `RCCoArrLR`, `RCCoArrRR` | representational, between `TCoArrR` | representational | `DepEndpointKinds`, `DepRepBinderTests` | `DepRepBinderTests`: at `TCoArr` |
-  | `RCoCoInst` | `RCCoInst` | representational, between `TCoArr`, with nominal evidence | representational | `DepTests`, `DepEndpointKinds` | `DepTests`: not a coercion arrow |
+  | `RCoCoInst` | `RCCoInst` | representational, between `TCoArr`, with nominal evidence | representational | `DepTests`, `DepEndpointKinds`, `DepRepBinderTests` | `DepRepBinderTests`: at `TCoArrR`; `DepTests`: not a coercion arrow |
   | `RCoRCoInst` | `RCCoInstR` | representational, between `TCoArrR`, with representational evidence | representational | `DepEndpointKinds`, `DepRepBinderTests` | `DepRepBinderTests`: at `TCoArr` |
   | `CoFieldR` | `CFieldR` | representational, at an `SEq` slot | nominal | `DepTests`, `DepFieldEndpointKinds` | `DepRepBinderTests`: at an `SEqR` slot; `DepTests`: at a field |
   | `RCoField` | `RCField` | representational, at a field or `SEqR` slot | representational | `DepRepBinderTests` | none needed (no stronger role) |

@@ -1236,7 +1236,7 @@ first one.
 
 | Work item | First input or check | Acceptance condition |
 | --- | --- | --- |
-| 9a, representational evidence | Done. The gate runs `DepRepBinders.hs` and `DepRepSlots.hs` at `-O0`, `-O1` and `-O2`. | Met. `test/DepRepBinderTests.hs` accepts each projection at the role of its premise and rejects it at the other role. The `HEq#` existential coercion is the one newly observed binder form. It moved to 9b. |
+| 9a, representational evidence | Done. The gate runs `DepRepBinders.hs` and `DepRepSlots.hs` at `-O0`, `-O1` and `-O2`. | Met. Each projection has the role of its premise. NOTES.md ("Slice 9a: representational evidence binders") names the accepting and the rejecting control of each projection. The `HEq#` existential coercion is the one newly observed binder form. It moved to 9b. |
 | 9b, heterogeneous equality | Start with the six broad skips on heterogeneous `VLam` constructor types and the `HEq#` worker. | Check both endpoint kinds and the native coercion. Reject a changed kind witness. Keep same-kind case congruence as the 8e control. |
 | 9c, families | Use the six unlifted-result skips, three arity skips and three unsupported family forms. | Check the selected compiler axiom, its arity, branch order and result kind. Reject an incompatible overlap and a forged axiom. |
 | 9d, kinds and constructors | Use the existing kind-polymorphic package clients and scoped dictionary selectors. | Preserve kind, matchability, visibility and dictionary identity through application. A result at a specialized kind covers only that specialization. |
