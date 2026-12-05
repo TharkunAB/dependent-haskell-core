@@ -408,13 +408,13 @@ of PLAN.md).
   with the name of a term in scope is that term: `cos` in a GADT signature
   is the `cos` of the Prelude (GHC-68947). The coercion lists are `kos`.
 * **A retained binder has any type of kind `Type`.** Pico's relevant
-  Pi binds a term of any type of kind `Type`. Only a use of a term as an
-  index needs an index datatype (`KTm`, and `KVarR` for a variable).
-  `KPi` and `TyLamR` kind the domain at `KType`. They have no premise
-  about an index datatype (Slice 6a removed `IdxDecl`). A call with a variable head is `TTm` of the call, so `CoCall`
-  covers it. `useF` in `importer/examples/DepLazy.hs` is the acceptance
-  case. A retained variable of function type used directly as an index
-  is rejected.
+  Pi binds a term of any type of kind `Type`. `KPi` and `TyLamR` kind
+  the domain at `KType`. Slice 6a removed `IdxDecl` and `KIdx`, so
+  `KTm` and `KVarR` do not require an index datatype. Any expression or
+  retained variable of a type `a` of kind `KType` has kind `KTy a`,
+  including a retained variable of function type. A call with a variable
+  head is `TTm` of the call, so `CoCall` covers it. `useF` in
+  `importer/examples/DepLazy.hs` is the acceptance case.
 * **The Core of the fork at -O0.** Small retained functions are inlined:
   `tagSucc n = tag (S n)` becomes a retained match on the constructor tree
   `S n`, and `tagDouble n = ... tag (double n)` becomes a lambda applied to
@@ -436,32 +436,37 @@ The argument kind of the result (`argk`) casts each argument. A coercion
 argument `γ` becomes `sym (argk1 η) # γ # argk2 η`
 (`cast_kpush_arg`).
 
-The kernel keeps the step syntactic. `CoField j k xs co` stands for the
-coercion of slot type `k` of constructor `j`, at the existential types
-`xs`. The slot types follow the telescope: an equation gives its two
-sides, a field gives its type, and an existential gives nothing. Its rule `CField`
-relates the slot type at the parameters of the left side of `co` to the
-slot type at the parameters of the right side. The step casts each field
-with its slot, and rebuilds each equation coercion `c` as
-`Sym (CoField l) ; c ; CoField r`, as `cast_kpush_arg` does. The
-existential types do not change, because their kinds are closed. In Pico
-they can mention the parameters.
+The kernel keeps the step syntactic. `CoField j k xs kos es co` (and its
+representational forms `CoFieldR` and `RCoField`) stands for the coercion
+of slot position `k` of constructor `j` at existential types `xs`,
+equation coercions `kos`, and fields `es`. The slot positions follow the
+telescope. An equation gives its two sides, and a field gives its type. A
+dependent existential `SEx (KTy f)` gives `f`. A higher-kinded existential
+`SEx (KFun m k1 k2)` gives its marker type. `SEx KType` and
+`SEx (KUnboxed rep)` give nothing. The rules `CField`, `CFieldR`, and
+`RCField` relate the slot type at the left parameters of the coercion to
+the slot type at the right parameters. The step casts each field with its
+slot coercion. It rebuilds each equation coercion `c` as
+`Sym (CoField l) ; c ; CoField r` (or its representational form), as
+`cast_kpush_arg` does. Since Slice 6b and Slice 7, existential kinds can
+mention earlier parameters and slots. `pushXsOrd` and `pushXsOrdR` cast
+each `TagTyK` existential with `CoField` or `CoFieldR`, and cast each
+`TagTyArr` existential with `TCast`. `TagTy` existentials (`KType` and
+`KUnboxed`) do not change.
 
-The reason is size. A structural coercion needs the constructor from the
-signature in the step. That is a second premise of `SPush`, and
-`stepShift`, `stepSubst`, `stepUnique` and progress would all have to carry
-it. The symbolic form needs nothing from the signature in the step, only in
-the typing rule.
-
-The two forms are equivalent in strength, for these reasons. The slot types
-are first order: a parameter occurs only as a slot or as an argument of a
-datatype or a promoted constructor. So the nth chain of Pico builds a
-coercion from `CoNth` of `co`, congruences and reflexivity, with the same
-two types as `CField`. In both forms the typing needs no consistency. In
-both forms progress needs consistency to know that the right type of `co`
-is the same datatype (`closedCon`). Completeness (Lemma C.62) treats
-`CoField` as the nth chain: a slot type at joinable arguments gives
-joinable types (`joinParams` in `DHCore.Dep.Complete`).
+This form is weaker than Pico's `S_KPush`. `WfSlotsField` and
+`WfSlotsFieldR` accept any well-kinded type of kind `KType`, so
+constructor slots are not first-order. The step has no typing or signature
+premises. Therefore `preserveOpen` in `DHCore.Dep.Preserve` requires a
+coercion-free context (`NoCoer g`) so open consistency supplies the
+matching datatype head on the right side of the cast. It does not prove
+preservation in every context (Pico's Theorem C.46). Completeness (Lemma
+C.62) treats `CoField`, `CoFieldR`, and `RCoField` through joinability of
+parameter lists (`joinParams` in `DHCore.Dep.Complete`). Slice 9b step 4
+replaces the syntactic push with Pico's contextual step with typing
+premises so preservation drops `NoCoer g`. Slice 9b step 5 replaces
+`CoField`, `CoFieldR`, and `RCoField` with `build_kpush_co` (see `PLAN.md`,
+Slice 9b).
 
 ### Constructor arguments carry their telescope order (tags)
 
@@ -699,32 +704,62 @@ signature. This is a wider form. Mutually recursive datatypes and families
 need it, because a declaration can mention a later one. It is a deviation
 from Pico.
 
-### The design of `CoHas`: unkinded endpoints
+### The design of `CoHas` and `RCoHas`: unkinded endpoints
 
-The rules of `CoHas` (`DHCore.Dep.Typing`) give the two endpoints of a
-coercion, and they do not check the kinds of the endpoints. For example,
-`CRefl` accepts any type, and `CApp` checks only the kind of the two
-applications. Pico's rules carry kinding premises. The kernel instead
-makes each rule that uses a coercion check the kinds of the endpoints that
-it uses. Today these rules check an endpoint kind:
+The rules of `CoHas` and `RCoHas` (`DHCore.Dep.Typing`) give the two
+endpoints of a coercion. They do not check the kinds of all endpoints. For
+example, `CRefl` and `RCRefl` accept any type, and `RCoArgsPhant` accepts
+any two types. Pico's rules carry kinding premises. The kernel instead
+checks endpoint kinds only in selected rules. Today these rules check
+endpoint kinds or types:
 
 * `TyCast` and `TyCastR` check the right endpoint at `KType`. The left
   endpoint is the type of the cast expression. `TyCastPrim` and
-  `TyCastRPrim` use a primitive right endpoint.
-* `TyCaseR` checks the index `i` at `KTy (tConApp d ts)`. The right
-  endpoint is `reflect e`, the reflection of the typed scrutinee.
-* `KCast` (`TCast`) takes the kinds from the two `TAll` endpoints of its
-  `RCoHas`.
-* `CApp` and `RCApp` check the kind of both applications.
+  `TyCastRPrim` fix the right endpoint to a primitive type `TPrim p`.
+* `TyCaseR` checks the left endpoint `i` at `KTy (tConApp d ts)`. The
+  right endpoint is `reflect e` from the typed scrutinee `e`.
+* `CFamilyCong` checks `KArgs` on both argument lists `as` and `bs`.
+* `CApp` and `RCApp` check `HasKind` on both application endpoints.
+* `CCase` and `CCaseR` check `HasType` in `relCtx g` on both complete case
+  terms.
+* `CAllFunBody`, `CAllIndexDom`, and `CAllFunFlag` check `HasKind` at
+  `KType` on both `TAll` endpoints.
+* `CExists` and `RCExists` check `HasKind` at `KType` on both `TAll`
+  endpoints of their coercion premise.
+* `CPi`, `CPiD`, `RCPi`, and `RCPiD` check `HasKind` at `KType` on the
+  domain endpoint(s) and both codomain endpoints.
+* `RCPackKind` and `RCPackField` check both `TExists` endpoints of their
+  `RCoHas` premise (left via `HasType` of `EPack`, right via `HasKind`).
+* `CGRefl` checks the left endpoint `t` at `KTy a1`, which gives the left
+  endpoint `a1` of `co`, but omits a kind check on the right endpoint `a2`.
 
-These rules use a coercion and do not check the kinds of its endpoints:
-`TyCoApp` and `TyCoAppR` (the endpoints are the premises of the type of
-the function), `TyAbsurd` (it checks only the result type `r`), and the
-coercion arguments of `CoArgs` and `RCoArgs`.
+These rules use a `CoHas`, `RCoHas`, `CoArgs`, or `RCoArgs` premise and do
+not check the kinds of its endpoints:
 
-Invariant: each rule that uses a coercion must check the kinds of the
-endpoints that it uses. A new rule without that check can accept an
-ill-kinded endpoint. Slice 11c adds Pico's kinding premises.
+* `KCast` checks only `HasKind` on `t`. It does not check the `TAll`
+  endpoints of `rco` or the output kind `KFun m1 k1a k1b`.
+* `TyCoApp` and `TyCoAppR` take the endpoints from the `TCoArr` or
+  `TCoArrR` type of the function.
+* `TyAbsurd` checks only the result type `r`.
+* `SlotsEq` and `SlotsEqR` take the endpoints from the instantiated `SEq`
+  or `SEqR` slot of the constructor.
+* Structural and conversion rules: `CSym`, `CTrans`, `RCSym`, `RCTrans`,
+  `RCSub`, `CoArgsCons`, `RCoArgsNom`, and `RCoArgsRep`.
+* Congruence rules without full endpoint kinding: `CCon`, `CPro`, `CCall`,
+  `CArr` (checks `mf` only), `CAll` (checks `mf` and `k` only), `RCCon`,
+  `RCArr` (checks `mf` only), and `RCAll` (checks `mf` and `k` only).
+* Projection, instantiation, and push rules: `CAppL` and `CAppR`
+  (`MatchHead` checks a head kind only in `MHTyped`), `CNthCon`,
+  `CNthPro`, `CField`, `CFieldR`, `CPiDom`, `CDom`, `CCod`, `CInst`
+  (checks `t` only), `CCoArrL`, `CCoArrR`, `CAllDom`, `RCCoArrLR`,
+  `RCCoArrRR`, `RCFunDom`, `RCFunInst` (checks `e` only), `RCDom`,
+  `RCCod`, `RCInst`, `RCInstK`, `RCInstArr` (check `t` only), `RCPiDom`,
+  `RCInstR` (checks `e` only), `RCCoInst`, `RCCoInstR`, and `RCField`.
+
+Invariant: each rule that consumes a coercion and introduces a new type or
+kind must check the kinds of the endpoints that it uses. A new rule
+without that check can accept an ill-kinded endpoint. Slice 11c adds
+Pico's kinding premises.
 
 ### What the erasure for the consistency proof drops
 
@@ -878,8 +913,9 @@ representational lambda-push rules (`SPushRApp`, `SPushRAppR`, `SPushRTApp`,
 
 ### Importer kind-monomorphisation and `-fno-zap-coercions`
 
-The second kernel is monomorphic in kind parameters (`Kind` has only
-`KType` and `KIdx d`). To check standard propositional equality
+The second kernel has no kind variables (`Kind` has `KType`, `KTy Ty`,
+`KFun Ty Kind Kind`, and `KUnboxed UnliftedRep`; see Slice 6a and Slice 7
+below). To check standard propositional equality
 (`Data.Type.Equality.:~:`) and wired-in boxed equality (`(~)`) at both
 index kinds and kind `Type` without adding kind polymorphism to the kernel,
 `importer/DHCore/DepImport.hs` monomorphises any datatype or newtype whose
