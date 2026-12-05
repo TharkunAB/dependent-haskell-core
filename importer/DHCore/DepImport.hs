@@ -3462,6 +3462,8 @@ trCo env co = case co of
     R.SelCo (R.SelFun R.SelRes) c
         | isKernelArrTy (let Pair l _ = coercionKind c in l) ->
             CoCod <$> trCo env c
+    -- The kernel has no multiplicity coercion. See Slice 11i.
+    R.SelCo (R.SelFun R.SelMult) _ -> failM ("unsupported multiplicity selection: " ++ pp co)
     R.InstCo c argCo
         | isReflCo argCo -> do
             let Pair l _ = coercionKind argCo
@@ -3890,7 +3892,8 @@ selFunNomCo sel c = case c of
     R.GRefl R.Nominal t R.MRefl -> selFunTy sel t
     R.SymCo c1 -> R.SymCo <$> selFunNomCo sel c1
     R.TransCo c1 c2 -> R.TransCo <$> selFunNomCo sel c1 <*> selFunNomCo sel c2
-    R.FunCo R.Nominal _ _ _ _ cArg cRes -> case sel of
+    R.FunCo R.Nominal _ _ ma _ cArg cRes -> case sel of
+        R.SelMatch -> Just ma
         R.SelArg -> Just cArg
         R.SelRes -> Just cRes
         R.SelMult -> Nothing
@@ -3898,6 +3901,7 @@ selFunNomCo sel c = case c of
   where
     selFunTy s t
         | Just t' <- coreView t = selFunTy s t'
+    selFunTy R.SelMatch (R.FunTy _ ma _ _ _) = Just (R.Refl ma)
     selFunTy R.SelArg (R.FunTy _ _ _ a _) = Just (R.Refl a)
     selFunTy R.SelRes (R.FunTy _ _ _ _ r) = Just (R.Refl r)
     selFunTy _ _ = Nothing
@@ -5657,6 +5661,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                                         [rhs] -> defaultAlt inner dc slots ty (\env' -> trExpr env' rhs)
                                         _ -> absurdAlt inner dc slots ty
                         pure (ELet bTy scrut' (ECase (EVar 0) r alts'))
+            Just MkFamilyDecl{} -> failM ("case on a type family: " ++ pp tc)
             Nothing -> failM ("declaration in progress: " ++ pp tc)
 
 {- | Lambdas over the binders of an alternative, in telescope order: a
