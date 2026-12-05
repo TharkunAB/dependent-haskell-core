@@ -25,11 +25,12 @@ and check real compiled modules against that kernel.
 ## Active and near-term goals
 
 - **Slice 9 — Broader GHC Core coverage:** Extend the kernel and importer to
-  cover the remaining GHC Core forms recorded in `PLAN.md` (9a representational
-  evidence, 9b heterogeneous equality and kind coercions, 9c broader open/closed
-  families, 9d kind polymorphism — including unspecialized kind-polymorphic
-  `GHC.Exists` combinators — and scoped dictionary selectors, 9e broader
-  unboxed/primitive contracts and sequential `IO` correspondence).
+  cover the remaining GHC Core forms recorded in `PLAN.md` (9b heterogeneous
+  equality and kind coercions, 9c broader open/closed families, 9d kind
+  polymorphism — including unspecialized kind-polymorphic `GHC.Exists`
+  combinators — and scoped dictionary selectors, 9e broader unboxed/primitive
+  contracts and sequential `IO` correspondence). 9a (representational
+  evidence) is done.
 - **Cross-module incremental `.ohs` imports:** Extend `DepImport` so importing
   a previously exported upstream `.ohs` module binds directly into
   `CheckedEnv` (opaque `DefChecked` for proofs and transparent `DefTransparent`
