@@ -103,6 +103,7 @@ Because it covers the import pins, a change propagates along an import chain.
 
 The fingerprint identifies an artifact. It is not a trust boundary. MD5 is not
 collision resistant, and @dhcore-check@ verifies each upstream binding again.
+No tool skips the verification of an upstream module because its pin matches.
 -}
 
 -- | 4-byte magic prefix identifying an @.ohs@ artifact.
@@ -1310,7 +1311,14 @@ getRawOhs = do
         else do
             ver <- getWord32be
             if ver /= ohsFormatVersion
-                then fail ("unsupported .ohs version " ++ show ver ++ " (expected " ++ show ohsFormatVersion ++ ")")
+                then
+                    fail
+                        ( "unsupported .ohs version "
+                            ++ show ver
+                            ++ " (expected "
+                            ++ show ohsFormatVersion
+                            ++ "): re-export the module with the current dhcore-export"
+                        )
                 else do
                     modName <- get
                     optLvl <- getWord8
