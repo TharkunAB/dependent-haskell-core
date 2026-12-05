@@ -839,6 +839,57 @@ fi
 "$build_dir/test-ohs-link" "$build_dir/ohs-link/DepLinkUp.ohs" "$build_dir/ohs-link/DepLinkDown.ohs"
 echo "PASS multi-module .ohs linking (GHC-free)"
 
+# Pinned imports: each import names the fingerprint of the upstream artifact
+# that the exporter linked. This block reuses the artifacts of the block above.
+echo "=== pinned .ohs imports (stale, checked and transitive upstreams) ==="
+mkdir -p "$build_dir/ohs-pin"
+ohs_libdir=$("$GHC" --print-libdir)
+# expect_ohs_reject LOG PATTERN COMMAND...: COMMAND must fail and print PATTERN.
+expect_ohs_reject() {
+  local log=$1 pattern=$2
+  shift 2
+  if "$@" >"$log" 2>&1; then
+    cat "$log"; echo "FAIL accepted: $*"; exit 1
+  fi
+  grep -q "$pattern" "$log" || { cat "$log"; echo "FAIL expected '$pattern': $*"; exit 1; }
+}
+# An export of DepLinkUp at -O1 is another artifact with the same module name.
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/o1-out" 1 \
+  "$ROOT/importer/examples/DepLinkUp.hs" "$build_dir/ohs-pin/DepLinkUp.O1.ohs"
+expect_ohs_reject "$build_dir/ohs-pin/stale-down.log" 'fingerprint mismatch' \
+  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.O1.ohs" \
+  "$build_dir/ohs-link/DepLinkDown.ohs"
+# A checked copy of DepLinkUp has the fingerprint of the raw export.
+"$build_dir/dhcore-check" --no-eval --write-checked "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
+  "$build_dir/ohs-link/DepLinkUp.ohs" >/dev/null
+pin_checked=$("$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
+  "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$pin_checked"; exit 1; }
+grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$pin_checked" || {
+  echo "$pin_checked"; echo "FAIL DepLinkDown.ohs with a checked upstream"; exit 1;
+}
+# The chain DepLinkUp -> DepLinkDown -> DepLinkTop.
+"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+  "$ohs_libdir" "$build_dir/ohs-pin/o0-out" 0 \
+  "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/DepLinkTop.ohs"
+pin_top=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+  "$build_dir/ohs-pin/DepLinkTop.ohs" both) || { echo "$pin_top"; exit 1; }
+grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$pin_top" &&
+  grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$pin_top" &&
+  grep -q 'topEval = ECon (Succ (Succ (Succ Zero))) Zero' <<<"$pin_top" || {
+  echo "$pin_top"; echo "FAIL 3-module chain DepLinkTop.hs"; exit 1;
+}
+expect_ohs_reject "$build_dir/ohs-pin/missing-up.log" 'missing imported .ohs dependency: DepLinkUp' \
+  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+  "$build_dir/ohs-pin/DepLinkTop.ohs"
+expect_ohs_reject "$build_dir/ohs-pin/stale-top.log" 'fingerprint mismatch' \
+  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.O1.ohs" \
+  --dep "$build_dir/ohs-link/DepLinkDown.ohs" "$build_dir/ohs-pin/DepLinkTop.ohs"
+expect_ohs_reject "$build_dir/ohs-pin/stale-export.log" 'fingerprint mismatch' \
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-pin/DepLinkUp.O1.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+  "$ohs_libdir" "$build_dir/ohs-pin/o0-out" 0 \
+  "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/stale.ohs"
+echo "PASS pinned .ohs imports: stale upstreams rejected, checked upstream accepted, 3-module chain"
+
 echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
   -package array -package binary -package bytestring -package containers \

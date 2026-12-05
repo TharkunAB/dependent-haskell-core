@@ -10,9 +10,11 @@ Exercises:
 5. Missing dependency rejection.
 6. Tamper rejection on both upstream and downstream @.ohs@ artifacts with
    @ohsKernelChecked = True@.
-7. Optional end-to-end verification of exported @DepLinkUp.ohs@ and
+7. Pinned imports: a stale or swapped upstream fails to link, also through an
+   import chain; the advisory fields do not change the fingerprint.
+8. Optional end-to-end verification of exported @DepLinkUp.ohs@ and
    @DepLinkDown.ohs@ artifacts, confirming upstream variable references,
-   cross-module mutation rejection, and tamper rejection.
+   import pins, cross-module mutation rejection, and tamper rejection.
 -}
 module TestOhsLink (main) where
 
@@ -57,6 +59,7 @@ import DHCoreHost.OHS (
     ohsFormatVersion,
     readOhsFile,
  )
+import Data.List (isInfixOf)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -69,6 +72,10 @@ n2 = Succ (Succ Zero)
 uFlag :: Ty
 uFlag = TTm (EMatch Unmatchable)
 
+-- | The import pins of a module that imports the given upstream modules.
+pinsOf :: [OhsModule] -> [OhsImport]
+pinsOf ups = [OhsImport (ohsModuleName u) (ohsFingerprint u) | u <- ups]
+
 -- | A synthetic module that pins each of its upstream modules.
 mkMod :: String -> [OhsModule] -> Sig -> [OhsBinding] -> OhsModule
 mkMod name ups sig binds =
@@ -77,7 +84,7 @@ mkMod name ups sig binds =
         , ohsModuleName = name
         , ohsOptLevel = 0
         , ohsSafeMode = "None"
-        , ohsImports = [OhsImport (ohsModuleName u) (ohsFingerprint u) | u <- ups]
+        , ohsImports = pinsOf ups
         , ohsSig = sig
         , ohsBindings = binds
         , ohsKernelChecked = False
@@ -90,6 +97,13 @@ expect False msg = putStrLn ("FAIL: " ++ msg) >> exitFailure
 expectLeft :: Either String a -> String -> IO ()
 expectLeft (Left _) _ = pure ()
 expectLeft (Right _) msg = putStrLn ("FAIL (expected Left): " ++ msg) >> exitFailure
+
+-- | Expect a failure whose message contains @needle@.
+expectLeftWith :: String -> Either String a -> String -> IO ()
+expectLeftWith needle (Left err) msg =
+    unless (needle `isInfixOf` err) $
+        putStrLn ("FAIL (" ++ msg ++ "): expected '" ++ needle ++ "', got: " ++ err) >> exitFailure
+expectLeftWith _ (Right _) msg = putStrLn ("FAIL (expected Left): " ++ msg) >> exitFailure
 
 expectRight :: Either String a -> String -> IO a
 expectRight (Right x) _ = pure x
@@ -331,9 +345,61 @@ testSyntheticTamper = do
                 , ohsKernelChecked = True
                 }
     _ <- expectRight (checkLinkedOhs False False False [upGood] downGood) "valid pair"
-    expectLeft (checkLinkedOhs False False False [upBad] downGood) "tampered upstream with checked=True must fail"
-    expectLeft (checkLinkedOhs False False False [upGood] downBad) "tampered downstream with checked=True must fail"
+    -- The pin of downGood rejects the tampered upstream before the kernel runs.
+    expectLeftWith "fingerprint mismatch" (checkLinkedOhs False False False [upBad] downGood) "stale pin for tampered upstream"
+    -- With a pin to the tampered upstream, the kernel must reject it.
+    expectLeftWith
+        "verification failed in UpTamper"
+        (checkLinkedOhs False False False [upBad] downGood{ohsImports = pinsOf [upBad]})
+        "tampered upstream with checked=True must fail"
+    expectLeftWith "verification failed in DownTamper" (checkLinkedOhs False False False [upGood] downBad) "tampered downstream with checked=True must fail"
     putStrLn "PASS TestOhsLink: synthetic upstream and downstream tamper rejection"
+
+-- | Test 6: Pinned imports reject a stale or swapped upstream, also through a chain.
+testPinnedImports :: IO ()
+testPinnedImports = do
+    let natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        natTy = TCon n0
+        zE = ECon n0 n0 [] [] [] [] []
+        sE x = ECon n0 n1 [] [TagTm] [] [] [x]
+        rowA = OhsBinding "a" OhsVerified (Just natTy) (Just zE) ""
+        rowB = OhsBinding "b" OhsVerified (Just natTy) (Just (sE zE)) ""
+        up = mkMod "UpPin" [] [natDecl] [rowA, rowB]
+        -- The same module name with the two Nat bindings swapped.
+        upSwapped = up{ohsBindings = [rowB, rowA]}
+        -- Down.c = S UpPin.b: b is the newest upstream slot (index 0).
+        down = mkMod "DownPin" [up] [natDecl] [OhsBinding "c" OhsVerified (Just natTy) (Just (sE (EVar n0))) ""]
+        -- Top.d = DownPin.c.
+        top = mkMod "TopPin" [up, down] [natDecl] [OhsBinding "d" OhsVerified (Just natTy) (Just (EVar n0)) ""]
+    (linked, envUp) <-
+        expectRight
+            ( do
+                l <- linkOhsModules [up] down
+                e <- verifyLinkedUpstreams True True False l
+                Right (l, e)
+            )
+            "pinned pair"
+    case lmBindings (loTarget linked) of
+        [b]
+            | Just ty <- ohbType b
+            , Just e <- ohbBody b ->
+                expect (evalInCheckedEnv envUp ty e == Just (show (sE (sE zE)))) "DownPin.c must evaluate to S (S Z)"
+        _ -> expect False "missing DownPin.c"
+    -- Without pins, the swapped upstream links and DownPin.c evaluates to S Z.
+    expectLeftWith "fingerprint mismatch" (linkOhsModules [upSwapped] down) "swapped upstream must fail"
+    _ <- expectRight (checkLinkedOhs False False False [up, down] top) "pinned chain"
+    expectLeftWith "fingerprint mismatch" (linkOhsModules [upSwapped, down] top) "swapped upstream in a chain must fail"
+    -- The advisory fields are outside the fingerprint.
+    let upAdvisory =
+            up
+                { ohsKernelChecked = True
+                , ohsOptLevel = 2
+                , ohsSafeMode = "Safe"
+                , ohsBindings = [r{ohbReason = "advisory"} | r <- ohsBindings up]
+                }
+    expect (ohsFingerprint upAdvisory == ohsFingerprint up) "advisory fields must not change the fingerprint"
+    _ <- expectRight (checkLinkedOhs False False False [upAdvisory] down) "upstream with other advisory fields"
+    putStrLn "PASS TestOhsLink: pinned imports reject stale and swapped upstreams, also in a chain"
 
 -- | Count free de Bruijn variable references in an expression above @cutoff@.
 countFreeVars :: Int -> Expr -> Int
@@ -403,13 +469,13 @@ tamperFirst (b : bs)
         Just (b{ohbBody = Just e'} : bs)
     | otherwise = (b :) <$> tamperFirst bs
 
--- | Test 6: End-to-end verification on real exported DepLinkUp.ohs and DepLinkDown.ohs.
+-- | Test 7: End-to-end verification on real exported DepLinkUp.ohs and DepLinkDown.ohs.
 testExportedPair :: FilePath -> FilePath -> IO ()
 testExportedPair upPath downPath = do
     up <- readOhsFile upPath >>= flip expectRight ("read " ++ upPath)
     down <- readOhsFile downPath >>= flip expectRight ("read " ++ downPath)
     expect (ohsVersion up == ohsFormatVersion && ohsVersion down == ohsFormatVersion) "must use the current .ohs format"
-    expect (map oiModule (ohsImports down) == [ohsModuleName up]) ("expected ohsImports = [" ++ ohsModuleName up ++ "], got " ++ show (ohsImports down))
+    expect (ohsImports down == pinsOf [up]) ("expected ohsImports = " ++ show (pinsOf [up]) ++ ", got " ++ show (ohsImports down))
     -- Round-trip encode/decode check for downstream .ohs with non-empty ohsImports.
     downRT <- expectRight (decodeOhs (encodeOhs down)) "downstream round-trip decode"
     expect (downRT == down) "downstream .ohs round-trip mismatch"
@@ -455,13 +521,17 @@ testExportedPair upPath downPath = do
     case tamperFirst (ohsBindings up) of
         Just badUpBinds -> do
             let upTampered = up{ohsBindings = badUpBinds, ohsKernelChecked = True}
-            expectLeft (checkLinkedOhs False False False [upTampered] down) "tampered DepLinkUp.ohs with checked=True must fail"
+            expectLeftWith "fingerprint mismatch" (checkLinkedOhs False False False [upTampered] down) "stale pin for tampered DepLinkUp.ohs"
+            expectLeftWith
+                "verification failed in"
+                (checkLinkedOhs False False False [upTampered] down{ohsImports = pinsOf [upTampered]})
+                "tampered DepLinkUp.ohs with checked=True must fail"
         Nothing -> expect False "no mutable binding found in DepLinkUp.ohs"
     -- Tamper with DepLinkDown.ohs (setting ohsKernelChecked = True!) -> must be rejected!
     case tamperFirst (ohsBindings down) of
         Just badDownBinds -> do
             let downTampered = down{ohsBindings = badDownBinds, ohsKernelChecked = True}
-            expectLeft (checkLinkedOhs False False False [up] downTampered) "tampered DepLinkDown.ohs with checked=True must fail"
+            expectLeftWith "verification failed in" (checkLinkedOhs False False False [up] downTampered) "tampered DepLinkDown.ohs with checked=True must fail"
         Nothing -> expect False "no mutable binding found in DepLinkDown.ohs"
     putStrLn
         ( "PASS TestOhsLink: exported pair verified ("
@@ -479,6 +549,7 @@ main = do
     testTransparentCrossModule
     testDiamondAndReorder
     testSyntheticTamper
+    testPinnedImports
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath
