@@ -1299,9 +1299,10 @@ four ingredients, also tracked in `GOALS.md`:
    recursion, and prove mode separation.
 2. **Strict positivity:** Require strictly positive logical datatypes and
    guarded recursive newtypes in `WfSig`.
-3. **Universe stratification:** Replace `Type :: Type` with stratified
-   universes (`Type 0 : Type 1 : ...`) in the logical fragment to rule out
-   Hurkens' paradox.
+3. **Universe stratification:** The kernel has no `Type :: Type` today
+   (`KType` is a kind, not a type; see Slice 11e). Add stratified
+   universes (`Type 0 : Type 1 : ...`) in the logical fragment when
+   `Type : Type` arrives, to rule out Hurkens' paradox.
 4. **Normalization by Evaluation (NbE):**
    - **Slice 10a (viable before `system-de` merges):** Formalize an
      `EFix`-free, strictly positive, universe-stratified logical sub-judgment

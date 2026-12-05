@@ -410,8 +410,8 @@ of PLAN.md).
 * **A retained binder has any type of kind `Type`.** Pico's relevant
   Pi binds a term of any type of kind `Type`. Only a use of a term as an
   index needs an index datatype (`KTm`, and `KVarR` for a variable).
-  `KPi` and `TyLamR` kind the domain at `KType` and have no `IdxDecl`
-  premise. A call with a variable head is `TTm` of the call, so `CoCall`
+  `KPi` and `TyLamR` kind the domain at `KType`. They have no premise
+  about an index datatype (Slice 6a removed `IdxDecl`). A call with a variable head is `TTm` of the call, so `CoCall`
   covers it. `useF` in `importer/examples/DepLazy.hs` is the acceptance
   case. A retained variable of function type used directly as an index
   is rejected.
@@ -628,6 +628,10 @@ General lifting through expression binders remains separate.
 
 ### Relevance in types: an entry form, not a context invariant
 
+Slice 6a changed the details below. `KIdx d` and `IdxDecl` no longer
+exist. `relCtx` turns a type variable of kind `KTy a` into `ETypeR a`.
+The argument against the retained entry stays valid in this form.
+
 Pico checks the expressions of types and the premises of coercions in
 `Rel(Γ)` (thesis, section 5.3), so a type variable can occur in an
 expression only there. The kernel types the expression of `KTm` and the
@@ -685,6 +689,62 @@ scrutinee (`SCaseRScrut` in `DHCore.Dep.Step`) extends the coercion to
 `CoTrans co (CoStep e e')`, so the alternatives and `i` do not change. The
 preservation case is `caseRScrut` in `DHCore.Dep.Preserve`. The importer and
 the checker give `i = reflect e` and `co = CoRefl i`.
+
+### `WfSig` is wider than Pico's `Sig_ADT`
+
+Pico checks each declaration of the signature in the prefix of earlier
+declarations (`Sig_ADT`, thesis section 5.4.1). The kernel has
+`WfSig sig = WfDecls sig sig`. It checks each declaration against the whole
+signature. This is a wider form. Mutually recursive datatypes and families
+need it, because a declaration can mention a later one. It is a deviation
+from Pico.
+
+### The design of `CoHas`: unkinded endpoints
+
+The rules of `CoHas` (`DHCore.Dep.Typing`) give the two endpoints of a
+coercion, and they do not check the kinds of the endpoints. For example,
+`CRefl` accepts any type, and `CApp` checks only the kind of the two
+applications. Pico's rules carry kinding premises. The kernel instead
+makes each consumer of a coercion check the kinds: the cast rules, the
+rules of `CStep` and `CoCall`, and the importer. This keeps the rules small
+and the lemmas about `CoHas` free of kinding derivations. The cost is that
+a rule that uses a coercion without a kind check can accept an ill-kinded
+endpoint. Slice 11c plans Pico's kinding premises.
+
+### What the erasure for the consistency proof drops
+
+The erasure `eraseTy` and `eraseE` (Note [Erased terms] in
+`DHCore.Dep.Erase`) is coarser than the erasure of the thesis
+(Definition C.47). It drops:
+
+* every cast and every coercion (a cast is its body, and a coercion is
+  `uBullet`);
+* every type annotation: the domain of a lambda, the kind of a type
+  abstraction, the result type of a case, and the type arguments of a
+  constructor;
+* the visibility of a lambda, and the index, the coercion and the result
+  type of a retained match (`ECaseR`), which leaves its scrutinee and its
+  alternatives.
+
+The erasure of a type keeps the visibility class, the matchability and the
+existential flag of a binder. Two different terms can have the same
+erasure. The proof needs only that a step of
+the kernel maps to at most one step of the erased calculus (`eraseStep`).
+
+### A possible gap in the type-erasure theorem of Pico
+
+This is a possible gap, not a confirmed error. The quotes come from a text
+extraction of the thesis, so the symbols are approximate.
+
+Theorem C.83 (Type erasure) states: "If Σ;Γ ⊢ τ −→s τ′, then either ⌊τ⌋ −→
+⌊τ′⌋ or ⌊τ⌋ = ⌊τ′⌋". The statement has no typing premise on τ. The proof
+of the case `S_BetaIrrel` says "Both expressions are equal by Lemma C.81"
+(thesis page 262). Lemma C.81 (Irrelevant expression substitution) states
+"If Σ;Γ ⊢ τ : κ and a : κ′ ∈ Γ (irrelevant), then ⌊τ[σ/a]⌋ = ⌊τ⌋". Its
+proof is by induction on the typing derivation, so it needs a typing
+derivation for τ. The theorem therefore needs the premise "Σ;Γ ⊢ τ : κ",
+or its proof needs another argument. The kernel states the theorem with the
+premise: `eraseStep` takes a `HasType` derivation.
 
 ### Representational coercions are a second judgment
 
@@ -784,10 +844,10 @@ administrative cast and push reductions (`eraseStepW`, `reflectStepBound`).
 ### Tightened datatype parameter kinds and promoted constructor kinding
 
 `WfDeclsCons` checks `WfKinds sig ks` for every algebraic datatype
-declaration, matching `WfNew` and Pico's `Sig_ADT` rule (Eisenberg's
-thesis, section 5.4.1). `KPro` requires `IdxDecl sig d`, making the
-index-datatype invariant uniform across `WfKIdx`, `KVarR`, `KVarO`,
-`KTm`, and `KPro`.
+declaration, as `WfNew` does and as Pico's `Sig_ADT` rule does (Eisenberg's
+thesis, section 5.4.1). Slice 6a removed `IdxDecl` and the index-datatype
+invariant. `KPro` no longer requires an index datatype. It checks the
+promoted constructor and its fields (`KFields`).
 
 ### Higher-order constructor fields (`NoTmTy`) and `SCastLam`
 
@@ -819,7 +879,7 @@ single-constructor GADT with one equation slot (`MkDecl [k, k] [MkCon [SEq
 
 ### Slice 6a: General kinds (`Kind = KType | KTy Ty`), parameterized promoted constructors, and `S_PushIrrel`
 
-`Kind` now has two constructors: `KType` and `KTy Ty`, matching Pico (Eisenberg's thesis, section 5.3). This removes `KIdx`, `IdxFlags`, `IdxDecl`, `flagsOf`, and all index-datatype predicates. Any type of kind `KType` can serve as a kind (`WfKTy`), and any expression of any type `a` of kind `KType` can occur in a type at kind `KTy a`.
+Slice 6a gave `Kind` two constructors, `KType` and `KTy Ty`. Pico has the same two forms of kind (Eisenberg's thesis, section 5.3), but Pico also has `Type : Type` (`Tc_Type`). The kernel has no `Type : Type`: `KType` is a kind, not a type. Slice 11e plans the difference. Slice 7 added `KFun Ty Kind Kind` and a later slice added `KUnboxed UnliftedRep`, so `Kind` has four constructors today (see `DHCore.Dep.Syntax`). This removes `KIdx`, `IdxFlags`, `IdxDecl`, `flagsOf`, and all index-datatype predicates. Any type of kind `KType` can serve as a kind (`WfKTy`), and any expression of any type `a` of kind `KType` can occur in a type at kind `KTy a`.
 
 Three deviations and staging choices apply in slice 6a:
 
@@ -876,10 +936,10 @@ documented here rather than hidden:
 
 ### Slice 7: Higher-kinded type constructors (`KFun`), curried `TCon`/`TApp`, `TCast`, and GHC-exact roles
 
-`Kind` gains dependent kind arrows `KFun Kind Kind`, and datatype applications become curried 0-ary `TCon Nat` plus `TApp Ty Ty` (with `tConApp`/`tConSpine` spine helpers), matching GHC Core and Pico (Eisenberg's thesis, chapter 5) while keeping `substTy` and `eraseSubstTy` structural. Five design choices and deviations apply:
+`Kind` gains dependent kind arrows `KFun Ty Kind Kind` (the `Ty` is the matchability flag), and datatype applications become curried 0-ary `TCon Nat` plus `TApp Ty Ty` (with `tConApp`/`tConSpine` spine helpers), matching GHC Core and Pico (Eisenberg's thesis, chapter 5) while keeping `substTy` and `eraseSubstTy` structural. Five design choices and deviations apply:
 
 * **Type-returning kind arrows (`TypeRetKind`).** `WfKFun` and `KApp` require `TypeRetKind k2` (`TRKType | TRKFun`), so a kind arrow always ends in `KType` and never in `KTy b`. This deviates from Pico's open arrow codomain, matches GHC Core (value-level functions live at kind `KType` via `TArr`/`TPi`/`TAll`), and keeps `unreflectTyping` total without a type-level function case.
-* **Homogeneous `CoApp`/`CoAppL`/`CoAppR`/`RCoApp` and `sameLenKinds`.** `CApp` and `RCApp` carry homogeneous result kinding premises (`HasKind sig g (TApp f1 a1) k` and `HasKind sig g (TApp f2 a2) k`), matching Pico `Co_AppIrrel`. `RCoCon d rargs` accepts any prefix `length rargs <= length (rolesOf rt d)` for partial `TyConAppCo Representational`; `CFieldR` and `RCField` require `sameLenKinds ks ts1 :~: True` so reversing arguments (`revTys`) never misaligns partial applications with `revRoles`.
+* **Homogeneous `CoApp`/`CoAppL`/`CoAppR`/`RCoApp` and `sameLenKinds`.** `CApp` and `RCApp` carry homogeneous result kinding premises (`HasKind sig g (TApp f1 a1) k` and `HasKind sig g (TApp f2 a2) k`). This is narrower than Pico `Co_AppIrrel`, which allows two kinds (the kinds of the two applications differ, and a kind coercion relates them). `RCoCon d rargs` accepts any prefix `length rargs <= length (rolesOf rt d)` for partial `TyConAppCo Representational`; `CFieldR` and `RCField` require `sameLenKinds ks ts1 :~: True` so reversing arguments (`revTys`) never misaligns partial applications with `revRoles`.
 * **Higher-kinded type casts without a `KindCo` sort (`TCast`, `RCoInstArr`, `SPushRTAppArr`, `TagTyArr`).** A higher-kinded `TAll (KFun k1 k2) b` binder can contain `KTy` types that step. Instead of adding a separate kind-coercion sort, `KCast` restricts `TCast t rco` strictly to `KFun` kinds (using an `RCoHas` between two `TAll (KFun _ _)` types), `RCInstArr` and `SPushRTAppArr` push representational casts across higher-kinded type applications, and `TagTyArr` reuses `TCast` with `CoField`/`CoFieldR` for higher-kinded existentials `SEx (KFun k1 k2)`. `eraseTy (TCast t _) = eraseTy t` keeps erasure structural and zero-step (`SimZero`).
 * **Cast-headed datatype spines (`IsCastSpine`, `CRVCast`, `SCastCon`).** Applying a `TCast` of kind `KFun` reaches kind `KType` (for example `TApp (TCast (TCon d) rco0) a :: KType`), so closed nominal or representational coercions can cast a constructor value to a `TCast`-headed spine. `conEndOf` distinguishes `IsConSpine d ts` from `IsCastSpine`; `CRVCast` keeps `ECastR (ECon ...) rco` a value at `IsCastSpine`, and `SCastCon` downgrades `ECast (ECon ...) co` to `ECastR` via `RCoSub` with zero-step erasure (`OptZero`). Neither form blocks `ECase`/`ECaseR`, which require `IsConSpine d ts`, and `SCastRTrans` composes a cast back to `IsConSpine d ts` where `SPushRCon` fires.
 * **GHC-exact roles and curried Takahashi confluence.** `RoleTy` follows `GHC.Tc.TyCl.Utils` directly (`RTCon`, `RTApp` checking the argument at `composeRole req RNom`, and prefix `RTDApp`). In `DHCore.Dep.Untyped` and `DHCore.Dep.Par`, curried `UNode Zero d []` + `UTyApp` keeps `ParNom` injective (`PNTyApp`) and `ParRep` confluent in one step without fuel (`PRApp` with `ParNom` on the argument, prefix `PRCon`, and exact-arity `PRNew` with no overlap on over-applied `PRApp`).
