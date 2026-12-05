@@ -34,7 +34,12 @@ Work on the local branches, in their planned order:
     export) and increment 5 (`--dep` for `dhcore-import-dep`). One gate
     for both is queued. An earlier gate failed because its directory was
     removed while it ran. There was no fault in the code.
-  - Next: the fix for withheld bodies (11g, X7).
+  - Now: increment 6. Then, in order:
+    - 11g for withheld bodies: functions without an axiom get no
+      reduction (the transparent row of a source-table function is
+      faithful and stays);
+    - the CSE alias at `-O2`;
+    - form A.
   - Approved and not started:
     - increment 6, with layout L1. The group row and each member row
       become transparent rows. Conditions:
@@ -59,9 +64,8 @@ Work on the local branches, in their planned order:
     - the result kind of unlifted datatypes;
     - assumptions on `OK` lines.
     Then 11h part 2: `Tick`, dead joins and `SubMultProv`.
-- **Slice 11j** is done. PLAN Slice 11 records the results. The fix for
-  withheld bodies (11g, X7) goes to the `.ohs` workstream next, before
-  increment 6, because one of its two paths is the transparent rows.
+- **Slice 11j** is done. PLAN Slice 11 records the results. The
+  withheld-body work of 11g is in the `.ohs` workstream.
 - **The `Desc` spike** (untracked `spike/`) is on hold. It waits for two
   compiler fixes to be promoted:
   - source tables for constructors with a retained field that is the
