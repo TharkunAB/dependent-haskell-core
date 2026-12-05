@@ -912,10 +912,11 @@ expect_ohs_reject "$build_dir/ohs-pin/stale-export.log" 'fingerprint mismatch' \
   "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/stale.ohs"
 echo "PASS pinned .ohs imports: stale upstreams rejected, checked upstream accepted, 3-module chain"
 
-echo "=== upstream unfoldings in --dep exports (upstream source newer than its .ohs) ==="
-# DepLinkUp.ohs has no binding for a function that is added to the source
-# later. The export must not copy the .hi unfolding of that function.
-mkdir -p "$build_dir/ohs-guard/src"
+echo "=== stale --dep artifacts and upstream unfoldings (upstream source newer than its .ohs) ==="
+# A copy of DepLinkUp adds the function double after the export of
+# DepLinkUp.ohs. So DepLinkUp.ohs has no row for an Id that DepLinkUp
+# exports, and the export of a downstream module must stop.
+mkdir -p "$build_dir/ohs-guard/src" "$build_dir/ohs-guard/src-b"
 sed 's/^    plusZeroR,$/    plusZeroR, double (..),/' "$ROOT/importer/examples/DepLinkUp.hs" \
   >"$build_dir/ohs-guard/src/DepLinkUp.hs"
 cat >>"$build_dir/ohs-guard/src/DepLinkUp.hs" <<'EOF'
@@ -927,16 +928,35 @@ EOF
 grep -q 'double (..),$' "$build_dir/ohs-guard/src/DepLinkUp.hs" || {
   echo "FAIL could not add double to the copy of DepLinkUp"; exit 1;
 }
-"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$build_dir/ohs-guard/src" \
+if stale_out=$("$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$build_dir/ohs-guard/src" \
+  "$ohs_libdir" "$build_dir/ohs-guard/o0-out" 0 \
+  "$ROOT/importer/examples/DepLinkStale.hs" "$build_dir/ohs-guard/DepLinkStale-stale.ohs" 2>&1); then
+  echo "$stale_out"; echo "FAIL dhcore-export accepted a --dep artifact without a row for double"; exit 1;
+fi
+grep -q '^stale --dep artifact for DepLinkUp: no row for the exported Ids double$' <<<"$stale_out" || {
+  echo "$stale_out"; echo "FAIL dhcore-export must name double as an exported Id without a row"; exit 1;
+}
+echo "PASS stale --dep artifacts: an exported Id without a row stops the export"
+# A second copy gives double another type. Its artifact has a row for
+# double, but no slot matches the type in the first copy. The export must
+# not copy the .hi unfolding of double.
+sed 's/^double :: Nat -> Nat$/double :: Nat -> Bool/; s/^double Z = Z$/double Z = True/; s/^double (S n) = S (S (double n))$/double (S n) = double n/' \
+  "$build_dir/ohs-guard/src/DepLinkUp.hs" >"$build_dir/ohs-guard/src-b/DepLinkUp.hs"
+grep -q '^double :: Nat -> Bool$' "$build_dir/ohs-guard/src-b/DepLinkUp.hs" || {
+  echo "FAIL could not change the type of double in the second copy of DepLinkUp"; exit 1;
+}
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-guard/b-out" 0 \
+  "$build_dir/ohs-guard/src-b/DepLinkUp.hs" "$build_dir/ohs-guard/DepLinkUp-b.ohs"
+"$build_dir/dhcore-export" --dep "$build_dir/ohs-guard/DepLinkUp-b.ohs" -I "$build_dir/ohs-guard/src" \
   "$ohs_libdir" "$build_dir/ohs-guard/o0-out" 0 \
   "$ROOT/importer/examples/DepLinkStale.hs" "$build_dir/ohs-guard/DepLinkStale.ohs"
-guard_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+guard_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-guard/DepLinkUp-b.ohs" \
   "$build_dir/ohs-guard/DepLinkStale.ohs" both) || { echo "$guard_out"; exit 1; }
 grep -q '^0 checked, 0 failed, 3 outside the subset' <<<"$guard_out" &&
   [ "$(grep -c '^SKIP .*: free or imported variable: double$' <<<"$guard_out")" -eq 3 ] || {
   echo "$guard_out"; echo "FAIL DepLinkStale.ohs: a use of double must not copy its .hi unfolding"; exit 1;
 }
-echo "PASS upstream unfoldings: each use of double, which DepLinkUp.ohs lacks, is outside the subset"
+echo "PASS upstream unfoldings: each use of double, whose row in DepLinkUp-b.ohs has another type, is outside the subset"
 
 echo "=== a --dep group whose member types mention an upstream transparent row ==="
 # The member types of pingV and pongV mention plus, a transparent row of
