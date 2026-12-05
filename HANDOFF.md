@@ -73,7 +73,7 @@ all 107/107 self-import runs.
 - **Transparent source-table rows (increments 3a and 3b):** the importer
   makes a top-level source-table function a transparent row when its type
   and its body are in the subset and the function is not pinned
-  (`bindingTransparent`). Such a row has two context entries: the value, and
+  (`isTransparentRow`, `bindingTransparent`). Such a row has two context entries: the value, and
   the equation between the value and its body (`DefTransparent`).
   `dhcore-export` writes it as `OhsTransparent`, and `dhcore-import-dep`
   checks it with `extendTransparentIn`. If the body does not reflect or
@@ -91,7 +91,10 @@ all 107/107 self-import runs.
 - **Groups over slots (increment 3c):** if the member types of a mutually
   recursive group mention value slots, for example a transparent row of a
   `--dep` module, the declaration of the group takes a parameter for each
-  slot (`buildOpenGroup`). A member of such a group does not unfold.
+  slot (`buildOpenGroup`). `openSlots` reads the slots from the translated
+  member types, so it also finds a slot that a type mentions through the
+  copy of a pinned function. A member of such a group does not unfold. If a
+  group fails, each member is an assumed row with its type at its own row.
   `scripts/check.sh` tests this with `importer/examples/DepLinkGroup.hs`.
   See Note [Groups over slots] in `importer/DHCore/DepImport.hs`.
 - **Goals and landing page (`8d73b13`, `909f763`):** `GOALS.md` tracks

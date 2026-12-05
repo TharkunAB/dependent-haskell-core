@@ -1555,10 +1555,13 @@ of the upstream modules again. The increments, in the order of the work:
     `DHCore.Dep.Context`, `DHCore.Dep.Ends`, `DHCore.Dep.Syntax` and
     `Data.NatMap.Dependent.Internal` do not regress.
   - **3c.** A group whose member types mention value slots gets a declaration
-    with a parameter for each slot. Acceptance: the `--dep` export of
-    `importer/examples/DepLinkGroup.hs` (`pingV` and `pongV`, whose types
-    mention `plus` of `DepLinkUp`) checks the group and both members (3
-    bodies, 0 assumed), as before 3b.
+    with a parameter for each slot. The members of a failed group get their
+    types at their own rows. Acceptance: the `--dep` export of
+    `importer/examples/DepLinkGroup.hs` checks `halfPlus`, the groups
+    `pingV`+`pongV` (types over `plus` of `DepLinkUp`) and `pingH`+`pongH`
+    (types over `plus` through the copy of `halfPlus`), and their four
+    members, as before 3b (7 bodies). After the failed group
+    `pingE`+`pongE`, `afterE` checks.
   - 3a, 3b and 3c go to `main` together.
 - **Cascade fault.** If the type of an assumed row does not kind-check,
   `CheckedEnv` loses its well-formedness derivation, and every later row
