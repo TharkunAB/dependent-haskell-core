@@ -3887,11 +3887,17 @@ unSubNomCo (R.SymCo c) = R.SymCo <$> unSubNomCo c
 unSubNomCo (R.TransCo c1 c2) = R.TransCo <$> unSubNomCo c1 <*> unSubNomCo c2
 unSubNomCo _ = Nothing
 
--- | Simplify a nominal @SelCo:Fun@ over a reflexive, symmetric, transitive, or nominal 'R.FunCo'.
+{- | Simplify a nominal @SelCo:Fun@ over a reflexive, symmetric, transitive, or 'R.FunCo' coercion.
+Matchability selection ('R.SelMatch') is nominal even over representational function coercions.
+-}
 selFunNomCo :: R.FunSel -> R.Coercion -> Maybe R.Coercion
 selFunNomCo sel c = case c of
     R.Refl t -> selFunTy sel t
     R.GRefl R.Nominal t R.MRefl -> selFunTy sel t
+    R.GRefl R.Representational t R.MRefl
+        | sel == R.SelMatch -> selFunTy sel t
+    R.SubCo c1
+        | sel == R.SelMatch -> selFunNomCo sel c1
     R.SymCo c1 -> R.SymCo <$> selFunNomCo sel c1
     R.TransCo c1 c2 -> R.TransCo <$> selFunNomCo sel c1 <*> selFunNomCo sel c2
     R.FunCo R.Nominal _ _ ma _ cArg cRes -> case sel of
@@ -3899,6 +3905,8 @@ selFunNomCo sel c = case c of
         R.SelArg -> Just cArg
         R.SelRes -> Just cRes
         R.SelMult -> Nothing
+    R.FunCo R.Representational _ _ ma _ _ _
+        | sel == R.SelMatch && coercionRole ma == R.Nominal -> Just ma
     _ -> Nothing
   where
     selFunTy s t

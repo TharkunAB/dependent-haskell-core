@@ -11,14 +11,14 @@ import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchabilityTy, matchableDataCon, matchableDataConTy, trueDataCon, unmatchableDataCon, unmatchableDataConTy)
+import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchabilityTy, matchableDataCon, matchableDataConTy, maybeTyCon, multiplicityTy, trueDataCon, unmatchableDataCon, unmatchableDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (matchableAppProjectionRule)
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.Lint (lintExpr)
-import GHC.Core.Predicate (mkNomEqPred)
+import GHC.Core.Predicate (mkNomEqPred, mkReprEqPred)
 import qualified GHC.Core.TyCo.Rep as R
-import GHC.Core.Type (mkAppTy)
+import GHC.Core.Type (mkAppTy, mkTyConApp)
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
@@ -38,6 +38,7 @@ main = do
         flags <- getSessionDynFlags
         _ <- setSessionDynFlags flags
         liftIO (checkProjections flags)
+        liftIO (checkSelectors flags)
 
 -- | A projection transports an argument or a value of an applied type constructor.
 checkProjections :: DynFlags -> IO ()
@@ -191,3 +192,91 @@ checkProjections flags = do
     rejectedCase "foreignConstructor" "invalid Matchability constructor or alternative binders" [defaultArm litM, Core.Alt (Core.DataAlt trueDataCon) [] litM]
     rejectedCase "extraBinder" "invalid Matchability constructor or alternative binders" [Core.Alt (Core.DataAlt matchableDataCon) [inner] litM]
     putStrLn "PASS raw matchability operands, projections, enum cases and rejection controls"
+
+-- | Check raw SelCo forms that GHC smart constructors simplify away.
+checkSelectors :: DynFlags -> IO ()
+checkSelectors flags = do
+    [up, um1, um2, uco, ux, utop, uw1, uw2, uq, ua, ub] <- take 11 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 's'
+    let tv u s = Var.mkTyVar (mkSysTvName u (fsLit s))
+        lintOk label e = case lintExpr (initLintConfig flags []) e of
+            Just errors -> fail (label ++ ": Core Lint failed: " ++ showSDocUnsafe (vcat (foldr (:) [] errors)))
+            Nothing -> pure ()
+        imported label e =
+            let top = mkSysLocal (fsLit label) utop manyDataConTy (exprType e)
+             in case importBinds [Core.NonRec top e] of
+                    Right (Imported sig [Binding _ (Right ty) translated _]) -> pure (sig, ty, translated)
+                    Right (Imported _ [Binding _ (Left err) _ _]) -> fail (label ++ ": declared type failed: " ++ err)
+                    _ -> fail (label ++ ": missing binding")
+        accept label e = do
+            lintOk label e
+            (sig, ty, translated) <- imported label e
+            case translated of
+                Right term -> case checkClosed sig term of
+                    Just (Checked _ actual _) | actual == ty -> pure ()
+                    _ -> fail (label ++ ": the kernel rejected the translated selector")
+                Left err -> fail (label ++ ": expected acceptance, got " ++ err)
+        reject label prefix e = do
+            lintOk label e
+            (_, _, translated) <- imported label e
+            case translated of
+                Left err | prefix `isPrefixOf` err -> pure ()
+                _ -> fail (label ++ ": expected rejection with " ++ show prefix ++ ", got " ++ show translated)
+        -- Matchability selection over nominal and representational FunCo / SubCo / GRefl.
+        p = tv up "p" (R.mkVisFunTyMany matchableDataConTy matchabilityTy liftedTypeKind)
+        m1 = tv um1 "m1" matchabilityTy
+        m2 = tv um2 "m2" matchabilityTy
+        [tp, tm1, tm2] = map R.TyVarTy [p, m1, m2]
+        mEq = Var.mkCoVar (mkSystemVarName uco (fsLit "meq")) (mkNomEqPred tm1 tm2)
+        x = mkSysLocal (fsLit "x") ux manyDataConTy (mkAppTy tp tm1)
+        funCoNom = R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T (R.CoVarCo mEq) (R.Refl manyDataConTy) (R.Refl boolTy) (R.Refl boolTy)
+        funCoRep =
+            R.FunCo
+                R.Representational
+                R.FTF_T_T
+                R.FTF_T_T
+                (R.CoVarCo mEq)
+                (R.Refl manyDataConTy)
+                (R.GRefl R.Representational boolTy R.MRefl)
+                (R.GRefl R.Representational boolTy R.MRefl)
+        f1 = R.mkVisFunTyMany tm1 boolTy boolTy
+        f2 = R.mkVisFunTyMany tm2 boolTy boolTy
+        castMatchWith co =
+            foldr Core.Lam (Core.Cast (Core.Var x) (R.SubCo (R.AppCo (R.Refl tp) co))) [p, m1, m2, mEq, x]
+    accept "selMatchNom" (castMatchWith (R.SelCo (R.SelFun R.SelMatch) funCoNom))
+    accept "selMatchRep" (castMatchWith (R.SelCo (R.SelFun R.SelMatch) funCoRep))
+    accept "selMatchSub" (castMatchWith (R.SelCo (R.SelFun R.SelMatch) (R.SubCo funCoNom)))
+    accept "selMatchSymRep" $
+        let x2 = mkSysLocal (fsLit "x2") ux manyDataConTy (mkAppTy tp tm2)
+            co = R.SelCo (R.SelFun R.SelMatch) (R.SymCo funCoRep)
+         in foldr Core.Lam (Core.Cast (Core.Var x2) (R.SubCo (R.AppCo (R.Refl tp) co))) [p, m1, m2, mEq, x2]
+    accept "selMatchGReflRep" $
+        let co = R.SelCo (R.SelFun R.SelMatch) (R.GRefl R.Representational f1 R.MRefl)
+         in foldr Core.Lam (Core.Cast (Core.Var x) (R.SubCo (R.AppCo (R.Refl tp) co))) [p, m1, x]
+    -- Unsimplified SelFun SelMatch over an abstract CoVarCo fails closed.
+    let fEq = Var.mkCoVar (mkSystemVarName uco (fsLit "feq")) (mkNomEqPred f1 f2)
+        selMatchVar = foldr Core.Lam (Core.Cast (Core.Var x) (R.SubCo (R.AppCo (R.Refl tp) (R.SelCo (R.SelFun R.SelMatch) (R.CoVarCo fEq))))) [p, m1, m2, fEq, x]
+    reject "selMatchVar" "unsupported nominal coercion:" selMatchVar
+    -- SelFun SelMult fails closed with a dedicated reason.
+    let w1 = tv uw1 "w1" multiplicityTy
+        w2 = tv uw2 "w2" multiplicityTy
+        q = tv uq "q" (R.mkVisFunTyMany matchableDataConTy multiplicityTy liftedTypeKind)
+        [tw1, tw2, tq] = map R.TyVarTy [w1, w2, q]
+        fw1 = R.mkVisFunTy matchableDataConTy tw1 boolTy boolTy
+        fw2 = R.mkVisFunTy matchableDataConTy tw2 boolTy boolTy
+        wEq = Var.mkCoVar (mkSystemVarName uco (fsLit "weq")) (mkNomEqPred fw1 fw2)
+        xw = mkSysLocal (fsLit "xw") ux manyDataConTy (mkAppTy tq tw1)
+        selMult = foldr Core.Lam (Core.Cast (Core.Var xw) (R.SubCo (R.AppCo (R.Refl tq) (R.SelCo (R.SelFun R.SelMult) (R.CoVarCo wEq))))) [q, w1, w2, wEq, xw]
+    reject "selMult" "unsupported multiplicity selection:" selMult
+    -- SelForAll SelFAMatch fails closed.
+    let a = tv ua "a" liftedTypeKind
+        faCo = R.ForAllCo a Var.coreTyLamForAllTyFlag Var.coreTyLamForAllTyFlag (R.CoVarCo mEq) R.MRefl (R.Refl (R.TyVarTy a))
+        selFAMatch = castMatchWith (R.SelCo (R.SelForAll R.SelFAMatch) faCo)
+    reject "selFAMatch" "unsupported nominal coercion:" selFAMatch
+    -- SelTyCon k Representational fails closed.
+    let b = tv ub "b" liftedTypeKind
+        [ta, tb] = map R.TyVarTy [a, b]
+        maybeEq = Var.mkCoVar (mkSystemVarName uco (fsLit "meqR")) (mkReprEqPred (mkTyConApp maybeTyCon [ta]) (mkTyConApp maybeTyCon [tb]))
+        xa = mkSysLocal (fsLit "xa") ux manyDataConTy ta
+        selTyConRep = foldr Core.Lam (Core.Cast (Core.Var xa) (R.SelCo (R.SelTyCon 0 R.Representational) (R.CoVarCo maybeEq))) [a, b, maybeEq, xa]
+    reject "selTyConRep" "unsupported representational coercion:" selTyConRep
+    putStrLn "PASS raw coercion selectors (SelMatch, SelMult, SelFAMatch, SelTyCon Representational)"
