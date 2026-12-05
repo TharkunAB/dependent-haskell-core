@@ -90,6 +90,13 @@ Work on the local branches, in their planned order:
   - case refinement on `foreach` values.
   Then finish the spike in the retained-field form, and after it the
   `Is`-box cleanup.
+  - Until the compiler supports a computed result index, the spike
+    writes the constructor in the explicit form
+    `Con :: foreach (o :: Op) -> (s ~ sortOf o) => Args (arity o) -> Tm s`.
+    This is Pico's form, with an equation binder in the telescope.
+  - A known compiler panic (`extendTCvSubst`) occurs if GHC infers the
+    kind of a `'Con` application. Annotate the kind, for example
+    `('Con OAll as :: Tm STy)`.
 
 Decisions of 2026-12-05 that the work above depends on:
 
