@@ -8,6 +8,7 @@ of the GHC API.
 module DHCoreHost.GhcExport (
     CompiledCore (..),
     compileToDependentCore,
+    stripUpstreamUnfoldings,
     omitBind,
     omitFailing,
 ) where
@@ -15,18 +16,23 @@ module DHCoreHost.GhcExport (
 import Control.Monad.IO.Class (liftIO)
 import DHCore.DepImport (ExtEnv (..))
 import DHCore.DepImport.Family (FamilyEnv, getFamilyEnv)
+import Data.Data (Data, gmapT)
 import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
+import Data.Type.Equality ((:~:) (..))
+import Data.Typeable (eqT)
 import GHC (CoreModule (..), compileToCoreSimplified, getSession, getSessionDynFlags, moduleNameString, runGhc, setSessionDynFlags)
+import GHC.Core (noUnfolding)
 import qualified GHC.Core as Core
 import GHC.Core.TyCon (tyConName)
 import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), ModRenaming (..), PackageArg (..), PackageFlag (..), gopt_set, gopt_unset)
 import GHC.Driver.Env (hscEPS, hsc_HPT)
 import GHC.Driver.Session (updOptLevel)
 import GHC.Platform (Platform)
-import GHC.Types.Id (idName, sourceTableId_maybe)
-import GHC.Types.Name (getOccString)
+import GHC.Types.Id (idName, isId, setIdUnfolding, sourceTableId_maybe)
+import GHC.Types.Name (getOccString, nameModule_maybe)
 import GHC.Types.TypeEnv (typeEnvIds)
-import GHC.Types.Var (Var)
+import GHC.Types.Var (Var, setVarType, varType)
 import GHC.Unit.External (eps_PTE)
 import GHC.Unit.Home.ModInfo (hm_details)
 import GHC.Unit.Home.PackageTable (concatHpt)
@@ -89,6 +95,58 @@ compileToDependentCore incDirs libdir out opt file = do
                 , ccFamilies = families
                 , ccPlatform = targetPlatform dflags'
                 }
+
+{- Note [Upstream unfoldings in --dep exports]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+With @dhcore-export --dep U.ohs@, the downstream module refers to the bindings
+of @U@ through their slots in @U.ohs@. "DHCore.DepImport" gives a slot to each
+upstream binding that is verified or assumed in @U.ohs@ and whose type matches
+the GHC type. For an Id of @U@ without a slot, the translator falls back to the
+unfolding of the Id in the GHC interface. It then copies that body into the
+downstream module. Thus the downstream module can use a definition that
+@U.ohs@ does not contain, for example a function that was added to the source
+of @U@ after the export of @U.ohs@.
+
+'stripUpstreamUnfoldings' removes the unfolding of each Id of a @--dep@ module
+before the translation. The translator then finds no body for an upstream Id
+without a slot. Each binding that uses such an Id becomes an assumed or a
+skipped row ("free or imported variable"). A binding that uses only slots does
+not change.
+
+The function rewrites each Id in the Core program and in 'ExtEnv': in terms,
+in types and coercions, and in the types of binders. It does not rewrite the
+unfolding templates of Ids from other modules. Thus a module without an @.ohs@
+artifact can still bring in an upstream body through its own unfolding.
+
+GHC can also inline an upstream unfolding before the translation, because the
+session keeps interface pragmas. That code is part of the downstream module,
+and the kernel checks it there.
+-}
+
+{- | Remove the unfolding of each Id of the named modules from the Core program
+and from the external environment. See Note [Upstream unfoldings in --dep exports].
+-}
+stripUpstreamUnfoldings :: [String] -> CompiledCore -> CompiledCore
+stripUpstreamUnfoldings [] cc = cc
+stripUpstreamUnfoldings mods cc =
+    cc
+        { ccBinds = strip (ccBinds cc)
+        , ccExtEnv = ExtEnv (Map.map strip ids) (Map.map strip srcs)
+        }
+  where
+    ExtEnv ids srcs = ccExtEnv cc
+    upstream = Set.fromList mods
+    -- Rewrite each variable, also in types, coercions and binder types.
+    strip :: forall a. (Data a) => a -> a
+    strip x = case eqT @a @Var of
+        Just Refl -> setVarType (dropUnfolding x) (strip (varType x))
+        Nothing -> gmapT strip x
+    dropUnfolding v
+        | isId v
+        , Just m <- nameModule_maybe (idName v)
+        , moduleNameString (moduleName m) `Set.member` upstream =
+            setIdUnfolding v noUnfolding
+        | otherwise = v
 
 {- | Drop the alternatives whose right-hand side is a pattern-match failure
 (@patError@ or a join point wrapping @patError@), as GHC drops the

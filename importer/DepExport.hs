@@ -17,7 +17,7 @@ import DHCore.DepImport (
     importBindsForCheck,
     importBindsForCheckWithUpstream,
  )
-import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore, omitBind)
+import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore, omitBind, stripUpstreamUnfoldings)
 import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..), linkUpstreamOhs)
 import DHCoreHost.OHS (
     OhsBinding (..),
@@ -117,7 +117,8 @@ main = do
             else case linkUpstreamOhs depMods of
                 Left err -> putStrLn ("failed to link upstream .ohs dependencies: " ++ err) >> exitFailure
                 Right lu -> pure (Just lu)
-    cc <- compileToDependentCore (eoIncDirs opts) libdir outDir opt file
+    -- See Note [Upstream unfoldings in --dep exports] in "DHCoreHost.GhcExport".
+    cc <- stripUpstreamUnfoldings (map ohsModuleName depMods) <$> compileToDependentCore (eoIncDirs opts) libdir outDir opt file
     let binds = if eoOmit opts then map (omitBind []) (ccBinds cc) else ccBinds cc
         imported = case linkedUp of
             Nothing -> importBindsForCheck (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
