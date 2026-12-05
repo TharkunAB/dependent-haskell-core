@@ -1543,8 +1543,9 @@ of the upstream modules again. The increments, in the order of the work:
   - **3b.** The defining module and a downstream module refer to the value
     slot of a transparent row, and prove reductions with its equation. They
     do not translate the Core definition again at each use. A function whose
-    reference component has a member of a mutually recursive group stays a
-    verified row and is copied (the pin rule). Acceptance: no row of
+    reference component has a member of a mutually recursive group, or a
+    function that a declaration of the signature mentions, stays a verified
+    row and is copied (the pin rule). Acceptance: no row of
     `DepLinkDown.ohs` has a copy of the body of `plus` in its type or as a
     value; the body occurs only in the coercions of reduction steps, in a
     `CoTrans` chain that starts at the equation slot of `plus`; the checked

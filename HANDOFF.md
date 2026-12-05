@@ -73,8 +73,9 @@ all 107/107 self-import runs.
 - **Transparent source-table rows (increments 3a and 3b):** the importer
   makes a top-level source-table function a transparent row when its type
   and its body are in the subset and the function is not pinned
-  (`isTransparentRow`, `bindingTransparent`). Such a row has two context entries: the value, and
-  the equation between the value and its body (`DefTransparent`).
+  (`isTransparentRow`, `bindingTransparent`). Such a row has two context
+  entries: the value, and the equation between the value and its body
+  (`DefTransparent`).
   `dhcore-export` writes it as `OhsTransparent`, and `dhcore-import-dep`
   checks it with `extendTransparentIn`. If the body does not reflect or
   kind-check, the row fails; before, it was a verified row. A rejected or
@@ -83,11 +84,13 @@ all 107/107 self-import runs.
   module, and of a downstream module, refer to the value slot in terms and
   types, and `unfoldSharedAxiom` proves each reduction with the equation.
   The coercion of a reduction step contains the body. A function whose
-  reference component has a member of a mutually recursive group is pinned:
-  it stays a verified row and is copied at each use (`pinnedSourceDefs`),
-  until increment 6. At -O0, 246 of the 390 candidate rows of the self-host
-  are transparent. See Note [Transparent source-table rows] in
-  `importer/DHCore/DepImport.hs`.
+  reference component has a member of a mutually recursive group, or a
+  function that a declaration of the signature mentions, is pinned: it
+  stays a verified row and is copied at each use (`pinnedSourceDefs`). A
+  declaration is closed, so it copies the functions that it mentions.
+  Increment 6 removes the group pins. At -O0, 246 of the 390 candidate rows
+  of the self-host are transparent. See Note [Transparent source-table rows]
+  in `importer/DHCore/DepImport.hs`.
 - **Groups over slots (increment 3c):** if the member types of a mutually
   recursive group mention value slots, for example a transparent row of a
   `--dep` module, the declaration of the group takes a parameter for each

@@ -206,9 +206,9 @@ format across export, verification, linking, and combinator compilation.
      (`DefTransparent`) row, and each other checked binding as `OhsVerified`
      (`DefChecked`). A downstream module refers to the slot of a transparent
      row and proves reductions with its equation. A source-table function in
-     the reference component of a mutually recursive group stays an
-     `OhsVerified` row: a downstream module copies its body where it needs
-     the unfolding.
+     the reference component of a mutually recursive group, or of a function
+     that a declaration mentions, stays an `OhsVerified` row: a downstream
+     module copies its body where it needs the unfolding.
 3. **Verifier integration (`dhcore-check --dep UPSTREAM.ohs`):**
    * Remains **100% GHC-free** (zero `-package ghc` dependency).
    * Loads and independently verifies every `--dep` `.ohs` file in order
