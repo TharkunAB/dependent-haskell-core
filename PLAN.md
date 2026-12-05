@@ -1623,6 +1623,19 @@ of the upstream modules again. The increments, in the order of the work:
   wrappers that still depend on each group once. It needs heap measurements
   on `DHCore.Dep.Syntax`, `DHCore.Dep.Roles` and `DHCore.Dep.Context`. A
   QUESTION gives the layout before the code.
+- **Declarations over slots (proposed strict extension, not approved).** A
+  declaration of the signature is closed, so `trDeclMasked` copies each
+  source-table function that the declaration mentions, and the declaration
+  pins keep those functions verified rows. In the fork's Core the
+  declaration refers to the function by name. The proposal gives a
+  declaration a `KTy` parameter for each slot that it mentions, as
+  increment 3c does for groups, and each use applies the declaration to
+  the slot. It removes the declaration pins, and a downstream declaration
+  over an upstream function (now outside the subset) can use the upstream
+  slot. Open points: family equations with such a parameter, a
+  declaration that needs a reduction of the function, and a knot where
+  the type of the function mentions the declaration (the pin stays the
+  fallback).
 - **Increment 5: `--dep` for `dhcore-import-dep`.**
 
 ## Compiler limitations that shape the design
