@@ -35,7 +35,8 @@ import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftEs, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substTy, tConApp, tConSpine, termRepl, tyArgs, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftEs, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import qualified DHCore.Dep.Syntax as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import qualified DHCore.Dep.Typing as D
 import qualified DHCore.DepImport.Family as Fam
@@ -5218,13 +5219,13 @@ classOpApp env cls sel tyArgs rest = do
                     dictTy <- trTy env predTy'
                     let ts1 = map (shiftTy 0) ts
                         ret1 = shiftTy 0 retTy
-                        ty = galtTy slots (tyArgs (revTys ts1)) ret1
+                        ty = galtTy slots (Syn.tyArgs (revTys ts1)) ret1
                     alt <- selAlt dc slots ty (length slots - 1 - valIdx)
                     pure (ELam dictTy (ECase (EVar 0) ret1 [alt]))
                 dict : more
                     | not (isTyOrCoArg dict) -> do
                         dict' <- trExpr env dict
-                        let ty = galtTy slots (tyArgs (revTys ts)) retTy
+                        let ty = galtTy slots (Syn.tyArgs (revTys ts)) retTy
                         alt <- selAlt dc slots ty (length slots - 1 - valIdx)
                         applyCoreArgs env resTy' (ECase dict' retTy [alt]) more
                 _ -> failM ("unexpected type or coercion argument to class selector: " ++ pp sel)
@@ -5496,7 +5497,7 @@ trConAppWithTail dc mask tys xsTele kos es tailKos = do
     let m = length remSlots
         shifted :: (Int -> a -> a) -> a -> a
         shifted f x = iterate (f 0) x !! m
-        fullEnv = envTysFrom (tyArgs (revTys ts)) pfx xs es
+        fullEnv = envTysFrom (Syn.tyArgs (revTys ts)) pfx xs es
         gty = galtTy remSlots fullEnv (tConApp (nat d) ts)
         posOf i = nat (m - 1 - i)
         fillXs = [TVar (posOf i) | (i, SEx _) <- zip [0 ..] remSlots]
@@ -5615,7 +5616,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
             dict' <- trExpr env dict
             r <- trTy env resTy
             ts <- mapM (trTy env) (unmasked mask tcArgs)
-            let ty = galtTy slots (tyArgs (revTys ts)) r
+            let ty = galtTy slots (Syn.tyArgs (revTys ts)) r
             alt <- selBindAlt env dc slots ty valIdx b rhs
             pure (ECase dict' r [alt])
     _ -> do
@@ -5643,7 +5644,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
                             Just (Core.Alt _ bs rhs) -> altLams env dc slots bs (\env' -> trExpr env' rhs)
                             Nothing ->
-                                let ty = galtTy slots (tyArgs (revTys ts)) r
+                                let ty = galtTy slots (Syn.tyArgs (revTys ts)) r
                                  in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
                                         [rhs] -> defaultAlt env dc slots ty (\env' -> trExpr env' rhs)
                                         _ -> absurdAlt env dc slots ty
@@ -5656,7 +5657,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
                             Just (Core.Alt _ bs rhs) -> altLams inner dc slots bs (\env' -> trExpr env' rhs)
                             Nothing ->
-                                let ty = galtTy slots (tyArgs (revTys ts)) r
+                                let ty = galtTy slots (Syn.tyArgs (revTys ts)) r
                                  in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
                                         [rhs] -> defaultAlt inner dc slots ty (\env' -> trExpr env' rhs)
                                         _ -> absurdAlt inner dc slots ty
