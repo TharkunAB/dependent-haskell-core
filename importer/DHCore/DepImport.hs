@@ -7037,9 +7037,10 @@ place and as a copy in another. Three parts of the translator need copies:
 Thus 'pinnedSourceDefs' keeps a local source-table function as a 'BDef' (a
 verified row, copied at each use) when its reference component has a member
 of a mutually recursive group, or a function that a declaration mentions.
-The component links the references in both directions. The rule is static, because 'push' binds the dependencies of a
-function before the function. The plan makes the groups transparent and then
-removes the pins (PLAN.md, "Cross-module .ohs imports", increment 6).
+The component links the references in both directions. The rule is static,
+because 'push' binds the dependencies of a function before the function. The
+plan makes the groups transparent and then removes the group pins (PLAN.md,
+"Cross-module .ohs imports", increment 6). The declaration pins stay.
 
 A function that uses a recursive function of another module also gets a body
 inside a sharing wrapper. It stays transparent. If it is recursive, a binding

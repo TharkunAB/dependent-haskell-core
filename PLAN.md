@@ -1571,7 +1571,8 @@ of the upstream modules again. The increments, in the order of the work:
   `--dep` module with the rows of its `.ohs`. This also finds a use that GHC
   inlines before the translation.
 - **Increment 6: transparent mutually recursive source-table groups
-  (`BDefGroup`, `SKGroupTuple`).** Committed. It removes the pins of 3b.
+  (`BDefGroup`, `SKGroupTuple`).** Committed. It removes the group pins of
+  3b. The declaration pins stay.
   Real Core needs it: the census at -O0 (compiler `3d21de8fc5`) finds 24
   such groups with 89 source-table functions in 9 of the 81 self-host
   modules. `DHCore.Dep.Syntax` has 5 groups (35 functions), `DHCore.Dep.Ends`
