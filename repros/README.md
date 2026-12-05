@@ -6,8 +6,9 @@ Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
 On revision `3d21de8fc5`, 41 of 42 older examples changed relative to their
 recorded diagnostics. `DepMatchApp` still reproduces (stock GHC).
-`RetainedFieldIndexedNoTable/` and `FixedIndexEqSpecNoTable/` are new on that
-revision and reproduce. The
+`RetainedFieldIndexedNoTable/`, `FixedIndexEqSpecNoTable/`,
+`RetainedSortPickNoTable/` and `RetainedSortedDesc/` are new on that revision
+and reproduce. The
 table gives earlier revision-specific results where marked.
 
 | Repro | Kind | Status | Summary |
@@ -56,3 +57,5 @@ table gives earlier revision-specific results where marked.
 | `CorePrepRetainedCoerceArg.hs` | limit (`CorePrep` `sorry!`) | fixed (`dd81c9d3e2`) | Applying a `coerce`-casted `foreach`-returning function directly to an inline constructed retained argument (`MkTag False`) crashes in `CorePrep` with `sorry! Native dependent Core cannot transport constructed retained indices through the domain of a computed retained argument in CorePrep`. Binding `tagFalse = MkTag False` at top level compiles cleanly. |
 | `RetainedFieldIndexedNoTable/` | limitation (source tables) | reproduces on `3d21de8fc5` | A function on an indexed GADT gets no source table when a constructor of the GADT has a retained (`foreach`) field, also when no index mentions the field. The function is total, but other modules cannot reduce it in types (GHC-83865). The same function on a GADT with an ordinary field gets a table. The guard is `indexedAlt` in `GHC.Tc.Gen.SourceClosure` (`null (dataConRepArgBinders con)`). |
 | `FixedIndexEqSpecNoTable/` | limitation (source tables) | reproduces on `3d21de8fc5` | A function whose result type has a fixed index (`Nat -> Tm STy`) gets no source table when its body applies a GADT constructor with an equality on that index (`TVar :: Nat -> Tm STy`), also inside a list or under `(s ~ STy) =>`. Other modules cannot reduce it in types (GHC-83865). The same constructor gives a table when the index comes from a pattern match, and a constructor without an equality gives a table at a fixed index. |
+| `RetainedSortPickNoTable/` | limitation (source tables) | reproduces on `3d21de8fc5` | A function with a retained argument that is the index of its result (`pick :: foreach (s :: Sort) -> Repl -> Tm s`) gets no source table when an equation returns a fixed-index field of a plain record (GHC-25897 in the client). No constructor has a retained field. The same function with an ordinary argument and a plain result gets a table. |
+| `RetainedSortedDesc/` | limitation (source tables) | reproduces on `3d21de8fc5` | The intrinsically sorted generic syntax in its Dependent Haskell form: `Var :: foreach (s :: Sort) -> Nat -> Tm s` and `Con :: foreach (o :: Op) -> Args (arity o) -> Tm (sortOf o)`, with mutual shift and substitution groups and a replacement record shifted under a binder. No function over `Tm` gets a source table (GHC-83865). Combines `RetainedFieldIndexedNoTable/` and `RetainedSortPickNoTable/`; the acceptance target for the generic syntax. |
