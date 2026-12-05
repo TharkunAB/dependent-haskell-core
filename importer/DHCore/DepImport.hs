@@ -6916,8 +6916,8 @@ The importer checks that the instantiated field types are the member types,
 so that the kernel sees the same types in the constructor and in the
 projections. A member of such a group is a 'BVar' in later scopes. It does
 not unfold, so a source-table member of an open group does not reduce in a
-type. Transparent groups (PLAN.md, "Cross-module .ohs imports", step 6) change
-this.
+type. Transparent groups (PLAN.md, "Cross-module .ohs imports", increment 6)
+change this.
 -}
 
 {- | The value slots that translated types mention, and the slots that the types
@@ -7008,15 +7008,15 @@ verified row, copied at each use) when its reference component has a member
 of a mutually recursive group. The component links the references in both
 directions. The rule is static, because 'push' binds the dependencies of a
 function before the function. The plan makes the groups transparent and then
-removes the pins (PLAN.md, "Cross-module .ohs imports", step 6).
+removes the pins (PLAN.md, "Cross-module .ohs imports", increment 6).
 
 A function that uses a recursive function of another module also gets a body
 inside a sharing wrapper. It stays transparent. If it is recursive, a binding
 that needs a reduction of it is outside the subset.
 
 The pins apply only to the functions of the module. If the member types of a
-group mention a transparent row of a @--dep@ module, the types are open, and
-the group is outside the subset.
+group mention a transparent row of a @--dep@ module, the types are open. See
+Note [Groups over slots].
 -}
 
 -- | Whether a translated binding is a transparent row. See Note [Transparent source-table rows].

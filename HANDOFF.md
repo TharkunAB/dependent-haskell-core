@@ -70,21 +70,30 @@ all 107/107 self-import runs.
   before the translation, so such a use is not detected; the unfolding
   templates of modules without an `.ohs` artifact are not rewritten. See
   Note [Upstream unfoldings in --dep exports].
-- **Transparent source-table rows (increment 3a):** the importer marks a
-  top-level source-table function outside a mutually recursive group as
-  transparent when its type and its body are in the subset
+- **Transparent source-table rows (increments 3a and 3b):** the importer
+  makes a top-level source-table function a transparent row when its type
+  and its body are in the subset and the function is not pinned
   (`bindingTransparent`). Such a row has two context entries: the value, and
   the equation between the value and its body (`DefTransparent`).
   `dhcore-export` writes it as `OhsTransparent`, and `dhcore-import-dep`
   checks it with `extendTransparentIn`. If the body does not reflect or
   kind-check, the row fails; before, it was a verified row. A rejected or
   assumed transparent row still has two entries (Note [Rejected transparent
-  rows] in `importer/DHCoreHost/CheckedEnv.hs`). No binding uses the
-  equation slot yet. The defining module unfolds the function through its
-  Core definition, so its types contain copies of the body, and a downstream
-  module still copies the body (`BUpDef`). Increment 3b makes the defining
-  module refer to the value slot and use the equation. See Note [Transparent
-  source-table rows] in `importer/DHCore/DepImport.hs`.
+  rows] in `importer/DHCoreHost/CheckedEnv.hs`). Later bindings of the
+  module, and of a downstream module, refer to the value slot in terms and
+  types, and `unfoldSharedAxiom` proves each reduction with the equation.
+  The coercion of a reduction step contains the body. A function whose
+  reference component has a member of a mutually recursive group is pinned:
+  it stays a verified row and is copied at each use (`pinnedSourceDefs`),
+  until increment 6. At -O0, 246 of the 390 candidate rows of the self-host
+  are transparent. See Note [Transparent source-table rows] in
+  `importer/DHCore/DepImport.hs`.
+- **Groups over slots (increment 3c):** if the member types of a mutually
+  recursive group mention value slots, for example a transparent row of a
+  `--dep` module, the declaration of the group takes a parameter for each
+  slot (`buildOpenGroup`). A member of such a group does not unfold.
+  `scripts/check.sh` tests this with `importer/examples/DepLinkGroup.hs`.
+  See Note [Groups over slots] in `importer/DHCore/DepImport.hs`.
 - **Goals and landing page (`8d73b13`, `909f763`):** `GOALS.md` tracks
   satisfied, active, and long-term goals (including Slice 10 Normalization by
   Evaluation and logical soundness in `PLAN.md`). `README.md` presents the

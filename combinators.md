@@ -202,11 +202,13 @@ format across export, verification, linking, and combinator compilation.
      `--dep` modules, so the translator does not copy the body of an
      upstream `Id` without a slot (Note [Upstream unfoldings in --dep
      exports] in `DHCoreHost.GhcExport`).
-   * Exports a source-table function outside a mutually recursive group as
-     an `OhsTransparent` (`DefTransparent`) row, and each other checked
-     binding as `OhsVerified` (`DefChecked`). No binding uses the equation of
-     a transparent row yet: a downstream module copies the upstream body of a
-     type-level function where it needs the unfolding.
+   * Exports a source-table function as an `OhsTransparent`
+     (`DefTransparent`) row, and each other checked binding as `OhsVerified`
+     (`DefChecked`). A downstream module refers to the slot of a transparent
+     row and proves reductions with its equation. A source-table function in
+     the reference component of a mutually recursive group stays an
+     `OhsVerified` row: a downstream module copies its body where it needs
+     the unfolding.
 3. **Verifier integration (`dhcore-check --dep UPSTREAM.ohs`):**
    * Remains **100% GHC-free** (zero `-package ghc` dependency).
    * Loads and independently verifies every `--dep` `.ohs` file in order
