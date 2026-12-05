@@ -9,6 +9,7 @@ module DHCoreHost.GhcExport (
     CompiledCore (..),
     compileToDependentCore,
     stripUpstreamUnfoldings,
+    staleUpstreamIds,
     omitBind,
     omitFailing,
 ) where
@@ -16,6 +17,7 @@ module DHCoreHost.GhcExport (
 import Control.Monad.IO.Class (liftIO)
 import DHCore.DepImport (ExtEnv (..))
 import DHCore.DepImport.Family (FamilyEnv, getFamilyEnv)
+import DHCoreHost.OHS (OhsBinding (..), OhsModule (..))
 import Data.Data (Data, gmapT)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
@@ -29,15 +31,17 @@ import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), ModRe
 import GHC.Driver.Env (hscEPS, hsc_HPT)
 import GHC.Driver.Session (updOptLevel)
 import GHC.Platform (Platform)
-import GHC.Types.Id (idName, isId, setIdUnfolding, sourceTableId_maybe)
+import GHC.Types.Avail (availNames)
+import GHC.Types.Id (idName, isId, isImplicitId, setIdUnfolding, sourceTableId_maybe)
 import GHC.Types.Name (getOccString, nameModule_maybe)
-import GHC.Types.TypeEnv (typeEnvIds)
+import GHC.Types.TyThing (TyThing (..))
+import GHC.Types.TypeEnv (lookupTypeEnv, typeEnvIds)
 import GHC.Types.Var (Var, setVarType, varType)
 import GHC.Unit.External (eps_PTE)
 import GHC.Unit.Home.ModInfo (hm_details)
 import GHC.Unit.Home.PackageTable (concatHpt)
 import GHC.Unit.Module (moduleName)
-import GHC.Unit.Module.ModDetails (md_types)
+import GHC.Unit.Module.ModDetails (md_exports, md_types)
 import System.FilePath (takeDirectory)
 
 -- | Core module and external environment produced by one GHC API session.
@@ -48,6 +52,10 @@ data CompiledCore = CompiledCore
     , ccExtEnv :: !ExtEnv
     , ccFamilies :: !FamilyEnv
     , ccPlatform :: !Platform
+    , ccExportedIds :: !(Map.Map String (Set.Set String))
+    {- ^ The names of the exported Ids of each home module, by the module
+    that defines them. See Note [Stale --dep artifacts].
+    -}
     }
 
 -- | Compile a Haskell source file to simplified Core with Core Lint enabled.
@@ -81,6 +89,7 @@ compileToDependentCore incDirs libdir out opt file = do
         cm <- compileToCoreSimplified file
         hscEnv <- getSession
         hptIds <- liftIO (concatHpt (typeEnvIds . md_types . hm_details) (hsc_HPT hscEnv))
+        exported <- liftIO (concatHpt (exportedIds . hm_details) (hsc_HPT hscEnv))
         eps <- liftIO (hscEPS hscEnv)
         let allIds = hptIds ++ typeEnvIds (eps_PTE eps)
             idMap = Map.fromList [(idName v, v) | v <- allIds]
@@ -94,7 +103,18 @@ compileToDependentCore incDirs libdir out opt file = do
                 , ccExtEnv = ExtEnv idMap srcMap
                 , ccFamilies = families
                 , ccPlatform = targetPlatform dflags'
+                , ccExportedIds = Map.fromListWith Set.union [(m, Set.singleton n) | (m, n) <- exported]
                 }
+  where
+    -- An implicit Id (a data constructor worker or wrapper, a class method)
+    -- has no binding and thus no row.
+    exportedIds md =
+        [ (moduleNameString (moduleName m), getOccString v)
+        | n <- concatMap availNames (md_exports md)
+        , Just (AnId v) <- [lookupTypeEnv (md_types md) n]
+        , not (isImplicitId v)
+        , Just m <- [nameModule_maybe (idName v)]
+        ]
 
 {- Note [Upstream unfoldings in --dep exports]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -123,7 +143,8 @@ the translation, because 'compileToDependentCore' keeps interface pragmas. At
 -O0 it inlines small functions that are not recursive. That code is part of the
 downstream module, and the kernel checks it there. But the downstream module
 then uses a definition that @U.ohs@ possibly does not contain. Only a check
-that compares the Ids of @U@ with the rows of @U.ohs@ can find that.
+that compares the Ids of @U@ with the rows of @U.ohs@ can find that. See Note
+[Stale --dep artifacts].
 -}
 
 {- | Remove the unfolding of each Id of the named modules from the Core program
@@ -150,6 +171,36 @@ stripUpstreamUnfoldings mods cc =
         , moduleNameString (moduleName m) `Set.member` upstream =
             setIdUnfolding v noUnfolding
         | otherwise = v
+
+{- Note [Stale --dep artifacts]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+@dhcore-export --dep U.ohs@ compiles the downstream module against the source
+of @U@. The source of @U@ can be newer than @U.ohs@. Then @U@ can export an Id
+that @U.ohs@ does not contain. GHC can inline that Id before the translation,
+so a check of the uses in the downstream Core cannot find each such Id (Note
+[Upstream unfoldings in --dep exports]).
+
+'staleUpstreamIds' compares the exported Ids of @U@ with the rows of @U.ohs@.
+Each exported Id that @U@ defines and that is not implicit must have a row with
+its name. A row of any status counts, also a skipped row. @dhcore-export@ stops
+if an Id has no row, and asks for a new export of @U@. The check uses names
+only. An Id whose type changed has a row, but no slot matches the GHC type, so
+'stripUpstreamUnfoldings' keeps its uses outside the subset. A body that
+changed with the same type is not found. The check sees only the modules that
+GHC compiles from source in the session (the home modules).
+-}
+
+{- | The exported Ids of each @--dep@ module that have no row in its @.ohs@
+artifact, by module. See Note [Stale --dep artifacts].
+-}
+staleUpstreamIds :: [OhsModule] -> CompiledCore -> [(String, [String])]
+staleUpstreamIds deps cc =
+    [ (ohsModuleName m, missing)
+    | m <- deps
+    , let rows = Set.fromList (map ohbName (ohsBindings m))
+          missing = Set.toAscList (Map.findWithDefault Set.empty (ohsModuleName m) (ccExportedIds cc) `Set.difference` rows)
+    , not (null missing)
+    ]
 
 {- | Drop the alternatives whose right-hand side is a pattern-match failure
 (@patError@ or a join point wrapping @patError@), as GHC drops the

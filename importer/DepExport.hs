@@ -17,7 +17,7 @@ import DHCore.DepImport (
     importBindsForCheck,
     importBindsForCheckWithUpstream,
  )
-import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore, omitBind, stripUpstreamUnfoldings)
+import DHCoreHost.GhcExport (CompiledCore (..), compileToDependentCore, omitBind, staleUpstreamIds, stripUpstreamUnfoldings)
 import DHCoreHost.Link (LinkedModule (..), LinkedUpstream (..), linkUpstreamOhs)
 import DHCoreHost.OHS (
     OhsBinding (..),
@@ -120,6 +120,13 @@ main = do
                 Right lu -> pure (Just lu)
     -- See Note [Upstream unfoldings in --dep exports] in "DHCoreHost.GhcExport".
     cc <- stripUpstreamUnfoldings (map ohsModuleName depMods) <$> compileToDependentCore (eoIncDirs opts) libdir outDir opt file
+    -- See Note [Stale --dep artifacts] in "DHCoreHost.GhcExport".
+    case staleUpstreamIds depMods cc of
+        [] -> pure ()
+        stale -> do
+            mapM_ (\(m, ids) -> putStrLn ("stale --dep artifact for " ++ m ++ ": no row for the exported Ids " ++ unwords ids)) stale
+            putStrLn "export each stale --dep module again"
+            exitFailure
     let binds = if eoOmit opts then map (omitBind []) (ccBinds cc) else ccBinds cc
         imported = case linkedUp of
             Nothing -> importBindsForCheck (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
