@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE DependentTypes #-}
 
 {- | The step of the second kernel as a plain function, for the importer.

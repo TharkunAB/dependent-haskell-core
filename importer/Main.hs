@@ -1,3 +1,5 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
 {- | Check the simplified Core of a Haskell module with the kernel.
 
 Usage: dhcore-import LIBDIR OUTDIR OPTLEVEL FILE [mutate]
@@ -41,6 +43,9 @@ data Outcome = Checked | Failed | Skipped
 data Mode = Plain | Mutate | Both
     deriving (Eq)
 
+-- | One pass over the bindings. 'Both' runs each pass in turn.
+data Pass = PlainPass | MutatePass
+
 main :: IO ()
 main = do
     args <- getArgs
@@ -74,7 +79,7 @@ main = do
             (_, _, outcomes) <- foldM (checkBinding m sig names) ([], [], []) (importedBindings imp)
             let count o = length (filter (== o) outcomes)
             putStrLn $ case m of
-                Mutate ->
+                MutatePass ->
                     show (count Checked)
                         ++ " changed bindings rejected, "
                         ++ show (count Failed)
@@ -90,21 +95,22 @@ main = do
                         ++ " outside the subset"
             unless (count Failed == 0) exitFailure
     case mode of
-        Both -> runPass Plain >> runPass Mutate
-        _ -> runPass mode
+        Plain -> runPass PlainPass
+        Mutate -> runPass MutatePass
+        Both -> runPass PlainPass >> runPass MutatePass
 
 {- | Check one binding. The state is the kernel context of the earlier
 binders, the earlier bindings with their expressions (most recent first;
 'Nothing' for a binding outside the subset), and the outcomes so far.
 -}
 checkBinding ::
-    Mode ->
+    Pass ->
     Sig ->
     [[String]] ->
     ([Ty], [Maybe (Ty, Expr)], [Outcome]) ->
     Binding ->
     IO ([Ty], [Maybe (Ty, Expr)], [Outcome])
-checkBinding Mutate sig _ (g, prev, outs) (Binding name (Right ty) (Right e)) = do
+checkBinding MutatePass sig _ (g, prev, outs) (Binding name (Right ty) (Right e)) = do
     outcome <- case mutate e of
         Nothing -> pure Skipped
         Just e' -> case synth sig 0 g e' of
@@ -115,10 +121,10 @@ checkBinding Mutate sig _ (g, prev, outs) (Binding name (Right ty) (Right e)) = 
                 putStrLn ("OK   " ++ name ++ ": the kernel rejects the changed binding")
                 pure Checked
     pure (ty : g, Just (ty, e) : prev, outcome : outs)
-checkBinding Mutate sig _ (g, prev, outs) (Binding name tyRes _) = case tyRes of
+checkBinding MutatePass sig _ (g, prev, outs) (Binding name tyRes _) = case tyRes of
     Right ty -> pure (ty : g, Nothing : prev, Skipped : outs)
     Left _ -> pure (g, prev, Skipped : outs)
-checkBinding Plain sig names (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
+checkBinding PlainPass sig names (g, prev, outs) (Binding name tyRes exprRes) = case (tyRes, exprRes) of
     (Left err, _) -> do
         putStrLn ("SKIP " ++ name ++ ": " ++ err)
         pure (g, prev, Skipped : outs)

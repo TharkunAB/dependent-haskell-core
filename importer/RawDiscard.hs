@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- | Submit lexical existential openings to the importer before simplification.
 module RawDiscard (main) where
 

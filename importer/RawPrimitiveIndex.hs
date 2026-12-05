@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
 
 -- | Check exact primitive indices and the evidence for omitted GADT alternatives.

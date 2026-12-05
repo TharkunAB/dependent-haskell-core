@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
 
 {- | Standalone kernel verifier for binary @.ohs@ module artifacts.

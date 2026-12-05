@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
 
 {- | GHC-free checks for @.ohs@ serialization round-trips, transparent

@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
 
 -- | Verify the dictionary identity and stored metadata of a native selector index.

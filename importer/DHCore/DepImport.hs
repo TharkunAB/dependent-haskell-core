@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE LambdaCase #-}
 
 {- | Translate the Core of a @-XDependentTypes@ module into the syntax of the

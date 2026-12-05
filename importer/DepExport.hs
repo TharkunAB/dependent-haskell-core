@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
 
 {- | Export one Dependent Haskell module from GHC Core to a binary @.ohs@

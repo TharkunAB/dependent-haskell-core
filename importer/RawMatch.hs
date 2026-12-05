@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 -- | Check both saved application projections and malformed nominal premises.
 module RawMatch (main) where
 

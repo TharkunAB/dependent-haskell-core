@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
 
 {- | Shared GHC API compilation and Core extraction for both @dhcore-export@

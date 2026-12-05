@@ -1,3 +1,4 @@
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 {-# LANGUAGE GADTs #-}
 
 {- | GHC-free test driver for multi-module @.ohs@ linking ("DHCoreHost.Link").
