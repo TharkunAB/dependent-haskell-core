@@ -1478,21 +1478,23 @@ Order:
     instance methods.
   - Free coercion variables from a case on a computed index (12 skips,
     `cmpOrdW`).
-  - Export withholding: the importer reads the body of a function whose
-    body the fork withholds. There are two paths, and the 11j
-    verification confirms both by reading the code:
-    - `lookupExtUnfolding` reads the interface unfolding;
-    - `isTransparentRow` ignores the export list, so the `.ohs` row
-      carries the body and the equation, and `sourceFun` gives the
-      withheld `T:f` this slot.
-    The kernel checks the real body, so this is sound. But a client then
-    gets reductions that the fork does not give. The fix needs no kernel
-    change:
-    - guard each reader of an unfolding with the withheld-body test;
-    - bind a withheld function as opaque in `push`;
-    - do not let `sourceFun` select it.
-    Acceptance: an example in which a client needs the reduction of a
-    withheld function, and the import rejects it as the fork does.
+  - Export withholding. The 11j verification found that the importer
+    reads the body of a function whose body the fork withholds. The
+    examples show that this is faithful for a source-table function:
+    - its interface keeps the axiom `D:T:f`;
+    - Lint-clean client Core casts by that axiom, after GHC inlines an
+      exposed unfolding;
+    - the transparent row is the kernel form of `D:T:f`.
+    Withholding is a rule of the source type checker, and it has no Core
+    form. The remaining work:
+    - a Note, and tests at `-O0` and `-O2`;
+    - a function without an axiom (`WithheldBodyId`,
+      `UninterpTableId _ _ True`) gets no reduction in a type by any
+      path, including the interface unfolding. Add a rejecting control,
+      with and without `--dep`.
+  - At `-O2`, top-level CSE can make a transparent row an alias of
+    another (`plusV = plusW`). `unfoldSharedAxiom` must follow the alias
+    to the equation of the other function. Until then, it fails closed.
   - A `U:f` family without equations is an opaque symbol today (sound).
     Find out whether the fork emits a reduction of it in compiled code.
   - `trTransCo`: casts in the middle type that `bridgeCastTy` does not
