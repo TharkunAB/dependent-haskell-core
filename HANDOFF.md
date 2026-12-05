@@ -30,10 +30,12 @@ Work on the local branches, in their planned order:
   - 3a, 3b and 3c: transparent source-table rows, uses through slots,
     and groups over slots;
   - the cascade fix.
-  - On the branch:
-    - increment 4: a stale `--dep` artifact stops the export. Its gate is
-      queued.
-    - increment 5: `--dep` for `dhcore-import-dep`. Work in progress.
+  - On the branch: increment 4 (a stale `--dep` artifact stops the
+    export) and increment 5 (`--dep` for `dhcore-import-dep`). One gate
+    for both is queued. An earlier gate of increment 4 failed two kernel
+    tests at `-O0`, but the branch changes no kernel file. The cause is
+    not yet known.
+  - Next: the fix for withheld bodies (11g, X7).
   - Approved and not started:
     - increment 6, with layout L1. The group row and each member row
       become transparent rows. Conditions:
@@ -57,9 +59,9 @@ Work on the local branches, in their planned order:
     - the result kind of unlifted datatypes;
     - assumptions on `OK` lines.
     Then 11h part 2: `Tick`, dead joins and `SubMultProv`.
-- **Slice 11j**, the open rows of the audit. A read-only verification is
-  in progress. Its NOT COVERED rows go to the item of 11a to 11i that
-  owns them.
+- **Slice 11j** is done. PLAN Slice 11 records the results. The fix for
+  withheld bodies (11g, X7) goes to the `.ohs` workstream next, before
+  increment 6, because one of its two paths is the transparent rows.
 - **The `Desc` spike** (untracked `spike/`) is on hold. It waits for two
   compiler fixes to be promoted:
   - source tables for constructors with a retained field that is the

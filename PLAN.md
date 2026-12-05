@@ -1419,7 +1419,13 @@ Order:
     - C.75;
     - the open form of C.86;
     - the thesis form of progress (C.78);
-    - the lemmas on vectors of coercions.
+    - the lemmas on vectors of coercions;
+    - C.58: it holds only for `UTyApp`. `TyApp` accepts `EApp` at
+      `TArr mf` for each `mf`, and `EApp` erases to `UApp`, where
+      `PNBeta` fires. Pico allows no β-reduction at a matchable
+      application. Safety holds, because `CAppL` and `CAppR` decompose
+      only `TApp`. The fix is a matchability premise on `TyApp`, or an
+      erasure that keeps the matchability (11i).
   - Acceptance: a table in NOTES.md maps each statement of Appendix C to
     its kernel theorem.
 * **11e: Pico coverage.**
@@ -1471,8 +1477,27 @@ Order:
     instance methods.
   - Free coercion variables from a case on a computed index (12 skips,
     `cmpOrdW`).
-  - Export withholding, interface unfoldings, and a `U:f` family without
-    equations.
+  - Export withholding: the importer reads the body of a function whose
+    body the fork withholds. There are two paths, and the 11j
+    verification confirms both by reading the code:
+    - `lookupExtUnfolding` reads the interface unfolding;
+    - `isTransparentRow` ignores the export list, so the `.ohs` row
+      carries the body and the equation, and `sourceFun` gives the
+      withheld `T:f` this slot.
+    The kernel checks the real body, so this is sound. But a client then
+    gets reductions that the fork does not give. The fix needs no kernel
+    change:
+    - guard each reader of an unfolding with the withheld-body test;
+    - bind a withheld function as opaque in `push`;
+    - do not let `sourceFun` select it.
+    Acceptance: an example in which a client needs the reduction of a
+    withheld function, and the import rejects it as the fork does.
+  - A `U:f` family without equations is an opaque symbol today (sound).
+    Find out whether the fork emits a reduction of it in compiled code.
+  - `trTransCo`: casts in the middle type that `bridgeCastTy` does not
+    handle fail closed. Cover them.
+  - `WfKind` has no `KUnboxed`, so an existential at an unlifted kind
+    fails closed. Cover it.
   - Acceptance:
     - an example module for each form, at `-O0` and `-O2`;
     - an accepting check and a rejecting control for each;
@@ -1512,7 +1537,16 @@ Order:
     the kernel. A blowup is a bug to fix, not a reason to rewrite the
     input.
   - Acceptance: as for 11h.
-* **11j: the open rows of the audit.**
+* **11j: the open rows of the audit (done 2026-12-05).** Of the 46
+  rows marked "covered", 35 are confirmed and 11 are not covered. The 11
+  rows are in 11c (the coercion judgment has no kinds), 11g (free
+  variables in types) and 11d (C.58). The rows with a fork form that
+  were not confirmed are now confirmed, except for the gaps that 11g
+  lists. The retained argument (X6) is sound in the kernel: Pico's
+  `Ty_AppRel` has no restriction on the argument, and the fork's
+  restriction is a limit of its index representation. Closed. The
+  withheld bodies (X7) are confirmed; see 11g. The text below is the
+  original scope.
   - Rows that the audit could not confirm:
     - `trTransCo`;
     - the premises of `K-Exists` and `EPack` against CORE.md;
