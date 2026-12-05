@@ -54,7 +54,7 @@ checkVisibility flags = do
         term = hide identity
         different = Core.Cast term (R.SubCo (piCo spec infer R.MRefl (R.Refl boolTy)))
         convert label ty e = case importBinds [Core.NonRec (local top label ty) e] of
-            Right (Imported sig [Binding _ (Right t) r]) -> pure (sig, t, r)
+            Right (Imported sig [Binding _ (Right t) r _]) -> pure (sig, t, r)
             _ -> fail (label ++ ": expected a translated binding type")
         checked label e = do
             case lintExpr (initLintConfig flags []) e of
@@ -85,7 +85,7 @@ checkVisibility flags = do
         _ -> fail "implicitSpecificity: missing nominal evidence for the declared binder"
     let vacuous = R.DepFunTy req binder boolTy
     case importBinds [Core.NonRec (local top "vacuous" vacuous) identity] of
-        Right (Imported _ [Binding _ (Left "vacuous visible retained function type") _]) -> pure ()
+        Right (Imported _ [Binding _ (Left "vacuous visible retained function type") _ _]) -> pure ()
         _ -> fail "vacuous: accepted a malformed direct retained type"
     let argTrue = Core.Var (dataConWorkId trueDataCon)
     let useFn = local higher "takeInferred" (exprType different)
@@ -126,7 +126,7 @@ checkSubMultiplicity = do
                 rhs = Core.Cast source (R.SubCo evidence)
                 b = mkSysLocal (fsLit label) top manyDataConTy target
             case importBinds [Core.NonRec b rhs] of
-                Right (Imported sig [Binding _ (Right ty) e]) -> pure (sig, ty, e)
+                Right (Imported sig [Binding _ (Right ty) e _]) -> pure (sig, ty, e)
                 _ -> fail (label ++ ": missing binding")
         rejects label source target prov deps = do
             (_, _, e) <- submit label source target prov deps

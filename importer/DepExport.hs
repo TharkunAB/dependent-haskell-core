@@ -73,7 +73,7 @@ toUpstreamEnv lu =
         }
 
 bindingToOhs :: Binding -> OhsBinding
-bindingToOhs (Binding name tyRes exprRes) = case (tyRes, exprRes) of
+bindingToOhs (Binding name tyRes exprRes transparent) = case (tyRes, exprRes) of
     (Left err, _) ->
         OhsBinding
             { ohbName = name
@@ -93,7 +93,8 @@ bindingToOhs (Binding name tyRes exprRes) = case (tyRes, exprRes) of
     (Right ty, Right expr) ->
         OhsBinding
             { ohbName = name
-            , ohbStatus = OhsVerified
+            , -- See Note [Transparent source-table rows] in "DHCore.DepImport".
+              ohbStatus = if transparent then OhsTransparent else OhsVerified
             , ohbType = Just ty
             , ohbBody = Just expr
             , ohbReason = ""

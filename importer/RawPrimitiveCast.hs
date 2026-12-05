@@ -54,7 +54,7 @@ checkCasts flags = do
         translate label e =
             let b = mkSysLocal (fsLit label) top manyDataConTy (exprType e)
              in case importBinds [Core.NonRec b e] of
-                    Right (Imported sig [Binding _ ty out]) -> pure (sig, ty, out)
+                    Right (Imported sig [Binding _ ty out _]) -> pure (sig, ty, out)
                     Right _ -> fail (label ++ ": expected one imported binding")
                     Left err -> fail (label ++ ": " ++ err)
         reject label reason e = do
@@ -79,7 +79,7 @@ checkCasts flags = do
         boxedId = mkSysLocal (fsLit "boxed") boxed manyDataConTy (exprType boxedRhs)
         leafId = mkSysLocal (fsLit "leaf") top manyDataConTy (exprType reflRhs)
     case importBinds [Core.NonRec boxedId boxedRhs, Core.NonRec leafId reflRhs] of
-        Right (Imported s [Binding _ (Right boxedTy) (Right box@(ELam _ (ECon _ _ _ [TagPrim] _ _ [ELit l]))), Binding _ (Right expected) (Right leaf)])
+        Right (Imported s [Binding _ (Right boxedTy) (Right box@(ELam _ (ECon _ _ _ [TagPrim] _ _ [ELit l]))) _, Binding _ (Right expected) (Right leaf) _])
             | l == intLit (-7)
             , Just (Checked _ actualBox _) <- checkClosed s box
             , actualBox == boxedTy

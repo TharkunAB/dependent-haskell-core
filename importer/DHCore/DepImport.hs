@@ -5960,12 +5960,14 @@ retainedLams env (x : xs) k = ELamR Required <$> trTy env (varType x) <*> retain
 
 {- | One translated top-level binding: its name, its kernel type (from the
 GHC type of the binder), and its kernel expression. Each part is either a
-reason why it is outside the subset, or the translation.
+reason why it is outside the subset, or the translation. A transparent
+binding takes two context entries. See Note [Transparent source-table rows].
 -}
 data Binding = Binding
     { bindingName :: String
     , bindingType :: Either String Ty
     , bindingExpr :: Either String Expr
+    , bindingTransparent :: Bool
     }
 
 -- | The result of the importer: the signature and the bindings in order.
@@ -6164,7 +6166,7 @@ collectForCheck plans env (group : rest) = do
             | otherwise = ReimportGroup before env group
     plan `seq` collectForCheck (plan : plans) next rest
   where
-    outside (Binding _ _ (Left _)) = True
+    outside (Binding _ _ (Left _) _) = True
     outside _ = False
 
 -- | Run an importer action without keeping any state updates.
@@ -6257,24 +6259,23 @@ initUpstreamEnv ext up binds = do
     pushUpstream byModOcc downTypeTcs (env, depth) ub = do
         let cands = Map.findWithDefault [] (ubModule ub, ubName ub) byModOcc
         mv <- findMatchingId env ub cands
-        if ubTransparent ub
-            then case (mv, ubBody ub) of
-                (Just v, Just body) ->
-                    pure (BUpTransparent (idName v) depth (ubType ub) body : BVar v : env, depth + 2)
-                _ -> pure (BAnon : BAnon : env, depth + 2)
-            else
-                if ubAssumed ub
-                    then case mv of
-                        Just v -> pure (BVar v : env, depth + 1)
-                        Nothing -> pure (BAnon : env, depth + 1)
-                    else case mv of
-                        Just v
-                            | Just tc <- sourceTableId_maybe v
-                            , tyConName tc `Set.member` downTypeTcs
-                            , Just body <- ubBody ub ->
-                                pure (BUpDef v depth body : env, depth + 1)
-                            | otherwise -> pure (BVar v : env, depth + 1)
-                        Nothing -> pure (BAnon : env, depth + 1)
+        let value = case mv of
+                Just v
+                    | not (ubAssumed ub)
+                    , Just tc <- sourceTableId_maybe v
+                    , tyConName tc `Set.member` downTypeTcs
+                    , Just body <- ubBody ub ->
+                        BUpDef v depth body
+                    | otherwise -> BVar v
+                Nothing -> BAnon
+        -- The defining module unfolds a transparent row through its body, so its
+        -- types contain the body. The value binder is therefore the same as for a
+        -- verified row, and the equation slot stays unused. See Note
+        -- [Transparent source-table rows].
+        pure $
+            if ubTransparent ub
+                then (BAnon : value : env, depth + 2)
+                else (value : env, depth + 1)
 
 -- | Match a GHC type against a pre-linked kernel type to seed 'stIndex' with upstream indices.
 seedTyFromUpstream :: Sig -> Int -> R.Type -> Ty -> M ()
@@ -6640,7 +6641,7 @@ importGroup env (Core.NonRec v rhs)
     , isUnaryClassTyCon (classTyCon cls) = do
         ty <- tryM (trTy env (idType v))
         e <- tryM (classOpApp env cls v [] [])
-        pure ([Binding (getOccString v) ty e], pushNoDef v ty env)
+        pure ([Binding (getOccString v) ty e False], pushNoDef v ty env)
     | otherwise = do
         ty0 <- tryM (trTy env (idType v))
         named <- tryM (namedSelector rhs)
@@ -6663,13 +6664,14 @@ importGroup env (Core.NonRec v rhs)
                                     Right Nothing -> ordinary
                                     Left err -> Left err
                         pure (ty0, res)
-        pure ([Binding (getOccString v) ty e], push v rhs False ty env)
+        let transparent = isTransparentRow v ty e
+        pure ([Binding (getOccString v) ty e transparent], push v rhs False ty transparent env)
 importGroup env (Core.Rec [(v, rhs)])
     | Just cls <- isClassOpId_maybe v
     , isUnaryClassTyCon (classTyCon cls) = do
         ty <- tryM (trTy env (idType v))
         e <- tryM (classOpApp env cls v [] [])
-        pure ([Binding (getOccString v) ty e], pushNoDef v ty env)
+        pure ([Binding (getOccString v) ty e False], pushNoDef v ty env)
     | otherwise = do
         ty0 <- tryM (trTy env (idType v))
         (ty, e) <- case ty0 of
@@ -6688,13 +6690,14 @@ importGroup env (Core.Rec [(v, rhs)])
                     Left _ -> do
                         e0 <- tryM (EFix a <$> trBinderRhs (BVar v : env) v rhs)
                         pure (ty0, e0)
-        pure ([Binding (getOccString v) ty e], push v rhs True ty env)
+        let transparent = isTransparentRow v ty e
+        pure ([Binding (getOccString v) ty e transparent], push v rhs True ty transparent env)
 importGroup env (Core.Rec pairs) = do
     let vs = map fst pairs
     tys <- mapM (tryM . trTy env . idType) vs
     case sequence tys of
         Left err -> do
-            let here = [Binding (getOccString v) ty (Left err) | (v, ty) <- zip vs tys]
+            let here = [Binding (getOccString v) ty (Left err) False | (v, ty) <- zip vs tys]
                 env' = foldl (\acc (v, ty) -> pushNoDef v ty acc) env (zip vs tys)
             pure (here, env')
         Right tys' ->
@@ -6703,16 +6706,16 @@ importGroup env (Core.Rec pairs) = do
              in if not (all (\t -> isJust (I.elaborateTy Zero Zero t)) tys')
                     then do
                         let msg = "mutually recursive group with open type"
-                            here = [Binding (getOccString v) (Right ty) (Left msg) | (v, ty) <- members]
+                            here = [Binding (getOccString v) (Right ty) (Left msg) False | (v, ty) <- members]
                             env' = foldl (\acc v -> BVar v : acc) env vs
                         pure (here, env')
                     else do
                         groupRes <- tryM (buildLocalGroup env vs tys' pairs)
                         case groupRes of
                             Left err -> do
-                                let here = [Binding (getOccString v) (Right ty) (Left ("member of the group " ++ groupName)) | (v, ty) <- members]
+                                let here = [Binding (getOccString v) (Right ty) (Left ("member of the group " ++ groupName)) False | (v, ty) <- members]
                                     env' = foldl (\acc v -> BVar v : acc) env vs
-                                pure (Binding groupName (Left err) (Left err) : here, env')
+                                pure (Binding groupName (Left err) (Left err) False : here, env')
                             Right (d, typeDeps, sgParamTys, groupTy, groupE, closedTable) -> do
                                 tysFinal <- either (const tys') id <$> tryM (mapM (trTy env . idType) vs)
                                 let membersFinal = zip vs tysFinal
@@ -6721,13 +6724,13 @@ importGroup env (Core.Rec pairs) = do
                                         if null typeDeps
                                             then pure (groupProj j tysFinal j)
                                             else either (const (groupProj j tysFinal j)) id <$> tryM (buildSharedGroupProj env d typeDeps sgParamTys j)
-                                    pure (Binding (getOccString v) (Right ty) (Right projE))
+                                    pure (Binding (getOccString v) (Right ty) (Right projE) False)
                                 let env' =
                                         foldl
                                             (\acc (j, (v, _)) -> pushGroupMember v d membersFinal pairs j closedTable acc)
                                             (BAnon : env)
                                             (zip [0 ..] membersFinal)
-                                pure (Binding groupName (Right groupTy) (Right groupE) : projs, env')
+                                pure (Binding groupName (Right groupTy) (Right groupE) False : projs, env')
 
 {- | Translate a closed local mutually recursive group, sharing closed helper tables
 and registering closed source-table groups in 'stSharedDefs' for later bindings.
@@ -6854,13 +6857,47 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
                                 Left _ -> pure (d, [], tys', groupTy, groupE, closedTable)
                         else pure (d, [], tys', groupTy, groupE, closedTable)
 
+{- Note [Transparent source-table rows]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A source-table function can occur in the types of later bindings, also in
+other modules. The kernel can give such a definition two context entries
+('DefTransparent' in "DHCore.Dep.Env"): the retained value, and above it the
+equation between the value and its body.
+
+The importer marks a top-level source-table function as a transparent row
+('bindingTransparent') when its type and its body are in the subset and it is
+not a member of a mutually recursive group. "DHCoreHost.CheckedEnv" checks a
+transparent row with 'extendTransparentIn', and the exporter writes it as an
+'OhsTransparent' row. If the kernel rejects the row, "DHCoreHost.CheckedEnv"
+still adds two entries (Note [Rejected transparent rows] there), so that the
+indices of the later bindings stay correct.
+
+The equation slot is reserved, but no binding uses it yet. In the defining
+module, 'push' puts a 'BAnon' above the 'BDef' of the value, and a later
+binding unfolds the function through its Core definition. Thus the types of
+the module contain copies of the body. 'pushUpstream' therefore gives a
+transparent upstream row the same value binder as a verified row ('BUpDef'
+or 'BVar') and a 'BAnon' for the equation, so that the types of the two
+modules agree. To use the equation slot instead of the copies, both modules
+must refer to the value slot in types ('BUpTransparent' and
+'unfoldSharedAxiom' downstream).
+
+A member of a mutually recursive group ('BDefGroup') stays a verified row.
+-}
+
+-- | Whether a translated binding is a transparent row. See Note [Transparent source-table rows].
+isTransparentRow :: Var -> Either String Ty -> Either String Expr -> Bool
+isTransparentRow v (Right _) (Right _) = isJust (sourceTableId_maybe v)
+isTransparentRow _ _ _ = False
+
 -- A binder enters the scope of later bindings only when its type is in
--- the subset, so that the kernel context has a type for each entry.
-push :: Var -> Core.CoreExpr -> Bool -> Either String Ty -> [Bnd] -> [Bnd]
-push v rhs isRec (Right _) env
-    | Just _ <- sourceTableId_maybe v = BDef v rhs isRec : env
+-- the subset, so that the kernel context has a type for each entry. A
+-- transparent row also reserves its equation slot.
+push :: Var -> Core.CoreExpr -> Bool -> Either String Ty -> Bool -> [Bnd] -> [Bnd]
+push v rhs isRec (Right _) transparent env
+    | Just _ <- sourceTableId_maybe v = [BAnon | transparent] ++ BDef v rhs isRec : env
     | otherwise = BVar v : env
-push _ _ _ (Left _) env = env
+push _ _ _ (Left _) _ env = env
 
 pushNoDef :: Var -> Either String Ty -> [Bnd] -> [Bnd]
 pushNoDef v (Right _) env = BVar v : env

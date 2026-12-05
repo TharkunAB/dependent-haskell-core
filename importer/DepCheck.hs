@@ -17,6 +17,7 @@ import DHCoreHost.CheckedEnv (
     CheckedEnv,
     checkAndExtendEnv,
     extendAssumedInEnv,
+    extendAssumedRowInEnv,
     formatAssumptions,
     inferInCheckedEnv,
     initCheckedEnv,
@@ -101,7 +102,7 @@ checkRow mode (env, outs, muts, outBinds) b = case ohbStatus b of
                         then Just (runMut ty expr)
                         else Nothing
             case mode of
-                Mutate -> case extendAssumedInEnv env (ohbName b) ty "" of
+                Mutate -> case extendAssumedRowInEnv env (ohbName b) st ty "" of
                     Left err -> putStrLn ("FAIL " ++ err) >> exitFailure
                     Right (env', _) ->
                         let m = maybe (Skipped, Nothing) id mutRes

@@ -10,7 +10,7 @@ import qualified DHCore.Dep.Syntax as D
 import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchabilityTy, matchableDataConTy, unitTy, unmatchableDataConTy, trueDataConId, promotedTrueDataCon)
+import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchabilityTy, matchableDataConTy, promotedTrueDataCon, trueDataConId, unitTy, unmatchableDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (coercionKind, coercionRole, mkReflCo, mkUnivCo)
 import GHC.Core.Lint (lintExpr)
@@ -93,11 +93,11 @@ checkCoherence flags = do
         wrongRole = R.SubCo (mkScoped kco (R.SubCo (R.AppCo (R.Refl (mkTyVarTy g)) (R.CoVarCo other))))
         unavailable = R.SubCo (mkScoped kco (arbitrary (mkAppTy (mkTyVarTy g) boolTy) (mkAppTy (mkTyVarTy g) unitTy)))
         reject label reason term0 = case importBinds [Core.NonRec (mkSysLocal (fsLit label) ut manyDataConTy (exprType term0)) term0] of
-            Right (Imported _ [Binding _ _ (Left err)]) | reason `isPrefixOf` err -> pure ()
+            Right (Imported _ [Binding _ _ (Left err) _]) | reason `isPrefixOf` err -> pure ()
             otherResult ->
                 fail
                     ( label ++ ": expected " ++ reason ++ ", " ++ case otherResult of
-                        Right (Imported _ [Binding _ _ out]) -> show out
+                        Right (Imported _ [Binding _ _ out _]) -> show out
                         _ -> "missing binding"
                     )
     d <- check "dependent" dependent
@@ -177,9 +177,9 @@ checked flags top rhs = do
         Just errs -> fail (showSDocUnsafe (vcat (foldr (:) [] errs)))
         Nothing -> pure ()
     case importBinds [Core.NonRec top rhs] of
-        Right (Imported sig [Binding _ (Right ty) (Right e)]) ->
+        Right (Imported sig [Binding _ (Right ty) (Right e) _]) ->
             case checkClosed sig e of
                 Just (Checked _ actual _) | actual == ty -> pure e
                 _ -> fail ("kernel rejected " ++ show (ty, e))
-        Right (Imported _ [Binding _ ty e]) -> fail ("unsupported binding " ++ show (ty, e))
+        Right (Imported _ [Binding _ ty e _]) -> fail ("unsupported binding " ++ show (ty, e))
         _ -> fail "expected one native binding"

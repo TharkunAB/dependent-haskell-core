@@ -33,6 +33,7 @@ import DHCoreHost.CheckedEnv (
     CheckedEnv,
     checkAndExtendEnv,
     extendAssumedInEnv,
+    extendAssumedRowInEnv,
     formatAssumptions,
     inferInCheckedEnv,
     initCheckedEnv,
@@ -89,7 +90,7 @@ checkBinding ::
     (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding]) ->
     Binding ->
     IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding])
-checkBinding mode keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exprRes) =
+checkBinding mode keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exprRes transparent) =
     case tyRes of
         Left err -> do
             when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ ": " ++ err))
@@ -109,12 +110,12 @@ checkBinding mode keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exp
                             then Just (checkMutation ty expr)
                             else Nothing
                 case mode of
-                    Mutate -> case extendAssumedInEnv env name ty "" of
+                    Mutate -> case extendAssumedRowInEnv env name status ty "" of
                         Left scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
                         Right (env', _) ->
                             let m = maybe (Skipped, Nothing) id mutRes
                              in fst m `seq` pure (env', Skipped : outs, m : mutations, ohsRev)
-                    _ -> case checkAndExtendEnv env name OhsVerified ty expr of
+                    _ -> case checkAndExtendEnv env name status ty expr of
                         CheckScopeError scopeErr -> putStrLn ("FAIL " ++ scopeErr) >> exitFailure
                         CheckFailed env' msg -> do
                             putStrLn ("FAIL " ++ msg)
@@ -130,9 +131,11 @@ checkBinding mode keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exp
                                 Just roots -> roots `seq` putStrLn ("LOCAL ASSUMPTIONS " ++ name ++ ": " ++ formatAssumptions roots)
                                 Nothing -> pure ()
                             let muts' = maybe mutations (: mutations) mutRes
-                                ohsRev' = if keepOhs then OhsBinding name OhsVerified (Just ty) (Just expr) "" : ohsRev else ohsRev
+                                ohsRev' = if keepOhs then OhsBinding name status (Just ty) (Just expr) "" : ohsRev else ohsRev
                             pure (env', Passed : outs, muts', ohsRev')
   where
+    -- See Note [Transparent source-table rows] in "DHCore.DepImport".
+    status = if transparent then OhsTransparent else OhsVerified
     skippedMutation = if mode == Both || mode == Mutate then (Skipped, Nothing) : mutations else mutations
     checkMutation ty original = case mutate original of
         Just changed -> case inferInCheckedEnv env changed of

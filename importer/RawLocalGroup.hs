@@ -57,7 +57,7 @@ run lib out file = do
         test closed input = case importBinds (core closed input) of
             Left err -> fail err
             Right (Imported sig bindings) -> do
-                terms <- mapM (\(Binding name ty expr) -> either fail pure ((,,) name <$> ty <*> expr)) bindings
+                terms <- mapM (\(Binding name ty expr _) -> either fail pure ((,,) name <$> ty <*> expr)) bindings
                 let shared (ELet (TCon _) (EFix _ _) _) = True
                     shared _ = False
                     method = [map shared fs | (n, _, EFix _ (ECon _ _ _ _ _ _ fs)) <- terms, n == "p+q" || n == "q+p"]

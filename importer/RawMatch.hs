@@ -61,7 +61,7 @@ checkProjections flags = do
         wrongEnd f a g _ = map R.Refl [f, a, g, a]
         wrongRole f a g b = R.GRefl R.Representational f R.MRefl : map R.Refl [a, g, b]
         imported label declared e = case importBinds [Core.NonRec (mkSysLocal (fsLit label) utop manyDataConTy declared) e] of
-            Right (Imported sig [Binding _ (Right ty) translated]) -> pure (sig, ty, translated)
+            Right (Imported sig [Binding _ (Right ty) translated _]) -> pure (sig, ty, translated)
             _ -> fail (label ++ ": missing binding or declared type")
         contains side (ETLam _ e) = contains side e
         contains side (ECoLam _ _ e) = contains side e
@@ -100,7 +100,7 @@ checkProjections flags = do
         Just errors -> fail (showSDocUnsafe (vcat (foldr (:) [] errors)))
         Nothing -> pure ()
     case importBinds [Core.NonRec top openFlag] of
-        Right (Imported sig [Binding _ (Right t@(TAll _ (KTy TMatchability) (TAll _ (KFun (TVar Zero) KType KType) _))) (Right e)]) ->
+        Right (Imported sig [Binding _ (Right t@(TAll _ (KTy TMatchability) (TAll _ (KFun (TVar Zero) KType KType) _))) (Right e) _]) ->
             case checkClosed sig e of
                 Just (Checked _ actual _) | actual == t -> pure ()
                 _ -> fail "the kernel rejected a scoped matchability operand"
@@ -145,7 +145,7 @@ checkProjections flags = do
         illKinded = Core.Lam z (Core.Var z)
         badTop = mkSysLocal (fsLit "wrongKind") utop manyDataConTy (exprType illKinded)
     case importBinds [Core.NonRec badTop illKinded] of
-        Right (Imported _ [Binding _ _ (Left err)]) | "arrow metadata of the wrong kind:" `isPrefixOf` err -> pure ()
+        Right (Imported _ [Binding _ _ (Left err) _]) | "arrow metadata of the wrong kind:" `isPrefixOf` err -> pure ()
         _ -> fail "the importer accepted arrow metadata of the wrong kind"
     let input = mkSysLocal (fsLit "input") ux manyDataConTy matchabilityTy
         binder = mkSysLocal (fsLit "scrut") uco manyDataConTy matchabilityTy

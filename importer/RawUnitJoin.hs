@@ -64,7 +64,7 @@ probe flags = do
                 )
         translate expr =
             case importBinds [Core.NonRec (local "client" topU (exprType expr)) expr] of
-                Right (Imported sig [Binding _ ty out]) -> pure (sig, ty, out)
+                Right (Imported sig [Binding _ ty out _]) -> pure (sig, ty, out)
                 _ -> fail "expected one imported binding"
         checked expr = do
             (sig, ty, out) <- translate expr

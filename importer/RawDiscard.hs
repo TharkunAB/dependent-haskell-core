@@ -54,7 +54,7 @@ checkOpenings flags = do
         bodyWithTypeArg = Core.App (Core.Lam (tv arg "arg") (Core.Var outer)) (Core.Type (Rep.TyVarTy witness))
         translate label ty rhs =
             case importBinds [Core.NonRec (val top label ty) rhs] of
-                Right (Imported sig [Binding _ (Right ty) translated]) -> pure (sig, ty, translated)
+                Right (Imported sig [Binding _ (Right ty) translated _]) -> pure (sig, ty, translated)
                 Right _ -> fail (label ++ ": missing translated binding or type")
                 Left err -> fail (label ++ ": " ++ err)
         lint = lintExpr (initLintConfig flags [])

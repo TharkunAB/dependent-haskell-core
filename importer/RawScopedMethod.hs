@@ -53,7 +53,7 @@ numeric = do
                     let idx = R.ClassAppTy fromIntegerId insts (R.TermVarTy d) op res
                         ty = R.ForAllTy m tv (R.DepDictTy dict (R.DepDictTy other (R.DepFunTy vis operand (R.TyConApp proxy [kind, idx]))))
                      in case importBindsFor platform emptyExtEnv [Core.NonRec (setVarType nv ty) ne] of
-                            Right (Imported _ [Binding _ result _]) -> result
+                            Right (Imported _ [Binding _ result _ _]) -> result
                             _ -> Left "malformed numeric fixture"
             a <- either fail pure (with dict arg)
             b <- either fail pure (with other arg)
@@ -66,7 +66,7 @@ numeric = do
     (signed, original) <- maybe (fail "missing scopedNegative") pure (find ((== "scopedNegative") . getOccString . fst) numerals)
     changed <- maybe (fail "missing scoped signed operand") pure (changeSign original)
     let accepted e = case importBindsFor platform emptyExtEnv [Core.NonRec nv ne, Core.NonRec signed e] of
-            Right (Imported sg [Binding _ (Right t0) (Right e0), Binding _ (Right t1) (Right e1)]) -> case wfSig sg of
+            Right (Imported sg [Binding _ (Right t0) (Right e0) _, Binding _ (Right t1) (Right e1) _]) -> case wfSig sg of
                 Just ws ->
                     let cr = checkedRolesOf sg ws
                      in Just (isJust (check sg cr [] e0 t0) && isJust (check sg cr [ETerm t0] e1 t1))
@@ -90,7 +90,7 @@ main = do
                 index method args d op k = R.ClassAppTy method args (R.TermVarTy d) op k
                 full ix = R.ForAllTy m tv (R.DepDictTy dict (R.DepDictTy other (R.DepFunTy (Var.DepFunInvisibleSpec Var.SpecifiedSpec) x (R.TyConApp tc [ix]))))
                 translate ix = case importBindsFor platform emptyExtEnv [Core.NonRec (setVarType v (full ix)) rhs] of
-                    Right (Imported _ [Binding _ ty _]) -> ty
+                    Right (Imported _ [Binding _ ty _ _]) -> ty
                     _ -> Left "malformed fixture"
                 get ix = either fail pure (translate ix)
                 reject msg ix = case translate ix of
@@ -118,11 +118,11 @@ main = do
                 top = local topKey (exprType soundTerm)
                 translateProof proof = importBindsFor platform emptyExtEnv [Core.NonRec top (makeTerm proof)]
             case translateProof (congruence (R.Refl left) operandProof) of
-                Right (Imported sg [Binding _ (Right wanted) (Right e)]) | Just (Checked _ inferred _) <- checkClosed sg e, inferred == wanted -> pure ()
-                Right (Imported _ [Binding _ _ (Left err)]) -> fail ("valid ClassAppCong: " ++ err)
+                Right (Imported sg [Binding _ (Right wanted) (Right e) _]) | Just (Checked _ inferred _) <- checkClosed sg e, inferred == wanted -> pure ()
+                Right (Imported _ [Binding _ _ (Left err) _]) -> fail ("valid ClassAppCong: " ++ err)
                 _ -> fail "valid ClassAppCong did not typecheck"
             case translateProof (congruence (R.Refl left) (R.SubCo operandProof)) of
-                Right (Imported _ [Binding _ _ (Left err)]) | "invalid scoped class operand congruence" `isPrefixOf` err -> pure ()
+                Right (Imported _ [Binding _ _ (Left err) _]) | "invalid scoped class operand congruence" `isPrefixOf` err -> pure ()
                 _ -> fail "accepted role-weakened ClassAppCong"
             putStrLn "PASS scoped method dictionary identity, six malformed inputs and role-checked operand congruence"
         _ -> fail "native direct method lost its dictionary, operand or selector"

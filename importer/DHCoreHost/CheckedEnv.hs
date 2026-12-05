@@ -23,6 +23,7 @@ module DHCoreHost.CheckedEnv (
     evalInCheckedEnv,
     checkAndExtendEnv,
     extendAssumedInEnv,
+    extendAssumedRowInEnv,
     localAssumptions,
     formatAssumptions,
     toCheckedOhs,
@@ -217,6 +218,48 @@ extendAssumedInEnv env name ty reason = case ceScope env of
                         }
              in Right (env', assump' >>= listToMaybe)
 
+{- Note [Rejected transparent rows]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A transparent row takes two context entries: the retained value and the
+equation above it (see Note [Transparent source-table rows] in
+"DHCore.DepImport"). The translator fixes this layout before the kernel checks
+the row. So the de Bruijn indices of each later row count two entries.
+
+When the kernel rejects a transparent row, or when a mutation pass only
+assumes it, the environment must still add two entries. The first entry is
+the assumed value, as for an assumed row. The second entry is an assumed term
+of the same type in place of the equation ('extendEquationPlaceholder'). It is
+not an equation. Thus a later row that uses the equation as a coercion fails,
+because it depends on the rejected body. Both entries are recorded as local
+assumptions, and the module has one 'CheckedEntry' for the row.
+-}
+
+{- | Extend a 'CheckedEnv' with an assumed row. A transparent row takes two
+entries. See Note [Rejected transparent rows].
+-}
+extendAssumedRowInEnv :: CheckedEnv -> String -> OhsStatus -> Ty -> String -> Either String (CheckedEnv, Maybe (Set.Set Assumption))
+extendAssumedRowInEnv env name status ty reason = do
+    (env', roots) <- extendAssumedInEnv env name ty reason
+    case status of
+        OhsTransparent -> (\env'' -> (env'', roots)) <$> extendEquationPlaceholder env' name ty
+        _ -> Right (env', roots)
+
+{- | Add the assumed entry that stands in for the equation of a transparent row
+whose value is the most recent entry. See Note [Rejected transparent rows].
+-}
+extendEquationPlaceholder :: CheckedEnv -> String -> Ty -> Either String CheckedEnv
+extendEquationPlaceholder env name ty = case ceScope env of
+    EnvScope (Is n) sig g ws cr mwg -> case I.elaborateTy n n (shiftTy Zero ty) of
+        Nothing -> Left (name ++ ": declaration refers outside its Core context")
+        Just (I.ImageTy (Is t) Refl) ->
+            let mwg' = mwg >>= \wg -> extendAssumedIn sig cr g wg t >>= \rt -> Just (ExtendCtx (TermEntry rt) wg)
+             in Right
+                    env
+                        { ceScope = EnvScope (Is (Succ n)) sig (IC.Extend (IC.TermVar t) g) ws cr mwg'
+                        , ceAssumptions = fmap (Set.singleton (name, 1 + natToInt n) :) (ceAssumptions env)
+                        , ceCloseChain = Nothing
+                        }
+
 -- | Check a binding (opaque or transparent) against its expected type and extend 'CheckedEnv'.
 checkAndExtendEnv :: CheckedEnv -> String -> OhsStatus -> Ty -> Expr -> CheckOutcome
 checkAndExtendEnv env name status ty expr = case ceScope env of
@@ -235,7 +278,10 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                                 , ceCloseChain = Nothing
                                 , ceEntriesRev = entry : ceEntriesRev env
                                 }
-                     in CheckFailed env' msg
+                     in -- See Note [Rejected transparent rows].
+                        case status of
+                            OhsTransparent -> either CheckScopeError (`CheckFailed` msg) (extendEquationPlaceholder env' name ty)
+                            _ -> CheckFailed env' msg
              in case mwg of
                     Nothing -> failExtend (name ++ ": preceding declaration failed validation")
                     Just wg -> case I.elaborateE n n expr of

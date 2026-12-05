@@ -40,7 +40,7 @@ main = do
     let translated label change = do
             (v, rhs) <- maybe (fail ("missing source binding: " ++ label)) pure (find ((== label) . getOccString . fst) pairs)
             case importBindsFor platform emptyExtEnv [Core.NonRec v (change rhs)] of
-                Right (Imported s [Binding _ (Right t) e]) -> pure (s, t, e)
+                Right (Imported s [Binding _ (Right t) e _]) -> pure (s, t, e)
                 _ -> fail ("could not translate the type of " ++ label)
         accepted n name = do
             (s, t, e) <- translated name id
@@ -73,7 +73,7 @@ checkIndices platform = do
             let e = Core.App (lambda kind) (Core.Type lit)
                 v = mkSysLocal (fsLit "index") top manyDataConTy (exprType e)
              in case importBindsFor target emptyExtEnv [Core.NonRec v e] of
-                    Right (Imported sig [Binding _ (Right ty) rhs]) -> pure (sig, ty, rhs)
+                    Right (Imported sig [Binding _ (Right ty) rhs _]) -> pure (sig, ty, rhs)
                     _ -> fail "index: missing binding type"
         accepts target kind lit p value = do
             (sig, ty, rhs) <- translate target kind lit
@@ -86,7 +86,7 @@ checkIndices platform = do
                 term = Core.Lam argument (Core.Lit value)
                 v = mkSysLocal (fsLit "scalar") top manyDataConTy (exprType term)
             case importBindsFor platform emptyExtEnv [Core.NonRec v term] of
-                Right (Imported sig [Binding _ (Right ty) (Right e@(ELam _ (ELit n)))])
+                Right (Imported sig [Binding _ (Right ty) (Right e@(ELam _ (ELit n))) _])
                     | expected == n, Just (Checked _ actual _) <- checkClosed sig e, actual == ty -> pure ()
                 _ -> fail "floating literal did not preserve its bits"
         rejects target kind lit reason = do
