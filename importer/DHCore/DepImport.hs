@@ -248,6 +248,10 @@ data St = St
     , stLocalSourceTcs :: Map.Map Name Id
     , stSeen :: [Name]
     , stLiteralBounds :: LiteralBounds
+    , stPinnedDefs :: Set.Set Name
+    {- ^ The source-table functions that stay 'BDef' rows. See Note
+    [Transparent source-table rows].
+    -}
     }
 
 {- Note [Sharing closed source-table definitions]
@@ -459,7 +463,10 @@ the second kernel. 'BAnon' is a binder that the source cannot mention (a
 field of an expanded @DEFAULT@ alternative or the outer tuple of a mutually
 recursive group). 'BGroup' is the fixed-point tuple binder of a mutually
 recursive group; 'BDefGroup' is a member with a source table projected from
-an inlined group fixed point.
+an inlined group fixed point. 'BTransparent' is the equation slot of a
+transparent row: it holds the name, the type and the body of the value in the
+slot below it, in the scope of that value (Note [Transparent source-table
+rows]).
 -}
 
 -- | One leading argument peeled from a shared unfolding for Stage 2c pre-application.
@@ -482,7 +489,7 @@ data Bnd
     | BSharedUnfold Name Ty Expr
     | BSharedApplied Name Int [AppliedArg] Expr
     | BUpDef Id Int Expr
-    | BUpTransparent Name Int Ty Expr
+    | BTransparent Name Ty Expr
 
 -- | The de Bruijn index of a binder.
 indexOf :: Var -> [Bnd] -> Maybe Int
@@ -502,7 +509,7 @@ indexOf v = findIndex is
     is BSharedEq{} = False
     is BSharedUnfold{} = False
     is BSharedApplied{} = False
-    is BUpTransparent{} = False
+    is BTransparent{} = False
 
 {- | The binder of a variable, the first in scope. See Note [Functions with
 source tables].
@@ -2299,7 +2306,7 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = do
         Nothing -> do
             (fTy, rhsInEnv, cUnfold) <- case findSharedUnfold (idName f) 0 env of
                 Just (ieq, fTy, rhs0) -> pure (fTy, shiftEN (ieq + 1) rhs0, CoVar (nat ieq))
-                Nothing -> case findUpTransparent (idName f) 0 env of
+                Nothing -> case findTransparent (idName f) 0 env of
                     Just (ieq, fTy0, body0) ->
                         let shiftAmt = ieq + 2
                             fTy = shiftTyN shiftAmt fTy0
@@ -2343,9 +2350,9 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = do
     findSharedUnfold _ _ [] = Nothing
     findSharedUnfold nm i (BSharedUnfold k ty rhs : _) | k == nm = Just (i, ty, rhs)
     findSharedUnfold nm i (_ : rest) = findSharedUnfold nm (i + 1) rest
-    findUpTransparent _ _ [] = Nothing
-    findUpTransparent nm i (BUpTransparent k _ ty body : _) | k == nm = Just (i, ty, body)
-    findUpTransparent nm i (_ : rest) = findUpTransparent nm (i + 1) rest
+    findTransparent _ _ [] = Nothing
+    findTransparent nm i (BTransparent k ty body : _) | k == nm = Just (i, ty, body)
+    findTransparent nm i (_ : rest) = findTransparent nm (i + 1) rest
     matchAppliedArgs _ _ [] [] = pure (Just [])
     matchAppliedArgs curEnv fTy (arg : rest) (spec : specs)
         | Just fTy' <- coreView fTy = matchAppliedArgs curEnv fTy' (arg : rest) (spec : specs)
@@ -2871,7 +2878,7 @@ sourceFun env tc = do
         cand _ BSharedEq{} = []
         cand _ BSharedUnfold{} = []
         cand _ BSharedApplied{} = []
-        cand _ BUpTransparent{} = []
+        cand _ BTransparent{} = []
     case collect exactVar of
         v : _ -> pure (Just v)
         [] -> do
@@ -6268,13 +6275,12 @@ initUpstreamEnv ext up binds = do
                         BUpDef v depth body
                     | otherwise -> BVar v
                 Nothing -> BAnon
-        -- The defining module unfolds a transparent row through its body, so its
-        -- types contain the body. The value binder is therefore the same as for a
-        -- verified row, and the equation slot stays unused. See Note
-        -- [Transparent source-table rows].
+        -- See Note [Transparent source-table rows].
         pure $
             if ubTransparent ub
-                then (BAnon : value : env, depth + 2)
+                then case (mv, ubBody ub) of
+                    (Just v, Just body) -> (BTransparent (idName v) (ubType ub) body : BVar v : env, depth + 2)
+                    _ -> (BAnon : BAnon : env, depth + 2)
                 else (value : env, depth + 1)
 
 -- | Match a GHC type against a pre-linked kernel type to seed 'stIndex' with upstream indices.
@@ -6471,7 +6477,7 @@ importWithBounds bounds families ext binds = do
 -- | Split the source groups and initialize the same declaration tables for both consumers.
 prepareImport :: LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> (St, [Core.CoreBind])
 prepareImport bounds families ext binds =
-    (St Map.empty Map.empty 0 (externalGroups ext) Map.empty Map.empty Map.empty Set.empty Map.empty Set.empty Map.empty Nothing families ext localDefs localSourceTcs [] bounds, splitBinds)
+    (St Map.empty Map.empty 0 (externalGroups ext) Map.empty Map.empty Map.empty Set.empty Map.empty Set.empty Map.empty Nothing families ext localDefs localSourceTcs [] bounds (pinnedSourceDefs localDefs localSourceTcs splitBinds), splitBinds)
   where
     splitBinds = concatMap splitTop binds
     localDefs =
@@ -6492,6 +6498,38 @@ prepareImport bounds families ext binds =
             ]
     splitTop (Core.Rec pairs) = splitRecBinds pairs
     splitTop b = [b]
+
+{- | The names of the members of the mutually recursive groups of a module,
+and of each local source-table function in the reference component of such a
+member. The component links the references of these definitions (in types,
+bodies and coercions) in both directions. The functions in this set stay
+'BDef' rows. See Note [Transparent source-table rows].
+-}
+pinnedSourceDefs :: Map.Map Name (Id, Core.CoreExpr, Bool) -> Map.Map Name Id -> [Core.CoreBind] -> Set.Set Name
+pinnedSourceDefs localDefs localSourceTcs binds = reach Set.empty (Set.toList groupNames)
+  where
+    groupPairs = [(v, rhs) | Core.Rec pairs@(_ : _ : _) <- binds, (v, rhs) <- pairs]
+    groupNames = Set.fromList (map (idName . fst) groupPairs)
+    singlePairs = [(v, rhs) | (v, rhs, _) <- Map.elems localDefs, isJust (sourceTableId_maybe v)]
+    nodes = Set.union groupNames (Set.fromList (map (idName . fst) singlePairs))
+    nodeTcs =
+        Map.union
+            localSourceTcs
+            (Map.fromList [(tyConName tc, v) | (v, _) <- groupPairs, Just tc <- [sourceTableId_maybe v]])
+    refs v rhs =
+        [ idName f
+        | tc <- nonDetEltsUniqSet (tyConsOfType (idType v)) ++ exprTyCons rhs ++ exprCoTyCons True rhs
+        , Just f <- [Map.lookup (tyConName tc) nodeTcs]
+        ]
+            ++ [nm | nm <- exprAllVarNames rhs, nm `Set.member` nodes]
+    links =
+        Map.fromListWith
+            (++)
+            (concat [[(idName v, [r]), (r, [idName v])] | (v, rhs) <- singlePairs ++ groupPairs, r <- refs v rhs])
+    reach seen [] = seen
+    reach seen (nm : rest)
+        | nm `Set.member` seen = reach seen rest
+        | otherwise = reach (Set.insert nm seen) (Map.findWithDefault [] nm links ++ rest)
 
 {- Note [Certifying an exposed existential selector]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6664,8 +6702,8 @@ importGroup env (Core.NonRec v rhs)
                                     Right Nothing -> ordinary
                                     Left err -> Left err
                         pure (ty0, res)
-        let transparent = isTransparentRow v ty e
-        pure ([Binding (getOccString v) ty e transparent], push v rhs False ty transparent env)
+        transparent <- isTransparentRow v ty e
+        pure ([Binding (getOccString v) ty e transparent], push v rhs False ty e transparent env)
 importGroup env (Core.Rec [(v, rhs)])
     | Just cls <- isClassOpId_maybe v
     , isUnaryClassTyCon (classTyCon cls) = do
@@ -6690,8 +6728,8 @@ importGroup env (Core.Rec [(v, rhs)])
                     Left _ -> do
                         e0 <- tryM (EFix a <$> trBinderRhs (BVar v : env) v rhs)
                         pure (ty0, e0)
-        let transparent = isTransparentRow v ty e
-        pure ([Binding (getOccString v) ty e transparent], push v rhs True ty transparent env)
+        transparent <- isTransparentRow v ty e
+        pure ([Binding (getOccString v) ty e transparent], push v rhs True ty e transparent env)
 importGroup env (Core.Rec pairs) = do
     let vs = map fst pairs
     tys <- mapM (tryM . trTy env . idType) vs
@@ -6860,44 +6898,71 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
 {- Note [Transparent source-table rows]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A source-table function can occur in the types of later bindings, also in
-other modules. The kernel can give such a definition two context entries
+other modules. The kernel gives a transparent definition two context entries
 ('DefTransparent' in "DHCore.Dep.Env"): the retained value, and above it the
 equation between the value and its body.
 
-The importer marks a top-level source-table function as a transparent row
-('bindingTransparent') when its type and its body are in the subset and it is
-not a member of a mutually recursive group. "DHCoreHost.CheckedEnv" checks a
-transparent row with 'extendTransparentIn', and the exporter writes it as an
-'OhsTransparent' row. If the kernel rejects the row, "DHCoreHost.CheckedEnv"
-still adds two entries (Note [Rejected transparent rows] there), so that the
-indices of the later bindings stay correct.
+The importer makes a top-level source-table function a transparent row
+('bindingTransparent') when its type and its body are in the subset and the
+function is not pinned (see below). "DHCoreHost.CheckedEnv" checks the row
+with 'extendTransparentIn', and the exporter writes it as an 'OhsTransparent'
+row. If the kernel rejects the row, "DHCoreHost.CheckedEnv" still adds two
+entries (Note [Rejected transparent rows] there), so that the indices of the
+later bindings stay correct.
 
-The equation slot is reserved, but no binding uses it yet. In the defining
-module, 'push' puts a 'BAnon' above the 'BDef' of the value, and a later
-binding unfolds the function through its Core definition. Thus the types of
-the module contain copies of the body. 'pushUpstream' therefore gives a
-transparent upstream row the same value binder as a verified row ('BUpDef'
-or 'BVar') and a 'BAnon' for the equation, so that the types of the two
-modules agree. To use the equation slot instead of the copies, both modules
-must refer to the value slot in types ('BUpTransparent' and
-'unfoldSharedAxiom' downstream).
+Slots. 'push' binds the value as a 'BVar' and the equation as a
+'BTransparent'. A later binding refers to the value slot, in its terms and in
+its types. The translator does not translate the Core definition again.
+'pushUpstream' binds a transparent row of a @--dep@ module in the same way, so
+the types of the two modules agree.
 
-A member of a mutually recursive group ('BDefGroup') stays a verified row.
+Reductions. 'unfoldSharedAxiom' proves a source-table reduction with the
+equation ('findTransparent'). It replaces the value by the body. If the body
+is an 'EFix', it unrolls the body once, and each recursive call refers to the
+value slot again. A 'CoStep' holds both ends of a step, so the coercion of
+each reduction contains the body.
+
+Pinned functions. The translator must not use a function as a slot in one
+place and as a copy in another. Two parts of the translator need copies:
+  * A mutually recursive group becomes a declaration of the signature, so
+    the types of its members must be closed ('importGroup'). The translator
+    copies each source-table function that the group uses.
+  * A recursive function that uses a group gets a body inside a sharing
+    wrapper ('withSharedWrapper'). 'unfoldSharedAxiom' can only unroll an
+    'EFix' body.
+Thus 'pinnedSourceDefs' keeps a local source-table function as a 'BDef' (a
+verified row, copied at each use) when its reference component has a member
+of a mutually recursive group. The component links the references in both
+directions. The rule is static, because 'push' binds the dependencies of a
+function before the function. The plan makes the groups transparent and then
+removes the pins (PLAN.md, "Cross-module .ohs imports", step 6).
+
+A function that uses a recursive function of another module also gets a body
+inside a sharing wrapper. It stays transparent. If it is recursive, a binding
+that needs a reduction of it is outside the subset.
+
+The pins apply only to the functions of the module. If the member types of a
+group mention a transparent row of a @--dep@ module, the types are open, and
+the group is outside the subset.
 -}
 
 -- | Whether a translated binding is a transparent row. See Note [Transparent source-table rows].
-isTransparentRow :: Var -> Either String Ty -> Either String Expr -> Bool
-isTransparentRow v (Right _) (Right _) = isJust (sourceTableId_maybe v)
-isTransparentRow _ _ _ = False
+isTransparentRow :: Var -> Either String Ty -> Either String Expr -> M Bool
+isTransparentRow v (Right _) (Right _)
+    | isJust (sourceTableId_maybe v) = M (\st -> Right (not (idName v `Set.member` stPinnedDefs st), st))
+isTransparentRow _ _ _ = pure False
 
 -- A binder enters the scope of later bindings only when its type is in
 -- the subset, so that the kernel context has a type for each entry. A
--- transparent row also reserves its equation slot.
-push :: Var -> Core.CoreExpr -> Bool -> Either String Ty -> Bool -> [Bnd] -> [Bnd]
-push v rhs isRec (Right _) transparent env
-    | Just _ <- sourceTableId_maybe v = [BAnon | transparent] ++ BDef v rhs isRec : env
+-- transparent row binds its value and its equation. See Note [Transparent
+-- source-table rows].
+push :: Var -> Core.CoreExpr -> Bool -> Either String Ty -> Either String Expr -> Bool -> [Bnd] -> [Bnd]
+push v rhs isRec (Right ty) exprRes transparent env
+    | Just _ <- sourceTableId_maybe v = case exprRes of
+        Right e | transparent -> BTransparent (idName v) ty e : BVar v : env
+        _ -> BDef v rhs isRec : env
     | otherwise = BVar v : env
-push _ _ _ (Left _) _ env = env
+push _ _ _ (Left _) _ _ env = env
 
 pushNoDef :: Var -> Either String Ty -> [Bnd] -> [Bnd]
 pushNoDef v (Right _) env = BVar v : env
