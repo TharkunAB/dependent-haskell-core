@@ -6741,34 +6741,33 @@ importGroup env (Core.Rec pairs) = do
         Right tys' ->
             let members = zip vs tys'
                 groupName = intercalate "+" (map getOccString vs)
-             in if not (all (\t -> isJust (I.elaborateTy Zero Zero t)) tys')
-                    then do
-                        let msg = "mutually recursive group with open type"
-                            here = [Binding (getOccString v) (Right ty) (Left msg) False | (v, ty) <- members]
-                            env' = foldl (\acc v -> BVar v : acc) env vs
-                        pure (here, env')
-                    else do
-                        groupRes <- tryM (buildLocalGroup env vs tys' pairs)
-                        case groupRes of
-                            Left err -> do
-                                let here = [Binding (getOccString v) (Right ty) (Left ("member of the group " ++ groupName)) False | (v, ty) <- members]
-                                    env' = foldl (\acc v -> BVar v : acc) env vs
-                                pure (Binding groupName (Left err) (Left err) False : here, env')
-                            Right (d, typeDeps, sgParamTys, groupTy, groupE, closedTable) -> do
-                                tysFinal <- either (const tys') id <$> tryM (mapM (trTy env . idType) vs)
-                                let membersFinal = zip vs tysFinal
-                                projs <- forM (zip [0 ..] membersFinal) $ \(j, (v, ty)) -> do
-                                    projE <-
-                                        if null typeDeps
-                                            then pure (groupProj j tysFinal j)
-                                            else either (const (groupProj j tysFinal j)) id <$> tryM (buildSharedGroupProj env d typeDeps sgParamTys j)
-                                    pure (Binding (getOccString v) (Right ty) (Right projE) False)
-                                let env' =
-                                        foldl
-                                            (\acc (j, (v, _)) -> pushGroupMember v d membersFinal pairs j closedTable acc)
-                                            (BAnon : env)
-                                            (zip [0 ..] membersFinal)
-                                pure (Binding groupName (Right groupTy) (Right groupE) False : projs, env')
+                closed = all (\t -> isJust (I.elaborateTy Zero Zero t)) tys'
+             in do
+                    groupRes <- tryM (if closed then buildLocalGroup env vs tys' pairs else buildOpenGroup env vs tys' pairs)
+                    case groupRes of
+                        Left err -> do
+                            let here = [Binding (getOccString v) (Right ty) (Left ("member of the group " ++ groupName)) False | (v, ty) <- members]
+                                env' = foldl (\acc v -> BVar v : acc) env vs
+                            pure (Binding groupName (Left err) (Left err) False : here, env')
+                        Right (d, typeDeps, sgParamTys, groupTy, groupE, closedTable) -> do
+                            tysFinal <- either (const tys') id <$> tryM (mapM (trTy env . idType) vs)
+                            let membersFinal = zip vs tysFinal
+                            projs <- forM (zip [0 ..] membersFinal) $ \(j, (v, ty)) -> do
+                                -- The row of member j is j + 1 entries after the scope of
+                                -- the member types. Only open types change. See Note
+                                -- [Groups over slots].
+                                let atRow t = if closed then t else shiftTyN (j + 1) t
+                                projE <-
+                                    if null typeDeps
+                                        then pure (groupProj j (map atRow tysFinal) j)
+                                        else either (const (groupProj j tysFinal j)) id <$> tryM (buildSharedGroupProj env d typeDeps sgParamTys j)
+                                pure (Binding (getOccString v) (Right (atRow ty)) (Right projE) False)
+                            -- A member of an open group does not unfold. See Note [Groups over slots].
+                            let pushMember acc (j, (v, _))
+                                    | closed = pushGroupMember v d membersFinal pairs j closedTable acc
+                                    | otherwise = BVar v : acc
+                                env' = foldl pushMember (BAnon : env) (zip [0 ..] membersFinal)
+                            pure (Binding groupName (Right groupTy) (Right groupE) False : projs, env')
 
 {- | Translate a closed local mutually recursive group, sharing closed helper tables
 and registering closed source-table groups in 'stSharedDefs' for later bindings.
@@ -6894,6 +6893,80 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
                                         else pure (d, [], tys', groupTy, groupE, closedTable)
                                 Left _ -> pure (d, [], tys', groupTy, groupE, closedTable)
                         else pure (d, [], tys', groupTy, groupE, closedTable)
+
+{- Note [Groups over slots]
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+The members of a mutually recursive group are the fields of one constructor
+of a new declaration. A declaration of the signature is closed. If the
+member types mention a value slot, for example the slot of a transparent row
+of a @--dep@ module (Note [Transparent source-table rows]), then the member
+types are open.
+
+'buildOpenGroup' gives the declaration one parameter for each such slot.
+'openSlots' finds the slots in the translated member types: each free de
+Bruijn index must be a 'BVar'. Then it adds the slots that the types of these
+slots mention. The translated types are the source of the slots, because a
+type can mention a slot through the copy of a pinned function. The
+parameters are in the order of the scope, outermost first, so that each
+parameter kind mentions only the parameters before it. 'strengthenTy'
+removes the other entries of the scope from each parameter kind and each
+member type. The type of the group applies the declaration to the slots.
+
+The importer checks that the instantiated field types are the member types,
+so that the kernel sees the same types in the constructor and in the
+projections. A member of such a group is a 'BVar' in later scopes. It does
+not unfold, so a source-table member of an open group does not reduce in a
+type. Transparent groups (PLAN.md, "Cross-module .ohs imports", step 6) change
+this.
+-}
+
+{- | The value slots that translated types mention, and the slots that the types
+of these slots mention, outermost first. Each slot comes with its type in the
+scope of the environment. See Note [Groups over slots].
+-}
+openSlots :: [Bnd] -> [Ty] -> M [(Int, Ty)]
+openSlots env = go Map.empty
+  where
+    go acc [] = pure (Map.toDescList acc)
+    go acc (t : ts) = do
+        new <- forM [i | i <- freeIndices env t, not (Map.member i acc)] $ \i -> case env !! i of
+            BVar v -> (\st -> (i, shiftTyN (i + 1) st)) <$> trTy (drop (i + 1) env) (idType v)
+            _ -> failM "an open member type of a recursive group refers to an entry that is not a value"
+        go (Map.union acc (Map.fromList new)) (map snd new ++ ts)
+
+-- | The de Bruijn indices of the entries of the environment that a type mentions.
+freeIndices :: [Bnd] -> Ty -> [Int]
+freeIndices env t = [i | i <- [0 .. length env - 1], not (freshFlagTy (nat i) t)]
+
+{- | Remove from a type each entry of the environment that is not in the kept
+set. The kept entries become the innermost variables, in the same order. See
+Note [Groups over slots].
+-}
+strengthenTy :: [Bnd] -> Set.Set Int -> Ty -> M Ty
+strengthenTy env keep t = foldM drop1 t [c | c <- [length env - 1, length env - 2 .. 0], not (Set.member c keep)]
+  where
+    drop1 acc c
+        | freshFlagTy (nat c) acc = pure (substTy (nat c) (typeRepl unmatchableTy) acc)
+        | otherwise = failM "strengthenTy: the type mentions a removed entry"
+
+{- | Translate a local mutually recursive group whose member types mention value
+slots. The declaration of the group takes a parameter for each slot. See Note
+[Groups over slots].
+-}
+buildOpenGroup :: [Bnd] -> [Id] -> [Ty] -> [(Id, Core.CoreExpr)] -> M (Int, [SharedDef], [Ty], Ty, Expr, Maybe Expr)
+buildOpenGroup env vs tys' pairs = do
+    unless (all (isLiftedTypeKind . typeKind . idType) vs) $ failM "unlifted field in a recursive group tuple"
+    slots <- openSlots env tys'
+    let keep = Set.fromList (map fst slots)
+    kinds <- forM (zip [0 ..] slots) $ \(j, (_, t)) -> KTy <$> strengthenTy env (Set.fromList (map fst (take j slots))) t
+    paramTys <- mapM (strengthenTy env keep) tys'
+    let args = [reflect (EVar (nat i)) | (i, _) <- slots]
+    unless (map (substParams (revTys args)) paramTys == tys') $ failM "the member types of a local recursive group differ from its declaration"
+    d <- newDecl (MkDecl kinds [MkCon (map SField paramTys)])
+    let groupTy = tConApp (nat d) args
+    rhss <- zipWithM (sharedLocalMethod (BGroup d (zip vs tys') : env)) tys' pairs
+    let groupE = EFix groupTy (ECon (nat d) 0 (map (shiftTyN 1) args) (map (const TagTm) tys') [] [] rhss)
+    pure (d, [], tys', groupTy, groupE, Nothing)
 
 {- Note [Transparent source-table rows]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
