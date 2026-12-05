@@ -9,12 +9,24 @@ one.
 
 Work on the local branches, in their planned order:
 
-- **Slice 9b** (branch `team/slice9`). Census commit: `8ff7925`.
-  - Step 1 of 9b-1 is not committed. Every constructor telescope now
-    takes an environment of Pico arguments (`Arg = ArgTy Ty | ArgCo Co`).
-    The first full build found 5 call sites that still passed a type
-    list. They are fixed. The build, totality and the full gate are
-    queued, and then the self-host counts.
+- **Slice 9b** (branch `team/slice9`, head `d0204c1` on `8ff7925`, the
+  census commit).
+  - `d0204c1` is step 1 of 9b-1, not yet gated. Every constructor
+    telescope takes an environment of Pico arguments
+    (`Arg = ArgTy Ty | ArgCo Co`).
+  - Gate it like this:
+    - a build of all of `src/DHCore` and `test/DepStatic.hs`;
+    - totality, 0/0/0;
+    - `scripts/check.sh full`;
+    - self-host counts not lower than main's (2,058 checked, 0 failed).
+    If the build fails, the probable cause is a type list passed where
+    `List Arg` is now necessary. Use `tyArgs` or the `...Env` lemma.
+  - Accepted deviation: `substParamsInstD` has the premise that its
+    entry is a type entry (`argCo (argAt ts d) :~: unitCo`). Each use
+    satisfies it by `Refl`. The premises of the step 4 push use the
+    coercion judgment as it is today.
+  - The build script must exit with GHC's status. An earlier script
+    ended with `grep -c`, and a failed build showed as a success.
   - One lemma, `substParamsInstD`, needs the premise that its entry is a
     type entry. Every use satisfies it by `Refl`.
   - Then steps 2 to 5 of PLAN 9b-1:
