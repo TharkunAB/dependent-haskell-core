@@ -2,7 +2,8 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `29229fb` (`DHCore.{Check,Eval,Preservation}`
+`origin/main` includes `0aefce7` (**Form A declarations over slots —
+entire `.ohs` roadmap complete** + `DHCore.{Check,Eval,Preservation}`
 `-O0` `patError` cleanup + pure `Bool` `DHCore.Check.accepts` +
 disentangled `scripts/emit-iota.sh` & `scripts/render-iota-htree.sh` +
 `scripts/import-selfhost.sh` synced to `dependent-libraries@8c28c58` +
@@ -11,9 +12,9 @@ disentangled `scripts/emit-iota.sh` & `scripts/render-iota-htree.sh` +
 standalone `.ohs` v4 `--bundle` + `-I`/`-i` + Slice `9b-1` Step 3 +
 `.ohs` Slice 4 + Combinators Milestone 5a + Slice 11h + Named `.ohs`
 v4; totality 5,917/5,917 across 131 modules with 0/0/0 on promoted
-compiler `240bbe92a7`; full gate `#13642` 1,865 PASS / 0 FAIL,
+compiler `240bbe92a7`; combined gate `#13654` 1,866 PASS / 0 FAIL,
 819/819 at `-O0`/`-O2`, 0 `TyVarTrap`, self-host 90 runs / 65 distinct
-modules / 2,185 checked / 0 failed / 1,785 mutated rejected).
+modules / 2,185 checked / 0 failed / 1,783 mutated rejected).
 
 Work on the local branches, in their planned order:
 
@@ -93,7 +94,22 @@ Work on the local branches, in their planned order:
     `replaceGroupMembersCo` unfold named `BTransparent` `-O2` CSE alias
     chains and fail closed on opaque targets or cycles (`RawWithheld` +
     `DepWithheld*` at `-O0`/`-O2`).
-  - In progress: Form A (declarations over slots, removing declaration pins).
+  - **Form A (declarations over slots — `.ohs` roadmap complete!)** is
+    on `main` (`8dbb4c7..0aefce7`, zero `src/` diff, zero `.ohs` v4
+    wire bump): `computeDeclSlots` abstracts top-level value slots
+    (including lazy-EPS `BUpSlot` rows) as canonical leading `KTy`
+    parameters with uniform use-site threading (`SelTyCon` `+ p`,
+    `inferSigRoles` for `RCoCon`/`trNewAx`), `orderBindsForSlots`
+    topologically orders binding groups, independent-slot type families
+    check without pins (dependent kinds fail closed until Slice `9c`),
+    and general `declRoots` pins are removed (unpinning all 10
+    source-table functions in `DHCore.Dep.Typing`, keeping only
+    `declCoRoots` fast-path pins — `0` in self-host — until `ECoer`
+    parameters in `MkDecl`); `DepFormA*` + `SlotVal`/`SlotEq`/reorder
+    ABI stability pass at `-O0`/`-O2` (`Note [Form A declarations over
+    slots]`, `Note [Form A family slot ordering]`).
+  - Next on `team/ohs`: Slice `11g` importer census burn-down (zero
+    `src/` overlap).
 - **Slice 10a — Standalone logical soundness & AVW17 NbE** (branch
   `team/logical`, zero `system-de` dependency, landing on `main` with
   clear Notes separating 10a from `system-de`-bound 10b):
