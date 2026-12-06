@@ -1561,6 +1561,60 @@ grep -q '0 assumed, 0 skipped$' <<<"$clean_info" || {
 }
 echo "PASS -I/-i auto-discovery, hierarchical paths, standalone closed bundling, tree-shaking, and assumption soundness"
 
+echo "=== DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh ==="
+rm -rf "$build_dir/iota-emit"
+mkdir -p "$build_dir/iota-emit/hi"
+iota_dep_base=${DEPENDENT_BASE:-$ROOT/../dependent-libraries/dependent-base/src}
+iota_dep_math=${DEPENDENT_MATH:-$ROOT/../dependent-libraries/dependent-math/src}
+iota_dep_trans=${DEPENDENT_TRANSFORMERS:-$ROOT/../dependent-libraries/dependent-transformers/src}
+"$build_dir/dhcore-export" \
+  -I "$iota_dep_base" -I "$iota_dep_math" -I "$iota_dep_trans" -I "$ROOT/src" \
+  "$ohs_libdir" "$build_dir/iota-emit/hi" 0 \
+  "$ROOT/src/DHCore/Check.hs" "$build_dir/iota-emit/DHCore.Check.ohs" >/dev/null
+DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+  --hs "$ROOT/importer/examples/SysFIotaCert.hs" \
+  --dep "$build_dir/iota-emit/DHCore.Check.ohs" \
+  --hi-dir "$build_dir/iota-emit/hi" \
+  --keep-bundle "$build_dir/iota-emit/certSelfApp.bundle.ohs" \
+  --entry certSelfApp --mode halt --format bits --eval --expect true \
+  > "$build_dir/iota-emit/certSelfApp.iota" 2> "$build_dir/iota-emit/certSelfApp.bits.err"
+grep -q 'assumed=0' "$build_dir/iota-emit/certSelfApp.bits.err" || {
+  cat "$build_dir/iota-emit/certSelfApp.bits.err"
+  echo "FAIL emit-iota.sh certSelfApp must have assumed=0"
+  exit 1
+}
+DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+  --ohs "$build_dir/iota-emit/certSelfApp.bundle.ohs" \
+  --entry certSelfApp --mode halt --format bin \
+  -o "$build_dir/iota-emit/certSelfApp.iotabin" 2> "$build_dir/iota-emit/certSelfApp.bin.err"
+perl -e '
+  use strict; use warnings; binmode STDIN; local $/;
+  my $raw = <STDIN>;
+  my ($magic, $hi, $lo) = unpack("a4NN", substr($raw, 0, 12));
+  die "bad magic" unless $magic eq "IOTA";
+  my $len = $hi * 4294967296 + $lo;
+  print substr(unpack("B*", substr($raw, 12)), 0, $len), "\n";
+' < "$build_dir/iota-emit/certSelfApp.iotabin" > "$build_dir/iota-emit/certSelfApp.unpacked.iota"
+cmp "$build_dir/iota-emit/certSelfApp.iota" "$build_dir/iota-emit/certSelfApp.unpacked.iota" || {
+  echo "FAIL emit-iota.sh --format bin round-trip mismatch"
+  exit 1
+}
+DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+  --hs "$ROOT/importer/examples/SysFIotaCert.hs" \
+  --dep "$build_dir/iota-emit/DHCore.Check.ohs" \
+  --hi-dir "$build_dir/iota-emit/hi" \
+  --entry certBadApp --mode total --format bin --eval --expect false \
+  -o "$build_dir/iota-emit/certBadApp.iotabin" 2> "$build_dir/iota-emit/certBadApp.err"
+grep -q 'assumed=0' "$build_dir/iota-emit/certBadApp.err" || {
+  cat "$build_dir/iota-emit/certBadApp.err"
+  echo "FAIL emit-iota.sh certBadApp must have assumed=0"
+  exit 1
+}
+expect_ohs_reject "$build_dir/iota-emit/assumed-reject.log" 'assumed binding' \
+  env DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+  --ohs "$build_dir/iota-emit/DHCore.Check.ohs" --entry derivSize -o "$build_dir/iota-emit/should-not-exist.iota"
+echo "PASS DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh (bits, bin, fail-closed)"
+
 
 echo "=== negative controls ==="
 fail=0
