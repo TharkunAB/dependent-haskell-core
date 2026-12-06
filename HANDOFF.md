@@ -2,22 +2,24 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `cf0f892` (**Desc Stage 2 `a53ac35..a4f6aa7`
-(`-6,519` net LOC, retiring `GenDep/{Lemmas,Fresh,Params}.hs`) + Slice
-`9b-1` `SField`/`SRField` merge `cf0f892` (`-242` net LOC, unified
-binding `SField` across kernel, `Desc`, `Comb`, `Surface`, `DepImport`,
-and `OHS.hs`) + `dependent-libraries@7c910ac` Phase 5 self-host sync** +
-Part (b) Combinators Milestones 5b + 5c & live external MicroHs `eval.c`
-validation + Slice `11g` importer census burn-down + Appendix C `11d`
-Batches 1–3 & thesis gaps `C.83`/`C.30` + Slice `9b-1` Steps 1–5 + Desc
-Stage 1 + Part (c) Verified Surface Dependent Haskell frontend + Form A
-declarations over slots — entire `.ohs` roadmap complete; totality
-`#13882` **`7,651/7,651` across `155` modules with `0/0/0`**
-(`4,679/4,679` source-named); full gates `#13881`/`#13883` on promoted
-Landing 4 compiler `99e6843ebf` (`hiVersion 86`) with live
-`MICROHS_EVAL_C`: **`865/865`** at `-O0`/`-O2`, `PASS CompileTime.hs`,
-`0 TyVarTrap`, `PASS external MicroHs eval.c validation`, `0` failed
-self-host bindings across all 90 runs / 65 distinct modules).
+`origin/main` includes `e2dec18` (**Slice `9b-1` COMPLETE (`a5c4245`
+`HEq#`/`HRefl` importer worker view) + Cleanup 1 (`fbc4451`, `-317` LOC,
+`47/48` repros) + Desc Stage 3 (`d718804`, `-2,474` net LOC — ZERO code
+generators remain in the repository; `-9,561` net LOC deleted across
+Stages 1–3 + Cleanup 1!) + `ohsVersion = 5` wire cleanup (`e2dec18`,
+deleting `NCoFieldReserved`, `FSFieldReserved`, `FTagRetReserved`)** +
+Desc Stage 2 + Slice `9b-1` `SField`/`SRField` merge +
+`dependent-libraries@7c910ac` Phase 5 self-host sync + Part (b)
+Combinators Milestones 5b + 5c & live external MicroHs `eval.c`
+validation + Slice `11g` + Appendix C `11d` Batches 1–3 & thesis gaps
+`C.83`/`C.30` + Part (c) Verified Surface Dependent Haskell frontend +
+Form A declarations over slots; totality `#13902` **`7,905/7,905` across
+`156` modules with `0/0/0`** (`4,903/4,903` source-named); full gates
+`#13903`/`#13904`/`#13905` with live `MICROHS_EVAL_C`: **`1,964 PASS / 0
+FAIL`**, **`865/865`** at `-O0`/`-O2`, `PASS CompileTime.hs`, `0
+TyVarTrap`, `PASS external MicroHs eval.c validation`, `2,140/0`
+self-host across all 90 runs / 65 distinct modules). Promoted compiler:
+Landing 4b `05ffb3e10e` (`hiVersion 86`).
 
 Work on the local branches, in their planned order:
 
@@ -68,11 +70,16 @@ Work on the local branches, in their planned order:
     through `KFields`/`altTy` (extending `TPro`/`KPro`/`ECaseR` to
     dependent all-field constructors), and added 6 `sigDepPair` tests
     (`865/865` at `-O0`/`-O2`).
-  - In progress: `HEq#` worker / `HRefl` importer view (zero kernel
-    changes, clearing `Data.Vec.Dependent.Properties` heterogeneous
-    equation skips), followed by Slice `9b` item 2 (`KCoFun`, `TCApp`,
-    `CoCApp`, `CoCoArr` + `AlmostDevoid`, design approved), items 3 to 4,
-    and Slices 11c and 11d regularity follow-ups.
+  - **Step 7 (`a5c4245`, Slice `9b-1` COMPLETE):** added the `HEq#`
+    worker / `HRefl` importer view in `DepImport.hs` (zero kernel edits,
+    `importer/examples/DepHEq.hs` `17/0` at `-O0`, `16/0` at `-O1`/`-O2`,
+    `10` mutations rejected; clears `"heterogeneous equation in a
+    constructor: HRefl"` in `Data.Vec.Dependent.Properties`).
+  - In progress: Slice `9b` item 2 (`KCoFun`, Option B `TCApp Ty Co`
+    replacing `TCo`, homogeneous `CoCApp`, `CoCoArr` / `Co_PiCo` with
+    `AlmostDevoid` and `AllAlmostDevoid`, `cappKindWf` regularity,
+    `ohsVersion 5 -> 6`), followed by items 3 to 4 and Slices 11c and
+    11d regularity follow-ups.
 - **Appendix C (`11d`) independent proofs** (branch `team/meta`).
   - Batch 1 is on `main` (`205a28e..0acf2cc`, 349/349 new values total,
     `0/0/0`, `1,881 PASS / 0 FAIL` on `240bbe92a7`): machine-checked
@@ -174,18 +181,17 @@ Work on the local branches, in their planned order:
   - Next: `10a-2` (standalone AVW17 sized types matching `sized-types.rst` + sized NbE).
 - **Slice 11 importer, Desc transport, and audit work** (branch `team/align`).
   - 11a, 11b, **all of 11h**, **Slice `11d` Step 1**, standalone `.ohs`
-    v4 `--bundle` + `-I`/`-i`, pure `Bool` `DHCore.Check.accepts`,
-    disentangled `scripts/emit-iota.sh`, Desc Stage 1 (`dd6684e`), and
-    **Desc Stage 2 (`a53ac35..a4f6aa7`, `-6,519` net LOC, adding
-    `DHCore.Dep.Desc` + `Syntax.Desc` + `Syntax.DescLaws` and retiring
-    `scripts/GenDep/{Lemmas,Fresh,Params}.hs`, totality `#13880`
-    `7,660/7,660`, full gate `#13881` `0 FAIL`)** are on `main`.
-  - Ready to rebase & gate: Cleanup 1 (`3988f16`, deleting unreachable
-    `ScopedSelector/{Cursor,Image}.hs`, `-317` net LOC, refreshing
-    `repros/README.md` to `47/48` on `99e6843ebf`) and **Desc Stage 3
-    (`b87b9fc`, `-2,474` net LOC, retiring `scripts/gen-dep.hs` and
-    `scripts/GenDep/{Indexed,Syntax}.hs` completely — zero code
-    generators left in the repository)**, followed by Cleanups 2 & 3.
+    `--bundle` + `-I`/`-i`, pure `Bool` `DHCore.Check.accepts`,
+    disentangled `scripts/emit-iota.sh`, Desc Stages 1–3 (`dd6684e`,
+    `a53ac35..a4f6aa7`, **`fbc4451..d718804`: `-9,561` net LOC deleted
+    across Stages 1–3 + Cleanup 1; `scripts/gen-dep.hs` and
+    `scripts/GenDep/*` completely retired — zero code generators remain
+    in the repository; `repros/README.md` `47/48` fixed; totality
+    `#13902` `7,905/7,905` across `156` modules `0/0/0`; full gate
+    `#13903` `1,964 PASS / 0 FAIL`**) are ALL on `main`.
+  - In progress on `team/cleanup2`: Cleanups 2 & 3 (`unitBody`/`uBullet`
+    dedup, `Is*` witness consolidation, empirical `-O2` `NOINLINE`
+    audit, and remaining `-O0` diagonal `patError` sites).
 - **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4,
   **Milestone 5a** (`b78d12e..866837e`), and **Milestones 5b + 5c**
   (`c04e62b..fe1c2d0`, totality `#13840` `7,520/7,520` across `152`
@@ -222,18 +228,20 @@ Work on the local branches, in their planned order:
     GHC-free (`ldd`-verified) `.ohs` v4 emitter (`DepSurfaceEmit.hs`)
     checked end-to-end across 7 demos through `.ohs` v4 -> `dhcore-check`
     -> `dhcore-comb` (`.comb v8.4`) -> Barker Iota (`scripts/check.sh`).
-  - Next (in progress on `team/surface`): Option 2 explicit-delimiter
-    Haskell-like `.dhs` frontend (100%-total in-kernel LL(1) lexer/parser
-    over `List Binary` bytes with zero host parser in the TCB, direct
-    named `SurfaceStep` operational semantics + `Resolve` simulation
-    theorem `SurfaceStep <-> RStepsTo`, end-to-end
+  - Committed and queued in Pueue (`#13924`/`#13925` on `team/surface`):
+    Option 2 explicit-delimiter Haskell-like `.dhs` frontend (100%-total
+    in-kernel LL(1) lexer/parser over `List Binary` bytes with zero host
+    parser in the TCB, direct named `SurfaceStep` operational semantics +
+    `Resolve` simulation theorem `surfaceStepToRSteps`, end-to-end
     `DHCore.Dep.Surface.Comb` Iff theorems, `dhcore-surface foo.dhs -o
     foo.ohs` keeping `.ohs` as the primary artifact, and `--emit-hs`
     differential validation against real `dependent-ghc`).
-- **`.ohs` format version cleanup** (branch `team/ohs`): renaming
-  `ohsFormatVersion` -> `ohsVersion`, bumping `4 -> 5`, and deleting the
-  three reserved tags (`NCoFieldReserved`, `FSFieldReserved`,
-  `FTagRetReserved`) cleanly.
+- **`.ohs` format version cleanup (`e2dec18`, on `main`):** renamed
+  `ohsFormatVersion` -> `ohsVersion` (documented like GHC's `hiVersion`
+  in `Note [OHS format version]`), bumped `4 -> 5`, deleted
+  `NCoFieldReserved`/`FSFieldReserved`/`FTagRetReserved`, compacted wire
+  tags, and verified format `1`/`3`/`4` rejection in `TestOhsLink`
+  (`#13905` `1,964 PASS / 0 FAIL`). `team/ohs` parked cleanly.
 - **Slice 11j** is done. PLAN Slice 11 records the results.
 - **The `Desc` spike** (untracked `spike/`) is on hold. It waits for two
   compiler fixes to be promoted:
