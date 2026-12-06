@@ -2,16 +2,18 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `0acf2cc` (Appendix C `11d` independent proofs
-+ machine-checked `C.83` counterexample + `11g` export withholding +
-`-O2` CSE alias unfolding + `UninterpTableIfaceApplyPanic` repro +
-standalone `.ohs` v4 `--bundle` + `--entry` tree-shaking + `-I`/`-i`
-search-path auto-discovery + Slice `9b-1` Step 3 `γ@ω` + `.ohs` Slice 4
-+ Slice `11d` Step 1 + Combinators Milestone 5a + Slice 11h + Named
-`.ohs` v4 + Slice `9b-1` Step 2; totality 5,903/5,903 across 131
-modules with 0/0/0 on promoted compiler `240bbe92a7`; full gate
-`#13575` 1,881 PASS / 0 FAIL, 819/819 at `-O0`/`-O2`, 0 `TyVarTrap`,
-self-host 2,049 checked / 0 failed / 1,715 mutated rejected).
+`origin/main` includes `29229fb` (`DHCore.{Check,Eval,Preservation}`
+`-O0` `patError` cleanup + pure `Bool` `DHCore.Check.accepts` +
+disentangled `scripts/emit-iota.sh` & `scripts/render-iota-htree.sh` +
+`scripts/import-selfhost.sh` synced to `dependent-libraries@8c28c58` +
+`repros/README.md` for `240bbe92a7` + Appendix C `11d` Batch 1 +
+`C.83` counterexample + `11g` export withholding + `-O2` CSE alias +
+standalone `.ohs` v4 `--bundle` + `-I`/`-i` + Slice `9b-1` Step 3 +
+`.ohs` Slice 4 + Combinators Milestone 5a + Slice 11h + Named `.ohs`
+v4; totality 5,917/5,917 across 131 modules with 0/0/0 on promoted
+compiler `240bbe92a7`; full gate `#13642` 1,865 PASS / 0 FAIL,
+819/819 at `-O0`/`-O2`, 0 `TyVarTrap`, self-host 90 runs / 65 distinct
+modules / 2,185 checked / 0 failed / 1,785 mutated rejected).
 
 Work on the local branches, in their planned order:
 
@@ -99,10 +101,16 @@ Work on the local branches, in their planned order:
   - Next: `10a-2` (standalone AVW17 sized types matching `sized-types.rst` + sized NbE).
 - **Slice 11 importer & audit work** (branch `team/align`).
   - 11a, 11b, **all of 11h** (`ad88ea5`, `5e1d6a7..986a1b4`), **Slice
-    `11d` Step 1** (`6ddec83`, `89a7c34`), and standalone `.ohs` v4
-    `--bundle` + `-I`/`-i` (`821d27e..390e96e`) are on `main`.
-  - Standing by for the incoming `[ghc]` Desc compiler promotion
-    (Stage 1+2 build `#13494`).
+    `11d` Step 1** (`6ddec83`, `89a7c34`), standalone `.ohs` v4
+    `--bundle` + `-I`/`-i` (`821d27e..390e96e`), `240bbe92a7` repro
+    update (`a3cd1ca`), pure `Bool` `DHCore.Check.accepts` + first-kernel
+    `-O0` `patError` cleanup + disentangled `scripts/emit-iota.sh` &
+    `scripts/render-iota-htree.sh` + `import-selfhost.sh` sync to
+    `dependent-libraries@8c28c58` (`d7e7825..29229fb`) are on `main`.
+  - Standing by for Landing 2 (`foreach` case refinement + L13 Slice 3a +
+    `UninterpTableIfaceApplyPanic`) to execute Desc Stage 1 (`Untyped` +
+    `RuntimeLemmas`) on `main` and stage Stage 2 (`Syntax` + generated
+    modules) on a branch.
 - **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4
   and **Milestone 5a** are on `main` (`b78d12e..866837e`):
   - Full two-way call-by-need adequacy (`DHCore.Dep.EraseThm.CallByNeed.*`,
