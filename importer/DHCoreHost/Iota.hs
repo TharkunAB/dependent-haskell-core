@@ -34,6 +34,10 @@ module DHCoreHost.Iota (
     iotaI,
     iotaK,
     iotaS,
+    iotaOmega,
+    wrapIotaHalt,
+    wrapIotaTotal,
+    fromKernelIotaTerm,
     skiToIota,
     combToIota,
     combModuleToIota,
@@ -51,6 +55,7 @@ module DHCoreHost.Iota (
 
 import Control.Monad (foldM)
 import Control.Monad.ST (ST, runST)
+import qualified DHCore.Dep.Comb.IotaSyntax as KIota
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (evalRTerm)
 import qualified DHCore.Dep.Prim as Prim
@@ -278,6 +283,32 @@ iotaK = IApp Iota (IApp Iota (IApp Iota Iota))
 -- | Canonical Barker Iota encoding of @S = ι (ι (ι (ι ι)))@ (@010101011@).
 iotaS :: Iota
 iotaS = IApp Iota (IApp Iota (IApp Iota (IApp Iota Iota)))
+
+-- | Canonical diverging Barker Iota term @Ω = (S I I)(S I I)@ (18 @ι@ leaves), matching 'KIota.iotaOmega'.
+iotaOmega :: Iota
+iotaOmega =
+    let sii = IApp (IApp iotaS iotaI) iotaI
+     in IApp sii sii
+
+-- | Single-@ι@ halt wrapper @(b Ω) ι@: reduces to @ι@ for Scott @True@ and diverges for Scott @False@.
+wrapIotaHalt :: Iota -> Iota
+wrapIotaHalt b = IApp (IApp b iotaOmega) Iota
+
+-- | Total two-normal-form wrapper @(b K) ι@: reduces to @ι@ for Scott @True@ and to @K@ for Scott @False@.
+wrapIotaTotal :: Iota -> Iota
+wrapIotaTotal b = IApp (IApp b iotaK) Iota
+
+{- | Convert a closed pure kernel 'KIota.IotaTerm' (from 'DHCore.Dep.Comb.compileIota'
+or its wrappers) 1-to-1 into a host 'Iota' tree, rejecting transient @S@/@K@/@I@ or probes.
+-}
+fromKernelIotaTerm :: KIota.IotaTerm -> Either String Iota
+fromKernelIotaTerm = \case
+    KIota.IIota -> Right Iota
+    KIota.IApp l r -> IApp <$> fromKernelIotaTerm l <*> fromKernelIotaTerm r
+    KIota.IS -> Left "unexpected transient S leaf in verified IotaTerm"
+    KIota.IK -> Left "unexpected transient K leaf in verified IotaTerm"
+    KIota.II -> Left "unexpected transient I leaf in verified IotaTerm"
+    KIota.IProbe k -> Left ("unexpected probe #" ++ show (natToInt k) ++ " in verified IotaTerm")
 
 -- | Lower pure @S@/@K@/@I@ to a Barker 'Iota' tree.
 skiToIota :: SkiExpr -> Iota

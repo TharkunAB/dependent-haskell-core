@@ -29,11 +29,15 @@ module DHCoreHost.Combinators (
     rtermToLambdaWithEnv,
     compileOpt,
     compileRTerm,
+    fromKernelCombOp,
+    fromKernelCombTerm,
     compileCheckedEntry,
     reachableCombDefs,
     flattenCombModule,
     emitCombV84,
     emitCombV84Print,
+    emitCombV84Expr,
+    emitCombV84PrintExpr,
     emitCombinateJson,
     evalComb,
     evalCombExpr,
@@ -45,6 +49,7 @@ module DHCoreHost.Combinators (
 
 import Control.Monad (foldM)
 import Control.Monad.ST (ST, runST)
+import qualified DHCore.Dep.Comb.Syntax as KComb
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import qualified DHCore.Dep.Prim as Prim
@@ -513,6 +518,40 @@ lamToComb = \case
 compileRTerm :: Sig -> RTerm -> Either String CombExpr
 compileRTerm sig rt = rtermToLambda sig rt >>= compileOpt
 
+-- | Convert a kernel 'KComb.CombOp' to the host 'CombOp' without recompilation.
+fromKernelCombOp :: KComb.CombOp -> CombOp
+fromKernelCombOp = \case
+    KComb.CS -> CS
+    KComb.CK -> CK
+    KComb.CI -> CI
+    KComb.CB -> CB
+    KComb.CC -> CC
+    KComb.CS' -> CS'
+    KComb.CB' -> CB'
+    KComb.CC' -> CC'
+    KComb.CC'B -> CC'B
+    KComb.CA -> CA
+    KComb.CU -> CU
+    KComb.CZ -> CZ
+    KComb.CP -> CP
+    KComb.CR -> CR
+    KComb.CO -> CO
+    KComb.CK2 -> CK2
+    KComb.CK3 -> CK3
+    KComb.CK4 -> CK4
+    KComb.CJ -> CJ
+    KComb.CY -> CY
+
+{- | Convert a closed kernel 'KComb.CombTerm' (from 'DHCore.Dep.Comb.compileMhs')
+1-to-1 into a host 'CombExpr', rejecting residual free variables or test probes.
+-}
+fromKernelCombTerm :: KComb.CombTerm -> Either String CombExpr
+fromKernelCombTerm = \case
+    KComb.CComb op -> Right (CComb (fromKernelCombOp op))
+    KComb.CApp f a -> CApp <$> fromKernelCombTerm f <*> fromKernelCombTerm a
+    KComb.CVar k -> Left ("residual free de Bruijn variable #" ++ show (natToInt k) ++ " in verified CombTerm")
+    KComb.CProbe k -> Left ("unexpected probe #" ++ show (natToInt k) ++ " in verified CombTerm")
+
 -- ---------------------------------------------------------------------------
 -- Compiling a verified entry from CheckedEnv
 -- ---------------------------------------------------------------------------
@@ -707,6 +746,14 @@ emitCombV84Print :: CombModule -> Either String String
 emitCombV84Print =
     emitCombV84WithWrapper
         (\rootRef -> CApp (CApp (CPrim "IO.print") (CApp (CPrim "fp2p") (CPrim "IO.stdout"))) rootRef)
+
+-- | Emit a single closed 'CombExpr' in MicroHs @.comb@ (@v8.4@) format.
+emitCombV84Expr :: String -> CombExpr -> Either String String
+emitCombV84Expr name expr = emitCombV84 (CombModule name [(name, expr)])
+
+-- | Emit a single closed 'CombExpr' wrapped in @IO.print (fp2p IO.stdout) <root>@ for @mhseval@.
+emitCombV84PrintExpr :: String -> CombExpr -> Either String String
+emitCombV84PrintExpr name expr = emitCombV84Print (CombModule name [(name, expr)])
 
 emitCombV84WithWrapper :: (CombExpr -> CombExpr) -> CombModule -> Either String String
 emitCombV84WithWrapper wrapRoot cm = do

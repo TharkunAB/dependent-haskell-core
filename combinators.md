@@ -361,11 +361,28 @@ matching MicroHs's `EncodeData.hs` verbatim.
      derivations for `I`, `K`, and `S`, simulates both `CombHeadStepsTo` and
      `CombStepsTo`, and proves Takahashi confluence (`iotaConfluentR`) and
      unique probe normal forms (`iotaNFUnique`).
-   * **End-to-end composition (`DHCore.Dep.Comb`):** Wires `EraseThm`,
-     `CallByNeed.Adequacy`, and Stages 1–3 into `typedToMhsCon`,
-     `needToMhsCon`, `mhsConIff`, `mhsBoolIff`, `typedToIotaCon`,
-     `typedToIotaViaSKCon`, `needToIotaCon`, `iotaConIff`, `iotaBoolIff`, and
-     recursive Scott Peano `Nat` readback (`iotaNatReadback`, `iotaNatUnique`).
+   * **End-to-end composition, single-`ι` wrappers, and `.ohs` bridge (`DHCore.Dep.Comb`, `DHCore.Dep.Comb.Iota`):**
+     Wires `EraseThm`, `CallByNeed.Adequacy`, and Stages 1–3 into
+     `typedToMhsCon`, `needToMhsCon`, `mhsConIff`, `mhsBoolIff`,
+     `typedToIotaCon`, `typedToIotaViaSKCon`, `needToIotaCon`, `iotaConIff`,
+     `iotaBoolIff`, and recursive Scott Peano `Nat` readback
+     (`iotaNatReadback`, `iotaNatUnique`). Also proves:
+     * **Single-`ι` halt wrapper (`wrapIotaHalt b = (b Ω) ι`):** where
+       `Ω = (S I I)(S I I)` (18 `ι` leaves). Proves `iotaOmegaDiverges`
+       constructively via full-beta confluence (`iotaToLam`, `betaConfluentR`,
+       and `IotaNF` classification), `iotaHaltTrueHead` (`True` reduces
+       deterministically to the single leaf `ι`), `iotaHaltIff`
+       (`(b Ω) ι ->* ι` iff `b` is Scott `True`), and `iotaHaltFalseDiverges`
+       (`False` never reaches any normal form).
+     * **Total two-normal-form wrapper (`wrapIotaTotal b = (b K) ι`):**
+       proves `iotaTotalIff` (`ι` iff `True`, `K` iff `False`).
+     * **Verified `CheckedDefs Complete` (`.ohs`) bridge:** combines
+       `DHCore.Dep.Env.closeCheckedDefs`, the total `decidePureRTerm`
+       procedure, and `compileCheckedMhs` / `compileCheckedIota` /
+       `compileCheckedIotaHalt` / `compileCheckedIotaTotal` with
+       `verifiedMhsCon`, `verifiedMhsBoolIff`, `verifiedIotaCon`,
+       `verifiedIotaHaltIff`, `verifiedIotaHaltFalseDiverges`, and
+       `verifiedIotaTotalIff`.
 
 ### 5.4 CLI Driver (`dhcore-comb`)
 
@@ -373,14 +390,22 @@ matching MicroHs's `EncodeData.hs` verbatim.
 `.ohs` files:
 
 ```sh
-# Compile a verified .ohs binding to MicroHs .comb, Combinate JSON, or Iota bit-code
-dhcore-comb [--dep UPSTREAM.ohs ...] --entry NAME --format comb|json|iota|eval FILE.ohs [-o OUT]
+# Compile a verified .ohs binding to MicroHs .comb, eval.c comb-print, JSON, or Iota bit-code
+dhcore-comb [--verified] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] --entry NAME \
+  --format comb|comb-print|json|iota|sexp|eval FILE.ohs [-o OUT]
 ```
 
-It always validates the `.ohs` input through `CheckedEnv` first (re-checking
-from scratch without `-package ghc`), closes the requested entry point, erases
-to `RTerm`, lowers to MicroHs combinators / Iota, and can directly evaluate the
-resulting combinator or Iota tree and compare against `evalRTerm`.
+It validates every `.ohs` input through `CheckedEnv` first (re-checking from
+scratch without `-package ghc`). With `--verified`, it replays an
+assumption-free `CheckedDefs Complete` telescope, checks `decidePureRTerm`, and
+invokes the kernel-proved `compileCheckedMhs`, `compileCheckedIota`,
+`compileCheckedIotaHalt`, or `compileCheckedIotaTotal` pipeline directly without
+recompiling in host code. `--format comb-print` wraps the root in
+`IO.print (fp2p IO.stdout) <root>` for direct execution in MicroHs `eval.c`
+(`mhseval +RTS -rFILE.comb -RTS`). `--wrap halt` and `--wrap total` emit or evaluate the
+single-`ι` halt and total two-normal-form Barker Iota wrappers. Setting
+`MICROHS_EVAL_C` to a MicroHs `eval.c` path enables external `eval.c`
+validation in `scripts/check.sh`.
 
 ---
 
@@ -434,6 +459,16 @@ resulting combinator or Iota tree and compare against `evalRTerm`.
      confluence (`IotaSyntax.hs`, `Iota.hs`), and end-to-end composition with
      `EraseThm` and `CallByNeed.Adequacy` (`Comb.hs`), with proof-carrying
      tests in `test/DepComb.hs` and `test/DepStatic.hs`.
+   * **Milestone 5c (done):** Single-`ι` halt wrapper (`wrapIotaHalt`,
+     constructive `Ω = (S I I)(S I I)` divergence via `iotaToLam` and
+     `betaConfluentR`, `iotaHaltIff`, `iotaHaltFalseDiverges`), total
+     two-normal-form wrapper (`wrapIotaTotal`, `iotaTotalIff`), total
+     `decidePureRTerm`, verified `CheckedDefs Complete` (`.ohs`) bridge
+     (`compileCheckedMhs`, `compileCheckedIota`, `compileCheckedIotaHalt`,
+     `compileCheckedIotaTotal`, `verified*`), GHC-free `dhcore-comb --verified`
+     / `--wrap raw|halt|total` / `--format comb-print`, proof-carrying tests
+     in `test/DepComb.hs` and `test/DepStatic.hs`, and external validation of
+     verified `.comb v8.4` outputs on MicroHs `eval.c`.
 
 ---
 

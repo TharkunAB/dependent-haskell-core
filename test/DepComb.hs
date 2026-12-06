@@ -35,12 +35,25 @@ module DepComb (
 ) where
 
 import DHCore.Arith (LTNat)
-import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Check (Checked (..), checkClosed, checkedRolesOf, wfSig)
 import DHCore.Dep.Comb (
     IotaNat (..),
     ScottNatValue (..),
+    VerifiedIota (..),
+    VerifiedIotaHalt (..),
+    VerifiedIotaTotal (..),
+    VerifiedMhs (..),
+    compileCheckedIota,
+    compileCheckedIotaHalt,
+    compileCheckedIotaTotal,
+    compileCheckedMhs,
     compileIota (..),
+    compileIotaClosedPure,
+    compileIotaHalt (..),
+    compileIotaHaltClosedPure,
     compileIotaPure,
+    compileIotaTotal (..),
+    compileIotaTotalClosedPure,
     compileIotaViaSK (..),
     compileIotaViaSKPure,
     compileMhs (..),
@@ -51,6 +64,7 @@ import DHCore.Dep.Comb (
     compileSKIBasis,
     compileSKIY (..),
     compileSKIYBasis,
+    decidePureRTerm,
     iotaBoolIff,
     iotaNatReadback,
     iotaNatUnique,
@@ -58,8 +72,18 @@ import DHCore.Dep.Comb (
     needToIotaCon,
     needToMhsCon,
     typedToIotaCon,
+    typedToIotaHaltFalseDiverges,
+    typedToIotaHaltIff,
+    typedToIotaHaltTrueHead,
+    typedToIotaTotalIff,
     typedToIotaViaSKCon,
     typedToMhsCon,
+    verifiedIotaCon,
+    verifiedIotaHaltFalseDiverges,
+    verifiedIotaHaltIff,
+    verifiedIotaTotalIff,
+    verifiedMhsBoolIff,
+    verifiedMhsCon,
  )
 import DHCore.Dep.Comb.Confluence (
     CombHeadStep (..),
@@ -74,6 +98,7 @@ import DHCore.Dep.Comb.Elim (
     specY,
  )
 import DHCore.Dep.Comb.Iota (
+    ClosedPureIota (..),
     IotaHeadStepsTo,
     IotaStep (..),
     IotaStepsTo,
@@ -81,12 +106,16 @@ import DHCore.Dep.Comb.Iota (
     iotaConfluentR,
     iotaIHeadRed,
     iotaKHeadRed,
+    iotaNFIota,
     iotaNFUnique,
+    iotaOmegaClosedPure,
+    iotaOmegaDiverges,
+    iotaOmegaNotIota,
     iotaSHeadRed,
  )
-import DHCore.Dep.Comb.IotaSyntax (IotaTerm (..))
+import DHCore.Dep.Comb.IotaSyntax (IotaTerm (..), iotaSIIOf (..))
 import DHCore.Dep.Comb.Lambda (LTerm (..), conCount (..), rtermToLam (..), scottCon (..))
-import DHCore.Dep.Comb.Scott (PureRTerm (..), PureRTerms (..), PureSlots (..))
+import DHCore.Dep.Comb.Scott (PureRTerm (..))
 import DHCore.Dep.Comb.Syntax (
     CombOp (..),
     CombTerm (..),
@@ -95,6 +124,14 @@ import DHCore.Dep.Comb.Syntax (
     defOf (..),
     elimC (..),
     elimY (..),
+ )
+import DHCore.Dep.Env (
+    CheckedDefs (..),
+    CheckedExt (..),
+    EnvMode (Complete),
+    TransparentExt (..),
+    extendCheckedIn,
+    extendTransparentIn,
  )
 import DHCore.Dep.EraseThm.CallByNeed (
     Answer (..),
@@ -106,6 +143,10 @@ import DHCore.Dep.EraseThm.CallByNeed (
  )
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (RValue (..), eraseTerm (..))
+import qualified DHCore.Dep.Indexed as I
+import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.LocalContext (WfCtx (..))
+import DHCore.Dep.Prim (Binary (..), PrimLit (..), Signed (..))
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
@@ -115,6 +156,7 @@ import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..))
 import Data.Relation.Rewriting.Dependent (Join (..), Star (..), starSingle)
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Void (Void)
 import GHC.List (List)
 import GHC.Tuple (Tuple2)
 
@@ -247,6 +289,10 @@ pureIotaLeaves PIIota = Succ Zero
 pureIotaLeaves PIProbe = Zero
 pureIotaLeaves (PIApp f a) = plusN (pureIotaLeaves f) (pureIotaLeaves a)
 
+closedPureLeaves :: ClosedPureIota t -> Nat
+closedPureLeaves CPIIota = Succ Zero
+closedPureLeaves (CPIApp f a) = plusN (closedPureLeaves f) (closedPureLeaves a)
+
 plusN :: Nat -> Nat -> Nat
 plusN Zero n = n
 plusN (Succ m) n = Succ (plusN m n)
@@ -256,75 +302,9 @@ natEq Zero Zero = True
 natEq (Succ m) (Succ n) = natEq m n
 natEq _ _ = False
 
--- | Decide 'PureRTerm' on an arbitrary erased runtime term.
+-- | Decide 'PureRTerm' using the kernel's total decision procedure.
 checkPure :: foreach (r :: RTerm) -> Maybe (PureRTerm r)
-checkPure (RVar _) = Just PRTVar
-checkPure (RLam b) = case checkPure b of
-    Just pb -> Just (PRTLam pb)
-    Nothing -> Nothing
-checkPure (RApp f a) = case checkPure f of
-    Just pf -> case checkPure a of
-        Just pa -> Just (PRTApp pf pa)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkPure (RBox b) = case checkPure b of
-    Just pb -> Just (PRTBox pb)
-    Nothing -> Nothing
-checkPure (RUnbox e) = case checkPure e of
-    Just pe -> Just (PRTUnbox pe)
-    Nothing -> Nothing
-checkPure (RCoLam b) = case checkPure b of
-    Just pb -> Just (PRTCoLam pb)
-    Nothing -> Nothing
-checkPure (RCoApp e) = case checkPure e of
-    Just pe -> Just (PRTCoApp pe)
-    Nothing -> Nothing
-checkPure (RCon _ _ ord es) = case checkPureSlots ord es of
-    Just ps -> Just (PRTCon ps)
-    Nothing -> Nothing
-checkPure (RCase e alts) = case checkPure e of
-    Just pe -> case checkPureList alts of
-        Just pa -> Just (PRTCase pe pa)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkPure (RCaseR e alts) = case checkPure e of
-    Just pe -> case checkPureList alts of
-        Just pa -> Just (PRTCaseR pe pa)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkPure (RLet e b) = case checkPure e of
-    Just pe -> case checkPure b of
-        Just pb -> Just (PRTLet pe pb)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkPure (RFix e) = case checkPure e of
-    Just pe -> Just (PRTFix pe)
-    Nothing -> Nothing
-checkPure RAbsurd = Just PRTAbsurd
-checkPure (RLit _) = Nothing
-checkPure (RCaseLit _ _ _ _) = Nothing
-
-checkPureList :: foreach (es :: List RTerm) -> Maybe (PureRTerms es)
-checkPureList [] = Just PRTsNil
-checkPureList (e : es) = case checkPure e of
-    Just pe -> case checkPureList es of
-        Just pes -> Just (PRTsCons pe pes)
-        Nothing -> Nothing
-    Nothing -> Nothing
-
-checkPureSlots :: foreach (ord :: List SlotTag) (es :: List RTerm) -> Maybe (PureSlots ord es)
-checkPureSlots [] [] = Just PSEnd
-checkPureSlots (TagTm : ord) (e : es) = case checkPure e of
-    Just pe -> case checkPureSlots ord es of
-        Just rest -> Just (PSTm pe rest)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkPureSlots (TagRet : ord) (e : es) = case checkPure e of
-    Just pe -> case checkPureSlots ord es of
-        Just rest -> Just (PSRet pe rest)
-        Nothing -> Nothing
-    Nothing -> Nothing
-checkPureSlots _ _ = Nothing
+checkPure = decidePureRTerm
 
 --------------------------------------------------------------------------------
 -- Part 3: Proof-carrying runtime tests
@@ -757,7 +737,180 @@ testPeanoNatIotaReadback =
                 (EApp (EApp plusE (sE zE)) (sE (sE zE)))
                 Refl
 
--- | Runtime test list for Milestone 5b verified combinator compilation.
+-- | Verify single-iota halt and total wrappers plus Omega divergence on @not True@ and @not False@.
+testSingleIotaHaltAndTotalWrappers :: Bool
+testSingleIotaHaltAndTotalWrappers =
+    let n18 = plusN n5 (plusN n5 (plusN n4 n4))
+        omegaOk =
+            let _noIota :: IotaStepsTo (IApp (iotaSIIOf CS) (iotaSIIOf CS)) IIota -> Void
+                _noIota = iotaOmegaNotIota
+                _noNF :: IotaStepsTo (IApp (iotaSIIOf CS) (iotaSIIOf CS)) IIota -> Void
+                _noNF st = iotaOmegaDiverges IIota st iotaNFIota
+             in natEq (closedPureLeaves iotaOmegaClosedPure) n18
+        checkTrue ::
+            foreach (sig :: Sig) (expr :: Expr) ->
+            conCount sig (Succ Zero) :~: Succ (Succ Zero) ->
+            Bool
+        checkTrue sig expr eqCnt = case checkClosed sig expr of
+            Just (Checked ws _ ht) -> case decidePureRTerm (eraseTerm expr) of
+                Just pe -> case eval sig ws n20 expr ht of
+                    Evaluated v steps _ _ -> case matchBoolCon v of
+                        Just BCTrue ->
+                            let haltHead = typedToIotaHaltTrueHead sig ws expr v (Succ Zero) ht pe steps Refl eqCnt
+                                haltIffOk = case typedToIotaHaltIff sig ws expr v (Succ Zero) (Succ Zero) ht pe steps Refl eqCnt (LESucc (LESucc LEZero)) of
+                                    Iff fwd bwd -> case bwd (fwd Refl) of Refl -> iotaLen (fwd Refl) /= Zero
+                                totalIffOk = case typedToIotaTotalIff sig ws expr v (Succ Zero) (Succ Zero) ht pe steps Refl eqCnt (LESucc (LESucc LEZero)) of
+                                    (Iff fwdT bwdT, Iff _ _bwdF) ->
+                                        case bwdT (fwdT Refl) of Refl -> iotaLen (fwdT Refl) /= Zero
+                                closedOk =
+                                    closedPureLeaves (compileIotaClosedPure sig expr) /= Zero
+                                        && closedPureLeaves (compileIotaHaltClosedPure sig expr) /= Zero
+                                        && closedPureLeaves (compileIotaTotalClosedPure sig expr) /= Zero
+                             in iotaHeadLen haltHead /= Zero && haltIffOk && totalIffOk && closedOk
+                        _ -> False
+                    OutOfFuel _ _ _ -> False
+                Nothing -> False
+            Nothing -> False
+        checkFalse ::
+            foreach (sig :: Sig) (expr :: Expr) ->
+            conCount sig (Succ Zero) :~: Succ (Succ Zero) ->
+            Bool
+        checkFalse sig expr eqCnt = case checkClosed sig expr of
+            Just (Checked ws _ ht) -> case decidePureRTerm (eraseTerm expr) of
+                Just pe -> case eval sig ws n20 expr ht of
+                    Evaluated v steps _ _ -> case matchBoolCon v of
+                        Just BCFalse ->
+                            let _divIota :: IotaStepsTo (compileIotaHalt sig expr) IIota -> Void
+                                _divIota st = typedToIotaHaltFalseDiverges sig ws expr v (Succ Zero) IIota ht pe steps Refl eqCnt st iotaNFIota
+                                haltIffOk = case typedToIotaHaltIff sig ws expr v (Succ Zero) Zero ht pe steps Refl eqCnt (LESucc LEZero) of
+                                    Iff _ _bwd -> True
+                                totalIffOk = case typedToIotaTotalIff sig ws expr v (Succ Zero) Zero ht pe steps Refl eqCnt (LESucc LEZero) of
+                                    (Iff _ _bwdT, Iff fwdF bwdF) ->
+                                        case bwdF (fwdF Refl) of Refl -> iotaLen (fwdF Refl) /= Zero
+                                closedOk =
+                                    closedPureLeaves (compileIotaHaltClosedPure sig expr) /= Zero
+                                        && closedPureLeaves (compileIotaTotalClosedPure sig expr) /= Zero
+                             in haltIffOk && totalIffOk && closedOk
+                        _ -> False
+                    OutOfFuel _ _ _ -> False
+                Nothing -> False
+            Nothing -> False
+     in omegaOk
+            && checkTrue
+                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+                (EApp notE falseE)
+                Refl
+            && checkFalse
+                [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+                (EApp notE trueE)
+                Refl
+
+-- | Verify 'decidePureRTerm' accepts erased slots and rejects primitives and literal cases.
+testDecidePureRTerm :: Bool
+testDecidePureRTerm =
+    let okPure = case decidePureRTerm (eraseTerm (EApp notE trueE)) of
+            Just _ -> True
+            Nothing -> False
+        okErasedSlots = case decidePureRTerm (RCon Zero Zero [TagTy, TagTyK, TagTyArr, TagCo, TagTm, TagRet] [RVar Zero, RVar Zero]) of
+            Just _ -> True
+            Nothing -> False
+        rejLit = case decidePureRTerm (RLit (LInt (Nonnegative BZero))) of
+            Nothing -> True
+            Just _ -> False
+        rejCaseLit = case decidePureRTerm (RCaseLit (RVar Zero) [] [] (RVar Zero)) of
+            Nothing -> True
+            Just _ -> False
+        rejPrimSlot = case decidePureRTerm (RCon Zero Zero [TagPrim] [RVar Zero]) of
+            Nothing -> True
+            Just _ -> False
+     in okPure && okErasedSlots && rejLit && rejCaseLit && rejPrimSlot
+
+-- | Verify the 'CheckedDefs Complete' (.ohs) bridge across both 'DefTransparent' and 'DefChecked' entries.
+testCheckedDefsVerifiedBridge :: Bool
+testCheckedDefsVerifiedBridge =
+    let runOn ::
+            foreach (sig :: Sig) ->
+            conCount sig (Succ Zero) :~: Succ (Succ Zero) ->
+            Bool
+        runOn sig eqCnt = case wfSig sig of
+            Nothing -> False
+            Just ws ->
+                let cr = checkedRolesOf sig ws
+                    notTy = TArr unmatchTy boolTy boolTy
+                    bodyTrue = EApp (EVar (Succ Zero)) falseE
+                    bodyFalse = EApp (EVar (Succ (Succ Zero))) (EVar Zero)
+                 in case (I.elaborateTy Zero Zero notTy, I.elaborateE Zero Zero notE) of
+                        (Just (I.ImageTy (Is tNot) Refl), Just (I.ImageE (Is eNot) Refl)) ->
+                            case extendTransparentIn sig cr IC.Empty EmptyCtx tNot eNot of
+                                Nothing -> False
+                                Just (TransparentExt (Is g1) Refl wg1 rt1 de1) ->
+                                    let defs1 = DefTransparent (Is (I.forgetTy tNot)) (Is (I.forgetE eNot)) rt1 de1 DefsEmpty
+                                     in case (I.elaborateTy (Succ (Succ Zero)) (Succ (Succ Zero)) boolTy, I.elaborateE (Succ (Succ Zero)) (Succ (Succ Zero)) bodyTrue) of
+                                            (Just (I.ImageTy (Is tTrue) Refl), Just (I.ImageE (Is eTrue) Refl)) ->
+                                                case extendCheckedIn sig cr g1 wg1 tTrue eTrue of
+                                                    Nothing -> False
+                                                    Just (CheckedExt wg2 rt2 de2) ->
+                                                        let defs2 = DefChecked (Is (I.forgetTy tTrue)) (Is (I.forgetE eTrue)) rt2 de2 defs1
+                                                            okTrue = case compileCheckedMhs sig (IC.forgetContext g1) defs1 (I.forgetE eTrue) (I.forgetTy tTrue) de2 of
+                                                                MkVerifiedMhs (Is cE) _ cHt cBasis ->
+                                                                    case decidePureRTerm (eraseTerm cE) of
+                                                                        Nothing -> False
+                                                                        Just pe -> case eval sig ws n20 cE cHt of
+                                                                            Evaluated v st _ _ -> case matchBoolCon v of
+                                                                                Just BCTrue ->
+                                                                                    let mhsH = verifiedMhsCon sig ws cE v (Succ Zero) (Succ Zero) (Succ Zero) cHt pe st Refl eqCnt (LESucc (LESucc LEZero))
+                                                                                        iotaH = verifiedIotaCon sig ws cE v (Succ Zero) (Succ Zero) (Succ Zero) cHt pe st Refl eqCnt (LESucc (LESucc LEZero))
+                                                                                        mhsIffOk = case verifiedMhsBoolIff @_ @(Succ Zero) sig ws cE v (Succ Zero) (Succ Zero) cHt pe st Refl eqCnt (LESucc (LESucc LEZero)) of
+                                                                                            Iff f b -> case b (f Refl) of Refl -> True
+                                                                                        haltIffOk = case verifiedIotaHaltIff sig ws cE v (Succ Zero) (Succ Zero) cHt pe st Refl eqCnt (LESucc (LESucc LEZero)) of
+                                                                                            Iff f b -> case b (f Refl) of Refl -> iotaLen (f Refl) /= Zero
+                                                                                        totIffOk = case verifiedIotaTotalIff sig ws cE v (Succ Zero) (Succ Zero) cHt pe st Refl eqCnt (LESucc (LESucc LEZero)) of
+                                                                                            (Iff f b, _) -> case b (f Refl) of Refl -> iotaLen (f Refl) /= Zero
+                                                                                        iotaArtOk = case compileCheckedIota sig (IC.forgetContext g1) defs1 (I.forgetE eTrue) (I.forgetTy tTrue) de2 of
+                                                                                            MkVerifiedIota _ _ _ cp -> closedPureLeaves cp /= Zero
+                                                                                        haltArtOk = case compileCheckedIotaHalt sig (IC.forgetContext g1) defs1 (I.forgetE eTrue) (I.forgetTy tTrue) de2 of
+                                                                                            MkVerifiedIotaHalt _ _ _ cp -> closedPureLeaves cp /= Zero
+                                                                                        totArtOk = case compileCheckedIotaTotal sig (IC.forgetContext g1) defs1 (I.forgetE eTrue) (I.forgetTy tTrue) de2 of
+                                                                                            MkVerifiedIotaTotal _ _ _ cp -> closedPureLeaves cp /= Zero
+                                                                                     in inBasisSize cBasis /= Zero
+                                                                                            && combHeadLen mhsH /= Zero
+                                                                                            && iotaHeadLen iotaH /= Zero
+                                                                                            && mhsIffOk
+                                                                                            && haltIffOk
+                                                                                            && totIffOk
+                                                                                            && iotaArtOk
+                                                                                            && haltArtOk
+                                                                                            && totArtOk
+                                                                                _ -> False
+                                                                            OutOfFuel _ _ _ -> False
+                                                            okFalse = case (I.elaborateTy (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero))) boolTy, I.elaborateE (Succ (Succ (Succ Zero))) (Succ (Succ (Succ Zero))) bodyFalse) of
+                                                                (Just (I.ImageTy (Is tF) Refl), Just (I.ImageE (Is eF) Refl)) ->
+                                                                    case extendCheckedIn sig cr (IC.Extend (IC.TermVar tTrue) g1) wg2 tF eF of
+                                                                        Nothing -> False
+                                                                        Just (CheckedExt _ _ de3) ->
+                                                                            case compileCheckedIotaHalt sig (IC.forgetContext (IC.Extend (IC.TermVar tTrue) g1)) defs2 (I.forgetE eF) (I.forgetTy tF) de3 of
+                                                                                MkVerifiedIotaHalt (Is cE) _ cHt cCp ->
+                                                                                    case decidePureRTerm (eraseTerm cE) of
+                                                                                        Nothing -> False
+                                                                                        Just pe -> case eval sig ws n20 cE cHt of
+                                                                                            Evaluated v st _ _ -> case matchBoolCon v of
+                                                                                                Just BCFalse ->
+                                                                                                    let _noHalt :: IotaStepsTo (compileIotaHalt sig cE) IIota -> Void
+                                                                                                        _noHalt s = verifiedIotaHaltFalseDiverges sig ws cE v (Succ Zero) IIota cHt pe st Refl eqCnt s iotaNFIota
+                                                                                                        totOk = case verifiedIotaTotalIff sig ws cE v (Succ Zero) Zero cHt pe st Refl eqCnt (LESucc LEZero) of
+                                                                                                            (_, Iff f b) -> case b (f Refl) of Refl -> iotaLen (f Refl) /= Zero
+                                                                                                     in closedPureLeaves cCp /= Zero && totOk
+                                                                                                _ -> False
+                                                                                            OutOfFuel _ _ _ -> False
+                                                                _ -> False
+                                                         in okTrue && okFalse
+                                            _ -> False
+                        _ -> False
+     in runOn
+            [MkDecl [] [MkCon [], MkCon []], MkDecl [] [MkCon [], MkCon [SField (TCon (Succ Zero))]]]
+            Refl
+
+-- | Runtime test list for Milestones 5b and 5c verified combinator compilation.
 combTests :: List (Tuple2 String Bool)
 combTests =
     [ ("MicroHs Scott constructor combinators match I, K, A, U, P, J, O, K2, K3, K4", testMicroHsScottCombinators)
@@ -766,4 +919,7 @@ combTests =
     , ("typed Core not True / not False compile end-to-end to MicroHs and Barker Iota", testTypedNotBoolToMhsAndIota)
     , ("call-by-need shared thunk compiles end-to-end to MicroHs and Barker Iota", testNeedSharedThunkToMhsAndIota)
     , ("Peano Nat readback (add2 1 -> 3, EFix 1 -> 1, recursive plus 1 2 -> 3) in Barker Iota", testPeanoNatIotaReadback)
+    , ("single-iota halt/total wrappers and constructive Omega divergence on not True / not False", testSingleIotaHaltAndTotalWrappers)
+    , ("decidePureRTerm accepts erased slots and rejects primitives and literal cases", testDecidePureRTerm)
+    , ("CheckedDefs Complete bridge (DefTransparent + DefChecked) to MicroHs and single-iota Iota", testCheckedDefsVerifiedBridge)
     ]

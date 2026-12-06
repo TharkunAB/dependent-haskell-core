@@ -64,6 +64,13 @@ module DepStatic (
     depTypedToMhsIdApp (..),
     depTypedToIotaIdApp (..),
     depIotaBoolIffIdApp (..),
+    depIotaOmegaClosedPure (..),
+    depCompileIotaHaltZeroClosedPure (..),
+    depTypedToIotaHaltTrueHead (..),
+    depTypedToIotaHaltIff (..),
+    depTypedToIotaTotalIff (..),
+    depCompileCheckedMhs (..),
+    depCompileCheckedIotaHalt (..),
 ) where
 
 import DHCore.Dep.AppendixC (
@@ -118,20 +125,31 @@ import DHCore.Dep.AppendixC (
     vecSubstType,
  )
 import DHCore.Dep.Comb (
+    VerifiedIotaHalt,
+    VerifiedMhs,
+    compileCheckedIotaHalt,
+    compileCheckedMhs,
     compileIota (..),
+    compileIotaHalt (..),
+    compileIotaHaltClosedPure,
     compileIotaPure,
+    compileIotaTotal (..),
     compileMhs (..),
     iotaBoolIff,
     typedToIotaCon,
+    typedToIotaHaltIff,
+    typedToIotaHaltTrueHead,
+    typedToIotaTotalIff,
     typedToMhsCon,
  )
 import DHCore.Dep.Comb.Confluence (CombHeadStepsTo)
 import DHCore.Dep.Comb.Elim (lowerToSKIBCYAdequacy)
-import DHCore.Dep.Comb.Iota (IotaHeadStepsTo, IotaStepsTo, PureIota)
-import DHCore.Dep.Comb.IotaSyntax (IotaTerm (..), appProbesI (..))
+import DHCore.Dep.Comb.Iota (ClosedPureIota, IotaHeadStepsTo, IotaStepsTo, PureIota, iotaOmegaClosedPure)
+import DHCore.Dep.Comb.IotaSyntax (IotaTerm (..), appProbesI (..), iotaSIIOf (..))
 import DHCore.Dep.Comb.Scott (PureRTerm (..), PureSlots (..))
 import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), appProbesC (..), lowerToSKIBCY (..))
 import DHCore.Dep.Context (Insert (..))
+import DHCore.Dep.Env (CheckedDefs (..), EnvMode (Complete))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAdequate)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
@@ -153,6 +171,7 @@ import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (LE (..), ltZeroSucc)
 import Data.Type.Equality ((:~:) (Refl))
+import GHC.Tuple (Tuple2)
 
 -- | A signature with @data Nat = Z | S Nat@ (0) and @newtype Age = MkAge Nat@ (1).
 type AgeSig =
@@ -852,3 +871,101 @@ depIotaBoolIffIdApp =
         Refl
         Refl
         (LESucc LEZero)
+
+-- | @iotaOmega@ satisfies 'ClosedPureIota' at compile time.
+depIotaOmegaClosedPure :: ClosedPureIota (IApp (iotaSIIOf CS) (iotaSIIOf CS))
+depIotaOmegaClosedPure = iotaOmegaClosedPure
+
+-- | Halt-wrapped compiled Barker Iota output for @Z@ satisfies 'ClosedPureIota' at compile time.
+depCompileIotaHaltZeroClosedPure :: ClosedPureIota (compileIotaHalt ageSig (ECon Zero Zero [] [] [] [] []))
+depCompileIotaHaltZeroClosedPure = compileIotaHaltClosedPure ageSig (ECon Zero Zero [] [] [] [] [])
+
+-- | Single-@ι@ halt head reduction on @EMatch Unmatchable@ (tag 1 of 2) checked at compile time.
+depTypedToIotaHaltTrueHead ::
+    IotaHeadStepsTo (compileIotaHalt ageSig (EMatch Unmatchable)) IIota
+depTypedToIotaHaltTrueHead =
+    typedToIotaHaltTrueHead
+        ageSig
+        wfAgeSig
+        (EMatch Unmatchable)
+        (EMatch Unmatchable)
+        Zero
+        TyMatch
+        (PRTCon PSEnd)
+        StarRefl
+        Refl
+        Refl
+
+-- | Single-@ι@ halt 'Iff' on @(/\a. \(x :: a). x) \@Nat Z@ checked at compile time.
+depTypedToIotaHaltIff ::
+    Iff
+        (Zero :~: Succ Zero)
+        (IotaStepsTo (compileIotaHalt ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota)
+depTypedToIotaHaltIff =
+    typedToIotaHaltIff
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (ECon Zero Zero [] [] [] [] [])
+        (Succ Zero)
+        Zero
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        depTraceIdApp
+        Refl
+        Refl
+        (LESucc LEZero)
+
+-- | Total two-normal-form Barker Iota wrapper 'Iff' checked at compile time.
+depTypedToIotaTotalIff ::
+    Tuple2
+        (Iff (Zero :~: Succ Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota))
+        (Iff (Zero :~: Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IK))
+depTypedToIotaTotalIff =
+    typedToIotaTotalIff
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (ECon Zero Zero [] [] [] [] [])
+        (Succ Zero)
+        Zero
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        depTraceIdApp
+        Refl
+        Refl
+        (LESucc LEZero)
+
+-- | Verified 'CheckedDefs Complete' compilation to MicroHs checked at compile time.
+depCompileCheckedMhs :: VerifiedMhs ageSig
+depCompileCheckedMhs =
+    compileCheckedMhs
+        ageSig
+        [ETerm (TCon Zero)]
+        ( DefChecked
+            (Is (TCon Zero))
+            (Is (ECon Zero Zero [] [] [] [] []))
+            (LiftedResult (KCon LHere))
+            (TyCon LHere LHere KArgsNil SlotsNil)
+            DefsEmpty
+        )
+        (EVar Zero)
+        (TCon Zero)
+        (TyVar EHere)
+
+-- | Verified 'CheckedDefs Complete' compilation to single-@ι@ halt-wrapped Barker Iota checked at compile time.
+depCompileCheckedIotaHalt :: VerifiedIotaHalt ageSig
+depCompileCheckedIotaHalt =
+    compileCheckedIotaHalt
+        ageSig
+        [ETerm (TCon Zero)]
+        ( DefChecked
+            (Is (TCon Zero))
+            (Is (ECon Zero Zero [] [] [] [] []))
+            (LiftedResult (KCon LHere))
+            (TyCon LHere LHere KArgsNil SlotsNil)
+            DefsEmpty
+        )
+        (EVar Zero)
+        (TCon Zero)
+        (TyVar EHere)

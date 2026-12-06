@@ -1565,7 +1565,84 @@ if "$build_dir/dhcore-comb" --format eval "$build_dir/ohs-check/tampered.ohs" >"
   echo "FAIL dhcore-comb accepted tampered .ohs"
   exit 1
 fi
-echo "PASS MicroHs combinator and Iota compilation, 1-rule eval, and multi-module closure"
+comb_ver_v84=$("$build_dir/dhcore-comb" --verified --entry deepTwo --format comb "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_ver_v84"; exit 1; }
+grep -q '^v8\.4$' <<<"$comb_ver_v84" || {
+  echo "$comb_ver_v84"; echo "FAIL dhcore-comb --verified --format comb DepTag.deepTwo"; exit 1;
+}
+"$build_dir/dhcore-comb" --verified --entry deepTwo --format comb-print \
+  -o "$build_dir/comb-check/deepTwo.verified.comb" "$build_dir/comb-check/DepTag.ohs"
+grep -q 'IO\.print ' "$build_dir/comb-check/deepTwo.verified.comb" || {
+  cat "$build_dir/comb-check/deepTwo.verified.comb"; echo "FAIL dhcore-comb --verified --format comb-print DepTag.deepTwo"; exit 1;
+}
+comb_ver_tag=$("$build_dir/dhcore-comb" --verified --entry deepTwo --format eval "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_ver_tag"; exit 1; }
+grep -q 'pipeline:  verified (DHCore.Dep.Comb)' <<<"$comb_ver_tag" &&
+  grep -q 'status:    AGREE' <<<"$comb_ver_tag" || {
+  echo "$comb_ver_tag"; echo "FAIL dhcore-comb --verified eval DepTag.deepTwo"; exit 1;
+}
+comb_ver_false_halt=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  --entry evalCrossModule --format eval --wrap halt "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$comb_ver_false_halt"; exit 1; }
+grep -q 'pipeline:  verified (DHCore.Dep.Comb)' <<<"$comb_ver_false_halt" &&
+  grep -q 'iotaWrap:  halt -> diverged as expected' <<<"$comb_ver_false_halt" &&
+  grep -q 'status:    AGREE' <<<"$comb_ver_false_halt" || {
+  echo "$comb_ver_false_halt"; echo "FAIL dhcore-comb --verified --wrap halt DepLinkDown.evalCrossModule"; exit 1;
+}
+comb_ver_false_tot=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  --entry evalCrossModule --format eval --wrap total "$build_dir/ohs-link/DepLinkDown.ohs") || { echo "$comb_ver_false_tot"; exit 1; }
+grep -q 'iotaWrap:  total -> K ' <<<"$comb_ver_false_tot" &&
+  grep -q 'status:    AGREE' <<<"$comb_ver_false_tot" || {
+  echo "$comb_ver_false_tot"; echo "FAIL dhcore-comb --verified --wrap total DepLinkDown.evalCrossModule"; exit 1;
+}
+comb_ver_true_halt=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format eval --wrap halt \
+  "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_ver_true_halt"; exit 1; }
+grep -q 'iotaWrap:  halt -> ι ' <<<"$comb_ver_true_halt" &&
+  grep -q 'status:    AGREE' <<<"$comb_ver_true_halt" || {
+  echo "$comb_ver_true_halt"; echo "FAIL dhcore-comb --verified --wrap halt DepLinkTop.topBoxHead"; exit 1;
+}
+comb_ver_true_tot=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format eval --wrap total \
+  "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_ver_true_tot"; exit 1; }
+grep -q 'iotaWrap:  total -> ι ' <<<"$comb_ver_true_tot" &&
+  grep -q 'status:    AGREE' <<<"$comb_ver_true_tot" || {
+  echo "$comb_ver_true_tot"; echo "FAIL dhcore-comb --verified --wrap total DepLinkTop.topBoxHead"; exit 1;
+}
+comb_ver_bits=$("$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+  --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format iota --wrap halt \
+  "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_ver_bits"; exit 1; }
+grep -Eq '^[01]+$' <<<"$comb_ver_bits" || {
+  echo "$comb_ver_bits"; echo "FAIL dhcore-comb --verified --format iota --wrap halt bit-code"; exit 1;
+}
+if "$build_dir/dhcore-comb" --verified --entry caller --format comb \
+  "$build_dir/ohs-assump/OpaqueDependency.ohs" >"$build_dir/comb-check/assumed.log" 2>&1; then
+  cat "$build_dir/comb-check/assumed.log"
+  echo "FAIL dhcore-comb --verified accepted assumed .ohs environment"
+  exit 1
+fi
+grep -q 'assumption-free' "$build_dir/comb-check/assumed.log" || {
+  cat "$build_dir/comb-check/assumed.log"
+  echo "FAIL dhcore-comb --verified gave unexpected error on assumed .ohs"
+  exit 1
+}
+if [[ -n "${MICROHS_EVAL_C:-}" && -f "${MICROHS_EVAL_C}" ]] && command -v cc >/dev/null 2>&1; then
+  mhs_rts=$(dirname "${MICROHS_EVAL_C}")
+  cc -O3 -I"$mhs_rts" -I"$mhs_rts/unix" "$mhs_rts/eval.c" "$mhs_rts/comb.c" "$mhs_rts/main.c" -lm \
+    -o "$build_dir/comb-check/mhseval"
+  "$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    --entry evalCrossModule --format comb-print -o "$build_dir/comb-check/evalCrossModule.verified.comb" \
+    "$build_dir/ohs-link/DepLinkDown.ohs"
+  "$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
+    --dep "$build_dir/ohs-link/DepLinkDown.ohs" --entry topBoxHead --format comb-print \
+    -o "$build_dir/comb-check/topBoxHead.verified.comb" "$build_dir/ohs-pin/DepLinkTop.ohs"
+  mhs_false=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/comb-check/evalCrossModule.verified.comb" -RTS)
+  mhs_true=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/comb-check/topBoxHead.verified.comb" -RTS)
+  mhs_tag=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/comb-check/deepTwo.verified.comb" -RTS)
+  if [[ "$mhs_false" != "K" || "$mhs_true" != "A" || "$mhs_tag" != "(U A)" ]]; then
+    echo "FAIL external MicroHs eval.c mismatch: false=$mhs_false true=$mhs_true tag=$mhs_tag"
+    exit 1
+  fi
+  echo "PASS external MicroHs eval.c validation (evalCrossModule=$mhs_false, topBoxHead=$mhs_true, deepTwo=$mhs_tag)"
+fi
+echo "PASS MicroHs combinator and Iota compilation, verified --verified/--wrap pipeline, 1-rule eval, and multi-module closure"
 
 echo "=== -I/-i search-path auto-discovery and standalone closed .ohs bundling ==="
 mkdir -p "$build_dir/ohs-bundle/src/Sub" "$build_dir/ohs-bundle/dir-slash/Sub" "$build_dir/ohs-bundle/dir-dot"

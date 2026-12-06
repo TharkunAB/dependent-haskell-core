@@ -1,25 +1,62 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE GADTs #-}
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | Standalone GHC-free compiler and evaluator from verified @.ohs@ artifacts
-to MicroHs combinators (@.comb@ @v8.4@ and Combinate JSON) and Chris Barker's
-Iota calculus.
+to MicroHs combinators (@.comb@ @v8.4@, @eval.c@-printable @comb-print@, and
+Combinate JSON) and Chris Barker's Iota calculus (raw, single-@ι@ halt-wrapped,
+and total two-normal-form wrapped).
 
 Usage:
-  @dhcore-comb [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
+  @dhcore-comb [--verified] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
 
 This executable validates every @.ohs@ artifact (including any @--dep@ upstream
 modules) from scratch using the GHC-free "DHCore.Dep.*" kernel,
 "DHCoreHost.Link", and "DHCoreHost.CheckedEnv", ignoring the advisory
-'ohsKernelChecked' flag on disk. It never links @-package ghc@.
+'ohsKernelChecked' flag on disk. With @--verified@, compilation runs directly
+through the kernel-proved "DHCore.Dep.Comb" pipeline ('compileCheckedMhs',
+'compileCheckedIota', 'compileCheckedIotaHalt', 'compileCheckedIotaTotal')
+over an assumption-free 'CheckedDefs Complete' environment and the
+'decidePureRTerm'-certified literal-free fragment. It never links @-package ghc@.
 -}
 module Main (main) where
 
 import Control.Monad (unless)
+import DHCore.Dep.Check (CheckRoles, checkedRolesOf, wfSig)
+import DHCore.Dep.Comb (
+    VerifiedIota (..),
+    VerifiedIotaHalt (..),
+    VerifiedIotaTotal (..),
+    VerifiedMhs (..),
+    compileCheckedIota,
+    compileCheckedIotaHalt,
+    compileCheckedIotaTotal,
+    compileCheckedMhs,
+    compileIota,
+    compileIotaHalt,
+    compileIotaTotal,
+    compileMhs,
+    decidePureRTerm,
+ )
+import DHCore.Dep.Env (
+    CheckedDefs (..),
+    CheckedExt (..),
+    EnvMode (Complete),
+    TransparentExt (..),
+    extendCheckedIn,
+    extendTransparentIn,
+ )
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
-import DHCore.Dep.EraseThm.Step (evalRTerm)
-import DHCore.Dep.Sig (Sig)
+import DHCore.Dep.EraseThm.Step (eraseTerm (..), evalRTerm)
+import DHCore.Dep.Force (derivSize, runtimeTypeSize, wfSigSize)
+import qualified DHCore.Dep.Indexed as I
+import qualified DHCore.Dep.Indexed.Context as IC
+import DHCore.Dep.LocalContext (WfCtx (..))
+import DHCore.Dep.Sig (Is (..), Sig)
+import DHCore.Dep.Syntax (Expr, Ty)
+import DHCore.Dep.Typing (HasType)
 import DHCoreHost.CheckedEnv (
     CheckedEntry (..),
     CheckedEnv,
@@ -31,23 +68,29 @@ import DHCoreHost.Combinators (
     CombModule (..),
     compileCheckedEntry,
     emitCombV84,
+    emitCombV84Print,
     emitCombinateJson,
     evalComb,
+    fromKernelCombTerm,
     matchCombRTerm,
     readCombBool,
     readCombNat,
  )
 import DHCoreHost.Iota (
+    Iota,
     IotaEvalResult (..),
     IotaStats (..),
     combModuleToIota,
     encodeIotaBits,
     encodeIotaSexp,
     evalIota,
+    fromKernelIotaTerm,
     iotaStats,
     matchIotaRTerm,
     readIotaBool,
     readIotaNat,
+    wrapIotaHalt,
+    wrapIotaTotal,
  )
 import DHCoreHost.Link (checkLinkedOhs, discoverOhsDeps)
 import DHCoreHost.OHS (
@@ -55,17 +98,26 @@ import DHCoreHost.OHS (
     OhsStatus (..),
     readOhsFile,
  )
+import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Type.Equality ((:~:) (Refl))
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
 
 data OutputFormat
     = FmtComb
+    | FmtCombPrint
     | FmtJson
     | FmtIota
     | FmtSexp
     | FmtEval
+    deriving (Eq, Show)
+
+data IotaWrap
+    = WrapRaw
+    | WrapHalt
+    | WrapTotal
     deriving (Eq, Show)
 
 data CombOpts = CombOpts
@@ -73,6 +125,8 @@ data CombOpts = CombOpts
     , optIncDirs :: ![FilePath]
     , optEntry :: !(Maybe String)
     , optFormat :: !OutputFormat
+    , optWrap :: !IotaWrap
+    , optVerified :: !Bool
     , optOutput :: !(Maybe FilePath)
     , optFuel :: !Int
     , optList :: !Bool
@@ -86,6 +140,8 @@ defaultOpts =
         , optIncDirs = []
         , optEntry = Nothing
         , optFormat = FmtComb
+        , optWrap = WrapRaw
+        , optVerified = False
         , optOutput = Nothing
         , optFuel = 2000000
         , optList = False
@@ -94,12 +150,16 @@ defaultOpts =
 
 usage :: String
 usage =
-    "usage: dhcore-comb [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
+    "usage: dhcore-comb [--verified] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
 
 parseArgs :: [String] -> Either String CombOpts
 parseArgs = go defaultOpts
   where
     go o [] = Right o{optDeps = reverse (optDeps o), optIncDirs = reverse (optIncDirs o)}
+    go o ("--verified" : rest) = go o{optVerified = True} rest
+    go o ("--wrap" : w : rest) = case parseWrap w of
+        Left err -> Left err
+        Right wrapMode -> go o{optWrap = wrapMode} rest
     go o ("--dep" : depPath : rest) = go o{optDeps = depPath : optDeps o} rest
     go _ ["--dep"] = Left "missing argument for --dep"
     go o ("-I" : dir : rest) = go o{optIncDirs = dir : optIncDirs o} rest
@@ -130,11 +190,18 @@ parseArgs = go defaultOpts
 
     parseFmt = \case
         "comb" -> Right FmtComb
+        "comb-print" -> Right FmtCombPrint
         "json" -> Right FmtJson
         "iota" -> Right FmtIota
         "sexp" -> Right FmtSexp
         "eval" -> Right FmtEval
-        other -> Left ("unsupported --format: " ++ other ++ " (expected comb|json|iota|sexp|eval)")
+        other -> Left ("unsupported --format: " ++ other ++ " (expected comb|comb-print|json|iota|sexp|eval)")
+
+    parseWrap = \case
+        "raw" -> Right WrapRaw
+        "halt" -> Right WrapHalt
+        "total" -> Right WrapTotal
+        other -> Left ("unsupported --wrap: " ++ other ++ " (expected raw|halt|total)")
 
 die :: String -> IO a
 die msg = hPutStrLn stderr ("dhcore-comb: " ++ msg) >> exitFailure
@@ -176,9 +243,158 @@ writeOutput :: Maybe FilePath -> String -> IO ()
 writeOutput Nothing text = putStr text
 writeOutput (Just outPath) text = writeFile outPath text
 
-runEvalReport :: Int -> Sig -> String -> CombModule -> RTerm -> IO (Either String String)
-runEvalReport fuel sig entryName combMod closedRTerm = do
-    let rtermFuel = min 50000 fuel
+-- ---------------------------------------------------------------------------
+-- Verified kernel compilation bridge (CheckedDefs Complete -> DHCore.Dep.Comb)
+-- ---------------------------------------------------------------------------
+
+type VerifiedScope :: Sig -> Type
+data VerifiedScope sig where
+    VerifiedScope ::
+        forall (sig :: Sig) (n :: Nat).
+        Is n ->
+        foreach (g :: IC.Context n) ->
+        WfCtx sig (IC.forgetContext g) ->
+        CheckedDefs Complete sig (IC.forgetContext g) ->
+        VerifiedScope sig
+
+data CompiledArtifacts = CompiledArtifacts
+    { caPipeline :: !String
+    , caCombMod :: !CombModule
+    , caIotaRaw :: Either String Iota
+    , caIotaHalt :: Either String Iota
+    , caIotaTotal :: Either String Iota
+    , caClosedRTerm :: !RTerm
+    }
+
+compileHostArtifacts :: CheckedEnv -> String -> Either String CompiledArtifacts
+compileHostArtifacts env entryName = do
+    (combMod, closedRTerm) <- compileCheckedEntry env entryName
+    let rawTree = combModuleToIota combMod
+    pure
+        CompiledArtifacts
+            { caPipeline = "host (DHCoreHost.Combinators)"
+            , caCombMod = combMod
+            , caIotaRaw = rawTree
+            , caIotaHalt = wrapIotaHalt <$> rawTree
+            , caIotaTotal = wrapIotaTotal <$> rawTree
+            , caClosedRTerm = closedRTerm
+            }
+
+compileVerifiedArtifacts :: CheckedEnv -> String -> Either String CompiledArtifacts
+compileVerifiedArtifacts env targetName =
+    compileVerifiedSig (checkedEnvEntries env) targetName (checkedEnvSig env)
+
+compileVerifiedSig ::
+    [CheckedEntry] ->
+    String ->
+    foreach (sig :: Sig) ->
+    Either String CompiledArtifacts
+compileVerifiedSig entries targetName sig = case wfSig sig of
+    Just ws
+        | wfSigSize ws > 0 ->
+            let cr = checkedRolesOf sig ws
+                initScope = VerifiedScope (Is Zero) IC.Empty EmptyCtx DefsEmpty
+             in walkVerifiedEntries targetName sig cr initScope entries
+    _ -> Left "kernel rejected signature during --verified replay"
+
+walkVerifiedEntries ::
+    String ->
+    foreach (sig :: Sig) ->
+    CheckRoles sig ->
+    VerifiedScope sig ->
+    [CheckedEntry] ->
+    Either String CompiledArtifacts
+walkVerifiedEntries targetName _ _ _ [] = Left ("entry not found in verified bindings: " ++ targetName)
+walkVerifiedEntries targetName sig cr scope (ce : rest) = case ceStatus ce of
+    OhsSkipped -> walkVerifiedEntries targetName sig cr scope rest
+    OhsAssumed ->
+        Left ("--verified requires an assumption-free .ohs environment, but entry is assumed: " ++ ceName ce)
+    OhsVerified -> case ceBody ce of
+        Nothing -> Left ("verified binding missing body: " ++ ceName ce)
+        Just body -> case scope of
+            VerifiedScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
+                (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
+                    case extendCheckedIn sig cr g wg t term of
+                        Just (CheckedExt wg' rt de)
+                            | runtimeTypeSize rt > 0 && derivSize de > 0 ->
+                                if ceName ce == targetName
+                                    then finishVerifiedEntry targetName sig g defs (I.forgetE term) (I.forgetTy t) de
+                                    else
+                                        let defs' = DefChecked (Is (I.forgetTy t)) (Is (I.forgetE term)) rt de defs
+                                            scope' = VerifiedScope (Is (Succ n)) (IC.Extend (IC.TermVar t) g) wg' defs'
+                                         in walkVerifiedEntries targetName sig cr scope' rest
+                        _ -> Left ("--verified kernel check failed on binding: " ++ ceName ce)
+                _ -> Left ("--verified scope check failed on binding: " ++ ceName ce)
+    OhsTransparent -> case ceBody ce of
+        Nothing -> Left ("transparent binding missing body: " ++ ceName ce)
+        Just body -> case scope of
+            VerifiedScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
+                (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
+                    case extendTransparentIn sig cr g wg t term of
+                        Just (TransparentExt (Is g2) eqCtx wg2 rt de) ->
+                            if runtimeTypeSize rt > 0 && derivSize de > 0
+                                then
+                                    if ceName ce == targetName
+                                        then finishVerifiedEntry targetName sig g defs (I.forgetE term) (I.forgetTy t) de
+                                        else case eqCtx of
+                                            Refl ->
+                                                let defs' = DefTransparent (Is (I.forgetTy t)) (Is (I.forgetE term)) rt de defs
+                                                    scope' = VerifiedScope (Is (Succ (Succ n))) g2 wg2 defs'
+                                                 in walkVerifiedEntries targetName sig cr scope' rest
+                                else Left ("--verified kernel check failed on transparent binding: " ++ ceName ce)
+                        Nothing -> Left ("--verified kernel check failed on transparent binding: " ++ ceName ce)
+                _ -> Left ("--verified scope check failed on transparent binding: " ++ ceName ce)
+
+finishVerifiedEntry ::
+    forall (n :: Nat).
+    String ->
+    foreach (sig :: Sig) (g :: IC.Context n) ->
+    CheckedDefs Complete sig (IC.forgetContext g) ->
+    foreach (body :: Expr) (ty :: Ty) ->
+    HasType sig (IC.forgetContext g) body ty ->
+    Either String CompiledArtifacts
+finishVerifiedEntry targetName sig g defs body ty de =
+    case compileCheckedMhs sig (IC.forgetContext g) defs body ty de of
+        MkVerifiedMhs (Is closedE) _ _ _ ->
+            case decidePureRTerm (eraseTerm closedE) of
+                Nothing ->
+                    Left
+                        ( "--verified requires the literal-free PureRTerm fragment, but entry uses primitives or literals: "
+                            ++ targetName
+                        )
+                Just _ -> do
+                    combExpr <- fromKernelCombTerm (compileMhs sig closedE)
+                    let combMod = CombModule targetName [(targetName, combExpr)]
+                        iotaRaw = case compileCheckedIota sig (IC.forgetContext g) defs body ty de of
+                            MkVerifiedIota (Is ce) _ _ _ -> fromKernelIotaTerm (compileIota sig ce)
+                        iotaHalt = case compileCheckedIotaHalt sig (IC.forgetContext g) defs body ty de of
+                            MkVerifiedIotaHalt (Is ce) _ _ _ -> fromKernelIotaTerm (compileIotaHalt sig ce)
+                        iotaTotal = case compileCheckedIotaTotal sig (IC.forgetContext g) defs body ty de of
+                            MkVerifiedIotaTotal (Is ce) _ _ _ -> fromKernelIotaTerm (compileIotaTotal sig ce)
+                    pure
+                        CompiledArtifacts
+                            { caPipeline = "verified (DHCore.Dep.Comb)"
+                            , caCombMod = combMod
+                            , caIotaRaw = iotaRaw
+                            , caIotaHalt = iotaHalt
+                            , caIotaTotal = iotaTotal
+                            , caClosedRTerm = eraseTerm closedE
+                            }
+
+selectIotaTree :: IotaWrap -> CompiledArtifacts -> Either String Iota
+selectIotaTree WrapRaw = caIotaRaw
+selectIotaTree WrapHalt = caIotaHalt
+selectIotaTree WrapTotal = caIotaTotal
+
+-- ---------------------------------------------------------------------------
+-- Differential evaluation and wrapper reporting
+-- ---------------------------------------------------------------------------
+
+runEvalReport :: Int -> Sig -> String -> IotaWrap -> CompiledArtifacts -> IO (Either String String)
+runEvalReport fuel sig entryName wrapMode arts = do
+    let combMod = caCombMod arts
+        closedRTerm = caClosedRTerm arts
+        rtermFuel = min 50000 fuel
         rtermRes = evalRTerm (intToNat rtermFuel) closedRTerm
     rtermVal <- case rtermRes of
         Nothing -> pure (Left ("evalRTerm ran out of fuel (" ++ show rtermFuel ++ " steps)"))
@@ -190,13 +406,14 @@ runEvalReport fuel sig entryName combMod closedRTerm = do
                 combMatch = matchCombRTerm fuel sig combMod expected
                 combBool = readCombBool fuel combMod
                 combNat = readCombNat fuel combMod
-                iotaComp = combModuleToIota combMod
+                iotaComp = caIotaRaw arts
             case (combEv, combMatch) of
                 (Left err, _) -> pure (Left ("evalComb failed: " ++ err))
                 (_, Left err) -> pure (Left ("matchCombRTerm failed: " ++ err))
                 (Right cev, Right (combOk, combMatchSteps)) -> do
                     let headerLines =
                             [ "entry:     " ++ entryName
+                            , "pipeline:  " ++ caPipeline arts
                             , "defs:      " ++ show (length (cmDefs combMod))
                             , "evalRTerm: " ++ show expected
                             , "evalComb:  "
@@ -226,29 +443,129 @@ runEvalReport fuel sig entryName combMod closedRTerm = do
                                 (Left err, _) -> pure (Left ("evalIota failed: " ++ err))
                                 (_, Left err) -> pure (Left ("matchIotaRTerm failed: " ++ err))
                                 (Right iev, Right (iotaOk, iotaMatchSteps)) -> do
-                                    let iotaLines =
-                                            [ "iotaTree:  "
-                                                ++ show (isIotaLeaves st)
-                                                ++ " ι leaves, "
-                                                ++ show (isAppNodes st)
-                                                ++ " apps, depth "
-                                                ++ show (isDepth st)
-                                            , "evalIota:  "
-                                                ++ ierHead iev
-                                                ++ " ("
-                                                ++ show (ierSteps iev)
-                                                ++ " whnf steps, match="
-                                                ++ show iotaOk
-                                                ++ " in "
-                                                ++ show iotaMatchSteps
-                                                ++ " steps)"
-                                                ++ formatScottReadout iotaBool iotaNat
-                                            , "status:    " ++ if combOk && iotaOk then "AGREE" else "MISMATCH"
-                                            ]
-                                        report = unlines (headerLines ++ iotaLines)
-                                    if combOk && iotaOk
-                                        then pure (Right report)
-                                        else pure (Left ("differential check failed\n" ++ report))
+                                    let wrapCheck = checkWrapEval fuel wrapMode iotaBool arts
+                                    case wrapCheck of
+                                        Left err -> pure (Left err)
+                                        Right wrapLines -> do
+                                            let iotaLines =
+                                                    [ "iotaTree:  "
+                                                        ++ show (isIotaLeaves st)
+                                                        ++ " ι leaves, "
+                                                        ++ show (isAppNodes st)
+                                                        ++ " apps, depth "
+                                                        ++ show (isDepth st)
+                                                    , "evalIota:  "
+                                                        ++ ierHead iev
+                                                        ++ " ("
+                                                        ++ show (ierSteps iev)
+                                                        ++ " whnf steps, match="
+                                                        ++ show iotaOk
+                                                        ++ " in "
+                                                        ++ show iotaMatchSteps
+                                                        ++ " steps)"
+                                                        ++ formatScottReadout iotaBool iotaNat
+                                                    ]
+                                                        ++ wrapLines
+                                                        ++ ["status:    " ++ if combOk && iotaOk then "AGREE" else "MISMATCH"]
+                                                report = unlines (headerLines ++ iotaLines)
+                                            if combOk && iotaOk
+                                                then pure (Right report)
+                                                else pure (Left ("differential check failed\n" ++ report))
+
+checkWrapEval ::
+    Int ->
+    IotaWrap ->
+    Either String (Maybe Bool, Int) ->
+    CompiledArtifacts ->
+    Either String [String]
+checkWrapEval _ WrapRaw _ _ = Right []
+checkWrapEval fuel WrapHalt iotaBool arts = do
+    wrapped <- caIotaHalt arts
+    let stW = iotaStats wrapped
+        probeFuel = min 50000 fuel
+    case iotaBool of
+        Right (Just True, _) -> case evalIota fuel wrapped of
+            Left err -> Left ("wrap halt failed on True: " ++ err)
+            Right wEv
+                | ierHead wEv == "ι" ->
+                    Right
+                        [ "iotaWrap:  halt -> ι ("
+                            ++ show (ierSteps wEv)
+                            ++ " whnf steps, "
+                            ++ show (isIotaLeaves stW)
+                            ++ " ι leaves, verified True)"
+                        ]
+                | otherwise ->
+                    Left ("wrap halt expected single leaf ι on True, got " ++ ierHead wEv)
+        Right (Just False, _) -> case evalIota probeFuel wrapped of
+            Left _ ->
+                Right
+                    [ "iotaWrap:  halt -> diverged as expected (exhausted "
+                        ++ show probeFuel
+                        ++ " step probe, "
+                        ++ show (isIotaLeaves stW)
+                        ++ " ι leaves, verified False)"
+                    ]
+            Right wEv ->
+                Left ("wrap halt unexpectedly reached WHNF " ++ ierHead wEv ++ " on False")
+        _ -> case evalIota probeFuel wrapped of
+            Left _ ->
+                Right
+                    [ "iotaWrap:  halt -> exhausted "
+                        ++ show probeFuel
+                        ++ " step probe ("
+                        ++ show (isIotaLeaves stW)
+                        ++ " ι leaves)"
+                    ]
+            Right wEv ->
+                Right
+                    [ "iotaWrap:  halt -> "
+                        ++ ierHead wEv
+                        ++ " ("
+                        ++ show (ierSteps wEv)
+                        ++ " whnf steps, "
+                        ++ show (isIotaLeaves stW)
+                        ++ " ι leaves)"
+                    ]
+checkWrapEval fuel WrapTotal iotaBool arts = do
+    wrapped <- caIotaTotal arts
+    let stW = iotaStats wrapped
+    wEv <- case evalIota fuel wrapped of
+        Left err -> Left ("wrap total failed: " ++ err)
+        Right r -> Right r
+    case iotaBool of
+        Right (Just True, _)
+            | ierHead wEv == "ι" ->
+                Right
+                    [ "iotaWrap:  total -> ι ("
+                        ++ show (ierSteps wEv)
+                        ++ " whnf steps, "
+                        ++ show (isIotaLeaves stW)
+                        ++ " ι leaves, verified True)"
+                    ]
+            | otherwise ->
+                Left ("wrap total expected ι on True, got " ++ ierHead wEv)
+        Right (Just False, _)
+            | ierHead wEv == "K" ->
+                Right
+                    [ "iotaWrap:  total -> K ("
+                        ++ show (ierSteps wEv)
+                        ++ " whnf steps, "
+                        ++ show (isIotaLeaves stW)
+                        ++ " ι leaves, verified False)"
+                    ]
+            | otherwise ->
+                Left ("wrap total expected K on False, got " ++ ierHead wEv)
+        _ ->
+            Right
+                [ "iotaWrap:  total -> "
+                    ++ ierHead wEv
+                    ++ " ("
+                    ++ show (ierSteps wEv)
+                    ++ " whnf steps, "
+                    ++ show (isIotaLeaves stW)
+                    ++ " ι leaves)"
+                ]
 
 formatScottReadout ::
     Either String (Maybe Bool, Int) ->
@@ -284,23 +601,39 @@ main = do
             writeOutput (optOutput opts) (unlines rows)
         else do
             entryName <- either die pure (chooseEntry (ohsModuleName ohs) (optEntry opts) env)
-            (combMod, closedRTerm) <- either die pure (compileCheckedEntry env entryName)
+            let wrapValid = case optFormat opts of
+                    FmtIota -> True
+                    FmtSexp -> True
+                    FmtEval -> True
+                    _ -> optWrap opts == WrapRaw
+            unless wrapValid (die "--wrap halt|total only applies to --format iota|sexp|eval")
+            arts <-
+                either
+                    die
+                    pure
+                    ( if optVerified opts
+                        then compileVerifiedArtifacts env entryName
+                        else compileHostArtifacts env entryName
+                    )
             case optFormat opts of
                 FmtComb -> do
-                    out <- either die pure (emitCombV84 combMod)
+                    out <- either die pure (emitCombV84 (caCombMod arts))
+                    writeOutput (optOutput opts) (out ++ "\n")
+                FmtCombPrint -> do
+                    out <- either die pure (emitCombV84Print (caCombMod arts))
                     writeOutput (optOutput opts) (out ++ "\n")
                 FmtJson -> do
-                    out <- either die pure (emitCombinateJson combMod)
+                    out <- either die pure (emitCombinateJson (caCombMod arts))
                     writeOutput (optOutput opts) (out ++ "\n")
                 FmtIota -> do
-                    tree <- either die pure (combModuleToIota combMod)
+                    tree <- either die pure (selectIotaTree (optWrap opts) arts)
                     writeOutput (optOutput opts) (encodeIotaBits tree ++ "\n")
                 FmtSexp -> do
-                    tree <- either die pure (combModuleToIota combMod)
+                    tree <- either die pure (selectIotaTree (optWrap opts) arts)
                     writeOutput (optOutput opts) (encodeIotaSexp tree ++ "\n")
                 FmtEval -> do
                     let sig = checkedEnvSig env
-                    res <- runEvalReport (optFuel opts) sig entryName combMod closedRTerm
+                    res <- runEvalReport (optFuel opts) sig entryName (optWrap opts) arts
                     case res of
                         Left err -> die err
                         Right report -> do

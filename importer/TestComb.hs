@@ -22,6 +22,7 @@ This executable verifies:
 module Main (main) where
 
 import Control.Monad (unless, when)
+import DHCore.Dep.Comb (compileIota, compileIotaHalt, compileIotaTotal, compileMhs)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import qualified DHCore.Dep.Force as DepForce
@@ -46,23 +47,29 @@ import DHCoreHost.Combinators (
     compileCheckedEntry,
     compileRTerm,
     emitCombV84,
+    emitCombV84Expr,
     emitCombV84Print,
+    emitCombV84PrintExpr,
     emitCombinateJson,
     evalComb,
+    fromKernelCombTerm,
     matchCombRTerm,
     readCombBool,
     readCombNat,
  )
 import DHCoreHost.Iota (
     Iota (..),
+    IotaEvalResult (..),
     IotaStats (..),
     combModuleToIota,
     combToIota,
     encodeIotaBits,
     encodeIotaSexp,
     evalIota,
+    fromKernelIotaTerm,
     iotaI,
     iotaK,
+    iotaOmega,
     iotaS,
     iotaStats,
     matchIotaRTerm,
@@ -70,6 +77,8 @@ import DHCoreHost.Iota (
     parseIotaSexp,
     readIotaBool,
     readIotaNat,
+    wrapIotaHalt,
+    wrapIotaTotal,
  )
 import DHCoreHost.Link (checkLinkedOhs)
 import DHCoreHost.OHS (OhsModule (..), readOhsFile)
@@ -298,7 +307,32 @@ testCanonicalIota = do
     assert "parse truncated bit" (case parseIotaBits "01" of Left _ -> True; Right _ -> False)
     assert "parse trailing bit" (case parseIotaBits "11" of Left _ -> True; Right _ -> False)
     assert "parse invalid sexp" (case parseIotaSexp "(1 1" of Left _ -> True; Right _ -> False)
-    putStrLn "PASS canonical Iota bit-code and sexp encodings"
+    assert "iotaOmega has 18 ι leaves" (isIotaLeaves (iotaStats iotaOmega) == 18)
+    -- Verify host halt/total wrappers and 1-to-1 kernel converters agree on True and False.
+    kMhsT <- assertRight "fromKernelCombTerm True" (fromKernelCombTerm (compileMhs miniSig eTrue))
+    kMhsF <- assertRight "fromKernelCombTerm False" (fromKernelCombTerm (compileMhs miniSig eFalse))
+    assert "kernel compileMhs True == A" (kMhsT == CComb CA)
+    assert "kernel compileMhs False == K" (kMhsF == CComb CK)
+    v84T <- assertRight "emitCombV84Expr True" (emitCombV84Expr "t" kMhsT)
+    v84PrintT <- assertRight "emitCombV84PrintExpr True" (emitCombV84PrintExpr "t" kMhsT)
+    assert "emitCombV84Expr header" ("v8.4\n" `isPrefixOf` v84T)
+    assert "emitCombV84PrintExpr IO.print" ("IO.print " `isInfixOf` v84PrintT)
+    kIotaT <- assertRight "fromKernelIotaTerm True" (fromKernelIotaTerm (compileIota miniSig eTrue))
+    kIotaF <- assertRight "fromKernelIotaTerm False" (fromKernelIotaTerm (compileIota miniSig eFalse))
+    kHaltT <- assertRight "fromKernelIotaTerm halt True" (fromKernelIotaTerm (compileIotaHalt miniSig eTrue))
+    kHaltF <- assertRight "fromKernelIotaTerm halt False" (fromKernelIotaTerm (compileIotaHalt miniSig eFalse))
+    kTotT <- assertRight "fromKernelIotaTerm total True" (fromKernelIotaTerm (compileIotaTotal miniSig eTrue))
+    kTotF <- assertRight "fromKernelIotaTerm total False" (fromKernelIotaTerm (compileIotaTotal miniSig eFalse))
+    assert "wrapIotaHalt matches kernel compileIotaHalt" (wrapIotaHalt kIotaT == kHaltT && wrapIotaHalt kIotaF == kHaltF)
+    assert "wrapIotaTotal matches kernel compileIotaTotal" (wrapIotaTotal kIotaT == kTotT && wrapIotaTotal kIotaF == kTotF)
+    evHaltT <- assertRight "evalIota halt True" (evalIota 50000 kHaltT)
+    assert "halt True reduces to single leaf ι" (ierHead evHaltT == "ι")
+    assert "halt False diverges" (case evalIota 10000 kHaltF of Left _ -> True; Right _ -> False)
+    evTotT <- assertRight "evalIota total True" (evalIota 50000 kTotT)
+    evTotF <- assertRight "evalIota total False" (evalIota 50000 kTotF)
+    assert "total True reduces to ι" (ierHead evTotT == "ι")
+    assert "total False reduces to K" (ierHead evTotF == "K")
+    putStrLn "PASS canonical Iota bit-code, sexp, halt/total wrappers, and kernel converters"
 
 testBasisCombinators :: IO ()
 testBasisCombinators = do
