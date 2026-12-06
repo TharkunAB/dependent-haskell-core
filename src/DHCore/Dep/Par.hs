@@ -80,6 +80,7 @@ module DHCore.Dep.Par (
     joinNomShift (..),
     joinArgsNomShift (..),
     joinNomSubst (..),
+    joinNomSubst2 (..),
     joinNomSubstParamsU (..),
     joinNomApply (..),
     joinNomNth (..),
@@ -1461,9 +1462,27 @@ starNomSubst _ _ _ StarRefl = StarRefl
 starNomSubst c s a (StarStep p rest) = case parNomTarget a p of
     Is a1 -> StarStep (parNomSubst c s (parNomRefl s) a p) (starNomSubst c s a1 rest)
 
+-- | Many nominal steps in the substituted argument.
+starNomSubstArg :: foreach (c :: Nat) (s :: U) -> ParNomStar sig s s' -> foreach (a :: U) -> ParNomStar sig (substU c s a) (substU c s' a)
+starNomSubstArg _ _ StarRefl _ = StarRefl
+starNomSubstArg c s (StarStep ps rest) a = case parNomTarget s ps of
+    Is s1 -> StarStep (parNomSubst c s ps a (parNomRefl a)) (starNomSubstArg c s1 rest a)
+
 -- | Substitution preserves 'JoinNom'.
 joinNomSubst :: foreach (c :: Nat) (s :: U) (a :: U) (b :: U) -> JoinNom sig a b -> JoinNom sig (substU c s a) (substU c s b)
 joinNomSubst c s a b (Rew.MkJoin x y) = Rew.MkJoin (starNomSubst c s a x) (starNomSubst c s b y)
+
+-- | Two-sided substitution preserves 'JoinNom'.
+joinNomSubst2 ::
+    foreach (c :: Nat) (s1 :: U) (s2 :: U) (a :: U) (b :: U) ->
+    JoinNom sig s1 s2 ->
+    JoinNom sig a b ->
+    JoinNom sig (substU c s1 a) (substU c s2 b)
+joinNomSubst2 c s1 s2 a b (Rew.MkJoin sx sy) (Rew.MkJoin ax ay) = case starNomTarget s1 sx of
+    Is sm ->
+        Rew.MkJoin
+            (starTrans (starNomSubstArg c s1 sx a) (starNomSubst c sm a ax))
+            (starTrans (starNomSubstArg c s2 sy b) (starNomSubst c sm b ay))
 
 -- | Lift a list reduction through 'substParamsU'.
 parsNomStarSubstParams :: foreach (as :: List U) (u :: U) -> ParsNomStar sig as bs -> ParNomStar sig (substParamsU as u) (substParamsU bs u)

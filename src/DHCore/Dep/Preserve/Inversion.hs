@@ -249,7 +249,13 @@ coEndsOk sig g (CoDom co) nc (CDom l r d) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk (viewDomEnd l) (viewDomEnd r)
 coEndsOk sig g (CoCod co) nc (CCod d) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
-coEndsOk sig g (CoInst co _) nc (CInst d _) = case coEndsOk sig g co nc d of
+coEndsOk sig g (CoInst co arg) nc (CInst d darg _ _) = case coEndsOk sig g co nc d of
+    CoEndsOk Refl Refl -> case coEndsOk sig g arg nc darg of
+        CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoInstR co arg) nc (CInstR d darg _ _) = case coEndsOk sig g co nc d of
+    CoEndsOk Refl Refl -> case coEndsOk sig g arg nc darg of
+        CoEndsOk Refl Refl -> CoEndsOk Refl Refl
+coEndsOk sig g (CoCoInst co _ _) nc (CCoInst d _ _) = case coEndsOk sig g co nc d of
     CoEndsOk Refl Refl -> CoEndsOk Refl Refl
 coEndsOk _ _ (CoGReflFun _ _) _ (CGReflFun _) = CoEndsOk Refl Refl
 coEndsOk _ _ (CoGRefl _ _) _ (CGRefl _ _) = CoEndsOk Refl Refl

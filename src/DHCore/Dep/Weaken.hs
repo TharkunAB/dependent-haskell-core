@@ -312,12 +312,28 @@ coWk sig c g (CoPiDom co) ins (CPiDom d) = CPiDom (coWk sig c g co ins d)
 coWk sig c g (CoDom co) ins (CDom v1 v2 d) = case coEnds sig g co d of
     Is2 t1 t2 -> CDom (shiftFunView c t1 v1) (shiftFunView c t2 v2) (coWk sig c g co ins d)
 coWk sig c g (CoCod co) ins (CCod d) = CCod (coWk sig c g co ins d)
-coWk sig c g (CoInst co t) ins (CInst d kt) = case coEnds sig g co d of
-    Is2 (TAll _ _ b1) (TAll _ _ b2) -> case shiftInstTy Zero c LEZero (typeRepl t) b1 of
-        Refl -> case shiftInstTy Zero c LEZero (typeRepl t) b2 of
-            Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t) of
-                Refl -> case shiftUnreflect c t of
-                    Refl -> CInst (coWk sig c g co ins d) (kindWk sig c g t ins kt)
+coWk sig c g (CoInst co arg) ins (CInst d darg kt1 kt2) = case coEnds sig g co d of
+    Is2 (TAll _ _ b1) (TAll _ _ b2) -> case coEnds sig g arg darg of
+        Is2 t1 t2 -> case shiftInstTy Zero c LEZero (typeRepl t1) b1 of
+            Refl -> case shiftInstTy Zero c LEZero (typeRepl t2) b2 of
+                Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t1) of
+                    Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t2) of
+                        Refl -> case shiftUnreflect c t1 of
+                            Refl -> case shiftUnreflect c t2 of
+                                Refl -> CInst (coWk sig c g co ins d) (coWk sig c g arg ins darg) (kindWk sig c g t1 ins kt1) (kindWk sig c g t2 ins kt2)
+coWk sig c g (CoInstR co arg) ins (CInstR d darg kt1 kt2) = case coEnds sig g co d of
+    Is2 (TPi _ _ b1) (TPi _ _ b2) -> case coEnds sig g arg darg of
+        Is2 t1 t2 -> case shiftInstTy Zero c LEZero (typeRepl t1) b1 of
+            Refl -> case shiftInstTy Zero c LEZero (typeRepl t2) b2 of
+                Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t1) of
+                    Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t2) of
+                        Refl -> case shiftUnreflect c t1 of
+                            Refl -> case shiftUnreflect c t2 of
+                                Refl -> CInstR (coWk sig c g co ins d) (coWk sig c g arg ins darg) (kindWk sig c g t1 ins kt1) (kindWk sig c g t2 ins kt2)
+coWk sig c g (CoCoInst co c1 c2) ins (CCoInst d d1 d2) = case coEnds sig g co d of
+    Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) -> case shiftInstTy Zero c LEZero (coerRepl c1) b1 of
+        Refl -> case shiftInstTy Zero c LEZero (coerRepl c2) b2 of
+            Refl -> CCoInst (coWk sig c g co ins d) (coWk sig c g c1 ins d1) (coWk sig c g c2 ins d2)
 coWk sig c g (CoGReflFun t co) ins (CGReflFun kt) = CGReflFun (kindWk sig c g (TCast t co) ins kt)
 coWk sig c g (CoGRefl t co) ins (CGRefl kt d) = case shiftUnreflect c t of
     Refl -> CGRefl (kindWk sig c g t ins kt) (coWk sig c g co ins d)

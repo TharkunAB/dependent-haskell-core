@@ -247,8 +247,15 @@ substShiftCo c s (CoDom a0) = case substShiftCo c s a0 of
 substShiftCo c s (CoCod a0) = case substShiftCo c s a0 of
     Refl -> Refl
 substShiftCo c s (CoInst a0 a1) = case substShiftCo c s a0 of
-    Refl -> case substShiftTy c s a1 of
+    Refl -> case substShiftCo c s a1 of
         Refl -> Refl
+substShiftCo c s (CoInstR a0 a1) = case substShiftCo c s a0 of
+    Refl -> case substShiftCo c s a1 of
+        Refl -> Refl
+substShiftCo c s (CoCoInst a0 a1 a2) = case substShiftCo c s a0 of
+    Refl -> case substShiftCo c s a1 of
+        Refl -> case substShiftCo c s a2 of
+            Refl -> Refl
 substShiftCo c s (CoGRefl a0 a1) = case substShiftTy c s a0 of
     Refl -> case substShiftCo c s a1 of
         Refl -> Refl
@@ -685,8 +692,15 @@ shiftShiftCo le (CoDom a0) = case shiftShiftCo le a0 of
 shiftShiftCo le (CoCod a0) = case shiftShiftCo le a0 of
     Refl -> Refl
 shiftShiftCo le (CoInst a0 a1) = case shiftShiftCo le a0 of
-    Refl -> case shiftShiftTy le a1 of
+    Refl -> case shiftShiftCo le a1 of
         Refl -> Refl
+shiftShiftCo le (CoInstR a0 a1) = case shiftShiftCo le a0 of
+    Refl -> case shiftShiftCo le a1 of
+        Refl -> Refl
+shiftShiftCo le (CoCoInst a0 a1 a2) = case shiftShiftCo le a0 of
+    Refl -> case shiftShiftCo le a1 of
+        Refl -> case shiftShiftCo le a2 of
+            Refl -> Refl
 shiftShiftCo le (CoGRefl a0 a1) = case shiftShiftTy le a0 of
     Refl -> case shiftShiftCo le a1 of
         Refl -> Refl
@@ -1155,8 +1169,15 @@ shiftSubstCo i c le s (CoDom a0) = case shiftSubstCo i c le s a0 of
 shiftSubstCo i c le s (CoCod a0) = case shiftSubstCo i c le s a0 of
     Refl -> Refl
 shiftSubstCo i c le s (CoInst a0 a1) = case shiftSubstCo i c le s a0 of
-    Refl -> case shiftSubstTy i c le s a1 of
+    Refl -> case shiftSubstCo i c le s a1 of
         Refl -> Refl
+shiftSubstCo i c le s (CoInstR a0 a1) = case shiftSubstCo i c le s a0 of
+    Refl -> case shiftSubstCo i c le s a1 of
+        Refl -> Refl
+shiftSubstCo i c le s (CoCoInst a0 a1 a2) = case shiftSubstCo i c le s a0 of
+    Refl -> case shiftSubstCo i c le s a1 of
+        Refl -> case shiftSubstCo i c le s a2 of
+            Refl -> Refl
 shiftSubstCo i c le s (CoGRefl a0 a1) = case shiftSubstTy i c le s a0 of
     Refl -> case shiftSubstCo i c le s a1 of
         Refl -> Refl
@@ -1643,8 +1664,15 @@ shiftInstCo j c le t (CoDom a0) = case shiftInstCo j c le t a0 of
 shiftInstCo j c le t (CoCod a0) = case shiftInstCo j c le t a0 of
     Refl -> Refl
 shiftInstCo j c le t (CoInst a0 a1) = case shiftInstCo j c le t a0 of
-    Refl -> case shiftInstTy j c le t a1 of
+    Refl -> case shiftInstCo j c le t a1 of
         Refl -> Refl
+shiftInstCo j c le t (CoInstR a0 a1) = case shiftInstCo j c le t a0 of
+    Refl -> case shiftInstCo j c le t a1 of
+        Refl -> Refl
+shiftInstCo j c le t (CoCoInst a0 a1 a2) = case shiftInstCo j c le t a0 of
+    Refl -> case shiftInstCo j c le t a1 of
+        Refl -> case shiftInstCo j c le t a2 of
+            Refl -> Refl
 shiftInstCo j c le t (CoGRefl a0 a1) = case shiftInstTy j c le t a0 of
     Refl -> case shiftInstCo j c le t a1 of
         Refl -> Refl
@@ -2142,8 +2170,15 @@ substSubstCo j c le s t (CoDom a0) = case substSubstCo j c le s t a0 of
 substSubstCo j c le s t (CoCod a0) = case substSubstCo j c le s t a0 of
     Refl -> Refl
 substSubstCo j c le s t (CoInst a0 a1) = case substSubstCo j c le s t a0 of
-    Refl -> case substSubstTy j c le s t a1 of
+    Refl -> case substSubstCo j c le s t a1 of
         Refl -> Refl
+substSubstCo j c le s t (CoInstR a0 a1) = case substSubstCo j c le s t a0 of
+    Refl -> case substSubstCo j c le s t a1 of
+        Refl -> Refl
+substSubstCo j c le s t (CoCoInst a0 a1 a2) = case substSubstCo j c le s t a0 of
+    Refl -> case substSubstCo j c le s t a1 of
+        Refl -> case substSubstCo j c le s t a2 of
+            Refl -> Refl
 substSubstCo j c le s t (CoGRefl a0 a1) = case substSubstTy j c le s t a0 of
     Refl -> case substSubstCo j c le s t a1 of
         Refl -> Refl

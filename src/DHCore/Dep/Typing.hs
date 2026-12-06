@@ -551,9 +551,22 @@ data CoHas sig g co t1 t2 where
         CoHas sig g co (TArr mf1 a1 b1) (TArr mf2 a2 b2) ->
         CoHas sig g (CoCod co) b1 b2
     CInst ::
-        CoHas sig g co (TAll mf1 k b1) (TAll mf2 k b2) ->
-        HasKind sig g t k ->
-        CoHas sig g (CoInst co t) (instTy b1 t) (instTy b2 t)
+        CoHas sig g co (TAll mf1 k1 b1) (TAll mf2 k2 b2) ->
+        CoHas sig g arg t1 t2 ->
+        HasKind sig g t1 k1 ->
+        HasKind sig g t2 k2 ->
+        CoHas sig g (CoInst co arg) (instTy b1 t1) (instTy b2 t2)
+    CInstR ::
+        CoHas sig g co (TPi vl a1 b1) (TPi vr a2 b2) ->
+        CoHas sig g arg t1 t2 ->
+        HasKind sig g t1 (KTy a1) ->
+        HasKind sig g t2 (KTy a2) ->
+        CoHas sig g (CoInstR co arg) (instTy b1 t1) (instTy b2 t2)
+    CCoInst ::
+        CoHas sig g co (TCoArr l1 r1 b1) (TCoArr l2 r2 b2) ->
+        CoHas sig g c1 l1 r1 ->
+        CoHas sig g c2 l2 r2 ->
+        CoHas sig g (CoCoInst co c1 c2) (instCo b1 c1) (instCo b2 c2)
     CGReflFun ::
         HasKind sig g (TCast h scoped) (KFun m a b) ->
         CoHas sig g (CoGReflFun h scoped) h (TCast h scoped)

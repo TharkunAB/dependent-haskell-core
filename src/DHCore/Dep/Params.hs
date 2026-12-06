@@ -1075,8 +1075,15 @@ shiftParamsDCo d c ts (CoDom a0) = case shiftParamsDCo d c ts a0 of
 shiftParamsDCo d c ts (CoCod a0) = case shiftParamsDCo d c ts a0 of
     Refl -> Refl
 shiftParamsDCo d c ts (CoInst a0 a1) = case shiftParamsDCo d c ts a0 of
-    Refl -> case shiftParamsDTy d c ts a1 of
+    Refl -> case shiftParamsDCo d c ts a1 of
         Refl -> Refl
+shiftParamsDCo d c ts (CoInstR a0 a1) = case shiftParamsDCo d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> Refl
+shiftParamsDCo d c ts (CoCoInst a0 a1 a2) = case shiftParamsDCo d c ts a0 of
+    Refl -> case shiftParamsDCo d c ts a1 of
+        Refl -> case shiftParamsDCo d c ts a2 of
+            Refl -> Refl
 shiftParamsDCo d c ts (CoGRefl a0 a1) = case shiftParamsDTy d c ts a0 of
     Refl -> case shiftParamsDCo d c ts a1 of
         Refl -> Refl
@@ -1529,8 +1536,15 @@ substParamsDUCo d c k0 e0 ur ts (CoDom a0) = case substParamsDUCo d c k0 e0 ur t
 substParamsDUCo d c k0 e0 ur ts (CoCod a0) = case substParamsDUCo d c k0 e0 ur ts a0 of
     Refl -> Refl
 substParamsDUCo d c k0 e0 ur ts (CoInst a0 a1) = case substParamsDUCo d c k0 e0 ur ts a0 of
-    Refl -> case substParamsDUTy d c k0 e0 ur ts a1 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
         Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoInstR a0 a1) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> Refl
+substParamsDUCo d c k0 e0 ur ts (CoCoInst a0 a1 a2) = case substParamsDUCo d c k0 e0 ur ts a0 of
+    Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
+        Refl -> case substParamsDUCo d c k0 e0 ur ts a2 of
+            Refl -> Refl
 substParamsDUCo d c k0 e0 ur ts (CoGRefl a0 a1) = case substParamsDUTy d c k0 e0 ur ts a0 of
     Refl -> case substParamsDUCo d c k0 e0 ur ts a1 of
         Refl -> Refl
@@ -2003,8 +2017,15 @@ substParamsInstDCo d e0 ur ts te (CoDom a0) = case substParamsInstDCo d e0 ur ts
 substParamsInstDCo d e0 ur ts te (CoCod a0) = case substParamsInstDCo d e0 ur ts te a0 of
     Refl -> Refl
 substParamsInstDCo d e0 ur ts te (CoInst a0 a1) = case substParamsInstDCo d e0 ur ts te a0 of
-    Refl -> case substParamsInstDTy d e0 ur ts te a1 of
+    Refl -> case substParamsInstDCo d e0 ur ts te a1 of
         Refl -> Refl
+substParamsInstDCo d e0 ur ts te (CoInstR a0 a1) = case substParamsInstDCo d e0 ur ts te a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts te a1 of
+        Refl -> Refl
+substParamsInstDCo d e0 ur ts te (CoCoInst a0 a1 a2) = case substParamsInstDCo d e0 ur ts te a0 of
+    Refl -> case substParamsInstDCo d e0 ur ts te a1 of
+        Refl -> case substParamsInstDCo d e0 ur ts te a2 of
+            Refl -> Refl
 substParamsInstDCo d e0 ur ts te (CoGRefl a0 a1) = case substParamsInstDTy d e0 ur ts te a0 of
     Refl -> case substParamsInstDCo d e0 ur ts te a1 of
         Refl -> Refl
@@ -2441,8 +2462,15 @@ substParamsShiftDCo d c u ts ts' (CoDom a0) ins = case substParamsShiftDCo d c u
 substParamsShiftDCo d c u ts ts' (CoCod a0) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
     Refl -> Refl
 substParamsShiftDCo d c u ts ts' (CoInst a0 a1) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
-    Refl -> case substParamsShiftDTy d c u ts ts' a1 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
         Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoInstR a0 a1) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> Refl
+substParamsShiftDCo d c u ts ts' (CoCoInst a0 a1 a2) ins = case substParamsShiftDCo d c u ts ts' a0 ins of
+    Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
+        Refl -> case substParamsShiftDCo d c u ts ts' a2 ins of
+            Refl -> Refl
 substParamsShiftDCo d c u ts ts' (CoGRefl a0 a1) ins = case substParamsShiftDTy d c u ts ts' a0 ins of
     Refl -> case substParamsShiftDCo d c u ts ts' a1 ins of
         Refl -> Refl
@@ -2846,8 +2874,15 @@ substParamsShiftCompDCo c d le ts ts' (CoDom a0) si = case substParamsShiftCompD
 substParamsShiftCompDCo c d le ts ts' (CoCod a0) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
     Refl -> Refl
 substParamsShiftCompDCo c d le ts ts' (CoInst a0 a1) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
-    Refl -> case substParamsShiftCompDTy c d le ts ts' a1 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
         Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoInstR a0 a1) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> Refl
+substParamsShiftCompDCo c d le ts ts' (CoCoInst a0 a1 a2) si = case substParamsShiftCompDCo c d le ts ts' a0 si of
+    Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
+        Refl -> case substParamsShiftCompDCo c d le ts ts' a2 si of
+            Refl -> Refl
 substParamsShiftCompDCo c d le ts ts' (CoGRefl a0 a1) si = case substParamsShiftCompDTy c d le ts ts' a0 si of
     Refl -> case substParamsShiftCompDCo c d le ts ts' a1 si of
         Refl -> Refl
@@ -3268,8 +3303,15 @@ substParamsCompDCo d ts us (CoDom a0) = case substParamsCompDCo d ts us a0 of
 substParamsCompDCo d ts us (CoCod a0) = case substParamsCompDCo d ts us a0 of
     Refl -> Refl
 substParamsCompDCo d ts us (CoInst a0 a1) = case substParamsCompDCo d ts us a0 of
-    Refl -> case substParamsCompDTy d ts us a1 of
+    Refl -> case substParamsCompDCo d ts us a1 of
         Refl -> Refl
+substParamsCompDCo d ts us (CoInstR a0 a1) = case substParamsCompDCo d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> Refl
+substParamsCompDCo d ts us (CoCoInst a0 a1 a2) = case substParamsCompDCo d ts us a0 of
+    Refl -> case substParamsCompDCo d ts us a1 of
+        Refl -> case substParamsCompDCo d ts us a2 of
+            Refl -> Refl
 substParamsCompDCo d ts us (CoGRefl a0 a1) = case substParamsCompDTy d ts us a0 of
     Refl -> case substParamsCompDCo d ts us a1 of
         Refl -> Refl
@@ -3795,9 +3837,19 @@ iterDistCoCod _ [] _ = Refl
 iterDistCoCod d (_ : ts) a0 = case iterDistCoCod (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoInst :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) (a1 :: Ty) -> iterSubstCo d ts (CoInst a0 a1) :~: CoInst (iterSubstCo d ts a0) (iterSubstTy d ts a1)
+iterDistCoInst :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoInst a0 a1) :~: CoInst (iterSubstCo d ts a0) (iterSubstCo d ts a1)
 iterDistCoInst _ [] _ _ = Refl
 iterDistCoInst d (_ : ts) a0 a1 = case iterDistCoInst (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoInstR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoInstR a0 a1) :~: CoInstR (iterSubstCo d ts a0) (iterSubstCo d ts a1)
+iterDistCoInstR _ [] _ _ = Refl
+iterDistCoInstR d (_ : ts) a0 a1 = case iterDistCoInstR (Succ d) ts a0 a1 of
+    Refl -> Refl
+
+iterDistCoCoInst :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) (a1 :: Co) (a2 :: Co) -> iterSubstCo d ts (CoCoInst a0 a1 a2) :~: CoCoInst (iterSubstCo d ts a0) (iterSubstCo d ts a1) (iterSubstCo d ts a2)
+iterDistCoCoInst _ [] _ _ _ = Refl
+iterDistCoCoInst d (_ : ts) a0 a1 a2 = case iterDistCoCoInst (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
 iterDistCoGRefl :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Co) -> iterSubstCo d ts (CoGRefl a0 a1) :~: CoGRefl (iterSubstTy d ts a0) (iterSubstCo d ts a1)
@@ -4366,9 +4418,18 @@ scopedIterCo d ts (I.CoCod x0) ac = case scopedIterCo d ts x0 ac of
     Refl -> case iterDistCoCod d ts (I.forgetCo x0) of
         Refl -> Refl
 scopedIterCo d ts (I.CoInst x0 x1) ac = case scopedIterCo d ts x0 ac of
-    Refl -> case scopedIterTy d ts x1 ac of
-        Refl -> case iterDistCoInst d ts (I.forgetCo x0) (I.forgetTy x1) of
+    Refl -> case scopedIterCo d ts x1 ac of
+        Refl -> case iterDistCoInst d ts (I.forgetCo x0) (I.forgetCo x1) of
             Refl -> Refl
+scopedIterCo d ts (I.CoInstR x0 x1) ac = case scopedIterCo d ts x0 ac of
+    Refl -> case scopedIterCo d ts x1 ac of
+        Refl -> case iterDistCoInstR d ts (I.forgetCo x0) (I.forgetCo x1) of
+            Refl -> Refl
+scopedIterCo d ts (I.CoCoInst x0 x1 x2) ac = case scopedIterCo d ts x0 ac of
+    Refl -> case scopedIterCo d ts x1 ac of
+        Refl -> case scopedIterCo d ts x2 ac of
+            Refl -> case iterDistCoCoInst d ts (I.forgetCo x0) (I.forgetCo x1) (I.forgetCo x2) of
+                Refl -> Refl
 scopedIterCo d ts (I.CoGRefl x0 x1) ac = case scopedIterTy d ts x0 ac of
     Refl -> case scopedIterCo d ts x1 ac of
         Refl -> case iterDistCoGRefl d ts (I.forgetTy x0) (I.forgetCo x1) of

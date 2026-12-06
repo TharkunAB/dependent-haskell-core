@@ -526,8 +526,12 @@ data Co
       CoDom Co
     | -- | Nominal codomain decomposition of an arrow coercion.
       CoCod Co
-    | -- | Nominal instantiation of a universal coercion at a type.
-      CoInst Co Ty
+    | -- | Nominal instantiation of a universal coercion at a nominal argument coercion (Pico @Co_InstIrrel@).
+      CoInst Co Co
+    | -- | Nominal instantiation of a retained function coercion at a nominal argument coercion (Pico @Co_InstRel@).
+      CoInstR Co Co
+    | -- | Nominal instantiation of a coercion-arrow coercion at two evidence coercions (Pico @Co_CInst@).
+      CoCoInst Co Co Co
     | {- | Heterogeneous nominal coherence coercion (GHC @GRefl Nominal t (MCo co)@,
       Pico @Co_Coherence@): relates a value-kinded type @t@ to its cast
       @TTm (ECast (unreflect t) co)@.
@@ -939,7 +943,9 @@ shiftCo c (CoPiD vl vr c1 c2) = CoPiD vl vr (shiftCo c c1) (shiftCo (Succ c) c2)
 shiftCo c (CoPiDom co) = CoPiDom (shiftCo c co)
 shiftCo c (CoDom co) = CoDom (shiftCo c co)
 shiftCo c (CoCod co) = CoCod (shiftCo c co)
-shiftCo c (CoInst co t) = CoInst (shiftCo c co) (shiftTy c t)
+shiftCo c (CoInst co arg) = CoInst (shiftCo c co) (shiftCo c arg)
+shiftCo c (CoInstR co arg) = CoInstR (shiftCo c co) (shiftCo c arg)
+shiftCo c (CoCoInst co c1 c2) = CoCoInst (shiftCo c co) (shiftCo c c1) (shiftCo c c2)
 shiftCo c (CoGReflFun t co) = CoGReflFun (shiftTy c t) (shiftRCo c co)
 shiftCo c (CoGRefl t co) = CoGRefl (shiftTy c t) (shiftCo c co)
 
@@ -987,7 +993,9 @@ substCo c s (CoPiD vl vr c1 c2) = CoPiD vl vr (substCo c s c1) (substCo (Succ c)
 substCo c s (CoPiDom co) = CoPiDom (substCo c s co)
 substCo c s (CoDom co) = CoDom (substCo c s co)
 substCo c s (CoCod co) = CoCod (substCo c s co)
-substCo c s (CoInst co t) = CoInst (substCo c s co) (substTy c s t)
+substCo c s (CoInst co arg) = CoInst (substCo c s co) (substCo c s arg)
+substCo c s (CoInstR co arg) = CoInstR (substCo c s co) (substCo c s arg)
+substCo c s (CoCoInst co c1 c2) = CoCoInst (substCo c s co) (substCo c s c1) (substCo c s c2)
 substCo c s (CoGReflFun t co) = CoGReflFun (substTy c s t) (substRCo c s co)
 substCo c s (CoGRefl t co) = CoGRefl (substTy c s t) (substCo c s co)
 
@@ -1513,7 +1521,9 @@ substParamsCoD d ts (CoPiD vl vr c1 c2) = CoPiD vl vr (substParamsCoD d ts c1) (
 substParamsCoD d ts (CoPiDom co) = CoPiDom (substParamsCoD d ts co)
 substParamsCoD d ts (CoDom co) = CoDom (substParamsCoD d ts co)
 substParamsCoD d ts (CoCod co) = CoCod (substParamsCoD d ts co)
-substParamsCoD d ts (CoInst co t) = CoInst (substParamsCoD d ts co) (substParamsD d ts t)
+substParamsCoD d ts (CoInst co arg) = CoInst (substParamsCoD d ts co) (substParamsCoD d ts arg)
+substParamsCoD d ts (CoInstR co arg) = CoInstR (substParamsCoD d ts co) (substParamsCoD d ts arg)
+substParamsCoD d ts (CoCoInst co c1 c2) = CoCoInst (substParamsCoD d ts co) (substParamsCoD d ts c1) (substParamsCoD d ts c2)
 substParamsCoD d ts (CoGReflFun t co) = CoGReflFun (substParamsD d ts t) (substParamsRCoD d ts co)
 substParamsCoD d ts (CoGRefl t co) = CoGRefl (substParamsD d ts t) (substParamsCoD d ts co)
 

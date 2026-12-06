@@ -1138,6 +1138,47 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   closes `SEq` slots with `TCoArr` (`coerBinder`) and instantiates them through
   `CoInput`, `castCoer`, and `openCoer` (`HitCoer`).
 
+### Coercion instantiation with coercion arguments (Slice 9b-1, step 3)
+
+* **Three nominal instantiation forms (thesis, Figure 5.11, page 113).**
+  * `CoInst :: Co -> Co -> Co` (`CInst`, Pico `Co_InstIrrel` `γ@{η}`):
+    generalizes single-type `CoInst co t` to a nominal argument coercion
+    `arg :: t1 ~ t2` across possibly different binder kinds `k1` and `k2`,
+    with premises `HasKind sig g t1 k1` and `HasKind sig g t2 k2`. Single-type
+    instantiation is `CoInst co (CoRefl t)`.
+  * `CoInstR :: Co -> Co -> Co` (`CInstR`, Pico `Co_InstRel` `γ@η`):
+    instantiates a nominal coercion between two `TPi` types with a nominal
+    argument coercion `arg :: t1 ~ t2`, with premises `HasKind sig g t1 (KTy
+    a1)` and `HasKind sig g t2 (KTy a2)`.
+  * `CoCoInst :: Co -> Co -> Co -> Co` (`CCoInst`, Pico `Co_CInst` `η@(γ1,
+    γ2)`): instantiates a nominal coercion between two `TCoArr` types with two
+    nominal evidence coercions `c1 :: l1 ~ r1` and `c2 :: l2 ~ r2`.
+* **Relevance on `CInstR` premises.** `CInstR` checks `HasKind sig g t1 (KTy
+  a1)` and `HasKind sig g t2 (KTy a2)` rather than `HasType sig g`. This
+  matches `CInst`, works under `EType (KTy _)` binders (matching Pico's
+  `Rel(Γ)` regularity in Lemma C.43, thesis page 234), and lets the checker
+  handle every `arg :: Co` through `nominalAt`. Because `KPi` binds `ERet a`
+  in `g`, `DHCore.Dep.Check.nominalKind` recovers `HasType sig g` on concrete
+  `CoRefl`/`CoGRefl` arguments via `endTermIn` and falls back to
+  `termFromKind`, independent bodies, or canonical kinding.
+* **Consistency (`Complete.hs` and `Par.hs`).** `joinNomSubst2` lifts
+  two-sided `parNomSubst` to `JoinNom`, discharging `CInst` and `CInstR`.
+  `CCoInst` uses `joinNomSubst Zero (nthU [] Zero)` because both `c1` and `c2`
+  erase to `uBullet`.
+* **Importer coverage (`DepImport.hs`) and extension.** Nominal `R.InstCo c
+  argCo` translates to `CoInst` on `TyVar` binders (both reflexive and
+  non-reflexive) and to `CoCoInst` on nominal `CoVar` binders (`CoercionTy`
+  endpoints). Nominal `R.SelCo (R.SelForAll R.SelKind) c` over index-kinded
+  universal coercions translates to `CoAllDom`. Representational `R.InstCo`
+  unwraps `R.SubCo` via `unSubNomCo` to `RCoSub (CoInst ...)` (matching GHC
+  `-O2` Core in `importer/examples/DepInstCo.hs`), while genuinely
+  representational `R.InstCo` remains reflexive-only via `RCoInst RCo Ty`
+  (`SPushRTApp`); supporting non-reflexive representational `R.InstCo` (via a
+  dedicated `RCoInstCo RCo Co`) is a strict extension.
+  GHC Core does not emit `InstCo` on `DepFunTy` (`CoInstR`) or unboxed `~#`
+  foralls (`CoCoInst`) from surface Haskell; kernel tests in `test/DepTests.hs`
+  and `test/DepEndpointKinds.hs` cover both forms.
+
 ### Appendix C theorem mapping (Slice 11d)
 
 The table below maps every numbered definition, notation, property, lemma, and

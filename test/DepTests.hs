@@ -821,7 +821,7 @@ sigTests =
     , SigTest "reject EAbsurd on identical datatype head (Nat ~ Nat)" sigTypeEq (EAbsurd boolTy (CoRefl natTy)) Nothing
     , SigTest "reject EAbsurd on identical arrow head" sigTypeEq (EAbsurd boolTy (CoRefl (TArr unmatchableTy natTy boolTy))) Nothing
     , SigTest "reject CoDom on non-arrow" sigTypeEq (ECast zeroE (CoDom (CoRefl natTy))) Nothing
-    , SigTest "reject CoInst with wrong argument kind" sigTypeEq (ECast zeroE (CoInst (CoRefl (TAll unmatchableTy KType (TVar n0))) proZ)) Nothing
+    , SigTest "reject CoInst with wrong argument kind" sigTypeEq (ECast zeroE (CoInst (CoRefl (TAll unmatchableTy KType (TVar n0))) (CoRefl proZ))) Nothing
     , SigTest "reject forging nominal TyEq Age Nat with CoRefl" sigTypeEq (ECon n12 n0 [ageTy, natTy] [TagCo] [] [RANom (CoRefl ageTy)] []) Nothing
     ]
   where
@@ -1097,7 +1097,7 @@ coAllInstFunE =
                             [TArr unmatchableTy natTy (TVar n3), TArr unmatchableTy natTy (TVar n2)]
                             [TagCo]
                             []
-                            [RANom (CoInst (CoAll unmatchableTy KType (CoArr unmatchableTy (CoRefl (TVar n0)) (CoVar n1))) natTy)]
+                            [RANom (CoInst (CoAll unmatchableTy KType (CoArr unmatchableTy (CoRefl (TVar n0)) (CoVar n1))) (CoRefl natTy))]
                             []
                         )
                     ]
@@ -1946,6 +1946,148 @@ slice9bStep2EraseZeroTests =
     , ("rep push through SEq-bound CoVar erases to 0 steps", pushRepCoCastBoxE)
     ]
 
+-- | Slice 9b-1 step 3 tests: CoInst (Co_InstIrrel), CoInstR (Co_InstRel), CoCoInst (Co_CInst).
+slice9bStep3SigTests :: [SigTest]
+slice9bStep3SigTests =
+    [ SigTest
+        "CoInst with non-reflexive CoStep argument"
+        sigTag
+        (ECast (vnilE boolTy) (CoSym (CoInst (CoRefl (TAll unmatchableTy natK (vecTy boolTy (TVar n0)))) (CoStep (EApp idE zeroE) zeroE))))
+        (Just (vecTy boolTy (TTm (EApp idE zeroE))))
+    , SigTest
+        "CoInst across heterogeneous kinds with CoGRefl"
+        sigTag
+        ( ETLam
+            KType
+            ( ECoLam
+                natTy
+                (TVar n0)
+                ( ECoLam
+                    (TAll unmatchableTy natK (vecTy boolTy (TVar n0)))
+                    (TAll unmatchableTy (KTy (TVar n1)) (vecTy boolTy (TTm (ECast (EVar n0) (CoSym (CoVar n1))))))
+                    ( ELam
+                        (vecTy boolTy proZ)
+                        (ECast (EVar n0) (CoInst (CoVar n1) (CoGRefl proZ (CoVar n2))))
+                    )
+                )
+            )
+        )
+        ( Just
+            ( TAll
+                unmatchableTy
+                KType
+                ( TCoArr
+                    natTy
+                    (TVar n0)
+                    ( TCoArr
+                        (TAll unmatchableTy natK (vecTy boolTy (TVar n0)))
+                        (TAll unmatchableTy (KTy (TVar n1)) (vecTy boolTy (TTm (ECast (EVar n0) (CoSym (CoVar n1))))))
+                        (TArr unmatchableTy (vecTy boolTy proZ) (vecTy boolTy (TTm (ECast (ECast zeroE (CoVar n1)) (CoSym (CoVar n1))))))
+                    )
+                )
+            )
+        )
+    , SigTest
+        "CoInstR with CoPiD and CoGRefl across differing retained domains"
+        sigTag
+        ( ETLam
+            KType
+            ( ECoLam
+                natTy
+                (TVar n0)
+                ( ELamR
+                    Required
+                    natTy
+                    ( ELam
+                        (vecTy boolTy (TVar n0))
+                        ( ECast
+                            (EVar n0)
+                            (CoInstR (CoPiD Required Required (CoVar n2) (CoRefl (vecTy boolTy (TVar n0)))) (CoGRefl (TVar n1) (CoVar n2)))
+                        )
+                    )
+                )
+            )
+        )
+        ( Just
+            ( TAll
+                unmatchableTy
+                KType
+                ( TCoArr
+                    natTy
+                    (TVar n0)
+                    ( TPi
+                        Required
+                        natTy
+                        (TArr unmatchableTy (vecTy boolTy (TVar n0)) (vecTy boolTy (TTm (ECast (ECast (EVar n0) (CoVar n1)) (CoSym (CoVar n1))))))
+                    )
+                )
+            )
+        )
+    , SigTest
+        "CoInstR under an erased index type binder (HasKind premise)"
+        sigTag
+        ( ETLam
+            natK
+            ( ELam
+                (vecTy boolTy (TVar n0))
+                (ECast (EVar n0) (CoInstR (CoRefl (TPi Required natTy (vecTy boolTy (TVar n0)))) (CoRefl (TVar n1))))
+            )
+        )
+        (Just (TAll unmatchableTy natK (TArr unmatchableTy (vecTy boolTy (TVar n0)) (vecTy boolTy (TVar n0)))))
+    , SigTest
+        "CoCoInst with two distinct evidence coercions"
+        sigTag
+        ( ECoLam
+            natTy
+            natTy
+            ( ELam
+                (vecTy boolTy (TTm (ECast zeroE (CoVar n0))))
+                (ECast (EVar n0) (CoCoInst (CoRefl (TCoArr natTy natTy (vecTy boolTy (TTm (ECast zeroE (CoVar n0)))))) (CoVar n1) (CoRefl natTy)))
+            )
+        )
+        ( Just
+            ( TCoArr
+                natTy
+                natTy
+                (TArr unmatchableTy (vecTy boolTy (TTm (ECast zeroE (CoVar n0)))) (vecTy boolTy (TTm (ECast zeroE (CoRefl natTy)))))
+            )
+        )
+    , SigTest
+        "reject CoInst with mismatched right endpoint kind"
+        sigTag
+        ( ECoLam
+            (TAll unmatchableTy natK natTy)
+            (TAll unmatchableTy KType natTy)
+            (ECast zeroE (CoInst (CoVar n0) (CoRefl proZ)))
+        )
+        Nothing
+    , SigTest
+        "reject CoInstR on non-TPi coercion"
+        sigTag
+        (ECast zeroE (CoInstR (CoRefl (TArr unmatchableTy natTy boolTy)) (CoRefl proZ)))
+        Nothing
+    , SigTest
+        "reject CoInstR with wrong argument kind"
+        sigTag
+        (ECast (vnilE boolTy) (CoInstR (CoRefl (TPi Required natTy (vecTy boolTy (TVar n0)))) (CoRefl natTy)))
+        Nothing
+    , SigTest
+        "reject CoCoInst on non-TCoArr coercion"
+        sigTag
+        (ECast zeroE (CoCoInst (CoRefl (TAll unmatchableTy KType (TVar n0))) (CoRefl natTy) (CoRefl natTy)))
+        Nothing
+    , SigTest
+        "reject CoCoInst with mismatched left evidence"
+        sigTag
+        (ECast zeroE (CoCoInst (CoRefl (TCoArr natTy natTy natTy)) (CoRefl boolTy) (CoRefl natTy)))
+        Nothing
+    , SigTest
+        "reject CoCoInst with mismatched right evidence"
+        sigTag
+        (ECast zeroE (CoCoInst (CoRefl (TCoArr natTy natTy natTy)) (CoRefl natTy) (CoRefl boolTy)))
+        Nothing
+    ]
+
 runSigTest :: SigTest -> IO Bool
 runSigTest (SigTest name sig e expected) = do
     let actual = kernelType sig e
@@ -2409,7 +2551,7 @@ existsRCoTests =
         Nothing
     , RCoTest
         "reject nominal instantiation of existential evidence"
-        (RCoSub (CoInst (CoExists ExplicitExists (CoRefl (TAll unmatchableTy KType (TVar n0)))) boolTy))
+        (RCoSub (CoInst (CoExists ExplicitExists (CoRefl (TAll unmatchableTy KType (TVar n0)))) (CoRefl boolTy)))
         Nothing
     , RCoTest
         "reject representational instantiation of existential evidence"
@@ -2677,7 +2819,7 @@ depTests = do
     newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
-    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests)
+    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests)
     rc <- mapM runRCoTest (rcoTests ++ existsRCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests

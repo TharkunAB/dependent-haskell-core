@@ -156,7 +156,9 @@ sizeCo (I.CoPiD _ _ x2 x3) = 1 + sizeCo x2 + sizeCo x3
 sizeCo (I.CoPiDom x0) = 1 + sizeCo x0
 sizeCo (I.CoDom x0) = 1 + sizeCo x0
 sizeCo (I.CoCod x0) = 1 + sizeCo x0
-sizeCo (I.CoInst x0 x1) = 1 + sizeCo x0 + sizeTy x1
+sizeCo (I.CoInst x0 x1) = 1 + sizeCo x0 + sizeCo x1
+sizeCo (I.CoInstR x0 x1) = 1 + sizeCo x0 + sizeCo x1
+sizeCo (I.CoCoInst x0 x1 x2) = 1 + sizeCo x0 + sizeCo x1 + sizeCo x2
 sizeCo (I.CoGRefl x0 x1) = 1 + sizeTy x0 + sizeCo x1
 sizeCo (I.CoGReflFun x0 x1) = 1 + sizeTy x0 + sizeRCo x1
 

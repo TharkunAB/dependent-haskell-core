@@ -395,8 +395,20 @@ eqCo (CoCod a0) (CoCod b0) = case eqCo a0 b0 of
     Just Refl -> Just Refl
     Nothing -> Nothing
 eqCo (CoInst a0 a1) (CoInst b0 b1) = case eqCo a0 b0 of
-    Just Refl -> case eqTy a1 b1 of
+    Just Refl -> case eqCo a1 b1 of
         Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqCo (CoInstR a0 a1) (CoInstR b0 b1) = case eqCo a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
+        Just Refl -> Just Refl
+        Nothing -> Nothing
+    Nothing -> Nothing
+eqCo (CoCoInst a0 a1 a2) (CoCoInst b0 b1 b2) = case eqCo a0 b0 of
+    Just Refl -> case eqCo a1 b1 of
+        Just Refl -> case eqCo a2 b2 of
+            Just Refl -> Just Refl
+            Nothing -> Nothing
         Nothing -> Nothing
     Nothing -> Nothing
 eqCo (CoGRefl a0 a1) (CoGRefl b0 b1) = case eqTy a0 b0 of

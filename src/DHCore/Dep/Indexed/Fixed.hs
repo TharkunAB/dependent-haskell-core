@@ -358,9 +358,23 @@ fixedBoundCo d n le (CoCod x0) =
 fixedBoundCo d n le (CoInst x0 x1) =
     case fixedBoundCo d n le x0 of
         Refl ->
-            case fixedBoundTy d n le x1 of
+            case fixedBoundCo d n le x1 of
                 Refl ->
                     Refl
+fixedBoundCo d n le (CoInstR x0 x1) =
+    case fixedBoundCo d n le x0 of
+        Refl ->
+            case fixedBoundCo d n le x1 of
+                Refl ->
+                    Refl
+fixedBoundCo d n le (CoCoInst x0 x1 x2) =
+    case fixedBoundCo d n le x0 of
+        Refl ->
+            case fixedBoundCo d n le x1 of
+                Refl ->
+                    case fixedBoundCo d n le x2 of
+                        Refl ->
+                            Refl
 fixedBoundCo d n le (CoGRefl x0 x1) =
     case fixedBoundTy d n le x0 of
         Refl ->
@@ -1176,9 +1190,23 @@ recoverCo n (R.CoCod x0) Refl =
 recoverCo n (R.CoInst x0 x1) Refl =
     case recoverCo n x0 Refl of
         ImageCo (Is y0) Refl ->
-            case recoverTy n x1 Refl of
-                ImageTy (Is y1) Refl ->
+            case recoverCo n x1 Refl of
+                ImageCo (Is y1) Refl ->
                     ImageCo (Is (CoInst y0 y1)) Refl
+recoverCo n (R.CoInstR x0 x1) Refl =
+    case recoverCo n x0 Refl of
+        ImageCo (Is y0) Refl ->
+            case recoverCo n x1 Refl of
+                ImageCo (Is y1) Refl ->
+                    ImageCo (Is (CoInstR y0 y1)) Refl
+recoverCo n (R.CoCoInst x0 x1 x2) Refl =
+    case recoverCo n x0 Refl of
+        ImageCo (Is y0) Refl ->
+            case recoverCo n x1 Refl of
+                ImageCo (Is y1) Refl ->
+                    case recoverCo n x2 Refl of
+                        ImageCo (Is y2) Refl ->
+                            ImageCo (Is (CoCoInst y0 y1 y2)) Refl
 recoverCo n (R.CoGRefl x0 x1) Refl =
     case recoverTy n x0 Refl of
         ImageTy (Is y0) Refl ->

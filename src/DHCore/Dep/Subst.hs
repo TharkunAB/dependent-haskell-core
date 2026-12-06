@@ -660,14 +660,48 @@ coSubst sig c g g' k0 e0 (CoPiDom co) sub (CPiDom d) = CPiDom (coSubst sig c g g
 coSubst sig c g g' k0 e0 (CoDom co) sub (CDom v1 v2 d) = case coEnds sig g co d of
     Is2 t1 t2 -> CDom (substFunView c (cohEvidence k0 e0) t1 v1) (substFunView c (cohEvidence k0 e0) t2 v2) (coSubst sig c g g' k0 e0 co sub d)
 coSubst sig c g g' k0 e0 (CoCod co) sub (CCod d) = CCod (coSubst sig c g g' k0 e0 co sub d)
-coSubst sig c g g' k0 e0 (CoInst co t) sub (CInst d kt) = case coEnds sig g co d of
+coSubst sig c g g' k0 e0 (CoInst co arg) sub (CInst d darg kt1 kt2) = case coEnds sig g co d of
     Is2 u1 u2 -> case allBody (Is u1) of
         Is b1 -> case allBody (Is u2) of
-            Is b2 -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl t) b1 of
-                Refl -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl t) b2 of
-                    Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t) of
-                        Refl -> case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
-                            Refl -> CInst (coSubst sig c g g' k0 e0 co sub d) (kindSubst sig c g g' k0 e0 t sub kt)
+            Is b2 -> case coEnds sig g arg darg of
+                Is2 t1 t2 -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl t1) b1 of
+                    Refl -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl t2) b2 of
+                        Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t1) of
+                            Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t2) of
+                                Refl -> case substUnreflect c k0 e0 t1 (hitCanon sig (hitOf sub)) of
+                                    Refl -> case substUnreflect c k0 e0 t2 (hitCanon sig (hitOf sub)) of
+                                        Refl ->
+                                            CInst
+                                                (coSubst sig c g g' k0 e0 co sub d)
+                                                (coSubst sig c g g' k0 e0 arg sub darg)
+                                                (kindSubst sig c g g' k0 e0 t1 sub kt1)
+                                                (kindSubst sig c g g' k0 e0 t2 sub kt2)
+coSubst sig c g g' k0 e0 (CoInstR co arg) sub (CInstR d darg kt1 kt2) = case coEnds sig g co d of
+    Is2 u1 u2 -> case piBody (Is u1) of
+        Is b1 -> case piBody (Is u2) of
+            Is b2 -> case coEnds sig g arg darg of
+                Is2 t1 t2 -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl t1) b1 of
+                    Refl -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl t2) b2 of
+                        Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t1) of
+                            Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect t2) of
+                                Refl -> case substUnreflect c k0 e0 t1 (hitCanon sig (hitOf sub)) of
+                                    Refl -> case substUnreflect c k0 e0 t2 (hitCanon sig (hitOf sub)) of
+                                        Refl ->
+                                            CInstR
+                                                (coSubst sig c g g' k0 e0 co sub d)
+                                                (coSubst sig c g g' k0 e0 arg sub darg)
+                                                (kindSubst sig c g g' k0 e0 t1 sub kt1)
+                                                (kindSubst sig c g g' k0 e0 t2 sub kt2)
+coSubst sig c g g' k0 e0 (CoCoInst co c1 c2) sub (CCoInst d d1 d2) = case coEnds sig g co d of
+    Is2 u1 u2 -> case coArrBody (Is u1) of
+        Is b1 -> case coArrBody (Is u2) of
+            Is b2 -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl c1) b1 of
+                Refl -> case substSubstTy Zero c LEZero (cohEvidence k0 e0) (coerRepl c2) b2 of
+                    Refl ->
+                        CCoInst
+                            (coSubst sig c g g' k0 e0 co sub d)
+                            (coSubst sig c g g' k0 e0 c1 sub d1)
+                            (coSubst sig c g g' k0 e0 c2 sub d2)
 coSubst sig c g g' k0 e0 (CoGReflFun t co) sub (CGReflFun kt) = CGReflFun (kindSubst sig c g g' k0 e0 (TCast t co) sub kt)
 coSubst sig c g g' k0 e0 (CoGRefl t co) sub (CGRefl kt d) =
     case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of

@@ -6,7 +6,7 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Recover endpoint kinds from coercion evidence in the original typing context.
-module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, Entries, End (..), localEnd, nominalEnd, repEnd, appKind, functionKind, instKind, fromField, rightField, NthOrigin (..), nthOrigin, projectSpine, projectPromoted, canonical, funDomain, arrCodomain, indexDomain) where
+module DHCore.Dep.Check.EndpointKinds (FoundEntry (..), SynthKind (..), kindFromEntry, termFromKind, Entries, End (..), localEnd, nominalEnd, repEnd, appKind, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, fromField, rightField, NthOrigin (..), nthOrigin, projectSpine, projectPromoted, canonical, funDomain, arrCodomain, indexDomain) where
 
 import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent ((>>=?))
@@ -48,6 +48,15 @@ kindFromEntry (FoundEntry en l) = case en of
     ETerm a -> Just (SynthKind (KTy a) (KVarO l))
     ECoer _ _ -> Nothing
     ECoerR _ _ -> Nothing
+
+-- | Recover a term derivation in @g@ when a value-kinded type is already relevant in @g@.
+termFromKind :: foreach (sig :: Sig) (g :: List Entry) (t :: Ty) (a :: Ty) -> HasKind sig g t (KTy a) -> Maybe (HasType sig g (unreflect t) a)
+termFromKind _ _ (TVar _) _ (KVarTR l) = Just (TyVarTR l)
+termFromKind _ _ (TVar _) _ (KVarR l) = Just (TyVarR l)
+termFromKind _ _ (TVar _) _ (KVarO l) = Just (TyVar l)
+termFromKind _ _ (TTm (EMatch _)) _ (KTm TyMatch Refl) = Just TyMatch
+termFromKind _ _ (TTm (ELit _)) _ (KTm TyLit Refl) = Just TyLit
+termFromKind _ _ _ _ _ = Nothing
 
 -- | Select one endpoint without checking an unused intermediate type.
 type End :: forall k. k -> k -> k -> Type
@@ -518,13 +527,25 @@ nominalEnd sig entries ws g (CoAppR c) (CAppR _ _ d) RightEnd = case coEnds sig 
 nominalEnd sig _ _ g c@(CoApp _ _) d@(CApp _ _ l _) LeftEnd = case coEnds sig g c d of Is2 t _ -> Just (stored sig g t l)
 nominalEnd sig entries ws g (CoArr _ a b) (CArr m da db) LeftEnd = nominalEnd sig entries ws g a da LeftEnd >>=? \ka -> nominalEnd sig entries ws g b db LeftEnd >>=? arrow m ka
 nominalEnd sig entries ws g (CoAll _ k c) (CAll m wk d) LeftEnd = nominalEnd sig entries ws (EType k : g) c d LeftEnd >>=? allKind m wk
-nominalEnd sig entries ws g (CoInst c t) (CInst d kt) LeftEnd = case coEnds sig g c d of
-    Is2 (TAll _ k body) _ -> instKind sig g k body t kt <$> nominalEnd sig entries ws g c d LeftEnd
+nominalEnd sig entries ws g (CoInst c arg) (CInst d darg kt1 _) LeftEnd = case coEnds sig g c d of
+    Is2 (TAll _ k body) _ -> case coEnds sig g arg darg of
+        Is2 t1 _ -> instantiateForall sig entries g k body t1 (Just kt1) (nominalEnd sig entries ws g c d LeftEnd)
+nominalEnd sig entries ws g (CoInstR c arg) (CInstR d darg kt1 _) LeftEnd = case coEnds sig g c d of
+    Is2 f@(TPi _ a1 _) _ -> case coEnds sig g arg darg of
+        Is2 t1 _ -> instantiateFun sig entries g f RetainedFun (unreflect t1) (nominalEnd sig entries ws g c d LeftEnd) (\_ -> termFromKind sig g t1 a1 kt1)
+nominalEnd sig entries ws g (CoCoInst c c1 _) (CCoInst d d1 _) LeftEnd = case coEnds sig g c d of
+    Is2 (TCoArr a z b) _ -> instantiateNomCo sig entries g a z b c1 d1 (nominalEnd sig entries ws g c d LeftEnd)
 nominalEnd sig _ _ g c@(CoApp _ _) d@(CApp _ _ _ r) RightEnd = case coEnds sig g c d of Is2 _ t -> Just (stored sig g t r)
 nominalEnd sig entries ws g (CoArr _ a b) (CArr m da db) RightEnd = nominalEnd sig entries ws g a da RightEnd >>=? \ka -> nominalEnd sig entries ws g b db RightEnd >>=? arrow m ka
 nominalEnd sig entries ws g (CoAll _ k c) (CAll m wk d) RightEnd = nominalEnd sig entries ws (EType k : g) c d RightEnd >>=? allKind m wk
-nominalEnd sig entries ws g (CoInst c t) (CInst d kt) RightEnd = case coEnds sig g c d of
-    Is2 _ (TAll _ k body) -> instKind sig g k body t kt <$> nominalEnd sig entries ws g c d RightEnd
+nominalEnd sig entries ws g (CoInst c arg) (CInst d darg _ kt2) RightEnd = case coEnds sig g c d of
+    Is2 _ (TAll _ k body) -> case coEnds sig g arg darg of
+        Is2 _ t2 -> instantiateForall sig entries g k body t2 (Just kt2) (nominalEnd sig entries ws g c d RightEnd)
+nominalEnd sig entries ws g (CoInstR c arg) (CInstR d darg _ kt2) RightEnd = case coEnds sig g c d of
+    Is2 _ f@(TPi _ a2 _) -> case coEnds sig g arg darg of
+        Is2 _ t2 -> instantiateFun sig entries g f RetainedFun (unreflect t2) (nominalEnd sig entries ws g c d RightEnd) (\_ -> termFromKind sig g t2 a2 kt2)
+nominalEnd sig entries ws g (CoCoInst c _ c2) (CCoInst d _ d2) RightEnd = case coEnds sig g c d of
+    Is2 _ (TCoArr a z b) -> instantiateNomCo sig entries g a z b c2 d2 (nominalEnd sig entries ws g c d RightEnd)
 nominalEnd _ _ _ _ (CoExists _ _) (CExists _ (KAll _ wk a) (KAll _ wj b)) end = Just (lifted end (EndKinds (KExists wk a) (KExists wj b)))
 nominalEnd _ _ _ _ (CoAllFunBody _ _ _ _ _) (CAllFunBody _ a b) end = Just (lifted end (EndKinds a b))
 nominalEnd _ _ _ _ (CoAllIndexDom _ _ _ _) (CAllIndexDom _ _ a b) end = Just (lifted end (EndKinds a b))

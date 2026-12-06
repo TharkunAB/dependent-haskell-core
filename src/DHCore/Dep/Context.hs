@@ -575,8 +575,14 @@ coEnds sig g (CoDom co) (CDom v1 v2 d) = case coEnds sig g co d of
             Is2 a2 _ -> Is2 a1 a2
 coEnds sig g (CoCod co) (CCod d) = case coEnds sig g co d of
     Is2 (TArr _ _ b1) (TArr _ _ b2) -> Is2 b1 b2
-coEnds sig g (CoInst co t) (CInst d _) = case coEnds sig g co d of
-    Is2 (TAll _ _ b1) (TAll _ _ b2) -> Is2 (instTy b1 t) (instTy b2 t)
+coEnds sig g (CoInst co arg) (CInst d darg _ _) = case coEnds sig g co d of
+    Is2 (TAll _ _ b1) (TAll _ _ b2) -> case coEnds sig g arg darg of
+        Is2 t1 t2 -> Is2 (instTy b1 t1) (instTy b2 t2)
+coEnds sig g (CoInstR co arg) (CInstR d darg _ _) = case coEnds sig g co d of
+    Is2 (TPi _ _ b1) (TPi _ _ b2) -> case coEnds sig g arg darg of
+        Is2 t1 t2 -> Is2 (instTy b1 t1) (instTy b2 t2)
+coEnds sig g (CoCoInst co c1 c2) (CCoInst d _ _) = case coEnds sig g co d of
+    Is2 (TCoArr _ _ b1) (TCoArr _ _ b2) -> Is2 (instCo b1 c1) (instCo b2 c2)
 coEnds _ _ (CoGReflFun t co) (CGReflFun _) = Is2 t (TCast t co)
 coEnds _ _ (CoGRefl t co) (CGRefl _ _) = Is2 t (TTm (ECast (unreflect t) co))
 coEnds sig g (CoNth _ co) (CNthCon c eq1 eq2 l1 l2) = case coEnds sig g co c of

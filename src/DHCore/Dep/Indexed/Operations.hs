@@ -290,7 +290,9 @@ shiftCo c t (CoPiD x0 x1 x2 x3) = (CoPiD x0 x1 (shiftCo c t x2) (shiftCo (FS c) 
 shiftCo c t (CoPiDom x0) = (CoPiDom (shiftCo c t x0))
 shiftCo c t (CoDom x0) = (CoDom (shiftCo c t x0))
 shiftCo c t (CoCod x0) = (CoCod (shiftCo c t x0))
-shiftCo c t (CoInst x0 x1) = (CoInst (shiftCo c t x0) (shiftTy c t x1))
+shiftCo c t (CoInst x0 x1) = (CoInst (shiftCo c t x0) (shiftCo c t x1))
+shiftCo c t (CoInstR x0 x1) = (CoInstR (shiftCo c t x0) (shiftCo c t x1))
+shiftCo c t (CoCoInst x0 x1 x2) = (CoCoInst (shiftCo c t x0) (shiftCo c t x1) (shiftCo c t x2))
 shiftCo c t (CoGRefl x0 x1) = (CoGRefl (shiftTy c t x0) (shiftCo c t x1))
 shiftCo c t (CoGReflFun x0 x1) = (CoGReflFun (shiftTy c t x0) (shiftRCo c t x1))
 
@@ -547,8 +549,15 @@ forgetShiftCo c t Refl (CoDom x0) = case forgetShiftCo c t Refl x0 of
 forgetShiftCo c t Refl (CoCod x0) = case forgetShiftCo c t Refl x0 of
     Refl -> Refl
 forgetShiftCo c t Refl (CoInst x0 x1) = case forgetShiftCo c t Refl x0 of
-    Refl -> case forgetShiftTy c t Refl x1 of
+    Refl -> case forgetShiftCo c t Refl x1 of
         Refl -> Refl
+forgetShiftCo c t Refl (CoInstR x0 x1) = case forgetShiftCo c t Refl x0 of
+    Refl -> case forgetShiftCo c t Refl x1 of
+        Refl -> Refl
+forgetShiftCo c t Refl (CoCoInst x0 x1 x2) = case forgetShiftCo c t Refl x0 of
+    Refl -> case forgetShiftCo c t Refl x1 of
+        Refl -> case forgetShiftCo c t Refl x2 of
+            Refl -> Refl
 forgetShiftCo c t Refl (CoGRefl x0 x1) = case forgetShiftTy c t Refl x0 of
     Refl -> case forgetShiftCo c t Refl x1 of
         Refl -> Refl
@@ -857,7 +866,9 @@ substCo c t s (CoPiD x0 x1 x2 x3) = (CoPiD x0 x1 (substCo c t s x2) (substCo (FS
 substCo c t s (CoPiDom x0) = (CoPiDom (substCo c t s x0))
 substCo c t s (CoDom x0) = (CoDom (substCo c t s x0))
 substCo c t s (CoCod x0) = (CoCod (substCo c t s x0))
-substCo c t s (CoInst x0 x1) = (CoInst (substCo c t s x0) (substTy c t s x1))
+substCo c t s (CoInst x0 x1) = (CoInst (substCo c t s x0) (substCo c t s x1))
+substCo c t s (CoInstR x0 x1) = (CoInstR (substCo c t s x0) (substCo c t s x1))
+substCo c t s (CoCoInst x0 x1 x2) = (CoCoInst (substCo c t s x0) (substCo c t s x1) (substCo c t s x2))
 substCo c t s (CoGRefl x0 x1) = (CoGRefl (substTy c t s x0) (substCo c t s x1))
 substCo c t s (CoGReflFun x0 x1) = (CoGReflFun (substTy c t s x0) (substRCo c t s x1))
 
@@ -1127,8 +1138,15 @@ forgetSubstCo c t Refl s (CoDom x0) = case forgetSubstCo c t Refl s x0 of
 forgetSubstCo c t Refl s (CoCod x0) = case forgetSubstCo c t Refl s x0 of
     Refl -> Refl
 forgetSubstCo c t Refl s (CoInst x0 x1) = case forgetSubstCo c t Refl s x0 of
-    Refl -> case forgetSubstTy c t Refl s x1 of
+    Refl -> case forgetSubstCo c t Refl s x1 of
         Refl -> Refl
+forgetSubstCo c t Refl s (CoInstR x0 x1) = case forgetSubstCo c t Refl s x0 of
+    Refl -> case forgetSubstCo c t Refl s x1 of
+        Refl -> Refl
+forgetSubstCo c t Refl s (CoCoInst x0 x1 x2) = case forgetSubstCo c t Refl s x0 of
+    Refl -> case forgetSubstCo c t Refl s x1 of
+        Refl -> case forgetSubstCo c t Refl s x2 of
+            Refl -> Refl
 forgetSubstCo c t Refl s (CoGRefl x0 x1) = case forgetSubstTy c t Refl s x0 of
     Refl -> case forgetSubstCo c t Refl s x1 of
         Refl -> Refl

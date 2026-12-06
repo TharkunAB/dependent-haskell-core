@@ -121,7 +121,9 @@ ctors =
             , ("CoPiDom", [("Co", 0)])
             , ("CoDom", [("Co", 0)])
             , ("CoCod", [("Co", 0)])
-            , ("CoInst", [("Co", 0), ("Ty", 0)])
+            , ("CoInst", [("Co", 0), ("Co", 0)])
+            , ("CoInstR", [("Co", 0), ("Co", 0)])
+            , ("CoCoInst", [("Co", 0), ("Co", 0), ("Co", 0)])
             , ("CoGRefl", [("Ty", 0), ("Co", 0)])
             , ("CoGReflFun", [("Ty", 0), ("RCo", 0)])
             ]

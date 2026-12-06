@@ -464,6 +464,24 @@ else
   exit 1
 fi
 
+# shellcheck disable=SC2046
+depinstco=$(run_dep_example "$ROOT/importer/examples/DepInstCo.hs" $(ex_opts 0 1 2)) || {
+  echo "$depinstco"
+  exit 1
+}
+echo "$depinstco"
+if grep -q "^OK   castEq " <<<"$depinstco" &&
+  grep -q "^OK   castForallIdx " <<<"$depinstco" &&
+  grep -q "^OK   castForallIdxVar " <<<"$depinstco" &&
+  grep -q "^OK   useCastForallIdx " <<<"$depinstco" &&
+  grep -q "^4 checked, 0 failed, 0 outside the subset" <<<"$depinstco" &&
+  grep -q "^3 changed bindings rejected, 0 accepted, 1 not changed" <<<"$depinstco"; then
+  echo "PASS DepInstCo.hs"
+else
+  echo "FAIL DepInstCo.hs: expected all 4 bindings in the subset and 3 mutations rejected"
+  exit 1
+fi
+
 for lvl in $(ex_opts 0 1 2); do
   depexists=$(run_dep_example "$ROOT/importer/examples/DepExists.hs" "$lvl") || {
     echo "$depexists"

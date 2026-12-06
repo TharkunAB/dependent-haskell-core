@@ -233,7 +233,9 @@ traverseDeclsCo f (CoPiD v1 v2 c1 c2) = CoPiD v1 v2 <$> traverseDeclsCo f c1 <*>
 traverseDeclsCo f (CoPiDom c) = CoPiDom <$> traverseDeclsCo f c
 traverseDeclsCo f (CoDom c) = CoDom <$> traverseDeclsCo f c
 traverseDeclsCo f (CoCod c) = CoCod <$> traverseDeclsCo f c
-traverseDeclsCo f (CoInst c t) = CoInst <$> traverseDeclsCo f c <*> traverseDeclsTy f t
+traverseDeclsCo f (CoInst c arg) = CoInst <$> traverseDeclsCo f c <*> traverseDeclsCo f arg
+traverseDeclsCo f (CoInstR c arg) = CoInstR <$> traverseDeclsCo f c <*> traverseDeclsCo f arg
+traverseDeclsCo f (CoCoInst c c1 c2) = CoCoInst <$> traverseDeclsCo f c <*> traverseDeclsCo f c1 <*> traverseDeclsCo f c2
 traverseDeclsCo f (CoGRefl t c) = CoGRefl <$> traverseDeclsTy f t <*> traverseDeclsCo f c
 traverseDeclsCo f (CoGReflFun t rco) = CoGReflFun <$> traverseDeclsTy f t <*> traverseDeclsRCo f rco
 
@@ -502,7 +504,9 @@ traverseVarsCo f c (CoPiD vl vr c1 c2) = CoPiD vl vr <$> traverseVarsCo f c c1 <
 traverseVarsCo f c (CoPiDom co) = CoPiDom <$> traverseVarsCo f c co
 traverseVarsCo f c (CoDom co) = CoDom <$> traverseVarsCo f c co
 traverseVarsCo f c (CoCod co) = CoCod <$> traverseVarsCo f c co
-traverseVarsCo f c (CoInst co t) = CoInst <$> traverseVarsCo f c co <*> traverseVarsTy f c t
+traverseVarsCo f c (CoInst co arg) = CoInst <$> traverseVarsCo f c co <*> traverseVarsCo f c arg
+traverseVarsCo f c (CoInstR co arg) = CoInstR <$> traverseVarsCo f c co <*> traverseVarsCo f c arg
+traverseVarsCo f c (CoCoInst co c1 c2) = CoCoInst <$> traverseVarsCo f c co <*> traverseVarsCo f c c1 <*> traverseVarsCo f c c2
 traverseVarsCo f c (CoGReflFun t co) = CoGReflFun <$> traverseVarsTy f c t <*> traverseVarsRCo f c co
 traverseVarsCo f c (CoGRefl t co) = CoGRefl <$> traverseVarsTy f c t <*> traverseVarsCo f c co
 

@@ -526,6 +526,8 @@ data FlatNode
     | NCoInst !NodeId !NodeId
     | NCoGRefl !NodeId !NodeId
     | NCoGReflFun !NodeId !NodeId
+    | NCoInstR !NodeId !NodeId
+    | NCoCoInst !NodeId !NodeId !NodeId
     | -- RCo
       NRCoVar !Word32
     | NRCoRefl !NodeId
@@ -937,10 +939,19 @@ internCo co = case co of
     CoPiDom c -> internCo c >>= internNode . NCoPiDom
     CoDom c -> internCo c >>= internNode . NCoDom
     CoCod c -> internCo c >>= internNode . NCoCod
-    CoInst c t -> do
+    CoInst c arg -> do
         c' <- internCo c
-        t' <- internTy t
-        internNode (NCoInst c' t')
+        arg' <- internCo arg
+        internNode (NCoInst c' arg')
+    CoInstR c arg -> do
+        c' <- internCo c
+        arg' <- internCo arg
+        internNode (NCoInstR c' arg')
+    CoCoInst c c1 c2 -> do
+        c' <- internCo c
+        c1' <- internCo c1
+        c2' <- internCo c2
+        internNode (NCoCoInst c' c1' c2')
     CoGRefl t c -> do
         t' <- internTy t
         c' <- internCo c
@@ -1350,9 +1361,11 @@ decodeTableFast total flatNodes = do
             NCoPiDom c -> DC . CoPiDom <$> getC c
             NCoDom c -> DC . CoDom <$> getC c
             NCoCod c -> DC . CoCod <$> getC c
-            NCoInst c t -> (\c' t' -> DC (CoInst c' t')) <$> getC c <*> getT t
+            NCoInst c arg -> (\c' arg' -> DC (CoInst c' arg')) <$> getC c <*> getC arg
             NCoGRefl t c -> (\t' c' -> DC (CoGRefl t' c')) <$> getT t <*> getC c
             NCoGReflFun t r -> (\t' r' -> DC (CoGReflFun t' r')) <$> getT t <*> getR r
+            NCoInstR c arg -> (\c' arg' -> DC (CoInstR c' arg')) <$> getC c <*> getC arg
+            NCoCoInst c c1 c2 -> (\c' c1' c2' -> DC (CoCoInst c' c1' c2')) <$> getC c <*> getC c1 <*> getC c2
             NRCoVar n -> Right (DR (RCoVar (decodeNat n)))
             NRCoRefl t -> DR . RCoRefl <$> getT t
             NRCoPackPush t1 t2 e r -> (\t1' t2' e' r' -> DR (RCoPackPush t1' t2' e' r')) <$> getT t1 <*> getT t2 <*> getE e <*> getR r

@@ -209,7 +209,9 @@ data FreshCo x t where
     FCoCoPiDom :: FreshCo x a0 -> FreshCo x (CoPiDom a0)
     FCoCoDom :: FreshCo x a0 -> FreshCo x (CoDom a0)
     FCoCoCod :: FreshCo x a0 -> FreshCo x (CoCod a0)
-    FCoCoInst :: FreshCo x a0 -> FreshTy x a1 -> FreshCo x (CoInst a0 a1)
+    FCoCoInst :: FreshCo x a0 -> FreshCo x a1 -> FreshCo x (CoInst a0 a1)
+    FCoCoInstR :: FreshCo x a0 -> FreshCo x a1 -> FreshCo x (CoInstR a0 a1)
+    FCoCoCoInst :: FreshCo x a0 -> FreshCo x a1 -> FreshCo x a2 -> FreshCo x (CoCoInst a0 a1 a2)
     FCoCoGRefl :: FreshTy x a0 -> FreshCo x a1 -> FreshCo x (CoGRefl a0 a1)
     FCoCoGReflFun :: FreshTy x a0 -> FreshRCo x a1 -> FreshCo x (CoGReflFun a0 a1)
 
@@ -479,8 +481,15 @@ adjacentShiftCo (FCoCoDom p0) = case adjacentShiftCo p0 of
 adjacentShiftCo (FCoCoCod p0) = case adjacentShiftCo p0 of
     Refl -> Refl
 adjacentShiftCo (FCoCoInst p0 p1) = case adjacentShiftCo p0 of
-    Refl -> case adjacentShiftTy p1 of
+    Refl -> case adjacentShiftCo p1 of
         Refl -> Refl
+adjacentShiftCo (FCoCoInstR p0 p1) = case adjacentShiftCo p0 of
+    Refl -> case adjacentShiftCo p1 of
+        Refl -> Refl
+adjacentShiftCo (FCoCoCoInst p0 p1 p2) = case adjacentShiftCo p0 of
+    Refl -> case adjacentShiftCo p1 of
+        Refl -> case adjacentShiftCo p2 of
+            Refl -> Refl
 adjacentShiftCo (FCoCoGRefl p0 p1) = case adjacentShiftTy p0 of
     Refl -> case adjacentShiftCo p1 of
         Refl -> Refl
@@ -785,7 +794,9 @@ freshShiftCo c (FCoCoPiD p2 p3) = FCoCoPiD (freshShiftCo c p2) (freshShiftCo (Su
 freshShiftCo c (FCoCoPiDom p0) = FCoCoPiDom (freshShiftCo c p0)
 freshShiftCo c (FCoCoDom p0) = FCoCoDom (freshShiftCo c p0)
 freshShiftCo c (FCoCoCod p0) = FCoCoCod (freshShiftCo c p0)
-freshShiftCo c (FCoCoInst p0 p1) = FCoCoInst (freshShiftCo c p0) (freshShiftTy c p1)
+freshShiftCo c (FCoCoInst p0 p1) = FCoCoInst (freshShiftCo c p0) (freshShiftCo c p1)
+freshShiftCo c (FCoCoInstR p0 p1) = FCoCoInstR (freshShiftCo c p0) (freshShiftCo c p1)
+freshShiftCo c (FCoCoCoInst p0 p1 p2) = FCoCoCoInst (freshShiftCo c p0) (freshShiftCo c p1) (freshShiftCo c p2)
 freshShiftCo c (FCoCoGRefl p0 p1) = FCoCoGRefl (freshShiftTy c p0) (freshShiftCo c p1)
 freshShiftCo c (FCoCoGReflFun p0 p1) = FCoCoGReflFun (freshShiftTy c p0) (freshShiftRCo c p1)
 
@@ -1044,8 +1055,15 @@ freshIndepCo (FCoCoDom p0) = case freshIndepCo @s @s' p0 of
 freshIndepCo (FCoCoCod p0) = case freshIndepCo @s @s' p0 of
     Refl -> Refl
 freshIndepCo (FCoCoInst p0 p1) = case freshIndepCo @s @s' p0 of
-    Refl -> case freshIndepTy @s @s' p1 of
+    Refl -> case freshIndepCo @s @s' p1 of
         Refl -> Refl
+freshIndepCo (FCoCoInstR p0 p1) = case freshIndepCo @s @s' p0 of
+    Refl -> case freshIndepCo @s @s' p1 of
+        Refl -> Refl
+freshIndepCo (FCoCoCoInst p0 p1 p2) = case freshIndepCo @s @s' p0 of
+    Refl -> case freshIndepCo @s @s' p1 of
+        Refl -> case freshIndepCo @s @s' p2 of
+            Refl -> Refl
 freshIndepCo (FCoCoGRefl p0 p1) = case freshIndepTy @s @s' p0 of
     Refl -> case freshIndepCo @s @s' p1 of
         Refl -> Refl
@@ -1352,7 +1370,9 @@ freshShiftedCo c (CoPiD _ _ a2 a3) = FCoCoPiD (freshShiftedCo c a2) (freshShifte
 freshShiftedCo c (CoPiDom a0) = FCoCoPiDom (freshShiftedCo c a0)
 freshShiftedCo c (CoDom a0) = FCoCoDom (freshShiftedCo c a0)
 freshShiftedCo c (CoCod a0) = FCoCoCod (freshShiftedCo c a0)
-freshShiftedCo c (CoInst a0 a1) = FCoCoInst (freshShiftedCo c a0) (freshShiftedTy c a1)
+freshShiftedCo c (CoInst a0 a1) = FCoCoInst (freshShiftedCo c a0) (freshShiftedCo c a1)
+freshShiftedCo c (CoInstR a0 a1) = FCoCoInstR (freshShiftedCo c a0) (freshShiftedCo c a1)
+freshShiftedCo c (CoCoInst a0 a1 a2) = FCoCoCoInst (freshShiftedCo c a0) (freshShiftedCo c a1) (freshShiftedCo c a2)
 freshShiftedCo c (CoGRefl a0 a1) = FCoCoGRefl (freshShiftedTy c a0) (freshShiftedCo c a1)
 freshShiftedCo c (CoGReflFun a0 a1) = FCoCoGReflFun (freshShiftedTy c a0) (freshShiftedRCo c a1)
 
@@ -1509,7 +1529,9 @@ freshSubstCo c (CoPiD _ _ a2 a3) lt fr (FCoCoPiD p2 p3) = FCoCoPiD (freshSubstCo
 freshSubstCo c (CoPiDom a0) lt fr (FCoCoPiDom p0) = FCoCoPiDom (freshSubstCo c a0 lt fr p0)
 freshSubstCo c (CoDom a0) lt fr (FCoCoDom p0) = FCoCoDom (freshSubstCo c a0 lt fr p0)
 freshSubstCo c (CoCod a0) lt fr (FCoCoCod p0) = FCoCoCod (freshSubstCo c a0 lt fr p0)
-freshSubstCo c (CoInst a0 a1) lt fr (FCoCoInst p0 p1) = FCoCoInst (freshSubstCo c a0 lt fr p0) (freshSubstTy c a1 lt fr p1)
+freshSubstCo c (CoInst a0 a1) lt fr (FCoCoInst p0 p1) = FCoCoInst (freshSubstCo c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
+freshSubstCo c (CoInstR a0 a1) lt fr (FCoCoInstR p0 p1) = FCoCoInstR (freshSubstCo c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
+freshSubstCo c (CoCoInst a0 a1 a2) lt fr (FCoCoCoInst p0 p1 p2) = FCoCoCoInst (freshSubstCo c a0 lt fr p0) (freshSubstCo c a1 lt fr p1) (freshSubstCo c a2 lt fr p2)
 freshSubstCo c (CoGRefl a0 a1) lt fr (FCoCoGRefl p0 p1) = FCoCoGRefl (freshSubstTy c a0 lt fr p0) (freshSubstCo c a1 lt fr p1)
 freshSubstCo c (CoGReflFun a0 a1) lt fr (FCoCoGReflFun p0 p1) = FCoCoGReflFun (freshSubstTy c a0 lt fr p0) (freshSubstRCo c a1 lt fr p1)
 
@@ -1693,7 +1715,9 @@ freshFlagCo x (CoPiD _ _ a2 a3) = freshBoth (freshFlagCo x a2) (freshFlagCo (Suc
 freshFlagCo x (CoPiDom a0) = freshFlagCo x a0
 freshFlagCo x (CoDom a0) = freshFlagCo x a0
 freshFlagCo x (CoCod a0) = freshFlagCo x a0
-freshFlagCo x (CoInst a0 a1) = freshBoth (freshFlagCo x a0) (freshFlagTy x a1)
+freshFlagCo x (CoInst a0 a1) = freshBoth (freshFlagCo x a0) (freshFlagCo x a1)
+freshFlagCo x (CoInstR a0 a1) = freshBoth (freshFlagCo x a0) (freshFlagCo x a1)
+freshFlagCo x (CoCoInst a0 a1 a2) = freshBoth (freshFlagCo x a0) (freshBoth (freshFlagCo x a1) (freshFlagCo x a2))
 freshFlagCo x (CoGRefl a0 a1) = freshBoth (freshFlagTy x a0) (freshFlagCo x a1)
 freshFlagCo x (CoGReflFun a0 a1) = freshBoth (freshFlagTy x a0) (freshFlagRCo x a1)
 
@@ -2072,9 +2096,21 @@ freshDecisionCo x (CoCod a0) = case freshDecisionCo x a0 of
     ProvenFresh p0 -> ProvenFresh (FCoCoCod p0)
 freshDecisionCo x (CoInst a0 a1) = case freshDecisionCo x a0 of
     Mentioned refute -> Mentioned (\(FCoCoInst p _) -> refute p)
-    ProvenFresh p0 -> case freshDecisionTy x a1 of
+    ProvenFresh p0 -> case freshDecisionCo x a1 of
         Mentioned refute -> Mentioned (\(FCoCoInst _ p) -> refute p)
         ProvenFresh p1 -> ProvenFresh (FCoCoInst p0 p1)
+freshDecisionCo x (CoInstR a0 a1) = case freshDecisionCo x a0 of
+    Mentioned refute -> Mentioned (\(FCoCoInstR p _) -> refute p)
+    ProvenFresh p0 -> case freshDecisionCo x a1 of
+        Mentioned refute -> Mentioned (\(FCoCoInstR _ p) -> refute p)
+        ProvenFresh p1 -> ProvenFresh (FCoCoInstR p0 p1)
+freshDecisionCo x (CoCoInst a0 a1 a2) = case freshDecisionCo x a0 of
+    Mentioned refute -> Mentioned (\(FCoCoCoInst p _ _) -> refute p)
+    ProvenFresh p0 -> case freshDecisionCo x a1 of
+        Mentioned refute -> Mentioned (\(FCoCoCoInst _ p _) -> refute p)
+        ProvenFresh p1 -> case freshDecisionCo x a2 of
+            Mentioned refute -> Mentioned (\(FCoCoCoInst _ _ p) -> refute p)
+            ProvenFresh p2 -> ProvenFresh (FCoCoCoInst p0 p1 p2)
 freshDecisionCo x (CoGRefl a0 a1) = case freshDecisionTy x a0 of
     Mentioned refute -> Mentioned (\(FCoCoGRefl p _) -> refute p)
     ProvenFresh p0 -> case freshDecisionCo x a1 of
@@ -2579,7 +2615,9 @@ unsubstFreshCo x c s (CoPiD _ _ a2 a3) lt (FCoCoPiD p0 p1) = FCoCoPiD (unsubstFr
 unsubstFreshCo x c s (CoPiDom a0) lt (FCoCoPiDom p0) = FCoCoPiDom (unsubstFreshCo x c s a0 lt p0)
 unsubstFreshCo x c s (CoDom a0) lt (FCoCoDom p0) = FCoCoDom (unsubstFreshCo x c s a0 lt p0)
 unsubstFreshCo x c s (CoCod a0) lt (FCoCoCod p0) = FCoCoCod (unsubstFreshCo x c s a0 lt p0)
-unsubstFreshCo x c s (CoInst a0 a1) lt (FCoCoInst p0 p1) = FCoCoInst (unsubstFreshCo x c s a0 lt p0) (unsubstFreshTy x c s a1 lt p1)
+unsubstFreshCo x c s (CoInst a0 a1) lt (FCoCoInst p0 p1) = FCoCoInst (unsubstFreshCo x c s a0 lt p0) (unsubstFreshCo x c s a1 lt p1)
+unsubstFreshCo x c s (CoInstR a0 a1) lt (FCoCoInstR p0 p1) = FCoCoInstR (unsubstFreshCo x c s a0 lt p0) (unsubstFreshCo x c s a1 lt p1)
+unsubstFreshCo x c s (CoCoInst a0 a1 a2) lt (FCoCoCoInst p0 p1 p2) = FCoCoCoInst (unsubstFreshCo x c s a0 lt p0) (unsubstFreshCo x c s a1 lt p1) (unsubstFreshCo x c s a2 lt p2)
 unsubstFreshCo x c s (CoGRefl a0 a1) lt (FCoCoGRefl p0 p1) = FCoCoGRefl (unsubstFreshTy x c s a0 lt p0) (unsubstFreshCo x c s a1 lt p1)
 unsubstFreshCo x c s (CoGReflFun a0 a1) lt (FCoCoGReflFun p0 p1) = FCoCoGReflFun (unsubstFreshTy x c s a0 lt p0) (unsubstFreshRCo x c s a1 lt p1)
 

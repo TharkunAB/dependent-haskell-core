@@ -46,7 +46,11 @@ module DHCore.Dep.Ends (
     codEnd (..),
     codArg (..),
     instEnd (..),
+    instEndM (..),
     instArg (..),
+    instREnd (..),
+    instREndM (..),
+    instRArg (..),
     piDomEnd (..),
     piDomArg (..),
     instRLeftEnd (..),
@@ -288,7 +292,9 @@ coLeft sig (CoPiD vl _ c1 c2) = piDEndLeft vl (coLeft sig c1) (coLeft sig c2)
 coLeft sig (CoPiDom co) = piDomEnd (coLeft sig co)
 coLeft sig (CoDom co) = domEnd (coLeft sig co)
 coLeft sig (CoCod co) = codEnd (coLeft sig co)
-coLeft sig (CoInst co t) = instEnd t (coLeft sig co)
+coLeft sig (CoInst co arg) = instEndM (coLeft sig arg) (coLeft sig co)
+coLeft sig (CoInstR co arg) = instREndM (coLeft sig arg) (coLeft sig co)
+coLeft sig (CoCoInst co c1 _) = coInstRightEnd c1 (coLeft sig co)
 coLeft _ (CoGReflFun t _) = Just t
 coLeft _ (CoGRefl t _) = Just t
 
@@ -326,7 +332,9 @@ coRight sig (CoPiD _ vr c1 c2) = piDEndRight vr c1 (coRight sig c1) (coRight sig
 coRight sig (CoPiDom co) = piDomEnd (coRight sig co)
 coRight sig (CoDom co) = domEnd (coRight sig co)
 coRight sig (CoCod co) = codEnd (coRight sig co)
-coRight sig (CoInst co t) = instEnd t (coRight sig co)
+coRight sig (CoInst co arg) = instEndM (coRight sig arg) (coRight sig co)
+coRight sig (CoInstR co arg) = instREndM (coRight sig arg) (coRight sig co)
+coRight sig (CoCoInst co _ c2) = coInstRightEnd c2 (coRight sig co)
 coRight _ (CoGReflFun t co) = Just (TCast t co)
 coRight _ (CoGRefl t co) = Just (TTm (ECast (unreflect t) co))
 
@@ -564,6 +572,11 @@ instEnd :: Ty -> Maybe Ty -> Maybe Ty
 instEnd _ Nothing = Nothing
 instEnd t (Just u) = instArg t u
 
+-- | Instantiation of an optional universal type at an optional argument type.
+instEndM :: Maybe Ty -> Maybe Ty -> Maybe Ty
+instEndM Nothing _ = Nothing
+instEndM (Just t) mu = instEnd t mu
+
 -- | See 'instEnd'.
 instArg :: Ty -> Ty -> Maybe Ty
 instArg t (TAll _ _ b) = Just (instTy b t)
@@ -583,6 +596,36 @@ instArg _ (TCast _ _) = Nothing
 instArg _ (TCo _) = Nothing
 instArg _ (TPro _ _ _ _) = Nothing
 instArg _ (TTm _) = Nothing
+
+-- | Instantiation of an optional retained function type at a type.
+instREnd :: Ty -> Maybe Ty -> Maybe Ty
+instREnd _ Nothing = Nothing
+instREnd t (Just u) = instRArg t u
+
+-- | Instantiation of an optional retained function type at an optional argument type.
+instREndM :: Maybe Ty -> Maybe Ty -> Maybe Ty
+instREndM Nothing _ = Nothing
+instREndM (Just t) mu = instREnd t mu
+
+-- | See 'instREnd'.
+instRArg :: Ty -> Ty -> Maybe Ty
+instRArg t (TPi _ _ b) = Just (instTy b t)
+instRArg _ (TVar _) = Nothing
+instRArg _ TMatchability = Nothing
+instRArg _ (TPrim _) = Nothing
+instRArg _ (THidden _) = Nothing
+instRArg _ (TFam _ _) = Nothing
+instRArg _ (TExists _ _ _) = Nothing
+instRArg _ (TArr _ _ _) = Nothing
+instRArg _ (TAll _ _ _) = Nothing
+instRArg _ (TCoArr _ _ _) = Nothing
+instRArg _ (TCoArrR _ _ _) = Nothing
+instRArg _ (TCon _) = Nothing
+instRArg _ (TApp _ _) = Nothing
+instRArg _ (TCast _ _) = Nothing
+instRArg _ (TCo _) = Nothing
+instRArg _ (TPro _ _ _ _) = Nothing
+instRArg _ (TTm _) = Nothing
 
 -- | Domain of an optional dependent function type.
 piDomEnd :: Maybe Ty -> Maybe Ty

@@ -108,7 +108,9 @@ data Co s where
     CoPiDom :: Co (Bounds d n) -> Co (Bounds d n)
     CoDom :: Co (Bounds d n) -> Co (Bounds d n)
     CoCod :: Co (Bounds d n) -> Co (Bounds d n)
-    CoInst :: Co (Bounds d n) -> Ty (Bounds d n) -> Co (Bounds d n)
+    CoInst :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoInstR :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
+    CoCoInst :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoGRefl :: Ty (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n)
     CoGReflFun :: Ty (Bounds d n) -> RCo (Bounds d n) -> Co (Bounds d n)
 
@@ -248,7 +250,9 @@ forgetCo (CoPiD x0 x1 x2 x3) = R.CoPiD x0 x1 (forgetCo x2) (forgetCo x3)
 forgetCo (CoPiDom x0) = R.CoPiDom (forgetCo x0)
 forgetCo (CoDom x0) = R.CoDom (forgetCo x0)
 forgetCo (CoCod x0) = R.CoCod (forgetCo x0)
-forgetCo (CoInst x0 x1) = R.CoInst (forgetCo x0) (forgetTy x1)
+forgetCo (CoInst x0 x1) = R.CoInst (forgetCo x0) (forgetCo x1)
+forgetCo (CoInstR x0 x1) = R.CoInstR (forgetCo x0) (forgetCo x1)
+forgetCo (CoCoInst x0 x1 x2) = R.CoCoInst (forgetCo x0) (forgetCo x1) (forgetCo x2)
 forgetCo (CoGRefl x0 x1) = R.CoGRefl (forgetTy x0) (forgetCo x1)
 forgetCo (CoGReflFun x0 x1) = R.CoGReflFun (forgetTy x0) (forgetRCo x1)
 
@@ -570,8 +574,17 @@ elaborateCo d n (R.CoCod x0) =
         Just (ImageCo (Is (CoCod y0)) Refl)
 elaborateCo d n (R.CoInst x0 x1) =
     elaborateCo d n x0 >>=? \(ImageCo (Is y0) Refl) ->
-        elaborateTy d n x1 >>=? \(ImageTy (Is y1) Refl) ->
+        elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
             Just (ImageCo (Is (CoInst y0 y1)) Refl)
+elaborateCo d n (R.CoInstR x0 x1) =
+    elaborateCo d n x0 >>=? \(ImageCo (Is y0) Refl) ->
+        elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
+            Just (ImageCo (Is (CoInstR y0 y1)) Refl)
+elaborateCo d n (R.CoCoInst x0 x1 x2) =
+    elaborateCo d n x0 >>=? \(ImageCo (Is y0) Refl) ->
+        elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
+            elaborateCo d n x2 >>=? \(ImageCo (Is y2) Refl) ->
+                Just (ImageCo (Is (CoCoInst y0 y1 y2)) Refl)
 elaborateCo d n (R.CoGRefl x0 x1) =
     elaborateTy d n x0 >>=? \(ImageTy (Is y0) Refl) ->
         elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->

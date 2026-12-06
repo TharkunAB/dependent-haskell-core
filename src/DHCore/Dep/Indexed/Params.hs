@@ -416,9 +416,23 @@ instantiateCo d p ts (R.CoCod x0) =
 instantiateCo d p ts (R.CoInst x0 x1) =
     case instantiateCo d p ts x0 of
         ImageCo (Is y0) Refl ->
-            case instantiateTy d p ts x1 of
-                ImageTy (Is y1) Refl ->
+            case instantiateCo d p ts x1 of
+                ImageCo (Is y1) Refl ->
                     ImageCo (Is (CoInst y0 y1)) Refl
+instantiateCo d p ts (R.CoInstR x0 x1) =
+    case instantiateCo d p ts x0 of
+        ImageCo (Is y0) Refl ->
+            case instantiateCo d p ts x1 of
+                ImageCo (Is y1) Refl ->
+                    ImageCo (Is (CoInstR y0 y1)) Refl
+instantiateCo d p ts (R.CoCoInst x0 x1 x2) =
+    case instantiateCo d p ts x0 of
+        ImageCo (Is y0) Refl ->
+            case instantiateCo d p ts x1 of
+                ImageCo (Is y1) Refl ->
+                    case instantiateCo d p ts x2 of
+                        ImageCo (Is y2) Refl ->
+                            ImageCo (Is (CoCoInst y0 y1 y2)) Refl
 instantiateCo d p ts (R.CoGRefl x0 x1) =
     case instantiateTy d p ts x0 of
         ImageTy (Is y0) Refl ->

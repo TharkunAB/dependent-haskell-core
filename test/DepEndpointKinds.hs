@@ -63,6 +63,7 @@ run sig = case wfSig sig of
             nomBody = TArr (TTm (ECast (EMatch Matchable) dc)) good good
             repBody = TArr (TTm (ECastR (EMatch Matchable) rvar)) good good
             nomBinder = checkedType (TCoArr good good nomBody)
+            nomBinderN = CoAppR (CoApp (CoRefl (TCon Zero)) (CoRefl (TCoArr good good nomBody)))
             repBinder = checkedType (TCoArrR good good repBody)
             outerR = RCoVar (Succ Zero)
             primCtx make b = ECoerR (make (TPrim PInt) b) (make (TPrim PChar) b)
@@ -75,7 +76,11 @@ run sig = case wfSig sig of
             storedAll c = case nom sig roles ws [] c of
                 Just (Just (_, KType), Just (_, KType)) -> True
                 _ -> False
-         in [ ("nominal forall instantiation preserves the open argument", nom sig roles ws open (CoInst allN index) == both (Just (index, k)))
+         in [ ("nominal forall instantiation preserves the open argument", nom sig roles ws open (CoInst allN (CoRefl index)) == both (Just (index, k)))
+            , ("nominal forall instantiation separates coercion-variable endpoints", nom sig roles ws dg (CoInst (CoRefl (TAll unmatchableTy KType (TVar Zero))) dc) == Just (known KType good, known KType a2))
+            , ("nominal retained instantiation recovers the dependent kind from a relevant term variable", nom sig roles ws termCtx (CoInstR (CoRefl (TPi Specified good body)) (CoRefl index)) == both (known KType (instTy body index)))
+            , ("nominal coercion instantiation preserves different evidence coercions", nom sig roles ws [ECoer good good] (CoCoInst nomBinderN dc (CoRefl good)) == Just (known KType (instCo nomBody dc), known KType (instCo nomBody (CoRefl good))))
+            , ("nominal independent coercion instantiation skips malformed endpoint annotations", nom sig roles ws open (CoCoInst (CoRefl (TCoArr bad bad (TVar (Succ Zero)))) (CoRefl bad) (CoRefl bad)) == both (known KType index))
             , ("representational forall instantiation preserves the open argument", rep sig roles ws open (RCoInst allR index) == both (Just (index, k)))
             , ("nominal application endpoints contain the open datatype argument", nom sig roles ws open app == both (Just (target, k)))
             , ("nominal application argument projection recovers its kind", nom sig roles ws open (CoAppR app) == both (Just (index, k)))
@@ -125,7 +130,7 @@ run sig = case wfSig sig of
                     _ -> False
                 )
             , ("a reflexive proof can lack endpoint kinding", nom sig roles ws [] (CoRefl bad) == both Nothing)
-            , ("an ill-kinded forall body cannot justify instantiated kinding", nom sig roles ws [] (CoInst (CoAll unmatchableTy k (CoRefl bad)) good) == both Nothing)
+            , ("an ill-kinded forall body cannot justify instantiated kinding", nom sig roles ws [] (CoInst (CoAll unmatchableTy k (CoRefl bad)) (CoRefl good)) == both Nothing)
             ]
 
 type Results = Maybe (Maybe (Ty, Kind), Maybe (Ty, Kind))

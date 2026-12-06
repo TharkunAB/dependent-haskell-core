@@ -1831,14 +1831,29 @@ completeN sig rt g (CoCod co) ws lr nc (CCod c) = case coEnds sig g co c of
                 Refl -> case substShiftU Zero (UVar Zero) (eraseTy b1) of
                     Refl -> case substShiftU Zero (UVar Zero) (eraseTy b2) of
                         Refl -> joinNomSubst Zero (UVar Zero) (shiftU Zero (eraseTy b1)) (shiftU Zero (eraseTy b2)) jb
-completeN sig rt g (CoInst co t) ws lr nc (CInst d _) = case coEnds sig g co d of
+completeN sig rt g (CoInst co arg) ws lr nc (CInst d darg _ _) = case coEnds sig g co d of
     Is2 u1 u2 -> case allParts (Is u1) of
         AllParts m1 k1 b1 -> case allParts (Is u2) of
-            AllParts m2 k2 b2 ->
-                case nodeJoinNom [UNom (eraseTy m1), eraseKind k1, UBind (eraseTy b1)] [UNom (eraseTy m2), eraseKind k2, UBind (eraseTy b2)] (completeN sig rt g co ws lr nc d) of
-                    NodeJoinNom (ACons2 _ (ACons2 _ (ACons2 jb _))) -> case eraseInstTy b1 t of
-                        Refl -> case eraseInstTy b2 t of
-                            Refl -> joinNomSubst Zero (eraseTy t) (eraseTy b1) (eraseTy b2) (bindJoinNom jb)
+            AllParts m2 k2 b2 -> case coEnds sig g arg darg of
+                Is2 t1 t2 ->
+                    case nodeJoinNom [UNom (eraseTy m1), eraseKind k1, UBind (eraseTy b1)] [UNom (eraseTy m2), eraseKind k2, UBind (eraseTy b2)] (completeN sig rt g co ws lr nc d) of
+                        NodeJoinNom (ACons2 _ (ACons2 _ (ACons2 jb _))) -> case eraseInstTy b1 t1 of
+                            Refl -> case eraseInstTy b2 t2 of
+                                Refl -> joinNomSubst2 Zero (eraseTy t1) (eraseTy t2) (eraseTy b1) (eraseTy b2) (completeN sig rt g arg ws lr nc darg) (bindJoinNom jb)
+completeN sig rt g (CoInstR co arg) ws lr nc (CInstR d darg _ _) = case coEnds sig g co d of
+    Is2 u1 u2 -> case funJoinsNom u1 u2 RetainedFun RetainedFun (completeN sig rt g co ws lr nc d) of
+        FunJoins (Is b1) (Is b2) _ jb -> case coEnds sig g arg darg of
+            Is2 t1 t2 -> case eraseInstTy b1 t1 of
+                Refl -> case eraseInstTy b2 t2 of
+                    Refl -> joinNomSubst2 Zero (eraseTy t1) (eraseTy t2) (eraseTy b1) (eraseTy b2) (completeN sig rt g arg ws lr nc darg) jb
+completeN sig rt g (CoCoInst co c1 c2) ws lr nc (CCoInst d _ _) = case coEnds sig g co d of
+    Is2 u1 u2 -> case coArrParts (Is u1) of
+        CoArrParts t1 t2 b1 -> case coArrParts (Is u2) of
+            CoArrParts v1 v2 b2 ->
+                case nodeJoinNom [UNom (eraseTy t1), UNom (eraseTy t2), UBind (eraseTy b1)] [UNom (eraseTy v1), UNom (eraseTy v2), UBind (eraseTy b2)] (completeN sig rt g co ws lr nc d) of
+                    NodeJoinNom (ACons2 _ (ACons2 _ (ACons2 jb _))) -> case eraseInstCo b1 c1 of
+                        Refl -> case eraseInstCo b2 c2 of
+                            Refl -> joinNomSubst Zero (nthU [] Zero) (eraseTy b1) (eraseTy b2) (bindJoinNom jb)
 completeN _ _ _ (CoGReflFun _ _) _ _ _ (CGReflFun _) = joinNomRefl
 completeN _ _ _ (CoGRefl t _) _ _ _ (CGRefl _ _) = case eraseUnreflect t of
     Refl -> joinNomRefl

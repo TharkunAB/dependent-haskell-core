@@ -120,7 +120,8 @@ Supported:
     and arrows, congruence under arrows, @forall@, 'R.DepFunCo' (reflexive
     and non-reflexive domain), datatypes, newtypes, promoted constructors,
     or calls of functions with source tables or retained function variables,
-    universal instantiation 'R.InstCo' with a reflexive argument, and
+    universal instantiation 'R.InstCo' (arbitrary nominal argument coercions and
+    nominal coercion-binder instantiation; reflexive-only at representational role), and
     source-table axioms with reflexive arguments) and representational
     coercions (reflexivity, symmetry, transitivity, 'R.SubCo', newtype
     axioms including eta-reduced axioms under 'R.AppCo', congruence under
@@ -784,7 +785,9 @@ shiftByCo k c (CoPiD vl vr c1 c2) = CoPiD vl vr (shiftByCo k c c1) (shiftByCo k 
 shiftByCo k c (CoPiDom co) = CoPiDom (shiftByCo k c co)
 shiftByCo k c (CoDom co) = CoDom (shiftByCo k c co)
 shiftByCo k c (CoCod co) = CoCod (shiftByCo k c co)
-shiftByCo k c (CoInst co t) = CoInst (shiftByCo k c co) (shiftByTy k c t)
+shiftByCo k c (CoInst co arg) = CoInst (shiftByCo k c co) (shiftByCo k c arg)
+shiftByCo k c (CoInstR co arg) = CoInstR (shiftByCo k c co) (shiftByCo k c arg)
+shiftByCo k c (CoCoInst co c1 c2) = CoCoInst (shiftByCo k c co) (shiftByCo k c c1) (shiftByCo k c c2)
 shiftByCo k c (CoGReflFun t co) = CoGReflFun (shiftByTy k c t) (shiftByRCo k c co)
 shiftByCo k c (CoGRefl t co) = CoGRefl (shiftByTy k c t) (shiftByCo k c co)
 
@@ -2414,7 +2417,7 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = do
                 case mInstTys of
                     Just instTys -> do
                         let m = length instTys
-                            cApplied = CoNth (Succ Zero) (foldl CoInst (CoVar (nat iApp)) instTys)
+                            cApplied = CoNth (Succ Zero) (foldl (\acc t -> CoInst acc (CoRefl t)) (CoVar (nat iApp)) instTys)
                             instBody =
                                 foldl
                                     (\acc (remAfter, t) -> substE (nat remAfter) (typeRepl (shiftTyN remAfter t)) acc)
@@ -3650,12 +3653,29 @@ trCo env co = case co of
     R.SelCo (R.SelFun R.SelRes) c
         | isKernelArrTy (let Pair l _ = coercionKind c in l) ->
             CoCod <$> trCo env c
+    R.SelCo (R.SelForAll R.SelKind) c -> case coercionKind c of
+        Pair lty rty -> case (coreFullView lty, coreFullView rty) of
+            (R.ForAllTy _ (Bndr v1 _) _, R.ForAllTy _ (Bndr v2 _) _)
+                | isTyVar v1 && isTyVar v2 -> do
+                    k1 <- trKind env (tyVarKind v1)
+                    k2 <- trKind env (tyVarKind v2)
+                    case (k1, k2) of
+                        (KTy{}, KTy{}) -> CoAllDom <$> trRCo env c
+                        _ -> failM ("unsupported forall kind selection: " ++ pp co)
+            _ -> failM ("unsupported forall kind selection: " ++ pp co)
     -- The kernel has no multiplicity coercion. See Slice 11i.
     R.SelCo (R.SelFun R.SelMult) _ -> failM ("unsupported multiplicity selection: " ++ pp co)
-    R.InstCo c argCo
-        | isReflCo argCo -> do
-            let Pair l _ = coercionKind argCo
-            CoInst <$> trCo env c <*> trTy env l
+    R.InstCo c argCo -> case coercionKind c of
+        Pair lty rty -> case (coreFullView lty, coreFullView rty) of
+            (R.ForAllTy _ (Bndr v1 _) _, R.ForAllTy _ (Bndr v2 _) _)
+                | isCoVar v1 && isCoVar v2 ->
+                    case (eqSides (varType v1), eqSides (varType v2), coercionKind argCo) of
+                        (Just _, Just _, Pair (R.CoercionTy c1) (R.CoercionTy c2)) ->
+                            CoCoInst <$> trCo env c <*> trCo env c1 <*> trCo env c2
+                        _ -> failM ("unsupported coercion instantiation: " ++ pp co)
+                | not (isCoVar v1) && not (isCoVar v2) ->
+                    CoInst <$> trCo env c <*> trCo env argCo
+            _ -> failM ("unsupported coercion instantiation: " ++ pp co)
     R.CoVarCo cv | coercionRole co == R.Nominal -> case indexOf cv env of
         Just i -> pure (CoVar (nat i))
         Nothing -> failM ("free coercion variable: " ++ pp cv)
@@ -3910,13 +3930,13 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                 lhsA <- reflect <$> applyCallArgs mEnv (idType f) (projectGroup gAtM tys j) args
                 rhsA <- reflect <$> applyCallArgs mEnv (idType f) (EApp (EVar (nat (n - 1 - j))) gAtM) args
                 cA0 <- maybe (failM "shared group method selection failed") pure (joinCall sig lhsA rhsA)
-                let cA = foldl CoInst (foldr (CoAll unmatchableTy . KTy) cA0 mCurriedTys) (map reflect methods)
+                let cA = foldl (\acc t -> CoInst acc (CoRefl t)) (foldr (CoAll unmatchableTy . KTy) cA0 mCurriedTys) (map reflect methods)
                     scoped = BGroup d members : env
                 leftB <- reflect <$> applyCallArgs scoped (idType f) (EApp (methods !! j) (EVar Zero)) args
                 rightB <- trTy scoped r
                 case joinCall sig leftB rightB of
                     Just cB0 ->
-                        let cB = CoInst (CoAll unmatchableTy (KTy groupTy) cB0) (reflect closedG)
+                        let cB = CoInst (CoAll unmatchableTy (KTy groupTy) cB0) (CoRefl (reflect closedG))
                          in pure (Just (CoTrans cA cB))
                     Nothing | apart -> pure Nothing
                     Nothing -> failM "no open reduction for shared group method"
@@ -3963,8 +3983,8 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                             targetField <- reflect <$> applyCallArgs argsEnv (idType f) (EApp (params !! j) selfArg) args
                             selected <- maybe (failM "method table projection did not reduce") pure (joinCall sig inputField targetField)
                             let abstractFields = foldr (CoAll unmatchableTy . KTy) selected tys
-                                instanceFields = foldl CoInst abstractFields (map reflect bodies)
-                            pure (CoInst (CoAll unmatchableTy (KTy methodTy) small) (reflect methodTable), Just instanceFields, EApp (bodies !! j) (EVar Zero))
+                                instanceFields = foldl (\acc t -> CoInst acc (CoRefl t)) abstractFields (map reflect bodies)
+                            pure (CoInst (CoAll unmatchableTy (KTy methodTy) small) (CoRefl (reflect methodTable)), Just instanceFields, EApp (bodies !! j) (EVar Zero))
                         _ -> do
                             (small, _) <- maybe (failM "fixed point did not step") pure (stepTy sig t1)
                             pure (small, Nothing, open)
@@ -3972,7 +3992,7 @@ abstractFixAxiom env (R.TyConApp tc args) r t1 apart = do
                     case joinCall sig left right of
                         Just c -> do
                             let calculation = maybe c (\p -> CoTrans p c) entry
-                            pure (Just (CoTrans front (CoInst (CoAll unmatchableTy (KTy t) calculation) (reflect table))))
+                            pure (Just (CoTrans front (CoInst (CoAll unmatchableTy (KTy t) calculation) (CoRefl (reflect table)))))
                         Nothing | apart -> pure Nothing
                         Nothing -> failM "no open reduction for method"
                 _ -> failM "not a fixed-point projection"
@@ -4511,7 +4531,9 @@ trRCo env co = case co of
                             _ -> failM ("unsupported representational coercion: " ++ pp co)
                 | otherwise -> failM ("unsupported representational coercion: " ++ pp co)
     R.InstCo c argCo
-        | isReflCo argCo -> do
+        | Just cNom <- unSubNomCo c ->
+            RCoSub <$> trCo env (R.InstCo cNom argCo)
+        | isStrictReflNomCo argCo -> do
             let Pair l _ = coercionKind argCo
             RCoInst <$> trRCo env c <*> trTy env l
     R.SelCo (R.SelFun R.SelArg) c -> RCoFunDom <$> trRCo env c

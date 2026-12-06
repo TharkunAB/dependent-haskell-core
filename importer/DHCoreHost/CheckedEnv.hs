@@ -304,7 +304,9 @@ localAssumptions ty mBody past
             CoPiDom c1 -> goCo d c1 st
             CoDom c1 -> goCo d c1 st
             CoCod c1 -> goCo d c1 st
-            CoInst c1 t -> goTy d t (goCo d c1 st)
+            CoInst c1 arg -> goCo d arg (goCo d c1 st)
+            CoInstR c1 arg -> goCo d arg (goCo d c1 st)
+            CoCoInst c1 a1 a2 -> goCo d a2 (goCo d a1 (goCo d c1 st))
             CoGRefl t c1 -> goCo d c1 (goTy d t st)
             CoGReflFun t rco -> goRCo d rco (goTy d t st)
 

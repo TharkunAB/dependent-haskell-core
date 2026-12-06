@@ -63,7 +63,9 @@ isReflKernelCo rvs co = case co of
     CoNth _ c -> isReflKernelCo rvs c
     CoDom c -> isReflKernelCo rvs c
     CoCod c -> isReflKernelCo rvs c
-    CoInst c _ -> isReflKernelCo rvs c
+    CoInst c arg -> isReflKernelCo rvs c && isReflKernelCo rvs arg
+    CoInstR c arg -> isReflKernelCo rvs c && isReflKernelCo rvs arg
+    CoCoInst c c1 c2 -> isReflKernelCo rvs c && c1 == c2
     CoGRefl _ _ -> False
     CoGReflFun _ _ -> False
     CoAllDom c -> isReflKernelRCo rvs c
