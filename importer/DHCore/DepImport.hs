@@ -81,7 +81,7 @@ import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, platformMaxInt, platformMaxWord, platformMinInt)
 import GHC.Types.Basic (LeftOrRight (..), isDeadOcc)
-import GHC.Types.Id (Id, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, setIdType, sourceTableId_maybe, zapJoinId)
+import GHC.Types.Id (Id, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, isWithheldBodyId, realIdUnfolding, setIdType, sourceTableId_maybe, uninterpTableId_maybe, zapJoinId)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
@@ -268,6 +268,15 @@ data St = St
     , stPinnedDefs :: Set.Set Name
     {- ^ The source-table functions that stay 'BDef' rows. See Note
     [Transparent source-table rows].
+    -}
+    , stInType :: !Bool
+    {- ^ Whether the current translation is inside a type, kind, or coercion.
+    See Note [Withheld bodies].
+    -}
+    , stExtWithheld :: Map.Map Name Bool
+    {- ^ Memoized reachability from an external identifier to a withheld or
+    uninterpreted identifier through interface unfoldings. See Note
+    [Withheld bodies].
     -}
     }
 
@@ -466,6 +475,95 @@ withSeen nm action = do
     M (\s -> Right ((), s{stSeen = seen}))
     pure res
 
+{- Note [Withheld bodies]
+~~~~~~~~~~~~~~~~~~~~~~~~~
+In the fork, a module with -XDependentTypes exports a function body only when
+its export list names @f (..)@. For every other exported function, the fork's
+@withholdSourceBodies@ acts in two different ways:
+
+  1. A function with a source table (@SourceTableId@) gets an empty equation
+     list on @T:f@ in the interface, but the interface keeps the axiom
+     @D:T:f@. At -O2, GHC can inline an exposed unfolding from the defining
+     module into a client, and the Lint-clean client Core then casts by
+     @D:T:f@. Keeping a transparent row for every source-table function is
+     therefore faithful to Core: the transparent row is the kernel form of
+     @D:T:f@. Source-level withholding has no Core form for such a function.
+
+  2. A function without a source table gets @WithheldBodyId@ or
+     @UninterpTableId _ _ True@ ('isWithheldBodyId'). Its interface has no
+     reduction axiom, and the fork forbids type-level evaluation of its body.
+     Its interface can still carry a Core unfolding for value-level calls.
+
+The importer enforces rule (2) in type context ('stInType' = 'True', entered
+by 'trKind', 'trTy', 'tyExpr', 'trCo', and 'trRCo'):
+
+  * With @--dep@, a non-source-table upstream function is a plain 'BVar' row
+    (no 'BTransparent', 'BDef', or 'BUpDef' equation), and its interface
+    unfolding is stripped. It is opaque in types and cannot reduce.
+  * Without @--dep@, 'varRef', 'tyIdRef', and 'inlineExt' refuse to expand
+    any interface unfolding of a withheld or uninterpreted identifier (or of
+    an identifier whose interface unfolding transitively reaches one) when
+    'stInType' is 'True', before consulting value-level caches such as
+    'stSharedDefs' and 'stExternalMembers'.
+  * 'tyIdRef' also refuses any unbound identifier without a source table in
+    'R.TermVarTy', 'R.TermAppTy', and 'R.TermAppCo'.
+  * 'sourceFun' never matches a withheld or uninterpreted identifier via its
+    name fallback.
+
+Value-level translation runs with 'stInType' = 'False', so standalone checks
+and self-host modules can still inline ordinary value-level helpers whose
+interface carries @WithheldBodyId@.
+-}
+
+{- | Run an action in type context, where withheld interface unfoldings cannot expand.
+See Note [Withheld bodies].
+-}
+inTypeContext :: M a -> M a
+inTypeContext (M action) = M $ \st ->
+    if stInType st
+        then action st
+        else case action st{stInType = True} of
+            Left err -> Left err
+            Right (a, st') -> Right (a, st'{stInType = False})
+
+{- | Whether an identifier is withheld or uninterpreted in Core or in 'ExtEnv'.
+See Note [Withheld bodies].
+-}
+isWithheldOrUninterp :: ExtEnv -> Id -> Bool
+isWithheldOrUninterp ext v =
+    check v || maybe False check (Map.lookup (idName v) (extIds ext))
+  where
+    check u = isWithheldBodyId u || isJust (uninterpTableId_maybe u)
+
+{- | Whether an external identifier is withheld or uninterpreted, or its
+interface unfolding transitively references one. See Note [Withheld bodies].
+-}
+reachesWithheld :: Id -> M Bool
+reachesWithheld v = do
+    st <- M (\s -> Right (s, s))
+    let ext = stExt st
+    if isWithheldOrUninterp ext v
+        then pure True
+        else case Map.lookup (idName v) (stExtWithheld st) of
+            Just b -> pure b
+            Nothing ->
+                let b = go ext Set.empty [v]
+                 in M (\s -> Right (b, s{stExtWithheld = Map.insert (idName v) b (stExtWithheld s)}))
+  where
+    go _ _ [] = False
+    go ext seen (u : us)
+        | isWithheldOrUninterp ext u = True
+        | idName u `Set.member` seen = go ext seen us
+        | otherwise =
+            let seen' = Set.insert (idName u) seen
+                mRhs =
+                    Core.maybeUnfoldingTemplate (realIdUnfolding u)
+                        <|> (Map.lookup (idName u) (extIds ext) >>= Core.maybeUnfoldingTemplate . realIdUnfolding)
+                nexts = case mRhs of
+                    Nothing -> []
+                    Just rhs -> [w | nm <- exprAllVarNames rhs, Just w <- [Map.lookup nm (extIds ext)]]
+             in go ext seen' (nexts ++ us)
+
 -- | The importer monad: state and failure with a message.
 newtype M a = M (St -> Either String (a, St))
 
@@ -626,13 +724,31 @@ varRef env v = case bndOf v env of
     Just (i, BCaseDef w _) -> bridgeEnvVar env i w (EVar (nat i))
     Just (i, _) -> pure (EVar (nat i))
     Nothing -> do
-        mLocal <- M (\s -> Right (Map.lookup (idName v) (stLocalDefs s), s))
-        case mLocal of
+        st0 <- M (\s -> Right (s, s))
+        when (stInType st0 && isWithheldOrUninterp (stExt st0) v) $
+            failM ("withheld or uninterpreted function in a type: " ++ pp v)
+        case Map.lookup (idName v) (stLocalDefs st0) of
             Just (f, rhs, isRec) -> do
-                seen <- M (\s -> Right (stSeen s, s))
-                when (length seen >= 8) $ failM ("local unfolding depth limit exceeded: " ++ pp v)
+                when (length (stSeen st0) >= 8) $ failM ("local unfolding depth limit exceeded: " ++ pp v)
                 inlineDef env f rhs isRec
             Nothing -> inlineExt env v
+
+{- | Resolve a term identifier in type position ('R.TermVarTy', 'R.TermAppTy',
+'R.TermAppCo'). In-scope variables resolve through 'varRef' (where a
+non-source-table @--dep@ or local binding is an opaque 'BVar'). An unbound
+identifier must have a source table and must not be withheld or uninterpreted.
+See Note [Withheld bodies].
+-}
+tyIdRef :: [Bnd] -> Id -> M Expr
+tyIdRef env v = case bndOf v env of
+    Just _ -> varRef env v
+    Nothing -> do
+        ext <- M (\s -> Right (stExt s, s))
+        when (isWithheldOrUninterp ext v) $
+            failM ("withheld or uninterpreted function in a type: " ++ pp v)
+        unless (isJust (sourceTableId_maybe v)) $
+            failM ("function without a source table in a type: " ++ pp v)
+        varRef env v
 
 -- | The definition of a function with a source table, in the scope of its use.
 inlineDef :: [Bnd] -> Id -> Core.CoreExpr -> Bool -> M Expr
@@ -2247,10 +2363,11 @@ replaceVarE :: Int -> Int -> Expr -> Expr
 replaceVarE oldIdx newIdx expr =
     substE (nat oldIdx) (termRepl (EVar (nat newIdx))) (shiftByE 1 (oldIdx + 1) expr)
 
-{- | Rewrite in-scope 'EqGroupMember' variables (@v_f@) in a kernel type to
-their corresponding group tuple projections (@projectGroup v_G tys j@),
-returning the nominal coercion @ty ~ ty'@ using only the flat 'CoVar'
-equalities already in scope (no 'CoStep's on closed group definitions).
+{- | Rewrite in-scope 'EqGroupMember' variables (@v_f@) and transparent alias
+variables in a kernel type to their group tuple projections or canonical
+transparent targets, returning the nominal coercion @ty ~ ty'@ using only
+the flat 'CoVar' equalities already in scope (no 'CoStep's on closed group
+definitions). See Note [Transparent alias unfolding].
 -}
 replaceGroupMembersCo :: Sig -> [Bnd] -> Ty -> Maybe (Co, Ty)
 replaceGroupMembersCo sig env ty0
@@ -2259,15 +2376,49 @@ replaceGroupMembersCo sig env ty0
   where
     dEnv = length env
     eqMembers = collect 0 env
-    -- Each member: the index of its value, the index of its equation, and
-    -- its type and its projection of the group under @depth@ binders.
+    -- Each member: (valIdx, coAt depth, fTyAt depth, targetExprAt depth).
     collect _ [] = []
     collect eqIdx (BSharedEq (EqGroupMember _ fTy _ gLvl tys j _) : BVar _ : rest) =
-        (eqIdx + 1, eqIdx, const fTy, \depth -> projectGroup (EVar (nat (dEnv - 1 - gLvl + depth))) tys j) : collect (eqIdx + 2) rest
-    collect eqIdx (BTransparent (Just _) fTy body : BVar _ : rest)
+        ( eqIdx + 1
+        , \depth -> CoVar (nat (eqIdx + depth))
+        , const fTy
+        , \depth -> projectGroup (EVar (nat (dEnv - 1 - gLvl + depth))) tys j
+        )
+            : collect (eqIdx + 2) rest
+    collect eqIdx (BTransparent (Just nm) fTy body : BVar tv : rest)
         | isGroupMember (eqIdx + 2) body =
-            (eqIdx + 1, eqIdx, (`shiftTyN` shiftTyN (eqIdx + 2) fTy), (`shiftEN` shiftEN (eqIdx + 2) body)) : collect (eqIdx + 2) rest
+            ( eqIdx + 1
+            , \depth -> CoVar (nat (eqIdx + depth))
+            , (`shiftTyN` shiftTyN (eqIdx + 2) fTy)
+            , (`shiftEN` shiftEN (eqIdx + 2) body)
+            )
+                : collect (eqIdx + 2) rest
+        | idName tv == nm
+        , EVar ti <- body
+        , Just (eqIdxs, targetExpr) <- resolveAliasTarget (Set.singleton (eqIdx + 1)) [eqIdx] (natToInt ti + eqIdx + 2) =
+            ( eqIdx + 1
+            , \depth -> chainTrans [CoVar (nat (k + depth)) | k <- eqIdxs]
+            , (`shiftTyN` shiftTyN (eqIdx + 2) fTy)
+            , (`shiftEN` targetExpr)
+            )
+                : collect (eqIdx + 2) rest
     collect idx (_ : rest) = collect (idx + 1) rest
+    -- Follow a chain of named transparent aliases to a transparent group
+    -- projection or to the root named transparent variable. Fails closed if
+    -- any step targets a non-transparent row or forms a cycle.
+    resolveAliasTarget seen eqIdxs targetVal
+        | targetVal < 1 || targetVal `Set.member` seen = Nothing
+        | BTransparent (Just nm) _ targetBody0 : BVar tv : _ <- drop (targetVal - 1) env
+        , idName tv == nm =
+            let targetBody = shiftEN (targetVal + 1) targetBody0
+             in case targetBody of
+                    _
+                        | isGroupMember (targetVal + 1) targetBody0 ->
+                            Just (eqIdxs ++ [targetVal - 1], targetBody)
+                    EVar nextTi ->
+                        resolveAliasTarget (Set.insert targetVal seen) (eqIdxs ++ [targetVal - 1]) (natToInt nextTi)
+                    _ -> Just (eqIdxs, EVar (nat targetVal))
+        | otherwise = Nothing
     -- The body of a member of a transparent group projects a group row. The
     -- body is in the scope @k@ entries below the environment. See Note
     -- [Transparent groups].
@@ -2284,7 +2435,7 @@ replaceGroupMembersCo sig env ty0
         | otherwise = case t of
             TVar x ->
                 case find (\(valIdx, _, _, _) -> valIdx + depth == natToInt x) eqMembers of
-                    Just (_, eqIdx, _, projAt) -> Just (CoVar (nat (eqIdx + depth)), TTm (projAt depth))
+                    Just (_, coAt, _, projAt) -> Just (coAt depth, reflect (projAt depth))
                     Nothing -> Just (CoRefl t, t)
             TArr m a b -> do
                 guard (allFreshTy depth m)
@@ -2321,8 +2472,8 @@ replaceGroupMembersCo sig env ty0
                 pure (CoPro d i ts (map fst res), TPro d i ts (map snd res))
             TTm e -> do
                 let used =
-                        [ (valIdx + depth, eqIdx + depth, fTyAt depth, projAt depth)
-                        | (valIdx, eqIdx, fTyAt, projAt) <- eqMembers
+                        [ (valIdx + depth, coAt depth, fTyAt depth, projAt depth)
+                        | (valIdx, coAt, fTyAt, projAt) <- eqMembers
                         , not (freshFlagE (nat (valIdx + depth)) e)
                         ]
                 if null used
@@ -2336,7 +2487,7 @@ replaceGroupMembersCo sig env ty0
                         (cL, redL) <- betaChain sig lhsCall m
                         guard (redL == e)
                         (cR, redR) <- betaChain sig rhsCall m
-                        let c = chainTrans [CoSym cL, CoCall lam [CoVar (nat eIdx) | (_, eIdx, _, _) <- used], cR]
+                        let c = chainTrans [CoSym cL, CoCall lam [co | (_, co, _, _) <- used], cR]
                         pure (c, reflect redR)
             _ -> Nothing
 
@@ -2401,9 +2552,72 @@ unfoldGroupMember sig env body = case body of
             Just (CoTrans cProj cSteps, target)
     _ -> Nothing
 
--- | Unfold a source-table equation using a pre-proved 'BSharedApplied' or 'BSharedUnfold' equality binder in scope.
+{- Note [Transparent alias unfolding]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+At -O2, GHC top-level CSE can turn one transparent source-table binding into
+an alias of another (for example, @plusV = plusW@ when both have the same
+body). The row for @plusV@ then binds the equation @plusV ~ plusW@
+('BTransparent' with body @EVar k@) instead of the 'EFix' or group projection.
+
+'resolveTransparent' follows a chain of 'EVar' bodies through earlier named
+'BTransparent' rows, composing their 'CoVar' equations with 'CoTrans' and
+recording visited value indices to stop cycles. Each step checks that the
+target has a matching named 'BTransparent' equation slot directly above its
+'BVar' value slot. An alias to an opaque, assumed, or unnamed row stops
+without unfolding and fails closed.
+
+Once the chain reaches the target body:
+
+  * If the target is @EFix a bodyLam@, the composed coercion
+    @cSoFar : fVar ~ EFix a bodyLam@ unrolls the fixed point once and folds
+    recursive calls back to @fVar@, matching @D:T:plusV@ equations directly.
+  * If the target is a transparent group projection ('unfoldGroupMember'),
+    the composed coercion links @fVar@ to the unfolded member field.
+  * Otherwise, the composed coercion links @fVar@ to the target body.
+
+'replaceGroupMembersCo' also follows named transparent alias chains to a
+group projection or canonical transparent target, so 'joinWithGroupMembers'
+joins equations whose sides mix @plusV@ and @plusW@ (or aliased group
+members).
+-}
+
+{- | Unfold a transparent row, following any chain of named transparent aliases.
+See Note [Transparent alias unfolding].
+-}
+resolveTransparent :: Sig -> [Bnd] -> Ty -> Expr -> Int -> Expr -> Co -> M (Ty, Expr, Co)
+resolveTransparent sig env fTy fVar startVal = go (Set.singleton startVal)
+  where
+    go seen curBody cSoFar = case curBody of
+        EFix a bodyLam ->
+            let unrolledFix = substE Zero (termRepl curBody) bodyLam
+                unrolledVar = substE Zero (termRepl fVar) bodyLam
+                w = ELamR Specified a bodyLam
+                cRec =
+                    chainTrans
+                        [ cSoFar
+                        , CoStep curBody unrolledFix
+                        , CoSym (CoStep (EApp w curBody) unrolledFix)
+                        , CoCall w [CoSym cSoFar]
+                        , CoStep (EApp w fVar) unrolledVar
+                        ]
+             in pure (fTy, unrolledVar, cRec)
+        EVar ti
+            | targetVal <- natToInt ti
+            , targetVal >= 1
+            , not (targetVal `Set.member` seen)
+            , BTransparent (Just nm) _ targetBody0 : BVar tv : _ <- drop (targetVal - 1) env
+            , idName tv == nm ->
+                let targetBody = shiftEN (targetVal + 1) targetBody0
+                    cNext = CoTrans cSoFar (CoVar (nat (targetVal - 1)))
+                 in go (Set.insert targetVal seen) targetBody cNext
+        _
+            | Just (cMember, target) <- unfoldGroupMember sig env curBody ->
+                pure (fTy, target, CoTrans cSoFar cMember)
+        _ -> pure (fTy, curBody, cSoFar)
+
+-- | Unfold a source-table equation using a pre-proved 'BSharedApplied', 'BSharedUnfold', or 'BTransparent' equality binder in scope.
 unfoldSharedAxiom :: [Bnd] -> R.Type -> R.Type -> M (Maybe Co)
-unfoldSharedAxiom env (R.TyConApp tc args) r = do
+unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
     mf <- sourceFun env tc
     f <- maybe (failM "not a source-table function") pure mf
     sig <- currentSig
@@ -2440,24 +2654,7 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = do
                             body = shiftEN shiftAmt body0
                             cEq = CoVar (nat ieq)
                             fVar = EVar (nat (ieq + 1))
-                         in case body of
-                                EFix a bodyLam ->
-                                    let unrolledFix = substE Zero (termRepl body) bodyLam
-                                        unrolledVar = substE Zero (termRepl fVar) bodyLam
-                                        w = ELamR Specified a bodyLam
-                                        cRec =
-                                            chainTrans
-                                                [ cEq
-                                                , CoStep body unrolledFix
-                                                , CoSym (CoStep (EApp w body) unrolledFix)
-                                                , CoCall w [CoSym cEq]
-                                                , CoStep (EApp w fVar) unrolledVar
-                                                ]
-                                     in pure (fTy, unrolledVar, cRec)
-                                _
-                                    | Just (cMember, target) <- unfoldGroupMember sig env body ->
-                                        pure (fTy, target, CoTrans cEq cMember)
-                                _ -> pure (fTy, body, cEq)
+                         in resolveTransparent sig env fTy fVar (ieq + 1) body cEq
                     Nothing -> failM "no pre-proved shared unfolding in scope"
             lhsExpr <- applyCallArgs env (idType f) fExpr args
             wrapBody <- applyCallArgs (BAnon : env) (idType f) (EVar Zero) args
@@ -2636,6 +2833,10 @@ inlineExternalGroup root pairs = do
 -- | Expand an imported identifier, recovering mutual recursion when needed.
 inlineExt :: [Bnd] -> Id -> M Expr
 inlineExt env v = do
+    inTy <- M (\s -> Right (stInType s, s))
+    when inTy $ do
+        bad <- reachesWithheld v
+        when bad $ failM ("withheld or uninterpreted function in a type: " ++ pp v)
     cachedShared <- M (\s -> Right (Map.lookup (idName v) (stSharedDefs s), s))
     case cachedShared of
         Just sd -> instantiateShared env sd
@@ -2813,8 +3014,11 @@ supportedAlgTyCon tc = do
 
 -- | Translate a kind in scope @env@: 'Type', a @Type@-returning kind arrow ('KFun'), or any type @a@ of kind 'Type' ('KTy').
 trKind :: [Bnd] -> R.Type -> M Kind
-trKind env k
-    | Just k' <- coreView k = trKind env k'
+trKind env k = inTypeContext (trKind' env k)
+
+trKind' :: [Bnd] -> R.Type -> M Kind
+trKind' env k
+    | Just k' <- coreView k = trKind' env k'
     | isLiftedTypeKind k = pure KType
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r unliftedRepTy = pure (KUnboxed BoxedUnliftedRep)
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r intRepDataConTy = pure (KUnboxed IntRep)
@@ -2822,12 +3026,12 @@ trKind env k
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r floatRepDataConTy = pure (KUnboxed FloatRep)
     | R.TyConApp tc [r] <- k, tc == tYPETyCon, eqType r doubleRepDataConTy = pure (KUnboxed DoubleRep)
     | isTypeRetGhcKind k = case k of
-        R.FunTy R.FTF_T_T m _ k1 k2 -> KFun <$> trMatchFlag env m <*> trKind env k1 <*> trKind (BAnon : env) k2
+        R.FunTy R.FTF_T_T m _ k1 k2 -> KFun <$> trMatchFlag env m <*> trKind' env k1 <*> trKind' (BAnon : env) k2
         R.ForAllTy m (Bndr v _) k2
-            | not (isCoVar v) -> KFun <$> trMatchFlag env m <*> trKind env (tyVarKind v) <*> trKind (BVar v : env) k2
+            | not (isCoVar v) -> KFun <$> trMatchFlag env m <*> trKind' env (tyVarKind v) <*> trKind' (BVar v : env) k2
         R.DepFunTy Var.DepFunVisible b k2 -> do
             checkRetType Var.DepFunVisible b k2
-            KFun unmatchableTy <$> (KTy <$> trTy env (idType b)) <*> trKind (BVar b : env) k2
+            KFun unmatchableTy <$> (KTy <$> trTy env (idType b)) <*> trKind' (BVar b : env) k2
         R.DepFunTy{} -> failM ("invisible retained binder in a function kind: " ++ pp k)
         _ -> failM ("unsupported kind: " ++ pp k)
     | otherwise = KTy <$> trTy env k
@@ -2886,10 +3090,13 @@ trRetVis (Var.DepFunInvisibleSpec Var.InferredSpec) = Inferred
 
 -- | Translate a type.
 trTy :: [Bnd] -> R.Type -> M Ty
-trTy env t
+trTy env t = inTypeContext (trTy' env t)
+
+trTy' :: [Bnd] -> R.Type -> M Ty
+trTy' env t
     | Just l <- literalIndex t = TTm . ELit <$> l
-    | Just t' <- coreView t = trTy env t'
-trTy env t = case t of
+    | Just t' <- coreView t = trTy' env t'
+trTy' env t = case t of
     R.TyConApp tc [] | Just t0 <- matchBuiltinTy tc -> pure t0
     R.TyVarTy v -> var v
     R.TermVarTy x -> var x
@@ -3013,7 +3220,10 @@ sourceFun env tc = do
         stripped = stripPrefix "T:" (getOccString tcNm)
         exactVar v = isId v && sourceTableId_maybe v == Just tc
         sameModOcc v =
-            nameModule_maybe (idName v) == nameModule_maybe tcNm
+            isId v
+                && not (isWithheldBodyId v)
+                && isNothing (uninterpTableId_maybe v)
+                && nameModule_maybe (idName v) == nameModule_maybe tcNm
                 && maybe False (== getOccString v) stripped
         collect p = reverse (concatMap (cand p) env)
         cand p (BVar v) = [v | p v]
@@ -3117,10 +3327,13 @@ scopedSelector env sel insts dictTy operand kind = do
 
 -- | A term in a type, as an expression: a variable, a call or a constructor tree.
 tyExpr :: [Bnd] -> R.Type -> M Expr
-tyExpr env t
+tyExpr env t = inTypeContext (tyExpr' env t)
+
+tyExpr' :: [Bnd] -> R.Type -> M Expr
+tyExpr' env t
     | Just l <- literalIndex t = ELit <$> l
-    | Just t' <- coreView t = tyExpr env t'
-tyExpr env t = case t of
+    | Just t' <- coreView t = tyExpr' env t'
+tyExpr' env t = case t of
     R.TyConApp tc [] | Just f <- isPromotedDataCon_maybe tc >>= matchLiteral -> pure (EMatch f)
     R.TermVarTy x -> var x
     R.TyVarTy v -> var v
@@ -3167,7 +3380,7 @@ tyExpr env t = case t of
             case k of
                 KTy _ -> varRef env v
                 _ -> failM ("a non-term type variable in a call: " ++ pp v)
-        | otherwise = varRef env v
+        | otherwise = tyIdRef env v
 
 {- | Interpret a saturated promoted GADT constructor as its checked value.
 The result kind supplies the parent parameters. The promoted telescope
@@ -3584,7 +3797,10 @@ trFunWitnessCast env witness co = do
 
 -- | Translate a nominal coercion.
 trCo :: [Bnd] -> R.Coercion -> M Co
-trCo env co = case co of
+trCo env co = inTypeContext (trCo' env co)
+
+trCo' :: [Bnd] -> R.Coercion -> M Co
+trCo' env co = case co of
     R.Refl t -> CoRefl <$> trTy env t
     R.GRefl R.Nominal t R.MRefl -> CoRefl <$> trTy env t
     R.GRefl R.Nominal t (R.MCo kco)
@@ -4417,13 +4633,16 @@ distAppCo c1 c2 = R.AppCo c1 c2
 
 -- | Translate a representational coercion (or lift a nominal coercion via 'RCoSub').
 trRCo :: [Bnd] -> R.Coercion -> M RCo
-trRCo env (R.Refl t) = RCoRefl <$> trTy env t
-trRCo env (R.GRefl _ t R.MRefl) = RCoRefl <$> trTy env t
-trRCo env (R.GRefl R.Representational t (R.MCo kco))
+trRCo env co = inTypeContext (trRCo' env co)
+
+trRCo' :: [Bnd] -> R.Coercion -> M RCo
+trRCo' env (R.Refl t) = RCoRefl <$> trTy env t
+trRCo' env (R.GRefl _ t R.MRefl) = RCoRefl <$> trTy env t
+trRCo' env (R.GRefl R.Representational t (R.MCo kco))
     | coercionRole kco == R.Nominal = RCoSub <$> trCo env (R.GRefl R.Nominal t (R.MCo kco))
-trRCo env co
+trRCo' env co
     | coercionRole co == R.Nominal = RCoSub <$> trCo env co
-trRCo env co = case co of
+trRCo' env co = case co of
     R.CoVarCo v | Just (R.Representational, l, r) <- getEqPredTys_maybe (varType v) -> do
         unless (isLiftedTypeKind (typeKind l) && isLiftedTypeKind (typeKind r)) $
             failM ("representational assumption requires lifted endpoints: " ++ pp v)
@@ -4597,8 +4816,8 @@ collectTermAppCo c acc = case c of
 trTermAppCo :: [Bnd] -> R.Coercion -> Either Id R.Type -> [R.Coercion] -> M Co
 trTermAppCo env whole hd args
     | any isReflTypeArg args = failM ("a reflexive Type-kinded argument of a function coercion: " ++ pp whole)
-    | otherwise = do
-        f <- either (varRef env) (tyExpr env) hd
+    | otherwise = inTypeContext $ do
+        f <- either (tyIdRef env) (tyExpr env) hd
         CoCall f <$> mapM (trCo env) args
 
 {- | Translate a nominal coercion over a source-table function @T:f cos@ into
@@ -6825,6 +7044,8 @@ prepareImport mMod bounds families ext binds =
         []
         bounds
         (pinnedSourceDefs families localDefs localSourceTcs splitBinds)
+        False
+        Map.empty
     , splitBinds
     )
   where
