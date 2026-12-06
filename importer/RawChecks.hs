@@ -3,6 +3,7 @@
 -- | Run the raw Core importer controls in one executable.
 module RawChecks (main) where
 
+import qualified Raw11g
 import qualified RawDiscard
 import qualified RawFamily
 import qualified RawFunCoherence
@@ -23,6 +24,11 @@ main :: IO ()
 main = do
     args <- getArgs
     case args of
+        ["--raw11g", libdir, raw11gOut, aliasFile, helperFile, globalFile] ->
+            Raw11g.run libdir raw11gOut aliasFile helperFile globalFile
+        [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile, selectorOut, selectorFile, withheldOut, withheldUpFile, withheldUnFile, withheldUnClientFile, raw11gOut, aliasFile, helperFile, globalFile] -> do
+            withArgs [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile, selectorOut, selectorFile, withheldOut, withheldUpFile, withheldUnFile, withheldUnClientFile] main
+            Raw11g.run libdir raw11gOut aliasFile helperFile globalFile
         [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile, selectorOut, selectorFile, withheldOut, withheldUpFile, withheldUnFile, withheldUnClientFile] -> do
             withArgs [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile, selectorOut, selectorFile] main
             RawWithheld.run libdir withheldOut withheldUpFile withheldUnFile withheldUnClientFile

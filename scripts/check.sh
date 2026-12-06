@@ -607,7 +607,7 @@ done
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
   -package ghc -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
-"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs" "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$ROOT/importer/examples/LocalGroups.hs" "$build_dir/scoped-selector-import" "$ROOT/importer/examples/IndexSelector.hs" "$build_dir/withheld-raw-input" "$ROOT/importer/examples/DepWithheldUp.hs" "$ROOT/importer/examples/DepWithheldUn.hs" "$ROOT/importer/examples/DepWithheldUnClient.hs"
+"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs" "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$ROOT/importer/examples/LocalGroups.hs" "$build_dir/scoped-selector-import" "$ROOT/importer/examples/IndexSelector.hs" "$build_dir/withheld-raw-input" "$ROOT/importer/examples/DepWithheldUp.hs" "$ROOT/importer/examples/DepWithheldUn.hs" "$ROOT/importer/examples/DepWithheldUnClient.hs" "$build_dir/raw11g-input" "$ROOT/importer/examples/DepIndexAlias.hs" "$ROOT/importer/examples/DepInlineHelperAxiom.hs" "$ROOT/importer/examples/DepGlobalTermVar.hs"
 
 for lvl in $(ex_opts 0 1 2); do
   primitive=$(run_dep_example "$ROOT/importer/examples/DepPrimitive.hs" "$lvl") || { echo "$primitive"; exit 1; }
@@ -642,6 +642,39 @@ for lvl in $(ex_opts 0 1 2); do
   grep -q '^2 changed bindings rejected, 0 accepted,' <<<"$floating"
 done
 echo "PASS DepFloating.hs"
+
+for lvl in $(ex_opts 0 2); do
+  alias_out=$(run_dep_example "$ROOT/importer/examples/DepIndexAlias.hs" "$lvl") || { echo "$alias_out"; exit 1; }
+  echo "$alias_out"
+  grep -Eq '^(9|10) checked, 0 failed, 0 outside the subset' <<<"$alias_out" || { echo "FAIL DepIndexAlias.hs at -O$lvl"; exit 1; }
+  grep -q ' 0 accepted,' <<<"$alias_out" || { echo "FAIL DepIndexAlias.hs mutate at -O$lvl"; exit 1; }
+  for name in cmpOrdW transOrd mergeGHeap testAlias testMerge; do
+    grep -q "^OK   $name ::" <<<"$alias_out" || { echo "FAIL DepIndexAlias.$name at -O$lvl"; exit 1; }
+  done
+done
+echo "PASS DepIndexAlias.hs"
+
+for lvl in $(ex_opts 0 2); do
+  helper_out=$(run_dep_example "$ROOT/importer/examples/DepInlineHelperAxiom.hs" "$lvl") || { echo "$helper_out"; exit 1; }
+  echo "$helper_out"
+  grep -Eq '^(11|12) checked, 0 failed, 0 outside the subset' <<<"$helper_out" || { echo "FAIL DepInlineHelperAxiom.hs at -O$lvl"; exit 1; }
+  grep -q ' 0 accepted,' <<<"$helper_out" || { echo "FAIL DepInlineHelperAxiom.hs mutate at -O$lvl"; exit 1; }
+  for name in thick2Eq lookupWrapNone diffPairSelf testInlineHelper; do
+    grep -q "^OK   $name ::" <<<"$helper_out" || { echo "FAIL DepInlineHelperAxiom.$name at -O$lvl"; exit 1; }
+  done
+done
+echo "PASS DepInlineHelperAxiom.hs"
+
+for lvl in $(ex_opts 0 2); do
+  global_out=$(run_dep_example "$ROOT/importer/examples/DepGlobalTermVar.hs" "$lvl") || { echo "$global_out"; exit 1; }
+  echo "$global_out"
+  grep -q '^11 checked, 0 failed,' <<<"$global_out" || { echo "FAIL DepGlobalTermVar.hs at -O$lvl"; exit 1; }
+  grep -q ' 0 accepted,' <<<"$global_out" || { echo "FAIL DepGlobalTermVar.hs mutate at -O$lvl"; exit 1; }
+  for name in useBeforeVal mkGlobalTag mkHigherInc castFamStep absurdCallApart testGlobalTermVar; do
+    grep -q "^OK   $name ::" <<<"$global_out" || { echo "FAIL DepGlobalTermVar.$name at -O$lvl"; exit 1; }
+  done
+done
+echo "PASS DepGlobalTermVar.hs"
 
 for spec in 'DepMatchFlag promoted matchable unmatchable choose chosen computed otherIndex other inspect' 'DepMatchFlagClient reuse reuseComputed'; do
   read -r -a fields <<<"$spec"

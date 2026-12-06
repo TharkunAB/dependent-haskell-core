@@ -1612,3 +1612,36 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
     of `type` + `pattern` synonyms avoids `U (..)` export bundling limits
     (`GHC-76037`) and retained `foreach` LHS pattern-synonym restrictions
     (`GHC-83605`), giving zero downstream source churn.
+* **Slice `11g` importer coverage (2026-12-06, zero kernel or `.ohs` changes):**
+  - **`DEFAULT [cv]` native index aliases (`Note [Native index alias alternatives]`):**
+    `trCaseAlias` translates `case e of b { DEFAULT [cv] -> rhs }` into
+    `ECoApp (EApp (ELamR Required bTy (ECoLam (TVar Zero) (shiftTy Zero idx')
+    body')) scrut') coProof`. Because `TCoArr (TVar Zero) ...` mentions
+    `TVar Zero`, `mkRetFun` always builds a dependent `TPi`; applying `scrut'`
+    specializes the equality to `reflect scrut' ~ idx'` and `coProof` supplies
+    the nominal witness. All Core Lint invariants are checked before
+    translation, and malformed `DEFAULT` binder lists fail closed. Dead
+    trailing proof `CoVar`s on non-vanilla constructors drop cleanly to
+    `trCase` (`Note [Dead proof binders on non-vanilla alternatives]`), while
+    live proofs stay in `trCaseR` and fail closed.
+  - **Inlined transparent helpers in axioms (`Note [Joining axioms across inlined transparent helpers]`):**
+    When GHC inlines a small transparent helper into a source-table function
+    while `D:T:f` keeps the helper call on the right-hand side,
+    `joinWithHelpers` runs only after `joinWithGroupMembers` fails, unfolding
+    in-scope `BTransparent` / `BSharedUnfold` heads on either side through the
+    checked three-step beta wrapper, reducing WHNF steps, and decomposing
+    matching `TPro`, `CoCall`, and `ECase` (`CoCase`) frames with bounded fuel.
+  - **Cast-proof bridging (`Note [Cast-proof bridging]`):** `bridgeCastTy`
+    generalizes `TCast` stripping to nested and two-sided `TCast` chains via
+    `CoGReflFun`, bridges `TFam` arguments via `CoFamilyCong`, bridges
+    varying-domain `TPi` types via `CoPiD` + `CoPi`, and bridges
+    `ECase`/`ECaseR` via `CoCase`/`CoCaseR`; `hasCastTy` also checks arrow and
+    forall matchability flags. Uncovered cast middles continue to fail closed.
+  - **Global `TermVarTy` (`Note [Global TermVarTy in types]`):** `trTy'`
+    resolves in-scope slots to `TVar` and delegates pinned or unbound global
+    `Id`s to `tyIdRef`, preserving fail-closed rejection on withheld,
+    uninterpreted, or non-source-table globals (`Note [Withheld bodies]`).
+  - **Call-argument apartness (`findApartCallCo`):** When `findApartCo` alone
+    finds no head contradiction in an omitted or empty alternative,
+    `findApartCallCo` propagates variable equalities into `CoCall` arguments
+    and reduces transparent or step-reducible calls to expose apart heads.

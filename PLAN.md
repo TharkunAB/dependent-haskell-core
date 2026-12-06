@@ -1548,6 +1548,18 @@ Order:
 * **11g: fork coverage.**
   - The proof alternatives of the fork: the strict retained record, the
     indexed-constructor proof, and the `DEFAULT [cv]` alias.
+    * `DEFAULT [cv]` alias (done, 2026-12-06): `trCaseAlias` (`Note [Native
+      index alias alternatives]`) encodes `case e of b { DEFAULT [cv] -> rhs }`
+      as `ECoApp (EApp (ELamR Required bTy (ECoLam (TVar Zero) (shiftTy Zero
+      idx') body')) scrut') coProof`, validating all Core Lint invariants and
+      failing closed on swapped endpoints, wrong right-hand sides,
+      multi-binder `DEFAULT`, or escaping binders. Dead trailing proof
+      `CoVar`s on non-vanilla constructors (`Note [Dead proof binders on
+      non-vanilla alternatives]`) drop cleanly to `trCase`, while live proofs
+      fail closed in `trCaseR`. Verified at `-O0` and `-O2` (`DepIndexAlias`),
+      in `Raw11g`, and across all 8 container self-host modules (eliminating
+      19/19 `free coercion variable` skips). Live indexed-constructor proofs
+      and strict retained records remain open (need GADT `ECaseR` in Slice 9d).
   - The type literals `Nat`, `Symbol` and `Char`, and the `typeNat`
     rules.
   - `CoercionTy` (with `τ γ` of 9b), and `InstCo` with a non-reflexive
@@ -1555,13 +1567,39 @@ Order:
   - These built-in rules with non-reflexive arguments: the scoped
     closure rules, `FromNaturalNum` and `BoxedPairReconstruction`.
   - Runtime `Type` pattern matching, and the closure tables.
-  - A global `TermVarTy`.
+  - A global `TermVarTy` (done, 2026-12-06). `trTy'` resolves bound top-level
+    and `--dep` slots via `TVar`, and pinned or unbound global `Id`s via
+    `reflect <$> tyIdRef env v` (`Note [Global TermVarTy in types]`),
+    enforcing fail-closed refusal on withheld, uninterpreted, or
+    non-source-table globals (`Note [Withheld bodies]`). `splitRecBinds` also
+    tracks `Core.Type` variable references (`exprTypeVarNames`). Verified at
+    `-O0` and `-O2` (`DepGlobalTermVar`) and in `Raw11g`.
   - Data families (with 9c).
   - Type lets and coercion lets.
-  - Free type variables in types: 311 self-host skips, 204 of them
-    instance methods.
-  - Free coercion variables from a case on a computed index (12 skips,
-    `cmpOrdW`).
+  - Free type variables in types: diagnosed (2026-12-06) in the fresh 90-run
+    census (309/309 skips carry `_i` uniques from `CoAxBranch` loading in
+    `trFamilyRule`, where `DHCore.Dep.Family.Equation.patternArgs` numbers
+    captures left-to-right while `paramCtx` indexes binder kinds right-to-left).
+    Blocked on the kernel `patternArgs` alignment in Slice 9c.
+  - Free coercion variables from a case on a computed index: done (2026-12-06)
+    via `DEFAULT [cv]` alias translation above (`19 -> 0` skips across the
+    90-run self-host corpus).
+  - Inlined transparent helpers in source-table axioms (done, 2026-12-06):
+    `joinWithHelpers` (`Note [Joining axioms across inlined transparent
+    helpers]`) unfolds in-scope `BTransparent` / `BSharedUnfold` heads on
+    either side via the checked three-step beta wrapper, reduces WHNF steps,
+    and decomposes matching `TPro`, `CoCall`, and `ECase` (`CoCase`) frames
+    when `joinWithGroupMembers` fails. Verified at `-O0` and `-O2`
+    (`DepInlineHelperAxiom`), in `Raw11g`, and across `Data.List.Thinning.Dependent`,
+    `Data.NatMap.Dependent`, `Data.NatSet.Dependent`, `Data.Tree.BST.Dependent`,
+    and `Data.List.Sorted.Dependent` (reducing `no reduction for the axiom`
+    from 36 to 2).
+  - Omitted-alternative call-argument apartness (done, 2026-12-06):
+    `findApartCallCo` propagates variable equalities through `CoCall` and
+    transparent/step reduction when `findApartCo` alone finds no direct head
+    mismatch. Verified at `-O0` and `-O2` (`DepGlobalTermVar.absurdCallApart`),
+    in `Data.List.Thinning.Dependent` (`-O0 omit`, `shiftFinThick`), and in
+    `DHCore.Dep.Context` (`-O0 omit`).
   - Export withholding (done, 2026-12-06). For a source-table function,
     the interface keeps `D:T:f`, Lint-clean `-O2` client Core casts by
     `D:T:f` after GHC inlines exposed unfoldings, and the transparent
@@ -1595,8 +1633,16 @@ Order:
     replaces `CTF Nothing` with a normal `CTF (Just ax)` family. Treating
     equation-less `U:f` as an opaque symbol is therefore exact for
     plugin-free Core.
-  - `trTransCo`: casts in the middle type that `bridgeCastTy` does not
-    handle fail closed. Cover them.
+  - `trTransCo` / `bridgeCastTy` cast middles (importer-side kernel forms
+    done, 2026-12-06). `bridgeCastTy` (`Note [Cast-proof bridging]`) now
+    strips nested higher-kinded `TCast` chains via `CoGReflFun`, bridges
+    casted `TFam` arguments via `CoFamilyCong`, bridges varying-domain `TPi`
+    types via `CoPiD` + `CoPi`, and bridges `ECase`/`ECaseR` via
+    `CoCase`/`CoCaseR`; `hasCastTy` also checks arrow/forall matchability
+    arguments. Any remaining cast difference outside kernel congruence forms
+    fails closed in the kernel. Verified at `-O0` and `-O2`
+    (`DepGlobalTermVar.castFamStep`) and in `Raw11g` (`transTCastBridge`,
+    `transFamCastBridge`, rejecting `transBadMiddle`).
   - `WfKind` has no `KUnboxed`, so an existential at an unlifted kind
     fails closed. Cover it.
   - Acceptance:
