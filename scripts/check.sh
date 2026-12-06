@@ -2023,6 +2023,70 @@ for neg_name in BadIllTyped BadBranch; do
 done
 echo "PASS Surface Dependent Haskell (.dhs -> .ohs -> dhcore-check -> dhcore-comb/eval.c/Iota + --emit-hs differential GHC check)"
 
+echo "=== Lossless .ohs <-> .dhs (--from-ohs) and real bundle --emit-hs GHC checks ==="
+rm -rf "$build_dir/surface-rt"
+mkdir -p "$build_dir/surface-rt/hi" "$build_dir/surface-rt/reinf"
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/surface-rt/hi" 0 \
+  "$ROOT/importer/examples/DepVec.hs" "$build_dir/surface-rt/DepVec.ohs" >/dev/null
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/surface-rt/hi" 0 \
+  "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/surface-rt/FamilyWitnesses.ohs" >/dev/null
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/surface-rt/hi" 0 \
+  "$ROOT/importer/examples/DepSlotTm.hs" "$build_dir/surface-rt/DepSlotTm.ohs" >/dev/null
+
+for spec in \
+  "DepTag:$build_dir/comb-check/DepTag.ohs:RtDepTag:1" \
+  "DepVec:$build_dir/surface-rt/DepVec.ohs:RtDepVec:1" \
+  "FamilyWitnesses:$build_dir/surface-rt/FamilyWitnesses.ohs:RtFamilyWitnesses:1" \
+  "DepLinkTop.bundle:$build_dir/ohs-bundle/DepLinkTop.bundle.ohs:RtDepLinkTop:1" \
+  "OpaqueDownstream.bundle:$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs:RtOpaqueDownstream:1" \
+  "DepSlotTm:$build_dir/surface-rt/DepSlotTm.ohs:RtDepSlotTm:0"; do
+  IFS=':' read -r rt_name rt_ohs rt_mod rt_reinf <<<"$spec"
+  rt_dhs="$build_dir/surface-rt/$rt_name.dhs"
+  rt_out="$build_dir/surface-rt/$rt_name.rt.ohs"
+  "$build_dir/dhcore-surface" --from-ohs "$rt_ohs" -o "$rt_dhs" >/dev/null
+  "$build_dir/dhcore-surface" "$rt_dhs" -o "$rt_out" >/dev/null
+  rt_chk=$("$build_dir/dhcore-check" --no-eval "$rt_out" plain) || { echo "$rt_chk"; exit 1; }
+  grep -q ', 0 failed,' <<<"$rt_chk" || {
+    echo "$rt_chk"; echo "FAIL lossless .ohs <-> .dhs round-trip on $rt_name"; exit 1
+  }
+  if [[ "$rt_name" == "OpaqueDownstream.bundle" ]]; then
+    grep -q '^SKIP .*opaque.*assumed ::' <<<"$rt_chk" &&
+      grep -q '^OK   downTransitive :: .* \[assumes: .*opaque@' <<<"$rt_chk" &&
+      grep -q '^OK   downClean :: ' <<<"$rt_chk" &&
+      ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$rt_chk" || {
+      echo "$rt_chk"; echo "FAIL OpaqueDownstream.bundle.rt.ohs must preserve assumed dependency on downTransitive only"; exit 1
+    }
+  fi
+  if [[ "$rt_reinf" == "1" ]]; then
+    rt_hs="$build_dir/surface-rt/reinf/$rt_mod.hs"
+    "$build_dir/dhcore-surface" --emit-hs "$rt_dhs" --module "$rt_mod" -o "$rt_hs" >/dev/null
+    if [[ "$rt_name" == "OpaqueDownstream.bundle" ]]; then
+      grep -q '^-- ASSUMED: RtOpaqueDownstream\.' "$rt_hs" &&
+        grep -q 'error "dhcore-surface: assumed binding RtOpaqueDownstream\..* has no body in this standalone artifact"' "$rt_hs" || {
+        cat "$rt_hs"; echo "FAIL OpaqueDownstream --emit-hs missing informative ASSUMED comment/error stub"; exit 1
+      }
+    fi
+    "$GHC" -package-env=- -c -O0 -dcore-lint -dstg-lint -v0 \
+      -outputdir "$build_dir/surface-rt/reinf" "$rt_hs"
+  fi
+done
+
+# --from-ohs --entry appends main = <entry>; and round-trips to a checked .ohs with main.
+"$build_dir/dhcore-surface" --from-ohs "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" \
+  --entry topEval -o "$build_dir/surface-rt/DepLinkTop.entry.dhs" >/dev/null
+"$build_dir/dhcore-surface" "$build_dir/surface-rt/DepLinkTop.entry.dhs" \
+  -o "$build_dir/surface-rt/DepLinkTop.entry.rt.ohs" >/dev/null
+entry_rt_chk=$("$build_dir/dhcore-check" "$build_dir/surface-rt/DepLinkTop.entry.rt.ohs" plain) || { echo "$entry_rt_chk"; exit 1; }
+grep -q ', 0 failed, 0 outside the subset' <<<"$entry_rt_chk" &&
+  grep -Eq 'main = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$entry_rt_chk" || {
+  echo "$entry_rt_chk"; echo "FAIL --from-ohs --entry topEval round-trip"; exit 1
+}
+
+# --from-ohs rejects non-standalone .ohs files with unresolved imports.
+expect_ohs_reject "$build_dir/surface-rt/non-standalone.log" 'requires a standalone or bundled .ohs artifact' \
+  "$build_dir/dhcore-surface" --from-ohs "$build_dir/ohs-pin/DepLinkTop.ohs" -o "$build_dir/surface-rt/should-not-exist.dhs"
+echo "PASS Lossless .ohs <-> .dhs round-trips (6 real modules/bundles) and --emit-hs GHC re-inference (5 real modules/bundles)"
+
 
 echo "=== negative controls ==="
 fail=0

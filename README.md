@@ -15,6 +15,58 @@ Because GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeC
 * **Real-world self-hosting:** `scripts/import-selfhost.sh` passes **107 / 107** runs across **81** distinct modules (`dependent-base`, `dependent-math`, `dependent-containers`, `dependent-transformers`, `dependent-mtl`, and 10 `DHCore.*` kernel modules), checking **2,058** bindings with **0** failures and rejecting **1,736** injected mutations.
 * **Compile-time kernel execution:** `DHCore.Dep.Force.accepts` runs the checker inside GHC's type checker (`accepts sig e :~: True`) with negative compile-time controls.
 
+## Formats and pipelines
+
+The repository uses five formats connected by four CLI tools:
+
+```text
+                    dhcore-export (links -package ghc)
+       .hs ───────────────────────────────────────────────────▶ .ohs
+        ▲                                                      ▲  │  │
+        │                                  dhcore-surface      │  │  │ dhcore-check
+        │ dhcore-surface --emit-hs        (GHC-free, verified) │  │  │ (GHC-free)
+        │ (GHC-free, differential         ┌────────────────────┘  │  ▼
+        │  or native GHC codegen)         │  dhcore-surface       │ checked / bundled
+        │                                 │  --from-ohs           │ .ohs
+       .dhs ◀─────────────────────────────┴───────────────────────┘  │
+                                                                     │ dhcore-comb
+                                                                     │ (GHC-free)
+                                                                     ▼
+                                                          MicroHs .comb (v8.4)
+                                                          and Barker Iota (ι)
+```
+
+* **`.hs`** — Dependent Haskell source compiled by Dependent GHC (`-XDependentTypes`).
+* **`.dhs`** — Explicit-delimiter Surface Dependent Haskell source parsed inside the 100%-total kernel parser (`DHCore.Dep.Surface.Parse`). It uses explicit `{ ... ; ... }` blocks and `;`-separated top-level declarations, with no layout rule and no user-defined fixity.
+* **`.ohs`** — Hash-consed binary Dependent Core IR artifact (`DHCoreHost.OHS`, format v5) with named declaration and binding tables and per-item ABI hashes.
+* **`.comb`** — Lennart Augustsson's MicroHs combinator format (`v8.4`), executable by `eval.c`.
+* **`ι`** — Chris Barker's single-combinator Iota calculus (`ι = λf. f S K`), emitted by `dhcore-comb` and `scripts/emit-iota.sh`.
+
+| Tool | Inputs | Outputs | Links `-package ghc`? | Trust boundary |
+| :--- | :--- | :--- | :--- | :--- |
+| `dhcore-export` | `.hs` (+ optional `--dep UPSTREAM.ohs`) | `.ohs` | Yes | Untrusted translator from GHC Core |
+| `dhcore-surface` | `.dhs` or standalone/bundled `.ohs` | verified `.ohs`, `.dhs` (`--from-ohs`), or `.hs` (`--emit-hs`) | No | In-kernel total parser and sound-by-construction elaborator; `--from-ohs` and `--emit-hs` are outside the kernel TCB |
+| `dhcore-check` | `.ohs` (+ optional `--dep` / `-I` dirs) | checked or bundled `.ohs` | No | Independent kernel verifier (`WfSig` + `CheckedEnv`); ignores on-disk `ohsKernelChecked` flags |
+| `dhcore-comb` | verified standalone/bundled `.ohs` | `.comb` (`v8.4`), JSON, or Barker Iota `ι` | No | Verified erasure and combinator compilation (`DHCore.Dep.Comb`) |
+
+Two execution paths connect `.dhs` to runnable code:
+
+1. **Verified GHC-free path:** `dhcore-surface` parses raw `.dhs` bytes in the kernel, builds checked derivations (`WfSig`, `CheckedDefs`, `HasType`), and writes a `.ohs` artifact. `dhcore-check` re-verifies it, and `dhcore-comb` compiles it to MicroHs `.comb` (`eval.c`) or Barker Iota `ι`.
+2. **Native GHC and differential path:** `dhcore-surface --emit-hs` erases Core coercions and prints standalone `-XDependentTypes` Haskell for compilation with Dependent GHC. Assumed bindings (`assume f :: Ty;`) emit an `-- ASSUMED:` comment and an informative runtime `error` naming the binding, module, and type.
+3. **Lossless `.ohs` inspection and round-trip:** `dhcore-surface --from-ohs` renders any standalone or bundled `.ohs` artifact back into valid `.dhs` text that re-elaborates through `dhcore-surface` and `dhcore-check` with zero failures.
+
+```sh
+# Render a standalone or bundled .ohs artifact to lossless .dhs text
+_build/O2/dhcore-surface --from-ohs DepLinkTop.bundle.ohs -o DepLinkTop.dhs
+
+# Re-parse in-kernel and re-verify as .ohs without GHC
+_build/O2/dhcore-surface DepLinkTop.dhs -o DepLinkTop.rt.ohs
+_build/O2/dhcore-check DepLinkTop.rt.ohs plain
+
+# Emit standalone -XDependentTypes Haskell for native GHC compilation
+_build/O2/dhcore-surface --emit-hs DepLinkTop.dhs --module DepLinkTop -o DepLinkTop.hs
+```
+
 ## Architecture
 
 ```text
@@ -44,6 +96,7 @@ Because GHC's built-in `-dcore-lint` trusts `UnivCo` coercions (such as `unsafeC
 
 * `dhcore-export` (`importer/DepExport.hs`): compiles a module with the GHC API, translates simplified Dependent Core via `DHCore.DepImport` (including type-class dictionaries, `$W` wrappers, source-table `T:f` equations, mutually recursive groups, and `--dep UPSTREAM.ohs` cross-module references), and writes a binary `.ohs` artifact (`DHCoreHost.OHS`).
 * `dhcore-check` (`importer/DepCheck.hs`): links only `DHCore.Dep.*` and GHC-free host modules (`DHCoreHost.OHS`, `DHCoreHost.Link`, `DHCoreHost.CheckedEnv`, `DHCoreHost.Mutate`). It never trusts the advisory `ohsKernelChecked` header bit on disk; it independently checks `WfSig` and every upstream `--dep` and target binding from scratch, reports assumed dependencies (`--show-assumptions`), runs mutation checks (`plain`, `mutate`, or `both`), inspects artifacts (`--inspect`), and writes checked `.ohs` files (`--write-checked`).
+* `dhcore-surface` (`importer/DepSurfaceEmit.hs`): GHC-free Surface Dependent Haskell CLI (`DHCoreHost.Surface`, `DHCoreHost.SurfaceDhs`, `DHCoreHost.SurfaceHs`). Parses `.dhs` bytes inside the 100%-total kernel parser (`DHCore.Dep.Surface.Parse`), elaborates verified `.ohs` artifacts, renders standalone or bundled `.ohs` files back to lossless `.dhs` (`--from-ohs`), and prints standalone `-XDependentTypes` Haskell (`--emit-hs`).
 * `dhcore-comb` (`importer/DepComb.hs`): GHC-free combinator compiler and evaluator over verified `.ohs` closures (`DHCoreHost.Combinators`, `DHCoreHost.Iota`). Emits MicroHs `.comb` (`v8.4`), structured JSON, Barker Iota prefix bit-code (`0`/`1`), s-expressions, and differential `evalRTerm` / `evalComb` / 1-rule `evalIota` verification.
 * `dhcore-import-dep` (`importer/DepMain.hs`, `scripts/import-dep.sh`): combined single-process export and check driver for quick iteration. With `--dep UPSTREAM.ohs`, it checks the module against verified upstream artifacts, as `dhcore-export --dep` followed by `dhcore-check --dep` does.
 

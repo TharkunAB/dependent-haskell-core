@@ -254,6 +254,53 @@ testNamedBetaSimulation = case resolveSig [declBool] of
     ElabErr _ -> False
     ElabOk sigEnv -> runNamedBeta sigEnv (MkName [B1 BZero]) nmBool nmTrue
 
+-- | Closed and open type-family declarations, @fam@, and @family@ / @familyCong@ coercions.
+dhsFamilyModule :: String
+dhsFamilyModule =
+    unlines
+        [ "data Bool where { False :: Bool; True :: Bool; };"
+        , "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "data EqT (a :: Type) (b :: Type) where { ReflT :: (a ~ b) => EqT a b; };"
+        , "family closed Pick (a :: Type) where {"
+        , "    Pick Bool = Nat;"
+        , "    forall (x :: Type). Pick _ = Bool;"
+        , "};"
+        , "def pickBool :: EqT (fam Pick Bool) Nat = cast (ReflT @Nat @Nat {~ refl Nat}) (con EqT (sym (family Pick 0 { } { Bool })) (refl Nat));"
+        ]
+
+-- | Raw @caseRaw@, @caseMatch@, @caseLit@, primitive literals, and @assume@ in a module-only @.dhs@ file.
+dhsLosslessModule :: String
+dhsLosslessModule =
+    unlines
+        [ "data Bool where { False :: Bool; True :: Bool; };"
+        , "data BoxInt where { MkBoxInt :: Int# -> BoxInt; };"
+        , "assume extFn :: Bool -> Bool;"
+        , "def rawNot :: Bool -> Bool = \\(b :: Bool) -> caseRaw @Bool b returning Bool of { True; False };"
+        , "def matchToBool :: Matchability -> Bool = \\(m :: Matchability) -> caseMatch m returning Bool of { Matchable -> True; Unmatchable -> False };"
+        , "def unboxZero :: BoxInt -> Bool = \\(bx :: BoxInt) -> case (bx :: BoxInt) returning Bool of { MkBoxInt f -> caseLit (f Matchable) returning Bool of { lit neg 1 l -> False; lit int 0 l -> True; _ l -> False } };"
+        , "def sampleZero :: Bool = unboxZero (MkBoxInt (lit int 0));"
+        ]
+
+-- | Check that module-only @.dhs@ files with type families, primitives, @caseRaw@/@caseMatch@/@caseLit@, and @assume@ parse and elaborate cleanly.
+testLosslessSurfaceForms :: Bool
+testLosslessSurfaceForms =
+    let famParsed = case parseFile (strToBytes dhsFamilyModule) of
+            ParseOk (ParsedModule _) -> True
+            _ -> False
+        famElab = case elaborateAnyModuleBytes (strToBytes dhsFamilyModule) of
+            BytesOk (ElaboratedAnyModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
+            BytesErr _ -> False
+        lossParsed = case parseFile (strToBytes dhsLosslessModule) of
+            ParseOk (ParsedModule _) -> True
+            _ -> False
+        lossElab = case elaborateAnyModuleBytes (strToBytes dhsLosslessModule) of
+            BytesOk (ElaboratedAnyModule _ _ _ _ ws defs) -> wfSigSize ws > 0 && checkedDefsSize defs > 0
+            BytesErr _ -> False
+        lossCompleteRejected = case elaborateModuleBytes (strToBytes dhsLosslessModule) of
+            BytesErr (BytesElabErr (ErrAssumedNotAllowed _)) -> True
+            _ -> False
+     in famParsed && famElab && lossParsed && lossElab && lossCompleteRejected
+
 -- | Runtime tests for "DHCore.Dep.Surface".
 surfaceTests :: [(String, Bool)]
 surfaceTests =
@@ -288,4 +335,5 @@ surfaceTests =
     , ("Surface.Comb raw-byte verified Mhs/IotaHalt/IotaTotal compilation on NewtypeAge", checkDhsCombCompile dhsNewtypeAge)
     , ("Surface.Comb raw-byte verified Mhs/IotaHalt/IotaTotal compilation on RetainedCmp", checkDhsCombCompile dhsRetainedCmp)
     , ("Surface.Comb end-to-end verified bytes witness on BoolNot", testBoolNotEndToEndTheorems)
+    , ("Surface lossless forms: families, caseRaw/caseMatch/caseLit, primitives, and module-only parseFile", testLosslessSurfaceForms)
     ]
