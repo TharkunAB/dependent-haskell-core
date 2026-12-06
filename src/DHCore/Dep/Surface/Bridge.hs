@@ -13,7 +13,7 @@ erasure ('surfaceEraseSteps'), and converse type erasure
 HasType sig [] e a)@ witness ready for MicroHs combinator and Barker Iota
 compilation.
 
-See Note [Slice 9b-1 Step 4 step-alias isolation].
+See Note [Closed step aliases].
 -}
 module DHCore.Dep.Surface.Bridge (
     -- * Isolated closed step aliases
@@ -50,20 +50,19 @@ import DHCore.Dep.Syntax (Expr, Ty)
 import DHCore.Dep.Typing (HasType, WfSig)
 import Data.Nat.Dependent (Nat)
 
-{- Note [Slice 9b-1 Step 4 step-alias isolation]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Slice 9b-1 Step 4 generalizes 'Step' and 'StepsTo' from closed judgments
-@Step sig e e'@ to contextual judgments @Step sig g e e'@. Every type signature
-in this module refers to closed reduction exclusively through the two local
-aliases 'ClosedStep' and 'ClosedSteps' so rebasing across Step 4 requires a
-single-line alias update.
+{- Note [Closed step aliases]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Contextual reduction ('Step', 'StepsTo') is indexed by a local context @g@.
+Every closed surface bridge signature refers to closed reduction through the
+two aliases 'ClosedStep' and 'ClosedSteps' instantiated at the empty context
+@[]@.
 -}
 
--- | Closed single-step reduction alias isolating surface signatures from Slice 9b-1 Step 4.
-type ClosedStep sig e e' = Step sig e e'
+-- | Closed single-step reduction alias over the empty context.
+type ClosedStep sig e e' = Step sig [] e e'
 
--- | Closed multi-step reduction alias isolating surface signatures from Slice 9b-1 Step 4.
-type ClosedSteps sig e e' = StepsTo sig e e'
+-- | Closed multi-step reduction alias over the empty context.
+type ClosedSteps sig e e' = StepsTo sig [] e e'
 
 -- | Fuel-bounded typed evaluation paired with its verified runtime erasure simulation.
 data SurfaceEval where
