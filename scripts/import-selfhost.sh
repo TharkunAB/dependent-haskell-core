@@ -171,14 +171,16 @@ run_O0() {
   check_module "$s" "Data.Category.Functor.Dependent" 0 18 "$DEPENDENT_MATH/Data/Category/Functor/Dependent.hs"
   check_module "$s" "Data.Category.Limits.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Limits/Dependent.hs"
   check_module "$s" "Data.Category.Yoneda.Dependent" 0 3 "$DEPENDENT_MATH/Data/Category/Yoneda/Dependent.hs"
-  check_module "$s" "Data.Category.Topos.Dependent" 0 5 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs"
+  # dependent-libraries@606589f (f5f56c9) dropped sndSpec from Topos (5 -> 4).
+  check_module "$s" "Data.Category.Topos.Dependent" 0 4 "$DEPENDENT_MATH/Data/Category/Topos/Dependent.hs"
   check_module "$s" "Data.NatMap.Dependent" 0 95 "$DEPENDENT_CONTAINERS/Data/NatMap/Dependent.hs"
   check_module "$s" "Data.NatSet.Dependent" 0 47 "$DEPENDENT_CONTAINERS/Data/NatSet/Dependent.hs"
   check_module "$s" "Data.Tree.Dependent" 0 40 "$DEPENDENT_CONTAINERS/Data/Tree/Dependent.hs"
   check_module "$s" "Data.Trie.Dependent" 0 33 "$DEPENDENT_CONTAINERS/Data/Trie/Dependent.hs"
   check_module "$s" "Data.Tree.BST.Dependent" 0 30 "$DEPENDENT_CONTAINERS/Data/Tree/BST/Dependent.hs"
   check_module "$s" "Data.Tree.AVL.Dependent" 0 21 "$DEPENDENT_CONTAINERS/Data/Tree/AVL/Dependent.hs"
-  check_module "$s" "Data.Tree.RedBlack.Dependent" 0 22 "$DEPENDENT_CONTAINERS/Data/Tree/RedBlack/Dependent.hs"
+  # dependent-libraries@606589f (ef42e6e) indexed RNode/BNode directly (22 -> 15; 0 failed).
+  check_module "$s" "Data.Tree.RedBlack.Dependent" 0 15 "$DEPENDENT_CONTAINERS/Data/Tree/RedBlack/Dependent.hs"
   check_module "$s" "Data.Heap.Dependent" 0 16 "$DEPENDENT_CONTAINERS/Data/Heap/Dependent.hs"
   check_module "$s" "Data.List.Sorted.Dependent" 0 10 "$DEPENDENT_CONTAINERS/Data/List/Sorted/Dependent.hs"
   check_module "$s" "Data.Queue.Dependent" 0 12 "$DEPENDENT_CONTAINERS/Data/Queue/Dependent.hs"
