@@ -105,10 +105,8 @@ c83EraseNotStep rs = case rStepUnique RSUnbox rs of {}
 
 -- | The erased source cannot reach the erased target in zero or more 'RStep' steps.
 c83EraseNotStepsTo :: RStepsTo (eraseTerm c83BadExpr) (eraseTerm c83BadExpr') -> Absurd
-c83EraseNotStepsTo StarRefl = c83EraseNotEq Refl
 c83EraseNotStepsTo (StarStep rs1 rest) = case rStepUnique RSUnbox rs1 of
     Refl -> case rest of
-        StarRefl -> case (Refl :: RLam RAbsurd :~: RLam (RCon Zero Zero [] [])) of {}
         StarStep rs2 _ -> rValueNoStep RVLam rs2
 
 -- | The untyped forward-simulation statement of Theorem C.83 is false.
@@ -116,5 +114,4 @@ c83UntypedC83False ::
     (forall e e'. Step [] e e' -> OptStep RStep (eraseTerm e) (eraseTerm e')) ->
     Absurd
 c83UntypedC83False untypedC83 = case untypedC83 c83UntypedStep of
-    OptZero -> c83EraseNotEq Refl
     OptOne rs -> c83EraseNotStep rs

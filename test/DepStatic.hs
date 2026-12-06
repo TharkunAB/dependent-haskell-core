@@ -38,12 +38,32 @@ module DepStatic (
     coVarAtTyEntry (..),
     depDevRBeta (..),
     depNeedAdequateId (..),
+    depC83UntypedStep (..),
+    depC83EraseNotStepsTo (..),
+    depStrengthenUninhabited (..),
+    depOpenProgressIrrel (..),
+    depOpenReflectIrrel (..),
+    depTyUniqueId (..),
 ) where
 
+import DHCore.Dep.AppendixC (
+    IrrelOnly (..),
+    c83BadExpr (..),
+    c83BadExpr' (..),
+    c83EraseNotStepsTo,
+    c83UntypedStep,
+    openProgress,
+    openReflectSteps,
+    tyStrengthenShiftEq,
+    tyUnique,
+ )
+import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAdequate)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
+import DHCore.Dep.EraseThm.Step (Absurd)
+import DHCore.Dep.Eval (Progress)
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Retained (mkRetFun (..))
@@ -361,3 +381,62 @@ depDevRBeta = Refl
 depNeedAdequateId ::
     NeedAdequate (RApp (RLam (RVar Zero)) (RCon Zero (Succ Zero) [] []))
 depNeedAdequateId = needAdequate (RApp (RLam (RVar Zero)) (RCon Zero (Succ Zero) [] []))
+
+-- | Compile-time check of the untyped Theorem C.83 counterexample step.
+depC83UntypedStep :: Step [] c83BadExpr c83BadExpr'
+depC83UntypedStep = c83UntypedStep
+
+-- | Compile-time check that the untyped C.83 counterexample cannot match in erased reduction.
+depC83EraseNotStepsTo :: RStepsTo (eraseTerm c83BadExpr) (eraseTerm c83BadExpr') -> Absurd
+depC83EraseNotStepsTo = c83EraseNotStepsTo
+
+-- | Compile-time check of C.11 strengthening past an uninhabited nominal coercion binder.
+depStrengthenUninhabited :: HasType ageSig [] (EMatch Matchable) TMatchability
+depStrengthenUninhabited =
+    tyStrengthenShiftEq
+        ageSig
+        Zero
+        []
+        (EMatch Matchable)
+        TMatchability
+        (InsZ :: Insert Zero (ECoer TMatchability (TCon Zero)) [] [ECoer TMatchability (TCon Zero)])
+        TyMatch
+
+-- | Compile-time check of C.78 open progress in a non-empty irrelevant-only context.
+depOpenProgressIrrel ::
+    Progress
+        ageSig
+        (ETApp (ETLam KType (EMatch Matchable)) (TVar Zero))
+depOpenProgressIrrel =
+    openProgress
+        ageSig
+        [EType KType]
+        wfAgeSig
+        (IOType IONil)
+        (ETApp (ETLam KType (EMatch Matchable)) (TVar Zero))
+        (TyTApp (TyTLam WfKType KMatchability TyMatch) (KVarT EHere))
+
+-- | Compile-time check of C.86 open converse erasure in a non-empty irrelevant-only context.
+depOpenReflectIrrel ::
+    ReflectSteps
+        ageSig
+        (ETApp (ETLam KType (EMatch Matchable)) (TVar Zero))
+        (eraseTerm (EMatch Matchable))
+depOpenReflectIrrel =
+    openReflectSteps
+        ageSig
+        [EType KType]
+        wfAgeSig
+        (IOType IONil)
+        (ETApp (ETLam KType (EMatch Matchable)) (TVar Zero))
+        (TyTApp (TyTLam WfKType KMatchability TyMatch) (KVarT EHere))
+        (StarStep RSUnbox StarRefl)
+
+-- | Compile-time check of C.20 part 1 typing determinacy on the polymorphic identity.
+depTyUniqueId ::
+    TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))
+        :~: TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))
+depTyUniqueId =
+    tyUnique
+        (depDerivId :: HasType [] [] (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+        depDerivId
