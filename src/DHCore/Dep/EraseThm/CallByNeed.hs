@@ -32,8 +32,25 @@ This module proves (100% total):
 -}
 module DHCore.Dep.EraseThm.CallByNeed (
     shiftN (..),
+    substShiftRTerm,
+    shiftSubstRTerm0,
     flatten (..),
     flattenList (..),
+    flattenShift,
+    flattenShiftList,
+    flattenShiftN,
+    flattenSubst,
+    flattenSubstList,
+    flattenApplyOrd,
+    shiftApplyOrd,
+    substApplyOrd,
+    flattenBranchAt,
+    shiftBranchAt,
+    substBranchAt,
+    shiftFieldsReady,
+    substFieldsReady,
+    flattenFieldsReady,
+    flattenRValue,
     Answer (..),
     SameHead (..),
     flattenAnswer,
@@ -48,20 +65,37 @@ module DHCore.Dep.EraseThm.CallByNeed (
     LiftField (..),
     NeedStep (..),
     NeedStepsTo,
+    lookupAlt,
+    lookupShift,
+    lookupSubst,
+    lookupFlatten,
     ParR (..),
     ParRs (..),
+    parRTarget,
+    parRsTarget,
     parRRefl,
     parRsRefl,
     parRShift,
+    parRsShift,
     parRSubst,
+    parRsSubst,
     rStepParR,
     toFlatten,
+    plusZeroR,
+    plusSuccR,
+    plusComm,
+    plusAssoc,
+    thickSame,
+    derefCtxAt,
+    liftFieldFlatten,
     needSoundPar,
     needSoundStar,
     NeedSoundResult (..),
     needSound,
     NeedCanStep (..),
+    NeedValProgress (..),
     needProgress,
+    needProgressValue,
     needStepTarget,
 ) where
 
@@ -1966,3 +2000,71 @@ progressStackBound n hs core bound rs = case inspectCore hs core (heapShape hs c
 -- | Call-by-need progress: whenever @flatten e@ takes a call-by-name step, @e@ takes a call-by-need step.
 needProgress :: foreach (e :: RTerm) -> RStep (flatten e) out -> NeedCanStep e
 needProgress e rs = progressStackBound (letSize e) [] e (leRefl (letSize e)) rs
+
+-- | Result of analyzing a term whose flattening is already an 'RValue'.
+data NeedValProgress (e :: RTerm) where
+    NVPVal :: Answer e -> NeedValProgress e
+    NVPStep :: NeedCanStep e -> NeedValProgress e
+
+-- | Wrap an 'Answer' core under a stack of 'RLet' bindings.
+answerWrapLets :: foreach (hs :: List RTerm) (core :: RTerm) -> Answer core -> Answer (wrapLets hs core)
+answerWrapLets [] _ ans = ans
+answerWrapLets (r : hs) core ans = answerWrapLets hs (RLet r core) (AnsLet ans)
+
+-- | Stack-indexed value progress bounded by @heapLetSize hs + letSize core@.
+progressValStackBound ::
+    foreach (n :: Nat) (hs :: List RTerm) (core :: RTerm) ->
+    LE (plus (heapLetSize hs) (letSize core)) n ->
+    RValue (closeHeap hs (flatten core)) ->
+    NeedValProgress (wrapLets hs core)
+progressValStackBound n hs (RLet r b) bound rv =
+    case plusSuccR (heapLetSize hs) (plus (letSize r) (letSize b)) of
+        Refl -> case plusComm (letSize r) (heapLetSize hs) of
+            Refl -> case plusAssoc (heapLetSize hs) (letSize r) (letSize b) of
+                Refl -> case n of
+                    Zero -> case bound of {}
+                    Succ n' -> case bound of
+                        LESucc bound' -> progressValStackBound n' (r : hs) b bound' rv
+progressValStackBound n hs core bound rv = case inspectHeapValue hs core (heapShape hs core) rv of
+    HVVal rvCore -> NVPVal (answerWrapLets hs core (AnsVal rvCore))
+    HVStep st -> NVPStep (liftNeedLets hs core st)
+    HVDemand (Is i) (Is q) rq d0 Refl at rvDem ->
+        case plusZeroR i of
+            Refl -> case d0 of
+                Refl -> case wrapAtBound hs i q rq at of
+                    WrappedCtxB (Is tl) (Is rhs) (Is qBody) rqBody Refl Refl leSub ->
+                        case n of
+                            Zero -> case notLtZero (ltLeTrans (ltLeTrans (LESucc leSub) (ltPlusPos (heapLetSize hs) (letSize core) (letSizePos core))) bound) of {}
+                            Succ n' ->
+                                NVPStep
+                                    ( resolveDemandedBound
+                                        n'
+                                        tl
+                                        rhs
+                                        qBody
+                                        (ltSuccToLe (ltLeTrans (ltLeTrans (LESucc leSub) (ltPlusPos (heapLetSize hs) (letSize core) (letSizePos core))) bound))
+                                        rqBody
+                                        (DHVal rvDem)
+                                    )
+    HVStepDemand (Is i) (Is q) rq d0 Refl at stDem ->
+        case plusZeroR i of
+            Refl -> case d0 of
+                Refl -> case wrapAtBound hs i q rq at of
+                    WrappedCtxB (Is tl) (Is rhs) (Is qBody) rqBody Refl Refl leSub ->
+                        case n of
+                            Zero -> case notLtZero (ltLeTrans (ltLeTrans (LESucc leSub) (ltPlusPos (heapLetSize hs) (letSize core) (letSizePos core))) bound) of {}
+                            Succ n' ->
+                                NVPStep
+                                    ( resolveDemandedBound
+                                        n'
+                                        tl
+                                        rhs
+                                        qBody
+                                        (ltSuccToLe (ltLeTrans (ltLeTrans (LESucc leSub) (ltPlusPos (heapLetSize hs) (letSize core) (letSizePos core))) bound))
+                                        rqBody
+                                        (DHStep stDem)
+                                    )
+
+-- | Value progress: when @flatten e@ is an 'RValue', @e@ is either an 'Answer' or takes a 'NeedStep'.
+needProgressValue :: foreach (e :: RTerm) -> RValue (flatten e) -> NeedValProgress e
+needProgressValue e rv = progressValStackBound (letSize e) [] e (leRefl (letSize e)) rv
