@@ -2,25 +2,26 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `10b03c0` (**Slice `11g` importer census
-burn-down** + **Appendix C `11d` Batch 3 & second confirmed thesis gap
-`C.30`** + **Slice `9b-1` Step 5 (`S_KPush` via `build_kpush_co`,
-deleting nominal `CoField`/`CField`, `-404` net LOC)** + **Desc Stage 1
-(`DHCore.Dep.Desc1` retiring `GenDep/Untyped.hs`, `-251` net LOC) &
-Landing 2 `repros/README.md` (`46/48 CHANGED`)** + **Part (c) Verified
-Surface Dependent Haskell frontend (`DHCore.Dep.Surface.*` + GHC-free
-`dhcore-surface`)** + Appendix C Batch 2 + Slice `9b-1` Step 4
-(`-3,010` net LOC, unconditional Theorem `C.46`) + Form A declarations
-over slots — entire `.ohs` roadmap complete + pure `DHCore.Check.accepts`
-& disentangled `scripts/emit-iota.sh` + Appendix C Batch 1 & `C.83`
-counterexample + `11g` export withholding + standalone `.ohs` v4
-`--bundle`/`-I`/`-i` + Slice `9b-1` Step 3 + `.ohs` Slice 4 +
-Combinators Milestone 5a + Slice 11h + Named `.ohs` v4; totality
-`#13781` 6,616/6,616 across 143 modules with 0/0/0; full gate `#13806`
-on promoted compiler `c7d5574bd0` (`hiVersion 86`): **1,933 PASS /
-0 FAIL**, **850/850** at `-O0`/`-O2`, 0 `TyVarTrap`, self-host 90 runs
-/ 65 distinct modules / **2,154 checked / 0 failed / 1,742 mutated
-rejected**).
+`origin/main` includes `fe1c2d0` (**Part (b): Combinators Milestones 5b +
+5c — 18 CakeML one-by-one passes to MicroHs `.comb v8.4` and single
+Barker `ι` + `dhcore-comb --verified --wrap raw|halt|total --format
+comb-print` + live external MicroHs `eval.c` validation!** +
+`dependent-libraries@606589f` self-host sync + Landing 3 `c7d5574bd0`
+`repros/README.md` + Slice `11g` importer census burn-down + Appendix C
+`11d` Batch 3 & second confirmed thesis gap `C.30` + Slice `9b-1` Step 5
+(`S_KPush` via `build_kpush_co`, deleting nominal `CoField`/`CField`,
+`-404` net LOC) + Desc Stage 1 (`DHCore.Dep.Desc1` retiring
+`GenDep/Untyped.hs`, `-251` net LOC) + Part (c) Verified Surface
+Dependent Haskell frontend (`DHCore.Dep.Surface.*` + GHC-free
+`dhcore-surface`) + Appendix C Batch 2 + Slice `9b-1` Step 4 (`-3,010`
+net LOC, unconditional Theorem `C.46`) + Form A declarations over slots —
+entire `.ohs` roadmap complete; totality `#13840` **`7,520/7,520` across
+`152` modules with `0/0/0`** (`4,578/4,578` source-named); full gate
+`#13849` on promoted compiler `c7d5574bd0` (`hiVersion 86`) with live
+`MICROHS_EVAL_C`: **`1,952 PASS / 0 FAIL`**, **`859/859`** at `-O0`/`-O2`,
+`0 TyVarTrap`, `PASS external MicroHs eval.c validation`, self-host 90
+runs / 65 distinct modules / **`2,146 checked / 0 failed / 1,734 mutated
+rejected`**).
 
 Work on the local branches, in their planned order:
 
@@ -186,21 +187,32 @@ Work on the local branches, in their planned order:
     dedicated branch for review (totality `#13812` + full gate `#13813`
     running on `c7d5574bd0` `hiVersion 86`), alongside the read-only
     repo simplification audit in `FINDINGS.md`.
-- **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4
-  and **Milestone 5a** are on `main` (`b78d12e..866837e`):
-  - Full two-way call-by-need adequacy (`DHCore.Dep.EraseThm.CallByNeed.*`,
-    6 new modules, all 100% total): Takahashi `ParR` complete
-    development and confluence (`devR`, `parRTriangle`, `parRConfluent`),
-    de Vrijer weight-bounded standardization (`standardize`,
-    `standardizeValue`, full soundness `needSoundRStep` to `RStepsTo`),
-    and lexicographically bounded converse termination transfer
-    (`needComplete`, `needCompleteDirect`, two-way `needAdequate`).
-  - Milestone 5b complete on branch (`0a84689`, 18 CakeML one-by-one
-    elimination passes to Barker Iota, 100% total); in progress:
-    Milestone 5c (`iotaHaltIff` / `iotaTotalIff`, `closeCheckedDefs` ->
-    `compileCheckedMhs`/`compileCheckedIotaHalt`, `dhcore-comb --verified
-    --wrap halt|total|raw --format comb`, external validation in
-    MicroHs `eval.c`).
+- **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4,
+  **Milestone 5a** (`b78d12e..866837e`), and **Milestones 5b + 5c**
+  (`c04e62b..fe1c2d0`, totality `#13840` `7,520/7,520` across `152`
+  modules `0/0/0`, full gate `#13849` `1,952 PASS / 0 FAIL`, `859/859`
+  at `-O0`/`-O2`) are ALL on `main`:
+  - **Milestone 5a:** Full two-way call-by-need adequacy
+    (`DHCore.Dep.EraseThm.CallByNeed.*`, 6 modules, 100% total):
+    Takahashi `ParR` confluence, de Vrijer weight-bounded
+    standardization (`needSoundRStep`), and two-way `needAdequate`.
+  - **Milestone 5b (`c04e62b..d6dc037`):** Verified Scott encoding
+    (`Comb.Lambda`, `Comb.Scott`), uniform combinator confluence &
+    standardization (`Comb.Syntax`, `Comb.Confluence`), 18 CakeML-style
+    one-by-one elimination passes (`Comb.Elim`, `OpElimSpec`/`OpForwardSpec`/
+    `OpJoinSpec`), MicroHs bracket abstraction (`Comb.Bracket`), and
+    Barker Iota confluence & simulation (`Comb.IotaSyntax`, `Comb.Iota`,
+    `Comb.hs`: `mhsConIff`, `mhsBoolIff`, `iotaConIff`, `iotaBoolIff`,
+    `iotaNatReadback`, `needToMhsCon`, `needToIotaCon`).
+  - **Milestone 5c (`1e43a8d..fe1c2d0`):** Constructive `Ω` divergence
+    (`iotaOmegaDiverges`), single-`ι` halt & total wrappers
+    (`iotaHaltIff`, `iotaHaltFalseDiverges`, `iotaTotalIff`), total
+    `decidePureRTerm`, verified `CheckedDefs Complete` (`.ohs`) bridge
+    (`compileCheckedMhs`, `compileCheckedIota*`, `verified*`), GHC-free
+    `dhcore-comb --verified --wrap raw|halt|total --format comb-print`,
+    and live external validation in real MicroHs `eval.c`
+    (`evalCrossModule=K`, `topBoxHead=A`, `deepTwo=(U A)`).
+  - `team/comb` parked cleanly.
 - **Verified Surface Dependent Haskell frontend** (branch `team/surface`).
   - **Part (c) is on `main` (`fffac00..b53cd1a`, 409/409 new values
     total, `0/0/0`, full gate `#13768` `1,921 PASS / 0 FAIL`):**
