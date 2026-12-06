@@ -2,8 +2,10 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `0aefce7` (**Form A declarations over slots —
-entire `.ohs` roadmap complete** + `DHCore.{Check,Eval,Preservation}`
+`origin/main` includes `75ca3e1` (**Slice `9b-1` Step 4: contextual
+`Step sig g` and unconditional Theorem `C.46` (`preserveOpen`) in
+arbitrary contexts, `-3,010` net lines deleted** + Form A declarations
+over slots — entire `.ohs` roadmap complete + `DHCore.{Check,Eval,Preservation}`
 `-O0` `patError` cleanup + pure `Bool` `DHCore.Check.accepts` +
 disentangled `scripts/emit-iota.sh` & `scripts/render-iota-htree.sh` +
 `scripts/import-selfhost.sh` synced to `dependent-libraries@8c28c58` +
@@ -11,15 +13,17 @@ disentangled `scripts/emit-iota.sh` & `scripts/render-iota-htree.sh` +
 `C.83` counterexample + `11g` export withholding + `-O2` CSE alias +
 standalone `.ohs` v4 `--bundle` + `-I`/`-i` + Slice `9b-1` Step 3 +
 `.ohs` Slice 4 + Combinators Milestone 5a + Slice 11h + Named `.ohs`
-v4; totality 5,917/5,917 across 131 modules with 0/0/0 on promoted
-compiler `240bbe92a7`; combined gate `#13654` 1,866 PASS / 0 FAIL,
-819/819 at `-O0`/`-O2`, 0 `TyVarTrap`, self-host 90 runs / 65 distinct
-modules / 2,185 checked / 0 failed / 1,783 mutated rejected).
+v4; totality `#13663` 5,711/5,711 across 128 modules with 0/0/0 on
+promoted compiler `240bbe92a7`; combined gate `#13664` 1,882 PASS /
+0 FAIL, 827/827 at `-O0`/`-O2`, 0 `TyVarTrap`, self-host 90 runs /
+65 distinct modules / 2,088 checked / 0 failed / 1,685 mutated
+rejected).
 
 Work on the local branches, in their planned order:
 
-- **Slice 9b** (branch `team/slice9`). Steps 1, 2, and **3** of 9b-1
-  are on `main` (`13b41a5`, `2988f42`, `7b3cff7`, `4184542`, `8341126`):
+- **Slice 9b** (branch `team/slice9`). Steps 1, 2, 3, and **4** of 9b-1
+  are on `main` (`13b41a5`, `2988f42`, `7b3cff7`, `4184542`, `8341126`,
+  `75ca3e1`):
   - Step 1: constructor telescopes take Pico argument environments
     (`Arg = ArgTy Ty | ArgCo Co`). Accepted deviation:
     `substParamsInstD` requires a type entry (`argCo (argAt ts d) :~:
@@ -37,14 +41,22 @@ Work on the local branches, in their planned order:
     extended `Par` (`joinNomSubst2`), `Complete`, `Check`,
     `DepImport.hs` (`DepInstCo.hs` real Core 4/4 at `-O0`/`-O1`/`-O2`,
     `+4` self-host checked), `Traverse.hs`, and `OHS.hs`.
-  - In progress: Step 4 (contextual `Step` with Pico's typing premises,
-    dropping `NoCoer g` from `preserveOpen` — Theorem C.46 in every
-    context; Option A keeps `Indexed/Reduce.hs` premise-free and checks
-    coercion-premise steps in `Check.hs` / `Eval.hs`).
-  - Next: Step 5 (`S_KPush` via `build_kpush_co` for nominal `CoField`
-    and resolving representational push), then 9b items 2 to 4 and the
-    `SField`/`SRField` merge.
-  - After that, Slices 11c and 11d follow on the same workstream.
+  - **Step 4 (`75ca3e1`, `-3,010` net lines deleted):** indexed `Step`,
+    `Value`, `CastRValue`, `PrimFieldReduction`, `PackedWitness`, and
+    `StepsTo` by the local context `g` mutually recursively with
+    `HasType`/`CoHas`/`RCoHas` (`CStep` in `relCtx g`), added Pico
+    coercion-typing and `SameKindTag` premises, proved unconditional
+    `coUnique`/`rcoUnique`/`valueNoStep`/`stepUnique` in every `g`,
+    dropped `NoCoer g`, `Complete`, and `Roles` from `preserveOpen`
+    (Theorem `C.46` in arbitrary contexts, removing the last temporary
+    proof hypothesis in `src/DHCore/Dep/`), and deleted dead syntactic
+    endpoint calculators (`coLeft`..`rcoEndsOk`) and 3 dead `Indexed/`
+    modules (`Ends`, `Reduce/Cast`, `Reduce/Push`).
+  - In progress: Step 5 (`S_KPush` via `build_kpush_co`, deleting nominal
+    `CoField`/`CField`, Option B1 `NCoFieldReserved` in `OHS.hs`,
+    keeping `CoFieldR`/`RCoField`).
+  - Next: `SField`/`SRField` merge, then 9b items 2 to 4, then Slices
+    11c and 11d follow-ups on the same workstream.
 - **Appendix C (`11d`) independent proofs** (branch `team/meta`).
   - Batch 1 is on `main` (`205a28e..0acf2cc`, 349/349 new values total,
     `0/0/0`, `1,881 PASS / 0 FAIL` on `240bbe92a7`): machine-checked
@@ -136,8 +148,19 @@ Work on the local branches, in their planned order:
     `standardizeValue`, full soundness `needSoundRStep` to `RStepsTo`),
     and lexicographically bounded converse termination transfer
     (`needComplete`, `needCompleteDirect`, two-way `needAdequate`).
-  - In progress: Milestone 5b (verified Scott encoding, MicroHs bracket
-    abstraction, and Iota simulation inside `DHCore.Dep.*`, 100% total).
+  - Milestone 5b complete on branch (`0a84689`, 18 CakeML one-by-one
+    elimination passes to Barker Iota, 100% total); in progress:
+    Milestone 5c (`iotaHaltIff` / `iotaTotalIff`, `closeCheckedDefs` ->
+    `compileCheckedMhs`/`compileCheckedIotaHalt`, `dhcore-comb --verified
+    --wrap halt|total|raw --format comb`, external validation in
+    MicroHs `eval.c`).
+- **Verified Surface Dependent Haskell frontend** (branch `team/surface`).
+  - In progress: 100%-total, sound-by-construction named-binder surface
+    Dependent Haskell AST + resolver + elaborator under
+    `src/DHCore/Dep/Surface/*` returning genuine `WfSig`/`CheckedDefs`/
+    `HasType` witnesses, plus GHC-free `.ohs` v4 emitter
+    (`DepSurfaceEmit.hs`) composing with `Comb` down to MicroHs `.comb`
+    (`eval.c`) and a single `ι`.
 - **Slice 11j** is done. PLAN Slice 11 records the results.
 - **The `Desc` spike** (untracked `spike/`) is on hold. It waits for two
   compiler fixes to be promoted:
