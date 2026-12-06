@@ -2,10 +2,10 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `4184542` (Slice 9b-1 Step 2 + Slice 11h part 1;
-combined full gate `1,814 PASS, 0 FAIL`, 792/792 at `-O0` and `-O2`,
-5,181/5,181 total with 0/0/0, self-host 2,073 checked / 0 failed /
-1,739 mutated rejected).
+`origin/main` includes `1fec071` (Named `.ohs` v4 Slices 1–3 +
+Slice 9b-1 Step 2 + Slice 11h part 1; combined full gate `1,814 PASS,
+0 FAIL`, 792/792 at `-O0` and `-O2`, 5,181/5,181 total with 0/0/0,
+self-host 2,073 checked / 0 failed / 1,739 mutated rejected).
 
 Work on the local branches, in their planned order:
 
@@ -28,17 +28,21 @@ Work on the local branches, in their planned order:
     nominal `CoField` and resolving representational push), then 9b
     items 2 to 4 and the `SField`/`SRField` merge.
   - After that, Slices 11c and 11d follow on the same workstream.
-- **`.ohs` imports** (branch `team/ohs`). Increments 3a–3c, cascade
-  fix, and increments 4–5 are on `main`.
-  - In progress: Named `.ohs` v4 redesign (Slices 1–3) — GHC-free
-    independent proof witnesses with global `DeclKey`/`GlobalKey`
-    references and per-item ABI hashes, replacing positional signature
-    merging (`computePrefixMap`, `mergeSig`) and `seedTyFromUpstream`
-    without changing `src/DHCore/Dep/*`.
-  - Next: Slice 4 (salvage transparent recursive groups onto canonical
-    `GKGroup`/`DKGroup`, fix `RawLocalGroup`, `unfoldGroupMember`, and
-    external `SKGroupTuple` sharing), then 11g withheld bodies, the
-    `-O2` CSE alias, and Form A (declarations over slots).
+- **`.ohs` imports** (branch `team/ohs`). Named `.ohs` v4 (Slices 1–3)
+  is on `main` (`a0e84c9`, `e7c4e4d`, `1fec071`):
+  - GHC-free independent proof witnesses with canonical `DeclKey` /
+    `GlobalKey` references, per-slot virtual base (`SlotVal`/`SlotEq`),
+    per-item ABI hashing (`valAbiHash`/`eqAbiHash`, recomputed on link),
+    diamond bundled non-home declaration deduplication and conflict
+    rejection, and unified `DHCoreHost.Traverse`. Positional signature
+    merging (`computePrefixMap`, `mergeSig`), whole-module pins, and
+    `seedTyFromUpstream` are deleted; `src/DHCore/Dep/*` is unchanged.
+  - All 5 ABI-stability scenarios pass synthetically (`TestOhsLink`) and
+    end-to-end on real Core (`scripts/check.sh`).
+  - In progress: Slice 4 — transparent recursive groups on canonical
+    `GKGroup`/`DKGroup` (fixing `RawLocalGroup`, `unfoldGroupMember`
+    stepping, and external `SKGroupTuple` sharing), then 11g withheld
+    bodies, the `-O2` CSE alias, and Form A (declarations over slots).
 - **Slice 11 importer work** (branch `team/align`).
   - 11a, 11b, and 11h part 1 are on `main` (`ad88ea5`):
     - `-Werror=incomplete-patterns` across all importer modules and
