@@ -89,7 +89,6 @@ data Co s where
     CoPro :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (Co (Bounds d n)) -> Co (Bounds d n)
     CoStep :: Expr (Bounds d n) -> Expr (Bounds d n) -> Co (Bounds d n)
     CoNth :: Nat -> Co (Bounds d n) -> Co (Bounds d n)
-    CoField :: Nat -> Nat -> List (Ty (Bounds d n)) -> List (RArg (Bounds d n)) -> List (Expr (Bounds d n)) -> Co (Bounds d n) -> Co (Bounds d n)
     CoCall :: Expr (Bounds d n) -> List (Co (Bounds d n)) -> Co (Bounds d n)
     CoCase :: Co (Bounds d n) -> Co (Bounds d n) -> List (Co (Bounds d n)) -> Co (Bounds d n)
     CoCaseR :: Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> Co (Bounds d n) -> List (Co (Bounds d n)) -> Co (Bounds d n)
@@ -231,7 +230,6 @@ forgetCo (CoAppR x0) = R.CoAppR (forgetCo x0)
 forgetCo (CoPro x0 x1 x2 x3) = R.CoPro x0 x1 (forgetTys x2) (forgetCos x3)
 forgetCo (CoStep x0 x1) = R.CoStep (forgetE x0) (forgetE x1)
 forgetCo (CoNth x0 x1) = R.CoNth x0 (forgetCo x1)
-forgetCo (CoField x0 x1 x2 x3 x4 x5) = R.CoField x0 x1 (forgetTys x2) (forgetRArgs x3) (forgetEs x4) (forgetCo x5)
 forgetCo (CoCall x0 x1) = R.CoCall (forgetE x0) (forgetCos x1)
 forgetCo (CoCase x0 x1 x2) = R.CoCase (forgetCo x0) (forgetCo x1) (forgetCos x2)
 forgetCo (CoCaseR x0 x1 x2 x3 x4 x5) = R.CoCaseR (forgetCo x0) (forgetCo x1) (forgetCo x2) (forgetCo x3) (forgetCo x4) (forgetCos x5)
@@ -484,12 +482,6 @@ elaborateCo d n (R.CoStep x0 x1) =
 elaborateCo d n (R.CoNth x0 x1) =
     elaborateCo d n x1 >>=? \(ImageCo (Is y1) Refl) ->
         Just (ImageCo (Is (CoNth x0 y1)) Refl)
-elaborateCo d n (R.CoField x0 x1 x2 x3 x4 x5) =
-    elaborateTys d n x2 >>=? \(ImageTys (Is y2) Refl) ->
-        elaborateRArgs d n x3 >>=? \(ImageRArgs (Is y3) Refl) ->
-            elaborateEs d n x4 >>=? \(ImageEs (Is y4) Refl) ->
-                elaborateCo d n x5 >>=? \(ImageCo (Is y5) Refl) ->
-                    Just (ImageCo (Is (CoField x0 x1 y2 y3 y4 y5)) Refl)
 elaborateCo d n (R.CoCall x0 x1) =
     elaborateE d n x0 >>=? \(ImageE (Is y0) Refl) ->
         elaborateCos d n x1 >>=? \(ImageCos (Is y1) Refl) ->

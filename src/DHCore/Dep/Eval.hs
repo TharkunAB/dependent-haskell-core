@@ -53,7 +53,7 @@ import DHCore.Dep.Complete (
     tConSpineAccCast,
  )
 import DHCore.Dep.Context
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Preserve.Inversion (SplitAppKind (..), splitAppKind)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
@@ -634,12 +634,15 @@ castStep _ _ _ _ v co (VCastR crv) _ _ _ = case v of
     ECastR v0 rco -> Next (ECastR v0 (RCoTrans rco (RCoSub co))) (SCastNomR crv)
 castStep sig rt ws lr (ECon d _ ts _ _ _ _) co (VCon _) (TyCon l _ _ _) dco PrimitiveResult =
     rClosedDataNotPrim sig rt (RCoSub co) d ts ws lr l (RCSub dco)
-castStep sig rt ws lr v co (VCon ready) TyCon{} dco (LiftedResult kt) = case v of
+castStep sig rt ws lr v co (VCon ready) (TyCon ld lc _ _) dco (LiftedResult kt) = case v of
     ECon d j ts ord xs kos es -> case closedConWith sig rt ws lr co d ts dco kt of
-        JoinCon ts2 eqSp ->
-            Next
-                (ECon d j ts2 ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
-                (SPush ready dco eqSp)
+        JoinCon ts2 eqSp -> case lookupVal sig ld of
+            Is (MkDecl ks cs) -> case lookupVal cs lc of
+                Is (MkCon slots) ->
+                    let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                     in Next
+                            (ECon d j ts2 ord (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
+                            (SPush ld lc ready dco eqSp)
         JoinConCast eqCast ->
             Next (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon ready dco eqCast)
 

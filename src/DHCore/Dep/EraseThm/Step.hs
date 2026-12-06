@@ -44,7 +44,7 @@ module DHCore.Dep.EraseThm.Step (
 ) where
 
 import DHCore.Dep.Context (Is (..), Is2 (..), lookupVal)
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushNextEq (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.EraseThm.Runtime
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftInstRTerm, shiftInstRTerms, shiftShiftRTerm, substSubstRTerm, substSubstRTerms)
 import DHCore.Dep.Prim (PrimLit)
@@ -68,6 +68,7 @@ import DHCore.Dep.Syntax (
     matchFlagTag (..),
     openPackArms (..),
     openPackBody (..),
+    reflect (..),
     repRepl (..),
     replE (..),
     shiftE (..),
@@ -76,6 +77,7 @@ import DHCore.Dep.Syntax (
     substE (..),
     substEVar (..),
     substEs (..),
+    substParams (..),
     termRepl (..),
     typeRepl (..),
     unreflect (..),
@@ -395,31 +397,31 @@ eraseSubstEs _ _ [] = Refl
 eraseSubstEs c r (e : es) = case eraseSubst c r e of
     Refl -> case eraseSubstEs c r es of Refl -> Refl
 
--- | Pushing a nominal cast into well-typed constructor fields does not change their erased terms.
-erasePushEsOrd ::
-    forall sig g xs ts.
-    foreach (slots :: List Slot) (j :: Nat) (co :: Co) (xs0 :: List Ty) (k :: Nat) (kos :: List RArg) (es :: List Expr) (kos0 :: List RArg) (es0 :: List Expr) ->
+-- | Pushing a nominal cast via @build_kpush_co@ into well-typed constructor fields does not change their erased terms.
+eraseKPushEs ::
+    forall sig g ts.
+    foreach (slots :: List Slot) (c :: Co) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     SlotsOk sig g slots xs kos es ts ->
-    eraseTerms (pushEsOrd (slotOrder slots) j co xs0 k kos es kos0 es0) :~: eraseTerms es
-erasePushEsOrd [] _ _ _ _ _ _ _ _ SlotsNil = Refl
-erasePushEsOrd (SEx (KUnboxed _) : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
-    erasePushEsOrd slots j co xs0 k kos es kos0 es0 rest
-erasePushEsOrd (SEx KType : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
-    erasePushEsOrd slots j co xs0 k kos es kos0 es0 rest
-erasePushEsOrd (SEx (KTy _) : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
-    erasePushEsOrd slots j co xs0 (Succ k) kos es kos0 es0 rest
-erasePushEsOrd (SEx (KFun _ _ _) : slots) j co xs0 k kos es kos0 es0 (SlotsEx _ rest) =
-    erasePushEsOrd slots j co xs0 (Succ k) kos es kos0 es0 rest
-erasePushEsOrd (SEq _ : slots) j co xs0 k kos es kos0 es0 (SlotsEq _ rest) = case kos of
-    _ : kos' -> erasePushEsOrd slots j co xs0 (Succ (Succ k)) kos' es kos0 es0 rest
-erasePushEsOrd (SEqR _ : slots) j co xs0 k kos es kos0 es0 (SlotsEqR _ rest) = case kos of
-    _ : kos' -> erasePushEsOrd slots j co xs0 (Succ (Succ k)) kos' es kos0 es0 rest
-erasePushEsOrd (SPrimField _ : slots) j co xs0 k kos es kos0 es0 (SlotsPrim _ rest) = case es of
-    _ : es' -> case erasePushEsOrd slots j co xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
-erasePushEsOrd (SField _ : slots) j co xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
-    _ : es' -> case erasePushEsOrd slots j co xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
-erasePushEsOrd (SRField _ : slots) j co xs0 k kos es kos0 es0 (SlotsFieldR _ rest) = case es of
-    _ : es' -> case erasePushEsOrd slots j co xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
+    eraseTerms (kpushEs slots c xs kos es) :~: eraseTerms es
+eraseKPushEs [] _ _ _ _ SlotsNil = Refl
+eraseKPushEs (SEx (KUnboxed _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
+    eraseKPushEs slots (CoInst c (CoRefl x)) xs kos es rest
+eraseKPushEs (SEx KType : slots) c (x : xs) kos es (SlotsEx _ rest) =
+    eraseKPushEs slots (CoInst c (CoRefl x)) xs kos es rest
+eraseKPushEs (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
+    eraseKPushEs slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es rest
+eraseKPushEs (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) =
+    eraseKPushEs slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest
+eraseKPushEs (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ rest) =
+    eraseKPushEs slots (kpushNextEq c ko) xs kos es rest
+eraseKPushEs (SEqR _ : slots) c xs (_ : kos) es (SlotsEqR _ rest) =
+    eraseKPushEs slots (CoCod (CoCod c)) xs kos es rest
+eraseKPushEs (SPrimField _ : slots) c xs kos (_ : es) (SlotsPrim _ rest) =
+    case eraseKPushEs slots c xs kos es rest of Refl -> Refl
+eraseKPushEs (SField _ : slots) c xs kos (_ : es) (SlotsField _ rest) =
+    case eraseKPushEs slots (CoCod c) xs kos es rest of Refl -> Refl
+eraseKPushEs (SRField _ : slots) c xs kos (e : es) (SlotsFieldR _ rest) =
+    case eraseKPushEs slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es rest of Refl -> Refl
 
 -- | Pushing a representational cast into well-typed constructor fields does not change their erased terms.
 erasePushEsOrdR ::
@@ -876,22 +878,43 @@ pushEsOrdRReady (_ : ord) j rco xs k kos (_ : es) kos0 es0 (ReadyLazy t r) = cas
     LazyRet -> ReadyLazy LazyRet (pushEsOrdRReady ord j rco xs (Succ k) kos es kos0 es0 r)
 pushEsOrdRReady (TagPrim : ord) j rco xs k kos (ELit _ : es) kos0 es0 (ReadyPrim r) = ReadyPrim (pushEsOrdRReady ord j rco xs (Succ k) kos es kos0 es0 r)
 
--- | Fixed primitive types retain their observed literals through a constructor push.
-pushEsOrdReady ::
-    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List RArg) (es :: List Expr) (kos0 :: List RArg) (es0 :: List Expr) ->
-    FieldsReady ELit ord es -> FieldsReady ELit ord (pushEsOrd ord j co xs k kos es kos0 es0)
-pushEsOrdReady [] _ _ _ _ _ _ _ _ ReadyEnd = ReadyEnd
-pushEsOrdReady (_ : ord) j co xs k kos es kos0 es0 (ReadyErased tag r) = case tag of
-    EraseTy -> ReadyErased EraseTy (pushEsOrdReady ord j co xs k kos es kos0 es0 r)
-    EraseTyK -> ReadyErased EraseTyK (pushEsOrdReady ord j co xs (Succ k) kos es kos0 es0 r)
-    EraseTyArr -> ReadyErased EraseTyArr (pushEsOrdReady ord j co xs (Succ k) kos es kos0 es0 r)
-    EraseCo -> case kos of
-        [] -> ReadyErased EraseCo (pushEsOrdReady ord j co xs (Succ (Succ k)) [] es kos0 es0 r)
-        _ : rest -> ReadyErased EraseCo (pushEsOrdReady ord j co xs (Succ (Succ k)) rest es kos0 es0 r)
-pushEsOrdReady (_ : ord) j co xs k kos (_ : es) kos0 es0 (ReadyLazy t r) = case t of
-    LazyTm -> ReadyLazy LazyTm (pushEsOrdReady ord j co xs (Succ k) kos es kos0 es0 r)
-    LazyRet -> ReadyLazy LazyRet (pushEsOrdReady ord j co xs (Succ k) kos es kos0 es0 r)
-pushEsOrdReady (TagPrim : ord) j co xs k kos (ELit _ : es) kos0 es0 (ReadyPrim r) = ReadyPrim (pushEsOrdReady ord j co xs (Succ k) kos es kos0 es0 r)
+-- | Fixed primitive types retain their observed literals through a @build_kpush_co@ push.
+kpushEsReady ::
+    forall sig g ts.
+    foreach (slots :: List Slot) (c :: Co) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    SlotsOk sig g slots xs kos es ts ->
+    FieldsReady ELit (slotOrder slots) es ->
+    FieldsReady ELit (slotOrder slots) (kpushEs slots c xs kos es)
+kpushEsReady [] _ _ _ _ SlotsNil ReadyEnd = ReadyEnd
+kpushEsReady (SEx KType : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
+    ReadyErased EraseTy r -> ReadyErased EraseTy (kpushEsReady slots (CoInst c (CoRefl x)) xs kos es rest r)
+    ReadyLazy lz _ -> case lz of {}
+kpushEsReady (SEx (KUnboxed _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
+    ReadyErased EraseTy r -> ReadyErased EraseTy (kpushEsReady slots (CoInst c (CoRefl x)) xs kos es rest r)
+    ReadyLazy lz _ -> case lz of {}
+kpushEsReady (SEx (KTy _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
+    ReadyErased EraseTyK r -> ReadyErased EraseTyK (kpushEsReady slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es rest r)
+    ReadyLazy lz _ -> case lz of {}
+kpushEsReady (SEx (KFun _ _ _) : slots) c (x : xs) kos es (SlotsEx _ rest) ready = case ready of
+    ReadyErased EraseTyArr r -> ReadyErased EraseTyArr (kpushEsReady slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es rest r)
+    ReadyLazy lz _ -> case lz of {}
+kpushEsReady (SEq _ : slots) c xs (ko : kos) es (SlotsEq _ rest) ready = case ready of
+    ReadyErased EraseCo r -> ReadyErased EraseCo (kpushEsReady slots (kpushNextEq c ko) xs kos es rest r)
+    ReadyLazy lz _ -> case lz of {}
+kpushEsReady (SEqR _ : slots) c xs (_ : kos) es (SlotsEqR _ rest) ready = case ready of
+    ReadyErased EraseCo r -> ReadyErased EraseCo (kpushEsReady slots (CoCod (CoCod c)) xs kos es rest r)
+    ReadyLazy lz _ -> case lz of {}
+kpushEsReady (SPrimField _ : slots) c xs kos (e : es) (SlotsPrim _ rest) ready = case ready of
+    ReadyPrim r -> case e of
+        ELit _ -> ReadyPrim (kpushEsReady slots c xs kos es rest r)
+    ReadyErased er _ -> case er of {}
+    ReadyLazy lz _ -> case lz of {}
+kpushEsReady (SField _ : slots) c xs kos (_ : es) (SlotsField _ rest) ready = case ready of
+    ReadyLazy LazyTm r -> ReadyLazy LazyTm (kpushEsReady slots (CoCod c) xs kos es rest r)
+    ReadyErased er _ -> case er of {}
+kpushEsReady (SRField _ : slots) c xs kos (e : es) (SlotsFieldR _ rest) ready = case ready of
+    ReadyLazy LazyRet r -> ReadyLazy LazyRet (kpushEsReady slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es rest r)
+    ReadyErased er _ -> case er of {}
 
 -- | Simulation outcome enriched with strict 'headCastWeight' decrease on zero-step reductions.
 type SimStepW :: Expr -> Expr -> Type
@@ -1110,13 +1133,18 @@ eraseStepW sig e d st = case st of
                 SimZeroW Refl lt -> SimZeroW Refl lt
     SCastCon ready _ _ -> case e of
         ECast v _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
-    SPush ready _ _ -> case e of
-        ECast (ECon _ j _ ord xs kos es) co -> case nominalOperand d of
-            CastOperand (TyCon ld lc _ slotsOk) -> case conSlotsVal sig ld lc of
-                Is slots -> case erasePushEsOrd slots j co xs Zero kos es kos es slotsOk of
-                    Refl -> case readyWeight ord es ready of
-                        Refl -> case readyWeight ord (pushEsOrd ord j co xs Zero kos es kos es) (pushEsOrdReady ord j co xs Zero kos es kos es ready) of
-                            Refl -> SimZeroW Refl (ltStep2 Zero)
+    SPush ld lc ready _ _ -> case e of
+        ECast (ECon _ _ _ _ xs kos es) co -> case nominalOperand d of
+            CastOperand (TyCon ld' lc' _ slotsOk) -> case lookupUnique ld ld' of
+                Refl -> case lookupUnique lc lc' of
+                    Refl -> case lookupVal sig ld of
+                        Is (MkDecl ks cs) -> case lookupVal cs lc of
+                            Is (MkCon slots) ->
+                                let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                                 in case eraseKPushEs slots c0 xs kos es slotsOk of
+                                        Refl -> case readyWeight (slotOrder slots) es ready of
+                                            Refl -> case readyWeight (slotOrder slots) (kpushEs slots c0 xs kos es) (kpushEsReady slots c0 xs kos es slotsOk ready) of
+                                                Refl -> SimZeroW Refl (ltStep2 Zero)
     SCastNomR _ -> case e of
         ECast (ECastR v _) _ -> SimZeroW Refl (ltStep2 (Succ (headCastWeight v)))
     SCastRCong st' -> case e of

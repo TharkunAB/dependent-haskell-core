@@ -255,16 +255,6 @@ instantiateCo d p ts (R.CoNth x0 x1) =
     case instantiateCo d p ts x1 of
         ImageCo (Is y1) Refl ->
             ImageCo (Is (CoNth x0 y1)) Refl
-instantiateCo d p ts (R.CoField x0 x1 x2 x3 x4 x5) =
-    case instantiateTys d p ts x2 of
-        ImageTys (Is y2) Refl ->
-            case instantiateRArgs d p ts x3 of
-                ImageRArgs (Is y3) Refl ->
-                    case instantiateEs d p ts x4 of
-                        ImageEs (Is y4) Refl ->
-                            case instantiateCo d p ts x5 of
-                                ImageCo (Is y5) Refl ->
-                                    ImageCo (Is (CoField x0 x1 y2 y3 y4 y5)) Refl
 instantiateCo d p ts (R.CoCall x0 x1) =
     case instantiateE d p ts x0 of
         ImageE (Is y0) Refl ->

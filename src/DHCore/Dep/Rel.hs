@@ -144,7 +144,6 @@ rxCo r (CStep st de) = case relaxRel r of
     Refl -> CStep st de
 rxCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (rxCo r c) eq1 eq2 l1 l2
 rxCo r (CNthPro c l1 l2) = CNthPro (rxCo r c) l1 l2
-rxCo r (CField c eqSp1 eqSp2 ld lc sa ok eq1 eq2) = CField (rxCo r c) eqSp1 eqSp2 ld lc sa (rxSlotsOk r ok) eq1 eq2
 rxCo r (CCaseR di dr ds ks dl du) = case relaxRel r of
     Refl -> CCaseR (rxCo r di) (rxCo r dr) (rxCo r ds) (rxCoArgs r ks) dl du
 rxCo r (CCase dr ds ks dl du) = case relaxRel r of
@@ -364,7 +363,7 @@ rxStep _ SCastLit = SCastLit
 rxStep r (SCastPack v) = SCastPack (rxValue r v)
 rxStep r (SCastCon ready d eq) = SCastCon ready (rxCo r d) eq
 rxStep r (SCastNomR cv) = SCastNomR (rxCastRVal r cv)
-rxStep r (SPush ready d eq) = SPush ready (rxCo r d) eq
+rxStep r (SPush ld lc ready d eq) = SPush ld lc ready (rxCo r d) eq
 rxStep r (SCastRCong st) = SCastRCong (rxStep r st)
 rxStep r (SCastRTrans cv) = SCastRTrans (rxCastRVal r cv)
 rxStep r (SPushRCon ready d eq) = SPushRCon ready (rxRCo r d) eq

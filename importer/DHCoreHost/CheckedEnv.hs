@@ -285,7 +285,6 @@ localAssumptions ty mBody past
             CoPro _ _ ts cs -> goList goCo d cs (goList goTy d ts st)
             CoStep e1 e2 -> goExpr d e2 (goExpr d e1 st)
             CoNth _ c1 -> goCo d c1 st
-            CoField _ _ xs kos es c1 -> goCo d c1 (goList goExpr d es (goList goRArg d kos (goList goTy d xs st)))
             CoCall f cs -> goList goCo d cs (goExpr d f st)
             CoCase c1 c2 cs -> goList goCo d cs (goCo d c2 (goCo d c1 st))
             CoCaseR c1 c2 c3 c4 c5 cs -> goList goCo d cs (goCo d c5 (goCo d c4 (goCo d c3 (goCo d c2 (goCo d c1 st)))))

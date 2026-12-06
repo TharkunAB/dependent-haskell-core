@@ -49,7 +49,7 @@ import DHCore.Dep.Context (
     tConSpineConApp,
     typeOfD,
  )
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.EraseThm.Step (
     RStep (..),
     RTerm (..),
@@ -256,12 +256,15 @@ castStepOpen _ _ _ _ _ _ v co (VCastR crv) _ _ _ = case v of
     ECastR v0 rco -> OSNext (ECastR v0 (RCoTrans rco (RCoSub co))) (SCastNomR crv)
 castStepOpen sig rt g ws lr nc (ECon d _ ts _ _ _ _) co (VCon _) (TyCon l _ _ _) dco PrimitiveResult =
     rOpenDataNotPrim sig rt g (RCoSub co) d ts ws lr nc l (RCSub dco)
-castStepOpen sig rt g ws lr nc v co (VCon ready) TyCon{} dco (LiftedResult kt) = case v of
+castStepOpen sig rt g ws lr nc v co (VCon ready) (TyCon ld lc _ _) dco (LiftedResult kt) = case v of
     ECon d j ts ord xs kos es -> case openConWith sig rt g ws lr nc co d ts dco kt of
-        JoinCon ts2 eqSp ->
-            OSNext
-                (ECon d j ts2 ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
-                (SPush ready dco eqSp)
+        JoinCon ts2 eqSp -> case lookupVal sig ld of
+            Is (MkDecl ks cs) -> case lookupVal cs lc of
+                Is (MkCon slots) ->
+                    let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                     in OSNext
+                            (ECon d j ts2 ord (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
+                            (SPush ld lc ready dco eqSp)
         JoinConCast eqCast -> OSNext (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon ready dco eqCast)
 
 -- | Dispatch a representational cast of a constructor against a target type-constructor spine in @g@.

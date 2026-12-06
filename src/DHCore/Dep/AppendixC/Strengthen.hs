@@ -118,7 +118,7 @@ import DHCore.Dep.Context (
     tConSpineConApp,
     tConSpineSound,
  )
-import DHCore.Dep.Ends (applyOrd (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (applyOrd (..), conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseShiftTys, eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (FreshCo, FreshE, FreshK, FreshRCo, FreshTy)
@@ -149,11 +149,8 @@ import DHCore.Dep.StepLemmas (
     shiftPackInst,
     shiftPackWitness,
     shiftPiDRight,
-    shiftPushEsOrd,
     shiftPushEsOrdR,
-    shiftPushKosOrd,
     shiftPushKosOrdR,
-    shiftPushXsOrd,
     shiftPushXsOrdR,
     shiftReflect,
     shiftRevTys,
@@ -1119,38 +1116,6 @@ coStrengthenShift sig c g (CoGRefl t co) ins (CGRefl kt d) =
         StrengthenKind (Is KType) eq _ -> case eq of {}
         StrengthenKind (Is (KUnboxed _)) eq _ -> case eq of {}
         StrengthenKind (Is (KFun _ _ _)) eq _ -> case eq of {}
-coStrengthenShift sig c g (CoField j k xs kos es co) ins (CField dk eqSp1 eqSp2 ld lc sa ok eq1 eq2) =
-    case coStrengthenShift sig c g co ins dk of
-        StrengthenCo (Is u1) (Is u2) Refl Refl dk0 ->
-            case shiftTConSpineInv c u1 eqSp1 of
-                ShiftConSpineInv (Is ts1) Refl eqSp10 ->
-                    case shiftTConSpineInv c u2 eqSp2 of
-                        ShiftConSpineInv (Is ts2) Refl eqSp20 ->
-                            case slotVal sig ld lc sa of
-                                Is2 slots _ -> case shiftRevTys c ts1 of
-                                    Refl -> case shiftRevTys c ts2 of
-                                        Refl -> case shiftPushXsOrd c (slotOrder slots) j co xs Zero xs kos es of
-                                            Refl -> case shiftPushKosOrd c (slotOrder slots) j co xs Zero kos es kos es of
-                                                Refl -> case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
-                                                    Refl ->
-                                                        case instSlotAtShiftInv c slots k (revTys ts1) xs kos es eq1 of
-                                                            InstSlotAtShiftInv t1 Refl eq10 ->
-                                                                case instSlotAtShiftInv
-                                                                    c
-                                                                    slots
-                                                                    k
-                                                                    (revTys ts2)
-                                                                    (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-                                                                    (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
-                                                                    (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-                                                                    eq2 of
-                                                                    InstSlotAtShiftInv t2 Refl eq20 ->
-                                                                        StrengthenCo
-                                                                            t1
-                                                                            t2
-                                                                            Refl
-                                                                            Refl
-                                                                            (CField dk0 eqSp10 eqSp20 ld lc sa (slotsOkStrengthenShift sig c g slots xs kos es (revTys ts1) ins ok) eq10 eq20)
 coStrengthenShift sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) =
     case rcoStrengthenShift sig c g rco ins r of
         StrengthenRCo (Is u1) (Is u2) Refl Refl r0 ->
@@ -2609,14 +2574,17 @@ stepStrengthenCore sig c g e ins st = case st of
         Refl -> case e of
             ECast (ECastR v rco) co ->
                 StepFrom (ECastR v (RCoTrans rco (RCoSub co))) (SCastNomR (castRValStrengthenShift sig c g v rco ins crv))
-    SPush ready dco eq -> case unshiftE c e Refl of
+    SPush ld lc ready dco eq -> case unshiftE c e Refl of
         Refl -> case e of
-            ECast (ECon d j _ ord xs kos es) co -> case coStrengthenShift sig c g co ins dco of
-                StrengthenCo _ (Is u20) _ Refl dco0 -> case shiftTConSpineInv c u20 eq of
-                    ShiftConSpineInv (Is ts20) Refl eq0 ->
-                        StepFrom
-                            (ECon d j ts20 ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
-                            (SPush (readyUnshift c es ready) dco0 eq0)
+            ECast (ECon d j _ _ xs kos es) co -> case lookupVal sig ld of
+                Is (MkDecl ks cs) -> case lookupVal cs lc of
+                    Is (MkCon slots) -> case coStrengthenShift sig c g co ins dco of
+                        StrengthenCo _ (Is u20) _ Refl dco0 -> case shiftTConSpineInv c u20 eq of
+                            ShiftConSpineInv (Is ts20) Refl eq0 ->
+                                let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                                 in StepFrom
+                                        (ECon d j ts20 (slotOrder slots) (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
+                                        (SPush ld lc (readyUnshift c es ready) dco0 eq0)
     SCastRCong st1 -> case unshiftE c e Refl of
         Refl -> case e of
             ECastR e0 rco -> case stepStrengthenCore sig c g e0 ins st1 of

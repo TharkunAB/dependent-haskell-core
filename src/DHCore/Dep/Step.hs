@@ -21,12 +21,15 @@ module DHCore.Dep.Step (
     LamValue (..),
     CastRValue (..),
     PrimFieldReduction (..),
-    pushXs (..),
-    pushKos (..),
-    pushEs (..),
-    pushXsOrd (..),
-    pushKosOrd (..),
-    pushEsOrd (..),
+    slotsPushTy (..),
+    conPushTy (..),
+    kpushParams (..),
+    kpushCoNom (..),
+    kpushCoRep (..),
+    kpushNextEq (..),
+    kpushXs (..),
+    kpushKos (..),
+    kpushEs (..),
     pushXsR (..),
     pushKosR (..),
     pushEsR (..),
@@ -100,9 +103,10 @@ contains 'CoStep' relates two different types. The nominal cast steps are:
     cast collapses into the representational cast via 'RCoSub';
   * 'SPush': the body is a constructor and the coercion target is a
     datatype spine ('IsConSpine'). The cast moves into the fields,
-    dependent existentials, and equation coercions ('CoField'), as in the
-    rule @S_KPush@ of Pico (section 5.9). See Note [The push into a GADT
-    constructor].
+    dependent existentials, and equation coercions via Pico's
+    @build_kpush_co@ ('kpushParams', 'kpushXs', 'kpushKos', 'kpushEs'), as
+    in the rule @S_KPush@ of Pico (section 5.9). See Note [The push into a
+    GADT constructor].
 
 Representational casts ('ECastR') keep a value on lambdas ('CRVLam'), on
 constructors whose target type is a different type constructor (a newtype,
@@ -136,21 +140,20 @@ at the instantiated schema. See DHCore.Dep.Trace.
 
 {- Note [The push into a GADT constructor]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A cast @co : TCon d ts ~ TCon d ts'@ of a constructor @ECon d j ts ord xs
-kos es@ moves into the constructor. Each existential type of kind 'KType'
-('TagTy') stays unchanged; each existential of a dependent term kind @KTy f@
-('TagTyK') is cast with 'CoField' at its slot-type position @k@ ('pushXsOrd').
-Slot type @k@ of the constructor (Note [Constructor telescopes] in
-"DHCore.Dep.Sig") has the coercion @CoField j k xs kos es co@ between its
-instantiated types at @ts@ and at @ts'@. So a field becomes a cast of the
-field, and the coercion @c@ of an equation @l ~ r@ becomes @Sym (CoField l) ;
-c ; CoField r@, as @cast_kpush_arg@ of Pico does (section 5.9, Figure 5.14).
-The walks 'pushXsOrd', 'pushKosOrd' and 'pushEsOrd' follow the tags @ord@ of
-the telescope, because @ECon@ gives its existentials, coercions and fields in
-three lists. NOTES.md explains why the kernel keeps 'CoField' symbolic.
+A nominal cast @co : TCon d ts ~ TCon d ts'@ of a constructor @ECon d j ts
+(slotOrder slots) xs kos es@ moves into the constructor using Pico's
+@build_kpush_co@ and @cast_kpush_arg@ (Eisenberg's thesis, section 5.9,
+Figure 5.14). 'conPushTy' builds the closed telescope type of constructor
+@j@ over universal parameters @ks@ and slots @slots@, seeded as
+@CoRefl (substParams [] (conPushTy ks slots))@ so shifts and substitutions
+preserve it unconditionally. 'kpushParams' instantiates each universal
+parameter @i@ with @CoNth i co@. Then 'kpushXs', 'kpushKos', and 'kpushEs'
+walk @slots@ left to right, projecting domain coercions ('CoAllDom',
+'CoCoArrL', 'CoCoArrR', 'CoDom', 'CoPiDom') and advancing the coercion with
+'CoInst', 'CoInstR', 'CoCoInst', 'CoCod', 'CoGRefl', and 'CoGReflFun'.
 
-A representational cast @rco : TCon d ts ~R TCon d ts'@ pushes in the same
-way ('pushXsOrdR', 'pushKosOrdR', 'pushEsOrdR'): dependent existentials and
+A representational cast @rco : TCon d ts ~R TCon d ts'@ pushes through
+'pushXsOrdR', 'pushKosOrdR', and 'pushEsOrdR': dependent existentials and
 equation coercions use nominal 'CoFieldR' (sound because existential kinds
 and equation slots demand 'RNom') and fields use representational 'ECastR'
 with 'RCoField'.
@@ -209,19 +212,6 @@ coUnique (CNthPro d1 l11 l12) (CNthPro d2 l21 l22) = case coUnique d1 d2 of
     Eq2 Refl Refl -> case lookupUnique l11 l21 of
         Refl -> case lookupUnique l12 l22 of
             Refl -> Eq2 Refl Refl
-coUnique (CField d1 e11 e12 ld1 lj1 _ _ i11 i12) (CField d2 e21 e22 ld2 lj2 _ _ i21 i22) =
-    case coUnique d1 d2 of
-        Eq2 Refl Refl -> case e11 of
-            Refl -> case e21 of
-                Refl -> case e12 of
-                    Refl -> case e22 of
-                        Refl -> case lookupUnique ld1 ld2 of
-                            Refl -> case lookupUnique lj1 lj2 of
-                                Refl -> case i11 of
-                                    Refl -> case i21 of
-                                        Refl -> case i12 of
-                                            Refl -> case i22 of
-                                                Refl -> Eq2 Refl Refl
 coUnique (CCaseR i1 r1 s1 ks1 _ _) (CCaseR i2 r2 s2 ks2 _ _) =
     case coUnique i1 i2 of
         Eq2 Refl Refl -> case coUnique r1 r2 of
@@ -544,27 +534,29 @@ stepUnique (SCastCong s) (SCastCon ready _ _) = valueNoStep (VCon ready) s
 stepUnique (SCastCon ready _ _) (SCastCong s) = valueNoStep (VCon ready) s
 stepUnique (SCastCong s) (SCastNomR crv) = valueNoStep (VCastR crv) s
 stepUnique (SCastNomR crv) (SCastCong s) = valueNoStep (VCastR crv) s
-stepUnique (SCastCong s) (SPush ready _ _) = valueNoStep (VCon ready) s
-stepUnique (SPush ready _ _) (SCastCong s) = valueNoStep (VCon ready) s
+stepUnique (SCastCong s) (SPush _ _ ready _ _) = valueNoStep (VCon ready) s
+stepUnique (SPush _ _ ready _ _) (SCastCong s) = valueNoStep (VCon ready) s
 stepUnique (SCastLam _) (SCastLam _) = Refl
 stepUnique (SCastLam v) (SCastCon _ _ _) = case v of {}
 stepUnique (SCastCon _ _ _) (SCastLam v) = case v of {}
 stepUnique (SCastLam v) (SCastNomR _) = case v of {}
 stepUnique (SCastNomR _) (SCastLam v) = case v of {}
-stepUnique (SCastLam v) (SPush _ _ _) = case v of {}
-stepUnique (SPush _ _ _) (SCastLam v) = case v of {}
+stepUnique (SCastLam v) (SPush _ _ _ _ _) = case v of {}
+stepUnique (SPush _ _ _ _ _) (SCastLam v) = case v of {}
 stepUnique (SCastCon _ _ _) (SCastCon _ _ _) = Refl
-stepUnique (SCastCon _ d1 eq1) (SPush _ d2 eq2) = case coUnique d1 d2 of
+stepUnique (SCastCon _ d1 eq1) (SPush _ _ _ d2 eq2) = case coUnique d1 d2 of
     Eq2 _ Refl -> case eq1 of
         Refl -> case eq2 of {}
-stepUnique (SPush _ d1 eq1) (SCastCon _ d2 eq2) = case coUnique d1 d2 of
+stepUnique (SPush _ _ _ d1 eq1) (SCastCon _ d2 eq2) = case coUnique d1 d2 of
     Eq2 _ Refl -> case eq1 of
         Refl -> case eq2 of {}
 stepUnique (SCastNomR _) (SCastNomR _) = Refl
-stepUnique (SPush _ d1 eq1) (SPush _ d2 eq2) = case coUnique d1 d2 of
-    Eq2 _ Refl -> case eq1 of
-        Refl -> case eq2 of
-            Refl -> Refl
+stepUnique (SPush ld1 lc1 _ d1 eq1) (SPush ld2 lc2 _ d2 eq2) = case lookupUnique ld1 ld2 of
+    Refl -> case lookupUnique lc1 lc2 of
+        Refl -> case coUnique d1 d2 of
+            Eq2 _ Refl -> case eq1 of
+                Refl -> case eq2 of
+                    Refl -> Refl
 stepUnique (SCastRCong s) (SCastRCong t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCastRCong s) (SCastRTrans crv) = valueNoStep (VCastR crv) s
@@ -671,10 +663,14 @@ stepTarget sig g e st = case st of
         EPack schema w payload -> case stepTarget sig g payload st' of
             Is payload' -> Is (EPack schema w payload')
     SCastCon _ _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
-    SPush _ dco eq -> case e of
-        ECast (ECon d j _ ord xs kos es) co -> case coEnds sig g co dco of
-            Is2 _ u2 -> case isConSpineVal (tConSpine u2) eq of
-                Is2 _ ts2 -> Is (ECon d j ts2 ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
+    SPush ld lc _ dco eq -> case e of
+        ECast (ECon d j _ _ xs kos es) co -> case lookupVal sig ld of
+            Is (MkDecl ks cs) -> case lookupVal cs lc of
+                Is (MkCon slots) -> case coEnds sig g co dco of
+                    Is2 _ u2 -> case isConSpineVal (tConSpine u2) eq of
+                        Is2 _ ts2 ->
+                            let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                             in Is (ECon d j ts2 (slotOrder slots) (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
     SCastNomR _ -> case e of ECast (ECastR v rco) co -> Is (ECastR v (RCoTrans rco (RCoSub co)))
     SCastRCong st' -> case e of
         ECastR e0 rco -> case stepTarget sig g e0 st' of

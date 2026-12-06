@@ -54,8 +54,9 @@ import Control.Monad.Chain.Dependent (bindDecMaybe, bindMaybeDep2, (>>=?))
 import DHCore.Dep.Check.DeclarationOrder (DeclarationRequest (..), Resolver (..), bootstrap)
 import DHCore.Dep.Check.Slots (CoArgChecks (..), TermChecks (..), TypeChecks (..), checkSlots)
 import DHCore.Dep.Check.KnownSchemes (Candidate (..), Generic (..), KnownScheme (..), Use, Uses (..), candidates, findScheme, lookupScheme, nominalUses, reprUses, projectedUse, resolveUse)
-import DHCore.Dep.Check.FieldKinds (nomProjection, repProjection)
+import DHCore.Dep.Check.FieldKinds (repProjection)
 import DHCore.Dep.Check.EndpointKinds (End (..), FoundEntry (..), SynthKind (..), canonical, funDomain, arrCodomain, fromField, rightField, functionKind, instKind, instantiateForall, instantiateFun, instantiateNomCo, kindFromEntry, localEnd, projectSpine, projectPromoted, nominalEnd, repEnd, termFromKind)
+import qualified DHCore.Dep.Check.EndpointKinds as EK (indexDomain)
 import DHCore.Dep.Context (Insert (InsZ), coEnds, coEndsArgs, rcoEnds, kindOfD, typeOfD, tConSpineConApp, tConSpineSound)
 import DHCore.Dep.Meta (kArgsToKind, kindToKArgs, typedCanon, unreflectTyping)
 import DHCore.Dep.ContextRelevance (relWfCtx)
@@ -64,7 +65,7 @@ import DHCore.Dep.Regularity
 import DHCore.Dep.SourceRegularity
 import DHCore.Dep.Rel (relWkCo, relWkKind)
 import DHCore.Dep.Subst (adjustedKind)
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Eq
 import DHCore.Dep.Erase (eraseTys (..))
 import DHCore.Dep.Family.Equation
@@ -325,12 +326,6 @@ nominalKind sig _ g _ (I.CoGRefl t _) _ (CGRefl kt _) LeftEnd = case kindOfD sig
     Is k -> Just (SynthKind k kt)
 nominalKind sig cr g wg (I.CoGRefl t c) _ (CGRefl kt dc) RightEnd = coherentTerm sig cr g wg t c kt dc >>=? \(Synth a de) -> Just (SynthKind (KTy a) (KTm de Refl))
 nominalKind sig cr g wg co t dc side = case co of
-    I.CoField j _ xs kos es c -> case dc of
-        CField d le re ld lc sa ok _ _ -> knownSignature cr >>=? \ws -> case coEnds sig g (I.forgetCo c) d of
-            Is2 src dst -> case side of
-                LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le le ld lc sa ok (nominalKind sig cr g wg c src d LeftEnd)
-                RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le re ld lc sa ok (nominalKind sig cr g wg c src d LeftEnd) (nominalKind sig cr g wg c dst d RightEnd)
-                    (\(Is slots) (Is as) (Is bs) -> nomProjection slots j (I.forgetCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc ok)
     I.CoFieldR j _ xs kos es c -> case dc of
         CFieldR d le re ld lc sl sa ok _ _ -> knownSignature cr >>=? \ws -> case rcoEnds sig g (I.forgetRCo c) d of
             Is2 src dst -> case side of
@@ -354,6 +349,26 @@ nominalKind sig cr g wg co t dc side = case co of
             Is2 left@(TCoArr l1 r1 b1) right@(TCoArr l2 r2 b2) -> case side of
                 LeftEnd -> instantiateNomCo sig lookupEntry g l1 r1 b1 (I.forgetCo c1) d1 (nominalKind sig cr g wg c left d LeftEnd) <|> existing
                 RightEnd -> instantiateNomCo sig lookupEntry g l2 r2 b2 (I.forgetCo c2) d2 (nominalKind sig cr g wg c right d RightEnd) <|> existing
+    I.CoPiDom c -> case dc of
+        CPiDom d -> case coEnds sig g (I.forgetCo c) d of
+            Is2 a b -> case side of
+                LeftEnd -> (funDomain RetainedFun <$> nominalKind sig cr g wg c a d LeftEnd) <|> existing
+                RightEnd -> (funDomain RetainedFun <$> nominalKind sig cr g wg c b d RightEnd) <|> existing
+    I.CoAllDom r -> case dc of
+        CAllDom d -> case rcoEnds sig g (I.forgetRCo r) d of
+            Is2 a@(TAll _ (KTy x) _) b@(TAll _ (KTy y) _) -> case side of
+                LeftEnd -> (EK.indexDomain x <$> representationalKind sig cr g wg r a d LeftEnd) <|> existing
+                RightEnd -> (EK.indexDomain y <$> representationalKind sig cr g wg r b d RightEnd) <|> existing
+    I.CoCoArrL r -> case dc of
+        CCoArrL d -> case rcoEnds sig g (I.forgetRCo r) d of
+            Is2 a@(TCoArr x _ _) b@(TCoArr y _ _) -> case side of
+                LeftEnd -> (representationalKind sig cr g wg r a d LeftEnd >>=? \(SynthKind _ (KCoArr kx _ _)) -> case kindOfD sig g x kx of Is k -> Just (SynthKind k kx)) <|> existing
+                RightEnd -> (representationalKind sig cr g wg r b d RightEnd >>=? \(SynthKind _ (KCoArr ky _ _)) -> case kindOfD sig g y ky of Is k -> Just (SynthKind k ky)) <|> existing
+    I.CoCoArrR r -> case dc of
+        CCoArrR d -> case rcoEnds sig g (I.forgetRCo r) d of
+            Is2 a@(TCoArr _ x _) b@(TCoArr _ y _) -> case side of
+                LeftEnd -> (representationalKind sig cr g wg r a d LeftEnd >>=? \(SynthKind _ (KCoArr _ kx _)) -> case kindOfD sig g x kx of Is k -> Just (SynthKind k kx)) <|> existing
+                RightEnd -> (representationalKind sig cr g wg r b d RightEnd >>=? \(SynthKind _ (KCoArr _ ky _)) -> case kindOfD sig g y ky of Is k -> Just (SynthKind k ky)) <|> existing
     I.CoDom c -> case dc of
         CDom left right d -> case coEnds sig g (I.forgetCo c) d of
             Is2 a b -> case side of
@@ -1093,23 +1108,31 @@ castRValSpineIn _ _ _ NoConSpine _ _ = Nothing
 
 -- | Push or downgrade a nominal cast on a constructor using its checked coercion.
 pushFiniteIn ::
-    forall sig g u1.
-    foreach (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (co :: Co) (u2 :: Ty) ->
+    forall g u1.
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (co :: Co) (u2 :: Ty) ->
     CoHas sig g co u1 u2 ->
     foreach (sp :: ConSpine) ->
     sp :~: tConSpine u2 ->
     FieldsReady ELit ord es ->
     Maybe (Stepped sig g (ECast (ECon d j ts ord xs kos es) co))
-pushFiniteIn d j _ ord xs kos es co _ dc (IsConSpine d' ts') Refl ready =
+pushFiniteIn sig d j _ ord xs kos es co _ dc (IsConSpine d' ts') Refl ready =
     bindDecMaybe (decEqNat d d') $ \Refl ->
-        Just
-            ( Stepped
-                (ECon d j ts' ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
-                (SPush ready dc Refl)
-            )
-pushFiniteIn d j ts ord xs kos es co _ dc IsCastSpine Refl ready =
+        lookupAt sig d >>=? \(Found decl ld) -> case decl of
+            MkDecl ks cs ->
+                lookupAt cs j >>=? \(Found con lc) -> case con of
+                    MkCon slots ->
+                        eqTags ord (slotOrder slots) >>=? \Refl ->
+                            let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
+                             in Just
+                                    ( Stepped
+                                        (ECon d j ts' (slotOrder slots) (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
+                                        (SPush ld lc ready dc Refl)
+                                    )
+            MkNewDecl _ _ -> Nothing
+            MkFamilyDecl _ _ _ -> Nothing
+pushFiniteIn _ d j ts ord xs kos es co _ dc IsCastSpine Refl ready =
     Just (Stepped (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon ready dc Refl))
-pushFiniteIn _ _ _ _ _ _ _ _ _ _ NoConSpine _ _ = Nothing
+pushFiniteIn _ _ _ _ _ _ _ _ _ _ _ NoConSpine _ _ = Nothing
 
 -- | Push a representational cast into a constructor using its checked coercion.
 pushRFiniteIn ::
@@ -1210,7 +1233,7 @@ stepFiniteIn sig cr g wg (I.ECast (I.ECon d j ts ord xs kos es) co) =
     scanFiniteFieldsIn sig cr g wg ord es >>=? \case
         AllReady ready ->
             coSynthFinite sig cr g wg co >>=? \(CoSynth _ u2 dc) ->
-                pushFiniteIn d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetCo co) u2 dc (tConSpine u2) Refl ready
+                pushFiniteIn sig d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetCo co) u2 dc (tConSpine u2) Refl ready
         NextField (Is fs) st -> Just (Stepped (ECast (ECon d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetCo co)) (SCastCong (SConField st)))
 stepFiniteIn sig cr g wg (I.ECast e co) =
     stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' (I.forgetCo co)) (SCastCong st))
@@ -1536,8 +1559,6 @@ coSynthFinite sig cr g wg (I.CoGReflFun h scoped) =
         tcastKindSynth sig cr g wg h u1 u2 d >>=? \(SynthKind _ kt) -> case kt of
             KCast{} -> Just (CoSynth (I.forgetTy h) (TCast (I.forgetTy h) (I.forgetRCo scoped)) (CGReflFun kt))
 coSynthFinite sig cr g wg (I.CoGRefl t co) = synthFiniteKind sig cr g wg t >>=? \(SynthKind k kt) -> coGReflSynth (I.forgetTy t) (I.forgetCo co) k kt (coSynthFinite sig cr g wg co)
-coSynthFinite sig cr g wg (I.CoField j k xs kos es co) =
-    coSynthFinite sig cr g wg co >>=? \(CoSynth t1 t2 dco) -> fieldSynth sig j k (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetCo co) t1 t2 dco (\ss env -> checkFiniteSlots sig cr g wg ss xs kos es env)
 coSynthFinite sig cr g wg (I.CoFieldR j k xs kos es rco) =
     rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> fieldRSynth sig j k (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetRCo rco) t1 t2 drco (\ss env -> checkFiniteSlots sig cr g wg ss xs kos es env)
 coSynthFinite sig cr g wg (I.CoCoArrL rco) = rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth t1 t2 drco) -> coArrLSynth t1 t2 drco
@@ -1787,21 +1808,6 @@ fieldSlot sig j k a b = case Is (tConSpine a) of
                 _ -> Nothing
         _ -> Nothing
     _ -> Nothing
-
--- | Synthesize a nominal field projection.
-fieldSynth :: foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (co :: Co) (t1 :: Ty) (t2 :: Ty) ->
-    CoHas sig g co t1 t2 ->
-    (foreach (ss :: List Slot) (env :: List Arg) -> Maybe (SlotsOk sig g ss xs kos es env)) ->
-    Maybe (CoSynth sig g (CoField j k xs kos es co))
-fieldSynth sig j k xs kos es co t1 t2 dc arguments =
-    fieldSlot sig j k t1 t2 >>=? \(FieldSlot (Is as) (Is bs) (Is ks) (Is slots) (Is role) le re ld lc sa) ->
-        arguments slots (tyArgs (revTys as)) >>=? \ok ->
-            isJust (instSlotAt slots k (tyArgs (revTys as)) xs kos es) >>=? \(IsJust a left) ->
-                let pushedTypes = pushXsOrd (slotOrder slots) j co xs Zero xs kos es
-                    pushedCos = pushKosOrd (slotOrder slots) j co xs Zero kos es kos es
-                    pushedTerms = pushEsOrd (slotOrder slots) j co xs Zero kos es kos es
-                 in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedCos pushedTerms) >>=? \(IsJust b right) ->
-                        Just (CoSynth a b (CField dc le re ld lc sa ok left right))
 
 -- | The types of a nominal slot coercion extracted from a representational coercion.
 fieldRSynth :: foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (rco :: RCo) (t1 :: Ty) (t2 :: Ty) ->

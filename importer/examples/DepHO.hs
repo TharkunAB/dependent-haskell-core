@@ -87,7 +87,7 @@ useDepFunBox (MkDepFunBox f) = f (S Z)
 -- | Indexed datatype with a higher-order field mentioning the index parameter.
 data HOBox (n :: Nat) = MkHOBox (Tag n -> Bool)
 
--- | Nominal cast of a higher-order indexed ADT, pushing 'CoField' onto the function field.
+-- | Nominal cast of a higher-order indexed ADT, pushing the cast onto the function field.
 castHOBox :: foreach (n :: Nat) -> HOBox (plus n Z) -> HOBox n
 castHOBox n box = case plusZero n of
     Refl -> box

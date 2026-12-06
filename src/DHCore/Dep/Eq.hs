@@ -257,19 +257,6 @@ eqCo (CoNth a0 a1) (CoNth b0 b1) = case decEqNat a0 b0 of
         Just Refl -> Just Refl
         Nothing -> Nothing
     No _ -> Nothing
-eqCo (CoField a0 a1 a2 a3 a4 a5) (CoField b0 b1 b2 b3 b4 b5) = case decEqNat a0 b0 of
-    Yes Refl -> case decEqNat a1 b1 of
-        Yes Refl -> case eqTys a2 b2 of
-            Just Refl -> case eqRArgs a3 b3 of
-                Just Refl -> case eqEs a4 b4 of
-                    Just Refl -> case eqCo a5 b5 of
-                        Just Refl -> Just Refl
-                        Nothing -> Nothing
-                    Nothing -> Nothing
-                Nothing -> Nothing
-            Nothing -> Nothing
-        No _ -> Nothing
-    No _ -> Nothing
 eqCo (CoCall a0 a1) (CoCall b0 b1) = case eqE a0 b0 of
     Just Refl -> case eqCos a1 b1 of
         Just Refl -> Just Refl

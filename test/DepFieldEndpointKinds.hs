@@ -8,6 +8,7 @@ import DHCore.Dep.Check
 import DHCore.Dep.Check.EndpointKinds
 import DHCore.Dep.Check.FieldKinds (repProjection)
 import DHCore.Dep.Context (rcoEnds)
+import DHCore.Dep.Ends (conPushTy (..), kpushParams (..))
 import DHCore.Dep.Force (kindSize)
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), Signed (..))
 import DHCore.Dep.Syntax
@@ -31,10 +32,14 @@ fieldEndpointTests =
         equationType = TArr (TVar n1) param param
         slots = [SEx (KTy TMatchability), SRField TMatchability, SField dependentField, SEq (MkEqn equationType equationType)]
         coBindSlots = [SRField (TVar Zero), SEq (MkEqn (TVar n1) TMatchability), SField (TArr (TTm (ECast (EVar n1) (CoVar Zero))) TMatchability TMatchability)]
-     in run [MkDecl [KType] [MkCon slots], MkDecl [KType] [], MkDecl [KType, KType, KType] [], MkDecl [KType] [MkCon [SField (TVar Zero)]], higher, prim, MkDecl [KTy (TPrim PInt)] [], MkDecl [KTy TMatchability] [MkCon flagFields], MkDecl [KType] [MkCon coBindSlots]]
+     in run
+            [MkDecl [KType] [MkCon slots], MkDecl [KType] [], MkDecl [KType, KType, KType] [], MkDecl [KType] [MkCon [SField (TVar Zero)]], higher, prim, MkDecl [KTy (TPrim PInt)] [], MkDecl [KTy TMatchability] [MkCon flagFields], MkDecl [KType] [MkCon coBindSlots]]
+            slots
+            flagFields
+            coBindSlots
 
-run :: foreach (sig :: Sig) -> [(String, Bool)]
-run sig = case wfSig sig of
+run :: foreach (sig :: Sig) -> List Slot -> List Slot -> List Slot -> [(String, Bool)]
+run sig slots flagFields coBindSlots = case wfSig sig of
     Nothing -> [("mixed field schema is well formed", False)]
     Just ws ->
         let roles = checkRolesOf sig ws
@@ -50,7 +55,14 @@ run sig = case wfSig sig of
             xs = [matchableTy]
             es = [EMatch Unmatchable, ELam t (EVar Zero)]
             ds = [RANom (CoRefl eqt)]
-            nom i = nominal sig ws roles ctx (CoField Zero i xs ds es src)
+            k0 = kpushParams [KType] src (CoRefl (substParams [] (conPushTy [KType] slots))) Zero
+            kEx = CoAllDom (RCoSub k0)
+            k1 = CoInst k0 (CoGRefl matchableTy kEx)
+            kRet = CoPiDom k1
+            k2 = CoInstR k1 (CoGRefl (TTm (EMatch Unmatchable)) kRet)
+            kFld = CoDom k2
+            k3 = CoCod k2
+            kEqL = CoCoArrL (RCoSub k3)
             nrep i = nominal sig ws roles ctx (CoFieldR Zero i xs ds es rsrc)
             rep i = repr sig ws roles ctx (RCoField Zero i xs ds es rsrc)
             full = TAll unmatchableTy KType TMatchability
@@ -62,9 +74,10 @@ run sig = case wfSig sig of
             target = TApp (TCon one) TMatchability
             local = [ETerm TMatchability, ECoer TMatchability target]
             varied = CoApp (CoRefl (TCon three)) (CoVar one)
-            simple = CoField Zero Zero [] [] [EVar Zero] varied
+            simple = CoDom (kpushParams [KType] varied (CoRefl (substParams [] (conPushTy [KType] [SField (TVar Zero)]))) Zero)
             simpleR = RCoField Zero Zero [] [] [EVar Zero] (RCoSub varied)
-            nextRetN = TArr (TTm (ECast (EMatch Unmatchable) (CoField Zero one xs ds es src))) t t
+            nextRetN = TArr (TTm (ECast (EMatch Unmatchable) kRet)) t t
+            nextExN = TArr (TTm (ECast (EMatch Matchable) kEx)) t t
             nextRetR = TArr (TTm (ECastR (EMatch Unmatchable) (RCoField Zero one xs ds es rsrc))) t t
             nextExR = TArr (TTm (ECast (EMatch Matchable) (CoFieldR Zero Zero xs ds es rsrc))) t t
             four = Succ three
@@ -77,15 +90,22 @@ run sig = case wfSig sig of
             coBindKs = [RANom (CoRefl TMatchability)]
             coBindFieldL = TArr (TTm (ECast (EMatch Unmatchable) (CoRefl TMatchability))) TMatchability TMatchability
             coBindEs = [EMatch Unmatchable, EFix coBindFieldL (EVar Zero)]
-            coBindProjN n = CoField Zero n [] coBindKs coBindEs coBindSrc
+            cb0 = kpushParams [KType] coBindSrc (CoRefl (substParams [] (conPushTy [KType] coBindSlots))) Zero
+            cbRet = CoPiDom cb0
+            cb1 = CoInstR cb0 (CoGRefl (TTm (EMatch Unmatchable)) cbRet)
+            cbEqL = CoCoArrL (RCoSub cb1)
+            cbEqR = CoCoArrR (RCoSub cb1)
+            cbEq' = CoTrans (CoSym cbEqL) (CoTrans (CoRefl TMatchability) cbEqR)
+            cb2 = CoCoInst cb1 (CoRefl TMatchability) cbEq'
+            cbFld = CoDom cb2
             coBindProjRN n = CoFieldR Zero n [] coBindKs coBindEs coBindRSrc
             coBindProjRR n = RCoField Zero n [] coBindKs coBindEs coBindRSrc
             coBindFieldRN =
                 TArr
                     ( TTm
                         ( ECast
-                            (ECast (EMatch Unmatchable) (coBindProjN Zero))
-                            (CoTrans (CoSym (coBindProjN one)) (CoTrans (CoRefl TMatchability) (coBindProjN two)))
+                            (ECast (EMatch Unmatchable) cbRet)
+                            cbEq'
                         )
                     )
                     TMatchability
@@ -119,7 +139,12 @@ run sig = case wfSig sig of
             eqs = [RANom (CoRefl (TArr matchableTy TMatchability TMatchability))]
             parent = CoCon (Succ six) [change]
             repParent = RCoSub parent
-            fld i = CoField Zero i xs eqs args parent
+            p0 = kpushParams [KTy TMatchability] parent (CoRefl (substParams [] (conPushTy [KTy TMatchability] flagFields))) Zero
+            pEx = CoAllDom (RCoSub p0)
+            p1 = CoInst p0 (CoGRefl matchableTy pEx)
+            pRet = CoPiDom p1
+            p2 = CoInstR p1 (CoGRefl (TTm (EMatch Unmatchable)) pRet)
+            pFld = CoDom p2
             fldNom i = CoFieldR Zero i xs eqs args repParent
             fldRep i = RCoField Zero i xs eqs args repParent
             liftBox c = CoApp (CoRefl (TCon one)) c
@@ -128,19 +153,20 @@ run sig = case wfSig sig of
                 _ -> False
             m = Just (TMatchability, KType)
             same x = Just (x, x)
-         in [ ("open mixed telescope kinds its retained-dependent source field", fmap fst (nom two) == Just (Just (field, KType)))
+         in [ ("open mixed telescope kinds its retained-dependent source field via build_kpush_co", fmap fst (nominal sig ws roles ctx kFld) == Just (Just (field, KType)))
             , ("representational field projection kinds the same open retained-dependent source", fmap fst (rep two) == Just (Just (field, KType)))
             , ("the nominal field of an existential kind is available at both ends", nrep Zero == same m)
             , ("source equation over an earlier existential recovers its kind", fmap fst (nrep three) == Just (Just (eqt, KType)))
             , ("both sides of a retained field before any dependency have kind Type", rep one == same m)
-            , ("a field scheme specializes to different checked left and right parameters", nominal sig ws roles local simple == Just (m, Just (target, KType)))
+            , ("build_kpush_co specializes a field scheme to different checked left and right parameters", nominal sig ws roles local simple == Just (m, Just (target, KType)))
             , ("a representational field specializes to the changed parameter", repr sig ws roles local simpleR == Just (m, Just (target, KType)))
-            , ("a nominal field applies the exact cast of an earlier retained argument", nom two == Just (Just (field, KType), Just (nextRetN, KType)))
+            , ("build_kpush_co applies the exact cast of an earlier retained argument", nominal sig ws roles ctx kFld == Just (Just (field, KType), Just (nextRetN, KType)))
+            , ("build_kpush_co applies the exact cast of an earlier existential in an equation", nominal sig ws roles ctx kEqL == Just (Just (eqt, KType), Just (nextExN, KType)))
             , ("a representational field types the exact pushed retained value", rep two == Just (Just (field, KType), Just (nextRetR, KType)))
             , ("a nominal equation types an earlier pushed existential under a representational parent", nrep three == Just (Just (eqt, KType), Just (nextExR, KType)))
             , ("a higher-kinded witness uses the symmetric projected kind coercion", repr sig ws roles [] hProjection == Just (Just (hType, KType), Just (TApp hArg TMatchability, KType)))
             , ("a primitive-index witness uses a representation-checked nominal cast", repr sig ws roles [] pProjection == Just (Just (pTy, KType), Just (TApp (TCon six) pCast, KType)))
-            , ("finite nominal field demand recovers a CoStep source and pushes the retained argument", boxedField (fld two) (ECast (EMatch Unmatchable) (fld one)))
+            , ("finite build_kpush_co demand recovers a CoStep source and pushes the retained argument", boxedField pFld (ECast (EMatch Unmatchable) pRet))
             , ("finite nominal projection of a representational field pushes the existential under CoStep", boxedField (fldNom three) (ECast (EMatch Matchable) (fldNom Zero)))
             , ("finite representational field demand checks the changed constructor parameter", fieldCasted sig (fldRep two) (TArr (TTm (ECastR (EMatch Unmatchable) (fldRep one))) TMatchability TMatchability))
             , ("equal datatype endpoints reuse the right evidence to kind the changed retained argument", reuseRight sig ws roles ctx (RCoField Zero two xs ds es rsrc) nextRetR)
@@ -148,7 +174,7 @@ run sig = case wfSig sig of
             , ("a partial data spine yields the requested argument kind", nominal sig ws roles ctx (CoNth one partial) == same m)
             , ("Nth recovers an opaque selected source coercion through symmetry and transitivity", nominal sig ws roles [] (CoNth Zero wrapped) == same (Just (full, KType)))
             , ("Nth ignores the ill-kinded right sibling of its selected argument", nominal sig ws roles [] (CoNth Zero (CoPro Zero Zero [] [arg, CoRefl malformed])) == same (Just (full, KType)))
-            , ("nominal field past SEq pushes the bound coercion in its right endpoint kind", nominal sig ws roles [] (coBindProjN three) == Just (Just (coBindFieldL, KType), Just (coBindFieldRN, KType)))
+            , ("build_kpush_co past SEq pushes the bound coercion in its right endpoint kind", nomFieldCasted sig coBindFieldL cbFld coBindFieldRN)
             , ("representational field past SEq pushes the bound coercion in its right endpoint kind", repr sig ws roles [] (coBindProjRR three) == Just (Just (coBindFieldL, KType), Just (coBindFieldRR, KType)))
             ]
 
@@ -170,12 +196,12 @@ pair _ _ = Nothing
 
 -- | Constructor fields store term typings. An unchecked local term can have an ill-kinded annotation.
 malformedField :: Bool
-malformedField = rawField [MkDecl [KType] [MkCon [SField (TVar Zero)]]] [ETerm (TApp TMatchability TMatchability)] (CoField Zero Zero [] [] [EVar Zero] (CoRefl (TApp (TCon Zero) (TApp TMatchability TMatchability)))) (CField CRefl Refl Refl LHere LHere SAFieldHere (SlotsField (TyVar EHere) SlotsNil) Refl Refl)
+malformedField = rawField [MkDecl [KType] [MkCon [SField (TVar Zero)]]] [ETerm (TApp TMatchability TMatchability)] (RCoField Zero Zero [] [] [EVar Zero] (RCoRefl (TApp (TCon Zero) (TApp TMatchability TMatchability)))) (RCField RCRefl Refl Refl LHere LHere Refl SAFieldHere (SlotsField (TyVar EHere) SlotsNil) Refl Refl)
 
-rawField :: foreach (sig :: Sig) (g :: List Entry) (c :: Co) -> CoHas sig g c (TApp TMatchability TMatchability) (TApp TMatchability TMatchability) -> Bool
+rawField :: foreach (sig :: Sig) (g :: List Entry) (c :: RCo) -> RCoHas sig g c (TApp TMatchability TMatchability) (TApp TMatchability TMatchability) -> Bool
 rawField sig g c d = case wfSig sig of
     Nothing -> False
-    Just ws -> case nominalEnd sig lookupEntry (Just ws) g c d LeftEnd of
+    Just ws -> case repEnd sig lookupEntry (Just ws) g c d LeftEnd of
         Nothing -> True
         Just (SynthKind _ h) -> absurd (illKind h)
 
@@ -212,5 +238,10 @@ reuseRight _ _ _ _ _ _ = False
 
 fieldCasted :: foreach (sig :: Sig) (c :: RCo) -> Ty -> Bool
 fieldCasted sig c want = case checkClosed sig (ECastR (ELam TMatchability (EVar Zero)) c) of
+    Just (Checked _ z _) -> z == want
+    _ -> False
+
+nomFieldCasted :: foreach (sig :: Sig) (src :: Ty) (c :: Co) -> Ty -> Bool
+nomFieldCasted sig src c want = case checkClosed sig (ECast (EFix src (EVar Zero)) c) of
     Just (Checked _ z _) -> z == want
     _ -> False

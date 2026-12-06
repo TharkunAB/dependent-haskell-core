@@ -481,12 +481,6 @@ data Co
       or of a promoted constructor.
       -}
       CoNth Nat Co
-    | {- | The coercion between the types of slot @k@ of constructor @j@ (the
-      sides of its equations, then its fields), at the existential types
-      @xs@ and the two type arguments of a coercion between datatype types.
-      See Note [The push into a GADT constructor] in "DHCore.Dep.Step".
-      -}
-      CoField Nat Nat (List Ty) (List RArg) (List Expr) Co
     | {- | Congruence into a call: a coercion for each argument of the
       function @f@. It relates @f@ applied to the canonical expressions of
       the left types and of the right types of the coercions (Pico's
@@ -924,7 +918,6 @@ shiftCo c (CoAppR co) = CoAppR (shiftCo c co)
 shiftCo c (CoPro d i ts ks) = CoPro d i (shiftTys c ts) (shiftCos c ks)
 shiftCo c (CoStep e e') = CoStep (shiftE c e) (shiftE c e')
 shiftCo c (CoNth k co) = CoNth k (shiftCo c co)
-shiftCo c (CoField j k xs kos es co) = CoField j k (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftCo c co)
 shiftCo c (CoCaseR i k1 k2 r s0 ks) = CoCaseR (shiftCo c i) (shiftCo c k1) (shiftCo c k2) (shiftCo c r) (shiftCo c s0) (shiftCos c ks)
 shiftCo c (CoCase r s0 ks) = CoCase (shiftCo c r) (shiftCo c s0) (shiftCos c ks)
 shiftCo c (CoCall f ks) = CoCall (shiftE c f) (shiftCos c ks)
@@ -974,7 +967,6 @@ substCo c s (CoAppR co) = CoAppR (substCo c s co)
 substCo c s (CoPro d i ts ks) = CoPro d i (substTys c s ts) (substCos c s ks)
 substCo c s (CoStep e e') = CoStep (substE c s e) (substE c s e')
 substCo c s (CoNth k co) = CoNth k (substCo c s co)
-substCo c s (CoField j k xs kos es co) = CoField j k (substTys c s xs) (substRArgs c s kos) (substEs c s es) (substCo c s co)
 substCo c s (CoCaseR i k1 k2 r s0 ks) = CoCaseR (substCo c s i) (substCo c s k1) (substCo c s k2) (substCo c s r) (substCo c s s0) (substCos c s ks)
 substCo c s (CoCase r s0 ks) = CoCase (substCo c s r) (substCo c s s0) (substCos c s ks)
 substCo c s (CoCall f ks) = CoCall (substE c s f) (substCos c s ks)
@@ -1500,8 +1492,6 @@ substParamsCoD d ts (CoAppR co) = CoAppR (substParamsCoD d ts co)
 substParamsCoD d ts (CoPro d0 i us ks) = CoPro d0 i (substParamsListD d ts us) (substParamsCosD d ts ks)
 substParamsCoD d ts (CoStep e e') = CoStep (substParamsED d ts e) (substParamsED d ts e')
 substParamsCoD d ts (CoNth k co) = CoNth k (substParamsCoD d ts co)
-substParamsCoD d ts (CoField j k xs kos es co) =
-    CoField j k (substParamsListD d ts xs) (substParamsRArgsD d ts kos) (substParamsEsD d ts es) (substParamsCoD d ts co)
 substParamsCoD d ts (CoCaseR i k1 k2 r s0 ks) = CoCaseR (substParamsCoD d ts i) (substParamsCoD d ts k1) (substParamsCoD d ts k2) (substParamsCoD d ts r) (substParamsCoD d ts s0) (substParamsCosD d ts ks)
 substParamsCoD d ts (CoCase r s0 ks) = CoCase (substParamsCoD d ts r) (substParamsCoD d ts s0) (substParamsCosD d ts ks)
 substParamsCoD d ts (CoCall f ks) = CoCall (substParamsED d ts f) (substParamsCosD d ts ks)

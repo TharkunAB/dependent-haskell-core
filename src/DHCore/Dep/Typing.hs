@@ -111,12 +111,15 @@ module DHCore.Dep.Typing (
 
 import DHCore.Dep.Ends (
     applyOrd (..),
-    pushEsOrd (..),
+    conPushTy (..),
+    kpushEs (..),
+    kpushKos (..),
+    kpushParams (..),
+    kpushXs (..),
     pushEsOrdR (..),
-    pushKosOrd (..),
     pushKosOrdR (..),
-    pushXsOrd (..),
     pushXsOrdR (..),
+    slotsPushTy (..),
  )
 import DHCore.Dep.Erase (eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules (..), nextVar (..), patternArgs (..))
@@ -426,9 +429,8 @@ because reflexive coercions admit any type.
 
 {- | Coercions: @CoHas sig g co t1 t2@ says that @co@ shows @t1 ~ t2@. The
 rule for reflexivity does not check the kind of its type; the typing rules
-that use a coercion do. 'CoStep', 'CoNth' and 'CoField' come from the
-reduction (Note [Reduction with expressions in types] in
-"DHCore.Dep.Step").
+that use a coercion do. 'CoStep' and 'CoNth' come from the reduction (Note
+[Reduction with expressions in types] in "DHCore.Dep.Step").
 -}
 type CoHas :: Sig -> List Entry -> Co -> Ty -> Ty -> Type
 data CoHas sig g co t1 t2 where
@@ -471,24 +473,6 @@ data CoHas sig g co t1 t2 where
         Lookup fs1 k f1 ->
         Lookup fs2 k f2 ->
         CoHas sig g (CoNth k co) f1 f2
-    CField ::
-        CoHas sig g co u1 u2 ->
-        tConSpine u1 :~: IsConSpine d ts1 ->
-        tConSpine u2 :~: IsConSpine d ts2 ->
-        Lookup sig d (MkDecl ks cs) ->
-        Lookup cs j (MkCon slots) ->
-        SlotAt slots k f r ->
-        SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
-        instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
-        instSlotAt
-            slots
-            k
-            (tyArgs (revTys ts2))
-            (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-            (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
-            (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-            :~: Just t2 ->
-        CoHas sig g (CoField j k xs kos es co) t1 t2
     CCaseR ::
         CoHas sig g i i1 i2 ->
         CoHas sig g r r1 r2 ->
@@ -1467,7 +1451,7 @@ data WfCons sig ks cs where
 A newtype declaration @MkNewDecl ks rep@ introduces a type constructor of
 parameter kinds @ks@ and representation type @rep@. Unlike an algebraic
 datatype ('MkDecl'), it has no runtime constructors: 'TyCon', 'TyCase',
-'TyCaseR', 'CField' and 'KPro' all require 'MkDecl'.
+'TyCaseR', 'CFieldR', 'RCField' and 'KPro' all require 'MkDecl'.
 
 Well-formedness ('WfNew') checks that each parameter kind is well formed
 and scoped, that @rep@ has kind 'KType' in @paramCtx ks@, and that @rep@ is
@@ -1724,21 +1708,23 @@ data Step sig g e e' where
         Step sig g (ECast (ECon d j ts ord xs kos es) co) (ECastR (ECon d j ts ord xs kos es) (RCoSub co))
     SCastNomR :: CastRValue sig g v rco -> Step sig g (ECast (ECastR v rco) co) (ECastR v (RCoTrans rco (RCoSub co)))
     SPush ::
-        FieldsReady ELit ord es ->
+        Lookup sig d (MkDecl ks cs) ->
+        Lookup cs j (MkCon slots) ->
+        FieldsReady ELit (slotOrder slots) es ->
         CoHas sig g co u1 u2 ->
         tConSpine u2 :~: IsConSpine d ts' ->
         Step
             sig
             g
-            (ECast (ECon d j ts ord xs kos es) co)
+            (ECast (ECon d j ts (slotOrder slots) xs kos es) co)
             ( ECon
                 d
                 j
                 ts'
-                ord
-                (pushXsOrd ord j co xs Zero xs kos es)
-                (pushKosOrd ord j co xs Zero kos es kos es)
-                (pushEsOrd ord j co xs Zero kos es kos es)
+                (slotOrder slots)
+                (kpushXs slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
+                (kpushKos slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
+                (kpushEs slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
             )
     SCastRCong :: Step sig g e e' -> Step sig g (ECastR e rco) (ECastR e' rco)
     SCastRTrans :: CastRValue sig g v r1 -> Step sig g (ECastR (ECastR v r1) r2) (ECastR v (RCoTrans r1 r2))

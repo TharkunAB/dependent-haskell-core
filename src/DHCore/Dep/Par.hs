@@ -155,7 +155,7 @@ module DHCore.Dep.Par (
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (RolesNewAt (..), rolesNewAt)
-import DHCore.Dep.Ends (lookupNthMay, nthMay (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushNextEq (..), kpushParams (..), kpushXs (..), lookupNthMay, nthMay (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase
 import DHCore.Dep.Family.Development
 import DHCore.Dep.Family.Equation
@@ -166,10 +166,10 @@ import DHCore.Dep.Family.Select
 import DHCore.Dep.Prim (PrimLit)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Roles (rolesOfLookup)
-import DHCore.Dep.Sig (Decl (..), Is (..), Is2 (..), Lookup (..), Role (..), RoleTable, Sig, familyRules (..), lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), Role (..), RoleTable, Sig, Slot (..), familyRules (..), lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..), slotOrder (..))
 import DHCore.Dep.Step (PrimFieldReduction (..), Step (..))
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), substE (..), tConApp (..), termRepl (..), unreflect (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), reflect (..), substE (..), substParams (..), tConApp (..), termRepl (..), unreflect (..))
 import DHCore.Dep.Typing (RoleArgs (..), RoleExpr (..), RoleExprs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
@@ -1777,47 +1777,41 @@ nomJoinNom (Rew.MkJoin x y) = case fromNomNom x of
     FromNomNom sa -> case fromNomNom y of
         FromNomNom sb -> Rew.MkJoin sa sb
 
--- | Pushed arguments of a constructor are 'ParNom' steps of its arguments.
-parsNomConArgsPush ::
-    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xsAll :: List Ty) (kosAll :: List RArg) (esAll :: List Expr) (xs :: List Ty) (k :: Nat) (kos :: List RArg) (es :: List Expr) ->
+-- | Pushed arguments of a constructor via @build_kpush_co@ are 'ParNom' steps of its arguments.
+parsNomConArgsKPush ::
+    foreach (slots :: List Slot) (c :: Co) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     ParsNom
         sig
-        (conArgsUOrd ord xs kos es)
-        ( conArgsUOrd
-            ord
-            (pushXsOrd ord j co xs k xsAll kosAll esAll)
-            (pushKosOrd ord j co xsAll k kos es kosAll esAll)
-            (pushEsOrd ord j co xsAll k kos es kosAll esAll)
-        )
-parsNomConArgsPush [] _ _ _ _ _ _ _ _ _ = PNNil
-parsNomConArgsPush (TagTy : ord) j co xsAll kosAll esAll (x : xs) k kos es =
-    PNCons (parNomRefl (eraseTy x)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs k kos es)
-parsNomConArgsPush (TagTy : ord) j co xsAll kosAll esAll [] k kos es = case pushXsOrdNil ord j co k xsAll kosAll esAll of
-    Refl -> PNNil
-parsNomConArgsPush (TagTyK : ord) j co xsAll kosAll esAll (x : xs) k kos es = case eraseUnreflect x of
-    Refl -> PNCons (parNomRefl (eraseTy x)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
-parsNomConArgsPush (TagTyK : ord) j co xsAll kosAll esAll [] k kos es = case pushXsOrdNil ord j co (Succ k) xsAll kosAll esAll of
-    Refl -> PNNil
-parsNomConArgsPush (TagTyArr : ord) j co xsAll kosAll esAll (x : xs) k kos es =
-    PNCons (parNomRefl (eraseTy x)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
-parsNomConArgsPush (TagTyArr : ord) j co xsAll kosAll esAll [] k kos es = case pushXsOrdNil ord j co (Succ k) xsAll kosAll esAll of
-    Refl -> PNNil
-parsNomConArgsPush (TagCo : ord) j co xsAll kosAll esAll xs k (_ : kos) es =
-    PNCons parNomReflBullet (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ (Succ k)) kos es)
-parsNomConArgsPush (TagCo : ord) j co xsAll kosAll esAll xs k [] es = case pushKosOrdNil ord j co xsAll (Succ (Succ k)) es kosAll esAll of
-    Refl -> PNNil
-parsNomConArgsPush (TagTm : ord) j co xsAll kosAll esAll xs k kos (e : es) =
-    PNCons (parNomRefl (eraseE e)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
-parsNomConArgsPush (TagPrim : ord) j co xsAll kosAll esAll xs k kos (e : es) =
-    PNCons (parNomRefl (ULam (shiftU Zero (eraseE e)))) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
-parsNomConArgsPush (TagTm : ord) j co xsAll kosAll esAll xs k kos [] = case pushEsOrdNil ord j co xsAll (Succ k) kos kosAll esAll of
-    Refl -> PNNil
-parsNomConArgsPush (TagPrim : ord) j co xsAll kosAll esAll xs k kos [] = case pushEsOrdNil ord j co xsAll (Succ k) kos kosAll esAll of
-    Refl -> PNNil
-parsNomConArgsPush (TagRet : ord) j co xsAll kosAll esAll xs k kos (e : es) =
-    PNCons (parNomRefl (eraseE e)) (parsNomConArgsPush ord j co xsAll kosAll esAll xs (Succ k) kos es)
-parsNomConArgsPush (TagRet : ord) j co xsAll kosAll esAll xs k kos [] = case pushEsOrdNil ord j co xsAll (Succ k) kos kosAll esAll of
-    Refl -> PNNil
+        (conArgsUOrd (slotOrder slots) xs kos es)
+        (conArgsUOrd (slotOrder slots) (kpushXs slots c xs kos es) (kpushKos slots c xs kos es) (kpushEs slots c xs kos es))
+parsNomConArgsKPush [] _ _ _ _ = PNNil
+parsNomConArgsKPush (SEx KType : slots) c (x : xs) kos es =
+    PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoRefl x)) xs kos es)
+parsNomConArgsKPush (SEx (KUnboxed _) : slots) c (x : xs) kos es =
+    PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoRefl x)) xs kos es)
+parsNomConArgsKPush (SEx KType : _) _ [] _ _ = PNNil
+parsNomConArgsKPush (SEx (KUnboxed _) : _) _ [] _ _ = PNNil
+parsNomConArgsKPush (SEx (KTy _) : slots) c (x : xs) kos es = case eraseUnreflect x of
+    Refl -> PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoGRefl x (CoAllDom (RCoSub c)))) xs kos es)
+parsNomConArgsKPush (SEx (KTy _) : _) _ [] _ _ = PNNil
+parsNomConArgsKPush (SEx (KFun _ _ _) : slots) c (x : xs) kos es =
+    PNCons (parNomRefl (eraseTy x)) (parsNomConArgsKPush slots (CoInst c (CoGReflFun x (RCoSym (RCoSub c)))) xs kos es)
+parsNomConArgsKPush (SEx (KFun _ _ _) : _) _ [] _ _ = PNNil
+parsNomConArgsKPush (SEq _ : slots) c xs (ko : kos) es =
+    PNCons parNomReflBullet (parsNomConArgsKPush slots (kpushNextEq c ko) xs kos es)
+parsNomConArgsKPush (SEq _ : _) _ _ [] _ = PNNil
+parsNomConArgsKPush (SEqR _ : slots) c xs (_ : kos) es =
+    PNCons parNomReflBullet (parsNomConArgsKPush slots (CoCod (CoCod c)) xs kos es)
+parsNomConArgsKPush (SEqR _ : _) _ _ [] _ = PNNil
+parsNomConArgsKPush (SPrimField _ : slots) c xs kos (e : es) =
+    PNCons (parNomRefl (ULam (shiftU Zero (eraseE e)))) (parsNomConArgsKPush slots c xs kos es)
+parsNomConArgsKPush (SPrimField _ : _) _ _ _ [] = PNNil
+parsNomConArgsKPush (SField _ : slots) c xs kos (e : es) =
+    PNCons (parNomRefl (eraseE e)) (parsNomConArgsKPush slots (CoCod c) xs kos es)
+parsNomConArgsKPush (SField _ : _) _ _ _ [] = PNNil
+parsNomConArgsKPush (SRField _ : slots) c xs kos (e : es) =
+    PNCons (parNomRefl (eraseE e)) (parsNomConArgsKPush slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es)
+parsNomConArgsKPush (SRField _ : _) _ _ _ [] = PNNil
 
 -- | Representationally pushed arguments of a constructor are 'ParNom' steps of its arguments.
 parsNomConArgsPushR ::
@@ -1987,8 +1981,11 @@ stepParNom sig e st = case st of
     SUnpackPack -> case e of
         EUnpackPack _ w payload body -> case eraseOpenPackBody w payload body of
             Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (parNomRefl (eraseE payload))
-    SPush _ _ _ -> case e of
-        ECast (ECon _ j _ ord xs kos es) co -> PNCon (parsNomConArgsPush ord j co xs kos es xs Zero kos es)
+    SPush ld lc _ _ _ -> case e of
+        ECast (ECon _ _ _ _ xs kos es) co -> case lookupVal sig ld of
+            Is (MkDecl ks cs) -> case lookupVal cs lc of
+                Is (MkCon slots) ->
+                    PNCon (parsNomConArgsKPush slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
     SCastNomR _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SCastRCong st' -> case e of

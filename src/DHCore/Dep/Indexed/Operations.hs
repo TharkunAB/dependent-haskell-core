@@ -271,7 +271,6 @@ shiftCo c t (CoAppR x0) = (CoAppR (shiftCo c t x0))
 shiftCo c t (CoPro x0 x1 x2 x3) = (CoPro x0 x1 (shiftTys c t x2) (shiftCos c t x3))
 shiftCo c t (CoStep x0 x1) = (CoStep (shiftE c t x0) (shiftE c t x1))
 shiftCo c t (CoNth x0 x1) = (CoNth x0 (shiftCo c t x1))
-shiftCo c t (CoField x0 x1 x2 x3 x4 x5) = (CoField x0 x1 (shiftTys c t x2) (shiftRArgs c t x3) (shiftEs c t x4) (shiftCo c t x5))
 shiftCo c t (CoCall x0 x1) = (CoCall (shiftE c t x0) (shiftCos c t x1))
 shiftCo c t (CoCase x0 x1 x2) = (CoCase (shiftCo c t x0) (shiftCo c t x1) (shiftCos c t x2))
 shiftCo c t (CoCaseR x0 x1 x2 x3 x4 x5) = (CoCaseR (shiftCo c t x0) (shiftCo c t x1) (shiftCo c t x2) (shiftCo c t x3) (shiftCo c t x4) (shiftCos c t x5))
@@ -479,11 +478,6 @@ forgetShiftCo c t Refl (CoStep x0 x1) = case forgetShiftE c t Refl x0 of
         Refl -> Refl
 forgetShiftCo c t Refl (CoNth _ x1) = case forgetShiftCo c t Refl x1 of
     Refl -> Refl
-forgetShiftCo c t Refl (CoField _ _ x2 x3 x4 x5) = case forgetShiftTys c t Refl x2 of
-    Refl -> case forgetShiftRArgs c t Refl x3 of
-        Refl -> case forgetShiftEs c t Refl x4 of
-            Refl -> case forgetShiftCo c t Refl x5 of
-                Refl -> Refl
 forgetShiftCo c t Refl (CoCall x0 x1) = case forgetShiftE c t Refl x0 of
     Refl -> case forgetShiftCos c t Refl x1 of
         Refl -> Refl
@@ -847,7 +841,6 @@ substCo c t s (CoAppR x0) = (CoAppR (substCo c t s x0))
 substCo c t s (CoPro x0 x1 x2 x3) = (CoPro x0 x1 (substTys c t s x2) (substCos c t s x3))
 substCo c t s (CoStep x0 x1) = (CoStep (substE c t s x0) (substE c t s x1))
 substCo c t s (CoNth x0 x1) = (CoNth x0 (substCo c t s x1))
-substCo c t s (CoField x0 x1 x2 x3 x4 x5) = (CoField x0 x1 (substTys c t s x2) (substRArgs c t s x3) (substEs c t s x4) (substCo c t s x5))
 substCo c t s (CoCall x0 x1) = (CoCall (substE c t s x0) (substCos c t s x1))
 substCo c t s (CoCase x0 x1 x2) = (CoCase (substCo c t s x0) (substCo c t s x1) (substCos c t s x2))
 substCo c t s (CoCaseR x0 x1 x2 x3 x4 x5) = (CoCaseR (substCo c t s x0) (substCo c t s x1) (substCo c t s x2) (substCo c t s x3) (substCo c t s x4) (substCos c t s x5))
@@ -1063,11 +1056,6 @@ forgetSubstCo c t Refl s (CoStep x0 x1) = case forgetSubstE c t Refl s x0 of
         Refl -> Refl
 forgetSubstCo c t Refl s (CoNth _ x1) = case forgetSubstCo c t Refl s x1 of
     Refl -> Refl
-forgetSubstCo c t Refl s (CoField _ _ x2 x3 x4 x5) = case forgetSubstTys c t Refl s x2 of
-    Refl -> case forgetSubstRArgs c t Refl s x3 of
-        Refl -> case forgetSubstEs c t Refl s x4 of
-            Refl -> case forgetSubstCo c t Refl s x5 of
-                Refl -> Refl
 forgetSubstCo c t Refl s (CoCall x0 x1) = case forgetSubstE c t Refl s x0 of
     Refl -> case forgetSubstCos c t Refl s x1 of
         Refl -> Refl

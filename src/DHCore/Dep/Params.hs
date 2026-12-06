@@ -1000,11 +1000,6 @@ shiftParamsDCo d c ts (CoStep a0 a1) = case shiftParamsDE d c ts a0 of
         Refl -> Refl
 shiftParamsDCo d c ts (CoNth _ a1) = case shiftParamsDCo d c ts a1 of
     Refl -> Refl
-shiftParamsDCo d c ts (CoField _ _ a2 a3 a4 a5) = case shiftParamsDTys d c ts a2 of
-    Refl -> case shiftParamsDRArgs d c ts a3 of
-        Refl -> case shiftParamsDEs d c ts a4 of
-            Refl -> case shiftParamsDCo d c ts a5 of
-                Refl -> Refl
 shiftParamsDCo d c ts (CoCall a0 a1) = case shiftParamsDE d c ts a0 of
     Refl -> case shiftParamsDCos d c ts a1 of
         Refl -> Refl
@@ -1456,11 +1451,6 @@ substParamsDUCo d c k0 e0 ur ts (CoStep a0 a1) = case substParamsDUE d c k0 e0 u
         Refl -> Refl
 substParamsDUCo d c k0 e0 ur ts (CoNth _ a1) = case substParamsDUCo d c k0 e0 ur ts a1 of
     Refl -> Refl
-substParamsDUCo d c k0 e0 ur ts (CoField _ _ a2 a3 a4 a5) = case substParamsDUTys d c k0 e0 ur ts a2 of
-    Refl -> case substParamsDURArgs d c k0 e0 ur ts a3 of
-        Refl -> case substParamsDUEs d c k0 e0 ur ts a4 of
-            Refl -> case substParamsDUCo d c k0 e0 ur ts a5 of
-                Refl -> Refl
 substParamsDUCo d c k0 e0 ur ts (CoCall a0 a1) = case substParamsDUE d c k0 e0 ur ts a0 of
     Refl -> case substParamsDUCos d c k0 e0 ur ts a1 of
         Refl -> Refl
@@ -1937,11 +1927,6 @@ substParamsInstDCo d e0 ur ts te (CoStep a0 a1) = case substParamsInstDE d e0 ur
         Refl -> Refl
 substParamsInstDCo d e0 ur ts te (CoNth _ a1) = case substParamsInstDCo d e0 ur ts te a1 of
     Refl -> Refl
-substParamsInstDCo d e0 ur ts te (CoField _ _ a2 a3 a4 a5) = case substParamsInstDTys d e0 ur ts te a2 of
-    Refl -> case substParamsInstDRArgs d e0 ur ts te a3 of
-        Refl -> case substParamsInstDEs d e0 ur ts te a4 of
-            Refl -> case substParamsInstDCo d e0 ur ts te a5 of
-                Refl -> Refl
 substParamsInstDCo d e0 ur ts te (CoCall a0 a1) = case substParamsInstDE d e0 ur ts te a0 of
     Refl -> case substParamsInstDCos d e0 ur ts te a1 of
         Refl -> Refl
@@ -2392,11 +2377,6 @@ substParamsShiftDCo d c u ts ts' (CoStep a0 a1) ins = case substParamsShiftDE d 
         Refl -> Refl
 substParamsShiftDCo d c u ts ts' (CoNth _ a1) ins = case substParamsShiftDCo d c u ts ts' a1 ins of
     Refl -> Refl
-substParamsShiftDCo d c u ts ts' (CoField _ _ a2 a3 a4 a5) ins = case substParamsShiftDTys d c u ts ts' a2 ins of
-    Refl -> case substParamsShiftDRArgs d c u ts ts' a3 ins of
-        Refl -> case substParamsShiftDEs d c u ts ts' a4 ins of
-            Refl -> case substParamsShiftDCo d c u ts ts' a5 ins of
-                Refl -> Refl
 substParamsShiftDCo d c u ts ts' (CoCall a0 a1) ins = case substParamsShiftDE d c u ts ts' a0 ins of
     Refl -> case substParamsShiftDCos d c u ts ts' a1 ins of
         Refl -> Refl
@@ -2804,11 +2784,6 @@ substParamsShiftCompDCo c d le ts ts' (CoStep a0 a1) si = case substParamsShiftC
         Refl -> Refl
 substParamsShiftCompDCo c d le ts ts' (CoNth _ a1) si = case substParamsShiftCompDCo c d le ts ts' a1 si of
     Refl -> Refl
-substParamsShiftCompDCo c d le ts ts' (CoField _ _ a2 a3 a4 a5) si = case substParamsShiftCompDTys c d le ts ts' a2 si of
-    Refl -> case substParamsShiftCompDRArgs c d le ts ts' a3 si of
-        Refl -> case substParamsShiftCompDEs c d le ts ts' a4 si of
-            Refl -> case substParamsShiftCompDCo c d le ts ts' a5 si of
-                Refl -> Refl
 substParamsShiftCompDCo c d le ts ts' (CoCall a0 a1) si = case substParamsShiftCompDE c d le ts ts' a0 si of
     Refl -> case substParamsShiftCompDCos c d le ts ts' a1 si of
         Refl -> Refl
@@ -3228,11 +3203,6 @@ substParamsCompDCo d ts us (CoStep a0 a1) = case substParamsCompDE d ts us a0 of
         Refl -> Refl
 substParamsCompDCo d ts us (CoNth _ a1) = case substParamsCompDCo d ts us a1 of
     Refl -> Refl
-substParamsCompDCo d ts us (CoField _ _ a2 a3 a4 a5) = case substParamsCompDTys d ts us a2 of
-    Refl -> case substParamsCompDRArgs d ts us a3 of
-        Refl -> case substParamsCompDEs d ts us a4 of
-            Refl -> case substParamsCompDCo d ts us a5 of
-                Refl -> Refl
 substParamsCompDCo d ts us (CoCall a0 a1) = case substParamsCompDE d ts us a0 of
     Refl -> case substParamsCompDCos d ts us a1 of
         Refl -> Refl
@@ -3740,11 +3710,6 @@ iterDistCoStep d (_ : ts) a0 a1 = case iterDistCoStep (Succ d) ts a0 a1 of
 iterDistCoNth :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Co) -> iterSubstCo d ts (CoNth a0 a1) :~: CoNth a0 (iterSubstCo d ts a1)
 iterDistCoNth _ [] _ _ = Refl
 iterDistCoNth d (_ : ts) a0 a1 = case iterDistCoNth (Succ d) ts a0 a1 of
-    Refl -> Refl
-
-iterDistCoField :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List RArg) (a4 :: List Expr) (a5 :: Co) -> iterSubstCo d ts (CoField a0 a1 a2 a3 a4 a5) :~: CoField a0 a1 (iterSubstTys d ts a2) (iterSubstRArgs d ts a3) (iterSubstEs d ts a4) (iterSubstCo d ts a5)
-iterDistCoField _ [] _ _ _ _ _ _ = Refl
-iterDistCoField d (_ : ts) a0 a1 a2 a3 a4 a5 = case iterDistCoField (Succ d) ts a0 a1 a2 a3 a4 a5 of
     Refl -> Refl
 
 iterDistCoCall :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: List Co) -> iterSubstCo d ts (CoCall a0 a1) :~: CoCall (iterSubstE d ts a0) (iterSubstCos d ts a1)
@@ -4329,12 +4294,6 @@ scopedIterCo d ts (I.CoStep x0 x1) ac = case scopedIterE d ts x0 ac of
 scopedIterCo d ts (I.CoNth x0 x1) ac = case scopedIterCo d ts x1 ac of
     Refl -> case iterDistCoNth d ts x0 (I.forgetCo x1) of
         Refl -> Refl
-scopedIterCo d ts (I.CoField x0 x1 x2 x3 x4 x5) ac = case scopedIterTys d ts x2 ac of
-    Refl -> case scopedIterRArgs d ts x3 ac of
-        Refl -> case scopedIterEs d ts x4 ac of
-            Refl -> case scopedIterCo d ts x5 ac of
-                Refl -> case iterDistCoField d ts x0 x1 (I.forgetTys x2) (I.forgetRArgs x3) (I.forgetEs x4) (I.forgetCo x5) of
-                    Refl -> Refl
 scopedIterCo d ts (I.CoCall x0 x1) ac = case scopedIterE d ts x0 ac of
     Refl -> case scopedIterCos d ts x1 ac of
         Refl -> case iterDistCoCall d ts (I.forgetE x0) (I.forgetCos x1) of

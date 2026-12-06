@@ -217,16 +217,6 @@ fixedBoundCo d n le (CoNth x0 x1) =
     case fixedBoundCo d n le x1 of
         Refl ->
             Refl
-fixedBoundCo d n le (CoField x0 x1 x2 x3 x4 x5) =
-    case fixedBoundTys d n le x2 of
-        Refl ->
-            case fixedBoundRArgs d n le x3 of
-                Refl ->
-                    case fixedBoundEs d n le x4 of
-                        Refl ->
-                            case fixedBoundCo d n le x5 of
-                                Refl ->
-                                    Refl
 fixedBoundCo d n le (CoCall x0 x1) =
     case fixedBoundE d n le x0 of
         Refl ->
@@ -1049,16 +1039,6 @@ recoverCo n (R.CoNth x0 x1) Refl =
     case recoverCo n x1 Refl of
         ImageCo (Is y1) Refl ->
             ImageCo (Is (CoNth x0 y1)) Refl
-recoverCo n (R.CoField x0 x1 x2 x3 x4 x5) Refl =
-    case recoverTys n x2 Refl of
-        ImageTys (Is y2) Refl ->
-            case recoverRArgs n x3 Refl of
-                ImageRArgs (Is y3) Refl ->
-                    case recoverEs n x4 Refl of
-                        ImageEs (Is y4) Refl ->
-                            case recoverCo n x5 Refl of
-                                ImageCo (Is y5) Refl ->
-                                    ImageCo (Is (CoField x0 x1 y2 y3 y4 y5)) Refl
 recoverCo n (R.CoCall x0 x1) Refl =
     case recoverE n x0 Refl of
         ImageE (Is y0) Refl ->

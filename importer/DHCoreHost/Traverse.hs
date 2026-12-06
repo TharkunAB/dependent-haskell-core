@@ -194,12 +194,6 @@ traverseDeclsCo f (CoPro d i ts cs) =
     CoPro <$> f d <*> pure i <*> traverse (traverseDeclsTy f) ts <*> traverse (traverseDeclsCo f) cs
 traverseDeclsCo f (CoStep e1 e2) = CoStep <$> traverseDeclsExpr f e1 <*> traverseDeclsExpr f e2
 traverseDeclsCo f (CoNth k c) = CoNth k <$> traverseDeclsCo f c
-traverseDeclsCo f (CoField j k xs kos es c) =
-    CoField j k
-        <$> traverse (traverseDeclsTy f) xs
-        <*> traverse (traverseDeclsRArg f) kos
-        <*> traverse (traverseDeclsExpr f) es
-        <*> traverseDeclsCo f c
 traverseDeclsCo f (CoCall fun cs) = CoCall <$> traverseDeclsExpr f fun <*> traverse (traverseDeclsCo f) cs
 traverseDeclsCo f (CoCase r s cs) = CoCase <$> traverseDeclsCo f r <*> traverseDeclsCo f s <*> traverse (traverseDeclsCo f) cs
 traverseDeclsCo f (CoCaseR i k1 k2 r s cs) =
@@ -448,12 +442,6 @@ traverseVarsCo f c (CoPro d i ts ks) =
     CoPro d i <$> traverse (traverseVarsTy f c) ts <*> traverse (traverseVarsCo f c) ks
 traverseVarsCo f c (CoStep e1 e2) = CoStep <$> traverseVarsExpr f c e1 <*> traverseVarsExpr f c e2
 traverseVarsCo f c (CoNth n co) = CoNth n <$> traverseVarsCo f c co
-traverseVarsCo f c (CoField j n xs kos es co) =
-    CoField j n
-        <$> traverse (traverseVarsTy f c) xs
-        <*> traverse (traverseVarsRArg f c) kos
-        <*> traverse (traverseVarsExpr f c) es
-        <*> traverseVarsCo f c co
 traverseVarsCo f c (CoCaseR i k1 k2 r s0 ks) =
     CoCaseR
         <$> traverseVarsCo f c i

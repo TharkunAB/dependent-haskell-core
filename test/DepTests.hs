@@ -1230,7 +1230,7 @@ depExTy a = tConApp n14 [a]
 mkDepExE :: Ty -> Ty -> Expr -> Expr
 mkDepExE a x v = ECon n14 n0 [a] [TagTyK, TagTm] [x] [] [v]
 
--- | Push a nominal cast across a dependent existential ('SPush' + 'TagTyK' + 'pushXsOrd').
+-- | Push a nominal cast across a dependent existential ('SPush' + 'TagTyK' + 'kpushXs').
 pushNomDepExE :: Expr
 pushNomDepExE =
     ECast (mkDepExE natTy proZ zeroE) (CoRefl (depExTy natTy))
@@ -1801,7 +1801,7 @@ slice8cRCoTests =
 
 slice8cEvalTests :: [EvalTest]
 slice8cEvalTests =
-    [ EvalTest "eval unTmBoxE pushNomTmBoxE (SPush + CField through TTm field)" (unTmBoxE pushNomTmBoxE) trueE
+    [ EvalTest "eval unTmBoxE pushNomTmBoxE (SPush through TTm field)" (unTmBoxE pushNomTmBoxE) trueE
     , EvalTest "eval unTmEqE pushNomTmEqE (SPush through TTm equation)" (unTmEqE pushNomTmEqE) trueE
     , EvalTest "eval unTmExE pushNomTmExE (SPush + TagTyK through TTm existential kind)" (unTmExE pushNomTmExE) trueE
     , EvalTest "eval unTmVecE pushRepTmVecE (SPushRCon + RCField through TTm field)" (unTmVecE pushRepTmVecE) trueE

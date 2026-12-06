@@ -126,9 +126,11 @@ slots, and 'SRField' slots before it. A vanilla constructor has only
 The slot types of a constructor ('instSlotAt' and 'SlotAt') follow the
 telescope: an 'SEx KType' slot emits no slot type, an 'SEx (KTy f)' slot
 emits its domain type @f@, an 'SEq' slot emits its left and right sides, and
-an 'SField' or 'SRField' slot emits its field type. The coercions 'CoField',
-'CoFieldR', and 'RCoField' and the push of a cast into a constructor address
-slot types by position. A construction @ECon d i ts ord xs kos es@ gives the
+an 'SField' or 'SRField' slot emits its field type. The coercions 'CoFieldR'
+and 'RCoField' and the representational push 'SPushRCon' address slot types by
+position. The nominal push 'SPush' instead builds slot coercions by
+instantiating the constructor telescope type ('conPushTy') with 'kpushParams'
+and the standard nominal coercion constructors. A construction @ECon d i ts ord xs kos es@ gives the
 'SEx', 'SEq', and field slots in telescope order in its three lists, with
 @ord@ the tags of the telescope ('slotOrder'), so the step relation and
 erasure apply the arguments in telescope order without the signature. The

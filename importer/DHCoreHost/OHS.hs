@@ -504,7 +504,7 @@ data FlatNode
     | NCoPro !Word32 !Word32 ![NodeId] ![NodeId]
     | NCoStep !NodeId !NodeId
     | NCoNth !Word32 !NodeId
-    | NCoField !Word32 !Word32 ![NodeId] ![NodeId] ![NodeId] !NodeId
+    | NCoFieldReserved !Word32 !Word32 ![NodeId] ![NodeId] ![NodeId] !NodeId
     | NCoCall !NodeId ![NodeId]
     | NCoCase !NodeId !NodeId ![NodeId]
     | NCoCaseR !NodeId !NodeId !NodeId !NodeId !NodeId ![NodeId]
@@ -865,12 +865,6 @@ internCo co = case co of
         e2' <- internExpr e2
         internNode (NCoStep e1' e2')
     CoNth k c -> internCo c >>= internNode . NCoNth (encodeNat k)
-    CoField j k xs kos es c -> do
-        xs' <- mapM internTy xs
-        kos' <- mapM internRArg kos
-        es' <- mapM internExpr es
-        c' <- internCo c
-        internNode (NCoField (encodeNat j) (encodeNat k) xs' kos' es' c')
     CoCall f cs -> do
         f' <- internExpr f
         cs' <- mapM internCo cs
@@ -1322,12 +1316,7 @@ decodeTableFast total flatNodes = do
             NCoPro d i ts cs -> (\ts' cs' -> DC (CoPro (decodeNat d) (decodeNat i) ts' cs')) <$> mapM getT ts <*> mapM getC cs
             NCoStep e1 e2 -> (\e1' e2' -> DC (CoStep e1' e2')) <$> getE e1 <*> getE e2
             NCoNth k c -> DC . CoNth (decodeNat k) <$> getC c
-            NCoField j k xs kos es c ->
-                (\xs' kos' es' c' -> DC (CoField (decodeNat j) (decodeNat k) xs' kos' es' c'))
-                    <$> mapM getT xs
-                    <*> mapM getA kos
-                    <*> mapM getE es
-                    <*> getC c
+            NCoFieldReserved{} -> Left "removed CoField node in .ohs v4"
             NCoCall f cs -> (\f' cs' -> DC (CoCall f' cs')) <$> getE f <*> mapM getC cs
             NCoCase r s cs -> (\r' s' cs' -> DC (CoCase r' s' cs')) <$> getC r <*> getC s <*> mapM getC cs
             NCoCaseR i k1 k2 r s cs ->

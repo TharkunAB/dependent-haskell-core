@@ -498,7 +498,7 @@ depPreserveInconsistent =
         wfAgeSig
         (ECast (ECon Zero Zero [] [] [] [] []) (CoTrans (CoVar Zero) (CoSym (CoVar Zero))))
         (TyCast (TyCon LHere LHere KArgsNil SlotsNil) (CTrans (CVar EHere) (CSym (CVar EHere))) (KCon LHere))
-        (SPush ReadyEnd (CTrans (CVar EHere) (CSym (CVar EHere))) Refl)
+        (SPush LHere LHere ReadyEnd (CTrans (CVar EHere) (CSym (CVar EHere))) Refl)
 
 {- | Unconditional preservation ('preserveOpen', Theorem C.46) also holds for
 'SPushRCon' in an inconsistent representational context @Nat ~R Matchability@.

@@ -137,7 +137,6 @@ sizeCo (I.CoAppR x0) = 1 + sizeCo x0
 sizeCo (I.CoPro _ _ x2 x3) = 1 + sizeTys x2 + sizeCos x3
 sizeCo (I.CoStep x0 x1) = 1 + sizeE x0 + sizeE x1
 sizeCo (I.CoNth _ x1) = 1 + sizeCo x1
-sizeCo (I.CoField _ _ x2 x3 x4 x5) = 1 + sizeTys x2 + sizeRArgs x3 + sizeEs x4 + sizeCo x5
 sizeCo (I.CoCall x0 x1) = 1 + sizeE x0 + sizeCos x1
 sizeCo (I.CoCase x0 x1 x2) = 1 + sizeCo x0 + sizeCo x1 + sizeCos x2
 sizeCo (I.CoCaseR x0 x1 x2 x3 x4 x5) = 1 + sizeCo x0 + sizeCo x1 + sizeCo x2 + sizeCo x3 + sizeCo x4 + sizeCos x5

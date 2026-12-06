@@ -36,7 +36,7 @@ module DHCore.Dep.Subst (
 
 import DHCore.Arith (LE (..), ltZeroSucc, thickEq)
 import DHCore.Dep.Context
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
@@ -49,7 +49,7 @@ import DHCore.Dep.Rel (relWk, relWkCo, relWkKind, relWkRCo)
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
-import DHCore.Dep.StepLemmas (lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAdjusted, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCohRepl, substInstSlotAt, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrd, substPushEsOrdR, substPushKosOrd, substPushKosOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substTConSpineCast, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
+import DHCore.Dep.StepLemmas (lamSubst, lookupSubstE, readySubst, shiftCohEvidence, shiftCohRepl, shiftUnreflect, substAdjusted, substApplyOrd, substApplyTyArgs, substBranchAt, substCall, substCanonTm, substCohRepl, substInstSlotAt, substKPushEs, substKPushKos, substKPushParams, substKPushXs, substNestedArms, substNestedPackArms, substObservedArms, substPackArms, substPackInst, substPackWitness, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrdR, substPushKosOrdR, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substTConSpineCast, substUnreflect, substUnreflects, substWitnessArms, substWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -714,38 +714,6 @@ coSubst sig c g g' k0 e0 (CoGReflFun t co) sub (CGReflFun kt) = CGReflFun (kindS
 coSubst sig c g g' k0 e0 (CoGRefl t co) sub (CGRefl kt d) =
     case substUnreflect c k0 e0 t (hitCanon sig (hitOf sub)) of
         Refl -> CGRefl (kindSubst sig c g g' k0 e0 t sub kt) (coSubst sig c g g' k0 e0 co sub d)
-coSubst sig c g g' k0 e0 (CoField j k xs kos es co) sub (CField dk eqSp1 eqSp2 ld lc sa ok eq1 eq2) = case coEnds sig g co dk of
-    Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
-        Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
-            Is2 _ ts2 -> case slotVal sig ld lc sa of
-                Is2 slots _ -> case substRevTys c (cohEvidence k0 e0) ts1 of
-                    Refl -> case substRevTys c (cohEvidence k0 e0) ts2 of
-                        Refl -> case substPushXsOrd c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j co xs Zero xs kos es of
-                            Refl -> case substPushKosOrd c (cohEvidence k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
-                                Refl -> case substPushEsOrd c (cohEvidence k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
-                                    Refl ->
-                                        CField
-                                            (coSubst sig c g g' k0 e0 co sub dk)
-                                            (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
-                                            (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
-                                            ld
-                                            lc
-                                            sa
-                                            (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
-                                            (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs kos es eq1)
-                                            ( substInstSlotAt
-                                                c
-                                                k0
-                                                e0
-                                                (hitCanon sig (hitOf sub))
-                                                slots
-                                                k
-                                                (revTys ts2)
-                                                (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-                                                (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
-                                                (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-                                                eq2
-                                            )
 coSubst sig c g g' k0 e0 (CoFieldR j k xs kos es rco) sub (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
@@ -1721,13 +1689,20 @@ stepSubst sig c g g' k0 e0 e sub st =
                     Is2 _ u -> case substTConSpineCast c (cohEvidence k0 e0) u eq of
                         Refl -> SCastCon (readySubst c (cohEvidence k0 e0) es ready) (coSubst sig c g g' k0 e0 co sub dco) Refl
             SCastNomR crv -> case e of ECast (ECastR v rco) _ -> SCastNomR (castRValSubst sig c g g' k0 e0 v rco sub crv)
-            SPush ready dco eq -> case e of
-                ECast (ECon _ j _ ord xs kos es) co -> case coEnds sig g co dco of
-                    Is2 _ u -> case substTConSpine c (cohEvidence k0 e0) u eq of
-                        Refl -> case substPushXsOrd c k0 e0 ur ord j co xs Zero xs kos es of
-                            Refl -> case substPushEsOrd c (cohEvidence k0 e0) ord j co xs Zero kos es kos es of
-                                Refl -> case substPushKosOrd c (cohEvidence k0 e0) ord j co xs Zero kos es kos es of
-                                    Refl -> SPush (readySubst c (cohEvidence k0 e0) es ready) (coSubst sig c g g' k0 e0 co sub dco) Refl
+            SPush ld lc ready dco eq -> case e of
+                ECast (ECon _ _ _ _ xs kos es) co -> case lookupVal sig ld of
+                    Is (MkDecl ks cs) -> case lookupVal cs lc of
+                        Is (MkCon slots) -> case coEnds sig g co dco of
+                            Is2 _ u -> case substTConSpine c (cohEvidence k0 e0) u eq of
+                                Refl -> case substParamsU c k0 e0 ur [] (conPushTy ks slots) of
+                                    Refl ->
+                                        let seed = CoRefl (substParams [] (conPushTy ks slots))
+                                            c0 = kpushParams ks co seed Zero
+                                         in case substKPushParams c (cohEvidence k0 e0) ks co seed Zero of
+                                                Refl -> case substKPushXs c k0 e0 ur slots c0 xs kos es of
+                                                    Refl -> case substKPushKos c k0 e0 slots c0 xs kos es of
+                                                        Refl -> case substKPushEs c k0 e0 slots c0 xs kos es of
+                                                            Refl -> SPush ld lc (readySubst c (cohEvidence k0 e0) es ready) (coSubst sig c g g' k0 e0 co sub dco) Refl
             SCastRCong st' -> case e of ECastR e1 _ -> SCastRCong (stepSubst sig c g g' k0 e0 e1 sub st')
             SCastRTrans crv -> case e of ECastR (ECastR v r1) _ -> SCastRTrans (castRValSubst sig c g g' k0 e0 v r1 sub crv)
             SPushRCon ready drco eq -> case e of

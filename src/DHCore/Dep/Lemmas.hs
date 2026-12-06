@@ -177,11 +177,6 @@ substShiftCo c s (CoStep a0 a1) = case substShiftE c s a0 of
         Refl -> Refl
 substShiftCo c s (CoNth _ a1) = case substShiftCo c s a1 of
     Refl -> Refl
-substShiftCo c s (CoField _ _ a2 a3 a4 a5) = case substShiftTys c s a2 of
-    Refl -> case substShiftRArgs c s a3 of
-        Refl -> case substShiftEs c s a4 of
-            Refl -> case substShiftCo c s a5 of
-                Refl -> Refl
 substShiftCo c s (CoCall a0 a1) = case substShiftE c s a0 of
     Refl -> case substShiftCos c s a1 of
         Refl -> Refl
@@ -622,11 +617,6 @@ shiftShiftCo le (CoStep a0 a1) = case shiftShiftE le a0 of
         Refl -> Refl
 shiftShiftCo le (CoNth _ a1) = case shiftShiftCo le a1 of
     Refl -> Refl
-shiftShiftCo le (CoField _ _ a2 a3 a4 a5) = case shiftShiftTys le a2 of
-    Refl -> case shiftShiftRArgs le a3 of
-        Refl -> case shiftShiftEs le a4 of
-            Refl -> case shiftShiftCo le a5 of
-                Refl -> Refl
 shiftShiftCo le (CoCall a0 a1) = case shiftShiftE le a0 of
     Refl -> case shiftShiftCos le a1 of
         Refl -> Refl
@@ -1094,11 +1084,6 @@ shiftSubstCo i c le s (CoStep a0 a1) = case shiftSubstE i c le s a0 of
         Refl -> Refl
 shiftSubstCo i c le s (CoNth _ a1) = case shiftSubstCo i c le s a1 of
     Refl -> Refl
-shiftSubstCo i c le s (CoField _ _ a2 a3 a4 a5) = case shiftSubstTys i c le s a2 of
-    Refl -> case shiftSubstRArgs i c le s a3 of
-        Refl -> case shiftSubstEs i c le s a4 of
-            Refl -> case shiftSubstCo i c le s a5 of
-                Refl -> Refl
 shiftSubstCo i c le s (CoCall a0 a1) = case shiftSubstE i c le s a0 of
     Refl -> case shiftSubstCos i c le s a1 of
         Refl -> Refl
@@ -1589,11 +1574,6 @@ shiftInstCo j c le t (CoStep a0 a1) = case shiftInstE j c le t a0 of
         Refl -> Refl
 shiftInstCo j c le t (CoNth _ a1) = case shiftInstCo j c le t a1 of
     Refl -> Refl
-shiftInstCo j c le t (CoField _ _ a2 a3 a4 a5) = case shiftInstTys j c le t a2 of
-    Refl -> case shiftInstRArgs j c le t a3 of
-        Refl -> case shiftInstEs j c le t a4 of
-            Refl -> case shiftInstCo j c le t a5 of
-                Refl -> Refl
 shiftInstCo j c le t (CoCall a0 a1) = case shiftInstE j c le t a0 of
     Refl -> case shiftInstCos j c le t a1 of
         Refl -> Refl
@@ -2090,11 +2070,6 @@ substSubstCo j c le s t (CoStep a0 a1) = case substSubstE j c le s t a0 of
         Refl -> Refl
 substSubstCo j c le s t (CoNth _ a1) = case substSubstCo j c le s t a1 of
     Refl -> Refl
-substSubstCo j c le s t (CoField _ _ a2 a3 a4 a5) = case substSubstTys j c le s t a2 of
-    Refl -> case substSubstRArgs j c le s t a3 of
-        Refl -> case substSubstEs j c le s t a4 of
-            Refl -> case substSubstCo j c le s t a5 of
-                Refl -> Refl
 substSubstCo j c le s t (CoCall a0 a1) = case substSubstE j c le s t a0 of
     Refl -> case substSubstCos j c le s t a1 of
         Refl -> Refl

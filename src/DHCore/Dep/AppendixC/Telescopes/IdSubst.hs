@@ -187,11 +187,6 @@ substParamsIdCo d p (I.CoStep x0 x1) = case substParamsIdE d p x0 of
         Refl -> Refl
 substParamsIdCo d p (I.CoNth _ x1) = case substParamsIdCo d p x1 of
     Refl -> Refl
-substParamsIdCo d p (I.CoField _ _ x2 x3 x4 x5) = case substParamsIdTys d p x2 of
-    Refl -> case substParamsIdRArgs d p x3 of
-        Refl -> case substParamsIdEs d p x4 of
-            Refl -> case substParamsIdCo d p x5 of
-                Refl -> Refl
 substParamsIdCo d p (I.CoCall x0 x1) = case substParamsIdE d p x0 of
     Refl -> case substParamsIdCos d p x1 of
         Refl -> Refl

@@ -10,7 +10,7 @@ import qualified DHCore.Dep.Indexed.Reduce as I
 import DHCore.Dep.Indexed.Reduce.Lift (checkScopedCtx, liftStep)
 import DHCore.Dep.Prim (PrimTy (..), UnliftedRep (WordRep))
 import DHCore.Dep.Scoped (checkScopedTy, scopedTySize)
-import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Sig)
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Is (..), Sig, Slot (..))
 import qualified DHCore.Dep.Syntax as R
 import DHCore.Dep.Typing (Entry (..), lenCtx)
 import DHCoreHost.Prim (intLit)
@@ -119,7 +119,7 @@ scopeTests =
            , ("finite literal arm substitutes its observed scrutinee", step (R.ECaseLit literal R.TMatchability [intLit 1] [R.EVar Zero] other))
            , ("contextual literal default unwraps a well-typed observed cast", checkedStep (R.ECaseLit (R.ECastR literal repInt) R.TMatchability [intLit 2] [other] (R.EVar Zero)))
            , ("contextual literal default rejects a bogus cast on a literal", checkedStuck (R.ECaseLit (R.ECastR literal rep) R.TMatchability [intLit 2] [other] (R.EVar Zero)))
-           , ("contextual nominal constructor push transports all slot roles", checkedStep (R.ECast telescope targetNom))
+           , ("contextual nominal constructor push transports all slot roles", checkedStepIn sigTelescope [] True (R.ECast telescope targetNom))
            , ("contextual representational constructor push transports all slot roles", checkedStep (R.ECastR telescope (R.RCoSub targetNom)))
            , ("contextual nominal cast retains an opaque constructor target", checkedStep (R.ECast telescope (R.CoRefl (R.TFam Zero []))))
            , ("contextual cast retains distinct constructor heads", checkedStuck (R.ECastR telescope (R.RCoRefl (R.TCon (Succ Zero)))))
@@ -163,7 +163,7 @@ scopeTests =
            , ("finite coercion-lambda push preserves nominal evidence", step (R.ECoApp (R.ECastR (R.ECoLam R.TMatchability R.TMatchability flag) rep) refl))
            , ("finite coercion-lambda push preserves representational evidence", step (R.ECoAppR (R.ECastR (R.ECoLamR R.TMatchability R.TMatchability flag) rep) rep))
            , ("contextual constructor pushes signature-derived parameters", checkedStepIn sigNew [] True (R.ECastR telescope (R.RCoNew (Succ Zero) [])))
-           , ("contextual constructor keeps open arguments in their source telescope", checkedStepIn [] [EType R.KType] True (R.ECast telescope (R.CoRefl (R.TApp (R.TCon Zero) (R.TVar Zero)))))
+           , ("contextual constructor keeps open arguments in their source telescope", checkedStepIn sigTelescope [EType R.KType] True (R.ECast telescope (R.CoRefl (R.TApp (R.TCon Zero) (R.TVar Zero)))))
            , ("premise-free raw cast on an out-of-scope input still steps", isJust (stepPure [] (R.ECast flag (R.CoRefl (R.TVar Zero)))))
            , ("contextual cast on an out-of-scope input is rejected", isNothing (stepOf [] NoRoles (R.ECast flag (R.CoRefl (R.TVar Zero)))))
            , ("finite representational lambda values have no step", finiteValue (R.ECastR (R.ELam R.TMatchability flag) rep) && stuck (R.ECastR (R.ELam R.TMatchability flag) rep))
@@ -199,6 +199,22 @@ scopeTests =
     checkedStep = checkedStepIn [] [] True
     checkedStuck = checkedStepIn [] [] False
     sigNew = [MkDecl [R.KType] [], MkNewDecl [] (R.TApp (R.TCon Zero) R.TMatchability)]
+    sigTelescope =
+        [ MkDecl
+            [R.KType]
+            [ MkCon
+                [ SEx R.KType
+                , SEx (R.KTy R.TMatchability)
+                , SEx hk
+                , SEq (MkEqn R.TMatchability R.TMatchability)
+                , SEqR (MkEqn R.TMatchability R.TMatchability)
+                , SEqR (MkEqn R.TMatchability R.TMatchability)
+                , SRField R.TMatchability
+                , SPrimField PInt
+                , SField R.TMatchability
+                ]
+            ]
+        ]
     observedSchema = schema (R.KTy R.TMatchability)
     terminal = R.EPack observedSchema (R.TTm flag) flag
     pending = R.EPack observedSchema (R.TTm flag) lazyFlag

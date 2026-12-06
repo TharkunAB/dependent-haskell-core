@@ -37,7 +37,7 @@ module DHCore.Dep.Weaken (
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseShiftTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftTy)
@@ -48,7 +48,7 @@ import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
 import DHCore.Dep.Step (stepTarget, witnessOfPack)
-import DHCore.Dep.StepLemmas (lamShift, lookupShiftE, readyShift, shiftAdjusted, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushKosOrd, shiftPushKosOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftTConSpineCast, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
+import DHCore.Dep.StepLemmas (lamShift, lookupShiftE, readyShift, shiftAdjusted, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftKPushEs, shiftKPushKos, shiftKPushParams, shiftKPushXs, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrdR, shiftPushKosOrdR, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftTConSpineCast, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
 import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
@@ -351,35 +351,6 @@ coWk sig c g (CoCoInst co c1 c2) ins (CCoInst d d1 d2) = case coEnds sig g co d 
 coWk sig c g (CoGReflFun t co) ins (CGReflFun kt) = CGReflFun (kindWk sig c g (TCast t co) ins kt)
 coWk sig c g (CoGRefl t co) ins (CGRefl kt d) = case shiftUnreflect c t of
     Refl -> CGRefl (kindWk sig c g t ins kt) (coWk sig c g co ins d)
-coWk sig c g (CoField j k xs kos es co) ins (CField dk eqSp1 eqSp2 ld lc sa ok eq1 eq2) = case coEnds sig g co dk of
-    Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
-        Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
-            Is2 _ ts2 -> case slotVal sig ld lc sa of
-                Is2 slots _ -> case shiftRevTys c ts1 of
-                    Refl -> case shiftRevTys c ts2 of
-                        Refl -> case shiftPushXsOrd c (slotOrder slots) j co xs Zero xs kos es of
-                            Refl -> case shiftPushKosOrd c (slotOrder slots) j co xs Zero kos es kos es of
-                                Refl -> case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
-                                    Refl ->
-                                        CField
-                                            (coWk sig c g co ins dk)
-                                            (shiftTConSpine c u1 eqSp1)
-                                            (shiftTConSpine c u2 eqSp2)
-                                            ld
-                                            lc
-                                            sa
-                                            (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
-                                            (shiftInstSlotAt c slots k (revTys ts1) xs kos es eq1)
-                                            ( shiftInstSlotAt
-                                                c
-                                                slots
-                                                k
-                                                (revTys ts2)
-                                                (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-                                                (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
-                                                (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-                                                eq2
-                                            )
 coWk sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
@@ -1111,13 +1082,20 @@ stepWk sig c g e ins st = case st of
             Is2 _ u -> case shiftTConSpineCast c u eq of
                 Refl -> SCastCon (readyShift c es ready) (coWk sig c g co ins dco) Refl
     SCastNomR crv -> case e of ECast (ECastR v rco) _ -> SCastNomR (castRValWk sig c g v rco ins crv)
-    SPush ready dco eq -> case e of
-        ECast (ECon _ j _ ord xs kos es) co -> case coEnds sig g co dco of
-            Is2 _ u -> case shiftTConSpine c u eq of
-                Refl -> case shiftPushXsOrd c ord j co xs Zero xs kos es of
-                    Refl -> case shiftPushEsOrd c ord j co xs Zero kos es kos es of
-                        Refl -> case shiftPushKosOrd c ord j co xs Zero kos es kos es of
-                            Refl -> SPush (readyShift c es ready) (coWk sig c g co ins dco) Refl
+    SPush ld lc ready dco eq -> case e of
+        ECast (ECon _ _ _ _ xs kos es) co -> case lookupVal sig ld of
+            Is (MkDecl ks cs) -> case lookupVal cs lc of
+                Is (MkCon slots) -> case coEnds sig g co dco of
+                    Is2 _ u -> case shiftTConSpine c u eq of
+                        Refl -> case shiftParamsU c [] (conPushTy ks slots) of
+                            Refl ->
+                                let seed = CoRefl (substParams [] (conPushTy ks slots))
+                                    c0 = kpushParams ks co seed Zero
+                                 in case shiftKPushParams c ks co seed Zero of
+                                        Refl -> case shiftKPushXs c slots c0 xs kos es of
+                                            Refl -> case shiftKPushKos c slots c0 xs kos es of
+                                                Refl -> case shiftKPushEs c slots c0 xs kos es of
+                                                    Refl -> SPush ld lc (readyShift c es ready) (coWk sig c g co ins dco) Refl
     SCastRCong st' -> case e of ECastR e0 _ -> SCastRCong (stepWk sig c g e0 ins st')
     SCastRTrans crv -> case e of ECastR (ECastR v r1) _ -> SCastRTrans (castRValWk sig c g v r1 ins crv)
     SPushRCon ready drco eq -> case e of
@@ -1271,7 +1249,6 @@ snocCo r (CPro cs) = CPro (snocCoArgs r cs)
 snocCo r (CStep st de) = CStep (snocStepWith (snocRel r) st) (snocTy (snocRel r) de)
 snocCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (snocCo r c) eq1 eq2 l1 l2
 snocCo r (CNthPro c l1 l2) = CNthPro (snocCo r c) l1 l2
-snocCo r (CField c eq1 eq2 ld lc sa ok e1 e2) = CField (snocCo r c) eq1 eq2 ld lc sa (snocSlotsOk r ok) e1 e2
 snocCo r (CCaseR di dr ds ks dl du) = CCaseR (snocCo r di) (snocCo r dr) (snocCo r ds) (snocCoArgs r ks) (snocTy (snocRel r) dl) (snocTy (snocRel r) du)
 snocCo r (CCase dr ds ks dl du) = CCase (snocCo r dr) (snocCo r ds) (snocCoArgs r ks) (snocTy (snocRel r) dl) (snocTy (snocRel r) du)
 snocCo r (CCall cs) = CCall (snocCoArgs r cs)
@@ -1470,7 +1447,7 @@ snocStepWith _ SCastLit = SCastLit
 snocStepWith r (SCastPack v) = SCastPack (snocValue r v)
 snocStepWith r (SCastCon ready d eq) = SCastCon ready (snocCo r d) eq
 snocStepWith r (SCastNomR cv) = SCastNomR (snocCastRVal r cv)
-snocStepWith r (SPush ready d eq) = SPush ready (snocCo r d) eq
+snocStepWith r (SPush ld lc ready d eq) = SPush ld lc ready (snocCo r d) eq
 snocStepWith r (SCastRCong st) = SCastRCong (snocStepWith r st)
 snocStepWith r (SCastRTrans cv) = SCastRTrans (snocCastRVal r cv)
 snocStepWith r (SPushRCon ready d eq) = SPushRCon ready (snocRCo r d) eq

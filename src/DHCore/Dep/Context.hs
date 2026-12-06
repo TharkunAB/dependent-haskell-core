@@ -87,7 +87,7 @@ module DHCore.Dep.Context (
 ) where
 
 import DHCore.Arith (LE (..))
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Retained
@@ -600,23 +600,6 @@ coEnds sig g (CoNth _ co) (CNthPro c l1 l2) = case coEnds sig g co c of
     Is2 (TPro _ _ _ fs1) (TPro _ _ _ fs2) -> case lookupVal fs1 l1 of
         Is f1 -> case lookupVal fs2 l2 of
             Is f2 -> Is2 f1 f2
-coEnds sig g (CoField j k xs kos es co) (CField c eqSp1 eqSp2 ld lc sa _ eq1 eq2) = case coEnds sig g co c of
-    Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
-        Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
-            Is2 _ ts2 -> case slotVal sig ld lc sa of
-                Is2 slots _ -> case justVal (instSlotAt slots k (tyArgs (revTys ts1)) xs kos es) eq1 of
-                    Is t1 ->
-                        case justVal
-                            ( instSlotAt
-                                slots
-                                k
-                                (tyArgs (revTys ts2))
-                                (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-                                (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
-                                (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-                            )
-                            eq2 of
-                            Is t2 -> Is2 t1 t2
 coEnds sig g (CoFieldR j k xs kos es rco) (CFieldR r eqSp1 eqSp2 ld lc _ sa _ eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of

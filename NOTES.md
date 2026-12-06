@@ -427,7 +427,7 @@ of PLAN.md).
   checker 760. The dependent importer and its driver are 680 lines. Most
   compile errors came from the Given forms above, not from the proofs.
 
-### The push into a GADT constructor (a deviation from Pico)
+### The push into a GADT constructor
 
 Pico's `S_KPush` (section 5.9, Figures 5.7 and 5.14) builds the coercion for
 each argument of the constructor. It instantiates the type of the
@@ -436,23 +436,34 @@ The argument kind of the result (`argk`) casts each argument. A coercion
 argument `γ` becomes `sym (argk1 η) # γ # argk2 η`
 (`cast_kpush_arg`).
 
-The kernel keeps the step syntactic. `CoField j k xs kos es co` (and its
-representational forms `CoFieldR` and `RCoField`) stands for the coercion
-of slot position `k` of constructor `j` at existential types `xs`,
-equation coercions `kos`, and fields `es`. The slot positions follow the
-telescope. An equation gives its two sides, and a field gives its type. A
-dependent existential `SEx (KTy f)` gives `f`. A higher-kinded existential
-`SEx (KFun m k1 k2)` gives its marker type. `SEx KType` and
-`SEx (KUnboxed rep)` give nothing. The rules `CField`, `CFieldR`, and
-`RCField` relate the slot type at the left parameters of the coercion to
-the slot type at the right parameters. The step casts each field with its
-slot coercion. It rebuilds each equation coercion `c` as
-`Sym (CoField l) ; c ; CoField r` (or its representational form), as
-`cast_kpush_arg` does. Since Slice 6b and Slice 7, existential kinds can
-mention earlier parameters and slots. `pushXsOrd` and `pushXsOrdR` cast
-each `TagTyK` existential with `CoField` or `CoFieldR`, and cast each
-`TagTyArr` existential with `TCast`. `TagTy` existentials (`KType` and
-`KUnboxed`) do not change.
+Since Slice 9b-1 step 5, nominal `SPush` follows Pico's `build_kpush_co`
+directly, with no symbolic `CoField` or `CField` primitive:
+
+* `conPushTy ks slots` and `slotsPushTy slots` in `DHCore.Dep.Ends` encode
+  the constructor telescope type using the existing type formers (`TAll`,
+  `TCoArr`, `TArr`, `TPi`). `SEqR (MkEqn l r)` encodes its two sides as two
+  curried `TArr` domains so `CoDom` and `CoCod` project both sides without
+  pushing a scope entry; `SPrimField` is skipped because `TPrim p` carries no
+  parameters.
+* `kpushParams` instantiates the closed seed
+  `CoRefl (substParams [] (conPushTy ks slots))` with `CoInst` and
+  `CoNth i co` across all datatype parameters. Using the closed seed keeps
+  `stepWk`, `stepSubst`, `rxStep`, and `stepStrengthenShift` free of
+  `WfSig sig`.
+* `kpushXs`, `kpushKos`, and `kpushEs` step the resulting coercion across the
+  slots with existing coercion constructors (`CoInst`, `CoInstR`, `CoCoInst`,
+  `CoAllDom (RCoSub _)`, `CoCoArrL (RCoSub _)`, `CoCoArrR (RCoSub _)`,
+  `CoDom`, `CoCod`, `CoPiDom`, `CoGRefl`, `CoGReflFun`, `CoSym`, `CoTrans`,
+  `RCoSym (RCoSub _)`).
+* `SPush` carries `Lookup sig d (MkDecl ks cs)` and `Lookup cs j (MkCon
+  slots)` alongside `FieldsReady ELit (slotOrder slots) es`, `CoHas sig g co
+  u1 u2`, and `tConSpine u2 :~: IsConSpine d ts'`.
+
+Representational `SPushRCon` keeps the symbolic slot coercions `CoFieldR`
+and `RCoField` (`CFieldR` and `RCField`), because representational and
+phantom datatype parameters cannot be decomposed into nominal `CoNth`
+coercions. `DHCore.Dep.Complete` handles `CFieldR` and `RCField` through
+role-aware parameter joinability (`joinRoleSubstParams`).
 
 Since Slice 9b-1 step 4, `Step` is contextual (`Step sig g e e'`) and
 carries coercion typing premises on the push and cast rules (`SPush`,
@@ -463,11 +474,7 @@ package-cast step rules). Unconditional endpoint uniqueness (`coUnique` and
 `rcoUnique`) identifies the target spine and binder kinds directly from
 those premises in every context `g`. Therefore `preserveOpen` in
 `DHCore.Dep.Preserve` drops `NoCoer g` and proves Pico's Theorem C.46 in
-every context. The remaining deviation from Pico's `S_KPush` is that
-`SPush` and `SPushRCon` still use the symbolic slot coercions `CoField`,
-`CoFieldR`, and `RCoField`, which `DHCore.Dep.Complete` handles through
-parameter joinability (`joinParams`). Slice 9b-1 step 5 replaces `CoField`
-with Pico's `build_kpush_co` (see `PLAN.md`, Slice 9b).
+every context.
 
 ### Constructor arguments carry their telescope order (tags)
 
@@ -1232,6 +1239,30 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   and `stepOfIn` check the full contextual step relation via `stepFiniteIn`
   mutually recursively with `coSynthFinite` and `rcoSynthFinite`.
 
+### Nominal constructor push through `build_kpush_co` (Slice 9b-1, step 5)
+
+* **Nominal `CoField` and `CField` removed.** `CoField` is deleted from `Co`
+  in `scripts/GenDep/Syntax.hs`, `DHCore.Dep.Syntax`, all generated modules,
+  and `DHCore.Dep.Typing` (`CField`), together with `pushXs`/`pushKos`/`pushEs`
+  and their `*Ord` variants in `DHCore.Dep.Ends`, `completeSlotNom` in
+  `DHCore.Dep.Complete`, and `nomProjection` / `fieldSynth` in the checker.
+* **Pico `build_kpush_co` with zero new coercion constructors.**
+  `DHCore.Dep.Ends` defines `slotsPushTy`, `conPushTy`, `kpushParams`,
+  `kpushCoNom`, `kpushCoRep`, `kpushNextEq`, `kpushXs`, `kpushKos`, and
+  `kpushEs`. `SPush` in `DHCore.Dep.Typing` carries `Lookup sig d (MkDecl ks
+  cs)` and `Lookup cs j (MkCon slots)` and seeds `kpushParams` with the
+  closed coercion `CoRefl (substParams [] (conPushTy ks slots))`.
+  `DHCore.Dep.Preserve` proves `kpushParamsOk` and `pushSlotsOk` directly
+  from the standard nominal coercion rules (`CInst`, `CInstR`, `CCoInst`,
+  `CAllDom`, `CCoArrL`, `CCoArrR`, `CDom`, `CCod`, `CPiDom`, `CGRefl`,
+  `CGReflFun`).
+* **Representational `CoFieldR` and `RCoField` kept.** `SPushRCon` retains
+  `CoFieldR` and `RCoField` because representational and phantom datatype
+  parameters cannot be projected with `CoNth` to instantiate `conPushTy`.
+* **Stable `.ohs` v4 wire tags.** `importer/DHCoreHost/OHS.hs` replaces the
+  `NCoField` node tag with `NCoFieldReserved` (never emitted; fails decoding
+  with an explicit error) so existing `.ohs` v4 tag numbers remain stable.
+
 ### Appendix C theorem mapping (Slice 11d)
 
 The table below maps every numbered definition, notation, property, lemma, and
@@ -1296,7 +1327,7 @@ Status values:
 | C.42 | Type constant inversion | `DHCore.Dep.Meta.kindToKArgs`, `DHCore.Dep.Preserve.Inversion.splitAppKind` | `differs` (inverts saturated datatype spines `tConSpine` to `KArgs` and partial spines to `SplitAppKind`) |
 | C.43 | Kind regularity | `DHCore.Dep.Regularity`, `DHCore.Dep.SourceRegularity.sourceRuntime`, `DHCore.Dep.Check.RetainedKinds` | `missing (tracked in 11c)` (partial runtime-sort helpers exist; full regularity for every form requires 11c) |
 | C.44 | Proposition regularity | `DHCore.Dep.Check.EndpointKinds` (`nominalEnd`, `repEnd`) | `missing (tracked in 11c)` (checker recovers endpoint kinds on demand; unconditional lemma requires 11c) |
-| C.45 | Correctness of `build_kpush_co` | `DHCore.Dep.Preserve.pushSlotsOk`, `pushSlotsOkR` | `differs (tracked in 9b)` (proves `SlotsOk` preservation for symbolic `CoField`/`CoFieldR`/`RCoField`; Pico `build_kpush_co` is 9b-1 step 5) |
+| C.45 | Correctness of `build_kpush_co` | `DHCore.Dep.Preserve.kpushParamsOk`, `pushSlotsOk`, `pushSlotsOkR` | `differs` (nominal `SPush` proves Pico's `build_kpush_co` directly via `kpushParamsOk` and `pushSlotsOk` with no `CoField` primitive; representational `SPushRCon` keeps symbolic `CoFieldR` and `RCoField` in `pushSlotsOkR`) |
 | C.46 | Preservation | `DHCore.Dep.Preserve.preserveOpen`, `preserve` | `exact` (proved in every context `g` without `NoCoer g` via contextual `Step` and unconditional `coUnique`/`rcoUnique`) |
 | C.47 | Def: Coercion erasure | `DHCore.Dep.Erase` (`eraseKind`, `eraseTy`, `eraseE`) | `differs` (role-independent with `UNom` barrier; also drops constructor type args, lambda/case annotations, and `ECaseR` index/coercion/result) |
 | C.48 | Notation: Erased types in consistency proof | `DHCore.Dep.Untyped.U`, `DHCore.Dep.Par` (`ParNom`, `ParRep`) | `exact` (dedicated erased syntax `U` with nominal and representational parallel reduction) |

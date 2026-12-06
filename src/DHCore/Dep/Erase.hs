@@ -58,9 +58,6 @@ module DHCore.Dep.Erase (
     eraseInstTm (..),
     eraseInstCo (..),
     eraseInstRCo (..),
-    pushXsOrdNil (..),
-    pushKosOrdNil (..),
-    pushEsOrdNil (..),
     pushXsOrdRNil (..),
     pushKosOrdRNil (..),
     pushEsOrdRNil (..),
@@ -1513,49 +1510,6 @@ callErase f ts = case eraseReflect (applyArgs f (unreflects ts)) of
     Refl -> case eraseApplyArgs f (unreflects ts) of
         Refl -> case eraseUnreflects ts of
             Refl -> Refl
-
--- | The pushed existentials at no existentials are no existentials.
-pushXsOrdNil ::
-    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (k :: Nat) (xs0 :: List Ty) (kos0 :: List RArg) (es0 :: List Expr) ->
-    pushXsOrd ord j co [] k xs0 kos0 es0 :~: []
-pushXsOrdNil [] _ _ _ _ _ _ = Refl
-pushXsOrdNil (TagTy : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co k xs0 kos0 es0
-pushXsOrdNil (TagTyK : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ k) xs0 kos0 es0
-pushXsOrdNil (TagTyArr : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ k) xs0 kos0 es0
-pushXsOrdNil (TagCo : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ (Succ k)) xs0 kos0 es0
-pushXsOrdNil (TagTm : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ k) xs0 kos0 es0
-pushXsOrdNil (TagPrim : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ k) xs0 kos0 es0
-pushXsOrdNil (TagRet : ord) j co k xs0 kos0 es0 = pushXsOrdNil ord j co (Succ k) xs0 kos0 es0
-
--- | The pushed coercions at no coercions are no coercions.
-pushKosOrdNil ::
-    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (es :: List Expr) (kos0 :: List RArg) (es0 :: List Expr) ->
-    pushKosOrd ord j co xs k [] es kos0 es0 :~: []
-pushKosOrdNil [] _ _ _ _ _ _ _ = Refl
-pushKosOrdNil (TagTy : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs k es kos0 es0
-pushKosOrdNil (TagTyK : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
-pushKosOrdNil (TagTyArr : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
-pushKosOrdNil (TagCo : ord) j co xs k es kos0 es0 = pushKosOrdNil ord j co xs (Succ (Succ k)) es kos0 es0
-pushKosOrdNil (TagTm : ord) j co xs k (_ : es) kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
-pushKosOrdNil (TagPrim : ord) j co xs k (_ : es) kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
-pushKosOrdNil (TagTm : ord) j co xs k [] kos0 es0 = pushKosOrdNil ord j co xs (Succ k) [] kos0 es0
-pushKosOrdNil (TagPrim : ord) j co xs k [] kos0 es0 = pushKosOrdNil ord j co xs (Succ k) [] kos0 es0
-pushKosOrdNil (TagRet : ord) j co xs k (_ : es) kos0 es0 = pushKosOrdNil ord j co xs (Succ k) es kos0 es0
-pushKosOrdNil (TagRet : ord) j co xs k [] kos0 es0 = pushKosOrdNil ord j co xs (Succ k) [] kos0 es0
-
--- | The pushed fields at no fields are no fields.
-pushEsOrdNil ::
-    foreach (ord :: List SlotTag) (j :: Nat) (co :: Co) (xs :: List Ty) (k :: Nat) (kos :: List RArg) (kos0 :: List RArg) (es0 :: List Expr) ->
-    pushEsOrd ord j co xs k kos [] kos0 es0 :~: []
-pushEsOrdNil [] _ _ _ _ _ _ _ = Refl
-pushEsOrdNil (TagTy : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs k kos kos0 es0
-pushEsOrdNil (TagTyK : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
-pushEsOrdNil (TagTyArr : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
-pushEsOrdNil (TagCo : ord) j co xs k (_ : kos) kos0 es0 = pushEsOrdNil ord j co xs (Succ (Succ k)) kos kos0 es0
-pushEsOrdNil (TagCo : ord) j co xs k [] kos0 es0 = pushEsOrdNil ord j co xs (Succ (Succ k)) [] kos0 es0
-pushEsOrdNil (TagTm : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
-pushEsOrdNil (TagPrim : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
-pushEsOrdNil (TagRet : ord) j co xs k kos kos0 es0 = pushEsOrdNil ord j co xs (Succ k) kos kos0 es0
 
 -- | The representationally pushed existentials at no existentials are no existentials.
 pushXsOrdRNil ::

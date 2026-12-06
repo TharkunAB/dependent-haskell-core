@@ -5,13 +5,13 @@
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 -- | Instantiate a checked field declaration with the prefix used by the source constructor.
-module DHCore.Dep.Check.FieldKinds (FieldKind (..), fieldKind, rightFieldKind, Project, nomProjection, repProjection) where
+module DHCore.Dep.Check.FieldKinds (FieldKind (..), fieldKind, rightFieldKind, Project, repProjection) where
 
 import Control.Applicative ((<|>))
 import Control.Monad.Chain.Dependent ((>>=?))
 import DHCore.Dep.Check.Declarations (instantiateKind)
 import DHCore.Dep.Context (kindOfD, wfConAt, wfDeclAt)
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.Eq (eqKind, eqTy)
 import DHCore.Dep.Meta (unreflectTyping)
 import DHCore.Dep.Prim (primRep (..))
@@ -300,16 +300,6 @@ rightFieldKind sig g as bs xs kos es want ws ld lc sa ka kb ok project = case lo
                                         instantiateKind sig g ks as generic wk proof sourceArgs >>=? \hl ->
                                             pushPrefix sig g (substParams (revTys as) generic) target want hl hr inputs
                                     )
-
--- | Project an earlier slot of the same nominal coercion.
-nomProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: Co) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> CoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> Lookup sig d (MkDecl ps cs) -> Lookup cs j (MkCon slots) -> SlotsOk sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
-nomProjection slots j c as bs xs ks es dc le re ld lc ok n _ sa =
-    let ord = slotOrder slots
-     in case Is (instSlotAt slots n (tyArgs (revTys as)) xs ks es) of
-            Is (Just a) -> case Is (instSlotAt slots n (tyArgs (revTys bs)) (pushXsOrd ord j c xs Zero xs ks es) (pushKosOrd ord j c xs Zero ks es ks es) (pushEsOrd ord j c xs Zero ks es ks es)) of
-                Is (Just b) -> Just (NomProjection (Is (CoField j n xs ks es c)) (Is2 a b) (CField dc le re ld lc sa ok Refl Refl))
-                _ -> Nothing
-            _ -> Nothing
 
 -- | Project an earlier slot at its required role from a representational coercion.
 repProjection :: foreach (slots :: List Slot) (j :: Nat) (c :: RCo) (as :: List Ty) (bs :: List Ty) (xs :: List Ty) (ks :: List RArg) (es :: List Expr) -> RCoHas sig g c l r -> tConSpine l :~: IsConSpine d as -> tConSpine r :~: IsConSpine d bs -> Lookup sig d (MkDecl ps cs) -> Lookup cs j (MkCon slots) -> sameLenKinds ps as :~: True -> SlotsOk sig g slots xs ks es (tyArgs (revTys as)) -> Project sig g slots
