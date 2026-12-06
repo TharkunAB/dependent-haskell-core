@@ -38,6 +38,11 @@ module DepStatic (
     coVarAtTyEntry (..),
     depDevRBeta (..),
     depNeedAdequateId (..),
+    depLogicalConsistent (..),
+    depLogicalIdNorm (..),
+    depEfixVoid (..),
+    depNegNewtypeVoid (..),
+    depNegDataVoid (..),
 ) where
 
 import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
@@ -46,6 +51,25 @@ import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAde
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Logical (
+    EFixVoidExpr,
+    Level (..),
+    LogicalHasType (..),
+    LogicalKind (..),
+    LogicalRuntimeType (..),
+    LogicalWfSig,
+    NegDataSig,
+    NegDataVoidExpr,
+    NegNewtypeSig,
+    NegNewtypeVoidExpr,
+    NormalizesTo,
+    VoidSig,
+    efixInhabitsVoid,
+    logicalConsistent,
+    logicalNormalize,
+    negDataInhabitsVoid,
+    negNewtypeInhabitsVoid,
+ )
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
@@ -361,3 +385,51 @@ depDevRBeta = Refl
 depNeedAdequateId ::
     NeedAdequate (RApp (RLam (RVar Zero)) (RCon Zero (Succ Zero) [] []))
 depNeedAdequateId = needAdequate (RApp (RLam (RVar Zero)) (RCon Zero (Succ Zero) [] []))
+
+-- | Slice 10a-1 logical consistency checked at compile time on 'VoidSig'.
+depLogicalConsistent ::
+    forall lvl a.
+    foreach (e :: Expr) ->
+    LogicalWfSig VoidSig ->
+    LogicalHasType VoidSig [] lvl e (TCon Zero) ->
+    a
+depLogicalConsistent e lws d = logicalConsistent [MkDecl [] []] Zero e lws LHere d
+
+-- | Slice 10a-1 Level-1 polymorphic identity normalization witness checked at compile time.
+depLogicalIdNorm ::
+    LogicalWfSig VoidSig ->
+    NormalizesTo
+        VoidSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
+depLogicalIdNorm lws =
+    logicalNormalize
+        [MkDecl [] []]
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) TMatchability) (EMatch Matchable))
+        TMatchability
+        lws
+        ( LTyApp
+            ( LTyTAppType
+                ( LTyTLamType
+                    (LK0To1 (LKArr (KTm TyMatch Refl) (LKVarT EHere) (LKVarT EHere)))
+                    ( LTyLam
+                        (LKVarT EHere)
+                        (LTyVar EHere (LLiftedResult (LK0To1 (LKVarT (EThere EHere)))))
+                        (FTyVar (NeqLt ltZeroSucc))
+                    )
+                )
+                LKMatchability
+            )
+            LTyMatch
+        )
+
+-- | Necessity counterexample 1 checked at compile time: 'EFix' inhabits @Void@.
+depEfixVoid :: HasType VoidSig [] EFixVoidExpr (TCon Zero)
+depEfixVoid = efixInhabitsVoid
+
+-- | Necessity counterexample 2 checked at compile time: a negative newtype inhabits @Void@ without 'EFix'.
+depNegNewtypeVoid :: HasType NegNewtypeSig [] NegNewtypeVoidExpr (TCon Zero)
+depNegNewtypeVoid = negNewtypeInhabitsVoid
+
+-- | Necessity counterexample 3 checked at compile time: a negative datatype inhabits @Void@ without 'EFix' or newtypes.
+depNegDataVoid :: HasType NegDataSig [] NegDataVoidExpr (TCon Zero)
+depNegDataVoid = negDataInhabitsVoid

@@ -1340,14 +1340,32 @@ four ingredients, also tracked in `GOALS.md`:
    universes (`Type 0 : Type 1 : ...`) in the logical fragment when
    `Type : Type` arrives, to rule out Hurkens' paradox.
 4. **Normalization by Evaluation (NbE):**
-   - **Slice 10a (viable before `system-de` merges):** Formalize an
-     `EFix`-free, strictly positive, universe-stratified logical sub-judgment
-     over `DHCore.Dep.Syntax`, build a semantic NbE model (domains,
-     reification, reflection, fundamental theorem), and derive canonical forms
-     and consistency (`Not (LogicalHasType sig [] e Void)`).
-   - **Slice 10b (after `system-de` integration):** Connect the compiler's
-     logical modality, positivity checks, and universe discipline to the
-     Slice 10a NbE proof.
+   - **Slice 10a-1 (implemented, standalone over `DHCore.Dep.Syntax`, zero core
+     syntax or importer edits):** Implemented under `src/DHCore/Dep/Logical/`
+     (`Positivity`, `Typing`, `Skeleton`, `NbE`, `Consistency`, and facade
+     `DHCore.Dep.Logical`), with 100% totality and strict positivity checked by
+     GHC. Formalizes strict positivity and acyclic newtype checking
+     (`LogicalSig`, `checkLogicalSig`), the `EFix`-free two-level predicative
+     logical sub-judgment (`LogicalHasType`, `Level` `L0`/`L1`, and embedding
+     `logicalToHasType`), AVW17-aligned type shapes and coercion invariance
+     (`SkelTy`, `coPreservesSkel`, `rcoPreservesSkel`), weak-head normalization
+     with erased call-by-name and call-by-need transfer (`logicalNormalize`,
+     `logicalNormalizeRuntime`, `logicalNormalizeNeed`), canonical forms
+     (`logicalCanonicalData`, `logicalCanonicalMatch`, `logicalCanonicalPrim`),
+     reification (`reifyClosed`), logical consistency (`logicalConsistent`,
+     `logicalConsistentApp`), and all three necessity counterexamples in
+     unconstrained `HasType` (`efixInhabitsVoid`, `negNewtypeInhabitsVoid`,
+     `negDataInhabitsVoid`).
+   - **Slice 10a-2 (next, standalone under `src/DHCore/Dep/Logical/Sized/`):**
+     Formalize the standalone AVW17 sized-types model (`Size`, `Size0`,
+     `SizeUp`, `SizeMax`, `<#`, `<=#` entailment, `ExtSize`/`Infty`, polarized
+     size variance `+`/`-`, sized inductive recursion, and coinductive
+     corecursion via `Delayed`) and extend NbE and consistency without touching
+     core `DHCore.Dep.Syntax` or `DHCore.DepImport`.
+   - **Slice 10b (separate branch after `system-de` and `sized-types` land in
+     GHC):** Connect the compiler's `%L`/`%P` Core modality, wired-in
+     `GHC.Size`, positivity checks, and logical universe discipline to the
+     Slice 10a NbE proofs.
 
 ## Slice 11: Alignment with Pico and the fork
 
