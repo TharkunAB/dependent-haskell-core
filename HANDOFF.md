@@ -2,11 +2,11 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `986a1b4` (Slice 11h complete + Named `.ohs` v4
-Slices 1–3 + Slice 9b-1 Step 2; combined full gate `1,817 PASS,
-0 FAIL`, 792/792 at `-O0` and `-O2`, 5,181/5,181 total with 0/0/0,
-self-host 2,045 checked / 0 failed / 1,711 mutated rejected — `-28`
-`-O0` `patError` dead-join rows now skipped as planned by 11h).
+`origin/main` includes `866837e` (Combinators Milestone 5a full
+call-by-need adequacy + Slice 11h complete + Named `.ohs` v4 Slices
+1–3 + Slice 9b-1 Step 2; combined full gate `1,827 PASS, 0 FAIL`,
+797/797 at `-O0` and `-O2`, 5,519/5,519 total across 122 modules with
+0/0/0, self-host 2,045 checked / 0 failed / 1,711 mutated rejected).
 
 Work on the local branches, in their planned order:
 
@@ -67,13 +67,16 @@ Work on the local branches, in their planned order:
     plus read-only checks for `11g` (`U:f` without equations) and `11e`
     (`Tc_Type` skipped-binding sample).
 - **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4
-  are on `main`.
-  - In progress: Milestone 5a — `ParR` complete-development confluence,
-    standardization (`Star ParR -> RStepsTo`), full call-by-need
-    soundness to `RStep`, and converse termination transfer in
-    `DHCore.Dep.EraseThm.CallByNeed.*` (100% total).
-  - Next: Milestone 5b (verified Scott encoding, MicroHs bracket
-    abstraction, and Iota simulation inside `DHCore.Dep.*`).
+  and **Milestone 5a** are on `main` (`b78d12e..866837e`):
+  - Full two-way call-by-need adequacy (`DHCore.Dep.EraseThm.CallByNeed.*`,
+    6 new modules, all 100% total): Takahashi `ParR` complete
+    development and confluence (`devR`, `parRTriangle`, `parRConfluent`),
+    de Vrijer weight-bounded standardization (`standardize`,
+    `standardizeValue`, full soundness `needSoundRStep` to `RStepsTo`),
+    and lexicographically bounded converse termination transfer
+    (`needComplete`, `needCompleteDirect`, two-way `needAdequate`).
+  - In progress: Milestone 5b (verified Scott encoding, MicroHs bracket
+    abstraction, and Iota simulation inside `DHCore.Dep.*`, 100% total).
 - **Slice 11j** is done. PLAN Slice 11 records the results.
 - **The `Desc` spike** (untracked `spike/`) is on hold. It waits for two
   compiler fixes to be promoted:
