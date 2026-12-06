@@ -1445,33 +1445,80 @@ Order:
     - no checked count goes down.
 * **11d: theorem statements.** Each theorem of Appendix C gets a kernel
   theorem with the same statement or a stronger one.
-  - First step: read each statement from the PDF of the thesis. Several
-    statements in the audit were transcribed by a helper and nobody
-    checked them.
-  - The audit lists these as different. Confirm each one before you
-    change anything:
-    - the context lemmas C.5 to C.10, and part 6 of C.35 and C.36;
-    - substitution for every replacement, not only coherent ones (C.34);
-    - C.33, C.52 and C.59;
-    - C.75;
-    - the open form of C.86;
-    - the thesis form of progress (C.78);
-    - the lemmas on vectors of coercions;
-    - C.58: it holds only for `UTyApp`. `TyApp` accepts `EApp` at
-      `TArr mf` for each `mf`, and `EApp` erases to `UApp`, where
-      `PNBeta` fires. Pico allows no β-reduction at a matchable
-      application. Safety holds, because `CAppL` and `CAppR` decompose
-      only `TApp`. The fix is a matchability premise on `TyApp`, or an
-      erasure that keeps the matchability (11i).
+  - Step 1 (done 2026-12-06): read all 90 statements (C.1 to C.90) directly
+    from the thesis PDF (pages 221 to 267) and mapped each one in `NOTES.md`
+    ("Appendix C theorem mapping (Slice 11d)"). Also confirmed the thesis
+    gap in Theorem C.83 from PDF pages 100, 131, and 261 to 262
+    (`S_BetaIrrel` has no typing premise, while C.83 calls C.81; the
+    ill-typed term `(λa:_Irrel Type. λb:_Rel Type. a) {Type}` refutes the
+    untyped statement, so `eraseStep`'s `HasType` premise is necessary).
+  - Verified status of every item flagged by the audit:
+    - C.5 (`Rel(Rel(Γ)) = Rel(Γ)`): already implied by `Context.relaxRel
+      (Context.relaxAll g)` (`stronger`); only a standalone named alias is
+      missing.
+    - C.6, C.10, C.35, and C.36: parts 1 to 5 and part 7 (`Step`:
+      context-free for C.6, `StepLemmas.stepShift` for C.10,
+      `StepLemmas.stepSubst` for C.35 and C.36) are proved; **part 6
+      (`WfCtx`)** is the remaining gap (`ContextRelevance.relWfCtx` covers
+      only full `relCtx`, `LocalContext.weakenWfEntry` weakens one entry at
+      `InsZ`, and `Subst` has no `wfCtxSubst`).
+    - C.7 and C.8: `LocalContext.lookupEntryWf` returns weakened `WfEntry`
+      directly in full `g` rather than a subcontext `g' ⊆ Rel(g)`, with no
+      derivation-size bound. C.9 (context regularity from typing leaves) is
+      omitted by design because leaves omit `WfCtx` and `WfSig`.
+    - C.33 (`StepLemmas.valueSubst`): confirmed — requires coherent
+      `cohEvidence k0 e0` and `unreflect (reflect e0) :~: e0` for `VCastR`
+      target spines.
+    - C.34 (`Erase.eraseSubst*`): confirmed — requires coherent
+      `cohEvidence k0 e0` (arbitrary incoherent `Repl` cannot satisfy it
+      because `TVar` and `EVar` share `UVar`).
+    - C.52 (`Par.starNomSubst`, `starRepSubst`, `parsNomStarSubstParams`):
+      confirmed — each steps only one side; no combined two-sided
+      `a ~>* b` and `s ~>* s'` lemma is packaged.
+    - C.59 (`Erase.eraseSubstTy`/`eraseSubstE`): confirmed — in the single
+      de Bruijn namespace, coercion substitution substitutes `unitBody` and
+      shifts higher indices rather than leaving `eraseTy` unchanged.
+    - C.75 (canonical forms): confirmed — inlined per eliminator in
+      `DHCore.Dep.Eval`, with no standalone lemma (constructors are
+      saturated and `HasType` is separated from `HasKind`).
+    - C.78 (`Eval.progress`) and C.86 (`EraseThm.typesDoNotBlock`):
+      confirmed — both require empty context `[]` rather than any
+      irrelevant-only `Γ`, and `Progress` folds `CastRValue` into `Value`.
+    - Vector lemmas (C.21 to C.32, C.37, C.39 to C.42, C.45): confirmed —
+      `Cev_*` (C.21 to C.23, C.27) is tracked in 11e, `η@γ̄` (C.32) and
+      `build_kpush_co` (C.45) are tracked in 9b, and the remaining `Vec`
+      lemmas cover `KArgs`/`SlotsOk`/`EnvOk` separately.
+    - C.58: confirmed — holds for `UTyApp` (`Par.fromTyAppNom`). `TyApp`
+      accepts `EApp` at `TArr mf` for each `mf`, and `EApp` erases to
+      `UApp`, where `PNBeta` fires. Pico allows no β-reduction at a
+      matchable application. Safety holds, because `CAppL` and `CAppR`
+      decompose only `TApp` and `TyLam` builds only `Unmatchable` arrows.
+      The fix is a matchability premise on `TyApp`, or an erasure that
+      keeps the matchability (11i).
+    - Additional missing or partial Appendix C items identified in Step 1:
+      general strengthening (C.11), post-hoc scoping extraction from raw
+      derivations (C.12), type/kind/coercion determinacy (C.20 parts 1 and
+      2), value types (C.76), and (Almost) Congruence (C.90).
   - Acceptance: a table in NOTES.md maps each statement of Appendix C to
-    its kernel theorem.
+    its kernel theorem (done in Step 1), and remaining 11d lemmas are
+    proved in Step 2.
 * **11e: Pico coverage.**
   - `Type : Type` (`Tc_Type`): `Type` becomes a type of kind `Type`, and
     terms of kind `Type` check. The 2026-12-05 census has 309 self-host
     and 27 broad skips with the reason "not an algebraic datatype:
     `TYPE`". "Resume Slice 9" calls part of this group large
-    elimination. First confirm on a few skipped bindings that `Tc_Type`
-    covers them.
+    elimination. Diagnostic sample (2026-12-06, 10 skipped bindings across
+    `FamilyWitnesses.hs`, `Data.Category.Functor.Dependent`, and
+    `Data.Category.Limits.Dependent`, plus `.hi` family instances in
+    `Yoneda`/`Topos` and a scan of all 81 self-host modules): 0 bindings
+    need levity polymorphism (`TYPE r` or `RuntimeRep`); all use concrete
+    `Type = TYPE LiftedRep` in `PolyKinds` arguments (`Proxy @(k -> k ->
+    Type)`, `GenFunctor @Type @Type`) and open type-family LHS patterns
+    (`CatObj @Type ...`, `CompMor @Type ...`, `FMap @Type ...`). Thus
+    `Tc_Type` covers the `TYPE` occurrence, provided `FamilyPat` also
+    accepts `Type` as a generative pattern head (while large eliminations
+    such as `FObj` returning `Type` still need `Type`-returning family
+    results).
   - Case in types (`Ty_Case`), and the full `Alt_Default`.
   - The nominal forms of `Co_InstRel` and `Co_CInst`.
   - The decompositions under coercion lambdas: `Co_ArgKLam`,
@@ -1532,7 +1579,17 @@ Order:
     another (`plusV = plusW`). `unfoldSharedAxiom` must follow the alias
     to the equation of the other function. Until then, it fails closed.
   - A `U:f` family without equations is an opaque symbol today (sound).
-    Find out whether the fork emits a reduction of it in compiled code.
+    Confirmed (2026-12-06) against the fork compiler (`FamInstEnv`,
+    `Tc.Solver.Rewrite`, `Tc.Gen.HsType` Note `[Uninterpreted term
+    applications for TcPlugins]`): an equation-less `U:f`
+    (`ClosedTypeFamilyTyCon (CTF Nothing)`) never emits a reduction axiom
+    in standard compiled Core without plugins. Only an in-scope Given
+    equality (`CoVarCo`) or an active plugin (`UnivCo (PluginProv ...)`)
+    can rewrite it; when `publishUninterpCompiledTable` or
+    `uninterpEquationTables` publishes checked equations onto `U:f`, it
+    replaces `CTF Nothing` with a normal `CTF (Just ax)` family. Treating
+    equation-less `U:f` as an opaque symbol is therefore exact for
+    plugin-free Core.
   - `trTransCo`: casts in the middle type that `bridgeCastTy` does not
     handle fail closed. Cover them.
   - `WfKind` has no `KUnboxed`, so an existential at an unlifted kind
