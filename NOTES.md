@@ -1845,7 +1845,65 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
 Slice 10a-1 lives exclusively in `src/DHCore/Dep/Logical/` (`Positivity`,
 `Typing`, `Skeleton`, `NbE`, `Consistency`, and facade `DHCore.Dep.Logical`),
 with zero edits to `Syntax.hs`, `Typing.hs`, `Step.hs`, `Preserve.hs`,
-`Check.hs`, or `importer/*`.
+`Check.hs`, `OHS.hs`, `Surface/*`, or `importer/*`.
+
+### Provenance and Slice 10 stage boundary
+
+Slice 10a-1 is **not** derived from the System DE Coq mechanization. It is an
+original mechanization in Dependent Haskell over this Pico and System DR
+kernel, using the AVW17 type-shape and logical-relations NbE method.
+
+Slice 10 is divided into three distinct stages:
+
+* **Slice 10a-1 (merged here):** standalone logical soundness for the
+  non-recursive core of current `DHCore.Dep.Syntax`, guarded by strict
+  positivity, acyclic newtypes, `EFix`-freedom, and invisible two-level
+  predicative stratification (`L0`/`L1`).
+* **Slice 10a-2 (separate development under `DHCore.Dep.Sized`):**
+  standalone Agda/AVW17 sized inductive and coinductive types (`Size`,
+  `Size0`, `SizeUp`, `SizeMax`, `<#`, `<=#`, `ExtSize`, `Infty`) with guarded
+  recursion and corecursion (orthogonal sibling of `DHCore.Dep.Logical` and
+  `DHCore.Dep.Linear`).
+* **Slice 10b (future compiler integration):** connecting GHC Core's
+  `%L`/`%P` termination modality and `GHC.Size` primitives once GHC's
+  `logical-types` / `system-de` and `sized-types` branches land.
+
+### Invisible predicative stratification and GHC `logical-types` alignment
+
+Invisible predicative universe stratification (`L0`/`L1` in Slice 10a-1,
+generalizing to inferred finite levels) strictly inside `logical-types` / `%L`
+is also the planned design for GHC's `logical-types` branch. It closes
+`Type :: Type` (Hurkens, TLCA 1995) inside the logical fragment while leaving
+`Type :: Type` and ordinary Haskell syntax unchanged outside the extension (in
+programmatic `%P` code). See `Note [Universe stratification and Godel's
+incompleteness boundary]` in `DHCore.Dep.Logical.Typing`.
+
+### Reader glossary
+
+* **`LogicalSig`:** proves that every algebraic datatype in a signature is
+  strictly positive, every newtype is acyclic, and no type families or
+  impredicative existential slots appear.
+* **`LogicalWfSig`:** bundles a kernel well-formed signature (`WfSig`), a
+  `LogicalSig` witness, and the inferred least sound role table (`LeastRoles`).
+* **`Level` (`L0` / `L1`):** stratifies logical types into small types (`L0`)
+  and predicative Rank-1 polymorphism over small types (`L1`) to avoid
+  `Type :: Type` and respect Gödel's second incompleteness boundary.
+* **`LogicalHasType`:** proves that a term is well typed in the `EFix`-free,
+  stratified logical fragment over unchanged `DHCore.Dep.Syntax`.
+* **`logicalToHasType`:** embeds every `LogicalHasType` derivation directly
+  into the full kernel typing judgment `HasType`.
+* **`logicalNormalize`, `logicalNormalizeRuntime`, `logicalNormalizeNeed`:**
+  prove that every closed logical term terminates under typed small-step
+  evaluation, erased call-by-name evaluation, and erased call-by-need
+  evaluation.
+* **`logicalConsistent`, `logicalConsistentApp`:** prove that no closed
+  logical term inhabits an empty algebraic datatype (`MkDecl ks []`).
+* **`efixInhabitsVoid`, `negNewtypeInhabitsVoid`, `negDataInhabitsVoid`:**
+  construct closed `HasType` terms of type `Void` in the unconstrained kernel
+  to prove that `EFix`-freedom, acyclic newtypes, and strict positivity are
+  each necessary.
+
+### Technical design summary
 
 * **Strict positivity and acyclic newtypes (`DHCore.Dep.Logical.Positivity`):**
   `LogicalSig` enforces strict positivity on every algebraic datatype
@@ -1861,8 +1919,7 @@ with zero edits to `Syntax.hs`, `Typing.hs`, `Step.hs`, `Preserve.hs`,
   predicative levels (`L0` small types, `L1` Rank-1 polymorphism quantifying
   over `L0` types) to respect Gödel's second incompleteness boundary without
   relying on `Type :: Type`. `logicalToHasType` embeds every logical derivation
-  directly into the full kernel judgment `HasType`. Connecting GHC's `%L`/`%P`
-  Core modality waits for Slice 10b on a separate branch once `system-de` lands.
+  directly into the full kernel judgment `HasType`.
 * **AVW17 type shapes and coercion invariance (`DHCore.Dep.Logical.Skeleton`):**
   Following Abel, Vezzosi, and Winterhalter (ICFP 2017), `skelU` erases index
   arguments and phantom parameters, unfolds acyclic newtypes, and compiles each
@@ -1891,3 +1948,16 @@ with zero edits to `Syntax.hs`, `Typing.hs`, `Step.hs`, `Preserve.hs`,
   `negNewtypeInhabitsVoid` (Curry's paradox via a negative recursive newtype
   with zero `EFix`), and `negDataInhabitsVoid` (Curry's paradox via a negative
   datatype with zero `EFix` and zero newtypes).
+
+### Primary references for Slice 10a-1
+
+* Richard A. Eisenberg, *Dependent Types in Haskell: Theory and Practice*, PhD
+  thesis, University of Pennsylvania, 2016 (Pico).
+* Stephanie Weirich, Pritam Choudhury, Antoine Voizard, and Richard A.
+  Eisenberg, *"A Role for Dependent Types in Haskell"*, ICFP 2019 (System DR).
+* Andreas Abel, Andrea Vezzosi, and Théo Winterhalter, *"Normalization by
+  Evaluation for Sized Dependent Types"*, ICFP 2017 (AVW17).
+* Yiyun Liu and Stephanie Weirich, *"Dependently-Typed Programming with Logical
+  Equality Reflection"*, ICFP 2023 (System DE).
+* Antonius J. C. Hurkens, *"A Simplification of Girard's Paradox"*, TLCA 1995
+  (Hurkens' paradox).

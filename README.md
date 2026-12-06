@@ -163,8 +163,8 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
 
 ## Scope and current limitations
 
-1. **Type safety and erasure, not yet logical soundness.**
-   The kernel proves type safety (progress, preservation, coercion consistency) and erasure simulation, **not** logical consistency (`Void` is still inhabited via `EFix` and `Type :: Type`). Bridging this gap requires four additions tracked in [GOALS.md](GOALS.md) and [PLAN.md](PLAN.md) (Slice 10):
+1. **Full `HasType` proves type safety; standalone logical soundness lives in `DHCore.Dep.Logical`.**
+   The full kernel (`HasType`) proves type safety (progress, preservation, coercion consistency) and erasure simulation, not logical consistency (`Void` is inhabited via `EFix`, negative datatypes, and negative recursive newtypes). The standalone `EFix`-free fragment in `DHCore.Dep.Logical` (Slice 10a-1, described below) proves normalization and logical consistency over unchanged `DHCore.Dep.Syntax`. Completing full logical soundness for GHC Core requires the remaining Slice 10 stages tracked in [GOALS.md](GOALS.md) and [PLAN.md](PLAN.md):
    * *Termination modality and mode separation* (connecting to [System DE](https://doi.org/10.1145/3607852)): exclude `EFix`, partial matches, exceptions, `IO`, and unsafe casts from the logical fragment (`%L`), and prevent programmatic (`%P`) terms from entering logical positions.
    * *Strict positivity and guarded recursive newtypes:* forbid negative datatypes and unguarded recursive newtypes in the logical fragment.
    * *Universe stratification:* replace `Type :: Type` in the logical fragment with stratified universes (`Type 0 : Type 1 : ...`), because an impredicative self-typed universe admits Hurkens' paradox even without `EFix` or negative datatypes.
@@ -189,11 +189,37 @@ OK   deepTwo :: (T1 ('C0_1 ('C0_1 ('C0_0))))
    * Remaining GHC Core forms in Slice 9 (broader representational evidence, heterogeneous kind coercions, broader open/closed families, kind polymorphism — including unspecialized kind-polymorphic `GHC.Exists` combinators — scoped dictionary selectors, and broader unboxed/primitive and `IO` contracts) remain open in [PLAN.md](PLAN.md).
    * `DHCore.Dep.EraseThm.CallByNeed` proves call-by-need soundness and unconditional progress over shared `RLet` bindings, while full call-by-need completeness (converse termination via `ParR` confluence and standardization) and verified bracket abstraction remain open in [combinators.md](combinators.md).
 
+## Logical soundness (`DHCore.Dep.Logical`)
+
+`DHCore.Dep.Logical` proves normalization, canonical forms, and logical consistency for a standalone `EFix`-free fragment of `DHCore.Dep.Syntax`, with zero edits to the core kernel or importer. It is **not** derived from the System DE Coq mechanization; it is an original mechanization over this Pico and System DR kernel using the AVW17 type-shape and logical-relations NbE method.
+
+Slice 10 is split into three explicit stages:
+
+* **Slice 10a-1 (`DHCore.Dep.Logical`):** the non-recursive core of current `DHCore.Dep.Syntax`, with strict positivity, acyclic newtypes, `EFix`-freedom, and invisible two-level predicative stratification (`L0`/`L1`).
+* **Slice 10a-2 (separate development under `DHCore.Dep.Sized`):** standalone Agda/AVW17 sized inductive and coinductive types with guarded recursion and corecursion (orthogonal sibling of `DHCore.Dep.Logical` and `DHCore.Dep.Linear`).
+* **Slice 10b (future integration):** wiring GHC Core's `%L`/`%P` termination modality and `GHC.Size` primitives once GHC's `logical-types` / `system-de` and `sized-types` branches land.
+
+The invisible predicative stratification (`L0`/`L1`, generalizing to inferred finite levels) also matches the planned design for GHC's `logical-types` branch: it closes `Type :: Type` (Hurkens 1995) strictly inside logical code (`%L`) while leaving `Type :: Type` and ordinary Haskell syntax unchanged in programmatic (`%P`) code.
+
+**Key definitions in `DHCore.Dep.Logical`:**
+
+* **`LogicalSig`:** proves that every algebraic datatype in a signature is strictly positive, every newtype is acyclic, and no type families or impredicative existential slots appear.
+* **`LogicalWfSig`:** bundles a kernel well-formed signature (`WfSig`), a `LogicalSig` proof, and the inferred least sound role table (`LeastRoles`).
+* **`Level` (`L0` / `L1`):** stratifies logical types into small types (`L0`) and predicative Rank-1 polymorphism over small types (`L1`) to avoid `Type :: Type`.
+* **`LogicalHasType`:** proves that a term is well typed in the `EFix`-free, stratified logical fragment over unchanged `DHCore.Dep.Syntax`.
+* **`logicalToHasType`:** embeds every `LogicalHasType` derivation directly into the full kernel typing judgment `HasType`.
+* **`logicalNormalize`, `logicalNormalizeRuntime`, `logicalNormalizeNeed`:** prove that every closed logical term terminates under typed small-step evaluation, erased call-by-name evaluation, and erased call-by-need evaluation.
+* **`logicalConsistent`, `logicalConsistentApp`:** prove that no closed logical term inhabits an empty algebraic datatype (`MkDecl ks []`).
+* **`efixInhabitsVoid`, `negNewtypeInhabitsVoid`, `negDataInhabitsVoid`:** construct closed `HasType` terms of type `Void` in the unconstrained kernel to show that `EFix`-freedom, acyclic newtypes, and strict positivity are each necessary.
+
 ## Academic foundations and prior art
 
 * **Pico / Dependent Haskell Core:** Richard A. Eisenberg, [*Dependent Types in Haskell: Theory and Practice*](https://arxiv.org/abs/1610.07978) (PhD thesis, University of Pennsylvania, 2016). Chapter 5 defines Pico and the coercion-consistency proof structure followed by `DHCore.Dep.*`.
 * **System DC and type erasure:** Stephanie Weirich, Antoine Voizard, Pedro Henrique Azevedo de Amorim, and Richard A. Eisenberg, [*A Specification for Dependent Types in Haskell*](https://doi.org/10.1145/3110275) (ICFP 2017; [Coq mechanization](https://github.com/sweirich/corespec)). Defines System DC and its type-erasure theorems (`DHCore.Dep.EraseThm`).
-* **System DE and logical equality reflection:** Yiyun Liu and Stephanie Weirich, [*Dependently-Typed Programming with Logical Equality Reflection*](https://doi.org/10.1145/3607852) (ICFP 2023; [Coq mechanization](https://github.com/yiyunliu/LogicProgram)). Defines the logical/programmatic termination modality targeted for future logical soundness.
+* **System DR and dependent roles:** Stephanie Weirich, Pritam Choudhury, Antoine Voizard, and Richard A. Eisenberg, [*A Role for Dependent Types in Haskell*](https://doi.org/10.1145/3341705) (ICFP 2019). Defines nominal/representational role separation for dependent types (`DHCore.Dep.Roles`, `DHCore.Dep.Logical.Skeleton`).
+* **AVW17 sized-type NbE:** Andreas Abel, Andrea Vezzosi, and Théo Winterhalter, [*Normalization by Evaluation for Sized Dependent Types*](https://doi.org/10.1145/3110277) (ICFP 2017). Defines the type-shape erasure and logical-relations NbE method used in `DHCore.Dep.Logical.{Skeleton,NbE}`.
+* **System DE and logical equality reflection:** Yiyun Liu and Stephanie Weirich, [*Dependently-Typed Programming with Logical Equality Reflection*](https://doi.org/10.1145/3607852) (ICFP 2023; [Coq mechanization](https://github.com/yiyunliu/LogicProgram)). Defines the `%L`/`%P` logical/programmatic termination modality targeted for future Slice 10b integration.
+* **Hurkens' paradox:** Antonius J. C. Hurkens, [*A Simplification of Girard's Paradox*](https://doi.org/10.1007/BFb0014058) (TLCA 1995). Shows why `Type :: Type` is logically inconsistent without predicative stratification (`DHCore.Dep.Logical.Typing`).
 * **Lean4Lean:** Mario Carneiro, [*Lean4Lean: Verifying a Typechecker for Lean, in Lean*](https://arxiv.org/abs/2403.14064) (2024; [GitHub](https://github.com/digama0/lean4lean)). Inspires writing a self-hosted kernel and decoupled binary artifact checker (`.olean` / `.ohs`) in the language itself.
 * **MetaCoq:** Matthieu Sozeau, Simon Boulier, Yannick Forster, Nicolas Tabareau, and Théo Winterhalter, [*Coq Coq Correct! Verification of Type Checking and Erasure for Coq, in Coq*](https://doi.org/10.1145/3371076) (POPL 2020; [project site](https://metacoq.github.io/)). Verified type checking and erasure for a proof-assistant kernel.
 * **Call-by-need lambda calculus:** Zena M. Ariola and Matthias Felleisen, [*The Call-by-Need Lambda Calculus*](https://doi.org/10.1017/S0956796897002724) (JFP 1997); John Maraist, Martin Odersky, and Philip Wadler, [*The Call-by-Need Lambda Calculus*](https://doi.org/10.1017/S0956796898003037) (JFP 1998); John Launchbury (POPL 1993); Joachim Breitner ([JFP 2018](https://doi.org/10.1017/S0956796817000144)). Basis for `DHCore.Dep.EraseThm.CallByNeed`.

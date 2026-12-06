@@ -139,16 +139,18 @@ Slice 10a stays in Slice 10b on a separate branch until @system-de@ and
 
 {- Note [Universe stratification and Godel's incompleteness boundary]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-Although 'DHCore.Dep.Syntax' currently keeps 'KType' as a kind rather than a
-type (no @Type :: Type@ yet; see PLAN.md Slice 11e), impredicative
+An impredicative @Type :: Type@ universe is logically inconsistent even
+without 'EFix' or negative datatypes, by Hurkens' simplification of Girard's
+paradox (Hurkens, TLCA 1995). Even while 'DHCore.Dep.Syntax' keeps 'KType'
+as a kind rather than a type (see PLAN.md Slice 11e), impredicative
 quantification at 'TAll _ KType' still requires a metatheory strictly stronger
 than the object language. By Godel's second incompleteness theorem (GOALS.md),
 a total, strictly positive metatheory proves normalization and consistency for
 predicative universe levels strictly below its own strength without relying on
 Haskell's @Type :: Type@ loophole.
 
-Slice 10a-1 therefore stratifies logical types into two predicative levels
-('Level'):
+Slice 10a-1 therefore stratifies logical types into two invisible predicative
+levels ('Level'):
 
   * 'L0' (small types): 'TMatchability', 'TPrim', 'TArr', 'TPi', index
     quantification @TAll mf (KTy a)@, coercion arrows 'TCoArr'/'TCoArrR',
@@ -164,6 +166,24 @@ In "DHCore.Dep.Logical.NbE", 'Red0' interprets 'L0' over type shapes
 ('SkelTy') and strictly positive 'MuData' fixpoints, and 'Red1' is a strictly
 positive GADT layered strictly above 'Red0'. Neither layer invokes @Type ::
 Type@ circularly.
+
+This same design guides GHC's planned @logical-types@ branch: invisible
+predicative universe stratification (generalizing 'L0'/'L1' to inferred finite
+levels) applies strictly inside @logical-types@ / @%L@, closing @Type :: Type@
+(Hurkens 1995) inside the logical fragment while leaving @Type :: Type@ and
+ordinary Haskell syntax unchanged in programmatic (@%P@) code.
+
+Primary references:
+  * Richard A. Eisenberg, Dependent Types in Haskell: Theory and Practice,
+    PhD thesis, University of Pennsylvania, 2016 (Pico).
+  * Stephanie Weirich, Pritam Choudhury, Antoine Voizard, and Richard A.
+    Eisenberg, "A Role for Dependent Types in Haskell", ICFP 2019 (System DR).
+  * Andreas Abel, Andrea Vezzosi, and Théo Winterhalter, "Normalization by
+    Evaluation for Sized Dependent Types", ICFP 2017 (AVW17).
+  * Yiyun Liu and Stephanie Weirich, "Dependently-Typed Programming with
+    Logical Equality Reflection", ICFP 2023 (System DE).
+  * Antonius J. C. Hurkens, "A Simplification of Girard's Paradox",
+    TLCA 1995 (Hurkens' paradox).
 -}
 
 -- | Predicative universe level of the Slice 10a-1 logical fragment.
