@@ -1182,3 +1182,33 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
   `UninterpTableId` (`U:mkTagE`) into a protected retained argument.
   `preInlineLetUnconditionally` and `postInlineUnconditionally` now keep live
   table-owning bindings out of unconditional inlining in `RetainedCore` mode.
+
+## 2026-12-06 update: Named `.ohs` v4 and per-item ABI hashing
+
+* **Named `.ohs` v4 (`importer/DHCoreHost/OHS.hs`, `importer/DHCoreHost/Link.hs`):**
+  Format version 4 replaces positional signature merging (`mergeSig`,
+  `computePrefixMap`), heuristic structural seeding (`seedTyFromUpstream`),
+  and whole-module MD5 fingerprints (`OhsImport`) with canonical names
+  (`DeclKey`, `GlobalKey`, `OhsSlotRef`) and per-item ABI hashes.
+* **Per-slot virtual base and ABI separation:** Each module declares only
+  the upstream declaration entries (`DeclImport`) and global slots
+  (`OhsGlobalImport`) that it references. `valAbiHash` covers a binding's
+  key, assumed flag, and canonicalized type while excluding its body,
+  because `KVarR` (`ERet a`) and `KVarO` (`ETerm a`) expose the same type
+  to value consumers. `eqAbiHash` covers the canonicalized type and body
+  of an `OhsTransparent` binding. Reordering upstream bindings, adding
+  unrelated upstream declarations or bindings, or editing an opaque proof
+  body preserves downstream ABI compatibility without re-exporting. Editing
+  a transparent body invalidates `SlotEq` consumers with `ABI hash mismatch`
+  while keeping `SlotVal`-only consumers valid.
+* **Bundled non-`.ohs` declarations:** Declarations whose owning module is
+  not among the linked `--dep` modules (for example `GHC.Internal.Types.Bool`
+  or `DKProxy`) are emitted as `DeclDef` in every `.ohs` that uses them.
+  `resolveDecls` deduplicates identical definitions across diamond branches
+  (verifying both ABI hash and verbatim remapped `Decl` equality) and
+  rejects conflicting definitions.
+* **Zero kernel changes:** All naming, packing, linking, and ABI hashing
+  live strictly in `importer/DHCoreHost/` and `importer/DHCore/DepImport.hs`.
+  `src/DHCore/Dep/*` is unchanged, keeping 100% kernel totality intact.
+  `dhcore-check`, `test-ohs-link`, `dhcore-comb`, and `test-comb` remain
+  GHC-free.

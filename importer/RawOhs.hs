@@ -1,7 +1,7 @@
 {-# LANGUAGE GADTs #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | GHC-free checks for @.ohs@ serialization round-trips, transparent
+{- | GHC-free checks for @.ohs@ v4 serialization round-trips, transparent
 'CheckedEnv' unfolding through @.ohs@, tamper generation with
 @ohsKernelChecked = True@, and an assumed row whose type does not kind-check.
 -}
@@ -13,14 +13,19 @@ import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), RCo (..), SlotTag (..),
 import DHCoreHost.CheckedEnv (CheckOutcome (..), checkAndExtendEnv, extendAssumedInEnv, initCheckedEnv, localAssumptions)
 import DHCoreHost.Mutate (mutate)
 import DHCoreHost.OHS (
+    DeclKey (..),
+    GlobalKey (..),
     OhsBinding (..),
+    OhsDeclEntry (..),
     OhsModule (..),
     OhsStatus (..),
     decodeOhs,
     encodeOhs,
     ohsFormatVersion,
     readOhsFile,
+    stampOhsAbiHashes,
     writeOhsFile,
+    zeroFingerprint,
  )
 import Data.Nat.Dependent (Nat (..))
 import qualified Data.Set as Set
@@ -30,61 +35,74 @@ n0, n1 :: Nat
 n0 = Zero
 n1 = Succ Zero
 
-transparentSample :: OhsModule
+transparentSample :: Either String OhsModule
 transparentSample =
-    let natTy = TCon n0
+    let modName = "RawOhsTransparent"
+        natTy = TCon n0
         tagTy i = tConApp n1 [i]
         zeroE = ECon n0 n0 [] [] [] [] []
         proZ = TPro n0 n0 [] []
         mkTagZ = ECon n1 n0 [proZ] [] [] [] []
-        sig :: Sig
-        sig =
-            [ MkDecl [] [MkCon [], MkCon [SField natTy]]
-            , MkDecl [KTy natTy] [MkCon []]
+        decls =
+            [ DeclDef (DKTyCon modName "Nat" []) (MkDecl [] [MkCon [], MkCon [SField natTy]]) zeroFingerprint
+            , DeclDef (DKTyCon modName "Tag" []) (MkDecl [KTy natTy] [MkCon []]) zeroFingerprint
             ]
         -- Binding 0 (transparent): zDef :: Nat = Z, exposing CoVar 0 :: TVar 1 ~ 'Z.
-        b0 = OhsBinding "zDef" OhsTransparent (Just natTy) (Just zeroE) ""
+        b0 = OhsBinding "zDef" (GKBinding modName "zDef") OhsTransparent (Just natTy) (Just zeroE) "" zeroFingerprint Nothing
         -- Binding 1: casts MkTag @Z :: Tag Z to Tag zDef using CoVar 0.
-        b1 = OhsBinding "useTransparent" OhsVerified (Just (tagTy (TVar n1))) (Just (ECast mkTagZ (CoCon n1 [CoSym (CoVar n0)]))) ""
-     in OhsModule
-            { ohsVersion = ohsFormatVersion
-            , ohsModuleName = "RawOhsTransparent"
-            , ohsOptLevel = 0
-            , ohsSafeMode = "None"
-            , ohsImports = []
-            , ohsSig = sig
-            , ohsBindings = [b0, b1]
-            , ohsKernelChecked = False
-            }
+        b1 =
+            OhsBinding
+                "useTransparent"
+                (GKBinding modName "useTransparent")
+                OhsVerified
+                (Just (tagTy (TVar n1)))
+                (Just (ECast mkTagZ (CoCon n1 [CoSym (CoVar n0)])))
+                ""
+                zeroFingerprint
+                Nothing
+     in stampOhsAbiHashes
+            OhsModule
+                { ohsVersion = ohsFormatVersion
+                , ohsModuleName = modName
+                , ohsOptLevel = 0
+                , ohsSafeMode = "None"
+                , ohsImportModules = []
+                , ohsDecls = decls
+                , ohsGlobalImports = []
+                , ohsBindings = [b0, b1]
+                , ohsKernelChecked = False
+                }
 
 {- | An assumed row whose type does not kind-check, and later rows. Only the row
 that uses the assumed row fails with it (Note [Assumed rows whose types do not
 kind-check] in "DHCoreHost.CheckedEnv").
 -}
-illKindedSample :: OhsModule
+illKindedSample :: Either String OhsModule
 illKindedSample =
-    let natTy = TCon n0
+    let modName = "RawOhsIllKinded"
+        natTy = TCon n0
         zeroE = ECon n0 n0 [] [] [] [] []
         oneE = ECon n0 n1 [] [TagTm] [] [] [zeroE]
-        sig :: Sig
-        sig = [MkDecl [] [MkCon [], MkCon [SField natTy]]]
+        decls = [DeclDef (DKTyCon modName "Nat" []) (MkDecl [] [MkCon [], MkCon [SField natTy]]) zeroFingerprint]
         -- Nat has no parameters, so Nat Nat does not kind-check.
-        b0 = OhsBinding "badRow" OhsAssumed (Just (TApp natTy natTy)) Nothing "assumed"
-        b1 = OhsBinding "zeroRow" OhsVerified (Just natTy) (Just zeroE) ""
+        b0 = OhsBinding "badRow" (GKBinding modName "badRow") OhsAssumed (Just (TApp natTy natTy)) Nothing "assumed" zeroFingerprint Nothing
+        b1 = OhsBinding "zeroRow" (GKBinding modName "zeroRow") OhsVerified (Just natTy) (Just zeroE) "" zeroFingerprint Nothing
         -- Uses badRow (index 1). With any type for badRow of the form
         -- forall a. a -> a, this term has the type Nat.
-        b2 = OhsBinding "usesBad" OhsVerified (Just natTy) (Just (EApp (ETApp (EVar n1) natTy) zeroE)) ""
-        b3 = OhsBinding "oneRow" OhsVerified (Just natTy) (Just oneE) ""
-     in OhsModule
-            { ohsVersion = ohsFormatVersion
-            , ohsModuleName = "RawOhsIllKinded"
-            , ohsOptLevel = 0
-            , ohsSafeMode = "None"
-            , ohsImports = []
-            , ohsSig = sig
-            , ohsBindings = [b0, b1, b2, b3]
-            , ohsKernelChecked = False
-            }
+        b2 = OhsBinding "usesBad" (GKBinding modName "usesBad") OhsVerified (Just natTy) (Just (EApp (ETApp (EVar n1) natTy) zeroE)) "" zeroFingerprint Nothing
+        b3 = OhsBinding "oneRow" (GKBinding modName "oneRow") OhsVerified (Just natTy) (Just oneE) "" zeroFingerprint Nothing
+     in stampOhsAbiHashes
+            OhsModule
+                { ohsVersion = ohsFormatVersion
+                , ohsModuleName = modName
+                , ohsOptLevel = 0
+                , ohsSafeMode = "None"
+                , ohsImportModules = []
+                , ohsDecls = decls
+                , ohsGlobalImports = []
+                , ohsBindings = [b0, b1, b2, b3]
+                , ohsKernelChecked = False
+                }
 
 tamperFirst :: [OhsBinding] -> Maybe [OhsBinding]
 tamperFirst [] = Nothing
@@ -104,10 +122,15 @@ main = do
         Left err -> fail ("round-trip decode failed: " ++ err)
         Right m2 -> unless (m2 == m) $ fail "round-trip .ohs mismatch"
     tamperedBinds <- maybe (fail "no mutable binding found to tamper") pure (tamperFirst (ohsBindings m))
-    -- Keep ohsKernelChecked = True to verify dhcore-check never trusts the disk flag.
-    writeOhsFile tamperedPath m{ohsBindings = tamperedBinds, ohsKernelChecked = True}
-    writeOhsFile transparentPath transparentSample
-    writeOhsFile illKindedPath illKindedSample
+    -- Re-stamp ABI hashes and keep ohsKernelChecked = True so dhcore-check and
+    -- dhcore-comb must reject the bad body in the kernel rather than by disk hash.
+    tamperedMod <-
+        either fail pure (stampOhsAbiHashes m{ohsBindings = tamperedBinds, ohsKernelChecked = True})
+    transMod <- either fail pure transparentSample
+    illMod <- either fail pure illKindedSample
+    writeOhsFile tamperedPath tamperedMod
+    writeOhsFile transparentPath transMod
+    writeOhsFile illKindedPath illMod
     checkTransparentAssumptions
     putStrLn "PASS .ohs round-trip, tamper generation, transparent assumptions, and sample generation"
 

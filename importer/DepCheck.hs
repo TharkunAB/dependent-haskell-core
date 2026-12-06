@@ -21,8 +21,6 @@ import DHCoreHost.CheckedEnv (
     extendAssumedRowInEnv,
     formatAssumptions,
     inferInCheckedEnv,
-    initCheckedEnv,
-    toCheckedOhs,
  )
 import DHCoreHost.Link (
     LinkedModule (..),
@@ -33,18 +31,15 @@ import DHCoreHost.Link (
 import DHCoreHost.Mutate (mutate, prettyTy)
 import DHCoreHost.OHS (
     OhsBinding (..),
-    OhsImport (..),
     OhsModule (..),
     OhsStats (..),
     OhsStatus (..),
     inspectOhsBytes,
-    ohsFingerprint,
     readOhsFile,
     writeOhsFile,
  )
 import qualified Data.ByteString.Lazy as LBS
 import Data.List (intercalate)
-import Data.Maybe (isJust)
 import qualified Data.Set as Set
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -84,13 +79,13 @@ report mode outcomes = do
 checkRow ::
     Mode ->
     Bool ->
-    (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding]) ->
+    (CheckedEnv, [Outcome], [(Outcome, Maybe String)]) ->
     OhsBinding ->
-    IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding])
-checkRow mode explain (env, outs, muts, outBinds) b = case ohbStatus b of
+    IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)])
+checkRow mode explain (env, outs, muts) b = case ohbStatus b of
     OhsSkipped -> do
         when (mode /= Mutate) (putStrLn ("SKIP " ++ ohbName b ++ ": " ++ ohbReason b))
-        pure (env, Skipped : outs, skipMut, b : outBinds)
+        pure (env, Skipped : outs, skipMut)
     OhsAssumed -> case ohbType b of
         Nothing -> putStrLn ("FAIL " ++ ohbName b ++ ": assumed binding missing type in .ohs") >> exitFailure
         Just ty -> case extendAssumedInEnv env (ohbName b) ty (ohbReason b) of
@@ -98,10 +93,10 @@ checkRow mode explain (env, outs, muts, outBinds) b = case ohbStatus b of
             -- See Note [Assumed rows whose types do not kind-check] in "DHCoreHost.CheckedEnv".
             CheckFailed env' msg -> do
                 when (mode /= Mutate) (putStrLn ("FAIL " ++ msg))
-                pure (env', Failed : outs, skipMut, b : outBinds)
+                pure (env', Failed : outs, skipMut)
             CheckPassed env' _ _ -> do
                 when (mode /= Mutate) (putStrLn ("SKIP " ++ ohbName b ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ ohbReason b))
-                pure (env', Skipped : outs, skipMut, b : outBinds)
+                pure (env', Skipped : outs, skipMut)
     st -> case (ohbType b, ohbBody b) of
         (Just ty, Just expr) -> do
             let mutRes =
@@ -112,7 +107,7 @@ checkRow mode explain (env, outs, muts, outBinds) b = case ohbStatus b of
                 Mutate ->
                     let next env' =
                             let m = maybe (Skipped, Nothing) id mutRes
-                             in fst m `seq` pure (env', Skipped : outs, m : muts, b : outBinds)
+                             in fst m `seq` pure (env', Skipped : outs, m : muts)
                      in case extendAssumedRowInEnv env (ohbName b) st ty "" of
                             CheckScopeError err -> putStrLn ("FAIL " ++ err) >> exitFailure
                             CheckFailed env' _ -> next env'
@@ -122,8 +117,7 @@ checkRow mode explain (env, outs, muts, outBinds) b = case ohbStatus b of
                     CheckFailed env' msg -> do
                         putStrLn ("FAIL " ++ msg)
                         let muts' = maybe muts (: muts) mutRes
-                            failedBind = b{ohbStatus = OhsAssumed, ohbBody = Nothing, ohbReason = msg}
-                        pure (env', Failed : outs, muts', failedBind : outBinds)
+                        pure (env', Failed : outs, muts')
                     CheckPassed env' mRoots mVal -> do
                         let assumpSuffix = case mRoots of
                                 Just roots | not (Set.null roots) -> " [assumes: " ++ formatAssumptions roots ++ "]"
@@ -136,7 +130,7 @@ checkRow mode explain (env, outs, muts, outBinds) b = case ohbStatus b of
                             Just roots -> roots `seq` putStrLn ("LOCAL ASSUMPTIONS " ++ ohbName b ++ ": " ++ formatAssumptions roots)
                             Nothing -> pure ()
                         let muts' = maybe muts (: muts) mutRes
-                        pure (env', Passed : outs, muts', b : outBinds)
+                        pure (env', Passed : outs, muts')
         _ -> putStrLn ("FAIL " ++ ohbName b ++ ": verified binding missing type or body in .ohs") >> exitFailure
   where
     skipMut = if mode == Both || mode == Mutate then (Skipped, Nothing) : muts else muts
@@ -165,16 +159,22 @@ main = do
                 Right st -> do
                     putStrLn ("module: " ++ stModuleName st ++ " (ohs v" ++ show (stVersion st) ++ ", -O" ++ show (stOptLevel st) ++ ", checked=" ++ show (stKernelChecked st) ++ ")")
                     putStrLn ("safe mode: " ++ stSafeMode st)
-                    unless (null (stImports st)) $
-                        putStrLn ("imports: " ++ intercalate ", " [oiModule i ++ "@" ++ show (oiFingerprint i) | i <- stImports st])
+                    unless (null (stImportModules st)) $
+                        putStrLn ("imports: " ++ intercalate ", " (stImportModules st))
                     putStrLn
                         ( "size: "
                             ++ show (stBytes st)
                             ++ " bytes, "
                             ++ show (stNodeCount st)
                             ++ " DAG nodes, "
-                            ++ show (stDeclCount st)
-                            ++ " decls"
+                            ++ show (stDeclImportCount st + stDeclDefCount st)
+                            ++ " decls ("
+                            ++ show (stDeclImportCount st)
+                            ++ " imports, "
+                            ++ show (stDeclDefCount st)
+                            ++ " defs), "
+                            ++ show (stGlobalImportCount st)
+                            ++ " global imports"
                         )
                     putStrLn
                         ( "bindings: "
@@ -190,32 +190,24 @@ main = do
         else do
             ohs <- readOhsFile ohsPath >>= either (\err -> putStrLn ("invalid .ohs: " ++ err) >> exitFailure) pure
             when (optExplain opts) $ putStrLn ("GHC Safe Haskell mode: " ++ ohsSafeMode ohs)
-            let keepBodies = optEval opts || isJust (optWriteChecked opts)
+            let keepBodies = optEval opts
                 trackAssump = mode /= Mutate
-            (env0, targetBinds, outImports) <-
-                if null (optDeps opts) && null (ohsImports ohs)
-                    then case initCheckedEnv keepBodies (optEval opts) trackAssump (ohsSig ohs) of
-                        Left err -> putStrLn ("kernel check failed: " ++ err) >> exitFailure
-                        Right e -> do
-                            putStrLn ("signature: " ++ show (length (ohsSig ohs)) ++ " datatypes, well formed")
-                            pure (e, ohsBindings ohs, ohsImports ohs)
-                    else do
-                        depMods <-
-                            mapM
-                                (\p -> readOhsFile p >>= either (\err -> putStrLn ("invalid --dep .ohs (" ++ p ++ "): " ++ err) >> exitFailure) pure)
-                                (optDeps opts)
-                        linked <- case linkOhsModules depMods ohs of
-                            Left err -> putStrLn ("linking failed: " ++ err) >> exitFailure
-                            Right l -> pure l
-                        envUp <- case verifyLinkedUpstreams keepBodies (optEval opts) trackAssump linked of
-                            Left err -> putStrLn ("upstream kernel check failed: " ++ err) >> exitFailure
-                            Right e -> pure e
-                        let nUpMods = length (loUpstreams linked)
-                            nUpBinds = sum [length (lmBindings u) | u <- loUpstreams linked]
-                        putStrLn ("signature: " ++ show (length (loSig linked)) ++ " datatypes, well formed")
-                        putStrLn ("upstreams: " ++ show nUpMods ++ " modules verified (" ++ show nUpBinds ++ " bindings)")
-                        pure (envUp, lmBindings (loTarget linked), [OhsImport (ohsModuleName m) (ohsFingerprint m) | m <- depMods])
-            (envFinal, plainRev, mutRev, outBindsRev) <- foldM (checkRow mode (optExplain opts)) (env0, [], [], []) targetBinds
+            depMods <-
+                mapM
+                    (\p -> readOhsFile p >>= either (\err -> putStrLn ("invalid --dep .ohs (" ++ p ++ "): " ++ err) >> exitFailure) pure)
+                    (optDeps opts)
+            linked <- case linkOhsModules depMods ohs of
+                Left err -> putStrLn ("linking failed: " ++ err) >> exitFailure
+                Right l -> pure l
+            env0 <- case verifyLinkedUpstreams keepBodies (optEval opts) trackAssump linked of
+                Left err -> putStrLn ("upstream kernel check failed: " ++ err) >> exitFailure
+                Right e -> pure e
+            putStrLn ("signature: " ++ show (length (loSig linked)) ++ " datatypes, well formed")
+            unless (null (loUpstreams linked)) $ do
+                let nUpMods = length (loUpstreams linked)
+                    nUpBinds = sum [length (lmBindings u) | u <- loUpstreams linked]
+                putStrLn ("upstreams: " ++ show nUpMods ++ " modules verified (" ++ show nUpBinds ++ " bindings)")
+            (_, plainRev, mutRev) <- foldM (checkRow mode (optExplain opts)) (env0, [], []) (lmBindings (loTarget linked))
             when (mode /= Mutate) (report mode plainRev)
             when (mode == Both || mode == Mutate) $ do
                 let results = reverse mutRev
@@ -224,13 +216,5 @@ main = do
             case optWriteChecked opts of
                 Nothing -> pure ()
                 Just outPath -> do
-                    let checkedOhs =
-                            toCheckedOhs
-                                envFinal
-                                (ohsModuleName ohs)
-                                (ohsOptLevel ohs)
-                                (ohsSafeMode ohs)
-                                outImports
-                                (reverse outBindsRev)
-                    writeOhsFile outPath checkedOhs
+                    writeOhsFile outPath ohs{ohsKernelChecked = mode /= Mutate}
                     putStrLn ("WROTE checked .ohs -> " ++ outPath)

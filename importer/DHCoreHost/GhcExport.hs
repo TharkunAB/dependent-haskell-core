@@ -139,10 +139,12 @@ toUpstreamEnv :: LinkedUpstream -> UpstreamEnv
 toUpstreamEnv lu =
     UpstreamEnv
         { ueSig = luSig lu
+        , ueDeclKeys = luDeclKeys lu
         , ueBindings =
             [ UpstreamBinding
                 { ubModule = lmName lm
                 , ubName = ohbName b
+                , ubKey = ohbKey b
                 , ubTransparent = ohbStatus b == OhsTransparent
                 , ubAssumed = ohbStatus b == OhsAssumed
                 , ubType = ty

@@ -21,7 +21,7 @@ This executable verifies:
 -}
 module Main (main) where
 
-import Control.Monad (foldM, unless, when)
+import Control.Monad (unless, when)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm, evalRTerm)
 import qualified DHCore.Dep.Force as DepForce
@@ -35,12 +35,9 @@ import DHCore.Dep.Syntax (
     unmatchableTy,
  )
 import DHCoreHost.CheckedEnv (
-    CheckOutcome (..),
-    CheckedEnv,
-    checkAndExtendEnv,
+    CheckedEntry (..),
+    checkedEnvEntries,
     checkedEnvSig,
-    extendAssumedInEnv,
-    initCheckedEnv,
  )
 import DHCoreHost.Combinators (
     CombExpr (..),
@@ -74,7 +71,8 @@ import DHCoreHost.Iota (
     readIotaBool,
     readIotaNat,
  )
-import DHCoreHost.OHS (OhsBinding (..), OhsModule (..), OhsStatus (..), readOhsFile)
+import DHCoreHost.Link (checkLinkedOhs)
+import DHCoreHost.OHS (OhsModule (..), readOhsFile)
 import DHCoreHost.Prim (bigNatLit, charLit, doubleBits, floatBits, intLit, wordLit)
 import Data.List (isInfixOf, isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
@@ -585,32 +583,17 @@ testProofToIota = do
 -- Optional .ohs end-to-end differential tests (--ohs FILE.ohs ENTRY)
 -- ---------------------------------------------------------------------------
 
-validateOhs :: OhsModule -> Either String CheckedEnv
-validateOhs ohs = do
-    env0 <- initCheckedEnv True False False (ohsSig ohs)
-    foldM step env0 (ohsBindings ohs)
-  where
-    step env b = case ohbStatus b of
-        OhsSkipped -> Right env
-        OhsAssumed -> case ohbType b of
-            Nothing -> Left (ohbName b ++ ": assumed binding missing type")
-            Just ty -> case extendAssumedInEnv env (ohbName b) ty (ohbReason b) of
-                CheckPassed env' _ _ -> Right env'
-                CheckFailed _ e -> Left e
-                CheckScopeError e -> Left e
-        st -> case (ohbType b, ohbBody b) of
-            (Just ty, Just ex) -> case checkAndExtendEnv env (ohbName b) st ty ex of
-                CheckScopeError e -> Left e
-                CheckFailed _ e -> Left e
-                CheckPassed env' _ _ -> Right env'
-            _ -> Left (ohbName b ++ ": verified binding missing type or body")
-
 testOhsEntry :: FilePath -> String -> IO ()
 testOhsEntry path entryName = do
     let fuel = 5000000
     ohs <- readOhsFile path >>= assertRight ("readOhsFile " ++ path)
-    env <- assertRight ("validateOhs " ++ path) (validateOhs ohs)
-    (cm, closedRT) <- assertRight ("compileCheckedEntry " ++ entryName) (compileCheckedEntry env entryName)
+    (_, env) <- assertRight ("checkLinkedOhs " ++ path) (checkLinkedOhs True False False [] ohs)
+    let qualEntry = ohsModuleName ohs ++ "." ++ entryName
+        targetEntry =
+            if qualEntry `elem` [ceName e | e <- checkedEnvEntries env]
+                then qualEntry
+                else entryName
+    (cm, closedRT) <- assertRight ("compileCheckedEntry " ++ targetEntry) (compileCheckedEntry env targetEntry)
     let sig = checkedEnvSig env
     rVal <- case evalRTerm (nat 50000) closedRT of
         Nothing -> do
@@ -622,7 +605,7 @@ testOhsEntry path entryName = do
     assert (entryName ++ " v8.4 header") ("v8.4\n" `isPrefixOf` combV84)
     assert (entryName ++ " print wrapper") ("IO.print " `isInfixOf` combPrint)
     jsonOut <- assertRight (entryName ++ " json") (emitCombinateJson cm)
-    assert (entryName ++ " json root") (("\"root\":\"" ++ entryName ++ "\"") `isInfixOf` jsonOut)
+    assert (entryName ++ " json root") (("\"root\":\"" ++ targetEntry ++ "\"") `isInfixOf` jsonOut)
     _ <- assertRight (entryName ++ " evalComb") (evalComb fuel cm)
     (combOk, combSteps) <- assertRight (entryName ++ " matchCombRTerm") (matchCombRTerm fuel sig cm rVal)
     assert (entryName ++ " evalComb == evalRTerm") combOk

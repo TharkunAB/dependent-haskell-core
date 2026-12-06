@@ -16,19 +16,15 @@ modules) from scratch using the GHC-free "DHCore.Dep.*" kernel,
 -}
 module Main (main) where
 
-import Control.Monad (foldM, unless)
+import Control.Monad (unless)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (evalRTerm)
 import DHCore.Dep.Sig (Sig)
 import DHCoreHost.CheckedEnv (
-    CheckOutcome (..),
     CheckedEntry (..),
     CheckedEnv,
-    checkAndExtendEnv,
     checkedEnvEntries,
     checkedEnvSig,
-    extendAssumedInEnv,
-    initCheckedEnv,
  )
 import DHCoreHost.Combinators (
     CombEvalResult (..),
@@ -55,7 +51,6 @@ import DHCoreHost.Iota (
  )
 import DHCoreHost.Link (checkLinkedOhs)
 import DHCoreHost.OHS (
-    OhsBinding (..),
     OhsModule (..),
     OhsStatus (..),
     readOhsFile,
@@ -136,27 +131,6 @@ intToNat = go Zero
     go acc n
         | n <= 0 = acc
         | otherwise = go (Succ acc) (n - 1)
-
--- | Validate every binding of an 'OhsModule' from scratch via 'CheckedEnv'.
-validateOhsModule :: OhsModule -> Either String CheckedEnv
-validateOhsModule ohs = do
-    env0 <- initCheckedEnv True False False (ohsSig ohs)
-    foldM checkBinding env0 (ohsBindings ohs)
-  where
-    checkBinding env b = case ohbStatus b of
-        OhsSkipped -> Right env
-        OhsAssumed -> case ohbType b of
-            Nothing -> Left (ohbName b ++ ": assumed binding missing type in .ohs")
-            Just ty -> case extendAssumedInEnv env (ohbName b) ty (ohbReason b) of
-                CheckPassed env' _ _ -> Right env'
-                CheckFailed _ e -> Left e
-                CheckScopeError e -> Left e
-        st -> case (ohbType b, ohbBody b) of
-            (Just ty, Just expr) -> case checkAndExtendEnv env (ohbName b) st ty expr of
-                CheckScopeError err -> Left err
-                CheckFailed _ msg -> Left msg
-                CheckPassed env' _ _ -> Right env'
-            _ -> Left (ohbName b ++ ": verified binding missing type or body in .ohs")
 
 chooseEntry :: String -> Maybe String -> CheckedEnv -> Either String String
 chooseEntry modName (Just name) env =
@@ -283,15 +257,11 @@ main = do
         Nothing -> die ("missing FILE.ohs\n" ++ usage)
         Just p -> pure p
     ohs <- readOhsFile ohsPath >>= either (\e -> die ("invalid .ohs: " ++ e)) pure
-    env <-
-        if null (optDeps opts) && null (ohsImports ohs)
-            then either (\e -> die ("kernel verification failed: " ++ e)) pure (validateOhsModule ohs)
-            else do
-                depMods <-
-                    mapM
-                        (\p -> readOhsFile p >>= either (\e -> die ("invalid --dep .ohs (" ++ p ++ "): " ++ e)) pure)
-                        (optDeps opts)
-                either (\e -> die ("linked kernel verification failed: " ++ e)) (pure . snd) (checkLinkedOhs True False False depMods ohs)
+    depMods <-
+        mapM
+            (\p -> readOhsFile p >>= either (\e -> die ("invalid --dep .ohs (" ++ p ++ "): " ++ e)) pure)
+            (optDeps opts)
+    env <- either (\e -> die ("kernel verification failed: " ++ e)) (pure . snd) (checkLinkedOhs True False False depMods ohs)
     if optList opts
         then do
             let rows =

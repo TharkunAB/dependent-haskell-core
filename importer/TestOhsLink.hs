@@ -1,22 +1,29 @@
 {-# LANGUAGE GADTs #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | GHC-free test driver for multi-module @.ohs@ linking ("DHCoreHost.Link").
+{- | GHC-free test driver for named multi-module @.ohs@ v4 linking
+("DHCoreHost.Link").
 
 Exercises:
-1. Non-prefix signature merging and self-recursive declaration remapping.
+1. Non-prefix named declaration remapping and cross-module evaluation.
 2. Structural twin separation (distinct datatypes with identical 'Decl' shapes).
-3. Cross-module 'OhsTransparent' unfolding through 'CoVar'.
-4. Diamond module graphs and reordered independent @--dep@ lists.
-5. Missing dependency rejection.
-6. Tamper rejection on both upstream and downstream @.ohs@ artifacts with
+3. Cross-module 'OhsTransparent' unfolding through 'SlotEq' and 'CoVar'.
+4. Diamond module graphs, reordered independent @--dep@ lists, bundled non-@.ohs@
+   declaration deduplication, and conflicting bundled declaration rejection.
+5. Per-item ABI stability:
+   - reordering/swapping two upstream bindings of the same type;
+   - adding/editing unrelated upstream bindings or datatypes;
+   - editing an opaque ('OhsVerified') proof body of the same type;
+   - editing a transparent ('OhsTransparent') body (fails 'SlotEq' consumer,
+     succeeds 'SlotVal'-only consumer);
+   - advisory fields outside ABI hashes;
+   - 3-module chain ABI mismatch propagation.
+6. Tamper rejection: disk ABI hash corruption in 'linkOhsModules' and
+   kernel rejection of tampered opaque/downstream bodies with
    @ohsKernelChecked = True@.
-7. Pinned imports: a stale or swapped upstream fails to link, also through an
-   import chain; the advisory fields do not change the fingerprint.
-   The reader rejects an artifact of an earlier format version.
+7. Rejection of older @.ohs@ format versions (v1 and v3).
 8. Optional end-to-end verification of exported @DepLinkUp.ohs@ and
-   @DepLinkDown.ohs@ artifacts, confirming upstream variable references,
-   import pins, cross-module mutation rejection, and tamper rejection.
+   @DepLinkDown.ohs@ artifacts.
 -}
 module TestOhsLink (main) where
 
@@ -24,7 +31,7 @@ import Control.Monad (foldM, unless, when)
 import DHCore.Dep.Erase (eraseE)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Sig, Slot (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
@@ -52,18 +59,27 @@ import DHCoreHost.Link (
  )
 import DHCoreHost.Mutate (mutate)
 import DHCoreHost.OHS (
+    DeclKey (..),
+    GlobalKey (..),
+    ModuleName,
     OhsBinding (..),
-    OhsImport (..),
+    OhsDeclEntry (..),
+    OhsGlobalImport (..),
     OhsModule (..),
+    OhsSlotRef (..),
     OhsStatus (..),
+    declEntryHash,
+    declEntryKey,
     decodeOhs,
     encodeOhs,
-    ohsFingerprint,
     ohsFormatVersion,
     readOhsFile,
+    stampOhsAbiHashes,
+    zeroFingerprint,
  )
 import qualified Data.ByteString.Lazy as LBS
-import Data.List (isInfixOf)
+import Data.List (find, isInfixOf)
+import Data.Maybe (isJust)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -75,24 +91,6 @@ n2 = Succ (Succ Zero)
 
 uFlag :: Ty
 uFlag = TTm (EMatch Unmatchable)
-
--- | The import pins of a module that imports the given upstream modules.
-pinsOf :: [OhsModule] -> [OhsImport]
-pinsOf ups = [OhsImport (ohsModuleName u) (ohsFingerprint u) | u <- ups]
-
--- | A synthetic module that pins each of its upstream modules.
-mkMod :: String -> [OhsModule] -> Sig -> [OhsBinding] -> OhsModule
-mkMod name ups sig binds =
-    OhsModule
-        { ohsVersion = ohsFormatVersion
-        , ohsModuleName = name
-        , ohsOptLevel = 0
-        , ohsSafeMode = "None"
-        , ohsImports = pinsOf ups
-        , ohsSig = sig
-        , ohsBindings = binds
-        , ohsKernelChecked = False
-        }
 
 expect :: Bool -> String -> IO ()
 expect True _ = pure ()
@@ -113,42 +111,110 @@ expectRight :: Either String a -> String -> IO a
 expectRight (Right x) _ = pure x
 expectRight (Left err) msg = putStrLn ("FAIL (" ++ msg ++ "): " ++ err) >> exitFailure
 
--- | Test 1: Non-prefix signature remapping with self-recursive datatypes and cross-module call.
+-- | Construct a named binding placeholder before stamping ABI hashes.
+mkBind :: ModuleName -> String -> OhsStatus -> Maybe Ty -> Maybe Expr -> OhsBinding
+mkBind modName name st mTy mBody =
+    OhsBinding
+        { ohbName = name
+        , ohbKey = GKBinding modName name
+        , ohbStatus = st
+        , ohbType = mTy
+        , ohbBody = mBody
+        , ohbReason = ""
+        , ohbValAbiHash = zeroFingerprint
+        , ohbEqAbiHash = Nothing
+        }
+
+-- | Construct a 'DeclDef' placeholder before stamping ABI hashes.
+mkDef :: DeclKey -> Decl -> OhsDeclEntry
+mkDef dk d = DeclDef dk d zeroFingerprint
+
+-- | Look up a declaration's stamped ABI hash in an upstream module.
+declImportFrom :: OhsModule -> DeclKey -> IO OhsDeclEntry
+declImportFrom m dk = case find (\e -> declEntryKey e == dk) (ohsDecls m) of
+    Just e -> pure (DeclImport dk (declEntryHash e))
+    Nothing -> putStrLn ("FAIL: decl " ++ show dk ++ " not found in " ++ ohsModuleName m) >> exitFailure
+
+-- | Look up a binding slot's stamped ABI hash in an upstream module.
+globalImportFrom :: OhsModule -> String -> OhsSlotRef -> IO OhsGlobalImport
+globalImportFrom m name sr =
+    let gk = GKBinding (ohsModuleName m) name
+     in case find (\b -> ohbKey b == gk) (ohsBindings m) of
+            Nothing -> putStrLn ("FAIL: binding " ++ name ++ " not found in " ++ ohsModuleName m) >> exitFailure
+            Just b -> case sr of
+                SlotVal -> pure (OhsGlobalImport gk SlotVal (ohbValAbiHash b))
+                SlotEq -> case ohbEqAbiHash b of
+                    Just h -> pure (OhsGlobalImport gk SlotEq h)
+                    Nothing -> putStrLn ("FAIL: binding " ++ name ++ " has no eq ABI hash in " ++ ohsModuleName m) >> exitFailure
+
+-- | Stamp a synthetic v4 module with canonical per-item ABI hashes.
+mkMod ::
+    ModuleName ->
+    [ModuleName] ->
+    [OhsDeclEntry] ->
+    [OhsGlobalImport] ->
+    [OhsBinding] ->
+    IO OhsModule
+mkMod name imps decls globImps binds =
+    expectRight
+        ( stampOhsAbiHashes
+            OhsModule
+                { ohsVersion = ohsFormatVersion
+                , ohsModuleName = name
+                , ohsOptLevel = 0
+                , ohsSafeMode = "None"
+                , ohsImportModules = imps
+                , ohsDecls = decls
+                , ohsGlobalImports = globImps
+                , ohsBindings = binds
+                , ohsKernelChecked = False
+                }
+        )
+        ("stamp " ++ name)
+
+-- | Test 1: Non-prefix named declaration remapping and cross-module evaluation.
 testNonPrefixRemap :: IO ()
 testNonPrefixRemap = do
-    let natDeclAt d = MkDecl [] [MkCon [], MkCon [SField (TCon d)]]
+    let natKey = DKTyCon "UpNonPrefix" "Nat" []
+        tagKey = DKTyCon "UpNonPrefix" "Tag" []
+        boolKey = DKTyCon "DownNonPrefix" "Bool" []
+        natDeclAt d = MkDecl [] [MkCon [], MkCon [SField (TCon d)]]
         tagDeclAt dNat = MkDecl [KTy (TCon dNat)] [MkCon []]
         boolDecl = MkDecl [] [MkCon [], MkCon []]
-        -- Up: sig = [Nat (0), Tag (1)]
+        -- Up: decls = [Nat (0), Tag (1)]
         upNat = TCon n0
         upZ = ECon n0 n0 [] [] [] [] []
         upS x = ECon n0 n1 [] [TagTm] [] [] [x]
         upSuccFn = ELam upNat (upS (EVar n0))
-        upMod =
-            mkMod
-                "UpNonPrefix"
-                []
-                [natDeclAt n0, tagDeclAt n0]
-                [ OhsBinding "zeroVal" OhsVerified (Just upNat) (Just upZ) ""
-                , OhsBinding "succVal" OhsVerified (Just (TArr uFlag upNat upNat)) (Just upSuccFn) ""
-                ]
-        -- Down: sig = [Bool (0), Nat (1), Tag (2)] (shifted and reordered relative to Up!)
-        downNat = TCon n1
-        -- Binding 0 of Down calls Up.succVal (idx 0) on Up.zeroVal (idx 1).
+    upMod <-
+        mkMod
+            "UpNonPrefix"
+            []
+            [mkDef natKey (natDeclAt n0), mkDef tagKey (tagDeclAt n0)]
+            []
+            [ mkBind "UpNonPrefix" "zeroVal" OhsVerified (Just upNat) (Just upZ)
+            , mkBind "UpNonPrefix" "succVal" OhsVerified (Just (TArr uFlag upNat upNat)) (Just upSuccFn)
+            ]
+    impNat <- declImportFrom upMod natKey
+    impTag <- declImportFrom upMod tagKey
+    impZero <- globalImportFrom upMod "zeroVal" SlotVal
+    impSucc <- globalImportFrom upMod "succVal" SlotVal
+    -- Down: decls = [Bool (0), import Nat (1), import Tag (2)] (shifted relative to Up!)
+    -- Global imports: level 0 = zeroVal, level 1 = succVal -> EVar 0 = succVal, EVar 1 = zeroVal.
+    let downNat = TCon n1
         downOne = EApp (EVar n0) (EVar n1)
-        -- Binding 1 of Down constructs a Bool (decl 0 in Down -> fresh decl 2 in merged Sig).
         downTrue = ECon n0 n1 [] [] [] [] []
-        downMod =
-            mkMod
-                "DownNonPrefix"
-                [upMod]
-                [boolDecl, natDeclAt n1, tagDeclAt n1]
-                [ OhsBinding "oneVal" OhsVerified (Just downNat) (Just downOne) ""
-                , OhsBinding "trueVal" OhsVerified (Just (TCon n0)) (Just downTrue) ""
-                ]
-    (linked, envFinal) <- expectRight (checkLinkedOhs True True False [upMod] downMod) "non-prefix remap check"
+    downMod <-
+        mkMod
+            "DownNonPrefix"
+            ["UpNonPrefix"]
+            [mkDef boolKey boolDecl, impNat, impTag]
+            [impZero, impSucc]
+            [ mkBind "DownNonPrefix" "oneVal" OhsVerified (Just downNat) (Just downOne)
+            , mkBind "DownNonPrefix" "trueVal" OhsVerified (Just (TCon n0)) (Just downTrue)
+            ]
+    (linked, _) <- expectRight (checkLinkedOhs True True False [upMod] downMod) "non-prefix remap check"
     expect (length (loSig linked) == 3) "merged signature should deduplicate Nat and Tag to 3 decls"
-    -- Evaluate Down.oneVal in the combined CheckedEnv: should reduce to S Z on merged decl 0.
     case lmBindings (loTarget linked) of
         oneBind : _ -> case (ohbType oneBind, ohbBody oneBind) of
             (Just ty, Just expr) -> do
@@ -159,74 +225,85 @@ testNonPrefixRemap = do
                     ("unexpected evaluation of oneVal: " ++ show val)
             _ -> expect False "missing oneVal type/body"
         [] -> expect False "missing target bindings in non-prefix test"
-    let _ = envFinal
-    putStrLn "PASS TestOhsLink: non-prefix signature remapping and cross-module evaluation"
+    putStrLn "PASS TestOhsLink: non-prefix named declaration remapping and cross-module evaluation"
 
--- | Test 2: Structural twins (Bool vs Switch) stay distinct under prefix linking.
+-- | Test 2: Structural twins (Bool vs Switch) stay distinct by DeclKey.
 testStructuralTwins :: IO ()
 testStructuralTwins = do
-    let enumDecl = MkDecl [] [MkCon [], MkCon []]
-        -- Up has Bool at index 0.
-        upMod =
-            mkMod
-                "UpBool"
-                []
-                [enumDecl]
-                [OhsBinding "bTrue" OhsVerified (Just (TCon n0)) (Just (ECon n0 n1 [] [] [] [] [])) ""]
-        -- Down has prefix Bool (0), local Switch (1), and open family F distinguishing 0 and 1.
-        -- If Switch collided with Bool, F's open equations would overlap and wfSig would reject!
-        famDecl =
+    let boolKey = DKTyCon "UpBool" "Bool" []
+        switchKey = DKTyCon "DownSwitch" "Switch" []
+        famKey = DKTyCon "DownSwitch" "F" []
+        enumDecl = MkDecl [] [MkCon [], MkCon []]
+    upMod <-
+        mkMod
+            "UpBool"
+            []
+            [mkDef boolKey enumDecl]
+            []
+            [mkBind "UpBool" "bTrue" OhsVerified (Just (TCon n0)) (Just (ECon n0 n1 [] [] [] [] []))]
+    impBool <- declImportFrom upMod boolKey
+    impBTrue <- globalImportFrom upMod "bTrue" SlotVal
+    let famDecl =
             MkFamilyDecl
                 [KType]
                 OpenEquations
                 [ MkFamilyRule [] [Constructor n0 []] (TCon n0)
                 , MkFamilyRule [] [Constructor n1 []] (TCon n1)
                 ]
-        downMod =
-            mkMod
+    downMod <-
+        mkMod
+            "DownSwitch"
+            ["UpBool"]
+            [impBool, mkDef switchKey enumDecl, mkDef famKey famDecl]
+            [impBTrue]
+            [ mkBind
                 "DownSwitch"
-                [upMod]
-                [enumDecl, enumDecl, famDecl]
-                [ OhsBinding
-                    "switchToBool"
-                    OhsVerified
-                    (Just (TArr uFlag (TCon n1) (TCon n0)))
-                    (Just (ELam (TCon n1) (EVar n1)))
-                    ""
-                ]
+                "switchToBool"
+                OhsVerified
+                (Just (TArr uFlag (TCon n1) (TCon n0)))
+                (Just (ELam (TCon n1) (EVar n1)))
+            ]
     (linked, _) <- expectRight (checkLinkedOhs True False False [upMod] downMod) "structural twins check"
     expect (length (loSig linked) == 3) "Bool, Switch, and open family F must remain 3 distinct declarations"
     putStrLn "PASS TestOhsLink: structural twin datatypes remain distinct"
 
--- | Test 3: Transparent upstream binding unfolds across a module boundary via CoVar.
+-- | Test 3: Transparent upstream binding unfolds across a module boundary via SlotEq.
 testTransparentCrossModule :: IO ()
 testTransparentCrossModule = do
-    let natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+    let natKey = DKTyCon "UpTrans" "Nat" []
+        tagKey = DKTyCon "UpTrans" "Tag" []
+        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
         tagDecl = MkDecl [KTy (TCon n0)] [MkCon []]
         natTy = TCon n0
         tagTy i = tConApp n1 [i]
         zeroE = ECon n0 n0 [] [] [] [] []
         proZ = TPro n0 n0 [] []
         mkTagZ = ECon n1 n0 [proZ] [] [] [] []
-        upMod =
-            mkMod
-                "UpTrans"
-                []
-                [natDecl, tagDecl]
-                [OhsBinding "zDef" OhsTransparent (Just natTy) (Just zeroE) ""]
-        -- Down sees zDef at index 1 (ERet) and its unfolding equality at index 0 (CoVar 0 :: TVar 1 ~ 'Z).
-        downMod =
-            mkMod
+    upMod <-
+        mkMod
+            "UpTrans"
+            []
+            [mkDef natKey natDecl, mkDef tagKey tagDecl]
+            []
+            [mkBind "UpTrans" "zDef" OhsTransparent (Just natTy) (Just zeroE)]
+    impNat <- declImportFrom upMod natKey
+    impTag <- declImportFrom upMod tagKey
+    impZVal <- globalImportFrom upMod "zDef" SlotVal
+    impZEq <- globalImportFrom upMod "zDef" SlotEq
+    -- Level 0 = zDef (SlotVal -> TVar 1), Level 1 = zDef (SlotEq -> CoVar 0 :: TVar 1 ~ 'Z).
+    downMod <-
+        mkMod
+            "DownTrans"
+            ["UpTrans"]
+            [impNat, impTag]
+            [impZVal, impZEq]
+            [ mkBind
                 "DownTrans"
-                [upMod]
-                [natDecl, tagDecl]
-                [ OhsBinding
-                    "useUpTransparent"
-                    OhsVerified
-                    (Just (tagTy (TVar n1)))
-                    (Just (ECast mkTagZ (CoCon n1 [CoSym (CoVar n0)])))
-                    ""
-                ]
+                "useUpTransparent"
+                OhsVerified
+                (Just (tagTy (TVar n1)))
+                (Just (ECast mkTagZ (CoCon n1 [CoSym (CoVar n0)])))
+            ]
     (linked, _) <- expectRight (checkLinkedOhs True True False [upMod] downMod) "transparent cross-module check"
     envUp <- expectRight (verifyLinkedUpstreams True True False linked) "transparent upstream verify"
     case lmBindings (loTarget linked) of
@@ -234,7 +311,6 @@ testTransparentCrossModule = do
             (Just ty, Just expr) -> do
                 let val = evalInCheckedEnv envUp ty expr
                 expect (val == Just (show mkTagZ)) ("unexpected transparent eval: " ++ show val)
-                -- Mutating the cross-module cast must be rejected!
                 case mutate expr of
                     Just bad ->
                         case inferInCheckedEnv envUp bad of
@@ -245,174 +321,349 @@ testTransparentCrossModule = do
         [] -> expect False "missing target bindings in transparent test"
     putStrLn "PASS TestOhsLink: transparent upstream unfolding and cross-module mutation rejection"
 
--- | Test 4: Diamond module graph (A -> B, A -> C, B+C -> D) in both upstream orders.
-testDiamondAndReorder :: IO ()
-testDiamondAndReorder = do
-    let natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+{- | Test 4: Diamond module graph, reordered deps, bundled non-.ohs decl
+deduplication across diamond arms, and conflicting bundled decl rejection.
+-}
+testDiamondAndBundledDecls :: IO ()
+testDiamondAndBundledDecls = do
+    let natKey = DKTyCon "ModA" "Nat" []
+        -- Non-.ohs bundled library declaration duplicated in ModB, ModC, and ModD.
+        bundledBoolKey = DKTyCon "GHC.Internal.Types" "Bool" []
+        pairKey = DKTyCon "ModD" "Pair" []
+        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        boolDecl = MkDecl [] [MkCon [], MkCon []]
+        badBoolDecl = MkDecl [] [MkCon [], MkCon [], MkCon []]
+        pairDecl = MkDecl [KType, KType] [MkCon [SField (TVar n1), SField (TVar n0)]]
         natTy = TCon n0
         zE = ECon n0 n0 [] [] [] [] []
         sE x = ECon n0 n1 [] [TagTm] [] [] [x]
-        -- A: baseNat = Z (slot 0)
-        modA =
-            mkMod
-                "ModA"
-                []
-                [natDecl]
-                [OhsBinding "baseNat" OhsVerified (Just natTy) (Just zE) ""]
-        -- B imports A: incB = S ModA.baseNat (expects ModA.baseNat at idx 0)
-        modB =
-            mkMod
+    modA <-
+        mkMod
+            "ModA"
+            []
+            [mkDef natKey natDecl]
+            []
+            [mkBind "ModA" "baseNat" OhsVerified (Just natTy) (Just zE)]
+    impNat <- declImportFrom modA natKey
+    impBase <- globalImportFrom modA "baseNat" SlotVal
+    -- ModB bundles GHC.Internal.Types.Bool as DeclDef.
+    modB <-
+        mkMod
+            "ModB"
+            ["ModA"]
+            [impNat, mkDef bundledBoolKey boolDecl]
+            [impBase]
+            [ mkBind
                 "ModB"
-                [modA]
-                [natDecl]
-                [OhsBinding "incB" OhsVerified (Just natTy) (Just (sE (EVar n0))) ""]
-        -- C imports A: incC = S (S ModA.baseNat) (expects ModA.baseNat at idx 0)
-        modC =
-            mkMod
-                "ModC"
-                [modA]
-                [natDecl]
-                [OhsBinding "incC" OhsVerified (Just natTy) (Just (sE (sE (EVar n0)))) ""]
-        -- D imports [ModA, ModB, ModC]: uses ModC.incC (idx 0), ModB.incB (idx 1), ModA.baseNat (idx 2).
-        -- Build a binary pairing function using all three variables so order bugs fail typechecking.
-        pairDecl = MkDecl [KType, KType] [MkCon [SField (TVar n1), SField (TVar n0)]]
-        -- Make ModB and ModC return DIFFERENT types so swapping their indices is a guaranteed type error!
-        boolDecl = MkDecl [] [MkCon [], MkCon []]
-        modB' =
-            mkMod
-                "ModB"
-                [modA]
-                [natDecl, boolDecl]
-                [ OhsBinding
-                    "flagB"
-                    OhsVerified
-                    (Just (TCon n1))
-                    (Just (EApp (ELam natTy (ECon n1 n1 [] [] [] [] [])) (EVar n0)))
-                    ""
-                ]
-        modC' =
-            mkMod
-                "ModC"
-                [modA]
-                [natDecl]
-                [OhsBinding "numC" OhsVerified (Just natTy) (Just (sE (EVar n0))) ""]
-        pairTy = tConApp n2 [TCon n1, natTy]
-        -- In D's export order [ModA, ModB, ModC]: idx 0 = numC :: Nat, idx 1 = flagB :: Bool, idx 2 = baseNat :: Nat.
-        modD =
-            mkMod
+                "flagB"
+                OhsVerified
+                (Just (TCon n1))
+                (Just (EApp (ELam natTy (ECon n1 n1 [] [] [] [] [])) (EVar n0)))
+            ]
+    -- ModC also bundles GHC.Internal.Types.Bool as an identical DeclDef.
+    modC <-
+        mkMod
+            "ModC"
+            ["ModA"]
+            [impNat, mkDef bundledBoolKey boolDecl]
+            [impBase]
+            [mkBind "ModC" "numC" OhsVerified (Just natTy) (Just (sE (EVar n0)))]
+    -- ModCConflict bundles GHC.Internal.Types.Bool with a conflicting 3-constructor body.
+    modCConflict <-
+        mkMod
+            "ModC"
+            ["ModA"]
+            [impNat, mkDef bundledBoolKey badBoolDecl]
+            [impBase]
+            [mkBind "ModC" "numC" OhsVerified (Just natTy) (Just (sE (EVar n0)))]
+    impFlagB <- globalImportFrom modB "flagB" SlotVal
+    impNumC <- globalImportFrom modC "numC" SlotVal
+    let pairTy = tConApp n2 [TCon n1, natTy]
+    -- ModD imports [flagB (lvl 0 -> idx 1), numC (lvl 1 -> idx 0)] and also bundles Bool.
+    modD <-
+        mkMod
+            "ModD"
+            ["ModA", "ModB", "ModC"]
+            [impNat, mkDef bundledBoolKey boolDecl, mkDef pairKey pairDecl]
+            [impFlagB, impNumC]
+            [ mkBind
                 "ModD"
-                [modA, modB', modC']
-                [natDecl, boolDecl, pairDecl]
-                [ OhsBinding
-                    "pairBC"
-                    OhsVerified
-                    (Just pairTy)
-                    (Just (ECon n2 n0 [TCon n1, natTy] [TagTm, TagTm] [] [] [EVar n1, EVar n0]))
-                    ""
-                ]
+                "pairBC"
+                OhsVerified
+                (Just pairTy)
+                (Just (ECon n2 n0 [TCon n1, natTy] [TagTm, TagTm] [] [] [EVar n1, EVar n0]))
+            ]
     -- Order 1: [ModA, ModB, ModC] -> ModD
-    _ <- expectRight (checkLinkedOhs True True False [modA, modB', modC'] modD) "diamond order A,B,C"
+    (linked1, _) <- expectRight (checkLinkedOhs True True False [modA, modB, modC] modD) "diamond order A,B,C"
+    expect (length (loSig linked1) == 3) "bundled GHC.Internal.Types.Bool must deduplicate to 3 total decls (Nat, Bool, Pair)"
     -- Order 2: [ModA, ModC, ModB] -> ModD (reordered independent upstreams!)
-    _ <- expectRight (checkLinkedOhs True True False [modA, modC', modB'] modD) "diamond reordered A,C,B"
+    (linked2, _) <- expectRight (checkLinkedOhs True True False [modA, modC, modB] modD) "diamond reordered A,C,B"
+    expect (length (loSig linked2) == 3) "reordered diamond must still have 3 deduplicated decls"
+    -- Conflicting bundled declaration must be rejected!
+    expectLeftWith
+        "conflicting declaration"
+        (linkOhsModules [modA, modB, modCConflict] modD)
+        "conflicting bundled Bool definition across diamond arms must fail"
     -- Missing dependency must fail!
-    expectLeft (linkOhsModules [modA, modB'] modD) "missing ModC must fail"
+    expectLeft (linkOhsModules [modA, modB] modD) "missing ModC must fail"
     -- Duplicate module name must fail!
     expectLeft (linkOhsModules [modA, modA] modB) "duplicate ModA must fail"
-    putStrLn "PASS TestOhsLink: diamond de Bruijn re-indexing, reordered deps, and missing-dep rejection"
+    putStrLn "PASS TestOhsLink: diamond re-indexing, bundled non-.ohs decl dedup, and conflict rejection"
 
--- | Test 5: Tamper rejection on upstream and downstream .ohs even with ohsKernelChecked = True.
-testSyntheticTamper :: IO ()
-testSyntheticTamper = do
-    let natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
-        boolDecl = MkDecl [] [MkCon [], MkCon []]
-        upGood =
-            mkMod
-                "UpTamper"
-                []
-                [natDecl, boolDecl]
-                [OhsBinding "v" OhsVerified (Just (TCon n0)) (Just (ECon n0 n0 [] [] [] [] [])) ""]
-        -- Tamper Up.v body to a Bool constructor while claiming ohsKernelChecked = True!
-        upBad =
-            upGood
-                { ohsBindings = [OhsBinding "v" OhsVerified (Just (TCon n0)) (Just (ECon n1 n0 [] [] [] [] [])) ""]
-                , ohsKernelChecked = True
-                }
-        downGood =
-            mkMod
-                "DownTamper"
-                [upGood]
-                [natDecl, boolDecl]
-                [OhsBinding "useV" OhsVerified (Just (TCon n0)) (Just (EVar n0)) ""]
-        downBad =
-            downGood
-                { ohsBindings = [OhsBinding "useV" OhsVerified (Just (TCon n0)) (Just (ECon n1 n0 [] [] [] [] [])) ""]
-                , ohsKernelChecked = True
-                }
-    _ <- expectRight (checkLinkedOhs False False False [upGood] downGood) "valid pair"
-    -- The pin of downGood rejects the tampered upstream before the kernel runs.
-    expectLeftWith "fingerprint mismatch" (checkLinkedOhs False False False [upBad] downGood) "stale pin for tampered upstream"
-    -- With a pin to the tampered upstream, the kernel must reject it.
-    expectLeftWith
-        "verification failed in UpTamper"
-        (checkLinkedOhs False False False [upBad] downGood{ohsImports = pinsOf [upBad]})
-        "tampered upstream with checked=True must fail"
-    expectLeftWith "verification failed in DownTamper" (checkLinkedOhs False False False [upGood] downBad) "tampered downstream with checked=True must fail"
-    putStrLn "PASS TestOhsLink: synthetic upstream and downstream tamper rejection"
-
--- | Test 6: Pinned imports reject a stale or swapped upstream, also through a chain.
-testPinnedImports :: IO ()
-testPinnedImports = do
-    let natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+{- | Test 5: Per-item ABI stability under reordering, unrelated additions,
+opaque body edits, transparent body edits (SlotEq vs SlotVal), advisory fields,
+and 3-module chain propagation.
+-}
+testAbiStability :: IO ()
+testAbiStability = do
+    let natKey = DKTyCon "UpStable" "Nat" []
+        tagKey = DKTyCon "UpStable" "Tag" []
+        extraKey = DKTyCon "UpStable" "Extra" []
+        boolKey = DKTyCon "UpStable" "Bool" []
+        natDeclAt d = MkDecl [] [MkCon [], MkCon [SField (TCon d)]]
+        tagDeclAt d = MkDecl [KTy (TCon d)] [MkCon []]
+        enumDecl = MkDecl [] [MkCon [], MkCon []]
         natTy = TCon n0
         zE = ECon n0 n0 [] [] [] [] []
         sE x = ECon n0 n1 [] [TagTm] [] [] [x]
-        rowA = OhsBinding "a" OhsVerified (Just natTy) (Just zE) ""
-        rowB = OhsBinding "b" OhsVerified (Just natTy) (Just (sE zE)) ""
-        up = mkMod "UpPin" [] [natDecl] [rowA, rowB]
-        -- The same module name with the two Nat bindings swapped.
-        upSwapped = up{ohsBindings = [rowB, rowA]}
-        -- Down.c = S UpPin.b: b is the newest upstream slot (index 0).
-        down = mkMod "DownPin" [up] [natDecl] [OhsBinding "c" OhsVerified (Just natTy) (Just (sE (EVar n0))) ""]
-        -- Top.d = DownPin.c.
-        top = mkMod "TopPin" [up, down] [natDecl] [OhsBinding "d" OhsVerified (Just natTy) (Just (EVar n0)) ""]
-    (linked, envUp) <-
-        expectRight
-            ( do
-                l <- linkOhsModules [up] down
-                e <- verifyLinkedUpstreams True True False l
-                Right (l, e)
-            )
-            "pinned pair"
-    case lmBindings (loTarget linked) of
-        [b]
+        rowA = mkBind "UpStable" "a" OhsVerified (Just natTy) (Just zE)
+        rowB = mkBind "UpStable" "b" OhsVerified (Just natTy) (Just (sE zE))
+        rowT = mkBind "UpStable" "tVal" OhsTransparent (Just natTy) (Just zE)
+    upBase <-
+        mkMod
+            "UpStable"
+            []
+            [mkDef natKey (natDeclAt n0), mkDef tagKey (tagDeclAt n0)]
+            []
+            [rowA, rowB, rowT]
+    impNat <- declImportFrom upBase natKey
+    impTag <- declImportFrom upBase tagKey
+    impBVal <- globalImportFrom upBase "b" SlotVal
+    impTVal <- globalImportFrom upBase "tVal" SlotVal
+    impTEq <- globalImportFrom upBase "tVal" SlotEq
+    -- DownValOnly uses UpStable.b (SlotVal) and UpStable.tVal (SlotVal ONLY, no SlotEq!).
+    -- Virtual base: lvl 0 = b (idx 1), lvl 1 = tVal (idx 0).
+    downValOnly <-
+        mkMod
+            "DownValOnly"
+            ["UpStable"]
+            [impNat]
+            [impBVal, impTVal]
+            [ mkBind "DownValOnly" "c" OhsVerified (Just natTy) (Just (sE (EVar n1)))
+            , mkBind "DownValOnly" "useTAsVal" OhsVerified (Just natTy) (Just (sE (EVar n1)))
+            ]
+    -- DownEqConsumer uses UpStable.tVal's unfolding equality (SlotVal + SlotEq).
+    let proZ = TPro n0 n0 [] []
+        mkTagZ = ECon n1 n0 [proZ] [] [] [] []
+        tagTy i = tConApp n1 [i]
+    downEqConsumer <-
+        mkMod
+            "DownEqConsumer"
+            ["UpStable"]
+            [impNat, impTag]
+            [impTVal, impTEq]
+            [ mkBind
+                "DownEqConsumer"
+                "useTEq"
+                OhsVerified
+                (Just (tagTy (TVar n1)))
+                (Just (ECast mkTagZ (CoCon n1 [CoSym (CoVar n0)])))
+            ]
+    impUseTEq <- globalImportFrom downEqConsumer "useTEq" SlotVal
+    topChain <-
+        mkMod
+            "TopChain"
+            ["UpStable", "DownEqConsumer"]
+            [impNat, impTag]
+            [impTVal, impUseTEq]
+            [mkBind "TopChain" "reexportUseTEq" OhsVerified (Just (tagTy (TVar n1))) (Just (EVar n0))]
+
+    let evalFirst :: String -> OhsModule -> OhsModule -> IO (Maybe String)
+        evalFirst label upM downM = do
+            linked <- expectRight (linkOhsModules [upM] downM) (label ++ ": link")
+            envUp <- expectRight (verifyLinkedUpstreams True True False linked) (label ++ ": verify upstreams")
+            case lmBindings (loTarget linked) of
+                b : _ | Just ty <- ohbType b, Just e <- ohbBody b -> pure (evalInCheckedEnv envUp ty e)
+                _ -> expect False (label ++ ": missing first binding") >> pure Nothing
+
+    -- Baseline: DownValOnly.c = S UpStable.b = S (S Z).
+    v0 <- evalFirst "baseline" upBase downValOnly
+    expect (v0 == Just (show (sE (sE zE)))) ("baseline DownValOnly.c must be S (S Z), got " ++ show v0)
+    _ <- expectRight (checkLinkedOhs False False False [upBase] downEqConsumer) "baseline DownEqConsumer"
+    _ <- expectRight (checkLinkedOhs False False False [upBase, downEqConsumer] topChain) "baseline TopChain"
+
+    -- 1. Reordering/swapping two upstream bindings of the same type (a and b):
+    --    DownValOnly STILL links and STILL refers to UpStable.b (S (S Z)), NOT a!
+    upSwapped <-
+        mkMod
+            "UpStable"
+            []
+            [mkDef natKey (natDeclAt n0), mkDef tagKey (tagDeclAt n0)]
+            []
+            [rowB, rowA, rowT]
+    vSwapped <- evalFirst "swapped" upSwapped downValOnly
+    expect (vSwapped == Just (show (sE (sE zE)))) ("after swapping a and b, DownValOnly.c must stay S (S Z), got " ++ show vSwapped)
+
+    -- 2. Adding an unrelated datatype (Extra at index 0, shifting Nat/Tag!) and unrelated binding:
+    let shiftedNat = TCon n1
+        shiftedZ = ECon n1 n0 [] [] [] [] []
+        shiftedS x = ECon n1 n1 [] [TagTm] [] [] [x]
+    upWithExtra <-
+        mkMod
+            "UpStable"
+            []
+            [mkDef extraKey enumDecl, mkDef natKey (natDeclAt n1), mkDef tagKey (tagDeclAt n1)]
+            []
+            [ mkBind "UpStable" "unrelated" OhsVerified (Just (TCon n0)) (Just (ECon n0 n0 [] [] [] [] []))
+            , mkBind "UpStable" "a" OhsVerified (Just shiftedNat) (Just shiftedZ)
+            , mkBind "UpStable" "b" OhsVerified (Just shiftedNat) (Just (shiftedS shiftedZ))
+            , mkBind "UpStable" "tVal" OhsTransparent (Just shiftedNat) (Just shiftedZ)
+            ]
+    (linkedExtra, _) <- expectRight (checkLinkedOhs True True False [upWithExtra] downValOnly) "unrelated decl + binding in Up"
+    envUpExtra <- expectRight (verifyLinkedUpstreams True True False linkedExtra) "verify upWithExtra"
+    case lmBindings (loTarget linkedExtra) of
+        b : _
             | Just ty <- ohbType b
             , Just e <- ohbBody b ->
-                expect (evalInCheckedEnv envUp ty e == Just (show (sE (sE zE)))) "DownPin.c must evaluate to S (S Z)"
-        _ -> expect False "missing DownPin.c"
-    -- Without pins, the swapped upstream links and DownPin.c evaluates to S Z.
-    expectLeftWith "fingerprint mismatch" (linkOhsModules [upSwapped] down) "swapped upstream must fail"
-    _ <- expectRight (checkLinkedOhs False False False [up, down] top) "pinned chain"
-    expectLeftWith "fingerprint mismatch" (linkOhsModules [upSwapped, down] top) "swapped upstream in a chain must fail"
-    -- The advisory fields are outside the fingerprint.
+                expect (evalInCheckedEnv envUpExtra ty e == Just (show (shiftedS (shiftedS shiftedZ)))) "DownValOnly.c after unrelated additions must be S (S Z)"
+        _ -> expect False "missing binding after unrelated additions"
+    _ <- expectRight (checkLinkedOhs False False False [upWithExtra] downEqConsumer) "DownEqConsumer unaffected by unrelated additions"
+
+    -- 3. Editing an opaque (OhsVerified) body of the same type (b = S (S Z)):
+    --    valAbiHash is unchanged -> DownValOnly links without re-exporting and evaluates to S (S (S Z))!
+    upEditedOpaque <-
+        mkMod
+            "UpStable"
+            []
+            [mkDef natKey (natDeclAt n0), mkDef tagKey (tagDeclAt n0)]
+            []
+            [ rowA
+            , mkBind "UpStable" "b" OhsVerified (Just natTy) (Just (sE (sE zE)))
+            , rowT
+            ]
+    vOpaque <- evalFirst "edited opaque" upEditedOpaque downValOnly
+    expect (vOpaque == Just (show (sE (sE (sE zE))))) ("after editing opaque b to 2, DownValOnly.c must be S (S (S Z)), got " ++ show vOpaque)
+    -- Tampering an opaque body to an ill-typed term (with ohsKernelChecked = True) STILL fails kernel checking!
+    upTamperedOpaque0 <-
+        mkMod
+            "UpStable"
+            []
+            [mkDef natKey (natDeclAt n0), mkDef tagKey (tagDeclAt n0), mkDef boolKey enumDecl]
+            []
+            [ rowA
+            , mkBind "UpStable" "b" OhsVerified (Just natTy) (Just (ECon n2 n0 [] [] [] [] []))
+            , rowT
+            ]
+    let upTamperedOpaque = upTamperedOpaque0{ohsKernelChecked = True}
+    expectLeftWith
+        "verification failed in UpStable"
+        (checkLinkedOhs False False False [upTamperedOpaque] downValOnly)
+        "tampered opaque body with checked=True must fail kernel check"
+
+    -- 4. Editing a transparent (OhsTransparent) body (tVal = S Z):
+    --    SlotEq consumer FAILS with ABI hash mismatch; SlotVal-only consumer SUCCEEDS!
+    upEditedTrans <-
+        mkMod
+            "UpStable"
+            []
+            [mkDef natKey (natDeclAt n0), mkDef tagKey (tagDeclAt n0)]
+            []
+            [ rowA
+            , rowB
+            , mkBind "UpStable" "tVal" OhsTransparent (Just natTy) (Just (sE zE))
+            ]
+    expectLeftWith
+        "ABI hash mismatch"
+        (linkOhsModules [upEditedTrans] downEqConsumer)
+        "editing transparent body must fail SlotEq consumer"
+    expectLeftWith
+        "ABI hash mismatch"
+        (linkOhsModules [upEditedTrans, downEqConsumer] topChain)
+        "editing transparent body must fail 3-module chain"
+    (linkedValOnly, _) <- expectRight (checkLinkedOhs True True False [upEditedTrans] downValOnly) "editing transparent body must succeed for SlotVal-only consumer"
+    envUpT <- expectRight (verifyLinkedUpstreams True True False linkedValOnly) "verify upEditedTrans"
+    case lmBindings (loTarget linkedValOnly) of
+        [_, useTBind]
+            | Just ty <- ohbType useTBind
+            , Just e <- ohbBody useTBind ->
+                expect (evalInCheckedEnv envUpT ty e == Just (show (sE (sE zE)))) "SlotVal-only consumer must evaluate S (S Z)"
+        _ -> expect False "missing useTAsVal binding"
+
+    -- Advisory fields do not affect ABI hashes.
     let upAdvisory =
-            up
+            upBase
                 { ohsKernelChecked = True
                 , ohsOptLevel = 2
                 , ohsSafeMode = "Safe"
-                , ohsBindings = [r{ohbReason = "advisory"} | r <- ohsBindings up]
+                , ohsBindings = [r{ohbReason = "advisory"} | r <- ohsBindings upBase]
                 }
-    expect (ohsFingerprint upAdvisory == ohsFingerprint up) "advisory fields must not change the fingerprint"
-    _ <- expectRight (checkLinkedOhs False False False [upAdvisory] down) "upstream with other advisory fields"
-    putStrLn "PASS TestOhsLink: pinned imports reject stale and swapped upstreams, also in a chain"
+    _ <- expectRight (checkLinkedOhs False False False [upAdvisory] downEqConsumer) "advisory fields must not break linking"
+    putStrLn "PASS TestOhsLink: per-item ABI stability (swap, unrelated add, opaque edit, transparent SlotEq vs SlotVal, chain)"
 
--- | The reader rejects a format-1 artifact and asks for a new export.
+-- | Test 6: Disk ABI hash tamper rejection and kernel tamper rejection with checked=True.
+testSyntheticTamper :: IO ()
+testSyntheticTamper = do
+    let natKey = DKTyCon "UpTamper" "Nat" []
+        boolKey = DKTyCon "UpTamper" "Bool" []
+        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        boolDecl = MkDecl [] [MkCon [], MkCon []]
+        badDecl = MkDecl [] [MkCon [], MkCon [], MkCon []]
+    upGood <-
+        mkMod
+            "UpTamper"
+            []
+            [mkDef natKey natDecl, mkDef boolKey boolDecl]
+            []
+            [ mkBind "UpTamper" "v" OhsVerified (Just (TCon n0)) (Just (ECon n0 n0 [] [] [] [] []))
+            , mkBind "UpTamper" "t" OhsTransparent (Just (TCon n0)) (Just (ECon n0 n0 [] [] [] [] []))
+            ]
+    impNat <- declImportFrom upGood natKey
+    impBool <- declImportFrom upGood boolKey
+    impV <- globalImportFrom upGood "v" SlotVal
+    downGood <-
+        mkMod
+            "DownTamper"
+            ["UpTamper"]
+            [impNat, impBool]
+            [impV]
+            [mkBind "DownTamper" "useV" OhsVerified (Just (TCon n0)) (Just (EVar n0))]
+    -- Corrupt a DeclDef on disk without updating its stored ABI hash -> linkOhsModules rejects!
+    let upBadDiskDecl =
+            upGood
+                { ohsDecls = case ohsDecls upGood of
+                    [d0, DeclDef k _ h] -> [d0, DeclDef k badDecl h]
+                    ds -> ds
+                }
+    expectLeftWith "ABI hash mismatch" (linkOhsModules [upBadDiskDecl] downGood) "corrupted DeclDef disk hash must fail"
+    -- Corrupt an OhsTransparent body on disk without updating ohbEqAbiHash -> linkOhsModules rejects!
+    let upBadDiskTrans =
+            upGood
+                { ohsBindings = case ohsBindings upGood of
+                    [bv, bt] -> [bv, bt{ohbBody = Just (ECon n1 n0 [] [] [] [] [])}]
+                    bs -> bs
+                }
+    expectLeftWith "ABI hash mismatch" (linkOhsModules [upBadDiskTrans] downGood) "corrupted transparent body disk hash must fail"
+    -- Tamper downstream OhsVerified body with ohsKernelChecked = True -> kernel rejects!
+    let downBad =
+            downGood
+                { ohsBindings = case ohsBindings downGood of
+                    b : bs -> b{ohbBody = Just (ECon n1 n0 [] [] [] [] [])} : bs
+                    [] -> []
+                , ohsKernelChecked = True
+                }
+    expectLeftWith "verification failed in DownTamper" (checkLinkedOhs False False False [upGood] downBad) "tampered downstream with checked=True must fail"
+    putStrLn "PASS TestOhsLink: disk ABI hash tamper rejection and kernel tamper rejection"
+
+-- | Test 7: The reader rejects format-1 and format-3 artifacts and asks for a new export.
 testOldFormat :: IO ()
 testOldFormat = do
-    let bytes = encodeOhs (mkMod "OldFormat" [] [] [])
+    emptyMod <- mkMod "OldFormat" [] [] [] []
+    let bytes = encodeOhs emptyMod
         -- Bytes 4 to 7 hold the format version (big endian), after the magic.
-        v1 = LBS.take 4 bytes <> LBS.pack [0, 0, 0, 1] <> LBS.drop 8 bytes
-    expectLeftWith "re-export" (decodeOhs v1) "a format-1 artifact must be rejected with a re-export hint"
-    putStrLn "PASS TestOhsLink: the reader rejects .ohs format 1 and asks for a new export"
+        withVer w = LBS.take 4 bytes <> LBS.pack [0, 0, 0, w] <> LBS.drop 8 bytes
+    expectLeftWith "re-export" (decodeOhs (withVer 1)) "format-1 artifact must be rejected with a re-export hint"
+    expectLeftWith "re-export" (decodeOhs (withVer 3)) "format-3 artifact must be rejected with a re-export hint"
+    putStrLn "PASS TestOhsLink: the reader rejects .ohs format 1 and format 3 and asks for a new export"
 
 -- | Count free de Bruijn variable references in an expression above @cutoff@.
 countFreeVars :: Int -> Expr -> Int
@@ -474,26 +725,30 @@ countFreeVars = goE
         ETy t -> goT c t
         EAbsurd r _ -> goT c r
 
-tamperFirst :: [OhsBinding] -> Maybe [OhsBinding]
-tamperFirst [] = Nothing
-tamperFirst (b : bs)
-    | ohbStatus b == OhsVerified || ohbStatus b == OhsTransparent
+tamperFirstWhere :: (OhsBinding -> Bool) -> [OhsBinding] -> Maybe [OhsBinding]
+tamperFirstWhere _ [] = Nothing
+tamperFirstWhere predB (b : bs)
+    | predB b
     , Just e <- ohbBody b
     , Just e' <- mutate e =
         Just (b{ohbBody = Just e'} : bs)
-    | otherwise = (b :) <$> tamperFirst bs
+    | otherwise = (b :) <$> tamperFirstWhere predB bs
 
--- | Test 7: End-to-end verification on real exported DepLinkUp.ohs and DepLinkDown.ohs.
+-- | Test 8: End-to-end verification on real exported DepLinkUp.ohs and DepLinkDown.ohs.
 testExportedPair :: FilePath -> FilePath -> IO ()
 testExportedPair upPath downPath = do
     up <- readOhsFile upPath >>= flip expectRight ("read " ++ upPath)
     down <- readOhsFile downPath >>= flip expectRight ("read " ++ downPath)
-    expect (ohsVersion up == ohsFormatVersion && ohsVersion down == ohsFormatVersion) "must use the current .ohs format"
-    expect (ohsImports down == pinsOf [up]) ("expected ohsImports = " ++ show (pinsOf [up]) ++ ", got " ++ show (ohsImports down))
-    -- Round-trip encode/decode check for downstream .ohs with non-empty ohsImports.
+    expect (ohsVersion up == ohsFormatVersion && ohsVersion down == ohsFormatVersion) "must use the current .ohs format (v4)"
+    expect (ohsImportModules down == ["DepLinkUp"]) ("expected ohsImportModules = [\"DepLinkUp\"], got " ++ show (ohsImportModules down))
+    expect (not (null (ohsGlobalImports down))) "expected non-empty ohsGlobalImports in DepLinkDown.ohs"
+    expect
+        (any (\gi -> ogiKey gi == GKBinding "DepLinkUp" "plus" && ogiSlot gi == SlotEq) (ohsGlobalImports down))
+        "expected DepLinkDown.ohs to import (DepLinkUp.plus, SlotEq)"
+    -- Round-trip encode/decode check for downstream .ohs with non-empty v4 tables.
     downRT <- expectRight (decodeOhs (encodeOhs down)) "downstream round-trip decode"
     expect (downRT == down) "downstream .ohs round-trip mismatch"
-    -- Confirm downstream bindings genuinely reference upstream telescope slots rather than re-inlining!
+    -- Confirm downstream bindings genuinely reference upstream virtual base slots rather than re-inlining!
     let countUpRefs _ [] = []
         countUpRefs localDepth (b : bs) =
             let n = case ohbBody b of
@@ -502,14 +757,11 @@ testExportedPair upPath downPath = do
              in (ohbName b, n) : countUpRefs (localDepth + bindingSlotWidth (ohbStatus b)) bs
         upRefCounts = countUpRefs 0 (ohsBindings down)
         totalUpRefs = sum (map snd upRefCounts)
-    expect (totalUpRefs > 0) ("expected downstream .ohs bindings to reference upstream telescope slots, got " ++ show upRefCounts)
-    -- The upstream exports the source-table function plus as a transparent
-    -- row (Note [Transparent source-table rows] in "DHCore.DepImport").
-    let plusRows = [ohbStatus b | b <- ohsBindings up, ohbName b == "plus"]
-    expect (plusRows == [OhsTransparent]) ("expected plus as one transparent row in DepLinkUp.ohs, got " ++ show plusRows)
-    -- The downstream refers to the slots of plus. A type has no copy of its
-    -- body, and a term has a copy only in a coercion: the coercion of a
-    -- reduction step names the body of the equation.
+    expect (totalUpRefs > 0) ("expected downstream .ohs bindings to reference upstream slots, got " ++ show upRefCounts)
+    -- Upstream exports plus as a transparent row with an eq ABI hash.
+    let plusRows = [(ohbStatus b, isJust (ohbEqAbiHash b)) | b <- ohsBindings up, ohbName b == "plus"]
+    expect (plusRows == [(OhsTransparent, True)]) ("expected plus as one transparent row with eq hash in DepLinkUp.ohs, got " ++ show plusRows)
+    -- Downstream has no copy of the body of plus.
     let plusCopies = case [ohbBody b | b <- ohsBindings up, ohbName b == "plus"] of
             [Just plusBody] ->
                 [ ohbName b
@@ -520,7 +772,7 @@ testExportedPair upPath downPath = do
             _ -> []
     expect (null plusCopies) ("expected no copy of the body of plus in DepLinkDown.ohs, got copies in " ++ show plusCopies)
     -- Missing --dep must be rejected.
-    expectLeft (linkOhsModules [] down) "checking DepLinkDown.ohs without --dep must fail"
+    expectLeftWith "missing imported .ohs dependency: DepLinkUp" (linkOhsModules [] down) "checking DepLinkDown.ohs without --dep must fail"
     -- Link and verify both modules from scratch!
     (linked, _) <- expectRight (checkLinkedOhs True True False [up] down) "end-to-end checkLinkedOhs"
     expect (moduleSlotWidth up > 0) "upstream must contribute telescope slots"
@@ -548,28 +800,38 @@ testExportedPair upPath downPath = do
                 _ -> expect False "missing verified type/body" >> pure (env, rej, acc)
     (_, mutRej, mutAcc) <- foldM stepMut (envUp, 0 :: Int, 0 :: Int) (lmBindings (loTarget linked))
     expect (mutAcc == 0 && mutRej > 0) ("expected mutations rejected > 0 and accepted == 0, got " ++ show (mutRej, mutAcc))
-    -- Tamper with DepLinkUp.ohs (setting ohsKernelChecked = True!) -> must be rejected!
-    case tamperFirst (ohsBindings up) of
-        Just badUpBinds -> do
-            let upTampered = up{ohsBindings = badUpBinds, ohsKernelChecked = True}
-            expectLeftWith "fingerprint mismatch" (checkLinkedOhs False False False [upTampered] down) "stale pin for tampered DepLinkUp.ohs"
+    -- Tamper transparent plus in DepLinkUp.ohs:
+    --   (a) un-stamped fails disk ABI check in linkOhsModules;
+    --   (b) re-stamped fails DepLinkDown's SlotEq ABI check!
+    case tamperFirstWhere ((== OhsTransparent) . ohbStatus) (ohsBindings up) of
+        Just badTransBinds -> do
+            let upBadDisk = up{ohsBindings = badTransBinds, ohsKernelChecked = True}
+            expectLeftWith "ABI hash mismatch" (checkLinkedOhs False False False [upBadDisk] down) "un-stamped transparent tamper must fail disk ABI check"
+            upRestamped <- expectRight (stampOhsAbiHashes upBadDisk) "restamp tampered transparent up"
+            expectLeftWith "ABI hash mismatch" (checkLinkedOhs False False False [upRestamped] down) "re-stamped transparent tamper must fail DepLinkDown SlotEq ABI check"
+        Nothing -> expect False "no mutable transparent binding found in DepLinkUp.ohs"
+    -- Tamper an opaque OhsVerified binding in DepLinkUp.ohs (with ohsKernelChecked = True!):
+    --   valAbiHash is unchanged, so linking succeeds and kernel verification MUST reject it!
+    case tamperFirstWhere ((== OhsVerified) . ohbStatus) (ohsBindings up) of
+        Just badOpaqueBinds -> do
+            let upBadOpaque = up{ohsBindings = badOpaqueBinds, ohsKernelChecked = True}
             expectLeftWith
-                "verification failed in"
-                (checkLinkedOhs False False False [upTampered] down{ohsImports = pinsOf [upTampered]})
-                "tampered DepLinkUp.ohs with checked=True must fail"
-        Nothing -> expect False "no mutable binding found in DepLinkUp.ohs"
-    -- Tamper with DepLinkDown.ohs (setting ohsKernelChecked = True!) -> must be rejected!
-    case tamperFirst (ohsBindings down) of
+                "verification failed in DepLinkUp"
+                (checkLinkedOhs False False False [upBadOpaque] down)
+                "tampered opaque DepLinkUp.ohs binding with checked=True must fail kernel check"
+        Nothing -> expect False "no mutable verified binding found in DepLinkUp.ohs"
+    -- Tamper a verified binding in DepLinkDown.ohs (setting ohsKernelChecked = True!) -> kernel must reject!
+    case tamperFirstWhere (\b -> ohbStatus b == OhsVerified || ohbStatus b == OhsTransparent) (ohsBindings down) of
         Just badDownBinds -> do
-            let downTampered = down{ohsBindings = badDownBinds, ohsKernelChecked = True}
-            expectLeftWith "verification failed in" (checkLinkedOhs False False False [up] downTampered) "tampered DepLinkDown.ohs with checked=True must fail"
+            downTampered <- expectRight (stampOhsAbiHashes down{ohsBindings = badDownBinds, ohsKernelChecked = True}) "restamp tampered down"
+            expectLeftWith "verification failed in DepLinkDown" (checkLinkedOhs False False False [up] downTampered) "tampered DepLinkDown.ohs with checked=True must fail"
         Nothing -> expect False "no mutable binding found in DepLinkDown.ohs"
     putStrLn
         ( "PASS TestOhsLink: exported pair verified ("
             ++ show totalUpRefs
             ++ " upstream variable references, "
             ++ show mutRej
-            ++ " downstream mutations rejected, upstream+downstream tampers rejected)"
+            ++ " downstream mutations rejected, ABI + kernel tampers rejected)"
         )
 
 main :: IO ()
@@ -578,9 +840,9 @@ main = do
     testNonPrefixRemap
     testStructuralTwins
     testTransparentCrossModule
-    testDiamondAndReorder
+    testDiamondAndBundledDecls
+    testAbiStability
     testSyntheticTamper
-    testPinnedImports
     testOldFormat
     case args of
         [] -> pure ()

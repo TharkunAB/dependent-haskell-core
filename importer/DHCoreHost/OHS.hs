@@ -3,17 +3,19 @@
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | Binary @.ohs@ module artifact format for the second kernel.
+{- | Binary @.ohs@ module artifact format (v4) for the second kernel.
 
-An @.ohs@ file serializes one translated (or kernel-checked) module: its
-signature, its ordered bindings (types and bodies), and an interned topological
-DAG table of all syntax nodes ('Kind', 'Ty', 'Co', 'RCo', 'RArg', 'Expr').
+An @.ohs@ v4 file serializes one translated (or kernel-checked) module: its
+named declaration table ('OhsDeclEntry'), its named per-slot global import
+table ('OhsGlobalImport'), its ordered bindings with per-item ABI hashes
+('OhsBinding'), and an interned topological DAG table of all syntax nodes
+('Kind', 'Ty', 'Co', 'RCo', 'RArg', 'Expr').
 
 This module depends only on kernel syntax and boot libraries; it has no GHC
 API dependency.
 
 See Note [Topological DAG serialization in .ohs] and
-Note [Pinned .ohs imports].
+Note [Named .ohs v4 and per-item ABI hashes].
 -}
 module DHCoreHost.OHS (
     ohsMagic,
@@ -28,11 +30,17 @@ module DHCoreHost.OHS (
     globalKeyModule,
     encodeNamedKind,
     OhsStatus (..),
+    OhsDeclEntry (..),
+    declEntryKey,
+    declEntryHash,
+    OhsGlobalImport (..),
     OhsBinding (..),
-    OhsImport (..),
     OhsModule (..),
     OhsStats (..),
-    ohsFingerprint,
+    zeroFingerprint,
+    computeDeclAbiHashes,
+    computeBindingAbiHashes,
+    stampOhsAbiHashes,
     encodeOhs,
     decodeOhs,
     writeOhsFile,
@@ -40,12 +48,12 @@ module DHCoreHost.OHS (
     inspectOhsBytes,
 ) where
 
-import Control.Monad (foldM, replicateM)
+import Control.Monad (foldM, replicateM, unless)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
 import DHCore.Dep.Prim (PrimLit (..), PrimTy (..), Signed (..), UnliftedRep (..))
 import DHCore.Dep.Prim.Internal (Binary (..), Bits32 (..), Bits64 (..), CodePoint (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..))
 import DHCore.Dep.Syntax (
     Co (..),
     ExistsFlag (..),
@@ -58,20 +66,37 @@ import DHCore.Dep.Syntax (
     SlotTag (..),
     Ty (..),
  )
-import DHCoreHost.Traverse (kindRefs, remapKind)
+import DHCoreHost.Traverse (
+    CollectIntSet (..),
+    declRefs,
+    exprRefs,
+    kindRefs,
+    reindexExpr,
+    reindexTy,
+    remapDecl,
+    remapExpr,
+    remapKind,
+    remapTy,
+    toNat,
+    traverseVarsExpr,
+    traverseVarsTy,
+    tyRefs,
+ )
 import Data.Array (Array, listArray, (!))
 import Data.Binary (Binary (..), Get, Put, getWord8, putWord8)
 import Data.Binary.Get (getByteString, getWord32be, runGetOrFail)
 import Data.Binary.Put (putByteString, putWord32be, runPut)
 import qualified Data.ByteString as BS
 import qualified Data.ByteString.Lazy as LBS
+import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
+import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
 import Data.Word (Word32, Word8)
 import Foreign.Ptr (castPtr)
-import GHC.Fingerprint (Fingerprint, fingerprintData)
+import GHC.Fingerprint (Fingerprint (..), fingerprintData)
 import GHC.Generics (Generic)
 import System.IO.Unsafe (unsafeDupablePerformIO)
 
@@ -97,25 +122,49 @@ bottom-up into one unified topological node table indexed by 'NodeId'
    trusts it and always re-checks every verified binding from scratch.
 -}
 
-{- Note [Pinned .ohs imports]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-A downstream @.ohs@ module refers to an upstream binding only by its de Bruijn
-position (see Note [Multi-module de Bruijn telescope re-indexing] in
-"DHCoreHost.Link"). A module name does not identify the upstream artifact. A
-new export of the upstream module can add, move or swap bindings. The
-downstream then refers to other definitions, and it can still type check.
+{- Note [Named .ohs v4 and per-item ABI hashes]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Format v3 identified upstream declarations and bindings by position and pinned
+each import to a whole-module MD5 hash. Any unrelated change in an upstream
+module invalidated every downstream artifact.
 
-Each import therefore records the upstream module name and the
-'ohsFingerprint' of the upstream artifact that the exporter linked. The
-fingerprint is the MD5 hash ("GHC.Fingerprint") of the canonical encoding with
-the advisory fields cleared: 'ohsKernelChecked', 'ohsOptLevel', 'ohsSafeMode'
-and each 'ohbReason'. Thus it covers the module name, the import pins of the
-module, the signature, and the name, status, type and body of each binding.
-Because it covers the import pins, a change propagates along an import chain.
+Format v4 replaces positional linking and whole-module pins with canonical
+names and per-item ABI hashes (analogous to GHC's per-entity interface ABI
+fingerprints in @GHC.Iface.Recomp.Binary@):
 
-The fingerprint identifies an artifact. It is not a trust boundary. MD5 is not
-collision resistant, and @dhcore-check@ verifies each upstream binding again.
-No tool skips the verification of an upstream module because its pin matches.
+1. Declarations ('ohsDecls'). Each local declaration index refers to either an
+   imported upstream declaration ('DeclImport' key hash) or a defined
+   declaration ('DeclDef' key decl hash). 'DeclKey' names every declaration
+   without local signature indices: real 'TyCon's carry a module name, an
+   occurrence name, and canonical 'NamedKindKey' bytes; mutually recursive
+   groups sort their member names; synthetic helper tuples scope to their
+   defining module; the Stage-2c proxy uses 'DKProxy'.
+2. Globals ('ohsGlobalImports'). Each entry names one upstream slot: a
+   'GlobalKey', an 'OhsSlotRef' ('SlotVal' or 'SlotEq'), and the expected ABI
+   hash of that slot. The table occupies virtual base levels @0 .. W - 1@ in
+   the module's de Bruijn scope. The exporter prunes unused slots, so a module
+   that only uses a transparent binding as a value records 'SlotVal' alone and
+   does not record 'SlotEq'.
+3. Per-item ABI hashes ('computeDeclAbiHashes' and 'computeBindingAbiHashes').
+   Every hash canonicalizes referenced declarations by sorted 'DeclKey' and
+   referenced global slots by sorted @(GlobalKey, OhsSlotRef)@, so hashes do
+   not depend on local declaration order, unrelated declarations, or upstream
+   binding order:
+     * A 'DeclDef' hashes its strongly connected component together with the
+       keys and ABI hashes of external declarations it mentions.
+     * 'ohbValAbiHash' hashes @(ohbKey, ohbStatus == OhsAssumed, depDecls,
+       depGlobals, canonicalTy)@ and excludes 'ohbBody'. Editing an opaque
+       proof body keeps 'ohbValAbiHash' unchanged.
+     * 'ohbEqAbiHash' (present only for 'OhsTransparent') hashes @(ohbKey,
+       depDecls, depGlobals, canonicalTy, canonicalBody)@ and includes
+       'ohbBody'. Editing a transparent body changes 'ohbEqAbiHash' while
+       leaving 'ohbValAbiHash' unchanged.
+     * Advisory fields ('ohsOptLevel', 'ohsSafeMode', 'ohsKernelChecked',
+       'ohbReason') never enter any hash.
+4. Trust boundary. ABI hashes detect stale or mismatched interfaces. They are
+   not a trust boundary. "DHCoreHost.Link" always recomputes every upstream
+   and target ABI hash from decoded syntax on link, and @dhcore-check@ always
+   re-verifies every upstream and target binding with the kernel.
 -}
 
 -- | 4-byte magic prefix identifying an @.ohs@ artifact.
@@ -124,7 +173,7 @@ ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
 -- | Current binary format version.
 ohsFormatVersion :: Word32
-ohsFormatVersion = 3
+ohsFormatVersion = 4
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -191,50 +240,79 @@ data OhsStatus
 
 instance Data.Binary.Binary OhsStatus
 
--- | One top-level binding stored in an @.ohs@ artifact.
+-- | Placeholder fingerprint replaced before serialization by 'stampOhsAbiHashes'.
+zeroFingerprint :: Fingerprint
+zeroFingerprint = Fingerprint 0 0
+
+-- | One entry in a module's named declaration table ('ohsDecls').
+data OhsDeclEntry
+    = -- | Reference to an upstream declaration resolved by 'DeclKey' and ABI hash.
+      DeclImport !DeclKey !Fingerprint
+    | -- | Declaration defined or bundled by this module with its canonical ABI hash.
+      DeclDef !DeclKey !Decl !Fingerprint
+    deriving (Eq, Show)
+
+-- | Return the canonical 'DeclKey' of an 'OhsDeclEntry'.
+declEntryKey :: OhsDeclEntry -> DeclKey
+declEntryKey (DeclImport k _) = k
+declEntryKey (DeclDef k _ _) = k
+
+-- | Return the stored ABI hash of an 'OhsDeclEntry'.
+declEntryHash :: OhsDeclEntry -> Fingerprint
+declEntryHash (DeclImport _ h) = h
+declEntryHash (DeclDef _ _ h) = h
+
+{- | One imported upstream global slot occupying one virtual base level in
+'ohsGlobalImports'. See Note [Named .ohs v4 and per-item ABI hashes].
+-}
+data OhsGlobalImport = OhsGlobalImport
+    { ogiKey :: !GlobalKey
+    , ogiSlot :: !OhsSlotRef
+    , ogiAbiHash :: !Fingerprint
+    }
+    deriving (Eq, Ord, Show, Generic)
+
+instance Data.Binary.Binary OhsGlobalImport
+
+-- | One top-level binding stored in an @.ohs@ v4 artifact.
 data OhsBinding = OhsBinding
     { ohbName :: !String
+    , ohbKey :: !GlobalKey
     , ohbStatus :: !OhsStatus
     , ohbType :: !(Maybe Ty)
     , ohbBody :: !(Maybe Expr)
     , ohbReason :: !String
+    , ohbValAbiHash :: !Fingerprint
+    , ohbEqAbiHash :: !(Maybe Fingerprint)
     }
     deriving (Eq, Show)
 
-{- | One import of an @.ohs@ module: the upstream module name and the
-fingerprint of the upstream artifact. See Note [Pinned .ohs imports].
--}
-data OhsImport = OhsImport
-    { oiModule :: !String
-    , oiFingerprint :: !Fingerprint
-    }
-    deriving (Eq, Show, Generic)
-
-instance Data.Binary.Binary OhsImport
-
--- | One serialized module artifact (@.ohs@).
+-- | One serialized module artifact (@.ohs@ v4).
 data OhsModule = OhsModule
     { ohsVersion :: !Word32
-    , ohsModuleName :: !String
+    , ohsModuleName :: !ModuleName
     , ohsOptLevel :: !Word8
     , ohsSafeMode :: !String
-    , ohsImports :: ![OhsImport]
-    , ohsSig :: !Sig
+    , ohsImportModules :: ![ModuleName]
+    , ohsDecls :: ![OhsDeclEntry]
+    , ohsGlobalImports :: ![OhsGlobalImport]
     , ohsBindings :: ![OhsBinding]
     , ohsKernelChecked :: !Bool
     }
     deriving (Eq, Show)
 
--- | Summary statistics extracted from a serialized @.ohs@ payload.
+-- | Summary statistics extracted from a serialized @.ohs@ v4 payload.
 data OhsStats = OhsStats
     { stVersion :: !Word32
-    , stModuleName :: !String
+    , stModuleName :: !ModuleName
     , stOptLevel :: !Word8
     , stSafeMode :: !String
-    , stImports :: ![OhsImport]
+    , stImportModules :: ![ModuleName]
     , stKernelChecked :: !Bool
     , stNodeCount :: !Int
-    , stDeclCount :: !Int
+    , stDeclImportCount :: !Int
+    , stDeclDefCount :: !Int
+    , stGlobalImportCount :: !Int
     , stVerifiedCount :: !Int
     , stTransparentCount :: !Int
     , stAssumedCount :: !Int
@@ -363,12 +441,22 @@ data FDecl
 
 instance Data.Binary.Binary FDecl
 
+data FDeclEntry
+    = FDeclImport !DeclKey !Fingerprint
+    | FDeclDef !DeclKey !FDecl !Fingerprint
+    deriving (Eq, Ord, Generic)
+
+instance Data.Binary.Binary FDeclEntry
+
 data FBinding = FBinding
     { fbName :: !String
+    , fbKey :: !GlobalKey
     , fbStatus :: !OhsStatus
     , fbType :: !(Maybe NodeId)
     , fbBody :: !(Maybe NodeId)
     , fbReason :: !String
+    , fbValAbiHash :: !Fingerprint
+    , fbEqAbiHash :: !(Maybe Fingerprint)
     }
     deriving (Eq, Ord, Generic)
 
@@ -1135,6 +1223,10 @@ internDecl (MkFamilyDecl ks mode rules) = do
             rules
     pure (FMkFamilyDecl ks' (toFFamilyMode mode) rules')
 
+internDeclEntry :: OhsDeclEntry -> IM FDeclEntry
+internDeclEntry (DeclImport k h) = pure (FDeclImport k h)
+internDeclEntry (DeclDef k d h) = (\fd -> FDeclDef k fd h) <$> internDecl d
+
 internBinding :: OhsBinding -> IM FBinding
 internBinding b = do
     tyId <- traverse internTy (ohbType b)
@@ -1142,10 +1234,13 @@ internBinding b = do
     pure
         FBinding
             { fbName = ohbName b
+            , fbKey = ohbKey b
             , fbStatus = ohbStatus b
             , fbType = tyId
             , fbBody = bodyId
             , fbReason = ohbReason b
+            , fbValAbiHash = ohbValAbiHash b
+            , fbEqAbiHash = ohbEqAbiHash b
             }
 
 -- ---------------------------------------------------------------------------
@@ -1345,13 +1440,14 @@ decodeTableFast total flatNodes = do
 
 data RawOhs = RawOhs
     { rawVersion :: !Word32
-    , rawModuleName :: !String
+    , rawModuleName :: !ModuleName
     , rawOptLevel :: !Word8
     , rawSafeMode :: !String
-    , rawImports :: ![OhsImport]
+    , rawImportModules :: ![ModuleName]
+    , rawGlobalImports :: ![OhsGlobalImport]
     , rawKernelChecked :: !Bool
     , rawNodes :: ![FlatNode]
-    , rawDecls :: ![FDecl]
+    , rawDecls :: ![FDeclEntry]
     , rawBindings :: ![FBinding]
     }
 
@@ -1362,7 +1458,8 @@ putRawOhs r = do
     put (rawModuleName r)
     putWord8 (rawOptLevel r)
     put (rawSafeMode r)
-    put (rawImports r)
+    put (rawImportModules r)
+    put (rawGlobalImports r)
     put (rawKernelChecked r)
     putWord32be (fromIntegral (length (rawNodes r)))
     mapM_ put (rawNodes r)
@@ -1389,7 +1486,8 @@ getRawOhs = do
                     modName <- get
                     optLvl <- getWord8
                     safeMode <- get
-                    imports <- get
+                    impMods <- get
+                    globImps <- get
                     checked <- get
                     nNodes <- fromIntegral <$> getWord32be
                     nodes <- replicateM nNodes get
@@ -1401,12 +1499,23 @@ getRawOhs = do
                             , rawModuleName = modName
                             , rawOptLevel = optLvl
                             , rawSafeMode = safeMode
-                            , rawImports = imports
+                            , rawImportModules = impMods
+                            , rawGlobalImports = globImps
                             , rawKernelChecked = checked
                             , rawNodes = nodes
                             , rawDecls = decls
                             , rawBindings = bindings
                             }
+
+-- | Pure MD5 fingerprint over a strict byte string.
+fingerprintBytes :: BS.ByteString -> Fingerprint
+fingerprintBytes bytes =
+    -- The MD5 hash of an immutable buffer is a pure function of the bytes.
+    unsafeDupablePerformIO (BS.useAsCStringLen bytes (\(p, n) -> fingerprintData (castPtr p) n))
+
+-- | Pure MD5 fingerprint over a 'Put' builder.
+fingerprintPut :: Put -> Fingerprint
+fingerprintPut = fingerprintBytes . LBS.toStrict . runPut
 
 -- | Serialize a closed 'Kind' canonically with 'DeclKey' names instead of local indices.
 encodeNamedKind :: IntMap.IntMap DeclKey -> Kind -> Either String NamedKindKey
@@ -1432,13 +1541,272 @@ encodeNamedKind declKeys k = do
             putWord32be rootId
     Right (LBS.toStrict payload)
 
--- | Serialize a module into a hash-consed binary @.ohs@ byte string.
+{- | Compute canonical ABI hashes for every entry in 'ohsDecls', resolving
+defined declarations SCC-by-SCC in topological dependency order. See Note
+[Named .ohs v4 and per-item ABI hashes].
+-}
+computeDeclAbiHashes :: [OhsDeclEntry] -> Either String (IntMap.IntMap Fingerprint)
+computeDeclAbiHashes entries = do
+    let n = length entries
+        indexed = zip [0 ..] entries
+        entryArr = IntMap.fromList indexed
+        keyArr = IntMap.fromList [(i, declEntryKey e) | (i, e) <- indexed]
+    -- Every declaration entry in one module must carry a distinct DeclKey.
+    _ <-
+        foldM
+            ( \seen (i, e) ->
+                let k = declEntryKey e
+                 in if Map.member k seen
+                        then Left ("duplicate declaration key in .ohs decl table: " ++ show k)
+                        else Right (Map.insert k i seen)
+            )
+            Map.empty
+            indexed
+    -- Check that all declaration references stay within [0 .. n - 1].
+    mapM_
+        ( \(i, e) -> case e of
+            DeclImport{} -> Right ()
+            DeclDef k d _ ->
+                let bad = [r | r <- IntSet.toList (declRefs d), r < 0 || r >= n]
+                 in unless (null bad) $
+                        Left ("declaration " ++ show k ++ " (index " ++ show i ++ ") references out-of-bounds declaration(s): " ++ show bad)
+        )
+        indexed
+    let initHashes = IntMap.fromList [(i, h) | (i, DeclImport _ h) <- indexed]
+        defIdxs = [i | (i, DeclDef{}) <- indexed]
+        defSet = IntSet.fromList defIdxs
+        sccNodes =
+            [ ( i
+              , i
+              , case entryArr IntMap.! i of
+                    DeclDef _ d _ -> [r | r <- IntSet.toList (declRefs d), r `IntSet.member` defSet]
+                    DeclImport{} -> []
+              )
+            | i <- defIdxs
+            ]
+        sccs = stronglyConnComp sccNodes
+    foldM (hashScc entryArr keyArr) initHashes sccs
+  where
+    hashScc entryArr keyArr hashes scc = do
+        let rawMembers = case scc of
+                AcyclicSCC i -> [i]
+                CyclicSCC is -> is
+            members = sortOn (keyArr IntMap.!) rawMembers
+            memberSet = IntSet.fromList members
+            k = length members
+            extIdxs =
+                IntSet.unions
+                    [ IntSet.difference (declRefs d) memberSet
+                    | i <- members
+                    , DeclDef _ d _ <- [entryArr IntMap.! i]
+                    ]
+            extSorted = sortOn (keyArr IntMap.!) (IntSet.toList extIdxs)
+            canonMap =
+                IntMap.fromList $
+                    zip members [0 :: Int ..] ++ zip extSorted [k ..]
+        extDeps <-
+            mapM
+                ( \j -> case IntMap.lookup j hashes of
+                    Just h -> Right (keyArr IntMap.! j, h)
+                    Nothing -> Left ("computeDeclAbiHashes: missing dependency hash for decl index " ++ show j)
+                )
+                extSorted
+        canonMembers <-
+            mapM
+                ( \i -> case entryArr IntMap.! i of
+                    DeclDef dk d _ -> (,) dk <$> remapDecl canonMap d
+                    DeclImport dk _ -> Left ("computeDeclAbiHashes: unexpected import in SCC: " ++ show dk)
+                )
+                members
+        let (fMembers, internSt) =
+                runIM
+                    (mapM (\(dk, cd) -> (,) dk <$> internDecl cd) canonMembers)
+                    emptyIntern
+            nodes = reverse (isRev internSt)
+            sccHash = fingerprintPut $ do
+                putWord8 0x01
+                put extDeps
+                putWord32be (fromIntegral (length nodes))
+                mapM_ put nodes
+                put fMembers
+            insertMember acc i =
+                let dk = keyArr IntMap.! i
+                    h = fingerprintPut (putWord8 0x02 >> put dk >> put sccHash)
+                 in IntMap.insert i h acc
+        Right (foldl insertMember hashes members)
+
+{- | Compute canonical @(valAbiHash, eqAbiHash)@ pairs for every binding in
+'ohsBindings', using the verified declaration hashes and virtual base global
+imports. See Note [Named .ohs v4 and per-item ABI hashes].
+-}
+computeBindingAbiHashes ::
+    [OhsDeclEntry] ->
+    [OhsGlobalImport] ->
+    [OhsBinding] ->
+    Either String [(Fingerprint, Maybe Fingerprint)]
+computeBindingAbiHashes declEntries globImps binds = do
+    declHashes <- computeDeclAbiHashes declEntries
+    let declKeys = IntMap.fromList [(i, declEntryKey e) | (i, e) <- zip [0 ..] declEntries]
+        w = length globImps
+        initSlots =
+            IntMap.fromList
+                [ (k, (ogiKey gi, ogiSlot gi, ogiAbiHash gi))
+                | (k, gi) <- zip [0 ..] globImps
+                ]
+    (_, _, revRes) <- foldM (stepBind declKeys declHashes) (w, initSlots, []) binds
+    Right (reverse revRes)
+  where
+    collectFreeLvls ::
+        Int ->
+        ((Int -> Nat -> CollectIntSet Nat) -> Int -> a -> CollectIntSet a) ->
+        a ->
+        IntSet.IntSet
+    collectFreeLvls tot trav x =
+        runCollectIntSet
+            ( trav
+                ( \c v ->
+                    let vi = natToInt v
+                     in if vi >= c && vi < c + tot
+                            then CollectIntSet (IntSet.insert (tot - 1 - (vi - c)))
+                            else CollectIntSet id
+                )
+                0
+                x
+            )
+            IntSet.empty
+
+    canonicalVarMap :: Int -> Int -> IntMap.IntMap Int -> Int -> Nat -> Nat
+    canonicalVarMap tot p lvlToPos c v =
+        let vi = natToInt v
+         in if vi < c
+                then toNat vi
+                else
+                    if vi < c + tot
+                        then
+                            let lvl = tot - 1 - (vi - c)
+                                pos = IntMap.findWithDefault 0 lvl lvlToPos
+                             in toNat (c + pos)
+                        else toNat (c + p + (vi - c - tot))
+
+    resolveDeclDeps declKeys declHashes declSet = do
+        let raw = IntSet.toList declSet
+        pairs <-
+            mapM
+                ( \d -> case (IntMap.lookup d declKeys, IntMap.lookup d declHashes) of
+                    (Just dk, Just h) -> Right (d, dk, h)
+                    _ -> Left ("computeBindingAbiHashes: declaration index out of bounds: " ++ show d)
+                )
+                raw
+        let sorted = sortOn (\(_, dk, _) -> dk) pairs
+            dMap = IntMap.fromList [(d, pos) | (pos, (d, _, _)) <- zip [0 :: Int ..] sorted]
+            deps = [(dk, h) | (_, dk, h) <- sorted]
+        Right (dMap, deps)
+
+    resolveGlobalDeps slotMap lvlSet =
+        let raw = IntSet.toList lvlSet
+            items = [(lvl, slotMap IntMap.! lvl) | lvl <- raw]
+            sorted = sortOn (\(_, (gk, sr, _)) -> (gk, sr)) items
+            p = length sorted
+            lvlToPos = IntMap.fromList [(lvl, pos) | (pos, (lvl, _)) <- zip [0 :: Int ..] sorted]
+            deps = [info | (_, info) <- sorted]
+         in (p, lvlToPos, deps)
+
+    stepBind declKeys declHashes (!tot, !slotMap, accRev) b = case ohbStatus b of
+        OhsSkipped ->
+            let vh = fingerprintPut (putWord8 0x03 >> put (ohbKey b))
+             in Right (tot, slotMap, (vh, Nothing) : accRev)
+        OhsAssumed -> case ohbType b of
+            Nothing -> Left (ohbName b ++ ": assumed binding missing type")
+            Just ty -> do
+                vh <- hashVal declKeys declHashes tot slotMap (ohbKey b) True ty
+                let slotMap' = IntMap.insert tot (ohbKey b, SlotVal, vh) slotMap
+                Right (tot + 1, slotMap', (vh, Nothing) : accRev)
+        OhsVerified -> case ohbType b of
+            Nothing -> Left (ohbName b ++ ": verified binding missing type")
+            Just ty -> do
+                vh <- hashVal declKeys declHashes tot slotMap (ohbKey b) False ty
+                let slotMap' = IntMap.insert tot (ohbKey b, SlotVal, vh) slotMap
+                Right (tot + 1, slotMap', (vh, Nothing) : accRev)
+        OhsTransparent -> case (ohbType b, ohbBody b) of
+            (Just ty, Just body) -> do
+                vh <- hashVal declKeys declHashes tot slotMap (ohbKey b) False ty
+                eh <- hashEq declKeys declHashes tot slotMap (ohbKey b) ty body
+                let slotMap' =
+                        IntMap.insert
+                            (tot + 1)
+                            (ohbKey b, SlotEq, eh)
+                            (IntMap.insert tot (ohbKey b, SlotVal, vh) slotMap)
+                Right (tot + 2, slotMap', (vh, Just eh) : accRev)
+            _ -> Left (ohbName b ++ ": transparent binding missing type or body")
+
+    hashVal declKeys declHashes tot slotMap gk isAssumed ty = do
+        (dMap, dDeps) <- resolveDeclDeps declKeys declHashes (tyRefs ty)
+        let lvlSet = collectFreeLvls tot traverseVarsTy ty
+            (p, lvlToPos, gDeps) = resolveGlobalDeps slotMap lvlSet
+        tyD <- remapTy dMap ty
+        let tyC = reindexTy (canonicalVarMap tot p lvlToPos) 0 tyD
+            (tyId, st) = runIM (internTy tyC) emptyIntern
+            nodes = reverse (isRev st)
+        Right $ fingerprintPut $ do
+            putWord8 0x04
+            put gk
+            put isAssumed
+            put dDeps
+            put gDeps
+            putWord32be (fromIntegral (length nodes))
+            mapM_ put nodes
+            putWord32be tyId
+
+    hashEq declKeys declHashes tot slotMap gk ty body = do
+        let allDecls = IntSet.union (tyRefs ty) (exprRefs body)
+        (dMap, dDeps) <- resolveDeclDeps declKeys declHashes allDecls
+        let allLvls =
+                IntSet.union
+                    (collectFreeLvls tot traverseVarsTy ty)
+                    (collectFreeLvls tot traverseVarsExpr body)
+            (p, lvlToPos, gDeps) = resolveGlobalDeps slotMap allLvls
+        tyD <- remapTy dMap ty
+        bodyD <- remapExpr dMap body
+        let vmap = canonicalVarMap tot p lvlToPos
+            tyC = reindexTy vmap 0 tyD
+            bodyC = reindexExpr vmap 0 bodyD
+            ((tyId, bodyId), st) =
+                runIM ((,) <$> internTy tyC <*> internExpr bodyC) emptyIntern
+            nodes = reverse (isRev st)
+        Right $ fingerprintPut $ do
+            putWord8 0x05
+            put gk
+            put dDeps
+            put gDeps
+            putWord32be (fromIntegral (length nodes))
+            mapM_ put nodes
+            putWord32be tyId
+            putWord32be bodyId
+
+-- | Compute and stamp canonical ABI hashes on every 'DeclDef' and 'OhsBinding' of an 'OhsModule'.
+stampOhsAbiHashes :: OhsModule -> Either String OhsModule
+stampOhsAbiHashes m = do
+    declHashes <- computeDeclAbiHashes (ohsDecls m)
+    let decls' =
+            [ case e of
+                DeclImport k h -> DeclImport k h
+                DeclDef k d _ -> DeclDef k d (declHashes IntMap.! i)
+            | (i, e) <- zip [0 ..] (ohsDecls m)
+            ]
+    bindHashes <- computeBindingAbiHashes decls' (ohsGlobalImports m) (ohsBindings m)
+    let binds' =
+            [ b{ohbValAbiHash = vh, ohbEqAbiHash = eh}
+            | (b, (vh, eh)) <- zip (ohsBindings m) bindHashes
+            ]
+    Right m{ohsDecls = decls', ohsBindings = binds'}
+
+-- | Serialize a module into a hash-consed binary @.ohs@ v4 byte string.
 encodeOhs :: OhsModule -> LBS.ByteString
 encodeOhs m =
     let ((fDecls, fBinds), st) =
             runIM
                 ( do
-                    ds <- mapM internDecl (ohsSig m)
+                    ds <- mapM internDeclEntry (ohsDecls m)
                     bs <- mapM internBinding (ohsBindings m)
                     pure (ds, bs)
                 )
@@ -1449,27 +1817,14 @@ encodeOhs m =
                 , rawModuleName = ohsModuleName m
                 , rawOptLevel = ohsOptLevel m
                 , rawSafeMode = ohsSafeMode m
-                , rawImports = ohsImports m
+                , rawImportModules = ohsImportModules m
+                , rawGlobalImports = ohsGlobalImports m
                 , rawKernelChecked = ohsKernelChecked m
                 , rawNodes = reverse (isRev st)
                 , rawDecls = fDecls
                 , rawBindings = fBinds
                 }
      in runPut (putRawOhs raw)
-
--- | The fingerprint of a module artifact. See Note [Pinned .ohs imports].
-ohsFingerprint :: OhsModule -> Fingerprint
-ohsFingerprint m =
-    let canonical =
-            m
-                { ohsOptLevel = 0
-                , ohsSafeMode = ""
-                , ohsKernelChecked = False
-                , ohsBindings = [b{ohbReason = ""} | b <- ohsBindings m]
-                }
-        bytes = LBS.toStrict (encodeOhs canonical)
-     in -- The MD5 hash of an immutable buffer is a pure function of the bytes.
-        unsafeDupablePerformIO (BS.useAsCStringLen bytes (\(p, n) -> fingerprintData (castPtr p) n))
 
 -- | Inspect header and table statistics without rebuilding all syntax trees.
 inspectOhsBytes :: LBS.ByteString -> Either String OhsStats
@@ -1479,17 +1834,22 @@ inspectOhsBytes lbs = case runGetOrFail getRawOhs lbs of
         | not (LBS.null rest) -> Left "trailing bytes after .ohs payload"
         | otherwise ->
             let bs = rawBindings raw
+                ds = rawDecls raw
                 count st = length (filter ((== st) . fbStatus) bs)
+                nDeclImps = length [() | FDeclImport{} <- ds]
+                nDeclDefs = length [() | FDeclDef{} <- ds]
              in Right
                     OhsStats
                         { stVersion = rawVersion raw
                         , stModuleName = rawModuleName raw
                         , stOptLevel = rawOptLevel raw
                         , stSafeMode = rawSafeMode raw
-                        , stImports = rawImports raw
+                        , stImportModules = rawImportModules raw
                         , stKernelChecked = rawKernelChecked raw
                         , stNodeCount = length (rawNodes raw)
-                        , stDeclCount = length (rawDecls raw)
+                        , stDeclImportCount = nDeclImps
+                        , stDeclDefCount = nDeclDefs
+                        , stGlobalImportCount = length (rawGlobalImports raw)
                         , stVerifiedCount = count OhsVerified
                         , stTransparentCount = count OhsTransparent
                         , stAssumedCount = count OhsAssumed
@@ -1497,7 +1857,7 @@ inspectOhsBytes lbs = case runGetOrFail getRawOhs lbs of
                         , stBytes = fromIntegral (LBS.length lbs)
                         }
 
--- | Decode a binary @.ohs@ payload, validating DAG acyclicity and node tags.
+-- | Decode a binary @.ohs@ v4 payload, validating DAG acyclicity and node tags.
 decodeOhs :: LBS.ByteString -> Either String OhsModule
 decodeOhs lbs = case runGetOrFail getRawOhs lbs of
     Left (_, _, err) -> Left err
@@ -1534,18 +1894,23 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
                             )
                             rules
                     Right (MkFamilyDecl ks' (fromFFamilyMode mode) rules')
+                decDeclEntry (FDeclImport k h) = Right (DeclImport k h)
+                decDeclEntry (FDeclDef k fd h) = (\d -> DeclDef k d h) <$> decDecl fd
                 decBind b = do
                     ty' <- traverse getT (fbType b)
                     body' <- traverse getE (fbBody b)
                     Right
                         OhsBinding
                             { ohbName = fbName b
+                            , ohbKey = fbKey b
                             , ohbStatus = fbStatus b
                             , ohbType = ty'
                             , ohbBody = body'
                             , ohbReason = fbReason b
+                            , ohbValAbiHash = fbValAbiHash b
+                            , ohbEqAbiHash = fbEqAbiHash b
                             }
-            sig <- mapM decDecl (rawDecls raw)
+            decls <- mapM decDeclEntry (rawDecls raw)
             binds <- mapM decBind (rawBindings raw)
             Right
                 OhsModule
@@ -1553,8 +1918,9 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
                     , ohsModuleName = rawModuleName raw
                     , ohsOptLevel = rawOptLevel raw
                     , ohsSafeMode = rawSafeMode raw
-                    , ohsImports = rawImports raw
-                    , ohsSig = sig
+                    , ohsImportModules = rawImportModules raw
+                    , ohsDecls = decls
+                    , ohsGlobalImports = rawGlobalImports raw
                     , ohsBindings = binds
                     , ohsKernelChecked = rawKernelChecked raw
                     }

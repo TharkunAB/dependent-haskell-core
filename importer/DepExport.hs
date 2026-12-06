@@ -13,20 +13,20 @@ module Main (main) where
 
 import DHCore.DepImport (
     Binding (..),
-    importBindsForCheck,
-    importBindsForCheckWithUpstream,
+    CheckImportResult (..),
+    importBindsForCheckNamed,
+    importBindsForCheckWithUpstreamNamed,
  )
 import DHCoreHost.GhcExport (CompiledCore (..), compileWithDeps, omitBind, toUpstreamEnv)
-import DHCoreHost.Link (linkUpstreamOhs)
+import DHCoreHost.Link (linkUpstreamOhs, packOhsModule)
 import DHCoreHost.OHS (
+    GlobalKey,
     OhsBinding (..),
-    OhsImport (..),
     OhsModule (..),
     OhsStatus (..),
-    ohsFingerprint,
-    ohsFormatVersion,
     readOhsFile,
     writeOhsFile,
+    zeroFingerprint,
  )
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -51,32 +51,41 @@ parseFlags = go (ExportOpts [] [] False)
         , pos
         )
 
-bindingToOhs :: Binding -> OhsBinding
-bindingToOhs (Binding name tyRes exprRes transparent) = case (tyRes, exprRes) of
+bindingToOhs :: (GlobalKey, Binding) -> OhsBinding
+bindingToOhs (gKey, Binding name tyRes exprRes transparent) = case (tyRes, exprRes) of
     (Left err, _) ->
         OhsBinding
             { ohbName = name
+            , ohbKey = gKey
             , ohbStatus = OhsSkipped
             , ohbType = Nothing
             , ohbBody = Nothing
             , ohbReason = err
+            , ohbValAbiHash = zeroFingerprint
+            , ohbEqAbiHash = Nothing
             }
     (Right ty, Left err) ->
         OhsBinding
             { ohbName = name
+            , ohbKey = gKey
             , ohbStatus = OhsAssumed
             , ohbType = Just ty
             , ohbBody = Nothing
             , ohbReason = err
+            , ohbValAbiHash = zeroFingerprint
+            , ohbEqAbiHash = Nothing
             }
     (Right ty, Right expr) ->
         OhsBinding
             { ohbName = name
+            , ohbKey = gKey
             , -- See Note [Transparent source-table rows] in "DHCore.DepImport".
               ohbStatus = if transparent then OhsTransparent else OhsVerified
             , ohbType = Just ty
             , ohbBody = Just expr
             , ohbReason = ""
+            , ohbValAbiHash = zeroFingerprint
+            , ohbEqAbiHash = Nothing
             }
 
 main :: IO ()
@@ -100,25 +109,18 @@ main = do
     cc <- compileWithDeps depMods (eoIncDirs opts) libdir outDir opt file >>= either (\errs -> mapM_ putStrLn errs >> exitFailure) pure
     let binds = if eoOmit opts then map (omitBind []) (ccBinds cc) else ccBinds cc
         imported = case linkedUp of
-            Nothing -> importBindsForCheck (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
-            Just lu -> importBindsForCheckWithUpstream (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) (toUpstreamEnv lu) binds
-    (sig, rows) <- case imported of
+            Nothing -> importBindsForCheckNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
+            Just lu -> importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) (toUpstreamEnv lu) binds
+    res <- case imported of
         Left err -> putStrLn ("exporter failed: " ++ err) >> exitFailure
-        Right res -> pure res
-    ohsBinds <- case sequence rows of
+        Right r -> pure r
+    ohsBinds <- case sequence (cirBindings res) of
         Left err -> putStrLn ("exporter failed during replay: " ++ err) >> exitFailure
         Right bs -> pure (map bindingToOhs bs)
-    let ohs =
-            OhsModule
-                { ohsVersion = ohsFormatVersion
-                , ohsModuleName = ccModuleName cc
-                , ohsOptLevel = fromIntegral opt
-                , ohsSafeMode = ccSafeMode cc
-                , ohsImports = [OhsImport (ohsModuleName m) (ohsFingerprint m) | m <- depMods]
-                , ohsSig = sig
-                , ohsBindings = ohsBinds
-                , ohsKernelChecked = False
-                }
+    ohs <-
+        case packOhsModule (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) False linkedUp (cirSig res) (cirDeclKeys res) ohsBinds of
+            Left err -> putStrLn ("exporter failed during packing: " ++ err) >> exitFailure
+            Right m -> pure m
     writeOhsFile outOhs ohs
     let nVer = length [() | b <- ohsBinds, ohbStatus b == OhsVerified || ohbStatus b == OhsTransparent]
         nAssumed = length [() | b <- ohsBinds, ohbStatus b == OhsAssumed]
@@ -133,7 +135,7 @@ main = do
             ++ " -> "
             ++ outOhs
             ++ " ("
-            ++ show (length sig)
+            ++ show (length (ohsDecls ohs))
             ++ " decls, "
             ++ show nVer
             ++ " bodies, "

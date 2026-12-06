@@ -1678,6 +1678,44 @@ of the upstream modules again. The increments, in the order of the work:
   verifies the upstream artifacts, translates the module against their
   rows, and checks it in one run (`compileWithDeps` and `toUpstreamEnv` in
   `DHCoreHost.GhcExport`, `verifyUpstreamModules` in `DHCoreHost.Link`).
+- **Increment 5b: Named `.ohs` v4 and per-item ABI hashing.** Done.
+  Format v4 replaces positional signature merging, positional upstream
+  de Bruijn layouts, and whole-module MD5 pins with canonical names and
+  per-item ABI hashes (`Note [Named .ohs v4 and per-item ABI hashes]` in
+  `importer/DHCoreHost/OHS.hs`, `Note [Named .ohs linking and pruning]` and
+  `Note [Per-slot virtual base re-indexing]` in `importer/DHCoreHost/Link.hs`):
+  - Each declaration carries a canonical `DeclKey` (`DKTyCon`, `DKGroup`,
+    `DKSynth`, `DKProxy`) without local signature indices. Each `.ohs`
+    stores `ohsDecls :: [OhsDeclEntry]` (`DeclImport` for declarations
+    owned by linked `--dep` modules, `DeclDef` for home declarations and
+    bundled non-`.ohs` library declarations).
+  - Each binding carries a canonical `GlobalKey` (`GKBinding`, `GKGroup`),
+    a `valAbiHash` (hashes key, assumed flag, and canonicalized type;
+    excludes body), and an optional `eqAbiHash` for `OhsTransparent` rows
+    (hashes key and canonicalized type plus body).
+  - Each module stores `ohsGlobalImports :: [OhsGlobalImport]` (`GlobalKey`,
+    `SlotVal | SlotEq`, expected ABI hash) as a compact virtual base
+    `0 .. W - 1`. The exporter (`packOhsModule`) prunes unused upstream
+    slots and declarations, so a consumer that uses a transparent binding
+    only as a value records `SlotVal` alone and stays ABI-compatible when
+    the transparent body changes.
+  - On link, `linkOhsModules` resolves declarations and global slots by
+    name, deduplicates identical bundled non-`.ohs` declarations across
+    diamond branches (rejecting conflicting definitions), recomputes every
+    declaration and binding ABI hash from decoded syntax (never trusting
+    disk hashes or `ohsKernelChecked`), and re-indexes variables from the
+    virtual base into the combined telescope.
+  - `DepImport` seeds `stIndex` directly from `ueDeclKeys`, replacing the
+    heuristic structural matcher `seedTyFromUpstream`.
+  - Acceptance: reordering two same-type upstream bindings, adding an
+    unrelated upstream binding or datatype, editing an opaque (`OhsVerified`)
+    body of the same type, or editing a transparent body for a `SlotVal`-only
+    consumer all link and verify without re-exporting downstream; editing a
+    transparent body rejects `SlotEq` consumers with `ABI hash mismatch`;
+    bundled non-`.ohs` declarations deduplicate across diamonds and reject
+    conflicts; tampered opaque/downstream bodies with `ohsKernelChecked = True`
+    still fail kernel verification; `dhcore-check`, `test-ohs-link`,
+    `dhcore-comb`, and `test-comb` stay GHC-free.
 
 ## Compiler limitations that shape the design
 

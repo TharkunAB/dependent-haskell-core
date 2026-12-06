@@ -33,7 +33,13 @@ their rows again, and binds them before the bindings of FILE, as
 module Main (main) where
 
 import Control.Monad (foldM, unless, when)
-import DHCore.DepImport (Binding (..), Imported (..), importBindsForCheck, importBindsForCheckWithUpstream, importBindsForFamilies)
+import DHCore.DepImport (
+    Binding (..),
+    CheckImportResult (..),
+    importBindsForCheckNamed,
+    importBindsForCheckWithUpstreamNamed,
+    importBindsForFamiliesNamed,
+ )
 import DHCoreHost.CheckedEnv (
     CheckOutcome (..),
     CheckedEnv,
@@ -43,12 +49,11 @@ import DHCoreHost.CheckedEnv (
     formatAssumptions,
     inferInCheckedEnv,
     initCheckedEnv,
-    toCheckedOhs,
  )
 import DHCoreHost.GhcExport (CompiledCore (..), compileWithDeps, omitBind, toUpstreamEnv)
-import DHCoreHost.Link (LinkedUpstream (..), linkUpstreamOhs, verifyUpstreamModules)
+import DHCoreHost.Link (LinkedUpstream (..), linkUpstreamOhs, packOhsModule, verifyUpstreamModules)
 import DHCoreHost.Mutate (mutate, prettyTy)
-import DHCoreHost.OHS (OhsBinding (..), OhsImport (..), OhsModule (..), OhsStatus (..), ohsFingerprint, readOhsFile, writeOhsFile)
+import DHCoreHost.OHS (GlobalKey, OhsBinding (..), OhsStatus (..), readOhsFile, writeOhsFile, zeroFingerprint)
 import Data.Maybe (isJust)
 import qualified Data.Set as Set
 import System.Environment (getArgs)
@@ -99,13 +104,13 @@ checkBinding ::
     Bool ->
     Bool ->
     (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding]) ->
-    Binding ->
+    (GlobalKey, Binding) ->
     IO (CheckedEnv, [Outcome], [(Outcome, Maybe String)], [OhsBinding])
-checkBinding mode explain keepOhs (env, outs, mutations, ohsRev) (Binding name tyRes exprRes transparent) =
+checkBinding mode explain keepOhs (env, outs, mutations, ohsRev) (gKey, Binding name tyRes exprRes transparent) =
     case tyRes of
         Left err -> do
             when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ ": " ++ err))
-            let ohsRev' = if keepOhs then OhsBinding name OhsSkipped Nothing Nothing err : ohsRev else ohsRev
+            let ohsRev' = if keepOhs then mkOhs OhsSkipped Nothing Nothing err : ohsRev else ohsRev
             pure (env, Skipped : outs, skippedMutation, ohsRev')
         Right ty -> case exprRes of
             Left err -> case extendAssumedInEnv env name ty err of
@@ -113,11 +118,11 @@ checkBinding mode explain keepOhs (env, outs, mutations, ohsRev) (Binding name t
                 -- See Note [Assumed rows whose types do not kind-check] in "DHCoreHost.CheckedEnv".
                 CheckFailed env' msg -> do
                     when (mode /= Mutate) (putStrLn ("FAIL " ++ msg))
-                    let ohsRev' = if keepOhs then OhsBinding name OhsAssumed (Just ty) Nothing msg : ohsRev else ohsRev
+                    let ohsRev' = if keepOhs then mkOhs OhsAssumed (Just ty) Nothing msg : ohsRev else ohsRev
                     pure (env', Failed : outs, skippedMutation, ohsRev')
                 CheckPassed env' _ _ -> do
                     when (mode /= Mutate) (putStrLn ("SKIP " ++ name ++ " (assumed :: " ++ prettyTy ty ++ "): " ++ err))
-                    let ohsRev' = if keepOhs then OhsBinding name OhsAssumed (Just ty) Nothing err : ohsRev else ohsRev
+                    let ohsRev' = if keepOhs then mkOhs OhsAssumed (Just ty) Nothing err : ohsRev else ohsRev
                     pure (env', Skipped : outs, skippedMutation, ohsRev')
             Right expr -> do
                 let mutRes =
@@ -138,7 +143,7 @@ checkBinding mode explain keepOhs (env, outs, mutations, ohsRev) (Binding name t
                         CheckFailed env' msg -> do
                             putStrLn ("FAIL " ++ msg)
                             let muts' = maybe mutations (: mutations) mutRes
-                                ohsRev' = if keepOhs then OhsBinding name OhsAssumed (Just ty) Nothing msg : ohsRev else ohsRev
+                                ohsRev' = if keepOhs then mkOhs OhsAssumed (Just ty) Nothing msg : ohsRev else ohsRev
                             pure (env', Failed : outs, muts', ohsRev')
                         CheckPassed env' mRoots mVal -> do
                             let assumpSuffix = case mRoots of
@@ -152,11 +157,12 @@ checkBinding mode explain keepOhs (env, outs, mutations, ohsRev) (Binding name t
                                 Just roots -> roots `seq` putStrLn ("LOCAL ASSUMPTIONS " ++ name ++ ": " ++ formatAssumptions roots)
                                 Nothing -> pure ()
                             let muts' = maybe mutations (: mutations) mutRes
-                                ohsRev' = if keepOhs then OhsBinding name status (Just ty) (Just expr) "" : ohsRev else ohsRev
+                                ohsRev' = if keepOhs then mkOhs status (Just ty) (Just expr) "" : ohsRev else ohsRev
                             pure (env', Passed : outs, muts', ohsRev')
   where
     -- See Note [Transparent source-table rows] in "DHCore.DepImport".
     status = if transparent then OhsTransparent else OhsVerified
+    mkOhs st mTy mBody reason = OhsBinding name gKey st mTy mBody reason zeroFingerprint Nothing
     skippedMutation = if mode == Both || mode == Mutate then (Skipped, Nothing) : mutations else mutations
     checkMutation ty original = case mutate original of
         Just changed -> case inferInCheckedEnv env changed of
@@ -183,24 +189,29 @@ main = do
     let binds = if mode == Omit then map (omitBind []) (ccBinds cc) else ccBinds cc
         keepOhs = isJust (moEmitOhs opts)
         imported
-            | Just lu <- linkedUp = importBindsForCheckWithUpstream (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) (toUpstreamEnv lu) binds
-            | moEval opts = (\imp -> (importedSig imp, map Right (importedBindings imp))) <$> importBindsForFamilies (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
-            | otherwise = importBindsForCheck (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
-    (sig, rows) <- case imported of
+            | Just lu <- linkedUp =
+                importBindsForCheckWithUpstreamNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) (toUpstreamEnv lu) binds
+            | moEval opts =
+                importBindsForFamiliesNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
+            | otherwise =
+                importBindsForCheckNamed (Just (ccModuleName cc)) (ccPlatform cc) (ccFamilies cc) (ccExtEnv cc) binds
+    res <- case imported of
         Left err -> putStrLn ("importer failed: " ++ err) >> exitFailure
         Right result -> pure result
-    let trackAssump = mode /= Mutate
+    let sig = cirSig res
+        rows = cirBindings res
+        trackAssump = mode /= Mutate
     -- The signature extends the linked upstream signature, and the rows
     -- refer to the upstream rows first.
     let initEnv = case linkedUp of
-            Nothing -> initCheckedEnv keepOhs (moEval opts) trackAssump sig
-            Just lu -> verifyUpstreamModules keepOhs (moEval opts) trackAssump sig (luModules lu)
+            Nothing -> initCheckedEnv (moEval opts) (moEval opts) trackAssump sig
+            Just lu -> verifyUpstreamModules (moEval opts) (moEval opts) trackAssump sig (luModules lu)
     env0 <- case initEnv of
         Left err -> putStrLn ("importer bug: " ++ err) >> exitFailure
         Right e -> putStrLn ("signature: " ++ show (length sig) ++ " datatypes, well formed") >> pure e
     let checkRow _ (Left err) = putStrLn ("importer failed during replay: " ++ err) >> exitFailure
         checkRow st (Right row) = checkBinding mode (moExplain opts) keepOhs st row
-    (envFinal, plain, mutations, ohsRev) <- foldM checkRow (env0, [], [], []) rows
+    (_, plain, mutations, ohsRev) <- foldM checkRow (env0, [], [], []) rows
     when (mode /= Mutate) (report mode plain)
     when (mode == Both || mode == Mutate) $ do
         let results = reverse mutations
@@ -209,7 +220,9 @@ main = do
     case moEmitOhs opts of
         Nothing -> pure ()
         Just outPath -> do
-            let imports = [OhsImport (ohsModuleName m) (ohsFingerprint m) | m <- depMods]
-                checkedOhs = toCheckedOhs envFinal (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) imports (reverse ohsRev)
+            checkedOhs <-
+                case packOhsModule (ccModuleName cc) (fromIntegral opt) (ccSafeMode cc) (mode /= Mutate) linkedUp sig (cirDeclKeys res) (reverse ohsRev) of
+                    Left err -> putStrLn ("failed to pack .ohs: " ++ err) >> exitFailure
+                    Right m -> pure m
             writeOhsFile outPath checkedOhs
             putStrLn ("WROTE checked .ohs -> " ++ outPath)

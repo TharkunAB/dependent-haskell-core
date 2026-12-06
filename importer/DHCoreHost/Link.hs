@@ -2,25 +2,26 @@
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | GHC-free multi-module @.ohs@ linking and independent verification.
+{- | GHC-free multi-module @.ohs@ v4 linking, packing, and independent
+verification.
 
-This module links a topological list of upstream @.ohs@ artifacts together
-with a target @.ohs@ module without any @-package ghc@ dependency:
+This module links a topological list of upstream @.ohs@ v4 artifacts together
+with a target @.ohs@ v4 module without any @-package ghc@ dependency:
 
-1. Merges all module signatures ('Sig') into one combined signature, building
-   an injective declaration-index map per module and remapping all declaration
-   references across 'Decl', 'Kind', 'Ty', 'Co', 'RCo', 'RArg', and 'Expr'.
-2. Re-indexes de Bruijn variables in every binding so upstream bindings sit at
-   the base of one shared 'CheckedEnv' telescope in dependency order.
-3. Independently verifies every upstream @.ohs@ artifact from scratch into
-   'CheckedEnv', never trusting the advisory 'ohsKernelChecked' flag on disk.
+1. Resolves every module's named declaration table ('ohsDecls') by 'DeclKey'
+   and recomputed canonical ABI hash, deduplicating identical bundled non-home
+   declarations across diamond branches and rejecting conflicting definitions.
+2. Resolves every module's per-slot global import table ('ohsGlobalImports')
+   by @(GlobalKey, OhsSlotRef)@ and recomputed upstream ABI hash, re-indexing
+   de Bruijn variables from the compact virtual base @0 .. W - 1@ into the
+   combined 'CheckedEnv' telescope.
+3. Recomputes every declaration and binding ABI hash from decoded syntax on
+   link (never trusting disk hashes or the advisory 'ohsKernelChecked' flag)
+   and independently verifies every upstream and target binding with the
+   kernel into 'CheckedEnv'.
 
-Each import must match the fingerprint of the linked upstream module (see
-Note [Pinned .ohs imports] in "DHCoreHost.OHS"). @dhcore-export@,
-@dhcore-check@ and @dhcore-comb@ share this check through 'linkOneModule'.
-
-See Note [Multi-module .ohs signature merging] and
-Note [Multi-module de Bruijn telescope re-indexing].
+See Note [Named .ohs linking and pruning] and
+Note [Per-slot virtual base re-indexing].
 -}
 module DHCoreHost.Link (
     LinkedModule (..),
@@ -55,6 +56,7 @@ module DHCoreHost.Link (
     remapExpr,
     remapBinding,
     reindexBinding,
+    packOhsModule,
     linkUpstreamOhs,
     linkOhsModules,
     verifyLinkedUpstreams,
@@ -62,7 +64,7 @@ module DHCoreHost.Link (
     checkLinkedOhs,
 ) where
 
-import Control.Monad (foldM, unless)
+import Control.Monad (foldM, unless, when)
 import DHCore.Dep.Sig (Decl, Sig)
 import DHCoreHost.CheckedEnv (
     CheckOutcome (..),
@@ -73,14 +75,27 @@ import DHCoreHost.CheckedEnv (
     setCheckedEnvEval,
  )
 import DHCoreHost.OHS (
+    DeclKey,
+    GlobalKey,
+    ModuleName,
     OhsBinding (..),
-    OhsImport (..),
+    OhsDeclEntry (..),
+    OhsGlobalImport (..),
     OhsModule (..),
+    OhsSlotRef (..),
     OhsStatus (..),
-    ohsFingerprint,
+    computeBindingAbiHashes,
+    computeDeclAbiHashes,
+    declEntryKey,
+    declKeyModule,
+    ohsFormatVersion,
+    stampOhsAbiHashes,
+    zeroFingerprint,
  )
 import DHCoreHost.Traverse (
+    CollectIntSet (..),
     declRefs,
+    exprRefs,
     reindexExpr,
     reindexTy,
     remapCo,
@@ -108,88 +123,81 @@ import DHCoreHost.Traverse (
     traverseVarsRArg,
     traverseVarsRCo,
     traverseVarsTy,
+    tyRefs,
  )
-import Data.Graph (SCC (..), stronglyConnComp)
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
-import Data.List (permutations)
+import Data.List (sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat, natToInt)
+import qualified Data.Set as Set
 import Data.Word (Word8)
 import GHC.Fingerprint (Fingerprint)
 
-{- Note [Multi-module .ohs signature merging]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+{- Note [Named .ohs linking and pruning]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Following the decoupled binary-artifact architecture of Lean4Lean (Carneiro
-2024, arXiv:2403.14064) and MetaCoq's global-environment checking (Sozeau et
-al. 2020, POPL; DOI: 10.1145/3371076), each @.ohs@ file carries its own
-0-indexed 'Sig' of anonymous 'Decl' values (following Pico's nominal
-signatures; Eisenberg 2016, Ch. 5). In the kernel ("DHCore.Dep.Typing"),
-datatypes, newtypes, and type families are nominal by their 'Sig' index. When
-downstream module @B@ calls an upstream binding from module @A@, every shared
-datatype in @B@ must map to the exact same declaration index in the combined
-signature as in @A@. At the same time, two distinct datatypes with the same
-structural shape (for example @Bool@ and a local two-constructor enumeration)
-must never collide within the same module.
+2024, arXiv:2403.14064), MetaCoq's global-environment checking (Sozeau et al.
+2020, POPL; DOI: 10.1145/3371076), and GHC's per-entity ABI fingerprinting
+(@GHC.Iface.Recomp.Binary@), format v4 names every declaration ('DeclKey') and
+every global binding ('GlobalKey') instead of relying on positional prefix
+matching or whole-module fingerprints.
 
-We preserve both invariants with two rules:
-
-1. Exact import-prefix match. When module @M@ has non-empty 'ohsImports', we
-   compute the linked signature @impSig@ of its declared imports in import
-   order. If @ohsSig M@ starts with @impSig@ verbatim (which @dhcore-export
-   --dep@ always guarantees), indices @0 .. length impSig - 1@ map directly to
-   the corresponding merged indices of those imported modules. Because this
-   prefix mapping is injective and verified against the merged signature, even
-   structurally identical imported datatypes retain distinct indices.
-2. Injective SCC-by-SCC structural matching. Any remaining declarations in @M@
-   (or all declarations when @M@ has no matching prefix) are grouped into
-   strongly connected components in topological dependency order. Each SCC is
-   matched against unused indices in the merged signature so that:
-     * self-recursive and mutually recursive declarations match modulo their
-       internal index renaming;
-     * the per-module map @oldDeclIdx -> mergedDeclIdx@ is always injective,
-       preventing local structural twins from colliding with imported
-       declarations;
-     * unmatched declarations receive fresh indices at the end of the merged
-       signature.
+1. Declaration resolution ('resolveDecls'). Each module's 'ohsDecls' holds
+   'DeclImport' entries (resolved by 'DeclKey' against 'lsDeclsByKey' with an
+   exact ABI hash check) and 'DeclDef' entries (whose canonical ABI hashes are
+   always recomputed from decoded syntax and checked against disk). Bundled
+   declarations from non-@.ohs@ libraries (for example @GHC.Internal.Types.Bool@
+   or 'DKProxy') appear as 'DeclDef' in each module that uses them so that an
+   upstream edit removing an unrelated dependency does not break downstream
+   consumers. Across diamond branches, 'resolveDecls' deduplicates identical
+   already-placed declarations after verifying both matching ABI hash and exact
+   remapped 'Decl' equality, and rejects conflicting definitions. Structural
+   twins (such as @Bool@ and a local two-constructor enum) carry distinct
+   'DeclKey's and never collide.
+2. Pruning and packing ('packOhsModule'). On export, 'packOhsModule' keeps only
+   the upstream global slots and declarations actually referenced by the
+   module's bindings (plus home declarations and transitive dependencies of
+   'DeclDef' entries), sorts imported slots canonically by @(GlobalKey,
+   OhsSlotRef)@, emits 'DeclImport' only for declarations owned by linked
+   @--dep@ modules, compacts all indices, and stamps canonical ABI hashes.
 -}
 
-{- Note [Multi-module de Bruijn telescope re-indexing]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+{- Note [Per-slot virtual base re-indexing]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Each binding in an @.ohs@ module extends 'CheckedEnv' by a fixed number of de
 Bruijn slots ('bindingSlotWidth'):
 
   * 'OhsSkipped'     -> 0 slots
-  * 'OhsAssumed'     -> 1 slot  (@ETerm a@)
-  * 'OhsVerified'    -> 1 slot  (@ETerm a@)
-  * 'OhsTransparent' -> 2 slots (@ERet a@ followed by @ECoer (TVar 0) ...@)
+  * 'OhsAssumed'     -> 1 slot  (@SlotVal@: @ETerm a@)
+  * 'OhsVerified'    -> 1 slot  (@SlotVal@: @ETerm a@)
+  * 'OhsTransparent' -> 2 slots (@SlotVal@: @ERet a@, then @SlotEq@: @ECoer ...@)
 
-When module @M@ is exported with @ohsImports = [U_1, ..., U_r]@, its bindings
-expect a base telescope of width @expectedBase = sum (width U_p)@ formed by
-placing @U_1, ..., U_r@ at the bottom in that order. When linking a module
-graph (including chains, diamond dependencies, or reordered independent
-@--dep@ arguments), each upstream module @U_p@ occupies some actual level range
-@[baseLevel U_p .. baseLevel U_p + width U_p - 1]@ in the combined telescope of
-current depth @currentTotal@.
+In an @.ohs@ v4 module @M@, 'ohsGlobalImports' of length @W@ defines a compact
+virtual base telescope at levels @0 .. W - 1@ (one slot per entry). When
+linking @M@ on top of a combined telescope of current depth @currentTotal@,
+'resolveGlobals' maps each virtual level @k@ in @[0 .. W - 1]@ to the actual
+combined level @actualLvl@ of @(ogiKey, ogiSlot)@, checking that the recomputed
+upstream ABI hash matches @ogiAbiHash@.
 
 For a binding in @M@ after @localSlots@ local slots, at binder depth @c@:
 
   * @x < c + localSlots@ refers to a local binder or an earlier binding of @M@
     and stays unchanged.
-  * @c + localSlots <= x < c + localSlots + expectedBase@ refers to an upstream
-    slot at expected level @expLvl = expectedBase - 1 - (x - c - localSlots)@,
-    which maps to @actualLvl = levelMap ! expLvl@ and re-indexes to
+  * @c + localSlots <= x < c + localSlots + W@ refers to virtual base level
+    @expLvl = W - 1 - (x - c - localSlots)@, which maps to
+    @actualLvl = levelMap ! expLvl@ and re-indexes to
     @c + (currentTotal + localSlots - 1 - actualLvl)@.
-  * @x >= c + localSlots + expectedBase@ is out of scope and shifts by
-    @currentTotal@ so it remains strictly out of scope for the kernel to reject.
+  * @x >= c + localSlots + W@ is out of scope and shifts by @currentTotal@ so
+    it remains strictly out of scope for the kernel to reject.
 -}
 
 -- | One remapped module ready for replay in a combined 'CheckedEnv'.
 data LinkedModule = LinkedModule
-    { lmName :: !String
+    { lmName :: !ModuleName
     , lmOptLevel :: !Word8
     , lmSafeMode :: !String
-    , lmImports :: ![String]
+    , lmImportModules :: ![ModuleName]
     , lmDeclMap :: !(IntMap.IntMap Int)
     , lmBaseLevel :: !Int
     , lmSlotWidth :: !Int
@@ -197,17 +205,21 @@ data LinkedModule = LinkedModule
     }
     deriving (Eq, Show)
 
--- | Result of linking upstream @.ohs@ modules together with a target @.ohs@ module.
+-- | Result of linking upstream @.ohs@ v4 modules together with a target module.
 data LinkedOhs = LinkedOhs
     { loSig :: !Sig
+    , loDeclKeys :: !(IntMap.IntMap DeclKey)
     , loUpstreams :: ![LinkedModule]
     , loTarget :: !LinkedModule
     }
     deriving (Eq, Show)
 
--- | Result of linking upstream @.ohs@ modules alone for exporter seeding.
+-- | Result of linking upstream @.ohs@ v4 modules alone for exporter seeding.
 data LinkedUpstream = LinkedUpstream
     { luSig :: !Sig
+    , luDeclKeys :: !(IntMap.IntMap DeclKey)
+    , luDeclsByKey :: !(Map.Map DeclKey (Int, Fingerprint, ModuleName))
+    , luSlots :: ![(ModuleName, GlobalKey, OhsSlotRef, Fingerprint)]
     , luModules :: ![LinkedModule]
     , luTotalSlots :: !Int
     }
@@ -240,182 +252,285 @@ reindexBinding f b =
         }
 
 -- ---------------------------------------------------------------------------
--- Signature merging and module-graph linking
+-- Named declaration and per-slot global linking
 -- ---------------------------------------------------------------------------
-
-data PlacedMod = PlacedMod
-    { pmOrig :: !OhsModule
-    , pmFingerprint :: Fingerprint
-    -- ^ Lazy: only a module that another module imports needs it.
-    , pmDeclMap :: !(IntMap.IntMap Int)
-    , pmBaseLevel :: !Int
-    , pmSlotWidth :: !Int
-    }
 
 data LinkState = LinkState
     { lsDecls :: !(IntMap.IntMap Decl)
+    , lsDeclKeys :: !(IntMap.IntMap DeclKey)
+    , lsDeclsByKey :: !(Map.Map DeclKey (Int, Fingerprint, ModuleName))
     , lsNextDecl :: !Int
     , lsTotalSlots :: !Int
-    , lsPlaced :: !(Map.Map String PlacedMod)
+    , lsGlobals :: !(Map.Map (GlobalKey, OhsSlotRef) (Int, Fingerprint, ModuleName))
+    , lsSlotsRev :: ![(ModuleName, GlobalKey, OhsSlotRef, Fingerprint)]
+    , lsPlaced :: !(Set.Set ModuleName)
     , lsLinkedRev :: ![LinkedModule]
     }
 
 emptyLinkState :: LinkState
-emptyLinkState = LinkState IntMap.empty 0 0 Map.empty []
+emptyLinkState =
+    LinkState
+        { lsDecls = IntMap.empty
+        , lsDeclKeys = IntMap.empty
+        , lsDeclsByKey = Map.empty
+        , lsNextDecl = 0
+        , lsTotalSlots = 0
+        , lsGlobals = Map.empty
+        , lsSlotsRev = []
+        , lsPlaced = Set.empty
+        , lsLinkedRev = []
+        }
 
-validateOhsBindings :: String -> [OhsBinding] -> Either String ()
-validateOhsBindings modName = mapM_ checkOne
+validateOhsBindings :: ModuleName -> [OhsBinding] -> Either String ()
+validateOhsBindings modName binds = do
+    _ <-
+        foldM
+            ( \seen b -> do
+                let gk = ohbKey b
+                when (gk `Set.member` seen) $
+                    Left ("duplicate binding key " ++ show gk ++ " in module " ++ modName)
+                checkOne b
+                Right (Set.insert gk seen)
+            )
+            Set.empty
+            binds
+    Right ()
   where
     checkOne b = case ohbStatus b of
-        OhsSkipped -> Right ()
-        OhsAssumed -> case ohbType b of
-            Just _ -> Right ()
-            Nothing -> Left (modName ++ "." ++ ohbName b ++ ": assumed binding missing type in .ohs")
-        OhsVerified -> case (ohbType b, ohbBody b) of
-            (Just _, Just _) -> Right ()
+        OhsSkipped -> case ohbEqAbiHash b of
+            Nothing -> Right ()
+            Just _ -> Left (modName ++ "." ++ ohbName b ++ ": skipped binding must not carry an eq ABI hash")
+        OhsAssumed -> case (ohbType b, ohbEqAbiHash b) of
+            (Just _, Nothing) -> Right ()
+            (Nothing, _) -> Left (modName ++ "." ++ ohbName b ++ ": assumed binding missing type in .ohs")
+            (_, Just _) -> Left (modName ++ "." ++ ohbName b ++ ": assumed binding must not carry an eq ABI hash")
+        OhsVerified -> case (ohbType b, ohbBody b, ohbEqAbiHash b) of
+            (Just _, Just _, Nothing) -> Right ()
+            (_, _, Just _) -> Left (modName ++ "." ++ ohbName b ++ ": verified binding must not carry an eq ABI hash")
             _ -> Left (modName ++ "." ++ ohbName b ++ ": verified binding missing type or body in .ohs")
-        OhsTransparent -> case (ohbType b, ohbBody b) of
-            (Just _, Just _) -> Right ()
+        OhsTransparent -> case (ohbType b, ohbBody b, ohbEqAbiHash b) of
+            (Just _, Just _, Just _) -> Right ()
+            (_, _, Nothing) -> Left (modName ++ "." ++ ohbName b ++ ": transparent binding missing eq ABI hash in .ohs")
             _ -> Left (modName ++ "." ++ ohbName b ++ ": transparent binding missing type or body in .ohs")
 
-{- | Compute a verified prefix declaration map when @m@'s signature starts with
-the linked signature of its declared 'ohsImports'.
+{- | Resolve a module's named declaration table against the accumulated link
+state, verifying all 'DeclImport' hashes, recomputing all 'DeclDef' ABI hashes,
+and deduplicating identical non-home bundled declarations.
 -}
-computePrefixMap :: LinkState -> OhsModule -> Maybe (IntMap.IntMap Int)
-computePrefixMap st m
-    | null (ohsImports m) = Nothing
-    | otherwise = do
-        impPlaced <- mapM ((`Map.lookup` lsPlaced st) . oiModule) (ohsImports m)
-        Right impSt <- Just (foldM linkOneModule emptyLinkState (map pmOrig impPlaced))
-        let impLen = lsNextDecl impSt
-            impSig = [lsDecls impSt IntMap.! k | k <- [0 .. impLen - 1]]
-        if length (ohsSig m) < impLen || take impLen (ohsSig m) /= impSig
-            then Nothing
-            else do
-                let rawPairs =
-                        [ (impIdx, actualIdx)
-                        | impLm <- reverse (lsLinkedRev impSt)
-                        , Just placed <- [Map.lookup (lmName impLm) (lsPlaced st)]
-                        , (origIdx, impIdx) <- IntMap.toList (lmDeclMap impLm)
-                        , Just actualIdx <- [IntMap.lookup origIdx (pmDeclMap placed)]
-                        ]
-                    candMap = IntMap.fromList rawPairs
-                    targets = IntSet.fromList (IntMap.elems candMap)
-                    consistent =
-                        IntMap.size candMap == impLen
-                            && IntSet.size targets == impLen
-                            && all
-                                ( \(k, d) ->
-                                    case IntMap.lookup k candMap >>= (`IntMap.lookup` lsDecls st) of
-                                        Just existing -> remapDecl candMap d == Right existing
-                                        Nothing -> False
-                                )
-                                (zip [0 ..] impSig)
-                if consistent then Just candMap else Nothing
-
-{- | Merge one module's signature into the combined signature, returning an
-injective map from local declaration indices to merged indices.
--}
-mergeSig ::
-    IntMap.IntMap Decl ->
-    Int ->
-    Maybe (IntMap.IntMap Int) ->
-    Sig ->
-    Either String (IntMap.IntMap Decl, Int, IntMap.IntMap Int)
-mergeSig accDecls0 next0 mPrefix modSig = do
-    let modLen = length modSig
-        modArr = IntMap.fromList (zip [0 ..] modSig)
-    -- Verify all internal declaration references stay within modSig.
-    mapM_
-        ( \(i, d) ->
-            let bad = [r | r <- IntSet.toList (declRefs d), r < 0 || r >= modLen]
-             in unless (null bad) $
-                    Left ("declaration " ++ show i ++ " references out-of-bounds declaration(s): " ++ show bad)
+resolveDecls ::
+    LinkState ->
+    OhsModule ->
+    Either
+        String
+        ( IntMap.IntMap Decl
+        , IntMap.IntMap DeclKey
+        , Map.Map DeclKey (Int, Fingerprint, ModuleName)
+        , Int
+        , IntMap.IntMap Int
         )
-        (zip [0 ..] modSig)
-    case (next0, mPrefix) of
-        (0, Nothing) ->
-            let idMap = IntMap.fromList [(i, i) | i <- [0 .. modLen - 1]]
-             in Right (modArr, modLen, idMap)
-        _ -> do
-            let initMap = maybe IntMap.empty id mPrefix
-                initUsed = IntSet.fromList (IntMap.elems initMap)
-                remIdxs = [i | i <- [0 .. modLen - 1], not (IntMap.member i initMap)]
-                remSet = IntSet.fromList remIdxs
-                nodes =
-                    [ (i, i, [r | r <- IntSet.toList (declRefs (modArr IntMap.! i)), r `IntSet.member` remSet])
-                    | i <- remIdxs
-                    ]
-                sccs = stronglyConnComp nodes
-            (decls1, next1, dm1, _) <- foldM (placeScc modArr) (accDecls0, next0, initMap, initUsed) sccs
-            Right (decls1, next1, dm1)
+resolveDecls st m = do
+    let modName = ohsModuleName m
+        entries = ohsDecls m
+        indexed = zip [0 :: Int ..] entries
+    -- 1. Verify every DeclImport resolves to a placed declaration with matching ABI hash.
+    impMap <-
+        foldM
+            ( \dm (i, e) -> case e of
+                DeclDef{} -> Right dm
+                DeclImport dk expectedHash -> case Map.lookup dk (lsDeclsByKey st) of
+                    Nothing ->
+                        Left ("missing imported declaration " ++ show dk ++ " (required by " ++ modName ++ ")")
+                    Just (combIdx, upHash, ownerMod)
+                        | upHash /= expectedHash ->
+                            Left
+                                ( "ABI hash mismatch for imported declaration "
+                                    ++ show dk
+                                    ++ " from "
+                                    ++ ownerMod
+                                    ++ " (required by "
+                                    ++ modName
+                                    ++ "): expected "
+                                    ++ show expectedHash
+                                    ++ ", got "
+                                    ++ show upHash
+                                )
+                        | otherwise -> Right (IntMap.insert i combIdx dm)
+            )
+            IntMap.empty
+            indexed
+    -- 2. Recompute canonical ABI hashes for every DeclDef from decoded syntax.
+    computedHashes <- computeDeclAbiHashes entries
+    mapM_
+        ( \(i, e) -> case e of
+            DeclImport{} -> Right ()
+            DeclDef dk _ storedHash ->
+                let recomp = computedHashes IntMap.! i
+                 in unless (recomp == storedHash) $
+                        Left
+                            ( "ABI hash mismatch in "
+                                ++ modName
+                                ++ " for declaration "
+                                ++ show dk
+                                ++ ": disk hash "
+                                ++ show storedHash
+                                ++ " /= recomputed "
+                                ++ show recomp
+                            )
+        )
+        indexed
+    -- 3. Assign combined indices for every DeclDef (dedup if already placed, else fresh).
+    let stepAssign (!dm, !nextIdx, !dedups, !fresh) (i, e) = case e of
+            DeclImport{} -> Right (dm, nextIdx, dedups, fresh)
+            DeclDef dk decl _ ->
+                let recomp = computedHashes IntMap.! i
+                 in case Map.lookup dk (lsDeclsByKey st) of
+                        Just (combIdx, existingHash, existingOwner)
+                            | existingHash /= recomp ->
+                                Left
+                                    ( "conflicting declaration for "
+                                        ++ show dk
+                                        ++ " in "
+                                        ++ modName
+                                        ++ " (already defined by "
+                                        ++ existingOwner
+                                        ++ " with ABI hash "
+                                        ++ show existingHash
+                                        ++ ", got "
+                                        ++ show recomp
+                                        ++ ")"
+                                    )
+                            | otherwise ->
+                                Right (IntMap.insert i combIdx dm, nextIdx, (dk, decl, combIdx) : dedups, fresh)
+                        Nothing ->
+                            Right
+                                ( IntMap.insert i nextIdx dm
+                                , nextIdx + 1
+                                , dedups
+                                , (dk, decl, nextIdx, recomp) : fresh
+                                )
+    (declMap, next', dedupsRev, freshRev) <- foldM stepAssign (impMap, lsNextDecl st, [], []) indexed
+    -- 4. Verify deduplicated declarations match the already-placed body verbatim after remapping.
+    mapM_
+        ( \(dk, decl, combIdx) -> do
+            remapped <- remapDecl declMap decl
+            let existing = lsDecls st IntMap.! combIdx
+            unless (remapped == existing) $
+                Left ("conflicting declaration body for " ++ show dk ++ " in " ++ modName)
+        )
+        (reverse dedupsRev)
+    -- 5. Remap and insert fresh declarations into the combined signature.
+    (decls', declKeys', byKey') <-
+        foldM
+            ( \(accD, accK, accBy) (dk, decl, freshIdx, h) -> do
+                remapped <- remapDecl declMap decl
+                Right
+                    ( IntMap.insert freshIdx remapped accD
+                    , IntMap.insert freshIdx dk accK
+                    , Map.insert dk (freshIdx, h, modName) accBy
+                    )
+            )
+            (lsDecls st, lsDeclKeys st, lsDeclsByKey st)
+            (reverse freshRev)
+    Right (decls', declKeys', byKey', next', declMap)
+
+{- | Resolve a module's per-slot global import table ('ohsGlobalImports')
+against the recomputed upstream globals in 'lsGlobals'.
+-}
+resolveGlobals ::
+    ModuleName ->
+    Map.Map (GlobalKey, OhsSlotRef) (Int, Fingerprint, ModuleName) ->
+    [OhsGlobalImport] ->
+    Either String (IntMap.IntMap Int)
+resolveGlobals modName globals = go 0 IntMap.empty Set.empty
   where
-    placeScc modArr (decls, next, dm, used) scc = case scc of
-        AcyclicSCC i -> placeSingle modArr (decls, next, dm, used) i
-        CyclicSCC [i] -> placeSingle modArr (decls, next, dm, used) i
-        CyclicSCC is -> placeMutual modArr (decls, next, dm, used) is
+    go !_ !lmap _ [] = Right lmap
+    go !k !lmap !seen (OhsGlobalImport gk sr expectedHash : rest)
+        | (gk, sr) `Set.member` seen =
+            Left ("duplicate global import " ++ show gk ++ " (" ++ show sr ++ ") in module " ++ modName)
+        | otherwise = case Map.lookup (gk, sr) globals of
+            Nothing ->
+                Left
+                    ( "missing imported global "
+                        ++ show gk
+                        ++ " ("
+                        ++ show sr
+                        ++ ") required by "
+                        ++ modName
+                    )
+            Just (actualLvl, upHash, ownerMod)
+                | upHash /= expectedHash ->
+                    Left
+                        ( "ABI hash mismatch for imported global "
+                            ++ show gk
+                            ++ " ("
+                            ++ show sr
+                            ++ ") from "
+                            ++ ownerMod
+                            ++ " (required by "
+                            ++ modName
+                            ++ "): expected "
+                            ++ show expectedHash
+                            ++ ", got "
+                            ++ show upHash
+                        )
+                | otherwise ->
+                    go (k + 1) (IntMap.insert k actualLvl lmap) (Set.insert (gk, sr) seen) rest
 
-    placeSingle modArr (decls, next, dm, used) i =
-        let d = modArr IntMap.! i
-            matches j =
-                not (j `IntSet.member` used)
-                    && remapDecl (IntMap.insert i j dm) d == Right (decls IntMap.! j)
-         in case filter matches [0 .. next - 1] of
-                j : _ ->
-                    Right (decls, next, IntMap.insert i j dm, IntSet.insert j used)
-                [] -> do
-                    let dm' = IntMap.insert i next dm
-                    d' <- remapDecl dm' d
-                    Right (IntMap.insert next d' decls, next + 1, dm', IntSet.insert next used)
-
-    placeMutual modArr (decls, next, dm, used) is =
-        let k = length is
-            unusedIdxs = [j | j <- [0 .. next - 1], not (j `IntSet.member` used)]
-            unusedSet = IntSet.fromList unusedIdxs
-            existingSccs =
-                [ js
-                | CyclicSCC js <-
-                    stronglyConnComp
-                        [ (j, j, [r | r <- IntSet.toList (declRefs (decls IntMap.! j)), r `IntSet.member` unusedSet])
-                        | j <- unusedIdxs
-                        ]
-                , length js == k
-                ]
-            candMappings =
-                [ zip is perm
-                | js <- existingSccs
-                , perm <- if k <= 4 then permutations js else [js]
-                ]
-            matchesCand pairs =
-                let dmCand = foldr (uncurry IntMap.insert) dm pairs
-                 in all (\i -> remapDecl dmCand (modArr IntMap.! i) == Right (decls IntMap.! (dmCand IntMap.! i))) is
-         in case filter matchesCand candMappings of
-                pairs : _ ->
-                    let dm' = foldr (uncurry IntMap.insert) dm pairs
-                        used' = foldr (IntSet.insert . snd) used pairs
-                     in Right (decls, next, dm', used')
-                [] -> do
-                    let pairs = zip is [next .. next + k - 1]
-                        dm' = foldr (uncurry IntMap.insert) dm pairs
-                        used' = foldr (IntSet.insert . snd) used pairs
-                    remapped <- mapM (\i -> (,) (dm' IntMap.! i) <$> remapDecl dm' (modArr IntMap.! i)) is
-                    let decls' = foldr (uncurry IntMap.insert) decls remapped
-                    Right (decls', next + k, dm', used')
-
--- | Link one module into the accumulated link state.
+-- | Link one module into the accumulated link state, recomputing and checking all ABI hashes.
 linkOneModule :: LinkState -> OhsModule -> Either String LinkState
 linkOneModule st m = do
     let name = ohsModuleName m
-    unless (not (Map.member name (lsPlaced st))) $
+    when (name `Set.member` lsPlaced st) $
         Left ("duplicate module name in link set: " ++ name)
+    -- Verify every declared upstream module is unique and already placed.
+    _ <-
+        foldM
+            ( \seen imp -> do
+                when (imp `Set.member` seen) $
+                    Left ("duplicate import " ++ imp ++ " in module " ++ name)
+                unless (imp `Set.member` lsPlaced st) $
+                    Left ("missing imported .ohs dependency: " ++ imp ++ " (required by " ++ name ++ ")")
+                Right (Set.insert imp seen)
+            )
+            Set.empty
+            (ohsImportModules m)
     validateOhsBindings name (ohsBindings m)
-    -- Verify every declared import is already present, unique and pinned to
-    -- the placed module. See Note [Pinned .ohs imports] in "DHCoreHost.OHS".
-    (expectedBase, levelMap) <- buildImportLevelMap name (lsPlaced st) (ohsImports m)
-    let mPrefix = computePrefixMap st m
-    (decls', next', declMap) <- mergeSig (lsDecls st) (lsNextDecl st) mPrefix (ohsSig m)
-    let currentTotal = lsTotalSlots st
-        stepBinding (localSlots, accRev) b = do
+    (decls', declKeys', byKey', next', declMap) <- resolveDecls st m
+    levelMap <- resolveGlobals name (lsGlobals st) (ohsGlobalImports m)
+    -- Recompute every binding's ABI hash from decoded syntax and reject disk mismatches.
+    recompBindHashes <- computeBindingAbiHashes (ohsDecls m) (ohsGlobalImports m) (ohsBindings m)
+    mapM_
+        ( \(b, (rv, re)) -> do
+            unless (rv == ohbValAbiHash b) $
+                Left
+                    ( "ABI hash mismatch in "
+                        ++ name
+                        ++ " for binding "
+                        ++ ohbName b
+                        ++ " (val): disk hash "
+                        ++ show (ohbValAbiHash b)
+                        ++ " /= recomputed "
+                        ++ show rv
+                    )
+            unless (re == ohbEqAbiHash b) $
+                Left
+                    ( "ABI hash mismatch in "
+                        ++ name
+                        ++ " for binding "
+                        ++ ohbName b
+                        ++ " (eq): disk hash "
+                        ++ show (ohbEqAbiHash b)
+                        ++ " /= recomputed "
+                        ++ show re
+                    )
+        )
+        (zip (ohsBindings m) recompBindHashes)
+    let expectedBase = length (ohsGlobalImports m)
+        currentTotal = lsTotalSlots st
+        isIdentityBase =
+            expectedBase == currentTotal
+                && all (\(k, v) -> k == v) (IntMap.toList levelMap)
+        stepBinding (localSlots, bindsRev, globAcc, slotsRev) (b, (rv, re)) = do
             bDecl <- remapBinding declMap b
             let varMap c x =
                     let xi = natToInt x
@@ -430,26 +545,34 @@ linkOneModule st m = do
                                              in toNat (c + currentTotal + localSlots - 1 - actualLvl)
                                         else toNat (xi + currentTotal)
                 bFinal =
-                    if expectedBase == currentTotal && all (\(k, v) -> k == v) (IntMap.toList levelMap)
+                    if isIdentityBase
                         then bDecl
                         else reindexBinding varMap bDecl
-                !localSlots' = localSlots + bindingSlotWidth (ohbStatus bFinal)
-            Right (localSlots', bFinal : accRev)
-    (modWidth, bindsRev) <- foldM stepBinding (0, []) (ohsBindings m)
-    let placed =
-            PlacedMod
-                { pmOrig = m
-                , pmFingerprint = ohsFingerprint m
-                , pmDeclMap = declMap
-                , pmBaseLevel = currentTotal
-                , pmSlotWidth = modWidth
-                }
-        lm =
+                !baseLvl = currentTotal + localSlots
+                gk = ohbKey bFinal
+            (globAcc', slotsRev', width) <- case ohbStatus bFinal of
+                OhsSkipped -> Right (globAcc, slotsRev, 0)
+                OhsAssumed -> do
+                    glob1 <- insertGlobal name globAcc (gk, SlotVal) (baseLvl, rv, name)
+                    Right (glob1, (name, gk, SlotVal, rv) : slotsRev, 1)
+                OhsVerified -> do
+                    glob1 <- insertGlobal name globAcc (gk, SlotVal) (baseLvl, rv, name)
+                    Right (glob1, (name, gk, SlotVal, rv) : slotsRev, 1)
+                OhsTransparent -> case re of
+                    Nothing -> Left (name ++ "." ++ ohbName bFinal ++ ": missing recomputed eq ABI hash")
+                    Just eh -> do
+                        glob1 <- insertGlobal name globAcc (gk, SlotVal) (baseLvl, rv, name)
+                        glob2 <- insertGlobal name glob1 (gk, SlotEq) (baseLvl + 1, eh, name)
+                        Right (glob2, (name, gk, SlotEq, eh) : (name, gk, SlotVal, rv) : slotsRev, 2)
+            Right (localSlots + width, bFinal : bindsRev, globAcc', slotsRev')
+    (modWidth, bindsRev, globals', slotsRev') <-
+        foldM stepBinding (0, [], lsGlobals st, lsSlotsRev st) (zip (ohsBindings m) recompBindHashes)
+    let lm =
             LinkedModule
                 { lmName = name
                 , lmOptLevel = ohsOptLevel m
                 , lmSafeMode = ohsSafeMode m
-                , lmImports = map oiModule (ohsImports m)
+                , lmImportModules = ohsImportModules m
                 , lmDeclMap = declMap
                 , lmBaseLevel = currentTotal
                 , lmSlotWidth = modWidth
@@ -458,67 +581,187 @@ linkOneModule st m = do
     Right
         LinkState
             { lsDecls = decls'
+            , lsDeclKeys = declKeys'
+            , lsDeclsByKey = byKey'
             , lsNextDecl = next'
             , lsTotalSlots = currentTotal + modWidth
-            , lsPlaced = Map.insert name placed (lsPlaced st)
+            , lsGlobals = globals'
+            , lsSlotsRev = slotsRev'
+            , lsPlaced = Set.insert name (lsPlaced st)
             , lsLinkedRev = lm : lsLinkedRev st
             }
-
-buildImportLevelMap ::
-    String ->
-    Map.Map String PlacedMod ->
-    [OhsImport] ->
-    Either String (Int, IntMap.IntMap Int)
-buildImportLevelMap modName placed = go 0 IntMap.empty Map.empty
   where
-    go !expOff !lmap _ [] = Right (expOff, lmap)
-    go !expOff !lmap !seen (OhsImport imp pin : rest)
-        | Map.member imp seen =
-            Left ("duplicate import " ++ imp ++ " in module " ++ modName)
-        | otherwise = case Map.lookup imp placed of
-            Nothing ->
-                Left ("missing imported .ohs dependency: " ++ imp ++ " (required by " ++ modName ++ ")")
-            Just pm
-                | pmFingerprint pm /= pin ->
-                    Left
-                        ( "fingerprint mismatch for import "
-                            ++ imp
-                            ++ " of "
-                            ++ modName
-                            ++ ": "
-                            ++ modName
-                            ++ " was exported against "
-                            ++ show pin
-                            ++ ", the linked "
-                            ++ imp
-                            ++ " has "
-                            ++ show (pmFingerprint pm)
-                        )
-            Just pm ->
-                let w = pmSlotWidth pm
-                    base = pmBaseLevel pm
-                    lmap' =
-                        foldr
-                            (\k acc -> IntMap.insert (expOff + k) (base + k) acc)
-                            lmap
-                            [0 .. w - 1]
-                 in go (expOff + w) lmap' (Map.insert imp () seen) rest
+    insertGlobal modName globMap key val =
+        case Map.lookup key globMap of
+            Just (_, _, prevMod) ->
+                Left ("duplicate global " ++ show key ++ " in " ++ modName ++ " (already defined by " ++ prevMod ++ ")")
+            Nothing -> Right (Map.insert key val globMap)
 
 linkStateSig :: LinkState -> Sig
 linkStateSig st = [lsDecls st IntMap.! i | i <- [0 .. lsNextDecl st - 1]]
 
--- | Link a topological list of upstream @.ohs@ modules alone (for exporter seeding).
+-- ---------------------------------------------------------------------------
+-- Pruning, compaction, and ABI stamping on export
+-- ---------------------------------------------------------------------------
+
+{- | Pack a translated module into a compact named @.ohs@ v4 artifact:
+prunes unused upstream globals and declarations, emits 'DeclImport' for
+declarations owned by linked @--dep@ modules, compacts declaration and virtual
+base indices, computes 'ohsImportModules', and stamps canonical per-item ABI
+hashes. See Note [Named .ohs linking and pruning].
+-}
+packOhsModule ::
+    ModuleName ->
+    Word8 ->
+    String ->
+    Bool ->
+    Maybe LinkedUpstream ->
+    Sig ->
+    IntMap.IntMap DeclKey ->
+    [OhsBinding] ->
+    Either String OhsModule
+packOhsModule curMod optLvl safeMode kernelChecked mUp rawSig declKeys rawBinds = do
+    let rawBaseWidth = maybe 0 luTotalSlots mUp
+        upSlotsArr = IntMap.fromList (zip [0 :: Int ..] (maybe [] luSlots mUp))
+        upDeclsByKey = maybe Map.empty luDeclsByKey mUp
+        depModNames = Set.fromList (maybe [] (map lmName . luModules) mUp)
+        sigLen = length rawSig
+        sigArr = IntMap.fromList (zip [0 :: Int ..] rawSig)
+    -- Every index in rawSig must carry a DeclKey.
+    mapM_
+        ( \i ->
+            unless (IntMap.member i declKeys) $
+                Left ("packOhsModule: missing DeclKey for declaration index " ++ show i)
+        )
+        [0 .. sigLen - 1]
+    -- 1. Collect all referenced upstream global slot levels in [0 .. rawBaseWidth - 1].
+    let collectBindUpLvls (localSlots, acc) b =
+            let visit c v =
+                    let vi = natToInt v
+                     in if vi >= c + localSlots && vi < c + localSlots + rawBaseWidth
+                            then CollectIntSet (IntSet.insert (rawBaseWidth - 1 - (vi - c - localSlots)))
+                            else CollectIntSet id
+                tyLvls = maybe IntSet.empty (\t -> runCollectIntSet (traverseVarsTy visit 0 t) IntSet.empty) (ohbType b)
+                bodyLvls = maybe IntSet.empty (\e -> runCollectIntSet (traverseVarsExpr visit 0 e) IntSet.empty) (ohbBody b)
+             in (localSlots + bindingSlotWidth (ohbStatus b), IntSet.unions [acc, tyLvls, bodyLvls])
+        (_, usedUpLvls) = foldl collectBindUpLvls (0, IntSet.empty) rawBinds
+        sortedUpLvls =
+            sortOn
+                (\lvl -> let (_, gk, sr, _) = upSlotsArr IntMap.! lvl in (gk, sr))
+                (IntSet.toList usedUpLvls)
+        packedW = length sortedUpLvls
+        upLvlToPacked = IntMap.fromList (zip sortedUpLvls [0 :: Int ..])
+        packedGlobalImps =
+            [ OhsGlobalImport gk sr h
+            | lvl <- sortedUpLvls
+            , let (_, gk, sr, h) = upSlotsArr IntMap.! lvl
+            ]
+        usedGlobalMods =
+            Set.fromList
+                [ ownerMod
+                | lvl <- sortedUpLvls
+                , let (ownerMod, _, _, _) = upSlotsArr IntMap.! lvl
+                ]
+    -- Re-index bindings from raw base [0 .. rawBaseWidth - 1] to compact virtual base [0 .. packedW - 1].
+    let reindexStep (localSlots, accRev) b =
+            let varMap c x =
+                    let xi = natToInt x
+                     in if xi < c + localSlots
+                            then toNat xi
+                            else
+                                let relIdx = xi - c - localSlots
+                                 in if relIdx < rawBaseWidth
+                                        then
+                                            let oldLvl = rawBaseWidth - 1 - relIdx
+                                                newLvl = upLvlToPacked IntMap.! oldLvl
+                                             in toNat (c + localSlots + (packedW - 1 - newLvl))
+                                        else toNat (c + localSlots + packedW + (relIdx - rawBaseWidth))
+                b' = if rawBaseWidth == 0 then b else reindexBinding varMap b
+             in (localSlots + bindingSlotWidth (ohbStatus b'), b' : accRev)
+        reindexedBinds = reverse (snd (foldl reindexStep (0, []) rawBinds))
+    -- 2. Collect referenced declarations + home declarations and close under DeclDef references.
+    let lookupImportDecl dk = case declKeyModule dk of
+            Just m | m /= curMod && m `Set.member` depModNames -> Map.lookup dk upDeclsByKey
+            _ -> Nothing
+        bindDecls =
+            IntSet.unions
+                [ IntSet.union
+                    (maybe IntSet.empty tyRefs (ohbType b))
+                    (maybe IntSet.empty exprRefs (ohbBody b))
+                | b <- reindexedBinds
+                ]
+        homeDecls =
+            IntSet.fromList
+                [ i
+                | i <- [0 .. sigLen - 1]
+                , declKeyModule (declKeys IntMap.! i) == Just curMod
+                ]
+        closeDecls seen [] = seen
+        closeDecls seen (i : rest)
+            | i `IntSet.member` seen || i < 0 || i >= sigLen = closeDecls seen rest
+            | otherwise =
+                let seen' = IntSet.insert i seen
+                    dk = declKeys IntMap.! i
+                 in case lookupImportDecl dk of
+                        Just _ -> closeDecls seen' rest
+                        Nothing ->
+                            let refs = IntSet.toList (declRefs (sigArr IntMap.! i))
+                             in closeDecls seen' (refs ++ rest)
+        usedDeclSet = closeDecls IntSet.empty (IntSet.toList (IntSet.union bindDecls homeDecls))
+        orderedDecls = sortOn (declKeys IntMap.!) (IntSet.toList usedDeclSet)
+        declToPacked = IntMap.fromList (zip orderedDecls [0 :: Int ..])
+    packedDecls0 <-
+        mapM
+            ( \oldIdx ->
+                let dk = declKeys IntMap.! oldIdx
+                 in case lookupImportDecl dk of
+                        Just (_, upHash, _) -> Right (DeclImport dk upHash)
+                        Nothing -> (\d' -> DeclDef dk d' zeroFingerprint) <$> remapDecl declToPacked (sigArr IntMap.! oldIdx)
+            )
+            orderedDecls
+    packedBinds0 <- mapM (remapBinding declToPacked) reindexedBinds
+    -- 3. Record every upstream module that supplied a DeclImport or OhsGlobalImport.
+    let usedDeclMods =
+            Set.fromList
+                [ ownerMod
+                | DeclImport dk _ <- packedDecls0
+                , Just (_, _, ownerMod) <- [Map.lookup dk upDeclsByKey]
+                ]
+        usedMods = Set.union usedGlobalMods usedDeclMods
+        impModules = [lmName lm | lm <- maybe [] luModules mUp, lmName lm `Set.member` usedMods]
+    -- 4. Stamp canonical per-item ABI hashes on all DeclDef and OhsBinding entries.
+    stampOhsAbiHashes
+        OhsModule
+            { ohsVersion = ohsFormatVersion
+            , ohsModuleName = curMod
+            , ohsOptLevel = optLvl
+            , ohsSafeMode = safeMode
+            , ohsImportModules = impModules
+            , ohsDecls = packedDecls0
+            , ohsGlobalImports = packedGlobalImps
+            , ohsBindings = packedBinds0
+            , ohsKernelChecked = kernelChecked
+            }
+
+-- ---------------------------------------------------------------------------
+-- Public linking and independent verification API
+-- ---------------------------------------------------------------------------
+
+-- | Link a topological list of upstream @.ohs@ v4 modules alone (for exporter seeding).
 linkUpstreamOhs :: [OhsModule] -> Either String LinkedUpstream
 linkUpstreamOhs ups = do
     st <- foldM linkOneModule emptyLinkState ups
     Right
         LinkedUpstream
             { luSig = linkStateSig st
+            , luDeclKeys = lsDeclKeys st
+            , luDeclsByKey = lsDeclsByKey st
+            , luSlots = reverse (lsSlotsRev st)
             , luModules = reverse (lsLinkedRev st)
             , luTotalSlots = lsTotalSlots st
             }
 
--- | Link a topological list of upstream @.ohs@ modules with a target @.ohs@ module.
+-- | Link a topological list of upstream @.ohs@ v4 modules with a target @.ohs@ module.
 linkOhsModules :: [OhsModule] -> OhsModule -> Either String LinkedOhs
 linkOhsModules ups target = do
     stUp <- foldM linkOneModule emptyLinkState ups
@@ -528,14 +771,11 @@ linkOhsModules ups target = do
             Right
                 LinkedOhs
                     { loSig = linkStateSig stAll
+                    , loDeclKeys = lsDeclKeys stAll
                     , loUpstreams = reverse revUps
                     , loTarget = tMod
                     }
         [] -> Left "internal linking error: empty linked module list"
-
--- ---------------------------------------------------------------------------
--- Independent verification of linked .ohs modules (never trusting disk flags)
--- ---------------------------------------------------------------------------
 
 -- | Verify every binding of one linked module into an existing 'CheckedEnv'.
 verifyLinkedModule :: CheckedEnv -> LinkedModule -> Either String CheckedEnv

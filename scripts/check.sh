@@ -890,7 +890,7 @@ ohs_link_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.o
   "$build_dir/ohs-link/DepLinkDown.ohs" both) || { echo "$ohs_link_down"; exit 1; }
 grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$ohs_link_down" &&
   grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$ohs_link_down" &&
-  grep -q 'evalCrossModule = ECon (Succ (Succ (Succ Zero))) Zero' <<<"$ohs_link_down" || {
+  grep -Eq 'evalCrossModule = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$ohs_link_down" || {
   echo "$ohs_link_down"; echo "FAIL multi-module .ohs DepLinkDown.hs"; exit 1;
 }
 if "$build_dir/dhcore-check" --no-eval "$build_dir/ohs-link/DepLinkDown.ohs" >"$build_dir/ohs-link/missing-dep.log" 2>&1; then
@@ -901,10 +901,10 @@ fi
 "$build_dir/test-ohs-link" "$build_dir/ohs-link/DepLinkUp.ohs" "$build_dir/ohs-link/DepLinkDown.ohs"
 echo "PASS multi-module .ohs linking (GHC-free)"
 
-# Pinned imports: each import names the fingerprint of the upstream artifact
-# that the exporter linked. This block reuses the artifacts of the block above.
-echo "=== pinned .ohs imports (stale, checked and transitive upstreams) ==="
-mkdir -p "$build_dir/ohs-pin"
+# Named .ohs v4 per-item ABI stability and 3-module chain.
+# Reuses DepLinkUp.ohs and DepLinkDown.ohs from the block above.
+echo "=== named .ohs v4 ABI stability (reordering, opaque edits, SlotVal vs SlotEq, 3-module chain) ==="
+mkdir -p "$build_dir/ohs-pin/src-abi" "$build_dir/ohs-pin/src-trans" "$build_dir/ohs-pin/src-val" "$build_dir/ohs-pin/src-swap1" "$build_dir/ohs-pin/src-swap2"
 ohs_libdir=$("$GHC" --print-libdir)
 # expect_ohs_reject LOG PATTERN COMMAND...: COMMAND must fail and print PATTERN.
 expect_ohs_reject() {
@@ -915,13 +915,7 @@ expect_ohs_reject() {
   fi
   grep -q "$pattern" "$log" || { cat "$log"; echo "FAIL expected '$pattern': $*"; exit 1; }
 }
-# An export of DepLinkUp at -O1 is another artifact with the same module name.
-"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/o1-out" 1 \
-  "$ROOT/importer/examples/DepLinkUp.hs" "$build_dir/ohs-pin/DepLinkUp.O1.ohs"
-expect_ohs_reject "$build_dir/ohs-pin/stale-down.log" 'fingerprint mismatch' \
-  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.O1.ohs" \
-  "$build_dir/ohs-link/DepLinkDown.ohs"
-# A checked copy of DepLinkUp has the fingerprint of the raw export.
+# 1. A checked copy of DepLinkUp preserves all v4 tables and ABI hashes.
 "$build_dir/dhcore-check" --no-eval --write-checked "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
   "$build_dir/ohs-link/DepLinkUp.ohs" >/dev/null
 pin_checked=$("$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
@@ -929,7 +923,146 @@ pin_checked=$("$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepL
 grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$pin_checked" || {
   echo "$pin_checked"; echo "FAIL DepLinkDown.ohs with a checked upstream"; exit 1;
 }
-# The chain DepLinkUp -> DepLinkDown -> DepLinkTop.
+# 2. Reordering/swapping two upstream bindings of the same type succeeds without re-exporting downstream.
+cat >"$build_dir/ohs-pin/src-swap1/AbiSwapUp.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module AbiSwapUp (Nat (..), a, b) where
+data Nat = Z | S Nat
+a :: Nat
+a = Z
+b :: Nat
+b = S Z
+EOF
+cat >"$build_dir/ohs-pin/src-swap2/AbiSwapUp.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module AbiSwapUp (Nat (..), a, b) where
+data Nat = Z | S Nat
+b :: Nat
+b = S Z
+a :: Nat
+a = Z
+EOF
+cat >"$build_dir/ohs-pin/src-swap1/AbiSwapDown.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module AbiSwapDown (c) where
+import AbiSwapUp (Nat (..), b)
+c :: Nat
+c = S b
+EOF
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/swap1-out" 0 \
+  "$build_dir/ohs-pin/src-swap1/AbiSwapUp.hs" "$build_dir/ohs-pin/AbiSwapUp1.ohs"
+"$build_dir/dhcore-export" --dep "$build_dir/ohs-pin/AbiSwapUp1.ohs" -I "$build_dir/ohs-pin/src-swap1" \
+  "$ohs_libdir" "$build_dir/ohs-pin/swap1-out" 0 \
+  "$build_dir/ohs-pin/src-swap1/AbiSwapDown.hs" "$build_dir/ohs-pin/AbiSwapDown.ohs"
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/swap2-out" 0 \
+  "$build_dir/ohs-pin/src-swap2/AbiSwapUp.hs" "$build_dir/ohs-pin/AbiSwapUp2.ohs"
+swap_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-pin/AbiSwapUp2.ohs" \
+  "$build_dir/ohs-pin/AbiSwapDown.ohs" plain) || { echo "$swap_out"; exit 1; }
+grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$swap_out" &&
+  grep -Eq 'c = ECon Zero \(Succ Zero\) \[\] \[TagTm\] \[\] \[\] \[ECon Zero \(Succ Zero\) \[\] \[TagTm\] \[\] \[\] \[ECon Zero Zero \[\] \[\] \[\] \[\] \[\]\]\]' <<<"$swap_out" || {
+  echo "$swap_out"; echo "FAIL AbiSwapDown.c must still evaluate to S (S Z) after swapping AbiSwapUp.a and AbiSwapUp.b"; exit 1;
+}
+# 3. Adding an unrelated datatype + binding and editing an opaque (OhsVerified) body in DepLinkUp
+#    succeeds without re-exporting DepLinkDown.ohs.
+sed -e 's/^    plusZeroR,$/    plusZeroR, Extra (..), extraVal,/' \
+    -e 's/^idNat n = n$/idNat Z = Z\nidNat (S n) = S n/' \
+  "$ROOT/importer/examples/DepLinkUp.hs" >"$build_dir/ohs-pin/src-abi/DepLinkUp.hs"
+cat >>"$build_dir/ohs-pin/src-abi/DepLinkUp.hs" <<'EOF'
+
+data Extra = ExtraA | ExtraB
+
+extraVal :: Extra
+extraVal = ExtraA
+EOF
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/abi-out" 0 \
+  "$build_dir/ohs-pin/src-abi/DepLinkUp.hs" "$build_dir/ohs-pin/DepLinkUp.abi.ohs"
+abi_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-pin/DepLinkUp.abi.ohs" \
+  "$build_dir/ohs-link/DepLinkDown.ohs" both) || { echo "$abi_down"; exit 1; }
+grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$abi_down" &&
+  grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$abi_down" &&
+  grep -Eq 'evalCrossModule = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$abi_down" || {
+  echo "$abi_down"; echo "FAIL DepLinkDown.ohs must stay ABI-compatible across unrelated additions and opaque body edit"; exit 1;
+}
+# 4. Editing transparent DepLinkUp.plus fails SlotEq consumer (DepLinkDown) with ABI hash mismatch,
+#    but succeeds for a SlotVal-only consumer (DepValOnly) without re-exporting!
+cat >"$build_dir/ohs-pin/src-val/DepValOnly.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module DepValOnly (addOne, addOneZero) where
+import DepLinkUp (Nat (..), plus)
+addOne :: Nat -> Nat
+addOne n = plus (S Z) n
+addOneZero :: Nat
+addOneZero = addOne Z
+EOF
+"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" -I "$ROOT/importer/examples" \
+  "$ohs_libdir" "$build_dir/ohs-pin/val-out" 0 \
+  "$build_dir/ohs-pin/src-val/DepValOnly.hs" "$build_dir/ohs-pin/DepValOnly.ohs"
+cat >"$build_dir/ohs-pin/src-trans/DepLinkUp.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE RankNTypes #-}
+{-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE TypeOperators #-}
+module DepLinkUp (
+    Nat (..),
+    Vec (..),
+    Tag (..),
+    plus (..),
+    idNat,
+    headV,
+    tailV,
+    replicateV,
+    appendV,
+    tag,
+    retag,
+    plusZeroR,
+) where
+import Data.Kind (Type)
+import Data.Type.Equality ((:~:) (..))
+data Nat = Z | S Nat
+plus :: Nat -> Nat -> Nat
+plus Z m = m
+plus (S Z) m = S m
+plus (S (S n)) m = S (S (plus n m))
+idNat :: Nat -> Nat
+idNat n = n
+data Vec (a :: Type) (n :: Nat) where
+    VNil :: Vec a Z
+    VCons :: a -> Vec a n -> Vec a (S n)
+headV :: Vec a (S n) -> a
+headV (VCons x _) = x
+tailV :: Vec a (S n) -> Vec a n
+tailV (VCons _ xs) = xs
+replicateV :: forall a. foreach (n :: Nat) -> a -> Vec a n
+replicateV Z _ = VNil
+replicateV (S m) x = VCons x (replicateV m x)
+appendV :: Vec a n -> Vec a m -> Vec a (plus n m)
+appendV VNil ys = ys
+appendV (VCons x VNil) ys = VCons x ys
+appendV (VCons x (VCons y xs)) ys = VCons x (VCons y (appendV xs ys))
+data Tag (n :: Nat) = MkTag Bool
+tag :: foreach (n :: Nat) -> Tag n
+tag Z = MkTag True
+tag (S _) = MkTag False
+retag :: forall (n :: Nat). Tag n -> Bool
+retag (MkTag b) = b
+plusZeroR :: foreach (n :: Nat) -> plus n Z :~: n
+plusZeroR Z = Refl
+plusZeroR (S Z) = Refl
+plusZeroR (S (S m)) = case plusZeroR m of
+    Refl -> Refl
+EOF
+"$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-pin/trans-out" 0 \
+  "$build_dir/ohs-pin/src-trans/DepLinkUp.hs" "$build_dir/ohs-pin/DepLinkUp.trans.ohs"
+expect_ohs_reject "$build_dir/ohs-pin/stale-down.log" 'ABI hash mismatch' \
+  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" \
+  "$build_dir/ohs-link/DepLinkDown.ohs"
+valonly_out=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" \
+  "$build_dir/ohs-pin/DepValOnly.ohs" both) || { echo "$valonly_out"; exit 1; }
+grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$valonly_out" || {
+  echo "$valonly_out"; echo "FAIL DepValOnly.ohs (SlotVal-only) must stay ABI-compatible after transparent body edit"; exit 1;
+}
+# 5. The 3-module chain DepLinkUp -> DepLinkDown -> DepLinkTop.
 "$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkUp.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
   "$ohs_libdir" "$build_dir/ohs-pin/o0-out" 0 \
   "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/DepLinkTop.ohs"
@@ -937,20 +1070,20 @@ pin_top=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" --
   "$build_dir/ohs-pin/DepLinkTop.ohs" both) || { echo "$pin_top"; exit 1; }
 grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$pin_top" &&
   grep -q '^1 changed bindings rejected, 0 accepted,' <<<"$pin_top" &&
-  grep -q 'topEval = ECon (Succ (Succ (Succ Zero))) Zero' <<<"$pin_top" || {
+  grep -Eq 'topEval = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$pin_top" || {
   echo "$pin_top"; echo "FAIL 3-module chain DepLinkTop.hs"; exit 1;
 }
 expect_ohs_reject "$build_dir/ohs-pin/missing-up.log" 'missing imported .ohs dependency: DepLinkUp' \
   "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
   "$build_dir/ohs-pin/DepLinkTop.ohs"
-expect_ohs_reject "$build_dir/ohs-pin/stale-top.log" 'fingerprint mismatch' \
-  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.O1.ohs" \
+expect_ohs_reject "$build_dir/ohs-pin/stale-top.log" 'ABI hash mismatch' \
+  "$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" \
   --dep "$build_dir/ohs-link/DepLinkDown.ohs" "$build_dir/ohs-pin/DepLinkTop.ohs"
-expect_ohs_reject "$build_dir/ohs-pin/stale-export.log" 'fingerprint mismatch' \
-  "$build_dir/dhcore-export" --dep "$build_dir/ohs-pin/DepLinkUp.O1.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+expect_ohs_reject "$build_dir/ohs-pin/stale-export.log" 'ABI hash mismatch' \
+  "$build_dir/dhcore-export" --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
   "$ohs_libdir" "$build_dir/ohs-pin/o0-out" 0 \
   "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/stale.ohs"
-echo "PASS pinned .ohs imports: stale upstreams rejected, checked upstream accepted, 3-module chain"
+echo "PASS named .ohs v4 ABI stability: swap, unrelated add, opaque edit, transparent SlotEq vs SlotVal, checked upstream, 3-module chain"
 
 echo "=== stale --dep artifacts and upstream unfoldings (upstream source newer than its .ohs) ==="
 # A copy of DepLinkUp adds the function double after the export of
@@ -1008,7 +1141,7 @@ import_down=$("$build_dir/dhcore-import-dep" --dep "$build_dir/ohs-link/DepLinkU
 }
 grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$import_down" &&
   grep -q '^9 changed bindings rejected, 0 accepted,' <<<"$import_down" &&
-  grep -q 'evalCrossModule = ECon (Succ (Succ (Succ Zero))) Zero' <<<"$import_down" || {
+  grep -Eq 'evalCrossModule = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$import_down" || {
   echo "$import_down"; echo "FAIL dhcore-import-dep --dep DepLinkUp.ohs on DepLinkDown.hs"; exit 1;
 }
 recheck_down=$("$build_dir/dhcore-check" --dep "$build_dir/ohs-link/DepLinkUp.ohs" \

@@ -28,7 +28,6 @@ module DHCoreHost.CheckedEnv (
     extendAssumedRowInEnv,
     localAssumptions,
     formatAssumptions,
-    toCheckedOhs,
 ) where
 
 import DHCore.Dep.Check (CheckRoles, InferredIn (..), checkedRolesOf, synthIn, synthInContext, wfSig)
@@ -56,14 +55,13 @@ import DHCore.Dep.Syntax (
  )
 import DHCore.Dep.Typing (WfSig)
 import DHCoreHost.Mutate (prettyTy)
-import DHCoreHost.OHS (OhsBinding (..), OhsImport, OhsModule (..), OhsStatus (..), ohsFormatVersion)
+import DHCoreHost.OHS (OhsStatus (..))
 import qualified Data.IntMap.Strict as IntMap
 import Data.List (intercalate)
 import Data.Maybe (listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import qualified Data.Set as Set
 import Data.Type.Equality ((:~:) (Refl))
-import Data.Word (Word8)
 
 -- | A local assumed binding identified by its occurrence name and 1-based scope index.
 type Assumption = (String, Int)
@@ -598,17 +596,3 @@ checkAndExtendEnv env name status ty expr = case ceScope env of
                                                             }
                                                  in CheckPassed env' reported evalRes
                                         _ -> onFail
-
--- | Assemble a kernel-checked 'OhsModule' from a validated 'CheckedEnv' and ordered bindings.
-toCheckedOhs :: CheckedEnv -> String -> Word8 -> String -> [OhsImport] -> [OhsBinding] -> OhsModule
-toCheckedOhs env modName optLvl safeMode imports binds =
-    OhsModule
-        { ohsVersion = ohsFormatVersion
-        , ohsModuleName = modName
-        , ohsOptLevel = optLvl
-        , ohsSafeMode = safeMode
-        , ohsImports = imports
-        , ohsSig = ceSigRaw env
-        , ohsBindings = binds
-        , ohsKernelChecked = True
-        }
