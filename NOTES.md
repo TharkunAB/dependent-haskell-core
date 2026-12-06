@@ -1334,3 +1334,21 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
   `src/DHCore/Dep/*` is unchanged, keeping 100% kernel totality intact.
   `dhcore-check`, `test-ohs-link`, `dhcore-comb`, and `test-comb` remain
   GHC-free.
+* **Transparent mutually recursive source-table groups (layout L1 on Named `.ohs` v4):**
+  When every member of a closed-type mutually recursive group has a source
+  table and is not pinned by a declaration, `DepImport` emits transparent
+  layout L1: one transparent group row (`GKGroup`, `DKGroup`) binding
+  `g ~ EFix T (MkT rhs_1 ... rhs_n)`, followed by one transparent member row
+  (`GKBinding`) per member `f_j ~ proj_j g`. Reductions unroll `g` once via
+  the group equation, step `proj_j` to field `j` in fixed `1 + n` kernel
+  steps (`unfoldGroupMember`), and fold `proj_k g` back to `f_k` via member
+  equations (`replaceGroupMembersCo`). `buildPlainGroup` preserves external
+  `SKGroupTuple` sharing once per referenced group per method.
+  The reason for L1 over member-only rows with `proj_j (EFix ...)` (L2) is
+  the fold-back, not cost: L2 still needs the member equations to fold
+  recursive calls back to `f_k`, so L2 is not simpler, and L1 also binds a
+  shared group value. Under Named `.ohs` v4, `SlotEq` consumers depend on
+  `GKGroup`'s `eqAbiHash`, while `SlotVal`-only consumers prune `GKGroup`
+  and remain ABI-compatible when the group body changes. When Slice 11f
+  adds a native `letrec` (thesis section 5.13.1), that native form replaces
+  L1's encoding.

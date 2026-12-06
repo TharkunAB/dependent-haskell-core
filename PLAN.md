@@ -1705,32 +1705,62 @@ of the upstream modules again. The increments, in the order of the work:
   translation. Names only: a body that changed with the same type is not
   found.
 - **Increment 6: transparent mutually recursive source-table groups
-  (`BDefGroup`, `SKGroupTuple`).** Committed. It removes the group pins of
-  3b. The declaration pins stay.
-  Real Core needs it: the census at -O0 (compiler `3d21de8fc5`) finds 24
-  such groups with 89 source-table functions in 9 of the 81 self-host
+  (layout L1, done on Named `.ohs` v4).** It removes the group pins of 3b.
+  The group row `f1+...+fn` (`GKGroup`, declaration `DKGroup`) and each member
+  row (`GKBinding`) become transparent rows: the entries are `g`,
+  `g ~ EFix (T_d args) (ECon d 0 rhss)`, then for each member `f_j` and
+  `f_j ~ proj_j g`. The rows keep the shape of the source, as `importGroup`
+  does: one recursive binding, and members that are projections of it; each
+  member keeps its name and its own equation, as each member has its own source
+  table in the fork. A reduction of `f_j args` uses the equation of `f_j`,
+  unrolls `g` once, steps `proj_j` to field `j` in fixed `1 + n` kernel steps,
+  and folds each `proj_k g` back to the slot `f_k` with `CoSym` of the
+  equations, so each copy of a body stays in a chain that starts at an equation
+  slot. `buildPlainGroup` preserves external `SKGroupTuple` sharing once per
+  referenced group per method (AGENTS.md §8 rule 1). The layout needs no kernel,
+  `CheckedEnv`, or `Link.hs` change: under Named `.ohs` v4, `SlotEq` consumers
+  depend on `GKGroup`'s `eqAbiHash` while `SlotVal`-only consumers prune
+  `GKGroup` and remain ABI-compatible across group body edits.
+  Not chosen: member rows only, each with the body `proj_j (EFix ...)` (L2),
+  because the reason for L1 over L2 is the fold-back, not cost — L2 still needs
+  the member equations to fold recursive calls back to `f_k`, so it is not
+  simpler, and it binds no shared group value; and a group row without member
+  entries (L3), because the member names leave the types and an exported member
+  needs a row without an entry. When Slice 11f adds a native recursive group of
+  several bindings (thesis 5.13.1, `letrec`), that native form replaces L1's
+  encoding. Real Core needs it: the census at -O0 (compiler `3d21de8fc5`) finds
+  24 such groups with 89 source-table functions in 9 of the 81 self-host
   modules. `DHCore.Dep.Syntax` has 5 groups (35 functions), `DHCore.Dep.Ends`
   1 group (10), and `DHCore.Dep.Roles` 1 group (8). Under the pin rule, 149 of
-  the 390 transparent rows of 3a stay verified rows. The group pins alone
-  keep 144. The declaration pins keep at least 5 more. Cost: a context layout
-  for a group (the group value and its equation, then each member), its
-  `.ohs` form, the changes in `CheckedEnv` and `pushUpstream`, and sharing
-  wrappers that still depend on each group once. It needs heap measurements
-  on `DHCore.Dep.Syntax`, `DHCore.Dep.Roles` and `DHCore.Dep.Context`. A
-  QUESTION gives the layout before the code.
-- **Declarations over slots (proposed strict extension, not approved).** A
+  the 390 transparent rows of 3a stay verified rows. The group pins alone keep
+  144.
+  Acceptance: upstream group `evenN`/`oddN` (`DepLinkEven.hs`) and downstream
+  `DepLinkEvenDown.hs` (calling both upstream and local transparent groups)
+  check at `-O0` and `-O2` with no copy outside a coercion; rejecting controls
+  for false reductions in `RawLocalGroup.hs`, `transparent-group.ohs`,
+  `RawOhs --even-control` (over the real `DepLinkEven.ohs` artifact), and
+  `TestOhsLink`; Named `.ohs` v4 ABI-stability checks (`SlotEq` vs
+  `SlotVal`-only) in `TestOhsLink` and `scripts/check.sh`; `DepLinkGroup` and
+  self-host lose no checked case; `+RTS -s` on `DHCore.Dep.Roles`, `Context`,
+  `Syntax`, and `Ends` show no blowup.
+- **Declarations over slots (form A, approved; after increment 6).** A
   declaration of the signature is closed, so `trDeclMasked` copies each
   source-table function that the declaration mentions, and the declaration
   pins keep those functions verified rows. In the fork's Core the
-  declaration refers to the function by name. The proposal gives a
-  declaration a `KTy` parameter for each slot that it mentions, as
-  increment 3c does for groups, and each use applies the declaration to
-  the slot. It removes the declaration pins, and a downstream declaration
-  over an upstream function (now outside the subset) can use the upstream
-  slot. Open points: family equations with such a parameter, a
-  declaration that needs a reduction of the function, and a knot where
-  the type of the function mentions the declaration (the pin stays the
-  fallback).
+  declaration refers to the function by name. Form A gives a declaration a
+  `KTy` parameter for each slot that it mentions, as increment 3c does for
+  groups, and each use applies the declaration to the slot. It removes the
+  declaration pins, and a downstream declaration over an upstream function
+  (now outside the subset) can use the upstream slot. It uses only kernel
+  forms that exist. Not chosen: casts where a slot meets a copy (form B),
+  because B keeps a copy that the fork does not have and needs general
+  lifting. Open points: a family equation with such a parameter (check the
+  kernel family rules first; if they reject it, a QUESTION, not a pin); a
+  declaration that needs a reduction of the function, and a knot where the
+  type of the function mentions the declaration (compile an example of each
+  with the fork; if the fork rejects it, no fallback is necessary; if it
+  accepts it, the pin stays as the fast path for that case, with an open
+  PLAN row and a QUESTION on the general form).
 - **Increment 5: `--dep` for `dhcore-import-dep`.** Done. It links and
   verifies the upstream artifacts, translates the module against their
   rows, and checks it in one run (`compileWithDeps` and `toUpstreamEnv` in
