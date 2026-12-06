@@ -12,19 +12,20 @@ import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Types (boolTy, manyDataConTy, matchableDataConTy, oneDataConTy, trueDataCon, unitTy, unmatchableDataConTy)
+import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchableDataConTy, oneDataConTy, trueDataCon, unitTy, unmatchableDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (mkReflCo, mkUnivCo)
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.Lint (lintExpr)
 import GHC.Core.Predicate (mkNomEqPred)
 import qualified GHC.Core.TyCo.Rep as R
+import GHC.Core.Type (mkAppTy)
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.Session (DynFlags)
 import GHC.Types.Id (mkSysLocal)
-import GHC.Types.Name (mkSystemVarName)
+import GHC.Types.Name (mkSysTvName, mkSystemVarName)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
 import qualified GHC.Types.Var as Var
 import GHC.Utils.Outputable (showSDocUnsafe, vcat)
@@ -36,7 +37,7 @@ main = do
     runGhc (Just libdir) $ do
         flags <- getSessionDynFlags
         _ <- setSessionDynFlags flags
-        liftIO (checkVisibility flags >> checkSubMultiplicity)
+        liftIO (checkVisibility flags >> checkSubMultiplicity >> checkReflexiveShortcuts flags)
 
 -- | Exercise distinct source flags, the domain role, and strict evaluation of a cast.
 checkVisibility :: DynFlags -> IO ()
@@ -147,3 +148,151 @@ checkSubMultiplicity = do
     let cv = Var.mkCoVar (mkSystemVarName dependency (fsLit "evidence")) (mkNomEqPred boolTy boolTy)
     rejects "nonemptyDependencies" one (exprType many) R.SubMultProv [R.CoVarCo cv]
     putStrLn "PASS nominal sub-multiplicity relaxation and six rejection controls"
+
+-- | Validate sub-coercions in reflexive ForAllCo, FunCo, and AppCo (Slice 11h).
+checkReflexiveShortcuts :: DynFlags -> IO ()
+checkReflexiveShortcuts flags = do
+    [ua, uf, ufn, ux, uy, up, ucv, ueq, utop] <- take 9 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'r'
+    let tv u s k = Var.mkTyVar (mkSysTvName u (fsLit s)) k
+        local u s t = mkSysLocal (fsLit s) u manyDataConTy t
+        a = tv ua "a" liftedTypeKind
+        ta = R.TyVarTy a
+        f = tv uf "f" (R.mkVisFunTyMany matchableDataConTy liftedTypeKind liftedTypeKind)
+        tf = R.TyVarTy f
+        p = tv up "p" (R.mkVisFunTyMany matchableDataConTy boolTy liftedTypeKind)
+        tp = R.TyVarTy p
+        fn = local ufn "fn" (R.mkVisFunTyMany unmatchableDataConTy boolTy boolTy)
+        x = local ux "x" boolTy
+        cv = Var.mkCoVar (mkSystemVarName ucv (fsLit "dep")) (mkNomEqPred boolTy boolTy)
+        specVis = Var.Specified
+        infVis = Var.Inferred
+        polyTy vis = R.ForAllTy unmatchableDataConTy (Var.Bndr a vis) (R.mkVisFunTyMany unmatchableDataConTy ta ta)
+        bogusNom t = R.UnivCo{R.uco_prov = R.PluginProv "bogus", R.uco_role = R.Nominal, R.uco_lty = t, R.uco_rty = t, R.uco_deps = R.NoUnivCoDeps}
+        bogusRep t = R.UnivCo{R.uco_prov = R.PluginProv "bogus", R.uco_role = R.Representational, R.uco_lty = t, R.uco_rty = t, R.uco_deps = R.NoUnivCoDeps}
+        translate label e = case importBinds [Core.NonRec (local utop label (exprType e)) e] of
+            Right (Imported sig [Binding _ ty out _]) -> pure (sig, ty, out)
+            _ -> fail (label ++ ": missing binding")
+        accept label e = do
+            case lintExpr (initLintConfig flags []) e of
+                Nothing -> pure ()
+                Just errs -> fail (label ++ ": Core Lint failed: " ++ showSDocUnsafe (vcat (foldr (:) [] errs)))
+            (sig, ty, out) <- translate label e
+            case (ty, out) of
+                (Right expected, Right rhs) | Just (Checked _ actual _) <- checkClosed sig rhs, actual == expected -> pure ()
+                _ -> fail (label ++ ": expected acceptance, got " ++ show (ty, out))
+        reject label e = do
+            (_, _, out) <- translate label e
+            case out of
+                Left _ -> pure ()
+                Right rhs -> fail (label ++ ": expected rejection, got " ++ show rhs)
+        castPoly co =
+            let z = local uy "z" (polyTy specVis)
+             in Core.Lam z (Core.Cast (Core.Var z) co)
+        arrTy = R.mkVisFunTyMany unmatchableDataConTy boolTy boolTy
+        castArr co =
+            let z = local uy "z" arrTy
+             in Core.Lam z (Core.Cast (Core.Var z) co)
+        castApp co =
+            let z = local uy "z" (mkAppTy tf boolTy)
+             in foldr Core.Lam (Core.Cast (Core.Var z) co) [f, z]
+    -- Valid reflexive controls pass Core Lint and the kernel.
+    accept
+        "forAllVisOnly"
+        (castPoly (R.SubCo (R.ForAllCo a specVis infVis (R.Refl unmatchableDataConTy) R.MRefl (R.Refl (R.mkVisFunTyMany unmatchableDataConTy ta ta)))))
+    accept
+        "forAllReflKindMCo"
+        (castPoly (R.SubCo (R.ForAllCo a specVis specVis (R.Refl unmatchableDataConTy) (R.MCo (R.Refl liftedTypeKind)) (R.Refl (R.mkVisFunTyMany unmatchableDataConTy ta ta)))))
+    accept
+        "funCoRefl"
+        (castArr (R.FunCo R.Representational R.FTF_T_T R.FTF_T_T (R.Refl unmatchableDataConTy) (R.Refl manyDataConTy) (mkReflCo R.Representational boolTy) (mkReflCo R.Representational boolTy)))
+    accept
+        "appCoReflRep"
+        (castApp (R.AppCo (mkReflCo R.Representational tf) (R.Refl boolTy)))
+    -- Malformed sub-coercions with equal endpoints must fail closed.
+    reject
+        "forAllNomBogusBody"
+        (castPoly (R.SubCo (R.ForAllCo a specVis specVis (R.Refl unmatchableDataConTy) R.MRefl (bogusNom (R.mkVisFunTyMany unmatchableDataConTy ta ta)))))
+    reject
+        "forAllNomBogusKind"
+        (castPoly (R.SubCo (R.ForAllCo a specVis specVis (R.Refl unmatchableDataConTy) (R.MCo (bogusNom liftedTypeKind)) (R.Refl (R.mkVisFunTyMany unmatchableDataConTy ta ta)))))
+    reject
+        "forAllNomBogusMa"
+        (castPoly (R.SubCo (R.ForAllCo a specVis specVis (bogusNom unmatchableDataConTy) R.MRefl (R.Refl (R.mkVisFunTyMany unmatchableDataConTy ta ta)))))
+    reject
+        "forAllRepBogusKind"
+        (castPoly (R.ForAllCo a specVis specVis (R.Refl unmatchableDataConTy) (R.MCo (bogusNom liftedTypeKind)) (mkReflCo R.Representational (R.mkVisFunTyMany unmatchableDataConTy ta ta))))
+    reject
+        "forAllRepBogusBody"
+        (castPoly (R.ForAllCo a specVis specVis (R.Refl unmatchableDataConTy) R.MRefl (bogusRep (R.mkVisFunTyMany unmatchableDataConTy ta ta))))
+    reject
+        "funCoNomBogusMa"
+        (castArr (R.SubCo (R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T (bogusNom unmatchableDataConTy) (R.Refl manyDataConTy) (R.Refl boolTy) (R.Refl boolTy))))
+    reject
+        "funCoNomBogusMultDeps"
+        ( Core.Lam
+            cv
+            ( castArr
+                ( R.SubCo
+                    ( R.FunCo
+                        R.Nominal
+                        R.FTF_T_T
+                        R.FTF_T_T
+                        (R.Refl unmatchableDataConTy)
+                        (mkUnivCo R.SubMultProv [R.CoVarCo cv] R.Nominal oneDataConTy manyDataConTy)
+                        (R.Refl boolTy)
+                        (R.Refl boolTy)
+                    )
+                )
+            )
+        )
+    reject
+        "funCoRepBogusMult"
+        ( castArr
+            ( R.FunCo
+                R.Representational
+                R.FTF_T_T
+                R.FTF_T_T
+                (R.Refl unmatchableDataConTy)
+                (mkUnivCo R.SubMultProv [] R.Nominal manyDataConTy oneDataConTy)
+                (mkReflCo R.Representational boolTy)
+                (mkReflCo R.Representational boolTy)
+            )
+        )
+    let eqArrCo =
+            let eqPred = mkNomEqPred boolTy boolTy
+                z = local ueq "zEq" (R.FunTy R.FTF_C_T unmatchableDataConTy manyDataConTy eqPred boolTy)
+             in Core.Lam
+                    z
+                    ( Core.Cast
+                        (Core.Var z)
+                        ( R.SubCo
+                            ( R.FunCo
+                                R.Nominal
+                                R.FTF_C_T
+                                R.FTF_C_T
+                                (bogusNom unmatchableDataConTy)
+                                (R.Refl manyDataConTy)
+                                (R.Refl eqPred)
+                                (R.Refl boolTy)
+                            )
+                        )
+                    )
+    reject "funCoEqConstraintBogusMa" eqArrCo
+    reject "appCoRepBogusArg" (castApp (R.AppCo (mkReflCo R.Representational tf) (bogusNom boolTy)))
+    reject "appCoRepBogusHead" (castApp (R.AppCo (bogusRep tf) (R.Refl boolTy)))
+    reject "appCoRepWrongArgRole" (castApp (R.AppCo (mkReflCo R.Representational tf) (mkReflCo R.Representational boolTy)))
+    let fn2 = local ufn "fn2" (R.mkVisFunTyMany unmatchableDataConTy boolTy (R.mkVisFunTyMany unmatchableDataConTy boolTy boolTy))
+        termAppBogus =
+            let appTy = mkAppTy tp (mkAppTy (R.TermAppTy fn2 (R.TermVarTy x)) (R.TermVarTy x))
+                z = local uy "zApp" appTy
+                termCo = R.AppCo (R.TermAppCo fn2 (R.Refl (R.TermVarTy x))) (bogusNom (R.TermVarTy x))
+             in foldr Core.Lam (Core.Cast (Core.Var z) (R.SubCo (R.AppCo (R.Refl tp) termCo))) [p, fn2, x, z]
+    reject "appCoNomTermAppBogusArg" termAppBogus
+    let termAppCoBogus =
+            let appTy = mkAppTy tp (R.TermAppTy fn (R.TermVarTy x))
+                z = local uy "zTermApp" appTy
+                termCo = R.TermAppCo fn (bogusNom (R.TermVarTy x))
+             in foldr Core.Lam (Core.Cast (Core.Var z) (R.SubCo (R.AppCo (R.Refl tp) termCo))) [p, fn, x, z]
+    reject "termAppCoBogusArg" termAppCoBogus
+    reject "gReflBogusKind" (Core.Lam x (Core.Cast (Core.Var x) (R.SubCo (R.GRefl R.Nominal boolTy (R.MCo (bogusNom liftedTypeKind))))))
+    putStrLn "PASS reflexive shortcut validation for ForAllCo, FunCo, AppCo, and GRefl"

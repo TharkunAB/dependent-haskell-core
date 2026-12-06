@@ -61,7 +61,7 @@ import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTy
 import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, matchabilityTy, matchabilityTyCon, matchableDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordRepDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
-import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, isReflMCo, isReflexiveCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
+import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
 import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, eqSpecTyVar, eqSpecType, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprsFreeVars)
@@ -74,7 +74,7 @@ import GHC.Core.TyCo.FVs (tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
 import GHC.Core.TyCon (TyCon, isAlgTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, tyConBinders, tyConDataCons, tyConName, tyConResKind, tyConRoles, tyConTyVars)
-import GHC.Core.Type (coreFullView, coreView, isLiftedTypeKind, isManyTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, kindRep_maybe, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
+import GHC.Core.Type (chooseFunTyFlag, coreFullView, coreView, isLiftedTypeKind, isManyTy, isMultiplicityTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, isTYPEorCONSTRAINT, kindRep_maybe, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
@@ -2785,13 +2785,17 @@ trMatchFlag env m
     | typeKind m `eqType` matchabilityTy = trTy env m
     | otherwise = failM ("arrow metadata of the wrong kind: " ++ pp m)
 
--- | Congruence requires the same translated flag on both sides.
+{- | Congruence requires the same translated flag on both sides.
+| Translate a nominal matchability coercion whose translated endpoints match.
+-}
 trMatchFlagCo :: [Bnd] -> R.Coercion -> M Ty
 trMatchFlagCo env co = do
+    unless (coercionRole co == R.Nominal) $ failM ("unequal or non-nominal arrow matchability: " ++ pp co)
+    _ <- trCo env co
     let Pair left right = coercionKind co
     m <- trMatchFlag env left
     n <- trMatchFlag env right
-    unless (coercionRole co == R.Nominal && m == n) $ failM ("unequal or non-nominal arrow matchability: " ++ pp co)
+    unless (m == n) $ failM ("unequal or non-nominal arrow matchability: " ++ pp co)
     pure m
 
 -- | Translate a value type in a position where the kernel requires 'KType'.
@@ -3473,8 +3477,8 @@ trFunForAll env role whole tv mf kindCo bodyCo = do
 trFunKindChange :: [Bnd] -> R.Coercion -> M FunKindChange
 trFunKindChange env co@(R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T fc mult arg result)
     | all ((== R.Nominal) . coercionRole) [fc, mult, arg, result]
-    , isReflCo mult
-    , isReflCo result
+    , isStrictReflNomCo mult
+    , isStrictReflNomCo result
     , Pair multiplicity _ <- coercionKind mult
     , isManyTy multiplicity
     , Pair k1 k1' <- coercionKind arg
@@ -3482,10 +3486,10 @@ trFunKindChange env co@(R.FunCo R.Nominal R.FTF_T_T R.FTF_T_T fc mult arg result
     , Pair m1 m2 <- coercionKind fc
     , typeKind m1 `eqType` matchabilityTy
     , typeKind m2 `eqType` matchabilityTy =
-        if isReflCo arg
+        if isStrictReflNomCo arg
             then FunFlag <$> trCo env fc <*> trKind env k1 <*> trKind (BAnon : env) k2
             else do
-                unless (isReflCo fc && isLiftedTypeKind k2) $
+                unless (isStrictReflNomCo fc && isLiftedTypeKind k2) $
                     failM ("unsupported function-kind conversion: " ++ pp co)
                 d1 <- trKind env k1
                 d2 <- trKind env k1'
@@ -3518,7 +3522,11 @@ trCo env co = case co of
     R.Refl t -> CoRefl <$> trTy env t
     R.GRefl R.Nominal t R.MRefl -> CoRefl <$> trTy env t
     R.GRefl R.Nominal t (R.MCo kco)
-        | isReflexiveCo kco -> CoRefl <$> trTy env t
+        | isStrictReflNomCo kco -> do
+            let Pair kl _ = coercionKind kco
+            unless (kl `eqType` typeKind t) $
+                failM ("mismatched reflexive kind coercion in GRefl: " ++ pp co)
+            CoRefl <$> trTy env t
         | isTypeRetGhcKind (typeKind t) ->
             CoGReflFun <$> trTy env t <*> trFunWitnessCast env t kco
         | otherwise -> do
@@ -3544,15 +3552,20 @@ trCo env co = case co of
     R.SymCo c -> CoSym <$> trCo env c
     R.TransCo c1 c2 -> trTransCo env c1 c2
     R.FunCo R.Nominal af1 af2 ma mult cArg cRes
-        | isKernelArrCo af1 af2 cArg
-            && isReflOrSubMult mult -> do
+        | isKernelArrCo af1 af2 cArg -> do
+            checkFunCoFlags af1 af2 cArg cRes
+            checkMultCo env mult
             flag <- trMatchFlagCo env ma
             nArg <- trCo env cArg
             nRes <- trCo env cRes
             pure $ case (nArg, nRes) of
                 (CoRefl a, CoRefl b) -> CoRefl (TArr flag a b)
                 _ -> CoArr flag nArg nRes
-        | isReflCo cArg && isReflCo cRes && isReflCo ma && isReflOrSubMult mult -> do
+        | isStrictReflNomCo cArg && isStrictReflNomCo cRes -> do
+            checkFunCoFlags af1 af2 cArg cRes
+            checkMultCo env mult
+            _ <- trMatchFlagCo env ma
+            _ <- trCo env cRes
             let Pair l r = coercionKind co
             u1 <- trTy env l
             u2 <- trTy env r
@@ -3597,30 +3610,63 @@ trCo env co = case co of
                 (domain, bridge) <- trRetDomain env vr b d body co
                 let raw = CoPiD (trRetVis vl) (trRetVis vr) domain c
                 pure (maybe raw (CoTrans raw) bridge)
-    -- A ForAllCo that only changes binder visibility translates to 'CoRefl';
-    -- otherwise a kind-reflexive type quantification yields 'CoAll'.
+    {- Note [Validating reflexive coercion shortcuts]
+    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    The kernel projects binder visibility, arrow multiplicity, and Type/Constraint
+    distinctions (see Slice 11i). Two distinct Core endpoints can therefore
+    translate to the same kernel type. For 'R.ForAllCo', 'R.FunCo', and 'R.AppCo',
+    always validate every sub-coercion before collapsing equal translated
+    endpoints to 'CoRefl' or 'RCoRefl'. Never short-circuit with 'isReflexiveCo'.
+    -}
     R.ForAllCo tv _ _ ma kindCo bodyCo -> do
         unless (coercionRole bodyCo == R.Nominal) $ failM "wrong body role in function-kind forall"
         flag <- trMatchFlagCo env ma
-        let Pair l r = coercionKind co
-        u1 <- trTy env l
-        u2 <- trTy env r
-        if u1 == u2
-            then pure (CoRefl u1)
-            else
-                if not (isCoVar tv) && isReflMCo kindCo
-                    then do
+        if not (isCoVar tv)
+            then case kindCo of
+                R.MRefl -> do
+                    k <- trKind env (tyVarKind tv)
+                    body <- trCo (BVar tv : env) bodyCo
+                    pure $ case body of
+                        CoRefl b -> CoRefl (TAll flag k b)
+                        _ -> CoAll flag k body
+                R.MCo kco
+                    | isStrictReflNomCo kco -> do
+                        let Pair kl _ = coercionKind kco
+                        unless (kl `eqType` tyVarKind tv) $
+                            failM ("mismatched reflexive kind coercion in ForAllCo: " ++ pp co)
                         k <- trKind env (tyVarKind tv)
-                        CoAll flag k <$> trCo (BVar tv : env) bodyCo
-                    else case kindCo of
-                        R.MCo kco -> do
-                            (outer, k, suffix) <- trFunForAll env R.Nominal co tv ma kco bodyCo
-                            if isReflCo bodyCo
-                                then pure suffix
-                                else do
-                                    body <- trCo (BVar tv : env) bodyCo
-                                    pure (CoTrans (CoAll outer k body) suffix)
+                        body <- trCo (BVar tv : env) bodyCo
+                        pure $ case body of
+                            CoRefl b -> CoRefl (TAll flag k b)
+                            _ -> CoAll flag k body
+                    | otherwise -> do
+                        (outer, k, suffix) <- trFunForAll env R.Nominal co tv ma kco bodyCo
+                        body <- trCo (BVar tv : env) bodyCo
+                        pure $ case body of
+                            CoRefl _ -> suffix
+                            _ -> CoTrans (CoAll outer k body) suffix
+            else case kindCo of
+                R.MRefl -> do
+                    body <- trCo (BVar tv : env) bodyCo
+                    let Pair l r = coercionKind co
+                    u1 <- trTy env l
+                    u2 <- trTy env r
+                    case body of
+                        CoRefl _ | u1 == u2 -> pure (CoRefl u1)
                         _ -> failM ("unsupported nominal ForAllCo: " ++ pp co)
+                R.MCo kco
+                    | isStrictReflNomCo kco -> do
+                        let Pair kl _ = coercionKind kco
+                        unless (kl `eqType` varType tv) $
+                            failM ("mismatched reflexive kind coercion in ForAllCo: " ++ pp co)
+                        body <- trCo (BVar tv : env) bodyCo
+                        let Pair l r = coercionKind co
+                        u1 <- trTy env l
+                        u2 <- trTy env r
+                        case body of
+                            CoRefl _ | u1 == u2 -> pure (CoRefl u1)
+                            _ -> failM ("unsupported nominal ForAllCo: " ++ pp co)
+                _ -> failM ("unsupported nominal ForAllCo: " ++ pp co)
     R.AxiomCo rule@(BuiltInRule name _ _ _) args
         | name == fst classAppCongRule -> case args of
             [headCo, argumentCo]
@@ -3652,12 +3698,12 @@ trCo env co = case co of
                 Nothing -> trRegisteredAxiom env rule cos
     R.AxiomCo _ cos | all isReflCo cos -> trReducingAxiom env co cos
     R.TermAppCo f c ->
-        if isReflCo c
+        if isStrictReflNomCo c
             then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
             else trTermAppCo env co (Left f) [c]
     R.AppCo c1 c2
         | Just (hd, args) <- collectTermAppCo c1 [c2] ->
-            if isReflexiveCo co
+            if all isStrictReflNomCo args
                 then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                 else trTermAppCo env co hd args
         | isTypeRetGhcKind (typeKind (let Pair l1 _ = coercionKind c1 in l1)) -> do
@@ -4218,14 +4264,40 @@ isKernelArrCo af1 af2 c =
     let Pair l r = coercionKind c
      in isKernelArrFlag af1 l && isKernelArrFlag af2 r
 
--- | Whether a multiplicity coercion is reflexive or a linear-to-many sub-multiplicity cast.
-isReflOrSubMult :: R.Coercion -> Bool
-isReflOrSubMult c = isReflCo c || isSubMultCo c
+-- | Syntactically reflexive nominal coercion with no nested kind coercion.
+isStrictReflNomCo :: R.Coercion -> Bool
+isStrictReflNomCo (R.Refl _) = True
+isStrictReflNomCo (R.GRefl R.Nominal _ R.MRefl) = True
+isStrictReflNomCo _ = False
+
+-- | Validate a nominal multiplicity coercion inside 'R.FunCo'.
+checkMultCo :: [Bnd] -> R.Coercion -> M ()
+checkMultCo env co = case co of
+    R.Refl w -> checkMultTy w
+    R.GRefl R.Nominal w R.MRefl -> checkMultTy w
+    R.SymCo c -> checkMultCo env c
+    R.UnivCo{R.uco_prov = R.SubMultProv, R.uco_role = R.Nominal, R.uco_deps = R.NoUnivCoDeps, R.uco_lty = w1, R.uco_rty = w2}
+        | isOneTy w1 -> checkMultTy w2
+    _ -> failM ("unsupported multiplicity coercion: " ++ pp co)
   where
-    isSubMultCo (R.UnivCo{R.uco_prov = R.SubMultProv}) = True
-    isSubMultCo (R.SubCo c') = isSubMultCo c'
-    isSubMultCo (R.SymCo c') = isSubMultCo c'
-    isSubMultCo _ = False
+    checkMultTy w = do
+        unless (isMultiplicityTy (typeKind w)) $
+            failM ("multiplicity coercion endpoint does not have kind Multiplicity: " ++ pp co)
+        let fvs = nonDetEltsUniqSet (tyCoVarsOfType w)
+        unless (all (\v -> isJust (indexOf v env)) fvs) $
+            failM ("free variable in multiplicity coercion: " ++ pp co)
+
+-- | Check that 'R.FunCo' arrow flags match the argument and result kinds (as Core Lint does).
+checkFunCoFlags :: R.FunTyFlag -> R.FunTyFlag -> R.Coercion -> R.Coercion -> M ()
+checkFunCoFlags af1 af2 cArg cRes = do
+    let Pair lt1 rt1 = coercionKind cArg
+        Pair lt2 rt2 = coercionKind cRes
+    unless
+        ( all (isTYPEorCONSTRAINT . typeKind) [lt1, rt1, lt2, rt2]
+            && chooseFunTyFlag lt1 lt2 == af1
+            && chooseFunTyFlag rt1 rt2 == af2
+        )
+        $ failM "FunCo arrow flags disagree with argument and result kinds"
 
 -- | Distribute an outer 'R.AppCo' through nested 'R.TransCo' and 'R.SymCo' layers.
 distAppCo :: R.Coercion -> R.Coercion -> R.Coercion
@@ -4265,27 +4337,41 @@ trRCo env co = case co of
             then pure (RCoRefl u1)
             else failM ("sub-multiplicity cast with different kernel types: " ++ pp co)
     R.FunCo R.Representational af1 af2 ma mult cArg cRes
-        | isKernelArrCo af1 af2 cArg
-            && isReflOrSubMult mult -> do
+        | isKernelArrCo af1 af2 cArg -> do
+            checkFunCoFlags af1 af2 cArg cRes
+            checkMultCo env mult
             flag <- trMatchFlagCo env ma
             rArg <- trRCo env cArg
             rRes <- trRCo env cRes
             pure $ case (rArg, rRes) of
                 (RCoRefl a, RCoRefl b) -> RCoRefl (TArr flag a b)
                 _ -> RCoArr flag rArg rRes
-    R.ForAllCo tv _ _ ma (R.MCo kco) bodyCo
-        | not (isReflexiveCo kco) -> do
-            (outer, k, suffix) <- trFunForAll env R.Representational co tv ma kco bodyCo
-            if isReflCo bodyCo
-                then pure (RCoSub suffix)
-                else do
-                    body <- trRCo (BVar tv : env) bodyCo
-                    pure (RCoTrans (RCoAll outer k body) (RCoSub suffix))
     R.ForAllCo tv _ _ ma kindCo bodyCo
-        | not (isCoVar tv) && isReflMCo kindCo -> do
-            flag <- trMatchFlagCo env ma
-            k <- trKind env (tyVarKind tv)
-            RCoAll flag k <$> trRCo (BVar tv : env) bodyCo
+        | not (isCoVar tv) -> case kindCo of
+            R.MRefl -> do
+                flag <- trMatchFlagCo env ma
+                k <- trKind env (tyVarKind tv)
+                body <- trRCo (BVar tv : env) bodyCo
+                pure $ case body of
+                    RCoRefl b -> RCoRefl (TAll flag k b)
+                    _ -> RCoAll flag k body
+            R.MCo kco
+                | isStrictReflNomCo kco -> do
+                    let Pair kl _ = coercionKind kco
+                    unless (kl `eqType` tyVarKind tv) $
+                        failM ("mismatched reflexive kind coercion in ForAllCo: " ++ pp co)
+                    flag <- trMatchFlagCo env ma
+                    k <- trKind env (tyVarKind tv)
+                    body <- trRCo (BVar tv : env) bodyCo
+                    pure $ case body of
+                        RCoRefl b -> RCoRefl (TAll flag k b)
+                        _ -> RCoAll flag k body
+                | otherwise -> do
+                    (outer, k, suffix) <- trFunForAll env R.Representational co tv ma kco bodyCo
+                    body <- trRCo (BVar tv : env) bodyCo
+                    pure $ case body of
+                        RCoRefl _ -> RCoSub suffix
+                        _ -> RCoTrans (RCoAll outer k body) (RCoSub suffix)
     R.DepFunCo vl vr b dom body -> do
         checkRetBinder b body
         unless (coercionRole body == R.Representational) $
@@ -4324,8 +4410,22 @@ trRCo env co = case co of
         co' -> case collectNewAx co' of
             Just (isSym, tc, args) -> trNewAx env co isSym tc args
             Nothing
-                | isReflexiveCo co -> RCoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
-                | coercionRole c2 == R.Nominal -> RCoApp <$> trRCo env c1 <*> trCo env c2
+                | coercionRole c2 == R.Nominal -> do
+                    r1 <- trRCo env c1
+                    c2' <- trCo env c2
+                    if isTypeRetGhcKind (typeKind (let Pair l1 _ = coercionKind c1 in l1))
+                        then pure $ case (r1, c2') of
+                            (RCoRefl f, CoRefl a) -> RCoRefl (TApp f a)
+                            _ -> RCoApp r1 c2'
+                        else case (r1, c2') of
+                            (RCoRefl _, CoRefl _) -> do
+                                let Pair l r = coercionKind co
+                                u1 <- trTy env l
+                                u2 <- trTy env r
+                                if u1 == u2
+                                    then pure (RCoRefl u1)
+                                    else failM ("unsupported representational coercion: " ++ pp co)
+                            _ -> failM ("unsupported representational coercion: " ++ pp co)
                 | otherwise -> failM ("unsupported representational coercion: " ++ pp co)
     R.InstCo c argCo
         | isReflCo argCo -> do
@@ -4385,7 +4485,7 @@ collectTermAppCo c acc = case c of
     R.TermAppCo f arg -> Just (Left f, arg : acc)
     R.AppCo c1 c2 -> collectTermAppCo c1 (c2 : acc)
     R.Refl t | isTermApp t || not (isTypeRetGhcKind (typeKind t)) -> Just (Right t, acc)
-    R.GRefl _ t R.MRefl | isTermApp t || not (isTypeRetGhcKind (typeKind t)) -> Just (Right t, acc)
+    R.GRefl R.Nominal t R.MRefl | isTermApp t || not (isTypeRetGhcKind (typeKind t)) -> Just (Right t, acc)
     _ -> Nothing
 
 -- | Translate a 'R.TermAppCo' or curried 'R.AppCo' into 'CoCall'.
