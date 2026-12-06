@@ -2,29 +2,31 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `bd118b6` (**Appendix C `11d` Batch 2: `C.7`,
-`C.8`, `C.24`–`C.26`, `C.32`, `C.39`, `C.76`, `C.90`** + Slice `9b-1`
-Step 4: contextual `Step sig g` and unconditional Theorem `C.46`
-(`preserveOpen`) in arbitrary contexts, `-3,010` net lines deleted +
-Form A declarations over slots — entire `.ohs` roadmap complete +
-`DHCore.{Check,Eval,Preservation}` `-O0` `patError` cleanup + pure
-`Bool` `DHCore.Check.accepts` + disentangled `scripts/emit-iota.sh` &
-`scripts/render-iota-htree.sh` + `scripts/import-selfhost.sh` synced to
-`dependent-libraries@8c28c58` + `repros/README.md` for `240bbe92a7` +
-Appendix C `11d` Batch 1 + `C.83` counterexample + `11g` export
-withholding + `-O2` CSE alias + standalone `.ohs` v4 `--bundle` +
-`-I`/`-i` + Slice `9b-1` Step 3 + `.ohs` Slice 4 + Combinators
-Milestone 5a + Slice 11h + Named `.ohs` v4; totality `#13701`
-5,937/5,937 across 133 modules with 0/0/0 on promoted compiler
-`d55a163b67`; full gate `#13702` 1,890 PASS / 0 FAIL, 831/831 at
-`-O0`/`-O2`, 0 `TyVarTrap`, self-host 90 runs / 65 distinct modules /
-2,089 checked / 0 failed / 1,688 mutated rejected).
+`origin/main` includes `10b03c0` (**Slice `11g` importer census
+burn-down** + **Appendix C `11d` Batch 3 & second confirmed thesis gap
+`C.30`** + **Slice `9b-1` Step 5 (`S_KPush` via `build_kpush_co`,
+deleting nominal `CoField`/`CField`, `-404` net LOC)** + **Desc Stage 1
+(`DHCore.Dep.Desc1` retiring `GenDep/Untyped.hs`, `-251` net LOC) &
+Landing 2 `repros/README.md` (`46/48 CHANGED`)** + **Part (c) Verified
+Surface Dependent Haskell frontend (`DHCore.Dep.Surface.*` + GHC-free
+`dhcore-surface`)** + Appendix C Batch 2 + Slice `9b-1` Step 4
+(`-3,010` net LOC, unconditional Theorem `C.46`) + Form A declarations
+over slots — entire `.ohs` roadmap complete + pure `DHCore.Check.accepts`
+& disentangled `scripts/emit-iota.sh` + Appendix C Batch 1 & `C.83`
+counterexample + `11g` export withholding + standalone `.ohs` v4
+`--bundle`/`-I`/`-i` + Slice `9b-1` Step 3 + `.ohs` Slice 4 +
+Combinators Milestone 5a + Slice 11h + Named `.ohs` v4; totality
+`#13781` 6,616/6,616 across 143 modules with 0/0/0; full gate `#13806`
+on promoted compiler `c7d5574bd0` (`hiVersion 86`): **1,933 PASS /
+0 FAIL**, **850/850** at `-O0`/`-O2`, 0 `TyVarTrap`, self-host 90 runs
+/ 65 distinct modules / **2,154 checked / 0 failed / 1,742 mutated
+rejected**).
 
 Work on the local branches, in their planned order:
 
-- **Slice 9b** (branch `team/slice9`). Steps 1, 2, 3, and **4** of 9b-1
-  are on `main` (`13b41a5`, `2988f42`, `7b3cff7`, `4184542`, `8341126`,
-  `75ca3e1`):
+- **Slice 9b** (branch `team/slice9`). Steps 1, 2, 3, 4, and **5** of
+  9b-1 are on `main` (`13b41a5`, `2988f42`, `7b3cff7`, `4184542`,
+  `8341126`, `75ca3e1`, `4b5fd21`):
   - Step 1: constructor telescopes take Pico argument environments
     (`Arg = ArgTy Ty | ArgCo Co`). Accepted deviation:
     `substParamsInstD` requires a type entry (`argCo (argAt ts d) :~:
@@ -53,11 +55,18 @@ Work on the local branches, in their planned order:
     proof hypothesis in `src/DHCore/Dep/`), and deleted dead syntactic
     endpoint calculators (`coLeft`..`rcoEndsOk`) and 3 dead `Indexed/`
     modules (`Ends`, `Reduce/Cast`, `Reduce/Push`).
-  - In progress: Step 5 (`S_KPush` via `build_kpush_co`, deleting nominal
-    `CoField`/`CField`, Option B1 `NCoFieldReserved` in `OHS.hs`,
-    keeping `CoFieldR`/`RCoField`).
-  - Next: `SField`/`SRField` merge, then 9b items 2 to 4, then Slices
-    11c and 11d follow-ups on the same workstream.
+  - **Step 5 (`4b5fd21`, `-404` net lines deleted):** replaced nominal
+    `CoField`/`CField` in `SPush` with Pico's `build_kpush_co` (Fig.
+    5.14) in `DHCore.Dep.Ends` using zero new `Co` constructors, proved
+    Theorem `C.45` (`kpushParamsOk`/`pushSlotsOk`), reserved tag
+    `NCoFieldReserved` in `OHS.hs` (Option B1, stable `.ohs` v4 tags),
+    and kept `CoFieldR`/`RCoField` intact for representational
+    `SPushRCon` (`DHCore.Dep.Ends` self-host `21/21 checked / 0 outside /
+    21 mutated rejected`).
+  - In progress: `SField`/`SRField` merge (unified binding `SField`,
+    telescope-threaded `KFields`/`altTy`, fail-closed `OHS.hs` Option A).
+  - Next: `HEq#` worker view, then 9b items 2 to 4, then Slices 11c and
+    11d regularity follow-ups on the same workstream.
 - **Appendix C (`11d`) independent proofs** (branch `team/meta`).
   - Batch 1 is on `main` (`205a28e..0acf2cc`, 349/349 new values total,
     `0/0/0`, `1,881 PASS / 0 FAIL` on `240bbe92a7`): machine-checked
@@ -78,8 +87,18 @@ Work on the local branches, in their planned order:
     `Telescopes.IdSubst`), `C.76` bare/cast value types & head
     consistency (`ValueTypes`), and `C.90` nominal congruence lifting
     (`Congruence`).
-  - Remaining Appendix C gaps wait on Slice `9b` completion and `11c`
-    (regularity); `team/meta` parked cleanly until then (or Batch 3).
+  - **Batch 3 is on `main` (`71f4382..5776fd6`, +3 modules, +145 total
+    values, 6,616/6,616 across 143 modules 0/0/0, full gate `#13782`
+    `1,929 PASS / 0 FAIL`):** `C.21`–`C.23` snoc-ordered `TeleCevOk`
+    prepending + `C.27` `Vec`/`Cev` equivalence + `C.28` vector lengths
+    (`Telescopes.Cev`), `C.31` unified telescope application + `C.30`
+    sound inversion & **second machine-checked Eisenberg thesis gap
+    `c30UnrestrictedFalse`** for `f : forall a. a` (`AppSpine`), and
+    `C.37` simultaneous vector substitution across all 7 judgments
+    (`VecSubst`).
+  - All standalone Appendix C (`11d`) items are now complete; remaining
+    regularity rows (`C.9`, `C.43`, `C.44`, `C.60`, `C.62(2)`, `C.89`)
+    wait on Slice `9b`/`11c`, and `team/meta` is parked cleanly.
 - **`.ohs` imports** (branch `team/ohs`). Named `.ohs` v4 (Slices 1–3,
   `a0e84c9..1fec071`) and **Slice 4** (L1 transparent recursive groups,
   `274c8ae..8dca73d`) are on `main`:
@@ -129,8 +148,19 @@ Work on the local branches, in their planned order:
     parameters in `MkDecl`); `DepFormA*` + `SlotVal`/`SlotEq`/reorder
     ABI stability pass at `-O0`/`-O2` (`Note [Form A declarations over
     slots]`, `Note [Form A family slot ordering]`).
-  - Next on `team/ohs`: Slice `11g` importer census burn-down (zero
-    `src/` overlap).
+  - **Slice `11g` importer census burn-down** is on `main`
+    (`fb33a31..10b03c0`, zero `src/` or `OHS.hs` diff, full gate `#13806`
+    on `c7d5574bd0` `1,933 PASS / 0 FAIL`, self-host **`2,154 checked /
+    0 failed / 1,742 mutated rejected`**): `DEFAULT [cv]` native index
+    aliases (`trCaseAlias`) + dead trailing proof `CoVar` stripping
+    (`free coercion variable` `19 -> 0`), inlined transparent RHS helper
+    unfolding (`no reduction for the axiom` `36 -> 2`), extended
+    `bridgeCastTy`, global `R.TermVarTy`, `findApartCallCo` apartness,
+    3 `-O0`/`-O2` examples, 16 `Raw11g` controls, and 14 raised
+    self-host thresholds (`AVL`/`RedBlack`/`NatMap`/`NatSet`/`BST` at
+    100% of non-deriving bindings; all 309 `free variable in a type`
+    skips root-caused to Slice `9c` `patternArgs`). `team/ohs` parked
+    cleanly.
 - **Slice 10a — Standalone logical soundness & AVW17 NbE** (branch
   `team/logical`, zero `system-de` dependency, landing on `main` with
   clear Notes separating 10a from `system-de`-bound 10b):
@@ -144,10 +174,18 @@ Work on the local branches, in their planned order:
     `-O0` `patError` cleanup + disentangled `scripts/emit-iota.sh` &
     `scripts/render-iota-htree.sh` + `import-selfhost.sh` sync to
     `dependent-libraries@8c28c58` (`d7e7825..29229fb`) are on `main`.
-  - Standing by for Landing 2 (`foreach` case refinement + L13 Slice 3a +
-    `UninterpTableIfaceApplyPanic`) to execute Desc Stage 1 (`Untyped` +
-    `RuntimeLemmas`) on `main` and stage Stage 2 (`Syntax` + generated
-    modules) on a branch.
+  - **Landing 2 `repros/README.md` (`16860c3`: `46/48 CHANGED`,
+    `UninterpTableIfaceApplyPanic` fixed, `dhcore-export` on
+    `Force`/`Env`/`Check` `0` panics, `0 patError` across all 129 kernel
+    `-O2` `.hi` files) + Desc Stage 1 (`dd6684e`: `DHCore.Dep.Desc1`
+    retiring `scripts/GenDep/Untyped.hs`, `-251` net LOC, 100% API
+    compatibility, `0 TyVarTrap`, `DHCore.Dep.Untyped` self-host `81/0`,
+    `DHCore.Dep.Desc1` self-host `33/0`)** are on `main`.
+  - **Desc Stage 2 (`team/desc-stage2`, `d5154ac`, `-6,519` net LOC,
+    retiring `GenDep/{Lemmas,Fresh,Params}.hs`)** is staged on its
+    dedicated branch for review (totality `#13812` + full gate `#13813`
+    running on `c7d5574bd0` `hiVersion 86`), alongside the read-only
+    repo simplification audit in `FINDINGS.md`.
 - **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4
   and **Milestone 5a** are on `main` (`b78d12e..866837e`):
   - Full two-way call-by-need adequacy (`DHCore.Dep.EraseThm.CallByNeed.*`,
@@ -164,12 +202,17 @@ Work on the local branches, in their planned order:
     --wrap halt|total|raw --format comb`, external validation in
     MicroHs `eval.c`).
 - **Verified Surface Dependent Haskell frontend** (branch `team/surface`).
-  - In progress: 100%-total, sound-by-construction named-binder surface
-    Dependent Haskell AST + resolver + elaborator under
-    `src/DHCore/Dep/Surface/*` returning genuine `WfSig`/`CheckedDefs`/
-    `HasType` witnesses, plus GHC-free `.ohs` v4 emitter
-    (`DepSurfaceEmit.hs`) composing with `Comb` down to MicroHs `.comb`
-    (`eval.c`) and a single `ι`.
+  - **Part (c) is on `main` (`fffac00..b53cd1a`, 409/409 new values
+    total, `0/0/0`, full gate `#13768` `1,921 PASS / 0 FAIL`):**
+    100%-total, sound-by-construction named-binder surface Dependent
+    Haskell AST (`Name = MkName (List Binary)`, zero-trust `SCoUnfold` &
+    `SCoEval`), resolver, and elaborator under `src/DHCore/Dep/Surface/*`
+    returning genuine `WfSig`/`CheckedDefs`/`HasType` derivations, plus
+    GHC-free (`ldd`-verified) `.ohs` v4 emitter (`DepSurfaceEmit.hs`)
+    checked end-to-end across 7 demos through `.ohs` v4 -> `dhcore-check`
+    -> `dhcore-comb` (`.comb v8.4`) -> Barker Iota (`scripts/check.sh`).
+  - `team/surface` parked cleanly until `Comb` Milestone 5b/5c lands to
+    wire `ElaboratedProgram` directly into `DHCore.Dep.Comb`.
 - **Slice 11j** is done. PLAN Slice 11 records the results.
 - **The `Desc` spike** (untracked `spike/`) is on hold. It waits for two
   compiler fixes to be promoted:
