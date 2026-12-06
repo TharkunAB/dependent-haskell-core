@@ -64,7 +64,7 @@ import qualified GHC.Core as Core
 import GHC.Core.Class (Class, classAllSelIds, classTyCon)
 import GHC.Core.Coercion (classAppCongRule, coVarTypes, coercionKind, coercionRole, existsCoRule, isReflCo, matchableAppProjectionRule, ordinaryAppProjection_maybe, setNominalRole_maybe)
 import GHC.Core.Coercion.Axiom (CoAxBranch, CoAxiom (co_ax_tc), CoAxiomRule (BuiltInRule, UnbranchedAxiom), cab_eta_tvs, coAxBranchCoVars, coAxBranchLHS, coAxBranchRHS, coAxBranchRoles, coAxBranchTyVars, matchableProjectionDirection)
-import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConFullSig, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, eqSpecTyVar, eqSpecType, isUnpacked, isVanillaDataCon)
+import GHC.Core.DataCon (ConTeleBndr (..), DataCon, EqSpec, dataConExTyCoVars, dataConFullSig, dataConGadtProof_maybe, dataConHasTrailingContext, dataConImplBangs, dataConOrigArgTys, dataConRepArgBinders, dataConRetainedResultProofs, dataConTag, dataConTeleBndrs, dataConTyCon, dataConUnivTyVars, dataConUserTyVars, dataConWorkId, eqSpecTyVar, eqSpecType, isUnpacked, isVanillaDataCon)
 import GHC.Core.FVs (exprFreeVars, exprsFreeVars)
 import GHC.Core.Opt.Arity (pushCoArgs)
 import GHC.Core.Predicate (getEqPredTys_maybe)
@@ -1154,7 +1154,10 @@ sigBlockedFuns env tcs = do
                 concatMap
                     ( \dc ->
                         let (_, _, eqs, theta, fields, _) = dataConFullSig dc
-                         in map eqSpecType eqs ++ theta ++ map R.scaledThing fields
+                            exTys = map varType (dataConExTyCoVars dc)
+                            proofTys = maybe (map eqSpecType eqs) snd (dataConGadtProof_maybe dc)
+                            retProofTys = map varType (dataConRetainedResultProofs dc)
+                         in exTys ++ proofTys ++ retProofTys ++ theta ++ map R.scaledThing fields
                     )
                     (tyConDataCons tc)
         innerTcs = concatMap (nonDetEltsUniqSet . tyConsOfType) (concatMap slotTys declTcs)
@@ -1258,6 +1261,7 @@ collectHelperIds env tys exprs = do
                         Just (f, _, _) -> Just f
                         Nothing -> case Map.lookup nm (extIds (stExt st)) of
                             Just v
+                                | isJust (isDataConId_maybe v) -> Nothing
                                 | isJust (sourceTableId_maybe v) -> Just v
                                 | Just modl <- nameModule_maybe nm
                                 , Just grp <- Map.lookup modl (stExternalGroups st)
@@ -1564,7 +1568,12 @@ collectExtProofGroupIds env excludeNames tys exprs = do
                     inSkip = any ((`Set.member` skip) . idName) ids
                  in not tcBlocked && not inSkip && not (Map.member gKey sharedMap)
             step (cache, seenG, found) nm
-                | nm `Set.member` skip || Map.member nm localMap || Map.member nm sharedMap || not (Map.member nm extMap) =
+                | nm `Set.member` skip || Map.member nm localMap || Map.member nm sharedMap =
+                    (cache, seenG, found)
+                | Nothing <- Map.lookup nm extMap =
+                    (cache, seenG, found)
+                | Just v <- Map.lookup nm extMap
+                , isJust (isDataConId_maybe v) =
                     (cache, seenG, found)
                 | otherwise =
                     let (reps, cache') = reachOf cache nm
@@ -3584,10 +3593,12 @@ declTypesFor families tc mask =
                                 else []
   where
     conDeclTypes kSubst dc =
-        let (_, exs, eqSpec, theta, args, _) = dataConFullSig dc
+        let (_, _, eqSpec, theta, args, _) = dataConFullSig dc
             sub = TySubst.substTy kSubst
-         in map (sub . tyVarKind) exs
-                ++ map (sub . eqSpecType) eqSpec
+            proofTys = maybe (map (sub . eqSpecType) eqSpec) (map sub . snd) (dataConGadtProof_maybe dc)
+         in map (sub . varType) (dataConExTyCoVars dc)
+                ++ proofTys
+                ++ map (sub . varType) (dataConRetainedResultProofs dc)
                 ++ map sub theta
                 ++ map (sub . R.scaledThing) args
                 ++ map (sub . varType . ctb_var) (dataConTeleBndrs dc)
@@ -4401,7 +4412,7 @@ promotedGadt :: [Bnd] -> TyCon -> DataCon -> [R.Type] -> R.Type -> M Expr
 promotedGadt env promoted dc args app = do
     let parent = dataConTyCon dc
         userVars = dataConUserTyVars dc
-        (universals, existentials, equations, theta, fields, _) = dataConFullSig dc
+        (universals, existentials, _, theta, fields, _) = dataConFullSig dc
         (userArgs, fieldArgs) = splitAt (length userVars) args
         binders = [v | Bndr v _ <- tyConBinders promoted]
     supportedAlgTyCon parent
@@ -4425,10 +4436,30 @@ promotedGadt env promoted dc args app = do
             ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask params)
             xs <- mapM (trTy env . specialize . R.TyVarTy) existentials
             es <- mapM (tyExpr env) fieldArgs
-            evidence <- mapM (fmap (RANom . CoRefl) . trTy env . specialize . eqSpecType) equations
             slots <- trSlotsMasked declSlots mask dc
+            evidence <- synthPromotedEqs dc (Syn.tyArgs (revTys ts)) xs es slots
             pure (ECon (nat d) (nat (dataConTag dc - 1)) ts (slotOrder slots) xs evidence es)
         _ -> failM ("promoted constructor result disagrees with its datatype: " ++ pp app)
+
+-- | Synthesize reflexive or cast-bridged nominal equation proofs for a promoted GADT constructor.
+synthPromotedEqs :: DataCon -> [Arg] -> [Ty] -> [Expr] -> [Slot] -> M [RArg]
+synthPromotedEqs _ _ [] [] [] = pure []
+synthPromotedEqs dc env (x : xs) es (SEx _ : ss) = synthPromotedEqs dc (ArgTy x : env) xs es ss
+synthPromotedEqs dc env xs es (SEq (MkEqn l r) : ss) = do
+    let expL = substParamsD Zero env l
+        expR = substParamsD Zero env r
+    ko <-
+        if expL == expR
+            then pure (CoRefl expL)
+            else case bridgeCastTy expL expR of
+                Just br -> pure br
+                Nothing -> failM ("promoted constructor equation is not reflexive: " ++ pp dc)
+    (RANom ko :) <$> synthPromotedEqs dc (ArgCo ko : env) xs es ss
+synthPromotedEqs dc env xs (e : es) (SField _ : ss) =
+    synthPromotedEqs dc (ArgTy (reflect e) : env) xs es ss
+synthPromotedEqs dc env xs (_ : es) (SPrimField _ : ss) =
+    synthPromotedEqs dc env xs es ss
+synthPromotedEqs dc _ _ _ _ = failM ("unsupported promoted constructor telescope: " ++ pp dc)
 
 {- | Translate a list of parameter variables in telescope order, checking each
 kind in the reversed environment starting at @baseEnv@.
@@ -4450,17 +4481,54 @@ Returns the translated kinds in source order and the final reversed environment.
 trParamKinds :: TySubst.Subst -> [Var] -> M ([Kind], [Bnd])
 trParamKinds = trParamKindsIn []
 
-{- | Translate a list of existential variables in telescope order under an
-initial reversed environment @env@.
+{- Note [Coercion existentials in worker telescopes]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In the fork, constructors with heterogeneous equality constraints carry
+nominal coercion existentials in their worker telescope:
+
+  * 'HEq#' (the constructor of '(~~)') binds a kind-equality coercion
+    variable @ck :: k ~# l@ in 'dataConExTyCoVars' followed by the
+    transported index equality @(a |> ck) ~# b@ in 'theta'.
+  * 'HRefl' (the constructor of '(:~~:)') and user heterogeneous GADTs
+    expose the worker's homogeneous kind-proof coercion variables through
+    'dataConExTyCoVars' and the transported index equalities through
+    'dataConGadtProof_maybe' (or 'dataConRetainedResultProofs' for retained
+    telescopes).
+
+Each existential coercion variable becomes an 'SEq' slot that binds its
+variable in the slot environment, matching the kernel's telescope binding
+semantics (Slice 9b-1, step 2). At worker and wrapper call sites, GHC can
+simplify @(x |> <k>_N) ~# x@ to @<x>_N@, so 'bridgeCoEnds' and the
+synthesized wrapper/promoted proofs bridge cast-proof endpoint differences
+via 'bridgeCastTy' (using 'CoGRefl'). At -O0, GHC extracts 'HEq#' evidence
+with nested single-constructor cases returning @Core.Coercion@; 'trCase'
+floats the single-constructor case out and substitutes the coercion variable
+before translating.
+
+Kind-level equality @Type ~# Type@ (for example @Int :~~: Bool@) stays
+outside the subset until Slice 9b item 3 adds 'KindCo'.
 -}
-trExKinds :: TySubst.Subst -> [Bnd] -> [Var] -> M ([Kind], [Bnd])
-trExKinds kSubst = go
+
+{- | Translate a list of existential type or coercion variables in worker
+telescope order under an initial reversed environment @env@. See Note
+[Coercion existentials in worker telescopes].
+-}
+trExSlots :: DataCon -> TySubst.Subst -> [Bnd] -> [Var] -> M ([Slot], [Bnd])
+trExSlots dc kSubst = go
   where
     go env [] = pure ([], env)
-    go env (x : xs) = do
-        k <- trKind env (TySubst.substTy kSubst (tyVarKind x))
-        (ks, env') <- go (BVar x : env) xs
-        pure (k : ks, env')
+    go env (x : xs)
+        | isCoVar x = do
+            s <- trThetaSlot dc kSubst env (varType x)
+            case s of
+                SEq _ -> do
+                    (ss, env') <- go (BVar x : env) xs
+                    pure (s : ss, env')
+                _ -> failM ("coercion existential without nominal equality: " ++ pp dc)
+        | otherwise = do
+            k <- trKind env (TySubst.substTy kSubst (tyVarKind x))
+            (ss, env') <- go (BVar x : env) xs
+            pure (SEx k : ss, env')
 
 {- | Translate the declaration of a datatype, newtype, boxed equality, or type
 family with the given @Type@-instantiation mask and leading Form A value slots.
@@ -4554,7 +4622,8 @@ trThetaSlot dc kSubst env p0 = do
 -- | The telescope slots of a constructor with the given Form A slots and kind-instantiation mask.
 trSlotsMasked :: [DeclSlot] -> [Maybe R.Type] -> DataCon -> M [Slot]
 trSlotsMasked declSlots mask dc = do
-    let (univ, exs, eqSpec, theta, args, _) = dataConFullSig dc
+    let (univ, _, eqSpec, theta, args, _) = dataConFullSig dc
+        workerExs = dataConExTyCoVars dc
         kSubst = maskSubst mask univ
         univValTvs = unmasked mask univ
         slotEnv = reverse (map declSlotBnd declSlots)
@@ -4562,24 +4631,35 @@ trSlotsMasked declSlots mask dc = do
     -- The worker can replace a lifted source field with several unboxed fields.
     when (or (zipWith (\arg bang -> isUnpacked bang && isLiftedTypeKind (typeKind (TySubst.substTy kSubst (R.scaledThing arg)))) args (dataConImplBangs dc))) $
         failM ("unpacked lifted constructor field requires a worker representation: " ++ pp dc)
-    when (any isCoVar exs) $ failM ("constructor with a coercion field: " ++ pp dc)
     if retainedTele dc
         then do
             when (not (null theta) && dataConHasTrailingContext dc) $
                 failM ("retained constructor with trailing constraint: " ++ pp dc)
-            trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args
+            trTeleSlotsMasked dc kSubst paramEnv workerExs eqSpec theta args
         else do
-            (xks, env0) <- trExKinds kSubst paramEnv exs
-            (eqs, env1) <- foldEqSpecs dc kSubst env0 eqSpec
+            (exSlots, env0) <- trExSlots dc kSubst paramEnv workerExs
+            (eqSlots, env1) <- case dataConGadtProof_maybe dc of
+                Just (_, proofFields) -> foldProofFields dc kSubst env0 proofFields
+                Nothing -> do
+                    (eqs, env') <- foldEqSpecs dc kSubst env0 eqSpec
+                    pure (map SEq eqs, env')
             (thetaSlots, env2) <- foldTheta dc kSubst env1 theta
             fs <- foldFields kSubst env2 args
-            pure (map SEx xks ++ map SEq eqs ++ thetaSlots ++ fs)
+            pure (exSlots ++ eqSlots ++ thetaSlots ++ fs)
   where
     foldEqSpecs _ _ env [] = pure ([], env)
     foldEqSpecs d ks env (eq : rest) = do
         e <- trEqSpecMasked d ks env eq
         (es, env') <- foldEqSpecs d ks (BAnon : env) rest
         pure (e : es, env')
+    foldProofFields _ _ env [] = pure ([], env)
+    foldProofFields d ks env (p : rest) = do
+        s <- trThetaSlot d ks env p
+        case s of
+            SEq _ -> do
+                (ss, env') <- foldProofFields d ks (BAnon : env) rest
+                pure (s : ss, env')
+            _ -> failM ("transported GADT proof without nominal equality: " ++ pp d)
     foldTheta _ _ env [] = pure ([], env)
     foldTheta d ks env (p : rest) = do
         s <- trThetaSlot d ks env p
@@ -4622,10 +4702,10 @@ trTeleSlotsMasked :: DataCon -> TySubst.Subst -> [Bnd] -> [Var] -> [EqSpec] -> [
 trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
     let rbs = dataConRepArgBinders dc
     unless (length rbs == length args) $ failM ("retained field binders do not match the fields: " ++ pp dc)
-    (leadEx, env0) <- trExKinds kSubst paramEnv exs
+    (leadEx, env0) <- trExSlots dc kSubst paramEnv exs
     (thetaSlots, env1) <- foldTheta env0 theta
     rest <- go env1 0 (zip rbs args) (dataConTeleBndrs dc)
-    pure (map SEx leadEx ++ thetaSlots ++ rest)
+    pure (leadEx ++ thetaSlots ++ rest)
   where
     foldTheta env [] = pure ([], env)
     foldTheta env (p : rest) = do
@@ -4644,7 +4724,9 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
     go env i fields tele = do
         (eslots, env1, tele') <- teleAt env i tele
         case fields of
-            [] -> (eslots ++) <$> foldEqSpecs env1 eqSpec
+            [] -> case dataConRetainedResultProofs dc of
+                [] -> (eslots ++) <$> foldEqSpecs env1 eqSpec
+                resProofs -> (eslots ++) . fst <$> trExSlots dc kSubst env1 resProofs
             (mb, a) : rest -> do
                 let ghcTy = TySubst.substTy kSubst (R.scaledThing a)
                 (slot, env2) <- case mb of
@@ -6360,9 +6442,15 @@ trExpr env expr = case expr of
     -- A retained match binds one coercion after the binders of the
     -- constructor (its existentials, equation coercions, theta, and fields).
     retainedAlt (Core.Alt (Core.DataAlt dc) bs _) =
-        let (_, exs, eqSpec, theta, args, _) = dataConFullSig dc
+        let (_, _, eqSpec, theta, args, _) = dataConFullSig dc
+            nExs = length (dataConExTyCoVars dc)
+            nEqs = case dataConGadtProof_maybe dc of
+                Just (_, fs) -> length fs
+                Nothing -> case dataConRetainedResultProofs dc of
+                    [] -> length eqSpec
+                    rps -> length rps
          in case reverse bs of
-                co : _ -> isCoVar co && length bs == length exs + length eqSpec + length theta + length (dataConTeleBndrs dc) + length args + 1
+                co : _ -> isCoVar co && length bs == nExs + nEqs + length theta + length (dataConTeleBndrs dc) + length args + 1
                 [] -> False
     retainedAlt _ = False
 
@@ -6722,8 +6810,9 @@ trApp env expr = case Core.collectArgs expr of
             _ -> failM "unboxed-unit join requires its literal unit argument"
         | Nothing <- indexOf v env
         , Just dc <- isDataConWorkId_maybe v -> do
-            let (univ, exs, _, _, _, _) = dataConFullSig dc
-                (tyArgs, rest) = splitAt (length univ + length exs) args
+            let (univ, _, _, _, _, _) = dataConFullSig dc
+                leadTvs = univ ++ takeWhile isTyVar (dataConExTyCoVars dc)
+                (tyArgs, rest) = splitAt (length leadTvs) args
             ts <- mapM typeArg tyArgs
             workerApp env dc ts rest
         | Nothing <- indexOf v env
@@ -7105,8 +7194,8 @@ workerApp env dc tyArgs args
         _ -> failM ("boxed equality constructor without kind and type arguments: " ++ pp dc)
     | isNewTyCon (dataConTyCon dc) = newtypeConApp env dc tyArgs args
     | otherwise = do
-        let (univ, exs, _, _, _, _) = dataConFullSig dc
-            allTvs = univ ++ exs
+        let (univ, _, _, _, _, _) = dataConFullSig dc
+            allTvs = univ ++ takeWhile isTyVar (dataConExTyCoVars dc)
             tc = dataConTyCon dc
         if length tyArgs < length allTvs
             then do
@@ -7128,7 +7217,7 @@ workerApp env dc tyArgs args
                 slotArgs <- mapM (slotArgIn env) declSlots
                 ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask params)
                 xs <- mapM (trTy env) existentials
-                (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs False [] args
+                (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs False 0 args
                 trConAppWithTail dc mask (ts ++ xs) xsTele kos es []
 
 -- | Translate a newtype constructor application (saturated or partial) into 'ECastR' with 'RCoSym' 'RCoNew'.
@@ -7164,23 +7253,30 @@ newtypeConApp env dc tyArgs args = do
         eta e (tv : rest) = ETLam <$> trKind e (TySubst.substTy kSubst (tyVarKind tv)) <*> eta (BVar tv : e) rest
     eta env missingTvs
 
+-- | Bridge cast-proof differences on either endpoint of a nominal coercion argument.
+bridgeCoEnds :: Ty -> Ty -> Ty -> Ty -> Co -> Co
+bridgeCoEnds expL expR gotL gotR ko0 =
+    let addL c = case (expL == gotL, bridgeCastTy expL gotL) of
+            (False, Just brL) -> case c of CoRefl _ -> brL; _ -> CoTrans brL c
+            _ -> c
+        addR c = case (gotR == expR, bridgeCastTy gotR expR) of
+            (False, Just brR) -> case c of CoRefl _ -> brR; _ -> CoTrans c brR
+            _ -> c
+     in addR (addL ko0)
+
 {- | Consume the supplied telescope in source order. The parameter environment
 contains the parameters, existential witnesses, nominal equality coercions,
 and earlier retained fields. It gives the field type before GHC simplifies
 applications of a casted witness.
 -}
-takeSlotArgs :: DataCon -> [Bnd] -> [Slot] -> [Arg] -> [Ty] -> Bool -> [Co] -> [Core.CoreExpr] -> M ([Ty], [RArg], [Expr])
-takeSlotArgs dc env slots params lead synthAtEnd synth = go params lead 0 slots
+takeSlotArgs :: DataCon -> [Bnd] -> [Slot] -> [Arg] -> [Ty] -> Bool -> Int -> [Core.CoreExpr] -> M ([Ty], [RArg], [Expr])
+takeSlotArgs dc env slots params lead synthAtEnd nSynth = go params lead 0 slots
   where
     totalEq = length [() | SEq _ <- slots]
-    nSynth = length synth
     synthFrom = totalEq - nSynth
     isSynth ie
         | synthAtEnd = ie >= synthFrom
         | otherwise = ie < nSynth
-    synthVal ie
-        | synthAtEnd = synth !! (ie - synthFrom)
-        | otherwise = synth !! ie
     go _ _ _ [] [] = pure ([], [], [])
     go _ _ _ [] _ = failM ("constructor with too many arguments: " ++ pp dc)
     go ts (x : xs) ie (SEx _ : ss) as = go (ArgTy x : ts) xs ie ss as
@@ -7191,14 +7287,27 @@ takeSlotArgs dc env slots params lead synthAtEnd synth = go params lead 0 slots
             pure (x : xs, kos, es)
         [] -> pure ([], [], [])
         _ -> failM ("expected a type argument in constructor telescope: " ++ pp dc)
-    go ts xs ie (SEq _ : ss) as
+    go ts xs ie (SEq (MkEqn l r) : ss) as
         | isSynth ie = do
-            let ko = synthVal ie
+            let expL = substParamsD Zero ts l
+                expR = substParamsD Zero ts r
+            ko <-
+                if expL == expR
+                    then pure (CoRefl expL)
+                    else case bridgeCastTy expL expR of
+                        Just br -> pure br
+                        Nothing -> failM ("wrapper equation is not reflexive: " ++ pp dc)
             (ys, kos, es) <- go (ArgCo ko : ts) xs (ie + 1) ss as
             pure (ys, RANom ko : kos, es)
         | otherwise = case as of
             Core.Coercion co : as' -> do
-                ko <- trCo env co
+                ko0 <- trCo env co
+                let Pair gotLGhc gotRGhc = coercionKind co
+                gotL <- trTy env gotLGhc
+                gotR <- trTy env gotRGhc
+                let expL = substParamsD Zero ts l
+                    expR = substParamsD Zero ts r
+                    ko = bridgeCoEnds expL expR gotL gotR ko0
                 (ys, kos, es) <- go (ArgCo ko : ts) xs (ie + 1) ss as'
                 pure (ys, RANom ko : kos, es)
             [] -> pure ([], [], [])
@@ -7267,16 +7376,25 @@ wrapperApp env dc tyArgs args
         (_, declSlots) <- tyConInfoMasked (dataConTyCon dc) mask
         slotArgs <- mapM (slotArgIn env) declSlots
         tys <- mapM (trTySubstRet env retPairs) (unmasked mask univTys ++ exTys)
-        eqKos <- mapM (fmap CoRefl . trTySubstRet env retPairs . TySubst.substTy subst . eqSpecType) eqSpec
         slots <- trSlotsMasked declSlots mask dc
         let (ts0, xs) = splitAt (length (filter isNothing mask)) tys
             ts = slotArgs ++ ts0
-        (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs (retainedTele dc) eqKos args
+            nWrapperEqs = case dataConGadtProof_maybe dc of
+                Just (cvs, fs) -> length cvs + length fs
+                Nothing -> case dataConRetainedResultProofs dc of
+                    [] -> length eqSpec
+                    rps -> length rps
+        (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs (retainedTele dc) nWrapperEqs args
         let totalEq = length [() | SEq _ <- slots]
-            tailKos
-                | retainedTele dc && length [() | RANom _ <- kos] + length eqKos == totalEq && not (null eqKos) = eqKos
-                | otherwise = []
-        unless (not (retainedTele dc) || null eqSpec || length [() | RANom _ <- kos] + length tailKos == totalEq) $
+        tailKos <-
+            if retainedTele dc
+                && isNothing (dataConGadtProof_maybe dc)
+                && null (dataConRetainedResultProofs dc)
+                && not (null eqSpec)
+                && length [() | RANom _ <- kos] + length eqSpec == totalEq
+                then mapM (fmap CoRefl . trTySubstRet env retPairs . TySubst.substTy subst . eqSpecType) eqSpec
+                else pure []
+        unless (not (retainedTele dc) || nWrapperEqs == 0 || length [() | RANom _ <- kos] + length tailKos == totalEq) $
             failM ("constructor wrapper without all arguments: " ++ pp dc)
         trConAppWithTail dc mask (slotArgs ++ tys) xsTele kos es tailKos
   where
@@ -7394,7 +7512,19 @@ relates two promoted constructors with different indices; otherwise the
 binding is outside the subset. See Note [Omitted alternatives] in
 "DHCore.Dep.Typing".
 -}
+
+-- See Note [Coercion existentials in worker telescopes].
 trCase :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
+trCase env (Core.Case dict innerWild _ [Core.Alt (Core.DataAlt dc) bs (Core.Coercion rhsCo)]) b resTy [Core.Alt Core.DEFAULT [] rhs]
+    | isCoVar b
+    , Just (tc, _) <- splitTyConApp_maybe (idType innerWild)
+    , not (isNewTyCon tc)
+    , tyConDataCons tc == [dc]
+    , not (innerWild `elemVarSet` tyCoVarsOfCo rhsCo) =
+        let scope = mkInScopeSet (exprsFreeVars [rhs, Core.Coercion rhsCo])
+            subst = CoreSubst.extendCvSubst (CoreSubst.extendSubstInScopeList (CoreSubst.mkEmptySubst scope) (b : bs)) b rhsCo
+            rhs' = CoreSubst.substExpr subst rhs
+         in trCase env dict innerWild resTy [Core.Alt (Core.DataAlt dc) bs rhs']
 trCase env scrut b resTy alts = case Core.collectArgs scrut of
     (Core.Var sel, args)
         | Just cls <- isClassOpId_maybe sel

@@ -482,6 +482,36 @@ else
   exit 1
 fi
 
+# shellcheck disable=SC2046
+depheq=$(run_dep_example "$ROOT/importer/examples/DepHEq.hs" $(ex_opts 0 1 2)) || {
+  echo "$depheq"
+  exit 1
+}
+echo "$depheq"
+if grep -q "^OK   heqRefl " <<<"$depheq" &&
+  grep -q "^OK   heqCast " <<<"$depheq" &&
+  grep -q "^OK   heqSym " <<<"$depheq" &&
+  grep -q "^OK   heqTrans " <<<"$depheq" &&
+  grep -q "^OK   heqVecRefl " <<<"$depheq" &&
+  grep -q "^OK   heqVecSym " <<<"$depheq" &&
+  grep -q "^OK   heqVecLen " <<<"$depheq" &&
+  grep -q "^OK   heqDict " <<<"$depheq" &&
+  grep -q "^OK   useHeqDict " <<<"$depheq" &&
+  grep -q "^OK   heqDictCast " <<<"$depheq" &&
+  grep -q "^OK   useHeqDictCast " <<<"$depheq" &&
+  grep -q "^OK   useMyHEq " <<<"$depheq" &&
+  grep -q "^OK   mkMyHEqVal " <<<"$depheq" &&
+  grep -q "^OK   useMyHEqVal " <<<"$depheq" &&
+  grep -q "^OK   tagHRefl " <<<"$depheq" &&
+  grep -q "^17 checked, 0 failed, 0 outside the subset" <<<"$depheq" &&
+  grep -q "^10 changed bindings rejected, 0 accepted, 7 not changed" <<<"$depheq" &&
+  { [[ "$fast_mode" -eq 1 ]] || { grep -q "^16 checked, 0 failed, 0 outside the subset" <<<"$depheq" && grep -q "^10 changed bindings rejected, 0 accepted, 6 not changed" <<<"$depheq"; }; }; then
+  echo "PASS DepHEq.hs"
+else
+  echo "FAIL DepHEq.hs: expected all bindings in the subset at -O0/-O1/-O2 and 10 mutations rejected"
+  exit 1
+fi
+
 for lvl in $(ex_opts 0 1 2); do
   depexists=$(run_dep_example "$ROOT/importer/examples/DepExists.hs" "$lvl") || {
     echo "$depexists"

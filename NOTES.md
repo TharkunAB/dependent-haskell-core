@@ -1329,6 +1329,40 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   `SField`) and `FSlotTag` tag 6 (`FTagRetReserved`, failing decode on
   `TagRet`), and emits/decodes unified binding `SField` at tag 5 (`FSField`).
 
+### Coercion existentials in constructor worker telescopes (Slice 9b-1)
+
+* **Zero kernel changes.** The kernel's binding `SEq` slot (Slice 9b-1,
+  step 2), cast reflection (`R.CastTy` to `TTm (ECast ...)`), and `CoGRefl`
+  already type constructors whose worker telescope binds a nominal kind-proof
+  coercion variable followed by a transported index equality.
+* **Importer worker view (`Note [Coercion existentials in worker telescopes]`
+  in `importer/DHCore/DepImport.hs`):**
+  - `trExSlots` translates `dataConExTyCoVars` in worker order, emitting
+    binding `SEq` slots for existential coercion variables and `SEx` slots
+    for existential type variables.
+  - `trSlotsMasked` and `trTeleSlotsMasked` use `dataConGadtProof_maybe` and
+    `dataConRetainedResultProofs` when present, giving the worker's
+    homogeneous kind proofs and transported index equations for `HEq#`
+    (`(~~)`), `HRefl` (`(:~~:)`), and user heterogeneous GADTs.
+  - `takeSlotArgs` (`bridgeCoEnds`) and `synthPromotedEqs` bridge simplified
+    cast-proof endpoints such as `(x |> <k>_N) ~# x` against `<x>_N` via
+    `bridgeCastTy` (`CoGRefl`).
+  - `trCase` floats `-O0` single-constructor nested coercion-extraction cases
+    (`case (case dict of { C bs -> CO: rhsCo }) of b { DEFAULT -> rhs }`)
+    before translation via `CoreSubst.extendCvSubst`.
+  - `collectHelperIds` and `collectExtProofGroups` skip `DataCon`
+    worker/wrapper identifiers (`isDataConId_maybe`).
+* **Scope boundary:** Kind-level heterogeneous equality (such as
+  `Int :~~: Int`, where the kind proof relates `Type ~# Type`) stays cleanly
+  outside the subset until Slice 9b item 3 adds `KindCo`.
+* **Verification:** `importer/examples/DepHEq.hs` runs at `-O0`, `-O1`, and
+  `-O2` in `scripts/check.sh` (all 17 bindings at `-O0` and 16 at `-O1`/`-O2`
+  checked with 0 failed, 0 outside the subset, and 10 changed bindings
+  rejected). In `Data.Vec.Dependent.Properties`, `(:~~:)` enters the
+  well-formed signature and `appendVecNilR` and `appendVecAssoc` clear the
+  `"heterogeneous equation in a constructor: HRefl"` skip (advancing to
+  Slice 9d's `"retained match on non-vanilla constructor: VNil"`).
+
 ### Appendix C theorem mapping (Slice 11d)
 
 The table below maps every numbered definition, notation, property, lemma, and
