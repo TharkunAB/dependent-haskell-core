@@ -76,11 +76,11 @@ import GHC.Types.Id (
     uninterpTableId_maybe,
  )
 import GHC.Types.Id.Info (IdDetails (..), vanillaIdInfo)
-import GHC.Types.Name (getOccString, mkExternalName, mkOccName, nameModule, tcName, varName)
+import GHC.Types.Name (getOccString, mkExternalName, mkInternalName, mkOccName, nameModule, tcName, tvName, varName)
 import GHC.Types.SrcLoc (noSrcSpan)
 import GHC.Types.Unique (Unique)
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
-import GHC.Types.Var (setIdDetails)
+import GHC.Types.Var (mkTyVar, setIdDetails)
 import GHC.Unit.Module (Module)
 import System.Directory (createDirectoryIfMissing)
 import System.FilePath (takeDirectory, (</>))
@@ -445,5 +445,12 @@ run libdir outDir upFile unFile unClientFile = do
         "no reduction for the axiom"
         (importBindsForFamilies (ccPlatform ccUp) (ccFamilies ccUp) (ccExtEnv ccUp) cycleAliasBinds)
 
-    let _ = natUpTc
-    putStrLn "PASS RawWithheld: 11g withholding (no-dep, cache-isolation, indirect wrapper, with-dep, U:uninterpTy) and -O2 CSE alias (chain, mixed, opaque & cycle rejected)"
+    -- 2e. Regression control: an unbound TyVar in a type-level call fails cleanly without panicking in idDetails.
+    let freeTv = mkTyVar (mkInternalName (us !! 52) (mkOccName tvName "freeN") noSrcSpan) (mkTyConApp natUpTc [])
+        freeTvBind = mkUpRed 53 "badFreeTv" (mkTyConApp tcPlusW [R.TyVarTy freeTv, zUpTy]) zUpTy
+    expectReject
+        "unbound TyVar in type-level call"
+        "free type variable"
+        (importBindsForFamilies (ccPlatform ccUp) (ccFamilies ccUp) (ccExtEnv ccUp) [C.Rec [(plusWId, plusWRhs)], freeTvBind])
+
+    putStrLn "PASS RawWithheld: 11g withholding (no-dep, cache-isolation, indirect wrapper, with-dep, U:uninterpTy), unbound-TyVar guard, and -O2 CSE alias (chain, mixed, opaque & cycle rejected)"

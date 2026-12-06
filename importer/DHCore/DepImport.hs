@@ -529,11 +529,11 @@ inTypeContext (M action) = M $ \st ->
 {- | Whether an identifier is withheld or uninterpreted in Core or in 'ExtEnv'.
 See Note [Withheld bodies].
 -}
-isWithheldOrUninterp :: ExtEnv -> Id -> Bool
+isWithheldOrUninterp :: ExtEnv -> Var -> Bool
 isWithheldOrUninterp ext v =
-    check v || maybe False check (Map.lookup (idName v) (extIds ext))
+    check v || (isId v && maybe False check (Map.lookup (idName v) (extIds ext)))
   where
-    check u = isWithheldBodyId u || isJust (uninterpTableId_maybe u)
+    check u = isId u && (isWithheldBodyId u || isJust (uninterpTableId_maybe u))
 
 {- | Whether an external identifier is withheld or uninterpreted, or its
 interface unfolding transitively references one. See Note [Withheld bodies].
@@ -723,15 +723,17 @@ varRef env v = case bndOf v env of
     Just (i, BVar w) -> bridgeEnvVar env i w (EVar (nat i))
     Just (i, BCaseDef w _) -> bridgeEnvVar env i w (EVar (nat i))
     Just (i, _) -> pure (EVar (nat i))
-    Nothing -> do
-        st0 <- M (\s -> Right (s, s))
-        when (stInType st0 && isWithheldOrUninterp (stExt st0) v) $
-            failM ("withheld or uninterpreted function in a type: " ++ pp v)
-        case Map.lookup (idName v) (stLocalDefs st0) of
-            Just (f, rhs, isRec) -> do
-                when (length (stSeen st0) >= 8) $ failM ("local unfolding depth limit exceeded: " ++ pp v)
-                inlineDef env f rhs isRec
-            Nothing -> inlineExt env v
+    Nothing
+        | not (isId v) -> failM ("free type variable in a term: " ++ pp v)
+        | otherwise -> do
+            st0 <- M (\s -> Right (s, s))
+            when (stInType st0 && isWithheldOrUninterp (stExt st0) v) $
+                failM ("withheld or uninterpreted function in a type: " ++ pp v)
+            case Map.lookup (idName v) (stLocalDefs st0) of
+                Just (f, rhs, isRec) -> do
+                    when (length (stSeen st0) >= 8) $ failM ("local unfolding depth limit exceeded: " ++ pp v)
+                    inlineDef env f rhs isRec
+                Nothing -> inlineExt env v
 
 {- | Resolve a term identifier in type position ('R.TermVarTy', 'R.TermAppTy',
 'R.TermAppCo'). In-scope variables resolve through 'varRef' (where a
