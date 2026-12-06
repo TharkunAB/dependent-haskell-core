@@ -100,11 +100,12 @@ instantiateKind sig g binds ts rhs wb hk ka =
                     (raiseClosed sig g schema (fixedTy Zero tree) hs)
 
 familyRulesAt :: WfDecls sig ds -> Lookup ds f (MkFamilyDecl ks mode rules) -> WfFamilyRules sig ks rules
-familyRulesAt WfDeclsNil l = case l of {}
-familyRulesAt (WfDeclsFamily _ _ wr _) LHere = wr
-familyRulesAt (WfDeclsCons _ _ ws) (LThere l) = familyRulesAt ws l
-familyRulesAt (WfDeclsNew _ ws) (LThere l) = familyRulesAt ws l
-familyRulesAt (WfDeclsFamily _ _ _ ws) (LThere l) = familyRulesAt ws l
+familyRulesAt ws LHere = case ws of
+    WfDeclsFamily _ _ wr _ -> wr
+familyRulesAt ws (LThere l) = case ws of
+    WfDeclsCons _ _ ws' -> familyRulesAt ws' l
+    WfDeclsNew _ ws' -> familyRulesAt ws' l
+    WfDeclsFamily _ _ _ ws' -> familyRulesAt ws' l
 
 -- | The two endpoints of a lifted coercion have kind Type.
 data EndKinds sig g a b where
@@ -118,9 +119,10 @@ data RuleKind sig ks binds ps rhs where
         RuleKind sig ks binds ps rhs
 
 ruleKindAt :: WfFamilyRules sig ks rules -> Lookup rules i (MkFamilyRule binds ps rhs) -> RuleKind sig ks binds ps rhs
-ruleKindAt WfRulesNil l = case l of {}
-ruleKindAt (WfRulesCons wb _ lhs hk _ _) LHere = RuleKind wb lhs hk
-ruleKindAt (WfRulesCons _ _ _ _ _ wr) (LThere l) = ruleKindAt wr l
+ruleKindAt wr LHere = case wr of
+    WfRulesCons wb _ lhs hk _ _ -> RuleKind wb lhs hk
+ruleKindAt wr (LThere l) = case wr of
+    WfRulesCons _ _ _ _ _ wr' -> ruleKindAt wr' l
 
 -- | Recover the two kinds from a checked family rule and the actual captures.
 familyKinds ::
@@ -139,11 +141,12 @@ familyKinds sig g f ts ws l li ka = case lookupVal sig l of
                     instantiateKind sig g binds ts rhs wb hk ka >>=? \kr -> Just (EndKinds kl kr)
 
 newAt :: WfDecls sig ds -> Lookup ds d (MkNewDecl ks rep) -> WfNew sig ks rep
-newAt WfDeclsNil l = case l of {}
-newAt (WfDeclsNew w _) LHere = w
-newAt (WfDeclsNew _ ws) (LThere l) = newAt ws l
-newAt (WfDeclsCons _ _ ws) (LThere l) = newAt ws l
-newAt (WfDeclsFamily _ _ _ ws) (LThere l) = newAt ws l
+newAt ws LHere = case ws of
+    WfDeclsNew w _ -> w
+newAt ws (LThere l) = case ws of
+    WfDeclsNew _ ws' -> newAt ws' l
+    WfDeclsCons _ _ ws' -> newAt ws' l
+    WfDeclsFamily _ _ _ ws' -> newAt ws' l
 
 -- | Instantiate a checked newtype representation at the actual parameters.
 newtypeKinds ::

@@ -465,44 +465,47 @@ shapeLookupDecl ::
     ShapeDecls ds rt ->
     Lookup ds d (MkDecl ks cs) ->
     ShapeLookup rt d ks
-shapeLookupDecl SDNil l = case l of {}
-shapeLookupDecl (SDDecl rl _) LHere = ShapeLookup LHere rl
-shapeLookupDecl (SDDecl _ rest) (LThere l) = case shapeLookupDecl rest l of
-    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
-shapeLookupDecl (SDFamily _ rest) (LThere l) = case shapeLookupDecl rest l of
-    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
-shapeLookupDecl (SDNew _ rest) (LThere l) = case shapeLookupDecl rest l of
-    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+shapeLookupDecl sd LHere = case sd of
+    SDDecl rl _ -> ShapeLookup LHere rl
+shapeLookupDecl sd (LThere l) = case sd of
+    SDDecl _ rest -> case shapeLookupDecl rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+    SDFamily _ rest -> case shapeLookupDecl rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+    SDNew _ rest -> case shapeLookupDecl rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
 
 -- | 'ShapeDecls' lookup for a newtype.
 shapeLookupNew ::
     ShapeDecls ds rt ->
     Lookup ds d (MkNewDecl ks rep) ->
     ShapeLookup rt d ks
-shapeLookupNew SDNil l = case l of {}
-shapeLookupNew (SDNew rl _) LHere = ShapeLookup LHere rl
-shapeLookupNew (SDDecl _ rest) (LThere l) = case shapeLookupNew rest l of
-    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
-shapeLookupNew (SDFamily _ rest) (LThere l) = case shapeLookupNew rest l of
-    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
-shapeLookupNew (SDNew _ rest) (LThere l) = case shapeLookupNew rest l of
-    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+shapeLookupNew sd LHere = case sd of
+    SDNew rl _ -> ShapeLookup LHere rl
+shapeLookupNew sd (LThere l) = case sd of
+    SDDecl _ rest -> case shapeLookupNew rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+    SDFamily _ rest -> case shapeLookupNew rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+    SDNew _ rest -> case shapeLookupNew rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
 
 -- | 'ShapeDecls' lookup for any declaration (datatype or newtype).
 shapeLookupAny ::
     ShapeDecls ds rt ->
     Lookup ds d decl ->
     ShapeLookup rt d (declParams decl)
-shapeLookupAny SDNil l = case l of {}
-shapeLookupAny (SDDecl rl _) LHere = ShapeLookup LHere rl
-shapeLookupAny (SDFamily rl _) LHere = ShapeLookup LHere rl
-shapeLookupAny (SDNew rl _) LHere = ShapeLookup LHere rl
-shapeLookupAny (SDDecl _ rest) (LThere l) = case shapeLookupAny rest l of
-    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
-shapeLookupAny (SDFamily _ rest) (LThere l) = case shapeLookupAny rest l of
-    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
-shapeLookupAny (SDNew _ rest) (LThere l) = case shapeLookupAny rest l of
-    ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+shapeLookupAny sd LHere = case sd of
+    SDDecl rl _ -> ShapeLookup LHere rl
+    SDFamily rl _ -> ShapeLookup LHere rl
+    SDNew rl _ -> ShapeLookup LHere rl
+shapeLookupAny sd (LThere l) = case sd of
+    SDDecl _ rest -> case shapeLookupAny rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+    SDFamily _ rest -> case shapeLookupAny rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
+    SDNew _ rest -> case shapeLookupAny rest l of
+        ShapeLookup l' rl -> ShapeLookup (LThere l') rl
 
 -- | 'RolesLe' keeps 'RoleLen'.
 roleLenLe :: RoleLen ks rs1 -> RolesLe rs1 rs2 -> RoleLen ks rs2

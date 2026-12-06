@@ -199,7 +199,6 @@ rigidDecl (MkNewDecl _ _) = True
 rigidDecl (MkFamilyDecl _ _ _) = False
 
 -- | The nominal family table. Algebraic and newtype entries have no family equations.
-{-# NOINLINE familyRules #-}
 familyRules :: Sig -> Nat -> List FamilyRule
 familyRules [] _ = []
 familyRules (MkDecl _ _ : _) Zero = []

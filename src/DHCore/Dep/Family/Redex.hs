@@ -14,7 +14,6 @@ import Data.Type.Equality.Dependent ((:~:) (Refl))
 import GHC.List (List)
 
 developAt :: Sig -> Nat -> List U -> List U -> U
-{-# NOINLINE developAt #-}
 developAt sig f args full = atIndex sig f args full f
 
 atIndex :: Sig -> Nat -> List U -> List U -> Nat -> U
@@ -42,7 +41,6 @@ developAtLaw ::
 developAtLaw sig f args full = atIndexLaw sig f args full f
 
 developWith :: List FamilyRule -> List U -> List U -> Nat -> U
-{-# NOINLINE developWith #-}
 developWith rules args full f = devFamily f rules (findBranch rules args) full
 
 -- | Contract an original redex after its arguments have developed. A new match waits.

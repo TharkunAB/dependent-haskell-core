@@ -150,7 +150,6 @@ the erasure.
 -}
 
 -- | Distinguish the primitive type constructors in consistency erasure.
-{-# NOINLINE primTypeTag #-}
 primTypeTag :: PrimTy -> Nat
 primTypeTag PInt = Zero
 primTypeTag PChar = Succ Zero
@@ -160,7 +159,6 @@ primTypeTag PDouble = Succ (Succ (Succ (Succ Zero)))
 primTypeTag PByteArray = Succ (Succ (Succ (Succ (Succ Zero))))
 
 -- | Distinguish the concrete unlifted representations.
-{-# NOINLINE repTag #-}
 repTag :: UnliftedRep -> Nat
 repTag IntRep = Zero
 repTag WordRep = Succ Zero
@@ -184,7 +182,6 @@ and funNodeFields checks the equations required in client modules.
 -}
 
 -- | Visible ordinary and retained arrows use the same nominal class.
-{-# NOINLINE retClass #-}
 retClass :: RetVis -> VisibilityClass
 retClass Required = VisibleClass
 retClass Specified = InvisibleClass
@@ -192,12 +189,10 @@ retClass Inferred = InvisibleClass
 retClass Dictionary = DictionaryClass
 
 -- | The body of either function form lives under one binder.
-{-# NOINLINE funFields #-}
 funFields :: VisibilityClass -> U -> U -> U -> List U
 funFields vis mf a b = UVisibility vis : UNom mf : a : UBind b : []
 
 -- | Encode a function with a scoped result at a rigid head.
-{-# NOINLINE funNode #-}
 funNode :: VisibilityClass -> U -> U -> U -> U
 funNode vis mf a b = UNode (Succ Zero) Zero (funFields vis mf a b)
 

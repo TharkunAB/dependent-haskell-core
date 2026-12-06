@@ -104,11 +104,12 @@ in "DHCore.Dep.Params".
 
 -- | Extract the parameter-kind well-formedness of a datatype declaration from 'WfSig'.
 wfKindsAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfKinds sig [] ks
-wfKindsAt WfDeclsNil l = case l of {}
-wfKindsAt (WfDeclsCons wk _ _) LHere = wk
-wfKindsAt (WfDeclsCons _ _ wd) (LThere l) = wfKindsAt wd l
-wfKindsAt (WfDeclsNew _ wd) (LThere l) = wfKindsAt wd l
-wfKindsAt (WfDeclsFamily _ _ _ wd) (LThere l) = wfKindsAt wd l
+wfKindsAt wd LHere = case wd of
+    WfDeclsCons wk _ _ -> wk
+wfKindsAt wd (LThere l) = case wd of
+    WfDeclsCons _ _ wd' -> wfKindsAt wd' l
+    WfDeclsNew _ wd' -> wfKindsAt wd' l
+    WfDeclsFamily _ _ _ wd' -> wfKindsAt wd' l
 
 -- | Well-kinded/well-typed parameter and slot environment against a reversed telescope context.
 type EnvOk :: Sig -> List Entry -> List Entry -> List Arg -> Type
@@ -1278,9 +1279,12 @@ altAt ::
     Lookup cs i (MkCon slots) ->
     Lookup alts i alt ->
     HasType sig g alt (galtTy slots (tyArgs (revTys ts)) r)
-altAt AltsNil lc _ = case lc of {}
-altAt (AltsCons d _) LHere LHere = d
-altAt (AltsCons _ ok) (LThere lc) (LThere la) = altAt ok lc la
+altAt ok LHere la = case ok of
+    AltsCons d _ -> case la of
+        LHere -> d
+altAt ok (LThere lc) la = case ok of
+    AltsCons _ ok' -> case la of
+        LThere la' -> altAt ok' lc la'
 
 -- | The alternative of a retained match, with the fields of its constructor.
 type AltRHit :: Sig -> List Entry -> Expr -> List Ty -> Ty -> Nat -> Nat -> Ty -> List Slot -> Type
@@ -1296,9 +1300,14 @@ altRAt ::
     Lookup cs n (MkCon slots) ->
     Plus n j0 j ->
     AltRHit sig g alt ts i d j r slots
-altRAt AltsRNil la _ _ = case la of {}
-altRAt (AltsRCons fo d _) LHere LHere PlusZ = AltRHit fo d
-altRAt (AltsRCons _ _ ok) (LThere la) (LThere lc) (PlusS p) = altRAt ok la lc p
+altRAt ok LHere lc p = case ok of
+    AltsRCons fo d _ -> case lc of
+        LHere -> case p of
+            PlusZ -> AltRHit fo d
+altRAt ok (LThere la) lc p = case ok of
+    AltsRCons _ _ ok' -> case lc of
+        LThere lc' -> case p of
+            PlusS p' -> altRAt ok' la lc' p'
 
 -- | 'EAbsurd' does not step. See Note [Omitted alternatives] in "DHCore.Dep.Typing".
 absurdNoStep :: Step sig g (EAbsurd r co) e' -> a

@@ -370,11 +370,12 @@ data RelaxLookup g' x en where
 
 -- | A lookup moves to a relaxed context.
 lookupRelax :: Relax g g' -> LookupEntry g x en -> RelaxLookup g' x en
-lookupRelax (RSame _) EHere = RLSame EHere
-lookupRelax (RRel _) EHere = RLRel EHere
-lookupRelax (RSame r) (EThere l) = there (lookupRelax r l)
-lookupRelax (RRel r) (EThere l) = there (lookupRelax r l)
-lookupRelax RNil l = case l of {}
+lookupRelax r EHere = case r of
+    RSame _ -> RLSame EHere
+    RRel _ -> RLRel EHere
+lookupRelax r (EThere l) = case r of
+    RSame r' -> there (lookupRelax r' l)
+    RRel r' -> there (lookupRelax r' l)
 
 -- | 'lookupRelax' past one more entry.
 there :: RelaxLookup g' x en -> RelaxLookup (b : g') (Succ x) (shiftEntry Zero en)
@@ -498,22 +499,32 @@ justVal (Just x) Refl = Is x
 
 -- | Extract a retained slot type from 'SlotAt'.
 slotAtVal :: foreach (slots :: List Slot) -> SlotAt slots k f r -> Is f
-slotAtVal (SEx (KTy f) : _) SAExKHere = Is f
-slotAtVal (SEx (KFun m k1 k2) : _) SAExArrHere =
-    Is (TAll (TTm (EMatch Unmatchable)) (KFun m k1 k2) unitBody)
-slotAtVal (SEx KType : slots) (SAExTThere sa) = slotAtVal slots sa
-slotAtVal (SEx (KUnboxed _) : slots) (SAExUThere sa) = slotAtVal slots sa
-slotAtVal (SEx (KTy _) : slots) (SAExKThere sa) = slotAtVal slots sa
-slotAtVal (SEx (KFun _ _ _) : slots) (SAExArrThere sa) = slotAtVal slots sa
-slotAtVal (SEq (MkEqn l _) : _) SAEqL = Is l
-slotAtVal (SEqR (MkEqn l _) : _) SAEqLRep = Is l
-slotAtVal (SEq (MkEqn _ rt) : _) SAEqR = Is rt
-slotAtVal (SEqR (MkEqn _ rt) : _) SAEqRRep = Is rt
-slotAtVal (SEq _ : slots) (SAEqThere sa) = slotAtVal slots sa
-slotAtVal (SEqR _ : slots) (SAEqThereRep sa) = slotAtVal slots sa
-slotAtVal (SField f : _) SAFieldHere = Is f
-slotAtVal (SField _ : slots) (SAFieldThere sa) = slotAtVal slots sa
-slotAtVal (SPrimField _ : slots) (SAPrimThere sa) = slotAtVal slots sa
+slotAtVal [] sa = case sa of {}
+slotAtVal (s : slots) sa = case s of
+    SEx k -> case k of
+        KType -> case sa of
+            SAExTThere sa' -> slotAtVal slots sa'
+        KUnboxed _ -> case sa of
+            SAExUThere sa' -> slotAtVal slots sa'
+        KTy f -> case sa of
+            SAExKHere -> Is f
+            SAExKThere sa' -> slotAtVal slots sa'
+        KFun m k1 k2 -> case sa of
+            SAExArrHere -> Is (TAll (TTm (EMatch Unmatchable)) (KFun m k1 k2) unitBody)
+            SAExArrThere sa' -> slotAtVal slots sa'
+    SEq (MkEqn l rt) -> case sa of
+        SAEqL -> Is l
+        SAEqR -> Is rt
+        SAEqThere sa' -> slotAtVal slots sa'
+    SEqR (MkEqn l rt) -> case sa of
+        SAEqLRep -> Is l
+        SAEqRRep -> Is rt
+        SAEqThereRep sa' -> slotAtVal slots sa'
+    SField f -> case sa of
+        SAFieldHere -> Is f
+        SAFieldThere sa' -> slotAtVal slots sa'
+    SPrimField _ -> case sa of
+        SAPrimThere sa' -> slotAtVal slots sa'
 
 -- | The two types of a coercion, from its derivation.
 coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> Is2 t1 t2
@@ -934,11 +945,12 @@ tConSpineSound t eq = tConSpineAccSound t [] eq
 
 -- | The well-formedness of a datatype declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl ks cs) -> WfCons sig ks cs
-wfDeclAt WfDeclsNil l = case l of {}
-wfDeclAt (WfDeclsCons _ wc _) LHere = wc
-wfDeclAt (WfDeclsCons _ _ wd) (LThere l) = wfDeclAt wd l
-wfDeclAt (WfDeclsNew _ wd) (LThere l) = wfDeclAt wd l
-wfDeclAt (WfDeclsFamily _ _ _ wd) (LThere l) = wfDeclAt wd l
+wfDeclAt wd LHere = case wd of
+    WfDeclsCons _ wc _ -> wc
+wfDeclAt wd (LThere l) = case wd of
+    WfDeclsCons _ _ wd' -> wfDeclAt wd' l
+    WfDeclsNew _ wd' -> wfDeclAt wd' l
+    WfDeclsFamily _ _ _ wd' -> wfDeclAt wd' l
 
 -- | Role evidence for an algebraic datatype declaration in a role-checked signature.
 type RolesDeclAt :: RoleTable -> RoleTable -> Nat -> List Kind -> List Con -> Type
@@ -947,14 +959,15 @@ data RolesDeclAt rt rts d ks cs where
 
 -- | Extract role evidence for a datatype declaration.
 rolesDeclAt :: RolesOk sig rt ds rts -> Lookup ds d (MkDecl ks cs) -> RolesDeclAt rt rts d ks cs
-rolesDeclAt RolesNil l = case l of {}
-rolesDeclAt (RolesDecl rk rc _) LHere = RolesDeclAt LHere rk rc
-rolesDeclAt (RolesDecl _ _ rest) (LThere l) = case rolesDeclAt rest l of
-    RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
-rolesDeclAt (RolesNew _ _ rest) (LThere l) = case rolesDeclAt rest l of
-    RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
-rolesDeclAt (RolesFamily rest) (LThere l) = case rolesDeclAt rest l of
-    RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+rolesDeclAt r LHere = case r of
+    RolesDecl rk rc _ -> RolesDeclAt LHere rk rc
+rolesDeclAt r (LThere l) = case r of
+    RolesDecl _ _ rest -> case rolesDeclAt rest l of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+    RolesNew _ _ rest -> case rolesDeclAt rest l of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
+    RolesFamily rest -> case rolesDeclAt rest l of
+        RolesDeclAt lr rk rc -> RolesDeclAt (LThere lr) rk rc
 
 -- | Role evidence for a newtype declaration in a role-checked signature.
 type RolesNewAt :: RoleTable -> RoleTable -> Nat -> List Kind -> Ty -> Type
@@ -963,20 +976,22 @@ data RolesNewAt rt rts d ks rep where
 
 -- | Extract role evidence for a newtype declaration.
 rolesNewAt :: RolesOk sig rt ds rts -> Lookup ds d (MkNewDecl ks rep) -> RolesNewAt rt rts d ks rep
-rolesNewAt RolesNil l = case l of {}
-rolesNewAt (RolesDecl _ _ rest) (LThere l) = case rolesNewAt rest l of
-    RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
-rolesNewAt (RolesNew rk rrep _) LHere = RolesNewAt LHere rk rrep
-rolesNewAt (RolesNew _ _ rest) (LThere l) = case rolesNewAt rest l of
-    RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
-rolesNewAt (RolesFamily rest) (LThere l) = case rolesNewAt rest l of
-    RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
+rolesNewAt r LHere = case r of
+    RolesNew rk rrep _ -> RolesNewAt LHere rk rrep
+rolesNewAt r (LThere l) = case r of
+    RolesDecl _ _ rest -> case rolesNewAt rest l of
+        RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
+    RolesNew _ _ rest -> case rolesNewAt rest l of
+        RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
+    RolesFamily rest -> case rolesNewAt rest l of
+        RolesNewAt lr rk rrep -> RolesNewAt (LThere lr) rk rrep
 
 -- | The well-formedness of the fields of a constructor.
 wfConAt :: WfCons sig ks cs -> Lookup cs i con -> WfCon sig ks con
-wfConAt WfConsNil l = case l of {}
-wfConAt (WfConsCons wf _) LHere = wf
-wfConAt (WfConsCons _ wc) (LThere l) = wfConAt wc l
+wfConAt wc LHere = case wc of
+    WfConsCons wf _ -> wf
+wfConAt wc (LThere l) = case wc of
+    WfConsCons _ wc' -> wfConAt wc' l
 
 -- | The parameter kinds of a datatype declaration, as a retained value.
 declKinds :: forall d ks cs. foreach (sig :: Sig) -> Lookup sig d (MkDecl ks cs) -> Is ks
@@ -1011,5 +1026,8 @@ entryKindShift (ECoerR _ _) = Refl
 
 -- | Recover a function domain and its scoped codomain.
 funParts :: foreach (t :: Ty) -> FunView t a b -> Is2 a b
-funParts (TArr _ a b) OrdinaryFun = Is2 a (shiftTy Zero b)
-funParts (TPi _ a b) RetainedFun = Is2 a b
+funParts t fv = case fv of
+    OrdinaryFun -> case t of
+        TArr _ a b -> Is2 a (shiftTy Zero b)
+    RetainedFun -> case t of
+        TPi _ a b -> Is2 a b

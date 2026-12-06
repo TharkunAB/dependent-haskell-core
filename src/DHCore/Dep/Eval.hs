@@ -888,9 +888,10 @@ data IsVanilla con where
 
 -- | Every constructor covered by 'AltsROk' is vanilla.
 altsRVanilla :: AltsROk sig g alts cs ts ix d j0 r -> Lookup cs j con -> IsVanilla con
-altsRVanilla AltsRNil lc = case lc of {}
-altsRVanilla (AltsRCons fo _ _) LHere = IsVanilla fo
-altsRVanilla (AltsRCons _ _ ok) (LThere lc) = altsRVanilla ok lc
+altsRVanilla ok LHere = case ok of
+    AltsRCons fo _ _ -> IsVanilla fo
+altsRVanilla ok (LThere lc) = case ok of
+    AltsRCons _ _ ok' -> altsRVanilla ok' lc
 
 -- | A vanilla constructor takes no existential types.
 slotsNoEx :: FieldsOf slots fs -> SlotsOk sig g slots (x : xs) kos es env -> a
