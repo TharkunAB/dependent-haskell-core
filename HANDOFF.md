@@ -2,13 +2,14 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `8341126` (Slice `9b-1` Step 3 `γ@ω` + `.ohs`
-Slice 4 L1 transparent recursive groups + Slice `11d` Step 1 Appendix C
-audit + Combinators Milestone 5a full call-by-need adequacy + Slice 11h
-complete + Named `.ohs` v4 Slices 1–3 + Slice `9b-1` Step 2; totality
-5,544/5,544 across 122 modules with 0/0/0; combined gate `#13456`
-1,862 PASS / 0 FAIL, 812/812 at `-O0`/`-O2`, 0 `TyVarTrap`, self-host
-2,049 checked / 0 failed / 1,715 mutated rejected).
+`origin/main` includes `390e96e` (standalone `.ohs` v4 `--bundle` +
+`--entry` tree-shaking + `-I`/`-i` search-path auto-discovery +
+Slice `9b-1` Step 3 `γ@ω` + `.ohs` Slice 4 + Slice `11d` Step 1 +
+Combinators Milestone 5a + Slice 11h + Named `.ohs` v4 + Slice `9b-1`
+Step 2; totality 5,544/5,544 across 122 modules with 0/0/0; combined
+gate `#13502` 1,865 PASS / 0 FAIL, 812/812 at `-O0`/`-O2`, 0
+`TyVarTrap`, self-host 2,049 checked / 0 failed / 1,715 mutated
+rejected).
 
 Work on the local branches, in their planned order:
 
@@ -60,24 +61,30 @@ Work on the local branches, in their planned order:
     `unfoldGroupMember`, preserved external `SKGroupTuple` sharing in
     `buildPlainGroup`, and cross-module ABI stability (`DepLinkEven` /
     `DepLinkEvenDown` / `DepEvenValOnly`, zero RTS blowup).
+  - **Standalone closed `.ohs` v4 `--bundle` (with `--entry`
+    tree-shaking) + `-I`/`-i` search-path auto-discovery** are on `main`
+    (`821d27e..390e96e`): `DHCoreHost.Link` (`discoverOhsDeps`,
+    `bundleLinkedOhs`) and all 4 CLI drivers (`dhcore-check`,
+    `dhcore-comb`, `dhcore-export`, `dhcore-import-dep`) auto-discover
+    and topologically sort `ohsImportModules` across `-I`/`-i`
+    directories (rejecting missing/ambiguous/cyclic deps), and
+    `dhcore-check --bundle OUT.ohs [--entry NAME ...]` emits a closed
+    v4 witness (`0` imports, `0` global imports, `DeclDef` only)
+    pruned to the reachable closure while preserving `OhsTransparent`
+    equations and `[assumes: ...]` on reachable `OhsAssumed` bindings.
   - In progress: `11g` export withholding + `-O2` CSE alias (on
-    `team/ohs`), then Form A (declarations over slots); and in parallel
-    on `team/align`, standalone closed `.ohs` v4 `--bundle` (with
-    `--entry` tree-shaking) + `-I`/`-i` search-path auto-discovery.
+    `team/ohs`), then Form A (declarations over slots).
+- **Slice 10a — Standalone logical soundness & AVW17 NbE** (branch
+  `team/logical`, zero `system-de` dependency, landing on `main` with
+  clear Notes separating 10a from `system-de`-bound 10b):
+  - In progress: `10a-1` (`src/DHCore/Dep/Logical/{Positivity,Typing,Skeleton,NbE,Consistency}.hs`: strict positivity + acyclic newtypes, standalone `EFix`-free `LogicalHasType`, AVW17 `SkelTy`/`skelU`, SCT-total semantic model giving typed/CBN/call-by-need normalization and `Not (LogicalHasType sig [] e Void)`, plus `efix`/`negNewtype`/`negData` necessity counterexamples).
+  - Next: `10a-2` (standalone AVW17 sized types matching `sized-types.rst` + sized NbE).
 - **Slice 11 importer & audit work** (branch `team/align`).
-  - 11a, 11b, **all of 11h** (`ad88ea5`, `5e1d6a7..986a1b4`), and
-    **Slice `11d` Step 1** (`6ddec83`, `89a7c34`) are on `main`:
-    - `NOTES.md` now holds a complete 90-row Appendix C (`C.1`–`C.90`)
-      mapping table verified directly against Eisenberg's thesis PDF
-      (12 exact, 3 stronger, 59 differs, 16 missing) and confirms the
-      untyped `C.83`/`C.81` thesis gap with an explicit counterexample.
-    - Diagnostic checks settled `11g` equation-less `U:f` (never emits
-      a reduction axiom in plugin-free compiled Core; opaque is exact)
-      and `11e` `TYPE` skips (0/10 need levity polymorphism; `Tc_Type`
-      plus `TType` in `FamilyPat` covers them).
-  - In progress: standalone closed `.ohs` v4 `--bundle` (with `--entry`
-    tree-shaking) and `-I`/`-i` search-path auto-discovery across
-    `DHCoreHost.Link` and the `.ohs` CLI drivers.
+  - 11a, 11b, **all of 11h** (`ad88ea5`, `5e1d6a7..986a1b4`), **Slice
+    `11d` Step 1** (`6ddec83`, `89a7c34`), and standalone `.ohs` v4
+    `--bundle` + `-I`/`-i` (`821d27e..390e96e`) are on `main`.
+  - Standing by for the incoming `[ghc]` Desc compiler promotion
+    (Stage 1+2 build `#13494`).
 - **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4
   and **Milestone 5a** are on `main` (`b78d12e..866837e`):
   - Full two-way call-by-need adequacy (`DHCore.Dep.EraseThm.CallByNeed.*`,
