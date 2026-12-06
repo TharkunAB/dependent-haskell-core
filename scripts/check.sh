@@ -1356,6 +1356,158 @@ if "$build_dir/dhcore-comb" --format eval "$build_dir/ohs-check/tampered.ohs" >"
 fi
 echo "PASS MicroHs combinator and Iota compilation, 1-rule eval, and multi-module closure"
 
+echo "=== -I/-i search-path auto-discovery and standalone closed .ohs bundling ==="
+mkdir -p "$build_dir/ohs-bundle/src/Sub" "$build_dir/ohs-bundle/dir-slash/Sub" "$build_dir/ohs-bundle/dir-dot"
+# 1. Zero --dep flags on DepLinkTop via -I and -i in dhcore-check and dhcore-comb.
+auto_top_I=$("$build_dir/dhcore-check" -I "$build_dir/ohs-link" \
+  "$build_dir/ohs-pin/DepLinkTop.ohs" plain) || { echo "$auto_top_I"; exit 1; }
+grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_top_I" &&
+  grep -Eq 'topEval = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$auto_top_I" || {
+  echo "$auto_top_I"; echo "FAIL dhcore-check -I DepLinkTop.ohs"; exit 1;
+}
+auto_top_i=$("$build_dir/dhcore-check" --no-eval -i "$build_dir/ohs-link" \
+  "$build_dir/ohs-pin/DepLinkTop.ohs" plain) || { echo "$auto_top_i"; exit 1; }
+grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_top_i" || {
+  echo "$auto_top_i"; echo "FAIL dhcore-check -i DepLinkTop.ohs"; exit 1;
+}
+comb_auto_top=$("$build_dir/dhcore-comb" -I "$build_dir/ohs-link" \
+  --entry topEval --format eval "$build_dir/ohs-pin/DepLinkTop.ohs") || { echo "$comb_auto_top"; exit 1; }
+grep -q 'status:    AGREE' <<<"$comb_auto_top" || {
+  echo "$comb_auto_top"; echo "FAIL dhcore-comb -I DepLinkTop.ohs"; exit 1;
+}
+# 2. Transitive -I discovery from a single direct --dep in dhcore-export and dhcore-import-dep.
+"$build_dir/dhcore-export" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+  -I "$build_dir/ohs-link" -I "$ROOT/importer/examples" \
+  "$ohs_libdir" "$build_dir/ohs-bundle/exp-out" 0 \
+  "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-bundle/DepLinkTop.auto.ohs"
+auto_exp_chk=$("$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+  "$build_dir/ohs-bundle/DepLinkTop.auto.ohs" plain) || { echo "$auto_exp_chk"; exit 1; }
+grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_exp_chk" || {
+  echo "$auto_exp_chk"; echo "FAIL dhcore-export transitive -I discovery"; exit 1;
+}
+auto_imp_chk=$("$build_dir/dhcore-import-dep" --no-eval --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
+  -I "$build_dir/ohs-link" -I "$ROOT/importer/examples" \
+  "$ohs_libdir" "$build_dir/ohs-bundle/imp-out" 0 \
+  "$ROOT/importer/examples/DepLinkTop.hs") || { echo "$auto_imp_chk"; exit 1; }
+grep -q '^5 checked, 0 failed, 0 outside the subset' <<<"$auto_imp_chk" || {
+  echo "$auto_imp_chk"; echo "FAIL dhcore-import-dep transitive -I discovery"; exit 1;
+}
+# 3. Hierarchical module discovery (<Mod/Name>.ohs and <Mod.Name>.ohs) + ambiguity rejection.
+cat >"$build_dir/ohs-bundle/src/Sub/Leaf.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module Sub.Leaf (Bit (..), flipBit) where
+data Bit = B0 | B1
+flipBit :: Bit -> Bit
+flipBit B0 = B1
+flipBit B1 = B0
+EOF
+cat >"$build_dir/ohs-bundle/src/Sub/User.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module Sub.User (usedBit) where
+import Sub.Leaf (Bit (..), flipBit)
+usedBit :: Bit
+usedBit = flipBit B0
+EOF
+"$build_dir/dhcore-export" -I "$build_dir/ohs-bundle/src" \
+  "$ohs_libdir" "$build_dir/ohs-bundle/sub-out" 0 \
+  "$build_dir/ohs-bundle/src/Sub/Leaf.hs" "$build_dir/ohs-bundle/dir-slash/Sub/Leaf.ohs"
+cp "$build_dir/ohs-bundle/dir-slash/Sub/Leaf.ohs" "$build_dir/ohs-bundle/dir-dot/Sub.Leaf.ohs"
+"$build_dir/dhcore-export" --dep "$build_dir/ohs-bundle/dir-slash/Sub/Leaf.ohs" \
+  -I "$build_dir/ohs-bundle/src" \
+  "$ohs_libdir" "$build_dir/ohs-bundle/sub-out" 0 \
+  "$build_dir/ohs-bundle/src/Sub/User.hs" "$build_dir/ohs-bundle/Sub.User.ohs"
+sub_slash=$("$build_dir/dhcore-check" -I "$build_dir/ohs-bundle/dir-slash" \
+  "$build_dir/ohs-bundle/Sub.User.ohs" plain) || { echo "$sub_slash"; exit 1; }
+grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$sub_slash" || {
+  echo "$sub_slash"; echo "FAIL hierarchical slashed Sub/Leaf.ohs discovery"; exit 1;
+}
+sub_dot=$("$build_dir/dhcore-check" -i "$build_dir/ohs-bundle/dir-dot" \
+  "$build_dir/ohs-bundle/Sub.User.ohs" plain) || { echo "$sub_dot"; exit 1; }
+grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$sub_dot" || {
+  echo "$sub_dot"; echo "FAIL hierarchical dotted Sub.Leaf.ohs discovery"; exit 1;
+}
+expect_ohs_reject "$build_dir/ohs-bundle/ambiguous.log" 'ambiguous .ohs dependency for Sub.Leaf' \
+  "$build_dir/dhcore-check" -I "$build_dir/ohs-bundle/dir-slash" -I "$build_dir/ohs-bundle/dir-dot" \
+  "$build_dir/ohs-bundle/Sub.User.ohs" plain
+# 4. Standalone closed .ohs v4 bundling with --entry tree-shaking on DepLinkTop.
+"$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+  --bundle "$build_dir/ohs-bundle/DepLinkTop.full.ohs" \
+  "$build_dir/ohs-pin/DepLinkTop.ohs" plain >/dev/null
+"$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+  --entry topEval --bundle "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" \
+  "$build_dir/ohs-pin/DepLinkTop.ohs" plain >/dev/null
+full_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/DepLinkTop.full.ohs")
+shaken_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs")
+full_decls=$(sed -n 's/^size: .* \([0-9][0-9]*\) decls.*/\1/p' <<<"$full_info")
+shaken_decls=$(sed -n 's/^size: .* \([0-9][0-9]*\) decls.*/\1/p' <<<"$shaken_info")
+full_binds=$(awk '/^bindings:/ { print $2 + $4 + $6 + $8 }' <<<"$full_info")
+shaken_binds=$(awk '/^bindings:/ { print $2 + $4 + $6 + $8 }' <<<"$shaken_info")
+if [[ -z "$full_decls" || -z "$shaken_decls" || "$shaken_decls" -ge "$full_decls" || "$shaken_binds" -ge "$full_binds" ]] ||
+   ! grep -q 'checked=True' <<<"$shaken_info" ||
+   ! grep -q '(0 imports,' <<<"$shaken_info" ||
+   ! grep -q '0 global imports$' <<<"$shaken_info" ||
+   grep -q '^imports:' <<<"$shaken_info"; then
+  echo "full: $full_info"
+  echo "shaken: $shaken_info"
+  echo "FAIL DepLinkTop.bundle.ohs must be closed, checked=True, and strictly smaller than full closure"
+  exit 1
+fi
+bundle_chk=$("$build_dir/dhcore-check" "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs" plain) || { echo "$bundle_chk"; exit 1; }
+grep -q ', 0 failed, 0 outside the subset' <<<"$bundle_chk" &&
+  grep -Eq 'topEval = ECon .* Zero \[\] \[\] \[\] \[\] \[\]' <<<"$bundle_chk" || {
+  echo "$bundle_chk"; echo "FAIL standalone dhcore-check DepLinkTop.bundle.ohs"; exit 1;
+}
+bundle_comb=$("$build_dir/dhcore-comb" --entry topEval --format eval "$build_dir/ohs-bundle/DepLinkTop.bundle.ohs") || { echo "$bundle_comb"; exit 1; }
+grep -q 'status:    AGREE' <<<"$bundle_comb" || {
+  echo "$bundle_comb"; echo "FAIL standalone dhcore-comb DepLinkTop.bundle.ohs"; exit 1;
+}
+# Reject unknown --entry, mutate mode bundling, and tampered input before writing bundle.
+expect_ohs_reject "$build_dir/ohs-bundle/unknown-entry.log" 'unknown --entry' \
+  "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+  --entry noSuchBinding --bundle "$build_dir/ohs-bundle/should-not-exist.ohs" \
+  "$build_dir/ohs-pin/DepLinkTop.ohs" plain
+expect_ohs_reject "$build_dir/ohs-bundle/mutate-bundle.log" 'requires kernel verification' \
+  "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
+  --bundle "$build_dir/ohs-bundle/should-not-exist.ohs" \
+  "$build_dir/ohs-pin/DepLinkTop.ohs" mutate
+rm -f "$build_dir/ohs-bundle/tampered-bundle.ohs"
+if "$build_dir/dhcore-check" --no-eval --bundle "$build_dir/ohs-bundle/tampered-bundle.ohs" \
+  "$build_dir/ohs-check/tampered.ohs" plain >"$build_dir/ohs-bundle/tampered-bundle.log" 2>&1; then
+  cat "$build_dir/ohs-bundle/tampered-bundle.log"
+  echo "FAIL dhcore-check --bundle accepted tampered.ohs"
+  exit 1
+fi
+if [[ -e "$build_dir/ohs-bundle/tampered-bundle.ohs" ]]; then
+  echo "FAIL dhcore-check --bundle wrote output despite verification failure"
+  exit 1
+fi
+# 5. Bundling OpaqueDownstream preserves OhsAssumed and [assumes: ...] on OK lines.
+"$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-assump" \
+  --entry downTransitive --entry downClean \
+  --bundle "$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs" \
+  "$build_dir/ohs-assump/OpaqueDownstream.ohs" plain >/dev/null
+opaque_bundle_chk=$("$build_dir/dhcore-check" --no-eval \
+  "$build_dir/ohs-bundle/OpaqueDownstream.bundle.ohs" plain) || { echo "$opaque_bundle_chk"; exit 1; }
+bundle_opaque=$(sed -n 's/^OK   downTransitive :: .* \[assumes: \([^]]*\)\]$/\1/p' <<<"$opaque_bundle_chk")
+if [[ "$bundle_opaque" =~ ^OpaqueDependency\.opaque@[0-9]+$ ]] &&
+   grep -q '^OK   downClean :: ' <<<"$opaque_bundle_chk" &&
+   ! grep -q '^OK   downClean :: .*\[assumes:' <<<"$opaque_bundle_chk"; then
+  :
+else
+  echo "$opaque_bundle_chk"
+  echo "FAIL OpaqueDownstream.bundle.ohs must preserve [assumes: OpaqueDependency.opaque@...] on downTransitive only"
+  exit 1
+fi
+"$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-assump" \
+  --entry downClean \
+  --bundle "$build_dir/ohs-bundle/OpaqueClean.bundle.ohs" \
+  "$build_dir/ohs-assump/OpaqueDownstream.ohs" plain >/dev/null
+clean_info=$("$build_dir/dhcore-check" --inspect "$build_dir/ohs-bundle/OpaqueClean.bundle.ohs")
+grep -q '0 assumed, 0 skipped$' <<<"$clean_info" || {
+  echo "$clean_info"; echo "FAIL OpaqueClean.bundle.ohs should tree-shake away unreachable OpaqueDependency.opaque"; exit 1;
+}
+echo "PASS -I/-i auto-discovery, hierarchical paths, standalone closed bundling, tree-shaking, and assumption soundness"
+
 
 echo "=== negative controls ==="
 fail=0

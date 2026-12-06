@@ -1,4 +1,5 @@
 {-# LANGUAGE GADTs #-}
+{-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
 {- | GHC-free test driver for named multi-module @.ohs@ v4 linking
@@ -51,16 +52,21 @@ import DHCoreHost.CheckedEnv (
     evalInCheckedEnv,
     extendAssumedInEnv,
     inferInCheckedEnv,
+    initCheckedEnv,
  )
 import DHCoreHost.Link (
     LinkedModule (..),
     LinkedOhs (..),
     LinkedUpstream (..),
     bindingSlotWidth,
+    bundleLinkedOhs,
     checkLinkedOhs,
+    discoverOhsDeps,
+    discoverOhsWith,
     linkOhsModules,
     linkUpstreamOhs,
     moduleSlotWidth,
+    ohsCandidatePaths,
     packOhsModule,
     verifyLinkedUpstreams,
  )
@@ -85,9 +91,12 @@ import DHCoreHost.OHS (
     zeroFingerprint,
  )
 import qualified Data.ByteString.Lazy as LBS
+import Data.Functor.Identity (Identity (..))
 import Data.List (find, isInfixOf)
+import qualified Data.Map.Strict as Map
 import Data.Maybe (isJust)
 import Data.Nat.Dependent (Nat (..), natToInt)
+import qualified Data.Set as Set
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 
@@ -783,7 +792,12 @@ testTransparentGroupAbi = do
         (map (\gi -> (ogiKey gi, ogiSlot gi)) (ohsGlobalImports downVal) == [(GKBinding "UpEven" "evenN", SlotVal)])
         ("expected SlotVal-only global import for DownEvenVal, got " ++ show (ohsGlobalImports downVal))
     -- Valid cross-module reduction through transparent group checks; false reduction fails!
-    _ <- expectRight (checkLinkedOhs False False False [upOrig] downEq) "DownEvenEq must check against UpEven"
+    (linkedEq, _) <- expectRight (checkLinkedOhs False False False [upOrig] downEq) "DownEvenEq must check against UpEven"
+    grpBundle <- expectRight (bundleLinkedOhs True ["evenTwo"] linkedEq) "bundle transparent recursive group evenTwo"
+    expect
+        (map (\b -> (ohbName b, ohbStatus b)) (ohsBindings grpBundle) == [("UpEven.evenN+oddN", OhsTransparent), ("UpEven.evenN", OhsTransparent), ("evenTwo", OhsVerified)])
+        ("unexpected transparent group bundle bindings: " ++ show (map (\b -> (ohbName b, ohbStatus b)) (ohsBindings grpBundle)))
+    _ <- expectRight (checkLinkedOhs False False False [] grpBundle) "verify transparent recursive group bundle standalone"
     expectLeftWith "verification failed in DownEvenBad" (checkLinkedOhs False False False [upOrig] downBad) "false reduction evenN 1 ~ True must fail kernel check"
     -- Editing the transparent group body invalidates SlotEq consumer, keeps SlotVal-only consumer valid!
     expectLeftWith "ABI hash mismatch" (linkOhsModules [upEdited] downEq) "editing transparent group body must fail SlotEq consumer"
@@ -796,6 +810,273 @@ testTransparentGroupAbi = do
                 expect (evalInCheckedEnv envUpEd ty e == Just (show (boolE 0))) "SlotVal-only consumer must evaluate edited evenN Z = False"
         _ -> expect False "missing DownEvenVal binding"
     putStrLn "PASS TestOhsLink: transparent recursive group (L1) cross-module reduction, false-reduction rejection, and SlotEq vs SlotVal ABI stability"
+
+-- | Test 9: Search-path auto-discovery (-I / -i), hierarchical paths, dedup, ambiguity, cycles.
+testSearchPathDiscovery :: IO ()
+testSearchPathDiscovery = do
+    let natKey m = DKTyCon m "Nat" []
+        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        natTy = TCon n0
+        zE = ECon n0 n0 [] [] [] [] []
+        sE x = ECon n0 n1 [] [TagTm] [] [] [x]
+    -- Chain A -> B -> C (with hierarchical names Foo.Bar and Baz.Qux).
+    modA <-
+        mkMod
+            "Foo.Bar"
+            []
+            [mkDef (natKey "Foo.Bar") natDecl]
+            []
+            [mkBind "Foo.Bar" "baseA" OhsVerified (Just natTy) (Just zE)]
+    impNatA <- declImportFrom modA (natKey "Foo.Bar")
+    impBaseA <- globalImportFrom modA "baseA" SlotVal
+    modB <-
+        mkMod
+            "Baz.Qux"
+            ["Foo.Bar"]
+            [impNatA]
+            [impBaseA]
+            [mkBind "Baz.Qux" "stepB" OhsVerified (Just natTy) (Just (sE (EVar n0)))]
+    impStepB <- globalImportFrom modB "stepB" SlotVal
+    modC <-
+        mkMod
+            "TopMod"
+            ["Foo.Bar", "Baz.Qux"]
+            [impNatA]
+            [impStepB]
+            [mkBind "TopMod" "topC" OhsVerified (Just natTy) (Just (sE (EVar n0)))]
+
+    -- Candidate path helper checks both <Mod.Name>.ohs and <Mod/Name>.ohs and deduplicates dirs.
+    expect
+        (ohsCandidatePaths ["d1/", "d1", "d2"] "Foo.Bar" == ["d1/Foo.Bar.ohs", "d1/Foo/Bar.ohs", "d2/Foo.Bar.ohs", "d2/Foo/Bar.ohs"])
+        ("unexpected candidates for Foo.Bar: " ++ show (ohsCandidatePaths ["d1/", "d1", "d2"] "Foo.Bar"))
+    expect
+        (ohsCandidatePaths ["d1"] "Flat" == ["d1/Flat.ohs"])
+        ("flat module name must not duplicate dotted/slashed candidate: " ++ show (ohsCandidatePaths ["d1"] "Flat"))
+
+    let runMem files dirs deps mTgt =
+            runIdentity (discoverOhsWith (\p -> Identity (Right (Map.lookup p files))) dirs deps mTgt)
+        encA = encodeOhs modA
+        encB = encodeOhs modB
+        encC = encodeOhs modC
+
+    -- 1. Resolve A -> B -> C with dotted Foo.Bar.ohs in d1 and slashed Baz/Qux.ohs in d2!
+    let fsGood =
+            Map.fromList
+                [ ("d1/Foo.Bar.ohs", encA)
+                , ("d2/Baz/Qux.ohs", encB)
+                ]
+    ups1 <- expectRight (runMem fsGood ["d1", "d2"] [] (Just modC)) "discover A -> B -> C"
+    expect (map ohsModuleName ups1 == ["Foo.Bar", "Baz.Qux"]) ("expected topological order [Foo.Bar, Baz.Qux], got " ++ show (map ohsModuleName ups1))
+    _ <- expectRight (checkLinkedOhs True True False ups1 modC) "verify discovered A -> B -> C"
+
+    -- 2. Discover transitive upstream roots from explicit --dep Baz/Qux.ohs alone (as in dhcore-export)!
+    upsRoots <- expectRight (runMem fsGood ["d1"] ["d2/Baz/Qux.ohs"] Nothing) "discover transitive roots"
+    expect (map ohsModuleName upsRoots == ["Foo.Bar", "Baz.Qux"]) ("expected roots order [Foo.Bar, Baz.Qux], got " ++ show (map ohsModuleName upsRoots))
+
+    -- 3. Deduplicate against explicit --dep (explicit --dep takes precedence over -I copy) and sort out-of-order --dep!
+    let fsWithOverride = Map.insert "explicit/Foo.Bar.ohs" encA fsGood
+    upsDedup <- expectRight (runMem fsWithOverride ["d1", "d2"] ["d2/Baz/Qux.ohs", "explicit/Foo.Bar.ohs"] (Just modC)) "dedup explicit --dep"
+    expect (map ohsModuleName upsDedup == ["Foo.Bar", "Baz.Qux"]) ("expected dedup topological order, got " ++ show (map ohsModuleName upsDedup))
+
+    -- 4. Reject missing dependency.
+    expectLeftWith
+        "missing imported .ohs dependency: Foo.Bar"
+        (runMem (Map.singleton "d2/Baz/Qux.ohs" encB) ["d1", "d2"] [] (Just modC))
+        "missing Foo.Bar must fail"
+
+    -- 5. Reject ambiguous dependency across two search dirs AND dotted+slashed in one dir.
+    let fsAmbTwoDirs = Map.insert "d2/Foo/Bar.ohs" encA fsGood
+        fsAmbOneDir = Map.insert "d1/Foo/Bar.ohs" encA fsGood
+    expectLeftWith
+        "ambiguous .ohs dependency for Foo.Bar"
+        (runMem fsAmbTwoDirs ["d1", "d2"] [] (Just modC))
+        "duplicate Foo.Bar across two dirs must fail"
+    expectLeftWith
+        "ambiguous .ohs dependency for Foo.Bar"
+        (runMem fsAmbOneDir ["d1", "d2"] [] (Just modC))
+        "dotted and slashed Foo.Bar in one dir must fail"
+
+    -- 6. Reject module name mismatch inside discovered file.
+    let fsWrongName = Map.fromList [("d1/Foo.Bar.ohs", encB), ("d2/Baz/Qux.ohs", encB)]
+    expectLeftWith
+        "module name mismatch"
+        (runMem fsWrongName ["d1", "d2"] [] (Just modC))
+        "mismatched module name in file must fail"
+
+    -- 7. Reject cyclic dependencies (3-node cycle, self-cycle, and target back-edge cycle).
+    cycA <- mkMod "CycA" ["CycB"] [] [] []
+    cycB <- mkMod "CycB" ["CycC"] [] [] []
+    cycC <- mkMod "CycC" ["CycA"] [] [] []
+    cycSelf <- mkMod "CycSelf" ["CycSelf"] [] [] []
+    cycTgt <- mkMod "CycTgt" ["CycMid"] [] [] []
+    cycMid <- mkMod "CycMid" ["CycTgt"] [] [] []
+    let fsCyc =
+            Map.fromList
+                [ ("d/CycA.ohs", encodeOhs cycA)
+                , ("d/CycB.ohs", encodeOhs cycB)
+                , ("d/CycC.ohs", encodeOhs cycC)
+                , ("d/CycSelf.ohs", encodeOhs cycSelf)
+                , ("d/CycMid.ohs", encodeOhs cycMid)
+                , ("d/Top.ohs", encC)
+                ]
+    expectLeftWith
+        "cyclic .ohs dependency: CycA -> CycB -> CycC -> CycA"
+        (runMem fsCyc ["d"] ["d/CycA.ohs"] Nothing)
+        "3-node cycle must fail"
+    expectLeftWith
+        "cyclic .ohs dependency: CycSelf -> CycSelf"
+        (runMem fsCyc ["d"] ["d/CycSelf.ohs"] Nothing)
+        "self-cycle must fail"
+    expectLeftWith
+        "cyclic .ohs dependency: CycTgt -> CycMid -> CycTgt"
+        (runMem fsCyc ["d"] [] (Just cycTgt))
+        "target back-edge cycle must fail"
+    putStrLn "PASS TestOhsLink: -I/-i search-path discovery (chain, dotted/slashed, dedup, missing, ambiguous, mismatch, cycles)"
+
+-- | Test 10: Standalone closed bundling and --entry tree-shaking (transparent SlotEq, OhsAssumed, tamper rejection).
+testBundleAndTreeShake :: IO ()
+testBundleAndTreeShake = do
+    let ix i = iterate Succ Zero !! i
+        natKey = DKTyCon "UpBundle" "Nat" []
+        tagKey = DKTyCon "UpBundle" "Tag" []
+        boolKey = DKTyCon "UpBundle" "Bool" []
+        unusedKey = DKTyCon "UpBundle" "Unused" []
+        localDeadKey = DKTyCon "DownBundle" "LocalDead" []
+        natDecl = MkDecl [] [MkCon [], MkCon [SField (TCon n0)]]
+        tagDecl = MkDecl [KTy (TCon n0)] [MkCon []]
+        boolDecl = MkDecl [] [MkCon [], MkCon []]
+        unitDecl = MkDecl [] [MkCon []]
+        natTy = TCon n0
+        tagTy i = tConApp n1 [i]
+        boolTy = TCon n2
+        zeroE = ECon n0 n0 [] [] [] [] []
+        succE x = ECon n0 n1 [] [TagTm] [] [] [x]
+        proZ = TPro n0 n0 [] []
+        mkTagZ = ECon n1 n0 [proZ] [] [] [] []
+    upMod <-
+        mkMod
+            "UpBundle"
+            []
+            [mkDef natKey natDecl, mkDef tagKey tagDecl, mkDef boolKey boolDecl, mkDef unusedKey unitDecl]
+            []
+            [ mkBind "UpBundle" "unusedBind" OhsVerified (Just (TCon (ix 3))) (Just (ECon (ix 3) n0 [] [] [] [] []))
+            , mkBind "UpBundle" "zeroVal" OhsVerified (Just natTy) (Just zeroE)
+            , mkBind "UpBundle" "zDef" OhsTransparent (Just natTy) (Just zeroE)
+            , (mkBind "UpBundle" "opaqueVal" OhsAssumed (Just boolTy) Nothing){ohbReason = "unsafe"}
+            , (mkBind "UpBundle" "skippedUp" OhsSkipped Nothing Nothing){ohbReason = "skipped upstream"}
+            ]
+    impNat <- declImportFrom upMod natKey
+    impTag <- declImportFrom upMod tagKey
+    impBool <- declImportFrom upMod boolKey
+    impZero <- globalImportFrom upMod "zeroVal" SlotVal
+    impZVal <- globalImportFrom upMod "zDef" SlotVal
+    impZEq <- globalImportFrom upMod "zDef" SlotEq
+    impOpaque <- globalImportFrom upMod "opaqueVal" SlotVal
+    -- Virtual base W = 4: lvl 0 = zeroVal, lvl 1 = zDef (Val), lvl 2 = zDef (Eq), lvl 3 = opaqueVal.
+    downMod <-
+        mkMod
+            "DownBundle"
+            ["UpBundle"]
+            [impNat, impTag, impBool, mkDef localDeadKey unitDecl]
+            [impZero, impZVal, impZEq, impOpaque]
+            [ mkBind "DownBundle" "deadTarget" OhsVerified (Just (TCon (ix 3))) (Just (ECon (ix 3) n0 [] [] [] [] []))
+            , mkBind
+                "DownBundle"
+                "useTrans"
+                OhsVerified
+                (Just (tagTy (TVar (ix 3))))
+                (Just (ECast mkTagZ (CoCon n1 [CoSym (CoVar n2)])))
+            , mkBind "DownBundle" "useAssumed" OhsVerified (Just boolTy) (Just (EVar n2))
+            , mkBind "DownBundle" "usePlain" OhsVerified (Just natTy) (Just (succE (EVar (ix 6))))
+            , (mkBind "DownBundle" "skippedTarget" OhsSkipped Nothing Nothing){ohbReason = "skipped target"}
+            ]
+    (linked, _) <- expectRight (checkLinkedOhs True True True [upMod] downMod) "check before bundling"
+
+    -- 1. Full closure bundle: closed .ohs v4, drops OhsSkipped, keeps all 5 decls and 8 bindings.
+    fullBundle <- expectRight (bundleLinkedOhs True [] linked) "full bundle"
+    expect (null (ohsImportModules fullBundle)) "bundle must have empty ohsImportModules"
+    expect (null (ohsGlobalImports fullBundle)) "bundle must have empty ohsGlobalImports"
+    expect (all (\case DeclDef{} -> True; DeclImport{} -> False) (ohsDecls fullBundle)) "bundle must contain only DeclDef"
+    expect (ohsKernelChecked fullBundle) "bundle must record ohsKernelChecked = True"
+    expect (length (ohsDecls fullBundle) == 5) ("expected 5 decls in full bundle, got " ++ show (length (ohsDecls fullBundle)))
+    expect (length (ohsBindings fullBundle) == 8) ("expected 8 non-skipped bindings in full bundle, got " ++ show (length (ohsBindings fullBundle)))
+    fullRT <- expectRight (decodeOhs (encodeOhs fullBundle)) "full bundle round-trip"
+    expect (fullRT == fullBundle) "full bundle round-trip mismatch"
+    _ <- expectRight (checkLinkedOhs True True True [] fullBundle) "full bundle must verify standalone with zero deps"
+
+    -- 2. Tree-shaken --entry useTrans: keeps ONLY Nat, Tag and UpBundle.zDef (OhsTransparent) + useTrans!
+    transBundle <- expectRight (bundleLinkedOhs True ["useTrans"] linked) "tree-shake useTrans"
+    transBundleQual <- expectRight (bundleLinkedOhs True ["DownBundle.useTrans"] linked) "tree-shake qualified DownBundle.useTrans"
+    expect (transBundle == transBundleQual) "plain and qualified --entry must produce identical bundle"
+    expect (length (ohsDecls transBundle) == 2) ("expected 2 decls for useTrans, got " ++ show (length (ohsDecls transBundle)))
+    expect
+        (map (\b -> (ohbName b, ohbStatus b)) (ohsBindings transBundle) == [("UpBundle.zDef", OhsTransparent), ("useTrans", OhsVerified)])
+        ("unexpected bindings in useTrans bundle: " ++ show (map (\b -> (ohbName b, ohbStatus b)) (ohsBindings transBundle)))
+    (linkedTB, _) <- expectRight (checkLinkedOhs True True False [] transBundle) "verify useTrans bundle standalone"
+    envTB0 <- expectRight (initCheckedEnv True True False (loSig linkedTB)) "init env for useTrans bundle eval"
+    case lmBindings (loTarget linkedTB) of
+        [zBind, uBind]
+            | Just zTy <- ohbType zBind
+            , Just zE <- ohbBody zBind
+            , Just uTy <- ohbType uBind
+            , Just uE <- ohbBody uBind -> case checkAndExtendEnv envTB0 (ohbName zBind) OhsTransparent zTy zE of
+                CheckPassed envTB1 _ _ ->
+                    expect (evalInCheckedEnv envTB1 uTy uE == Just (show mkTagZ)) "useTrans bundle must evaluate to MkTag 'Z"
+                _ -> expect False "failed to replay transparent binding in bundle"
+        _ -> expect False "expected exactly 2 bindings in useTrans bundle"
+
+    -- 3. Tamper rejection on standalone bundle:
+    --    (a) un-stamped OhsTransparent body tamper fails disk eq ABI check;
+    --    (b) re-stamped OhsTransparent body tamper (with checked=True) fails kernel check;
+    --    (c) OhsVerified body tamper (with checked=True) fails kernel check!
+    let tamperedTransDisk =
+            transBundle
+                { ohsBindings = case ohsBindings transBundle of
+                    [zb, ub] -> [zb{ohbBody = Just (succE zeroE)}, ub]
+                    bs -> bs
+                }
+    expectLeftWith "ABI hash mismatch" (linkOhsModules [] tamperedTransDisk) "un-stamped transparent bundle tamper must fail ABI check"
+    tamperedTransRestamped <- expectRight (stampOhsAbiHashes tamperedTransDisk{ohsKernelChecked = True}) "restamp tampered transparent bundle"
+    expectLeftWith "verification failed in DownBundle" (checkLinkedOhs False False False [] tamperedTransRestamped) "re-stamped transparent bundle tamper with checked=True must fail kernel check"
+    let tamperedOpaque =
+            transBundle
+                { ohsBindings = case ohsBindings transBundle of
+                    [zb, ub] -> [zb, ub{ohbBody = Just (ECon n0 n0 [] [] [] [] [])}]
+                    bs -> bs
+                , ohsKernelChecked = True
+                }
+    expectLeftWith "verification failed in DownBundle" (checkLinkedOhs False False False [] tamperedOpaque) "tampered opaque binding in bundle with checked=True must fail kernel check"
+
+    -- 4. Tree-shaken --entry useAssumed preserves OhsAssumed status and [assumes: UpBundle.opaqueVal@1]!
+    assumpBundle <- expectRight (bundleLinkedOhs True ["useAssumed"] linked) "tree-shake useAssumed"
+    expect (length (ohsDecls assumpBundle) == 1) ("expected 1 decl (Bool) for useAssumed, got " ++ show (length (ohsDecls assumpBundle)))
+    expect
+        (map (\b -> (ohbName b, ohbStatus b)) (ohsBindings assumpBundle) == [("UpBundle.opaqueVal", OhsAssumed), ("useAssumed", OhsVerified)])
+        ("unexpected bindings in useAssumed bundle: " ++ show (map (\b -> (ohbName b, ohbStatus b)) (ohsBindings assumpBundle)))
+    (linkedAB, _) <- expectRight (checkLinkedOhs False False True [] assumpBundle) "verify useAssumed bundle standalone"
+    envAB0 <- expectRight (initCheckedEnv False False True (loSig linkedAB)) "init env for useAssumed assumptions"
+    case lmBindings (loTarget linkedAB) of
+        [aBind, uBind]
+            | Just aTy <- ohbType aBind
+            , Just uTy <- ohbType uBind
+            , Just uE <- ohbBody uBind -> case extendAssumedInEnv envAB0 (ohbName aBind) aTy (ohbReason aBind) of
+                CheckPassed envAB1 _ _ -> case checkAndExtendEnv envAB1 (ohbName uBind) OhsVerified uTy uE of
+                    CheckPassed _ (Just roots) _ ->
+                        expect (roots == Set.singleton ("UpBundle.opaqueVal", 1)) ("expected assumption UpBundle.opaqueVal@1, got " ++ show roots)
+                    _ -> expect False "useAssumed in bundle failed check"
+                _ -> expect False "assumed binding in bundle failed kind-check"
+        _ -> expect False "expected 2 bindings in useAssumed bundle"
+
+    -- 5. Tree-shaken --entry usePlain drops OhsAssumed and evaluates standalone with zero assumptions.
+    plainBundle <- expectRight (bundleLinkedOhs True ["usePlain"] linked) "tree-shake usePlain"
+    expect (length (ohsDecls plainBundle) == 1) "usePlain bundle should have 1 decl (Nat)"
+    expect (all ((/= OhsAssumed) . ohbStatus) (ohsBindings plainBundle)) "usePlain bundle must drop unrelated OhsAssumed"
+    _ <- expectRight (checkLinkedOhs True True True [] plainBundle) "verify usePlain bundle standalone"
+
+    -- 6. Reject unknown and skipped --entry bindings.
+    expectLeftWith "unknown --entry" (bundleLinkedOhs True ["noSuch"] linked) "unknown --entry must fail"
+    expectLeftWith "cannot bundle skipped --entry" (bundleLinkedOhs True ["skippedTarget"] linked) "skipped --entry must fail"
+    putStrLn "PASS TestOhsLink: standalone bundling and --entry tree-shaking (SlotEq preservation, OhsAssumed soundness, tamper rejection)"
 
 -- | Count free de Bruijn variable references in an expression above @cutoff@.
 countFreeVars :: Int -> Expr -> Int
@@ -958,12 +1239,29 @@ testExportedPair upPath downPath = do
             downTampered <- expectRight (stampOhsAbiHashes down{ohsBindings = badDownBinds, ohsKernelChecked = True}) "restamp tampered down"
             expectLeftWith "verification failed in DepLinkDown" (checkLinkedOhs False False False [up] downTampered) "tampered DepLinkDown.ohs with checked=True must fail"
         Nothing -> expect False "no mutable binding found in DepLinkDown.ohs"
+    -- Verify on-disk -I auto-discovery and real-Core tree-shaken bundling on DepLinkUp/DepLinkDown.
+    let parentDir p = case dropWhile (/= '/') (reverse p) of
+            "" -> "."
+            '/' : rest -> if null rest then "/" else reverse rest
+            rest -> reverse rest
+    autoUps <- discoverOhsDeps [parentDir upPath] [] down >>= flip expectRight "on-disk discoverOhsDeps for DepLinkDown"
+    expect (map ohsModuleName autoUps == ["DepLinkUp"]) ("expected [DepLinkUp], got " ++ show (map ohsModuleName autoUps))
+    fullReal <- expectRight (bundleLinkedOhs True [] linked) "full real bundle DepLinkDown"
+    shakenReal <- expectRight (bundleLinkedOhs True ["succViaId"] linked) "tree-shaken real bundle DepLinkDown.succViaId"
+    expect
+        (length (ohsBindings shakenReal) < length (ohsBindings fullReal) && length (ohsDecls shakenReal) < length (ohsDecls fullReal))
+        ( "expected tree-shaken succViaId bundle to shrink both bindings and decls: shaken="
+            ++ show (length (ohsBindings shakenReal), length (ohsDecls shakenReal))
+            ++ " full="
+            ++ show (length (ohsBindings fullReal), length (ohsDecls fullReal))
+        )
+    _ <- expectRight (checkLinkedOhs True True False [] shakenReal) "verify real tree-shaken succViaId bundle standalone"
     putStrLn
         ( "PASS TestOhsLink: exported pair verified ("
             ++ show totalUpRefs
             ++ " upstream variable references, "
             ++ show mutRej
-            ++ " downstream mutations rejected, ABI + kernel tampers rejected)"
+            ++ " downstream mutations rejected, ABI + kernel tampers rejected, -I discovery + bundle verified)"
         )
 
 main :: IO ()
@@ -977,6 +1275,8 @@ main = do
     testSyntheticTamper
     testOldFormat
     testTransparentGroupAbi
+    testSearchPathDiscovery
+    testBundleAndTreeShake
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath

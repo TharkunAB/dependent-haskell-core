@@ -1803,6 +1803,44 @@ of the upstream modules again. The increments, in the order of the work:
     conflicts; tampered opaque/downstream bodies with `ohsKernelChecked = True`
     still fail kernel verification; `dhcore-check`, `test-ohs-link`,
     `dhcore-comb`, and `test-comb` stay GHC-free.
+- **Increment 5c: `-I`/`-i` search-path auto-discovery and standalone closed
+  `.ohs` v4 bundling (`--bundle` / `--entry`).** Done.
+  - Search-path discovery (`discoverOhsDeps`, `discoverOhsUpstreamRoots`,
+    `discoverOhsWith`, `ohsCandidatePaths` in `importer/DHCoreHost/Link.hs`;
+    Note `[Search-path .ohs discovery]`): `dhcore-check`, `dhcore-comb`,
+    `dhcore-export`, and `dhcore-import-dep` accept repeatable `-I DIR` and
+    `-i DIR` flags alongside explicit `--dep FILE.ohs`. Discovery inspects
+    `ohsImportModules` with `inspectOhsBytes`, matches both
+    `<Mod.Name>.ohs` and `<Mod/Name>.ohs` across all search directories,
+    deduplicates against explicit `--dep` files, rejects missing, ambiguous,
+    mismatched, or cyclic dependencies, and returns upstreams in topological
+    order. In `dhcore-export` and `dhcore-import-dep`, combining `--dep` with
+    `-I`/`-i` resolves transitive upstream `.ohs` artifacts automatically.
+  - Standalone closed bundling and tree-shaking (`bundleLinkedOhs` in
+    `importer/DHCoreHost/Link.hs`; `--bundle OUT.ohs` and repeatable
+    `--entry NAME` in `importer/DepCheck.hs`; Note `[Standalone closed .ohs
+    bundling and tree-shaking]`): requires zero changes to `.ohs` v4.
+    `dhcore-check` verifies every upstream and target binding with the kernel
+    first (rejecting `mutate` mode and failing before writing on any check
+    error) and emits a closed `.ohs` v4 module (`ohsImportModules = []`,
+    `ohsGlobalImports = []`, `DeclDef` only, `ohsKernelChecked = True`). When
+    `--entry` is omitted, the bundle contains the full non-skipped linked
+    closure. When one or more `--entry` names are given (matching plain
+    `ohbName` or qualified `Mod.Name` in the target module and failing on
+    unknown or `OhsSkipped` entries), backward de Bruijn reachability keeps
+    only reachable bindings (preserving both `SlotVal` and `SlotEq` slots of
+    reachable `OhsTransparent` bindings and keeping reachable `OhsAssumed`
+    bindings as `OhsAssumed` so `[assumes: ...]` reporting stays intact) and
+    closes declarations transitively under `declRefs`.
+  - Acceptance: unit tests in `importer/TestOhsLink.hs` and end-to-end
+    real-Core checks in `scripts/check.sh` cover `-I`/`-i` chain and
+    hierarchical (`<Mod/Name>.ohs` and `<Mod.Name>.ohs`) discovery,
+    transitive `--dep` resolution in `dhcore-export` and `dhcore-import-dep`,
+    ambiguity and cycle rejection, `--entry` tree-shaking on `DepLinkTop`
+    (shrinking 23 -> 6 bindings and 7 -> 4 decls), standalone `dhcore-check`
+    and `dhcore-comb --format eval` on the closed bundle with zero flags,
+    `[assumes: ...]` preservation on bundled `OpaqueDownstream`, tamper
+    rejection on standalone bundles, and GHC-free `ldd` checks.
 
 ## Compiler limitations that shape the design
 

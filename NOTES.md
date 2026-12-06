@@ -1393,3 +1393,26 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
   and remain ABI-compatible when the group body changes. When Slice 11f
   adds a native `letrec` (thesis section 5.13.1), that native form replaces
   L1's encoding.
+* **Search-path auto-discovery (`-I` / `-i`) and standalone closed `.ohs` v4
+  bundling (`--bundle` / `--entry`):** `DHCoreHost.Link` adds GHC-free
+  search-path discovery (`discoverOhsDeps`, `discoverOhsUpstreamRoots`,
+  `discoverOhsWith`, `ohsCandidatePaths`) and closed bundling
+  (`bundleLinkedOhs`) with zero changes to `.ohs` v4 or `src/DHCore/`.
+  - Discovery walks `ohsImportModules` with `inspectOhsBytes`, matches both
+    `<Mod.Name>.ohs` and `<Mod/Name>.ohs` across every `-I`/`-i` directory
+    (rejecting duplicates across search directories as ambiguous instead of
+    shadowing), gives explicit `--dep` files precedence to deduplicate
+    overlapping paths, checks module names and cycles before decoding, and
+    returns topologically sorted upstreams.
+  - A standalone bundle is a closed `.ohs` v4 module (`ohsImportModules = []`,
+    `ohsGlobalImports = []`, `DeclDef` only). `dhcore-check --bundle`
+    verifies every upstream and target binding with the kernel before writing
+    the bundle and rejects `mutate` mode. When `--entry` flags are given,
+    `bundleLinkedOhs` computes the backward de Bruijn closure over the
+    combined telescope (`traverseVarsTy` / `traverseVarsExpr`), keeping both
+    slots of any reachable `OhsTransparent` binding, keeping reachable
+    `OhsAssumed` bindings as `OhsAssumed` so `[assumes: ...]` reporting
+    remains sound, compacting reachable declarations in original `loSig`
+    order, qualifying upstream display names (`Mod.name`) while keeping
+    target names plain and canonical `ohbKey`s unchanged, and stamping
+    canonical ABI hashes.
