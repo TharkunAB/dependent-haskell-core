@@ -18,6 +18,9 @@ module DHCore.Dep.Logical.Positivity (
     countTypeParams (..),
 
     -- * Declaration-bounded types and kinds
+    noTopETy (..),
+    checkNoTopETy (..),
+    noTopETyShift (..),
     DeclBoundTy (..),
     DeclBoundTys (..),
     DeclBoundKind (..),
@@ -60,8 +63,10 @@ import DHCore.Arith (LE (..), LTNat, Tri (..), leSuccR, leToLtSucc, ltLeTrans, t
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Lookup (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
     ConSpine (..),
+    Expr (..),
     Kind (..),
     Ty (..),
+    shiftE (..),
     tConSpine (..),
  )
 import DHCore.Type (decEqNat)
@@ -154,6 +159,111 @@ countTypeParams [] = Zero
 countTypeParams (KType : ks) = Succ (countTypeParams ks)
 countTypeParams (_ : ks) = countTypeParams ks
 
+{- | Reject synthetic 'ETy' heads (including under 'ECast'/'ECastR') inside
+@TTm e@ terms of declaration signatures. 'ETy' has no typing rule in
+'DHCore.Dep.Typing.HasType', so every well-typed term satisfies 'noTopETy'.
+-}
+noTopETy :: Expr -> Bool
+noTopETy (ETy _) = False
+noTopETy (ECast e _) = noTopETy e
+noTopETy (ECastR e _) = noTopETy e
+noTopETy (EVar _) = True
+noTopETy (EMatch _) = True
+noTopETy (ELam _ _) = True
+noTopETy (ELamR _ _ _) = True
+noTopETy (EApp _ _) = True
+noTopETy (ETLam _ _) = True
+noTopETy (ETApp _ _) = True
+noTopETy (ECoLam _ _ _) = True
+noTopETy (ECoLamR _ _ _) = True
+noTopETy (EPack _ _ _) = True
+noTopETy (EUnpackPack _ _ _ _) = True
+noTopETy (EUnpackCase _ _ _ _) = True
+noTopETy (EUnpackNested _ _ _ _) = True
+noTopETy (EUnpack _ _ _ _) = True
+noTopETy (EPrivateField _ _ _) = True
+noTopETy (EObservedCase _ _ _ _ _) = True
+noTopETy (EObservedField _ _ _) = True
+noTopETy (ECoApp _ _) = True
+noTopETy (ECoAppR _ _) = True
+noTopETy (ECon _ _ _ _ _ _ _) = True
+noTopETy (ECase _ _ _) = True
+noTopETy (ECaseMatch _ _ _ _) = True
+noTopETy (ECaseLit _ _ _ _ _) = True
+noTopETy (ECaseR _ _ _ _ _) = True
+noTopETy (ELet _ _ _) = True
+noTopETy (EFix _ _) = True
+noTopETy (ELit _) = True
+noTopETy (EAbsurd _ _) = True
+
+-- | Decide @noTopETy e :~: True@.
+checkNoTopETy :: foreach (e :: Expr) -> Maybe (noTopETy e :~: True)
+checkNoTopETy (ETy _) = Nothing
+checkNoTopETy (ECast e _) = checkNoTopETy e
+checkNoTopETy (ECastR e _) = checkNoTopETy e
+checkNoTopETy (EVar _) = Just Refl
+checkNoTopETy (EMatch _) = Just Refl
+checkNoTopETy (ELam _ _) = Just Refl
+checkNoTopETy (ELamR _ _ _) = Just Refl
+checkNoTopETy (EApp _ _) = Just Refl
+checkNoTopETy (ETLam _ _) = Just Refl
+checkNoTopETy (ETApp _ _) = Just Refl
+checkNoTopETy (ECoLam _ _ _) = Just Refl
+checkNoTopETy (ECoLamR _ _ _) = Just Refl
+checkNoTopETy (EPack _ _ _) = Just Refl
+checkNoTopETy (EUnpackPack _ _ _ _) = Just Refl
+checkNoTopETy (EUnpackCase _ _ _ _) = Just Refl
+checkNoTopETy (EUnpackNested _ _ _ _) = Just Refl
+checkNoTopETy (EUnpack _ _ _ _) = Just Refl
+checkNoTopETy (EPrivateField _ _ _) = Just Refl
+checkNoTopETy (EObservedCase _ _ _ _ _) = Just Refl
+checkNoTopETy (EObservedField _ _ _) = Just Refl
+checkNoTopETy (ECoApp _ _) = Just Refl
+checkNoTopETy (ECoAppR _ _) = Just Refl
+checkNoTopETy (ECon _ _ _ _ _ _ _) = Just Refl
+checkNoTopETy (ECase _ _ _) = Just Refl
+checkNoTopETy (ECaseMatch _ _ _ _) = Just Refl
+checkNoTopETy (ECaseLit _ _ _ _ _) = Just Refl
+checkNoTopETy (ECaseR _ _ _ _ _) = Just Refl
+checkNoTopETy (ELet _ _ _) = Just Refl
+checkNoTopETy (EFix _ _) = Just Refl
+checkNoTopETy (ELit _) = Just Refl
+checkNoTopETy (EAbsurd _ _) = Just Refl
+
+-- | Shifting preserves 'noTopETy'.
+noTopETyShift :: foreach (c :: Nat) (e :: Expr) -> noTopETy e :~: True -> noTopETy (shiftE c e) :~: True
+noTopETyShift _ (ETy _) eq = case eq of {}
+noTopETyShift c (ECast e _) eq = noTopETyShift c e eq
+noTopETyShift c (ECastR e _) eq = noTopETyShift c e eq
+noTopETyShift _ (EVar _) _ = Refl
+noTopETyShift _ (EMatch _) _ = Refl
+noTopETyShift _ (ELam _ _) _ = Refl
+noTopETyShift _ (ELamR _ _ _) _ = Refl
+noTopETyShift _ (EApp _ _) _ = Refl
+noTopETyShift _ (ETLam _ _) _ = Refl
+noTopETyShift _ (ETApp _ _) _ = Refl
+noTopETyShift _ (ECoLam _ _ _) _ = Refl
+noTopETyShift _ (ECoLamR _ _ _) _ = Refl
+noTopETyShift _ (EPack _ _ _) _ = Refl
+noTopETyShift _ (EUnpackPack _ _ _ _) _ = Refl
+noTopETyShift _ (EUnpackCase _ _ _ _) _ = Refl
+noTopETyShift _ (EUnpackNested _ _ _ _) _ = Refl
+noTopETyShift _ (EUnpack _ _ _ _) _ = Refl
+noTopETyShift _ (EPrivateField _ _ _) _ = Refl
+noTopETyShift _ (EObservedCase _ _ _ _ _) _ = Refl
+noTopETyShift _ (EObservedField _ _ _) _ = Refl
+noTopETyShift _ (ECoApp _ _) _ = Refl
+noTopETyShift _ (ECoAppR _ _) _ = Refl
+noTopETyShift _ (ECon _ _ _ _ _ _ _) _ = Refl
+noTopETyShift _ (ECase _ _ _) _ = Refl
+noTopETyShift _ (ECaseMatch _ _ _ _) _ = Refl
+noTopETyShift _ (ECaseLit _ _ _ _ _) _ = Refl
+noTopETyShift _ (ECaseR _ _ _ _ _) _ = Refl
+noTopETyShift _ (ELet _ _ _) _ = Refl
+noTopETyShift _ (EFix _ _) _ = Refl
+noTopETyShift _ (ELit _) _ = Refl
+noTopETyShift _ (EAbsurd _ _) _ = Refl
+
 {- | Witness that every type constructor in @t@ has index strictly below
 @bound@, and that @t@ stays inside the Level-0 Slice 10a-1 type grammar.
 -}
@@ -198,7 +308,7 @@ data DeclBoundTy bound t where
         DeclBoundTys bound ts ->
         DeclBoundTys bound fs ->
         DeclBoundTy bound (TPro d i ts fs)
-    DBTm :: DeclBoundTy bound (TTm e)
+    DBTm :: noTopETy e :~: True -> DeclBoundTy bound (TTm e)
 
 -- | 'DeclBoundTy' on every type in a list.
 type DeclBoundTys :: Nat -> List Ty -> Type
@@ -288,7 +398,9 @@ checkDeclBoundTy bound (TPro d _ ts fs) = case checkLT d bound of
         Just dts -> case checkDeclBoundTys bound fs of
             Nothing -> Nothing
             Just dfs -> Just (DBPro lt dts dfs)
-checkDeclBoundTy _ (TTm _) = Just DBTm
+checkDeclBoundTy _ (TTm e) = case checkNoTopETy e of
+    Nothing -> Nothing
+    Just nt -> Just (DBTm nt)
 checkDeclBoundTy _ (TFam _ _) = Nothing
 checkDeclBoundTy _ (TExists _ _ _) = Nothing
 checkDeclBoundTy _ (THidden _) = Nothing
@@ -687,7 +799,7 @@ declBoundWeakenTy le (DBApp df da) =
     DBApp (declBoundWeakenTy le df) (declBoundWeakenTy le da)
 declBoundWeakenTy le (DBPro lt dts dfs) =
     DBPro (ltLeTrans lt le) (declBoundWeakenTys le dts) (declBoundWeakenTys le dfs)
-declBoundWeakenTy _ DBTm = DBTm
+declBoundWeakenTy _ (DBTm nt) = DBTm nt
 
 -- | Weaken a 'DeclBoundTys' bound monotonically.
 declBoundWeakenTys ::
