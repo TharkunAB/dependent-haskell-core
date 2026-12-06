@@ -109,6 +109,8 @@ check CorePrepRetainedCoerceArg "cannot transport constructed retained indices" 
   -O0 -c CorePrepRetainedCoerceArg.hs
 check ExistsPatSynBuilderIface "does not match its declared type" ExistsPatSynBuilderIface \
   --make -O1 Client.hs
+check UninterpTableIfaceApplyPanic "applyTypeToArgs" UninterpTableIfaceApplyPanic \
+  --make -O1 Client.hs
 
 # Check whether -O0 with -fexpose-all-unfoldings -fno-omit-interface-pragmas drops all unfoldings.
 mkdir -p "$WORK/O0DepDropUnfoldings"
