@@ -1,0 +1,755 @@
+{-# LANGUAGE AllowAmbiguousTypes #-}
+{-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
+{-# LANGUAGE NoListTuplePuns #-}
+{-# OPTIONS_GHC -Werror=incomplete-patterns #-}
+
+{- | Strict positivity and guardedness checks for signatures of the standalone
+Slice 10a logical fragment.
+
+See Note [Strict positivity and guarded newtypes in Slice 10a] and
+Note [Telescopic declaration bounds and positivity].
+-}
+module DHCore.Dep.Logical.Positivity (
+    -- * Parameter environment for datatype telescopes
+    ParamEnv,
+    paramEnvAcc (..),
+    paramEnv (..),
+    countTypeParams (..),
+
+    -- * Declaration-bounded types and kinds
+    DeclBoundTy (..),
+    DeclBoundTys (..),
+    DeclBoundKind (..),
+    LogicalParamKinds (..),
+    checkDeclBoundTy (..),
+    checkDeclBoundTys (..),
+    checkDeclBoundKind (..),
+    checkLogicalParamKinds (..),
+
+    -- * Strict positivity for algebraic datatypes
+    UniformSelfArgs (..),
+    StrictPosTy (..),
+    StrictPosSlots (..),
+    StrictPosCon (..),
+    StrictPosCons (..),
+    StrictPosDecl (..),
+    StrictPosDecls (..),
+    StrictPosSig,
+    LogicalSig,
+    checkUniformSelfArgs (..),
+    checkStrictPosTy (..),
+    checkStrictPosSlots (..),
+    checkStrictPosCon (..),
+    checkStrictPosCons (..),
+    checkStrictPosDecl (..),
+    checkStrictPosDecls (..),
+    checkLogicalSig (..),
+
+    -- * Lookup and monotonicity lemmas
+    strictPosDeclAt (..),
+    declBoundWeakenTy (..),
+    declBoundWeakenTys (..),
+    declBoundWeakenKind (..),
+    logicalParamKindsAt (..),
+    AllJustLt (..),
+    lookupParamEnvJust (..),
+) where
+
+import DHCore.Arith (LE (..), LTNat, Tri (..), leSuccR, leToLtSucc, ltLeTrans, tri)
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Lookup (..), Sig, Slot (..))
+import DHCore.Dep.Syntax (
+    ConSpine (..),
+    Kind (..),
+    Ty (..),
+    tConSpine (..),
+ )
+import DHCore.Type (decEqNat)
+import Data.Decision (Dec (..))
+import Data.Kind (Type)
+import Data.Nat.Dependent (Nat (..))
+import Data.Nat.Order.Dependent (leRefl)
+import Data.Type.Equality ((:~:) (Refl))
+import GHC.List (List)
+
+{- Note [Strict positivity and guarded newtypes in Slice 10a]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+In unconstrained Dependent Core ('DHCore.Dep.Typing.HasType'), non-termination
+arises from three independent sources even before adding @Type :: Type@:
+
+  1. General recursion ('EFix').
+  2. Non-strictly-positive algebraic datatypes such as
+     @data Bad = MkBad (Bad -> Void)@, which inhabit @Void@ without 'EFix'.
+  3. Unguarded recursive newtypes such as
+     @newtype Bad = MkBad (Bad -> Void)@, which inhabit @Void@ through
+     'RCoNew' casts without 'EFix'.
+
+A fourth source is impredicative type-level existential slots ('SEx KType' or
+'SEx (KFun ...)') paired with GADT equalities, such as
+@data S = forall b. MkS (b :~: S) (b -> Void)@, which hide a negative
+occurrence of @S@ behind the existential @b@. Type families ('MkFamilyDecl')
+can also hide negative recursion or diverge.
+
+This module enforces four rules on a signature 'Sig' for standalone Slice 10a
+(no @system-de@ Core modality and no @-XSizedTypes@ Core primitives yet):
+
+  * Every declaration at index @d@ uses only parameters of kind 'KType' or
+    @KTy a@ where @a@ mentions only earlier declarations @d' < d@.
+  * Every algebraic datatype ('MkDecl') at index @d@ mentions only earlier
+    declarations @d' < d@ in existential index kinds and GADT equations, and
+    mentions @d@ itself only in strictly positive positions of 'SField' and
+    'SRField' types with uniform 'KType' parameters. Existential slots must
+    have index kind @KTy a@ (as in @Vec@), never 'KType' or 'KFun'.
+  * Every newtype ('MkNewDecl') at index @d@ is strictly acyclic: its
+    representation type mentions only earlier declarations @d' < d@.
+  * Type families ('MkFamilyDecl') are rejected in Slice 10a-1.
+
+Slice 10a-2 extends this foundation with standalone AVW17 sized inductive and
+coinductive fixpoints in "DHCore.Dep.Logical.Sized". Connecting GHC Core
+@%L@/@%P@ modalities and @GHC.Size@ stays in Slice 10b.
+-}
+
+{- Note [Telescopic declaration bounds and positivity]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A signature @sig = [decl_0, decl_1, ..., decl_{n-1}]@ is checked in index order
+starting at @bound = Zero@. Declaration @d@ receives @bound = d@:
+
+  * 'DeclBoundTy bound t' witnesses that @t@ contains no 'TFam', 'TExists',
+    'THidden', 'TCast', 'TCo', 'TAll _ KType _', or 'TAll _ (KFun _ _ _) _',
+    and that every 'TCon d'' and 'TPro d'' in @t@ satisfies @d' < bound@.
+  * 'TTm e' always has kind @KTy a@ (never 'KType'), so 'DBTm' cannot
+    introduce a negative type-level recursion; expression-level termination
+    is enforced by 'DHCore.Dep.Logical.Typing.LogicalHasType'.
+  * 'StrictPosTy d ks penv t' allows @d@ itself in strictly positive positions
+    ('SPSelf', right of 'TArr'/'TPi'/'TAll (KTy _)'/'TCoArr'/'TCoArrR') with
+    uniform 'KType' parameters tracked in 'ParamEnv', while keeping every
+    negative or domain position under 'DeclBoundTy d'.
+
+Telescopic ordering gives a well-founded lexicographic measure @(d, skel)@ for
+newtype unfolding in "DHCore.Dep.Logical.Skeleton" and for cast invariance in
+"DHCore.Dep.Logical.NbE", so GHC certifies every proof 100% total.
+-}
+
+{- | De Bruijn map from declaration telescope variables to 'KType' parameter
+positions. @Just k@ marks the @k@-th 'KType' parameter of the declaration;
+@Nothing@ marks an index, coercion, or retained-field binder.
+-}
+type ParamEnv = List (Maybe Nat)
+
+-- | Build 'ParamEnv' in de Bruijn telescope order alongside a 'KType' counter.
+paramEnvAcc :: ParamEnv -> Nat -> List Kind -> ParamEnv
+paramEnvAcc acc _ [] = acc
+paramEnvAcc acc k (KType : ks) = paramEnvAcc (Just k : acc) (Succ k) ks
+paramEnvAcc acc k (_ : ks) = paramEnvAcc (Nothing : acc) k ks
+
+-- | The de Bruijn 'ParamEnv' of a declaration's parameter kinds.
+paramEnv :: List Kind -> ParamEnv
+paramEnv ks = paramEnvAcc [] Zero ks
+
+-- | Count the 'KType' parameters of a declaration.
+countTypeParams :: List Kind -> Nat
+countTypeParams [] = Zero
+countTypeParams (KType : ks) = Succ (countTypeParams ks)
+countTypeParams (_ : ks) = countTypeParams ks
+
+{- | Witness that every type constructor in @t@ has index strictly below
+@bound@, and that @t@ stays inside the Level-0 Slice 10a-1 type grammar.
+-}
+type DeclBoundTy :: Nat -> Ty -> Type
+data DeclBoundTy bound t where
+    DBVar :: DeclBoundTy bound (TVar x)
+    DBMatch :: DeclBoundTy bound TMatchability
+    DBPrim :: DeclBoundTy bound (TPrim p)
+    DBArr ::
+        DeclBoundTy bound mf ->
+        DeclBoundTy bound a ->
+        DeclBoundTy bound b ->
+        DeclBoundTy bound (TArr mf a b)
+    DBPi ::
+        DeclBoundTy bound a ->
+        DeclBoundTy bound b ->
+        DeclBoundTy bound (TPi vis a b)
+    DBAllIdx ::
+        DeclBoundTy bound mf ->
+        DeclBoundTy bound a ->
+        DeclBoundTy bound b ->
+        DeclBoundTy bound (TAll mf (KTy a) b)
+    DBCoArr ::
+        DeclBoundTy bound t1 ->
+        DeclBoundTy bound t2 ->
+        DeclBoundTy bound b ->
+        DeclBoundTy bound (TCoArr t1 t2 b)
+    DBCoArrR ::
+        DeclBoundTy bound t1 ->
+        DeclBoundTy bound t2 ->
+        DeclBoundTy bound b ->
+        DeclBoundTy bound (TCoArrR t1 t2 b)
+    DBCon ::
+        LTNat d bound ->
+        DeclBoundTy bound (TCon d)
+    DBApp ::
+        DeclBoundTy bound f ->
+        DeclBoundTy bound a ->
+        DeclBoundTy bound (TApp f a)
+    DBPro ::
+        LTNat d bound ->
+        DeclBoundTys bound ts ->
+        DeclBoundTys bound fs ->
+        DeclBoundTy bound (TPro d i ts fs)
+    DBTm :: DeclBoundTy bound (TTm e)
+
+-- | 'DeclBoundTy' on every type in a list.
+type DeclBoundTys :: Nat -> List Ty -> Type
+data DeclBoundTys bound ts where
+    DBTysNil :: DeclBoundTys bound []
+    DBTysCons ::
+        DeclBoundTy bound t ->
+        DeclBoundTys bound ts ->
+        DeclBoundTys bound (t : ts)
+
+-- | Witness that a kind belongs to the Slice 10a-1 declaration grammar below @bound@.
+type DeclBoundKind :: Nat -> Kind -> Type
+data DeclBoundKind bound k where
+    DBKType :: DeclBoundKind bound KType
+    DBKTy :: DeclBoundTy bound a -> DeclBoundKind bound (KTy a)
+
+-- | Every parameter kind of a declaration satisfies 'DeclBoundKind' below @bound@.
+type LogicalParamKinds :: Nat -> List Kind -> Type
+data LogicalParamKinds bound ks where
+    LPKNil :: LogicalParamKinds bound []
+    LPKCons ::
+        DeclBoundKind bound k ->
+        LogicalParamKinds bound ks ->
+        LogicalParamKinds bound (k : ks)
+
+-- | Decide @LTNat d bound@.
+checkLT :: foreach (d :: Nat) (bound :: Nat) -> Maybe (LTNat d bound)
+checkLT d bound = case tri d bound of
+    TriLt lt -> Just lt
+    TriEq _ -> Nothing
+    TriGt _ _ _ -> Nothing
+
+-- | Decide 'DeclBoundTy'.
+checkDeclBoundTy :: foreach (bound :: Nat) (t :: Ty) -> Maybe (DeclBoundTy bound t)
+checkDeclBoundTy _ (TVar _) = Just DBVar
+checkDeclBoundTy _ TMatchability = Just DBMatch
+checkDeclBoundTy _ (TPrim _) = Just DBPrim
+checkDeclBoundTy bound (TArr mf a b) = case checkDeclBoundTy bound mf of
+    Nothing -> Nothing
+    Just dmf -> case checkDeclBoundTy bound a of
+        Nothing -> Nothing
+        Just da -> case checkDeclBoundTy bound b of
+            Nothing -> Nothing
+            Just db -> Just (DBArr dmf da db)
+checkDeclBoundTy bound (TPi _ a b) = case checkDeclBoundTy bound a of
+    Nothing -> Nothing
+    Just da -> case checkDeclBoundTy bound b of
+        Nothing -> Nothing
+        Just db -> Just (DBPi da db)
+checkDeclBoundTy bound (TAll mf (KTy a) b) = case checkDeclBoundTy bound mf of
+    Nothing -> Nothing
+    Just dmf -> case checkDeclBoundTy bound a of
+        Nothing -> Nothing
+        Just da -> case checkDeclBoundTy bound b of
+            Nothing -> Nothing
+            Just db -> Just (DBAllIdx dmf da db)
+checkDeclBoundTy _ (TAll _ KType _) = Nothing
+checkDeclBoundTy _ (TAll _ (KUnboxed _) _) = Nothing
+checkDeclBoundTy _ (TAll _ (KFun _ _ _) _) = Nothing
+checkDeclBoundTy bound (TCoArr t1 t2 b) = case checkDeclBoundTy bound t1 of
+    Nothing -> Nothing
+    Just d1 -> case checkDeclBoundTy bound t2 of
+        Nothing -> Nothing
+        Just d2 -> case checkDeclBoundTy bound b of
+            Nothing -> Nothing
+            Just db -> Just (DBCoArr d1 d2 db)
+checkDeclBoundTy bound (TCoArrR t1 t2 b) = case checkDeclBoundTy bound t1 of
+    Nothing -> Nothing
+    Just d1 -> case checkDeclBoundTy bound t2 of
+        Nothing -> Nothing
+        Just d2 -> case checkDeclBoundTy bound b of
+            Nothing -> Nothing
+            Just db -> Just (DBCoArrR d1 d2 db)
+checkDeclBoundTy bound (TCon d) = case checkLT d bound of
+    Nothing -> Nothing
+    Just lt -> Just (DBCon lt)
+checkDeclBoundTy bound (TApp f a) = case checkDeclBoundTy bound f of
+    Nothing -> Nothing
+    Just df -> case checkDeclBoundTy bound a of
+        Nothing -> Nothing
+        Just da -> Just (DBApp df da)
+checkDeclBoundTy bound (TPro d _ ts fs) = case checkLT d bound of
+    Nothing -> Nothing
+    Just lt -> case checkDeclBoundTys bound ts of
+        Nothing -> Nothing
+        Just dts -> case checkDeclBoundTys bound fs of
+            Nothing -> Nothing
+            Just dfs -> Just (DBPro lt dts dfs)
+checkDeclBoundTy _ (TTm _) = Just DBTm
+checkDeclBoundTy _ (TFam _ _) = Nothing
+checkDeclBoundTy _ (TExists _ _ _) = Nothing
+checkDeclBoundTy _ (THidden _) = Nothing
+checkDeclBoundTy _ (TCast _ _) = Nothing
+checkDeclBoundTy _ (TCo _) = Nothing
+
+-- | Decide 'DeclBoundTys'.
+checkDeclBoundTys :: foreach (bound :: Nat) (ts :: List Ty) -> Maybe (DeclBoundTys bound ts)
+checkDeclBoundTys _ [] = Just DBTysNil
+checkDeclBoundTys bound (t : ts) = case checkDeclBoundTy bound t of
+    Nothing -> Nothing
+    Just dt -> case checkDeclBoundTys bound ts of
+        Nothing -> Nothing
+        Just dts -> Just (DBTysCons dt dts)
+
+-- | Decide 'DeclBoundKind'.
+checkDeclBoundKind :: foreach (bound :: Nat) (k :: Kind) -> Maybe (DeclBoundKind bound k)
+checkDeclBoundKind _ KType = Just DBKType
+checkDeclBoundKind bound (KTy a) = case checkDeclBoundTy bound a of
+    Nothing -> Nothing
+    Just da -> Just (DBKTy da)
+checkDeclBoundKind _ (KUnboxed _) = Nothing
+checkDeclBoundKind _ (KFun _ _ _) = Nothing
+
+-- | Decide 'LogicalParamKinds'.
+checkLogicalParamKinds :: foreach (bound :: Nat) (ks :: List Kind) -> Maybe (LogicalParamKinds bound ks)
+checkLogicalParamKinds _ [] = Just LPKNil
+checkLogicalParamKinds bound (k : ks) = case checkDeclBoundKind bound k of
+    Nothing -> Nothing
+    Just dk -> case checkLogicalParamKinds bound ks of
+        Nothing -> Nothing
+        Just dks -> Just (LPKCons dk dks)
+
+{- | Witness that the arguments @ts@ of a recursive occurrence @tConApp d ts@
+pass each 'KType' parameter uniformly (matching @Just k@ in @penv@) and keep
+every index parameter strictly bounded below @d@.
+-}
+type UniformSelfArgs :: Nat -> ParamEnv -> List Kind -> Nat -> List Ty -> Type
+data UniformSelfArgs d penv ks k ts where
+    USANil :: UniformSelfArgs d penv [] k []
+    USAType ::
+        Lookup penv x (Just k) ->
+        UniformSelfArgs d penv ks (Succ k) ts ->
+        UniformSelfArgs d penv (KType : ks) k (TVar x : ts)
+    USAIdx ::
+        DeclBoundTy d arg ->
+        UniformSelfArgs d penv ks k ts ->
+        UniformSelfArgs d penv (KTy a : ks) k (arg : ts)
+
+-- | Witness that datatype @d@ occurs only strictly positively in field type @t@.
+type StrictPosTy :: Nat -> List Kind -> ParamEnv -> Ty -> Type
+data StrictPosTy d ks penv t where
+    SPBase ::
+        DeclBoundTy d t ->
+        StrictPosTy d ks penv t
+    SPSelf ::
+        tConSpine t :~: IsConSpine d ts ->
+        UniformSelfArgs d penv ks Zero ts ->
+        StrictPosTy d ks penv t
+    SPArr ::
+        DeclBoundTy d mf ->
+        DeclBoundTy d a ->
+        StrictPosTy d ks penv b ->
+        StrictPosTy d ks penv (TArr mf a b)
+    SPPi ::
+        DeclBoundTy d a ->
+        StrictPosTy d ks (Nothing : penv) b ->
+        StrictPosTy d ks penv (TPi vis a b)
+    SPAllIdx ::
+        DeclBoundTy d mf ->
+        DeclBoundTy d a ->
+        StrictPosTy d ks (Nothing : penv) b ->
+        StrictPosTy d ks penv (TAll mf (KTy a) b)
+    SPCoArr ::
+        DeclBoundTy d t1 ->
+        DeclBoundTy d t2 ->
+        StrictPosTy d ks (Nothing : penv) b ->
+        StrictPosTy d ks penv (TCoArr t1 t2 b)
+    SPCoArrR ::
+        DeclBoundTy d t1 ->
+        DeclBoundTy d t2 ->
+        StrictPosTy d ks (Nothing : penv) b ->
+        StrictPosTy d ks penv (TCoArrR t1 t2 b)
+
+{- | Strict positivity of a constructor telescope at declaration @d@.
+Existential slots must have index kind @KTy a@ with @a@ bounded below @d@;
+equation sides must be bounded below @d@; 'SField' and 'SRField' types must
+satisfy 'StrictPosTy'.
+-}
+type StrictPosSlots :: Nat -> List Kind -> ParamEnv -> List Slot -> Type
+data StrictPosSlots d ks penv slots where
+    SPSNil :: StrictPosSlots d ks penv []
+    SPSExIdx ::
+        DeclBoundTy d a ->
+        StrictPosSlots d ks (Nothing : penv) slots ->
+        StrictPosSlots d ks penv (SEx (KTy a) : slots)
+    SPSEq ::
+        DeclBoundTy d l ->
+        DeclBoundTy d r ->
+        StrictPosSlots d ks (Nothing : penv) slots ->
+        StrictPosSlots d ks penv (SEq (MkEqn l r) : slots)
+    SPSEqR ::
+        DeclBoundTy d l ->
+        DeclBoundTy d r ->
+        StrictPosSlots d ks penv slots ->
+        StrictPosSlots d ks penv (SEqR (MkEqn l r) : slots)
+    SPSPrim ::
+        StrictPosSlots d ks penv slots ->
+        StrictPosSlots d ks penv (SPrimField p : slots)
+    SPSField ::
+        StrictPosTy d ks penv f ->
+        StrictPosSlots d ks penv slots ->
+        StrictPosSlots d ks penv (SField f : slots)
+    SPSFieldR ::
+        StrictPosTy d ks penv f ->
+        StrictPosSlots d ks (Nothing : penv) slots ->
+        StrictPosSlots d ks penv (SRField f : slots)
+
+-- | Strict positivity of one constructor of declaration @d@.
+type StrictPosCon :: Nat -> List Kind -> Con -> Type
+data StrictPosCon d ks con where
+    StrictPosCon ::
+        StrictPosSlots d ks (paramEnv ks) slots ->
+        StrictPosCon d ks (MkCon slots)
+
+-- | Strict positivity of every constructor of declaration @d@.
+type StrictPosCons :: Nat -> List Kind -> List Con -> Type
+data StrictPosCons d ks cs where
+    SPConsNil :: StrictPosCons d ks []
+    SPConsCons ::
+        StrictPosCon d ks con ->
+        StrictPosCons d ks cs ->
+        StrictPosCons d ks (con : cs)
+
+{- | Strict positivity and guardedness of one declaration at index @d@.
+Algebraic datatypes ('MkDecl') allow strictly positive self-recursion at @d@.
+Newtypes ('MkNewDecl') must be strictly acyclic (mentioning only @< d@).
+Type families ('MkFamilyDecl') have no constructor here.
+-}
+type StrictPosDecl :: Nat -> Decl -> Type
+data StrictPosDecl d decl where
+    SPDeclData ::
+        LogicalParamKinds d ks ->
+        StrictPosCons d ks cs ->
+        StrictPosDecl d (MkDecl ks cs)
+    SPDeclNew ::
+        LogicalParamKinds d ks ->
+        DeclBoundTy d rep ->
+        StrictPosDecl d (MkNewDecl ks rep)
+
+-- | Telescopic strict positivity for a suffix of declarations starting at index @d@.
+type StrictPosDecls :: Nat -> List Decl -> Type
+data StrictPosDecls d ds where
+    SPDeclsNil :: StrictPosDecls d []
+    SPDeclsCons ::
+        StrictPosDecl d decl ->
+        StrictPosDecls (Succ d) ds ->
+        StrictPosDecls d (decl : ds)
+
+-- | Strict positivity and guardedness for a complete signature.
+type StrictPosSig :: Sig -> Type
+type StrictPosSig sig = StrictPosDecls Zero sig
+
+-- | Alias for 'StrictPosSig' used by the standalone logical typing judgment.
+type LogicalSig :: Sig -> Type
+type LogicalSig sig = StrictPosSig sig
+
+-- | Check that @penv@ maps de Bruijn variable @x@ to @Just k@.
+checkParamLookup ::
+    foreach (penv :: ParamEnv) (x :: Nat) (k :: Nat) ->
+    Maybe (Lookup penv x (Just k))
+checkParamLookup [] _ _ = Nothing
+checkParamLookup (Nothing : _) Zero _ = Nothing
+checkParamLookup (Just k' : _) Zero k = case decEqNat k' k of
+    Yes Refl -> Just LHere
+    No _ -> Nothing
+checkParamLookup (_ : rest) (Succ x) k = case checkParamLookup rest x k of
+    Nothing -> Nothing
+    Just l -> Just (LThere l)
+
+-- | Decide 'UniformSelfArgs'.
+checkUniformSelfArgs ::
+    foreach (d :: Nat) (penv :: ParamEnv) (ks :: List Kind) (k :: Nat) (ts :: List Ty) ->
+    Maybe (UniformSelfArgs d penv ks k ts)
+checkUniformSelfArgs _ _ [] _ [] = Just USANil
+checkUniformSelfArgs d penv (KType : ks) k (TVar x : ts) = case checkParamLookup penv x k of
+    Nothing -> Nothing
+    Just l -> case checkUniformSelfArgs d penv ks (Succ k) ts of
+        Nothing -> Nothing
+        Just rest -> Just (USAType l rest)
+checkUniformSelfArgs d penv (KTy _ : ks) k (arg : ts) = case checkDeclBoundTy d arg of
+    Nothing -> Nothing
+    Just da -> case checkUniformSelfArgs d penv ks k ts of
+        Nothing -> Nothing
+        Just rest -> Just (USAIdx da rest)
+checkUniformSelfArgs _ _ _ _ _ = Nothing
+
+-- | Helper matching a retained 'ConSpine' equality for 'SPSelf'.
+checkSelfSpine ::
+    foreach (d :: Nat) (ks :: List Kind) (penv :: ParamEnv) (t :: Ty) (sp :: ConSpine) ->
+    tConSpine t :~: sp ->
+    Maybe (StrictPosTy d ks penv t)
+checkSelfSpine d ks penv _ (IsConSpine d' ts) eq = case decEqNat d' d of
+    Yes Refl -> case checkUniformSelfArgs d penv ks Zero ts of
+        Nothing -> Nothing
+        Just usa -> Just (SPSelf eq usa)
+    No _ -> Nothing
+checkSelfSpine _ _ _ _ NoConSpine _ = Nothing
+checkSelfSpine _ _ _ _ IsCastSpine _ = Nothing
+
+-- | Decide 'StrictPosTy'.
+checkStrictPosTy ::
+    foreach (d :: Nat) (ks :: List Kind) (penv :: ParamEnv) (t :: Ty) ->
+    Maybe (StrictPosTy d ks penv t)
+checkStrictPosTy d ks penv t = case checkDeclBoundTy d t of
+    Just db -> Just (SPBase db)
+    Nothing -> case checkSelfSpine d ks penv t (tConSpine t) Refl of
+        Just sp -> Just sp
+        Nothing -> case t of
+            TArr mf a b -> case checkDeclBoundTy d mf of
+                Nothing -> Nothing
+                Just dmf -> case checkDeclBoundTy d a of
+                    Nothing -> Nothing
+                    Just da -> case checkStrictPosTy d ks penv b of
+                        Nothing -> Nothing
+                        Just spb -> Just (SPArr dmf da spb)
+            TPi _ a b -> case checkDeclBoundTy d a of
+                Nothing -> Nothing
+                Just da -> case checkStrictPosTy d ks (Nothing : penv) b of
+                    Nothing -> Nothing
+                    Just spb -> Just (SPPi da spb)
+            TAll mf (KTy a) b -> case checkDeclBoundTy d mf of
+                Nothing -> Nothing
+                Just dmf -> case checkDeclBoundTy d a of
+                    Nothing -> Nothing
+                    Just da -> case checkStrictPosTy d ks (Nothing : penv) b of
+                        Nothing -> Nothing
+                        Just spb -> Just (SPAllIdx dmf da spb)
+            TCoArr t1 t2 b -> case checkDeclBoundTy d t1 of
+                Nothing -> Nothing
+                Just d1 -> case checkDeclBoundTy d t2 of
+                    Nothing -> Nothing
+                    Just d2 -> case checkStrictPosTy d ks (Nothing : penv) b of
+                        Nothing -> Nothing
+                        Just spb -> Just (SPCoArr d1 d2 spb)
+            TCoArrR t1 t2 b -> case checkDeclBoundTy d t1 of
+                Nothing -> Nothing
+                Just d1 -> case checkDeclBoundTy d t2 of
+                    Nothing -> Nothing
+                    Just d2 -> case checkStrictPosTy d ks (Nothing : penv) b of
+                        Nothing -> Nothing
+                        Just spb -> Just (SPCoArrR d1 d2 spb)
+            _ -> Nothing
+
+-- | Decide 'StrictPosSlots'.
+checkStrictPosSlots ::
+    foreach (d :: Nat) (ks :: List Kind) (penv :: ParamEnv) (slots :: List Slot) ->
+    Maybe (StrictPosSlots d ks penv slots)
+checkStrictPosSlots _ _ _ [] = Just SPSNil
+checkStrictPosSlots d ks penv (SEx (KTy a) : slots) = case checkDeclBoundTy d a of
+    Nothing -> Nothing
+    Just da -> case checkStrictPosSlots d ks (Nothing : penv) slots of
+        Nothing -> Nothing
+        Just rest -> Just (SPSExIdx da rest)
+checkStrictPosSlots _ _ _ (SEx KType : _) = Nothing
+checkStrictPosSlots _ _ _ (SEx (KUnboxed _) : _) = Nothing
+checkStrictPosSlots _ _ _ (SEx (KFun _ _ _) : _) = Nothing
+checkStrictPosSlots d ks penv (SEq (MkEqn l r) : slots) = case checkDeclBoundTy d l of
+    Nothing -> Nothing
+    Just dl -> case checkDeclBoundTy d r of
+        Nothing -> Nothing
+        Just dr -> case checkStrictPosSlots d ks (Nothing : penv) slots of
+            Nothing -> Nothing
+            Just rest -> Just (SPSEq dl dr rest)
+checkStrictPosSlots d ks penv (SEqR (MkEqn l r) : slots) = case checkDeclBoundTy d l of
+    Nothing -> Nothing
+    Just dl -> case checkDeclBoundTy d r of
+        Nothing -> Nothing
+        Just dr -> case checkStrictPosSlots d ks penv slots of
+            Nothing -> Nothing
+            Just rest -> Just (SPSEqR dl dr rest)
+checkStrictPosSlots d ks penv (SPrimField _ : slots) = case checkStrictPosSlots d ks penv slots of
+    Nothing -> Nothing
+    Just rest -> Just (SPSPrim rest)
+checkStrictPosSlots d ks penv (SField f : slots) = case checkStrictPosTy d ks penv f of
+    Nothing -> Nothing
+    Just sf -> case checkStrictPosSlots d ks penv slots of
+        Nothing -> Nothing
+        Just rest -> Just (SPSField sf rest)
+checkStrictPosSlots d ks penv (SRField f : slots) = case checkStrictPosTy d ks penv f of
+    Nothing -> Nothing
+    Just sf -> case checkStrictPosSlots d ks (Nothing : penv) slots of
+        Nothing -> Nothing
+        Just rest -> Just (SPSFieldR sf rest)
+
+-- | Decide 'StrictPosCon'.
+checkStrictPosCon ::
+    foreach (d :: Nat) (ks :: List Kind) (con :: Con) ->
+    Maybe (StrictPosCon d ks con)
+checkStrictPosCon d ks (MkCon slots) = case checkStrictPosSlots d ks (paramEnv ks) slots of
+    Nothing -> Nothing
+    Just sps -> Just (StrictPosCon sps)
+
+-- | Decide 'StrictPosCons'.
+checkStrictPosCons ::
+    foreach (d :: Nat) (ks :: List Kind) (cs :: List Con) ->
+    Maybe (StrictPosCons d ks cs)
+checkStrictPosCons _ _ [] = Just SPConsNil
+checkStrictPosCons d ks (c : cs) = case checkStrictPosCon d ks c of
+    Nothing -> Nothing
+    Just sc -> case checkStrictPosCons d ks cs of
+        Nothing -> Nothing
+        Just scs -> Just (SPConsCons sc scs)
+
+-- | Decide 'StrictPosDecl'.
+checkStrictPosDecl ::
+    foreach (d :: Nat) (decl :: Decl) ->
+    Maybe (StrictPosDecl d decl)
+checkStrictPosDecl d (MkDecl ks cs) = case checkLogicalParamKinds d ks of
+    Nothing -> Nothing
+    Just lks -> case checkStrictPosCons d ks cs of
+        Nothing -> Nothing
+        Just scs -> Just (SPDeclData lks scs)
+checkStrictPosDecl d (MkNewDecl ks rep) = case checkLogicalParamKinds d ks of
+    Nothing -> Nothing
+    Just lks -> case checkDeclBoundTy d rep of
+        Nothing -> Nothing
+        Just drep -> Just (SPDeclNew lks drep)
+checkStrictPosDecl _ (MkFamilyDecl _ _ _) = Nothing
+
+-- | Decide 'StrictPosDecls'.
+checkStrictPosDecls ::
+    foreach (d :: Nat) (ds :: List Decl) ->
+    Maybe (StrictPosDecls d ds)
+checkStrictPosDecls _ [] = Just SPDeclsNil
+checkStrictPosDecls d (decl : ds) = case checkStrictPosDecl d decl of
+    Nothing -> Nothing
+    Just sd -> case checkStrictPosDecls (Succ d) ds of
+        Nothing -> Nothing
+        Just sds -> Just (SPDeclsCons sd sds)
+
+-- | Decide whether a signature satisfies Slice 10a strict positivity and guardedness.
+checkLogicalSig :: foreach (sig :: Sig) -> Maybe (LogicalSig sig)
+checkLogicalSig sig = checkStrictPosDecls Zero sig
+
+-- | Helper: look up a declaration witness in a suffix starting at @base@.
+strictPosDeclsAt ::
+    forall base ds i decl.
+    StrictPosDecls base ds ->
+    Lookup ds i decl ->
+    StrictPosDecl (addOffset base i) decl
+strictPosDeclsAt SPDeclsNil l = case l of {}
+strictPosDeclsAt (SPDeclsCons sd _) LHere = sd
+strictPosDeclsAt (SPDeclsCons _ sds) (LThere l) = strictPosDeclsAt sds l
+
+-- | Add an offset accumulator (tail-recursive so @addOffset Zero i@ needs no commutativity).
+addOffset :: Nat -> Nat -> Nat
+addOffset acc Zero = acc
+addOffset acc (Succ n) = addOffset (Succ acc) n
+
+-- | @addOffset Zero d@ equals @d@.
+addOffsetZero :: foreach (acc :: Nat) (n :: Nat) -> addOffset (Succ acc) n :~: Succ (addOffset acc n)
+addOffsetZero _ Zero = Refl
+addOffsetZero acc (Succ n) = addOffsetZero (Succ acc) n
+
+-- | @addOffset Zero d :~: d@.
+addOffsetZeroId :: foreach (d :: Nat) -> addOffset Zero d :~: d
+addOffsetZeroId Zero = Refl
+addOffsetZeroId (Succ n) = case addOffsetZero Zero n of
+    Refl -> case addOffsetZeroId n of
+        Refl -> Refl
+
+-- | Extract the 'StrictPosDecl' witness for declaration @d@ from a 'LogicalSig'.
+strictPosDeclAt ::
+    foreach (d :: Nat) ->
+    LogicalSig sig ->
+    Lookup sig d decl ->
+    StrictPosDecl d decl
+strictPosDeclAt d lsig l = case addOffsetZeroId d of
+    Refl -> strictPosDeclsAt lsig l
+
+-- | Weaken a 'DeclBoundTy' bound monotonically.
+declBoundWeakenTy ::
+    forall b1 b2 t.
+    LE b1 b2 ->
+    DeclBoundTy b1 t ->
+    DeclBoundTy b2 t
+declBoundWeakenTy _ DBVar = DBVar
+declBoundWeakenTy _ DBMatch = DBMatch
+declBoundWeakenTy _ DBPrim = DBPrim
+declBoundWeakenTy le (DBArr dmf da db) =
+    DBArr (declBoundWeakenTy le dmf) (declBoundWeakenTy le da) (declBoundWeakenTy le db)
+declBoundWeakenTy le (DBPi da db) =
+    DBPi (declBoundWeakenTy le da) (declBoundWeakenTy le db)
+declBoundWeakenTy le (DBAllIdx dmf da db) =
+    DBAllIdx (declBoundWeakenTy le dmf) (declBoundWeakenTy le da) (declBoundWeakenTy le db)
+declBoundWeakenTy le (DBCoArr d1 d2 db) =
+    DBCoArr (declBoundWeakenTy le d1) (declBoundWeakenTy le d2) (declBoundWeakenTy le db)
+declBoundWeakenTy le (DBCoArrR d1 d2 db) =
+    DBCoArrR (declBoundWeakenTy le d1) (declBoundWeakenTy le d2) (declBoundWeakenTy le db)
+declBoundWeakenTy le (DBCon lt) = DBCon (ltLeTrans lt le)
+declBoundWeakenTy le (DBApp df da) =
+    DBApp (declBoundWeakenTy le df) (declBoundWeakenTy le da)
+declBoundWeakenTy le (DBPro lt dts dfs) =
+    DBPro (ltLeTrans lt le) (declBoundWeakenTys le dts) (declBoundWeakenTys le dfs)
+declBoundWeakenTy _ DBTm = DBTm
+
+-- | Weaken a 'DeclBoundTys' bound monotonically.
+declBoundWeakenTys ::
+    forall b1 b2 ts.
+    LE b1 b2 ->
+    DeclBoundTys b1 ts ->
+    DeclBoundTys b2 ts
+declBoundWeakenTys _ DBTysNil = DBTysNil
+declBoundWeakenTys le (DBTysCons dt dts) =
+    DBTysCons (declBoundWeakenTy le dt) (declBoundWeakenTys le dts)
+
+-- | Weaken a 'DeclBoundKind' bound monotonically.
+declBoundWeakenKind ::
+    forall b1 b2 k.
+    LE b1 b2 ->
+    DeclBoundKind b1 k ->
+    DeclBoundKind b2 k
+declBoundWeakenKind _ DBKType = DBKType
+declBoundWeakenKind le (DBKTy da) = DBKTy (declBoundWeakenTy le da)
+
+-- | Look up a parameter kind witness in 'LogicalParamKinds'.
+logicalParamKindsAt ::
+    LogicalParamKinds bound ks ->
+    Lookup ks i k ->
+    DeclBoundKind bound k
+logicalParamKindsAt LPKNil l = case l of {}
+logicalParamKindsAt (LPKCons dk _) LHere = dk
+logicalParamKindsAt (LPKCons _ dks) (LThere l) = logicalParamKindsAt dks l
+
+-- | Every @Just j@ in @penv@ satisfies @j < k@.
+type AllJustLt :: ParamEnv -> Nat -> Type
+data AllJustLt penv k where
+    AJLNil :: AllJustLt [] k
+    AJLNothing :: AllJustLt penv k -> AllJustLt (Nothing : penv) k
+    AJLJust :: LTNat j k -> AllJustLt penv k -> AllJustLt (Just j : penv) k
+
+-- | Monotonically raise the upper bound of 'AllJustLt'.
+allJustLtSucc :: AllJustLt penv k -> AllJustLt penv (Succ k)
+allJustLtSucc AJLNil = AJLNil
+allJustLtSucc (AJLNothing rest) = AJLNothing (allJustLtSucc rest)
+allJustLtSucc (AJLJust lt rest) = AJLJust (leSuccR lt) (allJustLtSucc rest)
+
+-- | Extract @LTNat j k@ from a lookup into an 'AllJustLt' environment.
+allJustLtLookup :: AllJustLt penv k -> Lookup penv x (Just j) -> LTNat j k
+allJustLtLookup AJLNil l = case l of {}
+allJustLtLookup (AJLNothing rest) (LThere l) = allJustLtLookup rest l
+allJustLtLookup (AJLJust lt _) LHere = lt
+allJustLtLookup (AJLJust _ rest) (LThere l) = allJustLtLookup rest l
+
+-- | Every @Just idx@ stored in 'paramEnvAcc' satisfies @idx < k + countTypeParams ks@.
+lookupParamEnvJust ::
+    foreach (k :: Nat) ->
+    AllJustLt acc k ->
+    LogicalParamKinds bound ks ->
+    Lookup (paramEnvAcc acc k ks) x (Just idx) ->
+    LTNat idx (addOffset k (countTypeParams ks))
+lookupParamEnvJust _ ajl LPKNil l = allJustLtLookup ajl l
+lookupParamEnvJust k ajl (LPKCons DBKType dks) l =
+    lookupParamEnvJust (Succ k) (AJLJust (leToLtSucc (leRefl k)) (allJustLtSucc ajl)) dks l
+lookupParamEnvJust k ajl (LPKCons (DBKTy _) dks) l =
+    lookupParamEnvJust k (AJLNothing ajl) dks l
