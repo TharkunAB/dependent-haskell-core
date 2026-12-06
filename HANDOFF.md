@@ -2,28 +2,31 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `ad88ea5` (Slice 11h part 1 + NOTES/audit fixes;
-full gate `1,788 PASS, 0 FAIL`, 779/779 at `-O0` and `-O2`, 5,164/5,164
-total with 0/0/0, self-host 2,071 checked / 0 failed / 1,737 mutated
-rejected).
+`origin/main` includes `4184542` (Slice 9b-1 Step 2 + Slice 11h part 1;
+combined full gate `1,814 PASS, 0 FAIL`, 792/792 at `-O0` and `-O2`,
+5,181/5,181 total with 0/0/0, self-host 2,073 checked / 0 failed /
+1,739 mutated rejected).
 
 Work on the local branches, in their planned order:
 
-- **Slice 9b** (branch `team/slice9`). Step 1 of 9b-1 is on `main`
-  (`13b41a5`, `2988f42`). Every constructor telescope takes an
-  environment of Pico arguments (`Arg = ArgTy Ty | ArgCo Co`).
-  - Accepted deviation: `substParamsInstD` has the premise that its
-    entry is a type entry (`argCo (argAt ts d) :~: unitCo`). Each use
-    satisfies it by `Refl`.
-  - In progress: Step 2 of 9b-1 (`SEq` entries in constructor
-    telescopes). Only `SEq` (not `SEqR`) binds its coercion and pushes
-    `ArgCo`. `TPro`/`KPro` stay vanilla-only (all-field constructors);
-    promoted constructors with `SEq` or `SRField` use `TTm (ECon ...)`
-    via `KTm (TyCon ...)`.
-  - Next: Step 3 (`γ@ω`), Step 4 (contextual `Step` with Pico's typing
-    premises, dropping `NoCoer g`), Step 5 (`S_KPush` via
-    `build_kpush_co` for nominal `CoField` and resolving representational
-    push), then 9b items 2 to 4 and the `SField`/`SRField` merge.
+- **Slice 9b** (branch `team/slice9`). Steps 1 and 2 of 9b-1 are on
+  `main` (`13b41a5`, `2988f42`, `7b3cff7`, `4184542`):
+  - Step 1: constructor telescopes take Pico argument environments
+    (`Arg = ArgTy Ty | ArgCo Co`). Accepted deviation:
+    `substParamsInstD` requires a type entry (`argCo (argAt ts d) :~:
+    unitCo`), satisfied by `Refl` at every call site.
+  - Step 2 (Option A): `SEq` binds its nominal coercion and pushes
+    `ArgCo` (`WfSlots` at `I.Bounds (lenCtx ps) (lenCtx ps)`,
+    `RoleSlots` pushes `RNom`, `SlotsEq`/`envTysFrom`/`instSlotAt`
+    thread `kos`, `galtTy` pushes `ArgCo (CoVar Zero)`). `SEqR` does
+    not bind. `TPro`/`KPro` stay vanilla-only; promoted constructors
+    with `SEq` or `SRField` use `TTm (ECon ...)` via `KTm (TyCon ...)`.
+  - In progress: Step 3 (`γ@ω`: coercion instantiation with a coercion
+    argument, Pico `Co_InstRel` and `Co_CInst`, GHC `InstCo co arg_co`).
+  - Next: Step 4 (contextual `Step` with Pico's typing premises,
+    dropping `NoCoer g`), Step 5 (`S_KPush` via `build_kpush_co` for
+    nominal `CoField` and resolving representational push), then 9b
+    items 2 to 4 and the `SField`/`SRField` merge.
   - After that, Slices 11c and 11d follow on the same workstream.
 - **`.ohs` imports** (branch `team/ohs`). Increments 3a–3c, cascade
   fix, and increments 4–5 are on `main`.
