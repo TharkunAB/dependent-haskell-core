@@ -31,16 +31,20 @@ import Control.Monad (foldM, unless, when)
 import DHCore.Dep.Erase (eraseE)
 import DHCore.Dep.Family.Equation (FamilyRule (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..), FamilyPat (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Slot (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
 import DHCore.Dep.Syntax (
     Co (..),
     Expr (..),
     Kind (..),
     MatchFlag (..),
+    RArg (..),
+    RetVis (..),
     SlotTag (..),
     Ty (..),
+    reflect,
     tConApp,
  )
+import DHCore.DepStep (stepExpr)
 import DHCoreHost.CheckedEnv (
     CheckOutcome (..),
     checkAndExtendEnv,
@@ -51,10 +55,13 @@ import DHCoreHost.CheckedEnv (
 import DHCoreHost.Link (
     LinkedModule (..),
     LinkedOhs (..),
+    LinkedUpstream (..),
     bindingSlotWidth,
     checkLinkedOhs,
     linkOhsModules,
+    linkUpstreamOhs,
     moduleSlotWidth,
+    packOhsModule,
     verifyLinkedUpstreams,
  )
 import DHCoreHost.Mutate (mutate)
@@ -665,6 +672,131 @@ testOldFormat = do
     expectLeftWith "re-export" (decodeOhs (withVer 3)) "format-3 artifact must be rejected with a re-export hint"
     putStrLn "PASS TestOhsLink: the reader rejects .ohs format 1 and format 3 and asks for a new export"
 
+{- | Test 8: Named .ohs v4 ABI stability and cross-module reduction for a
+transparent mutually recursive group (layout L1).
+
+Checks that:
+- A SlotEq consumer reduces @evenN (S (S Z)) ~ True@ across modules using
+  the transparent group row ('GKGroup') and rejects a false reduction
+  @evenN (S Z) ~ True@.
+- Editing the group body changes the 'GKGroup' @eqAbiHash@, rejecting the
+  SlotEq consumer with @ABI hash mismatch@.
+- A SlotVal-only consumer records only @(evenN, SlotVal)@ and stays
+  ABI-compatible without re-exporting when the group body changes.
+-}
+testTransparentGroupAbi :: IO ()
+testTransparentGroupAbi = do
+    let ix i = iterate Succ Zero !! i
+        natKey = DKTyCon "UpEven" "Nat" []
+        boolKey = DKTyCon "UpEven" "Bool" []
+        grpDeclKey = DKGroup "UpEven" ["evenN", "oddN"]
+        isTrueKey = DKTyCon "UpEven" "IsTrue" []
+        natTy = TCon (ix 0)
+        boolTy = TCon (ix 1)
+        grpTy = TCon (ix 2)
+        isTrue b = tConApp (ix 3) [b]
+        arrTy = TArr uFlag natTy boolTy
+        zeroE = ECon (ix 0) (ix 0) [] [] [] [] []
+        succE e = ECon (ix 0) (ix 1) [] [TagTm] [] [] [e]
+        boolE i = ECon (ix 1) (ix i) [] [] [] [] []
+        trueTy = TPro (ix 1) (ix 1) [] []
+        proj j t = ECase t arrTy [ELam arrTy (ELam arrTy (EVar (ix (1 - j))))]
+        member z other = ELam natTy (ECase (EVar (ix 0)) boolTy [z, ELam natTy (EApp (proj other (EVar (ix 2))) (EVar (ix 0)))])
+        fixOrig = EFix grpTy (ECon (ix 2) (ix 0) [] [TagTm, TagTm] [] [] [member (boolE 1) 1, member (boolE 0) 0])
+        -- Edited group body with the same types (evenN Z = False, oddN Z = True).
+        fixEdited = EFix grpTy (ECon (ix 2) (ix 0) [] [TagTm, TagTm] [] [] [member (boolE 0) 1, member (boolE 1) 0])
+        sig :: Sig
+        sig =
+            [ MkDecl [] [MkCon [], MkCon [SField natTy]]
+            , MkDecl [] [MkCon [], MkCon []]
+            , MkDecl [] [MkCon [SField arrTy, SField arrTy]]
+            , MkDecl [KTy boolTy] [MkCon [SEq (MkEqn (TVar (ix 0)) trueTy)]]
+            ]
+        decls =
+            [ mkDef natKey (sig !! 0)
+            , mkDef boolKey (sig !! 1)
+            , mkDef grpDeclKey (sig !! 2)
+            , mkDef isTrueKey (sig !! 3)
+            ]
+        mkUp fixE =
+            mkMod
+                "UpEven"
+                []
+                decls
+                []
+                [ OhsBinding "evenN+oddN" (GKGroup "UpEven" ["evenN", "oddN"]) OhsTransparent (Just grpTy) (Just fixE) "" zeroFingerprint Nothing
+                , mkBind "UpEven" "evenN" OhsTransparent (Just arrTy) (Just (proj 0 (EVar (ix 1))))
+                , mkBind "UpEven" "oddN" OhsTransparent (Just arrTy) (Just (proj 1 (EVar (ix 3))))
+                ]
+    upOrig <- mkUp fixOrig
+    upEdited <- mkUp fixEdited
+    luOrig <- expectRight (linkUpstreamOhs [upOrig]) "link UpEven"
+    let shiftArg e = case e of
+            EVar i -> EVar (Succ i)
+            ECon d i ts ord xs kos es -> ECon d i ts ord xs kos (map shiftArg es)
+            _ -> e
+        cong hTy inner outer h h' co =
+            let w = ELamR Specified hTy (inner (EVar n0))
+             in [CoSym (CoStep (EApp w h) (outer h)), CoCall w [co], CoStep (EApp w h') (outer h')]
+        stepsTo stop e
+            | stop e = []
+            | otherwise = case stepExpr (luSig luOrig) e of
+                Just e' -> CoStep e e' : stepsTo stop e'
+                Nothing -> error ("no step in testTransparentGroupAbi: " ++ show e)
+        chainCos [] = error "empty coercion chain"
+        chainCos [c] = c
+        chainCos (c : cs) = CoTrans c (chainCos cs)
+        -- In luOrig scope [oddN eq(0), oddN(1), evenN eq(2), evenN(3), g eq(4), g(5)]:
+        unfoldEven arg stop =
+            chainCos $
+                cong arrTy (\x -> EApp x (shiftArg arg)) (`EApp` arg) (EVar (ix 3)) (proj 0 (EVar (ix 5))) (CoVar (ix 2))
+                    ++ cong grpTy (\x -> EApp (proj 0 x) (shiftArg arg)) (\x -> EApp (proj 0 x) arg) (EVar (ix 5)) fixOrig (CoVar (ix 4))
+                    ++ stepsTo stop (EApp (proj 0 fixOrig) arg)
+        two = succE (succE zeroE)
+        one = succE zeroE
+        eqBindGood =
+            mkBind
+                "DownEvenEq"
+                "evenTwo"
+                OhsVerified
+                (Just (isTrue (reflect (EApp (EVar (ix 3)) two))))
+                (Just (ECon (ix 3) (ix 0) [reflect (EApp (EVar (ix 3)) two)] [TagCo] [] [RANom (unfoldEven two (== boolE 1))] []))
+        eqBindBad =
+            mkBind
+                "DownEvenBad"
+                "evenOneBad"
+                OhsVerified
+                (Just (isTrue (reflect (EApp (EVar (ix 3)) one))))
+                (Just (ECon (ix 3) (ix 0) [reflect (EApp (EVar (ix 3)) one)] [TagCo] [] [RANom (unfoldEven one (== boolE 0))] []))
+        valBind =
+            mkBind
+                "DownEvenVal"
+                "callEven"
+                OhsVerified
+                (Just boolTy)
+                (Just (EApp (EVar (ix 3)) zeroE))
+    downEq <- expectRight (packOhsModule "DownEvenEq" 0 "None" False (Just luOrig) (luSig luOrig) (luDeclKeys luOrig) [eqBindGood]) "pack DownEvenEq"
+    downBad <- expectRight (packOhsModule "DownEvenBad" 0 "None" False (Just luOrig) (luSig luOrig) (luDeclKeys luOrig) [eqBindBad]) "pack DownEvenBad"
+    downVal <- expectRight (packOhsModule "DownEvenVal" 0 "None" False (Just luOrig) (luSig luOrig) (luDeclKeys luOrig) [valBind]) "pack DownEvenVal"
+    -- SlotVal-only consumer prunes GKGroup and imports only (UpEven.evenN, SlotVal).
+    expect
+        (map (\gi -> (ogiKey gi, ogiSlot gi)) (ohsGlobalImports downVal) == [(GKBinding "UpEven" "evenN", SlotVal)])
+        ("expected SlotVal-only global import for DownEvenVal, got " ++ show (ohsGlobalImports downVal))
+    -- Valid cross-module reduction through transparent group checks; false reduction fails!
+    _ <- expectRight (checkLinkedOhs False False False [upOrig] downEq) "DownEvenEq must check against UpEven"
+    expectLeftWith "verification failed in DownEvenBad" (checkLinkedOhs False False False [upOrig] downBad) "false reduction evenN 1 ~ True must fail kernel check"
+    -- Editing the transparent group body invalidates SlotEq consumer, keeps SlotVal-only consumer valid!
+    expectLeftWith "ABI hash mismatch" (linkOhsModules [upEdited] downEq) "editing transparent group body must fail SlotEq consumer"
+    (linkedVal, _) <- expectRight (checkLinkedOhs True True False [upEdited] downVal) "editing transparent group body must succeed for SlotVal-only consumer"
+    envUpEd <- expectRight (verifyLinkedUpstreams True True False linkedVal) "verify edited UpEven"
+    case lmBindings (loTarget linkedVal) of
+        [b]
+            | Just ty <- ohbType b
+            , Just e <- ohbBody b ->
+                expect (evalInCheckedEnv envUpEd ty e == Just (show (boolE 0))) "SlotVal-only consumer must evaluate edited evenN Z = False"
+        _ -> expect False "missing DownEvenVal binding"
+    putStrLn "PASS TestOhsLink: transparent recursive group (L1) cross-module reduction, false-reduction rejection, and SlotEq vs SlotVal ABI stability"
+
 -- | Count free de Bruijn variable references in an expression above @cutoff@.
 countFreeVars :: Int -> Expr -> Int
 countFreeVars = goE
@@ -844,6 +976,7 @@ main = do
     testAbiStability
     testSyntheticTamper
     testOldFormat
+    testTransparentGroupAbi
     case args of
         [] -> pure ()
         [upPath, downPath] -> testExportedPair upPath downPath

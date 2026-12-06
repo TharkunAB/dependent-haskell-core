@@ -845,7 +845,8 @@ grep -q 'checked=True' <<<"$ohs_info" || { echo "$ohs_info"; echo "FAIL .ohs che
   "$build_dir/ohs-check/DepHigherKind.checked.ohs" \
   "$build_dir/ohs-check/tampered.ohs" \
   "$build_dir/ohs-check/transparent.ohs" \
-  "$build_dir/ohs-check/ill-kinded.ohs"
+  "$build_dir/ohs-check/ill-kinded.ohs" \
+  "$build_dir/ohs-check/transparent-group.ohs"
 if "$build_dir/dhcore-check" --no-eval "$build_dir/ohs-check/tampered.ohs" >"$build_dir/ohs-check/tampered.log" 2>&1; then
   cat "$build_dir/ohs-check/tampered.log"
   echo "FAIL dhcore-check accepted tampered .ohs with checked=True"
@@ -871,6 +872,21 @@ grep -q '^2 checked, 2 failed, 0 outside the subset' <<<"$ill_out" &&
   echo "$ill_out"; echo "FAIL ill-kinded .ohs: only badRow and usesBad may fail"; exit 1;
 }
 echo "PASS an assumed row whose type does not kind-check fails alone with the rows that use it"
+# A transparent group (layout L1): the group row g ~ EFix ..., then
+# evenN ~ proj_0 g and oddN ~ proj_1 g. evenTwo and stepTwo need reductions
+# of evenN; the chain of stepTwo folds back to the slot evenN. evenOneBad uses
+# the same chain for evenN 1, which reduces to False, so the kernel must reject it.
+if group_out=$("$build_dir/dhcore-check" "$build_dir/ohs-check/transparent-group.ohs" plain); then
+  echo "$group_out"; echo "FAIL dhcore-check accepted evenOneBad"; exit 1;
+fi
+grep -q '^5 checked, 1 failed, 0 outside the subset' <<<"$group_out" &&
+  grep -q '^OK   evenN+oddN ' <<<"$group_out" &&
+  grep -q '^OK   evenTwo ' <<<"$group_out" &&
+  grep -q '^OK   stepTwo ' <<<"$group_out" &&
+  grep -q '^FAIL evenOneBad: ' <<<"$group_out" || {
+  echo "$group_out"; echo "FAIL transparent-group.ohs: only evenOneBad may fail"; exit 1;
+}
+echo "PASS a transparent group: reductions through the group row check, and a false one fails"
 
 echo "=== multi-module .ohs linking ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
@@ -1177,6 +1193,81 @@ grep -q '^8 checked, 0 failed, 3 outside the subset' <<<"$group_out" &&
   echo "$group_out"; echo "FAIL DepLinkGroup.ohs: halfPlus, two groups, their members and afterE must check"; exit 1;
 }
 echo "PASS --dep groups over a transparent upstream row: pingV+pongV and pingH+pongH check, and afterE checks after pingE+pongE"
+
+echo "=== a transparent group across modules (L1) and ABI stability ==="
+# The group evenN+oddN of DepLinkEven is a transparent group (layout L1):
+# the group row g ~ EFix ..., then evenN ~ proj_0 g and oddN ~ proj_1 g, each
+# with two entries. evenFour reduces the group in its own module.
+# DepLinkEvenDown reduces it through the upstream slots and reduces its own
+# group evenAgain+oddAgain, which calls evenN. Both modules run at -O0 and -O2.
+# raw-ohs then verifies SlotEq imports and builds two downstream controls over
+# the real upstream artifact: evenN 2 ~ True checks, and evenN 1 ~ True fails.
+# Finally, editing the group body in DepLinkEven invalidates the SlotEq consumer
+# (DepLinkEvenDown) with ABI hash mismatch while keeping a SlotVal-only consumer
+# (DepEvenValOnly) valid without re-exporting.
+for opt in 0 2; do
+  even_dir="$build_dir/ohs-even/O$opt"
+  mkdir -p "$even_dir"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$even_dir/out" "$opt" \
+    "$ROOT/importer/examples/DepLinkEven.hs" "$even_dir/DepLinkEven.ohs"
+  even_up=$("$build_dir/dhcore-check" "$even_dir/DepLinkEven.ohs" both) || { echo "$even_up"; exit 1; }
+  even_up_rows=$("$build_dir/dhcore-check" --inspect "$even_dir/DepLinkEven.ohs")
+  grep -q '^4 checked, 0 failed, 0 outside the subset' <<<"$even_up" &&
+    grep -q ' 0 accepted' <<<"$even_up" &&
+    grep -q '^bindings: 1 verified, 3 transparent, 0 assumed, 0 skipped' <<<"$even_up_rows" || {
+    echo "$even_up"; echo "$even_up_rows"; echo "FAIL DepLinkEven.ohs (-O$opt): the group and its members must be transparent rows that check"; exit 1;
+  }
+  "$build_dir/dhcore-export" --dep "$even_dir/DepLinkEven.ohs" \
+    "$ohs_libdir" "$even_dir/out" "$opt" \
+    "$ROOT/importer/examples/DepLinkEvenDown.hs" "$even_dir/DepLinkEvenDown.ohs"
+  even_down=$("$build_dir/dhcore-check" --no-eval --dep "$even_dir/DepLinkEven.ohs" \
+    "$even_dir/DepLinkEvenDown.ohs" both) || { echo "$even_down"; exit 1; }
+  even_down_rows=$("$build_dir/dhcore-check" --inspect "$even_dir/DepLinkEvenDown.ohs")
+  grep -q '^10 checked, 0 failed, 0 outside the subset' <<<"$even_down" &&
+    grep -q ' 0 accepted' <<<"$even_down" &&
+    grep -q '^bindings: 7 verified, 3 transparent, 0 assumed, 0 skipped' <<<"$even_down_rows" || {
+    echo "$even_down"; echo "$even_down_rows"; echo "FAIL DepLinkEvenDown.ohs (-O$opt): each reduction of a transparent group must check"; exit 1;
+  }
+done
+even_dir="$build_dir/ohs-even/O0"
+"$build_dir/raw-ohs" --even-control "$even_dir/DepLinkEven.ohs" "$even_dir/DepLinkEvenDown.ohs" \
+  "$even_dir/good.ohs" "$even_dir/bad.ohs"
+even_good=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.ohs" \
+  "$even_dir/good.ohs" plain) || { echo "$even_good"; exit 1; }
+grep -q '^OK   evenTwoRaw ' <<<"$even_good" || { echo "$even_good"; echo "FAIL good.ohs: evenN 2 ~ True must check"; exit 1; }
+if even_bad=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.ohs" \
+  "$even_dir/bad.ohs" plain); then
+  echo "$even_bad"; echo "FAIL dhcore-check accepted evenN 1 ~ True"; exit 1;
+fi
+grep -q '^FAIL evenOneBad: ' <<<"$even_bad" || { echo "$even_bad"; echo "FAIL bad.ohs: only evenOneBad may fail"; exit 1; }
+# Named .ohs v4 ABI stability for a transparent recursive group:
+mkdir -p "$even_dir/src-val" "$even_dir/src-abi"
+cat >"$even_dir/src-val/DepEvenValOnly.hs" <<'EOF'
+{-# LANGUAGE DependentTypes #-}
+module DepEvenValOnly (valEvenTwo) where
+import DepLinkEven (Nat (..), evenN)
+valEvenTwo :: Bool
+valEvenTwo = evenN (S (S Z))
+EOF
+"$build_dir/dhcore-export" --dep "$even_dir/DepLinkEven.ohs" -I "$ROOT/importer/examples" \
+  "$ohs_libdir" "$even_dir/val-out" 0 \
+  "$even_dir/src-val/DepEvenValOnly.hs" "$even_dir/DepEvenValOnly.ohs"
+sed 's/^oddN Z = False$/oddN Z = True/' "$ROOT/importer/examples/DepLinkEven.hs" >"$even_dir/src-abi/DepLinkEven.hs"
+grep -q '^oddN Z = True$' "$even_dir/src-abi/DepLinkEven.hs" || {
+  echo "FAIL could not edit oddN in copy of DepLinkEven"; exit 1;
+}
+"$build_dir/dhcore-export" "$ohs_libdir" "$even_dir/abi-out" 0 \
+  "$even_dir/src-abi/DepLinkEven.hs" "$even_dir/DepLinkEven.abi.ohs"
+expect_ohs_reject "$even_dir/stale-even-down.log" 'ABI hash mismatch' \
+  "$build_dir/dhcore-check" --no-eval --dep "$even_dir/DepLinkEven.abi.ohs" \
+  "$even_dir/DepLinkEvenDown.ohs"
+even_val_out=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.abi.ohs" \
+  "$even_dir/DepEvenValOnly.ohs" both) || { echo "$even_val_out"; exit 1; }
+grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$even_val_out" &&
+  grep -Eq 'valEvenTwo = ECon .* \(Succ Zero\) \[\] \[\] \[\] \[\] \[\]' <<<"$even_val_out" || {
+  echo "$even_val_out"; echo "FAIL DepEvenValOnly.ohs (SlotVal-only) must stay ABI-compatible after transparent group body edit"; exit 1;
+}
+echo "PASS a transparent group: L1 cross-module reductions at -O0 and -O2, false reduction rejected, and SlotEq vs SlotVal ABI stability"
 
 echo "=== --dep upstream assumed bindings on OK lines ==="
 mkdir -p "$build_dir/ohs-assump"
