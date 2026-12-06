@@ -78,16 +78,26 @@ Bridging type safety to logical soundness requires four additions, tracked as
    consistency requires stratified universes (`Type 0 : Type 1 : ...`) or a
    predicative level discipline for logical quantification.
 4. **Slice 10 — Normalization by Evaluation (NbE) and logical consistency:**
-   - **Slice 10a (viable before System DE merges):** Define the `EFix`-free,
-     strictly positive, universe-stratified logical sub-judgment over
-     `DHCore.Dep.Syntax`, and prove Normalization by Evaluation (semantic
-     domains, reification, reflection, fundamental theorem, and canonical
-     forms). Together with progress, this yields logical consistency
-     (`Not (LogicalHasType sig [] e Void)`).
-   - **Slice 10b (with System DE):** Connect `system-de`'s surface and Core
-     termination modality, positivity checks, and logical universe discipline
-     to the Slice 10a NbE theorem, establishing end-to-end logical soundness
-     for the logical fragment.
+   - **Slice 10a-1 (satisfied — standalone over `DHCore.Dep.Syntax`):**
+     `DHCore.Dep.Logical` (`Positivity`, `Typing`, `Skeleton`, `NbE`,
+     `Consistency`) defines the `EFix`-free, strictly positive, acyclic-newtype,
+     two-level predicative (`L0`/`L1`) logical sub-judgment with embedding into
+     `HasType` (`logicalToHasType`), proves AVW17-aligned weak-head
+     normalization (`logicalNormalize`, `logicalNormalizeRuntime`,
+     `logicalNormalizeNeed`), canonical forms (`logicalCanonicalData`,
+     `logicalCanonicalMatch`, `logicalCanonicalPrim`), reification
+     (`reifyClosed`), and logical consistency (`logicalConsistent`,
+     `logicalConsistentApp`), alongside unconstrained-`HasType` counterexamples
+     for `EFix`, negative newtypes, and negative datatypes.
+   - **Slice 10a-2 (active — standalone AVW17 sized types):** Extend
+     `DHCore.Dep.Logical` as an orthogonal top-level sibling `DHCore.Dep.Sized` with bounded `Size`,
+     `<#`/`<=#` entailment, `ExtSize`/`Infty`, polarized size variance, and
+     sized inductive/coinductive NbE without modifying core syntax.
+   - **Slice 10b (long-term — with `system-de` and `sized-types`):** Connect
+     `system-de`'s surface and Core `%L`/`%P` termination modality, `GHC.Size`,
+     positivity checks, and logical universe discipline to the Slice 10a NbE
+     theorems, establishing end-to-end logical soundness for the logical
+     fragment.
 
 Note on metatheoretic strength: by Gödel's second incompleteness theorem,
 proving normalization and consistency for universe levels below `n` requires a

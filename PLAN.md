@@ -1203,7 +1203,7 @@ self-import before closing 8f.
   * **Architecture (layered usage side-judgment, approved 2026-12-06):**
     1. **Phase 1 — Multiplicity-preserving syntax, types, and coercions:** Add `Mult` (`MOne`, `MMany`, `MVar`, `MMul`) and carry multiplicities on `TArr`, `TPi`, `ELam`, `ELamR`, `ELet`, `ECase`, `EUnpack`, and constructor fields (`SField`). Support multiplicity coercions in `FunCo`, `SelFun SelMult`, and sound `SubMultProv` (`One <= w`). Enforce `CORE.md` §3.1: local `let`-bound `TermVarTy` indices must have multiplicity `Many`, so type-level references cannot duplicate a linear thunk.
     2. **Phase 2 — Graded usage checking and preservation (`DHCore.Dep.Linear.*`):** Keep the graded usage context `Δ` and usage-preservation proofs in a dedicated side-judgment (`UsageOk`) layered over `HasType` (mirroring `DHCore.Dep.Logical.*`), avoiding invasive edits to existing Pico coercion and erasure proofs. Enforce `0`-usage in types and coercions (so linear binders can appear in dependent types), `1`-usage on value variables, `Δ_1 + π · Δ_2` on applications, branch joins on `case`, and `Δ(x) ⊆ π` on binders. Prove usage preservation under substitution and stepping, including call-by-need `RLet` and lazy `EUnpack`. Gate against real Core from `dependent-linear` (`LVec`, `Region`, `Pool`, `LTrans`, `Budget`, `LinearChannel`) and `dependent-array`'s linear modules (`Data.Array.Linear.Dependent`, `Data.Array.Mutable.Linear.Dependent`, `Data.Buffer.Linear.Dependent`) at `-O0` and `-O2`, with rejecting linearity mutation controls.
-    3. **Phase 3 — Composition with `LogicalTypes` and `SizedTypes`:** Show that graded usage composes orthogonally with `LogicalHasType` (Slice 10a-1 NbE), `DHCore.Dep.Logical.Sized` (Slice 10a-2), and `system-de` `%L`/`%P` (Slice 10b).
+    3. **Phase 3 — Composition with `LogicalTypes` and `SizedTypes`:** Show that graded usage composes orthogonally with `LogicalHasType` (Slice 10a-1 NbE), `DHCore.Dep.Sized` (Slice 10a-2), and `system-de` `%L`/`%P` (Slice 10b).
   * Write a design QUESTION in `FINDINGS.md` covering the exact `Mult` syntax, `CORE.md` / `dependent-linear` Core audit, and Phase 1/2 module layout before modifying `src/DHCore/Dep/Syntax.hs`.
 
 * **Sequential IO workers and observations (9e).** Check the native Core of
@@ -1348,14 +1348,32 @@ four ingredients, also tracked in `GOALS.md`:
    universes (`Type 0 : Type 1 : ...`) in the logical fragment when
    `Type : Type` arrives, to rule out Hurkens' paradox.
 4. **Normalization by Evaluation (NbE):**
-   - **Slice 10a (viable before `system-de` merges):** Formalize an
-     `EFix`-free, strictly positive, universe-stratified logical sub-judgment
-     over `DHCore.Dep.Syntax`, build a semantic NbE model (domains,
-     reification, reflection, fundamental theorem), and derive canonical forms
-     and consistency (`Not (LogicalHasType sig [] e Void)`).
-   - **Slice 10b (after `system-de` integration):** Connect the compiler's
-     logical modality, positivity checks, and universe discipline to the
-     Slice 10a NbE proof.
+   - **Slice 10a-1 (implemented, standalone over `DHCore.Dep.Syntax`, zero core
+     syntax or importer edits):** Implemented under `src/DHCore/Dep/Logical/`
+     (`Positivity`, `Typing`, `Skeleton`, `NbE`, `Consistency`, and facade
+     `DHCore.Dep.Logical`), with 100% totality and strict positivity checked by
+     GHC. Formalizes strict positivity and acyclic newtype checking
+     (`LogicalSig`, `checkLogicalSig`), the `EFix`-free two-level predicative
+     logical sub-judgment (`LogicalHasType`, `Level` `L0`/`L1`, and embedding
+     `logicalToHasType`), AVW17-aligned type shapes and coercion invariance
+     (`SkelTy`, `coPreservesSkel`, `rcoPreservesSkel`), weak-head normalization
+     with erased call-by-name and call-by-need transfer (`logicalNormalize`,
+     `logicalNormalizeRuntime`, `logicalNormalizeNeed`), canonical forms
+     (`logicalCanonicalData`, `logicalCanonicalMatch`, `logicalCanonicalPrim`),
+     reification (`reifyClosed`), logical consistency (`logicalConsistent`,
+     `logicalConsistentApp`), and all three necessity counterexamples in
+     unconstrained `HasType` (`efixInhabitsVoid`, `negNewtypeInhabitsVoid`,
+     `negDataInhabitsVoid`).
+   - **Slice 10a-2 (next, standalone under `src/DHCore/Dep/Sized/`):**
+     Formalize the standalone AVW17 sized-types model (`Size`, `Size0`,
+     `SizeUp`, `SizeMax`, `<#`, `<=#` entailment, `ExtSize`/`Infty`, polarized
+     size variance `+`/`-`, sized inductive recursion, and coinductive
+     corecursion via `Delayed`) and extend NbE and consistency without touching
+     core `DHCore.Dep.Syntax` or `DHCore.DepImport`.
+   - **Slice 10b (separate branch after `system-de` and `sized-types` land in
+     GHC):** Connect the compiler's `%L`/`%P` Core modality, wired-in
+     `GHC.Size`, positivity checks, and logical universe discipline to the
+     Slice 10a NbE proofs.
 
 ## Slice 11: Alignment with Pico and the fork
 

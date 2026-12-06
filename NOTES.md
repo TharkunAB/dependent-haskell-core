@@ -1839,3 +1839,55 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
     `(..)` so `DHCore.Dep.Indexed.Context` stays free of `STm4` in its public
     source-table closure while all callers continue to transport via
     `forgetShift*` and `forgetSubst*`.
+
+## Slice 10a-1: Standalone logical fragment, AVW17 NbE, and consistency
+
+Slice 10a-1 lives exclusively in `src/DHCore/Dep/Logical/` (`Positivity`,
+`Typing`, `Skeleton`, `NbE`, `Consistency`, and facade `DHCore.Dep.Logical`),
+with zero edits to `Syntax.hs`, `Typing.hs`, `Step.hs`, `Preserve.hs`,
+`Check.hs`, or `importer/*`.
+
+* **Strict positivity and acyclic newtypes (`DHCore.Dep.Logical.Positivity`):**
+  `LogicalSig` enforces strict positivity on every algebraic datatype
+  (`MkDecl`), forbids self-referential and mutually recursive newtypes
+  (`MkNewDecl` must refer only to earlier declarations), forbids type families
+  (`MkFamilyDecl`), restricts existential slots to index kinds (`KTy a`), and
+  restricts `TTm e` inside datatype declarations via `noTopETy` so type-level
+  indices cannot hide a negative occurrence of the datatype. `checkLogicalSig`
+  decides `LogicalSig` cleanly on real signatures.
+* **Standalone `EFix`-free two-level predicative judgment (`DHCore.Dep.Logical.Typing`):**
+  `LogicalHasType sig g lvl e a` omits `EFix`, erased existentials
+  (`TExists`/`EPack`/`EUnpack*`), and `TFam`, and stratifies types into two
+  predicative levels (`L0` small types, `L1` Rank-1 polymorphism quantifying
+  over `L0` types) to respect Gödel's second incompleteness boundary without
+  relying on `Type :: Type`. `logicalToHasType` embeds every logical derivation
+  directly into the full kernel judgment `HasType`. Connecting GHC's `%L`/`%P`
+  Core modality waits for Slice 10b on a separate branch once `system-de` lands.
+* **AVW17 type shapes and coercion invariance (`DHCore.Dep.Logical.Skeleton`):**
+  Following Abel, Vezzosi, and Winterhalter (ICFP 2017), `skelU` erases index
+  arguments and phantom parameters, unfolds acyclic newtypes, and compiles each
+  `L0` type to a finite shape `SkelTy`. Nominal coercions (`CoHas`) and
+  representational coercions (`RCoHas`) preserve shapes (`coPreservesSkel`,
+  `rcoPreservesSkel`) via the untyped parallel-reduction join (`ParU` /
+  `parJoin`) and least sound role table (`LeastRoles`).
+* **100%-total strictly positive semantic domain (`DHCore.Dep.Logical.NbE`):**
+  Level-0 combinators (`RedMatch`, `RedPrim`, `RedArr`, `RedBox`, `RedCoArr`,
+  `RedCoArrR`) are non-recursive and store value witnesses for constant-time
+  cast closure. Inductive datatypes use strictly positive `MuData`/`InterpPos`
+  indexed through a closed type family `At sig env n` (no higher-kinded
+  existentials, no negative data wrappers: `AllCastClosed` is a Rank-2 type
+  synonym). `Red0` is a closed, saturated type family over `SkelTy`, and `Red1`
+  is a strictly positive GADT strictly above `Red0`. The fundamental theorem
+  yields weak-head normalization (`logicalNormalize`), erased call-by-name and
+  call-by-need normalization (`logicalNormalizeRuntime`,
+  `logicalNormalizeNeed`), canonical forms (`logicalCanonicalData`,
+  `logicalCanonicalMatch`, `logicalCanonicalPrim`), and reification
+  (`reifyClosed`).
+* **Logical consistency and three necessity counterexamples (`DHCore.Dep.Logical.Consistency`):**
+  `logicalConsistent` and `logicalConsistentApp` prove that no closed logical
+  term inhabits any empty datatype `MkDecl ks []`. Three concrete derivations
+  in unconstrained `HasType` prove that all three guards are necessary:
+  `efixInhabitsVoid` (`EFix` in a strictly positive signature),
+  `negNewtypeInhabitsVoid` (Curry's paradox via a negative recursive newtype
+  with zero `EFix`), and `negDataInhabitsVoid` (Curry's paradox via a negative
+  datatype with zero `EFix` and zero newtypes).
