@@ -46,18 +46,41 @@ module DepStatic (
     depTyUniqueId (..),
     depPreserveInconsistent (..),
     depPreserveInconsistentR (..),
+    depSubctxLookup (..),
+    depIdTelescope (..),
+    depTeleInstCo (..),
+    depBareValueType (..),
+    depLiftCo (..),
 ) where
 
 import DHCore.Dep.AppendixC (
+    BareValue (..),
     IrrelOnly (..),
+    LiftTy (..),
+    LiftedCo,
     OpenReflectSteps,
     OpenStepProgress,
+    SubctxTypeVar,
+    TeleCoArg (..),
+    TeleCoVecOk (..),
+    TeleEntry (..),
+    TeleVal (..),
+    ValueTy,
+    bareValueType,
     c83BadExpr (..),
     c83BadExpr' (..),
     c83EraseNotStepsTo,
     c83UntypedStep,
+    domVars (..),
+    idTelescopeKArgs,
+    instTeleCo (..),
+    lenKinds (..),
+    liftCoZero,
+    lookupTypeVarSubctx,
     openProgress,
     openReflectSteps,
+    teleInstCo,
+    teleTy (..),
     tyStrengthenShiftEq,
     tyUnique,
  )
@@ -66,8 +89,9 @@ import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), 
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAdequate)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (Absurd)
-import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
+import DHCore.Dep.Fresh (FreshE (..), FreshK (..), FreshTy (..), Neq (..))
 import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
@@ -490,3 +514,109 @@ depPreserveInconsistentR =
         (ECastR (ECon Zero Zero [] [] [] [] []) (RCoTrans (RCoVar Zero) (RCoSym (RCoVar Zero))))
         (TyCastR (TyCon LHere LHere KArgsNil SlotsNil) (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) (KCon LHere))
         (SPushRCon ReadyEnd (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) Refl)
+
+-- | Compile-time check of C.7 subcontext lookup on a dependent index kind.
+depSubctxLookup :: SubctxTypeVar ageSig [EType (KTy (TVar Zero)), EType KType] Zero (KTy (TVar (Succ Zero)))
+depSubctxLookup =
+    lookupTypeVarSubctx
+        ageSig
+        [EType (KTy (TVar Zero)), EType KType]
+        Zero
+        (ExtendCtx (TypeEntry (WfKTy (KVarT EHere))) (ExtendCtx (TypeEntry WfKType) EmptyCtx))
+        EHere
+
+-- | Keep the projection of a scoped kind in a telescope proof.
+scopedKind :: forall {d :: Nat} {n :: Nat}. foreach (k :: I.Kind (I.Bounds d n)) -> ScopedK d n (I.forgetK k)
+scopedKind k = I.ImageK (Is k) Refl
+
+-- | Compile-time check of C.39 identity telescope typing on a dependent two-parameter telescope.
+depIdTelescope ::
+    KArgs
+        ageSig
+        [EType (KTy (TVar Zero)), EType KType]
+        [TVar (Succ Zero), TVar Zero]
+        [KType, KTy (TVar Zero)]
+        []
+depIdTelescope =
+    idTelescopeKArgs
+        ageSig
+        [KType, KTy (TVar Zero)]
+        ( WfKindsCons
+            WfKType
+            (scopedKind I.KType)
+            (WfKindsCons (WfKTy (KVarT EHere)) (scopedKind (I.KTy (I.TVar FZ))) WfKindsNil)
+        )
+
+-- | Compile-time check of C.32 heterogeneous telescope instantiation across TAll, TPi, and TCoArr.
+depTeleInstCo ::
+    CoHas
+        ageSig
+        [ECoer (TCon Zero) TMatchability]
+        ( CoCoInst
+            (CoInstR (CoInst (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TPi Specified (TVar Zero) (TCoArr (TVar (Succ Zero)) (TVar (Succ Zero)) (TVar (Succ (Succ Zero))))))) (CoVar Zero)) (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)))
+            (CoRefl (TCon Zero))
+            (CoRefl TMatchability)
+        )
+        (TCon Zero)
+        TMatchability
+depTeleInstCo =
+    teleInstCo
+        ageSig
+        [ECoer (TCon Zero) TMatchability]
+        (CoRefl (teleTy [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
+        [TCInst (CoVar Zero), TCInstR (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)), TCCoInst (CoRefl (TCon Zero)) (CoRefl TMatchability)]
+        [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
+        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        (TVar (Succ (Succ Zero)))
+        [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
+        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        (TVar (Succ (Succ Zero)))
+        CRefl
+        ( TCVAll
+            (CVar EHere)
+            (KCon LHere)
+            KMatchability
+            ( TCVPi
+                (CGRefl (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere))
+                (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+                (KTm (TyCast (TyCon LHere LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
+                (TCVCoer CRefl CRefl TCVNil)
+            )
+        )
+
+-- | Compile-time check of C.76 bare value typing on the polymorphic identity.
+depBareValueType :: ValueTy [] (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
+depBareValueType =
+    bareValueType
+        []
+        []
+        (ETLam KType (ELam (TVar Zero) (EVar Zero)))
+        BVTLam
+        depDerivId
+
+-- | Compile-time check of C.90 nominal congruence lifting under a universal quantifier.
+depLiftCo ::
+    LiftedCo
+        ageSig
+        [ECoer (TCon Zero) TMatchability]
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TCon Zero) (TVar Zero)))
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) TMatchability (TVar Zero)))
+depLiftCo =
+    liftCoZero
+        ageSig
+        [ECoer (TCon Zero) TMatchability]
+        KType
+        (TCon Zero)
+        TMatchability
+        (CoVar Zero)
+        (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TVar Zero)))
+        (KCon LHere)
+        KMatchability
+        (CVar EHere)
+        ( LTAll
+            (KTm TyMatch Refl)
+            (FTyTTm FEEMatch)
+            WfKType
+            FKKType
+            (LTArr (KTm TyMatch Refl) (FTyTTm FEEMatch) LTVarHit (LTClosed (FTyVar (NeqGt ltZeroSucc))))
+        )

@@ -8,35 +8,44 @@ module DepAppendixC (appendixCTests) where
 
 import DHCore.Dep.AppendixC
 import DHCore.Dep.Check (checkClosed, wfSig)
+import DHCore.Dep.Complete (ClosedFunSpine (..))
 import DHCore.Dep.Context (Insert (..), Is (..), NoCoer (..), Relax (..))
 import DHCore.Dep.EraseThm.Step (RStep (..), eraseTerm)
-import DHCore.Dep.Force (derivSize, kindSize, rcoSize)
+import DHCore.Dep.Family.Pattern (FamilyMode (..))
+import DHCore.Dep.Force (coSize, derivSize, kindSize, rcoSize, runtimeTypeSize)
 import DHCore.Dep.Fresh (FreshCo (..), FreshE (..), FreshK (..), FreshRCo (..), FreshTy (..), FreshTys (..), Neq (..))
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Par (ParNom (..), ParRep (..), ParRoleArgs (..), ParsNom (..))
 import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..))
+import DHCore.Dep.Roles (HasLeastRoles (..), inferLeastRoles)
 import DHCore.Dep.Step (Step (..), Value (..))
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Subst (Hit (..), SubstAt (..))
 import DHCore.Dep.Syntax (
     Co (..),
+    ExistsFlag (..),
     Expr (..),
     Kind (..),
     MatchFlag (..),
     RArg (..),
     RCo (..),
+    RetVis (..),
     Ty (..),
+    reflect,
     unreflect,
  )
 import DHCore.Dep.Typing (
+    CoArgs (..),
     CoHas (..),
     Con (..),
     Decl (..),
     Entry (..),
+    FieldsOf (..),
     HasKind (..),
     HasType (..),
     KArgs (..),
+    KFields (..),
     Lookup (..),
     LookupEntry (..),
     RCoHas (..),
@@ -44,9 +53,12 @@ import DHCore.Dep.Typing (
     Sig,
     Slot (..),
     SlotsOk (..),
+    TypeRetKind (..),
     WfKind (..),
+    WfKinds (..),
  )
 import DHCore.Dep.Untyped (U (..))
+import Data.Fin.Dependent (Fin (..))
 import Data.Maybe (isNothing)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (ltZeroSucc)
@@ -494,14 +506,637 @@ testOpenEval =
                         == 2
              in cfArrOk && cfConOk && cfMatchOk && cfPrimOk && progValOk && progStepOk && tdnbOk && reflOk && eraseStepsOk
 
+-- | Count arguments in a 'KArgs' derivation to force the full tree.
+kargsSize :: KArgs sig g ts ks env -> Int
+kargsSize KArgsNil = 1
+kargsSize (KArgsCons hk rest) = 1 + kindSize hk + kargsSize rest
+
+-- | Count entries in a 'TeleVecOk' derivation to force the full tree.
+teleVecSize :: TeleVecOk sig g vs ds -> Int
+teleVecSize TVNil = 1
+teleVecSize (TVAll hk rest) = 1 + kindSize hk + teleVecSize rest
+teleVecSize (TVPi hk rest) = 1 + kindSize hk + teleVecSize rest
+teleVecSize (TVCoer hc rest) = 1 + coSize hc + teleVecSize rest
+
+-- | Keep the projection of a scoped kind in a telescope proof.
+scopedKind :: forall {d :: Nat} {n :: Nat}. foreach (k :: I.Kind (I.Bounds d n)) -> I.ImageK (I.Bounds d n) (I.forgetK k)
+scopedKind k = I.ImageK (Is k) Refl
+
+-- | Signature with Nat (0), 1-parameter Box (1), and 1-parameter open family Id (2).
+type BoxFamSig =
+    [ MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]]
+    , MkDecl [KType] [MkCon [SField (TVar Zero)]]
+    , MkFamilyDecl [KType] OpenEquations []
+    ]
+
+-- | Test C.7 and C.8 subcontext-returning variable and coercion lookup lemmas.
+testSubcontextLookup :: Bool
+testSubcontextLookup =
+    let wg4 ::
+            WfCtx
+                AgeSig
+                [ ETerm (TVar (Succ (Succ Zero)))
+                , ECoer (TVar (Succ Zero)) (TCon Zero)
+                , EType (KTy (TVar Zero))
+                , EType KType
+                ]
+        wg4 =
+            ExtendCtx
+                (TermEntry (LiftedResult (KVarT (EThere (EThere EHere)))))
+                ( ExtendCtx
+                    (NomEntry (KVarT (EThere EHere)) (KCon LHere))
+                    ( ExtendCtx
+                        (TypeEntry (WfKTy (KVarT EHere)))
+                        (ExtendCtx (TypeEntry WfKType) EmptyCtx)
+                    )
+                )
+        tyVarOk =
+            case lookupTypeVarSubctx
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                [ ETerm (TVar (Succ (Succ Zero)))
+                , ECoer (TVar (Succ Zero)) (TCon Zero)
+                , EType (KTy (TVar Zero))
+                , EType KType
+                ]
+                (Succ (Succ Zero))
+                wg4
+                (EThere (EThere EHere)) of
+                SubctxTypeVar (Is g0) (Is k0) suf _ Refl wk0 _ wg0 _ ->
+                    g0 == [EType KType]
+                        && k0 == KTy (TVar Zero)
+                        && wfCtxSize wg0 == 2
+                        && case weakenFromSuffix
+                            [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                            (Succ (Succ (Succ Zero)))
+                            g0
+                            [ ETerm (TVar (Succ (Succ Zero)))
+                            , ECoer (TVar (Succ Zero)) (TCon Zero)
+                            , EType (KTy (TVar Zero))
+                            , EType KType
+                            ]
+                            (EType k0)
+                            suf
+                            (TypeEntry wk0) of
+                            TypeEntry _ -> True
+        coVarOk =
+            case lookupCoerVarSubctx
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                [ ETerm (TVar (Succ (Succ Zero)))
+                , ECoer (TVar (Succ Zero)) (TCon Zero)
+                , EType (KTy (TVar Zero))
+                , EType KType
+                ]
+                (Succ Zero)
+                wg4
+                (EThere EHere) of
+                SubctxCoerVar (Is g0) (Is a0) (Is b0) _ _ Refl Refl ka0 kb0 kaRel0 kbRel0 wg0 _ ->
+                    g0 == [EType (KTy (TVar Zero)), EType KType]
+                        && a0 == TVar (Succ Zero)
+                        && b0 == TCon Zero
+                        && kindSize ka0 > 0
+                        && kindSize kb0 > 0
+                        && kindSize kaRel0 > 0
+                        && kindSize kbRel0 > 0
+                        && wfCtxSize wg0 == 3
+        tmVarOk =
+            case lookupTermVarSubctx
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                [ ETerm (TVar (Succ (Succ Zero)))
+                , ECoer (TVar (Succ Zero)) (TCon Zero)
+                , EType (KTy (TVar Zero))
+                , EType KType
+                ]
+                Zero
+                wg4
+                EHere of
+                SubctxTermVar (Is g0) (Is a0) _ _ Refl rt0 rtRel0 wg0 _ ->
+                    g0 == [ECoer (TVar (Succ Zero)) (TCon Zero), EType (KTy (TVar Zero)), EType KType]
+                        && a0 == TVar (Succ (Succ Zero))
+                        && runtimeTypeSize rt0 > 0
+                        && runtimeTypeSize rtRel0 > 0
+                        && wfCtxSize wg0 == 4
+        wgRep :: WfCtx AgeSig [ECoerR (TPrim PInt) (TPrim PInt), ECoerR (TCon (Succ Zero)) (TCon Zero)]
+        wgRep =
+            ExtendCtx
+                (RepPrimEntry Refl)
+                (ExtendCtx (RepEntry (KCon (LThere LHere)) (KCon LHere)) EmptyCtx)
+        repPrimOk =
+            case lookupRepVarSubctx
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                [ECoerR (TPrim PInt) (TPrim PInt), ECoerR (TCon (Succ Zero)) (TCon Zero)]
+                Zero
+                wgRep
+                EHere of
+                SubctxRepPrim (Is g0) _ _ Refl Refl Refl wg0 _ ->
+                    g0 == [ECoerR (TCon (Succ Zero)) (TCon Zero)] && wfCtxSize wg0 == 2
+                SubctxRepLifted _ _ _ _ _ _ _ _ _ _ _ _ _ -> False
+        repLiftOk =
+            case lookupRepVarSubctx
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                [ECoerR (TPrim PInt) (TPrim PInt), ECoerR (TCon (Succ Zero)) (TCon Zero)]
+                (Succ Zero)
+                wgRep
+                (EThere EHere) of
+                SubctxRepLifted (Is g0) (Is a0) (Is b0) _ _ Refl Refl ka0 kb0 _ _ wg0 _ ->
+                    g0 == []
+                        && a0 == TCon (Succ Zero)
+                        && b0 == TCon Zero
+                        && kindSize ka0 > 0
+                        && kindSize kb0 > 0
+                        && wfCtxSize wg0 == 1
+                SubctxRepPrim _ _ _ _ _ _ _ _ -> False
+     in tyVarOk && coVarOk && tmVarOk && repPrimOk && repLiftOk
+
+-- | Test C.39 identity telescopes, C.24–C.26 heterogeneous vector snoc, and C.32 instantiation.
+testTelescopes :: Bool
+testTelescopes =
+    let wfDepKs :: WfKinds AgeSig [] [KType, KTy (TCon Zero), KTy (TVar (Succ Zero))]
+        wfDepKs =
+            WfKindsCons
+                WfKType
+                (scopedKind I.KType)
+                ( WfKindsCons
+                    (WfKTy (KCon LHere))
+                    (scopedKind (I.KTy (I.TCon Zero)))
+                    ( WfKindsCons
+                        (WfKTy (KVarT (EThere EHere)))
+                        (scopedKind (I.KTy (I.TVar (FS FZ))))
+                        WfKindsNil
+                    )
+                )
+        c39Ok =
+            let ka =
+                    idTelescopeKArgs
+                        [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                        [KType, KTy (TCon Zero), KTy (TVar (Succ Zero))]
+                        wfDepKs
+                kaIn =
+                    idTelescopeKArgsIn
+                        [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                        [ETerm TMatchability]
+                        [KType, KTy (TCon Zero), KTy (TVar (Succ Zero))]
+                        wfDepKs
+             in domVars (lenKinds [KType, KTy (TCon Zero), KTy (TVar (Succ Zero))]) == [TVar (Succ (Succ Zero)), TVar (Succ Zero), TVar Zero]
+                    && kargsSize ka > 3
+                    && kargsSize kaIn > 3
+        c39DeclOk =
+            case wfSig [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []] of
+                Nothing -> False
+                Just ws ->
+                    kindSize
+                        ( idDeclAppKind
+                            [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                            []
+                            (Succ Zero)
+                            [KType]
+                            ws
+                            (LThere LHere)
+                        )
+                        > 0
+                        && kindSize
+                            ( idFamilyAppKind
+                                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                                []
+                                (Succ (Succ Zero))
+                                [KType]
+                                ws
+                                (LThere (LThere LHere))
+                            )
+                            > 0
+        -- Heterogeneous snoc (C.24–C.26): [TeleAll, TelePi, TeleCo]
+        v1 =
+            teleVecSnocAll
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                []
+                []
+                (TTm (EMatch Unmatchable))
+                KType
+                (TCon Zero)
+                TVNil
+                (KCon LHere)
+        v2 =
+            teleVecSnocPi
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                [TVTy (TCon Zero)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType]
+                Specified
+                (TVar Zero)
+                (TPro Zero Zero [] [])
+                v1
+                (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+        v3 =
+            teleVecSnocCo
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                [TVTy (TCon Zero), TVTy (TPro Zero Zero [] [])]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero)]
+                (TVar (Succ Zero))
+                (TCon Zero)
+                (CoRefl (TCon Zero))
+                v2
+                CRefl
+        snocOk = teleVecSize v3 > 4
+        -- Heterogeneous C.32 instantiation with non-trivial nominal coercion CoVar Zero : TCon Zero ~ TMatchability
+        tcvMixed ::
+            TeleCoVecOk
+                AgeSig
+                [ECoer (TCon Zero) TMatchability]
+                [TCInst (CoVar Zero), TCInstR (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)), TCCoInst (CoRefl (TCon Zero)) (CoRefl TMatchability)]
+                [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        tcvMixed =
+            TCVAll
+                (CVar EHere)
+                (KCon LHere)
+                KMatchability
+                ( TCVPi
+                    (CGRefl (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil) (CVar EHere))
+                    (KPro LHere KArgsNil LHere FieldsOfNil KFieldsNil)
+                    (KTm (TyCast (TyCon LHere LHere KArgsNil SlotsNil) (CVar EHere) KMatchability) Refl)
+                    (TCVCoer CRefl CRefl TCVNil)
+                )
+        dInst =
+            teleInstCo
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                [ECoer (TCon Zero) TMatchability]
+                (CoRefl (teleTy [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))] (TVar (Succ (Succ Zero)))))
+                [TCInst (CoVar Zero), TCInstR (CoGRefl (TPro Zero Zero [] []) (CoVar Zero)), TCCoInst (CoRefl (TCon Zero)) (CoRefl TMatchability)]
+                [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                (TVar (Succ (Succ Zero)))
+                [TVTy TMatchability, TVTy (TTm (ECast (ECon Zero Zero [] [] [] [] []) (CoVar Zero))), TVCo (CoRefl TMatchability)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                (TVar (Succ (Succ Zero)))
+                CRefl
+                tcvMixed
+        dReflInst =
+            teleInstCo
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (CoRefl (teleTy [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] (TVar (Succ (Succ Zero)))))
+                (reflTeleCoArgs [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))])
+                [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)]
+                (TVar (Succ (Succ Zero)))
+                [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)]
+                (TVar (Succ (Succ Zero)))
+                CRefl
+                (teleCoVecRefl [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TCon Zero)] [TVTy (TCon Zero), TVTy (TPro Zero Zero [] []), TVCo (CoRefl (TCon Zero))] v3)
+        dKArgsInst =
+            kargsInstCo
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                [ECoer (TCon Zero) TMatchability]
+                (CoRefl (teleTy (kindsToTele (TTm (EMatch Unmatchable)) [KType]) (TVar Zero)))
+                (TTm (EMatch Unmatchable))
+                (TTm (EMatch Unmatchable))
+                [CoVar Zero]
+                [TCon Zero]
+                [KType]
+                (TVar Zero)
+                [TMatchability]
+                [KType]
+                (TVar Zero)
+                CRefl
+                (CoArgsCons (CVar EHere) CoArgsNil)
+                (KArgsCons (KCon LHere) KArgsNil)
+                (KArgsCons KMatchability KArgsNil)
+        c32Ok =
+            coSize dInst > 3
+                && coSize dReflInst > 3
+                && coSize dKArgsInst > 1
+                && teleVecSize (teleCoVecLeft tcvMixed) > 4
+                && teleVecSize (teleCoVecRight tcvMixed) > 4
+     in c39Ok && c39DeclOk && snocOk && c32Ok
+
+-- | Test C.76 value types, VCastR classification, newtype counterexample, and head consistency.
+testValueTypes :: Bool
+testValueTypes =
+    let vtLamOk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (ELam TMatchability (EVar Zero))
+                BVLam
+                (TyLam KMatchability (TyVar EHere) FTyTMatchability) of
+                VTArr -> True
+        vtLamRUnusedOk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (ELamR Required TMatchability (EMatch Matchable))
+                BVLamR
+                (TyLamR KMatchability KMatchability TyMatch) of
+                VTArr -> True
+        vtLamRKeptOk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (ELamR Specified TMatchability (EMatch Matchable))
+                BVLamR
+                (TyLamR KMatchability KMatchability TyMatch) of
+                VTPi -> True
+        vtTLamOk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (ETLam KType (EMatch Matchable))
+                BVTLam
+                (TyTLam WfKType KMatchability TyMatch) of
+                VTAll -> True
+        vtCoLamOk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (ECoLam TMatchability TMatchability (EMatch Matchable))
+                BVCoLam
+                (TyCoLam KMatchability KMatchability KMatchability TyMatch) of
+                VTCoArr -> True
+        vtCoLamROk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (ECoLamR TMatchability TMatchability (EMatch Matchable))
+                BVCoLamR
+                (TyCoLamR KMatchability KMatchability KMatchability TyMatch) of
+                VTCoArrR -> True
+        vtLitOk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (ELit (LWord BZero))
+                BVLit
+                TyLit of
+                VTPrim -> True
+        vtConOk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (ECon Zero Zero [] [] [] [] [])
+                (BVCon ReadyEnd)
+                (TyCon LHere LHere KArgsNil SlotsNil) of
+                VTData (Is d) (Is ts) _ -> d == Zero && ts == []
+        vtMatchOk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (EMatch Matchable)
+                BVMatch
+                TyMatch of
+                VTMatchability -> True
+        vtPackOk =
+            case bareValueType
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                []
+                (EPack (TExists ExplicitExists KType (TVar Zero)) TMatchability (EMatch Matchable))
+                (BVPack VMatch)
+                (TyPack (KExists WfKType (KVarT EHere)) KMatchability TyMatch) of
+                VTExists -> True
+        castResultOk =
+            case valueType
+                [MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMatchability TMatchability)]
+                []
+                newtypeFnVal
+                newtypeFnIsValue
+                newtypeFnHasType of
+                CoercedFromValueTy (Is t1) _ VTArr dr ->
+                    t1 == TArr (TTm (EMatch Unmatchable)) TMatchability TMatchability && rcoSize dr > 0
+                IsValueTy _ -> False
+        joinRepOk =
+            case wfSig [MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMatchability TMatchability)] of
+                Nothing -> False
+                Just ws -> case inferLeastRoles [MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMatchability TMatchability)] ws of
+                    HasLeastRoles rt lr ->
+                        case valueTypeJoinRep
+                            [MkNewDecl [] (TArr (TTm (EMatch Unmatchable)) TMatchability TMatchability)]
+                            rt
+                            []
+                            newtypeFnVal
+                            ws
+                            lr
+                            NCNil
+                            newtypeFnIsValue
+                            newtypeFnHasType of
+                            ValueTypeJoinRep _ VTArr (MkJoin l r) -> starSize l >= 1 && starSize r >= 1
+                            ValueTypeJoinRep _ _ _ -> False
+        consistOk =
+            case wfSig [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)] of
+                Nothing -> False
+                Just ws -> case inferLeastRoles [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)] ws of
+                    HasLeastRoles rt lr ->
+                        case closedValueTyRepConsistent
+                            [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                            rt
+                            (RCoRefl (TCon Zero))
+                            ws
+                            lr
+                            (VTData (Is Zero) (Is []) LHere)
+                            (VTData (Is Zero) (Is []) LHere)
+                            RCRefl of
+                            SHData _ _ Refl ->
+                                case closedValueTyRepConsistent
+                                    [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
+                                    rt
+                                    (RCoRefl (TPrim PInt))
+                                    ws
+                                    lr
+                                    VTPrim
+                                    VTPrim
+                                    RCRefl of
+                                    SHPrim Refl -> True
+        spineOk =
+            case closedFunTypeHead
+                (TCon (Succ Zero))
+                (KCon (LThere LHere) :: HasKind BoxFamSig [] (TCon (Succ Zero)) (KFun (TTm (EMatch Matchable)) KType KType)) of
+                CFSCon d ts Refl -> d == Succ Zero && ts == []
+                CFSCast _ -> False
+     in vtLamOk
+            && vtLamRUnusedOk
+            && vtLamRKeptOk
+            && vtTLamOk
+            && vtCoLamOk
+            && vtCoLamROk
+            && vtLitOk
+            && vtConOk
+            && vtMatchOk
+            && vtPackOk
+            && derivSize newtypeFnHasType > 0
+            && castResultOk
+            && joinRepOk
+            && consistOk
+            && spineOk
+
+-- | Test C.90 nominal congruence lifting across the supported fragment.
+testCongruence :: Bool
+testCongruence =
+    let kNat :: HasKind BoxFamSig [ECoer (TCon Zero) TMatchability] (TCon Zero) KType
+        kNat = KCon LHere
+        kMatch :: HasKind BoxFamSig [ECoer (TCon Zero) TMatchability] TMatchability KType
+        kMatch = KMatchability
+        dGam :: CoHas BoxFamSig [ECoer (TCon Zero) TMatchability] (CoVar Zero) (TCon Zero) TMatchability
+        dGam = CVar EHere
+        ltAll =
+            LTAll
+                (KTm TyMatch Refl)
+                (FTyTTm FEEMatch)
+                WfKType
+                FKKType
+                (LTArr (KTm TyMatch Refl) (FTyTTm FEEMatch) LTVarHit (LTClosed (FTyVar (NeqGt ltZeroSucc))))
+        allOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TVar Zero)))
+                kNat
+                kMatch
+                dGam
+                ltAll of
+                LiftedCo (Is eta) dco ->
+                    eta == CoAll (TTm (EMatch Unmatchable)) KType (CoArr (TTm (EMatch Unmatchable)) (CoVar (Succ Zero)) (CoRefl (TVar Zero)))
+                        && coSize dco > 0
+        ltBoxCon = LTCon (Is (Succ Zero)) (Is [TVar Zero]) (LTysCons LTVarHit LTysNil)
+        conOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TApp (TCon (Succ Zero)) (TVar Zero))
+                kNat
+                kMatch
+                dGam
+                ltBoxCon of
+                LiftedCo (Is eta) dco ->
+                    eta == CoCon (Succ Zero) [CoVar Zero] && coSize dco > 0
+        ltBoxApp =
+            LTApp
+                (Is KType)
+                (KApp (KCon (LThere LHere)) (KVarT EHere) TRKType)
+                FKKType
+                (LTClosed FTyTCon)
+                LTVarHit
+        appOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TApp (TCon (Succ Zero)) (TVar Zero))
+                kNat
+                kMatch
+                dGam
+                ltBoxApp of
+                LiftedCo (Is eta) dco ->
+                    eta == CoApp (CoRefl (TCon (Succ Zero))) (CoVar Zero) && coSize dco > 0
+        ltFam =
+            LTFam
+                (Is (Succ (Succ Zero)))
+                (Is [TVar Zero])
+                (LThere (LThere LHere))
+                (KArgsCons (KVarT EHere) KArgsNil)
+                (LTysCons LTVarHit LTysNil)
+        famOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TFam (Succ (Succ Zero)) [TVar Zero])
+                kNat
+                kMatch
+                dGam
+                ltFam of
+                LiftedCo (Is eta) dco ->
+                    eta == CoFamilyCong (Succ (Succ Zero)) [CoVar Zero] && coSize dco > 0
+        ltEx =
+            LTExists
+                WfKType
+                FKKType
+                (KArr (KTm TyMatch Refl) (KVarT (EThere EHere)) (KVarT EHere))
+                (LTArr (KTm TyMatch Refl) (FTyTTm FEEMatch) LTVarHit (LTClosed (FTyVar (NeqGt ltZeroSucc))))
+        exOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TExists ExplicitExists KType (TArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) (TVar Zero)))
+                kNat
+                kMatch
+                dGam
+                ltEx of
+                LiftedCo (Is eta) dco ->
+                    eta == CoExists ExplicitExists (CoAll (TTm (EMatch Unmatchable)) KType (CoArr (TTm (EMatch Unmatchable)) (CoVar (Succ Zero)) (CoRefl (TVar Zero))))
+                        && coSize dco > 0
+        ltPi =
+            LTPi
+                Refl
+                KMatchability
+                FTyTMatchability
+                (KArr (KTm TyMatch Refl) (KVarT (EThere EHere)) KMatchability)
+                (LTArr (KTm TyMatch Refl) (FTyTTm FEEMatch) LTVarHit (LTClosed FTyTMatchability))
+        piOk =
+            case liftCoZero
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                [ECoer (TCon Zero) TMatchability]
+                KType
+                (TCon Zero)
+                TMatchability
+                (CoVar Zero)
+                (TPi Specified TMatchability (TArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero)) TMatchability))
+                kNat
+                kMatch
+                dGam
+                ltPi of
+                LiftedCo (Is eta) dco ->
+                    eta == CoPi Specified Specified TMatchability (CoArr (TTm (EMatch Unmatchable)) (CoVar (Succ Zero)) (CoRefl TMatchability))
+                        && coSize dco > 0
+        ltPro = LTPro (Is Zero) (Is (Succ Zero)) (Is []) (Is [TVar Zero]) TysNil (LTysCons LTVarHit LTysNil)
+        retOk =
+            case liftCoZeroRet
+                [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
+                []
+                (TCon Zero)
+                (ECon Zero Zero [] [] [] [] [])
+                (ECon Zero Zero [] [] [] [] [])
+                (CoRefl (reflect (ECon Zero Zero [] [] [] [] [])))
+                (TPro Zero (Succ Zero) [] [TVar Zero])
+                (TyCon LHere LHere KArgsNil SlotsNil)
+                (TyCon LHere LHere KArgsNil SlotsNil)
+                CRefl
+                ltPro of
+                LiftedCo (Is eta) dco ->
+                    eta == CoPro Zero (Succ Zero) [] [CoRefl (TPro Zero Zero [] [])] && coSize dco > 0
+     in allOk && conOk && appOk && famOk && exOk && piOk && retOk
+
 -- | All Appendix C metatheory tests.
 appendixCTests :: List (Tuple2 String Bool)
 appendixCTests =
     [ ("Appendix C.83 untyped counterexample steps while rejected and erasures diverge", testC83)
     , ("Appendix C.5/C.6(6)/C.10(6)/C.35(6)/C.36(6) context lemmas force cleanly", testContextLemmas)
+    , ("Appendix C.7/C.8 subcontext-returning variable and coercion lookup lemmas", testSubcontextLookup)
     , ("Appendix C.52 two-sided nominal and representational ParStar/Join substitution", testParExt)
     , ("Appendix C.11 unconditional structural strengthening across all judgments", testStrengthen)
     , ("Appendix C.12 erased/signature scoping and pre-11c raw coercion counterexample", testScoping)
     , ("Appendix C.20(1-2) unconditional syntactic determinacy of kind/ty/co/rco", testDeterminacy)
+    , ("Appendix C.24-C.26/C.32/C.39 identity telescopes, vector snoc, and telescope instantiation", testTelescopes)
     , ("Appendix C.75/C.78/C.86 canonical forms, open progress, and open reflection in IrrelOnly", testOpenEval)
+    , ("Appendix C.76 bare value types, cast-value classification, and head consistency", testValueTypes)
+    , ("Appendix C.90 nominal congruence lifting across the supported fragment", testCongruence)
     ]
