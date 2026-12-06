@@ -2,14 +2,15 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `390e96e` (standalone `.ohs` v4 `--bundle` +
-`--entry` tree-shaking + `-I`/`-i` search-path auto-discovery +
-Slice `9b-1` Step 3 `γ@ω` + `.ohs` Slice 4 + Slice `11d` Step 1 +
-Combinators Milestone 5a + Slice 11h + Named `.ohs` v4 + Slice `9b-1`
-Step 2; totality 5,544/5,544 across 122 modules with 0/0/0; combined
-gate `#13502` 1,865 PASS / 0 FAIL, 812/812 at `-O0`/`-O2`, 0
-`TyVarTrap`, self-host 2,049 checked / 0 failed / 1,715 mutated
-rejected).
+`origin/main` includes `6947566` (`11g` export withholding + `-O2` CSE
+alias unfolding + `UninterpTableIfaceApplyPanic` repro + standalone
+`.ohs` v4 `--bundle` + `--entry` tree-shaking + `-I`/`-i` search-path
+auto-discovery + Slice `9b-1` Step 3 `γ@ω` + `.ohs` Slice 4 + Slice
+`11d` Step 1 + Combinators Milestone 5a + Slice 11h + Named `.ohs` v4 +
+Slice `9b-1` Step 2; totality 5,544/5,544 across 122 modules with
+0/0/0; combined gate `#13533` 1,867 PASS / 0 FAIL, 812/812 at
+`-O0`/`-O2`, 0 `TyVarTrap`, self-host 2,049 checked / 0 failed / 1,715
+mutated rejected).
 
 Work on the local branches, in their planned order:
 
@@ -72,8 +73,17 @@ Work on the local branches, in their planned order:
     v4 witness (`0` imports, `0` global imports, `DeclDef` only)
     pruned to the reachable closure while preserving `OhsTransparent`
     equations and `[assumes: ...]` on reachable `OhsAssumed` bindings.
-  - In progress: `11g` export withholding + `-O2` CSE alias (on
-    `team/ohs`), then Form A (declarations over slots).
+  - **`11g` export withholding + `-O2` CSE alias unfolding** are on
+    `main` (`c86dde4..6947566`): `DepImport` enforces fail-closed type-context
+    (`stInType`) refusal for withheld/uninterpreted non-axiom functions
+    (`WithheldBodyId`, `UninterpTableId _ _ True`, unbound non-source-table
+    `Id`, directly or transitively via interface unfoldings before
+    value-level caches) while preserving source-table transparent rows
+    (`D:T:f`) and value-level calls; `resolveTransparent` and
+    `replaceGroupMembersCo` unfold named `BTransparent` `-O2` CSE alias
+    chains and fail closed on opaque targets or cycles (`RawWithheld` +
+    `DepWithheld*` at `-O0`/`-O2`).
+  - In progress: Form A (declarations over slots, removing declaration pins).
 - **Slice 10a — Standalone logical soundness & AVW17 NbE** (branch
   `team/logical`, zero `system-de` dependency, landing on `main` with
   clear Notes separating 10a from `system-de`-bound 10b):
