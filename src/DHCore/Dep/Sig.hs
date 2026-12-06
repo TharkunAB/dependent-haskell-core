@@ -99,27 +99,28 @@ including expressions ('TTm') and kind casts ('TCast'). Signature
 well-formedness ('WfKinds', 'WfSlots', 'WfNew' in "DHCore.Dep.Typing") pairs
 kinding with syntactic scoping ('ScopedK', 'ScopedTy' in "DHCore.Dep.Scoped")
 so that every variable in a slot or representation type stays within the
-parameter, existential, and retained-field telescope before it, and every
-coercion variable is bound locally. 'substParams' substitutes across all
-syntax categories and agrees with iterated single-variable substitution on
-scoped types ("DHCore.Dep.Params").
+parameter, existential, nominal-equation, and retained-field telescope before
+it. 'substParamsD' substitutes across all syntax categories and agrees with
+iterated single-variable substitution on scoped types ("DHCore.Dep.Params").
 
 A constructor is a telescope (Note [Constructor telescopes]). The sides of
 its equations and its fields are scoped types over the parameters, the
-existential slots, and the retained fields before them.
+existential slots, the nominal-equation slots, and the retained fields before
+them.
 -}
 
 {- Note [Constructor telescopes]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A constructor is a telescope of slots in source order, as in Pico
 (Eisenberg's thesis, chapter 5): existential type variables ('SEx'),
-equations ('SEq'), ordinary fields ('SField') and retained fields ('SRField')
-in any order. @VCons :: forall a n m. (n ~ S m) => a -> Vec a m -> Vec a n@
-has the existential @m@, the equation @n ~ S m@ and two fields. Parameter
-kinds and constructor slots use standard de Bruijn telescope order: each
-parameter, 'SEx' slot, or 'SRField' slot conses onto the front of the scope
-(most recent binder at index 0). A slot type mentions only the parameters,
-'SEx' slots, and 'SRField' slots before it. A vanilla constructor has only
+equations ('SEq', 'SEqR'), ordinary fields ('SField') and retained fields
+('SRField') in any order. @VCons :: forall a n m. (n ~ S m) => a -> Vec a m -> Vec a n@
+has the existential @m@, the nominal equation @n ~ S m@ and two fields.
+Parameter kinds and constructor slots use standard de Bruijn telescope order:
+each parameter, 'SEx' slot, 'SEq' slot, or 'SRField' slot conses onto the
+front of the scope (most recent binder at index 0). 'SEqR' pushes no entry
+onto the scope. A slot type mentions only the parameters, 'SEx' slots, 'SEq'
+slots, and 'SRField' slots before it. A vanilla constructor has only
 'SField' slots.
 
 The slot types of a constructor ('instSlotAt' and 'SlotAt') follow the
@@ -231,54 +232,66 @@ slotOrder (SField _ : slots) = TagTm : slotOrder slots
 slotOrder (SRField _ : slots) = TagRet : slotOrder slots
 
 {- | The entries of a telescope consed onto the front of a reversed environment
-@env@ in telescope order (most recent entry at index 0).
+@env@ in telescope order (most recent entry at index 0). 'SEq' consumes a
+nominal coercion from @kos@ and pushes 'ArgCo'; 'SEqR' consumes one element
+from @kos@ without pushing.
 -}
-envTysFrom :: List Arg -> List Slot -> List Ty -> List Expr -> List Arg
-envTysFrom env [] _ _ = env
-envTysFrom env (SEx _ : slots) (x : xs) es = envTysFrom (ArgTy x : env) slots xs es
-envTysFrom env (SEx _ : _) [] _ = env
-envTysFrom env (SEq _ : slots) xs es = envTysFrom env slots xs es
-envTysFrom env (SEqR _ : slots) xs es = envTysFrom env slots xs es
-envTysFrom env (SRField _ : slots) xs (e : es) = envTysFrom (ArgTy (reflect e) : env) slots xs es
-envTysFrom env (SRField _ : _) _ [] = env
-envTysFrom env (SPrimField _ : slots) xs (_ : es) = envTysFrom env slots xs es
-envTysFrom env (SPrimField _ : _) _ [] = env
-envTysFrom env (SField _ : slots) xs (_ : es) = envTysFrom env slots xs es
-envTysFrom env (SField _ : _) _ [] = env
+envTysFrom :: List Arg -> List Slot -> List Ty -> List RArg -> List Expr -> List Arg
+envTysFrom env [] _ _ _ = env
+envTysFrom env (SEx _ : slots) (x : xs) kos es = envTysFrom (ArgTy x : env) slots xs kos es
+envTysFrom env (SEx _ : _) [] _ _ = env
+envTysFrom env (SEq _ : slots) xs (RANom ko : kos) es = envTysFrom (ArgCo ko : env) slots xs kos es
+envTysFrom env (SEq _ : _) _ [] _ = env
+envTysFrom env (SEq _ : _) _ (RARep _ : _) _ = env
+envTysFrom env (SEq _ : _) _ (RAPhant _ _ : _) _ = env
+envTysFrom env (SEqR _ : slots) xs (_ : kos) es = envTysFrom env slots xs kos es
+envTysFrom env (SEqR _ : _) _ [] _ = env
+envTysFrom env (SRField _ : slots) xs kos (e : es) = envTysFrom (ArgTy (reflect e) : env) slots xs kos es
+envTysFrom env (SRField _ : _) _ _ [] = env
+envTysFrom env (SPrimField _ : slots) xs kos (_ : es) = envTysFrom env slots xs kos es
+envTysFrom env (SPrimField _ : _) _ _ [] = env
+envTysFrom env (SField _ : slots) xs kos (_ : es) = envTysFrom env slots xs kos es
+envTysFrom env (SField _ : _) _ _ [] = env
 
 {- | Instantiate slot type @k@ of @slots@ in the exact reversed environment of
 entries in scope before slot @k@. 'SEx' at 'KType' emits no slot type; 'SEx'
-at 'KTy' emits its domain type; 'SEq' emits its left and right sides; 'SField'
-and 'SRField' emit their field types.
+at 'KTy' emits its domain type; 'SEq' emits its left and right sides and
+pushes 'ArgCo' for later slots; 'SEqR' emits its left and right sides and
+consumes one coercion argument without pushing; 'SField' and 'SRField' emit
+their field types.
 -}
-instSlotAt :: List Slot -> Nat -> List Arg -> List Ty -> List Expr -> Maybe Ty
-instSlotAt [] _ _ _ _ = Nothing
-instSlotAt (SEx KType : slots) k env (x : xs) es = instSlotAt slots k (ArgTy x : env) xs es
-instSlotAt (SEx (KUnboxed _) : slots) k env (x : xs) es = instSlotAt slots k (ArgTy x : env) xs es
-instSlotAt (SEx KType : _) _ _ [] _ = Nothing
-instSlotAt (SEx (KUnboxed _) : _) _ _ [] _ = Nothing
-instSlotAt (SEx (KTy f) : _) Zero env _ _ = Just (substParamsD Zero env f)
-instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (ArgTy x : env) xs es
-instSlotAt (SEx (KTy _) : _) (Succ _) _ [] _ = Nothing
-instSlotAt (SEx (KFun m k1 k2) : _) Zero env _ _ =
+instSlotAt :: List Slot -> Nat -> List Arg -> List Ty -> List RArg -> List Expr -> Maybe Ty
+instSlotAt [] _ _ _ _ _ = Nothing
+instSlotAt (SEx KType : slots) k env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
+instSlotAt (SEx (KUnboxed _) : slots) k env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
+instSlotAt (SEx KType : _) _ _ [] _ _ = Nothing
+instSlotAt (SEx (KUnboxed _) : _) _ _ [] _ _ = Nothing
+instSlotAt (SEx (KTy f) : _) Zero env _ _ _ = Just (substParamsD Zero env f)
+instSlotAt (SEx (KTy _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
+instSlotAt (SEx (KTy _) : _) (Succ _) _ [] _ _ = Nothing
+instSlotAt (SEx (KFun m k1 k2) : _) Zero env _ _ _ =
     Just (TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env (KFun m k1 k2)) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
-instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es = instSlotAt slots k (ArgTy x : env) xs es
-instSlotAt (SEx (KFun _ _ _) : _) (Succ _) _ [] _ = Nothing
-instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ = Just (substParamsD Zero env l)
-instSlotAt (SEqR (MkEqn l _) : _) Zero env _ _ = Just (substParamsD Zero env l)
-instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParamsD Zero env r)
-instSlotAt (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ = Just (substParamsD Zero env r)
-instSlotAt (SEq _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
-instSlotAt (SEqR _ : slots) (Succ (Succ k)) env xs es = instSlotAt slots k env xs es
-instSlotAt (SPrimField _ : _) Zero _ _ _ = Nothing
-instSlotAt (SPrimField _ : slots) (Succ k) env xs (_ : es) = instSlotAt slots k env xs es
-instSlotAt (SPrimField _ : _) (Succ _) _ _ [] = Nothing
-instSlotAt (SField f : _) Zero env _ _ = Just (substParamsD Zero env f)
-instSlotAt (SField _ : slots) (Succ k) env xs (_ : es) = instSlotAt slots k env xs es
-instSlotAt (SField _ : _) (Succ _) _ _ [] = Nothing
-instSlotAt (SRField f : _) Zero env _ _ = Just (substParamsD Zero env f)
-instSlotAt (SRField _ : slots) (Succ k) env xs (e : es) = instSlotAt slots k (ArgTy (reflect e) : env) xs es
-instSlotAt (SRField _ : _) (Succ _) _ _ [] = Nothing
+instSlotAt (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) kos es = instSlotAt slots k (ArgTy x : env) xs kos es
+instSlotAt (SEx (KFun _ _ _) : _) (Succ _) _ [] _ _ = Nothing
+instSlotAt (SEq (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
+instSlotAt (SEqR (MkEqn l _) : _) Zero env _ _ _ = Just (substParamsD Zero env l)
+instSlotAt (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ _ = Just (substParamsD Zero env r)
+instSlotAt (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ _ = Just (substParamsD Zero env r)
+instSlotAt (SEq _ : slots) (Succ (Succ k)) env xs (RANom ko : kos) es = instSlotAt slots k (ArgCo ko : env) xs kos es
+instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ [] _ = Nothing
+instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RARep _ : _) _ = Nothing
+instSlotAt (SEq _ : _) (Succ (Succ _)) _ _ (RAPhant _ _ : _) _ = Nothing
+instSlotAt (SEqR _ : slots) (Succ (Succ k)) env xs (_ : kos) es = instSlotAt slots k env xs kos es
+instSlotAt (SEqR _ : _) (Succ (Succ _)) _ _ [] _ = Nothing
+instSlotAt (SPrimField _ : _) Zero _ _ _ _ = Nothing
+instSlotAt (SPrimField _ : slots) (Succ k) env xs kos (_ : es) = instSlotAt slots k env xs kos es
+instSlotAt (SPrimField _ : _) (Succ _) _ _ _ [] = Nothing
+instSlotAt (SField f : _) Zero env _ _ _ = Just (substParamsD Zero env f)
+instSlotAt (SField _ : slots) (Succ k) env xs kos (_ : es) = instSlotAt slots k env xs kos es
+instSlotAt (SField _ : _) (Succ _) _ _ _ [] = Nothing
+instSlotAt (SRField f : _) Zero env _ _ _ = Just (substParamsD Zero env f)
+instSlotAt (SRField _ : slots) (Succ k) env xs kos (e : es) = instSlotAt slots k (ArgTy (reflect e) : env) xs kos es
+instSlotAt (SRField _ : _) (Succ _) _ _ _ [] = Nothing
 
 {- | @FieldsOf slots fs@: every slot is a field, with the field types @fs@.
 The promoted constructors and the retained matches use only such constructors.
@@ -363,7 +376,7 @@ galtTy :: List Slot -> List Arg -> Ty -> Ty
 galtTy [] _ r = r
 galtTy (SEx k : slots) env r = TAll (TTm (EMatch Unmatchable)) (substParamsKindD Zero env k) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SEq (MkEqn l rt) : slots) env r =
-    TCoArr (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots (shiftArgs Zero env) (shiftTy Zero r))
+    TCoArr (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SEqR (MkEqn l rt) : slots) env r =
     TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots (shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SPrimField p : slots) env r = TArr (TTm (EMatch Unmatchable)) (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim p)) (galtTy slots env r)

@@ -30,7 +30,7 @@ module DHCore.Dep.Subst (
 
 import DHCore.Arith (LE (..), ltZeroSucc, thickEq)
 import DHCore.Dep.Context
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseE (..), eraseSubstTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftedRepl, freshSubstTy)
@@ -42,7 +42,7 @@ import DHCore.Dep.Rel (relWk, relWkCo, relWkKind, relWkRCo)
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (slotOrder (..))
 import DHCore.Dep.Step (witnessOfPack)
-import DHCore.Dep.StepLemmas (shiftCohEvidence, shiftCohRepl, shiftUnreflect, stepSubst, substAdjusted, substApplyTyArgs, substCall, substCanonTm, substCohRepl, substInstSlotAt, substPackInst, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrd, substPushEsOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substUnreflect, substUnreflects, substWitnessInst, valueSubst)
+import DHCore.Dep.StepLemmas (shiftCohEvidence, shiftCohRepl, shiftUnreflect, stepSubst, substAdjusted, substApplyTyArgs, substCall, substCanonTm, substCohRepl, substInstSlotAt, substPackInst, substParamsKindU, substParamsListU, substParamsU, substPiDRight, substPiDRightR, substPushEsOrd, substPushEsOrdR, substPushKosOrd, substPushKosOrdR, substPushXsOrd, substPushXsOrdR, substReflect, substRevTys, substTConSpine, substUnreflect, substUnreflects, substWitnessInst, valueSubst)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Trace (traceSubst, witnessSubst)
 import DHCore.Dep.Typing
@@ -679,29 +679,31 @@ coSubst sig c g g' k0 e0 (CoField j k xs kos es co) sub (CField dk eqSp1 eqSp2 l
                 Is2 slots _ -> case substRevTys c (cohEvidence k0 e0) ts1 of
                     Refl -> case substRevTys c (cohEvidence k0 e0) ts2 of
                         Refl -> case substPushXsOrd c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j co xs Zero xs kos es of
-                            Refl -> case substPushEsOrd c (cohEvidence k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
-                                Refl ->
-                                    CField
-                                        (coSubst sig c g g' k0 e0 co sub dk)
-                                        (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
-                                        (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
-                                        ld
-                                        lc
-                                        sa
-                                        (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
-                                        (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs es eq1)
-                                        ( substInstSlotAt
-                                            c
-                                            k0
-                                            e0
-                                            (hitCanon sig (hitOf sub))
-                                            slots
-                                            k
-                                            (revTys ts2)
-                                            (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-                                            (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-                                            eq2
-                                        )
+                            Refl -> case substPushKosOrd c (cohEvidence k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
+                                Refl -> case substPushEsOrd c (cohEvidence k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
+                                    Refl ->
+                                        CField
+                                            (coSubst sig c g g' k0 e0 co sub dk)
+                                            (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
+                                            (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
+                                            ld
+                                            lc
+                                            sa
+                                            (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
+                                            (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs kos es eq1)
+                                            ( substInstSlotAt
+                                                c
+                                                k0
+                                                e0
+                                                (hitCanon sig (hitOf sub))
+                                                slots
+                                                k
+                                                (revTys ts2)
+                                                (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                                                (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
+                                                (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+                                                eq2
+                                            )
 coSubst sig c g g' k0 e0 (CoFieldR j k xs kos es rco) sub (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
@@ -711,30 +713,32 @@ coSubst sig c g g' k0 e0 (CoFieldR j k xs kos es rco) sub (CFieldR r eqSp1 eqSp2
                         Is2 slots _ -> case substRevTys c (cohEvidence k0 e0) ts1 of
                             Refl -> case substRevTys c (cohEvidence k0 e0) ts2 of
                                 Refl -> case substPushXsOrdR c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j rco xs Zero xs kos es of
-                                    Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
-                                        Refl ->
-                                            CFieldR
-                                                (rcoSubst sig c g g' k0 e0 rco sub r)
-                                                (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
-                                                (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
-                                                ld
-                                                lc
-                                                sl
-                                                sa
-                                                (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
-                                                (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs es eq1)
-                                                ( substInstSlotAt
-                                                    c
-                                                    k0
-                                                    e0
-                                                    (hitCanon sig (hitOf sub))
-                                                    slots
-                                                    k
-                                                    (revTys ts2)
-                                                    (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
-                                                    (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-                                                    eq2
-                                                )
+                                    Refl -> case substPushKosOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
+                                        Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
+                                            Refl ->
+                                                CFieldR
+                                                    (rcoSubst sig c g g' k0 e0 rco sub r)
+                                                    (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
+                                                    (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
+                                                    ld
+                                                    lc
+                                                    sl
+                                                    sa
+                                                    (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
+                                                    (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs kos es eq1)
+                                                    ( substInstSlotAt
+                                                        c
+                                                        k0
+                                                        e0
+                                                        (hitCanon sig (hitOf sub))
+                                                        slots
+                                                        k
+                                                        (revTys ts2)
+                                                        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                        (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                        eq2
+                                                    )
 coSubst sig c g g' k0 e0 (CoCoArrL rco) sub (CCoArrL r) = CCoArrL (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoCoArrR rco) sub (CCoArrR r) = CCoArrR (rcoSubst sig c g g' k0 e0 rco sub r)
 coSubst sig c g g' k0 e0 (CoAllDom rco) sub (CAllDom r) = CAllDom (rcoSubst sig c g g' k0 e0 rco sub r)
@@ -923,30 +927,32 @@ rcoSubst sig c g g' k0 e0 (RCoField j k xs kos es r) sub (RCField d eqSp1 eqSp2 
                         Is2 slots _ -> case substRevTys c (cohEvidence k0 e0) ts1 of
                             Refl -> case substRevTys c (cohEvidence k0 e0) ts2 of
                                 Refl -> case substPushXsOrdR c k0 e0 (hitCanon sig (hitOf sub)) (slotOrder slots) j r xs Zero xs kos es of
-                                    Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j r xs Zero kos es kos es of
-                                        Refl ->
-                                            RCField
-                                                (rcoSubst sig c g g' k0 e0 r sub d)
-                                                (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
-                                                (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
-                                                ld
-                                                lc
-                                                sl
-                                                sa
-                                                (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
-                                                (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs es eq1)
-                                                ( substInstSlotAt
-                                                    c
-                                                    k0
-                                                    e0
-                                                    (hitCanon sig (hitOf sub))
-                                                    slots
-                                                    k
-                                                    (revTys ts2)
-                                                    (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
-                                                    (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
-                                                    eq2
-                                                )
+                                    Refl -> case substPushKosOrdR c (cohEvidence k0 e0) (slotOrder slots) j r xs Zero kos es kos es of
+                                        Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j r xs Zero kos es kos es of
+                                            Refl ->
+                                                RCField
+                                                    (rcoSubst sig c g g' k0 e0 r sub d)
+                                                    (substTConSpine c (cohEvidence k0 e0) u1 eqSp1)
+                                                    (substTConSpine c (cohEvidence k0 e0) u2 eqSp2)
+                                                    ld
+                                                    lc
+                                                    sl
+                                                    sa
+                                                    (slotsOkSubst sig c g g' k0 e0 slots xs kos es (revTys ts1) sub ok)
+                                                    (substInstSlotAt c k0 e0 (hitCanon sig (hitOf sub)) slots k (revTys ts1) xs kos es eq1)
+                                                    ( substInstSlotAt
+                                                        c
+                                                        k0
+                                                        e0
+                                                        (hitCanon sig (hitOf sub))
+                                                        slots
+                                                        k
+                                                        (revTys ts2)
+                                                        (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
+                                                        (pushKosOrdR (slotOrder slots) j r xs Zero kos es kos es)
+                                                        (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
+                                                        eq2
+                                                    )
 
 -- | 'rcoSubst' on the role-tagged arguments of 'RCoCon'.
 rcoArgsSubst ::
@@ -1395,7 +1401,7 @@ slotsOkSubstEnv sig c g g' k0 e0 (SEx k : slots) (x : xs) kos es env sub (SlotsE
 slotsOkSubstEnv sig c g g' k0 e0 (SEq (MkEqn l rt) : slots) xs (RANom k : kos) es env sub (SlotsEq dk rest) =
     case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env l of
         Refl -> case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env rt of
-            Refl -> SlotsEq (coSubst sig c g g' k0 e0 k sub dk) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub rest)
+            Refl -> SlotsEq (coSubst sig c g g' k0 e0 k sub dk) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgCo k : env) sub rest)
 slotsOkSubstEnv sig c g g' k0 e0 (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es env sub (SlotsEqR dk rest) =
     case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env l of
         Refl -> case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env rt of

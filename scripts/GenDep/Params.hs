@@ -363,10 +363,10 @@ genEqIter =
   where
     iterDistSort sort = case lookup sort listElem of
         Just el ->
-            [ "iterDistNil" ++ sort ++ " :: foreach (d :: Nat) (ts :: List Ty) -> " ++ it ++ " d ts [] :~: []"
+            [ "iterDistNil" ++ sort ++ " :: foreach (d :: Nat) (ts :: List Arg) -> " ++ it ++ " d ts [] :~: []"
             , "iterDistNil" ++ sort ++ " _ [] = Refl"
             , "iterDistNil" ++ sort ++ " d (_ : ts) = case iterDistNil" ++ sort ++ " (Succ d) ts of\n    Refl -> Refl\n"
-            , "iterDistCons" ++ sort ++ " :: foreach (d :: Nat) (ts :: List Ty) (a :: " ++ typeOf el ++ ") (as :: " ++ typeOf sort ++ ") -> " ++ it ++ " d ts (a : as) :~: " ++ iterFn el ++ " d ts a : " ++ it ++ " d ts as"
+            , "iterDistCons" ++ sort ++ " :: foreach (d :: Nat) (ts :: List Arg) (a :: " ++ typeOf el ++ ") (as :: " ++ typeOf sort ++ ") -> " ++ it ++ " d ts (a : as) :~: " ++ iterFn el ++ " d ts a : " ++ it ++ " d ts as"
             , "iterDistCons" ++ sort ++ " _ [] _ _ = Refl"
             , "iterDistCons" ++ sort ++ " d (_ : ts) a as = case iterDistCons" ++ sort ++ " (Succ d) ts a as of\n    Refl -> Refl\n"
             ]
@@ -374,7 +374,7 @@ genEqIter =
       where
         it = iterFn sort
         iterDistCtor (ctor, []) =
-            [ "iterDist" ++ ctor ++ " :: foreach (d :: Nat) (ts :: List Ty) -> " ++ it ++ " d ts " ++ ctor ++ " :~: " ++ ctor
+            [ "iterDist" ++ ctor ++ " :: foreach (d :: Nat) (ts :: List Arg) -> " ++ it ++ " d ts " ++ ctor ++ " :~: " ++ ctor
             , "iterDist" ++ ctor ++ " _ [] = Refl"
             , "iterDist" ++ ctor ++ " d (_ : ts) = case iterDist" ++ ctor ++ " (Succ d) ts of\n    Refl -> Refl\n"
             ]
@@ -390,16 +390,16 @@ genEqIter =
                     ]
                 wilds = unwords (replicate (length vs) "_")
                 vList = unwords vs
-             in [ "iterDist" ++ ctor ++ " :: foreach (d :: Nat) (ts :: List Ty) " ++ unwords ftypes ++ " -> " ++ it ++ " d ts (" ++ ctor ++ " " ++ vList ++ ") :~: " ++ ctor ++ " " ++ unwords rhsArgs
+             in [ "iterDist" ++ ctor ++ " :: foreach (d :: Nat) (ts :: List Arg) " ++ unwords ftypes ++ " -> " ++ it ++ " d ts (" ++ ctor ++ " " ++ vList ++ ") :~: " ++ ctor ++ " " ++ unwords rhsArgs
                 , "iterDist" ++ ctor ++ " _ [] " ++ wilds ++ " = Refl"
                 , "iterDist" ++ ctor ++ " d (_ : ts) " ++ vList ++ " = case iterDist" ++ ctor ++ " (Succ d) ts " ++ vList ++ " of\n    Refl -> Refl\n"
                 ]
 
-    scope = "(I.Bounds d (addNat d (lenTys ts)))"
+    scope = "(I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts)))"
 
     scopedIterSort sort =
         entryLines
-            ++ [ fn ++ " :: foreach (d :: Nat) (ts :: List Ty) (t :: " ++ indexed ++ ") -> AllCanon ts -> " ++ paramFn sort ++ " d (idVarsPrefix d ts) " ++ v ++ " :~: " ++ iterFn sort ++ " d ts " ++ v
+            ++ [ fn ++ " :: foreach (d :: Nat) (ts :: List Arg) (t :: " ++ indexed ++ ") -> AllCanonArgs ts -> " ++ paramFn sort ++ " d (idVarsPrefix d ts) " ++ v ++ " :~: " ++ iterFn sort ++ " d ts " ++ v
                ]
             ++ body
             ++ [""]
@@ -413,7 +413,7 @@ genEqIter =
         entryLines
             | sort `elem` ["K", "Ty"] =
                 let entry = if sort == "Ty" then "substParamsEqIterTyD" else "substParamsEqIterK"
-                 in [ entry ++ " :: foreach (d :: Nat) (ts :: List Ty) (t :: " ++ raw ++ ") -> AllCanon ts -> I.Image" ++ sort ++ " (I.Bounds d (addNat d (lenTys ts))) t -> " ++ paramFn sort ++ " d (idVarsPrefix d ts) t :~: " ++ iterFn sort ++ " d ts t"
+                 in [ entry ++ " :: foreach (d :: Nat) (ts :: List Arg) (t :: " ++ raw ++ ") -> AllCanonArgs ts -> I.Image" ++ sort ++ " (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts))) t -> " ++ paramFn sort ++ " d (idVarsPrefix d ts) t :~: " ++ iterFn sort ++ " d ts t"
                     , entry ++ " d ts _ ac (I.Image" ++ sort ++ " (Is t) Refl) = " ++ fn ++ " d ts t ac\n"
                     ]
             | otherwise = []
@@ -446,11 +446,11 @@ genEqIter =
              in fn ++ " d ts " ++ pat ++ " " ++ canon ++ " = " ++ nestRefl (fieldCalls ++ [distCall])
 
     wrappers =
-        [ "-- | Top-level equivalence of 'substParamsKind' and 'iterSubstKind' on scoped kinds."
-        , "substParamsEqIterKind :: foreach (ts :: List Ty) (k :: Kind) -> AllCanon ts -> I.ImageK (I.Bounds Zero (lenTys ts)) k -> substParamsKind ts k :~: iterSubstKind Zero ts k"
+        [ "-- | Top-level equivalence of 'substParamsKindD' and 'iterSubstKind' on scoped kinds."
+        , "substParamsEqIterKind :: foreach (ts :: List Arg) (k :: Kind) -> AllCanonArgs ts -> I.ImageK (I.Bounds (lenArgs ts) (lenArgs ts)) k -> substParamsKindD Zero ts k :~: iterSubstKind Zero ts k"
         , "substParamsEqIterKind ts k ac sc = substParamsEqIterK Zero ts k ac sc\n"
-        , "-- | Top-level equivalence of 'substParams' and 'iterSubstTy' on scoped types."
-        , "substParamsEqIterTy :: foreach (ts :: List Ty) (t :: Ty) -> AllCanon ts -> I.ImageTy (I.Bounds Zero (lenTys ts)) t -> substParams ts t :~: iterSubstTy Zero ts t"
+        , "-- | Top-level equivalence of 'substParamsD' and 'iterSubstTy' on scoped types."
+        , "substParamsEqIterTy :: foreach (ts :: List Arg) (t :: Ty) -> AllCanonArgs ts -> I.ImageTy (I.Bounds (lenArgs ts) (lenArgs ts)) t -> substParamsD Zero ts t :~: iterSubstTy Zero ts t"
         , "substParamsEqIterTy ts t ac sc = substParamsEqIterTyD Zero ts t ac sc\n"
         ]
 
@@ -510,6 +510,7 @@ prelude =
         , "    substParamsListComp (..),"
         , "    lenTys (..),"
         , "    AllCanon (..),"
+        , "    AllCanonArgs (..),"
         , "    substParamsEqIterKind (..),"
         , "    substParamsEqIterTy (..),"
         , "    shiftReplNCoh (..),"
@@ -1070,14 +1071,21 @@ prelude =
             , "    ACNil :: AllCanon []"
             , "    ACCons :: reflect (unreflect t) :~: t -> AllCanon ts -> AllCanon (t : ts)"
             , ""
+            , "-- | Every type entry in a parameter environment is canonical (@reflect (unreflect t) = t@)."
+            , "type AllCanonArgs :: List Arg -> Type"
+            , "data AllCanonArgs ts where"
+            , "    ACANil :: AllCanonArgs []"
+            , "    ACATy :: reflect (unreflect t) :~: t -> AllCanonArgs ts -> AllCanonArgs (ArgTy t : ts)"
+            , "    ACACo :: AllCanonArgs ts -> AllCanonArgs (ArgCo co : ts)"
+            , ""
             , "-- | 'iterSubstTy' above @Zero@ keeps @TVar Zero@."
-            , "iterSubstVarZero :: foreach (c :: Nat) (ts :: List Ty) -> iterSubstTy (Succ c) ts (TVar Zero) :~: TVar Zero"
+            , "iterSubstVarZero :: foreach (c :: Nat) (ts :: List Arg) -> iterSubstTy (Succ c) ts (TVar Zero) :~: TVar Zero"
             , "iterSubstVarZero _ [] = Refl"
             , "iterSubstVarZero c (_ : ts) = case iterSubstVarZero (Succ c) ts of"
             , "    Refl -> Refl"
             , ""
             , "-- | 'iterSubstE' above @Zero@ keeps @EVar Zero@."
-            , "iterSubstEVarZero :: foreach (c :: Nat) (ts :: List Ty) -> iterSubstE (Succ c) ts (EVar Zero) :~: EVar Zero"
+            , "iterSubstEVarZero :: foreach (c :: Nat) (ts :: List Arg) -> iterSubstE (Succ c) ts (EVar Zero) :~: EVar Zero"
             , "iterSubstEVarZero _ [] = Refl"
             , "iterSubstEVarZero c (_ : ts) = case iterSubstEVarZero (Succ c) ts of"
             , "    Refl -> Refl"
@@ -1086,46 +1094,75 @@ prelude =
         ++ coercionVariables
             ( unlines
                 [ "-- | 'iterSubst@co@' at @d@ keeps any @@co@Var x@ with @x < d@."
-                , "iterSubst@co@VarBelow :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> LTNat x d -> iterSubst@co@ d ts (@co@Var x) :~: @co@Var x"
+                , "iterSubst@co@VarBelow :: foreach (d :: Nat) (ts :: List Arg) (x :: Nat) -> LTNat x d -> iterSubst@co@ d ts (@co@Var x) :~: @co@Var x"
                 , "iterSubst@co@VarBelow _ [] _ _ = Refl"
                 , "iterSubst@co@VarBelow d (_ : ts) x lt = case iterSubst@co@VarBelow (Succ d) ts x (ltSuccR lt) of"
                 , "    Refl -> case thickLt d x lt of"
                 , "        Refl -> Refl"
+                , ""
+                , "-- | 'iterSubst@co@' commutes with @shift@co@ Zero@."
+                , "iterSubstShift@co@ ::"
+                , "    foreach (c :: Nat) (ts :: List Arg) (k :: @co@) ->"
+                , "    iterSubst@co@ (Succ c) ts (shift@co@ Zero k) :~: shift@co@ Zero (iterSubst@co@ c ts k)"
+                , "iterSubstShift@co@ _ [] _ = Refl"
+                , "iterSubstShift@co@ c (u : ts) k = case iterSubstShift@co@ (Succ c) ts k of"
+                , "    Refl -> case shiftSubst@co@ Zero c LEZero (shiftReplN c (argRepl u)) (iterSubst@co@ (Succ c) ts k) of"
+                , "        Refl -> Refl"
+                , ""
+                , "-- | Shifting '@below@' at @Zero@ under one bound variable."
+                , "@below@ShiftZero ::"
+                , "    foreach (d :: Nat) (ts :: List Arg) (y :: Nat) ->"
+                , "    @below@ (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) (Succ y) :~: shift@co@ Zero (@below@ d ts y)"
+                , "@below@ShiftZero d ts y = @below@ShiftZeroStep d ts y (ltNat y d) Refl"
+                , ""
+                , "@below@ShiftZeroStep ::"
+                , "    foreach (d :: Nat) (ts :: List Arg) (y :: Nat) (b :: Bool) ->"
+                , "    ltNat y d :~: b ->"
+                , "    @below@Flag b (ArgTy (TVar Zero) : shiftArgs Zero ts) (Succ y) :~: shift@co@ Zero (@below@Flag b ts y)"
+                , "@below@ShiftZeroStep _ _ _ True _ = Refl"
+                , "@below@ShiftZeroStep _ ts y False _ = case shiftArgCoAt Zero ts y of"
+                , "    Refl -> Refl"
                 , ""
                 ]
             )
         ++ unlines
             [ "-- | 'iterSubstTy' commutes with @shiftTy Zero@."
             , "iterSubstShiftTy ::"
-            , "    foreach (c :: Nat) (ts :: List Ty) (t :: Ty) ->"
+            , "    foreach (c :: Nat) (ts :: List Arg) (t :: Ty) ->"
             , "    iterSubstTy (Succ c) ts (shiftTy Zero t) :~: shiftTy Zero (iterSubstTy c ts t)"
             , "iterSubstShiftTy _ [] _ = Refl"
             , "iterSubstShiftTy c (u : ts) t = case iterSubstShiftTy (Succ c) ts t of"
-            , "    Refl -> case shiftSubstTy Zero c LEZero (shiftReplN c (typeRepl u)) (iterSubstTy (Succ c) ts t) of"
+            , "    Refl -> case shiftSubstTy Zero c LEZero (shiftReplN c (argRepl u)) (iterSubstTy (Succ c) ts t) of"
             , "        Refl -> Refl"
             , ""
             , "-- | 'iterSubstE' commutes with @shiftE Zero@."
             , "iterSubstShiftE ::"
-            , "    foreach (c :: Nat) (ts :: List Ty) (e :: Expr) ->"
+            , "    foreach (c :: Nat) (ts :: List Arg) (e :: Expr) ->"
             , "    iterSubstE (Succ c) ts (shiftE Zero e) :~: shiftE Zero (iterSubstE c ts e)"
             , "iterSubstShiftE _ [] _ = Refl"
             , "iterSubstShiftE c (u : ts) e = case iterSubstShiftE (Succ c) ts e of"
-            , "    Refl -> case shiftSubstE Zero c LEZero (shiftReplN c (typeRepl u)) (iterSubstE (Succ c) ts e) of"
+            , "    Refl -> case shiftSubstE Zero c LEZero (shiftReplN c (argRepl u)) (iterSubstE (Succ c) ts e) of"
             , "        Refl -> Refl"
             , ""
             , "-- | Type-variable case of 'substParamsEqIter'."
             , "substParamsEqIterVar ::"
-            , "    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->"
-            , "    AllCanon ts ->"
-            , "    LTNat x (addNat d (lenTys ts)) ->"
+            , "    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) ->"
+            , "    AllCanonArgs ts ->"
+            , "    LTNat x (addNat d (lenArgs ts)) ->"
             , "    argTy (argAt (idVarsPrefix d ts) x) :~: iterSubstTy d ts (TVar x)"
             , "substParamsEqIterVar Zero [] _ _ lt = case lt of {}"
-            , "substParamsEqIterVar Zero (u : us) Zero (ACCons canon _) _ = case iterSubstVarZero Zero us of"
+            , "substParamsEqIterVar Zero (ArgTy u : us) Zero (ACATy canon _) _ = case iterSubstVarZero Zero us of"
             , "    Refl -> case canon of"
             , "        Refl -> Refl"
-            , "substParamsEqIterVar Zero (u : us) (Succ y) (ACCons _ ac) lt ="
+            , "substParamsEqIterVar Zero (ArgCo _ : us) Zero (ACACo _) _ = case iterSubstVarZero Zero us of"
+            , "    Refl -> Refl"
+            , "substParamsEqIterVar Zero (ArgTy u : us) (Succ y) (ACATy _ ac) lt ="
             , "    case iterSubstShiftTy Zero us (TVar y) of"
             , "        Refl -> case substShiftTy Zero (typeRepl u) (iterSubstTy Zero us (TVar y)) of"
+            , "            Refl -> substParamsEqIterVar Zero us y ac (invLTSucc lt)"
+            , "substParamsEqIterVar Zero (ArgCo co : us) (Succ y) (ACACo ac) lt ="
+            , "    case iterSubstShiftTy Zero us (TVar y) of"
+            , "        Refl -> case substShiftTy Zero (coerRepl co) (iterSubstTy Zero us (TVar y)) of"
             , "            Refl -> substParamsEqIterVar Zero us y ac (invLTSucc lt)"
             , "substParamsEqIterVar (Succ d) ts Zero _ _ = case iterSubstVarZero d ts of"
             , "    Refl -> Refl"
@@ -1137,15 +1174,17 @@ prelude =
             , ""
             , "-- | Expression-variable case of 'substParamsEqIter'."
             , "substParamsEqIterEVar ::"
-            , "    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->"
-            , "    LTNat x (addNat d (lenTys ts)) ->"
+            , "    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) ->"
+            , "    LTNat x (addNat d (lenArgs ts)) ->"
             , "    unreflect (argTy (argAt (idVarsPrefix d ts) x)) :~: iterSubstE d ts (EVar x)"
             , "substParamsEqIterEVar Zero [] _ lt = case lt of {}"
-            , "substParamsEqIterEVar Zero (_ : us) Zero _ = case iterSubstEVarZero Zero us of"
+            , "substParamsEqIterEVar Zero (ArgTy _ : us) Zero _ = case iterSubstEVarZero Zero us of"
+            , "    Refl -> Refl"
+            , "substParamsEqIterEVar Zero (ArgCo _ : us) Zero _ = case iterSubstEVarZero Zero us of"
             , "    Refl -> Refl"
             , "substParamsEqIterEVar Zero (u : us) (Succ y) lt ="
             , "    case iterSubstShiftE Zero us (EVar y) of"
-            , "        Refl -> case substShiftE Zero (typeRepl u) (iterSubstE Zero us (EVar y)) of"
+            , "        Refl -> case substShiftE Zero (argRepl u) (iterSubstE Zero us (EVar y)) of"
             , "            Refl -> substParamsEqIterEVar Zero us y (invLTSucc lt)"
             , "substParamsEqIterEVar (Succ d) ts Zero _ = case iterSubstEVarZero d ts of"
             , "    Refl -> Refl"
@@ -1161,12 +1200,25 @@ prelude =
             ( unlines
                 [ "-- | Coercion-variable case of 'substParamsEqIter'."
                 , "substParamsEqIter@co@Var ::"
-                , "    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->"
-                , "    LTNat x d ->"
+                , "    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) ->"
+                , "    LTNat x (addNat d (lenArgs ts)) ->"
                 , "    @below@ d (idVarsPrefix d ts) x :~: iterSubst@co@ d ts (@co@Var x)"
-                , "substParamsEqIter@co@Var d ts x lt = case ltNatTrue x d lt of"
-                , "    Refl -> case iterSubst@co@VarBelow d ts x lt of"
-                , "        Refl -> Refl"
+                , "substParamsEqIter@co@Var Zero [] _ lt = case lt of {}"
+                , "substParamsEqIter@co@Var Zero (ArgTy _ : us) Zero _ = case iterSubst@co@VarBelow (Succ Zero) us Zero ltZeroSucc of"
+                , "    Refl -> Refl"
+                , "substParamsEqIter@co@Var Zero (ArgCo _ : us) Zero _ = case iterSubst@co@VarBelow (Succ Zero) us Zero ltZeroSucc of"
+                , "    Refl -> Refl"
+                , "substParamsEqIter@co@Var Zero (u : us) (Succ y) lt ="
+                , "    case iterSubstShift@co@ Zero us (@co@Var y) of"
+                , "        Refl -> case substShift@co@ Zero (argRepl u) (iterSubst@co@ Zero us (@co@Var y)) of"
+                , "            Refl -> substParamsEqIter@co@Var Zero us y (invLTSucc lt)"
+                , "substParamsEqIter@co@Var (Succ d) ts Zero _ = case iterSubst@co@VarBelow (Succ d) ts Zero ltZeroSucc of"
+                , "    Refl -> Refl"
+                , "substParamsEqIter@co@Var (Succ d) ts (Succ y) lt ="
+                , "    case @below@ShiftZero d (idVarsPrefix d ts) y of"
+                , "        Refl -> case iterSubstShift@co@ d ts (@co@Var y) of"
+                , "            Refl -> case substParamsEqIter@co@Var d ts y (invLTSucc lt) of"
+                , "                Refl -> Refl"
                 ]
             )
         ++ "\n"

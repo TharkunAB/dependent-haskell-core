@@ -1455,11 +1455,11 @@ nthEndJust _ (Just u) _ = IsJust u
 -- | Extract the 'Just' input of 'fieldEnd'.
 fieldEndJust ::
     forall t.
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (es :: List Expr) (m :: Maybe Ty) ->
-    fieldEnd sig j k xs es m :~: Just t ->
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (m :: Maybe Ty) ->
+    fieldEnd sig j k xs kos es m :~: Just t ->
     IsJust m
-fieldEndJust _ _ _ _ _ Nothing eq = case eq of {}
-fieldEndJust _ _ _ _ _ (Just u) _ = IsJust u
+fieldEndJust _ _ _ _ _ _ Nothing eq = case eq of {}
+fieldEndJust _ _ _ _ _ _ (Just u) _ = IsJust u
 
 -- | Extract the 'Just' input of 'fieldEndR'.
 fieldEndRJust ::
@@ -1520,9 +1520,9 @@ shiftCoLeft _ _ (CoStep _ _) Refl = Refl
 shiftCoLeft sig c (CoNth k co) eq = case nthEndJust k (coLeft sig co) eq of
     IsJust u -> case shiftCoLeft sig c co Refl of
         Refl -> shiftNthArg c k u eq
-shiftCoLeft sig c (CoField j k xs _ es co) eq = case fieldEndJust sig j k xs es (coLeft sig co) eq of
+shiftCoLeft sig c (CoField j k xs kos es co) eq = case fieldEndJust sig j k xs kos es (coLeft sig co) eq of
     IsJust u -> case shiftCoLeft sig c co Refl of
-        Refl -> shiftFieldArg sig j k xs es c u eq
+        Refl -> shiftFieldArg sig j k xs kos es c u eq
 shiftCoLeft sig c (CoCaseR i k1 _ r s ks) eq = case retainedCaseParts (coLeft sig i) k1 (coLeft sig r) (coLeft sig s) (coLefts sig ks) eq of
     RetainedCaseParts (IsJust _) (CaseParts _ scrut alts) -> case shiftCoLeft sig c i Refl of
         Refl -> case shiftCoLeft sig c r Refl of
@@ -1591,9 +1591,9 @@ shiftCoLeft sig c (CoInst co t) eq = case instEndJust t (coLeft sig co) eq of
         Refl -> shiftInstArg c t u eq
 shiftCoLeft _ _ (CoGReflFun _ _) Refl = Refl
 shiftCoLeft _ _ (CoGRefl _ _) Refl = Refl
-shiftCoLeft sig c (CoFieldR j k xs _ es rco) eq = case fieldEndJust sig j k xs es (rcoLeft sig rco) eq of
+shiftCoLeft sig c (CoFieldR j k xs kos es rco) eq = case fieldEndJust sig j k xs kos es (rcoLeft sig rco) eq of
     IsJust u -> case shiftRCoLeft sig c rco Refl of
-        Refl -> shiftFieldArg sig j k xs es c u eq
+        Refl -> shiftFieldArg sig j k xs kos es c u eq
 shiftCoLeft sig c (CoCoArrL rco) eq = case coArrEndLJust (rcoLeft sig rco) eq of
     IsJust u -> case shiftRCoLeft sig c rco Refl of
         Refl -> shiftCoArrArgL c u eq
@@ -1817,9 +1817,9 @@ shiftRCoLeft sig c (RCoCoInst r co) eq = case coInstLeftEndJust r co (rcoLeft si
 shiftRCoLeft sig c (RCoRCoInst r co) eq = case rcoInstLeftEndJust r co (rcoLeft sig r) eq of
     IsJust u -> case shiftRCoLeft sig c r Refl of
         Refl -> shiftRCoInstLeftArg c r co u eq
-shiftRCoLeft sig c (RCoField j k xs _ es r) eq = case fieldEndJust sig j k xs es (rcoLeft sig r) eq of
+shiftRCoLeft sig c (RCoField j k xs kos es r) eq = case fieldEndJust sig j k xs kos es (rcoLeft sig r) eq of
     IsJust u -> case shiftRCoLeft sig c r Refl of
-        Refl -> shiftFieldArg sig j k xs es c u eq
+        Refl -> shiftFieldArg sig j k xs kos es c u eq
 
 -- | A shift moves into the right type of a representational coercion.
 shiftRCoRight ::
@@ -2498,75 +2498,81 @@ shiftNthArg _ _ (TTm _) eq = case eq of {}
 -- | A shift moves into slot instantiation 'instSlotAt'.
 shiftInstSlotAtEnv ::
     forall t.
-    foreach (c :: Nat) (slots :: List Slot) (k :: Nat) (env :: List Arg) (xs :: List Ty) (es :: List Expr) ->
-    instSlotAt slots k env xs es :~: Just t ->
-    instSlotAt slots k (shiftArgs c env) (shiftTys c xs) (shiftEs c es) :~: Just (shiftTy c t)
-shiftInstSlotAtEnv _ [] _ _ _ _ eq = case eq of {}
-shiftInstSlotAtEnv c (SEx KType : slots) k env (x : xs) es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs es eq
-shiftInstSlotAtEnv c (SEx (KUnboxed _) : slots) k env (x : xs) es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs es eq
-shiftInstSlotAtEnv _ (SEx KType : _) _ _ [] _ eq = case eq of {}
-shiftInstSlotAtEnv _ (SEx (KUnboxed _) : _) _ _ [] _ eq = case eq of {}
-shiftInstSlotAtEnv c (SEx (KTy f) : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env f of
+    foreach (c :: Nat) (slots :: List Slot) (k :: Nat) (env :: List Arg) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    instSlotAt slots k env xs kos es :~: Just t ->
+    instSlotAt slots k (shiftArgs c env) (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) :~: Just (shiftTy c t)
+shiftInstSlotAtEnv _ [] _ _ _ _ _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEx KType : slots) k env (x : xs) kos es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs kos es eq
+shiftInstSlotAtEnv c (SEx (KUnboxed _) : slots) k env (x : xs) kos es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs kos es eq
+shiftInstSlotAtEnv _ (SEx KType : _) _ _ [] _ _ eq = case eq of {}
+shiftInstSlotAtEnv _ (SEx (KUnboxed _) : _) _ _ [] _ _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEx (KTy f) : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env f of
     Refl -> Refl
-shiftInstSlotAtEnv c (SEx (KTy _) : slots) (Succ k) env (x : xs) es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs es eq
-shiftInstSlotAtEnv _ (SEx (KTy _) : _) (Succ _) _ [] _ eq = case eq of {}
-shiftInstSlotAtEnv c (SEx (KFun m k1 k2) : _) Zero env _ _ Refl = case shiftParamsDK Zero c env (KFun m k1 k2) of
+shiftInstSlotAtEnv c (SEx (KTy _) : slots) (Succ k) env (x : xs) kos es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs kos es eq
+shiftInstSlotAtEnv _ (SEx (KTy _) : _) (Succ _) _ [] _ _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEx (KFun m k1 k2) : _) Zero env _ _ _ Refl = case shiftParamsDK Zero c env (KFun m k1 k2) of
     Refl -> Refl
-shiftInstSlotAtEnv c (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs es eq
-shiftInstSlotAtEnv _ (SEx (KFun _ _ _) : _) (Succ _) _ [] _ eq = case eq of {}
-shiftInstSlotAtEnv c (SEq (MkEqn l _) : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env l of
+shiftInstSlotAtEnv c (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) kos es eq = shiftInstSlotAtEnv c slots k (ArgTy x : env) xs kos es eq
+shiftInstSlotAtEnv _ (SEx (KFun _ _ _) : _) (Succ _) _ [] _ _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEq (MkEqn l _) : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env l of
     Refl -> Refl
-shiftInstSlotAtEnv c (SEqR (MkEqn l _) : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env l of
+shiftInstSlotAtEnv c (SEqR (MkEqn l _) : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env l of
     Refl -> Refl
-shiftInstSlotAtEnv c (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case shiftParamsDTy Zero c env r of
+shiftInstSlotAtEnv c (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ _ Refl = case shiftParamsDTy Zero c env r of
     Refl -> Refl
-shiftInstSlotAtEnv c (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case shiftParamsDTy Zero c env r of
+shiftInstSlotAtEnv c (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ _ Refl = case shiftParamsDTy Zero c env r of
     Refl -> Refl
-shiftInstSlotAtEnv c (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = shiftInstSlotAtEnv c slots k env xs es eq
-shiftInstSlotAtEnv c (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = shiftInstSlotAtEnv c slots k env xs es eq
-shiftInstSlotAtEnv c (SField f : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env f of
+shiftInstSlotAtEnv c (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs (RANom ko : kos) es eq =
+    shiftInstSlotAtEnv c slots k (ArgCo ko : env) xs kos es eq
+shiftInstSlotAtEnv _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
+shiftInstSlotAtEnv _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RARep _ : _) _ eq = case eq of {}
+shiftInstSlotAtEnv _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RAPhant _ _ : _) _ eq = case eq of {}
+shiftInstSlotAtEnv c (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs (_ : kos) es eq =
+    shiftInstSlotAtEnv c slots k env xs kos es eq
+shiftInstSlotAtEnv _ (SEqR (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
+shiftInstSlotAtEnv c (SField f : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env f of
     Refl -> Refl
-shiftInstSlotAtEnv c (SPrimField _ : _) Zero env _ _ eq = case eq of {}
-shiftInstSlotAtEnv c (SField _ : slots) (Succ k) env xs (_ : es) eq = shiftInstSlotAtEnv c slots k env xs es eq
-shiftInstSlotAtEnv c (SPrimField _ : slots) (Succ k) env xs (_ : es) eq = shiftInstSlotAtEnv c slots k env xs es eq
-shiftInstSlotAtEnv _ (SField _ : _) (Succ _) _ _ [] eq = case eq of {}
-shiftInstSlotAtEnv _ (SPrimField _ : _) (Succ _) _ _ [] eq = case eq of {}
-shiftInstSlotAtEnv c (SRField f : _) Zero env _ _ Refl = case shiftParamsDTy Zero c env f of
+shiftInstSlotAtEnv c (SPrimField _ : _) Zero env _ _ _ eq = case eq of {}
+shiftInstSlotAtEnv c (SField _ : slots) (Succ k) env xs kos (_ : es) eq = shiftInstSlotAtEnv c slots k env xs kos es eq
+shiftInstSlotAtEnv c (SPrimField _ : slots) (Succ k) env xs kos (_ : es) eq = shiftInstSlotAtEnv c slots k env xs kos es eq
+shiftInstSlotAtEnv _ (SField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
+shiftInstSlotAtEnv _ (SPrimField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
+shiftInstSlotAtEnv c (SRField f : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env f of
     Refl -> Refl
-shiftInstSlotAtEnv c (SRField _ : slots) (Succ k) env xs (e : es) eq = case shiftReflect c e of
-    Refl -> shiftInstSlotAtEnv c slots k (ArgTy (reflect e) : env) xs es eq
-shiftInstSlotAtEnv _ (SRField _ : _) (Succ _) _ _ [] eq = case eq of {}
+shiftInstSlotAtEnv c (SRField _ : slots) (Succ k) env xs kos (e : es) eq = case shiftReflect c e of
+    Refl -> shiftInstSlotAtEnv c slots k (ArgTy (reflect e) : env) xs kos es eq
+shiftInstSlotAtEnv _ (SRField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
 
 -- | 'shiftInstSlotAtEnv' at an environment of type entries.
 shiftInstSlotAt ::
     forall t.
-    foreach (c :: Nat) (slots :: List Slot) (k :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
-    instSlotAt slots k (tyArgs env) xs es :~: Just t ->
-    instSlotAt slots k (tyArgs (shiftTys c env)) (shiftTys c xs) (shiftEs c es) :~: Just (shiftTy c t)
-shiftInstSlotAt c slots k env xs es eq = case shiftTyArgs c env of
-    Refl -> shiftInstSlotAtEnv c slots k (tyArgs env) xs es eq
+    foreach (c :: Nat) (slots :: List Slot) (k :: Nat) (env :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    instSlotAt slots k (tyArgs env) xs kos es :~: Just t ->
+    instSlotAt slots k (tyArgs (shiftTys c env)) (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) :~: Just (shiftTy c t)
+shiftInstSlotAt c slots k env xs kos es eq = case shiftTyArgs c env of
+    Refl -> shiftInstSlotAtEnv c slots k (tyArgs env) xs kos es eq
 
 -- | A shift moves into 'instSlotOf'.
 shiftInstSlotOf ::
     forall t.
-    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (k :: Nat) (c :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
-    instSlotOf sig d j k env xs es :~: Just t ->
-    instSlotOf sig d j k (shiftTys c env) (shiftTys c xs) (shiftEs c es) :~: Just (shiftTy c t)
-shiftInstSlotOf [] _ _ _ _ _ _ _ eq = case eq of {}
-shiftInstSlotOf (MkDecl _ cs : _) Zero j k c env xs es eq = shiftInstSlotCons cs j k c env xs es eq
-shiftInstSlotOf (MkNewDecl _ _ : _) Zero _ _ _ _ _ _ eq = case eq of {}
-shiftInstSlotOf (MkFamilyDecl _ _ _ : _) Zero _ _ _ _ _ _ eq = case eq of {}
-shiftInstSlotOf (_ : sig) (Succ d) j k c env xs es eq = shiftInstSlotOf sig d j k c env xs es eq
+    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (k :: Nat) (c :: Nat) (env :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    instSlotOf sig d j k env xs kos es :~: Just t ->
+    instSlotOf sig d j k (shiftTys c env) (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) :~: Just (shiftTy c t)
+shiftInstSlotOf [] _ _ _ _ _ _ _ _ eq = case eq of {}
+shiftInstSlotOf (MkDecl _ cs : _) Zero j k c env xs kos es eq = shiftInstSlotCons cs j k c env xs kos es eq
+shiftInstSlotOf (MkNewDecl _ _ : _) Zero _ _ _ _ _ _ _ eq = case eq of {}
+shiftInstSlotOf (MkFamilyDecl _ _ _ : _) Zero _ _ _ _ _ _ _ eq = case eq of {}
+shiftInstSlotOf (_ : sig) (Succ d) j k c env xs kos es eq = shiftInstSlotOf sig d j k c env xs kos es eq
 
 -- | See 'shiftInstSlotOf'.
 shiftInstSlotCons ::
     forall t.
-    foreach (cs :: List Con) (j :: Nat) (k :: Nat) (c :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
-    instSlotCons cs j k env xs es :~: Just t ->
-    instSlotCons cs j k (shiftTys c env) (shiftTys c xs) (shiftEs c es) :~: Just (shiftTy c t)
-shiftInstSlotCons [] _ _ _ _ _ _ eq = case eq of {}
-shiftInstSlotCons (MkCon slots : _) Zero k c env xs es eq = shiftInstSlotAt c slots k env xs es eq
-shiftInstSlotCons (MkCon _ : cs) (Succ j) k c env xs es eq = shiftInstSlotCons cs j k c env xs es eq
+    foreach (cs :: List Con) (j :: Nat) (k :: Nat) (c :: Nat) (env :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    instSlotCons cs j k env xs kos es :~: Just t ->
+    instSlotCons cs j k (shiftTys c env) (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) :~: Just (shiftTy c t)
+shiftInstSlotCons [] _ _ _ _ _ _ _ eq = case eq of {}
+shiftInstSlotCons (MkCon slots : _) Zero k c env xs kos es eq = shiftInstSlotAt c slots k env xs kos es eq
+shiftInstSlotCons (MkCon _ : cs) (Succ j) k c env xs kos es eq = shiftInstSlotCons cs j k c env xs kos es eq
 
 -- | A shift moves into 'instSlotROf'.
 shiftInstSlotROf ::
@@ -2589,38 +2595,40 @@ shiftInstSlotRCons ::
 shiftInstSlotRCons [] _ _ _ _ _ _ _ _ _ eq = case eq of {}
 shiftInstSlotRCons (MkCon slots : _) j Zero k c env co xs kos es eq =
     case shiftPushXsOrd c (slotOrder slots) j co xs Zero xs kos es of
-        Refl -> case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
-            Refl ->
-                shiftInstSlotAt
-                    c
-                    slots
-                    k
-                    env
-                    (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-                    (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-                    eq
+        Refl -> case shiftPushKosOrd c (slotOrder slots) j co xs Zero kos es kos es of
+            Refl -> case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
+                Refl ->
+                    shiftInstSlotAt
+                        c
+                        slots
+                        k
+                        env
+                        (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                        (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
+                        (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+                        eq
 shiftInstSlotRCons (MkCon _ : cs) j (Succ i) k c env co xs kos es eq = shiftInstSlotRCons cs (Succ j) i k c env co xs kos es eq
 
 -- | Helper for 'shiftFieldArg' on a constructor spine.
 shiftFieldSpine ::
     forall t.
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (es :: List Expr) (c :: Nat) (u :: Ty) (sp :: ConSpine) ->
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (c :: Nat) (u :: Ty) (sp :: ConSpine) ->
     tConSpine u :~: sp ->
-    fieldSpine sig j k xs es sp :~: Just t ->
-    fieldSpine sig j k (shiftTys c xs) (shiftEs c es) (tConSpine (shiftTy c u)) :~: Just (shiftTy c t)
-shiftFieldSpine _ _ _ _ _ _ _ NoConSpine _ eq = case eq of {}
-shiftFieldSpine _ _ _ _ _ _ _ IsCastSpine _ eq = case eq of {}
-shiftFieldSpine sig j k xs es c u (IsConSpine d ts) eqSp eq = case shiftTConSpine c u eqSp of
+    fieldSpine sig j k xs kos es sp :~: Just t ->
+    fieldSpine sig j k (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (tConSpine (shiftTy c u)) :~: Just (shiftTy c t)
+shiftFieldSpine _ _ _ _ _ _ _ _ NoConSpine _ eq = case eq of {}
+shiftFieldSpine _ _ _ _ _ _ _ _ IsCastSpine _ eq = case eq of {}
+shiftFieldSpine sig j k xs kos es c u (IsConSpine d ts) eqSp eq = case shiftTConSpine c u eqSp of
     Refl -> case shiftRevTys c ts of
-        Refl -> shiftInstSlotOf sig d j k c (revTys ts) xs es eq
+        Refl -> shiftInstSlotOf sig d j k c (revTys ts) xs kos es eq
 
 -- | The field case of the shift lemmas.
 shiftFieldArg ::
     forall t.
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (es :: List Expr) (c :: Nat) (u :: Ty) ->
-    fieldArg sig j k xs es u :~: Just t ->
-    fieldArg sig j k (shiftTys c xs) (shiftEs c es) (shiftTy c u) :~: Just (shiftTy c t)
-shiftFieldArg sig j k xs es c u eq = shiftFieldSpine sig j k xs es c u (tConSpine u) Refl eq
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (c :: Nat) (u :: Ty) ->
+    fieldArg sig j k xs kos es u :~: Just t ->
+    fieldArg sig j k (shiftTys c xs) (shiftRArgs c kos) (shiftEs c es) (shiftTy c u) :~: Just (shiftTy c t)
+shiftFieldArg sig j k xs kos es c u eq = shiftFieldSpine sig j k xs kos es c u (tConSpine u) Refl eq
 
 -- | Helper for 'shiftFieldArgR' on a constructor spine.
 shiftFieldSpineR ::
@@ -2664,16 +2672,18 @@ shiftInstSlotRRCons ::
 shiftInstSlotRRCons [] _ _ _ _ _ _ _ _ _ eq = case eq of {}
 shiftInstSlotRRCons (MkCon slots : _) j Zero k c env rco xs kos es eq =
     case shiftPushXsOrdR c (slotOrder slots) j rco xs Zero xs kos es of
-        Refl -> case shiftPushEsOrdR c (slotOrder slots) j rco xs Zero kos es kos es of
-            Refl ->
-                shiftInstSlotAt
-                    c
-                    slots
-                    k
-                    env
-                    (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
-                    (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-                    eq
+        Refl -> case shiftPushKosOrdR c (slotOrder slots) j rco xs Zero kos es kos es of
+            Refl -> case shiftPushEsOrdR c (slotOrder slots) j rco xs Zero kos es kos es of
+                Refl ->
+                    shiftInstSlotAt
+                        c
+                        slots
+                        k
+                        env
+                        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                        (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                        eq
 shiftInstSlotRRCons (MkCon _ : cs) j (Succ i) k c env rco xs kos es eq = shiftInstSlotRRCons cs (Succ j) i k c env rco xs kos es eq
 
 -- | Helper for 'shiftFieldArgRR' on a constructor spine.
@@ -2702,55 +2712,61 @@ substInstSlotAtEnv ::
     forall t.
     foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
-    foreach (slots :: List Slot) (k :: Nat) (env :: List Arg) (xs :: List Ty) (es :: List Expr) ->
-    instSlotAt slots k env xs es :~: Just t ->
-    instSlotAt slots k (substArgs c (cohEvidence k0 e0) env) (substTys c (cohEvidence k0 e0) xs) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
-substInstSlotAtEnv _ _ _ _ [] _ _ _ _ eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SEx KType : slots) k env (x : xs) es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs es eq
-substInstSlotAtEnv c k0 e0 ur (SEx (KUnboxed _) : slots) k env (x : xs) es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs es eq
-substInstSlotAtEnv _ _ _ _ (SEx KType : _) _ _ [] _ eq = case eq of {}
-substInstSlotAtEnv _ _ _ _ (SEx (KUnboxed _) : _) _ _ [] _ eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SEx (KTy f) : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
+    foreach (slots :: List Slot) (k :: Nat) (env :: List Arg) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    instSlotAt slots k env xs kos es :~: Just t ->
+    instSlotAt slots k (substArgs c (cohEvidence k0 e0) env) (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
+substInstSlotAtEnv _ _ _ _ [] _ _ _ _ _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEx KType : slots) k env (x : xs) kos es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs kos es eq
+substInstSlotAtEnv c k0 e0 ur (SEx (KUnboxed _) : slots) k env (x : xs) kos es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs kos es eq
+substInstSlotAtEnv _ _ _ _ (SEx KType : _) _ _ [] _ _ eq = case eq of {}
+substInstSlotAtEnv _ _ _ _ (SEx (KUnboxed _) : _) _ _ [] _ _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEx (KTy f) : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
     Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SEx (KTy _) : slots) (Succ k) env (x : xs) es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs es eq
-substInstSlotAtEnv _ _ _ _ (SEx (KTy _) : _) (Succ _) _ [] _ eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SEx (KFun m k1 k2) : _) Zero env _ _ Refl = case substParamsDUK Zero c k0 e0 ur env (KFun m k1 k2) of
+substInstSlotAtEnv c k0 e0 ur (SEx (KTy _) : slots) (Succ k) env (x : xs) kos es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs kos es eq
+substInstSlotAtEnv _ _ _ _ (SEx (KTy _) : _) (Succ _) _ [] _ _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEx (KFun m k1 k2) : _) Zero env _ _ _ Refl = case substParamsDUK Zero c k0 e0 ur env (KFun m k1 k2) of
     Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs es eq
-substInstSlotAtEnv _ _ _ _ (SEx (KFun _ _ _) : _) (Succ _) _ [] _ eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn l _) : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env l of
+substInstSlotAtEnv c k0 e0 ur (SEx (KFun _ _ _) : slots) (Succ k) env (x : xs) kos es eq = substInstSlotAtEnv c k0 e0 ur slots k (ArgTy x : env) xs kos es eq
+substInstSlotAtEnv _ _ _ _ (SEx (KFun _ _ _) : _) (Succ _) _ [] _ _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn l _) : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env l of
     Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn l _) : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env l of
+substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn l _) : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env l of
     Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env r of
+substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn _ r) : _) (Succ Zero) env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env r of
     Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env r of
+substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn _ r) : _) (Succ Zero) env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env r of
     Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = substInstSlotAtEnv c k0 e0 ur slots k env xs es eq
-substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs es eq = substInstSlotAtEnv c k0 e0 ur slots k env xs es eq
-substInstSlotAtEnv c k0 e0 ur (SField f : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
+substInstSlotAtEnv c k0 e0 ur (SEq (MkEqn _ _) : slots) (Succ (Succ k)) env xs (RANom ko : kos) es eq =
+    substInstSlotAtEnv c k0 e0 ur slots k (ArgCo ko : env) xs kos es eq
+substInstSlotAtEnv _ _ _ _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
+substInstSlotAtEnv _ _ _ _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RARep _ : _) _ eq = case eq of {}
+substInstSlotAtEnv _ _ _ _ (SEq (MkEqn _ _) : _) (Succ (Succ _)) _ _ (RAPhant _ _ : _) _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SEqR (MkEqn _ _) : slots) (Succ (Succ k)) env xs (_ : kos) es eq =
+    substInstSlotAtEnv c k0 e0 ur slots k env xs kos es eq
+substInstSlotAtEnv _ _ _ _ (SEqR (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SField f : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
     Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SPrimField _ : _) Zero env _ _ eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SField _ : slots) (Succ k) env xs (_ : es) eq = substInstSlotAtEnv c k0 e0 ur slots k env xs es eq
-substInstSlotAtEnv c k0 e0 ur (SPrimField _ : slots) (Succ k) env xs (_ : es) eq = substInstSlotAtEnv c k0 e0 ur slots k env xs es eq
-substInstSlotAtEnv _ _ _ _ (SField _ : _) (Succ _) _ _ [] eq = case eq of {}
-substInstSlotAtEnv _ _ _ _ (SPrimField _ : _) (Succ _) _ _ [] eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SRField f : _) Zero env _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
+substInstSlotAtEnv c k0 e0 ur (SPrimField _ : _) Zero env _ _ _ eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SField _ : slots) (Succ k) env xs kos (_ : es) eq = substInstSlotAtEnv c k0 e0 ur slots k env xs kos es eq
+substInstSlotAtEnv c k0 e0 ur (SPrimField _ : slots) (Succ k) env xs kos (_ : es) eq = substInstSlotAtEnv c k0 e0 ur slots k env xs kos es eq
+substInstSlotAtEnv _ _ _ _ (SField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
+substInstSlotAtEnv _ _ _ _ (SPrimField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SRField f : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
     Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SRField _ : slots) (Succ k) env xs (e : es) eq = case substReflect c k0 e0 e of
-    Refl -> substInstSlotAtEnv c k0 e0 ur slots k (ArgTy (reflect e) : env) xs es eq
-substInstSlotAtEnv _ _ _ _ (SRField _ : _) (Succ _) _ _ [] eq = case eq of {}
+substInstSlotAtEnv c k0 e0 ur (SRField _ : slots) (Succ k) env xs kos (e : es) eq = case substReflect c k0 e0 e of
+    Refl -> substInstSlotAtEnv c k0 e0 ur slots k (ArgTy (reflect e) : env) xs kos es eq
+substInstSlotAtEnv _ _ _ _ (SRField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
 
 -- | 'substInstSlotAtEnv' at an environment of type entries.
 substInstSlotAt ::
     forall t.
     foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
-    foreach (slots :: List Slot) (k :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
-    instSlotAt slots k (tyArgs env) xs es :~: Just t ->
-    instSlotAt slots k (tyArgs (substTys c (cohEvidence k0 e0) env)) (substTys c (cohEvidence k0 e0) xs) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
-substInstSlotAt c k0 e0 ur slots k env xs es eq = case substTyArgs c (cohEvidence k0 e0) env of
-    Refl -> substInstSlotAtEnv c k0 e0 ur slots k (tyArgs env) xs es eq
+    foreach (slots :: List Slot) (k :: Nat) (env :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    instSlotAt slots k (tyArgs env) xs kos es :~: Just t ->
+    instSlotAt slots k (tyArgs (substTys c (cohEvidence k0 e0) env)) (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
+substInstSlotAt c k0 e0 ur slots k env xs kos es eq = case substTyArgs c (cohEvidence k0 e0) env of
+    Refl -> substInstSlotAtEnv c k0 e0 ur slots k (tyArgs env) xs kos es eq
 
 {- | A coherent substitution moves into the left type of a coercion, when it exists. The
 lemmas on 'coLeft' and 'coRight' use first-order 'IsJust' extractors so
@@ -2795,9 +2811,9 @@ substCoLeft _ _ _ _ _ (CoStep _ _) Refl = Refl
 substCoLeft sig c k0 e0 ur (CoNth k co) eq = case nthEndJust k (coLeft sig co) eq of
     IsJust u -> case substCoLeft sig c k0 e0 ur co Refl of
         Refl -> substNthArg c k0 e0 k u eq
-substCoLeft sig c k0 e0 ur (CoField j k xs _ es co) eq = case fieldEndJust sig j k xs es (coLeft sig co) eq of
+substCoLeft sig c k0 e0 ur (CoField j k xs kos es co) eq = case fieldEndJust sig j k xs kos es (coLeft sig co) eq of
     IsJust u -> case substCoLeft sig c k0 e0 ur co Refl of
-        Refl -> substFieldArg sig j k xs es c k0 e0 ur u eq
+        Refl -> substFieldArg sig j k xs kos es c k0 e0 ur u eq
 substCoLeft sig c k0 e0 ur (CoCaseR i k1 _ r s ks) eq = case retainedCaseParts (coLeft sig i) k1 (coLeft sig r) (coLeft sig s) (coLefts sig ks) eq of
     RetainedCaseParts (IsJust _) (CaseParts _ scrut alts) -> case substCoLeft sig c k0 e0 ur i Refl of
         Refl -> case substCoLeft sig c k0 e0 ur r Refl of
@@ -2869,9 +2885,9 @@ substCoLeft sig c k0 e0 ur (CoInst co t) eq = case instEndJust t (coLeft sig co)
         Refl -> substInstArg c k0 e0 ur t u eq
 substCoLeft _ _ _ _ _ (CoGReflFun _ _) Refl = Refl
 substCoLeft _ _ _ _ _ (CoGRefl _ _) Refl = Refl
-substCoLeft sig c k0 e0 ur (CoFieldR j k xs _ es rco) eq = case fieldEndJust sig j k xs es (rcoLeft sig rco) eq of
+substCoLeft sig c k0 e0 ur (CoFieldR j k xs kos es rco) eq = case fieldEndJust sig j k xs kos es (rcoLeft sig rco) eq of
     IsJust u -> case substRCoLeft sig c k0 e0 ur rco Refl of
-        Refl -> substFieldArg sig j k xs es c k0 e0 ur u eq
+        Refl -> substFieldArg sig j k xs kos es c k0 e0 ur u eq
 substCoLeft sig c k0 e0 ur (CoCoArrL rco) eq = case coArrEndLJust (rcoLeft sig rco) eq of
     IsJust u -> case substRCoLeft sig c k0 e0 ur rco Refl of
         Refl -> substCoArrArgL c k0 e0 u eq
@@ -3105,9 +3121,9 @@ substRCoLeft sig c k0 e0 ur (RCoCoInst r co) eq = case coInstLeftEndJust r co (r
 substRCoLeft sig c k0 e0 ur (RCoRCoInst r co) eq = case rcoInstLeftEndJust r co (rcoLeft sig r) eq of
     IsJust u -> case substRCoLeft sig c k0 e0 ur r Refl of
         Refl -> substRCoInstLeftArg c k0 e0 r co u eq
-substRCoLeft sig c k0 e0 ur (RCoField j k xs _ es r) eq = case fieldEndJust sig j k xs es (rcoLeft sig r) eq of
+substRCoLeft sig c k0 e0 ur (RCoField j k xs kos es r) eq = case fieldEndJust sig j k xs kos es (rcoLeft sig r) eq of
     IsJust u -> case substRCoLeft sig c k0 e0 ur r Refl of
-        Refl -> substFieldArg sig j k xs es c k0 e0 ur u eq
+        Refl -> substFieldArg sig j k xs kos es c k0 e0 ur u eq
 
 -- | A coherent substitution moves into the right type of a representational coercion.
 substRCoRight ::
@@ -3788,26 +3804,26 @@ substInstSlotOf ::
     forall t.
     foreach (sig :: Sig) (d :: Nat) (j :: Nat) (k :: Nat) (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
-    foreach (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
-    instSlotOf sig d j k env xs es :~: Just t ->
-    instSlotOf sig d j k (substTys c (cohEvidence k0 e0) env) (substTys c (cohEvidence k0 e0) xs) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
-substInstSlotOf [] _ _ _ _ _ _ _ _ _ _ eq = case eq of {}
-substInstSlotOf (MkDecl _ cs : _) Zero j k c k0 e0 ur env xs es eq = substInstSlotCons cs j k c k0 e0 ur env xs es eq
-substInstSlotOf (MkNewDecl _ _ : _) Zero _ _ _ _ _ _ _ _ _ eq = case eq of {}
-substInstSlotOf (MkFamilyDecl _ _ _ : _) Zero _ _ _ _ _ _ _ _ _ eq = case eq of {}
-substInstSlotOf (_ : sig) (Succ d) j k c k0 e0 ur env xs es eq = substInstSlotOf sig d j k c k0 e0 ur env xs es eq
+    foreach (env :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    instSlotOf sig d j k env xs kos es :~: Just t ->
+    instSlotOf sig d j k (substTys c (cohEvidence k0 e0) env) (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
+substInstSlotOf [] _ _ _ _ _ _ _ _ _ _ _ eq = case eq of {}
+substInstSlotOf (MkDecl _ cs : _) Zero j k c k0 e0 ur env xs kos es eq = substInstSlotCons cs j k c k0 e0 ur env xs kos es eq
+substInstSlotOf (MkNewDecl _ _ : _) Zero _ _ _ _ _ _ _ _ _ _ eq = case eq of {}
+substInstSlotOf (MkFamilyDecl _ _ _ : _) Zero _ _ _ _ _ _ _ _ _ _ eq = case eq of {}
+substInstSlotOf (_ : sig) (Succ d) j k c k0 e0 ur env xs kos es eq = substInstSlotOf sig d j k c k0 e0 ur env xs kos es eq
 
 -- | See 'substInstSlotOf'.
 substInstSlotCons ::
     forall t.
     foreach (cs :: List Con) (j :: Nat) (k :: Nat) (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
-    foreach (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
-    instSlotCons cs j k env xs es :~: Just t ->
-    instSlotCons cs j k (substTys c (cohEvidence k0 e0) env) (substTys c (cohEvidence k0 e0) xs) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
-substInstSlotCons [] _ _ _ _ _ _ _ _ _ eq = case eq of {}
-substInstSlotCons (MkCon slots : _) Zero k c k0 e0 ur env xs es eq = substInstSlotAt c k0 e0 ur slots k env xs es eq
-substInstSlotCons (MkCon _ : cs) (Succ j) k c k0 e0 ur env xs es eq = substInstSlotCons cs j k c k0 e0 ur env xs es eq
+    foreach (env :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
+    instSlotCons cs j k env xs kos es :~: Just t ->
+    instSlotCons cs j k (substTys c (cohEvidence k0 e0) env) (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) :~: Just (substTy c (cohEvidence k0 e0) t)
+substInstSlotCons [] _ _ _ _ _ _ _ _ _ _ eq = case eq of {}
+substInstSlotCons (MkCon slots : _) Zero k c k0 e0 ur env xs kos es eq = substInstSlotAt c k0 e0 ur slots k env xs kos es eq
+substInstSlotCons (MkCon _ : cs) (Succ j) k c k0 e0 ur env xs kos es eq = substInstSlotCons cs j k c k0 e0 ur env xs kos es eq
 
 -- | A coherent substitution moves into 'instSlotROf'.
 substInstSlotROf ::
@@ -3836,45 +3852,47 @@ substInstSlotRCons ::
 substInstSlotRCons [] _ _ _ _ _ _ _ _ _ _ _ _ eq = case eq of {}
 substInstSlotRCons (MkCon slots : _) j Zero k c k0 e0 ur env co xs kos es eq =
     case substPushXsOrd c k0 e0 ur (slotOrder slots) j co xs Zero xs kos es of
-        Refl -> case substPushEsOrd c (cohEvidence k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
-            Refl ->
-                substInstSlotAt
-                    c
-                    k0
-                    e0
-                    ur
-                    slots
-                    k
-                    env
-                    (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-                    (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-                    eq
+        Refl -> case substPushKosOrd c (cohEvidence k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
+            Refl -> case substPushEsOrd c (cohEvidence k0 e0) (slotOrder slots) j co xs Zero kos es kos es of
+                Refl ->
+                    substInstSlotAt
+                        c
+                        k0
+                        e0
+                        ur
+                        slots
+                        k
+                        env
+                        (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                        (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
+                        (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+                        eq
 substInstSlotRCons (MkCon _ : cs) j (Succ i) k c k0 e0 ur env co xs kos es eq = substInstSlotRCons cs (Succ j) i k c k0 e0 ur env co xs kos es eq
 
 -- | Helper for 'substFieldArg' on a constructor spine.
 substFieldSpine ::
     forall t.
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (es :: List Expr) (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (u :: Ty) (sp :: ConSpine) ->
     tConSpine u :~: sp ->
-    fieldSpine sig j k xs es sp :~: Just t ->
-    fieldSpine sig j k (substTys c (cohEvidence k0 e0) xs) (substEs c (cohEvidence k0 e0) es) (tConSpine (substTy c (cohEvidence k0 e0) u)) :~: Just (substTy c (cohEvidence k0 e0) t)
-substFieldSpine _ _ _ _ _ _ _ _ _ _ NoConSpine _ eq = case eq of {}
-substFieldSpine _ _ _ _ _ _ _ _ _ _ IsCastSpine _ eq = case eq of {}
-substFieldSpine sig j k xs es c k0 e0 ur u (IsConSpine d ts) eqSp eq = case substTConSpine c (cohEvidence k0 e0) u eqSp of
+    fieldSpine sig j k xs kos es sp :~: Just t ->
+    fieldSpine sig j k (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) (tConSpine (substTy c (cohEvidence k0 e0) u)) :~: Just (substTy c (cohEvidence k0 e0) t)
+substFieldSpine _ _ _ _ _ _ _ _ _ _ _ NoConSpine _ eq = case eq of {}
+substFieldSpine _ _ _ _ _ _ _ _ _ _ _ IsCastSpine _ eq = case eq of {}
+substFieldSpine sig j k xs kos es c k0 e0 ur u (IsConSpine d ts) eqSp eq = case substTConSpine c (cohEvidence k0 e0) u eqSp of
     Refl -> case substRevTys c (cohEvidence k0 e0) ts of
-        Refl -> substInstSlotOf sig d j k c k0 e0 ur (revTys ts) xs es eq
+        Refl -> substInstSlotOf sig d j k c k0 e0 ur (revTys ts) xs kos es eq
 
 -- | The field case of the substitution lemmas.
 substFieldArg ::
     forall t.
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (es :: List Expr) (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (c :: Nat) (k0 :: RArg) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (u :: Ty) ->
-    fieldArg sig j k xs es u :~: Just t ->
-    fieldArg sig j k (substTys c (cohEvidence k0 e0) xs) (substEs c (cohEvidence k0 e0) es) (substTy c (cohEvidence k0 e0) u) :~: Just (substTy c (cohEvidence k0 e0) t)
-substFieldArg sig j k xs es c k0 e0 ur u eq = substFieldSpine sig j k xs es c k0 e0 ur u (tConSpine u) Refl eq
+    fieldArg sig j k xs kos es u :~: Just t ->
+    fieldArg sig j k (substTys c (cohEvidence k0 e0) xs) (substRArgs c (cohEvidence k0 e0) kos) (substEs c (cohEvidence k0 e0) es) (substTy c (cohEvidence k0 e0) u) :~: Just (substTy c (cohEvidence k0 e0) t)
+substFieldArg sig j k xs kos es c k0 e0 ur u eq = substFieldSpine sig j k xs kos es c k0 e0 ur u (tConSpine u) Refl eq
 
 -- | Helper for 'substFieldArgR' on a constructor spine.
 substFieldSpineR ::
@@ -3928,19 +3946,21 @@ substInstSlotRRCons ::
 substInstSlotRRCons [] _ _ _ _ _ _ _ _ _ _ _ _ eq = case eq of {}
 substInstSlotRRCons (MkCon slots : _) j Zero k c k0 e0 ur env rco xs kos es eq =
     case substPushXsOrdR c k0 e0 ur (slotOrder slots) j rco xs Zero xs kos es of
-        Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
-            Refl ->
-                substInstSlotAt
-                    c
-                    k0
-                    e0
-                    ur
-                    slots
-                    k
-                    env
-                    (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
-                    (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-                    eq
+        Refl -> case substPushKosOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
+            Refl -> case substPushEsOrdR c (cohEvidence k0 e0) (slotOrder slots) j rco xs Zero kos es kos es of
+                Refl ->
+                    substInstSlotAt
+                        c
+                        k0
+                        e0
+                        ur
+                        slots
+                        k
+                        env
+                        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                        (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                        eq
 substInstSlotRRCons (MkCon _ : cs) j (Succ i) k c k0 e0 ur env rco xs kos es eq = substInstSlotRRCons cs (Succ j) i k c k0 e0 ur env rco xs kos es eq
 
 -- | Helper for 'substFieldArgRR' on a constructor spine.

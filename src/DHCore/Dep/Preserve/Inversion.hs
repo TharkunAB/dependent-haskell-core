@@ -31,6 +31,8 @@ import DHCore.Dep.Ends (
     lookupNthMay,
     pushEsOrd (..),
     pushEsOrdR (..),
+    pushKosOrd (..),
+    pushKosOrdR (..),
     pushXsOrd (..),
     pushXsOrdR (..),
     rcoArgLefts (..),
@@ -62,24 +64,24 @@ import GHC.List (List)
 
 -- | 'instSlotCons' at a looked-up constructor.
 instSlotConsLookup ::
-    foreach (cs :: List Con) (j :: Nat) (k :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
+    foreach (cs :: List Con) (j :: Nat) (k :: Nat) (env :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     Lookup cs j (MkCon slots) ->
-    instSlotCons cs j k env xs es :~: instSlotAt slots k (tyArgs env) xs es
-instSlotConsLookup (MkCon _ : _) Zero _ _ _ _ LHere = Refl
-instSlotConsLookup (MkCon _ : cs) (Succ j) k env xs es (LThere l) = instSlotConsLookup cs j k env xs es l
-instSlotConsLookup [] _ _ _ _ _ l = case l of {}
+    instSlotCons cs j k env xs kos es :~: instSlotAt slots k (tyArgs env) xs kos es
+instSlotConsLookup (MkCon _ : _) Zero _ _ _ _ _ LHere = Refl
+instSlotConsLookup (MkCon _ : cs) (Succ j) k env xs kos es (LThere l) = instSlotConsLookup cs j k env xs kos es l
+instSlotConsLookup [] _ _ _ _ _ _ l = case l of {}
 
 -- | 'instSlotOf' at a looked-up constructor of a signature.
 instSlotOfLookup ::
-    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (env :: List Ty) (xs :: List Ty) (es :: List Expr) ->
+    foreach (sig :: Sig) (j :: Nat) (k :: Nat) (env :: List Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
-    instSlotOf sig d j k env xs es :~: instSlotAt slots k (tyArgs env) xs es
-instSlotOfLookup (MkDecl _ cs : _) j k env xs es LHere lc = instSlotConsLookup cs j k env xs es lc
-instSlotOfLookup (MkDecl _ _ : sig) j k env xs es (LThere ld) lc = instSlotOfLookup sig j k env xs es ld lc
-instSlotOfLookup (MkNewDecl _ _ : sig) j k env xs es (LThere ld) lc = instSlotOfLookup sig j k env xs es ld lc
-instSlotOfLookup (MkFamilyDecl _ _ _ : sig) j k env xs es (LThere ld) lc = instSlotOfLookup sig j k env xs es ld lc
-instSlotOfLookup [] _ _ _ _ _ ld _ = case ld of {}
+    instSlotOf sig d j k env xs kos es :~: instSlotAt slots k (tyArgs env) xs kos es
+instSlotOfLookup (MkDecl _ cs : _) j k env xs kos es LHere lc = instSlotConsLookup cs j k env xs kos es lc
+instSlotOfLookup (MkDecl _ _ : sig) j k env xs kos es (LThere ld) lc = instSlotOfLookup sig j k env xs kos es ld lc
+instSlotOfLookup (MkNewDecl _ _ : sig) j k env xs kos es (LThere ld) lc = instSlotOfLookup sig j k env xs kos es ld lc
+instSlotOfLookup (MkFamilyDecl _ _ _ : sig) j k env xs kos es (LThere ld) lc = instSlotOfLookup sig j k env xs kos es ld lc
+instSlotOfLookup [] _ _ _ _ _ _ ld _ = case ld of {}
 
 -- | 'instSlotRCons' at a looked-up constructor.
 instSlotRConsLookup ::
@@ -91,6 +93,7 @@ instSlotRConsLookup ::
                 k
                 (tyArgs env)
                 (pushXsOrd (slotOrder slots) (addNat a j) co xs Zero xs kos es)
+                (pushKosOrd (slotOrder slots) (addNat a j) co xs Zero kos es kos es)
                 (pushEsOrd (slotOrder slots) (addNat a j) co xs Zero kos es kos es)
 instSlotRConsLookup (MkCon _ : _) a Zero _ _ _ _ _ _ LHere = case addNatZeroR a of
     Refl -> Refl
@@ -109,6 +112,7 @@ instSlotROfLookup ::
                 k
                 (tyArgs env)
                 (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
                 (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
 instSlotROfLookup (MkDecl _ cs : _) j k env co xs kos es LHere lc = instSlotRConsLookup cs Zero j k env co xs kos es lc
 instSlotROfLookup (MkDecl _ _ : sig) j k env co xs kos es (LThere ld) lc = instSlotROfLookup sig j k env co xs kos es ld lc
@@ -126,6 +130,7 @@ instSlotRRConsLookup ::
                 k
                 (tyArgs env)
                 (pushXsOrdR (slotOrder slots) (addNat a j) rco xs Zero xs kos es)
+                (pushKosOrdR (slotOrder slots) (addNat a j) rco xs Zero kos es kos es)
                 (pushEsOrdR (slotOrder slots) (addNat a j) rco xs Zero kos es kos es)
 instSlotRRConsLookup (MkCon _ : _) a Zero _ _ _ _ _ _ LHere = case addNatZeroR a of
     Refl -> Refl
@@ -144,6 +149,7 @@ instSlotRROfLookup ::
                 k
                 (tyArgs env)
                 (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
                 (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
 instSlotRROfLookup (MkDecl _ cs : _) j k env rco xs kos es LHere lc = instSlotRRConsLookup cs Zero j k env rco xs kos es lc
 instSlotRROfLookup (MkDecl _ _ : sig) j k env rco xs kos es (LThere ld) lc = instSlotRROfLookup sig j k env rco xs kos es ld lc
@@ -300,7 +306,7 @@ coEndsOk sig g (CoField j k xs kos es co) nc (CField c eq1 eq2 ld lc _ _ eqL eqR
             Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eq2 of
                 Is2 _ ts2 -> case eq1 of
                     Refl -> case eq2 of
-                        Refl -> case instSlotOfLookup sig j k (revTys ts1) xs es ld lc of
+                        Refl -> case instSlotOfLookup sig j k (revTys ts1) xs kos es ld lc of
                             Refl -> case instSlotROfLookup sig j k (revTys ts2) co xs kos es ld lc of
                                 Refl -> CoEndsOk eqL eqR
 coEndsOk sig g (CoFieldR j k xs kos es rco) nc (CFieldR r eq1 eq2 ld lc _ _ _ eqL eqR) = case rcoEndsOk sig g rco nc r of
@@ -309,7 +315,7 @@ coEndsOk sig g (CoFieldR j k xs kos es rco) nc (CFieldR r eq1 eq2 ld lc _ _ _ eq
             Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eq2 of
                 Is2 _ ts2 -> case eq1 of
                     Refl -> case eq2 of
-                        Refl -> case instSlotOfLookup sig j k (revTys ts1) xs es ld lc of
+                        Refl -> case instSlotOfLookup sig j k (revTys ts1) xs kos es ld lc of
                             Refl -> case instSlotRROfLookup sig j k (revTys ts2) rco xs kos es ld lc of
                                 Refl -> CoEndsOk eqL eqR
 coEndsOk sig g (CoCoArrL rco) nc (CCoArrL r) = case rcoEndsOk sig g rco nc r of
@@ -392,7 +398,7 @@ rcoEndsOk sig g (RCoField j k xs kos es r) nc (RCField d eq1 eq2 ld lc _ _ _ eqL
             Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eq2 of
                 Is2 _ ts2 -> case eq1 of
                     Refl -> case eq2 of
-                        Refl -> case instSlotOfLookup sig j k (revTys ts1) xs es ld lc of
+                        Refl -> case instSlotOfLookup sig j k (revTys ts1) xs kos es ld lc of
                             Refl -> case instSlotRROfLookup sig j k (revTys ts2) r xs kos es ld lc of
                                 Refl -> RCoEndsOk eqL eqR
 

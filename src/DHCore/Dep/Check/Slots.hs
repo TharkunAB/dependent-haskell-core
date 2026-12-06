@@ -28,7 +28,7 @@ data TermChecks sig g es where
 -- | A constructor equation requires a nominal or representational argument.
 data CoArgChecks sig g args where
     NoCoArgChecks :: CoArgChecks sig g []
-    CheckNom :: (foreach (l :: Ty) (r :: Ty) -> Maybe (CoHas sig g c l r)) -> CoArgChecks sig g cs -> CoArgChecks sig g (RANom c : cs)
+    CheckNom :: Is c -> (foreach (l :: Ty) (r :: Ty) -> Maybe (CoHas sig g c l r)) -> CoArgChecks sig g cs -> CoArgChecks sig g (RANom c : cs)
     CheckRep :: (foreach (l :: Ty) (r :: Ty) -> Maybe (RCoHas sig g c l r)) -> CoArgChecks sig g cs -> CoArgChecks sig g (RARep c : cs)
     PhantomArg :: CoArgChecks sig g (RAPhant l r : cs)
 
@@ -42,8 +42,8 @@ checkSlots ::
 checkSlots [] NoTypeChecks NoCoArgChecks NoTermChecks _ = Just SlotsNil
 checkSlots (SEx k : slots) (CheckType (Is x) atKind xs) kos es env =
     bindMaybeDep2 (atKind (substParamsKindD Zero env k)) (checkSlots slots xs kos es (ArgTy x : env)) (\d ds -> Just (SlotsEx d ds))
-checkSlots (SEq (MkEqn l r) : slots) xs (CheckNom atEnds kos) es env =
-    bindMaybeDep2 (atEnds (substParamsD Zero env l) (substParamsD Zero env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEq d ds))
+checkSlots (SEq (MkEqn l r) : slots) xs (CheckNom (Is c) atEnds kos) es env =
+    bindMaybeDep2 (atEnds (substParamsD Zero env l) (substParamsD Zero env r)) (checkSlots slots xs kos es (ArgCo c : env)) (\d ds -> Just (SlotsEq d ds))
 checkSlots (SEqR (MkEqn l r) : slots) xs (CheckRep atEnds kos) es env =
     bindMaybeDep2 (atEnds (substParamsD Zero env l) (substParamsD Zero env r)) (checkSlots slots xs kos es env) (\d ds -> Just (SlotsEqR d ds))
 checkSlots (SPrimField p : slots) xs kos (CheckTerm _ atType es) env =

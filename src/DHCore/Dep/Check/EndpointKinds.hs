@@ -360,39 +360,39 @@ argKindAt sig entries ws g (Succ i) (_ : cs) want (CoArgsCons _ hs) RightEnd = a
 The prefix evidence describes the supplied fields before any cast pushes.
 -}
 fromField ::
-    foreach (sig :: Sig) (g :: List Entry) (src :: Ty) (u :: Ty) (xs :: List Ty) (es :: List Expr) (want :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (src :: Ty) (u :: Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (want :: Ty) ->
     WfSig sig ->
     tConSpine src :~: IsConSpine d ts1 ->
     tConSpine u :~: IsConSpine d ts ->
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     SlotAt slots k f r ->
-    SlotsOk sig g slots xs rs es (tyArgs (revTys ts1)) ->
+    SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
     Maybe (SynthKind sig g u) ->
     Maybe (SynthKind sig g want)
-fromField sig g src u xs es want ws left side ld lc sa ok wrapped = case isConSpineVal (tConSpine src) left of
+fromField sig g src u xs kos es want ws left side ld lc sa ok wrapped = case isConSpineVal (tConSpine src) left of
     Is2 _ ts1 -> case isConSpineVal (tConSpine u) side of
         Is2 _ ts -> case lookupVal sig ld of
             Is (MkDecl ks _) ->
                 wrapped >>=? \case
-                    SynthKind KType hk -> fieldKind sig g ts (tyArgs (revTys ts1)) xs es want ws ld lc sa (kindToKArgs u Refl (Is ks) ld hk side) ok >>=? \(FieldKind kw) -> Just (stored sig g want kw)
+                    SynthKind KType hk -> fieldKind sig g ts (tyArgs (revTys ts1)) xs kos es want ws ld lc sa (kindToKArgs u Refl (Is ks) ld hk side) ok >>=? \(FieldKind kw) -> Just (stored sig g want kw)
                     _ -> Nothing
 
 -- | Transport the checked prefix through the earlier slot projections under its actual local context.
 rightField ::
-    foreach (sig :: Sig) (g :: List Entry) (src :: Ty) (dst :: Ty) (xs :: List Ty) (es :: List Expr) (want :: Ty) ->
+    foreach (sig :: Sig) (g :: List Entry) (src :: Ty) (dst :: Ty) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (want :: Ty) ->
     WfSig sig ->
     tConSpine src :~: IsConSpine d as ->
     tConSpine dst :~: IsConSpine d bs ->
     Lookup sig d (MkDecl ks cs) ->
     Lookup cs j (MkCon slots) ->
     SlotAt slots k f r ->
-    SlotsOk sig g slots xs rs es (tyArgs (revTys as)) ->
+    SlotsOk sig g slots xs kos es (tyArgs (revTys as)) ->
     Maybe (SynthKind sig g src) ->
     Maybe (SynthKind sig g dst) ->
     (Is slots -> Is as -> Is bs -> Project sig g slots) ->
     Maybe (SynthKind sig g want)
-rightField sig g src dst xs es want ws le re ld lc sa ok source target project = case isConSpineVal (tConSpine src) le of
+rightField sig g src dst xs kos es want ws le re ld lc sa ok source target project = case isConSpineVal (tConSpine src) le of
     Is2 _ as -> case isConSpineVal (tConSpine dst) re of
         Is2 _ bs -> case lookupVal sig ld of
             Is (MkDecl ks cs) -> case lookupVal cs lc of
@@ -405,7 +405,7 @@ rightField sig g src dst xs es want ws le re ld lc sa ok source target project =
                                     Nothing -> source >>=? \case
                                         SynthKind KType hl -> Just (kindToKArgs src Refl (Is ks) ld hl le)
                                         _ -> Nothing
-                             in rightFieldKind sig g as bs xs es want ws ld lc sa sourceArgs (kindToKArgs dst Refl (Is ks) ld hr re) ok (project (Is slots) (Is as) (Is bs)) >>=? \(FieldKind kw) -> Just (stored sig g want kw)
+                             in rightFieldKind sig g as bs xs kos es want ws ld lc sa sourceArgs (kindToKArgs dst Refl (Is ks) ld hr re) ok (project (Is slots) (Is as) (Is bs)) >>=? \(FieldKind kw) -> Just (stored sig g want kw)
                         _ -> Nothing
 
 -- | Invert the checked applications that follow the requested function head.
@@ -576,9 +576,9 @@ nominalEnd sig entries ws g (CoNth i c) (CNthPro d l _) LeftEnd = case coEnds si
 nominalEnd sig entries ws g (CoNth i c) (CNthPro d _ l) RightEnd = case coEnds sig g c d of
     Is2 _ (TPro _ _ _ fs) -> case lookupVal fs l of
         Is want -> originKind sig entries ws g i c want d RightEnd <|> projectPromoted sig entries g fs l (nominalEnd sig entries ws g c d RightEnd)
-nominalEnd sig entries (Just ws) g c@(CoField _ _ xs _ es operand) h@(CField d le _ ld lc sa ok _ _) LeftEnd = case coEnds sig g operand d of
+nominalEnd sig entries (Just ws) g c@(CoField _ _ xs kos es operand) h@(CField d le _ ld lc sa ok _ _) LeftEnd = case coEnds sig g operand d of
     Is2 l _ -> case coEnds sig g c h of
-        Is2 want _ -> fromField sig g l l xs es want ws le le ld lc sa ok (nominalEnd sig entries (Just ws) g operand d LeftEnd)
+        Is2 want _ -> fromField sig g l l xs kos es want ws le le ld lc sa ok (nominalEnd sig entries (Just ws) g operand d LeftEnd)
 nominalEnd sig entries (Just ws) g c@(CoField j _ xs kos es operand) h@(CField d le re ld lc sa ok _ _) RightEnd = case coEnds sig g operand d of
     Is2 l r -> case coEnds sig g c h of
         Is2 _ want ->
@@ -588,6 +588,7 @@ nominalEnd sig entries (Just ws) g c@(CoField j _ xs kos es operand) h@(CField d
                 l
                 r
                 xs
+                kos
                 es
                 want
                 ws
@@ -600,9 +601,9 @@ nominalEnd sig entries (Just ws) g c@(CoField j _ xs kos es operand) h@(CField d
                 (nominalEnd sig entries (Just ws) g operand d LeftEnd)
                 (nominalEnd sig entries (Just ws) g operand d RightEnd)
                 (\(Is slots) (Is as) (Is bs) -> nomProjection slots j operand as bs xs kos es d le re ld lc ok)
-nominalEnd sig entries (Just ws) g c@(CoFieldR _ _ xs _ es operand) h@(CFieldR d le _ ld lc _ sa ok _ _) LeftEnd = case rcoEnds sig g operand d of
+nominalEnd sig entries (Just ws) g c@(CoFieldR _ _ xs kos es operand) h@(CFieldR d le _ ld lc _ sa ok _ _) LeftEnd = case rcoEnds sig g operand d of
     Is2 l _ -> case coEnds sig g c h of
-        Is2 want _ -> fromField sig g l l xs es want ws le le ld lc sa ok (repEnd sig entries (Just ws) g operand d LeftEnd)
+        Is2 want _ -> fromField sig g l l xs kos es want ws le le ld lc sa ok (repEnd sig entries (Just ws) g operand d LeftEnd)
 nominalEnd sig entries (Just ws) g c@(CoFieldR j _ xs kos es operand) h@(CFieldR d le re ld lc sl sa ok _ _) RightEnd = case rcoEnds sig g operand d of
     Is2 l r -> case coEnds sig g c h of
         Is2 _ want ->
@@ -612,6 +613,7 @@ nominalEnd sig entries (Just ws) g c@(CoFieldR j _ xs kos es operand) h@(CFieldR
                 l
                 r
                 xs
+                kos
                 es
                 want
                 ws
@@ -711,9 +713,9 @@ repEnd sig entries ws g (RCoRCoInst c co) (RCCoInstR d dc) LeftEnd = case rcoEnd
     Is2 (TCoArrR a z b) _ -> instantiateRepCo sig entries g a z b (RCoTrans (RCoRCoArrL c) (RCoTrans co (RCoSym (RCoRCoArrR c)))) (RCTrans (RCCoArrLR d) (RCTrans dc (RCSym (RCCoArrRR d)))) (repEnd sig entries ws g c d LeftEnd)
 repEnd sig entries ws g (RCoRCoInst c co) (RCCoInstR d dc) RightEnd = case rcoEnds sig g c d of
     Is2 _ (TCoArrR a z b) -> instantiateRepCo sig entries g a z b co dc (repEnd sig entries ws g c d RightEnd)
-repEnd sig entries (Just ws) g c@(RCoField _ _ xs _ es operand) h@(RCField d le _ ld lc _ sa ok _ _) LeftEnd = case rcoEnds sig g operand d of
+repEnd sig entries (Just ws) g c@(RCoField _ _ xs kos es operand) h@(RCField d le _ ld lc _ sa ok _ _) LeftEnd = case rcoEnds sig g operand d of
     Is2 l _ -> case rcoEnds sig g c h of
-        Is2 want _ -> fromField sig g l l xs es want ws le le ld lc sa ok (repEnd sig entries (Just ws) g operand d LeftEnd)
+        Is2 want _ -> fromField sig g l l xs kos es want ws le le ld lc sa ok (repEnd sig entries (Just ws) g operand d LeftEnd)
 repEnd sig entries (Just ws) g c@(RCoField j _ xs kos es operand) h@(RCField d le re ld lc sl sa ok _ _) RightEnd = case rcoEnds sig g operand d of
     Is2 l r -> case rcoEnds sig g c h of
         Is2 _ want ->
@@ -723,6 +725,7 @@ repEnd sig entries (Just ws) g c@(RCoField j _ xs kos es operand) h@(RCField d l
                 l
                 r
                 xs
+                kos
                 es
                 want
                 ws

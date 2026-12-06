@@ -26,7 +26,7 @@ module DHCore.Dep.Weaken (
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseShiftTys (..), eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (freshShiftTy)
@@ -36,7 +36,7 @@ import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftShiftArgs, shiftTy
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
 import DHCore.Dep.Step (witnessOfPack)
-import DHCore.Dep.StepLemmas (shiftAdjusted, shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftPackInst, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, shiftUnreflects, shiftWitnessInst, stepShift, valueShift)
+import DHCore.Dep.StepLemmas (shiftAdjusted, shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftPackInst, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushKosOrd, shiftPushKosOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, shiftUnreflects, shiftWitnessInst, stepShift, valueShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Trace (traceShift, witnessShift)
 import DHCore.Dep.Typing
@@ -328,26 +328,28 @@ coWk sig c g (CoField j k xs kos es co) ins (CField dk eqSp1 eqSp2 ld lc sa ok e
                 Is2 slots _ -> case shiftRevTys c ts1 of
                     Refl -> case shiftRevTys c ts2 of
                         Refl -> case shiftPushXsOrd c (slotOrder slots) j co xs Zero xs kos es of
-                            Refl -> case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
-                                Refl ->
-                                    CField
-                                        (coWk sig c g co ins dk)
-                                        (shiftTConSpine c u1 eqSp1)
-                                        (shiftTConSpine c u2 eqSp2)
-                                        ld
-                                        lc
-                                        sa
-                                        (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
-                                        (shiftInstSlotAt c slots k (revTys ts1) xs es eq1)
-                                        ( shiftInstSlotAt
-                                            c
-                                            slots
-                                            k
-                                            (revTys ts2)
-                                            (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
-                                            (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
-                                            eq2
-                                        )
+                            Refl -> case shiftPushKosOrd c (slotOrder slots) j co xs Zero kos es kos es of
+                                Refl -> case shiftPushEsOrd c (slotOrder slots) j co xs Zero kos es kos es of
+                                    Refl ->
+                                        CField
+                                            (coWk sig c g co ins dk)
+                                            (shiftTConSpine c u1 eqSp1)
+                                            (shiftTConSpine c u2 eqSp2)
+                                            ld
+                                            lc
+                                            sa
+                                            (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
+                                            (shiftInstSlotAt c slots k (revTys ts1) xs kos es eq1)
+                                            ( shiftInstSlotAt
+                                                c
+                                                slots
+                                                k
+                                                (revTys ts2)
+                                                (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                                                (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
+                                                (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
+                                                eq2
+                                            )
 coWk sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa ok eq1 eq2) = case rcoEnds sig g rco r of
     Is2 u1 u2 -> case isConSpineVal (tConSpine u1) eqSp1 of
         Is2 _ ts1 -> case isConSpineVal (tConSpine u2) eqSp2 of
@@ -357,27 +359,29 @@ coWk sig c g (CoFieldR j k xs kos es rco) ins (CFieldR r eqSp1 eqSp2 ld lc sl sa
                         Is2 slots _ -> case shiftRevTys c ts1 of
                             Refl -> case shiftRevTys c ts2 of
                                 Refl -> case shiftPushXsOrdR c (slotOrder slots) j rco xs Zero xs kos es of
-                                    Refl -> case shiftPushEsOrdR c (slotOrder slots) j rco xs Zero kos es kos es of
-                                        Refl ->
-                                            CFieldR
-                                                (rcoWk sig c g rco ins r)
-                                                (shiftTConSpine c u1 eqSp1)
-                                                (shiftTConSpine c u2 eqSp2)
-                                                ld
-                                                lc
-                                                sl
-                                                sa
-                                                (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
-                                                (shiftInstSlotAt c slots k (revTys ts1) xs es eq1)
-                                                ( shiftInstSlotAt
-                                                    c
-                                                    slots
-                                                    k
-                                                    (revTys ts2)
-                                                    (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
-                                                    (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
-                                                    eq2
-                                                )
+                                    Refl -> case shiftPushKosOrdR c (slotOrder slots) j rco xs Zero kos es kos es of
+                                        Refl -> case shiftPushEsOrdR c (slotOrder slots) j rco xs Zero kos es kos es of
+                                            Refl ->
+                                                CFieldR
+                                                    (rcoWk sig c g rco ins r)
+                                                    (shiftTConSpine c u1 eqSp1)
+                                                    (shiftTConSpine c u2 eqSp2)
+                                                    ld
+                                                    lc
+                                                    sl
+                                                    sa
+                                                    (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
+                                                    (shiftInstSlotAt c slots k (revTys ts1) xs kos es eq1)
+                                                    ( shiftInstSlotAt
+                                                        c
+                                                        slots
+                                                        k
+                                                        (revTys ts2)
+                                                        (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                        (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                        (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
+                                                        eq2
+                                                    )
 coWk sig c g (CoCoArrL rco) ins (CCoArrL r) = CCoArrL (rcoWk sig c g rco ins r)
 coWk sig c g (CoCoArrR rco) ins (CCoArrR r) = CCoArrR (rcoWk sig c g rco ins r)
 coWk sig c g (CoAllDom rco) ins (CAllDom r) = CAllDom (rcoWk sig c g rco ins r)
@@ -527,27 +531,29 @@ rcoWk sig c g (RCoField j k xs kos es r) ins (RCField d eqSp1 eqSp2 ld lc sl sa 
                         Is2 slots _ -> case shiftRevTys c ts1 of
                             Refl -> case shiftRevTys c ts2 of
                                 Refl -> case shiftPushXsOrdR c (slotOrder slots) j r xs Zero xs kos es of
-                                    Refl -> case shiftPushEsOrdR c (slotOrder slots) j r xs Zero kos es kos es of
-                                        Refl ->
-                                            RCField
-                                                (rcoWk sig c g r ins d)
-                                                (shiftTConSpine c u1 eqSp1)
-                                                (shiftTConSpine c u2 eqSp2)
-                                                ld
-                                                lc
-                                                sl
-                                                sa
-                                                (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
-                                                (shiftInstSlotAt c slots k (revTys ts1) xs es eq1)
-                                                ( shiftInstSlotAt
-                                                    c
-                                                    slots
-                                                    k
-                                                    (revTys ts2)
-                                                    (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
-                                                    (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
-                                                    eq2
-                                                )
+                                    Refl -> case shiftPushKosOrdR c (slotOrder slots) j r xs Zero kos es kos es of
+                                        Refl -> case shiftPushEsOrdR c (slotOrder slots) j r xs Zero kos es kos es of
+                                            Refl ->
+                                                RCField
+                                                    (rcoWk sig c g r ins d)
+                                                    (shiftTConSpine c u1 eqSp1)
+                                                    (shiftTConSpine c u2 eqSp2)
+                                                    ld
+                                                    lc
+                                                    sl
+                                                    sa
+                                                    (slotsOkWk sig c g slots xs kos es (revTys ts1) ins ok)
+                                                    (shiftInstSlotAt c slots k (revTys ts1) xs kos es eq1)
+                                                    ( shiftInstSlotAt
+                                                        c
+                                                        slots
+                                                        k
+                                                        (revTys ts2)
+                                                        (pushXsOrdR (slotOrder slots) j r xs Zero xs kos es)
+                                                        (pushKosOrdR (slotOrder slots) j r xs Zero kos es kos es)
+                                                        (pushEsOrdR (slotOrder slots) j r xs Zero kos es kos es)
+                                                        eq2
+                                                    )
 
 -- | 'rcoWk' on the role-tagged arguments of 'RCoCon'.
 rcoArgsWk ::
@@ -787,7 +793,7 @@ slotsOkWkEnv sig c g (SEx k : slots) (x : xs) kos es env ins (SlotsEx kx rest) =
 slotsOkWkEnv sig c g (SEq (MkEqn l rt) : slots) xs (RANom k : kos) es env ins (SlotsEq dk rest) =
     case shiftParamsDTy Zero c env l of
         Refl -> case shiftParamsDTy Zero c env rt of
-            Refl -> SlotsEq (coWk sig c g k ins dk) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
+            Refl -> SlotsEq (coWk sig c g k ins dk) (slotsOkWkEnv sig c g slots xs kos es (ArgCo k : env) ins rest)
 slotsOkWkEnv sig c g (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es env ins (SlotsEqR dk rest) =
     case shiftParamsDTy Zero c env l of
         Refl -> case shiftParamsDTy Zero c env rt of
@@ -852,7 +858,7 @@ shiftGAltTyEnv c (SEx k : slots) env r =
                 Refl -> case shiftParamsDK Zero c env k of
                     Refl -> Refl
 shiftGAltTyEnv c (SEq (MkEqn l rt) : slots) env r =
-    case shiftGAltTyEnv (Succ c) slots (shiftArgs Zero env) (shiftTy Zero r) of
+    case shiftGAltTyEnv (Succ c) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
         Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
             Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
                 Refl -> case shiftParamsDTy Zero c env l of

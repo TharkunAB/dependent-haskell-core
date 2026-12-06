@@ -67,7 +67,7 @@ mentions the retained field before it, (7) @newtype Age = MkAge Nat@,
 (10) @newtype Rec = MkRec (Rec -> Bool)@, and
 (11) @data AgeBox = MkAgeBox Age@.
 All declaration telescopes use standard de Bruijn order (most recent binder at index 0):
-in @MkLt@, @z@ is @TVar 0@ and @n@ is @TVar 1@; in @VCons@, @m@ is @TVar 0@, @n@ is @TVar 1@, and @a@ is @TVar 2@.
+in @MkLt@, @z@ is @TVar 0@ and @n@ is @TVar 1@; in @VCons@, after the equality slot, the coercion is @CoVar 0@, @m@ is @TVar 1@, @n@ is @TVar 2@, and @a@ is @TVar 3@.
 -}
 sigTag :: Sig
 sigTag =
@@ -77,7 +77,7 @@ sigTag =
     , MkDecl
         [KType, natK]
         [ MkCon [SEq (MkEqn (TVar n0) proZ)]
-        , MkCon [SEx natK, SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TVar n2), SField (vecTy (TVar n2) (TVar n0))]
+        , MkCon [SEx natK, SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TVar n3), SField (vecTy (TVar n3) (TVar n1))]
         ]
     , MkDecl [natK] [MkCon [SEx natK, SField (TCon n0), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1)]]
     , MkDecl [] [MkCon [SField (TCon n0), SEx natK, SField (tagTy (TVar n0))]]
@@ -902,7 +902,7 @@ sigTypeEq =
     sigTag
         ++ [ MkDecl [KType, KType] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]
            , MkDecl [KType] [MkCon [SEq (MkEqn (TVar n0) boolTy)]]
-           , MkDecl [KType] [MkCon [SEq (MkEqn (TVar n0) natTy), SField (TVar n0)]]
+           , MkDecl [KType] [MkCon [SEq (MkEqn (TVar n0) natTy), SField (TVar n1)]]
            ]
 
 tyEqTy :: Ty -> Ty -> Ty
@@ -1601,7 +1601,7 @@ sigSlice8c =
                 [ MkCon
                     [ SEx natK
                     , SEq (MkEqn (TVar n1) (TTm (EApp doubleE (EVar n0))))
-                    , SField (tagTy (TVar n0))
+                    , SField (tagTy (TVar n1))
                     ]
                 ]
            , MkDecl [natK] [MkCon [SEx (KTy (tagTy (TTm (EApp idE (EVar n0))))), SField boolTy]]
@@ -1816,6 +1816,134 @@ slice8cEraseZeroTests =
     , ("nominal push through TTm existential kind (TmEx) erases to 0 steps", pushNomTmExE)
     , ("rep push through TTm field (TmVec) erases to 0 steps", pushRepTmVecE)
     , ("newtype wrap/unwrap with TTm rep (TmNew) erases to 0 steps", wrapUnwrapTmNewE)
+    ]
+
+{- | @sigTag@ extended with a constructor whose later field uses the coercion
+bound by an earlier 'SEq' slot (Slice 9b-1 Step 2):
+(12) @data CoCastBox (a :: Type) (n :: Nat) where
+        MkCoCastBox :: foreach (x :: a) -> (co :: a ~ Nat) => Tag (x |> co) -> CoCastBox a n@.
+-}
+sigEqBind :: Sig
+sigEqBind =
+    sigTag
+        ++ [ MkDecl
+                [KType, natK]
+                [ MkCon
+                    [ SRField (TVar n1)
+                    , SEq (MkEqn (TVar n2) natTy)
+                    , SField (tagTy (TTm (ECast (EVar n1) (CoVar n0))))
+                    ]
+                ]
+           ]
+
+coCastBoxD :: Nat
+coCastBoxD = Succ n11
+
+coCastBoxTy :: Ty -> Ty -> Ty
+coCastBoxTy a n = tConApp coCastBoxD [a, n]
+
+mkCoCastBoxE :: Expr
+mkCoCastBoxE =
+    ECon
+        coCastBoxD
+        n0
+        [natTy, TTm (EApp idE zeroE)]
+        [TagRet, TagCo, TagTm]
+        []
+        [RANom (CoRefl natTy)]
+        [zeroE, mkTag (TTm (ECast zeroE (CoRefl natTy))) trueE]
+
+unCoCastBoxE :: Expr -> Expr
+unCoCastBoxE scrut =
+    ECase
+        scrut
+        boolTy
+        [ ELamR
+            Required
+            natTy
+            ( ECoLam
+                natTy
+                natTy
+                ( ELam
+                    (tagTy (TTm (ECast (EVar n1) (CoVar n0))))
+                    (ECase (EVar n0) boolTy [ELam boolTy (EVar n0)])
+                )
+            )
+        ]
+
+pushNomCoCastBoxE :: Expr
+pushNomCoCastBoxE =
+    ECast mkCoCastBoxE (CoCon coCastBoxD [CoRefl natTy, CoStep (EApp idE zeroE) zeroE])
+
+pushRepCoCastBoxE :: Expr
+pushRepCoCastBoxE =
+    ECastR mkCoCastBoxE (RCoCon coCastBoxD [RANom (CoRefl natTy), RAPhant (TTm (EApp idE zeroE)) proZ])
+
+slice9bStep2SigTests :: [SigTest]
+slice9bStep2SigTests =
+    [ SigTest "accept sigEqBind (SEq binds CoVar 0 used in later SField)" sigEqBind mkCoCastBoxE (Just (coCastBoxTy natTy (TTm (EApp idE zeroE))))
+    , SigTest "nominal push through SEq-bound CoVar in later SField" sigEqBind (unCoCastBoxE pushNomCoCastBoxE) (Just boolTy)
+    , SigTest "rep push through SEq-bound CoVar in later SField" sigEqBind (unCoCastBoxE pushRepCoCastBoxE) (Just boolTy)
+    , SigTest
+        "reject wrong tag index on SEq-bound CoCastBox constructor"
+        sigEqBind
+        ( ECon
+            coCastBoxD
+            n0
+            [natTy, proZ]
+            [TagRet, TagCo, TagTm]
+            []
+            [RANom (CoRefl natTy)]
+            [zeroE, mkTag proZ trueE]
+        )
+        Nothing
+    , SigTest
+        "reject SEqR binding a coercion variable in a later slot"
+        ( sigTag
+            ++ [ MkDecl
+                    [KType]
+                    [ MkCon
+                        [ SRField (TVar n0)
+                        , SEqR (MkEqn (TVar n1) natTy)
+                        , SField (tagTy (TTm (ECast (EVar n1) (CoVar n0))))
+                        ]
+                    ]
+               ]
+        )
+        trueE
+        Nothing
+    , SigTest
+        "reject out-of-scope CoVar in constructor without SEq"
+        ( sigTag
+            ++ [ MkDecl
+                    [KType]
+                    [MkCon [SField (tagTy (TTm (ECast zeroE (CoVar n0))))]]
+               ]
+        )
+        trueE
+        Nothing
+    , SigTest
+        "reject unshifted TVar pointing at SEq entry"
+        ( sigTag
+            ++ [ MkDecl
+                    [KType]
+                    [MkCon [SEq (MkEqn (TVar n0) natTy), SField (TVar n0)]]
+               ]
+        )
+        trueE
+        Nothing
+    ]
+
+slice9bStep2EvalTests :: [EvalTest]
+slice9bStep2EvalTests =
+    [ EvalTest "eval unCoCastBoxE pushNomCoCastBoxE (SPush + CoVar in SField)" (unCoCastBoxE pushNomCoCastBoxE) trueE
+    , EvalTest "eval unCoCastBoxE pushRepCoCastBoxE (SPushRCon + CoVar in SField)" (unCoCastBoxE pushRepCoCastBoxE) trueE
+    ]
+
+slice9bStep2EraseZeroTests :: [(String, Expr)]
+slice9bStep2EraseZeroTests =
+    [ ("nominal push through SEq-bound CoVar erases to 0 steps", pushNomCoCastBoxE)
+    , ("rep push through SEq-bound CoVar erases to 0 steps", pushRepCoCastBoxE)
     ]
 
 runSigTest :: SigTest -> IO Bool
@@ -2549,7 +2677,7 @@ depTests = do
     newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
-    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests)
+    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests)
     rc <- mapM runRCoTest (rcoTests ++ existsRCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests
@@ -2588,6 +2716,7 @@ depTests = do
             ]
     ev7 <- mapM (runEvalSigTest sigSlice7) slice7EvalTests
     ev8c <- mapM (runEvalSigTest sigSlice8c) slice8cEvalTests
+    ev9b2 <- mapM (runEvalSigTest sigEqBind) slice9bStep2EvalTests
     ez <- mapM runEraseZeroTest eraseZeroTests
     ez6b <-
         mapM
@@ -2603,4 +2732,5 @@ depTests = do
             , ("rep push into higher-kinded existential (TagTyArr) erases to 0 steps", pushRepHKExE)
             ]
     ez8c <- mapM (runEraseZeroSigTest sigSlice8c) slice8cEraseZeroTests
-    pure (strictFields ++ roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ez ++ ez6b ++ ez7 ++ ez8c)
+    ez9b2 <- mapM (runEraseZeroSigTest sigEqBind) slice9bStep2EraseZeroTests
+    pure (strictFields ++ roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ev9b2 ++ ez ++ ez6b ++ ez7 ++ ez8c ++ ez9b2)

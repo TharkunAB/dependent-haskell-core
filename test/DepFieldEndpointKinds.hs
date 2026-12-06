@@ -30,7 +30,8 @@ fieldEndpointTests =
         dependentField = TArr (TVar Zero) param param
         equationType = TArr (TVar n1) param param
         slots = [SEx (KTy TMatchability), SRField TMatchability, SField dependentField, SEq (MkEqn equationType equationType)]
-     in run [MkDecl [KType] [MkCon slots], MkDecl [KType] [], MkDecl [KType, KType, KType] [], MkDecl [KType] [MkCon [SField (TVar Zero)]], higher, prim, MkDecl [KTy (TPrim PInt)] [], MkDecl [KTy TMatchability] [MkCon flagFields]]
+        coBindSlots = [SRField (TVar Zero), SEq (MkEqn (TVar n1) TMatchability), SField (TArr (TTm (ECast (EVar n1) (CoVar Zero))) TMatchability TMatchability)]
+     in run [MkDecl [KType] [MkCon slots], MkDecl [KType] [], MkDecl [KType, KType, KType] [], MkDecl [KType] [MkCon [SField (TVar Zero)]], higher, prim, MkDecl [KTy (TPrim PInt)] [], MkDecl [KTy TMatchability] [MkCon flagFields], MkDecl [KType] [MkCon coBindSlots]]
 
 run :: foreach (sig :: Sig) -> [(String, Bool)]
 run sig = case wfSig sig of
@@ -69,6 +70,36 @@ run sig = case wfSig sig of
             four = Succ three
             five = Succ four
             six = Succ five
+            seven = Succ six
+            eight = Succ seven
+            coBindSrc = CoCon eight [CoRefl TMatchability]
+            coBindRSrc = RCoSub coBindSrc
+            coBindKs = [RANom (CoRefl TMatchability)]
+            coBindFieldL = TArr (TTm (ECast (EMatch Unmatchable) (CoRefl TMatchability))) TMatchability TMatchability
+            coBindEs = [EMatch Unmatchable, EFix coBindFieldL (EVar Zero)]
+            coBindProjN n = CoField Zero n [] coBindKs coBindEs coBindSrc
+            coBindProjRN n = CoFieldR Zero n [] coBindKs coBindEs coBindRSrc
+            coBindProjRR n = RCoField Zero n [] coBindKs coBindEs coBindRSrc
+            coBindFieldRN =
+                TArr
+                    ( TTm
+                        ( ECast
+                            (ECast (EMatch Unmatchable) (coBindProjN Zero))
+                            (CoTrans (CoSym (coBindProjN one)) (CoTrans (CoRefl TMatchability) (coBindProjN two)))
+                        )
+                    )
+                    TMatchability
+                    TMatchability
+            coBindFieldRR =
+                TArr
+                    ( TTm
+                        ( ECast
+                            (ECastR (EMatch Unmatchable) (coBindProjRR Zero))
+                            (CoTrans (CoSym (coBindProjRN one)) (CoTrans (CoRefl TMatchability) (coBindProjRN two)))
+                        )
+                    )
+                    TMatchability
+                    TMatchability
             h = TCon one
             hSrc = RCoRefl (TCon four)
             hType = TApp h TMatchability
@@ -117,6 +148,8 @@ run sig = case wfSig sig of
             , ("a partial data spine yields the requested argument kind", nominal sig ws roles ctx (CoNth one partial) == same m)
             , ("Nth recovers an opaque selected source coercion through symmetry and transitivity", nominal sig ws roles [] (CoNth Zero wrapped) == same (Just (full, KType)))
             , ("Nth ignores the ill-kinded right sibling of its selected argument", nominal sig ws roles [] (CoNth Zero (CoPro Zero Zero [] [arg, CoRefl malformed])) == same (Just (full, KType)))
+            , ("nominal field past SEq pushes the bound coercion in its right endpoint kind", nominal sig ws roles [] (coBindProjN three) == Just (Just (coBindFieldL, KType), Just (coBindFieldRN, KType)))
+            , ("representational field past SEq pushes the bound coercion in its right endpoint kind", repr sig ws roles [] (coBindProjRR three) == Just (Just (coBindFieldL, KType), Just (coBindFieldRR, KType)))
             ]
 
 type Results = Maybe (Maybe (Ty, Kind), Maybe (Ty, Kind))
@@ -159,6 +192,7 @@ reuseRight sig ws cr g (RCoField j k xs kos es operand) want = case rcoSynth sig
             src
             dst
             xs
+            kos
             es
             actual
             ws

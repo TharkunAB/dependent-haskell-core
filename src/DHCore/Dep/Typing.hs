@@ -106,7 +106,7 @@ import DHCore.Dep.Prim (litLT (..))
 import DHCore.Dep.PrimCase (validKeys (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig
-import DHCore.Dep.Step (PackedWitness, Step, StepsTo, Value, pushEsOrd, pushEsOrdR, pushXsOrd, pushXsOrdR)
+import DHCore.Dep.Step (PackedWitness, Step, StepsTo, Value, pushEsOrd, pushEsOrdR, pushKosOrd, pushKosOrdR, pushXsOrd, pushXsOrdR)
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -455,12 +455,13 @@ data CoHas sig g co t1 t2 where
         Lookup cs j (MkCon slots) ->
         SlotAt slots k f r ->
         SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
-        instSlotAt slots k (tyArgs (revTys ts1)) xs es :~: Just t1 ->
+        instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
         instSlotAt
             slots
             k
             (tyArgs (revTys ts2))
             (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+            (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
             (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
             :~: Just t2 ->
         CoHas sig g (CoField j k xs kos es co) t1 t2
@@ -569,12 +570,13 @@ data CoHas sig g co t1 t2 where
         sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f RNom ->
         SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
-        instSlotAt slots k (tyArgs (revTys ts1)) xs es :~: Just t1 ->
+        instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
         instSlotAt
             slots
             k
             (tyArgs (revTys ts2))
             (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+            (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
             (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
             :~: Just t2 ->
         CoHas sig g (CoFieldR j k xs kos es rco) t1 t2
@@ -773,7 +775,7 @@ data RoleSlots rt rs slots where
     RSEq ::
         RoleTy rt rs l RNom ->
         RoleTy rt rs r RNom ->
-        RoleSlots rt rs slots ->
+        RoleSlots rt (RNom : rs) slots ->
         RoleSlots rt rs (SEq (MkEqn l r) : slots)
     RSEqR ::
         RoleTy rt rs l RRep ->
@@ -981,12 +983,13 @@ data RCoHas sig g rco t1 t2 where
         sameLenKinds ks ts1 :~: True ->
         SlotAt slots k f r ->
         SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
-        instSlotAt slots k (tyArgs (revTys ts1)) xs es :~: Just t1 ->
+        instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
         instSlotAt
             slots
             k
             (tyArgs (revTys ts2))
             (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+            (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
             (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
             :~: Just t2 ->
         RCoHas sig g (RCoField j k xs kos es rco) t1 t2
@@ -1024,7 +1027,7 @@ data SlotsOk sig g slots xs kos es env where
         SlotsOk sig g (SEx k : slots) (x : xs) kos es env
     SlotsEq ::
         CoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env rt) ->
-        SlotsOk sig g slots xs kos es env ->
+        SlotsOk sig g slots xs kos es (ArgCo ko : env) ->
         SlotsOk sig g (SEq (MkEqn l rt) : slots) xs (RANom ko : kos) es env
     SlotsEqR ::
         RCoHas sig g ko (substParamsD Zero env l) (substParamsD Zero env rt) ->
@@ -1367,42 +1370,42 @@ data WfKinds sig ps ks where
         WfKinds sig ps (k : ks)
 
 {- | @WfSlots sig ps slots@: each slot is well formed and scoped in @ps@. An
-'SEx' or 'SRField' slot conses its entry onto @ps@ (standard de Bruijn
+'SEx', 'SEq', or 'SRField' slot conses its entry onto @ps@ (standard de Bruijn
 telescope order), so a slot type mentions only the parameters and the
-'SEx'/'SRField' slots before it (Note [Constructor telescopes] in
-"DHCore.Dep.Sig").
+'SEx'/'SEq'/'SRField' slots before it (Note [Constructor telescopes] in
+"DHCore.Dep.Sig"). 'SEqR' does not extend @ps@.
 -}
 type WfSlots :: Sig -> List Entry -> List Slot -> Type
 data WfSlots sig ps slots where
     WfSlotsNil :: WfSlots sig ps []
     WfSlotsEx ::
         WfKind sig ps k ->
-        I.ImageK (I.Bounds Zero (lenCtx ps)) k ->
+        I.ImageK (I.Bounds (lenCtx ps) (lenCtx ps)) k ->
         WfSlots sig (EType k : ps) slots ->
         WfSlots sig ps (SEx k : slots)
     WfSlotsEq ::
         HasKind sig ps l k ->
         HasKind sig ps rt k ->
-        I.ImageTy (I.Bounds Zero (lenCtx ps)) l ->
-        I.ImageTy (I.Bounds Zero (lenCtx ps)) rt ->
-        WfSlots sig ps slots ->
+        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) l ->
+        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) rt ->
+        WfSlots sig (ECoer l rt : ps) slots ->
         WfSlots sig ps (SEq (MkEqn l rt) : slots)
     WfSlotsEqR ::
         HasKind sig ps l KType ->
         HasKind sig ps rt KType ->
-        I.ImageTy (I.Bounds Zero (lenCtx ps)) l ->
-        I.ImageTy (I.Bounds Zero (lenCtx ps)) rt ->
+        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) l ->
+        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) rt ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SEqR (MkEqn l rt) : slots)
     WfSlotsPrim :: WfSlots sig ps slots -> WfSlots sig ps (SPrimField p : slots)
     WfSlotsField ::
         HasKind sig ps f KType ->
-        I.ImageTy (I.Bounds Zero (lenCtx ps)) f ->
+        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
         WfSlots sig ps slots ->
         WfSlots sig ps (SField f : slots)
     WfSlotsFieldR ::
         HasKind sig ps f KType ->
-        I.ImageTy (I.Bounds Zero (lenCtx ps)) f ->
+        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
         WfSlots sig (ERet f : ps) slots ->
         WfSlots sig ps (SRField f : slots)
 

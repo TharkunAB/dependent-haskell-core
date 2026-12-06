@@ -36,7 +36,7 @@ import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
 import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
-import DHCore.Dep.Syntax (Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftEs, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
+import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftEs, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import qualified DHCore.Dep.Syntax as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
 import qualified DHCore.Dep.Typing as D
@@ -3175,11 +3175,25 @@ trSlotsMasked mask dc = do
                 failM ("retained constructor with trailing constraint: " ++ pp dc)
             trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args
         else do
-            (xks, env) <- trExKinds kSubst paramEnv exs
-            eqs <- mapM (trEqSpecMasked dc kSubst env) eqSpec
-            thetaSlots <- mapM (trThetaSlot dc kSubst env) theta
-            fs <- mapM (trValueSlot env . TySubst.substTy kSubst . R.scaledThing) args
+            (xks, env0) <- trExKinds kSubst paramEnv exs
+            (eqs, env1) <- foldEqSpecs dc kSubst env0 eqSpec
+            (thetaSlots, env2) <- foldTheta dc kSubst env1 theta
+            fs <- mapM (trValueSlot env2 . TySubst.substTy kSubst . R.scaledThing) args
             pure (map SEx xks ++ map SEq eqs ++ thetaSlots ++ fs)
+  where
+    foldEqSpecs _ _ env [] = pure ([], env)
+    foldEqSpecs d ks env (eq : rest) = do
+        e <- trEqSpecMasked d ks env eq
+        (es, env') <- foldEqSpecs d ks (BAnon : env) rest
+        pure (e : es, env')
+    foldTheta _ _ env [] = pure ([], env)
+    foldTheta d ks env (p : rest) = do
+        s <- trThetaSlot d ks env p
+        let env' = case s of
+                SEq _ -> BAnon : env
+                _ -> env
+        (ss, env'') <- foldTheta d ks env' rest
+        pure (s : ss, env'')
 
 -- | Whether a constructor has retained fields or telescope binders.
 retainedTele :: DataCon -> Bool
@@ -3199,21 +3213,35 @@ trEqSpecMasked dc kSubst env eq = do
 
 {- | The slots of a retained constructor under kind substitution @kSubst@.
 The scope of a slot type is the reversed environment of the unmasked
-parameters, the existentials, and the retained fields before it.
+parameters, the existentials, the nominal equality constraints, and the
+retained fields before it.
 -}
 trTeleSlotsMasked :: DataCon -> TySubst.Subst -> [Bnd] -> [Var] -> [EqSpec] -> [R.Type] -> [R.Scaled R.Type] -> M [Slot]
 trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
     let rbs = dataConRepArgBinders dc
     unless (length rbs == length args) $ failM ("retained field binders do not match the fields: " ++ pp dc)
     (leadEx, env0) <- trExKinds kSubst paramEnv exs
-    thetaSlots <- mapM (trThetaSlot dc kSubst env0) theta
-    rest <- go env0 0 (zip rbs args) (dataConTeleBndrs dc)
+    (thetaSlots, env1) <- foldTheta env0 theta
+    rest <- go env1 0 (zip rbs args) (dataConTeleBndrs dc)
     pure (map SEx leadEx ++ thetaSlots ++ rest)
   where
+    foldTheta env [] = pure ([], env)
+    foldTheta env (p : rest) = do
+        s <- trThetaSlot dc kSubst env p
+        let env' = case s of
+                SEq _ -> BAnon : env
+                _ -> env
+        (ss, env'') <- foldTheta env' rest
+        pure (s : ss, env'')
+    foldEqSpecs _ [] = pure []
+    foldEqSpecs env (eq : rest) = do
+        e <- trEqSpecMasked dc kSubst env eq
+        es <- foldEqSpecs (BAnon : env) rest
+        pure (SEq e : es)
     go env i fields tele = do
         (eslots, env1, tele') <- teleAt env i tele
         case fields of
-            [] -> (eslots ++) <$> mapM (fmap SEq . trEqSpecMasked dc kSubst env1) eqSpec
+            [] -> (eslots ++) <$> foldEqSpecs env1 eqSpec
             (mb, a) : rest -> do
                 let ghcTy = TySubst.substTy kSubst (R.scaledThing a)
                 (slot, env2) <- case mb of
@@ -3238,7 +3266,10 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
             pure (SEx k, BVar (ctb_var b) : env)
         | otherwise = do
             s <- trThetaSlot dc kSubst env (varType (ctb_var b))
-            pure (s, env)
+            let env' = case s of
+                    SEq _ -> BVar (ctb_var b) : env
+                    _ -> env
+            pure (s, env')
 
 -- | Preserve the binder flag of a native existential.
 trExistsFlag :: Var.ExistsTyFlag -> ExistsFlag
@@ -5331,7 +5362,7 @@ workerApp env dc tyArgs args
                 let (params, existentials) = splitAt (length univ) tyArgs
                 ts <- mapM (trTy env) (unmasked mask params)
                 xs <- mapM (trTy env) existentials
-                (xsTele, kos, es) <- takeSlotArgs dc env slots (revTys ts) xs False [] args
+                (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs False [] args
                 trConAppWithTail dc mask (ts ++ xs) xsTele kos es []
 
 -- | Translate a newtype constructor application (saturated or partial) into 'ECastR' with 'RCoSym' 'RCoNew'.
@@ -5367,11 +5398,12 @@ newtypeConApp env dc tyArgs args = do
         eta e (tv : rest) = ETLam <$> trKind e (TySubst.substTy kSubst (tyVarKind tv)) <*> eta (BVar tv : e) rest
     eta env missingTvs
 
-{- | Consume the supplied telescope in source order. The type environment contains
-the parameters, existential witnesses and earlier retained fields. It gives the
-field type before GHC simplifies applications of a casted witness.
+{- | Consume the supplied telescope in source order. The parameter environment
+contains the parameters, existential witnesses, nominal equality coercions,
+and earlier retained fields. It gives the field type before GHC simplifies
+applications of a casted witness.
 -}
-takeSlotArgs :: DataCon -> [Bnd] -> [Slot] -> [Ty] -> [Ty] -> Bool -> [Co] -> [Core.CoreExpr] -> M ([Ty], [RArg], [Expr])
+takeSlotArgs :: DataCon -> [Bnd] -> [Slot] -> [Arg] -> [Ty] -> Bool -> [Co] -> [Core.CoreExpr] -> M ([Ty], [RArg], [Expr])
 takeSlotArgs dc env slots params lead synthAtEnd synth = go params lead 0 slots
   where
     totalEq = length [() | SEq _ <- slots]
@@ -5385,22 +5417,23 @@ takeSlotArgs dc env slots params lead synthAtEnd synth = go params lead 0 slots
         | otherwise = synth !! ie
     go _ _ _ [] [] = pure ([], [], [])
     go _ _ _ [] _ = failM ("constructor with too many arguments: " ++ pp dc)
-    go ts (x : xs) ie (SEx _ : ss) as = go (x : ts) xs ie ss as
+    go ts (x : xs) ie (SEx _ : ss) as = go (ArgTy x : ts) xs ie ss as
     go ts [] ie (SEx _ : ss) as = case as of
         Core.Type t : as' -> do
             x <- trTy env t
-            (xs, kos, es) <- go (x : ts) [] ie ss as'
+            (xs, kos, es) <- go (ArgTy x : ts) [] ie ss as'
             pure (x : xs, kos, es)
         [] -> pure ([], [], [])
         _ -> failM ("expected a type argument in constructor telescope: " ++ pp dc)
     go ts xs ie (SEq _ : ss) as
         | isSynth ie = do
-            (ys, kos, es) <- go ts xs (ie + 1) ss as
-            pure (ys, RANom (synthVal ie) : kos, es)
+            let ko = synthVal ie
+            (ys, kos, es) <- go (ArgCo ko : ts) xs (ie + 1) ss as
+            pure (ys, RANom ko : kos, es)
         | otherwise = case as of
             Core.Coercion co : as' -> do
                 ko <- trCo env co
-                (ys, kos, es) <- go ts xs (ie + 1) ss as'
+                (ys, kos, es) <- go (ArgCo ko : ts) xs (ie + 1) ss as'
                 pure (ys, RANom ko : kos, es)
             [] -> pure ([], [], [])
             _ -> failM ("expected a coercion argument in constructor telescope: " ++ pp dc)
@@ -5417,7 +5450,7 @@ takeSlotArgs dc env slots params lead synthAtEnd synth = go params lead 0 slots
         Core.Coercion _ : _ -> failM ("unexpected coercion argument in constructor telescope: " ++ pp dc)
         a : as' -> do
             original <- trExpr env a
-            let field t = case substParams ts t of
+            let field t = case substParamsD Zero ts t of
                     target@(TApp TCast{} _) -> do
                         source <- trTy env (exprType a)
                         if source == target
@@ -5429,7 +5462,7 @@ takeSlotArgs dc env slots params lead synthAtEnd synth = go params lead 0 slots
             (e, next) <- case slot of
                 SPrimField _ -> pure (original, ts)
                 SField t -> do e <- field t; pure (e, ts)
-                SRField t -> do e <- field t; pure (e, reflect e : ts)
+                SRField t -> do e <- field t; pure (e, ArgTy (reflect e) : ts)
             (ys, kos, es) <- go next xs ie ss as'
             pure (ys, kos, e : es)
 
@@ -5470,7 +5503,7 @@ wrapperApp env dc tyArgs args
         eqKos <- mapM (fmap CoRefl . trTySubstRet env retPairs . TySubst.substTy subst . eqSpecType) eqSpec
         slots <- trSlotsMasked mask dc
         let (ts, xs) = splitAt (length (filter isNothing mask)) tys
-        (xsTele, kos, es) <- takeSlotArgs dc env slots (revTys ts) xs (retainedTele dc) eqKos args
+        (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs (retainedTele dc) eqKos args
         let totalEq = length [() | SEq _ <- slots]
             tailKos
                 | retainedTele dc && length [() | RANom _ <- kos] + length eqKos == totalEq && not (null eqKos) = eqKos
@@ -5517,7 +5550,7 @@ trConAppWithTail dc mask tys xsTele kos es tailKos = do
     let m = length remSlots
         shifted :: (Int -> a -> a) -> a -> a
         shifted f x = iterate (f 0) x !! m
-        fullEnv = envTysFrom (Syn.tyArgs (revTys ts)) pfx xs es
+        fullEnv = envTysFrom (Syn.tyArgs (revTys ts)) pfx xs kos es
         gty = galtTy remSlots fullEnv (tConApp (nat d) ts)
         posOf i = nat (m - 1 - i)
         fillXs = [TVar (posOf i) | (i, SEx _) <- zip [0 ..] remSlots]

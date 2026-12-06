@@ -30,6 +30,12 @@ module DepStatic (
     substKeepsEntry (..),
     coVarReadsEntry (..),
     coVarBelowBound (..),
+    coVarReadsShifted (..),
+    rcoVarBelowBound (..),
+    rcoVarAtNomEntry (..),
+    rcoVarAtTyEntry (..),
+    tyVarAtCoEntry (..),
+    coVarAtTyEntry (..),
 ) where
 
 import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
@@ -40,7 +46,7 @@ import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), substArgs (..), substCo (..), substParamsCoD (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), shiftCo (..), substArgs (..), substCo (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
@@ -263,7 +269,7 @@ wfTmSlotSig =
                                 )
                                 TRKType
                             )
-                            (scopedField (I.TApp (I.TCon (Succ Zero)) (I.TTm (I.EApp (I.ELam (I.TCon Zero) (I.EVar FZ)) (I.EVar FZ))) :: I.Ty (I.Bounds Zero (Succ Zero))))
+                            (scopedField (I.TApp (I.TCon (Succ Zero)) (I.TTm (I.EApp (I.ELam (I.TCon Zero) (I.EVar FZ)) (I.EVar FZ))) :: I.Ty (I.Bounds (Succ Zero) (Succ Zero))))
                             WfSlotsNil
                         )
                     )
@@ -313,3 +319,30 @@ coVarReadsEntry _ = Refl
 -- | A coercion variable below the local depth stays bound.
 coVarBelowBound :: foreach (co :: Co) -> substParamsCoD (Succ Zero) [ArgCo co] (CoVar Zero) :~: CoVar Zero
 coVarBelowBound _ = Refl
+
+-- | Entering a binder shifts a coercion entry so a coercion variable at depth 1 reads the shifted coercion.
+coVarReadsShifted ::
+    foreach (co :: Co) ->
+    substParamsD Zero [ArgCo co] (TCoArr TMatchability TMatchability (TTm (ECast (EVar Zero) (CoVar (Succ Zero)))))
+        :~: TCoArr TMatchability TMatchability (TTm (ECast (EVar Zero) (shiftCo Zero co)))
+coVarReadsShifted _ = Refl
+
+-- | A representational coercion variable below the local depth stays bound.
+rcoVarBelowBound :: foreach (co :: Co) -> substParamsRCoD (Succ Zero) [ArgCo co] (RCoVar Zero) :~: RCoVar Zero
+rcoVarBelowBound _ = Refl
+
+-- | A representational coercion variable at a nominal coercion entry reads 'RCoSub' of that coercion.
+rcoVarAtNomEntry :: foreach (co :: Co) -> substParamsRCoD Zero [ArgCo co] (RCoVar Zero) :~: RCoSub co
+rcoVarAtNomEntry _ = Refl
+
+-- | A representational coercion variable at a type entry reads 'RCoSub' of coercion junk.
+rcoVarAtTyEntry :: foreach (t :: Ty) -> substParamsRCoD Zero [ArgTy t] (RCoVar Zero) :~: RCoSub (CoRefl unitBody)
+rcoVarAtTyEntry _ = Refl
+
+-- | A type variable at a coercion entry reads type junk.
+tyVarAtCoEntry :: foreach (co :: Co) -> substParamsD Zero [ArgCo co] (TVar Zero) :~: unitBody
+tyVarAtCoEntry _ = Refl
+
+-- | A coercion variable at a type entry reads coercion junk.
+coVarAtTyEntry :: foreach (t :: Ty) -> substParamsCoD Zero [ArgTy t] (CoVar Zero) :~: CoRefl unitBody
+coVarAtTyEntry _ = Refl

@@ -382,7 +382,7 @@ of bound existentials and retained fields.
 bumpSlots :: RoleTable -> Nat -> List Slot -> List Role -> List Role
 bumpSlots _ _ [] rs = rs
 bumpSlots rt d (SEx k : slots) rs = bumpSlots rt (Succ d) slots (bumpKind rt d k rs)
-bumpSlots rt d (SEq (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r RNom (bumpTy rt d l RNom rs))
+bumpSlots rt d (SEq (MkEqn l r) : slots) rs = bumpSlots rt (Succ d) slots (bumpTy rt d r RNom (bumpTy rt d l RNom rs))
 bumpSlots rt d (SEqR (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r RRep (bumpTy rt d l RRep rs))
 bumpSlots rt d (SPrimField _ : slots) rs = bumpSlots rt d slots rs
 bumpSlots rt d (SField f : slots) rs = bumpSlots rt d slots (bumpTy rt d f RRep rs)
@@ -714,7 +714,7 @@ bumpSlotsMono rt d (SEq (MkEqn l r) : slots) rs =
         rs2 = bumpTy rt d r RNom rs1
      in rolesLeTrans
             (bumpTyMono rt d l RNom rs)
-            (rolesLeTrans (bumpTyMono rt d r RNom rs1) (bumpSlotsMono rt d slots rs2))
+            (rolesLeTrans (bumpTyMono rt d r RNom rs1) (bumpSlotsMono rt (Succ d) slots rs2))
 bumpSlotsMono rt d (SEqR (MkEqn l r) : slots) rs =
     let rs1 = bumpTy rt d l RRep rs
         rs2 = bumpTy rt d r RRep rs1
@@ -1067,7 +1067,7 @@ bumpSlotsLe rt d (SEq (MkEqn l r) : slots) rs rtle le (RSEq rl rr rest) =
     let le1 = bumpTyLe rt d l RNom rs rtle le RGNom rl
         rs1 = bumpTy rt d l RNom rs
         le2 = bumpTyLe rt d r RNom rs1 rtle le1 RGNom rr
-     in bumpSlotsLe rt d slots (bumpTy rt d r RNom rs1) rtle le2 rest
+     in bumpSlotsLe rt (Succ d) slots (bumpTy rt d r RNom rs1) rtle le2 rest
 bumpSlotsLe rt d (SEqR (MkEqn l r) : slots) rs rtle le (RSEqR rl rr rest) =
     let le1 = bumpTyLe rt d l RRep rs rtle le RGRep rl
         rs1 = bumpTy rt d l RRep rs
@@ -1685,12 +1685,12 @@ bumpSlotsOk rt d (SEx k : slots) rs sh cl (WfSlotsEx wk _ rest) le =
 bumpSlotsOk rt d (SEq (MkEqn l r) : slots) rs sh cl (WfSlotsEq hl hr _ _ rest) le =
     let rs1 = bumpTy rt d l RNom rs
         rs2 = bumpTy rt d r RNom rs1
-        le2 = rolesLeTrans (bumpSlotsMono rt d slots rs2) le
+        le2 = rolesLeTrans (bumpSlotsMono rt (Succ d) slots rs2) le
         le1 = rolesLeTrans (bumpTyMono rt d r RNom rs1) le2
      in RSEq
             (bumpTyOk rt d l RNom rs sh cl hl le1)
             (bumpTyOk rt d r RNom rs1 sh cl hr le2)
-            (bumpSlotsOk rt d slots rs2 sh cl rest le)
+            (bumpSlotsOk rt (Succ d) slots rs2 sh (CLCons cl) rest le)
 bumpSlotsOk rt d (SEqR (MkEqn l r) : slots) rs sh cl (WfSlotsEqR hl hr _ _ rest) le =
     let rs1 = bumpTy rt d l RRep rs
         rs2 = bumpTy rt d r RRep rs1

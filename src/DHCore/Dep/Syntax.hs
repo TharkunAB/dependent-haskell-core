@@ -102,6 +102,8 @@ module DHCore.Dep.Syntax (
     argTy (..),
     argCo (..),
     argAt (..),
+    lenArgs (..),
+    argRepl (..),
     tyArgs (..),
     shiftArg (..),
     shiftArgs (..),
@@ -1336,6 +1338,16 @@ argAt [] _ = ArgTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unm
 argAt (a : _) Zero = a
 argAt (_ : as) (Succ x) = argAt as x
 
+-- | Length of a parameter environment.
+lenArgs :: List Arg -> Nat
+lenArgs [] = Zero
+lenArgs (_ : as) = Succ (lenArgs as)
+
+-- | The replacement corresponding to one parameter environment entry.
+argRepl :: Arg -> Repl
+argRepl (ArgTy t) = typeRepl t
+argRepl (ArgCo co) = coerRepl co
+
 -- | An environment of type entries.
 tyArgs :: List Ty -> List Arg
 tyArgs [] = []
@@ -1421,9 +1433,9 @@ shiftCoN :: Nat -> Co -> Co
 shiftCoN Zero co = co
 shiftCoN (Succ n) co = shiftCo Zero (shiftCoN n co)
 
--- | Extend parameter list @ts@ under @d@ local binders.
-idVarsPrefix :: Nat -> List Ty -> List Arg
-idVarsPrefix Zero ts = tyArgs ts
+-- | Extend parameter environment @ts@ under @d@ local binders.
+idVarsPrefix :: Nat -> List Arg -> List Arg
+idVarsPrefix Zero ts = ts
 idVarsPrefix (Succ d) ts = ArgTy (TVar Zero) : shiftArgs Zero (idVarsPrefix d ts)
 
 -- | 'substParamsD' on a kind at local binder depth @d@.
@@ -1639,54 +1651,54 @@ substParamsList :: List Ty -> List Ty -> List Ty
 substParamsList ts us = substParamsListD Zero (tyArgs ts) us
 
 -- | Iterated single-variable substitution on a kind from cutoff @c@.
-iterSubstKind :: Nat -> List Ty -> Kind -> Kind
+iterSubstKind :: Nat -> List Arg -> Kind -> Kind
 iterSubstKind _ [] k = k
-iterSubstKind c (u : us) k = substKind c (shiftReplN c (typeRepl u)) (iterSubstKind (Succ c) us k)
+iterSubstKind c (u : us) k = substKind c (shiftReplN c (argRepl u)) (iterSubstKind (Succ c) us k)
 
 -- | Iterated single-variable substitution on a type from cutoff @c@.
-iterSubstTy :: Nat -> List Ty -> Ty -> Ty
+iterSubstTy :: Nat -> List Arg -> Ty -> Ty
 iterSubstTy _ [] t = t
-iterSubstTy c (u : us) t = substTy c (shiftReplN c (typeRepl u)) (iterSubstTy (Succ c) us t)
+iterSubstTy c (u : us) t = substTy c (shiftReplN c (argRepl u)) (iterSubstTy (Succ c) us t)
 
 -- | 'iterSubstTy' on a list of types.
-iterSubstTys :: Nat -> List Ty -> List Ty -> List Ty
+iterSubstTys :: Nat -> List Arg -> List Ty -> List Ty
 iterSubstTys _ [] ts = ts
-iterSubstTys c (u : us) ts = substTys c (shiftReplN c (typeRepl u)) (iterSubstTys (Succ c) us ts)
+iterSubstTys c (u : us) ts = substTys c (shiftReplN c (argRepl u)) (iterSubstTys (Succ c) us ts)
 
 -- | Iterated single-variable substitution on a nominal coercion from cutoff @c@.
-iterSubstCo :: Nat -> List Ty -> Co -> Co
+iterSubstCo :: Nat -> List Arg -> Co -> Co
 iterSubstCo _ [] co = co
-iterSubstCo c (u : us) co = substCo c (shiftReplN c (typeRepl u)) (iterSubstCo (Succ c) us co)
+iterSubstCo c (u : us) co = substCo c (shiftReplN c (argRepl u)) (iterSubstCo (Succ c) us co)
 
 -- | 'iterSubstCo' on a list of nominal coercions.
-iterSubstCos :: Nat -> List Ty -> List Co -> List Co
+iterSubstCos :: Nat -> List Arg -> List Co -> List Co
 iterSubstCos _ [] cos = cos
-iterSubstCos c (u : us) cos = substCos c (shiftReplN c (typeRepl u)) (iterSubstCos (Succ c) us cos)
+iterSubstCos c (u : us) cos = substCos c (shiftReplN c (argRepl u)) (iterSubstCos (Succ c) us cos)
 
 -- | Iterated single-variable substitution on a representational coercion from cutoff @c@.
-iterSubstRCo :: Nat -> List Ty -> RCo -> RCo
+iterSubstRCo :: Nat -> List Arg -> RCo -> RCo
 iterSubstRCo _ [] r = r
-iterSubstRCo c (u : us) r = substRCo c (shiftReplN c (typeRepl u)) (iterSubstRCo (Succ c) us r)
+iterSubstRCo c (u : us) r = substRCo c (shiftReplN c (argRepl u)) (iterSubstRCo (Succ c) us r)
 
 -- | 'iterSubstRCo' on one argument of 'RCoCon'.
-iterSubstRArg :: Nat -> List Ty -> RArg -> RArg
+iterSubstRArg :: Nat -> List Arg -> RArg -> RArg
 iterSubstRArg _ [] a = a
-iterSubstRArg c (u : us) a = substRArg c (shiftReplN c (typeRepl u)) (iterSubstRArg (Succ c) us a)
+iterSubstRArg c (u : us) a = substRArg c (shiftReplN c (argRepl u)) (iterSubstRArg (Succ c) us a)
 
 -- | 'iterSubstRArg' on a list of arguments.
-iterSubstRArgs :: Nat -> List Ty -> List RArg -> List RArg
+iterSubstRArgs :: Nat -> List Arg -> List RArg -> List RArg
 iterSubstRArgs _ [] as = as
-iterSubstRArgs c (u : us) as = substRArgs c (shiftReplN c (typeRepl u)) (iterSubstRArgs (Succ c) us as)
+iterSubstRArgs c (u : us) as = substRArgs c (shiftReplN c (argRepl u)) (iterSubstRArgs (Succ c) us as)
 
 -- | Iterated single-variable substitution on an expression from cutoff @c@.
-iterSubstE :: Nat -> List Ty -> Expr -> Expr
+iterSubstE :: Nat -> List Arg -> Expr -> Expr
 iterSubstE _ [] e = e
-iterSubstE c (u : us) e = substE c (shiftReplN c (typeRepl u)) (iterSubstE (Succ c) us e)
+iterSubstE c (u : us) e = substE c (shiftReplN c (argRepl u)) (iterSubstE (Succ c) us e)
 
 -- | 'iterSubstE' on a list of expressions.
-iterSubstEs :: Nat -> List Ty -> List Expr -> List Expr
+iterSubstEs :: Nat -> List Arg -> List Expr -> List Expr
 iterSubstEs _ [] es = es
-iterSubstEs c (u : us) es = substEs c (shiftReplN c (typeRepl u)) (iterSubstEs (Succ c) us es)
+iterSubstEs c (u : us) es = substEs c (shiftReplN c (argRepl u)) (iterSubstEs (Succ c) us es)
 
 -- | Reverse @us@ onto @acc@.
 revAppendTys :: List Ty -> List Ty -> List Ty

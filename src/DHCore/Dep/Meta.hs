@@ -410,7 +410,7 @@ substGAltTyEnv c k0 e0 ur (SEx k : slots) env r = case shiftCohEvidence Zero k0 
                         Refl -> Refl
 substGAltTyEnv c k0 e0 ur (SEq (MkEqn l rt) : slots) env r = case shiftCohEvidence Zero k0 e0 of
     Refl ->
-        case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots (shiftArgs Zero env) (shiftTy Zero r) of
+        case substGAltTyEnv (Succ c) (shiftRArg Zero k0) (shiftE Zero e0) (shiftUR Zero e0 ur) slots (ArgCo (CoVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
             Refl -> case shiftSubstArgs Zero c LEZero (cohEvidence k0 e0) env of
                 Refl -> case shiftSubstTy Zero c LEZero (cohEvidence k0 e0) r of
                     Refl -> case substParamsDUTy Zero c k0 e0 ur env l of
@@ -477,11 +477,11 @@ applyGAlt sig g alt (SEq _ : slots) xs (RANom k : kos) es env r dalt (SlotsEq dk
         (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
         Refl
         slots
-        (shiftArgs Zero env)
+        (ArgCo (CoVar Zero) : shiftArgs Zero env)
         (shiftTy Zero r) of
         Refl -> case substShiftArgs Zero (coerRepl k) env of
             Refl -> case substShiftTy Zero (coerRepl k) r of
-                Refl -> applyGAlt sig g (ECoApp alt k) slots xs kos es env r (TyCoApp dalt dk) rest
+                Refl -> applyGAlt sig g (ECoApp alt k) slots xs kos es (ArgCo k : env) r (TyCoApp dalt dk) rest
 applyGAlt sig g alt (SEqR _ : slots) xs (RARep k : kos) es env r dalt (SlotsEqR dk rest) =
     case substGAltTyEnv
         Zero

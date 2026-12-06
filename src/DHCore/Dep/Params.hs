@@ -51,6 +51,7 @@ module DHCore.Dep.Params (
     substParamsListComp (..),
     lenTys (..),
     AllCanon (..),
+    AllCanonArgs (..),
     substParamsEqIterKind (..),
     substParamsEqIterTy (..),
     shiftReplNCoh (..),
@@ -709,63 +710,122 @@ data AllCanon ts where
     ACNil :: AllCanon []
     ACCons :: reflect (unreflect t) :~: t -> AllCanon ts -> AllCanon (t : ts)
 
+-- | Every type entry in a parameter environment is canonical (@reflect (unreflect t) = t@).
+type AllCanonArgs :: List Arg -> Type
+data AllCanonArgs ts where
+    ACANil :: AllCanonArgs []
+    ACATy :: reflect (unreflect t) :~: t -> AllCanonArgs ts -> AllCanonArgs (ArgTy t : ts)
+    ACACo :: AllCanonArgs ts -> AllCanonArgs (ArgCo co : ts)
+
 -- | 'iterSubstTy' above @Zero@ keeps @TVar Zero@.
-iterSubstVarZero :: foreach (c :: Nat) (ts :: List Ty) -> iterSubstTy (Succ c) ts (TVar Zero) :~: TVar Zero
+iterSubstVarZero :: foreach (c :: Nat) (ts :: List Arg) -> iterSubstTy (Succ c) ts (TVar Zero) :~: TVar Zero
 iterSubstVarZero _ [] = Refl
 iterSubstVarZero c (_ : ts) = case iterSubstVarZero (Succ c) ts of
     Refl -> Refl
 
 -- | 'iterSubstE' above @Zero@ keeps @EVar Zero@.
-iterSubstEVarZero :: foreach (c :: Nat) (ts :: List Ty) -> iterSubstE (Succ c) ts (EVar Zero) :~: EVar Zero
+iterSubstEVarZero :: foreach (c :: Nat) (ts :: List Arg) -> iterSubstE (Succ c) ts (EVar Zero) :~: EVar Zero
 iterSubstEVarZero _ [] = Refl
 iterSubstEVarZero c (_ : ts) = case iterSubstEVarZero (Succ c) ts of
     Refl -> Refl
 
 -- | 'iterSubstCo' at @d@ keeps any @CoVar x@ with @x < d@.
-iterSubstCoVarBelow :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> LTNat x d -> iterSubstCo d ts (CoVar x) :~: CoVar x
+iterSubstCoVarBelow :: foreach (d :: Nat) (ts :: List Arg) (x :: Nat) -> LTNat x d -> iterSubstCo d ts (CoVar x) :~: CoVar x
 iterSubstCoVarBelow _ [] _ _ = Refl
 iterSubstCoVarBelow d (_ : ts) x lt = case iterSubstCoVarBelow (Succ d) ts x (ltSuccR lt) of
     Refl -> case thickLt d x lt of
         Refl -> Refl
 
+-- | 'iterSubstCo' commutes with @shiftCo Zero@.
+iterSubstShiftCo ::
+    foreach (c :: Nat) (ts :: List Arg) (k :: Co) ->
+    iterSubstCo (Succ c) ts (shiftCo Zero k) :~: shiftCo Zero (iterSubstCo c ts k)
+iterSubstShiftCo _ [] _ = Refl
+iterSubstShiftCo c (u : ts) k = case iterSubstShiftCo (Succ c) ts k of
+    Refl -> case shiftSubstCo Zero c LEZero (shiftReplN c (argRepl u)) (iterSubstCo (Succ c) ts k) of
+        Refl -> Refl
+
+-- | Shifting 'coVarBelow' at @Zero@ under one bound variable.
+coVarBelowShiftZero ::
+    foreach (d :: Nat) (ts :: List Arg) (y :: Nat) ->
+    coVarBelow (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) (Succ y) :~: shiftCo Zero (coVarBelow d ts y)
+coVarBelowShiftZero d ts y = coVarBelowShiftZeroStep d ts y (ltNat y d) Refl
+
+coVarBelowShiftZeroStep ::
+    foreach (d :: Nat) (ts :: List Arg) (y :: Nat) (b :: Bool) ->
+    ltNat y d :~: b ->
+    coVarBelowFlag b (ArgTy (TVar Zero) : shiftArgs Zero ts) (Succ y) :~: shiftCo Zero (coVarBelowFlag b ts y)
+coVarBelowShiftZeroStep _ _ _ True _ = Refl
+coVarBelowShiftZeroStep _ ts y False _ = case shiftArgCoAt Zero ts y of
+    Refl -> Refl
+
 -- | 'iterSubstRCo' at @d@ keeps any @RCoVar x@ with @x < d@.
-iterSubstRCoVarBelow :: foreach (d :: Nat) (ts :: List Ty) (x :: Nat) -> LTNat x d -> iterSubstRCo d ts (RCoVar x) :~: RCoVar x
+iterSubstRCoVarBelow :: foreach (d :: Nat) (ts :: List Arg) (x :: Nat) -> LTNat x d -> iterSubstRCo d ts (RCoVar x) :~: RCoVar x
 iterSubstRCoVarBelow _ [] _ _ = Refl
 iterSubstRCoVarBelow d (_ : ts) x lt = case iterSubstRCoVarBelow (Succ d) ts x (ltSuccR lt) of
     Refl -> case thickLt d x lt of
         Refl -> Refl
 
+-- | 'iterSubstRCo' commutes with @shiftRCo Zero@.
+iterSubstShiftRCo ::
+    foreach (c :: Nat) (ts :: List Arg) (k :: RCo) ->
+    iterSubstRCo (Succ c) ts (shiftRCo Zero k) :~: shiftRCo Zero (iterSubstRCo c ts k)
+iterSubstShiftRCo _ [] _ = Refl
+iterSubstShiftRCo c (u : ts) k = case iterSubstShiftRCo (Succ c) ts k of
+    Refl -> case shiftSubstRCo Zero c LEZero (shiftReplN c (argRepl u)) (iterSubstRCo (Succ c) ts k) of
+        Refl -> Refl
+
+-- | Shifting 'rcoVarBelow' at @Zero@ under one bound variable.
+rcoVarBelowShiftZero ::
+    foreach (d :: Nat) (ts :: List Arg) (y :: Nat) ->
+    rcoVarBelow (Succ d) (ArgTy (TVar Zero) : shiftArgs Zero ts) (Succ y) :~: shiftRCo Zero (rcoVarBelow d ts y)
+rcoVarBelowShiftZero d ts y = rcoVarBelowShiftZeroStep d ts y (ltNat y d) Refl
+
+rcoVarBelowShiftZeroStep ::
+    foreach (d :: Nat) (ts :: List Arg) (y :: Nat) (b :: Bool) ->
+    ltNat y d :~: b ->
+    rcoVarBelowFlag b (ArgTy (TVar Zero) : shiftArgs Zero ts) (Succ y) :~: shiftRCo Zero (rcoVarBelowFlag b ts y)
+rcoVarBelowShiftZeroStep _ _ _ True _ = Refl
+rcoVarBelowShiftZeroStep _ ts y False _ = case shiftArgCoAt Zero ts y of
+    Refl -> Refl
+
 -- | 'iterSubstTy' commutes with @shiftTy Zero@.
 iterSubstShiftTy ::
-    foreach (c :: Nat) (ts :: List Ty) (t :: Ty) ->
+    foreach (c :: Nat) (ts :: List Arg) (t :: Ty) ->
     iterSubstTy (Succ c) ts (shiftTy Zero t) :~: shiftTy Zero (iterSubstTy c ts t)
 iterSubstShiftTy _ [] _ = Refl
 iterSubstShiftTy c (u : ts) t = case iterSubstShiftTy (Succ c) ts t of
-    Refl -> case shiftSubstTy Zero c LEZero (shiftReplN c (typeRepl u)) (iterSubstTy (Succ c) ts t) of
+    Refl -> case shiftSubstTy Zero c LEZero (shiftReplN c (argRepl u)) (iterSubstTy (Succ c) ts t) of
         Refl -> Refl
 
 -- | 'iterSubstE' commutes with @shiftE Zero@.
 iterSubstShiftE ::
-    foreach (c :: Nat) (ts :: List Ty) (e :: Expr) ->
+    foreach (c :: Nat) (ts :: List Arg) (e :: Expr) ->
     iterSubstE (Succ c) ts (shiftE Zero e) :~: shiftE Zero (iterSubstE c ts e)
 iterSubstShiftE _ [] _ = Refl
 iterSubstShiftE c (u : ts) e = case iterSubstShiftE (Succ c) ts e of
-    Refl -> case shiftSubstE Zero c LEZero (shiftReplN c (typeRepl u)) (iterSubstE (Succ c) ts e) of
+    Refl -> case shiftSubstE Zero c LEZero (shiftReplN c (argRepl u)) (iterSubstE (Succ c) ts e) of
         Refl -> Refl
 
 -- | Type-variable case of 'substParamsEqIter'.
 substParamsEqIterVar ::
-    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->
-    AllCanon ts ->
-    LTNat x (addNat d (lenTys ts)) ->
+    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) ->
+    AllCanonArgs ts ->
+    LTNat x (addNat d (lenArgs ts)) ->
     argTy (argAt (idVarsPrefix d ts) x) :~: iterSubstTy d ts (TVar x)
 substParamsEqIterVar Zero [] _ _ lt = case lt of {}
-substParamsEqIterVar Zero (u : us) Zero (ACCons canon _) _ = case iterSubstVarZero Zero us of
+substParamsEqIterVar Zero (ArgTy u : us) Zero (ACATy canon _) _ = case iterSubstVarZero Zero us of
     Refl -> case canon of
         Refl -> Refl
-substParamsEqIterVar Zero (u : us) (Succ y) (ACCons _ ac) lt =
+substParamsEqIterVar Zero (ArgCo _ : us) Zero (ACACo _) _ = case iterSubstVarZero Zero us of
+    Refl -> Refl
+substParamsEqIterVar Zero (ArgTy u : us) (Succ y) (ACATy _ ac) lt =
     case iterSubstShiftTy Zero us (TVar y) of
         Refl -> case substShiftTy Zero (typeRepl u) (iterSubstTy Zero us (TVar y)) of
+            Refl -> substParamsEqIterVar Zero us y ac (invLTSucc lt)
+substParamsEqIterVar Zero (ArgCo co : us) (Succ y) (ACACo ac) lt =
+    case iterSubstShiftTy Zero us (TVar y) of
+        Refl -> case substShiftTy Zero (coerRepl co) (iterSubstTy Zero us (TVar y)) of
             Refl -> substParamsEqIterVar Zero us y ac (invLTSucc lt)
 substParamsEqIterVar (Succ d) ts Zero _ _ = case iterSubstVarZero d ts of
     Refl -> Refl
@@ -777,15 +837,17 @@ substParamsEqIterVar (Succ d) ts (Succ y) ac lt =
 
 -- | Expression-variable case of 'substParamsEqIter'.
 substParamsEqIterEVar ::
-    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->
-    LTNat x (addNat d (lenTys ts)) ->
+    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) ->
+    LTNat x (addNat d (lenArgs ts)) ->
     unreflect (argTy (argAt (idVarsPrefix d ts) x)) :~: iterSubstE d ts (EVar x)
 substParamsEqIterEVar Zero [] _ lt = case lt of {}
-substParamsEqIterEVar Zero (_ : us) Zero _ = case iterSubstEVarZero Zero us of
+substParamsEqIterEVar Zero (ArgTy _ : us) Zero _ = case iterSubstEVarZero Zero us of
+    Refl -> Refl
+substParamsEqIterEVar Zero (ArgCo _ : us) Zero _ = case iterSubstEVarZero Zero us of
     Refl -> Refl
 substParamsEqIterEVar Zero (u : us) (Succ y) lt =
     case iterSubstShiftE Zero us (EVar y) of
-        Refl -> case substShiftE Zero (typeRepl u) (iterSubstE Zero us (EVar y)) of
+        Refl -> case substShiftE Zero (argRepl u) (iterSubstE Zero us (EVar y)) of
             Refl -> substParamsEqIterEVar Zero us y (invLTSucc lt)
 substParamsEqIterEVar (Succ d) ts Zero _ = case iterSubstEVarZero d ts of
     Refl -> Refl
@@ -798,21 +860,47 @@ substParamsEqIterEVar (Succ d) ts (Succ y) lt =
 
 -- | Coercion-variable case of 'substParamsEqIter'.
 substParamsEqIterCoVar ::
-    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->
-    LTNat x d ->
+    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) ->
+    LTNat x (addNat d (lenArgs ts)) ->
     coVarBelow d (idVarsPrefix d ts) x :~: iterSubstCo d ts (CoVar x)
-substParamsEqIterCoVar d ts x lt = case ltNatTrue x d lt of
-    Refl -> case iterSubstCoVarBelow d ts x lt of
-        Refl -> Refl
+substParamsEqIterCoVar Zero [] _ lt = case lt of {}
+substParamsEqIterCoVar Zero (ArgTy _ : us) Zero _ = case iterSubstCoVarBelow (Succ Zero) us Zero ltZeroSucc of
+    Refl -> Refl
+substParamsEqIterCoVar Zero (ArgCo _ : us) Zero _ = case iterSubstCoVarBelow (Succ Zero) us Zero ltZeroSucc of
+    Refl -> Refl
+substParamsEqIterCoVar Zero (u : us) (Succ y) lt =
+    case iterSubstShiftCo Zero us (CoVar y) of
+        Refl -> case substShiftCo Zero (argRepl u) (iterSubstCo Zero us (CoVar y)) of
+            Refl -> substParamsEqIterCoVar Zero us y (invLTSucc lt)
+substParamsEqIterCoVar (Succ d) ts Zero _ = case iterSubstCoVarBelow (Succ d) ts Zero ltZeroSucc of
+    Refl -> Refl
+substParamsEqIterCoVar (Succ d) ts (Succ y) lt =
+    case coVarBelowShiftZero d (idVarsPrefix d ts) y of
+        Refl -> case iterSubstShiftCo d ts (CoVar y) of
+            Refl -> case substParamsEqIterCoVar d ts y (invLTSucc lt) of
+                Refl -> Refl
 
 -- | Coercion-variable case of 'substParamsEqIter'.
 substParamsEqIterRCoVar ::
-    foreach (d :: Nat) (ts :: List Ty) (x :: Nat) ->
-    LTNat x d ->
+    foreach (d :: Nat) (ts :: List Arg) (x :: Nat) ->
+    LTNat x (addNat d (lenArgs ts)) ->
     rcoVarBelow d (idVarsPrefix d ts) x :~: iterSubstRCo d ts (RCoVar x)
-substParamsEqIterRCoVar d ts x lt = case ltNatTrue x d lt of
-    Refl -> case iterSubstRCoVarBelow d ts x lt of
-        Refl -> Refl
+substParamsEqIterRCoVar Zero [] _ lt = case lt of {}
+substParamsEqIterRCoVar Zero (ArgTy _ : us) Zero _ = case iterSubstRCoVarBelow (Succ Zero) us Zero ltZeroSucc of
+    Refl -> Refl
+substParamsEqIterRCoVar Zero (ArgCo _ : us) Zero _ = case iterSubstRCoVarBelow (Succ Zero) us Zero ltZeroSucc of
+    Refl -> Refl
+substParamsEqIterRCoVar Zero (u : us) (Succ y) lt =
+    case iterSubstShiftRCo Zero us (RCoVar y) of
+        Refl -> case substShiftRCo Zero (argRepl u) (iterSubstRCo Zero us (RCoVar y)) of
+            Refl -> substParamsEqIterRCoVar Zero us y (invLTSucc lt)
+substParamsEqIterRCoVar (Succ d) ts Zero _ = case iterSubstRCoVarBelow (Succ d) ts Zero ltZeroSucc of
+    Refl -> Refl
+substParamsEqIterRCoVar (Succ d) ts (Succ y) lt =
+    case rcoVarBelowShiftZero d (idVarsPrefix d ts) y of
+        Refl -> case iterSubstShiftRCo d ts (RCoVar y) of
+            Refl -> case substParamsEqIterRCoVar d ts y (invLTSucc lt) of
+                Refl -> Refl
 
 shiftParamsDK :: foreach (d :: Nat) (c :: Nat) (ts :: List Arg) (t :: Kind) -> shiftKind (addNat d c) (substParamsKindD d ts t) :~: substParamsKindD d (shiftArgs (addNat d c) ts) t
 shiftParamsDK _ _ _ KType = Refl
@@ -3442,625 +3530,625 @@ substParamsComp :: foreach (ts :: List Arg) (us :: List Arg) (f :: Ty) -> substP
 substParamsComp ts us f = substParamsCompDTy Zero ts us f
 substParamsListComp :: foreach (ts :: List Arg) (us :: List Arg) (vs :: List Ty) -> substParamsListD Zero ts (substParamsListD Zero us vs) :~: substParamsListD Zero (substParamsArgsD Zero ts us) vs
 substParamsListComp ts us vs = substParamsCompDTys Zero ts us vs
-iterDistKType :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstKind d ts KType :~: KType
+iterDistKType :: foreach (d :: Nat) (ts :: List Arg) -> iterSubstKind d ts KType :~: KType
 iterDistKType _ [] = Refl
 iterDistKType d (_ : ts) = case iterDistKType (Succ d) ts of
     Refl -> Refl
 
-iterDistKUnboxed :: foreach (d :: Nat) (ts :: List Ty) (a0 :: UnliftedRep) -> iterSubstKind d ts (KUnboxed a0) :~: KUnboxed a0
+iterDistKUnboxed :: foreach (d :: Nat) (ts :: List Arg) (a0 :: UnliftedRep) -> iterSubstKind d ts (KUnboxed a0) :~: KUnboxed a0
 iterDistKUnboxed _ [] _ = Refl
 iterDistKUnboxed d (_ : ts) a0 = case iterDistKUnboxed (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistKTy :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) -> iterSubstKind d ts (KTy a0) :~: KTy (iterSubstTy d ts a0)
+iterDistKTy :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) -> iterSubstKind d ts (KTy a0) :~: KTy (iterSubstTy d ts a0)
 iterDistKTy _ [] _ = Refl
 iterDistKTy d (_ : ts) a0 = case iterDistKTy (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistKFun :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Kind) (a2 :: Kind) -> iterSubstKind d ts (KFun a0 a1 a2) :~: KFun (iterSubstTy d ts a0) (iterSubstKind d ts a1) (iterSubstKind (Succ d) ts a2)
+iterDistKFun :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Kind) (a2 :: Kind) -> iterSubstKind d ts (KFun a0 a1 a2) :~: KFun (iterSubstTy d ts a0) (iterSubstKind d ts a1) (iterSubstKind (Succ d) ts a2)
 iterDistKFun _ [] _ _ _ = Refl
 iterDistKFun d (_ : ts) a0 a1 a2 = case iterDistKFun (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistTMatchability :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstTy d ts TMatchability :~: TMatchability
+iterDistTMatchability :: foreach (d :: Nat) (ts :: List Arg) -> iterSubstTy d ts TMatchability :~: TMatchability
 iterDistTMatchability _ [] = Refl
 iterDistTMatchability d (_ : ts) = case iterDistTMatchability (Succ d) ts of
     Refl -> Refl
 
-iterDistTHidden :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) -> iterSubstTy d ts (THidden a0) :~: THidden (iterSubstE d ts a0)
+iterDistTHidden :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) -> iterSubstTy d ts (THidden a0) :~: THidden (iterSubstE d ts a0)
 iterDistTHidden _ [] _ = Refl
 iterDistTHidden d (_ : ts) a0 = case iterDistTHidden (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistTArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TArr a0 a1 a2) :~: TArr (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstTy d ts a2)
+iterDistTArr :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TArr a0 a1 a2) :~: TArr (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstTy d ts a2)
 iterDistTArr _ [] _ _ _ = Refl
 iterDistTArr d (_ : ts) a0 a1 a2 = case iterDistTArr (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistTAll :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Kind) (a2 :: Ty) -> iterSubstTy d ts (TAll a0 a1 a2) :~: TAll (iterSubstTy d ts a0) (iterSubstKind d ts a1) (iterSubstTy (Succ d) ts a2)
+iterDistTAll :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Kind) (a2 :: Ty) -> iterSubstTy d ts (TAll a0 a1 a2) :~: TAll (iterSubstTy d ts a0) (iterSubstKind d ts a1) (iterSubstTy (Succ d) ts a2)
 iterDistTAll _ [] _ _ _ = Refl
 iterDistTAll d (_ : ts) a0 a1 a2 = case iterDistTAll (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistTExists :: foreach (d :: Nat) (ts :: List Ty) (a0 :: ExistsFlag) (a1 :: Kind) (a2 :: Ty) -> iterSubstTy d ts (TExists a0 a1 a2) :~: TExists a0 (iterSubstKind d ts a1) (iterSubstTy (Succ d) ts a2)
+iterDistTExists :: foreach (d :: Nat) (ts :: List Arg) (a0 :: ExistsFlag) (a1 :: Kind) (a2 :: Ty) -> iterSubstTy d ts (TExists a0 a1 a2) :~: TExists a0 (iterSubstKind d ts a1) (iterSubstTy (Succ d) ts a2)
 iterDistTExists _ [] _ _ _ = Refl
 iterDistTExists d (_ : ts) a0 a1 a2 = case iterDistTExists (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistTPi :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RetVis) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TPi a0 a1 a2) :~: TPi a0 (iterSubstTy d ts a1) (iterSubstTy (Succ d) ts a2)
+iterDistTPi :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RetVis) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TPi a0 a1 a2) :~: TPi a0 (iterSubstTy d ts a1) (iterSubstTy (Succ d) ts a2)
 iterDistTPi _ [] _ _ _ = Refl
 iterDistTPi d (_ : ts) a0 a1 a2 = case iterDistTPi (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistTCoArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TCoArr a0 a1 a2) :~: TCoArr (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstTy (Succ d) ts a2)
+iterDistTCoArr :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TCoArr a0 a1 a2) :~: TCoArr (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstTy (Succ d) ts a2)
 iterDistTCoArr _ [] _ _ _ = Refl
 iterDistTCoArr d (_ : ts) a0 a1 a2 = case iterDistTCoArr (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistTCoArrR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TCoArrR a0 a1 a2) :~: TCoArrR (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstTy (Succ d) ts a2)
+iterDistTCoArrR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Ty) -> iterSubstTy d ts (TCoArrR a0 a1 a2) :~: TCoArrR (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstTy (Succ d) ts a2)
 iterDistTCoArrR _ [] _ _ _ = Refl
 iterDistTCoArrR d (_ : ts) a0 a1 a2 = case iterDistTCoArrR (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistTCon :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) -> iterSubstTy d ts (TCon a0) :~: TCon a0
+iterDistTCon :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) -> iterSubstTy d ts (TCon a0) :~: TCon a0
 iterDistTCon _ [] _ = Refl
 iterDistTCon d (_ : ts) a0 = case iterDistTCon (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistTFam :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: List Ty) -> iterSubstTy d ts (TFam a0 a1) :~: TFam a0 (iterSubstTys d ts a1)
+iterDistTFam :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: List Ty) -> iterSubstTy d ts (TFam a0 a1) :~: TFam a0 (iterSubstTys d ts a1)
 iterDistTFam _ [] _ _ = Refl
 iterDistTFam d (_ : ts) a0 a1 = case iterDistTFam (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistTPrim :: foreach (d :: Nat) (ts :: List Ty) (a0 :: PrimTy) -> iterSubstTy d ts (TPrim a0) :~: TPrim a0
+iterDistTPrim :: foreach (d :: Nat) (ts :: List Arg) (a0 :: PrimTy) -> iterSubstTy d ts (TPrim a0) :~: TPrim a0
 iterDistTPrim _ [] _ = Refl
 iterDistTPrim d (_ : ts) a0 = case iterDistTPrim (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistTApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) -> iterSubstTy d ts (TApp a0 a1) :~: TApp (iterSubstTy d ts a0) (iterSubstTy d ts a1)
+iterDistTApp :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) -> iterSubstTy d ts (TApp a0 a1) :~: TApp (iterSubstTy d ts a0) (iterSubstTy d ts a1)
 iterDistTApp _ [] _ _ = Refl
 iterDistTApp d (_ : ts) a0 a1 = case iterDistTApp (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistTCast :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: RCo) -> iterSubstTy d ts (TCast a0 a1) :~: TCast (iterSubstTy d ts a0) (iterSubstRCo d ts a1)
+iterDistTCast :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: RCo) -> iterSubstTy d ts (TCast a0 a1) :~: TCast (iterSubstTy d ts a0) (iterSubstRCo d ts a1)
 iterDistTCast _ [] _ _ = Refl
 iterDistTCast d (_ : ts) a0 a1 = case iterDistTCast (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistTCo :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstTy d ts (TCo a0) :~: TCo (iterSubstCo d ts a0)
+iterDistTCo :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) -> iterSubstTy d ts (TCo a0) :~: TCo (iterSubstCo d ts a0)
 iterDistTCo _ [] _ = Refl
 iterDistTCo d (_ : ts) a0 = case iterDistTCo (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistTPro :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Ty) -> iterSubstTy d ts (TPro a0 a1 a2 a3) :~: TPro a0 a1 (iterSubstTys d ts a2) (iterSubstTys d ts a3)
+iterDistTPro :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Ty) -> iterSubstTy d ts (TPro a0 a1 a2 a3) :~: TPro a0 a1 (iterSubstTys d ts a2) (iterSubstTys d ts a3)
 iterDistTPro _ [] _ _ _ _ = Refl
 iterDistTPro d (_ : ts) a0 a1 a2 a3 = case iterDistTPro (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistTTm :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) -> iterSubstTy d ts (TTm a0) :~: TTm (iterSubstE d ts a0)
+iterDistTTm :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) -> iterSubstTy d ts (TTm a0) :~: TTm (iterSubstE d ts a0)
 iterDistTTm _ [] _ = Refl
 iterDistTTm d (_ : ts) a0 = case iterDistTTm (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistNilTys :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstTys d ts [] :~: []
+iterDistNilTys :: foreach (d :: Nat) (ts :: List Arg) -> iterSubstTys d ts [] :~: []
 iterDistNilTys _ [] = Refl
 iterDistNilTys d (_ : ts) = case iterDistNilTys (Succ d) ts of
     Refl -> Refl
 
-iterDistConsTys :: foreach (d :: Nat) (ts :: List Ty) (a :: Ty) (as :: List Ty) -> iterSubstTys d ts (a : as) :~: iterSubstTy d ts a : iterSubstTys d ts as
+iterDistConsTys :: foreach (d :: Nat) (ts :: List Arg) (a :: Ty) (as :: List Ty) -> iterSubstTys d ts (a : as) :~: iterSubstTy d ts a : iterSubstTys d ts as
 iterDistConsTys _ [] _ _ = Refl
 iterDistConsTys d (_ : ts) a as = case iterDistConsTys (Succ d) ts a as of
     Refl -> Refl
 
-iterDistCoRefl :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) -> iterSubstCo d ts (CoRefl a0) :~: CoRefl (iterSubstTy d ts a0)
+iterDistCoRefl :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) -> iterSubstCo d ts (CoRefl a0) :~: CoRefl (iterSubstTy d ts a0)
 iterDistCoRefl _ [] _ = Refl
 iterDistCoRefl d (_ : ts) a0 = case iterDistCoRefl (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoSym :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoSym a0) :~: CoSym (iterSubstCo d ts a0)
+iterDistCoSym :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) -> iterSubstCo d ts (CoSym a0) :~: CoSym (iterSubstCo d ts a0)
 iterDistCoSym _ [] _ = Refl
 iterDistCoSym d (_ : ts) a0 = case iterDistCoSym (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoTrans :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoTrans a0 a1) :~: CoTrans (iterSubstCo d ts a0) (iterSubstCo d ts a1)
+iterDistCoTrans :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoTrans a0 a1) :~: CoTrans (iterSubstCo d ts a0) (iterSubstCo d ts a1)
 iterDistCoTrans _ [] _ _ = Refl
 iterDistCoTrans d (_ : ts) a0 a1 = case iterDistCoTrans (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoCon :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: List Co) -> iterSubstCo d ts (CoCon a0 a1) :~: CoCon a0 (iterSubstCos d ts a1)
+iterDistCoCon :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: List Co) -> iterSubstCo d ts (CoCon a0 a1) :~: CoCon a0 (iterSubstCos d ts a1)
 iterDistCoCon _ [] _ _ = Refl
 iterDistCoCon d (_ : ts) a0 a1 = case iterDistCoCon (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoFamily :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Ty) -> iterSubstCo d ts (CoFamily a0 a1 a2 a3) :~: CoFamily a0 a1 (iterSubstTys d ts a2) (iterSubstTys d ts a3)
+iterDistCoFamily :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Ty) -> iterSubstCo d ts (CoFamily a0 a1 a2 a3) :~: CoFamily a0 a1 (iterSubstTys d ts a2) (iterSubstTys d ts a3)
 iterDistCoFamily _ [] _ _ _ _ = Refl
 iterDistCoFamily d (_ : ts) a0 a1 a2 a3 = case iterDistCoFamily (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistCoFamilyCong :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: List Co) -> iterSubstCo d ts (CoFamilyCong a0 a1) :~: CoFamilyCong a0 (iterSubstCos d ts a1)
+iterDistCoFamilyCong :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: List Co) -> iterSubstCo d ts (CoFamilyCong a0 a1) :~: CoFamilyCong a0 (iterSubstCos d ts a1)
 iterDistCoFamilyCong _ [] _ _ = Refl
 iterDistCoFamilyCong d (_ : ts) a0 a1 = case iterDistCoFamilyCong (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoApp a0 a1) :~: CoApp (iterSubstCo d ts a0) (iterSubstCo d ts a1)
+iterDistCoApp :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) (a1 :: Co) -> iterSubstCo d ts (CoApp a0 a1) :~: CoApp (iterSubstCo d ts a0) (iterSubstCo d ts a1)
 iterDistCoApp _ [] _ _ = Refl
 iterDistCoApp d (_ : ts) a0 a1 = case iterDistCoApp (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoAppL :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoAppL a0) :~: CoAppL (iterSubstCo d ts a0)
+iterDistCoAppL :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) -> iterSubstCo d ts (CoAppL a0) :~: CoAppL (iterSubstCo d ts a0)
 iterDistCoAppL _ [] _ = Refl
 iterDistCoAppL d (_ : ts) a0 = case iterDistCoAppL (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoAppR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoAppR a0) :~: CoAppR (iterSubstCo d ts a0)
+iterDistCoAppR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) -> iterSubstCo d ts (CoAppR a0) :~: CoAppR (iterSubstCo d ts a0)
 iterDistCoAppR _ [] _ = Refl
 iterDistCoAppR d (_ : ts) a0 = case iterDistCoAppR (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoPro :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Co) -> iterSubstCo d ts (CoPro a0 a1 a2 a3) :~: CoPro a0 a1 (iterSubstTys d ts a2) (iterSubstCos d ts a3)
+iterDistCoPro :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List Co) -> iterSubstCo d ts (CoPro a0 a1 a2 a3) :~: CoPro a0 a1 (iterSubstTys d ts a2) (iterSubstCos d ts a3)
 iterDistCoPro _ [] _ _ _ _ = Refl
 iterDistCoPro d (_ : ts) a0 a1 a2 a3 = case iterDistCoPro (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistCoStep :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Expr) -> iterSubstCo d ts (CoStep a0 a1) :~: CoStep (iterSubstE d ts a0) (iterSubstE d ts a1)
+iterDistCoStep :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: Expr) -> iterSubstCo d ts (CoStep a0 a1) :~: CoStep (iterSubstE d ts a0) (iterSubstE d ts a1)
 iterDistCoStep _ [] _ _ = Refl
 iterDistCoStep d (_ : ts) a0 a1 = case iterDistCoStep (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoNth :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Co) -> iterSubstCo d ts (CoNth a0 a1) :~: CoNth a0 (iterSubstCo d ts a1)
+iterDistCoNth :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Co) -> iterSubstCo d ts (CoNth a0 a1) :~: CoNth a0 (iterSubstCo d ts a1)
 iterDistCoNth _ [] _ _ = Refl
 iterDistCoNth d (_ : ts) a0 a1 = case iterDistCoNth (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoField :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List RArg) (a4 :: List Expr) (a5 :: Co) -> iterSubstCo d ts (CoField a0 a1 a2 a3 a4 a5) :~: CoField a0 a1 (iterSubstTys d ts a2) (iterSubstRArgs d ts a3) (iterSubstEs d ts a4) (iterSubstCo d ts a5)
+iterDistCoField :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List RArg) (a4 :: List Expr) (a5 :: Co) -> iterSubstCo d ts (CoField a0 a1 a2 a3 a4 a5) :~: CoField a0 a1 (iterSubstTys d ts a2) (iterSubstRArgs d ts a3) (iterSubstEs d ts a4) (iterSubstCo d ts a5)
 iterDistCoField _ [] _ _ _ _ _ _ = Refl
 iterDistCoField d (_ : ts) a0 a1 a2 a3 a4 a5 = case iterDistCoField (Succ d) ts a0 a1 a2 a3 a4 a5 of
     Refl -> Refl
 
-iterDistCoCall :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: List Co) -> iterSubstCo d ts (CoCall a0 a1) :~: CoCall (iterSubstE d ts a0) (iterSubstCos d ts a1)
+iterDistCoCall :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: List Co) -> iterSubstCo d ts (CoCall a0 a1) :~: CoCall (iterSubstE d ts a0) (iterSubstCos d ts a1)
 iterDistCoCall _ [] _ _ = Refl
 iterDistCoCall d (_ : ts) a0 a1 = case iterDistCoCall (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoCase :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Co) (a2 :: List Co) -> iterSubstCo d ts (CoCase a0 a1 a2) :~: CoCase (iterSubstCo d ts a0) (iterSubstCo d ts a1) (iterSubstCos d ts a2)
+iterDistCoCase :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) (a1 :: Co) (a2 :: List Co) -> iterSubstCo d ts (CoCase a0 a1 a2) :~: CoCase (iterSubstCo d ts a0) (iterSubstCo d ts a1) (iterSubstCos d ts a2)
 iterDistCoCase _ [] _ _ _ = Refl
 iterDistCoCase d (_ : ts) a0 a1 a2 = case iterDistCoCase (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistCoCaseR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Co) (a2 :: Co) (a3 :: Co) (a4 :: Co) (a5 :: List Co) -> iterSubstCo d ts (CoCaseR a0 a1 a2 a3 a4 a5) :~: CoCaseR (iterSubstCo d ts a0) (iterSubstCo d ts a1) (iterSubstCo d ts a2) (iterSubstCo d ts a3) (iterSubstCo d ts a4) (iterSubstCos d ts a5)
+iterDistCoCaseR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) (a1 :: Co) (a2 :: Co) (a3 :: Co) (a4 :: Co) (a5 :: List Co) -> iterSubstCo d ts (CoCaseR a0 a1 a2 a3 a4 a5) :~: CoCaseR (iterSubstCo d ts a0) (iterSubstCo d ts a1) (iterSubstCo d ts a2) (iterSubstCo d ts a3) (iterSubstCo d ts a4) (iterSubstCos d ts a5)
 iterDistCoCaseR _ [] _ _ _ _ _ _ = Refl
 iterDistCoCaseR d (_ : ts) a0 a1 a2 a3 a4 a5 = case iterDistCoCaseR (Succ d) ts a0 a1 a2 a3 a4 a5 of
     Refl -> Refl
 
-iterDistCoFieldR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List RArg) (a4 :: List Expr) (a5 :: RCo) -> iterSubstCo d ts (CoFieldR a0 a1 a2 a3 a4 a5) :~: CoFieldR a0 a1 (iterSubstTys d ts a2) (iterSubstRArgs d ts a3) (iterSubstEs d ts a4) (iterSubstRCo d ts a5)
+iterDistCoFieldR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List RArg) (a4 :: List Expr) (a5 :: RCo) -> iterSubstCo d ts (CoFieldR a0 a1 a2 a3 a4 a5) :~: CoFieldR a0 a1 (iterSubstTys d ts a2) (iterSubstRArgs d ts a3) (iterSubstEs d ts a4) (iterSubstRCo d ts a5)
 iterDistCoFieldR _ [] _ _ _ _ _ _ = Refl
 iterDistCoFieldR d (_ : ts) a0 a1 a2 a3 a4 a5 = case iterDistCoFieldR (Succ d) ts a0 a1 a2 a3 a4 a5 of
     Refl -> Refl
 
-iterDistCoCoArrL :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstCo d ts (CoCoArrL a0) :~: CoCoArrL (iterSubstRCo d ts a0)
+iterDistCoCoArrL :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstCo d ts (CoCoArrL a0) :~: CoCoArrL (iterSubstRCo d ts a0)
 iterDistCoCoArrL _ [] _ = Refl
 iterDistCoCoArrL d (_ : ts) a0 = case iterDistCoCoArrL (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoCoArrR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstCo d ts (CoCoArrR a0) :~: CoCoArrR (iterSubstRCo d ts a0)
+iterDistCoCoArrR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstCo d ts (CoCoArrR a0) :~: CoCoArrR (iterSubstRCo d ts a0)
 iterDistCoCoArrR _ [] _ = Refl
 iterDistCoCoArrR d (_ : ts) a0 = case iterDistCoCoArrR (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoAllDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstCo d ts (CoAllDom a0) :~: CoAllDom (iterSubstRCo d ts a0)
+iterDistCoAllDom :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstCo d ts (CoAllDom a0) :~: CoAllDom (iterSubstRCo d ts a0)
 iterDistCoAllDom _ [] _ = Refl
 iterDistCoAllDom d (_ : ts) a0 = case iterDistCoAllDom (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Co) (a2 :: Co) -> iterSubstCo d ts (CoArr a0 a1 a2) :~: CoArr (iterSubstTy d ts a0) (iterSubstCo d ts a1) (iterSubstCo d ts a2)
+iterDistCoArr :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Co) (a2 :: Co) -> iterSubstCo d ts (CoArr a0 a1 a2) :~: CoArr (iterSubstTy d ts a0) (iterSubstCo d ts a1) (iterSubstCo d ts a2)
 iterDistCoArr _ [] _ _ _ = Refl
 iterDistCoArr d (_ : ts) a0 a1 a2 = case iterDistCoArr (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistCoAllIndexDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Co) (a3 :: Ty) -> iterSubstCo d ts (CoAllIndexDom a0 a1 a2 a3) :~: CoAllIndexDom (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstCo d ts a2) (iterSubstTy d ts a3)
+iterDistCoAllIndexDom :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Co) (a3 :: Ty) -> iterSubstCo d ts (CoAllIndexDom a0 a1 a2 a3) :~: CoAllIndexDom (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstCo d ts a2) (iterSubstTy d ts a3)
 iterDistCoAllIndexDom _ [] _ _ _ _ = Refl
 iterDistCoAllIndexDom d (_ : ts) a0 a1 a2 a3 = case iterDistCoAllIndexDom (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistCoAllFunFlag :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Co) (a2 :: Kind) (a3 :: Kind) (a4 :: Ty) -> iterSubstCo d ts (CoAllFunFlag a0 a1 a2 a3 a4) :~: CoAllFunFlag (iterSubstTy d ts a0) (iterSubstCo d ts a1) (iterSubstKind d ts a2) (iterSubstKind (Succ d) ts a3) (iterSubstTy d ts a4)
+iterDistCoAllFunFlag :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Co) (a2 :: Kind) (a3 :: Kind) (a4 :: Ty) -> iterSubstCo d ts (CoAllFunFlag a0 a1 a2 a3 a4) :~: CoAllFunFlag (iterSubstTy d ts a0) (iterSubstCo d ts a1) (iterSubstKind d ts a2) (iterSubstKind (Succ d) ts a3) (iterSubstTy d ts a4)
 iterDistCoAllFunFlag _ [] _ _ _ _ _ = Refl
 iterDistCoAllFunFlag d (_ : ts) a0 a1 a2 a3 a4 = case iterDistCoAllFunFlag (Succ d) ts a0 a1 a2 a3 a4 of
     Refl -> Refl
 
-iterDistCoAllFunBody :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Co) (a2 :: Kind) (a3 :: Kind) (a4 :: Ty) -> iterSubstCo d ts (CoAllFunBody a0 a1 a2 a3 a4) :~: CoAllFunBody (iterSubstTy d ts a0) (iterSubstCo d ts a1) (iterSubstKind d ts a2) (iterSubstKind (Succ d) ts a3) (iterSubstTy (Succ d) ts a4)
+iterDistCoAllFunBody :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Co) (a2 :: Kind) (a3 :: Kind) (a4 :: Ty) -> iterSubstCo d ts (CoAllFunBody a0 a1 a2 a3 a4) :~: CoAllFunBody (iterSubstTy d ts a0) (iterSubstCo d ts a1) (iterSubstKind d ts a2) (iterSubstKind (Succ d) ts a3) (iterSubstTy (Succ d) ts a4)
 iterDistCoAllFunBody _ [] _ _ _ _ _ = Refl
 iterDistCoAllFunBody d (_ : ts) a0 a1 a2 a3 a4 = case iterDistCoAllFunBody (Succ d) ts a0 a1 a2 a3 a4 of
     Refl -> Refl
 
-iterDistCoAll :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Kind) (a2 :: Co) -> iterSubstCo d ts (CoAll a0 a1 a2) :~: CoAll (iterSubstTy d ts a0) (iterSubstKind d ts a1) (iterSubstCo (Succ d) ts a2)
+iterDistCoAll :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Kind) (a2 :: Co) -> iterSubstCo d ts (CoAll a0 a1 a2) :~: CoAll (iterSubstTy d ts a0) (iterSubstKind d ts a1) (iterSubstCo (Succ d) ts a2)
 iterDistCoAll _ [] _ _ _ = Refl
 iterDistCoAll d (_ : ts) a0 a1 a2 = case iterDistCoAll (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistCoExists :: foreach (d :: Nat) (ts :: List Ty) (a0 :: ExistsFlag) (a1 :: Co) -> iterSubstCo d ts (CoExists a0 a1) :~: CoExists a0 (iterSubstCo d ts a1)
+iterDistCoExists :: foreach (d :: Nat) (ts :: List Arg) (a0 :: ExistsFlag) (a1 :: Co) -> iterSubstCo d ts (CoExists a0 a1) :~: CoExists a0 (iterSubstCo d ts a1)
 iterDistCoExists _ [] _ _ = Refl
 iterDistCoExists d (_ : ts) a0 a1 = case iterDistCoExists (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoPi :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RetVis) (a1 :: RetVis) (a2 :: Ty) (a3 :: Co) -> iterSubstCo d ts (CoPi a0 a1 a2 a3) :~: CoPi a0 a1 (iterSubstTy d ts a2) (iterSubstCo (Succ d) ts a3)
+iterDistCoPi :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RetVis) (a1 :: RetVis) (a2 :: Ty) (a3 :: Co) -> iterSubstCo d ts (CoPi a0 a1 a2 a3) :~: CoPi a0 a1 (iterSubstTy d ts a2) (iterSubstCo (Succ d) ts a3)
 iterDistCoPi _ [] _ _ _ _ = Refl
 iterDistCoPi d (_ : ts) a0 a1 a2 a3 = case iterDistCoPi (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistCoPiD :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RetVis) (a1 :: RetVis) (a2 :: Co) (a3 :: Co) -> iterSubstCo d ts (CoPiD a0 a1 a2 a3) :~: CoPiD a0 a1 (iterSubstCo d ts a2) (iterSubstCo (Succ d) ts a3)
+iterDistCoPiD :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RetVis) (a1 :: RetVis) (a2 :: Co) (a3 :: Co) -> iterSubstCo d ts (CoPiD a0 a1 a2 a3) :~: CoPiD a0 a1 (iterSubstCo d ts a2) (iterSubstCo (Succ d) ts a3)
 iterDistCoPiD _ [] _ _ _ _ = Refl
 iterDistCoPiD d (_ : ts) a0 a1 a2 a3 = case iterDistCoPiD (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistCoPiDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoPiDom a0) :~: CoPiDom (iterSubstCo d ts a0)
+iterDistCoPiDom :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) -> iterSubstCo d ts (CoPiDom a0) :~: CoPiDom (iterSubstCo d ts a0)
 iterDistCoPiDom _ [] _ = Refl
 iterDistCoPiDom d (_ : ts) a0 = case iterDistCoPiDom (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoDom a0) :~: CoDom (iterSubstCo d ts a0)
+iterDistCoDom :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) -> iterSubstCo d ts (CoDom a0) :~: CoDom (iterSubstCo d ts a0)
 iterDistCoDom _ [] _ = Refl
 iterDistCoDom d (_ : ts) a0 = case iterDistCoDom (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoCod :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstCo d ts (CoCod a0) :~: CoCod (iterSubstCo d ts a0)
+iterDistCoCod :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) -> iterSubstCo d ts (CoCod a0) :~: CoCod (iterSubstCo d ts a0)
 iterDistCoCod _ [] _ = Refl
 iterDistCoCod d (_ : ts) a0 = case iterDistCoCod (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistCoInst :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) (a1 :: Ty) -> iterSubstCo d ts (CoInst a0 a1) :~: CoInst (iterSubstCo d ts a0) (iterSubstTy d ts a1)
+iterDistCoInst :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) (a1 :: Ty) -> iterSubstCo d ts (CoInst a0 a1) :~: CoInst (iterSubstCo d ts a0) (iterSubstTy d ts a1)
 iterDistCoInst _ [] _ _ = Refl
 iterDistCoInst d (_ : ts) a0 a1 = case iterDistCoInst (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoGRefl :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Co) -> iterSubstCo d ts (CoGRefl a0 a1) :~: CoGRefl (iterSubstTy d ts a0) (iterSubstCo d ts a1)
+iterDistCoGRefl :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Co) -> iterSubstCo d ts (CoGRefl a0 a1) :~: CoGRefl (iterSubstTy d ts a0) (iterSubstCo d ts a1)
 iterDistCoGRefl _ [] _ _ = Refl
 iterDistCoGRefl d (_ : ts) a0 a1 = case iterDistCoGRefl (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistCoGReflFun :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: RCo) -> iterSubstCo d ts (CoGReflFun a0 a1) :~: CoGReflFun (iterSubstTy d ts a0) (iterSubstRCo d ts a1)
+iterDistCoGReflFun :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: RCo) -> iterSubstCo d ts (CoGReflFun a0 a1) :~: CoGReflFun (iterSubstTy d ts a0) (iterSubstRCo d ts a1)
 iterDistCoGReflFun _ [] _ _ = Refl
 iterDistCoGReflFun d (_ : ts) a0 a1 = case iterDistCoGReflFun (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistNilCos :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstCos d ts [] :~: []
+iterDistNilCos :: foreach (d :: Nat) (ts :: List Arg) -> iterSubstCos d ts [] :~: []
 iterDistNilCos _ [] = Refl
 iterDistNilCos d (_ : ts) = case iterDistNilCos (Succ d) ts of
     Refl -> Refl
 
-iterDistConsCos :: foreach (d :: Nat) (ts :: List Ty) (a :: Co) (as :: List Co) -> iterSubstCos d ts (a : as) :~: iterSubstCo d ts a : iterSubstCos d ts as
+iterDistConsCos :: foreach (d :: Nat) (ts :: List Arg) (a :: Co) (as :: List Co) -> iterSubstCos d ts (a : as) :~: iterSubstCo d ts a : iterSubstCos d ts as
 iterDistConsCos _ [] _ _ = Refl
 iterDistConsCos d (_ : ts) a as = case iterDistConsCos (Succ d) ts a as of
     Refl -> Refl
 
-iterDistRCoRefl :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) -> iterSubstRCo d ts (RCoRefl a0) :~: RCoRefl (iterSubstTy d ts a0)
+iterDistRCoRefl :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) -> iterSubstRCo d ts (RCoRefl a0) :~: RCoRefl (iterSubstTy d ts a0)
 iterDistRCoRefl _ [] _ = Refl
 iterDistRCoRefl d (_ : ts) a0 = case iterDistRCoRefl (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRCoReplay :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) (a3 :: Expr) -> iterSubstRCo d ts (RCoReplay a0 a1 a2 a3) :~: RCoReplay (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstE d ts a3)
+iterDistRCoReplay :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) (a3 :: Expr) -> iterSubstRCo d ts (RCoReplay a0 a1 a2 a3) :~: RCoReplay (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstE d ts a3)
 iterDistRCoReplay _ [] _ _ _ _ = Refl
 iterDistRCoReplay d (_ : ts) a0 a1 a2 a3 = case iterDistRCoReplay (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistRCoPackPush :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) (a3 :: RCo) -> iterSubstRCo d ts (RCoPackPush a0 a1 a2 a3) :~: RCoPackPush (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstRCo d ts a3)
+iterDistRCoPackPush :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) (a3 :: RCo) -> iterSubstRCo d ts (RCoPackPush a0 a1 a2 a3) :~: RCoPackPush (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstRCo d ts a3)
 iterDistRCoPackPush _ [] _ _ _ _ = Refl
 iterDistRCoPackPush d (_ : ts) a0 a1 a2 a3 = case iterDistRCoPackPush (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistRCoSym :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoSym a0) :~: RCoSym (iterSubstRCo d ts a0)
+iterDistRCoSym :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstRCo d ts (RCoSym a0) :~: RCoSym (iterSubstRCo d ts a0)
 iterDistRCoSym _ [] _ = Refl
 iterDistRCoSym d (_ : ts) a0 = case iterDistRCoSym (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRCoTrans :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: RCo) -> iterSubstRCo d ts (RCoTrans a0 a1) :~: RCoTrans (iterSubstRCo d ts a0) (iterSubstRCo d ts a1)
+iterDistRCoTrans :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) (a1 :: RCo) -> iterSubstRCo d ts (RCoTrans a0 a1) :~: RCoTrans (iterSubstRCo d ts a0) (iterSubstRCo d ts a1)
 iterDistRCoTrans _ [] _ _ = Refl
 iterDistRCoTrans d (_ : ts) a0 a1 = case iterDistRCoTrans (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoSub :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstRCo d ts (RCoSub a0) :~: RCoSub (iterSubstCo d ts a0)
+iterDistRCoSub :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) -> iterSubstRCo d ts (RCoSub a0) :~: RCoSub (iterSubstCo d ts a0)
 iterDistRCoSub _ [] _ = Refl
 iterDistRCoSub d (_ : ts) a0 = case iterDistRCoSub (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRCoNew :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: List Ty) -> iterSubstRCo d ts (RCoNew a0 a1) :~: RCoNew a0 (iterSubstTys d ts a1)
+iterDistRCoNew :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: List Ty) -> iterSubstRCo d ts (RCoNew a0 a1) :~: RCoNew a0 (iterSubstTys d ts a1)
 iterDistRCoNew _ [] _ _ = Refl
 iterDistRCoNew d (_ : ts) a0 a1 = case iterDistRCoNew (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: RCo) (a2 :: RCo) -> iterSubstRCo d ts (RCoArr a0 a1 a2) :~: RCoArr (iterSubstTy d ts a0) (iterSubstRCo d ts a1) (iterSubstRCo d ts a2)
+iterDistRCoArr :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: RCo) (a2 :: RCo) -> iterSubstRCo d ts (RCoArr a0 a1 a2) :~: RCoArr (iterSubstTy d ts a0) (iterSubstRCo d ts a1) (iterSubstRCo d ts a2)
 iterDistRCoArr _ [] _ _ _ = Refl
 iterDistRCoArr d (_ : ts) a0 a1 a2 = case iterDistRCoArr (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistRCoAll :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Kind) (a2 :: RCo) -> iterSubstRCo d ts (RCoAll a0 a1 a2) :~: RCoAll (iterSubstTy d ts a0) (iterSubstKind d ts a1) (iterSubstRCo (Succ d) ts a2)
+iterDistRCoAll :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Kind) (a2 :: RCo) -> iterSubstRCo d ts (RCoAll a0 a1 a2) :~: RCoAll (iterSubstTy d ts a0) (iterSubstKind d ts a1) (iterSubstRCo (Succ d) ts a2)
 iterDistRCoAll _ [] _ _ _ = Refl
 iterDistRCoAll d (_ : ts) a0 a1 a2 = case iterDistRCoAll (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistRCoExists :: foreach (d :: Nat) (ts :: List Ty) (a0 :: ExistsFlag) (a1 :: RCo) -> iterSubstRCo d ts (RCoExists a0 a1) :~: RCoExists a0 (iterSubstRCo d ts a1)
+iterDistRCoExists :: foreach (d :: Nat) (ts :: List Arg) (a0 :: ExistsFlag) (a1 :: RCo) -> iterSubstRCo d ts (RCoExists a0 a1) :~: RCoExists a0 (iterSubstRCo d ts a1)
 iterDistRCoExists _ [] _ _ = Refl
 iterDistRCoExists d (_ : ts) a0 a1 = case iterDistRCoExists (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoPi :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RetVis) (a1 :: RetVis) (a2 :: Ty) (a3 :: RCo) -> iterSubstRCo d ts (RCoPi a0 a1 a2 a3) :~: RCoPi a0 a1 (iterSubstTy d ts a2) (iterSubstRCo (Succ d) ts a3)
+iterDistRCoPi :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RetVis) (a1 :: RetVis) (a2 :: Ty) (a3 :: RCo) -> iterSubstRCo d ts (RCoPi a0 a1 a2 a3) :~: RCoPi a0 a1 (iterSubstTy d ts a2) (iterSubstRCo (Succ d) ts a3)
 iterDistRCoPi _ [] _ _ _ _ = Refl
 iterDistRCoPi d (_ : ts) a0 a1 a2 a3 = case iterDistRCoPi (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistRCoPiD :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RetVis) (a1 :: RetVis) (a2 :: Co) (a3 :: RCo) -> iterSubstRCo d ts (RCoPiD a0 a1 a2 a3) :~: RCoPiD a0 a1 (iterSubstCo d ts a2) (iterSubstRCo (Succ d) ts a3)
+iterDistRCoPiD :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RetVis) (a1 :: RetVis) (a2 :: Co) (a3 :: RCo) -> iterSubstRCo d ts (RCoPiD a0 a1 a2 a3) :~: RCoPiD a0 a1 (iterSubstCo d ts a2) (iterSubstRCo (Succ d) ts a3)
 iterDistRCoPiD _ [] _ _ _ _ = Refl
 iterDistRCoPiD d (_ : ts) a0 a1 a2 a3 = case iterDistRCoPiD (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistRCoCon :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: List RArg) -> iterSubstRCo d ts (RCoCon a0 a1) :~: RCoCon a0 (iterSubstRArgs d ts a1)
+iterDistRCoCon :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: List RArg) -> iterSubstRCo d ts (RCoCon a0 a1) :~: RCoCon a0 (iterSubstRArgs d ts a1)
 iterDistRCoCon _ [] _ _ = Refl
 iterDistRCoCon d (_ : ts) a0 a1 = case iterDistRCoCon (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Co) -> iterSubstRCo d ts (RCoApp a0 a1) :~: RCoApp (iterSubstRCo d ts a0) (iterSubstCo d ts a1)
+iterDistRCoApp :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) (a1 :: Co) -> iterSubstRCo d ts (RCoApp a0 a1) :~: RCoApp (iterSubstRCo d ts a0) (iterSubstCo d ts a1)
 iterDistRCoApp _ [] _ _ = Refl
 iterDistRCoApp d (_ : ts) a0 a1 = case iterDistRCoApp (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoDom a0) :~: RCoDom (iterSubstRCo d ts a0)
+iterDistRCoDom :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstRCo d ts (RCoDom a0) :~: RCoDom (iterSubstRCo d ts a0)
 iterDistRCoDom _ [] _ = Refl
 iterDistRCoDom d (_ : ts) a0 = case iterDistRCoDom (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRCoCod :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoCod a0) :~: RCoCod (iterSubstRCo d ts a0)
+iterDistRCoCod :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstRCo d ts (RCoCod a0) :~: RCoCod (iterSubstRCo d ts a0)
 iterDistRCoCod _ [] _ = Refl
 iterDistRCoCod d (_ : ts) a0 = case iterDistRCoCod (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRCoInst :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Ty) -> iterSubstRCo d ts (RCoInst a0 a1) :~: RCoInst (iterSubstRCo d ts a0) (iterSubstTy d ts a1)
+iterDistRCoInst :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) (a1 :: Ty) -> iterSubstRCo d ts (RCoInst a0 a1) :~: RCoInst (iterSubstRCo d ts a0) (iterSubstTy d ts a1)
 iterDistRCoInst _ [] _ _ = Refl
 iterDistRCoInst d (_ : ts) a0 a1 = case iterDistRCoInst (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoInstK :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Ty) -> iterSubstRCo d ts (RCoInstK a0 a1) :~: RCoInstK (iterSubstRCo d ts a0) (iterSubstTy d ts a1)
+iterDistRCoInstK :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) (a1 :: Ty) -> iterSubstRCo d ts (RCoInstK a0 a1) :~: RCoInstK (iterSubstRCo d ts a0) (iterSubstTy d ts a1)
 iterDistRCoInstK _ [] _ _ = Refl
 iterDistRCoInstK d (_ : ts) a0 a1 = case iterDistRCoInstK (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoInstArr :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Ty) -> iterSubstRCo d ts (RCoInstArr a0 a1) :~: RCoInstArr (iterSubstRCo d ts a0) (iterSubstTy d ts a1)
+iterDistRCoInstArr :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) (a1 :: Ty) -> iterSubstRCo d ts (RCoInstArr a0 a1) :~: RCoInstArr (iterSubstRCo d ts a0) (iterSubstTy d ts a1)
 iterDistRCoInstArr _ [] _ _ = Refl
 iterDistRCoInstArr d (_ : ts) a0 a1 = case iterDistRCoInstArr (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoFunDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoFunDom a0) :~: RCoFunDom (iterSubstRCo d ts a0)
+iterDistRCoFunDom :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstRCo d ts (RCoFunDom a0) :~: RCoFunDom (iterSubstRCo d ts a0)
 iterDistRCoFunDom _ [] _ = Refl
 iterDistRCoFunDom d (_ : ts) a0 = case iterDistRCoFunDom (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRCoFunInst :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Expr) -> iterSubstRCo d ts (RCoFunInst a0 a1) :~: RCoFunInst (iterSubstRCo d ts a0) (iterSubstE d ts a1)
+iterDistRCoFunInst :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) (a1 :: Expr) -> iterSubstRCo d ts (RCoFunInst a0 a1) :~: RCoFunInst (iterSubstRCo d ts a0) (iterSubstE d ts a1)
 iterDistRCoFunInst _ [] _ _ = Refl
 iterDistRCoFunInst d (_ : ts) a0 a1 = case iterDistRCoFunInst (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoPiDom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoPiDom a0) :~: RCoPiDom (iterSubstRCo d ts a0)
+iterDistRCoPiDom :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstRCo d ts (RCoPiDom a0) :~: RCoPiDom (iterSubstRCo d ts a0)
 iterDistRCoPiDom _ [] _ = Refl
 iterDistRCoPiDom d (_ : ts) a0 = case iterDistRCoPiDom (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRCoInstR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Expr) -> iterSubstRCo d ts (RCoInstR a0 a1) :~: RCoInstR (iterSubstRCo d ts a0) (iterSubstE d ts a1)
+iterDistRCoInstR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) (a1 :: Expr) -> iterSubstRCo d ts (RCoInstR a0 a1) :~: RCoInstR (iterSubstRCo d ts a0) (iterSubstE d ts a1)
 iterDistRCoInstR _ [] _ _ = Refl
 iterDistRCoInstR d (_ : ts) a0 a1 = case iterDistRCoInstR (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoCoInst :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: Co) -> iterSubstRCo d ts (RCoCoInst a0 a1) :~: RCoCoInst (iterSubstRCo d ts a0) (iterSubstCo d ts a1)
+iterDistRCoCoInst :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) (a1 :: Co) -> iterSubstRCo d ts (RCoCoInst a0 a1) :~: RCoCoInst (iterSubstRCo d ts a0) (iterSubstCo d ts a1)
 iterDistRCoCoInst _ [] _ _ = Refl
 iterDistRCoCoInst d (_ : ts) a0 a1 = case iterDistRCoCoInst (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoRCoArrL :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoRCoArrL a0) :~: RCoRCoArrL (iterSubstRCo d ts a0)
+iterDistRCoRCoArrL :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstRCo d ts (RCoRCoArrL a0) :~: RCoRCoArrL (iterSubstRCo d ts a0)
 iterDistRCoRCoArrL _ [] _ = Refl
 iterDistRCoRCoArrL d (_ : ts) a0 = case iterDistRCoRCoArrL (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRCoRCoArrR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRCo d ts (RCoRCoArrR a0) :~: RCoRCoArrR (iterSubstRCo d ts a0)
+iterDistRCoRCoArrR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstRCo d ts (RCoRCoArrR a0) :~: RCoRCoArrR (iterSubstRCo d ts a0)
 iterDistRCoRCoArrR _ [] _ = Refl
 iterDistRCoRCoArrR d (_ : ts) a0 = case iterDistRCoRCoArrR (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRCoRCoInst :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) (a1 :: RCo) -> iterSubstRCo d ts (RCoRCoInst a0 a1) :~: RCoRCoInst (iterSubstRCo d ts a0) (iterSubstRCo d ts a1)
+iterDistRCoRCoInst :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) (a1 :: RCo) -> iterSubstRCo d ts (RCoRCoInst a0 a1) :~: RCoRCoInst (iterSubstRCo d ts a0) (iterSubstRCo d ts a1)
 iterDistRCoRCoInst _ [] _ _ = Refl
 iterDistRCoRCoInst d (_ : ts) a0 a1 = case iterDistRCoRCoInst (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistRCoField :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List RArg) (a4 :: List Expr) (a5 :: RCo) -> iterSubstRCo d ts (RCoField a0 a1 a2 a3 a4 a5) :~: RCoField a0 a1 (iterSubstTys d ts a2) (iterSubstRArgs d ts a3) (iterSubstEs d ts a4) (iterSubstRCo d ts a5)
+iterDistRCoField :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List RArg) (a4 :: List Expr) (a5 :: RCo) -> iterSubstRCo d ts (RCoField a0 a1 a2 a3 a4 a5) :~: RCoField a0 a1 (iterSubstTys d ts a2) (iterSubstRArgs d ts a3) (iterSubstEs d ts a4) (iterSubstRCo d ts a5)
 iterDistRCoField _ [] _ _ _ _ _ _ = Refl
 iterDistRCoField d (_ : ts) a0 a1 a2 a3 a4 a5 = case iterDistRCoField (Succ d) ts a0 a1 a2 a3 a4 a5 of
     Refl -> Refl
 
-iterDistRANom :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Co) -> iterSubstRArg d ts (RANom a0) :~: RANom (iterSubstCo d ts a0)
+iterDistRANom :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Co) -> iterSubstRArg d ts (RANom a0) :~: RANom (iterSubstCo d ts a0)
 iterDistRANom _ [] _ = Refl
 iterDistRANom d (_ : ts) a0 = case iterDistRANom (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRARep :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RCo) -> iterSubstRArg d ts (RARep a0) :~: RARep (iterSubstRCo d ts a0)
+iterDistRARep :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RCo) -> iterSubstRArg d ts (RARep a0) :~: RARep (iterSubstRCo d ts a0)
 iterDistRARep _ [] _ = Refl
 iterDistRARep d (_ : ts) a0 = case iterDistRARep (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistRAPhant :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) -> iterSubstRArg d ts (RAPhant a0 a1) :~: RAPhant (iterSubstTy d ts a0) (iterSubstTy d ts a1)
+iterDistRAPhant :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) -> iterSubstRArg d ts (RAPhant a0 a1) :~: RAPhant (iterSubstTy d ts a0) (iterSubstTy d ts a1)
 iterDistRAPhant _ [] _ _ = Refl
 iterDistRAPhant d (_ : ts) a0 a1 = case iterDistRAPhant (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistNilRArgs :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstRArgs d ts [] :~: []
+iterDistNilRArgs :: foreach (d :: Nat) (ts :: List Arg) -> iterSubstRArgs d ts [] :~: []
 iterDistNilRArgs _ [] = Refl
 iterDistNilRArgs d (_ : ts) = case iterDistNilRArgs (Succ d) ts of
     Refl -> Refl
 
-iterDistConsRArgs :: foreach (d :: Nat) (ts :: List Ty) (a :: RArg) (as :: List RArg) -> iterSubstRArgs d ts (a : as) :~: iterSubstRArg d ts a : iterSubstRArgs d ts as
+iterDistConsRArgs :: foreach (d :: Nat) (ts :: List Arg) (a :: RArg) (as :: List RArg) -> iterSubstRArgs d ts (a : as) :~: iterSubstRArg d ts a : iterSubstRArgs d ts as
 iterDistConsRArgs _ [] _ _ = Refl
 iterDistConsRArgs d (_ : ts) a as = case iterDistConsRArgs (Succ d) ts a as of
     Refl -> Refl
 
-iterDistEMatch :: foreach (d :: Nat) (ts :: List Ty) (a0 :: MatchFlag) -> iterSubstE d ts (EMatch a0) :~: EMatch a0
+iterDistEMatch :: foreach (d :: Nat) (ts :: List Arg) (a0 :: MatchFlag) -> iterSubstE d ts (EMatch a0) :~: EMatch a0
 iterDistEMatch _ [] _ = Refl
 iterDistEMatch d (_ : ts) a0 = case iterDistEMatch (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistELam :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) -> iterSubstE d ts (ELam a0 a1) :~: ELam (iterSubstTy d ts a0) (iterSubstE (Succ d) ts a1)
+iterDistELam :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) -> iterSubstE d ts (ELam a0 a1) :~: ELam (iterSubstTy d ts a0) (iterSubstE (Succ d) ts a1)
 iterDistELam _ [] _ _ = Refl
 iterDistELam d (_ : ts) a0 a1 = case iterDistELam (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistELamR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: RetVis) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (ELamR a0 a1 a2) :~: ELamR a0 (iterSubstTy d ts a1) (iterSubstE (Succ d) ts a2)
+iterDistELamR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: RetVis) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (ELamR a0 a1 a2) :~: ELamR a0 (iterSubstTy d ts a1) (iterSubstE (Succ d) ts a2)
 iterDistELamR _ [] _ _ _ = Refl
 iterDistELamR d (_ : ts) a0 a1 a2 = case iterDistELamR (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistEApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Expr) -> iterSubstE d ts (EApp a0 a1) :~: EApp (iterSubstE d ts a0) (iterSubstE d ts a1)
+iterDistEApp :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: Expr) -> iterSubstE d ts (EApp a0 a1) :~: EApp (iterSubstE d ts a0) (iterSubstE d ts a1)
 iterDistEApp _ [] _ _ = Refl
 iterDistEApp d (_ : ts) a0 a1 = case iterDistEApp (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistETLam :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Kind) (a1 :: Expr) -> iterSubstE d ts (ETLam a0 a1) :~: ETLam (iterSubstKind d ts a0) (iterSubstE (Succ d) ts a1)
+iterDistETLam :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Kind) (a1 :: Expr) -> iterSubstE d ts (ETLam a0 a1) :~: ETLam (iterSubstKind d ts a0) (iterSubstE (Succ d) ts a1)
 iterDistETLam _ [] _ _ = Refl
 iterDistETLam d (_ : ts) a0 a1 = case iterDistETLam (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistETApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Ty) -> iterSubstE d ts (ETApp a0 a1) :~: ETApp (iterSubstE d ts a0) (iterSubstTy d ts a1)
+iterDistETApp :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: Ty) -> iterSubstE d ts (ETApp a0 a1) :~: ETApp (iterSubstE d ts a0) (iterSubstTy d ts a1)
 iterDistETApp _ [] _ _ = Refl
 iterDistETApp d (_ : ts) a0 a1 = case iterDistETApp (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistECoLam :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (ECoLam a0 a1 a2) :~: ECoLam (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE (Succ d) ts a2)
+iterDistECoLam :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (ECoLam a0 a1 a2) :~: ECoLam (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE (Succ d) ts a2)
 iterDistECoLam _ [] _ _ _ = Refl
 iterDistECoLam d (_ : ts) a0 a1 a2 = case iterDistECoLam (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistECoLamR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (ECoLamR a0 a1 a2) :~: ECoLamR (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE (Succ d) ts a2)
+iterDistECoLamR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (ECoLamR a0 a1 a2) :~: ECoLamR (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE (Succ d) ts a2)
 iterDistECoLamR _ [] _ _ _ = Refl
 iterDistECoLamR d (_ : ts) a0 a1 a2 = case iterDistECoLamR (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistEPack :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (EPack a0 a1 a2) :~: EPack (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2)
+iterDistEPack :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) -> iterSubstE d ts (EPack a0 a1 a2) :~: EPack (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2)
 iterDistEPack _ [] _ _ _ = Refl
 iterDistEPack d (_ : ts) a0 a1 a2 = case iterDistEPack (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistEUnpack :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Ty) (a3 :: Expr) -> iterSubstE d ts (EUnpack a0 a1 a2 a3) :~: EUnpack (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstTy d ts a2) (iterSubstE (Succ (Succ d)) ts a3)
+iterDistEUnpack :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) (a2 :: Ty) (a3 :: Expr) -> iterSubstE d ts (EUnpack a0 a1 a2 a3) :~: EUnpack (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstTy d ts a2) (iterSubstE (Succ (Succ d)) ts a3)
 iterDistEUnpack _ [] _ _ _ _ = Refl
 iterDistEUnpack d (_ : ts) a0 a1 a2 a3 = case iterDistEUnpack (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistEObservedCase :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) (a3 :: Ty) (a4 :: List Expr) -> iterSubstE d ts (EObservedCase a0 a1 a2 a3 a4) :~: EObservedCase (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE d ts a2) (iterSubstTy d ts a3) (iterSubstEs (Succ (Succ d)) ts a4)
+iterDistEObservedCase :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) (a3 :: Ty) (a4 :: List Expr) -> iterSubstE d ts (EObservedCase a0 a1 a2 a3 a4) :~: EObservedCase (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE d ts a2) (iterSubstTy d ts a3) (iterSubstEs (Succ (Succ d)) ts a4)
 iterDistEObservedCase _ [] _ _ _ _ _ = Refl
 iterDistEObservedCase d (_ : ts) a0 a1 a2 a3 a4 = case iterDistEObservedCase (Succ d) ts a0 a1 a2 a3 a4 of
     Refl -> Refl
 
-iterDistEObservedField :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) -> iterSubstE d ts (EObservedField a0 a1 a2) :~: EObservedField (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE d ts a2)
+iterDistEObservedField :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) -> iterSubstE d ts (EObservedField a0 a1 a2) :~: EObservedField (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE d ts a2)
 iterDistEObservedField _ [] _ _ _ = Refl
 iterDistEObservedField d (_ : ts) a0 a1 a2 = case iterDistEObservedField (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistEPrivateField :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) -> iterSubstE d ts (EPrivateField a0 a1 a2) :~: EPrivateField (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE d ts a2)
+iterDistEPrivateField :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) -> iterSubstE d ts (EPrivateField a0 a1 a2) :~: EPrivateField (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE d ts a2)
 iterDistEPrivateField _ [] _ _ _ = Refl
 iterDistEPrivateField d (_ : ts) a0 a1 a2 = case iterDistEPrivateField (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistEUnpackNested :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Ty) (a3 :: List Expr) -> iterSubstE d ts (EUnpackNested a0 a1 a2 a3) :~: EUnpackNested (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstTy d ts a2) (iterSubstEs (Succ (Succ d)) ts a3)
+iterDistEUnpackNested :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) (a2 :: Ty) (a3 :: List Expr) -> iterSubstE d ts (EUnpackNested a0 a1 a2 a3) :~: EUnpackNested (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstTy d ts a2) (iterSubstEs (Succ (Succ d)) ts a3)
 iterDistEUnpackNested _ [] _ _ _ _ = Refl
 iterDistEUnpackNested d (_ : ts) a0 a1 a2 a3 = case iterDistEUnpackNested (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistEUnpackCase :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Ty) (a3 :: List Expr) -> iterSubstE d ts (EUnpackCase a0 a1 a2 a3) :~: EUnpackCase (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstTy d ts a2) (iterSubstEs (Succ d) ts a3)
+iterDistEUnpackCase :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) (a2 :: Ty) (a3 :: List Expr) -> iterSubstE d ts (EUnpackCase a0 a1 a2 a3) :~: EUnpackCase (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstTy d ts a2) (iterSubstEs (Succ d) ts a3)
 iterDistEUnpackCase _ [] _ _ _ _ = Refl
 iterDistEUnpackCase d (_ : ts) a0 a1 a2 a3 = case iterDistEUnpackCase (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistEUnpackPack :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) (a3 :: Expr) -> iterSubstE d ts (EUnpackPack a0 a1 a2 a3) :~: EUnpackPack (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstE (Succ (Succ d)) ts a3)
+iterDistEUnpackPack :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Ty) (a2 :: Expr) (a3 :: Expr) -> iterSubstE d ts (EUnpackPack a0 a1 a2 a3) :~: EUnpackPack (iterSubstTy d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstE (Succ (Succ d)) ts a3)
 iterDistEUnpackPack _ [] _ _ _ _ = Refl
 iterDistEUnpackPack d (_ : ts) a0 a1 a2 a3 = case iterDistEUnpackPack (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistECoApp :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Co) -> iterSubstE d ts (ECoApp a0 a1) :~: ECoApp (iterSubstE d ts a0) (iterSubstCo d ts a1)
+iterDistECoApp :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: Co) -> iterSubstE d ts (ECoApp a0 a1) :~: ECoApp (iterSubstE d ts a0) (iterSubstCo d ts a1)
 iterDistECoApp _ [] _ _ = Refl
 iterDistECoApp d (_ : ts) a0 a1 = case iterDistECoApp (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistECoAppR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: RCo) -> iterSubstE d ts (ECoAppR a0 a1) :~: ECoAppR (iterSubstE d ts a0) (iterSubstRCo d ts a1)
+iterDistECoAppR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: RCo) -> iterSubstE d ts (ECoAppR a0 a1) :~: ECoAppR (iterSubstE d ts a0) (iterSubstRCo d ts a1)
 iterDistECoAppR _ [] _ _ = Refl
 iterDistECoAppR d (_ : ts) a0 a1 = case iterDistECoAppR (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistECast :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Co) -> iterSubstE d ts (ECast a0 a1) :~: ECast (iterSubstE d ts a0) (iterSubstCo d ts a1)
+iterDistECast :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: Co) -> iterSubstE d ts (ECast a0 a1) :~: ECast (iterSubstE d ts a0) (iterSubstCo d ts a1)
 iterDistECast _ [] _ _ = Refl
 iterDistECast d (_ : ts) a0 a1 = case iterDistECast (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistECastR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: RCo) -> iterSubstE d ts (ECastR a0 a1) :~: ECastR (iterSubstE d ts a0) (iterSubstRCo d ts a1)
+iterDistECastR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: RCo) -> iterSubstE d ts (ECastR a0 a1) :~: ECastR (iterSubstE d ts a0) (iterSubstRCo d ts a1)
 iterDistECastR _ [] _ _ = Refl
 iterDistECastR d (_ : ts) a0 a1 = case iterDistECastR (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistECon :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List SlotTag) (a4 :: List Ty) (a5 :: List RArg) (a6 :: List Expr) -> iterSubstE d ts (ECon a0 a1 a2 a3 a4 a5 a6) :~: ECon a0 a1 (iterSubstTys d ts a2) a3 (iterSubstTys d ts a4) (iterSubstRArgs d ts a5) (iterSubstEs d ts a6)
+iterDistECon :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Nat) (a1 :: Nat) (a2 :: List Ty) (a3 :: List SlotTag) (a4 :: List Ty) (a5 :: List RArg) (a6 :: List Expr) -> iterSubstE d ts (ECon a0 a1 a2 a3 a4 a5 a6) :~: ECon a0 a1 (iterSubstTys d ts a2) a3 (iterSubstTys d ts a4) (iterSubstRArgs d ts a5) (iterSubstEs d ts a6)
 iterDistECon _ [] _ _ _ _ _ _ _ = Refl
 iterDistECon d (_ : ts) a0 a1 a2 a3 a4 a5 a6 = case iterDistECon (Succ d) ts a0 a1 a2 a3 a4 a5 a6 of
     Refl -> Refl
 
-iterDistECaseLit :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Ty) (a2 :: List PrimLit) (a3 :: List Expr) (a4 :: Expr) -> iterSubstE d ts (ECaseLit a0 a1 a2 a3 a4) :~: ECaseLit (iterSubstE d ts a0) (iterSubstTy d ts a1) a2 (iterSubstEs (Succ d) ts a3) (iterSubstE (Succ d) ts a4)
+iterDistECaseLit :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: Ty) (a2 :: List PrimLit) (a3 :: List Expr) (a4 :: Expr) -> iterSubstE d ts (ECaseLit a0 a1 a2 a3 a4) :~: ECaseLit (iterSubstE d ts a0) (iterSubstTy d ts a1) a2 (iterSubstEs (Succ d) ts a3) (iterSubstE (Succ d) ts a4)
 iterDistECaseLit _ [] _ _ _ _ _ = Refl
 iterDistECaseLit d (_ : ts) a0 a1 a2 a3 a4 = case iterDistECaseLit (Succ d) ts a0 a1 a2 a3 a4 of
     Refl -> Refl
 
-iterDistECase :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Ty) (a2 :: List Expr) -> iterSubstE d ts (ECase a0 a1 a2) :~: ECase (iterSubstE d ts a0) (iterSubstTy d ts a1) (iterSubstEs d ts a2)
+iterDistECase :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: Ty) (a2 :: List Expr) -> iterSubstE d ts (ECase a0 a1 a2) :~: ECase (iterSubstE d ts a0) (iterSubstTy d ts a1) (iterSubstEs d ts a2)
 iterDistECase _ [] _ _ _ = Refl
 iterDistECase d (_ : ts) a0 a1 a2 = case iterDistECase (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistECaseMatch :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Expr) (a1 :: Ty) (a2 :: Expr) (a3 :: Expr) -> iterSubstE d ts (ECaseMatch a0 a1 a2 a3) :~: ECaseMatch (iterSubstE d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstE d ts a3)
+iterDistECaseMatch :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Expr) (a1 :: Ty) (a2 :: Expr) (a3 :: Expr) -> iterSubstE d ts (ECaseMatch a0 a1 a2 a3) :~: ECaseMatch (iterSubstE d ts a0) (iterSubstTy d ts a1) (iterSubstE d ts a2) (iterSubstE d ts a3)
 iterDistECaseMatch _ [] _ _ _ _ = Refl
 iterDistECaseMatch d (_ : ts) a0 a1 a2 a3 = case iterDistECaseMatch (Succ d) ts a0 a1 a2 a3 of
     Refl -> Refl
 
-iterDistECaseR :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Co) (a3 :: Ty) (a4 :: List Expr) -> iterSubstE d ts (ECaseR a0 a1 a2 a3 a4) :~: ECaseR (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstCo d ts a2) (iterSubstTy d ts a3) (iterSubstEs d ts a4)
+iterDistECaseR :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) (a2 :: Co) (a3 :: Ty) (a4 :: List Expr) -> iterSubstE d ts (ECaseR a0 a1 a2 a3 a4) :~: ECaseR (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstCo d ts a2) (iterSubstTy d ts a3) (iterSubstEs d ts a4)
 iterDistECaseR _ [] _ _ _ _ _ = Refl
 iterDistECaseR d (_ : ts) a0 a1 a2 a3 a4 = case iterDistECaseR (Succ d) ts a0 a1 a2 a3 a4 of
     Refl -> Refl
 
-iterDistELet :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) -> iterSubstE d ts (ELet a0 a1 a2) :~: ELet (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE (Succ d) ts a2)
+iterDistELet :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) (a2 :: Expr) -> iterSubstE d ts (ELet a0 a1 a2) :~: ELet (iterSubstTy d ts a0) (iterSubstE d ts a1) (iterSubstE (Succ d) ts a2)
 iterDistELet _ [] _ _ _ = Refl
 iterDistELet d (_ : ts) a0 a1 a2 = case iterDistELet (Succ d) ts a0 a1 a2 of
     Refl -> Refl
 
-iterDistEFix :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Expr) -> iterSubstE d ts (EFix a0 a1) :~: EFix (iterSubstTy d ts a0) (iterSubstE (Succ d) ts a1)
+iterDistEFix :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Expr) -> iterSubstE d ts (EFix a0 a1) :~: EFix (iterSubstTy d ts a0) (iterSubstE (Succ d) ts a1)
 iterDistEFix _ [] _ _ = Refl
 iterDistEFix d (_ : ts) a0 a1 = case iterDistEFix (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistELit :: foreach (d :: Nat) (ts :: List Ty) (a0 :: PrimLit) -> iterSubstE d ts (ELit a0) :~: ELit a0
+iterDistELit :: foreach (d :: Nat) (ts :: List Arg) (a0 :: PrimLit) -> iterSubstE d ts (ELit a0) :~: ELit a0
 iterDistELit _ [] _ = Refl
 iterDistELit d (_ : ts) a0 = case iterDistELit (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistETy :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) -> iterSubstE d ts (ETy a0) :~: ETy (iterSubstTy d ts a0)
+iterDistETy :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) -> iterSubstE d ts (ETy a0) :~: ETy (iterSubstTy d ts a0)
 iterDistETy _ [] _ = Refl
 iterDistETy d (_ : ts) a0 = case iterDistETy (Succ d) ts a0 of
     Refl -> Refl
 
-iterDistEAbsurd :: foreach (d :: Nat) (ts :: List Ty) (a0 :: Ty) (a1 :: Co) -> iterSubstE d ts (EAbsurd a0 a1) :~: EAbsurd (iterSubstTy d ts a0) (iterSubstCo d ts a1)
+iterDistEAbsurd :: foreach (d :: Nat) (ts :: List Arg) (a0 :: Ty) (a1 :: Co) -> iterSubstE d ts (EAbsurd a0 a1) :~: EAbsurd (iterSubstTy d ts a0) (iterSubstCo d ts a1)
 iterDistEAbsurd _ [] _ _ = Refl
 iterDistEAbsurd d (_ : ts) a0 a1 = case iterDistEAbsurd (Succ d) ts a0 a1 of
     Refl -> Refl
 
-iterDistNilEs :: foreach (d :: Nat) (ts :: List Ty) -> iterSubstEs d ts [] :~: []
+iterDistNilEs :: foreach (d :: Nat) (ts :: List Arg) -> iterSubstEs d ts [] :~: []
 iterDistNilEs _ [] = Refl
 iterDistNilEs d (_ : ts) = case iterDistNilEs (Succ d) ts of
     Refl -> Refl
 
-iterDistConsEs :: foreach (d :: Nat) (ts :: List Ty) (a :: Expr) (as :: List Expr) -> iterSubstEs d ts (a : as) :~: iterSubstE d ts a : iterSubstEs d ts as
+iterDistConsEs :: foreach (d :: Nat) (ts :: List Arg) (a :: Expr) (as :: List Expr) -> iterSubstEs d ts (a : as) :~: iterSubstE d ts a : iterSubstEs d ts as
 iterDistConsEs _ [] _ _ = Refl
 iterDistConsEs d (_ : ts) a as = case iterDistConsEs (Succ d) ts a as of
     Refl -> Refl
 
-substParamsEqIterK :: foreach (d :: Nat) (ts :: List Ty) (t :: Kind) -> AllCanon ts -> I.ImageK (I.Bounds d (addNat d (lenTys ts))) t -> substParamsKindD d (idVarsPrefix d ts) t :~: iterSubstKind d ts t
+substParamsEqIterK :: foreach (d :: Nat) (ts :: List Arg) (t :: Kind) -> AllCanonArgs ts -> I.ImageK (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts))) t -> substParamsKindD d (idVarsPrefix d ts) t :~: iterSubstKind d ts t
 substParamsEqIterK d ts _ ac (I.ImageK (Is t) Refl) = scopedIterK d ts t ac
 
-scopedIterK :: foreach (d :: Nat) (ts :: List Ty) (t :: I.Kind (I.Bounds d (addNat d (lenTys ts)))) -> AllCanon ts -> substParamsKindD d (idVarsPrefix d ts) (I.forgetK t) :~: iterSubstKind d ts (I.forgetK t)
+scopedIterK :: foreach (d :: Nat) (ts :: List Arg) (t :: I.Kind (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts)))) -> AllCanonArgs ts -> substParamsKindD d (idVarsPrefix d ts) (I.forgetK t) :~: iterSubstKind d ts (I.forgetK t)
 scopedIterK d ts I.KType _ = case iterDistKType d ts of
     Refl -> Refl
 scopedIterK d ts (I.KUnboxed x0) _ = case iterDistKUnboxed d ts x0 of
@@ -4074,10 +4162,10 @@ scopedIterK d ts (I.KFun x0 x1 x2) ac = case scopedIterTy d ts x0 ac of
             Refl -> case iterDistKFun d ts (I.forgetTy x0) (I.forgetK x1) (I.forgetK x2) of
                 Refl -> Refl
 
-substParamsEqIterTyD :: foreach (d :: Nat) (ts :: List Ty) (t :: Ty) -> AllCanon ts -> I.ImageTy (I.Bounds d (addNat d (lenTys ts))) t -> substParamsD d (idVarsPrefix d ts) t :~: iterSubstTy d ts t
+substParamsEqIterTyD :: foreach (d :: Nat) (ts :: List Arg) (t :: Ty) -> AllCanonArgs ts -> I.ImageTy (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts))) t -> substParamsD d (idVarsPrefix d ts) t :~: iterSubstTy d ts t
 substParamsEqIterTyD d ts _ ac (I.ImageTy (Is t) Refl) = scopedIterTy d ts t ac
 
-scopedIterTy :: foreach (d :: Nat) (ts :: List Ty) (t :: I.Ty (I.Bounds d (addNat d (lenTys ts)))) -> AllCanon ts -> substParamsD d (idVarsPrefix d ts) (I.forgetTy t) :~: iterSubstTy d ts (I.forgetTy t)
+scopedIterTy :: foreach (d :: Nat) (ts :: List Arg) (t :: I.Ty (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts)))) -> AllCanonArgs ts -> substParamsD d (idVarsPrefix d ts) (I.forgetTy t) :~: iterSubstTy d ts (I.forgetTy t)
 scopedIterTy d ts (I.TVar i) ac = substParamsEqIterVar d ts (finToNat i) ac (I.finiteBound i)
 scopedIterTy d ts I.TMatchability _ = case iterDistTMatchability d ts of
     Refl -> Refl
@@ -4138,7 +4226,7 @@ scopedIterTy d ts (I.TTm x0) ac = case scopedIterE d ts x0 ac of
     Refl -> case iterDistTTm d ts (I.forgetE x0) of
         Refl -> Refl
 
-scopedIterTys :: foreach (d :: Nat) (ts :: List Ty) (t :: List (I.Ty (I.Bounds d (addNat d (lenTys ts))))) -> AllCanon ts -> substParamsListD d (idVarsPrefix d ts) (I.forgetTys t) :~: iterSubstTys d ts (I.forgetTys t)
+scopedIterTys :: foreach (d :: Nat) (ts :: List Arg) (t :: List (I.Ty (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts))))) -> AllCanonArgs ts -> substParamsListD d (idVarsPrefix d ts) (I.forgetTys t) :~: iterSubstTys d ts (I.forgetTys t)
 scopedIterTys d ts [] _ = case iterDistNilTys d ts of
     Refl -> Refl
 scopedIterTys d ts (x : xs) ac = case scopedIterTy d ts x ac of
@@ -4146,7 +4234,7 @@ scopedIterTys d ts (x : xs) ac = case scopedIterTy d ts x ac of
         Refl -> case iterDistConsTys d ts (I.forgetTy x) (I.forgetTys xs) of
             Refl -> Refl
 
-scopedIterCo :: foreach (d :: Nat) (ts :: List Ty) (t :: I.Co (I.Bounds d (addNat d (lenTys ts)))) -> AllCanon ts -> substParamsCoD d (idVarsPrefix d ts) (I.forgetCo t) :~: iterSubstCo d ts (I.forgetCo t)
+scopedIterCo :: foreach (d :: Nat) (ts :: List Arg) (t :: I.Co (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts)))) -> AllCanonArgs ts -> substParamsCoD d (idVarsPrefix d ts) (I.forgetCo t) :~: iterSubstCo d ts (I.forgetCo t)
 scopedIterCo d ts (I.CoVar i) _ = substParamsEqIterCoVar d ts (finToNat i) (I.finiteBound i)
 scopedIterCo d ts (I.CoRefl x0) ac = case scopedIterTy d ts x0 ac of
     Refl -> case iterDistCoRefl d ts (I.forgetTy x0) of
@@ -4290,7 +4378,7 @@ scopedIterCo d ts (I.CoGReflFun x0 x1) ac = case scopedIterTy d ts x0 ac of
         Refl -> case iterDistCoGReflFun d ts (I.forgetTy x0) (I.forgetRCo x1) of
             Refl -> Refl
 
-scopedIterCos :: foreach (d :: Nat) (ts :: List Ty) (t :: List (I.Co (I.Bounds d (addNat d (lenTys ts))))) -> AllCanon ts -> substParamsCosD d (idVarsPrefix d ts) (I.forgetCos t) :~: iterSubstCos d ts (I.forgetCos t)
+scopedIterCos :: foreach (d :: Nat) (ts :: List Arg) (t :: List (I.Co (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts))))) -> AllCanonArgs ts -> substParamsCosD d (idVarsPrefix d ts) (I.forgetCos t) :~: iterSubstCos d ts (I.forgetCos t)
 scopedIterCos d ts [] _ = case iterDistNilCos d ts of
     Refl -> Refl
 scopedIterCos d ts (x : xs) ac = case scopedIterCo d ts x ac of
@@ -4298,7 +4386,7 @@ scopedIterCos d ts (x : xs) ac = case scopedIterCo d ts x ac of
         Refl -> case iterDistConsCos d ts (I.forgetCo x) (I.forgetCos xs) of
             Refl -> Refl
 
-scopedIterRCo :: foreach (d :: Nat) (ts :: List Ty) (t :: I.RCo (I.Bounds d (addNat d (lenTys ts)))) -> AllCanon ts -> substParamsRCoD d (idVarsPrefix d ts) (I.forgetRCo t) :~: iterSubstRCo d ts (I.forgetRCo t)
+scopedIterRCo :: foreach (d :: Nat) (ts :: List Arg) (t :: I.RCo (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts)))) -> AllCanonArgs ts -> substParamsRCoD d (idVarsPrefix d ts) (I.forgetRCo t) :~: iterSubstRCo d ts (I.forgetRCo t)
 scopedIterRCo d ts (I.RCoVar i) _ = substParamsEqIterRCoVar d ts (finToNat i) (I.finiteBound i)
 scopedIterRCo d ts (I.RCoRefl x0) ac = case scopedIterTy d ts x0 ac of
     Refl -> case iterDistRCoRefl d ts (I.forgetTy x0) of
@@ -4409,7 +4497,7 @@ scopedIterRCo d ts (I.RCoField x0 x1 x2 x3 x4 x5) ac = case scopedIterTys d ts x
                 Refl -> case iterDistRCoField d ts x0 x1 (I.forgetTys x2) (I.forgetRArgs x3) (I.forgetEs x4) (I.forgetRCo x5) of
                     Refl -> Refl
 
-scopedIterRArg :: foreach (d :: Nat) (ts :: List Ty) (t :: I.RArg (I.Bounds d (addNat d (lenTys ts)))) -> AllCanon ts -> substParamsRArgD d (idVarsPrefix d ts) (I.forgetRArg t) :~: iterSubstRArg d ts (I.forgetRArg t)
+scopedIterRArg :: foreach (d :: Nat) (ts :: List Arg) (t :: I.RArg (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts)))) -> AllCanonArgs ts -> substParamsRArgD d (idVarsPrefix d ts) (I.forgetRArg t) :~: iterSubstRArg d ts (I.forgetRArg t)
 scopedIterRArg d ts (I.RANom x0) ac = case scopedIterCo d ts x0 ac of
     Refl -> case iterDistRANom d ts (I.forgetCo x0) of
         Refl -> Refl
@@ -4421,7 +4509,7 @@ scopedIterRArg d ts (I.RAPhant x0 x1) ac = case scopedIterTy d ts x0 ac of
         Refl -> case iterDistRAPhant d ts (I.forgetTy x0) (I.forgetTy x1) of
             Refl -> Refl
 
-scopedIterRArgs :: foreach (d :: Nat) (ts :: List Ty) (t :: List (I.RArg (I.Bounds d (addNat d (lenTys ts))))) -> AllCanon ts -> substParamsRArgsD d (idVarsPrefix d ts) (I.forgetRArgs t) :~: iterSubstRArgs d ts (I.forgetRArgs t)
+scopedIterRArgs :: foreach (d :: Nat) (ts :: List Arg) (t :: List (I.RArg (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts))))) -> AllCanonArgs ts -> substParamsRArgsD d (idVarsPrefix d ts) (I.forgetRArgs t) :~: iterSubstRArgs d ts (I.forgetRArgs t)
 scopedIterRArgs d ts [] _ = case iterDistNilRArgs d ts of
     Refl -> Refl
 scopedIterRArgs d ts (x : xs) ac = case scopedIterRArg d ts x ac of
@@ -4429,7 +4517,7 @@ scopedIterRArgs d ts (x : xs) ac = case scopedIterRArg d ts x ac of
         Refl -> case iterDistConsRArgs d ts (I.forgetRArg x) (I.forgetRArgs xs) of
             Refl -> Refl
 
-scopedIterE :: foreach (d :: Nat) (ts :: List Ty) (t :: I.Expr (I.Bounds d (addNat d (lenTys ts)))) -> AllCanon ts -> substParamsED d (idVarsPrefix d ts) (I.forgetE t) :~: iterSubstE d ts (I.forgetE t)
+scopedIterE :: foreach (d :: Nat) (ts :: List Arg) (t :: I.Expr (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts)))) -> AllCanonArgs ts -> substParamsED d (idVarsPrefix d ts) (I.forgetE t) :~: iterSubstE d ts (I.forgetE t)
 scopedIterE d ts (I.EVar i) _ = substParamsEqIterEVar d ts (finToNat i) (I.finiteBound i)
 scopedIterE d ts (I.EMatch x0) _ = case iterDistEMatch d ts x0 of
     Refl -> Refl
@@ -4574,7 +4662,7 @@ scopedIterE d ts (I.EAbsurd x0 x1) ac = case scopedIterTy d ts x0 ac of
         Refl -> case iterDistEAbsurd d ts (I.forgetTy x0) (I.forgetCo x1) of
             Refl -> Refl
 
-scopedIterEs :: foreach (d :: Nat) (ts :: List Ty) (t :: List (I.Expr (I.Bounds d (addNat d (lenTys ts))))) -> AllCanon ts -> substParamsEsD d (idVarsPrefix d ts) (I.forgetEs t) :~: iterSubstEs d ts (I.forgetEs t)
+scopedIterEs :: foreach (d :: Nat) (ts :: List Arg) (t :: List (I.Expr (I.Bounds (addNat d (lenArgs ts)) (addNat d (lenArgs ts))))) -> AllCanonArgs ts -> substParamsEsD d (idVarsPrefix d ts) (I.forgetEs t) :~: iterSubstEs d ts (I.forgetEs t)
 scopedIterEs d ts [] _ = case iterDistNilEs d ts of
     Refl -> Refl
 scopedIterEs d ts (x : xs) ac = case scopedIterE d ts x ac of
@@ -4582,10 +4670,10 @@ scopedIterEs d ts (x : xs) ac = case scopedIterE d ts x ac of
         Refl -> case iterDistConsEs d ts (I.forgetE x) (I.forgetEs xs) of
             Refl -> Refl
 
--- | Top-level equivalence of 'substParamsKind' and 'iterSubstKind' on scoped kinds.
-substParamsEqIterKind :: foreach (ts :: List Ty) (k :: Kind) -> AllCanon ts -> I.ImageK (I.Bounds Zero (lenTys ts)) k -> substParamsKind ts k :~: iterSubstKind Zero ts k
+-- | Top-level equivalence of 'substParamsKindD' and 'iterSubstKind' on scoped kinds.
+substParamsEqIterKind :: foreach (ts :: List Arg) (k :: Kind) -> AllCanonArgs ts -> I.ImageK (I.Bounds (lenArgs ts) (lenArgs ts)) k -> substParamsKindD Zero ts k :~: iterSubstKind Zero ts k
 substParamsEqIterKind ts k ac sc = substParamsEqIterK Zero ts k ac sc
 
--- | Top-level equivalence of 'substParams' and 'iterSubstTy' on scoped types.
-substParamsEqIterTy :: foreach (ts :: List Ty) (t :: Ty) -> AllCanon ts -> I.ImageTy (I.Bounds Zero (lenTys ts)) t -> substParams ts t :~: iterSubstTy Zero ts t
+-- | Top-level equivalence of 'substParamsD' and 'iterSubstTy' on scoped types.
+substParamsEqIterTy :: foreach (ts :: List Arg) (t :: Ty) -> AllCanonArgs ts -> I.ImageTy (I.Bounds (lenArgs ts) (lenArgs ts)) t -> substParamsD Zero ts t :~: iterSubstTy Zero ts t
 substParamsEqIterTy ts t ac sc = substParamsEqIterTyD Zero ts t ac sc

@@ -326,14 +326,14 @@ nominalKind sig cr g wg co t dc side = case co of
     I.CoField j _ xs kos es c -> case dc of
         CField d le re ld lc sa ok _ _ -> knownSignature cr >>=? \ws -> case coEnds sig g (I.forgetCo c) d of
             Is2 src dst -> case side of
-                LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetEs es) t ws le le ld lc sa ok (nominalKind sig cr g wg c src d LeftEnd)
-                RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetEs es) t ws le re ld lc sa ok (nominalKind sig cr g wg c src d LeftEnd) (nominalKind sig cr g wg c dst d RightEnd)
+                LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le le ld lc sa ok (nominalKind sig cr g wg c src d LeftEnd)
+                RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le re ld lc sa ok (nominalKind sig cr g wg c src d LeftEnd) (nominalKind sig cr g wg c dst d RightEnd)
                     (\(Is slots) (Is as) (Is bs) -> nomProjection slots j (I.forgetCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc ok)
     I.CoFieldR j _ xs kos es c -> case dc of
         CFieldR d le re ld lc sl sa ok _ _ -> knownSignature cr >>=? \ws -> case rcoEnds sig g (I.forgetRCo c) d of
             Is2 src dst -> case side of
-                LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetEs es) t ws le le ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd)
-                RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetEs es) t ws le re ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd) (representationalKind sig cr g wg c dst d RightEnd)
+                LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le le ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd)
+                RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le re ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd) (representationalKind sig cr g wg c dst d RightEnd)
                     (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl ok)
     I.CoInst c x -> case dc of
         CInst d kx -> case coEnds sig g (I.forgetCo c) d of
@@ -482,8 +482,8 @@ representationalKind sig cr g wg co t dc side = case co of
     I.RCoField j _ xs kos es c -> case dc of
         RCField d le re ld lc sl sa ok _ _ -> knownSignature cr >>=? \ws -> case rcoEnds sig g (I.forgetRCo c) d of
             Is2 src dst -> case side of
-                LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetEs es) t ws le le ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd)
-                RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetEs es) t ws le re ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd) (representationalKind sig cr g wg c dst d RightEnd)
+                LeftEnd -> fromField sig g src src (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le le ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd)
+                RightEnd -> rightField sig g src dst (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) t ws le re ld lc sa ok (representationalKind sig cr g wg c src d LeftEnd) (representationalKind sig cr g wg c dst d RightEnd)
                     (\(Is slots) (Is as) (Is bs) -> repProjection slots j (I.forgetRCo c) as bs (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) d le re ld lc sl ok)
     _ -> case repEnd sig lookupEntry (knownSignature cr) g (I.forgetRCo co) dc side of
         Just k -> Just k
@@ -1405,10 +1405,11 @@ fieldSynth :: foreach (sig :: Sig) (j :: Nat) (k :: Nat) (xs :: List Ty) (kos ::
 fieldSynth sig j k xs kos es co t1 t2 dc arguments =
     fieldSlot sig j k t1 t2 >>=? \(FieldSlot (Is as) (Is bs) (Is ks) (Is slots) (Is role) le re ld lc sa) ->
         arguments slots (tyArgs (revTys as)) >>=? \ok ->
-            isJust (instSlotAt slots k (tyArgs (revTys as)) xs es) >>=? \(IsJust a left) ->
+            isJust (instSlotAt slots k (tyArgs (revTys as)) xs kos es) >>=? \(IsJust a left) ->
                 let pushedTypes = pushXsOrd (slotOrder slots) j co xs Zero xs kos es
+                    pushedCos = pushKosOrd (slotOrder slots) j co xs Zero kos es kos es
                     pushedTerms = pushEsOrd (slotOrder slots) j co xs Zero kos es kos es
-                 in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedTerms) >>=? \(IsJust b right) ->
+                 in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedCos pushedTerms) >>=? \(IsJust b right) ->
                         Just (CoSynth a b (CField dc le re ld lc sa ok left right))
 
 -- | The types of a nominal slot coercion extracted from a representational coercion.
@@ -1421,10 +1422,11 @@ fieldRSynth sig j k xs kos es rco t1 t2 dc arguments =
         RNom ->
             checkSameLenKinds ks as >>=? \sl ->
                 arguments slots (tyArgs (revTys as)) >>=? \ok ->
-                    isJust (instSlotAt slots k (tyArgs (revTys as)) xs es) >>=? \(IsJust a left) ->
+                    isJust (instSlotAt slots k (tyArgs (revTys as)) xs kos es) >>=? \(IsJust a left) ->
                         let pushedTypes = pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es
+                            pushedCos = pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es
                             pushedTerms = pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es
-                         in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedTerms) >>=? \(IsJust b right) ->
+                         in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedCos pushedTerms) >>=? \(IsJust b right) ->
                                 Just (CoSynth a b (CFieldR dc le re ld lc sl sa ok left right))
         _ -> Nothing
 
@@ -2083,26 +2085,26 @@ checkWithContext sig cr g wg e a =
 wfSlots :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (ps :: List Entry) -> WfCtx sig ps -> foreach (slots :: List Slot) -> Maybe (WfSlots sig ps slots)
 wfSlots _ _ _ _ [] = Just WfSlotsNil
 wfSlots sig cr ps wps (SEx k : slots) =
-    bindMaybeDep2 (wfKindWithContext sig cr ps wps k) (I.elaborateK Zero (lenCtx ps) k) $ \wk sc ->
+    bindMaybeDep2 (wfKindWithContext sig cr ps wps k) (I.elaborateK (lenCtx ps) (lenCtx ps) k) $ \wk sc ->
         wfSlots sig cr (EType k : ps) (ExtendCtx (TypeEntry wk) wps) slots >>=? \ws ->
             Just (WfSlotsEx wk sc ws)
 wfSlots sig cr ps wps (SEq (MkEqn l rt) : slots) =
     synthKind sig cr ps wps l >>=? \(SynthKind k kl) ->
-        bindMaybeDep2 (checkKindWithContext sig cr ps wps rt k) (I.elaborateTy Zero (lenCtx ps) l) $ \kr sl ->
-            bindMaybeDep2 (I.elaborateTy Zero (lenCtx ps) rt) (wfSlots sig cr ps wps slots) $ \sr ws ->
+        bindMaybeDep2 (checkKindWithContext sig cr ps wps rt k) (I.elaborateTy (lenCtx ps) (lenCtx ps) l) $ \kr sl ->
+            bindMaybeDep2 (I.elaborateTy (lenCtx ps) (lenCtx ps) rt) (wfSlots sig cr (ECoer l rt : ps) (ExtendCtx (NomEntry kl kr) wps) slots) $ \sr ws ->
                 Just (WfSlotsEq kl kr sl sr ws)
 wfSlots sig cr ps wps (SEqR (MkEqn l rt) : slots) =
     checkKindWithContext sig cr ps wps l KType >>=? \kl ->
-        bindMaybeDep2 (checkKindWithContext sig cr ps wps rt KType) (I.elaborateTy Zero (lenCtx ps) l) $ \kr sl ->
-            bindMaybeDep2 (I.elaborateTy Zero (lenCtx ps) rt) (wfSlots sig cr ps wps slots) $ \sr ws ->
+        bindMaybeDep2 (checkKindWithContext sig cr ps wps rt KType) (I.elaborateTy (lenCtx ps) (lenCtx ps) l) $ \kr sl ->
+            bindMaybeDep2 (I.elaborateTy (lenCtx ps) (lenCtx ps) rt) (wfSlots sig cr ps wps slots) $ \sr ws ->
                 Just (WfSlotsEqR kl kr sl sr ws)
 wfSlots sig cr ps wps (SPrimField _ : slots) = wfSlots sig cr ps wps slots >>=? \ws -> Just (WfSlotsPrim ws)
 wfSlots sig cr ps wps (SField f : slots) =
-    bindMaybeDep2 (checkKindWithContext sig cr ps wps f KType) (I.elaborateTy Zero (lenCtx ps) f) $ \k sc ->
+    bindMaybeDep2 (checkKindWithContext sig cr ps wps f KType) (I.elaborateTy (lenCtx ps) (lenCtx ps) f) $ \k sc ->
         wfSlots sig cr ps wps slots >>=? \ws ->
             Just (WfSlotsField k sc ws)
 wfSlots sig cr ps wps (SRField f : slots) =
-    bindMaybeDep2 (checkKindWithContext sig cr ps wps f KType) (I.elaborateTy Zero (lenCtx ps) f) $ \k sc ->
+    bindMaybeDep2 (checkKindWithContext sig cr ps wps f KType) (I.elaborateTy (lenCtx ps) (lenCtx ps) f) $ \k sc ->
         wfSlots sig cr (ERet f : ps) (ExtendCtx (RetEntry (LiftedResult k)) wps) slots >>=? \ws ->
             Just (WfSlotsFieldR k sc ws)
 
@@ -2128,7 +2130,7 @@ checksForCoArgs :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List 
 checksForCoArgs _ _ _ _ [] = NoCoArgChecks
 checksForCoArgs sig cr g wg (arg : cs) = case arg of
     I.RANom c ->
-        CheckNom (\l r -> coSynthFinite sig cr g wg c >>=? \(CoSynth a b d) ->
+        CheckNom (Is (I.forgetCo c)) (\l r -> coSynthFinite sig cr g wg c >>=? \(CoSynth a b d) ->
             eqTy a l >>=? \Refl -> eqTy b r >>=? \Refl -> Just d) (checksForCoArgs sig cr g wg cs)
     I.RARep c ->
         CheckRep (\l r -> rcoSynthFinite sig cr g wg c >>=? \(RCoSynth a b d) ->
@@ -2565,10 +2567,11 @@ rcoFieldSynth sig j k xs kos es rco t1 t2 dc arguments =
     fieldSlot sig j k t1 t2 >>=? \(FieldSlot (Is as) (Is bs) (Is ks) (Is slots) (Is role) le re ld lc sa) ->
         checkSameLenKinds ks as >>=? \sl ->
             arguments slots (tyArgs (revTys as)) >>=? \ok ->
-                isJust (instSlotAt slots k (tyArgs (revTys as)) xs es) >>=? \(IsJust a left) ->
+                isJust (instSlotAt slots k (tyArgs (revTys as)) xs kos es) >>=? \(IsJust a left) ->
                     let pushedTypes = pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es
+                        pushedCos = pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es
                         pushedTerms = pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es
-                     in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedTerms) >>=? \(IsJust b right) ->
+                     in isJust (instSlotAt slots k (tyArgs (revTys bs)) pushedTypes pushedCos pushedTerms) >>=? \(IsJust b right) ->
                             Just (RCoSynth a b (RCField dc le re ld lc sl sa ok left right))
 
 -- | A closed representational coercion with its least role table and endpoints.

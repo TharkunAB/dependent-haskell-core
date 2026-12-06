@@ -269,11 +269,11 @@ coLeft sig (CoAppR co) = appREnd (coLeft sig co)
 coLeft sig (CoPro d i ts kos) = proEnd d i ts (coLefts sig kos)
 coLeft _ (CoStep e _) = Just (TTm e)
 coLeft sig (CoNth k co) = nthEnd k (coLeft sig co)
-coLeft sig (CoField j k xs _ es co) = fieldEnd sig j k xs es (coLeft sig co)
+coLeft sig (CoField j k xs kos es co) = fieldEnd sig j k xs kos es (coLeft sig co)
 coLeft sig (CoCaseR i k1 _ r s ks) = retainedCaseEnd (coLeft sig i) k1 (coLeft sig r) (coLeft sig s) (coLefts sig ks)
 coLeft sig (CoCase r s ks) = caseEnd (coLeft sig r) (coLeft sig s) (coLefts sig ks)
 coLeft sig (CoCall f kos) = callEnd f (coLefts sig kos)
-coLeft sig (CoFieldR j k xs _ es rco) = fieldEnd sig j k xs es (rcoLeft sig rco)
+coLeft sig (CoFieldR j k xs kos es rco) = fieldEnd sig j k xs kos es (rcoLeft sig rco)
 coLeft sig (CoCoArrL rco) = coArrEndL (rcoLeft sig rco)
 coLeft sig (CoCoArrR rco) = coArrEndR (rcoLeft sig rco)
 coLeft sig (CoAllDom rco) = allDomEnd (rcoLeft sig rco)
@@ -360,7 +360,7 @@ rcoLeft sig (RCoCoInst r co) = coInstLeftEnd r co (rcoLeft sig r)
 rcoLeft sig (RCoRCoInst r co) = rcoInstLeftEnd r co (rcoLeft sig r)
 rcoLeft sig (RCoRCoArrL r) = rcoArrEndL (rcoLeft sig r)
 rcoLeft sig (RCoRCoArrR r) = rcoArrEndR (rcoLeft sig r)
-rcoLeft sig (RCoField j k xs _ es r) = fieldEnd sig j k xs es (rcoLeft sig r)
+rcoLeft sig (RCoField j k xs kos es r) = fieldEnd sig j k xs kos es (rcoLeft sig r)
 
 -- | The right type of a representational coercion, computed from its form.
 rcoRight :: Sig -> RCo -> Maybe Ty
@@ -949,37 +949,37 @@ datatype type, the existential types @xs@ and the fields @es@: the slot
 type instantiated in the exact reversed environment before slot @k@
 ('instSlotAt').
 -}
-fieldEnd :: Sig -> Nat -> Nat -> List Ty -> List Expr -> Maybe Ty -> Maybe Ty
-fieldEnd _ _ _ _ _ Nothing = Nothing
-fieldEnd sig j k xs es (Just t) = fieldArg sig j k xs es t
+fieldEnd :: Sig -> Nat -> Nat -> List Ty -> List RArg -> List Expr -> Maybe Ty -> Maybe Ty
+fieldEnd _ _ _ _ _ _ Nothing = Nothing
+fieldEnd sig j k xs kos es (Just t) = fieldArg sig j k xs kos es t
 
 -- | See 'fieldEnd'.
-fieldSpine :: Sig -> Nat -> Nat -> List Ty -> List Expr -> ConSpine -> Maybe Ty
-fieldSpine _ _ _ _ _ NoConSpine = Nothing
-fieldSpine _ _ _ _ _ IsCastSpine = Nothing
-fieldSpine sig j k xs es (IsConSpine d ts) = instSlotOf sig d j k (revTys ts) xs es
+fieldSpine :: Sig -> Nat -> Nat -> List Ty -> List RArg -> List Expr -> ConSpine -> Maybe Ty
+fieldSpine _ _ _ _ _ _ NoConSpine = Nothing
+fieldSpine _ _ _ _ _ _ IsCastSpine = Nothing
+fieldSpine sig j k xs kos es (IsConSpine d ts) = instSlotOf sig d j k (revTys ts) xs kos es
 
 -- | See 'fieldEnd'.
-fieldArg :: Sig -> Nat -> Nat -> List Ty -> List Expr -> Ty -> Maybe Ty
-fieldArg sig j k xs es t = fieldSpine sig j k xs es (tConSpine t)
+fieldArg :: Sig -> Nat -> Nat -> List Ty -> List RArg -> List Expr -> Ty -> Maybe Ty
+fieldArg sig j k xs kos es t = fieldSpine sig j k xs kos es (tConSpine t)
 
 -- | Instantiate slot @k@ of constructor @j@ of datatype @d@ from reversed parameter types @env@.
-instSlotOf :: Sig -> Nat -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
-instSlotOf [] _ _ _ _ _ _ = Nothing
-instSlotOf (decl : _) Zero j k env xs es = instSlotDecl decl j k env xs es
-instSlotOf (_ : sig) (Succ d) j k env xs es = instSlotOf sig d j k env xs es
+instSlotOf :: Sig -> Nat -> Nat -> Nat -> List Ty -> List Ty -> List RArg -> List Expr -> Maybe Ty
+instSlotOf [] _ _ _ _ _ _ _ = Nothing
+instSlotOf (decl : _) Zero j k env xs kos es = instSlotDecl decl j k env xs kos es
+instSlotOf (_ : sig) (Succ d) j k env xs kos es = instSlotOf sig d j k env xs kos es
 
 -- | See 'instSlotOf'.
-instSlotDecl :: Decl -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
-instSlotDecl (MkDecl _ cs) j k env xs es = instSlotCons cs j k env xs es
-instSlotDecl (MkNewDecl _ _) _ _ _ _ _ = Nothing
-instSlotDecl (MkFamilyDecl _ _ _) _ _ _ _ _ = Nothing
+instSlotDecl :: Decl -> Nat -> Nat -> List Ty -> List Ty -> List RArg -> List Expr -> Maybe Ty
+instSlotDecl (MkDecl _ cs) j k env xs kos es = instSlotCons cs j k env xs kos es
+instSlotDecl (MkNewDecl _ _) _ _ _ _ _ _ = Nothing
+instSlotDecl (MkFamilyDecl _ _ _) _ _ _ _ _ _ = Nothing
 
 -- | See 'instSlotOf'.
-instSlotCons :: List Con -> Nat -> Nat -> List Ty -> List Ty -> List Expr -> Maybe Ty
-instSlotCons [] _ _ _ _ _ = Nothing
-instSlotCons (MkCon slots : _) Zero k env xs es = instSlotAt slots k (tyArgs env) xs es
-instSlotCons (_ : cs) (Succ j) k env xs es = instSlotCons cs j k env xs es
+instSlotCons :: List Con -> Nat -> Nat -> List Ty -> List Ty -> List RArg -> List Expr -> Maybe Ty
+instSlotCons [] _ _ _ _ _ _ = Nothing
+instSlotCons (MkCon slots : _) Zero k env xs kos es = instSlotAt slots k (tyArgs env) xs kos es
+instSlotCons (_ : cs) (Succ j) k env xs kos es = instSlotCons cs j k env xs kos es
 
 {- | The right type of slot @k@ of constructor @j@: the slot type at the
 new parameters and at the pushed existentials ('pushXsOrd') and pushed fields
@@ -1020,6 +1020,7 @@ instSlotRCons (MkCon slots : _) j Zero k env co xs kos es =
         k
         (tyArgs env)
         (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+        (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
         (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
 instSlotRCons (_ : cs) j (Succ i) k env co xs kos es = instSlotRCons cs (Succ j) i k env co xs kos es
 
@@ -1059,6 +1060,7 @@ instSlotRRCons (MkCon slots : _) j Zero k env rco xs kos es =
         k
         (tyArgs env)
         (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+        (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
         (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
 instSlotRRCons (_ : cs) j (Succ i) k env rco xs kos es = instSlotRRCons cs (Succ j) i k env rco xs kos es
 

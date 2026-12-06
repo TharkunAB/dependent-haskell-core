@@ -119,7 +119,7 @@ import DHCore.Dep.Context (
     tConSpineSound,
     typeOfD,
  )
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Erase
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Family.Select (forgetIndex)
@@ -1372,19 +1372,19 @@ erasePushEsR (SRField _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsFiel
 -- | Nominal completeness along 'SlotAt' and 'instSlotAt' for environments with nominally joinable parameters.
 completeSlotNomEnv ::
     forall k f r t1 t2 sig.
-    foreach (slots :: List Slot) (env1 :: List Arg) (env2 :: List Arg) (xs1 :: List Ty) (xs2 :: List Ty) (es1 :: List Expr) (es2 :: List Expr) ->
+    foreach (slots :: List Slot) (env1 :: List Arg) (env2 :: List Arg) (xs1 :: List Ty) (xs2 :: List Ty) (kos1 :: List RArg) (kos2 :: List RArg) (es1 :: List Expr) (es2 :: List Expr) ->
     SlotAt slots k f r ->
     JoinArgsNom sig (eraseArgs env1) (eraseArgs env2) ->
     eraseTys xs1 :~: eraseTys xs2 ->
     eraseEs es1 :~: eraseEs es2 ->
-    instSlotAt slots k env1 xs1 es1 :~: Just t1 ->
-    instSlotAt slots k env2 xs2 es2 :~: Just t2 ->
+    instSlotAt slots k env1 xs1 kos1 es1 :~: Just t1 ->
+    instSlotAt slots k env2 xs2 kos2 es2 :~: Just t2 ->
     JoinNom sig (eraseTy t1) (eraseTy t2)
-completeSlotNomEnv (SEx (KTy f) : _) env1 env2 _ _ _ _ SAExKHere ja _ _ Refl Refl =
+completeSlotNomEnv (SEx (KTy f) : _) env1 env2 _ _ _ _ _ _ SAExKHere ja _ _ Refl Refl =
     case eraseSubstParamsD Zero env1 f of
         Refl -> case eraseSubstParamsD Zero env2 f of
             Refl -> joinNomSubstParamsU (eraseArgs env1) (eraseArgs env2) (eraseTy f) ja
-completeSlotNomEnv (SEx (KFun m k1 k2) : _) env1 env2 _ _ _ _ SAExArrHere ja _ _ Refl Refl =
+completeSlotNomEnv (SEx (KFun m k1 k2) : _) env1 env2 _ _ _ _ _ _ SAExArrHere ja _ _ Refl Refl =
     case eraseSubstParamsKindD Zero env1 (KFun m k1 k2) of
         Refl -> case eraseSubstParamsKindD Zero env2 (KFun m k1 k2) of
             Refl ->
@@ -1394,59 +1394,67 @@ completeSlotNomEnv (SEx (KFun m k1 k2) : _) env1 env2 _ _ _ _ SAExArrHere ja _ _
                     [UNom (eraseTy (TTm (EMatch Unmatchable))), substParamsU (eraseArgs env1) (eraseKind (KFun m k1 k2)), UBind (eraseTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))]
                     [UNom (eraseTy (TTm (EMatch Unmatchable))), substParamsU (eraseArgs env2) (eraseKind (KFun m k1 k2)), UBind (eraseTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))]
                     (ACons2 joinNomRefl (ACons2 (joinNomSubstParamsU (eraseArgs env1) (eraseArgs env2) (eraseKind (KFun m k1 k2)) ja) (ACons2 joinNomRefl ANil2)))
-completeSlotNomEnv (SEx KType : slots) env1 env2 (x1 : xs1) (x2 : xs2) es1 es2 (SAExTThere sa) ja Refl eqEs eq1 eq2 =
-    completeSlotNomEnv slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 es1 es2 sa (ACons2 joinNomRefl ja) Refl eqEs eq1 eq2
-completeSlotNomEnv (SEx (KUnboxed _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) es1 es2 (SAExUThere sa) ja Refl eqEs eq1 eq2 =
-    completeSlotNomEnv slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 es1 es2 sa (ACons2 joinNomRefl ja) Refl eqEs eq1 eq2
-completeSlotNomEnv (SEx KType : _) _ _ [] _ _ _ (SAExTThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotNomEnv (SEx (KUnboxed _) : _) _ _ [] _ _ _ (SAExUThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotNomEnv (SEx KType : _) _ _ (_ : _) [] _ _ (SAExTThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotNomEnv (SEx (KUnboxed _) : _) _ _ (_ : _) [] _ _ (SAExUThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotNomEnv (SEx (KTy _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) es1 es2 (SAExKThere sa) ja Refl eqEs eq1 eq2 =
-    completeSlotNomEnv slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 es1 es2 sa (ACons2 joinNomRefl ja) Refl eqEs eq1 eq2
-completeSlotNomEnv (SEx (KTy _) : _) _ _ [] _ _ _ (SAExKThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotNomEnv (SEx (KTy _) : _) _ _ (_ : _) [] _ _ (SAExKThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotNomEnv (SEx (KFun _ _ _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) es1 es2 (SAExArrThere sa) ja Refl eqEs eq1 eq2 =
-    completeSlotNomEnv slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 es1 es2 sa (ACons2 joinNomRefl ja) Refl eqEs eq1 eq2
-completeSlotNomEnv (SEx (KFun _ _ _) : _) _ _ [] _ _ _ (SAExArrThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotNomEnv (SEx (KFun _ _ _) : _) _ _ (_ : _) [] _ _ (SAExArrThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotNomEnv (SEq (MkEqn l _) : _) env1 env2 _ _ _ _ SAEqL ja _ _ Refl Refl =
+completeSlotNomEnv (SEx KType : slots) env1 env2 (x1 : xs1) (x2 : xs2) kos1 kos2 es1 es2 (SAExTThere sa) ja Refl eqEs eq1 eq2 =
+    completeSlotNomEnv slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 kos1 kos2 es1 es2 sa (ACons2 joinNomRefl ja) Refl eqEs eq1 eq2
+completeSlotNomEnv (SEx (KUnboxed _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) kos1 kos2 es1 es2 (SAExUThere sa) ja Refl eqEs eq1 eq2 =
+    completeSlotNomEnv slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 kos1 kos2 es1 es2 sa (ACons2 joinNomRefl ja) Refl eqEs eq1 eq2
+completeSlotNomEnv (SEx KType : _) _ _ [] _ _ _ _ _ (SAExTThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SEx (KUnboxed _) : _) _ _ [] _ _ _ _ _ (SAExUThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SEx KType : _) _ _ (_ : _) [] _ _ _ _ (SAExTThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SEx (KUnboxed _) : _) _ _ (_ : _) [] _ _ _ _ (SAExUThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SEx (KTy _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) kos1 kos2 es1 es2 (SAExKThere sa) ja Refl eqEs eq1 eq2 =
+    completeSlotNomEnv slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 kos1 kos2 es1 es2 sa (ACons2 joinNomRefl ja) Refl eqEs eq1 eq2
+completeSlotNomEnv (SEx (KTy _) : _) _ _ [] _ _ _ _ _ (SAExKThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SEx (KTy _) : _) _ _ (_ : _) [] _ _ _ _ (SAExKThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SEx (KFun _ _ _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) kos1 kos2 es1 es2 (SAExArrThere sa) ja Refl eqEs eq1 eq2 =
+    completeSlotNomEnv slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 kos1 kos2 es1 es2 sa (ACons2 joinNomRefl ja) Refl eqEs eq1 eq2
+completeSlotNomEnv (SEx (KFun _ _ _) : _) _ _ [] _ _ _ _ _ (SAExArrThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SEx (KFun _ _ _) : _) _ _ (_ : _) [] _ _ _ _ (SAExArrThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SEq (MkEqn l _) : _) env1 env2 _ _ _ _ _ _ SAEqL ja _ _ Refl Refl =
     case eraseSubstParamsD Zero env1 l of
         Refl -> case eraseSubstParamsD Zero env2 l of
             Refl -> joinNomSubstParamsU (eraseArgs env1) (eraseArgs env2) (eraseTy l) ja
-completeSlotNomEnv (SEqR (MkEqn l _) : _) env1 env2 _ _ _ _ SAEqLRep ja _ _ Refl Refl =
+completeSlotNomEnv (SEqR (MkEqn l _) : _) env1 env2 _ _ _ _ _ _ SAEqLRep ja _ _ Refl Refl =
     case eraseSubstParamsD Zero env1 l of
         Refl -> case eraseSubstParamsD Zero env2 l of
             Refl -> joinNomSubstParamsU (eraseArgs env1) (eraseArgs env2) (eraseTy l) ja
-completeSlotNomEnv (SEq (MkEqn _ rt0) : _) env1 env2 _ _ _ _ SAEqR ja _ _ Refl Refl =
+completeSlotNomEnv (SEq (MkEqn _ rt0) : _) env1 env2 _ _ _ _ _ _ SAEqR ja _ _ Refl Refl =
     case eraseSubstParamsD Zero env1 rt0 of
         Refl -> case eraseSubstParamsD Zero env2 rt0 of
             Refl -> joinNomSubstParamsU (eraseArgs env1) (eraseArgs env2) (eraseTy rt0) ja
-completeSlotNomEnv (SEqR (MkEqn _ rt0) : _) env1 env2 _ _ _ _ SAEqRRep ja _ _ Refl Refl =
+completeSlotNomEnv (SEqR (MkEqn _ rt0) : _) env1 env2 _ _ _ _ _ _ SAEqRRep ja _ _ Refl Refl =
     case eraseSubstParamsD Zero env1 rt0 of
         Refl -> case eraseSubstParamsD Zero env2 rt0 of
             Refl -> joinNomSubstParamsU (eraseArgs env1) (eraseArgs env2) (eraseTy rt0) ja
-completeSlotNomEnv (SEq (MkEqn _ _) : slots) env1 env2 xs1 xs2 es1 es2 (SAEqThere sa) ja eqXs eqEs eq1 eq2 =
-    completeSlotNomEnv slots env1 env2 xs1 xs2 es1 es2 sa ja eqXs eqEs eq1 eq2
-completeSlotNomEnv (SEqR (MkEqn _ _) : slots) env1 env2 xs1 xs2 es1 es2 (SAEqThereRep sa) ja eqXs eqEs eq1 eq2 =
-    completeSlotNomEnv slots env1 env2 xs1 xs2 es1 es2 sa ja eqXs eqEs eq1 eq2
-completeSlotNomEnv (SField f : _) env1 env2 _ _ _ _ SAFieldHere ja _ _ Refl Refl =
+completeSlotNomEnv (SEq (MkEqn _ _) : slots) env1 env2 xs1 xs2 (RANom ko1 : kos1) (RANom ko2 : kos2) es1 es2 (SAEqThere sa) ja eqXs eqEs eq1 eq2 =
+    completeSlotNomEnv slots (ArgCo ko1 : env1) (ArgCo ko2 : env2) xs1 xs2 kos1 kos2 es1 es2 sa (ACons2 joinNomRefl ja) eqXs eqEs eq1 eq2
+completeSlotNomEnv (SEq (MkEqn _ _) : _) _ _ _ _ [] _ _ _ (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SEq (MkEqn _ _) : _) _ _ _ _ (RARep _ : _) _ _ _ (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SEq (MkEqn _ _) : _) _ _ _ _ (RAPhant _ _ : _) _ _ _ (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) [] _ _ (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) (RARep _ : _) _ _ (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) (RAPhant _ _ : _) _ _ (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SEqR (MkEqn _ _) : slots) env1 env2 xs1 xs2 (_ : kos1) (_ : kos2) es1 es2 (SAEqThereRep sa) ja eqXs eqEs eq1 eq2 =
+    completeSlotNomEnv slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sa ja eqXs eqEs eq1 eq2
+completeSlotNomEnv (SEqR (MkEqn _ _) : _) _ _ _ _ [] _ _ _ (SAEqThereRep _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SEqR (MkEqn _ _) : _) _ _ _ _ (_ : _) [] _ _ (SAEqThereRep _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SField f : _) env1 env2 _ _ _ _ _ _ SAFieldHere ja _ _ Refl Refl =
     case eraseSubstParamsD Zero env1 f of
         Refl -> case eraseSubstParamsD Zero env2 f of
             Refl -> joinNomSubstParamsU (eraseArgs env1) (eraseArgs env2) (eraseTy f) ja
-completeSlotNomEnv (SField _ : slots) env1 env2 xs1 xs2 (_ : es1) (_ : es2) (SAFieldThere sa) ja eqXs Refl eq1 eq2 =
-    completeSlotNomEnv slots env1 env2 xs1 xs2 es1 es2 sa ja eqXs Refl eq1 eq2
-completeSlotNomEnv (SPrimField _ : slots) env1 env2 xs1 xs2 (_ : es1) (_ : es2) (SAPrimThere sa) ja eqXs Refl eq1 eq2 =
-    completeSlotNomEnv slots env1 env2 xs1 xs2 es1 es2 sa ja eqXs Refl eq1 eq2
-completeSlotNomEnv (SField _ : _) _ _ _ _ [] _ (SAFieldThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotNomEnv (SPrimField _ : _) _ _ _ _ [] _ (SAPrimThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotNomEnv (SField _ : _) _ _ _ _ (_ : _) [] (SAFieldThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotNomEnv (SPrimField _ : _) _ _ _ _ (_ : _) [] (SAPrimThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotNomEnv (SRField f : _) env1 env2 _ _ _ _ SAFieldRHere ja _ _ Refl Refl =
+completeSlotNomEnv (SField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (_ : es1) (_ : es2) (SAFieldThere sa) ja eqXs Refl eq1 eq2 =
+    completeSlotNomEnv slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sa ja eqXs Refl eq1 eq2
+completeSlotNomEnv (SPrimField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (_ : es1) (_ : es2) (SAPrimThere sa) ja eqXs Refl eq1 eq2 =
+    completeSlotNomEnv slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sa ja eqXs Refl eq1 eq2
+completeSlotNomEnv (SField _ : _) _ _ _ _ _ _ [] _ (SAFieldThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SPrimField _ : _) _ _ _ _ _ _ [] _ (SAPrimThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SField _ : _) _ _ _ _ _ _ (_ : _) [] (SAFieldThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SPrimField _ : _) _ _ _ _ _ _ (_ : _) [] (SAPrimThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SRField f : _) env1 env2 _ _ _ _ _ _ SAFieldRHere ja _ _ Refl Refl =
     case eraseSubstParamsD Zero env1 f of
         Refl -> case eraseSubstParamsD Zero env2 f of
             Refl -> joinNomSubstParamsU (eraseArgs env1) (eraseArgs env2) (eraseTy f) ja
-completeSlotNomEnv (SRField _ : slots) env1 env2 xs1 xs2 (e1 : es1) (e2 : es2) (SAFieldRThere sa) ja eqXs Refl eq1 eq2 =
+completeSlotNomEnv (SRField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (e1 : es1) (e2 : es2) (SAFieldRThere sa) ja eqXs Refl eq1 eq2 =
     case eraseReflect e1 of
         Refl -> case eraseReflect e2 of
             Refl ->
@@ -1456,6 +1464,8 @@ completeSlotNomEnv (SRField _ : slots) env1 env2 xs1 xs2 (e1 : es1) (e2 : es2) (
                     (ArgTy (reflect e2) : env2)
                     xs1
                     xs2
+                    kos1
+                    kos2
                     es1
                     es2
                     sa
@@ -1464,40 +1474,40 @@ completeSlotNomEnv (SRField _ : slots) env1 env2 xs1 xs2 (e1 : es1) (e2 : es2) (
                     Refl
                     eq1
                     eq2
-completeSlotNomEnv (SRField _ : _) _ _ _ _ [] _ (SAFieldRThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotNomEnv (SRField _ : _) _ _ _ _ (_ : _) [] (SAFieldRThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotNomEnv (SRField _ : _) _ _ _ _ _ _ [] _ (SAFieldRThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotNomEnv (SRField _ : _) _ _ _ _ _ _ (_ : _) [] (SAFieldRThere _) _ _ _ _ eq2 = case eq2 of {}
 
 -- | 'completeSlotNomEnv' at environments of type entries.
 completeSlotNom ::
     forall k f r t1 t2 sig.
-    foreach (slots :: List Slot) (env1 :: List Ty) (env2 :: List Ty) (xs1 :: List Ty) (xs2 :: List Ty) (es1 :: List Expr) (es2 :: List Expr) ->
+    foreach (slots :: List Slot) (env1 :: List Ty) (env2 :: List Ty) (xs1 :: List Ty) (xs2 :: List Ty) (kos1 :: List RArg) (kos2 :: List RArg) (es1 :: List Expr) (es2 :: List Expr) ->
     SlotAt slots k f r ->
     JoinArgsNom sig (eraseTys env1) (eraseTys env2) ->
     eraseTys xs1 :~: eraseTys xs2 ->
     eraseEs es1 :~: eraseEs es2 ->
-    instSlotAt slots k (tyArgs env1) xs1 es1 :~: Just t1 ->
-    instSlotAt slots k (tyArgs env2) xs2 es2 :~: Just t2 ->
+    instSlotAt slots k (tyArgs env1) xs1 kos1 es1 :~: Just t1 ->
+    instSlotAt slots k (tyArgs env2) xs2 kos2 es2 :~: Just t2 ->
     JoinNom sig (eraseTy t1) (eraseTy t2)
-completeSlotNom slots env1 env2 xs1 xs2 es1 es2 sa ja eqXs eqEs eq1 eq2 = case eraseTyArgs env1 of
+completeSlotNom slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sa ja eqXs eqEs eq1 eq2 = case eraseTyArgs env1 of
     Refl -> case eraseTyArgs env2 of
-        Refl -> completeSlotNomEnv slots (tyArgs env1) (tyArgs env2) xs1 xs2 es1 es2 sa ja eqXs eqEs eq1 eq2
+        Refl -> completeSlotNomEnv slots (tyArgs env1) (tyArgs env2) xs1 xs2 kos1 kos2 es1 es2 sa ja eqXs eqEs eq1 eq2
 
 -- | Role-sound completeness along 'RoleSlots', 'SlotAt', and 'instSlotAt'.
 completeSlotRoleEnv ::
     forall k f r t1 t2.
-    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (slots :: List Slot) (env1 :: List Arg) (env2 :: List Arg) (xs1 :: List Ty) (xs2 :: List Ty) (es1 :: List Expr) (es2 :: List Expr) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (slots :: List Slot) (env1 :: List Arg) (env2 :: List Arg) (xs1 :: List Ty) (xs2 :: List Ty) (kos1 :: List RArg) (kos2 :: List RArg) (es1 :: List Expr) (es2 :: List Expr) ->
     sameLenU rs (eraseArgs env1) :~: True ->
     RoleSlots rt rs slots ->
     SlotAt slots k f r ->
     JoinRoleArgs sig rt rs (eraseArgs env1) (eraseArgs env2) ->
     eraseTys xs1 :~: eraseTys xs2 ->
     eraseEs es1 :~: eraseEs es2 ->
-    instSlotAt slots k env1 xs1 es1 :~: Just t1 ->
-    instSlotAt slots k env2 xs2 es2 :~: Just t2 ->
+    instSlotAt slots k env1 xs1 kos1 es1 :~: Just t1 ->
+    instSlotAt slots k env2 xs2 kos2 es2 :~: Just t2 ->
     JoinRole sig rt r (eraseTy t1) (eraseTy t2)
-completeSlotRoleEnv sig rt rs (SEx (KTy f) : _) env1 env2 _ _ _ _ sl (RSEx (RKTy rf) _) SAExKHere ja _ _ Refl Refl =
+completeSlotRoleEnv sig rt rs (SEx (KTy f) : _) env1 env2 _ _ _ _ _ _ sl (RSEx (RKTy rf) _) SAExKHere ja _ _ Refl Refl =
     joinRoleSubstParams sig rt rs env1 env2 f RNom sl ja rf
-completeSlotRoleEnv sig rt rs (SEx (KFun m k1 k2) : _) env1 env2 _ _ _ _ sl (RSEx (RKFun rm rk1 rk2) _) SAExArrHere ja _ _ Refl Refl =
+completeSlotRoleEnv sig rt rs (SEx (KFun m k1 k2) : _) env1 env2 _ _ _ _ _ _ sl (RSEx (RKFun rm rk1 rk2) _) SAExArrHere ja _ _ Refl Refl =
     JRNom
         ( joinNomNode
             (Succ (Succ Zero))
@@ -1506,47 +1516,55 @@ completeSlotRoleEnv sig rt rs (SEx (KFun m k1 k2) : _) env1 env2 _ _ _ _ sl (RSE
             [UNom (eraseTy (TTm (EMatch Unmatchable))), eraseKind (substParamsKindD Zero env2 (KFun m k1 k2)), UBind (eraseTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))]
             (ACons2 joinNomRefl (ACons2 (joinRoleSubstParamsKind sig rt rs env1 env2 (KFun m k1 k2) sl ja (RKFun rm rk1 rk2)) (ACons2 joinNomRefl ANil2)))
         )
-completeSlotRoleEnv sig rt rs (SEx KType : slots) env1 env2 (x1 : xs1) (x2 : xs2) es1 es2 sl (RSEx _ rest) (SAExTThere sa) ja Refl eqEs eq1 eq2 =
-    completeSlotRoleEnv sig rt (RNom : rs) slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 es1 es2 sl rest sa (JRACons (JRNom joinNomRefl) ja) Refl eqEs eq1 eq2
-completeSlotRoleEnv sig rt rs (SEx (KUnboxed _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) es1 es2 sl (RSEx _ rest) (SAExUThere sa) ja Refl eqEs eq1 eq2 =
-    completeSlotRoleEnv sig rt (RNom : rs) slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 es1 es2 sl rest sa (JRACons (JRNom joinNomRefl) ja) Refl eqEs eq1 eq2
-completeSlotRoleEnv _ _ _ (SEx KType : _) _ _ [] _ _ _ _ (RSEx _ _) (SAExTThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SEx (KUnboxed _) : _) _ _ [] _ _ _ _ (RSEx _ _) (SAExUThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SEx KType : _) _ _ (_ : _) [] _ _ _ (RSEx _ _) (SAExTThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotRoleEnv _ _ _ (SEx (KUnboxed _) : _) _ _ (_ : _) [] _ _ _ (RSEx _ _) (SAExUThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotRoleEnv sig rt rs (SEx (KTy _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) es1 es2 sl (RSEx _ rest) (SAExKThere sa) ja Refl eqEs eq1 eq2 =
-    completeSlotRoleEnv sig rt (RNom : rs) slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 es1 es2 sl rest sa (JRACons (JRNom joinNomRefl) ja) Refl eqEs eq1 eq2
-completeSlotRoleEnv _ _ _ (SEx (KTy _) : _) _ _ [] _ _ _ _ (RSEx _ _) (SAExKThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SEx (KTy _) : _) _ _ (_ : _) [] _ _ _ (RSEx _ _) (SAExKThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotRoleEnv sig rt rs (SEx (KFun _ _ _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) es1 es2 sl (RSEx _ rest) (SAExArrThere sa) ja Refl eqEs eq1 eq2 =
-    completeSlotRoleEnv sig rt (RNom : rs) slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 es1 es2 sl rest sa (JRACons (JRNom joinNomRefl) ja) Refl eqEs eq1 eq2
-completeSlotRoleEnv _ _ _ (SEx (KFun _ _ _) : _) _ _ [] _ _ _ _ (RSEx _ _) (SAExArrThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SEx (KFun _ _ _) : _) _ _ (_ : _) [] _ _ _ (RSEx _ _) (SAExArrThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotRoleEnv sig rt rs (SEq (MkEqn l _) : _) env1 env2 _ _ _ _ sl (RSEq rl _ _) SAEqL ja _ _ Refl Refl =
+completeSlotRoleEnv sig rt rs (SEx KType : slots) env1 env2 (x1 : xs1) (x2 : xs2) kos1 kos2 es1 es2 sl (RSEx _ rest) (SAExTThere sa) ja Refl eqEs eq1 eq2 =
+    completeSlotRoleEnv sig rt (RNom : rs) slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 kos1 kos2 es1 es2 sl rest sa (JRACons (JRNom joinNomRefl) ja) Refl eqEs eq1 eq2
+completeSlotRoleEnv sig rt rs (SEx (KUnboxed _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) kos1 kos2 es1 es2 sl (RSEx _ rest) (SAExUThere sa) ja Refl eqEs eq1 eq2 =
+    completeSlotRoleEnv sig rt (RNom : rs) slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 kos1 kos2 es1 es2 sl rest sa (JRACons (JRNom joinNomRefl) ja) Refl eqEs eq1 eq2
+completeSlotRoleEnv _ _ _ (SEx KType : _) _ _ [] _ _ _ _ _ _ (RSEx _ _) (SAExTThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEx (KUnboxed _) : _) _ _ [] _ _ _ _ _ _ (RSEx _ _) (SAExUThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEx KType : _) _ _ (_ : _) [] _ _ _ _ _ (RSEx _ _) (SAExTThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv _ _ _ (SEx (KUnboxed _) : _) _ _ (_ : _) [] _ _ _ _ _ (RSEx _ _) (SAExUThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv sig rt rs (SEx (KTy _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) kos1 kos2 es1 es2 sl (RSEx _ rest) (SAExKThere sa) ja Refl eqEs eq1 eq2 =
+    completeSlotRoleEnv sig rt (RNom : rs) slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 kos1 kos2 es1 es2 sl rest sa (JRACons (JRNom joinNomRefl) ja) Refl eqEs eq1 eq2
+completeSlotRoleEnv _ _ _ (SEx (KTy _) : _) _ _ [] _ _ _ _ _ _ (RSEx _ _) (SAExKThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEx (KTy _) : _) _ _ (_ : _) [] _ _ _ _ _ (RSEx _ _) (SAExKThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv sig rt rs (SEx (KFun _ _ _) : slots) env1 env2 (x1 : xs1) (x2 : xs2) kos1 kos2 es1 es2 sl (RSEx _ rest) (SAExArrThere sa) ja Refl eqEs eq1 eq2 =
+    completeSlotRoleEnv sig rt (RNom : rs) slots (ArgTy x1 : env1) (ArgTy x2 : env2) xs1 xs2 kos1 kos2 es1 es2 sl rest sa (JRACons (JRNom joinNomRefl) ja) Refl eqEs eq1 eq2
+completeSlotRoleEnv _ _ _ (SEx (KFun _ _ _) : _) _ _ [] _ _ _ _ _ _ (RSEx _ _) (SAExArrThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEx (KFun _ _ _) : _) _ _ (_ : _) [] _ _ _ _ _ (RSEx _ _) (SAExArrThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv sig rt rs (SEq (MkEqn l _) : _) env1 env2 _ _ _ _ _ _ sl (RSEq rl _ _) SAEqL ja _ _ Refl Refl =
     joinRoleSubstParams sig rt rs env1 env2 l RNom sl ja rl
-completeSlotRoleEnv sig rt rs (SEqR (MkEqn l _) : _) env1 env2 _ _ _ _ sl (RSEqR rl _ _) SAEqLRep ja _ _ Refl Refl =
+completeSlotRoleEnv sig rt rs (SEqR (MkEqn l _) : _) env1 env2 _ _ _ _ _ _ sl (RSEqR rl _ _) SAEqLRep ja _ _ Refl Refl =
     joinRoleSubstParams sig rt rs env1 env2 l RRep sl ja rl
-completeSlotRoleEnv sig rt rs (SEq (MkEqn _ rt0) : _) env1 env2 _ _ _ _ sl (RSEq _ rr _) SAEqR ja _ _ Refl Refl =
+completeSlotRoleEnv sig rt rs (SEq (MkEqn _ rt0) : _) env1 env2 _ _ _ _ _ _ sl (RSEq _ rr _) SAEqR ja _ _ Refl Refl =
     joinRoleSubstParams sig rt rs env1 env2 rt0 RNom sl ja rr
-completeSlotRoleEnv sig rt rs (SEqR (MkEqn _ rt0) : _) env1 env2 _ _ _ _ sl (RSEqR _ rr _) SAEqRRep ja _ _ Refl Refl =
+completeSlotRoleEnv sig rt rs (SEqR (MkEqn _ rt0) : _) env1 env2 _ _ _ _ _ _ sl (RSEqR _ rr _) SAEqRRep ja _ _ Refl Refl =
     joinRoleSubstParams sig rt rs env1 env2 rt0 RRep sl ja rr
-completeSlotRoleEnv sig rt rs (SEq (MkEqn _ _) : slots) env1 env2 xs1 xs2 es1 es2 sl (RSEq _ _ rest) (SAEqThere sa) ja eqXs eqEs eq1 eq2 =
-    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 es1 es2 sl rest sa ja eqXs eqEs eq1 eq2
-completeSlotRoleEnv sig rt rs (SEqR (MkEqn _ _) : slots) env1 env2 xs1 xs2 es1 es2 sl (RSEqR _ _ rest) (SAEqThereRep sa) ja eqXs eqEs eq1 eq2 =
-    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 es1 es2 sl rest sa ja eqXs eqEs eq1 eq2
-completeSlotRoleEnv sig rt rs (SField f : _) env1 env2 _ _ _ _ sl (RSField rf _) SAFieldHere ja _ _ Refl Refl =
+completeSlotRoleEnv sig rt rs (SEq (MkEqn _ _) : slots) env1 env2 xs1 xs2 (RANom ko1 : kos1) (RANom ko2 : kos2) es1 es2 sl (RSEq _ _ rest) (SAEqThere sa) ja eqXs eqEs eq1 eq2 =
+    completeSlotRoleEnv sig rt (RNom : rs) slots (ArgCo ko1 : env1) (ArgCo ko2 : env2) xs1 xs2 kos1 kos2 es1 es2 sl rest sa (JRACons (JRNom joinNomRefl) ja) eqXs eqEs eq1 eq2
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ [] _ _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RARep _ : _) _ _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RAPhant _ _ : _) _ _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) [] _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) (RARep _ : _) _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv _ _ _ (SEq (MkEqn _ _) : _) _ _ _ _ (RANom _ : _) (RAPhant _ _ : _) _ _ _ (RSEq _ _ _) (SAEqThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv sig rt rs (SEqR (MkEqn _ _) : slots) env1 env2 xs1 xs2 (_ : kos1) (_ : kos2) es1 es2 sl (RSEqR _ _ rest) (SAEqThereRep sa) ja eqXs eqEs eq1 eq2 =
+    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rest sa ja eqXs eqEs eq1 eq2
+completeSlotRoleEnv _ _ _ (SEqR (MkEqn _ _) : _) _ _ _ _ [] _ _ _ _ (RSEqR _ _ _) (SAEqThereRep _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SEqR (MkEqn _ _) : _) _ _ _ _ (_ : _) [] _ _ _ (RSEqR _ _ _) (SAEqThereRep _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv sig rt rs (SField f : _) env1 env2 _ _ _ _ _ _ sl (RSField rf _) SAFieldHere ja _ _ Refl Refl =
     joinRoleSubstParams sig rt rs env1 env2 f RRep sl ja rf
-completeSlotRoleEnv sig rt rs (SField _ : slots) env1 env2 xs1 xs2 (_ : es1) (_ : es2) sl (RSField _ rest) (SAFieldThere sa) ja eqXs Refl eq1 eq2 =
-    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 es1 es2 sl rest sa ja eqXs Refl eq1 eq2
-completeSlotRoleEnv sig rt rs (SPrimField _ : slots) env1 env2 xs1 xs2 (_ : es1) (_ : es2) sl (RSPrim rest) (SAPrimThere sa) ja eqXs Refl eq1 eq2 =
-    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 es1 es2 sl rest sa ja eqXs Refl eq1 eq2
-completeSlotRoleEnv _ _ _ (SField _ : _) _ _ _ _ [] _ _ (RSField _ _) (SAFieldThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SPrimField _ : _) _ _ _ _ [] _ _ (RSPrim _) (SAPrimThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SField _ : _) _ _ _ _ (_ : _) [] _ (RSField _ _) (SAFieldThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotRoleEnv _ _ _ (SPrimField _ : _) _ _ _ _ (_ : _) [] _ (RSPrim _) (SAPrimThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotRoleEnv sig rt rs (SRField f : _) env1 env2 _ _ _ _ sl (RSFieldR rf _) SAFieldRHere ja _ _ Refl Refl =
+completeSlotRoleEnv sig rt rs (SField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (_ : es1) (_ : es2) sl (RSField _ rest) (SAFieldThere sa) ja eqXs Refl eq1 eq2 =
+    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rest sa ja eqXs Refl eq1 eq2
+completeSlotRoleEnv sig rt rs (SPrimField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (_ : es1) (_ : es2) sl (RSPrim rest) (SAPrimThere sa) ja eqXs Refl eq1 eq2 =
+    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rest sa ja eqXs Refl eq1 eq2
+completeSlotRoleEnv _ _ _ (SField _ : _) _ _ _ _ _ _ [] _ _ (RSField _ _) (SAFieldThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SPrimField _ : _) _ _ _ _ _ _ [] _ _ (RSPrim _) (SAPrimThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SField _ : _) _ _ _ _ _ _ (_ : _) [] _ (RSField _ _) (SAFieldThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv _ _ _ (SPrimField _ : _) _ _ _ _ _ _ (_ : _) [] _ (RSPrim _) (SAPrimThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv sig rt rs (SRField f : _) env1 env2 _ _ _ _ _ _ sl (RSFieldR rf _) SAFieldRHere ja _ _ Refl Refl =
     joinRoleSubstParams sig rt rs env1 env2 f RRep sl ja rf
-completeSlotRoleEnv sig rt rs (SRField _ : slots) env1 env2 xs1 xs2 (e1 : es1) (e2 : es2) sl (RSFieldR _ rest) (SAFieldRThere sa) ja eqXs Refl eq1 eq2 =
+completeSlotRoleEnv sig rt rs (SRField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (e1 : es1) (e2 : es2) sl (RSFieldR _ rest) (SAFieldRThere sa) ja eqXs Refl eq1 eq2 =
     case eraseReflect e1 of
         Refl -> case eraseReflect e2 of
             Refl ->
@@ -1559,6 +1577,8 @@ completeSlotRoleEnv sig rt rs (SRField _ : slots) env1 env2 xs1 xs2 (e1 : es1) (
                     (ArgTy (reflect e2) : env2)
                     xs1
                     xs2
+                    kos1
+                    kos2
                     es1
                     es2
                     sl
@@ -1569,25 +1589,25 @@ completeSlotRoleEnv sig rt rs (SRField _ : slots) env1 env2 xs1 xs2 (e1 : es1) (
                     Refl
                     eq1
                     eq2
-completeSlotRoleEnv _ _ _ (SRField _ : _) _ _ _ _ [] _ _ (RSFieldR _ _) (SAFieldRThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SRField _ : _) _ _ _ _ (_ : _) [] _ (RSFieldR _ _) (SAFieldRThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv _ _ _ (SRField _ : _) _ _ _ _ _ _ [] _ _ (RSFieldR _ _) (SAFieldRThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SRField _ : _) _ _ _ _ _ _ (_ : _) [] _ (RSFieldR _ _) (SAFieldRThere _) _ _ _ _ eq2 = case eq2 of {}
 
 -- | 'completeSlotRoleEnv' at environments of type entries.
 completeSlotRole ::
     forall k f r t1 t2.
-    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (slots :: List Slot) (env1 :: List Ty) (env2 :: List Ty) (xs1 :: List Ty) (xs2 :: List Ty) (es1 :: List Expr) (es2 :: List Expr) ->
+    foreach (sig :: Sig) (rt :: RoleTable) (rs :: List Role) (slots :: List Slot) (env1 :: List Ty) (env2 :: List Ty) (xs1 :: List Ty) (xs2 :: List Ty) (kos1 :: List RArg) (kos2 :: List RArg) (es1 :: List Expr) (es2 :: List Expr) ->
     sameLenU rs (eraseTys env1) :~: True ->
     RoleSlots rt rs slots ->
     SlotAt slots k f r ->
     JoinRoleArgs sig rt rs (eraseTys env1) (eraseTys env2) ->
     eraseTys xs1 :~: eraseTys xs2 ->
     eraseEs es1 :~: eraseEs es2 ->
-    instSlotAt slots k (tyArgs env1) xs1 es1 :~: Just t1 ->
-    instSlotAt slots k (tyArgs env2) xs2 es2 :~: Just t2 ->
+    instSlotAt slots k (tyArgs env1) xs1 kos1 es1 :~: Just t1 ->
+    instSlotAt slots k (tyArgs env2) xs2 kos2 es2 :~: Just t2 ->
     JoinRole sig rt r (eraseTy t1) (eraseTy t2)
-completeSlotRole sig rt rs slots env1 env2 xs1 xs2 es1 es2 sl rsl sa ja eqXs eqEs eq1 eq2 = case eraseTyArgs env1 of
+completeSlotRole sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rsl sa ja eqXs eqEs eq1 eq2 = case eraseTyArgs env1 of
     Refl -> case eraseTyArgs env2 of
-        Refl -> completeSlotRoleEnv sig rt rs slots (tyArgs env1) (tyArgs env2) xs1 xs2 es1 es2 sl rsl sa ja eqXs eqEs eq1 eq2
+        Refl -> completeSlotRoleEnv sig rt rs slots (tyArgs env1) (tyArgs env2) xs1 xs2 kos1 kos2 es1 es2 sl rsl sa ja eqXs eqEs eq1 eq2
 
 -- | Completeness for nominal coercions in any context with no coercion variables.
 completeN ::
@@ -1673,6 +1693,8 @@ completeN sig rt g (CoField j _ xs kos es co) ws lr nc (CField c eq1 eq2 ld lc s
                                                     (revTys ts2)
                                                     xs
                                                     (pushXsOrd (slotOrder slots) j co xs Zero xs kos es)
+                                                    kos
+                                                    (pushKosOrd (slotOrder slots) j co xs Zero kos es kos es)
                                                     es
                                                     (pushEsOrd (slotOrder slots) j co xs Zero kos es kos es)
                                                     sa
@@ -1892,12 +1914,13 @@ completeFieldNom ::
     sameLenKinds ks ts1 :~: True ->
     SlotAt slots k f RNom ->
     SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
-    instSlotAt slots k (tyArgs (revTys ts1)) xs es :~: Just t1 ->
+    instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
     instSlotAt
         slots
         k
         (tyArgs (revTys ts2))
         (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+        (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
         (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
         :~: Just t2 ->
     JoinNom sig (eraseTy t1) (eraseTy t2)
@@ -1937,6 +1960,8 @@ completeFieldNom sig rt g j xs kos es rco ws lr@(MkLeastRoles rsig _) nc d eqSp1
                                                                             (revTys ts2)
                                                                             xs
                                                                             (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                                            kos
+                                                                            (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
                                                                             es
                                                                             (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
                                                                             (sameLenURev (rolesOf rt d') (eraseTys ts1) slU)
@@ -1967,12 +1992,13 @@ completeFieldRep ::
     sameLenKinds ks ts1 :~: True ->
     SlotAt slots k f r ->
     SlotsOk sig g slots xs kos es (tyArgs (revTys ts1)) ->
-    instSlotAt slots k (tyArgs (revTys ts1)) xs es :~: Just t1 ->
+    instSlotAt slots k (tyArgs (revTys ts1)) xs kos es :~: Just t1 ->
     instSlotAt
         slots
         k
         (tyArgs (revTys ts2))
         (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+        (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
         (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
         :~: Just t2 ->
     JoinRep sig rt (eraseTy t1) (eraseTy t2)
@@ -2002,13 +2028,14 @@ completeFieldRep sig rt g j k xs kos es rco ws lr@(MkLeastRoles rsig _) nc d eqS
                                                                 ld
                                                                 (completeR sig rt g rco ws lr nc d) of
                                                                 NodeJoinRepData jaParams -> case slotAtRole sa of
-                                                                    Is r0 -> case justVal (instSlotAt slots k (tyArgs (revTys ts1)) xs es) eq1 of
+                                                                    Is r0 -> case justVal (instSlotAt slots k (tyArgs (revTys ts1)) xs kos es) eq1 of
                                                                         Is t1' -> case justVal
                                                                             ( instSlotAt
                                                                                 slots
                                                                                 k
                                                                                 (tyArgs (revTys ts2))
                                                                                 (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                                                (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
                                                                                 (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
                                                                             )
                                                                             eq2 of
@@ -2031,6 +2058,8 @@ completeFieldRep sig rt g j k xs kos es rco ws lr@(MkLeastRoles rsig _) nc d eqS
                                                                                             (revTys ts2)
                                                                                             xs
                                                                                             (pushXsOrdR (slotOrder slots) j rco xs Zero xs kos es)
+                                                                                            kos
+                                                                                            (pushKosOrdR (slotOrder slots) j rco xs Zero kos es kos es)
                                                                                             es
                                                                                             (pushEsOrdR (slotOrder slots) j rco xs Zero kos es kos es)
                                                                                             (sameLenURev (rolesOf rt d') (eraseTys ts1) slU)

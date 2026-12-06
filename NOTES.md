@@ -1102,6 +1102,31 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   does not depend on the coercions of the entries.
 * **`.ohs`.** Format version 3 adds the node `NTCo`.
 
+### Nominal equality binders in constructor telescopes (Slice 9b-1, step 2)
+
+* **`SEq` binds its nominal coercion.** Each `SEq (MkEqn l r)` slot extends the
+  telescope context in `WfSlots` with `ECoer l r`, extends `RoleSlots` with
+  `RNom`, pushes `ArgCo ko` in `SlotsOk`, `envTysFrom`, and `instSlotAt`, and
+  pushes `ArgCo (CoVar Zero)` in `galtTy`. Later slots in the same constructor
+  can refer to that coercion variable (for example in `ECast` inside a `TTm`
+  type index).
+* **`SEqR` does not bind.** A representational equality slot `SEqR` pushes no
+  entry onto the telescope context or parameter environment. `envTysFrom` and
+  `instSlotAt` still consume one element of the coercion argument list `kos` so
+  that `kos` stays aligned when `SEqR` precedes `SEq`.
+* **Scope bounds in `WfSlots`.** Every slot type and kind in `WfSlots` uses
+  `I.Bounds (lenCtx ps) (lenCtx ps)` instead of `I.Bounds Zero (lenCtx ps)` so
+  that coercion variables bound by earlier `SEq` slots are in scope. The
+  preservation proof generalizes `EnvOk` (with `EnvCo`), `SlotPrefix`,
+  `iterSubst*`, and `AllCanonArgs` to `List Arg`.
+* **Promoted constructors stay vanilla-only.** `TPro` and `KPro` continue to
+  cover all-field constructors (`FieldsOf`). Promoted constructors whose
+  telescopes contain `SEq` or `SRField` use `TTm (ECon ...)` via `KTm (TyCon
+  ...)`.
+* **Endpoint kinding for field projections.** `DHCore.Dep.Check.FieldKinds`
+  closes `SEq` slots with `TCoArr` (`coerBinder`) and instantiates them through
+  `CoInput`, `castCoer`, and `openCoer` (`HitCoer`).
+
 ## Compiler limitations and bugs
 
 `repros/check-repros.sh` runs every repro and reports whether it still
