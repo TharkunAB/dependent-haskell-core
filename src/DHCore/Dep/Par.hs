@@ -1874,10 +1874,11 @@ parLitCase l keys arms def = case eraseSubstE Zero (RANom (CoRefl (TAll (TTm (EM
 
 -- | An observed strict field preserves nominal parallel reduction under its constant function.
 fieldPar ::
+    forall g fs.
     foreach (sig :: Sig) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) ->
-    FieldStep ELit (PrimFieldReduction sig) ord es fs -> ParsNom sig (conArgsUOrd ord xs kos es) (conArgsUOrd ord xs kos fs)
+    FieldStep ELit (PrimFieldReduction sig g) ord es fs -> ParsNom sig (conArgsUOrd ord xs kos es) (conArgsUOrd ord xs kos fs)
 fieldPar sig (TagPrim : ord) xs kos (e : es) (FieldHere (FieldReduces st)) = PNCons (PNLam (parNomShift Zero (eraseE e) (stepParNom sig e st))) (parNomRefls (conArgsUOrd ord xs kos es))
-fieldPar sig (TagPrim : ord) xs kos (ECastR (ELit l) _ : es) (FieldHere FieldDropsCast) = parNomRefls (conArgsUOrd (TagPrim : ord) xs kos (ELit l : es))
+fieldPar sig (TagPrim : ord) xs kos (ECastR (ELit l) _ : es) (FieldHere (FieldDropsCast _)) = parNomRefls (conArgsUOrd (TagPrim : ord) xs kos (ELit l : es))
 fieldPar sig (TagPrim : ord) xs kos (ELit l : es) (FieldPastPrim s) = PNCons (parNomRefl (ULam (shiftU Zero (ULit l)))) (fieldPar sig ord xs kos es s)
 fieldPar sig (TagTm : ord) xs kos (e : es) (FieldPastLazy LazyTm s) = PNCons (parNomRefl (eraseE e)) (fieldPar sig ord xs kos es s)
 fieldPar sig (TagRet : ord) xs kos (e : es) (FieldPastLazy LazyRet s) = PNCons (parNomRefl (eraseE e)) (fieldPar sig ord xs kos es s)
@@ -1900,7 +1901,7 @@ fieldPar _ (TagTyArr : _) _ _ _ (FieldPastLazy t _) = case t of {}
 fieldPar _ (TagCo : _) _ _ _ (FieldPastLazy t _) = case t of {}
 
 -- | Every evaluation step is one 'ParNom' step of the erasure.
-stepParNom :: forall e'. foreach (sig :: Sig) (e :: Expr) -> Step sig e e' -> ParNom sig (eraseE e) (eraseE e')
+stepParNom :: forall g e'. foreach (sig :: Sig) (e :: Expr) -> Step sig g e e' -> ParNom sig (eraseE e) (eraseE e')
 stepParNom sig e st = case st of
     SConField change -> case e of ECon _ _ _ ord xs kos es -> PNCon (fieldPar sig ord xs kos es change)
     SBeta -> case e of
@@ -1931,7 +1932,7 @@ stepParNom sig e st = case st of
         ECast e0 _ -> stepParNom sig e0 st'
     SCastLam _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastCon _ _ -> case e of
+    SCastCon _ _ _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
     SCastMatch -> PNCon PNNil
     SCastLit -> case e of
@@ -1944,20 +1945,20 @@ stepParNom sig e st = case st of
     SObservedPack _ -> case e of
         EObservedCase schema p cur@(EPack _ w x) _ arms -> case eraseOpenArms w (EObservedField schema p cur) arms of
             Refl -> releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms)
-    SObservedCast _ -> case e of
+    SObservedCast _ _ -> case e of
         EObservedCase schema@(TExists _ k2 _) p cur@(ECastR pkg@(EPack (TExists _ k1 _) w x) co) _ arms ->
             let mark = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
              in case erasedPackWitness k2 w mark of
                     Refl -> case eraseOpenArms (adjustPackWitness k2 w mark) (EObservedField schema p cur) arms of Refl -> releaseObservation (eraseE p) (eraseTy w) (eraseE x) (eraseEs arms)
     SObservedFieldScrut st -> case e of EObservedField _ q _ -> PNOpen (stepParNom sig q st) PNVar
     SObservedFieldPack _ -> case e of EObservedField _ (EPack _ w x) _ -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
-    SObservedFieldCast _ -> case e of EObservedField _ (ECastR (EPack _ w x) _) _ -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
+    SObservedFieldCast _ _ -> case e of EObservedField _ (ECastR (EPack _ w x) _) _ -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
     SNestedScrut st' -> case e of
         EUnpackNested _ pkg _ arms -> PNOpen (stepParNom sig pkg st') (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
     SNestedPack _ -> case e of
         EUnpackNested _ (EPack _ w payload) _ arms -> case eraseOuterDemand w (eraseE payload) arms of
             Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms))))))
-    SNestedCast _ -> case e of
+    SNestedCast _ _ -> case e of
         EUnpackNested (TExists _ k2 _) (ECastR pkg@(EPack (TExists _ k1 _) w payload) co) _ arms ->
             let mark = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
              in case erasedPackWitness k2 w mark of
@@ -1968,7 +1969,7 @@ stepParNom sig e st = case st of
     SOpenCasePack _ -> case e of
         EUnpackCase _ (EPack _ w payload) _ arms -> case eraseDemandArms w (eraseE payload) arms of
             Refl -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE payload)) (parNomRefl (UCase (UVar Zero) (shiftUs Zero (eraseEs arms))))
-    SOpenCaseCast _ -> case e of
+    SOpenCaseCast _ _ -> case e of
         EUnpackCase (TExists _ k2 _) (ECastR pkg@(EPack (TExists _ k1 _) w payload) co) _ arms ->
             let mark = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
              in case erasedPackWitness k2 w mark of
@@ -1981,12 +1982,12 @@ stepParNom sig e st = case st of
         EPrivateField _ _ cur -> PNOpen (stepParNom sig cur st) PNVar
     SSuspendPack _ _ -> case e of
         EPrivateField _ _ (EPack _ w x) -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
-    SSuspendCast _ _ -> case e of
+    SSuspendCast _ _ _ -> case e of
         EPrivateField _ _ (ECastR (EPack _ w x) _) -> PNUnpack (parNomRefl (eraseTy w)) (parNomRefl (eraseE x)) PNVar
     SUnpackPack -> case e of
         EUnpackPack _ w payload body -> case eraseOpenPackBody w payload body of
             Refl -> PNBeta (parNomRefl (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))) (parNomRefl (eraseE payload))
-    SPush _ _ -> case e of
+    SPush _ _ _ -> case e of
         ECast (ECon _ j _ ord xs kos es) co -> PNCon (parsNomConArgsPush ord j co xs kos es xs Zero kos es)
     SCastNomR _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
@@ -1994,15 +1995,15 @@ stepParNom sig e st = case st of
         ECastR e0 _ -> stepParNom sig e0 st'
     SCastRTrans _ -> case e of
         ECastR e0 _ -> parNomRefl (eraseE e0)
-    SPushRCon _ _ -> case e of
+    SPushRCon _ _ _ -> case e of
         ECastR (ECon _ j _ ord xs kos es) rco -> PNCon (parsNomConArgsPushR ord j rco xs kos es xs Zero kos es)
     SPushRApp -> parNomRefl (eraseE e)
     SPushRAppR -> parNomRefl (eraseE e)
-    SPushRTApp -> parNomRefl (eraseE e)
-    SPushRTAppK -> case e of
+    SPushRTApp _ -> parNomRefl (eraseE e)
+    SPushRTAppK _ -> case e of
         ETApp _ t -> case eraseUnreflect t of
             Refl -> parNomRefl (eraseE e)
-    SPushRTAppArr -> parNomRefl (eraseE e)
+    SPushRTAppArr _ -> parNomRefl (eraseE e)
     SPushRCoApp -> parNomRefl (eraseE e)
     SPushRCoAppR -> parNomRefl (eraseE e)
     SCaseMatchScrut st' -> case e of
@@ -2019,7 +2020,7 @@ stepParNom sig e st = case st of
         ECaseLit e0 _ _ arms def -> PNCaseLit (stepParNom sig e0 st) (parNomRefls (eraseEs arms)) (parNomRefl (eraseE def))
     SLitCase -> case e of
         ECaseLit (ELit l) _ keys arms def -> parLitCase l keys arms def
-    SLitCaseCast -> case e of
+    SLitCaseCast _ -> case e of
         ECaseLit (ECastR (ELit l) _) _ keys arms def -> parLitCase l keys arms def
     SCaseScrut st' -> case e of
         ECase e0 _ alts -> PNCase (stepParNom sig e0 st') (parNomRefls (eraseEs alts))

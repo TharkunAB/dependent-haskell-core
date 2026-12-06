@@ -56,44 +56,54 @@ module DHCore.Dep.AppendixC.Strengthen (
     rcoStrengthen (..),
     tyStrengthen (..),
     stepStrengthen (..),
+    StrengthenStep (..),
+    StrengthenSteps (..),
+    WitnessStr (..),
+    valueStrengthenShift (..),
+    castRValStrengthenShift (..),
+    witnessStrengthenShift (..),
     stepStrengthenShift (..),
     stepStrengthenShiftEq (..),
+    stepsToStrengthenShift (..),
+    stepsToStrengthenShiftEq (..),
 ) where
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.AppendixC.Strengthen.Syntax (
     FunViewUnshift (..),
     InstSlotAtShiftInv (..),
+    LookupShiftEInv (..),
     LookupShiftTyInv (..),
     LookupStr (..),
     ShiftConSpineInv (..),
     ShiftTwoSwap (..),
-    StrengthenStep (..),
-    WitnessStr (..),
     apartStrengthen,
     freshZeroUnshift,
     funViewUnshift,
     instSlotAtShiftInv,
+    lamValueUnshift,
+    lookupShiftEInv,
     lookupShiftTyInv,
     lookupStrengthen,
+    readyUnshift,
     rigidHeadUnshift,
+    sameKindTagUnshift,
     selectedStrengthen,
+    shiftEInj,
     shiftKindInj,
     shiftSubstFreshCo,
     shiftSubstFreshE,
     shiftSubstFreshK,
     shiftSubstFreshRCo,
     shiftSubstFreshTy,
+    shiftTConSpineCastInv,
     shiftTConSpineInv,
     shiftTwoSwap,
     shiftTyInj,
     shiftTysInj,
-    stepStrengthenShift,
-    stepStrengthenShiftEq,
-    stepsToStrengthenShiftEq,
     typeRetKindUnshift,
-    valueStrengthenShift,
-    witnessStrengthenShift,
+    unshiftE,
+    unshiftTy,
  )
 import DHCore.Dep.Context (
     Insert (..),
@@ -108,23 +118,36 @@ import DHCore.Dep.Context (
     tConSpineConApp,
     tConSpineSound,
  )
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends (applyOrd (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Erase (eraseShiftTys, eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Fresh (FreshCo, FreshE, FreshK, FreshRCo, FreshTy)
 import DHCore.Dep.Lemmas (shiftInstK, shiftInstTy, shiftShiftTy, shiftShiftTys)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftTyArgs)
-import DHCore.Dep.Prim (litType (..), primRep (..))
+import DHCore.Dep.Prim (PrimTy, litType (..), primRep (..))
+import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained (mkRetFun (..), shiftRetFun)
 import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Slot (..), galtTy (..), slotOrder (..))
-import DHCore.Dep.Step (Step)
+import DHCore.Dep.Step (
+    CastRValue (..),
+    LamValue (..),
+    PackedWitness (..),
+    PrimFieldReduction (..),
+    Step (..),
+    StepsTo,
+    Value (..),
+    pushedParts (..),
+    stepTarget,
+    stepUnique,
+ )
 import DHCore.Dep.StepLemmas (
     shiftAdjusted,
     shiftApplyTyArgs,
     shiftCall,
     shiftCohRepl,
     shiftPackInst,
+    shiftPackWitness,
     shiftPiDRight,
     shiftPushEsOrd,
     shiftPushEsOrdR,
@@ -138,6 +161,7 @@ import DHCore.Dep.StepLemmas (
     shiftUnreflects,
     shiftWitnessInst,
  )
+import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
@@ -146,6 +170,7 @@ import DHCore.Dep.Syntax (
     MatchFlag (..),
     RArg (..),
     RCo (..),
+    SlotTag,
     Ty (..),
     adjustPackWitness (..),
     altTy (..),
@@ -158,6 +183,8 @@ import DHCore.Dep.Syntax (
     instTm (..),
     instTy (..),
     lowerTy (..),
+    openPackArms (..),
+    openPackBody (..),
     reflect (..),
     repRepl (..),
     retainedCaseTerm (..),
@@ -170,10 +197,12 @@ import DHCore.Dep.Syntax (
     shiftKind (..),
     shiftRArgs (..),
     shiftRCo (..),
+    shiftRepl (..),
     shiftTy (..),
     shiftTys (..),
     substCo (..),
     substE (..),
+    substEs (..),
     substKind (..),
     substParams (..),
     substParamsD (..),
@@ -215,9 +244,10 @@ import DHCore.Dep.Typing (
     sameLenKindsShift,
     shiftEntry (..),
  )
-import DHCore.Dep.Weaken (consVal, shiftAltTy, shiftGAltTy)
+import DHCore.Dep.Weaken (consVal, shiftAltTy, shiftGAltTy, stepWk)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -788,7 +818,7 @@ coStrengthenShift sig c g (CoPro d i ts kos) ins (CPro ks) =
 coStrengthenShift sig c g (CoStep e e') ins (CStep st de') =
     case tyStrengthenShift sig c (relCtx g) e' (insertRel g ins) de' of
         StrengthenTy _ _ de0' -> case shiftReflect c e' of
-            Refl -> StrengthenCo (Is (TTm e)) (Is (reflect e')) Refl Refl (CStep (stepStrengthenShiftEq sig c e e' st) de0')
+            Refl -> StrengthenCo (Is (TTm e)) (Is (reflect e')) Refl Refl (CStep (stepStrengthenShiftEq sig c (relCtx g) e e' (insertRel g ins) st) de0')
 coStrengthenShift sig c g (CoNth _ co) ins (CNthCon d eq1 eq2 l1 l2) =
     case coStrengthenShift sig c g co ins d of
         StrengthenCo (Is u1) (Is u2) Refl Refl d0 ->
@@ -1213,7 +1243,7 @@ rcoStrengthenShift sig c g (RCoPackPush u1 u2 pkg@(EPack (TExists f k1 b1) w e) 
                                                         (Is (TAll (TTm (EMatch Unmatchable)) k2 TMatchability))
                                                         Refl
                                                         Refl
-                                                        (RCPackKind (valueStrengthenShift sig c e v) dp0 kt0 dc0)
+                                                        (RCPackKind (valueStrengthenShift sig c g e ins v) dp0 kt0 dc0)
 rcoStrengthenShift sig c g (RCoPackPush u1 u2 (EPack (TExists f k1 b1) w e) co) ins (RCPackField v dp kt dc) =
     case rcoStrengthenShift sig c g co ins dc of
         StrengthenRCo (Is src0) (Is target) eqSrc Refl dc0 -> case target of
@@ -1244,14 +1274,14 @@ rcoStrengthenShift sig c g (RCoPackPush u1 u2 (EPack (TExists f k1 b1) w e) co) 
                                                                     (Is (instTy b2 (adjustPackWitness k2 w (RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) (EPack (TExists f k1 b1) w e) co))))
                                                                     Refl
                                                                     Refl
-                                                                    (RCPackField (valueStrengthenShift sig c e v) dp0 kt0 dc0)
+                                                                    (RCPackField (valueStrengthenShift sig c g e ins v) dp0 kt0 dc0)
 rcoStrengthenShift sig c g (RCoReplay u1 u2 orig cur) ins (RCReplay trk obs dp dq kw tr) =
     case tyStrengthenShift sig c g orig ins dp of
         StrengthenTy (Is schema) Refl dp0 -> case schema of
             TExists f k b ->
                 case tyStrengthenShift sig c g cur ins dq of
                     StrengthenTy (Is schema2) eqs dq0 -> case shiftTyInj c (TExists f k b) schema2 eqs of
-                        Refl -> case witnessStrengthenShift sig c cur (TExists f k b) obs of
+                        Refl -> case witnessStrengthenShift sig c g cur (TExists f k b) ins obs of
                             WitnessStr (Is w) Refl obs0 ->
                                 case kindStrengthenShift sig c g w ins kw of
                                     StrengthenKind (Is kwk) eqk kw0 -> case shiftKindInj c k kwk eqk of
@@ -1265,7 +1295,7 @@ rcoStrengthenShift sig c g (RCoReplay u1 u2 orig cur) ins (RCReplay trk obs dp d
                                                                 (Is (instTy b (THidden orig)))
                                                                 Refl
                                                                 Refl
-                                                                (RCReplay (typeRetKindUnshift c k trk) obs0 dp0 dq0 kw0 (stepsToStrengthenShiftEq sig c orig cur tr))
+                                                                (RCReplay (typeRetKindUnshift c k trk) obs0 dp0 dq0 kw0 (stepsToStrengthenShiftEq sig c g orig cur ins tr))
 rcoStrengthenShift _ _ _ (RCoRefl t) _ RCRefl = StrengthenRCo (Is t) (Is t) Refl Refl RCRefl
 rcoStrengthenShift sig c g (RCoSym r) ins (RCSym d) = case rcoStrengthenShift sig c g r ins d of
     StrengthenRCo t1 t2 Refl Refl d0 -> StrengthenRCo t2 t1 Refl Refl (RCSym d0)
@@ -1715,16 +1745,16 @@ tyStrengthenShift sig c g (EPrivateField schema@(TExists _ k b) orig cur) ins (T
                                     StrengthenTy
                                         (Is (instTy b (THidden orig)))
                                         Refl
-                                        (TyPrivateField (typeRetKindUnshift c k trk) ks0 dp0 dq0 (stepsToStrengthenShiftEq sig c orig cur tr))
+                                        (TyPrivateField (typeRetKindUnshift c k trk) ks0 dp0 dq0 (stepsToStrengthenShiftEq sig c g orig cur ins tr))
 tyStrengthenShift sig c g (EObservedField schema@(TExists _ _ b) q z) ins (TyObservedField obs dq dz tr) =
-    case witnessStrengthenShift sig c z schema obs of
+    case witnessStrengthenShift sig c g z schema ins obs of
         WitnessStr (Is w) Refl obs0 ->
             case tyStrengthenShift sig c g q ins dq of
                 StrengthenTy (Is tq) eqq dq0 -> case shiftTyInj c schema tq eqq of
                     Refl -> case tyStrengthenShift sig c g z ins dz of
                         StrengthenTy (Is tz) eqz dz0 -> case shiftTyInj c schema tz eqz of
                             Refl -> case shiftWitnessInst c w b of
-                                Refl -> StrengthenTy (Is (instTy b w)) Refl (TyObservedField obs0 dq0 dz0 (stepsToStrengthenShiftEq sig c q z tr))
+                                Refl -> StrengthenTy (Is (instTy b w)) Refl (TyObservedField obs0 dq0 dz0 (stepsToStrengthenShiftEq sig c g q z ins tr))
 tyStrengthenShift sig c g (EObservedCase schema@(TExists f k b) orig cur r arms) ins (TyObservedCase (Is d) (Is ts') ks dp dq tr l ka kr da) =
     case shiftTConSpineInv (Succ c) b (tConSpineConApp d ts') of
         ShiftConSpineInv (Is ts) Refl spB -> case tConSpineSound b spB of
@@ -1749,7 +1779,7 @@ tyStrengthenShift sig c g (EObservedCase schema@(TExists f k b) orig cur r arms)
                                                                     ks0
                                                                     dp0
                                                                     dq0
-                                                                    (stepsToStrengthenShiftEq sig c orig cur tr)
+                                                                    (stepsToStrengthenShiftEq sig c g orig cur ins tr)
                                                                     l
                                                                     (kargsStrengthenShift sig (Succ c) (EType k : g) ts kinds [] (InsS ins) ka)
                                                                     (runtimeStrengthenShift sig c g r ins kr)
@@ -2238,15 +2268,520 @@ data StrengthenedTy sig c g e a where
         StrengthenedTy sig c g e a
 
 -- | Outcome of freshness-based strengthening of 'Step'.
-type StrengthenedStep :: Sig -> Nat -> Expr -> Expr -> Type
-data StrengthenedStep sig c e e' where
+type StrengthenedStep :: Sig -> Nat -> List Entry -> Expr -> Expr -> Type
+data StrengthenedStep sig c g e e' where
     StrengthenedStep ::
         Is e0 ->
         Is e0' ->
         e :~: shiftE c e0 ->
         e' :~: shiftE c e0' ->
-        Step sig e0 e0' ->
-        StrengthenedStep sig c e e'
+        Step sig g e0 e0' ->
+        StrengthenedStep sig c g e e'
+
+-- | Outcome of strengthening a 'PackedWitness' past a shift.
+type WitnessStr :: Sig -> Nat -> List Entry -> Expr -> Ty -> Ty -> Type
+data WitnessStr sig c g terminal schema w' where
+    WitnessStr ::
+        Is w ->
+        w' :~: shiftTy c w ->
+        PackedWitness sig g terminal schema w ->
+        WitnessStr sig c g terminal schema w'
+
+-- | Outcome of strengthening a single reduction step past a shift.
+type StrengthenStep :: Sig -> Nat -> List Entry -> Expr -> Expr -> Type
+data StrengthenStep sig c g e e' where
+    StrengthenStep ::
+        Is e0' ->
+        e' :~: shiftE c e0' ->
+        Step sig g e e0' ->
+        StrengthenStep sig c g e e'
+
+-- | Outcome of strengthening a multi-step reduction trace past a shift.
+type StrengthenSteps :: Sig -> Nat -> List Entry -> Expr -> Expr -> Type
+data StrengthenSteps sig c g e e' where
+    StrengthenSteps ::
+        Is e0' ->
+        e' :~: shiftE c e0' ->
+        StepsTo sig g e e0' ->
+        StrengthenSteps sig c g e e'
+
+-- | Witnessed target of a strengthened 'Step'.
+type StepFrom :: Sig -> List Entry -> Expr -> Type
+data StepFrom sig g e where
+    StepFrom :: foreach (e0' :: Expr) -> Step sig g e e0' -> StepFrom sig g e
+
+-- | Witnessed target of a strengthened strict-field reduction.
+type FieldStepFrom :: Sig -> List Entry -> List SlotTag -> List Expr -> Type
+data FieldStepFrom sig g ord es where
+    FieldStepFrom :: foreach (fs0 :: List Expr) -> FieldStep ELit (PrimFieldReduction sig g) ord es fs0 -> FieldStepFrom sig g ord es
+
+-- | Invert @TPrim p :~: shiftTy c u@.
+expectTPrim :: forall (p :: PrimTy). foreach (c :: Nat) (u :: Ty) -> TPrim p :~: shiftTy c u -> u :~: TPrim p
+expectTPrim _ (TPrim _) Refl = Refl
+expectTPrim _ (TVar _) eq = case eq of {}
+expectTPrim _ TMatchability eq = case eq of {}
+expectTPrim _ (THidden _) eq = case eq of {}
+expectTPrim _ (TArr _ _ _) eq = case eq of {}
+expectTPrim _ (TAll _ _ _) eq = case eq of {}
+expectTPrim _ (TExists _ _ _) eq = case eq of {}
+expectTPrim _ (TPi _ _ _) eq = case eq of {}
+expectTPrim _ (TCoArr _ _ _) eq = case eq of {}
+expectTPrim _ (TCoArrR _ _ _) eq = case eq of {}
+expectTPrim _ (TFam _ _) eq = case eq of {}
+expectTPrim _ (TCon _) eq = case eq of {}
+expectTPrim _ (TApp _ _) eq = case eq of {}
+expectTPrim _ (TCast _ _) eq = case eq of {}
+expectTPrim _ (TCo _) eq = case eq of {}
+expectTPrim _ (TPro _ _ _ _) eq = case eq of {}
+expectTPrim _ (TTm _) eq = case eq of {}
+
+-- | Contextual 'Value' strengthens past a shift.
+valueStrengthenShift ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (v :: Expr) ->
+    Insert c en g g' ->
+    Value sig g' (shiftE c v) ->
+    Value sig g v
+valueStrengthenShift _ _ _ (EMatch _) _ VMatch = VMatch
+valueStrengthenShift _ _ _ (ELam _ _) _ VLam = VLam
+valueStrengthenShift _ _ _ (ELamR _ _ _) _ VLamR = VLamR
+valueStrengthenShift _ _ _ (ETLam _ _) _ VTLam = VTLam
+valueStrengthenShift _ _ _ (ECoLam _ _ _) _ VCoLam = VCoLam
+valueStrengthenShift _ _ _ (ECoLamR _ _ _) _ VCoLamR = VCoLamR
+valueStrengthenShift _ c _ (ECon _ _ _ _ _ _ es) _ (VCon ready) = VCon (readyUnshift c es ready)
+valueStrengthenShift _ _ _ (ELit _) _ VLit = VLit
+valueStrengthenShift sig c g (EPack _ _ payload) ins (VPack vp) = VPack (valueStrengthenShift sig c g payload ins vp)
+valueStrengthenShift sig c g (ECastR body rco) ins (VCastR crv) = VCastR (castRValStrengthenShift sig c g body rco ins crv)
+valueStrengthenShift _ _ _ (EVar _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EApp _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ETApp _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ECoApp _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ECoAppR _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ECast _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ECase _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ECaseR _ _ _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ECaseMatch _ _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ECaseLit _ _ _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EUnpack _ _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EPrivateField _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EObservedCase _ _ _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EObservedField _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EUnpackNested _ _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EUnpackCase _ _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EUnpackPack _ _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ELet _ _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EFix _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (EAbsurd _ _) _ val = case val of {}
+valueStrengthenShift _ _ _ (ETy _) _ val = case val of {}
+
+-- | Contextual 'CastRValue' strengthens past a shift.
+castRValStrengthenShift ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (v :: Expr) (rco :: RCo) ->
+    Insert c en g g' ->
+    CastRValue sig g' (shiftE c v) (shiftRCo c rco) ->
+    CastRValue sig g v rco
+castRValStrengthenShift sig c g v rco ins crv = case crv of
+    CRVLam lv -> CRVLam (lamValueUnshift c v lv)
+    CRVMatch -> case unshiftE c v Refl of Refl -> CRVMatch
+    CRVLit -> case unshiftE c v Refl of Refl -> CRVLit
+    CRVPack vp -> case unshiftE c v Refl of
+        Refl -> case v of
+            EPack _ _ payload -> CRVPack (valueStrengthenShift sig c g payload ins vp)
+    CRVNew ready neq drco eq -> case unshiftE c v Refl of
+        Refl -> case v of
+            ECon _ _ _ _ _ _ es -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo _ (Is u20) _ Refl drco0 ->
+                    case shiftTConSpineInv c u20 eq of
+                        ShiftConSpineInv _ Refl eq0 -> CRVNew (readyUnshift c es ready) neq drco0 eq0
+    CRVCast ready drco eq -> case unshiftE c v Refl of
+        Refl -> case v of
+            ECon _ _ _ _ _ _ es -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo _ (Is u20) _ Refl drco0 -> CRVCast (readyUnshift c es ready) drco0 (shiftTConSpineCastInv c u20 eq)
+
+-- | Strengthen a contextual 'PackedWitness' past a shift.
+witnessStrengthenShift ::
+    forall en g' w'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (terminal :: Expr) (schema :: Ty) ->
+    Insert c en g g' ->
+    PackedWitness sig g' (shiftE c terminal) (shiftTy c schema) w' ->
+    WitnessStr sig c g terminal schema w'
+witnessStrengthenShift sig c g terminal schema ins obs = case obs of
+    BareWitness v -> case unshiftE c terminal Refl of
+        Refl -> case terminal of
+            EPack s0 w e -> case shiftTyInj c s0 schema Refl of
+                Refl -> WitnessStr (Is w) Refl (BareWitness (valueStrengthenShift sig c g e ins v))
+    CastWitness v tags -> case unshiftE c terminal Refl of
+        Refl -> case unshiftTy c schema Refl of
+            Refl -> case terminal of
+                ECastR (EPack (TExists f k1 b1) w e) co -> case schema of
+                    TExists _ k2 _ ->
+                        let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) (EPack (TExists f k1 b1) w e) co
+                         in case shiftPackWitness c k2 w marker of
+                                Refl -> WitnessStr (Is (adjustPackWitness k2 w marker)) Refl (CastWitness (valueStrengthenShift sig c g e ins v) (sameKindTagUnshift c k1 k2 tags))
+
+-- | Strengthen a strict-field reduction step past a shift.
+fieldStrengthenShift ::
+    forall en g' ord fs'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (es :: List Expr) ->
+    Insert c en g g' ->
+    FieldStep ELit (PrimFieldReduction sig g') ord (shiftEs c es) fs' ->
+    FieldStepFrom sig g ord es
+fieldStrengthenShift sig c g [] ins fs = case fs of
+    FieldPastErased tag rest -> case fieldStrengthenShift sig c g [] ins rest of
+        FieldStepFrom fs0 rest0 -> FieldStepFrom fs0 (FieldPastErased tag rest0)
+fieldStrengthenShift sig c g (e : es) ins fs = case fs of
+    FieldPastErased tag rest -> case fieldStrengthenShift sig c g (e : es) ins rest of
+        FieldStepFrom fs0 rest0 -> FieldStepFrom fs0 (FieldPastErased tag rest0)
+    FieldPastLazy tag rest -> case fieldStrengthenShift sig c g es ins rest of
+        FieldStepFrom fs0 rest0 -> FieldStepFrom (e : fs0) (FieldPastLazy tag rest0)
+    FieldPastPrim rest -> case unshiftE c e Refl of
+        Refl -> case e of
+            ELit l -> case fieldStrengthenShift sig c g es ins rest of
+                FieldStepFrom fs0 rest0 -> FieldStepFrom (ELit l : fs0) (FieldPastPrim rest0)
+    FieldHere (FieldReduces st) -> case stepStrengthenCore sig c g e ins st of
+        StepFrom e0' st0 -> FieldStepFrom (e0' : es) (FieldHere (FieldReduces st0))
+    FieldHere (FieldDropsCast drco) -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECastR (ELit l) rco -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo (Is u10) (Is u20) eq1 eq2 drco0 ->
+                    case expectTPrim c u10 eq1 of
+                        Refl -> case expectTPrim c u20 eq2 of
+                            Refl -> FieldStepFrom (ELit l : es) (FieldHere (FieldDropsCast drco0))
+
+-- | Core structural strengthening of a contextual 'Step'.
+stepStrengthenCore ::
+    forall en g' e'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
+    Insert c en g g' ->
+    Step sig g' (shiftE c e) e' ->
+    StepFrom sig g e
+stepStrengthenCore sig c g e ins st = case st of
+    SConField fs -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECon d i ts ord xs kos es -> case fieldStrengthenShift sig c g es ins fs of
+                FieldStepFrom fs0 fs' -> StepFrom (ECon d i ts ord xs kos fs0) (SConField fs')
+    SBeta -> case unshiftE c e Refl of
+        Refl -> case e of
+            EApp (ELam _ b) a -> StepFrom (substE Zero (termRepl a) b) SBeta
+    SBetaR -> case unshiftE c e Refl of
+        Refl -> case e of
+            EApp (ELamR _ _ b) a -> StepFrom (substE Zero (termRepl a) b) SBetaR
+    STBeta -> case unshiftE c e Refl of
+        Refl -> case e of
+            ETApp (ETLam _ b) t -> StepFrom (substE Zero (typeRepl t) b) STBeta
+    SCoBeta -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECoApp (ECoLam _ _ b) co -> StepFrom (substE Zero (coerRepl co) b) SCoBeta
+    SCoBetaR -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECoAppR (ECoLamR _ _ b) co -> StepFrom (substE Zero (repRepl co) b) SCoBetaR
+    SAppL st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            EApp f a -> case stepStrengthenCore sig c g f ins st1 of
+                StepFrom f0 st0 -> StepFrom (EApp f0 a) (SAppL st0)
+    STAppL st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ETApp e0 t -> case stepStrengthenCore sig c g e0 ins st1 of
+                StepFrom e1 st0 -> StepFrom (ETApp e1 t) (STAppL st0)
+    SCoAppL st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECoApp f co -> case stepStrengthenCore sig c g f ins st1 of
+                StepFrom f0 st0 -> StepFrom (ECoApp f0 co) (SCoAppL st0)
+    SCoAppLR st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECoAppR f co -> case stepStrengthenCore sig c g f ins st1 of
+                StepFrom f0 st0 -> StepFrom (ECoAppR f0 co) (SCoAppLR st0)
+    SUnpack trk -> case unshiftE c e Refl of
+        Refl -> case e of
+            EUnpack schema@(TExists _ k _) orig _ b ->
+                StepFrom (openPackBody (THidden orig) (EPrivateField schema orig orig) b) (SUnpack (typeRetKindUnshift c k trk))
+    SSuspendScrut st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrivateField schema orig cur -> case stepStrengthenCore sig c g cur ins st1 of
+                StepFrom q st0 -> StepFrom (EPrivateField schema orig q) (SSuspendScrut st0)
+    SSuspendPack trk v -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrivateField (TExists _ k b) orig cur@(EPack _ w field) ->
+                StepFrom
+                    (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur))
+                    (SSuspendPack (typeRetKindUnshift c k trk) (valueStrengthenShift sig c g field ins v))
+    SSuspendCast trk v tags -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPrivateField (TExists _ k b) orig cur@(ECastR (EPack (TExists f k1 b1) w field) co) ->
+                case pushedParts f k1 b1 k b w field co of
+                    Is2 w2 e2 ->
+                        StepFrom
+                            (ECastR e2 (RCoReplay (instTy b w2) (instTy b (THidden orig)) orig cur))
+                            (SSuspendCast (typeRetKindUnshift c k trk) (valueStrengthenShift sig c g field ins v) (sameKindTagUnshift c k1 k tags))
+    SObservedScrut st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            EObservedCase schema orig cur r arms -> case stepStrengthenCore sig c g cur ins st1 of
+                StepFrom q st0 -> StepFrom (EObservedCase schema orig q r arms) (SObservedScrut st0)
+    SObservedPack v -> case unshiftE c e Refl of
+        Refl -> case e of
+            EObservedCase schema orig cur@(EPack _ w field) r arms ->
+                StepFrom (ECase field r (openPackArms w (EObservedField schema orig cur) arms)) (SObservedPack (valueStrengthenShift sig c g field ins v))
+    SObservedCast v tags -> case unshiftE c e Refl of
+        Refl -> case e of
+            EObservedCase schema@(TExists _ k2 b2) orig cur@(ECastR (EPack (TExists f k1 b1) w field) co) r arms ->
+                case pushedParts f k1 b1 k2 b2 w field co of
+                    Is2 w2 e2 ->
+                        StepFrom
+                            (ECase e2 r (openPackArms w2 (EObservedField schema orig cur) arms))
+                            (SObservedCast (valueStrengthenShift sig c g field ins v) (sameKindTagUnshift c k1 k2 tags))
+    SObservedFieldScrut st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            EObservedField schema cur end -> case stepStrengthenCore sig c g cur ins st1 of
+                StepFrom q st0 -> StepFrom (EObservedField schema q end) (SObservedFieldScrut st0)
+    SObservedFieldPack v -> case unshiftE c e Refl of
+        Refl -> case e of
+            EObservedField _ (EPack _ _ field) _ -> StepFrom field (SObservedFieldPack (valueStrengthenShift sig c g field ins v))
+    SObservedFieldCast v tags -> case unshiftE c e Refl of
+        Refl -> case e of
+            EObservedField (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w field) co) _ ->
+                case pushedParts f k1 b1 k2 b2 w field co of
+                    Is2 _ e2 -> StepFrom e2 (SObservedFieldCast (valueStrengthenShift sig c g field ins v) (sameKindTagUnshift c k1 k2 tags))
+    SNestedScrut st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            EUnpackNested schema p r arms -> case stepStrengthenCore sig c g p ins st1 of
+                StepFrom p0 st0 -> StepFrom (EUnpackNested schema p0 r arms) (SNestedScrut st0)
+    SNestedPack v -> case unshiftE c e Refl of
+        Refl -> case e of
+            EUnpackNested (TExists _ _ inner) (EPack _ w field) r arms ->
+                StepFrom
+                    (EUnpackCase (instTy inner w) field r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
+                    (SNestedPack (valueStrengthenShift sig c g field ins v))
+    SNestedCast v tags -> case unshiftE c e Refl of
+        Refl -> case e of
+            EUnpackNested (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w field) co) r arms ->
+                case pushedParts f k1 b1 k2 b2 w field co of
+                    Is2 w2 e2 ->
+                        StepFrom
+                            (EUnpackCase (instTy b2 w2) e2 r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w2)) arms))
+                            (SNestedCast (valueStrengthenShift sig c g field ins v) (sameKindTagUnshift c k1 k2 tags))
+    SOpenCaseScrut st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            EUnpackCase schema p r arms -> case stepStrengthenCore sig c g p ins st1 of
+                StepFrom p0 st0 -> StepFrom (EUnpackCase schema p0 r arms) (SOpenCaseScrut st0)
+    SOpenCasePack v -> case unshiftE c e Refl of
+        Refl -> case e of
+            EUnpackCase _ (EPack _ w field) r arms ->
+                StepFrom (ECase field r (substEs Zero (typeRepl w) arms)) (SOpenCasePack (valueStrengthenShift sig c g field ins v))
+    SOpenCaseCast v tags -> case unshiftE c e Refl of
+        Refl -> case e of
+            EUnpackCase (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w field) co) r arms ->
+                case pushedParts f k1 b1 k2 b2 w field co of
+                    Is2 w2 e2 ->
+                        StepFrom
+                            (ECase e2 r (substEs Zero (typeRepl w2) arms))
+                            (SOpenCaseCast (valueStrengthenShift sig c g field ins v) (sameKindTagUnshift c k1 k2 tags))
+    SUnpackPack -> case unshiftE c e Refl of
+        Refl -> case e of
+            EUnpackPack _ w p b -> StepFrom (openPackBody w p b) SUnpackPack
+    SPackCong st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            EPack schema w payload -> case stepStrengthenCore sig c g payload ins st1 of
+                StepFrom e0 st0 -> StepFrom (EPack schema w e0) (SPackCong st0)
+    SCastCong st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast e0 co -> case stepStrengthenCore sig c g e0 ins st1 of
+                StepFrom e1 st0 -> StepFrom (ECast e1 co) (SCastCong st0)
+    SCastLam lv -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast v co -> StepFrom (ECastR v (RCoSub co)) (SCastLam (lamValueUnshift c v lv))
+    SCastMatch -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast (EMatch m) co -> StepFrom (ECastR (EMatch m) (RCoSub co)) SCastMatch
+    SCastLit -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast (ELit l) co -> StepFrom (ECastR (ELit l) (RCoSub co)) SCastLit
+    SCastPack vp -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast (EPack schema w payload) co ->
+                StepFrom (ECastR (EPack schema w payload) (RCoSub co)) (SCastPack (valueStrengthenShift sig c g payload ins vp))
+    SCastCon ready dco eq -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast (ECon d j ts ord xs kos es) co -> case coStrengthenShift sig c g co ins dco of
+                StrengthenCo _ (Is u20) _ Refl dco0 ->
+                    StepFrom (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon (readyUnshift c es ready) dco0 (shiftTConSpineCastInv c u20 eq))
+    SCastNomR crv -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast (ECastR v rco) co ->
+                StepFrom (ECastR v (RCoTrans rco (RCoSub co))) (SCastNomR (castRValStrengthenShift sig c g v rco ins crv))
+    SPush ready dco eq -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast (ECon d j _ ord xs kos es) co -> case coStrengthenShift sig c g co ins dco of
+                StrengthenCo _ (Is u20) _ Refl dco0 -> case shiftTConSpineInv c u20 eq of
+                    ShiftConSpineInv (Is ts20) Refl eq0 ->
+                        StepFrom
+                            (ECon d j ts20 ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
+                            (SPush (readyUnshift c es ready) dco0 eq0)
+    SCastRCong st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECastR e0 rco -> case stepStrengthenCore sig c g e0 ins st1 of
+                StepFrom e1 st0 -> StepFrom (ECastR e1 rco) (SCastRCong st0)
+    SCastRTrans crv -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECastR (ECastR v r1) r2 ->
+                StepFrom (ECastR v (RCoTrans r1 r2)) (SCastRTrans (castRValStrengthenShift sig c g v r1 ins crv))
+    SPushRCon ready drco eq -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECastR (ECon d j _ ord xs kos es) rco -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo _ (Is u20) _ Refl drco0 -> case shiftTConSpineInv c u20 eq of
+                    ShiftConSpineInv (Is ts20) Refl eq0 ->
+                        StepFrom
+                            (ECon d j ts20 ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+                            (SPushRCon (readyUnshift c es ready) drco0 eq0)
+    SPushRApp -> case unshiftE c e Refl of
+        Refl -> case e of
+            EApp (ECastR (ELam a b) rco) x ->
+                StepFrom (ECastR (EApp (ELam a b) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x)) SPushRApp
+    SPushRAppR -> case unshiftE c e Refl of
+        Refl -> case e of
+            EApp (ECastR (ELamR vis a b) rco) x ->
+                StepFrom (ECastR (EApp (ELamR vis a b) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x)) SPushRAppR
+    SPushRTApp drco -> case unshiftE c e Refl of
+        Refl -> case e of
+            ETApp (ECastR (ETLam KType b) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo (Is u10) (Is u20) eq1 eq2 drco0 -> case eq1 of
+                    Refl -> case unshiftTy c u10 Refl of
+                        Refl -> case u10 of
+                            TAll _ KType _ -> case eq2 of
+                                Refl -> case unshiftTy c u20 Refl of
+                                    Refl -> case u20 of
+                                        TAll _ KType _ ->
+                                            StepFrom (ECastR (ETApp (ETLam KType b) t) (RCoInst rco t)) (SPushRTApp drco0)
+    SPushRTAppK drco -> case unshiftE c e Refl of
+        Refl -> case e of
+            ETApp (ECastR (ETLam (KTy a) b) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo (Is u10) (Is u20) eq1 eq2 drco0 -> case eq1 of
+                    Refl -> case unshiftTy c u10 Refl of
+                        Refl -> case u10 of
+                            TAll _ (KTy a0) _ -> case shiftTyInj c a a0 Refl of
+                                Refl -> case eq2 of
+                                    Refl -> case unshiftTy c u20 Refl of
+                                        Refl -> case u20 of
+                                            TAll _ (KTy _) _ ->
+                                                StepFrom (ECastR (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t)) (SPushRTAppK drco0)
+    SPushRTAppArr drco -> case unshiftE c e Refl of
+        Refl -> case e of
+            ETApp (ECastR (ETLam (KFun m k1 k2) b) rco) t -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo (Is u10) (Is u20) eq1 eq2 drco0 -> case eq1 of
+                    Refl -> case unshiftTy c u10 Refl of
+                        Refl -> case u10 of
+                            TAll _ (KFun m0 k10 k20) _ -> case shiftTyInj c m m0 Refl of
+                                Refl -> case shiftKindInj c k1 k10 Refl of
+                                    Refl -> case shiftKindInj (Succ c) k2 k20 Refl of
+                                        Refl -> case eq2 of
+                                            Refl -> case unshiftTy c u20 Refl of
+                                                Refl -> case u20 of
+                                                    TAll _ (KFun _ _ _) _ ->
+                                                        StepFrom (ECastR (ETApp (ETLam (KFun m k1 k2) b) (TCast t rco)) (RCoInstArr rco t)) (SPushRTAppArr drco0)
+    SPushRCoApp -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECoApp (ECastR (ECoLam t1 t2 b) rco) co ->
+                StepFrom (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co)) SPushRCoApp
+    SPushRCoAppR -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECoAppR (ECastR (ECoLamR t1 t2 b) rco) co ->
+                StepFrom (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco))))) (RCoRCoInst rco co)) SPushRCoAppR
+    SCase ready l -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupShiftEInv c alts l of
+                LookupShiftEInv (Is alt) Refl l0 -> StepFrom (applyOrd ord alt xs kos es) (SCase (readyUnshift c es ready) l0)
+    SCaseMatchScrut st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseMatch scrut r m u -> case stepStrengthenCore sig c g scrut ins st1 of
+                StepFrom s0 st0 -> StepFrom (ECaseMatch s0 r m u) (SCaseMatchScrut st0)
+    SCaseMatchM -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseMatch (EMatch Matchable) _ m _ -> StepFrom m SCaseMatchM
+    SCaseMatchU -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseMatch (EMatch Unmatchable) _ _ u -> StepFrom u SCaseMatchU
+    SCaseMatchCastM -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseMatch (ECastR (EMatch Matchable) _) _ m _ -> StepFrom m SCaseMatchCastM
+    SCaseMatchCastU -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ u -> StepFrom u SCaseMatchCastU
+    SCaseLitScrut st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseLit a r ks arms def -> case stepStrengthenCore sig c g a ins st1 of
+                StepFrom a0 st0 -> StepFrom (ECaseLit a0 r ks arms def) (SCaseLitScrut st0)
+    SLitCase -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseLit (ELit l) _ ks arms def -> StepFrom (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def)) SLitCase
+    SLitCaseCast drco -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseLit (ECastR (ELit l) rco) _ ks arms def -> case rcoStrengthenShift sig c g rco ins drco of
+                StrengthenRCo (Is u10) (Is u20) eq1 eq2 drco0 ->
+                    case expectTPrim c u10 eq1 of
+                        Refl -> case expectTPrim c u20 eq2 of
+                            Refl -> StepFrom (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def)) (SLitCaseCast drco0)
+    SCaseScrut st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECase e0 r alts -> case stepStrengthenCore sig c g e0 ins st1 of
+                StepFrom e1 st0 -> StepFrom (ECase e1 r alts) (SCaseScrut st0)
+    SCaseR ready l -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseR _ (ECon _ _ _ ord [] [] es) co _ alts -> case lookupShiftEInv c alts l of
+                LookupShiftEInv (Is alt) Refl l0 -> StepFrom (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR (readyUnshift c es ready) l0)
+    SCaseRScrut st1 -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECaseR i e0 co r alts -> case stepStrengthenCore sig c g e0 ins st1 of
+                StepFrom e1 st0 -> StepFrom (ECaseR i e1 (CoTrans co (CoStep e0 e1)) r alts) (SCaseRScrut st0)
+    SLet -> case unshiftE c e Refl of
+        Refl -> case e of
+            ELet _ a b -> StepFrom (substE Zero (termRepl a) b) SLet
+    SFix -> case unshiftE c e Refl of
+        Refl -> case e of
+            EFix t e0 -> StepFrom (substE Zero (termRepl (EFix t e0)) e0) SFix
+
+-- | Lemma C.11 part 7 (shifted form): a contextual step from @shiftE c e@ comes from a step from @e@.
+stepStrengthenShift ::
+    forall en g' e'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
+    Insert c en g g' ->
+    Step sig g' (shiftE c e) e' ->
+    StrengthenStep sig c g e e'
+stepStrengthenShift sig c g e ins st = case stepStrengthenCore sig c g e ins st of
+    StepFrom e0' st0 -> StrengthenStep (Is e0') (stepUnique st (stepWk sig c g e ins st0)) st0
+
+-- | Lemma C.11 part 7 (exact shifted target): @Step sig g' (shiftE c e) (shiftE c e') -> Step sig g e e'@.
+stepStrengthenShiftEq ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) (e' :: Expr) ->
+    Insert c en g g' ->
+    Step sig g' (shiftE c e) (shiftE c e') ->
+    Step sig g e e'
+stepStrengthenShiftEq sig c g e e' ins st = case stepStrengthenShift sig c g e ins st of
+    StrengthenStep (Is e0') eq st0 -> case shiftEInj c e' e0' eq of
+        Refl -> st0
+
+-- | Strengthen a contextual multi-step 'StepsTo' trace past a shift.
+stepsToStrengthenShift ::
+    forall en g' e'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
+    Insert c en g g' ->
+    StepsTo sig g' (shiftE c e) e' ->
+    StrengthenSteps sig c g e e'
+stepsToStrengthenShift _ _ _ e _ StarRefl = StrengthenSteps (Is e) Refl StarRefl
+stepsToStrengthenShift sig c g e ins (StarStep st rest) = case stepStrengthenShift sig c g e ins st of
+    StrengthenStep (Is e1) Refl st0 -> case stepsToStrengthenShift sig c g e1 ins rest of
+        StrengthenSteps e2 eq2 rest0 -> StrengthenSteps e2 eq2 (StarStep st0 rest0)
+
+-- | Strengthen a contextual 'StepsTo' trace with a known shifted target.
+stepsToStrengthenShiftEq ::
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) (e' :: Expr) ->
+    Insert c en g g' ->
+    StepsTo sig g' (shiftE c e) (shiftE c e') ->
+    StepsTo sig g e e'
+stepsToStrengthenShiftEq sig c g e e' ins tr = case stepsToStrengthenShift sig c g e ins tr of
+    StrengthenSteps (Is e0') eq tr0 -> case shiftEInj c e' e0' eq of
+        Refl -> tr0
 
 -- | Lemma C.11 (freshness form) for 'WfKind'.
 wfKindStrengthen ::
@@ -2322,13 +2857,14 @@ tyStrengthen sig c g e ins fr d =
 
 -- | Lemma C.11 part 7 (freshness form) for 'Step'.
 stepStrengthen ::
-    forall e'.
-    foreach (sig :: Sig) (c :: Nat) (e :: Expr) ->
+    forall en g' e'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
+    Insert c en g g' ->
     FreshE c e ->
-    Step sig e e' ->
-    StrengthenedStep sig c e e'
-stepStrengthen sig c e fr st =
+    Step sig g' e e' ->
+    StrengthenedStep sig c g e e'
+stepStrengthen sig c g e ins fr st =
     case shiftSubstFreshE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e fr of
-        Refl -> case stepStrengthenShift sig c (substE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e) st of
+        Refl -> case stepStrengthenShift sig c g (substE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e) ins st of
             StrengthenStep e0' eq' st0 ->
                 StrengthenedStep (Is (substE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e)) e0' Refl eq' st0

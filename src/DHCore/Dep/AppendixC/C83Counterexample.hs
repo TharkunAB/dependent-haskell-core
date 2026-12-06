@@ -84,8 +84,8 @@ c83BadExpr = ETApp (ETLam KType (ELam TMatchability (EVar (Succ Zero)))) (TTm (E
 c83BadExpr' :: Expr
 c83BadExpr' = ELam TMatchability (EMatch Matchable)
 
--- | Untyped 'STBeta' reduces 'c83BadExpr' to 'c83BadExpr'' in every signature.
-c83UntypedStep :: Step sig c83BadExpr c83BadExpr'
+-- | Untyped 'STBeta' reduces 'c83BadExpr' to 'c83BadExpr'' in every signature and context.
+c83UntypedStep :: Step sig g c83BadExpr c83BadExpr'
 c83UntypedStep = STBeta
 
 -- | 'c83BadExpr' has no typing derivation in the empty context.
@@ -111,7 +111,7 @@ c83EraseNotStepsTo (StarStep rs1 rest) = case rStepUnique RSUnbox rs1 of
 
 -- | The untyped forward-simulation statement of Theorem C.83 is false.
 c83UntypedC83False ::
-    (forall e e'. Step [] e e' -> OptStep RStep (eraseTerm e) (eraseTerm e')) ->
+    (forall e e'. Step [] [] e e' -> OptStep RStep (eraseTerm e) (eraseTerm e')) ->
     Absurd
 c83UntypedC83False untypedC83 = case untypedC83 c83UntypedStep of
     OptOne rs -> c83EraseNotStep rs

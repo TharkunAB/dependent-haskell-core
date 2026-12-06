@@ -37,6 +37,10 @@ module DHCore.Dep.AppendixC.OpenEval (
     canonicalForms (..),
 
     -- * Open progress and open erasure (Theorems C.78 and C.86)
+    OpenStepProgress (..),
+    VisiblePackageOpen (..),
+    OpenReflectStep (..),
+    OpenReflectSteps (..),
     openProgress (..),
     openEraseSteps (..),
     openTypesDoNotBlock (..),
@@ -92,25 +96,26 @@ import DHCore.Dep.Context (
     tConSpineConApp,
     typeOfD,
  )
-import DHCore.Dep.EraseThm (ReflectStep (..), ReflectSteps (..), rStepNotValue)
+import DHCore.Dep.EraseThm (rStepNotValue)
 import DHCore.Dep.EraseThm.Runtime (RTerm)
-import DHCore.Dep.EraseThm.Step (Absurd, RStep, RStepsTo, eraseStep, eraseTerm (..), rStepUnique, stepTarget)
-import DHCore.Dep.Eval (Progress (..), VisiblePackage (..))
+import DHCore.Dep.EraseThm.Step (Absurd, RStep, RStepsTo, eraseStep, eraseTerm (..), rStepUnique)
 import DHCore.Dep.Fresh (neqIrrefl)
-import DHCore.Dep.Preserve (RCoEndsOk (..), preserveOpen, rcoEndsOk)
+import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Prim (PrimTy, litType (..))
 import DHCore.Dep.Retained (FunView (..), retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
 import DHCore.Dep.ScopedSelector.Occurrence (Active (..), Binding (..))
 import DHCore.Dep.ScopedSelector.OpenReflect (
     OpenProgress (..),
+    OpenStepProgress (..),
     ReflectOpen (..),
+    VisiblePackageOpen (..),
     observePackageOpen,
     progressOpen,
     reflectOpenStep,
  )
 import DHCore.Dep.Sig (Con, Decl (..), RoleTable, lookupUnique)
-import DHCore.Dep.Step (CastRValue (..), LamValue (..), StepsTo, Value (..))
+import DHCore.Dep.Step (CastRValue (..), Eq2 (..), LamValue (..), Step, StepsTo, Value (..), rcoUnique, stepTarget)
 import DHCore.Dep.StrictFields (FieldsReady)
 import DHCore.Dep.Syntax (ConSpine (..), ExistsFlag, Expr (..), Kind, RCo (..), RetVis, Ty (..), tConApp (..))
 import DHCore.Dep.Typing (Entry (..), HasType (..), Lookup, LookupEntry (..), RCoHas (..), Sig, WfSig)
@@ -236,17 +241,17 @@ data CanonHead sig t where
     CHPrim :: CanonHead sig (TPrim p)
 
 -- | Unified canonical form outcome indexed by the value's type head (Lemma C.75).
-type CanonicalForm :: Sig -> Ty -> Expr -> Type
-data CanonicalForm sig t v where
-    CFArr :: CanonArr sig v -> CanonicalForm sig (TArr mf a b) v
-    CFPi :: CanonPi sig v -> CanonicalForm sig (TPi vis a b) v
-    CFAll :: CanonAll sig v -> CanonicalForm sig (TAll mf k b) v
-    CFCoArr :: CanonCoArr sig v -> CanonicalForm sig (TCoArr t1 t2 b) v
-    CFCoArrR :: CanonCoArrR sig v -> CanonicalForm sig (TCoArrR t1 t2 b) v
-    CFExists :: VisiblePackage sig v (TExists flag k b) -> CanonicalForm sig (TExists flag k b) v
-    CFCon :: CanonCon sig d ts v -> CanonicalForm sig (tConApp d ts) v
-    CFMatch :: CanonMatch sig v -> CanonicalForm sig TMatchability v
-    CFPrim :: CanonPrim sig p v -> CanonicalForm sig (TPrim p) v
+type CanonicalForm :: Sig -> List Entry -> Ty -> Expr -> Type
+data CanonicalForm sig g t v where
+    CFArr :: CanonArr sig v -> CanonicalForm sig g (TArr mf a b) v
+    CFPi :: CanonPi sig v -> CanonicalForm sig g (TPi vis a b) v
+    CFAll :: CanonAll sig v -> CanonicalForm sig g (TAll mf k b) v
+    CFCoArr :: CanonCoArr sig v -> CanonicalForm sig g (TCoArr t1 t2 b) v
+    CFCoArrR :: CanonCoArrR sig v -> CanonicalForm sig g (TCoArrR t1 t2 b) v
+    CFExists :: VisiblePackageOpen sig g v (TExists flag k b) -> CanonicalForm sig g (TExists flag k b) v
+    CFCon :: CanonCon sig d ts v -> CanonicalForm sig g (tConApp d ts) v
+    CFMatch :: CanonMatch sig v -> CanonicalForm sig g TMatchability v
+    CFPrim :: CanonPrim sig p v -> CanonicalForm sig g (TPrim p) v
 
 -- | Canonical forms for ordinary arrow types in any coercion-free context.
 canonArrWith ::
@@ -256,7 +261,7 @@ canonArrWith ::
     LeastRoles sig rt ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TArr mf a b) ->
     CanonArr sig v
 canonArrWith _ _ _ _ _ _ (ELam _ _) VLam _ = CanonArrLam
@@ -283,11 +288,11 @@ canonArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) =
     CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMArr
     CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPArr
     CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotArr sig rt g rco ws lr nc drco
-    CRVNew _ _ _ -> case v of
+    CRVNew _ _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
                 Is2 _ (TArr _ a2 b2) -> rOpenDataNotArr sig rt g rco d ts a2 b2 ws lr nc l drco
-    CRVCast _ _ -> case v of
+    CRVCast _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
                 Is2 _ (TArr _ a2 b2) -> rOpenDataNotArr sig rt g rco d ts a2 b2 ws lr nc l drco
@@ -300,7 +305,7 @@ canonPiWith ::
     LeastRoles sig rt ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TPi vis a b) ->
     CanonPi sig v
 canonPiWith _ _ _ _ _ _ (ELamR _ _ _) VLamR _ = CanonPiLamR
@@ -327,11 +332,11 @@ canonPiWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) = 
     CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMPi
     CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPPi
     CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotPi sig rt g rco ws lr nc drco
-    CRVNew _ _ _ -> case v of
+    CRVNew _ _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
                 Is2 _ (TPi _ a2 b2) -> rOpenDataNotPi sig rt g rco d ts a2 b2 ws lr nc l drco
-    CRVCast _ _ -> case v of
+    CRVCast _ _ _ -> case v of
         ECon d _ ts _ _ _ _ -> case dv of
             TyCon l _ _ _ -> case rcoEnds sig g rco drco of
                 Is2 _ (TPi _ a2 b2) -> rOpenDataNotPi sig rt g rco d ts a2 b2 ws lr nc l drco
@@ -344,7 +349,7 @@ canonAllWith ::
     LeastRoles sig rt ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TAll mf k b) ->
     CanonAll sig v
 canonAllWith _ _ _ _ _ _ (ETLam _ _) VTLam _ = CanonAllTLam
@@ -381,12 +386,12 @@ canonAllWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _) =
     CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMAll
     CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPAll
     CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotAll sig rt g rco ws lr nc drco
-    CRVNew _ _ _ -> case dv of
+    CRVNew _ _ _ _ -> case dv of
         TyCon l _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
                 Is2 d0 ts0 -> case allParts (Is u2) of
                     AllParts _ k2 b2 -> rOpenDataNotAll sig rt g rco d0 ts0 k2 b2 ws lr nc l drco
-    CRVCast _ _ -> case dv of
+    CRVCast _ _ _ -> case dv of
         TyCon l _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
                 Is2 d0 ts0 -> case allParts (Is u2) of
@@ -400,7 +405,7 @@ canonCoArrWith ::
     LeastRoles sig rt ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TCoArr t1 t2 b) ->
     CanonCoArr sig v
 canonCoArrWith _ _ _ _ _ _ (ECoLam _ _ _) VCoLam _ = CanonCoArrLam
@@ -433,12 +438,12 @@ canonCoArrWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _)
     CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMCoArr
     CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPCoArr
     CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotCoArr sig rt g rco ws lr nc drco
-    CRVNew _ _ _ -> case dv of
+    CRVNew _ _ _ _ -> case dv of
         TyCon l _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
                 Is2 d0 ts0 -> case coArrParts (Is u2) of
                     CoArrParts v1 v2 b2 -> rOpenDataNotCoArr sig rt g rco d0 ts0 v1 v2 b2 ws lr nc l drco
-    CRVCast _ _ -> case dv of
+    CRVCast _ _ _ -> case dv of
         TyCon l _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
                 Is2 d0 ts0 -> case coArrParts (Is u2) of
@@ -452,7 +457,7 @@ canonCoArrRWith ::
     LeastRoles sig rt ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TCoArrR t1 t2 b) ->
     CanonCoArrR sig v
 canonCoArrRWith _ _ _ _ _ _ (ECoLamR _ _ _) VCoLamR _ = CanonCoArrRLam
@@ -485,12 +490,12 @@ canonCoArrRWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv drco _
     CRVMatch -> case dv of TyMatch -> rOpenMatchNotHead sig rt g rco ws lr nc drco NMCoArrR
     CRVLit -> case dv of TyLit -> rOpenPrimNotHead sig rt g rco ws lr nc drco NPCoArrR
     CRVPack _ -> case dv of TyPack{} -> rOpenExistsNotCoArrR sig rt g rco ws lr nc drco
-    CRVNew _ _ _ -> case dv of
+    CRVNew _ _ _ _ -> case dv of
         TyCon l _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
                 Is2 d0 ts0 -> case rcoArrParts (Is u2) of
                     RCoArrParts v1 v2 b2 -> rOpenDataNotCoArrR sig rt g rco d0 ts0 v1 v2 b2 ws lr nc l drco
-    CRVCast _ _ -> case dv of
+    CRVCast _ _ _ -> case dv of
         TyCon l _ ka _ -> case rcoEnds sig g rco drco of
             Is2 u1 u2 -> case conPartsKArgs l (Is u1) ka of
                 Is2 d0 ts0 -> case rcoArrParts (Is u2) of
@@ -505,7 +510,7 @@ canonConWith ::
     NoCoer g ->
     foreach (d :: Nat) (ts :: List Ty) (v :: Expr) ->
     Lookup sig d (MkDecl ks cs) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (tConApp d ts) ->
     CanonCon sig d ts v
 canonConWith _ _ _ _ _ _ d ts (ECon d' _ ts' _ _ _ _) l (VCon ready) (TyCon l' _ _ _) =
@@ -532,18 +537,16 @@ canonConWith sig rt g ws lr nc d ts (ECastR v rco) l (VCastR crv) (TyCastR dv dr
             CRVLit -> case dv of TyLit -> rOpenDataNotPrim sig rt g (RCoSym rco) d ts ws lr nc l (RCSym drco)
             CRVPack _ -> case dv of
                 TyPack{} -> case u1 of TExists _ k b -> rOpenDataNotExists sig rt g (RCoSym rco) d ts k b ws lr nc l (RCSym drco)
-            CRVNew _ neq eq1 -> case dv of
+            CRVNew _ neq drco' eq1 -> case dv of
                 TyCon l0 _ ka0 _ -> case conPartsKArgs l0 (Is u1) ka0 of
-                    Is2 d0 ts0 -> case rcoEndsOk sig g rco nc drco of
-                        RCoEndsOk _ eq2 -> case eq2 of
-                            Refl -> case tConSpineConApp d ts of
-                                Refl -> case eq1 of
-                                    Refl -> case rOpenDataEq sig rt g rco d0 ts0 d ts ws lr nc l0 l drco of
-                                        Refl -> neqIrrefl neq
-            CRVCast _ eq1 -> case rcoEndsOk sig g rco nc drco of
-                RCoEndsOk _ eq2 -> case eq2 of
-                    Refl -> case tConSpineConApp d ts of
-                        Refl -> case eq1 of {}
+                    Is2 d0 ts0 -> case rcoUnique drco' drco of
+                        Eq2 _ Refl -> case tConSpineConApp d ts of
+                            Refl -> case eq1 of
+                                Refl -> case rOpenDataEq sig rt g rco d0 ts0 d ts ws lr nc l0 l drco of
+                                    Refl -> neqIrrefl neq
+            CRVCast _ drco' eq1 -> case rcoUnique drco' drco of
+                Eq2 _ Refl -> case tConSpineConApp d ts of
+                    Refl -> case eq1 of {}
 canonConWith _ _ _ _ _ _ d ts _ _ (VPack _) TyPack{} = absurdConSpine (tConSpineConApp d ts)
 canonConWith _ _ _ _ _ _ d ts _ _ VMatch TyMatch = absurdConSpine (tConSpineConApp d ts)
 canonConWith _ _ _ _ _ _ d ts _ _ VLit TyLit = absurdConSpine (tConSpineConApp d ts)
@@ -563,7 +566,7 @@ canonMatchWith ::
     LeastRoles sig rt ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v TMatchability ->
     CanonMatch sig v
 canonMatchWith _ _ _ _ _ _ (EMatch _) VMatch TyMatch = CanonMatch
@@ -587,9 +590,9 @@ canonMatchWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastR dv d _) = 
     CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMCoArr
     CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMCoArrR
     CRVPack _ -> case dv of TyPack{} -> rOpenMatchNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NMExists
-    CRVNew _ _ _ -> case v of
+    CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr nc l d
-    CRVCast _ _ -> case v of
+    CRVCast _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotMatch sig rt g rco tc ts ws lr nc l d
 
 -- | Canonical forms for primitive types in any coercion-free context.
@@ -600,7 +603,7 @@ canonPrimWith ::
     LeastRoles sig rt ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TPrim p) ->
     CanonPrim sig p v
 canonPrimWith _ _ _ _ _ _ (ELit _) VLit TyLit = CanonPrim Refl
@@ -627,9 +630,9 @@ canonPrimWith sig rt g ws lr nc (ECastR v rco) (VCastR crv) (TyCastRPrim dv d) =
     CRVLam LVCoLam -> case dv of TyCoLam{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPCoArr
     CRVLam LVCoLamR -> case dv of TyCoLamR{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPCoArrR
     CRVPack _ -> case dv of TyPack{} -> rOpenPrimNotHead sig rt g (RCoSym rco) ws lr nc (RCSym d) NPExists
-    CRVNew _ _ _ -> case v of
+    CRVNew _ _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr nc l d
-    CRVCast _ _ -> case v of
+    CRVCast _ _ _ -> case v of
         ECon tc _ ts _ _ _ _ -> case dv of TyCon l _ _ _ -> rOpenDataNotPrim sig rt g rco tc ts ws lr nc l d
 
 -- | Lemma C.75 (ordinary arrows): canonical form of a value at @TArr mf a b@.
@@ -639,7 +642,7 @@ canonArr ::
     WfSig sig ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TArr mf a b) ->
     CanonArr sig v
 canonArr sig g ws nc v val d = case inferLeastRoles sig ws of
@@ -652,7 +655,7 @@ canonPi ::
     WfSig sig ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TPi vis a b) ->
     CanonPi sig v
 canonPi sig g ws nc v val d = case inferLeastRoles sig ws of
@@ -665,7 +668,7 @@ canonAll ::
     WfSig sig ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TAll mf k b) ->
     CanonAll sig v
 canonAll sig g ws nc v val d = case inferLeastRoles sig ws of
@@ -678,7 +681,7 @@ canonCoArr ::
     WfSig sig ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TCoArr t1 t2 b) ->
     CanonCoArr sig v
 canonCoArr sig g ws nc v val d = case inferLeastRoles sig ws of
@@ -691,7 +694,7 @@ canonCoArrR ::
     WfSig sig ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TCoArrR t1 t2 b) ->
     CanonCoArrR sig v
 canonCoArrR sig g ws nc v val d = case inferLeastRoles sig ws of
@@ -703,9 +706,9 @@ canonExists ::
     WfSig sig ->
     NoCoer g ->
     foreach (flag :: ExistsFlag) (k :: Kind) (b :: Ty) (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TExists flag k b) ->
-    VisiblePackage sig v (TExists flag k b)
+    VisiblePackageOpen sig g v (TExists flag k b)
 canonExists sig g ws nc flag k b v val d = case inferLeastRoles sig ws of
     HasLeastRoles rt lr -> observePackageOpen sig rt g ws lr nc flag k b v val d
 
@@ -717,7 +720,7 @@ canonCon ::
     NoCoer g ->
     foreach (d :: Nat) (ts :: List Ty) (v :: Expr) ->
     Lookup sig d (MkDecl ks cs) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (tConApp d ts) ->
     CanonCon sig d ts v
 canonCon sig g ws nc d ts v l val dt = case inferLeastRoles sig ws of
@@ -729,7 +732,7 @@ canonMatch ::
     WfSig sig ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v TMatchability ->
     CanonMatch sig v
 canonMatch sig g ws nc v val d = case inferLeastRoles sig ws of
@@ -742,7 +745,7 @@ canonPrim ::
     WfSig sig ->
     NoCoer g ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v (TPrim p) ->
     CanonPrim sig p v
 canonPrim sig g ws nc v val d = case inferLeastRoles sig ws of
@@ -757,9 +760,9 @@ canonicalForms ::
     NoCoer g ->
     CanonHead sig t ->
     foreach (v :: Expr) ->
-    Value sig v ->
+    Value sig g v ->
     HasType sig g v t ->
-    CanonicalForm sig t v
+    CanonicalForm sig g t v
 canonicalForms sig g ws nc CHArr v val d = CFArr (canonArr sig g ws nc v val d)
 canonicalForms sig g ws nc CHPi v val d = CFPi (canonPi sig g ws nc v val d)
 canonicalForms sig g ws nc CHAll v val d = CFAll (canonAll sig g ws nc v val d)
@@ -769,6 +772,17 @@ canonicalForms sig g ws nc (CHExists (Is flag) (Is k) (Is b)) v val d = CFExists
 canonicalForms sig g ws nc (CHCon (Is d) (Is ts) l) v val dt = CFCon (canonCon sig g ws nc d ts v l val dt)
 canonicalForms sig g ws nc CHMatch v val d = CFMatch (canonMatch sig g ws nc v val d)
 canonicalForms sig g ws nc CHPrim v val d = CFPrim (canonPrim sig g ws nc v val d)
+
+-- | Outcome of Theorem C.86 in an open context @g@.
+type OpenReflectStep :: Sig -> List Entry -> Expr -> RTerm -> Type
+data OpenReflectStep sig g e r' where
+    OpenReflectZero :: foreach (e' :: Expr) -> Step sig g e e' -> eraseTerm e' :~: eraseTerm e -> OpenReflectStep sig g e r'
+    OpenReflectOne :: foreach (e' :: Expr) -> Step sig g e e' -> eraseTerm e' :~: r' -> OpenReflectStep sig g e r'
+
+-- | Multi-step converse erasure simulation outcome in an open context @g@.
+type OpenReflectSteps :: Sig -> List Entry -> Expr -> RTerm -> Type
+data OpenReflectSteps sig g e r' where
+    OpenReflectSteps :: foreach (e' :: Expr) -> StepsTo sig g e e' -> eraseTerm e' :~: r' -> OpenReflectSteps sig g e r'
 
 {- | Theorem C.78 (Open Progress): in any irrelevant-only context @g@, every
 well-typed expression is either a value (including coerced values 'VCastR')
@@ -781,31 +795,30 @@ openProgress ::
     IrrelOnly g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
-    Progress sig e
+    OpenStepProgress sig g e
 openProgress sig g ws io e d = case progressOpen sig g ws (irrelNoCoer io) e d of
-    OpenDone v -> Done v
-    OpenNext (Is e') st -> Next e' st
+    OpenDone v -> OSDone v
+    OpenNext (Is e') st -> OSNext e' st
     OpenBlocked _ act -> case irrelNoActive io act of {}
 
 {- | Open multi-step forward type erasure (Theorem C.83 iterated in any
-coercion-free context, including any irrelevant-only context).
+context, without requiring 'NoCoer').
 -}
 openEraseSteps ::
     forall a e'.
     foreach (sig :: Sig) (g :: List Entry) ->
     WfSig sig ->
-    NoCoer g ->
     foreach (e :: Expr) ->
     HasType sig g e a ->
-    StepsTo sig e e' ->
+    StepsTo sig g e e' ->
     RStepsTo (eraseTerm e) (eraseTerm e')
-openEraseSteps _ _ _ _ _ _ StarRefl = StarRefl
-openEraseSteps sig g ws nc e de (StarStep st rest) = case stepTarget sig e st of
+openEraseSteps _ _ _ _ _ StarRefl = StarRefl
+openEraseSteps sig g ws e de (StarStep st rest) = case stepTarget sig g e st of
     Is e1 ->
-        let de1 = preserveOpen sig g ws nc e de st
+        let de1 = preserveOpen sig g ws e de st
          in case eraseStep sig e de st of
-                OptZero -> openEraseSteps sig g ws nc e1 de1 rest
-                OptOne rs -> StarStep rs (openEraseSteps sig g ws nc e1 de1 rest)
+                OptZero -> openEraseSteps sig g ws e1 de1 rest
+                OptOne rs -> StarStep rs (openEraseSteps sig g ws e1 de1 rest)
 
 {- | Theorem C.86 (Open Types Do Not Prevent Evaluation): in any
 irrelevant-only context @g@, if the erased term takes a step @r'@, then the
@@ -820,13 +833,13 @@ openTypesDoNotBlock ::
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStep (eraseTerm e) r' ->
-    ReflectStep sig e r'
+    OpenReflectStep sig g e r'
 openTypesDoNotBlock sig g ws io e d rs = case openProgress sig g ws io e d of
-    Done v -> case rStepNotValue rs v of {}
-    Next e' st -> case eraseStep sig e d st of
-        OptZero -> ReflectZero e' st Refl
+    OSDone v -> case rStepNotValue rs v of {}
+    OSNext e' st -> case eraseStep sig e d st of
+        OptZero -> OpenReflectZero e' st Refl
         OptOne rs' -> case rStepUnique rs' rs of
-            Refl -> ReflectOne e' st Refl
+            Refl -> OpenReflectOne e' st Refl
 
 {- | Single-step open converse erasure simulation (System DC Lemma 5.13) in
 any irrelevant-only context.
@@ -839,9 +852,9 @@ openReflectStep ::
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStep (eraseTerm e) r' ->
-    ReflectSteps sig e r'
+    OpenReflectSteps sig g e r'
 openReflectStep sig g ws io e d rs = case reflectOpenStep sig g ws (irrelNoCoer io) e d rs of
-    ReflectOpen (Is e') ss _ eq -> ReflectSteps e' ss eq
+    ReflectOpen (Is e') ss _ eq -> OpenReflectSteps e' ss eq
 
 -- | Multi-step converse erasure simulation in any coercion-free context.
 noCoerReflectSteps ::
@@ -852,13 +865,13 @@ noCoerReflectSteps ::
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStepsTo (eraseTerm e) r' ->
-    ReflectSteps sig e r'
-noCoerReflectSteps _ _ _ _ e _ StarRefl = ReflectSteps e StarRefl Refl
+    OpenReflectSteps sig g e r'
+noCoerReflectSteps _ _ _ _ e _ StarRefl = OpenReflectSteps e StarRefl Refl
 noCoerReflectSteps sig g ws nc e d (StarStep rs rest) =
     case reflectOpenStep sig g ws nc e d rs of
         ReflectOpen (Is e1) ss1 d1 Refl ->
             case noCoerReflectSteps sig g ws nc e1 d1 rest of
-                ReflectSteps e2 ss2 eq2 -> ReflectSteps e2 (starTrans ss1 ss2) eq2
+                OpenReflectSteps e2 ss2 eq2 -> OpenReflectSteps e2 (starTrans ss1 ss2) eq2
 
 {- | Multi-step open converse erasure simulation in any irrelevant-only
 context (generalizing "DHCore.Dep.EraseThm".'DHCore.Dep.EraseThm.reflectSteps'
@@ -872,5 +885,5 @@ openReflectSteps ::
     foreach (e :: Expr) ->
     HasType sig g e a ->
     RStepsTo (eraseTerm e) r' ->
-    ReflectSteps sig e r'
+    OpenReflectSteps sig g e r'
 openReflectSteps sig g ws io = noCoerReflectSteps sig g ws (irrelNoCoer io)

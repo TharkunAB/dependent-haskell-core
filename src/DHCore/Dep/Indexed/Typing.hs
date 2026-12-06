@@ -56,7 +56,7 @@ preserveClosed ::
     foreach (sig :: R.Sig) ->
     R.WfSig sig ->
     foreach (e :: I.Expr (Local Zero)) (target :: I.Expr (Local Zero)) (a :: I.Ty (Local Zero)) ->
-    HasType sig Empty e a -> Step sig (I.forgetE e) (I.forgetE target) -> HasType sig Empty target a
+    HasType sig Empty e a -> Step sig [] (I.forgetE e) (I.forgetE target) -> HasType sig Empty target a
 preserveClosed sig _ (I.EFix annotation body) _ result typing@(R.TyFix _ bodyTyping) SFix =
     termSubstitution sig annotation (I.EFix annotation body) body result typing bodyTyping
 preserveClosed sig _ (I.ELet annotation value body) _ result (R.TyLet _ valueTyping bodyTyping fresh) SLet =

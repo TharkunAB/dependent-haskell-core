@@ -93,8 +93,31 @@ module DHCore.Dep.Typing (
     SameRetVis (..),
     FunView (..),
     Apart (..),
+    SameKindTag (..),
+    sameKindTagDec (..),
+    shiftSameKindTag (..),
+    substSameKindTag (..),
+    LamValue (..),
+    PackedWitness (..),
+    witnessOfPack (..),
+    pushedParts (..),
+    CastRValue (..),
+    PrimFieldReduction (..),
+    Value (..),
+    Step (..),
+    Star (..),
+    StepsTo,
 ) where
 
+import DHCore.Dep.Ends (
+    applyOrd (..),
+    pushEsOrd (..),
+    pushEsOrdR (..),
+    pushKosOrd (..),
+    pushKosOrdR (..),
+    pushXsOrd (..),
+    pushXsOrdR (..),
+ )
 import DHCore.Dep.Erase (eraseTys (..))
 import DHCore.Dep.Family.Equation (FamilyRule (..), consistentRules (..), nextVar (..), patternArgs (..))
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
@@ -102,14 +125,15 @@ import DHCore.Dep.Family.Select (SelectedAt)
 import DHCore.Dep.Fresh (FreshTy, Neq)
 import DHCore.Dep.Indexed (ScopedK, ScopedTy)
 import qualified DHCore.Dep.Indexed as I
-import DHCore.Dep.Prim (litLT (..))
-import DHCore.Dep.PrimCase (validKeys (..))
+import DHCore.Dep.Prim (eqUnliftedRep, litLT (..))
+import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig
-import DHCore.Dep.Step (PackedWitness, Step, StepsTo, Value, pushEsOrd, pushEsOrdR, pushKosOrd, pushKosOrdR, pushXsOrd, pushXsOrdR)
+import DHCore.Dep.StrictFields (FieldStep, FieldsReady)
 import DHCore.Dep.Syntax
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -434,7 +458,7 @@ data CoHas sig g co t1 t2 where
     CAppL :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppL co) f1 f2
     CAppR :: MatchHead sig g f1 -> MatchHead sig g f2 -> CoHas sig g co (TApp f1 a1) (TApp f2 a2) -> CoHas sig g (CoAppR co) a1 a2
     CPro :: CoArgs sig g kos fs1 fs2 -> CoHas sig g (CoPro d i ts kos) (TPro d i ts fs1) (TPro d i ts fs2)
-    CStep :: Step sig e e' -> HasType sig (relCtx g) e' a -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
+    CStep :: Step sig (relCtx g) e e' -> HasType sig (relCtx g) e' a -> CoHas sig g (CoStep e e') (TTm e) (reflect e')
     CNthCon ::
         CoHas sig g co u1 u2 ->
         tConSpine u1 :~: IsConSpine d1 ts1 ->
@@ -868,20 +892,20 @@ data RCoHas sig g rco t1 t2 where
         RCoHas sig g (RCoExists flag r) (TExists flag k1 b1) (TExists flag k2 b2)
     RCReplay ::
         TypeRetKind k ->
-        PackedWitness sig current (TExists f k b) w ->
+        PackedWitness sig g current (TExists f k b) w ->
         HasType sig g orig (TExists f k b) ->
         HasType sig g current (TExists f k b) ->
         HasKind sig g w k ->
-        StepsTo sig orig current ->
+        StepsTo sig g orig current ->
         RCoHas sig g (RCoReplay (instTy b w) (instTy b (THidden orig)) orig current) (instTy b w) (instTy b (THidden orig))
     RCPackKind ::
-        Value sig e ->
+        Value sig g e ->
         HasType sig g (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
         HasKind sig g (TExists h k2 b2) KType ->
         RCoHas sig g co (TExists f k1 b1) (TExists h k2 b2) ->
         RCoHas sig g (PackKindCo k1 k2 (EPack (TExists f k1 b1) w e) co) (PackMarker k1) (PackMarker k2)
     RCPackField ::
-        Value sig e ->
+        Value sig g e ->
         HasType sig g (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
         HasKind sig g (TExists h k2 b2) KType ->
         RCoHas sig g co (TExists f k1 b1) (TExists h k2 b2) ->
@@ -1207,7 +1231,7 @@ data HasType sig g e a where
         HasKind sig g (TExists f k b) KType ->
         HasType sig g orig (TExists f k b) ->
         HasType sig g cur (TExists f k b) ->
-        StepsTo sig orig cur ->
+        StepsTo sig g orig cur ->
         HasType sig g (EPrivateField (TExists f k b) orig cur) (instTy b (THidden orig))
     -- See Note [Repeated fields at an observed witness] in DHCore.Dep.Step.
     TyObservedCase ::
@@ -1216,17 +1240,17 @@ data HasType sig g e a where
         HasKind sig g (TExists f k (tConApp d ts)) KType ->
         HasType sig g orig (TExists f k (tConApp d ts)) ->
         HasType sig g cur (TExists f k (tConApp d ts)) ->
-        StepsTo sig orig cur ->
+        StepsTo sig g orig cur ->
         Lookup sig d (MkDecl ks cs) ->
         KArgs sig (EType k : g) ts ks [] ->
         RuntimeType sig g r ->
         AltsOk sig (ETerm (tConApp d ts) : EType k : g) arms cs (shiftTys Zero ts) (shiftTy Zero (shiftTy Zero r)) ->
         HasType sig g (EObservedCase (TExists f k (tConApp d ts)) orig cur r arms) r
     TyObservedField ::
-        PackedWitness sig terminal (TExists f k b) w ->
+        PackedWitness sig g terminal (TExists f k b) w ->
         HasType sig g cur (TExists f k b) ->
         HasType sig g terminal (TExists f k b) ->
-        StepsTo sig cur terminal ->
+        StepsTo sig g cur terminal ->
         HasType sig g (EObservedField (TExists f k b) cur terminal) (instTy b w)
     TyUnpackNested ::
         Is d ->
@@ -1489,3 +1513,313 @@ data WfFamilyRules sig ks rules where
         I.ImageTy (I.Bounds Zero (lenCtx (paramCtx binds))) rhs ->
         WfFamilyRules sig ks rs ->
         WfFamilyRules sig ks (MkFamilyRule binds ps rhs : rs)
+
+-- | Two kinds have the same outer constructor.
+type SameKindTag :: Kind -> Kind -> Type
+data SameKindTag k1 k2 where
+    SKType :: SameKindTag KType KType
+    SKUnboxed :: SameKindTag (KUnboxed r) (KUnboxed r)
+    SKTy :: SameKindTag (KTy a1) (KTy a2)
+    SKFun :: SameKindTag (KFun m1 k1a k1b) (KFun m2 k2a k2b)
+
+-- | Decide whether two kinds share the same outer constructor.
+sameKindTagDec :: foreach (k1 :: Kind) (k2 :: Kind) -> Maybe (SameKindTag k1 k2)
+sameKindTagDec KType KType = Just SKType
+sameKindTagDec (KUnboxed r1) (KUnboxed r2) = case eqUnliftedRep r1 r2 of
+    Just Refl -> Just SKUnboxed
+    Nothing -> Nothing
+sameKindTagDec (KTy _) (KTy _) = Just SKTy
+sameKindTagDec (KFun _ _ _) (KFun _ _ _) = Just SKFun
+sameKindTagDec _ _ = Nothing
+
+-- | Shifting preserves the outer constructor of a kind.
+shiftSameKindTag :: foreach (c :: Nat) (k1 :: Kind) (k2 :: Kind) -> SameKindTag k1 k2 -> SameKindTag (shiftKind c k1) (shiftKind c k2)
+shiftSameKindTag _ _ _ SKType = SKType
+shiftSameKindTag _ _ _ SKUnboxed = SKUnboxed
+shiftSameKindTag _ _ _ SKTy = SKTy
+shiftSameKindTag _ _ _ SKFun = SKFun
+
+-- | Substitution preserves the outer constructor of a kind.
+substSameKindTag :: foreach (c :: Nat) (s :: Repl) (k1 :: Kind) (k2 :: Kind) -> SameKindTag k1 k2 -> SameKindTag (substKind c s k1) (substKind c s k2)
+substSameKindTag _ _ _ _ SKType = SKType
+substSameKindTag _ _ _ _ SKUnboxed = SKUnboxed
+substSameKindTag _ _ _ _ SKTy = SKTy
+substSameKindTag _ _ _ _ SKFun = SKFun
+
+-- | The values at function types.
+type LamValue :: Expr -> Type
+data LamValue e where
+    LVLam :: LamValue (ELam a b)
+    LVLamR :: LamValue (ELamR vis a b)
+    LVTLam :: LamValue (ETLam k b)
+    LVCoLam :: LamValue (ECoLam t1 t2 b)
+    LVCoLamR :: LamValue (ECoLamR t1 t2 b)
+
+-- | The known witness of a concrete package WHNF in context @g@, optionally behind a cast.
+type PackedWitness :: Sig -> List Entry -> Expr -> Ty -> Ty -> Type
+data PackedWitness sig g p schema w where
+    BareWitness :: Value sig g e -> PackedWitness sig g (EPack schema w e) schema w
+    CastWitness ::
+        Value sig g e ->
+        SameKindTag k1 k2 ->
+        PackedWitness sig g (ECastR (EPack (TExists f k1 b1) w e) co) (TExists h k2 b2) (PushedWitness f k1 b1 k2 w e co)
+
+-- | Compute both erased arguments of a pushed known package.
+pushedParts ::
+    foreach (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
+    Is2 (PushedWitness f k1 b1 k2 w e co) (PushedPayload f k1 b1 k2 b2 w e co)
+pushedParts f k1 b1 k2 b2 w e co =
+    let pkg = EPack (TExists f k1 b1) w e
+        marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+        w2 = adjustPackWitness k2 w marker
+     in Is2 w2 (ECastR e (RCoPackPush (instTy b1 w) (instTy b2 w2) pkg co))
+
+-- | Recover the witness carried by the observed package syntax.
+witnessOfPack :: foreach (p :: Expr) (schema :: Ty) -> PackedWitness sig g p schema w -> Is w
+witnessOfPack (EPack _ w _) _ (BareWitness _) = Is w
+witnessOfPack (ECastR (EPack (TExists f k1 b1) w e) co) (TExists _ k2 b2) (CastWitness _ _) = case pushedParts f k1 b1 k2 b2 w e co of Is2 w2 _ -> Is w2
+
+-- | A representational cast that is itself a value in context @g@ (does not step).
+type CastRValue :: Sig -> List Entry -> Expr -> RCo -> Type
+data CastRValue sig g v rco where
+    CRVLam :: LamValue v -> CastRValue sig g v rco
+    CRVMatch :: CastRValue sig g (EMatch m) rco
+    CRVLit :: CastRValue sig g (ELit l) rco
+    CRVPack :: Value sig g v -> CastRValue sig g (EPack schema w v) rco
+    CRVNew ::
+        FieldsReady ELit ord es ->
+        Neq d d' ->
+        RCoHas sig g rco u1 u2 ->
+        tConSpine u2 :~: IsConSpine d' ts' ->
+        CastRValue sig g (ECon d j ts ord xs kos es) rco
+    CRVCast ::
+        FieldsReady ELit ord es ->
+        RCoHas sig g rco u1 u2 ->
+        tConSpine u2 :~: IsCastSpine ->
+        CastRValue sig g (ECon d j ts ord xs kos es) rco
+
+-- | A primitive field steps or removes a well-typed cast on an observed literal.
+type PrimFieldReduction :: Sig -> List Entry -> Expr -> Expr -> Type
+data PrimFieldReduction sig g e e' where
+    FieldReduces :: Step sig g e e' -> PrimFieldReduction sig g e e'
+    FieldDropsCast ::
+        RCoHas sig g r (TPrim (litType l)) (TPrim (litType l)) ->
+        PrimFieldReduction sig g (ECastR (ELit l) r) (ELit l)
+
+-- | Values in context @g@.
+type Value :: Sig -> List Entry -> Expr -> Type
+data Value sig g e where
+    VLam :: Value sig g (ELam a b)
+    VLamR :: Value sig g (ELamR vis a b)
+    VTLam :: Value sig g (ETLam k b)
+    VCoLam :: Value sig g (ECoLam t1 t2 b)
+    VCoLamR :: Value sig g (ECoLamR t1 t2 b)
+    VLit :: Value sig g (ELit l)
+    VCon :: FieldsReady ELit ord es -> Value sig g (ECon d i ts ord xs kos es)
+    VMatch :: Value sig g (EMatch m)
+    VPack :: Value sig g v -> Value sig g (EPack schema w v)
+    VCastR :: CastRValue sig g v rco -> Value sig g (ECastR v rco)
+
+{- | One contextual call-by-name step in context @g@ (Pico Figure 5.7).
+See Note [Reduction with expressions in types] in "DHCore.Dep.Step".
+-}
+type Step :: Sig -> List Entry -> Expr -> Expr -> Type
+data Step sig g e e' where
+    SConField :: FieldStep ELit (PrimFieldReduction sig g) ord es fs -> Step sig g (ECon d i ts ord xs kos es) (ECon d i ts ord xs kos fs)
+    SBeta :: Step sig g (EApp (ELam a b) e) (substE Zero (termRepl e) b)
+    SBetaR :: Step sig g (EApp (ELamR vis a b) e) (substE Zero (termRepl e) b)
+    STBeta :: Step sig g (ETApp (ETLam k b) t) (substE Zero (typeRepl t) b)
+    SCoBeta :: Step sig g (ECoApp (ECoLam t1 t2 b) co) (substE Zero (coerRepl co) b)
+    SCoBetaR :: Step sig g (ECoAppR (ECoLamR t1 t2 b) co) (substE Zero (repRepl co) b)
+    SAppL :: Step sig g f f' -> Step sig g (EApp f e) (EApp f' e)
+    STAppL :: Step sig g e e' -> Step sig g (ETApp e t) (ETApp e' t)
+    SCoAppL :: Step sig g f f' -> Step sig g (ECoApp f co) (ECoApp f' co)
+    SCoAppLR :: Step sig g f f' -> Step sig g (ECoAppR f co) (ECoAppR f' co)
+    SUnpack :: TypeRetKind k -> Step sig g (EUnpack (TExists f k b) p r body) (openPackBody (THidden p) (EPrivateField (TExists f k b) p p) body)
+    SSuspendScrut :: Step sig g cur cur' -> Step sig g (EPrivateField schema orig cur) (EPrivateField schema orig cur')
+    SSuspendPack ::
+        TypeRetKind k ->
+        Value sig g e ->
+        Step
+            sig
+            g
+            (EPrivateField (TExists h k b) orig (EPack schema w e))
+            (ECastR e (RCoReplay (instTy b w) (instTy b (THidden orig)) orig (EPack schema w e)))
+    SSuspendCast ::
+        TypeRetKind k ->
+        Value sig g e ->
+        SameKindTag k1 k ->
+        Step
+            sig
+            g
+            (EPrivateField (TExists h k b) orig (ECastR (EPack (TExists f k1 b1) w e) co))
+            (ECastR (PushedPayload f k1 b1 k b w e co) (RCoReplay (instTy b (PushedWitness f k1 b1 k w e co)) (instTy b (THidden orig)) orig (ECastR (EPack (TExists f k1 b1) w e) co)))
+    SObservedScrut :: Step sig g p q -> Step sig g (EObservedCase schema orig p r arms) (EObservedCase schema orig q r arms)
+    SObservedPack ::
+        Value sig g e ->
+        Step
+            sig
+            g
+            (EObservedCase schema orig (EPack declared w e) r arms)
+            (ECase e r (openPackArms w (EObservedField schema orig (EPack declared w e)) arms))
+    SObservedCast ::
+        Value sig g e ->
+        SameKindTag k1 k2 ->
+        Step
+            sig
+            g
+            (EObservedCase (TExists h k2 b2) orig (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
+            ( ECase
+                (PushedPayload f k1 b1 k2 b2 w e co)
+                r
+                (openPackArms (PushedWitness f k1 b1 k2 w e co) (EObservedField (TExists h k2 b2) orig (ECastR (EPack (TExists f k1 b1) w e) co)) arms)
+            )
+    SObservedFieldScrut :: Step sig g cur next -> Step sig g (EObservedField schema cur terminal) (EObservedField schema next terminal)
+    SObservedFieldPack :: Value sig g e -> Step sig g (EObservedField schema (EPack declared w e) terminal) e
+    SObservedFieldCast ::
+        Value sig g e ->
+        SameKindTag k1 k2 ->
+        Step
+            sig
+            g
+            (EObservedField (TExists h k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) terminal)
+            (PushedPayload f k1 b1 k2 b2 w e co)
+    SNestedScrut :: Step sig g p q -> Step sig g (EUnpackNested schema p r arms) (EUnpackNested schema q r arms)
+    SNestedPack ::
+        Value sig g e ->
+        Step
+            sig
+            g
+            (EUnpackNested (TExists h k inner) (EPack declared w e) r arms)
+            (EUnpackCase (instTy inner w) e r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
+    SNestedCast ::
+        Value sig g e ->
+        SameKindTag k1 k2 ->
+        Step
+            sig
+            g
+            (EUnpackNested (TExists h k2 inner) (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
+            (EUnpackCase (instTy inner (PushedWitness f k1 b1 k2 w e co)) (PushedPayload f k1 b1 k2 inner w e co) r (substEs (Succ Zero) (shiftRepl Zero (typeRepl (PushedWitness f k1 b1 k2 w e co))) arms))
+    SOpenCaseScrut :: Step sig g p p' -> Step sig g (EUnpackCase schema p r arms) (EUnpackCase schema p' r arms)
+    SOpenCasePack :: Value sig g e -> Step sig g (EUnpackCase schema (EPack declared w e) r arms) (ECase e r (substEs Zero (typeRepl w) arms))
+    SOpenCaseCast ::
+        Value sig g e ->
+        SameKindTag k1 k2 ->
+        Step
+            sig
+            g
+            (EUnpackCase (TExists h k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
+            (ECase (PushedPayload f k1 b1 k2 b2 w e co) r (substEs Zero (typeRepl (PushedWitness f k1 b1 k2 w e co)) arms))
+    SUnpackPack :: Step sig g (EUnpackPack schema w payload body) (openPackBody w payload body)
+    SPackCong :: Step sig g e e' -> Step sig g (EPack schema w e) (EPack schema w e')
+    SCastCong :: Step sig g e e' -> Step sig g (ECast e co) (ECast e' co)
+    SCastLam :: LamValue v -> Step sig g (ECast v co) (ECastR v (RCoSub co))
+    SCastMatch :: Step sig g (ECast (EMatch m) co) (ECastR (EMatch m) (RCoSub co))
+    SCastLit :: Step sig g (ECast (ELit l) co) (ECastR (ELit l) (RCoSub co))
+    SCastPack :: Value sig g v -> Step sig g (ECast (EPack schema w v) co) (ECastR (EPack schema w v) (RCoSub co))
+    SCastCon ::
+        FieldsReady ELit ord es ->
+        CoHas sig g co u1 u2 ->
+        tConSpine u2 :~: IsCastSpine ->
+        Step sig g (ECast (ECon d j ts ord xs kos es) co) (ECastR (ECon d j ts ord xs kos es) (RCoSub co))
+    SCastNomR :: CastRValue sig g v rco -> Step sig g (ECast (ECastR v rco) co) (ECastR v (RCoTrans rco (RCoSub co)))
+    SPush ::
+        FieldsReady ELit ord es ->
+        CoHas sig g co u1 u2 ->
+        tConSpine u2 :~: IsConSpine d ts' ->
+        Step
+            sig
+            g
+            (ECast (ECon d j ts ord xs kos es) co)
+            ( ECon
+                d
+                j
+                ts'
+                ord
+                (pushXsOrd ord j co xs Zero xs kos es)
+                (pushKosOrd ord j co xs Zero kos es kos es)
+                (pushEsOrd ord j co xs Zero kos es kos es)
+            )
+    SCastRCong :: Step sig g e e' -> Step sig g (ECastR e rco) (ECastR e' rco)
+    SCastRTrans :: CastRValue sig g v r1 -> Step sig g (ECastR (ECastR v r1) r2) (ECastR v (RCoTrans r1 r2))
+    SPushRCon ::
+        FieldsReady ELit ord es ->
+        RCoHas sig g rco u1 u2 ->
+        tConSpine u2 :~: IsConSpine d ts' ->
+        Step
+            sig
+            g
+            (ECastR (ECon d j ts ord xs kos es) rco)
+            ( ECon
+                d
+                j
+                ts'
+                ord
+                (pushXsOrdR ord j rco xs Zero xs kos es)
+                (pushKosOrdR ord j rco xs Zero kos es kos es)
+                (pushEsOrdR ord j rco xs Zero kos es kos es)
+            )
+    SPushRApp ::
+        Step
+            sig
+            g
+            (EApp (ECastR (ELam a b) rco) e)
+            (ECastR (EApp (ELam a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
+    SPushRAppR ::
+        Step
+            sig
+            g
+            (EApp (ECastR (ELamR vis a b) rco) e)
+            (ECastR (EApp (ELamR vis a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
+    SPushRTApp ::
+        RCoHas sig g rco (TAll mf1 KType b1) (TAll mf2 KType b2) ->
+        Step
+            sig
+            g
+            (ETApp (ECastR (ETLam KType b) rco) t)
+            (ECastR (ETApp (ETLam KType b) t) (RCoInst rco t))
+    SPushRTAppK ::
+        RCoHas sig g rco (TAll mf1 (KTy a1) b1) (TAll mf2 (KTy a2) b2) ->
+        Step
+            sig
+            g
+            (ETApp (ECastR (ETLam (KTy a1) b) rco) t)
+            (ECastR (ETApp (ETLam (KTy a1) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
+    SPushRTAppArr ::
+        RCoHas sig g rco (TAll mf1 (KFun m1 k1a k1b) b1) (TAll mf2 (KFun m2 k2a k2b) b2) ->
+        Step
+            sig
+            g
+            (ETApp (ECastR (ETLam (KFun m1 k1a k1b) b) rco) t)
+            (ECastR (ETApp (ETLam (KFun m1 k1a k1b) b) (TCast t rco)) (RCoInstArr rco t))
+    SPushRCoApp ::
+        Step
+            sig
+            g
+            (ECoApp (ECastR (ECoLam t1 t2 b) rco) co)
+            (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
+    SPushRCoAppR ::
+        Step
+            sig
+            g
+            (ECoAppR (ECastR (ECoLamR t1 t2 b) rco) co)
+            (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco))))) (RCoRCoInst rco co))
+    SCase :: FieldsReady ELit ord es -> Lookup alts i alt -> Step sig g (ECase (ECon d i ts ord xs kos es) r alts) (applyOrd ord alt xs kos es)
+    SCaseMatchScrut :: Step sig g e e' -> Step sig g (ECaseMatch e r m u) (ECaseMatch e' r m u)
+    SCaseMatchM :: Step sig g (ECaseMatch (EMatch Matchable) r m u) m
+    SCaseMatchU :: Step sig g (ECaseMatch (EMatch Unmatchable) r m u) u
+    SCaseMatchCastM :: Step sig g (ECaseMatch (ECastR (EMatch Matchable) rco) r m u) m
+    SCaseMatchCastU :: Step sig g (ECaseMatch (ECastR (EMatch Unmatchable) rco) r m u) u
+    SCaseLitScrut :: Step sig g e e' -> Step sig g (ECaseLit e r ks arms def) (ECaseLit e' r ks arms def)
+    SLitCase :: Step sig g (ECaseLit (ELit l) r ks arms def) (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
+    SLitCaseCast ::
+        RCoHas sig g rco (TPrim (litType l)) (TPrim (litType l)) ->
+        Step sig g (ECaseLit (ECastR (ELit l) rco) r ks arms def) (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
+    SCaseScrut :: Step sig g e e' -> Step sig g (ECase e r alts) (ECase e' r alts)
+    SCaseR :: FieldsReady ELit ord es -> Lookup alts j alt -> Step sig g (ECaseR i (ECon d j ts ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
+    SCaseRScrut :: Step sig g e e' -> Step sig g (ECaseR i e co r alts) (ECaseR i e' (CoTrans co (CoStep e e')) r alts)
+    SLet :: Step sig g (ELet a e b) (substE Zero (termRepl e) b)
+    SFix :: Step sig g (EFix a e) (substE Zero (termRepl (EFix a e)) e)
+
+-- | The reflexive and transitive closure of 'Step' in context @g@.
+type StepsTo sig g = Star (Step sig g)

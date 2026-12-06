@@ -2104,9 +2104,9 @@ completeR sig rt g (RCoReplay _ _ orig current) _ _ _ (RCReplay _ observed dOrig
         BareWitness _ -> case current of
             EPack _ w e -> case eraseInstTy b w of
                 Refl -> case eraseInstTy b (THidden orig) of
-                    Refl -> revealedField sig rt orig current w e b trace Refl
-        CastWitness _ -> case current of
-            ECastR pkg@(EPack (TExists _ k1 _) w e) co -> revealedAdjustedField sig rt orig current k (RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) pkg co) w e b trace Refl
+                    Refl -> revealedField sig rt g orig current w e b trace Refl
+        CastWitness _ _ -> case current of
+            ECastR pkg@(EPack (TExists _ k1 _) w e) co -> revealedAdjustedField sig rt g orig current k (RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) pkg co) w e b trace Refl
 completeR sig rt g (RCoPackPush _ _ pkg@(EPack (TExists f k1 b1) w _) co) ws lr nc (RCPackKind _ _ _ dc) = case rcoEnds sig g co dc of
     Is2 _ (TExists h k2 b2) ->
         let agreement = packageAgreement sig rt f k1 b1 h k2 b2 (completeR sig rt g co ws lr nc dc)
@@ -2731,14 +2731,6 @@ proIndex sig ws co c = case inferLeastRoles sig ws of
             Is fs1 -> case proArgs (Is u2) of
                 Is fs2 -> case conJoinNom (eraseTys fs1) (eraseTys fs2) (completeN sig rt [] co ws lr NCNil c) of
                     ConJoinNom _ -> Refl
-
--- | Two kinds have the same outer constructor.
-type SameKindTag :: Kind -> Kind -> Type
-data SameKindTag k1 k2 where
-    SKType :: SameKindTag KType KType
-    SKUnboxed :: SameKindTag (KUnboxed r) (KUnboxed r)
-    SKTy :: SameKindTag (KTy a1) (KTy a2)
-    SKFun :: SameKindTag (KFun m1 k1a k1b) (KFun m2 k2a k2b)
 
 -- | Extract 'SameKindTag' from representational joinability of erased kinds.
 sameKindTagFromJoin ::

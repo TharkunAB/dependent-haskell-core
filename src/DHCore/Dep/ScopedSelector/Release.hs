@@ -44,7 +44,7 @@ module DHCore.Dep.ScopedSelector.Release (
 ) where
 
 import DHCore.Arith (LE (..))
-import DHCore.Dep.Context (typeOfD)
+import DHCore.Dep.Context (Insert (InsZ), typeOfD)
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftShiftRTerm, substShiftRTerms, substSubstRTerm)
 import DHCore.Dep.EraseThm.Step (
     AtIrrel (..),
@@ -55,21 +55,19 @@ import DHCore.Dep.EraseThm.Step (
     eraseTerm (..),
     irrelSubst,
     shiftRTerm (..),
-    stepTarget,
     substRTerm (..),
  )
 import DHCore.Dep.Lemmas (shiftSubstTy, substShiftTy)
-import DHCore.Dep.Meta (kindedCanon, typedCanon)
 import DHCore.Dep.Preserve.Package (pushedPackageTyping)
 import DHCore.Dep.Reflect (shiftCohEvidence, shiftCohRepl)
 import DHCore.Dep.ScopedSelector.Closing (closeFrames (..))
 import DHCore.Dep.ScopedSelector.Nesting (CloseRTerm, Frames (..), Nested (..))
 import DHCore.Dep.ScopedSelector.Observation (WitnessAt (..), observeHead)
 import DHCore.Dep.ScopedSelector.Origin (FieldFrame (..))
-import DHCore.Dep.Step (PackedWitness (..), Step (..), StepsTo)
+import DHCore.Dep.Step (PackedWitness (..), Step (..), StepsTo, stepTarget)
 import DHCore.Dep.Subst (Hit (..), SubstAt (..), tySubst, under)
 import DHCore.Dep.Syntax
-import DHCore.Dep.Trace (traceShift, traceSubst)
+import DHCore.Dep.Trace (traceSubst, traceWk)
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -222,40 +220,26 @@ applyOpen sig c src dst rW rO rObs e (OpenAt (Is mid) (Is kW) (Is eW) (Is kO) (I
                                 Refl -> case eqR of
                                     Refl -> OpenedExpr dDst Refl
 
--- | Canonical unreflection of any 'Hit' replacement expression.
-hitCanonLocal :: foreach (sig :: Sig) -> Hit sig g k0 e0 en -> unreflect (reflect e0) :~: e0
-hitCanonLocal _ (HitType (Is t) k) = case kindedCanon t k of
-    Refl -> Refl
-hitCanonLocal sig (HitTerm (Is e) d) = typedCanon sig e d
-hitCanonLocal sig (HitRet (Is e) d) = typedCanon sig e d
-hitCanonLocal _ (HitRep _ _) = Refl
-hitCanonLocal _ (HitCoer _ _) = Refl
-hitCanonLocal _ (HitTypeR (Is t) k _) = case kindedCanon t k of
-    Refl -> Refl
-
--- | Canonical unreflection of the replacement carried by a 'SubstAt'.
-substAtCanon :: foreach (sig :: Sig) -> SubstAt sig c src dst k0 e0 h -> unreflect (reflect e0) :~: e0
-substAtCanon sig (SZ _ h) = hitCanonLocal sig h
-substAtCanon sig (SS _ h _) = hitCanonLocal sig h
-
 -- | Apply a depth-@c@ opening substitution to every step of a typed reduction trace.
 openTrace ::
     foreach (sig :: Sig) (c :: Nat) (src :: List Entry) (dst :: List Entry) (rW :: Repl) (rO :: Repl) (rObs :: RTerm) (a :: Expr) (b :: Expr) ->
     OpenAt sig c src dst rW rO rObs ->
-    StepsTo sig a b ->
-    StepsTo sig (OpenExprAt c rW rO a) (OpenExprAt c rW rO b)
-openTrace sig c _ _ _ _ _ a _ (OpenAt _ (Is kW) (Is eW) (Is kO) (Is eO) subW eqW _ subO eqO _) steps =
+    StepsTo sig src a b ->
+    StepsTo sig dst (OpenExprAt c rW rO a) (OpenExprAt c rW rO b)
+openTrace sig c src dst _ _ _ a _ (OpenAt (Is mid) (Is kW) (Is eW) (Is kO) (Is eO) subW eqW _ subO eqO _) steps =
     case eqW of
         Refl -> case eqO of
             Refl ->
                 traceSubst
                     sig
                     c
+                    mid
+                    dst
                     kO
                     eO
                     (substE (Succ c) (cohEvidence kW eW) a)
-                    (substAtCanon sig subO)
-                    (traceSubst sig (Succ c) kW eW a (substAtCanon sig subW) steps)
+                    subO
+                    (traceSubst sig (Succ c) src mid kW eW a subW steps)
 
 -- | Opening commutes with the double lift carried by each inner frame result type.
 openShiftTwo ::
@@ -302,8 +286,8 @@ data AuthenticatedAt sig local p schema where
     AuthenticatedAt ::
         Is terminal ->
         Is w ->
-        PackedWitness sig terminal (TExists f k a) w ->
-        StepsTo sig p terminal ->
+        PackedWitness sig local terminal (TExists f k a) w ->
+        StepsTo sig local p terminal ->
         HasType sig local terminal (TExists f k a) ->
         HasKind sig local w k ->
         AuthenticatedAt sig local p (TExists f k a)
@@ -497,18 +481,18 @@ data FocusStackOpened sig g r ps local t (i :: Nat) parents terminal where
         OpenAt sig i local local' rW rO rObs ->
         (foreach (b :: RTerm) -> closeFrames ps b :~: closeFrames ps' (CloseAt i rObs b)) ->
         replE rO :~: eO ->
-        StepsTo sig eO eAct ->
+        StepsTo sig local' eO eAct ->
         closeFrames ps' (eraseTerm eAct) :~: closeFrames parents (eraseTerm terminal) ->
         FocusStackOpened sig g r ps local t i parents terminal
 
--- | Lift @StepsTo sig p t@ into @StepsTo sig (EObservedField schema p t) (EObservedField schema t t)@.
+-- | Lift @StepsTo sig g p t@ into @StepsTo sig g (EObservedField schema p t) (EObservedField schema t t)@.
 obsFieldSteps ::
-    foreach (sig :: Sig) (schema :: Ty) (p :: Expr) (t :: Expr) ->
-    StepsTo sig p t ->
-    StepsTo sig (EObservedField schema p t) (EObservedField schema t t)
-obsFieldSteps _ _ _ _ StarRefl = StarRefl
-obsFieldSteps sig schema p t (StarStep st rest) = case stepTarget sig p st of
-    Is mid -> StarStep (SObservedFieldScrut st) (obsFieldSteps sig schema mid t rest)
+    foreach (sig :: Sig) (g :: List Entry) (schema :: Ty) (p :: Expr) (t :: Expr) ->
+    StepsTo sig g p t ->
+    StepsTo sig g (EObservedField schema p t) (EObservedField schema t t)
+obsFieldSteps _ _ _ _ _ StarRefl = StarRefl
+obsFieldSteps sig g schema p t (StarStep st rest) = case stepTarget sig g p st of
+    Is mid -> StarStep (SObservedFieldScrut st) (obsFieldSteps sig g schema mid t rest)
 
 replEShiftLocal :: foreach (c :: Nat) (r :: Repl) -> replE (shiftRepl c r) :~: shiftE c (replE r)
 replEShiftLocal _ (Repl _ _ _) = Refl
@@ -521,8 +505,8 @@ releaseFocusStack ::
     foreach (sig :: Sig) (g :: List Entry) (r :: Ty) (ps :: List Expr) (i :: Nat) (p :: Expr) (parents :: List Expr) (parentLocal :: List Entry) (t0 :: Ty) (f :: ExistsFlag) (k :: Kind) (a :: Ty) (terminal :: Expr) (w :: Ty) ->
     FrameSplit sig g r ps local t i p (TExists f k a) parents parentLocal t0 ->
     Frames sig g r parents parentLocal t0 ->
-    PackedWitness sig terminal (TExists f k a) w ->
-    StepsTo sig p terminal ->
+    PackedWitness sig parentLocal terminal (TExists f k a) w ->
+    StepsTo sig parentLocal p terminal ->
     HasType sig parentLocal terminal (TExists f k a) ->
     HasKind sig parentLocal w k ->
     FocusStackOpened sig g r ps local t i parents terminal
@@ -565,7 +549,7 @@ releaseFocusStack sig _ _ (p0 : ps0) Zero _ _ parentLocal t0 f k a terminal w (S
                                 )
                                 (\_ -> Refl)
                                 Refl
-                                (obsFieldSteps sig schema p0 terminal steps)
+                                (obsFieldSteps sig parentLocal schema p0 terminal steps)
                                 Refl
 releaseFocusStack sig g r (q : ps0) (Succ (Succ i0)) p parents parentLocal t0 f k a terminal w (SplitOuter dq sp) parentFrames witness steps dt kw =
     case frameInfo sig g r ps0 (rejoinFrames sp parentFrames) of
@@ -579,7 +563,10 @@ releaseFocusStack sig g r (q : ps0) (Succ (Succ i0)) p parents parentLocal t0 f 
                                     q' = substE i0 rO (substE (Succ i0) rW q)
                                     eO' = shiftE Zero (shiftE Zero eO)
                                     eAct' = shiftE Zero (shiftE Zero eAct)
-                                    obsTrace' = traceShift sig Zero (shiftE Zero eO) (traceShift sig Zero eO obsTrace)
+                                    kq' = substKind i0 rO (substKind (Succ i0) rW kq)
+                                    aq' = substTy (Succ i0) (shiftRepl Zero rO) (substTy (Succ (Succ i0)) (shiftRepl Zero rW) aq)
+                                    obsTrace1 = traceWk @(EType kq') sig Zero local' eO InsZ obsTrace
+                                    obsTrace' = traceWk @(ETerm aq') sig Zero (EType kq' : local') (shiftE Zero eO) InsZ obsTrace1
                                     closeNext ::
                                         foreach (b :: RTerm) ->
                                         closeFrames (q : ps0) b
@@ -739,10 +726,10 @@ witnessKind ::
     foreach (sig :: Sig) (f :: ExistsFlag) (k :: Kind) (a :: Ty) (t :: Expr) ->
     WfSig sig ->
     HasType sig [] t (TExists f k a) ->
-    PackedWitness sig t (TExists f k a) w ->
+    PackedWitness sig [] t (TExists f k a) w ->
     WitnessKind sig k w
 witnessKind _ _ _ _ (EPack _ w _) _ (TyPack _ kw _) (BareWitness _) = WitnessKind (Is w) kw
-witnessKind sig _ k a (ECastR (EPack (TExists f1 k1 b1) w x) co) ws (TyCastR dp@TyPack{} dc kt) (CastWitness v) =
+witnessKind sig _ k a (ECastR (EPack (TExists f1 k1 b1) w x) co) ws (TyCastR dp@TyPack{} dc kt) (CastWitness v _) =
     let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) (EPack (TExists f1 k1 b1) w x) co
      in case pushedPackageTyping sig f1 k1 b1 k a w x co ws v dp kt dc of
             (kw, _) -> WitnessKind (Is (adjustPackWitness k w marker)) kw

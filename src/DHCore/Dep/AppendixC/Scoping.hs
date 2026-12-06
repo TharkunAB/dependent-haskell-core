@@ -1019,11 +1019,11 @@ tyExprScopedU _ _ (ETy _) d = case d of {}
 -- | Extract 'ScopedU' of the witness of an observed package.
 witnessScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (terminal :: Expr) (schema :: Ty) ->
-    PackedWitness sig terminal schema w ->
+    PackedWitness sig g terminal schema w ->
     HasType sig g terminal schema ->
     ScopedU (lenCtx g) (eraseTy w)
 witnessScopedU sig g (EPack _ w _) _ (BareWitness _) (TyPack _ kw _) = kindTyScopedU sig g w kw
-witnessScopedU sig g (ECastR (EPack (TExists f k1 b1) w e) co) (TExists _ k2 _) (CastWitness _) (TyCastR (TyPack _ kw _) _ _) =
+witnessScopedU sig g (ECastR (EPack (TExists f k1 b1) w e) co) (TExists _ k2 _) (CastWitness _ _) (TyCastR (TyPack _ kw _) _ _) =
     case erasedPackWitness k2 w (RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) (EPack (TExists f k1 b1) w e) co) of
         Refl -> kindTyScopedU sig g w kw
 

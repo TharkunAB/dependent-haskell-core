@@ -3,7 +3,7 @@
 -- | Check role separation, dictionary case strictness and primitive evidence order.
 module DepRepBinderTests (repBinderTests) where
 
-import DHCore.Dep.Check (Checked (..), Stepped (..), checkClosed, stepOf)
+import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf)
 import DHCore.Dep.Run (EvalResult (..), eval)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
@@ -80,6 +80,6 @@ repBinderTests = do
 
 -- | Return the target of one checked reduction.
 next :: Sig -> Expr -> Maybe Expr
-next sig e = case stepOf sig e of
+next sig e = case stepOf sig NoRoles e of
     Just (Stepped e' _) -> Just e'
     Nothing -> Nothing

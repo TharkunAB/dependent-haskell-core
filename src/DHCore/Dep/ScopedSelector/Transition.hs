@@ -48,7 +48,6 @@ import DHCore.Dep.EraseThm.Step (
     eraseValue,
     headCastWeight (..),
     rStepUnique,
-    stepTarget,
  )
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Par (ParNom)
@@ -104,7 +103,7 @@ import DHCore.Dep.ScopedSelector.Release (
  )
 import DHCore.Dep.ScopedSelector.Scope (ClosedR, Scope (..))
 import DHCore.Dep.Sig (Is (..))
-import DHCore.Dep.Step (StepsTo)
+import DHCore.Dep.Step (StepsTo, stepTarget)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -148,10 +147,10 @@ preserveSteps ::
     foreach (sig :: Sig) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
     HasType sig [] e a ->
-    StepsTo sig e e' ->
+    StepsTo sig [] e e' ->
     HasType sig [] e' a
 preserveSteps _ _ _ _ d StarRefl = d
-preserveSteps sig e e' ws d (StarStep st rest) = case stepTarget sig e st of
+preserveSteps sig e e' ws d (StarStep st rest) = case stepTarget sig [] e st of
     Is mid -> preserveSteps sig mid e' ws (preserve sig ws e d st) rest
 
 -- | Typed transition for one closed runtime step of a single-frame lexical scope.
@@ -170,7 +169,7 @@ data SingleTransition sig p e r out where
         Is cur ->
         Active sig [ETerm a, EType k] e (shiftTy Zero (shiftTy Zero r)) Zero ->
         FocusCursor sig f k a r p cur q ->
-        StepsTo sig p cur ->
+        StepsTo sig [] p cur ->
         fill q (EVar Zero) :~: e ->
         runtimeAt p q (eraseTerm cur) :~: out ->
         SingleTransition sig p e r out
@@ -184,7 +183,7 @@ data SingleTransition sig p e r out where
         Active sig [ETerm a, EType k] e (shiftTy Zero (shiftTy Zero r)) Zero ->
         Quiet sig [] r (At [] eOpen) (At [p] e) ->
         HasType sig [] eOpen r ->
-        StepsTo sig eOpen eNext ->
+        StepsTo sig [] eOpen eNext ->
         HasType sig [] eNext r ->
         eraseTerm eNext :~: out ->
         SingleTransition sig p e r out
@@ -264,7 +263,7 @@ data CursorTransition sig f k a r p cur q out where
     CursorAdvanced ::
         Is cur' ->
         FocusCursor sig f k a r p cur' q ->
-        StepsTo sig cur cur' ->
+        StepsTo sig [] cur cur' ->
         runtimeAt p q (eraseTerm cur') :~: out ->
         CursorTransition sig f k a r p cur q out
     -- | The active package reaches a checked witness, releases via 'Focus.finish', and reflects @out@.
@@ -273,10 +272,10 @@ data CursorTransition sig f k a r p cur q out where
         Is eOpen ->
         Is eNext ->
         Is w ->
-        StepsTo sig cur terminal ->
+        StepsTo sig [] cur terminal ->
         HasType sig [] eOpen r ->
         HasType sig [] eNext r ->
-        StepsTo sig eOpen eNext ->
+        StepsTo sig [] eOpen eNext ->
         runtimeAt p q (eraseTerm cur) :~: eraseTerm eOpen ->
         eraseTerm eNext :~: out ->
         Star (ParNom sig) (eraseE (openPackBody w (EObservedField (TExists f k a) p terminal) (fill q (EVar Zero)))) (eraseE eOpen) ->
@@ -427,7 +426,7 @@ data DrainedNested sig r ps e out where
         Is eNext ->
         QuietTrace sig [] r (At ps e) (At [] eOpen) ->
         HasType sig [] eOpen r ->
-        StepsTo sig eOpen eNext ->
+        StepsTo sig [] eOpen eNext ->
         HasType sig [] eNext r ->
         eraseTerm eNext :~: out ->
         DrainedNested sig r ps e out
@@ -443,7 +442,7 @@ data DrainedNested sig r ps e out where
         QuietTrace sig [] r (At ps e) (At [p] e1) ->
         Active sig [ETerm a, EType k] e1 (shiftTy Zero (shiftTy Zero r)) Zero ->
         FocusCursor sig f k a r p cur q ->
-        StepsTo sig p cur ->
+        StepsTo sig [] p cur ->
         fill q (EVar Zero) :~: e1 ->
         runtimeAt p q (eraseTerm cur) :~: out ->
         DrainedNested sig r ps e out

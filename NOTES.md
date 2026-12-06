@@ -454,19 +454,20 @@ each `TagTyK` existential with `CoField` or `CoFieldR`, and cast each
 `TagTyArr` existential with `TCast`. `TagTy` existentials (`KType` and
 `KUnboxed`) do not change.
 
-This form is weaker than Pico's `S_KPush`. `WfSlotsField` and
-`WfSlotsFieldR` accept any well-kinded type of kind `KType`, so
-constructor slots are not first-order. The step has no typing or signature
-premises. Therefore `preserveOpen` in `DHCore.Dep.Preserve` requires a
-coercion-free context (`NoCoer g`) so open consistency supplies the
-matching datatype head on the right side of the cast. It does not prove
-preservation in every context (Pico's Theorem C.46). Completeness (Lemma
-C.62) treats `CoField`, `CoFieldR`, and `RCoField` through joinability of
-parameter lists (`joinParams` in `DHCore.Dep.Complete`). Slice 9b step 4
-replaces the syntactic push with Pico's contextual step with typing
-premises so preservation drops `NoCoer g`. Slice 9b step 5 replaces
-`CoField`, `CoFieldR`, and `RCoField` with `build_kpush_co` (see `PLAN.md`,
-Slice 9b).
+Since Slice 9b-1 step 4, `Step` is contextual (`Step sig g e e'`) and
+carries coercion typing premises on the push and cast rules (`SPush`,
+`SCastCon`, `SPushRCon`, `CRVNew`, `CRVCast`, `SPushRTApp`, `SPushRTAppK`,
+`SPushRTAppArr`, `SLitCaseCast`, and `FieldDropsCast`), together with
+`SameKindTag` on cast-package observations (`CastWitness` and the five
+package-cast step rules). Unconditional endpoint uniqueness (`coUnique` and
+`rcoUnique`) identifies the target spine and binder kinds directly from
+those premises in every context `g`. Therefore `preserveOpen` in
+`DHCore.Dep.Preserve` drops `NoCoer g` and proves Pico's Theorem C.46 in
+every context. The remaining deviation from Pico's `S_KPush` is that
+`SPush` and `SPushRCon` still use the symbolic slot coercions `CoField`,
+`CoFieldR`, and `RCoField`, which `DHCore.Dep.Complete` handles through
+parameter joinability (`joinParams`). Slice 9b-1 step 5 replaces `CoField`
+with Pico's `build_kpush_co` (see `PLAN.md`, Slice 9b).
 
 ### Constructor arguments carry their telescope order (tags)
 
@@ -1184,6 +1185,53 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   foralls (`CoCoInst`) from surface Haskell; kernel tests in `test/DepTests.hs`
   and `test/DepEndpointKinds.hs` cover both forms.
 
+### Contextual step and unconditional preservation (Slice 9b-1, step 4)
+
+* **Contextual step relation in `DHCore.Dep.Typing`.** `Step`, `Value`,
+  `CastRValue`, `PrimFieldReduction`, `PackedWitness`, and `StepsTo` are
+  indexed by the local context `g :: List Entry` and defined mutually
+  recursively with `HasType`, `CoHas`, and `RCoHas` in `DHCore.Dep.Typing`
+  (re-exported by `DHCore.Dep.Step`). `CStep` uses `Step sig (relCtx g) e
+  e'` alongside `HasType sig (relCtx g) e' a`.
+* **Coercion and kind-tag premises.** All nine push and cast sites that
+  previously relied on `NoCoer g` carry their premises directly in `Step`,
+  `CastRValue`, `PrimFieldReduction`, and `PackedWitness`:
+  * `SPush` and `SCastCon` carry `CoHas sig g co u1 u2` and `tConSpine u2`.
+  * `SPushRCon`, `CRVNew`, and `CRVCast` carry `RCoHas sig g rco u1 u2` and
+    `tConSpine u2`.
+  * `SPushRTApp`, `SPushRTAppK`, and `SPushRTAppArr` carry `RCoHas sig g rco`
+    between matching `TAll` binder kinds.
+  * `SLitCaseCast` and `FieldDropsCast` carry `RCoHas sig g rco (TPrim
+    (litType l)) (TPrim (litType l))`.
+  * `CastWitness` and the five package-cast step rules (`SSuspendCast`,
+    `SObservedCast`, `SObservedFieldCast`, `SNestedCast`, `SOpenCaseCast`)
+    carry `SameKindTag k1 k2` (moved to `DHCore.Dep.Typing`).
+  * The premises use the coercion judgments directly without extra kinding
+    assumptions, so Slice 11c can add kinding premises to `CoHas`/`RCoHas`
+    without changing `Step`.
+* **Unconditional Theorem C.46.** `coUnique` and `rcoUnique` prove syntactic
+  endpoint uniqueness for `CoHas` and `RCoHas` in every context `g`.
+  `preserveOpen` in `DHCore.Dep.Preserve` drops `NoCoer g`, `Complete`, and
+  `Roles`, proving preservation in arbitrary (including inconsistent)
+  contexts. `valueNoStep` and `stepUnique` also hold unconditionally in
+  every context `g`.
+* **Syntactic endpoint functions removed.** `coLeft`, `coRight`, `rcoLeft`,
+  `rcoRight`, `conEndOf`, `coEndsOk`, `rcoEndsOk`, and the dead indexed
+  modules `DHCore.Dep.Indexed.Ends`, `DHCore.Dep.Indexed.Reduce.Cast`, and
+  `DHCore.Dep.Indexed.Reduce.Push` are deleted.
+* **Weakening, substitution, relevance, and scoping.** `stepWk`, `stepSubst`,
+  and `rxStep` (with their `Value`/`CastRValue`/`PackedWitness`/`StepsTo`
+  companions) live mutually recursively in `DHCore.Dep.Weaken`,
+  `DHCore.Dep.Subst`, and `DHCore.Dep.Rel`. `DHCore.Dep.Indexed.Reduce.Lift.liftStep`
+  takes `ScopedCtx g` (each entry is fixed by shifting at the depth below
+  it) because an unscoped `ECoer` entry in `g` can put out-of-scope
+  variables into the pushed target of `SPush`.
+* **Checker and importer split.** `DHCore.Dep.Indexed.Reduce` and
+  `DHCore.Dep.Check.stepPure` handle premise-free polymorphic reduction (used
+  by `DHCore.DepStep.stepExpr` for the importer), while `DHCore.Dep.Check.stepOf`
+  and `stepOfIn` check the full contextual step relation via `stepFiniteIn`
+  mutually recursively with `coSynthFinite` and `rcoSynthFinite`.
+
 ### Appendix C theorem mapping (Slice 11d)
 
 The table below maps every numbered definition, notation, property, lemma, and
@@ -1209,21 +1257,21 @@ Status values:
 | C.3 | `dom/Rel` | `DHCore.Dep.Check.relCtxLength`, `DHCore.Dep.Roles.ctxLenRel` | `exact` (domain equality is `lenCtx (relCtx g) :~: lenCtx g`) |
 | C.4 | `Subsequence/Rel` | `DHCore.Dep.Context.insertRel` | `differs` (proved for single insertion `Insert`; no multi-entry subsequence relation) |
 | C.5 | `Rel` is idempotent | `DHCore.Dep.AppendixC.ContextLemmas.relIdem`; `DHCore.Dep.Context` (`relaxRel`, `relaxAll`) | `exact` (`relIdem` proves `relCtx (relCtx g) :~: relCtx g`) |
-| C.6 | Increasing relevance (parts 1 to 7) | `DHCore.Dep.Rel` (`rxTy`, `rxKind`, `rxKArgs`, `rxKFields`, `rxMatchHead`, `rxCo`, `rxCoArgs`, `rxRCo`, `rxRCoArgs`, `rxAlts`, `rxAltsR`, `rxSlotsOk`, `rxRuntime`, `rxLitBranches`); `DHCore.Dep.AppendixC.ContextLemmas` (`rxWfKind`, `rxRuntime`, `rxWfEntry`, `rxWfCtx`) | `exact` (parts 1 to 6 hold for arbitrary partial `Relax`; part 7 `Step` is context-free) |
+| C.6 | Increasing relevance (parts 1 to 7) | `DHCore.Dep.Rel` (`rxTy`, `rxKind`, `rxKArgs`, `rxKFields`, `rxMatchHead`, `rxCo`, `rxCoArgs`, `rxRCo`, `rxRCoArgs`, `rxAlts`, `rxAltsR`, `rxSlotsOk`, `rxRuntime`, `rxLitBranches`, `rxStep`, `rxValue`, `rxCastRVal`, `rxWitness`, `rxTrace`); `DHCore.Dep.AppendixC.ContextLemmas` (`rxWfKind`, `rxRuntime`, `rxWfEntry`, `rxWfCtx`) | `exact` (parts 1 to 7 hold for arbitrary partial `Relax`, including contextual `Step` via `rxStep`) |
 | C.7 | Type variable kinds | `DHCore.Dep.LocalContext.lookupEntryWf`, `lookupTermRuntime`, `lookupRetRuntime`, `lookupRelRuntime` | `differs` (returns weakened `WfEntry` directly in full `g`, not a subcontext `g' ⊆ Rel(g)`, with no derivation-size bound; tracked in 11d) |
 | C.8 | Coercion variable kinds | `DHCore.Dep.LocalContext.lookupEntryWf` (`NomEntry`, `RepEntry`, `RepPrimEntry`) | `differs` (returns weakened `WfEntry` directly in full `g`, not a subcontext `g' ⊆ Rel(g)`, with no derivation-size bound; tracked in 11d) |
 | C.9 | Context regularity | `DHCore.Dep.LocalContext.WfCtx` (`ExtendCtx`) | `missing (tracked in 11d)` (typing, kinding, and coercion leaves omit `WfCtx` and `WfSig`; only `WfCtx` yields suffixes) |
-| C.10 | Weakening (parts 1 to 7) | `DHCore.Dep.Weaken` (`wfKindWk`, `kindWk`, `kargsWk`, `kfieldsWk`, `matchHeadWk`, `coWk`, `coArgsWk`, `rcoWk`, `rcoArgsWk`, `tyWk`, `altsWk`, `altsRWk`, `slotsOkWkEnv`, `runtimeWk`, `litBranchesWk`); `DHCore.Dep.StepLemmas.stepShift`; `DHCore.Dep.AppendixC.ContextLemmas` (`wfEntryWk`, `wfCtxWk`) | `exact` (parts 1 to 7 hold for arbitrary single `Insert`, including part 6 `WfCtx` telescope weakening) |
+| C.10 | Weakening (parts 1 to 7) | `DHCore.Dep.Weaken` (`wfKindWk`, `kindWk`, `kargsWk`, `kfieldsWk`, `matchHeadWk`, `coWk`, `coArgsWk`, `rcoWk`, `rcoArgsWk`, `tyWk`, `altsWk`, `altsRWk`, `slotsOkWkEnv`, `runtimeWk`, `litBranchesWk`, `stepWk`, `valueWk`, `castRValWk`, `fieldWk`, `witnessWk`, `traceWk`); `DHCore.Dep.AppendixC.ContextLemmas` (`wfEntryWk`, `wfCtxWk`) | `exact` (parts 1 to 7 hold for arbitrary single `Insert`, including part 6 `WfCtx` telescope weakening and part 7 contextual `Step`) |
 | C.11 | Strengthening (parts 1 to 7) | `DHCore.Dep.AppendixC.Strengthen` (`wfKindStrengthen`, `kindStrengthen`, `coStrengthen`, `rcoStrengthen`, `tyStrengthen`, `wfCtxStrengthen`, `stepStrengthen` and shifted forms) | `stronger` (unconditional structural strengthening across all 7 parts via `Insert` and `Fresh*`, without requiring `WfSig`, `WfCtx`, or inhabitation of the dropped entry) |
 | C.12 | Scoping (parts 1 to 7) | `DHCore.Dep.Indexed` (`LocalScope`); `DHCore.Dep.AppendixC.Scoping` (`eraseTermScoped`, `wfKindScopedU`, `kindTyScopedU`, `tyExprScopedU`, `tyTypeScopedU`, `tyScopedU`, `wfCtxScopedU`, `sigDeclScoped`; `unscopedCoNotImage`, `unscopedExprNotImage`) | `differs` (parts 1 to 6 hold unconditionally on runtime and coercion erasures; part 7 extracts exact raw `I.Image*` scoping from `WfSig`; pre-11c coercion leaves refute raw `I.ImageCo`/`I.ImageE` scoping as mechanized by `unscopedExprTyped` and `unscopedExprNotImage`; full raw scoping tracked in 11c) |
 | C.13 | Prop: Domain of `match` | `DHCore.Dep.Family.Match` (`MatchU`, `MatchesU`), `DHCore.Dep.Family.Decide` (`matchingU`, `reflectsMatch`) | `differs` (constructors bind positional telescopes without unification; type-family matching is proved explicitly) |
 | C.14 | Prop: `match` is sound | `DHCore.Dep.Family.Decide` (`matchingU`, `matchingUs`), `DHCore.Dep.Family.Select` (`selectBranch`, `reflectBranch`) | `differs` (explicit sound family matchers replace the axiomatized unifier) |
 | C.15 | Prop: `match`/substitution | `DHCore.Dep.Par` (`stepFamilyMatch`, `stepFamilyMiss`, `stepOrdered`, `parNomSubst`) | `differs` (family-match stability is proved under `ParNom` on erased spines) |
 | C.16 | Uniqueness of signatures | `DHCore.Dep.Meta.lookupUnique`, `DHCore.Dep.Sig.lookupUnique` | `exact` (positional `Nat` indexing in `Sig` gives unconditional lookup uniqueness) |
-| C.17 | Uniqueness of contexts | `DHCore.Dep.EraseThm.Step.lookupEntryUnique` | `exact` (positional de Bruijn lookup in `List Entry` is unconditionally unique) |
+| C.17 | Uniqueness of contexts | `DHCore.Dep.Context.lookupEntryUnique` | `exact` (positional de Bruijn lookup in `List Entry` is unconditionally unique) |
 | C.18 | Determinacy of type constants | `DHCore.Dep.Meta.lookupUnique`, `DHCore.Dep.Sig.fieldsOfUnique` | `exact` (follows directly from `Lookup` and `FieldsOf` uniqueness) |
 | C.19 | Values do not step | `DHCore.Dep.Step.valueNoStep` (`lamNoStep`, `literalNoReduction`) | `exact` |
-| C.20 | Determinacy (parts 1 to 3) | `DHCore.Dep.AppendixC.Determinacy` (`kindUnique`, `tyUnique`, `coUnique`, `coArgsUnique`, `rcoUnique`, `rcoArgsUnique`); `DHCore.Dep.Step.stepUnique`, `fieldReductionUnique` | `stronger` (parts 1, 2, and 3 all hold unconditionally with no `WfSig` or `WfCtx` premises) |
+| C.20 | Determinacy (parts 1 to 3) | `DHCore.Dep.AppendixC.Determinacy` (`kindUnique`, `tyUnique`, `coUnique`, `coArgsUnique`, `rcoUnique`, `rcoArgsUnique`); `DHCore.Dep.Step` (`coUnique`, `coArgsUnique`, `rcoUnique`, `rcoArgsUnique`, `stepUnique`, `fieldReductionUnique`) | `stronger` (parts 1, 2, and 3 all hold unconditionally with no `WfSig` or `WfCtx` premises) |
 | C.21 | `Cev` prepend relevant type | — | `missing (tracked in 11e)` (kernel has no `Cev_*` snoc-ordered vector judgment) |
 | C.22 | `Cev` prepend irrelevant type | — | `missing (tracked in 11e)` (same as C.21) |
 | C.23 | `Cev` prepend coercion | — | `missing (tracked in 11e)` (same as C.21) |
@@ -1236,10 +1284,10 @@ Status values:
 | C.30 | Application inversion | `DHCore.Dep.Preserve.Inversion.splitAppKind`, `DHCore.Dep.Preserve.appChainToKArgs`, `DHCore.Dep.Meta.kindToKArgs` | `differs` (covers curried type-application spines `applyTyArgs`; does not cover mixed expression spines; tracked in 11d) |
 | C.31 | Telescope application | `DHCore.Dep.Meta.kArgsToKindAcc`, `kArgsToKind`, `applyGAlt`, `applyAlt` | `differs` (separate lemmas for `KArgs` and constructor `SlotsOk`, not one unified `ΠΔ.σ` lemma; tracked in 11d) |
 | C.32 | Telescope instantiation (`η@γ̄`) | — | `missing (tracked in 9b/11d)` (general `CoInst`/`CoInstR`/`CoCoInst` and iterated `η@γ̄` follow 9b-1 step 3) |
-| C.33 | Value substitution | `DHCore.Dep.StepLemmas.valueSubst` | `differs` (requires coherent `cohEvidence k0 e0` and `unreflect (reflect e0) :~: e0` for `VCastR` target spines; tracked in 11d) |
+| C.33 | Value substitution | `DHCore.Dep.Subst.valueSubst` | `differs` (requires coherent `cohEvidence k0 e0` and `SubstAt` for contextual `VCastR` coercion premises; tracked in 11d) |
 | C.34 | Substitution/erasure (`⌊τ⌋[⌊σ⌋/a] = ⌊τ[σ/a]⌋`) | `DHCore.Dep.Erase` (`eraseSubstKind`, `eraseSubstTy`, `eraseSubstTys`, `eraseSubstE`, `eraseSubstEs`) | `differs` (requires coherent `cohEvidence k0 e0` so `eraseTy (reflect e0) = eraseE e0`; arbitrary incoherent `Repl` cannot satisfy it; tracked in 11d) |
-| C.35 | Type substitution (parts 1 to 7) | `DHCore.Dep.Subst` (`wfKindSubst`, `kindSubst`, `kargsSubst`, `kfieldsSubst`, `matchHeadSubst`, `coSubst`, `coArgsSubst`, `rcoSubst`, `rcoArgsSubst`, `tySubst`, `altsSubst`, `altsRSubst`, `slotsOkSubstEnv`, `runtimeSubst`, `litBranchesSubst`); `DHCore.Dep.StepLemmas.stepSubst`; `DHCore.Dep.AppendixC.ContextLemmas` (`wfEntrySubst`, `wfCtxSubst`) | `differs` (parts 1 to 7 all hold under `SubstAt` / coherent canonical `Repl`, including part 6 `WfCtx` substitution) |
-| C.36 | Coercion substitution (parts 1 to 7) | `DHCore.Dep.Subst` (`HitCoer`, `HitRep` in `SubstAt`); `DHCore.Dep.StepLemmas.stepSubst`; `DHCore.Dep.AppendixC.ContextLemmas.wfCtxSubst` | `differs` (handled uniformly with C.35 for all 7 parts, including part 6 `WfCtx` substitution) |
+| C.35 | Type substitution (parts 1 to 7) | `DHCore.Dep.Subst` (`wfKindSubst`, `kindSubst`, `kargsSubst`, `kfieldsSubst`, `matchHeadSubst`, `coSubst`, `coArgsSubst`, `rcoSubst`, `rcoArgsSubst`, `tySubst`, `altsSubst`, `altsRSubst`, `slotsOkSubstEnv`, `runtimeSubst`, `litBranchesSubst`, `stepSubst`, `valueSubst`, `castRValSubst`, `fieldSubst`, `witnessSubst`, `traceSubst`); `DHCore.Dep.AppendixC.ContextLemmas` (`wfEntrySubst`, `wfCtxSubst`) | `differs` (parts 1 to 7 all hold under `SubstAt` / coherent canonical `Repl`, including part 6 `WfCtx` substitution and part 7 contextual `Step`) |
+| C.36 | Coercion substitution (parts 1 to 7) | `DHCore.Dep.Subst` (`HitCoer`, `HitRep` in `SubstAt`; `stepSubst`); `DHCore.Dep.AppendixC.ContextLemmas.wfCtxSubst` | `differs` (handled uniformly with C.35 for all 7 parts, including part 6 `WfCtx` substitution and part 7 contextual `Step`) |
 | C.37 | Vector substitution | `DHCore.Dep.Preserve.envSubstKind`, `paramsKind`, `paramsIndexKind` | `differs` (proved for `HasKind` and `WfKind` over `EnvOk`; no vector substitution for `HasType` or `CoHas`; tracked in 11d) |
 | C.38 | Type-in-type (`Type : Type`) | — | `missing (tracked in 11e)` (`KType` is a `Kind`, not a `Ty`) |
 | C.39 | Telescopes (`dom(Δ) : Δ`) | — | `missing (tracked in 11d/11e)` (datatype telescopes are checked in `paramCtxAcc` without an identity-vector lemma) |
@@ -1249,7 +1297,7 @@ Status values:
 | C.43 | Kind regularity | `DHCore.Dep.Regularity`, `DHCore.Dep.SourceRegularity.sourceRuntime`, `DHCore.Dep.Check.RetainedKinds` | `missing (tracked in 11c)` (partial runtime-sort helpers exist; full regularity for every form requires 11c) |
 | C.44 | Proposition regularity | `DHCore.Dep.Check.EndpointKinds` (`nominalEnd`, `repEnd`) | `missing (tracked in 11c)` (checker recovers endpoint kinds on demand; unconditional lemma requires 11c) |
 | C.45 | Correctness of `build_kpush_co` | `DHCore.Dep.Preserve.pushSlotsOk`, `pushSlotsOkR` | `differs (tracked in 9b)` (proves `SlotsOk` preservation for symbolic `CoField`/`CoFieldR`/`RCoField`; Pico `build_kpush_co` is 9b-1 step 5) |
-| C.46 | Preservation | `DHCore.Dep.Preserve.preserveOpen`, `preserve` | `differs (tracked in 9b)` (`preserveOpen` requires `NoCoer g`; dropping `NoCoer g` via contextual `Step` is 9b-1 step 4) |
+| C.46 | Preservation | `DHCore.Dep.Preserve.preserveOpen`, `preserve` | `exact` (proved in every context `g` without `NoCoer g` via contextual `Step` and unconditional `coUnique`/`rcoUnique`) |
 | C.47 | Def: Coercion erasure | `DHCore.Dep.Erase` (`eraseKind`, `eraseTy`, `eraseE`) | `differs` (role-independent with `UNom` barrier; also drops constructor type args, lambda/case annotations, and `ECaseR` index/coercion/result) |
 | C.48 | Notation: Erased types in consistency proof | `DHCore.Dep.Untyped.U`, `DHCore.Dep.Par` (`ParNom`, `ParRep`) | `exact` (dedicated erased syntax `U` with nominal and representational parallel reduction) |
 | C.49 | Notation: Reduction | `DHCore.Dep.Par` (`ParNom`, `ParsNom`, `ParNomStar`, `JoinNom`, `ParRep`, `ParRepStar`, `JoinRep`) | `exact` |

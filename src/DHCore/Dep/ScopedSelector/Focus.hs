@@ -46,7 +46,7 @@ module DHCore.Dep.ScopedSelector.Focus (
 ) where
 
 import DHCore.Arith (LE (..), ltLeTrans)
-import DHCore.Dep.Complete (NonPrimHead (..), rClosedPrimNotHead)
+import DHCore.Dep.Complete (NonPrimHead (..), rClosedPrimEq, rClosedPrimNotHead)
 import DHCore.Dep.Context (NoCoer (..))
 import DHCore.Dep.Erase (eraseE (..))
 import DHCore.Dep.EraseThm.Step
@@ -724,40 +724,39 @@ sameSiblings p w s (CaseR _ q _ _ _) r0 h eq = case eq of Refl -> case sameSibli
 sameSiblings p w s (ConField _ _ _ _ _ _ fp q) r0 h eq = case eq of
     Refl -> case sameFieldSiblings p w s fp q r0 h Refl of Refl -> Refl
 
--- | Preservation across a multi-step typed trace in any coercion-free context.
+-- | Preservation across a multi-step typed trace in any context @g@.
 preserveStepsOpen ::
     foreach (sig :: Sig) (g :: List Entry) (a :: Expr) (b :: Expr) ->
     WfSig sig ->
-    NoCoer g ->
     HasType sig g a r ->
-    StepsTo sig a b ->
+    StepsTo sig g a b ->
     HasType sig g b r
-preserveStepsOpen _ _ _ _ _ _ da StarRefl = da
-preserveStepsOpen sig g a b ws nc da (StarStep st rest) = case stepTarget sig a st of
-    Is mid -> preserveStepsOpen sig g mid b ws nc (preserveOpen sig g ws nc a da st) rest
+preserveStepsOpen _ _ _ _ _ da StarRefl = da
+preserveStepsOpen sig g a b ws da (StarStep st rest) = case stepTarget sig g a st of
+    Is mid -> preserveStepsOpen sig g mid b ws (preserveOpen sig g ws a da st) rest
 
 -- | Preservation across a multi-step typed trace.
 preserveSteps ::
     foreach (sig :: Sig) (a :: Expr) (b :: Expr) ->
     WfSig sig ->
     HasType sig [] a r ->
-    StepsTo sig a b ->
+    StepsTo sig [] a b ->
     HasType sig [] b r
-preserveSteps sig a b ws = preserveStepsOpen sig [] a b ws NCNil
+preserveSteps sig a b ws = preserveStepsOpen sig [] a b ws
 
 -- | Convert a multi-step typed trace into parallel nominal steps.
 stepsParNom ::
-    foreach (sig :: Sig) (a :: Expr) (b :: Expr) ->
-    StepsTo sig a b ->
+    foreach (sig :: Sig) (g :: List Entry) (a :: Expr) (b :: Expr) ->
+    StepsTo sig g a b ->
     Star (ParNom sig) (eraseE a) (eraseE b)
-stepsParNom _ _ _ StarRefl = StarRefl
-stepsParNom sig a b (StarStep st rest) = case stepTarget sig a st of
-    Is mid -> StarStep (stepParNom sig a st) (stepsParNom sig mid b rest)
+stepsParNom _ _ _ _ StarRefl = StarRefl
+stepsParNom sig g a b (StarStep st rest) = case stepTarget sig g a st of
+    Is mid -> StarStep (stepParNom sig a st) (stepsParNom sig g mid b rest)
 
 -- | A closed literal-erasing strict field reduced to a bare literal via 'PrimFieldReduction'.
 data StrippedLit sig x l where
     StrippedLit ::
-        Star (PrimFieldReduction sig) x (ELit l) ->
+        Star (PrimFieldReduction sig []) x (ELit l) ->
         StrippedLit sig x l
 
 -- | Strip silent casts from a closed primitive expression whose erasure is @RLit l@.
@@ -771,7 +770,13 @@ stripLitBound ::
 stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
     Done v -> case v of
         VLit -> case eq of Refl -> StrippedLit StarRefl
-        VCastR CRVLit -> case eq of Refl -> StrippedLit (StarStep FieldDropsCast StarRefl)
+        VCastR CRVLit -> case x of
+            ECastR (ELit _) rco -> case dx of
+                TyCastR _ _ kt -> case kt of {}
+                TyCastRPrim TyLit drco -> case eq of
+                    Refl -> case inferLeastRoles sig ws of
+                        HasLeastRoles rt lr -> case rClosedPrimEq sig rt rco ws lr drco of
+                            Refl -> StrippedLit (StarStep (FieldDropsCast drco) StarRefl)
         VMatch -> case eq of {}
         VLam -> case eq of {}
         VLamR -> case eq of {}
@@ -793,8 +798,8 @@ stripLitBound sig n x ws bound dx eq = case progress sig ws x dx of
                 ECastR _ rco -> case dv of
                     TyPack{} -> case inferLeastRoles sig ws of
                         HasLeastRoles rt lr -> rClosedPrimNotHead sig rt (RCoSym rco) ws lr (RCSym dco) NPExists
-        VCastR (CRVNew _ _ _) -> case eq of {}
-        VCastR (CRVCast _ _) -> case eq of {}
+        VCastR (CRVNew _ _ _ _) -> case eq of {}
+        VCastR (CRVCast _ _ _) -> case eq of {}
     Next x' st -> case eraseStepW sig x dx st of
         SimOneW rs -> case eq of Refl -> case rValueNoStep RVLit rs of {}
         SimZeroW eq' lt -> case n of
@@ -829,54 +834,54 @@ bareToReady (FBAfterErased tag rest) = FRAfterErased tag (bareToReady rest)
 -- | Lift a single 'Step' at the focus of a bare 'FieldPath' into a 'FieldStep'.
 bareFieldStep ::
     FieldBare ord fp ->
-    Step sig e e' ->
-    FieldStep ELit (PrimFieldReduction sig) ord (fillField fp e) (fillField fp e')
+    Step sig g e e' ->
+    FieldStep ELit (PrimFieldReduction sig g) ord (fillField fp e) (fillField fp e')
 bareFieldStep FBHere st = FieldHere (FieldReduces st)
 bareFieldStep (FBAfterPrim rest) st = FieldPastPrim (bareFieldStep rest st)
 bareFieldStep (FBAfterLazy tag rest) st = FieldPastLazy tag (bareFieldStep rest st)
 bareFieldStep (FBAfterErased tag rest) st = FieldPastErased tag (bareFieldStep rest st)
 
--- | Result of stripping silent casts from preceding strict fields of a closed constructor.
-data BarePrefix sig d j ts ord xs kos fp e0 where
+-- | Result of stripping silent casts from preceding strict fields of a constructor.
+data BarePrefix sig g d j ts ord xs kos fp e0 where
     BarePrefix ::
         Is fp' ->
         FieldBare ord fp' ->
-        StepsTo sig (ECon d j ts ord xs kos (fillField fp e0)) (ECon d j ts ord xs kos (fillField fp' e0)) ->
+        StepsTo sig g (ECon d j ts ord xs kos (fillField fp e0)) (ECon d j ts ord xs kos (fillField fp' e0)) ->
         (foreach (h :: RTerm) -> eraseFieldCtx fp h :~: eraseFieldCtx fp' h) ->
-        BarePrefix sig d j ts ord xs kos fp e0
+        BarePrefix sig g d j ts ord xs kos fp e0
 
 -- | Apply a 'PrimFieldReduction' trace at the head of a 'TagPrim' field list.
 liftHeadPrim ::
-    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (x :: Expr) (y :: Expr) (rest :: List Expr) ->
-    Star (PrimFieldReduction sig) x y ->
-    StepsTo sig (ECon d j ts (TagPrim : ord) xs kos (x : rest)) (ECon d j ts (TagPrim : ord) xs kos (y : rest))
-liftHeadPrim _ _ _ _ _ _ _ _ _ _ StarRefl = StarRefl
-liftHeadPrim sig d j ts ord xs kos x y rest (StarStep red more) = case red of
-    FieldReduces st -> case stepTarget sig x st of
-        Is mid -> StarStep (SConField (FieldHere (FieldReduces st))) (liftHeadPrim sig d j ts ord xs kos mid y rest more)
-    FieldDropsCast -> case x of
-        ECastR (ELit l) _ -> StarStep (SConField (FieldHere FieldDropsCast)) (liftHeadPrim sig d j ts ord xs kos (ELit l) y rest more)
+    foreach (sig :: Sig) (g :: List Entry) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (x :: Expr) (y :: Expr) (rest :: List Expr) ->
+    Star (PrimFieldReduction sig g) x y ->
+    StepsTo sig g (ECon d j ts (TagPrim : ord) xs kos (x : rest)) (ECon d j ts (TagPrim : ord) xs kos (y : rest))
+liftHeadPrim _ _ _ _ _ _ _ _ _ _ _ StarRefl = StarRefl
+liftHeadPrim sig g d j ts ord xs kos x y rest (StarStep red more) = case red of
+    FieldReduces st -> case stepTarget sig g x st of
+        Is mid -> StarStep (SConField (FieldHere (FieldReduces st))) (liftHeadPrim sig g d j ts ord xs kos mid y rest more)
+    FieldDropsCast drco -> case x of
+        ECastR (ELit l) _ -> StarStep (SConField (FieldHere (FieldDropsCast drco))) (liftHeadPrim sig g d j ts ord xs kos (ELit l) y rest more)
 
 -- | Lift constructor field steps past one leading primitive literal slot.
 liftConPastPrim ::
-    StepsTo sig (ECon d j ts ord xs kos es1) (ECon d j ts ord xs kos es2) ->
-    StepsTo sig (ECon d j ts (TagPrim : ord) xs kos (ELit l : es1)) (ECon d j ts (TagPrim : ord) xs kos (ELit l : es2))
+    StepsTo sig g (ECon d j ts ord xs kos es1) (ECon d j ts ord xs kos es2) ->
+    StepsTo sig g (ECon d j ts (TagPrim : ord) xs kos (ELit l : es1)) (ECon d j ts (TagPrim : ord) xs kos (ELit l : es2))
 liftConPastPrim StarRefl = StarRefl
 liftConPastPrim (StarStep (SConField fs) more) = StarStep (SConField (FieldPastPrim fs)) (liftConPastPrim more)
 
 -- | Lift constructor field steps past one leading lazy field slot.
 liftConPastLazy ::
     LazySlot t ->
-    StepsTo sig (ECon d j ts ord xs kos es1) (ECon d j ts ord xs kos es2) ->
-    StepsTo sig (ECon d j ts (t : ord) xs kos (x : es1)) (ECon d j ts (t : ord) xs kos (x : es2))
+    StepsTo sig g (ECon d j ts ord xs kos es1) (ECon d j ts ord xs kos es2) ->
+    StepsTo sig g (ECon d j ts (t : ord) xs kos (x : es1)) (ECon d j ts (t : ord) xs kos (x : es2))
 liftConPastLazy _ StarRefl = StarRefl
 liftConPastLazy tag (StarStep (SConField fs) more) = StarStep (SConField (FieldPastLazy tag fs)) (liftConPastLazy tag more)
 
 -- | Lift constructor field steps past one leading erased type or coercion slot.
 liftConPastErased ::
     ErasedSlot t ->
-    StepsTo sig (ECon d j ts ord xs1 kos1 es1) (ECon d j ts ord xs1 kos1 es2) ->
-    StepsTo sig (ECon d j ts (t : ord) xs2 kos2 es1) (ECon d j ts (t : ord) xs2 kos2 es2)
+    StepsTo sig g (ECon d j ts ord xs1 kos1 es1) (ECon d j ts ord xs1 kos1 es2) ->
+    StepsTo sig g (ECon d j ts (t : ord) xs2 kos2 es1) (ECon d j ts (t : ord) xs2 kos2 es2)
 liftConPastErased _ StarRefl = StarRefl
 liftConPastErased tag (StarStep (SConField fs) more) = StarStep (SConField (FieldPastErased tag fs)) (liftConPastErased tag more)
 
@@ -887,7 +892,7 @@ stripFieldPrefixOpen ::
     NoCoer g ->
     FieldReady (slotOrder slots) fp ->
     SlotsOk sig g slots xs kos (fillField fp e0) env ->
-    BarePrefix sig d j ts (slotOrder slots) xs kos fp e0
+    BarePrefix sig g d j ts (slotOrder slots) xs kos fp e0
 stripFieldPrefixOpen _ _ _ _ _ [] _ _ _ _ _ _ fr _ = case fr of {}
 stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case slot of
     SPrimField _ -> case fp of
@@ -898,7 +903,7 @@ stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case
                 SlotsPrim dx srest -> case litVal x eq of
                     Is l -> case stripLitCastsOpen sig g x ws nc dx eq of
                         OpenStrippedLit reds ->
-                            let headSteps = liftHeadPrim sig d j ts (slotOrder slots) xs kos x (ELit l) (fillField restFp e0) reds
+                            let headSteps = liftHeadPrim sig g d j ts (slotOrder slots) xs kos x (ELit l) (fillField restFp e0) reds
                              in case stripFieldPrefixOpen sig g d j ts slots xs kos restFp e0 ws nc restFr srest of
                                     BarePrefix (Is fp') fb' tailSteps eqTail ->
                                         let allSteps = starTrans headSteps (liftConPastPrim tailSteps)
@@ -1019,14 +1024,14 @@ stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case
     goLit (RFix _) eq = case eq of {}
     goLit RAbsurd eq = case eq of {}
 
--- | Result of lifting one or more focus steps through a closed 'Context'.
-data LiftedStep sig q e e' where
+-- | Result of lifting one or more focus steps through a 'Context'.
+data LiftedStep sig g q e e' where
     LiftedStep ::
         Is q' ->
         CtxReady q' ->
-        StepsTo sig (fill q e) (fill q' e') ->
+        StepsTo sig g (fill q e) (fill q' e') ->
         (foreach (h :: RTerm) -> eraseCtx q h :~: eraseCtx q' h) ->
-        LiftedStep sig q e e'
+        LiftedStep sig g q e e'
 
 -- | First-order congruence wrapper for the 15 non-modifying evaluation frames.
 data Wrap
@@ -1063,7 +1068,7 @@ applyWrap (WMatch r m u) x = ECaseMatch x r m u
 applyWrap (WCaseLit r ks arms def) x = ECaseLit x r ks arms def
 applyWrap (WCase r arms) x = ECase x r arms
 
-stepWrap :: foreach (w :: Wrap) -> Step sig a b -> Step sig (applyWrap w a) (applyWrap w b)
+stepWrap :: foreach (w :: Wrap) -> Step sig g a b -> Step sig g (applyWrap w a) (applyWrap w b)
 stepWrap (WFun _) st = SAppL st
 stepWrap (WTApp _) st = STAppL st
 stepWrap (WCoApp _) st = SCoAppL st
@@ -1080,7 +1085,7 @@ stepWrap (WMatch _ _ _) st = SCaseMatchScrut st
 stepWrap (WCaseLit _ _ _ _) st = SCaseLitScrut st
 stepWrap (WCase _ _) st = SCaseScrut st
 
-liftWrapSteps :: foreach (w :: Wrap) -> StepsTo sig a b -> StepsTo sig (applyWrap w a) (applyWrap w b)
+liftWrapSteps :: foreach (w :: Wrap) -> StepsTo sig g a b -> StepsTo sig g (applyWrap w a) (applyWrap w b)
 liftWrapSteps _ StarRefl = StarRefl
 liftWrapSteps w (StarStep st rest) = StarStep (stepWrap w st) (liftWrapSteps w rest)
 
@@ -1091,8 +1096,8 @@ liftSingleStepOpen ::
     NoCoer g ->
     CtxReady q ->
     HasType sig g (fill q e) r ->
-    Step sig e e' ->
-    LiftedStep sig q e e'
+    Step sig g e e' ->
+    LiftedStep sig g q e e'
 liftSingleStepOpen _ _ Hole _ _ _ _ CRHole _ st = LiftedStep (Is Hole) CRHole (StarStep st StarRefl) (\_ -> Refl)
 liftSingleStepOpen sig g (Fun q arg) e e' ws nc (CRFun rq) d st = case d of
     TyApp df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
@@ -1134,7 +1139,7 @@ liftSingleStepOpen sig g (CaseLit q r ks arms def) e e' ws nc (CRCaseLit rq) (Ty
 liftSingleStepOpen sig g (Case q r arms) e e' ws nc (CRCase rq) (TyCase df _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
     LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Case q' r arms)) (CRCase rq') (liftWrapSteps (WCase r arms) ss) (\h -> case eq h of Refl -> Refl)
 liftSingleStepOpen sig g (CaseR i q co r arms) e e' ws nc (CRCaseR rq) (TyCaseR df _ _ _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> case liftCaseRSteps sig i (fill q e) (fill q' e') co r arms ss of
+    LiftedStep (Is q') rq' ss eq -> case liftCaseRSteps sig g i (fill q e) (fill q' e') co r arms ss of
         CaseRSteps (Is co') css -> LiftedStep (Is (CaseR i q' co' r arms)) (CRCaseR rq') css (\h -> case eq h of Refl -> Refl)
 liftSingleStepOpen sig g (ConField d j ts _ xs kos fp q) e e' ws nc (CRConField fr rq) (TyCon ld lc _ ok) st =
     case lookupVal sig ld of
@@ -1151,27 +1156,27 @@ liftSingleStepOpen sig g (ConField d j ts _ xs kos fp q) e e' ws nc (CRConField 
                                     (\h -> case eqPre (eraseCtx q h) of Refl -> case eqSub h of Refl -> Refl)
 
 -- | Result of lifting 'StepsTo' through 'SCaseRScrut', updating the nominal scrutinee coercion.
-data CaseRSteps sig i a b co r arms where
+data CaseRSteps sig g i a b co r arms where
     CaseRSteps ::
         Is co' ->
-        StepsTo sig (ECaseR i a co r arms) (ECaseR i b co' r arms) ->
-        CaseRSteps sig i a b co r arms
+        StepsTo sig g (ECaseR i a co r arms) (ECaseR i b co' r arms) ->
+        CaseRSteps sig g i a b co r arms
 
 liftCaseRSteps ::
-    foreach (sig :: Sig) (i :: Ty) (a :: Expr) (b :: Expr) (co :: Co) (r :: Ty) (arms :: List Expr) ->
-    StepsTo sig a b ->
-    CaseRSteps sig i a b co r arms
-liftCaseRSteps _ _ _ _ co _ _ StarRefl = CaseRSteps (Is co) StarRefl
-liftCaseRSteps sig i a b co r arms (StarStep st rest) = case stepTarget sig a st of
-    Is mid -> case liftCaseRSteps sig i mid b (CoTrans co (CoStep a mid)) r arms rest of
+    foreach (sig :: Sig) (g :: List Entry) (i :: Ty) (a :: Expr) (b :: Expr) (co :: Co) (r :: Ty) (arms :: List Expr) ->
+    StepsTo sig g a b ->
+    CaseRSteps sig g i a b co r arms
+liftCaseRSteps _ _ _ _ _ co _ _ StarRefl = CaseRSteps (Is co) StarRefl
+liftCaseRSteps sig g i a b co r arms (StarStep st rest) = case stepTarget sig g a st of
+    Is mid -> case liftCaseRSteps sig g i mid b (CoTrans co (CoStep a mid)) r arms rest of
         CaseRSteps (Is co') more -> CaseRSteps (Is co') (StarStep (SCaseRScrut st) more)
 
 -- | Lift 'StepsTo' inside the focus of a bare 'FieldPath' via 'SConField'.
 liftBareSteps ::
     foreach (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (fp :: FieldPath) ->
     FieldBare ord fp ->
-    StepsTo sig a b ->
-    StepsTo sig (ECon d j ts ord xs kos (fillField fp a)) (ECon d j ts ord xs kos (fillField fp b))
+    StepsTo sig g a b ->
+    StepsTo sig g (ECon d j ts ord xs kos (fillField fp a)) (ECon d j ts ord xs kos (fillField fp b))
 liftBareSteps _ _ _ _ _ _ _ _ StarRefl = StarRefl
 liftBareSteps d j ts ord xs kos fp fb (StarStep st rest) =
     StarStep (SConField (bareFieldStep fb st)) (liftBareSteps d j ts ord xs kos fp fb rest)
@@ -1183,13 +1188,13 @@ liftStepsOpen ::
     NoCoer g ->
     CtxReady q ->
     HasType sig g (fill q e) r ->
-    StepsTo sig e e' ->
-    LiftedStep sig q e e'
+    StepsTo sig g e e' ->
+    LiftedStep sig g q e e'
 liftStepsOpen _ _ q _ _ _ _ rq _ StarRefl = LiftedStep (Is q) rq StarRefl (\_ -> Refl)
-liftStepsOpen sig g q e e' ws nc rq d (StarStep st rest) = case stepTarget sig e st of
+liftStepsOpen sig g q e e' ws nc rq d (StarStep st rest) = case stepTarget sig g e st of
     Is mid -> case liftSingleStepOpen sig g q e mid ws nc rq d st of
         LiftedStep (Is q1) rq1 ss1 eq1 ->
-            let d1 = preserveStepsOpen sig g (fill q e) (fill q1 mid) ws nc d ss1
+            let d1 = preserveStepsOpen sig g (fill q e) (fill q1 mid) ws d ss1
              in case liftStepsOpen sig g q1 mid e' ws nc rq1 d1 rest of
                     LiftedStep (Is q2) rq2 ss2 eq2 ->
                         LiftedStep (Is q2) rq2 (starTrans ss1 ss2) (\h -> case eq1 h of Refl -> eq2 h)
@@ -1200,8 +1205,8 @@ liftSteps ::
     WfSig sig ->
     CtxReady q ->
     HasType sig [] (fill q e) r ->
-    StepsTo sig e e' ->
-    LiftedStep sig q e e'
+    StepsTo sig [] e e' ->
+    LiftedStep sig [] q e e'
 liftSteps sig q e e' ws = liftStepsOpen sig [] q e e' ws NCNil
 
 -- | Convert an 'Occurrence.Field' into a first-order 'FieldPath' and 'FieldReady'.
@@ -1296,7 +1301,7 @@ data FocusCursor sig f k a r orig cur q where
     FocusCursor ::
         HasType sig [] orig (TExists f k a) ->
         HasType sig [] cur (TExists f k a) ->
-        StepsTo sig orig cur ->
+        StepsTo sig [] orig cur ->
         HasType sig [ETerm a, EType k] (fill q (EVar Zero)) (shiftTy Zero (shiftTy Zero r)) ->
         CtxReady q ->
         FocusCursor sig f k a r orig cur q
@@ -1331,7 +1336,7 @@ advance ::
     foreach (sig :: Sig) (p :: Expr) (c :: Expr) (n :: Expr) (q :: Context) ->
     WfSig sig ->
     FocusCursor sig f k a r p c q ->
-    Step sig c n ->
+    Step sig [] c n ->
     AdvancedFocus sig f k a r p c n q
 advance sig p c n q ws (FocusCursor dp dc trace db rq) st =
     let next = FocusCursor dp (preserve sig ws c dc st) (starSnoc trace st) db rq
@@ -1351,24 +1356,24 @@ advanceSteps ::
     foreach (sig :: Sig) (p :: Expr) (c :: Expr) (n :: Expr) (q :: Context) ->
     WfSig sig ->
     FocusCursor sig f k a r p c q ->
-    StepsTo sig c n ->
+    StepsTo sig [] c n ->
     AdvancedFocusSteps sig f k a r p c n q
 advanceSteps _ _ _ _ _ _ cur StarRefl = AdvancedFocusSteps cur StarRefl
-advanceSteps sig p c n q ws cur (StarStep st rest) = case stepTarget sig c st of
+advanceSteps sig p c n q ws cur (StarStep st rest) = case stepTarget sig [] c st of
     Is mid -> case advance sig p c mid q ws cur st of
         AdvancedFocus cur1 opt -> case advanceSteps sig p mid n q ws cur1 rest of
             AdvancedFocusSteps cur2 rs -> case opt of
                 OptZero -> AdvancedFocusSteps cur2 rs
                 OptOne r1 -> AdvancedFocusSteps cur2 (StarStep r1 rs)
 
--- | Lift @StepsTo sig p t@ into @StepsTo sig (EObservedField schema p t) (EObservedField schema t t)@.
+-- | Lift @StepsTo sig g p t@ into @StepsTo sig g (EObservedField schema p t) (EObservedField schema t t)@.
 observedSteps ::
-    foreach (sig :: Sig) (schema :: Ty) (p :: Expr) (t :: Expr) ->
-    StepsTo sig p t ->
-    StepsTo sig (EObservedField schema p t) (EObservedField schema t t)
-observedSteps _ _ _ _ StarRefl = StarRefl
-observedSteps sig schema p t (StarStep st rest) = case stepTarget sig p st of
-    Is mid -> StarStep (SObservedFieldScrut st) (observedSteps sig schema mid t rest)
+    foreach (sig :: Sig) (g :: List Entry) (schema :: Ty) (p :: Expr) (t :: Expr) ->
+    StepsTo sig g p t ->
+    StepsTo sig g (EObservedField schema p t) (EObservedField schema t t)
+observedSteps _ _ _ _ _ StarRefl = StarRefl
+observedSteps sig g schema p t (StarStep st rest) = case stepTarget sig g p st of
+    Is mid -> StarStep (SObservedFieldScrut st) (observedSteps sig g schema mid t rest)
 
 -- | Extract the authenticated witness and kind from a closed 'PackedWitness'.
 data CheckedWitness sig k w where
@@ -1378,10 +1383,10 @@ checkedWitness ::
     foreach (sig :: Sig) (f :: ExistsFlag) (k :: Kind) (a :: Ty) (t :: Expr) ->
     WfSig sig ->
     HasType sig [] t (TExists f k a) ->
-    PackedWitness sig t (TExists f k a) w ->
+    PackedWitness sig [] t (TExists f k a) w ->
     CheckedWitness sig k w
 checkedWitness _ _ _ _ (EPack _ w _) _ (TyPack _ kw _) (BareWitness _) = CheckedWitness (Is w) kw
-checkedWitness sig _ k a (ECastR (EPack (TExists f1 k1 b1) w x) co) ws (TyCastR dp@TyPack{} dc kt) (CastWitness v) =
+checkedWitness sig _ k a (ECastR (EPack (TExists f1 k1 b1) w x) co) ws (TyCastR dp@TyPack{} dc kt) (CastWitness v _) =
     let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) (EPack (TExists f1 k1 b1) w x) co
      in case pushedPackageTyping sig f1 k1 b1 k a w x co ws v dp kt dc of
             (kw, _) -> CheckedWitness (Is (adjustPackWitness k w marker)) kw
@@ -1404,7 +1409,7 @@ finish ::
     foreach (sig :: Sig) (f :: ExistsFlag) (k :: Kind) (a :: Ty) (r :: Ty) (p :: Expr) (t :: Expr) (q :: Context) ->
     WfSig sig ->
     FocusCursor sig f k a r p t q ->
-    PackedWitness sig t (TExists f k a) w ->
+    PackedWitness sig [] t (TExists f k a) w ->
     ReleasedFocus sig f k a r p t q
 finish sig f k a r p t q ws (FocusCursor dp dt trace db rq) witness =
     case checkedWitness sig f k a t ws dt witness of
@@ -1419,11 +1424,11 @@ finish sig f k a r p t q ws (FocusCursor dp dt trace db rq) witness =
              in case openFocus w old q of
                     Refl -> case initialRuntime p q of
                         Refl -> case eraseFill qOpen old of
-                            Refl -> case liftSteps sig qOpen old active ws rqOpen dOpen (observedSteps sig schema p t trace) of
+                            Refl -> case liftSteps sig qOpen old active ws rqOpen dOpen (observedSteps sig [] schema p t trace) of
                                 LiftedStep (Is qFinal) _ lifted eqCtx ->
                                     let out = fill qFinal active
                                         dOut = preserveSteps sig (fill qOpen old) out ws dOpen lifted
                                      in case sameSiblings p w old q (eraseTerm p) (eraseTerm t) eqInit of
                                             Refl -> case eqCtx (eraseTerm t) of
                                                 Refl -> case eraseFill qFinal active of
-                                                    Refl -> ReleasedFocus (Is out) (Is w) dOut Refl (stepsParNom sig (fill qOpen old) out lifted)
+                                                    Refl -> ReleasedFocus (Is out) (Is w) dOut Refl (stepsParNom sig [] (fill qOpen old) out lifted)

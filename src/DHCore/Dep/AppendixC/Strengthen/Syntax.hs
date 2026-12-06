@@ -40,8 +40,11 @@ module DHCore.Dep.AppendixC.Strengthen.Syntax (
     lookupStrengthen (..),
     LookupShiftTyInv (..),
     lookupShiftTyInv (..),
+    LookupShiftEInv (..),
+    lookupShiftEInv (..),
     ShiftConSpineInv (..),
     shiftTConSpineInv (..),
+    shiftTConSpineCastInv (..),
     InstSlotAtShiftInv (..),
     instSlotAtShiftInv (..),
     typeRetKindUnshift (..),
@@ -51,20 +54,15 @@ module DHCore.Dep.AppendixC.Strengthen.Syntax (
     FunViewUnshift (..),
     funViewUnshift (..),
     selectedStrengthen (..),
-    valueStrengthenShift (..),
-    WitnessStr (..),
-    witnessStrengthenShift (..),
-    StrengthenStep (..),
-    stepStrengthenShift (..),
-    stepStrengthenShiftEq (..),
-    StrengthenSteps (..),
-    stepsToStrengthenShift (..),
-    stepsToStrengthenShiftEq (..),
+    lamValueUnshift (..),
+    readyUnshift (..),
+    sameKindTagUnshift (..),
+    unshiftE (..),
+    unshiftTy (..),
 ) where
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (Insert (..), Is (..), Is2 (..), entryAt, isConSpineVal, shiftShiftEntry)
-import DHCore.Dep.EraseThm.Step (stepTarget)
 import DHCore.Dep.Family.Equation (FamilyRule)
 import DHCore.Dep.Family.Select (SelectedAt)
 import DHCore.Dep.Fresh (
@@ -112,17 +110,17 @@ import DHCore.Dep.Lemmas (
 import DHCore.Dep.Par (substSelected)
 import DHCore.Dep.Retained (FunView (..))
 import DHCore.Dep.Sig (Slot, instSlotAt (..))
-import DHCore.Dep.Step (PackedWitness (..), Step, StepsTo, Value, stepUnique)
+import DHCore.Dep.Step (LamValue, SameKindTag, substSameKindTag)
 import DHCore.Dep.StepLemmas (
+    lamSubst,
+    readySubst,
     shiftInstSlotAt,
-    shiftPackWitness,
     shiftTConSpine,
-    stepShift,
-    stepSubst,
     substInstSlotAt,
     substTConSpine,
-    valueSubst,
+    substTConSpineCast,
  )
+import DHCore.Dep.StrictFields (FieldsReady)
 import DHCore.Dep.Syntax (
     Co (..),
     ConSpine (..),
@@ -133,7 +131,6 @@ import DHCore.Dep.Syntax (
     RCo (..),
     Repl (..),
     Ty (..),
-    adjustPackWitness (..),
     cohEvidence (..),
     shiftCo (..),
     shiftE (..),
@@ -158,13 +155,12 @@ import DHCore.Dep.Syntax (
     tyArgs (..),
     unitBody (..),
  )
-import DHCore.Dep.Typing (Apart (..), Entry (..), Lookup (..), LookupEntry (..), RigidHead (..), Sig, TyHead (..), TypeRetKind (..), shiftEntry (..))
+import DHCore.Dep.Typing (Apart (..), Entry (..), Lookup (..), LookupEntry (..), RigidHead (..), TyHead (..), TypeRetKind (..), shiftEntry (..))
 import DHCore.Dep.Untyped (U (..), shiftU (..), shiftUs (..), substShiftU, substShiftUs, substU (..), substUs (..))
 import DHCore.Type (shiftVar (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (leRefl, ltZeroSucc)
-import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -444,6 +440,26 @@ lookupShiftTyInv _ (t0 : _) LHere = LookupShiftTyInv (Is t0) Refl LHere
 lookupShiftTyInv c (_ : ts) (LThere l) = case lookupShiftTyInv c ts l of
     LookupShiftTyInv t0 eq l0 -> LookupShiftTyInv t0 eq (LThere l0)
 
+-- | Outcome of strengthening a 'Lookup' in a shifted list of expressions.
+type LookupShiftEInv :: Nat -> List Expr -> Nat -> Expr -> Type
+data LookupShiftEInv c es k e where
+    LookupShiftEInv ::
+        Is e0 ->
+        e :~: shiftE c e0 ->
+        Lookup es k e0 ->
+        LookupShiftEInv c es k e
+
+-- | Invert a 'Lookup' inside @shiftEs c es@.
+lookupShiftEInv ::
+    forall k e.
+    foreach (c :: Nat) (es :: List Expr) ->
+    Lookup (shiftEs c es) k e ->
+    LookupShiftEInv c es k e
+lookupShiftEInv _ [] l = case l of {}
+lookupShiftEInv _ (e0 : _) LHere = LookupShiftEInv (Is e0) Refl LHere
+lookupShiftEInv c (_ : es) (LThere l) = case lookupShiftEInv c es l of
+    LookupShiftEInv e0 eq l0 -> LookupShiftEInv e0 eq (LThere l0)
+
 -- | Recover a retained value from a 'Just' equality.
 justVal :: foreach (m :: Maybe a) -> m :~: Just x -> Is x
 justVal (Just x) Refl = Is x
@@ -472,6 +488,15 @@ shiftTConSpineInv c u eq =
                     eq1 -> case eq of
                         Refl -> case eq1 of
                             Refl -> ShiftConSpineInv (Is (substTys c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) ts')) Refl eq0
+
+-- | Invert @tConSpine (shiftTy c u) :~: IsCastSpine@.
+shiftTConSpineCastInv ::
+    foreach (c :: Nat) (u :: Ty) ->
+    tConSpine (shiftTy c u) :~: IsCastSpine ->
+    tConSpine u :~: IsCastSpine
+shiftTConSpineCastInv c u eq =
+    case substShiftTy c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) u of
+        Refl -> substTConSpineCast c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) (shiftTy c u) eq
 
 -- | Outcome of inverting 'instSlotAt' on shifted constructor arguments.
 type InstSlotAtShiftInv :: Nat -> List Slot -> Nat -> List Ty -> List Ty -> List RArg -> List Expr -> Ty -> Type
@@ -562,94 +587,39 @@ selectedStrengthen c rules args env sel =
         Refl -> case substShiftUs c (UCon Zero Zero []) env of
             Refl -> substSelected c (UCon Zero Zero []) rules (shiftUs c args) sel
 
--- | 'Value' strengthens past a shift.
-valueStrengthenShift ::
-    foreach (sig :: Sig) (c :: Nat) (v :: Expr) ->
-    Value sig (shiftE c v) ->
-    Value sig v
-valueStrengthenShift sig c v val = case substShiftE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) v of
-    Refl -> valueSubst sig c (RANom (CoRefl unitBody)) (ETy unitBody) Refl (shiftE c v) val
+-- | 'LamValue' strengthens past a shift.
+lamValueUnshift :: foreach (c :: Nat) (v :: Expr) -> LamValue (shiftE c v) -> LamValue v
+lamValueUnshift c v lv = case substShiftE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) v of
+    Refl -> lamSubst c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) lv
 
--- | Outcome of strengthening a 'PackedWitness' past a shift.
-type WitnessStr :: Sig -> Nat -> Expr -> Ty -> Ty -> Type
-data WitnessStr sig c terminal schema w' where
-    WitnessStr ::
-        Is w ->
-        w' :~: shiftTy c w ->
-        PackedWitness sig terminal schema w ->
-        WitnessStr sig c terminal schema w'
+-- | 'FieldsReady' strengthens past a shift.
+readyUnshift :: foreach (c :: Nat) (es :: List Expr) -> FieldsReady ELit ord (shiftEs c es) -> FieldsReady ELit ord es
+readyUnshift c es ok = case substShiftEs c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) es of
+    Refl -> readySubst c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) (shiftEs c es) ok
 
--- | Strengthen a 'PackedWitness' past a shift.
-witnessStrengthenShift ::
-    foreach (sig :: Sig) (c :: Nat) (terminal :: Expr) (schema :: Ty) ->
-    PackedWitness sig (shiftE c terminal) (shiftTy c schema) w' ->
-    WitnessStr sig c terminal schema w'
-witnessStrengthenShift sig c (EPack s0 w e) schema (BareWitness v) =
-    case shiftTyInj c s0 schema Refl of
-        Refl -> WitnessStr (Is w) Refl (BareWitness (valueStrengthenShift sig c e v))
-witnessStrengthenShift sig c (ECastR (EPack (TExists f k1 b1) w e) co) (TExists _ k2 _) (CastWitness v) =
-    let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) (EPack (TExists f k1 b1) w e) co
-     in case shiftPackWitness c k2 w marker of
-            Refl -> WitnessStr (Is (adjustPackWitness k2 w marker)) Refl (CastWitness (valueStrengthenShift sig c e v))
+-- | 'SameKindTag' strengthens past a shift.
+sameKindTagUnshift ::
+    foreach (c :: Nat) (k1 :: Kind) (k2 :: Kind) ->
+    SameKindTag (shiftKind c k1) (shiftKind c k2) ->
+    SameKindTag k1 k2
+sameKindTagUnshift c k1 k2 tags = case substShiftK c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) k1 of
+    Refl -> case substShiftK c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) k2 of
+        Refl -> substSameKindTag c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) (shiftKind c k1) (shiftKind c k2) tags
 
--- | Outcome of strengthening a single reduction step past a shift.
-type StrengthenStep :: Sig -> Nat -> Expr -> Expr -> Type
-data StrengthenStep sig c e e' where
-    StrengthenStep ::
-        Is e0' ->
-        e' :~: shiftE c e0' ->
-        Step sig e e0' ->
-        StrengthenStep sig c e e'
-
--- | Lemma C.11 part 7 (shifted form): a step from @shiftE c e@ comes from a step from @e@.
-stepStrengthenShift ::
+-- | Unshift an expression equation @shiftE c e :~: e'@ using 'substShiftE'.
+unshiftE ::
     forall e'.
-    foreach (sig :: Sig) (c :: Nat) (e :: Expr) ->
-    Step sig (shiftE c e) e' ->
-    StrengthenStep sig c e e'
-stepStrengthenShift sig c e st =
-    case stepTarget sig (shiftE c e) st of
-        Is e' -> case substShiftE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e of
-            Refl ->
-                let st0 = stepSubst sig c (RANom (CoRefl unitBody)) (ETy unitBody) Refl (shiftE c e) st
-                    st1 = stepShift sig c e st0
-                 in case stepUnique st st1 of
-                        eq -> StrengthenStep (Is (substE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e')) eq st0
+    foreach (c :: Nat) (e :: Expr) ->
+    shiftE c e :~: e' ->
+    e :~: substE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e'
+unshiftE c e Refl = case substShiftE c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) e of
+    Refl -> Refl
 
--- | Lemma C.11 part 7 (exact shifted target): @Step sig (shiftE c e) (shiftE c e') -> Step sig e e'@.
-stepStrengthenShiftEq ::
-    foreach (sig :: Sig) (c :: Nat) (e :: Expr) (e' :: Expr) ->
-    Step sig (shiftE c e) (shiftE c e') ->
-    Step sig e e'
-stepStrengthenShiftEq sig c e e' st = case stepStrengthenShift sig c e st of
-    StrengthenStep (Is e0') eq st0 -> case shiftEInj c e' e0' eq of
-        Refl -> st0
-
--- | Outcome of strengthening a multi-step reduction trace past a shift.
-type StrengthenSteps :: Sig -> Nat -> Expr -> Expr -> Type
-data StrengthenSteps sig c e e' where
-    StrengthenSteps ::
-        Is e0' ->
-        e' :~: shiftE c e0' ->
-        StepsTo sig e e0' ->
-        StrengthenSteps sig c e e'
-
--- | Strengthen a multi-step 'StepsTo' trace past a shift.
-stepsToStrengthenShift ::
-    forall e'.
-    foreach (sig :: Sig) (c :: Nat) (e :: Expr) ->
-    StepsTo sig (shiftE c e) e' ->
-    StrengthenSteps sig c e e'
-stepsToStrengthenShift _ _ e StarRefl = StrengthenSteps (Is e) Refl StarRefl
-stepsToStrengthenShift sig c e (StarStep st rest) = case stepStrengthenShift sig c e st of
-    StrengthenStep (Is e1) Refl st0 -> case stepsToStrengthenShift sig c e1 rest of
-        StrengthenSteps e2 eq2 rest0 -> StrengthenSteps e2 eq2 (StarStep st0 rest0)
-
--- | Strengthen a 'StepsTo' trace with a known shifted target.
-stepsToStrengthenShiftEq ::
-    foreach (sig :: Sig) (c :: Nat) (e :: Expr) (e' :: Expr) ->
-    StepsTo sig (shiftE c e) (shiftE c e') ->
-    StepsTo sig e e'
-stepsToStrengthenShiftEq sig c e e' tr = case stepsToStrengthenShift sig c e tr of
-    StrengthenSteps (Is e0') eq tr0 -> case shiftEInj c e' e0' eq of
-        Refl -> tr0
+-- | Unshift a type equation @shiftTy c t :~: t'@ using 'substShiftTy'.
+unshiftTy ::
+    forall t'.
+    foreach (c :: Nat) (t :: Ty) ->
+    shiftTy c t :~: t' ->
+    t :~: substTy c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) t'
+unshiftTy c t Refl = case substShiftTy c (cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)) t of
+    Refl -> Refl

@@ -24,7 +24,7 @@ enter _ _ = RSLet
 -- | Lift a typed local step through both fixed lexical projections.
 localStep ::
     foreach (sig :: Sig) (w :: U) (x :: U) (e :: Expr) ->
-    Step sig e e' ->
+    Step sig g e e' ->
     ParNom sig (openU w x (eraseE e)) (openU w x (eraseE e'))
 localStep sig w x e st =
     let first = parNomSubst (Succ Zero) (shiftU Zero w) (parNomRefl (shiftU Zero w)) (eraseE e) (stepParNom sig e st)

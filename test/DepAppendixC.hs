@@ -9,9 +9,7 @@ module DepAppendixC (appendixCTests) where
 import DHCore.Dep.AppendixC
 import DHCore.Dep.Check (checkClosed, wfSig)
 import DHCore.Dep.Context (Insert (..), Is (..), NoCoer (..), Relax (..))
-import DHCore.Dep.EraseThm (ReflectStep (..), ReflectSteps (..))
 import DHCore.Dep.EraseThm.Step (RStep (..), eraseTerm)
-import DHCore.Dep.Eval (Progress (..))
 import DHCore.Dep.Force (derivSize, kindSize, rcoSize)
 import DHCore.Dep.Fresh (FreshCo (..), FreshE (..), FreshK (..), FreshRCo (..), FreshTy (..), FreshTys (..), Neq (..))
 import qualified DHCore.Dep.Indexed as I
@@ -303,9 +301,11 @@ testStrengthen =
             case stepStrengthen
                 [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                 Zero
+                []
                 (ETApp (ETLam KType (EMatch Matchable)) TMatchability)
+                (InsZ :: Insert Zero (EType KType) [] [EType KType])
                 (FEETApp (FEETLam FKKType FEEMatch) FTyTMatchability)
-                (STBeta :: Step AgeSig (ETApp (ETLam KType (EMatch Matchable)) TMatchability) (EMatch Matchable)) of
+                (STBeta :: Step AgeSig [EType KType] (ETApp (ETLam KType (EMatch Matchable)) TMatchability) (EMatch Matchable)) of
                 StrengthenedStep (Is _) (Is e0') Refl Refl STBeta -> e0' == EMatch Matchable
      in tyOk && hkOk && coOk && rcoOk && ctxOk && stOk
 
@@ -434,7 +434,7 @@ testOpenEval =
                         io
                         (ELam (TVar Zero) (EVar Zero))
                         dOpenId of
-                        Done VLam -> True
+                        OSDone VLam -> True
                         _ -> False
                 dOpenRedex ::
                     HasType
@@ -458,7 +458,7 @@ testOpenEval =
                         io
                         (ETApp (ETLam KType (ELam (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                         dOpenRedex of
-                        Next e' STBeta -> e' == ELam (TVar Zero) (EVar Zero)
+                        OSNext e' STBeta -> e' == ELam (TVar Zero) (EVar Zero)
                         _ -> False
                 tdnbOk =
                     case openTypesDoNotBlock
@@ -469,7 +469,7 @@ testOpenEval =
                         (ETApp (ETLam KType (ELam (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                         dOpenRedex
                         RSUnbox of
-                        ReflectOne e' STBeta Refl -> e' == ELam (TVar Zero) (EVar Zero)
+                        OpenReflectOne e' STBeta Refl -> e' == ELam (TVar Zero) (EVar Zero)
                         _ -> False
                 reflOk =
                     case openReflectSteps
@@ -480,14 +480,13 @@ testOpenEval =
                         (ETApp (ETLam KType (ELam (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                         dOpenRedex
                         (StarStep RSUnbox StarRefl) of
-                        ReflectSteps e' ss Refl -> e' == ELam (TVar Zero) (EVar Zero) && starSize ss == 2
+                        OpenReflectSteps e' ss Refl -> e' == ELam (TVar Zero) (EVar Zero) && starSize ss == 2
                 eraseStepsOk =
                     starSize
                         ( openEraseSteps
                             [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
                             [EType KType]
                             ws
-                            nc
                             (ETApp (ETLam KType (ELam (TVar (Succ Zero)) (EVar Zero))) (TVar Zero))
                             dOpenRedex
                             (StarStep STBeta StarRefl)

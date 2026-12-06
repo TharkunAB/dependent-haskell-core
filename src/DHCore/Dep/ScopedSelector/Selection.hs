@@ -48,7 +48,7 @@ eraseWitness w arms ds = case eraseSubstEs Zero (typeRepl w) arms of
 data Exact (sig :: Sig) (g :: List Entry) (p :: Expr) (src :: Expr) (r :: Ty) where
     Exact ::
         Is target ->
-        StepsTo sig src target ->
+        StepsTo sig ctx src target ->
         Scope sig g p target r ->
         RStep (ClosedR p src) (ClosedR p target) ->
         (forall u. RStep (ClosedR p src) u -> u :~: ClosedR p target) ->

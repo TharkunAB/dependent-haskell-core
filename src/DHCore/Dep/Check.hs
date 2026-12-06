@@ -30,6 +30,9 @@ module DHCore.Dep.Check (
     checkRCoClosed (..),
     Stepped (..),
     stepOf (..),
+    stepOfIn (..),
+    stepOfWithContext (..),
+    stepPure (..),
     Synth (..),
     synth (..),
     InferredIn (..),
@@ -61,7 +64,7 @@ import DHCore.Dep.Regularity
 import DHCore.Dep.SourceRegularity
 import DHCore.Dep.Rel (relWkCo, relWkKind)
 import DHCore.Dep.Subst (adjustedKind)
-import DHCore.Dep.Ends (coRight, conEndOf (..), pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..), rcoRight)
+import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushKosOrd (..), pushKosOrdR (..), pushXsOrd (..), pushXsOrdR (..))
 import DHCore.Dep.Eq
 import DHCore.Dep.Erase (eraseTys (..))
 import DHCore.Dep.Family.Equation
@@ -70,7 +73,6 @@ import DHCore.Dep.Fresh (freshDecTy, neqDec)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as IC
 import qualified DHCore.Dep.Indexed.Params as IP
-import qualified DHCore.Dep.Indexed.Reduce as I
 import DHCore.Dep.Prim (eqPrimTy (..), eqUnliftedRep, litLT (..))
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..), validKeys (..))
 import DHCore.Dep.Retained
@@ -758,9 +760,9 @@ checksForTypes _ _ _ _ [] = NoTypeChecks
 checksForTypes sig cr g wg (t : ts) =
     CheckType (Is (I.forgetTy t)) (\k -> checkFiniteKind sig cr g wg t k) (checksForTypes sig cr g wg ts)
 
--- | An expression after one step, with the derivation of the step.
-data Stepped (sig :: Sig) (e :: Expr) where
-    Stepped :: foreach (e' :: Expr) -> Step sig e e' -> Stepped sig e
+-- | An expression after one step in context @g@, with the derivation of the step.
+data Stepped (sig :: Sig) (g :: List Entry) (e :: Expr) where
+    Stepped :: foreach (e' :: Expr) -> Step sig g e e' -> Stepped sig g e
 
 -- | Choose the ordinary fallback only when this endpoint has no declaration request.
 withDeclaredKind :: forall a. foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (t :: Ty) -> Maybe (Use sig g t) -> foreach (k :: Kind) -> (HasKind sig g t k -> Maybe a) -> Maybe a -> Maybe a
@@ -773,177 +775,144 @@ withDeclaredKind sig (DuringValidation (Resolver resolve) facts) g wg t (Just us
     independent = if projectedUse use then canonical sig lookupEntry g t else Nothing
 withDeclaredKind _ _ _ _ _ _ _ _ fallback = fallback
 
--- | Reduce a step coercion in the finite context that scopes both endpoints.
-stepFinite :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (e :: I.Expr (I.Bounds d n)) -> Maybe (Stepped sig (I.forgetE e))
-stepFinite d n sig e = case I.reduce d n sig e of
-    Just (I.Reduced target step) -> Just (Stepped (I.forgetE target) step)
-    Nothing -> Nothing
-
--- | Take an ordinary step or remove a representational cast at a strict field.
-fieldObservation :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Observation ELit (PrimFieldReduction sig) e)
-fieldObservation _ (ELit l) = Just (Observed (Is l))
-fieldObservation _ (ECastR (ELit l) _) = Just (Reduces (Is (ELit l)) FieldDropsCast)
-fieldObservation sig e = stepOf sig e >>=? \(Stepped v st) -> Just (Reduces (Is v) (FieldReduces st))
-
 -- | Check that every strict constructor field contains a bare literal.
 fieldsReady :: foreach (ord :: List SlotTag) (es :: List Expr) -> Maybe (FieldsReady ELit ord es)
 fieldsReady ord es = case scanFields onlyLiteral ord es of
     Just (AllReady ready) -> Just ready
     _ -> Nothing
   where
-    onlyLiteral :: foreach (e :: Expr) -> Maybe (Observation ELit (PrimFieldReduction []) e)
+    onlyLiteral :: foreach (e :: Expr) -> Maybe (Observation ELit (PrimFieldReduction [] []) e)
     onlyLiteral (ELit l) = Just (Observed (Is l))
     onlyLiteral _ = Nothing
 
--- | Recognize the values that the step rules require inside a package.
-valueOf :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Value sig e)
-valueOf _ (EMatch _) = Just VMatch
-valueOf _ (ELam _ _) = Just VLam
-valueOf _ (ELamR vis _ _) = Just VLamR
-valueOf _ (ETLam _ _) = Just VTLam
-valueOf _ (ECoLam _ _ _) = Just VCoLam
-valueOf _ (ECoLamR _ _ _) = Just VCoLamR
-valueOf _ (ECon _ _ _ ord _ _ es) = VCon <$> fieldsReady ord es
-valueOf _ (ELit _) = Just VLit
-valueOf sig (ECastR v rco) = castRValOf sig v rco >>=? \cv -> Just (VCastR cv)
-valueOf sig (EPack _ _ payload) = valueOf sig payload >>=? \vp -> Just (VPack vp)
-valueOf _ _ = Nothing
+-- | Scan constructor fields in strict evaluation order without coercion premises.
+scanPureFields ::
+    foreach (sig :: Sig) (ord :: List SlotTag) (es :: List Expr) ->
+    Maybe (FieldProgress ELit (PrimFieldReduction sig []) ord es)
+scanPureFields _ [] [] = Just (AllReady ReadyEnd)
+scanPureFields _ [] (_ : _) = Nothing
+scanPureFields sig (TagTy : ord) es = scanPureFields sig ord es >>=? \res -> Just (skipErased EraseTy res)
+scanPureFields sig (TagTyK : ord) es = scanPureFields sig ord es >>=? \res -> Just (skipErased EraseTyK res)
+scanPureFields sig (TagTyArr : ord) es = scanPureFields sig ord es >>=? \res -> Just (skipErased EraseTyArr res)
+scanPureFields sig (TagCo : ord) es = scanPureFields sig ord es >>=? \res -> Just (skipErased EraseCo res)
+scanPureFields sig (TagTm : ord) (e : es) = scanPureFields sig ord es >>=? \res -> Just (skipLazy e LazyTm res)
+scanPureFields sig (TagRet : ord) (e : es) = scanPureFields sig ord es >>=? \res -> Just (skipLazy e LazyRet res)
+scanPureFields sig (TagPrim : ord) (e : es) = case e of
+    ELit l -> scanPureFields sig ord es >>=? \res -> Just (skipLiteral l e Refl res)
+    _ -> stepPure sig e >>=? \(Stepped v st) -> Just (NextField (Is (v : es)) (FieldHere (FieldReduces st)))
+scanPureFields _ (TagTm : _) [] = Nothing
+scanPureFields _ (TagRet : _) [] = Nothing
+scanPureFields _ (TagPrim : _) [] = Nothing
 
--- | Check whether @ECastR v rco@ is a representational-cast value.
-castRValOf :: foreach (sig :: Sig) (v :: Expr) (rco :: RCo) -> Maybe (CastRValue sig v rco)
-castRValOf _ (EMatch _) _ = Just CRVMatch
-castRValOf _ (ELit _) _ = Just CRVLit
-castRValOf _ (ELam _ _) _ = Just (CRVLam LVLam)
-castRValOf _ (ELamR vis _ _) _ = Just (CRVLam LVLamR)
-castRValOf _ (ETLam _ _) _ = Just (CRVLam LVTLam)
-castRValOf _ (ECoLam _ _ _) _ = Just (CRVLam LVCoLam)
-castRValOf _ (ECoLamR _ _ _) _ = Just (CRVLam LVCoLamR)
-castRValOf sig (EPack _ _ payload) _ = valueOf sig payload >>=? \vp -> Just (CRVPack vp)
-castRValOf sig (ECon d _ _ ord _ _ es) rco = fieldsReady ord es >>=? \ready -> castRValSpine d rco (conEndOf (rcoRight sig rco)) Refl ready
-castRValOf _ (EVar _) _ = Nothing
-castRValOf _ (EApp _ _) _ = Nothing
-castRValOf _ (ETApp _ _) _ = Nothing
-castRValOf _ (ECoApp _ _) _ = Nothing
-castRValOf _ (ECoAppR _ _) _ = Nothing
-castRValOf _ (ECast _ _) _ = Nothing
-castRValOf _ (ECastR _ _) _ = Nothing
-castRValOf _ (ECaseMatch _ _ _ _) _ = Nothing
-castRValOf _ (ECaseLit _ _ _ _ _) _ = Nothing
-castRValOf _ (ECase _ _ _) _ = Nothing
-castRValOf _ (ECaseR _ _ _ _ _) _ = Nothing
-castRValOf _ (ELet _ _ _) _ = Nothing
-castRValOf _ (EUnpack _ _ _ _) _ = Nothing
-castRValOf _ (EPrivateField _ _ _) _ = Nothing
-castRValOf _ (EObservedCase _ _ _ _ _) _ = Nothing
-castRValOf _ (EObservedField _ _ _) _ = Nothing
-castRValOf _ (EUnpackNested _ _ _ _) _ = Nothing
-castRValOf _ (EUnpackCase _ _ _ _) _ = Nothing
-castRValOf _ (EUnpackPack _ _ _ _) _ = Nothing
-castRValOf _ (EFix _ _) _ = Nothing
-castRValOf _ (ETy _) _ = Nothing
-castRValOf _ (EAbsurd _ _) _ = Nothing
+-- | Recognize premise-free values polymorphically in any context @g@.
+valuePure :: forall g. foreach (sig :: Sig) (e :: Expr) -> Maybe (Value sig g e)
+valuePure _ (EMatch _) = Just VMatch
+valuePure _ (ELam _ _) = Just VLam
+valuePure _ (ELamR vis _ _) = Just VLamR
+valuePure _ (ETLam _ _) = Just VTLam
+valuePure _ (ECoLam _ _ _) = Just VCoLam
+valuePure _ (ECoLamR _ _ _) = Just VCoLamR
+valuePure _ (ECon _ _ _ ord _ _ es) = VCon <$> fieldsReady ord es
+valuePure _ (ELit _) = Just VLit
+valuePure sig (ECastR v rco) = castRValPure sig v rco >>=? \cv -> Just (VCastR cv)
+valuePure sig (EPack _ _ payload) = valuePure sig payload >>=? \vp -> Just (VPack vp)
+valuePure _ _ = Nothing
 
--- | See 'castRValOf'.
-castRValSpine ::
-    forall sig j ts ord xs kos es.
-    foreach (d :: Nat) (rco :: RCo) (sp :: ConSpine) ->
-    sp :~: conEndOf (rcoRight sig rco) ->
-    FieldsReady ELit ord es ->
-    Maybe (CastRValue sig (ECon d j ts ord xs kos es) rco)
-castRValSpine d _ (IsConSpine d' _) Refl ready = neqDec d d' >>=? \neq -> Just (CRVNew ready neq Refl)
-castRValSpine _ _ IsCastSpine Refl ready = Just (CRVCast ready Refl)
-castRValSpine _ _ NoConSpine _ _ = Nothing
+-- | Premise-free representational-cast values polymorphically in any context @g@.
+castRValPure :: forall g. foreach (sig :: Sig) (v :: Expr) (rco :: RCo) -> Maybe (CastRValue sig g v rco)
+castRValPure _ (EMatch _) _ = Just CRVMatch
+castRValPure _ (ELit _) _ = Just CRVLit
+castRValPure _ (ELam _ _) _ = Just (CRVLam LVLam)
+castRValPure _ (ELamR vis _ _) _ = Just (CRVLam LVLamR)
+castRValPure _ (ETLam _ _) _ = Just (CRVLam LVTLam)
+castRValPure _ (ECoLam _ _ _) _ = Just (CRVLam LVCoLam)
+castRValPure _ (ECoLamR _ _ _) _ = Just (CRVLam LVCoLamR)
+castRValPure sig (EPack _ _ payload) _ = valuePure sig payload >>=? \vp -> Just (CRVPack vp)
+castRValPure _ _ _ = Nothing
 
-{- | The step of an expression, if it takes one. It needs no types; the
-checker uses it for 'CoStep'.
+{- | Premise-free single-step reduction on raw syntax. Rules that require a
+coercion typing premise use 'stepOf' or 'stepOfIn'.
 -}
-stepOf :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Stepped sig e)
-stepOf _ (EMatch _) = Nothing
-stepOf _ (ELit _) = Nothing
-stepOf _ (EApp (ELam _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBeta)
-stepOf _ (EApp (ELamR vis _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBetaR)
-stepOf _ (EApp (ECastR (ELam a b) rco) x) =
+stepPure :: foreach (sig :: Sig) (e :: Expr) -> Maybe (Stepped sig [] e)
+stepPure _ (EMatch _) = Nothing
+stepPure _ (ELit _) = Nothing
+stepPure _ (EApp (ELam _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBeta)
+stepPure _ (EApp (ELamR vis _ b) x) = Just (Stepped (substE Zero (termRepl x) b) SBetaR)
+stepPure _ (EApp (ECastR (ELam a b) rco) x) =
     Just (Stepped (ECastR (EApp (ELam a b) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x)) SPushRApp)
-stepOf _ (EApp (ECastR (ELamR vis a b) rco) x) =
+stepPure _ (EApp (ECastR (ELamR vis a b) rco) x) =
     Just (Stepped (ECastR (EApp (ELamR vis a b) (ECastR x (RCoSym (RCoFunDom rco)))) (RCoFunInst rco x)) SPushRAppR)
-stepOf sig (EApp f x) = stepOf sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
-stepOf _ (ETApp (ETLam _ b) t) = Just (Stepped (substE Zero (typeRepl t) b) STBeta)
-stepOf _ (ETApp (ECastR (ETLam KType b) rco) t) =
-    Just (Stepped (ECastR (ETApp (ETLam KType b) t) (RCoInst rco t)) SPushRTApp)
-stepOf _ (ETApp (ECastR (ETLam (KTy a) b) rco) t) =
-    Just (Stepped (ECastR (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t)) SPushRTAppK)
-stepOf _ (ETApp (ECastR (ETLam (KFun m k1 k2) b) rco) t) =
-    Just (Stepped (ECastR (ETApp (ETLam (KFun m k1 k2) b) (TCast t rco)) (RCoInstArr rco t)) SPushRTAppArr)
-stepOf sig (ETApp e t) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ETApp e' t) (STAppL st))
-stepOf _ (ECoApp (ECoLam _ _ b) co) = Just (Stepped (substE Zero (coerRepl co) b) SCoBeta)
-stepOf _ (ECoAppR (ECoLamR _ _ b) co) = Just (Stepped (substE Zero (repRepl co) b) SCoBetaR)
-stepOf _ (ECoApp (ECastR (ECoLam t1 t2 b) rco) co) =
+stepPure sig (EApp f x) = stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' x) (SAppL st))
+stepPure _ (ETApp (ETLam _ b) t) = Just (Stepped (substE Zero (typeRepl t) b) STBeta)
+stepPure sig (ETApp e t) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ETApp e' t) (STAppL st))
+stepPure _ (ECoApp (ECoLam _ _ b) co) = Just (Stepped (substE Zero (coerRepl co) b) SCoBeta)
+stepPure _ (ECoAppR (ECoLamR _ _ b) co) = Just (Stepped (substE Zero (repRepl co) b) SCoBetaR)
+stepPure _ (ECoApp (ECastR (ECoLam t1 t2 b) rco) co) =
     Just
         ( Stepped
             (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
             SPushRCoApp
         )
-stepOf _ (ECoAppR (ECastR (ECoLamR t1 t2 b) rco) co) =
+stepPure _ (ECoAppR (ECastR (ECoLamR t1 t2 b) rco) co) =
     Just
         ( Stepped
             (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco))))) (RCoRCoInst rco co))
             SPushRCoAppR
         )
-stepOf sig (ECoApp f co) = stepOf sig f >>=? \(Stepped f' st) -> Just (Stepped (ECoApp f' co) (SCoAppL st))
-stepOf sig (ECoAppR f co) = stepOf sig f >>=? \(Stepped f' st) -> Just (Stepped (ECoAppR f' co) (SCoAppLR st))
-stepOf _ (ECast (EMatch m) co) = Just (Stepped (ECastR (EMatch m) (RCoSub co)) SCastMatch)
-stepOf _ (ECast (ELit l) co) = Just (Stepped (ECastR (ELit l) (RCoSub co)) SCastLit)
-stepOf _ (ECast (ELam a b) co) = Just (Stepped (ECastR (ELam a b) (RCoSub co)) (SCastLam LVLam))
-stepOf _ (ECast (ELamR vis a b) co) = Just (Stepped (ECastR (ELamR vis a b) (RCoSub co)) (SCastLam LVLamR))
-stepOf _ (ECast (ETLam k b) co) = Just (Stepped (ECastR (ETLam k b) (RCoSub co)) (SCastLam LVTLam))
-stepOf _ (ECast (ECoLam t1 t2 b) co) = Just (Stepped (ECastR (ECoLam t1 t2 b) (RCoSub co)) (SCastLam LVCoLam))
-stepOf _ (ECast (ECoLamR t1 t2 b) co) = Just (Stepped (ECastR (ECoLamR t1 t2 b) (RCoSub co)) (SCastLam LVCoLamR))
-stepOf sig (ECast (EPack schema w payload) co) = case valueOf sig payload of
+stepPure sig (ECoApp f co) = stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (ECoApp f' co) (SCoAppL st))
+stepPure sig (ECoAppR f co) = stepPure sig f >>=? \(Stepped f' st) -> Just (Stepped (ECoAppR f' co) (SCoAppLR st))
+stepPure _ (ECast (EMatch m) co) = Just (Stepped (ECastR (EMatch m) (RCoSub co)) SCastMatch)
+stepPure _ (ECast (ELit l) co) = Just (Stepped (ECastR (ELit l) (RCoSub co)) SCastLit)
+stepPure _ (ECast (ELam a b) co) = Just (Stepped (ECastR (ELam a b) (RCoSub co)) (SCastLam LVLam))
+stepPure _ (ECast (ELamR vis a b) co) = Just (Stepped (ECastR (ELamR vis a b) (RCoSub co)) (SCastLam LVLamR))
+stepPure _ (ECast (ETLam k b) co) = Just (Stepped (ECastR (ETLam k b) (RCoSub co)) (SCastLam LVTLam))
+stepPure _ (ECast (ECoLam t1 t2 b) co) = Just (Stepped (ECastR (ECoLam t1 t2 b) (RCoSub co)) (SCastLam LVCoLam))
+stepPure _ (ECast (ECoLamR t1 t2 b) co) = Just (Stepped (ECastR (ECoLamR t1 t2 b) (RCoSub co)) (SCastLam LVCoLamR))
+stepPure sig (ECast (EPack schema w payload) co) = case valuePure sig payload of
     Just vp -> Just (Stepped (ECastR (EPack schema w payload) (RCoSub co)) (SCastPack vp))
-    Nothing -> stepOf sig payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack schema w e') co) (SCastCong (SPackCong st)))
-stepOf sig (ECast (ECastR v rco) co) = case castRValOf sig v rco of
+    Nothing -> stepPure sig payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack schema w e') co) (SCastCong (SPackCong st)))
+stepPure sig (ECast inner@(ECastR v rco) co) = case castRValPure sig v rco of
     Just crv -> Just (Stepped (ECastR v (RCoTrans rco (RCoSub co))) (SCastNomR crv))
-    Nothing -> stepOf sig (ECastR v rco) >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
-stepOf sig (ECast (ECon d j ts ord xs kos es) co) =
-    scanFields (fieldObservation sig) ord es >>=? \case
-        AllReady ready -> pushOf sig d j ts ord xs kos es co (conEndOf (coRight sig co)) Refl ready
+    Nothing -> stepPure sig inner >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
+stepPure sig (ECast (ECon d j ts ord xs kos es) co) =
+    scanPureFields sig ord es >>=? \case
+        AllReady _ -> Nothing
         NextField (Is fs) st -> Just (Stepped (ECast (ECon d j ts ord xs kos fs) co) (SCastCong (SConField st)))
-stepOf sig (ECast e co) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
-stepOf sig (ECastR (ECon d j ts ord xs kos es) rco) =
-    scanFields (fieldObservation sig) ord es >>=? \case
-        AllReady ready -> pushROf sig d j ord xs kos es rco (conEndOf (rcoRight sig rco)) Refl ready
+stepPure sig (ECast e co) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
+stepPure sig (ECastR (ECon d j ts ord xs kos es) rco) =
+    scanPureFields sig ord es >>=? \case
+        AllReady _ -> Nothing
         NextField (Is fs) st -> Just (Stepped (ECastR (ECon d j ts ord xs kos fs) rco) (SCastRCong (SConField st)))
-stepOf sig (ECastR (ECastR v r1) r2) = case castRValOf sig v r1 of
+stepPure sig (ECastR inner@(ECastR v r1) r2) = case castRValPure sig v r1 of
     Just crv -> Just (Stepped (ECastR v (RCoTrans r1 r2)) (SCastRTrans crv))
-    Nothing -> stepOf sig (ECastR v r1) >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' r2) (SCastRCong st))
-stepOf sig (ECastR e rco) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' rco) (SCastRCong st))
-stepOf _ (ECaseMatch (EMatch Matchable) _ m _) = Just (Stepped m SCaseMatchM)
-stepOf _ (ECaseMatch (EMatch Unmatchable) _ _ u) = Just (Stepped u SCaseMatchU)
-stepOf _ (ECaseMatch (ECastR (EMatch Matchable) _) _ m _) = Just (Stepped m SCaseMatchCastM)
-stepOf _ (ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ u) = Just (Stepped u SCaseMatchCastU)
-stepOf sig (ECaseMatch e r m u) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseMatch e' r m u) (SCaseMatchScrut st))
-stepOf _ (ECaseLit (ELit l) _ keys alts def) = Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) alts def)) SLitCase)
-stepOf _ (ECaseLit (ECastR (ELit l) _) _ keys alts def) = Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) alts def)) SLitCaseCast)
-stepOf sig (ECaseLit e r keys alts def) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseLit e' r keys alts def) (SCaseLitScrut st))
-stepOf sig (ECase (ECon d i ts ord xs kos es) r alts) =
-    scanFields (fieldObservation sig) ord es >>=? \case
+    Nothing -> stepPure sig inner >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' r2) (SCastRCong st))
+stepPure sig (ECastR e rco) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' rco) (SCastRCong st))
+stepPure _ (ECaseMatch (EMatch Matchable) _ m _) = Just (Stepped m SCaseMatchM)
+stepPure _ (ECaseMatch (EMatch Unmatchable) _ _ u) = Just (Stepped u SCaseMatchU)
+stepPure _ (ECaseMatch (ECastR (EMatch Matchable) _) _ m _) = Just (Stepped m SCaseMatchCastM)
+stepPure _ (ECaseMatch (ECastR (EMatch Unmatchable) _) _ _ u) = Just (Stepped u SCaseMatchCastU)
+stepPure sig (ECaseMatch e r m u) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseMatch e' r m u) (SCaseMatchScrut st))
+stepPure _ (ECaseLit (ELit l) _ keys alts def) = Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) alts def)) SLitCase)
+stepPure sig (ECaseLit e r keys alts def) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseLit e' r keys alts def) (SCaseLitScrut st))
+stepPure sig (ECase (ECon d i ts ord xs kos es) r alts) =
+    scanPureFields sig ord es >>=? \case
         AllReady ready -> lookupAt alts i >>=? \(Found alt la) -> Just (Stepped (applyOrd ord alt xs kos es) (SCase ready la))
         NextField (Is fs) st -> Just (Stepped (ECase (ECon d i ts ord xs kos fs) r alts) (SCaseScrut (SConField st)))
-stepOf sig (ECase e r alts) = stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECase e' r alts) (SCaseScrut st))
-stepOf sig (ECaseR i e@(ECon d j ts ord [] [] es) co r alts) =
-    scanFields (fieldObservation sig) ord es >>=? \case
+stepPure sig (ECase e r alts) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECase e' r alts) (SCaseScrut st))
+stepPure sig (ECaseR i e@(ECon d j ts ord [] [] es) co r alts) =
+    scanPureFields sig ord es >>=? \case
         AllReady ready -> lookupAt alts j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR ready la))
         NextField (Is fs) st ->
             let e' = ECon d j ts ord [] [] fs
              in Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut (SConField st)))
-stepOf sig (ECaseR i e co r alts) =
-    stepOf sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
-stepOf sig (EPack schema w payload) =
-    stepOf sig payload >>=? \(Stepped e' st) -> Just (Stepped (EPack schema w e') (SPackCong st))
-stepOf _ (EUnpack schema@(TExists _ k _) p _ body) = typeRetKindDec k >>=? \trk -> Just (Stepped (openPackBody (THidden p) (EPrivateField schema p p) body) (SUnpack trk))
-stepOf _ (EUnpack _ _ _ _) = Nothing
-stepOf sig (EPrivateField schema orig cur) = case valueOf sig cur of
-    Nothing -> stepOf sig cur >>=? \(Stepped q st) -> Just (Stepped (EPrivateField schema orig q) (SSuspendScrut st))
+stepPure sig (ECaseR i e co r alts) =
+    stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR i e' (CoTrans co (CoStep e e')) r alts) (SCaseRScrut st))
+stepPure sig (EPack schema w payload) =
+    stepPure sig payload >>=? \(Stepped e' st) -> Just (Stepped (EPack schema w e') (SPackCong st))
+stepPure _ (EUnpack schema@(TExists _ k _) p _ body) = typeRetKindDec k >>=? \trk -> Just (Stepped (openPackBody (THidden p) (EPrivateField schema p p) body) (SUnpack trk))
+stepPure _ (EUnpack _ _ _ _) = Nothing
+stepPure sig (EPrivateField schema orig cur) = case valuePure sig cur of
+    Nothing -> stepPure sig cur >>=? \(Stepped q st) -> Just (Stepped (EPrivateField schema orig q) (SSuspendScrut st))
     Just (VPack v) -> case schema of
         TExists _ k b ->
             typeRetKindDec k >>=? \trk -> case cur of
@@ -953,108 +922,442 @@ stepOf sig (EPrivateField schema orig cur) = case valueOf sig cur of
         TExists _ k b ->
             typeRetKindDec k >>=? \trk -> case cur of
                 ECastR (EPack source w field) gamma -> case source of
-                    TExists f k1 b1 -> case pushedParts f k1 b1 k b w field gamma of
-                        Is2 w2 e2 -> Just (Stepped (ECastR e2 (RCoReplay (instTy b w2) (instTy b (THidden orig)) orig cur)) (SSuspendCast trk v))
+                    TExists f k1 b1 ->
+                        sameKindTagDec k1 k >>=? \tags -> case pushedParts f k1 b1 k b w field gamma of
+                            Is2 w2 e2 -> Just (Stepped (ECastR e2 (RCoReplay (instTy b w2) (instTy b (THidden orig)) orig cur)) (SSuspendCast trk v tags))
                     _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-stepOf sig (EObservedCase schema orig cur r arms) = case valueOf sig cur of
+stepPure sig (EObservedCase schema orig cur r arms) = case valuePure sig cur of
     Just (VPack v) -> case cur of EPack _ w e -> Just (Stepped (ECase e r (openPackArms w (EObservedField schema orig cur) arms)) (SObservedPack v))
     Just (VCastR (CRVPack v)) -> case schema of
         TExists _ k2 b2 -> case cur of
             ECastR (EPack source w e) gamma -> case source of
-                TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e gamma of
-                    Is2 w2 e2 -> Just (Stepped (ECase e2 r (openPackArms w2 (EObservedField schema orig cur) arms)) (SObservedCast v))
+                TExists f k1 b1 ->
+                    sameKindTagDec k1 k2 >>=? \tags -> case pushedParts f k1 b1 k2 b2 w e gamma of
+                        Is2 w2 e2 -> Just (Stepped (ECase e2 r (openPackArms w2 (EObservedField schema orig cur) arms)) (SObservedCast v tags))
                 _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-    Nothing -> stepOf sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedCase schema orig q r arms) (SObservedScrut st))
-stepOf sig (EObservedField schema cur end) = case valueOf sig cur of
+    Nothing -> stepPure sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedCase schema orig q r arms) (SObservedScrut st))
+stepPure sig (EObservedField schema cur end) = case valuePure sig cur of
     Just (VPack v) -> case cur of EPack _ _ e -> Just (Stepped e (SObservedFieldPack v))
     Just (VCastR (CRVPack v)) -> case schema of
         TExists _ k2 b2 -> case cur of
             ECastR (EPack source w e) gamma -> case source of
-                TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e gamma of
-                    Is2 _ e2 -> Just (Stepped e2 (SObservedFieldCast v))
+                TExists f k1 b1 ->
+                    sameKindTagDec k1 k2 >>=? \tags -> case pushedParts f k1 b1 k2 b2 w e gamma of
+                        Is2 _ e2 -> Just (Stepped e2 (SObservedFieldCast v tags))
                 _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-    Nothing -> stepOf sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedField schema q end) (SObservedFieldScrut st))
-stepOf sig (EUnpackNested schema p r arms) = case valueOf sig p of
+    Nothing -> stepPure sig cur >>=? \(Stepped q st) -> Just (Stepped (EObservedField schema q end) (SObservedFieldScrut st))
+stepPure sig (EUnpackNested schema p r arms) = case valuePure sig p of
     Just (VPack v) -> case schema of
         TExists _ _ inner -> case p of EPack _ w e -> Just (Stepped (EUnpackCase (instTy inner w) e r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms)) (SNestedPack v))
         _ -> Nothing
     Just (VCastR (CRVPack v)) -> case schema of
         TExists _ k2 b2 -> case p of
             ECastR (EPack source w e) co -> case source of
-                TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e co of
-                    Is2 w2 e2 -> Just (Stepped (EUnpackCase (instTy b2 w2) e2 r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w2)) arms)) (SNestedCast v))
+                TExists f k1 b1 ->
+                    sameKindTagDec k1 k2 >>=? \tags -> case pushedParts f k1 b1 k2 b2 w e co of
+                        Is2 w2 e2 -> Just (Stepped (EUnpackCase (instTy b2 w2) e2 r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w2)) arms)) (SNestedCast v tags))
                 _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-    Nothing -> stepOf sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackNested schema p' r arms) (SNestedScrut st))
-stepOf sig (EUnpackCase schema p r arms) = case valueOf sig p of
+    Nothing -> stepPure sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackNested schema p' r arms) (SNestedScrut st))
+stepPure sig (EUnpackCase schema p r arms) = case valuePure sig p of
     Just (VPack v) -> case p of EPack _ w e -> Just (Stepped (ECase e r (substEs Zero (typeRepl w) arms)) (SOpenCasePack v))
     Just (VCastR (CRVPack v)) -> case schema of
         TExists _ k2 b2 -> case p of
             ECastR (EPack source w e) co -> case source of
-                TExists f k1 b1 -> case pushedParts f k1 b1 k2 b2 w e co of
-                    Is2 w2 e2 -> Just (Stepped (ECase e2 r (substEs Zero (typeRepl w2) arms)) (SOpenCaseCast v))
+                TExists f k1 b1 ->
+                    sameKindTagDec k1 k2 >>=? \tags -> case pushedParts f k1 b1 k2 b2 w e co of
+                        Is2 w2 e2 -> Just (Stepped (ECase e2 r (substEs Zero (typeRepl w2) arms)) (SOpenCaseCast v tags))
                 _ -> Nothing
         _ -> Nothing
     Just _ -> Nothing
-    Nothing -> stepOf sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackCase schema p' r arms) (SOpenCaseScrut st))
-stepOf _ (EUnpackPack _ w payload body) = Just (Stepped (openPackBody w payload body) SUnpackPack)
-stepOf _ (ELet _ e b) = Just (Stepped (substE Zero (termRepl e) b) SLet)
-stepOf _ (EFix a e) = Just (Stepped (substE Zero (termRepl (EFix a e)) e) SFix)
-stepOf _ (EVar _) = Nothing
-stepOf _ (ELam _ _) = Nothing
-stepOf _ (ELamR vis _ _) = Nothing
-stepOf _ (ETLam _ _) = Nothing
-stepOf _ (ECoLam _ _ _) = Nothing
-stepOf _ (ECoLamR _ _ _) = Nothing
-stepOf sig (ECon d i ts ord xs kos es) =
-    scanFields (fieldObservation sig) ord es >>=? \case
+    Nothing -> stepPure sig p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackCase schema p' r arms) (SOpenCaseScrut st))
+stepPure _ (EUnpackPack _ w payload body) = Just (Stepped (openPackBody w payload body) SUnpackPack)
+stepPure _ (ELet _ e b) = Just (Stepped (substE Zero (termRepl e) b) SLet)
+stepPure _ (EFix a e) = Just (Stepped (substE Zero (termRepl (EFix a e)) e) SFix)
+stepPure _ (EVar _) = Nothing
+stepPure _ (ELam _ _) = Nothing
+stepPure _ (ELamR vis _ _) = Nothing
+stepPure _ (ETLam _ _) = Nothing
+stepPure _ (ECoLam _ _ _) = Nothing
+stepPure _ (ECoLamR _ _ _) = Nothing
+stepPure sig (ECon d i ts ord xs kos es) =
+    scanPureFields sig ord es >>=? \case
         AllReady _ -> Nothing
         NextField (Is fs) st -> Just (Stepped (ECon d i ts ord xs kos fs) (SConField st))
-stepOf _ (ETy _) = Nothing
-stepOf _ (EAbsurd _ _) = Nothing
+stepPure _ (ETy _) = Nothing
+stepPure _ (EAbsurd _ _) = Nothing
 
-{- | The push (or cast-head downgrade) of a nominal cast on a constructor, at
-the computed right-endpoint spine of the coercion.
--}
-pushOf ::
-    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (co :: Co) (sp :: ConSpine) ->
-    sp :~: conEndOf (coRight sig co) ->
+-- | Full contextual single-step reduction in a closed context.
+stepOf :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (e :: Expr) -> Maybe (Stepped sig [] e)
+stepOf sig roles e = stepOfWithContext sig (prepareRoles sig roles) [] EmptyCtx e
+
+-- | Full contextual single-step reduction in an arbitrary context @g@.
+stepOfIn :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) (e :: Expr) -> Maybe (Stepped sig g e)
+stepOfIn sig roles g e = let cr = prepareRoles sig roles in validatedContext sig cr g >>=? \wg -> stepOfWithContext sig cr g wg e
+
+-- | Full contextual single-step reduction with a validated context @g@.
+stepOfWithContext :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g -> foreach (e :: Expr) -> Maybe (Stepped sig g e)
+stepOfWithContext sig cr g wg e =
+    I.elaborateE (lenCtx g) (lenCtx g) e >>=? \(I.ImageE (Is scoped) Refl) ->
+        stepFiniteIn sig cr g wg scoped
+
+-- | Scan constructor fields in strict evaluation order in context @g@.
+scanFiniteFieldsIn ::
+    foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
+    foreach (ord :: List SlotTag) (es :: List (I.Expr (LocalScope g))) ->
+    Maybe (FieldProgress ELit (PrimFieldReduction sig g) ord (I.forgetEs es))
+scanFiniteFieldsIn _ _ _ _ [] [] = Just (AllReady ReadyEnd)
+scanFiniteFieldsIn _ _ _ _ [] (_ : _) = Nothing
+scanFiniteFieldsIn sig cr g wg (TagTy : ord) es =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipErased EraseTy res)
+scanFiniteFieldsIn sig cr g wg (TagTyK : ord) es =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipErased EraseTyK res)
+scanFiniteFieldsIn sig cr g wg (TagTyArr : ord) es =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipErased EraseTyArr res)
+scanFiniteFieldsIn sig cr g wg (TagCo : ord) es =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipErased EraseCo res)
+scanFiniteFieldsIn sig cr g wg (TagTm : ord) (e : es) =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipLazy (I.forgetE e) LazyTm res)
+scanFiniteFieldsIn sig cr g wg (TagRet : ord) (e : es) =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipLazy (I.forgetE e) LazyRet res)
+scanFiniteFieldsIn sig cr g wg (TagPrim : ord) (e : es) = case e of
+    I.ELit l ->
+        scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipLiteral l (I.forgetE e) Refl res)
+    I.ECastR (I.ELit l) rco ->
+        rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 dr) ->
+            eqTy u1 (TPrim (litType l)) >>=? \Refl ->
+                eqTy u2 (TPrim (litType l)) >>=? \Refl ->
+                    Just (NextField (Is (ELit l : I.forgetEs es)) (FieldHere (FieldDropsCast dr)))
+    _ ->
+        stepFiniteIn sig cr g wg e >>=? \(Stepped v st) ->
+            Just (NextField (Is (v : I.forgetEs es)) (FieldHere (FieldReduces st)))
+scanFiniteFieldsIn _ _ _ _ (TagTm : _) [] = Nothing
+scanFiniteFieldsIn _ _ _ _ (TagRet : _) [] = Nothing
+scanFiniteFieldsIn _ _ _ _ (TagPrim : _) [] = Nothing
+
+-- | Recognize values in a validated context @g@.
+valueFiniteIn ::
+    foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
+    foreach (e :: I.Expr (LocalScope g)) ->
+    Maybe (Value sig g (I.forgetE e))
+valueFiniteIn _ _ _ _ (I.EMatch _) = Just VMatch
+valueFiniteIn _ _ _ _ (I.ELam _ _) = Just VLam
+valueFiniteIn _ _ _ _ (I.ELamR vis _ _) = Just VLamR
+valueFiniteIn _ _ _ _ (I.ETLam _ _) = Just VTLam
+valueFiniteIn _ _ _ _ (I.ECoLam _ _ _) = Just VCoLam
+valueFiniteIn _ _ _ _ (I.ECoLamR _ _ _) = Just VCoLamR
+valueFiniteIn _ _ _ _ (I.ECon _ _ _ ord _ _ es) = VCon <$> fieldsReady ord (I.forgetEs es)
+valueFiniteIn _ _ _ _ (I.ELit _) = Just VLit
+valueFiniteIn sig cr g wg (I.ECastR v rco) = castRValFiniteIn sig cr g wg v rco >>=? \cv -> Just (VCastR cv)
+valueFiniteIn sig cr g wg (I.EPack _ _ payload) = valueFiniteIn sig cr g wg payload >>=? \vp -> Just (VPack vp)
+valueFiniteIn _ _ _ _ _ = Nothing
+
+-- | Check whether @ECastR v rco@ is a representational-cast value in context @g@.
+castRValFiniteIn ::
+    foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
+    foreach (v :: I.Expr (LocalScope g)) (rco :: I.RCo (LocalScope g)) ->
+    Maybe (CastRValue sig g (I.forgetE v) (I.forgetRCo rco))
+castRValFiniteIn _ _ _ _ (I.EMatch _) _ = Just CRVMatch
+castRValFiniteIn _ _ _ _ (I.ELit _) _ = Just CRVLit
+castRValFiniteIn _ _ _ _ (I.ELam _ _) _ = Just (CRVLam LVLam)
+castRValFiniteIn _ _ _ _ (I.ELamR vis _ _) _ = Just (CRVLam LVLamR)
+castRValFiniteIn _ _ _ _ (I.ETLam _ _) _ = Just (CRVLam LVTLam)
+castRValFiniteIn _ _ _ _ (I.ECoLam _ _ _) _ = Just (CRVLam LVCoLam)
+castRValFiniteIn _ _ _ _ (I.ECoLamR _ _ _) _ = Just (CRVLam LVCoLamR)
+castRValFiniteIn sig cr g wg (I.EPack _ _ payload) _ = valueFiniteIn sig cr g wg payload >>=? \vp -> Just (CRVPack vp)
+castRValFiniteIn sig cr g wg (I.ECon d _ _ ord _ _ es) rco =
+    fieldsReady ord (I.forgetEs es) >>=? \ready ->
+        rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth _ u2 dr) ->
+            castRValSpineIn d u2 dr (tConSpine u2) Refl ready
+castRValFiniteIn _ _ _ _ _ _ = Nothing
+
+-- | See 'castRValFiniteIn'.
+castRValSpineIn ::
+    forall sig g u1 j ts ord xs kos es rco.
+    foreach (d :: Nat) (u2 :: Ty) ->
+    RCoHas sig g rco u1 u2 ->
+    foreach (sp :: ConSpine) ->
+    sp :~: tConSpine u2 ->
     FieldsReady ELit ord es ->
-    Maybe (Stepped sig (ECast (ECon d j ts ord xs kos es) co))
-pushOf _ d j _ ord xs kos es co (IsConSpine d' ts') Refl ready =
+    Maybe (CastRValue sig g (ECon d j ts ord xs kos es) rco)
+castRValSpineIn d _ dr (IsConSpine d' _) Refl ready = neqDec d d' >>=? \neq -> Just (CRVNew ready neq dr Refl)
+castRValSpineIn _ _ dr IsCastSpine Refl ready = Just (CRVCast ready dr Refl)
+castRValSpineIn _ _ _ NoConSpine _ _ = Nothing
+
+-- | Push or downgrade a nominal cast on a constructor using its checked coercion.
+pushFiniteIn ::
+    forall sig g u1.
+    foreach (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (co :: Co) (u2 :: Ty) ->
+    CoHas sig g co u1 u2 ->
+    foreach (sp :: ConSpine) ->
+    sp :~: tConSpine u2 ->
+    FieldsReady ELit ord es ->
+    Maybe (Stepped sig g (ECast (ECon d j ts ord xs kos es) co))
+pushFiniteIn d j _ ord xs kos es co _ dc (IsConSpine d' ts') Refl ready =
     bindDecMaybe (decEqNat d d') $ \Refl ->
         Just
             ( Stepped
                 (ECon d j ts' ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
-                (SPush ready Refl)
+                (SPush ready dc Refl)
             )
-pushOf _ d j ts ord xs kos es co IsCastSpine Refl ready =
-    Just (Stepped (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon ready Refl))
-pushOf _ _ _ _ _ _ _ _ _ NoConSpine _ _ = Nothing
+pushFiniteIn d j ts ord xs kos es co _ dc IsCastSpine Refl ready =
+    Just (Stepped (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon ready dc Refl))
+pushFiniteIn _ _ _ _ _ _ _ _ _ _ NoConSpine _ _ = Nothing
 
--- | The push of a representational cast into a constructor.
-pushROf ::
-    forall ts.
-    foreach (sig :: Sig) (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (rco :: RCo) (sp :: ConSpine) ->
-    sp :~: conEndOf (rcoRight sig rco) ->
+-- | Push a representational cast into a constructor using its checked coercion.
+pushRFiniteIn ::
+    forall sig g u1 ts.
+    foreach (d :: Nat) (j :: Nat) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (es :: List Expr) (rco :: RCo) (u2 :: Ty) ->
+    RCoHas sig g rco u1 u2 ->
+    foreach (sp :: ConSpine) ->
+    sp :~: tConSpine u2 ->
     FieldsReady ELit ord es ->
-    Maybe (Stepped sig (ECastR (ECon d j ts ord xs kos es) rco))
-pushROf _ d j ord xs kos es rco (IsConSpine d' ts') Refl ready =
+    Maybe (Stepped sig g (ECastR (ECon d j ts ord xs kos es) rco))
+pushRFiniteIn d j ord xs kos es rco _ dr (IsConSpine d' ts') Refl ready =
     bindDecMaybe (decEqNat d d') $ \Refl ->
         Just
             ( Stepped
                 (ECon d j ts' ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
-                (SPushRCon ready Refl)
+                (SPushRCon ready dr Refl)
             )
-pushROf _ _ _ _ _ _ _ _ IsCastSpine _ _ = Nothing
-pushROf _ _ _ _ _ _ _ _ NoConSpine _ _ = Nothing
+pushRFiniteIn _ _ _ _ _ _ _ _ _ IsCastSpine _ _ = Nothing
+pushRFiniteIn _ _ _ _ _ _ _ _ _ NoConSpine _ _ = Nothing
+
+{- | Contextual single-step reduction on scope-indexed syntax. Structurally
+recursive on the finite AST together with 'coSynthFinite' and 'rcoSynthFinite'.
+-}
+stepFiniteIn ::
+    foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
+    foreach (e :: I.Expr (LocalScope g)) ->
+    Maybe (Stepped sig g (I.forgetE e))
+stepFiniteIn _ _ _ _ (I.EMatch _) = Nothing
+stepFiniteIn _ _ _ _ (I.ELit _) = Nothing
+stepFiniteIn _ _ _ _ (I.EApp (I.ELam _ b) x) = Just (Stepped (substE Zero (termRepl (I.forgetE x)) (I.forgetE b)) SBeta)
+stepFiniteIn _ _ _ _ (I.EApp (I.ELamR vis _ b) x) = Just (Stepped (substE Zero (termRepl (I.forgetE x)) (I.forgetE b)) SBetaR)
+stepFiniteIn _ _ _ _ (I.EApp (I.ECastR (I.ELam a b) rco) x) =
+    Just (Stepped (ECastR (EApp (ELam (I.forgetTy a) (I.forgetE b)) (ECastR (I.forgetE x) (RCoSym (RCoFunDom (I.forgetRCo rco))))) (RCoFunInst (I.forgetRCo rco) (I.forgetE x))) SPushRApp)
+stepFiniteIn _ _ _ _ (I.EApp (I.ECastR (I.ELamR vis a b) rco) x) =
+    Just (Stepped (ECastR (EApp (ELamR vis (I.forgetTy a) (I.forgetE b)) (ECastR (I.forgetE x) (RCoSym (RCoFunDom (I.forgetRCo rco))))) (RCoFunInst (I.forgetRCo rco) (I.forgetE x))) SPushRAppR)
+stepFiniteIn sig cr g wg (I.EApp f x) =
+    stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (EApp f' (I.forgetE x)) (SAppL st))
+stepFiniteIn _ _ _ _ (I.ETApp (I.ETLam _ b) t) = Just (Stepped (substE Zero (typeRepl (I.forgetTy t)) (I.forgetE b)) STBeta)
+stepFiniteIn sig cr g wg (I.ETApp (I.ECastR (I.ETLam I.KType b) rco) t) =
+    rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 dr) -> case u1 of
+        TAll _ KType _ -> case u2 of
+            TAll _ KType _ ->
+                Just (Stepped (ECastR (ETApp (ETLam KType (I.forgetE b)) (I.forgetTy t)) (RCoInst (I.forgetRCo rco) (I.forgetTy t))) (SPushRTApp dr))
+            _ -> Nothing
+        _ -> Nothing
+stepFiniteIn sig cr g wg (I.ETApp (I.ECastR (I.ETLam (I.KTy a) b) rco) t) =
+    rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 dr) -> case u1 of
+        TAll _ (KTy a1) _ -> case u2 of
+            TAll _ (KTy _) _ ->
+                eqTy a1 (I.forgetTy a) >>=? \Refl ->
+                    Just (Stepped (ECastR (ETApp (ETLam (KTy (I.forgetTy a)) (I.forgetE b)) (TTm (ECast (unreflect (I.forgetTy t)) (CoSym (CoAllDom (I.forgetRCo rco)))))) (RCoInstK (I.forgetRCo rco) (I.forgetTy t))) (SPushRTAppK dr))
+            _ -> Nothing
+        _ -> Nothing
+stepFiniteIn sig cr g wg (I.ETApp (I.ECastR (I.ETLam (I.KFun m k1 k2) b) rco) t) =
+    rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 dr) -> case u1 of
+        TAll _ (KFun m1 k1a k1b) _ -> case u2 of
+            TAll _ (KFun _ _ _) _ ->
+                eqTy m1 (I.forgetTy m) >>=? \Refl ->
+                    eqKind k1a (I.forgetK k1) >>=? \Refl ->
+                        eqKind k1b (I.forgetK k2) >>=? \Refl ->
+                            Just (Stepped (ECastR (ETApp (ETLam (KFun (I.forgetTy m) (I.forgetK k1) (I.forgetK k2)) (I.forgetE b)) (TCast (I.forgetTy t) (I.forgetRCo rco))) (RCoInstArr (I.forgetRCo rco) (I.forgetTy t))) (SPushRTAppArr dr))
+            _ -> Nothing
+        _ -> Nothing
+stepFiniteIn sig cr g wg (I.ETApp e t) =
+    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ETApp e' (I.forgetTy t)) (STAppL st))
+stepFiniteIn _ _ _ _ (I.ECoApp (I.ECoLam _ _ b) co) = Just (Stepped (substE Zero (coerRepl (I.forgetCo co)) (I.forgetE b)) SCoBeta)
+stepFiniteIn _ _ _ _ (I.ECoAppR (I.ECoLamR _ _ b) co) = Just (Stepped (substE Zero (repRepl (I.forgetRCo co)) (I.forgetE b)) SCoBetaR)
+stepFiniteIn _ _ _ _ (I.ECoApp (I.ECastR (I.ECoLam t1 t2 b) rco) co) =
+    Just
+        ( Stepped
+            (ECastR (ECoApp (ECoLam (I.forgetTy t1) (I.forgetTy t2) (I.forgetE b)) (CoTrans (CoCoArrL (I.forgetRCo rco)) (CoTrans (I.forgetCo co) (CoSym (CoCoArrR (I.forgetRCo rco)))))) (RCoCoInst (I.forgetRCo rco) (I.forgetCo co)))
+            SPushRCoApp
+        )
+stepFiniteIn _ _ _ _ (I.ECoAppR (I.ECastR (I.ECoLamR t1 t2 b) rco) co) =
+    Just
+        ( Stepped
+            (ECastR (ECoAppR (ECoLamR (I.forgetTy t1) (I.forgetTy t2) (I.forgetE b)) (RCoTrans (RCoRCoArrL (I.forgetRCo rco)) (RCoTrans (I.forgetRCo co) (RCoSym (RCoRCoArrR (I.forgetRCo rco)))))) (RCoRCoInst (I.forgetRCo rco) (I.forgetRCo co)))
+            SPushRCoAppR
+        )
+stepFiniteIn sig cr g wg (I.ECoApp f co) =
+    stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (ECoApp f' (I.forgetCo co)) (SCoAppL st))
+stepFiniteIn sig cr g wg (I.ECoAppR f co) =
+    stepFiniteIn sig cr g wg f >>=? \(Stepped f' st) -> Just (Stepped (ECoAppR f' (I.forgetRCo co)) (SCoAppLR st))
+stepFiniteIn _ _ _ _ (I.ECast (I.EMatch m) co) = Just (Stepped (ECastR (EMatch m) (RCoSub (I.forgetCo co))) SCastMatch)
+stepFiniteIn _ _ _ _ (I.ECast (I.ELit l) co) = Just (Stepped (ECastR (ELit l) (RCoSub (I.forgetCo co))) SCastLit)
+stepFiniteIn _ _ _ _ (I.ECast (I.ELam a b) co) = Just (Stepped (ECastR (ELam (I.forgetTy a) (I.forgetE b)) (RCoSub (I.forgetCo co))) (SCastLam LVLam))
+stepFiniteIn _ _ _ _ (I.ECast (I.ELamR vis a b) co) = Just (Stepped (ECastR (ELamR vis (I.forgetTy a) (I.forgetE b)) (RCoSub (I.forgetCo co))) (SCastLam LVLamR))
+stepFiniteIn _ _ _ _ (I.ECast (I.ETLam k b) co) = Just (Stepped (ECastR (ETLam (I.forgetK k) (I.forgetE b)) (RCoSub (I.forgetCo co))) (SCastLam LVTLam))
+stepFiniteIn _ _ _ _ (I.ECast (I.ECoLam t1 t2 b) co) = Just (Stepped (ECastR (ECoLam (I.forgetTy t1) (I.forgetTy t2) (I.forgetE b)) (RCoSub (I.forgetCo co))) (SCastLam LVCoLam))
+stepFiniteIn _ _ _ _ (I.ECast (I.ECoLamR t1 t2 b) co) = Just (Stepped (ECastR (ECoLamR (I.forgetTy t1) (I.forgetTy t2) (I.forgetE b)) (RCoSub (I.forgetCo co))) (SCastLam LVCoLamR))
+stepFiniteIn sig cr g wg (I.ECast (I.EPack schema w payload) co) = case valueFiniteIn sig cr g wg payload of
+    Just vp -> Just (Stepped (ECastR (EPack (I.forgetTy schema) (I.forgetTy w) (I.forgetE payload)) (RCoSub (I.forgetCo co))) (SCastPack vp))
+    Nothing -> stepFiniteIn sig cr g wg payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack (I.forgetTy schema) (I.forgetTy w) e') (I.forgetCo co)) (SCastCong (SPackCong st)))
+stepFiniteIn sig cr g wg (I.ECast inner@(I.ECastR v rco) co) = case castRValFiniteIn sig cr g wg v rco of
+    Just crv -> Just (Stepped (ECastR (I.forgetE v) (RCoTrans (I.forgetRCo rco) (RCoSub (I.forgetCo co)))) (SCastNomR crv))
+    Nothing -> stepFiniteIn sig cr g wg inner >>=? \(Stepped e' st) -> Just (Stepped (ECast e' (I.forgetCo co)) (SCastCong st))
+stepFiniteIn sig cr g wg (I.ECast (I.ECon d j ts ord xs kos es) co) =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \case
+        AllReady ready ->
+            coSynthFinite sig cr g wg co >>=? \(CoSynth _ u2 dc) ->
+                pushFiniteIn d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetCo co) u2 dc (tConSpine u2) Refl ready
+        NextField (Is fs) st -> Just (Stepped (ECast (ECon d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetCo co)) (SCastCong (SConField st)))
+stepFiniteIn sig cr g wg (I.ECast e co) =
+    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' (I.forgetCo co)) (SCastCong st))
+stepFiniteIn sig cr g wg (I.ECastR (I.ECon d j ts ord xs kos es) rco) =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \case
+        AllReady ready ->
+            rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth _ u2 dr) ->
+                pushRFiniteIn d j ord (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetRCo rco) u2 dr (tConSpine u2) Refl ready
+        NextField (Is fs) st -> Just (Stepped (ECastR (ECon d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetRCo rco)) (SCastRCong (SConField st)))
+stepFiniteIn sig cr g wg (I.ECastR inner@(I.ECastR v r1) r2) = case castRValFiniteIn sig cr g wg v r1 of
+    Just crv -> Just (Stepped (ECastR (I.forgetE v) (RCoTrans (I.forgetRCo r1) (I.forgetRCo r2))) (SCastRTrans crv))
+    Nothing -> stepFiniteIn sig cr g wg inner >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' (I.forgetRCo r2)) (SCastRCong st))
+stepFiniteIn sig cr g wg (I.ECastR e rco) =
+    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' (I.forgetRCo rco)) (SCastRCong st))
+stepFiniteIn _ _ _ _ (I.ECaseMatch (I.EMatch Matchable) _ m _) = Just (Stepped (I.forgetE m) SCaseMatchM)
+stepFiniteIn _ _ _ _ (I.ECaseMatch (I.EMatch Unmatchable) _ _ u) = Just (Stepped (I.forgetE u) SCaseMatchU)
+stepFiniteIn _ _ _ _ (I.ECaseMatch (I.ECastR (I.EMatch Matchable) _) _ m _) = Just (Stepped (I.forgetE m) SCaseMatchCastM)
+stepFiniteIn _ _ _ _ (I.ECaseMatch (I.ECastR (I.EMatch Unmatchable) _) _ _ u) = Just (Stepped (I.forgetE u) SCaseMatchCastU)
+stepFiniteIn sig cr g wg (I.ECaseMatch e r m u) =
+    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECaseMatch e' (I.forgetTy r) (I.forgetE m) (I.forgetE u)) (SCaseMatchScrut st))
+stepFiniteIn _ _ _ _ (I.ECaseLit (I.ELit l) _ keys alts def) =
+    Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) (I.forgetEs alts) (I.forgetE def))) SLitCase)
+stepFiniteIn sig cr g wg (I.ECaseLit (I.ECastR (I.ELit l) rco) _ keys alts def) =
+    rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth u1 u2 dr) ->
+        eqTy u1 (TPrim (litType l)) >>=? \Refl ->
+            eqTy u2 (TPrim (litType l)) >>=? \Refl ->
+                Just (Stepped (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) (I.forgetEs alts) (I.forgetE def))) (SLitCaseCast dr))
+stepFiniteIn sig cr g wg (I.ECaseLit e r keys alts def) =
+    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECaseLit e' (I.forgetTy r) keys (I.forgetEs alts) (I.forgetE def)) (SCaseLitScrut st))
+stepFiniteIn sig cr g wg (I.ECase (I.ECon d i ts ord xs kos es) r alts) =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \case
+        AllReady ready -> lookupAt (I.forgetEs alts) i >>=? \(Found alt la) -> Just (Stepped (applyOrd ord alt (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es)) (SCase ready la))
+        NextField (Is fs) st -> Just (Stepped (ECase (ECon d i (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetTy r) (I.forgetEs alts)) (SCaseScrut (SConField st)))
+stepFiniteIn sig cr g wg (I.ECase e r alts) =
+    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECase e' (I.forgetTy r) (I.forgetEs alts)) (SCaseScrut st))
+stepFiniteIn sig cr g wg (I.ECaseR i (I.ECon d j ts ord [] [] es) co r alts) =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \case
+        AllReady ready -> lookupAt (I.forgetEs alts) j >>=? \(Found alt la) -> Just (Stepped (ECoApp (applyOrd ord alt [] [] (I.forgetEs es)) (I.forgetCo co)) (SCaseR ready la))
+        NextField (Is fs) st ->
+            let e0 = ECon d j (I.forgetTys ts) ord [] [] (I.forgetEs es)
+                e' = ECon d j (I.forgetTys ts) ord [] [] fs
+             in Just (Stepped (ECaseR (I.forgetTy i) e' (CoTrans (I.forgetCo co) (CoStep e0 e')) (I.forgetTy r) (I.forgetEs alts)) (SCaseRScrut (SConField st)))
+stepFiniteIn sig cr g wg (I.ECaseR i e co r alts) =
+    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECaseR (I.forgetTy i) e' (CoTrans (I.forgetCo co) (CoStep (I.forgetE e) e')) (I.forgetTy r) (I.forgetEs alts)) (SCaseRScrut st))
+stepFiniteIn sig cr g wg (I.EPack schema w payload) =
+    stepFiniteIn sig cr g wg payload >>=? \(Stepped e' st) -> Just (Stepped (EPack (I.forgetTy schema) (I.forgetTy w) e') (SPackCong st))
+stepFiniteIn _ _ _ _ (I.EUnpack schema@(I.TExists _ k _) p _ body) =
+    typeRetKindDec (I.forgetK k) >>=? \trk ->
+        Just (Stepped (openPackBody (THidden (I.forgetE p)) (EPrivateField (I.forgetTy schema) (I.forgetE p) (I.forgetE p)) (I.forgetE body)) (SUnpack trk))
+stepFiniteIn _ _ _ _ (I.EUnpack _ _ _ _) = Nothing
+stepFiniteIn sig cr g wg (I.EPrivateField schema orig cur) = case cur of
+    I.EPack _ w field -> case valueFiniteIn sig cr g wg field of
+        Just v -> case schema of
+            I.TExists _ k b ->
+                typeRetKindDec (I.forgetK k) >>=? \trk ->
+                    Just (Stepped (ECastR (I.forgetE field) (RCoReplay (instTy (I.forgetTy b) (I.forgetTy w)) (instTy (I.forgetTy b) (THidden (I.forgetE orig))) (I.forgetE orig) (I.forgetE cur))) (SSuspendPack trk v))
+            _ -> Nothing
+        Nothing -> stepFiniteIn sig cr g wg cur >>=? \(Stepped q st) -> Just (Stepped (EPrivateField (I.forgetTy schema) (I.forgetE orig) q) (SSuspendScrut st))
+    I.ECastR (I.EPack source w field) gamma -> case valueFiniteIn sig cr g wg field of
+        Just v -> case schema of
+            I.TExists _ k b ->
+                typeRetKindDec (I.forgetK k) >>=? \trk -> case source of
+                    I.TExists f k1 b1 ->
+                        sameKindTagDec (I.forgetK k1) (I.forgetK k) >>=? \tags ->
+                            case pushedParts f (I.forgetK k1) (I.forgetTy b1) (I.forgetK k) (I.forgetTy b) (I.forgetTy w) (I.forgetE field) (I.forgetRCo gamma) of
+                                Is2 w2 e2 -> Just (Stepped (ECastR e2 (RCoReplay (instTy (I.forgetTy b) w2) (instTy (I.forgetTy b) (THidden (I.forgetE orig))) (I.forgetE orig) (I.forgetE cur))) (SSuspendCast trk v tags))
+                    _ -> Nothing
+            _ -> Nothing
+        Nothing -> stepFiniteIn sig cr g wg cur >>=? \(Stepped q st) -> Just (Stepped (EPrivateField (I.forgetTy schema) (I.forgetE orig) q) (SSuspendScrut st))
+    _ -> stepFiniteIn sig cr g wg cur >>=? \(Stepped q st) -> Just (Stepped (EPrivateField (I.forgetTy schema) (I.forgetE orig) q) (SSuspendScrut st))
+stepFiniteIn sig cr g wg (I.EObservedCase schema orig cur r arms) = case cur of
+    I.EPack _ w e -> case valueFiniteIn sig cr g wg e of
+        Just v -> Just (Stepped (ECase (I.forgetE e) (I.forgetTy r) (openPackArms (I.forgetTy w) (EObservedField (I.forgetTy schema) (I.forgetE orig) (I.forgetE cur)) (I.forgetEs arms))) (SObservedPack v))
+        Nothing -> stepFiniteIn sig cr g wg cur >>=? \(Stepped q st) -> Just (Stepped (EObservedCase (I.forgetTy schema) (I.forgetE orig) q (I.forgetTy r) (I.forgetEs arms)) (SObservedScrut st))
+    I.ECastR (I.EPack source w e) gamma -> case valueFiniteIn sig cr g wg e of
+        Just v -> case schema of
+            I.TExists _ k2 b2 -> case source of
+                I.TExists f k1 b1 ->
+                    sameKindTagDec (I.forgetK k1) (I.forgetK k2) >>=? \tags ->
+                        case pushedParts f (I.forgetK k1) (I.forgetTy b1) (I.forgetK k2) (I.forgetTy b2) (I.forgetTy w) (I.forgetE e) (I.forgetRCo gamma) of
+                            Is2 w2 e2 -> Just (Stepped (ECase e2 (I.forgetTy r) (openPackArms w2 (EObservedField (I.forgetTy schema) (I.forgetE orig) (I.forgetE cur)) (I.forgetEs arms))) (SObservedCast v tags))
+                _ -> Nothing
+            _ -> Nothing
+        Nothing -> stepFiniteIn sig cr g wg cur >>=? \(Stepped q st) -> Just (Stepped (EObservedCase (I.forgetTy schema) (I.forgetE orig) q (I.forgetTy r) (I.forgetEs arms)) (SObservedScrut st))
+    _ -> stepFiniteIn sig cr g wg cur >>=? \(Stepped q st) -> Just (Stepped (EObservedCase (I.forgetTy schema) (I.forgetE orig) q (I.forgetTy r) (I.forgetEs arms)) (SObservedScrut st))
+stepFiniteIn sig cr g wg (I.EObservedField schema cur end) = case cur of
+    I.EPack _ _ e -> case valueFiniteIn sig cr g wg e of
+        Just v -> Just (Stepped (I.forgetE e) (SObservedFieldPack v))
+        Nothing -> stepFiniteIn sig cr g wg cur >>=? \(Stepped q st) -> Just (Stepped (EObservedField (I.forgetTy schema) q (I.forgetE end)) (SObservedFieldScrut st))
+    I.ECastR (I.EPack source w e) gamma -> case valueFiniteIn sig cr g wg e of
+        Just v -> case schema of
+            I.TExists _ k2 b2 -> case source of
+                I.TExists f k1 b1 ->
+                    sameKindTagDec (I.forgetK k1) (I.forgetK k2) >>=? \tags ->
+                        case pushedParts f (I.forgetK k1) (I.forgetTy b1) (I.forgetK k2) (I.forgetTy b2) (I.forgetTy w) (I.forgetE e) (I.forgetRCo gamma) of
+                            Is2 _ e2 -> Just (Stepped e2 (SObservedFieldCast v tags))
+                _ -> Nothing
+            _ -> Nothing
+        Nothing -> stepFiniteIn sig cr g wg cur >>=? \(Stepped q st) -> Just (Stepped (EObservedField (I.forgetTy schema) q (I.forgetE end)) (SObservedFieldScrut st))
+    _ -> stepFiniteIn sig cr g wg cur >>=? \(Stepped q st) -> Just (Stepped (EObservedField (I.forgetTy schema) q (I.forgetE end)) (SObservedFieldScrut st))
+stepFiniteIn sig cr g wg (I.EUnpackNested schema p r arms) = case p of
+    I.EPack _ w e -> case valueFiniteIn sig cr g wg e of
+        Just v -> case schema of
+            I.TExists _ _ inner -> Just (Stepped (EUnpackCase (instTy (I.forgetTy inner) (I.forgetTy w)) (I.forgetE e) (I.forgetTy r) (substEs (Succ Zero) (shiftRepl Zero (typeRepl (I.forgetTy w))) (I.forgetEs arms))) (SNestedPack v))
+            _ -> Nothing
+        Nothing -> stepFiniteIn sig cr g wg p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackNested (I.forgetTy schema) p' (I.forgetTy r) (I.forgetEs arms)) (SNestedScrut st))
+    I.ECastR (I.EPack source w e) co -> case valueFiniteIn sig cr g wg e of
+        Just v -> case schema of
+            I.TExists _ k2 b2 -> case source of
+                I.TExists f k1 b1 ->
+                    sameKindTagDec (I.forgetK k1) (I.forgetK k2) >>=? \tags ->
+                        case pushedParts f (I.forgetK k1) (I.forgetTy b1) (I.forgetK k2) (I.forgetTy b2) (I.forgetTy w) (I.forgetE e) (I.forgetRCo co) of
+                            Is2 w2 e2 -> Just (Stepped (EUnpackCase (instTy (I.forgetTy b2) w2) e2 (I.forgetTy r) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w2)) (I.forgetEs arms))) (SNestedCast v tags))
+                _ -> Nothing
+            _ -> Nothing
+        Nothing -> stepFiniteIn sig cr g wg p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackNested (I.forgetTy schema) p' (I.forgetTy r) (I.forgetEs arms)) (SNestedScrut st))
+    _ -> stepFiniteIn sig cr g wg p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackNested (I.forgetTy schema) p' (I.forgetTy r) (I.forgetEs arms)) (SNestedScrut st))
+stepFiniteIn sig cr g wg (I.EUnpackCase schema p r arms) = case p of
+    I.EPack _ w e -> case valueFiniteIn sig cr g wg e of
+        Just v -> Just (Stepped (ECase (I.forgetE e) (I.forgetTy r) (substEs Zero (typeRepl (I.forgetTy w)) (I.forgetEs arms))) (SOpenCasePack v))
+        Nothing -> stepFiniteIn sig cr g wg p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackCase (I.forgetTy schema) p' (I.forgetTy r) (I.forgetEs arms)) (SOpenCaseScrut st))
+    I.ECastR (I.EPack source w e) co -> case valueFiniteIn sig cr g wg e of
+        Just v -> case schema of
+            I.TExists _ k2 b2 -> case source of
+                I.TExists f k1 b1 ->
+                    sameKindTagDec (I.forgetK k1) (I.forgetK k2) >>=? \tags ->
+                        case pushedParts f (I.forgetK k1) (I.forgetTy b1) (I.forgetK k2) (I.forgetTy b2) (I.forgetTy w) (I.forgetE e) (I.forgetRCo co) of
+                            Is2 w2 e2 -> Just (Stepped (ECase e2 (I.forgetTy r) (substEs Zero (typeRepl w2) (I.forgetEs arms))) (SOpenCaseCast v tags))
+                _ -> Nothing
+            _ -> Nothing
+        Nothing -> stepFiniteIn sig cr g wg p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackCase (I.forgetTy schema) p' (I.forgetTy r) (I.forgetEs arms)) (SOpenCaseScrut st))
+    _ -> stepFiniteIn sig cr g wg p >>=? \(Stepped p' st) -> Just (Stepped (EUnpackCase (I.forgetTy schema) p' (I.forgetTy r) (I.forgetEs arms)) (SOpenCaseScrut st))
+stepFiniteIn _ _ _ _ (I.EUnpackPack _ w payload body) = Just (Stepped (openPackBody (I.forgetTy w) (I.forgetE payload) (I.forgetE body)) SUnpackPack)
+stepFiniteIn _ _ _ _ (I.ELet _ e b) = Just (Stepped (substE Zero (termRepl (I.forgetE e)) (I.forgetE b)) SLet)
+stepFiniteIn _ _ _ _ (I.EFix a e) = Just (Stepped (substE Zero (termRepl (EFix (I.forgetTy a) (I.forgetE e))) (I.forgetE e)) SFix)
+stepFiniteIn _ _ _ _ (I.EVar _) = Nothing
+stepFiniteIn _ _ _ _ (I.ELam _ _) = Nothing
+stepFiniteIn _ _ _ _ (I.ELamR vis _ _) = Nothing
+stepFiniteIn _ _ _ _ (I.ETLam _ _) = Nothing
+stepFiniteIn _ _ _ _ (I.ECoLam _ _ _) = Nothing
+stepFiniteIn _ _ _ _ (I.ECoLamR _ _ _) = Nothing
+stepFiniteIn sig cr g wg (I.ECon d i ts ord xs kos es) =
+    scanFiniteFieldsIn sig cr g wg ord es >>=? \case
+        AllReady _ -> Nothing
+        NextField (Is fs) st -> Just (Stepped (ECon d i (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (SConField st))
+stepFiniteIn _ _ _ _ (I.ETy _) = Nothing
+stepFiniteIn _ _ _ _ (I.EAbsurd _ _) = Nothing
 
 -- | A coercion with its two types.
 data CoSynth (sig :: Sig) (g :: List Entry) (co :: Co) where
@@ -1123,10 +1426,12 @@ coSynthFinite sig cr g wg (I.CoAppR co) = coSynthFinite sig cr g wg co >>=? \(Co
 coSynthFinite sig cr g wg (I.CoPro d i ts kos) =
     coArgsSynth sig cr g wg kos >>=? \(CoArgsSynth fs1 fs2 ks) -> Just (CoSynth (TPro d i (I.forgetTys ts) fs1) (TPro d i (I.forgetTys ts) fs2) (CPro ks))
 coSynthFinite sig cr g wg (I.CoStep e e') =
-    stepFinite (lenCtx g) (lenCtx g) sig e >>=? \(Stepped e'' st) ->
-        eqE e'' (I.forgetE e') >>=? \Refl ->
-            synthRelevant sig cr g wg e' >>=? \(Synth _ de) ->
-                Just (CoSynth (TTm (I.forgetE e)) (reflect (I.forgetE e')) (CStep st de))
+    case relCtxLength g of
+        Refl ->
+            stepFiniteIn sig cr (relCtx g) (relWfCtx g wg) e >>=? \(Stepped e'' st) ->
+                eqE e'' (I.forgetE e') >>=? \Refl ->
+                    synthFinite sig cr (relCtx g) (relWfCtx g wg) e' >>=? \(Synth _ de) ->
+                        Just (CoSynth (TTm (I.forgetE e)) (reflect (I.forgetE e')) (CStep st de))
 coSynthFinite sig cr g wg (I.CoNth k co) = coSynthFinite sig cr g wg co >>=? \(CoSynth t1 t2 dco) -> nthSynth k t1 t2 dco
 coSynthFinite sig cr g wg (I.CoCaseR i k1 k2 r s ks) =
     coSynthFinite sig cr g wg i >>=? \(CoSynth i1 i2 di) ->

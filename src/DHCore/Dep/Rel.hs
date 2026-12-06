@@ -11,14 +11,27 @@ module DHCore.Dep.Rel (
     relWkKArgs (..),
     relWkCo (..),
     relWkRCo (..),
+    relWkStep (..),
+    relWkValue (..),
+    relWkCastRVal (..),
+    relWkWitness (..),
+    relWkTrace (..),
     rxTy (..),
     rxKind (..),
     rxKArgs (..),
     rxRCo (..),
+    rxStep (..),
+    rxValue (..),
+    rxCastRVal (..),
+    rxWitness (..),
+    rxTrace (..),
 ) where
 
 import DHCore.Dep.Context (Relax (..), RelaxLookup (..), lookupRelax, relaxAll, relaxRel)
+import DHCore.Dep.StrictFields (FieldStep (..))
+import DHCore.Dep.Syntax (Expr (ELit))
 import DHCore.Dep.Typing
+import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -41,6 +54,26 @@ relWkCo g d = rxCo (relaxAll g) d
 -- | A representational coercion derivation holds in @Rel(Γ)@.
 relWkRCo :: foreach (g :: List Entry) -> RCoHas sig g rco t1 t2 -> RCoHas sig (relCtx g) rco t1 t2
 relWkRCo g d = rxRCo (relaxAll g) d
+
+-- | A step derivation holds in @Rel(Γ)@.
+relWkStep :: foreach (g :: List Entry) -> Step sig g e e' -> Step sig (relCtx g) e e'
+relWkStep g st = rxStep (relaxAll g) st
+
+-- | A value derivation holds in @Rel(Γ)@.
+relWkValue :: foreach (g :: List Entry) -> Value sig g e -> Value sig (relCtx g) e
+relWkValue g v = rxValue (relaxAll g) v
+
+-- | A representational-cast value derivation holds in @Rel(Γ)@.
+relWkCastRVal :: foreach (g :: List Entry) -> CastRValue sig g v rco -> CastRValue sig (relCtx g) v rco
+relWkCastRVal g cv = rxCastRVal (relaxAll g) cv
+
+-- | A packed-witness derivation holds in @Rel(Γ)@.
+relWkWitness :: foreach (g :: List Entry) -> PackedWitness sig g p schema w -> PackedWitness sig (relCtx g) p schema w
+relWkWitness g obs = rxWitness (relaxAll g) obs
+
+-- | A multi-step trace holds in @Rel(Γ)@.
+relWkTrace :: foreach (g :: List Entry) -> StepsTo sig g p q -> StepsTo sig (relCtx g) p q
+relWkTrace g tr = rxTrace (relaxAll g) tr
 
 -- | Kind well-formedness in a relaxed context.
 rxWfKind :: Relax g g' -> WfKind sig g k -> WfKind sig g' k
@@ -156,9 +189,9 @@ rxRCo r (RCVar l) = case lookupRelax r l of
 rxRCo r (RCNew ld ka) = RCNew ld (rxKArgs r ka)
 rxRCo r (RCArr km d1 d2) = RCArr (rxKind r km) (rxRCo r d1) (rxRCo r d2)
 rxRCo r (RCAll km wk d) = RCAll (rxKind r km) (rxWfKind r wk) (rxRCo (RSame r) d)
-rxRCo r (RCReplay trk seen orig cur kw tr) = RCReplay trk seen (rxTy r orig) (rxTy r cur) (rxKind r kw) tr
-rxRCo r (RCPackKind v dp kt dc) = RCPackKind v (rxTy r dp) (rxKind r kt) (rxRCo r dc)
-rxRCo r (RCPackField v dp kt dc) = RCPackField v (rxTy r dp) (rxKind r kt) (rxRCo r dc)
+rxRCo r (RCReplay trk seen orig cur kw tr) = RCReplay trk (rxWitness r seen) (rxTy r orig) (rxTy r cur) (rxKind r kw) (rxTrace r tr)
+rxRCo r (RCPackKind v dp kt dc) = RCPackKind (rxValue r v) (rxTy r dp) (rxKind r kt) (rxRCo r dc)
+rxRCo r (RCPackField v dp kt dc) = RCPackField (rxValue r v) (rxTy r dp) (rxKind r kt) (rxRCo r dc)
 rxRCo r (RCExists d h1 h2) = RCExists (rxRCo r d) (rxKind r h1) (rxKind r h2)
 rxRCo r (RCPi origin ka k1 k2 d) = RCPi origin (rxKind r ka) (rxKind (RSame r) k1) (rxKind (RSame r) k2) (rxRCo (RSame r) d)
 rxRCo r (RCPiD origin d1 ka1 ka2 k1 k2 d2) = RCPiD origin (rxCo r d1) (rxKind r ka1) (rxKind r ka2) (rxKind (RSame r) k1) (rxKind (RSame r) k2) (rxRCo (RSame r) d2)
@@ -214,9 +247,9 @@ rxTy r (TyCoLam k1 k2 kb de) = TyCoLam (rxKind r k1) (rxKind r k2) (rxKind (RSam
 rxTy r (TyCoLamR k1 k2 kb de) = TyCoLamR (rxKind r k1) (rxKind r k2) (rxKind (RSame r) kb) (rxTy (RSame r) de)
 rxTy r (TyPack ks kw de) = TyPack (rxKind r ks) (rxKind r kw) (rxTy r de)
 rxTy rel (TyUnpack trk k p b) = TyUnpack trk (rxKind rel k) (rxTy rel p) (rxTy (RSame (RSame rel)) b)
-rxTy rel (TyPrivateField trk k orig cur tr) = TyPrivateField trk (rxKind rel k) (rxTy rel orig) (rxTy rel cur) tr
-rxTy rel (TyObservedField obs q z tr) = TyObservedField obs (rxTy rel q) (rxTy rel z) tr
-rxTy rel (TyObservedCase d ts ks p q tr l ka kr da) = TyObservedCase d ts (rxKind rel ks) (rxTy rel p) (rxTy rel q) tr l (rxKArgs (RSame rel) ka) (rxRuntime rel kr) (rxAlts (RSame (RSame rel)) da)
+rxTy rel (TyPrivateField trk k orig cur tr) = TyPrivateField trk (rxKind rel k) (rxTy rel orig) (rxTy rel cur) (rxTrace rel tr)
+rxTy rel (TyObservedField obs q z tr) = TyObservedField (rxWitness rel obs) (rxTy rel q) (rxTy rel z) (rxTrace rel tr)
+rxTy rel (TyObservedCase d ts ks p q tr l ka kr da) = TyObservedCase d ts (rxKind rel ks) (rxTy rel p) (rxTy rel q) (rxTrace rel tr) l (rxKArgs (RSame rel) ka) (rxRuntime rel kr) (rxAlts (RSame (RSame rel)) da)
 rxTy rel (TyUnpackNested d ts k p l ka kr arms) = TyUnpackNested d ts (rxKind rel k) (rxTy rel p) l (rxKArgs (RSame (RSame rel)) ka) (rxRuntime rel kr) (rxAlts (RSame (RSame rel)) arms)
 rxTy rel (TyUnpackCase d ts k p l ka kr arms) = TyUnpackCase d ts (rxKind rel k) (rxTy rel p) l (rxKArgs (RSame rel) ka) (rxRuntime rel kr) (rxAlts (RSame rel) arms)
 rxTy rx (TyUnpackPack r dp db) = TyUnpackPack r (rxTy rx dp) (rxTy (RSame (RSame rx)) db)
@@ -254,3 +287,110 @@ rxRuntime _ PrimitiveResult = PrimitiveResult
 rxLitBranches :: Relax g g' -> LitBranches sig g ks es t -> LitBranches sig g' ks es t
 rxLitBranches _ LBNil = LBNil
 rxLitBranches r (LBCons de ds) = LBCons (rxTy r de) (rxLitBranches r ds)
+
+-- | Values in a relaxed context.
+rxValue :: Relax g g' -> Value sig g e -> Value sig g' e
+rxValue _ VLam = VLam
+rxValue _ VLamR = VLamR
+rxValue _ VTLam = VTLam
+rxValue _ VCoLam = VCoLam
+rxValue _ VCoLamR = VCoLamR
+rxValue _ VLit = VLit
+rxValue _ (VCon ready) = VCon ready
+rxValue _ VMatch = VMatch
+rxValue r (VPack v) = VPack (rxValue r v)
+rxValue r (VCastR cv) = VCastR (rxCastRVal r cv)
+
+-- | Representational-cast values in a relaxed context.
+rxCastRVal :: Relax g g' -> CastRValue sig g v rco -> CastRValue sig g' v rco
+rxCastRVal _ (CRVLam lv) = CRVLam lv
+rxCastRVal _ CRVMatch = CRVMatch
+rxCastRVal _ CRVLit = CRVLit
+rxCastRVal r (CRVPack v) = CRVPack (rxValue r v)
+rxCastRVal r (CRVNew ready neq d eq) = CRVNew ready neq (rxRCo r d) eq
+rxCastRVal r (CRVCast ready d eq) = CRVCast ready (rxRCo r d) eq
+
+-- | Package witness observations in a relaxed context.
+rxWitness :: Relax g g' -> PackedWitness sig g p schema w -> PackedWitness sig g' p schema w
+rxWitness r (BareWitness v) = BareWitness (rxValue r v)
+rxWitness r (CastWitness v tags) = CastWitness (rxValue r v) tags
+
+-- | Primitive field steps in a relaxed context.
+rxPrimField :: Relax g g' -> PrimFieldReduction sig g e e' -> PrimFieldReduction sig g' e e'
+rxPrimField r (FieldReduces st) = FieldReduces (rxStep r st)
+rxPrimField r (FieldDropsCast d) = FieldDropsCast (rxRCo r d)
+
+-- | Strict-field reduction in a relaxed context.
+rxFieldStep :: Relax g g' -> FieldStep ELit (PrimFieldReduction sig g) ord es fs -> FieldStep ELit (PrimFieldReduction sig g') ord es fs
+rxFieldStep r (FieldHere st) = FieldHere (rxPrimField r st)
+rxFieldStep r (FieldPastPrim st) = FieldPastPrim (rxFieldStep r st)
+rxFieldStep r (FieldPastLazy t st) = FieldPastLazy t (rxFieldStep r st)
+rxFieldStep r (FieldPastErased t st) = FieldPastErased t (rxFieldStep r st)
+
+-- | Steps in a relaxed context.
+rxStep :: Relax g g' -> Step sig g e e' -> Step sig g' e e'
+rxStep r (SConField s) = SConField (rxFieldStep r s)
+rxStep _ SBeta = SBeta
+rxStep _ SBetaR = SBetaR
+rxStep _ STBeta = STBeta
+rxStep _ SCoBeta = SCoBeta
+rxStep _ SCoBetaR = SCoBetaR
+rxStep r (SAppL st) = SAppL (rxStep r st)
+rxStep r (STAppL st) = STAppL (rxStep r st)
+rxStep r (SCoAppL st) = SCoAppL (rxStep r st)
+rxStep r (SCoAppLR st) = SCoAppLR (rxStep r st)
+rxStep _ (SUnpack trk) = SUnpack trk
+rxStep r (SSuspendScrut st) = SSuspendScrut (rxStep r st)
+rxStep r (SSuspendPack trk v) = SSuspendPack trk (rxValue r v)
+rxStep r (SSuspendCast trk v tags) = SSuspendCast trk (rxValue r v) tags
+rxStep r (SObservedScrut st) = SObservedScrut (rxStep r st)
+rxStep r (SObservedPack v) = SObservedPack (rxValue r v)
+rxStep r (SObservedCast v tags) = SObservedCast (rxValue r v) tags
+rxStep r (SObservedFieldScrut st) = SObservedFieldScrut (rxStep r st)
+rxStep r (SObservedFieldPack v) = SObservedFieldPack (rxValue r v)
+rxStep r (SObservedFieldCast v tags) = SObservedFieldCast (rxValue r v) tags
+rxStep r (SNestedScrut st) = SNestedScrut (rxStep r st)
+rxStep r (SNestedPack v) = SNestedPack (rxValue r v)
+rxStep r (SNestedCast v tags) = SNestedCast (rxValue r v) tags
+rxStep r (SOpenCaseScrut st) = SOpenCaseScrut (rxStep r st)
+rxStep r (SOpenCasePack v) = SOpenCasePack (rxValue r v)
+rxStep r (SOpenCaseCast v tags) = SOpenCaseCast (rxValue r v) tags
+rxStep _ SUnpackPack = SUnpackPack
+rxStep r (SPackCong st) = SPackCong (rxStep r st)
+rxStep r (SCastCong st) = SCastCong (rxStep r st)
+rxStep _ (SCastLam lv) = SCastLam lv
+rxStep _ SCastMatch = SCastMatch
+rxStep _ SCastLit = SCastLit
+rxStep r (SCastPack v) = SCastPack (rxValue r v)
+rxStep r (SCastCon ready d eq) = SCastCon ready (rxCo r d) eq
+rxStep r (SCastNomR cv) = SCastNomR (rxCastRVal r cv)
+rxStep r (SPush ready d eq) = SPush ready (rxCo r d) eq
+rxStep r (SCastRCong st) = SCastRCong (rxStep r st)
+rxStep r (SCastRTrans cv) = SCastRTrans (rxCastRVal r cv)
+rxStep r (SPushRCon ready d eq) = SPushRCon ready (rxRCo r d) eq
+rxStep _ SPushRApp = SPushRApp
+rxStep _ SPushRAppR = SPushRAppR
+rxStep r (SPushRTApp d) = SPushRTApp (rxRCo r d)
+rxStep r (SPushRTAppK d) = SPushRTAppK (rxRCo r d)
+rxStep r (SPushRTAppArr d) = SPushRTAppArr (rxRCo r d)
+rxStep _ SPushRCoApp = SPushRCoApp
+rxStep _ SPushRCoAppR = SPushRCoAppR
+rxStep _ (SCase ready l) = SCase ready l
+rxStep r (SCaseMatchScrut st) = SCaseMatchScrut (rxStep r st)
+rxStep _ SCaseMatchM = SCaseMatchM
+rxStep _ SCaseMatchU = SCaseMatchU
+rxStep _ SCaseMatchCastM = SCaseMatchCastM
+rxStep _ SCaseMatchCastU = SCaseMatchCastU
+rxStep r (SCaseLitScrut st) = SCaseLitScrut (rxStep r st)
+rxStep _ SLitCase = SLitCase
+rxStep r (SLitCaseCast d) = SLitCaseCast (rxRCo r d)
+rxStep r (SCaseScrut st) = SCaseScrut (rxStep r st)
+rxStep _ (SCaseR ready l) = SCaseR ready l
+rxStep r (SCaseRScrut st) = SCaseRScrut (rxStep r st)
+rxStep _ SLet = SLet
+rxStep _ SFix = SFix
+
+-- | Multi-step traces in a relaxed context.
+rxTrace :: Relax g g' -> StepsTo sig g p q -> StepsTo sig g' p q
+rxTrace _ StarRefl = StarRefl
+rxTrace r (StarStep st rest) = StarStep (rxStep r st) (rxTrace r rest)

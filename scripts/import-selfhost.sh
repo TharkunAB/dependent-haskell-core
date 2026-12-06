@@ -200,9 +200,9 @@ run_O0() {
   check_module "$s" "DHCore.Dep.Syntax" 0 77 "$ROOT/src/DHCore/Dep/Syntax.hs"
   check_module "$s" "DHCore.Dep.Sig" 0 13 "$ROOT/src/DHCore/Dep/Sig.hs" shiftKindTRK substKindTRK
   check_module "$s" "DHCore.Dep.Untyped" 0 44 "$ROOT/src/DHCore/Dep/Untyped.hs"
-  check_module "$s" "DHCore.Dep.Ends" 0 44 "$ROOT/src/DHCore/Dep/Ends.hs" piEnd piDEndLeft piDEndLeftJust
-  check_module "$s" "DHCore.Dep.Step" 0 6 "$ROOT/src/DHCore/Dep/Step.hs"
-  check_module "$s" "DHCore.Dep.Typing" 0 9 "$ROOT/src/DHCore/Dep/Typing.hs"
+  check_module "$s" "DHCore.Dep.Ends" 0 19 "$ROOT/src/DHCore/Dep/Ends.hs"
+  check_module "$s" "DHCore.Dep.Step" 0 1 "$ROOT/src/DHCore/Dep/Step.hs"
+  check_module "$s" "DHCore.Dep.Typing" 0 23 "$ROOT/src/DHCore/Dep/Typing.hs"
   check_module "$s" "DHCore.Dep.Roles" 0 36 "$ROOT/src/DHCore/Dep/Roles.hs"
   check_module "$s" "DHCore.Dep.Context" 0 9 "$ROOT/src/DHCore/Dep/Context.hs"
   check_module_omit "$s" "DHCore.Dep.Context" 20 "$ROOT/src/DHCore/Dep/Context.hs"

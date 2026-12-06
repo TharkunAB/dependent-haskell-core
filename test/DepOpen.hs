@@ -72,7 +72,7 @@ packagePeak sig =
 -- | A step of one suspended field preserves the other occurrence's original computation.
 independentFields ::
     foreach (sig :: Sig) (schema :: Ty) (original :: Expr) (current :: Expr) ->
-    Step sig current next ->
+    Step sig g current next ->
     ParNom
         sig
         (UCon (Succ Zero) Zero [eraseE (EPrivateField schema original current), eraseE (EPrivateField schema original original)])

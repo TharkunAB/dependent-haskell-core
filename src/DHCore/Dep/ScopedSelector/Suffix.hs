@@ -43,7 +43,7 @@ exitR p e = case eraseShift Zero (shiftE Zero e) of
 -- | Each local beta retains its typing and one closed runtime step. The final result is checked outside both binders.
 data Suffix sig g p e r out where
     Exit :: e :~: shiftE Zero (shiftE Zero out) -> ClosedR p e :~: eraseTerm out -> LTNat (headCastWeight out) (Succ (headCastWeight out)) -> Suffix sig g p e r out
-    More :: Is e' -> Scope sig g p e' r -> Step sig e e' -> RStep (ClosedR p e) (ClosedR p e') -> Suffix sig g p e' r out -> Suffix sig g p e r out
+    More :: Is e' -> Scope sig g p e' r -> Step sig ctx e e' -> RStep (ClosedR p e) (ClosedR p e') -> Suffix sig g p e' r out -> Suffix sig g p e r out
 
 -- | The final expression is checked at the original result type in the outer context.
 data Result sig g p e r where
@@ -63,7 +63,7 @@ certify fuel sig cr g p e r (Scope (Is k) (Is b) dp de) =
                 Succ n -> do
                     let depth = Succ (Succ (lenCtx g))
                     I.ImageE (Is scoped) Refl <- I.elaborateE depth depth e
-                    I.Reduced next st <- I.reduce depth depth sig scoped
+                    I.Reduced next st <- I.reduce @(ETerm b : EType k : g) depth depth sig scoped
                     let e' = I.forgetE next
                     case eraseStepW sig e de st of
                         SimZeroW{} -> Nothing

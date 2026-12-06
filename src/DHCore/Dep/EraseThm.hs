@@ -94,14 +94,13 @@ import DHCore.Dep.EraseThm.Step (
     rValueNoStep (..),
     shiftRTerm (..),
     shiftRTerms (..),
-    stepTarget (..),
     substRTerm (..),
     substRTerms (..),
     substRVar (..),
  )
 import DHCore.Dep.Eval (Progress (..), progress)
 import DHCore.Dep.Preserve (preserve)
-import DHCore.Dep.Step (Step, StepsTo, Value)
+import DHCore.Dep.Step (Step, StepsTo, Value, stepTarget)
 import DHCore.Dep.Syntax (Expr)
 import DHCore.Dep.Typing (HasType, Sig, WfSig)
 import Data.Kind (Type)
@@ -117,10 +116,10 @@ eraseSteps ::
     WfSig sig ->
     foreach (e :: Expr) ->
     HasType sig [] e a ->
-    StepsTo sig e e' ->
+    StepsTo sig [] e e' ->
     RStepsTo (eraseTerm e) (eraseTerm e')
 eraseSteps _ _ _ _ StarRefl = StarRefl
-eraseSteps sig ws e de (StarStep st rest) = case stepTarget sig e st of
+eraseSteps sig ws e de (StarStep st rest) = case stepTarget sig [] e st of
     Is e1 -> case preserve sig ws e de st of
         de1 -> case eraseStep sig e de st of
             OptZero -> eraseSteps sig ws e1 de1 rest
@@ -129,15 +128,15 @@ eraseSteps sig ws e de (StarStep st rest) = case stepTarget sig e st of
 -- | Lemma C.84 (Expression redexes): if the erased term steps, the typed expression is not a value.
 rStepNotValue ::
     RStep (eraseTerm e) r' ->
-    Value sig e ->
+    Value sig g e ->
     Absurd
 rStepNotValue rs v = rValueNoStep (eraseValue v) rs
 
 -- | Outcome of Theorem C.86: a typed step either performs the runtime step or clears a cast/push.
 type ReflectStep :: Sig -> Expr -> RTerm -> Type
 data ReflectStep sig e r' where
-    ReflectZero :: foreach (e' :: Expr) -> Step sig e e' -> eraseTerm e' :~: eraseTerm e -> ReflectStep sig e r'
-    ReflectOne :: foreach (e' :: Expr) -> Step sig e e' -> eraseTerm e' :~: r' -> ReflectStep sig e r'
+    ReflectZero :: foreach (e' :: Expr) -> Step sig [] e e' -> eraseTerm e' :~: eraseTerm e -> ReflectStep sig e r'
+    ReflectOne :: foreach (e' :: Expr) -> Step sig [] e e' -> eraseTerm e' :~: r' -> ReflectStep sig e r'
 
 {- | Theorem C.86 (Types do not prevent evaluation): if a closed well-typed
 expression erases to a term that steps to @r'@, then the typed expression
@@ -161,7 +160,7 @@ typesDoNotBlock sig ws e d rs = case progress sig ws e d of
 -- | Outcome of converse erasure simulation: a finite typed reduction matching an erased target.
 type ReflectSteps :: Sig -> Expr -> RTerm -> Type
 data ReflectSteps sig e r' where
-    ReflectSteps :: foreach (e' :: Expr) -> StepsTo sig e e' -> eraseTerm e' :~: r' -> ReflectSteps sig e r'
+    ReflectSteps :: foreach (e' :: Expr) -> StepsTo sig [] e e' -> eraseTerm e' :~: r' -> ReflectSteps sig e r'
 
 -- | Multi-step preservation along a 'StepsTo' trace.
 preserveSteps ::
@@ -170,10 +169,10 @@ preserveSteps ::
     WfSig sig ->
     foreach (e :: Expr) ->
     HasType sig [] e a ->
-    StepsTo sig e e' ->
+    StepsTo sig [] e e' ->
     HasType sig [] e' a
 preserveSteps _ _ _ d StarRefl = d
-preserveSteps sig ws e d (StarStep st rest) = case stepTarget sig e st of
+preserveSteps sig ws e d (StarStep st rest) = case stepTarget sig [] e st of
     Is e1 -> preserveSteps sig ws e1 (preserve sig ws e d st) rest
 
 {- | Weight-bounded converse erasure simulation. Structurally recursive on the

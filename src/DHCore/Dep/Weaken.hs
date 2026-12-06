@@ -1,5 +1,6 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
 {-# LANGUAGE DependentTypes #-}
+{-# LANGUAGE EmptyCase #-}
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
@@ -22,6 +23,16 @@ module DHCore.Dep.Weaken (
     rcoArgsWk (..),
     tyWk (..),
     runtimeWk (..),
+    valueWk (..),
+    castRValWk (..),
+    fieldWk (..),
+    witnessWk (..),
+    stepWk (..),
+    traceWk (..),
+    ScopedCtx (..),
+    snocCtx (..),
+    insertAtEnd (..),
+    snocStep (..),
 ) where
 
 import DHCore.Arith (LE (..))
@@ -33,14 +44,17 @@ import DHCore.Dep.Fresh (freshShiftTy)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Par (shiftSelected (..))
 import DHCore.Dep.Params (shiftParamsDK, shiftParamsDTy, shiftShiftArgs, shiftTyArgs)
+import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
-import DHCore.Dep.Step (witnessOfPack)
-import DHCore.Dep.StepLemmas (shiftAdjusted, shiftApplyTyArgs, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftPackInst, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushKosOrd, shiftPushKosOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftUnreflect, shiftUnreflects, shiftWitnessInst, stepShift, valueShift)
+import DHCore.Dep.Step (stepTarget, witnessOfPack)
+import DHCore.Dep.StepLemmas (lamShift, lookupShiftE, readyShift, shiftAdjusted, shiftApplyOrd, shiftApplyTyArgs, shiftBranchAt, shiftCall, shiftCanonTm, shiftCohRepl, shiftInstSlotAt, shiftNestedArms, shiftNestedPackArms, shiftObservedArms, shiftPackArms, shiftPackInst, shiftPackWitness, shiftParamsKindU, shiftParamsListU, shiftParamsU, shiftPiDRight, shiftPiDRightR, shiftPushEsOrd, shiftPushEsOrdR, shiftPushKosOrd, shiftPushKosOrdR, shiftPushXsOrd, shiftPushXsOrdR, shiftReflect, shiftRevTys, shiftTConSpine, shiftTConSpineCast, shiftUnreflect, shiftUnreflects, shiftWitnessArms, shiftWitnessInst)
+import DHCore.Dep.StrictFields (FieldStep (..))
 import DHCore.Dep.Syntax
-import DHCore.Dep.Trace (traceShift, witnessShift)
 import DHCore.Dep.Typing
+import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
+import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
@@ -214,7 +228,7 @@ coWk sig c g (CoAppR co) ins (CAppR h1 h2 d) = case coEnds sig g co d of
         CAppR (matchHeadWk sig c g f1 ins h1) (matchHeadWk sig c g f2 ins h2) (coWk sig c g co ins d)
 coWk sig c g (CoPro _ _ _ kos) ins (CPro ks) = CPro (coArgsWk sig c g kos ins ks)
 coWk sig c g (CoStep e e') ins (CStep st de') = case shiftReflect c e' of
-    Refl -> CStep (stepShift sig c e st) (tyWk sig c (relCtx g) e' (insertRel g ins) de')
+    Refl -> CStep (stepWk sig c (relCtx g) e (insertRel g ins) st) (tyWk sig c (relCtx g) e' (insertRel g ins) de')
 coWk sig c g (CoNth _ co) ins (CNthCon k eq1 eq2 l1 l2) = case coEnds sig g co k of
     Is2 u1 u2 ->
         CNthCon
@@ -421,19 +435,19 @@ rcoWk ::
     RCoHas sig g' (shiftRCo c rco) (shiftTy c t1) (shiftTy c t2)
 rcoWk sig c g (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) ins (RCPackKind v dp kt dc) = case rcoEnds sig g co dc of
     Is2 _ target@(TExists _ k2 b2) ->
-        RCPackKind (valueShift sig c e v) (tyWk sig c g pkg ins dp) (kindWk sig c g target ins kt) (rcoWk sig c g co ins dc)
+        RCPackKind (valueWk sig c g e ins v) (tyWk sig c g pkg ins dp) (kindWk sig c g target ins kt) (rcoWk sig c g co ins dc)
 rcoWk sig c g (RCoPackPush _ _ pkg@(EPack (TExists _ k1 b1) w e) co) ins (RCPackField v dp kt dc) = case rcoEnds sig g co dc of
     Is2 _ target@(TExists _ k2 b2) ->
         let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
          in case shiftWitnessInst c w b1 of
                 Refl -> case shiftPackInst c k2 w marker b2 of
-                    Refl -> RCPackField (valueShift sig c e v) (tyWk sig c g pkg ins dp) (kindWk sig c g target ins kt) (rcoWk sig c g co ins dc)
+                    Refl -> RCPackField (valueWk sig c g e ins v) (tyWk sig c g pkg ins dp) (kindWk sig c g target ins kt) (rcoWk sig c g co ins dc)
 rcoWk sig c g (RCoReplay _ _ orig cur) ins (RCReplay trk obs dp dq kw tr) =
     case typeOfD sig g orig dp of
         Is schema@(TExists _ _ b) -> case witnessOfPack cur schema obs of
             Is w -> case shiftWitnessInst c w b of
                 Refl -> case shiftWitnessInst c (THidden orig) b of
-                    Refl -> RCReplay (shiftKindTRK @c trk) (witnessShift sig c cur schema obs) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (kindWk sig c g w ins kw) (traceShift sig c orig tr)
+                    Refl -> RCReplay (shiftKindTRK @c trk) (witnessWk sig c g cur schema ins obs) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (kindWk sig c g w ins kw) (traceWk sig c g orig ins tr)
 rcoWk _ _ _ (RCoRefl _) _ RCRefl = RCRefl
 rcoWk sig c g (RCoSym r) ins (RCSym d) = RCSym (rcoWk sig c g r ins d)
 rcoWk sig c g (RCoTrans r1 r2) ins (RCTrans d1 d2) = RCTrans (rcoWk sig c g r1 ins d1) (rcoWk sig c g r2 ins d2)
@@ -639,10 +653,10 @@ tyWk sig c g (EUnpack schema@(TExists _ k b) p r body) ins (TyUnpack trk ks dp d
             Refl -> TyUnpack (shiftKindTRK @c trk) (kindWk sig c g schema ins ks) (tyWk sig c g p ins dp) (tyWk sig (Succ (Succ c)) (ETerm b : EType k : g) body (InsS (InsS ins)) db)
 tyWk sig c g (EPrivateField schema@(TExists _ k b) orig cur) ins (TyPrivateField trk ks dp dq tr) =
     case shiftWitnessInst c (THidden orig) b of
-        Refl -> TyPrivateField (shiftKindTRK @c trk) (kindWk sig c g schema ins ks) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (traceShift sig c orig tr)
+        Refl -> TyPrivateField (shiftKindTRK @c trk) (kindWk sig c g schema ins ks) (tyWk sig c g orig ins dp) (tyWk sig c g cur ins dq) (traceWk sig c g orig ins tr)
 tyWk sig c g (EObservedField schema@(TExists _ _ b) q z) ins (TyObservedField obs dq dz tr) = case witnessOfPack z schema obs of
     Is w -> case shiftWitnessInst c w b of
-        Refl -> TyObservedField (witnessShift sig c z schema obs) (tyWk sig c g q ins dq) (tyWk sig c g z ins dz) (traceShift sig c q tr)
+        Refl -> TyObservedField (witnessWk sig c g z schema ins obs) (tyWk sig c g q ins dq) (tyWk sig c g z ins dz) (traceWk sig c g q ins tr)
 tyWk sig c g (EObservedCase schema@(TExists _ k b) p q r arms) ins (TyObservedCase (Is d) (Is ts) ks dp dq tr l ka kr da) =
     case shiftApplyTyArgs (Succ c) (TCon d) ts of
         Refl -> case shiftShiftTys (LEZero :: LE Zero (Succ c)) ts of
@@ -657,7 +671,7 @@ tyWk sig c g (EObservedCase schema@(TExists _ k b) p q r arms) ins (TyObservedCa
                                     (kindWk sig c g schema ins ks)
                                     (tyWk sig c g p ins dp)
                                     (tyWk sig c g q ins dq)
-                                    (traceShift sig c p tr)
+                                    (traceWk sig c g p ins tr)
                                     l
                                     (kargsWk sig (Succ c) (EType k : g) ts kinds [] (InsS ins) ka)
                                     (runtimeWk sig c g r ins kr)
@@ -916,3 +930,576 @@ runtimeWk _ _ _ (TPrim _) _ PrimitiveResult = PrimitiveResult
 litBranchesWk :: foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (es :: List Expr) -> Insert c en g g' -> LitBranches sig g ks es t -> LitBranches sig g' ks (shiftEs c es) (shiftTy c t)
 litBranchesWk _ _ _ [] _ LBNil = LBNil
 litBranchesWk sig c g (e : es) ins (LBCons de ds) = LBCons (tyWk sig c g e ins de) (litBranchesWk sig c g es ins ds)
+
+-- | Weakening preserves values.
+valueWk ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (v :: Expr) ->
+    Insert c en g g' ->
+    Value sig g v ->
+    Value sig g' (shiftE c v)
+valueWk sig c g v ins val = case val of
+    VMatch -> VMatch
+    VLam -> VLam
+    VLamR -> VLamR
+    VTLam -> VTLam
+    VCoLam -> VCoLam
+    VCoLamR -> VCoLamR
+    VCon ready -> case v of ECon _ _ _ _ _ _ es -> VCon (readyShift c es ready)
+    VLit -> VLit
+    VPack vp -> case v of
+        EPack _ _ payload -> VPack (valueWk sig c g payload ins vp)
+    VCastR crv -> case v of
+        ECastR body rco -> VCastR (castRValWk sig c g body rco ins crv)
+
+-- | Weakening preserves representational-cast values.
+castRValWk ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (v :: Expr) (rco :: RCo) ->
+    Insert c en g g' ->
+    CastRValue sig g v rco ->
+    CastRValue sig g' (shiftE c v) (shiftRCo c rco)
+castRValWk _ _ _ _ _ _ CRVMatch = CRVMatch
+castRValWk _ _ _ _ _ _ CRVLit = CRVLit
+castRValWk _ c _ _ _ _ (CRVLam lv) = CRVLam (lamShift c lv)
+castRValWk sig c g v _ ins (CRVPack vp) = case v of
+    EPack _ _ payload -> CRVPack (valueWk sig c g payload ins vp)
+castRValWk sig c g (ECon _ _ _ _ _ _ es) rco ins (CRVNew ready neq drco eq) =
+    case rcoEnds sig g rco drco of
+        Is2 _ u -> case shiftTConSpine c u eq of
+            Refl -> CRVNew (readyShift c es ready) neq (rcoWk sig c g rco ins drco) Refl
+castRValWk sig c g (ECon _ _ _ _ _ _ es) rco ins (CRVCast ready drco eq) =
+    case rcoEnds sig g rco drco of
+        Is2 _ u -> case shiftTConSpineCast c u eq of
+            Refl -> CRVCast (readyShift c es ready) (rcoWk sig c g rco ins drco) Refl
+
+-- | Weakening preserves package witness observations.
+witnessWk ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (p :: Expr) (schema :: Ty) ->
+    Insert c en g g' ->
+    PackedWitness sig g p schema w ->
+    PackedWitness sig g' (shiftE c p) (shiftTy c schema) (shiftTy c w)
+witnessWk sig c g (EPack _ _ e) _ ins (BareWitness v) = BareWitness (valueWk sig c g e ins v)
+witnessWk sig c g (ECastR pkg@(EPack (TExists _ k1 _) w e) co) (TExists _ k _) ins (CastWitness v tags) =
+    case shiftPackWitness c k w (RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) pkg co) of
+        Refl -> CastWitness (valueWk sig c g e ins v) (shiftSameKindTag c k1 k tags)
+
+-- | Weakening preserves strict-field steps.
+fieldWk ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (xs :: List Expr) ->
+    Insert c en g g' ->
+    FieldStep ELit (PrimFieldReduction sig g) ord xs ys ->
+    FieldStep ELit (PrimFieldReduction sig g') ord (shiftEs c xs) (shiftEs c ys)
+fieldWk sig c g (e : _) ins (FieldHere (FieldReduces st)) = FieldHere (FieldReduces (stepWk sig c g e ins st))
+fieldWk sig c g (ECastR (ELit _) rco : _) ins (FieldHere (FieldDropsCast d)) = FieldHere (FieldDropsCast (rcoWk sig c g rco ins d))
+fieldWk sig c g (ELit _ : xs) ins (FieldPastPrim st) = FieldPastPrim (fieldWk sig c g xs ins st)
+fieldWk sig c g (_ : xs) ins (FieldPastLazy t st) = FieldPastLazy t (fieldWk sig c g xs ins st)
+fieldWk sig c g xs ins (FieldPastErased t st) = FieldPastErased t (fieldWk sig c g xs ins st)
+
+-- | Weakening preserves contextual steps.
+stepWk ::
+    forall en g' e'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
+    Insert c en g g' ->
+    Step sig g e e' ->
+    Step sig g' (shiftE c e) (shiftE c e')
+stepWk sig c g e ins st = case st of
+    SConField s -> case e of ECon _ _ _ _ _ _ es -> SConField (fieldWk sig c g es ins s)
+    SBeta -> case e of
+        EApp (ELam _ b) a -> case shiftInstE Zero c LEZero (termRepl a) b of
+            Refl -> case shiftCohRepl c (CoRefl unitBody) a of
+                Refl -> SBeta
+    SBetaR -> case e of
+        EApp (ELamR _ _ b) a -> case shiftInstE Zero c LEZero (termRepl a) b of
+            Refl -> case shiftCohRepl c (CoRefl unitBody) a of
+                Refl -> SBetaR
+    STBeta -> case e of
+        ETApp (ETLam _ b) t -> case shiftInstE Zero c LEZero (typeRepl t) b of
+            Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect t) of
+                Refl -> case shiftUnreflect c t of
+                    Refl -> STBeta
+    SCoBeta -> case e of
+        ECoApp (ECoLam _ _ b) co -> case shiftInstE Zero c LEZero (coerRepl co) b of
+            Refl -> SCoBeta
+    SCoBetaR -> case e of
+        ECoAppR (ECoLamR _ _ b) co -> case shiftInstE Zero c LEZero (repRepl co) b of
+            Refl -> SCoBetaR
+    SAppL st' -> case e of EApp f _ -> SAppL (stepWk sig c g f ins st')
+    STAppL st' -> case e of ETApp e0 _ -> STAppL (stepWk sig c g e0 ins st')
+    SCoAppL st' -> case e of ECoApp f _ -> SCoAppL (stepWk sig c g f ins st')
+    SCoAppLR st' -> case e of ECoAppR f _ -> SCoAppLR (stepWk sig c g f ins st')
+    SObservedScrut s -> case e of EObservedCase _ _ q _ _ -> SObservedScrut (stepWk sig c g q ins s)
+    SObservedFieldScrut s -> case e of EObservedField _ q _ -> SObservedFieldScrut (stepWk sig c g q ins s)
+    SObservedPack v -> case e of
+        EObservedCase schema orig cur@(EPack _ w field) _ arms -> case shiftObservedArms c w (EObservedField schema orig cur) arms of
+            Refl -> SObservedPack (valueWk sig c g field ins v)
+    SObservedFieldPack v -> case e of EObservedField _ (EPack _ _ field) _ -> SObservedFieldPack (valueWk sig c g field ins v)
+    SObservedCast v tags -> case e of
+        EObservedCase schema@(TExists _ k2 b2) orig cur@(ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ arms ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+                w2 = adjustPackWitness k2 w marker
+             in case shiftWitnessInst c w b1 of
+                    Refl -> case shiftPackInst c k2 w marker b2 of
+                        Refl -> case shiftPackWitness c k2 w marker of
+                            Refl -> case shiftObservedArms c w2 (EObservedField schema orig cur) arms of
+                                Refl -> SObservedCast (valueWk sig c g field ins v) (shiftSameKindTag c k1 k2 tags)
+    SObservedFieldCast v tags -> case e of
+        EObservedField (TExists _ k2 b2) (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+             in case shiftWitnessInst c w b1 of
+                    Refl -> case shiftPackInst c k2 w marker b2 of
+                        Refl -> SObservedFieldCast (valueWk sig c g field ins v) (shiftSameKindTag c k1 k2 tags)
+    SNestedScrut sp -> case e of EUnpackNested _ p _ _ -> SNestedScrut (stepWk sig c g p ins sp)
+    SNestedPack v -> case e of
+        EUnpackNested (TExists _ _ inner) (EPack _ w field) _ arms -> case shiftWitnessInst c w inner of
+            Refl -> case shiftNestedArms c w arms of
+                Refl -> SNestedPack (valueWk sig c g field ins v)
+    SNestedCast v tags -> case e of
+        EUnpackNested (TExists _ k2 b2) (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ arms ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+             in case shiftWitnessInst c w b1 of
+                    Refl -> case shiftPackInst c k2 w marker b2 of
+                        Refl -> case shiftNestedPackArms c k2 w marker arms of
+                            Refl -> SNestedCast (valueWk sig c g field ins v) (shiftSameKindTag c k1 k2 tags)
+    SOpenCaseScrut sp -> case e of EUnpackCase _ p _ _ -> SOpenCaseScrut (stepWk sig c g p ins sp)
+    SOpenCasePack v -> case e of
+        EUnpackCase _ (EPack _ w field) _ arms -> case shiftWitnessArms c w arms of
+            Refl -> SOpenCasePack (valueWk sig c g field ins v)
+    SOpenCaseCast v tags -> case e of
+        EUnpackCase (TExists _ k2 b2) (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) _ arms ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+             in case shiftWitnessInst c w b1 of
+                    Refl -> case shiftPackInst c k2 w marker b2 of
+                        Refl -> case shiftPackArms c k2 w marker arms of
+                            Refl -> SOpenCaseCast (valueWk sig c g field ins v) (shiftSameKindTag c k1 k2 tags)
+    SUnpack trk -> case e of
+        EUnpack t@(TExists _ _ _) original _ b ->
+            let w = THidden original; p = EPrivateField t original original
+             in case shiftInstE Zero c LEZero (termRepl p) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) b) of
+                    Refl -> case shiftCohRepl c (CoRefl unitBody) p of
+                        Refl -> case shiftInstE (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (typeRepl w)) b of
+                            Refl -> case shiftShiftRepl (LEZero :: LE Zero c) (typeRepl w) of
+                                Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect w) of
+                                    Refl -> case shiftUnreflect c w of
+                                        Refl -> SUnpack (shiftKindTRK @c trk)
+    SSuspendScrut sp -> case e of EPrivateField _ _ cur -> SSuspendScrut (stepWk sig c g cur ins sp)
+    SSuspendPack trk v -> case e of
+        EPrivateField (TExists _ _ b) orig (EPack _ w field) -> case shiftWitnessInst c w b of
+            Refl -> case shiftWitnessInst c (THidden orig) b of
+                Refl -> SSuspendPack (shiftKindTRK @c trk) (valueWk sig c g field ins v)
+    SSuspendCast trk v tags -> case e of
+        EPrivateField (TExists _ k b) orig (ECastR pkg@(EPack (TExists _ k1 b1) w field) co) ->
+            let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) pkg co
+             in case shiftWitnessInst c w b1 of
+                    Refl -> case shiftPackInst c k w marker b of
+                        Refl -> case shiftWitnessInst c (THidden orig) b of
+                            Refl -> SSuspendCast (shiftKindTRK @c trk) (valueWk sig c g field ins v) (shiftSameKindTag c k1 k tags)
+    SUnpackPack -> case e of
+        EUnpackPack _ w p b -> case shiftInstE Zero c LEZero (termRepl p) (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) b) of
+            Refl -> case shiftCohRepl c (CoRefl unitBody) p of
+                Refl -> case shiftInstE (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (typeRepl w)) b of
+                    Refl -> case shiftShiftRepl (LEZero :: LE Zero c) (typeRepl w) of
+                        Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect w) of
+                            Refl -> case shiftUnreflect c w of
+                                Refl -> SUnpackPack
+    SPackCong st' -> case e of EPack _ _ payload -> SPackCong (stepWk sig c g payload ins st')
+    SCastMatch -> SCastMatch
+    SCastLit -> SCastLit
+    SCastPack vp -> case e of ECast (EPack _ _ payload) _ -> SCastPack (valueWk sig c g payload ins vp)
+    SCastCong st' -> case e of ECast e0 _ -> SCastCong (stepWk sig c g e0 ins st')
+    SCastLam lv -> SCastLam (lamShift c lv)
+    SCastCon ready dco eq -> case e of
+        ECast (ECon _ _ _ _ _ _ es) co -> case coEnds sig g co dco of
+            Is2 _ u -> case shiftTConSpineCast c u eq of
+                Refl -> SCastCon (readyShift c es ready) (coWk sig c g co ins dco) Refl
+    SCastNomR crv -> case e of ECast (ECastR v rco) _ -> SCastNomR (castRValWk sig c g v rco ins crv)
+    SPush ready dco eq -> case e of
+        ECast (ECon _ j _ ord xs kos es) co -> case coEnds sig g co dco of
+            Is2 _ u -> case shiftTConSpine c u eq of
+                Refl -> case shiftPushXsOrd c ord j co xs Zero xs kos es of
+                    Refl -> case shiftPushEsOrd c ord j co xs Zero kos es kos es of
+                        Refl -> case shiftPushKosOrd c ord j co xs Zero kos es kos es of
+                            Refl -> SPush (readyShift c es ready) (coWk sig c g co ins dco) Refl
+    SCastRCong st' -> case e of ECastR e0 _ -> SCastRCong (stepWk sig c g e0 ins st')
+    SCastRTrans crv -> case e of ECastR (ECastR v r1) _ -> SCastRTrans (castRValWk sig c g v r1 ins crv)
+    SPushRCon ready drco eq -> case e of
+        ECastR (ECon _ j _ ord xs kos es) rco -> case rcoEnds sig g rco drco of
+            Is2 _ u -> case shiftTConSpine c u eq of
+                Refl -> case shiftPushXsOrdR c ord j rco xs Zero xs kos es of
+                    Refl -> case shiftPushEsOrdR c ord j rco xs Zero kos es kos es of
+                        Refl -> case shiftPushKosOrdR c ord j rco xs Zero kos es kos es of
+                            Refl -> SPushRCon (readyShift c es ready) (rcoWk sig c g rco ins drco) Refl
+    SPushRApp -> SPushRApp
+    SPushRAppR -> SPushRAppR
+    SPushRTApp drco -> case e of ETApp (ECastR _ rco) _ -> SPushRTApp (rcoWk sig c g rco ins drco)
+    SPushRTAppK drco -> case e of
+        ETApp (ECastR _ rco) t -> case shiftUnreflect c t of
+            Refl -> SPushRTAppK (rcoWk sig c g rco ins drco)
+    SPushRTAppArr drco -> case e of ETApp (ECastR _ rco) _ -> SPushRTAppArr (rcoWk sig c g rco ins drco)
+    SPushRCoApp -> SPushRCoApp
+    SPushRCoAppR -> SPushRCoAppR
+    SCaseMatchScrut st' -> case e of ECaseMatch scrut _ _ _ -> SCaseMatchScrut (stepWk sig c g scrut ins st')
+    SCaseMatchM -> SCaseMatchM
+    SCaseMatchU -> SCaseMatchU
+    SCaseMatchCastM -> SCaseMatchCastM
+    SCaseMatchCastU -> SCaseMatchCastU
+    SCaseLitScrut st' -> case e of ECaseLit a _ _ _ _ -> SCaseLitScrut (stepWk sig c g a ins st')
+    SLitCase -> case e of
+        ECaseLit (ELit l) _ keys arms def -> case shiftInstE Zero c LEZero (termRepl (ELit l)) (branchAt (findLit l keys) arms def) of
+            Refl -> case shiftBranchAt (Succ c) (findLit l keys) arms def of
+                Refl -> SLitCase
+    SLitCaseCast drco -> case e of
+        ECaseLit (ECastR (ELit l) rco) _ keys arms def -> case shiftInstE Zero c LEZero (termRepl (ELit l)) (branchAt (findLit l keys) arms def) of
+            Refl -> case shiftBranchAt (Succ c) (findLit l keys) arms def of
+                Refl -> SLitCaseCast (rcoWk sig c g rco ins drco)
+    SCaseScrut st' -> case e of ECase e0 _ _ -> SCaseScrut (stepWk sig c g e0 ins st')
+    SCase ready l -> case e of
+        ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts l of
+            Is alt -> case shiftApplyOrd c ord alt xs kos es of
+                Refl -> SCase (readyShift c es ready) (lookupShiftE c l)
+    SCaseRScrut st' -> case e of ECaseR _ e0 _ _ _ -> SCaseRScrut (stepWk sig c g e0 ins st')
+    SCaseR ready l -> case e of
+        ECaseR _ (ECon _ _ _ ord [] [] es) _ _ alts -> case lookupVal alts l of
+            Is alt -> case shiftApplyOrd c ord alt [] [] es of
+                Refl -> SCaseR (readyShift c es ready) (lookupShiftE c l)
+    SLet -> case e of
+        ELet _ a b -> case shiftInstE Zero c LEZero (termRepl a) b of
+            Refl -> case shiftCohRepl c (CoRefl unitBody) a of
+                Refl -> SLet
+    SFix -> case e of
+        EFix t e0 -> case shiftInstE Zero c LEZero (termRepl (EFix t e0)) e0 of
+            Refl -> SFix
+
+-- | Weakening preserves multi-step traces.
+traceWk ::
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (p :: Expr) ->
+    Insert c en g g' ->
+    StepsTo sig g p q ->
+    StepsTo sig g' (shiftE c p) (shiftE c q)
+traceWk _ _ _ _ _ StarRefl = StarRefl
+traceWk sig c g p ins (StarStep s rest) = case stepTarget sig g p s of
+    Is q -> StarStep (stepWk sig c g p ins s) (traceWk sig c g q ins rest)
+
+-- | Every entry in @g@ has no free variables beyond the entries below it.
+type ScopedCtx :: List Entry -> Type
+data ScopedCtx g where
+    ScopedNil :: ScopedCtx []
+    ScopedCons :: shiftEntry (lenCtx g) en :~: en -> ScopedCtx g -> ScopedCtx (en : g)
+
+-- | Append one entry at the bottom of a context without changing any existing index.
+snocCtx :: List Entry -> Entry -> List Entry
+snocCtx [] b = [b]
+snocCtx (en : g) b = en : snocCtx g b
+
+-- | Insertion at the end of a scoped context equals 'snocCtx'.
+insertAtEnd :: ScopedCtx g -> foreach (b :: Entry) -> Insert (lenCtx g) b g (snocCtx g b)
+insertAtEnd ScopedNil _ = InsZ
+insertAtEnd (ScopedCons Refl sc) b = InsS (insertAtEnd sc b)
+
+-- | Proof that @g'@ appends @b@ at the bottom of @g@.
+type Snoc :: List Entry -> Entry -> List Entry -> Type
+data Snoc g b g' where
+    SnocNil :: Snoc [] b [b]
+    SnocCons :: Snoc g b g' -> Snoc (en : g) b (en : g')
+
+-- | Construct 'Snoc' for any context and bottom entry.
+snocAll :: foreach (g :: List Entry) (b :: Entry) -> Snoc g b (snocCtx g b)
+snocAll [] _ = SnocNil
+snocAll (_ : g) b = SnocCons (snocAll g b)
+
+-- | Relevance preserves bottom-appending.
+snocRel :: Snoc g b g' -> Snoc (relCtx g) (relEntry b) (relCtx g')
+snocRel SnocNil = SnocNil
+snocRel (SnocCons r) = SnocCons (snocRel r)
+
+-- | Appending an entry at the bottom preserves every existing context lookup verbatim.
+snocLookup :: Snoc g b g' -> LookupEntry g x en -> LookupEntry g' x en
+snocLookup SnocNil l = case l of {}
+snocLookup (SnocCons _) EHere = EHere
+snocLookup (SnocCons r) (EThere l) = EThere (snocLookup r l)
+
+snocWfKind :: Snoc g b g' -> WfKind sig g k -> WfKind sig g' k
+snocWfKind _ WfKType = WfKType
+snocWfKind _ WfKPrimIndex = WfKPrimIndex
+snocWfKind r (WfKTy ka) = WfKTy (snocKind r ka)
+snocWfKind r (WfKFun km w1 w2 trk) = WfKFun (snocKind r km) (snocWfKind r w1) (snocWfKind (SnocCons r) w2) trk
+
+snocKind :: Snoc g b g' -> HasKind sig g t k -> HasKind sig g' t k
+snocKind _ KMatchability = KMatchability
+snocKind r (KVarT l) = KVarT (snocLookup r l)
+snocKind r (KVarTR l) = KVarTR (snocLookup r l)
+snocKind r (KVarR l) = KVarR (snocLookup r l)
+snocKind r (KVarO l) = KVarO (snocLookup r l)
+snocKind _ KPrim = KPrim
+snocKind r (KArrPrim km ka) = KArrPrim (snocKind r km) (snocKind r ka)
+snocKind r (KArr km ka kb) = KArr (snocKind r km) (snocKind r ka) (snocKind r kb)
+snocKind r (KAll km wk kb) = KAll (snocKind r km) (snocWfKind r wk) (snocKind (SnocCons r) kb)
+snocKind r (KExists wk kb) = KExists (snocWfKind r wk) (snocKind (SnocCons r) kb)
+snocKind r (KPi canon ka kb) = KPi canon (snocKind r ka) (snocKind (SnocCons r) kb)
+snocKind r (KCoArr k1 k2 kb) = KCoArr (snocKind r k1) (snocKind r k2) (snocKind (SnocCons r) kb)
+snocKind r (KCoArrR k1 k2 kb) = KCoArrR (snocKind r k1) (snocKind r k2) (snocKind (SnocCons r) kb)
+snocKind r (KHidden trk dp) = KHidden trk (snocTy (snocRel r) dp)
+snocKind r (KFamily l ka) = KFamily l (snocKArgs r ka)
+snocKind _ (KCon l) = KCon l
+snocKind r (KApp hf ha trk) = KApp (snocKind r hf) (snocKind r ha) trk
+snocKind r (KCast ht hr) = KCast (snocKind r ht) (snocRCo r hr)
+snocKind r (KPro ld kts lc fo kfs) = KPro ld (snocKArgs r kts) lc fo (snocKFields r kfs)
+snocKind r (KTm de eq) = KTm (snocTy (snocRel r) de) eq
+
+snocKArgs :: Snoc g b g' -> KArgs sig g ts ks env -> KArgs sig g' ts ks env
+snocKArgs _ KArgsNil = KArgsNil
+snocKArgs r (KArgsCons k ks) = KArgsCons (snocKind r k) (snocKArgs r ks)
+
+snocKFields :: Snoc g b g' -> KFields sig g ts fs -> KFields sig g' ts fs
+snocKFields _ KFieldsNil = KFieldsNil
+snocKFields r (KFieldsCons k ks) = KFieldsCons (snocKind r k) (snocKFields r ks)
+
+snocMatchHead :: Snoc g b g' -> MatchHead sig g f -> MatchHead sig g' f
+snocMatchHead _ (MHRigid h) = MHRigid h
+snocMatchHead r (MHTyped hk) = MHTyped (snocKind r hk)
+
+snocCo :: Snoc g b g' -> CoHas sig g co t1 t2 -> CoHas sig g' co t1 t2
+snocCo _ CRefl = CRefl
+snocCo r (CSym c) = CSym (snocCo r c)
+snocCo r (CTrans c1 c2) = CTrans (snocCo r c1) (snocCo r c2)
+snocCo r (CVar l) = CVar (snocLookup r l)
+snocCo r (CFamily l i ka sel) = CFamily l i (snocKArgs r ka) sel
+snocCo r (CFamilyCong l ds ka kb) = CFamilyCong l (snocCoArgs r ds) (snocKArgs r ka) (snocKArgs r kb)
+snocCo r (CCon cs) = CCon (snocCoArgs r cs)
+snocCo r (CApp d1 d2 k1 k2) = CApp (snocCo r d1) (snocCo r d2) (snocKind r k1) (snocKind r k2)
+snocCo r (CAppL h1 h2 d) = CAppL (snocMatchHead r h1) (snocMatchHead r h2) (snocCo r d)
+snocCo r (CAppR h1 h2 d) = CAppR (snocMatchHead r h1) (snocMatchHead r h2) (snocCo r d)
+snocCo r (CPro cs) = CPro (snocCoArgs r cs)
+snocCo r (CStep st de) = CStep (snocStepWith (snocRel r) st) (snocTy (snocRel r) de)
+snocCo r (CNthCon c eq1 eq2 l1 l2) = CNthCon (snocCo r c) eq1 eq2 l1 l2
+snocCo r (CNthPro c l1 l2) = CNthPro (snocCo r c) l1 l2
+snocCo r (CField c eq1 eq2 ld lc sa ok e1 e2) = CField (snocCo r c) eq1 eq2 ld lc sa (snocSlotsOk r ok) e1 e2
+snocCo r (CCaseR di dr ds ks dl du) = CCaseR (snocCo r di) (snocCo r dr) (snocCo r ds) (snocCoArgs r ks) (snocTy (snocRel r) dl) (snocTy (snocRel r) du)
+snocCo r (CCase dr ds ks dl du) = CCase (snocCo r dr) (snocCo r ds) (snocCoArgs r ks) (snocTy (snocRel r) dl) (snocTy (snocRel r) du)
+snocCo r (CCall cs) = CCall (snocCoArgs r cs)
+snocCo r (CArr km d1 d2) = CArr (snocKind r km) (snocCo r d1) (snocCo r d2)
+snocCo r (CAllFunBody df kl kh) = CAllFunBody (snocCo r df) (snocKind r kl) (snocKind r kh)
+snocCo r (CAllIndexDom df kr kl kh) = CAllIndexDom (snocCo r df) (snocKind r kr) (snocKind r kl) (snocKind r kh)
+snocCo r (CAllFunFlag df kr kl kh) = CAllFunFlag (snocCo r df) (snocKind r kr) (snocKind r kl) (snocKind r kh)
+snocCo r (CAll km wk d) = CAll (snocKind r km) (snocWfKind r wk) (snocCo (SnocCons r) d)
+snocCo r (CExists d h1 h2) = CExists (snocCo r d) (snocKind r h1) (snocKind r h2)
+snocCo r (CPi v ka k1 k2 d) = CPi v (snocKind r ka) (snocKind (SnocCons r) k1) (snocKind (SnocCons r) k2) (snocCo (SnocCons r) d)
+snocCo r (CPiD v d1 ka1 ka2 k1 k2 d2) = CPiD v (snocCo r d1) (snocKind r ka1) (snocKind r ka2) (snocKind (SnocCons r) k1) (snocKind (SnocCons r) k2) (snocCo (SnocCons r) d2)
+snocCo r (CPiDom d) = CPiDom (snocCo r d)
+snocCo r (CDom v1 v2 d) = CDom v1 v2 (snocCo r d)
+snocCo r (CCod d) = CCod (snocCo r d)
+snocCo r (CInst d da k1 k2) = CInst (snocCo r d) (snocCo r da) (snocKind r k1) (snocKind r k2)
+snocCo r (CInstR d da k1 k2) = CInstR (snocCo r d) (snocCo r da) (snocKind r k1) (snocKind r k2)
+snocCo r (CCoInst d d1 d2) = CCoInst (snocCo r d) (snocCo r d1) (snocCo r d2)
+snocCo r (CGReflFun kt) = CGReflFun (snocKind r kt)
+snocCo r (CGRefl kt d) = CGRefl (snocKind r kt) (snocCo r d)
+snocCo r (CFieldR d eq1 eq2 ld lc sl sa ok e1 e2) = CFieldR (snocRCo r d) eq1 eq2 ld lc sl sa (snocSlotsOk r ok) e1 e2
+snocCo r (CCoArrL d) = CCoArrL (snocRCo r d)
+snocCo r (CCoArrR d) = CCoArrR (snocRCo r d)
+snocCo r (CAllDom d) = CAllDom (snocRCo r d)
+
+snocCoArgs :: Snoc g b g' -> CoArgs sig g kos ts1 ts2 -> CoArgs sig g' kos ts1 ts2
+snocCoArgs _ CoArgsNil = CoArgsNil
+snocCoArgs r (CoArgsCons c cs) = CoArgsCons (snocCo r c) (snocCoArgs r cs)
+
+snocRCo :: Snoc g b g' -> RCoHas sig g rco t1 t2 -> RCoHas sig g' rco t1 t2
+snocRCo _ RCRefl = RCRefl
+snocRCo r (RCSym d) = RCSym (snocRCo r d)
+snocRCo r (RCTrans d1 d2) = RCTrans (snocRCo r d1) (snocRCo r d2)
+snocRCo r (RCSub d) = RCSub (snocCo r d)
+snocRCo r (RCCoArrRR d) = RCCoArrRR (snocRCo r d)
+snocRCo r (RCCoArrLR d) = RCCoArrLR (snocRCo r d)
+snocRCo r (RCVar l) = RCVar (snocLookup r l)
+snocRCo r (RCNew ld ka) = RCNew ld (snocKArgs r ka)
+snocRCo r (RCArr km d1 d2) = RCArr (snocKind r km) (snocRCo r d1) (snocRCo r d2)
+snocRCo r (RCAll km wk d) = RCAll (snocKind r km) (snocWfKind r wk) (snocRCo (SnocCons r) d)
+snocRCo r (RCReplay trk seen orig cur kw tr) = RCReplay trk (snocWitness r seen) (snocTy r orig) (snocTy r cur) (snocKind r kw) (snocTrace r tr)
+snocRCo r (RCPackKind v dp kt dc) = RCPackKind (snocValue r v) (snocTy r dp) (snocKind r kt) (snocRCo r dc)
+snocRCo r (RCPackField v dp kt dc) = RCPackField (snocValue r v) (snocTy r dp) (snocKind r kt) (snocRCo r dc)
+snocRCo r (RCExists d h1 h2) = RCExists (snocRCo r d) (snocKind r h1) (snocKind r h2)
+snocRCo r (RCPi o ka k1 k2 d) = RCPi o (snocKind r ka) (snocKind (SnocCons r) k1) (snocKind (SnocCons r) k2) (snocRCo (SnocCons r) d)
+snocRCo r (RCPiD o d1 ka1 ka2 k1 k2 d2) = RCPiD o (snocCo r d1) (snocKind r ka1) (snocKind r ka2) (snocKind (SnocCons r) k1) (snocKind (SnocCons r) k2) (snocRCo (SnocCons r) d2)
+snocRCo r (RCCon rs lr drs) = RCCon rs lr (snocRCoArgs r drs)
+snocRCo r (RCApp dr dc k1 k2) = RCApp (snocRCo r dr) (snocCo r dc) (snocKind r k1) (snocKind r k2)
+snocRCo r (RCFunDom v1 v2 d) = RCFunDom v1 v2 (snocRCo r d)
+snocRCo r (RCFunInst v1 v2 d de) = RCFunInst v1 v2 (snocRCo r d) (snocTy r de)
+snocRCo r (RCDom d) = RCDom (snocRCo r d)
+snocRCo r (RCCod d) = RCCod (snocRCo r d)
+snocRCo r (RCInst d kt) = RCInst (snocRCo r d) (snocKind r kt)
+snocRCo r (RCInstK d kt) = RCInstK (snocRCo r d) (snocKind r kt)
+snocRCo r (RCInstArr d kt) = RCInstArr (snocRCo r d) (snocKind r kt)
+snocRCo r (RCPiDom d) = RCPiDom (snocRCo r d)
+snocRCo r (RCInstR d de) = RCInstR (snocRCo r d) (snocTy r de)
+snocRCo r (RCCoInst d dco) = RCCoInst (snocRCo r d) (snocCo r dco)
+snocRCo r (RCCoInstR d dco) = RCCoInstR (snocRCo r d) (snocRCo r dco)
+snocRCo r (RCField d eq1 eq2 ld lc sl sa ok e1 e2) = RCField (snocRCo r d) eq1 eq2 ld lc sl sa (snocSlotsOk r ok) e1 e2
+
+snocRCoArgs :: Snoc g b g' -> RCoArgs sig g rargs rs ts1 ts2 -> RCoArgs sig g' rargs rs ts1 ts2
+snocRCoArgs _ RCoArgsNil = RCoArgsNil
+snocRCoArgs r (RCoArgsNom d rest) = RCoArgsNom (snocCo r d) (snocRCoArgs r rest)
+snocRCoArgs r (RCoArgsRep d rest) = RCoArgsRep (snocRCo r d) (snocRCoArgs r rest)
+snocRCoArgs r (RCoArgsPhant rest) = RCoArgsPhant (snocRCoArgs r rest)
+
+snocSlotsOk :: Snoc g b g' -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g' slots xs kos es env
+snocSlotsOk _ SlotsNil = SlotsNil
+snocSlotsOk r (SlotsEx kx rest) = SlotsEx (snocKind r kx) (snocSlotsOk r rest)
+snocSlotsOk r (SlotsEq dk rest) = SlotsEq (snocCo r dk) (snocSlotsOk r rest)
+snocSlotsOk r (SlotsEqR dk rest) = SlotsEqR (snocRCo r dk) (snocSlotsOk r rest)
+snocSlotsOk r (SlotsField de rest) = SlotsField (snocTy r de) (snocSlotsOk r rest)
+snocSlotsOk r (SlotsPrim de rest) = SlotsPrim (snocTy r de) (snocSlotsOk r rest)
+snocSlotsOk r (SlotsFieldR de rest) = SlotsFieldR (snocTy r de) (snocSlotsOk r rest)
+
+snocTy :: Snoc g b g' -> HasType sig g e a -> HasType sig g' e a
+snocTy _ TyMatch = TyMatch
+snocTy r (TyVar l) = TyVar (snocLookup r l)
+snocTy r (TyVarR l) = TyVarR (snocLookup r l)
+snocTy r (TyVarTR l) = TyVarTR (snocLookup r l)
+snocTy _ TyLit = TyLit
+snocTy r (TyLam ka de fr) = TyLam (snocKind r ka) (snocTy (SnocCons r) de) fr
+snocTy r (TyLamR ka kb de) = TyLamR (snocKind r ka) (snocKind (SnocCons r) kb) (snocTy (SnocCons r) de)
+snocTy r (TyApp df de) = TyApp (snocTy r df) (snocTy r de)
+snocTy r (TyAppR df de) = TyAppR (snocTy r df) (snocTy r de)
+snocTy r (TyTLam wk kb de) = TyTLam (snocWfKind r wk) (snocKind (SnocCons r) kb) (snocTy (SnocCons r) de)
+snocTy r (TyTApp de kt) = TyTApp (snocTy r de) (snocKind r kt)
+snocTy r (TyCoLam k1 k2 kb de) = TyCoLam (snocKind r k1) (snocKind r k2) (snocKind (SnocCons r) kb) (snocTy (SnocCons r) de)
+snocTy r (TyCoLamR k1 k2 kb de) = TyCoLamR (snocKind r k1) (snocKind r k2) (snocKind (SnocCons r) kb) (snocTy (SnocCons r) de)
+snocTy r (TyPack ks kw de) = TyPack (snocKind r ks) (snocKind r kw) (snocTy r de)
+snocTy r (TyUnpack trk k p db) = TyUnpack trk (snocKind r k) (snocTy r p) (snocTy (SnocCons (SnocCons r)) db)
+snocTy r (TyPrivateField trk k orig cur tr) = TyPrivateField trk (snocKind r k) (snocTy r orig) (snocTy r cur) (snocTrace r tr)
+snocTy r (TyObservedField obs q z tr) = TyObservedField (snocWitness r obs) (snocTy r q) (snocTy r z) (snocTrace r tr)
+snocTy r (TyObservedCase d ts ks p q tr l ka kr da) = TyObservedCase d ts (snocKind r ks) (snocTy r p) (snocTy r q) (snocTrace r tr) l (snocKArgs (SnocCons r) ka) (snocRuntime r kr) (snocAlts (SnocCons (SnocCons r)) da)
+snocTy r (TyUnpackNested d ts k p l ka kr arms) = TyUnpackNested d ts (snocKind r k) (snocTy r p) l (snocKArgs (SnocCons (SnocCons r)) ka) (snocRuntime r kr) (snocAlts (SnocCons (SnocCons r)) arms)
+snocTy r (TyUnpackCase d ts k p l ka kr arms) = TyUnpackCase d ts (snocKind r k) (snocTy r p) l (snocKArgs (SnocCons r) ka) (snocRuntime r kr) (snocAlts (SnocCons r) arms)
+snocTy r (TyUnpackPack r0 dp db) = TyUnpackPack r0 (snocTy r dp) (snocTy (SnocCons (SnocCons r)) db)
+snocTy r (TyCoApp df dco) = TyCoApp (snocTy r df) (snocCo r dco)
+snocTy r (TyCoAppR df dco) = TyCoAppR (snocTy r df) (snocRCo r dco)
+snocTy r (TyCastPrim de d) = TyCastPrim (snocTy r de) (snocCo r d)
+snocTy r (TyCast de c kt) = TyCast (snocTy r de) (snocCo r c) (snocKind r kt)
+snocTy r (TyCastRPrim de d) = TyCastRPrim (snocTy r de) (snocRCo r d)
+snocTy r (TyCastR de d kt) = TyCastR (snocTy r de) (snocRCo r d) (snocKind r kt)
+snocTy r (TyCon ld lc kts ok) = TyCon ld lc (snocKArgs r kts) (snocSlotsOk r ok)
+snocTy r (TyCaseMatch de kr dm du) = TyCaseMatch (snocTy r de) (snocRuntime r kr) (snocTy r dm) (snocTy r du)
+snocTy r (TyCaseLit de res valid ds df) = TyCaseLit (snocTy r de) (snocRuntime r res) valid (snocLitBranches (SnocCons r) ds) (snocTy (SnocCons r) df)
+snocTy r (TyCase de ld kts kr alts) = TyCase (snocTy r de) ld (snocKArgs r kts) (snocRuntime r kr) (snocAlts r alts)
+snocTy r (TyCaseR de ki co ld kts kr alts) = TyCaseR (snocTy r de) (snocKind r ki) (snocCo r co) ld (snocKArgs r kts) (snocKind r kr) (snocAltsR r alts)
+snocTy r (TyLet ka de db fr) = TyLet (snocKind r ka) (snocTy r de) (snocTy (SnocCons r) db) fr
+snocTy r (TyFix ka de) = TyFix (snocKind r ka) (snocTy (SnocCons r) de)
+snocTy r (TyAbsurd c ap kr) = TyAbsurd (snocCo r c) ap (snocKind r kr)
+
+snocAlts :: Snoc g b g' -> AltsOk sig g alts cs ts res -> AltsOk sig g' alts cs ts res
+snocAlts _ AltsNil = AltsNil
+snocAlts r (AltsCons dx dxs) = AltsCons (snocTy r dx) (snocAlts r dxs)
+
+snocAltsR :: Snoc g b g' -> AltsROk sig g alts cs ts i d j res -> AltsROk sig g' alts cs ts i d j res
+snocAltsR _ AltsRNil = AltsRNil
+snocAltsR r (AltsRCons fo dx dxs) = AltsRCons fo (snocTy r dx) (snocAltsR r dxs)
+
+snocRuntime :: Snoc g b g' -> RuntimeType sig g t -> RuntimeType sig g' t
+snocRuntime r (LiftedResult d) = LiftedResult (snocKind r d)
+snocRuntime _ PrimitiveResult = PrimitiveResult
+
+snocLitBranches :: Snoc g b g' -> LitBranches sig g ks es t -> LitBranches sig g' ks es t
+snocLitBranches _ LBNil = LBNil
+snocLitBranches r (LBCons de ds) = LBCons (snocTy r de) (snocLitBranches r ds)
+
+snocValue :: Snoc g b g' -> Value sig g e -> Value sig g' e
+snocValue _ VLam = VLam
+snocValue _ VLamR = VLamR
+snocValue _ VTLam = VTLam
+snocValue _ VCoLam = VCoLam
+snocValue _ VCoLamR = VCoLamR
+snocValue _ VLit = VLit
+snocValue _ (VCon ready) = VCon ready
+snocValue _ VMatch = VMatch
+snocValue r (VPack v) = VPack (snocValue r v)
+snocValue r (VCastR cv) = VCastR (snocCastRVal r cv)
+
+snocCastRVal :: Snoc g b g' -> CastRValue sig g v rco -> CastRValue sig g' v rco
+snocCastRVal _ (CRVLam lv) = CRVLam lv
+snocCastRVal _ CRVMatch = CRVMatch
+snocCastRVal _ CRVLit = CRVLit
+snocCastRVal r (CRVPack v) = CRVPack (snocValue r v)
+snocCastRVal r (CRVNew ready neq d eq) = CRVNew ready neq (snocRCo r d) eq
+snocCastRVal r (CRVCast ready d eq) = CRVCast ready (snocRCo r d) eq
+
+snocWitness :: Snoc g b g' -> PackedWitness sig g p schema w -> PackedWitness sig g' p schema w
+snocWitness r (BareWitness v) = BareWitness (snocValue r v)
+snocWitness r (CastWitness v tags) = CastWitness (snocValue r v) tags
+
+snocPrimField :: Snoc g b g' -> PrimFieldReduction sig g e e' -> PrimFieldReduction sig g' e e'
+snocPrimField r (FieldReduces st) = FieldReduces (snocStepWith r st)
+snocPrimField r (FieldDropsCast d) = FieldDropsCast (snocRCo r d)
+
+snocFieldStep :: Snoc g b g' -> FieldStep ELit (PrimFieldReduction sig g) ord es fs -> FieldStep ELit (PrimFieldReduction sig g') ord es fs
+snocFieldStep r (FieldHere st) = FieldHere (snocPrimField r st)
+snocFieldStep r (FieldPastPrim st) = FieldPastPrim (snocFieldStep r st)
+snocFieldStep r (FieldPastLazy t st) = FieldPastLazy t (snocFieldStep r st)
+snocFieldStep r (FieldPastErased t st) = FieldPastErased t (snocFieldStep r st)
+
+snocStepWith :: Snoc g b g' -> Step sig g e e' -> Step sig g' e e'
+snocStepWith r (SConField s) = SConField (snocFieldStep r s)
+snocStepWith _ SBeta = SBeta
+snocStepWith _ SBetaR = SBetaR
+snocStepWith _ STBeta = STBeta
+snocStepWith _ SCoBeta = SCoBeta
+snocStepWith _ SCoBetaR = SCoBetaR
+snocStepWith r (SAppL st) = SAppL (snocStepWith r st)
+snocStepWith r (STAppL st) = STAppL (snocStepWith r st)
+snocStepWith r (SCoAppL st) = SCoAppL (snocStepWith r st)
+snocStepWith r (SCoAppLR st) = SCoAppLR (snocStepWith r st)
+snocStepWith _ (SUnpack trk) = SUnpack trk
+snocStepWith r (SSuspendScrut st) = SSuspendScrut (snocStepWith r st)
+snocStepWith r (SSuspendPack trk v) = SSuspendPack trk (snocValue r v)
+snocStepWith r (SSuspendCast trk v tags) = SSuspendCast trk (snocValue r v) tags
+snocStepWith r (SObservedScrut st) = SObservedScrut (snocStepWith r st)
+snocStepWith r (SObservedPack v) = SObservedPack (snocValue r v)
+snocStepWith r (SObservedCast v tags) = SObservedCast (snocValue r v) tags
+snocStepWith r (SObservedFieldScrut st) = SObservedFieldScrut (snocStepWith r st)
+snocStepWith r (SObservedFieldPack v) = SObservedFieldPack (snocValue r v)
+snocStepWith r (SObservedFieldCast v tags) = SObservedFieldCast (snocValue r v) tags
+snocStepWith r (SNestedScrut st) = SNestedScrut (snocStepWith r st)
+snocStepWith r (SNestedPack v) = SNestedPack (snocValue r v)
+snocStepWith r (SNestedCast v tags) = SNestedCast (snocValue r v) tags
+snocStepWith r (SOpenCaseScrut st) = SOpenCaseScrut (snocStepWith r st)
+snocStepWith r (SOpenCasePack v) = SOpenCasePack (snocValue r v)
+snocStepWith r (SOpenCaseCast v tags) = SOpenCaseCast (snocValue r v) tags
+snocStepWith _ SUnpackPack = SUnpackPack
+snocStepWith r (SPackCong st) = SPackCong (snocStepWith r st)
+snocStepWith r (SCastCong st) = SCastCong (snocStepWith r st)
+snocStepWith _ (SCastLam lv) = SCastLam lv
+snocStepWith _ SCastMatch = SCastMatch
+snocStepWith _ SCastLit = SCastLit
+snocStepWith r (SCastPack v) = SCastPack (snocValue r v)
+snocStepWith r (SCastCon ready d eq) = SCastCon ready (snocCo r d) eq
+snocStepWith r (SCastNomR cv) = SCastNomR (snocCastRVal r cv)
+snocStepWith r (SPush ready d eq) = SPush ready (snocCo r d) eq
+snocStepWith r (SCastRCong st) = SCastRCong (snocStepWith r st)
+snocStepWith r (SCastRTrans cv) = SCastRTrans (snocCastRVal r cv)
+snocStepWith r (SPushRCon ready d eq) = SPushRCon ready (snocRCo r d) eq
+snocStepWith _ SPushRApp = SPushRApp
+snocStepWith _ SPushRAppR = SPushRAppR
+snocStepWith r (SPushRTApp d) = SPushRTApp (snocRCo r d)
+snocStepWith r (SPushRTAppK d) = SPushRTAppK (snocRCo r d)
+snocStepWith r (SPushRTAppArr d) = SPushRTAppArr (snocRCo r d)
+snocStepWith _ SPushRCoApp = SPushRCoApp
+snocStepWith _ SPushRCoAppR = SPushRCoAppR
+snocStepWith _ (SCase ready l) = SCase ready l
+snocStepWith r (SCaseMatchScrut st) = SCaseMatchScrut (snocStepWith r st)
+snocStepWith _ SCaseMatchM = SCaseMatchM
+snocStepWith _ SCaseMatchU = SCaseMatchU
+snocStepWith _ SCaseMatchCastM = SCaseMatchCastM
+snocStepWith _ SCaseMatchCastU = SCaseMatchCastU
+snocStepWith r (SCaseLitScrut st) = SCaseLitScrut (snocStepWith r st)
+snocStepWith _ SLitCase = SLitCase
+snocStepWith r (SLitCaseCast d) = SLitCaseCast (snocRCo r d)
+snocStepWith r (SCaseScrut st) = SCaseScrut (snocStepWith r st)
+snocStepWith _ (SCaseR ready l) = SCaseR ready l
+snocStepWith r (SCaseRScrut st) = SCaseRScrut (snocStepWith r st)
+snocStepWith _ SLet = SLet
+snocStepWith _ SFix = SFix
+
+-- | Appending an entry at the bottom of @g@ preserves every step without shifting.
+snocStep :: foreach (g :: List Entry) (b :: Entry) -> Step sig g e e' -> Step sig (snocCtx g b) e e'
+snocStep g b st = snocStepWith (snocAll g b) st
+
+snocTrace :: Snoc g b g' -> StepsTo sig g p q -> StepsTo sig g' p q
+snocTrace _ StarRefl = StarRefl
+snocTrace r (StarStep st rest) = StarStep (snocStepWith r st) (snocTrace r rest)

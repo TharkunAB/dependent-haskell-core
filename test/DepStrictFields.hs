@@ -3,7 +3,7 @@
 -- | Check evaluation of primitive fields in mixed constructor telescopes.
 module DepStrictFields (strictFieldTests) where
 
-import DHCore.Dep.Check (Checked (..), Stepped (..), checkClosed, stepOf)
+import DHCore.Dep.Check (CheckRoles (NoRoles), Checked (..), Stepped (..), checkClosed, stepOf)
 import DHCore.Dep.EraseThm.Step (eraseTerm, rStepOf)
 import DHCore.Dep.Prim (PrimLit, eqPrimLit, litLT)
 import DHCore.Dep.PrimCase (validKeys)
@@ -54,7 +54,7 @@ strictFieldTests = mapM report cases
     stuck = build i (loop PChar)
     outer = ECase stuck bit [discard]
     castInput = build (ECastR i (RCoRefl (TPrim PInt))) c
-    next e = case stepOf sig e of
+    next e = case stepOf sig NoRoles e of
         Just (Stepped v _) -> Just v
         Nothing -> Nothing
     run e v = case checkClosed sig e of

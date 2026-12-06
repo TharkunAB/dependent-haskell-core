@@ -11,6 +11,7 @@ import DHCore.Dep.Indexed.Reflect (UnitAt (..), forgetUnreflect, unitAt, unrefle
 import DHCore.Dep.Sig (Sig, typeRetKindDec)
 import DHCore.Dep.Step (Step (..))
 import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Typing (Entry)
 import Data.Fin.Dependent (Fin (..), finToNat (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -18,17 +19,17 @@ import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | A reduction that preserves both de Bruijn bounds.
-type Reduced :: Sig -> Scope -> R.Expr -> Type
-data Reduced sig s e where
-    Reduced :: foreach (target :: Expr s) -> Step sig e (forgetE target) -> Reduced sig s e
+type Reduced :: Sig -> List Entry -> Scope -> R.Expr -> Type
+data Reduced sig g s e where
+    Reduced :: foreach (target :: Expr s) -> Step sig g e (forgetE target) -> Reduced sig g s e
 
 -- | Instantiate a finite body and transport the step along its projection.
 instantiate ::
-    forall {d :: Nat} {n :: Nat} sig e raw.
+    forall {d :: Nat} {n :: Nat} sig g e raw.
     foreach (r :: O.Replacement (Bounds d n)) (b :: Expr (Bounds (Succ d) (Succ n))) ->
     O.forgetReplacement r :~: raw ->
-    Step sig e (R.substE Zero raw (forgetE b)) ->
-    Reduced sig (Bounds d n) e
+    Step sig g e (R.substE Zero raw (forgetE b)) ->
+    Reduced sig g (Bounds d n) e
 instantiate r b Refl st = case O.forgetSubstE FZ FZ Refl r b of
     Refl -> Reduced (O.substE FZ FZ r b) st
 
@@ -53,7 +54,7 @@ evidenceAt k = case unitAt of
     UnitAt u Refl -> At (O.Replacement u k (ETy u)) Refl
 
 -- | Instantiate the private witness under the field binder, then replace the field.
-openBody :: forall {d :: Nat} {n :: Nat} sig source. foreach (t :: Ty (Bounds d n)) (x :: Expr (Bounds d n)) (body :: Expr (Bounds (Succ (Succ d)) (Succ (Succ n)))) -> Step sig source (R.openPackBody (forgetTy t) (forgetE x) (forgetE body)) -> Reduced sig (Bounds d n) source
+openBody :: forall {d :: Nat} {n :: Nat} sig g source. foreach (t :: Ty (Bounds d n)) (x :: Expr (Bounds d n)) (body :: Expr (Bounds (Succ (Succ d)) (Succ (Succ n)))) -> Step sig g source (R.openPackBody (forgetTy t) (forgetE x) (forgetE body)) -> Reduced sig g (Bounds d n) source
 openBody t x body st = case typeAt t of
     At witness Refl -> case O.forgetUnderBinder witness of
         Refl -> case O.forgetSubstE (FS FZ) (FS FZ) Refl (O.underBinder witness) body of
@@ -61,7 +62,7 @@ openBody t x body st = case typeAt t of
                 At r eq -> instantiate r (O.substE (FS FZ) (FS FZ) (O.underBinder witness) body) eq st
 
 -- | Reduce a binder or observe a flag in its finite evaluation context.
-reduceBinder :: forall {d :: Nat} {n :: Nat} sig. foreach (e :: Expr (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (forgetE e))
+reduceBinder :: forall {d :: Nat} {n :: Nat} sig g. foreach (e :: Expr (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (forgetE e))
 reduceBinder (EApp f x) = case f of
     ELam _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBeta)
     ELamR _ _ body -> case termAt x of At r eq -> Just (instantiate r body eq SBetaR)

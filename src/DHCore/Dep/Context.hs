@@ -15,6 +15,7 @@ module DHCore.Dep.Context (
     NoCoer (..),
     noCoerLookup (..),
     noRCoerLookup (..),
+    lookupEntryUnique (..),
     lookupVal (..),
     entryAt (..),
     shiftShiftEntry (..),
@@ -91,7 +92,6 @@ import DHCore.Dep.Family.Equation (FamilyRule (..), patternArgs (..))
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Retained
 import DHCore.Dep.Sig (instSlotAt (..), slotOrder (..))
-import DHCore.Dep.Step (witnessOfPack)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Type (shiftVar (..))
@@ -149,6 +149,11 @@ noRCoerLookup (_ : g') (NCRet nc) (EThere l') = case entryAt g' l' of
     Is (ECoerR _ _) -> noRCoerLookup g' nc l'
 noRCoerLookup (_ : g') (NCTypeR nc) (EThere l') = case entryAt g' l' of
     Is (ECoerR _ _) -> noRCoerLookup g' nc l'
+
+-- | Context lookup is deterministic at every position.
+lookupEntryUnique :: LookupEntry g x e1 -> LookupEntry g x e2 -> e1 :~: e2
+lookupEntryUnique EHere EHere = Refl
+lookupEntryUnique (EThere l1) (EThere l2) = case lookupEntryUnique l1 l2 of Refl -> Refl
 
 -- | The entry of a lookup, as a retained value.
 entryAt :: foreach (g :: List Entry) -> LookupEntry g x en -> Is en

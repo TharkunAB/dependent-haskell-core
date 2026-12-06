@@ -11,20 +11,21 @@ import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Step (PrimFieldReduction)
 import DHCore.Dep.StrictFields
 import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Typing (Entry)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat)
 import GHC.List (List)
 
 -- | A primitive-field step between finite terms with a raw witness.
-type FiniteField :: forall {s}. Sig -> Expr s -> Expr s -> Type
-data FiniteField sig e target where
-    FiniteField :: PrimFieldReduction sig (forgetE e) (forgetE target) -> FiniteField sig e target
+type FiniteField :: forall {s}. Sig -> List Entry -> Expr s -> Expr s -> Type
+data FiniteField sig g e target where
+    FiniteField :: PrimFieldReduction sig g (forgetE e) (forgetE target) -> FiniteField sig g e target
 
 -- | A strict scan either reaches a constructor value or changes one finite field.
-type FieldResult :: Sig -> Scope -> List R.SlotTag -> List R.Expr -> Type
-data FieldResult sig s ord es where
-    Ready :: FieldsReady R.ELit ord es -> FieldResult sig s ord es
-    Field :: foreach (fs :: List (Expr s)) -> FieldStep R.ELit (PrimFieldReduction sig) ord es (forgetEs fs) -> FieldResult sig s ord es
+type FieldResult :: Sig -> List Entry -> Scope -> List R.SlotTag -> List R.Expr -> Type
+data FieldResult sig g s ord es where
+    Ready :: FieldsReady R.ELit ord es -> FieldResult sig g s ord es
+    Field :: foreach (fs :: List (Expr s)) -> FieldStep R.ELit (PrimFieldReduction sig g) ord es (forgetEs fs) -> FieldResult sig g s ord es
 
 forgetReady :: forall {d :: Nat} {n :: Nat} ord. foreach (es :: List (Expr (Bounds d n))) -> FieldsReady ELit ord es -> FieldsReady R.ELit ord (forgetEs es)
 forgetReady es r = case r of
@@ -35,7 +36,7 @@ forgetReady es r = case r of
     ReadyPrim rest -> case es of
         _ : xs -> ReadyPrim (forgetReady xs rest)
 
-forgetField :: forall {d :: Nat} {n :: Nat} sig ord. foreach (es :: List (Expr (Bounds d n))) (fs :: List (Expr (Bounds d n))) -> FieldStep ELit (FiniteField sig) ord es fs -> FieldStep R.ELit (PrimFieldReduction sig) ord (forgetEs es) (forgetEs fs)
+forgetField :: forall {d :: Nat} {n :: Nat} sig g ord. foreach (es :: List (Expr (Bounds d n))) (fs :: List (Expr (Bounds d n))) -> FieldStep ELit (FiniteField sig g) ord es fs -> FieldStep R.ELit (PrimFieldReduction sig g) ord (forgetEs es) (forgetEs fs)
 forgetField es fs st = case st of
     FieldHere (FiniteField s) -> FieldHere s
     FieldPastPrim s -> case es of
@@ -47,7 +48,7 @@ forgetField es fs st = case st of
     FieldPastErased tag s -> FieldPastErased tag (forgetField es fs s)
 
 -- | Observe fields in tag order and retain the result in its original scope.
-scan :: forall {d :: Nat} {n :: Nat} sig. (foreach (v :: Expr (Bounds d n)) -> Maybe (Observation ELit (FiniteField sig) v)) -> foreach (ord :: List R.SlotTag) (es :: List (Expr (Bounds d n))) -> Maybe (FieldResult sig (Bounds d n) ord (forgetEs es))
+scan :: forall {d :: Nat} {n :: Nat} sig g. (foreach (v :: Expr (Bounds d n)) -> Maybe (Observation ELit (FiniteField sig g) v)) -> foreach (ord :: List R.SlotTag) (es :: List (Expr (Bounds d n))) -> Maybe (FieldResult sig g (Bounds d n) ord (forgetEs es))
 scan obs ord es = case scanFields obs ord es of
     Just (AllReady r) -> Just (Ready (forgetReady es r))
     Just (NextField (Is fs) st) -> Just (Field fs (forgetField es fs st))
@@ -59,6 +60,6 @@ ready ord es = case scanFields literal ord es of
     Just (AllReady r) -> Just (forgetReady es r)
     _ -> Nothing
   where
-    literal :: forall {d1 :: Nat} {n1 :: Nat}. foreach (e :: Expr (Bounds d1 n1)) -> Maybe (Observation ELit (FiniteField []) e)
+    literal :: forall {d1 :: Nat} {n1 :: Nat}. foreach (e :: Expr (Bounds d1 n1)) -> Maybe (Observation ELit (FiniteField [] []) e)
     literal (ELit l) = Just (Observed (Is l))
     literal _ = Nothing

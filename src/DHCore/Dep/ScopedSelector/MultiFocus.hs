@@ -328,7 +328,7 @@ releaseOpenReady sig r ps i p parents ws frames sel openRv =
                         let nc = framesNoCoer parentFrames NCNil
                          in case observeHeadOpen sig parentLocal ws nc f k a p dp openRv of
                                 OpenWitnessAt (Is terminal) steps dt witness _ ->
-                                    case witnessKindOpen sig parentLocal f k a terminal ws nc dt witness of
+                                    case witnessKindOpen sig parentLocal f k a terminal dt witness of
                                         OpenWitnessKind (Is w) kw -> AuthenticatedAt (Is terminal) (Is w) witness steps dt kw
             )
         )
@@ -1166,7 +1166,7 @@ data ActiveFocus (sig :: Sig) (r :: Ty) (ps :: List Expr) (local :: List Entry) 
         CtxReady q ->
         HasType sig parentLocal p (TExists f k a) ->
         HasType sig parentLocal cur (TExists f k a) ->
-        StepsTo sig p cur ->
+        StepsTo sig parentLocal p cur ->
         ActiveFocus sig r ps local frameT ty e (runtimeAtFrames ps q (closeFrames parents (eraseTerm cur)))
     ChainFocus ::
         Is i ->
@@ -1187,7 +1187,7 @@ data ActiveFocus (sig :: Sig) (r :: Ty) (ps :: List Expr) (local :: List Entry) 
         CtxReady q ->
         HasType sig parentLocal p (TExists f k a) ->
         HasType sig parentLocal cur (TExists f k a) ->
-        StepsTo sig p cur ->
+        StepsTo sig parentLocal p cur ->
         ActiveFocus sig r parents parentLocal t0 (TExists f k a) cur subRt ->
         ActiveFocus sig r ps local frameT ty e (runtimeAtFrames ps q subRt)
 
@@ -1206,7 +1206,7 @@ data FocusQuietOutcome sig r ps local frameT ty e rt where
         OpenAt sig j local local' rW rO rObs ->
         (foreach (b :: RTerm) -> closeFrames ps b :~: closeFrames ps' (CloseAt j rObs b)) ->
         HasType sig local' eFinal (OpenTyAt j rW rO ty) ->
-        StepsTo sig (OpenExprAt j rW rO e) eFinal ->
+        StepsTo sig local' (OpenExprAt j rW rO e) eFinal ->
         rt :~: closeFrames ps' (eraseTerm eFinal) ->
         FocusQuietOutcome sig r ps local frameT ty e rt
     QuietToFocus ::
@@ -1238,7 +1238,7 @@ liftDirectQuiet ::
     CtxReady q ->
     HasType sig parentLocal p (TExists f k a) ->
     HasType sig parentLocal cur (TExists f k a) ->
-    StepsTo sig p cur ->
+    StepsTo sig parentLocal p cur ->
     StackOpened sig [] r parents parentLocal t0 j ->
     FocusQuietOutcome sig r ps local frameT ty e (runtimeAtFrames ps q (closeFrames parents (eraseTerm cur)))
 liftDirectQuiet sig r ps local frameT ty e i p parents parentLocal t0 f k a cur q j sp parentFrames de eqFill rq dp dcur trace (StackOpened (Is parents') (Is parentLocal') (Is rW0) (Is rO0) (Is rObs0) remP parentFrames' opP eqCloseP) =
@@ -1325,7 +1325,7 @@ liftChainQuiet ::
     CtxReady q ->
     HasType sig parentLocal p (TExists f k a) ->
     HasType sig parentLocal cur (TExists f k a) ->
-    StepsTo sig p cur ->
+    StepsTo sig parentLocal p cur ->
     FocusQuietOutcome sig r parents parentLocal t0 (TExists f k a) cur subRt ->
     FocusQuietOutcome sig r ps local frameT ty e (runtimeAtFrames ps q subRt)
 liftChainQuiet sig r ps local frameT ty e i p parents parentLocal t0 f k a cur q subRt sp parentFrames de eqFill rq dp dcur trace outcome =
@@ -1482,7 +1482,7 @@ releaseDirectOpenValue ::
     CtxReady q ->
     HasType sig parentLocal p (TExists f k a) ->
     HasType sig parentLocal cur (TExists f k a) ->
-    StepsTo sig p cur ->
+    StepsTo sig parentLocal p cur ->
     RValue (eraseTerm cur) ->
     FocusQuietOutcome sig r ps local frameT ty e (runtimeAtFrames ps q (closeFrames parents (eraseTerm cur)))
 releaseDirectOpenValue sig r ps local frameT ty e i p parents parentLocal t0 f k a cur q ws sp parentFrames de eqFill rq _ dcur trace openRv =
@@ -1491,7 +1491,7 @@ releaseDirectOpenValue sig r ps local frameT ty e i p parents parentLocal t0 f k
             let ncParent = framesNoCoer parentFrames NCNil
              in case observeHeadOpen sig parentLocal ws ncParent f k a cur dcur openRv of
                     OpenWitnessAt (Is terminal) stepsT dt witness eqTerm ->
-                        case witnessKindOpen sig parentLocal f k a terminal ws ncParent dt witness of
+                        case witnessKindOpen sig parentLocal f k a terminal dt witness of
                             OpenWitnessKind (Is w) kw ->
                                 let fullTrace = starTrans trace stepsT
                                  in case releaseFocusStack sig ([] :: List Entry) r ps i p parents parentLocal t0 f k a terminal w sp parentFrames witness fullTrace dt kw of
@@ -1508,7 +1508,7 @@ releaseDirectOpenValue sig r ps local frameT ty e i p parents parentLocal t0 f k
                                                                         case liftStepsOpen sig local' qOpen eO eAct ws nc' rqOpen deOpen obsTrace of
                                                                             LiftedStep (Is qFinal) _ lifted eqCtx ->
                                                                                 let eFinal = fill qFinal eAct
-                                                                                    deFinal = preserveStepsOpen sig local' (fill qOpen eO) eFinal ws nc' deOpen lifted
+                                                                                    deFinal = preserveStepsOpen sig local' (fill qOpen eO) eFinal ws deOpen lifted
                                                                                  in case eqTerm of
                                                                                         Refl ->
                                                                                             case sameSiblingsFromOpen
@@ -1560,7 +1560,7 @@ releaseDirectValue ::
     CtxReady q ->
     HasType sig parentLocal p (TExists f k a) ->
     HasType sig parentLocal cur (TExists f k a) ->
-    StepsTo sig p cur ->
+    StepsTo sig parentLocal p cur ->
     RValue (closeFrames parents (eraseTerm cur)) ->
     FocusQuietOutcome sig r ps local frameT ty e (runtimeAtFrames ps q (closeFrames parents (eraseTerm cur)))
 releaseDirectValue sig r ps local frameT ty e i p parents parentLocal t0 f k a cur q ws sp parentFrames de eqFill rq dp dcur trace rv =
@@ -2061,7 +2061,7 @@ progressInFramesBound sig r d ps n e ws dBound wBound frames de =
                                         dBound
                                         (ltSuccToLe (ltLeTrans lt wBound))
                                         frames
-                                        (preserveOpen sig local ws nc e de st)
+                                        (preserveOpen sig local ws e de st)
                     OpenBlocked (Is i) act ->
                         case fromActiveContext e i act of
                             FromActive (Is q) rq eqFill ->

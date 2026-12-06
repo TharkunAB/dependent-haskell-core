@@ -38,12 +38,12 @@ data Principal sig src dst where
         FieldsReady ELit ord es ->
         Lookup arms j alt ->
         Principal sig (ECaseR t (ECon d j ts ord [] [] es) c r arms) (ECoApp (applyOrd ord alt [] [] es) c)
-    OpenReturned :: Value sig v -> Principal sig (EUnpackPack schema w v b) (openPackBody w v b)
+    OpenReturned :: Value sig g v -> Principal sig (EUnpackPack schema w v b) (openPackBody w v b)
 
 -- | The step uses the original body. Both nested configurations have the same packages.
 data Observed sig g r ps e u where
     Observed ::
-        Step sig e u ->
+        Step sig local e u ->
         Nested sig g r ps u ->
         RStep (closeFrames ps (eraseTerm e)) (closeFrames ps (eraseTerm u)) ->
         Observed sig g r ps e u
@@ -59,7 +59,7 @@ frameContext sig g (p : ps) (Push package frames) = case frameContext sig g ps f
     Is local -> case typeOfD sig local p package of
         Is (TExists _ k b) -> Is (ETerm b : EType k : local)
 
-principalStep :: Principal sig e u -> Step sig e u
+principalStep :: Principal sig e u -> Step sig g e u
 principalStep Apply = SBeta
 principalStep ApplyRetained = SBetaR
 principalStep Instantiate = STBeta
@@ -86,11 +86,9 @@ observe ::
     Nested sig g r ps e -> Principal sig e u -> Observed sig g r ps e u
 observe sig g ps e (Nested frames de) headRule = case frameContext sig g ps frames of
     Is local -> case principalWeight e headRule of
-        Refl ->
-            let st = principalStep headRule
-             in case eraseStepW sig e de st of
-                    SimZeroW _ impossible -> case impossible of {}
-                    SimOneW rs -> Observed st (Nested frames (reduce sig local e de headRule)) (closeStep ps (eraseTerm e) rs)
+        Refl -> case eraseStepW sig e de (principalStep headRule) of
+            SimZeroW _ impossible -> case impossible of {}
+            SimOneW rs -> Observed (principalStep headRule) (Nested frames (reduce sig local e de headRule)) (closeStep ps (eraseTerm e) rs)
 
 -- | Substitute the actual argument into the local typing derivation.
 reduce :: foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> HasType sig g e r -> Principal sig e u -> HasType sig g u r

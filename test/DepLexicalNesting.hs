@@ -110,17 +110,17 @@ noSharedOuter :: RStep (RCase P [InnerAt P, P]) (RCase Q [InnerAt Q, Q]) -> Void
 noSharedOuter st = case rStepUnique (demandOuter RSLet) st of {}
 
 -- | No finite trace from this looping expression yields a package witness.
-noLoopObservation :: StepsTo sig (EFix t (EVar Zero)) terminal -> PackedWitness sig terminal schema w -> Void
+noLoopObservation :: StepsTo sig g (EFix t (EVar Zero)) terminal -> PackedWitness sig g terminal schema w -> Void
 noLoopObservation StarRefl obs = case obs of {}
 noLoopObservation (StarStep SFix rest) obs = noLoopObservation rest obs
 
 -- | An open neutral cannot supply a package witness.
-noNeutralObservation :: StepsTo sig (EVar n) terminal -> PackedWitness sig terminal schema w -> Void
+noNeutralObservation :: StepsTo sig g (EVar n) terminal -> PackedWitness sig g terminal schema w -> Void
 noNeutralObservation StarRefl obs = case obs of {}
 noNeutralObservation (StarStep st _) _ = case st of {}
 
 -- | Every local value stays a value when the suspended outer package loops.
-valueUnderLoop :: foreach (schema :: Ty) (body :: Expr) -> Value sig body -> RValue (ClosedR (EFix schema (EVar Zero)) body)
+valueUnderLoop :: foreach (schema :: Ty) (body :: Expr) -> Value sig g body -> RValue (ClosedR (EFix schema (EVar Zero)) body)
 valueUnderLoop schema body v = closeValue [EFix schema (EVar Zero)] body v
 
 -- | The private field alone cannot take a local step.

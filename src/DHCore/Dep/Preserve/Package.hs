@@ -5,8 +5,8 @@
 -- | Transport a package payload using the universal premise of existential congruence.
 module DHCore.Dep.Preserve.Package (PackageView (..), transportScoped (..), transportPackageValue (..), pushedPackageTypingOpen (..), pushedPackageTyping (..), transportFunFlag (..), transportApplied (..), transportNewRep (..)) where
 
-import DHCore.Dep.Complete (SameKindTag (..), rClosedAllSameKind, rOpenAllSameKind)
-import DHCore.Dep.Context (Insert (..), NoCoer (..))
+import DHCore.Dep.Complete (rClosedAllSameKind)
+import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.Eq (eqKind (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm (..))
 import DHCore.Dep.Lemmas (substShiftTy (..))
@@ -210,7 +210,7 @@ original expression. Its witness is the source witness with a kind cast.
 transportPackageValue ::
     foreach (sig :: Sig) (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
     WfSig sig ->
-    Value sig e ->
+    Value sig [] e ->
     HasType sig [] (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
     HasKind sig [] (TExists h k2 b2) KType ->
     RCoHas sig [] co (TExists f k1 b1) (TExists h k2 b2) ->
@@ -220,35 +220,38 @@ transportPackageValue sig f k1 b1 k2 b2 w e co ws v dp target dc =
         Is2 w2 e2 -> case pushedPackageTyping sig f k1 b1 k2 b2 w e co ws v dp target dc of
             (kw2, de2) -> PackageView (Is w2) (Is e2) kw2 de2 Refl
 
--- | Recover the precise witness and payload produced by a package cast step in a coercion-free context.
+-- | Recover the precise witness and payload produced by a package cast step in any context @g@.
 pushedPackageTypingOpen ::
     foreach (sig :: Sig) (g :: List Entry) (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
-    WfSig sig ->
-    NoCoer g ->
-    Value sig e ->
+    Value sig g e ->
+    SameKindTag k1 k2 ->
     HasType sig g (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
     HasKind sig g (TExists h k2 b2) KType ->
     RCoHas sig g co (TExists f k1 b1) (TExists h k2 b2) ->
     Tuple2 (HasKind sig g (PushedWitness f k1 b1 k2 w e co) k2) (HasType sig g (PushedPayload f k1 b1 k2 b2 w e co) (instTy b2 (PushedWitness f k1 b1 k2 w e co)))
-pushedPackageTypingOpen sig g f k1 b1 k2 b2 w e co ws nc v dp@(TyPack _ kw de) target@(KExists wk kb) dc =
+pushedPackageTypingOpen sig g f k1 b1 k2 b2 w e co v tags dp@(TyPack _ kw de) target@(KExists wk kb) dc =
     let pkg = EPack (TExists f k1 b1) w e
         marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
         dm = RCPackKind v dp target dc
         w2 = adjustPackWitness k2 w marker
-     in case inferLeastRoles sig ws of
-            HasLeastRoles rt lr ->
-                let tags = rOpenAllSameKind sig rt g marker ws lr nc dm
-                    kw2 = knownPackWitnessOpen g k2 w marker wk tags kw dm
-                    kr = kindSubst sig Zero (EType k2 : g) g (RANom (CoRefl unitBody)) (unreflect w2) b2 (SZ (Is (EType k2)) (HitType (Is w2) kw2)) kb
-                 in (kw2, TyCastR de (RCPackField v dp target dc) kr)
+        kw2 = knownPackWitnessOpen g k2 w marker wk tags kw dm
+        kr = kindSubst sig Zero (EType k2 : g) g (RANom (CoRefl unitBody)) (unreflect w2) b2 (SZ (Is (EType k2)) (HitType (Is w2) kw2)) kb
+     in (kw2, TyCastR de (RCPackField v dp target dc) kr)
 
 -- | Recover the precise witness and payload produced by a closed package cast step.
 pushedPackageTyping ::
     foreach (sig :: Sig) (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
     WfSig sig ->
-    Value sig e ->
+    Value sig [] e ->
     HasType sig [] (EPack (TExists f k1 b1) w e) (TExists f k1 b1) ->
     HasKind sig [] (TExists h k2 b2) KType ->
     RCoHas sig [] co (TExists f k1 b1) (TExists h k2 b2) ->
     Tuple2 (HasKind sig [] (PushedWitness f k1 b1 k2 w e co) k2) (HasType sig [] (PushedPayload f k1 b1 k2 b2 w e co) (instTy b2 (PushedWitness f k1 b1 k2 w e co)))
-pushedPackageTyping sig f k1 b1 k2 b2 w e co ws = pushedPackageTypingOpen sig [] f k1 b1 k2 b2 w e co ws NCNil
+pushedPackageTyping sig f k1 b1 k2 b2 w e co ws v dp target dc =
+    let pkg = EPack (TExists f k1 b1) w e
+        marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
+        dm = RCPackKind v dp target dc
+     in case inferLeastRoles sig ws of
+            HasLeastRoles rt lr ->
+                let tags = rClosedAllSameKind sig rt marker ws lr dm
+                 in pushedPackageTypingOpen sig [] f k1 b1 k2 b2 w e co v tags dp target dc

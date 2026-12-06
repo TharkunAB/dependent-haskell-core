@@ -23,9 +23,9 @@ import Data.Type.Equality ((:~:) (Refl))
 data WitnessAt sig p schema where
     WitnessAt ::
         foreach (terminal :: Expr) ->
-        StepsTo sig p terminal ->
+        StepsTo sig [] p terminal ->
         HasType sig [] terminal schema ->
-        PackedWitness sig terminal schema w ->
+        PackedWitness sig [] terminal schema w ->
         eraseTerm p :~: eraseTerm terminal ->
         WitnessAt sig p schema
 

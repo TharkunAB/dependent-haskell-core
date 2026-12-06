@@ -2,30 +2,35 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
--- | Call-by-name reduction that constructs its target in the source telescope.
+{- | Call-by-name reduction for premise-free rules, constructing its target
+in the source telescope polymorphically in any context @g@.
+
+Rules that inspect coercion endpoints ('SPush', 'SCastCon', 'SPushRCon',
+'SPushRTApp', 'SPushRTAppK', 'SPushRTAppArr', 'SLitCaseCast', 'FieldDropsCast')
+carry typing premises and live in "DHCore.Dep.Check" ('stepOfIn').
+-}
 module DHCore.Dep.Indexed.Reduce (Reduced (..), reduce, reduceBinder (..), value) where
 
-import qualified DHCore.Dep.Ends as R
 import DHCore.Dep.Indexed
 import DHCore.Dep.Indexed.Reduce.Arm
 import DHCore.Dep.Indexed.Reduce.Binder
-import DHCore.Dep.Indexed.Reduce.Cast
 import qualified DHCore.Dep.Indexed.Reduce.Fields as F
 import DHCore.Dep.Indexed.Reduce.Package (observedCase, observedField, openCase, openNested, releaseField)
-import DHCore.Dep.Indexed.Reflect (forgetUnreflect, unreflect (..))
+import DHCore.Dep.Indexed.Reduce.Value (castValue, value)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Step (LamValue (..), PrimFieldReduction (..), Step (..))
 import DHCore.Dep.StrictFields (Observation (..))
 import qualified DHCore.Dep.Syntax as R
+import DHCore.Dep.Typing (Entry)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
-{- | Find one finite step. The two bounds check only constructor parameters
-obtained from the raw signature.
+{- | Find one finite premise-free step. The two bounds check only constructor
+parameters obtained from the raw signature.
 -}
-reduce :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (e :: Expr (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (forgetE e))
+reduce :: forall (g :: List Entry). foreach (d :: Nat) (n :: Nat) (sig :: Sig) (e :: Expr (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (forgetE e))
 reduce d n sig (EApp f x) = case f of
     ELam{} -> reduceBinder (EApp f x)
     ELamR{} -> reduceBinder (EApp f x)
@@ -36,9 +41,6 @@ reduce d n sig (EApp f x) = case f of
     _ -> appLeft d n sig f x
 reduce d n sig (ETApp f t) = case f of
     ETLam{} -> reduceBinder (ETApp f t)
-    ECastR v co -> case v of
-        ETLam k b -> pushType k b co t
-        _ -> typeLeft d n sig f t
     _ -> typeLeft d n sig f t
 reduce d n sig (ECoApp f k) = case f of
     ECoLam{} -> reduceBinder (ECoApp f k)
@@ -83,9 +85,6 @@ reduce d n sig (ECaseLit scrut r keys as def) = case scrut of
     ELit l -> case forgetBranch (findLit l keys) as def of
         Refl -> case termAt (ELit l) of
             At arg eq -> Just (instantiate arg (branchAt (findLit l keys) as def) eq SLitCase)
-    ECastR (ELit l) _ -> case forgetBranch (findLit l keys) as def of
-        Refl -> case termAt (ELit l) of
-            At arg eq -> Just (instantiate arg (branchAt (findLit l keys) as def) eq SLitCaseCast)
     _ -> do
         Reduced target st <- reduce d n sig scrut
         pure (Reduced (ECaseLit target r keys as def) (SCaseLitScrut st))
@@ -112,7 +111,7 @@ reduce d n sig (ECast v co) = case v of
     ECon tag j ts ord xs ks es -> do
         result <- F.scan (observe d n sig) ord es
         case result of
-            F.Ready ready -> pushNominal d n sig tag j ts ord xs ks es co (R.conEndOf (R.coRight sig (forgetCo co))) Refl ready
+            F.Ready _ -> Nothing
             F.Field fs st -> Just (Reduced (ECast (ECon tag j ts ord xs ks fs) co) (SCastCong (SConField st)))
     _ -> castCong d n sig v co
 reduce d n sig (ECastR v co) = case v of
@@ -122,7 +121,7 @@ reduce d n sig (ECastR v co) = case v of
     ECon tag j ts ord xs ks es -> do
         result <- F.scan (observe d n sig) ord es
         case result of
-            F.Ready ready -> pushRepresentational d n sig tag j ts ord xs ks es co (R.conEndOf (R.rcoRight sig (forgetRCo co))) Refl ready
+            F.Ready _ -> Nothing
             F.Field fs st -> Just (Reduced (ECastR (ECon tag j ts ord xs ks fs) co) (SCastRCong (SConField st)))
     _ -> repCong d n sig v co
 reduce _ _ _ (ELet a x b) = reduceBinder (ELet a x b)
@@ -157,7 +156,7 @@ reduce _ _ _ (EUnpackPack t w x b) = reduceBinder (EUnpackPack t w x b)
 reduce d n sig (EPack schema witness v) = do
     Reduced target st <- reduce d n sig v
     pure (Reduced (EPack schema witness target) (SPackCong st))
-reduce d n sig _ = Nothing
+reduce _ _ _ _ = Nothing
 
 -- | Retained cases apply only to constructors without existential or evidence arguments.
 noExistentials :: forall {s}. foreach (xs :: List (Ty s)) -> Maybe (forgetTys xs :~: [])
@@ -169,48 +168,38 @@ noEvidence [] = Just Refl
 noEvidence (_ : _) = Nothing
 
 -- | Extend the equality of a retained scrutinee by exactly the chosen step.
-retainedContext :: forall {d :: Nat} {n :: Nat} sig. foreach (i :: Ty (Bounds d n)) (e :: Expr (Bounds d n)) (co :: Co (Bounds d n)) (r :: Ty (Bounds d n)) (as :: List (Expr (Bounds d n))) -> Reduced sig (Bounds d n) (forgetE e) -> Reduced sig (Bounds d n) (R.ECaseR (forgetTy i) (forgetE e) (forgetCo co) (forgetTy r) (forgetEs as))
+retainedContext :: forall {d :: Nat} {n :: Nat} sig g. foreach (i :: Ty (Bounds d n)) (e :: Expr (Bounds d n)) (co :: Co (Bounds d n)) (r :: Ty (Bounds d n)) (as :: List (Expr (Bounds d n))) -> Reduced sig g (Bounds d n) (forgetE e) -> Reduced sig g (Bounds d n) (R.ECaseR (forgetTy i) (forgetE e) (forgetCo co) (forgetTy r) (forgetEs as))
 retainedContext i e co r as (Reduced target st) = Reduced (ECaseR i target (CoTrans co (CoStep e target)) r as) (SCaseRScrut st)
 
--- | Transport an erased type argument at the kind of its binder.
-pushType :: forall {d :: Nat} {n :: Nat} sig. foreach (k :: Kind (Bounds d n)) (b :: Expr (Bounds (Succ d) (Succ n))) (co :: RCo (Bounds d n)) (t :: Ty (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.ETApp (R.ECastR (R.ETLam (forgetK k) (forgetE b)) (forgetRCo co)) (forgetTy t)))
-pushType k b co t = case k of
-    KType -> Just (Reduced (ECastR (ETApp (ETLam KType b) t) (RCoInst co t)) SPushRTApp)
-    KTy a -> case forgetUnreflect t of
-        Refl -> Just (Reduced (ECastR (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom co))))) (RCoInstK co t)) SPushRTAppK)
-    KFun m a k' -> Just (Reduced (ECastR (ETApp (ETLam (KFun m a k') b) (TCast t co)) (RCoInstArr co t)) SPushRTAppArr)
-    KUnboxed _ -> Nothing
-
-appLeft :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (x :: Expr (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.EApp (forgetE f) (forgetE x)))
+appLeft :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (x :: Expr (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.EApp (forgetE f) (forgetE x)))
 appLeft d n sig f x = do
     Reduced target st <- reduce d n sig f
     pure (Reduced (EApp target x) (SAppL st))
-typeLeft :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (t :: Ty (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.ETApp (forgetE f) (forgetTy t)))
+typeLeft :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (t :: Ty (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ETApp (forgetE f) (forgetTy t)))
 typeLeft d n sig f t = do
     Reduced target st <- reduce d n sig f
     pure (Reduced (ETApp target t) (STAppL st))
-coLeft :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (k :: Co (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.ECoApp (forgetE f) (forgetCo k)))
+coLeft :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (k :: Co (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ECoApp (forgetE f) (forgetCo k)))
 coLeft d n sig f k = do
     Reduced target st <- reduce d n sig f
     pure (Reduced (ECoApp target k) (SCoAppL st))
-repLeft :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (k :: RCo (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.ECoAppR (forgetE f) (forgetRCo k)))
+repLeft :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (f :: Expr (Bounds d n)) (k :: RCo (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ECoAppR (forgetE f) (forgetRCo k)))
 repLeft d n sig f k = do
     Reduced target st <- reduce d n sig f
     pure (Reduced (ECoAppR target k) (SCoAppLR st))
-castCong :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (v :: Expr (Bounds d n)) (co :: Co (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.ECast (forgetE v) (forgetCo co)))
+castCong :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (v :: Expr (Bounds d n)) (co :: Co (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ECast (forgetE v) (forgetCo co)))
 castCong d n sig v co = do
     Reduced target st <- reduce d n sig v
     pure (Reduced (ECast target co) (SCastCong st))
-repCong :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (v :: Expr (Bounds d n)) (co :: RCo (Bounds d n)) -> Maybe (Reduced sig (Bounds d n) (R.ECastR (forgetE v) (forgetRCo co)))
+repCong :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (v :: Expr (Bounds d n)) (co :: RCo (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ECastR (forgetE v) (forgetRCo co)))
 repCong d n sig v co = do
     Reduced target st <- reduce d n sig v
     pure (Reduced (ECastR target co) (SCastRCong st))
 
--- | A strict field can step, store a literal, or discard a cast on that literal.
-observe :: foreach (d :: Nat) (n :: Nat) (sig :: Sig) (e :: Expr (Bounds d n)) -> Maybe (Observation ELit (F.FiniteField sig) e)
+-- | A strict field can step or store a literal.
+observe :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (e :: Expr (Bounds d n)) -> Maybe (Observation ELit (F.FiniteField sig g) e)
 observe d n sig e = case e of
     ELit l -> Just (Observed (Is l))
-    ECastR (ELit l) _ -> Just (Reduces (Is (ELit l)) (F.FiniteField FieldDropsCast))
     _ -> do
         Reduced target st <- reduce d n sig e
         pure (Reduces (Is target) (F.FiniteField (FieldReduces st)))

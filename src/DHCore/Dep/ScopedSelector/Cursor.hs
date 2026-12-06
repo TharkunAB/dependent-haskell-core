@@ -20,6 +20,7 @@ module DHCore.Dep.ScopedSelector.Cursor (
     initialNominal,
 ) where
 
+import DHCore.Dep.Context (Insert (InsZ))
 import DHCore.Dep.Erase (eraseE (..), eraseOpenPackBody, eraseShiftE, eraseTy (..), erasedPackWitness)
 import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.Par (ParNom (..), ParsNom (..), parNomRefl, parNomSubst, stepParNom)
@@ -27,10 +28,10 @@ import DHCore.Dep.Preserve (preserve)
 import DHCore.Dep.Preserve.Open (openVisible)
 import DHCore.Dep.Preserve.Package (pushedPackageTyping)
 import DHCore.Dep.Step
-import DHCore.Dep.StepLemmas (stepShift)
 import DHCore.Dep.Syntax
 import DHCore.Dep.Typing
 import DHCore.Dep.Untyped
+import DHCore.Dep.Weaken (stepWk)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..), starSnoc)
 import Data.Type.Equality ((:~:) (Refl))
@@ -63,7 +64,7 @@ data Cursor sig f k a r orig cur q where
     Cursor ::
         HasType sig [] orig (TExists f k a) ->
         HasType sig [] cur (TExists f k a) ->
-        StepsTo sig orig cur ->
+        StepsTo sig [] orig cur ->
         HasType sig [ETerm a, EType k] (fill q (EVar Zero)) (shiftTy Zero (shiftTy Zero r)) ->
         Cursor sig f k a r orig cur q
 
@@ -121,10 +122,10 @@ parallelFrame w v f (Match q _ m u) pw ph = PNCase (parallelFrame w v f q pw ph)
 parallelFrame w v f (Pack _ t q) pw ph = PNPack (sibling w v f (eraseTy t) pw) (parallelFrame w v f q pw ph)
 
 -- | Lift an authentic cursor step below the field binder.
-underField :: foreach (sig :: Sig) (c :: Expr) (n :: Expr) -> Step sig c n -> ParNom sig (shiftU Zero (Token c)) (shiftU Zero (Token n))
+underField :: foreach (sig :: Sig) (c :: Expr) (n :: Expr) -> Step sig [] c n -> ParNom sig (shiftU Zero (Token c)) (shiftU Zero (Token n))
 underField sig c n st = case eraseShiftE Zero c of
     Refl -> case eraseShiftE Zero n of
-        Refl -> PNOpen (stepParNom sig (shiftE Zero c) (stepShift sig Zero c st)) PNVar
+        Refl -> PNOpen (stepParNom sig (shiftE Zero c) (stepWk @(EType KType) sig Zero [] c InsZ st)) PNVar
 
 -- | Forward simulation for a single source step of the demanded package.
 data Advanced sig f k a r p c n q where
@@ -135,7 +136,7 @@ data Advanced sig f k a r p c n q where
         Advanced sig f k a r p c n q
 
 -- | Preserve the closed cursor and local typing, and compute both erasure steps.
-advance :: foreach (sig :: Sig) (p :: Expr) (c :: Expr) (n :: Expr) (q :: Path) -> WfSig sig -> Cursor sig f k a r p c q -> Step sig c n -> Advanced sig f k a r p c n q
+advance :: foreach (sig :: Sig) (p :: Expr) (c :: Expr) (n :: Expr) (q :: Path) -> WfSig sig -> Cursor sig f k a r p c q -> Step sig [] c n -> Advanced sig f k a r p c n q
 advance sig p c n q ws (Cursor dp dc trace db) st =
     let proof = stepParNom sig c st
         next = Cursor dp (preserve sig ws c dc st) (starSnoc trace st) db
@@ -178,10 +179,10 @@ authenticated ::
     foreach (sig :: Sig) (k :: Kind) (a :: Ty) (t :: Expr) ->
     WfSig sig ->
     HasType sig [] t (TExists f k a) ->
-    PackedWitness sig t (TExists f k a) w ->
+    PackedWitness sig [] t (TExists f k a) w ->
     Witness sig t k w
 authenticated _ _ _ (EPack _ w x) _ (TyPack _ kw _) (BareWitness _) = Witness (Is w) kw (eraseE x) Refl
-authenticated sig k a (ECastR (EPack (TExists f k1 b) w x) co) ws (TyCastR dp@TyPack{} dc kt) (CastWitness v) =
+authenticated sig k a (ECastR (EPack (TExists f k1 b) w x) co) ws (TyCastR dp@TyPack{} dc kt) (CastWitness v _) =
     let marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k TMatchability) (EPack (TExists f k1 b) w x) co
      in case pushedPackageTyping sig f k1 b k a w x co ws v dp kt dc of
             (kw, _) -> case erasedPackWitness k w marker of Refl -> Witness (Is (adjustPackWitness k w marker)) kw (eraseE x) Refl
@@ -224,7 +225,7 @@ data Released sig r p t q where
 -- | Release the authenticated witness in all annotations. Leave inactive occurrences at their original package.
 finish ::
     foreach (sig :: Sig) (f :: ExistsFlag) (k :: Kind) (a :: Ty) (r :: Ty) (p :: Expr) (t :: Expr) (q :: Path) ->
-    WfSig sig -> Cursor sig f k a r p t q -> PackedWitness sig t (TExists f k a) w -> Released sig r p t q
+    WfSig sig -> Cursor sig f k a r p t q -> PackedWitness sig [] t (TExists f k a) w -> Released sig r p t q
 finish sig f k a r p t q ws (Cursor dp dt trace db) witness =
     case authenticated sig k a t ws dt witness of
         Witness (Is w) kw x Refl ->

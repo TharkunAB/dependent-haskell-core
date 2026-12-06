@@ -2,12 +2,18 @@
 {-# LANGUAGE NoListTuplePuns #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | Call-by-name reduction of the second kernel, with values and
-determinism.
+{- | Call-by-name reduction of the second kernel, with values, endpoint
+uniqueness, target recovery, and determinism in arbitrary contexts.
 
-See Note [Reduction with expressions in types].
+The mutually recursive GADTs ('Step', 'Value', 'CastRValue',
+'PrimFieldReduction', 'PackedWitness') live in "DHCore.Dep.Typing" and are
+re-exported here. See Note [Reduction with expressions in types].
 -}
 module DHCore.Dep.Step (
+    SameKindTag (..),
+    sameKindTagDec (..),
+    shiftSameKindTag (..),
+    substSameKindTag (..),
     PackedWitness (..),
     witnessOfPack (..),
     pushedParts (..),
@@ -33,16 +39,27 @@ module DHCore.Dep.Step (
     Step (..),
     Star (..),
     StepsTo,
+    Eq2 (..),
+    funViewUnique (..),
+    coUnique (..),
+    coArgsUnique (..),
+    rcoUnique (..),
+    rcoArgsUnique (..),
     valueNoStep (..),
     stepUnique (..),
+    fieldTarget (..),
+    stepTarget (..),
 ) where
 
+import DHCore.Dep.Context (coEnds, isConSpineVal, lookupEntryUnique, rcoEnds)
 import DHCore.Dep.Ends
-import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
+import DHCore.Dep.Fresh (neqIrrefl)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
+import DHCore.Dep.Retained (FunView (..))
 import DHCore.Dep.Sig
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax
+import DHCore.Dep.Typing
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
@@ -52,9 +69,19 @@ import GHC.List (List)
 {- Note [Reduction with expressions in types]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 The reduction is call by name, as in Pico (Eisenberg's thesis, section
-5.7). A beta step, a @let@ and a @fix@ substitute the argument with
-'termRepl': its 'reflect' at type positions, because any variable of an
-index datatype type can occur in a type.
+5.7, Figure 5.7). A beta step, a @let@ and a @fix@ substitute the argument
+with 'termRepl': its 'reflect' at type positions, because any variable of
+an index datatype type can occur in a type.
+
+The step judgment @Step sig g e e'@ is indexed by the typing context @g@,
+matching Pico. Every rule that inspects the target of a cast ('SPush',
+'SCastCon', 'SPushRCon', 'CRVNew', 'CRVCast', 'SPushRTApp', 'SPushRTAppK',
+'SPushRTAppArr', 'SLitCaseCast', 'FieldDropsCast') carries a coercion
+typing premise ('CoHas' or 'RCoHas') in @g@, and package-cast push steps
+carry 'SameKindTag'. Endpoint uniqueness ('coUnique', 'rcoUnique') holds
+unconditionally in every context @g@, so determinism ('stepUnique'),
+value-step disjointness ('valueNoStep'), and preservation ('preserveOpen',
+Theorem C.46) all hold in every context without a coercion-free assumption.
 
 A cast does not step to its body in general, because a coercion that
 contains 'CoStep' relates two different types. The nominal cast steps are:
@@ -66,26 +93,26 @@ contains 'CoStep' relates two different types. The nominal cast steps are:
   * 'SCastPack': the payload of a package is a value. The nominal cast
     becomes a representational cast on the whole package;
   * 'SCastCon': the body is a constructor and the coercion target is a
-    spine headed by 'TCast' or 'TFam' ('IsCastSpine'). The nominal cast downgrades to
-    a representational cast via 'RCoSub' ('CRVCast');
+    spine headed by 'TCast', 'TFam', or 'THidden' ('IsCastSpine'). The
+    nominal cast downgrades to a representational cast via 'RCoSub'
+    ('CRVCast');
   * 'SCastNomR': the body is a representational-cast value. The nominal
     cast collapses into the representational cast via 'RCoSub';
   * 'SPush': the body is a constructor and the coercion target is a
     datatype spine ('IsConSpine'). The cast moves into the fields,
     dependent existentials, and equation coercions ('CoField'), as in the
-    rule @S_KPush@ of Pico (section 5.9). The target type arguments come
-    from the coercion ('coRight'). See Note [The push into a GADT
+    rule @S_KPush@ of Pico (section 5.9). See Note [The push into a GADT
     constructor].
 
 Representational casts ('ECastR') keep a value on lambdas ('CRVLam'), on
 constructors whose target type is a different type constructor (a newtype,
-'CRVNew'), and on constructors whose target type is a 'TCast'-headed spine
+'CRVNew'), on constructors whose target type is an opaque cast/family spine
 ('CRVCast'), and on packages whose payload is a value ('CRVPack').
-Nested representational casts compose ('SCastRTrans'), a cast
-of a constructor targeting the same datatype pushes into its slots
+Nested representational casts compose ('SCastRTrans'), a cast of a
+constructor targeting the same datatype pushes into its slots
 ('SPushRCon'), and elimination of a cast lambda pushes the cast through
 the application ('SPushRApp', 'SPushRAppR', 'SPushRTApp', 'SPushRTAppK',
-'SPushRTAppArr', 'SPushRCoApp').
+'SPushRTAppArr', 'SPushRCoApp', 'SPushRCoAppR').
 
 A match on a cast scrutinee steps the scrutinee first, so the push rule
 also covers @S_KPush@ for matches. A retained match keeps the index of its
@@ -106,63 +133,6 @@ advances that occurrence alone. At a value, determinism identifies
 the terminal package and its witness. The field can then be released
 at the instantiated schema. See DHCore.Dep.Trace.
 -}
-
--- | The known witness of a concrete package WHNF, optionally behind a cast.
-type PackedWitness :: Sig -> Expr -> Ty -> Ty -> Type
-data PackedWitness sig p schema w where
-    BareWitness :: Value sig e -> PackedWitness sig (EPack schema w e) schema w
-    CastWitness :: Value sig e -> PackedWitness sig (ECastR (EPack (TExists f k1 b1) w e) co) (TExists h k2 b2) (PushedWitness f k1 b1 k2 w e co)
-
--- | Recover the witness carried by the observed package syntax.
-witnessOfPack :: foreach (p :: Expr) (schema :: Ty) -> PackedWitness sig p schema w -> Is w
-witnessOfPack (EPack _ w _) _ (BareWitness _) = Is w
-witnessOfPack (ECastR (EPack (TExists f k1 b1) w e) co) (TExists _ k2 b2) (CastWitness _) = case pushedParts f k1 b1 k2 b2 w e co of Is2 w2 _ -> Is w2
-
--- | The values at function types.
-type LamValue :: Expr -> Type
-data LamValue e where
-    LVLam :: LamValue (ELam a b)
-    LVLamR :: LamValue (ELamR vis a b)
-    LVTLam :: LamValue (ETLam k b)
-    LVCoLam :: LamValue (ECoLam t1 t2 b)
-    LVCoLamR :: LamValue (ECoLamR t1 t2 b)
-
--- | A representational cast that is itself a value (does not step).
-type CastRValue :: Sig -> Expr -> RCo -> Type
-data CastRValue sig v rco where
-    CRVLam :: LamValue v -> CastRValue sig v rco
-    CRVMatch :: CastRValue sig (EMatch m) rco
-    CRVLit :: CastRValue sig (ELit l) rco
-    CRVPack :: Value sig v -> CastRValue sig (EPack schema w v) rco
-    CRVNew ::
-        FieldsReady ELit ord es ->
-        Neq d d' ->
-        conEndOf (rcoRight sig rco) :~: IsConSpine d' ts' ->
-        CastRValue sig (ECon d j ts ord xs kos es) rco
-    CRVCast ::
-        FieldsReady ELit ord es ->
-        conEndOf (rcoRight sig rco) :~: IsCastSpine ->
-        CastRValue sig (ECon d j ts ord xs kos es) rco
-
--- | A primitive field steps or removes the cast on an observed literal.
-type PrimFieldReduction :: Sig -> Expr -> Expr -> Type
-data PrimFieldReduction sig e e' where
-    FieldReduces :: Step sig e e' -> PrimFieldReduction sig e e'
-    FieldDropsCast :: PrimFieldReduction sig (ECastR (ELit l) r) (ELit l)
-
--- | Closed values.
-type Value :: Sig -> Expr -> Type
-data Value sig e where
-    VLam :: Value sig (ELam a b)
-    VLamR :: Value sig (ELamR vis a b)
-    VTLam :: Value sig (ETLam k b)
-    VCoLam :: Value sig (ECoLam t1 t2 b)
-    VCoLamR :: Value sig (ECoLamR t1 t2 b)
-    VLit :: Value sig (ELit l)
-    VCon :: FieldsReady ELit ord es -> Value sig (ECon d i ts ord xs kos es)
-    VMatch :: Value sig (EMatch m)
-    VPack :: Value sig v -> Value sig (EPack schema w v)
-    VCastR :: CastRValue sig v rco -> Value sig (ECastR v rco)
 
 {- Note [The push into a GADT constructor]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -186,342 +156,241 @@ and equation slots demand 'RNom') and fields use representational 'ECastR'
 with 'RCoField'.
 -}
 
-{- | The existential types of a pushed constructor: walk the telescope from
-slot type @k@ on. See Note [The push into a GADT constructor].
--}
-pushXs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List Ty -> List RArg -> List Expr -> List Ty
-pushXs [] _ _ _ _ _ _ _ = []
-pushXs (SEx KType : slots) j co (x : xs) k xs0 kos0 es0 = x : pushXs slots j co xs k xs0 kos0 es0
-pushXs (SEx (KUnboxed _) : slots) j co (x : xs) k xs0 kos0 es0 = x : pushXs slots j co xs k xs0 kos0 es0
-pushXs (SEx KType : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] k xs0 kos0 es0
-pushXs (SEx (KUnboxed _) : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] k xs0 kos0 es0
-pushXs (SEx (KTy _) : slots) j co (x : xs) k xs0 kos0 es0 =
-    TTm (ECast (unreflect x) (CoField j k xs0 kos0 es0 co)) : pushXs slots j co xs (Succ k) xs0 kos0 es0
-pushXs (SEx (KTy _) : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] (Succ k) xs0 kos0 es0
-pushXs (SEx (KFun _ _ _) : slots) j co (x : xs) k xs0 kos0 es0 =
-    TCast x (RCoSym (RCoSub (CoField j k xs0 kos0 es0 co))) : pushXs slots j co xs (Succ k) xs0 kos0 es0
-pushXs (SEx (KFun _ _ _) : slots) j co [] k xs0 kos0 es0 = pushXs slots j co [] (Succ k) xs0 kos0 es0
-pushXs (SEq _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ (Succ k)) xs0 kos0 es0
-pushXs (SEqR _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ (Succ k)) xs0 kos0 es0
-pushXs (SField _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ k) xs0 kos0 es0
-pushXs (SPrimField _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ k) xs0 kos0 es0
-pushXs (SRField _ : slots) j co xs k xs0 kos0 es0 = pushXs slots j co xs (Succ k) xs0 kos0 es0
+-- | Pair of propositional equalities.
+type Eq2 :: a -> a -> b -> b -> Type
+data Eq2 x y u v where
+    Eq2 :: x :~: y -> u :~: v -> Eq2 x y u v
 
-{- | The equation coercions of a pushed constructor: walk the telescope
-from slot type @k@ on. See Note [The push into a GADT constructor].
--}
-pushKos :: List Slot -> Nat -> Co -> List Ty -> Nat -> List RArg -> List Expr -> List RArg -> List Expr -> List RArg
-pushKos [] _ _ _ _ _ _ _ _ = []
-pushKos (SEx KType : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
-pushKos (SEx (KUnboxed _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs k kos es kos0 es0
-pushKos (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
-pushKos (SEx (KFun _ _ _) : slots) j co xs k kos es kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
-pushKos (SEq _ : slots) j co xs k (c : kos) es kos0 es0 =
-    pushEvidenceNom j co xs k kos0 es0 c : pushKos slots j co xs (Succ (Succ k)) kos es kos0 es0
-pushKos (SEqR _ : slots) j co xs k (c : kos) es kos0 es0 =
-    pushEvidenceNom j co xs k kos0 es0 c : pushKos slots j co xs (Succ (Succ k)) kos es kos0 es0
-pushKos (SEq _ : slots) j co xs k [] es kos0 es0 = pushKos slots j co xs (Succ (Succ k)) [] es kos0 es0
-pushKos (SEqR _ : slots) j co xs k [] es kos0 es0 = pushKos slots j co xs (Succ (Succ k)) [] es kos0 es0
-pushKos (SField _ : slots) j co xs k kos (_ : es) kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
-pushKos (SPrimField _ : slots) j co xs k kos (_ : es) kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
-pushKos (SField _ : slots) j co xs k kos [] kos0 es0 = pushKos slots j co xs (Succ k) kos [] kos0 es0
-pushKos (SPrimField _ : slots) j co xs k kos [] kos0 es0 = pushKos slots j co xs (Succ k) kos [] kos0 es0
-pushKos (SRField _ : slots) j co xs k kos (_ : es) kos0 es0 = pushKos slots j co xs (Succ k) kos es kos0 es0
-pushKos (SRField _ : slots) j co xs k kos [] kos0 es0 = pushKos slots j co xs (Succ k) kos [] kos0 es0
+-- | A function-type view determines the domain and body uniquely.
+funViewUnique :: FunView t a1 b1 -> FunView t a2 b2 -> Eq2 a1 a2 b1 b2
+funViewUnique OrdinaryFun OrdinaryFun = Eq2 Refl Refl
+funViewUnique RetainedFun RetainedFun = Eq2 Refl Refl
 
-{- | The fields of a pushed constructor: walk the telescope from slot type
-@k@ on. The field at slot type @k@ is cast with @CoField j k xs kos0 es0 co@.
--}
-pushEs :: List Slot -> Nat -> Co -> List Ty -> Nat -> List RArg -> List Expr -> List RArg -> List Expr -> List Expr
-pushEs [] _ _ _ _ _ _ _ _ = []
-pushEs (SEx KType : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
-pushEs (SEx (KUnboxed _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs k kos es kos0 es0
-pushEs (SEx (KTy _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs (Succ k) kos es kos0 es0
-pushEs (SEx (KFun _ _ _) : slots) j co xs k kos es kos0 es0 = pushEs slots j co xs (Succ k) kos es kos0 es0
-pushEs (SEq _ : slots) j co xs k (_ : kos) es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) kos es kos0 es0
-pushEs (SEqR _ : slots) j co xs k (_ : kos) es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) kos es kos0 es0
-pushEs (SEq _ : slots) j co xs k [] es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) [] es kos0 es0
-pushEs (SEqR _ : slots) j co xs k [] es kos0 es0 = pushEs slots j co xs (Succ (Succ k)) [] es kos0 es0
-pushEs (SField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
-pushEs (SPrimField _ : slots) j co xs k kos (e : es) kos0 es0 = e : pushEs slots j co xs (Succ k) kos es kos0 es0
-pushEs (SField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
-pushEs (SPrimField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
-pushEs (SRField _ : slots) j co xs k kos (e : es) kos0 es0 = ECast e (CoField j k xs kos0 es0 co) : pushEs slots j co xs (Succ k) kos es kos0 es0
-pushEs (SRField _ : slots) j co xs k kos [] kos0 es0 = pushEs slots j co xs (Succ k) kos [] kos0 es0
+-- | Nominal coercion endpoints are unique in every context @g@.
+coUnique :: CoHas sig g co t1 t2 -> CoHas sig g co u1 u2 -> Eq2 t1 u1 t2 u2
+coUnique CRefl CRefl = Eq2 Refl Refl
+coUnique (CSym d1) (CSym d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CTrans a1 b1) (CTrans a2 b2) = case coUnique a1 a2 of
+    Eq2 Refl _ -> case coUnique b1 b2 of
+        Eq2 _ Refl -> Eq2 Refl Refl
+coUnique (CVar l1) (CVar l2) = case lookupEntryUnique l1 l2 of
+    Refl -> Eq2 Refl Refl
+coUnique (CFamily lf1 li1 _ _) (CFamily lf2 li2 _ _) = case lookupUnique lf1 lf2 of
+    Refl -> case lookupUnique li1 li2 of
+        Refl -> Eq2 Refl Refl
+coUnique (CFamilyCong _ ds1 _ _) (CFamilyCong _ ds2 _ _) = case coArgsUnique ds1 ds2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CCon ds1) (CCon ds2) = case coArgsUnique ds1 ds2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CApp f1 a1 _ _) (CApp f2 a2 _ _) = case coUnique f1 f2 of
+    Eq2 Refl Refl -> case coUnique a1 a2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAppL _ _ d1) (CAppL _ _ d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAppR _ _ d1) (CAppR _ _ d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CPro ds1) (CPro ds2) = case coArgsUnique ds1 ds2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CStep _ _) (CStep _ _) = Eq2 Refl Refl
+coUnique (CNthCon d1 e11 e12 l11 l12) (CNthCon d2 e21 e22 l21 l22) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> case e11 of
+        Refl -> case e21 of
+            Refl -> case e12 of
+                Refl -> case e22 of
+                    Refl -> case lookupUnique l11 l21 of
+                        Refl -> case lookupUnique l12 l22 of
+                            Refl -> Eq2 Refl Refl
+coUnique (CNthCon d1 e11 _ _ _) (CNthPro d2 _ _) = case coUnique d1 d2 of
+    Eq2 Refl _ -> case e11 of {}
+coUnique (CNthPro d1 _ _) (CNthCon d2 e21 _ _ _) = case coUnique d1 d2 of
+    Eq2 Refl _ -> case e21 of {}
+coUnique (CNthPro d1 l11 l12) (CNthPro d2 l21 l22) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> case lookupUnique l11 l21 of
+        Refl -> case lookupUnique l12 l22 of
+            Refl -> Eq2 Refl Refl
+coUnique (CField d1 e11 e12 ld1 lj1 _ _ i11 i12) (CField d2 e21 e22 ld2 lj2 _ _ i21 i22) =
+    case coUnique d1 d2 of
+        Eq2 Refl Refl -> case e11 of
+            Refl -> case e21 of
+                Refl -> case e12 of
+                    Refl -> case e22 of
+                        Refl -> case lookupUnique ld1 ld2 of
+                            Refl -> case lookupUnique lj1 lj2 of
+                                Refl -> case i11 of
+                                    Refl -> case i21 of
+                                        Refl -> case i12 of
+                                            Refl -> case i22 of
+                                                Refl -> Eq2 Refl Refl
+coUnique (CCaseR i1 r1 s1 ks1 _ _) (CCaseR i2 r2 s2 ks2 _ _) =
+    case coUnique i1 i2 of
+        Eq2 Refl Refl -> case coUnique r1 r2 of
+            Eq2 Refl Refl -> case coUnique s1 s2 of
+                Eq2 Refl Refl -> case coArgsUnique ks1 ks2 of
+                    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CCase r1 s1 ks1 _ _) (CCase r2 s2 ks2 _ _) =
+    case coUnique r1 r2 of
+        Eq2 Refl Refl -> case coUnique s1 s2 of
+            Eq2 Refl Refl -> case coArgsUnique ks1 ks2 of
+                Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CCall ds1) (CCall ds2) = case coArgsUnique ds1 ds2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CArr _ a1 b1) (CArr _ a2 b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case coUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAllFunBody fc1 _ _) (CAllFunBody fc2 _ _) = case coUnique fc1 fc2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAllIndexDom dc1 _ _ _) (CAllIndexDom dc2 _ _ _) = case coUnique dc1 dc2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAllFunFlag fc1 _ _ _) (CAllFunFlag fc2 _ _ _) = case coUnique fc1 fc2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAll _ _ d1) (CAll _ _ d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CExists d1 _ _) (CExists d2 _ _) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CPi _ _ _ _ d1) (CPi _ _ _ _ d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CPiD _ a1 _ _ _ _ b1) (CPiD _ a2 _ _ _ _ b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case coUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CPiDom d1) (CPiDom d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CDom v11 v12 d1) (CDom v21 v22 d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> case funViewUnique v11 v21 of
+        Eq2 Refl _ -> case funViewUnique v12 v22 of
+            Eq2 Refl _ -> Eq2 Refl Refl
+coUnique (CCod d1) (CCod d2) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CInst d1 a1 _ _) (CInst d2 a2 _ _) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> case coUnique a1 a2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CInstR d1 a1 _ _) (CInstR d2 a2 _ _) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> case coUnique a1 a2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CCoInst d1 _ _) (CCoInst d2 _ _) = case coUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CGReflFun _) (CGReflFun _) = Eq2 Refl Refl
+coUnique (CGRefl _ _) (CGRefl _ _) = Eq2 Refl Refl
+coUnique (CFieldR d1 e11 e12 ld1 lj1 _ _ _ i11 i12) (CFieldR d2 e21 e22 ld2 lj2 _ _ _ i21 i22) =
+    case rcoUnique d1 d2 of
+        Eq2 Refl Refl -> case e11 of
+            Refl -> case e21 of
+                Refl -> case e12 of
+                    Refl -> case e22 of
+                        Refl -> case lookupUnique ld1 ld2 of
+                            Refl -> case lookupUnique lj1 lj2 of
+                                Refl -> case i11 of
+                                    Refl -> case i21 of
+                                        Refl -> case i12 of
+                                            Refl -> case i22 of
+                                                Refl -> Eq2 Refl Refl
+coUnique (CCoArrL d1) (CCoArrL d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CCoArrR d1) (CCoArrR d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+coUnique (CAllDom d1) (CAllDom d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
 
--- | The existential types of a constructor pushed through a representational cast.
-pushXsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List Ty -> List RArg -> List Expr -> List Ty
-pushXsR [] _ _ _ _ _ _ _ = []
-pushXsR (SEx KType : slots) j rco (x : xs) k xs0 kos0 es0 = x : pushXsR slots j rco xs k xs0 kos0 es0
-pushXsR (SEx (KUnboxed _) : slots) j rco (x : xs) k xs0 kos0 es0 = x : pushXsR slots j rco xs k xs0 kos0 es0
-pushXsR (SEx KType : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] k xs0 kos0 es0
-pushXsR (SEx (KUnboxed _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] k xs0 kos0 es0
-pushXsR (SEx (KTy _) : slots) j rco (x : xs) k xs0 kos0 es0 =
-    TTm (ECast (unreflect x) (CoFieldR j k xs0 kos0 es0 rco)) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
-pushXsR (SEx (KTy _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
-pushXsR (SEx (KFun _ _ _) : slots) j rco (x : xs) k xs0 kos0 es0 =
-    TCast x (RCoSym (RCoSub (CoFieldR j k xs0 kos0 es0 rco))) : pushXsR slots j rco xs (Succ k) xs0 kos0 es0
-pushXsR (SEx (KFun _ _ _) : slots) j rco [] k xs0 kos0 es0 = pushXsR slots j rco [] (Succ k) xs0 kos0 es0
-pushXsR (SEq _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
-pushXsR (SEqR _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ (Succ k)) xs0 kos0 es0
-pushXsR (SField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
-pushXsR (SPrimField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
-pushXsR (SRField _ : slots) j rco xs k xs0 kos0 es0 = pushXsR slots j rco xs (Succ k) xs0 kos0 es0
+-- | Nominal coercion argument list endpoints are unique in every context @g@.
+coArgsUnique :: CoArgs sig g kos ts1 us1 -> CoArgs sig g kos ts2 us2 -> Eq2 ts1 ts2 us1 us2
+coArgsUnique CoArgsNil CoArgsNil = Eq2 Refl Refl
+coArgsUnique (CoArgsCons c1 r1) (CoArgsCons c2 r2) = case coUnique c1 c2 of
+    Eq2 Refl Refl -> case coArgsUnique r1 r2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
 
--- | The equation coercions of a constructor pushed through a representational cast.
-pushKosR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List RArg -> List Expr -> List RArg -> List Expr -> List RArg
-pushKosR [] _ _ _ _ _ _ _ _ = []
-pushKosR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
-pushKosR (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs k kos es kos0 es0
-pushKosR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
-pushKosR (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
-pushKosR (SEq _ : slots) j rco xs k (c : kos) es kos0 es0 =
-    pushEvidenceRep j rco xs k kos0 es0 c : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
-pushKosR (SEqR _ : slots) j rco xs k (c : kos) es kos0 es0 =
-    pushEvidenceRep j rco xs k kos0 es0 c : pushKosR slots j rco xs (Succ (Succ k)) kos es kos0 es0
-pushKosR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
-pushKosR (SEqR _ : slots) j rco xs k [] es kos0 es0 = pushKosR slots j rco xs (Succ (Succ k)) [] es kos0 es0
-pushKosR (SField _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
-pushKosR (SPrimField _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
-pushKosR (SField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
-pushKosR (SPrimField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
-pushKosR (SRField _ : slots) j rco xs k kos (_ : es) kos0 es0 = pushKosR slots j rco xs (Succ k) kos es kos0 es0
-pushKosR (SRField _ : slots) j rco xs k kos [] kos0 es0 = pushKosR slots j rco xs (Succ k) kos [] kos0 es0
+-- | Representational coercion endpoints are unique in every context @g@.
+rcoUnique :: RCoHas sig g rco t1 t2 -> RCoHas sig g rco u1 u2 -> Eq2 t1 u1 t2 u2
+rcoUnique RCRefl RCRefl = Eq2 Refl Refl
+rcoUnique (RCVar l1) (RCVar l2) = case lookupEntryUnique l1 l2 of
+    Refl -> Eq2 Refl Refl
+rcoUnique (RCCoArrRR d1) (RCCoArrRR d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCCoArrLR d1) (RCCoArrLR d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCSym d1) (RCSym d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCTrans a1 b1) (RCTrans a2 b2) = case rcoUnique a1 a2 of
+    Eq2 Refl _ -> case rcoUnique b1 b2 of
+        Eq2 _ Refl -> Eq2 Refl Refl
+rcoUnique (RCSub d1) (RCSub d2) = coUnique d1 d2
+rcoUnique (RCNew l1 _) (RCNew l2 _) = case lookupUnique l1 l2 of
+    Refl -> Eq2 Refl Refl
+rcoUnique (RCArr _ a1 b1) (RCArr _ a2 b2) = case rcoUnique a1 a2 of
+    Eq2 Refl Refl -> case rcoUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCAll _ _ d1) (RCAll _ _ d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCExists d1 _ _) (RCExists d2 _ _) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique RCReplay{} RCReplay{} = Eq2 Refl Refl
+rcoUnique RCPackKind{} RCPackKind{} = Eq2 Refl Refl
+rcoUnique RCPackKind{} RCPackField{} = Eq2 Refl Refl
+rcoUnique RCPackField{} RCPackKind{} = Eq2 Refl Refl
+rcoUnique RCPackField{} RCPackField{} = Eq2 Refl Refl
+rcoUnique (RCPi _ _ _ _ d1) (RCPi _ _ _ _ d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCPiD _ a1 _ _ _ _ b1) (RCPiD _ a2 _ _ _ _ b2) = case coUnique a1 a2 of
+    Eq2 Refl Refl -> case rcoUnique b1 b2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCCon _ _ ds1) (RCCon _ _ ds2) = case rcoArgsUnique ds1 ds2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCApp f1 a1 _ _) (RCApp f2 a2 _ _) = case rcoUnique f1 f2 of
+    Eq2 Refl Refl -> case coUnique a1 a2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCFunDom v11 v12 d1) (RCFunDom v21 v22 d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> case funViewUnique v11 v21 of
+        Eq2 Refl _ -> case funViewUnique v12 v22 of
+            Eq2 Refl _ -> Eq2 Refl Refl
+rcoUnique (RCFunInst v11 v12 d1 _) (RCFunInst v21 v22 d2 _) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> case funViewUnique v11 v21 of
+        Eq2 _ Refl -> case funViewUnique v12 v22 of
+            Eq2 _ Refl -> Eq2 Refl Refl
+rcoUnique (RCDom d1) (RCDom d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCCod d1) (RCCod d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCInst d1 _) (RCInst d2 _) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCInstK d1 _) (RCInstK d2 _) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCInstArr d1 _) (RCInstArr d2 _) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCPiDom d1) (RCPiDom d2) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCInstR d1 _) (RCInstR d2 _) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCCoInst d1 _) (RCCoInst d2 _) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCCoInstR d1 _) (RCCoInstR d2 _) = case rcoUnique d1 d2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
+rcoUnique (RCField d1 e11 e12 ld1 lj1 _ _ _ i11 i12) (RCField d2 e21 e22 ld2 lj2 _ _ _ i21 i22) =
+    case rcoUnique d1 d2 of
+        Eq2 Refl Refl -> case e11 of
+            Refl -> case e21 of
+                Refl -> case e12 of
+                    Refl -> case e22 of
+                        Refl -> case lookupUnique ld1 ld2 of
+                            Refl -> case lookupUnique lj1 lj2 of
+                                Refl -> case i11 of
+                                    Refl -> case i21 of
+                                        Refl -> case i12 of
+                                            Refl -> case i22 of
+                                                Refl -> Eq2 Refl Refl
 
--- | The fields of a constructor pushed through a representational cast.
-pushEsR :: List Slot -> Nat -> RCo -> List Ty -> Nat -> List RArg -> List Expr -> List RArg -> List Expr -> List Expr
-pushEsR [] _ _ _ _ _ _ _ _ = []
-pushEsR (SEx KType : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
-pushEsR (SEx (KUnboxed _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs k kos es kos0 es0
-pushEsR (SEx (KTy _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
-pushEsR (SEx (KFun _ _ _) : slots) j rco xs k kos es kos0 es0 = pushEsR slots j rco xs (Succ k) kos es kos0 es0
-pushEsR (SEq _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
-pushEsR (SEqR _ : slots) j rco xs k (_ : kos) es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) kos es kos0 es0
-pushEsR (SEq _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
-pushEsR (SEqR _ : slots) j rco xs k [] es kos0 es0 = pushEsR slots j rco xs (Succ (Succ k)) [] es kos0 es0
-pushEsR (SField _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
-pushEsR (SPrimField _ : slots) j rco xs k kos (e : es) kos0 es0 = e : pushEsR slots j rco xs (Succ k) kos es kos0 es0
-pushEsR (SField _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs (Succ k) kos [] kos0 es0
-pushEsR (SPrimField _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs (Succ k) kos [] kos0 es0
-pushEsR (SRField _ : slots) j rco xs k kos (e : es) kos0 es0 = ECastR e (RCoField j k xs kos0 es0 rco) : pushEsR slots j rco xs (Succ k) kos es kos0 es0
-pushEsR (SRField _ : slots) j rco xs k kos [] kos0 es0 = pushEsR slots j rco xs (Succ k) kos [] kos0 es0
+-- | Representational coercion argument list endpoints are unique in every context @g@.
+rcoArgsUnique :: RCoArgs sig g rargs rs1 ts1 us1 -> RCoArgs sig g rargs rs2 ts2 us2 -> Eq2 ts1 ts2 us1 us2
+rcoArgsUnique RCoArgsNil RCoArgsNil = Eq2 Refl Refl
+rcoArgsUnique (RCoArgsNom c1 r1) (RCoArgsNom c2 r2) = case coUnique c1 c2 of
+    Eq2 Refl Refl -> case rcoArgsUnique r1 r2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoArgsUnique (RCoArgsRep c1 r1) (RCoArgsRep c2 r2) = case rcoUnique c1 c2 of
+    Eq2 Refl Refl -> case rcoArgsUnique r1 r2 of
+        Eq2 Refl Refl -> Eq2 Refl Refl
+rcoArgsUnique (RCoArgsPhant r1) (RCoArgsPhant r2) = case rcoArgsUnique r1 r2 of
+    Eq2 Refl Refl -> Eq2 Refl Refl
 
-{- | Apply an alternative to the existential types, the equation coercions
-and the fields of a construction, in telescope order.
--}
-applyEvidence :: Expr -> RArg -> Expr
-applyEvidence f (RANom c) = ECoApp f c
-applyEvidence f (RARep r) = ECoAppR f r
-applyEvidence f (RAPhant t _) = ECoAppR f (RCoRefl t)
-
--- | Apply the arguments specified by the constructor telescope.
-applySlots :: List Slot -> Expr -> List Ty -> List RArg -> List Expr -> Expr
-applySlots [] f _ _ _ = f
-applySlots (SEx _ : slots) f (x : xs) kos es = applySlots slots (ETApp f x) xs kos es
-applySlots (SEx _ : _) f [] _ _ = f
-applySlots (SEq _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f c) xs kos es
-applySlots (SEqR _ : slots) f xs (c : kos) es = applySlots slots (applyEvidence f c) xs kos es
-applySlots (SEq _ : _) f _ [] _ = f
-applySlots (SEqR _ : _) f _ [] _ = f
-applySlots (SField _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
-applySlots (SPrimField _ : slots) f xs kos (e : es) = applySlots slots (EApp f (ELam TMatchability (shiftE Zero e))) xs kos es
-applySlots (SField _ : _) f _ _ [] = f
-applySlots (SPrimField _ : _) f _ _ [] = f
-applySlots (SRField _ : slots) f xs kos (e : es) = applySlots slots (EApp f e) xs kos es
-applySlots (SRField _ : _) f _ _ [] = f
-
--- | 'applySlots' on the tags of a telescope. See 'SlotTag'.
-applyOrd :: List SlotTag -> Expr -> List Ty -> List RArg -> List Expr -> Expr
-applyOrd [] f _ _ _ = f
-applyOrd (TagTy : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
-applyOrd (TagTy : _) f [] _ _ = f
-applyOrd (TagTyK : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
-applyOrd (TagTyK : _) f [] _ _ = f
-applyOrd (TagTyArr : ord) f (x : xs) kos es = applyOrd ord (ETApp f x) xs kos es
-applyOrd (TagTyArr : _) f [] _ _ = f
-applyOrd (TagCo : ord) f xs (c : kos) es = applyOrd ord (applyEvidence f c) xs kos es
-applyOrd (TagCo : _) f _ [] _ = f
-applyOrd (TagTm : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
-applyOrd (TagPrim : ord) f xs kos (e : es) = applyOrd ord (EApp f (ELam TMatchability (shiftE Zero e))) xs kos es
-applyOrd (TagTm : _) f _ _ [] = f
-applyOrd (TagPrim : _) f _ _ [] = f
-applyOrd (TagRet : ord) f xs kos (e : es) = applyOrd ord (EApp f e) xs kos es
-applyOrd (TagRet : _) f _ _ [] = f
-
--- | One call-by-name step. See Note [Reduction with expressions in types].
-type Step :: Sig -> Expr -> Expr -> Type
-data Step sig e e' where
-    SConField :: FieldStep ELit (PrimFieldReduction sig) ord es fs -> Step sig (ECon d i ts ord xs kos es) (ECon d i ts ord xs kos fs)
-    SBeta :: Step sig (EApp (ELam a b) e) (substE Zero (termRepl e) b)
-    SBetaR :: Step sig (EApp (ELamR vis a b) e) (substE Zero (termRepl e) b)
-    STBeta :: Step sig (ETApp (ETLam k b) t) (substE Zero (typeRepl t) b)
-    SCoBeta :: Step sig (ECoApp (ECoLam t1 t2 b) co) (substE Zero (coerRepl co) b)
-    SCoBetaR :: Step sig (ECoAppR (ECoLamR t1 t2 b) co) (substE Zero (repRepl co) b)
-    SAppL :: Step sig f f' -> Step sig (EApp f e) (EApp f' e)
-    STAppL :: Step sig e e' -> Step sig (ETApp e t) (ETApp e' t)
-    SCoAppL :: Step sig f f' -> Step sig (ECoApp f co) (ECoApp f' co)
-    SCoAppLR :: Step sig f f' -> Step sig (ECoAppR f co) (ECoAppR f' co)
-    SUnpack :: TypeRetKind k -> Step sig (EUnpack (TExists f k b) p r body) (openPackBody (THidden p) (EPrivateField (TExists f k b) p p) body)
-    SSuspendScrut :: Step sig cur cur' -> Step sig (EPrivateField schema orig cur) (EPrivateField schema orig cur')
-    SSuspendPack ::
-        TypeRetKind k ->
-        Value sig e ->
-        Step
-            sig
-            (EPrivateField (TExists h k b) orig (EPack schema w e))
-            (ECastR e (RCoReplay (instTy b w) (instTy b (THidden orig)) orig (EPack schema w e)))
-    SSuspendCast ::
-        TypeRetKind k ->
-        Value sig e ->
-        Step
-            sig
-            (EPrivateField (TExists h k b) orig (ECastR (EPack (TExists f k1 b1) w e) co))
-            (ECastR (PushedPayload f k1 b1 k b w e co) (RCoReplay (instTy b (PushedWitness f k1 b1 k w e co)) (instTy b (THidden orig)) orig (ECastR (EPack (TExists f k1 b1) w e) co)))
-    SObservedScrut :: Step sig p q -> Step sig (EObservedCase schema orig p r arms) (EObservedCase schema orig q r arms)
-    SObservedPack ::
-        Value sig e ->
-        Step
-            sig
-            (EObservedCase schema orig (EPack declared w e) r arms)
-            (ECase e r (openPackArms w (EObservedField schema orig (EPack declared w e)) arms))
-    SObservedCast ::
-        Value sig e ->
-        Step
-            sig
-            (EObservedCase (TExists h k2 b2) orig (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
-            ( ECase
-                (PushedPayload f k1 b1 k2 b2 w e co)
-                r
-                (openPackArms (PushedWitness f k1 b1 k2 w e co) (EObservedField (TExists h k2 b2) orig (ECastR (EPack (TExists f k1 b1) w e) co)) arms)
-            )
-    SObservedFieldScrut :: Step sig cur next -> Step sig (EObservedField schema cur terminal) (EObservedField schema next terminal)
-    SObservedFieldPack :: Value sig e -> Step sig (EObservedField schema (EPack declared w e) terminal) e
-    SObservedFieldCast ::
-        Value sig e ->
-        Step
-            sig
-            (EObservedField (TExists h k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) terminal)
-            (PushedPayload f k1 b1 k2 b2 w e co)
-    SNestedScrut :: Step sig p q -> Step sig (EUnpackNested schema p r arms) (EUnpackNested schema q r arms)
-    SNestedPack ::
-        Value sig e ->
-        Step
-            sig
-            (EUnpackNested (TExists h k inner) (EPack declared w e) r arms)
-            (EUnpackCase (instTy inner w) e r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
-    SNestedCast ::
-        Value sig e ->
-        Step
-            sig
-            (EUnpackNested (TExists h k2 inner) (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
-            (EUnpackCase (instTy inner (PushedWitness f k1 b1 k2 w e co)) (PushedPayload f k1 b1 k2 inner w e co) r (substEs (Succ Zero) (shiftRepl Zero (typeRepl (PushedWitness f k1 b1 k2 w e co))) arms))
-    SOpenCaseScrut :: Step sig p p' -> Step sig (EUnpackCase schema p r arms) (EUnpackCase schema p' r arms)
-    SOpenCasePack :: Value sig e -> Step sig (EUnpackCase schema (EPack declared w e) r arms) (ECase e r (substEs Zero (typeRepl w) arms))
-    SOpenCaseCast ::
-        Value sig e ->
-        Step
-            sig
-            (EUnpackCase (TExists h k2 b2) (ECastR (EPack (TExists f k1 b1) w e) co) r arms)
-            (ECase (PushedPayload f k1 b1 k2 b2 w e co) r (substEs Zero (typeRepl (PushedWitness f k1 b1 k2 w e co)) arms))
-    SUnpackPack :: Step sig (EUnpackPack schema w payload body) (openPackBody w payload body)
-    SPackCong :: Step sig e e' -> Step sig (EPack schema w e) (EPack schema w e')
-    SCastCong :: Step sig e e' -> Step sig (ECast e co) (ECast e' co)
-    SCastLam :: LamValue v -> Step sig (ECast v co) (ECastR v (RCoSub co))
-    SCastMatch :: Step sig (ECast (EMatch m) co) (ECastR (EMatch m) (RCoSub co))
-    SCastLit :: Step sig (ECast (ELit l) co) (ECastR (ELit l) (RCoSub co))
-    SCastPack :: Value sig v -> Step sig (ECast (EPack schema w v) co) (ECastR (EPack schema w v) (RCoSub co))
-    SCastCon ::
-        FieldsReady ELit ord es ->
-        conEndOf (coRight sig co) :~: IsCastSpine ->
-        Step sig (ECast (ECon d j ts ord xs kos es) co) (ECastR (ECon d j ts ord xs kos es) (RCoSub co))
-    SCastNomR :: CastRValue sig v rco -> Step sig (ECast (ECastR v rco) co) (ECastR v (RCoTrans rco (RCoSub co)))
-    SPush ::
-        FieldsReady ELit ord es ->
-        conEndOf (coRight sig co) :~: IsConSpine d ts' ->
-        Step
-            sig
-            (ECast (ECon d j ts ord xs kos es) co)
-            ( ECon
-                d
-                j
-                ts'
-                ord
-                (pushXsOrd ord j co xs Zero xs kos es)
-                (pushKosOrd ord j co xs Zero kos es kos es)
-                (pushEsOrd ord j co xs Zero kos es kos es)
-            )
-    SCastRCong :: Step sig e e' -> Step sig (ECastR e rco) (ECastR e' rco)
-    SCastRTrans :: CastRValue sig v r1 -> Step sig (ECastR (ECastR v r1) r2) (ECastR v (RCoTrans r1 r2))
-    SPushRCon ::
-        FieldsReady ELit ord es ->
-        conEndOf (rcoRight sig rco) :~: IsConSpine d ts' ->
-        Step
-            sig
-            (ECastR (ECon d j ts ord xs kos es) rco)
-            ( ECon
-                d
-                j
-                ts'
-                ord
-                (pushXsOrdR ord j rco xs Zero xs kos es)
-                (pushKosOrdR ord j rco xs Zero kos es kos es)
-                (pushEsOrdR ord j rco xs Zero kos es kos es)
-            )
-    SPushRApp ::
-        Step
-            sig
-            (EApp (ECastR (ELam a b) rco) e)
-            (ECastR (EApp (ELam a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
-    SPushRAppR ::
-        Step
-            sig
-            (EApp (ECastR (ELamR vis a b) rco) e)
-            (ECastR (EApp (ELamR vis a b) (ECastR e (RCoSym (RCoFunDom rco)))) (RCoFunInst rco e))
-    SPushRTApp ::
-        Step
-            sig
-            (ETApp (ECastR (ETLam KType b) rco) t)
-            (ECastR (ETApp (ETLam KType b) t) (RCoInst rco t))
-    SPushRTAppK ::
-        Step
-            sig
-            (ETApp (ECastR (ETLam (KTy a) b) rco) t)
-            (ECastR (ETApp (ETLam (KTy a) b) (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
-    SPushRTAppArr ::
-        Step
-            sig
-            (ETApp (ECastR (ETLam (KFun m k1 k2) b) rco) t)
-            (ECastR (ETApp (ETLam (KFun m k1 k2) b) (TCast t rco)) (RCoInstArr rco t))
-    SPushRCoApp ::
-        Step
-            sig
-            (ECoApp (ECastR (ECoLam t1 t2 b) rco) co)
-            (ECastR (ECoApp (ECoLam t1 t2 b) (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
-    SPushRCoAppR ::
-        Step
-            sig
-            (ECoAppR (ECastR (ECoLamR t1 t2 b) rco) co)
-            (ECastR (ECoAppR (ECoLamR t1 t2 b) (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco))))) (RCoRCoInst rco co))
-    SCase :: FieldsReady ELit ord es -> Lookup alts i alt -> Step sig (ECase (ECon d i ts ord xs kos es) r alts) (applyOrd ord alt xs kos es)
-    SCaseMatchScrut :: Step sig e e' -> Step sig (ECaseMatch e r m u) (ECaseMatch e' r m u)
-    SCaseMatchM :: Step sig (ECaseMatch (EMatch Matchable) r m u) m
-    SCaseMatchU :: Step sig (ECaseMatch (EMatch Unmatchable) r m u) u
-    SCaseMatchCastM :: Step sig (ECaseMatch (ECastR (EMatch Matchable) rco) r m u) m
-    SCaseMatchCastU :: Step sig (ECaseMatch (ECastR (EMatch Unmatchable) rco) r m u) u
-    SCaseLitScrut :: Step sig e e' -> Step sig (ECaseLit e r ks arms def) (ECaseLit e' r ks arms def)
-    SLitCase :: Step sig (ECaseLit (ELit l) r ks arms def) (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
-    SLitCaseCast :: Step sig (ECaseLit (ECastR (ELit l) rco) r ks arms def) (substE Zero (termRepl (ELit l)) (branchAt (findLit l ks) arms def))
-    SCaseScrut :: Step sig e e' -> Step sig (ECase e r alts) (ECase e' r alts)
-    SCaseR :: FieldsReady ELit ord es -> Lookup alts j alt -> Step sig (ECaseR i (ECon d j ts ord [] [] es) co r alts) (ECoApp (applyOrd ord alt [] [] es) co)
-    SCaseRScrut :: Step sig e e' -> Step sig (ECaseR i e co r alts) (ECaseR i e' (CoTrans co (CoStep e e')) r alts)
-    SLet :: Step sig (ELet a e b) (substE Zero (termRepl e) b)
-    SFix :: Step sig (EFix a e) (substE Zero (termRepl (EFix a e)) e)
-
--- | The reflexive and transitive closure of 'Step'.
-type StepsTo sig = Star (Step sig)
-
--- | A value does not step.
-valueNoStep :: Value sig e -> Step sig e e' -> a
+-- | A value does not step in any context @g@.
+valueNoStep :: Value sig g e -> Step sig g e e' -> a
 valueNoStep VMatch s = case s of {}
 valueNoStep VLam s = case s of {}
 valueNoStep VLamR s = case s of {}
@@ -536,36 +405,38 @@ valueNoStep (VCastR CRVLit) (SCastRCong s) = case s of {}
 valueNoStep (VCastR (CRVPack vp)) (SCastRCong (SPackCong s)) = valueNoStep vp s
 valueNoStep (VCastR (CRVLam lv)) (SCastRCong s) = lamNoStep lv s
 valueNoStep (VCastR (CRVLam lv)) (SCastRTrans _) = case lv of {}
-valueNoStep (VCastR (CRVLam lv)) (SPushRCon _ _) = case lv of {}
-valueNoStep (VCastR (CRVNew ready _ _)) (SCastRCong s) = valueNoStep (VCon ready) s
-valueNoStep (VCastR (CRVNew _ neq eq1)) (SPushRCon _ eq2) = case eq1 of
-    Refl -> case eq2 of
-        Refl -> neqIrrefl neq
-valueNoStep (VCastR (CRVCast ready _)) (SCastRCong s) = valueNoStep (VCon ready) s
-valueNoStep (VCastR (CRVCast _ eq1)) (SPushRCon _ eq2) = case eq1 of
-    Refl -> case eq2 of {}
+valueNoStep (VCastR (CRVLam lv)) (SPushRCon _ _ _) = case lv of {}
+valueNoStep (VCastR (CRVNew ready _ _ _)) (SCastRCong s) = valueNoStep (VCon ready) s
+valueNoStep (VCastR (CRVNew _ neq d1 eq1)) (SPushRCon _ d2 eq2) = case rcoUnique d1 d2 of
+    Eq2 _ Refl -> case eq1 of
+        Refl -> case eq2 of
+            Refl -> neqIrrefl neq
+valueNoStep (VCastR (CRVCast ready _ _)) (SCastRCong s) = valueNoStep (VCon ready) s
+valueNoStep (VCastR (CRVCast _ d1 eq1)) (SPushRCon _ d2 eq2) = case rcoUnique d1 d2 of
+    Eq2 _ Refl -> case eq1 of
+        Refl -> case eq2 of {}
 
 -- | A stored literal does not take a field step.
-literalNoReduction :: PrimFieldReduction sig (ELit l) e -> a
+literalNoReduction :: PrimFieldReduction sig g (ELit l) e -> a
 literalNoReduction (FieldReduces s) = case s of {}
 
 -- | An observed cast is already a value in the ordinary term semantics.
-fieldReductionUnique :: PrimFieldReduction sig e a -> PrimFieldReduction sig e b -> a :~: b
+fieldReductionUnique :: PrimFieldReduction sig g e a -> PrimFieldReduction sig g e b -> a :~: b
 fieldReductionUnique (FieldReduces s) (FieldReduces t) = stepUnique s t
-fieldReductionUnique (FieldReduces s) FieldDropsCast = valueNoStep (VCastR CRVLit) s
-fieldReductionUnique FieldDropsCast (FieldReduces s) = valueNoStep (VCastR CRVLit) s
-fieldReductionUnique FieldDropsCast FieldDropsCast = Refl
+fieldReductionUnique (FieldReduces s) (FieldDropsCast _) = valueNoStep (VCastR CRVLit) s
+fieldReductionUnique (FieldDropsCast _) (FieldReduces s) = valueNoStep (VCastR CRVLit) s
+fieldReductionUnique (FieldDropsCast _) (FieldDropsCast _) = Refl
 
 -- | A lambda value does not step.
-lamNoStep :: LamValue e -> Step sig e e' -> a
+lamNoStep :: LamValue e -> Step sig g e e' -> a
 lamNoStep LVLam s = case s of {}
 lamNoStep LVLamR s = case s of {}
 lamNoStep LVTLam s = case s of {}
 lamNoStep LVCoLam s = case s of {}
 lamNoStep LVCoLamR s = case s of {}
 
--- | The step relation is deterministic.
-stepUnique :: Step sig e e1 -> Step sig e e2 -> e1 :~: e2
+-- | The step relation is deterministic in every context @g@.
+stepUnique :: Step sig g e e1 -> Step sig g e e2 -> e1 :~: e2
 stepUnique (SConField s) (SConField t) = case fieldStepUnique literalNoReduction fieldReductionUnique s t of Refl -> Refl
 stepUnique SBeta SBeta = Refl
 stepUnique SBeta (SAppL s) = valueNoStep VLam s
@@ -584,15 +455,15 @@ stepUnique (SAppL s) (SAppL t) = case stepUnique s t of
 stepUnique STBeta STBeta = Refl
 stepUnique STBeta (STAppL s) = valueNoStep VTLam s
 stepUnique (STAppL s) STBeta = valueNoStep VTLam s
-stepUnique SPushRTApp SPushRTApp = Refl
-stepUnique SPushRTApp (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
-stepUnique (STAppL s) SPushRTApp = valueNoStep (VCastR (CRVLam LVTLam)) s
-stepUnique SPushRTAppK SPushRTAppK = Refl
-stepUnique SPushRTAppK (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
-stepUnique (STAppL s) SPushRTAppK = valueNoStep (VCastR (CRVLam LVTLam)) s
-stepUnique SPushRTAppArr SPushRTAppArr = Refl
-stepUnique SPushRTAppArr (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
-stepUnique (STAppL s) SPushRTAppArr = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (SPushRTApp _) (SPushRTApp _) = Refl
+stepUnique (SPushRTApp _) (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (STAppL s) (SPushRTApp _) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (SPushRTAppK _) (SPushRTAppK _) = Refl
+stepUnique (SPushRTAppK _) (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (STAppL s) (SPushRTAppK _) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (SPushRTAppArr _) (SPushRTAppArr _) = Refl
+stepUnique (SPushRTAppArr _) (STAppL s) = valueNoStep (VCastR (CRVLam LVTLam)) s
+stepUnique (STAppL s) (SPushRTAppArr _) = valueNoStep (VCastR (CRVLam LVTLam)) s
 stepUnique (STAppL s) (STAppL t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SCoBeta SCoBeta = Refl
@@ -614,11 +485,11 @@ stepUnique (SCoAppLR s) (SCoAppLR t) = case stepUnique s t of
 stepUnique (SUnpack _) (SUnpack _) = Refl
 stepUnique (SSuspendScrut s) (SSuspendScrut t) = case stepUnique s t of Refl -> Refl
 stepUnique (SSuspendPack _ _) (SSuspendPack _ _) = Refl
-stepUnique (SSuspendCast _ _) (SSuspendCast _ _) = Refl
+stepUnique (SSuspendCast _ _ _) (SSuspendCast _ _ _) = Refl
 stepUnique (SSuspendScrut s) (SSuspendPack _ v) = valueNoStep (VPack v) s
 stepUnique (SSuspendPack _ v) (SSuspendScrut s) = valueNoStep (VPack v) s
-stepUnique (SSuspendScrut s) (SSuspendCast _ v) = valueNoStep (VCastR (CRVPack v)) s
-stepUnique (SSuspendCast _ v) (SSuspendScrut s) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SSuspendScrut s) (SSuspendCast _ v _) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SSuspendCast _ v _) (SSuspendScrut s) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique (SObservedScrut s) (SObservedScrut t) = case stepUnique s t of Refl -> Refl
 stepUnique (SObservedFieldScrut s) (SObservedFieldScrut t) = case stepUnique s t of Refl -> Refl
 stepUnique (SNestedScrut s) (SNestedScrut t) = case stepUnique s t of Refl -> Refl
@@ -627,10 +498,10 @@ stepUnique (SObservedPack _) (SObservedPack _) = Refl
 stepUnique (SObservedFieldPack _) (SObservedFieldPack _) = Refl
 stepUnique (SNestedPack _) (SNestedPack _) = Refl
 stepUnique (SOpenCasePack _) (SOpenCasePack _) = Refl
-stepUnique (SObservedCast _) (SObservedCast _) = Refl
-stepUnique (SObservedFieldCast _) (SObservedFieldCast _) = Refl
-stepUnique (SNestedCast _) (SNestedCast _) = Refl
-stepUnique (SOpenCaseCast _) (SOpenCaseCast _) = Refl
+stepUnique (SObservedCast _ _) (SObservedCast _ _) = Refl
+stepUnique (SObservedFieldCast _ _) (SObservedFieldCast _ _) = Refl
+stepUnique (SNestedCast _ _) (SNestedCast _ _) = Refl
+stepUnique (SOpenCaseCast _ _) (SOpenCaseCast _ _) = Refl
 stepUnique (SObservedScrut s) (SObservedPack v) = valueNoStep (VPack v) s
 stepUnique (SObservedFieldScrut s) (SObservedFieldPack v) = valueNoStep (VPack v) s
 stepUnique (SNestedScrut s) (SNestedPack v) = valueNoStep (VPack v) s
@@ -639,14 +510,14 @@ stepUnique (SObservedPack v) (SObservedScrut s) = valueNoStep (VPack v) s
 stepUnique (SObservedFieldPack v) (SObservedFieldScrut s) = valueNoStep (VPack v) s
 stepUnique (SNestedPack v) (SNestedScrut s) = valueNoStep (VPack v) s
 stepUnique (SOpenCasePack v) (SOpenCaseScrut s) = valueNoStep (VPack v) s
-stepUnique (SObservedScrut s) (SObservedCast v) = valueNoStep (VCastR (CRVPack v)) s
-stepUnique (SObservedFieldScrut s) (SObservedFieldCast v) = valueNoStep (VCastR (CRVPack v)) s
-stepUnique (SNestedScrut s) (SNestedCast v) = valueNoStep (VCastR (CRVPack v)) s
-stepUnique (SOpenCaseScrut s) (SOpenCaseCast v) = valueNoStep (VCastR (CRVPack v)) s
-stepUnique (SObservedCast v) (SObservedScrut s) = valueNoStep (VCastR (CRVPack v)) s
-stepUnique (SObservedFieldCast v) (SObservedFieldScrut s) = valueNoStep (VCastR (CRVPack v)) s
-stepUnique (SNestedCast v) (SNestedScrut s) = valueNoStep (VCastR (CRVPack v)) s
-stepUnique (SOpenCaseCast v) (SOpenCaseScrut s) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SObservedScrut s) (SObservedCast v _) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SObservedFieldScrut s) (SObservedFieldCast v _) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SNestedScrut s) (SNestedCast v _) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SOpenCaseScrut s) (SOpenCaseCast v _) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SObservedCast v _) (SObservedScrut s) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SObservedFieldCast v _) (SObservedFieldScrut s) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SNestedCast v _) (SNestedScrut s) = valueNoStep (VCastR (CRVPack v)) s
+stepUnique (SOpenCaseCast v _) (SOpenCaseScrut s) = valueNoStep (VCastR (CRVPack v)) s
 stepUnique SUnpackPack SUnpackPack = Refl
 stepUnique (SPackCong s) (SPackCong t) = case stepUnique s t of
     Refl -> Refl
@@ -669,34 +540,42 @@ stepUnique (SCastCong s) (SCastCong t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCastCong s) (SCastLam v) = lamNoStep v s
 stepUnique (SCastLam v) (SCastCong s) = lamNoStep v s
-stepUnique (SCastCong s) (SCastCon ready _) = valueNoStep (VCon ready) s
-stepUnique (SCastCon ready _) (SCastCong s) = valueNoStep (VCon ready) s
+stepUnique (SCastCong s) (SCastCon ready _ _) = valueNoStep (VCon ready) s
+stepUnique (SCastCon ready _ _) (SCastCong s) = valueNoStep (VCon ready) s
 stepUnique (SCastCong s) (SCastNomR crv) = valueNoStep (VCastR crv) s
 stepUnique (SCastNomR crv) (SCastCong s) = valueNoStep (VCastR crv) s
-stepUnique (SCastCong s) (SPush ready _) = valueNoStep (VCon ready) s
-stepUnique (SPush ready _) (SCastCong s) = valueNoStep (VCon ready) s
+stepUnique (SCastCong s) (SPush ready _ _) = valueNoStep (VCon ready) s
+stepUnique (SPush ready _ _) (SCastCong s) = valueNoStep (VCon ready) s
 stepUnique (SCastLam _) (SCastLam _) = Refl
-stepUnique (SCastLam v) (SCastCon _ _) = case v of {}
-stepUnique (SCastCon _ _) (SCastLam v) = case v of {}
+stepUnique (SCastLam v) (SCastCon _ _ _) = case v of {}
+stepUnique (SCastCon _ _ _) (SCastLam v) = case v of {}
 stepUnique (SCastLam v) (SCastNomR _) = case v of {}
 stepUnique (SCastNomR _) (SCastLam v) = case v of {}
-stepUnique (SCastLam v) (SPush _ _) = case v of {}
-stepUnique (SPush _ _) (SCastLam v) = case v of {}
-stepUnique (SCastCon _ _) (SCastCon _ _) = Refl
-stepUnique (SCastCon _ eq1) (SPush _ eq2) = case eq1 of
-    Refl -> case eq2 of {}
-stepUnique (SPush _ eq1) (SCastCon _ eq2) = case eq1 of
-    Refl -> case eq2 of {}
+stepUnique (SCastLam v) (SPush _ _ _) = case v of {}
+stepUnique (SPush _ _ _) (SCastLam v) = case v of {}
+stepUnique (SCastCon _ _ _) (SCastCon _ _ _) = Refl
+stepUnique (SCastCon _ d1 eq1) (SPush _ d2 eq2) = case coUnique d1 d2 of
+    Eq2 _ Refl -> case eq1 of
+        Refl -> case eq2 of {}
+stepUnique (SPush _ d1 eq1) (SCastCon _ d2 eq2) = case coUnique d1 d2 of
+    Eq2 _ Refl -> case eq1 of
+        Refl -> case eq2 of {}
 stepUnique (SCastNomR _) (SCastNomR _) = Refl
-stepUnique (SPush _ Refl) (SPush _ Refl) = Refl
+stepUnique (SPush _ d1 eq1) (SPush _ d2 eq2) = case coUnique d1 d2 of
+    Eq2 _ Refl -> case eq1 of
+        Refl -> case eq2 of
+            Refl -> Refl
 stepUnique (SCastRCong s) (SCastRCong t) = case stepUnique s t of
     Refl -> Refl
 stepUnique (SCastRCong s) (SCastRTrans crv) = valueNoStep (VCastR crv) s
 stepUnique (SCastRTrans crv) (SCastRCong s) = valueNoStep (VCastR crv) s
-stepUnique (SCastRCong s) (SPushRCon ready _) = valueNoStep (VCon ready) s
-stepUnique (SPushRCon ready _) (SCastRCong s) = valueNoStep (VCon ready) s
+stepUnique (SCastRCong s) (SPushRCon ready _ _) = valueNoStep (VCon ready) s
+stepUnique (SPushRCon ready _ _) (SCastRCong s) = valueNoStep (VCon ready) s
 stepUnique (SCastRTrans _) (SCastRTrans _) = Refl
-stepUnique (SPushRCon _ Refl) (SPushRCon _ Refl) = Refl
+stepUnique (SPushRCon _ d1 eq1) (SPushRCon _ d2 eq2) = case rcoUnique d1 d2 of
+    Eq2 _ Refl -> case eq1 of
+        Refl -> case eq2 of
+            Refl -> Refl
 stepUnique SCaseMatchM SCaseMatchM = Refl
 stepUnique SCaseMatchM (SCaseMatchScrut s) = valueNoStep VMatch s
 stepUnique (SCaseMatchScrut s) SCaseMatchM = valueNoStep VMatch s
@@ -711,11 +590,11 @@ stepUnique SCaseMatchCastU (SCaseMatchScrut s) = valueNoStep (VCastR CRVMatch) s
 stepUnique (SCaseMatchScrut s) SCaseMatchCastU = valueNoStep (VCastR CRVMatch) s
 stepUnique (SCaseMatchScrut s) (SCaseMatchScrut t) = case stepUnique s t of Refl -> Refl
 stepUnique SLitCase SLitCase = Refl
-stepUnique SLitCaseCast SLitCaseCast = Refl
+stepUnique (SLitCaseCast _) (SLitCaseCast _) = Refl
 stepUnique SLitCase (SCaseLitScrut s) = valueNoStep VLit s
 stepUnique (SCaseLitScrut s) SLitCase = valueNoStep VLit s
-stepUnique SLitCaseCast (SCaseLitScrut s) = valueNoStep (VCastR CRVLit) s
-stepUnique (SCaseLitScrut s) SLitCaseCast = valueNoStep (VCastR CRVLit) s
+stepUnique (SLitCaseCast _) (SCaseLitScrut s) = valueNoStep (VCastR CRVLit) s
+stepUnique (SCaseLitScrut s) (SLitCaseCast _) = valueNoStep (VCastR CRVLit) s
 stepUnique (SCaseLitScrut s) (SCaseLitScrut t) = case stepUnique s t of Refl -> Refl
 stepUnique (SCase _ l) (SCase _ m) = case lookupUnique l m of
     Refl -> Refl
@@ -732,12 +611,122 @@ stepUnique (SCaseRScrut s) (SCaseRScrut t) = case stepUnique s t of
 stepUnique SLet SLet = Refl
 stepUnique SFix SFix = Refl
 
--- | Compute both erased arguments of a pushed known package.
-pushedParts ::
-    foreach (f :: ExistsFlag) (k1 :: Kind) (b1 :: Ty) (k2 :: Kind) (b2 :: Ty) (w :: Ty) (e :: Expr) (co :: RCo) ->
-    Is2 (PushedWitness f k1 b1 k2 w e co) (PushedPayload f k1 b1 k2 b2 w e co)
-pushedParts f k1 b1 k2 b2 w e co =
-    let pkg = EPack (TExists f k1 b1) w e
-        marker = RCoPackPush (TAll (TTm (EMatch Unmatchable)) k1 TMatchability) (TAll (TTm (EMatch Unmatchable)) k2 TMatchability) pkg co
-        w2 = adjustPackWitness k2 w marker
-     in Is2 w2 (ECastR e (RCoPackPush (instTy b1 w) (instTy b2 w2) pkg co))
+-- | Recover the retained target expression list of a single strict-field step.
+fieldTarget :: foreach (sig :: Sig) (g :: List Entry) (es :: List Expr) -> FieldStep ELit (PrimFieldReduction sig g) ord es fs -> Is fs
+fieldTarget sig g (e : es) (FieldHere (FieldReduces s)) = case stepTarget sig g e s of Is v -> Is (v : es)
+fieldTarget _ _ (ECastR (ELit l) _ : es) (FieldHere (FieldDropsCast _)) = Is (ELit l : es)
+fieldTarget sig g (e : es) (FieldPastPrim s) = case fieldTarget sig g es s of Is fs -> Is (e : fs)
+fieldTarget sig g (e : es) (FieldPastLazy _ s) = case fieldTarget sig g es s of Is fs -> Is (e : fs)
+fieldTarget sig g es (FieldPastErased _ s) = fieldTarget sig g es s
+
+-- | Recover the target of an ordinary term reduction in context @g@.
+stepTarget :: forall e'. foreach (sig :: Sig) (g :: List Entry) (e :: Expr) -> Step sig g e e' -> Is e'
+stepTarget sig g e st = case st of
+    SConField s -> case e of
+        ECon d i ts ord xs kos es -> case fieldTarget sig g es s of Is fs -> Is (ECon d i ts ord xs kos fs)
+    SBeta -> case e of EApp (ELam _ b) arg -> Is (substE Zero (termRepl arg) b)
+    SBetaR -> case e of EApp (ELamR _ _ b) arg -> Is (substE Zero (termRepl arg) b)
+    STBeta -> case e of ETApp (ETLam _ b) t -> Is (substE Zero (typeRepl t) b)
+    SCoBeta -> case e of ECoApp (ECoLam _ _ b) co -> Is (substE Zero (coerRepl co) b)
+    SCoBetaR -> case e of ECoAppR (ECoLamR _ _ b) co -> Is (substE Zero (repRepl co) b)
+    SAppL st' -> case e of
+        EApp f arg -> case stepTarget sig g f st' of
+            Is f' -> Is (EApp f' arg)
+    STAppL st' -> case e of
+        ETApp e0 t -> case stepTarget sig g e0 st' of
+            Is e' -> Is (ETApp e' t)
+    SCoAppL st' -> case e of
+        ECoApp f co -> case stepTarget sig g f st' of
+            Is f' -> Is (ECoApp f' co)
+    SCoAppLR st' -> case e of
+        ECoAppR f co -> case stepTarget sig g f st' of
+            Is f' -> Is (ECoAppR f' co)
+    SCastCong st' -> case e of
+        ECast e0 co -> case stepTarget sig g e0 st' of
+            Is e' -> Is (ECast e' co)
+    SCastLam _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastMatch -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastLit -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SCastPack _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SUnpack _ -> case e of EUnpack schema p _ body -> Is (openPackBody (THidden p) (EPrivateField schema p p) body)
+    SSuspendScrut s -> case e of EPrivateField schema orig cur -> case stepTarget sig g cur s of Is q -> Is (EPrivateField schema orig q)
+    SSuspendPack _ _ -> case e of EPrivateField (TExists _ _ b) orig cur@(EPack _ w field) -> Is (ECastR field (RCoReplay (instTy b w) (instTy b (THidden orig)) orig cur))
+    SSuspendCast _ _ _ -> case e of
+        EPrivateField (TExists _ k b) orig cur@(ECastR (EPack (TExists f k1 b1) w field) gamma) -> case pushedParts f k1 b1 k b w field gamma of
+            Is2 w2 e2 -> Is (ECastR e2 (RCoReplay (instTy b w2) (instTy b (THidden orig)) orig cur))
+    SObservedScrut s -> case e of EObservedCase schema orig cur r arms -> case stepTarget sig g cur s of Is q -> Is (EObservedCase schema orig q r arms)
+    SObservedFieldScrut s -> case e of EObservedField schema cur end -> case stepTarget sig g cur s of Is q -> Is (EObservedField schema q end)
+    SObservedPack _ -> case e of EObservedCase schema orig cur@(EPack _ w field) r arms -> Is (ECase field r (openPackArms w (EObservedField schema orig cur) arms))
+    SObservedFieldPack _ -> case e of EObservedField _ (EPack _ _ field) _ -> Is field
+    SObservedCast _ _ -> case e of EObservedCase schema@(TExists _ k2 b2) orig cur@(ECastR (EPack (TExists f k1 b1) w field) co) r arms -> case pushedParts f k1 b1 k2 b2 w field co of Is2 w2 e2 -> Is (ECase e2 r (openPackArms w2 (EObservedField schema orig cur) arms))
+    SObservedFieldCast _ _ -> case e of EObservedField (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w field) co) _ -> case pushedParts f k1 b1 k2 b2 w field co of Is2 _ e2 -> Is e2
+    SNestedScrut s -> case e of EUnpackNested t p r arms -> case stepTarget sig g p s of Is q -> Is (EUnpackNested t q r arms)
+    SNestedPack _ -> case e of EUnpackNested (TExists _ _ inner) (EPack _ w p) r arms -> Is (EUnpackCase (instTy inner w) p r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))
+    SNestedCast _ _ -> case e of EUnpackNested (TExists _ k2 inner) (ECastR (EPack (TExists f k1 b1) w p) co) r arms -> case pushedParts f k1 b1 k2 inner w p co of Is2 w2 e2 -> Is (EUnpackCase (instTy inner w2) e2 r (substEs (Succ Zero) (shiftRepl Zero (typeRepl w2)) arms))
+    SOpenCaseScrut s -> case e of EUnpackCase t p r arms -> case stepTarget sig g p s of Is p' -> Is (EUnpackCase t p' r arms)
+    SOpenCasePack _ -> case e of EUnpackCase _ (EPack _ w p) r arms -> Is (ECase p r (substEs Zero (typeRepl w) arms))
+    SOpenCaseCast _ _ -> case e of EUnpackCase (TExists _ k2 b2) (ECastR (EPack (TExists f k1 b1) w p) co) r arms -> case pushedParts f k1 b1 k2 b2 w p co of Is2 w2 e2 -> Is (ECase e2 r (substEs Zero (typeRepl w2) arms))
+    SUnpackPack -> case e of EUnpackPack _ w payload body -> Is (openPackBody w payload body)
+    SPackCong st' -> case e of
+        EPack schema w payload -> case stepTarget sig g payload st' of
+            Is payload' -> Is (EPack schema w payload')
+    SCastCon _ _ _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
+    SPush _ dco eq -> case e of
+        ECast (ECon d j _ ord xs kos es) co -> case coEnds sig g co dco of
+            Is2 _ u2 -> case isConSpineVal (tConSpine u2) eq of
+                Is2 _ ts2 -> Is (ECon d j ts2 ord (pushXsOrd ord j co xs Zero xs kos es) (pushKosOrd ord j co xs Zero kos es kos es) (pushEsOrd ord j co xs Zero kos es kos es))
+    SCastNomR _ -> case e of ECast (ECastR v rco) co -> Is (ECastR v (RCoTrans rco (RCoSub co)))
+    SCastRCong st' -> case e of
+        ECastR e0 rco -> case stepTarget sig g e0 st' of
+            Is e' -> Is (ECastR e' rco)
+    SCastRTrans _ -> case e of ECastR (ECastR v r1) r2 -> Is (ECastR v (RCoTrans r1 r2))
+    SPushRCon _ drco eq -> case e of
+        ECastR (ECon d j _ ord xs kos es) rco -> case rcoEnds sig g rco drco of
+            Is2 _ u2 -> case isConSpineVal (tConSpine u2) eq of
+                Is2 _ ts2 -> Is (ECon d j ts2 ord (pushXsOrdR ord j rco xs Zero xs kos es) (pushKosOrdR ord j rco xs Zero kos es kos es) (pushEsOrdR ord j rco xs Zero kos es kos es))
+    SPushRApp -> case e of
+        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
+    SPushRAppR -> case e of
+        EApp (ECastR v rco) arg -> Is (ECastR (EApp v (ECastR arg (RCoSym (RCoFunDom rco)))) (RCoFunInst rco arg))
+    SPushRTApp _ -> case e of
+        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v t) (RCoInst rco t))
+    SPushRTAppK _ -> case e of
+        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TTm (ECast (unreflect t) (CoSym (CoAllDom rco))))) (RCoInstK rco t))
+    SPushRTAppArr _ -> case e of
+        ETApp (ECastR v rco) t -> Is (ECastR (ETApp v (TCast t rco)) (RCoInstArr rco t))
+    SPushRCoApp -> case e of
+        ECoApp (ECastR v rco) co -> Is (ECastR (ECoApp v (CoTrans (CoCoArrL rco) (CoTrans co (CoSym (CoCoArrR rco))))) (RCoCoInst rco co))
+    SPushRCoAppR -> case e of
+        ECoAppR (ECastR v rco) co -> Is (ECastR (ECoAppR v (RCoTrans (RCoRCoArrL rco) (RCoTrans co (RCoSym (RCoRCoArrR rco))))) (RCoRCoInst rco co))
+    SCaseMatchScrut st' -> case e of
+        ECaseMatch e0 r m u -> case stepTarget sig g e0 st' of
+            Is e' -> Is (ECaseMatch e' r m u)
+    SCaseMatchM -> case e of
+        ECaseMatch _ _ m _ -> Is m
+    SCaseMatchCastM -> case e of
+        ECaseMatch _ _ m _ -> Is m
+    SCaseMatchU -> case e of
+        ECaseMatch _ _ _ u -> Is u
+    SCaseMatchCastU -> case e of
+        ECaseMatch _ _ _ u -> Is u
+    SCaseLitScrut st' -> case e of
+        ECaseLit e0 r keys arms def -> case stepTarget sig g e0 st' of
+            Is e' -> Is (ECaseLit e' r keys arms def)
+    SLitCase -> case e of
+        ECaseLit (ELit l) _ keys arms def -> Is (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) arms def))
+    SLitCaseCast _ -> case e of
+        ECaseLit (ECastR (ELit l) _) _ keys arms def -> Is (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) arms def))
+    SCaseScrut st' -> case e of
+        ECase e0 r alts -> case stepTarget sig g e0 st' of
+            Is e' -> Is (ECase e' r alts)
+    SCase _ la -> case e of
+        ECase (ECon _ _ _ ord xs kos es) _ alts -> case lookupVal alts la of
+            Is alt -> Is (applyOrd ord alt xs kos es)
+    SCaseRScrut st' -> case e of
+        ECaseR i e0 co r alts -> case stepTarget sig g e0 st' of
+            Is e' -> Is (ECaseR i e' (CoTrans co (CoStep e0 e')) r alts)
+    SCaseR _ la -> case e of
+        ECaseR _ (ECon _ _ _ ord [] [] es) co _ alts -> case lookupVal alts la of
+            Is alt -> Is (ECoApp (applyOrd ord alt [] [] es) co)
+    SLet -> case e of ELet _ e0 b -> Is (substE Zero (termRepl e0) b)
+    SFix -> case e of EFix a e0 -> Is (substE Zero (termRepl (EFix a e0)) e0)

@@ -32,13 +32,13 @@ typing derivation for the final expression.
 data EvalResult (sig :: Sig) (e :: Expr) (a :: Ty) where
     -- | Evaluation reached a value.
     Evaluated ::
-        foreach (v :: Expr) -> StepsTo sig e v -> Value sig v -> HasType sig [] v a -> EvalResult sig e a
+        foreach (v :: Expr) -> StepsTo sig [] e v -> Value sig [] v -> HasType sig [] v a -> EvalResult sig e a
     -- | The fuel ran out.
     OutOfFuel ::
-        foreach (e' :: Expr) -> StepsTo sig e e' -> HasType sig [] e' a -> EvalResult sig e a
+        foreach (e' :: Expr) -> StepsTo sig [] e e' -> HasType sig [] e' a -> EvalResult sig e a
 
 -- | Add a first step to a result.
-consResult :: Step sig e e1 -> EvalResult sig e1 a -> EvalResult sig e a
+consResult :: Step sig [] e e1 -> EvalResult sig e1 a -> EvalResult sig e a
 consResult s (Evaluated v ss val d) = Evaluated v (StarStep s ss) val d
 consResult s (OutOfFuel e' ss d) = OutOfFuel e' (StarStep s ss) d
 

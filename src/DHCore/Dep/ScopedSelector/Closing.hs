@@ -105,7 +105,7 @@ closeRuntimeValue (p : ps) body v =
      in closeRuntimeValue ps (substRTerm Zero (eraseTerm p) underWitness) afterField
 
 -- | A local typed value remains a runtime value under any number of suspended openings.
-closeValue :: foreach (ps :: List Expr) (body :: Expr) -> Value sig body -> RValue (closeFrames ps (eraseTerm body))
+closeValue :: foreach (ps :: List Expr) (body :: Expr) -> Value sig g body -> RValue (closeFrames ps (eraseTerm body))
 closeValue ps body v = closeRuntimeValue ps (eraseTerm body) (eraseValue v)
 
 -- | Close an existing runtime step under all suspended package fields.

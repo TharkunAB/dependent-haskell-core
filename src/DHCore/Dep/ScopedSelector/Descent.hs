@@ -78,7 +78,7 @@ data Quiet (sig :: Sig) (g :: List Entry) (r :: Ty) (next :: State) (current :: 
         Is u ->
         Nested sig g r ps e ->
         Nested sig g r ps u ->
-        Step sig e u ->
+        Step sig local e u ->
         eraseTerm e :~: eraseTerm u ->
         LTNat (headCastWeight u) (headCastWeight e) ->
         Quiet sig g r (At ps u) (At ps e)
@@ -120,8 +120,8 @@ release ::
         (e :: Expr)
         (t :: Ty) ->
     Frames sig g r ps local t ->
-    PackedWitness sig terminal (TExists f k a) w ->
-    StepsTo sig p terminal ->
+    PackedWitness sig local terminal (TExists f k a) w ->
+    StepsTo sig local p terminal ->
     HasType sig local p (TExists f k a) ->
     HasType sig local terminal (TExists f k a) ->
     HasKind sig local w k ->
@@ -140,7 +140,7 @@ inside ::
     Frames sig g r ps local t ->
     HasType sig local e t ->
     HasType sig local u t ->
-    Step sig e u ->
+    Step sig local e u ->
     Maybe (Quiet sig g r (At ps u) (At ps e))
 inside sig e u frames de du st = case eraseStepW sig e de st of
     SimZeroW same smaller -> Just (Body (Is u) (Nested frames de) (Nested frames du) st same smaller)

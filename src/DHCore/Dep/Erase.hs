@@ -74,11 +74,10 @@ module DHCore.Dep.Erase (
 ) where
 
 import DHCore.Arith (LE (..))
-import DHCore.Dep.Ends (pushEsOrd (..), pushEsOrdR (..), pushXsOrd (..), pushXsOrdR (..))
+import DHCore.Dep.Ends
 import DHCore.Dep.PrimCase (branchAt (..))
 import DHCore.Dep.Reflect (shiftCohEvidence)
 import DHCore.Dep.Sig (Lookup (..))
-import DHCore.Dep.Step
 import DHCore.Dep.Syntax
 import DHCore.Dep.Untyped
 import DHCore.Type (maybeSucc (..), shiftVar (..), thick (..))

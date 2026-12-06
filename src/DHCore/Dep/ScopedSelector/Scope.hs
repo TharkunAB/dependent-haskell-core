@@ -79,7 +79,7 @@ data FromCase (src :: Expr) (target :: Expr) where
 
 -- | Keep the typed reduct and its existing operational trace beneath both binders.
 data Selected sig g p src r where
-    Selected :: Is target -> FromCase src target -> StepsTo sig src target -> Scope sig g p target r -> Selected sig g p src r
+    Selected :: Is target -> FromCase src target -> StepsTo sig ctx src target -> Scope sig g p target r -> Selected sig g p src r
 
 -- | Open the result package and select its visible constructor without inspecting the original package.
 observe ::
@@ -103,7 +103,10 @@ observe sig g schema w d i ts ord xs kos es r arms ready (Scope (Is k) (Is b) dp
                                         Is (MkDecl _ cons) -> case lookupVal cons hit of
                                             Is (MkCon slots) -> case choose alts branches hit of
                                                 Chosen (Is alt) at dal -> case applyOrdSlotOrder slots alt xs kos es of
-                                                    Refl -> Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) (StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)) (Scope (Is k) (Is b) dp (applyGAlt sig ctx alt slots xs kos es (tyArgs (revTys ts)) result dal slotsOk))
+                                                    Refl ->
+                                                        let trace :: StepsTo sig ctx (EUnpackCase schema (EPack schema w (ECon d i ts ord xs kos es)) result arms) (applyOrd ord alt xs kos es)
+                                                            trace = StarStep (SOpenCasePack (VCon ready)) (StarStep (SCase ready at) StarRefl)
+                                                         in Selected (Is (applyOrd ord alt xs kos es)) (FromCase (Is alt) at) trace (Scope (Is k) (Is b) dp (applyGAlt sig ctx alt slots xs kos es (tyArgs (revTys ts)) result dal slotsOk))
 
 -- | Close only the erased term, where the private type has no runtime representation.
 type ClosedR p e = substRTerm Zero (eraseTerm p) (substRTerm (Succ Zero) RAbsurd (eraseTerm e))

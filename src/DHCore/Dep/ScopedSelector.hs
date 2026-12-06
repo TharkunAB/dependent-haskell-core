@@ -28,7 +28,7 @@ data Certificate sig g p producer frame r where
         Is out ->
         HasType sig g out r ->
         Is target ->
-        StepsTo sig (Plug producer frame) target ->
+        StepsTo sig ctx (Plug producer frame) target ->
         Scope sig g p target r ->
         RStep (ClosedR p (Plug producer frame)) (ClosedR p target) ->
         Suffix sig g p target r out ->

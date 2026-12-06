@@ -39,7 +39,7 @@ import DHCore.Dep.Fresh (
  )
 import DHCore.Dep.Scoped (scopedKSize, scopedTySize)
 import DHCore.Dep.Sig (FieldsOf (..))
-import DHCore.Dep.Step (CastRValue (..), LamValue (..), PackedWitness (..), PrimFieldReduction (..), Step (..), StepsTo, Value (..))
+import DHCore.Dep.Step (CastRValue (..), LamValue (..), PackedWitness (..), PrimFieldReduction (..), SameKindTag (..), Step (..), StepsTo, Value (..))
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax (Expr (ELit))
 import DHCore.Dep.Typing
@@ -383,14 +383,20 @@ readySize (ReadyLazy t rest) = t `seq` (1 + readySize rest)
 readySize (ReadyErased t rest) = t `seq` (1 + readySize rest)
 readySize (ReadyPrim rest) = 1 + readySize rest
 
-fieldStepSize :: FieldStep ELit (PrimFieldReduction sig) ord es fs -> Int
+fieldStepSize :: FieldStep ELit (PrimFieldReduction sig g) ord es fs -> Int
 fieldStepSize (FieldHere (FieldReduces st)) = 1 + stepSize st
-fieldStepSize (FieldHere FieldDropsCast) = 1
+fieldStepSize (FieldHere (FieldDropsCast dr)) = 1 + rcoSize dr
 fieldStepSize (FieldPastLazy t rest) = t `seq` (1 + fieldStepSize rest)
 fieldStepSize (FieldPastErased t rest) = t `seq` (1 + fieldStepSize rest)
 fieldStepSize (FieldPastPrim rest) = 1 + fieldStepSize rest
 
-stepSize :: Step sig e e' -> Int
+sameKindTagSize :: SameKindTag k1 k2 -> Int
+sameKindTagSize SKType = 1
+sameKindTagSize SKUnboxed = 1
+sameKindTagSize SKTy = 1
+sameKindTagSize SKFun = 1
+
+stepSize :: Step sig g e e' -> Int
 stepSize (SConField field) = 1 + fieldStepSize field
 stepSize SBeta = 1
 stepSize SBetaR = 1
@@ -407,17 +413,17 @@ stepSize SCastLit = 1
 stepSize (SCastPack v) = 1 + valueSize v
 stepSize (SCastCong st) = 1 + stepSize st
 stepSize (SCastLam lv) = 1 + lamValSize lv
-stepSize (SCastCon ready Refl) = 1 + readySize ready
-stepSize (SPush ready Refl) = 1 + readySize ready
+stepSize (SCastCon ready dc Refl) = 1 + readySize ready + coSize dc
+stepSize (SPush ready dc Refl) = 1 + readySize ready + coSize dc
 stepSize (SCastNomR crv) = 1 + castRValSize crv
 stepSize (SCastRCong st) = 1 + stepSize st
 stepSize (SCastRTrans crv) = 1 + castRValSize crv
-stepSize (SPushRCon ready Refl) = 1 + readySize ready
+stepSize (SPushRCon ready dr Refl) = 1 + readySize ready + rcoSize dr
 stepSize SPushRApp = 1
 stepSize SPushRAppR = 1
-stepSize SPushRTApp = 1
-stepSize SPushRTAppK = 1
-stepSize SPushRTAppArr = 1
+stepSize (SPushRTApp dr) = 1 + rcoSize dr
+stepSize (SPushRTAppK dr) = 1 + rcoSize dr
+stepSize (SPushRTAppArr dr) = 1 + rcoSize dr
 stepSize SPushRCoApp = 1
 stepSize SPushRCoAppR = 1
 stepSize (SCaseMatchScrut st) = 1 + stepSize st
@@ -427,7 +433,7 @@ stepSize SCaseMatchCastM = 1
 stepSize SCaseMatchCastU = 1
 stepSize (SCaseLitScrut st) = 1 + stepSize st
 stepSize SLitCase = 1
-stepSize SLitCaseCast = 1
+stepSize (SLitCaseCast dr) = 1 + rcoSize dr
 stepSize (SCaseScrut st) = 1 + stepSize st
 stepSize (SCase ready l) = 1 + readySize ready + lookupSize l
 stepSize (SCaseRScrut st) = 1 + stepSize st
@@ -436,7 +442,7 @@ stepSize SLet = 1
 stepSize (SUnpack trk) = 1 + trkSize trk
 stepSize (SSuspendScrut st) = 1 + stepSize st
 stepSize (SSuspendPack trk v) = trkSize trk + 1 + valueSize v
-stepSize (SSuspendCast trk v) = trkSize trk + 1 + valueSize v
+stepSize (SSuspendCast trk v tags) = trkSize trk + 1 + valueSize v + sameKindTagSize tags
 stepSize (SObservedScrut s) = 1 + stepSize s
 stepSize (SObservedFieldScrut s) = 1 + stepSize s
 stepSize (SNestedScrut s) = 1 + stepSize s
@@ -445,10 +451,10 @@ stepSize (SObservedPack v) = 1 + valueSize v
 stepSize (SObservedFieldPack v) = 1 + valueSize v
 stepSize (SNestedPack v) = 1 + valueSize v
 stepSize (SOpenCasePack v) = 1 + valueSize v
-stepSize (SObservedCast v) = 1 + valueSize v
-stepSize (SObservedFieldCast v) = 1 + valueSize v
-stepSize (SNestedCast v) = 1 + valueSize v
-stepSize (SOpenCaseCast v) = 1 + valueSize v
+stepSize (SObservedCast v tags) = 1 + valueSize v + sameKindTagSize tags
+stepSize (SObservedFieldCast v tags) = 1 + valueSize v + sameKindTagSize tags
+stepSize (SNestedCast v tags) = 1 + valueSize v + sameKindTagSize tags
+stepSize (SOpenCaseCast v tags) = 1 + valueSize v + sameKindTagSize tags
 stepSize SUnpackPack = 1
 stepSize SFix = 1
 
@@ -460,7 +466,7 @@ lamValSize LVCoLam = 1
 lamValSize LVCoLamR = 1
 
 -- | Force the value evidence carried by a package cast.
-valueSize :: Value sig e -> Int
+valueSize :: Value sig g e -> Int
 valueSize VMatch = 1
 valueSize VLit = 1
 valueSize VLam = 1
@@ -472,13 +478,13 @@ valueSize (VCon ready) = 1 + readySize ready
 valueSize (VPack v) = 1 + valueSize v
 valueSize (VCastR crv) = 1 + castRValSize crv
 
-castRValSize :: CastRValue sig v rco -> Int
+castRValSize :: CastRValue sig g v rco -> Int
 castRValSize (CRVLam lv) = 1 + lamValSize lv
 castRValSize CRVMatch = 1
 castRValSize CRVLit = 1
 castRValSize (CRVPack v) = 1 + valueSize v
-castRValSize (CRVNew ready neq Refl) = 1 + readySize ready + neqSize neq
-castRValSize (CRVCast ready Refl) = 1 + readySize ready
+castRValSize (CRVNew ready neq dr Refl) = 1 + readySize ready + neqSize neq + rcoSize dr
+castRValSize (CRVCast ready dr Refl) = 1 + readySize ready + rcoSize dr
 
 slotAtSize :: SlotAt slots k f r -> Int
 slotAtSize SAExKHere = 1
@@ -738,11 +744,11 @@ missSize (MissHead (Is _) Refl neq) = 1 + neqSize neq
 missSize (MissBelow (Is _) Refl m) = 1 + missesSize m
 
 -- | Force each step of the recorded package computation.
-traceSize :: StepsTo sig p q -> Int
+traceSize :: StepsTo sig g p q -> Int
 traceSize StarRefl = 1
 traceSize (StarStep s rest) = 1 + stepSize s + traceSize rest
 
 -- | Force the concrete package value used by a replay.
-observationSize :: PackedWitness sig p schema w -> Int
+observationSize :: PackedWitness sig g p schema w -> Int
 observationSize (BareWitness v) = valueSize v
-observationSize (CastWitness v) = valueSize v
+observationSize (CastWitness v tags) = valueSize v + sameKindTagSize tags

@@ -66,8 +66,8 @@ privateBoundary = case wfSig [] of
                 && isNothing (checkClosed [] (EPrivateField schema original packed))
                 && isNothing (checkRCoClosed [] (RCoReplay TMatchability TMatchability original packed))
                 && isNothing (checkClosed [] (EUnpack indexPackage indexValue TMatchability (EVar Zero)))
-                && isNothing (stepOf [] (EUnpack indexPackage indexValue TMatchability (EVar Zero)))
-                && isNothing (stepOf [] (EUnpack (TExists ExplicitExists (KUnboxed IntRep) TMatchability) packed TMatchability (EVar Zero)))
+                && isNothing (stepOf [] cr (EUnpack indexPackage indexValue TMatchability (EVar Zero)))
+                && isNothing (stepOf [] cr (EUnpack (TExists ExplicitExists (KUnboxed IntRep) TMatchability) packed TMatchability (EVar Zero)))
 
 -- | Repacking the later occurrence must replay its own let after the first real observation.
 observedAgain :: Bool

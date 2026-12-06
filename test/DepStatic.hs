@@ -44,10 +44,14 @@ module DepStatic (
     depOpenProgressIrrel (..),
     depOpenReflectIrrel (..),
     depTyUniqueId (..),
+    depPreserveInconsistent (..),
+    depPreserveInconsistentR (..),
 ) where
 
 import DHCore.Dep.AppendixC (
     IrrelOnly (..),
+    OpenReflectSteps,
+    OpenStepProgress,
     c83BadExpr (..),
     c83BadExpr' (..),
     c83EraseNotStepsTo,
@@ -58,19 +62,18 @@ import DHCore.Dep.AppendixC (
     tyUnique,
  )
 import DHCore.Dep.Context (Insert (..))
-import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAdequate)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (Absurd)
-import DHCore.Dep.Eval (Progress)
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import qualified DHCore.Dep.Indexed as I
+import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
 import DHCore.Dep.StrictFields (FieldsReady (..))
-import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), shiftCo (..), substArgs (..), substCo (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
+import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), shiftCo (..), substArgs (..), substCo (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
@@ -139,12 +142,20 @@ depDerivUnwrapAge =
 depTraceUnwrapAge ::
     StepsTo
         AgeSig
+        []
         (ECastR (ECastR (ECon Zero Zero [] [] [] [] []) (RCoSym (RCoNew (Succ Zero) []))) (RCoNew (Succ Zero) []))
         (ECon Zero Zero [] [] [] [] [])
 depTraceUnwrapAge =
     StarStep
-        (SCastRTrans (CRVNew ReadyEnd (NeqLt ltZeroSucc :: Neq Zero (Succ Zero)) (Refl :: conEndOf (rcoRight AgeSig (RCoSym (RCoNew (Succ Zero) []))) :~: IsConSpine (Succ Zero) [])))
-        (StarStep (SPushRCon ReadyEnd Refl) StarRefl)
+        ( SCastRTrans
+            ( CRVNew
+                ReadyEnd
+                (NeqLt ltZeroSucc :: Neq Zero (Succ Zero))
+                (RCSym (RCNew (LThere LHere) KArgsNil))
+                Refl
+            )
+        )
+        (StarStep (SPushRCon ReadyEnd (RCTrans (RCSym (RCNew (LThere LHere) KArgsNil)) (RCNew (LThere LHere) KArgsNil)) Refl) StarRefl)
 
 {- | After type erasure, @unAge (MkAge Z)@ and @Z@ are already equal,
 requiring zero runtime steps.
@@ -159,6 +170,7 @@ depErasedUnwrapAge = StarRefl
 depTraceIdApp ::
     StepsTo
         AgeSig
+        []
         (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (ECon Zero Zero [] [] [] [] [])
 depTraceIdApp = StarStep (SAppL STBeta) (StarStep SBeta StarRefl)
@@ -383,7 +395,7 @@ depNeedAdequateId ::
 depNeedAdequateId = needAdequate (RApp (RLam (RVar Zero)) (RCon Zero (Succ Zero) [] []))
 
 -- | Compile-time check of the untyped Theorem C.83 counterexample step.
-depC83UntypedStep :: Step [] c83BadExpr c83BadExpr'
+depC83UntypedStep :: Step [] [] c83BadExpr c83BadExpr'
 depC83UntypedStep = c83UntypedStep
 
 -- | Compile-time check that the untyped C.83 counterexample cannot match in erased reduction.
@@ -404,8 +416,9 @@ depStrengthenUninhabited =
 
 -- | Compile-time check of C.78 open progress in a non-empty irrelevant-only context.
 depOpenProgressIrrel ::
-    Progress
+    OpenStepProgress
         ageSig
+        [EType KType]
         (ETApp (ETLam KType (EMatch Matchable)) (TVar Zero))
 depOpenProgressIrrel =
     openProgress
@@ -418,8 +431,9 @@ depOpenProgressIrrel =
 
 -- | Compile-time check of C.86 open converse erasure in a non-empty irrelevant-only context.
 depOpenReflectIrrel ::
-    ReflectSteps
+    OpenReflectSteps
         ageSig
+        [EType KType]
         (ETApp (ETLam KType (EMatch Matchable)) (TVar Zero))
         (eraseTerm (EMatch Matchable))
 depOpenReflectIrrel =
@@ -440,3 +454,39 @@ depTyUniqueId =
     tyUnique
         (depDerivId :: HasType [] [] (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
         depDerivId
+
+{- | Unconditional preservation ('preserveOpen', Theorem C.46) holds in an
+inconsistent context with a bogus nominal coercion assumption @Nat ~ Age@.
+-}
+depPreserveInconsistent ::
+    HasType
+        ageSig
+        [ECoer (TCon Zero) (TCon (Succ Zero))]
+        (ECon Zero Zero [] [] [] [] [])
+        (TCon Zero)
+depPreserveInconsistent =
+    preserveOpen
+        ageSig
+        [ECoer (TCon Zero) (TCon (Succ Zero))]
+        wfAgeSig
+        (ECast (ECon Zero Zero [] [] [] [] []) (CoTrans (CoVar Zero) (CoSym (CoVar Zero))))
+        (TyCast (TyCon LHere LHere KArgsNil SlotsNil) (CTrans (CVar EHere) (CSym (CVar EHere))) (KCon LHere))
+        (SPush ReadyEnd (CTrans (CVar EHere) (CSym (CVar EHere))) Refl)
+
+{- | Unconditional preservation ('preserveOpen', Theorem C.46) also holds for
+'SPushRCon' in an inconsistent representational context @Nat ~R Matchability@.
+-}
+depPreserveInconsistentR ::
+    HasType
+        ageSig
+        [ECoerR (TCon Zero) TMatchability]
+        (ECon Zero Zero [] [] [] [] [])
+        (TCon Zero)
+depPreserveInconsistentR =
+    preserveOpen
+        ageSig
+        [ECoerR (TCon Zero) TMatchability]
+        wfAgeSig
+        (ECastR (ECon Zero Zero [] [] [] [] []) (RCoTrans (RCoVar Zero) (RCoSym (RCoVar Zero))))
+        (TyCastR (TyCon LHere LHere KArgsNil SlotsNil) (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) (KCon LHere))
+        (SPushRCon ReadyEnd (RCTrans (RCVar EHere) (RCSym (RCVar EHere))) Refl)

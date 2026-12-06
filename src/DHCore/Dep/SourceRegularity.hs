@@ -64,7 +64,7 @@ sourceRuntime sig g (EObservedField (TExists _ k b) _ terminal) _ ok (TyObserved
         BareWitness _ -> case terminal of
             EPack _ w _ -> case dt of
                 TyPack (KExists _ kb) kw _ -> LiftedResult (schemaResult sig g k b w kb kw)
-        CastWitness _ -> case ok of {}
+        CastWitness _ _ -> case ok of {}
 sourceRuntime _ _ (EUnpackNested _ _ _ _) _ _ (TyUnpackNested _ _ _ _ _ _ kr _) = kr
 sourceRuntime _ _ (EUnpackCase _ _ _ _) _ _ (TyUnpackCase _ _ _ _ _ _ kr _) = kr
 sourceRuntime sig g (EUnpackPack (TExists _ k b) w _ e) wg ok (TyUnpackPack (Is r) (TyPack (KExists wk kb) kw _) de) =

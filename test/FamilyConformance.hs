@@ -52,7 +52,7 @@ checkFamilyKernel = do
         cast = ECast con (CoSym good)
     case checkClosed sig cast of
         Just (Checked ws t pf) | t == TFam family [bool] && derivSize pf > 0 -> case eval sig ws 2 cast pf of
-            Evaluated v _ (VCastR (CRVCast _ _)) final | derivSize final > 0 && eraseTerm v == eraseTerm con && eraseTerm cast == eraseTerm con -> pure ()
+            Evaluated v _ (VCastR (CRVCast _ _ _)) final | derivSize final > 0 && eraseTerm v == eraseTerm con && eraseTerm cast == eraseTerm con -> pure ()
             _ -> fail "family cast did not reach the erased constructor value"
         _ -> fail "family-headed constructor cast rejected"
     putStrLn "PASS checked family declarations, 3 nominal coercions, 9 rejection controls and constructor cast"
