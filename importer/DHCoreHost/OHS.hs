@@ -392,7 +392,7 @@ data FExistsFlag = FExplicitExists | FImplicitExists
 
 instance Data.Binary.Binary FExistsFlag
 
-data FSlotTag = FTagTy | FTagTyK | FTagTyArr | FTagCo | FTagTm | FTagPrim | FTagRet
+data FSlotTag = FTagTy | FTagTyK | FTagTyArr | FTagCo | FTagTm | FTagPrim | FTagRetReserved
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FSlotTag
@@ -421,9 +421,9 @@ data FSlot
     = FSEx !NodeId
     | FSEq !FEqn
     | FSEqR !FEqn
-    | FSField !NodeId
+    | FSFieldReserved !NodeId
     | FSPrimField !FPrimTy
-    | FSRField !NodeId
+    | FSField !NodeId
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FSlot
@@ -701,16 +701,15 @@ toFSlotTag TagTyArr = FTagTyArr
 toFSlotTag TagCo = FTagCo
 toFSlotTag TagTm = FTagTm
 toFSlotTag TagPrim = FTagPrim
-toFSlotTag TagRet = FTagRet
 
-fromFSlotTag :: FSlotTag -> SlotTag
-fromFSlotTag FTagTy = TagTy
-fromFSlotTag FTagTyK = TagTyK
-fromFSlotTag FTagTyArr = TagTyArr
-fromFSlotTag FTagCo = TagCo
-fromFSlotTag FTagTm = TagTm
-fromFSlotTag FTagPrim = TagPrim
-fromFSlotTag FTagRet = TagRet
+fromFSlotTag :: FSlotTag -> Either String SlotTag
+fromFSlotTag FTagTy = Right TagTy
+fromFSlotTag FTagTyK = Right TagTyK
+fromFSlotTag FTagTyArr = Right TagTyArr
+fromFSlotTag FTagCo = Right TagCo
+fromFSlotTag FTagTm = Right TagTm
+fromFSlotTag FTagPrim = Right TagPrim
+fromFSlotTag FTagRetReserved = Left "removed TagRet in .ohs v4"
 
 toFFamilyMode :: FamilyMode -> FFamilyMode
 toFFamilyMode OpenEquations = FOpenEquations
@@ -1205,7 +1204,6 @@ internSlot (SEqR (MkEqn l r)) = do
     pure (FSEqR (FMkEqn l' r'))
 internSlot (SField t) = FSField <$> internTy t
 internSlot (SPrimField p) = pure (FSPrimField (toFPrimTy p))
-internSlot (SRField t) = FSRField <$> internTy t
 
 internDecl :: Decl -> IM FDecl
 internDecl (MkDecl ks cs) = do
@@ -1415,8 +1413,9 @@ decodeTableFast total flatNodes = do
             NECast e c -> (\e' c' -> DE (ECast e' c')) <$> getE e <*> getC c
             NECastR e r -> (\e' r' -> DE (ECastR e' r')) <$> getE e <*> getR r
             NECon d i ts ord xs kos es ->
-                (\ts' xs' kos' es' -> DE (ECon (decodeNat d) (decodeNat i) ts' (map fromFSlotTag ord) xs' kos' es'))
+                (\ts' ord' xs' kos' es' -> DE (ECon (decodeNat d) (decodeNat i) ts' ord' xs' kos' es'))
                     <$> mapM getT ts
+                    <*> mapM fromFSlotTag ord
                     <*> mapM getT xs
                     <*> mapM getA kos
                     <*> mapM getE es
@@ -1879,9 +1878,9 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
                 decSlot (FSEx k) = SEx <$> getK k
                 decSlot (FSEq (FMkEqn l r)) = (\l' r' -> SEq (MkEqn l' r')) <$> getT l <*> getT r
                 decSlot (FSEqR (FMkEqn l r)) = (\l' r' -> SEqR (MkEqn l' r')) <$> getT l <*> getT r
-                decSlot (FSField t) = SField <$> getT t
+                decSlot (FSFieldReserved _) = Left "removed non-binding SField in .ohs v4"
                 decSlot (FSPrimField p) = Right (SPrimField (fromFPrimTy p))
-                decSlot (FSRField t) = SRField <$> getT t
+                decSlot (FSField t) = SField <$> getT t
                 decDecl (FMkDecl ks cs) = do
                     ks' <- mapM getK ks
                     cs' <- mapM (\(FMkCon ss) -> MkCon <$> mapM decSlot ss) cs

@@ -97,7 +97,6 @@ fieldsReadyBComplete (_ : ord) es (ReadyErased EraseTyK rest) = fieldsReadyBComp
 fieldsReadyBComplete (_ : ord) es (ReadyErased EraseTyArr rest) = fieldsReadyBComplete ord es rest
 fieldsReadyBComplete (_ : ord) es (ReadyErased EraseCo rest) = fieldsReadyBComplete ord es rest
 fieldsReadyBComplete (_ : ord) (_ : es) (ReadyLazy LazyTm rest) = fieldsReadyBComplete ord es rest
-fieldsReadyBComplete (_ : ord) (_ : es) (ReadyLazy LazyRet rest) = fieldsReadyBComplete ord es rest
 fieldsReadyBComplete (_ : ord) (RLit _ : es) (ReadyPrim rest) = fieldsReadyBComplete ord es rest
 
 -- | A @True@ result from 'fieldsReadyB' yields a 'FieldsReady' proof.
@@ -112,8 +111,6 @@ fieldsReadyBSound (TagTyArr : ord) es eq = ReadyErased EraseTyArr (fieldsReadyBS
 fieldsReadyBSound (TagCo : ord) es eq = ReadyErased EraseCo (fieldsReadyBSound ord es eq)
 fieldsReadyBSound (TagTm : _) [] eq = case eq of {}
 fieldsReadyBSound (TagTm : ord) (_ : es) eq = ReadyLazy LazyTm (fieldsReadyBSound ord es eq)
-fieldsReadyBSound (TagRet : _) [] eq = case eq of {}
-fieldsReadyBSound (TagRet : ord) (_ : es) eq = ReadyLazy LazyRet (fieldsReadyBSound ord es eq)
 fieldsReadyBSound (TagPrim : _) [] eq = case eq of {}
 fieldsReadyBSound (TagPrim : ord) (x : es) eq = case x of
     RLit _ -> ReadyPrim (fieldsReadyBSound ord es eq)
@@ -204,9 +201,6 @@ parRApplyOrd (TagPrim : ord) alt1 alt2 (x1 : xs1) (x2 : xs2) palt (PRsCons px px
         pxs
 parRApplyOrd (TagTm : _) _ _ [] [] palt PRsNil = palt
 parRApplyOrd (TagTm : ord) alt1 alt2 (x1 : xs1) (x2 : xs2) palt (PRsCons px pxs) =
-    parRApplyOrd ord (RApp alt1 x1) (RApp alt2 x2) xs1 xs2 (PRApp palt px) pxs
-parRApplyOrd (TagRet : _) _ _ [] [] palt PRsNil = palt
-parRApplyOrd (TagRet : ord) alt1 alt2 (x1 : xs1) (x2 : xs2) palt (PRsCons px pxs) =
     parRApplyOrd ord (RApp alt1 x1) (RApp alt2 x2) xs1 xs2 (PRApp palt px) pxs
 
 -- | Parallel reduction commutes with 'branchAt'.

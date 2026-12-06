@@ -41,8 +41,9 @@ module DHCore.Dep.Surface.Resolve (
     resolveClosedTy (..),
 ) where
 
+import DHCore.Dep.Fresh (freshFlagTy (..))
 import DHCore.Dep.Retained (mkRetFun (..))
-import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..))
+import DHCore.Dep.Sig (Con (..), Decl (..), Eqn (..), Sig, Slot (..), galtTy (..))
 import DHCore.Dep.Surface.AST
 import DHCore.Dep.Syntax (
     Arg (..),
@@ -69,7 +70,6 @@ import DHCore.Dep.Syntax (
     shiftTyN (..),
     shiftTys (..),
     substE (..),
-    substParams (..),
     substParamsD (..),
     substParamsKindD (..),
     tConSpine (..),
@@ -182,7 +182,7 @@ slotTagOf (SSEx _ (SKFun _ _ _ _)) = TagTyArr
 slotTagOf (SSEq _ _ _) = TagCo
 slotTagOf (SSEqR _ _) = TagCo
 slotTagOf (SSField _) = TagTm
-slotTagOf (SSRField _ _) = TagRet
+slotTagOf (SSRField _ _) = TagTm
 slotTagOf (SSPrimField _) = TagPrim
 
 slotTagsOf :: List SSlot -> List SlotTag
@@ -317,7 +317,7 @@ lookupNewtypeDecl nm (MkRawSigTable tms cms) = case lookupTypeMeta nm tms of
 -- Non-recursive helpers for case arm scoping, wrapping, and ordering
 --------------------------------------------------------------------------------
 
-data CaseCtx = MkCaseCtx (List Name) (List Con) (List Arg)
+data CaseCtx = MkCaseCtx (List Name) (List Con) (List Arg) Ty
 
 data CaseRCtx = MkCaseRCtx Nat Ty (List Ty) (List Name) (List Con)
 
@@ -345,34 +345,35 @@ extendAltScope cname (_ : slots) scope (b : bs) = extendAltScope cname slots (pu
 extendAltScope cname _ _ _ = ElabErr (ErrAltMismatch cname)
 
 -- | Wrap an already-resolved ordinary case arm body with its telescope binders.
-wrapCaseAltBody :: List Slot -> List Arg -> Expr -> Expr
-wrapCaseAltBody [] _ body = body
-wrapCaseAltBody (SEx k : slots) env body =
+wrapCaseAltBody :: List Slot -> List Arg -> Ty -> Expr -> Expr
+wrapCaseAltBody [] _ _ body = body
+wrapCaseAltBody (SEx k : slots) env r body =
     let k' = substParamsKindD Zero env k
         env' = ArgTy (TVar Zero) : shiftArgs Zero env
-     in ETLam k' (wrapCaseAltBody slots env' body)
-wrapCaseAltBody (SEq (MkEqn l r) : slots) env body =
+     in ETLam k' (wrapCaseAltBody slots env' (shiftTy Zero r) body)
+wrapCaseAltBody (SEq (MkEqn l rt) : slots) env r body =
     let l' = substParamsD Zero env l
-        r' = substParamsD Zero env r
+        rt' = substParamsD Zero env rt
         env' = ArgCo (CoVar Zero) : shiftArgs Zero env
-     in ECoLam l' r' (wrapCaseAltBody slots env' body)
-wrapCaseAltBody (SEqR (MkEqn l r) : slots) env body =
+     in ECoLam l' rt' (wrapCaseAltBody slots env' (shiftTy Zero r) body)
+wrapCaseAltBody (SEqR (MkEqn l rt) : slots) env r body =
     let l' = substParamsD Zero env l
-        r' = substParamsD Zero env r
+        rt' = substParamsD Zero env rt
         env' = shiftArgs Zero env
-     in ECoLamR l' r' (wrapCaseAltBody slots env' body)
-wrapCaseAltBody (SPrimField p : slots) env body =
+     in ECoLamR l' rt' (wrapCaseAltBody slots env' (shiftTy Zero r) body)
+wrapCaseAltBody (SPrimField p : slots) env r body =
     let env' = shiftArgs Zero env
         argTy = TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim p)
-     in ELam argTy (wrapCaseAltBody slots env' body)
-wrapCaseAltBody (SField f : slots) env body =
-    let f' = substParamsD Zero env f
-        env' = shiftArgs Zero env
-     in ELam f' (wrapCaseAltBody slots env' body)
-wrapCaseAltBody (SRField f : slots) env body =
+     in ELam argTy (wrapCaseAltBody slots env' (shiftTy Zero r) body)
+wrapCaseAltBody (SField f : slots) env r body =
     let f' = substParamsD Zero env f
         env' = ArgTy (TVar Zero) : shiftArgs Zero env
-     in ELamR Required f' (wrapCaseAltBody slots env' body)
+        r' = shiftTy Zero r
+        bodyTy = galtTy slots env' r'
+        inner = wrapCaseAltBody slots env' r' body
+     in case freshFlagTy Zero bodyTy of
+            True -> ELam f' inner
+            False -> ELamR Required f' inner
 
 -- | Extend scope for one retained case arm and verify field binder count.
 extendAltRScope :: Name -> List Ty -> Scope -> List Name -> Name -> ElabResult Scope
@@ -382,10 +383,11 @@ extendAltRScope cname (_ : fs) scope (b : bs) eqBinder =
 extendAltRScope cname _ _ _ _ = ElabErr (ErrAltMismatch cname)
 
 -- | Wrap an already-resolved retained case arm body with field and refinement binders.
-wrapCaseRAltBody :: Nat -> Nat -> List Ty -> Ty -> List Ty -> List Ty -> Expr -> Expr
-wrapCaseRAltBody d j [] idxTy ts acc body = ECoLam idxTy (TPro d j ts (revTys acc)) body
-wrapCaseRAltBody d j (f : fs) idxTy ts acc body =
-    let f' = substParams (revTys ts) f
+wrapCaseRAltBody :: Nat -> Nat -> List Ty -> List Arg -> Ty -> List Ty -> List Ty -> Expr -> Expr
+wrapCaseRAltBody d j [] _ idxTy ts acc body = ECoLam idxTy (TPro d j ts (revTys acc)) body
+wrapCaseRAltBody d j (f : fs) env idxTy ts acc body =
+    let f' = substParamsD Zero env f
+        env' = ArgTy (TVar Zero) : shiftArgs Zero env
      in ELamR
             Required
             f'
@@ -393,6 +395,7 @@ wrapCaseRAltBody d j (f : fs) idxTy ts acc body =
                 d
                 j
                 fs
+                env'
                 (shiftTy Zero idxTy)
                 (shiftTys Zero ts)
                 (TVar Zero : shiftTys Zero acc)
@@ -484,8 +487,6 @@ applyOrdPure (TagTm : ord) f xs kos (e : es) = applyOrdPure ord (EApp f e) xs ko
 applyOrdPure (TagTm : _) f _ _ [] = f
 applyOrdPure (TagPrim : ord) f xs kos (e : es) = applyOrdPure ord (EApp f (ELam TMatchability (shiftE Zero e))) xs kos es
 applyOrdPure (TagPrim : _) f _ _ [] = f
-applyOrdPure (TagRet : ord) f xs kos (e : es) = applyOrdPure ord (EApp f e) xs kos es
-applyOrdPure (TagRet : _) f _ _ [] = f
 
 stepPureSurface :: Expr -> Maybe Expr
 stepPureSurface (EApp (ELam _ body) arg) = Just (substE Zero (termRepl arg) body)
@@ -912,11 +913,6 @@ resConArgs env cname (TagTm : tags) (SArgTm se : args) = case resExpr env se of
     ElabOk e -> case resConArgs env cname tags args of
         ElabErr err -> ElabErr err
         ElabOk (MkConArgsRes xs kos es) -> ElabOk (MkConArgsRes xs kos (e : es))
-resConArgs env cname (TagRet : tags) (SArgTm se : args) = case resExpr env se of
-    ElabErr err -> ElabErr err
-    ElabOk e -> case resConArgs env cname tags args of
-        ElabErr err -> ElabErr err
-        ElabOk (MkConArgsRes xs kos es) -> ElabOk (MkConArgsRes xs kos (e : es))
 resConArgs env cname (TagPrim : tags) (SArgTm se : args) = case resExpr env se of
     ElabErr err -> ElabErr err
     ElabOk e -> case resConArgs env cname tags args of
@@ -926,7 +922,7 @@ resConArgs _ cname _ _ = ElabErr (ErrConArgMismatch cname)
 
 resAlts :: ResEnv -> CaseCtx -> List SAlt -> ElabResult (List ResolvedAlt)
 resAlts _ _ [] = ElabOk []
-resAlts env@(MkResEnv sigEnv scope) ctx@(MkCaseCtx cnames cs tyEnv) (SAlt cname binders body : rest) =
+resAlts env@(MkResEnv sigEnv scope) ctx@(MkCaseCtx cnames cs tyEnv resTy') (SAlt cname binders body : rest) =
     case findConSpec cname Zero cnames cs of
         Nothing -> ElabErr (ErrUnknownCon cname)
         Just (MkConSpec _ slots) -> case extendAltScope cname slots scope binders of
@@ -935,7 +931,7 @@ resAlts env@(MkResEnv sigEnv scope) ctx@(MkCaseCtx cnames cs tyEnv) (SAlt cname 
                 ElabErr err -> ElabErr err
                 ElabOk body' -> case resAlts env ctx rest of
                     ElabErr err -> ElabErr err
-                    ElabOk more -> ElabOk (MkResolvedAlt cname (wrapCaseAltBody slots tyEnv body') : more)
+                    ElabOk more -> ElabOk (MkResolvedAlt cname (wrapCaseAltBody slots tyEnv resTy' body') : more)
 
 resAltRs :: ResEnv -> CaseRCtx -> List SAltR -> ElabResult (List ResolvedAlt)
 resAltRs _ _ [] = ElabOk []
@@ -951,7 +947,7 @@ resAltRs env@(MkResEnv sigEnv scope) ctx@(MkCaseRCtx d idxTy ts cnames cs) (SAlt
                     ElabOk body' -> case resAltRs env ctx rest of
                         ElabErr err -> ElabErr err
                         ElabOk more ->
-                            ElabOk (MkResolvedAlt cname (wrapCaseRAltBody d j fts idxTy ts [] body') : more)
+                            ElabOk (MkResolvedAlt cname (wrapCaseRAltBody d j fts (tyArgs (revTys ts)) idxTy ts [] body') : more)
 
 resExpr :: ResEnv -> SExpr -> ElabResult Expr
 resExpr (MkResEnv _ scope) (SEVar nm) = case lookupVar nm scope of
@@ -1054,7 +1050,7 @@ resExpr env@(MkResEnv (MkSigEnv (MkRawSigTable tms _) sig) _) (SECase sscrut ssc
                     IsConSpine d ts -> case lookupDeclAt sig d of
                         Just (MkDecl _ cs) -> case lookupTypeByIdx d tms of
                             Just (MkTypeMeta _ _ False cnames) ->
-                                case resAlts env (MkCaseCtx cnames cs (tyArgs (revTys ts))) salts of
+                                case resAlts env (MkCaseCtx cnames cs (tyArgs (revTys ts)) resTy') salts of
                                     ElabErr err -> ElabErr err
                                     ElabOk resolved -> case orderResolvedAlts cnames resolved of
                                         ElabErr err -> ElabErr err
@@ -1182,14 +1178,14 @@ resolveSlots sigEnv scope (SSEqR sl sr : rest) = case resolveTy sigEnv scope sl 
             ElabOk slots -> ElabOk (SEqR (MkEqn l r) : slots)
 resolveSlots sigEnv scope (SSField sf : rest) = case resolveTy sigEnv scope sf of
     ElabErr err -> ElabErr err
-    ElabOk f -> case resolveSlots sigEnv scope rest of
+    ElabOk f -> case resolveSlots sigEnv (pushMaybeName Nothing scope) rest of
         ElabErr err -> ElabErr err
         ElabOk slots -> ElabOk (SField f : slots)
 resolveSlots sigEnv scope (SSRField nm sf : rest) = case resolveTy sigEnv scope sf of
     ElabErr err -> ElabErr err
     ElabOk f -> case resolveSlots sigEnv (pushName nm scope) rest of
         ElabErr err -> ElabErr err
-        ElabOk slots -> ElabOk (SRField f : slots)
+        ElabOk slots -> ElabOk (SField f : slots)
 resolveSlots sigEnv scope (SSPrimField p : rest) = case resolveSlots sigEnv scope rest of
     ElabErr err -> ElabErr err
     ElabOk slots -> ElabOk (SPrimField p : slots)

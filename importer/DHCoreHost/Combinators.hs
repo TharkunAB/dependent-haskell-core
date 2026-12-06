@@ -85,7 +85,7 @@ DOI: 10.1007/978-3-319-90686-7_3):
   * The slot tag list @ord@ mirrors 'DHCore.Dep.EraseThm.Step.rApplyOrd':
       - 'TagTy', 'TagTyK', 'TagTyArr', and 'TagCo' pass the dummy combinator
         @I@ (matching 'RUnbox' and 'RCoApp').
-      - 'TagTm' and 'TagRet' pass the translated field lazily.
+      - 'TagTm' passes the translated field lazily.
       - 'TagPrim' evaluates the field strictly from left to right via @seq@
         before constructing the Scott selector, and passes @\_. p@ to the
         alternative (matching Note [Strict primitive constructor fields]).
@@ -358,11 +358,6 @@ rtermToLambdaWithEnv sig env0 rt = fst <$> runGen (go env0 rt) 0
                 (ps, args) <- lowerSlots env rest es'
                 pure ((p, e') : ps, LLam u (LVar p) : args)
         TagTm -> case es of
-            [] -> pure ([], [])
-            (e : es') -> do
-                e' <- go env e
-                addArg e' <$> lowerSlots env rest es'
-        TagRet -> case es of
             [] -> pure ([], [])
             (e : es') -> do
                 e' <- go env e
@@ -1226,11 +1221,6 @@ matchCombRTerm fuel sig cm expected = runST $ do
         (TagTyArr, _, _ : args') -> matchSlots remFuel steps ord' es args'
         (TagCo, _, _ : args') -> matchSlots remFuel steps ord' es args'
         (TagTm, e : es', a : args') -> do
-            matchNode remFuel steps a e >>= \case
-                Left err -> pure (Left err)
-                Right (False, steps') -> pure (Right (False, steps'))
-                Right (True, steps') -> matchSlots (remFuel - (steps' - steps)) steps' ord' es' args'
-        (TagRet, e : es', a : args') -> do
             matchNode remFuel steps a e >>= \case
                 Left err -> pure (Left err)
                 Right (False, steps') -> pure (Right (False, steps'))

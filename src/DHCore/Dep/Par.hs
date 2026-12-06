@@ -1807,11 +1807,8 @@ parsNomConArgsKPush (SPrimField _ : slots) c xs kos (e : es) =
     PNCons (parNomRefl (ULam (shiftU Zero (eraseE e)))) (parsNomConArgsKPush slots c xs kos es)
 parsNomConArgsKPush (SPrimField _ : _) _ _ _ [] = PNNil
 parsNomConArgsKPush (SField _ : slots) c xs kos (e : es) =
-    PNCons (parNomRefl (eraseE e)) (parsNomConArgsKPush slots (CoCod c) xs kos es)
-parsNomConArgsKPush (SField _ : _) _ _ _ [] = PNNil
-parsNomConArgsKPush (SRField _ : slots) c xs kos (e : es) =
     PNCons (parNomRefl (eraseE e)) (parsNomConArgsKPush slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es)
-parsNomConArgsKPush (SRField _ : _) _ _ _ [] = PNNil
+parsNomConArgsKPush (SField _ : _) _ _ _ [] = PNNil
 
 -- | Representationally pushed arguments of a constructor are 'ParNom' steps of its arguments.
 parsNomConArgsPushR ::
@@ -1850,10 +1847,6 @@ parsNomConArgsPushR (TagTm : ord) j rco xsAll kosAll esAll xs k kos [] = case pu
     Refl -> PNNil
 parsNomConArgsPushR (TagPrim : ord) j rco xsAll kosAll esAll xs k kos [] = case pushEsOrdRNil ord j rco xsAll (Succ k) kos kosAll esAll of
     Refl -> PNNil
-parsNomConArgsPushR (TagRet : ord) j rco xsAll kosAll esAll xs k kos (e : es) =
-    PNCons (parNomRefl (eraseE e)) (parsNomConArgsPushR ord j rco xsAll kosAll esAll xs (Succ k) kos es)
-parsNomConArgsPushR (TagRet : ord) j rco xsAll kosAll esAll xs k kos [] = case pushEsOrdRNil ord j rco xsAll (Succ k) kos kosAll esAll of
-    Refl -> PNNil
 
 -- | Substitute the observed literal into the selected case body.
 parLitCase ::
@@ -1875,7 +1868,6 @@ fieldPar sig (TagPrim : ord) xs kos (e : es) (FieldHere (FieldReduces st)) = PNC
 fieldPar sig (TagPrim : ord) xs kos (ECastR (ELit l) _ : es) (FieldHere (FieldDropsCast _)) = parNomRefls (conArgsUOrd (TagPrim : ord) xs kos (ELit l : es))
 fieldPar sig (TagPrim : ord) xs kos (ELit l : es) (FieldPastPrim s) = PNCons (parNomRefl (ULam (shiftU Zero (ULit l)))) (fieldPar sig ord xs kos es s)
 fieldPar sig (TagTm : ord) xs kos (e : es) (FieldPastLazy LazyTm s) = PNCons (parNomRefl (eraseE e)) (fieldPar sig ord xs kos es s)
-fieldPar sig (TagRet : ord) xs kos (e : es) (FieldPastLazy LazyRet s) = PNCons (parNomRefl (eraseE e)) (fieldPar sig ord xs kos es s)
 fieldPar sig (TagTy : ord) [] kos es (FieldPastErased EraseTy s) = PNNil
 fieldPar sig (TagTy : ord) (x : xs) kos es (FieldPastErased EraseTy s) = PNCons (parNomRefl (eraseTy x)) (fieldPar sig ord xs kos es s)
 fieldPar sig (TagTyK : ord) [] kos es (FieldPastErased EraseTyK s) = PNNil
@@ -1887,7 +1879,6 @@ fieldPar sig (TagCo : ord) xs (k : kos) es (FieldPastErased EraseCo s) = case pa
     PNCons h _ -> PNCons h (fieldPar sig ord xs kos es s)
 fieldPar _ (TagPrim : _) _ _ _ (FieldPastErased t _) = case t of {}
 fieldPar _ (TagTm : _) _ _ _ (FieldPastErased t _) = case t of {}
-fieldPar _ (TagRet : _) _ _ _ (FieldPastErased t _) = case t of {}
 fieldPar _ (TagPrim : _) _ _ _ (FieldPastLazy t _) = case t of {}
 fieldPar _ (TagTy : _) _ _ _ (FieldPastLazy t _) = case t of {}
 fieldPar _ (TagTyK : _) _ _ _ (FieldPastLazy t _) = case t of {}
@@ -3286,11 +3277,6 @@ parRoleSubstParamsConArgs sig rt rs bs sl (TagPrim : ord) xs kos (e : es) rxs (R
                     (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
 parRoleSubstParamsConArgs _ _ _ _ _ (TagTm : _) _ _ [] _ _ _ = PNNil
 parRoleSubstParamsConArgs _ _ _ _ _ (TagPrim : _) _ _ [] _ _ _ = PNNil
-parRoleSubstParamsConArgs sig rt rs bs sl (TagRet : ord) xs kos (e : es) rxs (REsCons re res) pras =
-    PNCons
-        (parRoleSubstParamsE sig rt rs bs sl e re pras)
-        (parRoleSubstParamsConArgs sig rt rs bs sl ord xs kos es rxs res pras)
-parRoleSubstParamsConArgs _ _ _ _ _ (TagRet : _) _ _ [] _ _ _ = PNNil
 
 -- | Intermediate spine state for structural complete development 'devRep'.
 data DevSpineRes

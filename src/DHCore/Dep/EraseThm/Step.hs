@@ -181,8 +181,6 @@ rApplyOrd (TagPrim : _) alt [] = alt
 rApplyOrd (TagPrim : ord) alt (e : es) = rApplyOrd ord (RApp alt (RLam (shiftRTerm Zero e))) es
 rApplyOrd (TagTm : _) alt [] = alt
 rApplyOrd (TagTm : ord) alt (e : es) = rApplyOrd ord (RApp alt e) es
-rApplyOrd (TagRet : _) alt [] = alt
-rApplyOrd (TagRet : ord) alt (e : es) = rApplyOrd ord (RApp alt e) es
 
 -- | Values of the type-erased runtime calculus.
 type RValue :: RTerm -> Type
@@ -418,9 +416,7 @@ eraseKPushEs (SEqR _ : slots) c xs (_ : kos) es (SlotsEqR _ rest) =
     eraseKPushEs slots (CoCod (CoCod c)) xs kos es rest
 eraseKPushEs (SPrimField _ : slots) c xs kos (_ : es) (SlotsPrim _ rest) =
     case eraseKPushEs slots c xs kos es rest of Refl -> Refl
-eraseKPushEs (SField _ : slots) c xs kos (_ : es) (SlotsField _ rest) =
-    case eraseKPushEs slots (CoCod c) xs kos es rest of Refl -> Refl
-eraseKPushEs (SRField _ : slots) c xs kos (e : es) (SlotsFieldR _ rest) =
+eraseKPushEs (SField _ : slots) c xs kos (e : es) (SlotsField _ rest) =
     case eraseKPushEs slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es rest of Refl -> Refl
 
 -- | Pushing a representational cast into well-typed constructor fields does not change their erased terms.
@@ -446,8 +442,6 @@ erasePushEsOrdR (SPrimField _ : slots) j rco xs0 k kos es kos0 es0 (SlotsPrim _ 
     _ : es' -> case erasePushEsOrdR slots j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
 erasePushEsOrdR (SField _ : slots) j rco xs0 k kos es kos0 es0 (SlotsField _ rest) = case es of
     _ : es' -> case erasePushEsOrdR slots j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
-erasePushEsOrdR (SRField _ : slots) j rco xs0 k kos es kos0 es0 (SlotsFieldR _ rest) = case es of
-    _ : es' -> case erasePushEsOrdR slots j rco xs0 (Succ k) kos es' kos0 es0 rest of Refl -> Refl
 
 -- | Erasing a well-typed telescope application matches 'rApplyOrd'.
 eraseApplyOrd ::
@@ -471,8 +465,6 @@ eraseApplyOrd (SEqR _ : slots) alt xs (RARep ko : kos) es (SlotsEqR _ rest) =
 eraseApplyOrd (SPrimField _ : slots) alt xs kos (e : es) (SlotsPrim _ rest) = case eraseShift Zero e of
     Refl -> eraseApplyOrd slots (EApp alt (ELam TMatchability (shiftE Zero e))) xs kos es rest
 eraseApplyOrd (SField _ : slots) alt xs kos (e : es) (SlotsField _ rest) =
-    eraseApplyOrd slots (EApp alt e) xs kos es rest
-eraseApplyOrd (SRField _ : slots) alt xs kos (e : es) (SlotsFieldR _ rest) =
     eraseApplyOrd slots (EApp alt e) xs kos es rest
 
 -- | The slots of a constructor looked up in a signature, as a retained value.
@@ -666,9 +658,6 @@ irrelSubstSlots c s (e : es) ai (SlotsField de rest) =
 irrelSubstSlots c s (e : es) ai (SlotsPrim de rest) =
     case irrelSubst c s e ai de of
         Refl -> case irrelSubstSlots c s es ai rest of Refl -> Refl
-irrelSubstSlots c s (e : es) ai (SlotsFieldR de rest) =
-    case irrelSubst c s e ai de of
-        Refl -> case irrelSubstSlots c s es ai rest of Refl -> Refl
 
 -- | Irrelevance on ordinary match alternatives.
 irrelSubstAlts ::
@@ -842,10 +831,8 @@ fieldsWeight (TagTyK : ord) es = fieldsWeight ord es
 fieldsWeight (TagTyArr : ord) es = fieldsWeight ord es
 fieldsWeight (TagCo : ord) es = fieldsWeight ord es
 fieldsWeight (TagTm : ord) (_ : es) = fieldsWeight ord es
-fieldsWeight (TagRet : ord) (_ : es) = fieldsWeight ord es
 fieldsWeight (TagPrim : ord) (e : es) = plus (headCastWeight e) (fieldsWeight ord es)
 fieldsWeight (TagTm : _) [] = Zero
-fieldsWeight (TagRet : _) [] = Zero
 fieldsWeight (TagPrim : _) [] = Zero
 
 -- | A fully observed constructor has no demanded cast work.
@@ -858,7 +845,6 @@ readyWeight (_ : ord) es (ReadyErased t r) = case t of
     EraseCo -> readyWeight ord es r
 readyWeight (_ : ord) (_ : es) (ReadyLazy t r) = case t of
     LazyTm -> readyWeight ord es r
-    LazyRet -> readyWeight ord es r
 readyWeight (TagPrim : ord) (ELit _ : es) (ReadyPrim r) = readyWeight ord es r
 
 -- | Fixed primitive types retain their observed literals through a constructor push.
@@ -875,7 +861,6 @@ pushEsOrdRReady (_ : ord) j rco xs k kos es kos0 es0 (ReadyErased tag r) = case 
         _ : rest -> ReadyErased EraseCo (pushEsOrdRReady ord j rco xs (Succ (Succ k)) rest es kos0 es0 r)
 pushEsOrdRReady (_ : ord) j rco xs k kos (_ : es) kos0 es0 (ReadyLazy t r) = case t of
     LazyTm -> ReadyLazy LazyTm (pushEsOrdRReady ord j rco xs (Succ k) kos es kos0 es0 r)
-    LazyRet -> ReadyLazy LazyRet (pushEsOrdRReady ord j rco xs (Succ k) kos es kos0 es0 r)
 pushEsOrdRReady (TagPrim : ord) j rco xs k kos (ELit _ : es) kos0 es0 (ReadyPrim r) = ReadyPrim (pushEsOrdRReady ord j rco xs (Succ k) kos es kos0 es0 r)
 
 -- | Fixed primitive types retain their observed literals through a @build_kpush_co@ push.
@@ -909,11 +894,8 @@ kpushEsReady (SPrimField _ : slots) c xs kos (e : es) (SlotsPrim _ rest) ready =
         ELit _ -> ReadyPrim (kpushEsReady slots c xs kos es rest r)
     ReadyErased er _ -> case er of {}
     ReadyLazy lz _ -> case lz of {}
-kpushEsReady (SField _ : slots) c xs kos (_ : es) (SlotsField _ rest) ready = case ready of
-    ReadyLazy LazyTm r -> ReadyLazy LazyTm (kpushEsReady slots (CoCod c) xs kos es rest r)
-    ReadyErased er _ -> case er of {}
-kpushEsReady (SRField _ : slots) c xs kos (e : es) (SlotsFieldR _ rest) ready = case ready of
-    ReadyLazy LazyRet r -> ReadyLazy LazyRet (kpushEsReady slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es rest r)
+kpushEsReady (SField _ : slots) c xs kos (e : es) (SlotsField _ rest) ready = case ready of
+    ReadyLazy LazyTm r -> ReadyLazy LazyTm (kpushEsReady slots (CoInstR c (CoGRefl (reflect e) (CoPiDom c))) xs kos es rest r)
     ReadyErased er _ -> case er of {}
 
 -- | Simulation outcome enriched with strict 'headCastWeight' decrease on zero-step reductions.
@@ -955,10 +937,6 @@ simFields sig (SField _ : slots) (_ : es) (SlotsField _ rest) st = case pastLazy
     LazyTail q -> case simFields sig slots es rest q of
         FieldZero Refl lt -> FieldZero Refl lt
         FieldOne rs -> FieldOne (FieldPastLazy LazyTm rs)
-simFields sig (SRField _ : slots) (_ : es) (SlotsFieldR _ rest) st = case pastLazy LazyRet st of
-    LazyTail q -> case simFields sig slots es rest q of
-        FieldZero Refl lt -> FieldZero Refl lt
-        FieldOne rs -> FieldOne (FieldPastLazy LazyRet rs)
 simFields sig (SPrimField _ : slots) (e : es) (SlotsPrim de rest) st = case st of
     FieldHere (FieldReduces q) -> case eraseStepW sig e de q of
         SimZeroW Refl lt -> FieldZero Refl (addLtR (headCastWeight e) lt (fieldsWeight (slotOrder slots) es))

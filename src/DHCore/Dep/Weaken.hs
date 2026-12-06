@@ -61,22 +61,23 @@ import GHC.List (List)
 -- | A shift moves into the type of an alternative of a retained match.
 shiftAltTy ::
     forall d j.
-    foreach (c :: Nat) (fs :: List Ty) (i :: Ty) (ts :: List Ty) (r :: Ty) (acc :: List Ty) ->
-    shiftTy c (altTy fs i d j ts r acc)
-        :~: altTy fs (shiftTy c i) d j (shiftTys c ts) (shiftTy c r) (shiftTys c acc)
-shiftAltTy c [] _ _ r acc = case shiftShiftTy (LEZero :: LE Zero c) r of
+    foreach (c :: Nat) (fs :: List Ty) (env :: List Arg) (i :: Ty) (ts :: List Ty) (r :: Ty) (acc :: List Ty) ->
+    shiftTy c (altTy fs env i d j ts r acc)
+        :~: altTy fs (shiftArgs c env) (shiftTy c i) d j (shiftTys c ts) (shiftTy c r) (shiftTys c acc)
+shiftAltTy c [] _ _ _ r acc = case shiftShiftTy (LEZero :: LE Zero c) r of
     Refl -> case shiftRevTys c acc of
         Refl -> Refl
-shiftAltTy c (f : fs) i ts r acc =
+shiftAltTy c (f : fs) env i ts r acc =
     case shiftAltTy @d @j
         (Succ c)
         fs
+        (ArgTy (TVar Zero) : shiftArgs Zero env)
         (shiftTy Zero i)
         (shiftTys Zero ts)
         (shiftTy Zero r)
         (TVar Zero : shiftTys Zero acc) of
-        Refl -> case shiftRevTys c ts of
-            Refl -> case shiftParamsU c (revTys ts) f of
+        Refl -> case shiftParamsDTy Zero c env f of
+            Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
                 Refl -> case shiftShiftTy (LEZero :: LE Zero c) i of
                     Refl -> case shiftShiftTys (LEZero :: LE Zero c) ts of
                         Refl -> case shiftShiftTy (LEZero :: LE Zero c) r of
@@ -150,9 +151,9 @@ kindWk sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) = case declKinds sig l 
         Is cs -> case lookupVal cs lc of
             Is (MkCon slots) -> case fieldsVal slots fo of
                 Is fts -> case shiftRevTys c ts of
-                    Refl -> case shiftParamsListU c (revTys ts) fts of
+                    Refl -> case shiftTyArgs c (revTys ts) of
                         Refl -> case shiftApplyTyArgs c (TCon d) ts of
-                            Refl -> KPro l (kargsWk sig c g ts ks [] ins ka) lc fo (kfieldsWk sig c g fs ins kf)
+                            Refl -> KPro l (kargsWk sig c g ts ks [] ins ka) lc fo (kfieldsWk sig c g fs fts (tyArgs (revTys ts)) ins kf)
 kindWk sig c g (TTm e) ins (KTm de eq) = KTm (tyWk sig c (relCtx g) e (insertRel g ins) de) (shiftCanonTm c e eq)
 
 -- | 'kindWk' on the arguments of a datatype.
@@ -170,13 +171,15 @@ kargsWk _ _ _ (_ : _) [] _ _ ka = case ka of {}
 
 -- | 'kindWk' on the index terms of a promoted constructor.
 kfieldsWk ::
-    forall en g' fts.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (fs :: List Ty) ->
+    forall en g'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (fs :: List Ty) (fts :: List Ty) (env :: List Arg) ->
     Insert c en g g' ->
-    KFields sig g fs fts ->
-    KFields sig g' (shiftTys c fs) (shiftTys c fts)
-kfieldsWk _ _ _ [] _ KFieldsNil = KFieldsNil
-kfieldsWk sig c g (f : fs) ins (KFieldsCons k kf) = KFieldsCons (kindWk sig c g f ins k) (kfieldsWk sig c g fs ins kf)
+    KFields sig g fs fts env ->
+    KFields sig g' (shiftTys c fs) fts (shiftArgs c env)
+kfieldsWk _ _ _ [] [] _ _ KFieldsNil = KFieldsNil
+kfieldsWk sig c g (f : fs) (ft : fts) env ins (KFieldsCons k kf) =
+    case shiftParamsDTy Zero c env ft of
+        Refl -> KFieldsCons (kindWk sig c g f ins k) (kfieldsWk sig c g fs fts (ArgTy f : env) ins kf)
 
 -- | Weakening preserves nominal head matchability.
 matchHeadWk ::
@@ -775,8 +778,10 @@ altsRWk ::
 altsRWk _ _ _ [] [] _ _ _ _ AltsRNil = AltsRNil
 altsRWk sig c g (alt : alts) (MkCon slots : cs) ts i r ins (AltsRCons fo d ds) =
     case fieldsVal slots fo of
-        Is fs -> case shiftAltTy @d @j c fs i ts r [] of
-            Refl -> AltsRCons fo (tyWk sig c g alt ins d) (altsRWk sig c g alts cs ts i r ins ds)
+        Is fs -> case shiftRevTys c ts of
+            Refl -> case shiftTyArgs c (revTys ts) of
+                Refl -> case shiftAltTy @d @j c fs (tyArgs (revTys ts)) i ts r [] of
+                    Refl -> AltsRCons fo (tyWk sig c g alt ins d) (altsRWk sig c g alts cs ts i r ins ds)
 altsRWk _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
 altsRWk _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 
@@ -801,13 +806,10 @@ slotsOkWkEnv sig c g (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) es env ins (
             Refl -> SlotsEqR (rcoWk sig c g k ins dk) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
 slotsOkWkEnv sig c g (SField f : slots) xs kos (e : es) env ins (SlotsField de rest) =
     case shiftParamsDTy Zero c env f of
-        Refl -> SlotsField (tyWk sig c g e ins de) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
+        Refl -> case shiftReflect c e of
+            Refl -> SlotsField (tyWk sig c g e ins de) (slotsOkWkEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
 slotsOkWkEnv sig c g (SPrimField _ : slots) xs kos (e : es) env ins (SlotsPrim de rest) =
     SlotsPrim (tyWk sig c g e ins de) (slotsOkWkEnv sig c g slots xs kos es env ins rest)
-slotsOkWkEnv sig c g (SRField f : slots) xs kos (e : es) env ins (SlotsFieldR de rest) =
-    case shiftParamsDTy Zero c env f of
-        Refl -> case shiftReflect c e of
-            Refl -> SlotsFieldR (tyWk sig c g e ins de) (slotsOkWkEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
 
 -- | 'slotsOkWkEnv' at an environment of type entries.
 slotsOkWk ::
@@ -873,11 +875,7 @@ shiftGAltTyEnv c (SEqR (MkEqn l rt) : slots) env r =
                     Refl -> case shiftParamsDTy Zero c env rt of
                         Refl -> Refl
 shiftGAltTyEnv c (SPrimField _ : slots) env r = case shiftGAltTyEnv c slots env r of Refl -> Refl
-shiftGAltTyEnv c (SField f : slots) env r =
-    case shiftGAltTyEnv c slots env r of
-        Refl -> case shiftParamsDTy Zero c env f of
-            Refl -> Refl
-shiftGAltTyEnv c (SRField f : slots) env r = case shiftRetFun c Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
+shiftGAltTyEnv c (SField f : slots) env r = case shiftRetFun c Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r)) of
     Refl ->
         case shiftGAltTyEnv (Succ c) slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r) of
             Refl -> case shiftShiftArgs (LEZero :: LE Zero c) env of
@@ -1226,7 +1224,7 @@ snocKArgs :: Snoc g b g' -> KArgs sig g ts ks env -> KArgs sig g' ts ks env
 snocKArgs _ KArgsNil = KArgsNil
 snocKArgs r (KArgsCons k ks) = KArgsCons (snocKind r k) (snocKArgs r ks)
 
-snocKFields :: Snoc g b g' -> KFields sig g ts fs -> KFields sig g' ts fs
+snocKFields :: Snoc g b g' -> KFields sig g ts fs env -> KFields sig g' ts fs env
 snocKFields _ KFieldsNil = KFieldsNil
 snocKFields r (KFieldsCons k ks) = KFieldsCons (snocKind r k) (snocKFields r ks)
 
@@ -1322,7 +1320,6 @@ snocSlotsOk r (SlotsEq dk rest) = SlotsEq (snocCo r dk) (snocSlotsOk r rest)
 snocSlotsOk r (SlotsEqR dk rest) = SlotsEqR (snocRCo r dk) (snocSlotsOk r rest)
 snocSlotsOk r (SlotsField de rest) = SlotsField (snocTy r de) (snocSlotsOk r rest)
 snocSlotsOk r (SlotsPrim de rest) = SlotsPrim (snocTy r de) (snocSlotsOk r rest)
-snocSlotsOk r (SlotsFieldR de rest) = SlotsFieldR (snocTy r de) (snocSlotsOk r rest)
 
 snocTy :: Snoc g b g' -> HasType sig g e a -> HasType sig g' e a
 snocTy _ TyMatch = TyMatch

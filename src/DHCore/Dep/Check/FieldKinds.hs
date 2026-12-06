@@ -85,10 +85,7 @@ slotSchema (SEqR (MkEqn l r) : slots) sa (WfSlotsEqR kl kr _ _ rest) = case sa o
 slotSchema (SPrimField _ : slots) (SAPrimThere s) (WfSlotsPrim rest) = slotSchema slots s rest
 slotSchema (SField f : slots) sa (WfSlotsField kf _ rest) = case sa of
     SAFieldHere -> selectType f kf
-    SAFieldThere s -> slotSchema slots s rest
-slotSchema (SRField f : slots) sa (WfSlotsFieldR kf _ rest) = case sa of
-    SAFieldRHere -> selectType f kf
-    SAFieldRThere s -> termBinder f kf (slotSchema slots s rest)
+    SAFieldThere s -> termBinder f kf (slotSchema slots s rest)
 
 -- | A projection for a type or term binder in the original constructor.
 data Projection sig g where
@@ -135,12 +132,9 @@ prefix sig g (SEqR _ : slots) env xs (RARep _ : kos) es sa (SlotsEqR _ rest) at 
     SAEqRRep -> EndInputs
     SAEqThereRep s -> prefix sig g slots env xs kos es s rest (\i r p -> at (Succ (Succ i)) r (SAEqThereRep p))
 prefix sig g (SPrimField _ : slots) env xs kos (_ : es) (SAPrimThere s) (SlotsPrim _ rest) at = prefix sig g slots env xs kos es s rest (\i r p -> at (Succ i) r (SAPrimThere p))
-prefix sig g (SField _ : slots) env xs kos (_ : es) sa (SlotsField _ rest) at = case sa of
+prefix sig g (SField f : slots) env xs kos (e : es) sa (SlotsField de rest) at = case sa of
     SAFieldHere -> EndInputs
-    SAFieldThere s -> prefix sig g slots env xs kos es s rest (\i r p -> at (Succ i) r (SAFieldThere p))
-prefix sig g (SRField f : slots) env xs kos (e : es) sa (SlotsFieldR de rest) at = case sa of
-    SAFieldRHere -> EndInputs
-    SAFieldRThere s -> TermInput e (substParamsD Zero env f) de (at Zero RRep SAFieldRHere) (prefix sig g slots (ArgTy (reflect e) : env) xs kos es s rest (\i r p -> at (Succ i) r (SAFieldRThere p)))
+    SAFieldThere s -> TermInput e (substParamsD Zero env f) de (at Zero RRep SAFieldHere) (prefix sig g slots (ArgTy (reflect e) : env) xs kos es s rest (\i r p -> at (Succ i) r (SAFieldThere p)))
 
 -- | A substituted witness at the requested kind.
 data Witness sig g k where

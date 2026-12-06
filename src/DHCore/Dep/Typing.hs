@@ -396,7 +396,7 @@ data HasKind sig g t k where
         KArgs sig g ts ks [] ->
         Lookup cs i (MkCon slots) ->
         FieldsOf slots fts ->
-        KFields sig g fs (substParamsList (revTys ts) fts) ->
+        KFields sig g fs fts (tyArgs (revTys ts)) ->
         HasKind sig g (TPro d i ts fs) (KTy (tConApp d ts))
     KTm :: HasType sig (relCtx g) e a -> reflect e :~: TTm e -> HasKind sig g (TTm e) (KTy a)
 
@@ -411,11 +411,14 @@ data KArgs sig g ts ks env where
         KArgs sig g ts ks (t : env) ->
         KArgs sig g (t : ts) (k : ks) env
 
--- | The index terms of a promoted constructor at its instantiated field types.
-type KFields :: Sig -> List Entry -> List Ty -> List Ty -> Type
-data KFields sig g fs fts where
-    KFieldsNil :: KFields sig g [] []
-    KFieldsCons :: HasKind sig g t (KTy ft) -> KFields sig g fs fts -> KFields sig g (t : fs) (ft : fts)
+-- | The index terms of a promoted constructor at its telescope-instantiated field types.
+type KFields :: Sig -> List Entry -> List Ty -> List Ty -> List Arg -> Type
+data KFields sig g fs fts env where
+    KFieldsNil :: KFields sig g [] [] env
+    KFieldsCons ::
+        HasKind sig g t (KTy (substParamsD Zero env ft)) ->
+        KFields sig g fs fts (ArgTy t : env) ->
+        KFields sig g (t : fs) (ft : fts) env
 
 {- Note [Existential congruence]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -637,8 +640,6 @@ data SlotAt slots k f r where
     SAPrimThere :: SlotAt slots k f r -> SlotAt (SPrimField p : slots) (Succ k) f r
     SAFieldHere :: SlotAt (SField f : slots) Zero f RRep
     SAFieldThere :: SlotAt slots k f r -> SlotAt (SField a : slots) (Succ k) f r
-    SAFieldRHere :: SlotAt (SRField f : slots) Zero f RRep
-    SAFieldRThere :: SlotAt slots k f r -> SlotAt (SRField a : slots) (Succ k) f r
 
 -- | 'CoHas' on each coercion of a list.
 type CoArgs :: Sig -> List Entry -> List Co -> List Ty -> List Ty -> Type
@@ -806,12 +807,8 @@ data RoleSlots rt rs slots where
     RSPrim :: RoleSlots rt rs slots -> RoleSlots rt rs (SPrimField p : slots)
     RSField ::
         RoleTy rt rs f RRep ->
-        RoleSlots rt rs slots ->
-        RoleSlots rt rs (SField f : slots)
-    RSFieldR ::
-        RoleTy rt rs f RRep ->
         RoleSlots rt (RNom : rs) slots ->
-        RoleSlots rt rs (SRField f : slots)
+        RoleSlots rt rs (SField f : slots)
 
 -- | Role checking on each constructor of a datatype.
 type RoleCons :: RoleTable -> List Role -> List Con -> Type
@@ -1057,12 +1054,8 @@ data SlotsOk sig g slots xs kos es env where
     SlotsPrim :: HasType sig g e (TPrim p) -> SlotsOk sig g slots xs kos es env -> SlotsOk sig g (SPrimField p : slots) xs kos (e : es) env
     SlotsField ::
         HasType sig g e (substParamsD Zero env f) ->
-        SlotsOk sig g slots xs kos es env ->
-        SlotsOk sig g (SField f : slots) xs kos (e : es) env
-    SlotsFieldR ::
-        HasType sig g e (substParamsD Zero env f) ->
         SlotsOk sig g slots xs kos es (ArgTy (reflect e) : env) ->
-        SlotsOk sig g (SRField f : slots) xs kos (e : es) env
+        SlotsOk sig g (SField f : slots) xs kos (e : es) env
 
 {- Note [Congruence into calls]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1339,7 +1332,7 @@ data AltsROk sig g alts cs ts i d j r where
     AltsRNil :: AltsROk sig g [] [] ts i d j r
     AltsRCons ::
         FieldsOf slots fs ->
-        HasType sig g alt (altTy fs i d j ts r []) ->
+        HasType sig g alt (altTy fs (tyArgs (revTys ts)) i d j ts r []) ->
         AltsROk sig g alts cs ts i d (Succ j) r ->
         AltsROk sig g (alt : alts) (MkCon slots : cs) ts i d j r
 
@@ -1391,10 +1384,10 @@ data WfKinds sig ps ks where
         WfKinds sig ps (k : ks)
 
 {- | @WfSlots sig ps slots@: each slot is well formed and scoped in @ps@. An
-'SEx', 'SEq', or 'SRField' slot conses its entry onto @ps@ (standard de Bruijn
+'SEx', 'SEq', or 'SField' slot conses its entry onto @ps@ (standard de Bruijn
 telescope order), so a slot type mentions only the parameters and the
-'SEx'/'SEq'/'SRField' slots before it (Note [Constructor telescopes] in
-"DHCore.Dep.Sig"). 'SEqR' does not extend @ps@.
+'SEx'/'SEq'/'SField' slots before it (Note [Constructor telescopes] in
+"DHCore.Dep.Sig"). 'SEqR' and 'SPrimField' do not extend @ps@.
 -}
 type WfSlots :: Sig -> List Entry -> List Slot -> Type
 data WfSlots sig ps slots where
@@ -1422,13 +1415,8 @@ data WfSlots sig ps slots where
     WfSlotsField ::
         HasKind sig ps f KType ->
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
-        WfSlots sig ps slots ->
-        WfSlots sig ps (SField f : slots)
-    WfSlotsFieldR ::
-        HasKind sig ps f KType ->
-        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
         WfSlots sig (ERet f : ps) slots ->
-        WfSlots sig ps (SRField f : slots)
+        WfSlots sig ps (SField f : slots)
 
 {- | A constructor is well formed for the parameter kinds @ks@: its
 telescope is well formed in the parameters. See Note [Constructor

@@ -116,7 +116,6 @@ selectedField sig (SEx k : slots) es (SlotsEx _ rest) path = case k of
 selectedField sig (SEq _ : slots) es (SlotsEq _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
 selectedField sig (SEqR _ : slots) es (SlotsEqR _ rest) path = skipE EraseCo (selectedField sig slots es rest (pastE EraseCo path))
 selectedField sig (SField _ : slots) (_ : es) (SlotsField _ rest) path = skipL LazyTm (selectedField sig slots es rest (pastL LazyTm path))
-selectedField sig (SRField _ : slots) (_ : es) (SlotsFieldR _ rest) path = skipL LazyRet (selectedField sig slots es rest (pastL LazyRet path))
 selectedField sig (SPrimField _ : slots) (e : es) (SlotsPrim d rest) path = case path of
     StrictHere p -> Found Selected (active sig e d p)
     PastLiteral q -> case selectedField sig slots es rest q of

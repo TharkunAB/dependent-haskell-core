@@ -80,11 +80,11 @@ sigTag =
     , MkDecl
         [KType, natK]
         [ MkCon [SEq (MkEqn (TVar n0) proZ)]
-        , MkCon [SEx natK, SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TVar n3), SField (vecTy (TVar n3) (TVar n1))]
+        , MkCon [SEx natK, SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TVar n3), SField (vecTy (TVar n4) (TVar n2))]
         ]
-    , MkDecl [natK] [MkCon [SEx natK, SField (TCon n0), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1)]]
+    , MkDecl [natK] [MkCon [SEx natK, SField (TCon n0), SEq (MkEqn (TVar n2) (proS (TVar n1))), SField (TCon n1)]]
     , MkDecl [] [MkCon [SField (TCon n0), SEx natK, SField (tagTy (TVar n0))]]
-    , MkDecl [natK] [MkCon [SRField (TCon n0), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1)]]
+    , MkDecl [natK] [MkCon [SField (TCon n0), SEq (MkEqn (TVar n1) (proS (TVar n0))), SField (TCon n1)]]
     , MkNewDecl [] natTy
     , MkNewDecl [KType] (TArr unmatchableTy (TVar n0) (TVar n0))
     , MkNewDecl [natK] (tagTy (TVar n0))
@@ -238,7 +238,7 @@ cmpTy n = tConApp n6 [n]
 field @Z@ before it, by its form.
 -}
 ltE :: Expr
-ltE = ECon n6 n0 [proS proZ] [TagRet, TagCo, TagTm] [] [RANom (CoRefl (proS proZ))] [zeroE, trueE]
+ltE = ECon n6 n0 [proS proZ] [TagTm, TagCo, TagTm] [] [RANom (CoRefl (proS proZ))] [zeroE, trueE]
 
 {- | The boolean of a @Cmp@: the alternative binds the retained field, then
 the equation over its successor.
@@ -623,7 +623,7 @@ tyTests =
     , TyTest "an equation over the successor of a retained field" ltE (Just (cmpTy (proS proZ)))
     , TyTest
         "reject an equation over a retained field with a wrong coercion"
-        (ECon n6 n0 [proS proZ] [TagRet, TagCo, TagTm] [] [RANom (CoRefl proZ)] [zeroE, trueE])
+        (ECon n6 n0 [proS proZ] [TagTm, TagCo, TagTm] [] [RANom (CoRefl proZ)] [zeroE, trueE])
         Nothing
     , TyTest "match on an equation over a retained field" (unLtE ltE) (Just boolTy)
     , TyTest "newtype identity (Age)" (ELam ageTy (EVar n0)) (Just (TArr unmatchableTy ageTy ageTy))
@@ -760,9 +760,9 @@ sigTests =
                     [KType, natK]
                     [ MkCon
                         [ SField (TArr unmatchableTy (TVar n1) (tagTy (TVar n0)))
-                        , SField (TAll unmatchableTy KType (TArr unmatchableTy (TVar n0) (TVar n2)))
+                        , SField (TAll unmatchableTy KType (TArr unmatchableTy (TVar n0) (TVar n3)))
                         , SField (TPi Required natTy (tagTy (TVar n0)))
-                        , SField (TCoArr (TVar n0) proZ boolTy)
+                        , SField (TCoArr (TVar n3) proZ boolTy)
                         ]
                     ]
                ]
@@ -834,7 +834,7 @@ sigTests =
 sigList :: Sig
 sigList =
     sigTag
-        ++ [ MkDecl [KType] [MkCon [], MkCon [SField (TVar n0), SField (tConApp (Succ n11) [TVar n0])]]
+        ++ [ MkDecl [KType] [MkCon [], MkCon [SField (TVar n0), SField (tConApp (Succ n11) [TVar n1])]]
            , MkDecl [KTy (listTy boolTy)] [MkCon [SField boolTy]]
            ]
 
@@ -1165,10 +1165,10 @@ sigSlice6b :: Sig
 sigSlice6b =
     sigTag
         ++ [ MkDecl [KType, KTy (TVar n0), KTy (TVar n1)] [MkCon [SEq (MkEqn (TVar n1) (TVar n0))]]
-           , MkDecl [KType, KTy (TVar n0)] [MkCon [SRField (TVar n1), SEq (MkEqn (TVar n1) (TVar n0))]]
+           , MkDecl [KType, KTy (TVar n0)] [MkCon [SField (TVar n1), SEq (MkEqn (TVar n1) (TVar n0))]]
            , MkDecl [KType] [MkCon [SEx (KTy (TVar n0)), SField (TVar n1)]]
            , MkDecl [KType, KTy (TVar n0)] [MkCon []]
-           , MkDecl [KType] [MkCon [SRField (TVar n0), SField boolTy]]
+           , MkDecl [KType] [MkCon [SField (TVar n0), SField boolTy]]
            ]
 
 n12, n13, n14, n15, n16 :: Nat
@@ -1207,7 +1207,7 @@ isTy :: Ty -> Ty -> Ty
 isTy a x = tConApp n13 [a, x]
 
 mkIsE :: Ty -> Expr -> Expr
-mkIsE a y = ECon n13 n0 [a, reflect y] [TagRet, TagCo] [] [RANom (CoRefl (reflect y))] [y]
+mkIsE a y = ECon n13 n0 [a, reflect y] [TagTm, TagCo] [] [RANom (CoRefl (reflect y))] [y]
 
 unIsE :: Expr
 unIsE =
@@ -1245,11 +1245,11 @@ pushRepDepExE =
 unDepExNatE :: Expr -> Expr
 unDepExNatE e = ECase e natTy [ETLam natK (ELam natTy (EVar n0))]
 
--- | Push a representational cast across an open retained field ('SRField (TVar 0)').
+-- | Push a representational cast across an open dependent field ('SField (TVar 0)').
 pushRepOpenRetE :: Expr
 pushRepOpenRetE =
     ECastR
-        (ECon n16 n0 [ageTy] [TagRet, TagTm] [] [] [mkAgeE zeroE, trueE])
+        (ECon n16 n0 [ageTy] [TagTm, TagTm] [] [] [mkAgeE zeroE, trueE])
         (RCoCon n16 [RARep (RCoNew n7 [])])
 
 unOpenRetNatE :: Expr -> Expr
@@ -1277,7 +1277,7 @@ slice6bSigTests =
             )
         )
     , SigTest
-        "native Is with dependent param kind and open SRField"
+        "native Is with dependent param kind and open SField"
         sigSlice6b
         unIsE
         (Just (TAll unmatchableTy KType (TAll unmatchableTy (KTy (TVar n0)) (TArr unmatchableTy (isTy (TVar n1) (TVar n0)) (TVar n1)))))
@@ -1832,7 +1832,7 @@ sigEqBind =
         ++ [ MkDecl
                 [KType, natK]
                 [ MkCon
-                    [ SRField (TVar n1)
+                    [ SField (TVar n1)
                     , SEq (MkEqn (TVar n2) natTy)
                     , SField (tagTy (TTm (ECast (EVar n1) (CoVar n0))))
                     ]
@@ -1851,7 +1851,7 @@ mkCoCastBoxE =
         coCastBoxD
         n0
         [natTy, TTm (EApp idE zeroE)]
-        [TagRet, TagCo, TagTm]
+        [TagTm, TagCo, TagTm]
         []
         [RANom (CoRefl natTy)]
         [zeroE, mkTag (TTm (ECast zeroE (CoRefl natTy))) trueE]
@@ -1894,7 +1894,7 @@ slice9bStep2SigTests =
             coCastBoxD
             n0
             [natTy, proZ]
-            [TagRet, TagCo, TagTm]
+            [TagTm, TagCo, TagTm]
             []
             [RANom (CoRefl natTy)]
             [zeroE, mkTag proZ trueE]
@@ -1906,7 +1906,7 @@ slice9bStep2SigTests =
             ++ [ MkDecl
                     [KType]
                     [ MkCon
-                        [ SRField (TVar n0)
+                        [ SField (TVar n0)
                         , SEqR (MkEqn (TVar n1) natTy)
                         , SField (tagTy (TTm (ECast (EVar n1) (CoVar n0))))
                         ]
@@ -2089,6 +2089,104 @@ slice9bStep3SigTests =
         sigTag
         (ECast zeroE (CoCoInst (CoRefl (TCoArr natTy natTy natTy)) (CoRefl natTy) (CoRefl boolTy)))
         Nothing
+    ]
+
+-- | Slice 9b-1 post-step-5 tests: unified binding 'SField', promoted dependent all-field 'TPro', and 'ECaseR'.
+sigDepPair :: Sig
+sigDepPair =
+    sigTag
+        ++ [ MkDecl [] [MkCon [SField natTy, SField (tagTy (TVar n0))]]
+           , MkDecl [KTy (TCon n12)] [MkCon [SField boolTy]]
+           ]
+
+dPairTy :: Ty
+dPairTy = TCon n12
+
+dTagTy :: Ty -> Ty
+dTagTy p = tConApp n13 [p]
+
+proTrue :: Ty
+proTrue = TPro n1 n1 [] []
+
+mkDPairE :: Expr
+mkDPairE = ECon n12 n0 [] [TagTm, TagTm] [] [] [zeroE, mkTag proZ trueE]
+
+proDPairZero :: Ty
+proDPairZero = TPro n12 n0 [] [proZ, TPro n2 n0 [proZ] [proTrue]]
+
+unDPairE :: Expr -> Expr
+unDPairE e =
+    ECase
+        e
+        boolTy
+        [ ELamR
+            Required
+            natTy
+            (ELam (tagTy (TVar n0)) (ECase (EVar n0) boolTy [ELam boolTy (EVar n0)]))
+        ]
+
+dTagOfDPairE :: Expr
+dTagOfDPairE =
+    ELamR
+        Required
+        dPairTy
+        ( ECaseR
+            (TVar n0)
+            (EVar n0)
+            (CoRefl (TVar n0))
+            (dTagTy (TVar n0))
+            [ ELamR
+                Required
+                natTy
+                ( ELamR
+                    Required
+                    (tagTy (TVar n0))
+                    ( ECoLam
+                        (TVar n2)
+                        (TPro n12 n0 [] [TVar n1, TVar n0])
+                        ( ECast
+                            (ECon n13 n0 [TPro n12 n0 [] [TVar n2, TVar n1]] [TagTm] [] [] [trueE])
+                            (CoCon n13 [CoSym (CoVar n0)])
+                        )
+                    )
+                )
+            ]
+        )
+
+slice9bMergeSFieldSigTests :: [SigTest]
+slice9bMergeSFieldSigTests =
+    [ SigTest
+        "promoted dependent all-field constructor via telescope-threaded KFields"
+        sigDepPair
+        (ECon n13 n0 [proDPairZero] [TagTm] [] [] [trueE])
+        (Just (dTagTy proDPairZero))
+    , SigTest
+        "reject promoted dependent all-field constructor with mismatched second field kind"
+        sigDepPair
+        (ECon n13 n0 [TPro n12 n0 [] [proZ, TPro n2 n0 [proS proZ] [proTrue]]] [TagTm] [] [] [trueE])
+        Nothing
+    , SigTest
+        "ordinary ECase on dependent all-field constructor"
+        sigDepPair
+        (unDPairE mkDPairE)
+        (Just boolTy)
+    , SigTest
+        "retained ECaseR on dependent all-field constructor via telescope-threaded altTy"
+        sigDepPair
+        dTagOfDPairE
+        (Just (TPi Required dPairTy (dTagTy (TVar n0))))
+    ]
+
+slice9bMergeSFieldEvalTests :: [EvalTest]
+slice9bMergeSFieldEvalTests =
+    [ EvalTest
+        "eval ordinary ECase on nominal-cast dependent all-field constructor"
+        (unDPairE (ECast mkDPairE (CoRefl dPairTy)))
+        trueE
+    , EvalTest
+        "eval retained ECaseR on dependent all-field constructor"
+        (ECase (EApp dTagOfDPairE mkDPairE) boolTy [ELam boolTy (EVar n0)])
+        trueE
     ]
 
 runSigTest :: SigTest -> IO Bool
@@ -2352,7 +2450,7 @@ roleTests =
         , [RNom]
         ]
     , RoleTest
-        "infer least roles on sigSlice6b (RoleKinds, RSEx, open RSFieldR)"
+        "infer least roles on sigSlice6b (RoleKinds, RSEx, open RSField)"
         sigSlice6b
         [ []
         , []
@@ -2822,7 +2920,7 @@ depTests = do
     newPackage <- newPackageTest
     transports <- scopedTransportTests
     ty <- mapM runTyTest (tyTests ++ existsTyTests)
-    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests)
+    sg <- mapM runSigTest (familyIndexTests ++ declarationOrderTests ++ sigTests ++ slice6bSigTests ++ slice7SigTests ++ slice8cSigTests ++ slice9bStep2SigTests ++ slice9bStep3SigTests ++ slice9bMergeSFieldSigTests)
     rl <- mapM runRoleTest (roleTests ++ slice7RoleTests ++ slice8cRoleTests)
     rc <- mapM runRCoTest (rcoTests ++ existsRCoTests)
     rc7 <- mapM (runRCoSigTest sigSlice7) slice7RCoTests
@@ -2852,23 +2950,24 @@ depTests = do
             (runEvalSigTest sigSlice6b)
             [ EvalTest "eval symPolyEq @Nat @Z @Z PolyRefl" (EApp (ETApp (ETApp (ETApp symPolyEqE natTy) proZ) proZ) (polyReflE natTy proZ)) (ECon n12 n0 [natTy, proZ, proZ] [TagCo] [] [RANom (CoSym (CoRefl proZ))] [])
             , EvalTest
-                "eval unIs on nominal cast of MkIs (open SRField push)"
+                "eval unIs on nominal cast of MkIs (open SField push)"
                 (EApp (ETApp (ETApp unIsE natTy) proZ) (ECast (mkIsE natTy (EApp idE zeroE)) (CoCon n13 [CoRefl natTy, CoStep (EApp idE zeroE) zeroE])))
                 zeroE
             , EvalTest "eval unDepExNat on nominal cast (SPush + TagTyK)" (unDepExNatE pushNomDepExE) zeroE
             , EvalTest "eval unDepExNat on rep cast (SPushRCon + TagTyK + CoFieldR)" (unDepExNatE pushRepDepExE) zeroE
-            , EvalTest "eval unOpenRetNat on rep cast (SPushRCon + open SRField + RCField)" (unOpenRetNatE pushRepOpenRetE) zeroE
+            , EvalTest "eval unOpenRetNat on rep cast (SPushRCon + open SField + RCField)" (unOpenRetNatE pushRepOpenRetE) zeroE
             ]
     ev7 <- mapM (runEvalSigTest sigSlice7) slice7EvalTests
     ev8c <- mapM (runEvalSigTest sigSlice8c) slice8cEvalTests
     ev9b2 <- mapM (runEvalSigTest sigEqBind) slice9bStep2EvalTests
+    ev9bMerge <- mapM (runEvalSigTest sigDepPair) slice9bMergeSFieldEvalTests
     ez <- mapM runEraseZeroTest eraseZeroTests
     ez6b <-
         mapM
             (runEraseZeroSigTest sigSlice6b)
             [ ("nominal push into dependent existential (TagTyK) erases to 0 steps", pushNomDepExE)
             , ("rep push into dependent existential (TagTyK) erases to 0 steps", pushRepDepExE)
-            , ("rep push into open SRField erases to 0 steps", pushRepOpenRetE)
+            , ("rep push into open SField erases to 0 steps", pushRepOpenRetE)
             ]
     ez7 <-
         mapM
@@ -2878,4 +2977,4 @@ depTests = do
             ]
     ez8c <- mapM (runEraseZeroSigTest sigSlice8c) slice8cEraseZeroTests
     ez9b2 <- mapM (runEraseZeroSigTest sigEqBind) slice9bStep2EraseZeroTests
-    pure (strictFields ++ roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ev9b2 ++ ez ++ ez6b ++ ez7 ++ ez8c ++ ez9b2)
+    pure (strictFields ++ roleEvidence ++ bounded ++ flagCasts ++ [strictDefault, newPackage] ++ transports ++ ty ++ sg ++ rl ++ rc ++ rc7 ++ rc8c ++ [rcTyEq] ++ ev ++ [evHO] ++ evList ++ evTypeEq ++ ev6b ++ ev7 ++ ev8c ++ ev9b2 ++ ev9bMerge ++ ez ++ ez6b ++ ez7 ++ ez8c ++ ez9b2)

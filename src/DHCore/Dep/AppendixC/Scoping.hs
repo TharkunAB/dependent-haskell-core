@@ -590,7 +590,6 @@ slotsEraseScoped sig g es (SlotsEq _ rest) = slotsEraseScoped sig g es rest
 slotsEraseScoped sig g es (SlotsEqR _ rest) = slotsEraseScoped sig g es rest
 slotsEraseScoped sig g (e : es) (SlotsPrim de rest) = SRsCons (eraseTermScoped sig g e de) (slotsEraseScoped sig g es rest)
 slotsEraseScoped sig g (e : es) (SlotsField de rest) = SRsCons (eraseTermScoped sig g e de) (slotsEraseScoped sig g es rest)
-slotsEraseScoped sig g (e : es) (SlotsFieldR de rest) = SRsCons (eraseTermScoped sig g e de) (slotsEraseScoped sig g es rest)
 
 -- | Runtime-erased scoping on literal case branches.
 litBranchesEraseScoped ::
@@ -883,7 +882,7 @@ kargsScopedU sig g (t : ts) (KArgsCons hk ka) = SUsCons (kindTyScopedU sig g t h
 -- | Coercion-erased scoping on 'KFields'.
 kfieldsScopedU ::
     foreach (sig :: Sig) (g :: List Entry) (fs :: List Ty) ->
-    KFields sig g fs fts ->
+    KFields sig g fs fts env ->
     ScopedUs (lenCtx g) (eraseTys fs)
 kfieldsScopedU _ _ [] KFieldsNil = SUsNil
 kfieldsScopedU sig g (f : fs) (KFieldsCons hk kf) = SUsCons (kindTyScopedU sig g f hk) (kfieldsScopedU sig g fs kf)
@@ -906,8 +905,6 @@ slotsScopedU sig g (SEqR _ : slots) xs (_ : kos) es (SlotsEqR _ rest) =
 slotsScopedU sig g (SPrimField _ : slots) xs kos (e : es) (SlotsPrim de rest) =
     SUsCons (SULam (scopedUShift Zero (eraseE e) (tyExprScopedU sig g e de))) (slotsScopedU sig g slots xs kos es rest)
 slotsScopedU sig g (SField _ : slots) xs kos (e : es) (SlotsField de rest) =
-    SUsCons (tyExprScopedU sig g e de) (slotsScopedU sig g slots xs kos es rest)
-slotsScopedU sig g (SRField _ : slots) xs kos (e : es) (SlotsFieldR de rest) =
     SUsCons (tyExprScopedU sig g e de) (slotsScopedU sig g slots xs kos es rest)
 
 -- | Coercion-erased scoping on ordinary case alternatives.
@@ -1186,12 +1183,8 @@ data SlotsImage ps slots where
     SIPrim :: SlotsImage ps slots -> SlotsImage ps (SPrimField p : slots)
     SIField ::
         I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
-        SlotsImage ps slots ->
-        SlotsImage ps (SField f : slots)
-    SIFieldR ::
-        I.ImageTy (I.Bounds (lenCtx ps) (lenCtx ps)) f ->
         SlotsImage (ERet f : ps) slots ->
-        SlotsImage ps (SRField f : slots)
+        SlotsImage ps (SField f : slots)
 
 -- | Raw scoping extracted for every constructor of a datatype.
 type ConsImage :: List Kind -> List Con -> Type
@@ -1227,7 +1220,6 @@ extractSlotsImage (WfSlotsEq _ _ imgl imgr rest) = SIEq imgl imgr (extractSlotsI
 extractSlotsImage (WfSlotsEqR _ _ imgl imgr rest) = SIEqR imgl imgr (extractSlotsImage rest)
 extractSlotsImage (WfSlotsPrim rest) = SIPrim (extractSlotsImage rest)
 extractSlotsImage (WfSlotsField _ img rest) = SIField img (extractSlotsImage rest)
-extractSlotsImage (WfSlotsFieldR _ img rest) = SIFieldR img (extractSlotsImage rest)
 
 extractConsImage :: WfCons sig ks cs -> ConsImage ks cs
 extractConsImage WfConsNil = CINil

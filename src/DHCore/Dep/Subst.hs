@@ -465,9 +465,9 @@ kindSubst sig c g g' k0 e0 (TPro d _ ts fs) sub (KPro l ka lc fo kf) = case decl
         Is cs -> case lookupVal cs lc of
             Is (MkCon slots) -> case fieldsVal slots fo of
                 Is fts -> case substRevTys c (cohEvidence k0 e0) ts of
-                    Refl -> case substParamsListU c k0 e0 (hitCanon sig (hitOf sub)) (revTys ts) fts of
+                    Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
                         Refl -> case substApplyTyArgs c (cohEvidence k0 e0) (TCon d) ts of
-                            Refl -> KPro l (kargsSubst sig c g g' k0 e0 ts ks [] sub ka) lc fo (kfieldsSubst sig c g g' k0 e0 fs sub kf)
+                            Refl -> KPro l (kargsSubst sig c g g' k0 e0 ts ks [] sub ka) lc fo (kfieldsSubst sig c g g' k0 e0 fs fts (tyArgs (revTys ts)) sub kf)
 kindSubst sig c g g' k0 e0 (TTm e) sub (KTm de eq) = KTm (tySubst sig c (relCtx g) (relCtx g') k0 e0 e (relSub g g' sub) de) (substCanonTm c k0 e0 e eq)
 
 -- | 'kindSubst' on the arguments of a datatype.
@@ -486,14 +486,15 @@ kargsSubst _ _ _ _ _ _ (_ : _) [] _ _ ka = case ka of {}
 
 -- | 'kindSubst' on the index terms of a promoted constructor.
 kfieldsSubst ::
-    forall h fts.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (fs :: List Ty) ->
+    forall h.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (g' :: List Entry) (k0 :: RArg) (e0 :: Expr) (fs :: List Ty) (fts :: List Ty) (env :: List Arg) ->
     SubstAt sig c g g' k0 e0 h ->
-    KFields sig g fs fts ->
-    KFields sig g' (substTys c (cohEvidence k0 e0) fs) (substTys c (cohEvidence k0 e0) fts)
-kfieldsSubst _ _ _ _ _ _ [] _ KFieldsNil = KFieldsNil
-kfieldsSubst sig c g g' k0 e0 (f : fs) sub (KFieldsCons k kf) =
-    KFieldsCons (kindSubst sig c g g' k0 e0 f sub k) (kfieldsSubst sig c g g' k0 e0 fs sub kf)
+    KFields sig g fs fts env ->
+    KFields sig g' (substTys c (cohEvidence k0 e0) fs) fts (substArgs c (cohEvidence k0 e0) env)
+kfieldsSubst _ _ _ _ _ _ [] [] _ _ KFieldsNil = KFieldsNil
+kfieldsSubst sig c g g' k0 e0 (f : fs) (ft : fts) env sub (KFieldsCons k kf) =
+    case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env ft of
+        Refl -> KFieldsCons (kindSubst sig c g g' k0 e0 f sub k) (kfieldsSubst sig c g g' k0 e0 fs fts (ArgTy f : env) sub kf)
 
 -- | A coherent substitution preserves nominal head matchability.
 matchHeadSubst ::
@@ -1391,8 +1392,10 @@ altsRSubst ::
 altsRSubst _ _ _ _ _ _ [] [] _ _ _ _ AltsRNil = AltsRNil
 altsRSubst sig c g g' k0 e0 (alt : alts) (MkCon slots : cs) ts i r sub (AltsRCons fo d ds) =
     case fieldsVal slots fo of
-        Is fs -> case substAltTy @d @j c k0 e0 (hitCanon sig (hitOf sub)) fs i ts r [] of
-            Refl -> AltsRCons fo (tySubst sig c g g' k0 e0 alt sub d) (altsRSubst sig c g g' k0 e0 alts cs ts i r sub ds)
+        Is fs -> case substRevTys c (cohEvidence k0 e0) ts of
+            Refl -> case substTyArgs c (cohEvidence k0 e0) (revTys ts) of
+                Refl -> case substAltTy @d @j c k0 e0 (hitCanon sig (hitOf sub)) fs (tyArgs (revTys ts)) i ts r [] of
+                    Refl -> AltsRCons fo (tySubst sig c g g' k0 e0 alt sub d) (altsRSubst sig c g g' k0 e0 alts cs ts i r sub ds)
 altsRSubst _ _ _ _ _ _ (_ : _) [] _ _ _ _ ok = case ok of {}
 altsRSubst _ _ _ _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 
@@ -1418,13 +1421,10 @@ slotsOkSubstEnv sig c g g' k0 e0 (SEqR (MkEqn l rt) : slots) xs (RARep k : kos) 
             Refl -> SlotsEqR (rcoSubst sig c g g' k0 e0 k sub dk) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub rest)
 slotsOkSubstEnv sig c g g' k0 e0 (SField f : slots) xs kos (e : es) env sub (SlotsField de rest) =
     case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env f of
-        Refl -> SlotsField (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub rest)
+        Refl -> case substReflect c k0 e0 e of
+            Refl -> SlotsField (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgTy (reflect e) : env) sub rest)
 slotsOkSubstEnv sig c g g' k0 e0 (SPrimField _ : slots) xs kos (e : es) env sub (SlotsPrim de rest) =
     SlotsPrim (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es env sub rest)
-slotsOkSubstEnv sig c g g' k0 e0 (SRField f : slots) xs kos (e : es) env sub (SlotsFieldR de rest) =
-    case substParamsDUTy Zero c k0 e0 (hitCanon sig (hitOf sub)) env f of
-        Refl -> case substReflect c k0 e0 e of
-            Refl -> SlotsFieldR (tySubst sig c g g' k0 e0 e sub de) (slotsOkSubstEnv sig c g g' k0 e0 slots xs kos es (ArgTy (reflect e) : env) sub rest)
 
 -- | 'slotsOkSubstEnv' at an environment of type entries.
 slotsOkSubst ::

@@ -623,7 +623,6 @@ data PureSlots ord es where
     PSEnd :: PureSlots [] []
     PSErased :: ErasedSlot t -> PureSlots ord es -> PureSlots (t : ord) es
     PSTm :: PureRTerm e -> PureSlots ord es -> PureSlots (TagTm : ord) (e : es)
-    PSRet :: PureRTerm e -> PureSlots ord es -> PureSlots (TagRet : ord) (e : es)
 
 -- | Pure literal-free runtime terms ('RLit', 'RCaseLit', and 'TagPrim' excluded).
 type PureRTerm :: RTerm -> Type
@@ -656,8 +655,6 @@ pureSlotsNoFieldStep (PSErased e _) (FieldHere _) = case e of {}
 pureSlotsNoFieldStep (PSErased e _) (FieldPastPrim _) = case e of {}
 pureSlotsNoFieldStep (PSTm _ rest) (FieldPastLazy _ st) = pureSlotsNoFieldStep rest st
 pureSlotsNoFieldStep (PSTm _ _) (FieldPastErased e _) = case e of {}
-pureSlotsNoFieldStep (PSRet _ rest) (FieldPastLazy _ st) = pureSlotsNoFieldStep rest st
-pureSlotsNoFieldStep (PSRet _ _) (FieldPastErased e _) = case e of {}
 
 pureSlotsShift :: foreach (c :: Nat) (ord :: List SlotTag) (es :: List RTerm) -> PureSlots ord es -> PureSlots ord (shiftRTerms c es)
 pureSlotsShift c ord es ps = case ps of
@@ -667,9 +664,6 @@ pureSlotsShift c ord es ps = case ps of
     PSTm pe rest -> case ord of
         _ : ord' -> case es of
             e : es' -> PSTm (pureRTermShift c e pe) (pureSlotsShift c ord' es' rest)
-    PSRet pe rest -> case ord of
-        _ : ord' -> case es of
-            e : es' -> PSRet (pureRTermShift c e pe) (pureSlotsShift c ord' es' rest)
 
 pureRTermShift :: foreach (c :: Nat) (e :: RTerm) -> PureRTerm e -> PureRTerm (shiftRTerm c e)
 pureRTermShift _ _ PRTVar = PRTVar
@@ -702,9 +696,6 @@ pureSlotsSubst c s ord es ps pslots = case pslots of
     PSTm pe rest -> case ord of
         _ : ord' -> case es of
             e : es' -> PSTm (pureRTermSubst c s e ps pe) (pureSlotsSubst c s ord' es' ps rest)
-    PSRet pe rest -> case ord of
-        _ : ord' -> case es of
-            e : es' -> PSRet (pureRTermSubst c s e ps pe) (pureSlotsSubst c s ord' es' ps rest)
 
 pureRTermSubst ::
     foreach (c :: Nat) (s :: RTerm) (e :: RTerm) ->
@@ -751,7 +742,6 @@ pureRTermApplyOrd pa (PSErased EraseTyK rest) = pureRTermApplyOrd (PRTUnbox pa) 
 pureRTermApplyOrd pa (PSErased EraseTyArr rest) = pureRTermApplyOrd (PRTUnbox pa) rest
 pureRTermApplyOrd pa (PSErased EraseCo rest) = pureRTermApplyOrd (PRTCoApp pa) rest
 pureRTermApplyOrd pa (PSTm pe rest) = pureRTermApplyOrd (PRTApp pa pe) rest
-pureRTermApplyOrd pa (PSRet pe rest) = pureRTermApplyOrd (PRTApp pa pe) rest
 
 lowerArgsShift ::
     foreach (sig :: Sig) (c :: Nat) (ord :: List SlotTag) (es :: List RTerm) ->
@@ -766,10 +756,6 @@ lowerArgsShift sig c ord es ps = case ps of
             EraseTyArr -> case lowerArgsShift sig c ord' es rest of Refl -> Refl
             EraseCo -> case lowerArgsShift sig c ord' es rest of Refl -> Refl
     PSTm pe rest -> case ord of
-        _ : ord' -> case es of
-            e : es' -> case rtermToLamShift sig c e pe of
-                Refl -> case lowerArgsShift sig c ord' es' rest of Refl -> Refl
-    PSRet pe rest -> case ord of
         _ : ord' -> case es of
             e : es' -> case rtermToLamShift sig c e pe of
                 Refl -> case lowerArgsShift sig c ord' es' rest of Refl -> Refl
@@ -834,10 +820,6 @@ lowerArgsSubst sig c s ord es ps pslots = case pslots of
             EraseTyArr -> case lowerArgsSubst sig c s ord' es ps rest of Refl -> Refl
             EraseCo -> case lowerArgsSubst sig c s ord' es ps rest of Refl -> Refl
     PSTm pe rest -> case ord of
-        _ : ord' -> case es of
-            e : es' -> case rtermToLamSubst sig c s e ps pe of
-                Refl -> case lowerArgsSubst sig c s ord' es' ps rest of Refl -> Refl
-    PSRet pe rest -> case ord of
         _ : ord' -> case es of
             e : es' -> case rtermToLamSubst sig c s e ps pe of
                 Refl -> case lowerArgsSubst sig c s ord' es' ps rest of Refl -> Refl
@@ -911,9 +893,6 @@ rtermToLamApplyOrd sig ord alt es ps = case ps of
             EraseTyArr -> rtermToLamApplyOrd sig ord' (RUnbox alt) es rest
             EraseCo -> rtermToLamApplyOrd sig ord' (RCoApp alt) es rest
     PSTm _ rest -> case ord of
-        _ : ord' -> case es of
-            e : es' -> rtermToLamApplyOrd sig ord' (RApp alt e) es' rest
-    PSRet _ rest -> case ord of
         _ : ord' -> case es of
             e : es' -> rtermToLamApplyOrd sig ord' (RApp alt e) es' rest
 
@@ -1136,7 +1115,6 @@ pureSlotsReady :: PureSlots ord es -> FieldsReady RLit ord es
 pureSlotsReady PSEnd = ReadyEnd
 pureSlotsReady (PSErased t rest) = ReadyErased t (pureSlotsReady rest)
 pureSlotsReady (PSTm _ rest) = ReadyLazy LazyTm (pureSlotsReady rest)
-pureSlotsReady (PSRet _ rest) = ReadyLazy LazyRet (pureSlotsReady rest)
 
 irrelSubstAltsLocal ::
     forall sig g cs ts r.

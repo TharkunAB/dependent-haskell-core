@@ -62,7 +62,7 @@ Following Scott (1962), Mogensen (1992, JFP 2(3):345-364), and MicroHs
   * 'RCon d i ord es' looks up the constructor count @n = conCount sig d@
     (@2@ for 'MatchFlag' at @d = Zero@; @listLen cs@ for @MkDecl _ cs@ at
     @d = Succ d'@), lowers the non-primitive slot arguments via 'lowerArgs'
-    (passing 'lId' for erased slots and @[[e]]@ for 'TagTm'/'TagRet'), and
+    (passing 'lId' for erased slots and @[[e]]@ for 'TagTm'), and
     builds the @n@-argument Scott selector @\f_0 ... f_{n-1}. f_i args@.
   * 'RCase e alts' applies @[[e]]@ to all alternatives in order; 'RCaseR'
     additionally applies 'lId' to discharge the refinement coercion binder.
@@ -212,8 +212,6 @@ lowerArgs _ (TagPrim : _) [] = []
 lowerArgs sig (TagPrim : ord) (e : es) = LLam (shiftL Zero (rtermToLam sig e)) : lowerArgs sig ord es
 lowerArgs _ (TagTm : _) [] = []
 lowerArgs sig (TagTm : ord) (e : es) = rtermToLam sig e : lowerArgs sig ord es
-lowerArgs _ (TagRet : _) [] = []
-lowerArgs sig (TagRet : ord) (e : es) = rtermToLam sig e : lowerArgs sig ord es
 
 -- | Translate an erased runtime term ('RTerm') to an untyped Scott-encoded lambda term ('LTerm').
 rtermToLam :: Sig -> RTerm -> LTerm

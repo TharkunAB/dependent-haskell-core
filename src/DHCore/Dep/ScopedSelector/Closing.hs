@@ -49,7 +49,6 @@ substApply c s (tag : ord) a es (ReadyErased t rest) = case t of
     EraseCo -> substApply c s ord (RCoApp a) es rest
 substApply c s (_ : ord) a (e : es) (ReadyLazy t rest) = case t of
     LazyTm -> substApply c s ord (RApp a e) es rest
-    LazyRet -> substApply c s ord (RApp a e) es rest
 substApply c s (_ : ord) a (RLit l : es) (ReadyPrim rest) = substApply c s ord (RApp a (RLam (RLit l))) es rest
 
 -- | A runtime step is stable under substitution of any runtime term.

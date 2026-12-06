@@ -304,7 +304,6 @@ strictFieldProgress sig ws rt lr (SEx k : slots) es (SlotsEx _ rest) = case k of
 strictFieldProgress sig ws rt lr (SEq _ : slots) es (SlotsEq _ rest) = skipErased EraseCo (strictFieldProgress sig ws rt lr slots es rest)
 strictFieldProgress sig ws rt lr (SEqR _ : slots) es (SlotsEqR _ rest) = skipErased EraseCo (strictFieldProgress sig ws rt lr slots es rest)
 strictFieldProgress sig ws rt lr (SField _ : slots) (e : es) (SlotsField _ rest) = skipLazy e LazyTm (strictFieldProgress sig ws rt lr slots es rest)
-strictFieldProgress sig ws rt lr (SRField _ : slots) (e : es) (SlotsFieldR _ rest) = skipLazy e LazyRet (strictFieldProgress sig ws rt lr slots es rest)
 strictFieldProgress sig ws rt lr (SPrimField _ : slots) (e : es) (SlotsPrim de rest) =
     case progressWith sig ws rt lr e de of
         Next v st -> NextField (Is (v : es)) (FieldHere (FieldReduces st))

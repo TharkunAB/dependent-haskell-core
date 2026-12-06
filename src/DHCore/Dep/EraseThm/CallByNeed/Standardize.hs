@@ -513,10 +513,6 @@ markWeightApplyOrd (TagTm : _) ws ma [] = leAddR @Zero (markWeight ws ma)
 markWeightApplyOrd (TagTm : ord) ws ma (m : ms) =
     case plusAssoc (markWeight ws ma) (markWeight ws m) (markWeights ws ms) of
         Refl -> markWeightApplyOrd ord ws (MBin ma m) ms
-markWeightApplyOrd (TagRet : _) ws ma [] = leAddR @Zero (markWeight ws ma)
-markWeightApplyOrd (TagRet : ord) ws ma (m : ms) =
-    case plusAssoc (markWeight ws ma) (markWeight ws m) (markWeights ws ms) of
-        Refl -> markWeightApplyOrd ord ws (MBin ma m) ms
 
 --------------------------------------------------------------------------------
 -- Part 2: Mark-indexed parallel reduction (ParRM) and factorization
@@ -988,9 +984,6 @@ parRMApplyOrd (TagPrim : ord) ma alt1 alt2 (m : ms) (x1 : xs1) (x2 : xs2) palt (
 parRMApplyOrd (TagTm : _) _ _ _ [] [] [] palt PRMsNil = palt
 parRMApplyOrd (TagTm : ord) ma alt1 alt2 (m : ms) (x1 : xs1) (x2 : xs2) palt (PRMsCons px pxs) =
     parRMApplyOrd ord (MBin ma m) (RApp alt1 x1) (RApp alt2 x2) ms xs1 xs2 (PRMApp palt px) pxs
-parRMApplyOrd (TagRet : _) _ _ _ [] [] [] palt PRMsNil = palt
-parRMApplyOrd (TagRet : ord) ma alt1 alt2 (m : ms) (x1 : xs1) (x2 : xs2) palt (PRMsCons px pxs) =
-    parRMApplyOrd ord (MBin ma m) (RApp alt1 x1) (RApp alt2 x2) ms xs1 xs2 (PRMApp palt px) pxs
 
 -- | Outcome of splitting a marked parallel step into either 'ParRInt' or a head 'RStep' with strictly smaller weight.
 data ParRMSplit (m :: RMark) (a :: RTerm) (b :: RTerm) where
@@ -1041,9 +1034,6 @@ splitParRMFields (TagCo : ord) ms es es' pms = liftErased EraseCo (splitParRMFie
 splitParRMFields (TagTm : _) [] [] [] PRMsNil = PMFSInt (PIFLazyShort LazyTm)
 splitParRMFields (TagTm : ord) (m : ms) (x : xs) (_ : xs') (PRMsCons pm pms) =
     liftLazy LazyTm m x pm (splitParRMFields ord ms xs xs' pms)
-splitParRMFields (TagRet : _) [] [] [] PRMsNil = PMFSInt (PIFLazyShort LazyRet)
-splitParRMFields (TagRet : ord) (m : ms) (x : xs) (_ : xs') (PRMsCons pm pms) =
-    liftLazy LazyRet m x pm (splitParRMFields ord ms xs xs' pms)
 splitParRMFields (TagPrim : _) [] [] [] PRMsNil = PMFSInt PIFPrimShort
 splitParRMFields (TagPrim : ord) (m : ms) (x : xs) (x' : xs') (PRMsCons pm pms) = case x of
     RLit l -> case pm of

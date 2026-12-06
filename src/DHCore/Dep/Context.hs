@@ -514,8 +514,6 @@ slotAtVal (SEqR _ : slots) (SAEqThereRep sa) = slotAtVal slots sa
 slotAtVal (SField f : _) SAFieldHere = Is f
 slotAtVal (SField _ : slots) (SAFieldThere sa) = slotAtVal slots sa
 slotAtVal (SPrimField _ : slots) (SAPrimThere sa) = slotAtVal slots sa
-slotAtVal (SRField f : _) SAFieldRHere = Is f
-slotAtVal (SRField _ : slots) (SAFieldRThere sa) = slotAtVal slots sa
 
 -- | The two types of a coercion, from its derivation.
 coEnds :: foreach (sig :: Sig) (g :: List Entry) (co :: Co) -> CoHas sig g co t1 t2 -> Is2 t1 t2
@@ -1000,7 +998,7 @@ fieldsVal (SField f : slots) (FieldsOfCons fo) = case fieldsVal slots fo of
 fieldsVal (SEx _ : _) fo = case fo of {}
 fieldsVal (SEq _ : _) fo = case fo of {}
 fieldsVal (SEqR _ : _) fo = case fo of {}
-fieldsVal (SRField _ : _) fo = case fo of {}
+fieldsVal (SPrimField _ : _) fo = case fo of {}
 
 -- | A shift moves into the kind of an entry.
 entryKindShift :: forall (c :: Nat). foreach (en :: Entry) -> entryKind (shiftEntry c en) :~: shiftKind c (entryKind en)

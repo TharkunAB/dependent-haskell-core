@@ -84,8 +84,6 @@ adminWeightFields (TagTyArr : ord) es = adminWeightFields ord es
 adminWeightFields (TagCo : ord) es = adminWeightFields ord es
 adminWeightFields (TagTm : _) [] = Zero
 adminWeightFields (TagTm : ord) (_ : es) = adminWeightFields ord es
-adminWeightFields (TagRet : _) [] = Zero
-adminWeightFields (TagRet : ord) (_ : es) = adminWeightFields ord es
 adminWeightFields (TagPrim : _) [] = Zero
 adminWeightFields (TagPrim : ord) (e : es) = plus (adminWeightPrim e) (adminWeightFields ord es)
 

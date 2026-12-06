@@ -975,13 +975,6 @@ openFieldReadyAt sig c src dst rW rO rObs (slot : slots) fp e0 op fr ok = case s
             FRAfterLazy tag restFr -> case ok of
                 SlotsField _ srest -> FRAfterLazy tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
         FAfterErased _ -> case fr of FRAfterErased er _ -> disjointFields er LazyTm
-    SRField _ -> case fp of
-        FHere _ -> case fr of {}
-        FAfterPrim _ _ -> case fr of {}
-        FAfterLazy _ restFp -> case fr of
-            FRAfterLazy tag restFr -> case ok of
-                SlotsFieldR _ srest -> FRAfterLazy tag (openFieldReadyAt sig c src dst rW rO rObs slots restFp e0 op restFr srest)
-        FAfterErased _ -> case fr of FRAfterErased er _ -> disjointFields er LazyRet
     SEx k -> case k of
         KType -> case fp of
             FAfterErased restFp -> case fr of

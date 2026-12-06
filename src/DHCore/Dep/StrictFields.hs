@@ -22,7 +22,6 @@ data ErasedSlot (tag :: SlotTag) where
 -- | A field whose value is not needed to observe the constructor.
 data LazySlot (tag :: SlotTag) where
     LazyTm :: LazySlot TagTm
-    LazyRet :: LazySlot TagRet
 
 -- | Every strict field stores a literal. The other fields remain lazy.
 type FieldsReady :: forall a. (PrimLit -> a) -> List SlotTag -> List a -> Type
@@ -136,9 +135,6 @@ scanFields obs (tag : ord) es = case tag of
     TagTm -> case es of
         [] -> Nothing
         x : xs -> skipLazy x LazyTm <$> scanFields obs ord xs
-    TagRet -> case es of
-        [] -> Nothing
-        x : xs -> skipLazy x LazyRet <$> scanFields obs ord xs
     TagPrim -> case es of
         [] -> Nothing
         x : xs -> case obs x of

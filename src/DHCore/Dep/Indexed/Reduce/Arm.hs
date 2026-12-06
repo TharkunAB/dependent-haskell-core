@@ -60,9 +60,6 @@ applyArm tags f xs ks es = case tags of
         TagTm -> case es of
             [] -> ImageE (Is f) Refl
             x : rest -> applyArm ord (EApp f x) xs ks rest
-        TagRet -> case es of
-            [] -> ImageE (Is f) Refl
-            x : rest -> applyArm ord (EApp f x) xs ks rest
         TagPrim -> case es of
             [] -> ImageE (Is f) Refl
             x : rest -> case O.forgetShiftE FZ FZ Refl x of

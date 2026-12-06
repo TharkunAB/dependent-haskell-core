@@ -471,13 +471,6 @@ openFieldReady sig w s (slot : slots) fp e0 fr ok = case slot of
             FRAfterLazy tag restFr -> case ok of
                 SlotsField _ srest -> FRAfterLazy tag (openFieldReady sig w s slots restFp e0 restFr srest)
         FAfterErased _ -> case fr of FRAfterErased e _ -> disjointFields e LazyTm
-    SRField _ -> case fp of
-        FHere _ -> case fr of {}
-        FAfterPrim _ _ -> case fr of {}
-        FAfterLazy _ restFp -> case fr of
-            FRAfterLazy tag restFr -> case ok of
-                SlotsFieldR _ srest -> FRAfterLazy tag (openFieldReady sig w s slots restFp e0 restFr srest)
-        FAfterErased _ -> case fr of FRAfterErased e _ -> disjointFields e LazyRet
     SEx k -> case k of
         KType -> case fp of
             FAfterErased restFp -> case fr of
@@ -580,12 +573,6 @@ fieldTyping sig (slot : slots) fp e0 fr ok = case slot of
         FAfterLazy _ restFp -> case fr of
             FRAfterLazy _ restFr -> case ok of SlotsField _ srest -> fieldTyping sig slots restFp e0 restFr srest
         FAfterErased _ -> case fr of FRAfterErased e _ -> disjointFields e LazyTm
-        FHere _ -> case fr of {}
-        FAfterPrim _ _ -> case fr of {}
-    SRField _ -> case fp of
-        FAfterLazy _ restFp -> case fr of
-            FRAfterLazy _ restFr -> case ok of SlotsFieldR _ srest -> fieldTyping sig slots restFp e0 restFr srest
-        FAfterErased _ -> case fr of FRAfterErased e _ -> disjointFields e LazyRet
         FHere _ -> case fr of {}
         FAfterPrim _ _ -> case fr of {}
     SEx k -> case k of
@@ -927,19 +914,6 @@ stripFieldPrefixOpen sig g d j ts (slot : slots) xs kos fp e0 ws nc fr ok = case
                             (liftConPastLazy tag tailSteps)
                             (\h -> case eqTail h of Refl -> Refl)
         FAfterErased _ -> case fr of FRAfterErased e' _ -> disjointFields e' LazyTm
-        FHere _ -> case fr of {}
-        FAfterPrim _ _ -> case fr of {}
-    SRField _ -> case fp of
-        FAfterLazy x restFp -> case fr of
-            FRAfterLazy tag restFr -> case ok of
-                SlotsFieldR _ srest -> case stripFieldPrefixOpen sig g d j ts slots xs kos restFp e0 ws nc restFr srest of
-                    BarePrefix (Is fp') fb' tailSteps eqTail ->
-                        BarePrefix
-                            (Is (FAfterLazy x fp'))
-                            (FBAfterLazy tag fb')
-                            (liftConPastLazy tag tailSteps)
-                            (\h -> case eqTail h of Refl -> Refl)
-        FAfterErased _ -> case fr of FRAfterErased e' _ -> disjointFields e' LazyRet
         FHere _ -> case fr of {}
         FAfterPrim _ _ -> case fr of {}
     SEx k -> case k of

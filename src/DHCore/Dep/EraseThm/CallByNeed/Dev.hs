@@ -53,8 +53,6 @@ fieldsReadyB (TagTyArr : ord) es = fieldsReadyB ord es
 fieldsReadyB (TagCo : ord) es = fieldsReadyB ord es
 fieldsReadyB (TagTm : _) [] = False
 fieldsReadyB (TagTm : ord) (_ : es) = fieldsReadyB ord es
-fieldsReadyB (TagRet : _) [] = False
-fieldsReadyB (TagRet : ord) (_ : es) = fieldsReadyB ord es
 fieldsReadyB (TagPrim : _) [] = False
 fieldsReadyB (TagPrim : ord) (x : es) = fieldsReadyPrim x ord es
 

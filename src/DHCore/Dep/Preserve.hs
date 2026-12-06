@@ -500,13 +500,10 @@ data SlotPrefix k allSlots env0 xs0 kos0 es0 slots env xs kos es where
         SlotPrefix (Succ (Succ k)) allSlots env0 xs0 kos0 es0 slots env xs kos es
     SPField ::
         SlotPrefix k allSlots env0 xs0 kos0 es0 (SField f : slots) env xs kos (e : es) ->
-        SlotPrefix (Succ k) allSlots env0 xs0 kos0 es0 slots env xs kos es
+        SlotPrefix (Succ k) allSlots env0 xs0 kos0 es0 slots (ArgTy (reflect e) : env) xs kos es
     SPPrim ::
         SlotPrefix k allSlots env0 xs0 kos0 es0 (SPrimField p : slots) env xs kos (e : es) ->
         SlotPrefix (Succ k) allSlots env0 xs0 kos0 es0 slots env xs kos es
-    SPFieldR ::
-        SlotPrefix k allSlots env0 xs0 kos0 es0 (SRField f : slots) env xs kos (e : es) ->
-        SlotPrefix (Succ k) allSlots env0 xs0 kos0 es0 slots (ArgTy (reflect e) : env) xs kos es
 
 -- | Lift a local 'SlotAt' across a consumed 'SlotPrefix'.
 spSlotAt ::
@@ -521,7 +518,6 @@ spSlotAt (SPEq sp) sa = spSlotAt sp (SAEqThere sa)
 spSlotAt (SPEqRep sp) sa = spSlotAt sp (SAEqThereRep sa)
 spSlotAt (SPField sp) sa = spSlotAt sp (SAFieldThere sa)
 spSlotAt (SPPrim sp) sa = spSlotAt sp (SAPrimThere sa)
-spSlotAt (SPFieldR sp) sa = spSlotAt sp (SAFieldRThere sa)
 
 -- | 'instSlotAt' at offset @plusR k m@ of the full telescope agrees with local offset @m@.
 spInst ::
@@ -536,7 +532,6 @@ spInst (SPEq sp) m = spInst sp (Succ (Succ m))
 spInst (SPEqRep sp) m = spInst sp (Succ (Succ m))
 spInst (SPField sp) m = spInst sp (Succ m)
 spInst (SPPrim sp) m = spInst sp (Succ m)
-spInst (SPFieldR sp) m = spInst sp (Succ m)
 
 -- | Convert an 'AppChain' over @substParamsKind env (declKind ks)@ into 'KArgs'.
 appChainToKArgs ::
@@ -656,10 +651,7 @@ slotsPushTyImage sig ps (SEqR _ : slots) (WfSlotsEqR _ _ (I.ImageTy (Is l0) Refl
             I.ImageTy (Is (I.TArr (I.TTm (I.EMatch Unmatchable)) l0 (I.TArr (I.TTm (I.EMatch Unmatchable)) r0 b0))) Refl
 slotsPushTyImage sig ps (SPrimField _ : slots) (WfSlotsPrim wf) =
     slotsPushTyImage sig ps slots wf
-slotsPushTyImage sig ps (SField _ : slots) (WfSlotsField _ (I.ImageTy (Is f0) Refl) wf) =
-    case slotsPushTyImage sig ps slots wf of
-        I.ImageTy (Is b0) Refl -> I.ImageTy (Is (I.TArr (I.TTm (I.EMatch Unmatchable)) f0 b0)) Refl
-slotsPushTyImage sig ps (SRField f : slots) (WfSlotsFieldR _ (I.ImageTy (Is f0) Refl) wf) =
+slotsPushTyImage sig ps (SField f : slots) (WfSlotsField _ (I.ImageTy (Is f0) Refl) wf) =
     case slotsPushTyImage sig (ERet f : ps) slots wf of
         I.ImageTy (Is b0) Refl -> I.ImageTy (Is (I.TPi Specified f0 b0)) Refl
 
@@ -905,20 +897,7 @@ pushSlotsOk sig g (SEqR (MkEqn l rt) : slots) c xs (RARep _ : kos) es env1 env2 
                                                         (pushSlotsOk sig g slots (CoCod (CoCod c)) xs kos es env1 env2 ps eok1 eok2 (CCod (CCod dc)) wf rest)
 pushSlotsOk sig g (SPrimField _ : slots) c xs kos (_ : es) env1 env2 ps eok1 eok2 dc (WfSlotsPrim wf) (SlotsPrim de rest) =
     SlotsPrim de (pushSlotsOk sig g slots c xs kos es env1 env2 ps eok1 eok2 dc wf rest)
-pushSlotsOk sig g (SField f : slots) c xs kos (_ : es) env1 env2 ps eok1 eok2 dc (WfSlotsField kf scF wf) (SlotsField de rest) =
-    case iterSubstTArr Zero env1 (TTm (EMatch Unmatchable)) f (slotsPushTy slots) of
-        Refl -> case iterSubstTArr Zero env2 (TTm (EMatch Unmatchable)) f (slotsPushTy slots) of
-            Refl -> case envLenEq eok1 of
-                Refl -> case envLenEq eok2 of
-                    Refl -> case substParamsEqIterTy env1 f (envAllCanon sig g ps env1 eok1) scF of
-                        Refl -> case substParamsEqIterTy env2 f (envAllCanon sig g ps env2 eok2) scF of
-                            Refl ->
-                                let fco = CDom OrdinaryFun OrdinaryFun dc
-                                    kf2 = paramsKind sig g ps env2 f eok2 scF kf
-                                 in SlotsField
-                                        (TyCast de fco kf2)
-                                        (pushSlotsOk sig g slots (CoCod c) xs kos es env1 env2 ps eok1 eok2 (CCod dc) wf rest)
-pushSlotsOk sig g (SRField f : slots) c xs kos (e : es) env1 env2 ps eok1 eok2 dc (WfSlotsFieldR kf scF wf) (SlotsFieldR de rest) =
+pushSlotsOk sig g (SField f : slots) c xs kos (e : es) env1 env2 ps eok1 eok2 dc (WfSlotsField kf scF wf) (SlotsField de rest) =
     case iterSubstTPi Zero env1 Specified f (slotsPushTy slots) of
         Refl -> case iterSubstTPi Zero env2 Specified f (slotsPushTy slots) of
             Refl -> case envLenEq eok1 of
@@ -934,7 +913,7 @@ pushSlotsOk sig g (SRField f : slots) c xs kos (e : es) env1 env2 ps eok1 eok2 d
                                     hk2 = reflectKind sig g e' de'
                                  in case typedCanon sig e de of
                                         Refl ->
-                                            SlotsFieldR
+                                            SlotsField
                                                 de'
                                                 ( pushSlotsOk
                                                     sig
@@ -1173,22 +1152,14 @@ pushSlotsOkR sig g allSlots (SPrimField _ : slots) xsAll kosAll esAll xs kos (_ 
     SlotsPrim
         de
         (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ k) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK (SPPrim sp1) (SPPrim sp2) eok2 wf rest)
-pushSlotsOkR sig g allSlots (SField f : slots) xsAll kosAll esAll xs kos (_ : es) env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsField kf scF wf) (SlotsField de rest) =
+pushSlotsOkR sig g allSlots (SField f : slots) xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsField kf scF wf) (SlotsField de rest) =
     case plusRZero k of
         Refl ->
             let rf = RCField drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SAFieldHere) okAll (spInst sp1 Zero) (spInst sp2 Zero)
                 kf2 = paramsKind sig g ps env2 f eok2 scF kf
-             in SlotsField
-                    (TyCastR de rf kf2)
-                    (pushSlotsOkR sig g allSlots slots xsAll kosAll esAll xs kos es env env2 ps (Succ k) ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK (SPField sp1) (SPField sp2) eok2 wf rest)
-pushSlotsOkR sig g allSlots (SRField f : slots) xsAll kosAll esAll xs kos (e : es) env env2 ps k ts ts2 rco j okAll drco eqSp1 eqSp2 ld lc slK sp1 sp2 eok2 (WfSlotsFieldR kf scF wf) (SlotsFieldR de rest) =
-    case plusRZero k of
-        Refl ->
-            let rf = RCField drco eqSp1 eqSp2 ld lc slK (spSlotAt sp1 SAFieldRHere) okAll (spInst sp1 Zero) (spInst sp2 Zero)
-                kf2 = paramsKind sig g ps env2 f eok2 scF kf
                 de' = TyCastR de rf kf2
                 e' = ECastR e (RCoField j k xsAll kosAll esAll rco)
-             in SlotsFieldR
+             in SlotsField
                     de'
                     ( pushSlotsOkR
                         sig
@@ -1216,8 +1187,8 @@ pushSlotsOkR sig g allSlots (SRField f : slots) xsAll kosAll esAll xs kos (e : e
                         ld
                         lc
                         slK
-                        (SPFieldR sp1)
-                        (SPFieldR sp2)
+                        (SPField sp1)
+                        (SPField sp2)
                         (EnvRet (Is e') de' scF eok2)
                         wf
                         rest
@@ -1242,7 +1213,6 @@ fieldNotPromoted (TagTm : ord) es s = case s of
     FieldPastLazy LazyTm q -> case es of _ : rest -> fieldNotPromoted ord rest q
     FieldPastErased t _ -> case t of {}
 fieldNotPromoted (TagPrim : _) _ _ = Refl
-fieldNotPromoted (TagRet : _) _ _ = Refl
 fieldNotPromoted (TagTy : _) _ _ = Refl
 fieldNotPromoted (TagTyK : _) _ _ = Refl
 fieldNotPromoted (TagTyArr : _) _ _ = Refl
@@ -1315,7 +1285,7 @@ altAt (AltsCons _ ok) (LThere lc) (LThere la) = altAt ok lc la
 -- | The alternative of a retained match, with the fields of its constructor.
 type AltRHit :: Sig -> List Entry -> Expr -> List Ty -> Ty -> Nat -> Nat -> Ty -> List Slot -> Type
 data AltRHit sig g alt ts i d j r slots where
-    AltRHit :: FieldsOf slots fs -> HasType sig g alt (altTy fs i d j ts r []) -> AltRHit sig g alt ts i d j r slots
+    AltRHit :: FieldsOf slots fs -> HasType sig g alt (altTy fs (tyArgs (revTys ts)) i d j ts r []) -> AltRHit sig g alt ts i d j r slots
 
 {- | The alternative at position @n@ of a retained match whose alternatives
 start at constructor @j0@: it is the alternative of constructor @n + j0@.
@@ -1715,8 +1685,6 @@ preserveFields sig g ws (SEq _ : slots) es (SlotsEq k rest) st = SlotsEq k (pres
 preserveFields sig g ws (SEqR _ : slots) es (SlotsEqR k rest) st = SlotsEqR k (preserveFields sig g ws slots es rest (pastErased EraseCo st))
 preserveFields sig g ws (SField _ : slots) (_ : es) (SlotsField d rest) st = case pastLazy LazyTm st of
     LazyTail s -> SlotsField d (preserveFields sig g ws slots es rest s)
-preserveFields sig g ws (SRField _ : slots) (_ : es) (SlotsFieldR d rest) st = case pastLazy LazyRet st of
-    LazyTail s -> SlotsFieldR d (preserveFields sig g ws slots es rest s)
 preserveFields sig g ws (SPrimField _ : slots) (e : es) (SlotsPrim d rest) st = case st of
     FieldHere (FieldReduces s) -> SlotsPrim (preserveOpen sig g ws e d s) rest
     FieldHere (FieldDropsCast dcStep) -> case e of
@@ -1750,7 +1718,7 @@ caseRPres sig i d j ts _ slots es co r alts slotsOk Refl dco _ lc ok la =
                             Refl -> case substShiftTy Zero (coerRepl co) r of
                                 Refl ->
                                     TyCoApp
-                                        (applyAlt sig fts fo alt i d j ts r [] es dalt slotsOk)
+                                        (applyAlt sig fts fo alt (tyArgs (revTys ts)) i d j ts r [] es dalt slotsOk)
                                         dco
 
 -- | Select one typed branch or its typed default.

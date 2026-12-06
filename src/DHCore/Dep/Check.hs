@@ -192,7 +192,6 @@ fieldsOfCheck (SField f : slots) = fieldsOfCheck slots >>=? \(ConFields fs fo) -
 fieldsOfCheck (SEx _ : _) = Nothing
 fieldsOfCheck (SEq _ : _) = Nothing
 fieldsOfCheck (SEqR _ : _) = Nothing
-fieldsOfCheck (SRField _ : _) = Nothing
 
 -- | The kind of a promoted constructor.
 proKind ::
@@ -210,7 +209,7 @@ proKind sig cr g wg d i ts fs =
                             fieldsOfCheck slots >>=? \(ConFields fts fo) ->
                                 bindMaybeDep2
                                     (checkFiniteKArgs (checksForTypes sig cr g wg ts) ks [])
-                                    (checkFiniteKFields (checksForTypes sig cr g wg fs) (substParamsList (revTys (I.forgetTys ts)) fts))
+                                    (checkFiniteKFields (checksForTypes sig cr g wg fs) fts (tyArgs (revTys (I.forgetTys ts))))
                                     (\kts kf -> Just (KPro l kts lc fo kf))
             MkNewDecl _ _ -> Nothing
             MkFamilyDecl _ _ _ -> Nothing
@@ -592,17 +591,17 @@ atKind k value = value >>=? \(SynthKind j h) -> eqKind k j >>=? \Refl -> Just h
 
 -- | A promoted constructor uses the selected endpoints of its field coercions.
 promotedFields :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
-    foreach (cs :: List (I.Co (LocalScope g))) (fts :: List Ty) -> CoArgs sig g (I.forgetCos cs) as bs -> End as bs ts ->
-    Maybe (KFields sig g ts fts)
-promotedFields _ _ _ _ [] [] CoArgsNil LeftEnd = Just KFieldsNil
-promotedFields _ _ _ _ [] [] CoArgsNil RightEnd = Just KFieldsNil
-promotedFields sig cr g wg (c : cs) (ft : fts) (CoArgsCons d ds) LeftEnd = case coEnds sig g (I.forgetCo c) d of
-    Is2 a _ -> nominalAt sig cr g wg c a (KTy ft) d LeftEnd >>=? \ha ->
-        promotedFields sig cr g wg cs fts ds LeftEnd >>=? \hs -> Just (KFieldsCons ha hs)
-promotedFields sig cr g wg (c : cs) (ft : fts) (CoArgsCons d ds) RightEnd = case coEnds sig g (I.forgetCo c) d of
-    Is2 _ b -> nominalAt sig cr g wg c b (KTy ft) d RightEnd >>=? \hb ->
-        promotedFields sig cr g wg cs fts ds RightEnd >>=? \hs -> Just (KFieldsCons hb hs)
-promotedFields _ _ _ _ _ _ _ _ = Nothing
+    foreach (cs :: List (I.Co (LocalScope g))) (fts :: List Ty) (env :: List Arg) -> CoArgs sig g (I.forgetCos cs) as bs -> End as bs ts ->
+    Maybe (KFields sig g ts fts env)
+promotedFields _ _ _ _ [] [] _ CoArgsNil LeftEnd = Just KFieldsNil
+promotedFields _ _ _ _ [] [] _ CoArgsNil RightEnd = Just KFieldsNil
+promotedFields sig cr g wg (c : cs) (ft : fts) env (CoArgsCons d ds) LeftEnd = case coEnds sig g (I.forgetCo c) d of
+    Is2 a _ -> nominalAt sig cr g wg c a (KTy (substParamsD Zero env ft)) d LeftEnd >>=? \ha ->
+        promotedFields sig cr g wg cs fts (ArgTy a : env) ds LeftEnd >>=? \hs -> Just (KFieldsCons ha hs)
+promotedFields sig cr g wg (c : cs) (ft : fts) env (CoArgsCons d ds) RightEnd = case coEnds sig g (I.forgetCo c) d of
+    Is2 _ b -> nominalAt sig cr g wg c b (KTy (substParamsD Zero env ft)) d RightEnd >>=? \hb ->
+        promotedFields sig cr g wg cs fts (ArgTy b : env) ds RightEnd >>=? \hs -> Just (KFieldsCons hb hs)
+promotedFields _ _ _ _ _ _ _ _ _ = Nothing
 
 promotedEnd :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
     foreach (d :: Nat) (i :: Nat) (ts :: List (I.Ty (LocalScope g))) (cs :: List (I.Co (LocalScope g))) ->
@@ -611,7 +610,7 @@ promotedEnd sig cr g wg d i ts cs ds side = lookupAt sig d >>=? \(Found decl ld)
     MkDecl ks cons -> lookupAt cons i >>=? \(Found (MkCon slots) lc) ->
         fieldsOfCheck slots >>=? \(ConFields fts fo) ->
             checkFiniteKArgs (checksForTypes sig cr g wg ts) ks [] >>=? \ka ->
-                promotedFields sig cr g wg cs (substParamsList (revTys (I.forgetTys ts)) fts) ds side >>=? \kf ->
+                promotedFields sig cr g wg cs fts (tyArgs (revTys (I.forgetTys ts))) ds side >>=? \kf ->
                     Just (SynthKind (KTy (tConApp d (I.forgetTys ts))) (KPro ld ka lc fo kf))
     _ -> Nothing
 
@@ -657,7 +656,7 @@ reflectedKind sig cr g wg e@(I.ECon _ _ ts ord xs cs es) de@(TyCon ld lc _ oks) 
                     Is (MkDecl ks cons) -> case lookupVal cons lc of
                         Is (MkCon slots) -> fieldsOfCheck slots >>=? \(ConFields _ fo) ->
                             checkFiniteKArgs (checksForTypes sig cr g wg ts) ks [] >>=? \ka ->
-                                reflectedFields sig cr g wg es (revTys (I.forgetTys ts)) fo oks >>=? \fs -> Just (KPro ld ka lc fo fs)
+                                reflectedFields sig cr g wg es (tyArgs (revTys (I.forgetTys ts))) fo oks >>=? \fs -> Just (KPro ld ka lc fo fs)
 reflectedKind _ _ _ _ e de = canonicalReflection (I.forgetE e) de
 
 -- | Use an existing term derivation at its canonical embedded index.
@@ -666,11 +665,11 @@ canonicalReflection e de = eqTy (reflect e) (TTm e) >>=? \Refl -> Just (KTm de R
 
 -- | Each promoted field uses its original term typing and its declared field type.
 reflectedFields :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
-    foreach (es :: List (I.Expr (LocalScope g))) (env :: List Ty) -> FieldsOf slots fts ->
-    SlotsOk sig (relCtx g) slots [] [] (I.forgetEs es) (tyArgs env) -> Maybe (KFields sig g (reflects (I.forgetEs es)) (substParamsList env fts))
+    foreach (es :: List (I.Expr (LocalScope g))) (env :: List Arg) -> FieldsOf slots fts ->
+    SlotsOk sig (relCtx g) slots [] [] (I.forgetEs es) env -> Maybe (KFields sig g (reflects (I.forgetEs es)) fts env)
 reflectedFields _ _ _ _ [] _ FieldsOfNil SlotsNil = Just KFieldsNil
 reflectedFields sig cr g wg (e : es) env (FieldsOfCons fs) (SlotsField d ds) =
-    bindMaybeDep2 (reflectedKind sig cr g wg e d) (reflectedFields sig cr g wg es env fs ds) (\k ks -> Just (KFieldsCons k ks))
+    bindMaybeDep2 (reflectedKind sig cr g wg e d) (reflectedFields sig cr g wg es (ArgTy (reflect (I.forgetE e)) : env) fs ds) (\k ks -> Just (KFieldsCons k ks))
 reflectedFields _ _ _ _ _ _ _ _ = Nothing
 
 -- | Recover a call endpoint using its typed application spine or its original nullary head.
@@ -762,11 +761,11 @@ checkFiniteKArgs (CheckType (Is t) atKind rest) (k : ks) env =
 checkFiniteKArgs _ _ _ = Nothing
 
 -- | Check each promoted constructor field at its declared value kind.
-checkFiniteKFields :: TypeChecks sig g fs -> foreach (fts :: List Ty) -> Maybe (KFields sig g fs fts)
-checkFiniteKFields NoTypeChecks [] = Just KFieldsNil
-checkFiniteKFields (CheckType _ atKind rest) (ft : fts) =
-    bindMaybeDep2 (atKind (KTy ft)) (checkFiniteKFields rest fts) (\kf ks -> Just (KFieldsCons kf ks))
-checkFiniteKFields _ _ = Nothing
+checkFiniteKFields :: TypeChecks sig g fs -> foreach (fts :: List Ty) (env :: List Arg) -> Maybe (KFields sig g fs fts env)
+checkFiniteKFields NoTypeChecks [] _ = Just KFieldsNil
+checkFiniteKFields (CheckType (Is f) atKind rest) (ft : fts) env =
+    bindMaybeDep2 (atKind (KTy (substParamsD Zero env ft))) (checkFiniteKFields rest fts (ArgTy f : env)) (\kf ks -> Just (KFieldsCons kf ks))
+checkFiniteKFields _ _ _ = Nothing
 
 -- | Capture each finite type child before traversing the declaration's telescope.
 checksForTypes :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
@@ -811,12 +810,10 @@ scanPureFields sig (TagTyK : ord) es = scanPureFields sig ord es >>=? \res -> Ju
 scanPureFields sig (TagTyArr : ord) es = scanPureFields sig ord es >>=? \res -> Just (skipErased EraseTyArr res)
 scanPureFields sig (TagCo : ord) es = scanPureFields sig ord es >>=? \res -> Just (skipErased EraseCo res)
 scanPureFields sig (TagTm : ord) (e : es) = scanPureFields sig ord es >>=? \res -> Just (skipLazy e LazyTm res)
-scanPureFields sig (TagRet : ord) (e : es) = scanPureFields sig ord es >>=? \res -> Just (skipLazy e LazyRet res)
 scanPureFields sig (TagPrim : ord) (e : es) = case e of
     ELit l -> scanPureFields sig ord es >>=? \res -> Just (skipLiteral l e Refl res)
     _ -> stepPure sig e >>=? \(Stepped v st) -> Just (NextField (Is (v : es)) (FieldHere (FieldReduces st)))
 scanPureFields _ (TagTm : _) [] = Nothing
-scanPureFields _ (TagRet : _) [] = Nothing
 scanPureFields _ (TagPrim : _) [] = Nothing
 
 -- | Recognize premise-free values polymorphically in any context @g@.
@@ -1040,8 +1037,6 @@ scanFiniteFieldsIn sig cr g wg (TagCo : ord) es =
     scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipErased EraseCo res)
 scanFiniteFieldsIn sig cr g wg (TagTm : ord) (e : es) =
     scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipLazy (I.forgetE e) LazyTm res)
-scanFiniteFieldsIn sig cr g wg (TagRet : ord) (e : es) =
-    scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipLazy (I.forgetE e) LazyRet res)
 scanFiniteFieldsIn sig cr g wg (TagPrim : ord) (e : es) = case e of
     I.ELit l ->
         scanFiniteFieldsIn sig cr g wg ord es >>=? \res -> Just (skipLiteral l (I.forgetE e) Refl res)
@@ -1054,7 +1049,6 @@ scanFiniteFieldsIn sig cr g wg (TagPrim : ord) (e : es) = case e of
         stepFiniteIn sig cr g wg e >>=? \(Stepped v st) ->
             Just (NextField (Is (v : I.forgetEs es)) (FieldHere (FieldReduces st)))
 scanFiniteFieldsIn _ _ _ _ (TagTm : _) [] = Nothing
-scanFiniteFieldsIn _ _ _ _ (TagRet : _) [] = Nothing
 scanFiniteFieldsIn _ _ _ _ (TagPrim : _) [] = Nothing
 
 -- | Recognize values in a validated context @g@.
@@ -1777,8 +1771,6 @@ findSlot (SPrimField _ : _) Zero = Nothing
 findSlot (SField f : _) Zero = Just (FoundSlot f RRep SAFieldHere)
 findSlot (SField _ : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAFieldThere sa))
 findSlot (SPrimField _ : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAPrimThere sa))
-findSlot (SRField f : _) Zero = Just (FoundSlot f RRep SAFieldRHere)
-findSlot (SRField _ : slots) (Succ k) = findSlot slots k >>=? \(FoundSlot f r sa) -> Just (FoundSlot f r (SAFieldRThere sa))
 
 -- | Match a retained @Maybe Ty@ against @Just@, retaining the equality.
 data IsJust (m :: Maybe Ty) where
@@ -2248,7 +2240,7 @@ checkAltsR :: TermChecks sig g alts -> foreach (cs :: List Con) (ts :: List Ty) 
 checkAltsR NoTermChecks [] _ _ _ _ _ = Just AltsRNil
 checkAltsR (CheckTerm _ atType alts) (MkCon slots : cs) ts i d j r =
     fieldsOfCheck slots >>=? \(ConFields fs fo) ->
-        bindMaybeDep2 (atType (altTy fs i d j ts r [])) (checkAltsR alts cs ts i d (Succ j) r) (\da ds -> Just (AltsRCons fo da ds))
+        bindMaybeDep2 (atType (altTy fs (tyArgs (revTys ts)) i d j ts r [])) (checkAltsR alts cs ts i d (Succ j) r) (\da ds -> Just (AltsRCons fo da ds))
 checkAltsR _ _ _ _ _ _ _ = Nothing
 
 -- | Capture each expression in the context of its field or alternative.
@@ -2339,19 +2331,20 @@ unreflectedTerm sig cr g wg (I.TPro d i ts fs) = case relCtxLength g of
             fieldsOfCheck slots >>=? \(ConFields fts fo) ->
                 eqTags (tagsTmTys (I.forgetTys fs)) (slotOrder slots) >>=? \Refl ->
                     checkFiniteKArgs (checksForTypes sig cr (relCtx g) (relWfCtx g wg) ts) ks [] >>=? \ka ->
-                        unreflectedFields sig cr g wg fs (revTys (I.forgetTys ts)) fts fo >>=? \ok ->
+                        unreflectedFields sig cr g wg fs (tyArgs (revTys (I.forgetTys ts))) fts fo >>=? \ok ->
                             Just (Synth (tConApp d (I.forgetTys ts)) (TyCon ld lc ka ok))
         _ -> Nothing
 unreflectedTerm _ _ _ _ _ = Nothing
 
 -- | Only ordinary fields have the tags emitted by unreflection.
 unreflectedFields :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
-    foreach (fs :: List (I.Ty (LocalScope g))) (env :: List Ty) (fts :: List Ty) -> FieldsOf slots fts ->
-    Maybe (SlotsOk sig (relCtx g) slots [] [] (unreflects (I.forgetTys fs)) (tyArgs env))
+    foreach (fs :: List (I.Ty (LocalScope g))) (env :: List Arg) (fts :: List Ty) -> FieldsOf slots fts ->
+    Maybe (SlotsOk sig (relCtx g) slots [] [] (unreflects (I.forgetTys fs)) env)
 unreflectedFields _ _ _ _ [] _ [] FieldsOfNil = Just SlotsNil
 unreflectedFields sig cr g wg (f : fs) env (a : as) (FieldsOfCons fo) =
     unreflectedTerm sig cr g wg f >>=? \(Synth ty value) ->
-        eqTy ty (substParams env a) >>=? \Refl -> unreflectedFields sig cr g wg fs env as fo >>=? \rest -> Just (SlotsField value rest)
+        eqTy ty (substParamsD Zero env a) >>=? \Refl ->
+            unreflectedFields sig cr g wg fs (ArgTy (reflect (unreflect (I.forgetTy f))) : env) as fo >>=? \rest -> Just (SlotsField value rest)
 unreflectedFields _ _ _ _ _ _ _ _ = Nothing
 
 -- | Synthesize an expression endpoint in the relevant context under its original coercion.
@@ -2393,19 +2386,19 @@ unreflectedTermIn sig cr g wg (I.TPro d i ts fs) a =
                 fieldsOfCheck slots >>=? \(ConFields fts fo) ->
                     eqTags (tagsTmTys (I.forgetTys fs)) (slotOrder slots) >>=? \Refl ->
                         checkFiniteKArgs (checksForTypes sig cr g wg ts) ks [] >>=? \ka ->
-                            unreflectedFieldsIn sig cr g wg fs (revTys (I.forgetTys ts)) fts fo >>=? \ok ->
+                            unreflectedFieldsIn sig cr g wg fs (tyArgs (revTys (I.forgetTys ts))) fts fo >>=? \ok ->
                                 Just (TyCon ld lc ka ok)
         _ -> Nothing
 unreflectedTermIn _ _ _ _ _ _ = Nothing
 
 -- | Type the ordinary fields of a promoted constructor in @g@.
 unreflectedFieldsIn :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (g :: List Entry) -> WfCtx sig g ->
-    foreach (fs :: List (I.Ty (LocalScope g))) (env :: List Ty) (fts :: List Ty) -> FieldsOf slots fts ->
-    Maybe (SlotsOk sig g slots [] [] (unreflects (I.forgetTys fs)) (tyArgs env))
+    foreach (fs :: List (I.Ty (LocalScope g))) (env :: List Arg) (fts :: List Ty) -> FieldsOf slots fts ->
+    Maybe (SlotsOk sig g slots [] [] (unreflects (I.forgetTys fs)) env)
 unreflectedFieldsIn _ _ _ _ [] _ [] FieldsOfNil = Just SlotsNil
 unreflectedFieldsIn sig cr g wg (f : fs) env (a : as) (FieldsOfCons fo) =
-    unreflectedTermIn sig cr g wg f (substParams env a) >>=? \value ->
-        unreflectedFieldsIn sig cr g wg fs env as fo >>=? \rest -> Just (SlotsField value rest)
+    unreflectedTermIn sig cr g wg f (substParamsD Zero env a) >>=? \value ->
+        unreflectedFieldsIn sig cr g wg fs (ArgTy (reflect (unreflect (I.forgetTy f))) : env) as fo >>=? \rest -> Just (SlotsField value rest)
 unreflectedFieldsIn _ _ _ _ _ _ _ _ = Nothing
 
 -- | Recover a term derivation in @g@ for an endpoint of an argument coercion.
@@ -2473,7 +2466,7 @@ retainedArmsAt :: foreach (arms :: List Ty) (cs :: List Con) (ts :: List Ty) (i 
 retainedArmsAt [] [] _ _ _ _ _ NoArms = Just AltsRNil
 retainedArmsAt (_ : arms) (MkCon slots : cs) ts i d j r (NextArm (Synth a h) hs) =
     fieldsOfCheck slots >>=? \(ConFields fs fo) ->
-        eqTy a (altTy fs i d j ts r []) >>=? \Refl ->
+        eqTy a (altTy fs (tyArgs (revTys ts)) i d j ts r []) >>=? \Refl ->
             retainedArmsAt arms cs ts i d (Succ j) r hs >>=? \rest -> Just (AltsRCons fo h rest)
 retainedArmsAt _ _ _ _ _ _ _ _ = Nothing
 
@@ -2553,12 +2546,8 @@ wfSlots sig cr ps wps (SEqR (MkEqn l rt) : slots) =
 wfSlots sig cr ps wps (SPrimField _ : slots) = wfSlots sig cr ps wps slots >>=? \ws -> Just (WfSlotsPrim ws)
 wfSlots sig cr ps wps (SField f : slots) =
     bindMaybeDep2 (checkKindWithContext sig cr ps wps f KType) (I.elaborateTy (lenCtx ps) (lenCtx ps) f) $ \k sc ->
-        wfSlots sig cr ps wps slots >>=? \ws ->
-            Just (WfSlotsField k sc ws)
-wfSlots sig cr ps wps (SRField f : slots) =
-    bindMaybeDep2 (checkKindWithContext sig cr ps wps f KType) (I.elaborateTy (lenCtx ps) (lenCtx ps) f) $ \k sc ->
         wfSlots sig cr (ERet f : ps) (ExtendCtx (RetEntry (LiftedResult k)) wps) slots >>=? \ws ->
-            Just (WfSlotsFieldR k sc ws)
+            Just (WfSlotsField k sc ws)
 
 -- | Check the parameter telescope kinds of a declaration.
 wfKinds :: foreach (sig :: Sig) -> CheckRoles sig -> foreach (ps :: List Entry) -> WfCtx sig ps -> foreach (ks :: List Kind) -> Maybe (WfKinds sig ps ks)

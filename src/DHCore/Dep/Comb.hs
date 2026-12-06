@@ -892,9 +892,6 @@ lowerArgsNoProbes sig (TagPrim : ord) (e : es) =
 lowerArgsNoProbes _ (TagTm : _) [] = NPLsNil
 lowerArgsNoProbes sig (TagTm : ord) (e : es) =
     NPLsCons (rtermToLamNoProbes sig e) (lowerArgsNoProbes sig ord es)
-lowerArgsNoProbes _ (TagRet : _) [] = NPLsNil
-lowerArgsNoProbes sig (TagRet : ord) (e : es) =
-    NPLsCons (rtermToLamNoProbes sig e) (lowerArgsNoProbes sig ord es)
 
 rtermsToLamNoProbes :: foreach (sig :: Sig) (es :: List RTerm) -> NoProbesLs (rtermsToLam sig es)
 rtermsToLamNoProbes _ [] = NPLsNil
@@ -1361,12 +1358,6 @@ decidePureSlots (TagTm : _) [] = Nothing
 decidePureSlots (TagTm : ord) (e : es) = case decidePureRTerm e of
     Just pe -> case decidePureSlots ord es of
         Just rest -> Just (PSTm pe rest)
-        Nothing -> Nothing
-    Nothing -> Nothing
-decidePureSlots (TagRet : _) [] = Nothing
-decidePureSlots (TagRet : ord) (e : es) = case decidePureRTerm e of
-    Just pe -> case decidePureSlots ord es of
-        Just rest -> Just (PSRet pe rest)
         Nothing -> Nothing
     Nothing -> Nothing
 

@@ -403,9 +403,6 @@ strictFieldRValueOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) re
 strictFieldRValueOpen sig rt g ws lr nc (SField _ : slots) (e : es) (SlotsField _ rest) ready = case ready of
     ReadyLazy _ r' -> skipLazy e LazyTm (strictFieldRValueOpen sig rt g ws lr nc slots es rest r')
     ReadyErased er _ -> disjointFields er LazyTm
-strictFieldRValueOpen sig rt g ws lr nc (SRField _ : slots) (e : es) (SlotsFieldR _ rest) ready = case ready of
-    ReadyLazy _ r' -> skipLazy e LazyRet (strictFieldRValueOpen sig rt g ws lr nc slots es rest r')
-    ReadyErased er _ -> disjointFields er LazyRet
 strictFieldRValueOpen sig rt g ws lr nc (SPrimField _ : slots) (e : es) (SlotsPrim de rest) ready = case ready of
     ReadyPrim r' -> case progressRValueOpen sig rt g ws lr nc e de RVLit of
         OSNext v st -> NextField (Is (v : es)) (FieldHere (FieldReduces st))
@@ -1017,8 +1014,6 @@ strictFieldRStepOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) fs 
     skipErased EraseCo (strictFieldRStepOpen sig rt g ws lr nc slots es rest (pastErased EraseCo fs))
 strictFieldRStepOpen sig rt g ws lr nc (SField _ : slots) (e : es) (SlotsField _ rest) fs = case pastLazy LazyTm fs of
     LazyTail fs' -> skipLazy e LazyTm (strictFieldRStepOpen sig rt g ws lr nc slots es rest fs')
-strictFieldRStepOpen sig rt g ws lr nc (SRField _ : slots) (e : es) (SlotsFieldR _ rest) fs = case pastLazy LazyRet fs of
-    LazyTail fs' -> skipLazy e LazyRet (strictFieldRStepOpen sig rt g ws lr nc slots es rest fs')
 strictFieldRStepOpen sig rt g ws lr nc (SPrimField _ : slots) (e : es) (SlotsPrim de rest) fs = case fs of
     FieldHere rsE -> case progressRStepOpen sig rt g ws lr nc e de rsE of
         OSNext v st -> NextField (Is (v : es)) (FieldHere (FieldReduces st))
@@ -1410,8 +1405,6 @@ strictFieldProgressOpen sig rt g ws lr nc (SEqR _ : slots) es (SlotsEqR _ rest) 
     ofSkipErased EraseCo (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
 strictFieldProgressOpen sig rt g ws lr nc (SField _ : slots) (e : es) (SlotsField _ rest) =
     ofSkipLazy e LazyTm (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
-strictFieldProgressOpen sig rt g ws lr nc (SRField _ : slots) (e : es) (SlotsFieldR _ rest) =
-    ofSkipLazy e LazyRet (strictFieldProgressOpen sig rt g ws lr nc slots es rest)
 strictFieldProgressOpen sig rt g ws lr nc (SPrimField _ : slots) (e : es) (SlotsPrim de rest) =
     case progressOpenWith sig rt g ws lr nc e de of
         OpenNext (Is v) st -> OFNext (Is (v : es)) (FieldHere (FieldReduces st))

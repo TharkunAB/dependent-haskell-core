@@ -39,8 +39,8 @@ firstDemandTests =
         )
     ,
         ( "strict constructor skips an erased and a lazy field"
-        , case first [EFix (TExists ImplicitExists KType TMatchability) (EVar Zero)] (RCon Zero Zero [TagTy, TagRet, TagPrim] [RVar Zero, RVar Zero]) (RSConField (FieldPastErased EraseTy (FieldPastLazy LazyRet (FieldHere RSFix)))) of
-            FirstDemand (InConstructor (PastErased EraseTy (PastLazy LazyRet (StrictHere Variable)))) (Cursor Innermost RSFix) -> True
+        , case first [EFix (TExists ImplicitExists KType TMatchability) (EVar Zero)] (RCon Zero Zero [TagTy, TagTm, TagPrim] [RVar Zero, RVar Zero]) (RSConField (FieldPastErased EraseTy (FieldPastLazy LazyTm (FieldHere RSFix)))) of
+            FirstDemand (InConstructor (PastErased EraseTy (PastLazy LazyTm (StrictHere Variable)))) (Cursor Innermost RSFix) -> True
             _ -> False
         )
     ,

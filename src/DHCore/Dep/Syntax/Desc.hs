@@ -120,7 +120,6 @@ eqTag TagTyArr TagTyArr = Just Refl
 eqTag TagCo TagCo = Just Refl
 eqTag TagTm TagTm = Just Refl
 eqTag TagPrim TagPrim = Just Refl
-eqTag TagRet TagRet = Just Refl
 eqTag _ _ = Nothing
 
 -- | Syntactic equality of slot tag lists.

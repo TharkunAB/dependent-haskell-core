@@ -397,8 +397,6 @@ flattenApplyOrd (TagPrim : ord) alt (e : es) = case flattenShift Zero e of
     Refl -> flattenApplyOrd ord (RApp alt (RLam (shiftRTerm Zero e))) es
 flattenApplyOrd (TagTm : _) _ [] = Refl
 flattenApplyOrd (TagTm : ord) alt (e : es) = flattenApplyOrd ord (RApp alt e) es
-flattenApplyOrd (TagRet : _) _ [] = Refl
-flattenApplyOrd (TagRet : ord) alt (e : es) = flattenApplyOrd ord (RApp alt e) es
 
 -- | Shifting preserves 'rApplyOrd'.
 shiftApplyOrd ::
@@ -415,8 +413,6 @@ shiftApplyOrd c (TagPrim : ord) alt (e : es) =
         Refl -> shiftApplyOrd c ord (RApp alt (RLam (shiftRTerm Zero e))) es
 shiftApplyOrd _ (TagTm : _) _ [] = Refl
 shiftApplyOrd c (TagTm : ord) alt (e : es) = shiftApplyOrd c ord (RApp alt e) es
-shiftApplyOrd _ (TagRet : _) _ [] = Refl
-shiftApplyOrd c (TagRet : ord) alt (e : es) = shiftApplyOrd c ord (RApp alt e) es
 
 -- | Substituting preserves 'rApplyOrd'.
 substApplyOrd ::
@@ -433,8 +429,6 @@ substApplyOrd c s (TagPrim : ord) alt (e : es) =
         Refl -> substApplyOrd c s ord (RApp alt (RLam (shiftRTerm Zero e))) es
 substApplyOrd _ _ (TagTm : _) _ [] = Refl
 substApplyOrd c s (TagTm : ord) alt (e : es) = substApplyOrd c s ord (RApp alt e) es
-substApplyOrd _ _ (TagRet : _) _ [] = Refl
-substApplyOrd c s (TagRet : ord) alt (e : es) = substApplyOrd c s ord (RApp alt e) es
 
 -- | 'flatten' commutes with 'branchAt'.
 flattenBranchAt ::

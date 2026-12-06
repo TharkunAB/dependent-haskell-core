@@ -613,7 +613,6 @@ data SlotTag
     | TagCo
     | TagTm
     | TagPrim
-    | TagRet
     deriving (Eq, Show)
 
 -- | A field tag for each type of a list.
@@ -1253,7 +1252,6 @@ allTagTmLen (TagTy : _) _ = False
 allTagTmLen (TagTyK : _) _ = False
 allTagTmLen (TagTyArr : _) _ = False
 allTagTmLen (TagCo : _) _ = False
-allTagTmLen (TagRet : _) _ = False
 allTagTmLen (TagPrim : _) _ = False
 
 -- | Dispatch 'reflectCon' on whether all slots are ordinary fields.
@@ -1710,16 +1708,19 @@ revTys :: List Ty -> List Ty
 revTys ts = revAppendTys ts []
 
 {- | The type of an alternative of a retained match: a retained function of
-the uninstantiated fields @fs@ (instantiated at the reversed shifted datatype
-parameter types @ts@), then a function of the coercion @i ~ C \@ts fields@,
-then the result @r@. @acc@ holds the reversed index forms of the fields that
-the alternative has bound so far; at the top it is empty. See Note [Retained
-matches] in "DHCore.Dep.Typing".
+the uninstantiated fields @fs@ (instantiated in the reversed telescope
+environment @env@, starting from @tyArgs (revTys ts)@), then a function of
+the coercion @i ~ C \@ts fields@, then the result @r@. @acc@ holds the
+reversed index forms of the fields that the alternative has bound so far; at
+the top it is empty. See Note [Retained matches] in "DHCore.Dep.Typing".
 -}
-altTy :: List Ty -> Ty -> Nat -> Nat -> List Ty -> Ty -> List Ty -> Ty
-altTy [] i d j ts r acc = TCoArr i (TPro d j ts (revTys acc)) (shiftTy Zero r)
-altTy (f : fs) i d j ts r acc =
-    TPi Required (substParams (revTys ts) f) (altTy fs (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (TVar Zero : shiftTys Zero acc))
+altTy :: List Ty -> List Arg -> Ty -> Nat -> Nat -> List Ty -> Ty -> List Ty -> Ty
+altTy [] _ i d j ts r acc = TCoArr i (TPro d j ts (revTys acc)) (shiftTy Zero r)
+altTy (f : fs) env i d j ts r acc =
+    TPi
+        Required
+        (substParamsD Zero env f)
+        (altTy fs (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero i) d j (shiftTys Zero ts) (shiftTy Zero r) (TVar Zero : shiftTys Zero acc))
 
 -- | Apply a function to a list of arguments, from left to right.
 applyArgs :: Expr -> List Expr -> Expr

@@ -136,7 +136,6 @@ traverseDeclsSlot f (SEq (MkEqn l r)) = SEq <$> (MkEqn <$> traverseDeclsTy f l <
 traverseDeclsSlot f (SEqR (MkEqn l r)) = SEqR <$> (MkEqn <$> traverseDeclsTy f l <*> traverseDeclsTy f r)
 traverseDeclsSlot f (SField t) = SField <$> traverseDeclsTy f t
 traverseDeclsSlot _ (SPrimField p) = pure (SPrimField p)
-traverseDeclsSlot f (SRField t) = SRField <$> traverseDeclsTy f t
 
 -- | Traverse all declaration indices inside a type-family rule.
 traverseDeclsRule :: (Applicative f) => (Nat -> f Nat) -> FamilyRule -> f FamilyRule

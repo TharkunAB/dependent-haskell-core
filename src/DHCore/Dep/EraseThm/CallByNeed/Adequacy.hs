@@ -642,8 +642,6 @@ adminWeightFieldsShift c (TagTyArr : ord) es = adminWeightFieldsShift c ord es
 adminWeightFieldsShift c (TagCo : ord) es = adminWeightFieldsShift c ord es
 adminWeightFieldsShift _ (TagTm : _) [] = Refl
 adminWeightFieldsShift c (TagTm : ord) (_ : es) = adminWeightFieldsShift c ord es
-adminWeightFieldsShift _ (TagRet : _) [] = Refl
-adminWeightFieldsShift c (TagRet : ord) (_ : es) = adminWeightFieldsShift c ord es
 adminWeightFieldsShift _ (TagPrim : _) [] = Refl
 adminWeightFieldsShift c (TagPrim : ord) (e : es) = case adminWeightPrimShift c e of
     Refl -> case adminWeightFieldsShift c ord es of Refl -> Refl
@@ -663,7 +661,6 @@ adminWeightFieldsReady (_ : ord) es (ReadyErased EraseTyK rest) = adminWeightFie
 adminWeightFieldsReady (_ : ord) es (ReadyErased EraseTyArr rest) = adminWeightFieldsReady ord es rest
 adminWeightFieldsReady (_ : ord) es (ReadyErased EraseCo rest) = adminWeightFieldsReady ord es rest
 adminWeightFieldsReady (_ : ord) (_ : es) (ReadyLazy LazyTm rest) = adminWeightFieldsReady ord es rest
-adminWeightFieldsReady (_ : ord) (_ : es) (ReadyLazy LazyRet rest) = adminWeightFieldsReady ord es rest
 adminWeightFieldsReady (_ : ord) (RLit _ : es) (ReadyPrim rest) = adminWeightFieldsReady ord es rest
 
 adminWeightValue :: foreach (v :: RTerm) -> RValue v -> adminWeight v :~: Zero
@@ -759,7 +756,6 @@ adminWeightFillFieldLt ord nf a b rnf lt = case rnf of
         _ : ord' -> case nf of
             NFAfterLazy _ nf' -> case t of
                 LazyTm -> adminWeightFillFieldLt ord' nf' a b rnf' lt
-                LazyRet -> adminWeightFillFieldLt ord' nf' a b rnf' lt
     NFRAfterErased t rnf' -> case ord of
         _ : ord' -> case nf of
             NFAfterErased nf' -> case t of
@@ -839,10 +835,6 @@ adminWeightLiftField ord es rhs fs lf = case lf of
             RLit _ : es' -> case fs of
                 _ : fs' -> adminWeightLiftField ord' es' rhs fs' rest
     LFAfterLazy LazyTm rest -> case ord of
-        _ : ord' -> case es of
-            _ : es' -> case fs of
-                _ : fs' -> adminWeightLiftField ord' es' rhs fs' rest
-    LFAfterLazy LazyRet rest -> case ord of
         _ : ord' -> case es of
             _ : es' -> case fs of
                 _ : fs' -> adminWeightLiftField ord' es' rhs fs' rest
@@ -1165,7 +1157,6 @@ classifyFieldStep ord es fs fstep = case fstep of
                     NFCAdmin eq lt -> case eq of
                         Refl -> case t of
                             LazyTm -> NFCAdmin Refl lt
-                            LazyRet -> NFCAdmin Refl lt
                     NFCProd (Is ms) fstep' pms ->
                         NFCProd (Is (flatten x : ms)) (FieldPastLazy t fstep') (PRsCons (parRRefl (flatten x)) pms)
     FieldPastErased t rest -> case ord of

@@ -562,13 +562,13 @@ kindStrengthenShift sig c g (TPro d _ ts fs) ins (KPro l ka lc fo kf) =
             Is cs -> case lookupVal cs lc of
                 Is (MkCon slots) -> case fieldsVal slots fo of
                     Is fts -> case shiftRevTys c ts of
-                        Refl -> case shiftParamsListU c (revTys ts) fts of
+                        Refl -> case shiftTyArgs c (revTys ts) of
                             Refl -> case shiftApplyTyArgs c (TCon d) ts of
                                 Refl ->
                                     StrengthenKind
                                         (Is (KTy (tConApp d ts)))
                                         Refl
-                                        (KPro l (kargsStrengthenShift sig c g ts ks [] ins ka) lc fo (kfieldsStrengthenShift sig c g fs (substParamsList (revTys ts) fts) ins kf))
+                                        (KPro l (kargsStrengthenShift sig c g ts ks [] ins ka) lc fo (kfieldsStrengthenShift sig c g fs fts (tyArgs (revTys ts)) ins kf))
 kindStrengthenShift sig c g (TTm e) ins (KTm de eq) =
     case tyStrengthenShift sig c (relCtx g) e (insertRel g ins) de of
         StrengthenTy (Is a) Refl de0 -> case shiftReflect c e of
@@ -594,17 +594,18 @@ kargsStrengthenShift _ _ _ (_ : _) [] _ _ ka = case ka of {}
 -- | Strengthen 'KFields' past 'Insert'.
 kfieldsStrengthenShift ::
     forall en g'.
-    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (fs :: List Ty) (fts :: List Ty) ->
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (fs :: List Ty) (fts :: List Ty) (env :: List Arg) ->
     Insert c en g g' ->
-    KFields sig g' (shiftTys c fs) (shiftTys c fts) ->
-    KFields sig g fs fts
-kfieldsStrengthenShift _ _ _ [] [] _ KFieldsNil = KFieldsNil
-kfieldsStrengthenShift sig c g (f : fs) (ft : fts) ins (KFieldsCons hk kf) =
-    case kindStrengthenShift sig c g f ins hk of
-        StrengthenKind (Is k0) eq hk0 -> case shiftKindInj c (KTy ft) k0 eq of
-            Refl -> KFieldsCons hk0 (kfieldsStrengthenShift sig c g fs fts ins kf)
-kfieldsStrengthenShift _ _ _ [] (_ : _) _ kf = case kf of {}
-kfieldsStrengthenShift _ _ _ (_ : _) [] _ kf = case kf of {}
+    KFields sig g' (shiftTys c fs) fts (shiftArgs c env) ->
+    KFields sig g fs fts env
+kfieldsStrengthenShift _ _ _ [] [] _ _ KFieldsNil = KFieldsNil
+kfieldsStrengthenShift sig c g (f : fs) (ft : fts) env ins (KFieldsCons hk kf) =
+    case shiftParamsDTy Zero c env ft of
+        Refl -> case kindStrengthenShift sig c g f ins hk of
+            StrengthenKind (Is k0) eq hk0 -> case shiftKindInj c (KTy (substParamsD Zero env ft)) k0 eq of
+                Refl -> KFieldsCons hk0 (kfieldsStrengthenShift sig c g fs fts (ArgTy f : env) ins kf)
+kfieldsStrengthenShift _ _ _ [] (_ : _) _ _ kf = case kf of {}
+kfieldsStrengthenShift _ _ _ (_ : _) [] _ _ kf = case kf of {}
 
 -- | Strengthen 'MatchHead' past 'Insert'.
 matchHeadStrengthenShift ::
@@ -1998,10 +1999,12 @@ altsRStrengthenShift ::
 altsRStrengthenShift _ _ _ [] [] _ _ _ _ _ _ AltsRNil = AltsRNil
 altsRStrengthenShift sig c g (alt : alts) (MkCon slots : cs) ts i d j r ins ok = case ok of
     AltsRCons fo dAlt ds -> case fieldsVal slots fo of
-        Is fs -> case shiftAltTy @d @j c fs i ts r [] of
-            Refl -> case tyStrengthenShift sig c g alt ins dAlt of
-                StrengthenTy (Is talt) eq d0 -> case shiftTyInj c (altTy fs i d j ts r []) talt eq of
-                    Refl -> AltsRCons fo d0 (altsRStrengthenShift sig c g alts cs ts i d (Succ j) r ins ds)
+        Is fs -> case shiftRevTys c ts of
+            Refl -> case shiftTyArgs c (revTys ts) of
+                Refl -> case shiftAltTy @d @j c fs (tyArgs (revTys ts)) i ts r [] of
+                    Refl -> case tyStrengthenShift sig c g alt ins dAlt of
+                        StrengthenTy (Is talt) eq d0 -> case shiftTyInj c (altTy fs (tyArgs (revTys ts)) i d j ts r []) talt eq of
+                            Refl -> AltsRCons fo d0 (altsRStrengthenShift sig c g alts cs ts i d (Succ j) r ins ds)
 altsRStrengthenShift _ _ _ (_ : _) [] _ _ _ _ _ _ ok = case ok of {}
 altsRStrengthenShift _ _ _ [] (_ : _) _ _ _ _ _ _ ok = case ok of {}
 
@@ -2036,19 +2039,14 @@ slotsOkStrengthenShiftEnv sig c g (SEqR (MkEqn l rt) : slots) xs (RARep k : kos)
                             Refl -> SlotsEqR dk0 (slotsOkStrengthenShiftEnv sig c g slots xs kos es env ins rest)
 slotsOkStrengthenShiftEnv sig c g (SField f : slots) xs kos (e : es) env ins (SlotsField de rest) =
     case shiftParamsDTy Zero c env f of
-        Refl -> case tyStrengthenShift sig c g e ins de of
-            StrengthenTy (Is te) eqe de0 -> case shiftTyInj c (substParamsD Zero env f) te eqe of
-                Refl -> SlotsField de0 (slotsOkStrengthenShiftEnv sig c g slots xs kos es env ins rest)
+        Refl -> case shiftReflect c e of
+            Refl -> case tyStrengthenShift sig c g e ins de of
+                StrengthenTy (Is te) eqe de0 -> case shiftTyInj c (substParamsD Zero env f) te eqe of
+                    Refl -> SlotsField de0 (slotsOkStrengthenShiftEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
 slotsOkStrengthenShiftEnv sig c g (SPrimField p : slots) xs kos (e : es) env ins (SlotsPrim de rest) =
     case tyStrengthenShift sig c g e ins de of
         StrengthenTy (Is te) eqe de0 -> case shiftTyInj c (TPrim p) te eqe of
             Refl -> SlotsPrim de0 (slotsOkStrengthenShiftEnv sig c g slots xs kos es env ins rest)
-slotsOkStrengthenShiftEnv sig c g (SRField f : slots) xs kos (e : es) env ins (SlotsFieldR de rest) =
-    case shiftParamsDTy Zero c env f of
-        Refl -> case shiftReflect c e of
-            Refl -> case tyStrengthenShift sig c g e ins de of
-                StrengthenTy (Is te) eqe de0 -> case shiftTyInj c (substParamsD Zero env f) te eqe of
-                    Refl -> SlotsFieldR de0 (slotsOkStrengthenShiftEnv sig c g slots xs kos es (ArgTy (reflect e) : env) ins rest)
 slotsOkStrengthenShiftEnv _ _ _ [] (_ : _) _ _ _ _ ok = case ok of {}
 slotsOkStrengthenShiftEnv _ _ _ [] [] (_ : _) _ _ _ ok = case ok of {}
 slotsOkStrengthenShiftEnv _ _ _ [] [] [] (_ : _) _ _ ok = case ok of {}
@@ -2061,7 +2059,6 @@ slotsOkStrengthenShiftEnv _ _ _ (SEqR _ : _) _ (RANom _ : _) _ _ _ ok = case ok 
 slotsOkStrengthenShiftEnv _ _ _ (SEqR _ : _) _ (RAPhant _ _ : _) _ _ _ ok = case ok of {}
 slotsOkStrengthenShiftEnv _ _ _ (SField _ : _) _ _ [] _ _ ok = case ok of {}
 slotsOkStrengthenShiftEnv _ _ _ (SPrimField _ : _) _ _ [] _ _ ok = case ok of {}
-slotsOkStrengthenShiftEnv _ _ _ (SRField _ : _) _ _ [] _ _ ok = case ok of {}
 
 -- | Strengthen 'SlotsOk' past 'Insert' at a parameter type list.
 slotsOkStrengthenShift ::

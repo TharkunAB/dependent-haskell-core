@@ -1299,6 +1299,36 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   `NCoField` node tag with `NCoFieldReserved` (never emitted; fails decoding
   with an explicit error) so existing `.ohs` v4 tag numbers remain stable.
 
+### Unified binding `SField` (Slice 9b-1, post-step-5)
+
+* **`SRField` and `TagRet` merged into `SField` and `TagTm`.** `Slot` no longer
+  splits ordinary and retained lifted fields: `SRField`, `TagRet`, `LazyRet`,
+  `WfSlotsFieldR`, `SlotsFieldR`, `SAFieldRHere`, `SAFieldRThere`, `RSFieldR`,
+  and `SIFieldR` are deleted across the kernel, generated modules, checker, and
+  importer. Every `SField f` binds its field onto the constructor telescope
+  scope (`ERet f : ps` in `WfSlots`, `ArgTy (reflect e) : env` in `SlotsOk`,
+  `Succ d` in `bumpSlots`, and `TagTm` in `slotOrder`).
+* **Collapsed non-dependent alternatives in `galtTy`.** `galtTy (SField f :
+  slots) env r` uses `mkRetFun Required`, which emits `TPi Required` when a
+  later slot mentions the field and collapses to `TArr (TTm (EMatch
+  Unmatchable))` otherwise. Ordinary non-dependent `ECase` arms stay on `ELam`
+  (preserving `PrimitiveResult` case bodies), while dependent fields use `ELamR
+  Required`.
+* **Uniform `slotsPushTy` for `build_kpush_co`.** `slotsPushTy (SField f :
+  slots)` emits `TPi Specified f (slotsPushTy slots)`, which never collapses in
+  `mkRetFun`, so `kpushXs`/`kpushKos`/`kpushEs` uniformly project with
+  `CoPiDom` and instantiate with `CoInstR`.
+* **Telescope-threaded `KFields` and `altTy`.** `KFields sig g fs fts env` and
+  `altTy fs env i d j ts r acc` start from `tyArgs (revTys ts)` and push
+  `ArgTy f : env` (respectively `ArgTy (TVar Zero) : shiftArgs Zero env`) at
+  each field. This accommodates shifted parameter indices across multi-field
+  vanilla constructors and extends `TPro`/`KPro`/`ECaseR` directly to dependent
+  all-field constructors.
+* **Fail-closed `.ohs` v4 wire tags.** `importer/DHCoreHost/OHS.hs` reserves
+  `FSlot` tag 3 (`FSFieldReserved`, failing decode on pre-merge non-binding
+  `SField`) and `FSlotTag` tag 6 (`FTagRetReserved`, failing decode on
+  `TagRet`), and emits/decodes unified binding `SField` at tag 5 (`FSField`).
+
 ### Appendix C theorem mapping (Slice 11d)
 
 The table below maps every numbered definition, notation, property, lemma, and

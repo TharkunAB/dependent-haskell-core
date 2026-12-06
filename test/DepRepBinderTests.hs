@@ -17,7 +17,7 @@ repBinderTests = do
             [ MkDecl [] [MkCon [], MkCon []]
             , MkNewDecl [] bit
             , MkDecl [KType, KType] [MkCon [SEqR (MkEqn (TVar 1) (TVar 0))]]
-            , MkDecl [KType, KType] [MkCon [SField bit, SEqR (MkEqn (TVar 1) (TVar 0)), SEq (MkEqn bit bit)]]
+            , MkDecl [KType, KType] [MkCon [SField bit, SEqR (MkEqn (TVar 2) (TVar 1)), SEq (MkEqn bit bit)]]
             , MkDecl [KType] [MkCon [SField (TCoArrR (TVar 0) bit bit)]]
             ]
         v = ECon 0 1 [] [] [] [] []

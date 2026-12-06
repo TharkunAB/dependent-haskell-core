@@ -90,9 +90,9 @@ promotedConstructor =
 
 retainedConstructor :: Bool
 retainedConstructor =
-    let e = I.ECon 0 0 [] [R.TagRet] [] [] [I.EVar FZ] :: I.Expr Target
+    let e = I.ECon 0 0 [] [R.TagPrim] [] [] [I.EVar FZ] :: I.Expr Target
      in case O.forgetReflect e of
-            Refl -> I.forgetTy (O.reflect e) == R.TTm (R.ECon 0 0 [] [R.TagRet] [] [] [R.EVar 0])
+            Refl -> I.forgetTy (O.reflect e) == R.TTm (R.ECon 0 0 [] [R.TagPrim] [] [] [R.EVar 0])
 
 main :: IO ()
 main = unless indexedOperations (fail "bounded weakening, coherent substitution or reflection") >> putStrLn "PASS bounded open operations and raw projection"

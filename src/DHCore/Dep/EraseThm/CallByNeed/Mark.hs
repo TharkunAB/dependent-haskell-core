@@ -129,8 +129,6 @@ applyOrdMark (TagPrim : _) alt [] = alt
 applyOrdMark (TagPrim : ord) alt (m : ms) = applyOrdMark ord (MBin alt (MBind (shiftMark Zero m))) ms
 applyOrdMark (TagTm : _) alt [] = alt
 applyOrdMark (TagTm : ord) alt (m : ms) = applyOrdMark ord (MBin alt m) ms
-applyOrdMark (TagRet : _) alt [] = alt
-applyOrdMark (TagRet : ord) alt (m : ms) = applyOrdMark ord (MBin alt m) ms
 
 -- | De Vrijer development weight of a mark tree under weight environment @ws@.
 markWeight :: List Nat -> RMark -> Nat

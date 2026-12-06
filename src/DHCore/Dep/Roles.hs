@@ -72,7 +72,7 @@ walks the parameter kinds in source order while accumulating the reversed
 parameter roles, bumping earlier parameters mentioned in later parameter
 kinds to 'RNom' (matching GHC's @irTcTyVars@); 'bumpSlots' walks each
 constructor telescope with a depth counter @d@ for bound existentials
-('SEx', matching @irExTyVars@) and bound retained fields ('SRField',
+('SEx', matching @irExTyVars@) and bound value fields ('SField',
 matching @ir_fields@); then 'stepDecl' reverses the bumped roles back to
 source order.
 -}
@@ -385,8 +385,7 @@ bumpSlots rt d (SEx k : slots) rs = bumpSlots rt (Succ d) slots (bumpKind rt d k
 bumpSlots rt d (SEq (MkEqn l r) : slots) rs = bumpSlots rt (Succ d) slots (bumpTy rt d r RNom (bumpTy rt d l RNom rs))
 bumpSlots rt d (SEqR (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r RRep (bumpTy rt d l RRep rs))
 bumpSlots rt d (SPrimField _ : slots) rs = bumpSlots rt d slots rs
-bumpSlots rt d (SField f : slots) rs = bumpSlots rt d slots (bumpTy rt d f RRep rs)
-bumpSlots rt d (SRField f : slots) rs = bumpSlots rt (Succ d) slots (bumpTy rt d f RRep rs)
+bumpSlots rt d (SField f : slots) rs = bumpSlots rt (Succ d) slots (bumpTy rt d f RRep rs)
 
 -- | 'bumpSlots' on one constructor.
 bumpCon :: RoleTable -> Con -> List Role -> List Role
@@ -723,8 +722,6 @@ bumpSlotsMono rt d (SEqR (MkEqn l r) : slots) rs =
             (rolesLeTrans (bumpTyMono rt d r RRep rs1) (bumpSlotsMono rt d slots rs2))
 bumpSlotsMono rt d (SPrimField _ : slots) rs = bumpSlotsMono rt d slots rs
 bumpSlotsMono rt d (SField f : slots) rs =
-    rolesLeTrans (bumpTyMono rt d f RRep rs) (bumpSlotsMono rt d slots (bumpTy rt d f RRep rs))
-bumpSlotsMono rt d (SRField f : slots) rs =
     rolesLeTrans (bumpTyMono rt d f RRep rs) (bumpSlotsMono rt (Succ d) slots (bumpTy rt d f RRep rs))
 
 -- | Monotonicity of 'bumpCon'.
@@ -1075,8 +1072,6 @@ bumpSlotsLe rt d (SEqR (MkEqn l r) : slots) rs rtle le (RSEqR rl rr rest) =
      in bumpSlotsLe rt d slots (bumpTy rt d r RRep rs1) rtle le2 rest
 bumpSlotsLe rt d (SPrimField _ : slots) rs rtle le (RSPrim rest) = bumpSlotsLe rt d slots rs rtle le rest
 bumpSlotsLe rt d (SField f : slots) rs rtle le (RSField rf rest) =
-    bumpSlotsLe rt d slots (bumpTy rt d f RRep rs) rtle (bumpTyLe rt d f RRep rs rtle le RGRep rf) rest
-bumpSlotsLe rt d (SRField f : slots) rs rtle le (RSFieldR rf rest) =
     bumpSlotsLe rt (Succ d) slots (bumpTy rt d f RRep rs) rtle (bumpTyLe rt d f RRep rs rtle le RGRep rf) rest
 
 -- | 'bumpCons' stays below any sound role table.
@@ -1419,7 +1414,7 @@ bumpTysOk ::
     foreach (rt :: RoleTable) (d :: Nat) (us :: List Ty) (req :: Role) (rs :: List Role) ->
     ShapeDecls sig rt ->
     CtxLen g (prependNom d rsFin) ->
-    KFields sig g us fs ->
+    KFields sig g us fs env ->
     RolesLe (bumpTys rt d us req rs) rsFin ->
     RoleTys rt (prependNom d rsFin) us req
 bumpTysOk _ _ [] _ _ _ _ KFieldsNil _ = RTysNil
@@ -1582,7 +1577,6 @@ bumpSlotsOkXs rt d xs rs sh cl (SlotsEq _ rest) le = bumpSlotsOkXs rt d xs rs sh
 bumpSlotsOkXs rt d xs rs sh cl (SlotsEqR _ rest) le = bumpSlotsOkXs rt d xs rs sh cl rest le
 bumpSlotsOkXs rt d xs rs sh cl (SlotsField _ rest) le = bumpSlotsOkXs rt d xs rs sh cl rest le
 bumpSlotsOkXs rt d xs rs sh cl (SlotsPrim _ rest) le = bumpSlotsOkXs rt d xs rs sh cl rest le
-bumpSlotsOkXs rt d xs rs sh cl (SlotsFieldR _ rest) le = bumpSlotsOkXs rt d xs rs sh cl rest le
 
 -- | Soundness of 'bumpExprs' on field expressions from 'SlotsOk'.
 bumpSlotsOkEs ::
@@ -1603,12 +1597,6 @@ bumpSlotsOkEs rt d (e : es) rs sh cl (SlotsField he rest) le =
             (bumpExprOk rt d e rs sh cl he le1)
             (bumpSlotsOkEs rt d es rs1 sh cl rest le)
 bumpSlotsOkEs rt d (e : es) rs sh cl (SlotsPrim he rest) le =
-    let rs1 = bumpExpr rt d e rs
-        le1 = rolesLeTrans (bumpExprsMono rt d es rs1) le
-     in REsCons
-            (bumpExprOk rt d e rs sh cl he le1)
-            (bumpSlotsOkEs rt d es rs1 sh cl rest le)
-bumpSlotsOkEs rt d (e : es) rs sh cl (SlotsFieldR he rest) le =
     let rs1 = bumpExpr rt d e rs
         le1 = rolesLeTrans (bumpExprsMono rt d es rs1) le
      in REsCons
@@ -1703,14 +1691,8 @@ bumpSlotsOk rt d (SEqR (MkEqn l r) : slots) rs sh cl (WfSlotsEqR hl hr _ _ rest)
 bumpSlotsOk rt d (SPrimField _ : slots) rs sh cl (WfSlotsPrim wf) le = RSPrim (bumpSlotsOk rt d slots rs sh cl wf le)
 bumpSlotsOk rt d (SField f : slots) rs sh cl (WfSlotsField hf _ rest) le =
     let rs1 = bumpTy rt d f RRep rs
-        le1 = rolesLeTrans (bumpSlotsMono rt d slots rs1) le
-     in RSField
-            (bumpTyOk rt d f RRep rs sh cl hf le1)
-            (bumpSlotsOk rt d slots rs1 sh cl rest le)
-bumpSlotsOk rt d (SRField f : slots) rs sh cl (WfSlotsFieldR hf _ rest) le =
-    let rs1 = bumpTy rt d f RRep rs
         le1 = rolesLeTrans (bumpSlotsMono rt (Succ d) slots rs1) le
-     in RSFieldR
+     in RSField
             (bumpTyOk rt d f RRep rs sh cl hf le1)
             (bumpSlotsOk rt (Succ d) slots rs1 sh (CLCons cl) rest le)
 

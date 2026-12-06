@@ -187,8 +187,6 @@ slotAtRole (SAEqThereRep sa) = slotAtRole sa
 slotAtRole SAFieldHere = Is RRep
 slotAtRole (SAFieldThere sa) = slotAtRole sa
 slotAtRole (SAPrimThere sa) = slotAtRole sa
-slotAtRole SAFieldRHere = Is RRep
-slotAtRole (SAFieldRThere sa) = slotAtRole sa
 
 -- | Every slot role demand in 'SlotAt' is at least representational.
 slotAtGeRep :: SlotAt slots k f r -> RoleGe r RRep
@@ -207,8 +205,6 @@ slotAtGeRep (SAEqThereRep sa) = slotAtGeRep sa
 slotAtGeRep SAFieldHere = RGRep
 slotAtGeRep (SAFieldThere sa) = slotAtGeRep sa
 slotAtGeRep (SAPrimThere sa) = slotAtGeRep sa
-slotAtGeRep SAFieldRHere = RGRep
-slotAtGeRep (SAFieldRThere sa) = slotAtGeRep sa
 
 -- | 'KArgs' and 'RoleKinds' witness matching arity for 'sameLenU'.
 kargsRoleKindsSameLen ::
@@ -1180,11 +1176,6 @@ joinRoleSubstParamsConArgsU sig rt rs bs1 bs2 (TagPrim : ord) xs kos (e : es) sl
                 (joinRoleSubstParamsConArgsU sig rt rs bs1 bs2 ord xs kos es sl ja rxs res)
 joinRoleSubstParamsConArgsU _ _ _ _ _ (TagTm : _) _ _ [] _ _ _ _ = ANil2
 joinRoleSubstParamsConArgsU _ _ _ _ _ (TagPrim : _) _ _ [] _ _ _ _ = ANil2
-joinRoleSubstParamsConArgsU sig rt rs bs1 bs2 (TagRet : ord) xs kos (e : es) sl ja rxs (REsCons re res) =
-    ACons2
-        (joinRoleSubstParamsEU sig rt rs bs1 bs2 e sl ja re)
-        (joinRoleSubstParamsConArgsU sig rt rs bs1 bs2 ord xs kos es sl ja rxs res)
-joinRoleSubstParamsConArgsU _ _ _ _ _ (TagRet : _) _ _ [] _ _ _ _ = ANil2
 
 -- | 'joinRoleSubstParamsU' on 'RoleArgs' at 'RNom' demand.
 joinRoleSubstParamsNomArgsU ::
@@ -1277,8 +1268,6 @@ erasePushXsR (SField _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsField
     erasePushXsR slots j rco xs (Succ m) xs0 kos es kos0 es0 rest
 erasePushXsR (SPrimField _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsPrim _ rest) =
     erasePushXsR slots j rco xs (Succ m) xs0 kos es kos0 es0 rest
-erasePushXsR (SRField _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsFieldR _ rest) =
-    erasePushXsR slots j rco xs (Succ m) xs0 kos es kos0 es0 rest
 
 -- | Representational push preserves erased field expressions for a well-typed constructor telescope.
 erasePushEsR ::
@@ -1303,9 +1292,6 @@ erasePushEsR (SField _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsField
     case erasePushEsR slots j rco xs (Succ m) xs0 kos es kos0 es0 rest of
         Refl -> Refl
 erasePushEsR (SPrimField _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsPrim _ rest) =
-    case erasePushEsR slots j rco xs (Succ m) xs0 kos es kos0 es0 rest of
-        Refl -> Refl
-erasePushEsR (SRField _ : slots) j rco xs m xs0 kos (_ : es) kos0 es0 (SlotsFieldR _ rest) =
     case erasePushEsR slots j rco xs (Succ m) xs0 kos es kos0 es0 rest of
         Refl -> Refl
 
@@ -1371,17 +1357,7 @@ completeSlotRoleEnv _ _ _ (SEqR (MkEqn _ _) : _) _ _ _ _ [] _ _ _ _ (RSEqR _ _ _
 completeSlotRoleEnv _ _ _ (SEqR (MkEqn _ _) : _) _ _ _ _ (_ : _) [] _ _ _ (RSEqR _ _ _) (SAEqThereRep _) _ _ _ _ eq2 = case eq2 of {}
 completeSlotRoleEnv sig rt rs (SField f : _) env1 env2 _ _ _ _ _ _ sl (RSField rf _) SAFieldHere ja _ _ Refl Refl =
     joinRoleSubstParams sig rt rs env1 env2 f RRep sl ja rf
-completeSlotRoleEnv sig rt rs (SField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (_ : es1) (_ : es2) sl (RSField _ rest) (SAFieldThere sa) ja eqXs Refl eq1 eq2 =
-    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rest sa ja eqXs Refl eq1 eq2
-completeSlotRoleEnv sig rt rs (SPrimField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (_ : es1) (_ : es2) sl (RSPrim rest) (SAPrimThere sa) ja eqXs Refl eq1 eq2 =
-    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rest sa ja eqXs Refl eq1 eq2
-completeSlotRoleEnv _ _ _ (SField _ : _) _ _ _ _ _ _ [] _ _ (RSField _ _) (SAFieldThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SPrimField _ : _) _ _ _ _ _ _ [] _ _ (RSPrim _) (SAPrimThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SField _ : _) _ _ _ _ _ _ (_ : _) [] _ (RSField _ _) (SAFieldThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotRoleEnv _ _ _ (SPrimField _ : _) _ _ _ _ _ _ (_ : _) [] _ (RSPrim _) (SAPrimThere _) _ _ _ _ eq2 = case eq2 of {}
-completeSlotRoleEnv sig rt rs (SRField f : _) env1 env2 _ _ _ _ _ _ sl (RSFieldR rf _) SAFieldRHere ja _ _ Refl Refl =
-    joinRoleSubstParams sig rt rs env1 env2 f RRep sl ja rf
-completeSlotRoleEnv sig rt rs (SRField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (e1 : es1) (e2 : es2) sl (RSFieldR _ rest) (SAFieldRThere sa) ja eqXs Refl eq1 eq2 =
+completeSlotRoleEnv sig rt rs (SField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (e1 : es1) (e2 : es2) sl (RSField _ rest) (SAFieldThere sa) ja eqXs Refl eq1 eq2 =
     case eraseReflect e1 of
         Refl -> case eraseReflect e2 of
             Refl ->
@@ -1406,8 +1382,12 @@ completeSlotRoleEnv sig rt rs (SRField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (e
                     Refl
                     eq1
                     eq2
-completeSlotRoleEnv _ _ _ (SRField _ : _) _ _ _ _ _ _ [] _ _ (RSFieldR _ _) (SAFieldRThere _) _ _ _ eq1 _ = case eq1 of {}
-completeSlotRoleEnv _ _ _ (SRField _ : _) _ _ _ _ _ _ (_ : _) [] _ (RSFieldR _ _) (SAFieldRThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv sig rt rs (SPrimField _ : slots) env1 env2 xs1 xs2 kos1 kos2 (_ : es1) (_ : es2) sl (RSPrim rest) (SAPrimThere sa) ja eqXs Refl eq1 eq2 =
+    completeSlotRoleEnv sig rt rs slots env1 env2 xs1 xs2 kos1 kos2 es1 es2 sl rest sa ja eqXs Refl eq1 eq2
+completeSlotRoleEnv _ _ _ (SField _ : _) _ _ _ _ _ _ [] _ _ (RSField _ _) (SAFieldThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SPrimField _ : _) _ _ _ _ _ _ [] _ _ (RSPrim _) (SAPrimThere _) _ _ _ eq1 _ = case eq1 of {}
+completeSlotRoleEnv _ _ _ (SField _ : _) _ _ _ _ _ _ (_ : _) [] _ (RSField _ _) (SAFieldThere _) _ _ _ _ eq2 = case eq2 of {}
+completeSlotRoleEnv _ _ _ (SPrimField _ : _) _ _ _ _ _ _ (_ : _) [] _ (RSPrim _) (SAPrimThere _) _ _ _ _ eq2 = case eq2 of {}
 
 -- | 'completeSlotRoleEnv' at environments of type entries.
 completeSlotRole ::

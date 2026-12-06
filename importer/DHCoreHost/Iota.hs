@@ -627,11 +627,6 @@ matchIotaRTerm fuel sig tree expected = runST $ do
                 Left err -> pure (Left err)
                 Right (False, steps') -> pure (Right (False, steps'))
                 Right (True, steps') -> matchSlots consts (remFuel - (steps' - steps)) steps' ord' es' args'
-        (TagRet, e : es', a : args') ->
-            matchNode consts remFuel steps a e >>= \case
-                Left err -> pure (Left err)
-                Right (False, steps') -> pure (Right (False, steps'))
-                Right (True, steps') -> matchSlots consts (remFuel - (steps' - steps)) steps' ord' es' args'
         (TagPrim, e : es', a : args') -> do
             dummy <- allocIota consts iotaI
             unwrapped <- mkIApp a dummy

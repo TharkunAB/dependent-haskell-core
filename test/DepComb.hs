@@ -811,7 +811,7 @@ testDecidePureRTerm =
     let okPure = case decidePureRTerm (eraseTerm (EApp notE trueE)) of
             Just _ -> True
             Nothing -> False
-        okErasedSlots = case decidePureRTerm (RCon Zero Zero [TagTy, TagTyK, TagTyArr, TagCo, TagTm, TagRet] [RVar Zero, RVar Zero]) of
+        okErasedSlots = case decidePureRTerm (RCon Zero Zero [TagTy, TagTyK, TagTyArr, TagCo, TagTm, TagTm] [RVar Zero, RVar Zero]) of
             Just _ -> True
             Nothing -> False
         rejLit = case decidePureRTerm (RLit (LInt (Nonnegative BZero))) of

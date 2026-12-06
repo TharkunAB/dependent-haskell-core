@@ -71,7 +71,7 @@ import GHC.Core.Predicate (getEqPredTys_maybe)
 import GHC.Core.SimpleOpt (defaultSimpleOpts, simpleOptExpr)
 import qualified GHC.Core.Subst as CoreSubst
 import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity)
-import GHC.Core.TyCo.FVs (tyCoVarsOfType, tyConsOfType)
+import GHC.Core.TyCo.FVs (tyCoVarsOfCo, tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
 import GHC.Core.TyCon (TyCon, isAlgTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, tyConBinders, tyConDataCons, tyConName, tyConResKind, tyConRoles, tyConTyVars)
@@ -859,6 +859,10 @@ shiftEN k e
     | k <= 0 = e
     | otherwise = shiftByE k 0 e
 
+-- | Build non-dependent constructor field slots, shifting each field past earlier field binders.
+mkFieldSlots :: [Ty] -> [Slot]
+mkFieldSlots = zipWith (\i t -> SField (shiftTyN i t)) [0 ..]
+
 -- | Shift a type by @k@ binders at index zero in one traversal.
 shiftTyN :: Int -> Ty -> Ty
 shiftTyN k t
@@ -1634,7 +1638,7 @@ buildExtProofGroup key ids pairs = do
     curMod <- M (\s -> Right (stModuleName s, s))
     let extMod = nameModOf curMod key
         tag = "ext-proof:" ++ extMod ++ ":" ++ intercalate "+" (sort (map getOccString ids))
-    d <- allocSynthDecl tag (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (map SField sgParamTys)])
+    d <- allocSynthDecl tag (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (mkFieldSlots sgParamTys)])
     wrapped <- withSharedGroupWrapper [] d typeDeps sgParamTys ids pairs
     unless (isJust (I.elaborateE Zero Zero wrapped)) $
         failM "non-closed imported proof group"
@@ -3512,8 +3516,7 @@ inferSigRoles sig = go (map initDecl sig)
     bumpSlots rt d (SEq (MkEqn l r) : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d r D.RNom (bumpTy rt d l D.RNom rs))
     bumpSlots rt d (SEqR (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r D.RRep (bumpTy rt d l D.RRep rs))
     bumpSlots rt d (SPrimField _ : slots) rs = bumpSlots rt d slots rs
-    bumpSlots rt d (SField f : slots) rs = bumpSlots rt d slots (bumpTy rt d f D.RRep rs)
-    bumpSlots rt d (SRField f : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d f D.RRep rs)
+    bumpSlots rt d (SField f : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d f D.RRep rs)
 
     stepDecl _ (MkFamilyDecl ks _ _) _ = nominalParams ks
     stepDecl rt (MkDecl ks cs) rs = revRoles (foldl (\acc (MkCon ss) -> bumpSlots rt 0 ss acc) (bumpKinds rt ks rs []) cs)
@@ -4569,7 +4572,7 @@ trSlotsMasked declSlots mask dc = do
             (xks, env0) <- trExKinds kSubst paramEnv exs
             (eqs, env1) <- foldEqSpecs dc kSubst env0 eqSpec
             (thetaSlots, env2) <- foldTheta dc kSubst env1 theta
-            fs <- mapM (trValueSlot env2 . TySubst.substTy kSubst . R.scaledThing) args
+            fs <- foldFields kSubst env2 args
             pure (map SEx xks ++ map SEq eqs ++ thetaSlots ++ fs)
   where
     foldEqSpecs _ _ env [] = pure ([], env)
@@ -4582,9 +4585,17 @@ trSlotsMasked declSlots mask dc = do
         s <- trThetaSlot d ks env p
         let env' = case s of
                 SEq _ -> BAnon : env
+                SField _ -> BAnon : env
                 _ -> env
         (ss, env'') <- foldTheta d ks env' rest
         pure (s : ss, env'')
+    foldFields _ _ [] = pure []
+    foldFields ks env (a : rest) = do
+        s <- trValueSlot env (TySubst.substTy ks (R.scaledThing a))
+        let env' = case s of
+                SField _ -> BAnon : env
+                _ -> env
+        (s :) <$> foldFields ks env' rest
 
 -- | Whether a constructor has retained fields or telescope binders.
 retainedTele :: DataCon -> Bool
@@ -4621,6 +4632,7 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
         s <- trThetaSlot dc kSubst env p
         let env' = case s of
                 SEq _ -> BAnon : env
+                SField _ -> BAnon : env
                 _ -> env
         (ss, env'') <- foldTheta env' rest
         pure (s : ss, env'')
@@ -4638,10 +4650,13 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
                 (slot, env2) <- case mb of
                     Nothing -> do
                         f <- trValueSlot env1 ghcTy
-                        pure (f, env1)
+                        let env' = case f of
+                                SField _ -> BAnon : env1
+                                _ -> env1
+                        pure (f, env')
                     Just b -> do
                         f <- trLiftedTy env1 ghcTy
-                        pure (SRField f, BVar b : env1)
+                        pure (SField f, BVar b : env1)
                 slots <- go env2 (i + 1) rest tele'
                 pure (eslots ++ slot : slots)
     teleAt env i (b : bs)
@@ -4659,6 +4674,7 @@ trTeleSlotsMasked dc kSubst paramEnv exs eqSpec theta args = do
             s <- trThetaSlot dc kSubst env (varType (ctb_var b))
             let env' = case s of
                     SEq _ -> BVar (ctb_var b) : env
+                    SField _ -> BVar (ctb_var b) : env
                     _ -> env
             pure (s, env')
 
@@ -7039,12 +7055,6 @@ classOpApp env cls sel tyArgs rest = do
     isTyOrCoArg Core.Coercion{} = True
     isTyOrCoArg _ = False
 
--- | Recover a required retained field's domain and its codomain under one binder.
-requiredField :: Ty -> Maybe (Ty, Ty)
-requiredField (TPi Required a b) = Just (a, b)
-requiredField (TArr (TTm (EMatch Unmatchable)) a b) = Just (a, shiftTy Zero b)
-requiredField _ = Nothing
-
 -- | Single-alternative lambda spine selecting slot @idx@ (measured from the innermost binder).
 selAlt :: DataCon -> [Slot] -> Ty -> Int -> M Expr
 selAlt _ [] _ idx = pure (EVar (nat idx))
@@ -7052,7 +7062,7 @@ selAlt dc (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) idx = ETLam kd <$>
 selAlt dc (SEq _ : ss) (TCoArr t1 t2 b) idx = ECoLam t1 t2 <$> selAlt dc ss b idx
 selAlt dc (SEqR _ : ss) (TCoArrR t1 t2 b) idx = ECoLamR t1 t2 <$> selAlt dc ss b idx
 selAlt dc (SField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) idx = ELam a <$> selAlt dc ss (shiftTy 0 b) idx
-selAlt dc (SRField _ : ss) ty idx | Just (a, b) <- requiredField ty = ELamR Required a <$> selAlt dc ss b idx
+selAlt dc (SField _ : ss) (TPi Required a b) idx = ELamR Required a <$> selAlt dc ss b idx
 selAlt dc _ _ _ = failM ("importer bug: class selector alternative does not match class: " ++ pp dc)
 
 -- | Single-alternative lambda spine binding slot @target@ to @b@ and translating @rhs@.
@@ -7066,7 +7076,7 @@ selBindAlt env dc (s : ss) ty target b rhs =
             (SEq _, TCoArr t1 t2 t) -> ECoLam t1 t2 <$> next t (target - 1) b rhs
             (SEqR _, TCoArrR t1 t2 t) -> ECoLamR t1 t2 <$> next t (target - 1) b rhs
             (SField _, TArr (TTm (EMatch Unmatchable)) a t) -> ELam a <$> next (shiftTy 0 t) (target - 1) b rhs
-            (SRField _, field) | Just (a, t) <- requiredField field -> ELamR Required a <$> next t (target - 1) b rhs
+            (SField _, TPi Required a t) -> ELamR Required a <$> next t (target - 1) b rhs
             _ -> failM ("importer bug: equality selector alternative does not match class: " ++ pp dc)
 
 {- | Translate an application of a constructor worker: the parameter types
@@ -7217,8 +7227,7 @@ takeSlotArgs dc env slots params lead synthAtEnd synth = go params lead 0 slots
                     _ -> pure original
             (e, next) <- case slot of
                 SPrimField _ -> pure (original, ts)
-                SField t -> do e <- field t; pure (e, ts)
-                SRField t -> do e <- field t; pure (e, ArgTy (reflect e) : ts)
+                SField t -> do e <- field t; pure (e, ArgTy (reflect e) : ts)
             (ys, kos, es) <- go next xs ie ss as'
             pure (ys, kos, e : es)
 
@@ -7323,7 +7332,6 @@ trConAppWithTail dc mask tys xsTele kos es tailKos = do
                 ]
         fillEs = [EVar (posOf i) | (i, s) <- zip [0 ..] remSlots, isField s]
         isField (SField _) = True
-        isField (SRField _) = True
         isField _ = False
         con =
             ECon
@@ -7368,7 +7376,7 @@ teleLams dc (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) e = ETLam kd <$>
 teleLams dc (SEq _ : ss) (TCoArr t1 t2 b) e = ECoLam t1 t2 <$> teleLams dc ss b e
 teleLams dc (SEqR _ : ss) (TCoArrR t1 t2 b) e = ECoLamR t1 t2 <$> teleLams dc ss b e
 teleLams dc (SField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) e = ELam a <$> teleLams dc ss (shiftTy 0 b) e
-teleLams dc (SRField _ : ss) ty e | Just (a, b) <- requiredField ty = ELamR Required a <$> teleLams dc ss b e
+teleLams dc (SField _ : ss) (TPi Required a b) e = ELamR Required a <$> teleLams dc ss b e
 teleLams dc _ _ _ = failM ("importer bug: a partial application does not match its telescope: " ++ pp dc)
 
 -- | The datatype and its arguments of a case binder.
@@ -7450,13 +7458,14 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                         not (isCoVar b)
                             && not (any ((b `elemVarSet`) . tyCoVarsOfType) (resTy : tyArgs))
                             && not (any (\(Core.Alt _ bs rhs) -> b `elemVarSet` exprFreeVars (Core.mkLams bs rhs)) alts)
+                let liftedRes = isLiftedTypeKind (typeKind resTy)
                 if bDead
                     then do
                         r <- trTy env resTy
                         slotArgs <- mapM (slotArgIn env) declSlots
                         ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask tyArgs)
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
-                            Just (Core.Alt _ bs rhs) -> altLams env dc slots bs (\env' -> trExpr env' rhs)
+                            Just (Core.Alt _ bs rhs) -> altLams env dc slots bs rhs liftedRes
                             Nothing ->
                                 let ty = galtTy slots (Syn.tyArgs (revTys ts)) r
                                  in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
@@ -7470,7 +7479,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                         slotArgs <- mapM (slotArgIn inner) declSlots
                         ts <- (slotArgs ++) <$> mapM (trTy inner) (unmasked mask tyArgs)
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
-                            Just (Core.Alt _ bs rhs) -> altLams inner dc slots bs (\env' -> trExpr env' rhs)
+                            Just (Core.Alt _ bs rhs) -> altLams inner dc slots bs rhs liftedRes
                             Nothing ->
                                 let ty = galtTy slots (Syn.tyArgs (revTys ts)) r
                                  in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
@@ -7480,39 +7489,77 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
             Just MkFamilyDecl{} -> failM ("case on a type family: " ++ pp tc)
             Nothing -> failM ("declaration in progress: " ++ pp tc)
 
+-- | Whether any later slot mentions binder @d@.
+slotsMention :: Nat -> [Slot] -> Bool
+slotsMention _ [] = False
+slotsMention d (SEx k : ss) = not (freshFlagK d k) || slotsMention (Succ d) ss
+slotsMention d (SEq (MkEqn l r) : ss) = not (freshFlagTy d l) || not (freshFlagTy d r) || slotsMention (Succ d) ss
+slotsMention d (SEqR (MkEqn l r) : ss) = not (freshFlagTy d l) || not (freshFlagTy d r) || slotsMention d ss
+slotsMention d (SPrimField _ : ss) = slotsMention d ss
+slotsMention d (SField f : ss) = not (freshFlagTy d f) || slotsMention (Succ d) ss
+
+-- | Whether a field binder occurs in any later binder's type or in a type or coercion inside @rhs@.
+varUsedInTypes :: Var -> [Var] -> Core.CoreExpr -> Bool
+varUsedInTypes x xs rhs = any ((x `elemVarSet`) . tyCoVarsOfType . varType) xs || go rhs
+  where
+    go (Core.Type t) = x `elemVarSet` tyCoVarsOfType t
+    go (Core.Coercion co) = x `elemVarSet` tyCoVarsOfCo co
+    go (Core.Lam v e) = x `elemVarSet` tyCoVarsOfType (varType v) || (v /= x && go e)
+    go (Core.App f a) = go f || go a
+    go (Core.Let (Core.NonRec b r) e) = x `elemVarSet` tyCoVarsOfType (varType b) || go r || (b /= x && go e)
+    go (Core.Let (Core.Rec ps) e) =
+        any (\(b, _) -> x `elemVarSet` tyCoVarsOfType (varType b)) ps
+            || (all ((/= x) . fst) ps && (any (go . snd) ps || go e))
+    go (Core.Case sc cb r alts) =
+        go sc
+            || x `elemVarSet` tyCoVarsOfType (varType cb)
+            || x `elemVarSet` tyCoVarsOfType r
+            || (cb /= x && any altHas alts)
+    go (Core.Cast e co) = go e || x `elemVarSet` tyCoVarsOfCo co
+    go (Core.Tick _ e) = go e
+    go (Core.Pack schema w e) = x `elemVarSet` tyCoVarsOfType schema || x `elemVarSet` tyCoVarsOfType w || go e
+    go (Core.Unpack w p pkg body) =
+        x `elemVarSet` tyCoVarsOfType (varType w)
+            || x `elemVarSet` tyCoVarsOfType (varType p)
+            || go pkg
+            || (w /= x && p /= x && go body)
+    go Core.Var{} = False
+    go Core.Lit{} = False
+    altHas (Core.Alt _ bs e) = any ((x `elemVarSet`) . tyCoVarsOfType . varType) bs || (x `notElem` bs && go e)
+
 {- | Lambdas over the binders of an alternative, in telescope order: a
 type lambda at an existential slot, a coercion lambda at an equation
-slot, an ordinary lambda at a field slot, and a retained lambda at a
-retained field slot.
+slot, and an ordinary or retained lambda at a field slot.
 -}
-altLams :: [Bnd] -> DataCon -> [Slot] -> [Var] -> ([Bnd] -> M Expr) -> M Expr
-altLams env _ [] [] k = k env
-altLams env dc (SEx _ : slots) (x : xs) k
-    | isTyVar x = ETLam <$> trKind env (tyVarKind x) <*> altLams (BVar x : env) dc slots xs k
-altLams env dc (SEq _ : slots) (x : xs) k
+altLams :: [Bnd] -> DataCon -> [Slot] -> [Var] -> Core.CoreExpr -> Bool -> M Expr
+altLams env _ [] [] rhs _ = trExpr env rhs
+altLams env dc (SEx _ : slots) (x : xs) rhs liftedRes
+    | isTyVar x = ETLam <$> trKind env (tyVarKind x) <*> altLams (BVar x : env) dc slots xs rhs liftedRes
+altLams env dc (SEq _ : slots) (x : xs) rhs liftedRes
     | isCoVar x
     , Just (R.Nominal, _, _) <- getEqPredTys_maybe (varType x) =
         let Pair t1 t2 = coVarTypes x
-         in ECoLam <$> trTy env t1 <*> trTy env t2 <*> altLams (BVar x : env) dc slots xs k
-altLams env dc (SEqR _ : slots) (x : xs) k
+         in ECoLam <$> trTy env t1 <*> trTy env t2 <*> altLams (BVar x : env) dc slots xs rhs liftedRes
+altLams env dc (SEqR _ : slots) (x : xs) rhs liftedRes
     | isCoVar x
     , Just (R.Representational, l, r) <- getEqPredTys_maybe (varType x) =
-        ECoLamR <$> trLiftedTy env l <*> trLiftedTy env r <*> altLams (BVar x : env) dc slots xs k
-altLams env dc (SRField _ : slots) (x : xs) k
-    | not (isTyVar x) && not (isCoVar x) = ELamR Required <$> trTy env (varType x) <*> altLams (BVar x : env) dc slots xs k
-altLams env dc (SPrimField p : slots) (x : xs) k
+        ECoLamR <$> trLiftedTy env l <*> trLiftedTy env r <*> altLams (BVar x : env) dc slots xs rhs liftedRes
+altLams env dc (SPrimField p : slots) (x : xs) rhs liftedRes
     | not (isTyVar x || isCoVar x) = do
         t <- trTy env (varType x)
         unless (t == TPrim p) $ failM ("wrong primitive field binder: " ++ pp x)
-        ELam (TArr unmatchableTy TMatchability (TPrim p)) <$> altLams (BPrimVar x : env) dc slots xs k
-altLams env dc (SField _ : slots) (x : xs) k
-    | not (isTyVar x) && not (isCoVar x) = ELam <$> trTy env (varType x) <*> altLams (BVar x : env) dc slots xs k
-altLams _ dc _ _ _ = failM ("alternative binders do not match their constructor: " ++ pp dc)
+        ELam (TArr unmatchableTy TMatchability (TPrim p)) <$> altLams (BPrimVar x : env) dc slots xs rhs liftedRes
+altLams env dc (SField _ : slots) (x : xs) rhs liftedRes
+    | not (isTyVar x || isCoVar x) =
+        let useRet = slotsMention Zero slots || ((not (null slots) || liftedRes) && varUsedInTypes x xs rhs)
+            mkLam = if useRet then ELamR Required else ELam
+         in mkLam <$> trTy env (varType x) <*> altLams (BVar x : env) dc slots xs rhs liftedRes
+altLams _ dc _ _ _ _ = failM ("alternative binders do not match their constructor: " ++ pp dc)
 
 {- | The expansion of a @DEFAULT@ alternative: binders that follow the
 slots of the constructor and the type @ty@ of the alternative
-('galtTy'). An 'SField' slot shifts @b@ under 'ELam', because 'TArr'
-does not bind a variable in 'Ty'.
+('galtTy'). A non-dependent 'SField' slot shifts @b@ under 'ELam', because
+'TArr' does not bind a variable in 'Ty'.
 -}
 defaultAlt :: [Bnd] -> DataCon -> [Slot] -> Ty -> ([Bnd] -> M Expr) -> M Expr
 defaultAlt env _ [] _ k = k env
@@ -7520,16 +7567,16 @@ defaultAlt env dc (SEx _ : slots) (TAll (TTm (EMatch Unmatchable)) kd b) k = ETL
 defaultAlt env dc (SEq _ : slots) (TCoArr t1 t2 b) k = ECoLam t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt env dc (SEqR _ : slots) (TCoArrR t1 t2 b) k = ECoLamR t1 t2 <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt env dc (SField _ : slots) (TArr (TTm (EMatch Unmatchable)) a b) k = ELam a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
+defaultAlt env dc (SField _ : slots) (TPi Required a b) k = ELamR Required a <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt env dc (SPrimField _ : slots) (TArr (TTm (EMatch Unmatchable)) a b) k = ELam a <$> defaultAlt (BAnon : env) dc slots (shiftTy 0 b) k
-defaultAlt env dc (SRField _ : slots) ty k | Just (a, b) <- requiredField ty = ELamR Required a <$> defaultAlt (BAnon : env) dc slots b k
 defaultAlt _ dc _ _ _ = failM ("importer bug: an alternative type does not match its constructor: " ++ pp dc)
 
 {- | An omitted alternative: binders along the telescope, up to the first
 point where the equations in scope (both outer coercion variables from
 @env@ and the constructor's own 'SEq' slots) entail a coercion between two
 promoted constructors with different indices, then 'EAbsurd' at that
-coercion. An 'SField' slot shifts @b@ under 'ELam', because 'TArr' does not
-bind a variable in 'Ty'.
+coercion. A non-dependent 'SField' slot shifts @b@ under 'ELam', because
+'TArr' does not bind a variable in 'Ty'.
 -}
 absurdAlt :: [Bnd] -> DataCon -> [Slot] -> Ty -> M Expr
 absurdAlt env0 dc slots ty = do
@@ -7547,8 +7594,8 @@ absurdAlt env0 dc slots ty = do
                 Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
                 Nothing -> ECoLam t1 t2 <$> go sig env' eqs' ss b
     go sig curEnv eqs (SField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) = ELam a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go sig curEnv eqs (SField _ : ss) (TPi Required a b) = ELamR Required a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
     go sig curEnv eqs (SPrimField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) = ELam a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
-    go sig curEnv eqs (SRField _ : ss) field | Just (a, b) <- requiredField field = ELamR Required a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
     go sig curEnv eqs [] r = case findApartCo eqs <|> findApartCallCo sig curEnv eqs of
         Just co -> pure (EAbsurd r co)
         Nothing -> failM ("omitted alternative without a contradictory equation: " ++ pp dc)
@@ -9068,7 +9115,7 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
                 failM "open parameterized type in a local recursive group"
             curMod <- M (\s -> Right (stModuleName s, s))
             let grpKey = DKGroup curMod (sort (map getOccString vs))
-            d <- allocDeclWithKey grpKey (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (map SField sgParamTys)])
+            d <- allocDeclWithKey grpKey (MkDecl [KTy (sdTy td) | td <- typeDeps] [MkCon (mkFieldSlots sgParamTys)])
             let groupTy = tConApp (nat d) [TTm (sdClosed td) | td <- typeDeps]
             wrapped <- withSharedGroupWrapper env d typeDeps sgParamTys vs pairs
             let closedTable = case I.elaborateE Zero Zero wrapped of
@@ -9257,7 +9304,7 @@ buildOpenGroup env vs tys' pairs = do
     unless (map (substParams (revTys args)) paramTys == tys') $ failM "the member types of a local recursive group differ from its declaration"
     curMod <- M (\s -> Right (stModuleName s, s))
     let grpKey = DKGroup curMod (sort (map getOccString vs))
-    d <- allocDeclWithKey grpKey (MkDecl kinds [MkCon (map SField paramTys)])
+    d <- allocDeclWithKey grpKey (MkDecl kinds [MkCon (mkFieldSlots paramTys)])
     let groupTy = tConApp (nat d) args
     rhss <- zipWithM (sharedLocalMethod (BGroup d (zip vs tys') : env)) tys' pairs
     let groupE = EFix groupTy (ECon (nat d) 0 (map (shiftTyN 1) args) (map (const TagTm) tys') [] [] rhss)

@@ -209,7 +209,7 @@ scopeTests =
                 , SEq (MkEqn R.TMatchability R.TMatchability)
                 , SEqR (MkEqn R.TMatchability R.TMatchability)
                 , SEqR (MkEqn R.TMatchability R.TMatchability)
-                , SRField R.TMatchability
+                , SField R.TMatchability
                 , SPrimField PInt
                 , SField R.TMatchability
                 ]
@@ -226,7 +226,7 @@ scopeTests =
     castDemand k = demand k (R.ECastR (R.EPack (schema k) R.TMatchability flag) rep)
     literal = R.ELit (intLit 1)
     con ord = R.ECon Zero Zero [] ord [] []
-    telescope = R.ECon Zero Zero [] [R.TagTy, R.TagTyK, R.TagTyArr, R.TagCo, R.TagCo, R.TagCo, R.TagRet, R.TagPrim, R.TagTm] [R.TMatchability, R.TTm flag, R.TMatchability] [R.RANom refl, R.RARep rep, R.RAPhant R.TMatchability R.TMatchability] [other, literal, lazyFlag]
+    telescope = R.ECon Zero Zero [] [R.TagTy, R.TagTyK, R.TagTyArr, R.TagCo, R.TagCo, R.TagCo, R.TagTm, R.TagPrim, R.TagTm] [R.TMatchability, R.TTm flag, R.TMatchability] [R.RANom refl, R.RARep rep, R.RAPhant R.TMatchability R.TMatchability] [other, literal, lazyFlag]
     targetNom = R.CoRefl (R.TApp (R.TCon Zero) R.TMatchability)
     rep = R.RCoRefl R.TMatchability
     repInt = R.RCoRefl (R.TPrim PInt)

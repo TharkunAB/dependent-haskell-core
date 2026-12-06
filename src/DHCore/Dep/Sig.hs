@@ -113,20 +113,20 @@ them.
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A constructor is a telescope of slots in source order, as in Pico
 (Eisenberg's thesis, chapter 5): existential type variables ('SEx'),
-equations ('SEq', 'SEqR'), ordinary fields ('SField') and retained fields
-('SRField') in any order. @VCons :: forall a n m. (n ~ S m) => a -> Vec a m -> Vec a n@
+equations ('SEq', 'SEqR'), strict primitive fields ('SPrimField'), and
+value fields ('SField') in any order. @VCons :: forall a n m. (n ~ S m) => a -> Vec a m -> Vec a n@
 has the existential @m@, the nominal equation @n ~ S m@ and two fields.
 Parameter kinds and constructor slots use standard de Bruijn telescope order:
-each parameter, 'SEx' slot, 'SEq' slot, or 'SRField' slot conses onto the
-front of the scope (most recent binder at index 0). 'SEqR' pushes no entry
-onto the scope. A slot type mentions only the parameters, 'SEx' slots, 'SEq'
-slots, and 'SRField' slots before it. A vanilla constructor has only
-'SField' slots.
+each parameter, 'SEx' slot, 'SEq' slot, or 'SField' slot conses onto the
+front of the scope (most recent binder at index 0). 'SEqR' and 'SPrimField'
+push no entry onto the scope. A slot type mentions only the parameters,
+'SEx' slots, 'SEq' slots, and 'SField' slots before it. A vanilla constructor
+has only 'SField' slots.
 
 The slot types of a constructor ('instSlotAt' and 'SlotAt') follow the
 telescope: an 'SEx KType' slot emits no slot type, an 'SEx (KTy f)' slot
-emits its domain type @f@, an 'SEq' slot emits its left and right sides, and
-an 'SField' or 'SRField' slot emits its field type. The coercions 'CoFieldR'
+emits its domain type @f@, an 'SEq' or 'SEqR' slot emits its left and right
+sides, and an 'SField' slot emits its field type. The coercions 'CoFieldR'
 and 'RCoField' and the representational push 'SPushRCon' address slot types by
 position. The nominal push 'SPush' instead builds slot coercions by
 instantiating the constructor telescope type ('conPushTy') with 'kpushParams'
@@ -164,15 +164,12 @@ data Slot
     | -- | An equation.
       SEq Eqn
     | SEqR Eqn
-    | -- | A field of the given type.
+    | {- | A value field of the given type. It binds index 0 in the scope of
+      later slots, so later slot types can mention its value.
+      -}
       SField Ty
     | -- | A strict field of a fixed primitive type. See Note [Strict primitive constructor fields].
       SPrimField PrimTy
-    | {- | A retained field: of an index type @TCon d []@. It has a position
-      after the slots before it, and later slot types can mention the
-      field value at that position.
-      -}
-      SRField Ty
     deriving (Eq, Show)
 
 -- | A constructor: its telescope. See Note [Constructor telescopes].
@@ -231,7 +228,6 @@ slotOrder (SEq _ : slots) = TagCo : slotOrder slots
 slotOrder (SEqR _ : slots) = TagCo : slotOrder slots
 slotOrder (SPrimField _ : slots) = TagPrim : slotOrder slots
 slotOrder (SField _ : slots) = TagTm : slotOrder slots
-slotOrder (SRField _ : slots) = TagRet : slotOrder slots
 
 {- | The entries of a telescope consed onto the front of a reversed environment
 @env@ in telescope order (most recent entry at index 0). 'SEq' consumes a
@@ -248,19 +244,17 @@ envTysFrom env (SEq _ : _) _ (RARep _ : _) _ = env
 envTysFrom env (SEq _ : _) _ (RAPhant _ _ : _) _ = env
 envTysFrom env (SEqR _ : slots) xs (_ : kos) es = envTysFrom env slots xs kos es
 envTysFrom env (SEqR _ : _) _ [] _ = env
-envTysFrom env (SRField _ : slots) xs kos (e : es) = envTysFrom (ArgTy (reflect e) : env) slots xs kos es
-envTysFrom env (SRField _ : _) _ _ [] = env
 envTysFrom env (SPrimField _ : slots) xs kos (_ : es) = envTysFrom env slots xs kos es
 envTysFrom env (SPrimField _ : _) _ _ [] = env
-envTysFrom env (SField _ : slots) xs kos (_ : es) = envTysFrom env slots xs kos es
+envTysFrom env (SField _ : slots) xs kos (e : es) = envTysFrom (ArgTy (reflect e) : env) slots xs kos es
 envTysFrom env (SField _ : _) _ _ [] = env
 
 {- | Instantiate slot type @k@ of @slots@ in the exact reversed environment of
 entries in scope before slot @k@. 'SEx' at 'KType' emits no slot type; 'SEx'
 at 'KTy' emits its domain type; 'SEq' emits its left and right sides and
 pushes 'ArgCo' for later slots; 'SEqR' emits its left and right sides and
-consumes one coercion argument without pushing; 'SField' and 'SRField' emit
-their field types.
+consumes one coercion argument without pushing; 'SField' emits its field type
+and pushes 'ArgTy' of its reflected expression for later slots.
 -}
 instSlotAt :: List Slot -> Nat -> List Arg -> List Ty -> List RArg -> List Expr -> Maybe Ty
 instSlotAt [] _ _ _ _ _ = Nothing
@@ -289,11 +283,8 @@ instSlotAt (SPrimField _ : _) Zero _ _ _ _ = Nothing
 instSlotAt (SPrimField _ : slots) (Succ k) env xs kos (_ : es) = instSlotAt slots k env xs kos es
 instSlotAt (SPrimField _ : _) (Succ _) _ _ _ [] = Nothing
 instSlotAt (SField f : _) Zero env _ _ _ = Just (substParamsD Zero env f)
-instSlotAt (SField _ : slots) (Succ k) env xs kos (_ : es) = instSlotAt slots k env xs kos es
+instSlotAt (SField _ : slots) (Succ k) env xs kos (e : es) = instSlotAt slots k (ArgTy (reflect e) : env) xs kos es
 instSlotAt (SField _ : _) (Succ _) _ _ _ [] = Nothing
-instSlotAt (SRField f : _) Zero env _ _ _ = Just (substParamsD Zero env f)
-instSlotAt (SRField _ : slots) (Succ k) env xs kos (e : es) = instSlotAt slots k (ArgTy (reflect e) : env) xs kos es
-instSlotAt (SRField _ : _) (Succ _) _ _ _ [] = Nothing
 
 {- | @FieldsOf slots fs@: every slot is a field, with the field types @fs@.
 The promoted constructors and the retained matches use only such constructors.
@@ -382,8 +373,7 @@ galtTy (SEq (MkEqn l rt) : slots) env r =
 galtTy (SEqR (MkEqn l rt) : slots) env r =
     TCoArrR (substParamsD Zero env l) (substParamsD Zero env rt) (galtTy slots (shiftArgs Zero env) (shiftTy Zero r))
 galtTy (SPrimField p : slots) env r = TArr (TTm (EMatch Unmatchable)) (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim p)) (galtTy slots env r)
-galtTy (SField f : slots) env r = TArr (TTm (EMatch Unmatchable)) (substParamsD Zero env f) (galtTy slots env r)
-galtTy (SRField f : slots) env r = mkRetFun Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
+galtTy (SField f : slots) env r = mkRetFun Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))
 
 -- | A signature lookup identifies the ordered equations used in nominal reduction.
 familyRulesAt :: foreach (sig :: Sig) -> Lookup sig f (MkFamilyDecl ks mode rules) -> familyRules sig f :~: rules

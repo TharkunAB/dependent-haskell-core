@@ -189,7 +189,6 @@ allTagTmLenSubst _ _ (TagTy : _) _ = Refl
 allTagTmLenSubst _ _ (TagTyK : _) _ = Refl
 allTagTmLenSubst _ _ (TagTyArr : _) _ = Refl
 allTagTmLenSubst _ _ (TagCo : _) _ = Refl
-allTagTmLenSubst _ _ (TagRet : _) _ = Refl
 allTagTmLenSubst _ _ (TagPrim : _) _ = Refl
 allTagTmLenSubst _ _ (TagTm : _) [] = Refl
 allTagTmLenSubst c s (TagTm : ord) (_ : es) = allTagTmLenSubst c s ord es
@@ -430,9 +429,6 @@ shiftApplyOrd _ (TagPrim : _) _ _ _ [] = Refl
 shiftApplyOrd c (TagTm : ord) f xs kos (e : es) = case shiftApplyOrd c ord (EApp f e) xs kos es of
     Refl -> Refl
 shiftApplyOrd _ (TagTm : _) _ _ _ [] = Refl
-shiftApplyOrd c (TagRet : ord) f xs kos (e : es) = case shiftApplyOrd c ord (EApp f e) xs kos es of
-    Refl -> Refl
-shiftApplyOrd _ (TagRet : _) _ _ _ [] = Refl
 
 -- | A substitution moves into the tagged application of an alternative.
 substApplyOrd ::
@@ -462,9 +458,6 @@ substApplyOrd _ _ (TagPrim : _) _ _ _ [] = Refl
 substApplyOrd c s (TagTm : ord) f xs kos (e : es) = case substApplyOrd c s ord (EApp f e) xs kos es of
     Refl -> Refl
 substApplyOrd _ _ (TagTm : _) _ _ _ [] = Refl
-substApplyOrd c s (TagRet : ord) f xs kos (e : es) = case substApplyOrd c s ord (EApp f e) xs kos es of
-    Refl -> Refl
-substApplyOrd _ _ (TagRet : _) _ _ _ [] = Refl
 
 -- | A shift moves into 'kpushParams'.
 shiftKPushParams ::
@@ -537,11 +530,9 @@ shiftKPushXs c (SEqR _ : slots) acc xs (_ : kos) es = shiftKPushXs c slots (CoCo
 shiftKPushXs _ (SEqR _ : _) _ _ [] _ = Refl
 shiftKPushXs c (SPrimField _ : slots) acc xs kos (_ : es) = shiftKPushXs c slots acc xs kos es
 shiftKPushXs _ (SPrimField _ : _) _ _ _ [] = Refl
-shiftKPushXs c (SField _ : slots) acc xs kos (_ : es) = shiftKPushXs c slots (CoCod acc) xs kos es
-shiftKPushXs _ (SField _ : _) _ _ _ [] = Refl
-shiftKPushXs c (SRField _ : slots) acc xs kos (e : es) = case shiftReflect c e of
+shiftKPushXs c (SField _ : slots) acc xs kos (e : es) = case shiftReflect c e of
     Refl -> shiftKPushXs c slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es
-shiftKPushXs _ (SRField _ : _) _ _ _ [] = Refl
+shiftKPushXs _ (SField _ : _) _ _ _ [] = Refl
 
 -- | A coherent substitution moves into 'kpushXs'.
 substKPushXs ::
@@ -568,11 +559,9 @@ substKPushXs c k0 e0 ur (SEqR _ : slots) acc xs (_ : kos) es = substKPushXs c k0
 substKPushXs _ _ _ _ (SEqR _ : _) _ _ [] _ = Refl
 substKPushXs c k0 e0 ur (SPrimField _ : slots) acc xs kos (_ : es) = substKPushXs c k0 e0 ur slots acc xs kos es
 substKPushXs _ _ _ _ (SPrimField _ : _) _ _ _ [] = Refl
-substKPushXs c k0 e0 ur (SField _ : slots) acc xs kos (_ : es) = substKPushXs c k0 e0 ur slots (CoCod acc) xs kos es
-substKPushXs _ _ _ _ (SField _ : _) _ _ _ [] = Refl
-substKPushXs c k0 e0 ur (SRField _ : slots) acc xs kos (e : es) = case substReflect c k0 e0 e of
+substKPushXs c k0 e0 ur (SField _ : slots) acc xs kos (e : es) = case substReflect c k0 e0 e of
     Refl -> substKPushXs c k0 e0 ur slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es
-substKPushXs _ _ _ _ (SRField _ : _) _ _ _ [] = Refl
+substKPushXs _ _ _ _ (SField _ : _) _ _ _ [] = Refl
 
 -- | A shift moves into 'kpushKos'.
 shiftKPushKos ::
@@ -596,11 +585,9 @@ shiftKPushKos c (SEqR _ : slots) acc xs (ko : kos) es = case shiftKPushCoRep c a
 shiftKPushKos _ (SEqR _ : _) _ _ [] _ = Refl
 shiftKPushKos c (SPrimField _ : slots) acc xs kos (_ : es) = shiftKPushKos c slots acc xs kos es
 shiftKPushKos _ (SPrimField _ : _) _ _ _ [] = Refl
-shiftKPushKos c (SField _ : slots) acc xs kos (_ : es) = shiftKPushKos c slots (CoCod acc) xs kos es
-shiftKPushKos _ (SField _ : _) _ _ _ [] = Refl
-shiftKPushKos c (SRField _ : slots) acc xs kos (e : es) = case shiftReflect c e of
+shiftKPushKos c (SField _ : slots) acc xs kos (e : es) = case shiftReflect c e of
     Refl -> shiftKPushKos c slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es
-shiftKPushKos _ (SRField _ : _) _ _ _ [] = Refl
+shiftKPushKos _ (SField _ : _) _ _ _ [] = Refl
 
 -- | A coherent substitution moves into 'kpushKos'.
 substKPushKos ::
@@ -625,11 +612,9 @@ substKPushKos c k0 e0 (SEqR _ : slots) acc xs (ko : kos) es = case substKPushCoR
 substKPushKos _ _ _ (SEqR _ : _) _ _ [] _ = Refl
 substKPushKos c k0 e0 (SPrimField _ : slots) acc xs kos (_ : es) = substKPushKos c k0 e0 slots acc xs kos es
 substKPushKos _ _ _ (SPrimField _ : _) _ _ _ [] = Refl
-substKPushKos c k0 e0 (SField _ : slots) acc xs kos (_ : es) = substKPushKos c k0 e0 slots (CoCod acc) xs kos es
-substKPushKos _ _ _ (SField _ : _) _ _ _ [] = Refl
-substKPushKos c k0 e0 (SRField _ : slots) acc xs kos (e : es) = case substReflect c k0 e0 e of
+substKPushKos c k0 e0 (SField _ : slots) acc xs kos (e : es) = case substReflect c k0 e0 e of
     Refl -> substKPushKos c k0 e0 slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es
-substKPushKos _ _ _ (SRField _ : _) _ _ _ [] = Refl
+substKPushKos _ _ _ (SField _ : _) _ _ _ [] = Refl
 
 -- | A shift moves into 'kpushEs'.
 shiftKPushEs ::
@@ -651,11 +636,9 @@ shiftKPushEs c (SEqR _ : slots) acc xs (_ : kos) es = shiftKPushEs c slots (CoCo
 shiftKPushEs _ (SEqR _ : _) _ _ [] _ = Refl
 shiftKPushEs c (SPrimField _ : slots) acc xs kos (_ : es) = case shiftKPushEs c slots acc xs kos es of Refl -> Refl
 shiftKPushEs _ (SPrimField _ : _) _ _ _ [] = Refl
-shiftKPushEs c (SField _ : slots) acc xs kos (_ : es) = case shiftKPushEs c slots (CoCod acc) xs kos es of Refl -> Refl
-shiftKPushEs _ (SField _ : _) _ _ _ [] = Refl
-shiftKPushEs c (SRField _ : slots) acc xs kos (e : es) = case shiftReflect c e of
+shiftKPushEs c (SField _ : slots) acc xs kos (e : es) = case shiftReflect c e of
     Refl -> case shiftKPushEs c slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es of Refl -> Refl
-shiftKPushEs _ (SRField _ : _) _ _ _ [] = Refl
+shiftKPushEs _ (SField _ : _) _ _ _ [] = Refl
 
 -- | A coherent substitution moves into 'kpushEs'.
 substKPushEs ::
@@ -678,11 +661,9 @@ substKPushEs c k0 e0 (SEqR _ : slots) acc xs (_ : kos) es = substKPushEs c k0 e0
 substKPushEs _ _ _ (SEqR _ : _) _ _ [] _ = Refl
 substKPushEs c k0 e0 (SPrimField _ : slots) acc xs kos (_ : es) = case substKPushEs c k0 e0 slots acc xs kos es of Refl -> Refl
 substKPushEs _ _ _ (SPrimField _ : _) _ _ _ [] = Refl
-substKPushEs c k0 e0 (SField _ : slots) acc xs kos (_ : es) = case substKPushEs c k0 e0 slots (CoCod acc) xs kos es of Refl -> Refl
-substKPushEs _ _ _ (SField _ : _) _ _ _ [] = Refl
-substKPushEs c k0 e0 (SRField _ : slots) acc xs kos (e : es) = case substReflect c k0 e0 e of
+substKPushEs c k0 e0 (SField _ : slots) acc xs kos (e : es) = case substReflect c k0 e0 e of
     Refl -> case substKPushEs c k0 e0 slots (CoInstR acc (CoGRefl (reflect e) (CoPiDom acc))) xs kos es of Refl -> Refl
-substKPushEs _ _ _ (SRField _ : _) _ _ _ [] = Refl
+substKPushEs _ _ _ (SField _ : _) _ _ _ [] = Refl
 
 -- | A shift moves into the tagged existentials of a representationally pushed constructor.
 shiftPushXsOrdR ::
@@ -703,7 +684,6 @@ shiftPushXsOrdR c (TagTyArr : ord) j rco [] k xs0 kos0 es0 = shiftPushXsOrdR c o
 shiftPushXsOrdR c (TagCo : ord) j rco xs k xs0 kos0 es0 = shiftPushXsOrdR c ord j rco xs (Succ (Succ k)) xs0 kos0 es0
 shiftPushXsOrdR c (TagTm : ord) j rco xs k xs0 kos0 es0 = shiftPushXsOrdR c ord j rco xs (Succ k) xs0 kos0 es0
 shiftPushXsOrdR c (TagPrim : ord) j rco xs k xs0 kos0 es0 = shiftPushXsOrdR c ord j rco xs (Succ k) xs0 kos0 es0
-shiftPushXsOrdR c (TagRet : ord) j rco xs k xs0 kos0 es0 = shiftPushXsOrdR c ord j rco xs (Succ k) xs0 kos0 es0
 
 -- | A coherent substitution moves into the tagged existentials of a representationally pushed constructor.
 substPushXsOrdR ::
@@ -734,7 +714,6 @@ substPushXsOrdR c k0 e0 ur (TagTyArr : ord) j rco [] k xs0 kos0 es0 = substPushX
 substPushXsOrdR c k0 e0 ur (TagCo : ord) j rco xs k xs0 kos0 es0 = substPushXsOrdR c k0 e0 ur ord j rco xs (Succ (Succ k)) xs0 kos0 es0
 substPushXsOrdR c k0 e0 ur (TagTm : ord) j rco xs k xs0 kos0 es0 = substPushXsOrdR c k0 e0 ur ord j rco xs (Succ k) xs0 kos0 es0
 substPushXsOrdR c k0 e0 ur (TagPrim : ord) j rco xs k xs0 kos0 es0 = substPushXsOrdR c k0 e0 ur ord j rco xs (Succ k) xs0 kos0 es0
-substPushXsOrdR c k0 e0 ur (TagRet : ord) j rco xs k xs0 kos0 es0 = substPushXsOrdR c k0 e0 ur ord j rco xs (Succ k) xs0 kos0 es0
 
 -- | A shift moves into the tagged fields of a representationally pushed constructor.
 shiftPushEsOrdR ::
@@ -759,10 +738,6 @@ shiftPushEsOrdR c (TagTm : ord) j rco xs k kos [] kos0 es0 = case shiftPushEsOrd
     Refl -> Refl
 shiftPushEsOrdR c (TagPrim : ord) j rco xs k kos [] kos0 es0 = case shiftPushEsOrdR c ord j rco xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
-shiftPushEsOrdR c (TagRet : ord) j rco xs k kos (_ : es) kos0 es0 = case shiftPushEsOrdR c ord j rco xs (Succ k) kos es kos0 es0 of
-    Refl -> Refl
-shiftPushEsOrdR c (TagRet : ord) j rco xs k kos [] kos0 es0 = case shiftPushEsOrdR c ord j rco xs (Succ k) kos [] kos0 es0 of
-    Refl -> Refl
 
 -- | A substitution moves into the tagged fields of a representationally pushed constructor.
 substPushEsOrdR ::
@@ -786,10 +761,6 @@ substPushEsOrdR c s (TagPrim : ord) j rco xs k kos (_ : es) kos0 es0 = case subs
 substPushEsOrdR c s (TagTm : ord) j rco xs k kos [] kos0 es0 = case substPushEsOrdR c s ord j rco xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 substPushEsOrdR c s (TagPrim : ord) j rco xs k kos [] kos0 es0 = case substPushEsOrdR c s ord j rco xs (Succ k) kos [] kos0 es0 of
-    Refl -> Refl
-substPushEsOrdR c s (TagRet : ord) j rco xs k kos (_ : es) kos0 es0 = case substPushEsOrdR c s ord j rco xs (Succ k) kos es kos0 es0 of
-    Refl -> Refl
-substPushEsOrdR c s (TagRet : ord) j rco xs k kos [] kos0 es0 = case substPushEsOrdR c s ord j rco xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A shift moves into the tagged equation coercions of a representationally pushed constructor.
@@ -819,10 +790,6 @@ shiftPushKosOrdR c (TagTm : ord) j rco xs k kos [] kos0 es0 = case shiftPushKosO
     Refl -> Refl
 shiftPushKosOrdR c (TagPrim : ord) j rco xs k kos [] kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
-shiftPushKosOrdR c (TagRet : ord) j rco xs k kos (_ : es) kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ k) kos es kos0 es0 of
-    Refl -> Refl
-shiftPushKosOrdR c (TagRet : ord) j rco xs k kos [] kos0 es0 = case shiftPushKosOrdR c ord j rco xs (Succ k) kos [] kos0 es0 of
-    Refl -> Refl
 
 -- | A substitution moves into the tagged equation coercions of a representationally pushed constructor.
 substPushKosOrdR ::
@@ -851,10 +818,6 @@ substPushKosOrdR c s (TagTm : ord) j rco xs k kos [] kos0 es0 = case substPushKo
     Refl -> Refl
 substPushKosOrdR c s (TagPrim : ord) j rco xs k kos [] kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
-substPushKosOrdR c s (TagRet : ord) j rco xs k kos (_ : es) kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ k) kos es kos0 es0 of
-    Refl -> Refl
-substPushKosOrdR c s (TagRet : ord) j rco xs k kos [] kos0 es0 = case substPushKosOrdR c s ord j rco xs (Succ k) kos [] kos0 es0 of
-    Refl -> Refl
 
 -- | The tagged application at the tags of a telescope is its application.
 applyOrdSlotOrder ::
@@ -877,8 +840,6 @@ applyOrdSlotOrder (SField _ : slots) f xs kos (e : es) = applyOrdSlotOrder slots
 applyOrdSlotOrder (SPrimField _ : slots) f xs kos (e : es) = applyOrdSlotOrder slots (EApp f (ELam TMatchability (shiftE Zero e))) xs kos es
 applyOrdSlotOrder (SField _ : _) _ _ _ [] = Refl
 applyOrdSlotOrder (SPrimField _ : _) _ _ _ [] = Refl
-applyOrdSlotOrder (SRField _ : slots) f xs kos (e : es) = applyOrdSlotOrder slots (EApp f e) xs kos es
-applyOrdSlotOrder (SRField _ : _) _ _ _ [] = Refl
 
 -- | The application at an all-fields telescope is the application to its fields.
 applySlotsFields ::
@@ -910,7 +871,6 @@ pushXsOrdRSlotOrder (SEq _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrde
 pushXsOrdRSlotOrder (SEqR _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco xs (Succ (Succ k)) xs0 kos0 es0
 pushXsOrdRSlotOrder (SField _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco xs (Succ k) xs0 kos0 es0
 pushXsOrdRSlotOrder (SPrimField _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco xs (Succ k) xs0 kos0 es0
-pushXsOrdRSlotOrder (SRField _ : slots) j rco xs k xs0 kos0 es0 = pushXsOrdRSlotOrder slots j rco xs (Succ k) xs0 kos0 es0
 
 -- | The tagged representationally pushed coercions at the tags of a telescope are its pushed coercions.
 pushKosOrdRSlotOrder ::
@@ -937,10 +897,6 @@ pushKosOrdRSlotOrder (SField _ : slots) j rco xs k kos [] kos0 es0 = case pushKo
     Refl -> Refl
 pushKosOrdRSlotOrder (SPrimField _ : slots) j rco xs k kos [] kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
-pushKosOrdRSlotOrder (SRField _ : slots) j rco xs k kos (_ : es) kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0 of
-    Refl -> Refl
-pushKosOrdRSlotOrder (SRField _ : slots) j rco xs k kos [] kos0 es0 = case pushKosOrdRSlotOrder slots j rco xs (Succ k) kos [] kos0 es0 of
-    Refl -> Refl
 
 -- | The tagged representationally pushed fields at the tags of a telescope are its pushed fields.
 pushEsOrdRSlotOrder ::
@@ -966,10 +922,6 @@ pushEsOrdRSlotOrder (SPrimField _ : slots) j rco xs k kos (_ : es) kos0 es0 = ca
 pushEsOrdRSlotOrder (SField _ : slots) j rco xs k kos [] kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 pushEsOrdRSlotOrder (SPrimField _ : slots) j rco xs k kos [] kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ k) kos [] kos0 es0 of
-    Refl -> Refl
-pushEsOrdRSlotOrder (SRField _ : slots) j rco xs k kos (_ : es) kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ k) kos es kos0 es0 of
-    Refl -> Refl
-pushEsOrdRSlotOrder (SRField _ : slots) j rco xs k kos [] kos0 es0 = case pushEsOrdRSlotOrder slots j rco xs (Succ k) kos [] kos0 es0 of
     Refl -> Refl
 
 -- | A shift moves into 'revAppendTys'.
@@ -1167,15 +1119,11 @@ shiftInstSlotAtEnv _ (SEqR (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = case e
 shiftInstSlotAtEnv c (SField f : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env f of
     Refl -> Refl
 shiftInstSlotAtEnv c (SPrimField _ : _) Zero env _ _ _ eq = case eq of {}
-shiftInstSlotAtEnv c (SField _ : slots) (Succ k) env xs kos (_ : es) eq = shiftInstSlotAtEnv c slots k env xs kos es eq
+shiftInstSlotAtEnv c (SField _ : slots) (Succ k) env xs kos (e : es) eq = case shiftReflect c e of
+    Refl -> shiftInstSlotAtEnv c slots k (ArgTy (reflect e) : env) xs kos es eq
 shiftInstSlotAtEnv c (SPrimField _ : slots) (Succ k) env xs kos (_ : es) eq = shiftInstSlotAtEnv c slots k env xs kos es eq
 shiftInstSlotAtEnv _ (SField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
 shiftInstSlotAtEnv _ (SPrimField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
-shiftInstSlotAtEnv c (SRField f : _) Zero env _ _ _ Refl = case shiftParamsDTy Zero c env f of
-    Refl -> Refl
-shiftInstSlotAtEnv c (SRField _ : slots) (Succ k) env xs kos (e : es) eq = case shiftReflect c e of
-    Refl -> shiftInstSlotAtEnv c slots k (ArgTy (reflect e) : env) xs kos es eq
-shiftInstSlotAtEnv _ (SRField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
 
 -- | 'shiftInstSlotAtEnv' at an environment of type entries.
 shiftInstSlotAt ::
@@ -1226,15 +1174,11 @@ substInstSlotAtEnv _ _ _ _ (SEqR (MkEqn _ _) : _) (Succ (Succ _)) _ _ [] _ eq = 
 substInstSlotAtEnv c k0 e0 ur (SField f : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
     Refl -> Refl
 substInstSlotAtEnv c k0 e0 ur (SPrimField _ : _) Zero env _ _ _ eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SField _ : slots) (Succ k) env xs kos (_ : es) eq = substInstSlotAtEnv c k0 e0 ur slots k env xs kos es eq
+substInstSlotAtEnv c k0 e0 ur (SField _ : slots) (Succ k) env xs kos (e : es) eq = case substReflect c k0 e0 e of
+    Refl -> substInstSlotAtEnv c k0 e0 ur slots k (ArgTy (reflect e) : env) xs kos es eq
 substInstSlotAtEnv c k0 e0 ur (SPrimField _ : slots) (Succ k) env xs kos (_ : es) eq = substInstSlotAtEnv c k0 e0 ur slots k env xs kos es eq
 substInstSlotAtEnv _ _ _ _ (SField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
 substInstSlotAtEnv _ _ _ _ (SPrimField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
-substInstSlotAtEnv c k0 e0 ur (SRField f : _) Zero env _ _ _ Refl = case substParamsDUTy Zero c k0 e0 ur env f of
-    Refl -> Refl
-substInstSlotAtEnv c k0 e0 ur (SRField _ : slots) (Succ k) env xs kos (e : es) eq = case substReflect c k0 e0 e of
-    Refl -> substInstSlotAtEnv c k0 e0 ur slots k (ArgTy (reflect e) : env) xs kos es eq
-substInstSlotAtEnv _ _ _ _ (SRField _ : _) (Succ _) _ _ _ [] eq = case eq of {}
 
 -- | 'substInstSlotAtEnv' at an environment of type entries.
 substInstSlotAt ::

@@ -355,7 +355,6 @@ allTagTmConArgs (TagTy : _) _ eq = case eq of {}
 allTagTmConArgs (TagTyK : _) _ eq = case eq of {}
 allTagTmConArgs (TagTyArr : _) _ eq = case eq of {}
 allTagTmConArgs (TagCo : _) _ eq = case eq of {}
-allTagTmConArgs (TagRet : _) _ eq = case eq of {}
 allTagTmConArgs (TagPrim : _) _ eq = case eq of {}
 
 -- | Dispatch 'eraseReflectCon' on 'allTagTmLen'.
@@ -399,8 +398,6 @@ conArgsUOrd (TagTm : ord) xs kos (e : es) = eraseE e : conArgsUOrd ord xs kos es
 conArgsUOrd (TagPrim : ord) xs kos (e : es) = ULam (shiftU Zero (eraseE e)) : conArgsUOrd ord xs kos es
 conArgsUOrd (TagTm : _) _ _ [] = []
 conArgsUOrd (TagPrim : _) _ _ [] = []
-conArgsUOrd (TagRet : ord) xs kos (e : es) = eraseE e : conArgsUOrd ord xs kos es
-conArgsUOrd (TagRet : _) _ _ [] = []
 
 -- | The erasure of the canonical expression of a type is its erasure.
 eraseUnreflect :: foreach (t :: Ty) -> eraseE (unreflect t) :~: eraseTy t
@@ -605,10 +602,6 @@ shiftConArgsUOrd c (TagPrim : ord) xs kos (e : es) = case eraseShiftE c e of
         Refl -> case shiftShiftU (LEZero :: LE Zero c) (eraseE e) of Refl -> Refl
 shiftConArgsUOrd _ (TagTm : _) _ _ [] = Refl
 shiftConArgsUOrd _ (TagPrim : _) _ _ [] = Refl
-shiftConArgsUOrd c (TagRet : ord) xs kos (e : es) = case eraseShiftE c e of
-    Refl -> case shiftConArgsUOrd c ord xs kos es of
-        Refl -> Refl
-shiftConArgsUOrd _ (TagRet : _) _ _ [] = Refl
 
 -- | 'eraseShiftE' on each expression of a list.
 eraseShiftEs :: foreach (c :: Nat) (es :: List Expr) -> eraseEs (shiftEs c es) :~: shiftUs c (eraseEs es)
@@ -865,10 +858,6 @@ substConArgsUOrd c k0 e0 (TagPrim : ord) xs kos (e : es) = case eraseSubstE c k0
         Refl -> case shiftSubstU Zero c LEZero (eraseE e0) (eraseE e) of Refl -> Refl
 substConArgsUOrd _ _ _ (TagTm : _) _ _ [] = Refl
 substConArgsUOrd _ _ _ (TagPrim : _) _ _ [] = Refl
-substConArgsUOrd c k0 e0 (TagRet : ord) xs kos (e : es) = case eraseSubstE c k0 e0 e of
-    Refl -> case substConArgsUOrd c k0 e0 ord xs kos es of
-        Refl -> Refl
-substConArgsUOrd _ _ _ (TagRet : _) _ _ [] = Refl
 
 -- | Erasure of the type of an entry matches 'nthU' on 'eraseArgs'.
 eraseArgAt :: foreach (ts :: List Arg) (p :: Nat) -> eraseTy (argTy (argAt ts p)) :~: nthU (eraseArgs ts) p
@@ -1366,10 +1355,6 @@ eraseSubstParamsConArgs d ts (TagPrim : ord) xs kos (e : es) = case eraseSubstPa
         Refl -> case paramsWeakenU (eraseArgs ts) (eraseE e) of Refl -> Refl
 eraseSubstParamsConArgs _ _ (TagTm : _) _ _ [] = Refl
 eraseSubstParamsConArgs _ _ (TagPrim : _) _ _ [] = Refl
-eraseSubstParamsConArgs d ts (TagRet : ord) xs kos (e : es) = case eraseSubstParamsED d ts e of
-    Refl -> case eraseSubstParamsConArgs d ts ord xs kos es of
-        Refl -> Refl
-eraseSubstParamsConArgs _ _ (TagRet : _) _ _ [] = Refl
 
 -- | Erasure commutes with 'substParamsKind'.
 eraseSubstParamsKind ::
@@ -1479,8 +1464,6 @@ eraseApplyOrd (TagTm : ord) f xs kos (e : es) = eraseApplyOrd ord (EApp f e) xs 
 eraseApplyOrd (TagPrim : ord) f xs kos (e : es) = case eraseShiftE Zero e of Refl -> eraseApplyOrd ord (EApp f (ELam TMatchability (shiftE Zero e))) xs kos es
 eraseApplyOrd (TagTm : _) _ _ _ [] = Refl
 eraseApplyOrd (TagPrim : _) _ _ _ [] = Refl
-eraseApplyOrd (TagRet : ord) f xs kos (e : es) = eraseApplyOrd ord (EApp f e) xs kos es
-eraseApplyOrd (TagRet : _) _ _ _ [] = Refl
 
 -- | Erasure keeps the explicit or default branch selected by a literal.
 eraseBranchAt ::
@@ -1522,7 +1505,6 @@ pushXsOrdRNil (TagTyArr : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco (S
 pushXsOrdRNil (TagCo : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco (Succ (Succ k)) xs0 kos0 es0
 pushXsOrdRNil (TagTm : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco (Succ k) xs0 kos0 es0
 pushXsOrdRNil (TagPrim : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco (Succ k) xs0 kos0 es0
-pushXsOrdRNil (TagRet : ord) j rco k xs0 kos0 es0 = pushXsOrdRNil ord j rco (Succ k) xs0 kos0 es0
 
 -- | The representationally pushed coercions at no coercions are no coercions.
 pushKosOrdRNil ::
@@ -1537,8 +1519,6 @@ pushKosOrdRNil (TagTm : ord) j rco xs k (_ : es) kos0 es0 = pushKosOrdRNil ord j
 pushKosOrdRNil (TagPrim : ord) j rco xs k (_ : es) kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) es kos0 es0
 pushKosOrdRNil (TagTm : ord) j rco xs k [] kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) [] kos0 es0
 pushKosOrdRNil (TagPrim : ord) j rco xs k [] kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) [] kos0 es0
-pushKosOrdRNil (TagRet : ord) j rco xs k (_ : es) kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) es kos0 es0
-pushKosOrdRNil (TagRet : ord) j rco xs k [] kos0 es0 = pushKosOrdRNil ord j rco xs (Succ k) [] kos0 es0
 
 -- | The representationally pushed fields at no fields are no fields.
 pushEsOrdRNil ::
@@ -1552,7 +1532,6 @@ pushEsOrdRNil (TagCo : ord) j rco xs k (_ : kos) kos0 es0 = pushEsOrdRNil ord j 
 pushEsOrdRNil (TagCo : ord) j rco xs k [] kos0 es0 = pushEsOrdRNil ord j rco xs (Succ (Succ k)) [] kos0 es0
 pushEsOrdRNil (TagTm : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs (Succ k) kos kos0 es0
 pushEsOrdRNil (TagPrim : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs (Succ k) kos kos0 es0
-pushEsOrdRNil (TagRet : ord) j rco xs k kos kos0 es0 = pushEsOrdRNil ord j rco xs (Succ k) kos kos0 es0
 
 -- | Reverse @us@ onto accumulator @acc@.
 revAppendUs :: List U -> List U -> List U

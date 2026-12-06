@@ -462,7 +462,7 @@ spineArg sig g f (a : as) (LThere l) h = spineArg sig g (TApp f a) as l h
 spineArg _ _ _ [] l _ = case l of {}
 
 -- | Read the exact field kind from a checked promoted constructor.
-promotedArg :: foreach (sig :: Sig) (g :: List Entry) (fs :: List Ty) -> Lookup fs i a -> KFields sig g fs ts -> SynthKind sig g a
+promotedArg :: foreach (sig :: Sig) (g :: List Entry) (fs :: List Ty) -> Lookup fs i a -> KFields sig g fs ts env -> SynthKind sig g a
 promotedArg sig g (a : _) LHere (KFieldsCons h _) = stored sig g a h
 promotedArg sig g (_ : fs) (LThere l) (KFieldsCons _ hs) = promotedArg sig g fs l hs
 promotedArg _ _ [] l _ = case l of {}

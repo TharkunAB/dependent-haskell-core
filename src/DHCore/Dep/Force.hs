@@ -112,7 +112,6 @@ wfSlotsSize (WfSlotsEq kl kr fl fr rest) = 1 + kindSize kl + kindSize kr + scope
 wfSlotsSize (WfSlotsEqR kl kr fl fr rest) = 1 + kindSize kl + kindSize kr + scopedTySize fl + scopedTySize fr + wfSlotsSize rest
 wfSlotsSize (WfSlotsPrim rest) = 1 + wfSlotsSize rest
 wfSlotsSize (WfSlotsField kf sc rest) = 1 + kindSize kf + scopedTySize sc + wfSlotsSize rest
-wfSlotsSize (WfSlotsFieldR kf sc rest) = 1 + kindSize kf + scopedTySize sc + wfSlotsSize rest
 
 -- | Force a kinding derivation.
 runtimeTypeSize :: RuntimeType sig g r -> Int
@@ -153,7 +152,7 @@ kargsSize :: KArgs sig g ts ks env -> Int
 kargsSize KArgsNil = 1
 kargsSize (KArgsCons k ks) = 1 + kindSize k + kargsSize ks
 
-kfieldsSize :: KFields sig g ts fs -> Int
+kfieldsSize :: KFields sig g ts fs env -> Int
 kfieldsSize KFieldsNil = 1
 kfieldsSize (KFieldsCons k ks) = 1 + kindSize k + kfieldsSize ks
 
@@ -249,7 +248,6 @@ slotsOkSize (SlotsEq c rest) = 1 + coSize c + slotsOkSize rest
 slotsOkSize (SlotsEqR c rest) = 1 + rcoSize c + slotsOkSize rest
 slotsOkSize (SlotsField d rest) = 1 + derivSize d + slotsOkSize rest
 slotsOkSize (SlotsPrim d rest) = 1 + derivSize d + slotsOkSize rest
-slotsOkSize (SlotsFieldR d rest) = 1 + derivSize d + slotsOkSize rest
 
 altsOkSize :: AltsOk sig g alts cs ts r -> Int
 altsOkSize AltsNil = 1
@@ -286,7 +284,6 @@ roleSlotsSize (RSEq r1 r2 rest) = 1 + roleTySize r1 + roleTySize r2 + roleSlotsS
 roleSlotsSize (RSEqR r1 r2 rest) = 1 + roleTySize r1 + roleTySize r2 + roleSlotsSize rest
 roleSlotsSize (RSPrim rest) = 1 + roleSlotsSize rest
 roleSlotsSize (RSField rf rest) = 1 + roleTySize rf + roleSlotsSize rest
-roleSlotsSize (RSFieldR rf rest) = 1 + roleTySize rf + roleSlotsSize rest
 
 roleKindSize :: RoleKind rt rs k -> Int
 roleKindSize RKType = 1
@@ -489,8 +486,6 @@ slotAtSize (SAEqThereRep rest) = 1 + slotAtSize rest
 slotAtSize SAFieldHere = 1
 slotAtSize (SAFieldThere rest) = 1 + slotAtSize rest
 slotAtSize (SAPrimThere rest) = 1 + slotAtSize rest
-slotAtSize SAFieldRHere = 1
-slotAtSize (SAFieldRThere rest) = 1 + slotAtSize rest
 
 -- | Force the evidence for a nominal application projection.
 matchHeadSize :: MatchHead sig g f -> Int

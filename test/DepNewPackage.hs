@@ -22,7 +22,7 @@ signature :: Sig
 signature =
     [ MkDecl [] [MkCon []]
     , MkNewDecl [] (TCon Zero)
-    , MkDecl [KType, KType] [MkCon [SField (TVar (Succ Zero)), SField (TVar Zero)]]
+    , MkDecl [KType, KType] [MkCon [SField (TVar (Succ Zero)), SField (TVar (Succ Zero))]]
     , MkNewDecl
         [KType]
         ( TExists

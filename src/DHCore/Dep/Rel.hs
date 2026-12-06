@@ -117,7 +117,7 @@ rxKArgs _ KArgsNil = KArgsNil
 rxKArgs r (KArgsCons k ks) = KArgsCons (rxKind r k) (rxKArgs r ks)
 
 -- | 'rxKind' on the index terms of a promoted constructor.
-rxKFields :: Relax g g' -> KFields sig g ts fs -> KFields sig g' ts fs
+rxKFields :: Relax g g' -> KFields sig g ts fs env -> KFields sig g' ts fs env
 rxKFields _ KFieldsNil = KFieldsNil
 rxKFields r (KFieldsCons k ks) = KFieldsCons (rxKind r k) (rxKFields r ks)
 
@@ -224,7 +224,6 @@ rxSlotsOk r (SlotsEq dk rest) = SlotsEq (rxCo r dk) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsEqR dk rest) = SlotsEqR (rxRCo r dk) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsField de rest) = SlotsField (rxTy r de) (rxSlotsOk r rest)
 rxSlotsOk r (SlotsPrim de rest) = SlotsPrim (rxTy r de) (rxSlotsOk r rest)
-rxSlotsOk r (SlotsFieldR de rest) = SlotsFieldR (rxTy r de) (rxSlotsOk r rest)
 
 -- | Typing in a relaxed context.
 rxTy :: Relax g g' -> HasType sig g e a -> HasType sig g' e a
