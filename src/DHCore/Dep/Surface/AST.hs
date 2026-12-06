@@ -34,6 +34,8 @@ module DHCore.Dep.Surface.AST (
     SParam (..),
     SSlot (..),
     SCon (..),
+    SFamilyPat (..),
+    SFamilyRule (..),
     SDecl (..),
 
     -- * Surface types and coercions
@@ -48,6 +50,8 @@ module DHCore.Dep.Surface.AST (
     SConArg (..),
     SAlt (..),
     SAltR (..),
+    SLitAlt (..),
+    litAltKeys (..),
     SExpr (..),
     sEApps (..),
     sETApps (..),
@@ -59,7 +63,8 @@ module DHCore.Dep.Surface.AST (
     SProgram (..),
 ) where
 
-import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..))
+import DHCore.Dep.Family.Pattern (FamilyMode (..))
+import DHCore.Dep.Prim (Binary (..), PrimLit (..), PrimTy (..), UnliftedRep (..))
 import DHCore.Dep.Syntax (ExistsFlag (..), MatchFlag (..), RetVis (..))
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -151,6 +156,7 @@ data SurfaceError
     | ErrUnknownVar Name
     | ErrNotDatatype Name
     | ErrNotNewtype Name
+    | ErrNotFamily Name
     | ErrNotTransparent Name
     | ErrConArgMismatch Name
     | ErrAltMismatch Name
@@ -183,10 +189,14 @@ bindElab (ElabOk x) k = k x
 data SKind
     = -- | The kind of lifted types (@Type@).
       SKType
+    | -- | The kind of unboxed primitive types at a machine representation.
+      SKUnboxed UnliftedRep
     | -- | The kind of index terms of a given type.
       SKTy STy
-    | -- | A dependent kind arrow with matchability flag and named binder.
+    | -- | A dependent kind arrow with static matchability flag and named binder.
       SKFun MatchFlag Name SKind SKind
+    | -- | A dependent kind arrow with arbitrary matchability type and named binder.
+      SKFunTy STy Name SKind SKind
     deriving (Eq, Show)
 
 -- | Non-dependent matchable kind arrow @k1 -> k2@.
@@ -217,12 +227,24 @@ data SSlot
 data SCon = SCon Name (List SSlot)
     deriving (Eq, Show)
 
--- | A surface datatype or newtype declaration.
+-- | One linear pattern in a surface type-family equation.
+data SFamilyPat
+    = SFCapture
+    | SFCon Name (List SFamilyPat)
+    deriving (Eq, Show)
+
+-- | One equation of a surface type-family declaration.
+data SFamilyRule = SFamilyRule (List SParam) (List SFamilyPat) STy
+    deriving (Eq, Show)
+
+-- | A surface datatype, newtype, or type-family declaration.
 data SDecl
     = -- | An algebraic datatype with parameter telescope and constructors.
       SDataDecl Name (List SParam) (List SCon)
     | -- | A newtype with parameter telescope, constructor name, and representation type.
       SNewDecl Name (List SParam) Name STy
+    | -- | A saturated open or closed type family with parameter telescope and rules.
+      SFamilyDecl Name (List SParam) FamilyMode (List SFamilyRule)
     deriving (Eq, Show)
 
 -- | Surface types and term-in-type indices.
@@ -239,8 +261,12 @@ data STy
       STArr STy STy
     | -- | Matchable function arrow @a ->M b@.
       STArrM STy STy
+    | -- | Function arrow with explicit matchability flag @a ->\@ mf b@.
+      STArrFlag STy STy STy
     | -- | Erased universal type @forall (x :: k). b@.
       STAll Name SKind STy
+    | -- | Erased universal type with explicit matchability flag @forall [mf] (x :: k). b@.
+      STAllFlag STy Name SKind STy
     | -- | Retained dependent function type @foreach (x :: a) -> b@.
       STPi RetVis Name STy STy
     | -- | Nominal coercion arrow @(c :: l ~ r) => b@.
@@ -249,6 +275,12 @@ data STy
       STCoArrR (Maybe Name) STy STy STy
     | -- | Erased existential type @exists (x :: k). b@.
       STExists ExistsFlag Name SKind STy
+    | -- | Saturated type-family application @fam F args@.
+      STFam Name (List STy)
+    | -- | Hidden existential witness @hidden e@.
+      STHidden SExpr
+    | -- | Coercion argument in type position @tco c@.
+      STCo SCo
     | -- | Promoted vanilla constructor @'C \@ts fs@.
       STPro Name (List STy) (List STy)
     | -- | Expression embedded as an index term (canonicalized via 'reflect').
@@ -274,6 +306,8 @@ data SCo
     | SCoSym SCo
     | SCoTrans SCo SCo
     | SCoCon Name (List SCo)
+    | SCoFamily Name Nat (List STy) (List STy)
+    | SCoFamilyCong Name (List SCo)
     | SCoPro Name (List STy) (List SCo)
     | SCoApp SCo SCo
     | SCoAppL SCo
@@ -281,10 +315,24 @@ data SCo
     | SCoNth Nat SCo
     | SCoStep SExpr SExpr
     | SCoCall SExpr (List SCo)
+    | SCoCase SCo SCo (List SCo)
+    | SCoCaseR SCo SCo SCo SCo SCo (List SCo)
+    | SCoFieldR Nat Nat (List STy) (List SRArg) (List SExpr) SRCo
+    | SCoCoArrL SRCo
+    | SCoCoArrR SRCo
+    | SCoAllDom SRCo
     | SCoArr SCo SCo
+    | SCoArrFlag STy SCo SCo
     | SCoAll Name SKind SCo
+    | SCoAllFlag STy Name SKind SCo
+    | SCoAllFunFlag STy SCo Name SKind SKind STy
+    | SCoAllIndexDom STy STy SCo STy
+    | SCoAllFunBody STy SCo Name SKind SKind Name STy
+    | SCoExists ExistsFlag SCo
     | SCoPi RetVis Name STy SCo
+    | SCoPiVis RetVis RetVis Name STy SCo
     | SCoPiD RetVis Name SCo SCo
+    | SCoPiDVis RetVis RetVis Name SCo SCo
     | SCoPiDom SCo
     | SCoDom SCo
     | SCoCod SCo
@@ -292,6 +340,7 @@ data SCo
     | SCoInstR SCo SCo
     | SCoCoInst SCo SCo SCo
     | SCoGRefl STy SCo
+    | SCoGReflFun STy SRCo
     | -- | Zero-trust unfolding of a transparent binding applied to term arguments.
       SCoUnfold Name (List SExpr)
     | -- | Zero-trust fuel-bounded reduction of an expression in a type.
@@ -308,18 +357,36 @@ sCoTransList t (c : cs) = SCoTrans c (sCoTransList t cs)
 data SRCo
     = SRCoVar Name
     | SRCoRefl STy
+    | SRCoPackPush STy STy SExpr SRCo
+    | SRCoReplay STy STy SExpr SExpr
     | SRCoSym SRCo
     | SRCoTrans SRCo SRCo
     | SRCoSub SCo
     | SRCoNew Name (List STy)
     | SRCoCon Name (List SRArg)
+    | SRCoApp SRCo SCo
     | SRCoArr SRCo SRCo
+    | SRCoArrFlag STy SRCo SRCo
     | SRCoAll Name SKind SRCo
+    | SRCoAllFlag STy Name SKind SRCo
+    | SRCoExists ExistsFlag SRCo
     | SRCoPi RetVis Name STy SRCo
+    | SRCoPiVis RetVis RetVis Name STy SRCo
+    | SRCoPiD RetVis RetVis Name SCo SRCo
     | SRCoDom SRCo
     | SRCoCod SRCo
     | SRCoInst SRCo STy
+    | SRCoInstK SRCo STy
+    | SRCoInstArr SRCo STy
+    | SRCoPiDom SRCo
+    | SRCoFunDom SRCo
+    | SRCoFunInst SRCo SExpr
     | SRCoInstR SRCo SExpr
+    | SRCoCoInst SRCo SCo
+    | SRCoRCoArrL SRCo
+    | SRCoRCoArrR SRCo
+    | SRCoRCoInst SRCo SRCo
+    | SRCoField Nat Nat (List STy) (List SRArg) (List SExpr) SRCo
     deriving (Eq, Show)
 
 -- | Role-tagged argument for 'SRCoCon'.
@@ -344,6 +411,15 @@ data SAlt = SAlt Name (List Name) SExpr
 -- | One named alternative of a retained dependent match ('SECaseR').
 data SAltR = SAltR Name (List Name) Name SExpr
     deriving (Eq, Show)
+
+-- | One literal alternative of a strict primitive case ('SECaseLit').
+data SLitAlt = SLitAlt PrimLit Name SExpr
+    deriving (Eq, Show)
+
+-- | Extract the ordered literal keys from a list of surface literal alternatives.
+litAltKeys :: List SLitAlt -> List PrimLit
+litAltKeys [] = []
+litAltKeys (SLitAlt lit _ _ : rest) = lit : litAltKeys rest
 
 -- | Surface expressions.
 data SExpr
@@ -370,10 +446,30 @@ data SExpr
       SECase SExpr STy STy (List SAlt)
     | -- | Retained dependent case with scrutinee type annotation, result type, and named branches.
       SECaseR SExpr STy STy (List SAltR)
+    | -- | Positional Core case with optional datatype hint, result type, and raw branch expressions.
+      SECaseRaw (Maybe Name) SExpr STy (List SExpr)
+    | -- | Positional Core retained case with optional datatype hint, index, scrutinee, refinement, result type, and raw branches.
+      SECaseRRaw (Maybe Name) STy SExpr SCo STy (List SExpr)
+    | -- | Strict elimination of @Matchability@.
+      SECaseMatch SExpr STy SExpr SExpr
+    | -- | Strict primitive literal case with named binder per arm and default branch.
+      SECaseLit SExpr STy (List SLitAlt) Name SExpr
     | SELet Name STy SExpr SExpr
     | SEFix Name STy SExpr
     | SEPack STy STy SExpr
     | SEUnpack Name Name STy SExpr STy SExpr
+    | -- | Open a visible package: witness binder, payload binder, schema, witness type, payload, and body.
+      SEUnpackPack Name Name STy STy SExpr SExpr
+    | -- | Unpack and scrutinize a package: witness binder, schema, package, result type, and raw arms.
+      SEUnpackCase Name STy SExpr STy (List SExpr)
+    | -- | Unpack two nested packages and scrutinize: outer witness, inner witness, schema, package, result type, and raw arms.
+      SEUnpackNested Name Name STy SExpr STy (List SExpr)
+    | -- | Private field demand on a package occurrence.
+      SEPrivateField STy SExpr SExpr
+    | -- | Observed package case: witness binder, original-field binder, schema, original, current, result type, and raw arms.
+      SEObservedCase Name Name STy SExpr SExpr STy (List SExpr)
+    | -- | Observed field demand on a package occurrence with terminal witness.
+      SEObservedField STy SExpr SExpr
     | SEAbsurd STy SCo
     | SELit PrimLit
     deriving (Eq, Show)

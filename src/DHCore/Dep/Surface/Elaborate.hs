@@ -36,6 +36,7 @@ module DHCore.Dep.Surface.Elaborate (
     BytesError (..),
     BytesResult (..),
     elaborateModuleBytes (..),
+    elaborateAnyModuleBytes (..),
     elaborateOpenBytes (..),
     elaborateBytes (..),
     acceptsBytes (..),
@@ -369,6 +370,14 @@ elaborateModuleBytes :: List Binary -> BytesResult (ElaboratedModule Complete)
 elaborateModuleBytes bs = case parseModule bs of
     ParseErr err -> BytesErr (BytesParseErr err)
     ParseOk smod -> case elaborateModule smod of
+        ElabErr err -> BytesErr (BytesElabErr err)
+        ElabOk emod -> BytesOk emod
+
+-- | Parse and elaborate raw @.dhs@ bytes into a verified module allowing explicit assumptions.
+elaborateAnyModuleBytes :: List Binary -> BytesResult ElaboratedAnyModule
+elaborateAnyModuleBytes bs = case parseModule bs of
+    ParseErr err -> BytesErr (BytesParseErr err)
+    ParseOk smod -> case elaborateModuleWithAssumptions smod of
         ElabErr err -> BytesErr (BytesElabErr err)
         ElabOk emod -> BytesOk emod
 
