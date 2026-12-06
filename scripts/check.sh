@@ -126,10 +126,10 @@ if grep -q "^OK   useF " <<<"$deplazy" &&
   grep -q "^OK   congF " <<<"$deplazy" &&
   grep -q "^OK   congF2 " <<<"$deplazy" &&
   grep -q "^OK   congF2b " <<<"$deplazy" &&
-  grep -q "^13 checked, 0 failed, 0 outside the subset" <<<"$deplazy"; then
+  grep -q "^14 checked, 0 failed, 0 outside the subset" <<<"$deplazy"; then
   echo "PASS DepLazy.hs"
 else
-  echo "FAIL DepLazy.hs: expected 13 bindings in the subset at -O0, including useF and congF*"
+  echo "FAIL DepLazy.hs: expected 14 bindings in the subset at -O0, including useF and congF*"
   exit 1
 fi
 
