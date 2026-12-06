@@ -2623,11 +2623,11 @@ joins equations whose sides mix @plusV@ and @plusW@ (or aliased group
 members).
 -}
 
-{- | Unfold a transparent row, following any chain of named transparent aliases.
-See Note [Transparent alias unfolding].
+{- | Pure unfolding of a transparent row, following any chain of named
+transparent aliases. See Note [Transparent alias unfolding].
 -}
-resolveTransparent :: Sig -> [Bnd] -> Ty -> Expr -> Int -> Expr -> Co -> M (Ty, Expr, Co)
-resolveTransparent sig env fTy fVar startVal = go (Set.singleton startVal)
+resolveTransparentPure :: Sig -> [Bnd] -> Ty -> Expr -> Int -> Expr -> Co -> (Ty, Expr, Co)
+resolveTransparentPure sig env fTy fVar startVal = go (Set.singleton startVal)
   where
     go seen curBody cSoFar = case curBody of
         EFix a bodyLam ->
@@ -2642,7 +2642,7 @@ resolveTransparent sig env fTy fVar startVal = go (Set.singleton startVal)
                         , CoCall w [CoSym cSoFar]
                         , CoStep (EApp w fVar) unrolledVar
                         ]
-             in pure (fTy, unrolledVar, cRec)
+             in (fTy, unrolledVar, cRec)
         EVar ti
             | targetVal <- natToInt ti
             , targetVal >= 1
@@ -2654,8 +2654,195 @@ resolveTransparent sig env fTy fVar startVal = go (Set.singleton startVal)
                  in go (Set.insert targetVal seen) targetBody cNext
         _
             | Just (cMember, target) <- unfoldGroupMember sig env curBody ->
-                pure (fTy, target, CoTrans cSoFar cMember)
-        _ -> pure (fTy, curBody, cSoFar)
+                (fTy, target, CoTrans cSoFar cMember)
+        _ -> (fTy, curBody, cSoFar)
+
+{- | Unfold a transparent row, following any chain of named transparent aliases.
+See Note [Transparent alias unfolding].
+-}
+resolveTransparent :: Sig -> [Bnd] -> Ty -> Expr -> Int -> Expr -> Co -> M (Ty, Expr, Co)
+resolveTransparent sig env fTy fVar startVal body cEq =
+    pure (resolveTransparentPure sig env fTy fVar startVal body cEq)
+
+-- | One application frame in a kernel expression spine.
+data AppFrame
+    = AFApp Expr
+    | AFTApp Ty
+    | AFCoApp Co
+    | AFCoAppR RCo
+
+-- | Split an expression into its head and application frames from left to right.
+splitAppSpine :: Expr -> (Expr, [AppFrame])
+splitAppSpine = go []
+  where
+    go acc (EApp f a) = go (AFApp a : acc) f
+    go acc (ETApp f t) = go (AFTApp t : acc) f
+    go acc (ECoApp f c) = go (AFCoApp c : acc) f
+    go acc (ECoAppR f rc) = go (AFCoAppR rc : acc) f
+    go acc h = (h, acc)
+
+-- | Rebuild an expression from its head and application frames.
+rebuildAppSpine :: Expr -> [AppFrame] -> Expr
+rebuildAppSpine = foldl step
+  where
+    step f (AFApp a) = EApp f a
+    step f (AFTApp t) = ETApp f t
+    step f (AFCoApp c) = ECoApp f c
+    step f (AFCoAppR rc) = ECoAppR f rc
+
+-- | Shift every variable in an application frame up by one.
+shiftFrameOne :: AppFrame -> AppFrame
+shiftFrameOne (AFApp a) = AFApp (shiftE Zero a)
+shiftFrameOne (AFTApp t) = AFTApp (shiftTy Zero t)
+shiftFrameOne (AFCoApp c) = AFCoApp (shiftCo Zero c)
+shiftFrameOne (AFCoAppR rc) = AFCoAppR (shiftRCo Zero rc)
+
+{- | Unfold one call whose head is an in-scope transparent ('BTransparent') or
+shared ('BSharedUnfold') variable via the checked three-step beta wrapper.
+See Note [Joining axioms across inlined transparent helpers].
+-}
+unfoldTransparentHead :: Sig -> [Bnd] -> Expr -> Maybe (Co, Expr)
+unfoldTransparentHead sig env e = case splitAppSpine e of
+    (fVar@(EVar idx), frames@(_ : _)) -> do
+        let valIdx = natToInt idx
+        (fTy', rhsInEnv, cUnfold) <- lookupHeadEq valIdx fVar
+        let wrapBody = rebuildAppSpine (EVar Zero) (map shiftFrameOne frames)
+            wrap = ELamR Specified fTy' wrapBody
+        guard (stepExpr sig (EApp wrap fVar) == Just e)
+        unfoldedExpr <- stepExpr sig (EApp wrap rhsInEnv)
+        let cHead =
+                chainTrans
+                    [ CoSym (CoStep (EApp wrap fVar) e)
+                    , CoCall wrap [cUnfold]
+                    , CoStep (EApp wrap rhsInEnv) unfoldedExpr
+                    ]
+        pure (cHead, unfoldedExpr)
+    _ -> Nothing
+  where
+    lookupHeadEq valIdx fVar =
+        lookupTrans valIdx fVar <|> lookupShared valIdx
+    lookupTrans valIdx fVar
+        | valIdx >= 1
+        , BTransparent _ fTy0 body0 : _ <- drop (valIdx - 1) env =
+            let shiftAmt = valIdx + 1
+                fTy = shiftTyN shiftAmt fTy0
+                body = shiftEN shiftAmt body0
+                cEq = CoVar (nat (valIdx - 1))
+             in Just (resolveTransparentPure sig env fTy fVar valIdx body cEq)
+        | otherwise = Nothing
+    lookupShared valIdx
+        | BVar tv : _ <- drop valIdx env =
+            findShared 0 (idName tv) env
+        | otherwise = Nothing
+    findShared _ _ [] = Nothing
+    findShared ieq nm (BSharedUnfold k fTy rhs0 : _)
+        | k == nm = Just (fTy, shiftEN (ieq + 1) rhs0, CoVar (nat ieq))
+    findShared ieq nm (_ : rest) = findShared (ieq + 1) nm rest
+
+{- | Reduce an expression to weak-head normal form up to @n@ steps, returning
+the step chain and resulting expression.
+-}
+whnfCo :: Sig -> Int -> Expr -> (Maybe Co, Expr)
+whnfCo sig = go Nothing
+  where
+    go acc 0 e = (acc, e)
+    go acc n e = case stepExpr sig e of
+        Nothing -> (acc, e)
+        Just e' ->
+            let stepC = CoStep e e'
+                acc' = Just (maybe stepC (`CoTrans` stepC) acc)
+             in go acc' (n - 1) e'
+
+{- Note [Joining axioms across inlined transparent helpers]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC can inline a small source-table helper (such as @maybeSucc@, @lookupBin@,
+@succBin@, @pNode@, @psNode@, @insertAt@, or @lookupPlainAt@) into a
+source-table function @f@ while the checked axiom @D:T:f@ retains the helper
+call on its right-hand side. When the helper is in scope as a transparent
+('BTransparent') or shared ('BSharedUnfold') row, unfolding only @f@ leaves a
+reduced case expression on the left and a stuck @EVar@ helper call on the right.
+
+'joinWithHelpers' runs only when 'joinWithGroupMembers' fails, so existing
+checked derivations incur zero extra work. It unfolds transparent or shared
+heads on either side through the checked three-step beta wrapper
+('unfoldTransparentHead'), reduces weak-head steps ('whnfCo'), and decomposes
+matching 'TPro', 'CoCall', and 'ECase' ('CoCase') frames with bounded fuel.
+Every emitted step is a standard kernel coercion.
+-}
+
+{- | Join two types by unfolding in-scope transparent or shared helpers and
+decomposing matching constructor, call, and case frames.
+See Note [Joining axioms across inlined transparent helpers].
+-}
+joinWithHelpers :: Sig -> [Bnd] -> Int -> Ty -> Ty -> Maybe Co
+joinWithHelpers sig env = go
+  where
+    go fuel l r
+        | l == r = Just (CoRefl l)
+        | Just c <- joinWithGroupMembers sig env joinCall l r = Just c
+        | fuel <= 0 = Nothing
+        | otherwise = do
+            let (cL, l1) = whnfTy l
+                (cR, r1) = whnfTy r
+            cMid <-
+                if l1 == r1
+                    then Just (CoRefl l1)
+                    else
+                        joinWithGroupMembers sig env joinCall l1 r1
+                            <|> tryStructural fuel l1 r1
+                            <|> tryUnfoldRight fuel l1 r1
+                            <|> tryUnfoldLeft fuel l1 r1
+            pure (wrapBoth cL cMid cR)
+    whnfTy (TTm e) =
+        let (mc, e') = whnfCo sig 12 e
+         in (mc, reflect e')
+    whnfTy t = (Nothing, t)
+    wrapBoth mcL cMid mcR =
+        let withL = case mcL of
+                Nothing -> cMid
+                Just cL -> if isRefl cMid then cL else CoTrans cL cMid
+         in case mcR of
+                Nothing -> withL
+                Just cR -> if isRefl withL then CoSym cR else CoTrans withL (CoSym cR)
+    isRefl CoRefl{} = True
+    isRefl _ = False
+    tryUnfoldRight fuel l1 (TTm re) = do
+        (cRU, re') <- unfoldTransparentHead sig env re
+        cMid <- go (fuel - 1) l1 (reflect re')
+        pure (if isRefl cMid then CoSym cRU else CoTrans cMid (CoSym cRU))
+    tryUnfoldRight _ _ _ = Nothing
+    tryUnfoldLeft fuel (TTm le) r1 = do
+        (cLU, le') <- unfoldTransparentHead sig env le
+        cMid <- go (fuel - 1) (reflect le') r1
+        pure (if isRefl cMid then cLU else CoTrans cLU cMid)
+    tryUnfoldLeft _ _ _ = Nothing
+    tryStructural fuel (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2)
+        | d1 == d2 && i1 == i2 && ts1 == ts2 && length fs1 == length fs2 =
+            CoPro d1 i1 ts1 <$> zipWithM (go (fuel - 1)) fs1 fs2
+    tryStructural fuel (TTm le) (TTm re)
+        | (h1, xs@(_ : _)) <- splitCallArgs le
+        , (h2, ys) <- splitCallArgs re
+        , h1 == h2 && length xs == length ys =
+            CoCall h1 <$> zipWithM (\x y -> go (fuel - 1) (canonArg x) (canonArg y)) xs ys
+    tryStructural fuel (TTm (ECase s1 res1 alts1)) (TTm (ECase s2 res2 alts2))
+        | res1 == res2 && length alts1 == length alts2 = do
+            let s1t = canonArg s1
+                s2t = canonArg s2
+                a1ts = map canonArg alts1
+                a2ts = map canonArg alts2
+            guard
+                ( unreflect s1t == s1
+                    && unreflect s2t == s2
+                    && zipWith (\t e -> unreflect t == e) a1ts alts1 == replicate (length alts1) True
+                    && zipWith (\t e -> unreflect t == e) a2ts alts2 == replicate (length alts2) True
+                )
+            cs <- go (fuel - 1) s1t s2t
+            calts <- zipWithM (go (fuel - 1)) a1ts a2ts
+            pure (CoCase (CoRefl res1) cs calts)
+    tryStructural _ _ _ = Nothing
+    canonArg e@ETy{} = TTm e
+    canonArg e@ECon{} = let t = reflect e in if unreflect t == e then t else TTm e
+    canonArg e = reflect e
 
 -- | Unfold a source-table equation using a pre-proved 'BSharedApplied', 'BSharedUnfold', or 'BTransparent' equality binder in scope.
 unfoldSharedAxiom :: [Bnd] -> R.Type -> R.Type -> M (Maybe Co)
@@ -2679,7 +2866,8 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
                 wrapBody <- applyCallArgsKernelTy (BAnon : env) (shiftTy Zero upTy) (EVar Zero) args
                 let wrap = ELamR Specified fTy' wrapBody
                 unfoldedExpr <- maybe (failM "shared unfold beta step failed") pure (stepExpr sig (EApp wrap rhsInEnv))
-                case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right of
+                case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right
+                    <|> joinWithHelpers sig env 4 (reflect unfoldedExpr) right of
                     Just cRest -> do
                         let cHead =
                                 chainTrans
@@ -2708,7 +2896,8 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
                                             (\acc (remAfter, t) -> substE (nat remAfter) (typeRepl (shiftTyN remAfter t)) acc)
                                             (shiftByE (iApp + 1) m finalBodyStored)
                                             (zip [m - 1, m - 2 .. 0] instTys)
-                                case joinWithGroupMembers sig env joinCall (reflect instBody) right of
+                                case joinWithGroupMembers sig env joinCall (reflect instBody) right
+                                    <|> joinWithHelpers sig env 4 (reflect instBody) right of
                                     Just cRest -> pure (Just (if cRest == CoRefl right then cApplied else CoTrans cApplied cRest))
                                     Nothing -> pure Nothing
                             Nothing -> pure Nothing
@@ -2731,7 +2920,8 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
                     wrapBody <- applyCallArgs (BAnon : env) (idType f) (EVar Zero) args
                     let wrap = ELamR Specified fTy wrapBody
                     unfoldedExpr <- maybe (failM "shared unfold beta step failed") pure (stepExpr sig (EApp wrap rhsInEnv))
-                    case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right of
+                    case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right
+                        <|> joinWithHelpers sig env 4 (reflect unfoldedExpr) right of
                         Just cRest -> do
                             let cHead =
                                     chainTrans
@@ -3887,7 +4077,7 @@ trTy' env t
 trTy' env t = case t of
     R.TyConApp tc [] | Just t0 <- matchBuiltinTy tc -> pure t0
     R.TyVarTy v -> var v
-    R.TermVarTy x -> var x
+    R.TermVarTy x -> termVar x
     R.FunTy af m _ a r
         | isKernelArrFlag af a -> TArr <$> trMatchFlag env m <*> trLiftedTy env a <*> trTy env r
         | (af == R.FTF_C_T || af == R.FTF_C_C)
@@ -3995,6 +4185,25 @@ trTy' env t = case t of
     var v = case indexOf v env of
         Just i -> pure (TVar (nat i))
         Nothing -> failM ("free variable in a type: " ++ pp v)
+    -- See Note [Global TermVarTy in types].
+    termVar v
+        | Just (_, BUnitJoin _) <- bndOf v env = failM "unboxed-unit join in a type"
+        | Just (i, BPrimVar _) <- bndOf v env = pure (reflect (EApp (EVar (nat i)) (EMatch Matchable)))
+        | Just i <- indexOf v env = pure (TVar (nat i))
+        | isGlobalId v || isJust (bndOf v env) = reflect <$> tyIdRef env v
+        | otherwise = failM ("free variable in a type: " ++ pp v)
+
+{- Note [Global TermVarTy in types]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC Core Lint permits a closed global function or value identifier in
+'R.TermVarTy' (@isNativeNamedOpaqueFunctionId@ / @isNativeNamedOpaqueValueId@).
+When the identifier is already bound in @env@ (including @--dep@ upstream
+bindings, local transparent rows, and local verified opaque bindings), 'indexOf'
+gives its 'TVar' slot directly. When it is a pinned 'BDef'/'BUpDef' or an
+unbound global 'Id', 'termVar' delegates to 'tyIdRef', which resolves
+source-table definitions and enforces Note [Withheld bodies] by failing closed
+on withheld, uninterpreted, or non-source-table globals.
+-}
 
 -- | The sides of a primitive nominal equality predicate ('getEqPredTys_maybe').
 eqSides :: R.Type -> Maybe (R.Type, R.Type)
@@ -4921,7 +5130,7 @@ trReducingAxiom env co cos = do
             case compact of
                 Right (Just c) -> pure c
                 Right Nothing -> failure
-                Left _ -> maybe failure pure (joinWithGroupMembers sig env joinTys t1 t2)
+                Left _ -> maybe failure pure (joinWithGroupMembers sig env joinTys t1 t2 <|> joinWithHelpers sig env 4 t1 t2)
 
 {- Note [Checking recursive source-table equations]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5265,9 +5474,28 @@ isDepFunTy t
 isDepFunTy R.DepFunTy{} = True
 isDepFunTy _ = False
 
-{- | Build a nominal coercion bridging two kernel types that differ only in
-nested value-kinded casts simplified by GHC's @mkCastTy@ (for example,
-@(y |> sym c) |> c@ simplified to @y@ in the right endpoint of 'R.DepFunCo').
+{- Note [Cast-proof bridging]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC's 'mkCastTy' and coercion optimiser simplify cast-proof terms under
+coercion-proof irrelevance (for example collapsing @(y |> sym c) |> c@ to @y@,
+or rewriting the cast proof on one side of 'R.TransCo'). The kernel compares
+types syntactically, so 'bridgeCastTy' reconstructs a checked nominal coercion
+between two translated types that agree up to cast proofs:
+
+  * value-kinded casts ('TTm (ECast e c)') via 'stripCastTys' and 'CoGRefl';
+  * higher-kinded casts ('TCast h scoped') via 'stripFunCastTys' and 'CoGReflFun';
+  * structural congruences through 'TArr', 'TPi' (both equal-domain 'CoPi' and
+    varying-domain 'CoPiD' with 'CoPi' fixup), 'TAll', 'TExists', 'TFam'
+    ('CoFamilyCong'), 'TPro', 'TCon'/'TApp', 'TTm' calls ('CoCall'), and
+    'ECase'/'ECaseR' ('CoCase'/'CoCaseR').
+
+If 'bridgeCastTy' returns 'Nothing' for a cast difference it does not cover,
+'trTransCo' and 'trRTransCo' emit the unbridged composition and the kernel
+rejects the mismatched endpoints (fail closed).
+-}
+
+{- | Bridge two translated types that differ only by cast-proof irrelevance.
+See Note [Cast-proof bridging].
 -}
 bridgeCastTy :: Ty -> Ty -> Maybe Co
 bridgeCastTy t1 t2
@@ -5277,27 +5505,40 @@ bridgeCastTy t1 t2
         baseCo <- bridgeCastTy base1 base2
         let g1 = chainGRefl base1 cs1
             g2 = chainGRefl base2 cs2
-        pure $ case (null cs1, null cs2, base1 == base2) of
-            (True, False, True) -> g2
-            (True, False, False) -> CoTrans baseCo g2
-            (False, True, True) -> CoSym g1
-            (False, True, False) -> CoTrans (CoSym g1) baseCo
-            (False, False, True) -> CoTrans (CoSym g1) g2
-            (False, False, False) -> CoTrans (CoSym g1) (CoTrans baseCo g2)
-            (True, True, _) -> baseCo
+        pure (composeBridges (null cs1) (null cs2) (base1 == base2) g1 baseCo g2)
   where
     (base1, cs1) = stripCastTys t1
     (base2, cs2) = stripCastTys t2
-bridgeCastTy left (TCast h scoped) | left == h = Just (CoGReflFun h scoped)
-bridgeCastTy (TCast h scoped) right | right == h = Just (CoSym (CoGReflFun h scoped))
+bridgeCastTy t1 t2
+    | not (null ss1) || not (null ss2) = do
+        baseCo <- bridgeCastTy base1 base2
+        let g1 = chainGReflFun base1 ss1
+            g2 = chainGReflFun base2 ss2
+        pure (composeBridges (null ss1) (null ss2) (base1 == base2) g1 baseCo g2)
+  where
+    (base1, ss1) = stripFunCastTys t1
+    (base2, ss2) = stripFunCastTys t2
 bridgeCastTy (TArr m1 a1 b1) (TArr m2 a2 b2)
     | m1 == m2 = CoArr m1 <$> bridgeCastTy a1 a2 <*> bridgeCastTy b1 b2
 bridgeCastTy (TPi vl a1 b1) (TPi vr a2 b2)
-    | isJust (sameRetVis vl vr) && a1 == a2 = CoPi vl vr a1 <$> bridgeCastTy b1 b2
+    | isJust (sameRetVis vl vr) =
+        if a1 == a2
+            then CoPi vl vr a1 <$> bridgeCastTy b1 b2
+            else do
+                ca <- bridgeCastTy a1 a2
+                let b2At1 = instTm (shiftTy (Succ Zero) b2) (ECast (EVar Zero) (shiftCo Zero ca))
+                cb <- bridgeCastTy b1 b2At1
+                let cPiD = CoPiD vl vr ca cb
+                    b2After = instTm (shiftTy (Succ Zero) b2At1) (ECast (EVar Zero) (CoSym (shiftCo Zero ca)))
+                cFix <- bridgeCastTy b2After b2
+                pure (if b2After == b2 then cPiD else CoTrans cPiD (CoPi vr vr a2 cFix))
 bridgeCastTy (TAll m1 k1 b1) (TAll m2 k2 b2)
     | m1 == m2 && k1 == k2 = CoAll m1 k1 <$> bridgeCastTy b1 b2
 bridgeCastTy (TExists f1 k1 b1) (TExists f2 k2 b2)
     | f1 == f2 && k1 == k2 = CoExists f1 . CoAll unmatchableTy k1 <$> bridgeCastTy b1 b2
+bridgeCastTy (TFam f1 as1) (TFam f2 as2)
+    | f1 == f2 && length as1 == length as2 =
+        CoFamilyCong f1 <$> zipWithM bridgeCastTy as1 as2
 bridgeCastTy (TPro d1 i1 ts1 fs1) (TPro d2 i2 ts2 fs2)
     | d1 == d2 && i1 == i2 && ts1 == ts2 && length fs1 == length fs2 =
         CoPro d1 i1 ts1 <$> zipWithM bridgeCastTy fs1 fs2
@@ -5307,6 +5548,32 @@ bridgeCastTy t1@(TApp f1 a1) t2@(TApp f2 a2) = case (tConSpine t1, tConSpine t2)
         | d1 == d2 && length ts1 == length ts2 ->
             CoCon d1 <$> zipWithM bridgeCastTy ts1 ts2
     _ -> CoApp <$> bridgeCastTy f1 f2 <*> bridgeCastTy a1 a2
+bridgeCastTy (TTm (ECase s1 r1 alts1)) (TTm (ECase s2 r2 alts2))
+    | length alts1 == length alts2 = do
+        let s1t = reflect s1
+            s2t = reflect s2
+            a1ts = map reflect alts1
+            a2ts = map reflect alts2
+        guard
+            ( unreflect s1t == s1
+                && unreflect s2t == s2
+                && and (zipWith (\t e -> unreflect t == e) a1ts alts1)
+                && and (zipWith (\t e -> unreflect t == e) a2ts alts2)
+            )
+        CoCase <$> bridgeCastTy r1 r2 <*> bridgeCastTy s1t s2t <*> zipWithM bridgeCastTy a1ts a2ts
+bridgeCastTy (TTm (ECaseR i1 s1 k1 r1 alts1)) (TTm (ECaseR i2 s2 k2 r2 alts2))
+    | length alts1 == length alts2 = do
+        let s1t = reflect s1
+            s2t = reflect s2
+            a1ts = map reflect alts1
+            a2ts = map reflect alts2
+        guard
+            ( unreflect s1t == s1
+                && unreflect s2t == s2
+                && and (zipWith (\t e -> unreflect t == e) a1ts alts1)
+                && and (zipWith (\t e -> unreflect t == e) a2ts alts2)
+            )
+        CoCaseR <$> bridgeCastTy i1 i2 <*> pure k1 <*> pure k2 <*> bridgeCastTy r1 r2 <*> bridgeCastTy s1t s2t <*> zipWithM bridgeCastTy a1ts a2ts
 bridgeCastTy (TTm e1) (TTm e2)
     | (h1, as1) <- splitCallArgs e1
     , (h2, as2) <- splitCallArgs e2
@@ -5316,6 +5583,29 @@ bridgeCastTy (TTm e1) (TTm e2)
         CoCall h1 <$> zipWithM (\x y -> bridgeCastTy (reflect x) (reflect y)) as1 as2
 bridgeCastTy _ _ = Nothing
 
+-- | Compose stripped prefix, base, and suffix coercions without redundant 'CoRefl' steps.
+composeBridges :: Bool -> Bool -> Bool -> Co -> Co -> Co -> Co
+composeBridges True False True _ _ g2 = g2
+composeBridges True False False _ baseCo g2 = CoTrans baseCo g2
+composeBridges False True True g1 _ _ = CoSym g1
+composeBridges False True False g1 baseCo _ = CoTrans (CoSym g1) baseCo
+composeBridges False False True g1 _ g2 = CoTrans (CoSym g1) g2
+composeBridges False False False g1 baseCo g2 = CoTrans (CoSym g1) (CoTrans baseCo g2)
+composeBridges True True _ _ baseCo _ = baseCo
+
+-- | Strip nested higher-kinded 'TCast' layers, returning base and inner-to-outer coercions.
+stripFunCastTys :: Ty -> (Ty, [RCo])
+stripFunCastTys = go []
+  where
+    go acc (TCast h scoped) = go (scoped : acc) h
+    go acc t = (t, acc)
+
+-- | Chain 'CoGReflFun' over a list of inner-to-outer function-kind coercions starting at @base@.
+chainGReflFun :: Ty -> [RCo] -> Co
+chainGReflFun base [] = CoRefl base
+chainGReflFun base [s] = CoGReflFun base s
+chainGReflFun base (s : ss) = CoTrans (CoGReflFun base s) (chainGReflFun (TCast base s) ss)
+
 -- | Whether a GHC type contains a 'R.CastTy' node after expanding synonyms.
 hasCastTy :: R.Type -> Bool
 hasCastTy t
@@ -5323,8 +5613,8 @@ hasCastTy t
 hasCastTy R.CastTy{} = True
 hasCastTy (R.AppTy f a) = hasCastTy f || hasCastTy a
 hasCastTy (R.TyConApp _ ts) = any hasCastTy ts
-hasCastTy (R.FunTy _ _ _ a b) = hasCastTy a || hasCastTy b
-hasCastTy (R.ForAllTy _ (Bndr b _) body) = hasCastTy (varType b) || hasCastTy body
+hasCastTy (R.FunTy _ m _ a b) = hasCastTy m || hasCastTy a || hasCastTy b
+hasCastTy (R.ForAllTy m (Bndr b _) body) = hasCastTy m || hasCastTy (varType b) || hasCastTy body
 hasCastTy (R.DepFunTy _ b body) = hasCastTy (idType b) || hasCastTy body
 hasCastTy (R.DepDictTy b body) = hasCastTy (idType b) || hasCastTy body
 hasCastTy (R.ExistsTy _ v body) = hasCastTy (tyVarKind v) || hasCastTy body
@@ -5861,6 +6151,7 @@ trExpr env expr = case expr of
         | b == scrut
         , Var.isNonCoVarId b && not (isJoinId b)
         , idType b `eqType` exprType rhs
+        , not (any defaultWithBndrs alts)
         , not (any retainedAlt alts)
         , not (b `elemVarSet` tyCoVarsOfType resTy)
         , not (b `elemVarSet` tyCoVarsOfType (idType wild))
@@ -5875,17 +6166,23 @@ trExpr env expr = case expr of
         ELet a (EFix a rhs') <$> trExpr (BVar b : env) body
     Core.Let (Core.Rec pairs) body -> trLetRec env (splitRecBinds pairs) body
     Core.Case scrut b resTy alts
+        | any defaultWithBndrs alts -> trCaseAlias env scrut b resTy alts
         | exprType scrut `eqType` matchabilityTy -> trCaseMatch env scrut b resTy alts
         | Just (tc, []) <- splitTyConApp_maybe (idType b)
         , Just p <- primitiveType tc ->
             trCaseLit env scrut b resTy alts p
-        | any retainedAlt alts -> trCaseR env scrut b resTy alts
-        | null alts -> do
-            eqs <- envEqs env
-            case findApartCo eqs of
-                Just proof -> EAbsurd <$> trTy env resTy <*> pure proof
-                Nothing -> trCase env scrut b resTy []
-        | otherwise -> trCase env scrut b resTy alts
+        | let alts' = map stripDeadNonVanillaProof alts ->
+            if any retainedAlt alts'
+                then trCaseR env scrut b resTy alts'
+                else
+                    if null alts'
+                        then do
+                            eqs <- envEqs env
+                            sig <- currentSig
+                            case findApartCo eqs <|> findApartCallCo sig env eqs of
+                                Just proof -> EAbsurd <$> trTy env resTy <*> pure proof
+                                Nothing -> trCase env scrut b resTy []
+                        else trCase env scrut b resTy alts'
     Core.Tick tickish e -> do
         checkTickish env tickish e
         trExpr env e
@@ -6030,6 +6327,20 @@ trExpr env expr = case expr of
             _ -> unsupportedOpening
     unsupportedOpening :: M a
     unsupportedOpening = failM ("existential unpack: " ++ pp expr)
+    defaultWithBndrs (Core.Alt Core.DEFAULT bs _) = not (null bs)
+    defaultWithBndrs _ = False
+    -- See Note [Dead proof binders on non-vanilla alternatives].
+    stripDeadNonVanillaProof alt@(Core.Alt (Core.DataAlt dc) bs rhs)
+        | not (isVanillaDataCon dc && not (retainedTele dc))
+        , (_, exs, eqSpec, theta, args, _) <- dataConFullSig dc
+        , length bs == length exs + length eqSpec + length theta + length (dataConTeleBndrs dc) + length args + 1
+        , co : rbs <- reverse bs
+        , isCoVar co
+        , isLocalId co
+        , isJust (eqSides (varType co))
+        , not (co `elemVarSet` exprFreeVars rhs) =
+            Core.Alt (Core.DataAlt dc) (reverse rbs) rhs
+    stripDeadNonVanillaProof alt = alt
     -- A retained match binds one coercion after the binders of the
     -- constructor (its existentials, equation coercions, theta, and fields).
     retainedAlt (Core.Alt (Core.DataAlt dc) bs _) =
@@ -7148,7 +7459,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                             Just (Core.Alt _ bs rhs) -> altLams env dc slots bs (\env' -> trExpr env' rhs)
                             Nothing ->
                                 let ty = galtTy slots (Syn.tyArgs (revTys ts)) r
-                                 in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
+                                 in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
                                         [rhs] -> defaultAlt env dc slots ty (\env' -> trExpr env' rhs)
                                         _ -> absurdAlt env dc slots ty
                         pure (ECase scrut' r alts')
@@ -7162,7 +7473,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                             Just (Core.Alt _ bs rhs) -> altLams inner dc slots bs (\env' -> trExpr env' rhs)
                             Nothing ->
                                 let ty = galtTy slots (Syn.tyArgs (revTys ts)) r
-                                 in case [rhs | Core.Alt Core.DEFAULT _ rhs <- alts] of
+                                 in case [rhs | Core.Alt Core.DEFAULT [] rhs <- alts] of
                                         [rhs] -> defaultAlt inner dc slots ty (\env' -> trExpr env' rhs)
                                         _ -> absurdAlt inner dc slots ty
                         pure (ELet bTy scrut' (ECase (EVar 0) r alts'))
@@ -7223,23 +7534,25 @@ bind a variable in 'Ty'.
 absurdAlt :: [Bnd] -> DataCon -> [Slot] -> Ty -> M Expr
 absurdAlt env0 dc slots ty = do
     eqs0 <- envEqs env0
-    go eqs0 slots ty
+    sig <- currentSig
+    go sig env0 eqs0 slots ty
   where
     shiftEqs = map (\(a, b, c) -> (shiftTy 0 a, shiftTy 0 b, shiftCo 0 c))
-    go eqs (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) = ETLam kd <$> go (shiftEqs eqs) ss b
-    go eqs (SEqR _ : ss) (TCoArrR t1 t2 b) = ECoLamR t1 t2 <$> go (shiftEqs eqs) ss b
-    go eqs (SEq _ : ss) (TCoArr t1 t2 b) =
+    go sig curEnv eqs (SEx _ : ss) (TAll (TTm (EMatch Unmatchable)) kd b) = ETLam kd <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
+    go sig curEnv eqs (SEqR _ : ss) (TCoArrR t1 t2 b) = ECoLamR t1 t2 <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
+    go sig curEnv eqs (SEq _ : ss) (TCoArr t1 t2 b) =
         let eqs' = (shiftTy 0 t1, shiftTy 0 t2, CoVar (nat 0)) : shiftEqs eqs
-         in case findApartCo eqs' of
+            env' = BAnon : curEnv
+         in case findApartCo eqs' <|> findApartCallCo sig env' eqs' of
                 Just co -> pure (ECoLam t1 t2 (EAbsurd b co))
-                Nothing -> ECoLam t1 t2 <$> go eqs' ss b
-    go eqs (SField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) = ELam a <$> go (shiftEqs eqs) ss (shiftTy 0 b)
-    go eqs (SPrimField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) = ELam a <$> go (shiftEqs eqs) ss (shiftTy 0 b)
-    go eqs (SRField _ : ss) field | Just (a, b) <- requiredField field = ELamR Required a <$> go (shiftEqs eqs) ss b
-    go eqs [] r = case findApartCo eqs of
+                Nothing -> ECoLam t1 t2 <$> go sig env' eqs' ss b
+    go sig curEnv eqs (SField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) = ELam a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go sig curEnv eqs (SPrimField _ : ss) (TArr (TTm (EMatch Unmatchable)) a b) = ELam a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss (shiftTy 0 b)
+    go sig curEnv eqs (SRField _ : ss) field | Just (a, b) <- requiredField field = ELamR Required a <$> go sig (BAnon : curEnv) (shiftEqs eqs) ss b
+    go sig curEnv eqs [] r = case findApartCo eqs <|> findApartCallCo sig curEnv eqs of
         Just co -> pure (EAbsurd r co)
         Nothing -> failM ("omitted alternative without a contradictory equation: " ++ pp dc)
-    go _ _ _ = failM "importer bug: an alternative type does not match its constructor"
+    go _ _ _ _ _ = failM "importer bug: an alternative type does not match its constructor"
 
 -- | Collect nominal equality coercions bound in @env@.
 envEqs :: [Bnd] -> M [(Ty, Ty, Co)]
@@ -7336,6 +7649,88 @@ findApartCo eqs0 = search (2 :: Int) (expandEdges eqs0)
                 acc' = [(start, b, co) | (b, co) <- next', hasOuterHead b, b /= start] ++ acc
              in goBfs (depth - 1) (map fst next' ++ visited) next' acc'
 
+{- | Propagate variable equalities into call arguments ('CoCall') and reduce
+transparent or step-reducible calls to expose apart outer heads when
+'findApartCo' alone does not find a contradiction.
+-}
+findApartCallCo :: Sig -> [Bnd] -> [(Ty, Ty, Co)] -> Maybe Co
+findApartCallCo sig curEnv eqs0
+    | null derived = Nothing
+    | otherwise = findApartCo (eqs0 ++ derived)
+  where
+    base = concatMap (\(a, b, c) -> [(a, b, c), (b, a, CoSym c)]) eqs0
+    decomp (TPro d1 i1 _ fs, TPro d2 i2 _ gs, c)
+        | d1 == d2 && i1 == i2 && length fs == length gs =
+            [(f, g, CoNth (nat k) c) | (k, (f, g)) <- zip [0 :: Int ..] (zip fs gs)]
+    decomp (t1@(TApp f1 a1), t2@(TApp f2 a2), c) = case (tConSpine t1, tConSpine t2) of
+        (IsConSpine d1 ts, IsConSpine d2 us)
+            | d1 == d2 && length ts == length us ->
+                [(t, u, CoNth (nat k) c) | (k, (t, u)) <- zip [0 :: Int ..] (zip ts us)]
+        _ | rigidHeads f1 f2 -> [(f1, f2, CoAppL c), (a1, a2, CoAppR c)]
+        _ -> []
+    decomp (TArr _ a1 b1, TArr _ a2 b2, c) =
+        [(a1, a2, CoDom c), (b1, b2, CoCod c)]
+    decomp _ = []
+    edges0 = base ++ concatMap decomp base
+    isTVar TVar{} = True
+    isTVar _ = False
+    canUnreflect t = reflect (unreflect t) == t
+    varStarts = nub [a | (a, _, _) <- edges0, isTVar a]
+    varEqs = concatMap (bfsVar edges0) varStarts
+    bfsVar edges start = goBfs (3 :: Int) [start] [(start, CoRefl start)] []
+      where
+        goBfs 0 _ _ acc = acc
+        goBfs _ _ [] acc = acc
+        goBfs depth visited frontier acc =
+            let next =
+                    [ (b, if a == start then c else CoTrans co c)
+                    | (a, co) <- frontier
+                    , (a', b, c) <- edges
+                    , a' == a
+                    , b `notElem` visited
+                    ]
+                uniq [] _ = []
+                uniq ((b, co) : rs) seen
+                    | b `elem` seen = uniq rs seen
+                    | otherwise = (b, co) : uniq rs (b : seen)
+                next' = uniq next visited
+                acc' =
+                    [ (start, b, co)
+                    | (b, co) <- next'
+                    , b /= start
+                    , hasOuterHead b || isTVar b
+                    , canUnreflect b
+                    ]
+                        ++ acc
+             in goBfs (depth - 1) (map fst next' ++ visited) next' acc'
+    derived =
+        take
+            32
+            [ edge
+            | (other, TTm callE, cEq) <- edges0
+            , (h, args@(_ : _)) <- [splitCallArgs callE]
+            , all (\a -> unreflect (reflect a) == a) args
+            , (k, ak) <- zip [0 :: Int ..] args
+            , let tk = reflect ak
+            , isTVar tk
+            , (lhsV, rhsV, cV) <- varEqs
+            , lhsV == tk
+            , let argCos = [if j == k then cV else CoRefl (reflect aj) | (j, aj) <- zip [0 :: Int ..] args]
+                  newArgs = [if j == k then unreflect rhsV else aj | (j, aj) <- zip [0 :: Int ..] args]
+                  newExpr = foldl EApp h newArgs
+                  c1 = CoTrans cEq (CoCall h argCos)
+                  directEdge = (other, reflect newExpr, c1)
+                  redEdges = case unfoldTransparentHead sig curEnv newExpr of
+                    Just (cUnf, unfE) ->
+                        let (mcStep, nf) = whnfCo sig 12 unfE
+                            cRed = maybe (CoTrans c1 cUnf) (CoTrans (CoTrans c1 cUnf)) mcStep
+                         in [(other, reflect nf, cRed)]
+                    Nothing -> case whnfCo sig 12 newExpr of
+                        (Just cStep, nf) -> [(other, reflect nf, CoTrans c1 cStep)]
+                        (Nothing, _) -> []
+            , edge <- directEdge : redEdges
+            ]
+
 {- | A decomposition of a coercion between two types to a coercion between
 types with distinct outer heads ('Apart'), if there is one.
 -}
@@ -7408,7 +7803,8 @@ trCaseR env scrut b resTy alts = do
                 , d' == nat d
                 , natToInt tag < length dcs
                 ]
-        defaultRhss = [rhs | Core.Alt Core.DEFAULT _ rhs <- alts]
+        defaultRhss = [rhs | Core.Alt Core.DEFAULT [] rhs <- alts]
+    sig <- currentSig
     case (knownTag, defaultRhss) of
         (Just tagIdx, [rhs]) | isNothing (findAlt (dcs !! tagIdx) alts) -> trExpr env rhs
         _ -> do
@@ -7466,7 +7862,7 @@ trCaseR env scrut b resTy alts = do
                                 pure (foldr (ELamR Required) (ECoLam lhs proTy body) fs)
                             _ -> do
                                 let eqs' = (shiftTy 0 lhs, shiftTy 0 proTy, CoVar (nat 0)) : shiftEqsN (k + 1) eqs0
-                                case findApartCo eqs' of
+                                case findApartCo eqs' <|> findApartCallCo sig (BRefinement lhs proTy : anon ++ env) eqs' of
                                     Just co -> pure (foldr (ELamR Required) (ECoLam lhs proTy (EAbsurd rShifted co)) fs)
                                     Nothing -> failM ("no alternative for " ++ pp dc)
             pure (ECaseR scrutRef scrut' (CoRefl scrutRef) r alts')
@@ -7475,6 +7871,82 @@ trCaseR env scrut b resTy alts = do
 retainedLams :: [Bnd] -> [Var] -> ([Bnd] -> M Expr) -> M Expr
 retainedLams env [] k = k env
 retainedLams env (x : xs) k = ELamR Required <$> trTy env (varType x) <*> retainedLams (BVar x : env) xs k
+
+{- Note [Native index alias alternatives]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+When GHC ANF-binds a computed index scrutinee @e@ to a case binder @b@, it
+emits a @DEFAULT [cv]@ alias alternative (@isNativeIndexAliasAlt@ in
+@GHC.Core.Lint@). The fresh local nominal coercion @cv@ has type
+@TermVarTy b ~# idx@, where @idx@ is the canonical type index of @e@.
+
+The kernel encodes this form without new syntax:
+
+  ECoApp (EApp (ELamR Required bTy (ECoLam (TVar Zero) (shiftTy Zero idx') body')) scrut') coProof
+
+Because @TCoArr (TVar Zero) (shiftTy Zero idx') ...@ mentions @TVar Zero@,
+'mkRetFun' always produces a dependent 'TPi' type. Applying @scrut'@ substitutes
+@reflect scrut'@ for @TVar Zero@, turning the coercion arrow into
+@reflect scrut' ~ idx'@. Applying @coProof@ (reflexivity or 'bridgeCastTy')
+supplies the nominal witness and yields the case result type.
+
+Every Core Lint invariant is checked before translation: @cv@ is a local nominal
+'CoVar', @b@ matches the scrutinee type, neither @b@ nor @cv@ escapes @resTy@,
+the left endpoint of @cv@ is @TermVarTy b@, the right endpoint does not mention
+@b@, and @reflect scrut'@ bridges to @idx'@. Any mismatch fails closed.
+-}
+
+{- Note [Dead proof binders on non-vanilla alternatives]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+When GHC matches on an indexed GADT or strict retained record constructor, it
+can append a trailing nominal proof 'CoVar' (@isNativeIndexedDataAlt@ or
+@isStrictRetainedRecordDataAlt@ in @GHC.Core.Lint@) even when the alternative
+body does not use that proof.
+
+The kernel's 'ECaseR' currently covers vanilla constructors only. When the
+trailing nominal proof 'CoVar' on a non-vanilla constructor does not occur free
+in the alternative body ('exprFreeVars'), dropping it yields an ordinary GADT
+alternative checked by 'trCase' and 'ECase'. When the proof is live, it stays
+attached and 'trCaseR' fails closed cleanly.
+-}
+
+{- | Translate a case with a @DEFAULT [cv]@ native index alias alternative.
+See Note [Native index alias alternatives].
+-}
+trCaseAlias :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr
+trCaseAlias env scrut b resTy alts = case partition isDefaultAlt alts of
+    ([Core.Alt Core.DEFAULT [cv] defRhs], rest)
+        | isCoVar cv && isLocalId cv && not (isCoVar b) -> do
+            unless (exprType scrut `eqTypeIgnoringMultiplicity` idType b) $
+                failM ("native index alias binder disagrees with scrutinee: " ++ pp b)
+            when (b `elemVarSet` tyCoVarsOfType resTy || cv `elemVarSet` tyCoVarsOfType resTy) $
+                failM ("native index alias binder escapes result type: " ++ pp b)
+            (lhsGhc, rhsGhc) <- case eqSides (varType cv) of
+                Just sides -> pure sides
+                Nothing -> failM ("non-nominal native index alias proof: " ++ pp cv)
+            case coreFullView lhsGhc of
+                R.TermVarTy b' | b' == b -> pure ()
+                _ -> failM ("native index alias proof left side must name the case binder: " ++ pp cv)
+            when (b `elemVarSet` tyCoVarsOfType rhsGhc) $
+                failM ("native index alias proof right side mentions the case binder: " ++ pp cv)
+            bTy <- trLiftedTy env (idType b)
+            scrut' <- trExpr env scrut
+            idx' <- trTy env rhsGhc
+            let scrutRef = reflect scrut'
+            coProof <-
+                if scrutRef == idx'
+                    then pure (CoRefl scrutRef)
+                    else case bridgeCastTy scrutRef idx' of
+                        Just br -> pure br
+                        Nothing -> failM ("native index alias proof disagrees with scrutinee index: " ++ pp cv)
+            let innerEnv = BVar cv : BVar b : env
+            body' <- case rest of
+                [] -> trExpr innerEnv defRhs
+                _ -> trExpr innerEnv (Core.Case (Core.Var b) b resTy (Core.Alt Core.DEFAULT [] defRhs : rest))
+            pure (ECoApp (EApp (ELamR Required bTy (ECoLam (TVar Zero) (shiftTy Zero idx') body')) scrut') coProof)
+    _ -> failM ("invalid DEFAULT alternative binders: " ++ pp b)
+  where
+    isDefaultAlt (Core.Alt Core.DEFAULT _ _) = True
+    isDefaultAlt _ = False
 
 {- | One translated top-level binding: its name, its kernel type (from the
 GHC type of the binder), and its kernel expression. Each part is either a
@@ -7552,6 +8024,27 @@ exprAllVarNames = go
     go (Core.Pack _ _ e) = go e
     go (Core.Unpack _ _ scrut body) = go scrut ++ go body
 
+-- | Collect variable names occurring inside 'Core.Type' arguments of a Core expression.
+exprTypeVarNames :: Core.CoreExpr -> [Name]
+exprTypeVarNames = go
+  where
+    go (Core.Var _) = []
+    go (Core.Lit _) = []
+    go (Core.App f a) = go f ++ go a
+    go (Core.Lam _ e) = go e
+    go (Core.Let (Core.NonRec _ rhs) body) = go rhs ++ go body
+    go (Core.Let (Core.Rec ps) body) = concatMap (go . snd) ps ++ go body
+    go (Core.Case s _ r alts) =
+        go s
+            ++ map varName (nonDetEltsUniqSet (tyCoVarsOfType r))
+            ++ concatMap (\(Core.Alt _ _ rhs) -> go rhs) alts
+    go (Core.Cast e _) = go e
+    go (Core.Tick _ e) = go e
+    go (Core.Type t) = map varName (nonDetEltsUniqSet (tyCoVarsOfType t))
+    go (Core.Coercion _) = []
+    go (Core.Pack _ w e) = map varName (nonDetEltsUniqSet (tyCoVarsOfType w)) ++ go e
+    go (Core.Unpack _ _ scrut body) = go scrut ++ go body
+
 -- | Split a 'Core.Rec' group into topological strongly connected components, tracking both variable (local and global) and @T:f@ dependencies.
 splitRecBinds :: [(Id, Core.CoreExpr)] -> [Core.CoreBind]
 splitRecBinds pairs = map toBind (stronglyConnComp nodes)
@@ -7577,7 +8070,7 @@ splitRecBinds pairs = map toBind (stronglyConnComp nodes)
         [ ( (v, rhs)
           , keyOf v
           , [ nm
-            | nm <- exprAllVarNames rhs
+            | nm <- exprAllVarNames rhs ++ exprTypeVarNames rhs
             , Map.member nm groupNames
             ]
                 ++ [ idName w
