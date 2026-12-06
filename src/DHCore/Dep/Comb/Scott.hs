@@ -1186,7 +1186,7 @@ typedStepToAritySafe ::
     foreach (sig :: Sig) (e :: Expr) ->
     HasType sig g e a ->
     PureRTerm (eraseTerm e) ->
-    Step sig e e' ->
+    Step sig g e e' ->
     OptStep (AritySafeStep sig) (eraseTerm e) (eraseTerm e')
 typedStepToAritySafe sig e d pe st = case st of
     SConField _ -> case er of
@@ -1267,7 +1267,7 @@ typedStepToAritySafe sig e d pe st = case st of
     SCaseMatchCastU -> OptOne (ASCase (LThere LHere) (LenCons (LenCons LenNil)))
     SCaseLitScrut _ -> case pe of {}
     SLitCase -> case pe of {}
-    SLitCaseCast -> case pe of {}
+    SLitCaseCast _ -> case pe of {}
     SCaseScrut st' -> case e of
         ECase e0 _ _ -> case pe of
             PRTCase pe0 _ -> case d of
@@ -1342,25 +1342,25 @@ typedStepToAritySafe sig e d pe st = case st of
     SCastMatch -> OptZero
     SCastLit -> OptZero
     SCastPack _ -> OptZero
-    SCastCon _ _ -> OptZero
+    SCastCon _ _ _ -> OptZero
     SCastNomR _ -> OptZero
     SCastRTrans _ -> OptZero
     SPushRApp -> OptZero
     SPushRAppR -> OptZero
-    SPushRTApp -> OptZero
-    SPushRTAppK -> OptZero
-    SPushRTAppArr -> OptZero
+    SPushRTApp _ -> OptZero
+    SPushRTAppK _ -> OptZero
+    SPushRTAppArr _ -> OptZero
     SPushRCoApp -> OptZero
     SPushRCoAppR -> OptZero
     SObservedFieldPack _ -> OptZero
-    SObservedFieldCast _ -> OptZero
+    SObservedFieldCast _ _ -> OptZero
     SSuspendPack _ _ -> OptZero
-    SSuspendCast _ _ -> OptZero
-    SPush _ _ -> case pe of
+    SSuspendCast _ _ _ -> OptZero
+    SPush _ _ _ _ _ -> case pe of
         PRTCon pslots -> case er of
             OptZero -> OptZero
             OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
-    SPushRCon _ _ -> case pe of
+    SPushRCon _ _ _ -> case pe of
         PRTCon pslots -> case er of
             OptZero -> OptZero
             OptOne rsBad -> case rValueNoStep (RVCon (pureSlotsReady pslots)) rsBad of {}
@@ -1369,7 +1369,7 @@ typedStepToAritySafe sig e d pe st = case st of
             EPack _ w _ -> case d of
                 TyObservedCase _ _ _ _ _ _ _ _ _ da -> case eraseObservedArmsLocal w (EObservedField schema orig cur) arms da of
                     Refl -> OptZero
-    SObservedCast _ -> case e of
+    SObservedCast _ _ -> case e of
         EObservedCase schema orig cur _ arms -> case schema of
             TExists _ k2 b2 -> case cur of
                 ECastR pk gamma -> case pk of
@@ -1386,7 +1386,7 @@ typedStepToAritySafe sig e d pe st = case st of
                      in case eraseSubstEs (Succ Zero) rep arms of
                             Refl -> case irrelSubstAltsLocal (Succ Zero) (eraseTerm (replE rep)) arms (AtIrrelType (EThere EHere)) da of
                                 Refl -> OptZero
-    SNestedCast _ -> case e of
+    SNestedCast _ _ -> case e of
         EUnpackNested ty2 cur _ arms -> case ty2 of
             TExists _ k2 inner -> case cur of
                 ECastR pk co -> case pk of
@@ -1404,7 +1404,7 @@ typedStepToAritySafe sig e d pe st = case st of
                 TyUnpackCase _ _ _ _ _ _ _ da -> case eraseSubstEs Zero (typeRepl w) arms of
                     Refl -> case irrelSubstAltsLocal Zero (eraseTerm (unreflect w)) arms (AtIrrelType EHere) da of
                         Refl -> OptZero
-    SOpenCaseCast _ -> case e of
+    SOpenCaseCast _ _ -> case e of
         EUnpackCase ty2 cur _ arms -> case ty2 of
             TExists _ k2 b2 -> case cur of
                 ECastR pk co -> case pk of
@@ -1425,10 +1425,10 @@ typedStepsToAritySafe ::
     foreach (e :: Expr) (e' :: Expr) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e e' ->
+    StepsTo sig [] e e' ->
     Star (AritySafeStep sig) (eraseTerm e) (eraseTerm e')
 typedStepsToAritySafe _ _ _ _ _ _ StarRefl = StarRefl
-typedStepsToAritySafe sig ws e e' d pe (StarStep st rest) = case stepTarget sig e st of
+typedStepsToAritySafe sig ws e e' d pe (StarStep st rest) = case stepTarget sig [] e st of
     Is e1 ->
         let d1 = preserve sig ws e d st
          in case typedStepToAritySafe sig e d pe st of
@@ -1443,7 +1443,7 @@ typedStepsToLam ::
     foreach (e :: Expr) (e' :: Expr) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e e' ->
+    StepsTo sig [] e e' ->
     LamStepsTo (rtermToLam sig (eraseTerm e)) (rtermToLam sig (eraseTerm e'))
 typedStepsToLam sig ws e e' d pe steps =
     scottSteps sig (eraseTerm e) (eraseTerm e') pe (typedStepsToAritySafe sig ws e e' d pe steps)

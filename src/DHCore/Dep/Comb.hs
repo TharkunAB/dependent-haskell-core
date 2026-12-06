@@ -342,7 +342,7 @@ typedToLamCon ::
     foreach (e :: Expr) (v :: Expr) (d :: Nat) (i :: Nat) (n' :: Nat) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e v ->
+    StepsTo sig [] e v ->
     eraseTerm v :~: RCon d i [] es ->
     conCount sig d :~: Succ n' ->
     LTNat i (Succ n') ->
@@ -378,7 +378,7 @@ typedToMhsCon ::
     foreach (e :: Expr) (v :: Expr) (d :: Nat) (i :: Nat) (n' :: Nat) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e v ->
+    StepsTo sig [] e v ->
     eraseTerm v :~: RCon d i [] [] ->
     conCount sig d :~: Succ n' ->
     LTNat i (Succ n') ->
@@ -436,7 +436,7 @@ mhsConIff ::
     foreach (e :: Expr) (v :: Expr) (d :: Nat) (j :: Nat) (n' :: Nat) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e v ->
+    StepsTo sig [] e v ->
     eraseTerm v :~: RCon d j [] [] ->
     conCount sig d :~: Succ n' ->
     LTNat j (Succ n') ->
@@ -455,7 +455,7 @@ mhsBoolIff ::
     foreach (e :: Expr) (v :: Expr) (d :: Nat) (j :: Nat) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e v ->
+    StepsTo sig [] e v ->
     eraseTerm v :~: RCon d j [] [] ->
     conCount sig d :~: Succ (Succ Zero) ->
     LTNat j (Succ (Succ Zero)) ->
@@ -475,7 +475,7 @@ typedToIotaCon ::
     foreach (e :: Expr) (v :: Expr) (d :: Nat) (i :: Nat) (n' :: Nat) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e v ->
+    StepsTo sig [] e v ->
     eraseTerm v :~: RCon d i [] [] ->
     conCount sig d :~: Succ n' ->
     LTNat i (Succ n') ->
@@ -498,7 +498,7 @@ typedToIotaViaSKCon ::
     foreach (e :: Expr) (v :: Expr) (d :: Nat) (i :: Nat) (n' :: Nat) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e v ->
+    StepsTo sig [] e v ->
     eraseTerm v :~: RCon d i [] [] ->
     conCount sig d :~: Succ n' ->
     LTNat i (Succ n') ->
@@ -558,7 +558,7 @@ iotaConIff ::
     foreach (e :: Expr) (v :: Expr) (d :: Nat) (j :: Nat) (n' :: Nat) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e v ->
+    StepsTo sig [] e v ->
     eraseTerm v :~: RCon d j [] [] ->
     conCount sig d :~: Succ n' ->
     LTNat j (Succ n') ->
@@ -577,7 +577,7 @@ iotaBoolIff ::
     foreach (e :: Expr) (v :: Expr) (d :: Nat) (j :: Nat) ->
     HasType sig [] e a ->
     PureRTerm (eraseTerm e) ->
-    StepsTo sig e v ->
+    StepsTo sig [] e v ->
     eraseTerm v :~: RCon d j [] [] ->
     conCount sig d :~: Succ (Succ Zero) ->
     LTNat j (Succ (Succ Zero)) ->
@@ -596,7 +596,7 @@ data ScottNatValue sig d k e where
         HasType sig [] e a ->
         PureRTerm (eraseTerm e) ->
         Is v ->
-        StepsTo sig e v ->
+        StepsTo sig [] e v ->
         eraseTerm v :~: RCon d Zero [] [] ->
         ScottNatValue sig d Zero e
     SNVSucc ::
@@ -604,7 +604,7 @@ data ScottNatValue sig d k e where
         PureRTerm (eraseTerm e) ->
         Is v ->
         Is m ->
-        StepsTo sig e v ->
+        StepsTo sig [] e v ->
         eraseTerm v :~: RCon d (Succ Zero) [TagTm] [eraseTerm m] ->
         ScottNatValue sig d k m ->
         ScottNatValue sig d (Succ k) e
@@ -1375,7 +1375,7 @@ decidePureSlots (TagRet : ord) (e : es) = case decidePureRTerm e of
 --------------------------------------------------------------------------------
 
 -- | Local alias for closed Dependent Core multi-step reduction.
-type CoreSteps sig = StepsTo sig
+type CoreSteps sig = StepsTo sig []
 
 -- | End-to-end typed Core -> deterministic head reduction to single leaf @ι@ for @True@.
 typedToIotaHaltTrueHead ::
