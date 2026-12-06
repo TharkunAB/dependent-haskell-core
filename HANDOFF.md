@@ -2,15 +2,16 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `6947566` (`11g` export withholding + `-O2` CSE
-alias unfolding + `UninterpTableIfaceApplyPanic` repro + standalone
-`.ohs` v4 `--bundle` + `--entry` tree-shaking + `-I`/`-i` search-path
-auto-discovery + Slice `9b-1` Step 3 `γ@ω` + `.ohs` Slice 4 + Slice
-`11d` Step 1 + Combinators Milestone 5a + Slice 11h + Named `.ohs` v4 +
-Slice `9b-1` Step 2; totality 5,544/5,544 across 122 modules with
-0/0/0; combined gate `#13533` 1,867 PASS / 0 FAIL, 812/812 at
-`-O0`/`-O2`, 0 `TyVarTrap`, self-host 2,049 checked / 0 failed / 1,715
-mutated rejected).
+`origin/main` includes `0acf2cc` (Appendix C `11d` independent proofs
++ machine-checked `C.83` counterexample + `11g` export withholding +
+`-O2` CSE alias unfolding + `UninterpTableIfaceApplyPanic` repro +
+standalone `.ohs` v4 `--bundle` + `--entry` tree-shaking + `-I`/`-i`
+search-path auto-discovery + Slice `9b-1` Step 3 `γ@ω` + `.ohs` Slice 4
++ Slice `11d` Step 1 + Combinators Milestone 5a + Slice 11h + Named
+`.ohs` v4 + Slice `9b-1` Step 2; totality 5,903/5,903 across 131
+modules with 0/0/0 on promoted compiler `240bbe92a7`; full gate
+`#13575` 1,881 PASS / 0 FAIL, 819/819 at `-O0`/`-O2`, 0 `TyVarTrap`,
+self-host 2,049 checked / 0 failed / 1,715 mutated rejected).
 
 Work on the local branches, in their planned order:
 
@@ -42,12 +43,19 @@ Work on the local branches, in their planned order:
     `SField`/`SRField` merge.
   - After that, Slices 11c and 11d follow on the same workstream.
 - **Appendix C (`11d`) independent proofs** (branch `team/meta`).
-  - In progress: machine-checked disproof of untyped `C.83` plus
-    independent Appendix C gaps (`C.5`, `C.6(6)/C.10(6)/C.35(6)/C.36(6)`
-    `WfCtx` lemmas, `C.52`, `C.11` strengthening, `C.12` scoping,
-    `C.75` canonical forms, `C.78`/`C.86` open `IrrelOnly` progress and
-    erasure, `C.20(1-2)` determinacy) in new modules under
-    `src/DHCore/Dep/AppendixC/`.
+  - Batch 1 is on `main` (`205a28e..0acf2cc`, 349/349 new values total,
+    `0/0/0`, `1,881 PASS / 0 FAIL` on `240bbe92a7`): machine-checked
+    disproof of untyped `C.83` (`C83Counterexample`), `C.5`,
+    `C.6(6)/C.10(6)/C.35(6)/C.36(6)` `WfCtx` lemmas (`ContextLemmas`),
+    `C.52` (`ParExt`), unconditional `C.11` strengthening across all 7
+    judgments (`Strengthen`), `C.12` erased & signature scoping plus
+    pre-`11c` raw coercion scoping counterexample (`Scoping`),
+    unconditional `C.20(1-2)` determinacy (`Determinacy`), unified
+    `C.75` canonical forms, and `C.78`/`C.86` open `IrrelOnly` progress
+    and erasure (`OpenEval`), re-exported via `DHCore.Dep.AppendixC`.
+  - Next (Batch 2): `C.90` ((Almost) Congruence), `C.32` (iterated
+    telescope instantiation `η@γ̄`), `C.39` (`dom(Δ) : Δ`), `C.76` (value
+    types), and `C.7`/`C.8` (subcontext lookup).
 - **`.ohs` imports** (branch `team/ohs`). Named `.ohs` v4 (Slices 1–3,
   `a0e84c9..1fec071`) and **Slice 4** (L1 transparent recursive groups,
   `274c8ae..8dca73d`) are on `main`:
