@@ -2,22 +2,23 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `75ca3e1` (**Slice `9b-1` Step 4: contextual
-`Step sig g` and unconditional Theorem `C.46` (`preserveOpen`) in
-arbitrary contexts, `-3,010` net lines deleted** + Form A declarations
-over slots — entire `.ohs` roadmap complete + `DHCore.{Check,Eval,Preservation}`
-`-O0` `patError` cleanup + pure `Bool` `DHCore.Check.accepts` +
-disentangled `scripts/emit-iota.sh` & `scripts/render-iota-htree.sh` +
-`scripts/import-selfhost.sh` synced to `dependent-libraries@8c28c58` +
-`repros/README.md` for `240bbe92a7` + Appendix C `11d` Batch 1 +
-`C.83` counterexample + `11g` export withholding + `-O2` CSE alias +
-standalone `.ohs` v4 `--bundle` + `-I`/`-i` + Slice `9b-1` Step 3 +
-`.ohs` Slice 4 + Combinators Milestone 5a + Slice 11h + Named `.ohs`
-v4; totality `#13663` 5,711/5,711 across 128 modules with 0/0/0 on
-promoted compiler `240bbe92a7`; combined gate `#13664` 1,882 PASS /
-0 FAIL, 827/827 at `-O0`/`-O2`, 0 `TyVarTrap`, self-host 90 runs /
-65 distinct modules / 2,088 checked / 0 failed / 1,685 mutated
-rejected).
+`origin/main` includes `bd118b6` (**Appendix C `11d` Batch 2: `C.7`,
+`C.8`, `C.24`–`C.26`, `C.32`, `C.39`, `C.76`, `C.90`** + Slice `9b-1`
+Step 4: contextual `Step sig g` and unconditional Theorem `C.46`
+(`preserveOpen`) in arbitrary contexts, `-3,010` net lines deleted +
+Form A declarations over slots — entire `.ohs` roadmap complete +
+`DHCore.{Check,Eval,Preservation}` `-O0` `patError` cleanup + pure
+`Bool` `DHCore.Check.accepts` + disentangled `scripts/emit-iota.sh` &
+`scripts/render-iota-htree.sh` + `scripts/import-selfhost.sh` synced to
+`dependent-libraries@8c28c58` + `repros/README.md` for `240bbe92a7` +
+Appendix C `11d` Batch 1 + `C.83` counterexample + `11g` export
+withholding + `-O2` CSE alias + standalone `.ohs` v4 `--bundle` +
+`-I`/`-i` + Slice `9b-1` Step 3 + `.ohs` Slice 4 + Combinators
+Milestone 5a + Slice 11h + Named `.ohs` v4; totality `#13701`
+5,937/5,937 across 133 modules with 0/0/0 on promoted compiler
+`d55a163b67`; full gate `#13702` 1,890 PASS / 0 FAIL, 831/831 at
+`-O0`/`-O2`, 0 `TyVarTrap`, self-host 90 runs / 65 distinct modules /
+2,089 checked / 0 failed / 1,688 mutated rejected).
 
 Work on the local branches, in their planned order:
 
@@ -68,9 +69,17 @@ Work on the local branches, in their planned order:
     unconditional `C.20(1-2)` determinacy (`Determinacy`), unified
     `C.75` canonical forms, and `C.78`/`C.86` open `IrrelOnly` progress
     and erasure (`OpenEval`), re-exported via `DHCore.Dep.AppendixC`.
-  - Next (Batch 2): `C.90` ((Almost) Congruence), `C.32` (iterated
-    telescope instantiation `η@γ̄`), `C.39` (`dom(Δ) : Δ`), `C.76` (value
-    types), and `C.7`/`C.8` (subcontext lookup).
+  - **Batch 2 is on `main` (`a4595d4..bd118b6`, +5 modules, +226 total
+    values, 5,937/5,937 across 133 modules 0/0/0, full gate `#13702`
+    `1,890 PASS / 0 FAIL` on `d55a163b67`):** `C.7`/`C.8`
+    subcontext-returning lookups (`SubcontextLookup`), `C.39` identity
+    telescopes + `C.24`–`C.26` heterogeneous vector snoc/append +
+    `C.32` telescope coercion instantiation (`Telescopes`,
+    `Telescopes.IdSubst`), `C.76` bare/cast value types & head
+    consistency (`ValueTypes`), and `C.90` nominal congruence lifting
+    (`Congruence`).
+  - Remaining Appendix C gaps wait on Slice `9b` completion and `11c`
+    (regularity); `team/meta` parked cleanly until then (or Batch 3).
 - **`.ohs` imports** (branch `team/ohs`). Named `.ohs` v4 (Slices 1–3,
   `a0e84c9..1fec071`) and **Slice 4** (L1 transparent recursive groups,
   `274c8ae..8dca73d`) are on `main`:
