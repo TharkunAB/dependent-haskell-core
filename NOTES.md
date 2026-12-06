@@ -1745,3 +1745,30 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
     and the iterated-substitution equivalence (`BoundedTm4`, `iterDist*4`,
     `substParamsEqIterTm4`) once on `Tm4 SynTag`, retiring monomorphic `IsList`
     in favour of `DHCore.Dep.Sig.Is`.
+* **Generic scope-indexed syntax transport (Desc Stage 3, `DHCore.Dep.Indexed.Desc`):**
+  `DHCore.Dep.Indexed.Syntax`, `DHCore.Dep.Indexed.Desc`, and
+  `DHCore.Dep.Indexed.View` retire all remaining code generators
+  (`scripts/GenDep/Indexed.hs`, `scripts/GenDep/Syntax.hs`, and
+  `scripts/gen-dep.hs`, 1,327 generator lines deleted) and replace the
+  generated bodies of `DHCore.Dep.Indexed`, `Indexed.Fixed`,
+  `Indexed.Operations`, `Indexed.Params`, `Scoped`, and
+  `Params.indexedBounded*` with generic `STm4` transport (zero generated
+  modules remain in the repository, zero downstream proof churn, `0 TyVarTrap`).
+  - `DHCore.Dep.Indexed.Syntax` keeps the concrete scope-indexed datatypes and
+    `forgetK`..`forgetEs` separate from `STm4` so downstream `SourceTable`s
+    never pull internal descriptor datatypes into their transitive closure.
+  - `DHCore.Dep.Indexed.Desc` defines `STm4 tag s`, `SArg4 tag s`, `SRepl4 tag s`,
+    and `SImage4`..`SArgsImage4` (using direct `foreach` fields rather than
+    `Is` wrappers for strict positivity across polymorphic `tag`) and proves
+    `elaborate*4`, `sfixedBound*4`, `srecover*4`, `sshift*4`/`forgetSShift*4`,
+    `ssubst*4`/`forgetSSubst*4`, and `ssize*4` once generically.
+  - `DHCore.Dep.Indexed.View` bridges concrete scoped syntax and `STm4 SynTag`
+    via `toSDesc*` (using explicit `:` chains so `-O1`/`-O2` rewrite rules do
+    not desugar list literals into `build` lambdas across GADT casts) and a
+    two-pass structural fold (`fromSDescNode`/`fromDescNode` + non-recursive
+    `fromSDescTag`/`fromDescTag` over total positional getters `atArg0`..`atArg5`),
+    giving linear proof size and 100% structural totality.
+  - `DHCore.Dep.Indexed.Operations` re-exports `shiftK`..`shiftEs` without
+    `(..)` so `DHCore.Dep.Indexed.Context` stays free of `STm4` in its public
+    source-table closure while all callers continue to transport via
+    `forgetShift*` and `forgetSubst*`.

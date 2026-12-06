@@ -1915,8 +1915,25 @@ the generated modules retire in three stages:
   `scripts/GenDep/Fresh.hs`, and `scripts/GenDep/Params.hs`, moving
   `renderScoped` to `scripts/GenDep/Indexed.hs`, and removing the `lemmas`,
   `fresh`, `eq`, and `params` targets from `scripts/gen-dep.hs`.
-- **Stage 3 (`Indexed`, `Indexed/Fixed`, `Indexed/Operations`, `Indexed/Params`,
-  `Scoped`):** Planned after Stage 2.
+- **Stage 3 (`DHCore.Dep.Indexed.Syntax`, `Indexed.Desc`, `Indexed.View`,
+  `Indexed`, `Indexed.Fixed`, `Indexed.Operations`, `Indexed.Params`,
+  `Scoped`, `Params`):** Done.
+  `DHCore.Dep.Indexed.Syntax` owns the concrete scope-indexed AST (`Kind`,
+  `Ty`, `Co`, `RCo`, `RArg`, `Expr`), `forgetK`..`forgetEs`, and `Image*` so
+  `T:forget*` tables stay free of internal descriptor datatypes.
+  `DHCore.Dep.Indexed.Desc` defines the scope-indexed four-variable-sort spine
+  (`STm4 tag s`, `SArg4 tag s`, `SRepl4 tag s`) and proves elaboration,
+  boundary fixed-point/recovery, bounded weakening, bounded substitution, and
+  deep forcing once generically (`0 TyVarTrap`). `DHCore.Dep.Indexed.View`
+  bridges `Indexed.Syntax` and `STm4 SynTag` using explicit cons lists in
+  `toSDesc*` (avoiding `-O1`/`-O2` list-literal `build` fusion across GADT
+  casts) and a two-pass structural fold (`fromSDescNode`/`fromDescNode`) for
+  100% linear totality. `Indexed`, `Indexed.Fixed`, `Indexed.Operations`,
+  `Indexed.Params`, `Scoped`, and `Params.indexedBounded*` transport their
+  public APIs through `STm4` (with `Operations` withholding `shift*` source
+  tables so `Indexed.Context` stays free of descriptor types), deleting
+  `scripts/GenDep/Indexed.hs`, `scripts/GenDep/Syntax.hs`, and
+  `scripts/gen-dep.hs` (zero generated modules left in the repository).
 
 ## Compiler limitations that shape the design
 
