@@ -39,7 +39,7 @@ import DHCore.Dep.PrimCase (validKeys)
 import DHCore.Dep.Retained (mkRetFun, sameRetVis)
 import DHCore.Dep.ScopedSelector (Certificate (..), certifySelector)
 import DHCore.Dep.ScopedSelector.Call (Prefixes (..), prefixes)
-import DHCore.Dep.Sig (envTysFrom, galtTy, slotOrder)
+import DHCore.Dep.Sig (composeRole, envTysFrom, galtTy, nominalParams, revRoles, rolesOf, slotOrder)
 import DHCore.Dep.Syntax (Arg (..), Co (..), ConSpine (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), SlotTag (..), Ty (..), instCo, instRCo, instTm, instTy, reflect, revTys, shiftCo, shiftE, shiftEs, shiftKind, shiftRArg, shiftRCo, shiftTy, substE, substEs, substParams, substParamsD, substTy, tConApp, tConSpine, termRepl, typeRepl, unmatchableTy, unreflect)
 import qualified DHCore.Dep.Syntax as Syn (tyArgs)
 import DHCore.Dep.Typing (Con (..), Decl (..), Eqn (..), Sig, Slot (..), rigidHead)
@@ -88,7 +88,7 @@ import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
 import GHC.Types.Tickish (CoreTickish, GenTickish (Breakpoint), tickishHasSoftScope)
 import GHC.Types.Unique (hasKey)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
-import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, isTyVar, tyVarKind, varType)
+import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, isTyVar, tyVarKind, varName, varType)
 import qualified GHC.Types.Var as Var
 import GHC.Types.Var.Env (mkInScopeSet)
 import GHC.Types.Var.Set (elemVarSet, isEmptyVarSet)
@@ -242,6 +242,23 @@ data UpstreamEnv = UpstreamEnv
 emptyUpstreamEnv :: UpstreamEnv
 emptyUpstreamEnv = UpstreamEnv [] IntMap.empty []
 
+{- | A top-level value slot abstracted as a leading 'KTy' parameter of a declaration.
+See Note [Form A declarations over slots].
+-}
+data DeclSlot
+    = DeclSlotId !Id !ModuleName !String
+    | DeclSlotUp !ModuleName !String !Ty
+
+-- | Canonical key of a declaration slot, used for deduplication and topological tie-breaking.
+declSlotKey :: DeclSlot -> (ModuleName, String)
+declSlotKey (DeclSlotId _ m occ) = (m, occ)
+declSlotKey (DeclSlotUp m occ _) = (m, occ)
+
+-- | Binder representing a declaration slot inside a declaration telescope.
+declSlotBnd :: DeclSlot -> Bnd
+declSlotBnd (DeclSlotId v _ _) = BVar v
+declSlotBnd (DeclSlotUp m occ ty) = BUpSlot m occ ty
+
 -- | The state of the importer, as in "DHCore.Import", keyed by canonical 'DeclKey'.
 data St = St
     { stModuleName :: !ModuleName
@@ -277,6 +294,14 @@ data St = St
     {- ^ Memoized reachability from an external identifier to a withheld or
     uninterpreted identifier through interface unfoldings. See Note
     [Withheld bodies].
+    -}
+    , stTopEnv :: [Bnd]
+    {- ^ Top-level binder environment at the current upstream row or binding
+    group. See Note [Form A declarations over slots].
+    -}
+    , stDeclSlots :: IntMap.IntMap [DeclSlot]
+    {- ^ Leading 'KTy' value-slot parameters of each translated or seeded
+    declaration index. See Note [Form A declarations over slots].
     -}
     }
 
@@ -649,6 +674,7 @@ data Bnd
     | BSharedUnfold Name Ty Expr
     | BSharedApplied Name Int [AppliedArg] Expr
     | BUpDef Id Int Expr
+    | BUpSlot ModuleName String Ty
     | BTransparent (Maybe Name) Ty Expr
 
 -- | The de Bruijn index of a binder.
@@ -662,6 +688,7 @@ indexOf v = findIndex is
     is (BUnitJoin w) = w == v
     is (BDef w _ _) = w == v
     is (BUpDef w _ _) = w == v
+    is BUpSlot{} = False
     is (BGroup _ members) = any ((== v) . fst) members
     is (BDefGroup w _ _ _ _ _) = w == v
     is (BRefinement _ _) = False
@@ -729,11 +756,19 @@ varRef env v = case bndOf v env of
             st0 <- M (\s -> Right (s, s))
             when (stInType st0 && isWithheldOrUninterp (stExt st0) v) $
                 failM ("withheld or uninterpreted function in a type: " ++ pp v)
-            case Map.lookup (idName v) (stLocalDefs st0) of
-                Just (f, rhs, isRec) -> do
-                    when (length (stSeen st0) >= 8) $ failM ("local unfolding depth limit exceeded: " ++ pp v)
-                    inlineDef env f rhs isRec
-                Nothing -> inlineExt env v
+            case bndOf v (stTopEnv st0) of
+                Just (_, BUpDef _ _ body) ->
+                    if isJust (I.elaborateE Zero Zero body)
+                        then pure body
+                        else failM ("open pinned upstream definition in a declaration: " ++ pp v)
+                _ -> case Map.lookup (idName v) (stLocalDefs st0) of
+                    Just (f, rhs, isRec) -> do
+                        when
+                            (stInType st0 && isJust (sourceTableId_maybe f) && not (idName f `Set.member` stPinnedDefs st0))
+                            (failM ("unpinned local source-table function not in scope in a type: " ++ pp f))
+                        when (length (stSeen st0) >= 8) $ failM ("local unfolding depth limit exceeded: " ++ pp v)
+                        inlineDef env f rhs isRec
+                    Nothing -> inlineExt env v
 
 {- | Resolve a term identifier in type position ('R.TermVarTy', 'R.TermAppTy',
 'R.TermAppCo'). In-scope variables resolve through 'varRef' (where a
@@ -2298,31 +2333,37 @@ trTyBridge envC envO eqs t
                     mf <- sourceFun envO tc
                     case mf of
                         Just _ -> bridgeTerm envC envO eqs t
-                        Nothing | isTypeFamilyTyCon tc -> do
-                            let mask = maskOf tc args
-                            f <- tyConIndexMasked tc mask
-                            CoFamilyCong (nat f) <$> mapM (trTyBridge envC envO eqs) (unmasked mask args)
+                        Nothing
+                            | isJust (lookupUpSlotTc envO tc) -> bridgeTerm envC envO eqs t
+                            | isTypeFamilyTyCon tc -> do
+                                let mask = maskOf tc args
+                                (f, declSlots) <- tyConInfoMasked tc mask
+                                slotCos <- mapM (slotBridgeCo envC envO) declSlots
+                                CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trTyBridge envC envO eqs) (unmasked mask args)
                         Nothing -> case isPromotedDataCon_maybe tc of
                             Just dc | isVanillaDataCon dc && not (retainedTele dc) -> do
                                 let dtc = dataConTyCon dc
                                     ntvs = length (tyConTyVars dtc)
                                     (paramArgs, fieldArgs) = splitAt ntvs args
                                     mask = maskOf dtc paramArgs
-                                d <- tyConIndexMasked dtc mask
-                                slots <- trSlotsMasked mask dc
+                                (d, declSlots) <- tyConInfoMasked dtc mask
+                                slots <- trSlotsMasked declSlots mask dc
                                 if any isPrimSlot slots
                                     then bridgeTerm envC envO eqs t
                                     else do
-                                        tsC <- mapM (trTy envC) (unmasked mask paramArgs)
-                                        tsO <- mapM (trTy envO) (unmasked mask paramArgs)
+                                        slotTsC <- mapM (slotArgIn envC) declSlots
+                                        slotTsO <- mapM (slotArgIn envO) declSlots
+                                        tsC <- (slotTsC ++) <$> mapM (trTy envC) (unmasked mask paramArgs)
+                                        tsO <- (slotTsO ++) <$> mapM (trTy envO) (unmasked mask paramArgs)
                                         if tsC == tsO
                                             then CoPro (nat d) (nat (dataConTag dc - 1)) tsO <$> mapM (trTyBridge envC envO eqs) fieldArgs
                                             else bridgeTerm envC envO eqs t
                             Just _ -> bridgeTerm envC envO eqs t
                             Nothing -> do
                                 let mask = maskOf tc args
-                                d <- tyConIndexMasked tc mask
-                                CoCon (nat d) <$> mapM (trTyBridge envC envO eqs) (unmasked mask args)
+                                (d, declSlots) <- tyConInfoMasked tc mask
+                                slotCos <- mapM (slotBridgeCo envC envO) declSlots
+                                CoCon (nat d) . (slotCos ++) <$> mapM (trTyBridge envC envO eqs) (unmasked mask args)
                 R.AppTy f a
                     | not (isTermApp f) && isTypeRetGhcKind (typeKind f) ->
                         CoApp <$> trTyBridge envC envO eqs f <*> trTyBridge envC envO eqs a
@@ -2621,57 +2662,86 @@ resolveTransparent sig env fTy fVar startVal = go (Set.singleton startVal)
 unfoldSharedAxiom :: [Bnd] -> R.Type -> R.Type -> M (Maybe Co)
 unfoldSharedAxiom env (R.TyConApp tc args) r = inTypeContext $ do
     mf <- sourceFun env tc
-    f <- maybe (failM "not a source-table function") pure mf
-    sig <- currentSig
-    fExpr <- varRef env f
-    right <- trTy env r
-    appliedRes <- case findSharedApplied (idName f) 0 env of
-        Just (iApp, fLvl, argSpecs, finalBodyStored)
-            | EVar fIdx <- fExpr
-            , natToInt fIdx == length env - 1 - fLvl -> do
-                mInstTys <- matchAppliedArgs env (idType f) args argSpecs
-                case mInstTys of
-                    Just instTys -> do
-                        let m = length instTys
-                            cApplied = CoNth (Succ Zero) (foldl (\acc t -> CoInst acc (CoRefl t)) (CoVar (nat iApp)) instTys)
-                            instBody =
-                                foldl
-                                    (\acc (remAfter, t) -> substE (nat remAfter) (typeRepl (shiftTyN remAfter t)) acc)
-                                    (shiftByE (iApp + 1) m finalBodyStored)
-                                    (zip [m - 1, m - 2 .. 0] instTys)
-                        case joinWithGroupMembers sig env joinCall (reflect instBody) right of
-                            Just cRest -> pure (Just (if cRest == CoRefl right then cApplied else CoTrans cApplied cRest))
+    case mf of
+        Nothing
+            | Just (valIdx, upTy) <- lookupUpSlotTc env tc
+            , valIdx > 0
+            , BTransparent Nothing fTy0 body0 <- env !! (valIdx - 1) -> do
+                sig <- currentSig
+                right <- trTy env r
+                let ieq = valIdx - 1
+                    shiftAmt = ieq + 2
+                    fTy = shiftTyN shiftAmt fTy0
+                    body = shiftEN shiftAmt body0
+                    cEq = CoVar (nat ieq)
+                    fVar = EVar (nat valIdx)
+                (fTy', rhsInEnv, cUnfold) <- resolveTransparent sig env fTy fVar valIdx body cEq
+                lhsExpr <- applyCallArgsKernelTy env upTy fVar args
+                wrapBody <- applyCallArgsKernelTy (BAnon : env) (shiftTy Zero upTy) (EVar Zero) args
+                let wrap = ELamR Specified fTy' wrapBody
+                unfoldedExpr <- maybe (failM "shared unfold beta step failed") pure (stepExpr sig (EApp wrap rhsInEnv))
+                case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right of
+                    Just cRest -> do
+                        let cHead =
+                                chainTrans
+                                    [ CoSym (CoStep (EApp wrap fVar) lhsExpr)
+                                    , CoCall wrap [cUnfold]
+                                    , CoStep (EApp wrap rhsInEnv) unfoldedExpr
+                                    ]
+                        pure (Just (if cRest == CoRefl right then cHead else CoTrans cHead cRest))
+                    Nothing -> failM "shared unfold did not join"
+        Nothing -> failM "not a source-table function"
+        Just f -> do
+            sig <- currentSig
+            fExpr <- varRef env f
+            right <- trTy env r
+            appliedRes <- case findSharedApplied (idName f) 0 env of
+                Just (iApp, fLvl, argSpecs, finalBodyStored)
+                    | EVar fIdx <- fExpr
+                    , natToInt fIdx == length env - 1 - fLvl -> do
+                        mInstTys <- matchAppliedArgs env (idType f) args argSpecs
+                        case mInstTys of
+                            Just instTys -> do
+                                let m = length instTys
+                                    cApplied = CoNth (Succ Zero) (foldl (\acc t -> CoInst acc (CoRefl t)) (CoVar (nat iApp)) instTys)
+                                    instBody =
+                                        foldl
+                                            (\acc (remAfter, t) -> substE (nat remAfter) (typeRepl (shiftTyN remAfter t)) acc)
+                                            (shiftByE (iApp + 1) m finalBodyStored)
+                                            (zip [m - 1, m - 2 .. 0] instTys)
+                                case joinWithGroupMembers sig env joinCall (reflect instBody) right of
+                                    Just cRest -> pure (Just (if cRest == CoRefl right then cApplied else CoTrans cApplied cRest))
+                                    Nothing -> pure Nothing
                             Nothing -> pure Nothing
-                    Nothing -> pure Nothing
-        _ -> pure Nothing
-    case appliedRes of
-        Just co -> pure (Just co)
-        Nothing -> do
-            (fTy, rhsInEnv, cUnfold) <- case findSharedUnfold (idName f) 0 env of
-                Just (ieq, fTy, rhs0) -> pure (fTy, shiftEN (ieq + 1) rhs0, CoVar (nat ieq))
-                Nothing -> case findTransparent (idName f) 0 env of
-                    Just (ieq, fTy0, body0) ->
-                        let shiftAmt = ieq + 2
-                            fTy = shiftTyN shiftAmt fTy0
-                            body = shiftEN shiftAmt body0
-                            cEq = CoVar (nat ieq)
-                            fVar = EVar (nat (ieq + 1))
-                         in resolveTransparent sig env fTy fVar (ieq + 1) body cEq
-                    Nothing -> failM "no pre-proved shared unfolding in scope"
-            lhsExpr <- applyCallArgs env (idType f) fExpr args
-            wrapBody <- applyCallArgs (BAnon : env) (idType f) (EVar Zero) args
-            let wrap = ELamR Specified fTy wrapBody
-            unfoldedExpr <- maybe (failM "shared unfold beta step failed") pure (stepExpr sig (EApp wrap rhsInEnv))
-            case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right of
-                Just cRest -> do
-                    let cHead =
-                            chainTrans
-                                [ CoSym (CoStep (EApp wrap fExpr) lhsExpr)
-                                , CoCall wrap [cUnfold]
-                                , CoStep (EApp wrap rhsInEnv) unfoldedExpr
-                                ]
-                    pure (Just (if cRest == CoRefl right then cHead else CoTrans cHead cRest))
-                Nothing -> failM "shared unfold did not join"
+                _ -> pure Nothing
+            case appliedRes of
+                Just co -> pure (Just co)
+                Nothing -> do
+                    (fTy, rhsInEnv, cUnfold) <- case findSharedUnfold (idName f) 0 env of
+                        Just (ieq, fTy, rhs0) -> pure (fTy, shiftEN (ieq + 1) rhs0, CoVar (nat ieq))
+                        Nothing -> case findTransparent (idName f) 0 env of
+                            Just (ieq, fTy0, body0) ->
+                                let shiftAmt = ieq + 2
+                                    fTy = shiftTyN shiftAmt fTy0
+                                    body = shiftEN shiftAmt body0
+                                    cEq = CoVar (nat ieq)
+                                    fVar = EVar (nat (ieq + 1))
+                                 in resolveTransparent sig env fTy fVar (ieq + 1) body cEq
+                            Nothing -> failM "no pre-proved shared unfolding in scope"
+                    lhsExpr <- applyCallArgs env (idType f) fExpr args
+                    wrapBody <- applyCallArgs (BAnon : env) (idType f) (EVar Zero) args
+                    let wrap = ELamR Specified fTy wrapBody
+                    unfoldedExpr <- maybe (failM "shared unfold beta step failed") pure (stepExpr sig (EApp wrap rhsInEnv))
+                    case joinWithGroupMembers sig env joinCall (reflect unfoldedExpr) right of
+                        Just cRest -> do
+                            let cHead =
+                                    chainTrans
+                                        [ CoSym (CoStep (EApp wrap fExpr) lhsExpr)
+                                        , CoCall wrap [cUnfold]
+                                        , CoStep (EApp wrap rhsInEnv) unfoldedExpr
+                                        ]
+                            pure (Just (if cRest == CoRefl right then cHead else CoTrans cHead cRest))
+                        Nothing -> failM "shared unfold did not join"
   where
     findSharedApplied _ _ [] = Nothing
     findSharedApplied nm i (BSharedApplied k fLvl specs body : _) | k == nm = Just (i, fLvl, specs, body)
@@ -2969,10 +3039,701 @@ maskOfCos tc cos = do
         failM ("non-reflexive Type argument in coercion for " ++ pp tc)
     pure maskL
 
--- | The signature index of a datatype or newtype with the given kind-instantiation mask.
-tyConIndexMasked :: TyCon -> [Maybe R.Type] -> M Int
-tyConIndexMasked tc _ | tc == matchabilityTyCon = failM "generic datatype operation on Matchability"
-tyConIndexMasked tc mask = do
+{- Note [Form A declarations over slots]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A declaration in the kernel signature ('MkDecl', 'MkNewDecl', 'MkFamilyDecl')
+must be closed. It cannot refer to free variables of the module telescope.
+When a datatype, newtype, or type family refers to top-level value slots
+(transparent local source-table functions or upstream @--dep@ bindings), the
+importer abstracts those slots as leading 'KTy' parameters of the declaration
+(Form A in PLAN.md).
+
+  1. Slot discovery ('computeDeclSlots'). Start from the parameter kinds and
+     constructor, newtype, or family types of the declaration, specialized by
+     its kind mask. Collect all transitively reachable top-level value slots
+     in 'stTopEnv' (both matched 'BVar' rows and lazy-EPS unmatched 'BUpSlot'
+     rows). Stop at already-known declarations in 'stDeclSlots' and at seeded
+     zero-slot declarations in 'stDecls'. Pinned functions ('stPinnedDefs',
+     'BDef', 'BUpDef') and external non-@--dep@ functions stay inlined instead
+     of becoming slots.
+  2. Canonical order and ABI stability. Order the discovered slots
+     topologically by slot-type dependencies, and break ties by
+     @(ModuleName, OccName)@. Reordering two independent upstream functions
+     keeps the declaration AST and its ABI hash identical. Because the
+     declaration only records the 'KTy' type of each slot (never its body),
+     editing a transparent function's body keeps the declaration ABI hash and
+     all 'SlotVal'-only downstream clients valid, while invalidating 'SlotEq'
+     clients that reduce the function.
+  3. Leading parameters and use sites. Prepend the slot 'KTy' kinds before the
+     unmasked GHC parameters in 'MkDecl', 'MkNewDecl', and 'MkFamilyDecl'.
+     Prepend the in-scope slot arguments at every use site ('TCon', 'TPro',
+     'TFam', 'ECon', 'CoCon', 'CoPro', 'CoFamily', 'CoFamilyCong', 'RCoCon',
+     'RCoNew', 'trCase', 'trCaseR', class selectors, and 'trTyBridge'). Shift
+     nominal 'SelTyCon' indices by the slot count ('selTyConIndex'). For
+     'RCoCon', compute the least sound kernel role of each leading slot
+     parameter ('inferSigRoles', matching "DHCore.Dep.Roles") so reflexive
+     slot arguments use 'RANom', 'RARep', or 'RAPhant' as required.
+  4. Fast-path pin for declarations needing reduction (Open Point 2a). A
+     constructor or equation can embed a @D:T:f@ axiom cast inside 'R.CastTy'
+     or 'R.CoercionTy' (detected by 'typeCoRuleTyCons'). Because 'MkDecl' has
+     no coercion parameter ('ECoer') yet, 'pinnedSourceDefs' keeps those
+     'declCoRoots' pinned as 'BDef' copies (0 occurrences across all 81
+     self-host modules). Removing this fast-path pin requires adding 'ECoer'
+     parameters to 'MkDecl' (tracked in PLAN.md).
+  5. Upstream @.ohs@ cross-check. When 'tyConInfoMasked' sees a declaration
+     seeded from 'ueSig' whose slot list is not yet cached, it compares the
+     seeded parameter count with the unmasked GHC parameter count. If extra
+     leading parameters exist, it computes and caches the slot list and checks
+     that the leading 'slotKs' match 'ueSig' exactly.
+-}
+
+{- Note [Form A family slot ordering]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'DHCore.Dep.Family.Equation.patternArgs' numbers pattern captures left-to-right
+starting at de Bruijn index 0, whereas 'paramCtx' indexes its binder kind list
+from the right (most recent binder at index 0).
+
+For a Form A type family with @p@ leading slots, 'trFamilyRule' prepends
+@replicate p Capture@ before the original patterns, places @reverse slotKs@
+after the original capture kinds (@allBinds = origKs ++ reverse slotKs@), and
+translates the RHS in @map declSlotBnd declSlots ++ origEnv@. At each reduction
+site, 'trRegisteredAxiom' supplies @origArgs ++ reverse slotArgs@ as the
+capture arguments and @slotArgs ++ origLhs@ as the LHS arguments.
+
+Because 'origKs' precedes 'reverse slotKs' in 'allBinds', and 'reverse slotKs'
+reverses the slot telescope:
+
+  * every slot kind in 'slotKs' must be closed (no slot kind mentions an
+    earlier slot);
+  * every family parameter kind and branch capture kind must be independent of
+    the leading slots.
+
+When either condition fails, 'trDeclMasked' and 'trFamilyRule' fail closed
+without pinning the slot. Supporting dependent family parameter or slot kinds
+requires aligning 'DHCore.Dep.Family.Equation.patternArgs' with 'paramCtx'
+right-to-left binder order in the kernel (see PLAN.md, Slice 9c).
+-}
+
+{- | Collect 'R.AxiomCo' rule type constructors occurring inside 'R.CastTy' or
+'R.CoercionTy' nodes of a GHC type. See Note [Form A declarations over slots].
+-}
+typeCoRuleTyCons :: R.Type -> [TyCon]
+typeCoRuleTyCons t
+    | Just t' <- coreView t = typeCoRuleTyCons t'
+typeCoRuleTyCons t = case t of
+    R.CastTy inner co -> typeCoRuleTyCons inner ++ coTyCons False co
+    R.CoercionTy co -> coTyCons False co
+    R.AppTy f a -> typeCoRuleTyCons f ++ typeCoRuleTyCons a
+    R.TyConApp _ ts -> concatMap typeCoRuleTyCons ts
+    R.FunTy _ m mult a b -> concatMap typeCoRuleTyCons [m, mult, a, b]
+    R.ForAllTy m (Bndr b _) body -> typeCoRuleTyCons m ++ typeCoRuleTyCons (varType b) ++ typeCoRuleTyCons body
+    R.DepFunTy _ b body -> typeCoRuleTyCons (idType b) ++ typeCoRuleTyCons body
+    R.DepDictTy b body -> typeCoRuleTyCons (idType b) ++ typeCoRuleTyCons body
+    R.ExistsTy _ v body -> typeCoRuleTyCons (tyVarKind v) ++ typeCoRuleTyCons body
+    R.TermAppTy _ a -> typeCoRuleTyCons a
+    R.ClassAppTy _ ts d a k -> concatMap typeCoRuleTyCons (d : a : k : ts)
+    R.TyVarTy{} -> []
+    R.TermVarTy{} -> []
+    R.LitTy{} -> []
+
+-- | Whether a translated kind has no free variables.
+isClosedKind :: Kind -> Bool
+isClosedKind k = isJust (I.elaborateTy Zero Zero (TAll unmatchableTy k TMatchability))
+
+-- | Parameter kinds of any kernel declaration.
+declParamKinds :: Decl -> [Kind]
+declParamKinds (MkDecl ks _) = ks
+declParamKinds (MkNewDecl ks _) = ks
+declParamKinds (MkFamilyDecl ks _ _) = ks
+
+-- | Remap free variables of a kernel type from a base environment of length @nBase@ to a new slot environment of length @kNew@.
+remapTy :: Int -> Int -> IntMap.IntMap Int -> Ty -> M Ty
+remapTy nBase kNew slotMap t0
+    | isClosedTy t0 = pure t0
+    | otherwise = foldM step (shiftTyN kNew t0) [nBase - 1, nBase - 2 .. 0]
+  where
+    step acc oldIdx =
+        let curIdx = oldIdx + kNew
+         in case IntMap.lookup oldIdx slotMap of
+                Just newIdx -> pure (substTy (nat curIdx) (termRepl (EVar (nat newIdx))) acc)
+                Nothing
+                    | freshFlagTy (nat curIdx) acc -> pure (substTy (nat curIdx) (typeRepl unmatchableTy) acc)
+                    | otherwise -> failM "upstream slot type mentions a binding outside the declaration slots"
+
+-- | Look up a source-table family @T:f@ against unmatched upstream 'BUpSlot' rows in scope.
+lookupUpSlotTc :: [Bnd] -> TyCon -> Maybe (Int, Ty)
+lookupUpSlotTc env tc
+    | not (isTypeFamilyTyCon tc) = Nothing
+    | otherwise = do
+        let tcNm = tyConName tc
+        occ <- stripPrefix "T:" (getOccString tcNm)
+        m <- moduleNameString . moduleName <$> nameModule_maybe tcNm
+        go 0 m occ env
+  where
+    go _ _ _ [] = Nothing
+    go i m occ (BUpSlot m' occ' ty : _)
+        | m' == m && occ' == occ = Just (i, ty)
+    go i m occ (_ : rest) = go (i + 1) m occ rest
+
+-- | Apply type-level call arguments guided by a kernel function type (for unmatched 'BUpSlot' rows).
+applyCallArgsKernelTy :: [Bnd] -> Ty -> Expr -> [R.Type] -> M Expr
+applyCallArgsKernelTy _ _ acc [] = pure acc
+applyCallArgsKernelTy env fTy acc (arg : rest) = case fTy of
+    TAll _ _ body -> do
+        t' <- trTy env arg
+        applyCallArgsKernelTy env body (ETApp acc t') rest
+    TPi _ _ body -> do
+        e' <- tyExpr env arg
+        applyCallArgsKernelTy env body (EApp acc e') rest
+    TArr _ _ body -> do
+        e' <- tyExpr env arg
+        applyCallArgsKernelTy env body (EApp acc e') rest
+    _ -> failM "unexpected kernel type in upstream slot call"
+
+-- | Translate a nominal coercion over an unmatched 'BUpSlot' source-table family into 'CoCall'.
+trCallCoKernelTy :: [Bnd] -> R.Coercion -> Expr -> Ty -> [R.Coercion] -> M Co
+trCallCoKernelTy env whole = go
+  where
+    go acc (TAll _ _ body) (c : rest) = do
+        unless (isReflCo c) $
+            failM ("non-reflexive type argument of a function coercion: " ++ pp whole)
+        let Pair l _ = coercionKind c
+        t' <- trTy env l
+        go (ETApp acc t') body rest
+    go acc _ rest
+        | any isReflTypeArg rest = failM ("a reflexive Type-kinded argument of a function coercion: " ++ pp whole)
+        | otherwise = CoCall acc <$> mapM (trCo env) rest
+
+-- | Resolve one Form A declaration slot to its argument type in @env@.
+slotArgIn :: [Bnd] -> DeclSlot -> M Ty
+slotArgIn env (DeclSlotId v _ _) = case bndOf v env of
+    Just (i, BVar _) -> pure (TVar (nat i))
+    Just (i, BGroup _ members) -> case elemIndex v (map fst members) of
+        Just j -> pure (reflect (groupProj i (map (shiftTyN (i + 1) . snd) members) j))
+        Nothing -> failM ("importer bug: missing declaration slot in group: " ++ pp v)
+    _ -> failM ("declaration slot not in scope: " ++ pp v)
+slotArgIn env (DeclSlotUp m occ _) =
+    case findIndex (\case BUpSlot m' occ' _ -> m' == m && occ' == occ; _ -> False) env of
+        Just i -> pure (TVar (nat i))
+        Nothing -> failM ("upstream declaration slot not in scope: " ++ m ++ "." ++ occ)
+
+-- | Nominal bridge coercion for a Form A declaration slot across a sharing wrapper.
+slotBridgeCo :: [Bnd] -> [Bnd] -> DeclSlot -> M Co
+slotBridgeCo envC envO slot = do
+    tC <- slotArgIn envC slot
+    tO <- slotArgIn envO slot
+    if tC == tO
+        then pure (CoRefl tO)
+        else failM "varying declaration slot in wrapper type bridge"
+
+-- | Pure least sound role inference mirroring "DHCore.Dep.Roles" for Form A 'RCoCon' arguments.
+inferSigRoles :: Sig -> [[D.Role]]
+inferSigRoles sig = go (map initDecl sig)
+  where
+    initDecl (MkFamilyDecl ks _ _) = nominalParams ks
+    initDecl (MkDecl ks _) = map (const D.RPhant) ks
+    initDecl (MkNewDecl ks _) = map (const D.RPhant) ks
+
+    maxRole D.RPhant r = r
+    maxRole D.RRep D.RPhant = D.RRep
+    maxRole D.RRep r = r
+    maxRole D.RNom _ = D.RNom
+
+    bumpAt _ _ [] = []
+    bumpAt 0 req (r : rs) = maxRole r req : rs
+    bumpAt p req (r : rs) = r : bumpAt (p - 1) req rs
+
+    bumpVar d x req rs
+        | x >= d = bumpAt (x - d) req rs
+        | otherwise = rs
+
+    bumpTy _ _ _ D.RPhant rs = rs
+    bumpTy rt d t req rs = snd (bumpApp rt d t req rs)
+
+    bumpKind _ _ (KUnboxed _) rs = rs
+    bumpKind _ _ KType rs = rs
+    bumpKind rt d (KTy a) rs = bumpTy rt d a D.RNom rs
+    bumpKind rt d (KFun m k1 k2) rs = bumpTy rt d m D.RNom (bumpKind rt (d + 1) k2 (bumpKind rt d k1 rs))
+
+    bumpTys rt d us req rs = foldl (\acc u -> bumpTy rt d u req acc) rs us
+
+    bumpApp rt d t req rs = case t of
+        TVar x -> (Nothing, bumpVar d (natToInt x) req rs)
+        TArr m a b -> (Nothing, bumpTy rt d m D.RNom (bumpTy rt d b req (bumpTy rt d a req rs)))
+        TAll m k b -> (Nothing, bumpTy rt d m D.RNom (bumpTy rt (d + 1) b req (bumpKind rt d k rs)))
+        TExists _ k b -> (Nothing, bumpTy rt (d + 1) b req (bumpKind rt d k rs))
+        TPi _ a b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d a D.RNom rs))
+        TCoArr t1 t2 b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d t2 D.RNom (bumpTy rt d t1 D.RNom rs)))
+        TCoArrR t1 t2 b -> (Nothing, bumpTy rt (d + 1) b req (bumpTy rt d t2 req (bumpTy rt d t1 req rs)))
+        TMatchability -> (Nothing, rs)
+        TCo _ -> (Nothing, rs)
+        TPrim _ -> (Nothing, rs)
+        TCon dc -> (Just (rolesOf rt dc), rs)
+        TApp f a -> case bumpApp rt d f req rs of
+            (Just (r : drs), rs1) -> (Just drs, bumpTy rt d a (composeRole req r) rs1)
+            (Just [], rs1) -> (Just [], bumpTy rt d a (composeRole req D.RNom) rs1)
+            (Nothing, rs1) -> (Nothing, bumpTy rt d a (composeRole req D.RNom) rs1)
+        TCast inner _ -> (Nothing, bumpTy rt d inner req rs)
+        TFam _ args -> (Nothing, bumpTys rt d args D.RNom rs)
+        TPro _ _ ts fs -> (Nothing, bumpTys rt d fs D.RNom (bumpTys rt d ts D.RNom rs))
+        THidden e -> (Nothing, bumpExpr rt d e rs)
+        TTm e -> (Nothing, bumpExpr rt d e rs)
+
+    bumpExprs rt d es rs = foldl (\acc e -> bumpExpr rt d e acc) rs es
+
+    bumpExpr rt d expr rs = case expr of
+        EMatch _ -> rs
+        EVar x -> bumpVar d (natToInt x) D.RNom rs
+        ELam _ b -> bumpExpr rt (d + 1) b rs
+        ELamR _ _ b -> bumpExpr rt (d + 1) b rs
+        EApp f a -> bumpExpr rt d a (bumpExpr rt d f rs)
+        ETLam _ b -> bumpExpr rt (d + 1) b rs
+        ETApp e t -> bumpTy rt d t D.RNom (bumpExpr rt d e rs)
+        ECoLam _ _ b -> bumpExpr rt (d + 1) b rs
+        ECoLamR _ _ b -> bumpExpr rt (d + 1) b rs
+        ECoApp f _ -> bumpExpr rt d f rs
+        ECoAppR f _ -> bumpExpr rt d f rs
+        ECast e _ -> bumpExpr rt d e rs
+        ECastR e _ -> bumpExpr rt d e rs
+        EPack _ w e -> bumpExpr rt d e (bumpTy rt d w D.RNom rs)
+        EUnpack _ p _ b -> bumpExpr rt (d + 2) b (bumpExpr rt d p rs)
+        EObservedField _ cur _ -> bumpExpr rt d cur rs
+        EPrivateField _ _ cur -> bumpExpr rt d cur rs
+        EObservedCase _ p q _ arms -> bumpExprs rt (d + 2) arms (bumpExpr rt d q (bumpExpr rt d p rs))
+        EUnpackNested _ p _ arms -> bumpExprs rt (d + 2) arms (bumpExpr rt d p rs)
+        EUnpackCase _ p _ arms -> bumpExprs rt (d + 1) arms (bumpExpr rt d p rs)
+        EUnpackPack _ w e body -> bumpExpr rt (d + 2) body (bumpExpr rt d e (bumpTy rt d w D.RNom rs))
+        ECon _ _ _ _ xs _ es -> bumpExprs rt d es (bumpTys rt d xs D.RNom rs)
+        ECaseMatch e _ m u -> bumpExpr rt d u (bumpExpr rt d m (bumpExpr rt d e rs))
+        ECaseLit e _ _ alts def -> bumpExpr rt (d + 1) def (bumpExprs rt (d + 1) alts (bumpExpr rt d e rs))
+        ECase e _ alts -> bumpExprs rt d alts (bumpExpr rt d e rs)
+        ECaseR _ e _ _ alts -> bumpExprs rt d alts (bumpExpr rt d e rs)
+        ELet _ a b -> bumpExpr rt (d + 1) b (bumpExpr rt d a rs)
+        EFix _ e -> bumpExpr rt (d + 1) e rs
+        ETy t -> bumpTy rt d t D.RNom rs
+        ELit _ -> rs
+        EAbsurd _ _ -> rs
+
+    bumpKinds _ [] _ rsRev = rsRev
+    bumpKinds _ (_ : _) [] rsRev = rsRev
+    bumpKinds rt (k : ks) (r : rs) rsRev = bumpKinds rt ks rs (r : bumpKind rt 0 k rsRev)
+
+    bumpSlots _ _ [] rs = rs
+    bumpSlots rt d (SEx k : slots) rs = bumpSlots rt (d + 1) slots (bumpKind rt d k rs)
+    bumpSlots rt d (SEq (MkEqn l r) : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d r D.RNom (bumpTy rt d l D.RNom rs))
+    bumpSlots rt d (SEqR (MkEqn l r) : slots) rs = bumpSlots rt d slots (bumpTy rt d r D.RRep (bumpTy rt d l D.RRep rs))
+    bumpSlots rt d (SPrimField _ : slots) rs = bumpSlots rt d slots rs
+    bumpSlots rt d (SField f : slots) rs = bumpSlots rt d slots (bumpTy rt d f D.RRep rs)
+    bumpSlots rt d (SRField f : slots) rs = bumpSlots rt (d + 1) slots (bumpTy rt d f D.RRep rs)
+
+    stepDecl _ (MkFamilyDecl ks _ _) _ = nominalParams ks
+    stepDecl rt (MkDecl ks cs) rs = revRoles (foldl (\acc (MkCon ss) -> bumpSlots rt 0 ss acc) (bumpKinds rt ks rs []) cs)
+    stepDecl rt (MkNewDecl ks rep) rs = revRoles (bumpTy rt 0 rep D.RRep (bumpKinds rt ks rs []))
+
+    go rt =
+        let rt' = zipWith (stepDecl rt) sig rt
+         in if rt' == rt then rt else go rt'
+
+-- | Reflexive representational arguments for the leading Form A slot parameters of declaration @d@.
+reflSlotRArgs :: [Bnd] -> Int -> [DeclSlot] -> M [RArg]
+reflSlotRArgs _ _ [] = pure []
+reflSlotRArgs env d slots = do
+    sig <- currentSig
+    let rt = inferSigRoles sig
+        declRoles = if d < length rt then rt !! d else []
+        slotRoles = take (length slots) declRoles
+    unless (length slotRoles == length slots) $
+        failM "declaration role count mismatch for slot parameters"
+    ts <- mapM (slotArgIn env) slots
+    pure (zipWith mkReflRArg slotRoles ts)
+  where
+    mkReflRArg D.RNom t = RANom (CoRefl t)
+    mkReflRArg D.RRep t = RARep (RCoRefl t)
+    mkReflRArg D.RPhant t = RAPhant t t
+
+-- | Classification of an identifier referenced inside a declaration.
+data DeclSlotClass
+    = DSCNone
+    | DSCSlot !DeclSlot
+    | DSCInlinedLocal !Id !Core.CoreExpr
+    | DSCInlinedUp !Int !Expr
+
+-- | Work item for 'computeDeclSlots'.
+data DeclSlotWork
+    = DSWType !R.Type
+    | DSWDecl !TyCon ![Maybe R.Type]
+    | DSWUpTy !Int !Ty
+    | DSWUpExpr !Int !Expr
+
+-- | Collect the declaration types of @tc@ specialized by kind mask @mask@.
+declTypesFor :: Fam.FamilyEnv -> TyCon -> [Maybe R.Type] -> [R.Type]
+declTypesFor families tc mask =
+    let tvs = tyConTyVars tc
+        kSubst = maskSubst mask tvs
+        sub = TySubst.substTy kSubst
+        paramKds = map (sub . tyVarKind) (unmasked mask tvs) ++ [sub (tyConResKind tc)]
+     in paramKds
+            ++ if isTypeFamilyTyCon tc
+                then case Fam.lookupFamily families tc of
+                    Right decl ->
+                        concat
+                            [ map sub (coAxBranchRHS br : coAxBranchLHS br ++ map tyVarKind (coAxBranchTyVars br))
+                            | (_, (_, br)) <- Fam.specializedBranches mask decl
+                            ]
+                    Left _ -> []
+                else
+                    if isNewTyCon tc
+                        then
+                            let allTys = [maybe (R.TyVarTy v) id m | (m, v) <- zip mask tvs]
+                             in [newTyConInstRhs tc allTys]
+                        else
+                            if isAlgTyCon tc
+                                then concatMap (conDeclTypes kSubst) (tyConDataCons tc)
+                                else []
+  where
+    conDeclTypes kSubst dc =
+        let (_, exs, eqSpec, theta, args, _) = dataConFullSig dc
+            sub = TySubst.substTy kSubst
+         in map (sub . tyVarKind) exs
+                ++ map (sub . eqSpecType) eqSpec
+                ++ map sub theta
+                ++ map (sub . R.scaledThing) args
+                ++ map (sub . varType . ctb_var) (dataConTeleBndrs dc)
+
+-- | Collect type-constructor applications, free variables, and coercion endpoint types inside a GHC type.
+typeSlotRefs :: R.Type -> ([(TyCon, [R.Type])], [Var], [R.Type])
+typeSlotRefs = go Set.empty
+  where
+    go bound t
+        | Just t' <- coreView t = go bound t'
+    go bound t = case t of
+        R.TyConApp tc args ->
+            let (tcs, vs, cs) = goMany bound args
+             in ((tc, args) : tcs, vs, cs)
+        R.AppTy f a -> combine (go bound f) (go bound a)
+        R.FunTy _ m mult a b -> goMany bound [m, mult, a, b]
+        R.ForAllTy m (Bndr b _) body ->
+            combine (goMany bound [m, varType b]) (go (Set.insert (varName b) bound) body)
+        R.DepFunTy _ b body ->
+            combine (go bound (idType b)) (go (Set.insert (idName b) bound) body)
+        R.DepDictTy b body ->
+            combine (go bound (idType b)) (go (Set.insert (idName b) bound) body)
+        R.ExistsTy _ v body ->
+            combine (go bound (tyVarKind v)) (go (Set.insert (varName v) bound) body)
+        R.TermAppTy f a ->
+            let (tcs, vs, cs) = go bound a
+             in (tcs, if idName f `Set.member` bound then vs else f : vs, cs)
+        R.TermVarTy v ->
+            ([], [v | not (idName v `Set.member` bound)], [])
+        R.TyVarTy v ->
+            ([], [v | not (varName v `Set.member` bound)], [])
+        R.ClassAppTy sel ts d a k ->
+            let (tcs, vs, cs) = goMany bound (d : a : k : ts)
+             in (tcs, if idName sel `Set.member` bound then vs else sel : vs, cs)
+        R.CastTy inner co ->
+            let Pair l r = coercionKind co
+             in combine (go bound inner) ([], [], [l, r])
+        R.CoercionTy co ->
+            let Pair l r = coercionKind co
+             in ([], [], [l, r])
+        R.LitTy{} -> ([], [], [])
+
+    goMany bound = foldr (combine . go bound) ([], [], [])
+    combine (t1, v1, c1) (t2, v2, c2) = (t1 ++ t2, v1 ++ v2, c1 ++ c2)
+
+{- | Discover and canonically order the top-level value slots required by declaration @(rootTc, rootMask)@.
+See Note [Form A declarations over slots].
+-}
+computeDeclSlots :: TyCon -> [Maybe R.Type] -> M [DeclSlot]
+computeDeclSlots rootTc rootMask = do
+    st <- M (\s -> Right (s, s))
+    let topEnv = stTopEnv st
+        curMod = stModuleName st
+        families = stFamily st
+        lookupUpIdx m occ = go 0 topEnv
+          where
+            go _ [] = Nothing
+            go i (BUpSlot m' occ' _ : _) | m' == m && occ' == occ = Just i
+            go i (_ : rest) = go (i + 1) rest
+        resolveSourceTc tc =
+            let tcNm = tyConName tc
+                stripped = stripPrefix "T:" (getOccString tcNm)
+                exactVar v = isId v && sourceTableId_maybe v == Just tc
+                sameModOcc v =
+                    isId v
+                        && not (isWithheldBodyId v)
+                        && isNothing (uninterpTableId_maybe v)
+                        && nameModule_maybe (idName v) == nameModule_maybe tcNm
+                        && maybe False (== getOccString v) stripped
+                collect p = reverse (concatMap (cand p) topEnv)
+                cand p (BVar v) = [v | p v]
+                cand p (BCaseDef v _) = [v | p v]
+                cand p (BDef v _ _) = [v | p v]
+                cand p (BUpDef v _ _) = [v | p v]
+                cand p (BDefGroup v _ _ _ _ _) = [v | p v]
+                cand p (BGroup _ members) = [v | (v, _) <- members, p v]
+                cand _ _ = []
+             in case collect exactVar of
+                    v : _ -> Just v
+                    [] ->
+                        Map.lookup tcNm (stLocalSourceTcs st)
+                            <|> Map.lookup tcNm (extSourceTcs (stExt st))
+                            <|> listToMaybe (collect sameModOcc)
+                            <|> listToMaybe [v | (v, _, _) <- Map.elems (stLocalDefs st), sameModOcc v]
+        classifyId v
+            | not (isId v) = DSCNone
+            | otherwise = case bndOf v topEnv of
+                Just (_, BVar w) -> DSCSlot (DeclSlotId w (nameModOf curMod (idName w)) (getOccString w))
+                Just (_, BGroup _ _) -> DSCSlot (DeclSlotId v (nameModOf curMod (idName v)) (getOccString v))
+                Just (_, BDef w rhs _) -> DSCInlinedLocal w rhs
+                Just (_, BUpDef _ dBase body) -> DSCInlinedUp dBase body
+                Just _ -> DSCNone
+                Nothing -> case Map.lookup (idName v) (stLocalDefs st) of
+                    Just (w, rhs, _)
+                        | idName w `Set.member` stPinnedDefs st -> DSCInlinedLocal w rhs
+                        | isJust (sourceTableId_maybe w) ->
+                            DSCSlot (DeclSlotId w (nameModOf curMod (idName w)) (getOccString w))
+                        | otherwise -> DSCNone
+                    Nothing -> case sourceTableId_maybe v of
+                        Just tc
+                            | Map.member (tyConName tc) (stLocalSourceTcs st)
+                            , not (idName v `Set.member` stPinnedDefs st) ->
+                                DSCSlot (DeclSlotId v (nameModOf curMod (idName v)) (getOccString v))
+                        _ -> DSCNone
+        slotWork (DeclSlotId v _ _) = [DSWType (idType v)]
+        slotWork (DeclSlotUp m occ ty) = case lookupUpIdx m occ of
+            Just idx -> [DSWUpTy (idx + 1) ty]
+            Nothing -> []
+        keyOfTcMask tc mask
+            | all isNothing mask =
+                pure (Just (DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) (replicate (length mask) Nothing)))
+            | otherwise = do
+                res <-
+                    tryM $
+                        mapM
+                            ( traverse $ \rk -> do
+                                k <- trKind [] rk
+                                dks <- M (\s -> Right (stDeclKeys s, s))
+                                either failM pure (encodeNamedKind dks k)
+                            )
+                            mask
+                pure $ case res of
+                    Right mkey -> Just (DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) mkey)
+                    Left _ -> Nothing
+        sameSlot (DeclSlotId v1 _ _) (DeclSlotId v2 _ _) = idName v1 == idName v2
+        sameSlot (DeclSlotUp m1 o1 _) (DeclSlotUp m2 o2 _) = m1 == m2 && o1 == o2
+        sameSlot _ _ = False
+        insertSlot found slot =
+            let k = declSlotKey slot
+             in case Map.lookup k found of
+                    Nothing -> pure (Map.insert k slot found, True)
+                    Just prev
+                        | sameSlot prev slot -> pure (found, False)
+                        | otherwise -> failM ("ambiguous declaration slot key: " ++ fst k ++ "." ++ snd k)
+        runDfs followSlotTypes initialWork =
+            go Set.empty Set.empty Set.empty Map.empty initialWork
+          where
+            go _ _ _ found [] = pure found
+            go visTcs visInl visUp found (work : rest) = case work of
+                DSWDecl tc mask
+                    | tyConName tc `Set.member` visTcs -> go visTcs visInl visUp found rest
+                    | otherwise ->
+                        let ts = declTypesFor families tc mask
+                         in go (Set.insert (tyConName tc) visTcs) visInl visUp found (map DSWType ts ++ rest)
+                DSWUpExpr baseOff body ->
+                    go visTcs visInl visUp found (DSWUpTy baseOff (TTm body) : rest)
+                DSWUpTy baseOff ty ->
+                    let baseEnv = drop baseOff topEnv
+                        idxs = [baseOff + j | j <- freeIndices baseEnv ty, not ((baseOff + j) `Set.member` visUp)]
+                        visUp' = foldr Set.insert visUp idxs
+                     in stepUpIdxs visTcs visInl visUp' found idxs rest
+                DSWType ty ->
+                    let (tcApps, fvs, coTys) = typeSlotRefs ty
+                     in stepVars visTcs visInl visUp found fvs (map DSWType coTys ++ rest) tcApps
+            stepUpIdxs visTcs visInl visUp found [] rest =
+                go visTcs visInl visUp found rest
+            stepUpIdxs visTcs visInl visUp found (topIdx : more) rest = case drop topIdx topEnv of
+                (BVar w : _) -> do
+                    let slot = DeclSlotId w (nameModOf curMod (idName w)) (getOccString w)
+                    (found', isNew) <- insertSlot found slot
+                    let extra = [DSWType (idType w) | followSlotTypes && isNew]
+                    stepUpIdxs visTcs visInl visUp found' more (extra ++ rest)
+                (BUpSlot m occ ty' : _) -> do
+                    let slot = DeclSlotUp m occ ty'
+                    (found', isNew) <- insertSlot found slot
+                    let extra = [DSWUpTy (topIdx + 1) ty' | followSlotTypes && isNew]
+                    stepUpIdxs visTcs visInl visUp found' more (extra ++ rest)
+                (BUpDef _ dBase body : _) ->
+                    stepUpIdxs visTcs visInl visUp found more (DSWUpExpr (length topEnv - dBase) body : rest)
+                (BDef w rhs _ : _) ->
+                    stepInlined visTcs visInl visUp found w rhs $ \visInl' extra ->
+                        stepUpIdxs visTcs visInl' visUp found more (extra ++ rest)
+                _ -> stepUpIdxs visTcs visInl visUp found more rest
+            stepInlined _ visInl _ _ w rhs k
+                | idName w `Set.member` visInl = k visInl []
+                | otherwise =
+                    let tcs = exprTyCons rhs ++ exprCoTyCons True rhs
+                        varIds = [u | nm <- exprAllVarNames rhs, Just u <- [lookupAnyId nm]]
+                        extra = DSWType (idType w) : map (DSWType . idType) varIds ++ [DSWDecl tc (replicate (length (tyConTyVars tc)) Nothing) | tc <- tcs, isAlgTyCon tc || isTypeFamilyTyCon tc]
+                        tcSlotWork = [DSWType (R.TyConApp tc []) | tc <- tcs, isTypeFamilyTyCon tc]
+                        varWork = [DSWType (R.TermVarTy u) | u <- varIds]
+                     in k (Set.insert (idName w) visInl) (tcSlotWork ++ varWork ++ extra)
+            lookupAnyId nm =
+                case find (\case BVar u -> idName u == nm; BDef u _ _ -> idName u == nm; BUpDef u _ _ -> idName u == nm; _ -> False) topEnv of
+                    Just (BVar u) -> Just u
+                    Just (BDef u _ _) -> Just u
+                    Just (BUpDef u _ _) -> Just u
+                    _ -> (\(u, _, _) -> u) <$> Map.lookup nm (stLocalDefs st)
+            stepVars visTcs visInl visUp found [] rest tcApps =
+                stepTcApps visTcs visInl visUp found tcApps rest
+            stepVars visTcs visInl visUp found (v : vs) rest tcApps = case classifyId v of
+                DSCNone -> stepVars visTcs visInl visUp found vs rest tcApps
+                DSCSlot slot -> do
+                    (found', isNew) <- insertSlot found slot
+                    let extra = if followSlotTypes && isNew then slotWork slot else []
+                    stepVars visTcs visInl visUp found' vs (extra ++ rest) tcApps
+                DSCInlinedLocal w rhs ->
+                    stepInlined visTcs visInl visUp found w rhs $ \visInl' extra ->
+                        stepVars visTcs visInl' visUp found vs (extra ++ rest) tcApps
+                DSCInlinedUp dBase body ->
+                    stepVars visTcs visInl visUp found vs (DSWUpExpr (length topEnv - dBase) body : rest) tcApps
+            stepTcApps visTcs visInl visUp found [] rest =
+                go visTcs visInl visUp found rest
+            stepTcApps visTcs visInl visUp found ((tc, args) : more) rest = case resolveSourceTc tc of
+                Just v -> case classifyId v of
+                    DSCNone -> stepTcApps visTcs visInl visUp found more rest
+                    DSCSlot slot -> do
+                        (found', isNew) <- insertSlot found slot
+                        let extra = if followSlotTypes && isNew then slotWork slot else []
+                        stepTcApps visTcs visInl visUp found' more (extra ++ rest)
+                    DSCInlinedLocal w rhs ->
+                        stepInlined visTcs visInl visUp found w rhs $ \visInl' extra ->
+                            stepTcApps visTcs visInl' visUp found more (extra ++ rest)
+                    DSCInlinedUp dBase body ->
+                        stepTcApps visTcs visInl visUp found more (DSWUpExpr (length topEnv - dBase) body : rest)
+                Nothing -> case lookupUpSlotTc topEnv tc of
+                    Just (idx, upTy) -> do
+                        let tcNm = tyConName tc
+                            occ = fromMaybe (getOccString tcNm) (stripPrefix "T:" (getOccString tcNm))
+                            m = nameModOf curMod tcNm
+                            slot = DeclSlotUp m occ upTy
+                        (found', isNew) <- insertSlot found slot
+                        let extra = [DSWUpTy (idx + 1) upTy | followSlotTypes && isNew]
+                        stepTcApps visTcs visInl visUp found' more (extra ++ rest)
+                    Nothing -> case isPromotedDataCon_maybe tc of
+                        Just dc ->
+                            let dtc = dataConTyCon dc
+                                mask' = maskOf dtc (take (length (tyConTyVars dtc)) args)
+                             in visitDecl visTcs visInl visUp found dtc mask' more rest
+                        Nothing
+                            | isBoxedEqTyCon tc || tc == matchabilityTyCon || isJust (primitiveType tc) ->
+                                stepTcApps visTcs visInl visUp found more rest
+                            | isAlgTyCon tc || isTypeFamilyTyCon tc ->
+                                visitDecl visTcs visInl visUp found tc (maskOf tc args) more rest
+                            | otherwise -> stepTcApps visTcs visInl visUp found more rest
+            visitDecl visTcs visInl visUp found tc' mask' more rest
+                | tyConName tc' `Set.member` visTcs = stepTcApps visTcs visInl visUp found more rest
+                | otherwise = do
+                    mKey <- keyOfTcMask tc' mask'
+                    case mKey >>= (`Map.lookup` stIndex st) of
+                        Just i'
+                            | Just cached <- IntMap.lookup i' (stDeclSlots st) -> do
+                                (found', extra) <-
+                                    foldM
+                                        ( \(fAcc, wAcc) s -> do
+                                            (fAcc', isNew) <- insertSlot fAcc s
+                                            let w' = if followSlotTypes && isNew then slotWork s ++ wAcc else wAcc
+                                            pure (fAcc', w')
+                                        )
+                                        (found, [])
+                                        cached
+                                stepTcApps visTcs visInl visUp found' more (extra ++ rest)
+                            | Just existingDecl <- Map.lookup i' (stDecls st)
+                            , length (declParamKinds existingDecl) == length (filter isNothing mask') ->
+                                stepTcApps visTcs visInl visUp found more rest
+                        _ -> stepTcApps visTcs visInl visUp found more (DSWDecl tc' mask' : rest)
+    foundMap <- runDfs True [DSWDecl rootTc rootMask]
+    case Map.toList foundMap of
+        [] -> pure []
+        [(_, s)] -> pure [s]
+        entries -> do
+            let allKeys = Map.keysSet foundMap
+            depPairs <- forM entries $ \(k, slot) -> do
+                depMap <- runDfs True (slotWork slot)
+                let deps = Set.intersection allKeys (Map.keysSet depMap)
+                when (k `Set.member` deps) $
+                    failM ("cyclic declaration slot dependency: " ++ fst k ++ "." ++ snd k)
+                pure (k, deps)
+            let inDeg0 = Map.fromList [(k, Set.size ds) | (k, ds) <- depPairs]
+                revEdges =
+                    Map.fromListWith
+                        (++)
+                        [(d, [k]) | (k, ds) <- depPairs, d <- Set.toList ds]
+                ready0 = Set.fromList [k | (k, deg) <- Map.toList inDeg0, deg == 0]
+                kahn ready inDeg acc
+                    | Set.null ready = reverse acc
+                    | otherwise =
+                        let (k, ready1) = Set.deleteFindMin ready
+                            (ready2, inDeg') =
+                                foldl
+                                    ( \(rAcc, dAcc) nxt ->
+                                        let deg' = Map.findWithDefault 1 nxt dAcc - 1
+                                            dAcc' = Map.insert nxt deg' dAcc
+                                            rAcc' = if deg' == 0 then Set.insert nxt rAcc else rAcc
+                                         in (rAcc', dAcc')
+                                    )
+                                    (ready1, inDeg)
+                                    (Map.findWithDefault [] k revEdges)
+                         in kahn ready2 inDeg' (k : acc)
+                orderedKeys = kahn ready0 inDeg0 []
+            unless (length orderedKeys == length entries) $
+                failM ("cyclic declaration slot dependencies for " ++ pp rootTc)
+            pure [foundMap Map.! k | k <- orderedKeys]
+
+{- | Translate leading Form A declaration slot kinds in canonical telescope order.
+Returns the translated 'KTy' kinds (outermost first) and the reversed slot environment.
+-}
+trDeclSlotKinds :: [DeclSlot] -> M ([Kind], [Bnd])
+trDeclSlotKinds slots = do
+    st <- M (\s -> Right (s, s))
+    let topEnv = stTopEnv st
+        curMod = stModuleName st
+        topKeyOf (BVar w) = Just (nameModOf curMod (idName w), getOccString w)
+        topKeyOf (BUpSlot m occ _) = Just (m, occ)
+        topKeyOf _ = Nothing
+        lookupUpIdx m occ = go 0 topEnv
+          where
+            go _ [] = Nothing
+            go i (BUpSlot m' occ' _ : _) | m' == m && occ' == occ = Just i
+            go i (_ : rest) = go (i + 1) rest
+        step (ksRev, envAcc, keyPos, j) slot = do
+            ty <- case slot of
+                DeclSlotId v _ _ -> trLiftedTy envAcc (idType v)
+                DeclSlotUp m occ tyInBase
+                    | isClosedTy tyInBase -> pure tyInBase
+                    | otherwise -> case lookupUpIdx m occ of
+                        Nothing -> failM ("upstream declaration slot missing from top-level environment: " ++ m ++ "." ++ occ)
+                        Just idx -> do
+                            let baseEnv = drop (idx + 1) topEnv
+                                slotMap =
+                                    IntMap.fromList
+                                        [ (oldIdx, j - 1 - pos)
+                                        | (oldIdx, bnd) <- zip [0 ..] baseEnv
+                                        , Just k <- [topKeyOf bnd]
+                                        , Just pos <- [Map.lookup k keyPos]
+                                        ]
+                            remapTy (length baseEnv) j slotMap tyInBase
+            pure (KTy ty : ksRev, declSlotBnd slot : envAcc, Map.insert (declSlotKey slot) j keyPos, j + 1)
+    (ksRev, slotEnv, _, _) <- foldM step ([], [], Map.empty, 0) slots
+    pure (reverse ksRev, slotEnv)
+
+{- | The signature index and leading Form A value slots of a datatype, newtype,
+or type family with the given kind-instantiation mask.
+See Note [Form A declarations over slots].
+-}
+tyConInfoMasked :: TyCon -> [Maybe R.Type] -> M (Int, [DeclSlot])
+tyConInfoMasked tc _ | tc == matchabilityTyCon = failM "generic datatype operation on Matchability"
+tyConInfoMasked tc mask = do
     unless (length mask == length (tyConTyVars tc)) $
         failM ("type argument count mismatch for " ++ pp tc)
     mkey <-
@@ -2987,8 +3748,33 @@ tyConIndexMasked tc mask = do
     let key = DKTyCon (nameModOf curMod (tyConName tc)) (getOccString (tyConName tc)) mkey
     known <- M (\s -> Right (Map.lookup key (stIndex s), s))
     case known of
-        Just i -> pure i
+        Just i -> do
+            cached <- M (\s -> Right (IntMap.lookup i (stDeclSlots s), s))
+            case cached of
+                Just slots -> pure (i, slots)
+                Nothing -> do
+                    mDecl <- M (\s -> Right (Map.lookup i (stDecls s), s))
+                    decl <- maybe (failM ("declaration in progress without slot info: " ++ pp tc)) pure mDecl
+                    let declKs = declParamKinds decl
+                        nValParams = length (filter isNothing mask)
+                        extra = length declKs - nValParams
+                    when (extra < 0) $
+                        failM ("upstream declaration has fewer parameters than expected: " ++ pp tc)
+                    if extra == 0
+                        then do
+                            M (\s -> Right ((), s{stDeclSlots = IntMap.insert i [] (stDeclSlots s)}))
+                            pure (i, [])
+                        else do
+                            slots <- computeDeclSlots tc mask
+                            unless (length slots == extra) $
+                                failM ("upstream declaration slot count mismatch for " ++ pp tc)
+                            M (\s -> Right ((), s{stDeclSlots = IntMap.insert i slots (stDeclSlots s)}))
+                            (slotKs, _) <- trDeclSlotKinds slots
+                            unless (take extra declKs == slotKs) $
+                                failM ("upstream declaration slot kinds disagree with .ohs signature for " ++ pp tc)
+                            pure (i, slots)
         Nothing -> do
+            slots <- if isBoxedEqTyCon tc then pure [] else computeDeclSlots tc mask
             i <- M $ \s ->
                 let i = stNext s
                  in Right
@@ -2996,12 +3782,13 @@ tyConIndexMasked tc mask = do
                         , s
                             { stIndex = Map.insert key i (stIndex s)
                             , stDeclKeys = IntMap.insert i key (stDeclKeys s)
+                            , stDeclSlots = IntMap.insert i slots (stDeclSlots s)
                             , stNext = i + 1
                             }
                         )
-            decl <- trDeclMasked tc mask
+            decl <- trDeclMasked tc mask slots
             M (\s -> Right ((), s{stDecls = Map.insert i decl (stDecls s)}))
-            pure i
+            pure (i, slots)
 
 -- | Check that a datatype, newtype, type-class dictionary, or boxed equality is in the subset.
 supportedTyCon :: TyCon -> M ()
@@ -3152,11 +3939,14 @@ trTy' env t = case t of
         mf <- sourceFun env tc
         case mf of
             Just _ -> callTy env t
-            Nothing | isTypeFamilyTyCon tc -> do
-                let mask = maskOf tc args
-                unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
-                f <- tyConIndexMasked tc mask
-                TFam (nat f) <$> mapM (trTy env) (unmasked mask args)
+            Nothing
+                | isJust (lookupUpSlotTc env tc) -> callTy env t
+                | isTypeFamilyTyCon tc -> do
+                    let mask = maskOf tc args
+                    unless (length args == length mask) (failM ("unsaturated or oversaturated family: " ++ pp tc))
+                    (f, declSlots) <- tyConInfoMasked tc mask
+                    slotArgs <- mapM (slotArgIn env) declSlots
+                    TFam (nat f) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> reflect <$> promotedGadt env tc dc args t
                 Just dc -> do
@@ -3169,9 +3959,10 @@ trTy' env t = case t of
                     unless (length paramArgs == ntvs && length fieldArgs == length (dataConOrigArgTys dc)) $
                         failM ("unsaturated promoted constructor: " ++ pp t)
                     let mask = maskOf dtc paramArgs
-                    d <- tyConIndexMasked dtc mask
-                    slots <- trSlotsMasked mask dc
-                    ts' <- mapM (trTy env) (unmasked mask paramArgs)
+                    (d, declSlots) <- tyConInfoMasked dtc mask
+                    slots <- trSlotsMasked declSlots mask dc
+                    slotArgs <- mapM (slotArgIn env) declSlots
+                    ts' <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask paramArgs)
                     if any isPrimSlot slots
                         then do
                             es <- mapM (tyExpr env) fieldArgs
@@ -3183,8 +3974,9 @@ trTy' env t = case t of
                     unless (length args <= ntvs) $
                         failM ("over-saturated type constructor: " ++ pp t)
                     let mask = maskOf tc args
-                    d <- tyConIndexMasked tc mask
-                    tConApp (nat d) <$> mapM (trTy env) (unmasked mask args)
+                    (d, declSlots) <- tyConInfoMasked tc mask
+                    slotArgs <- mapM (slotArgIn env) declSlots
+                    tConApp (nat d) . (slotArgs ++) <$> mapM (trTy env) (unmasked mask args)
     R.TermAppTy _ _ -> callTy env t
     R.AppTy f a
         | isTermApp f -> callTy env t
@@ -3234,6 +4026,7 @@ sourceFun env tc = do
         cand _ (BUnitJoin _) = []
         cand p (BDef v _ _) = [v | p v]
         cand p (BUpDef v _ _) = [v | p v]
+        cand _ BUpSlot{} = []
         cand p (BDefGroup v _ _ _ _ _) = [v | p v]
         cand p (BGroup _ members) = [v | (v, _) <- members, p v]
         cand _ (BRefinement _ _) = []
@@ -3356,6 +4149,9 @@ tyExpr' env t = case t of
             Just f -> do
                 f' <- varRef env f
                 applyCallArgs env (idType f) f' args
+            Nothing
+                | Just (i, upTy) <- lookupUpSlotTc env tc ->
+                    applyCallArgsKernelTy env upTy (EVar (nat i)) args
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc | not (isVanillaDataCon dc) -> promotedGadt env tc dc args t
                 Just dc
@@ -3368,10 +4164,11 @@ tyExpr' env t = case t of
                         unless (length paramArgs == ntvs && length fieldArgs == length (dataConOrigArgTys dc)) $
                             failM ("unsaturated promoted constructor in term: " ++ pp t)
                         let mask = maskOf dtc paramArgs
-                        d <- tyConIndexMasked dtc mask
-                        ts' <- mapM (trTy env) (unmasked mask paramArgs)
+                        (d, declSlots) <- tyConInfoMasked dtc mask
+                        slotArgs <- mapM (slotArgIn env) declSlots
+                        ts' <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask paramArgs)
                         es' <- mapM (tyExpr env) fieldArgs
-                        slots <- trSlotsMasked mask dc
+                        slots <- trSlotsMasked declSlots mask dc
                         pure (ECon (nat d) (nat (dataConTag dc - 1)) ts' (slotOrder slots) [] [] es')
                 _ -> failM ("unsupported term in a type: " ++ pp t)
     _ -> failM ("unsupported term in a type: " ++ pp t)
@@ -3412,27 +4209,35 @@ promotedGadt env promoted dc args app = do
             let subst = TySubst.zipTvSubst userVars userArgs
                 specialize = TySubst.substTy subst
                 mask = maskOf parent params
-            ts <- mapM (trTy env) (unmasked mask params)
+            (d, declSlots) <- tyConInfoMasked parent mask
+            slotArgs <- mapM (slotArgIn env) declSlots
+            ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask params)
             xs <- mapM (trTy env . specialize . R.TyVarTy) existentials
             es <- mapM (tyExpr env) fieldArgs
             evidence <- mapM (fmap (RANom . CoRefl) . trTy env . specialize . eqSpecType) equations
-            d <- tyConIndexMasked parent mask
-            slots <- trSlotsMasked mask dc
+            slots <- trSlotsMasked declSlots mask dc
             pure (ECon (nat d) (nat (dataConTag dc - 1)) ts (slotOrder slots) xs evidence es)
         _ -> failM ("promoted constructor result disagrees with its datatype: " ++ pp app)
 
 {- | Translate a list of parameter variables in telescope order, checking each
-kind in the reversed environment of earlier parameters.
+kind in the reversed environment starting at @baseEnv@.
 Returns the translated kinds in source order and the final reversed environment.
 -}
-trParamKinds :: TySubst.Subst -> [Var] -> M ([Kind], [Bnd])
-trParamKinds kSubst = go []
+trParamKindsIn :: [Bnd] -> TySubst.Subst -> [Var] -> M ([Kind], [Bnd])
+trParamKindsIn baseEnv kSubst = go baseEnv
   where
     go env [] = pure ([], env)
     go env (v : vs) = do
         k <- trKind env (TySubst.substTy kSubst (tyVarKind v))
         (ks, env') <- go (BVar v : env) vs
         pure (k : ks, env')
+
+{- | Translate a list of parameter variables in telescope order, checking each
+kind in the reversed environment of earlier parameters.
+Returns the translated kinds in source order and the final reversed environment.
+-}
+trParamKinds :: TySubst.Subst -> [Var] -> M ([Kind], [Bnd])
+trParamKinds = trParamKindsIn []
 
 {- | Translate a list of existential variables in telescope order under an
 initial reversed environment @env@.
@@ -3446,22 +4251,33 @@ trExKinds kSubst = go
         (ks, env') <- go (BVar x : env) xs
         pure (k : ks, env')
 
-{- | Translate the declaration of a datatype, newtype, or boxed equality with
-the given @Type@-instantiation mask. Parameters are in standard de Bruijn
-telescope order (later parameters at smaller indices, most recent at 0).
+{- | Translate the declaration of a datatype, newtype, boxed equality, or type
+family with the given @Type@-instantiation mask and leading Form A value slots.
+Parameters are in standard de Bruijn telescope order (later parameters at
+smaller indices, most recent at 0). See Note [Form A declarations over slots]
+and Note [Form A family slot ordering].
 -}
-trDeclMasked :: TyCon -> [Maybe R.Type] -> M Decl
-trDeclMasked tc mask
+trDeclMasked :: TyCon -> [Maybe R.Type] -> [DeclSlot] -> M Decl
+trDeclMasked tc mask declSlots
     | isTypeFamilyTyCon tc = do
         families <- M (\st -> Right (stFamily st, st))
         decl <- either failM pure (Fam.lookupFamily families tc)
         let tvs = tyConTyVars tc
             mode = case Fam.familyFlavour decl of Fam.OpenFamily -> OpenEquations; Fam.ClosedFamily -> ClosedEquations
+            p = length declSlots
         unless (isLiftedTypeKind (TySubst.substTy (maskSubst mask tvs) (tyConResKind tc))) (failM "family result requires a lifted representation")
-        (ks, _) <- trParamKinds (maskSubst mask tvs) (unmasked mask tvs)
-        rules <- mapM (fmap snd . trFamilyRule mask . snd . snd) (Fam.specializedBranches mask decl)
+        (slotKs, slotEnv) <- trDeclSlotKinds declSlots
+        -- See Note [Form A family slot ordering].
+        unless (all isClosedKind slotKs) $
+            failM ("type family slot kind depends on an earlier slot (see PLAN.md Slice 9c): " ++ pp tc)
+        (valKs, _) <- trParamKindsIn slotEnv (maskSubst mask tvs) (unmasked mask tvs)
+        when (p > 0) $
+            forM_ (zip [0 ..] valKs) $ \(j, k) ->
+                unless (all (\r -> freshFlagK (nat (j + r)) k) [0 .. p - 1]) $
+                    failM ("type family parameter kind depends on a declaration slot (see PLAN.md Slice 9c): " ++ pp tc)
+        rules <- mapM (fmap snd . trFamilyRule declSlots slotKs mask . snd . snd) (Fam.specializedBranches mask decl)
         unless (consistentRules mode rules) (failM "family equations overlap after kind specialization")
-        pure (MkFamilyDecl ks mode rules)
+        pure (MkFamilyDecl (slotKs ++ valKs) mode rules)
     | isBoxedEqTyCon tc = case mask of
         [Nothing, Nothing, Nothing] ->
             pure (MkDecl [KType, KTy (TVar 0), KTy (TVar 1)] [MkCon [SEq (MkEqn (TVar 1) (TVar 0))]])
@@ -3476,22 +4292,23 @@ trDeclMasked tc mask
             valTvs = unmasked mask tvs
         unless (isLiftedTypeKind (TySubst.substTy kSubst (tyConResKind tc))) $
             failM ("datatype result requires a lifted representation: " ++ pp tc)
-        (valKs, paramEnv) <- trParamKinds kSubst valTvs
+        (slotKs, slotEnv) <- trDeclSlotKinds declSlots
+        (valKs, paramEnv) <- trParamKindsIn slotEnv kSubst valTvs
         if isNewTyCon tc
             then do
                 let allTys = [maybe (R.TyVarTy v) id m | (m, v) <- zip mask tvs]
                     repTy = newTyConInstRhs tc allTys
                 rep <- trLiftedTy paramEnv repTy
-                pure (MkNewDecl valKs rep)
+                pure (MkNewDecl (slotKs ++ valKs) rep)
             else do
-                cons <- forM (tyConDataCons tc) (trConMasked mask)
-                pure (MkDecl valKs cons)
+                cons <- forM (tyConDataCons tc) (trConMasked declSlots mask)
+                pure (MkDecl (slotKs ++ valKs) cons)
 
-{- | Translate a constructor with the given kind-instantiation mask to its
-telescope (Note [Constructor telescopes] in "DHCore.Dep.Sig").
+{- | Translate a constructor with the given Form A slots and kind-instantiation
+mask to its telescope (Note [Constructor telescopes] in "DHCore.Dep.Sig").
 -}
-trConMasked :: [Maybe R.Type] -> DataCon -> M Con
-trConMasked mask dc = MkCon <$> trSlotsMasked mask dc
+trConMasked :: [DeclSlot] -> [Maybe R.Type] -> DataCon -> M Con
+trConMasked declSlots mask dc = MkCon <$> trSlotsMasked declSlots mask dc
 
 -- | Store a concrete primitive field strictly. All other fields must be lifted.
 trValueSlot :: [Bnd] -> R.Type -> M Slot
@@ -3523,13 +4340,14 @@ trThetaSlot dc kSubst env p0 = do
             ty <- trTy env p
             pure (SField ty)
 
--- | The telescope slots of a constructor with the given kind-instantiation mask.
-trSlotsMasked :: [Maybe R.Type] -> DataCon -> M [Slot]
-trSlotsMasked mask dc = do
+-- | The telescope slots of a constructor with the given Form A slots and kind-instantiation mask.
+trSlotsMasked :: [DeclSlot] -> [Maybe R.Type] -> DataCon -> M [Slot]
+trSlotsMasked declSlots mask dc = do
     let (univ, exs, eqSpec, theta, args, _) = dataConFullSig dc
         kSubst = maskSubst mask univ
         univValTvs = unmasked mask univ
-        paramEnv = reverse (map BVar univValTvs)
+        slotEnv = reverse (map declSlotBnd declSlots)
+        paramEnv = reverse (map BVar univValTvs) ++ slotEnv
     -- The worker can replace a lifted source field with several unboxed fields.
     when (or (zipWith (\arg bang -> isUnpacked bang && isLiftedTypeKind (typeKind (TySubst.substTy kSubst (R.scaledThing arg)))) args (dataConImplBangs dc))) $
         failM ("unpacked lifted constructor field requires a worker representation: " ++ pp dc)
@@ -3993,7 +4811,9 @@ trCo' env co = case co of
             owner <- sourceFun env tc
             case owner of
                 Just _ -> trReducingAxiom env co cos
-                Nothing -> trRegisteredAxiom env rule cos
+                Nothing
+                    | isJust (lookupUpSlotTc env tc) -> trReducingAxiom env co cos
+                    | otherwise -> trRegisteredAxiom env rule cos
     R.AxiomCo _ cos | all isReflCo cos -> trReducingAxiom env co cos
     R.TermAppCo f c ->
         if isStrictReflNomCo c
@@ -4053,7 +4873,12 @@ trCo' env co = case co of
                 if all isReflCo cos
                     then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
                     else trCallCo env co f cos
-            Nothing | isTypeFamilyTyCon tc -> trFamilyCong env tc cos
+            Nothing
+                | Just (i, upTy) <- lookupUpSlotTc env tc ->
+                    if all isReflCo cos
+                        then CoRefl <$> trTy env (let Pair l _ = coercionKind co in l)
+                        else trCallCoKernelTy env co (EVar (nat i)) upTy cos
+                | isTypeFamilyTyCon tc -> trFamilyCong env tc cos
             Nothing -> case isPromotedDataCon_maybe tc of
                 Just dc -> do
                     let dtc = dataConTyCon dc
@@ -4066,16 +4891,18 @@ trCo' env co = case co of
                         failM ("non-reflexive or unsaturated promoted constructor coercion: " ++ pp co)
                     mask <- maskOfCos dtc paramCos
                     let tyGhcArgs = [l | c <- unmasked mask paramCos, let Pair l _ = coercionKind c]
-                    d <- tyConIndexMasked dtc mask
-                    ts' <- mapM (trTy env) tyGhcArgs
+                    (d, declSlots) <- tyConInfoMasked dtc mask
+                    slotArgs <- mapM (slotArgIn env) declSlots
+                    ts' <- (slotArgs ++) <$> mapM (trTy env) tyGhcArgs
                     CoPro (nat d) (nat (dataConTag dc - 1)) ts' <$> mapM (trCo env) fieldCos
                 Nothing -> do
                     supportedTyCon tc
                     unless (length cos <= length (tyConTyVars tc)) $
                         failM ("over-saturated type constructor coercion: " ++ pp co)
                     mask <- maskOfCos tc cos
-                    d <- tyConIndexMasked tc mask
-                    CoCon (nat d) <$> mapM (trCo env) (unmasked mask cos)
+                    (d, declSlots) <- tyConInfoMasked tc mask
+                    slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
+                    CoCon (nat d) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
     _ -> failM ("unsupported nominal coercion: " ++ pp co)
 
 -- | The source-table and built-in cases retain their existing reduction proof.
@@ -4276,10 +5103,13 @@ trFamilyCong :: [Bnd] -> TyCon -> [R.Coercion] -> M Co
 trFamilyCong env tc cos = do
     unless (length cos == length (tyConTyVars tc) && all ((== R.Nominal) . coercionRole) cos) (failM "family congruence arity or role mismatch")
     mask <- maskOfCos tc cos
-    f <- tyConIndexMasked tc mask
-    CoFamilyCong (nat f) <$> mapM (trCo env) (unmasked mask cos)
+    (f, declSlots) <- tyConInfoMasked tc mask
+    slotCos <- mapM (fmap CoRefl . slotArgIn env) declSlots
+    CoFamilyCong (nat f) . (slotCos ++) <$> mapM (trCo env) (unmasked mask cos)
 
--- | Resolve the authentic branch, specialize the kind mask and reorder its captures.
+{- | Resolve the authentic branch, specialize the kind mask and reorder its captures.
+See Note [Form A family slot ordering].
+-}
 trRegisteredAxiom :: [Bnd] -> CoAxiomRule -> [R.Coercion] -> M Co
 trRegisteredAxiom env rule cos = do
     families <- M (\st -> Right (stFamily st, st))
@@ -4291,18 +5121,23 @@ trRegisteredAxiom env rule cos = do
     (i, b) <- case [(j, branch) | (j, (sourceIndex, (_, branch))) <- zip [0 ..] branches, sourceIndex == Fam.useBranch use] of
         [(j, branch)] -> pure (j, branch)
         _ -> failM "canonical family branch is absent at this kind specialization"
-    f <- tyConIndexMasked tc mask
-    (vars, _) <- trFamilyRule mask b
+    (f, declSlots) <- tyConInfoMasked tc mask
+    (slotKs, _) <- trDeclSlotKinds declSlots
+    (vars, _) <- trFamilyRule declSlots slotKs mask b
+    slotArgs <- mapM (slotArgIn env) declSlots
     let inst = zip (coAxBranchTyVars b) (Fam.useArguments use)
     args <- mapM (\v -> maybe (failM "family substitution omits captured variable") (trTy env) (lookup v inst)) vars
     lhs <- mapM (trTy env) (unmasked mask (Fam.useLhs use))
-    pure (CoFamily (nat f) (nat i) args lhs)
+    pure (CoFamily (nat f) (nat i) (args ++ reverse slotArgs) (slotArgs ++ lhs))
 
--- | Represent every branch using a fresh variable at each first-order pattern leaf.
-trFamilyRule :: [Maybe R.Type] -> CoAxBranch -> M ([Var], FamilyRule)
-trFamilyRule mask branch = do
+{- | Represent every branch using a fresh variable at each first-order pattern leaf.
+See Note [Form A family slot ordering].
+-}
+trFamilyRule :: [DeclSlot] -> [Kind] -> [Maybe R.Type] -> CoAxBranch -> M ([Var], FamilyRule)
+trFamilyRule declSlots slotKs mask branch = do
     let lhs = coAxBranchLHS branch
         tvs = coAxBranchTyVars branch
+        p = length declSlots
     unless (length mask == length lhs && null (cab_eta_tvs branch) && null (coAxBranchCoVars branch) && coAxBranchRoles branch == replicate (length tvs) R.Nominal) (failM "unsupported family branch telescope")
     fixed <- foldM fixKind [] [(t, k) | (t, Just k) <- zip lhs mask]
     let ksub = TySubst.zipTvSubst (map fst fixed) (map snd fixed)
@@ -4313,9 +5148,18 @@ trFamilyRule mask branch = do
     let captures = concatMap snd pairs
         binders = reverse captures
     unless (length (nub captures) == length captures && length captures == length free && all (`elem` free) captures) (failM "family patterns must determine every branch variable exactly once")
-    (ks, env) <- trParamKinds ksub binders
-    rhs <- trLiftedTy env (TySubst.substTy ksub (coAxBranchRHS branch))
-    pure (binders, MkFamilyRule ks (map fst pairs) rhs)
+    let slotEnv = reverse (map declSlotBnd declSlots)
+    (ksWithSlots, _) <- trParamKindsIn slotEnv ksub binders
+    when (p > 0) $
+        forM_ (zip [0 ..] ksWithSlots) $ \(j, k) ->
+            unless (all (\r -> freshFlagK (nat (j + r)) k) [0 .. p - 1]) $
+                failM "type family branch capture kind depends on a declaration slot (see PLAN.md Slice 9c)"
+    let origEnv = map BVar captures
+        rhsEnv = map declSlotBnd declSlots ++ origEnv
+        allBinds = ksWithSlots ++ reverse slotKs
+        allPats = replicate p Capture ++ map fst pairs
+    rhs <- trLiftedTy rhsEnv (TySubst.substTy ksub (coAxBranchRHS branch))
+    pure (binders, MkFamilyRule allBinds allPats rhs)
   where
     fixKind acc (p, k) = case coreFullView p of
         R.TyVarTy v | v `elem` coAxBranchTyVars branch -> case lookup v acc of
@@ -4374,8 +5218,9 @@ selFunNomCo sel c = case c of
     selFunTy _ _ = Nothing
 
 {- | Translate a GHC 'R.SelTyCon' index @k@ over @c@ to the kernel 'CoNth'
-index, dropping masked @Type@ parameters (or all universal parameters for a
-promoted data constructor).
+index, dropping masked @Type@ parameters and adding leading Form A slot
+parameters (or dropping all universal parameters for a promoted data
+constructor).
 -}
 selTyConIndex :: R.Coercion -> Int -> M Int
 selTyConIndex c k = case splitTyConApp_maybe (let Pair l _ = coercionKind c in l) of
@@ -4385,6 +5230,13 @@ selTyConIndex c k = case splitTyConApp_maybe (let Pair l _ = coercionKind c in l
              in if k < nu
                     then failM ("SelCo selecting a universal type parameter of a promoted constructor: " ++ pp c)
                     else pure (k - nu)
+        | isAlgTyCon tc || isTypeFamilyTyCon tc -> do
+            let mask = maskOf tc args
+            if k < length mask && isJust (mask !! k)
+                then failM ("SelCo selecting a masked Type parameter: " ++ pp c)
+                else do
+                    (_, declSlots) <- tyConInfoMasked tc mask
+                    pure (length declSlots + k - length (filter isJust (take k mask)))
         | otherwise ->
             let mask = maskOf tc args
              in if k < length mask && isJust (mask !! k)
@@ -4715,11 +5567,13 @@ trRCo' env co = case co of
             unless (length cos <= length (tyConTyVars tc)) $
                 failM ("over-saturated representational type constructor coercion: " ++ pp co)
             mask <- maskOfCos tc cos
-            d <- tyConIndexMasked tc mask
+            (d, declSlots) <- tyConInfoMasked tc mask
             let valCos = unmasked mask cos
                 roles = unmasked mask (tyConRoles tc)
             unless (length valCos <= length roles) $ failM ("tycon role arity mismatch: " ++ pp co)
-            RCoCon (nat d) <$> zipWithM (trRArg env) roles valCos
+            slotRArgs <- reflSlotRArgs env d declSlots
+            valRArgs <- zipWithM (trRArg env) roles valCos
+            pure (RCoCon (nat d) (slotRArgs ++ valRArgs))
     R.AxiomCo rule cs
         | Just flag <- existsRuleFlag R.Representational rule -> do
             scoped <- existsPremise R.Representational flag rule cs
@@ -4793,16 +5647,18 @@ trNewAx env whole isSym tc args = do
         valArgs = unmasked mask args
     unless (length roles == length valArgs) $
         failM ("unsaturated newtype axiom: " ++ pp whole)
-    d <- tyConIndexMasked tc mask
+    (d, declSlots) <- tyConInfoMasked tc mask
+    slotTys <- mapM (slotArgIn env) declSlots
     rco <-
         if all isReflCo valArgs
             then do
                 ls <- mapM (trTy env . (\(Pair l _) -> l) . coercionKind) valArgs
-                pure (RCoNew (nat d) ls)
+                pure (RCoNew (nat d) (slotTys ++ ls))
             else do
+                slotRArgs <- reflSlotRArgs env d declSlots
                 rargs <- zipWithM (trRArg env) roles valArgs
                 rs <- mapM (trTy env . (\(Pair _ r) -> r) . coercionKind) valArgs
-                pure (RCoTrans (RCoCon (nat d) rargs) (RCoNew (nat d) rs))
+                pure (RCoTrans (RCoCon (nat d) (slotRArgs ++ rargs)) (RCoNew (nat d) (slotTys ++ rs)))
     pure (if isSym then RCoSym rco else rco)
 
 -- | Split a curried coercion over a 'R.TermAppCo', a reflexive 'R.TermAppTy', or a reflexive term-level function variable.
@@ -5843,14 +6699,15 @@ classOpApp env cls sel tyArgs rest = do
                 Just (tc', as) | tc' == tc -> pure as
                 _ -> failM ("class selector predicate mismatch: " ++ pp sel)
             let mask = maskOf tc tcArgs
-            _ <- tyConIndexMasked tc mask
-            slots <- trSlotsMasked mask dc
+            (_, declSlots) <- tyConInfoMasked tc mask
+            slots <- trSlotsMasked declSlots mask dc
             unless (valIdx < length slots) $
                 failM ("class selector index out of range: " ++ pp sel)
             case slots !! valIdx of
                 SField _ -> pure ()
                 _ -> failM ("non-value class selector outside case scrutinee: " ++ pp sel)
-            ts <- mapM (trTy env) (unmasked mask tcArgs)
+            slotArgs <- mapM (slotArgIn env) declSlots
+            ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask tcArgs)
             retTy <- trTy env resTy'
             case rest of
                 [] -> do
@@ -5914,7 +6771,7 @@ workerApp env dc tyArgs args
     | dc == eqDataCon = case tyArgs of
         [kGhc, t1, t2] -> do
             let mask = maskOf eqTyCon [kGhc, t1, t2]
-            d <- tyConIndexMasked eqTyCon mask
+            (d, _) <- tyConInfoMasked eqTyCon mask
             ts' <- mapM (trTy env) (unmasked mask [kGhc, t1, t2])
             t1' <- trTy env t1
             t2' <- trTy env t2
@@ -5945,9 +6802,11 @@ workerApp env dc tyArgs args
                 unless (length tyArgs == length allTvs) $
                     failM ("constructor with too many type arguments: " ++ pp dc)
                 let mask = maskOf tc (take (length univ) tyArgs)
-                slots <- trSlotsMasked mask dc
+                (_, declSlots) <- tyConInfoMasked tc mask
+                slots <- trSlotsMasked declSlots mask dc
                 let (params, existentials) = splitAt (length univ) tyArgs
-                ts <- mapM (trTy env) (unmasked mask params)
+                slotArgs <- mapM (slotArgIn env) declSlots
+                ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask params)
                 xs <- mapM (trTy env) existentials
                 (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs False [] args
                 trConAppWithTail dc mask (ts ++ xs) xsTele kos es []
@@ -5966,17 +6825,17 @@ newtypeConApp env dc tyArgs args = do
         mask = maskOf tc allGhcTys
         kSubst = maskSubst mask tvs
         givenValTys = unmasked (take (length tyArgs) mask) tyArgs
-    d <- tyConIndexMasked tc mask
+    (d, declSlots) <- tyConInfoMasked tc mask
     let tyEnv = foldl (\e tv -> BVar tv : e) env missingTvs
     unless (null missingTvs || null args) $ failM ("newtype constructor with missing type arguments: " ++ pp dc)
+    slotTys <- mapM (slotArgIn env) declSlots
     tsGiven <- mapM (trTy env) givenValTys
-    let shifted :: Int -> Ty -> Ty
-        shifted k x = iterate (shiftTy 0) x !! k
-        tsShifted = map (shifted nMissing) tsGiven ++ [TVar (nat i) | i <- reverse [0 .. nMissing - 1]]
+    let tsFull = slotTys ++ tsGiven
+        tsShifted = map (shiftTyN nMissing) tsFull ++ [TVar (nat i) | i <- reverse [0 .. nMissing - 1]]
     body <- case args of
         [a] -> do
             e <- trExpr env a
-            pure (ECastR e (RCoSym (RCoNew (nat d) tsGiven)))
+            pure (ECastR e (RCoSym (RCoNew (nat d) tsFull)))
         [] -> do
             repTy <- trTy tyEnv (newTyConInstRhs tc allGhcTys)
             pure (ELam repTy (ECastR (EVar 0) (RCoSym (RCoNew (nat d) (map (shiftTy 0) tsShifted)))))
@@ -6086,10 +6945,13 @@ wrapperApp env dc tyArgs args
             workerTys = map param univ ++ map (TySubst.substTy subst . R.TyVarTy) exs
             (univTys, exTys) = splitAt (length univ) workerTys
             mask = maskOf (dataConTyCon dc) univTys
+        (_, declSlots) <- tyConInfoMasked (dataConTyCon dc) mask
+        slotArgs <- mapM (slotArgIn env) declSlots
         tys <- mapM (trTySubstRet env retPairs) (unmasked mask univTys ++ exTys)
         eqKos <- mapM (fmap CoRefl . trTySubstRet env retPairs . TySubst.substTy subst . eqSpecType) eqSpec
-        slots <- trSlotsMasked mask dc
-        let (ts, xs) = splitAt (length (filter isNothing mask)) tys
+        slots <- trSlotsMasked declSlots mask dc
+        let (ts0, xs) = splitAt (length (filter isNothing mask)) tys
+            ts = slotArgs ++ ts0
         (xsTele, kos, es) <- takeSlotArgs dc env slots (Syn.tyArgs (revTys ts)) xs (retainedTele dc) eqKos args
         let totalEq = length [() | SEq _ <- slots]
             tailKos
@@ -6097,7 +6959,7 @@ wrapperApp env dc tyArgs args
                 | otherwise = []
         unless (not (retainedTele dc) || null eqSpec || length [() | RANom _ <- kos] + length tailKos == totalEq) $
             failM ("constructor wrapper without all arguments: " ++ pp dc)
-        trConAppWithTail dc mask tys xsTele kos es tailKos
+        trConAppWithTail dc mask (slotArgs ++ tys) xsTele kos es tailKos
   where
     isTyOrCoArg Core.Type{} = True
     isTyOrCoArg Core.Coercion{} = True
@@ -6120,10 +6982,10 @@ trTySubstRet env retPairs ty = do
 trConAppWithTail :: DataCon -> [Maybe R.Type] -> [Ty] -> [Ty] -> [RArg] -> [Expr] -> [Co] -> M Expr
 trConAppWithTail dc mask tys xsTele kos es tailKos = do
     let tc = dataConTyCon dc
-        nParams = length (filter isNothing mask)
     supportedAlgTyCon tc
-    d <- tyConIndexMasked tc mask
-    slots <- trSlotsMasked mask dc
+    (d, declSlots) <- tyConInfoMasked tc mask
+    let nParams = length declSlots + length (filter isNothing mask)
+    slots <- trSlotsMasked declSlots mask dc
     let (ts, xsLead) = splitAt nParams tys
         xs = xsLead ++ xsTele
         (pfx, remSlots0) = splitSlots slots (length xs) (length kos) (length es)
@@ -6245,8 +7107,8 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                 Just (tc', as) | tc' == tc -> pure as
                 _ -> failM ("equality class selector predicate mismatch: " ++ pp sel)
             let mask = maskOf tc tcArgs
-            _ <- tyConIndexMasked tc mask
-            slots <- trSlotsMasked mask dc
+            (_, declSlots) <- tyConInfoMasked tc mask
+            slots <- trSlotsMasked declSlots mask dc
             unless (valIdx < length slots) $
                 failM ("equality class selector index out of range: " ++ pp sel)
             case slots !! valIdx of
@@ -6255,7 +7117,8 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                 _ -> failM ("non-equality class selector binding a coercion variable: " ++ pp sel)
             dict' <- trExpr env dict
             r <- trTy env resTy
-            ts <- mapM (trTy env) (unmasked mask tcArgs)
+            slotArgs <- mapM (slotArgIn env) declSlots
+            ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask tcArgs)
             let ty = galtTy slots (Syn.tyArgs (revTys ts)) r
             alt <- selBindAlt env dc slots ty valIdx b rhs
             pure (ECase dict' r [alt])
@@ -6263,7 +7126,7 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
         (tc, tyArgs) <- caseTyCon b
         supportedTyCon tc
         let mask = maskOf tc tyArgs
-        d <- tyConIndexMasked tc mask
+        (d, declSlots) <- tyConInfoMasked tc mask
         scrut' <- trExpr env scrut
         decl <- M (\s -> Right (Map.lookup d (stDecls s), s))
         case decl of
@@ -6280,7 +7143,8 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                 if bDead
                     then do
                         r <- trTy env resTy
-                        ts <- mapM (trTy env) (unmasked mask tyArgs)
+                        slotArgs <- mapM (slotArgIn env) declSlots
+                        ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask tyArgs)
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
                             Just (Core.Alt _ bs rhs) -> altLams env dc slots bs (\env' -> trExpr env' rhs)
                             Nothing ->
@@ -6293,7 +7157,8 @@ trCase env scrut b resTy alts = case Core.collectArgs scrut of
                         bTy <- trTy env (idType b)
                         let inner = BVar b : env
                         r <- trTy inner resTy
-                        ts <- mapM (trTy inner) (unmasked mask tyArgs)
+                        slotArgs <- mapM (slotArgIn inner) declSlots
+                        ts <- (slotArgs ++) <$> mapM (trTy inner) (unmasked mask tyArgs)
                         alts' <- forM (zip (tyConDataCons tc) cons) $ \(dc, MkCon slots) -> case findAlt dc alts of
                             Just (Core.Alt _ bs rhs) -> altLams inner dc slots bs (\env' -> trExpr env' rhs)
                             Nothing ->
@@ -6521,7 +7386,7 @@ trCaseR env scrut b resTy alts = do
     (tc, tyArgs) <- caseTyCon b
     supportedAlgTyCon tc
     let mask = maskOf tc tyArgs
-    d <- tyConIndexMasked tc mask
+    (d, declSlots) <- tyConInfoMasked tc mask
     when (b `elemVarSet` exprsFreeVars [rhs | Core.Alt _ _ rhs <- alts]) $
         failM ("used case binder of a retained match: " ++ pp b)
     forM_ (tyConDataCons tc) $ \dc ->
@@ -6529,7 +7394,8 @@ trCaseR env scrut b resTy alts = do
             failM ("retained match on non-vanilla constructor: " ++ pp dc)
     scrut' <- trExpr env scrut
     r <- trTy env resTy
-    ts <- mapM (trTy env) (unmasked mask tyArgs)
+    slotArgs <- mapM (slotArgIn env) declSlots
+    ts <- (slotArgs ++) <$> mapM (trTy env) (unmasked mask tyArgs)
     eqs0 <- envEqs env
     let scrutRef = reflect scrut'
         dcs = tyConDataCons tc
@@ -6958,7 +7824,8 @@ initUpstreamEnv ext up binds = do
                         ++ concatMap (nonDetEltsUniqSet . tyConsOfType . idType) matchedCands
                     )
                 )
-    fst <$> foldM (pushUpstream byModOcc downTypeTcs) ([], 0) (ueBindings up)
+    (env0, _) <- foldM (pushUpstream byModOcc downTypeTcs) ([], 0) (ueBindings up)
+    M (\s -> Right (env0, s{stTopEnv = env0}))
   where
     dedupIds = go Set.empty
       where
@@ -6977,6 +7844,7 @@ initUpstreamEnv ext up binds = do
                 _ -> go vs
 
     pushUpstream byModOcc downTypeTcs (env, depth) ub = do
+        M (\s -> Right ((), s{stTopEnv = env}))
         let cands = Map.findWithDefault [] (ubModule ub, ubName ub) byModOcc
         mv <- findMatchingId env ub cands
         let value = case mv of
@@ -6987,7 +7855,9 @@ initUpstreamEnv ext up binds = do
                     , Just body <- ubBody ub ->
                         BUpDef v depth body
                     | otherwise -> BVar v
-                Nothing -> BAnon
+                Nothing -> case ubKey ub of
+                    GKBinding m nm -> BUpSlot m nm (ubType ub)
+                    GKGroup{} -> BAnon
         -- See Note [Transparent source-table rows].
         pure $
             if ubTransparent ub
@@ -6995,6 +7865,9 @@ initUpstreamEnv ext up binds = do
                     (Just v, Just body) -> (BTransparent (Just (idName v)) (ubType ub) body : BVar v : env, depth + 2)
                     -- A group row has no Id. See Note [Transparent groups].
                     (Nothing, Just body) | GKGroup{} <- ubKey ub -> (BTransparent Nothing (ubType ub) body : BAnon : env, depth + 2)
+                    -- An unmatched upstream binding keeps a 'BUpSlot' value slot so Form A declarations work under lazy EPS loading.
+                    (Nothing, Just body) | GKBinding m nm <- ubKey ub -> (BTransparent Nothing (ubType ub) body : BUpSlot m nm (ubType ub) : env, depth + 2)
+                    (Nothing, Nothing) | GKBinding m nm <- ubKey ub -> (BAnon : BUpSlot m nm (ubType ub) : env, depth + 2)
                     _ -> (BAnon : BAnon : env, depth + 2)
                 else (value : env, depth + 1)
 
@@ -7020,7 +7893,7 @@ importWithBounds bounds families ext binds = do
         (here, next) <- importGroup env group
         (here ++) <$> go next rest
 
--- | Split the source groups and initialize the same declaration tables for both consumers.
+-- | Split the source groups, order bindings before declarations that abstract them, and initialize declaration tables.
 prepareImport :: Maybe ModuleName -> LiteralBounds -> Fam.FamilyEnv -> ExtEnv -> [Core.CoreBind] -> (St, [Core.CoreBind])
 prepareImport mMod bounds families ext binds =
     ( St
@@ -7045,10 +7918,12 @@ prepareImport mMod bounds families ext binds =
         localSourceTcs
         []
         bounds
-        (pinnedSourceDefs families localDefs localSourceTcs splitBinds)
+        pinned
         False
         Map.empty
-    , splitBinds
+        []
+        IntMap.empty
+    , orderedBinds
     )
   where
     modName =
@@ -7072,25 +7947,147 @@ prepareImport mMod bounds families ext binds =
                 Core.Rec _ -> []
             , not (maybe False (isUnaryClassTyCon . classTyCon) (isClassOpId_maybe v))
             ]
-    localSourceTcs =
+    localGroupSourceTcs =
         Map.fromList
             [ (tyConName tc, v)
-            | (v, _, _) <- Map.elems localDefs
+            | Core.Rec pairs@(_ : _ : _) <- splitBinds
+            , all (isJust . sourceTableId_maybe . fst) pairs
+            , (v, _) <- pairs
             , Just tc <- [sourceTableId_maybe v]
             ]
+    localSourceTcs =
+        Map.union
+            ( Map.fromList
+                [ (tyConName tc, v)
+                | (v, _, _) <- Map.elems localDefs
+                , Just tc <- [sourceTableId_maybe v]
+                ]
+            )
+            localGroupSourceTcs
+    pinned = pinnedSourceDefs families localDefs localSourceTcs splitBinds
+    orderedBinds = orderBindsForSlots families pinned splitBinds
     splitTop (Core.Rec pairs) = splitRecBinds pairs
     splitTop b = [b]
 
+{- | Topologically order top-level binding groups so every unpinned local
+source-table function precedes any binding that mentions a Form A declaration
+abstracting it, preserving original source order whenever unconstrained.
+-}
+orderBindsForSlots :: Fam.FamilyEnv -> Set.Set Name -> [Core.CoreBind] -> [Core.CoreBind]
+orderBindsForSlots families pinned binds =
+    let indexed = zip [0 :: Int ..] binds
+        n = length binds
+        bindPairs (Core.NonRec v rhs) = [(v, rhs)]
+        bindPairs (Core.Rec ps) = ps
+        ownerOf =
+            Map.fromList
+                [ (idName v, i)
+                | (i, b) <- indexed
+                , (v, _) <- bindPairs b
+                ]
+        srcTcOwner =
+            Map.fromList
+                [ (tyConName tc, i)
+                | (i, b) <- indexed
+                , (v, _) <- bindPairs b
+                , Just tc <- [sourceTableId_maybe v]
+                ]
+        unpinnedSrcTcOwner =
+            Map.fromList
+                [ (tyConName tc, i)
+                | (i, b) <- indexed
+                , (v, _) <- bindPairs b
+                , not (idName v `Set.member` pinned)
+                , Just tc <- [sourceTableId_maybe v]
+                ]
+        unpinnedOwnerOf =
+            Map.fromList
+                [ (idName v, i)
+                | (i, b) <- indexed
+                , (v, _) <- bindPairs b
+                , not (idName v `Set.member` pinned)
+                ]
+        declTypes tc =
+            map tyVarKind (tyConTyVars tc)
+                ++ [tyConResKind tc]
+                ++ if isTypeFamilyTyCon tc
+                    then case Fam.lookupFamily families tc of
+                        Right decl -> concat [coAxBranchRHS br : coAxBranchLHS br | (_, br) <- Fam.familyBranches decl]
+                        Left _ -> []
+                    else
+                        if isNewTyCon tc
+                            then [newTyConInstRhs tc (map R.TyVarTy (tyConTyVars tc))]
+                            else
+                                if isAlgTyCon tc
+                                    then map (idType . dataConWorkId) (tyConDataCons tc)
+                                    else []
+        declTcs seen [] = seen
+        declTcs seen (tc : rest)
+            | tyConName tc `Map.member` seen = declTcs seen rest
+            | otherwise =
+                declTcs
+                    (Map.insert (tyConName tc) tc seen)
+                    (concatMap (nonDetEltsUniqSet . tyConsOfType) (declTypes tc) ++ rest)
+        slotOwnersInTy t =
+            let (tcApps, fvs, coTys) = typeSlotRefs t
+                fromTcs = [j | (tc, _) <- tcApps, Just j <- [Map.lookup (tyConName tc) unpinnedSrcTcOwner]]
+                fromVars = [j | v <- fvs, isId v, Just j <- [Map.lookup (idName v) unpinnedOwnerOf]]
+             in fromTcs ++ fromVars ++ concatMap slotOwnersInTy coTys
+        predsOf (i, b) =
+            let ps = bindPairs b
+                usedTcs =
+                    concat
+                        [ nonDetEltsUniqSet (tyConsOfType (idType v)) ++ exprTyCons rhs ++ exprCoTyCons True rhs
+                        | (v, rhs) <- ps
+                        ]
+                directVars = [j | (_, rhs) <- ps, nm <- exprAllVarNames rhs, Just j <- [Map.lookup nm ownerOf], j /= i]
+                directTyVars = [j | (v, _) <- ps, w <- nonDetEltsUniqSet (tyCoVarsOfType (idType v)), Just j <- [Map.lookup (varName w) ownerOf], j /= i]
+                directTcs = [j | tc <- usedTcs, Just j <- [Map.lookup (tyConName tc) srcTcOwner], j /= i]
+                declSlots =
+                    [ j
+                    | tc <- Map.elems (declTcs Map.empty usedTcs)
+                    , t <- declTypes tc
+                    , j <- slotOwnersInTy t
+                    , j /= i
+                    ]
+             in Set.fromList (directVars ++ directTyVars ++ directTcs ++ declSlots)
+        predSets = [(i, predsOf ib) | ib@(i, _) <- indexed]
+        inDeg0 = IntMap.fromList [(i, Set.size ps) | (i, ps) <- predSets]
+        revEdges =
+            IntMap.fromListWith
+                (++)
+                [(p, [i]) | (i, ps) <- predSets, p <- Set.toList ps]
+        ready0 = Set.fromList [i | (i, deg) <- IntMap.toList inDeg0, deg == 0]
+        kahn ready inDeg emitted acc
+            | Set.null ready = reverse acc ++ [i | i <- [0 .. n - 1], not (i `Set.member` emitted)]
+            | otherwise =
+                let (i, ready1) = Set.deleteFindMin ready
+                    (ready2, inDeg') =
+                        foldl
+                            ( \(rAcc, dAcc) nxt ->
+                                let deg' = IntMap.findWithDefault 1 nxt dAcc - 1
+                                    dAcc' = IntMap.insert nxt deg' dAcc
+                                    rAcc' = if deg' == 0 then Set.insert nxt rAcc else rAcc
+                                 in (rAcc', dAcc')
+                            )
+                            (ready1, inDeg)
+                            (IntMap.findWithDefault [] i revEdges)
+                 in kahn ready2 inDeg' (Set.insert i emitted) (i : acc)
+        bindArr = IntMap.fromList indexed
+     in [bindArr IntMap.! i | i <- kahn ready0 inDeg0 Set.empty []]
+
 {- | The names of the members of the mutually recursive groups of a module
 that have a member without a source table, of each local source-table
-function that a declaration of the signature mentions, and of each local
-source-table function in the reference component of these. The component
-links the references of these definitions (in types, bodies and coercions)
-in both directions. The functions in this set stay 'BDef' rows. See Note
-[Transparent source-table rows] and Note [Transparent groups].
+function reduced by an axiom coercion inside a declaration of the signature
+('declCoRoots', Open Point 2a fast path), and of each local source-table
+function in the reference component of these. The component links the
+references of these definitions (in types, bodies and coercions) in both
+directions. The functions in this set stay 'BDef' rows. See Note
+[Transparent source-table rows], Note [Transparent groups], and Note
+[Form A declarations over slots].
 -}
 pinnedSourceDefs :: Fam.FamilyEnv -> Map.Map Name (Id, Core.CoreExpr, Bool) -> Map.Map Name Id -> [Core.CoreBind] -> Set.Set Name
-pinnedSourceDefs families localDefs localSourceTcs binds = reach Set.empty (opaqueGroupNames ++ declRoots)
+pinnedSourceDefs families localDefs localSourceTcs binds = reach Set.empty (opaqueGroupNames ++ declCoRoots)
   where
     groupPairs = [(v, rhs) | Core.Rec pairs@(_ : _ : _) <- binds, (v, rhs) <- pairs]
     groupNames = Set.fromList (map (idName . fst) groupPairs)
@@ -7122,25 +8119,32 @@ pinnedSourceDefs families localDefs localSourceTcs binds = reach Set.empty (opaq
     reach seen (nm : rest)
         | nm `Set.member` seen = reach seen rest
         | otherwise = reach (Set.insert nm seen) (Map.findWithDefault [] nm links ++ rest)
-    -- The declarations that the module can use, and the types that they
-    -- contain: constructor types, and the equations of type families.
-    declRoots =
+    -- See Note [Form A declarations over slots] (Open Point 2a fast path).
+    declCoRoots =
         [ idName f
         | tc <- Map.elems (declTcs Map.empty (concat [nonDetEltsUniqSet (tyConsOfType (idType v)) ++ exprTyCons rhs ++ exprCoTyCons True rhs | (v, rhs) <- Core.flattenBinds binds]))
         , t <- declTypes tc
-        , tc' <- nonDetEltsUniqSet (tyConsOfType t)
+        , tc' <- typeCoRuleTyCons t
         , Just f <- [Map.lookup (tyConName tc') nodeTcs]
         ]
     declTcs seen [] = seen
     declTcs seen (tc : rest)
         | tyConName tc `Map.member` seen = declTcs seen rest
         | otherwise = declTcs (Map.insert (tyConName tc) tc seen) (concatMap (nonDetEltsUniqSet . tyConsOfType) (declTypes tc) ++ rest)
-    declTypes tc
-        | isTypeFamilyTyCon tc = case Fam.lookupFamily families tc of
-            Right decl -> concat [coAxBranchRHS br : coAxBranchLHS br | (_, br) <- Fam.familyBranches decl]
-            Left _ -> []
-        | isAlgTyCon tc = map (idType . dataConWorkId) (tyConDataCons tc)
-        | otherwise = []
+    declTypes tc =
+        map tyVarKind (tyConTyVars tc)
+            ++ [tyConResKind tc]
+            ++ if isTypeFamilyTyCon tc
+                then case Fam.lookupFamily families tc of
+                    Right decl -> concat [coAxBranchRHS br : coAxBranchLHS br | (_, br) <- Fam.familyBranches decl]
+                    Left _ -> []
+                else
+                    if isNewTyCon tc
+                        then [newTyConInstRhs tc (map R.TyVarTy (tyConTyVars tc))]
+                        else
+                            if isAlgTyCon tc
+                                then map (idType . dataConWorkId) (tyConDataCons tc)
+                                else []
 
 {- Note [Certifying an exposed existential selector]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -7288,14 +8292,14 @@ importGroup :: [Bnd] -> Core.CoreBind -> M ([(GlobalKey, Binding)], [Bnd])
 importGroup env (Core.NonRec v rhs)
     | Just cls <- isClassOpId_maybe v
     , isUnaryClassTyCon (classTyCon cls) = do
-        M (\s -> Right ((), s{stCurrentOwner = getOccString v}))
+        M (\s -> Right ((), s{stCurrentOwner = getOccString v, stTopEnv = env}))
         curMod <- M (\s -> Right (stModuleName s, s))
         ty <- tryM (trTy env (idType v))
         e <- tryM (classOpApp env cls v [] [])
         let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
         pure ([(gk, Binding (getOccString v) ty e False)], pushNoDef v ty env)
     | otherwise = do
-        M (\s -> Right ((), s{stCurrentOwner = getOccString v}))
+        M (\s -> Right ((), s{stCurrentOwner = getOccString v, stTopEnv = env}))
         curMod <- M (\s -> Right (stModuleName s, s))
         ty0 <- tryM (trTy env (idType v))
         named <- tryM (namedSelector rhs)
@@ -7324,14 +8328,14 @@ importGroup env (Core.NonRec v rhs)
 importGroup env (Core.Rec [(v, rhs)])
     | Just cls <- isClassOpId_maybe v
     , isUnaryClassTyCon (classTyCon cls) = do
-        M (\s -> Right ((), s{stCurrentOwner = getOccString v}))
+        M (\s -> Right ((), s{stCurrentOwner = getOccString v, stTopEnv = env}))
         curMod <- M (\s -> Right (stModuleName s, s))
         ty <- tryM (trTy env (idType v))
         e <- tryM (classOpApp env cls v [] [])
         let gk = GKBinding (nameModOf curMod (idName v)) (getOccString v)
         pure ([(gk, Binding (getOccString v) ty e False)], pushNoDef v ty env)
     | otherwise = do
-        M (\s -> Right ((), s{stCurrentOwner = getOccString v}))
+        M (\s -> Right ((), s{stCurrentOwner = getOccString v, stTopEnv = env}))
         curMod <- M (\s -> Right (stModuleName s, s))
         ty0 <- tryM (trTy env (idType v))
         (ty, e) <- case ty0 of
@@ -7356,7 +8360,7 @@ importGroup env (Core.Rec [(v, rhs)])
 importGroup env (Core.Rec pairs) = do
     let vs = map fst pairs
         sortedOccs = sort (map getOccString vs)
-    M (\s -> Right ((), s{stCurrentOwner = intercalate "+" sortedOccs}))
+    M (\s -> Right ((), s{stCurrentOwner = intercalate "+" sortedOccs, stTopEnv = env}))
     curMod <- M (\s -> Right (stModuleName s, s))
     let gKey = GKGroup curMod sortedOccs
         mKey v = GKBinding (nameModOf curMod (idName v)) (getOccString v)
@@ -7727,6 +8731,7 @@ openSlots env = go Map.empty
     go acc (t : ts) = do
         new <- forM [i | i <- freeIndices env t, not (Map.member i acc)] $ \i -> case env !! i of
             BVar v -> (\st -> (i, shiftTyN (i + 1) st)) <$> trTy (drop (i + 1) env) (idType v)
+            BUpSlot _ _ st -> pure (i, shiftTyN (i + 1) st)
             _ -> failM "an open member type of a recursive group refers to an entry that is not a value"
         go (Map.union acc (Map.fromList new)) (map snd new ++ ts)
 
@@ -7794,22 +8799,23 @@ value slot again. A 'CoStep' holds both ends of a step, so the coercion of
 each reduction contains the body.
 
 Pinned functions. The translator must not use a function as a slot in one
-place and as a copy in another. Two parts of the translator need copies:
-  * A declaration of the signature (a datatype, a newtype or a type family)
-    is closed ('trDeclMasked'). The translator copies each source-table
-    function that its constructor types or its equations mention.
+place and as a copy in another. Two parts of the translator still need copies:
+  * A declaration whose constructors or equations reduce a local source-table
+    function via an axiom coercion ('typeCoRuleTyCons', Open Point 2a fast
+    path) copies that function because 'MkDecl' has no coercion parameter yet.
+    Ordinary declaration mentions of value slots do not pin: they become
+    leading 'KTy' parameters (Note [Form A declarations over slots]).
   * A mutually recursive group with a member without a source table is not
     a transparent group (Note [Transparent groups]). Its members are copies,
     and a recursive function that uses it gets a body inside a sharing
     wrapper ('withSharedWrapper'). 'unfoldSharedAxiom' can only unroll an
     'EFix' body.
 Thus 'pinnedSourceDefs' keeps a local source-table function as a 'BDef' (a
-verified row, copied at each use) when its reference component has a
-function that a declaration mentions, or a member of a group that is not
-transparent. The component links the references in both directions. The
-rule is static, because 'push' binds the dependencies of a function before
-the function. A transparent group is not a root. PLAN.md ("Declarations over
-slots") removes the declaration pins.
+verified row, copied at each use) when its reference component has a function
+reduced by a coercion inside a declaration ('declCoRoots'), or a member of a
+group that is not transparent. The component links the references in both
+directions. The rule is static, because 'push' binds the dependencies of a
+function before the function. A transparent group is not a root.
 
 A function that uses a recursive function of another module also gets a body
 inside a sharing wrapper. It stays transparent. If it is recursive, a binding
