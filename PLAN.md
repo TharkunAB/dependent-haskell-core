@@ -1191,6 +1191,7 @@ self-import before closing 8f.
     No skip names a form of steps 2 to 4 (typed `TCo`, heterogeneous binders and `KindCo`, `Co_Lam`/`Co_Fix`/`Co_Let`). They stay in 9b for generality (INSTRUCTIONS 02:48), in the order above.
 * **Slice 9c: Open and closed type/constraint families (`AxiomCo`).**
   * Add consistent type/constraint family axiom declarations to `Sig` with a decidable consistency check in `WfSig` (non-overlapping LHS for open families, apartness for closed families).
+  * Align `DHCore.Dep.Family.Equation.patternArgs` left-to-right capture numbering with `paramCtx` right-to-left binder order so Form A type families (`Note [Form A family slot ordering]` in `importer/DHCore/DepImport.hs`) accept dependent slot kinds and LHS parameter kinds mentioning earlier slots without failing closed.
   * Unlocks `CatObj` (`Data.Category.Functor.Dependent`, `Data.Category.Monad.Dependent`) and open/closed type families in `DHCore.DepImport`.
 * **Slice 9d: General kind polymorphism and unsaturated/non-vanilla promoted constructors.**
   * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, `ClassAppTy`, and scoped evidence in `DepDictTy` (including signed numeric evidence and partial applications).
@@ -1747,24 +1748,12 @@ of the upstream modules again. The increments, in the order of the work:
   `SlotVal`-only) in `TestOhsLink` and `scripts/check.sh`; `DepLinkGroup` and
   self-host lose no checked case; `+RTS -s` on `DHCore.Dep.Roles`, `Context`,
   `Syntax`, and `Ends` show no blowup.
-- **Declarations over slots (form A, approved; after increment 6).** A
-  declaration of the signature is closed, so `trDeclMasked` copies each
-  source-table function that the declaration mentions, and the declaration
-  pins keep those functions verified rows. In the fork's Core the
-  declaration refers to the function by name. Form A gives a declaration a
-  `KTy` parameter for each slot that it mentions, as increment 3c does for
-  groups, and each use applies the declaration to the slot. It removes the
-  declaration pins, and a downstream declaration over an upstream function
-  (now outside the subset) can use the upstream slot. It uses only kernel
-  forms that exist. Not chosen: casts where a slot meets a copy (form B),
-  because B keeps a copy that the fork does not have and needs general
-  lifting. Open points: a family equation with such a parameter (check the
-  kernel family rules first; if they reject it, a QUESTION, not a pin); a
-  declaration that needs a reduction of the function, and a knot where the
-  type of the function mentions the declaration (compile an example of each
-  with the fork; if the fork rejects it, no fallback is necessary; if it
-  accepts it, the pin stays as the fast path for that case, with an open
-  PLAN row and a QUESTION on the general form).
+- **Declarations over slots (Form A).** Done (`Note [Form A declarations over slots]` and `Note [Form A family slot ordering]` in `importer/DHCore/DepImport.hs`, zero `src/DHCore/Dep/` edits, zero `.ohs` v4 wire-format changes).
+  - Each datatype, newtype, or type family that mentions top-level value slots (local transparent source-table functions or upstream `--dep` bindings, including lazy-EPS unexported `BUpSlot` rows) abstracts those slots as leading `KTy` parameters in canonical topological order with `(ModuleName, OccName)` tie-breaking, and every use site (`TCon`, `TPro`, `TFam`, `ECon`, `CoCon`, `CoPro`, `CoFamily`, `CoFamilyCong`, `RCoCon`, `RCoNew`, `trCase`, `trCaseR`, class selectors, `trTyBridge`, and nominal `SelTyCon` `+ p` shifts) threads the in-scope slot arguments. `inferSigRoles` computes exact least kernel roles for leading slot arguments in `RCoCon` and `trNewAx`. `orderBindsForSlots` in `prepareImport` topologically orders top-level binding groups so slot functions precede bindings that mention Form A declarations while preserving source order when unconstrained.
+  - **Open Point 1 (type families over slots):** Supported without pins when all slot kinds are closed and all family parameter and capture kinds are independent of the leading slots (`PlusFam`, `PlusFamN`, `DownFam`). Dependent family parameter or slot kinds fail closed without pinning (`DepFormAFamBad.hs`) until Slice `9c` aligns `Family.Equation.patternArgs` with `paramCtx` binder order.
+  - **Open Point 2 (knots and declarations needing reduction):** Compiler probes confirmed that GHC rejects all 9 function-declaration knot variants (`[GHC-70566]`), so no knot fallback is needed. General `declRoots` are removed from `pinnedSourceDefs` (unpinning all 10 source-table functions of `DHCore.Dep.Typing` with zero lost self-host cases). Only `declCoRoots` (local functions reduced via `D:T:f` casts inside a declaration, `0` across all 81 self-host modules; control `DepFormAPin.hs`) stay pinned as the fast path.
+  - **Acceptance:** `DepFormAUp`, `DepFormAValOnly`, `DepFormADown`, `DepFormAPin`, and `DepFormAFamBad` pass at `-O0` and `-O2` in `scripts/check.sh`, together with Named `.ohs` v4 `SlotVal` vs `SlotEq` ABI-stability checks across body edits and `foo`/`bar` reordering, plus zero self-host regressions and `+RTS -s` measurements on `DHCore.Dep.{Roles,Context,Syntax,Ends,Typing}`.
+- **Coercion-parameterized declarations (`ECoer` in `MkDecl`, open follow-up to Form A Open Point 2a).** Extend kernel declaration parameter telescopes (`MkDecl`, `MkNewDecl`, `MkFamilyDecl`) with nominal coercion parameters (`ECoer`) so a declaration whose constructors or equations embed a `D:T:f` axiom reduction (such as `NeedsRedOpen` in `DepFormAPin.hs`) can take the transparent row's equation slot as a parameter instead of relying on the `declCoRoots` fast-path pin (which currently has `0` hits across self-host).
 - **Increment 5: `--dep` for `dhcore-import-dep`.** Done. It links and
   verifies the upstream artifacts, translates the module against their
   rows, and checks it in one run (`compileWithDeps` and `toUpstreamEnv` in

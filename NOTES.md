@@ -1444,3 +1444,38 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
   `replaceGroupMembersCo` also normalizes named transparent aliases for
   mixed-side equations. Aliases to non-transparent bindings and cycles fail
   closed.
+* **Declarations over slots (Form A, `Note [Form A declarations over slots]` and `Note [Form A family slot ordering]` in `DHCore.DepImport`):**
+  A kernel signature declaration (`MkDecl`, `MkNewDecl`, `MkFamilyDecl`) must
+  be closed. Previously, `trDeclMasked` copied every local source-table
+  function mentioned in a declaration and `pinnedSourceDefs` kept those
+  `declRoots` pinned as `BDef` rows. Form A removes general declaration pins
+  with zero changes to `src/DHCore/Dep/` and zero `.ohs` v4 wire-format
+  changes:
+  - `computeDeclSlots` discovers all transitively reachable top-level value
+    slots in `stTopEnv` (both matched `BVar` rows and lazy-EPS unmatched
+    `BUpSlot` rows) and orders them topologically with `(ModuleName, OccName)`
+    tie-breaking.
+  - `trDeclMasked` prepends one `KTy` parameter per slot before the unmasked
+    GHC parameters, and every declaration use site threads the in-scope slot
+    arguments (shifting nominal `SelTyCon` indices by the slot count and
+    computing exact least kernel roles via `inferSigRoles` for `RCoCon` and
+    `trNewAx`).
+  - `orderBindsForSlots` topologically orders top-level binding groups so
+    every unpinned local slot function precedes bindings that mention Form A
+    declarations abstracting it, preserving original order when unconstrained.
+  - **Open Point 1 (type families):** `trFamilyRule` prepends `replicate p
+    Capture` and appends `reverse slotKs` so independent-slot families check
+    in the unchanged kernel. Families with dependent slot or LHS parameter
+    kinds fail closed without pinning until Slice `9c` aligns
+    `Family.Equation.patternArgs` with `paramCtx` right-to-left binder order.
+  - **Open Point 2 (knots and declarations needing reduction):** GHC rejects
+    function-declaration knots (`[GHC-70566]`), so no fallback is needed.
+    Only local functions reduced via `D:T:f` inside a declaration
+    (`declCoRoots` via `typeCoRuleTyCons`, `0` in self-host) stay pinned as
+    the fast path until `MkDecl` supports coercion parameters (`ECoer`).
+  - **ABI stability:** Because Form A declarations record only the `KTy` type
+    of each slot and order slots canonically, editing a transparent function's
+    body or reordering independent upstream slot functions preserves
+    declaration ABI hashes and keeps `SlotVal`-only downstream `.ohs` modules
+    valid without re-exporting, while invalidating `SlotEq` consumers with
+    `ABI hash mismatch`.

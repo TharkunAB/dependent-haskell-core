@@ -1340,6 +1340,131 @@ for opt in 0 2; do
 done
 echo "PASS export withholding (11g) and -O2 CSE alias unfolding at -O0 and -O2"
 
+echo "=== declarations over slots (Form A), Open Points 1 & 2a, and ABI stability ==="
+# DepFormAUp abstracts local transparent slots (plus, privInc, foo, bar) as
+# leading KTy parameters on datatypes, newtypes, and closed type families
+# (0 pinned source-table rows). DepFormAValOnly is a SlotVal-only client that
+# defines downstream Form A declarations over upstream --dep slots and uses
+# PrivBox without importing privInc (lazy EPS BUpSlot). DepFormADown reduces
+# plus (SlotEq), shifts SelTyCon indices across slot parameters, and exercises
+# RCoCon with nominal and phantom slot roles. DepFormAPin tests the Open Point
+# 2a declCoRoots fast-path pin (NeedsRedOpen), and DepFormAFamBad tests Open
+# Point 1 fail-closed rejection of dependent family parameter kinds.
+for opt in 0 2; do
+  fa_dir="$build_dir/ohs-forma/O$opt"
+  mkdir -p "$fa_dir/up" "$fa_dir/pin" "$fa_dir/fambad"
+  "$build_dir/dhcore-export" -I "$ROOT/importer/examples" "$ohs_libdir" "$fa_dir/up" "$opt" \
+    "$ROOT/importer/examples/DepFormAUp.hs" "$fa_dir/DepFormAUp.ohs"
+  fa_up=$("$build_dir/dhcore-check" --no-eval --write-checked "$fa_dir/DepFormAUp.checked.ohs" \
+    "$fa_dir/DepFormAUp.ohs" both) || { echo "$fa_up"; exit 1; }
+  fa_up_info=$("$build_dir/dhcore-check" --inspect "$fa_dir/DepFormAUp.checked.ohs")
+  grep -q '^20 checked, 0 failed, 0 outside the subset' <<<"$fa_up" &&
+    grep -q '^20 changed bindings rejected, 0 accepted, 0 not changed' <<<"$fa_up" &&
+    grep -q '^bindings: 16 verified, 4 transparent, 0 assumed, 0 skipped' <<<"$fa_up_info" &&
+    grep -q '^OK   useBefore ' <<<"$fa_up" &&
+    grep -q '^OK   useBothTag ' <<<"$fa_up" &&
+    grep -q '^OK   coercePlusPair ' <<<"$fa_up" &&
+    grep -q '^OK   coercePhantPair ' <<<"$fa_up" || {
+    echo "$fa_up"; echo "$fa_up_info"; echo "FAIL DepFormAUp.ohs (-O$opt)"; exit 1;
+  }
+  "$build_dir/dhcore-export" -I "$ROOT/importer/examples" --dep "$fa_dir/DepFormAUp.checked.ohs" \
+    "$ohs_libdir" "$fa_dir/up" "$opt" \
+    "$ROOT/importer/examples/DepFormAValOnly.hs" "$fa_dir/DepFormAValOnly.ohs"
+  fa_val=$("$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.checked.ohs" \
+    "$fa_dir/DepFormAValOnly.ohs" both) || { echo "$fa_val"; exit 1; }
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$fa_val" &&
+    grep -q '^9 changed bindings rejected, 0 accepted, 0 not changed' <<<"$fa_val" &&
+    grep -q '^OK   idPrivBox ' <<<"$fa_val" &&
+    grep -q '^OK   idBothTag ' <<<"$fa_val" &&
+    grep -q '^OK   idDownBox ' <<<"$fa_val" &&
+    grep -q '^OK   unwrapDownWrap ' <<<"$fa_val" &&
+    grep -q '^OK   idDownFam ' <<<"$fa_val" || {
+    echo "$fa_val"; echo "FAIL DepFormAValOnly.ohs (-O$opt)"; exit 1;
+  }
+  "$build_dir/dhcore-export" -I "$ROOT/importer/examples" --dep "$fa_dir/DepFormAUp.checked.ohs" \
+    "$ohs_libdir" "$fa_dir/up" "$opt" \
+    "$ROOT/importer/examples/DepFormADown.hs" "$fa_dir/DepFormADown.ohs"
+  fa_down=$("$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.checked.ohs" \
+    "$fa_dir/DepFormADown.ohs" both) || { echo "$fa_down"; exit 1; }
+  grep -q '^12 checked, 0 failed, 0 outside the subset' <<<"$fa_down" &&
+    grep -q ' 0 accepted,' <<<"$fa_down" &&
+    grep -q '^OK   reducePlusTag ' <<<"$fa_down" &&
+    grep -q '^OK   reducePlusFam ' <<<"$fa_down" &&
+    grep -q '^OK   reducePlusFamN ' <<<"$fa_down" &&
+    grep -q '^OK   reduceDownBox ' <<<"$fa_down" &&
+    grep -q '^OK   selPlusTag ' <<<"$fa_down" &&
+    grep -q '^OK   coercePairDown ' <<<"$fa_down" &&
+    grep -q '^OK   coercePhantDown ' <<<"$fa_down" &&
+    grep -q '^OK   usePrivBoxDown ' <<<"$fa_down" || {
+    echo "$fa_down"; echo "FAIL DepFormADown.ohs (-O$opt)"; exit 1;
+  }
+  "$build_dir/dhcore-export" -I "$ROOT/importer/examples" "$ohs_libdir" "$fa_dir/pin" "$opt" \
+    "$ROOT/importer/examples/DepFormAPin.hs" "$fa_dir/DepFormAPin.ohs"
+  fa_pin=$("$build_dir/dhcore-check" --no-eval "$fa_dir/DepFormAPin.ohs" both) || { echo "$fa_pin"; exit 1; }
+  fa_pin_info=$("$build_dir/dhcore-check" --inspect "$fa_dir/DepFormAPin.ohs")
+  grep -q '^2 checked, 0 failed, 0 outside the subset' <<<"$fa_pin" &&
+    grep -q ' 0 accepted,' <<<"$fa_pin" &&
+    grep -q '^OK   useNRO ' <<<"$fa_pin" &&
+    grep -q '^bindings: 2 verified, 0 transparent, 0 assumed, 0 skipped' <<<"$fa_pin_info" || {
+    echo "$fa_pin"; echo "$fa_pin_info"; echo "FAIL DepFormAPin.ohs (-O$opt)"; exit 1;
+  }
+  "$build_dir/dhcore-export" -I "$ROOT/importer/examples" "$ohs_libdir" "$fa_dir/fambad" "$opt" \
+    "$ROOT/importer/examples/DepFormAFamBad.hs" "$fa_dir/DepFormAFamBad.ohs"
+  fa_bad=$("$build_dir/dhcore-check" --no-eval "$fa_dir/DepFormAFamBad.ohs" both) || { echo "$fa_bad"; exit 1; }
+  fa_bad_info=$("$build_dir/dhcore-check" --inspect "$fa_dir/DepFormAFamBad.ohs")
+  grep -q '^1 checked, 0 failed, 2 outside the subset' <<<"$fa_bad" &&
+    grep -q '^SKIP useBadDepFam: type family parameter kind depends on a declaration slot (see PLAN.md Slice 9c): BadDepFam$' <<<"$fa_bad" &&
+    grep -q '^bindings: 0 verified, 1 transparent, 0 assumed, 2 skipped' <<<"$fa_bad_info" || {
+    echo "$fa_bad"; echo "$fa_bad_info"; echo "FAIL DepFormAFamBad.ohs (-O$opt): must fail closed without pinning plus"; exit 1;
+  }
+done
+# Form A Named .ohs v4 ABI stability:
+# 1. Editing the body of DepFormAUp.plus keeps DepFormAValOnly.ohs (SlotVal-only
+#    and downstream Form A declarations) valid without re-exporting, while
+#    invalidating DepFormADown.ohs (SlotEq consumer) with ABI hash mismatch.
+fa_dir="$build_dir/ohs-forma/O0"
+mkdir -p "$fa_dir/src-body" "$fa_dir/src-swap"
+sed 's/^plus (S n) m = S (plus n m)$/plus (S n) m = plus n (S m)/' \
+  "$ROOT/importer/examples/DepFormAUp.hs" >"$fa_dir/src-body/DepFormAUp.hs"
+grep -q '^plus (S n) m = plus n (S m)$' "$fa_dir/src-body/DepFormAUp.hs" || {
+  echo "FAIL could not edit plus body in copy of DepFormAUp"; exit 1;
+}
+"$build_dir/dhcore-export" -I "$fa_dir/src-body" "$ohs_libdir" "$fa_dir/body-out" 0 \
+  "$fa_dir/src-body/DepFormAUp.hs" "$fa_dir/DepFormAUp.body.ohs"
+fa_val_body=$("$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.body.ohs" \
+  "$fa_dir/DepFormAValOnly.ohs" both) || { echo "$fa_val_body"; exit 1; }
+grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$fa_val_body" &&
+  grep -q '^9 changed bindings rejected, 0 accepted, 0 not changed' <<<"$fa_val_body" || {
+  echo "$fa_val_body"; echo "FAIL DepFormAValOnly.ohs must stay ABI-compatible after editing plus body"; exit 1;
+}
+expect_ohs_reject "$fa_dir/stale-down-body.log" 'ABI hash mismatch' \
+  "$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.body.ohs" \
+  "$fa_dir/DepFormADown.ohs"
+# 2. Reordering independent upstream slot functions foo and bar keeps BothTag's
+#    declaration ABI hash and DepFormAValOnly.ohs valid without re-exporting.
+awk '
+  /^foo :: Nat -> Nat$/ { in_foo=1; foo=$0 "\n"; next }
+  in_foo && /^$/ { in_foo=0; next }
+  in_foo { foo=foo $0 "\n"; next }
+  /^bar :: Nat -> Nat$/ { in_bar=1; bar=$0 "\n"; next }
+  in_bar && /^$/ { in_bar=0; printf "%s\n%s\n", bar, foo; next }
+  in_bar { bar=bar $0 "\n"; next }
+  { print }
+' "$ROOT/importer/examples/DepFormAUp.hs" >"$fa_dir/src-swap/DepFormAUp.hs"
+grep -q '^bar :: Nat -> Nat$' "$fa_dir/src-swap/DepFormAUp.hs" &&
+  grep -q '^foo :: Nat -> Nat$' "$fa_dir/src-swap/DepFormAUp.hs" || {
+  echo "FAIL could not reorder foo and bar in copy of DepFormAUp"; exit 1;
+}
+"$build_dir/dhcore-export" -I "$fa_dir/src-swap" "$ohs_libdir" "$fa_dir/swap-out" 0 \
+  "$fa_dir/src-swap/DepFormAUp.hs" "$fa_dir/DepFormAUp.swap.ohs"
+fa_val_swap=$("$build_dir/dhcore-check" --no-eval --dep "$fa_dir/DepFormAUp.swap.ohs" \
+  "$fa_dir/DepFormAValOnly.ohs" both) || { echo "$fa_val_swap"; exit 1; }
+grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$fa_val_swap" &&
+  grep -q '^9 changed bindings rejected, 0 accepted, 0 not changed' <<<"$fa_val_swap" || {
+  echo "$fa_val_swap"; echo "FAIL DepFormAValOnly.ohs must stay ABI-compatible after reordering foo and bar"; exit 1;
+}
+echo "PASS declarations over slots (Form A): local/cross-module, lazy EPS, Open Points 1 & 2a, and SlotVal/SlotEq/reorder ABI stability"
+
 echo "=== --dep upstream assumed bindings on OK lines ==="
 mkdir -p "$build_dir/ohs-assump"
 "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/ohs-assump/o0-out" 0 \
