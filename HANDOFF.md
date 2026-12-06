@@ -2,27 +2,27 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `d5a688f` (**Surface Option 2 `.dhs` verified
-frontend (`1959d4b..9c057dd`: 100%-total in-kernel LL(1) byte parser over
-`List Binary`, direct named `SurfaceStep` semantics + `surfaceStepToRSteps`
-simulation, end-to-end `DHCore.Dep.Surface.Comb` MicroHs/Iota theorems,
-GHC-free `dhcore-surface foo.dhs -o foo.ohs` + `--emit-hs` differential
-GHC validation across 7 positive + 2 negative `.dhs` examples) + Align
-Cleanups 2 & 3 (`fe1fad3..d5a688f`: `-117` net LOC across 29 files,
-`8/10` legacy `-O2` `NOINLINE` pragmas retired, `-O0` diagonal GADT
-cleanup lifting `DHCore.Dep.Roles` `-O0` to `50` and `DHCore.Dep.Context`
-`-O0` to `48` checked without `--omit-absurd`)** + `ohsVersion = 5`
-(`e2dec18`) + Slice `9b-1` COMPLETE (`a5c4245` `HEq#`/`HRefl`) + Cleanup 1
-+ Desc Stages 1–3 (`-9,561` net LOC, ZERO code generators left!) + Part
-(b) Combinators Milestones 5b + 5c & live MicroHs `eval.c` validation +
-Appendix C `11d` Batches 1–3 & thesis gaps `C.83`/`C.30`; totality
-`#13939` **`8,504/8,504` across `159` modules with `0/0/0`**
-(`5,329/5,329` source-named); full gates `#13933`/`#13940` on promoted
-Landing 4b compiler `05ffb3e10e` (`hiVersion 86`) with live
-`MICROHS_EVAL_C`: **`881/881`** at `-O0`/`-O2`, `PASS CompileTime.hs`,
-`0 TyVarTrap`, `PASS external MicroHs eval.c validation`, `PASS Surface
-Dependent Haskell (.dhs + --emit-hs differential GHC check)`, `0` failed
-self-host bindings across all 90 runs / 65 distinct modules).
+`origin/main` includes `420c266` (**Full `.hs <-> .ohs <-> .dhs`
+triangle (`5a86b46..420c266`: lossless `.ohs v5` Core coverage in
+`Surface/{AST,Parse,Resolve,Elaborate,Semantics}.hs`, GHC-free
+`--from-ohs` renderer `SurfaceDhs.hs`, extended `--emit-hs` with
+`-XTypeAbstractions` and informative `-- ASSUMED:` stubs, `README.md`
+"Formats and pipelines" triangle, 6 real GHC modules/bundles lossless
+`.ohs -> .dhs -> .rt.ohs -> dhcore-check` and 5 real modules/bundles
+`--emit-hs -> dependent-ghc`!)** + Surface Option 2 `.dhs` verified
+frontend (`1959d4b..9c057dd`) + Align Cleanups 2 & 3 (`fe1fad3..d5a688f`)
++ `ohsVersion = 5` (`e2dec18`) + Slice `9b-1` COMPLETE (`a5c4245`) +
+Cleanup 1 + Desc Stages 1–3 (`-9,561` net LOC, ZERO code generators
+left!) + Part (b) Combinators Milestones 5b + 5c & live MicroHs `eval.c`
+validation + Appendix C `11d` Batches 1–3 & thesis gaps `C.83`/`C.30`;
+totality `#13981` **`8,722/8,722` across `159` modules with `0/0/0`**
+(`5,455/5,455` source-named); full gate `#13982` on promoted Landing 4b
+compiler `05ffb3e10e` (`hiVersion 86`) with live `MICROHS_EVAL_C`:
+**`882/882`** at `-O0`/`-O2`, `PASS CompileTime.hs`, `0 TyVarTrap`,
+`PASS external MicroHs eval.c validation`, `PASS Surface Dependent
+Haskell` lossless bundle round-trips + `--emit-hs` GHC re-inference,
+**`PASS selfhost: 90 runs (65 distinct modules), 2,142 checked (0
+failed), 1,731 mutated rejected`**).
 
 Work on the local branches, in their planned order:
 
@@ -249,11 +249,18 @@ Work on the local branches, in their planned order:
     files (7 positive passing BOTH verified `.ohs -> eval.c/ι` and
     `--emit-hs -> dependent-ghc -> dhcore-export` paths; 2 negatives
     rejected by both).
-  - Next (in progress on `team/surface`): lossless `.ohs <-> .dhs`
-    (`--from-ohs` + remaining verified Core forms in `Surface.AST`/
-    `Parse`/`Resolve`/`Semantics`), extended `--emit-hs` with
-    informative `assumed` stubs + self-bundle GHC checks, and a
-    "Formats and pipelines" triangle section in `README.md`.
+  - **Lossless `.ohs <-> .dhs` triangle is on `main` (`5a86b46..420c266`,
+    totality `#13981` `8,722/8,722` across `159` modules `0/0/0`, full
+    gate `#13982` `882/882` `-O0`/`-O2`, `0 TyVarTrap`, `2,142/0`
+    self-host):** lossless `.ohs v5` Core coverage in `Surface/{AST,Parse,
+    Resolve,Elaborate,Semantics}.hs`, GHC-free `--from-ohs` renderer
+    (`SurfaceDhs.hs`), extended `--emit-hs` (`SurfaceHs.hs` with
+    `-XTypeAbstractions` and informative `-- ASSUMED:` comment & runtime
+    `error` stubs), `README.md` "Formats and pipelines" triangle, and
+    real-bundle `.ohs -> .dhs -> .rt.ohs -> dhcore-check` (6/6) +
+    `--emit-hs -> dependent-ghc` (5/5) gate checks. `team/surface`
+    parked cleanly (small follow-up once Slice `9b` item 2 adds
+    `KCoFun`/`TCApp`/`CoCApp`/`CoCoArr`).
 - **`.ohs` format version cleanup (`e2dec18`, on `main`):** renamed
   `ohsFormatVersion` -> `ohsVersion` (documented like GHC's `hiVersion`
   in `Note [OHS format version]`), bumped `4 -> 5`, deleted
