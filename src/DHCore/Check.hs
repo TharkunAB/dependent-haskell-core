@@ -26,6 +26,8 @@ module DHCore.Check (
     Checked (..),
     checkClosed (..),
     accepts (..),
+    forceDeriv (..),
+    forceWfDecls (..),
     derivSize (..),
     wfDeclsSize (..),
 ) where
@@ -91,18 +93,19 @@ decWfArgs sig n (t : ts) (Succ k) = case decWfTy sig n t of
         Yes wts -> Yes (WfCons wt wts)
 
 {- | An expression has at most one type. The completeness of 'synth' uses
-this lemma.
+this lemma. Retaining the expression avoids incomplete-pattern fallbacks in
+@-O0@ Core.
 -}
-typeUnique :: HasType sig n g e a -> HasType sig n g e b -> a :~: b
-typeUnique (TyVar p) (TyVar q) = lookupUnique p q
-typeUnique (TyLam _ d) (TyLam _ d') = case typeUnique d d' of Refl -> Refl
-typeUnique (TyApp f _) (TyApp f' _) = case typeUnique f f' of Refl -> Refl
-typeUnique (TyTLam d) (TyTLam d') = case typeUnique d d' of Refl -> Refl
-typeUnique (TyTApp _ d) (TyTApp _ d') = case typeUnique d d' of Refl -> Refl
-typeUnique TyCon{} TyCon{} = Refl
-typeUnique TyCase{} TyCase{} = Refl
-typeUnique (TyLet _ _ b) (TyLet _ _ b') = typeUnique b b'
-typeUnique TyFix{} TyFix{} = Refl
+typeUnique :: foreach (e :: Expr) -> HasType sig n g e a -> HasType sig n g e b -> a :~: b
+typeUnique (EVar _) (TyVar p) (TyVar q) = lookupUnique p q
+typeUnique (ELam _ body) (TyLam _ d) (TyLam _ d') = case typeUnique body d d' of Refl -> Refl
+typeUnique (EApp f _) (TyApp df _) (TyApp df' _) = case typeUnique f df df' of Refl -> Refl
+typeUnique (ETLam body) (TyTLam d) (TyTLam d') = case typeUnique body d d' of Refl -> Refl
+typeUnique (ETApp e _) (TyTApp _ d) (TyTApp _ d') = case typeUnique e d d' of Refl -> Refl
+typeUnique (ECon _ _ _ _) TyCon{} TyCon{} = Refl
+typeUnique (ECase _ _ _) TyCase{} TyCase{} = Refl
+typeUnique (ELet _ _ b) (TyLet _ _ d) (TyLet _ _ d') = typeUnique b d d'
+typeUnique (EFix _ _) TyFix{} TyFix{} = Refl
 
 {- | The result of type synthesis: a type with a derivation, or a refutation
 for every type.
@@ -124,12 +127,12 @@ synth sig n g (ELam a body) = case decWfTy sig n a of
 synth sig n g (EApp f e) = case synth sig n g f of
     Untypable nf -> Untypable (\case TyApp df _ -> nf df)
     Typed tf df -> case tf of
-        TVar _ -> Untypable (\case TyApp df' _ -> case typeUnique df df' of {})
-        TAll _ -> Untypable (\case TyApp df' _ -> case typeUnique df df' of {})
-        TCon _ _ -> Untypable (\case TyApp df' _ -> case typeUnique df df' of {})
+        TVar _ -> Untypable (\case TyApp df' _ -> case typeUnique f df df' of {})
+        TAll _ -> Untypable (\case TyApp df' _ -> case typeUnique f df df' of {})
+        TCon _ _ -> Untypable (\case TyApp df' _ -> case typeUnique f df df' of {})
         TArr a b -> case check sig n g e a of
             Yes de -> Typed b (TyApp df de)
-            No ne -> Untypable (\case TyApp df' de' -> case typeUnique df df' of Refl -> ne de')
+            No ne -> Untypable (\case TyApp df' de' -> case typeUnique f df df' of Refl -> ne de')
 synth sig n g (ETLam body) = case synth sig (Succ n) (shiftTys Zero g) body of
     Typed b d -> Typed (TAll b) (TyTLam d)
     Untypable nd -> Untypable (\case TyTLam d -> nd d)
@@ -139,9 +142,9 @@ synth sig n g (ETApp e t) = case decWfTy sig n t of
         Untypable ne -> Untypable (\case TyTApp _ d -> ne d)
         Typed te de -> case te of
             TAll b -> Typed (instTy b t) (TyTApp wt de)
-            TVar _ -> Untypable (\case TyTApp _ d -> case typeUnique de d of {})
-            TArr _ _ -> Untypable (\case TyTApp _ d -> case typeUnique de d of {})
-            TCon _ _ -> Untypable (\case TyTApp _ d -> case typeUnique de d of {})
+            TVar _ -> Untypable (\case TyTApp _ d -> case typeUnique e de d of {})
+            TArr _ _ -> Untypable (\case TyTApp _ d -> case typeUnique e de d of {})
+            TCon _ _ -> Untypable (\case TyTApp _ d -> case typeUnique e de d of {})
 synth sig n g (ECon d i ts es) = case lookupDec sig d of
     Missing nd -> Untypable (\case TyCon l _ _ _ -> nd l)
     Found decl l -> case decl of
@@ -165,18 +168,18 @@ synth sig n g (ECase e r alts) = case decWfTy sig n r of
     Yes wr -> case synth sig n g e of
         Untypable ne -> Untypable (\case TyCase de _ _ _ _ -> ne de)
         Typed te de -> case te of
-            TVar _ -> Untypable (\case TyCase de' _ _ _ _ -> case typeUnique de de' of {})
-            TArr _ _ -> Untypable (\case TyCase de' _ _ _ _ -> case typeUnique de de' of {})
-            TAll _ -> Untypable (\case TyCase de' _ _ _ _ -> case typeUnique de de' of {})
+            TVar _ -> Untypable (\case TyCase de' _ _ _ _ -> case typeUnique e de de' of {})
+            TArr _ _ -> Untypable (\case TyCase de' _ _ _ _ -> case typeUnique e de de' of {})
+            TAll _ -> Untypable (\case TyCase de' _ _ _ _ -> case typeUnique e de de' of {})
             TCon d ts -> case lookupDec sig d of
                 Missing nd ->
-                    Untypable (\case TyCase de' l _ _ _ -> case typeUnique de de' of Refl -> nd l)
+                    Untypable (\case TyCase de' l _ _ _ -> case typeUnique e de de' of Refl -> nd l)
                 Found decl l -> case decl of
                     MkDecl k cs -> case decWfArgs sig n ts k of
                         No na ->
                             Untypable
                                 ( \case
-                                    TyCase de' l' wa _ _ -> case typeUnique de de' of
+                                    TyCase de' l' wa _ _ -> case typeUnique e de de' of
                                         Refl -> case lookupUnique l l' of
                                             Refl -> na wa
                                 )
@@ -185,7 +188,7 @@ synth sig n g (ECase e r alts) = case decWfTy sig n r of
                             No nok ->
                                 Untypable
                                     ( \case
-                                        TyCase de' l' _ _ ok -> case typeUnique de de' of
+                                        TyCase de' l' _ _ ok -> case typeUnique e de de' of
                                             Refl -> case lookupUnique l l' of
                                                 Refl -> nok ok
                                     )
@@ -208,7 +211,7 @@ check sig n g e a = case synth sig n g e of
     Untypable ne -> No ne
     Typed a' d -> case decEqTy a a' of
         Yes Refl -> Yes d
-        No neq -> No (\d' -> neq (typeUnique d' d))
+        No neq -> No (\d' -> neq (typeUnique e d' d))
 
 -- | Check a list of expressions against a list of types.
 checkArgs ::
@@ -300,14 +303,82 @@ checkClosed sig e = case decWfSig sig of
     No nsig -> IllFormedSig nsig
     Yes wsig -> WellFormed wsig (synthClosed sig e)
 
-{- | Whether the kernel accepts a closed program. A type can call this
-function: GHC then runs the kernel at compile time. See
-test/CompileTime.hs.
+{- | Whether the kernel accepts a closed program. Forces the derivations with
+purely algebraic 'Bool' operations (avoiding primitive 'Int' operations so
+exported @.ohs@ closures carry zero assumed bindings). A type can call this
+function: GHC then runs the kernel at compile time. See test/CompileTime.hs
+and Note [Forcing derivations].
 -}
 accepts :: Sig -> Expr -> Bool
 accepts sig e = case checkClosed sig e of
-    WellFormed w (Typed _ d) -> wfDeclsSize w > 0 && derivSize d > 0
+    WellFormed w (Typed _ d) -> andB (forceWfDecls w) (forceDeriv d)
     _ -> False
+
+-- | Strict conjunction on 'Bool'.
+andB :: Bool -> Bool -> Bool
+andB False _ = False
+andB True b = b
+
+-- | Force a typing derivation without primitive 'Int' operations.
+forceDeriv :: HasType sig n g e a -> Bool
+forceDeriv (TyVar p) = forceLookup p
+forceDeriv (TyLam w d) = andB (forceWfTy w) (forceDeriv d)
+forceDeriv (TyApp f e) = andB (forceDeriv f) (forceDeriv e)
+forceDeriv (TyTLam d) = forceDeriv d
+forceDeriv (TyTApp w d) = andB (forceWfTy w) (forceDeriv d)
+forceDeriv (TyCon l lc wa args) =
+    andB (forceLookup l) (andB (forceLookup lc) (andB (forceWfArgs wa) (forceArgs args)))
+forceDeriv (TyCase d l wa w ok) =
+    andB (forceDeriv d) (andB (forceLookup l) (andB (forceWfArgs wa) (andB (forceWfTy w) (forceAlts ok))))
+forceDeriv (TyLet w d b) = andB (forceWfTy w) (andB (forceDeriv d) (forceDeriv b))
+forceDeriv (TyFix w d) = andB (forceWfTy w) (forceDeriv d)
+
+-- | Force a signature derivation without primitive 'Int' operations.
+forceWfDecls :: WfDecls sig ds -> Bool
+forceWfDecls WfDeclsNil = True
+forceWfDecls (WfDeclsCons cs ds) = andB (forceWfCons cs) (forceWfDecls ds)
+
+-- | Force constructor derivations for a declaration.
+forceWfCons :: WfCons sig k cs -> Bool
+forceWfCons WfConsNil = True
+forceWfCons (WfConsCons fs cs) = andB (forceWfFields fs) (forceWfCons cs)
+
+-- | Force field type derivations.
+forceWfFields :: WfFields sig k fs -> Bool
+forceWfFields WfFieldsNil = True
+forceWfFields (WfFieldsCons f fs) = andB (forceWfTy f) (forceWfFields fs)
+
+-- | Force constructor argument derivations.
+forceArgs :: ArgsOk sig n g es ts -> Bool
+forceArgs ArgsNil = True
+forceArgs (ArgsCons d ds) = andB (forceDeriv d) (forceArgs ds)
+
+-- | Force case alternative derivations.
+forceAlts :: AltsOk sig n g alts cs ts r -> Bool
+forceAlts AltsNil = True
+forceAlts (AltsCons d ds) = andB (forceDeriv d) (forceAlts ds)
+
+-- | Force a type well-formedness derivation.
+forceWfTy :: WfTy sig n t -> Bool
+forceWfTy (WfVar p) = forceLE p
+forceWfTy (WfArr a b) = andB (forceWfTy a) (forceWfTy b)
+forceWfTy (WfAll b) = forceWfTy b
+forceWfTy (WfCon l wa) = andB (forceLookup l) (forceWfArgs wa)
+
+-- | Force type argument well-formedness derivations.
+forceWfArgs :: WfArgs sig n ts k -> Bool
+forceWfArgs WfNil = True
+forceWfArgs (WfCons w ws) = andB (forceWfTy w) (forceWfArgs ws)
+
+-- | Force a list lookup derivation.
+forceLookup :: Lookup xs i x -> Bool
+forceLookup LHere = True
+forceLookup (LThere p) = forceLookup p
+
+-- | Force an order derivation.
+forceLE :: LE x n -> Bool
+forceLE LEZero = True
+forceLE (LESucc p) = forceLE p
 
 {- Note [Forcing derivations]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

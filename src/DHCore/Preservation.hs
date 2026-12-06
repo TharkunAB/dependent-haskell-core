@@ -127,7 +127,7 @@ allBodyOf ::
     Is b
 allBodyOf sig n g e d = case synth sig n g e of
     Untypable ne -> case ne d of {}
-    Typed te d' -> case typeUnique d' d of
+    Typed te d' -> case typeUnique e d' d of
         Refl -> case Is te of
             Is (TAll b') -> Is b'
 
@@ -140,7 +140,7 @@ conArgsOf ::
     Is ts
 conArgsOf sig n g e d = case synth sig n g e of
     Untypable ne -> case ne d of {}
-    Typed te d' -> case typeUnique d' d of
+    Typed te d' -> case typeUnique e d' d of
         Refl -> case Is te of
             Is (TCon _ ts') -> Is ts'
 
