@@ -4,16 +4,13 @@ Minimal programs for limitations and bugs of the Dependent Haskell compiler
 that this project found. Each file states the expected and the actual result.
 Run `repros/check-repros.sh` with `DHCORE_GHC` to check every repro.
 
-On revision `c7d5574bd0` (`hiVersion 86`, matching `d55a163b67`), 46 of 48
-repros changed relative to their recorded diagnostics.
-`UninterpTableIfaceApplyPanic/` compiles at both `-O1` and
-`-O0 -fexpose-all-unfoldings -fno-omit-interface-pragmas`, L13 Slice 2 +
-Slice 3a enables direct `foreach` case refinement on explicit-equality
-retained constructors (`Con :: foreach (o :: Op) -> (s ~ sortOf o) => Args (arity o) -> Tm s`),
-and `DHCore.Dep.PrimCase.validKeys` now emits `SourceTable T:validKeys`
-natively. Only two repros still reproduce: `DepMatchApp` (stock GHC `#15450`)
-and `RetainedSortedDesc/` (computed-result form `Tm (sortOf o)`).
-The table gives earlier revision-specific results where marked.
+On revision `99e6843ebf` (`hiVersion 86`), 47 of 48 repros changed relative
+to their recorded diagnostics. `RetainedSortedDesc/` (computed-result form
+`Con :: foreach (o :: Op) -> Args (arity o) -> Tm (sortOf o)`) now compiles
+at `-O0` and `-O2` with `-dcore-lint -dstg-lint` (`B1`), closing the last
+Dependent Haskell repro in this directory. Only `DepMatchApp` (stock GHC
+`#15450`) still reproduces. Earlier revision-specific results are noted in
+the table.
 
 | Repro | Kind | Status | Summary |
 | --- | --- | --- | --- |
@@ -62,6 +59,6 @@ The table gives earlier revision-specific results where marked.
 | `RetainedFieldIndexedNoTable/` | limitation (source tables) | fixed (`240bbe92a7`, compiles) | A function on an indexed GADT gets no source table when a constructor of the GADT has a retained (`foreach`) field, also when no index mentions the field. The function is total, but other modules cannot reduce it in types (GHC-83865). The same function on a GADT with an ordinary field gets a table. The guard is `indexedAlt` in `GHC.Tc.Gen.SourceClosure` (`null (dataConRepArgBinders con)`). |
 | `FixedIndexEqSpecNoTable/` | limitation (source tables) | fixed (`240bbe92a7`, compiles) | A function whose result type has a fixed index (`Nat -> Tm STy`) gets no source table when its body applies a GADT constructor with an equality on that index (`TVar :: Nat -> Tm STy`), also inside a list or under `(s ~ STy) =>`. Other modules cannot reduce it in types (GHC-83865). The same constructor gives a table when the index comes from a pattern match, and a constructor without an equality gives a table at a fixed index. |
 | `RetainedSortPickNoTable/` | limitation (source tables) | fixed (`240bbe92a7`, compiles) | A function with a retained argument that is the index of its result (`pick :: foreach (s :: Sort) -> Repl -> Tm s`) gets no source table when an equation returns a fixed-index field of a plain record (GHC-25897 in the client). No constructor has a retained field. The same function with an ordinary argument and a plain result gets a table. |
-| `RetainedSortedDesc/` | limitation (source tables) | reproduces on `c7d5574bd0` (computed-result form) | The intrinsically sorted generic syntax in its Dependent Haskell form: `Var :: foreach (s :: Sort) -> Nat -> Tm s` and `Con :: foreach (o :: Op) -> Args (arity o) -> Tm (sortOf o)`, with mutual shift and substitution groups and a replacement record shifted under a binder. On `d55a163b67` and `c7d5574bd0`, 7 of 14 source tables emit (`T:arity`, `T:pick`, `T:shiftVar`, `T:sortOf`, `T:substVar`, `T:succMaybe`, `T:thick`, so `pickTy` compiles), while the 7 `Tm`/`Args`/`Arg`/`Repl` functions still omit tables because `Con` uses a computed result index (GHC-83865). The explicit-equality form `Con :: foreach (o :: Op) -> (s ~ sortOf o) => Args (arity o) -> Tm s` emits all 14 `T:` tables and proves all five commutation laws, freshness, and decidable equality directly over `foreach (t :: Tm s)` at `-O0`, `-O1`, and `-O2` with 0 non-total bindings. |
+| `RetainedSortedDesc/` | limitation (source tables) | fixed (`99e6843ebf`, compiles at `-O0`/`-O2`) | The intrinsically sorted generic syntax in its Dependent Haskell form: `Var :: foreach (s :: Sort) -> Nat -> Tm s` and `Con :: foreach (o :: Op) -> Args (arity o) -> Tm (sortOf o)`, with mutual shift and substitution groups and a replacement record shifted under a binder. Fixed in `471f909834` (`SourceClosure` + `GHC.Core.Unify` `CastTy` template `CoVar`): verbatim `Desc.hs` and `Client.hs` now certify all 14 source tables and compile at `-O0` and `-O2` with `-dcore-lint -dstg-lint`. |
 | `ExistsPatSynBuilderIface/` | bug (interface unfolding) | fixed (`240bbe92a7`, compiles at `-O1`) | A pattern synonym builder `$bQ :: (exists a. [a]) -> T` writes an unfolding that a client compiled with `--make -O1` rejects: "Native interface unfolding does not match its declared type". The declared type and the unfolding type print the same. At `-O0` the client compiles. |
 | `UninterpTableIfaceApplyPanic/` | bug (interface unfolding panic) | fixed (`d55a163b67`, compiles at `-O1` and `-O0 -fexpose-all-unfoldings`) | A downstream client compiled with `--make -O1` (or with `-O0 -fexpose-all-unfoldings -fno-omit-interface-pragmas` via `dhcore-export`) panicked in `GHC.Core.Utils.applyTypeToArgs` when inlining a middle module's unfolding that passed an upstream non-source-table function call (`Defs.f n`) to a `foreach` argument at uninterpreted family type `U:f n`. Fixed on `d55a163b67` (`GHC.IfaceToCore` refreshes table-owning Ids in untagged retained applications and proof-carrying `IfaceCase` scrutinees). |

@@ -1920,54 +1920,46 @@ the generated modules retire in three stages:
 
 ## Compiler limitations that shape the design
 
-* Plain de Bruijn syntax (`repros/PolyRecAccumNotCertified.hs`,
-  `repros/NonRecIndexedNotCertified/`).
-* A caller for each function with three or more arguments that does not
-  match on the first argument (`repros/UncalledNotCertified/`).
-* Helpers with an erased variable in variable cases
-  (`repros/RetainedGivenCongruence.hs`).
-* Parameters of new GADTs with retained fields in the order of their first
-  use (`repros/RetainedFieldOrderLint.hs`).
-* One retained copy for each kind (`repros/KindPolyRetained.hs`).
+All earlier certification, GADT, and sorted-descriptor repros
+(`PolyRecAccumNotCertified.hs`, `NonRecIndexedNotCertified/`,
+`UncalledNotCertified/`, `RetainedGivenCongruence.hs`,
+`RetainedFieldOrderLint.hs`, `KindPolyRetained.hs`, and
+`RetainedSortedDesc/`) are fixed on revision `99e6843ebf` (`47` of `48`
+repros in `repros/README.md` are fixed or changed; only stock GHC
+`#15450` still reproduces). Polymorphic `#guard:` companion families
+also quantify outer type variables cleanly on `99e6843ebf`. The active
+compiler boundaries that still shape the kernel are:
+
+* **`repros/DepMatchApp.hs` (stock GHC `#15450`).** Under a GADT match
+  that fixes the head of a retained application, a dependent `case` on
+  that head reports impossible branches as inaccessible and an empty
+  `case` as non-exhaustive (`GHC-62161`).
+* **Source-table publicity closure.** GHC withholds a downstream source
+  table when any datatype promoted in its transitive callee closure is
+  not imported by the downstream module. Keep public type-level helper
+  tables (such as `DHCore.Dep.Fresh.freshFlagK..freshFlagEs`) free of
+  internal descriptor datatypes.
+* **Concrete syntax datatypes over pattern synonyms.** Pattern synonyms
+  cannot use `T (..)` export/import (`GHC-76037`), appear in types
+  (`GHC-10969`), or match on a `foreach` left-hand side (`GHC-83605`).
+  Keep public syntax types as concrete datatypes and transport structural
+  proofs through descriptor views (`DHCore.Dep.Desc1`, `DHCore.Dep.Desc`).
 
 ## Switching to scope-indexed syntax
 
-The kernel uses plain de Bruijn indices because GHC does not certify the
-operations on a scope-indexed syntax (Note [Plain de Bruijn syntax] in
-`DHCore.Type`). When the compiler certifies them, the switch below makes
-scope a property of the syntax, and removes the scope judgments. The text
-below describes the first kernel, with two namespaces. For the second
-kernel, the same steps apply with one index: the length of the telescope.
+The plain kernel (`DHCore.*`) keeps plain de Bruijn indices (Note [Plain
+de Bruijn syntax] in `DHCore.Type`). The second kernel already has an
+intrinsically scoped layer (`DHCore.Dep.Indexed.*`) alongside its raw
+de Bruijn syntax. The text below records the migration path if the first
+kernel switches to scope-indexed syntax directly.
 
-**Prerequisites.** Run `repros/check-repros.sh`. On rev `79e8d2325e`,
-`PolyRecAccumNotCertified` and `NonRecIndexedNotCertified` both print
-`CHANGED`, so single-function polymorphic recursion on an indexed type now
-certifies. Prototyping the scope-indexed syntax below uncovered four further
-certification prerequisites that must also print `CHANGED` before switching
-without encoding `Ty`/`Expr` and their lists as tagged unions or threading
-singletons through the judgments:
-
-* `MutRecIndexedNotCertified`: mutually recursive operations on a
-  `Nat`-indexed datatype (`shiftTy`/`shiftTys`, `substTy`/`substTys`,
-  `substParams`/`substParamsList`, `shiftE`/`shiftEs`, `shiftTE`/`shiftTEs`,
-  `substE`/`substEs`, `substTE`/`substTEs`) must get source tables.
-* `NonRecPolyAppIndexNotCertified`: non-recursive functions on a polymorphic
-  container of an indexed type (`thickFinSucc :: Maybe (Fin n) -> Maybe (Fin (Succ n))`)
-  must get source tables.
-* `RetainedArgNotCertified`: recursive functions with a dependent retained
-  scope bound (`thickFin :: foreach (n :: Nat) -> Fin (Succ n) -> Fin (Succ n) -> Maybe (Fin n)`)
-  must get source tables.
-* `SameModuleIndexedHelperNotCertified`: recursive functions on indexed
-  types that call certified helpers in the same module (`thickFin`,
-  `substTy`, `shiftTE`, `substTE`) must get source tables.
-
-Using `MkDecl :: foreach (k :: Nat) -> List (List (Ty k)) -> Decl` directly
-(instead of keeping `RawTy`) additionally requires `PromotedRetainedGadtTypeable`
-(GHC-45510 in `Typeable` binding generation) and `ClosedEvalRetainedCtor`
-(closed compile-time evaluation of retained-field constructors) to print
-`CHANGED`.
-
-`UncalledNotCertified` and `RetainedGivenCongruence` are fixed on `79e8d2325e`.
+**Prerequisites.** All eight certification and closed-evaluation
+prerequisites (`PolyRecAccumNotCertified`, `NonRecIndexedNotCertified`,
+`MutRecIndexedNotCertified`, `NonRecPolyAppIndexNotCertified`,
+`RetainedArgNotCertified`, `SameModuleIndexedHelperNotCertified`,
+`PromotedRetainedGadtTypeable`, and `ClosedEvalRetainedCtor`) now print
+`CHANGED` in `repros/check-repros.sh` on revision `99e6843ebf`. Switching
+is no longer blocked on compiler certification.
 
 **Syntax.** On a branch `scoped-syntax`:
 
@@ -1984,14 +1976,8 @@ Using `MkDecl :: foreach (k :: Nat) -> List (List (Ty k)) -> Decl` directly
   `thin`, `thick` and `shiftTy` in this form.
 * The term context becomes `Vec (Ty n) m`, and `Lookup` becomes
   `lookupVec` in the index of `TyVar`.
-* Keep the field types of a declaration plain until
-  `PromotedRetainedGadtTypeable` and `ClosedEvalRetainedCtor` are fixed:
-  `MkDecl :: foreach (k :: Nat) -> List (List (Ty k)) -> Decl` now promotes
-  (fixing `repros/PromotedRetainedField.hs`), but promoting it in a GADT
-  constructor breaks `Typeable` generation (`GHC-45510`) and the closed
-  compile-time evaluator does not reduce calls taking `MkDecl`. Keep
-  `List (List RawTy)` with a scope check in `WfSig`, or index the signature
-  by a list of arities.
+* `MkDecl :: foreach (k :: Nat) -> List (List (Ty k)) -> Decl` now promotes,
+  builds `Typeable` bindings, and reduces in closed compile-time evaluation.
 
 **What gets simpler.** `WfTy` keeps only the arity check of `TCon`, and
 `Lt`, `wfShift`, `wfSubst` and their list versions go away. `Le` premises
