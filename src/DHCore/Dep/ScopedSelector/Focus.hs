@@ -1233,7 +1233,7 @@ fromActiveContext ::
     foreach (e :: Expr) (i :: Nat) ->
     Active sig g e a i ->
     FromActive e i
-fromActiveContext (EVar _) _ (At _) = FromActive (Is Hole) CRHole Refl
+fromActiveContext _ _ (At _) = FromActive (Is Hole) CRHole Refl
 fromActiveContext e i (Through _ edge sub) = case edge of
     Function -> case e of
         EApp f arg -> case fromActiveContext f i sub of
