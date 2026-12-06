@@ -2,10 +2,11 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `1fec071` (Named `.ohs` v4 Slices 1–3 +
-Slice 9b-1 Step 2 + Slice 11h part 1; combined full gate `1,814 PASS,
+`origin/main` includes `986a1b4` (Slice 11h complete + Named `.ohs` v4
+Slices 1–3 + Slice 9b-1 Step 2; combined full gate `1,817 PASS,
 0 FAIL`, 792/792 at `-O0` and `-O2`, 5,181/5,181 total with 0/0/0,
-self-host 2,073 checked / 0 failed / 1,739 mutated rejected).
+self-host 2,045 checked / 0 failed / 1,711 mutated rejected — `-28`
+`-O0` `patError` dead-join rows now skipped as planned by 11h).
 
 Work on the local branches, in their planned order:
 
@@ -44,22 +45,27 @@ Work on the local branches, in their planned order:
     stepping, and external `SKGroupTuple` sharing), then 11g withheld
     bodies, the `-O2` CSE alias, and Form A (declarations over slots).
 - **Slice 11 importer work** (branch `team/align`).
-  - 11a, 11b, and 11h part 1 are on `main` (`ad88ea5`):
-    - `-Werror=incomplete-patterns` across all importer modules and
-      `DHCoreHost.Prim`;
-    - `NOTES.md` `CoHas`/`RCoHas` endpoint-kind inventory and remaining
-      11b claims match `src/DHCore/Dep/Typing.hs`;
-    - raw Core tests for `SelMatch` (`11a`) and `Float#`/`Double#`
-      literal alternatives (`11h` item b);
-    - `trDeclMasked` skips unlifted datatypes and newtypes until 11i
-      tracks levity (`DepScopedMagnitude.hs` at `-O2` skips 4 CPR
-      workers returning unboxed `(##)`);
-    - `OK` lines report assumed bindings by default (`[assumes: ...]`)
-      in `dhcore-import-dep` and `dhcore-check`, including equation
-      slots of `OhsTransparent` rows, via a single-pass `IntMap` scan.
-  - Next: 11h part 2 (`Tick` breakpoint-id check, dead join checking,
-    sub-coercion translation in reflexive shortcuts, and `SubMultProv`
-    shape/dependency checks).
+  - 11a, 11b, and **all of 11h** (parts 1 and 2) are on `main`
+    (`ad88ea5`, `5e1d6a7..986a1b4`):
+    - part 1: `-Werror=incomplete-patterns` across all importer modules
+      and `DHCoreHost.Prim`; `NOTES.md` `CoHas`/`RCoHas` endpoint-kind
+      inventory and remaining `11b` claims aligned with `Typing.hs`;
+      raw Core tests for `SelMatch` (`11a`) and `Float#`/`Double#`
+      literal alternatives; `trDeclMasked` skips unlifted datatypes and
+      newtypes (`DepScopedMagnitude.hs` at `-O2` skips 4 CPR workers
+      returning unboxed `(##)`); `OK` lines report assumed bindings by
+      default (`[assumes: ...]`) via a single-pass `IntMap` scan.
+    - part 2: `Tick` checks `Breakpoint` ids and scoped-tick join jumps
+      before dropping; dead join points translate and check as `ELet`
+      instead of being dropped (moving 28 `-O0` `patError` dead-join
+      self-host rows to skipped with zero RTS blowup); reflexive
+      shortcuts for `ForAllCo`/`FunCo`/`AppCo`/`TermAppCo`/`GRefl`
+      validate all sub-coercions; representational `SubMultProv` checks
+      `FTF_T_T` arrow shape, `One -> validMult`, and `NoUnivCoDeps`.
+  - In progress: Slice `11d` Step 1 (verify every Appendix C statement
+    against Eisenberg's thesis and build the `NOTES.md` mapping table),
+    plus read-only checks for `11g` (`U:f` without equations) and `11e`
+    (`Tc_Type` skipped-binding sample).
 - **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4
   are on `main`.
   - In progress: Milestone 5a — `ParR` complete-development confluence,
