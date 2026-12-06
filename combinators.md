@@ -257,8 +257,8 @@ We target the exact combinator basis of Lennart Augustsson's MicroHs
 | `O` | 4 | `O x y z w = w x y` | `B (B K) (B C (C I))` |
 | `J` | 3 | `J x y z = z x` | `B K (C I)` |
 | `K2` | 3 | `K2 x y z = x` | `B K K` |
-| `K3` | 4 | `K3 x y z w = x` | `B K2 K` |
-| `K4` | 5 | `K4 x y z w v = x` | `B K3 K` |
+| `K3` | 4 | `K3 x y z w = x` | `B K K2` |
+| `K4` | 5 | `K4 x y z w v = x` | `B K K3` |
 | `Y` | 1 | `n@(Y x) = x n` | `B (S I I) (C B (S I I))` |
 
 * **MicroHs `.comb` (`v8.4`) wire format (`MicroHs.ExpPrint.toStringCMdl`):**
@@ -332,6 +332,40 @@ matching MicroHs's `EncodeData.hs` verbatim.
    * Reads back Scott `Bool` (`K` = `False`, `A`/`K I` = `True`) and Scott
      `Nat` (`Z` = `K`, `S n` = `λz s. s n`) by probing normal forms on fresh
      inert markers, and cross-checks every result against `DHCore.Dep.EraseThm.evalRTerm`.
+4. **Verified CakeML-style multi-pass lowering inside `DHCore.Dep.Comb.*` (100% total):**
+   * **Stage 1 (`DHCore.Dep.Comb.Lambda`, `DHCore.Dep.Comb.Scott`):**
+     Translates the pure, literal-free `RTerm` fragment (`PureRTerm`) into
+     untyped de Bruijn lambda calculus (`LTerm`) with Scott-encoded datatypes
+     and fixpoints (`LY`), and proves forward simulation from typed Core
+     (`typedStepsToLam`).
+   * **Combinator confluence, standardization, and 18 one-by-one elimination
+     passes (`DHCore.Dep.Comb.Syntax`, `DHCore.Dep.Comb.Confluence`,
+     `DHCore.Dep.Comb.Elim`):** Defines one uniform 20-combinator syntax
+     (`CombTerm`), proves Takahashi confluence (`combConfluentR`) and
+     erased-endpoint standardization (`combStandardize`), and lowers the full
+     MicroHs basis one combinator at a time (`K4 -> K3 -> K2 -> O -> J -> R
+     -> P -> Z -> U -> A -> C'B -> C' -> B' -> S' -> C -> B -> Y -> I`) via
+     three generic pass theorems (`OpElimSpec` with unconditional backward
+     reflection `elimOpReflect`, `OpForwardSpec` for `C`, and `OpJoinSpec` for
+     Curry `Y`).
+   * **Stage 2 (`DHCore.Dep.Comb.Bracket`):** Proves every smart-constructor
+     optimization (`aB`, `aC`, `aS`, `abstract0`) and all 14 `improveT`
+     peephole rules in `{S, K, I, B, C, Y}` without extensionality axioms,
+     relates open closures via strictly-positive `Sim`, reflects backward
+     across all 14 passes to deterministic `CombHeadStepsTo` in the full
+     20-combinator MicroHs basis (`lamProbeToMhs`), and lowers forward to
+     `{S, K, I, Y}`, `{S, K, I}`, and `{S, K}`.
+   * **Stage 3 (`DHCore.Dep.Comb.IotaSyntax`, `DHCore.Dep.Comb.Iota`):**
+     Lowers `{S, K, I}` and `{S, K}` into pure Barker Iota trees (`PureIota`,
+     zero transient `S`/`K`/`I` leaves), proves the 5-, 9-, and 11-step head
+     derivations for `I`, `K`, and `S`, simulates both `CombHeadStepsTo` and
+     `CombStepsTo`, and proves Takahashi confluence (`iotaConfluentR`) and
+     unique probe normal forms (`iotaNFUnique`).
+   * **End-to-end composition (`DHCore.Dep.Comb`):** Wires `EraseThm`,
+     `CallByNeed.Adequacy`, and Stages 1–3 into `typedToMhsCon`,
+     `needToMhsCon`, `mhsConIff`, `mhsBoolIff`, `typedToIotaCon`,
+     `typedToIotaViaSKCon`, `needToIotaCon`, `iotaConIff`, `iotaBoolIff`, and
+     recursive Scott Peano `Nat` readback (`iotaNatReadback`, `iotaNatUnique`).
 
 ### 5.4 CLI Driver (`dhcore-comb`)
 
@@ -382,15 +416,24 @@ resulting combinator or Iota tree and compare against `evalRTerm`.
    `False`). Next: export full Dependent Core metatheory decision witnesses
    through `.ohs` directly into `dhcore-comb` for standalone proof-tree
    rendering.
-5. **Milestone 5 — Full adequacy and verified combinator compilation (in progress):**
+5. **Milestone 5 — Full adequacy and verified combinator compilation (done):**
    * **Milestone 5a (done):** Complete `ParR` confluence (`Dev.hs`,
      `Confluence.hs`), call-by-name standardization and soundness to `RStep`
      (`Mark.hs`, `Standardize.hs`), and converse termination transfer / full
      two-way call-by-need adequacy (`Admin.hs`, `Adequacy.hs`), 100% total,
      with proof-carrying tests in `test/DepCallByNeed.hs` and
      `test/DepStatic.hs`.
-   * **Milestone 5b (planned):** Mechanize verified Scott encoding, bracket
-     abstraction, and Iota simulation inside `DHCore.Dep.*` (100% total).
+   * **Milestone 5b (done):** Mechanized CakeML-style verified combinator
+     compilation inside `DHCore.Dep.Comb.*` + `DHCore.Dep.Comb` (9 new
+     modules, 100% total): Stage 1 Scott-encoding simulation (`Lambda.hs`,
+     `Scott.hs`), uniform 20-combinator Takahashi confluence, standardization,
+     and 18 one-by-one elimination passes (`Syntax.hs`, `Confluence.hs`,
+     `Elim.hs`), Stage 2 MicroHs bracket abstraction and `improveT`
+     soundness with strictly-positive closure simulation and 14-pass backward
+     reflection (`Bracket.hs`), Stage 3 Barker Iota 1-rule simulation and
+     confluence (`IotaSyntax.hs`, `Iota.hs`), and end-to-end composition with
+     `EraseThm` and `CallByNeed.Adequacy` (`Comb.hs`), with proof-carrying
+     tests in `test/DepComb.hs` and `test/DepStatic.hs`.
 
 ---
 

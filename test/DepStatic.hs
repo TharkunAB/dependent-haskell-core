@@ -58,6 +58,12 @@ module DepStatic (
     depAppSpineInvertKnown (..),
     depC30UnrestrictedFalse (..),
     depVecSubstType (..),
+    depCompileMhsZero (..),
+    depCompileIotaZeroPure (..),
+    depLowerK4Adequacy (..),
+    depTypedToMhsIdApp (..),
+    depTypedToIotaIdApp (..),
+    depIotaBoolIffIdApp (..),
 ) where
 
 import DHCore.Dep.AppendixC (
@@ -111,6 +117,20 @@ import DHCore.Dep.AppendixC (
     tyUnique,
     vecSubstType,
  )
+import DHCore.Dep.Comb (
+    compileIota (..),
+    compileIotaPure,
+    compileMhs (..),
+    iotaBoolIff,
+    typedToIotaCon,
+    typedToMhsCon,
+ )
+import DHCore.Dep.Comb.Confluence (CombHeadStepsTo)
+import DHCore.Dep.Comb.Elim (lowerToSKIBCYAdequacy)
+import DHCore.Dep.Comb.Iota (IotaHeadStepsTo, IotaStepsTo, PureIota)
+import DHCore.Dep.Comb.IotaSyntax (IotaTerm (..), appProbesI (..))
+import DHCore.Dep.Comb.Scott (PureRTerm (..), PureSlots (..))
+import DHCore.Dep.Comb.Syntax (CombOp (..), CombTerm (..), appProbesC (..), lowerToSKIBCY (..))
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAdequate)
@@ -128,9 +148,10 @@ import DHCore.Dep.Subst (Hit (..))
 import DHCore.Dep.Surface.Bridge (surfaceEraseSteps, surfaceReflectSteps)
 import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), shiftCo (..), substArgs (..), substCo (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
+import Data.Decision (Iff)
 import Data.Fin.Dependent (Fin (..))
 import Data.Nat.Dependent (Nat (..))
-import Data.Nat.Order.Dependent (ltZeroSucc)
+import Data.Nat.Order.Dependent (LE (..), ltZeroSucc)
 import Data.Type.Equality ((:~:) (Refl))
 
 -- | A signature with @data Nat = Z | S Nat@ (0) and @newtype Age = MkAge Nat@ (1).
@@ -754,3 +775,80 @@ depVecSubstType =
             (VSCons (Is (ECoer TMatchability TMatchability)) (HitCoer (Is (CoRefl TMatchability)) CRefl) VSNil)
         )
         (TyCast (TyVar EHere) (CVar (EThere EHere)) (KVarT (EThere (EThere EHere))))
+
+-- | Scott-encoded @Z@ of @AgeSig@ compiles directly to MicroHs @K@ at compile time.
+depCompileMhsZero :: compileMhs AgeSig (ECon Zero Zero [] [] [] [] []) :~: CComb CK
+depCompileMhsZero = Refl
+
+-- | Compiled Barker Iota output for @Z@ satisfies 'PureIota' at compile time.
+depCompileIotaZeroPure :: PureIota (compileIota ageSig (ECon Zero Zero [] [] [] [] []))
+depCompileIotaZeroPure = compileIotaPure ageSig (ECon Zero Zero [] [] [] [] [])
+
+-- | 14-pass CakeML adequacy witness on @K4@ checked at compile time.
+depLowerK4Adequacy ::
+    Iff
+        (CombHeadStepsTo (appProbesC (CComb CK4) (Succ (Succ (Succ (Succ (Succ Zero)))))) (CProbe Zero))
+        (CombHeadStepsTo (lowerToSKIBCY (appProbesC (CComb CK4) (Succ (Succ (Succ (Succ (Succ Zero))))))) (CProbe Zero))
+depLowerK4Adequacy = lowerToSKIBCYAdequacy (appProbesC (CComb CK4) (Succ (Succ (Succ (Succ (Succ Zero))))))
+
+-- | End-to-end typed Core -> MicroHs head reduction on @(/\a. \(x :: a). x) \@Nat Z@ checked at compile time.
+depTypedToMhsIdApp ::
+    CombHeadStepsTo
+        (appProbesC (compileMhs ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero)))
+        (CProbe Zero)
+depTypedToMhsIdApp =
+    typedToMhsCon
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (ECon Zero Zero [] [] [] [] [])
+        (Succ Zero)
+        Zero
+        (Succ Zero)
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        depTraceIdApp
+        Refl
+        Refl
+        (LESucc LEZero)
+
+-- | End-to-end typed Core -> deterministic 1-rule Barker Iota head reduction checked at compile time.
+depTypedToIotaIdApp ::
+    IotaHeadStepsTo
+        (appProbesI (compileIota ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero)))
+        (IProbe Zero)
+depTypedToIotaIdApp =
+    typedToIotaCon
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (ECon Zero Zero [] [] [] [] [])
+        (Succ Zero)
+        Zero
+        (Succ Zero)
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        depTraceIdApp
+        Refl
+        Refl
+        (LESucc LEZero)
+
+-- | End-to-end two-way Barker Iota readback 'Iff' checked at compile time.
+depIotaBoolIffIdApp ::
+    Iff
+        (Zero :~: Zero)
+        (IotaStepsTo (appProbesI (compileIota ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero))) (IProbe Zero))
+depIotaBoolIffIdApp =
+    iotaBoolIff
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (ECon Zero Zero [] [] [] [] [])
+        (Succ Zero)
+        Zero
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        depTraceIdApp
+        Refl
+        Refl
+        (LESucc LEZero)

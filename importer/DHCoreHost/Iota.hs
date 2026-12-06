@@ -97,8 +97,8 @@ algebra definitions:
   C'  = B (B C) B
   C'B = C' B
   K2  = B K K
-  K3  = B K2 K
-  K4  = B K3 K
+  K3  = B K K2
+  K4  = B K K3
   Y   = B (S I I) (C B (S I I))
 
 Each atomic combinator lowers to Barker's prefix binary tree (@1@ = @ι@,
@@ -181,8 +181,8 @@ sB' = SApp sB sB
 sC' = SApp (SApp sB (SApp sB sC)) sB
 sC'B = SApp sC' sB
 sK2 = SApp (SApp sB SK) SK
-sK3 = SApp (SApp sB sK2) SK
-sK4 = SApp (SApp sB sK3) SK
+sK3 = SApp (SApp sB SK) sK2
+sK4 = SApp (SApp sB SK) sK3
 sY =
     let sII = SApp (SApp SS SI) SI
      in SApp (SApp sB sII) (SApp (SApp sC sB) sII)
