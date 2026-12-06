@@ -820,6 +820,42 @@ counterexample (`c83UntypedStep`, `c83IllTyped`, `c83EraseNotEq`,
 inside the kernel that the untyped statement of Theorem C.83 is false and that
 the `HasType` premise on `eraseStep` is strictly necessary.
 
+### Confirmed gap in application inversion (Lemma C.30)
+
+Direct inspection of Eisenberg's thesis PDF (pages 92 and 226) confirms a gap
+in the unrestricted wording of Lemma C.30 (Application inversion).
+
+* Lemma C.30 (page 226) states: if `Σ; Γ |-ty τ (ψ0, ψ1) : κ`, then
+  `Σ; Γ |-ty τ ψ0 : Π?Δ. κ0`, `Σ; Γ |-vec ψ1 : Δ`, and
+  `κ = κ0[ψ1 / dom(Δ)]`.
+* Section 5.6.1 (page 92) explicitly allows Haskell's polymorphic bottom type
+  `Πa:_Irrel Type. a`. Let `Γ = [f :_Rel (Πa:_Irrel Type. a)]`, `ψ0 = ∅`,
+  and `ψ1 = [{Type -> Type}, Type]`. Then `Σ; Γ |-ty (f {Type -> Type}) Type : Type`
+  derives from `Ty_AppIrrel` and `Ty_AppRel`.
+* By Lemma C.28 (Vector lengths), any telescope `Δ` checking `ψ1` has length
+  `2`, so `Π?Δ. κ0` has two outer quantifiers. By Lemma C.20 (Determinacy),
+  `f` has the unique type `Πa:_Irrel Type. a`, whose body is the type variable
+  `a` and has only one outer quantifier. No such `Δ` and `κ0` exist.
+
+Every use of Lemma C.30 in the thesis (Lemma C.41, Lemma C.60, preservation
+case `S_KPush`, and consistency) relies on one of two sound statements, both
+proved in `DHCore.Dep.AppendixC.AppSpine`:
+
+* **Unconditional step-by-step inversion (`appSpineInvertSteps`,
+  `appSpinePrefixType`).** Every typed spine `f (args0, args1) : r` splits
+  into a well-typed prefix `f args0 : t0` followed by a typed single-step
+  chain `AppStepChain` through `args1`.
+* **Known-telescope inversion (`appSpineInvertKnown`).** When `f args0`
+  already has a manifest telescope type `exprTeleTy ds r0` of length matching
+  `args1` (as for every type-constant head `H {τ}` in C.41, C.60, and
+  `S_KPush`), `args1` checks against `ds` (`ExprTeleVecOk`) and
+  `r :~: applyExprTeleVals ds args1 r0`.
+
+`DHCore.Dep.AppendixC.AppSpine` also mechanizes the exact counterexample
+(`c30CtxWf`, `c30HeadTyped`, `c30AppTyped`, and `c30UnrestrictedFalse`),
+proving inside the kernel that the unrestricted statement of Lemma C.30 is
+false.
+
 ### Representational coercions are a second judgment
 
 Pico omits roles (thesis, section 5.1.4) and assumes that every coercion
@@ -1303,23 +1339,23 @@ Status values:
 | C.18 | Determinacy of type constants | `DHCore.Dep.Meta.lookupUnique`, `DHCore.Dep.Sig.fieldsOfUnique` | `exact` (follows directly from `Lookup` and `FieldsOf` uniqueness) |
 | C.19 | Values do not step | `DHCore.Dep.Step.valueNoStep` (`lamNoStep`, `literalNoReduction`) | `exact` |
 | C.20 | Determinacy (parts 1 to 3) | `DHCore.Dep.AppendixC.Determinacy` (`kindUnique`, `tyUnique`, `coUnique`, `coArgsUnique`, `rcoUnique`, `rcoArgsUnique`); `DHCore.Dep.Step` (`coUnique`, `coArgsUnique`, `rcoUnique`, `rcoArgsUnique`, `stepUnique`, `fieldReductionUnique`) | `stronger` (parts 1, 2, and 3 all hold unconditionally with no `WfSig` or `WfCtx` premises) |
-| C.21 | `Cev` prepend relevant type | — | `missing (tracked in 11e)` (kernel has no `Cev_*` snoc-ordered vector judgment) |
-| C.22 | `Cev` prepend irrelevant type | — | `missing (tracked in 11e)` (same as C.21) |
-| C.23 | `Cev` prepend coercion | — | `missing (tracked in 11e)` (same as C.21) |
+| C.21 | `Cev` prepend relevant type | `DHCore.Dep.AppendixC.Telescopes.Cev` (`TeleCevOk`, `teleCevConsPi`) | `exact` (prepends a relevant `TelePi` binder to snoc-ordered `TeleCevOk` via `substTeleEqSnoc`) |
+| C.22 | `Cev` prepend irrelevant type | `DHCore.Dep.AppendixC.Telescopes.Cev` (`TeleCevOk`, `teleCevConsAll`) | `exact` (prepends an irrelevant `TeleAll` binder to snoc-ordered `TeleCevOk` via `substTeleEqSnoc`) |
+| C.23 | `Cev` prepend coercion | `DHCore.Dep.AppendixC.Telescopes.Cev` (`TeleCevOk`, `teleCevConsCo`) | `exact` (prepends a nominal coercion `TeleCo` binder to snoc-ordered `TeleCevOk` via `substTeleEqSnoc`) |
 | C.24 | `Vec` append relevant type | `DHCore.Dep.AppendixC.Telescopes` (`teleVecSnocPi`, `teleVecAppend`); `DHCore.Dep.Meta.kArgsRevToKArgs` | `exact` (right-extension and concatenation for retained `TelePi` binders in heterogeneous `TeleVecOk`) |
 | C.25 | `Vec` append irrelevant type | `DHCore.Dep.AppendixC.Telescopes` (`teleVecSnocAll`, `teleVecAppend`); `DHCore.Dep.Meta.kArgsRevToKArgs` | `exact` (right-extension and concatenation for irrelevant `TeleAll` binders in heterogeneous `TeleVecOk`) |
 | C.26 | `Vec` append coercion | `DHCore.Dep.AppendixC.Telescopes` (`teleVecSnocCo`, `teleVecAppend`) | `exact` (right-extension and concatenation for nominal coercion `TeleCo` binders in heterogeneous `TeleVecOk`) |
-| C.27 | `Vec`/`Cev` equivalence | — | `missing (tracked in 11e)` (`Cev_*` judgment is tracked in 11e) |
-| C.28 | Vector lengths | `DHCore.Dep.Preserve.kargsSameLenKinds`, `envLenEq`; `DHCore.Dep.Complete.kargsRoleKindsSameLen` | `differs` (proved for `KArgs` and `EnvOk`, not a single heterogeneous vector judgment) |
+| C.27 | `Vec`/`Cev` equivalence | `DHCore.Dep.AppendixC.Telescopes.Cev` (`teleVecToCev`, `teleCevToVec`) | `exact` (bidirectional equivalence combining C.21–C.23 and C.24–C.26) |
+| C.28 | Vector lengths | `DHCore.Dep.AppendixC.Telescopes.Cev` (`teleVecLen`, `teleCevLen`, `teleCoVecLenL`, `teleCoVecLenR`); `DHCore.Dep.AppendixC.AppSpine.exprTeleVecLen`; `DHCore.Dep.AppendixC.VecSubst.vecSubstLen`; `DHCore.Dep.Preserve` (`kargsSameLenKinds`, `envLenEq`) | `exact` (vector lengths match telescope lengths across `TeleVecOk`, `TeleCevOk`, `TeleCoVecOk`, `ExprTeleVecOk`, `VecSubstOk`, `KArgs`, and `EnvOk`) |
 | C.29 | Vector kinds | `DHCore.Dep.Typing` (`KArgs`, `SlotsOk`, `CoArgs`, `RCoArgs`), `DHCore.Dep.Preserve.EnvOk` | `differs` (pattern matching on each vector judgment extracts component derivations directly) |
-| C.30 | Application inversion | `DHCore.Dep.Preserve.Inversion.splitAppKind`, `DHCore.Dep.Preserve.appChainToKArgs`, `DHCore.Dep.Meta.kindToKArgs` | `differs` (covers curried type-application spines `applyTyArgs`; does not cover mixed expression spines; tracked in 11d) |
-| C.31 | Telescope application | `DHCore.Dep.Meta.kArgsToKindAcc`, `kArgsToKind`, `applyGAlt`, `applyAlt` | `differs` (separate lemmas for `KArgs` and constructor `SlotsOk`, not one unified `ΠΔ.σ` lemma; tracked in 11d) |
+| C.30 | Application inversion | `DHCore.Dep.AppendixC.AppSpine` (`appSpineInvertSteps`, `appSpinePrefixType`, `appSpineInvertKnown`; counterexample `c30AppTyped`, `c30UnrestrictedFalse`); `DHCore.Dep.Preserve.Inversion.splitAppKind` | `exact` (unconditional step-by-step inversion and exact known-telescope inversion cover every thesis use; unrestricted wording refuted inside the kernel by `c30UnrestrictedFalse` — see "Confirmed gap in application inversion (Lemma C.30)") |
+| C.31 | Telescope application | `DHCore.Dep.AppendixC.AppSpine` (`exprTeleApp`, `exprTeleAppSplit`, `ExprTeleVecOk`); `DHCore.Dep.Meta` (`kArgsToKind`, `applyGAlt`, `applyAlt`) | `exact` (unified mixed-spine telescope application across `TAll`, `TPi`, `TArr`, `TCoArr`, and `TCoArrR`) |
 | C.32 | Telescope instantiation (`η@γ̄`) | `DHCore.Dep.AppendixC.Telescopes` (`teleInstCo`, `kargsInstCo`, `TeleCoVecOk`, `instTeleCo`) | `exact` (iterates `CInst`, `CInstR`, and `CCoInst` over heterogeneous `TAll`/`TPi`/`TCoArr` telescopes and bridges from `KArgs`/`CoArgs`) |
 | C.33 | Value substitution | `DHCore.Dep.Subst.valueSubst` | `differs` (requires coherent `cohEvidence k0 e0` and `SubstAt` for contextual `VCastR` coercion premises; tracked in 11d) |
 | C.34 | Substitution/erasure (`⌊τ⌋[⌊σ⌋/a] = ⌊τ[σ/a]⌋`) | `DHCore.Dep.Erase` (`eraseSubstKind`, `eraseSubstTy`, `eraseSubstTys`, `eraseSubstE`, `eraseSubstEs`) | `differs` (requires coherent `cohEvidence k0 e0` so `eraseTy (reflect e0) = eraseE e0`; arbitrary incoherent `Repl` cannot satisfy it; tracked in 11d) |
 | C.35 | Type substitution (parts 1 to 7) | `DHCore.Dep.Subst` (`wfKindSubst`, `kindSubst`, `kargsSubst`, `kfieldsSubst`, `matchHeadSubst`, `coSubst`, `coArgsSubst`, `rcoSubst`, `rcoArgsSubst`, `tySubst`, `altsSubst`, `altsRSubst`, `slotsOkSubstEnv`, `runtimeSubst`, `litBranchesSubst`, `stepSubst`, `valueSubst`, `castRValSubst`, `fieldSubst`, `witnessSubst`, `traceSubst`); `DHCore.Dep.AppendixC.ContextLemmas` (`wfEntrySubst`, `wfCtxSubst`) | `differs` (parts 1 to 7 all hold under `SubstAt` / coherent canonical `Repl`, including part 6 `WfCtx` substitution and part 7 contextual `Step`) |
 | C.36 | Coercion substitution (parts 1 to 7) | `DHCore.Dep.Subst` (`HitCoer`, `HitRep` in `SubstAt`; `stepSubst`); `DHCore.Dep.AppendixC.ContextLemmas.wfCtxSubst` | `differs` (handled uniformly with C.35 for all 7 parts, including part 6 `WfCtx` substitution and part 7 contextual `Step`) |
-| C.37 | Vector substitution | `DHCore.Dep.Preserve.envSubstKind`, `paramsKind`, `paramsIndexKind` | `differs` (proved for `HasKind` and `WfKind` over `EnvOk`; no vector substitution for `HasType` or `CoHas`; tracked in 11d) |
+| C.37 | Vector substitution | `DHCore.Dep.AppendixC.VecSubst` (`VecSubstOk`, `vecSubstWfKind`, `vecSubstKindThm`, `vecSubstType`, `vecSubstCoThm`, `vecSubstRCoThm`, `vecSubstWfCtx`, `vecSubstStep`, `teleVecToSubst`, `exprTeleVecToSubst`); `DHCore.Dep.Preserve.envSubstKind` | `exact` (iterated vector substitution across all 7 judgments with arbitrary suffix context `loc` and bridges from `TeleVecOk` and `ExprTeleVecOk`) |
 | C.38 | Type-in-type (`Type : Type`) | — | `missing (tracked in 11e)` (`KType` is a `Kind`, not a `Ty`) |
 | C.39 | Telescopes (`dom(Δ) : Δ`) | `DHCore.Dep.AppendixC.Telescopes` (`idTelescopeKArgs`, `idTelescopeKArgsIn`, `idDeclAppKind`, `idNewDeclAppKind`, `idFamilyAppKind`) | `exact` (`domVars (lenKinds ks)` satisfies `KArgs` in `paramCtxAcc base ks` for any ambient context `base` and well-formed `WfKinds`) |
 | C.40 | Type constant telescopes | `DHCore.Dep.Preserve.wfKindsAt`, `DHCore.Dep.Context.wfDeclAt`, `wfConAt` | `differs` (extracts `WfKinds` and `WfCon`/`WfSlots` from `WfSig` rather than a combined `WfCtx`) |

@@ -53,27 +53,50 @@ module DepStatic (
     depLiftCo (..),
     depSurfaceEraseId (..),
     depSurfaceReflectId (..),
+    depTeleVecCev (..),
+    depExprTeleApp (..),
+    depAppSpineInvertKnown (..),
+    depC30UnrestrictedFalse (..),
+    depVecSubstType (..),
 ) where
 
 import DHCore.Dep.AppendixC (
+    AppSpineKnownInv,
+    AppSpineUnrestrictedInv,
     BareValue (..),
+    ExprArg (..),
+    ExprTeleEntry (..),
+    ExprTeleVecOk (..),
     IrrelOnly (..),
     LiftTy (..),
     LiftedCo,
     OpenReflectSteps,
     OpenStepProgress,
+    SubItem (..),
     SubctxTypeVar,
+    TeleCevOk,
     TeleCoArg (..),
     TeleCoVecOk (..),
     TeleEntry (..),
     TeleVal (..),
+    TeleVecOk (..),
     ValueTy,
+    VecSubstOk (..),
+    appSpineInvertKnown,
+    applyExprSpine (..),
+    applyExprTeleVals (..),
     bareValueType,
+    c30Args (..),
+    c30Ctx (..),
+    c30Head (..),
+    c30UnrestrictedFalse,
     c83BadExpr (..),
     c83BadExpr' (..),
     c83EraseNotStepsTo,
     c83UntypedStep,
     domVars (..),
+    exprTeleApp,
+    exprTeleTy (..),
     idTelescopeKArgs,
     instTeleCo (..),
     lenKinds (..),
@@ -83,8 +106,10 @@ import DHCore.Dep.AppendixC (
     openReflectSteps,
     teleInstCo,
     teleTy (..),
+    teleVecToCev,
     tyStrengthenShiftEq,
     tyUnique,
+    vecSubstType,
  )
 import DHCore.Dep.Context (Insert (..))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
@@ -99,6 +124,7 @@ import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
 import DHCore.Dep.StrictFields (FieldsReady (..))
+import DHCore.Dep.Subst (Hit (..))
 import DHCore.Dep.Surface.Bridge (surfaceEraseSteps, surfaceReflectSteps)
 import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), shiftCo (..), substArgs (..), substCo (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
@@ -650,3 +676,81 @@ depSurfaceReflectId =
         (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
         (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
         depErasedIdApp
+
+-- | Compile-time check of C.27 Vec/Cev conversion on a heterogeneous three-binder vector.
+depTeleVecCev ::
+    TeleCevOk
+        []
+        []
+        [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+depTeleVecCev =
+    teleVecToCev
+        []
+        []
+        [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+        (TVAll KMatchability (TVPi (KTm TyMatch Refl) (TVCoer CRefl TVNil)))
+
+-- | Compile-time check of C.31 unified telescope application on a mixed two-binder spine.
+depExprTeleApp ::
+    HasType
+        []
+        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)] (TVar Zero))]
+        (applyExprSpine (EVar Zero) [EATy TMatchability, EATM (EMatch Matchable)])
+        TMatchability
+depExprTeleApp =
+    exprTeleApp
+        []
+        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)] (TVar Zero))]
+        (EVar Zero)
+        [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)]
+        (TVar Zero)
+        [EATy TMatchability, EATM (EMatch Matchable)]
+        (TyVar EHere)
+        (ETVAll KMatchability (ETVArr TyMatch ETVNil))
+
+-- | Compile-time check of C.30 known-telescope application inversion.
+depAppSpineInvertKnown ::
+    AppSpineKnownInv
+        []
+        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)] (TVar Zero))]
+        [EATy TMatchability, EATM (EMatch Matchable)]
+        [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)]
+        (TVar Zero)
+        TMatchability
+depAppSpineInvertKnown =
+    appSpineInvertKnown
+        []
+        [ETerm (exprTeleTy [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)] (TVar Zero))]
+        (EVar Zero)
+        []
+        [EATy TMatchability, EATM (EMatch Matchable)]
+        [ETeleAll (TTm (EMatch Unmatchable)) KType, ETeleArr (TTm (EMatch Unmatchable)) (TVar Zero)]
+        (TVar Zero)
+        depExprTeleApp
+        (TyVar EHere)
+        Refl
+
+-- | Compile-time check of the machine-checked disproof of unrestricted thesis Lemma C.30.
+depC30UnrestrictedFalse :: AppSpineUnrestrictedInv [] c30Ctx c30Head [] c30Args TMatchability -> Absurd
+depC30UnrestrictedFalse = c30UnrestrictedFalse
+
+-- | Compile-time check of C.37 vector substitution on 'HasType' with a non-empty suffix context.
+depVecSubstType :: HasType [] [ETerm TMatchability] (ECast (EVar Zero) (CoRefl TMatchability)) TMatchability
+depVecSubstType =
+    vecSubstType
+        []
+        []
+        [ETerm (TVar (Succ Zero))]
+        [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (ETy TMatchability)
+        , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+        ]
+        [EType KType, ECoer (TVar Zero) (TVar Zero)]
+        (ECast (EVar Zero) (CoVar (Succ Zero)))
+        ( VSCons
+            (Is (EType KType))
+            (HitType (Is TMatchability) KMatchability)
+            (VSCons (Is (ECoer TMatchability TMatchability)) (HitCoer (Is (CoRefl TMatchability)) CRefl) VSNil)
+        )
+        (TyCast (TyVar EHere) (CVar (EThere EHere)) (KVarT (EThere (EThere EHere))))

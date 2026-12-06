@@ -23,6 +23,13 @@ kernel:
   * "DHCore.Dep.AppendixC.Telescopes": heterogeneous vector right-extension
     (C.24–C.26), telescope coercion instantiation (C.32), and identity
     telescopes (C.39).
+  * "DHCore.Dep.AppendixC.Telescopes.Cev": snoc-ordered telescope vectors
+    (C.21–C.23), Vec/Cev equivalence (C.27), and vector lengths (C.28).
+  * "DHCore.Dep.AppendixC.AppSpine": mixed expression-application spines,
+    unified telescope application (C.31), sound application inversion (C.30),
+    and the machine-checked counterexample to unrestricted Lemma C.30.
+  * "DHCore.Dep.AppendixC.VecSubst": iterated vector substitution across all
+    seven judgments (C.37) with bridges from 'TeleVecOk' and 'ExprTeleVecOk'.
   * "DHCore.Dep.AppendixC.OpenEval": standalone canonical forms (C.75), open
     progress in irrelevant-only contexts (C.78), and open forward and
     converse type erasure (C.86).
@@ -32,6 +39,7 @@ kernel:
     supported type fragment (C.90).
 -}
 module DHCore.Dep.AppendixC (
+    module DHCore.Dep.AppendixC.AppSpine,
     module DHCore.Dep.AppendixC.C83Counterexample,
     module DHCore.Dep.AppendixC.Congruence,
     module DHCore.Dep.AppendixC.ContextLemmas,
@@ -42,9 +50,12 @@ module DHCore.Dep.AppendixC (
     module DHCore.Dep.AppendixC.Strengthen,
     module DHCore.Dep.AppendixC.SubcontextLookup,
     module DHCore.Dep.AppendixC.Telescopes,
+    module DHCore.Dep.AppendixC.Telescopes.Cev,
     module DHCore.Dep.AppendixC.ValueTypes,
+    module DHCore.Dep.AppendixC.VecSubst,
 ) where
 
+import DHCore.Dep.AppendixC.AppSpine
 import DHCore.Dep.AppendixC.C83Counterexample
 import DHCore.Dep.AppendixC.Congruence
 import DHCore.Dep.AppendixC.ContextLemmas
@@ -55,4 +66,6 @@ import DHCore.Dep.AppendixC.Scoping
 import DHCore.Dep.AppendixC.Strengthen
 import DHCore.Dep.AppendixC.SubcontextLookup
 import DHCore.Dep.AppendixC.Telescopes
+import DHCore.Dep.AppendixC.Telescopes.Cev
 import DHCore.Dep.AppendixC.ValueTypes
+import DHCore.Dep.AppendixC.VecSubst

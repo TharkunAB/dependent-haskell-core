@@ -1125,6 +1125,473 @@ testCongruence =
                     eta == CoPro Zero (Succ Zero) [] [CoRefl (TPro Zero Zero [] [])] && coSize dco > 0
      in allOk && conOk && appOk && famOk && exOk && piOk && retOk
 
+-- | Force a 'TeleCevOk' derivation tree.
+teleCevSize :: TeleCevOk sig g vs ds -> Int
+teleCevSize TCNil = 1
+teleCevSize (TCSnocAll _ _ _ _ _ rest ht) = 1 + teleCevSize rest + kindSize ht
+teleCevSize (TCSnocPi _ _ _ _ _ rest ht) = 1 + teleCevSize rest + kindSize ht
+teleCevSize (TCSnocCo _ _ _ _ _ rest hc) = 1 + teleCevSize rest + coSize hc
+
+-- | Force an 'ExprTeleVecOk' derivation tree.
+exprTeleVecSize :: ExprTeleVecOk sig g args ds -> Int
+exprTeleVecSize ETVNil = 1
+exprTeleVecSize (ETVAll ht rest) = 1 + kindSize ht + exprTeleVecSize rest
+exprTeleVecSize (ETVPi he rest) = 1 + derivSize he + exprTeleVecSize rest
+exprTeleVecSize (ETVArr he rest) = 1 + derivSize he + exprTeleVecSize rest
+exprTeleVecSize (ETVCo hc rest) = 1 + coSize hc + exprTeleVecSize rest
+exprTeleVecSize (ETVRCo hr rest) = 1 + rcoSize hr + exprTeleVecSize rest
+
+-- | Force an 'AppStepChain' derivation tree.
+appStepChainSize :: AppStepChain sig g f args t0 r -> Int
+appStepChainSize ASCNil = 1
+appStepChainSize (ASCCons step rest) =
+    let s = case step of
+            StepTApp ht -> kindSize ht
+            StepApp he -> derivSize he
+            StepAppR he -> derivSize he
+            StepCoApp hc -> coSize hc
+            StepCoAppR hr -> rcoSize hr
+     in 1 + s + appStepChainSize rest
+
+-- | Force a 'WfKind' derivation tree.
+wfKindSize :: WfKind sig g k -> Int
+wfKindSize WfKType = 1
+wfKindSize WfKPrimIndex = 1
+wfKindSize (WfKTy hk) = 1 + kindSize hk
+wfKindSize (WfKFun hm k1 k2 _) = 1 + kindSize hm + wfKindSize k1 + wfKindSize k2
+
+-- | Force a 'VecSubstOk' derivation tree.
+vecSubstSize :: VecSubstOk sig g items delta -> Int
+vecSubstSize VSNil = 1
+vecSubstSize (VSCons _ hit rest) =
+    let h = case hit of
+            HitType _ hk -> kindSize hk
+            HitTerm _ hd -> derivSize hd
+            HitRet _ hd -> derivSize hd
+            HitCoer _ hc -> coSize hc
+            HitRep _ hr -> rcoSize hr
+            HitTypeR _ hk hd -> kindSize hk + derivSize hd
+     in 1 + h + vecSubstSize rest
+
+-- | Force Lemmas C.21–C.23, C.27, and C.28 on snoc-ordered 'TeleCevOk' and lengths.
+testCevAndLengths :: Bool
+testCevAndLengths =
+    let vec3 =
+            TVAll
+                KMatchability
+                ( TVPi
+                    (KTm TyMatch Refl)
+                    (TVCoer CRefl TVNil)
+                )
+        lenVecOk =
+            case teleVecLen
+                []
+                []
+                [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                vec3 of
+                Refl -> True
+        cev3 =
+            teleVecToCev
+                []
+                []
+                [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                vec3
+        lenCevOk =
+            case teleCevLen
+                []
+                []
+                [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                cev3 of
+                Refl -> teleCevSize cev3 > 3
+        roundTrip =
+            teleCevToVec
+                []
+                []
+                [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                cev3
+        roundTripOk = teleVecSize roundTrip > 3
+        directCev =
+            teleCevConsAll
+                []
+                []
+                (TTm (EMatch Unmatchable))
+                KType
+                TMatchability
+                [TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+                [TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                KMatchability
+                ( teleCevConsPi
+                    []
+                    []
+                    Specified
+                    TMatchability
+                    (TTm (EMatch Matchable))
+                    [TVCo (CoRefl TMatchability)]
+                    [TeleCo TMatchability TMatchability]
+                    (KTm TyMatch Refl)
+                    ( teleCevConsCo
+                        []
+                        []
+                        TMatchability
+                        TMatchability
+                        (CoRefl TMatchability)
+                        []
+                        []
+                        CRefl
+                        TCNil
+                    )
+                )
+        directOk = teleCevSize directCev > 3
+        coVec =
+            TCVAll
+                CRefl
+                KMatchability
+                KMatchability
+                ( TCVPi
+                    CRefl
+                    (KTm TyMatch Refl)
+                    (KTm TyMatch Refl)
+                    (TCVCoer CRefl CRefl TCVNil)
+                )
+        coLenOk =
+            case teleCoVecLenL
+                []
+                []
+                [TCInst (CoRefl TMatchability), TCInstR (CoRefl (TTm (EMatch Matchable))), TCCoInst (CoRefl TMatchability) (CoRefl TMatchability)]
+                [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                coVec of
+                Refl ->
+                    case teleCoVecLenR
+                        []
+                        []
+                        [TCInst (CoRefl TMatchability), TCInstR (CoRefl (TTm (EMatch Matchable))), TCCoInst (CoRefl TMatchability) (CoRefl TMatchability)]
+                        [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+                        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                        [TVTy TMatchability, TVTy (TTm (EMatch Matchable)), TVCo (CoRefl TMatchability)]
+                        [TeleAll (TTm (EMatch Unmatchable)) KType, TelePi Specified (TVar Zero), TeleCo (TVar (Succ Zero)) (TVar (Succ Zero))]
+                        coVec of
+                        Refl -> True
+     in lenVecOk && lenCevOk && roundTripOk && directOk && coLenOk
+
+-- | Force Lemmas C.30, C.31, and the C.30 counterexample across all five application rules.
+testAppSpine :: Bool
+testAppSpine =
+    let headDeriv = TyVar EHere
+        vec5 =
+            ETVAll
+                KMatchability
+                ( ETVPi
+                    TyMatch
+                    ( ETVArr
+                        TyMatch
+                        ( ETVCo
+                            CRefl
+                            (ETVRCo RCRefl ETVNil)
+                        )
+                    )
+                )
+        lenOk =
+            case exprTeleVecLen
+                []
+                [ ETerm
+                    ( exprTeleTy
+                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
+                        , ETelePi Specified (TVar Zero)
+                        , ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero))
+                        , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
+                        ]
+                        (TVar (Succ (Succ (Succ Zero))))
+                    )
+                ]
+                [ EATy TMatchability
+                , EATM (EMatch Matchable)
+                , EATM (EMatch Unmatchable)
+                , EACo (CoRefl TMatchability)
+                , EARCo (RCoRefl TMatchability)
+                ]
+                [ ETeleAll (TTm (EMatch Unmatchable)) KType
+                , ETelePi Specified (TVar Zero)
+                , ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero))
+                , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
+                , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
+                ]
+                vec5 of
+                Refl -> True
+        appDeriv =
+            exprTeleApp
+                []
+                [ ETerm
+                    ( exprTeleTy
+                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
+                        , ETelePi Specified (TVar Zero)
+                        , ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero))
+                        , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
+                        ]
+                        (TVar (Succ (Succ (Succ Zero))))
+                    )
+                ]
+                (EVar Zero)
+                [ ETeleAll (TTm (EMatch Unmatchable)) KType
+                , ETelePi Specified (TVar Zero)
+                , ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero))
+                , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
+                , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
+                ]
+                (TVar (Succ (Succ (Succ Zero))))
+                [ EATy TMatchability
+                , EATM (EMatch Matchable)
+                , EATM (EMatch Unmatchable)
+                , EACo (CoRefl TMatchability)
+                , EARCo (RCoRefl TMatchability)
+                ]
+                headDeriv
+                vec5
+        appOk = derivSize appDeriv > 5
+        stepsOk =
+            case appSpineInvertSteps
+                []
+                [ ETerm
+                    ( exprTeleTy
+                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
+                        , ETelePi Specified (TVar Zero)
+                        , ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero))
+                        , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
+                        ]
+                        (TVar (Succ (Succ (Succ Zero))))
+                    )
+                ]
+                (EVar Zero)
+                [EATy TMatchability, EATM (EMatch Matchable)]
+                [EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)]
+                appDeriv of
+                MkAppSpineStepsInv hf chain ->
+                    derivSize hf > 0
+                        && appStepChainSize chain > 3
+                        && derivSize (appSpineChainApply hf chain) > 5
+        prefixOk =
+            case appSpinePrefixType
+                []
+                [ ETerm
+                    ( exprTeleTy
+                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
+                        , ETelePi Specified (TVar Zero)
+                        , ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero))
+                        , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
+                        ]
+                        (TVar (Succ (Succ (Succ Zero))))
+                    )
+                ]
+                (EVar Zero)
+                [EATy TMatchability]
+                [EATM (EMatch Matchable), EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)]
+                appDeriv of
+                MkHasPrefixType hp -> derivSize hp > 0
+        knownOk =
+            case appSpineInvertKnown
+                []
+                [ ETerm
+                    ( exprTeleTy
+                        [ ETeleAll (TTm (EMatch Unmatchable)) KType
+                        , ETelePi Specified (TVar Zero)
+                        , ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero))
+                        , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
+                        , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
+                        ]
+                        (TVar (Succ (Succ (Succ Zero))))
+                    )
+                ]
+                (EVar Zero)
+                []
+                [ EATy TMatchability
+                , EATM (EMatch Matchable)
+                , EATM (EMatch Unmatchable)
+                , EACo (CoRefl TMatchability)
+                , EARCo (RCoRefl TMatchability)
+                ]
+                [ ETeleAll (TTm (EMatch Unmatchable)) KType
+                , ETelePi Specified (TVar Zero)
+                , ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero))
+                , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
+                , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
+                ]
+                (TVar (Succ (Succ (Succ Zero))))
+                appDeriv
+                headDeriv
+                Refl of
+                MkAppSpineKnownInv okVec Refl -> exprTeleVecSize okVec > 5
+        c30Ok =
+            wfCtxSize c30CtxWf == 2
+                && derivSize c30HeadTyped == 2
+                && derivSize c30AppTyped > 2
+                && case appSpineInvertSteps [] c30Ctx c30Head [] c30Args c30AppTyped of
+                    MkAppSpineStepsInv hf chain -> derivSize hf == 2 && appStepChainSize chain > 2
+     in lenOk && appOk && stepsOk && prefixOk && knownOk && c30Ok
+
+-- | Force Lemma C.37 across all seven judgments with a non-empty suffix context @loc@ and bridges.
+testVecSubst :: Bool
+testVecSubst =
+    let vs2 =
+            VSCons
+                (Is (EType KType))
+                (HitType (Is TMatchability) KMatchability)
+                ( VSCons
+                    (Is (ECoer TMatchability TMatchability))
+                    (HitCoer (Is (CoRefl TMatchability)) CRefl)
+                    VSNil
+                )
+        lenOk =
+            case vecSubstLen
+                []
+                []
+                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                ]
+                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                vs2 of
+                Refl -> vecSubstSize vs2 > 2
+        wkRes =
+            vecSubstWfKind
+                []
+                []
+                [ETerm (TVar (Succ Zero))]
+                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                ]
+                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                (KTy (TVar (Succ (Succ Zero))))
+                vs2
+                (WfKTy (KVarT (EThere (EThere EHere))))
+        hkRes =
+            vecSubstKindThm
+                []
+                []
+                [ETerm (TVar (Succ Zero))]
+                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                ]
+                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                (TVar (Succ (Succ Zero)))
+                vs2
+                (KVarT (EThere (EThere EHere)))
+        htRes =
+            vecSubstType
+                []
+                []
+                [ETerm (TVar (Succ Zero))]
+                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                ]
+                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                (ECast (EVar Zero) (CoVar (Succ Zero)))
+                vs2
+                (TyCast (TyVar EHere) (CVar (EThere EHere)) (KVarT (EThere (EThere EHere))))
+        hcRes =
+            vecSubstCoThm
+                []
+                []
+                [ETerm (TVar (Succ Zero))]
+                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                ]
+                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                (CoVar (Succ Zero))
+                vs2
+                (CVar (EThere EHere))
+        hrRes =
+            vecSubstRCoThm
+                []
+                []
+                [ETerm (TVar (Succ Zero))]
+                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                ]
+                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                (RCoSub (CoVar (Succ Zero)))
+                vs2
+                (RCSub (CVar (EThere EHere)))
+        wgIn =
+            ExtendCtx
+                (TermEntry (LiftedResult (KVarT (EThere EHere))))
+                ( ExtendCtx
+                    (NomEntry (KVarT EHere) (KVarT EHere))
+                    (ExtendCtx (TypeEntry WfKType) EmptyCtx)
+                )
+        wgRes =
+            vecSubstWfCtx
+                []
+                []
+                [ETerm (TVar (Succ Zero))]
+                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                ]
+                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                vs2
+                wgIn
+        stRes =
+            vecSubstStep
+                []
+                []
+                [ETerm (TVar (Succ Zero))]
+                [ MkSubItem (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect TMatchability)
+                , MkSubItem (RANom (CoRefl TMatchability)) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                ]
+                [EType KType, ECoer (TVar Zero) (TVar Zero)]
+                (EApp (ELam (TVar (Succ Zero)) (EVar Zero)) (EVar Zero))
+                vs2
+                SBeta
+        stepOk = case stRes of
+            SBeta -> True
+        teleBridge =
+            teleVecToSubst
+                []
+                []
+                [TVTy TMatchability, TVCo (CoRefl TMatchability)]
+                [TeleAll (TTm (EMatch Unmatchable)) KType, TeleCo (TVar Zero) (TVar Zero)]
+                (TVAll KMatchability (TVCoer CRefl TVNil))
+        exprBridge =
+            exprTeleVecToSubst
+                []
+                []
+                [EATy TMatchability, EATM (EMatch Matchable), EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)]
+                [ ETeleAll (TTm (EMatch Unmatchable)) KType
+                , ETelePi Specified (TVar Zero)
+                , ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero))
+                , ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero))
+                , ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))
+                ]
+                (ETVAll KMatchability (ETVPi TyMatch (ETVArr TyMatch (ETVCo CRefl (ETVRCo RCRefl ETVNil)))))
+        ht0 =
+            vecSubstType0
+                []
+                []
+                (exprTeleArgsToSubItems [ETeleAll (TTm (EMatch Unmatchable)) KType, ETelePi Specified (TVar Zero), ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero)), ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))] [EATy TMatchability, EATM (EMatch Matchable), EATM (EMatch Unmatchable), EACo (CoRefl TMatchability), EARCo (RCoRefl TMatchability)])
+                (exprTeleToCtxEntries [ETeleAll (TTm (EMatch Unmatchable)) KType, ETelePi Specified (TVar Zero), ETeleArr (TTm (EMatch Unmatchable)) (TVar (Succ Zero)), ETeleCo (TVar (Succ Zero)) (TVar (Succ Zero)), ETeleRCo (TVar (Succ (Succ Zero))) (TVar (Succ (Succ Zero)))])
+                (EVar (Succ (Succ Zero)))
+                exprBridge
+                (TyVarR (EThere (EThere EHere)))
+     in lenOk
+            && wfKindSize wkRes > 0
+            && kindSize hkRes > 0
+            && derivSize htRes > 0
+            && coSize hcRes > 0
+            && rcoSize hrRes > 0
+            && wfCtxSize wgRes == 2
+            && stepOk
+            && vecSubstSize teleBridge > 2
+            && vecSubstSize exprBridge > 4
+            && derivSize ht0 > 0
+
 -- | All Appendix C metatheory tests.
 appendixCTests :: List (Tuple2 String Bool)
 appendixCTests =
@@ -1135,7 +1602,10 @@ appendixCTests =
     , ("Appendix C.11 unconditional structural strengthening across all judgments", testStrengthen)
     , ("Appendix C.12 erased/signature scoping and pre-11c raw coercion counterexample", testScoping)
     , ("Appendix C.20(1-2) unconditional syntactic determinacy of kind/ty/co/rco", testDeterminacy)
+    , ("Appendix C.21-C.23/C.27/C.28 snoc-ordered Cev vectors, Vec/Cev equivalence, and lengths", testCevAndLengths)
     , ("Appendix C.24-C.26/C.32/C.39 identity telescopes, vector snoc, and telescope instantiation", testTelescopes)
+    , ("Appendix C.30/C.31 mixed expression spines, telescope application, inversion, and C.30 counterexample", testAppSpine)
+    , ("Appendix C.37 iterated vector substitution across all seven judgments and bridges", testVecSubst)
     , ("Appendix C.75/C.78/C.86 canonical forms, open progress, and open reflection in IrrelOnly", testOpenEval)
     , ("Appendix C.76 bare value types, cast-value classification, and head consistency", testValueTypes)
     , ("Appendix C.90 nominal congruence lifting across the supported fragment", testCongruence)
