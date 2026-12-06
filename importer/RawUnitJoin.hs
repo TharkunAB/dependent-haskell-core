@@ -13,7 +13,8 @@ import DHCore.DepStep (stepExpr)
 import Data.List (isInfixOf)
 import Data.Maybe (isJust)
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Types (boolTy, falseDataCon, justDataCon, liftedTypeKind, manyDataConTy, mkMaybeTy, nothingDataCon, trueDataCon, unboxedUnitDataCon, unboxedUnitTy, unitTy)
+import GHC.Builtin.WiredIn.Prim (intPrimTy)
+import GHC.Builtin.WiredIn.Types (boolTy, falseDataCon, justDataCon, liftedTypeKind, manyDataConTy, mkMaybeTy, nothingDataCon, trueDataCon, unboxedUnitDataCon, unboxedUnitTy, unitDataCon, unitTy)
 import qualified GHC.Core as Core
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.Lint (lintExpr)
@@ -25,6 +26,7 @@ import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.Session (DynFlags)
 import GHC.Types.Basic (OccInfo (IAmDead))
 import GHC.Types.Id (asJoinId, idName, mkSysLocal, setIdOccInfo, setIdType)
+import GHC.Types.Literal (mkLitIntUnchecked)
 import GHC.Types.Name (mkSysTvName, mkSystemVarName, nameModule_maybe)
 import GHC.Types.Tickish (BreakpointId (..), GenTickish (..))
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
@@ -40,7 +42,7 @@ main = do
     runGhc (Just libdir) $ do
         flags <- getSessionDynFlags
         _ <- setSessionDynFlags flags
-        liftIO (probe flags >> checkTicks flags)
+        liftIO (probe flags >> checkTicks flags >> checkDeadJoins flags)
 
 -- | Check jump arity, argument demand and branch refinement.
 probe :: DynFlags -> IO ()
@@ -274,3 +276,82 @@ checkTicks flags = do
             )
         )
     putStrLn "PASS Core Tick validation (Breakpoint ids, soft-scope ticks, and scoped-tick join rejection)"
+
+-- | Check that dead join points are translated and checked rather than dropped (Slice 11h).
+checkDeadJoins :: DynFlags -> IO ()
+checkDeadJoins flags = do
+    [ux, uy, ufree, uj1, uj2, uj3, uj4, uj5, ucase, utok, utop] <- take 11 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'd'
+    let local name u = mkSysLocal (fsLit name) u manyDataConTy
+        x = local "x" ux boolTy
+        y = local "y" uy boolTy
+        freeVar = local "free" ufree boolTy
+        scrutB = local "scrut" ucase boolTy
+        token = local "tok" utok unboxedUnitTy
+        deadOrd = asJoinId (local "deadOrd" uj1 (mkVisFunTyManyU boolTy boolTy)) 1
+        deadUnit = asJoinId (local "deadUnit" uj2 (mkVisFunTyManyU unboxedUnitTy boolTy)) 1
+        deadZero = asJoinId (local "deadZero" uj3 boolTy) 0
+        deadPrim = asJoinId (local "deadPrim" uj4 intPrimTy) 0
+        deadRec = asJoinId (local "deadRec" uj5 (mkVisFunTyManyU boolTy boolTy)) 1
+        unitVal = Core.Var (dataConWorkId unitDataCon)
+        translate expr = case importBinds [Core.NonRec (local "client" utop (exprType expr)) expr] of
+            Right (Imported sig [Binding _ ty out _]) -> pure (sig, ty, out)
+            _ -> fail "checkDeadJoins: expected one imported binding"
+        acceptLet label expr = do
+            case lintExpr (initLintConfig flags []) expr of
+                Nothing -> pure ()
+                Just errs -> fail (label ++ ": Core Lint rejected dead join: " ++ showSDocUnsafe (vcat (foldr (:) [] errs)))
+            (sig, ty, out) <- translate expr
+            case (ty, out) of
+                (Right expected, Right e@(ELam _ (ELet _ _ _)))
+                    | Just (Checked _ actual _) <- checkClosed sig e
+                    , actual == expected ->
+                        pure ()
+                _ -> fail (label ++ ": expected checked ELet, got " ++ show (ty, out))
+        rejectImport label reason expr = do
+            (_, _, out) <- translate expr
+            case out of
+                Left err | reason `isInfixOf` err -> pure ()
+                _ -> fail (label ++ ": expected importer rejection containing " ++ show reason ++ ", got " ++ show out)
+    -- Valid dead ordinary, recursive, and unboxed-unit joins remain as ELet and pass the kernel.
+    acceptLet "deadOrdValid" (Core.Lam x (Core.Let (Core.NonRec deadOrd (Core.Lam y (Core.Var y))) (Core.Var x)))
+    acceptLet "deadRecValid" (Core.Lam x (Core.Let (Core.Rec [(deadRec, Core.Lam y (Core.App (Core.Var deadRec) (Core.Var y)))]) (Core.Var x)))
+    acceptLet "deadUnitValid" (Core.Lam x (Core.Let (Core.NonRec deadUnit (Core.Lam token (Core.Var x))) (Core.Var x)))
+    -- Dead joins with unsupported/free variables in their RHS fail closed in the importer.
+    rejectImport "deadOrdFree" "free or imported variable:" (Core.Lam x (Core.Let (Core.NonRec deadOrd (Core.Lam y (Core.Var freeVar))) (Core.Var x)))
+    rejectImport
+        "deadRecFree"
+        "free or imported variable:"
+        ( Core.Lam
+            x
+            ( Core.Let
+                ( Core.Rec
+                    [
+                        ( deadRec
+                        , Core.Lam
+                            y
+                            ( Core.Case
+                                (Core.Var y)
+                                scrutB
+                                boolTy
+                                [ Core.Alt (Core.DataAlt falseDataCon) [] (Core.Var freeVar)
+                                , Core.Alt (Core.DataAlt trueDataCon) [] (Core.App (Core.Var deadRec) (Core.Var y))
+                                ]
+                            )
+                        )
+                    ]
+                )
+                (Core.Var x)
+            )
+        )
+    rejectImport "deadUnitFree" "free or imported variable:" (Core.Lam x (Core.Let (Core.NonRec deadUnit (Core.Lam token (Core.Var freeVar))) (Core.Var x)))
+    -- A dead join with an unlifted binder type fails closed cleanly.
+    rejectImport "deadPrimJoin" "value type requires a lifted representation:" (Core.Lam x (Core.Let (Core.NonRec deadPrim (Core.Lit (mkLitIntUnchecked 1))) (Core.Var x)))
+    -- A dead join whose RHS has the wrong type is preserved in ELet and rejected by the kernel.
+    let illTypedDead = Core.Lam x (Core.Let (Core.NonRec deadZero unitVal) (Core.Var x))
+    (sigBad, _, outBad) <- translate illTypedDead
+    case outBad of
+        Right e@(ELam _ (ELet _ _ _)) -> case checkClosed sigBad e of
+            Nothing -> pure ()
+            Just _ -> fail "deadIllTyped: the kernel accepted an ill-typed dead join RHS"
+        _ -> fail ("deadIllTyped: expected ELet to reach the kernel, got " ++ show outBad)
+    putStrLn "PASS dead join points (checked ELet preservation and ill-typed/unsupported/unlifted rejections)"

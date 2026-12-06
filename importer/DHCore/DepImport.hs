@@ -4585,13 +4585,11 @@ trExpr env expr = case expr of
         , not (b `elemVarSet` tyCoVarsOfType (idType wild))
         , b == wild || not (any (\(Core.Alt _ bs altRhs) -> b `elemVarSet` exprFreeVars (Core.mkLams bs altRhs)) alts) ->
             trExpr env (Core.Case rhs wild resTy alts)
-    -- A join body can only run at a jump. GHC sometimes leaves the join after inlining every jump.
-    Core.Let (Core.NonRec b _) body
-        | isJoinId b && not (b `elemVarSet` exprFreeVars body) -> trExpr env body
+    -- See Note [Checking dead join points].
     Core.Let (Core.NonRec b rhs) body ->
         trNonRecLet env b rhs body (\local -> trExpr local body)
     Core.Let (Core.Rec [(b, rhs)]) body -> do
-        a <- trTy env (idType b)
+        a <- trLiftedTy env (idType b)
         rhs' <- trBinderRhs (BVar b : env) b rhs
         ELet a (EFix a rhs') <$> trExpr (BVar b : env) body
     Core.Let (Core.Rec pairs) body -> trLetRec env (splitRecBinds pairs) body
@@ -5021,9 +5019,11 @@ stripUnitJumps join result = go
 
 -- | Specialize repeated cases on the paths to a one-token join.
 specialiseUnitJoin :: Id -> Core.CoreExpr -> Core.CoreExpr -> Maybe Core.CoreExpr
-specialiseUnitJoin join rhs body = do
-    result <- visit [] body
-    if mentions result then Nothing else Just result
+specialiseUnitJoin join rhs body
+    | not (mentions body) = Nothing
+    | otherwise = do
+        result <- visit [] body
+        if mentions result then Nothing else Just result
   where
     free = exprFreeVars rhs
     mentions e = join `elemVarSet` exprFreeVars e
@@ -5066,25 +5066,39 @@ specialiseUnitJoin join rhs body = do
     matches tag (Core.Alt other _ _) = tag == other
     compatible (a, b) = Var.isNonCoVarId a && Var.isNonCoVarId b && idType a `eqType` idType b && isLiftedTypeKind (typeKind (idType a))
 
+{- Note [Checking dead join points]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+GHC Core Lint checks the right-hand side of every join-point binding,
+even when the body never jumps to it. The importer therefore never drops
+a dead join point: 'trNonRecLet' translates its binder type and right-hand
+side and binds it in an 'ELet' so the kernel checks it as well. For a dead
+one-token unboxed-unit join ('unitJoin'), 'trNonRecLet' emits the 'ELet'
+directly without specialization or substitution fallback so the right-hand
+side cannot be skipped.
+-}
+
 -- | Bind a nonrecursive local definition, including a one-token join.
 trNonRecLet :: [Bnd] -> Id -> Core.CoreExpr -> Core.CoreExpr -> ([Bnd] -> M Expr) -> M Expr
 trNonRecLet env join fun@(Core.Lam token rhs) body rest
-    | unitJoin join fun token rhs = do
-        jumps <- maybe (failM "unsaturated or non-tail unboxed-unit join: expected its literal unit argument") pure (stripUnitJumps join (exprType rhs) body)
-        case specialiseUnitJoin join rhs body of
-            Just chosen -> trExpr env chosen
-            Nothing -> do
-                shared <- tryM (ELet <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env))
-                case shared of
-                    Right e -> pure e
-                    Left _ -> do
-                        let scope = mkInScopeSet (exprsFreeVars [rhs, jumps])
-                        trExpr env (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(setIdType (zapJoinId join) (exprType rhs), rhs)]) jumps)
+    | unitJoin join fun token rhs =
+        if not (join `elemVarSet` exprFreeVars body)
+            then ELet <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env)
+            else do
+                jumps <- maybe (failM "unsaturated or non-tail unboxed-unit join: expected its literal unit argument") pure (stripUnitJumps join (exprType rhs) body)
+                case specialiseUnitJoin join rhs body of
+                    Just chosen -> trExpr env chosen
+                    Nothing -> do
+                        shared <- tryM (ELet <$> trLiftedTy env (exprType rhs) <*> trExpr env rhs <*> rest (BUnitJoin join : env))
+                        case shared of
+                            Right e -> pure e
+                            Left _ -> do
+                                let scope = mkInScopeSet (exprsFreeVars [rhs, jumps])
+                                trExpr env (CoreSubst.substExpr (CoreSubst.mkOpenSubst scope [(setIdType (zapJoinId join) (exprType rhs), rhs)]) jumps)
 trNonRecLet env b rhs source rest = do
     let binder
             | not (isJoinId b), Just _ <- caseLambda rhs = BCaseDef b rhs
             | otherwise = BVar b
-    ty <- trTy env (idType b)
+    ty <- trLiftedTy env (idType b)
     value <- trBinderRhs env b rhs
     body <- rest (binder : env)
     pure $ case rhs of
@@ -6293,7 +6307,7 @@ trLetRec env [] body = trExpr env body
 trLetRec env (Core.NonRec b rhs : rest) body =
     trNonRecLet env b rhs (foldr Core.Let body rest) (\local -> trLetRec local rest body)
 trLetRec env (Core.Rec [(b, rhs)] : rest) body = do
-    a <- trTy env (idType b)
+    a <- trLiftedTy env (idType b)
     rhs' <- trBinderRhs (BVar b : env) b rhs
     ELet a (EFix a rhs') <$> trLetRec (BVar b : env) rest body
 trLetRec env (Core.Rec pairs : rest) body = do
