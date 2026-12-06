@@ -38,6 +38,7 @@ import DepRepBinderTests (repBinderTests)
 import DepScope (scopeTests)
 import DepScopedSelector (selectorTests)
 import DepStrictFields (strictFieldTests)
+import DepSurface (surfaceTests)
 
 -- | The natural numbers @0@ through @11@, for indices and positions.
 n0, n1, n2, n3, n4, n5, n6, n7, n8, n9, n10, n11 :: Nat
@@ -2812,7 +2813,7 @@ dictionaryTests =
 -- | Run the tests of the second kernel.
 depTests :: IO [Bool]
 depTests = do
-    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : appendixCTests ++ callByNeedTests ++ firstDemandTests ++ lexicalFocusTests ++ scopeTests ++ envTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
+    bounded <- mapM (\(label, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ label) >> pure ok) (("finite weakening, substitution and reflection", indexedOperations) : appendixCTests ++ callByNeedTests ++ firstDemandTests ++ lexicalFocusTests ++ scopeTests ++ envTests ++ surfaceTests ++ declarationEndpointTests ++ positionFormationChecks ++ dictionaryTests ++ endpointTests ++ privateTests ++ selectorTests sigTag boolTy (TExists ImplicitExists natK (vecTy boolTy (TVar Zero))))
     flagCasts <- mapM (\(n, ok) -> putStrLn ((if ok then "PASS " else "FAIL ") ++ n) >> pure ok) funFlagTests
     strictFields <- strictFieldTests
     roleEvidence <- repBinderTests

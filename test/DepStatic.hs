@@ -51,6 +51,8 @@ module DepStatic (
     depTeleInstCo (..),
     depBareValueType (..),
     depLiftCo (..),
+    depSurfaceEraseId (..),
+    depSurfaceReflectId (..),
 ) where
 
 import DHCore.Dep.AppendixC (
@@ -97,6 +99,7 @@ import DHCore.Dep.Retained (mkRetFun (..))
 import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
 import DHCore.Dep.StrictFields (FieldsReady (..))
+import DHCore.Dep.Surface.Bridge (surfaceEraseSteps, surfaceReflectSteps)
 import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), shiftCo (..), substArgs (..), substCo (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
 import Data.Fin.Dependent (Fin (..))
@@ -620,3 +623,30 @@ depLiftCo =
             FKKType
             (LTArr (KTm TyMatch Refl) (FTyTTm FEEMatch) LTVarHit (LTClosed (FTyVar (NeqGt ltZeroSucc))))
         )
+
+-- | Compile-time check of the surface bridge forward erasure theorem.
+depSurfaceEraseId ::
+    RStepsTo
+        (eraseTerm (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] [])))
+        (eraseTerm (ECon Zero Zero [] [] [] [] []))
+depSurfaceEraseId =
+    surfaceEraseSteps
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        depTraceIdApp
+
+-- | Compile-time check of the surface bridge converse erasure reflection theorem.
+depSurfaceReflectId ::
+    ReflectSteps
+        ageSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (eraseTerm (ECon Zero Zero [] [] [] [] []))
+depSurfaceReflectId =
+    surfaceReflectSteps
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        depErasedIdApp

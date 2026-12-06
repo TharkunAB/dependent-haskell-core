@@ -1740,6 +1740,41 @@ expect_ohs_reject "$build_dir/iota-emit/assumed-reject.log" 'assumed binding' \
   --ohs "$build_dir/iota-emit/DHCore.Check.ohs" --entry derivSize -o "$build_dir/iota-emit/should-not-exist.iota"
 echo "PASS DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh (bits, bin, fail-closed)"
 
+echo "=== Surface Dependent Haskell frontend -> .ohs v4 -> dhcore-check -> dhcore-comb -> Iota (GHC-free) ==="
+"$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
+  -package array -package binary -package bytestring -package containers \
+  -i"$ROOT/importer" "$ROOT/importer/DepSurfaceEmit.hs" -o "$build_dir/dhcore-surface"
+if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/dhcore-surface" | grep -Eq 'libHSghc-[0-9]'; then
+  echo "FAIL dhcore-surface: unexpectedly linked libHSghc"
+  exit 1
+fi
+mkdir -p "$build_dir/surface-smoke"
+for demo in bool-not plus-tag vec-head vec-tail newtype-age retained-cmp sysf-id; do
+  "$build_dir/dhcore-surface" --demo "$demo" -o "$build_dir/surface-smoke/$demo.ohs" >/dev/null
+  surf_chk=$("$build_dir/dhcore-check" "$build_dir/surface-smoke/$demo.ohs" both) || { echo "$surf_chk"; exit 1; }
+  grep -q '0 failed, 0 outside the subset' <<<"$surf_chk" || {
+    echo "$surf_chk"; echo "FAIL dhcore-check on surface demo $demo"; exit 1
+  }
+  grep -q '0 accepted' <<<"$surf_chk" || {
+    echo "$surf_chk"; echo "FAIL dhcore-check mutate on surface demo $demo"; exit 1
+  }
+done
+surf_comb=$("$build_dir/dhcore-comb" --entry main --format comb "$build_dir/surface-smoke/vec-head.ohs") || { echo "$surf_comb"; exit 1; }
+grep -q '^v8\.4' <<<"$surf_comb" || { echo "$surf_comb"; echo "FAIL dhcore-comb v8.4 on surface vec-head"; exit 1; }
+DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+  --ohs "$build_dir/surface-smoke/vec-head.ohs" --entry main --mode halt --eval --expect true --mutate \
+  -o "$build_dir/surface-smoke/vec-head.iota" 2>"$build_dir/surface-smoke/vec-head.err"
+grep -q 'assumed=0' "$build_dir/surface-smoke/vec-head.err" || {
+  cat "$build_dir/surface-smoke/vec-head.err"; echo "FAIL surface vec-head emit-iota assumed!=0"; exit 1
+}
+DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+  --ohs "$build_dir/surface-smoke/plus-tag.ohs" --entry main --mode total --eval --expect false --mutate \
+  -o "$build_dir/surface-smoke/plus-tag.iota" 2>"$build_dir/surface-smoke/plus-tag.err"
+grep -q 'assumed=0' "$build_dir/surface-smoke/plus-tag.err" || {
+  cat "$build_dir/surface-smoke/plus-tag.err"; echo "FAIL surface plus-tag emit-iota assumed!=0"; exit 1
+}
+echo "PASS Surface Dependent Haskell frontend -> .ohs v4 -> dhcore-check -> dhcore-comb (.comb v8.4) -> Barker Iota (GHC-free)"
+
 
 echo "=== negative controls ==="
 fail=0

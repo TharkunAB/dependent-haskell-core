@@ -15,10 +15,26 @@ module CompileTime (
     badAppRejected (..),
     depNewtypeAccepted (..),
     depCaseNewtypeRejected (..),
+    depSurfaceBoolNotAccepted (..),
+    depSurfaceBadRejected (..),
 ) where
 
 import DHCore.Check (accepts (..))
 import qualified DHCore.Dep.Force as Dep
+import DHCore.Dep.Prim (Binary (..))
+import qualified DHCore.Dep.Surface as Surface
+import DHCore.Dep.Surface.AST (
+    Name (..),
+    SAlt (..),
+    SCon (..),
+    SConArg (..),
+    SDecl (..),
+    SDef (..),
+    SExpr (..),
+    SKind (..),
+    SProgram (..),
+    STy (..),
+ )
 import qualified DHCore.Dep.Syntax as D
 import qualified DHCore.Dep.Typing as DT
 import DHCore.Expr (Expr (..))
@@ -91,3 +107,50 @@ depCaseNewtypeRejected ::
         )
         :~: False
 depCaseNewtypeRejected = Refl
+
+-- | Surface Dependent Haskell frontend at compile time: @not False :: Bool@ accepted.
+depSurfaceBoolNotAccepted ::
+    Surface.acceptsSurface
+        ( 'SProgram
+            [ SDataDecl
+                (MkName [BZero])
+                []
+                [ 'SCon (MkName [B1 BZero]) []
+                , 'SCon (MkName [B2 BZero]) []
+                ]
+            ]
+            [ SDefOpaque
+                (MkName [B1 (B1 BZero)])
+                (STArr (STCon (MkName [BZero])) (STCon (MkName [BZero])))
+                ( SELam
+                    (MkName [B2 (B1 BZero)])
+                    (STCon (MkName [BZero]))
+                    ( SECase
+                        (SEVar (MkName [B2 (B1 BZero)]))
+                        (STCon (MkName [BZero]))
+                        (STCon (MkName [BZero]))
+                        [ 'SAlt (MkName [B2 BZero]) [] (SECon (MkName [B1 BZero]) [] [])
+                        , 'SAlt (MkName [B1 BZero]) [] (SECon (MkName [B2 BZero]) [] [])
+                        ]
+                    )
+                )
+            ]
+            (SEApp (SEVar (MkName [B1 (B1 BZero)])) (SECon (MkName [B1 BZero]) [] []))
+        )
+        :~: True
+depSurfaceBoolNotAccepted = Refl
+
+-- | Surface Dependent Haskell frontend at compile time: @/\\a. \\(x :: a). x x@ rejected.
+depSurfaceBadRejected ::
+    Surface.acceptsSurface
+        ( 'SProgram
+            []
+            []
+            ( SETLam
+                (MkName [BZero])
+                SKType
+                (SELam (MkName [B1 BZero]) (STVar (MkName [BZero])) (SEApp (SEVar (MkName [B1 BZero])) (SEVar (MkName [B1 BZero]))))
+            )
+        )
+        :~: False
+depSurfaceBadRejected = Refl
