@@ -31,6 +31,14 @@ module DHCore.Dep.Surface.Elaborate (
 
     -- * Compile-time acceptance predicate
     acceptsSurface (..),
+
+    -- * End-to-end raw-byte parsing and elaboration
+    BytesError (..),
+    BytesResult (..),
+    elaborateModuleBytes (..),
+    elaborateOpenBytes (..),
+    elaborateBytes (..),
+    acceptsBytes (..),
 ) where
 
 import DHCore.Dep.Check (
@@ -56,8 +64,10 @@ import DHCore.Dep.Force (derivSize, wfSigSize)
 import qualified DHCore.Dep.Indexed as I
 import qualified DHCore.Dep.Indexed.Context as IC
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
+import DHCore.Dep.Prim (Binary)
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Surface.AST
+import DHCore.Dep.Surface.Parse (ParseError, ParseResult (..), parseModule, parseProgram)
 import DHCore.Dep.Surface.Resolve (
     ResolvedDef (..),
     ResolvedModule (..),
@@ -341,3 +351,45 @@ acceptsSurface :: SProgram -> Bool
 acceptsSurface prog = case elaborateProgram prog of
     ElabErr _ -> False
     ElabOk (ElaboratedProgram _ _ _ ws d) -> wfSigSize ws > 0 && derivSize d > 0
+
+-- | Combined diagnostic for raw-byte parsing followed by surface elaboration.
+data BytesError
+    = BytesParseErr ParseError
+    | BytesElabErr SurfaceError
+    deriving (Eq, Show)
+
+-- | Pure algebraic outcome of parsing and elaborating raw @.dhs@ bytes.
+data BytesResult a
+    = BytesErr BytesError
+    | BytesOk a
+    deriving (Eq, Show)
+
+-- | Parse and elaborate raw @.dhs@ bytes into a verified complete module.
+elaborateModuleBytes :: List Binary -> BytesResult (ElaboratedModule Complete)
+elaborateModuleBytes bs = case parseModule bs of
+    ParseErr err -> BytesErr (BytesParseErr err)
+    ParseOk smod -> case elaborateModule smod of
+        ElabErr err -> BytesErr (BytesElabErr err)
+        ElabOk emod -> BytesOk emod
+
+-- | Parse and elaborate raw @.dhs@ bytes, retaining both open and closed witnesses.
+elaborateOpenBytes :: List Binary -> BytesResult ElaboratedOpenProgram
+elaborateOpenBytes bs = case parseProgram bs of
+    ParseErr err -> BytesErr (BytesParseErr err)
+    ParseOk prog -> case elaborateOpenProgram prog of
+        ElabErr err -> BytesErr (BytesElabErr err)
+        ElabOk eprog -> BytesOk eprog
+
+-- | Parse and elaborate raw @.dhs@ bytes into a closed verified 'ElaboratedProgram'.
+elaborateBytes :: List Binary -> BytesResult ElaboratedProgram
+elaborateBytes bs = case parseProgram bs of
+    ParseErr err -> BytesErr (BytesParseErr err)
+    ParseOk prog -> case elaborateProgram prog of
+        ElabErr err -> BytesErr (BytesElabErr err)
+        ElabOk eprog -> BytesOk eprog
+
+-- | Decide whether the verified frontend accepts raw @.dhs@ bytes, forcing both derivations.
+acceptsBytes :: List Binary -> Bool
+acceptsBytes bs = case elaborateBytes bs of
+    BytesErr _ -> False
+    BytesOk (ElaboratedProgram _ _ _ ws d) -> wfSigSize ws > 0 && derivSize d > 0
