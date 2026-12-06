@@ -1295,9 +1295,10 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
 * **Representational `CoFieldR` and `RCoField` kept.** `SPushRCon` retains
   `CoFieldR` and `RCoField` because representational and phantom datatype
   parameters cannot be projected with `CoNth` to instantiate `conPushTy`.
-* **Stable `.ohs` v4 wire tags.** `importer/DHCoreHost/OHS.hs` replaces the
-  `NCoField` node tag with `NCoFieldReserved` (never emitted; fails decoding
-  with an explicit error) so existing `.ohs` v4 tag numbers remain stable.
+* **`.ohs` wire tags.** `importer/DHCoreHost/OHS.hs` temporarily reserved
+  `NCoFieldReserved` in format v4 and then removed it in format v5
+  (`ohsVersion = 5`). See `Note [OHS format version]` in
+  `importer/DHCoreHost/OHS.hs`.
 
 ### Unified binding `SField` (Slice 9b-1, post-step-5)
 
@@ -1324,10 +1325,11 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
   each field. This accommodates shifted parameter indices across multi-field
   vanilla constructors and extends `TPro`/`KPro`/`ECaseR` directly to dependent
   all-field constructors.
-* **Fail-closed `.ohs` v4 wire tags.** `importer/DHCoreHost/OHS.hs` reserves
-  `FSlot` tag 3 (`FSFieldReserved`, failing decode on pre-merge non-binding
-  `SField`) and `FSlotTag` tag 6 (`FTagRetReserved`, failing decode on
-  `TagRet`), and emits/decodes unified binding `SField` at tag 5 (`FSField`).
+* **`.ohs` wire tags.** `importer/DHCoreHost/OHS.hs` temporarily reserved
+  `FSFieldReserved` and `FTagRetReserved` in format v4 and then removed them
+  in format v5 (`ohsVersion = 5`), compacting `FSlot` and `FSlotTag` to match
+  `Slot` and `SlotTag` directly. See `Note [OHS format version]` in
+  `importer/DHCoreHost/OHS.hs`.
 
 ### Coercion existentials in constructor worker telescopes (Slice 9b-1)
 
@@ -1600,6 +1602,17 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
     order, qualifying upstream display names (`Mod.name`) while keeping
     target names plain and canonical `ohbKey`s unchanged, and stamping
     canonical ABI hashes.
+* **`.ohs` format versioning (`ohsVersion = 5`, `Note [OHS format version]` in `importer/DHCoreHost/OHS.hs`):**
+  An `.ohs` file is an internal, re-exportable artifact, analogous to GHC's
+  `.hi` file (`hiVersion`). Format changes do not keep historical `*Reserved`
+  tombstone tags. Instead, each syntax or layout change bumps `ohsVersion`
+  and compacts the wire constructors directly, and `getRawOhs` rejects older
+  versions with a re-export message. Format v5 renames `ohsFormatVersion` to
+  `ohsVersion` (and renames the `OhsModule` field to `ohsFileVersion`), bumps
+  the version from `4` to `5`, deletes `NCoFieldReserved`, `FSFieldReserved`,
+  and `FTagRetReserved`, and compacts `FlatNode`, `FSlot`, and `FSlotTag`.
+  `TestOhsLink` verifies that formats `1`, `3`, and `4` are rejected with the
+  re-export message.
 * **Export withholding (`11g`, `Note [Withheld bodies]` in `DHCore.DepImport`):**
   Source-level body withholding (`f` without `(..)` in an export list) has
   no Core form for source-table functions: the fork empties the equation

@@ -2,11 +2,11 @@
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | GHC-free checks for @.ohs@ v4 serialization round-trips, transparent
+{- | GHC-free checks for @.ohs@ serialization round-trips, transparent
 'CheckedEnv' unfolding through @.ohs@, tamper generation with
 @ohsKernelChecked = True@, an assumed row whose type does not kind-check, and
 a transparent recursive group (layout L1). With @--even-control@, it writes
-two named @.ohs@ v4 downstream modules over the real artifact of a transparent
+two named @.ohs@ downstream modules over the real artifact of a transparent
 group.
 -}
 module RawOhs (main) where
@@ -43,7 +43,7 @@ import DHCoreHost.OHS (
     OhsStatus (..),
     decodeOhs,
     encodeOhs,
-    ohsFormatVersion,
+    ohsVersion,
     readOhsFile,
     stampOhsAbiHashes,
     writeOhsFile,
@@ -195,7 +195,7 @@ transparentGroupSample =
                 Nothing
      in stampOhsAbiHashes
             OhsModule
-                { ohsVersion = ohsFormatVersion
+                { ohsFileVersion = ohsVersion
                 , ohsModuleName = modName
                 , ohsOptLevel = 0
                 , ohsSafeMode = "None"
@@ -206,7 +206,7 @@ transparentGroupSample =
                 , ohsKernelChecked = False
                 }
 
-{- | Two named @.ohs@ v4 downstream modules over the real artifact of the
+{- | Two named @.ohs@ downstream modules over the real artifact of the
 upstream group @evenN@ and @oddN@ in the layout of a transparent group (L1).
 Both build the chain of @evenN@ with 'unfoldMember': @evenTwoRaw :: IsTrue
 (evenN 2)@ holds, and @evenOneBad :: IsTrue (evenN 1)@ does not, so the kernel
@@ -321,7 +321,7 @@ transparentSample =
                 Nothing
      in stampOhsAbiHashes
             OhsModule
-                { ohsVersion = ohsFormatVersion
+                { ohsFileVersion = ohsVersion
                 , ohsModuleName = modName
                 , ohsOptLevel = 0
                 , ohsSafeMode = "None"
@@ -352,7 +352,7 @@ illKindedSample =
         b3 = OhsBinding "oneRow" (GKBinding modName "oneRow") OhsVerified (Just natTy) (Just oneE) "" zeroFingerprint Nothing
      in stampOhsAbiHashes
             OhsModule
-                { ohsVersion = ohsFormatVersion
+                { ohsFileVersion = ohsVersion
                 , ohsModuleName = modName
                 , ohsOptLevel = 0
                 , ohsSafeMode = "None"

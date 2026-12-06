@@ -1150,8 +1150,8 @@ self-import before closing 8f.
        * Step 2 (done): an `SEq` slot binds its nominal coercion and pushes an `ArgCo` entry, and the slot types after it are re-indexed. `SEqR` pushes no entry onto the environment. `TPro` and `KPro` stay vanilla-only (all-field constructors); promoted constructors with `SEq` or `SRField` (such as `Con :: foreach (o :: Op) -> (s ~ sortOf o) => Args (arity o) -> Tm s`) use `TTm (ECon ...)` through `KTm (TyCon ...)`.
        * Step 3 (done): the coercion instantiation `γ@ω` with a coercion argument (`CoInst :: Co -> Co -> Co` for `Co_InstIrrel`, `CoInstR :: Co -> Co -> Co` for `Co_InstRel`, and `CoCoInst :: Co -> Co -> Co -> Co` for `Co_CInst`; GHC nominal `InstCo co arg_co` on `TyVar` and nominal `CoVar` binders). Representational `RCoInst RCo Ty` stays reflexive-only as an extension point.
        * Step 4 (done): contextual `Step sig g` with coercion and `SameKindTag` premises in `Typing.hs` (mutually recursive with `HasType`/`CoHas`/`RCoHas`, `CStep` in `relCtx g`), unconditional `coUnique`/`rcoUnique`/`valueNoStep`/`stepUnique`, and unconditional `preserveOpen` (Theorem C.46 in every context `g`, dropping `NoCoer g`, `Complete`, and `Roles`). Deleted `coLeft`/`coRight`/`rcoLeft`/`rcoRight`/`conEndOf`/`coEndsOk`/`rcoEndsOk` and dead `Indexed/{Ends,Reduce/Cast,Reduce/Push}.hs`. Updated `NOTES.md` ("The push into a GADT constructor", Step 4 design note, and Appendix C `C.46`).
-       * Step 5 (done): `S_KPush` through `build_kpush_co` (thesis, Figure 5.14). Deleted nominal `CoField` and `CField` across the kernel, generated modules, and importer (retaining `NCoFieldReserved` in `OHS.hs` for stable `.ohs` v4 tags); `SPush` builds slot coercions via `conPushTy`, `kpushParams`, `kpushXs`/`kpushKos`/`kpushEs`, and standard coercion constructors (`CInst`, `CInstR`, `CCoInst`, `CAllDom`, `CCoArrL`, `CCoArrR`, `CDom`, `CCod`, `CPiDom`, `CGRefl`, `CGReflFun`), proved in `kpushParamsOk` and `pushSlotsOk` (`NOTES.md`, Appendix C `C.45`). Representational `CoFieldR` and `RCoField` in `SPushRCon` remain.
-       * Merge `SField` and `SRField` (done): every `SField f` binds its field onto the telescope scope (`ERet f : ps`, `ArgTy (reflect e) : env`, `TagTm`); deleted `SRField`, `TagRet`, `LazyRet`, `WfSlotsFieldR`, `SlotsFieldR`, `SAFieldR*`, `RSFieldR`, and `SIFieldR`. `galtTy` uses `mkRetFun Required` (keeping non-dependent `ECase` arms on `ELam`), `slotsPushTy` uses `TPi Specified`, `KFields` and `altTy` thread `env :: List Arg` (extending `TPro`/`KPro`/`ECaseR` to dependent all-field constructors), and `OHS.hs` reserves tags 3 (`FSFieldReserved`) and 6 (`FTagRetReserved`) while emitting unified binding `SField` at tag 5 (`NOTES.md`).
+       * Step 5 (done): `S_KPush` through `build_kpush_co` (thesis, Figure 5.14). Deleted nominal `CoField` and `CField` across the kernel, generated modules, and importer; `SPush` builds slot coercions via `conPushTy`, `kpushParams`, `kpushXs`/`kpushKos`/`kpushEs`, and standard coercion constructors (`CInst`, `CInstR`, `CCoInst`, `CAllDom`, `CCoArrL`, `CCoArrR`, `CDom`, `CCod`, `CPiDom`, `CGRefl`, `CGReflFun`), proved in `kpushParamsOk` and `pushSlotsOk` (`NOTES.md`, Appendix C `C.45`). Representational `CoFieldR` and `RCoField` in `SPushRCon` remain. (The temporary v4 `NCoFieldReserved` tag was removed in `.ohs` v5.)
+       * Merge `SField` and `SRField` (done): every `SField f` binds its field onto the telescope scope (`ERet f : ps`, `ArgTy (reflect e) : env`, `TagTm`); deleted `SRField`, `TagRet`, `LazyRet`, `WfSlotsFieldR`, `SlotsFieldR`, `SAFieldR*`, `RSFieldR`, and `SIFieldR`. `galtTy` uses `mkRetFun Required` (keeping non-dependent `ECase` arms on `ELam`), `slotsPushTy` uses `TPi Specified`, `KFields` and `altTy` thread `env :: List Arg` (extending `TPro`/`KPro`/`ECaseR` to dependent all-field constructors). (The temporary v4 `FSFieldReserved` and `FTagRetReserved` tags were removed in `.ohs` v5; see `NOTES.md`.)
        * Importer worker view for constructors with coercion existentials (done): `DepImport` translates `dataConExTyCoVars`, `dataConGadtProof_maybe`, and `dataConRetainedResultProofs` into binding `SEq` slots (`trExSlots`), bridges cast-proof endpoints via `bridgeCoEnds`/`synthPromotedEqs`, and floats `-O0` single-constructor coercion-extraction cases in `trCase`, with zero kernel changes. Verified on `importer/examples/DepHEq.hs` at `-O0`/`-O1`/`-O2` (`HRefl`, `HEq#`, user heterogeneous GADTs, payload fields, promoted `'HRefl`, and 10 rejecting mutation controls); clears `"heterogeneous equation in a constructor: HRefl"` in `Data.Vec.Dependent.Properties`. (`NOTES.md`, "Coercion existentials in constructor worker telescopes".)
     2. Coercion arguments in types: a kinding rule for `TCo` (`Πc:φ.κ` and `τ γ`, thesis section 5.6.2, rule Ty_CApp), and the coercion rules Co_CApp and Co_PiCo. The acceptance includes the regularity lemma for the kinded `TCo`.
     3. Heterogeneous equality: heterogeneous binders, `KindCo`, and `ForAllCo` with a non-reflexive kind coercion.
@@ -1807,7 +1807,7 @@ of the upstream modules again. The increments, in the order of the work:
 - **Increment 5b: Named `.ohs` v4 and per-item ABI hashing.** Done.
   Format v4 replaces positional signature merging, positional upstream
   de Bruijn layouts, and whole-module MD5 pins with canonical names and
-  per-item ABI hashes (`Note [Named .ohs v4 and per-item ABI hashes]` in
+  per-item ABI hashes (`Note [Named .ohs and per-item ABI hashes]` in
   `importer/DHCoreHost/OHS.hs`, `Note [Named .ohs linking and pruning]` and
   `Note [Per-slot virtual base re-indexing]` in `importer/DHCoreHost/Link.hs`):
   - Each declaration carries a canonical `DeclKey` (`DKTyCon`, `DKGroup`,
@@ -1880,6 +1880,15 @@ of the upstream modules again. The increments, in the order of the work:
     and `dhcore-comb --format eval` on the closed bundle with zero flags,
     `[assumes: ...]` preservation on bundled `OpaqueDownstream`, tamper
     rejection on standalone bundles, and GHC-free `ldd` checks.
+- **`.ohs` format version cleanup (`ohsVersion = 5`).** Done.
+  Renamed `ohsFormatVersion` to `ohsVersion` (and the `OhsModule` record
+  field to `ohsFileVersion`), bumped `4 -> 5`, documented the GHC
+  `hiVersion`-style policy in `Note [OHS format version]` (`.ohs` artifacts
+  are internal and re-exportable, so syntax changes bump `ohsVersion` and
+  compact wire tags instead of keeping `*Reserved` tombstones), deleted
+  `NCoFieldReserved`, `FSFieldReserved`, and `FTagRetReserved`, compacted
+  `FlatNode`, `FSlot`, and `FSlotTag`, and extended `TestOhsLink` to verify
+  rejection of formats `1`, `3`, and `4` with the re-export message.
 
 ## Generic syntax-with-binding retirement (`Desc`)
 

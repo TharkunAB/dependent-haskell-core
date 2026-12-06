@@ -2,7 +2,7 @@
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | GHC-free test driver for named multi-module @.ohs@ v4 linking
+{- | GHC-free test driver for named multi-module @.ohs@ linking
 ("DHCoreHost.Link").
 
 Exercises:
@@ -22,7 +22,7 @@ Exercises:
 6. Tamper rejection: disk ABI hash corruption in 'linkOhsModules' and
    kernel rejection of tampered opaque/downstream bodies with
    @ohsKernelChecked = True@.
-7. Rejection of older @.ohs@ format versions (v1 and v3).
+7. Rejection of older @.ohs@ format versions (v1, v3, and v4).
 8. Optional end-to-end verification of exported @DepLinkUp.ohs@ and
    @DepLinkDown.ohs@ artifacts.
 -}
@@ -85,7 +85,7 @@ import DHCoreHost.OHS (
     declEntryKey,
     decodeOhs,
     encodeOhs,
-    ohsFormatVersion,
+    ohsVersion,
     readOhsFile,
     stampOhsAbiHashes,
     zeroFingerprint,
@@ -163,7 +163,7 @@ globalImportFrom m name sr =
                     Just h -> pure (OhsGlobalImport gk SlotEq h)
                     Nothing -> putStrLn ("FAIL: binding " ++ name ++ " has no eq ABI hash in " ++ ohsModuleName m) >> exitFailure
 
--- | Stamp a synthetic v4 module with canonical per-item ABI hashes.
+-- | Stamp a synthetic module with canonical per-item ABI hashes.
 mkMod ::
     ModuleName ->
     [ModuleName] ->
@@ -175,7 +175,7 @@ mkMod name imps decls globImps binds =
     expectRight
         ( stampOhsAbiHashes
             OhsModule
-                { ohsVersion = ohsFormatVersion
+                { ohsFileVersion = ohsVersion
                 , ohsModuleName = name
                 , ohsOptLevel = 0
                 , ohsSafeMode = "None"
@@ -670,7 +670,7 @@ testSyntheticTamper = do
     expectLeftWith "verification failed in DownTamper" (checkLinkedOhs False False False [upGood] downBad) "tampered downstream with checked=True must fail"
     putStrLn "PASS TestOhsLink: disk ABI hash tamper rejection and kernel tamper rejection"
 
--- | Test 7: The reader rejects format-1 and format-3 artifacts and asks for a new export.
+-- | Test 7: The reader rejects format-1, format-3, and format-4 artifacts and asks for a new export.
 testOldFormat :: IO ()
 testOldFormat = do
     emptyMod <- mkMod "OldFormat" [] [] [] []
@@ -679,9 +679,10 @@ testOldFormat = do
         withVer w = LBS.take 4 bytes <> LBS.pack [0, 0, 0, w] <> LBS.drop 8 bytes
     expectLeftWith "re-export" (decodeOhs (withVer 1)) "format-1 artifact must be rejected with a re-export hint"
     expectLeftWith "re-export" (decodeOhs (withVer 3)) "format-3 artifact must be rejected with a re-export hint"
-    putStrLn "PASS TestOhsLink: the reader rejects .ohs format 1 and format 3 and asks for a new export"
+    expectLeftWith "re-export" (decodeOhs (withVer 4)) "format-4 artifact must be rejected with a re-export hint"
+    putStrLn "PASS TestOhsLink: the reader rejects .ohs format 1, format 3, and format 4 and asks for a new export"
 
-{- | Test 8: Named .ohs v4 ABI stability and cross-module reduction for a
+{- | Test 8: Named .ohs ABI stability and cross-module reduction for a
 transparent mutually recursive group (layout L1).
 
 Checks that:
@@ -992,7 +993,7 @@ testBundleAndTreeShake = do
             ]
     (linked, _) <- expectRight (checkLinkedOhs True True True [upMod] downMod) "check before bundling"
 
-    -- 1. Full closure bundle: closed .ohs v4, drops OhsSkipped, keeps all 5 decls and 8 bindings.
+    -- 1. Full closure bundle: closed .ohs, drops OhsSkipped, keeps all 5 decls and 8 bindings.
     fullBundle <- expectRight (bundleLinkedOhs True [] linked) "full bundle"
     expect (null (ohsImportModules fullBundle)) "bundle must have empty ohsImportModules"
     expect (null (ohsGlobalImports fullBundle)) "bundle must have empty ohsGlobalImports"
@@ -1152,13 +1153,13 @@ testExportedPair :: FilePath -> FilePath -> IO ()
 testExportedPair upPath downPath = do
     up <- readOhsFile upPath >>= flip expectRight ("read " ++ upPath)
     down <- readOhsFile downPath >>= flip expectRight ("read " ++ downPath)
-    expect (ohsVersion up == ohsFormatVersion && ohsVersion down == ohsFormatVersion) "must use the current .ohs format (v4)"
+    expect (ohsFileVersion up == ohsVersion && ohsFileVersion down == ohsVersion) "must use the current .ohs format (v5)"
     expect (ohsImportModules down == ["DepLinkUp"]) ("expected ohsImportModules = [\"DepLinkUp\"], got " ++ show (ohsImportModules down))
     expect (not (null (ohsGlobalImports down))) "expected non-empty ohsGlobalImports in DepLinkDown.ohs"
     expect
         (any (\gi -> ogiKey gi == GKBinding "DepLinkUp" "plus" && ogiSlot gi == SlotEq) (ohsGlobalImports down))
         "expected DepLinkDown.ohs to import (DepLinkUp.plus, SlotEq)"
-    -- Round-trip encode/decode check for downstream .ohs with non-empty v4 tables.
+    -- Round-trip encode/decode check for downstream .ohs with non-empty named tables.
     downRT <- expectRight (decodeOhs (encodeOhs down)) "downstream round-trip decode"
     expect (downRT == down) "downstream .ohs round-trip mismatch"
     -- Confirm downstream bindings genuinely reference upstream virtual base slots rather than re-inlining!

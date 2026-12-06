@@ -6,7 +6,7 @@
 
 Converts between host 'String' names and algebraic 'Name' values, formats
 'SurfaceError' diagnostics, and exports verified surface modules and programs
-directly to stamped @.ohs@ v4 artifacts ("DHCoreHost.OHS") without linking
+directly to stamped @.ohs@ artifacts ("DHCoreHost.OHS") without linking
 @-package ghc@.
 -}
 module DHCoreHost.Surface (
@@ -15,7 +15,7 @@ module DHCoreHost.Surface (
     unpackName,
     formatSurfaceError,
 
-    -- * Verified Surface-to-.ohs v4 export
+    -- * Verified Surface-to-.ohs export
     surfaceModuleToOhs,
     surfaceProgramToOhs,
 ) where
@@ -49,7 +49,7 @@ import DHCoreHost.OHS (
     OhsDeclEntry (..),
     OhsModule (..),
     OhsStatus (..),
-    ohsFormatVersion,
+    ohsVersion,
     stampOhsAbiHashes,
     zeroFingerprint,
  )
@@ -105,7 +105,7 @@ formatSurfaceError = \case
     ErrEntryCheckFailed -> "entry expression failed kernel type check"
     ErrEntryTypeMismatch -> "entry expression type did not match expected surface type"
 
--- | Build canonical @.ohs@ v4 declaration entries matching signature index order.
+-- | Build canonical @.ohs@ declaration entries matching signature index order.
 buildOhsDecls :: ModuleName -> RawSigTable -> Sig -> Either String [OhsDeclEntry]
 buildOhsDecls modName (MkRawSigTable tms _) sig =
     let byIdx = IntMap.fromList [(natToInt d, unpackName nm) | MkTypeMeta nm d _ _ <- tms]
@@ -114,7 +114,7 @@ buildOhsDecls modName (MkRawSigTable tms _) sig =
             Just nm -> Right (DeclDef (DKTyCon modName nm []) decl zeroFingerprint)
      in traverse oneDecl (zip [0 :: Int ..] sig)
 
--- | Convert resolved top-level surface definitions into @.ohs@ v4 bindings.
+-- | Convert resolved top-level surface definitions into @.ohs@ bindings.
 buildOhsBindings :: ModuleName -> [ResolvedDef] -> [OhsBinding]
 buildOhsBindings modName = map oneDef
   where
@@ -145,7 +145,7 @@ assembleOhs modName raw sig rdefs mEntry = do
                 [OhsBinding occ (GKBinding modName occ) OhsVerified (Just ty) (Just e) "" zeroFingerprint Nothing]
         rawMod =
             OhsModule
-                { ohsVersion = ohsFormatVersion
+                { ohsFileVersion = ohsVersion
                 , ohsModuleName = modName
                 , ohsOptLevel = 0
                 , ohsSafeMode = "SurfaceVerified"
@@ -157,7 +157,7 @@ assembleOhs modName raw sig rdefs mEntry = do
                 }
     stampOhsAbiHashes rawMod
 
--- | Elaborate, force kernel derivations, and export a complete 'SModule' to @.ohs@ v4.
+-- | Elaborate, force kernel derivations, and export a complete 'SModule' to @.ohs@.
 surfaceModuleToOhs :: ModuleName -> SModule -> Either String OhsModule
 surfaceModuleToOhs modName smod = case elaborateModule smod of
     ElabErr err -> Left (formatSurfaceError err)
@@ -166,7 +166,7 @@ surfaceModuleToOhs modName smod = case elaborateModule smod of
             then assembleOhs modName raw sig rdefs Nothing
             else Left "kernel derivation forcing failed"
 
--- | Elaborate, force open and closed derivations, and export a complete 'SProgram' to @.ohs@ v4.
+-- | Elaborate, force open and closed derivations, and export a complete 'SProgram' to @.ohs@.
 surfaceProgramToOhs :: ModuleName -> OccName -> SProgram -> Either String OhsModule
 surfaceProgramToOhs modName entryName prog = case elaborateOpenProgram prog of
     ElabErr err -> Left (formatSurfaceError err)

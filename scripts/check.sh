@@ -998,9 +998,9 @@ fi
 "$build_dir/test-ohs-link" "$build_dir/ohs-link/DepLinkUp.ohs" "$build_dir/ohs-link/DepLinkDown.ohs"
 echo "PASS multi-module .ohs linking (GHC-free)"
 
-# Named .ohs v4 per-item ABI stability and 3-module chain.
+# Named .ohs per-item ABI stability and 3-module chain.
 # Reuses DepLinkUp.ohs and DepLinkDown.ohs from the block above.
-echo "=== named .ohs v4 ABI stability (reordering, opaque edits, SlotVal vs SlotEq, 3-module chain) ==="
+echo "=== named .ohs ABI stability (reordering, opaque edits, SlotVal vs SlotEq, 3-module chain) ==="
 mkdir -p "$build_dir/ohs-pin/src-abi" "$build_dir/ohs-pin/src-trans" "$build_dir/ohs-pin/src-val" "$build_dir/ohs-pin/src-swap1" "$build_dir/ohs-pin/src-swap2"
 ohs_libdir=$("$GHC" --print-libdir)
 # expect_ohs_reject LOG PATTERN COMMAND...: COMMAND must fail and print PATTERN.
@@ -1012,7 +1012,7 @@ expect_ohs_reject() {
   fi
   grep -q "$pattern" "$log" || { cat "$log"; echo "FAIL expected '$pattern': $*"; exit 1; }
 }
-# 1. A checked copy of DepLinkUp preserves all v4 tables and ABI hashes.
+# 1. A checked copy of DepLinkUp preserves all named tables and ABI hashes.
 "$build_dir/dhcore-check" --no-eval --write-checked "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
   "$build_dir/ohs-link/DepLinkUp.ohs" >/dev/null
 pin_checked=$("$build_dir/dhcore-check" --no-eval --dep "$build_dir/ohs-pin/DepLinkUp.checked.ohs" \
@@ -1180,7 +1180,7 @@ expect_ohs_reject "$build_dir/ohs-pin/stale-export.log" 'ABI hash mismatch' \
   "$build_dir/dhcore-export" --dep "$build_dir/ohs-pin/DepLinkUp.trans.ohs" --dep "$build_dir/ohs-link/DepLinkDown.ohs" \
   "$ohs_libdir" "$build_dir/ohs-pin/o0-out" 0 \
   "$ROOT/importer/examples/DepLinkTop.hs" "$build_dir/ohs-pin/stale.ohs"
-echo "PASS named .ohs v4 ABI stability: swap, unrelated add, opaque edit, transparent SlotEq vs SlotVal, checked upstream, 3-module chain"
+echo "PASS named .ohs ABI stability: swap, unrelated add, opaque edit, transparent SlotEq vs SlotVal, checked upstream, 3-module chain"
 
 echo "=== stale --dep artifacts and upstream unfoldings (upstream source newer than its .ohs) ==="
 # A copy of DepLinkUp adds the function double after the export of
@@ -1321,7 +1321,7 @@ if even_bad=$("$build_dir/dhcore-check" --dep "$even_dir/DepLinkEven.ohs" \
   echo "$even_bad"; echo "FAIL dhcore-check accepted evenN 1 ~ True"; exit 1;
 fi
 grep -q '^FAIL evenOneBad: ' <<<"$even_bad" || { echo "$even_bad"; echo "FAIL bad.ohs: only evenOneBad may fail"; exit 1; }
-# Named .ohs v4 ABI stability for a transparent recursive group:
+# Named .ohs ABI stability for a transparent recursive group:
 mkdir -p "$even_dir/src-val" "$even_dir/src-abi"
 cat >"$even_dir/src-val/DepEvenValOnly.hs" <<'EOF'
 {-# LANGUAGE DependentTypes #-}
@@ -1481,7 +1481,7 @@ for opt in 0 2; do
     echo "$fa_bad"; echo "$fa_bad_info"; echo "FAIL DepFormAFamBad.ohs (-O$opt): must fail closed without pinning plus"; exit 1;
   }
 done
-# Form A Named .ohs v4 ABI stability:
+# Form A Named .ohs ABI stability:
 # 1. Editing the body of DepFormAUp.plus keeps DepFormAValOnly.ohs (SlotVal-only
 #    and downstream Form A declarations) valid without re-exporting, while
 #    invalidating DepFormADown.ohs (SlotEq consumer) with ABI hash mismatch.
@@ -1747,7 +1747,7 @@ grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$sub_dot" || {
 expect_ohs_reject "$build_dir/ohs-bundle/ambiguous.log" 'ambiguous .ohs dependency for Sub.Leaf' \
   "$build_dir/dhcore-check" -I "$build_dir/ohs-bundle/dir-slash" -I "$build_dir/ohs-bundle/dir-dot" \
   "$build_dir/ohs-bundle/Sub.User.ohs" plain
-# 4. Standalone closed .ohs v4 bundling with --entry tree-shaking on DepLinkTop.
+# 4. Standalone closed .ohs bundling with --entry tree-shaking on DepLinkTop.
 "$build_dir/dhcore-check" --no-eval -I "$build_dir/ohs-link" \
   --bundle "$build_dir/ohs-bundle/DepLinkTop.full.ohs" \
   "$build_dir/ohs-pin/DepLinkTop.ohs" plain >/dev/null
@@ -1880,7 +1880,7 @@ expect_ohs_reject "$build_dir/iota-emit/assumed-reject.log" 'assumed binding' \
   --ohs "$build_dir/iota-emit/DHCore.Check.ohs" --entry derivSize -o "$build_dir/iota-emit/should-not-exist.iota"
 echo "PASS DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh (bits, bin, fail-closed)"
 
-echo "=== Surface Dependent Haskell frontend -> .ohs v4 -> dhcore-check -> dhcore-comb -> Iota (GHC-free) ==="
+echo "=== Surface Dependent Haskell frontend -> .ohs -> dhcore-check -> dhcore-comb -> Iota (GHC-free) ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
   -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" "$ROOT/importer/DepSurfaceEmit.hs" -o "$build_dir/dhcore-surface"
@@ -1913,7 +1913,7 @@ DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
 grep -q 'assumed=0' "$build_dir/surface-smoke/plus-tag.err" || {
   cat "$build_dir/surface-smoke/plus-tag.err"; echo "FAIL surface plus-tag emit-iota assumed!=0"; exit 1
 }
-echo "PASS Surface Dependent Haskell frontend -> .ohs v4 -> dhcore-check -> dhcore-comb (.comb v8.4) -> Barker Iota (GHC-free)"
+echo "PASS Surface Dependent Haskell frontend -> .ohs -> dhcore-check -> dhcore-comb (.comb v8.4) -> Barker Iota (GHC-free)"
 
 
 echo "=== negative controls ==="

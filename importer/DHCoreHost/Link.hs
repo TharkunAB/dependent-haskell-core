@@ -2,11 +2,11 @@
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | GHC-free multi-module @.ohs@ v4 linking, packing, and independent
+{- | GHC-free multi-module @.ohs@ linking, packing, and independent
 verification.
 
-This module links a topological list of upstream @.ohs@ v4 artifacts together
-with a target @.ohs@ v4 module without any @-package ghc@ dependency:
+This module links a topological list of upstream @.ohs@ artifacts together
+with a target @.ohs@ module without any @-package ghc@ dependency:
 
 1. Resolves every module's named declaration table ('ohsDecls') by 'DeclKey'
    and recomputed canonical ABI hash, deduplicating identical bundled non-home
@@ -97,7 +97,7 @@ import DHCoreHost.OHS (
     decodeOhs,
     globalKeyModule,
     inspectOhsBytes,
-    ohsFormatVersion,
+    ohsVersion,
     stampOhsAbiHashes,
     zeroFingerprint,
  )
@@ -152,9 +152,9 @@ import System.IO.Error (ioeGetErrorType, isDoesNotExistError, tryIOError)
 Following the decoupled binary-artifact architecture of Lean4Lean (Carneiro
 2024, arXiv:2403.14064), MetaCoq's global-environment checking (Sozeau et al.
 2020, POPL; DOI: 10.1145/3371076), and GHC's per-entity ABI fingerprinting
-(@GHC.Iface.Recomp.Binary@), format v4 names every declaration ('DeclKey') and
-every global binding ('GlobalKey') instead of relying on positional prefix
-matching or whole-module fingerprints.
+(@GHC.Iface.Recomp.Binary@), named @.ohs@ artifacts (introduced in format v4)
+name every declaration ('DeclKey') and every global binding ('GlobalKey')
+instead of relying on positional prefix matching or whole-module fingerprints.
 
 1. Declaration resolution ('resolveDecls'). Each module's 'ohsDecls' holds
    'DeclImport' entries (resolved by 'DeclKey' against 'lsDeclsByKey' with an
@@ -186,7 +186,7 @@ Bruijn slots ('bindingSlotWidth'):
   * 'OhsVerified'    -> 1 slot  (@SlotVal@: @ETerm a@)
   * 'OhsTransparent' -> 2 slots (@SlotVal@: @ERet a@, then @SlotEq@: @ECoer ...@)
 
-In an @.ohs@ v4 module @M@, 'ohsGlobalImports' of length @W@ defines a compact
+In a named @.ohs@ module @M@, 'ohsGlobalImports' of length @W@ defines a compact
 virtual base telescope at levels @0 .. W - 1@ (one slot per entry). When
 linking @M@ on top of a combined telescope of current depth @currentTotal@,
 'resolveGlobals' maps each virtual level @k@ in @[0 .. W - 1]@ to the actual
@@ -218,7 +218,7 @@ data LinkedModule = LinkedModule
     }
     deriving (Eq, Show)
 
--- | Result of linking upstream @.ohs@ v4 modules together with a target module.
+-- | Result of linking upstream @.ohs@ modules together with a target module.
 data LinkedOhs = LinkedOhs
     { loSig :: !Sig
     , loDeclKeys :: !(IntMap.IntMap DeclKey)
@@ -227,7 +227,7 @@ data LinkedOhs = LinkedOhs
     }
     deriving (Eq, Show)
 
--- | Result of linking upstream @.ohs@ v4 modules alone for exporter seeding.
+-- | Result of linking upstream @.ohs@ modules alone for exporter seeding.
 data LinkedUpstream = LinkedUpstream
     { luSig :: !Sig
     , luDeclKeys :: !(IntMap.IntMap DeclKey)
@@ -617,7 +617,7 @@ linkStateSig st = [lsDecls st IntMap.! i | i <- [0 .. lsNextDecl st - 1]]
 -- Pruning, compaction, and ABI stamping on export
 -- ---------------------------------------------------------------------------
 
-{- | Pack a translated module into a compact named @.ohs@ v4 artifact:
+{- | Pack a translated module into a compact named @.ohs@ artifact:
 prunes unused upstream globals and declarations, emits 'DeclImport' for
 declarations owned by linked @--dep@ modules, compacts declaration and virtual
 base indices, computes 'ohsImportModules', and stamps canonical per-item ABI
@@ -745,7 +745,7 @@ packOhsModule curMod optLvl safeMode kernelChecked mUp rawSig declKeys rawBinds 
     -- 4. Stamp canonical per-item ABI hashes on all DeclDef and OhsBinding entries.
     stampOhsAbiHashes
         OhsModule
-            { ohsVersion = ohsFormatVersion
+            { ohsFileVersion = ohsVersion
             , ohsModuleName = curMod
             , ohsOptLevel = optLvl
             , ohsSafeMode = safeMode
@@ -760,7 +760,7 @@ packOhsModule curMod optLvl safeMode kernelChecked mUp rawSig declKeys rawBinds 
 -- Public linking and independent verification API
 -- ---------------------------------------------------------------------------
 
--- | Link a topological list of upstream @.ohs@ v4 modules alone (for exporter seeding).
+-- | Link a topological list of upstream @.ohs@ modules alone (for exporter seeding).
 linkUpstreamOhs :: [OhsModule] -> Either String LinkedUpstream
 linkUpstreamOhs ups = do
     st <- foldM linkOneModule emptyLinkState ups
@@ -774,7 +774,7 @@ linkUpstreamOhs ups = do
             , luTotalSlots = lsTotalSlots st
             }
 
--- | Link a topological list of upstream @.ohs@ v4 modules with a target @.ohs@ module.
+-- | Link a topological list of upstream @.ohs@ modules with a target @.ohs@ module.
 linkOhsModules :: [OhsModule] -> OhsModule -> Either String LinkedOhs
 linkOhsModules ups target = do
     stUp <- foldM linkOneModule emptyLinkState ups
@@ -1075,7 +1075,7 @@ discoverOhsWith tryRead searchDirs depPaths mTarget = do
                                             }
                                     )
 
-{- | Discover and load all upstream @.ohs@ v4 dependencies for a target module
+{- | Discover and load all upstream @.ohs@ dependencies for a target module
 from explicit @--dep@ paths and @-I@/@-i@ search directories, returning them in
 topological order. See Note [Search-path .ohs discovery].
 -}
@@ -1094,13 +1094,13 @@ discoverOhsUpstreamRoots searchDirs depPaths =
     discoverOhsWith tryReadCandidate searchDirs depPaths Nothing
 
 -- ---------------------------------------------------------------------------
--- Standalone closed .ohs v4 bundling and --entry tree-shaking
+-- Standalone closed .ohs bundling and --entry tree-shaking
 -- ---------------------------------------------------------------------------
 
 {- Note [Standalone closed .ohs bundling and tree-shaking]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 A linked multi-module closure ('LinkedOhs') can be compacted into one closed
-@.ohs@ v4 module with zero format changes: @ohsImportModules = []@,
+@.ohs@ module with zero format changes: @ohsImportModules = []@,
 @ohsGlobalImports = []@, and only 'DeclDef' entries in 'ohsDecls'.
 
 1. Verification boundary. 'bundleLinkedOhs' is a pure compaction over a
@@ -1141,7 +1141,7 @@ data FlatBind = FlatBind
     }
 
 {- | Compact a linked multi-module @.ohs@ closure into one standalone closed
-@.ohs@ v4 module. When @entries@ is empty, bundles the full linked closure;
+@.ohs@ module. When @entries@ is empty, bundles the full linked closure;
 when non-empty, tree-shakes bindings and declarations to the backward
 transitive closure of the named target-module entries.
 See Note [Standalone closed .ohs bundling and tree-shaking].
@@ -1198,7 +1198,7 @@ bundleLinkedOhs kernelChecked entries linked = do
     packedBinds <- mapM (remapBinding declToPacked) compactedBinds
     stampOhsAbiHashes
         OhsModule
-            { ohsVersion = ohsFormatVersion
+            { ohsFileVersion = ohsVersion
             , ohsModuleName = targetMod
             , ohsOptLevel = lmOptLevel target
             , ohsSafeMode = lmSafeMode target

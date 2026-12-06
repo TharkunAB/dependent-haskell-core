@@ -3,9 +3,9 @@
 {-# LANGUAGE LambdaCase #-}
 {-# OPTIONS_GHC -Werror=incomplete-patterns #-}
 
-{- | Binary @.ohs@ module artifact format (v4) for the second kernel.
+{- | Binary @.ohs@ module artifact format for the second kernel.
 
-An @.ohs@ v4 file serializes one translated (or kernel-checked) module: its
+An @.ohs@ file serializes one translated (or kernel-checked) module: its
 named declaration table ('OhsDeclEntry'), its named per-slot global import
 table ('OhsGlobalImport'), its ordered bindings with per-item ABI hashes
 ('OhsBinding'), and an interned topological DAG table of all syntax nodes
@@ -14,12 +14,12 @@ table ('OhsGlobalImport'), its ordered bindings with per-item ABI hashes
 This module depends only on kernel syntax and boot libraries; it has no GHC
 API dependency.
 
-See Note [Topological DAG serialization in .ohs] and
-Note [Named .ohs v4 and per-item ABI hashes].
+See Note [OHS format version], Note [Topological DAG serialization in .ohs],
+and Note [Named .ohs and per-item ABI hashes].
 -}
 module DHCoreHost.OHS (
     ohsMagic,
-    ohsFormatVersion,
+    ohsVersion,
     ModuleName,
     OccName,
     NamedKindKey,
@@ -122,13 +122,35 @@ bottom-up into one unified topological node table indexed by 'NodeId'
    trusts it and always re-checks every verified binding from scratch.
 -}
 
-{- Note [Named .ohs v4 and per-item ABI hashes]
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+{- Note [OHS format version]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+'ohsVersion' is the wire-format version number of @.ohs@ artifacts, analogous
+to GHC's @hiVersion@ in @GHC.Iface.Binary@.
+
+An @.ohs@ file is an internal, re-exportable build artifact. It does not keep
+historical @*Reserved@ wire tags when kernel syntax changes. Whenever kernel
+syntax ('Kind', 'Ty', 'Co', 'RCo', 'RArg', 'Expr', 'Slot', 'SlotTag', 'Decl')
+or the @.ohs@ header or table layout changes, bump 'ohsVersion' and compact
+the flat wire constructors directly.
+
+'getRawOhs' checks the version word immediately after 'ohsMagic' and rejects
+any artifact whose version differs from 'ohsVersion' with a message asking
+the caller to re-export the module.
+
+Version history:
+- v4: introduced canonical names ('DeclKey', 'GlobalKey', 'OhsSlotRef') and
+  per-item ABI hashes (Note [Named .ohs and per-item ABI hashes]).
+- v5: compacted 'FlatNode', 'FSlot', and 'FSlotTag' after removing nominal
+  'CoField', non-binding 'SField'/'SRField' split, and 'TagRet'.
+-}
+
+{- Note [Named .ohs and per-item ABI hashes]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 Format v3 identified upstream declarations and bindings by position and pinned
 each import to a whole-module MD5 hash. Any unrelated change in an upstream
 module invalidated every downstream artifact.
 
-Format v4 replaces positional linking and whole-module pins with canonical
+Format v4 replaced positional linking and whole-module pins with canonical
 names and per-item ABI hashes (analogous to GHC's per-entity interface ABI
 fingerprints in @GHC.Iface.Recomp.Binary@):
 
@@ -171,9 +193,9 @@ fingerprints in @GHC.Iface.Recomp.Binary@):
 ohsMagic :: BS.ByteString
 ohsMagic = BS.pack [0x4f, 0x48, 0x53, 0x00] -- "OHS\0"
 
--- | Current binary format version.
-ohsFormatVersion :: Word32
-ohsFormatVersion = 4
+-- | Current binary format version. See Note [OHS format version].
+ohsVersion :: Word32
+ohsVersion = 5
 
 -- | GHC-free module name used in canonical declaration and global keys.
 type ModuleName = String
@@ -263,7 +285,7 @@ declEntryHash (DeclImport _ h) = h
 declEntryHash (DeclDef _ _ h) = h
 
 {- | One imported upstream global slot occupying one virtual base level in
-'ohsGlobalImports'. See Note [Named .ohs v4 and per-item ABI hashes].
+'ohsGlobalImports'. See Note [Named .ohs and per-item ABI hashes].
 -}
 data OhsGlobalImport = OhsGlobalImport
     { ogiKey :: !GlobalKey
@@ -274,7 +296,7 @@ data OhsGlobalImport = OhsGlobalImport
 
 instance Data.Binary.Binary OhsGlobalImport
 
--- | One top-level binding stored in an @.ohs@ v4 artifact.
+-- | One top-level binding stored in an @.ohs@ artifact.
 data OhsBinding = OhsBinding
     { ohbName :: !String
     , ohbKey :: !GlobalKey
@@ -287,9 +309,9 @@ data OhsBinding = OhsBinding
     }
     deriving (Eq, Show)
 
--- | One serialized module artifact (@.ohs@ v4).
+-- | One serialized @.ohs@ module artifact.
 data OhsModule = OhsModule
-    { ohsVersion :: !Word32
+    { ohsFileVersion :: !Word32
     , ohsModuleName :: !ModuleName
     , ohsOptLevel :: !Word8
     , ohsSafeMode :: !String
@@ -301,7 +323,7 @@ data OhsModule = OhsModule
     }
     deriving (Eq, Show)
 
--- | Summary statistics extracted from a serialized @.ohs@ v4 payload.
+-- | Summary statistics extracted from a serialized @.ohs@ payload.
 data OhsStats = OhsStats
     { stVersion :: !Word32
     , stModuleName :: !ModuleName
@@ -392,7 +414,8 @@ data FExistsFlag = FExplicitExists | FImplicitExists
 
 instance Data.Binary.Binary FExistsFlag
 
-data FSlotTag = FTagTy | FTagTyK | FTagTyArr | FTagCo | FTagTm | FTagPrim | FTagRetReserved
+-- | Compact wire tags for 'SlotTag'. See Note [OHS format version].
+data FSlotTag = FTagTy | FTagTyK | FTagTyArr | FTagCo | FTagTm | FTagPrim
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FSlotTag
@@ -417,13 +440,13 @@ data FEqn = FMkEqn !NodeId !NodeId
 
 instance Data.Binary.Binary FEqn
 
+-- | Compact wire tags for 'Slot'. See Note [OHS format version].
 data FSlot
     = FSEx !NodeId
     | FSEq !FEqn
     | FSEqR !FEqn
-    | FSFieldReserved !NodeId
-    | FSPrimField !FPrimTy
     | FSField !NodeId
+    | FSPrimField !FPrimTy
     deriving (Eq, Ord, Generic)
 
 instance Data.Binary.Binary FSlot
@@ -504,7 +527,6 @@ data FlatNode
     | NCoPro !Word32 !Word32 ![NodeId] ![NodeId]
     | NCoStep !NodeId !NodeId
     | NCoNth !Word32 !NodeId
-    | NCoFieldReserved !Word32 !Word32 ![NodeId] ![NodeId] ![NodeId] !NodeId
     | NCoCall !NodeId ![NodeId]
     | NCoCase !NodeId !NodeId ![NodeId]
     | NCoCaseR !NodeId !NodeId !NodeId !NodeId !NodeId ![NodeId]
@@ -702,14 +724,13 @@ toFSlotTag TagCo = FTagCo
 toFSlotTag TagTm = FTagTm
 toFSlotTag TagPrim = FTagPrim
 
-fromFSlotTag :: FSlotTag -> Either String SlotTag
-fromFSlotTag FTagTy = Right TagTy
-fromFSlotTag FTagTyK = Right TagTyK
-fromFSlotTag FTagTyArr = Right TagTyArr
-fromFSlotTag FTagCo = Right TagCo
-fromFSlotTag FTagTm = Right TagTm
-fromFSlotTag FTagPrim = Right TagPrim
-fromFSlotTag FTagRetReserved = Left "removed TagRet in .ohs v4"
+fromFSlotTag :: FSlotTag -> SlotTag
+fromFSlotTag FTagTy = TagTy
+fromFSlotTag FTagTyK = TagTyK
+fromFSlotTag FTagTyArr = TagTyArr
+fromFSlotTag FTagCo = TagCo
+fromFSlotTag FTagTm = TagTm
+fromFSlotTag FTagPrim = TagPrim
 
 toFFamilyMode :: FamilyMode -> FFamilyMode
 toFFamilyMode OpenEquations = FOpenEquations
@@ -1314,7 +1335,6 @@ decodeTableFast total flatNodes = do
             NCoPro d i ts cs -> (\ts' cs' -> DC (CoPro (decodeNat d) (decodeNat i) ts' cs')) <$> mapM getT ts <*> mapM getC cs
             NCoStep e1 e2 -> (\e1' e2' -> DC (CoStep e1' e2')) <$> getE e1 <*> getE e2
             NCoNth k c -> DC . CoNth (decodeNat k) <$> getC c
-            NCoFieldReserved{} -> Left "removed CoField node in .ohs v4"
             NCoCall f cs -> (\f' cs' -> DC (CoCall f' cs')) <$> getE f <*> mapM getC cs
             NCoCase r s cs -> (\r' s' cs' -> DC (CoCase r' s' cs')) <$> getC r <*> getC s <*> mapM getC cs
             NCoCaseR i k1 k2 r s cs ->
@@ -1413,9 +1433,8 @@ decodeTableFast total flatNodes = do
             NECast e c -> (\e' c' -> DE (ECast e' c')) <$> getE e <*> getC c
             NECastR e r -> (\e' r' -> DE (ECastR e' r')) <$> getE e <*> getR r
             NECon d i ts ord xs kos es ->
-                (\ts' ord' xs' kos' es' -> DE (ECon (decodeNat d) (decodeNat i) ts' ord' xs' kos' es'))
+                (\ts' xs' kos' es' -> DE (ECon (decodeNat d) (decodeNat i) ts' (map fromFSlotTag ord) xs' kos' es'))
                     <$> mapM getT ts
-                    <*> mapM fromFSlotTag ord
                     <*> mapM getT xs
                     <*> mapM getA kos
                     <*> mapM getE es
@@ -1474,13 +1493,13 @@ getRawOhs = do
         then fail "not an .ohs file (bad magic header)"
         else do
             ver <- getWord32be
-            if ver /= ohsFormatVersion
+            if ver /= ohsVersion
                 then
                     fail
                         ( "unsupported .ohs version "
                             ++ show ver
                             ++ " (expected "
-                            ++ show ohsFormatVersion
+                            ++ show ohsVersion
                             ++ "): re-export the module with the current dhcore-export"
                         )
                 else do
@@ -1544,7 +1563,7 @@ encodeNamedKind declKeys k = do
 
 {- | Compute canonical ABI hashes for every entry in 'ohsDecls', resolving
 defined declarations SCC-by-SCC in topological dependency order. See Note
-[Named .ohs v4 and per-item ABI hashes].
+[Named .ohs and per-item ABI hashes].
 -}
 computeDeclAbiHashes :: [OhsDeclEntry] -> Either String (IntMap.IntMap Fingerprint)
 computeDeclAbiHashes entries = do
@@ -1638,7 +1657,7 @@ computeDeclAbiHashes entries = do
 
 {- | Compute canonical @(valAbiHash, eqAbiHash)@ pairs for every binding in
 'ohsBindings', using the verified declaration hashes and virtual base global
-imports. See Note [Named .ohs v4 and per-item ABI hashes].
+imports. See Note [Named .ohs and per-item ABI hashes].
 -}
 computeBindingAbiHashes ::
     [OhsDeclEntry] ->
@@ -1801,7 +1820,7 @@ stampOhsAbiHashes m = do
             ]
     Right m{ohsDecls = decls', ohsBindings = binds'}
 
--- | Serialize a module into a hash-consed binary @.ohs@ v4 byte string.
+-- | Serialize a module into a hash-consed binary @.ohs@ byte string.
 encodeOhs :: OhsModule -> LBS.ByteString
 encodeOhs m =
     let ((fDecls, fBinds), st) =
@@ -1814,7 +1833,7 @@ encodeOhs m =
                 emptyIntern
         raw =
             RawOhs
-                { rawVersion = ohsFormatVersion
+                { rawVersion = ohsVersion
                 , rawModuleName = ohsModuleName m
                 , rawOptLevel = ohsOptLevel m
                 , rawSafeMode = ohsSafeMode m
@@ -1858,7 +1877,7 @@ inspectOhsBytes lbs = case runGetOrFail getRawOhs lbs of
                         , stBytes = fromIntegral (LBS.length lbs)
                         }
 
--- | Decode a binary @.ohs@ v4 payload, validating DAG acyclicity and node tags.
+-- | Decode a binary @.ohs@ payload, validating DAG acyclicity and node tags.
 decodeOhs :: LBS.ByteString -> Either String OhsModule
 decodeOhs lbs = case runGetOrFail getRawOhs lbs of
     Left (_, _, err) -> Left err
@@ -1878,9 +1897,8 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
                 decSlot (FSEx k) = SEx <$> getK k
                 decSlot (FSEq (FMkEqn l r)) = (\l' r' -> SEq (MkEqn l' r')) <$> getT l <*> getT r
                 decSlot (FSEqR (FMkEqn l r)) = (\l' r' -> SEqR (MkEqn l' r')) <$> getT l <*> getT r
-                decSlot (FSFieldReserved _) = Left "removed non-binding SField in .ohs v4"
-                decSlot (FSPrimField p) = Right (SPrimField (fromFPrimTy p))
                 decSlot (FSField t) = SField <$> getT t
+                decSlot (FSPrimField p) = Right (SPrimField (fromFPrimTy p))
                 decDecl (FMkDecl ks cs) = do
                     ks' <- mapM getK ks
                     cs' <- mapM (\(FMkCon ss) -> MkCon <$> mapM decSlot ss) cs
@@ -1915,7 +1933,7 @@ decodeOhs lbs = case runGetOrFail getRawOhs lbs of
             binds <- mapM decBind (rawBindings raw)
             Right
                 OhsModule
-                    { ohsVersion = rawVersion raw
+                    { ohsFileVersion = rawVersion raw
                     , ohsModuleName = rawModuleName raw
                     , ohsOptLevel = rawOptLevel raw
                     , ohsSafeMode = rawSafeMode raw
