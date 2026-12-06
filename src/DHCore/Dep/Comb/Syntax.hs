@@ -21,8 +21,16 @@ module DHCore.Dep.Comb.Syntax (
     eqNat (..),
     eqCombOp (..),
     orBool (..),
+    andBool (..),
     memCombOp (..),
     chooseComb (..),
+    chooseMaybe (..),
+    fromMaybeComb (..),
+    isComb (..),
+    matchOpAppHead (..),
+    matchOpApp (..),
+    isOpOp (..),
+    matchOpOpApp (..),
     elimOp (..),
     mapElimOp (..),
     appSpine (..),
@@ -39,11 +47,22 @@ module DHCore.Dep.Comb.Syntax (
     aS' (..),
     aC' (..),
     aB (..),
+    aBAfterO (..),
+    aBAfterY (..),
     aC (..),
+    aCApp (..),
     aS (..),
+    aSAfterK (..),
+    aSK (..),
+    aSNonK1 (..),
+    aSCheckB (..),
     abstract0 (..),
     compileOpen (..),
     improveTApp (..),
+    improveTOp (..),
+    improveTKApp (..),
+    improveTKApp2 (..),
+    improveTKApp3 (..),
     improveT (..),
     compileOpt (..),
 
@@ -216,6 +235,11 @@ orBool :: Bool -> Bool -> Bool
 orBool True _ = True
 orBool False b = b
 
+-- | Boolean conjunction helper for source-table equations.
+andBool :: Bool -> Bool -> Bool
+andBool True b = b
+andBool False _ = False
+
 -- | Boolean membership of a combinator in a basis list.
 memCombOp :: CombOp -> List CombOp -> Bool
 memCombOp _ [] = False
@@ -225,6 +249,51 @@ memCombOp op (x : xs) = orBool (eqCombOp op x) (memCombOp op xs)
 chooseComb :: Bool -> CombTerm -> CombTerm -> CombTerm
 chooseComb True t _ = t
 chooseComb False _ f = f
+
+-- | Choose @Just e@ on @True@ and @Nothing@ on @False@.
+chooseMaybe :: Bool -> CombTerm -> Maybe CombTerm
+chooseMaybe True e = Just e
+chooseMaybe False _ = Nothing
+
+-- | Extract a matched combinator term or fall back to a default term.
+fromMaybeComb :: CombTerm -> Maybe CombTerm -> CombTerm
+fromMaybeComb _ (Just e) = e
+fromMaybeComb d Nothing = d
+
+-- | Test whether a combinator term is the atomic combinator @c@.
+isComb :: CombOp -> CombTerm -> Bool
+isComb c (CComb op) = eqCombOp op c
+isComb _ (CVar _) = False
+isComb _ (CProbe _) = False
+isComb _ (CApp _ _) = False
+
+-- | Match head @CComb c@ for 'matchOpApp' without nested wildcard matrices.
+matchOpAppHead :: CombOp -> CombTerm -> CombTerm -> Maybe CombTerm
+matchOpAppHead c (CComb op) e = chooseMaybe (eqCombOp op c) e
+matchOpAppHead _ (CVar _) _ = Nothing
+matchOpAppHead _ (CProbe _) _ = Nothing
+matchOpAppHead _ (CApp _ _) _ = Nothing
+
+-- | Match @CApp (CComb c) e@, returning @Just e@ when the head equals @c@.
+matchOpApp :: CombOp -> CombTerm -> Maybe CombTerm
+matchOpApp c (CApp f e) = matchOpAppHead c f e
+matchOpApp _ (CVar _) = Nothing
+matchOpApp _ (CComb _) = Nothing
+matchOpApp _ (CProbe _) = Nothing
+
+-- | Test whether a combinator term has the shape @CApp (CComb c1) (CComb c2)@.
+isOpOp :: CombOp -> CombOp -> CombTerm -> Bool
+isOpOp c1 c2 (CApp f a) = andBool (isComb c1 f) (isComb c2 a)
+isOpOp _ _ (CVar _) = False
+isOpOp _ _ (CComb _) = False
+isOpOp _ _ (CProbe _) = False
+
+-- | Match @CApp (CApp (CComb c1) (CComb c2)) e@, returning @Just e@.
+matchOpOpApp :: CombOp -> CombOp -> CombTerm -> Maybe CombTerm
+matchOpOpApp c1 c2 (CApp f e) = chooseMaybe (isOpOp c1 c2 f) e
+matchOpOpApp _ _ (CVar _) = Nothing
+matchOpOpApp _ _ (CComb _) = Nothing
+matchOpOpApp _ _ (CProbe _) = Nothing
 
 -- | Replace every occurrence of combinator @c@ by @def@ throughout a term.
 elimOp :: CombOp -> CombTerm -> CombTerm -> CombTerm
@@ -288,27 +357,74 @@ aC' e1 e2 e3 = CApp (CApp (CApp (CComb CC') e1) e2) e3
 
 -- | Optimized @B@ smart constructor matching @MicroHs.Abstract@.
 aB :: CombTerm -> CombTerm -> CombTerm
-aB (CApp (CComb CB) (CComb CK)) (CComb CP) = CComb CO
-aB (CComb CY) (CApp (CApp (CComb CB) (CComb CK)) e) = e
-aB (CComb CC) (CApp (CComb CC) (CComb CI)) = CComb CP
-aB (CComb CI) a2 = a2
-aB a1 a2 = CApp (CApp (CComb CB) a1) a2
+aB a1 a2 =
+    chooseComb
+        (andBool (isOpOp CB CK a1) (isComb CP a2))
+        (CComb CO)
+        (aBAfterO a1 a2)
+
+-- | Continuation of 'aB' after the @O@ rule.
+aBAfterO :: CombTerm -> CombTerm -> CombTerm
+aBAfterO a1 a2 =
+    chooseComb
+        (isComb CY a1)
+        (fromMaybeComb (CApp (CApp (CComb CB) a1) a2) (matchOpOpApp CB CK a2))
+        (aBAfterY a1 a2)
+
+-- | Continuation of 'aB' after the @Y (B K e)@ rule.
+aBAfterY :: CombTerm -> CombTerm -> CombTerm
+aBAfterY a1 a2 =
+    chooseComb
+        (andBool (isComb CC a1) (isOpOp CC CI a2))
+        (CComb CP)
+        (chooseComb (isComb CI a1) a2 (CApp (CApp (CComb CB) a1) a2))
 
 -- | Optimized @C@ smart constructor matching @MicroHs.Abstract@.
 aC :: CombTerm -> CombTerm -> CombTerm
-aC (CApp (CApp (CComb CB) e1) e2) e3 = aC' e1 e2 e3
-aC (CApp (CApp (CComb CC) (CComb CI)) e2) e3 = CApp (CApp (CComb CP) e2) e3
-aC a1 a2 = CApp (CApp (CComb CC) a1) a2
+aC (CApp f e2) e3 = aCApp f e2 e3 (matchOpApp CB f)
+aC (CVar x) e3 = CApp (CApp (CComb CC) (CVar x)) e3
+aC (CComb op) e3 = CApp (CApp (CComb CC) (CComb op)) e3
+aC (CProbe k) e3 = CApp (CApp (CComb CC) (CProbe k)) e3
+
+-- | Continuation of 'aC' on an application head.
+aCApp :: CombTerm -> CombTerm -> CombTerm -> Maybe CombTerm -> CombTerm
+aCApp _ e2 e3 (Just e1) = aC' e1 e2 e3
+aCApp f e2 e3 Nothing =
+    chooseComb
+        (isOpOp CC CI f)
+        (CApp (CApp (CComb CP) e2) e3)
+        (CApp (CApp (CComb CC) (CApp f e2)) e3)
 
 -- | Optimized @S@ smart constructor matching @MicroHs.Abstract@.
 aS :: CombTerm -> CombTerm -> CombTerm
-aS (CComb CK) _ = CComb CI
-aS (CApp (CComb CK) e1) (CApp (CComb CK) e2) = aK (CApp e1 e2)
-aS (CApp (CComb CK) e1) (CComb CI) = e1
-aS (CApp (CComb CK) e1) a2 = aB e1 a2
-aS a1 (CApp (CComb CK) e2) = aC a1 e2
-aS (CApp (CApp (CComb CB) e1) e2) a2 = aS' e1 e2 a2
-aS a1 a2 = CApp (CApp (CComb CS) a1) a2
+aS a1 a2 =
+    chooseComb
+        (isComb CK a1)
+        (CComb CI)
+        (aSAfterK a1 a2 (matchOpApp CK a1))
+
+-- | Continuation of 'aS' after the @S K _ -> I@ rule.
+aSAfterK :: CombTerm -> CombTerm -> Maybe CombTerm -> CombTerm
+aSAfterK _ a2 (Just e1) = aSK e1 a2 (matchOpApp CK a2)
+aSAfterK a1 a2 Nothing = aSNonK1 a1 a2 (matchOpApp CK a2)
+
+-- | Continuation of 'aS' when the first argument is @K e1@.
+aSK :: CombTerm -> CombTerm -> Maybe CombTerm -> CombTerm
+aSK e1 _ (Just e2) = aK (CApp e1 e2)
+aSK e1 a2 Nothing = chooseComb (isComb CI a2) e1 (aB e1 a2)
+
+-- | Continuation of 'aS' when the first argument is neither @K@ nor @K e1@.
+aSNonK1 :: CombTerm -> CombTerm -> Maybe CombTerm -> CombTerm
+aSNonK1 a1 _ (Just e2) = aC a1 e2
+aSNonK1 (CApp f e2) a2 Nothing = aSCheckB f e2 a2 (matchOpApp CB f)
+aSNonK1 (CVar x) a2 Nothing = CApp (CApp (CComb CS) (CVar x)) a2
+aSNonK1 (CComb op) a2 Nothing = CApp (CApp (CComb CS) (CComb op)) a2
+aSNonK1 (CProbe k) a2 Nothing = CApp (CApp (CComb CS) (CProbe k)) a2
+
+-- | Continuation of 'aS' checking the @S (B e1 e2) a2 -> S' e1 e2 a2@ rule.
+aSCheckB :: CombTerm -> CombTerm -> CombTerm -> Maybe CombTerm -> CombTerm
+aSCheckB _ e2 a2 (Just e1) = aS' e1 e2 a2
+aSCheckB f e2 a2 Nothing = CApp (CApp (CComb CS) (CApp f e2)) a2
 
 -- | Abstract de Bruijn variable @Zero@ from an open combinator term, decrementing outer variables.
 abstract0 :: CombTerm -> CombTerm
@@ -328,21 +444,73 @@ compileOpen (LProbe k) = CProbe k
 
 -- | Single-application peephole contraction matching @MicroHs.Abstract.improveT@.
 improveTApp :: CombTerm -> CombTerm -> CombTerm
-improveTApp (CComb CK) (CComb CI) = CComb CA
-improveTApp (CComb CB) (CComb CK) = CComb CZ
-improveTApp (CComb CC) (CComb CI) = CComb CU
-improveTApp (CComb CB) (CComb CB) = CComb CB'
-improveTApp (CComb CC) (CComb CC) = CComb CR
-improveTApp (CComb CC') (CComb CB) = CComb CC'B
-improveTApp (CComb CZ) (CComb CK) = CComb CK2
-improveTApp (CComb CZ) (CComb CU) = CComb CJ
-improveTApp (CComb CZ) (CComb CK2) = CComb CK3
-improveTApp (CComb CZ) (CComb CK3) = CComb CK4
-improveTApp (CComb CY) (CApp (CComb CK) e) = e
-improveTApp (CComb CK) (CApp (CComb CK) x) = CApp (CComb CK2) x
-improveTApp (CComb CK) (CApp (CComb CK2) x) = CApp (CComb CK3) x
-improveTApp (CComb CK) (CApp (CComb CK3) x) = CApp (CComb CK4) x
-improveTApp f a = CApp f a
+improveTApp (CComb op) a = improveTOp op a
+improveTApp (CVar x) a = CApp (CVar x) a
+improveTApp (CProbe k) a = CApp (CProbe k) a
+improveTApp (CApp f1 f2) a = CApp (CApp f1 f2) a
+
+-- | Peephole dispatch on an atomic combinator head for 'improveTApp'.
+improveTOp :: CombOp -> CombTerm -> CombTerm
+improveTOp CK a =
+    chooseComb
+        (isComb CI a)
+        (CComb CA)
+        (improveTKApp a (matchOpApp CK a))
+improveTOp CB a =
+    chooseComb
+        (isComb CK a)
+        (CComb CZ)
+        (chooseComb (isComb CB a) (CComb CB') (CApp (CComb CB) a))
+improveTOp CC a =
+    chooseComb
+        (isComb CI a)
+        (CComb CU)
+        (chooseComb (isComb CC a) (CComb CR) (CApp (CComb CC) a))
+improveTOp CC' a =
+    chooseComb (isComb CB a) (CComb CC'B) (CApp (CComb CC') a)
+improveTOp CZ a =
+    chooseComb
+        (isComb CK a)
+        (CComb CK2)
+        ( chooseComb
+            (isComb CU a)
+            (CComb CJ)
+            ( chooseComb
+                (isComb CK2 a)
+                (CComb CK3)
+                (chooseComb (isComb CK3 a) (CComb CK4) (CApp (CComb CZ) a))
+            )
+        )
+improveTOp CY a = fromMaybeComb (CApp (CComb CY) a) (matchOpApp CK a)
+improveTOp CS a = CApp (CComb CS) a
+improveTOp CI a = CApp (CComb CI) a
+improveTOp CS' a = CApp (CComb CS') a
+improveTOp CB' a = CApp (CComb CB') a
+improveTOp CC'B a = CApp (CComb CC'B) a
+improveTOp CA a = CApp (CComb CA) a
+improveTOp CU a = CApp (CComb CU) a
+improveTOp CP a = CApp (CComb CP) a
+improveTOp CR a = CApp (CComb CR) a
+improveTOp CO a = CApp (CComb CO) a
+improveTOp CJ a = CApp (CComb CJ) a
+improveTOp CK2 a = CApp (CComb CK2) a
+improveTOp CK3 a = CApp (CComb CK3) a
+improveTOp CK4 a = CApp (CComb CK4) a
+
+-- | Check @K (K x) -> K2 x@ for 'improveTOp'.
+improveTKApp :: CombTerm -> Maybe CombTerm -> CombTerm
+improveTKApp _ (Just x) = CApp (CComb CK2) x
+improveTKApp a Nothing = improveTKApp2 a (matchOpApp CK2 a)
+
+-- | Check @K (K2 x) -> K3 x@ for 'improveTOp'.
+improveTKApp2 :: CombTerm -> Maybe CombTerm -> CombTerm
+improveTKApp2 _ (Just x) = CApp (CComb CK3) x
+improveTKApp2 a Nothing = improveTKApp3 a (matchOpApp CK3 a)
+
+-- | Check @K (K3 x) -> K4 x@ for 'improveTOp'.
+improveTKApp3 :: CombTerm -> Maybe CombTerm -> CombTerm
+improveTKApp3 _ (Just x) = CApp (CComb CK4) x
+improveTKApp3 a Nothing = CApp (CComb CK) a
 
 -- | Bottom-up peephole optimizer matching @MicroHs.Abstract.improveT@.
 improveT :: CombTerm -> CombTerm
