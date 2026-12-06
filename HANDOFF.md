@@ -2,18 +2,18 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `8dca73d` (`.ohs` Slice 4 L1 transparent
-recursive groups + Slice `11d` Step 1 Appendix C audit + Combinators
-Milestone 5a full call-by-need adequacy + Slice 11h complete + Named
-`.ohs` v4 Slices 1–3 + Slice 9b-1 Step 2; totality 5,519/5,519 across
-122 modules with 0/0/0; `#13427` 1,827 PASS / 0 FAIL, 797/797 at
-`-O0`/`-O2`; `#13441` 1,821 PASS / 0 FAIL; self-host 2,045 checked /
-0 failed / 1,711 mutated rejected).
+`origin/main` includes `8341126` (Slice `9b-1` Step 3 `γ@ω` + `.ohs`
+Slice 4 L1 transparent recursive groups + Slice `11d` Step 1 Appendix C
+audit + Combinators Milestone 5a full call-by-need adequacy + Slice 11h
+complete + Named `.ohs` v4 Slices 1–3 + Slice `9b-1` Step 2; totality
+5,544/5,544 across 122 modules with 0/0/0; combined gate `#13456`
+1,862 PASS / 0 FAIL, 812/812 at `-O0`/`-O2`, 0 `TyVarTrap`, self-host
+2,049 checked / 0 failed / 1,715 mutated rejected).
 
 Work on the local branches, in their planned order:
 
-- **Slice 9b** (branch `team/slice9`). Steps 1 and 2 of 9b-1 are on
-  `main` (`13b41a5`, `2988f42`, `7b3cff7`, `4184542`):
+- **Slice 9b** (branch `team/slice9`). Steps 1, 2, and **3** of 9b-1
+  are on `main` (`13b41a5`, `2988f42`, `7b3cff7`, `4184542`, `8341126`):
   - Step 1: constructor telescopes take Pico argument environments
     (`Arg = ArgTy Ty | ArgCo Co`). Accepted deviation:
     `substParamsInstD` requires a type entry (`argCo (argAt ts d) :~:
@@ -24,13 +24,28 @@ Work on the local branches, in their planned order:
     thread `kos`, `galtTy` pushes `ArgCo (CoVar Zero)`). `SEqR` does
     not bind. `TPro`/`KPro` stay vanilla-only; promoted constructors
     with `SEq` or `SRField` use `TTm (ECon ...)` via `KTm (TyCon ...)`.
-  - In progress: Step 3 (`γ@ω`: coercion instantiation with a coercion
-    argument, Pico `Co_InstRel` and `Co_CInst`, GHC `InstCo co arg_co`).
-  - Next: Step 4 (contextual `Step` with Pico's typing premises,
-    dropping `NoCoer g`), Step 5 (`S_KPush` via `build_kpush_co` for
-    nominal `CoField` and resolving representational push), then 9b
-    items 2 to 4 and the `SField`/`SRField` merge.
+  - Step 3 (`γ@ω`, `8341126`): generalized `CoInst :: Co -> Co -> Co`
+    (`CInst`, Pico `Co_InstIrrel`), added `CoInstR :: Co -> Co -> Co`
+    (`CInstR`, Pico `Co_InstRel`, `HasKind` premises) and
+    `CoCoInst :: Co -> Co -> Co -> Co` (`CCoInst`, Pico `Co_CInst`),
+    extended `Par` (`joinNomSubst2`), `Complete`, `Check`,
+    `DepImport.hs` (`DepInstCo.hs` real Core 4/4 at `-O0`/`-O1`/`-O2`,
+    `+4` self-host checked), `Traverse.hs`, and `OHS.hs`.
+  - In progress: Step 4 (contextual `Step` with Pico's typing premises,
+    dropping `NoCoer g` from `preserveOpen` — Theorem C.46 in every
+    context; Option A keeps `Indexed/Reduce.hs` premise-free and checks
+    coercion-premise steps in `Check.hs` / `Eval.hs`).
+  - Next: Step 5 (`S_KPush` via `build_kpush_co` for nominal `CoField`
+    and resolving representational push), then 9b items 2 to 4 and the
+    `SField`/`SRField` merge.
   - After that, Slices 11c and 11d follow on the same workstream.
+- **Appendix C (`11d`) independent proofs** (branch `team/meta`).
+  - In progress: machine-checked disproof of untyped `C.83` plus
+    independent Appendix C gaps (`C.5`, `C.6(6)/C.10(6)/C.35(6)/C.36(6)`
+    `WfCtx` lemmas, `C.52`, `C.11` strengthening, `C.12` scoping,
+    `C.75` canonical forms, `C.78`/`C.86` open `IrrelOnly` progress and
+    erasure, `C.20(1-2)` determinacy) in new modules under
+    `src/DHCore/Dep/AppendixC/`.
 - **`.ohs` imports** (branch `team/ohs`). Named `.ohs` v4 (Slices 1–3,
   `a0e84c9..1fec071`) and **Slice 4** (L1 transparent recursive groups,
   `274c8ae..8dca73d`) are on `main`:
