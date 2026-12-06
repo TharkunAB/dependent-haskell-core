@@ -1561,23 +1561,27 @@ Order:
     instance methods.
   - Free coercion variables from a case on a computed index (12 skips,
     `cmpOrdW`).
-  - Export withholding. The 11j verification found that the importer
-    reads the body of a function whose body the fork withholds. The
-    examples show that this is faithful for a source-table function:
-    - its interface keeps the axiom `D:T:f`;
-    - Lint-clean client Core casts by that axiom, after GHC inlines an
-      exposed unfolding;
-    - the transparent row is the kernel form of `D:T:f`.
-    Withholding is a rule of the source type checker, and it has no Core
-    form. The remaining work:
-    - a Note, and tests at `-O0` and `-O2`;
-    - a function without an axiom (`WithheldBodyId`,
-      `UninterpTableId _ _ True`) gets no reduction in a type by any
-      path, including the interface unfolding. Add a rejecting control,
-      with and without `--dep`.
-  - At `-O2`, top-level CSE can make a transparent row an alias of
-    another (`plusV = plusW`). `unfoldSharedAxiom` must follow the alias
-    to the equation of the other function. Until then, it fails closed.
+  - Export withholding (done, 2026-12-06). For a source-table function,
+    the interface keeps `D:T:f`, Lint-clean `-O2` client Core casts by
+    `D:T:f` after GHC inlines exposed unfoldings, and the transparent
+    row is the kernel form of `D:T:f`. For a function without an axiom
+    (`WithheldBodyId`, `UninterpTableId _ _ True`, or an unbound
+    non-source-table `Id`), `DepImport` enforces fail-closed refusal in
+    type context (`Note [Withheld bodies]`), blocking direct and
+    indirect interface unfoldings before consulting value-level caches,
+    while keeping value-level calls unchanged. Verified at `-O0` and
+    `-O2` (`DepWithheldUp`, `DepWithheldClient`, `DepWithheldUn`,
+    `DepWithheldUnClient`) and with accepting/rejecting raw controls in
+    `RawWithheld` (both with and without `--dep`).
+  - `-O2` CSE alias unfolding (done, 2026-12-06). `unfoldSharedAxiom`
+    follows named `BTransparent` alias chains (`resolveTransparent`,
+    `Note [Transparent alias unfolding]`) to the underlying `EFix`,
+    transparent group projection, or body, folding recursive calls back
+    to the alias slot; `replaceGroupMembersCo` also normalizes named
+    transparent aliases for mixed-side equations. Aliases to opaque or
+    non-transparent bindings and cyclic aliases fail closed. Verified
+    at `-O2` (`DepWithheldUp`, `DepWithheldClient.reduced`) and in
+    `RawWithheld`.
   - A `U:f` family without equations is an opaque symbol today (sound).
     Confirmed (2026-12-06) against the fork compiler (`FamInstEnv`,
     `Tc.Solver.Rewrite`, `Tc.Gen.HsType` Note `[Uninterpreted term

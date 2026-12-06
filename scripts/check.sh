@@ -607,7 +607,7 @@ done
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
   -package ghc -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" -main-is RawChecks "$ROOT/importer/RawChecks.hs" -o "$build_dir/raw-checks"
-"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs" "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$ROOT/importer/examples/LocalGroups.hs" "$build_dir/scoped-selector-import" "$ROOT/importer/examples/IndexSelector.hs"
+"$build_dir/raw-checks" "$("$GHC" --print-libdir)" "$build_dir/primitive-index-import" "$ROOT/importer/examples/DepPrimitiveIndex.hs" "$build_dir/scoped-method-import" "$ROOT/importer/examples/DepScopedMethod.hs" "$ROOT/importer/examples/FamilyWitnesses.hs" "$build_dir/family-raw-input" "$build_dir/strict-field-import" "$ROOT/importer/examples/DepStrictPrimitive.hs" "$ROOT/importer/examples/NativePolymorphicNegativeNumeralProvider.hs" "$ROOT/importer/examples/LocalGroups.hs" "$build_dir/scoped-selector-import" "$ROOT/importer/examples/IndexSelector.hs" "$build_dir/withheld-raw-input" "$ROOT/importer/examples/DepWithheldUp.hs" "$ROOT/importer/examples/DepWithheldUn.hs" "$ROOT/importer/examples/DepWithheldUnClient.hs"
 
 for lvl in $(ex_opts 0 1 2); do
   primitive=$(run_dep_example "$ROOT/importer/examples/DepPrimitive.hs" "$lvl") || { echo "$primitive"; exit 1; }
@@ -1286,6 +1286,59 @@ grep -q '^1 checked, 0 failed, 0 outside the subset' <<<"$even_val_out" &&
   echo "$even_val_out"; echo "FAIL DepEvenValOnly.ohs (SlotVal-only) must stay ABI-compatible after transparent group body edit"; exit 1;
 }
 echo "PASS a transparent group: L1 cross-module reductions at -O0 and -O2, false reduction rejected, and SlotEq vs SlotVal ABI stability"
+
+echo "=== export withholding (11g) and -O2 CSE alias unfolding ==="
+# DepWithheldUp keeps transparent rows for source-table functions (including
+# plusW, whose D:T:plusW axiom remains in .hi and is inlined via ownUse at -O2).
+# At -O2, GHC CSE aliases plusV = plusW; both ownUseV and DepWithheldClient.reduced
+# unfold through the transparent alias. DepWithheldUn exports WithheldBodyId and
+# uninterpreted functions as non-transparent opaque rows.
+for opt in 0 2; do
+  wh_dir="$build_dir/ohs-withheld/O$opt"
+  mkdir -p "$wh_dir/up" "$wh_dir/un"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$wh_dir/up" "$opt" \
+    "$ROOT/importer/examples/DepWithheldUp.hs" "$wh_dir/DepWithheldUp.ohs"
+  wh_up=$("$build_dir/dhcore-check" "$wh_dir/DepWithheldUp.ohs" both) || { echo "$wh_up"; exit 1; }
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$wh_up" &&
+    grep -q ' 0 accepted,' <<<"$wh_up" &&
+    grep -q '^OK   ownUse ' <<<"$wh_up" &&
+    grep -q '^OK   ownUseV ' <<<"$wh_up" || {
+    echo "$wh_up"; echo "FAIL DepWithheldUp.ohs (-O$opt)"; exit 1;
+  }
+  "$build_dir/dhcore-export" --dep "$wh_dir/DepWithheldUp.ohs" \
+    "$ohs_libdir" "$wh_dir/up" "$opt" \
+    "$ROOT/importer/examples/DepWithheldClient.hs" "$wh_dir/DepWithheldClient.ohs"
+  wh_client=$("$build_dir/dhcore-check" --dep "$wh_dir/DepWithheldUp.ohs" \
+    "$wh_dir/DepWithheldClient.ohs" both) || { echo "$wh_client"; exit 1; }
+  grep -q '^9 checked, 0 failed, 0 outside the subset' <<<"$wh_client" &&
+    grep -q '^9 changed bindings rejected, 0 accepted, 0 not changed' <<<"$wh_client" &&
+    grep -q '^OK   reduced ' <<<"$wh_client" &&
+    grep -q '^OK   useOwn ' <<<"$wh_client" &&
+    grep -q '^OK   useOwnTag ' <<<"$wh_client" || {
+    echo "$wh_client"; echo "FAIL DepWithheldClient.ohs (-O$opt)"; exit 1;
+  }
+  "$build_dir/dhcore-export" "$ohs_libdir" "$wh_dir/un" "$opt" \
+    "$ROOT/importer/examples/DepWithheldUn.hs" "$wh_dir/DepWithheldUn.ohs"
+  wh_un_rows=$("$build_dir/dhcore-check" --inspect "$wh_dir/DepWithheldUn.ohs")
+  wh_un=$("$build_dir/dhcore-check" "$wh_dir/DepWithheldUn.ohs" plain) || { echo "$wh_un"; exit 1; }
+  grep -q '^bindings: 5 verified, 1 transparent, 0 assumed,' <<<"$wh_un_rows" &&
+    grep -q '^OK   halfW ' <<<"$wh_un" &&
+    grep -q '^OK   halfU ' <<<"$wh_un" &&
+    grep -q '^OK   ownUninterp ' <<<"$wh_un" || {
+    echo "$wh_un_rows"; echo "$wh_un"; echo "FAIL DepWithheldUn.ohs (-O$opt): withheld non-axiom functions must not be transparent"; exit 1;
+  }
+  "$build_dir/dhcore-export" --dep "$wh_dir/DepWithheldUn.ohs" \
+    "$ohs_libdir" "$wh_dir/un" "$opt" \
+    "$ROOT/importer/examples/DepWithheldUnClient.hs" "$wh_dir/DepWithheldUnClient.ohs"
+  wh_un_client=$("$build_dir/dhcore-check" --dep "$wh_dir/DepWithheldUn.ohs" \
+    "$wh_dir/DepWithheldUnClient.ohs" plain) || { echo "$wh_un_client"; exit 1; }
+  grep -q '^4 checked, 0 failed, 0 outside the subset' <<<"$wh_un_client" &&
+    grep -q '^OK   stuckUninterp ' <<<"$wh_un_client" &&
+    grep -q '^OK   callHalfW ' <<<"$wh_un_client" || {
+    echo "$wh_un_client"; echo "FAIL DepWithheldUnClient.ohs (-O$opt)"; exit 1;
+  }
+done
+echo "PASS export withholding (11g) and -O2 CSE alias unfolding at -O0 and -O2"
 
 echo "=== --dep upstream assumed bindings on OK lines ==="
 mkdir -p "$build_dir/ohs-assump"

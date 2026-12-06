@@ -1416,3 +1416,26 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
     order, qualifying upstream display names (`Mod.name`) while keeping
     target names plain and canonical `ohbKey`s unchanged, and stamping
     canonical ABI hashes.
+* **Export withholding (`11g`, `Note [Withheld bodies]` in `DHCore.DepImport`):**
+  Source-level body withholding (`f` without `(..)` in an export list) has
+  no Core form for source-table functions: the fork empties the equation
+  list of `T:f` in `.hi` but retains `D:T:f`, and `-O2` client Core casts
+  by `D:T:f` when an exposed unfolding inlines. Keeping a transparent row
+  for each source-table function is therefore faithful to Core. By contrast,
+  a function without a source-table axiom (`WithheldBodyId`,
+  `UninterpTableId _ _ True`, or an unbound non-source-table `Id`) never
+  gets a type-level reduction by any path: `--dep` binds it as an opaque
+  `BVar` with stripped unfoldings, and standalone imports track type
+  context (`stInType`) so `varRef`, `tyIdRef`, and `inlineExt` reject
+  direct and transitive interface unfoldings of withheld or uninterpreted
+  identifiers before consulting value-level caches, while leaving
+  value-level calls unchanged.
+* **`-O2` CSE alias unfolding (`Note [Transparent alias unfolding]` in `DHCore.DepImport`):**
+  At `-O2`, GHC top-level CSE can turn a transparent source-table row into
+  an alias of another (`plusV = plusW`). `unfoldSharedAxiom` (`resolveTransparent`)
+  follows chains of named `BTransparent` rows with cycle tracking,
+  composing their `CoVar` equalities to unroll `EFix` (folding recursive
+  calls back to the alias slot) or a transparent group projection.
+  `replaceGroupMembersCo` also normalizes named transparent aliases for
+  mixed-side equations. Aliases to non-transparent bindings and cycles fail
+  closed.

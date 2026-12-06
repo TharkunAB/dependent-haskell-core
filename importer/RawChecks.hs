@@ -15,6 +15,7 @@ import qualified RawScopedSelector
 import qualified RawStrictFields
 import qualified RawUnitJoin
 import qualified RawVisibility
+import qualified RawWithheld
 import System.Environment (getArgs, withArgs)
 
 -- | Pass each probe the same arguments as its standalone entry point.
@@ -22,6 +23,9 @@ main :: IO ()
 main = do
     args <- getArgs
     case args of
+        [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile, selectorOut, selectorFile, withheldOut, withheldUpFile, withheldUnFile, withheldUnClientFile] -> do
+            withArgs [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile, selectorOut, selectorFile] main
+            RawWithheld.run libdir withheldOut withheldUpFile withheldUnFile withheldUnClientFile
         [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile, selectorOut, selectorFile] -> do
             withArgs [libdir, out, file, dictOut, dictFile, familyFile, familyOut, strictOut, strictFile, numericFile, groupsFile] main
             withArgs [libdir, selectorOut, selectorFile] RawScopedSelector.main
@@ -47,4 +51,4 @@ main = do
                 RawVisibility.main
             withArgs [libdir, out, file] RawPrimitiveIndex.main
             withArgs [libdir, dictOut, dictFile] RawScopedMethod.main
-        _ -> fail "expected LIBDIR OUTPUT-DIRECTORY PRIMITIVE-INDEX-FILE DICT-OUTPUT DICT-FILE [FAMILY-FILE FAMILY-OUTPUT [FIELDS-OUTPUT FIELDS-FILE [NUMERIC-FILE [LOCAL-GROUPS-FILE [SELECTOR-OUTPUT SELECTOR-FILE]]]]]"
+        _ -> fail "expected LIBDIR OUTPUT-DIRECTORY PRIMITIVE-INDEX-FILE DICT-OUTPUT DICT-FILE [FAMILY-FILE FAMILY-OUTPUT [FIELDS-OUTPUT FIELDS-FILE [NUMERIC-FILE [LOCAL-GROUPS-FILE [SELECTOR-OUTPUT SELECTOR-FILE [WITHHELD-OUTPUT WITHHELD-UP WITHHELD-UN WITHHELD-UN-CLIENT]]]]]]"
