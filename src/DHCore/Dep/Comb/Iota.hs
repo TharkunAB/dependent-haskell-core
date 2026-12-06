@@ -16,6 +16,14 @@ See Note [Barker Iota simulation and confluence].
 module DHCore.Dep.Comb.Iota (
     -- * Pure Iota invariant (zero transient S/K/I in compiled output)
     PureIota (..),
+    ClosedPureIota (..),
+    closedPureToPure,
+    iotaOpClosedPure,
+    iotaSIIClosedPure,
+    iotaOmegaClosedPure,
+    wrapIotaHaltClosedPure,
+    wrapIotaTotalClosedPure,
+    substProbes2IClosed,
     skiToIotaPure,
     skToIotaPure,
     pureIotaAppProbes,
@@ -27,6 +35,11 @@ module DHCore.Dep.Comb.Iota (
     IotaStep (..),
     IotaStepsTo,
     IotaJoin,
+    IotaNF,
+    iotaStepIotaNF,
+    iotaStepKNF,
+    iotaNFIota,
+    iotaNFK,
     iotaHeadStepsAppL,
     iotaHeadStepToIota,
     iotaHeadStepsToIota,
@@ -37,6 +50,12 @@ module DHCore.Dep.Comb.Iota (
     iotaStepsAppR,
     iotaStepsApp,
     iotaStepProbe,
+    iotaStepSubst2,
+    iotaStepsSubst2,
+    iotaHeadStepSubst2,
+    iotaHeadStepsSubst2,
+    probe2ToApply,
+    probe2HeadToApply,
 
     -- * Barker Iota derivations of I, K, S and Stage 3 simulation
     iotaIHeadRed,
@@ -63,8 +82,25 @@ module DHCore.Dep.Comb.Iota (
     iotaJoinToProbe,
     iotaJoinProbesEq,
     iotaNFUnique,
+
+    -- * Single-iota halt wrapper, total wrapper, and divergence of Omega
+    BetaStep (..),
+    BetaStepsTo,
+    ParBeta (..),
+    betaConfluentR,
+    iotaStepToBeta,
+    iotaStepsToBeta,
+    iotaOmegaDiverges,
+    iotaOmegaNotIota,
+    iotaHaltTrueHead,
+    iotaHaltIff,
+    iotaHaltFalseDiverges,
+    iotaTotalTrueHead,
+    iotaTotalFalseHead,
+    iotaTotalIff,
 ) where
 
+import DHCore.Arith (LE (..), LTNat)
 import DHCore.Dep.Comb.Confluence (CombHeadStep (..), CombHeadStepsTo, CombStep (..), CombStepsTo)
 import DHCore.Dep.Comb.Elim (
     BasisSK,
@@ -78,12 +114,23 @@ import DHCore.Dep.Comb.IotaSyntax (
     IotaTerm (..),
     appProbesI (..),
     appSpineI (..),
+    devBeta (..),
+    devBetaApp (..),
     devIota (..),
     iotaOp (..),
+    iotaSIIOf (..),
+    iotaToLam (..),
     probeListI (..),
     skToIota (..),
     skiToIota (..),
+    substProbeNat (..),
+    substProbeNatSucc (..),
+    substProbes2I (..),
+    wrapIotaHalt (..),
+    wrapIotaTotal (..),
  )
+import DHCore.Dep.Comb.Lambda (LTerm (..), shiftL (..), substL (..))
+import DHCore.Dep.Comb.Scott (shiftShiftL, shiftSubstL, substShiftL, substSubstL)
 import DHCore.Dep.Comb.Syntax (
     CombOp (..),
     CombTerm (..),
@@ -91,6 +138,8 @@ import DHCore.Dep.Comb.Syntax (
     appSpine (..),
     probeListC (..),
  )
+import DHCore.Type (thick (..))
+import Data.Decision (Iff (..), Void, absurd)
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (
@@ -106,6 +155,7 @@ import Data.Relation.Rewriting.Dependent (
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Type.Equality.Dependent (Inspect (..))
 import GHC.List (List)
+import GHC.Tuple (Tuple2)
 
 {- Note [Barker Iota simulation and confluence]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -634,3 +684,623 @@ iotaNFUnique ::
     IotaStepsTo a (IProbe j) ->
     i :~: j
 iotaNFUnique a ai aj = iotaJoinProbesEq (iotaConfluentR a ai aj)
+
+--------------------------------------------------------------------------------
+-- Part 5: Closed pure Iota, probe substitution, and normal-form predicates
+--------------------------------------------------------------------------------
+
+-- | Closed pure Barker Iota trees built strictly from 'IIota' and 'IApp' (no 'IProbe' and no transient @S@/@K@/@I@).
+type ClosedPureIota :: IotaTerm -> Type
+data ClosedPureIota t where
+    CPIIota :: ClosedPureIota IIota
+    CPIApp :: ClosedPureIota f -> ClosedPureIota a -> ClosedPureIota (IApp f a)
+
+-- | Every closed pure Iota tree is 'PureIota'.
+closedPureToPure :: ClosedPureIota t -> PureIota t
+closedPureToPure CPIIota = PIIota
+closedPureToPure (CPIApp f a) = PIApp (closedPureToPure f) (closedPureToPure a)
+
+-- | Every 'iotaOp' expansion is closed pure Iota.
+iotaOpClosedPure :: foreach (op :: CombOp) -> ClosedPureIota (iotaOp op)
+iotaOpClosedPure CI = CPIApp CPIIota CPIIota
+iotaOpClosedPure CK = CPIApp CPIIota (CPIApp CPIIota (CPIApp CPIIota CPIIota))
+iotaOpClosedPure CS = CPIApp CPIIota (CPIApp CPIIota (CPIApp CPIIota (CPIApp CPIIota CPIIota)))
+iotaOpClosedPure CB = CPIApp CPIIota CPIIota
+iotaOpClosedPure CC = CPIApp CPIIota CPIIota
+iotaOpClosedPure CS' = CPIApp CPIIota CPIIota
+iotaOpClosedPure CB' = CPIApp CPIIota CPIIota
+iotaOpClosedPure CC' = CPIApp CPIIota CPIIota
+iotaOpClosedPure CC'B = CPIApp CPIIota CPIIota
+iotaOpClosedPure CA = CPIApp CPIIota CPIIota
+iotaOpClosedPure CU = CPIApp CPIIota CPIIota
+iotaOpClosedPure CZ = CPIApp CPIIota CPIIota
+iotaOpClosedPure CP = CPIApp CPIIota CPIIota
+iotaOpClosedPure CR = CPIApp CPIIota CPIIota
+iotaOpClosedPure CO = CPIApp CPIIota CPIIota
+iotaOpClosedPure CJ = CPIApp CPIIota CPIIota
+iotaOpClosedPure CK2 = CPIApp CPIIota CPIIota
+iotaOpClosedPure CK3 = CPIApp CPIIota CPIIota
+iotaOpClosedPure CK4 = CPIApp CPIIota CPIIota
+iotaOpClosedPure CY = CPIApp CPIIota CPIIota
+
+-- | @S I I@ in Barker Iota is closed pure Iota.
+iotaSIIClosedPure :: foreach (op :: CombOp) -> ClosedPureIota (iotaSIIOf op)
+iotaSIIClosedPure op = CPIApp (CPIApp (iotaOpClosedPure op) (iotaOpClosedPure CI)) (iotaOpClosedPure CI)
+
+-- | @Ω = (S I I)(S I I)@ in Barker Iota is closed pure Iota (18 @ι@ leaves).
+iotaOmegaClosedPure :: ClosedPureIota (IApp (iotaSIIOf CS) (iotaSIIOf CS))
+iotaOmegaClosedPure = CPIApp (iotaSIIClosedPure CS) (iotaSIIClosedPure CS)
+
+-- | Wrapping a closed pure Iota term with 'wrapIotaHalt' preserves 'ClosedPureIota'.
+wrapIotaHaltClosedPure :: ClosedPureIota b -> ClosedPureIota (wrapIotaHalt b)
+wrapIotaHaltClosedPure cb = CPIApp (CPIApp cb iotaOmegaClosedPure) CPIIota
+
+-- | Wrapping a closed pure Iota term with 'wrapIotaTotal' preserves 'ClosedPureIota'.
+wrapIotaTotalClosedPure :: ClosedPureIota b -> ClosedPureIota (wrapIotaTotal b)
+wrapIotaTotalClosedPure cb = CPIApp (CPIApp cb (iotaOpClosedPure CK)) CPIIota
+
+-- | Substituting probes 0 and 1 leaves any 'ClosedPureIota' tree unchanged.
+substProbes2IClosed ::
+    foreach (p0 :: IotaTerm) (p1 :: IotaTerm) (t :: IotaTerm) ->
+    ClosedPureIota t ->
+    substProbes2I p0 p1 t :~: t
+substProbes2IClosed _ _ _ CPIIota = Refl
+substProbes2IClosed p0 p1 (IApp f a) (CPIApp cf ca) =
+    case substProbes2IClosed p0 p1 f cf of
+        Refl -> case substProbes2IClosed p0 p1 a ca of Refl -> Refl
+
+-- | Single-step preservation of 'IotaStep' under probe substitution.
+iotaStepSubst2 ::
+    foreach (p0 :: IotaTerm) (p1 :: IotaTerm) ->
+    IotaStep a b ->
+    IotaStep (substProbes2I p0 p1 a) (substProbes2I p0 p1 b)
+iotaStepSubst2 _ _ IStepIota = IStepIota
+iotaStepSubst2 _ _ IStepS = IStepS
+iotaStepSubst2 _ _ IStepK = IStepK
+iotaStepSubst2 _ _ IStepI = IStepI
+iotaStepSubst2 p0 p1 (IAppL st) = IAppL (iotaStepSubst2 p0 p1 st)
+iotaStepSubst2 p0 p1 (IAppR st) = IAppR (iotaStepSubst2 p0 p1 st)
+
+-- | Multi-step preservation of 'IotaStepsTo' under probe substitution.
+iotaStepsSubst2 ::
+    foreach (p0 :: IotaTerm) (p1 :: IotaTerm) ->
+    IotaStepsTo a b ->
+    IotaStepsTo (substProbes2I p0 p1 a) (substProbes2I p0 p1 b)
+iotaStepsSubst2 _ _ StarRefl = StarRefl
+iotaStepsSubst2 p0 p1 (StarStep st rest) = StarStep (iotaStepSubst2 p0 p1 st) (iotaStepsSubst2 p0 p1 rest)
+
+-- | Single-step preservation of 'IotaHeadStep' under probe substitution.
+iotaHeadStepSubst2 ::
+    foreach (p0 :: IotaTerm) (p1 :: IotaTerm) ->
+    IotaHeadStep a b ->
+    IotaHeadStep (substProbes2I p0 p1 a) (substProbes2I p0 p1 b)
+iotaHeadStepSubst2 _ _ IHIota = IHIota
+iotaHeadStepSubst2 _ _ IHS = IHS
+iotaHeadStepSubst2 _ _ IHK = IHK
+iotaHeadStepSubst2 _ _ IHI = IHI
+iotaHeadStepSubst2 p0 p1 (IHAppL st) = IHAppL (iotaHeadStepSubst2 p0 p1 st)
+
+-- | Multi-step preservation of 'IotaHeadStepsTo' under probe substitution.
+iotaHeadStepsSubst2 ::
+    foreach (p0 :: IotaTerm) (p1 :: IotaTerm) ->
+    IotaHeadStepsTo a b ->
+    IotaHeadStepsTo (substProbes2I p0 p1 a) (substProbes2I p0 p1 b)
+iotaHeadStepsSubst2 _ _ StarRefl = StarRefl
+iotaHeadStepsSubst2 p0 p1 (StarStep st rest) = StarStep (iotaHeadStepSubst2 p0 p1 st) (iotaHeadStepsSubst2 p0 p1 rest)
+
+-- | Instantiate a 2-probe full Iota reduction @(b p0 p1) ->* target@ on any arguments @p0, p1@.
+probe2ToApply ::
+    foreach (b :: IotaTerm) (p0 :: IotaTerm) (p1 :: IotaTerm) ->
+    ClosedPureIota b ->
+    IotaStepsTo (appProbesI b (Succ (Succ Zero))) res ->
+    IotaStepsTo (IApp (IApp b p0) p1) (substProbes2I p0 p1 res)
+probe2ToApply b p0 p1 cb steps = case substProbes2IClosed p0 p1 b cb of
+    Refl -> iotaStepsSubst2 p0 p1 steps
+
+-- | Instantiate a 2-probe deterministic head Iota reduction on any arguments @p0, p1@.
+probe2HeadToApply ::
+    foreach (b :: IotaTerm) (p0 :: IotaTerm) (p1 :: IotaTerm) ->
+    ClosedPureIota b ->
+    IotaHeadStepsTo (appProbesI b (Succ (Succ Zero))) res ->
+    IotaHeadStepsTo (IApp (IApp b p0) p1) (substProbes2I p0 p1 res)
+probe2HeadToApply b p0 p1 cb steps = case substProbes2IClosed p0 p1 b cb of
+    Refl -> iotaHeadStepsSubst2 p0 p1 steps
+
+-- | Normal form predicate for full Barker Iota reduction ('IotaStep').
+type IotaNF (t :: IotaTerm) = forall u. IotaStep t u -> Void
+
+-- | Single leaf 'IIota' has no outgoing 'IotaStep'.
+iotaStepIotaNF :: IotaStep IIota u -> r
+iotaStepIotaNF st = case st of {}
+
+-- | Atomic 'IK' has no outgoing 'IotaStep'.
+iotaStepKNF :: IotaStep IK u -> r
+iotaStepKNF st = case st of {}
+
+-- | 'IIota' is a normal form.
+iotaNFIota :: IotaNF IIota
+iotaNFIota = iotaStepIotaNF
+
+-- | 'IK' is a normal form.
+iotaNFK :: IotaNF IK
+iotaNFK = iotaStepKNF
+
+--------------------------------------------------------------------------------
+-- Part 6: Full beta confluence and divergence of Omega = (S I I)(S I I)
+--------------------------------------------------------------------------------
+
+{- Note [Single-iota halt wrapper and divergence of Omega]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+To prove constructively (100% total, zero axioms) that
+@Ω = (S I I)(S I I)@ (18 @ι@ leaves) never reaches any normal form under full
+Barker Iota reduction ('IotaStep'):
+
+  1. Define full beta reduction 'BetaStep' on 'LTerm' and prove Takahashi
+     confluence ('betaConfluentR') via 'ParBeta' and 'devBeta', reusing the
+     de Bruijn shift/subst laws already proved in "DHCore.Dep.Comb.Scott".
+  2. Interpret every 'IotaTerm' in 'LTerm' via 'iotaToLam' and prove
+     'iotaStepToBeta': every 'IotaStep' maps to 1-3 'BetaStep's.
+  3. Prove 'iotaOmegaToOmegaLam': @iotaToLam Ω ->β* (λx. x x)(λx. x x)@
+     (@OmegaLam@), and prove 'omegaLamOnlySelf': every beta reduct of
+     @OmegaLam@ is identically @OmegaLam@.
+  4. Prove 'iotaNFNoOmega': every 'IotaNF' either has a probe head
+     (@appList (LProbe k) _@) or reduces in 0-2 beta steps to a 'LLam', neither
+     of which can ever beta-reduce to @OmegaLam@. By 'betaConfluentR',
+     @iotaToLam Ω@ can never join @iotaToLam nf@ ('iotaOmegaDiverges').
+  5. Combining 'iotaOmegaDiverges', 'probe2ToApply', and 'iotaConfluentR'
+     yields 'iotaHaltIff', 'iotaHaltFalseDiverges', and 'iotaTotalIff'.
+-}
+
+-- | Full untyped beta reduction on de Bruijn 'LTerm'.
+type BetaStep :: LTerm -> LTerm -> Type
+data BetaStep a b where
+    BetaRoot :: BetaStep (LApp (LLam b) a) (substL Zero a b)
+    BetaLam :: BetaStep b b' -> BetaStep (LLam b) (LLam b')
+    BetaAppL :: BetaStep f f' -> BetaStep (LApp f a) (LApp f' a)
+    BetaAppR :: BetaStep a a' -> BetaStep (LApp f a) (LApp f a')
+
+-- | Reflexive-transitive closure of full beta reduction.
+type BetaStepsTo = Star BetaStep
+
+betaStepsLam :: BetaStepsTo b b' -> BetaStepsTo (LLam b) (LLam b')
+betaStepsLam StarRefl = StarRefl
+betaStepsLam (StarStep st rest) = StarStep (BetaLam st) (betaStepsLam rest)
+
+betaStepsAppL :: BetaStepsTo f f' -> BetaStepsTo (LApp f a) (LApp f' a)
+betaStepsAppL StarRefl = StarRefl
+betaStepsAppL (StarStep st rest) = StarStep (BetaAppL st) (betaStepsAppL rest)
+
+betaStepsAppR :: BetaStepsTo a a' -> BetaStepsTo (LApp f a) (LApp f a')
+betaStepsAppR StarRefl = StarRefl
+betaStepsAppR (StarStep st rest) = StarStep (BetaAppR st) (betaStepsAppR rest)
+
+betaStepsApp :: BetaStepsTo f f' -> BetaStepsTo a a' -> BetaStepsTo (LApp f a) (LApp f' a')
+betaStepsApp sf sa = starTrans (betaStepsAppL sf) (betaStepsAppR sa)
+
+-- | Parallel beta reduction on 'LTerm' for Takahashi confluence.
+type ParBeta :: LTerm -> LTerm -> Type
+data ParBeta a b where
+    PBRefl :: ParBeta a a
+    PBLam :: ParBeta b b' -> ParBeta (LLam b) (LLam b')
+    PBApp :: ParBeta f f' -> ParBeta a a' -> ParBeta (LApp f a) (LApp f' a')
+    PBBeta :: ParBeta b b' -> ParBeta a a' -> ParBeta (LApp (LLam b) a) (substL Zero a' b')
+
+parBetaTarget :: StepTarget ParBeta
+parBetaTarget a p = case p of
+    PBRefl -> Reveal a Refl
+    PBLam pb -> case a of
+        LLam b -> case parBetaTarget b pb of
+            Reveal b' Refl -> Reveal (LLam b') Refl
+    PBApp pf pa -> case a of
+        LApp f arg -> case parBetaTarget f pf of
+            Reveal f' Refl -> case parBetaTarget arg pa of
+                Reveal arg' Refl -> Reveal (LApp f' arg') Refl
+    PBBeta pb pa -> case a of
+        LApp lf arg -> case lf of
+            LLam b -> case parBetaTarget b pb of
+                Reveal b' Refl -> case parBetaTarget arg pa of
+                    Reveal arg' Refl -> Reveal (substL Zero arg' b') Refl
+
+betaStepToPar :: BetaStep a b -> ParBeta a b
+betaStepToPar BetaRoot = PBBeta PBRefl PBRefl
+betaStepToPar (BetaLam st) = PBLam (betaStepToPar st)
+betaStepToPar (BetaAppL st) = PBApp (betaStepToPar st) PBRefl
+betaStepToPar (BetaAppR st) = PBApp PBRefl (betaStepToPar st)
+
+parBetaToStar :: ParBeta a b -> BetaStepsTo a b
+parBetaToStar PBRefl = StarRefl
+parBetaToStar (PBLam pb) = betaStepsLam (parBetaToStar pb)
+parBetaToStar (PBApp pf pa) = betaStepsApp (parBetaToStar pf) (parBetaToStar pa)
+parBetaToStar (PBBeta pb pa) =
+    starTrans
+        (betaStepsApp (betaStepsLam (parBetaToStar pb)) (parBetaToStar pa))
+        (starSingle BetaRoot)
+
+parBetaShift ::
+    forall a b.
+    foreach (c :: Nat) (a :: LTerm) ->
+    ParBeta a b ->
+    ParBeta (shiftL c a) (shiftL c b)
+parBetaShift _ _ PBRefl = PBRefl
+parBetaShift c (LLam b0) (PBLam pb) = PBLam (parBetaShift (Succ c) b0 pb)
+parBetaShift c (LApp f0 a0) (PBApp pf pa) = PBApp (parBetaShift c f0 pf) (parBetaShift c a0 pa)
+parBetaShift c (LApp lf a0) (PBBeta pb pa) = case lf of
+    LLam b0 -> case parBetaTarget b0 pb of
+        Reveal b' Refl -> case parBetaTarget a0 pa of
+            Reveal a' Refl -> case shiftSubstL Zero c LEZero a' b' of
+                Refl -> PBBeta (parBetaShift (Succ c) b0 pb) (parBetaShift c a0 pa)
+
+parBetaSubst ::
+    forall t t' s s'.
+    foreach (c :: Nat) (s :: LTerm) (t :: LTerm) ->
+    ParBeta s s' ->
+    ParBeta t t' ->
+    ParBeta (substL c s t) (substL c s' t')
+parBetaSubst c s t ps pt = case pt of
+    PBRefl -> parBetaSubstRefl c s t ps
+    PBLam pb -> case t of
+        LLam b0 -> PBLam (parBetaSubst (Succ c) (shiftL Zero s) b0 (parBetaShift Zero s ps) pb)
+    PBApp pf pa -> case t of
+        LApp f0 a0 -> PBApp (parBetaSubst c s f0 ps pf) (parBetaSubst c s a0 ps pa)
+    PBBeta pb pa -> case t of
+        LApp lf a0 -> case lf of
+            LLam b0 -> case parBetaTarget s ps of
+                Reveal s' Refl -> case parBetaTarget b0 pb of
+                    Reveal b' Refl -> case parBetaTarget a0 pa of
+                        Reveal a' Refl -> case substSubstL Zero c LEZero s' a' b' of
+                            Refl ->
+                                PBBeta
+                                    (parBetaSubst (Succ c) (shiftL Zero s) b0 (parBetaShift Zero s ps) pb)
+                                    (parBetaSubst c s a0 ps pa)
+
+parBetaSubstRefl ::
+    forall s s'.
+    foreach (c :: Nat) (s :: LTerm) (t :: LTerm) ->
+    ParBeta s s' ->
+    ParBeta (substL c s t) (substL c s' t)
+parBetaSubstRefl c _ (LVar x) ps = case thick c x of
+    Nothing -> ps
+    Just _ -> PBRefl
+parBetaSubstRefl c s (LLam b) ps = PBLam (parBetaSubstRefl (Succ c) (shiftL Zero s) b (parBetaShift Zero s ps))
+parBetaSubstRefl c s (LApp f a) ps = PBApp (parBetaSubstRefl c s f ps) (parBetaSubstRefl c s a ps)
+parBetaSubstRefl _ _ LY _ = PBRefl
+parBetaSubstRefl _ _ (LProbe _) _ = PBRefl
+
+parBetaDev :: foreach (a :: LTerm) -> ParBeta a (devBeta a)
+parBetaDev (LVar _) = PBRefl
+parBetaDev (LLam b) = PBLam (parBetaDev b)
+parBetaDev (LApp f a) = parBetaDevApp f a
+parBetaDev LY = PBRefl
+parBetaDev (LProbe _) = PBRefl
+
+parBetaDevApp :: foreach (f :: LTerm) (a :: LTerm) -> ParBeta (LApp f a) (devBetaApp f a)
+parBetaDevApp (LLam b) a = PBBeta (parBetaDev b) (parBetaDev a)
+parBetaDevApp (LVar _) a = PBApp PBRefl (parBetaDev a)
+parBetaDevApp (LApp f1 f2) a = PBApp (parBetaDevApp f1 f2) (parBetaDev a)
+parBetaDevApp LY a = PBApp PBRefl (parBetaDev a)
+parBetaDevApp (LProbe _) a = PBApp PBRefl (parBetaDev a)
+
+parBetaTriangle :: forall {b}. foreach (a :: LTerm) -> ParBeta a b -> ParBeta b (devBeta a)
+parBetaTriangle a p = case p of
+    PBRefl -> parBetaDev a
+    PBLam pb -> case a of LLam b0 -> PBLam (parBetaTriangle b0 pb)
+    PBApp pf pa -> case a of LApp f0 a0 -> triBetaApp f0 a0 pf pa
+    PBBeta pb pa -> case a of
+        LApp lf a0 -> case lf of
+            LLam b0 -> case parBetaTarget b0 pb of
+                Reveal b' Refl -> case parBetaTarget a0 pa of
+                    Reveal a' Refl -> parBetaSubst Zero a' b' (parBetaTriangle a0 pa) (parBetaTriangle b0 pb)
+
+triBetaApp ::
+    forall {f'} {a'}.
+    foreach (f :: LTerm) (a :: LTerm) ->
+    ParBeta f f' ->
+    ParBeta a a' ->
+    ParBeta (LApp f' a') (devBetaApp f a)
+triBetaApp (LLam b) a pf pa = case pf of
+    PBRefl -> PBBeta (parBetaDev b) (parBetaTriangle a pa)
+    PBLam pb -> PBBeta (parBetaTriangle b pb) (parBetaTriangle a pa)
+triBetaApp (LVar _) a pf pa = case pf of
+    PBRefl -> PBApp PBRefl (parBetaTriangle a pa)
+triBetaApp (LApp f1 f2) a pf pa = PBApp (parBetaTriangle (LApp f1 f2) pf) (parBetaTriangle a pa)
+triBetaApp LY a pf pa = case pf of
+    PBRefl -> PBApp PBRefl (parBetaTriangle a pa)
+triBetaApp (LProbe _) a pf pa = case pf of
+    PBRefl -> PBApp PBRefl (parBetaTriangle a pa)
+
+-- | Confluence of full beta reduction on 'LTerm'.
+betaConfluentR :: ConfluentR BetaStep
+betaConfluentR =
+    sandwichedConfluentR
+        betaStepToPar
+        parBetaToStar
+        (triangleToConfluentR @devBeta parBetaTarget parBetaTriangle)
+
+-- | Single-step translation from Barker Iota reduction to full beta reduction.
+iotaStepToBeta :: foreach (a :: IotaTerm) -> IotaStep a b -> BetaStepsTo (iotaToLam a) (iotaToLam b)
+iotaStepToBeta a st = case st of
+    IStepIota -> starSingle BetaRoot
+    IStepI -> starSingle BetaRoot
+    IStepK -> case a of
+        IApp f y -> case f of
+            IApp _ x -> case substShiftL Zero (iotaToLam y) (iotaToLam x) of
+                Refl -> StarStep (BetaAppL BetaRoot) (starSingle BetaRoot)
+    IStepS -> case a of
+        IApp f1 z -> case f1 of
+            IApp f2 y -> case f2 of
+                IApp _ x ->
+                    let lx = iotaToLam x
+                        ly = iotaToLam y
+                        lz = iotaToLam z
+                     in case shiftShiftL Zero Zero LEZero lx of
+                            Refl -> case substShiftL (Succ Zero) (shiftL Zero ly) (shiftL Zero lx) of
+                                Refl -> case substShiftL Zero lz lx of
+                                    Refl -> case substShiftL Zero lz ly of
+                                        Refl ->
+                                            StarStep
+                                                (BetaAppL (BetaAppL BetaRoot))
+                                                (StarStep (BetaAppL BetaRoot) (starSingle BetaRoot))
+    IAppL stF -> case a of IApp f _ -> betaStepsAppL (iotaStepToBeta f stF)
+    IAppR stA -> case a of IApp _ arg -> betaStepsAppR (iotaStepToBeta arg stA)
+
+-- | Multi-step translation from Barker Iota reduction to full beta reduction.
+iotaStepsToBeta :: foreach (a :: IotaTerm) -> IotaStepsTo a b -> BetaStepsTo (iotaToLam a) (iotaToLam b)
+iotaStepsToBeta _ StarRefl = StarRefl
+iotaStepsToBeta a (StarStep st rest) = case iotaStepTarget a st of
+    Reveal mid Refl -> starTrans (iotaStepToBeta a st) (iotaStepsToBeta mid rest)
+
+type OmegaLam = LApp (LLam (LApp (LVar Zero) (LVar Zero))) (LLam (LApp (LVar Zero) (LVar Zero)))
+
+-- | @iotaToLam (iotaOp CI) ->β* λx. x@.
+iotaIToLamI :: BetaStepsTo (iotaToLam (iotaOp CI)) (LLam (LVar Zero))
+iotaIToLamI =
+    StarStep
+        BetaRoot
+        ( StarStep
+            (BetaAppL BetaRoot)
+            ( StarStep
+                (BetaAppL (BetaAppL BetaRoot))
+                ( StarStep
+                    (BetaAppL BetaRoot)
+                    ( StarStep
+                        BetaRoot
+                        ( StarStep
+                            (BetaAppL BetaRoot)
+                            ( StarStep
+                                BetaRoot
+                                ( StarStep
+                                    (BetaLam (BetaAppL BetaRoot))
+                                    (starSingle (BetaLam BetaRoot))
+                                )
+                            )
+                        )
+                    )
+                )
+            )
+        )
+
+-- | @iotaToLam (iotaSIIOf CS) ->β* λz. z z@.
+iotaSIIToLamW :: BetaStepsTo (iotaToLam (iotaSIIOf CS)) (LLam (LApp (LVar Zero) (LVar Zero)))
+iotaSIIToLamW =
+    starTrans
+        ( betaStepsApp
+            (betaStepsApp (iotaStepsToBeta (iotaOp CS) (iotaHeadStepsToIota iotaSHeadRed)) iotaIToLamI)
+            iotaIToLamI
+        )
+        ( StarStep
+            (BetaAppL BetaRoot)
+            ( StarStep
+                BetaRoot
+                ( StarStep
+                    (BetaLam (BetaAppL BetaRoot))
+                    (starSingle (BetaLam (BetaAppR BetaRoot)))
+                )
+            )
+        )
+
+-- | @iotaToLam Ω ->β* (λx. x x)(λx. x x)@.
+iotaOmegaToOmegaLam :: BetaStepsTo (iotaToLam (IApp (iotaSIIOf CS) (iotaSIIOf CS))) OmegaLam
+iotaOmegaToOmegaLam = betaStepsApp iotaSIIToLamW iotaSIIToLamW
+
+-- | Every full beta reduct of @(λx. x x)(λx. x x)@ is itself.
+omegaLamOnlySelf :: BetaStepsTo OmegaLam w -> w :~: OmegaLam
+omegaLamOnlySelf StarRefl = Refl
+omegaLamOnlySelf (StarStep st rest) = case st of
+    BetaRoot -> omegaLamOnlySelf rest
+    BetaAppL (BetaLam (BetaAppL bad)) -> case bad of {}
+    BetaAppL (BetaLam (BetaAppR bad)) -> case bad of {}
+    BetaAppR (BetaLam (BetaAppL bad)) -> case bad of {}
+    BetaAppR (BetaLam (BetaAppR bad)) -> case bad of {}
+
+betaStepNotLamToApp :: BetaStepsTo (LLam b) (LApp f a) -> Void
+betaStepNotLamToApp (StarStep (BetaLam _) rest) = betaStepNotLamToApp rest
+
+-- | A lambda term whose leftmost application spine head is an inert 'LProbe'.
+type ProbeHead :: LTerm -> Type
+data ProbeHead t where
+    PHRoot :: ProbeHead (LProbe k)
+    PHApp :: ProbeHead f -> ProbeHead (LApp f a)
+
+probeHeadNotLamApp :: ProbeHead (LApp (LLam f) a) -> Void
+probeHeadNotLamApp (PHApp ph) = case ph of {}
+
+probeHeadStep :: ProbeHead t -> BetaStep t u -> ProbeHead u
+probeHeadStep PHRoot st = case st of {}
+probeHeadStep (PHApp ph) BetaRoot = case ph of {}
+probeHeadStep (PHApp ph) (BetaAppL stF) = PHApp (probeHeadStep ph stF)
+probeHeadStep (PHApp ph) (BetaAppR _) = PHApp ph
+
+probeHeadSteps :: ProbeHead t -> BetaStepsTo t u -> ProbeHead u
+probeHeadSteps ph StarRefl = ph
+probeHeadSteps ph (StarStep st rest) = probeHeadSteps (probeHeadStep ph st) rest
+
+probeHeadNotOmega :: ProbeHead t -> BetaStepsTo t OmegaLam -> Void
+probeHeadNotOmega ph steps = probeHeadNotLamApp (probeHeadSteps ph steps)
+
+nfThreeArgsProbe ::
+    forall a2 a1 a.
+    foreach (f :: IotaTerm) ->
+    IotaNF (IApp (IApp (IApp f a2) a1) a) ->
+    ProbeHead (iotaToLam f)
+nfThreeArgsProbe IIota nf = absurd (nf (IAppL (IAppL IStepIota)))
+nfThreeArgsProbe II nf = absurd (nf (IAppL (IAppL IStepI)))
+nfThreeArgsProbe IK nf = absurd (nf (IAppL IStepK))
+nfThreeArgsProbe IS nf = absurd (nf IStepS)
+nfThreeArgsProbe (IProbe _) _ = PHRoot
+nfThreeArgsProbe (IApp f' _) nf = PHApp (nfThreeArgsProbe f' (\st -> nf (IAppL st)))
+
+data SpineNFView (t :: IotaTerm) where
+    SNFLam ::
+        forall b t.
+        BetaStepsTo (iotaToLam t) (LLam b) ->
+        SpineNFView t
+    SNFProbe ::
+        ProbeHead (iotaToLam t) ->
+        SpineNFView t
+
+-- | Classify any normal-form Iota term @t@ as either beta-reducing to a lambda or having a probe head.
+classifyIotaNF :: foreach (t :: IotaTerm) -> IotaNF t -> SpineNFView t
+classifyIotaNF IIota _ = SNFLam StarRefl
+classifyIotaNF II _ = SNFLam StarRefl
+classifyIotaNF IK _ = SNFLam StarRefl
+classifyIotaNF IS _ = SNFLam StarRefl
+classifyIotaNF (IProbe _) _ = SNFProbe PHRoot
+classifyIotaNF (IApp f a) nf = classifyIotaNF1 f a nf
+
+classifyIotaNF1 :: foreach (f :: IotaTerm) (a :: IotaTerm) -> IotaNF (IApp f a) -> SpineNFView (IApp f a)
+classifyIotaNF1 IIota _ nf = absurd (nf IStepIota)
+classifyIotaNF1 II _ nf = absurd (nf IStepI)
+classifyIotaNF1 IK _ _ = SNFLam (starSingle BetaRoot)
+classifyIotaNF1 IS _ _ = SNFLam (starSingle BetaRoot)
+classifyIotaNF1 (IProbe _) _ _ = SNFProbe (PHApp PHRoot)
+classifyIotaNF1 (IApp f1 a1) a nf = classifyIotaNF2 f1 a1 a nf
+
+classifyIotaNF2 ::
+    foreach (f1 :: IotaTerm) (a1 :: IotaTerm) (a :: IotaTerm) ->
+    IotaNF (IApp (IApp f1 a1) a) ->
+    SpineNFView (IApp (IApp f1 a1) a)
+classifyIotaNF2 IIota _ _ nf = absurd (nf (IAppL IStepIota))
+classifyIotaNF2 II _ _ nf = absurd (nf (IAppL IStepI))
+classifyIotaNF2 IK _ _ nf = absurd (nf IStepK)
+classifyIotaNF2 IS _ _ _ = SNFLam (StarStep (BetaAppL BetaRoot) (starSingle BetaRoot))
+classifyIotaNF2 (IProbe _) _ _ _ = SNFProbe (PHApp (PHApp PHRoot))
+classifyIotaNF2 (IApp f2 a2) a1 a nf =
+    SNFProbe (PHApp (PHApp (PHApp (nfThreeArgsProbe f2 nf))))
+
+-- | @Ω = (S I I)(S I I)@ never reaches any normal form under full Barker Iota reduction.
+iotaOmegaDiverges ::
+    foreach (nf :: IotaTerm) ->
+    IotaStepsTo (IApp (iotaSIIOf CS) (iotaSIIOf CS)) nf ->
+    IotaNF nf ->
+    Void
+iotaOmegaDiverges nf steps nfProof =
+    case betaConfluentR
+        (iotaToLam (IApp (iotaSIIOf CS) (iotaSIIOf CS)))
+        (iotaStepsToBeta (IApp (iotaSIIOf CS) (iotaSIIOf CS)) steps)
+        iotaOmegaToOmegaLam of
+        MkJoin nfToW omToW -> case omegaLamOnlySelf omToW of
+            Refl -> case classifyIotaNF nf nfProof of
+                SNFLam toLam -> case betaConfluentR (iotaToLam nf) toLam nfToW of
+                    MkJoin lamToW2 omToW2 -> case omegaLamOnlySelf omToW2 of
+                        Refl -> betaStepNotLamToApp lamToW2
+                SNFProbe ph -> probeHeadNotOmega ph nfToW
+
+-- | @Ω = (S I I)(S I I)@ never reduces to the single leaf @ι@.
+iotaOmegaNotIota :: IotaStepsTo (IApp (iotaSIIOf CS) (iotaSIIOf CS)) IIota -> Void
+iotaOmegaNotIota steps = iotaOmegaDiverges IIota steps iotaNFIota
+
+--------------------------------------------------------------------------------
+-- Part 7: Single-iota halt wrapper (iotaHaltIff) and total wrapper (iotaTotalIff)
+--------------------------------------------------------------------------------
+
+-- | Deterministic head reduction of 'wrapIotaHalt' to @ι@ on Scott @True@.
+iotaHaltTrueHead ::
+    foreach (b :: IotaTerm) ->
+    ClosedPureIota b ->
+    IotaHeadStepsTo (appProbesI b (Succ (Succ Zero))) (IProbe (Succ Zero)) ->
+    IotaHeadStepsTo (wrapIotaHalt b) IIota
+iotaHaltTrueHead b cb hs =
+    probe2HeadToApply b (IApp (iotaSIIOf CS) (iotaSIIOf CS)) IIota cb hs
+
+-- | On Scott @False@, 'wrapIotaHalt' never reaches any normal form under full Iota reduction.
+iotaHaltFalseDiverges ::
+    foreach (b :: IotaTerm) (nf :: IotaTerm) ->
+    ClosedPureIota b ->
+    IotaStepsTo (appProbesI b (Succ (Succ Zero))) (IProbe Zero) ->
+    IotaStepsTo (wrapIotaHalt b) nf ->
+    IotaNF nf ->
+    Void
+iotaHaltFalseDiverges b nf cb isFalse toNF nfProof =
+    let toOmega = probe2ToApply b (IApp (iotaSIIOf CS) (iotaSIIOf CS)) IIota cb isFalse
+     in case iotaConfluentR (wrapIotaHalt b) toOmega toNF of
+            MkJoin omToW nfToW -> case nfToW of
+                StarRefl -> iotaOmegaDiverges nf omToW nfProof
+                StarStep bad _ -> nfProof bad
+
+-- | Single-@ι@ halt adequacy: @wrapIotaHalt b ->* ι@ iff @b@ evaluates to Scott @True@ (@j = 1@).
+iotaHaltIff ::
+    foreach (b :: IotaTerm) (j :: Nat) ->
+    ClosedPureIota b ->
+    IotaStepsTo (appProbesI b (Succ (Succ Zero))) (IProbe j) ->
+    LTNat j (Succ (Succ Zero)) ->
+    Iff (j :~: Succ Zero) (IotaStepsTo (wrapIotaHalt b) IIota)
+iotaHaltIff b Zero cb isFalse _ =
+    Iff
+        (\eq -> case eq of {})
+        (\toIota -> absurd (iotaHaltFalseDiverges b IIota cb isFalse toIota iotaNFIota))
+iotaHaltIff b (Succ j') cb isStep lt = case j' of
+    Zero ->
+        Iff
+            (\Refl -> probe2ToApply b (IApp (iotaSIIOf CS) (iotaSIIOf CS)) IIota cb isStep)
+            (\_ -> Refl)
+    Succ _ -> case lt of
+        LESucc (LESucc bad) -> case bad of {}
+
+-- | Deterministic head reduction of 'wrapIotaTotal' to @ι@ on Scott @True@.
+iotaTotalTrueHead ::
+    foreach (b :: IotaTerm) ->
+    ClosedPureIota b ->
+    IotaHeadStepsTo (appProbesI b (Succ (Succ Zero))) (IProbe (Succ Zero)) ->
+    IotaHeadStepsTo (wrapIotaTotal b) IIota
+iotaTotalTrueHead b cb hs = probe2HeadToApply b (iotaOp CK) IIota cb hs
+
+-- | Deterministic head reduction of 'wrapIotaTotal' to @K@ on Scott @False@.
+iotaTotalFalseHead ::
+    foreach (b :: IotaTerm) ->
+    ClosedPureIota b ->
+    IotaHeadStepsTo (appProbesI b (Succ (Succ Zero))) (IProbe Zero) ->
+    IotaHeadStepsTo (wrapIotaTotal b) IK
+iotaTotalFalseHead b cb hs = starTrans (probe2HeadToApply b (iotaOp CK) IIota cb hs) iotaKHeadRed
+
+-- | Total two-normal-form adequacy: @wrapIotaTotal b@ reduces to @ι@ iff Scott @True@ and to @K@ iff Scott @False@.
+iotaTotalIff ::
+    foreach (b :: IotaTerm) (j :: Nat) ->
+    ClosedPureIota b ->
+    IotaStepsTo (appProbesI b (Succ (Succ Zero))) (IProbe j) ->
+    LTNat j (Succ (Succ Zero)) ->
+    Tuple2
+        (Iff (j :~: Succ Zero) (IotaStepsTo (wrapIotaTotal b) IIota))
+        (Iff (j :~: Zero) (IotaStepsTo (wrapIotaTotal b) IK))
+iotaTotalIff b Zero cb isFalse _ =
+    let toK = starTrans (probe2ToApply b (iotaOp CK) IIota cb isFalse) iotaKRed
+     in ( Iff
+            (\eq -> case eq of {})
+            ( \toIota -> case iotaConfluentR (wrapIotaTotal b) toK toIota of
+                MkJoin (StarStep bad _) _ -> iotaStepKNF bad
+                MkJoin _ (StarStep bad _) -> iotaStepIotaNF bad
+            )
+        , Iff (\Refl -> toK) (\_ -> Refl)
+        )
+iotaTotalIff b (Succ j') cb isStep lt = case j' of
+    Zero ->
+        let toIota = probe2ToApply b (iotaOp CK) IIota cb isStep
+         in ( Iff (\Refl -> toIota) (\_ -> Refl)
+            , Iff
+                (\eq -> case eq of {})
+                ( \toK -> case iotaConfluentR (wrapIotaTotal b) toIota toK of
+                    MkJoin (StarStep bad _) _ -> iotaStepIotaNF bad
+                    MkJoin _ (StarStep bad _) -> iotaStepKNF bad
+                )
+            )
+    Succ _ -> case lt of
+        LESucc (LESucc bad) -> case bad of {}

@@ -19,15 +19,27 @@ module DHCore.Dep.Comb.IotaSyntax (
     probeListI (..),
     appProbesI (..),
     devIota (..),
+    iotaSIIOf (..),
+    iotaOmega,
+    wrapIotaHalt (..),
+    wrapIotaTotal (..),
+    substProbeNat (..),
+    substProbeNatSucc (..),
+    substProbes2I (..),
+    iotaToLam (..),
+    devBetaApp (..),
+    devBeta (..),
     compileMhs (..),
     compileSKIY (..),
     compileSKI (..),
     compileSK (..),
     compileIota (..),
     compileIotaViaSK (..),
+    compileIotaHalt (..),
+    compileIotaTotal (..),
 ) where
 
-import DHCore.Dep.Comb.Lambda (LTerm, rtermToLam (..))
+import DHCore.Dep.Comb.Lambda (LTerm (..), rtermToLam (..), substL (..))
 import DHCore.Dep.Comb.Syntax (
     CombOp (..),
     CombTerm (..),
@@ -137,3 +149,80 @@ compileIota sig e = skiToIota (compileSKI sig e)
 -- | Compile a Dependent Core expression to a pure Barker Iota tree via pure @{S, K}@.
 compileIotaViaSK :: Sig -> Expr -> IotaTerm
 compileIotaViaSK sig e = skToIota (compileSK sig e)
+
+-- | Self-application combinator @S I I@ in pure Barker Iota (9 @ι@ leaves).
+iotaSIIOf :: CombOp -> IotaTerm
+iotaSIIOf op = IApp (IApp (iotaOp op) (iotaOp CI)) (iotaOp CI)
+
+-- | Non-terminating combinator @Ω = (S I I)(S I I)@ in pure Barker Iota (18 @ι@ leaves).
+iotaOmega :: IotaTerm
+iotaOmega = IApp (iotaSIIOf CS) (iotaSIIOf CS)
+
+-- | Single-@ι@ halt wrapper @(b Ω) ι@: reduces to @ι@ iff @b@ is Scott @True@, diverges on Scott @False@.
+wrapIotaHalt :: IotaTerm -> IotaTerm
+wrapIotaHalt b = IApp (IApp b (IApp (iotaSIIOf CS) (iotaSIIOf CS))) IIota
+
+-- | Total two-normal-form wrapper @(b K) ι@: reduces to @ι@ iff @b@ is Scott @True@, and to @K@ iff @False@.
+wrapIotaTotal :: IotaTerm -> IotaTerm
+wrapIotaTotal b = IApp (IApp b (iotaOp CK)) IIota
+
+-- | Compile a Dependent Core expression to a single-@ι@ halt-wrapped Barker Iota tree.
+compileIotaHalt :: Sig -> Expr -> IotaTerm
+compileIotaHalt sig e = wrapIotaHalt (compileIota sig e)
+
+-- | Compile a Dependent Core expression to a total two-normal-form Barker Iota tree.
+compileIotaTotal :: Sig -> Expr -> IotaTerm
+compileIotaTotal sig e = wrapIotaTotal (compileIota sig e)
+
+-- | Probe-index helper for 'substProbes2I' at @Succ k@.
+substProbeNatSucc :: IotaTerm -> Nat -> IotaTerm
+substProbeNatSucc p1 Zero = p1
+substProbeNatSucc _ (Succ k) = IProbe (Succ (Succ k))
+
+-- | Probe-index helper for 'substProbes2I'.
+substProbeNat :: IotaTerm -> IotaTerm -> Nat -> IotaTerm
+substProbeNat p0 _ Zero = p0
+substProbeNat _ p1 (Succ k) = substProbeNatSucc p1 k
+
+-- | Substitute @p0@ for @IProbe Zero@ and @p1@ for @IProbe (Succ Zero)@ throughout an 'IotaTerm'.
+substProbes2I :: IotaTerm -> IotaTerm -> IotaTerm -> IotaTerm
+substProbes2I _ _ IIota = IIota
+substProbes2I _ _ IS = IS
+substProbes2I _ _ IK = IK
+substProbes2I _ _ II = II
+substProbes2I p0 p1 (IProbe k) = substProbeNat p0 p1 k
+substProbes2I p0 p1 (IApp f a) = IApp (substProbes2I p0 p1 f) (substProbes2I p0 p1 a)
+
+-- | Interpret a Barker Iota term in the untyped lambda calculus for divergence proofs.
+iotaToLam :: IotaTerm -> LTerm
+iotaToLam IIota =
+    LLam
+        ( LApp
+            ( LApp
+                (LVar Zero)
+                (LLam (LLam (LLam (LApp (LApp (LVar (Succ (Succ Zero))) (LVar Zero)) (LApp (LVar (Succ Zero)) (LVar Zero))))))
+            )
+            (LLam (LLam (LVar (Succ Zero))))
+        )
+iotaToLam IS =
+    LLam (LLam (LLam (LApp (LApp (LVar (Succ (Succ Zero))) (LVar Zero)) (LApp (LVar (Succ Zero)) (LVar Zero)))))
+iotaToLam IK = LLam (LLam (LVar (Succ Zero)))
+iotaToLam II = LLam (LVar Zero)
+iotaToLam (IProbe k) = LProbe k
+iotaToLam (IApp f a) = LApp (iotaToLam f) (iotaToLam a)
+
+-- | Application helper for 'devBeta' (structurally decreasing on its first argument).
+devBetaApp :: LTerm -> LTerm -> LTerm
+devBetaApp (LLam b) a = substL Zero (devBeta a) (devBeta b)
+devBetaApp (LVar x) a = LApp (LVar x) (devBeta a)
+devBetaApp (LApp f1 f2) a = LApp (devBetaApp f1 f2) (devBeta a)
+devBetaApp LY a = LApp LY (devBeta a)
+devBetaApp (LProbe k) a = LApp (LProbe k) (devBeta a)
+
+-- | Takahashi complete development for full beta reduction on 'LTerm'.
+devBeta :: LTerm -> LTerm
+devBeta (LVar x) = LVar x
+devBeta (LLam b) = LLam (devBeta b)
+devBeta (LApp f a) = devBetaApp f a
+devBeta LY = LY
+devBeta (LProbe k) = LProbe k
