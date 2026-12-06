@@ -4,40 +4,59 @@
 
 {- | GHC-free host bridge for Surface Dependent Haskell ("DHCore.Dep.Surface").
 
-Converts between host 'String' names and algebraic 'Name' values, formats
-'SurfaceError' diagnostics, and exports verified surface modules and programs
-directly to stamped @.ohs@ artifacts ("DHCoreHost.OHS") without linking
-@-package ghc@.
+Converts between host bytes/strings and algebraic 'Binary'/'Name' values,
+formats parser and elaboration diagnostics, and exports verified surface
+modules and programs directly to stamped @.ohs@ artifacts ("DHCoreHost.OHS")
+without linking @-package ghc@.
+
+All parsing of @.dhs@ files happens inside the 100%-total kernel parser
+("DHCore.Dep.Surface.Parse"); this module performs only a 1-to-1
+@Word8 -> Binary@ byte conversion.
 -}
 module DHCoreHost.Surface (
-    -- * Bijective name conversion
+    -- * Bijective byte and name conversion
+    word8ToBinary,
+    bytesToBinaryList,
     packName,
     unpackName,
+    formatParseError,
     formatSurfaceError,
+    formatBytesError,
+
+    -- * In-kernel parsing from raw host bytes
+    parseSurfaceBytes,
 
     -- * Verified Surface-to-.ohs export
     surfaceModuleToOhs,
     surfaceProgramToOhs,
+    surfaceBytesToOhs,
+    surfaceModuleBytesToOhs,
 ) where
 
 import DHCore.Dep.Env (checkedDefsSize)
 import DHCore.Dep.Force (derivSize, wfSigSize)
 import DHCore.Dep.Prim (Binary (..))
-import DHCore.Dep.Sig (Decl, Sig)
+import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Surface (
+    BytesError (..),
     ElabResult (..),
     ElaboratedModule (..),
     ElaboratedOpenProgram (..),
     Name (..),
+    ParseError (..),
+    ParseResult (..),
     RawSigTable (..),
     ResolvedDef (..),
     SModule,
     SProgram,
     SigEnv (..),
     SurfaceError (..),
+    Token (..),
     TypeMeta (..),
     elaborateModule,
     elaborateOpenProgram,
+    parseModule,
+    parseProgram,
  )
 import DHCore.Dep.Syntax (Expr, Ty)
 import DHCoreHost.OHS (
@@ -53,9 +72,11 @@ import DHCoreHost.OHS (
     stampOhsAbiHashes,
     zeroFingerprint,
  )
+import qualified Data.ByteString as BS
 import Data.Char (chr, ord)
 import qualified Data.IntMap.Strict as IntMap
 import Data.Nat.Dependent (natToInt)
+import Data.Word (Word8)
 
 -- | Encode a nonnegative integer in bijective base two.
 intToBinary :: Int -> Binary
@@ -71,6 +92,14 @@ binaryToInt BZero = 0
 binaryToInt (B1 b) = 2 * binaryToInt b + 1
 binaryToInt (B2 b) = 2 * binaryToInt b + 2
 
+-- | Convert a single host byte (0..255) to its exact bijective base-two 'Binary' code.
+word8ToBinary :: Word8 -> Binary
+word8ToBinary = intToBinary . fromIntegral
+
+-- | Convert a raw host 'BS.ByteString' 1-to-1 into the kernel byte list @List Binary@.
+bytesToBinaryList :: BS.ByteString -> [Binary]
+bytesToBinaryList = map word8ToBinary . BS.unpack
+
 -- | Convert a host 'String' into a pure algebraic surface 'Name'.
 packName :: String -> Name
 packName s = MkName (map (intToBinary . ord) s)
@@ -78,6 +107,76 @@ packName s = MkName (map (intToBinary . ord) s)
 -- | Convert a pure algebraic surface 'Name' back into a host 'String'.
 unpackName :: Name -> String
 unpackName (MkName bs) = map (chr . binaryToInt) bs
+
+-- | Render a lexical token for diagnostics.
+formatToken :: Token -> String
+formatToken = \case
+    TokLBrace -> "{"
+    TokRBrace -> "}"
+    TokLParen -> "("
+    TokRParen -> ")"
+    TokLBrack -> "["
+    TokRBrack -> "]"
+    TokSemi -> ";"
+    TokComma -> ","
+    TokDot -> "."
+    TokEq -> "="
+    TokColonColon -> "::"
+    TokArrow -> "->"
+    TokArrowM -> "->M"
+    TokFatArrow -> "=>"
+    TokTilde -> "~"
+    TokTildeR -> "~R"
+    TokLam -> "\\"
+    TokTyLam -> "/\\"
+    TokAt -> "@"
+    TokQuote -> "'"
+    TokCast -> "|>"
+    TokCastR -> "|>R"
+    TokUnder -> "_"
+    TokUpper nm -> unpackName nm
+    TokLower nm -> unpackName nm
+    TokNat n -> show (natToInt n)
+    TokKwData -> "data"
+    TokKwNewtype -> "newtype"
+    TokKwWhere -> "where"
+    TokKwDef -> "def"
+    TokKwFun -> "fun"
+    TokKwTransparent -> "transparent"
+    TokKwAssume -> "assume"
+    TokKwMain -> "main"
+    TokKwType -> "Type"
+    TokKwMatchability -> "Matchability"
+    TokKwMatchable -> "Matchable"
+    TokKwUnmatchable -> "Unmatchable"
+    TokKwForall -> "forall"
+    TokKwForeach -> "foreach"
+    TokKwExists -> "exists"
+    TokKwCase -> "case"
+    TokKwCaseR -> "caseR"
+    TokKwReturning -> "returning"
+    TokKwOf -> "of"
+    TokKwLet -> "let"
+    TokKwIn -> "in"
+    TokKwFix -> "fix"
+    TokKwPack -> "pack"
+    TokKwUnpack -> "unpack"
+    TokKwAbsurd -> "absurd"
+    TokKwCast -> "cast"
+    TokKwCastR -> "castR"
+    TokKwWrap -> "wrap"
+    TokKwUnwrap -> "unwrap"
+
+-- | Render a 'ParseError' as a readable diagnostic message.
+formatParseError :: ParseError -> String
+formatParseError = \case
+    ErrLexByte b -> "unexpected input byte: " ++ show (binaryToInt b)
+    ErrUnexpectedEof -> "unexpected end of input"
+    ErrUnexpectedTok tok -> "unexpected token: " ++ formatToken tok
+    ErrExpectedTok tok -> "expected token: " ++ formatToken tok
+    ErrBadConResult dnm -> "constructor result type must be headed by: " ++ unpackName dnm
+    ErrTrailingTokens -> "unexpected trailing tokens after program"
+    ErrParseFuel -> "parser exhausted fuel bound"
 
 -- | Render a 'SurfaceError' as a readable diagnostic message.
 formatSurfaceError :: SurfaceError -> String
@@ -104,6 +203,18 @@ formatSurfaceError = \case
     ErrEntryScopeFailed -> "entry expression failed finite scope check"
     ErrEntryCheckFailed -> "entry expression failed kernel type check"
     ErrEntryTypeMismatch -> "entry expression type did not match expected surface type"
+
+-- | Render a combined 'BytesError' as a readable diagnostic message.
+formatBytesError :: BytesError -> String
+formatBytesError = \case
+    BytesParseErr err -> "parse error: " ++ formatParseError err
+    BytesElabErr err -> "elaboration error: " ++ formatSurfaceError err
+
+-- | Parse raw @.dhs@ bytes using the 100%-total in-kernel parser.
+parseSurfaceBytes :: BS.ByteString -> Either String SProgram
+parseSurfaceBytes bs = case parseProgram (bytesToBinaryList bs) of
+    ParseErr err -> Left ("parse error: " ++ formatParseError err)
+    ParseOk prog -> Right prog
 
 -- | Build canonical @.ohs@ declaration entries matching signature index order.
 buildOhsDecls :: ModuleName -> RawSigTable -> Sig -> Either String [OhsDeclEntry]
@@ -174,3 +285,15 @@ surfaceProgramToOhs modName entryName prog = case elaborateOpenProgram prog of
         if wfSigSize ws > 0 && checkedDefsSize defs > 0 && derivSize openD > 0 && derivSize closedD > 0
             then assembleOhs modName raw sig rdefs (Just (entryName, openA, openE))
             else Left "kernel derivation forcing failed"
+
+-- | Parse raw @.dhs@ bytes in-kernel, elaborate, force kernel derivations, and export @.ohs@.
+surfaceBytesToOhs :: ModuleName -> OccName -> BS.ByteString -> Either String OhsModule
+surfaceBytesToOhs modName entryName bs = do
+    prog <- parseSurfaceBytes bs
+    surfaceProgramToOhs modName entryName prog
+
+-- | Parse raw @.dhs@ module bytes in-kernel, elaborate, force derivations, and export @.ohs@.
+surfaceModuleBytesToOhs :: ModuleName -> BS.ByteString -> Either String OhsModule
+surfaceModuleBytesToOhs modName bs = case parseModule (bytesToBinaryList bs) of
+    ParseErr err -> Left ("parse error: " ++ formatParseError err)
+    ParseOk smod -> surfaceModuleToOhs modName smod

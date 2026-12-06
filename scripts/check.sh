@@ -1880,7 +1880,7 @@ expect_ohs_reject "$build_dir/iota-emit/assumed-reject.log" 'assumed binding' \
   --ohs "$build_dir/iota-emit/DHCore.Check.ohs" --entry derivSize -o "$build_dir/iota-emit/should-not-exist.iota"
 echo "PASS DHCore.Check pure accepts (0 assumed) and disentangled emit-iota.sh (bits, bin, fail-closed)"
 
-echo "=== Surface Dependent Haskell frontend -> .ohs -> dhcore-check -> dhcore-comb -> Iota (GHC-free) ==="
+echo "=== Surface Dependent Haskell frontend -> .ohs -> dhcore-check -> dhcore-comb -> Iota + --emit-hs differential (GHC-free) ==="
 "$ROOT/scripts/ghc.sh" O0 --make -O0 -dynamic-too -v0 -dcore-lint -dstg-lint \
   -package array -package binary -package bytestring -package containers \
   -i"$ROOT/importer" "$ROOT/importer/DepSurfaceEmit.hs" -o "$build_dir/dhcore-surface"
@@ -1888,7 +1888,8 @@ if command -v ldd >/dev/null 2>&1 && ldd "$build_dir/dhcore-surface" | grep -Eq 
   echo "FAIL dhcore-surface: unexpectedly linked libHSghc"
   exit 1
 fi
-mkdir -p "$build_dir/surface-smoke"
+rm -rf "$build_dir/surface-smoke" "$build_dir/surface-dhs"
+mkdir -p "$build_dir/surface-smoke" "$build_dir/surface-dhs/hi"
 for demo in bool-not plus-tag vec-head vec-tail newtype-age retained-cmp sysf-id; do
   "$build_dir/dhcore-surface" --demo "$demo" -o "$build_dir/surface-smoke/$demo.ohs" >/dev/null
   surf_chk=$("$build_dir/dhcore-check" "$build_dir/surface-smoke/$demo.ohs" both) || { echo "$surf_chk"; exit 1; }
@@ -1913,7 +1914,114 @@ DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
 grep -q 'assumed=0' "$build_dir/surface-smoke/plus-tag.err" || {
   cat "$build_dir/surface-smoke/plus-tag.err"; echo "FAIL surface plus-tag emit-iota assumed!=0"; exit 1
 }
-echo "PASS Surface Dependent Haskell frontend -> .ohs -> dhcore-check -> dhcore-comb (.comb v8.4) -> Barker Iota (GHC-free)"
+# Option 2: real .dhs files through BOTH Path A (GHC-free verified -> .ohs -> dhcore-check -> dhcore-comb -> eval.c/Iota)
+# and Path B (--emit-hs -> real dependent-ghc typecheck + run + dhcore-export -> dhcore-check).
+for spec in \
+  "BoolNot:bool:true:A" \
+  "PlusTag:bool:false:K" \
+  "VecHead:bool:true:A" \
+  "VecTail:bool:true:A" \
+  "RetainedCmp:bool:true:A" \
+  "NewtypeAge:nat:SZ:" \
+  "SysFId:fun::"; do
+  IFS=':' read -r dhs_name dhs_kind dhs_expect dhs_mhs <<<"$spec"
+  dhs_file="$ROOT/examples/surface/$dhs_name.dhs"
+  ohs_file="$build_dir/surface-dhs/$dhs_name.ohs"
+  hs_file="$build_dir/surface-dhs/Diff$dhs_name.hs"
+
+  # Path A: GHC-free verified kernel parser + elaborator -> .ohs -> dhcore-check both.
+  "$build_dir/dhcore-surface" "$dhs_file" -o "$ohs_file" >/dev/null
+  dhs_chk=$("$build_dir/dhcore-check" "$ohs_file" both) || { echo "$dhs_chk"; exit 1; }
+  grep -q '0 failed, 0 outside the subset' <<<"$dhs_chk" || {
+    echo "$dhs_chk"; echo "FAIL dhcore-check on $dhs_name.dhs"; exit 1
+  }
+  grep -q '0 accepted' <<<"$dhs_chk" || {
+    echo "$dhs_chk"; echo "FAIL dhcore-check mutate on $dhs_name.dhs"; exit 1
+  }
+  if [[ "$dhs_kind" == "bool" ]]; then
+    "$build_dir/dhcore-comb" --verified --entry main --format comb-print \
+      -o "$build_dir/surface-dhs/$dhs_name.verified.comb" "$ohs_file"
+    if [[ -x "$build_dir/comb-check/mhseval" ]]; then
+      got_mhs=$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/surface-dhs/$dhs_name.verified.comb" -RTS)
+      if [[ "$got_mhs" != "$dhs_mhs" ]]; then
+        echo "FAIL external MicroHs eval.c on $dhs_name.dhs: got $got_mhs expected $dhs_mhs"
+        exit 1
+      fi
+    fi
+    iota_mode="halt"
+    if [[ "$dhs_expect" == "false" ]]; then
+      iota_mode="total"
+    fi
+    DHCORE_GHC="$GHC" DHCORE_BIN="$build_dir" "$ROOT/scripts/emit-iota.sh" \
+      --ohs "$ohs_file" --entry main --mode "$iota_mode" --eval --expect "$dhs_expect" \
+      -o "$build_dir/surface-dhs/$dhs_name.iota" 2>"$build_dir/surface-dhs/$dhs_name.iota.err"
+    grep -q 'assumed=0' "$build_dir/surface-dhs/$dhs_name.iota.err" || {
+      cat "$build_dir/surface-dhs/$dhs_name.iota.err"
+      echo "FAIL emit-iota.sh on $dhs_name.dhs: assumed!=0"
+      exit 1
+    }
+  elif [[ "$dhs_kind" == "nat" ]]; then
+    nat_comb=$("$build_dir/dhcore-comb" --verified --entry main --format eval "$ohs_file") || { echo "$nat_comb"; exit 1; }
+    grep -q 'status:    AGREE' <<<"$nat_comb" || {
+      echo "$nat_comb"; echo "FAIL dhcore-comb --verified on $dhs_name.dhs"; exit 1
+    }
+  fi
+
+  # Path B: --emit-hs -> real dependent-ghc typecheck + core-lint + dhcore-export -> dhcore-check + runtime agreement.
+  "$build_dir/dhcore-surface" --emit-hs "$dhs_file" --module "Diff$dhs_name" --entry surfaceMain -o "$hs_file" >/dev/null
+  "$GHC" -package-env=- -c -O0 -dcore-lint -dstg-lint -Werror=incomplete-patterns -v0 \
+    -outputdir "$build_dir/surface-dhs/hi" "$hs_file"
+  "$build_dir/dhcore-export" "$ohs_libdir" "$build_dir/surface-dhs/hi" 0 \
+    "$hs_file" "$build_dir/surface-dhs/Diff$dhs_name.ghc.ohs" >/dev/null
+  ghc_chk=$("$build_dir/dhcore-check" "$build_dir/surface-dhs/Diff$dhs_name.ghc.ohs" plain) || { echo "$ghc_chk"; exit 1; }
+  grep -q '0 failed, 0 outside the subset' <<<"$ghc_chk" || {
+    echo "$ghc_chk"; echo "FAIL dhcore-check on GHC-compiled Diff$dhs_name.hs"; exit 1
+  }
+  if [[ "$dhs_kind" == "bool" || "$dhs_kind" == "nat" ]]; then
+    drv_hs="$build_dir/surface-dhs/Run$dhs_name.hs"
+    if [[ "$dhs_kind" == "bool" ]]; then
+      cat >"$drv_hs" <<EOF
+module Main (main) where
+import qualified Diff$dhs_name as M
+main :: IO ()
+main = putStrLn (case M.surfaceMain of { M.False -> "false"; M.True -> "true" })
+EOF
+    else
+      cat >"$drv_hs" <<EOF
+module Main (main) where
+import qualified Diff$dhs_name as M
+main :: IO ()
+main = putStrLn (case M.surfaceMain of { M.S M.Z -> "SZ"; _ -> "OTHER" })
+EOF
+    fi
+    "$GHC" -package-env=- --make -O0 -v0 -i"$build_dir/surface-dhs" -outputdir "$build_dir/surface-dhs/hi" \
+      "$drv_hs" -o "$build_dir/surface-dhs/run-$dhs_name"
+    got_ghc=$("$build_dir/surface-dhs/run-$dhs_name")
+    if [[ "$got_ghc" != "$dhs_expect" ]]; then
+      echo "FAIL differential GHC runtime mismatch on $dhs_name.dhs: got $got_ghc expected $dhs_expect"
+      exit 1
+    fi
+  fi
+done
+
+# Negative .dhs controls must be rejected by BOTH dhcore-surface and real dependent-ghc (--emit-hs).
+for neg_name in BadIllTyped BadBranch; do
+  neg_file="$ROOT/examples/surface/$neg_name.dhs"
+  if "$build_dir/dhcore-surface" "$neg_file" -o "$build_dir/surface-dhs/$neg_name.ohs" \
+    >"$build_dir/surface-dhs/$neg_name.surf.log" 2>&1; then
+    cat "$build_dir/surface-dhs/$neg_name.surf.log"
+    echo "FAIL dhcore-surface accepted negative control $neg_name.dhs"
+    exit 1
+  fi
+  "$build_dir/dhcore-surface" --emit-hs "$neg_file" --module "Diff$neg_name" --entry surfaceMain \
+    -o "$build_dir/surface-dhs/Diff$neg_name.hs" >/dev/null
+  if "$GHC" -package-env=- -c -O0 -Werror=incomplete-patterns -v0 -outputdir "$build_dir/surface-dhs/hi" \
+    "$build_dir/surface-dhs/Diff$neg_name.hs" >"$build_dir/surface-dhs/$neg_name.ghc.log" 2>&1; then
+    echo "FAIL real dependent-ghc accepted negative control $neg_name.dhs"
+    exit 1
+  fi
+done
+echo "PASS Surface Dependent Haskell (.dhs -> .ohs -> dhcore-check -> dhcore-comb/eval.c/Iota + --emit-hs differential GHC check)"
 
 
 echo "=== negative controls ==="

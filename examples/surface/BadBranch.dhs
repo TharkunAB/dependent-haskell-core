@@ -1,0 +1,13 @@
+-- Negative control: non-exhaustive case expression rejected by both dhcore-surface and dependent-ghc.
+data Bool where {
+    False :: Bool;
+    True :: Bool;
+};
+
+def badNot :: Bool -> Bool =
+    \(b :: Bool) ->
+        case (b :: Bool) returning Bool of {
+            False -> True;
+        };
+
+main = badNot False;

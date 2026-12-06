@@ -1,0 +1,35 @@
+-- Transparent recursive function (plus), retained dependent case (caseR),
+-- and zero-trust fuel-bounded coercion evaluation (eval 20). Evaluates to False.
+data Nat where {
+    Z :: Nat;
+    S :: Nat -> Nat;
+};
+
+data Bool where {
+    False :: Bool;
+    True :: Bool;
+};
+
+data Tag (n :: Nat) where {
+    MkTag :: Bool -> Tag n;
+};
+
+fun plus [eq_plus] :: Nat -> Nat -> Nat =
+    fix (plus :: Nat -> Nat -> Nat) ->
+        \(x :: Nat) -> \(y :: Nat) ->
+            case (x :: Nat) returning Nat of {
+                Z -> y;
+                S k -> S (plus k y);
+            };
+
+def tag :: foreach (n :: Nat) -> Tag n =
+    \foreach (n :: Nat) ->
+        caseR (n :: Nat) returning Tag n of {
+            Z [c] -> MkTag @'Z True |> con Tag (sym c);
+            S m [c] -> MkTag @('S m) False |> con Tag (sym c);
+        };
+
+main =
+    case (tag (plus (S Z) (S Z)) |> con Tag (eval 20 (plus (S Z) (S Z))) :: Tag [S (S Z)]) returning Bool of {
+        MkTag b -> b;
+    };

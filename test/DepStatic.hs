@@ -71,6 +71,10 @@ module DepStatic (
     depTypedToIotaTotalIff (..),
     depCompileCheckedMhs (..),
     depCompileCheckedIotaHalt (..),
+    depSurfaceNamedBetaSim (..),
+    depSurfaceClosedMhsIff (..),
+    depSurfaceClosedIotaHaltIff (..),
+    depSurfaceClosedIotaTotalIff (..),
 ) where
 
 import DHCore.Dep.AppendixC (
@@ -163,7 +167,15 @@ import DHCore.Dep.Sig (Is (..))
 import DHCore.Dep.Step (CastRValue (..), Star (..), Step (..), StepsTo)
 import DHCore.Dep.StrictFields (FieldsReady (..))
 import DHCore.Dep.Subst (Hit (..))
+import DHCore.Dep.Surface.AST (Name (..), SExpr (..), STy (..))
 import DHCore.Dep.Surface.Bridge (surfaceEraseSteps, surfaceReflectSteps)
+import DHCore.Dep.Surface.Comb (
+    verifiedSurfaceClosedIotaHaltIff,
+    verifiedSurfaceClosedIotaTotalIff,
+    verifiedSurfaceClosedMhsIff,
+ )
+import DHCore.Dep.Surface.Resolve (RawSigTable (..), SigEnv (..))
+import DHCore.Dep.Surface.Semantics (SurfaceSimR, SurfaceStep (..), surfaceStepToRSteps)
 import DHCore.Dep.Syntax (Arg (..), Co (..), ExistsFlag (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), RCo (..), RetVis (..), Ty (..), cohEvidence (..), lowerTy (..), shiftCo (..), substArgs (..), substCo (..), substParamsCoD (..), substParamsD (..), substParamsRCoD (..), unitBody (..))
 import DHCore.Dep.Typing
 import Data.Decision (Iff)
@@ -969,3 +981,78 @@ depCompileCheckedIotaHalt =
         (EVar Zero)
         (TCon Zero)
         (TyVar EHere)
+
+-- | Direct named 'SurfaceStep' beta reduction simulates in 'RStepsTo' at compile time.
+depSurfaceNamedBetaSim ::
+    SurfaceSimR
+        (MkSigEnv (MkRawSigTable [] []) [])
+        (SEMatch Matchable)
+        (RApp (RLam (RVar Zero)) (RCon Zero Zero [] []))
+depSurfaceNamedBetaSim =
+    surfaceStepToRSteps
+        (MkSigEnv (MkRawSigTable [] []) [])
+        (SEApp (SELam (MkName []) STMatchability (SEVar (MkName []))) (SEMatch Matchable))
+        (SEMatch Matchable)
+        (RApp (RLam (RVar Zero)) (RCon Zero Zero [] []))
+        Refl
+        SSBeta
+
+-- | End-to-end Surface-to-MicroHs Boolean readback checked at compile time.
+depSurfaceClosedMhsIff ::
+    Iff
+        (Zero :~: Zero)
+        (CombHeadStepsTo (appProbesC (compileMhs ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) (Succ (Succ Zero))) (CProbe Zero))
+depSurfaceClosedMhsIff =
+    verifiedSurfaceClosedMhsIff
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (ECon Zero Zero [] [] [] [] [])
+        (Succ Zero)
+        Zero
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        depTraceIdApp
+        Refl
+        Refl
+        (LESucc LEZero)
+
+-- | End-to-end Surface-to-Iota single-@ι@ halt adequacy checked at compile time.
+depSurfaceClosedIotaHaltIff ::
+    Iff
+        (Zero :~: Succ Zero)
+        (IotaStepsTo (compileIotaHalt ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota)
+depSurfaceClosedIotaHaltIff =
+    verifiedSurfaceClosedIotaHaltIff
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (ECon Zero Zero [] [] [] [] [])
+        (Succ Zero)
+        Zero
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        depTraceIdApp
+        Refl
+        Refl
+        (LESucc LEZero)
+
+-- | End-to-end Surface-to-Iota total two-normal-form adequacy checked at compile time.
+depSurfaceClosedIotaTotalIff ::
+    Tuple2
+        (Iff (Zero :~: Succ Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IIota))
+        (Iff (Zero :~: Zero) (IotaStepsTo (compileIotaTotal ageSig (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))) IK))
+depSurfaceClosedIotaTotalIff =
+    verifiedSurfaceClosedIotaTotalIff
+        ageSig
+        wfAgeSig
+        (EApp (ETApp (ETLam KType (ELam (TVar Zero) (EVar Zero))) (TCon Zero)) (ECon Zero Zero [] [] [] [] []))
+        (ECon Zero Zero [] [] [] [] [])
+        (Succ Zero)
+        Zero
+        (TyApp (TyTApp depDerivId (KCon LHere)) (TyCon LHere LHere KArgsNil SlotsNil))
+        (PRTApp (PRTUnbox (PRTBox (PRTLam PRTVar))) (PRTCon PSEnd))
+        depTraceIdApp
+        Refl
+        Refl
+        (LESucc LEZero)

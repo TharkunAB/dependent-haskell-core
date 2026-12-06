@@ -1,0 +1,14 @@
+-- Explicit-delimiter Surface Dependent Haskell: Boolean negation (evaluates to True).
+data Bool where {
+    False :: Bool;
+    True :: Bool;
+};
+
+def not :: Bool -> Bool =
+    \(b :: Bool) ->
+        case (b :: Bool) returning Bool of {
+            True -> False;
+            False -> True;
+        };
+
+main = not False;

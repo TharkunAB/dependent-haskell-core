@@ -1,0 +1,24 @@
+-- Length-indexed GADT Vec with absurd impossible branch (evaluates to True).
+data Nat where {
+    Z :: Nat;
+    S :: Nat -> Nat;
+};
+
+data Bool where {
+    False :: Bool;
+    True :: Bool;
+};
+
+data Vec (a :: Type) (n :: Nat) where {
+    VNil :: (n ~ 'Z) => Vec a n;
+    VCons :: forall (m :: Nat). (n ~ 'S m) => a -> Vec a m -> Vec a n;
+};
+
+def headVec :: forall (a :: Type) (n :: Nat). Vec a ('S n) -> a =
+    /\(a :: Type) -> /\(n :: Nat) -> \(xs :: Vec a ('S n)) ->
+        case (xs :: Vec a ('S n)) returning a of {
+            VNil c -> absurd a c;
+            VCons m c x t -> x;
+        };
+
+main = headVec @Bool @'Z (VCons @Bool @('S 'Z) {@'Z} {~ refl ('S 'Z)} True (VNil @Bool @'Z {~ refl 'Z}));

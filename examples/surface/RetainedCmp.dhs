@@ -1,0 +1,19 @@
+-- Retained-field GADT constructor with dependent foreach field (evaluates to True).
+data Nat where {
+    Z :: Nat;
+    S :: Nat -> Nat;
+};
+
+data Bool where {
+    False :: Bool;
+    True :: Bool;
+};
+
+data Cmp (n :: Nat) where {
+    MkLt :: foreach (z :: Nat) -> (n ~ 'S z) => Bool -> Cmp n;
+};
+
+main =
+    case (MkLt @('S 'Z) Z {~ refl ('S 'Z)} True :: Cmp ('S 'Z)) returning Bool of {
+        MkLt z c b -> b;
+    };

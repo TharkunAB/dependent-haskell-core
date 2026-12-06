@@ -1,0 +1,5 @@
+-- Negative control: ill-typed self-application rejected by both dhcore-surface and dependent-ghc.
+def bad :: forall (a :: Type). a -> a =
+    /\(a :: Type) -> \(x :: a) -> x x;
+
+main = bad;

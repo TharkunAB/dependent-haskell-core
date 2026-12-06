@@ -1,0 +1,9 @@
+-- Newtype wrap and unwrap round-trip (evaluates to S Z :: Nat).
+data Nat where {
+    Z :: Nat;
+    S :: Nat -> Nat;
+};
+
+newtype Age = MkAge Nat;
+
+main = unwrap Age (wrap MkAge (S Z));

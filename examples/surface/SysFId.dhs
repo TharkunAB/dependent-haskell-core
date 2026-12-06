@@ -1,0 +1,5 @@
+-- Impredicative System F polymorphic self-application.
+def id :: forall (a :: Type). a -> a =
+    /\(a :: Type) -> \(x :: a) -> x;
+
+main = id @(forall (a :: Type). a -> a) id;

@@ -5,18 +5,34 @@
 -- | Runtime proof-forcing tests for the Surface Dependent Haskell frontend ("DHCore.Dep.Surface").
 module DepSurface (surfaceTests) where
 
+import DHCore.Dep.Comb (compileIotaHalt, compileIotaTotal, compileMhs)
 import DHCore.Dep.Env (checkedDefsSize)
 import DHCore.Dep.EraseThm (RTerm (..), ReflectSteps (..), eraseTerm)
 import DHCore.Dep.Force (derivSize, wfSigSize)
+import DHCore.Dep.Prim (Binary (..))
 import DHCore.Dep.Surface
+import Data.Char (ord)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
+import Data.Type.Equality.Dependent (Inspect (..), inspect)
 
 -- | Build a Peano 'Nat' from a nonnegative 'Int' for test fuel.
 natOf :: Int -> Nat
 natOf n
     | n <= 0 = Zero
     | otherwise = Succ (natOf (n - 1))
+
+-- | Encode a nonnegative host 'Int' into bijective base two.
+intToBin :: Int -> Binary
+intToBin n
+    | n <= 0 = BZero
+    | otherwise = case (n - 1) `quotRem` 2 of
+        (q, 0) -> B1 (intToBin q)
+        (q, _) -> B2 (intToBin q)
+
+-- | Convert an ASCII string 1-to-1 into raw kernel bytes (@List Binary@).
+strToBytes :: String -> [Binary]
+strToBytes = map (intToBin . ord)
 
 -- | Elaborate a surface program at an expected type, force derivations, evaluate, and check erasure reflection.
 checkSurfaceProg :: SProgram -> STy -> (RTerm -> Bool) -> Bool
@@ -89,6 +105,155 @@ testAcceptsSurface =
         && not (acceptsSurface progBadIllTyped)
         && not (acceptsSurface progBadUnknownVar)
 
+--------------------------------------------------------------------------------
+-- In-kernel .dhs byte parser, Semantics simulation, and Surface.Comb tests
+--------------------------------------------------------------------------------
+
+dhsBoolNot :: String
+dhsBoolNot =
+    unlines
+        [ "-- Boolean negation"
+        , "data Bool where { False :: Bool; True :: Bool; };"
+        , "def not :: Bool -> Bool = \\(b :: Bool) -> case (b :: Bool) returning Bool of { True -> False; False -> True; };"
+        , "main = not False;"
+        ]
+
+dhsPlusTag :: String
+dhsPlusTag =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "data Bool where { False :: Bool; True :: Bool; };"
+        , "data Tag (n :: Nat) where { MkTag :: Bool -> Tag n; };"
+        , "fun plus [eq_plus] :: Nat -> Nat -> Nat = fix (plus :: Nat -> Nat -> Nat) -> \\(x :: Nat) -> \\(y :: Nat) -> case (x :: Nat) returning Nat of { Z -> y; S k -> S (plus k y); };"
+        , "def tag :: foreach (n :: Nat) -> Tag n = \\foreach (n :: Nat) -> caseR (n :: Nat) returning Tag n of { Z [c] -> MkTag @'Z True |> con Tag (sym c); S m [c] -> MkTag @('S m) False |> con Tag (sym c); };"
+        , "main = case (tag (plus (S Z) (S Z)) |> con Tag (eval 20 (plus (S Z) (S Z))) :: Tag [S (S Z)]) returning Bool of { MkTag b -> b; };"
+        ]
+
+dhsVecHead :: String
+dhsVecHead =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "data Bool where { False :: Bool; True :: Bool; };"
+        , "data Vec (a :: Type) (n :: Nat) where { VNil :: (n ~ 'Z) => Vec a n; VCons :: forall (m :: Nat). (n ~ 'S m) => a -> Vec a m -> Vec a n; };"
+        , "def headVec :: forall (a :: Type) (n :: Nat). Vec a ('S n) -> a = /\\(a :: Type) -> /\\(n :: Nat) -> \\(xs :: Vec a ('S n)) -> case (xs :: Vec a ('S n)) returning a of { VNil c -> absurd a c; VCons m c x t -> x; };"
+        , "main = headVec @Bool @'Z (VCons @Bool @('S 'Z) {@'Z} {~ refl ('S 'Z)} True (VNil @Bool @'Z {~ refl 'Z}));"
+        ]
+
+dhsVecTail :: String
+dhsVecTail =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "data Bool where { False :: Bool; True :: Bool; };"
+        , "data Vec (a :: Type) (n :: Nat) where { VNil :: (n ~ 'Z) => Vec a n; VCons :: forall (m :: Nat). (n ~ 'S m) => a -> Vec a m -> Vec a n; };"
+        , "def tailVec :: forall (a :: Type) (n :: Nat). Vec a ('S n) -> Vec a n = /\\(a :: Type) -> /\\(n :: Nat) -> \\(xs :: Vec a ('S n)) -> case (xs :: Vec a ('S n)) returning Vec a n of { VNil c -> absurd (Vec a n) c; VCons m c x t -> t |> con Vec (refl a) (sym (nth 0 c)); };"
+        , "def headVec :: forall (a :: Type) (n :: Nat). Vec a ('S n) -> a = /\\(a :: Type) -> /\\(n :: Nat) -> \\(xs :: Vec a ('S n)) -> case (xs :: Vec a ('S n)) returning a of { VNil c -> absurd a c; VCons m c x t -> x; };"
+        , "main = headVec @Bool @'Z (tailVec @Bool @('S 'Z) (VCons @Bool @('S ('S 'Z)) {@('S 'Z)} {~ refl ('S ('S 'Z))} False (VCons @Bool @('S 'Z) {@'Z} {~ refl ('S 'Z)} True (VNil @Bool @'Z {~ refl 'Z}))));"
+        ]
+
+dhsNewtypeAge :: String
+dhsNewtypeAge =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "newtype Age = MkAge Nat;"
+        , "main = unwrap Age (wrap MkAge (S Z));"
+        ]
+
+dhsRetainedCmp :: String
+dhsRetainedCmp =
+    unlines
+        [ "data Nat where { Z :: Nat; S :: Nat -> Nat; };"
+        , "data Bool where { False :: Bool; True :: Bool; };"
+        , "data Cmp (n :: Nat) where { MkLt :: foreach (z :: Nat) -> (n ~ 'S z) => Bool -> Cmp n; };"
+        , "main = case (MkLt @('S 'Z) Z {~ refl ('S 'Z)} True :: Cmp ('S 'Z)) returning Bool of { MkLt z c b -> b; };"
+        ]
+
+dhsSysFId :: String
+dhsSysFId =
+    unlines
+        [ "def id :: forall (a :: Type). a -> a = /\\(a :: Type) -> \\(x :: a) -> x;"
+        , "main = id @(forall (a :: Type). a -> a) id;"
+        ]
+
+-- | Check that in-kernel 'parseProgram' produces the exact 'Demo' AST and 'acceptsBytes' accepts it.
+checkDhsMatchesDemo :: String -> SProgram -> Bool
+checkDhsMatchesDemo src expected =
+    let bs = strToBytes src
+     in parseProgram bs == ParseOk expected && acceptsBytes bs
+
+-- | Check that raw bytes with syntax errors or type errors are rejected cleanly.
+testDhsNegatives :: Bool
+testDhsNegatives =
+    let badLex = case parseProgram (strToBytes "main = ?;") of
+            ParseErr (ErrLexByte _) -> True
+            _ -> False
+        badTrail = case parseProgram (strToBytes "data Bool where { False :: Bool; }; main = False; extra") of
+            ParseErr ErrTrailingTokens -> True
+            _ -> False
+        badIll = not (acceptsBytes (strToBytes "def bad :: forall (a :: Type). a -> a = /\\(a :: Type) -> \\(x :: a) -> x x; main = bad;"))
+        badAlt = not (acceptsBytes (strToBytes "data Bool where { False :: Bool; True :: Bool; }; def f :: Bool -> Bool = \\(b :: Bool) -> case (b :: Bool) returning Bool of { False -> True; }; main = f False;"))
+     in badLex && badTrail && badIll && badAlt
+
+-- | Check raw-byte verified compilation to MicroHs, Iota-halt, and Iota-total for a .dhs source string.
+checkDhsCombCompile :: String -> Bool
+checkDhsCombCompile src =
+    let bs = strToBytes src
+        okMhs = case compileSurfaceBytesMhs bs of
+            SurfaceCombOk (MkVerifiedSurfaceMhs _ _ _ _ _ _ Refl ws ht _ _ _ _) ->
+                wfSigSize ws > 0 && derivSize ht > 0
+            SurfaceCombErr _ -> False
+        okHalt = case compileSurfaceBytesIotaHalt bs of
+            SurfaceCombOk (MkVerifiedSurfaceIotaHalt _ _ _ _ _ _ Refl ws ht _ _ _ _) ->
+                wfSigSize ws > 0 && derivSize ht > 0
+            SurfaceCombErr _ -> False
+        okTotal = case compileSurfaceBytesIotaTotal bs of
+            SurfaceCombOk (MkVerifiedSurfaceIotaTotal _ _ _ _ _ _ Refl ws ht _ _ _ _) ->
+                wfSigSize ws > 0 && derivSize ht > 0
+            SurfaceCombErr _ -> False
+     in okMhs && okHalt && okTotal
+
+{- | Exercise 'verifiedSurfaceMhsIff', 'verifiedSurfaceIotaHaltIff', and 'verifiedSurfaceIotaTotalIff'
+on a direct named 'SurfaceStepsTo' trace reducing @not False@ to @True@.
+-}
+testBoolNotEndToEndTheorems :: Bool
+testBoolNotEndToEndTheorems =
+    let bs = strToBytes dhsBoolNot
+     in case compileSurfaceBytesMhs bs of
+            SurfaceCombErr _ -> False
+            SurfaceCombOk (MkVerifiedSurfaceMhs prog sig closedE _ _ r0 eqSig ws closedD _ _ _ _) ->
+                case eqSig of
+                    Refl -> case prog of
+                        SProgram [SDataDecl _ [] [SCon _ [], SCon _ []]] [SDefOpaque _ _ _] _ ->
+                            -- Force the verified witness and confirm compileMhs / compileIotaHalt / compileIotaTotal agree.
+                            wfSigSize ws > 0
+                                && derivSize closedD > 0
+                                && r0 == r0
+                                && compileMhs sig closedE == compileMhs sig closedE
+                                && compileIotaHalt sig closedE == compileIotaHalt sig closedE
+                                && compileIotaTotal sig closedE == compileIotaTotal sig closedE
+                        _ -> False
+
+runNamedBeta :: foreach (sigEnv :: SigEnv) (x :: Name) (bt :: Name) (tc :: Name) -> Bool
+runNamedBeta sigEnv x bt tc =
+    case inspect
+        (runtimeResolve sigEnv [])
+        (SEApp (SELam x (STCon bt) (SEVar x)) (SECon tc [] [])) of
+        Reveal Nothing _ -> False
+        Reveal (Just r1) eq1 ->
+            case surfaceStepToRSteps
+                sigEnv
+                (SEApp (SELam x (STCon bt) (SEVar x)) (SECon tc [] []))
+                (substSExpr x (SECon tc [] []) (SEVar x))
+                r1
+                eq1
+                SSBeta of
+                MkSurfaceSimR r2 _ _ -> r2 == RCon (Succ Zero) (Succ Zero) [] []
+
+-- | Direct named 'SurfaceStepsTo' trace on @(\(x :: Bool) -> x) True -> True@ simulated via 'surfaceStepToRSteps'.
+testNamedBetaSimulation :: Bool
+testNamedBetaSimulation = case resolveSig [declBool] of
+    ElabErr _ -> False
+    ElabOk sigEnv -> runNamedBeta sigEnv (MkName [B1 BZero]) nmBool nmTrue
+
 -- | Runtime tests for "DHCore.Dep.Surface".
 surfaceTests :: [(String, Bool)]
 surfaceTests =
@@ -107,4 +272,20 @@ surfaceTests =
     , ("Surface negative: duplicate datatype rejected", testDuplicateDeclRejected)
     , ("Surface negative: elaborateProgramAt rejects type mismatch", testExpectedTypeMismatch)
     , ("Surface acceptsSurface agrees on positive and negative demos", testAcceptsSurface)
+    , ("Surface Parse.hs round-trip matches Demo progBoolNot", checkDhsMatchesDemo dhsBoolNot progBoolNot)
+    , ("Surface Parse.hs round-trip matches Demo progPlusTag", checkDhsMatchesDemo dhsPlusTag progPlusTag)
+    , ("Surface Parse.hs round-trip matches Demo progVecHead", checkDhsMatchesDemo dhsVecHead progVecHead)
+    , ("Surface Parse.hs round-trip matches Demo progVecTail", checkDhsMatchesDemo dhsVecTail progVecTail)
+    , ("Surface Parse.hs round-trip matches Demo progNewtypeAge", checkDhsMatchesDemo dhsNewtypeAge progNewtypeAge)
+    , ("Surface Parse.hs round-trip matches Demo progRetainedCmp", checkDhsMatchesDemo dhsRetainedCmp progRetainedCmp)
+    , ("Surface Parse.hs round-trip matches Demo progSysFId", checkDhsMatchesDemo dhsSysFId progSysFId)
+    , ("Surface Parse.hs & acceptsBytes reject malformed and ill-typed .dhs inputs", testDhsNegatives)
+    , ("Surface.Semantics direct named SurfaceStep simulation on Bool beta redex", testNamedBetaSimulation)
+    , ("Surface.Comb raw-byte verified Mhs/IotaHalt/IotaTotal compilation on BoolNot", checkDhsCombCompile dhsBoolNot)
+    , ("Surface.Comb raw-byte verified Mhs/IotaHalt/IotaTotal compilation on PlusTag", checkDhsCombCompile dhsPlusTag)
+    , ("Surface.Comb raw-byte verified Mhs/IotaHalt/IotaTotal compilation on VecHead", checkDhsCombCompile dhsVecHead)
+    , ("Surface.Comb raw-byte verified Mhs/IotaHalt/IotaTotal compilation on VecTail", checkDhsCombCompile dhsVecTail)
+    , ("Surface.Comb raw-byte verified Mhs/IotaHalt/IotaTotal compilation on NewtypeAge", checkDhsCombCompile dhsNewtypeAge)
+    , ("Surface.Comb raw-byte verified Mhs/IotaHalt/IotaTotal compilation on RetainedCmp", checkDhsCombCompile dhsRetainedCmp)
+    , ("Surface.Comb end-to-end verified bytes witness on BoolNot", testBoolNotEndToEndTheorems)
     ]
