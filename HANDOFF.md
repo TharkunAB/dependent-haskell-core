@@ -2,11 +2,13 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `866837e` (Combinators Milestone 5a full
-call-by-need adequacy + Slice 11h complete + Named `.ohs` v4 Slices
-1–3 + Slice 9b-1 Step 2; combined full gate `1,827 PASS, 0 FAIL`,
-797/797 at `-O0` and `-O2`, 5,519/5,519 total across 122 modules with
-0/0/0, self-host 2,045 checked / 0 failed / 1,711 mutated rejected).
+`origin/main` includes `8dca73d` (`.ohs` Slice 4 L1 transparent
+recursive groups + Slice `11d` Step 1 Appendix C audit + Combinators
+Milestone 5a full call-by-need adequacy + Slice 11h complete + Named
+`.ohs` v4 Slices 1–3 + Slice 9b-1 Step 2; totality 5,519/5,519 across
+122 modules with 0/0/0; `#13427` 1,827 PASS / 0 FAIL, 797/797 at
+`-O0`/`-O2`; `#13441` 1,821 PASS / 0 FAIL; self-host 2,045 checked /
+0 failed / 1,711 mutated rejected).
 
 Work on the local branches, in their planned order:
 
@@ -29,43 +31,38 @@ Work on the local branches, in their planned order:
     nominal `CoField` and resolving representational push), then 9b
     items 2 to 4 and the `SField`/`SRField` merge.
   - After that, Slices 11c and 11d follow on the same workstream.
-- **`.ohs` imports** (branch `team/ohs`). Named `.ohs` v4 (Slices 1–3)
-  is on `main` (`a0e84c9`, `e7c4e4d`, `1fec071`):
-  - GHC-free independent proof witnesses with canonical `DeclKey` /
-    `GlobalKey` references, per-slot virtual base (`SlotVal`/`SlotEq`),
-    per-item ABI hashing (`valAbiHash`/`eqAbiHash`, recomputed on link),
-    diamond bundled non-home declaration deduplication and conflict
-    rejection, and unified `DHCoreHost.Traverse`. Positional signature
-    merging (`computePrefixMap`, `mergeSig`), whole-module pins, and
-    `seedTyFromUpstream` are deleted; `src/DHCore/Dep/*` is unchanged.
-  - All 5 ABI-stability scenarios pass synthetically (`TestOhsLink`) and
-    end-to-end on real Core (`scripts/check.sh`).
-  - In progress: Slice 4 — transparent recursive groups on canonical
-    `GKGroup`/`DKGroup` (fixing `RawLocalGroup`, `unfoldGroupMember`
-    stepping, and external `SKGroupTuple` sharing), then 11g withheld
-    bodies, the `-O2` CSE alias, and Form A (declarations over slots).
-- **Slice 11 importer work** (branch `team/align`).
-  - 11a, 11b, and **all of 11h** (parts 1 and 2) are on `main`
-    (`ad88ea5`, `5e1d6a7..986a1b4`):
-    - part 1: `-Werror=incomplete-patterns` across all importer modules
-      and `DHCoreHost.Prim`; `NOTES.md` `CoHas`/`RCoHas` endpoint-kind
-      inventory and remaining `11b` claims aligned with `Typing.hs`;
-      raw Core tests for `SelMatch` (`11a`) and `Float#`/`Double#`
-      literal alternatives; `trDeclMasked` skips unlifted datatypes and
-      newtypes (`DepScopedMagnitude.hs` at `-O2` skips 4 CPR workers
-      returning unboxed `(##)`); `OK` lines report assumed bindings by
-      default (`[assumes: ...]`) via a single-pass `IntMap` scan.
-    - part 2: `Tick` checks `Breakpoint` ids and scoped-tick join jumps
-      before dropping; dead join points translate and check as `ELet`
-      instead of being dropped (moving 28 `-O0` `patError` dead-join
-      self-host rows to skipped with zero RTS blowup); reflexive
-      shortcuts for `ForAllCo`/`FunCo`/`AppCo`/`TermAppCo`/`GRefl`
-      validate all sub-coercions; representational `SubMultProv` checks
-      `FTF_T_T` arrow shape, `One -> validMult`, and `NoUnivCoDeps`.
-  - In progress: Slice `11d` Step 1 (verify every Appendix C statement
-    against Eisenberg's thesis and build the `NOTES.md` mapping table),
-    plus read-only checks for `11g` (`U:f` without equations) and `11e`
-    (`Tc_Type` skipped-binding sample).
+- **`.ohs` imports** (branch `team/ohs`). Named `.ohs` v4 (Slices 1–3,
+  `a0e84c9..1fec071`) and **Slice 4** (L1 transparent recursive groups,
+  `274c8ae..8dca73d`) are on `main`:
+  - v4 uses canonical `DeclKey` / `GlobalKey` references, per-slot
+    virtual base (`SlotVal`/`SlotEq`), per-item ABI hashing recomputed
+    on link, diamond bundled non-home declaration deduplication, and
+    unified `DHCoreHost.Traverse` (`src/DHCore/Dep/*` untouched).
+  - Slice 4 translates closed-type mutually recursive source-table
+    groups as transparent rows on canonical `GKGroup`/`DKGroup`, with
+    2-slot `CloseTransparent` checks and rejecting controls in
+    `RawLocalGroup.hs`/`RawOhs.hs`, linear `stepN` in
+    `unfoldGroupMember`, preserved external `SKGroupTuple` sharing in
+    `buildPlainGroup`, and cross-module ABI stability (`DepLinkEven` /
+    `DepLinkEvenDown` / `DepEvenValOnly`, zero RTS blowup).
+  - In progress: `11g` export withholding + `-O2` CSE alias (on
+    `team/ohs`), then Form A (declarations over slots); and in parallel
+    on `team/align`, standalone closed `.ohs` v4 `--bundle` (with
+    `--entry` tree-shaking) + `-I`/`-i` search-path auto-discovery.
+- **Slice 11 importer & audit work** (branch `team/align`).
+  - 11a, 11b, **all of 11h** (`ad88ea5`, `5e1d6a7..986a1b4`), and
+    **Slice `11d` Step 1** (`6ddec83`, `89a7c34`) are on `main`:
+    - `NOTES.md` now holds a complete 90-row Appendix C (`C.1`–`C.90`)
+      mapping table verified directly against Eisenberg's thesis PDF
+      (12 exact, 3 stronger, 59 differs, 16 missing) and confirms the
+      untyped `C.83`/`C.81` thesis gap with an explicit counterexample.
+    - Diagnostic checks settled `11g` equation-less `U:f` (never emits
+      a reduction axiom in plugin-free compiled Core; opaque is exact)
+      and `11e` `TYPE` skips (0/10 need levity polymorphism; `Tc_Type`
+      plus `TType` in `FamilyPat` covers them).
+  - In progress: standalone closed `.ohs` v4 `--bundle` (with `--entry`
+    tree-shaking) and `-I`/`-i` search-path auto-discovery across
+    `DHCoreHost.Link` and the `.ohs` CLI drivers.
 - **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4
   and **Milestone 5a** are on `main` (`b78d12e..866837e`):
   - Full two-way call-by-need adequacy (`DHCore.Dep.EraseThm.CallByNeed.*`,
