@@ -7,7 +7,7 @@ to MicroHs combinators (@.comb@ @v8.4@ and Combinate JSON) and Chris Barker's
 Iota calculus.
 
 Usage:
-  @dhcore-comb [--dep UPSTREAM.ohs ...] [--entry NAME] [--format comb|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
+  @dhcore-comb [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
 
 This executable validates every @.ohs@ artifact (including any @--dep@ upstream
 modules) from scratch using the GHC-free "DHCore.Dep.*" kernel,
@@ -49,7 +49,7 @@ import DHCoreHost.Iota (
     readIotaBool,
     readIotaNat,
  )
-import DHCoreHost.Link (checkLinkedOhs)
+import DHCoreHost.Link (checkLinkedOhs, discoverOhsDeps)
 import DHCoreHost.OHS (
     OhsModule (..),
     OhsStatus (..),
@@ -70,6 +70,7 @@ data OutputFormat
 
 data CombOpts = CombOpts
     { optDeps :: ![FilePath]
+    , optIncDirs :: ![FilePath]
     , optEntry :: !(Maybe String)
     , optFormat :: !OutputFormat
     , optOutput :: !(Maybe FilePath)
@@ -82,6 +83,7 @@ defaultOpts :: CombOpts
 defaultOpts =
     CombOpts
         { optDeps = []
+        , optIncDirs = []
         , optEntry = Nothing
         , optFormat = FmtComb
         , optOutput = Nothing
@@ -92,22 +94,34 @@ defaultOpts =
 
 usage :: String
 usage =
-    "usage: dhcore-comb [--dep UPSTREAM.ohs ...] [--entry NAME] [--format comb|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
+    "usage: dhcore-comb [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|json|iota|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
 
 parseArgs :: [String] -> Either String CombOpts
 parseArgs = go defaultOpts
   where
-    go o [] = Right o{optDeps = reverse (optDeps o)}
+    go o [] = Right o{optDeps = reverse (optDeps o), optIncDirs = reverse (optIncDirs o)}
     go o ("--dep" : depPath : rest) = go o{optDeps = depPath : optDeps o} rest
+    go _ ["--dep"] = Left "missing argument for --dep"
+    go o ("-I" : dir : rest) = go o{optIncDirs = dir : optIncDirs o} rest
+    go _ ["-I"] = Left "missing argument for -I"
+    go o ("-i" : dir : rest) = go o{optIncDirs = dir : optIncDirs o} rest
+    go _ ["-i"] = Left "missing argument for -i"
+    go o (('-' : 'I' : dir@(_ : _)) : rest) = go o{optIncDirs = dir : optIncDirs o} rest
+    go o (('-' : 'i' : dir@(_ : _)) : rest) = go o{optIncDirs = dir : optIncDirs o} rest
     go o ("--entry" : name : rest) = go o{optEntry = Just name} rest
+    go _ ["--entry"] = Left "missing argument for --entry"
     go o ("--format" : fmt : rest) = case parseFmt fmt of
         Left err -> Left err
         Right f -> go o{optFormat = f} rest
+    go _ ["--format"] = Left "missing argument for --format"
     go o ("-o" : path : rest) = go o{optOutput = Just path} rest
+    go _ ["-o"] = Left "missing argument for -o"
     go o ("--output" : path : rest) = go o{optOutput = Just path} rest
+    go _ ["--output"] = Left "missing argument for --output"
     go o ("--fuel" : nStr : rest) = case reads nStr of
         [(n, "")] | n > 0 -> go o{optFuel = n} rest
         _ -> Left ("invalid --fuel value: " ++ nStr)
+    go _ ["--fuel"] = Left "missing argument for --fuel"
     go o ("--list" : rest) = go o{optList = True} rest
     go _ (flag@('-' : _) : _) = Left ("unknown option: " ++ flag)
     go o (path : rest) = case optInput o of
@@ -258,9 +272,8 @@ main = do
         Just p -> pure p
     ohs <- readOhsFile ohsPath >>= either (\e -> die ("invalid .ohs: " ++ e)) pure
     depMods <-
-        mapM
-            (\p -> readOhsFile p >>= either (\e -> die ("invalid --dep .ohs (" ++ p ++ "): " ++ e)) pure)
-            (optDeps opts)
+        discoverOhsDeps (optIncDirs opts) (optDeps opts) ohs
+            >>= either (\e -> die ("dependency resolution failed: " ++ e)) pure
     env <- either (\e -> die ("kernel verification failed: " ++ e)) (pure . snd) (checkLinkedOhs True False False depMods ohs)
     if optList opts
         then do

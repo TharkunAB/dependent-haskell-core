@@ -4,7 +4,7 @@
 
 {- | Check the Core of a @-XDependentTypes@ module with the second kernel.
 
-Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
+Usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]
 
 The program compiles FILE to Core with the GHC API (with Core Lint, and with
 build products in OUTDIR), translates each top-level binding with
@@ -51,9 +51,9 @@ import DHCoreHost.CheckedEnv (
     initCheckedEnv,
  )
 import DHCoreHost.GhcExport (CompiledCore (..), compileWithDeps, omitBind, toUpstreamEnv)
-import DHCoreHost.Link (LinkedUpstream (..), linkUpstreamOhs, packOhsModule, verifyUpstreamModules)
+import DHCoreHost.Link (LinkedUpstream (..), discoverOhsUpstreamRoots, linkUpstreamOhs, packOhsModule, verifyUpstreamModules)
 import DHCoreHost.Mutate (mutate, prettyTy)
-import DHCoreHost.OHS (GlobalKey, OhsBinding (..), OhsStatus (..), readOhsFile, writeOhsFile, zeroFingerprint)
+import DHCoreHost.OHS (GlobalKey, OhsBinding (..), OhsStatus (..), writeOhsFile, zeroFingerprint)
 import Data.Maybe (isJust)
 import qualified Data.Set as Set
 import System.Environment (getArgs)
@@ -83,6 +83,9 @@ parseFlags :: [String] -> (MainOpts, [String])
 parseFlags = go (MainOpts [] True False Nothing [])
   where
     go o ("-I" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
+    go o ("-i" : dir : rest) = go o{moIncDirs = dir : moIncDirs o} rest
+    go o (('-' : 'I' : dir@(_ : _)) : rest) = go o{moIncDirs = dir : moIncDirs o} rest
+    go o (('-' : 'i' : dir@(_ : _)) : rest) = go o{moIncDirs = dir : moIncDirs o} rest
     go o ("--dep" : path : rest) = go o{moDeps = path : moDeps o} rest
     go o ("--no-eval" : rest) = go o{moEval = False} rest
     go o ("--show-assumptions" : rest) = go o{moExplain = True} rest
@@ -178,8 +181,10 @@ main = do
         [l, d, o, f, "mutate"] -> pure (l, d, read o, f, Mutate)
         [l, d, o, f, "both"] -> pure (l, d, read o, f, Both)
         [l, d, o, f, "omit"] -> pure (l, d, read o, f, Omit)
-        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
-    depMods <- mapM (\p -> readOhsFile p >>= either (\err -> putStrLn ("invalid --dep .ohs (" ++ p ++ "): " ++ err) >> exitFailure) pure) (moDeps opts)
+        _ -> putStrLn "usage: dhcore-import-dep [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--emit-ohs OUT.ohs] [-I DIR ...] [-i DIR ...] LIBDIR OUTDIR OPTLEVEL FILE [mutate|both|omit]" >> exitFailure
+    depMods <-
+        discoverOhsUpstreamRoots (moIncDirs opts) (moDeps opts)
+            >>= either (\err -> putStrLn ("failed to resolve upstream .ohs dependencies: " ++ err) >> exitFailure) pure
     linkedUp <-
         if null depMods
             then pure Nothing

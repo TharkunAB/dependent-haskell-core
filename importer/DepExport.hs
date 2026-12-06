@@ -4,7 +4,7 @@
 {- | Export one Dependent Haskell module from GHC Core to a binary @.ohs@
 artifact without running the kernel checker.
 
-Usage: @dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs@
+Usage: @dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] [-i DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs@
 
 This executable isolates the GHC API and the untrusted "DHCore.DepImport"
 translator from the standalone @dhcore-check@ kernel verifier.
@@ -18,13 +18,12 @@ import DHCore.DepImport (
     importBindsForCheckWithUpstreamNamed,
  )
 import DHCoreHost.GhcExport (CompiledCore (..), compileWithDeps, omitBind, toUpstreamEnv)
-import DHCoreHost.Link (linkUpstreamOhs, packOhsModule)
+import DHCoreHost.Link (discoverOhsUpstreamRoots, linkUpstreamOhs, packOhsModule)
 import DHCoreHost.OHS (
     GlobalKey,
     OhsBinding (..),
     OhsModule (..),
     OhsStatus (..),
-    readOhsFile,
     writeOhsFile,
     zeroFingerprint,
  )
@@ -41,6 +40,9 @@ parseFlags :: [String] -> (ExportOpts, [String])
 parseFlags = go (ExportOpts [] [] False)
   where
     go o ("-I" : dir : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
+    go o ("-i" : dir : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
+    go o (('-' : 'I' : dir@(_ : _)) : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
+    go o (('-' : 'i' : dir@(_ : _)) : rest) = go o{eoIncDirs = dir : eoIncDirs o} rest
     go o ("--dep" : path : rest) = go o{eoDepPaths = path : eoDepPaths o} rest
     go o ("--omit" : rest) = go o{eoOmit = True} rest
     go o pos =
@@ -94,12 +96,11 @@ main = do
     (libdir, outDir, opt, file, outOhs) <- case posArgs of
         [l, d, o, f, oh] -> pure (l, d, read o, f, oh)
         _ ->
-            putStrLn "usage: dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs"
+            putStrLn "usage: dhcore-export [--dep UPSTREAM.ohs ...] [--omit] [-I DIR ...] [-i DIR ...] LIBDIR OUTDIR OPTLEVEL FILE OUT.ohs"
                 >> exitFailure
     depMods <-
-        mapM
-            (\p -> readOhsFile p >>= either (\err -> putStrLn ("invalid --dep .ohs (" ++ p ++ "): " ++ err) >> exitFailure) pure)
-            (eoDepPaths opts)
+        discoverOhsUpstreamRoots (eoIncDirs opts) (eoDepPaths opts)
+            >>= either (\err -> putStrLn ("failed to resolve upstream .ohs dependencies: " ++ err) >> exitFailure) pure
     linkedUp <-
         if null depMods
             then pure Nothing

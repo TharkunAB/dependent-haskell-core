@@ -3,7 +3,7 @@
 
 {- | Standalone kernel verifier for binary @.ohs@ module artifacts.
 
-Usage: @dhcore-check [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] FILE.ohs [plain|mutate|both]@
+Usage: @dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]@
 
 This executable links only the verified kernel ("DHCore.Dep.*") and the
 GHC-free host modules ("DHCoreHost.OHS", "DHCoreHost.CheckedEnv",
@@ -25,6 +25,8 @@ import DHCoreHost.CheckedEnv (
 import DHCoreHost.Link (
     LinkedModule (..),
     LinkedOhs (..),
+    bundleLinkedOhs,
+    discoverOhsDeps,
     linkOhsModules,
     verifyLinkedUpstreams,
  )
@@ -40,6 +42,7 @@ import DHCoreHost.OHS (
  )
 import qualified Data.ByteString.Lazy as LBS
 import Data.List (intercalate)
+import Data.Maybe (isJust)
 import qualified Data.Set as Set
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -52,21 +55,50 @@ data Mode = Plain | Mutate | Both
 
 data CheckOpts = CheckOpts
     { optDeps :: ![FilePath]
+    , optIncDirs :: ![FilePath]
     , optEval :: !Bool
     , optExplain :: !Bool
     , optInspect :: !Bool
     , optWriteChecked :: !(Maybe FilePath)
+    , optBundle :: !(Maybe FilePath)
+    , optEntries :: ![String]
     }
 
-parseFlags :: [String] -> (CheckOpts, [String])
-parseFlags = go (CheckOpts [] True False False Nothing)
+usage :: String
+usage =
+    "usage: dhcore-check [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] [--bundle OUT.ohs] [--entry NAME ...] FILE.ohs [plain|mutate|both]"
+
+parseFlags :: [String] -> Either String (CheckOpts, [String])
+parseFlags = go (CheckOpts [] [] True False False Nothing Nothing []) []
   where
-    go o ("--dep" : path : rest) = go o{optDeps = path : optDeps o} rest
-    go o ("--no-eval" : rest) = go o{optEval = False} rest
-    go o ("--show-assumptions" : rest) = go o{optExplain = True} rest
-    go o ("--inspect" : rest) = go o{optInspect = True} rest
-    go o ("--write-checked" : path : rest) = go o{optWriteChecked = Just path} rest
-    go o pos = (o{optDeps = reverse (optDeps o)}, pos)
+    go o posRev [] =
+        Right
+            ( o
+                { optDeps = reverse (optDeps o)
+                , optIncDirs = reverse (optIncDirs o)
+                , optEntries = reverse (optEntries o)
+                }
+            , reverse posRev
+            )
+    go o posRev ("--dep" : path : rest) = go o{optDeps = path : optDeps o} posRev rest
+    go _ _ ["--dep"] = Left "missing argument for --dep"
+    go o posRev ("-I" : dir : rest) = go o{optIncDirs = dir : optIncDirs o} posRev rest
+    go _ _ ["-I"] = Left "missing argument for -I"
+    go o posRev ("-i" : dir : rest) = go o{optIncDirs = dir : optIncDirs o} posRev rest
+    go _ _ ["-i"] = Left "missing argument for -i"
+    go o posRev (('-' : 'I' : dir@(_ : _)) : rest) = go o{optIncDirs = dir : optIncDirs o} posRev rest
+    go o posRev (('-' : 'i' : dir@(_ : _)) : rest) = go o{optIncDirs = dir : optIncDirs o} posRev rest
+    go o posRev ("--no-eval" : rest) = go o{optEval = False} posRev rest
+    go o posRev ("--show-assumptions" : rest) = go o{optExplain = True} posRev rest
+    go o posRev ("--inspect" : rest) = go o{optInspect = True} posRev rest
+    go o posRev ("--write-checked" : path : rest) = go o{optWriteChecked = Just path} posRev rest
+    go _ _ ["--write-checked"] = Left "missing argument for --write-checked"
+    go o posRev ("--bundle" : path : rest) = go o{optBundle = Just path} posRev rest
+    go _ _ ["--bundle"] = Left "missing argument for --bundle"
+    go o posRev ("--entry" : name : rest) = go o{optEntries = name : optEntries o} posRev rest
+    go _ _ ["--entry"] = Left "missing argument for --entry"
+    go _ _ (flag@('-' : _) : _) = Left ("unknown option: " ++ flag)
+    go o posRev (arg : rest) = go o (arg : posRev) rest
 
 report :: Mode -> [Outcome] -> IO ()
 report mode outcomes = do
@@ -142,15 +174,19 @@ checkRow mode explain (env, outs, muts) b = case ohbStatus b of
 
 main :: IO ()
 main = do
-    (opts, posArgs) <- parseFlags <$> getArgs
+    (opts, posArgs) <- parseFlags <$> getArgs >>= either (\err -> putStrLn (err ++ "\n" ++ usage) >> exitFailure) pure
     (ohsPath, mode) <- case posArgs of
         [f] -> pure (f, Plain)
         [f, "plain"] -> pure (f, Plain)
         [f, "mutate"] -> pure (f, Mutate)
         [f, "both"] -> pure (f, Both)
-        _ ->
-            putStrLn "usage: dhcore-check [--dep UPSTREAM.ohs ...] [--no-eval] [--show-assumptions] [--inspect] [--write-checked OUT.ohs] FILE.ohs [plain|mutate|both]"
-                >> exitFailure
+        _ -> putStrLn usage >> exitFailure
+    when (not (null (optEntries opts)) && not (isJust (optBundle opts))) $
+        putStrLn "--entry requires --bundle OUT.ohs" >> exitFailure
+    when (optInspect opts && isJust (optBundle opts)) $
+        putStrLn "--bundle cannot be combined with --inspect" >> exitFailure
+    when (isJust (optBundle opts) && mode == Mutate) $
+        putStrLn "--bundle requires kernel verification (use plain or both mode, not mutate)" >> exitFailure
     if optInspect opts
         then do
             bytes <- LBS.readFile ohsPath
@@ -193,9 +229,8 @@ main = do
             let keepBodies = optEval opts
                 trackAssump = mode /= Mutate
             depMods <-
-                mapM
-                    (\p -> readOhsFile p >>= either (\err -> putStrLn ("invalid --dep .ohs (" ++ p ++ "): " ++ err) >> exitFailure) pure)
-                    (optDeps opts)
+                discoverOhsDeps (optIncDirs opts) (optDeps opts) ohs
+                    >>= either (\err -> putStrLn ("linking failed: " ++ err) >> exitFailure) pure
             linked <- case linkOhsModules depMods ohs of
                 Left err -> putStrLn ("linking failed: " ++ err) >> exitFailure
                 Right l -> pure l
@@ -218,3 +253,21 @@ main = do
                 Just outPath -> do
                     writeOhsFile outPath ohs{ohsKernelChecked = mode /= Mutate}
                     putStrLn ("WROTE checked .ohs -> " ++ outPath)
+            case optBundle opts of
+                Nothing -> pure ()
+                Just outPath -> do
+                    bundled <- case bundleLinkedOhs True (optEntries opts) linked of
+                        Left err -> putStrLn ("bundling failed: " ++ err) >> exitFailure
+                        Right b -> pure b
+                    writeOhsFile outPath bundled
+                    putStrLn
+                        ( "BUNDLED "
+                            ++ ohsModuleName bundled
+                            ++ " -> "
+                            ++ outPath
+                            ++ " ("
+                            ++ show (length (ohsDecls bundled))
+                            ++ " decls, "
+                            ++ show (length (ohsBindings bundled))
+                            ++ " bindings)"
+                        )
