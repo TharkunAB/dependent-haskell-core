@@ -12,7 +12,7 @@ import DHCore.DepImport (Binding (..), Imported (..), importBinds)
 import Data.List (isPrefixOf)
 import Data.Nat.Dependent (Nat (..))
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchableDataConTy, oneDataConTy, trueDataCon, unitTy, unmatchableDataConTy)
+import GHC.Builtin.WiredIn.Types (boolTy, liftedTypeKind, manyDataConTy, matchableDataConTy, multiplicityTy, oneDataConTy, trueDataCon, unitTy, unmatchableDataConTy)
 import qualified GHC.Core as Core
 import GHC.Core.Coercion (mkReflCo, mkUnivCo)
 import GHC.Core.DataCon (dataConWorkId)
@@ -37,7 +37,7 @@ main = do
     runGhc (Just libdir) $ do
         flags <- getSessionDynFlags
         _ <- setSessionDynFlags flags
-        liftIO (checkVisibility flags >> checkSubMultiplicity >> checkReflexiveShortcuts flags)
+        liftIO (checkVisibility flags >> checkSubMultiplicity flags >> checkReflexiveShortcuts flags)
 
 -- | Exercise distinct source flags, the domain role, and strict evaluation of a cast.
 checkVisibility :: DynFlags -> IO ()
@@ -112,9 +112,9 @@ checkVisibility flags = do
     putStrLn "PASS retained visibility, specificity, application, divergence and malformed domain controls"
 
 -- | The kernel drops arrow multiplicities. Check the compiler's exact relaxation evidence.
-checkSubMultiplicity :: IO ()
-checkSubMultiplicity = do
-    [arg, top, dependency] <- take 3 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'p'
+checkSubMultiplicity :: DynFlags -> IO ()
+checkSubMultiplicity flags = do
+    [arg, top, dependency, um, ufreeM] <- take 5 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 'p'
     let identity mult =
             let x = mkSysLocal (fsLit "x") arg mult boolTy
              in Core.Lam x (Core.Var x)
@@ -147,7 +147,56 @@ checkSubMultiplicity = do
     rejects "changedMatchability" one changedFlag R.SubMultProv []
     let cv = Var.mkCoVar (mkSystemVarName dependency (fsLit "evidence")) (mkNomEqPred boolTy boolTy)
     rejects "nonemptyDependencies" one (exprType many) R.SubMultProv [R.CoVarCo cv]
-    putStrLn "PASS nominal sub-multiplicity relaxation and six rejection controls"
+    -- Representational SubMultProv checks the same arrow shape and empty dependencies.
+    let submitRep label rhs =
+            let b = mkSysLocal (fsLit label) top manyDataConTy (exprType rhs)
+             in case importBinds [Core.NonRec b rhs] of
+                    Right (Imported s [Binding _ (Right ty) out _]) -> pure (s, ty, out)
+                    _ -> fail (label ++ ": missing binding")
+        repCast source target prov deps =
+            Core.Cast source (mkUnivCo prov deps R.Representational (exprType source) target)
+        acceptRep label rhs = do
+            case lintExpr (initLintConfig flags []) rhs of
+                Nothing -> pure ()
+                Just errs -> fail (label ++ ": Core Lint failed: " ++ showSDocUnsafe (vcat (foldr (:) [] errs)))
+            (s, ty, out) <- submitRep label rhs
+            case out of
+                Right term | Just (Checked _ actual _) <- checkClosed s term, actual == ty -> pure ()
+                _ -> fail (label ++ ": kernel rejected representational SubMultProv: " ++ show out)
+        rejectRep label rhs = do
+            (_, _, out) <- submitRep label rhs
+            case out of
+                Left err | "unsupported representational coercion:" `isPrefixOf` err -> pure ()
+                _ -> fail (label ++ ": unexpected representational evidence " ++ show out)
+    acceptRep "repRelax" (repCast one (exprType many) R.SubMultProv [])
+    let mVar = Var.mkTyVar (mkSysTvName um (fsLit "m")) multiplicityTy
+        freeMVar = Var.mkTyVar (mkSysTvName ufreeM (fsLit "freeM")) multiplicityTy
+        castMult = R.CastTy boolTy (mkUnivCo (R.PluginProv "bogus mult") [] R.Nominal liftedTypeKind multiplicityTy)
+        polyTarget = R.mkVisFunTy unmatchableDataConTy (R.TyVarTy mVar) boolTy boolTy
+        freeTarget = R.mkVisFunTy unmatchableDataConTy (R.TyVarTy freeMVar) boolTy boolTy
+        castTarget = R.mkVisFunTy unmatchableDataConTy castMult boolTy boolTy
+    acceptRep "repRelaxPolyMult" (Core.Lam mVar (repCast one polyTarget R.SubMultProv []))
+    rejectRep "repWrongOrigin" (repCast one (exprType many) (R.PluginProv "role control") [])
+    rejectRep "repReverse" (repCast many (exprType one) R.SubMultProv [])
+    rejectRep "repChangedArgument" (repCast one changedArg R.SubMultProv [])
+    rejectRep "repChangedResult" (repCast one changedRes R.SubMultProv [])
+    rejectRep "repChangedMatchability" (repCast one changedFlag R.SubMultProv [])
+    rejectRep
+        "repNonArrow"
+        ( Core.Cast
+            (Core.Var (dataConWorkId trueDataCon))
+            R.UnivCo
+                { R.uco_prov = R.SubMultProv
+                , R.uco_role = R.Representational
+                , R.uco_lty = boolTy
+                , R.uco_rty = boolTy
+                , R.uco_deps = R.NoUnivCoDeps
+                }
+        )
+    rejectRep "repNonemptyDependencies" (Core.Lam cv (repCast one (exprType many) R.SubMultProv [R.CoVarCo cv]))
+    rejectRep "repFreeMultVar" (repCast one freeTarget R.SubMultProv [])
+    rejectRep "repCastMult" (repCast one castTarget R.SubMultProv [])
+    putStrLn "PASS nominal and representational sub-multiplicity relaxation and rejection controls"
 
 -- | Validate sub-coercions in reflexive ForAllCo, FunCo, and AppCo (Slice 11h).
 checkReflexiveShortcuts :: DynFlags -> IO ()

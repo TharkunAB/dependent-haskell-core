@@ -57,6 +57,7 @@ import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe)
 import Data.Nat.Dependent (Nat (..), natToInt)
 import qualified Data.Set as Set
 import GHC.Arr (Array, listArray, (!))
+import GHC.Builtin.KnownKeys (multMulTyConKey)
 import GHC.Builtin.WiredIn.Prim (byteArrayPrimTyCon, charPrimTyCon, doublePrimTyCon, floatPrimTyCon, intPrimTyCon, tYPETyCon, wordPrimTyCon)
 import GHC.Builtin.WiredIn.Types (charPrimLitTyCon, doubleRepDataConTy, eqDataCon, eqTyCon, floatRepDataConTy, intRepDataConTy, liftedTypeKind, matchabilityTy, matchabilityTyCon, matchableDataCon, unboxedUnitDataCon, unboxedUnitTy, unliftedRepTy, unmatchableDataCon, wordRepDataConTy)
 import qualified GHC.Core as Core
@@ -85,6 +86,7 @@ import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
 import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
 import GHC.Types.Tickish (CoreTickish, GenTickish (Breakpoint), tickishHasSoftScope)
+import GHC.Types.Unique (hasKey)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
 import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, isTyVar, tyVarKind, varType)
 import qualified GHC.Types.Var as Var
@@ -3541,10 +3543,7 @@ trCo env co = case co of
                 _ -> raw
     -- GHC can relax the multiplicity of the result arrow inside a nominal DepFunCo.
     R.UnivCo{R.uco_prov = R.SubMultProv, R.uco_role = R.Nominal, R.uco_deps = R.NoUnivCoDeps, R.uco_lty = l, R.uco_rty = r}
-        | R.FunTy R.FTF_T_T lm lmult la lb <- coreFullView l
-        , R.FunTy R.FTF_T_T rm rmult ra rb <- coreFullView r
-        , isOneTy lmult && isManyTy rmult
-        , lm `eqType` rm && la `eqType` ra && lb `eqType` rb -> do
+        | isValidSubMultArrow env l r -> do
             left <- trTy env l
             right <- trTy env r
             unless (left == right) $ failM ("sub-multiplicity cast with different kernel types: " ++ pp co)
@@ -4270,6 +4269,33 @@ isStrictReflNomCo (R.Refl _) = True
 isStrictReflNomCo (R.GRefl R.Nominal _ R.MRefl) = True
 isStrictReflNomCo _ = False
 
+-- | Check that a multiplicity type is well-kinded, well-scoped, and cast-free.
+isValidMultTy :: [Bnd] -> R.Type -> Bool
+isValidMultTy env w = case coreFullView w of
+    ty | isOneTy ty || isManyTy ty -> True
+    R.TyVarTy tv ->
+        not (isCoVar tv)
+            && isMultiplicityTy (tyVarKind tv)
+            && isJust (indexOf tv env)
+    R.TyConApp tc [p, q]
+        | tc `hasKey` multMulTyConKey ->
+            isValidMultTy env p && isValidMultTy env q
+    _ -> False
+
+{- | Check the shape of a compiler-generated @SubMultProv@ arrow coercion:
+two @FTF_T_T@ arrows that differ only by relaxing @One@ to a well-scoped
+multiplicity (see @mkSubMultFunCo@ in GHC).
+-}
+isValidSubMultArrow :: [Bnd] -> R.Type -> R.Type -> Bool
+isValidSubMultArrow env l r
+    | R.FunTy R.FTF_T_T lm lmult la lb <- coreFullView l
+    , R.FunTy R.FTF_T_T rm rmult ra rb <- coreFullView r
+    , isOneTy lmult
+    , isValidMultTy env rmult
+    , lm `eqType` rm && la `eqType` ra && lb `eqType` rb =
+        True
+    | otherwise = False
+
 -- | Validate a nominal multiplicity coercion inside 'R.FunCo'.
 checkMultCo :: [Bnd] -> R.Coercion -> M ()
 checkMultCo env co = case co of
@@ -4280,12 +4306,9 @@ checkMultCo env co = case co of
         | isOneTy w1 -> checkMultTy w2
     _ -> failM ("unsupported multiplicity coercion: " ++ pp co)
   where
-    checkMultTy w = do
-        unless (isMultiplicityTy (typeKind w)) $
-            failM ("multiplicity coercion endpoint does not have kind Multiplicity: " ++ pp co)
-        let fvs = nonDetEltsUniqSet (tyCoVarsOfType w)
-        unless (all (\v -> isJust (indexOf v env)) fvs) $
-            failM ("free variable in multiplicity coercion: " ++ pp co)
+    checkMultTy w =
+        unless (isValidMultTy env w) $
+            failM ("invalid multiplicity coercion endpoint: " ++ pp co)
 
 -- | Check that 'R.FunCo' arrow flags match the argument and result kinds (as Core Lint does).
 checkFunCoFlags :: R.FunTyFlag -> R.FunTyFlag -> R.Coercion -> R.Coercion -> M ()
@@ -4329,13 +4352,12 @@ trRCo env co = case co of
     R.SubCo c -> RCoSub <$> trCo env c
     R.SymCo c -> RCoSym <$> trRCo env c
     R.TransCo c1 c2 -> trRTransCo env c1 c2
-    R.UnivCo{R.uco_prov = R.SubMultProv} -> do
-        let Pair l r = coercionKind co
-        u1 <- trTy env l
-        u2 <- trTy env r
-        if u1 == u2
-            then pure (RCoRefl u1)
-            else failM ("sub-multiplicity cast with different kernel types: " ++ pp co)
+    R.UnivCo{R.uco_prov = R.SubMultProv, R.uco_role = R.Representational, R.uco_deps = R.NoUnivCoDeps, R.uco_lty = l, R.uco_rty = r}
+        | isValidSubMultArrow env l r -> do
+            left <- trTy env l
+            right <- trTy env r
+            unless (left == right) $ failM ("sub-multiplicity cast with different kernel types: " ++ pp co)
+            pure (RCoRefl left)
     R.FunCo R.Representational af1 af2 ma mult cArg cRes
         | isKernelArrCo af1 af2 cArg -> do
             checkFunCoFlags af1 af2 cArg cRes
