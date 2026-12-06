@@ -2,24 +2,27 @@
 
 ## In flight (update this section at each integration)
 
-`origin/main` includes `e2dec18` (**Slice `9b-1` COMPLETE (`a5c4245`
-`HEq#`/`HRefl` importer worker view) + Cleanup 1 (`fbc4451`, `-317` LOC,
-`47/48` repros) + Desc Stage 3 (`d718804`, `-2,474` net LOC — ZERO code
-generators remain in the repository; `-9,561` net LOC deleted across
-Stages 1–3 + Cleanup 1!) + `ohsVersion = 5` wire cleanup (`e2dec18`,
-deleting `NCoFieldReserved`, `FSFieldReserved`, `FTagRetReserved`)** +
-Desc Stage 2 + Slice `9b-1` `SField`/`SRField` merge +
-`dependent-libraries@7c910ac` Phase 5 self-host sync + Part (b)
-Combinators Milestones 5b + 5c & live external MicroHs `eval.c`
-validation + Slice `11g` + Appendix C `11d` Batches 1–3 & thesis gaps
-`C.83`/`C.30` + Part (c) Verified Surface Dependent Haskell frontend +
-Form A declarations over slots; totality `#13902` **`7,905/7,905` across
-`156` modules with `0/0/0`** (`4,903/4,903` source-named); full gates
-`#13903`/`#13904`/`#13905` with live `MICROHS_EVAL_C`: **`1,964 PASS / 0
-FAIL`**, **`865/865`** at `-O0`/`-O2`, `PASS CompileTime.hs`, `0
-TyVarTrap`, `PASS external MicroHs eval.c validation`, `2,140/0`
-self-host across all 90 runs / 65 distinct modules). Promoted compiler:
-Landing 4b `05ffb3e10e` (`hiVersion 86`).
+`origin/main` includes `d5a688f` (**Surface Option 2 `.dhs` verified
+frontend (`1959d4b..9c057dd`: 100%-total in-kernel LL(1) byte parser over
+`List Binary`, direct named `SurfaceStep` semantics + `surfaceStepToRSteps`
+simulation, end-to-end `DHCore.Dep.Surface.Comb` MicroHs/Iota theorems,
+GHC-free `dhcore-surface foo.dhs -o foo.ohs` + `--emit-hs` differential
+GHC validation across 7 positive + 2 negative `.dhs` examples) + Align
+Cleanups 2 & 3 (`fe1fad3..d5a688f`: `-117` net LOC across 29 files,
+`8/10` legacy `-O2` `NOINLINE` pragmas retired, `-O0` diagonal GADT
+cleanup lifting `DHCore.Dep.Roles` `-O0` to `50` and `DHCore.Dep.Context`
+`-O0` to `48` checked without `--omit-absurd`)** + `ohsVersion = 5`
+(`e2dec18`) + Slice `9b-1` COMPLETE (`a5c4245` `HEq#`/`HRefl`) + Cleanup 1
++ Desc Stages 1–3 (`-9,561` net LOC, ZERO code generators left!) + Part
+(b) Combinators Milestones 5b + 5c & live MicroHs `eval.c` validation +
+Appendix C `11d` Batches 1–3 & thesis gaps `C.83`/`C.30`; totality
+`#13939` **`8,504/8,504` across `159` modules with `0/0/0`**
+(`5,329/5,329` source-named); full gates `#13933`/`#13940` on promoted
+Landing 4b compiler `05ffb3e10e` (`hiVersion 86`) with live
+`MICROHS_EVAL_C`: **`881/881`** at `-O0`/`-O2`, `PASS CompileTime.hs`,
+`0 TyVarTrap`, `PASS external MicroHs eval.c validation`, `PASS Surface
+Dependent Haskell (.dhs + --emit-hs differential GHC check)`, `0` failed
+self-host bindings across all 90 runs / 65 distinct modules).
 
 Work on the local branches, in their planned order:
 
@@ -189,9 +192,13 @@ Work on the local branches, in their planned order:
     in the repository; `repros/README.md` `47/48` fixed; totality
     `#13902` `7,905/7,905` across `156` modules `0/0/0`; full gate
     `#13903` `1,964 PASS / 0 FAIL`**) are ALL on `main`.
-  - In progress on `team/cleanup2`: Cleanups 2 & 3 (`unitBody`/`uBullet`
-    dedup, `Is*` witness consolidation, empirical `-O2` `NOINLINE`
-    audit, and remaining `-O0` diagonal `patError` sites).
+  - **Cleanups 2 & 3 (`fe1fad3..d5a688f`, on `main`):** deduplicated
+    220+ inline `unitBody`/`uBullet` copies, consolidated `IsKE`/`hitKE`/
+    `relSub` (`Sig.Is2`), `Eval` -> `OpenReflect`, `lookupUnique`, and
+    `lookupEntryUnique`, empirically retired `8/10` legacy `-O2`
+    `NOINLINE` pragmas, and cleaned `-O0` diagonal GADT fail-joins
+    (`Roles` `-O0` `50`, `Context` `-O0` `48` without `--omit-absurd`).
+    `team/align` / `team/cleanup2` parked cleanly.
 - **Combinators & Call-by-Need** (branch `team/comb`). Milestones 1–4,
   **Milestone 5a** (`b78d12e..866837e`), and **Milestones 5b + 5c**
   (`c04e62b..fe1c2d0`, totality `#13840` `7,520/7,520` across `152`
@@ -228,14 +235,25 @@ Work on the local branches, in their planned order:
     GHC-free (`ldd`-verified) `.ohs` v4 emitter (`DepSurfaceEmit.hs`)
     checked end-to-end across 7 demos through `.ohs` v4 -> `dhcore-check`
     -> `dhcore-comb` (`.comb v8.4`) -> Barker Iota (`scripts/check.sh`).
-  - Committed and queued in Pueue (`#13924`/`#13925` on `team/surface`):
-    Option 2 explicit-delimiter Haskell-like `.dhs` frontend (100%-total
-    in-kernel LL(1) lexer/parser over `List Binary` bytes with zero host
-    parser in the TCB, direct named `SurfaceStep` operational semantics +
-    `Resolve` simulation theorem `surfaceStepToRSteps`, end-to-end
-    `DHCore.Dep.Surface.Comb` Iff theorems, `dhcore-surface foo.dhs -o
-    foo.ohs` keeping `.ohs` as the primary artifact, and `--emit-hs`
-    differential validation against real `dependent-ghc`).
+  - **Option 2 `.dhs` verified frontend is on `main` (`1959d4b..8e7fecb`,
+    totality `#13932` `8,527/8,527`, `#13939` `8,504/8,504` across `159`
+    modules `0/0/0`, `881/881` at `-O0`/`-O2`, `0 TyVarTrap`):**
+    100%-total in-kernel LL(1) `.dhs` byte parser over `List Binary`
+    (`Surface.Parse`, zero host parser in the TCB), direct named
+    `SurfaceStep` semantics + `surfaceStepToRSteps` simulation theorem
+    (`Surface.Semantics`), end-to-end `DHCore.Dep.Surface.Comb`
+    (`verifiedSurfaceMhsIff`, `verifiedSurfaceIotaHaltIff`,
+    `verifiedSurfaceIotaHaltFalseDiverges`, `verifiedSurfaceIotaTotalIff`),
+    GHC-free `dhcore-surface foo.dhs -o foo.ohs` CLI, `--emit-hs`
+    differential GHC printer (`SurfaceHs.hs`), and 9 `examples/surface/*.dhs`
+    files (7 positive passing BOTH verified `.ohs -> eval.c/ι` and
+    `--emit-hs -> dependent-ghc -> dhcore-export` paths; 2 negatives
+    rejected by both).
+  - Next (in progress on `team/surface`): lossless `.ohs <-> .dhs`
+    (`--from-ohs` + remaining verified Core forms in `Surface.AST`/
+    `Parse`/`Resolve`/`Semantics`), extended `--emit-hs` with
+    informative `assumed` stubs + self-bundle GHC checks, and a
+    "Formats and pipelines" triangle section in `README.md`.
 - **`.ohs` format version cleanup (`e2dec18`, on `main`):** renamed
   `ohsFormatVersion` -> `ohsVersion` (documented like GHC's `hiVersion`
   in `Note [OHS format version]`), bumped `4 -> 5`, deleted

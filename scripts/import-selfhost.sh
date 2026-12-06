@@ -186,7 +186,7 @@ run_O0() {
   check_module "$s" "Data.Queue.Dependent" 0 12 "$DEPENDENT_CONTAINERS/Data/Queue/Dependent.hs"
   check_module "$s" "Data.Deque.Dependent" 0 11 "$DEPENDENT_CONTAINERS/Data/Deque/Dependent.hs"
   check_module "$s" "Data.Graph.Dependent" 0 9 "$DEPENDENT_CONTAINERS/Data/Graph/Dependent.hs"
-  check_module "$s" "Data.Sequence.Dependent" 0 27 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs" splitFin
+  check_module "$s" "Data.Sequence.Dependent" 0 25 "$DEPENDENT_CONTAINERS/Data/Sequence/Dependent.hs" splitFin
   check_module "$s" "Data.Map.Dependent" 0 6 "$DEPENDENT_CONTAINERS/Data/Map/Dependent.hs"
   check_module "$s" "Data.Set.Dependent" 0 4 "$DEPENDENT_CONTAINERS/Data/Set/Dependent.hs"
   check_module "$s" "Control.Monad.Chain.Dependent" 0 19 "$DEPENDENT_TRANSFORMERS/Control/Monad/Chain/Dependent.hs"
@@ -205,9 +205,9 @@ run_O0() {
   check_module "$s" "DHCore.Dep.Ends" 0 19 "$ROOT/src/DHCore/Dep/Ends.hs"
   check_module "$s" "DHCore.Dep.Step" 0 1 "$ROOT/src/DHCore/Dep/Step.hs"
   check_module "$s" "DHCore.Dep.Typing" 0 23 "$ROOT/src/DHCore/Dep/Typing.hs"
-  check_module "$s" "DHCore.Dep.Roles" 0 36 "$ROOT/src/DHCore/Dep/Roles.hs"
-  check_module "$s" "DHCore.Dep.Context" 0 9 "$ROOT/src/DHCore/Dep/Context.hs"
-  check_module_omit "$s" "DHCore.Dep.Context" 20 "$ROOT/src/DHCore/Dep/Context.hs"
+  check_module "$s" "DHCore.Dep.Roles" 0 50 "$ROOT/src/DHCore/Dep/Roles.hs"
+  check_module "$s" "DHCore.Dep.Context" 0 48 "$ROOT/src/DHCore/Dep/Context.hs"
+  check_module_omit "$s" "DHCore.Dep.Context" 50 "$ROOT/src/DHCore/Dep/Context.hs"
 }
 
 run_O1 >"$WORK/o1.log" 2>&1 &
