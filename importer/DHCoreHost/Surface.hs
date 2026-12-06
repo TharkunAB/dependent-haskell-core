@@ -16,6 +16,7 @@ All parsing of @.dhs@ files happens inside the 100%-total kernel parser
 module DHCoreHost.Surface (
     -- * Bijective byte and name conversion
     word8ToBinary,
+    binaryToInteger,
     bytesToBinaryList,
     packName,
     unpackName,
@@ -25,26 +26,32 @@ module DHCoreHost.Surface (
 
     -- * In-kernel parsing from raw host bytes
     parseSurfaceBytes,
+    parseSurfaceFileBytes,
 
     -- * Verified Surface-to-.ohs export
     surfaceModuleToOhs,
+    surfaceAnyModuleToOhs,
     surfaceProgramToOhs,
+    surfaceFileToOhs,
     surfaceBytesToOhs,
     surfaceModuleBytesToOhs,
+    surfaceFileBytesToOhs,
 ) where
 
 import DHCore.Dep.Env (checkedDefsSize)
 import DHCore.Dep.Force (derivSize, wfSigSize)
-import DHCore.Dep.Prim (Binary (..))
+import DHCore.Dep.Prim (Binary (..), PrimTy (..))
 import DHCore.Dep.Sig (Sig)
 import DHCore.Dep.Surface (
     BytesError (..),
     ElabResult (..),
+    ElaboratedAnyModule (..),
     ElaboratedModule (..),
     ElaboratedOpenProgram (..),
     Name (..),
     ParseError (..),
     ParseResult (..),
+    ParsedFile (..),
     RawSigTable (..),
     ResolvedDef (..),
     SModule,
@@ -54,7 +61,9 @@ import DHCore.Dep.Surface (
     Token (..),
     TypeMeta (..),
     elaborateModule,
+    elaborateModuleWithAssumptions,
     elaborateOpenProgram,
+    parseFile,
     parseModule,
     parseProgram,
  )
@@ -92,6 +101,12 @@ binaryToInt BZero = 0
 binaryToInt (B1 b) = 2 * binaryToInt b + 1
 binaryToInt (B2 b) = 2 * binaryToInt b + 2
 
+-- | Decode an arbitrary-precision bijective base-two magnitude to 'Integer'.
+binaryToInteger :: Binary -> Integer
+binaryToInteger BZero = 0
+binaryToInteger (B1 b) = 2 * binaryToInteger b + 1
+binaryToInteger (B2 b) = 2 * binaryToInteger b + 2
+
 -- | Convert a single host byte (0..255) to its exact bijective base-two 'Binary' code.
 word8ToBinary :: Word8 -> Binary
 word8ToBinary = intToBinary . fromIntegral
@@ -124,6 +139,7 @@ formatToken = \case
     TokColonColon -> "::"
     TokArrow -> "->"
     TokArrowM -> "->M"
+    TokArrowFlag -> "->@"
     TokFatArrow -> "=>"
     TokTilde -> "~"
     TokTildeR -> "~R"
@@ -136,9 +152,16 @@ formatToken = \case
     TokUnder -> "_"
     TokUpper nm -> unpackName nm
     TokLower nm -> unpackName nm
-    TokNat n -> show (natToInt n)
+    TokNum b -> show (binaryToInteger b)
+    TokPrimTy PInt -> "Int#"
+    TokPrimTy PChar -> "Char#"
+    TokPrimTy PWord -> "Word#"
+    TokPrimTy PFloat -> "Float#"
+    TokPrimTy PDouble -> "Double#"
+    TokPrimTy PByteArray -> "ByteArray#"
     TokKwData -> "data"
     TokKwNewtype -> "newtype"
+    TokKwFamily -> "family"
     TokKwWhere -> "where"
     TokKwDef -> "def"
     TokKwFun -> "fun"
@@ -146,14 +169,24 @@ formatToken = \case
     TokKwAssume -> "assume"
     TokKwMain -> "main"
     TokKwType -> "Type"
+    TokKwUnboxed -> "Unboxed"
+    TokKwKTy -> "KTy"
     TokKwMatchability -> "Matchability"
     TokKwMatchable -> "Matchable"
     TokKwUnmatchable -> "Unmatchable"
     TokKwForall -> "forall"
     TokKwForeach -> "foreach"
     TokKwExists -> "exists"
+    TokKwFam -> "fam"
+    TokKwHidden -> "hidden"
+    TokKwTCo -> "tco"
+    TokKwLit -> "lit"
     TokKwCase -> "case"
     TokKwCaseR -> "caseR"
+    TokKwCaseRaw -> "caseRaw"
+    TokKwCaseRRaw -> "caseRRaw"
+    TokKwCaseMatch -> "caseMatch"
+    TokKwCaseLit -> "caseLit"
     TokKwReturning -> "returning"
     TokKwOf -> "of"
     TokKwLet -> "let"
@@ -161,6 +194,12 @@ formatToken = \case
     TokKwFix -> "fix"
     TokKwPack -> "pack"
     TokKwUnpack -> "unpack"
+    TokKwUnpackPack -> "unpackPack"
+    TokKwUnpackCase -> "unpackCase"
+    TokKwUnpackNested -> "unpackNested"
+    TokKwPrivateField -> "privateField"
+    TokKwObservedCase -> "observedCase"
+    TokKwObservedField -> "observedField"
     TokKwAbsurd -> "absurd"
     TokKwCast -> "cast"
     TokKwCastR -> "castR"
@@ -188,6 +227,7 @@ formatSurfaceError = \case
     ErrUnknownVar nm -> "unknown variable: " ++ unpackName nm
     ErrNotDatatype nm -> "expected algebraic datatype (not newtype): " ++ unpackName nm
     ErrNotNewtype nm -> "expected newtype declaration: " ++ unpackName nm
+    ErrNotFamily nm -> "expected type family declaration: " ++ unpackName nm
     ErrNotTransparent nm -> "expected transparent binding for unfolding: " ++ unpackName nm
     ErrConArgMismatch nm -> "constructor argument mismatch for: " ++ unpackName nm
     ErrAltMismatch nm -> "pattern binder count mismatch for constructor: " ++ unpackName nm
@@ -215,6 +255,12 @@ parseSurfaceBytes :: BS.ByteString -> Either String SProgram
 parseSurfaceBytes bs = case parseProgram (bytesToBinaryList bs) of
     ParseErr err -> Left ("parse error: " ++ formatParseError err)
     ParseOk prog -> Right prog
+
+-- | Parse raw @.dhs@ bytes into either a 'SModule' or a 'SProgram' in-kernel.
+parseSurfaceFileBytes :: BS.ByteString -> Either String ParsedFile
+parseSurfaceFileBytes bs = case parseFile (bytesToBinaryList bs) of
+    ParseErr err -> Left ("parse error: " ++ formatParseError err)
+    ParseOk pf -> Right pf
 
 -- | Build canonical @.ohs@ declaration entries matching signature index order.
 buildOhsDecls :: ModuleName -> RawSigTable -> Sig -> Either String [OhsDeclEntry]
@@ -277,6 +323,15 @@ surfaceModuleToOhs modName smod = case elaborateModule smod of
             then assembleOhs modName raw sig rdefs Nothing
             else Left "kernel derivation forcing failed"
 
+-- | Elaborate (allowing @assume@ declarations), force kernel derivations, and export a 'SModule' to @.ohs@.
+surfaceAnyModuleToOhs :: ModuleName -> SModule -> Either String OhsModule
+surfaceAnyModuleToOhs modName smod = case elaborateModuleWithAssumptions smod of
+    ElabErr err -> Left (formatSurfaceError err)
+    ElabOk (ElaboratedAnyModule sig _ (MkSigEnv raw _) rdefs ws defs) ->
+        if wfSigSize ws > 0 && checkedDefsSize defs > 0
+            then assembleOhs modName raw sig rdefs Nothing
+            else Left "kernel derivation forcing failed"
+
 -- | Elaborate, force open and closed derivations, and export a complete 'SProgram' to @.ohs@.
 surfaceProgramToOhs :: ModuleName -> OccName -> SProgram -> Either String OhsModule
 surfaceProgramToOhs modName entryName prog = case elaborateOpenProgram prog of
@@ -285,6 +340,11 @@ surfaceProgramToOhs modName entryName prog = case elaborateOpenProgram prog of
         if wfSigSize ws > 0 && checkedDefsSize defs > 0 && derivSize openD > 0 && derivSize closedD > 0
             then assembleOhs modName raw sig rdefs (Just (entryName, openA, openE))
             else Left "kernel derivation forcing failed"
+
+-- | Elaborate and export either a 'SModule' (allowing @assume@) or a complete 'SProgram' to @.ohs@.
+surfaceFileToOhs :: ModuleName -> OccName -> ParsedFile -> Either String OhsModule
+surfaceFileToOhs modName _ (ParsedModule smod) = surfaceAnyModuleToOhs modName smod
+surfaceFileToOhs modName entryName (ParsedProgram prog) = surfaceProgramToOhs modName entryName prog
 
 -- | Parse raw @.dhs@ bytes in-kernel, elaborate, force kernel derivations, and export @.ohs@.
 surfaceBytesToOhs :: ModuleName -> OccName -> BS.ByteString -> Either String OhsModule
@@ -297,3 +357,9 @@ surfaceModuleBytesToOhs :: ModuleName -> BS.ByteString -> Either String OhsModul
 surfaceModuleBytesToOhs modName bs = case parseModule (bytesToBinaryList bs) of
     ParseErr err -> Left ("parse error: " ++ formatParseError err)
     ParseOk smod -> surfaceModuleToOhs modName smod
+
+-- | Parse raw @.dhs@ file bytes (module or program) in-kernel, elaborate, and export @.ohs@.
+surfaceFileBytesToOhs :: ModuleName -> OccName -> BS.ByteString -> Either String OhsModule
+surfaceFileBytesToOhs modName entryName bs = do
+    pf <- parseSurfaceFileBytes bs
+    surfaceFileToOhs modName entryName pf

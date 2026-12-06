@@ -6,19 +6,23 @@
 Usage:
   @dhcore-surface FILE.dhs -o OUT.ohs [--module NAME] [--entry NAME]@
   @dhcore-surface --emit-hs FILE.dhs -o OUT.hs [--module NAME] [--entry NAME]@
+  @dhcore-surface --from-ohs FILE.ohs -o OUT.dhs [--entry NAME]@
   @dhcore-surface --demo NAME -o OUT.ohs [--module NAME] [--entry NAME] [--emit-hs]@
   @dhcore-surface --list@
 
 Parses @.dhs@ bytes inside the 100%-total kernel parser ("DHCore.Dep.Surface.Parse"),
 elaborates directly into kernel derivations ('WfSig', 'CheckedDefs', 'HasType'),
 and writes a stamped @.ohs@ artifact ready for @dhcore-check@, @dhcore-comb@,
-MicroHs @eval.c@, and @scripts/emit-iota.sh@. With @--emit-hs@, prints the
-parsed surface AST as standalone @-XDependentTypes@ Haskell for differential
-testing against @dependent-ghc@. Never links @-package ghc@.
+MicroHs @eval.c@, and @scripts/emit-iota.sh@. With @--from-ohs@, renders a
+standalone or bundled @.ohs@ artifact back to lossless @.dhs@ source text. With
+@--emit-hs@, prints a parsed @.dhs@ module or program as standalone
+@-XDependentTypes@ Haskell for differential testing or native compilation with
+@dependent-ghc@. Never links @-package ghc@.
 -}
 module Main (main) where
 
 import DHCore.Dep.Surface (
+    ParsedFile (..),
     SProgram,
     progBoolNot,
     progNewtypeAge,
@@ -28,11 +32,13 @@ import DHCore.Dep.Surface (
     progVecHead,
     progVecTail,
  )
-import DHCoreHost.OHS (writeOhsFile)
-import DHCoreHost.Surface (parseSurfaceBytes, surfaceProgramToOhs)
-import DHCoreHost.SurfaceHs (emitHaskellModule)
+import DHCoreHost.OHS (ohsModuleName, readOhsFile, writeOhsFile)
+import DHCoreHost.Surface (parseSurfaceFileBytes, surfaceFileToOhs)
+import DHCoreHost.SurfaceDhs (renderOhsToDhs)
+import DHCoreHost.SurfaceHs (emitHaskellFile)
 import qualified Data.ByteString as BS
 import Data.Char (isAlphaNum, toUpper)
+import Data.Maybe (fromMaybe)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
 import System.IO (hPutStrLn, stderr)
@@ -40,8 +46,9 @@ import System.IO (hPutStrLn, stderr)
 data Opts = Opts
     { optInput :: !(Maybe FilePath)
     , optDemo :: !(Maybe String)
+    , optFromOhs :: !(Maybe FilePath)
     , optModule :: !(Maybe String)
-    , optEntry :: !String
+    , optEntry :: !(Maybe String)
     , optOutput :: !(Maybe FilePath)
     , optEmitHs :: !Bool
     , optList :: !Bool
@@ -52,8 +59,9 @@ defaultOpts =
     Opts
         { optInput = Nothing
         , optDemo = Nothing
+        , optFromOhs = Nothing
         , optModule = Nothing
-        , optEntry = "main"
+        , optEntry = Nothing
         , optOutput = Nothing
         , optEmitHs = False
         , optList = False
@@ -65,6 +73,7 @@ usage =
         [ "usage:"
         , "  dhcore-surface FILE.dhs -o OUT.ohs [--module NAME] [--entry NAME]"
         , "  dhcore-surface --emit-hs FILE.dhs -o OUT.hs [--module NAME] [--entry NAME]"
+        , "  dhcore-surface --from-ohs FILE.ohs -o OUT.dhs [--entry NAME]"
         , "  dhcore-surface --demo NAME -o OUT.ohs [--module NAME] [--entry NAME] [--emit-hs]"
         , "  dhcore-surface --list"
         ]
@@ -104,9 +113,11 @@ parseArgs = go defaultOpts
     go o [] = Right o
     go o ("--demo" : nm : rest) = go o{optDemo = Just nm} rest
     go _ ["--demo"] = Left "missing argument for --demo"
+    go o ("--from-ohs" : path : rest) = go o{optFromOhs = Just path} rest
+    go _ ["--from-ohs"] = Left "missing argument for --from-ohs"
     go o ("--module" : nm : rest) = go o{optModule = Just nm} rest
     go _ ["--module"] = Left "missing argument for --module"
-    go o ("--entry" : nm : rest) = go o{optEntry = nm} rest
+    go o ("--entry" : nm : rest) = go o{optEntry = Just nm} rest
     go _ ["--entry"] = Left "missing argument for --entry"
     go o ("-o" : path : rest) = go o{optOutput = Just path} rest
     go o ("--output" : path : rest) = go o{optOutput = Just path} rest
@@ -122,21 +133,21 @@ parseArgs = go defaultOpts
 die :: String -> IO a
 die msg = hPutStrLn stderr ("dhcore-surface: " ++ msg) >> exitFailure
 
-loadProgram :: Opts -> IO (String, SProgram)
-loadProgram opts = case (optInput opts, optDemo opts) of
+loadSurfaceFile :: Opts -> IO (String, ParsedFile)
+loadSurfaceFile opts = case (optInput opts, optDemo opts) of
     (Just path, Nothing) -> do
         raw <- BS.readFile path
-        prog <- case parseSurfaceBytes raw of
+        pf <- case parseSurfaceFileBytes raw of
             Left err -> die (path ++ ": " ++ err)
             Right p -> pure p
-        pure (defaultModuleFromPath path, prog)
+        pure (defaultModuleFromPath path, pf)
     (Nothing, Just demoName) -> case lookupDemo demoName of
         Nothing -> die ("unknown demo: " ++ demoName ++ " (use --list)")
-        Just x -> pure x
+        Just (modNm, p) -> pure (modNm, ParsedProgram p)
     (Just _, Just _) -> die "cannot combine an input .dhs file with --demo"
     (Nothing, Nothing) -> case lookupDemo "vec-head" of
         Nothing -> die "missing input .dhs file or --demo"
-        Just x -> pure x
+        Just (modNm, p) -> pure (modNm, ParsedProgram p)
 
 main :: IO ()
 main = do
@@ -150,16 +161,43 @@ main = do
             outPath <- case optOutput opts of
                 Nothing -> die ("missing -o OUT\n" ++ usage)
                 Just p -> pure p
-            (defaultMod, prog) <- loadProgram opts
-            let modName = maybe defaultMod id (optModule opts)
-            if optEmitHs opts
-                then do
-                    let hsSrc = emitHaskellModule modName (optEntry opts) prog
-                    writeFile outPath hsSrc
-                    putStrLn ("wrote Haskell " ++ outPath ++ " (" ++ modName ++ "." ++ optEntry opts ++ ")")
-                else do
-                    ohs <- case surfaceProgramToOhs modName (optEntry opts) prog of
-                        Left err -> die err
-                        Right m -> pure m
-                    writeOhsFile outPath ohs
-                    putStrLn ("wrote verified " ++ outPath ++ " (" ++ modName ++ "." ++ optEntry opts ++ ")")
+            case optFromOhs opts of
+                Just ohsPath -> do
+                    if optEmitHs opts
+                        then die "cannot combine --from-ohs with --emit-hs (render to .dhs first, then run --emit-hs)"
+                        else pure ()
+                    case (optInput opts, optDemo opts) of
+                        (Nothing, Nothing) -> pure ()
+                        _ -> die "cannot combine --from-ohs with an input .dhs file or --demo"
+                    ohs <-
+                        readOhsFile ohsPath >>= \case
+                            Left err -> die (ohsPath ++ ": " ++ err)
+                            Right m -> pure m
+                    dhsSrc <- case renderOhsToDhs (optEntry opts) ohs of
+                        Left err -> die (ohsPath ++ ": " ++ err)
+                        Right s -> pure s
+                    writeFile outPath dhsSrc
+                    putStrLn ("wrote .dhs " ++ outPath ++ " (from " ++ ohsModuleName ohs ++ ")")
+                Nothing -> do
+                    (defaultMod, pf) <- loadSurfaceFile opts
+                    let modName = fromMaybe defaultMod (optModule opts)
+                        entryName = fromMaybe "main" (optEntry opts)
+                    if optEmitHs opts
+                        then do
+                            let hsSrc = emitHaskellFile modName entryName pf
+                            writeFile outPath hsSrc
+                            case pf of
+                                ParsedModule _ ->
+                                    putStrLn ("wrote Haskell " ++ outPath ++ " (module " ++ modName ++ ")")
+                                ParsedProgram _ ->
+                                    putStrLn ("wrote Haskell " ++ outPath ++ " (" ++ modName ++ "." ++ entryName ++ ")")
+                        else do
+                            ohs <- case surfaceFileToOhs modName entryName pf of
+                                Left err -> die err
+                                Right m -> pure m
+                            writeOhsFile outPath ohs
+                            case pf of
+                                ParsedModule _ ->
+                                    putStrLn ("wrote verified " ++ outPath ++ " (module " ++ modName ++ ")")
+                                ParsedProgram _ ->
+                                    putStrLn ("wrote verified " ++ outPath ++ " (" ++ modName ++ "." ++ entryName ++ ")")
