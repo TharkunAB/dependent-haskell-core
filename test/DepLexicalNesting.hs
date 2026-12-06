@@ -20,7 +20,7 @@ module DepLexicalNesting (
 ) where
 
 import DHCore.Dep.EraseThm.Step
-import DHCore.Dep.Fresh (FreshTy (..))
+import DHCore.Dep.Fresh (fTyTMatchability)
 import DHCore.Dep.ScopedSelector.Closing (closeValue)
 import DHCore.Dep.ScopedSelector.Nesting
 import DHCore.Dep.ScopedSelector.Scope (ClosedR, Scope (..))
@@ -58,7 +58,7 @@ nested dp =
             ( TyPack
                 (KExists (WfKTy KMatchability) KMatchability)
                 (KVarT (EThere EHere))
-                (TyLet KMatchability (TyVar EHere) (TyVar EHere) FTyTMatchability)
+                (TyLet KMatchability (TyVar EHere) (TyVar EHere) fTyTMatchability)
             )
             ( TyLam
                 KMatchability
@@ -68,7 +68,7 @@ nested dp =
                     (TyVar (EThere EHere))
                     (TyVar (EThere (EThere (EThere EHere))))
                 )
-                FTyTMatchability
+                fTyTMatchability
             )
         )
 
@@ -78,7 +78,7 @@ finite =
         ( TyPack
             (KExists (WfKTy KMatchability) KMatchability)
             (KTm TyMatch Refl)
-            (TyLet KMatchability TyMatch TyMatch FTyTMatchability)
+            (TyLet KMatchability TyMatch TyMatch fTyTMatchability)
         )
 
 diverging :: Nested [] [] Result [Inner, Loop] Closure

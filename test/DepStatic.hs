@@ -154,7 +154,7 @@ import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), 
 import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAdequate)
 import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.EraseThm.Step (Absurd)
-import DHCore.Dep.Fresh (FreshE (..), FreshK (..), FreshTy (..), Neq (..))
+import DHCore.Dep.Fresh (Neq (..), fEEMatch, fKKType, fTyTCon, fTyTTm, fTyVar)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Preserve (preserveOpen)
@@ -200,7 +200,7 @@ depDerivId =
         ( TyLam
             (KVarT EHere)
             (TyVar EHere :: HasType sig [ETerm (TVar Zero), EType KType] (EVar Zero) (TVar (Succ Zero)))
-            (FTyVar (NeqLt ltZeroSucc))
+            (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
         )
 
 -- | @MkAge Z :: Age@ via representational cast with symmetric newtype axiom.
@@ -391,7 +391,7 @@ wfTmSlotSig =
                                 (KCon (LThere LHere))
                                 ( KTm
                                     ( TyApp
-                                        (TyLam (KCon LHere) (TyVar EHere) FTyTCon)
+                                        (TyLam (KCon LHere) (TyVar EHere) (fTyTCon Zero))
                                         (TyVarTR EHere)
                                     )
                                     Refl
@@ -684,10 +684,10 @@ depLiftCo =
         (CVar EHere)
         ( LTAll
             (KTm TyMatch Refl)
-            (FTyTTm FEEMatch)
+            (fTyTTm (fEEMatch Unmatchable))
             WfKType
-            FKKType
-            (LTArr (KTm TyMatch Refl) (FTyTTm FEEMatch) LTVarHit (LTClosed (FTyVar (NeqGt ltZeroSucc))))
+            fKKType
+            (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc))))
         )
 
 -- | Compile-time check of the surface bridge forward erasure theorem.

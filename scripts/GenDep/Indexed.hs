@@ -1,8 +1,9 @@
-{- | Generate the four intrinsically scoped syntax modules:
-"DHCore.Dep.Indexed", "DHCore.Dep.Indexed.Fixed",
+{- | Generate the intrinsically scoped syntax modules:
+"DHCore.Dep.Scoped", "DHCore.Dep.Indexed", "DHCore.Dep.Indexed.Fixed",
 "DHCore.Dep.Indexed.Operations", and "DHCore.Dep.Indexed.Params".
 -}
 module GenDep.Indexed (
+    renderScoped,
     renderIndexed,
     renderIndexedFixed,
     renderIndexedOperations,
@@ -822,5 +823,96 @@ indexedParamsHeader =
         , "reverseInto :: forall {c :: Nat} {n :: Nat}. foreach (ts :: List (Ty (Bounds c n))) (acc :: List (Ty (Bounds c n))) -> ImageTys (Bounds c n) (R.revAppendTys (forgetTys ts) (forgetTys acc))"
         , "reverseInto [] acc = ImageTys (Is acc) Refl"
         , "reverseInto (t : ts) acc = reverseInto ts (t : acc)"
+        , ""
+        ]
+
+-- ---------------------------------------------------------------------------
+-- DHCore.Dep.Scoped
+-- ---------------------------------------------------------------------------
+
+-- | Render "DHCore.Dep.Scoped".
+renderScoped :: String
+renderScoped =
+    replaceAll "{exports}" (intercalate "\n" ["    " ++ e ++ "," | e <- exports]) scopedHeader
+        ++ "\n"
+        ++ intercalate "\n" (concatMap scopedSort scopedSorts)
+        ++ "\n"
+  where
+    scopedSorts = ["K", "Ty", "Tys", "Co", "Cos", "RCo", "RArg", "RArgs", "E", "Es"]
+    exports = "indexTypeScope" : concat [["Scoped" ++ s, "checkScoped" ++ s, "scoped" ++ s ++ "Size"] | s <- scopedSorts]
+    rawTypeOf s = case lookup s listElem of
+        Just el -> "List " ++ lookupErr ("Indexed.rawTypeOf: " ++ el) el baseNames
+        Nothing -> lookupErr ("Indexed.rawTypeOf: " ++ s) s baseNames
+    scopedSort sort =
+        typeDecl
+            ++ [ "-- | Check the scope of a raw " ++ raw ++ "."
+               , "checkScoped" ++ sort ++ " :: foreach (d :: Nat) (n :: Nat) (t :: " ++ raw ++ ") -> Maybe (Scoped" ++ sort ++ " d n t)"
+               , "checkScoped" ++ sort ++ " = I.elaborate" ++ sort
+               , ""
+               , "-- | Force the checked " ++ raw ++ " and its equality proof."
+               , "scoped" ++ sort ++ "Size :: Scoped" ++ sort ++ " d n t -> Int"
+               , "scoped" ++ sort ++ "Size (I.Image" ++ sort ++ " (Is t) Refl) = size" ++ sort ++ " t"
+               , ""
+               , "size" ++ sort ++ " :: " ++ indexed ++ " -> Int"
+               ]
+            ++ sizeBody
+            ++ [""]
+      where
+        raw = rawTypeOf sort
+        indexed = case lookup sort listElem of
+            Just el -> "List (I." ++ rawTypeOf el ++ " s)"
+            Nothing -> "I." ++ raw ++ " s"
+        typeDecl
+            | sort `elem` ["K", "Ty"] = []
+            | otherwise =
+                [ "-- | A scoped " ++ raw ++ " together with its raw projection."
+                , "type Scoped" ++ sort ++ " :: Nat -> Nat -> " ++ raw ++ " -> Type"
+                , "type Scoped" ++ sort ++ " d n = I.Image" ++ sort ++ " (I.Bounds d n)"
+                , ""
+                ]
+        sizeBody = case lookup sort listElem of
+            Just el ->
+                [ "size" ++ sort ++ " [] = 1"
+                , "size" ++ sort ++ " (x : xs) = 1 + size" ++ el ++ " x + size" ++ sort ++ " xs"
+                ]
+            Nothing ->
+                [ "size" ++ sort ++ " (I." ++ v ++ " i) = 1 + positionSize i"
+                | Just (v, _, _, _) <- [lookup sort varSorts]
+                ]
+                    ++ [ let indexedFields = zip [0 :: Int ..] fields
+                             args = [if isStatic fs then "_" else "x" ++ show k | (k, (fs, _)) <- indexedFields]
+                             terms = ["size" ++ fs ++ " x" ++ show k | (k, (fs, _)) <- indexedFields, not (isStatic fs)]
+                             pat = conApp ("I." ++ ctor) args
+                          in "size" ++ sort ++ " " ++ pat ++ " = " ++ intercalate " + " ("1" : terms)
+                       | (ctor, fields) <- ctorsOf sort
+                       ]
+
+scopedHeader :: String
+scopedHeader =
+    unlines
+        [ "{-# LANGUAGE DependentTypes #-}"
+        , "{-# LANGUAGE NoListTuplePuns #-}"
+        , "{-# OPTIONS_GHC -Werror=incomplete-patterns #-}"
+        , ""
+        , "-- | Declaration scope evidence and its forcing functions."
+        , "-- See Note [Bounds of declaration syntax] in DHCore.Dep.Indexed."
+        , "module DHCore.Dep.Scoped ("
+        , "{exports}"
+        , ") where"
+        , ""
+        , "import DHCore.Dep.Indexed (ScopedK, ScopedTy, indexTypeScope)"
+        , "import qualified DHCore.Dep.Indexed as I"
+        , "import DHCore.Dep.Sig (Is(..))"
+        , "import DHCore.Dep.Syntax"
+        , "import Data.Fin.Dependent (Fin(..))"
+        , "import Data.Kind (Type)"
+        , "import Data.Nat.Dependent (Nat (..))"
+        , "import Data.Type.Equality ((:~:)(Refl))"
+        , "import GHC.List (List)"
+        , ""
+        , "-- | Force a finite variable up to its outermost binder."
+        , "positionSize :: Fin n -> Int"
+        , "positionSize FZ = 1"
+        , "positionSize (FS i) = 1 + positionSize i"
         , ""
         ]

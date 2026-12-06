@@ -12,7 +12,7 @@ module DepLexicalFocus (lexicalFocusTests) where
 import DHCore.Dep.Check (wfSig)
 import DHCore.Dep.EraseThm.Step
 import DHCore.Dep.Force (derivSize)
-import DHCore.Dep.Fresh (FreshE (..), FreshK (..), FreshTy (..))
+import DHCore.Dep.Fresh (fEEMatch, fKKTy, fKKType, fTyTArr, fTyTCon, fTyTExists, fTyTMatchability, fTyTPrim, fTyTTm)
 import DHCore.Dep.Prim (Binary (..))
 import DHCore.Dep.ScopedSelector.Closing (closeFrames (..))
 import DHCore.Dep.ScopedSelector.Descent (State (..))
@@ -77,7 +77,7 @@ scopeM =
             KMatchability
             TyMatch
             (TyPack (KExists WfKType KMatchability) KMatchability (TyVar EHere))
-            (FTyTExists FKKType FTyTMatchability)
+            (fTyTExists ExplicitExists fKKType fTyTMatchability)
         )
         ( TyCaseMatch
             (TyCast (TyCastR (TyVar EHere) RCRefl KMatchability) CRefl KMatchability)
@@ -144,9 +144,9 @@ scopeW =
         (Is (TArr (TTm (EMatch Unmatchable)) TMatchability (TPrim PWord)))
         ( TyLet
             kThunkW
-            (TyLam KMatchability (TyLit :: HasType SigWordPair [ETerm TMatchability] Lit0 WTy) FTyTPrim)
+            (TyLam KMatchability (TyLit :: HasType SigWordPair [ETerm TMatchability] Lit0 WTy) (fTyTPrim PWord))
             (TyPack (KExists WfKType kThunkW) KMatchability (TyVar EHere))
-            (FTyTExists FKKType (FTyTArr (FTyTTm FEEMatch) FTyTMatchability FTyTPrim))
+            (fTyTExists ExplicitExists fKKType (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMatchability (fTyTPrim PWord)))
         )
         ( TyCase
             ( TyCon
@@ -164,8 +164,8 @@ scopeW =
             ( AltsCons
                 ( TyLam
                     kThunkW
-                    (TyLam kThunkW (TyMatch :: HasType SigWordPair [ETerm ThunkW, ETerm ThunkW, ETerm ThunkW, EType KType] (EMatch Matchable) TMatchability) FTyTMatchability)
-                    (FTyTArr (FTyTTm FEEMatch) (FTyTArr (FTyTTm FEEMatch) FTyTMatchability FTyTPrim) FTyTMatchability)
+                    (TyLam kThunkW (TyMatch :: HasType SigWordPair [ETerm ThunkW, ETerm ThunkW, ETerm ThunkW, EType KType] (EMatch Matchable) TMatchability) fTyTMatchability)
+                    (fTyTArr (fTyTTm (fEEMatch Unmatchable)) (fTyTArr (fTyTTm (fEEMatch Unmatchable)) fTyTMatchability (fTyTPrim PWord)) fTyTMatchability)
                 )
                 AltsNil
             )
@@ -241,7 +241,7 @@ scopeB =
                 kBit
                 (TyCon LHere LHere KArgsNil SlotsNil)
                 (TyPack (KExists WfKType kBit) KMatchability (TyVar EHere))
-                (FTyTExists FKKType FTyTCon)
+                (fTyTExists ExplicitExists fKKType (fTyTCon Zero))
             )
             ( TyCaseR
                 dScrut
@@ -388,7 +388,7 @@ nestedOpenBody =
                 KMatchability
                 (TyCast TyMatch CRefl KMatchability)
                 (TyVar EHere)
-                FTyTMatchability
+                fTyTMatchability
      in Nested (Push dDiv Base) dBody
 
 -- | Drive 'progressMachine' for at most @fuel@ steps, returning (realSteps, quietReleases, finalValue).
@@ -466,7 +466,7 @@ nestedChain =
                 KMatchability
                 TyMatch
                 (TyPack kSchema (KTm (TyMatch :: HasType [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
-                (FTyTExists (FKKTy FTyTMatchability) FTyTMatchability)
+                (fTyTExists ExplicitExists (fKKTy fTyTMatchability) fTyTMatchability)
         dInner =
             TyCaseMatch
                 (TyVar EHere)
@@ -514,12 +514,12 @@ nestedCallback =
                 KMatchability
                 TyMatch
                 (TyPack kSchema (KTm (TyMatch :: HasType [] [ETerm TMatchability] (EMatch Matchable) TMatchability) Refl) (TyVar EHere))
-                (FTyTExists (FKKTy FTyTMatchability) FTyTMatchability)
+                (fTyTExists ExplicitExists (fKKTy fTyTMatchability) fTyTMatchability)
         dLam =
             TyTLam
                 (WfKTy KMatchability)
                 (KArr (KTm TyMatch Refl) KMatchability KMatchability)
-                (TyLam KMatchability (TyVar EHere) FTyTMatchability)
+                (TyLam KMatchability (TyVar EHere) fTyTMatchability)
         dBody = TyApp (TyTApp dLam (KVarT (EThere EHere))) (TyVar EHere)
      in Nested (Push dOuter Base) dBody
 

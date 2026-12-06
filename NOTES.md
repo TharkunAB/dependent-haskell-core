@@ -1645,3 +1645,39 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
     finds no head contradiction in an omitted or empty alternative,
     `findApartCallCo` propagates variable equalities into `CoCall` arguments
     and reduces transparent or step-reducible calls to expose apart heads.
+* **Generic four-variable-sort syntax transport (Desc Stage 2, `DHCore.Dep.Desc`):**
+  `DHCore.Dep.Desc`, `DHCore.Dep.Syntax.Desc`, and `DHCore.Dep.Syntax.DescLaws`
+  replace `scripts/GenDep/Lemmas.hs`, `scripts/GenDep/Fresh.hs`, and
+  `scripts/GenDep/Params.hs` (2,536 generator lines deleted; `renderScoped`
+  moved to `scripts/GenDep/Indexed.hs` until Stage 3) and cut ~7,440 generated
+  lines across `Lemmas`, `Eq`, `Fresh`, `Params`, and `Force` (~6,519 net LOC
+  deleted across the repository).
+  - `Tm4 tag`, `Arg4 tag`, and `Repl4 tag` encode the four variable namespaces
+    (`VTy`, `VCo`, `VRCo`, `VEx`) in one first-order spine with zero
+    arrow-kinded type variables (`0 TyVarTrap`). `FreshRepl4` flattens its four
+    component freshness proofs into separate indices so GHC's positivity check
+    certifies it as strictly positive.
+  - `DHCore.Dep.Desc` proves all five shift/substitution commutation laws,
+    decidable syntactic equality, generic freshness judgments/lemmas/decisions,
+    and generic freshness forcing once.
+  - `DHCore.Dep.Lemmas`, `DHCore.Dep.Eq`, `DHCore.Dep.Fresh`, and
+    `DHCore.Dep.Params` keep the public datatypes in `DHCore.Dep.Syntax` and
+    every exported lemma signature unchanged. `FreshK`..`FreshEs` wrap
+    `FreshTm4`/`FreshTms4` with a retained syntax term to preserve the
+    erased-term signatures of `adjacentShift*`, `freshShift*`, `freshIndep*`,
+    and `freshSubst*`, and expose smart constructors (`fTyVar`, `fTyTMatchability`,
+    `fTyTPrim`, etc.) for the manual proof sites. `DHCore.Dep.Force.freshTySize`
+    replaces all 147 lines of `freshKSize`..`freshEsSize` with a 2-line call to
+    `freshTm4Size`.
+  - **Direct boolean freshness flags (`Note [Direct boolean freshness flags]`):**
+    `freshFlagK`..`freshFlagEs` stay defined directly over `DHCore.Dep.Syntax`
+    and bridge to `freshFlag4` via `freshFlagToDesc*`. GHC's source-table
+    publicity check requires every datatype whose promoted constructors appear
+    in a table's transitive callee closure to be in scope where a downstream
+    source table (such as `DHCore.Dep.Sig.galtTy` via `DHCore.Dep.Retained.mkRetFun`)
+    is certified; direct flags keep internal descriptor datatypes (`Tm4`,
+    `Arg4`, `VarSort`, `SynTag`) out of `T:freshFlag*` and `T:mkRetFun`.
+  - `DHCore.Dep.Params` proves all six parameter-substitution commutation laws
+    and the iterated-substitution equivalence (`BoundedTm4`, `iterDist*4`,
+    `substParamsEqIterTm4`) once on `Tm4 SynTag`, retiring monomorphic `IsList`
+    in favour of `DHCore.Dep.Sig.Is`.

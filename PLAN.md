@@ -1898,8 +1898,23 @@ the generated modules retire in three stages:
   constructors, and exported signatures via view transport, deleting
   `scripts/GenDep/Untyped.hs` and removing the `untyped` and `runtime` targets
   from `scripts/gen-dep.hs`.
-- **Stage 2 (`Syntax` + `Lemmas`, `Eq`, `Fresh`, `Params`):** Staged on a
-  dedicated branch after Slice `9b-1` Step 5 lands.
+- **Stage 2 (`DHCore.Dep.Desc`, `Syntax.Desc`, `Syntax.DescLaws`, `Lemmas`, `Eq`,
+  `Fresh`, `Params`, `Force`):** Done.
+  `DHCore.Dep.Desc` defines a first-order four-variable-sort term spine
+  (`VarSort`, `Tm4 tag`, `Arg4 tag`, `Repl4 tag`) with zero arrow-kinded type
+  variables (`0 TyVarTrap`), proving all five shift/substitution commutation
+  laws, generic syntactic equality, generic freshness judgments/lemmas/decisions,
+  and generic freshness forcing once. `DHCore.Dep.Syntax.Desc` and
+  `DHCore.Dep.Syntax.DescLaws` embed the six syntax sorts (`Kind`, `Ty`, `Co`,
+  `RCo`, `RArg`, `Expr`) and their lists into `Tm4 SynTag` and prove the
+  structural homomorphisms. `Lemmas`, `Eq`, `Fresh`, `Params`, and `Force`
+  transport their exported APIs from `Tm4 SynTag` (keeping direct
+  `freshFlagK`..`freshFlagEs` source tables bridged via `freshFlagToDesc*` so
+  downstream source tables such as `DHCore.Dep.Sig.galtTy` do not mention
+  internal descriptor datatypes), deleting `scripts/GenDep/Lemmas.hs`,
+  `scripts/GenDep/Fresh.hs`, and `scripts/GenDep/Params.hs`, moving
+  `renderScoped` to `scripts/GenDep/Indexed.hs`, and removing the `lemmas`,
+  `fresh`, `eq`, and `params` targets from `scripts/gen-dep.hs`.
 - **Stage 3 (`Indexed`, `Indexed/Fixed`, `Indexed/Operations`, `Indexed/Params`,
   `Scoped`):** Planned after Stage 2.
 

@@ -25,7 +25,7 @@ module DHCore.Dep.Meta (
 
 import DHCore.Arith (LE (..))
 import DHCore.Dep.Context (Insert (..), lookupRel)
-import DHCore.Dep.Fresh (FreshTy (..))
+import DHCore.Dep.Fresh (fTyTPrim)
 import DHCore.Dep.Lemmas
 import DHCore.Dep.Params (shiftCohRepl, shiftSubstArgs, shiftUR, substParamsDUK, substParamsDUTy, substParamsInstDK, substShiftArgs, substTyArgs)
 import DHCore.Dep.Reflect (shiftCohEvidence)
@@ -505,7 +505,7 @@ applyGAlt sig g alt (SPrimField p : slots) xs kos (e : es) env r dalt (SlotsPrim
         es
         env
         r
-        (TyApp dalt (TyLam KMatchability (tyWk sig Zero g e InsZ de) FTyTPrim))
+        (TyApp dalt (TyLam KMatchability (tyWk sig Zero g e InsZ de) (fTyTPrim p)))
         rest
 applyGAlt sig g alt (SField _ : slots) xs kos (e : es) env r dalt (SlotsField de rest) =
     applyGAlt sig g (EApp alt e) slots xs kos es env r (TyApp dalt de) rest

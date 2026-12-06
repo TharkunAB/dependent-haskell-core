@@ -78,7 +78,7 @@ import DHCore.Dep.Complete (
  )
 import DHCore.Dep.Context (Is (..), Is2 (..), NoCoer (..), rcoEnds, typeOfD)
 import DHCore.Dep.Erase (eraseTy (..))
-import DHCore.Dep.Fresh (FreshTy (..))
+import DHCore.Dep.Fresh (fTyTMatchability)
 import DHCore.Dep.Par (JoinRep, joinRepRefl)
 import DHCore.Dep.Retained (RetFunView (..), retFunView)
 import DHCore.Dep.Roles (LeastRoles)
@@ -293,7 +293,7 @@ newtypeFnIsValue = VCastR (CRVLam LVLam)
 newtypeFnHasType :: HasType NewtypeFnSig [] NewtypeFnVal (TCon Zero)
 newtypeFnHasType =
     TyCastR
-        (TyLam KMatchability (TyVar EHere) FTyTMatchability)
+        (TyLam KMatchability (TyVar EHere) fTyTMatchability)
         (RCSym (RCNew LHere KArgsNil))
         (KCon LHere)
 

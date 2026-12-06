@@ -5,7 +5,7 @@
 -- | Observe local heads under an unresolved inner package and a diverging outer package.
 module DepLexicalObservation where
 
-import DHCore.Dep.Fresh (FreshTy (..))
+import DHCore.Dep.Fresh (fTyTMatchability)
 import DHCore.Dep.ScopedSelector.Nesting (Frames (..), Nested (..))
 import DHCore.Dep.ScopedSelector.Principal
 import DHCore.Dep.Step (Value (..))
@@ -45,7 +45,7 @@ duplicate =
         []
         [EPack (TExists ExplicitExists (KTy TMatchability) TMatchability) (TVar (Succ Zero)) (EVar Zero), EFix (TExists ExplicitExists (KTy TMatchability) TMatchability) (EVar Zero)]
         (EApp (ELam TMatchability (ECaseMatch (EVar (Succ Zero)) TMatchability (EVar (Succ Zero)) (EVar (Succ (Succ (Succ Zero)))))) (EVar Zero))
-        (Nested frames (TyApp (TyLam KMatchability (TyCaseMatch (TyVar (EThere EHere)) (LiftedResult KMatchability) (TyVar (EThere EHere)) (TyVar (EThere (EThere (EThere EHere))))) FTyTMatchability) (TyVar EHere)))
+        (Nested frames (TyApp (TyLam KMatchability (TyCaseMatch (TyVar (EThere EHere)) (LiftedResult KMatchability) (TyVar (EThere EHere)) (TyVar (EThere (EThere (EThere EHere))))) fTyTMatchability) (TyVar EHere)))
         Apply
 
 type Returned = EUnpackPack Schema (TVar One) (EMatch Matchable) (EVar Zero)

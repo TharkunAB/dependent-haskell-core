@@ -22,21 +22,10 @@ module DHCore.Dep.Force (
 ) where
 
 import DHCore.Dep.Check (Checked (..), checkClosed)
+import DHCore.Dep.Desc (freshTm4Size)
 import DHCore.Dep.Family.Match
 import DHCore.Dep.Family.Select (SelectedAt (..))
-import DHCore.Dep.Fresh (
-    FreshCo (..),
-    FreshCos (..),
-    FreshE (..),
-    FreshEs (..),
-    FreshK (..),
-    FreshRArg (..),
-    FreshRArgs (..),
-    FreshRCo (..),
-    FreshTy (..),
-    FreshTys (..),
-    Neq (..),
- )
+import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import DHCore.Dep.Scoped (scopedKSize, scopedTySize)
 import DHCore.Dep.Sig (FieldsOf (..))
 import DHCore.Dep.Step (CastRValue (..), LamValue (..), PackedWitness (..), PrimFieldReduction (..), SameKindTag (..), Step (..), StepsTo, Value (..))
@@ -539,153 +528,8 @@ fieldsOfSize :: FieldsOf slots fs -> Int
 fieldsOfSize FieldsOfNil = 1
 fieldsOfSize (FieldsOfCons rest) = 1 + fieldsOfSize rest
 
-freshKSize :: FreshK x k -> Int
-freshKSize FKKType = 1
-freshKSize FKKUnboxed = 1
-freshKSize (FKKTy a) = 1 + freshTySize a
-freshKSize (FKKFun km k1 k2) = 1 + freshTySize km + freshKSize k1 + freshKSize k2
-
 freshTySize :: FreshTy x t -> Int
-freshTySize FTyTMatchability = 1
-freshTySize (FTyVar n) = 1 + neqSize n
-freshTySize (FTyTArr km a b) = 1 + freshTySize km + freshTySize a + freshTySize b
-freshTySize (FTyTExists k b) = 1 + freshKSize k + freshTySize b
-freshTySize (FTyTAll km k b) = 1 + freshTySize km + freshKSize k + freshTySize b
-freshTySize (FTyTPi a b) = 1 + freshTySize a + freshTySize b
-freshTySize (FTyTCoArr a b c) = 1 + freshTySize a + freshTySize b + freshTySize c
-freshTySize (FTyTCoArrR a b c) = 1 + freshTySize a + freshTySize b + freshTySize c
-freshTySize FTyTCon = 1
-freshTySize FTyTPrim = 1
-freshTySize (FTyTApp f a) = 1 + freshTySize f + freshTySize a
-freshTySize (FTyTCast t r) = 1 + freshTySize t + freshRCoSize r
-freshTySize (FTyTCo c) = 1 + freshCoSize c
-freshTySize (FTyTHidden p) = 1 + freshESize p
-freshTySize (FTyTFam ts) = 1 + freshTysSize ts
-freshTySize (FTyTPro ts fs) = 1 + freshTysSize ts + freshTysSize fs
-freshTySize (FTyTTm e) = 1 + freshESize e
-
-freshTysSize :: FreshTys x ts -> Int
-freshTysSize TysNil = 1
-freshTysSize (TysCons t ts) = 1 + freshTySize t + freshTysSize ts
-
-freshCoSize :: FreshCo x c -> Int
-freshCoSize (FCoVar n) = 1 + neqSize n
-freshCoSize (FCoCoRefl t) = 1 + freshTySize t
-freshCoSize (FCoCoSym c) = 1 + freshCoSize c
-freshCoSize (FCoCoTrans c1 c2) = 1 + freshCoSize c1 + freshCoSize c2
-freshCoSize (FCoCoFamily ts as) = 1 + freshTysSize ts + freshTysSize as
-freshCoSize (FCoCoFamilyCong cs) = 1 + freshCosSize cs
-freshCoSize (FCoCoCon cs) = 1 + freshCosSize cs
-freshCoSize (FCoCoApp c1 c2) = 1 + freshCoSize c1 + freshCoSize c2
-freshCoSize (FCoCoAppL c) = 1 + freshCoSize c
-freshCoSize (FCoCoAppR c) = 1 + freshCoSize c
-freshCoSize (FCoCoPro ts cs) = 1 + freshTysSize ts + freshCosSize cs
-freshCoSize (FCoCoStep e1 e2) = 1 + freshESize e1 + freshESize e2
-freshCoSize (FCoCoNth c) = 1 + freshCoSize c
-freshCoSize (FCoCoCaseR i k1 k2 r s ks) = 1 + freshCoSize i + freshCoSize k1 + freshCoSize k2 + freshCoSize r + freshCoSize s + freshCosSize ks
-freshCoSize (FCoCoCase r s ks) = 1 + freshCoSize r + freshCoSize s + freshCosSize ks
-freshCoSize (FCoCoCall f cs) = 1 + freshESize f + freshCosSize cs
-freshCoSize (FCoCoFieldR xs kos es rc) = 1 + freshTysSize xs + freshRArgsSize kos + freshEsSize es + freshRCoSize rc
-freshCoSize (FCoCoCoArrL rc) = 1 + freshRCoSize rc
-freshCoSize (FCoCoCoArrR rc) = 1 + freshRCoSize rc
-freshCoSize (FCoCoAllDom rc) = 1 + freshRCoSize rc
-freshCoSize (FCoCoArr km c1 c2) = 1 + freshTySize km + freshCoSize c1 + freshCoSize c2
-freshCoSize (FCoCoExists c) = 1 + freshCoSize c
-freshCoSize (FCoCoAllFunBody m f a b r) = 1 + freshTySize m + freshCoSize f + freshKSize a + freshKSize b + freshTySize r
-freshCoSize (FCoCoAllIndexDom mf m c r) = 1 + freshTySize mf + freshTySize m + freshCoSize c + freshTySize r
-freshCoSize (FCoCoAllFunFlag m f a b r) = 1 + freshTySize m + freshCoSize f + freshKSize a + freshKSize b + freshTySize r
-freshCoSize (FCoCoAll km k c) = 1 + freshTySize km + freshKSize k + freshCoSize c
-freshCoSize (FCoCoPi a c) = 1 + freshTySize a + freshCoSize c
-freshCoSize (FCoCoPiD c1 c2) = 1 + freshCoSize c1 + freshCoSize c2
-freshCoSize (FCoCoPiDom c) = 1 + freshCoSize c
-freshCoSize (FCoCoDom c) = 1 + freshCoSize c
-freshCoSize (FCoCoCod c) = 1 + freshCoSize c
-freshCoSize (FCoCoInst c arg) = 1 + freshCoSize c + freshCoSize arg
-freshCoSize (FCoCoInstR c arg) = 1 + freshCoSize c + freshCoSize arg
-freshCoSize (FCoCoCoInst c c1 c2) = 1 + freshCoSize c + freshCoSize c1 + freshCoSize c2
-freshCoSize (FCoCoGReflFun t c) = 1 + freshTySize t + freshRCoSize c
-freshCoSize (FCoCoGRefl t c) = 1 + freshTySize t + freshCoSize c
-
-freshCosSize :: FreshCos x cs -> Int
-freshCosSize CosNil = 1
-freshCosSize (CosCons c cs) = 1 + freshCoSize c + freshCosSize cs
-
-freshRCoSize :: FreshRCo x rc -> Int
-freshRCoSize (FRCoVar n) = 1 + neqSize n
-freshRCoSize (FRCoRCoRCoArrL p) = 1 + freshRCoSize p
-freshRCoSize (FRCoRCoRCoArrR p) = 1 + freshRCoSize p
-freshRCoSize (FRCoRCoRCoInst p q) = 1 + freshRCoSize p + freshRCoSize q
-freshRCoSize (FRCoRCoReplay a b p q) = 1 + freshTySize a + freshTySize b + freshESize p + freshESize q
-freshRCoSize (FRCoRCoPackPush l r p co) = 1 + freshTySize l + freshTySize r + freshESize p + freshRCoSize co
-freshRCoSize (FRCoRCoRefl t) = 1 + freshTySize t
-freshRCoSize (FRCoRCoSym r) = 1 + freshRCoSize r
-freshRCoSize (FRCoRCoTrans r1 r2) = 1 + freshRCoSize r1 + freshRCoSize r2
-freshRCoSize (FRCoRCoSub c) = 1 + freshCoSize c
-freshRCoSize (FRCoRCoNew ts) = 1 + freshTysSize ts
-freshRCoSize (FRCoRCoArr km r1 r2) = 1 + freshTySize km + freshRCoSize r1 + freshRCoSize r2
-freshRCoSize (FRCoRCoExists c) = 1 + freshRCoSize c
-freshRCoSize (FRCoRCoAll km k r) = 1 + freshTySize km + freshKSize k + freshRCoSize r
-freshRCoSize (FRCoRCoPi a r) = 1 + freshTySize a + freshRCoSize r
-freshRCoSize (FRCoRCoPiD r1 r2) = 1 + freshCoSize r1 + freshRCoSize r2
-freshRCoSize (FRCoRCoCon as) = 1 + freshRArgsSize as
-freshRCoSize (FRCoRCoApp r c) = 1 + freshRCoSize r + freshCoSize c
-freshRCoSize (FRCoRCoFunDom r) = 1 + freshRCoSize r
-freshRCoSize (FRCoRCoFunInst r e) = 1 + freshRCoSize r + freshESize e
-freshRCoSize (FRCoRCoDom r) = 1 + freshRCoSize r
-freshRCoSize (FRCoRCoCod r) = 1 + freshRCoSize r
-freshRCoSize (FRCoRCoInst r t) = 1 + freshRCoSize r + freshTySize t
-freshRCoSize (FRCoRCoInstK r t) = 1 + freshRCoSize r + freshTySize t
-freshRCoSize (FRCoRCoInstArr r t) = 1 + freshRCoSize r + freshTySize t
-freshRCoSize (FRCoRCoPiDom r) = 1 + freshRCoSize r
-freshRCoSize (FRCoRCoInstR r e) = 1 + freshRCoSize r + freshESize e
-freshRCoSize (FRCoRCoCoInst r c) = 1 + freshRCoSize r + freshCoSize c
-freshRCoSize (FRCoRCoField xs kos es r) = 1 + freshTysSize xs + freshRArgsSize kos + freshEsSize es + freshRCoSize r
-
-freshRArgsSize :: FreshRArgs x as -> Int
-freshRArgsSize RArgsNil = 1
-freshRArgsSize (RArgsCons a as) = 1 + freshRArgSize a + freshRArgsSize as
-
-freshRArgSize :: FreshRArg x a -> Int
-freshRArgSize (FRArgRANom c) = 1 + freshCoSize c
-freshRArgSize (FRArgRARep r) = 1 + freshRCoSize r
-freshRArgSize (FRArgRAPhant t1 t2) = 1 + freshTySize t1 + freshTySize t2
-
-freshESize :: FreshE x e -> Int
-freshESize FEEMatch = 1
-freshESize (FEVar n) = 1 + neqSize n
-freshESize (FEELam a b) = 1 + freshTySize a + freshESize b
-freshESize (FEELamR a b) = 1 + freshTySize a + freshESize b
-freshESize (FEEApp f e) = 1 + freshESize f + freshESize e
-freshESize (FEETLam k b) = 1 + freshKSize k + freshESize b
-freshESize (FEETApp e t) = 1 + freshESize e + freshTySize t
-freshESize (FEECoLam a b e) = 1 + freshTySize a + freshTySize b + freshESize e
-freshESize (FEECoLamR a b e) = 1 + freshTySize a + freshTySize b + freshESize e
-freshESize (FEEPack schema w e) = 1 + freshTySize schema + freshTySize w + freshESize e
-freshESize (FEEUnpack t p r b) = 1 + freshTySize t + freshESize p + freshTySize r + freshESize b
-freshESize (FEEObservedField t p q) = 1 + freshTySize t + freshESize p + freshESize q
-freshESize (FEEObservedCase t p q r arms) = 1 + freshTySize t + freshESize p + freshESize q + freshTySize r + freshEsSize arms
-freshESize (FEEPrivateField t p q) = 1 + freshTySize t + freshESize p + freshESize q
-freshESize (FEEUnpackNested t p r arms) = 1 + freshTySize t + freshESize p + freshTySize r + freshEsSize arms
-freshESize (FEEUnpackCase t p r arms) = 1 + freshTySize t + freshESize p + freshTySize r + freshEsSize arms
-freshESize (FEEUnpackPack schema w e body) = 1 + freshTySize schema + freshTySize w + freshESize e + freshESize body
-freshESize (FEECoApp f c) = 1 + freshESize f + freshCoSize c
-freshESize (FEECoAppR f c) = 1 + freshESize f + freshRCoSize c
-freshESize (FEECast e c) = 1 + freshESize e + freshCoSize c
-freshESize (FEECastR e r) = 1 + freshESize e + freshRCoSize r
-freshESize (FEECon ts xs kos es) = 1 + freshTysSize ts + freshTysSize xs + freshRArgsSize kos + freshEsSize es
-freshESize (FEECaseMatch e r m u) = 1 + freshESize e + freshTySize r + freshESize m + freshESize u
-freshESize (FEECaseLit e r as def) = 1 + freshESize e + freshTySize r + freshEsSize as + freshESize def
-freshESize (FEECase e r alts) = 1 + freshESize e + freshTySize r + freshEsSize alts
-freshESize (FEECaseR i e c r alts) = 1 + freshTySize i + freshESize e + freshCoSize c + freshTySize r + freshEsSize alts
-freshESize (FEELet a e b) = 1 + freshTySize a + freshESize e + freshESize b
-freshESize (FEEFix a e) = 1 + freshTySize a + freshESize e
-freshESize FEELit = 1
-freshESize (FEETy t) = 1 + freshTySize t
-freshESize (FEEAbsurd t c) = 1 + freshTySize t + freshCoSize c
-
-freshEsSize :: FreshEs x es -> Int
-freshEsSize EsNil = 1
-freshEsSize (EsCons e es) = 1 + freshESize e + freshEsSize es
+freshTySize (FreshTy _ p) = 1 + freshTm4Size p
 
 lookupSize :: Lookup xs i x -> Int
 lookupSize LHere = 1

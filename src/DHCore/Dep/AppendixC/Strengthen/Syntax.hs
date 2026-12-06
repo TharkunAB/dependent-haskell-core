@@ -66,14 +66,14 @@ import DHCore.Dep.Context (Insert (..), Is (..), Is2 (..), entryAt, isConSpineVa
 import DHCore.Dep.Family.Equation (FamilyRule)
 import DHCore.Dep.Family.Select (SelectedAt)
 import DHCore.Dep.Fresh (
-    FreshCo (..),
-    FreshE (..),
+    FreshCo,
+    FreshE,
     FreshEs,
     FreshK,
-    FreshRArg (..),
+    FreshRArg,
     FreshRCo,
     FreshRepl (..),
-    FreshTy (..),
+    FreshTy,
     FreshTys,
     adjacentShiftCo,
     adjacentShiftE,
@@ -83,6 +83,9 @@ import DHCore.Dep.Fresh (
     adjacentShiftRCo,
     adjacentShiftTy,
     adjacentShiftTys,
+    fCoCoRefl,
+    fEETy,
+    fRArgRANom,
     freshDummy,
     freshShiftedTy,
     freshSubstTy,
@@ -190,7 +193,7 @@ dummyRepl = cohEvidence (RANom (CoRefl unitBody)) (ETy unitBody)
 
 -- | 'DummyRepl' is fresh at every index.
 freshDummyRepl :: FreshRepl x DummyRepl
-freshDummyRepl = FreshRepl freshDummy (FRArgRANom (FCoCoRefl freshDummy)) (FEETy freshDummy)
+freshDummyRepl = FreshRepl freshDummy (fRArgRANom (fCoCoRefl freshDummy)) (fEETy freshDummy)
 
 -- | 'shiftKind' at any cutoff is injective.
 shiftKindInj :: foreach (c :: Nat) (k1 :: Kind) (k2 :: Kind) -> shiftKind c k1 :~: shiftKind c k2 -> k1 :~: k2

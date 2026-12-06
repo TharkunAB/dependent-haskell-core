@@ -13,7 +13,7 @@ import DHCore.Dep.Context (Insert (..), Is (..), NoCoer (..), Relax (..))
 import DHCore.Dep.EraseThm.Step (RStep (..), eraseTerm)
 import DHCore.Dep.Family.Pattern (FamilyMode (..))
 import DHCore.Dep.Force (coSize, derivSize, kindSize, rcoSize, runtimeTypeSize)
-import DHCore.Dep.Fresh (FreshCo (..), FreshE (..), FreshK (..), FreshRCo (..), FreshTy (..), FreshTys (..), Neq (..))
+import DHCore.Dep.Fresh (Neq (..), fCoCoRefl, fEEMatch, fEETApp, fEETLam, fKKType, fRCoRCoNew, fTyTCon, fTyTMatchability, fTyTTm, fTyVar, fTysNil)
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..))
 import DHCore.Dep.Par (ParNom (..), ParRep (..), ParRoleArgs (..), ParsNom (..))
@@ -253,7 +253,7 @@ testStrengthen =
                 []
                 (EMatch Matchable)
                 InsZ
-                FEEMatch
+                (fEEMatch Matchable)
                 dInBad of
                 StrengthenedTy (Is e0) (Is a0) Refl Refl d0 ->
                     e0 == EMatch Matchable && a0 == TMatchability && derivSize d0 > 0
@@ -266,7 +266,7 @@ testStrengthen =
                 []
                 TMatchability
                 InsZ
-                FTyTMatchability
+                fTyTMatchability
                 hkInBad of
                 StrengthenedKind (Is t0) (Is k0) Refl Refl hk0 ->
                     t0 == TMatchability && k0 == KType && kindSize hk0 > 0
@@ -279,7 +279,7 @@ testStrengthen =
                 []
                 (CoRefl TMatchability)
                 InsZ
-                (FCoCoRefl FTyTMatchability)
+                (fCoCoRefl fTyTMatchability)
                 coInTy of
                 StrengthenedCo (Is c0) (Is l0) (Is r0) Refl Refl Refl _ ->
                     c0 == CoRefl TMatchability && l0 == TMatchability && r0 == TMatchability
@@ -292,7 +292,7 @@ testStrengthen =
                 []
                 (RCoNew (Succ Zero) [])
                 InsZ
-                (FRCoRCoNew TysNil)
+                (fRCoRCoNew (Succ Zero) fTysNil)
                 rcoInTy of
                 StrengthenedRCo (Is rco0) (Is l0) (Is r0) Refl Refl Refl d0 ->
                     rco0 == RCoNew (Succ Zero) [] && l0 == TCon (Succ Zero) && r0 == TCon Zero && rcoSize d0 > 0
@@ -316,7 +316,7 @@ testStrengthen =
                 []
                 (ETApp (ETLam KType (EMatch Matchable)) TMatchability)
                 (InsZ :: Insert Zero (EType KType) [] [EType KType])
-                (FEETApp (FEETLam FKKType FEEMatch) FTyTMatchability)
+                (fEETApp (fEETLam fKKType (fEEMatch Matchable)) fTyTMatchability)
                 (STBeta :: Step AgeSig [EType KType] (ETApp (ETLam KType (EMatch Matchable)) TMatchability) (EMatch Matchable)) of
                 StrengthenedStep (Is _) (Is e0') Refl Refl STBeta -> e0' == EMatch Matchable
      in tyOk && hkOk && coOk && rcoOk && ctxOk && stOk
@@ -326,7 +326,7 @@ testScoping :: Bool
 testScoping =
     let pre11cOk = derivSize unscopedExprTyped > 0 && isNothing (I.elaborateE Zero Zero unscopedExpr)
         dOpen :: HasType AgeSig [EType KType] (ELam (TVar Zero) (EVar Zero)) (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))
-        dOpen = TyLam (KVarT EHere) (TyVar EHere) (FTyVar (NeqLt ltZeroSucc))
+        dOpen = TyLam (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
         rtOk =
             scopedRTermSize
                 ( eraseTermScoped
@@ -366,8 +366,8 @@ testDeterminacy =
         hk2 = KCon LHere
         kOk = case kindUnique hk1 hk2 of Refl -> True
         d1, d2 :: HasType AgeSig [EType KType] (ELam (TVar Zero) (EVar Zero)) (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))
-        d1 = TyLam (KVarT EHere) (TyVar EHere) (FTyVar (NeqLt ltZeroSucc))
-        d2 = TyLam (KVarT EHere) (TyVar EHere) (FTyVar (NeqLt ltZeroSucc))
+        d1 = TyLam (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
+        d2 = TyLam (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
         tOk = case tyUnique d1 d2 of Refl -> True
         c1, c2 :: CoHas AgeSig [] (CoRefl (TCon Zero)) (TCon Zero) (TCon Zero)
         c1 = CRefl
@@ -390,7 +390,7 @@ testOpenEval =
                 nc :: NoCoer [EType KType]
                 nc = irrelNoCoer io
                 dOpenId :: HasType AgeSig [EType KType] (ELam (TVar Zero) (EVar Zero)) (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))
-                dOpenId = TyLam (KVarT EHere) (TyVar EHere) (FTyVar (NeqLt ltZeroSucc))
+                dOpenId = TyLam (KVarT EHere) (TyVar EHere) (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
                 cfArrOk =
                     case canonicalForms
                         [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkNewDecl [] (TCon Zero)]
@@ -459,7 +459,7 @@ testOpenEval =
                         ( TyTLam
                             WfKType
                             (KArr (KTm TyMatch Refl) (KVarT (EThere EHere)) (KVarT (EThere EHere)))
-                            (TyLam (KVarT (EThere EHere)) (TyVar EHere) (FTyVar (NeqLt ltZeroSucc)))
+                            (TyLam (KVarT (EThere EHere)) (TyVar EHere) (fTyVar (Succ (Succ Zero)) (NeqLt ltZeroSucc)))
                         )
                         (KVarT EHere)
                 progStepOk =
@@ -822,7 +822,7 @@ testValueTypes =
                 []
                 (ELam TMatchability (EVar Zero))
                 BVLam
-                (TyLam KMatchability (TyVar EHere) FTyTMatchability) of
+                (TyLam KMatchability (TyVar EHere) fTyTMatchability) of
                 VTArr -> True
         vtLamRUnusedOk =
             case bareValueType
@@ -982,10 +982,10 @@ testCongruence =
         ltAll =
             LTAll
                 (KTm TyMatch Refl)
-                (FTyTTm FEEMatch)
+                (fTyTTm (fEEMatch Unmatchable))
                 WfKType
-                FKKType
-                (LTArr (KTm TyMatch Refl) (FTyTTm FEEMatch) LTVarHit (LTClosed (FTyVar (NeqGt ltZeroSucc))))
+                fKKType
+                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc))))
         allOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
@@ -1022,8 +1022,8 @@ testCongruence =
             LTApp
                 (Is KType)
                 (KApp (KCon (LThere LHere)) (KVarT EHere) TRKType)
-                FKKType
-                (LTClosed FTyTCon)
+                fKKType
+                (LTClosed (fTyTCon (Succ Zero)))
                 LTVarHit
         appOk =
             case liftCoZero
@@ -1065,9 +1065,9 @@ testCongruence =
         ltEx =
             LTExists
                 WfKType
-                FKKType
+                fKKType
                 (KArr (KTm TyMatch Refl) (KVarT (EThere EHere)) (KVarT EHere))
-                (LTArr (KTm TyMatch Refl) (FTyTTm FEEMatch) LTVarHit (LTClosed (FTyVar (NeqGt ltZeroSucc))))
+                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) LTVarHit (LTClosed (fTyVar Zero (NeqGt ltZeroSucc))))
         exOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
@@ -1088,9 +1088,9 @@ testCongruence =
             LTPi
                 Refl
                 KMatchability
-                FTyTMatchability
+                fTyTMatchability
                 (KArr (KTm TyMatch Refl) (KVarT (EThere EHere)) KMatchability)
-                (LTArr (KTm TyMatch Refl) (FTyTTm FEEMatch) LTVarHit (LTClosed FTyTMatchability))
+                (LTArr (KTm TyMatch Refl) (fTyTTm (fEEMatch Unmatchable)) LTVarHit (LTClosed fTyTMatchability))
         piOk =
             case liftCoZero
                 [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]
@@ -1107,7 +1107,7 @@ testCongruence =
                 LiftedCo (Is eta) dco ->
                     eta == CoPi Specified Specified TMatchability (CoArr (TTm (EMatch Unmatchable)) (CoVar (Succ Zero)) (CoRefl TMatchability))
                         && coSize dco > 0
-        ltPro = LTPro (Is Zero) (Is (Succ Zero)) (Is []) (Is [TVar Zero]) TysNil (LTysCons LTVarHit LTysNil)
+        ltPro = LTPro (Is Zero) (Is (Succ Zero)) (Is []) (Is [TVar Zero]) fTysNil (LTysCons LTVarHit LTysNil)
         retOk =
             case liftCoZeroRet
                 [MkDecl [] [MkCon [], MkCon [SField (TCon Zero)]], MkDecl [KType] [MkCon [SField (TVar Zero)]], MkFamilyDecl [KType] OpenEquations []]

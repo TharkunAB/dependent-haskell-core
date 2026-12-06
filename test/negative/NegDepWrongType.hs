@@ -5,7 +5,7 @@
 -- A second-kernel derivation that gives @/\(a :: Type). \(x :: a). x@ a wrong type.
 module NegDepWrongType where
 
-import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
+import DHCore.Dep.Fresh (Neq (..), fTyVar)
 import DHCore.Dep.Syntax (Expr (..), Kind (..), MatchFlag (..), Ty (..))
 import DHCore.Dep.Typing
 import Data.Nat.Dependent (Nat (..))
@@ -25,5 +25,5 @@ wrong =
         ( TyLam
             (KVarT EHere)
             (TyVar EHere :: HasType sig [ETerm (TVar Zero), EType KType] (EVar Zero) (TVar (Succ Zero)))
-            (FTyVar (NeqLt ltZeroSucc))
+            (fTyVar (Succ Zero) (NeqLt ltZeroSucc))
         )

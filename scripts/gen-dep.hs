@@ -10,10 +10,7 @@ Usage:
 module Main (main) where
 
 import Control.Monad (forM_)
-import GenDep.Fresh (renderEq, renderFresh, renderScoped)
-import GenDep.Indexed (renderIndexed, renderIndexedFixed, renderIndexedOperations, renderIndexedParams)
-import GenDep.Lemmas (renderLemmas)
-import GenDep.Params (renderParams)
+import GenDep.Indexed (renderIndexed, renderIndexedFixed, renderIndexedOperations, renderIndexedParams, renderScoped)
 import System.Directory (createDirectoryIfMissing)
 import System.Environment (getArgs)
 import System.Exit (die)
@@ -22,11 +19,7 @@ import System.FilePath (takeDirectory)
 -- | Ordered table of generator targets: name, output path, and renderer.
 targets :: [(String, FilePath, String)]
 targets =
-    [ ("lemmas", "src/DHCore/Dep/Lemmas.hs", renderLemmas)
-    , ("fresh", "src/DHCore/Dep/Fresh.hs", renderFresh)
-    , ("eq", "src/DHCore/Dep/Eq.hs", renderEq)
-    , ("scoped", "src/DHCore/Dep/Scoped.hs", renderScoped)
-    , ("params", "src/DHCore/Dep/Params.hs", renderParams)
+    [ ("scoped", "src/DHCore/Dep/Scoped.hs", renderScoped)
     , ("indexed", "src/DHCore/Dep/Indexed.hs", renderIndexed)
     , ("indexed-fixed", "src/DHCore/Dep/Indexed/Fixed.hs", renderIndexedFixed)
     , ("indexed-operations", "src/DHCore/Dep/Indexed/Operations.hs", renderIndexedOperations)
