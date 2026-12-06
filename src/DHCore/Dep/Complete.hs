@@ -1315,8 +1315,8 @@ completeSlotRoleEnv sig rt rs (SEx (KFun m k1 k2) : _) env1 env2 _ _ _ _ _ _ sl 
         ( joinNomNode
             (Succ (Succ Zero))
             Zero
-            [UNom (eraseTy (TTm (EMatch Unmatchable))), eraseKind (substParamsKindD Zero env1 (KFun m k1 k2)), UBind (eraseTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))]
-            [UNom (eraseTy (TTm (EMatch Unmatchable))), eraseKind (substParamsKindD Zero env2 (KFun m k1 k2)), UBind (eraseTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))]
+            [UNom (eraseTy (TTm (EMatch Unmatchable))), eraseKind (substParamsKindD Zero env1 (KFun m k1 k2)), UBind (eraseTy unitBody)]
+            [UNom (eraseTy (TTm (EMatch Unmatchable))), eraseKind (substParamsKindD Zero env2 (KFun m k1 k2)), UBind (eraseTy unitBody)]
             (ACons2 joinNomRefl (ACons2 (joinRoleSubstParamsKind sig rt rs env1 env2 (KFun m k1 k2) sl ja (RKFun rm rk1 rk2)) (ACons2 joinNomRefl ANil2)))
         )
 completeSlotRoleEnv sig rt rs (SEx KType : slots) env1 env2 (x1 : xs1) (x2 : xs2) kos1 kos2 es1 es2 sl (RSEx _ rest) (SAExTThere sa) ja Refl eqEs eq1 eq2 =

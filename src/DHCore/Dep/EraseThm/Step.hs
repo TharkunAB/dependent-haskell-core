@@ -43,7 +43,7 @@ module DHCore.Dep.EraseThm.Step (
     stepTarget (..),
 ) where
 
-import DHCore.Dep.Context (Is (..), Is2 (..), lookupVal)
+import DHCore.Dep.Context (Is (..), Is2 (..), lookupEntryUnique, lookupVal)
 import DHCore.Dep.Ends (conPushTy (..), kpushEs (..), kpushKos (..), kpushNextEq (..), kpushParams (..), kpushXs (..), pushEsOrdR (..), pushKosOrdR (..), pushXsOrdR (..))
 import DHCore.Dep.EraseThm.Runtime
 import DHCore.Dep.EraseThm.RuntimeLemmas (shiftInstRTerm, shiftInstRTerms, shiftShiftRTerm, substSubstRTerm, substSubstRTerms)
@@ -495,11 +495,6 @@ thickNothingEq (Succ c) (Succ x) eq = case maybeSuccNothing (thick c x) eq of
   where
     maybeSuccNothing :: foreach (m :: Maybe Nat) -> maybeSucc m :~: Nothing -> m :~: Nothing
     maybeSuccNothing Nothing Refl = Refl
-
--- | Uniqueness of context entry lookup at the same index.
-lookupEntryUnique :: LookupEntry g x e1 -> LookupEntry g x e2 -> e1 :~: e2
-lookupEntryUnique EHere EHere = Refl
-lookupEntryUnique (EThere l1) (EThere l2) = case lookupEntryUnique l1 l2 of Refl -> Refl
 
 -- | Refute @thick c x = Nothing@ when @c@ is irrelevant and @x@ is not.
 thickNotIrrelEq ::

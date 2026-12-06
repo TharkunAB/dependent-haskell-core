@@ -62,7 +62,7 @@ forgetUnreflects (t : ts) = case forgetUnreflect t of Refl -> case forgetUnrefle
 
 -- | The dummy type has the same projection in every telescope.
 data UnitAt (s :: Scope) where
-    UnitAt :: foreach (t :: Ty s) -> forgetTy t :~: (R.TAll (R.TTm (R.EMatch R.Unmatchable)) R.KType (R.TArr (R.TTm (R.EMatch R.Unmatchable)) (R.TVar Zero) (R.TVar Zero))) -> UnitAt s
+    UnitAt :: foreach (t :: Ty s) -> forgetTy t :~: R.unitBody -> UnitAt s
 
 unitAt :: forall {d :: Nat} {n :: Nat}. UnitAt (Bounds d n)
 unitAt = UnitAt (TAll (TTm (EMatch R.Unmatchable)) KType (TArr (TTm (EMatch R.Unmatchable)) (TVar FZ) (TVar FZ))) Refl

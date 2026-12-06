@@ -313,13 +313,13 @@ argCoShift _ (ArgTy _) = Refl
 argCoShift _ (ArgCo _) = Refl
 
 -- | Shifting keeps a type entry at position @x@ a type entry.
-typeEntryShift :: foreach (ts :: List Arg) (x :: Nat) -> argCo (argAt ts x) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) -> argCo (argAt (shiftArgs Zero ts) x) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+typeEntryShift :: foreach (ts :: List Arg) (x :: Nat) -> argCo (argAt ts x) :~: (CoRefl unitBody) -> argCo (argAt (shiftArgs Zero ts) x) :~: (CoRefl unitBody)
 typeEntryShift ts x te = case shiftArgCoAt Zero ts x of
     Refl -> case te of
         Refl -> Refl
 
 -- | An environment of type entries has no coercion entry.
-argCoTyArgs :: foreach (ts :: List Ty) (x :: Nat) -> argCo (argAt (tyArgs ts) x) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+argCoTyArgs :: foreach (ts :: List Ty) (x :: Nat) -> argCo (argAt (tyArgs ts) x) :~: (CoRefl unitBody)
 argCoTyArgs [] _ = Refl
 argCoTyArgs (_ : _) Zero = Refl
 argCoTyArgs (_ : ts) (Succ x) = argCoTyArgs ts x
@@ -436,26 +436,26 @@ to @d@, if the entry at @d@ is a type entry.
 -}
 substCoVarBelowDec ::
     foreach (d :: Nat) (e0 :: Expr) (ts :: List Arg) (x :: Nat) ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
-    substCo d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (coVarBelow (Succ d) ts x) :~: coVarBelow d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) x
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
+    substCo d (cohRepl (CoRefl unitBody) e0) (coVarBelow (Succ d) ts x) :~: coVarBelow d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) x
 substCoVarBelowDec d e0 ts x te = substCoVarBelowDecStep d e0 ts x (ltNat x d) (ltNat x (Succ d)) Refl Refl te
 
 substCoVarBelowDecStep ::
     foreach (d :: Nat) (e0 :: Expr) (ts :: List Arg) (x :: Nat) (b1 :: Bool) (b2 :: Bool) ->
     ltNat x d :~: b1 ->
     ltNat x (Succ d) :~: b2 ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
-    substCo d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (coVarBelowFlag b2 ts x)
-        :~: coVarBelowFlag b1 (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) x
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
+    substCo d (cohRepl (CoRefl unitBody) e0) (coVarBelowFlag b2 ts x)
+        :~: coVarBelowFlag b1 (substArgs d (cohRepl (CoRefl unitBody) e0) ts) x
 substCoVarBelowDecStep d _ _ x True True eq1 _ _ = case ltNatToLT x d eq1 of
     lt -> case thickLt d x lt of
         Refl -> Refl
 substCoVarBelowDecStep d e0 ts x False True eq1 eq2 te = case ltNatEq d x eq1 eq2 of
     Refl -> case thickEq x of
-        Refl -> case substArgCoAt d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts x of
+        Refl -> case substArgCoAt d (cohRepl (CoRefl unitBody) e0) ts x of
             Refl -> case te of
                 Refl -> Refl
-substCoVarBelowDecStep d e0 ts x False False _ _ _ = case substArgCoAt d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts x of
+substCoVarBelowDecStep d e0 ts x False False _ _ _ = case substArgCoAt d (cohRepl (CoRefl unitBody) e0) ts x of
     Refl -> Refl
 substCoVarBelowDecStep d _ _ x True False eq1 eq2 _ = case ltNatTrue x (Succ d) (ltSuccR (ltNatToLT x d eq1)) of
     eqT -> case eqT of
@@ -480,26 +480,26 @@ to @d@, if the entry at @d@ is a type entry.
 -}
 substRCoVarBelowDec ::
     foreach (d :: Nat) (e0 :: Expr) (ts :: List Arg) (x :: Nat) ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
-    substRCo d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (rcoVarBelow (Succ d) ts x) :~: rcoVarBelow d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) x
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
+    substRCo d (cohRepl (CoRefl unitBody) e0) (rcoVarBelow (Succ d) ts x) :~: rcoVarBelow d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) x
 substRCoVarBelowDec d e0 ts x te = substRCoVarBelowDecStep d e0 ts x (ltNat x d) (ltNat x (Succ d)) Refl Refl te
 
 substRCoVarBelowDecStep ::
     foreach (d :: Nat) (e0 :: Expr) (ts :: List Arg) (x :: Nat) (b1 :: Bool) (b2 :: Bool) ->
     ltNat x d :~: b1 ->
     ltNat x (Succ d) :~: b2 ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
-    substRCo d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (rcoVarBelowFlag b2 ts x)
-        :~: rcoVarBelowFlag b1 (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) x
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
+    substRCo d (cohRepl (CoRefl unitBody) e0) (rcoVarBelowFlag b2 ts x)
+        :~: rcoVarBelowFlag b1 (substArgs d (cohRepl (CoRefl unitBody) e0) ts) x
 substRCoVarBelowDecStep d _ _ x True True eq1 _ _ = case ltNatToLT x d eq1 of
     lt -> case thickLt d x lt of
         Refl -> Refl
 substRCoVarBelowDecStep d e0 ts x False True eq1 eq2 te = case ltNatEq d x eq1 eq2 of
     Refl -> case thickEq x of
-        Refl -> case substArgCoAt d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts x of
+        Refl -> case substArgCoAt d (cohRepl (CoRefl unitBody) e0) ts x of
             Refl -> case te of
                 Refl -> Refl
-substRCoVarBelowDecStep d e0 ts x False False _ _ _ = case substArgCoAt d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts x of
+substRCoVarBelowDecStep d e0 ts x False False _ _ _ = case substArgCoAt d (cohRepl (CoRefl unitBody) e0) ts x of
     Refl -> Refl
 substRCoVarBelowDecStep d _ _ x True False eq1 eq2 _ = case ltNatTrue x (Succ d) (ltSuccR (ltNatToLT x d eq1)) of
     eqT -> case eqT of
@@ -1224,32 +1224,32 @@ substParamsInstVar4 ::
     foreach (v :: VarSort) (d :: Nat) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (ts :: List Arg) ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
     foreach (x :: Nat) ->
-    substTm4 d (toDescRepl (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0)) (substParamsVar4 v (Succ d) ts x)
-        :~: substParamsVar4 v d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) x
+    substTm4 d (toDescRepl (cohRepl (CoRefl unitBody) e0)) (substParamsVar4 v (Succ d) ts x)
+        :~: substParamsVar4 v d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) x
 substParamsInstVar4 VTy d e0 _ ts _ x =
-    case toSubstTy d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (argTy (argAt ts x)) of
-        Refl -> case substArgTyAt d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts x of Refl -> Refl
+    case toSubstTy d (cohRepl (CoRefl unitBody) e0) (argTy (argAt ts x)) of
+        Refl -> case substArgTyAt d (cohRepl (CoRefl unitBody) e0) ts x of Refl -> Refl
 substParamsInstVar4 VCo d e0 _ ts te x =
-    case toSubstCo d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (coVarBelow (Succ d) ts x) of
+    case toSubstCo d (cohRepl (CoRefl unitBody) e0) (coVarBelow (Succ d) ts x) of
         Refl -> case substCoVarBelowDec d e0 ts x te of Refl -> Refl
 substParamsInstVar4 VRCo d e0 _ ts te x =
-    case toSubstRCo d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (rcoVarBelow (Succ d) ts x) of
+    case toSubstRCo d (cohRepl (CoRefl unitBody) e0) (rcoVarBelow (Succ d) ts x) of
         Refl -> case substRCoVarBelowDec d e0 ts x te of Refl -> Refl
 substParamsInstVar4 VEx d e0 ur ts _ x =
-    case toSubstE d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (unreflect (argTy (argAt ts x))) of
-        Refl -> case substUnreflect d (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e0 (argTy (argAt ts x)) ur of
-            Refl -> case substArgTyAt d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts x of Refl -> Refl
+    case toSubstE d (cohRepl (CoRefl unitBody) e0) (unreflect (argTy (argAt ts x))) of
+        Refl -> case substUnreflect d (RANom (CoRefl unitBody)) e0 (argTy (argAt ts x)) ur of
+            Refl -> case substArgTyAt d (cohRepl (CoRefl unitBody) e0) ts x of Refl -> Refl
 
 substParamsInstTm4 ::
     foreach (d :: Nat) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (ts :: List Arg) ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
     foreach (t :: Tm4 SynTag) ->
-    substTm4 d (toDescRepl (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0)) (substParamsTm4 (Succ d) ts t)
-        :~: substParamsTm4 d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) t
+    substTm4 d (toDescRepl (cohRepl (CoRefl unitBody) e0)) (substParamsTm4 (Succ d) ts t)
+        :~: substParamsTm4 d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) t
 substParamsInstTm4 d e0 ur ts te (DVar v x) = substParamsInstVar4 v d e0 ur ts te x
 substParamsInstTm4 d e0 ur ts te (DCon _ as) = case substParamsInstArgs4 d e0 ur ts te as of Refl -> Refl
 
@@ -1257,10 +1257,10 @@ substParamsInstTms4 ::
     foreach (d :: Nat) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (ts :: List Arg) ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
     foreach (us :: List (Tm4 SynTag)) ->
-    substTms4 d (toDescRepl (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0)) (substParamsTms4 (Succ d) ts us)
-        :~: substParamsTms4 d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) us
+    substTms4 d (toDescRepl (cohRepl (CoRefl unitBody) e0)) (substParamsTms4 (Succ d) ts us)
+        :~: substParamsTms4 d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) us
 substParamsInstTms4 _ _ _ _ _ [] = Refl
 substParamsInstTms4 d e0 ur ts te (t : us) = case substParamsInstTm4 d e0 ur ts te t of
     Refl -> case substParamsInstTms4 d e0 ur ts te us of Refl -> Refl
@@ -1269,16 +1269,16 @@ substParamsInstArg4 ::
     foreach (d :: Nat) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (ts :: List Arg) ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
     foreach (a :: Arg4 SynTag) ->
-    substArg4 d (toDescRepl (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0)) (substParamsArg4 (Succ d) ts a)
-        :~: substParamsArg4 d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) a
+    substArg4 d (toDescRepl (cohRepl (CoRefl unitBody) e0)) (substParamsArg4 (Succ d) ts a)
+        :~: substParamsArg4 d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) a
 substParamsInstArg4 d e0 ur ts te (AOne t) = case substParamsInstTm4 d e0 ur ts te t of Refl -> Refl
 substParamsInstArg4 d e0 ur ts te (AMany us) = case substParamsInstTms4 d e0 ur ts te us of Refl -> Refl
 substParamsInstArg4 d e0 ur ts te (AUnder a) =
-    case toShiftRepl Zero (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) of
-        Refl -> case shiftCohRepl Zero (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0 of
-            Refl -> case shiftSubstArgs Zero d LEZero (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts of
+    case toShiftRepl Zero (cohRepl (CoRefl unitBody) e0) of
+        Refl -> case shiftCohRepl Zero (CoRefl unitBody) e0 of
+            Refl -> case shiftSubstArgs Zero d LEZero (cohRepl (CoRefl unitBody) e0) ts of
                 Refl ->
                     case substParamsInstArg4 (Succ d) (shiftE Zero e0) (shiftUR Zero e0 ur) (ArgTy (TVar Zero) : shiftArgs Zero ts) (typeEntryShift ts d te) a of
                         Refl -> Refl
@@ -1287,10 +1287,10 @@ substParamsInstArgs4 ::
     foreach (d :: Nat) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (ts :: List Arg) ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
     foreach (as :: List (Arg4 SynTag)) ->
-    substArgs4 d (toDescRepl (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0)) (substParamsArgs4 (Succ d) ts as)
-        :~: substParamsArgs4 d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) as
+    substArgs4 d (toDescRepl (cohRepl (CoRefl unitBody) e0)) (substParamsArgs4 (Succ d) ts as)
+        :~: substParamsArgs4 d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) as
 substParamsInstArgs4 _ _ _ _ _ [] = Refl
 substParamsInstArgs4 d e0 ur ts te (a : as) = case substParamsInstArg4 d e0 ur ts te a of
     Refl -> case substParamsInstArgs4 d e0 ur ts te as of Refl -> Refl
@@ -1300,17 +1300,17 @@ substParamsInstDK ::
     foreach (d :: Nat) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (ts :: List Arg) ->
-    argCo (argAt ts d) :~: (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) ->
+    argCo (argAt ts d) :~: (CoRefl unitBody) ->
     foreach (t :: Kind) ->
-    substKind d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (substParamsKindD (Succ d) ts t)
-        :~: substParamsKindD d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) t
+    substKind d (cohRepl (CoRefl unitBody) e0) (substParamsKindD (Succ d) ts t)
+        :~: substParamsKindD d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) t
 substParamsInstDK d e0 ur ts te t =
     toDescKInj
-        (substKind d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (substParamsKindD (Succ d) ts t))
-        (substParamsKindD d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) t)
-        ( case toSubstK d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) (substParamsKindD (Succ d) ts t) of
+        (substKind d (cohRepl (CoRefl unitBody) e0) (substParamsKindD (Succ d) ts t))
+        (substParamsKindD d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) t)
+        ( case toSubstK d (cohRepl (CoRefl unitBody) e0) (substParamsKindD (Succ d) ts t) of
             Refl -> case toSubstParamsDK (Succ d) ts t of
-                Refl -> case toSubstParamsDK d (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) ts) t of
+                Refl -> case toSubstParamsDK d (substArgs d (cohRepl (CoRefl unitBody) e0) ts) t of
                     Refl -> substParamsInstTm4 d e0 ur ts te (toDescK t)
         )
 

@@ -85,10 +85,11 @@ import GHC.List (List)
 
 {- Note [Erased coercion marker]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-The marker in eraseTy, eraseE, conArgsUOrd and eraseInstCo is the closed value
-of nthU [] Zero. Keep the constructor form in these equations. At -O2,
-using nthU here can prevent the compiler from exporting the recursive
-erasure equations needed by the substitution proofs.
+The marker in 'eraseTy', 'eraseE', and 'conArgsUOrd' is the closed value
+of 'uBullet'. Keep the constructor form in these equations. A nullary
+definition in a source-table equation prevents the compiler from
+exporting the recursive erasure equations needed by the substitution
+proofs.
 -}
 
 {- Note [Erased terms]
@@ -1072,12 +1073,11 @@ eraseDemandArms ::
     openU (eraseTy w) payload (UCase (UVar Zero) (shiftUs Zero (eraseEs arms)))
         :~: UCase payload (eraseEs (substEs Zero (typeRepl w) arms))
 eraseDemandArms w payload arms =
-    let co = CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
-     in case eraseSubstEs Zero (RANom co) (unreflect w) arms of
-            Refl -> case eraseUnreflect w of
-                Refl -> case shiftSubstUs Zero Zero LEZero (eraseTy w) (eraseEs arms) of
-                    Refl -> case substShiftUs Zero payload (substUs Zero (eraseTy w) (eraseEs arms)) of
-                        Refl -> Refl
+    case eraseSubstEs Zero (RANom (CoRefl unitBody)) (unreflect w) arms of
+        Refl -> case eraseUnreflect w of
+            Refl -> case shiftSubstUs Zero Zero LEZero (eraseTy w) (eraseEs arms) of
+                Refl -> case substShiftUs Zero payload (substUs Zero (eraseTy w) (eraseEs arms)) of
+                    Refl -> Refl
 
 -- | Erasing the typed opening substitutes the payload after the witness.
 eraseOpenPackBody ::
@@ -1085,11 +1085,10 @@ eraseOpenPackBody ::
     eraseE (openPackBody w payload body)
         :~: substU Zero (eraseE payload) (substU (Succ Zero) (shiftU Zero (eraseTy w)) (eraseE body))
 eraseOpenPackBody w payload body =
-    let co = CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
-     in case eraseSubstE Zero (RANom co) payload (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) body) of
-            Refl -> case underE Zero (RANom co) (unreflect w) body of
-                Refl -> case eraseUnreflect w of
-                    Refl -> Refl
+    case eraseSubstE Zero (RANom (CoRefl unitBody)) payload (substE (Succ Zero) (shiftRepl Zero (typeRepl w)) body) of
+        Refl -> case underE Zero (RANom (CoRefl unitBody)) (unreflect w) body of
+            Refl -> case eraseUnreflect w of
+                Refl -> Refl
 
 -- | Shift the entries on both sides of an insertion.
 shiftInsertU ::
@@ -1384,7 +1383,7 @@ eraseSubstParamsList ts us = case eraseSubstParamsListD Zero (tyArgs ts) us of
 eraseInstTy ::
     foreach (b :: Ty) (t :: Ty) ->
     eraseTy (instTy b t) :~: substU Zero (eraseTy t) (eraseTy b)
-eraseInstTy b t = case eraseSubstTy Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect t) b of
+eraseInstTy b t = case eraseSubstTy Zero (RANom (CoRefl unitBody)) (unreflect t) b of
     Refl -> case eraseUnreflect t of
         Refl -> Refl
 
@@ -1392,40 +1391,18 @@ eraseInstTy b t = case eraseSubstTy Zero (RANom (CoRefl (TAll (TTm (EMatch Unmat
 eraseInstTm ::
     foreach (b :: Ty) (e :: Expr) ->
     eraseTy (instTm b e) :~: substU Zero (eraseE e) (eraseTy b)
-eraseInstTm b e = eraseSubstTy Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e b
+eraseInstTm b e = eraseSubstTy Zero (RANom (CoRefl unitBody)) e b
 
 -- | Erasure of 'instCo' matches 'substU' with bullet.
 eraseInstCo ::
     foreach (b :: Ty) (co :: Co) ->
-    eraseTy (instCo b co)
-        :~: substU
-                Zero
-                ( UNode
-                    (Succ (Succ Zero))
-                    Zero
-                    [ UNom (UCon Zero (Succ Zero) [])
-                    , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-                    , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
-                    ]
-                )
-                (eraseTy b)
-eraseInstCo b co = eraseSubstTy Zero (RANom co) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) b
+    eraseTy (instCo b co) :~: substU Zero uBullet (eraseTy b)
+eraseInstCo b co = eraseSubstTy Zero (RANom co) (ETy unitBody) b
 
 eraseInstRCo ::
     foreach (b :: Ty) (co :: RCo) ->
-    eraseTy (instRCo b co)
-        :~: substU
-                Zero
-                ( UNode
-                    (Succ (Succ Zero))
-                    Zero
-                    [ UNom (UCon Zero (Succ Zero) [])
-                    , UNode (Succ (Succ (Succ (Succ (Succ (Succ Zero)))))) Zero []
-                    , UBind (UNode (Succ Zero) Zero [UVisibility VisibleClass, UNom (UCon Zero (Succ Zero) []), UVar Zero, UBind (UVar (Succ Zero))])
-                    ]
-                )
-                (eraseTy b)
-eraseInstRCo b co = eraseSubstTy Zero (RARep co) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) b
+    eraseTy (instRCo b co) :~: substU Zero uBullet (eraseTy b)
+eraseInstRCo b co = eraseSubstTy Zero (RARep co) (ETy unitBody) b
 
 -- | Erasure commutes with curried type application to a list of arguments.
 eraseApplyTyArgs ::
@@ -1656,11 +1633,10 @@ eraseOuterDemand ::
     openU (eraseTy w) x (UOpen (UVar Zero) (UCase (UVar Zero) (shiftUs Zero (shiftUs (Succ Zero) (eraseEs arms)))))
         :~: UOpen x (UCase (UVar Zero) (shiftUs Zero (eraseEs (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms))))
 eraseOuterDemand w x arms =
-    let co = RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
-     in case shiftCohEvidence Zero co (unreflect w) of
-            Refl -> case eraseSubstEs (Succ Zero) (shiftRArg Zero co) (shiftE Zero (unreflect w)) arms of
-                Refl -> case eraseShiftE Zero (unreflect w) of
-                    Refl -> case eraseUnreflect w of Refl -> outerDemandBeta (eraseTy w) x (eraseEs arms)
+    case shiftCohEvidence Zero (RANom (CoRefl unitBody)) (unreflect w) of
+        Refl -> case eraseSubstEs (Succ Zero) (shiftRArg Zero (RANom (CoRefl unitBody))) (shiftE Zero (unreflect w)) arms of
+            Refl -> case eraseShiftE Zero (unreflect w) of
+                Refl -> case eraseUnreflect w of Refl -> outerDemandBeta (eraseTy w) x (eraseEs arms)
 
 -- | Commute a free substitution past the two removed payload positions.
 substNestedShifts ::

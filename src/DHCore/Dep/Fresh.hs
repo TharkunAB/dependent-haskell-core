@@ -323,7 +323,7 @@ fEETApp (FreshE a0 p0) (FreshTy a1 p1) =
 fEETy :: FreshTy x a0 -> FreshE x (ETy a0)
 fEETy (FreshTy a0 p0) = FreshE (ETy a0) (FrCon4 (FrArgsCons4 (FrOne4 p0) FrArgsNil4))
 
-freshDummyTm4 :: FreshTm4 x (toDescTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+freshDummyTm4 :: FreshTm4 x (toDescTy unitBody)
 freshDummyTm4 =
     FrCon4
         ( FrArgsCons4
@@ -349,15 +349,15 @@ freshDummyTm4 =
             )
         )
 
-freshDummyCo4 :: FreshTm4 x (toDescCo (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
+freshDummyCo4 :: FreshTm4 x (toDescCo (CoRefl unitBody))
 freshDummyCo4 = FrCon4 (FrArgsCons4 (FrOne4 freshDummyTm4) FrArgsNil4)
 
-freshDummyRCo4 :: FreshTm4 x (toDescRCo (RCoSub (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))))
+freshDummyRCo4 :: FreshTm4 x (toDescRCo (RCoSub (CoRefl unitBody)))
 freshDummyRCo4 = FrCon4 (FrArgsCons4 (FrOne4 freshDummyCo4) FrArgsNil4)
 
 -- | The reflexive fallback for an evidence projection is closed.
-freshDummy :: FreshTy x (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
-freshDummy = FreshTy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))) freshDummyTm4
+freshDummy :: FreshTy x unitBody
+freshDummy = FreshTy unitBody freshDummyTm4
 
 -- | 'freshShiftTy' for replacements, at the cutoff zero.
 freshShiftRepl :: FreshRepl x s -> FreshRepl (Succ x) (shiftRepl Zero s)

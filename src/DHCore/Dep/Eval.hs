@@ -13,6 +13,13 @@ module DHCore.Dep.Eval (
     VisiblePackage (..),
     observePackage (..),
     progress (..),
+    IsVanilla (..),
+    altsRVanilla,
+    slotsNoEx,
+    slotsNoEq,
+    Picked (..),
+    pickAlt,
+    pickAltR,
 ) where
 
 import DHCore.Dep.Complete (

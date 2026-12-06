@@ -74,6 +74,7 @@ module DHCore.Dep.Par (
     joinNomFix (..),
     joinNomTyApp (..),
     joinNomApplyTy (..),
+    unitBody (..),
     joinNomConApp (..),
     joinNomBind (..),
     joinNomNom (..),
@@ -169,7 +170,7 @@ import DHCore.Dep.Roles (rolesOfLookup)
 import DHCore.Dep.Sig (Con (..), Decl (..), Is (..), Is2 (..), Lookup (..), Role (..), RoleTable, Sig, Slot (..), familyRules (..), lookupUnique, lookupVal, revAppendRoles (..), revRoles (..), rolesOf (..), slotOrder (..))
 import DHCore.Dep.Step (PrimFieldReduction (..), Step (..))
 import DHCore.Dep.StrictFields
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), reflect (..), substE (..), substParams (..), tConApp (..), termRepl (..), unreflect (..))
+import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (Unmatchable), RArg (..), RCo (..), SlotTag (..), Ty (..), adjustPackWitness (..), applyTyArgs (..), reflect (..), substE (..), substParams (..), tConApp (..), termRepl (..), unitBody (..), unreflect (..))
 import DHCore.Dep.Typing (RoleArgs (..), RoleExpr (..), RoleExprs (..), RoleGe (..), RoleKind (..), RoleTy (..), RoleTys (..), RolesSig)
 import DHCore.Dep.Untyped
 import DHCore.Type (thick (..))
@@ -1855,7 +1856,7 @@ parLitCase ::
         sig
         (UCaseLit (ULit l) keys (eraseEs arms) (eraseE def))
         (eraseE (substE Zero (termRepl (ELit l)) (branchAt (findLit l keys) arms def)))
-parLitCase l keys arms def = case eraseSubstE Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (ELit l) (branchAt (findLit l keys) arms def) of
+parLitCase l keys arms def = case eraseSubstE Zero (RANom (CoRefl unitBody)) (ELit l) (branchAt (findLit l keys) arms def) of
     Refl -> case eraseBranchAt (findLit l keys) arms def of
         Refl -> PNMatchLit (parNomRefls (eraseEs arms)) (parNomRefl (eraseE def))
 
@@ -1890,20 +1891,20 @@ stepParNom :: forall g e'. foreach (sig :: Sig) (e :: Expr) -> Step sig g e e' -
 stepParNom sig e st = case st of
     SConField change -> case e of ECon _ _ _ ord xs kos es -> PNCon (fieldPar sig ord xs kos es change)
     SBeta -> case e of
-        EApp (ELam _ b) a -> case eraseSubstE Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) a b of
+        EApp (ELam _ b) a -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
             Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a))
     SBetaR -> case e of
-        EApp (ELamR vis _ b) a -> case eraseSubstE Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) a b of
+        EApp (ELamR vis _ b) a -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
             Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a))
     STBeta -> case e of
-        ETApp (ETLam _ b) t -> case eraseSubstE Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (unreflect t) b of
+        ETApp (ETLam _ b) t -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (unreflect t) b of
             Refl -> case eraseUnreflect t of
                 Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseTy t))
     SCoBeta -> case e of
-        ECoApp (ECoLam _ _ b) co -> case eraseSubstE Zero (RANom co) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) b of
+        ECoApp (ECoLam _ _ b) co -> case eraseSubstE Zero (RANom co) (ETy unitBody) b of
             Refl -> PNBeta (parNomRefl (eraseE b)) parNomReflBullet
     SCoBetaR -> case e of
-        ECoAppR (ECoLamR _ _ b) co -> case eraseSubstE Zero (RARep co) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) b of
+        ECoAppR (ECoLamR _ _ b) co -> case eraseSubstE Zero (RARep co) (ETy unitBody) b of
             Refl -> PNBeta (parNomRefl (eraseE b)) parNomReflBullet
     SAppL st' -> case e of
         EApp f a -> PNApp (stepParNom sig f st') (parNomRefl (eraseE a))
@@ -2025,10 +2026,10 @@ stepParNom sig e st = case st of
                 Refl -> case eraseLookup alts l of
                     Refl -> PNMatchR (parNomRefls (conArgsUOrd ord [] [] es)) (parNomRefls (eraseEs alts))
     SLet -> case e of
-        ELet _ a b -> case eraseSubstE Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) a b of
+        ELet _ a b -> case eraseSubstE Zero (RANom (CoRefl unitBody)) a b of
             Refl -> PNBeta (parNomRefl (eraseE b)) (parNomRefl (eraseE a))
     SFix -> case e of
-        EFix t e0 -> case eraseSubstE Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) (EFix t e0) e0 of
+        EFix t e0 -> case eraseSubstE Zero (RANom (CoRefl unitBody)) (EFix t e0) e0 of
             Refl -> PNUnroll (parNomRefl (eraseE e0))
 
 --------------------------------------------------------------------------------

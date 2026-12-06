@@ -17,7 +17,7 @@ import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | The erased type used in unused substitution components.
-type Unit = TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))
+type Unit = unitBody
 
 type Lower = 'Repl Unit (RANom (CoRefl Unit)) (ETy Unit)
 

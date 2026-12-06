@@ -625,7 +625,7 @@ data SlotAt slots k f r where
         SlotAt
             (SEx (KFun m k1 k2) : slots)
             Zero
-            (TAll (TTm (EMatch Unmatchable)) (KFun m k1 k2) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+            (TAll (TTm (EMatch Unmatchable)) (KFun m k1 k2) unitBody)
             RNom
     SAExTThere :: SlotAt slots k f r -> SlotAt (SEx KType : slots) k f r
     SAExUThere :: SlotAt slots k f r -> SlotAt (SEx (KUnboxed rep) : slots) k f r

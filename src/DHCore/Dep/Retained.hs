@@ -108,9 +108,9 @@ canonicalRetained vis a b = case retFunView vis a b of
 
 -- | Restoring an unused binder recovers the original scoped body.
 lowerFresh :: foreach (b :: Ty) -> FreshTy Zero b -> shiftTy Zero (lowerTy b) :~: b
-lowerFresh b fresh = case shiftInstTy Zero Zero LEZero (coerRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) b of
+lowerFresh b fresh = case shiftInstTy Zero Zero LEZero (coerRepl (CoRefl unitBody)) b of
     Refl -> case adjacentShiftTy fresh of
-        Refl -> substShiftTy Zero (shiftRepl Zero (coerRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))) b
+        Refl -> substShiftTy Zero (shiftRepl Zero (coerRepl (CoRefl unitBody))) b
 
 -- | The nominal head is shared by ordinary and visible retained functions.
 retHeadTag :: RetVis -> Nat
@@ -141,7 +141,7 @@ shiftRetFun _ Dictionary _ _ = Refl
 shiftRetFun c Required _ b = case sameFresh (freshShiftTy (Succ c)) (recoverShiftFresh c b) (freshDecisionTy Zero b) (freshDecisionTy Zero (shiftTy (Succ c) b)) of
     Refl -> case freshDecisionTy Zero b of
         Mentioned _ -> Refl
-        ProvenFresh _ -> case shiftInstTy Zero c LEZero (coerRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) b of Refl -> Refl
+        ProvenFresh _ -> case shiftInstTy Zero c LEZero (coerRepl (CoRefl unitBody)) b of Refl -> Refl
 
 -- | Substitution in the outer context preserves the retained binder's use.
 substRetFun ::
@@ -153,7 +153,7 @@ substRetFun _ _ Dictionary _ _ = Refl
 substRetFun c s Required _ b = case sameFresh (freshSubstTy (Succ c) b ltZeroSucc (freshShiftedRepl s)) (unsubstFreshTy Zero (Succ c) (shiftRepl Zero s) b ltZeroSucc) (freshDecisionTy Zero b) (freshDecisionTy Zero (substTy (Succ c) (shiftRepl Zero s) b)) of
     Refl -> case freshDecisionTy Zero b of
         Mentioned _ -> Refl
-        ProvenFresh _ -> case substSubstTy Zero c LEZero s (coerRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) b of Refl -> Refl
+        ProvenFresh _ -> case substSubstTy Zero c LEZero s (coerRepl (CoRefl unitBody)) b of Refl -> Refl
 
 -- | Retain the domain and scoped codomain of a function.
 data SomeFun (t :: Ty) where

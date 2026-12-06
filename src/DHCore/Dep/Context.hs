@@ -500,7 +500,7 @@ justVal (Just x) Refl = Is x
 slotAtVal :: foreach (slots :: List Slot) -> SlotAt slots k f r -> Is f
 slotAtVal (SEx (KTy f) : _) SAExKHere = Is f
 slotAtVal (SEx (KFun m k1 k2) : _) SAExArrHere =
-    Is (TAll (TTm (EMatch Unmatchable)) (KFun m k1 k2) (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+    Is (TAll (TTm (EMatch Unmatchable)) (KFun m k1 k2) unitBody)
 slotAtVal (SEx KType : slots) (SAExTThere sa) = slotAtVal slots sa
 slotAtVal (SEx (KUnboxed _) : slots) (SAExUThere sa) = slotAtVal slots sa
 slotAtVal (SEx (KTy _) : slots) (SAExKThere sa) = slotAtVal slots sa

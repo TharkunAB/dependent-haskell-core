@@ -168,7 +168,7 @@ import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
 
 -- | Closed unit type used inside dummy replacements.
-type DummyUnit = TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))
+type DummyUnit = unitBody
 
 -- | Closed coherent dummy coercion replacement (type level).
 type DummyCoArg = RANom (CoRefl DummyUnit)

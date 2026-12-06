@@ -63,6 +63,7 @@ import DHCore.Dep.EraseThm.Step (
     rStepUnique,
     rValueNoStep,
  )
+import DHCore.Dep.Eval (IsVanilla (..), Picked (..), altsRVanilla, pickAlt, pickAltR, slotsNoEq, slotsNoEx)
 import DHCore.Dep.Fresh (Neq (..), neqIrrefl)
 import DHCore.Dep.Preserve (preserveOpen)
 import DHCore.Dep.Preserve.Inversion (SplitAppKind (..), splitAppKind)
@@ -72,7 +73,7 @@ import DHCore.Dep.Retained (FunView (..), retFunction)
 import DHCore.Dep.Roles (HasLeastRoles (..), LeastRoles, inferLeastRoles)
 import DHCore.Dep.ScopedSelector.Nesting (Frames (..))
 import DHCore.Dep.ScopedSelector.Occurrence (Active (..), Binding (..), Edge (..), Field (..))
-import DHCore.Dep.Sig (FieldsOf (..), RoleTable, lookupUnique, slotOrder (..))
+import DHCore.Dep.Sig (RoleTable, lookupUnique, slotOrder (..))
 import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax
@@ -831,48 +832,6 @@ castRNotDataOpen sig rt g ws lr nc v rco u1 d2 ts2 crv dv drco l = case crv of
         Eq2 Refl Refl -> case tConSpineConApp d2 ts2 of
             Refl -> case eq1 of {}
 
--- | An alternative at a known position.
-data Picked (alts :: List Expr) (i :: Nat) where
-    Picked :: foreach (alt :: Expr) -> Lookup alts i alt -> Picked alts i
-
-pickAltOpen ::
-    forall sig g cs ts r i fs.
-    foreach (alts :: List Expr) ->
-    AltsOk sig g alts cs ts r ->
-    Lookup cs i fs ->
-    Picked alts i
-pickAltOpen [] AltsNil lc = case lc of {}
-pickAltOpen (alt : _) (AltsCons _ _) LHere = Picked alt LHere
-pickAltOpen (_ : alts) (AltsCons _ ok) (LThere lc) = case pickAltOpen alts ok lc of
-    Picked a la -> Picked a (LThere la)
-
-pickAltROpen ::
-    forall sig g cs ts ix d j0 r j con.
-    foreach (alts :: List Expr) ->
-    AltsROk sig g alts cs ts ix d j0 r ->
-    Lookup cs j con ->
-    Picked alts j
-pickAltROpen [] AltsRNil lc = case lc of {}
-pickAltROpen (alt : _) (AltsRCons _ _ _) LHere = Picked alt LHere
-pickAltROpen (_ : alts) (AltsRCons _ _ ok) (LThere lc) = case pickAltROpen alts ok lc of
-    Picked a la -> Picked a (LThere la)
-
-data IsVanillaOpen (con :: Con) where
-    IsVanillaOpen :: FieldsOf slots fs -> IsVanillaOpen (MkCon slots)
-
-altsRVanillaOpen :: AltsROk sig g alts cs ts ix d j0 r -> Lookup cs j con -> IsVanillaOpen con
-altsRVanillaOpen AltsRNil lc = case lc of {}
-altsRVanillaOpen (AltsRCons fo _ _) LHere = IsVanillaOpen fo
-altsRVanillaOpen (AltsRCons _ _ ok) (LThere lc) = altsRVanillaOpen ok lc
-
-slotsNoExOpen :: FieldsOf slots fs -> SlotsOk sig g slots (x : xs) kos es env -> a
-slotsNoExOpen (FieldsOfCons fo) (SlotsField _ rest) = slotsNoExOpen fo rest
-slotsNoExOpen FieldsOfNil ok = case ok of {}
-
-slotsNoEqOpen :: FieldsOf slots fs -> SlotsOk sig g slots xs (k : kos) es env -> a
-slotsNoEqOpen (FieldsOfCons fo) (SlotsField _ rest) = slotsNoEqOpen fo rest
-slotsNoEqOpen FieldsOfNil ok = case ok of {}
-
 -- | Ordinary match step on a value in a coercion-free context.
 caseStepOpen ::
     forall ks cs.
@@ -890,7 +849,7 @@ caseStepOpen _ _ _ _ _ _ d ts e _ alts (VCon ready) (TyCon l' lc _ _) l ok = cas
     ECon d' _ ts' ord xs kos es -> case tConSpineConApp d ts of
         Refl -> case tConSpineConApp d' ts' of
             Refl -> case lookupUnique l l' of
-                Refl -> case pickAltOpen alts ok lc of
+                Refl -> case pickAlt alts ok lc of
                     Picked alt la -> OSNext (applyOrd ord alt xs kos es) (SCase ready la)
 caseStepOpen sig rt g ws lr nc d ts e _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
     ECastR v rco -> case rcoEnds sig g rco drco of
@@ -925,20 +884,20 @@ caseRStepOpen _ _ _ _ _ _ d ts _ e co _ alts (VCon ready) dty l ok = case e of
         TyCon l' lc _ _ -> case tConSpineConApp d ts of
             Refl -> case tConSpineConApp d' ts' of
                 Refl -> case lookupUnique l l' of
-                    Refl -> case pickAltROpen alts ok lc of
+                    Refl -> case pickAltR alts ok lc of
                         Picked alt la -> OSNext (ECoApp (applyOrd ord alt [] [] es) co) (SCaseR ready la)
     ECon d' _ ts' _ (_ : _) _ _ -> case dty of
         TyCon l' lc _ slotsOk -> case tConSpineConApp d ts of
             Refl -> case tConSpineConApp d' ts' of
                 Refl -> case lookupUnique l l' of
-                    Refl -> case altsRVanillaOpen ok lc of
-                        IsVanillaOpen fo -> slotsNoExOpen fo slotsOk
+                    Refl -> case altsRVanilla ok lc of
+                        IsVanilla fo -> slotsNoEx fo slotsOk
     ECon d' _ ts' _ [] (_ : _) _ -> case dty of
         TyCon l' lc _ slotsOk -> case tConSpineConApp d ts of
             Refl -> case tConSpineConApp d' ts' of
                 Refl -> case lookupUnique l l' of
-                    Refl -> case altsRVanillaOpen ok lc of
-                        IsVanillaOpen fo -> slotsNoEqOpen fo slotsOk
+                    Refl -> case altsRVanilla ok lc of
+                        IsVanilla fo -> slotsNoEq fo slotsOk
 caseRStepOpen sig rt g ws lr nc d ts _ e _ _ _ (VCastR crv) (TyCastR dv drco _) l _ = case e of
     ECastR v rco -> case rcoEnds sig g rco drco of
         Is2 u1 _ -> castRNotDataOpen sig rt g ws lr nc v rco u1 d ts crv dv drco l

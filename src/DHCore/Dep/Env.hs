@@ -54,6 +54,7 @@ import DHCore.Dep.Syntax (
     shiftTy (..),
     substE (..),
     substTy (..),
+    unitBody (..),
  )
 import DHCore.Dep.Typing (CoHas (..), Entry (..), HasKind (..), HasType (..), LookupEntry (..), RuntimeType, lenCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (kindWk)
@@ -107,8 +108,9 @@ data CheckedDefs m sig g where
         HasType sig g e a ->
         CheckedDefs m sig g ->
         CheckedDefs m sig (ETerm a : g)
-    -- | A verified transparent definition storing its checked body and
-    -- exposing its nominal unfolding equality in the telescope.
+    {- | A verified transparent definition storing its checked body and
+    exposing its nominal unfolding equality in the telescope.
+    -}
     DefTransparent ::
         Is (a :: Ty) ->
         Is (e :: Expr) ->
@@ -155,22 +157,23 @@ closeStepDef ::
     HasType
         sig
         g
-        (substE Zero (cohEvidence (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e) body)
-        (substTy Zero (cohEvidence (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e) r)
+        (substE Zero (cohEvidence (RANom (CoRefl unitBody)) e) body)
+        (substTy Zero (cohEvidence (RANom (CoRefl unitBody)) e) r)
 closeStepDef sig g a e body de d =
     tySubst
         sig
         Zero
         (ETerm a : g)
         g
-        (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
+        (RANom (CoRefl unitBody))
         e
         body
         (SZ (Is (ETerm a)) (HitTerm (Is e) de))
         d
 
--- | Eliminate one transparent 'DefTransparent' entry by substituting its verified
--- body into the equality binder and discharging the resulting reflexive coercion.
+{- | Eliminate one transparent 'DefTransparent' entry by substituting its verified
+body into the equality binder and discharging the resulting reflexive coercion.
+-}
 closeStepTransparent ::
     forall (r :: Ty).
     foreach (sig :: Sig) (g :: List Entry) (a :: Ty) (e :: Expr) (body :: Expr) ->
@@ -183,12 +186,12 @@ closeStepTransparent ::
             Zero
             ( cohEvidence
                 (RANom (CoRefl (reflect e)))
-                (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                (ETy unitBody)
             )
             ( substE
                 (Succ Zero)
                 ( cohEvidence
-                    (shiftRArg Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))))
+                    (shiftRArg Zero (RANom (CoRefl unitBody)))
                     (shiftE Zero e)
                 )
                 body
@@ -198,12 +201,12 @@ closeStepTransparent ::
             Zero
             ( cohEvidence
                 (RANom (CoRefl (reflect e)))
-                (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                (ETy unitBody)
             )
             ( substTy
                 (Succ Zero)
                 ( cohEvidence
-                    (shiftRArg Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))))
+                    (shiftRArg Zero (RANom (CoRefl unitBody)))
                     (shiftE Zero e)
                 )
                 r
@@ -219,18 +222,18 @@ closeStepTransparent sig g a e body de d =
                 (ECoer (TVar Zero) (shiftTy Zero (reflect e)) : ERet a : g)
                 ( substEntry
                     Zero
-                    (cohEvidence (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e)
+                    (cohEvidence (RANom (CoRefl unitBody)) e)
                     (ECoer (TVar Zero) (shiftTy Zero (reflect e)))
                     : g
                 )
-                (shiftRArg Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))))
+                (shiftRArg Zero (RANom (CoRefl unitBody)))
                 (shiftE Zero e)
                 body
                 sub1
                 d
      in case substShiftTy
             Zero
-            (cohEvidence (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e)
+            (cohEvidence (RANom (CoRefl unitBody)) e)
             (reflect e) of
             Refl ->
                 tySubst
@@ -239,11 +242,11 @@ closeStepTransparent sig g a e body de d =
                     (ECoer (reflect e) (reflect e) : g)
                     g
                     (RANom (CoRefl (reflect e)))
-                    (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                    (ETy unitBody)
                     ( substE
                         (Succ Zero)
                         ( cohEvidence
-                            (shiftRArg Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))))
+                            (shiftRArg Zero (RANom (CoRefl unitBody)))
                             (shiftE Zero e)
                         )
                         body
@@ -251,8 +254,9 @@ closeStepTransparent sig g a e body de d =
                     (SZ (Is (ECoer (reflect e) (reflect e))) (HitCoer (Is (CoRefl (reflect e))) CRefl))
                     d1
 
--- | Close any expression typed in an assumption-free 'CheckedDefs' environment
--- to a closed well-typed expression in the empty context.
+{- | Close any expression typed in an assumption-free 'CheckedDefs' environment
+to a closed well-typed expression in the empty context.
+-}
 closeCheckedDefs ::
     foreach (sig :: Sig) (g :: List Entry) ->
     CheckedDefs Complete sig g ->
@@ -261,24 +265,21 @@ closeCheckedDefs ::
     ClosedTerm sig
 closeCheckedDefs _ [] DefsEmpty body r d = ClosedTerm (Is body) (Is r) d
 closeCheckedDefs sig (_ : g) (DefChecked (Is a) (Is e) _ de rest) body r d =
-    let s = cohEvidence (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e
-     in closeCheckedDefs sig g rest (substE Zero s body) (substTy Zero s r) (closeStepDef sig g a e body de d)
+    closeCheckedDefs
+        sig
+        g
+        rest
+        (substE Zero (cohEvidence (RANom (CoRefl unitBody)) e) body)
+        (substTy Zero (cohEvidence (RANom (CoRefl unitBody)) e) r)
+        (closeStepDef sig g a e body de d)
 closeCheckedDefs sig (_ : _ : g) (DefTransparent (Is a) (Is e) _ de rest) body r d =
-    let s1 =
-            cohEvidence
-                (shiftRArg Zero (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))))
-                (shiftE Zero e)
-        s2 =
-            cohEvidence
-                (RANom (CoRefl (reflect e)))
-                (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
-     in closeCheckedDefs
-            sig
-            g
-            rest
-            (substE Zero s2 (substE (Succ Zero) s1 body))
-            (substTy Zero s2 (substTy (Succ Zero) s1 r))
-            (closeStepTransparent sig g a e body de d)
+    closeCheckedDefs
+        sig
+        g
+        rest
+        (substE Zero (cohEvidence (RANom (CoRefl (reflect e))) (ETy unitBody)) (substE (Succ Zero) (cohEvidence (shiftRArg Zero (RANom (CoRefl unitBody))) (shiftE Zero e)) body))
+        (substTy Zero (cohEvidence (RANom (CoRefl (reflect e))) (ETy unitBody)) (substTy (Succ Zero) (cohEvidence (shiftRArg Zero (RANom (CoRefl unitBody))) (shiftE Zero e)) r))
+        (closeStepTransparent sig g a e body de d)
 
 -- | Result of checking one opaque binding against a finite telescope.
 type CheckedExt :: Sig -> forall (n :: Nat) -> IC.Context n -> I.Ty (IC.Local n) -> I.Expr (IC.Local n) -> Type
@@ -326,8 +327,9 @@ extendCheckedIn sig cr g wg t e =
             eqTy (I.forgetTy actual) (I.forgetTy t) >>=? \Refl ->
                 Just (CheckedExt (ExtendCtx (TermEntry rt) wg) rt de)
 
--- | Check a transparent definition against its declared type and extend the
--- finite telescope with its retained variable and nominal unfolding equality.
+{- | Check a transparent definition against its declared type and extend the
+finite telescope with its retained variable and nominal unfolding equality.
+-}
 extendTransparentIn ::
     forall {n :: Nat}.
     foreach (sig :: Sig) ->

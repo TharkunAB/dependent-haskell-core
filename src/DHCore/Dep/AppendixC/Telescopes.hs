@@ -39,6 +39,7 @@ module DHCore.Dep.AppendixC.Telescopes (
     teleValRepl (..),
     wrapTeleEntry (..),
     teleTy (..),
+    unitBody (..),
     appendTele (..),
     appendTeleVals (..),
     substTeleEntry (..),
@@ -128,6 +129,7 @@ import DHCore.Dep.Syntax (
     tConApp (..),
     tyArgs (..),
     typeRepl (..),
+    unitBody (..),
     unreflect (..),
  )
 import DHCore.Dep.Typing (
@@ -1008,8 +1010,8 @@ coArgsToTeleCoArgs (c : cs) = TCInst c : coArgsToTeleCoArgs cs
 -- | Shifting preserves a dummy type-entry coercion at position @x@.
 typeEntryShiftLocal ::
     foreach (ts :: List Arg) (x :: Nat) ->
-    argCo (argAt ts x) :~: CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))) ->
-    argCo (argAt (shiftArgs Zero ts) x) :~: CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))
+    argCo (argAt ts x) :~: CoRefl unitBody ->
+    argCo (argAt (shiftArgs Zero ts) x) :~: CoRefl unitBody
 typeEntryShiftLocal ts x te = case shiftArgCoAt Zero ts x of
     Refl -> case te of
         Refl -> Refl
@@ -1019,23 +1021,23 @@ substKindsToTeleEnvD ::
     foreach (d :: Nat) (e0 :: Expr) ->
     unreflect (reflect e0) :~: e0 ->
     foreach (mf :: Ty) (env :: List Arg) ->
-    argCo (argAt env d) :~: CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))) ->
+    argCo (argAt env d) :~: CoRefl unitBody ->
     foreach (ks :: List Kind) ->
     substTele
         d
-        (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0)
+        (cohRepl (CoRefl unitBody) e0)
         (kindsToTeleEnvD (Succ d) mf env ks)
         :~: kindsToTeleEnvD
                 d
-                (substTy d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) mf)
-                (substArgs d (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) env)
+                (substTy d (cohRepl (CoRefl unitBody) e0) mf)
+                (substArgs d (cohRepl (CoRefl unitBody) e0) env)
                 ks
 substKindsToTeleEnvD _ _ _ _ _ _ [] = Refl
 substKindsToTeleEnvD d e0 ur mf env te (k : ks) =
     case substParamsInstDK d e0 ur env te k of
-        Refl -> case shiftCohRepl Zero (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0 of
-            Refl -> case shiftSubstTy Zero d LEZero (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) mf of
-                Refl -> case shiftSubstArgs Zero d LEZero (cohRepl (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) e0) env of
+        Refl -> case shiftCohRepl Zero (CoRefl unitBody) e0 of
+            Refl -> case shiftSubstTy Zero d LEZero (cohRepl (CoRefl unitBody) e0) mf of
+                Refl -> case shiftSubstArgs Zero d LEZero (cohRepl (CoRefl unitBody) e0) env of
                     Refl ->
                         case substKindsToTeleEnvD
                             (Succ d)

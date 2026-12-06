@@ -24,14 +24,13 @@ module DHCore.Dep.AppendixC.ContextLemmas (
     wfCtxSubst (..),
 ) where
 
-import DHCore.Dep.Context (Insert (..), Is (..), Relax (..), relaxAll, relaxRel)
+import DHCore.Dep.Context (Insert (..), Is2 (..), Relax (..), relaxAll, relaxRel)
 import DHCore.Dep.LocalContext (WfCtx (..), WfEntry (..), indexRuntime)
 import DHCore.Dep.Rel (rxKind)
-import DHCore.Dep.Subst (Hit (..), SubstAt (..), hitOf, kindSubst, runtimeSubst, wfKindSubst)
-import DHCore.Dep.Syntax (Co (..), Expr (..), Kind (..), MatchFlag (..), RArg (..), Ty (..), cohEvidence (..), unreflect (..))
+import DHCore.Dep.Subst (SubstAt (..), hitKE, hitOf, kindSubst, runtimeSubst, wfKindSubst)
+import DHCore.Dep.Syntax (Expr, RArg, Ty (..), cohEvidence (..))
 import DHCore.Dep.Typing (Entry (..), RuntimeType (..), Sig, WfKind (..), relCtx (..), shiftEntry (..), substEntry (..))
 import DHCore.Dep.Weaken (kindWk, runtimeWk, wfKindWk)
-import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -121,30 +120,6 @@ wfEntrySubst sig c g g' k0 e0 (ECoerR a b) sub (RepEntry ka kb) =
     RepEntry (kindSubst sig c g g' k0 e0 a sub ka) (kindSubst sig c g g' k0 e0 b sub kb)
 wfEntrySubst _ _ _ _ _ _ (ECoerR (TPrim _) (TPrim _)) _ (RepPrimEntry eq) = RepPrimEntry eq
 
--- | Retained copies of the coherent replacement components of a 'Hit'.
-type IsKE :: RArg -> Expr -> Type
-data IsKE k0 e0 where
-    IsKE :: foreach (k :: RArg) (e :: Expr) -> IsKE k e
-
--- | Recover the retained coherent replacement components from a 'Hit'.
-hitKE :: Hit sig g k0 e0 en -> IsKE k0 e0
-hitKE (HitType (Is t) _) =
-    IsKE
-        (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
-        (unreflect t)
-hitKE (HitTerm (Is e) _) =
-    IsKE (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e
-hitKE (HitRet (Is e) _) =
-    IsKE (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))) e
-hitKE (HitRep (Is k) _) =
-    IsKE (RARep k) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
-hitKE (HitCoer (Is k) _) =
-    IsKE (RANom k) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
-hitKE (HitTypeR (Is t) _ _) =
-    IsKE
-        (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
-        (unreflect t)
-
 {- | Lemmas C.35 part 6 and C.36 part 6: 'WfCtx' is preserved under an
 arbitrary coherent substitution 'SubstAt' (covering type, term, retained,
 relevant type, nominal coercion, and representational coercion hits).
@@ -158,4 +133,4 @@ wfCtxSubst ::
 wfCtxSubst _ Zero (_ : _) _ _ _ (SZ _ _) (ExtendCtx _ wg) = wg
 wfCtxSubst sig (Succ c) (b : g) (_ : g') _ _ (SS _ _ sub) (ExtendCtx wb wg) =
     case hitKE (hitOf sub) of
-        IsKE k1 e1 -> ExtendCtx (wfEntrySubst sig c g g' k1 e1 b sub wb) (wfCtxSubst sig c g g' k1 e1 sub wg)
+        Is2 k1 e1 -> ExtendCtx (wfEntrySubst sig c g g' k1 e1 b sub wb) (wfCtxSubst sig c g g' k1 e1 sub wg)

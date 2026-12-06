@@ -49,7 +49,7 @@ typeAt t = case forgetUnreflect t of
     Refl -> case termAt (unreflect t) of At value eq -> At value eq
 
 -- | Replace evidence at its original role and close its unused positions.
-evidenceAt :: forall {d :: Nat} {n :: Nat}. foreach (k :: RArg (Bounds d n)) -> ReplacementAt (Bounds d n) ('R.Repl (R.TAll (R.TTm (R.EMatch R.Unmatchable)) R.KType (R.TArr (R.TTm (R.EMatch R.Unmatchable)) (R.TVar Zero) (R.TVar Zero))) (forgetRArg k) (R.ETy (R.TAll (R.TTm (R.EMatch R.Unmatchable)) R.KType (R.TArr (R.TTm (R.EMatch R.Unmatchable)) (R.TVar Zero) (R.TVar Zero)))))
+evidenceAt :: forall {d :: Nat} {n :: Nat}. foreach (k :: RArg (Bounds d n)) -> ReplacementAt (Bounds d n) ('R.Repl R.unitBody (forgetRArg k) (R.ETy R.unitBody))
 evidenceAt k = case unitAt of
     UnitAt u Refl -> At (O.Replacement u k (ETy u)) Refl
 

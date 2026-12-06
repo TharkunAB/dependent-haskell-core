@@ -49,21 +49,20 @@ import DHCore.Dep.AppendixC.Strengthen.Syntax (
     shiftTyInj,
     shiftTysInj,
  )
-import DHCore.Dep.Context (Insert (..), Is (..), lookupVal, relShiftEntry, relSubstEntry)
+import DHCore.Dep.Context (Insert (..), Is (..), lookupVal)
 import DHCore.Dep.Fresh (FreshE, FreshK, FreshTy, FreshTys)
 import DHCore.Dep.Lemmas (shiftSubstTy)
-import DHCore.Dep.Meta (kindedCanon, typedCanon, unreflectTyping)
+import DHCore.Dep.Meta (kindedCanon, typedCanon)
 import DHCore.Dep.Params (shiftUnreflect, substUnreflect, substUnreflects)
 import DHCore.Dep.Reflect (shiftReflect)
-import DHCore.Dep.Rel (relWk, relWkCo, relWkKind, relWkRCo)
 import DHCore.Dep.Retained (SameRetVis (..), mkRetFun (..), substRetFun)
 import DHCore.Dep.StepLemmas (substApplyTyArgs, substCall)
 import DHCore.Dep.Subst (
     Hit (..),
     SubstAt (..),
-    hitOf,
     kargsSubst,
     kindSubst,
+    relSub,
     tySubst,
     under,
     wfKindSubst,
@@ -79,13 +78,9 @@ import DHCore.Dep.Syntax (
     Ty (..),
     applyArgs (..),
     caseTerm (..),
-    cohEvidence (..),
     reflect (..),
     retainedCaseTerm (..),
     shiftCo (..),
-    shiftE (..),
-    shiftKind (..),
-    shiftRArg (..),
     shiftRepl (..),
     shiftTy (..),
     substCo (..),
@@ -110,7 +105,6 @@ import DHCore.Dep.Typing (
     Sig,
     WfKind,
     relCtx (..),
-    relEntry (..),
     shiftEntry (..),
     substEntry (..),
  )
@@ -257,50 +251,6 @@ sameRetVisRefl Required = BothRequired
 sameRetVisRefl Specified = BothSpecified
 sameRetVisRefl Inferred = BothInferred
 sameRetVisRefl Dictionary = BothDictionary
-
--- | Retained replacement pair extracted from a 'Hit'.
-type IsKE :: RArg -> Expr -> Type
-data IsKE k0 e0 where
-    IsKE :: foreach (k :: RArg) (e :: Expr) -> IsKE k e
-
-hitKELocal :: Hit sig g k0 e0 en -> IsKE k0 e0
-hitKELocal (HitType (Is t) _) = IsKE dummyCoArg (unreflect t)
-hitKELocal (HitTerm (Is e) _) = IsKE dummyCoArg e
-hitKELocal (HitRet (Is e) _) = IsKE dummyCoArg e
-hitKELocal (HitRep (Is k) _) = IsKE (RARep k) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
-hitKELocal (HitCoer (Is k) _) = IsKE (RANom k) (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
-hitKELocal (HitTypeR (Is t) _ _) = IsKE dummyCoArg (unreflect t)
-
-subEntryLocal :: SubstAt sig c g g' k0 e0 h -> Is h
-subEntryLocal (SZ ih _) = ih
-subEntryLocal (SS _ _ sub) = case subEntryLocal sub of
-    Is h -> Is (shiftEntry Zero h)
-
-relHitLocal :: foreach (en :: Entry) (g :: List Entry) -> Hit sig g k0 e0 en -> Hit sig (relCtx g) k0 e0 (relEntry en)
-relHitLocal (EType KType) g (HitType it k) = HitType it (relWkKind g k)
-relHitLocal (EType (KUnboxed _)) g (HitType it k) = HitType it (relWkKind g k)
-relHitLocal (EType (KTy _)) g (HitType (Is t) k) = HitTypeR (Is t) (relWkKind g k) (unreflectTyping g t k)
-relHitLocal (EType (KFun _ _ _)) g (HitType it k) = HitType it (relWkKind g k)
-relHitLocal (ETerm _) g (HitTerm ie d) = HitTerm ie (relWk g d)
-relHitLocal (ERet _) g (HitRet ie d) = HitRet ie (relWk g d)
-relHitLocal (ECoerR _ _) g (HitRep ic d) = HitRep ic (relWkRCo g d)
-relHitLocal (ECoer _ _) g (HitCoer ic d) = HitCoer ic (relWkCo g d)
-relHitLocal (ETypeR _) g (HitTypeR it k d) = HitTypeR it (relWkKind g k) (relWk g d)
-
--- | Relax both contexts of a 'SubstAt' derivation to @relCtx@.
-relSubLocal ::
-    foreach (g :: List Entry) (g' :: List Entry) ->
-    SubstAt sig c g g' k0 e0 h ->
-    SubstAt sig c (relCtx g) (relCtx g') k0 e0 (relEntry h)
-relSubLocal g g' sub = case sub of
-    SZ (Is h) hit -> SZ (Is (relEntry h)) (relHitLocal h g' hit)
-    SS (Is c0) hit sub' -> case g of
-        b : g0 -> case g' of
-            b' : g0' -> case subEntryLocal sub' of
-                Is h -> case hitKELocal (hitOf sub') of
-                    IsKE k e -> case relSubstEntry c0 (cohEvidence k e) b of
-                        Refl -> case relShiftEntry @Zero h of
-                            Refl -> SS (Is c0) (relHitLocal (shiftEntry Zero h) (b' : g0') hit) (relSubLocal g0 g0' sub')
 
 --------------------------------------------------------------------------------
 -- Paired substitution environments
@@ -738,8 +688,8 @@ liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCase (Is r) (
                                 LiftedCo (Is er) dr -> case liftCo sig c g g' s1 s2 gamma scrut env lscrut of
                                     LiftedCo (Is es) ds -> case liftCos sig c g g' s1 s2 gamma alts env lalts of
                                         LiftedCos (Is ea) da ->
-                                            let dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (caseTerm r scrut alts) (relSubLocal g g' sub1) dcase
-                                                dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (caseTerm r scrut alts) (relSubLocal g g' sub2) dcase
+                                            let dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (caseTerm r scrut alts) (relSub g g' sub1) dcase
+                                                dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (caseTerm r scrut alts) (relSub g g' sub2) dcase
                                              in LiftedCo (Is (CoCase er es ea)) (CCase dr ds da dc1 dc2)
 liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCaseR (Is i) (Is k) (Is r) (Is scrut) (Is alts) dcase li lr lscrut lalts) =
     case c1 of
@@ -755,8 +705,8 @@ liftCo sig c g g' s1 s2 gamma _ env@(LiftEnv c1 c2 sub1 sub2 _) (LTCaseR (Is i) 
                                             LiftedCos (Is ea) da ->
                                                 let k1 = substCo c (typeRepl s1) k
                                                     k2 = substCo c (typeRepl s2) k
-                                                    dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (retainedCaseTerm i k r scrut alts) (relSubLocal g g' sub1) dcase
-                                                    dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (retainedCaseTerm i k r scrut alts) (relSubLocal g g' sub2) dcase
+                                                    dc1 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s1) (retainedCaseTerm i k r scrut alts) (relSub g g' sub1) dcase
+                                                    dc2 = tySubst sig c (relCtx g) (relCtx g') dummyCoArg (unreflect s2) (retainedCaseTerm i k r scrut alts) (relSub g g' sub2) dcase
                                                  in LiftedCo (Is (CoCaseR ei k1 k2 er es ea)) (CCaseR di dr ds da dc1 dc2)
 
 -- | Pointwise 'liftCo' on a list of types.

@@ -18,7 +18,7 @@ module DHCore.Dep.Meta (
     substGAltTy (..),
     applyGAlt (..),
     applyFunction (..),
-    lookupUnique (..),
+    lookupUnique,
     kArgsToKind (..),
     kindToKArgs (..),
 ) where
@@ -31,7 +31,7 @@ import DHCore.Dep.Params (shiftCohRepl, shiftSubstArgs, shiftUR, substParamsDUK,
 import DHCore.Dep.Reflect (shiftCohEvidence)
 import DHCore.Dep.Rel (relWk, relWkKArgs)
 import DHCore.Dep.Retained
-import DHCore.Dep.Sig (galtTy (..), slotOrder (..))
+import DHCore.Dep.Sig (galtTy (..), lookupUnique, slotOrder (..))
 import DHCore.Dep.Step (applySlots (..))
 import DHCore.Dep.StepLemmas (substParamsU, substRevTys)
 import DHCore.Dep.Syntax
@@ -357,7 +357,7 @@ applyAlt _ [] FieldsOfNil _ _ _ _ _ _ _ _ [] dalt SlotsNil = dalt
 applyAlt sig (_ : fts) (FieldsOfCons fo) alt env i d j ts r acc (e : es) dalt (SlotsField de des) =
     case substAltTy @d @j
         Zero
-        (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
+        (RANom (CoRefl unitBody))
         e
         (typedCanon sig e de)
         fts
@@ -453,7 +453,7 @@ applyGAlt sig g alt (SEx _ : slots) (x : xs) kos es env r dalt (SlotsEx kx rest)
     Refl ->
         case substGAltTyEnv
             Zero
-            (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
+            (RANom (CoRefl unitBody))
             (unreflect x)
             Refl
             slots
@@ -466,7 +466,7 @@ applyGAlt sig g alt (SEq _ : slots) xs (RANom k : kos) es env r dalt (SlotsEq dk
     case substGAltTyEnv
         Zero
         (RANom k)
-        (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+        (ETy unitBody)
         Refl
         slots
         (ArgCo (CoVar Zero) : shiftArgs Zero env)
@@ -478,7 +478,7 @@ applyGAlt sig g alt (SEqR _ : slots) xs (RARep k : kos) es env r dalt (SlotsEqR 
     case substGAltTyEnv
         Zero
         (RARep k)
-        (ETy (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+        (ETy unitBody)
         Refl
         slots
         (shiftArgs Zero env)
@@ -502,7 +502,7 @@ applyGAlt sig g alt (SPrimField p : slots) xs kos (e : es) env r dalt (SlotsPrim
 applyGAlt sig g alt (SField f : slots) xs kos (e : es) env r dalt (SlotsField de rest) =
     case substGAltTyEnv
         Zero
-        (RANom (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))))
+        (RANom (CoRefl unitBody))
         e
         (typedCanon sig e de)
         slots
@@ -511,11 +511,6 @@ applyGAlt sig g alt (SField f : slots) xs kos (e : es) env r dalt (SlotsField de
         Refl -> case substShiftArgs Zero (termRepl e) env of
             Refl -> case substShiftTy Zero (termRepl e) r of
                 Refl -> applyGAlt sig g (EApp alt e) slots xs kos es (ArgTy (reflect e) : env) r (applyFunction (mkRetFun Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) e (retFunction Required (substParamsD Zero env f) (galtTy slots (ArgTy (TVar Zero) : shiftArgs Zero env) (shiftTy Zero r))) dalt de) rest
-
--- | Uniqueness of 'Lookup' at one index.
-lookupUnique :: Lookup xs i a -> Lookup xs i b -> a :~: b
-lookupUnique LHere LHere = Refl
-lookupUnique (LThere l1) (LThere l2) = lookupUnique l1 l2
 
 -- | Build a curried kinding derivation for @applyTyArgs f ts@ from 'KArgs'.
 kArgsToKindAcc ::

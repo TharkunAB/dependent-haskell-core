@@ -986,7 +986,7 @@ shiftPiDRight ::
 shiftPiDRight c c1 b2 =
     case shiftInstTy Zero (Succ c) LEZero (termRepl (ECast (EVar Zero) (CoSym (shiftCo Zero c1)))) (shiftTy (Succ Zero) b2) of
         Refl ->
-            case shiftCohRepl (Succ c) (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (ECast (EVar Zero) (CoSym (shiftCo Zero c1))) of
+            case shiftCohRepl (Succ c) (CoRefl unitBody) (ECast (EVar Zero) (CoSym (shiftCo Zero c1))) of
                 Refl -> case shiftShiftCo (LEZero :: LE Zero c) c1 of
                     Refl -> case shiftShiftTy (LESucc LEZero :: LE (Succ Zero) (Succ c)) b2 of
                         Refl -> Refl
@@ -999,7 +999,7 @@ shiftPiDRightR ::
 shiftPiDRightR c r1 b2 =
     case shiftInstTy Zero (Succ c) LEZero (termRepl (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1)))) (shiftTy (Succ Zero) b2) of
         Refl ->
-            case shiftCohRepl (Succ c) (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1))) of
+            case shiftCohRepl (Succ c) (CoRefl unitBody) (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1))) of
                 Refl -> case shiftShiftRCo (LEZero :: LE Zero c) r1 of
                     Refl -> case shiftShiftTy (LESucc LEZero :: LE (Succ Zero) (Succ c)) b2 of
                         Refl -> Refl
@@ -1025,7 +1025,7 @@ substPiDRight c k0 e0 c1 b2 =
                     (Succ c)
                     (shiftRArg Zero k0)
                     (shiftE Zero e0)
-                    (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                    (CoRefl unitBody)
                     (ECast (EVar Zero) (CoSym (shiftCo Zero c1))) of
                     Refl -> case shiftSubstCo Zero c LEZero (cohEvidence k0 e0) c1 of
                         Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) (cohEvidence k0 e0) of
@@ -1053,7 +1053,7 @@ substPiDRightR c k0 e0 r1 b2 =
                     (Succ c)
                     (shiftRArg Zero k0)
                     (shiftE Zero e0)
-                    (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero))))
+                    (CoRefl unitBody)
                     (ECastR (EVar Zero) (RCoSym (shiftRCo Zero r1))) of
                     Refl -> case shiftSubstRCo Zero c LEZero (cohEvidence k0 e0) r1 of
                         Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) (cohEvidence k0 e0) of
@@ -1238,13 +1238,13 @@ substBranchAt c s (Just (Succ i)) (_ : es) def = substBranchAt c s (Just i) es d
 -- | Weakening commutes with instantiation at a type witness.
 shiftWitnessInst :: foreach (c :: Nat) (w :: Ty) (b :: Ty) -> shiftTy c (instTy b w) :~: instTy (shiftTy (Succ c) b) (shiftTy c w)
 shiftWitnessInst c w b = case shiftInstTy Zero c LEZero (typeRepl w) b of
-    Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+    Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect w) of
         Refl -> case shiftUnreflect c w of Refl -> Refl
 
 -- | Coherent substitution commutes with instantiation at a type witness.
 substWitnessInst :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (w :: Ty) (b :: Ty) -> unreflect (reflect e0) :~: e0 -> substTy c (cohEvidence k0 e0) (instTy b w) :~: instTy (substTy (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) b) (substTy c (cohEvidence k0 e0) w)
 substWitnessInst c k0 e0 w b ur = case substSubstTy Zero c LEZero (cohEvidence k0 e0) (typeRepl w) b of
-    Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+    Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect w) of
         Refl -> case substUnreflect c k0 e0 w ur of Refl -> Refl
 
 -- | Weakening preserves the cast selected by the outer kind tag.
@@ -1274,13 +1274,13 @@ substPackInst c k0 e0 k w co b ur = case substPackWitness c k0 e0 k w co ur of
 -- | Instantiate a list of case arms at a weakened witness.
 shiftWitnessArms :: foreach (c :: Nat) (w :: Ty) (arms :: List Expr) -> shiftEs c (substEs Zero (typeRepl w) arms) :~: substEs Zero (typeRepl (shiftTy c w)) (shiftEs (Succ c) arms)
 shiftWitnessArms c w arms = case shiftInstEs Zero c LEZero (typeRepl w) arms of
-    Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+    Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect w) of
         Refl -> case shiftUnreflect c w of Refl -> Refl
 
 -- | Instantiate a list of case arms after coherent substitution.
 substWitnessArms :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (w :: Ty) (arms :: List Expr) -> unreflect (reflect e0) :~: e0 -> substEs c (cohEvidence k0 e0) (substEs Zero (typeRepl w) arms) :~: substEs Zero (typeRepl (substTy c (cohEvidence k0 e0) w)) (substEs (Succ c) (shiftRepl Zero (cohEvidence k0 e0)) arms)
 substWitnessArms c k0 e0 w arms ur = case substSubstEs Zero c LEZero (cohEvidence k0 e0) (typeRepl w) arms of
-    Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+    Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect w) of
         Refl -> case substUnreflect c k0 e0 w ur of Refl -> Refl
 
 -- | Weaken case arms at a representationally adjusted witness.
@@ -1297,7 +1297,7 @@ substPackArms c k0 e0 k w co arms ur = case substPackWitness c k0 e0 k w co ur o
 shiftNestedArms :: foreach (c :: Nat) (w :: Ty) (arms :: List Expr) -> shiftEs (Succ c) (substEs (Succ Zero) (shiftRepl Zero (typeRepl w)) arms) :~: substEs (Succ Zero) (shiftRepl Zero (typeRepl (shiftTy c w))) (shiftEs (Succ (Succ c)) arms)
 shiftNestedArms c w arms = case shiftInstEs (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (typeRepl w)) arms of
     Refl -> case shiftShiftRepl (LEZero :: LE Zero c) (typeRepl w) of
-        Refl -> case shiftCohRepl c (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+        Refl -> case shiftCohRepl c (CoRefl unitBody) (unreflect w) of
             Refl -> case shiftUnreflect c w of Refl -> Refl
 
 -- | Transport alternatives below the inner existential witness.
@@ -1305,7 +1305,7 @@ substNestedArms :: foreach (c :: Nat) (k0 :: RArg) (e0 :: Expr) (w :: Ty) (arms 
 substNestedArms c k0 e0 w arms ur = case substSubstEs (Succ Zero) (Succ c) (LESucc LEZero) (shiftRepl Zero (cohEvidence k0 e0)) (shiftRepl Zero (typeRepl w)) arms of
     Refl -> case shiftShiftRepl (LEZero :: LE Zero Zero) (cohEvidence k0 e0) of
         Refl -> case shiftSubstRepl Zero c LEZero (cohEvidence k0 e0) (typeRepl w) of
-            Refl -> case substCohRepl c k0 e0 (CoRefl (TAll (TTm (EMatch Unmatchable)) KType (TArr (TTm (EMatch Unmatchable)) (TVar Zero) (TVar Zero)))) (unreflect w) of
+            Refl -> case substCohRepl c k0 e0 (CoRefl unitBody) (unreflect w) of
                 Refl -> case substUnreflect c k0 e0 w ur of Refl -> Refl
 
 -- | Transport alternatives below the inner existential witness.
