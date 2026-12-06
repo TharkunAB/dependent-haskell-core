@@ -109,6 +109,12 @@ appStep ::
 appStep (ELam _ body) e VLam _ = Next (substE Zero e body) SBeta
 appStep (ETLam _) _ VTLam d = case d of {}
 appStep (ECon _ _ _ _) _ VCon d = case d of {}
+appStep (EVar _) _ v _ = case v of {}
+appStep (EApp _ _) _ v _ = case v of {}
+appStep (ETApp _ _) _ v _ = case v of {}
+appStep (ECase _ _ _) _ v _ = case v of {}
+appStep (ELet _ _ _) _ v _ = case v of {}
+appStep (EFix _ _) _ v _ = case v of {}
 
 -- | Canonical forms at a universal type: the value is a type abstraction.
 tappStep ::
@@ -120,6 +126,12 @@ tappStep ::
 tappStep (ETLam body) t VTLam _ = Next (substTE Zero t body) STBeta
 tappStep (ELam _ _) _ VLam d = case d of {}
 tappStep (ECon _ _ _ _) _ VCon d = case d of {}
+tappStep (EVar _) _ v _ = case v of {}
+tappStep (EApp _ _) _ v _ = case v of {}
+tappStep (ETApp _ _) _ v _ = case v of {}
+tappStep (ECase _ _ _) _ v _ = case v of {}
+tappStep (ELet _ _ _) _ v _ = case v of {}
+tappStep (EFix _ _) _ v _ = case v of {}
 
 {- | Canonical forms at a datatype: the value is a constructor application,
 so the case takes the alternative of that constructor.
@@ -137,6 +149,12 @@ caseStep (ECon _ _ _ es) _ alts VCon (TyCon l' lc _ _) l ok = case lookupUnique 
         Picked alt la -> Next (applyArgs alt es) (SCase la)
 caseStep (ELam _ _) _ _ VLam d _ _ = case d of {}
 caseStep (ETLam _) _ _ VTLam d _ _ = case d of {}
+caseStep (EVar _) _ _ v _ _ _ = case v of {}
+caseStep (EApp _ _) _ _ v _ _ _ = case v of {}
+caseStep (ETApp _ _) _ _ v _ _ _ = case v of {}
+caseStep (ECase _ _ _) _ _ v _ _ _ = case v of {}
+caseStep (ELet _ _ _) _ _ v _ _ _ = case v of {}
+caseStep (EFix _ _) _ _ v _ _ _ = case v of {}
 
 -- | An alternative at a known position.
 data Picked (alts :: List Expr) (i :: Nat) where

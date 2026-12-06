@@ -128,8 +128,11 @@ allBodyOf ::
 allBodyOf sig n g e d = case synth sig n g e of
     Untypable ne -> case ne d of {}
     Typed te d' -> case typeUnique e d' d of
-        Refl -> case Is te of
-            Is (TAll b') -> Is b'
+        eq -> case te of
+            TAll b' -> case eq of Refl -> Is b'
+            TVar _ -> case eq of {}
+            TArr _ _ -> case eq of {}
+            TCon _ _ -> case eq of {}
 
 {- | The type arguments of the datatype type of a typed expression, as a
 retained value.
@@ -141,8 +144,11 @@ conArgsOf ::
 conArgsOf sig n g e d = case synth sig n g e of
     Untypable ne -> case ne d of {}
     Typed te d' -> case typeUnique e d' d of
-        Refl -> case Is te of
-            Is (TCon _ ts') -> Is ts'
+        eq -> case te of
+            TCon _ ts' -> case eq of Refl -> Is ts'
+            TVar _ -> case eq of {}
+            TArr _ _ -> case eq of {}
+            TAll _ -> case eq of {}
 
 -- | The well-formedness of a declaration of a well-formed signature.
 wfDeclAt :: WfDecls sig ds -> Lookup ds d (MkDecl k cs) -> WfCons sig k cs
@@ -383,13 +389,36 @@ altsSubstE sig ws n g s (alt : alts) ins ds (AltsCons d dds) =
 
 -- | The typing of the alternative at a known position.
 altAt ::
+    foreach (i :: Nat) ->
     AltsOk sig n g alts cs ts r ->
     Lookup cs i fs ->
     Lookup alts i alt ->
     HasType sig n g alt (arrows (substParamsList ts fs) r)
-altAt AltsNil lc _ = case lc of {}
-altAt (AltsCons d _) LHere LHere = d
-altAt (AltsCons _ ok) (LThere lc) (LThere la) = altAt ok lc la
+altAt Zero AltsNil lc _ = case lc of {}
+altAt (Succ _) AltsNil lc _ = case lc of {}
+altAt Zero (AltsCons d _) LHere LHere = d
+altAt (Succ i) (AltsCons _ ok) (LThere lc) (LThere la) = altAt i ok lc la
+
+-- | Extract the body derivation of a typed lambda.
+invLam :: HasType sig n g (ELam a body) (TArr a' b) -> HasType sig n (a' : g) body b
+invLam (TyLam _ db) = db
+
+-- | Extract the body derivation of a typed type abstraction.
+invTLam :: HasType sig n g (ETLam body) (TAll b) -> HasType sig (Succ n) (shiftTys Zero g) body b
+invTLam (TyTLam db) = db
+
+-- | Extract the constructor field derivations and apply them to a case branch.
+invConCase ::
+    forall sig n g d d' i ts ts' es k cs r alts alt.
+    foreach (i' :: Nat) ->
+    (i ~ i') =>
+    HasType sig n g (ECon d' i' ts' es) (TCon d ts) ->
+    Lookup sig d (MkDecl k cs) ->
+    AltsOk sig n g alts cs ts r ->
+    Lookup alts i' alt ->
+    HasType sig n g (applyArgs alt es) r
+invConCase i (TyCon l' lc _ args) l ok la = case lookupUnique l l' of
+    Refl -> applyArgsTyping (altAt i ok lc la) args
 
 -- | Preservation: a step keeps the type of a closed expression.
 preserve ::
@@ -400,17 +429,42 @@ preserve ::
     HasType sig Zero [] e a ->
     Step e e' ->
     HasType sig Zero [] e' a
-preserve sig ws (EApp (ELam _ body) e) (TyApp (TyLam _ db) de) SBeta =
-    termSubst sig ws Zero [] e body InsZ de db
-preserve sig ws (EApp f e) (TyApp df de) (SAppL st) = TyApp (preserve sig ws f df st) de
-preserve sig ws (ETApp (ETLam body) t) (TyTApp wt (TyTLam db)) STBeta =
-    tySubst sig ws Zero Zero t [] body LEZero wt db
-preserve sig ws (ETApp e _) (TyTApp wt d) (STAppL st) = TyTApp wt (preserve sig ws e d st)
-preserve _ _ (ECase (ECon _ _ _ _) _ _) (TyCase (TyCon l' lc _ args) l _ _ ok) (SCase la) =
-    case lookupUnique l l' of
-        Refl -> applyArgsTyping (altAt ok lc la) args
-preserve sig ws (ECase e _ _) (TyCase de l wa wr ok) (SCaseScrut st) =
-    TyCase (preserve sig ws e de st) l wa wr ok
+preserve sig ws (EApp f e) (TyApp df de) st = case f of
+    ELam _ body -> case st of
+        SBeta -> termSubst sig ws Zero [] e body InsZ de (invLam df)
+        SAppL st' -> TyApp (preserve sig ws f df st') de
+    EVar _ -> case st of SAppL st' -> TyApp (preserve sig ws f df st') de
+    EApp _ _ -> case st of SAppL st' -> TyApp (preserve sig ws f df st') de
+    ETLam _ -> case st of SAppL st' -> TyApp (preserve sig ws f df st') de
+    ETApp _ _ -> case st of SAppL st' -> TyApp (preserve sig ws f df st') de
+    ECon _ _ _ _ -> case st of SAppL st' -> TyApp (preserve sig ws f df st') de
+    ECase _ _ _ -> case st of SAppL st' -> TyApp (preserve sig ws f df st') de
+    ELet _ _ _ -> case st of SAppL st' -> TyApp (preserve sig ws f df st') de
+    EFix _ _ -> case st of SAppL st' -> TyApp (preserve sig ws f df st') de
+preserve sig ws (ETApp e t) (TyTApp wt d) st = case e of
+    ETLam body -> case st of
+        STBeta -> tySubst sig ws Zero Zero t [] body LEZero wt (invTLam d)
+        STAppL st' -> TyTApp wt (preserve sig ws e d st')
+    EVar _ -> case st of STAppL st' -> TyTApp wt (preserve sig ws e d st')
+    ELam _ _ -> case st of STAppL st' -> TyTApp wt (preserve sig ws e d st')
+    EApp _ _ -> case st of STAppL st' -> TyTApp wt (preserve sig ws e d st')
+    ETApp _ _ -> case st of STAppL st' -> TyTApp wt (preserve sig ws e d st')
+    ECon _ _ _ _ -> case st of STAppL st' -> TyTApp wt (preserve sig ws e d st')
+    ECase _ _ _ -> case st of STAppL st' -> TyTApp wt (preserve sig ws e d st')
+    ELet _ _ _ -> case st of STAppL st' -> TyTApp wt (preserve sig ws e d st')
+    EFix _ _ -> case st of STAppL st' -> TyTApp wt (preserve sig ws e d st')
+preserve sig ws (ECase e _ _) (TyCase de l wa wr ok) st = case e of
+    ECon _ i _ _ -> case st of
+        SCase la -> invConCase i de l ok la
+        SCaseScrut st' -> TyCase (preserve sig ws e de st') l wa wr ok
+    EVar _ -> case st of SCaseScrut st' -> TyCase (preserve sig ws e de st') l wa wr ok
+    ELam _ _ -> case st of SCaseScrut st' -> TyCase (preserve sig ws e de st') l wa wr ok
+    EApp _ _ -> case st of SCaseScrut st' -> TyCase (preserve sig ws e de st') l wa wr ok
+    ETLam _ -> case st of SCaseScrut st' -> TyCase (preserve sig ws e de st') l wa wr ok
+    ETApp _ _ -> case st of SCaseScrut st' -> TyCase (preserve sig ws e de st') l wa wr ok
+    ECase _ _ _ -> case st of SCaseScrut st' -> TyCase (preserve sig ws e de st') l wa wr ok
+    ELet _ _ _ -> case st of SCaseScrut st' -> TyCase (preserve sig ws e de st') l wa wr ok
+    EFix _ _ -> case st of SCaseScrut st' -> TyCase (preserve sig ws e de st') l wa wr ok
 preserve sig ws (ELet _ e b) (TyLet _ de db) SLet = termSubst sig ws Zero [] e b InsZ de db
 preserve sig ws (EFix a e) (TyFix wa de) SFix =
     termSubst sig ws Zero [] (EFix a e) e InsZ (TyFix wa de) de
