@@ -781,20 +781,31 @@ existential flag of a binder. Two different terms can have the same
 erasure. The proof needs only that a step of
 the kernel maps to at most one step of the erased calculus (`eraseStep`).
 
-### A possible gap in the type-erasure theorem of Pico
+### Confirmed gap in the type-erasure theorem of Pico
 
-This is a possible gap, not a confirmed error. The quotes come from a text
-extraction of the thesis, so the symbols are approximate.
+Direct inspection of Eisenberg's thesis PDF (pages 100, 131, 261, and 262)
+confirms a gap in the untyped statement of Theorem C.83.
 
-Theorem C.83 (Type erasure) states: "If Σ;Γ ⊢ τ −→s τ′, then either ⌊τ⌋ −→
-⌊τ′⌋ or ⌊τ⌋ = ⌊τ′⌋". The statement has no typing premise on τ. The proof
-of the case `S_BetaIrrel` says "Both expressions are equal by Lemma C.81"
-(thesis page 262). Lemma C.81 (Irrelevant expression substitution) states
-"If Σ;Γ ⊢ τ : κ and a : κ′ ∈ Γ (irrelevant), then ⌊τ[σ/a]⌋ = ⌊τ⌋". Its
-proof is by induction on the typing derivation, so it needs a typing
-derivation for τ. The theorem therefore needs the premise "Σ;Γ ⊢ τ : κ",
-or its proof needs another argument. The kernel states the theorem with the
-premise: `eraseStep` takes a `HasType` derivation.
+* Rule `S_BetaIrrel` (section 5.7.2, page 100) steps
+  `(λa:_Irrel κ. v1) {σ2} -> v1[σ2/a]`. The rule has no typing premise.
+* Theorem C.83 (Type erasure, page 262) states: if `Σ; Γ |-s τ -> τ'`, then
+  `[[τ]] -> [[τ']]` or `[[τ]] = [[τ']]`. The statement has no typing premise on
+  `τ`.
+* The proof of case `S_BetaIrrel` (page 262) invokes Lemma C.81 (Irrelevant
+  expression substitution, page 261). Lemma C.81 states: if `Σ; Γ |-ty τ : κ`
+  and `a:_Irrel κ' ∈ Γ`, then `[[τ[σ/a]]] = [[τ]]`. Its proof proceeds by
+  induction on the typing derivation, because `Ty_Var` excludes `a`.
+* The untyped statement of Theorem C.83 has a counterexample. Take the ill-typed
+  term `τ = (λa:_Irrel Type. λb:_Rel Type. a) {Type}`. The body
+  `λb:_Rel Type. a` is a value, so `S_BetaIrrel` derives
+  `Σ; ∅ |-s τ -> (λb:_Rel Type. Type)`. By Figure 5.19 (page 131),
+  `[[τ]] = λb. a`, which is an expression value and does not step (Lemma C.85).
+  Meanwhile `[[τ']] = λb. Type`, which is not equal to `λb. a`.
+
+Adding the typing premise `Σ; Γ |-ty τ : κ` repairs Theorem C.83. Theorem C.86
+(page 264) already carries `Σ; Γ |-ty τ : κ`, so its proof remains valid. The
+kernel states forward simulation with the typing premise:
+`DHCore.Dep.EraseThm.Step.eraseStep` takes a `HasType` derivation.
 
 ### Representational coercions are a second judgment
 
@@ -1126,6 +1137,117 @@ with rule Ty_CApp (section 5.6.2): `τ γ : κ[γ/c]` when `τ : Πc:φ.κ`.
 * **Endpoint kinding for field projections.** `DHCore.Dep.Check.FieldKinds`
   closes `SEq` slots with `TCoArr` (`coerBinder`) and instantiates them through
   `CoInput`, `castCoer`, and `openCoer` (`HitCoer`).
+
+### Appendix C theorem mapping (Slice 11d)
+
+The table below maps every numbered definition, notation, property, lemma, and
+theorem of Eisenberg's thesis Appendix C (pages 221 to 267) to the second
+kernel. Every statement was verified directly against the thesis PDF and the
+kernel source.
+
+Status values:
+
+* `exact`: the kernel proves the same statement (modulo de Bruijn indexing and
+  separated `Ty`/`Expr` syntax).
+* `stronger`: the kernel proves a strictly stronger statement from which the
+  thesis statement follows directly.
+* `differs`: the kernel proves a related or partial statement whose hypotheses,
+  scope, or representation differ from the thesis.
+* `missing`: no kernel counterpart exists yet; the tracking slice is named in
+  parentheses.
+
+| Thesis | Name | Kernel module and identifier | Status |
+| --- | --- | --- | --- |
+| C.1 | Def: Free variables (`fv`) | `DHCore.Dep.Fresh` (`FreshK`, `FreshTy`, `FreshCo`, `FreshRCo`, `FreshE`); `DHCore.Dep.Indexed` (`Fin n`) | `differs` (de Bruijn indices replace names; `Fresh*` tracks absence and `Indexed` enforces scope bounds) |
+| C.2 | Def: Context extension (`Γ ⊆ Γ'`) | `DHCore.Dep.Context` (`Insert`, `Relax`) | `differs` (`Insert` models single-binder insertion; `Relax` models increasing relevance) |
+| C.3 | `dom/Rel` | `DHCore.Dep.Check.relCtxLength`, `DHCore.Dep.Roles.ctxLenRel` | `exact` (domain equality is `lenCtx (relCtx g) :~: lenCtx g`) |
+| C.4 | `Subsequence/Rel` | `DHCore.Dep.Context.insertRel` | `differs` (proved for single insertion `Insert`; no multi-entry subsequence relation) |
+| C.5 | `Rel` is idempotent | `DHCore.Dep.Context.relaxRel`, `DHCore.Dep.Context.relaxAll` | `stronger` (`relaxRel (relaxAll g)` yields `relCtx g :~: relCtx (relCtx g)`; no standalone alias, tracked in 11d) |
+| C.6 | Increasing relevance (parts 1 to 7) | `DHCore.Dep.Rel` (`rxTy`, `rxKind`, `rxKArgs`, `rxKFields`, `rxMatchHead`, `rxCo`, `rxCoArgs`, `rxRCo`, `rxRCoArgs`, `rxAlts`, `rxAltsR`, `rxSlotsOk`, `rxRuntime`, `rxLitBranches`); `DHCore.Dep.ContextRelevance.relWfCtx` | `differs` (parts 1 to 5 hold for partial `Relax`; part 6 `WfCtx` holds only for full `relCtx`; part 7 `Step` is context-free; tracked in 11d) |
+| C.7 | Type variable kinds | `DHCore.Dep.LocalContext.lookupEntryWf`, `lookupTermRuntime`, `lookupRetRuntime`, `lookupRelRuntime` | `differs` (returns weakened `WfEntry` directly in full `g`, not a subcontext `g' ⊆ Rel(g)`, with no derivation-size bound; tracked in 11d) |
+| C.8 | Coercion variable kinds | `DHCore.Dep.LocalContext.lookupEntryWf` (`NomEntry`, `RepEntry`, `RepPrimEntry`) | `differs` (returns weakened `WfEntry` directly in full `g`, not a subcontext `g' ⊆ Rel(g)`, with no derivation-size bound; tracked in 11d) |
+| C.9 | Context regularity | `DHCore.Dep.LocalContext.WfCtx` (`ExtendCtx`) | `missing (tracked in 11d)` (typing, kinding, and coercion leaves omit `WfCtx` and `WfSig`; only `WfCtx` yields suffixes) |
+| C.10 | Weakening (parts 1 to 7) | `DHCore.Dep.Weaken` (`wfKindWk`, `kindWk`, `kargsWk`, `kfieldsWk`, `matchHeadWk`, `coWk`, `coArgsWk`, `rcoWk`, `rcoArgsWk`, `tyWk`, `altsWk`, `altsRWk`, `slotsOkWkEnv`, `runtimeWk`, `litBranchesWk`); `DHCore.Dep.StepLemmas.stepShift`; `DHCore.Dep.LocalContext.weakenWfEntry` | `differs` (parts 1 to 5 and 7 hold for single `Insert` without `WfCtx`; part 6 weakens only one `WfEntry` at `InsZ`, not a `WfCtx` telescope; tracked in 11d) |
+| C.11 | Strengthening (parts 1 to 7) | `DHCore.Dep.Regularity.lowerFreshTerm`; `DHCore.Dep.Check.RetainedKinds.lowerKind` | `missing (tracked in 11d)` (only unused term and retained binders are lowered via a dummy fixpoint; no general strengthening theorem) |
+| C.12 | Scoping (parts 1 to 7) | `DHCore.Dep.Indexed` (`LocalScope`), `DHCore.Dep.Check` | `differs` (intrinsic de Bruijn scoping in `Indexed` enforces bounds at elaboration time; no extraction lemma from raw derivations; tracked in 11d) |
+| C.13 | Prop: Domain of `match` | `DHCore.Dep.Family.Match` (`MatchU`, `MatchesU`), `DHCore.Dep.Family.Decide` (`matchingU`, `reflectsMatch`) | `differs` (constructors bind positional telescopes without unification; type-family matching is proved explicitly) |
+| C.14 | Prop: `match` is sound | `DHCore.Dep.Family.Decide` (`matchingU`, `matchingUs`), `DHCore.Dep.Family.Select` (`selectBranch`, `reflectBranch`) | `differs` (explicit sound family matchers replace the axiomatized unifier) |
+| C.15 | Prop: `match`/substitution | `DHCore.Dep.Par` (`stepFamilyMatch`, `stepFamilyMiss`, `stepOrdered`, `parNomSubst`) | `differs` (family-match stability is proved under `ParNom` on erased spines) |
+| C.16 | Uniqueness of signatures | `DHCore.Dep.Meta.lookupUnique`, `DHCore.Dep.Sig.lookupUnique` | `exact` (positional `Nat` indexing in `Sig` gives unconditional lookup uniqueness) |
+| C.17 | Uniqueness of contexts | `DHCore.Dep.EraseThm.Step.lookupEntryUnique` | `exact` (positional de Bruijn lookup in `List Entry` is unconditionally unique) |
+| C.18 | Determinacy of type constants | `DHCore.Dep.Meta.lookupUnique`, `DHCore.Dep.Sig.fieldsOfUnique` | `exact` (follows directly from `Lookup` and `FieldsOf` uniqueness) |
+| C.19 | Values do not step | `DHCore.Dep.Step.valueNoStep` (`lamNoStep`, `literalNoReduction`) | `exact` |
+| C.20 | Determinacy (parts 1 to 3) | `DHCore.Dep.Step.stepUnique`, `fieldReductionUnique` | `differs` (part 3 step determinacy is `exact`; parts 1 and 2 for `HasType`, `HasKind`, `CoHas`, and `RCoHas` are missing; tracked in 11d) |
+| C.21 | `Cev` prepend relevant type | — | `missing (tracked in 11e)` (kernel has no `Cev_*` snoc-ordered vector judgment) |
+| C.22 | `Cev` prepend irrelevant type | — | `missing (tracked in 11e)` (same as C.21) |
+| C.23 | `Cev` prepend coercion | — | `missing (tracked in 11e)` (same as C.21) |
+| C.24 | `Vec` append relevant type | `DHCore.Dep.Meta.kArgsRevToKArgs` | `differs` (`kArgsRevToKArgs` appends a suffix to reversed `KArgsRev`; no general snoc-append for `SlotsOk` or heterogeneous vectors; tracked in 11d/11e) |
+| C.25 | `Vec` append irrelevant type | `DHCore.Dep.Meta.kArgsRevToKArgs` | `differs` (same as C.24) |
+| C.26 | `Vec` append coercion | — | `missing (tracked in 9b/11d/11e)` (no snoc-append lemma for coercion arguments in a vector) |
+| C.27 | `Vec`/`Cev` equivalence | — | `missing (tracked in 11e)` (`Cev_*` judgment is tracked in 11e) |
+| C.28 | Vector lengths | `DHCore.Dep.Preserve.kargsSameLenKinds`, `envLenEq`; `DHCore.Dep.Complete.kargsRoleKindsSameLen` | `differs` (proved for `KArgs` and `EnvOk`, not a single heterogeneous vector judgment) |
+| C.29 | Vector kinds | `DHCore.Dep.Typing` (`KArgs`, `SlotsOk`, `CoArgs`, `RCoArgs`), `DHCore.Dep.Preserve.EnvOk` | `differs` (pattern matching on each vector judgment extracts component derivations directly) |
+| C.30 | Application inversion | `DHCore.Dep.Preserve.Inversion.splitAppKind`, `DHCore.Dep.Preserve.appChainToKArgs`, `DHCore.Dep.Meta.kindToKArgs` | `differs` (covers curried type-application spines `applyTyArgs`; does not cover mixed expression spines; tracked in 11d) |
+| C.31 | Telescope application | `DHCore.Dep.Meta.kArgsToKindAcc`, `kArgsToKind`, `applyGAlt`, `applyAlt` | `differs` (separate lemmas for `KArgs` and constructor `SlotsOk`, not one unified `ΠΔ.σ` lemma; tracked in 11d) |
+| C.32 | Telescope instantiation (`η@γ̄`) | — | `missing (tracked in 9b/11d)` (general `CoInst`/`CoInstR`/`CoCoInst` and iterated `η@γ̄` follow 9b-1 step 3) |
+| C.33 | Value substitution | `DHCore.Dep.StepLemmas.valueSubst` | `differs` (requires coherent `cohEvidence k0 e0` and `unreflect (reflect e0) :~: e0` for `VCastR` target spines; tracked in 11d) |
+| C.34 | Substitution/erasure (`⌊τ⌋[⌊σ⌋/a] = ⌊τ[σ/a]⌋`) | `DHCore.Dep.Erase` (`eraseSubstKind`, `eraseSubstTy`, `eraseSubstTys`, `eraseSubstE`, `eraseSubstEs`) | `differs` (requires coherent `cohEvidence k0 e0` so `eraseTy (reflect e0) = eraseE e0`; arbitrary incoherent `Repl` cannot satisfy it; tracked in 11d) |
+| C.35 | Type substitution (parts 1 to 7) | `DHCore.Dep.Subst` (`wfKindSubst`, `kindSubst`, `kargsSubst`, `kfieldsSubst`, `matchHeadSubst`, `coSubst`, `coArgsSubst`, `rcoSubst`, `rcoArgsSubst`, `tySubst`, `altsSubst`, `altsRSubst`, `slotsOkSubstEnv`, `runtimeSubst`, `litBranchesSubst`); `DHCore.Dep.StepLemmas.stepSubst` | `differs` (parts 1 to 5 and 7 hold under `SubstAt` / coherent canonical `Repl`; part 6 `WfCtx` substitution is missing; tracked in 11d) |
+| C.36 | Coercion substitution (parts 1 to 7) | `DHCore.Dep.Subst` (`HitCoer`, `HitRep` in `SubstAt`); `DHCore.Dep.StepLemmas.stepSubst` | `differs` (handled uniformly with C.35 for parts 1 to 5 and 7; part 6 `WfCtx` substitution is missing; tracked in 11d) |
+| C.37 | Vector substitution | `DHCore.Dep.Preserve.envSubstKind`, `paramsKind`, `paramsIndexKind` | `differs` (proved for `HasKind` and `WfKind` over `EnvOk`; no vector substitution for `HasType` or `CoHas`; tracked in 11d) |
+| C.38 | Type-in-type (`Type : Type`) | — | `missing (tracked in 11e)` (`KType` is a `Kind`, not a `Ty`) |
+| C.39 | Telescopes (`dom(Δ) : Δ`) | — | `missing (tracked in 11d/11e)` (datatype telescopes are checked in `paramCtxAcc` without an identity-vector lemma) |
+| C.40 | Type constant telescopes | `DHCore.Dep.Preserve.wfKindsAt`, `DHCore.Dep.Context.wfDeclAt`, `wfConAt` | `differs` (extracts `WfKinds` and `WfCon`/`WfSlots` from `WfSig` rather than a combined `WfCtx`) |
+| C.41 | Type constant kinds | `DHCore.Dep.Typing.KCon`, `declKindTRK` | `differs` (`KCon` assigns `declKind ks` to `TCon d` directly; data constructors are expressions typed by `TyCon`) |
+| C.42 | Type constant inversion | `DHCore.Dep.Meta.kindToKArgs`, `DHCore.Dep.Preserve.Inversion.splitAppKind` | `differs` (inverts saturated datatype spines `tConSpine` to `KArgs` and partial spines to `SplitAppKind`) |
+| C.43 | Kind regularity | `DHCore.Dep.Regularity`, `DHCore.Dep.SourceRegularity.sourceRuntime`, `DHCore.Dep.Check.RetainedKinds` | `missing (tracked in 11c)` (partial runtime-sort helpers exist; full regularity for every form requires 11c) |
+| C.44 | Proposition regularity | `DHCore.Dep.Check.EndpointKinds` (`nominalEnd`, `repEnd`) | `missing (tracked in 11c)` (checker recovers endpoint kinds on demand; unconditional lemma requires 11c) |
+| C.45 | Correctness of `build_kpush_co` | `DHCore.Dep.Preserve.pushSlotsOk`, `pushSlotsOkR` | `differs (tracked in 9b)` (proves `SlotsOk` preservation for symbolic `CoField`/`CoFieldR`/`RCoField`; Pico `build_kpush_co` is 9b-1 step 5) |
+| C.46 | Preservation | `DHCore.Dep.Preserve.preserveOpen`, `preserve` | `differs (tracked in 9b)` (`preserveOpen` requires `NoCoer g`; dropping `NoCoer g` via contextual `Step` is 9b-1 step 4) |
+| C.47 | Def: Coercion erasure | `DHCore.Dep.Erase` (`eraseKind`, `eraseTy`, `eraseE`) | `differs` (role-independent with `UNom` barrier; also drops constructor type args, lambda/case annotations, and `ECaseR` index/coercion/result) |
+| C.48 | Notation: Erased types in consistency proof | `DHCore.Dep.Untyped.U`, `DHCore.Dep.Par` (`ParNom`, `ParRep`) | `exact` (dedicated erased syntax `U` with nominal and representational parallel reduction) |
+| C.49 | Notation: Reduction | `DHCore.Dep.Par` (`ParNom`, `ParsNom`, `ParNomStar`, `JoinNom`, `ParRep`, `ParRepStar`, `JoinRep`) | `exact` |
+| C.50 | Parallel reduction substitution | `DHCore.Dep.Par.parNomSubst`, `parNomSubstParamsU`, `parRepSubst` | `stronger` (follows immediately from two-sided `parNomSubst` with `parNomRefl`, and vector `parNomSubstParamsU`) |
+| C.51 | Parallel reduction substitution in parallel | `DHCore.Dep.Par.parNomSubst`, `parRepSubst`, `parRoleSubst` | `differs` (proved for single-variable substitution in both polarities; vector `parNomSubstParamsU` steps only the parameter list) |
+| C.52 | Parallel repeated reduction substitution | `DHCore.Dep.Par.starNomSubst`, `starRepSubst`, `parsNomStarSubstParams` | `differs` (`starNomSubst`/`starRepSubst` step only the body with fixed `s`; `parsNomStarSubstParams` steps only the parameter list; no combined two-sided lemma; tracked in 11d) |
+| C.53 | Application reduction | `DHCore.Dep.Par.fromConNom`, `fromApplyTyNom`, `nominalSpine`, `fromNodeRepData` | `differs` (constructor type args are erased, so head preservation is stated separately for `UCon`, `applyTyU`/`uConApp`, and `UNode Zero`) |
+| C.54 | Local diamond | `DHCore.Dep.Par.triangleNom` (`devNom`), `triangleRep` (`devRep`) | `stronger` (proves Takahashi's complete-development triangle property for both `ParNom` and `ParRep`) |
+| C.55 | Confluence | `DHCore.Dep.Par.confluenceNom`, `confluenceRep` | `exact` |
+| C.56 | `Π`-reduction | `DHCore.Dep.Par.fromNodeNom`, `fromNodeRepSucc` | `exact` (all `Π` and binder formers erase to `UNode (Succ _)`; proved directly for multi-step `ParNomStar`/`ParRepStar`) |
+| C.57 | `λ`-reduction | `DHCore.Dep.Par.ParNom` (`PNLam`) | `differs` (no standalone `fromLamNom` wrapper because `ULam` is never a type head; immediate by `PNLam` inversion) |
+| C.58 | Matchable application reduction | `DHCore.Dep.Par.fromTyAppNom`, `tyAppJoinNom` | `differs` (holds for type-level `TApp`, which erases to `UTyApp`; `TyApp` allows `EApp` at any `TArr mf` and erases to `UApp` where `PNBeta` fires; safety holds because `CAppL`/`CAppR` decompose only `TApp` and `TyLam` builds only `Unmatchable` arrows; tracked in 11d/11i) |
+| C.59 | Coercion substitution/erasure (`⌊τ[γ/c]⌋ = ⌊τ⌋`) | `DHCore.Dep.Erase.eraseSubstTy`, `eraseSubstE` | `differs` (single-namespace coercion binders substitute a coherent `unitBody` dummy and shift higher indices rather than leaving `eraseTy` unchanged; tracked in 11d) |
+| C.60 | Type constant kinds shape | — | `missing (tracked in 11c)` (needed only for part 2 of C.62) |
+| C.61 | Def: Joinability | `DHCore.Dep.Par.JoinNom`, `JoinRep` | `exact` |
+| C.62 | Completeness of type reduction (parts 1 and 2) | `DHCore.Dep.Complete.completeN`, `completeR` | `differs (tracked in 11c)` (part 1 holds for both `CoHas` and `RCoHas` under `NoCoer g`, instead of per-coercion `c #̃ γ`; part 2 kind joinability is missing and tracked in 11c) |
+| C.63 | Def: Erased values | `DHCore.Dep.Par` (`fromNodeNom`, `fromConNom`, `fromTyAppNom`, `fromVarNom`) | `differs` (no separate `ErasedValue` predicate; head preservation is stated per constructor of `U`) |
+| C.64 | Def: Consistency over erased types | `DHCore.Dep.Complete` | `differs` (omits an intermediate `∝` relation and proves head agreement/disjointness directly from `JoinNom`/`JoinRep`) |
+| C.65 | Consistency is reflexive | `DHCore.Dep.Par.joinNomRefl`, `joinRepRefl` | `differs` (subsumed by joinability reflexivity; no `∝` relation) |
+| C.66 | Consistency is symmetric | `DHCore.Dep.Par.joinNomSym`, `joinRepSym` | `differs` (subsumed by joinability symmetry; no `∝` relation) |
+| C.67 | Reduction preserves values | `DHCore.Dep.Par` (`fromNodeNom`, `fromConNom`, `fromTyAppNom`, `fromVarNom`, `visibilityNomStar`, `fromNodeRepSucc`, `fromNodeRepData`) | `differs` (proved per rigid head rather than for a single `ErasedValue` predicate) |
+| C.68 | Consistency of reduction | `DHCore.Dep.Par` (`fromNodeNom`, `fromConNom`, `fromTyAppNom`, `fromNodeRep*`) | `differs` (subsumed directly by head preservation; no `∝` relation) |
+| C.69 | Consistency of reductions | `DHCore.Dep.Par` (`fromNodeNom`, `fromConNom`, `fromTyAppNom`, `fromNodeRep*`) | `differs` (subsumed directly by multi-step head preservation) |
+| C.70 | `Π`-expansion (one step) | `DHCore.Dep.Par.nodeJoinNom`, `DHCore.Dep.Complete.funJoinsNom`, `funJoinsRep` | `differs` (both sides of `MkJoin` reduce forward directly via `fromNodeNom`/`fromNodeRepSucc`) |
+| C.71 | `Π`-expansions (multi-step) | `DHCore.Dep.Par.nodeJoinNom`, `DHCore.Dep.Complete.funJoinsNom`, `funJoinsRep`, `rOpenAllSameKind` | `differs` (same as C.70) |
+| C.72 | Joinable types are consistent | `DHCore.Dep.Complete.apartHeadAbsurd`, `sameKindTagFromJoin`; `DHCore.Dep.Par.nodeJoinNom`, `conJoinNom`, `conAppJoinNom`, `nodeNotConNom` | `differs` (direct joinability-to-head-conflict lemmas replace `∝`) |
+| C.73 | Erasure/consistency | `DHCore.Dep.Complete.headForm`, `apartHeadAbsurd` | `differs` (connects `TyHead` directly to erased `HeadForm` without `∝`) |
+| C.74 | Consistency | `DHCore.Dep.Complete` (`absurdOpen`, `absurdClosed`, `openCon`, `closedCon`, `proIndex`, `rOpenDataEq`, `rOpenPrimEq`, `rOpenAllSameKind`, `rOpen*Not*`) | `differs` (proves each required nominal and representational consistency consequence directly under `NoCoer g` and `[]`, without a single `∝` predicate) |
+| C.75 | Canonical forms | `DHCore.Dep.Eval` (`appStep`, `tappStep`, `coappStep`, `rcoappStep`, `matchStep`, `literalStep`, `observePackage`, `primitiveObservation`) | `differs` (inlined per eliminator rather than exported as one standalone lemma; constructors are saturated and `HasType` is separated from `HasKind`; tracked in 11d) |
+| C.76 | Value types | `DHCore.Dep.Complete.closedFunSpine`, `closedConWith` | `missing (tracked in 11c/11d)` (`Ty` has no separate `Value` predicate; `Eval` uses `Complete`'s spine/disjointness lemmas directly) |
+| C.77 | Type constant parents | `DHCore.Dep.Typing.declKindTRK`, `TyCon` | `differs` (every `MkDecl`/`MkNewDecl` kind returns `KType` by construction and every data constructor targets `tConApp d ts`) |
+| C.78 | Progress | `DHCore.Dep.Eval.progress`, `progressWith` | `differs` (requires empty context `[]` instead of any irrelevant-only `Γ`, and folds `CastRValue` into `Value` so `Progress` has `Done` and `Next`; tracked in 11d) |
+| C.79 | Def: Expression values | `DHCore.Dep.EraseThm.Step.RValue` | `differs` (runtime values over `RTerm`; `ETLam` erases to `RLam` rather than disappearing) |
+| C.80 | Expression substitution | `DHCore.Dep.EraseThm.Step.eraseSubst`, `eraseSubstEs` | `exact` (proved for arbitrary `Repl`) |
+| C.81 | Irrelevant expression substitution | `DHCore.Dep.EraseThm.Step.irrelSubst` (`irrelSubstAlts`, `irrelSubstAltsR`, `irrelSubstSlots`, `irrelLitArms`) | `differs` (in de Bruijn syntax, proves `substRTerm c s (eraseTerm e) :~: substRTerm c RAbsurd (eraseTerm e)` for any `AtIrrel g c`, covering `EType`, `ECoer`, and `ECoerR`) |
+| C.82 | Expression substitution of coercions | `DHCore.Dep.EraseThm.Step.eraseSubst`, `irrelSubst` | `differs` (subsumed by `eraseSubst` and `irrelSubst` because coercion binders share the single de Bruijn namespace) |
+| C.83 | Type erasure (forward simulation) | `DHCore.Dep.EraseThm.Step.eraseStep`, `eraseStepW`; `DHCore.Dep.EraseThm.eraseSteps` | `differs` (adds `HasType sig g e a`; confirmed thesis gap on PDF pages 100, 131, and 261–262 makes the untyped thesis statement false) |
+| C.84 | Expression redexes | `DHCore.Dep.EraseThm.rStepNotValue` (from `eraseValue` and `rValueNoStep`) | `differs` (states `RStep (eraseTerm e) r' -> Value sig e -> Absurd`; `Value` includes coerced values `VCastR`) |
+| C.85 | Expression values do not step | `DHCore.Dep.EraseThm.Step.rValueNoStep` | `exact` |
+| C.86 | Types do not prevent evaluation | `DHCore.Dep.EraseThm.typesDoNotBlock`, `reflectStep`, `reflectSteps` | `differs` (requires empty context `[]` instead of any irrelevant-only `Γ`; `reflectStep`/`reflectSteps` additionally prove multi-step converse simulation; open form tracked in 11d) |
+| C.87 | Def: Unrestricted coercion variables (`⊢*_co`) | `DHCore.Dep.Typing.CoHas` | `differs` (`CoHas` already has no `c #̃ γ` side condition on `CCoArr` because `completeN` assumes `NoCoer g`) |
+| C.88 | Subsumption of coercion typing | `DHCore.Dep.Typing.CoHas` | `differs` (vacuous because there is only one nominal coercion judgment) |
+| C.89 | Unrestricted proposition regularity | `DHCore.Dep.Check.EndpointKinds` | `missing (tracked in 11c)` (same status as C.44) |
+| C.90 | (Almost) Congruence | — | `missing (tracked in 11d)` (no general lifting theorem from `γ : σ1 ~ σ2` to `η : τ[σ1/a] ~ τ[σ2/a]`) |
 
 ## Compiler limitations and bugs
 
