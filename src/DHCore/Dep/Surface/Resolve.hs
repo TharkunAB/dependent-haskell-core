@@ -39,6 +39,55 @@ module DHCore.Dep.Surface.Resolve (
     resolveModule (..),
     resolveProgram (..),
     resolveClosedTy (..),
+
+    -- * Internal resolution definitions exported for metatheory proofs
+    ResEnv (..),
+    FoundVar (..),
+    ConArgsRes (..),
+    CaseCtx (..),
+    CaseRCtx (..),
+    ResolvedAlt (..),
+    ConSpec (..),
+    CheckOk (..),
+    DefsRes (..),
+    lookupTypeMeta (..),
+    lookupTypeByIdx (..),
+    lookupConMeta (..),
+    sameNat (..),
+    lookupDeclAt (..),
+    lookupVarAcc (..),
+    lookupVar (..),
+    pushName (..),
+    pushMaybeName (..),
+    envPush (..),
+    envPushMaybe (..),
+    lookupNewtypeDecl (..),
+    findConSpec (..),
+    consMaybeTy (..),
+    extractVanillaFields (..),
+    extendAltScope (..),
+    wrapCaseAltBody (..),
+    extendAltRScope (..),
+    wrapCaseRAltBody (..),
+    memName (..),
+    checkUniqueResolved (..),
+    findResolvedAlt (..),
+    orderResolvedAltsAcc (..),
+    orderResolvedAlts (..),
+    resKind (..),
+    resTy (..),
+    resTys (..),
+    resCo (..),
+    resCos (..),
+    resRCo (..),
+    resRArg (..),
+    resRArgs (..),
+    resConArgs (..),
+    resAlts (..),
+    resAltRs (..),
+    resExpr (..),
+    resExprs (..),
+    resolveDefs (..),
 ) where
 
 import DHCore.Dep.Fresh (freshFlagTy (..))
@@ -331,11 +380,13 @@ findConSpec nm j (c : cs) (MkCon slots : cons) = case sameName nm c of
     False -> findConSpec nm (Succ j) cs cons
 findConSpec _ _ _ _ = Nothing
 
+consMaybeTy :: Ty -> Maybe (List Ty) -> Maybe (List Ty)
+consMaybeTy _ Nothing = Nothing
+consMaybeTy f (Just fs) = Just (f : fs)
+
 extractVanillaFields :: List Slot -> Maybe (List Ty)
 extractVanillaFields [] = Just []
-extractVanillaFields (SField f : rest) = case extractVanillaFields rest of
-    Nothing -> Nothing
-    Just fs -> Just (f : fs)
+extractVanillaFields (SField f : rest) = consMaybeTy f (extractVanillaFields rest)
 extractVanillaFields _ = Nothing
 
 -- | Extend scope for one ordinary case arm and verify binder count matches slots.
