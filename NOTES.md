@@ -1527,3 +1527,21 @@ remains `unknown`. All tests pass at -O0 and -O2 with `-dcore-lint -dstg-lint`.
     declaration ABI hashes and keeps `SlotVal`-only downstream `.ohs` modules
     valid without re-exporting, while invalidating `SlotEq` consumers with
     `ABI hash mismatch`.
+* **Generic single-sorted syntax transport (Desc Stage 1, `DHCore.Dep.Desc1`):**
+  `DHCore.Dep.Desc1` replaces `scripts/GenDep/Untyped.hs` (746 lines) and the
+  generated proof boilerplate in `DHCore.Dep.Untyped` and
+  `DHCore.Dep.EraseThm.RuntimeLemmas`.
+  - `Tm1 tag` and `Arg1 tag` encode a single-sorted de Bruijn term with static
+    payloads in `tag`, direct children (`AOne`), list children (`AMany`), and
+    binders (`AUnder`). The datatype uses no arrow-kinded type variables, so it
+    satisfies the exact `TyVarTrap` interface audit.
+  - `DHCore.Dep.Desc1` proves all five shift/substitution commutation laws plus
+    `shiftParams1` and `substSubstParams1` once generically.
+  - `DHCore.Dep.Untyped` and `DHCore.Dep.EraseThm.RuntimeLemmas` keep their
+    public datatypes (`U`, `RTerm`), constructors, `Eq`/`Show` instances, and
+    exported lemma signatures unchanged, and transport every law through small
+    structural homomorphisms (`toDesc`/`fromDesc`, `fromTo`, `toShift`,
+    `toSubst`, `toSubstParams`, `fromShift2`). Keeping real datatypes instead
+    of `type` + `pattern` synonyms avoids `U (..)` export bundling limits
+    (`GHC-76037`) and retained `foreach` LHS pattern-synonym restrictions
+    (`GHC-83605`), giving zero downstream source churn.
