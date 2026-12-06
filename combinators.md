@@ -141,7 +141,7 @@ of an external pointer heap:
 
 ### Proof milestones (100% total)
 
-1. **Phase 1 (implemented — `DHCore.Dep.EraseThm.CallByNeed`, `105/105` `total`):**
+1. **Phase 1 (done — `DHCore.Dep.EraseThm.CallByNeed`, 100% `total`):**
    * `flatten` shifting, substitution, `rApplyOrd`, `branchAt`, and `Answer` /
      `SameHead` lemmas (`flattenShift`, `flattenSubst`, `flattenApplyOrd`,
      `flattenBranchAt`, `flattenAnswer`, `answerSameHead`).
@@ -150,19 +150,29 @@ of an external pointer heap:
      call-by-need trace `NeedStepsTo a b` induces `Star ParR (flatten a) (flatten b)`.
      When call-by-need reaches an `Answer b`, `flatten b` is an `RValue` with
      matching observable head (`SameHead b (flatten b)`).
-   * **Unconditional progress (`needProgress`):** If `flatten e` takes an
-     `RStep`, then `e` is never stuck under `NeedStep` across arbitrary nested
-     `RLet` stacks (proved structurally over a measure bounding
-     `heapLetSize hs + letSize core`).
-   * Executable proof-carrying tests in `test/DepCallByNeed.hs` verifying
-     shared thunk memoization, nested `RLet` forcing, fixpoint sharing, and
-     administrative lifting.
-2. **Phase 2 (completeness / full adequacy):**
-   * Diamond property and confluence for `ParR` (following `DHCore.Dep.Par`).
-   * Standardization (`Star ParR e v` with `RValue v` yields a standard
-     call-by-name trace `RStepsTo e v'` with matching observable head).
-   * Converse termination transfer: if `RStepsTo e v` (`RValue v`), then
-     `NeedStepsTo e b` for some `Answer b` with matching observable head.
+   * **Unconditional progress (`needProgress`, `needProgressValue`):** If
+     `flatten e` takes an `RStep`, then `e` takes a `NeedStep` across arbitrary
+     nested `RLet` stacks; if `flatten e` is already an `RValue`, then `e` is
+     either an `Answer` or takes a `NeedStep`.
+2. **Phase 2 (done — `DHCore.Dep.EraseThm.CallByNeed.{Dev,Confluence,Mark,Standardize,Admin,Adequacy}`, 100% `total`):**
+   * **Diamond and confluence for `ParR` (`Dev.hs`, `Confluence.hs`):**
+     Takahashi complete development `devR` / `devRs`, triangle property
+     `parRTriangle`, confluence `parRConfluent` via `dependent-math`'s
+     `triangleToConfluentR`, and join transitivity `parRJoinTrans`.
+   * **Standardization and soundness to `RStep` (`Mark.hs`, `Standardize.hs`):**
+     Internal non-head parallel reduction `ParRInt` / `ParRIntFields`, de Vrijer
+     development weights on plain `RMark` trees, factorization `factorParR`,
+     postponement `postponeInt`, standardization `standardize` /
+     `standardizeValue`, and full call-by-need soundness directly to `RStep`
+     (`needSoundRStepFlatten`, `needSoundRStep`).
+   * **Converse termination transfer and full adequacy (`Admin.hs`, `Adequacy.hs`):**
+     0-or-1-step semi-commutation `rStepParRSemiComm`, length preservation
+     `parRPreservesRStepsN`, administrative termination weight `adminWeight`,
+     step classification `classifyNeedStep`, converse termination transfer
+     `needComplete` / `needCompleteDirect`, and two-way adequacy
+     (`needAdequateFlatten`, `needAdequate`).
+   * Executable proof-carrying runtime and compile-time tests in
+     `test/DepCallByNeed.hs` and `test/DepStatic.hs`.
 
 ---
 
@@ -372,10 +382,15 @@ resulting combinator or Iota tree and compare against `evalRTerm`.
    `False`). Next: export full Dependent Core metatheory decision witnesses
    through `.ohs` directly into `dhcore-comb` for standalone proof-tree
    rendering.
-5. **Milestone 5 — Full adequacy and verified combinator compilation (planned):**
-   Complete `ParR` confluence + standardization for call-by-need completeness,
-   and mechanize the Scott-encoding + bracket-abstraction simulation theorem
-   inside `DHCore.Dep.*` (100% total).
+5. **Milestone 5 — Full adequacy and verified combinator compilation (in progress):**
+   * **Milestone 5a (done):** Complete `ParR` confluence (`Dev.hs`,
+     `Confluence.hs`), call-by-name standardization and soundness to `RStep`
+     (`Mark.hs`, `Standardize.hs`), and converse termination transfer / full
+     two-way call-by-need adequacy (`Admin.hs`, `Adequacy.hs`), 100% total,
+     with proof-carrying tests in `test/DepCallByNeed.hs` and
+     `test/DepStatic.hs`.
+   * **Milestone 5b (planned):** Mechanize verified Scott encoding, bracket
+     abstraction, and Iota simulation inside `DHCore.Dep.*` (100% total).
 
 ---
 

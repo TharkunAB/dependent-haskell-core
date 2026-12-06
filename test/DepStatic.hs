@@ -36,10 +36,14 @@ module DepStatic (
     rcoVarAtTyEntry (..),
     tyVarAtCoEntry (..),
     coVarAtTyEntry (..),
+    depDevRBeta (..),
+    depNeedAdequateId (..),
 ) where
 
 import DHCore.Dep.Ends (conEndOf (..), rcoRight (..))
 import DHCore.Dep.EraseThm (RStep (..), RStepsTo, ReflectSteps, eraseTerm (..), reflectSteps)
+import DHCore.Dep.EraseThm.CallByNeed.Adequacy (NeedAdequate, devR (..), needAdequate)
+import DHCore.Dep.EraseThm.Runtime (RTerm (..))
 import DHCore.Dep.Fresh (FreshTy (..), Neq (..))
 import qualified DHCore.Dep.Indexed as I
 import DHCore.Dep.Retained (mkRetFun (..))
@@ -346,3 +350,14 @@ tyVarAtCoEntry _ = Refl
 -- | A coercion variable at a type entry reads coercion junk.
 coVarAtTyEntry :: foreach (t :: Ty) -> substParamsCoD Zero [ArgTy t] (CoVar Zero) :~: CoRefl unitBody
 coVarAtTyEntry _ = Refl
+
+-- | Takahashi complete development reduces an erased beta redex in types.
+depDevRBeta ::
+    devR (RApp (RLam (RVar Zero)) (RCon Zero (Succ Zero) [] []))
+        :~: RCon Zero (Succ Zero) [] []
+depDevRBeta = Refl
+
+-- | Two-way call-by-need adequacy witness checked at compile time.
+depNeedAdequateId ::
+    NeedAdequate (RApp (RLam (RVar Zero)) (RCon Zero (Succ Zero) [] []))
+depNeedAdequateId = needAdequate (RApp (RLam (RVar Zero)) (RCon Zero (Succ Zero) [] []))
