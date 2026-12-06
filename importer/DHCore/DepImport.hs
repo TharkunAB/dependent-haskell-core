@@ -73,19 +73,20 @@ import GHC.Core.TyCo.Compare (eqType, eqTypeIgnoringMultiplicity)
 import GHC.Core.TyCo.FVs (tyCoVarsOfType, tyConsOfType)
 import qualified GHC.Core.TyCo.Rep as R
 import qualified GHC.Core.TyCo.Subst as TySubst
-import GHC.Core.TyCon (TyCon, isAlgTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeFamilyTyCon, isUnaryClassTyCon, tyConBinders, tyConDataCons, tyConName, tyConResKind, tyConRoles, tyConTyVars)
+import GHC.Core.TyCon (TyCon, isAlgTyCon, isNewTyCon, isPromotedDataCon_maybe, isTypeDataTyCon, isTypeFamilyTyCon, isUnaryClassTyCon, tyConBinders, tyConDataCons, tyConName, tyConResKind, tyConRoles, tyConTyVars)
 import GHC.Core.Type (coreFullView, coreView, isLiftedTypeKind, isManyTy, isNativeClassDictionaryId, isNativeIndexDomainConversion, isNativeOpaqueValueId, isOneTy, kindRep_maybe, newTyConInstRhs, splitForAllTyCoVars, splitTyConApp_maybe, typeKind)
 import GHC.Core.Utils (applyTypeToArgHoles, exprType, mkCastMCo)
 import GHC.Data.Pair (Pair (..))
 import GHC.Float (castDoubleToWord64, castFloatToWord32)
 import GHC.Platform (Platform, platformMaxInt, platformMaxWord, platformMinInt)
-import GHC.Types.Basic (LeftOrRight (..))
-import GHC.Types.Id (Id, idJoinArity, idName, idType, isClassOpId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, setIdType, sourceTableId_maybe, zapJoinId)
+import GHC.Types.Basic (LeftOrRight (..), isDeadOcc)
+import GHC.Types.Id (Id, idJoinArity, idName, idOccInfo, idType, isClassOpId_maybe, isDataConId_maybe, isDataConWorkId_maybe, isDataConWrapId_maybe, isJoinId, realIdUnfolding, setIdType, sourceTableId_maybe, zapJoinId)
 import GHC.Types.Literal (LitNumType (..), Literal (..))
 import GHC.Types.Literal.Floating (LitFloatingType (..), litFloatingToHostDouble, litFloatingToHostFloat)
-import GHC.Types.Name (Name, getOccString, nameModule_maybe)
+import GHC.Types.Name (Name, getOccString, isWiredIn, nameModule_maybe)
+import GHC.Types.Tickish (CoreTickish, GenTickish (Breakpoint), tickishHasSoftScope)
 import GHC.Types.Unique.Set (nonDetEltsUniqSet)
-import GHC.Types.Var (Var, VarBndr (..), isCoVar, isId, isTyVar, tyVarKind, varType)
+import GHC.Types.Var (Var, VarBndr (..), isCoVar, isGlobalId, isId, isLocalId, isTyVar, tyVarKind, varType)
 import qualified GHC.Types.Var as Var
 import GHC.Types.Var.Env (mkInScopeSet)
 import GHC.Types.Var.Set (elemVarSet, isEmptyVarSet)
@@ -4606,7 +4607,9 @@ trExpr env expr = case expr of
                 Just proof -> EAbsurd <$> trTy env resTy <*> pure proof
                 Nothing -> trCase env scrut b resTy []
         | otherwise -> trCase env scrut b resTy alts
-    Core.Tick _ e -> trExpr env e
+    Core.Tick tickish e -> do
+        checkTickish env tickish e
+        trExpr env e
     Core.Cast e co -> do
         e' <- trExpr env e
         let Pair from to = coercionKind co
@@ -4875,6 +4878,71 @@ lexicalBody witness payload pkgTy = go
     go (Core.Lam b e)
         | b /= witness, b /= payload, independent (Core.Type (varType b)) = Core.Lam b <$> go e
     go _ = Nothing
+
+{- Note [Checking Core ticks]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+The kernel has no tick expression form, so the importer drops each 'Core.Tick'.
+Before it drops the tick, 'checkTickish' checks the same invariants as
+@GHC.Core.Lint.lintCoreExpr (Tick ...)@:
+
+1. Each variable in 'Breakpoint' free-variable metadata must be a live,
+   non-coercion term 'Id' (not a @type data@ constructor) that is in scope
+   with a matching binder type and valid zero-arity join status.
+2. When the tick does not have soft scope ('tickishHasSoftScope'), the
+   enclosed expression must not jump to an enclosing join point
+   (@markAllJoinsUnderTick@).
+-}
+
+-- | Validate Core tick metadata before dropping the tick (see Note [Checking Core ticks]).
+checkTickish :: [Bnd] -> CoreTickish -> Core.CoreExpr -> M ()
+checkTickish env tickish body = do
+    case tickish of
+        Breakpoint _ _ ids -> forM_ ids (checkBreakpointId env)
+        _ -> pure ()
+    unless (tickishHasSoftScope tickish) $
+        forM_ (nonDetEltsUniqSet (exprFreeVars body)) $ \v ->
+            when (isJoinId v) $
+                failM ("join jump under scoped tick: " ++ pp v)
+
+-- | Check one free variable listed in a 'Breakpoint' tick (see Note [Checking Core ticks]).
+checkBreakpointId :: [Bnd] -> Id -> M ()
+checkBreakpointId env v = do
+    unless (Var.isNonCoVarId v) $
+        failM ("breakpoint free variable is not a term Id: " ++ pp v)
+    when (isDeadOcc (idOccInfo v)) $
+        failM ("dead Id in breakpoint tick: " ++ pp v)
+    when (maybe False (isTypeDataTyCon . dataConTyCon) (isDataConId_maybe v)) $
+        failM ("type data constructor in breakpoint tick: " ++ pp v)
+    case bndOf v env of
+        Just (_, bnd) -> case bnd of
+            BPackage _ ->
+                when (isJoinId v) $
+                    failM ("join Id in breakpoint tick: " ++ pp v)
+            _ -> case bndVar v bnd of
+                Just w -> do
+                    when (isGlobalId v && isLocalId w && not (isWiredIn v)) $
+                        failM ("global breakpoint Id shadowed by local binder: " ++ pp v)
+                    when (isJoinId v || isJoinId w)
+                        $ unless (isJoinId v && isJoinId w && idJoinArity v == idJoinArity w && idJoinArity v == 0)
+                        $ failM ("invalid join Id in breakpoint tick: " ++ pp v)
+                    unless (idType v `eqType` idType w) $
+                        failM ("breakpoint Id type differs from binder: " ++ pp v)
+                Nothing -> failM ("out-of-scope breakpoint Id: " ++ pp v)
+        Nothing -> do
+            when (isJoinId v) $
+                failM ("invalid join Id in breakpoint tick: " ++ pp v)
+            unless (isGlobalId v) $
+                failM ("out-of-scope breakpoint Id: " ++ pp v)
+  where
+    bndVar _ (BVar w) = Just w
+    bndVar _ (BPrimVar w) = Just w
+    bndVar _ (BCaseDef w _) = Just w
+    bndVar _ (BUnitJoin w) = Just w
+    bndVar _ (BDef w _ _) = Just w
+    bndVar _ (BUpDef w _ _) = Just w
+    bndVar _ (BDefGroup w _ _ _ _ _) = Just w
+    bndVar target (BGroup _ members) = fst <$> find ((== target) . fst) members
+    bndVar _ _ = Nothing
 
 -- | Substitute the selected literal for the whole-case binder in each arm.
 trCaseMatch :: [Bnd] -> Core.CoreExpr -> Id -> R.Type -> [Core.CoreAlt] -> M Expr

@@ -4,25 +4,33 @@
 -- | Verify the GHC joins that take the wired unboxed unit.
 module RawUnitJoin (main) where
 
+import Control.Monad (unless)
 import Control.Monad.IO.Class (liftIO)
 import DHCore.Dep.Check (Checked (..), checkClosed)
 import DHCore.Dep.Syntax (Expr (..))
 import DHCore.DepImport
 import DHCore.DepStep (stepExpr)
 import Data.List (isInfixOf)
+import Data.Maybe (isJust)
 import GHC (getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Builtin.WiredIn.Types (boolTy, falseDataCon, justDataCon, manyDataConTy, mkMaybeTy, nothingDataCon, trueDataCon, unboxedUnitDataCon, unboxedUnitTy)
+import GHC.Builtin.WiredIn.Types (boolTy, falseDataCon, justDataCon, liftedTypeKind, manyDataConTy, mkMaybeTy, nothingDataCon, trueDataCon, unboxedUnitDataCon, unboxedUnitTy, unitTy)
 import qualified GHC.Core as Core
 import GHC.Core.DataCon (dataConWorkId)
 import GHC.Core.Lint (lintExpr)
+import GHC.Core.Predicate (mkNomEqPred)
 import GHC.Core.TyCo.Rep (Type (TermVarTy), mkVisFunTyManyU)
 import GHC.Core.Utils (exprType)
 import GHC.Data.FastString (fsLit)
 import GHC.Driver.Config.Core.Lint (initLintConfig)
 import GHC.Driver.Session (DynFlags)
-import GHC.Types.Id (asJoinId, mkSysLocal)
+import GHC.Types.Basic (OccInfo (IAmDead))
+import GHC.Types.Id (asJoinId, idName, mkSysLocal, setIdOccInfo, setIdType)
+import GHC.Types.Name (mkSysTvName, mkSystemVarName, nameModule_maybe)
+import GHC.Types.Tickish (BreakpointId (..), GenTickish (..))
 import GHC.Types.Unique.Supply (mkSplitUniqSupplyGrimily, uniqsFromSupply)
+import qualified GHC.Types.Var as Var
 import GHC.Utils.Outputable (showSDocUnsafe, vcat)
+import Language.Haskell.Syntax.Extension (noExtField)
 import System.Environment (getArgs)
 
 -- | Exercise real GHC identifiers and Core terms without simplification.
@@ -32,7 +40,7 @@ main = do
     runGhc (Just libdir) $ do
         flags <- getSessionDynFlags
         _ <- setSessionDynFlags flags
-        liftIO (probe flags)
+        liftIO (probe flags >> checkTicks flags)
 
 -- | Check jump arity, argument demand and branch refinement.
 probe :: DynFlags -> IO ()
@@ -182,3 +190,87 @@ probe flags = do
     reject "literal unit" overapplied
     reject "lifted representation" (term (bind typedUse (jump unit)))
     putStrLn "PASS literal unit join, scope, demand, repeated and distinct scrutinees, dead jumps, nested tail joins, and thirteen rejection controls"
+
+-- | Check Core Tick validation against GHC Core Lint (Slice 11h).
+checkTicks :: DynFlags -> IO ()
+checkTicks flags = do
+    [ux, uy, ufree, utop, utv, ucv, ujoin, ucase] <- take 8 . uniqsFromSupply <$> mkSplitUniqSupplyGrimily 't'
+    let local name u = mkSysLocal (fsLit name) u manyDataConTy
+        x = local "x" ux boolTy
+        y = local "y" uy boolTy
+        freeVar = local "free" ufree boolTy
+        tv = Var.mkTyVar (mkSysTvName utv (fsLit "a")) liftedTypeKind
+        cv = Var.mkCoVar (mkSystemVarName ucv (fsLit "co")) (mkNomEqPred boolTy boolTy)
+        join1 = asJoinId (local "j" ujoin (mkVisFunTyManyU boolTy boolTy)) 1
+        scrutB = local "scrut" ucase boolTy
+        trueId = dataConWorkId trueDataCon
+        tickMod = case nameModule_maybe (idName trueId) of
+            Just m -> m
+            Nothing -> error "trueDataCon has no module"
+        bp ids = Breakpoint noExtField (BreakpointId tickMod 0) ids
+        hpc = HpcTick tickMod 0
+        translate expr = case importBinds [Core.NonRec (local "client" utop (exprType expr)) expr] of
+            Right (Imported sig [Binding _ ty out _]) -> pure (sig, ty, out)
+            _ -> fail "checkTicks: expected one imported binding"
+        accept label expr = do
+            case lintExpr (initLintConfig flags []) expr of
+                Nothing -> pure ()
+                Just errs -> fail (label ++ ": Core Lint rejected valid tick: " ++ showSDocUnsafe (vcat (foldr (:) [] errs)))
+            (sig, ty, out) <- translate expr
+            case (ty, out) of
+                (Right expected, Right e) | Just (Checked _ actual _) <- checkClosed sig e, actual == expected -> pure ()
+                _ -> fail (label ++ ": expected acceptance, got " ++ show (ty, out))
+        reject label reason expr = do
+            unless (isJust (lintExpr (initLintConfig flags []) expr)) $
+                fail (label ++ ": expected Core Lint to reject malformed tick")
+            (_, _, out) <- translate expr
+            case out of
+                Left err | reason `isInfixOf` err -> pure ()
+                _ -> fail (label ++ ": expected rejection containing " ++ show reason ++ ", got " ++ show out)
+    -- Valid ticks drop cleanly after metadata validation.
+    accept "breakpointInScope" (Core.Lam x (Core.Tick (bp [x, trueId]) (Core.Var x)))
+    accept "hpcTick" (Core.Lam x (Core.Tick hpc (Core.Var x)))
+    -- Soft-scope HpcTick permits an enclosing join jump.
+    accept
+        "hpcJoinJump"
+        ( Core.Lam
+            x
+            ( Core.Let
+                (Core.NonRec join1 (Core.Lam y (Core.Var y)))
+                (Core.Tick hpc (Core.App (Core.Var join1) (Core.Var x)))
+            )
+        )
+    -- Malformed Breakpoint metadata and scoped-tick join jumps fail closed.
+    reject "outOfScopeBreakpoint" "out-of-scope breakpoint Id:" (Core.Lam x (Core.Tick (bp [freeVar]) (Core.Var x)))
+    reject "tyVarBreakpoint" "not a term Id:" (Core.Lam tv (Core.Lam x (Core.Tick (bp [tv]) (Core.Var x))))
+    reject "coVarBreakpoint" "not a term Id:" (Core.Lam cv (Core.Lam x (Core.Tick (bp [cv]) (Core.Var x))))
+    reject "deadBreakpoint" "dead Id in breakpoint tick:" (Core.Lam x (Core.Tick (bp [setIdOccInfo x IAmDead]) (Core.Var x)))
+    reject "wrongTypeBreakpoint" "type differs from binder:" (Core.Lam x (Core.Tick (bp [setIdType x unitTy]) (Core.Var x)))
+    reject
+        "nonzeroJoinBreakpoint"
+        "invalid join Id in breakpoint tick:"
+        ( Core.Lam
+            x
+            ( Core.Let
+                (Core.NonRec join1 (Core.Lam y (Core.Var y)))
+                ( Core.Case
+                    (Core.Var x)
+                    scrutB
+                    boolTy
+                    [ Core.Alt (Core.DataAlt falseDataCon) [] (Core.Tick (bp [join1]) (Core.Var x))
+                    , Core.Alt (Core.DataAlt trueDataCon) [] (Core.App (Core.Var join1) (Core.Var x))
+                    ]
+                )
+            )
+        )
+    reject
+        "scopedTickJoinJump"
+        "join jump under scoped tick:"
+        ( Core.Lam
+            x
+            ( Core.Let
+                (Core.NonRec join1 (Core.Lam y (Core.Var y)))
+                (Core.Tick (bp [x]) (Core.App (Core.Var join1) (Core.Var x)))
+            )
+        )
+    putStrLn "PASS Core Tick validation (Breakpoint ids, soft-scope ticks, and scoped-tick join rejection)"
