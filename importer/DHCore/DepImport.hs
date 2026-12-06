@@ -525,8 +525,9 @@ recursive group). 'BGroup' is the fixed-point tuple binder of a mutually
 recursive group; 'BDefGroup' is a member with a source table projected from
 an inlined group fixed point. 'BTransparent' is the equation slot of a
 transparent row: it holds the name, the type and the body of the value in the
-slot below it, in the scope of that value (Note [Transparent source-table
-rows]).
+slot below it, in the scope below that value (Note [Transparent source-table
+rows]). The equation slot of a group row has no name (Note [Transparent
+groups]).
 -}
 
 -- | One leading argument peeled from a shared unfolding for Stage 2c pre-application.
@@ -549,7 +550,7 @@ data Bnd
     | BSharedUnfold Name Ty Expr
     | BSharedApplied Name Int [AppliedArg] Expr
     | BUpDef Id Int Expr
-    | BTransparent Name Ty Expr
+    | BTransparent (Maybe Name) Ty Expr
 
 -- | The de Bruijn index of a binder.
 indexOf :: Var -> [Bnd] -> Maybe Int
@@ -2255,22 +2256,32 @@ replaceGroupMembersCo sig env ty0
   where
     dEnv = length env
     eqMembers = collect 0 env
+    -- Each member: the index of its value, the index of its equation, and
+    -- its type and its projection of the group under @depth@ binders.
     collect _ [] = []
     collect eqIdx (BSharedEq (EqGroupMember _ fTy _ gLvl tys j _) : BVar _ : rest) =
-        (eqIdx + 1, eqIdx, fTy, dEnv - 1 - gLvl, tys, j) : collect (eqIdx + 2) rest
+        (eqIdx + 1, eqIdx, const fTy, \depth -> projectGroup (EVar (nat (dEnv - 1 - gLvl + depth))) tys j) : collect (eqIdx + 2) rest
+    collect eqIdx (BTransparent (Just _) fTy body : BVar _ : rest)
+        | isGroupMember (eqIdx + 2) body =
+            (eqIdx + 1, eqIdx, (`shiftTyN` shiftTyN (eqIdx + 2) fTy), (`shiftEN` shiftEN (eqIdx + 2) body)) : collect (eqIdx + 2) rest
     collect idx (_ : rest) = collect (idx + 1) rest
+    -- The body of a member of a transparent group projects a group row. The
+    -- body is in the scope @k@ entries below the environment. See Note
+    -- [Transparent groups].
+    isGroupMember k body = case body of
+        ECase (EVar gi) _ [_]
+            | BTransparent Nothing _ _ : _ <- drop (natToInt gi + k - 1) env -> True
+        _ -> False
 
-    allFreshTy depth t = all (\(valIdx, _, _, _, _, _) -> freshFlagTy (nat (valIdx + depth)) t) eqMembers
-    allFreshK depth k = all (\(valIdx, _, _, _, _, _) -> freshFlagK (nat (valIdx + depth)) k) eqMembers
+    allFreshTy depth t = all (\(valIdx, _, _, _) -> freshFlagTy (nat (valIdx + depth)) t) eqMembers
+    allFreshK depth k = all (\(valIdx, _, _, _) -> freshFlagK (nat (valIdx + depth)) k) eqMembers
 
     go depth t
         | allFreshTy depth t = Just (CoRefl t, t)
         | otherwise = case t of
             TVar x ->
-                case find (\(valIdx, _, _, _, _, _) -> valIdx + depth == natToInt x) eqMembers of
-                    Just (_, eqIdx, _, gIdx, tys, j) ->
-                        let proj = projectGroup (EVar (nat (gIdx + depth))) tys j
-                         in Just (CoVar (nat (eqIdx + depth)), TTm proj)
+                case find (\(valIdx, _, _, _) -> valIdx + depth == natToInt x) eqMembers of
+                    Just (_, eqIdx, _, projAt) -> Just (CoVar (nat (eqIdx + depth)), TTm (projAt depth))
                     Nothing -> Just (CoRefl t, t)
             TArr m a b -> do
                 guard (allFreshTy depth m)
@@ -2307,8 +2318,8 @@ replaceGroupMembersCo sig env ty0
                 pure (CoPro d i ts (map fst res), TPro d i ts (map snd res))
             TTm e -> do
                 let used =
-                        [ (valIdx + depth, eqIdx + depth, fTy, projectGroup (EVar (nat (gIdx + depth))) tys j)
-                        | (valIdx, eqIdx, fTy, gIdx, tys, j) <- eqMembers
+                        [ (valIdx + depth, eqIdx + depth, fTyAt depth, projAt depth)
+                        | (valIdx, eqIdx, fTyAt, projAt) <- eqMembers
                         , not (freshFlagE (nat (valIdx + depth)) e)
                         ]
                 if null used
@@ -2339,6 +2350,53 @@ joinWithGroupMembers sig env joinFn t1 t2 =
             let withLeft = if t1' == t1 then cJoin else CoTrans c1 cJoin
                 withRight = if t2' == t2 then withLeft else CoTrans withLeft (CoSym c2)
             pure withRight
+
+{- | The unfolding of a member of a transparent group. The body of the member
+equation is @proj_j g@, in the scope of the environment. The result is the
+chain from @proj_j g@ to field @j@ of the group body, in which each recursive
+call goes through @g@ again. Stepping the projection takes exactly
+@1 + length fields@ deterministic kernel steps (one case step plus one beta
+step per field). See Note [Transparent groups].
+-}
+unfoldGroupMember :: Sig -> [Bnd] -> Expr -> Maybe (Co, Expr)
+unfoldGroupMember sig env body = case body of
+    ECase gVar@(EVar gi) ty alts
+        | k <- natToInt gi
+        , k >= 1
+        , BTransparent Nothing _ gBody0 : _ <- drop (k - 1) env
+        , gBody@(EFix a bodyLam) <- shiftEN (k + 1) gBody0 -> do
+            let cEqG = CoVar (nat (k - 1))
+                unrolledFix = substE Zero (termRepl gBody) bodyLam
+                unrolledVar = substE Zero (termRepl gVar) bodyLam
+                w = ELamR Specified a bodyLam
+                -- g ~ the group body, with each recursive call through g.
+                cRec =
+                    chainTrans
+                        [ cEqG
+                        , CoStep gBody unrolledFix
+                        , CoSym (CoStep (EApp w gBody) unrolledFix)
+                        , CoCall w [CoSym cEqG]
+                        , CoStep (EApp w gVar) unrolledVar
+                        ]
+                proj t = ECase t ty alts
+                pw = ELamR Specified a (ECase (EVar Zero) (shiftTyN 1 ty) (map (shiftEN 1) alts))
+                cProj = chainTrans [CoSym (CoStep (EApp pw gVar) body), CoCall pw [cRec], CoStep (EApp pw unrolledVar) (proj unrolledVar)]
+            fields <- case unrolledVar of
+                ECon _ _ _ _ _ _ es -> Just es
+                _ -> Nothing
+            let stepN :: Int -> Expr -> Maybe (Co, Expr)
+                stepN 1 e = do
+                    e' <- stepExpr sig e
+                    Just (CoStep e e', e')
+                stepN n e
+                    | n > 1 = do
+                        e' <- stepExpr sig e
+                        (c, e'') <- stepN (n - 1) e'
+                        Just (CoTrans (CoStep e e') c, e'')
+                    | otherwise = Nothing
+            (cSteps, target) <- stepN (1 + length fields) (proj unrolledVar)
+            Just (CoTrans cProj cSteps, target)
+    _ -> Nothing
 
 -- | Unfold a source-table equation using a pre-proved 'BSharedApplied' or 'BSharedUnfold' equality binder in scope.
 unfoldSharedAxiom :: [Bnd] -> R.Type -> R.Type -> M (Maybe Co)
@@ -2393,6 +2451,9 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = do
                                                 , CoStep (EApp w fVar) unrolledVar
                                                 ]
                                      in pure (fTy, unrolledVar, cRec)
+                                _
+                                    | Just (cMember, target) <- unfoldGroupMember sig env body ->
+                                        pure (fTy, target, CoTrans cEq cMember)
                                 _ -> pure (fTy, body, cEq)
                     Nothing -> failM "no pre-proved shared unfolding in scope"
             lhsExpr <- applyCallArgs env (idType f) fExpr args
@@ -2417,7 +2478,7 @@ unfoldSharedAxiom env (R.TyConApp tc args) r = do
     findSharedUnfold nm i (BSharedUnfold k ty rhs : _) | k == nm = Just (i, ty, rhs)
     findSharedUnfold nm i (_ : rest) = findSharedUnfold nm (i + 1) rest
     findTransparent _ _ [] = Nothing
-    findTransparent nm i (BTransparent k ty body : _) | k == nm = Just (i, ty, body)
+    findTransparent nm i (BTransparent (Just k) ty body : _) | k == nm = Just (i, ty, body)
     findTransparent nm i (_ : rest) = findTransparent nm (i + 1) rest
     matchAppliedArgs _ _ [] [] = pure (Just [])
     matchAppliedArgs curEnv fTy (arg : rest) (spec : specs)
@@ -6688,7 +6749,9 @@ initUpstreamEnv ext up binds = do
         pure $
             if ubTransparent ub
                 then case (mv, ubBody ub) of
-                    (Just v, Just body) -> (BTransparent (idName v) (ubType ub) body : BVar v : env, depth + 2)
+                    (Just v, Just body) -> (BTransparent (Just (idName v)) (ubType ub) body : BVar v : env, depth + 2)
+                    -- A group row has no Id. See Note [Transparent groups].
+                    (Nothing, Just body) | GKGroup{} <- ubKey ub -> (BTransparent Nothing (ubType ub) body : BAnon : env, depth + 2)
                     _ -> (BAnon : BAnon : env, depth + 2)
                 else (value : env, depth + 1)
 
@@ -6773,18 +6836,27 @@ prepareImport mMod bounds families ext binds =
     splitTop (Core.Rec pairs) = splitRecBinds pairs
     splitTop b = [b]
 
-{- | The names of the members of the mutually recursive groups of a module, of
-each local source-table function that a declaration of the signature
-mentions, and of each local source-table function in the reference component
-of these. The component links the references of these definitions (in types,
-bodies and coercions) in both directions. The functions in this set stay
-'BDef' rows. See Note [Transparent source-table rows].
+{- | The names of the members of the mutually recursive groups of a module
+that have a member without a source table, of each local source-table
+function that a declaration of the signature mentions, and of each local
+source-table function in the reference component of these. The component
+links the references of these definitions (in types, bodies and coercions)
+in both directions. The functions in this set stay 'BDef' rows. See Note
+[Transparent source-table rows] and Note [Transparent groups].
 -}
 pinnedSourceDefs :: Fam.FamilyEnv -> Map.Map Name (Id, Core.CoreExpr, Bool) -> Map.Map Name Id -> [Core.CoreBind] -> Set.Set Name
-pinnedSourceDefs families localDefs localSourceTcs binds = reach Set.empty (Set.toList groupNames ++ declRoots)
+pinnedSourceDefs families localDefs localSourceTcs binds = reach Set.empty (opaqueGroupNames ++ declRoots)
   where
     groupPairs = [(v, rhs) | Core.Rec pairs@(_ : _ : _) <- binds, (v, rhs) <- pairs]
     groupNames = Set.fromList (map (idName . fst) groupPairs)
+    -- A group with a member without a source table is not a transparent
+    -- group. See Note [Transparent groups].
+    opaqueGroupNames =
+        [ idName v
+        | Core.Rec pairs@(_ : _ : _) <- binds
+        , not (all (isJust . sourceTableId_maybe . fst) pairs)
+        , (v, _) <- pairs
+        ]
     singlePairs = [(v, rhs) | (v, rhs, _) <- Map.elems localDefs, isJust (sourceTableId_maybe v)]
     nodes = Set.union groupNames (Set.fromList (map (idName . fst) singlePairs))
     nodeTcs =
@@ -7052,38 +7124,146 @@ importGroup env (Core.Rec pairs) = do
                 here = [(mKey v, Binding (getOccString v) ty (Left err) False) | (v, ty) <- zip vs atRows]
                 env' = foldl (\acc (v, ty) -> pushNoDef v ty acc) env (zip vs tys)
             pure (here, env')
-        Right tys' ->
-            let members = zip vs tys'
-                groupName = intercalate "+" (map getOccString vs)
+        Right tys' -> do
+            let groupName = intercalate "+" (map getOccString vs)
                 closed = all (\t -> isJust (I.elaborateTy Zero Zero t)) tys'
-             in do
-                    groupRes <- tryM (if closed then buildLocalGroup env vs tys' pairs else buildOpenGroup env vs tys' pairs)
-                    case groupRes of
-                        Left err -> do
-                            -- Member j is j entries after the scope of the member
-                            -- types. The group row takes no entry.
-                            let here = [(mKey v, Binding (getOccString v) (Right (shiftTyN j ty)) (Left ("member of the group " ++ groupName)) False) | (j, (v, ty)) <- zip [0 ..] members]
-                                env' = foldl (\acc v -> BVar v : acc) env vs
-                            pure ((gKey, Binding groupName (Left err) (Left err) False) : here, env')
-                        Right (d, typeDeps, sgParamTys, groupTy, groupE, closedTable) -> do
-                            tysFinal <- either (const tys') id <$> tryM (mapM (trTy env . idType) vs)
-                            let membersFinal = zip vs tysFinal
-                            projs <- forM (zip [0 ..] membersFinal) $ \(j, (v, ty)) -> do
-                                -- The row of member j is j + 1 entries after the scope of
-                                -- the member types. Only open types change. See Note
-                                -- [Groups over slots].
-                                let atRow t = if closed then t else shiftTyN (j + 1) t
-                                projE <-
-                                    if null typeDeps
-                                        then pure (groupProj j (map atRow tysFinal) j)
-                                        else either (const (groupProj j tysFinal j)) id <$> tryM (buildSharedGroupProj env d typeDeps sgParamTys j)
-                                pure (mKey v, Binding (getOccString v) (Right (atRow ty)) (Right projE) False)
-                            -- A member of an open group does not unfold. See Note [Groups over slots].
-                            let pushMember acc (j, (v, _))
-                                    | closed = pushGroupMember v d membersFinal pairs j closedTable acc
-                                    | otherwise = BVar v : acc
-                                env' = foldl pushMember (BAnon : env) (zip [0 ..] membersFinal)
-                            pure ((gKey, Binding groupName (Right groupTy) (Right groupE) False) : projs, env')
+            pinned <- M (\st -> Right (any ((`Set.member` stPinnedDefs st) . idName) vs, st))
+            if all (isJust . sourceTableId_maybe) vs && not pinned && closed
+                then importTransparentGroup env pairs tys' groupName gKey mKey
+                else importOpaqueGroup env pairs tys' closed groupName gKey mKey
+
+{- Note [Transparent groups]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+A mutually recursive group of source-table functions is a transparent group
+(PLAN.md, "Cross-module .ohs imports", increment 6, layout L1). Its rows are
+transparent rows (Note [Transparent source-table rows]):
+  * The group row: the value g and the equation
+    g ~ EFix T (MkT rhs_1 ... rhs_n). The declaration T has one constructor
+    with a field for each member ('buildPlainGroup'). In rhs_j, a call of
+    member k is proj_k of the binder of the fixed point.
+  * Then for each member f_j, in the order of the group: the value f_j and
+    the equation f_j ~ proj_j g.
+The rows keep the shape of the source: one recursive binding, and members
+that are projections of it. Each member keeps its name and its own equation,
+as each member has its own source table in the fork. The group row has no
+Id, so its equation slot is a 'BTransparent' without a name, above a 'BAnon'
+value slot. 'pushUpstream' binds a 'GKGroup' transparent row of a @--dep@
+module in the same way.
+
+Reductions. 'unfoldSharedAxiom' proves a reduction of f_j with the member
+equation, then 'unfoldGroupMember' unrolls g once with the group equation,
+as for a recursive transparent row, and steps proj_j to field j in exactly
+@1 + n@ kernel steps. In the result, each recursive call is proj_k g.
+'replaceGroupMembersCo' rewrites each slot f_k on the other side to proj_k g
+with the member equation, so the two sides can join. Thus each copy of a body
+stays in a coercion that starts at an equation slot.
+
+Which groups. A group is transparent when each member has a source table,
+no member is pinned, and the member types are closed. A group with a member
+without a source table stays a root of 'pinnedSourceDefs', so the functions
+that it uses stay copies too. A transparent group uses 'buildPlainGroup',
+which builds the plain fixed point while preserving external 'SKGroupTuple'
+sharing once per referenced group in each method. If the group fails, its
+members are assumed rows. They do not become copies.
+
+Open member types. The fork gives a function whose type mentions a function
+an uncertified table ('UninterpTableId'), and 'sourceTableId_maybe' gives
+Nothing for it. So a group with open member types (Note [Groups over
+slots]) has a member without a source table, and it stays a group of 3c. If
+the fork certifies such tables, a transparent group can take its
+declaration from 'buildOpenGroup', and the member rows shift as in 3c.
+
+Other layouts. The reason for L1 over member-only rows with body
+proj_j (EFix ...) (L2) is the fold-back, not cost: L2 still needs the member
+equations to fold proj_k (EFix ...) back to f_k, so L2 is not simpler, and
+L1 also binds a shared group value. A group row without member entries (L3)
+drops the member names from types and leaves exported members without rows.
+When Slice 11f adds a native recursive group of several bindings (thesis,
+section 5.13.1, letrec), that native form replaces L1's encoding.
+-}
+
+{- | Translate a mutually recursive group of source-table functions as a
+transparent group: the group row, then a transparent row for each member. If
+the group fails, its members are assumed rows. See Note [Transparent groups].
+-}
+importTransparentGroup ::
+    [Bnd] ->
+    [(Id, Core.CoreExpr)] ->
+    [Ty] ->
+    String ->
+    GlobalKey ->
+    (Id -> GlobalKey) ->
+    M ([(GlobalKey, Binding)], [Bnd])
+importTransparentGroup env pairs tys' groupName gKey mKey = do
+    let vs = map fst pairs
+    groupRes <- tryM (buildPlainGroup env vs tys' pairs)
+    case groupRes of
+        Left err -> pure (groupFails env vs tys' groupName gKey mKey err)
+        Right (_, groupTy, groupE) ->
+            let
+                -- The member types are closed. The body of member j is in
+                -- the scope below its value, where the value of the group
+                -- row is entry 2j + 1.
+                projAt j = groupProj (2 * j + 1) tys' j
+                members = zip3 [0 ..] vs tys'
+                rows = [(mKey v, Binding (getOccString v) (Right ty) (Right (projAt j)) True) | (j, v, ty) <- members]
+                pushMember acc (j, v, ty) = BTransparent (Just (idName v)) ty (projAt j) : BVar v : acc
+                env' = foldl pushMember (BTransparent Nothing groupTy groupE : BAnon : env) members
+             in
+                pure ((gKey, Binding groupName (Right groupTy) (Right groupE) True) : rows, env')
+
+{- | The rows of a group that fails: the group row takes no entry, and member
+@j@ is an assumed row @j@ entries after the scope of the member types.
+-}
+groupFails ::
+    [Bnd] ->
+    [Id] ->
+    [Ty] ->
+    String ->
+    GlobalKey ->
+    (Id -> GlobalKey) ->
+    String ->
+    ([(GlobalKey, Binding)], [Bnd])
+groupFails env vs tys' groupName gKey mKey err =
+    let here = [(mKey v, Binding (getOccString v) (Right (shiftTyN j ty)) (Left ("member of the group " ++ groupName)) False) | (j, (v, ty)) <- zip [0 ..] (zip vs tys')]
+        env' = foldl (\acc v -> BVar v : acc) env vs
+     in ((gKey, Binding groupName (Left err) (Left err) False) : here, env')
+
+-- | Translate a mutually recursive group whose members stay verified rows.
+importOpaqueGroup ::
+    [Bnd] ->
+    [(Id, Core.CoreExpr)] ->
+    [Ty] ->
+    Bool ->
+    String ->
+    GlobalKey ->
+    (Id -> GlobalKey) ->
+    M ([(GlobalKey, Binding)], [Bnd])
+importOpaqueGroup env pairs tys' closed groupName gKey mKey =
+    let vs = map fst pairs
+     in do
+            groupRes <- tryM (if closed then buildLocalGroup env vs tys' pairs else buildOpenGroup env vs tys' pairs)
+            case groupRes of
+                Left err -> pure (groupFails env vs tys' groupName gKey mKey err)
+                Right (d, typeDeps, sgParamTys, groupTy, groupE, closedTable) -> do
+                    tysFinal <- either (const tys') id <$> tryM (mapM (trTy env . idType) vs)
+                    let membersFinal = zip vs tysFinal
+                    projs <- forM (zip [0 ..] membersFinal) $ \(j, (v, ty)) -> do
+                        -- The row of member j is j + 1 entries after the scope of
+                        -- the member types. Only open types change. See Note
+                        -- [Groups over slots].
+                        let atRow t = if closed then t else shiftTyN (j + 1) t
+                        projE <-
+                            if null typeDeps
+                                then pure (groupProj j (map atRow tysFinal) j)
+                                else either (const (groupProj j tysFinal j)) id <$> tryM (buildSharedGroupProj env d typeDeps sgParamTys j)
+                        pure (mKey v, Binding (getOccString v) (Right (atRow ty)) (Right projE) False)
+                    -- A member of an open group does not unfold. See Note [Groups over slots].
+                    let pushMember acc (j, (v, _))
+                            | closed = pushGroupMember v d membersFinal pairs j closedTable acc
+                            | otherwise = BVar v : acc
+                        env' = foldl pushMember (BAnon : env) (zip [0 ..] membersFinal)
+                    pure ((gKey, Binding groupName (Right groupTy) (Right groupE) False) : projs, env')
 
 {- | Translate a closed local mutually recursive group, sharing closed helper tables
 and registering closed source-table groups in 'stSharedDefs' for later bindings.
@@ -7184,13 +7364,8 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
                             pure (d, [], tys', groupTy, groupE, closedTable)
                 else do
                     -- Ordinary local recursive group (preserves EFix shape for closed local tables).
-                    curMod <- M (\s -> Right (stModuleName s, s))
-                    let grpKey = DKGroup curMod (sort (map getOccString vs))
-                    d <- allocDeclWithKey grpKey (MkDecl [] [MkCon (map SField tys')])
-                    let groupTy = TCon (nat d)
-                    rhss <- zipWithM (sharedLocalMethod (BGroup d members : env)) tys' pairs
-                    let groupE = EFix groupTy (ECon (nat d) 0 [] tags [] [] rhss)
-                        closedTable = case I.elaborateE Zero Zero groupE of
+                    (d, groupTy, groupE) <- buildPlainGroup env vs tys' pairs
+                    let closedTable = case I.elaborateE Zero Zero groupE of
                             Just _ -> Just groupE
                             Nothing -> Nothing
                     -- If closed and has a source table with >=3 members or a large case split, register the method-split SharedGroup.
@@ -7216,6 +7391,58 @@ buildLocalGroup env vs@(firstId : _) tys' pairs = do
                                 Left _ -> pure (d, [], tys', groupTy, groupE, closedTable)
                         else pure (d, [], tys', groupTy, groupE, closedTable)
 
+{- | The fixed point of a closed local group: a new declaration with one
+constructor, which has a field for each member. Preserves sharing of both
+local 'BDefGroup's and external (non-@--dep@) 'SKGroupTuple's once per
+referenced group in each method (see Note [Transparent groups]).
+-}
+buildPlainGroup :: [Bnd] -> [Id] -> [Ty] -> [(Id, Core.CoreExpr)] -> M (Int, Ty, Expr)
+buildPlainGroup env vs tys' pairs = do
+    unless (all (isLiftedTypeKind . typeKind . idType) vs) $ failM "unlifted field in a recursive group tuple"
+    curMod <- M (\s -> Right (stModuleName s, s))
+    let grpKey = DKGroup curMod (sort (map getOccString vs))
+    d <- allocDeclWithKey grpKey (MkDecl [] [MkCon (map SField tys')])
+    let groupTy = TCon (nat d)
+        members = zip vs tys'
+        selfSet = Set.fromList (map idName vs)
+        filt = filter (\v -> not (idName v `Set.member` selfSet))
+    bodyCandIds <- collectHelperIds env [] (map snd pairs)
+    bodyDepMbs <- mapM (fmap (either (const Nothing) id) . tryM . ensureShared env) (filt bodyCandIds)
+    st1 <- M (\s -> Right (s, s))
+    blocked <- sigBlockedFuns env (concatMap (nonDetEltsUniqSet . tyConsOfType . idType) vs ++ concatMap (exprTyCons . snd) pairs)
+    let alreadyBound nm = any (\case BVar w -> idName w == nm; BGroup _ ms -> any ((== nm) . idName . fst) ms; _ -> False) env
+        usableExtGroup k = do
+            sd <- usableCanonDep st1 blocked k
+            guard (not (alreadyBound (canonSharedKey sd)) && not (alreadyBound (sdKey sd)))
+            case sdKind sd of
+                SKGroupTuple sg | null (sgTypeDeps sg) -> Just (sgDecl sg, zip (sgIds sg) (sgParamTys sg), sdClosed sd)
+                _ -> Nothing
+        extGroupDeps =
+            [ dep
+            | k <- expandRecKeys (stSharedDefs st1) [sdKey sd | Just sd <- bodyDepMbs]
+            , Just dep <- [usableExtGroup k]
+            ]
+        sharedPlainMethod baseEnv declared method@(_, rhs) = do
+            rhsCandIds <- if null extGroupDeps then pure [] else collectHelperIds env [] [rhs]
+            let names = Set.union (Set.fromList (exprAllVarNames rhs)) (Set.fromList (map idName rhsCandIds))
+                axiomTcs = Set.fromList (map tyConName (exprCoRuleTyCons rhs))
+                localDeps =
+                    Map.fromList
+                        [ (ld, (ld, lms, table))
+                        | BDefGroup f ld lms _ _ (Just table) <- baseEnv
+                        , idName f `Set.member` names
+                        ]
+                extDeps =
+                    Map.fromList
+                        [ (ed, dep)
+                        | dep@(ed, ems, _) <- extGroupDeps
+                        , any (\(v, _) -> idName v `Set.member` names) ems
+                        , not (any (\(v, _) -> maybe False ((`Set.member` axiomTcs) . tyConName) (sourceTableId_maybe v)) ems)
+                        ]
+            bindTables (Map.elems (Map.union localDeps extDeps)) baseEnv declared method
+    rhss <- zipWithM (sharedPlainMethod (BGroup d members : env)) tys' pairs
+    pure (d, groupTy, EFix groupTy (ECon (nat d) 0 [] (map (const TagTm) tys') [] [] rhss))
+
 {- Note [Groups over slots]
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 The members of a mutually recursive group are the fields of one constructor
@@ -7236,10 +7463,9 @@ member type. The type of the group applies the declaration to the slots.
 
 The importer checks that the instantiated field types are the member types,
 so that the kernel sees the same types in the constructor and in the
-projections. A member of such a group is a 'BVar' in later scopes. It does
-not unfold, so a source-table member of an open group does not reduce in a
-type. Transparent groups (PLAN.md, "Cross-module .ohs imports", increment 6)
-change this.
+projections. A member of an open group is a 'BVar' in later scopes. It does
+not unfold, so it does not reduce in a type. A transparent group has closed
+member types (Note [Transparent groups]).
 
 If a group fails, each member is an assumed row. The failed group takes no
 entry, so the importer shifts the type of member @j@ by @j@.
@@ -7323,23 +7549,22 @@ value slot again. A 'CoStep' holds both ends of a step, so the coercion of
 each reduction contains the body.
 
 Pinned functions. The translator must not use a function as a slot in one
-place and as a copy in another. Three parts of the translator need copies:
+place and as a copy in another. Two parts of the translator need copies:
   * A declaration of the signature (a datatype, a newtype or a type family)
     is closed ('trDeclMasked'). The translator copies each source-table
     function that its constructor types or its equations mention.
-  * A mutually recursive group becomes a declaration of the signature, so
-    the types of its members must be closed ('importGroup'). The translator
-    copies each source-table function that the group uses.
-  * A recursive function that uses a group gets a body inside a sharing
+  * A mutually recursive group with a member without a source table is not
+    a transparent group (Note [Transparent groups]). Its members are copies,
+    and a recursive function that uses it gets a body inside a sharing
     wrapper ('withSharedWrapper'). 'unfoldSharedAxiom' can only unroll an
     'EFix' body.
 Thus 'pinnedSourceDefs' keeps a local source-table function as a 'BDef' (a
-verified row, copied at each use) when its reference component has a member
-of a mutually recursive group, or a function that a declaration mentions.
-The component links the references in both directions. The rule is static,
-because 'push' binds the dependencies of a function before the function. The
-plan makes the groups transparent and then removes the group pins (PLAN.md,
-"Cross-module .ohs imports", increment 6). The declaration pins stay.
+verified row, copied at each use) when its reference component has a
+function that a declaration mentions, or a member of a group that is not
+transparent. The component links the references in both directions. The
+rule is static, because 'push' binds the dependencies of a function before
+the function. A transparent group is not a root. PLAN.md ("Declarations over
+slots") removes the declaration pins.
 
 A function that uses a recursive function of another module also gets a body
 inside a sharing wrapper. It stays transparent. If it is recursive, a binding
@@ -7363,7 +7588,7 @@ isTransparentRow _ _ _ = pure False
 push :: Var -> Core.CoreExpr -> Bool -> Either String Ty -> Either String Expr -> Bool -> [Bnd] -> [Bnd]
 push v rhs isRec (Right ty) exprRes transparent env
     | Just _ <- sourceTableId_maybe v = case exprRes of
-        Right e | transparent -> BTransparent (idName v) ty e : BVar v : env
+        Right e | transparent -> BTransparent (Just (idName v)) ty e : BVar v : env
         _ -> BDef v rhs isRec : env
     | otherwise = BVar v : env
 push _ _ _ (Left _) _ _ env = env
