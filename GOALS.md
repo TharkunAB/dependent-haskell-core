@@ -29,8 +29,9 @@ and check real compiled modules against that kernel.
   equality and kind coercions, 9c broader open/closed families, 9d kind
   polymorphism — including unspecialized kind-polymorphic `GHC.Exists`
   combinators — and scoped dictionary selectors, 9e broader unboxed/primitive
-  contracts and sequential `IO` correspondence). 9a (representational
-  evidence) is done.
+  contracts and sequential `IO` correspondence, and **9f linear Core and
+  graded multiplicities** for `-XLinearTypes` composing with dependent,
+  sized, and logical types). 9a (representational evidence) is done.
 - **Cross-module incremental `.ohs` imports:** Extend `DepImport` so importing
   a previously exported upstream `.ohs` module binds directly into
   `CheckedEnv` (opaque `DefChecked` for proofs and transparent `DefTransparent`

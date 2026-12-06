@@ -1195,9 +1195,16 @@ self-import before closing 8f.
   * Unlocks `CatObj` (`Data.Category.Functor.Dependent`, `Data.Category.Monad.Dependent`) and open/closed type families in `DHCore.DepImport`.
 * **Slice 9d: General kind polymorphism and unsaturated/non-vanilla promoted constructors.**
   * Add kind variables (`KVar`, lifting selective `Type`-only monomorphisation in `DHCore.DepImport`), curried/unsaturated promoted constructors (`TPro`), promoted non-vanilla constructors, `ClassAppTy`, and scoped evidence in `DepDictTy` (including signed numeric evidence and partial applications).
-* **Slice 9e: Levity/multiplicity polymorphism and broader unboxed Core.**
-  * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), arrow multiplicities, unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, pure `PrimOp` rules).
+* **Slice 9e: Levity polymorphism and broader unboxed Core.**
+  * Add `RuntimeRep` (`TYPE r` / `CONSTRAINT r`), unboxed tuples/sums, and remaining pure literal/primitive types (`Word#`, `Double#`, `Float#`, `Addr#`, sized primitive type literals `Int8#..Word64#`, pure `PrimOp` rules).
   * Keep arbitrary non-phantom `UnivCo` and unchecked FFI operations outside the kernel. Model individual external operations only with explicit types and behavior.
+* **Slice 9f: Linear Core and graded multiplicities (`-XLinearTypes`, GraD).**
+  * Model GHC's linear and multiplicity-polymorphic types as a first-class feature that composes with dependent, sized, and logical types. Design authority: GraD (Choudhury, Eades, Eisenberg, and Weirich, POPL 2021), Linear Haskell (Bernardy et al., POPL 2018), and Dependent GHC's `CORE.md` (graded multiplicities and `GHC.Core.Lint` usage checking).
+  * **Architecture (layered usage side-judgment, approved 2026-12-06):**
+    1. **Phase 1 — Multiplicity-preserving syntax, types, and coercions:** Add `Mult` (`MOne`, `MMany`, `MVar`, `MMul`) and carry multiplicities on `TArr`, `TPi`, `ELam`, `ELamR`, `ELet`, `ECase`, `EUnpack`, and constructor fields (`SField`). Support multiplicity coercions in `FunCo`, `SelFun SelMult`, and sound `SubMultProv` (`One <= w`). Enforce `CORE.md` §3.1: local `let`-bound `TermVarTy` indices must have multiplicity `Many`, so type-level references cannot duplicate a linear thunk.
+    2. **Phase 2 — Graded usage checking and preservation (`DHCore.Dep.Linear.*`):** Keep the graded usage context `Δ` and usage-preservation proofs in a dedicated side-judgment (`UsageOk`) layered over `HasType` (mirroring `DHCore.Dep.Logical.*`), avoiding invasive edits to existing Pico coercion and erasure proofs. Enforce `0`-usage in types and coercions (so linear binders can appear in dependent types), `1`-usage on value variables, `Δ_1 + π · Δ_2` on applications, branch joins on `case`, and `Δ(x) ⊆ π` on binders. Prove usage preservation under substitution and stepping, including call-by-need `RLet` and lazy `EUnpack`. Gate against real Core from `dependent-linear` (`LVec`, `Region`, `Pool`, `LTrans`, `Budget`, `LinearChannel`) and `dependent-array`'s linear modules (`Data.Array.Linear.Dependent`, `Data.Array.Mutable.Linear.Dependent`, `Data.Buffer.Linear.Dependent`) at `-O0` and `-O2`, with rejecting linearity mutation controls.
+    3. **Phase 3 — Composition with `LogicalTypes` and `SizedTypes`:** Show that graded usage composes orthogonally with `LogicalHasType` (Slice 10a-1 NbE), `DHCore.Dep.Logical.Sized` (Slice 10a-2), and `system-de` `%L`/`%P` (Slice 10b).
+  * Write a design QUESTION in `FINDINGS.md` covering the exact `Mult` syntax, `CORE.md` / `dependent-linear` Core audit, and Phase 1/2 module layout before modifying `src/DHCore/Dep/Syntax.hs`.
 
 * **Sequential IO workers and observations (9e).** Check the native Core of
   `returnWorker`, `echoWorker` and `echo` in
@@ -1669,8 +1676,7 @@ Order:
       dropped moves to "skipped".
 * **11i: the importer checks the program that GHC compiles (kernel
   part).** These need kernel forms. Write a QUESTION first.
-  - Multiplicities: carry them, and check usage as the Lint of the fork
-    does when the check is on.
+  - Multiplicities: elevated to **Slice 9f** (carry multiplicities in syntax/coercions and verify graded usage in `DHCore.Dep.Linear.*`, matching `CORE.md` and `GHC.Core.Lint`).
   - An injective type translation: keep `ForAllTyFlag`, `FunTyFlag`, and
     `Type` against `Constraint`. Then the reflexive shortcuts compare the
     real endpoints.
