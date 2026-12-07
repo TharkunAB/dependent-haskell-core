@@ -2185,3 +2185,73 @@ zero edits to the core kernel, `importer/DHCore/DepImport.hs`,
   and mode separation via `T_TypeP` (`Type : Type`, Girard/Hurkens) while
   keeping progress and preservation exact for both modes. Adding explicit
   programmatic `EFix` is a straightforward strict extension in `ModeP`.
+
+## Typed System T fragment compiler (Slice 12a)
+
+The additive modules `DHCore.Dep.Hilbert.SystemTCompileSyntax`,
+`DHCore.Dep.Hilbert.SystemTCompileCore`, and
+`DHCore.Dep.Hilbert.SystemTCompile` implement a certified compiler from an
+explicitly characterized monomorphic fragment of Dependent Core into Gödel's
+System T (`DHCore.Dep.Hilbert.BetaSyntax.TTerm`), with fuel-free operational
+normalization, erased runtime adequacy, and verified lowering to Scott lambda,
+MicroHs, `{S, K}`, and Barker Iota.
+
+### Technical design summary
+
+* **Why absence of `Y_Tromp` does not imply normalization:** In untyped lambda
+  calculus or unconstrained Dependent Core, non-terminating terms (`Omega` via
+  negative newtypes or negative datatypes) exist without any explicit
+  fixed-point combinator. Both fragment layers therefore require
+  `LogicalWfSig sig` (strict positivity, acyclic newtypes, no type families)
+  and reject non-terminating signatures fail-closed.
+* **Two-layer fragment and soundness guards:**
+  * **Layer 1 (`SystemTFragment` / `compileSystemT`):** Takes a verified
+    `LogicalHasType sig ctx L0 e ty` derivation and compiles `EFix`-free terms
+    over finite enumerations (`Void`, `Unit`, `Bool`, `Ordering`, erased-slot
+    GADTs), Peano `Nat`, `TMatchability`, acyclic single-field wrappers
+    (`SDWrap`), acyclic monomorphic newtypes (unfolded transparently by
+    `DHCore.Dep.Logical.Skeleton.skel0`), functions, `ELet`, `ECase`/`ECaseR`,
+    erased index quantifiers, and nominal/representational casts.
+  * **Layer 2 (`SystemTExtFragment` / `compileSystemTExt`):** Extends Layer 1
+    with structurally primitive-recursive `Nat` eliminators (`STF_PrimRecNat`,
+    `STF_PrimRecNatLamR`, `STF_PrimRecRNat`) while still enforcing
+    `LogicalWfSig sig`. Mode tracking assigns `VMForbidden` to the recursive
+    binder `f` in the base branch and `VMRecResult` in the step branch, so `f`
+    can occur only as `EApp (EVar (Succ (Succ mIdx))) (EVar mIdx)` via
+    `STF_RecCall`.
+  * **Guard #1 (`SDWrap` acyclicity):** `SysTSigOk` proves `DeclBoundTy d f`
+    and `DeclBoundSkel d (skel0 sig rt f)` for every `SDWrap` field, enforcing
+    strict declaration order (`d' < d`) and ruling out cyclic wrappers.
+* **Wrapper-free binary Tait reducibility (`TRel`) and strictly positive
+  `RAdeq`:**
+  * `TRel` recurses structurally on `TTy` with no recursive wrapper datatype,
+    proving fuel-free operational strong normalization
+    `sysTNormalizes :: HasSysT e TNat -> HaltsNat e` and sound open bracket
+    abstraction (`tRelAbsTO`).
+  * `RAdeq` recurses structurally on the finite descriptor `SysTTyDesc`. To
+    stay strictly positive without mutual recursion between a datatype and a
+    closed type family, `RAdeq (TDWrap d ord inner) u r` pairs a non-recursive
+    `WrapVal` witness with `RAdeq inner u (unwrapR ord r)` using deterministic
+    call-by-name `RTerm` unwrapping (`rAdeqUnwrapField`).
+* **Compact combinator code generation (`absTO`, `drop2ZTO`, `appZOpt`,
+  `recStepOptTO`):**
+  * Adding verified `K`-shortcuts and $\eta$-contraction via `dropZeroTO` to
+    `absTO` eliminates exponential size growth under nested lambdas (turning
+    `twiceOne` from 677 nodes down to ~20 nodes and reducing end-to-end Iota
+    proof construction by over 1,000x).
+  * Collapsing unused base/step binders (`drop2ZTO`, `recStepOptTO`) and
+    `(K body) Z` redexes (`appZOpt`) compiles `double`, `DepPlus.plus`, `mul`,
+    and `DepTag.deep` directly to compact textbook System T `TRec` terms
+    (10–23 combinators) with verified `HasTOpen` and `TRel` proofs.
+  * Flattening multi-column matches in `lookupEnvNormal`, `lookupEnvRecCall`,
+    and `lookupRecPairMode` keeps GHC Desugar coercion counts small so all
+    three kernel modules compile in seconds at `-O0` and `-O2`.
+
+### Primary references for Slice 12a
+
+* Kurt Gödel, *"Über eine bisher noch nicht benützte Erweiterung des finiten
+  Standpunktes"*, Dialectica 12(3-4):280-287, 1958 (System T).
+* William W. Tait, *"Intensional Interpretations of Functionals of Finite Type
+  I"*, Journal of Symbolic Logic 32(2):198-212, 1967 (reducibility method).
+* David A. Turner, *"Another Algorithm for Bracket Abstraction"*, Journal of
+  Symbolic Logic 44(2):267-270, 1979 (optimized SK bracket abstraction).

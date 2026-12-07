@@ -2008,7 +2008,18 @@ Track 1 (`DHCore.Dep.Hilbert.{Syntax,Bracket,Detachment,BetaSyntax,LinearBasis,S
 
 ### Slice 12a: Certified `LogicalHasType -> SystemT` compiler
 
-Translate verified `DHCore.Dep.Logical` terms (fixpoint-free total functions and strictly-positive inductive eliminators) into Gödel System T combinator terms (`DHCore.Dep.Hilbert.BetaSyntax.TTerm`), with a machine-checked soundness/adequacy theorem relating `DHCore.Dep.Logical.NbE` evaluation to `DHCore.Dep.Hilbert.SystemT.evalSysT` / `evalNumeralCert`, and wire the certified lowering directly into `dhcore-comb --cert=system-t`.
+**Status: Kernel compiler, recognizers, adequacy, and tests done (`DHCore.Dep.Hilbert.SystemTCompile{Syntax,Core,}`, `test/DepSystemTCompile.hs`, `test/DepStatic.hs`); `dhcore-comb --cert=system-t` CLI wiring deferred as a follow-up.**
+
+* **Explicit two-layer fragment characterization (`DHCore.Dep.Hilbert.SystemTCompile`):**
+  * **Layer 1 (`SystemTFragment` / `compileSystemT`):** Strictly `EFix`-free fragment over `LogicalHasType sig ctx L0 e ty` and `LogicalWfSig sig`, supporting `Void`, `Unit`, `Bool`, `Ordering`, Peano `Nat`, `TMatchability`, erased-slot GADTs (`EqNat`), acyclic single-field wrappers (`Tag`, `AgeBox`), acyclic monomorphic newtypes (`Age`, `TagW`), `ELet`, `ELam`/`ELamR`, `ECase`/`ECaseR`, `ECaseMatch`, `ETLam`/`ETApp` over index kinds, and nominal/representational casts.
+  * **Layer 2 (`SystemTExtFragment` / `compileSystemTExt`):** Additive extension over `HasType` that still requires `LogicalWfSig sig` and adds structurally primitive-recursive `Nat` eliminators (`STF_PrimRecNat`, `STF_PrimRecNatLamR`, `STF_PrimRecRNat`, covering `double`, `DepPlus.plus`, nested `mul`, and retained `DepTag.deep`), with `embedLayer1ToExt` embedding every Layer 1 derivation into Layer 2.
+* **Two mandatory soundness guards:**
+  * **Guard #1 (`SDWrap` acyclicity):** `SysTSigOk` proves that every `SDWrap` field satisfies `DeclBoundTy d f` and `DeclBoundSkel d (skel0 sig rt f)` (`d' < d` strictly) alongside `LogicalWfSig sig`, rejecting self-recursive (`data Loop = MkLoop Loop`) and mutually cyclic wrappers.
+  * **Guard #2 (`STF_PrimRec*Nat` strictness):** Layer 2 enforces `LogicalWfSig sig` (rejecting negative datatypes and `Omega` without `Y_Tromp`) and assigns the fixpoint binder mode `VMForbidden` in the zero branch and `VMRecResult` in the step branch (accessible solely as `EApp (EVar (Succ (Succ mIdx))) (EVar mIdx)` via `STF_RecCall`).
+* **Fuel-free Tait normalization, runtime adequacy, and verified lowering (`DHCore.Dep.Hilbert.SystemTCompileCore`, `SystemTCompile`):**
+  * Wrapper-free binary Tait reducibility (`TRel`) proves fuel-free operational strong normalization `sysTNormalizes :: HasSysT e TNat -> HaltsNat e` and verified `K`/`eta`-optimized open bracket abstraction (`absTO`, `tRelAbsTO`, `drop2ZTO`, `recStepOptTO`).
+  * Strictly positive `RAdeq` relates compiled System T terms to erased `RTerm` evaluation (`RStepsTo`), yielding `compiledHaltsNat` and verified end-to-end lowering through Scott lambda (`compileSystemTToLam`), MicroHs (`compileSystemTToMhs`), `{S, K}` (`compileSystemTToSK`), and Barker Iota (`compileSystemTToIota`, `compileSystemTExtToIota`).
+  * Total fail-closed recognizers (`recognizeLogicalSystemT`, `recognizeClosedSystemT`, `recognizeClosedSystemTExt`) reject `Omega` (negative newtype and negative datatype), `efixInhabitsVoid`, Guard #1 cyclic wrappers, non-`Nat` `EFix`, all 5 Guard #2 violations, `L1` polymorphism, multi-field ADTs, and literals (`test/DepSystemTCompile.hs`, 24 tests; `test/DepStatic.hs`).
 
 ### Slice 12b: Real `.ohs` / `HasType -> LF` and `Hilbert` proof-certificate exporter
 
