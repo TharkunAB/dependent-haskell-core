@@ -390,9 +390,10 @@ matching MicroHs's `EncodeData.hs` verbatim.
 `.ohs` files:
 
 ```sh
-# Compile a verified .ohs binding to MicroHs .comb, eval.c comb-print, JSON, or Iota bit-code
-dhcore-comb [--verified] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] --entry NAME \
-  --format comb|comb-print|json|iota|sexp|eval FILE.ohs [-o OUT]
+# Compile a verified .ohs binding to MicroHs .comb, eval.c comb-print, JSON, BLC, or Iota bit-code
+dhcore-comb [--verified] [--superopt] [--cert=MODE] [--wrap raw|halt|total] \
+  [--dep UPSTREAM.ohs ...] --entry NAME \
+  --format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval FILE.ohs [-o OUT]
 ```
 
 It validates every `.ohs` input through `CheckedEnv` first (re-checking from
@@ -759,6 +760,60 @@ _build/dhcore-comb --verified --format comb --entry checkLFDag \
 _build/test-comb --only-boot --lfdag-boot _build/lfdag-boot/checkLFDag.blc \
   _build/lfdag-boot/checkLFDagBits.blc _build/lfdag-boot/checkLFDag.bundle.ohs \
   _build/lfdag-boot/DepTag.ohs isZero --emit-boot-comb _build/lfdag-boot
+```
+
+### 7.9 Contextual, Proof-Carrying Superoptimization (`DHCore.Dep.Superopt`, `--superopt`)
+
+`DHCore.Dep.Superopt` (`Syntax.hs`, `Lower.hs`, `Core.hs`, and the `Superopt.hs` facade; 100% total) implements contextual optimizations that depend directly on Dependent Core typing derivations (`HasType`, `Apart`, `RolesSig`, and `Terminates`). Every pass returns a machine-checked typing derivation (`HasType`), a WHNF equivalence proof (`SameWhnf` / `ClosedEquiv`), or a verified `LTerm` lowering proof (`LStepStar` / `NoProbeLam` / `blcBitLen` monotonicity).
+
+`dhcore-comb --superopt` composes orthogonally with `--verified`, `--cert=...`, and `--format ...`. Unflagged `dhcore-comb` behavior stays unchanged.
+
+| Pass | Kernel module & entry point | Dependent typing precondition | Proof guarantee |
+| --- | --- | --- | --- |
+| **A (Dead GADT branch pruning)** | `Core.pruneDeadCase`, `Lower.deadBranchTermScoped` | Branch index equation refuted by `Apart` (`apartBranchUnreachable`) | Preserves `HasType` and `ClosedEquiv`; lowers dead branches to 2-bit `LVar 0` at de Bruijn depth `> 0` and closed 4-bit `lId` at depth `0` |
+| **B1 (Known constructor & match specialization)** | `Core.specKnownCase` | Scrutinee is a concrete `ECon` or `EMatch` | Preserves `HasType` and `ClosedEquiv` |
+| **B2 (Contextual case reuse)** | `Core.contextualCaseReuseEquiv` | Nested `ECase` on the same variable under pure deterministic call-by-name | Determinism (`stepDet`) proves identical constructor head under closing substitutions |
+| **B3 (Single-constructor phantom-index rebox elimination)** | `Core.elimPhantomRebox`, `Core.elimPhantomReboxEquiv` | Single-constructor datatype, identity field forwarding, and `RolesSig` (`RCoCon`) | `HasType` + Canonical Forms (`closedCon`) preserve WHNF equivalence including `⊥` |
+| **B4 (Non-duplicating case-of-case fusion)** | `Core.fuseCaseOfCase` | Inner branches satisfy `isTrivialExpr` (prevents code growth) | Preserves `HasType` and `ClosedEquiv` |
+| **C1–C2 (Strict termination-guarded proof & invariant-case erasure)** | `Core.eraseProofCase`, `Core.elimInvariantCase` | Explicit `Terminates` witness on scrutinee | Sound only under `Terminates`; unguarded erasure is refuted in-kernel by `efixReflDiverges` and `keepBottomDiverges` |
+| **D1 (Retained-match coercion stripping)** | `Lower.stripCaseRConJoin` | `HasType` confirms `ECaseR` branch ignores refinement coercion | Drops `RCoLam`/`RCoApp` overhead in `superLowerVerified` with `NoProbeLam` proof |
+| **D2 (Verified arbitrary-scope CSE hoisting)** | `Lower.applyHoistPlan`, `Lower.verifySuperoptBLCWithPlan` | Untrusted host `mineHoistPlan` proposes `HoistPlan` | Kernel proves `applyHoistPlanSound` (`LStepStar`), `applyHoistPlanMono` (`blcBitLen <=`), and `superoptBLCWithPlanRoundTrip` (`parseBLC . encodeBLC == Just`) |
+| **D3 (Bounded closed-step folding)** | `Core.foldClosedSteps` | Fuel-bounded closed `StepsTo` reduction | Preserves `HasType` via `preservation` and `ClosedEquiv` |
+
+**Trust boundary:** The host miner (`DHCoreHost.BLC.mineHoistPlan`) searches bottom-up for repeated closed or shifted subterms and proposes an untrusted `HoistPlan`. The kernel function `verifySuperoptBLCWithPlan` checks every step of the plan and rejects any candidate that fails to reduce strictly in `blcBitLen` or breaks `LStepStar`. `--superopt --cert=lf` runs `exportAndVerifySuperoptOhsEntry`, exporting the superoptimized `HasType` derivation to `.lfdag` (falling back to `superoptClosedCoreLF` when Pass B3 emits `RCCon` outside `LFReflectSig`), running `checkLFDag`, and reflecting the result live back into `HasType` via `reflectLFDagHasType`.
+
+Measured before/after sizes on real exported `.ohs` artifacts (`--verified` baseline vs `--verified --superopt`):
+
+| Exported `.ohs` binding | Baseline `BLC-opt` | `--superopt` `BLC-opt` | Baseline Barker `ι` | `--superopt` Barker `ι` |
+| --- | ---: | ---: | ---: | ---: |
+| `DepLinkUp.headV` | `29 b` | `25 b` (`-13.8%`) | `379 b` | `237 b` (`-37.5%`) |
+| `DepLinkUp.tailV` | `28 b` | `24 b` (`-14.3%`) | `383 b` | `241 b` (`-37.1%`) |
+| `DepLinkUp.replicateV` | `124 b` | `109 b` (`-12.1%`) | `2,533 b` | `1,687 b` (`-33.4%`) |
+| `DepLinkUp.plusZeroR` | `73 b` | `60 b` (`-17.8%`) | `1,379 b` | `891 b` (`-35.4%`) |
+| `DepTag.tag` | `45 b` | `35 b` (`-22.2%`) | `671 b` | `507 b` (`-24.4%`) |
+| `DepTag.keep` | `30 b` | `18 b` (`-40.0%`) | `721 b` | `125 b` (`-82.7%`) |
+| `DepTag.twice` | `75 b` | `53 b` (`-29.3%`) | `1,403 b` | `643 b` (`-54.2%`) |
+| `DepTag.deep` | `74 b` | `48 b` (`-35.1%`) | `1,375 b` | `451 b` (`-67.2%`) |
+| `DepTag.twiceOne` | `92 b` | `64 b` (`-30.4%`) | `1,531 b` | `765 b` (`-50.0%`) |
+| `DepTag.deepTwo` | `99 b` | `73 b` (`-26.3%`) | `1,623 b` | `699 b` (`-56.9%`) |
+| `checkLFDag` (verified) | `15,925 b` (`1,992 B`) | `9,631 b` (`1,205 B`, `-39.5%`) | `46,793 B` | `41,986 B` (`-10.3%`) |
+| `checkLFDagBits` (verified) | `17,491 b` (`2,188 B`) | `10,755 b` (`1,346 B`, `-38.5%`) | — | — |
+| `checkLFDag` (host) | `6,862 b` (`858 B`) | `6,140 b` (`769 B`, `-10.5%`) | — | — |
+| `checkLFDagBits` (host) | `7,999 b` (`1,001 B`) | `7,285 b` (`912 B`, `-8.9%`) | — | — |
+
+On `checkLFDag`, verified MicroHs `.comb` shrinks from `13,195 B` to `11,353 B` (`-14.0%`), and `bootHilbertBitsOk.comb` shrinks from `20,004 B` to `17,306 B` (`-13.5%`) while still evaluating to `A` (`True`) and `K` (`False` on tamper) in external MicroHs `eval.c`. The `1,205`-byte verified `checkLFDag.super.blc` and `1,346`-byte `checkLFDagBits.super.blc` execute live on `dagHilbertExample` (`1,320` / `1,747` steps), `coreDagIdExample` (`358,836` / `479,520` steps), and real exported `DepTag.isZero` (`5,057,464` / `7,137,955` steps) with all tamper controls returning `False`.
+
+```sh
+# Superoptimize DepTag.deepTwo with differential verification
+_build/dhcore-comb --verified --superopt --cert=blc-opt --format eval \
+  --entry deepTwo _build/comb-check/DepTag.ohs
+
+# Emit and live-reflect an LF certificate for superoptimized DepLinkUp.headV
+_build/dhcore-comb --superopt --cert=lf --entry headV _build/ohs-link/DepLinkUp.ohs
+
+# Compile superoptimized checkLFDag (1,205 B verified / 769 B host)
+_build/dhcore-comb --verified --superopt --cert=blc-opt --format bin \
+  --entry checkLFDag -o _build/lfdag-boot/checkLFDag.super.blc _build/lfdag-boot/checkLFDag.bundle.ohs
 ```
 
 ---

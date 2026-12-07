@@ -2119,6 +2119,8 @@ check_comb() {
   local comb_lf_tag comb_lf_deep comb_auto_tier comb_auto_size
   local comb_syst_iszero comb_syst_tagtwo comb_syst_twiceone comb_syst_deep comb_syst_deeptwo
   local comb_zeta_id comb_kappa_id comb_rho_id
+  local comb_sup_deep_eval comb_sup_head_eval comb_sup_lf_head comb_sup_lf_deep
+  local base_blc_deep sup_blc_deep base_iota_head sup_iota_head
   local mhs_false mhs_true mhs_tag
   echo "=== MicroHs combinator and Iota compilation (GHC-free) ==="
   mkdir -p "$build_dir/comb-check"
@@ -2291,6 +2293,56 @@ check_comb() {
     echo "FAIL dhcore-comb --cert=kappa accepted recursive DepTag.deepTwo"
     exit 1
   fi
+  comb_sup_deep_eval=$("$build_dir/dhcore-comb" --verified --superopt --cert=blc-opt --format eval \
+    --entry deepTwo "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_sup_deep_eval"; exit 1; }
+  grep -q 'pipeline:  verified+superopt (DHCore\.Dep\.Superopt)' <<<"$comb_sup_deep_eval" &&
+    grep -q 'blcSuper:' <<<"$comb_sup_deep_eval" &&
+    grep -q 'status:    AGREE' <<<"$comb_sup_deep_eval" || {
+    echo "$comb_sup_deep_eval"; echo "FAIL dhcore-comb --verified --superopt --cert=blc-opt DepTag.deepTwo"; exit 1
+  }
+  base_blc_deep=$("$build_dir/dhcore-comb" --verified --cert=blc-opt --entry deepTwo "$build_dir/comb-check/DepTag.ohs") || { echo "$base_blc_deep"; exit 1; }
+  sup_blc_deep=$("$build_dir/dhcore-comb" --verified --superopt --cert=blc-opt --entry deepTwo "$build_dir/comb-check/DepTag.ohs") || { echo "$sup_blc_deep"; exit 1; }
+  if (( ${#sup_blc_deep} >= ${#base_blc_deep} )); then
+    echo "FAIL --superopt BLC-opt on DepTag.deepTwo did not shrink (${#sup_blc_deep}b >= ${#base_blc_deep}b)"
+    exit 1
+  fi
+  comb_sup_head_eval=$("$build_dir/dhcore-comb" --verified --superopt --cert=iota --format eval \
+    --entry headV "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$comb_sup_head_eval"; exit 1; }
+  grep -q 'pipeline:  verified+superopt (DHCore\.Dep\.Superopt)' <<<"$comb_sup_head_eval" &&
+    grep -q 'status:    AGREE' <<<"$comb_sup_head_eval" || {
+    echo "$comb_sup_head_eval"; echo "FAIL dhcore-comb --verified --superopt --cert=iota DepLinkUp.headV"; exit 1
+  }
+  base_iota_head=$("$build_dir/dhcore-comb" --verified --cert=iota --format iota --entry headV "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$base_iota_head"; exit 1; }
+  sup_iota_head=$("$build_dir/dhcore-comb" --verified --superopt --cert=iota --format iota --entry headV "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$sup_iota_head"; exit 1; }
+  if (( ${#sup_iota_head} >= ${#base_iota_head} )); then
+    echo "FAIL --superopt Barker iota on DepLinkUp.headV did not shrink (${#sup_iota_head}b >= ${#base_iota_head}b)"
+    exit 1
+  fi
+  comb_sup_lf_head=$("$build_dir/dhcore-comb" --superopt --cert=lf --entry headV "$build_dir/ohs-link/DepLinkUp.ohs") || { echo "$comb_sup_lf_head"; exit 1; }
+  grep -q 'superopt:  enabled' <<<"$comb_sup_lf_head" &&
+    grep -q 'checkLFDag: True' <<<"$comb_sup_lf_head" &&
+    grep -q 'roundtrip: True' <<<"$comb_sup_lf_head" &&
+    grep -q 'reflected: OK' <<<"$comb_sup_lf_head" || {
+    echo "$comb_sup_lf_head"; echo "FAIL dhcore-comb --superopt --cert=lf DepLinkUp.headV"; exit 1
+  }
+  comb_sup_lf_deep=$("$build_dir/dhcore-comb" --superopt --cert=lf --entry deepTwo "$build_dir/comb-check/DepTag.ohs") || { echo "$comb_sup_lf_deep"; exit 1; }
+  grep -q 'superopt:  enabled' <<<"$comb_sup_lf_deep" &&
+    grep -q 'checkLFDag: True' <<<"$comb_sup_lf_deep" &&
+    grep -q 'roundtrip: True' <<<"$comb_sup_lf_deep" &&
+    grep -q 'reflected: OK' <<<"$comb_sup_lf_deep" || {
+    echo "$comb_sup_lf_deep"; echo "FAIL dhcore-comb --superopt --cert=lf DepTag.deepTwo"; exit 1
+  }
+  if "$build_dir/dhcore-comb" --verified --superopt --entry caller --format comb \
+    "$build_dir/ohs-assump/OpaqueDependency.ohs" >"$build_dir/comb-check/superopt-assumed.log" 2>&1; then
+    cat "$build_dir/comb-check/superopt-assumed.log"
+    echo "FAIL dhcore-comb --verified --superopt accepted assumed .ohs environment"
+    exit 1
+  fi
+  grep -q 'assumption-free' "$build_dir/comb-check/superopt-assumed.log" || {
+    cat "$build_dir/comb-check/superopt-assumed.log"
+    echo "FAIL dhcore-comb --verified --superopt gave unexpected error on assumed .ohs"
+    exit 1
+  }
   if [[ -x "$build_dir/comb-check/mhseval" ]]; then
     "$build_dir/dhcore-comb" --verified --dep "$build_dir/ohs-link/DepLinkUp.ohs" \
       --entry evalCrossModule --format comb-print -o "$build_dir/comb-check/evalCrossModule.verified.comb" \
@@ -2314,6 +2366,7 @@ check_lfdag_boot() {
   local boot_dep_base boot_dep_math boot_dep_trans
   local boot_chk boot_bits_chk boot_auto boot_bits_auto
   local mhs_out fname want runhs
+  local base_blc_sz sup_blc_sz base_comb_sz sup_comb_sz base_bits_sz sup_bits_sz
   local boot_flags=()
   echo "=== Self-bootstrapping checkLFDag (.blc / .iota / .comb + live execution + render-htree) ==="
   rm -rf "$build_dir/lfdag-boot"
@@ -2388,6 +2441,28 @@ check_lfdag_boot() {
     "$build_dir/lfdag-boot/checkLFDag.bundle.ohs" \
     "$build_dir/lfdag-boot/DepTag.ohs" isZero \
     --emit-boot-comb "$build_dir/lfdag-boot"
+  "$build_dir/dhcore-comb" --verified --superopt --cert=blc-opt --format bin --entry checkLFDag \
+    -o "$build_dir/lfdag-boot/checkLFDag.super.blc" "$build_dir/lfdag-boot/checkLFDag.bundle.ohs"
+  "$build_dir/dhcore-comb" --verified --superopt --entry checkLFDag --format comb \
+    -o "$build_dir/lfdag-boot/checkLFDag.super.comb" "$build_dir/lfdag-boot/checkLFDag.bundle.ohs"
+  "$build_dir/dhcore-comb" --verified --superopt --cert=blc-opt --format bin --entry checkLFDagBits \
+    -o "$build_dir/lfdag-boot/checkLFDagBits.super.blc" "$build_dir/lfdag-boot/checkLFDagBits.bundle.ohs"
+  base_blc_sz=$(wc -c < "$build_dir/lfdag-boot/checkLFDag.blc")
+  sup_blc_sz=$(wc -c < "$build_dir/lfdag-boot/checkLFDag.super.blc")
+  base_comb_sz=$(wc -c < "$build_dir/lfdag-boot/checkLFDag.comb")
+  sup_comb_sz=$(wc -c < "$build_dir/lfdag-boot/checkLFDag.super.comb")
+  base_bits_sz=$(wc -c < "$build_dir/lfdag-boot/checkLFDagBits.blc")
+  sup_bits_sz=$(wc -c < "$build_dir/lfdag-boot/checkLFDagBits.super.blc")
+  if (( sup_blc_sz >= base_blc_sz || sup_comb_sz >= base_comb_sz || sup_bits_sz >= base_bits_sz )); then
+    echo "FAIL --superopt checkLFDag did not shrink (blc: ${sup_blc_sz}>=${base_blc_sz}, comb: ${sup_comb_sz}>=${base_comb_sz}, bits: ${sup_bits_sz}>=${base_bits_sz})"
+    exit 1
+  fi
+  "$build_dir/test-comb" "${boot_flags[@]}" \
+    --lfdag-boot "$build_dir/lfdag-boot/checkLFDag.super.blc" \
+    "$build_dir/lfdag-boot/checkLFDagBits.super.blc" \
+    "$build_dir/lfdag-boot/checkLFDag.bundle.ohs" \
+    "$build_dir/lfdag-boot/DepTag.ohs" isZero
+  echo "PASS superoptimized checkLFDag live self-bootstrapping (blc: ${base_blc_sz}B -> ${sup_blc_sz}B, bits: ${base_bits_sz}B -> ${sup_bits_sz}B, comb: ${base_comb_sz}B -> ${sup_comb_sz}B)"
   if [[ -x "$build_dir/comb-check/mhseval" ]]; then
     for pair in \
       "boot_hilbert_ok.comb:A" \
@@ -2418,7 +2493,20 @@ check_lfdag_boot() {
       echo "FAIL external MicroHs eval.c on DepLFDagBoot bit-codec entries"
       exit 1
     fi
-    echo "PASS external MicroHs eval.c live self-bootstrapping (Hilbert=A/K, Core id=A/K, DepTag.isZero=A/K, DepLFDagBoot bits=A/K)"
+    "$build_dir/dhcore-comb" --verified --superopt --entry bootHilbertBitsOk --format comb-print \
+      -o "$build_dir/lfdag-boot/bootHilbertBitsOk.super.comb" "$build_dir/lfdag-boot/bootHilbertBitsOk.bundle.ohs"
+    "$build_dir/dhcore-comb" --verified --superopt --entry bootHilbertTamperBits --format comb-print \
+      -o "$build_dir/lfdag-boot/bootHilbertTamperBits.super.comb" "$build_dir/lfdag-boot/bootHilbertTamperBits.bundle.ohs"
+    if (( $(wc -c < "$build_dir/lfdag-boot/bootHilbertBitsOk.super.comb") >= $(wc -c < "$build_dir/lfdag-boot/bootHilbertBitsOk.comb") )); then
+      echo "FAIL --superopt bootHilbertBitsOk.comb did not shrink"
+      exit 1
+    fi
+    if [[ "$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/lfdag-boot/bootHilbertBitsOk.super.comb" -RTS)" != "A" ||
+          "$("$build_dir/comb-check/mhseval" +RTS -r"$build_dir/lfdag-boot/bootHilbertTamperBits.super.comb" -RTS)" != "K" ]]; then
+      echo "FAIL external MicroHs eval.c on --superopt DepLFDagBoot bit-codec entries"
+      exit 1
+    fi
+    echo "PASS external MicroHs eval.c live self-bootstrapping (Hilbert=A/K, Core id=A/K, DepTag.isZero=A/K, DepLFDagBoot bits+superopt=A/K)"
   fi
   "$build_dir/dhcore-comb" --verified --cert=iota --format bin --entry isZero \
     -o "$build_dir/lfdag-boot/isZero.iota" "$build_dir/lfdag-boot/DepTag.ohs"

@@ -10,7 +10,7 @@ Combinate JSON) and Chris Barker's Iota calculus (raw, single-@ι@ halt-wrapped,
 and total two-normal-form wrapped).
 
 Usage:
-  @dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto|auto-tier|auto-size] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
+  @dhcore-comb [--verified] [--superopt] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto|auto-tier|auto-size] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs@
 
 This executable validates every @.ohs@ artifact (including any @--dep@ upstream
 modules) from scratch using the GHC-free "DHCore.Dep.*" kernel,
@@ -40,6 +40,7 @@ import DHCore.Dep.Comb (
     compileMhs,
     decidePureRTerm,
  )
+import qualified DHCore.Dep.Comb.Syntax as KComb
 import DHCore.Dep.Env (
     CheckedDefs (..),
     CheckedExt (..),
@@ -62,6 +63,7 @@ import DHCoreHost.BLC (
     BLCStats (..),
     BLCTerm,
     CertMode (..),
+    SuperoptEntryResult (..),
     blcStats,
     certModeName,
     compileAndVerifySystemTEntry,
@@ -78,6 +80,8 @@ import DHCoreHost.BLC (
     readBLCNat,
     rtermToBLC,
     rtermToBLCOpt,
+    superoptCheckedEntry,
+    superoptHostRTerm,
  )
 import DHCoreHost.CheckedEnv (
     CheckedEntry (..),
@@ -116,6 +120,7 @@ import DHCoreHost.Iota (
  )
 import DHCoreHost.LFDagExport (
     exportAndVerifyOhsEntry,
+    exportAndVerifySuperoptOhsEntry,
     formatLFDagReport,
  )
 import DHCoreHost.Link (checkLinkedOhs, discoverOhsDeps)
@@ -160,6 +165,7 @@ data CombOpts = CombOpts
     , optCert :: !CertMode
     , optWrap :: !IotaWrap
     , optVerified :: !Bool
+    , optSuperopt :: !Bool
     , optOutput :: !(Maybe FilePath)
     , optFuel :: !Int
     , optList :: !Bool
@@ -177,6 +183,7 @@ defaultOpts =
         , optCert = CertIota
         , optWrap = WrapRaw
         , optVerified = False
+        , optSuperopt = False
         , optOutput = Nothing
         , optFuel = 2000000
         , optList = False
@@ -185,13 +192,14 @@ defaultOpts =
 
 usage :: String
 usage =
-    "usage: dhcore-comb [--verified] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto|auto-tier|auto-size] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
+    "usage: dhcore-comb [--verified] [--superopt] [--cert iota|blc|blc-opt|zeta|kappa|rho|system-t|hilbert|lf|auto|auto-tier|auto-size] [--wrap raw|halt|total] [--dep UPSTREAM.ohs ...] [-I DIR ...] [-i DIR ...] [--entry NAME] [--format comb|comb-print|json|iota|blc|blc-opt|bin|sexp|eval] [--fuel N] [--list] [-o OUT] FILE.ohs"
 
 parseArgs :: [String] -> Either String CombOpts
 parseArgs = go defaultOpts
   where
     go o [] = Right o{optDeps = reverse (optDeps o), optIncDirs = reverse (optIncDirs o)}
     go o ("--verified" : rest) = go o{optVerified = True} rest
+    go o ("--superopt" : rest) = go o{optSuperopt = True} rest
     go o ("--cert" : c : rest) = case parseCertMode c of
         Left err -> Left err
         Right cm -> go o{optCert = cm} rest
@@ -314,6 +322,7 @@ data CompiledArtifacts = CompiledArtifacts
     , caIotaHalt :: Either String Iota
     , caIotaTotal :: Either String Iota
     , caClosedRTerm :: !RTerm
+    , caSuperoptBLC :: !(Maybe (BLCTerm, Int, Int, Int))
     }
 
 compileHostArtifacts :: CheckedEnv -> String -> Either String CompiledArtifacts
@@ -328,7 +337,69 @@ compileHostArtifacts env entryName = do
             , caIotaHalt = wrapIotaHalt <$> rawTree
             , caIotaTotal = wrapIotaTotal <$> rawTree
             , caClosedRTerm = closedRTerm
+            , caSuperoptBLC = Nothing
             }
+
+compileSuperoptArtifacts :: Bool -> CheckedEnv -> String -> Either String CompiledArtifacts
+compileSuperoptArtifacts isVerified env entryName = do
+    ser <- superoptCheckedEntry env entryName
+    let optRT = eraseTerm (serOptExpr ser)
+    lowCombExpr <- fromKernelCombTerm (KComb.compileOpt (serLoweredLam ser))
+    supCombExpr <- fromKernelCombTerm (KComb.compileOpt (serSuperoptLam ser))
+    let lowCombMod = CombModule entryName [(entryName, lowCombExpr)]
+        supCombMod = CombModule entryName [(entryName, supCombExpr)]
+        lowRawTree = combModuleToIota lowCombMod
+        supRawTree = combModuleToIota supCombMod
+        (optCombMod, optRawTree) = case (lowRawTree, supRawTree) of
+            (Right tL, Right tS)
+                | length (encodeIotaBits tS) < length (encodeIotaBits tL) -> (supCombMod, supRawTree)
+            (Left _, Right _) -> (supCombMod, supRawTree)
+            _ -> (lowCombMod, lowRawTree)
+    if isVerified
+        then
+            pure
+                CompiledArtifacts
+                    { caPipeline = "verified+superopt (DHCore.Dep.Superopt)"
+                    , caCombMod = optCombMod
+                    , caIotaRaw = optRawTree
+                    , caIotaHalt = wrapIotaHalt <$> optRawTree
+                    , caIotaTotal = wrapIotaTotal <$> optRawTree
+                    , caClosedRTerm = optRT
+                    , caSuperoptBLC =
+                        Just
+                            ( serSuperoptBLC ser
+                            , serBaseBLCBits ser
+                            , serCoreLowerBLCBits ser
+                            , serHoistCount ser
+                            )
+                    }
+        else do
+            (hostComb, hostRT) <- compileCheckedEntry env entryName
+            let sig = checkedEnvSig env
+                hostSuper = superoptHostRTerm sig hostRT
+                (chosenBLC, baseB, coreB, hoists) = case hostSuper of
+                    Right (hostOptBLC, hostHoists)
+                        | bsBits (blcStats hostOptBLC) < serSuperoptBLCBits ser ->
+                            let hostBaseB = either (const (serBaseBLCBits ser)) (bsBits . blcStats) (rtermToBLCOpt sig hostRT)
+                             in (hostOptBLC, hostBaseB, hostBaseB, hostHoists)
+                    _ -> (serSuperoptBLC ser, serBaseBLCBits ser, serCoreLowerBLCBits ser, serHoistCount ser)
+                hostRawTree = combModuleToIota hostComb
+                useOptIota = case (optRawTree, hostRawTree) of
+                    (Right tOpt, Right tHost) -> length (encodeIotaBits tOpt) <= length (encodeIotaBits tHost)
+                    (Right _, Left _) -> True
+                    _ -> False
+                chosenComb = if useOptIota then optCombMod else hostComb
+                chosenRaw = if useOptIota then optRawTree else hostRawTree
+            pure
+                CompiledArtifacts
+                    { caPipeline = "host+superopt (DHCore.Dep.Superopt)"
+                    , caCombMod = chosenComb
+                    , caIotaRaw = chosenRaw
+                    , caIotaHalt = wrapIotaHalt <$> chosenRaw
+                    , caIotaTotal = wrapIotaTotal <$> chosenRaw
+                    , caClosedRTerm = optRT
+                    , caSuperoptBLC = Just (chosenBLC, baseB, coreB, hoists)
+                    }
 
 compileVerifiedArtifacts :: CheckedEnv -> String -> Either String CompiledArtifacts
 compileVerifiedArtifacts env targetName =
@@ -429,6 +500,7 @@ finishVerifiedEntry targetName sig g defs body ty de =
                             , caIotaHalt = iotaHalt
                             , caIotaTotal = iotaTotal
                             , caClosedRTerm = eraseTerm closedE
+                            , caSuperoptBLC = Nothing
                             }
 
 selectIotaTree :: IotaWrap -> CompiledArtifacts -> Either String Iota
@@ -641,8 +713,29 @@ runBLCEvalReport fuel sig entryName certMode arts = do
                 (Left err, _) -> pure (Left err)
                 (_, Left err) -> pure (Left err)
                 (Right rawT, Right optT) ->
-                    let chosen :: BLCTerm
-                        chosen = if certMode == CertBLCOpt then optT else rawT
+                    let (chosen, superLines) = case caSuperoptBLC arts of
+                            Just (soT, baseB, coreB, hoists) ->
+                                let stSo = blcStats soT
+                                 in ( if certMode == CertBLCOpt then soT else rawT
+                                    ,
+                                        [ "blcSuper:  "
+                                            ++ show (bsBits stSo)
+                                            ++ " bits (base="
+                                            ++ show baseB
+                                            ++ "b, core+lower="
+                                            ++ show coreB
+                                            ++ "b, hoists="
+                                            ++ show hoists
+                                            ++ ", "
+                                            ++ show (bsLambdas stSo)
+                                            ++ " lams, "
+                                            ++ show (bsApps stSo)
+                                            ++ " apps, depth "
+                                            ++ show (bsDepth stSo)
+                                            ++ ")"
+                                        ]
+                                    )
+                            Nothing -> (if certMode == CertBLCOpt then optT else rawT, [])
                         stRaw = blcStats rawT
                         stOpt = blcStats optT
                      in case (evalBLC fuel chosen, matchBLCRTerm fuel sig chosen expected) of
@@ -653,40 +746,43 @@ runBLCEvalReport fuel sig entryName certMode arts = do
                                     bNat = readBLCNat fuel chosen
                                     report =
                                         unlines
-                                            [ "entry:     " ++ entryName
-                                            , "cert-mode: " ++ certModeName certMode
-                                            , "pipeline:  " ++ caPipeline arts
-                                            , "evalRTerm: " ++ show expected
-                                            , "blcRaw:    "
-                                                ++ show (bsBits stRaw)
-                                                ++ " bits ("
-                                                ++ show (bsLambdas stRaw)
-                                                ++ " lams, "
-                                                ++ show (bsApps stRaw)
-                                                ++ " apps, depth "
-                                                ++ show (bsDepth stRaw)
-                                                ++ ")"
-                                            , "blcOpt:    "
-                                                ++ show (bsBits stOpt)
-                                                ++ " bits ("
-                                                ++ show (bsLambdas stOpt)
-                                                ++ " lams, "
-                                                ++ show (bsApps stOpt)
-                                                ++ " apps, depth "
-                                                ++ show (bsDepth stOpt)
-                                                ++ ")"
-                                            , "evalBLC:   "
-                                                ++ berHead bev
-                                                ++ " ("
-                                                ++ show (berSteps bev)
-                                                ++ " whnf steps, match="
-                                                ++ show blcOk
-                                                ++ " in "
-                                                ++ show blcMatchSteps
-                                                ++ " steps)"
-                                                ++ formatScottReadout bBool bNat
-                                            , "status:    " ++ if blcOk then "AGREE" else "MISMATCH"
-                                            ]
+                                            ( [ "entry:     " ++ entryName
+                                              , "cert-mode: " ++ certModeName certMode
+                                              , "pipeline:  " ++ caPipeline arts
+                                              , "evalRTerm: " ++ show expected
+                                              , "blcRaw:    "
+                                                    ++ show (bsBits stRaw)
+                                                    ++ " bits ("
+                                                    ++ show (bsLambdas stRaw)
+                                                    ++ " lams, "
+                                                    ++ show (bsApps stRaw)
+                                                    ++ " apps, depth "
+                                                    ++ show (bsDepth stRaw)
+                                                    ++ ")"
+                                              , "blcOpt:    "
+                                                    ++ show (bsBits stOpt)
+                                                    ++ " bits ("
+                                                    ++ show (bsLambdas stOpt)
+                                                    ++ " lams, "
+                                                    ++ show (bsApps stOpt)
+                                                    ++ " apps, depth "
+                                                    ++ show (bsDepth stOpt)
+                                                    ++ ")"
+                                              ]
+                                                ++ superLines
+                                                ++ [ "evalBLC:   "
+                                                        ++ berHead bev
+                                                        ++ " ("
+                                                        ++ show (berSteps bev)
+                                                        ++ " whnf steps, match="
+                                                        ++ show blcOk
+                                                        ++ " in "
+                                                        ++ show blcMatchSteps
+                                                        ++ " steps)"
+                                                        ++ formatScottReadout bBool bNat
+                                                   , "status:    " ++ if blcOk then "AGREE" else "MISMATCH"
+                                                   ]
+                                            )
                                  in if blcOk
                                         then pure (Right report)
                                         else pure (Left ("differential BLC check failed\n" ++ report))
@@ -721,10 +817,16 @@ main = do
                     either
                         die
                         pure
-                        ( if optVerified opts
-                            then compileVerifiedArtifacts env entryName
-                            else compileHostArtifacts env entryName
+                        ( if optSuperopt opts
+                            then compileSuperoptArtifacts (optVerified opts) env entryName
+                            else
+                                if optVerified opts
+                                    then compileVerifiedArtifacts env entryName
+                                    else compileHostArtifacts env entryName
                         )
+                chooseOptBLC arts = case caSuperoptBLC arts of
+                    Just (soT, _, _, _) -> Right soT
+                    Nothing -> rtermToBLCOpt sig (caClosedRTerm arts)
             case optCert opts of
                 CertIota -> do
                     arts <- loadArts
@@ -745,7 +847,7 @@ main = do
                             bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
                             writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
                         FmtBLCOpt -> do
-                            bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                            bt <- either die pure (chooseOptBLC arts)
                             writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
                         FmtBin -> do
                             tree <- either die pure (selectIotaTree (optWrap opts) arts)
@@ -783,15 +885,15 @@ main = do
                                 Left err -> die err
                                 Right report -> unless (null report) (writeOutput (optOutput opts) report)
                         FmtBin -> do
-                            bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                            bt <- either die pure (chooseOptBLC arts)
                             packed <- either die pure (packBitstream CertBLCOpt (encodeBLCString bt))
                             writeBinaryOutput (optOutput opts) packed
                         _ -> do
-                            bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                            bt <- either die pure (chooseOptBLC arts)
                             writeOutput (optOutput opts) (encodeBLCString bt ++ "\n")
                 CertZeta -> do
                     arts <- loadArts
-                    bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                    bt <- either die pure (chooseOptBLC arts)
                     (bits, _) <- either die pure (lowerToOnePointBits CertZeta bt)
                     case optFormat opts of
                         FmtBin -> do
@@ -800,7 +902,7 @@ main = do
                         _ -> writeOutput (optOutput opts) (bits ++ "\n")
                 CertKappa -> do
                     arts <- loadArts
-                    bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                    bt <- either die pure (chooseOptBLC arts)
                     (bits, _) <- either die pure (lowerToOnePointBits CertKappa bt)
                     case optFormat opts of
                         FmtBin -> do
@@ -809,7 +911,7 @@ main = do
                         _ -> writeOutput (optOutput opts) (bits ++ "\n")
                 CertRho -> do
                     arts <- loadArts
-                    bt <- either die pure (rtermToBLCOpt sig (caClosedRTerm arts))
+                    bt <- either die pure (chooseOptBLC arts)
                     (bits, _) <- either die pure (lowerToOnePointBits CertRho bt)
                     case optFormat opts of
                         FmtBin -> do
@@ -823,16 +925,27 @@ main = do
                 CertHilbert -> do
                     unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
                     arts <- loadArts
-                    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+                    bt <- either die pure (chooseOptBLC arts)
                     writeOutput (optOutput opts) (formatHilbertCertReport entryName bt)
                 CertLF -> do
                     unless (optFormat opts /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
                     arts <- loadArts
-                    rep <- either die pure (exportAndVerifyOhsEntry env entryName)
+                    rep <-
+                        either
+                            die
+                            pure
+                            ( if optSuperopt opts
+                                then exportAndVerifySuperoptOhsEntry env entryName
+                                else exportAndVerifyOhsEntry env entryName
+                            )
                     ohsBytes <- BS.length <$> BS.readFile ohsPath
-                    let mBlcOptBits = either (const Nothing) (Just . bsBits . blcStats) (rtermToBLCOpt sig (caClosedRTerm arts))
+                    let mBlcOptBits = either (const Nothing) (Just . bsBits . blcStats) (chooseOptBLC arts)
                         mIotaBits = either (const Nothing) (Just . length . encodeIotaBits) (caIotaRaw arts)
-                    writeOutput (optOutput opts) (formatLFDagReport rep (Just ohsBytes) mBlcOptBits mIotaBits)
+                        superBanner =
+                            if optSuperopt opts
+                                then "superopt:  enabled (DHCore.Dep.Superopt Core + Lower + verified HoistPlan)\n"
+                                else ""
+                    writeOutput (optOutput opts) (superBanner ++ formatLFDagReport rep (Just ohsBytes) mBlcOptBits mIotaBits)
                 CertAuto -> loadArts >>= \arts -> runAutoMode CertAuto sig env entryName arts (optFormat opts) (optOutput opts)
                 CertAutoTier -> loadArts >>= \arts -> runAutoMode CertAutoTier sig env entryName arts (optFormat opts) (optOutput opts)
                 CertAutoSize -> loadArts >>= \arts -> runAutoMode CertAutoSize sig env entryName arts (optFormat opts) (optOutput opts)
@@ -840,6 +953,8 @@ main = do
 runAutoMode :: CertMode -> Sig -> CheckedEnv -> String -> CompiledArtifacts -> OutputFormat -> Maybe FilePath -> IO ()
 runAutoMode mode sig env entryName arts fmt outPath = do
     unless (fmt /= FmtBin) (die "--format bin only applies to --cert iota|rho|kappa|zeta|blc|blc-opt")
-    bt <- either die pure (rtermToBLC sig (caClosedRTerm arts))
+    bt <- either die pure $ case caSuperoptBLC arts of
+        Just (soT, _, _, _) -> Right soT
+        Nothing -> rtermToBLC sig (caClosedRTerm arts)
     let mIotaBits = either (const Nothing) (Just . length . encodeIotaBits) (caIotaRaw arts)
     writeOutput outPath (formatAutoModeReport mode env entryName mIotaBits bt)

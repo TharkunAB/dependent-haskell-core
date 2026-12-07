@@ -97,6 +97,7 @@ module DHCore.Dep.Superopt.Core (
     superoptCoreWithRoles,
     superoptCore,
     superoptClosedCore,
+    superoptClosedCoreLF,
 ) where
 
 import DHCore.Dep.Context (
@@ -1359,6 +1360,101 @@ foldClosedSteps sig ws fuel e d = case eval sig ws fuel e d of
 -- Compositional Core-to-Core superoptimization driver
 -- ---------------------------------------------------------------------------
 
+-- | Recursive bottom-up Core-to-Core superoptimizer composing Passes A, B1, optional B3, and B4.
+superoptCoreWithOpts ::
+    forall ty.
+    Bool ->
+    foreach (sig :: Sig) (g :: List Entry) (rt :: RoleTable) ->
+    WfSig sig ->
+    RolesSig sig rt ->
+    foreach (e :: Expr) ->
+    HasType sig g e ty ->
+    SuperoptCoreResult sig g e ty
+superoptCoreWithOpts usePhantom sig g rt ws rs e d = case e of
+    ELam mp a body -> case d of
+        TyLam kmp ka db fr -> case superoptCoreWithOpts usePhantom sig (ETerm a : g) rt ws rs body db of
+            MkSuperoptCore body' db' -> MkSuperoptCore (ELam mp a body') (TyLam kmp ka db' fr)
+    ELamR vis mp a body -> case d of
+        TyLamR kmp ka kb db -> case superoptCoreWithOpts usePhantom sig (ERet a : g) rt ws rs body db of
+            MkSuperoptCore body' db' -> MkSuperoptCore (ELamR vis mp a body') (TyLamR kmp ka kb db')
+    ETLam k body -> case d of
+        TyTLam wk kb db -> case superoptCoreWithOpts usePhantom sig (EType k : g) rt ws rs body db of
+            MkSuperoptCore body' db' -> MkSuperoptCore (ETLam k body') (TyTLam wk kb db')
+    ECoLam l r body -> case d of
+        TyCoLam kl krt kb db -> case superoptCoreWithOpts usePhantom sig (ECoer l r : g) rt ws rs body db of
+            MkSuperoptCore body' db' -> MkSuperoptCore (ECoLam l r body') (TyCoLam kl krt kb db')
+    ECoLamR l r body -> case d of
+        TyCoLamR kl krt kb db -> case superoptCoreWithOpts usePhantom sig (ECoerR l r : g) rt ws rs body db of
+            MkSuperoptCore body' db' -> MkSuperoptCore (ECoLamR l r body') (TyCoLamR kl krt kb db')
+    EApp f a -> case d of
+        TyApp df da -> case superoptCoreWithOpts usePhantom sig g rt ws rs f df of
+            MkSuperoptCore f' df' -> case superoptCoreWithOpts usePhantom sig g rt ws rs a da of
+                MkSuperoptCore a' da' -> MkSuperoptCore (EApp f' a') (TyApp df' da')
+        TyAppR df da -> case superoptCoreWithOpts usePhantom sig g rt ws rs f df of
+            MkSuperoptCore f' df' -> MkSuperoptCore (EApp f' a) (TyAppR df' da)
+    ETApp f t -> case d of
+        TyTApp df kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs f df of
+            MkSuperoptCore f' df' -> MkSuperoptCore (ETApp f' t) (TyTApp df' kt)
+    ECoApp f co -> case d of
+        TyCoApp df dco -> case superoptCoreWithOpts usePhantom sig g rt ws rs f df of
+            MkSuperoptCore f' df' -> MkSuperoptCore (ECoApp f' co) (TyCoApp df' dco)
+    ECoAppR f rco -> case d of
+        TyCoAppR df drco -> case superoptCoreWithOpts usePhantom sig g rt ws rs f df of
+            MkSuperoptCore f' df' -> MkSuperoptCore (ECoAppR f' rco) (TyCoAppR df' drco)
+    ECast x co -> case d of
+        TyCast de dco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
+            MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCast de' dco kt)
+        TyCastPrim de dco -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
+            MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCastPrim de' dco)
+    ECastR x rco -> case d of
+        TyCastR de drco kt -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
+            MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastR de' drco kt)
+        TyCastRPrim de drco -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
+            MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastRPrim de' drco)
+    ESubMult x smc -> case d of
+        TySubMult de dsc -> case superoptCoreWithOpts usePhantom sig g rt ws rs x de of
+            MkSuperoptCore x' de' -> MkSuperoptCore (ESubMult x' smc) (TySubMult de' dsc)
+    ECaseMatch scr rTy mArm uArm -> case d of
+        TyCaseMatch de kr dm du -> case superoptCoreWithOpts usePhantom sig g rt ws rs scr de of
+            MkSuperoptCore scr' de' -> case superoptCoreWithOpts usePhantom sig g rt ws rs mArm dm of
+                MkSuperoptCore mArm' dm' -> case superoptCoreWithOpts usePhantom sig g rt ws rs uArm du of
+                    MkSuperoptCore uArm' du' ->
+                        case specKnownCase sig g ws (ECaseMatch scr' rTy mArm' uArm') (TyCaseMatch de' kr dm' du') of
+                            MkSuperoptCore e2 d2 -> MkSuperoptCore e2 d2
+    ECase q scr rTy alts -> case d of
+        TyCase kq de ld ka kr altsOk ->
+            case superoptCoreWithOpts usePhantom sig g rt ws rs scr de of
+                MkSuperoptCore scr' de' -> case consVal sig ld of
+                    Is cs -> case applyArgsSplit (typeOfD sig g scr' de') ka of
+                        Is2 _ ts -> case superoptAltsWithOpts usePhantom sig g rt ws rs q alts cs ts rTy altsOk of
+                            MkPrunedAlts alts' altsOk' ->
+                                let e1 = ECase q scr' rTy alts'
+                                    d1 = TyCase kq de' ld ka kr altsOk'
+                                 in case pruneDeadCase sig g e1 d1 of
+                                        MkSuperoptCore e2 d2 ->
+                                            case (if usePhantom then elimPhantomRebox sig g rt rs e2 d2 else MkSuperoptCore e2 d2) of
+                                                MkSuperoptCore e3 d3 -> case fuseCaseOfCase sig g ws e3 d3 of
+                                                    MkSuperoptCore e4 d4 -> case specKnownCase sig g ws e4 d4 of
+                                                        MkSuperoptCore e5 d5 -> MkSuperoptCore e5 d5
+    ECaseR q idx scr co rTy alts -> case d of
+        TyCaseR kq de ki dco ld ka kr altsROk -> case consVal sig ld of
+            Is cs -> case superoptRAltsWithOpts usePhantom sig g rt ws rs alts cs altsROk of
+                MkSuperoptRAlts alts' altsROk' ->
+                    let e1 = ECaseR q idx scr co rTy alts'
+                        d1 = TyCaseR kq de ki dco ld ka kr altsROk'
+                     in case specKnownCase sig g ws e1 d1 of
+                            MkSuperoptCore e2 d2 -> MkSuperoptCore e2 d2
+    ELet mp a rhs body -> case d of
+        TyLet kmp ka de db fr lio -> case superoptCoreWithOpts usePhantom sig g rt ws rs rhs de of
+            MkSuperoptCore rhs' de' -> case superoptCoreWithOpts usePhantom sig (ETerm a : g) rt ws rs body db of
+                MkSuperoptCore body' db' -> case letIndexDec mp body' of
+                    Just lio' -> MkSuperoptCore (ELet mp a rhs' body') (TyLet kmp ka de' db' fr lio')
+                    Nothing -> MkSuperoptCore (ELet mp a rhs' body) (TyLet kmp ka de' db fr lio)
+    EFix a body -> case d of
+        TyFix ka db -> case superoptCoreWithOpts usePhantom sig (ETerm a : g) rt ws rs body db of
+            MkSuperoptCore body' db' -> MkSuperoptCore (EFix a body') (TyFix ka db')
+    _ -> MkSuperoptCore e d
+
 -- | Recursive bottom-up Core-to-Core superoptimizer composing Passes A, B1, B3, and B4.
 superoptCoreWithRoles ::
     forall ty.
@@ -1368,118 +1464,38 @@ superoptCoreWithRoles ::
     foreach (e :: Expr) ->
     HasType sig g e ty ->
     SuperoptCoreResult sig g e ty
-superoptCoreWithRoles sig g rt ws rs e d = case e of
-    ELam mp a body -> case d of
-        TyLam kmp ka db fr -> case superoptCoreWithRoles sig (ETerm a : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ELam mp a body') (TyLam kmp ka db' fr)
-    ELamR vis mp a body -> case d of
-        TyLamR kmp ka kb db -> case superoptCoreWithRoles sig (ERet a : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ELamR vis mp a body') (TyLamR kmp ka kb db')
-    ETLam k body -> case d of
-        TyTLam wk kb db -> case superoptCoreWithRoles sig (EType k : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ETLam k body') (TyTLam wk kb db')
-    ECoLam l r body -> case d of
-        TyCoLam kl krt kb db -> case superoptCoreWithRoles sig (ECoer l r : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ECoLam l r body') (TyCoLam kl krt kb db')
-    ECoLamR l r body -> case d of
-        TyCoLamR kl krt kb db -> case superoptCoreWithRoles sig (ECoerR l r : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (ECoLamR l r body') (TyCoLamR kl krt kb db')
-    EApp f a -> case d of
-        TyApp df da -> case superoptCoreWithRoles sig g rt ws rs f df of
-            MkSuperoptCore f' df' -> case superoptCoreWithRoles sig g rt ws rs a da of
-                MkSuperoptCore a' da' -> MkSuperoptCore (EApp f' a') (TyApp df' da')
-        TyAppR df da -> case superoptCoreWithRoles sig g rt ws rs f df of
-            MkSuperoptCore f' df' -> MkSuperoptCore (EApp f' a) (TyAppR df' da)
-    ETApp f t -> case d of
-        TyTApp df kt -> case superoptCoreWithRoles sig g rt ws rs f df of
-            MkSuperoptCore f' df' -> MkSuperoptCore (ETApp f' t) (TyTApp df' kt)
-    ECoApp f co -> case d of
-        TyCoApp df dco -> case superoptCoreWithRoles sig g rt ws rs f df of
-            MkSuperoptCore f' df' -> MkSuperoptCore (ECoApp f' co) (TyCoApp df' dco)
-    ECoAppR f rco -> case d of
-        TyCoAppR df drco -> case superoptCoreWithRoles sig g rt ws rs f df of
-            MkSuperoptCore f' df' -> MkSuperoptCore (ECoAppR f' rco) (TyCoAppR df' drco)
-    ECast x co -> case d of
-        TyCast de dco kt -> case superoptCoreWithRoles sig g rt ws rs x de of
-            MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCast de' dco kt)
-        TyCastPrim de dco -> case superoptCoreWithRoles sig g rt ws rs x de of
-            MkSuperoptCore x' de' -> MkSuperoptCore (ECast x' co) (TyCastPrim de' dco)
-    ECastR x rco -> case d of
-        TyCastR de drco kt -> case superoptCoreWithRoles sig g rt ws rs x de of
-            MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastR de' drco kt)
-        TyCastRPrim de drco -> case superoptCoreWithRoles sig g rt ws rs x de of
-            MkSuperoptCore x' de' -> MkSuperoptCore (ECastR x' rco) (TyCastRPrim de' drco)
-    ESubMult x smc -> case d of
-        TySubMult de dsc -> case superoptCoreWithRoles sig g rt ws rs x de of
-            MkSuperoptCore x' de' -> MkSuperoptCore (ESubMult x' smc) (TySubMult de' dsc)
-    ECaseMatch scr rTy mArm uArm -> case d of
-        TyCaseMatch de kr dm du -> case superoptCoreWithRoles sig g rt ws rs scr de of
-            MkSuperoptCore scr' de' -> case superoptCoreWithRoles sig g rt ws rs mArm dm of
-                MkSuperoptCore mArm' dm' -> case superoptCoreWithRoles sig g rt ws rs uArm du of
-                    MkSuperoptCore uArm' du' ->
-                        case specKnownCase sig g ws (ECaseMatch scr' rTy mArm' uArm') (TyCaseMatch de' kr dm' du') of
-                            MkSuperoptCore e2 d2 -> MkSuperoptCore e2 d2
-    ECase q scr rTy alts -> case d of
-        TyCase kq de ld ka kr altsOk ->
-            case superoptCoreWithRoles sig g rt ws rs scr de of
-                MkSuperoptCore scr' de' -> case consVal sig ld of
-                    Is cs -> case applyArgsSplit (typeOfD sig g scr' de') ka of
-                        Is2 _ ts -> case superoptAltsWithRoles sig g rt ws rs q alts cs ts rTy altsOk of
-                            MkPrunedAlts alts' altsOk' ->
-                                let e1 = ECase q scr' rTy alts'
-                                    d1 = TyCase kq de' ld ka kr altsOk'
-                                 in case pruneDeadCase sig g e1 d1 of
-                                        MkSuperoptCore e2 d2 -> case elimPhantomRebox sig g rt rs e2 d2 of
-                                            MkSuperoptCore e3 d3 -> case fuseCaseOfCase sig g ws e3 d3 of
-                                                MkSuperoptCore e4 d4 -> case specKnownCase sig g ws e4 d4 of
-                                                    MkSuperoptCore e5 d5 -> MkSuperoptCore e5 d5
-    ECaseR q idx scr co rTy alts -> case d of
-        TyCaseR kq de ki dco ld ka kr altsROk -> case consVal sig ld of
-            Is cs -> case superoptRAltsWithRoles sig g rt ws rs alts cs altsROk of
-                MkSuperoptRAlts alts' altsROk' ->
-                    let e1 = ECaseR q idx scr co rTy alts'
-                        d1 = TyCaseR kq de ki dco ld ka kr altsROk'
-                     in case specKnownCase sig g ws e1 d1 of
-                            MkSuperoptCore e2 d2 -> MkSuperoptCore e2 d2
-    ELet mp a rhs body -> case d of
-        TyLet kmp ka de db fr lio -> case superoptCoreWithRoles sig g rt ws rs rhs de of
-            MkSuperoptCore rhs' de' -> case superoptCoreWithRoles sig (ETerm a : g) rt ws rs body db of
-                MkSuperoptCore body' db' -> case letIndexDec mp body' of
-                    Just lio' -> MkSuperoptCore (ELet mp a rhs' body') (TyLet kmp ka de' db' fr lio')
-                    Nothing -> MkSuperoptCore (ELet mp a rhs' body) (TyLet kmp ka de' db fr lio)
-    EFix a body -> case d of
-        TyFix ka db -> case superoptCoreWithRoles sig (ETerm a : g) rt ws rs body db of
-            MkSuperoptCore body' db' -> MkSuperoptCore (EFix a body') (TyFix ka db')
-    _ -> MkSuperoptCore e d
+superoptCoreWithRoles = superoptCoreWithOpts True
 
-superoptAltsWithRoles ::
+superoptAltsWithOpts ::
+    Bool ->
     foreach (sig :: Sig) (g :: List Entry) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
     foreach (q :: Ty) (alts :: List Expr) (cs :: List Con) (ts :: List Ty) (r :: Ty) ->
     AltsOk sig g q alts cs ts r ->
     PrunedAlts sig g q cs ts r
-superoptAltsWithRoles _ _ _ _ _ _ [] [] _ _ AltsNil = MkPrunedAlts [] AltsNil
-superoptAltsWithRoles sig g rt ws rs q (alt : alts) (MkCon _ : cs) ts r (AltsCons sm da rest) =
-    case superoptCoreWithRoles sig g rt ws rs alt da of
-        MkSuperoptCore alt' da' -> case superoptAltsWithRoles sig g rt ws rs q alts cs ts r rest of
+superoptAltsWithOpts _ _ _ _ _ _ _ [] [] _ _ AltsNil = MkPrunedAlts [] AltsNil
+superoptAltsWithOpts usePhantom sig g rt ws rs q (alt : alts) (MkCon _ : cs) ts r (AltsCons sm da rest) =
+    case superoptCoreWithOpts usePhantom sig g rt ws rs alt da of
+        MkSuperoptCore alt' da' -> case superoptAltsWithOpts usePhantom sig g rt ws rs q alts cs ts r rest of
             MkPrunedAlts alts' rest' -> MkPrunedAlts (alt' : alts') (AltsCons sm da' rest')
 
 data SuperoptRAlts sig g q cs ts i d j r where
     MkSuperoptRAlts :: foreach (alts' :: List Expr) -> AltsROk sig g q alts' cs ts i d j r -> SuperoptRAlts sig g q cs ts i d j r
 
-superoptRAltsWithRoles ::
+superoptRAltsWithOpts ::
     forall q ts i d j r.
+    Bool ->
     foreach (sig :: Sig) (g :: List Entry) (rt :: RoleTable) ->
     WfSig sig ->
     RolesSig sig rt ->
     foreach (alts :: List Expr) (cs :: List Con) ->
     AltsROk sig g q alts cs ts i d j r ->
     SuperoptRAlts sig g q cs ts i d j r
-superoptRAltsWithRoles _ _ _ _ _ [] [] AltsRNil = MkSuperoptRAlts [] AltsRNil
-superoptRAltsWithRoles sig g rt ws rs (alt : alts) (MkCon _ : cs) (AltsRCons fo fm da rest) =
-    case superoptCoreWithRoles sig g rt ws rs alt da of
-        MkSuperoptCore alt' da' -> case superoptRAltsWithRoles sig g rt ws rs alts cs rest of
+superoptRAltsWithOpts _ _ _ _ _ _ [] [] AltsRNil = MkSuperoptRAlts [] AltsRNil
+superoptRAltsWithOpts usePhantom sig g rt ws rs (alt : alts) (MkCon _ : cs) (AltsRCons fo fm da rest) =
+    case superoptCoreWithOpts usePhantom sig g rt ws rs alt da of
+        MkSuperoptCore alt' da' -> case superoptRAltsWithOpts usePhantom sig g rt ws rs alts cs rest of
             MkSuperoptRAlts alts' rest' -> MkSuperoptRAlts (alt' : alts') (AltsRCons fo fm da' rest')
 
 -- | Run Core-to-Core superoptimization after inferring the least sound role table via 'inferLeastRoles'.
@@ -1491,7 +1507,7 @@ superoptCore ::
     HasType sig g e ty ->
     SuperoptCoreResult sig g e ty
 superoptCore sig g ws e d = case inferLeastRoles sig ws of
-    HasLeastRoles rt (MkLeastRoles rs _) -> superoptCoreWithRoles sig g rt ws rs e d
+    HasLeastRoles rt (MkLeastRoles rs _) -> superoptCoreWithOpts True sig g rt ws rs e d
 
 -- | Run Core-to-Core superoptimization on a closed term (optionally folding with @foldFuel@ steps).
 superoptClosedCore ::
@@ -1508,3 +1524,24 @@ superoptClosedCore sig ws foldFuel e d =
             Zero -> MkSuperoptCore e1 d1
             Succ _ -> case foldClosedSteps sig ws foldFuel e1 d1 of
                 MkClosedSuperopt e2 d2 _ -> MkSuperoptCore e2 d2
+
+{- | Run LF-fragment Core-to-Core superoptimization (Passes A, B1, B4, and optional D3)
+without emitting 'RCCon' phantom casts, so the resulting 'HasType' derivation
+exports directly to flat DAG LF ('LFDag') and reflects via 'reflectLFDagHasType'.
+-}
+superoptClosedCoreLF ::
+    forall ty.
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    Nat ->
+    foreach (e :: Expr) ->
+    HasType sig [] e ty ->
+    SuperoptCoreResult sig [] e ty
+superoptClosedCoreLF sig ws foldFuel e d =
+    case inferLeastRoles sig ws of
+        HasLeastRoles rt (MkLeastRoles rs _) ->
+            case superoptCoreWithOpts False sig [] rt ws rs e d of
+                MkSuperoptCore e1 d1 -> case foldFuel of
+                    Zero -> MkSuperoptCore e1 d1
+                    Succ _ -> case foldClosedSteps sig ws foldFuel e1 d1 of
+                        MkClosedSuperopt e2 d2 _ -> MkSuperoptCore e2 d2

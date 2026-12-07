@@ -59,6 +59,7 @@ import DHCoreHost.BLC (
     BLCStats (..),
     BLCTerm (..),
     CertMode (..),
+    SuperoptEntryResult (..),
     SystemTReport (..),
     abstractToHTerm,
     bitsToString,
@@ -83,6 +84,7 @@ import DHCoreHost.BLC (
     readBLCNat,
     rtermToBLC,
     rtermToBLCOpt,
+    superoptCheckedEntry,
     unpackBitstream,
     yTrompBLC,
  )
@@ -139,6 +141,7 @@ import DHCoreHost.LFDagExport (
     encodeLFFamBLC,
     encodeLFSigBLC,
     exportAndVerifyOhsEntry,
+    exportAndVerifySuperoptOhsEntry,
     exportHasTypeToLFDag,
     formatLFDagReport,
     precompileLFSigComb,
@@ -1007,6 +1010,28 @@ testOhsEntry path entryName = do
     assert (entryName ++ " auto-tier report") ("cert-mode: auto-tier" `isInfixOf` tierRep && "selected:" `isInfixOf` tierRep)
     assert (entryName ++ " auto-size report") ("cert-mode: auto-size" `isInfixOf` sizeRep && "selected:" `isInfixOf` sizeRep && "iota" `isInfixOf` sizeRep)
     assert (entryName ++ " auto report") ("selected-tier:" `isInfixOf` bothRep && "selected-size:" `isInfixOf` bothRep)
+    -- Verify kernel-proved contextual superoptimization (--superopt) and --superopt --cert=lf reflection
+    ser <- assertRight (entryName ++ " superoptCheckedEntry") (superoptCheckedEntry env targetEntry)
+    assert (entryName ++ " superopt HasType derivSize > 0") (serOptDerivSize ser > 0)
+    assert
+        (entryName ++ " superopt BLC bits <= baseline")
+        (serSuperoptBLCBits ser <= serBaseBLCBits ser)
+    when (entryName == "deepTwo") $
+        assert
+            (entryName ++ " superopt BLC bits strictly smaller than baseline")
+            (serSuperoptBLCBits ser < serBaseBLCBits ser)
+    (supBlcOk, supBlcSteps) <-
+        assertRight
+            (entryName ++ " matchBLCRTerm superopt")
+            (matchBLCRTerm fuel sig (serSuperoptBLC ser) rVal)
+    assert (entryName ++ " evalBLC superopt == evalRTerm") supBlcOk
+    lfSupRep <-
+        assertRight
+            (entryName ++ " exportAndVerifySuperoptOhsEntry")
+            (exportAndVerifySuperoptOhsEntry env targetEntry)
+    assert (entryName ++ " superopt LFDag checkLFDag") (ldrCheckOk lfSupRep)
+    assert (entryName ++ " superopt LFDag bits round-trip") (ldrRoundTripOk lfSupRep)
+    assert (entryName ++ " superopt LFDag reflected derivSize > 0") (ldrReflectedDerivSize lfSupRep > 0)
     putStrLn
         ( "PASS .ohs "
             ++ entryName
@@ -1020,7 +1045,13 @@ testOhsEntry path entryName = do
             ++ show combSteps
             ++ " steps, iota="
             ++ show iotaSteps
-            ++ " steps, lfdag="
+            ++ " steps, superopt="
+            ++ show (serSuperoptBLCBits ser)
+            ++ "b/"
+            ++ show (serBaseBLCBits ser)
+            ++ "b (blc="
+            ++ show supBlcSteps
+            ++ " steps), lfdag="
             ++ show (ldrDagNodes lfRep)
             ++ " nodes ("
             ++ show (ldrDagBits lfRep)

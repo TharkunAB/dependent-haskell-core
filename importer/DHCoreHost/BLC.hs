@@ -64,10 +64,18 @@ module DHCoreHost.BLC (
     certModeIdentityPrefix,
     packBitstream,
     unpackBitstream,
+
+    -- * Proof-carrying contextual superoptimization bridge (DHCore.Dep.Superopt)
+    mineHoistPlan,
+    hoistPlanCount,
+    superoptHostRTerm,
+    SuperoptEntryResult (..),
+    superoptCheckedEntry,
 ) where
 
 import Control.Monad.ST (ST, runST)
 import DHCore.Dep.Check (CheckRoles, Checked (..), checkedRolesOf, wfSig)
+import qualified DHCore.Dep.Comb.BLC as KBLCProof
 import qualified DHCore.Dep.Comb.BLCSyntax as KBLC
 import qualified DHCore.Dep.Comb.IotaSyntax as KIota
 import qualified DHCore.Dep.Comb.Lambda as KLam
@@ -123,6 +131,7 @@ import qualified DHCore.Dep.Indexed.Context as IC
 import DHCore.Dep.LocalContext (WfCtx (..))
 import DHCore.Dep.Logical.Positivity (checkLogicalSig)
 import DHCore.Dep.Sig (Decl (..), Is (..), Sig)
+import qualified DHCore.Dep.Superopt as KSup
 import DHCore.Dep.Syntax (Expr, SlotTag (..), Ty)
 import DHCore.Dep.Typing (HasType, WfSig)
 import DHCoreHost.CheckedEnv (CheckedEntry (..), CheckedEnv, checkedEnvEntries, checkedEnvSig)
@@ -134,9 +143,11 @@ import Data.Char (isSpace)
 import Data.Graph (flattenSCC, stronglyConnComp)
 import qualified Data.IntMap.Strict as IntMap
 import qualified Data.IntSet as IntSet
-import Data.List (minimumBy, stripPrefix)
+import Data.Kind (Type)
+import Data.List (minimumBy, sortBy, stripPrefix)
+import qualified Data.Map.Strict as Map
 import Data.Nat.Dependent (Nat (..), natToInt)
-import Data.Ord (comparing)
+import Data.Ord (Down (..), comparing)
 import Data.STRef (STRef, newSTRef, readSTRef, writeSTRef)
 import Data.Type.Equality ((:~:) (Refl))
 import Data.Word (Word8)
@@ -1242,3 +1253,305 @@ unpackBitstream bs
                 let byte = BS.index payload (i `shiftR` 3)
                     ch = if testBit byte (7 - (i .&. 7)) then '1' else '0'
                  in ch : go (i + 1)
+
+-- ---------------------------------------------------------------------------
+-- Proof-carrying contextual superoptimization bridge (DHCore.Dep.Superopt)
+-- ---------------------------------------------------------------------------
+
+-- | Exact Tromp BLC bit length of a host 'BLCTerm'.
+blcSizeBits :: BLCTerm -> Int
+blcSizeBits (BLVar n) = n + 2
+blcSizeBits (BLLam b) = 2 + blcSizeBits b
+blcSizeBits (BLApp f a) = 2 + blcSizeBits f + blcSizeBits a
+
+shiftHostVar :: Int -> Int -> Int
+shiftHostVar c v = if v >= c then v + 1 else v
+
+shiftHost :: Int -> BLCTerm -> BLCTerm
+shiftHost c (BLVar v) = BLVar (shiftHostVar c v)
+shiftHost c (BLLam b) = BLLam (shiftHost (c + 1) b)
+shiftHost c (BLApp f a) = BLApp (shiftHost c f) (shiftHost c a)
+
+shiftHostN :: Int -> BLCTerm -> BLCTerm
+shiftHostN !n t
+    | n <= 0 = t
+    | otherwise = shiftHostN (n - 1) (shiftHost 0 t)
+
+-- | Unshift a subterm found at relative depth @d@ back to depth @0@, if no variable in @[0..d-1]@ is free.
+unshiftHost :: Int -> BLCTerm -> Maybe BLCTerm
+unshiftHost 0 t = Just t
+unshiftHost d t = go 0 t
+  where
+    go !bound (BLVar v)
+        | v < bound = Just (BLVar v)
+        | v >= bound + d = Just (BLVar (v - d))
+        | otherwise = Nothing
+    go !bound (BLLam b) = BLLam <$> go (bound + 1) b
+    go !bound (BLApp f a) = BLApp <$> go bound f <*> go bound a
+
+-- | Host mirror of kernel 'KSup.abstractSub' (untrusted, used solely to simulate candidate hoists).
+abstractHost :: Int -> BLCTerm -> BLCTerm -> BLCTerm
+abstractHost !d sub t
+    | t == shiftHostN d sub = BLVar d
+    | otherwise = case t of
+        BLVar v -> BLVar (shiftHostVar d v)
+        BLLam b -> BLLam (abstractHost (d + 1) sub b)
+        BLApp f a -> BLApp (abstractHost d sub f) (abstractHost d sub a)
+
+-- | Host mirror of kernel 'KSup.hoistOne' (untrusted simulation).
+hoistOneHost :: BLCTerm -> BLCTerm -> BLCTerm
+hoistOneHost sub t =
+    let cand = BLApp (BLLam (abstractHost 0 sub t)) sub
+     in if blcSizeBits cand < blcSizeBits t then cand else t
+
+-- | Count total hoisted subterms in a 'KSup.HoistPlan'.
+hoistPlanCount :: KSup.HoistPlan -> Int
+hoistPlanCount = \case
+    KSup.HPHere cs -> length cs
+    KSup.HPLam cs p -> length cs + hoistPlanCount p
+    KSup.HPApp cs pf pa -> length cs + hoistPlanCount pf + hoistPlanCount pa
+
+{- | Fast untrusted bottom-up @O(N log N)@ CSE miner that searches both
+closed and locally-scoped repeated subterms and emits a 'KSup.HoistPlan'.
+
+The returned plan is completely untrusted: the kernel verifies every hoist
+via 'KSup.verifySuperoptBLCWithPlan' ('BetaStepsTo', 'PureLam',
+'LE blcBitLen', and 'blcRoundTrip').
+-}
+mineHoistPlan :: BLCTerm -> KSup.HoistPlan
+mineHoistPlan = snd . mineAt 0
+  where
+    mineAt :: Int -> BLCTerm -> (BLCTerm, KSup.HoistPlan)
+    mineAt !recDepth t
+        | recDepth >= 8 || blcSizeBits t < 80 =
+            let (t', cs) = mineLocal (if recDepth == 0 then 48 else 8) t
+             in (t', KSup.HPHere (map toKernelLTerm cs))
+        | otherwise = case t of
+            BLVar _ -> (t, KSup.HPHere [])
+            BLLam b ->
+                let (b', pb) = mineAt (recDepth + 1) b
+                    t1 = BLLam b'
+                    (t2, cs) = mineLocal (if recDepth == 0 then 48 else 10) t1
+                 in (t2, KSup.HPLam (map toKernelLTerm cs) pb)
+            BLApp f a ->
+                let (f', pf) = mineAt (recDepth + 1) f
+                    (a', pa) = mineAt (recDepth + 1) a
+                    t1 = BLApp f' a'
+                    (t2, cs) = mineLocal (if recDepth == 0 then 48 else 10) t1
+                 in (t2, KSup.HPApp (map toKernelLTerm cs) pf pa)
+
+    mineLocal :: Int -> BLCTerm -> (BLCTerm, [BLCTerm])
+    mineLocal maxRounds start = go maxRounds start []
+      where
+        go !remRounds cur acc
+            | remRounds <= 0 = (cur, reverse acc)
+            | otherwise = case pickBestCandidate cur of
+                Nothing -> (cur, reverse acc)
+                Just (bestSub, cur') -> go (remRounds - 1) cur' (bestSub : acc)
+
+    pickBestCandidate :: BLCTerm -> Maybe (BLCTerm, BLCTerm)
+    pickBestCandidate cur =
+        let curBits = blcSizeBits cur
+            counts = collectSubs cur
+            scored =
+                [ (estGain, sub)
+                | (sub, (cnt, bits, sumD)) <- Map.toList counts
+                , cnt >= 2
+                , let estGain = (cnt - 1) * bits - (4 + sumD + 2 * cnt)
+                , estGain > 0
+                ]
+            topCands = map snd (take 10 (sortBy (comparing (Down . fst)) scored))
+            evaluated =
+                [ (curBits - blcSizeBits hoisted, sub, hoisted)
+                | sub <- topCands
+                , let hoisted = hoistOneHost sub cur
+                , blcSizeBits hoisted < curBits
+                ]
+         in case evaluated of
+                [] -> Nothing
+                xs ->
+                    let (_, bestSub, bestTerm) = minimumBy (comparing (\(gain, _, _) -> Down gain)) xs
+                     in Just (bestSub, bestTerm)
+
+    -- Single bottom-up pass collecting unshiftable subterms of >= 8 bits.
+    collectSubs :: BLCTerm -> Map.Map BLCTerm (Int, Int, Int)
+    collectSubs root = snd (walk 0 root Map.empty)
+      where
+        walk :: Int -> BLCTerm -> Map.Map BLCTerm (Int, Int, Int) -> (Int, Map.Map BLCTerm (Int, Int, Int))
+        walk !d node !acc =
+            let (bits, acc1) = case node of
+                    BLVar v -> (v + 2, acc)
+                    BLLam b ->
+                        let (bb, a1) = walk (d + 1) b acc
+                         in (2 + bb, a1)
+                    BLApp f a ->
+                        let (bf, a1) = walk d f acc
+                            (ba, a2) = walk d a a1
+                         in (2 + bf + ba, a2)
+                acc2 =
+                    if bits >= 8 && d >= 0 && node /= root
+                        then case unshiftHost d node of
+                            Nothing -> acc1
+                            Just sub0 ->
+                                Map.insertWith
+                                    (\(c1, b1, sd1) (c2, _, sd2) -> (c1 + c2, b1, sd1 + sd2))
+                                    sub0
+                                    (1, bits, d)
+                                    acc1
+                        else acc1
+             in (bits, acc2)
+
+-- | Run kernel-verified BLC superoptimization ('KSup.verifySuperoptBLCWithPlan') on a host 'RTerm' via 'mineHoistPlan'.
+superoptHostRTerm :: Sig -> RTerm -> Either String (BLCTerm, Int)
+superoptHostRTerm sig rt
+    | hasUnsupportedLit rt = Left "BLC superopt requires the literal-free pure RTerm fragment (found RLit/RCaseLit/TagPrim)"
+    | otherwise =
+        let lowered = KLam.rtermToLam sig rt
+            np = KBLCProof.rtermToLamNoProbe sig rt
+            n4 = Succ (Succ (Succ (Succ Zero)))
+            baseK = KBLC.hoistDup (KBLC.optLamIter n4 (KBLC.elimYLam lowered))
+         in case fromKernelLTerm baseK of
+                Left err -> Left err
+                Right baseHost ->
+                    let plan = mineHoistPlan baseHost
+                     in case KSup.verifySuperoptBLCWithPlan plan lowered np of
+                            KSup.MkVerifiedSuperoptBLC (Is optK) _ _ _ Refl -> do
+                                optHost <- fromKernelLTerm optK
+                                pure (optHost, hoistPlanCount plan)
+
+-- | End-to-end result of kernel-verified contextual superoptimization on a 'CheckedEnv' entry.
+data SuperoptEntryResult = SuperoptEntryResult
+    { serOptExpr :: !Expr
+    , serOptDerivSize :: !Int
+    , serLoweredLam :: !KLam.LTerm
+    , serBaseBLCBits :: !Int
+    , serCoreLowerBLCBits :: !Int
+    , serSuperoptLam :: !KLam.LTerm
+    , serSuperoptBLC :: !BLCTerm
+    , serSuperoptBLCBits :: !Int
+    , serHoistCount :: !Int
+    }
+
+type SuperoptScope :: Sig -> Type
+data SuperoptScope sig where
+    SuperoptScope ::
+        forall (sig :: Sig) (n :: Nat).
+        Is n ->
+        foreach (g :: IC.Context n) ->
+        WfCtx sig (IC.forgetContext g) ->
+        CheckedDefs Complete sig (IC.forgetContext g) ->
+        SuperoptScope sig
+
+{- | Replay an assumption-free 'CheckedEnv' up to @targetName@, run kernel
+Core-to-Core superoptimization ('KSup.superoptClosedCore'), type-directed
+lowering ('KSup.superLowerVerified'), untrusted CSE mining ('mineHoistPlan'),
+and kernel verification ('KSup.verifySuperoptBLCWithPlan').
+-}
+superoptCheckedEntry :: CheckedEnv -> String -> Either String SuperoptEntryResult
+superoptCheckedEntry env targetName =
+    superoptCheckedSig (checkedEnvEntries env) targetName (checkedEnvSig env)
+
+superoptCheckedSig ::
+    [CheckedEntry] ->
+    String ->
+    foreach (sig :: Sig) ->
+    Either String SuperoptEntryResult
+superoptCheckedSig entries targetName sig = case wfSig sig of
+    Just ws
+        | wfSigSize ws > 0 ->
+            let cr = checkedRolesOf sig ws
+                initScope = SuperoptScope (Is Zero) IC.Empty EmptyCtx DefsEmpty
+             in walkSuperopt targetName sig ws cr initScope entries
+    _ -> Left "kernel rejected signature during --superopt replay"
+
+walkSuperopt ::
+    String ->
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    CheckRoles sig ->
+    SuperoptScope sig ->
+    [CheckedEntry] ->
+    Either String SuperoptEntryResult
+walkSuperopt targetName _ _ _ _ [] = Left ("entry not found in verified bindings: " ++ targetName)
+walkSuperopt targetName sig ws cr scope (ce : rest) = case ceStatus ce of
+    OhsSkipped -> walkSuperopt targetName sig ws cr scope rest
+    OhsAssumed ->
+        Left ("--superopt requires an assumption-free .ohs environment, but entry is assumed: " ++ ceName ce)
+    OhsVerified -> case ceBody ce of
+        Nothing -> Left ("verified binding missing body: " ++ ceName ce)
+        Just body -> case scope of
+            SuperoptScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
+                (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
+                    case extendCheckedIn sig cr g wg t term of
+                        Just (CheckedExt wg' rt de)
+                            | runtimeTypeSize rt > 0 && derivSize de > 0 ->
+                                if ceName ce == targetName
+                                    then finishSuperopt sig ws g defs (I.forgetE term) (I.forgetTy t) de
+                                    else
+                                        let defs' = DefChecked (Is (I.forgetTy t)) (Is (I.forgetE term)) rt de defs
+                                            scope' = SuperoptScope (Is (Succ n)) (IC.Extend (IC.TermVar t) g) wg' defs'
+                                         in walkSuperopt targetName sig ws cr scope' rest
+                        _ -> Left ("--superopt kernel check failed on binding: " ++ ceName ce)
+                _ -> Left ("--superopt scope check failed on binding: " ++ ceName ce)
+    OhsTransparent -> case ceBody ce of
+        Nothing -> Left ("transparent binding missing body: " ++ ceName ce)
+        Just body -> case scope of
+            SuperoptScope (Is n) g wg defs -> case (I.elaborateTy n n (ceType ce), I.elaborateE n n body) of
+                (Just (I.ImageTy (Is t) Refl), Just (I.ImageE (Is term) Refl)) ->
+                    case extendTransparentIn sig cr g wg t term of
+                        Just (TransparentExt (Is g2) eqCtx wg2 rt de) ->
+                            if runtimeTypeSize rt > 0 && derivSize de > 0
+                                then
+                                    if ceName ce == targetName
+                                        then finishSuperopt sig ws g defs (I.forgetE term) (I.forgetTy t) de
+                                        else case eqCtx of
+                                            Refl ->
+                                                let defs' = DefTransparent (Is (I.forgetTy t)) (Is (I.forgetE term)) rt de defs
+                                                    scope' = SuperoptScope (Is (Succ (Succ n))) g2 wg2 defs'
+                                                 in walkSuperopt targetName sig ws cr scope' rest
+                                else Left ("--superopt kernel check failed on transparent binding: " ++ ceName ce)
+                        Nothing -> Left ("--superopt kernel check failed on transparent binding: " ++ ceName ce)
+                _ -> Left ("--superopt scope check failed on transparent binding: " ++ ceName ce)
+
+finishSuperopt ::
+    forall (n :: Nat).
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (g :: IC.Context n) ->
+    CheckedDefs Complete sig (IC.forgetContext g) ->
+    foreach (body :: Expr) (ty :: Ty) ->
+    HasType sig (IC.forgetContext g) body ty ->
+    Either String SuperoptEntryResult
+finishSuperopt sig ws g defs body ty de =
+    case closeCheckedDefs sig (IC.forgetContext g) defs body ty de of
+        ClosedTerm (Is closedE) _ closedDe ->
+            let n4 = Succ (Succ (Succ (Succ Zero)))
+                origBaseK = KBLC.hoistDup (KBLC.optLamIter n4 (KBLC.elimYLam (KLam.rtermToLam sig (eraseTerm closedE))))
+                origBaseBits = natToInt (KBLC.blcBitLen origBaseK)
+             in case KSup.superoptClosedCore sig ws Zero closedE closedDe of
+                    KSup.MkSuperoptCore optE optDe ->
+                        let !optSz = derivSize optDe
+                         in case KSup.superLowerVerified sig [] Zero optE optDe of
+                                KSup.MkLoweredTerm (Is lowered) np ->
+                                    let midBaseK = KBLC.hoistDup (KBLC.optLamIter n4 (KBLC.elimYLam lowered))
+                                        midBaseBits = natToInt (KBLC.blcBitLen midBaseK)
+                                     in case fromKernelLTerm midBaseK of
+                                            Left err -> Left err
+                                            Right midHost ->
+                                                let plan = mineHoistPlan midHost
+                                                 in case KSup.verifySuperoptBLCWithPlan plan lowered np of
+                                                        KSup.MkVerifiedSuperoptBLC (Is optLam) _ _ _ Refl -> do
+                                                            optBLC <- fromKernelLTerm optLam
+                                                            let optBits = natToInt (KBLC.blcBitLen optLam)
+                                                            pure
+                                                                SuperoptEntryResult
+                                                                    { serOptExpr = optE
+                                                                    , serOptDerivSize = optSz
+                                                                    , serLoweredLam = lowered
+                                                                    , serBaseBLCBits = origBaseBits
+                                                                    , serCoreLowerBLCBits = midBaseBits
+                                                                    , serSuperoptLam = optLam
+                                                                    , serSuperoptBLC = optBLC
+                                                                    , serSuperoptBLCBits = optBits
+                                                                    , serHoistCount = hoistPlanCount plan
+                                                                    }

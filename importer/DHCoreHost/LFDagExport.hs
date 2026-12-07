@@ -29,6 +29,7 @@ module DHCoreHost.LFDagExport (
 
     -- * End-to-end .ohs replay, verification, and reflection
     exportAndVerifyOhsEntry,
+    exportAndVerifySuperoptOhsEntry,
     formatLFDagReport,
 
     -- * Negative tamper helpers
@@ -122,6 +123,7 @@ import DHCore.Dep.Sig (
     galtTy,
     slotOrder,
  )
+import DHCore.Dep.Superopt.Core (SuperoptCoreResult (..), superoptClosedCore, superoptClosedCoreLF)
 import DHCore.Dep.Syntax (
     Arg (..),
     Co (..),
@@ -213,6 +215,7 @@ import DHCore.Dep.Typing (
     SlotMultsOk (..),
     SlotsOk (..),
     WfKind (..),
+    WfSig,
     relCtx,
     relEntry,
     shiftEntry,
@@ -4489,31 +4492,43 @@ a genuine "DHCore.Dep.Typing" 'HasType' derivation.
 -}
 exportAndVerifyOhsEntry :: CheckedEnv -> String -> Either String LFDagReport
 exportAndVerifyOhsEntry env targetName =
-    exportAndVerifySig (checkedEnvEntries env) targetName (checkedEnvSig env)
+    exportAndVerifySig False (checkedEnvEntries env) targetName (checkedEnvSig env)
+
+{- | Replay an assumption-free 'CheckedEnv', run kernel 'superoptClosedCore'
+on the closed typing derivation, export the superoptimized Core derivation
+to a flat DAG LF certificate, verify 'checkLFDag', and run live
+'reflectLFDagHasType' back into "DHCore.Dep.Typing".
+-}
+exportAndVerifySuperoptOhsEntry :: CheckedEnv -> String -> Either String LFDagReport
+exportAndVerifySuperoptOhsEntry env targetName =
+    exportAndVerifySig True (checkedEnvEntries env) targetName (checkedEnvSig env)
 
 exportAndVerifySig ::
+    Bool ->
     [CheckedEntry] ->
     String ->
     foreach (sig :: Sig) ->
     Either String LFDagReport
-exportAndVerifySig entries targetName sig = case wfSig sig of
+exportAndVerifySig useSuperopt entries targetName sig = case wfSig sig of
     Just ws
         | wfSigSize ws > 0 ->
             let cr = checkedRolesOf sig ws
                 initScope = ReplayScope (Is Zero) IC.Empty EmptyCtx DefsEmpty
-             in walkReplay targetName sig cr initScope entries
+             in walkReplay useSuperopt targetName sig ws cr initScope entries
     _ -> Left "kernel rejected signature during --cert=lf replay"
 
 walkReplay ::
+    Bool ->
     String ->
     foreach (sig :: Sig) ->
+    WfSig sig ->
     CheckRoles sig ->
     ReplayScope sig ->
     [CheckedEntry] ->
     Either String LFDagReport
-walkReplay targetName _ _ _ [] = Left ("entry not found in verified bindings: " ++ targetName)
-walkReplay targetName sig cr scope (ce : rest) = case ceStatus ce of
-    OhsSkipped -> walkReplay targetName sig cr scope rest
+walkReplay _ targetName _ _ _ _ [] = Left ("entry not found in verified bindings: " ++ targetName)
+walkReplay useSuperopt targetName sig ws cr scope (ce : rest) = case ceStatus ce of
+    OhsSkipped -> walkReplay useSuperopt targetName sig ws cr scope rest
     OhsAssumed ->
         Left ("--cert=lf requires an assumption-free .ohs environment, but entry is assumed: " ++ ceName ce)
     OhsVerified -> case ceBody ce of
@@ -4525,11 +4540,11 @@ walkReplay targetName sig cr scope (ce : rest) = case ceStatus ce of
                         Just (CheckedExt wg' rt de)
                             | runtimeTypeSize rt > 0 && derivSize de > 0 ->
                                 if ceName ce == targetName
-                                    then finishReplay targetName sig g defs (I.forgetE term) (I.forgetTy t) de
+                                    then finishReplay useSuperopt targetName sig ws g defs (I.forgetE term) (I.forgetTy t) de
                                     else
                                         let defs' = DefChecked (Is (I.forgetTy t)) (Is (I.forgetE term)) rt de defs
                                             scope' = ReplayScope (Is (Succ n)) (IC.Extend (IC.TermVar t) g) wg' defs'
-                                         in walkReplay targetName sig cr scope' rest
+                                         in walkReplay useSuperopt targetName sig ws cr scope' rest
                         _ -> Left ("--cert=lf kernel check failed on binding: " ++ ceName ce)
                 _ -> Left ("--cert=lf scope check failed on binding: " ++ ceName ce)
     OhsTransparent -> case ceBody ce of
@@ -4542,29 +4557,42 @@ walkReplay targetName sig cr scope (ce : rest) = case ceStatus ce of
                             if runtimeTypeSize rt > 0 && derivSize de > 0
                                 then
                                     if ceName ce == targetName
-                                        then finishReplay targetName sig g defs (I.forgetE term) (I.forgetTy t) de
+                                        then finishReplay useSuperopt targetName sig ws g defs (I.forgetE term) (I.forgetTy t) de
                                         else case eqCtx of
                                             Refl ->
                                                 let defs' = DefTransparent (Is (I.forgetTy t)) (Is (I.forgetE term)) rt de defs
                                                     scope' = ReplayScope (Is (Succ (Succ n))) g2 wg2 defs'
-                                                 in walkReplay targetName sig cr scope' rest
+                                                 in walkReplay useSuperopt targetName sig ws cr scope' rest
                                 else Left ("--cert=lf kernel check failed on transparent binding: " ++ ceName ce)
                         Nothing -> Left ("--cert=lf kernel check failed on transparent binding: " ++ ceName ce)
                 _ -> Left ("--cert=lf scope check failed on transparent binding: " ++ ceName ce)
 
 finishReplay ::
     forall (n :: Nat).
+    Bool ->
     String ->
-    foreach (sig :: Sig) (g :: IC.Context n) ->
+    foreach (sig :: Sig) ->
+    WfSig sig ->
+    foreach (g :: IC.Context n) ->
     CheckedDefs Complete sig (IC.forgetContext g) ->
     foreach (body :: Expr) (ty :: Ty) ->
     HasType sig (IC.forgetContext g) body ty ->
     Either String LFDagReport
-finishReplay targetName sig g defs body ty de =
+finishReplay useSuperopt targetName sig ws g defs body ty de =
     case closeCheckedDefs sig (IC.forgetContext g) defs body ty de of
-        ClosedTerm (Is closedE) (Is closedTy) closedDe -> do
-            dag <- exportHasTypeToLFDag sig [] closedE closedDe
-            verifyAndReflectClosed targetName sig closedE closedTy dag
+        ClosedTerm (Is closedE) (Is closedTy) closedDe ->
+            if useSuperopt
+                then case superoptClosedCore sig ws Zero closedE closedDe of
+                    MkSuperoptCore optE optDe ->
+                        case exportHasTypeToLFDag sig [] optE optDe of
+                            Right dag -> verifyAndReflectClosed targetName sig optE closedTy dag
+                            Left _ -> case superoptClosedCoreLF sig ws Zero closedE closedDe of
+                                MkSuperoptCore lfOptE lfOptDe -> do
+                                    dag <- exportHasTypeToLFDag sig [] lfOptE lfOptDe
+                                    verifyAndReflectClosed targetName sig lfOptE closedTy dag
+                else do
+                    dag <- exportHasTypeToLFDag sig [] closedE closedDe
+                    verifyAndReflectClosed targetName sig closedE closedTy dag
 
 verifyAndReflectClosed ::
     String ->
