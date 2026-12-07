@@ -32,9 +32,11 @@ module DepHilbert (
     blcSizeSummary,
 ) where
 
+import DHCore.Arith (LE (..))
 import DHCore.Dep.Check (Checked (..), checkClosed, wfSig)
 import DHCore.Dep.Comb (compileIota, compileIotaPure, compileMhs, decidePureRTerm)
 import DHCore.Dep.Comb.BLC (
+    PureLam (..),
     blcBitLenExact,
     blcOptJoin,
     blcRoundTrip,
@@ -65,6 +67,7 @@ import DHCore.Dep.Comb.Elim (InBasis (..))
 import DHCore.Dep.Comb.Iota (BetaStepsTo)
 import DHCore.Dep.Comb.IotaSyntax (IotaTerm (..))
 import DHCore.Dep.Comb.Lambda (LTerm (..), rtermToLam)
+import DHCore.Dep.Comb.Scott (LamStep (..))
 import DHCore.Dep.Comb.Syntax (CombTerm (..))
 import DHCore.Dep.EraseThm.Step (eraseTerm)
 import DHCore.Dep.Hilbert.BetaSyntax (
@@ -181,6 +184,72 @@ import DHCore.Dep.Hilbert.LinearBasis (
     zetaBTyped,
     zetaCRed,
     zetaIRed,
+ )
+import DHCore.Dep.Hilbert.Substructural (
+    AbstractOk (..),
+    ClosedP,
+    HHeadStepsTo,
+    HWhnf (..),
+    HWhnfResult (..),
+    InHBasis (..),
+    PWhnfStep (..),
+    PWhnfStepsTo,
+    PWhnfToLam (..),
+    VarsBelowP (..),
+    abstractPTermClosed,
+    abstractPTermComplete,
+    abstractPTermInBasis,
+    classifyPTierMinimal,
+    classifyPTierSound,
+    compileOnePointBetaSim,
+    etaOmegaWhnfPreservedBCIW,
+    etaOmegaWhnfPreservedSK,
+    hOmegaBCIWDiverges,
+    hOmegaSKDiverges,
+    inHBasisClassifyTier,
+    iotaBRed,
+    iotaCRed,
+    iotaIRed,
+    iotaKRed,
+    iotaSRed,
+    iotaWRed,
+    lamStepToPWhnf,
+    lamStepsToPWhnf,
+    linearEtaOmegaWhnfPreservedBCIW,
+    lowerOnePointBitsRoundTrip,
+    lowerOnePointProbeSim,
+    lowerOnePointWhnfSim,
+    ltermToPTermRoundTrip,
+    noKInBCI,
+    noKInBCIW,
+    noSInBCI,
+    noSInBCIW,
+    noSInBCK,
+    noWInBCI,
+    noWInBCK,
+    pWhnfStepToLamStep,
+    pWhnfStepsToLamSteps,
+    yTrompTierBCIW,
+ )
+import DHCore.Dep.Hilbert.SubstructuralSyntax (
+    ExampleHTag (..),
+    ExamplePTag (..),
+    abstractPTerm,
+    appVarsP (..),
+    classifyPTier,
+    deltaP,
+    etaOmegaP,
+    exampleHTerm (..),
+    examplePTerm (..),
+    linearEtaOmegaP,
+    lowerAutoOnePoint,
+    lowerAutoOnePointBits,
+    lowerPTermToOnePoint,
+    lowerPTermToOnePointBits,
+    ltermToPTerm,
+    omegaHBCIW,
+    omegaHSK,
+    yTrompP,
  )
 import DHCore.Dep.Hilbert.Syntax (
     FSubst (..),
@@ -693,7 +762,254 @@ testHilbertCertAndLF =
                 && not (checkLFObj sigHilbertLF [] (LOApp (LOCon Zero) (LOCon Zero)) lfProofIdTy)
      in okCerts && okGating && okLF
 
--- | Runtime test list for 4-corner Hilbert calculi, one-point bases, System T, BLC, Cert, and LF.
+--------------------------------------------------------------------------------
+-- Part 7: Verified substructural bracket abstraction and 4-corner WHNF adequacy
+--------------------------------------------------------------------------------
+
+pWhnfLen :: PWhnfStepsTo a b -> Int
+pWhnfLen StarRefl = 0
+pWhnfLen (StarStep _ rest) = 1 + pWhnfLen rest
+
+checkLowerOnePoint ::
+    foreach (tier :: Tier) (e :: PTerm) ->
+    ClosedP e ->
+    Bool
+checkLowerOnePoint tier e ce =
+    case reveal (abstractPTerm tier e) of
+        Reveal Nothing _ -> False
+        Reveal (Just ht) eqA ->
+            let bh = abstractPTermInBasis tier e ht eqA
+                ch = abstractPTermClosed tier e ht ce eqA
+                _cl = inHBasisClassifyTier tier ht bh
+                _betaSim = compileOnePointBetaSim tier ht ch bh
+             in case reveal (lowerPTermToOnePoint tier e) of
+                    Reveal Nothing _ -> False
+                    Reveal (Just tree) eqT ->
+                        case reveal (lowerPTermToOnePointBits tier e) of
+                            Reveal Nothing _ -> False
+                            Reveal (Just bs) eqB ->
+                                case lowerOnePointBitsRoundTrip tier e tree bs eqT eqB of
+                                    Refl -> decodeBetaBits bs == Just tree
+
+checkLowerWhnf ::
+    foreach (tier :: Tier) (e :: PTerm) ->
+    ClosedP e ->
+    PWhnfStepsTo e (PLam b) ->
+    Bool
+checkLowerWhnf tier e ce steps =
+    case reveal (lowerPTermToOnePoint tier e) of
+        Reveal Nothing _ -> False
+        Reveal (Just tree) eqT ->
+            let _whnf = lowerOnePointWhnfSim tier e tree ce eqT steps
+             in True
+
+checkLowerProbe ::
+    foreach (tier :: Tier) (e :: PTerm) (n :: Nat) ->
+    ClosedP e ->
+    PWhnfStepsTo (appVarsP e n) (PVar i) ->
+    Bool
+checkLowerProbe tier e n ce steps =
+    case reveal (lowerPTermToOnePoint tier e) of
+        Reveal Nothing _ -> False
+        Reveal (Just tree) eqT ->
+            let _probe = lowerOnePointProbeSim tier e tree n ce eqT steps
+             in True
+
+checkLowerProbeForce ::
+    foreach (tier :: Tier) (e :: PTerm) (n :: Nat) ->
+    ClosedP e ->
+    PWhnfStepsTo (appVarsP e n) (PVar i) ->
+    Bool
+checkLowerProbeForce tier e n ce steps =
+    case reveal (lowerPTermToOnePoint tier e) of
+        Reveal Nothing _ -> False
+        Reveal (Just tree) eqT ->
+            pWhnfLen (lowerOnePointProbeSim tier e tree n ce eqT steps) > 0
+
+testVerifiedSubstructuralOnePoint :: Bool
+testVerifiedSubstructuralOnePoint =
+    let
+        -- Canonical terms spanning the 4-corner substructural diamond.
+        pId = PLam (PVar Zero)
+        pIdClosed :: ClosedP (PLam (PVar Zero))
+        pIdClosed = VBPLam (VBPVar (LESucc LEZero))
+        pComp = PLam (PLam (PLam (PApp (PVar (Succ (Succ Zero))) (PApp (PVar (Succ Zero)) (PVar Zero)))))
+        pFlip = PLam (PLam (PLam (PApp (PApp (PVar (Succ (Succ Zero))) (PVar Zero)) (PVar (Succ Zero)))))
+        pTrue = PLam (PLam (PVar (Succ Zero)))
+        pTrueClosed :: ClosedP (PLam (PLam (PVar (Succ Zero))))
+        pTrueClosed = VBPLam (VBPLam (VBPVar (LESucc (LESucc LEZero))))
+        pFalse = PLam (PLam (PVar Zero))
+        pFalseClosed :: ClosedP (PLam (PLam (PVar Zero)))
+        pFalseClosed = VBPLam (VBPLam (VBPVar (LESucc LEZero)))
+        pW = PLam (PLam (PApp (PApp (PVar (Succ Zero)) (PVar Zero)) (PVar Zero)))
+        pWClosed :: ClosedP (PLam (PLam (PApp (PApp (PVar (Succ Zero)) (PVar Zero)) (PVar Zero))))
+        pWClosed = VBPLam (VBPLam (VBPApp (VBPApp (VBPVar (LESucc (LESucc LEZero))) (VBPVar (LESucc LEZero))) (VBPVar (LESucc LEZero))))
+        pS = PLam (PLam (PLam (PApp (PApp (PVar (Succ (Succ Zero))) (PVar Zero)) (PApp (PVar (Succ Zero)) (PVar Zero)))))
+        pDropDup = PLam (PLam (PLam (PApp (PApp (PVar (Succ (Succ Zero))) (PVar (Succ Zero))) (PVar (Succ Zero)))))
+        pDropDupClosed :: ClosedP (PLam (PLam (PLam (PApp (PApp (PVar (Succ (Succ Zero))) (PVar (Succ Zero))) (PVar (Succ Zero))))))
+        pDropDupClosed = VBPLam (VBPLam (VBPLam (VBPApp (VBPApp (VBPVar (LESucc (LESucc (LESucc LEZero)))) (VBPVar (LESucc (LESucc LEZero)))) (VBPVar (LESucc (LESucc LEZero))))))
+        pYTrompClosed :: ClosedP (examplePTerm EP_YTromp)
+        pYTrompClosed =
+            VBPLam
+                ( VBPApp
+                    (VBPLam (VBPApp (VBPVar (LESucc LEZero)) (VBPVar (LESucc LEZero))))
+                    (VBPLam (VBPApp (VBPVar (LESucc (LESucc LEZero))) (VBPApp (VBPVar (LESucc LEZero)) (VBPVar (LESucc LEZero)))))
+                )
+        pEtaOmegaClosed :: ClosedP (examplePTerm EP_EtaOmega)
+        pEtaOmegaClosed =
+            VBPLam
+                ( VBPApp
+                    ( VBPApp
+                        (VBPLam (VBPApp (VBPVar (LESucc LEZero)) (VBPVar (LESucc LEZero))))
+                        (VBPLam (VBPApp (VBPVar (LESucc LEZero)) (VBPVar (LESucc LEZero))))
+                    )
+                    (VBPVar (LESucc LEZero))
+                )
+        pLinEtaOmegaClosed :: ClosedP (examplePTerm EP_LinearEtaOmega)
+        pLinEtaOmegaClosed =
+            VBPApp
+                (VBPLam (VBPLam (VBPApp (VBPVar (LESucc (LESucc LEZero))) (VBPVar (LESucc LEZero)))))
+                ( VBPApp
+                    (VBPLam (VBPApp (VBPVar (LESucc LEZero)) (VBPVar (LESucc LEZero))))
+                    (VBPLam (VBPApp (VBPVar (LESucc LEZero)) (VBPVar (LESucc LEZero))))
+                )
+        -- 1. Resource tier classification, soundness, minimality, and Y_Tromp in TierBCIW.
+        okClassify =
+            classifyPTier pId == TierBCI
+                && classifyPTier pComp == TierBCI
+                && classifyPTier pFlip == TierBCI
+                && classifyPTier pTrue == TierBCK
+                && classifyPTier pFalse == TierBCK
+                && classifyPTier pW == TierBCIW
+                && classifyPTier pS == TierBCIW
+                && classifyPTier yTrompP == TierBCIW
+                && classifyPTier deltaP == TierBCIW
+                && classifyPTier pDropDup == TierSK
+                && case abstractPTermComplete TierBCIW (examplePTerm EP_YTromp) yTrompTierBCIW of
+                    MkAbstractOk _ Refl _ -> True
+        _tierProps = (classifyPTierSound pId, classifyPTierMinimal TierBCIW (examplePTerm EP_YTromp) yTrompTierBCIW)
+        -- 2. Runtime & static rejection of forbidden combinators across tiers.
+        okReject =
+            abstractPTerm TierBCI pTrue == Nothing
+                && abstractPTerm TierBCIW pTrue == Nothing
+                && abstractPTerm TierBCI pW == Nothing
+                && abstractPTerm TierBCK pW == Nothing
+                && abstractPTerm TierBCI pDropDup == Nothing
+                && abstractPTerm TierBCK pDropDup == Nothing
+                && abstractPTerm TierBCIW pDropDup == Nothing
+                && case abstractPTerm TierSK pDropDup of
+                    Just _ -> True
+                    Nothing -> False
+        _staticForbid = (noKInBCI, noWInBCI, noSInBCI, noWInBCK, noSInBCK, noKInBCIW, noSInBCIW)
+        -- 3. All 6 Barker iota pure-beta normal forms + 4-corner bit-code round-trips & beta simulations.
+        okIotaBeta =
+            pStepsLen iotaIRed > 0
+                && pStepsLen iotaKRed > 0
+                && pStepsLen iotaSRed > 0
+                && pStepsLen iotaBRed > 0
+                && pStepsLen iotaCRed > 0
+                && pStepsLen iotaWRed > 0
+        okLower4Corners =
+            checkLowerOnePoint TierBCI (PLam (PVar Zero)) pIdClosed
+                && checkLowerOnePoint TierBCK (PLam (PLam (PVar (Succ Zero)))) pTrueClosed
+                && checkLowerOnePoint TierBCK (PLam (PLam (PVar Zero))) pFalseClosed
+                && checkLowerOnePoint TierBCIW (PLam (PLam (PApp (PApp (PVar (Succ Zero)) (PVar Zero)) (PVar Zero)))) pWClosed
+                && checkLowerOnePoint TierBCIW (examplePTerm EP_YTromp) pYTrompClosed
+                && checkLowerOnePoint TierSK (PLam (PLam (PLam (PApp (PApp (PVar (Succ (Succ Zero))) (PVar (Succ Zero))) (PVar (Succ Zero)))))) pDropDupClosed
+                && lowerAutoOnePoint yTrompP == (TierBCIW, case lowerPTermToOnePoint TierBCIW yTrompP of Just t -> t; Nothing -> BLeaf)
+                && case lowerPTermToOnePointBits TierBCIW yTrompP of
+                    Just bs -> lowerAutoOnePointBits yTrompP == (TierBCIW, bs)
+                    Nothing -> False
+        -- 4. End-to-end WHNF simulation across all 4 corners (including etaOmegaP & linearEtaOmegaP).
+        pLinRedexClosed :: ClosedP (PApp (PLam (PVar Zero)) (PLam (PVar Zero)))
+        pLinRedexClosed = VBPApp pIdClosed pIdClosed
+        pAffRedexClosed :: ClosedP (PApp (PApp (PLam (PLam (PVar (Succ Zero)))) (PLam (PVar Zero))) (PLam (PVar Zero)))
+        pAffRedexClosed = VBPApp (VBPApp pTrueClosed pIdClosed) pIdClosed
+        pSkRedexClosed :: ClosedP (PApp (PApp (PLam (PLam (PVar (Succ Zero)))) (PLam (PVar Zero))) (PLam (PApp (PVar Zero) (PVar Zero))))
+        pSkRedexClosed = VBPApp (VBPApp pTrueClosed pIdClosed) (VBPLam (VBPApp (VBPVar (LESucc LEZero)) (VBPVar (LESucc LEZero))))
+        okWhnfSim =
+            checkLowerWhnf TierBCI (PApp (PLam (PVar Zero)) (PLam (PVar Zero))) pLinRedexClosed (StarStep PWhnfBeta StarRefl)
+                && checkLowerWhnf TierBCK (PApp (PApp (PLam (PLam (PVar (Succ Zero)))) (PLam (PVar Zero))) (PLam (PVar Zero))) pAffRedexClosed (StarStep (PWhnfAppL PWhnfBeta) (StarStep PWhnfBeta StarRefl))
+                && checkLowerWhnf TierBCIW (examplePTerm EP_YTromp) pYTrompClosed StarRefl
+                && checkLowerWhnf TierBCIW (examplePTerm EP_EtaOmega) pEtaOmegaClosed StarRefl
+                && checkLowerWhnf TierSK (examplePTerm EP_EtaOmega) pEtaOmegaClosed StarRefl
+                && checkLowerWhnf TierBCIW (examplePTerm EP_LinearEtaOmega) pLinEtaOmegaClosed (StarStep PWhnfBeta StarRefl)
+                && checkLowerWhnf TierSK (PApp (PApp (PLam (PLam (PVar (Succ Zero)))) (PLam (PVar Zero))) (PLam (PApp (PVar Zero) (PVar Zero)))) pSkRedexClosed (StarStep (PWhnfAppL PWhnfBeta) (StarStep PWhnfBeta StarRefl))
+        -- 5. End-to-end observable Scott-probe adequacy across all 4 corners.
+        pRelProbeClosed :: ClosedP (PApp (PApp (PLam (PLam (PApp (PApp (PVar (Succ Zero)) (PVar Zero)) (PVar Zero)))) (PLam (PLam (PApp (PVar (Succ Zero)) (PVar Zero))))) (PLam (PVar Zero)))
+        pRelProbeClosed =
+            VBPApp
+                (VBPApp pWClosed (VBPLam (VBPLam (VBPApp (VBPVar (LESucc (LESucc LEZero))) (VBPVar (LESucc LEZero))))))
+                pIdClosed
+        pSkProbeClosed :: ClosedP (PApp (PApp (PLam (PLam (PLam (PApp (PApp (PVar (Succ (Succ Zero))) (PVar Zero)) (PApp (PVar (Succ Zero)) (PVar Zero)))))) (PLam (PLam (PVar (Succ Zero))))) (PLam (PLam (PVar Zero))))
+        pSkProbeClosed =
+            VBPApp
+                (VBPApp (VBPLam (VBPLam (VBPLam (VBPApp (VBPApp (VBPVar (LESucc (LESucc (LESucc LEZero)))) (VBPVar (LESucc LEZero))) (VBPApp (VBPVar (LESucc (LESucc LEZero))) (VBPVar (LESucc LEZero))))))) pTrueClosed)
+                pFalseClosed
+        okProbeSim =
+            checkLowerProbeForce TierBCI (PLam (PVar Zero)) (Succ Zero) pIdClosed (StarStep PWhnfBeta StarRefl)
+                && checkLowerProbeForce TierBCK (PLam (PLam (PVar (Succ Zero)))) (Succ (Succ Zero)) pTrueClosed (StarStep (PWhnfAppL PWhnfBeta) (StarStep PWhnfBeta StarRefl))
+                && checkLowerProbeForce TierBCK (PLam (PLam (PVar Zero))) (Succ (Succ Zero)) pFalseClosed (StarStep (PWhnfAppL PWhnfBeta) (StarStep PWhnfBeta StarRefl))
+                && checkLowerProbe
+                    TierBCIW
+                    (PApp (PApp (PLam (PLam (PApp (PApp (PVar (Succ Zero)) (PVar Zero)) (PVar Zero)))) (PLam (PLam (PApp (PVar (Succ Zero)) (PVar Zero))))) (PLam (PVar Zero)))
+                    (Succ Zero)
+                    pRelProbeClosed
+                    ( StarStep
+                        (PWhnfAppL (PWhnfAppL PWhnfBeta))
+                        ( StarStep
+                            (PWhnfAppL PWhnfBeta)
+                            ( StarStep
+                                (PWhnfAppL (PWhnfAppL PWhnfBeta))
+                                ( StarStep
+                                    (PWhnfAppL PWhnfBeta)
+                                    (StarStep (PWhnfAppL PWhnfBeta) (StarStep PWhnfBeta StarRefl))
+                                )
+                            )
+                        )
+                    )
+                && checkLowerProbe
+                    TierSK
+                    (PApp (PApp (PLam (PLam (PLam (PApp (PApp (PVar (Succ (Succ Zero))) (PVar Zero)) (PApp (PVar (Succ Zero)) (PVar Zero)))))) (PLam (PLam (PVar (Succ Zero))))) (PLam (PLam (PVar Zero))))
+                    (Succ Zero)
+                    pSkProbeClosed
+                    ( StarStep
+                        (PWhnfAppL (PWhnfAppL PWhnfBeta))
+                        ( StarStep
+                            (PWhnfAppL PWhnfBeta)
+                            ( StarStep
+                                PWhnfBeta
+                                (StarStep (PWhnfAppL PWhnfBeta) (StarStep PWhnfBeta StarRefl))
+                            )
+                        )
+                    )
+        -- 6. Explicit eta-collapse counterexample: B Omega I is WHNF whereas eta-contracted Omega diverges.
+        okEtaCounter =
+            abstractPTerm TierBCIW etaOmegaP == Just (HApp (HApp HB omegaHBCIW) HI)
+                && abstractPTerm TierSK etaOmegaP == Just (HApp (HApp HB omegaHSK) HI)
+                && case (etaOmegaWhnfPreservedBCIW, etaOmegaWhnfPreservedSK, linearEtaOmegaWhnfPreservedBCIW) of
+                    (HW_B2, HW_B2, MkHWhnfResult v _ HW_B2) -> v == HApp (HApp HB (HApp HI omegaHBCIW)) HI
+                    (HW_B2, HW_B2, MkHWhnfResult _ _ _) -> False
+        _divBCIW :: foreach (v :: HTerm) -> HHeadStepsTo (exampleHTerm EH_OmegaBCIW) v -> HWhnf v -> Void
+        _divBCIW = hOmegaBCIWDiverges
+        _divSK :: foreach (v :: HTerm) -> HHeadStepsTo (exampleHTerm EH_OmegaSK) v -> HWhnf v -> Void
+        _divSK = hOmegaSKDiverges
+        -- 7. Lossless PureLam <-> PTerm bridge and bidirectional weak-head step simulation.
+        okBridge =
+            case ltermToPTermRoundTrip (elimYLam LY) yTrompPure of
+                Refl ->
+                    ltermToPTerm (elimYLam LY) == yTrompP
+                        && case pWhnfStepsToLamSteps (PApp (PLam (PVar Zero)) (PLam (PVar Zero))) (StarStep PWhnfBeta StarRefl) of
+                            StarStep LBeta StarRefl ->
+                                case lamStepsToPWhnf (LApp (LLam (LVar Zero)) (LLam (LVar Zero))) (PLApp (PLLam PLVar) (PLLam PLVar)) (StarStep LBeta StarRefl) of
+                                    StarStep PWhnfBeta StarRefl -> True
+                                    _ -> False
+                            _ -> False
+        _stepBridge = (pWhnfStepToLamStep, lamStepToPWhnf, linearEtaOmegaP)
+     in
+        okClassify && okReject && okIotaBeta && okLower4Corners && okWhnfSim && okProbeSim && okEtaCounter && okBridge
+
+-- | Runtime test list for 4-corner Hilbert calculi, one-point bases, System T, BLC, Cert, LF, and verified substructural lowering.
 hilbertTests :: List (Tuple2 String Bool)
 hilbertTests =
     [ ("4-corner substructural Deduction Theorems (BCI/BCK/BCIW/SK), diamond inclusions, and erasure", testFourCornerDeductionAndErasure)
@@ -702,4 +1018,5 @@ hilbertTests =
     , ("Gödel System T hereditary model, certified numeral evaluation, and stratified lattice embeddings", testSystemTAndEmbeddings)
     , ("Tromp BLC 25-bit Y_Tromp, exact round-trip, proved-sound optimization, and typed Core adequacy", testBLCBackendAndAdequacy)
     , ("flat-step Hilbert/MM0 certificate soundness/codec and compact LF/lambda-Pi-modulo checker soundness", testHilbertCertAndLF)
+    , ("verified resource-aware substructural bracket abstraction, 4-corner one-point WHNF/probe adequacy, and eta-collapse counterexample", testVerifiedSubstructuralOnePoint)
     ]
