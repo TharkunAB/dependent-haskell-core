@@ -253,8 +253,8 @@ castStepOpen _ _ _ _ _ _ v co VTLam _ _ _ = OSNext (ECastR v (RCoSub co)) (SCast
 castStepOpen _ _ _ _ _ _ v co VCoLam _ _ _ = OSNext (ECastR v (RCoSub co)) (SCastLam LVCoLam)
 castStepOpen _ _ _ _ _ _ v co VCoLamR _ _ _ = OSNext (ECastR v (RCoSub co)) (SCastLam LVCoLamR)
 castStepOpen _ _ _ _ _ _ v co (VPack vp) _ _ _ = OSNext (ECastR v (RCoSub co)) (SCastPack vp)
-castStepOpen _ _ _ _ _ _ v co (VCastR crv) _ _ _ = case v of
-    ECastR v0 rco -> OSNext (ECastR v0 (RCoTrans rco (RCoSub co))) (SCastNomR crv)
+castStepOpen _ _ _ _ _ _ v co (VCastR _) _ _ _ = case v of
+    ECastR v0 rco -> OSNext (ECastR v0 (RCoTrans rco (RCoSub co))) SCastNomR
 castStepOpen sig rt g ws lr nc (ECon d _ ts _ _ _ _) co (VCon _) (TyCon l _ _ _) dco PrimitiveResult =
     rOpenDataNotPrim sig rt g (RCoSub co) d ts ws lr nc l (RCSub dco)
 castStepOpen sig rt g ws lr nc v co (VCon ready) (TyCon ld lc _ _) dco (LiftedResult kt) = case v of
@@ -363,8 +363,8 @@ castRStepOpen _ _ _ _ _ _ _ _ VTLam _ _ _ = OSDone (VCastR (CRVLam LVTLam))
 castRStepOpen _ _ _ _ _ _ _ _ VCoLam _ _ _ = OSDone (VCastR (CRVLam LVCoLam))
 castRStepOpen _ _ _ _ _ _ _ _ VCoLamR _ _ _ = OSDone (VCastR (CRVLam LVCoLamR))
 castRStepOpen _ _ _ _ _ _ _ _ (VPack vp) _ _ _ = OSDone (VCastR (CRVPack vp))
-castRStepOpen _ _ _ _ _ _ v r2 (VCastR crv) _ _ _ = case v of
-    ECastR v0 r1 -> OSNext (ECastR v0 (RCoTrans r1 r2)) (SCastRTrans crv)
+castRStepOpen _ _ _ _ _ _ v r2 (VCastR _) _ _ _ = case v of
+    ECastR v0 r1 -> OSNext (ECastR v0 (RCoTrans r1 r2)) SCastRTrans
 castRStepOpen sig rt g ws lr nc (ECon d _ ts _ _ _ _) rco (VCon _) (TyCon l _ _ _) drco PrimitiveResult =
     rOpenDataNotPrim sig rt g rco d ts ws lr nc l drco
 castRStepOpen sig rt g ws lr nc v rco (VCon ready) (TyCon l _ _ _) drco (LiftedResult kt) = case v of
@@ -447,21 +447,33 @@ progressRValueOpen sig rt g ws lr nc (EPack schema w e) (TyPack _ _ de) rv =
         OSNext e' st -> OSNext (EPack schema w e') (SPackCong st)
         OSDone v -> OSDone (VPack v)
 progressRValueOpen sig rt g ws lr nc (ECast e co) (TyCast de dco kt) rv =
-    case progressRValueOpen sig rt g ws lr nc e de rv of
-        OSNext e' st -> OSNext (ECast e' co) (SCastCong st)
-        OSDone v -> castStepOpen sig rt g ws lr nc e co v de dco (LiftedResult kt)
+    case castView e of
+        NotCast eq -> case progressRValueOpen sig rt g ws lr nc e de rv of
+            OSNext e' st -> OSNext (ECast e' co) (SCastCong eq st)
+            OSDone v -> castStepOpen sig rt g ws lr nc e co v de dco (LiftedResult kt)
+        IsNomCast v c1 -> OSNext (ECast v (CoTrans c1 co)) SCastTrans
+        IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 (RCoSub co))) SCastNomR
 progressRValueOpen sig rt g ws lr nc (ECast e co) (TyCastPrim de dco) rv =
-    case progressRValueOpen sig rt g ws lr nc e de rv of
-        OSNext e' st -> OSNext (ECast e' co) (SCastCong st)
-        OSDone v -> castStepOpen sig rt g ws lr nc e co v de dco PrimitiveResult
+    case castView e of
+        NotCast eq -> case progressRValueOpen sig rt g ws lr nc e de rv of
+            OSNext e' st -> OSNext (ECast e' co) (SCastCong eq st)
+            OSDone v -> castStepOpen sig rt g ws lr nc e co v de dco PrimitiveResult
+        IsNomCast v c1 -> OSNext (ECast v (CoTrans c1 co)) SCastTrans
+        IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 (RCoSub co))) SCastNomR
 progressRValueOpen sig rt g ws lr nc (ECastR e rco) (TyCastR de drco kt) rv =
-    case progressRValueOpen sig rt g ws lr nc e de rv of
-        OSNext e' st -> OSNext (ECastR e' rco) (SCastRCong st)
-        OSDone v -> castRStepOpen sig rt g ws lr nc e rco v de drco (LiftedResult kt)
+    case castView e of
+        NotCast eq -> case progressRValueOpen sig rt g ws lr nc e de rv of
+            OSNext e' st -> OSNext (ECastR e' rco) (SCastRCong eq st)
+            OSDone v -> castRStepOpen sig rt g ws lr nc e rco v de drco (LiftedResult kt)
+        IsNomCast v c1 -> OSNext (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
+        IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 rco)) SCastRTrans
 progressRValueOpen sig rt g ws lr nc (ECastR e rco) (TyCastRPrim de drco) rv =
-    case progressRValueOpen sig rt g ws lr nc e de rv of
-        OSNext e' st -> OSNext (ECastR e' rco) (SCastRCong st)
-        OSDone v -> castRStepOpen sig rt g ws lr nc e rco v de drco PrimitiveResult
+    case castView e of
+        NotCast eq -> case progressRValueOpen sig rt g ws lr nc e de rv of
+            OSNext e' st -> OSNext (ECastR e' rco) (SCastRCong eq st)
+            OSDone v -> castRStepOpen sig rt g ws lr nc e rco v de drco PrimitiveResult
+        IsNomCast v c1 -> OSNext (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
+        IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 rco)) SCastRTrans
 progressRValueOpen sig rt g ws lr nc (EPrivateField schema@(TExists h k b) orig cur) (TyPrivateField trk _ _ dq _) rv =
     case progressRValueOpen sig rt g ws lr nc cur dq rv of
         OSNext q' st -> OSNext (EPrivateField schema orig q') (SSuspendScrut st)
@@ -1024,21 +1036,33 @@ progressRStepOpen sig rt g ws lr nc (EPack schema w e) (TyPack _ _ de) rs =
         OSNext e' st -> OSNext (EPack schema w e') (SPackCong st)
         OSDone v -> case rValueNoStep (eraseValue v) rs of {}
 progressRStepOpen sig rt g ws lr nc (ECast e co) (TyCast de _ _) rs =
-    case progressRStepOpen sig rt g ws lr nc e de rs of
-        OSNext e' st -> OSNext (ECast e' co) (SCastCong st)
-        OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+    case castView e of
+        NotCast eq -> case progressRStepOpen sig rt g ws lr nc e de rs of
+            OSNext e' st -> OSNext (ECast e' co) (SCastCong eq st)
+            OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+        IsNomCast v c1 -> OSNext (ECast v (CoTrans c1 co)) SCastTrans
+        IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 (RCoSub co))) SCastNomR
 progressRStepOpen sig rt g ws lr nc (ECast e co) (TyCastPrim de _) rs =
-    case progressRStepOpen sig rt g ws lr nc e de rs of
-        OSNext e' st -> OSNext (ECast e' co) (SCastCong st)
-        OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+    case castView e of
+        NotCast eq -> case progressRStepOpen sig rt g ws lr nc e de rs of
+            OSNext e' st -> OSNext (ECast e' co) (SCastCong eq st)
+            OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+        IsNomCast v c1 -> OSNext (ECast v (CoTrans c1 co)) SCastTrans
+        IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 (RCoSub co))) SCastNomR
 progressRStepOpen sig rt g ws lr nc (ECastR e rco) (TyCastR de _ _) rs =
-    case progressRStepOpen sig rt g ws lr nc e de rs of
-        OSNext e' st -> OSNext (ECastR e' rco) (SCastRCong st)
-        OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+    case castView e of
+        NotCast eq -> case progressRStepOpen sig rt g ws lr nc e de rs of
+            OSNext e' st -> OSNext (ECastR e' rco) (SCastRCong eq st)
+            OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+        IsNomCast v c1 -> OSNext (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
+        IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 rco)) SCastRTrans
 progressRStepOpen sig rt g ws lr nc (ECastR e rco) (TyCastRPrim de _) rs =
-    case progressRStepOpen sig rt g ws lr nc e de rs of
-        OSNext e' st -> OSNext (ECastR e' rco) (SCastRCong st)
-        OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+    case castView e of
+        NotCast eq -> case progressRStepOpen sig rt g ws lr nc e de rs of
+            OSNext e' st -> OSNext (ECastR e' rco) (SCastRCong eq st)
+            OSDone v -> case rValueNoStep (eraseValue v) rs of {}
+        IsNomCast v c1 -> OSNext (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
+        IsRepCast v r1 -> OSNext (ECastR v (RCoTrans r1 rco)) SCastRTrans
 progressRStepOpen sig rt g ws lr nc (EPrivateField schema orig cur) (TyPrivateField _ _ _ dq _) rs =
     case progressRStepOpen sig rt g ws lr nc cur dq rs of
         OSNext q' st -> OSNext (EPrivateField schema orig q') (SSuspendScrut st)
@@ -1412,25 +1436,37 @@ progressOpenWith sig rt g ws lr nc (EPack schema w e) d@(TyPack _ _ de) =
         OpenBlocked i act -> OpenBlocked i (Through d Payload act)
         OpenDone v -> OpenDone (VPack v)
 progressOpenWith sig rt g ws lr nc (ECast e co) d@(TyCast de dco kt) =
-    case progressOpenWith sig rt g ws lr nc e de of
-        OpenNext (Is e') st -> OpenNext (Is (ECast e' co)) (SCastCong st)
-        OpenBlocked i act -> OpenBlocked i (Through d NomCast act)
-        OpenDone v -> fromProgress (castStepOpen sig rt g ws lr nc e co v de dco (LiftedResult kt))
+    case castView e of
+        NotCast eq -> case progressOpenWith sig rt g ws lr nc e de of
+            OpenNext (Is e') st -> OpenNext (Is (ECast e' co)) (SCastCong eq st)
+            OpenBlocked i act -> OpenBlocked i (Through d NomCast act)
+            OpenDone v -> fromProgress (castStepOpen sig rt g ws lr nc e co v de dco (LiftedResult kt))
+        IsNomCast v c1 -> OpenNext (Is (ECast v (CoTrans c1 co))) SCastTrans
+        IsRepCast v r1 -> OpenNext (Is (ECastR v (RCoTrans r1 (RCoSub co)))) SCastNomR
 progressOpenWith sig rt g ws lr nc (ECast e co) d@(TyCastPrim de dco) =
-    case progressOpenWith sig rt g ws lr nc e de of
-        OpenNext (Is e') st -> OpenNext (Is (ECast e' co)) (SCastCong st)
-        OpenBlocked i act -> OpenBlocked i (Through d NomCast act)
-        OpenDone v -> fromProgress (castStepOpen sig rt g ws lr nc e co v de dco PrimitiveResult)
+    case castView e of
+        NotCast eq -> case progressOpenWith sig rt g ws lr nc e de of
+            OpenNext (Is e') st -> OpenNext (Is (ECast e' co)) (SCastCong eq st)
+            OpenBlocked i act -> OpenBlocked i (Through d NomCast act)
+            OpenDone v -> fromProgress (castStepOpen sig rt g ws lr nc e co v de dco PrimitiveResult)
+        IsNomCast v c1 -> OpenNext (Is (ECast v (CoTrans c1 co))) SCastTrans
+        IsRepCast v r1 -> OpenNext (Is (ECastR v (RCoTrans r1 (RCoSub co)))) SCastNomR
 progressOpenWith sig rt g ws lr nc (ECastR e rco) d@(TyCastR de drco kt) =
-    case progressOpenWith sig rt g ws lr nc e de of
-        OpenNext (Is e') st -> OpenNext (Is (ECastR e' rco)) (SCastRCong st)
-        OpenBlocked i act -> OpenBlocked i (Through d RepCast act)
-        OpenDone v -> fromProgress (castRStepOpen sig rt g ws lr nc e rco v de drco (LiftedResult kt))
+    case castView e of
+        NotCast eq -> case progressOpenWith sig rt g ws lr nc e de of
+            OpenNext (Is e') st -> OpenNext (Is (ECastR e' rco)) (SCastRCong eq st)
+            OpenBlocked i act -> OpenBlocked i (Through d RepCast act)
+            OpenDone v -> fromProgress (castRStepOpen sig rt g ws lr nc e rco v de drco (LiftedResult kt))
+        IsNomCast v c1 -> OpenNext (Is (ECastR v (RCoTrans (RCoSub c1) rco))) SCastRNom
+        IsRepCast v r1 -> OpenNext (Is (ECastR v (RCoTrans r1 rco))) SCastRTrans
 progressOpenWith sig rt g ws lr nc (ECastR e rco) d@(TyCastRPrim de drco) =
-    case progressOpenWith sig rt g ws lr nc e de of
-        OpenNext (Is e') st -> OpenNext (Is (ECastR e' rco)) (SCastRCong st)
-        OpenBlocked i act -> OpenBlocked i (Through d RepCast act)
-        OpenDone v -> fromProgress (castRStepOpen sig rt g ws lr nc e rco v de drco PrimitiveResult)
+    case castView e of
+        NotCast eq -> case progressOpenWith sig rt g ws lr nc e de of
+            OpenNext (Is e') st -> OpenNext (Is (ECastR e' rco)) (SCastRCong eq st)
+            OpenBlocked i act -> OpenBlocked i (Through d RepCast act)
+            OpenDone v -> fromProgress (castRStepOpen sig rt g ws lr nc e rco v de drco PrimitiveResult)
+        IsNomCast v c1 -> OpenNext (Is (ECastR v (RCoTrans (RCoSub c1) rco))) SCastRNom
+        IsRepCast v r1 -> OpenNext (Is (ECastR v (RCoTrans r1 rco))) SCastRTrans
 progressOpenWith sig rt g ws lr nc (EPrivateField schema@(TExists h k b) orig cur) d@(TyPrivateField trk _ _ dq _) =
     case progressOpenWith sig rt g ws lr nc cur dq of
         OpenNext (Is q') st -> OpenNext (Is (EPrivateField schema orig q')) (SSuspendScrut st)

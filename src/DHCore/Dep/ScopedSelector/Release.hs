@@ -67,8 +67,9 @@ import DHCore.Dep.ScopedSelector.Origin (FieldFrame (..))
 import DHCore.Dep.Step (PackedWitness (..), Step (..), StepsTo, stepTarget)
 import DHCore.Dep.Subst (Hit (..), SubstAt (..), tySubst, under)
 import DHCore.Dep.Syntax
-import DHCore.Dep.Trace (traceSubst, traceWk)
+import DHCore.Dep.Trace (traceSubst)
 import DHCore.Dep.Typing
+import DHCore.Dep.Weaken (stepWk)
 import Data.Nat.Dependent (Nat (..))
 import Data.Relation.Rewriting.Dependent (Star (..))
 import Data.Type.Equality ((:~:) (Refl))
@@ -481,18 +482,30 @@ data FocusStackOpened sig g r ps local t (i :: Nat) parents terminal where
         OpenAt sig i local local' rW rO rObs ->
         (foreach (b :: RTerm) -> closeFrames ps b :~: closeFrames ps' (CloseAt i rObs b)) ->
         replE rO :~: eO ->
-        StepsTo sig local' eO eAct ->
+        NonCastSteps sig local' eO eAct ->
         closeFrames ps' (eraseTerm eAct) :~: closeFrames parents (eraseTerm terminal) ->
         FocusStackOpened sig g r ps local t i parents terminal
 
--- | Lift @StepsTo sig g p t@ into @StepsTo sig g (EObservedField schema p t) (EObservedField schema t t)@.
+-- | Lift @StepsTo sig g p t@ into @NonCastSteps sig g (EObservedField schema p t) (EObservedField schema t t)@.
 obsFieldSteps ::
     foreach (sig :: Sig) (g :: List Entry) (schema :: Ty) (p :: Expr) (t :: Expr) ->
     StepsTo sig g p t ->
-    StepsTo sig g (EObservedField schema p t) (EObservedField schema t t)
-obsFieldSteps _ _ _ _ _ StarRefl = StarRefl
+    NonCastSteps sig g (EObservedField schema p t) (EObservedField schema t t)
+obsFieldSteps _ _ _ _ _ StarRefl = NCSRefl
 obsFieldSteps sig g schema p t (StarStep st rest) = case stepTarget sig g p st of
-    Is mid -> StarStep (SObservedFieldScrut st) (obsFieldSteps sig g schema mid t rest)
+    Is mid -> NCSStep Refl (SObservedFieldScrut st) (obsFieldSteps sig g schema mid t rest)
+
+-- | Weaken a 'NonCastSteps' trace across an 'Insert'.
+nonCastTraceWk ::
+    forall en g' e'.
+    foreach (sig :: Sig) (c :: Nat) (g :: List Entry) (e :: Expr) ->
+    Insert c en g g' ->
+    NonCastSteps sig g e e' ->
+    NonCastSteps sig g' (shiftE c e) (shiftE c e')
+nonCastTraceWk _ _ _ _ _ NCSRefl = NCSRefl
+nonCastTraceWk sig c g e ins (NCSStep eq st rest) = case stepTarget sig g e st of
+    Is mid -> case isCastShift c e of
+        Refl -> NCSStep eq (stepWk sig c g e ins st) (nonCastTraceWk sig c g mid ins rest)
 
 replEShiftLocal :: foreach (c :: Nat) (r :: Repl) -> replE (shiftRepl c r) :~: shiftE c (replE r)
 replEShiftLocal _ (Repl _ _ _) = Refl
@@ -565,8 +578,8 @@ releaseFocusStack sig g r (q : ps0) (Succ (Succ i0)) p parents parentLocal t0 f 
                                     eAct' = shiftE Zero (shiftE Zero eAct)
                                     kq' = substKind i0 rO (substKind (Succ i0) rW kq)
                                     aq' = substTy (Succ i0) (shiftRepl Zero rO) (substTy (Succ (Succ i0)) (shiftRepl Zero rW) aq)
-                                    obsTrace1 = traceWk @(EType kq') sig Zero local' eO InsZ obsTrace
-                                    obsTrace' = traceWk @(ETerm aq') sig Zero (EType kq' : local') (shiftE Zero eO) InsZ obsTrace1
+                                    obsTrace1 = nonCastTraceWk @(EType kq') sig Zero local' eO InsZ obsTrace
+                                    obsTrace' = nonCastTraceWk @(ETerm aq') sig Zero (EType kq' : local') (shiftE Zero eO) InsZ obsTrace1
                                     closeNext ::
                                         foreach (b :: RTerm) ->
                                         closeFrames (q : ps0) b

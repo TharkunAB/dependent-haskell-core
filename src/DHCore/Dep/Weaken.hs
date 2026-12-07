@@ -1101,13 +1101,16 @@ stepWk sig c g e ins st = case st of
     SCastMatch -> SCastMatch
     SCastLit -> SCastLit
     SCastPack vp -> case e of ECast (EPack _ _ payload) _ -> SCastPack (valueWk sig c g payload ins vp)
-    SCastCong st' -> case e of ECast e0 _ -> SCastCong (stepWk sig c g e0 ins st')
+    SCastCong eq st' -> case e of
+        ECast e0 _ -> case isCastShift c e0 of
+            Refl -> SCastCong eq (stepWk sig c g e0 ins st')
     SCastLam lv -> SCastLam (lamShift c lv)
     SCastCon ready dco eq -> case e of
         ECast (ECon _ _ _ _ _ _ es) co -> case coEnds sig g co dco of
             Is2 _ u -> case shiftTConSpineCast c u eq of
                 Refl -> SCastCon (readyShift c es ready) (coWk sig c g co ins dco) Refl
-    SCastNomR crv -> case e of ECast (ECastR v rco) _ -> SCastNomR (castRValWk sig c g v rco ins crv)
+    SCastTrans -> SCastTrans
+    SCastNomR -> SCastNomR
     SPush ld lc ready dco eq -> case e of
         ECast (ECon _ _ _ _ xs kos es) co -> case lookupVal sig ld of
             Is (MkDecl ks cs) -> case lookupVal cs lc of
@@ -1122,8 +1125,11 @@ stepWk sig c g e ins st = case st of
                                             Refl -> case shiftKPushKos c slots c0 xs kos es of
                                                 Refl -> case shiftKPushEs c slots c0 xs kos es of
                                                     Refl -> SPush ld lc (readyShift c es ready) (coWk sig c g co ins dco) Refl
-    SCastRCong st' -> case e of ECastR e0 _ -> SCastRCong (stepWk sig c g e0 ins st')
-    SCastRTrans crv -> case e of ECastR (ECastR v r1) _ -> SCastRTrans (castRValWk sig c g v r1 ins crv)
+    SCastRCong eq st' -> case e of
+        ECastR e0 _ -> case isCastShift c e0 of
+            Refl -> SCastRCong eq (stepWk sig c g e0 ins st')
+    SCastRNom -> SCastRNom
+    SCastRTrans -> SCastRTrans
     SPushRCon ready drco eq -> case e of
         ECastR (ECon _ j _ ord xs kos es) rco -> case rcoEnds sig g rco drco of
             Is2 _ u -> case shiftTConSpine c u eq of
@@ -1480,16 +1486,18 @@ snocStepWith r (SOpenCasePack v) = SOpenCasePack (snocValue r v)
 snocStepWith r (SOpenCaseCast v tags) = SOpenCaseCast (snocValue r v) tags
 snocStepWith _ SUnpackPack = SUnpackPack
 snocStepWith r (SPackCong st) = SPackCong (snocStepWith r st)
-snocStepWith r (SCastCong st) = SCastCong (snocStepWith r st)
+snocStepWith r (SCastCong eq st) = SCastCong eq (snocStepWith r st)
 snocStepWith _ (SCastLam lv) = SCastLam lv
 snocStepWith _ SCastMatch = SCastMatch
 snocStepWith _ SCastLit = SCastLit
 snocStepWith r (SCastPack v) = SCastPack (snocValue r v)
 snocStepWith r (SCastCon ready d eq) = SCastCon ready (snocCo r d) eq
-snocStepWith r (SCastNomR cv) = SCastNomR (snocCastRVal r cv)
+snocStepWith _ SCastTrans = SCastTrans
+snocStepWith _ SCastNomR = SCastNomR
 snocStepWith r (SPush ld lc ready d eq) = SPush ld lc ready (snocCo r d) eq
-snocStepWith r (SCastRCong st) = SCastRCong (snocStepWith r st)
-snocStepWith r (SCastRTrans cv) = SCastRTrans (snocCastRVal r cv)
+snocStepWith r (SCastRCong eq st) = SCastRCong eq (snocStepWith r st)
+snocStepWith _ SCastRNom = SCastRNom
+snocStepWith _ SCastRTrans = SCastRTrans
 snocStepWith r (SPushRCon ready d eq) = SPushRCon ready (snocRCo r d) eq
 snocStepWith _ SPushRApp = SPushRApp
 snocStepWith _ SPushRAppR = SPushRAppR

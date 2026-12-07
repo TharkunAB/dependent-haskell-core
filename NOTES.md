@@ -913,9 +913,14 @@ equations from index kinds to all `WfKind`, including `KType`):
 * **Representational casts, values, and push rules (`ECastR`).**
   A representational cast `ECastR v rco` is a value (`VCastR`) when `v`
   is a lambda (`CRVLam`) or when `v` is a constructor of datatype `d`
-  cast to a different type constructor `d'` (a newtype, `CRVNew`). Two
-  stacked representational casts compose (`SCastRTrans`), and a nominal
-  cast outside a `CastRValue` folds into it via `RCoSub` (`SCastNomR`).
+  cast to a different type constructor `d'` (a newtype, `CRVNew`). Any two
+  stacked casts compose before congruence or constructor push via four
+  general rules: `SCastTrans` (`ECast (ECast e c1) c2`), `SCastNomR`
+  (`ECast (ECastR e r1) c2`), `SCastRNom` (`ECastR (ECast e c1) r2`), and
+  `SCastRTrans` (`ECastR (ECastR e r1) r2`). `SCastCong` and `SCastRCong`
+  require `isCast e :~: False` so step evaluation stays deterministic
+  (`stepUnique`), and `ECast`/`ECastR` weights (`2`/`1`) keep all four
+  fusion rules zero-step under erasure (`SimZeroW`).
   When an `ECastR` of a constructor targets the same algebraic datatype
   `d`, `SPushRCon` pushes `RCoField` into fields and `CoFieldR` into
   equation slots (`EqSlotAt` accepts equation slots at any well-formed kind,

@@ -172,18 +172,30 @@ progressWith sig ws rt lr (ECoApp f co) (TyCoApp df _) = case progressWith sig w
 progressWith sig ws rt lr (ECoAppR f co) (TyCoAppR df _) = case progressWith sig ws rt lr f df of
     Next f' s -> Next (ECoAppR f' co) (SCoAppLR s)
     Done v -> rcoappStep sig rt ws lr f co v df
-progressWith sig ws rt lr (ECast e co) (TyCast de dco kt) = case progressWith sig ws rt lr e de of
-    Next e' s -> Next (ECast e' co) (SCastCong s)
-    Done v -> castStep sig rt ws lr e co v de dco (LiftedResult kt)
-progressWith sig ws rt lr (ECast e co) (TyCastPrim de dco) = case progressWith sig ws rt lr e de of
-    Next e' s -> Next (ECast e' co) (SCastCong s)
-    Done v -> castStep sig rt ws lr e co v de dco PrimitiveResult
-progressWith sig ws rt lr (ECastR e rco) (TyCastR de drco kt) = case progressWith sig ws rt lr e de of
-    Next e' s -> Next (ECastR e' rco) (SCastRCong s)
-    Done v -> castRStep sig rt ws lr e rco v de drco (LiftedResult kt)
-progressWith sig ws rt lr (ECastR e rco) (TyCastRPrim de drco) = case progressWith sig ws rt lr e de of
-    Next e' s -> Next (ECastR e' rco) (SCastRCong s)
-    Done v -> castRStep sig rt ws lr e rco v de drco PrimitiveResult
+progressWith sig ws rt lr (ECast e co) (TyCast de dco kt) = case castView e of
+    NotCast eq -> case progressWith sig ws rt lr e de of
+        Next e' s -> Next (ECast e' co) (SCastCong eq s)
+        Done v -> castStep sig rt ws lr e co v de dco (LiftedResult kt)
+    IsNomCast v c1 -> Next (ECast v (CoTrans c1 co)) SCastTrans
+    IsRepCast v r1 -> Next (ECastR v (RCoTrans r1 (RCoSub co))) SCastNomR
+progressWith sig ws rt lr (ECast e co) (TyCastPrim de dco) = case castView e of
+    NotCast eq -> case progressWith sig ws rt lr e de of
+        Next e' s -> Next (ECast e' co) (SCastCong eq s)
+        Done v -> castStep sig rt ws lr e co v de dco PrimitiveResult
+    IsNomCast v c1 -> Next (ECast v (CoTrans c1 co)) SCastTrans
+    IsRepCast v r1 -> Next (ECastR v (RCoTrans r1 (RCoSub co))) SCastNomR
+progressWith sig ws rt lr (ECastR e rco) (TyCastR de drco kt) = case castView e of
+    NotCast eq -> case progressWith sig ws rt lr e de of
+        Next e' s -> Next (ECastR e' rco) (SCastRCong eq s)
+        Done v -> castRStep sig rt ws lr e rco v de drco (LiftedResult kt)
+    IsNomCast v c1 -> Next (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
+    IsRepCast v r1 -> Next (ECastR v (RCoTrans r1 rco)) SCastRTrans
+progressWith sig ws rt lr (ECastR e rco) (TyCastRPrim de drco) = case castView e of
+    NotCast eq -> case progressWith sig ws rt lr e de of
+        Next e' s -> Next (ECastR e' rco) (SCastRCong eq s)
+        Done v -> castRStep sig rt ws lr e rco v de drco PrimitiveResult
+    IsNomCast v c1 -> Next (ECastR v (RCoTrans (RCoSub c1) rco)) SCastRNom
+    IsRepCast v r1 -> Next (ECastR v (RCoTrans r1 rco)) SCastRTrans
 progressWith sig ws rt lr (ECaseLit e r keys arms def) (TyCaseLit de _ _ _ _) = case progressWith sig ws rt lr e de of
     Next e' st -> Next (ECaseLit e' r keys arms def) (SCaseLitScrut st)
     Done v -> literalStep sig rt ws lr e keys arms def v de
@@ -639,8 +651,8 @@ castStep _ _ _ _ v co VTLam _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVTLam
 castStep _ _ _ _ v co VCoLam _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVCoLam)
 castStep _ _ _ _ v co VCoLamR _ _ _ = Next (ECastR v (RCoSub co)) (SCastLam LVCoLamR)
 castStep _ _ _ _ v co (VPack vp) _ _ _ = Next (ECastR v (RCoSub co)) (SCastPack vp)
-castStep _ _ _ _ v co (VCastR crv) _ _ _ = case v of
-    ECastR v0 rco -> Next (ECastR v0 (RCoTrans rco (RCoSub co))) (SCastNomR crv)
+castStep _ _ _ _ v co (VCastR _) _ _ _ = case v of
+    ECastR v0 rco -> Next (ECastR v0 (RCoTrans rco (RCoSub co))) SCastNomR
 castStep sig rt ws lr (ECon d _ ts _ _ _ _) co (VCon _) (TyCon l _ _ _) dco PrimitiveResult =
     rClosedDataNotPrim sig rt (RCoSub co) d ts ws lr l (RCSub dco)
 castStep sig rt ws lr v co (VCon ready) (TyCon ld lc _ _) dco (LiftedResult kt) = case v of
@@ -675,8 +687,8 @@ castRStep _ _ _ _ _ _ VTLam _ _ _ = Done (VCastR (CRVLam LVTLam))
 castRStep _ _ _ _ _ _ VCoLam _ _ _ = Done (VCastR (CRVLam LVCoLam))
 castRStep _ _ _ _ _ _ VCoLamR _ _ _ = Done (VCastR (CRVLam LVCoLamR))
 castRStep _ _ _ _ _ _ (VPack vp) _ _ _ = Done (VCastR (CRVPack vp))
-castRStep _ _ _ _ v r2 (VCastR crv) _ _ _ = case v of
-    ECastR v0 r1 -> Next (ECastR v0 (RCoTrans r1 r2)) (SCastRTrans crv)
+castRStep _ _ _ _ v r2 (VCastR _) _ _ _ = case v of
+    ECastR v0 r1 -> Next (ECastR v0 (RCoTrans r1 r2)) SCastRTrans
 castRStep sig rt ws lr (ECon d _ ts _ _ _ _) rco (VCon _) (TyCon l _ _ _) drco PrimitiveResult =
     rClosedDataNotPrim sig rt rco d ts ws lr l drco
 castRStep sig rt ws lr v rco (VCon ready) (TyCon l _ _ _) drco (LiftedResult kt) = case v of

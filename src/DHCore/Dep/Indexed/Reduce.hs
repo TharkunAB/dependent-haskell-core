@@ -16,13 +16,13 @@ import DHCore.Dep.Indexed.Reduce.Arm
 import DHCore.Dep.Indexed.Reduce.Binder
 import qualified DHCore.Dep.Indexed.Reduce.Fields as F
 import DHCore.Dep.Indexed.Reduce.Package (observedCase, observedField, openCase, openNested, releaseField)
-import DHCore.Dep.Indexed.Reduce.Value (castValue, value)
+import DHCore.Dep.Indexed.Reduce.Value (value)
 import DHCore.Dep.PrimCase (branchAt (..), findLit (..))
 import DHCore.Dep.Sig (Is (..), Sig)
 import DHCore.Dep.Step (LamValue (..), PrimFieldReduction (..), Step (..))
 import DHCore.Dep.StrictFields (Observation (..))
 import qualified DHCore.Dep.Syntax as R
-import DHCore.Dep.Typing (Entry)
+import DHCore.Dep.Typing (Entry, isCastNot)
 import Data.Nat.Dependent (Nat (..))
 import Data.Type.Equality ((:~:) (Refl))
 import GHC.List (List)
@@ -105,24 +105,22 @@ reduce d n sig (ECast v co) = case v of
     EPack t w b -> case value sig b of
         Just val -> Just (Reduced (ECastR (EPack t w b) (RCoSub co)) (SCastPack val))
         Nothing -> castCong d n sig v co
-    ECastR x rc -> case castValue sig x rc of
-        Just val -> Just (Reduced (ECastR x (RCoTrans rc (RCoSub co))) (SCastNomR val))
-        Nothing -> castCong d n sig v co
+    ECast x c1 -> Just (Reduced (ECast x (CoTrans c1 co)) SCastTrans)
+    ECastR x rc -> Just (Reduced (ECastR x (RCoTrans rc (RCoSub co))) SCastNomR)
     ECon tag j ts ord xs ks es -> do
         result <- F.scan (observe d n sig) ord es
         case result of
             F.Ready _ -> Nothing
-            F.Field fs st -> Just (Reduced (ECast (ECon tag j ts ord xs ks fs) co) (SCastCong (SConField st)))
+            F.Field fs st -> Just (Reduced (ECast (ECon tag j ts ord xs ks fs) co) (SCastCong Refl (SConField st)))
     _ -> castCong d n sig v co
 reduce d n sig (ECastR v co) = case v of
-    ECastR x rc -> case castValue sig x rc of
-        Just val -> Just (Reduced (ECastR x (RCoTrans rc co)) (SCastRTrans val))
-        Nothing -> repCong d n sig v co
+    ECast x c1 -> Just (Reduced (ECastR x (RCoTrans (RCoSub c1) co)) SCastRNom)
+    ECastR x rc -> Just (Reduced (ECastR x (RCoTrans rc co)) SCastRTrans)
     ECon tag j ts ord xs ks es -> do
         result <- F.scan (observe d n sig) ord es
         case result of
             F.Ready _ -> Nothing
-            F.Field fs st -> Just (Reduced (ECastR (ECon tag j ts ord xs ks fs) co) (SCastRCong (SConField st)))
+            F.Field fs st -> Just (Reduced (ECastR (ECon tag j ts ord xs ks fs) co) (SCastRCong Refl (SConField st)))
     _ -> repCong d n sig v co
 reduce _ _ _ (ELet a x b) = reduceBinder (ELet a x b)
 reduce _ _ _ (EFix a b) = reduceBinder (EFix a b)
@@ -189,12 +187,14 @@ repLeft d n sig f k = do
     pure (Reduced (ECoAppR target k) (SCoAppLR st))
 castCong :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (v :: Expr (Bounds d n)) (co :: Co (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ECast (forgetE v) (forgetCo co)))
 castCong d n sig v co = do
+    eq <- isCastNot (forgetE v)
     Reduced target st <- reduce d n sig v
-    pure (Reduced (ECast target co) (SCastCong st))
+    pure (Reduced (ECast target co) (SCastCong eq st))
 repCong :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (v :: Expr (Bounds d n)) (co :: RCo (Bounds d n)) -> Maybe (Reduced sig g (Bounds d n) (R.ECastR (forgetE v) (forgetRCo co)))
 repCong d n sig v co = do
+    eq <- isCastNot (forgetE v)
     Reduced target st <- reduce d n sig v
-    pure (Reduced (ECastR target co) (SCastRCong st))
+    pure (Reduced (ECastR target co) (SCastRCong eq st))
 
 -- | A strict field can step or store a literal.
 observe :: forall g. foreach (d :: Nat) (n :: Nat) (sig :: Sig) (e :: Expr (Bounds d n)) -> Maybe (Observation ELit (F.FiniteField sig g) e)

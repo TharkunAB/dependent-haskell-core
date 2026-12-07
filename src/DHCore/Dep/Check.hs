@@ -922,23 +922,21 @@ stepPure _ (ECast (ECoLam t1 t2 b) co) = Just (Stepped (ECastR (ECoLam t1 t2 b) 
 stepPure _ (ECast (ECoLamR t1 t2 b) co) = Just (Stepped (ECastR (ECoLamR t1 t2 b) (RCoSub co)) (SCastLam LVCoLamR))
 stepPure sig (ECast (EPack schema w payload) co) = case valuePure sig payload of
     Just vp -> Just (Stepped (ECastR (EPack schema w payload) (RCoSub co)) (SCastPack vp))
-    Nothing -> stepPure sig payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack schema w e') co) (SCastCong (SPackCong st)))
-stepPure sig (ECast inner@(ECastR v rco) co) = case castRValPure sig v rco of
-    Just crv -> Just (Stepped (ECastR v (RCoTrans rco (RCoSub co))) (SCastNomR crv))
-    Nothing -> stepPure sig inner >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
+    Nothing -> stepPure sig payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack schema w e') co) (SCastCong Refl (SPackCong st)))
+stepPure _ (ECast (ECast v c1) c2) = Just (Stepped (ECast v (CoTrans c1 c2)) SCastTrans)
+stepPure _ (ECast (ECastR v rco) co) = Just (Stepped (ECastR v (RCoTrans rco (RCoSub co))) SCastNomR)
 stepPure sig (ECast (ECon d j ts ord xs kos es) co) =
     scanPureFields sig ord es >>=? \case
         AllReady _ -> Nothing
-        NextField (Is fs) st -> Just (Stepped (ECast (ECon d j ts ord xs kos fs) co) (SCastCong (SConField st)))
-stepPure sig (ECast e co) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong st))
+        NextField (Is fs) st -> Just (Stepped (ECast (ECon d j ts ord xs kos fs) co) (SCastCong Refl (SConField st)))
+stepPure sig (ECast e co) = isCastNot e >>=? \eq -> stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' co) (SCastCong eq st))
 stepPure sig (ECastR (ECon d j ts ord xs kos es) rco) =
     scanPureFields sig ord es >>=? \case
         AllReady _ -> Nothing
-        NextField (Is fs) st -> Just (Stepped (ECastR (ECon d j ts ord xs kos fs) rco) (SCastRCong (SConField st)))
-stepPure sig (ECastR inner@(ECastR v r1) r2) = case castRValPure sig v r1 of
-    Just crv -> Just (Stepped (ECastR v (RCoTrans r1 r2)) (SCastRTrans crv))
-    Nothing -> stepPure sig inner >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' r2) (SCastRCong st))
-stepPure sig (ECastR e rco) = stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' rco) (SCastRCong st))
+        NextField (Is fs) st -> Just (Stepped (ECastR (ECon d j ts ord xs kos fs) rco) (SCastRCong Refl (SConField st)))
+stepPure _ (ECastR (ECast v c1) r2) = Just (Stepped (ECastR v (RCoTrans (RCoSub c1) r2)) SCastRNom)
+stepPure _ (ECastR (ECastR v r1) r2) = Just (Stepped (ECastR v (RCoTrans r1 r2)) SCastRTrans)
+stepPure sig (ECastR e rco) = isCastNot e >>=? \eq -> stepPure sig e >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' rco) (SCastRCong eq st))
 stepPure _ (ECaseMatch (EMatch Matchable) _ m _) = Just (Stepped m SCaseMatchM)
 stepPure _ (ECaseMatch (EMatch Unmatchable) _ _ u) = Just (Stepped u SCaseMatchU)
 stepPure _ (ECaseMatch (ECastR (EMatch Matchable) _) _ m _) = Just (Stepped m SCaseMatchCastM)
@@ -1269,29 +1267,33 @@ stepFiniteIn _ _ _ _ (I.ECast (I.ECoLam t1 t2 b) co) = Just (Stepped (ECastR (EC
 stepFiniteIn _ _ _ _ (I.ECast (I.ECoLamR t1 t2 b) co) = Just (Stepped (ECastR (ECoLamR (I.forgetTy t1) (I.forgetTy t2) (I.forgetE b)) (RCoSub (I.forgetCo co))) (SCastLam LVCoLamR))
 stepFiniteIn sig cr g wg (I.ECast (I.EPack schema w payload) co) = case valueFiniteIn sig cr g wg payload of
     Just vp -> Just (Stepped (ECastR (EPack (I.forgetTy schema) (I.forgetTy w) (I.forgetE payload)) (RCoSub (I.forgetCo co))) (SCastPack vp))
-    Nothing -> stepFiniteIn sig cr g wg payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack (I.forgetTy schema) (I.forgetTy w) e') (I.forgetCo co)) (SCastCong (SPackCong st)))
-stepFiniteIn sig cr g wg (I.ECast inner@(I.ECastR v rco) co) = case castRValFiniteIn sig cr g wg v rco of
-    Just crv -> Just (Stepped (ECastR (I.forgetE v) (RCoTrans (I.forgetRCo rco) (RCoSub (I.forgetCo co)))) (SCastNomR crv))
-    Nothing -> stepFiniteIn sig cr g wg inner >>=? \(Stepped e' st) -> Just (Stepped (ECast e' (I.forgetCo co)) (SCastCong st))
+    Nothing -> stepFiniteIn sig cr g wg payload >>=? \(Stepped e' st) -> Just (Stepped (ECast (EPack (I.forgetTy schema) (I.forgetTy w) e') (I.forgetCo co)) (SCastCong Refl (SPackCong st)))
+stepFiniteIn _ _ _ _ (I.ECast (I.ECast v c1) c2) =
+    Just (Stepped (ECast (I.forgetE v) (CoTrans (I.forgetCo c1) (I.forgetCo c2))) SCastTrans)
+stepFiniteIn _ _ _ _ (I.ECast (I.ECastR v rco) co) =
+    Just (Stepped (ECastR (I.forgetE v) (RCoTrans (I.forgetRCo rco) (RCoSub (I.forgetCo co)))) SCastNomR)
 stepFiniteIn sig cr g wg (I.ECast (I.ECon d j ts ord xs kos es) co) =
     scanFiniteFieldsIn sig cr g wg ord es >>=? \case
         AllReady ready ->
             coSynthFinite sig cr g wg co >>=? \(CoSynth _ u2 dc) ->
                 pushFiniteIn sig d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetCo co) u2 dc (tConSpine u2) Refl ready
-        NextField (Is fs) st -> Just (Stepped (ECast (ECon d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetCo co)) (SCastCong (SConField st)))
+        NextField (Is fs) st -> Just (Stepped (ECast (ECon d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetCo co)) (SCastCong Refl (SConField st)))
 stepFiniteIn sig cr g wg (I.ECast e co) =
-    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' (I.forgetCo co)) (SCastCong st))
+    isCastNot (I.forgetE e) >>=? \eq ->
+        stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECast e' (I.forgetCo co)) (SCastCong eq st))
 stepFiniteIn sig cr g wg (I.ECastR (I.ECon d j ts ord xs kos es) rco) =
     scanFiniteFieldsIn sig cr g wg ord es >>=? \case
         AllReady ready ->
             rcoSynthFinite sig cr g wg rco >>=? \(RCoSynth _ u2 dr) ->
                 pushRFiniteIn d j ord (I.forgetTys xs) (I.forgetRArgs kos) (I.forgetEs es) (I.forgetRCo rco) u2 dr (tConSpine u2) Refl ready
-        NextField (Is fs) st -> Just (Stepped (ECastR (ECon d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetRCo rco)) (SCastRCong (SConField st)))
-stepFiniteIn sig cr g wg (I.ECastR inner@(I.ECastR v r1) r2) = case castRValFiniteIn sig cr g wg v r1 of
-    Just crv -> Just (Stepped (ECastR (I.forgetE v) (RCoTrans (I.forgetRCo r1) (I.forgetRCo r2))) (SCastRTrans crv))
-    Nothing -> stepFiniteIn sig cr g wg inner >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' (I.forgetRCo r2)) (SCastRCong st))
+        NextField (Is fs) st -> Just (Stepped (ECastR (ECon d j (I.forgetTys ts) ord (I.forgetTys xs) (I.forgetRArgs kos) fs) (I.forgetRCo rco)) (SCastRCong Refl (SConField st)))
+stepFiniteIn _ _ _ _ (I.ECastR (I.ECast v c1) r2) =
+    Just (Stepped (ECastR (I.forgetE v) (RCoTrans (RCoSub (I.forgetCo c1)) (I.forgetRCo r2))) SCastRNom)
+stepFiniteIn _ _ _ _ (I.ECastR (I.ECastR v r1) r2) =
+    Just (Stepped (ECastR (I.forgetE v) (RCoTrans (I.forgetRCo r1) (I.forgetRCo r2))) SCastRTrans)
 stepFiniteIn sig cr g wg (I.ECastR e rco) =
-    stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' (I.forgetRCo rco)) (SCastRCong st))
+    isCastNot (I.forgetE e) >>=? \eq ->
+        stepFiniteIn sig cr g wg e >>=? \(Stepped e' st) -> Just (Stepped (ECastR e' (I.forgetRCo rco)) (SCastRCong eq st))
 stepFiniteIn _ _ _ _ (I.ECaseMatch (I.EMatch Matchable) _ m _) = Just (Stepped (I.forgetE m) SCaseMatchM)
 stepFiniteIn _ _ _ _ (I.ECaseMatch (I.EMatch Unmatchable) _ _ u) = Just (Stepped (I.forgetE u) SCaseMatchU)
 stepFiniteIn _ _ _ _ (I.ECaseMatch (I.ECastR (I.EMatch Matchable) _) _ m _) = Just (Stepped (I.forgetE m) SCaseMatchCastM)

@@ -1198,11 +1198,11 @@ typedStepToAritySafe sig e d pe st = case st of
                 TyCoAppR df _ -> case typedStepToAritySafe sig f df pf st' of
                     OptZero -> OptZero
                     OptOne s -> OptOne (ASCoAppCong s)
-    SCastCong st' -> case e of
+    SCastCong _ st' -> case e of
         ECast e0 _ -> case d of
             TyCast de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
             TyCastPrim de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
-    SCastRCong st' -> case e of
+    SCastRCong _ st' -> case e of
         ECastR e0 _ -> case d of
             TyCastR de0 _ _ -> typedStepToAritySafe sig e0 de0 pe st'
             TyCastRPrim de0 _ -> typedStepToAritySafe sig e0 de0 pe st'
@@ -1321,8 +1321,10 @@ typedStepToAritySafe sig e d pe st = case st of
     SCastLit -> OptZero
     SCastPack _ -> OptZero
     SCastCon _ _ _ -> OptZero
-    SCastNomR _ -> OptZero
-    SCastRTrans _ -> OptZero
+    SCastTrans -> OptZero
+    SCastNomR -> OptZero
+    SCastRNom -> OptZero
+    SCastRTrans -> OptZero
     SPushRApp -> OptZero
     SPushRAppR -> OptZero
     SPushRTApp _ -> OptZero

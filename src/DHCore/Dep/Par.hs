@@ -1917,7 +1917,7 @@ stepParNom sig e st = case st of
         ECoApp f _ -> PNApp (stepParNom sig f st') parNomReflBullet
     SCoAppLR st' -> case e of
         ECoAppR f _ -> PNApp (stepParNom sig f st') parNomReflBullet
-    SCastCong st' -> case e of
+    SCastCong _ st' -> case e of
         ECast e0 _ -> stepParNom sig e0 st'
     SCastLam _ -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
@@ -1981,11 +1981,15 @@ stepParNom sig e st = case st of
             Is (MkDecl ks cs) -> case lookupVal cs lc of
                 Is (MkCon slots) ->
                     PNCon (parsNomConArgsKPush slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
-    SCastNomR _ -> case e of
+    SCastTrans -> case e of
         ECast e0 _ -> parNomRefl (eraseE e0)
-    SCastRCong st' -> case e of
+    SCastNomR -> case e of
+        ECast e0 _ -> parNomRefl (eraseE e0)
+    SCastRCong _ st' -> case e of
         ECastR e0 _ -> stepParNom sig e0 st'
-    SCastRTrans _ -> case e of
+    SCastRNom -> case e of
+        ECastR e0 _ -> parNomRefl (eraseE e0)
+    SCastRTrans -> case e of
         ECastR e0 _ -> parNomRefl (eraseE e0)
     SPushRCon _ _ _ -> case e of
         ECastR (ECon _ j _ ord xs kos es) rco -> PNCon (parsNomConArgsPushR ord j rco xs kos es xs Zero kos es)

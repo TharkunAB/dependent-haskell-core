@@ -110,7 +110,14 @@ module DHCore.Dep.Typing (
     CastRValue (..),
     PrimFieldReduction (..),
     Value (..),
+    isCast (..),
+    CastView (..),
+    castView (..),
+    isCastNot (..),
+    isCastShift (..),
+    isCastSubst (..),
     Step (..),
+    NonCastSteps (..),
     Star (..),
     StepsTo,
 ) where
@@ -1670,6 +1677,149 @@ data Value sig g e where
     VPack :: Value sig g v -> Value sig g (EPack schema w v)
     VCastR :: CastRValue sig g v rco -> Value sig g (ECastR v rco)
 
+{- Note [General cast fusion before push]
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Two stacked casts ('ECast' or 'ECastR' around 'ECast' or 'ECastR') fuse into
+one cast in O(1) via 'SCastTrans', 'SCastNomR', 'SCastRNom', and 'SCastRTrans'
+before congruence ('SCastCong', 'SCastRCong') or constructor push ('SPush',
+'SPushRCon') runs. Without fusion, a double cast around a GADT constructor
+pushes the inner cast into every field and then pushes the outer cast into the
+already-expanded constructor, multiplying term and derivation size exponentially
+in the nesting depth.
+
+'SCastCong' and 'SCastRCong' carry the side condition @isCast e :~: False@ so
+that 'stepUnique' stays syntactically disjoint from all four fusion rules.
+Because 'ECast' adds 2 and 'ECastR' adds 1 to the spine weight in
+"DHCore.Dep.EraseThm.Step", every fusion rule erases to zero runtime steps
+('SimZeroW').
+-}
+
+-- | Report whether the outer expression constructor is a nominal or representational cast.
+isCast :: Expr -> Bool
+isCast (ECast _ _) = True
+isCast (ECastR _ _) = True
+isCast _ = False
+
+-- | View an expression as a nominal cast, a representational cast, or neither.
+type CastView :: Expr -> Type
+data CastView e where
+    IsNomCast :: foreach (v :: Expr) (c :: Co) -> CastView (ECast v c)
+    IsRepCast :: foreach (v :: Expr) (r :: RCo) -> CastView (ECastR v r)
+    NotCast :: isCast e :~: False -> CastView e
+
+-- | Classify the outer constructor of an expression as a cast or non-cast.
+castView :: foreach (e :: Expr) -> CastView e
+castView (ECast v c) = IsNomCast v c
+castView (ECastR v r) = IsRepCast v r
+castView (EVar _) = NotCast Refl
+castView (EMatch _) = NotCast Refl
+castView (ELam _ _) = NotCast Refl
+castView (ELamR _ _ _) = NotCast Refl
+castView (EApp _ _) = NotCast Refl
+castView (ETLam _ _) = NotCast Refl
+castView (ETApp _ _) = NotCast Refl
+castView (ECoLam _ _ _) = NotCast Refl
+castView (ECoLamR _ _ _) = NotCast Refl
+castView (EPack _ _ _) = NotCast Refl
+castView (EUnpackPack _ _ _ _) = NotCast Refl
+castView (EUnpackCase _ _ _ _) = NotCast Refl
+castView (EUnpackNested _ _ _ _) = NotCast Refl
+castView (EUnpack _ _ _ _) = NotCast Refl
+castView (EPrivateField _ _ _) = NotCast Refl
+castView (EObservedCase _ _ _ _ _) = NotCast Refl
+castView (EObservedField _ _ _) = NotCast Refl
+castView (ECoApp _ _) = NotCast Refl
+castView (ECoAppR _ _) = NotCast Refl
+castView (ECon _ _ _ _ _ _ _) = NotCast Refl
+castView (ECase _ _ _) = NotCast Refl
+castView (ECaseMatch _ _ _ _) = NotCast Refl
+castView (ECaseR _ _ _ _ _) = NotCast Refl
+castView (ECaseLit _ _ _ _ _) = NotCast Refl
+castView (ELet _ _ _) = NotCast Refl
+castView (EFix _ _) = NotCast Refl
+castView (ELit _) = NotCast Refl
+castView (ETy _) = NotCast Refl
+castView (EAbsurd _ _) = NotCast Refl
+
+-- | Decide that an expression does not have a cast as its outer constructor.
+isCastNot :: foreach (e :: Expr) -> Maybe (isCast e :~: False)
+isCastNot e = case castView e of
+    NotCast eq -> Just eq
+    IsNomCast _ _ -> Nothing
+    IsRepCast _ _ -> Nothing
+
+-- | Shifting an expression preserves its outer cast status.
+isCastShift :: foreach (c :: Nat) (e :: Expr) -> isCast (shiftE c e) :~: isCast e
+isCastShift _ (EVar _) = Refl
+isCastShift _ (EMatch _) = Refl
+isCastShift _ (ELam _ _) = Refl
+isCastShift _ (ELamR _ _ _) = Refl
+isCastShift _ (EApp _ _) = Refl
+isCastShift _ (ETLam _ _) = Refl
+isCastShift _ (ETApp _ _) = Refl
+isCastShift _ (ECoLam _ _ _) = Refl
+isCastShift _ (ECoLamR _ _ _) = Refl
+isCastShift _ (EPack _ _ _) = Refl
+isCastShift _ (EUnpackPack _ _ _ _) = Refl
+isCastShift _ (EUnpackCase _ _ _ _) = Refl
+isCastShift _ (EUnpackNested _ _ _ _) = Refl
+isCastShift _ (EUnpack _ _ _ _) = Refl
+isCastShift _ (EPrivateField _ _ _) = Refl
+isCastShift _ (EObservedCase _ _ _ _ _) = Refl
+isCastShift _ (EObservedField _ _ _) = Refl
+isCastShift _ (ECoApp _ _) = Refl
+isCastShift _ (ECoAppR _ _) = Refl
+isCastShift _ (ECast _ _) = Refl
+isCastShift _ (ECastR _ _) = Refl
+isCastShift _ (ECon _ _ _ _ _ _ _) = Refl
+isCastShift _ (ECase _ _ _) = Refl
+isCastShift _ (ECaseMatch _ _ _ _) = Refl
+isCastShift _ (ECaseR _ _ _ _ _) = Refl
+isCastShift _ (ECaseLit _ _ _ _ _) = Refl
+isCastShift _ (ELet _ _ _) = Refl
+isCastShift _ (EFix _ _) = Refl
+isCastShift _ (ELit _) = Refl
+isCastShift _ (ETy _) = Refl
+isCastShift _ (EAbsurd _ _) = Refl
+
+-- | Substituting into a stepping non-cast expression keeps its outer constructor non-cast.
+isCastSubst ::
+    foreach (c :: Nat) (r :: Repl) (e :: Expr) ->
+    isCast e :~: False ->
+    Step sig g e e' ->
+    isCast (substE c r e) :~: False
+isCastSubst _ _ (EVar _) _ st = case st of {}
+isCastSubst _ _ (ECast _ _) eq _ = case eq of {}
+isCastSubst _ _ (ECastR _ _) eq _ = case eq of {}
+isCastSubst _ _ (EMatch _) _ _ = Refl
+isCastSubst _ _ (ELam _ _) _ _ = Refl
+isCastSubst _ _ (ELamR _ _ _) _ _ = Refl
+isCastSubst _ _ (EApp _ _) _ _ = Refl
+isCastSubst _ _ (ETLam _ _) _ _ = Refl
+isCastSubst _ _ (ETApp _ _) _ _ = Refl
+isCastSubst _ _ (ECoLam _ _ _) _ _ = Refl
+isCastSubst _ _ (ECoLamR _ _ _) _ _ = Refl
+isCastSubst _ _ (EPack _ _ _) _ _ = Refl
+isCastSubst _ _ (EUnpackPack _ _ _ _) _ _ = Refl
+isCastSubst _ _ (EUnpackCase _ _ _ _) _ _ = Refl
+isCastSubst _ _ (EUnpackNested _ _ _ _) _ _ = Refl
+isCastSubst _ _ (EUnpack _ _ _ _) _ _ = Refl
+isCastSubst _ _ (EPrivateField _ _ _) _ _ = Refl
+isCastSubst _ _ (EObservedCase _ _ _ _ _) _ _ = Refl
+isCastSubst _ _ (EObservedField _ _ _) _ _ = Refl
+isCastSubst _ _ (ECoApp _ _) _ _ = Refl
+isCastSubst _ _ (ECoAppR _ _) _ _ = Refl
+isCastSubst _ _ (ECon _ _ _ _ _ _ _) _ _ = Refl
+isCastSubst _ _ (ECase _ _ _) _ _ = Refl
+isCastSubst _ _ (ECaseMatch _ _ _ _) _ _ = Refl
+isCastSubst _ _ (ECaseR _ _ _ _ _) _ _ = Refl
+isCastSubst _ _ (ECaseLit _ _ _ _ _) _ _ = Refl
+isCastSubst _ _ (ELet _ _ _) _ _ = Refl
+isCastSubst _ _ (EFix _ _) _ _ = Refl
+isCastSubst _ _ (ELit _) _ _ = Refl
+isCastSubst _ _ (ETy _) _ _ = Refl
+isCastSubst _ _ (EAbsurd _ _) _ _ = Refl
+
 {- | One contextual call-by-name step in context @g@ (Pico Figure 5.7).
 See Note [Reduction with expressions in types] in "DHCore.Dep.Step".
 -}
@@ -1762,7 +1912,7 @@ data Step sig g e e' where
             (ECase (PushedPayload f k1 b1 k2 b2 w e co) r (substEs Zero (typeRepl (PushedWitness f k1 b1 k2 w e co)) arms))
     SUnpackPack :: Step sig g (EUnpackPack schema w payload body) (openPackBody w payload body)
     SPackCong :: Step sig g e e' -> Step sig g (EPack schema w e) (EPack schema w e')
-    SCastCong :: Step sig g e e' -> Step sig g (ECast e co) (ECast e' co)
+    SCastCong :: isCast e :~: False -> Step sig g e e' -> Step sig g (ECast e co) (ECast e' co)
     SCastLam :: LamValue v -> Step sig g (ECast v co) (ECastR v (RCoSub co))
     SCastMatch :: Step sig g (ECast (EMatch m) co) (ECastR (EMatch m) (RCoSub co))
     SCastLit :: Step sig g (ECast (ELit l) co) (ECastR (ELit l) (RCoSub co))
@@ -1772,7 +1922,8 @@ data Step sig g e e' where
         CoHas sig g co u1 u2 ->
         tConSpine u2 :~: IsCastSpine ->
         Step sig g (ECast (ECon d j ts ord xs kos es) co) (ECastR (ECon d j ts ord xs kos es) (RCoSub co))
-    SCastNomR :: CastRValue sig g v rco -> Step sig g (ECast (ECastR v rco) co) (ECastR v (RCoTrans rco (RCoSub co)))
+    SCastTrans :: Step sig g (ECast (ECast e c1) c2) (ECast e (CoTrans c1 c2))
+    SCastNomR :: Step sig g (ECast (ECastR e rco) co) (ECastR e (RCoTrans rco (RCoSub co)))
     SPush ::
         Lookup sig d (MkDecl ks cs) ->
         Lookup cs j (MkCon slots) ->
@@ -1792,8 +1943,9 @@ data Step sig g e e' where
                 (kpushKos slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
                 (kpushEs slots (kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero) xs kos es)
             )
-    SCastRCong :: Step sig g e e' -> Step sig g (ECastR e rco) (ECastR e' rco)
-    SCastRTrans :: CastRValue sig g v r1 -> Step sig g (ECastR (ECastR v r1) r2) (ECastR v (RCoTrans r1 r2))
+    SCastRCong :: isCast e :~: False -> Step sig g e e' -> Step sig g (ECastR e rco) (ECastR e' rco)
+    SCastRNom :: Step sig g (ECastR (ECast e c1) r2) (ECastR e (RCoTrans (RCoSub c1) r2))
+    SCastRTrans :: Step sig g (ECastR (ECastR e r1) r2) (ECastR e (RCoTrans r1 r2))
     SPushRCon ::
         FieldsReady ELit ord es ->
         RCoHas sig g rco u1 u2 ->
@@ -1876,3 +2028,9 @@ data Step sig g e e' where
 
 -- | The reflexive and transitive closure of 'Step' in context @g@.
 type StepsTo sig g = Star (Step sig g)
+
+-- | A multi-step trace in which no intermediate expression has an outer cast.
+type NonCastSteps :: Sig -> List Entry -> Expr -> Expr -> Type
+data NonCastSteps sig g a b where
+    NCSRefl :: NonCastSteps sig g a a
+    NCSStep :: isCast a :~: False -> Step sig g a mid -> NonCastSteps sig g mid b -> NonCastSteps sig g a b

@@ -1746,13 +1746,14 @@ stepSubst sig c g g' k0 e0 e sub st =
             SCastMatch -> SCastMatch
             SCastLit -> SCastLit
             SCastPack vp -> case e of ECast (EPack _ _ payload) _ -> SCastPack (valueSubst sig c g g' k0 e0 payload sub vp)
-            SCastCong st' -> case e of ECast e1 _ -> SCastCong (stepSubst sig c g g' k0 e0 e1 sub st')
+            SCastCong eq st' -> case e of ECast e1 _ -> SCastCong (isCastSubst c (cohEvidence k0 e0) e1 eq st') (stepSubst sig c g g' k0 e0 e1 sub st')
             SCastLam lv -> SCastLam (lamSubst c (cohEvidence k0 e0) lv)
             SCastCon ready dco eq -> case e of
                 ECast (ECon _ _ _ _ _ _ es) co -> case coEnds sig g co dco of
                     Is2 _ u -> case substTConSpineCast c (cohEvidence k0 e0) u eq of
                         Refl -> SCastCon (readySubst c (cohEvidence k0 e0) es ready) (coSubst sig c g g' k0 e0 co sub dco) Refl
-            SCastNomR crv -> case e of ECast (ECastR v rco) _ -> SCastNomR (castRValSubst sig c g g' k0 e0 v rco sub crv)
+            SCastTrans -> SCastTrans
+            SCastNomR -> SCastNomR
             SPush ld lc ready dco eq -> case e of
                 ECast (ECon _ _ _ _ xs kos es) co -> case lookupVal sig ld of
                     Is (MkDecl ks cs) -> case lookupVal cs lc of
@@ -1767,8 +1768,9 @@ stepSubst sig c g g' k0 e0 e sub st =
                                                     Refl -> case substKPushKos c k0 e0 slots c0 xs kos es of
                                                         Refl -> case substKPushEs c k0 e0 slots c0 xs kos es of
                                                             Refl -> SPush ld lc (readySubst c (cohEvidence k0 e0) es ready) (coSubst sig c g g' k0 e0 co sub dco) Refl
-            SCastRCong st' -> case e of ECastR e1 _ -> SCastRCong (stepSubst sig c g g' k0 e0 e1 sub st')
-            SCastRTrans crv -> case e of ECastR (ECastR v r1) _ -> SCastRTrans (castRValSubst sig c g g' k0 e0 v r1 sub crv)
+            SCastRCong eq st' -> case e of ECastR e1 _ -> SCastRCong (isCastSubst c (cohEvidence k0 e0) e1 eq st') (stepSubst sig c g g' k0 e0 e1 sub st')
+            SCastRNom -> SCastRNom
+            SCastRTrans -> SCastRTrans
             SPushRCon ready drco eq -> case e of
                 ECastR (ECon _ j _ ord xs kos es) rco -> case rcoEnds sig g rco drco of
                     Is2 _ u -> case substTConSpine c (cohEvidence k0 e0) u eq of

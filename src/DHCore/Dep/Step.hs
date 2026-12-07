@@ -396,18 +396,19 @@ valueNoStep VCoLamR s = case s of {}
 valueNoStep (VCon ready) (SConField s) = readyNoFieldStep literalNoReduction ready s
 valueNoStep VLit s = case s of {}
 valueNoStep (VPack vp) (SPackCong s) = valueNoStep vp s
-valueNoStep (VCastR CRVMatch) (SCastRCong s) = case s of {}
-valueNoStep (VCastR CRVLit) (SCastRCong s) = case s of {}
-valueNoStep (VCastR (CRVPack vp)) (SCastRCong (SPackCong s)) = valueNoStep vp s
-valueNoStep (VCastR (CRVLam lv)) (SCastRCong s) = lamNoStep lv s
-valueNoStep (VCastR (CRVLam lv)) (SCastRTrans _) = case lv of {}
+valueNoStep (VCastR CRVMatch) (SCastRCong _ s) = case s of {}
+valueNoStep (VCastR CRVLit) (SCastRCong _ s) = case s of {}
+valueNoStep (VCastR (CRVPack vp)) (SCastRCong _ (SPackCong s)) = valueNoStep vp s
+valueNoStep (VCastR (CRVLam lv)) (SCastRCong _ s) = lamNoStep lv s
+valueNoStep (VCastR (CRVLam lv)) SCastRNom = case lv of {}
+valueNoStep (VCastR (CRVLam lv)) SCastRTrans = case lv of {}
 valueNoStep (VCastR (CRVLam lv)) (SPushRCon _ _ _) = case lv of {}
-valueNoStep (VCastR (CRVNew ready _ _ _)) (SCastRCong s) = valueNoStep (VCon ready) s
+valueNoStep (VCastR (CRVNew ready _ _ _)) (SCastRCong _ s) = valueNoStep (VCon ready) s
 valueNoStep (VCastR (CRVNew _ neq d1 eq1)) (SPushRCon _ d2 eq2) = case rcoUnique d1 d2 of
     Eq2 _ Refl -> case eq1 of
         Refl -> case eq2 of
             Refl -> neqIrrefl neq
-valueNoStep (VCastR (CRVCast ready _ _)) (SCastRCong s) = valueNoStep (VCon ready) s
+valueNoStep (VCastR (CRVCast ready _ _)) (SCastRCong _ s) = valueNoStep (VCon ready) s
 valueNoStep (VCastR (CRVCast _ d1 eq1)) (SPushRCon _ d2 eq2) = case rcoUnique d1 d2 of
     Eq2 _ Refl -> case eq1 of
         Refl -> case eq2 of {}
@@ -522,35 +523,39 @@ stepUnique SUnpackPack SUnpackPack = Refl
 stepUnique (SPackCong s) (SPackCong t) = case stepUnique s t of
     Refl -> Refl
 stepUnique SCastMatch SCastMatch = Refl
-stepUnique SCastMatch (SCastCong s) = case s of {}
-stepUnique (SCastCong s) SCastMatch = case s of {}
+stepUnique SCastMatch (SCastCong _ s) = case s of {}
+stepUnique (SCastCong _ s) SCastMatch = case s of {}
 stepUnique SCastMatch (SCastLam l) = case l of {}
 stepUnique (SCastLam l) SCastMatch = case l of {}
 stepUnique SCastLit SCastLit = Refl
-stepUnique SCastLit (SCastCong s) = case s of {}
-stepUnique (SCastCong s) SCastLit = case s of {}
+stepUnique SCastLit (SCastCong _ s) = case s of {}
+stepUnique (SCastCong _ s) SCastLit = case s of {}
 stepUnique SCastLit (SCastLam l) = case l of {}
 stepUnique (SCastLam l) SCastLit = case l of {}
 stepUnique (SCastPack _) (SCastPack _) = Refl
-stepUnique (SCastPack vp) (SCastCong s) = valueNoStep (VPack vp) s
-stepUnique (SCastCong s) (SCastPack vp) = valueNoStep (VPack vp) s
+stepUnique (SCastPack vp) (SCastCong _ s) = valueNoStep (VPack vp) s
+stepUnique (SCastCong _ s) (SCastPack vp) = valueNoStep (VPack vp) s
 stepUnique (SCastPack _) (SCastLam lv) = case lv of {}
 stepUnique (SCastLam lv) (SCastPack _) = case lv of {}
-stepUnique (SCastCong s) (SCastCong t) = case stepUnique s t of
+stepUnique (SCastCong _ s) (SCastCong _ t) = case stepUnique s t of
     Refl -> Refl
-stepUnique (SCastCong s) (SCastLam v) = lamNoStep v s
-stepUnique (SCastLam v) (SCastCong s) = lamNoStep v s
-stepUnique (SCastCong s) (SCastCon ready _ _) = valueNoStep (VCon ready) s
-stepUnique (SCastCon ready _ _) (SCastCong s) = valueNoStep (VCon ready) s
-stepUnique (SCastCong s) (SCastNomR crv) = valueNoStep (VCastR crv) s
-stepUnique (SCastNomR crv) (SCastCong s) = valueNoStep (VCastR crv) s
-stepUnique (SCastCong s) (SPush _ _ ready _ _) = valueNoStep (VCon ready) s
-stepUnique (SPush _ _ ready _ _) (SCastCong s) = valueNoStep (VCon ready) s
+stepUnique (SCastCong _ s) (SCastLam v) = lamNoStep v s
+stepUnique (SCastLam v) (SCastCong _ s) = lamNoStep v s
+stepUnique (SCastCong _ s) (SCastCon ready _ _) = valueNoStep (VCon ready) s
+stepUnique (SCastCon ready _ _) (SCastCong _ s) = valueNoStep (VCon ready) s
+stepUnique (SCastCong eq _) SCastTrans = case eq of {}
+stepUnique SCastTrans (SCastCong eq _) = case eq of {}
+stepUnique (SCastCong eq _) SCastNomR = case eq of {}
+stepUnique SCastNomR (SCastCong eq _) = case eq of {}
+stepUnique (SCastCong _ s) (SPush _ _ ready _ _) = valueNoStep (VCon ready) s
+stepUnique (SPush _ _ ready _ _) (SCastCong _ s) = valueNoStep (VCon ready) s
 stepUnique (SCastLam _) (SCastLam _) = Refl
 stepUnique (SCastLam v) (SCastCon _ _ _) = case v of {}
 stepUnique (SCastCon _ _ _) (SCastLam v) = case v of {}
-stepUnique (SCastLam v) (SCastNomR _) = case v of {}
-stepUnique (SCastNomR _) (SCastLam v) = case v of {}
+stepUnique (SCastLam v) SCastTrans = case v of {}
+stepUnique SCastTrans (SCastLam v) = case v of {}
+stepUnique (SCastLam v) SCastNomR = case v of {}
+stepUnique SCastNomR (SCastLam v) = case v of {}
 stepUnique (SCastLam v) (SPush _ _ _ _ _) = case v of {}
 stepUnique (SPush _ _ _ _ _) (SCastLam v) = case v of {}
 stepUnique (SCastCon _ _ _) (SCastCon _ _ _) = Refl
@@ -560,20 +565,24 @@ stepUnique (SCastCon _ d1 eq1) (SPush _ _ _ d2 eq2) = case coUnique d1 d2 of
 stepUnique (SPush _ _ _ d1 eq1) (SCastCon _ d2 eq2) = case coUnique d1 d2 of
     Eq2 _ Refl -> case eq1 of
         Refl -> case eq2 of {}
-stepUnique (SCastNomR _) (SCastNomR _) = Refl
+stepUnique SCastTrans SCastTrans = Refl
+stepUnique SCastNomR SCastNomR = Refl
 stepUnique (SPush ld1 lc1 _ d1 eq1) (SPush ld2 lc2 _ d2 eq2) = case lookupUnique ld1 ld2 of
     Refl -> case lookupUnique lc1 lc2 of
         Refl -> case coUnique d1 d2 of
             Eq2 _ Refl -> case eq1 of
                 Refl -> case eq2 of
                     Refl -> Refl
-stepUnique (SCastRCong s) (SCastRCong t) = case stepUnique s t of
+stepUnique (SCastRCong _ s) (SCastRCong _ t) = case stepUnique s t of
     Refl -> Refl
-stepUnique (SCastRCong s) (SCastRTrans crv) = valueNoStep (VCastR crv) s
-stepUnique (SCastRTrans crv) (SCastRCong s) = valueNoStep (VCastR crv) s
-stepUnique (SCastRCong s) (SPushRCon ready _ _) = valueNoStep (VCon ready) s
-stepUnique (SPushRCon ready _ _) (SCastRCong s) = valueNoStep (VCon ready) s
-stepUnique (SCastRTrans _) (SCastRTrans _) = Refl
+stepUnique (SCastRCong eq _) SCastRNom = case eq of {}
+stepUnique SCastRNom (SCastRCong eq _) = case eq of {}
+stepUnique (SCastRCong eq _) SCastRTrans = case eq of {}
+stepUnique SCastRTrans (SCastRCong eq _) = case eq of {}
+stepUnique (SCastRCong _ s) (SPushRCon ready _ _) = valueNoStep (VCon ready) s
+stepUnique (SPushRCon ready _ _) (SCastRCong _ s) = valueNoStep (VCon ready) s
+stepUnique SCastRNom SCastRNom = Refl
+stepUnique SCastRTrans SCastRTrans = Refl
 stepUnique (SPushRCon _ d1 eq1) (SPushRCon _ d2 eq2) = case rcoUnique d1 d2 of
     Eq2 _ Refl -> case eq1 of
         Refl -> case eq2 of
@@ -643,7 +652,7 @@ stepTarget sig g e st = case st of
     SCoAppLR st' -> case e of
         ECoAppR f co -> case stepTarget sig g f st' of
             Is f' -> Is (ECoAppR f' co)
-    SCastCong st' -> case e of
+    SCastCong _ st' -> case e of
         ECast e0 co -> case stepTarget sig g e0 st' of
             Is e' -> Is (ECast e' co)
     SCastLam _ -> case e of ECast v co -> Is (ECastR v (RCoSub co))
@@ -681,11 +690,13 @@ stepTarget sig g e st = case st of
                         Is2 _ ts2 ->
                             let c0 = kpushParams ks co (CoRefl (substParams [] (conPushTy ks slots))) Zero
                              in Is (ECon d j ts2 (slotOrder slots) (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
-    SCastNomR _ -> case e of ECast (ECastR v rco) co -> Is (ECastR v (RCoTrans rco (RCoSub co)))
-    SCastRCong st' -> case e of
+    SCastTrans -> case e of ECast (ECast v c1) c2 -> Is (ECast v (CoTrans c1 c2))
+    SCastNomR -> case e of ECast (ECastR v rco) co -> Is (ECastR v (RCoTrans rco (RCoSub co)))
+    SCastRCong _ st' -> case e of
         ECastR e0 rco -> case stepTarget sig g e0 st' of
             Is e' -> Is (ECastR e' rco)
-    SCastRTrans _ -> case e of ECastR (ECastR v r1) r2 -> Is (ECastR v (RCoTrans r1 r2))
+    SCastRNom -> case e of ECastR (ECast v c1) r2 -> Is (ECastR v (RCoTrans (RCoSub c1) r2))
+    SCastRTrans -> case e of ECastR (ECastR v r1) r2 -> Is (ECastR v (RCoTrans r1 r2))
     SPushRCon _ drco eq -> case e of
         ECastR (ECon d j _ ord xs kos es) rco -> case rcoEnds sig g rco drco of
             Is2 _ u2 -> case isConSpineVal (tConSpine u2) eq of

@@ -1524,26 +1524,34 @@ preserveOpen sig g ws (ECoApp f _) (TyCoApp df dco) (SCoAppL st) = TyCoApp (pres
 preserveOpen sig g ws (ECoAppR f _) (TyCoAppR df dco) (SCoAppLR st) = TyCoAppR (preserveOpen sig g ws f df st) dco
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) SCastMatch = TyCastR dv (RCSub dco) kt
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) SCastLit = TyCastR dv (RCSub dco) kt
-preserveOpen sig g ws (ECast e _) (TyCastPrim de dco) (SCastCong st) = TyCastPrim (preserveOpen sig g ws e de st) dco
+preserveOpen sig g ws (ECast e _) (TyCastPrim de dco) (SCastCong _ st) = TyCastPrim (preserveOpen sig g ws e de st) dco
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) SCastMatch = TyCastRPrim dv (RCSub dco)
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) SCastLit = TyCastRPrim dv (RCSub dco)
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) (SCastLam _) = TyCastRPrim dv (RCSub dco)
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) (SCastPack _) = TyCastRPrim dv (RCSub dco)
 preserveOpen _ _ _ (ECast _ _) (TyCastPrim dv dco) (SCastCon _ _ _) = TyCastRPrim dv (RCSub dco)
-preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCast (TyCastRPrim dv drco) dco kt) (SCastNomR _) = TyCastR dv (RCTrans drco (RCSub dco)) kt
-preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCastPrim (TyCastR dv drco _) dco) (SCastNomR _) = TyCastRPrim dv (RCTrans drco (RCSub dco))
-preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCastPrim (TyCastRPrim dv drco) dco) (SCastNomR _) = TyCastRPrim dv (RCTrans drco (RCSub dco))
+preserveOpen _ _ _ (ECast (ECast _ _) _) (TyCast (TyCast dv dc1 _) dc2 kt) SCastTrans = TyCast dv (CTrans dc1 dc2) kt
+preserveOpen _ _ _ (ECast (ECast _ _) _) (TyCast (TyCastPrim dv dc1) dc2 kt) SCastTrans = TyCast dv (CTrans dc1 dc2) kt
+preserveOpen _ _ _ (ECast (ECast _ _) _) (TyCastPrim (TyCast dv dc1 _) dc2) SCastTrans = TyCastPrim dv (CTrans dc1 dc2)
+preserveOpen _ _ _ (ECast (ECast _ _) _) (TyCastPrim (TyCastPrim dv dc1) dc2) SCastTrans = TyCastPrim dv (CTrans dc1 dc2)
+preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCast (TyCastRPrim dv drco) dco kt) SCastNomR = TyCastR dv (RCTrans drco (RCSub dco)) kt
+preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCastPrim (TyCastR dv drco _) dco) SCastNomR = TyCastRPrim dv (RCTrans drco (RCSub dco))
+preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCastPrim (TyCastRPrim dv drco) dco) SCastNomR = TyCastRPrim dv (RCTrans drco (RCSub dco))
 preserveOpen _ _ _ (ECast (ECon _ _ _ _ _ _ _) _) (TyCastPrim (TyCon _ _ _ _) dco) (SPush _ _ _ dcoStep eq) =
     case coUnique dco dcoStep of
         Eq2 _ Refl -> case eq of {}
-preserveOpen sig g ws (ECastR e _) (TyCastRPrim de drco) (SCastRCong st) = TyCastRPrim (preserveOpen sig g ws e de st) drco
-preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastR (TyCastRPrim dv dr1) dr2 kt) (SCastRTrans _) = TyCastR dv (RCTrans dr1 dr2) kt
-preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastRPrim (TyCastR dv dr1 _) dr2) (SCastRTrans _) = TyCastRPrim dv (RCTrans dr1 dr2)
-preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastRPrim (TyCastRPrim dv dr1) dr2) (SCastRTrans _) = TyCastRPrim dv (RCTrans dr1 dr2)
+preserveOpen sig g ws (ECastR e _) (TyCastRPrim de drco) (SCastRCong _ st) = TyCastRPrim (preserveOpen sig g ws e de st) drco
+preserveOpen _ _ _ (ECastR (ECast _ _) _) (TyCastR (TyCast dv dc1 _) dr2 kt) SCastRNom = TyCastR dv (RCTrans (RCSub dc1) dr2) kt
+preserveOpen _ _ _ (ECastR (ECast _ _) _) (TyCastR (TyCastPrim dv dc1) dr2 kt) SCastRNom = TyCastR dv (RCTrans (RCSub dc1) dr2) kt
+preserveOpen _ _ _ (ECastR (ECast _ _) _) (TyCastRPrim (TyCast dv dc1 _) dr2) SCastRNom = TyCastRPrim dv (RCTrans (RCSub dc1) dr2)
+preserveOpen _ _ _ (ECastR (ECast _ _) _) (TyCastRPrim (TyCastPrim dv dc1) dr2) SCastRNom = TyCastRPrim dv (RCTrans (RCSub dc1) dr2)
+preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastR (TyCastRPrim dv dr1) dr2 kt) SCastRTrans = TyCastR dv (RCTrans dr1 dr2) kt
+preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastRPrim (TyCastR dv dr1 _) dr2) SCastRTrans = TyCastRPrim dv (RCTrans dr1 dr2)
+preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastRPrim (TyCastRPrim dv dr1) dr2) SCastRTrans = TyCastRPrim dv (RCTrans dr1 dr2)
 preserveOpen _ _ _ (ECastR (ECon _ _ _ _ _ _ _) _) (TyCastRPrim (TyCon _ _ _ _) drco) (SPushRCon _ drcoStep eq) =
     case rcoUnique drco drcoStep of
         Eq2 _ Refl -> case eq of {}
-preserveOpen sig g ws (ECast e _) (TyCast de dco kt) (SCastCong st) = TyCast (preserveOpen sig g ws e de st) dco kt
+preserveOpen sig g ws (ECast e _) (TyCast de dco kt) (SCastCong _ st) = TyCast (preserveOpen sig g ws e de st) dco kt
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) (SCastLam _) = TyCastR dv (RCSub dco) kt
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) (SCastPack _) = TyCastR dv (RCSub dco) kt
 preserveOpen sig g _ (EUnpack schema@(TExists _ k b) p r body) (TyUnpack trk ks dp db) (SUnpack _) =
@@ -1597,7 +1605,7 @@ preserveOpen sig g _ (EUnpackPack (TExists _ k schema) w payload body) (TyUnpack
 preserveOpen sig g ws (EPack _ _ payload) (TyPack kd kw dp) (SPackCong st) =
     TyPack kd kw (preserveOpen sig g ws payload dp st)
 preserveOpen _ _ _ (ECast _ _) (TyCast dv dco kt) (SCastCon _ _ _) = TyCastR dv (RCSub dco) kt
-preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCast (TyCastR dv drco _) dco kt) (SCastNomR _) =
+preserveOpen _ _ _ (ECast (ECastR _ _) _) (TyCast (TyCastR dv drco _) dco kt) SCastNomR =
     TyCastR dv (RCTrans drco (RCSub dco)) kt
 preserveOpen sig g ws (ECast (ECon d j ts _ xs kos es) co) (TyCast (TyCon l lc ka1 slotsOk) dco kt) (SPush ldStep lcStep _ dcoStep eq) =
     case lookupUnique l ldStep of
@@ -1651,8 +1659,8 @@ preserveOpen sig g ws (ECast (ECon d j ts _ xs kos es) co) (TyCast (TyCon l lc k
                                                                             lc
                                                                             ka2
                                                                             (pushSlotsOk sig g slots c0 xs kos es (tyArgs (revTys ts)) (tyArgs (revTys ts2)) (paramCtx ks) eok1 eok2 dc0 wf slotsOk)
-preserveOpen sig g ws (ECastR e _) (TyCastR de drco kt) (SCastRCong st) = TyCastR (preserveOpen sig g ws e de st) drco kt
-preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastR (TyCastR dv dr1 _) dr2 kt) (SCastRTrans _) =
+preserveOpen sig g ws (ECastR e _) (TyCastR de drco kt) (SCastRCong _ st) = TyCastR (preserveOpen sig g ws e de st) drco kt
+preserveOpen _ _ _ (ECastR (ECastR _ _) _) (TyCastR (TyCastR dv dr1 _) dr2 kt) SCastRTrans =
     TyCastR dv (RCTrans dr1 dr2) kt
 preserveOpen sig g ws (ECastR (ECon d j ts ord xs kos es) rco) (TyCastR (TyCon l lc ka1 slotsOk) drco kt) (SPushRCon _ drcoStep eq) =
     case rcoUnique drco drcoStep of

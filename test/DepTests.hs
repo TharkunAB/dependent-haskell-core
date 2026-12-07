@@ -2593,6 +2593,22 @@ evalTests =
             (mkTag proZ falseE)
         )
         trueE
+    , EvalTest
+        "eval nested same-datatype ECastR over constructor fuses before SPushRCon (SCastRTrans)"
+        (fieldE (ECastR (ECastR (mkTag proZ trueE) (RCoCon n2 [RAPhant proZ (proS proZ)])) (RCoCon n2 [RAPhant (proS proZ) proZ])))
+        trueE
+    , EvalTest
+        "eval nested nominal ECast over constructor fuses before SPush (SCastTrans)"
+        (fieldE (ECast (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoStep (EApp idE zeroE) zeroE])) (CoRefl (tagTy proZ))))
+        trueE
+    , EvalTest
+        "eval outer nominal ECast over same-datatype ECastR fuses before push (SCastNomR)"
+        (fieldE (ECast (ECastR (mkTag proZ trueE) (RCoCon n2 [RAPhant proZ (proS proZ)])) (CoRefl (tagTy (proS proZ)))))
+        trueE
+    , EvalTest
+        "eval outer ECastR over nominal ECast fuses before push (SCastRNom)"
+        (fieldE (ECastR (ECast (mkTag (TTm (EApp idE zeroE)) trueE) (CoCon n2 [CoStep (EApp idE zeroE) zeroE])) (RCoCon n2 [RAPhant proZ (proS proZ)])))
+        trueE
     ]
 
 -- | The number of steps in a reduction trace.

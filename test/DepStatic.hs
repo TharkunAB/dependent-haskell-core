@@ -260,14 +260,7 @@ depTraceUnwrapAge ::
         (ECon Zero Zero [] [] [] [] [])
 depTraceUnwrapAge =
     StarStep
-        ( SCastRTrans
-            ( CRVNew
-                ReadyEnd
-                (NeqLt ltZeroSucc :: Neq Zero (Succ Zero))
-                (RCSym (RCNew (LThere LHere) KArgsNil))
-                Refl
-            )
-        )
+        SCastRTrans
         (StarStep (SPushRCon ReadyEnd (RCTrans (RCSym (RCNew (LThere LHere) KArgsNil)) (RCNew (LThere LHere) KArgsNil)) Refl) StarRefl)
 
 {- | After type erasure, @unAge (MkAge Z)@ and @Z@ are already equal,
@@ -1186,3 +1179,39 @@ depPreservePushCoFun =
             (KVarT EHere)
         )
         (SPushRTAppArr SHKCoFun RCRefl)
+
+-- | Nested same-datatype representational casts fuse via 'SCastRTrans' before 'SPushRCon'.
+depStepCastRTransCon ::
+    Step
+        AgeSig
+        []
+        (ECastR (ECastR (ECon Zero Zero [] [] [] [] []) (RCoRefl (TCon Zero))) (RCoRefl (TCon Zero)))
+        (ECastR (ECon Zero Zero [] [] [] [] []) (RCoTrans (RCoRefl (TCon Zero)) (RCoRefl (TCon Zero))))
+depStepCastRTransCon = SCastRTrans
+
+-- | Nested nominal casts fuse via 'SCastTrans' before 'SPush'.
+depStepCastTransCon ::
+    Step
+        AgeSig
+        []
+        (ECast (ECast (ECon Zero Zero [] [] [] [] []) (CoRefl (TCon Zero))) (CoRefl (TCon Zero)))
+        (ECast (ECon Zero Zero [] [] [] [] []) (CoTrans (CoRefl (TCon Zero)) (CoRefl (TCon Zero))))
+depStepCastTransCon = SCastTrans
+
+-- | Outer nominal cast over inner representational cast fuses via 'SCastNomR' before push.
+depStepCastNomRCon ::
+    Step
+        AgeSig
+        []
+        (ECast (ECastR (ECon Zero Zero [] [] [] [] []) (RCoRefl (TCon Zero))) (CoRefl (TCon Zero)))
+        (ECastR (ECon Zero Zero [] [] [] [] []) (RCoTrans (RCoRefl (TCon Zero)) (RCoSub (CoRefl (TCon Zero)))))
+depStepCastNomRCon = SCastNomR
+
+-- | Outer representational cast over inner nominal cast fuses via 'SCastRNom' before push.
+depStepCastRNomCon ::
+    Step
+        AgeSig
+        []
+        (ECastR (ECast (ECon Zero Zero [] [] [] [] []) (CoRefl (TCon Zero))) (RCoRefl (TCon Zero)))
+        (ECastR (ECon Zero Zero [] [] [] [] []) (RCoTrans (RCoSub (CoRefl (TCon Zero))) (RCoRefl (TCon Zero))))
+depStepCastRNomCon = SCastRNom

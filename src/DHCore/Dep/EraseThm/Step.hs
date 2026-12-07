@@ -1030,7 +1030,7 @@ eraseStepW sig e d st = case st of
             TyCoAppR df _ -> case eraseStepW sig f df st' of
                 SimZeroW Refl lt -> SimZeroW Refl (doubleLT lt)
                 SimOneW rs -> SimOneW (RSCoAppCong rs)
-    SCastCong st' -> case e of
+    SCastCong _ st' -> case e of
         ECast e0 _ -> case nominalOperand d of
             CastOperand de -> case eraseStepW sig e0 de st' of
                 SimZeroW Refl lt -> SimZeroW Refl (LESucc (LESucc lt))
@@ -1130,14 +1130,18 @@ eraseStepW sig e d st = case st of
                                         Refl -> case readyWeight (slotOrder slots) es ready of
                                             Refl -> case readyWeight (slotOrder slots) (kpushEs slots c0 xs kos es) (kpushEsReady slots c0 xs kos es slotsOk ready) of
                                                 Refl -> SimZeroW Refl (ltStep2 Zero)
-    SCastNomR _ -> case e of
+    SCastTrans -> case e of
+        ECast (ECast v _) _ -> SimZeroW Refl (ltStep2 (Succ (Succ (headCastWeight v))))
+    SCastNomR -> case e of
         ECast (ECastR v _) _ -> SimZeroW Refl (ltStep2 (Succ (headCastWeight v)))
-    SCastRCong st' -> case e of
+    SCastRCong _ st' -> case e of
         ECastR e0 _ -> case representationalOperand d of
             CastOperand de -> case eraseStepW sig e0 de st' of
                 SimZeroW Refl lt -> SimZeroW Refl (LESucc lt)
                 SimOneW rs -> SimOneW rs
-    SCastRTrans _ -> case e of
+    SCastRNom -> case e of
+        ECastR (ECast v _) _ -> SimZeroW Refl (ltStep2 (Succ (headCastWeight v)))
+    SCastRTrans -> case e of
         ECastR (ECastR v _) _ -> SimZeroW Refl (ltStep1 (Succ (headCastWeight v)))
     SPushRCon ready _ _ -> case e of
         ECastR (ECon _ j _ ord xs kos es) rco -> case representationalOperand d of

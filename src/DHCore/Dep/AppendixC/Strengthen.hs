@@ -240,6 +240,7 @@ import DHCore.Dep.Typing (
     WfKind (..),
     declKind (..),
     declParams (..),
+    isCastShift (..),
     relCtx (..),
     sameLenKindsShift,
     shiftEntry (..),
@@ -2581,10 +2582,11 @@ stepStrengthenCore sig c g e ins st = case st of
         Refl -> case e of
             EPack schema w payload -> case stepStrengthenCore sig c g payload ins st1 of
                 StepFrom e0 st0 -> StepFrom (EPack schema w e0) (SPackCong st0)
-    SCastCong st1 -> case unshiftE c e Refl of
+    SCastCong eq st1 -> case unshiftE c e Refl of
         Refl -> case e of
-            ECast e0 co -> case stepStrengthenCore sig c g e0 ins st1 of
-                StepFrom e1 st0 -> StepFrom (ECast e1 co) (SCastCong st0)
+            ECast e0 co -> case isCastShift c e0 of
+                Refl -> case stepStrengthenCore sig c g e0 ins st1 of
+                    StepFrom e1 st0 -> StepFrom (ECast e1 co) (SCastCong eq st0)
     SCastLam lv -> case unshiftE c e Refl of
         Refl -> case e of
             ECast v co -> StepFrom (ECastR v (RCoSub co)) (SCastLam (lamValueUnshift c v lv))
@@ -2603,10 +2605,14 @@ stepStrengthenCore sig c g e ins st = case st of
             ECast (ECon d j ts ord xs kos es) co -> case coStrengthenShift sig c g co ins dco of
                 StrengthenCo _ (Is u20) _ Refl dco0 ->
                     StepFrom (ECastR (ECon d j ts ord xs kos es) (RCoSub co)) (SCastCon (readyUnshift c es ready) dco0 (shiftTConSpineCastInv c u20 eq))
-    SCastNomR crv -> case unshiftE c e Refl of
+    SCastTrans -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECast (ECast v c1) c2 ->
+                StepFrom (ECast v (CoTrans c1 c2)) SCastTrans
+    SCastNomR -> case unshiftE c e Refl of
         Refl -> case e of
             ECast (ECastR v rco) co ->
-                StepFrom (ECastR v (RCoTrans rco (RCoSub co))) (SCastNomR (castRValStrengthenShift sig c g v rco ins crv))
+                StepFrom (ECastR v (RCoTrans rco (RCoSub co))) SCastNomR
     SPush ld lc ready dco eq -> case unshiftE c e Refl of
         Refl -> case e of
             ECast (ECon d j _ _ xs kos es) co -> case lookupVal sig ld of
@@ -2618,14 +2624,19 @@ stepStrengthenCore sig c g e ins st = case st of
                                  in StepFrom
                                         (ECon d j ts20 (slotOrder slots) (kpushXs slots c0 xs kos es) (kpushKos slots c0 xs kos es) (kpushEs slots c0 xs kos es))
                                         (SPush ld lc (readyUnshift c es ready) dco0 eq0)
-    SCastRCong st1 -> case unshiftE c e Refl of
+    SCastRCong eq st1 -> case unshiftE c e Refl of
         Refl -> case e of
-            ECastR e0 rco -> case stepStrengthenCore sig c g e0 ins st1 of
-                StepFrom e1 st0 -> StepFrom (ECastR e1 rco) (SCastRCong st0)
-    SCastRTrans crv -> case unshiftE c e Refl of
+            ECastR e0 rco -> case isCastShift c e0 of
+                Refl -> case stepStrengthenCore sig c g e0 ins st1 of
+                    StepFrom e1 st0 -> StepFrom (ECastR e1 rco) (SCastRCong eq st0)
+    SCastRNom -> case unshiftE c e Refl of
+        Refl -> case e of
+            ECastR (ECast v c1) r2 ->
+                StepFrom (ECastR v (RCoTrans (RCoSub c1) r2)) SCastRNom
+    SCastRTrans -> case unshiftE c e Refl of
         Refl -> case e of
             ECastR (ECastR v r1) r2 ->
-                StepFrom (ECastR v (RCoTrans r1 r2)) (SCastRTrans (castRValStrengthenShift sig c g v r1 ins crv))
+                StepFrom (ECastR v (RCoTrans r1 r2)) SCastRTrans
     SPushRCon ready drco eq -> case unshiftE c e Refl of
         Refl -> case e of
             ECastR (ECon d j _ ord xs kos es) rco -> case rcoStrengthenShift sig c g rco ins drco of

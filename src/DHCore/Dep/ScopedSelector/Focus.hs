@@ -63,6 +63,7 @@ import DHCore.Dep.Step
 import DHCore.Dep.StrictFields
 import DHCore.Dep.Syntax hiding (RCoApp)
 import DHCore.Dep.Typing
+import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
 import Data.Nat.Order.Dependent (leRefl, ltSuccToLe, notLtZero)
 import Data.Relation.Rewriting.Dependent (OptStep (..), Star (..), starSnoc, starTrans)
@@ -1030,14 +1031,82 @@ data LiftedStep sig g q e e' where
         (foreach (h :: RTerm) -> eraseCtx q h :~: eraseCtx q' h) ->
         LiftedStep sig g q e e'
 
--- | First-order congruence wrapper for the 15 non-modifying evaluation frames.
+-- | Result of lifting one or more focus steps through a non-cast 'Context'.
+data LiftedNonCast sig g q e e' where
+    LiftedNonCast ::
+        Is q' ->
+        CtxReady q' ->
+        NonCastSteps sig g (fill q e) (fill q' e') ->
+        (foreach (h :: RTerm) -> eraseCtx q h :~: eraseCtx q' h) ->
+        LiftedNonCast sig g q e e'
+
+-- | Convert a 'NonCastSteps' trace into a plain 'StepsTo' trace.
+ncsToSteps :: NonCastSteps sig g a b -> StepsTo sig g a b
+ncsToSteps NCSRefl = StarRefl
+ncsToSteps (NCSStep _ st rest) = StarStep st (ncsToSteps rest)
+
+-- | Concatenate two 'NonCastSteps' traces.
+ncsTrans :: NonCastSteps sig g a b -> NonCastSteps sig g b c -> NonCastSteps sig g a c
+ncsTrans NCSRefl rest = rest
+ncsTrans (NCSStep eq st more) rest = NCSStep eq st (ncsTrans more rest)
+
+-- | Wrap every non-cast step of a trace in a nominal cast via 'SCastCong'.
+liftCastNonCast :: foreach (co :: Co) -> NonCastSteps sig g a b -> StepsTo sig g (ECast a co) (ECast b co)
+liftCastNonCast _ NCSRefl = StarRefl
+liftCastNonCast co (NCSStep eq st rest) = StarStep (SCastCong eq st) (liftCastNonCast co rest)
+
+-- | Wrap every non-cast step of a trace in a representational cast via 'SCastRCong'.
+liftCastRNonCast :: foreach (rco :: RCo) -> NonCastSteps sig g a b -> StepsTo sig g (ECastR a rco) (ECastR b rco)
+liftCastRNonCast _ NCSRefl = StarRefl
+liftCastRNonCast rco (NCSStep eq st rest) = StarStep (SCastRCong eq st) (liftCastRNonCast rco rest)
+
+-- | Every step from a constructor expression stays a constructor expression ('SConField').
+conStepsNonCast ::
+    StepsTo sig g (ECon d j ts ord xs kos es1) (ECon d j ts ord xs kos es2) ->
+    NonCastSteps sig g (ECon d j ts ord xs kos es1) (ECon d j ts ord xs kos es2)
+conStepsNonCast StarRefl = NCSRefl
+conStepsNonCast (StarStep st@(SConField _) rest) = NCSStep Refl st (conStepsNonCast rest)
+
+-- | Whether a 'Context' has an outer 'Cast' or 'CastR' frame.
+isCastCtx :: Context -> Bool
+isCastCtx (Cast _ _) = True
+isCastCtx (CastR _ _) = True
+isCastCtx _ = False
+
+-- | View a 'Context' as an outer nominal cast, representational cast, or non-cast frame.
+type CtxCastView :: Context -> Type
+data CtxCastView q where
+    CtxNomCast :: foreach (q0 :: Context) (c :: Co) -> CtxCastView (Cast q0 c)
+    CtxRepCast :: foreach (q0 :: Context) (r :: RCo) -> CtxCastView (CastR q0 r)
+    CtxNotCast :: isCastCtx q :~: False -> CtxCastView q
+
+-- | Classify the outer frame of a 'Context' as a cast or non-cast.
+ctxCastView :: foreach (q :: Context) -> CtxCastView q
+ctxCastView (Cast q0 c) = CtxNomCast q0 c
+ctxCastView (CastR q0 r) = CtxRepCast q0 r
+ctxCastView Hole = CtxNotCast Refl
+ctxCastView (Fun _ _) = CtxNotCast Refl
+ctxCastView (CtxTApp _ _) = CtxNotCast Refl
+ctxCastView (CtxCoApp _ _) = CtxNotCast Refl
+ctxCastView (CtxCoAppR _ _) = CtxNotCast Refl
+ctxCastView (Pack _ _ _) = CtxNotCast Refl
+ctxCastView (PrivateField _ _ _) = CtxNotCast Refl
+ctxCastView (ObservedField _ _ _) = CtxNotCast Refl
+ctxCastView (ObservedCase _ _ _ _ _) = CtxNotCast Refl
+ctxCastView (UnpackNested _ _ _ _) = CtxNotCast Refl
+ctxCastView (UnpackCase _ _ _ _) = CtxNotCast Refl
+ctxCastView (Match _ _ _ _) = CtxNotCast Refl
+ctxCastView (CaseLit _ _ _ _ _) = CtxNotCast Refl
+ctxCastView (Case _ _ _) = CtxNotCast Refl
+ctxCastView (CaseR _ _ _ _ _) = CtxNotCast Refl
+ctxCastView (ConField _ _ _ _ _ _ _ _) = CtxNotCast Refl
+
+-- | First-order congruence wrapper for the 13 non-cast non-modifying evaluation frames.
 data Wrap
     = WFun Expr
     | WTApp Ty
     | WCoApp Co
     | WCoAppR RCo
-    | WCast Co
-    | WCastR RCo
     | WPack Ty Ty
     | WPrivateField Ty Expr
     | WObservedField Ty Expr
@@ -1053,8 +1122,6 @@ applyWrap (WFun arg) x = EApp x arg
 applyWrap (WTApp t) x = ETApp x t
 applyWrap (WCoApp co) x = ECoApp x co
 applyWrap (WCoAppR rco) x = ECoAppR x rco
-applyWrap (WCast co) x = ECast x co
-applyWrap (WCastR rco) x = ECastR x rco
 applyWrap (WPack s w) x = EPack s w x
 applyWrap (WPrivateField s orig) x = EPrivateField s orig x
 applyWrap (WObservedField s end) x = EObservedField s x end
@@ -1065,144 +1132,230 @@ applyWrap (WMatch r m u) x = ECaseMatch x r m u
 applyWrap (WCaseLit r ks arms def) x = ECaseLit x r ks arms def
 applyWrap (WCase r arms) x = ECase x r arms
 
-stepWrap :: foreach (w :: Wrap) -> Step sig g a b -> Step sig g (applyWrap w a) (applyWrap w b)
-stepWrap (WFun _) st = SAppL st
-stepWrap (WTApp _) st = STAppL st
-stepWrap (WCoApp _) st = SCoAppL st
-stepWrap (WCoAppR _) st = SCoAppLR st
-stepWrap (WCast _) st = SCastCong st
-stepWrap (WCastR _) st = SCastRCong st
-stepWrap (WPack _ _) st = SPackCong st
-stepWrap (WPrivateField _ _) st = SSuspendScrut st
-stepWrap (WObservedField _ _) st = SObservedFieldScrut st
-stepWrap (WObservedCase _ _ _ _) st = SObservedScrut st
-stepWrap (WUnpackNested _ _ _) st = SNestedScrut st
-stepWrap (WUnpackCase _ _ _) st = SOpenCaseScrut st
-stepWrap (WMatch _ _ _) st = SCaseMatchScrut st
-stepWrap (WCaseLit _ _ _ _) st = SCaseLitScrut st
-stepWrap (WCase _ _) st = SCaseScrut st
+liftWrapNonCast ::
+    forall sig g a b.
+    foreach (w :: Wrap) ->
+    StepsTo sig g a b ->
+    NonCastSteps sig g (applyWrap w a) (applyWrap w b)
+liftWrapNonCast _ StarRefl = NCSRefl
+liftWrapNonCast w (StarStep st rest) = case liftWrapStep w st of
+    WrappedStep eq st' -> NCSStep eq st' (liftWrapNonCast w rest)
 
-liftWrapSteps :: foreach (w :: Wrap) -> StepsTo sig g a b -> StepsTo sig g (applyWrap w a) (applyWrap w b)
-liftWrapSteps _ StarRefl = StarRefl
-liftWrapSteps w (StarStep st rest) = StarStep (stepWrap w st) (liftWrapSteps w rest)
+data WrappedStep sig g w a b where
+    WrappedStep :: isCast (applyWrap w a) :~: False -> Step sig g (applyWrap w a) (applyWrap w b) -> WrappedStep sig g w a b
 
--- | Lift a single focus step through any 'Context' in a coercion-free context, stripping preceding strict-field casts if needed.
+liftWrapStep :: foreach (w :: Wrap) -> Step sig g a b -> WrappedStep sig g w a b
+liftWrapStep (WFun _) st = WrappedStep Refl (SAppL st)
+liftWrapStep (WTApp _) st = WrappedStep Refl (STAppL st)
+liftWrapStep (WCoApp _) st = WrappedStep Refl (SCoAppL st)
+liftWrapStep (WCoAppR _) st = WrappedStep Refl (SCoAppLR st)
+liftWrapStep (WPack _ _) st = WrappedStep Refl (SPackCong st)
+liftWrapStep (WPrivateField _ _) st = WrappedStep Refl (SSuspendScrut st)
+liftWrapStep (WObservedField _ _) st = WrappedStep Refl (SObservedFieldScrut st)
+liftWrapStep (WObservedCase _ _ _ _) st = WrappedStep Refl (SObservedScrut st)
+liftWrapStep (WUnpackNested _ _ _) st = WrappedStep Refl (SNestedScrut st)
+liftWrapStep (WUnpackCase _ _ _) st = WrappedStep Refl (SOpenCaseScrut st)
+liftWrapStep (WMatch _ _ _) st = WrappedStep Refl (SCaseMatchScrut st)
+liftWrapStep (WCaseLit _ _ _ _) st = WrappedStep Refl (SCaseLitScrut st)
+liftWrapStep (WCase _ _) st = WrappedStep Refl (SCaseScrut st)
+
+-- | Lift a single non-cast focus step through a non-cast 'Context', preserving the non-cast invariant.
+liftNonCastSingle ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Context) (e :: Expr) (e' :: Expr) ->
+    WfSig sig ->
+    NoCoer g ->
+    CtxReady q ->
+    HasType sig g (fill q e) r ->
+    isCastCtx q :~: False ->
+    isCast e :~: False ->
+    Step sig g e e' ->
+    LiftedNonCast sig g q e e'
+liftNonCastSingle _ _ Hole _ _ _ _ CRHole _ _ eqNotCast st = LiftedNonCast (Is Hole) CRHole (NCSStep eqNotCast st NCSRefl) (\_ -> Refl)
+liftNonCastSingle sig g (Fun q arg) e e' ws nc (CRFun rq) d _ eqNotCast st = case d of
+    TyApp df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+        LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (Fun q' arg)) (CRFun rq') (liftWrapNonCast (WFun arg) ss) (\h -> case eq h of Refl -> Refl)
+    TyAppR df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+        LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (Fun q' arg)) (CRFun rq') (liftWrapNonCast (WFun arg) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (CtxTApp q t) e e' ws nc (CRTApp rq) (TyTApp df _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (CtxTApp q' t)) (CRTApp rq') (liftWrapNonCast (WTApp t) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (CtxCoApp q co) e e' ws nc (CRCoApp rq) (TyCoApp df _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (CtxCoApp q' co)) (CRCoApp rq') (liftWrapNonCast (WCoApp co) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (CtxCoAppR q rco) e e' ws nc (CRCoAppR rq) (TyCoAppR df _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (CtxCoAppR q' rco)) (CRCoAppR rq') (liftWrapNonCast (WCoAppR rco) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle _ _ (Cast _ _) _ _ _ _ _ _ eqCtx _ _ = case eqCtx of {}
+liftNonCastSingle _ _ (CastR _ _) _ _ _ _ _ _ eqCtx _ _ = case eqCtx of {}
+liftNonCastSingle sig g (Pack s w q) e e' ws nc (CRPack rq) (TyPack _ _ df) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (Pack s w q')) (CRPack rq') (liftWrapNonCast (WPack s w) ss) eq
+liftNonCastSingle sig g (PrivateField s orig q) e e' ws nc (CRPrivateField rq) (TyPrivateField _ _ _ df _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (PrivateField s orig q')) (CRPrivateField rq') (liftWrapNonCast (WPrivateField s orig) ss) eq
+liftNonCastSingle sig g (ObservedField s q end) e e' ws nc (CRObservedField rq) (TyObservedField _ df _ _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (ObservedField s q' end)) (CRObservedField rq') (liftWrapNonCast (WObservedField s end) ss) eq
+liftNonCastSingle sig g (ObservedCase s orig q r arms) e e' ws nc (CRObservedCase rq) (TyObservedCase _ _ _ _ df _ _ _ _ _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (ObservedCase s orig q' r arms)) (CRObservedCase rq') (liftWrapNonCast (WObservedCase s orig r arms) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (UnpackNested s q r arms) e e' ws nc (CRUnpackNested rq) (TyUnpackNested _ _ _ df _ _ _ _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (UnpackNested s q' r arms)) (CRUnpackNested rq') (liftWrapNonCast (WUnpackNested s r arms) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (UnpackCase s q r arms) e e' ws nc (CRUnpackCase rq) (TyUnpackCase _ _ _ df _ _ _ _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (UnpackCase s q' r arms)) (CRUnpackCase rq') (liftWrapNonCast (WUnpackCase s r arms) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (Match q r m u) e e' ws nc (CRMatch rq) (TyCaseMatch df _ _ _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (Match q' r m u)) (CRMatch rq') (liftWrapNonCast (WMatch r m u) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (CaseLit q r ks arms def) e e' ws nc (CRCaseLit rq) (TyCaseLit df _ _ _ _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (CaseLit q' r ks arms def)) (CRCaseLit rq') (liftWrapNonCast (WCaseLit r ks arms def) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (Case q r arms) e e' ws nc (CRCase rq) (TyCase df _ _ _ _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> LiftedNonCast (Is (Case q' r arms)) (CRCase rq') (liftWrapNonCast (WCase r arms) ss) (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (CaseR i q co r arms) e e' ws nc (CRCaseR rq) (TyCaseR df _ _ _ _ _ _) _ eqNotCast st = case liftSingleStepOpen sig g q e e' ws nc rq df eqNotCast st of
+    LiftedStep (Is q') rq' ss eq -> case liftCaseRSteps sig g i (fill q e) (fill q' e') co r arms ss of
+        CaseRSteps (Is co') css -> LiftedNonCast (Is (CaseR i q' co' r arms)) (CRCaseR rq') css (\h -> case eq h of Refl -> Refl)
+liftNonCastSingle sig g (ConField d j ts _ xs kos fp q) e e' ws nc (CRConField fr rq) (TyCon ld lc _ ok) _ eqNotCast st =
+    case lookupVal sig ld of
+        Is (MkDecl _ cs) -> case lookupVal cs lc of
+            Is (MkCon slots) -> case fieldTyping sig slots fp (fill q e) fr ok of
+                FieldTyped dq -> case stripFieldPrefixOpen sig g d j ts slots xs kos fp (fill q e) ws nc fr ok of
+                    BarePrefix (Is fp') fb' preSteps eqPre -> case liftSingleStepOpen sig g q e e' ws nc rq dq eqNotCast st of
+                        LiftedStep (Is q') rq' subSteps eqSub ->
+                            let focusSteps = liftBareSteps d j ts (slotOrder slots) xs kos fp' fb' subSteps
+                             in LiftedNonCast
+                                    (Is (ConField d j ts (slotOrder slots) xs kos fp' q'))
+                                    (CRConField (bareToReady fb') rq')
+                                    (ncsTrans (conStepsNonCast preSteps) focusSteps)
+                                    (\h -> case eqPre (eraseCtx q h) of Refl -> case eqSub h of Refl -> Refl)
+
+-- | Fuse stacked cast frames under a nominal 'Cast' frame before lifting the focus step.
+fuseCast ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Context) (co :: Co) (e :: Expr) (e' :: Expr) ->
+    WfSig sig ->
+    NoCoer g ->
+    CtxReady q ->
+    HasType sig g (ECast (fill q e) co) r ->
+    isCast e :~: False ->
+    Step sig g e e' ->
+    LiftedStep sig g (Cast q co) e e'
+fuseCast sig g q c2 e e' ws nc rq d eqNotCast st = case ctxCastView q of
+    CtxNotCast eqCtx -> case d of
+        TyCast dq _ _ -> case liftNonCastSingle sig g q e e' ws nc rq dq eqCtx eqNotCast st of
+            LiftedNonCast (Is q') rq' ncs eq -> LiftedStep (Is (Cast q' c2)) (CRCast rq') (liftCastNonCast c2 ncs) eq
+        TyCastPrim dq _ -> case liftNonCastSingle sig g q e e' ws nc rq dq eqCtx eqNotCast st of
+            LiftedNonCast (Is q') rq' ncs eq -> LiftedStep (Is (Cast q' c2)) (CRCast rq') (liftCastNonCast c2 ncs) eq
+    CtxNomCast q0 c1 -> case rq of
+        CRCast rq0 ->
+            let dFused = case d of
+                    TyCast (TyCast dq dc1 _) dc2 kt -> TyCast dq (CTrans dc1 dc2) kt
+                    TyCast (TyCastPrim dq dc1) dc2 kt -> TyCast dq (CTrans dc1 dc2) kt
+                    TyCastPrim (TyCast dq dc1 _) dc2 -> TyCastPrim dq (CTrans dc1 dc2)
+                    TyCastPrim (TyCastPrim dq dc1) dc2 -> TyCastPrim dq (CTrans dc1 dc2)
+             in case fuseCast sig g q0 (CoTrans c1 c2) e e' ws nc rq0 dFused eqNotCast st of
+                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep SCastTrans ss) eq
+    CtxRepCast q0 r1 -> case rq of
+        CRCastR rq0 ->
+            let dFused = case d of
+                    TyCast (TyCastR dq dr1 _) dc2 kt -> TyCastR dq (RCTrans dr1 (RCSub dc2)) kt
+                    TyCast (TyCastRPrim dq dr1) dc2 kt -> TyCastR dq (RCTrans dr1 (RCSub dc2)) kt
+                    TyCastPrim (TyCastR dq dr1 _) dc2 -> TyCastRPrim dq (RCTrans dr1 (RCSub dc2))
+                    TyCastPrim (TyCastRPrim dq dr1) dc2 -> TyCastRPrim dq (RCTrans dr1 (RCSub dc2))
+             in case fuseCastR sig g q0 (RCoTrans r1 (RCoSub c2)) e e' ws nc rq0 dFused eqNotCast st of
+                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep SCastNomR ss) eq
+
+-- | Fuse stacked cast frames under a representational 'CastR' frame before lifting the focus step.
+fuseCastR ::
+    foreach (sig :: Sig) (g :: List Entry) (q :: Context) (rco :: RCo) (e :: Expr) (e' :: Expr) ->
+    WfSig sig ->
+    NoCoer g ->
+    CtxReady q ->
+    HasType sig g (ECastR (fill q e) rco) r ->
+    isCast e :~: False ->
+    Step sig g e e' ->
+    LiftedStep sig g (CastR q rco) e e'
+fuseCastR sig g q r2 e e' ws nc rq d eqNotCast st = case ctxCastView q of
+    CtxNotCast eqCtx -> case d of
+        TyCastR dq _ _ -> case liftNonCastSingle sig g q e e' ws nc rq dq eqCtx eqNotCast st of
+            LiftedNonCast (Is q') rq' ncs eq -> LiftedStep (Is (CastR q' r2)) (CRCastR rq') (liftCastRNonCast r2 ncs) eq
+        TyCastRPrim dq _ -> case liftNonCastSingle sig g q e e' ws nc rq dq eqCtx eqNotCast st of
+            LiftedNonCast (Is q') rq' ncs eq -> LiftedStep (Is (CastR q' r2)) (CRCastR rq') (liftCastRNonCast r2 ncs) eq
+    CtxNomCast q0 c1 -> case rq of
+        CRCast rq0 ->
+            let dFused = case d of
+                    TyCastR (TyCast dq dc1 _) dr2 kt -> TyCastR dq (RCTrans (RCSub dc1) dr2) kt
+                    TyCastR (TyCastPrim dq dc1) dr2 kt -> TyCastR dq (RCTrans (RCSub dc1) dr2) kt
+                    TyCastRPrim (TyCast dq dc1 _) dr2 -> TyCastRPrim dq (RCTrans (RCSub dc1) dr2)
+                    TyCastRPrim (TyCastPrim dq dc1) dr2 -> TyCastRPrim dq (RCTrans (RCSub dc1) dr2)
+             in case fuseCastR sig g q0 (RCoTrans (RCoSub c1) r2) e e' ws nc rq0 dFused eqNotCast st of
+                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep SCastRNom ss) eq
+    CtxRepCast q0 r1 -> case rq of
+        CRCastR rq0 ->
+            let dFused = case d of
+                    TyCastR (TyCastR dq dr1 _) dr2 kt -> TyCastR dq (RCTrans dr1 dr2) kt
+                    TyCastR (TyCastRPrim dq dr1) dr2 kt -> TyCastR dq (RCTrans dr1 dr2) kt
+                    TyCastRPrim (TyCastR dq dr1 _) dr2 -> TyCastRPrim dq (RCTrans dr1 dr2)
+                    TyCastRPrim (TyCastRPrim dq dr1) dr2 -> TyCastRPrim dq (RCTrans dr1 dr2)
+             in case fuseCastR sig g q0 (RCoTrans r1 r2) e e' ws nc rq0 dFused eqNotCast st of
+                    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is q') rq' (StarStep SCastRTrans ss) eq
+
+-- | Lift a single non-cast focus step through any 'Context' in a coercion-free context, fusing stacked casts and stripping strict-field casts as needed.
 liftSingleStepOpen ::
     foreach (sig :: Sig) (g :: List Entry) (q :: Context) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
     NoCoer g ->
     CtxReady q ->
     HasType sig g (fill q e) r ->
+    isCast e :~: False ->
     Step sig g e e' ->
     LiftedStep sig g q e e'
-liftSingleStepOpen _ _ Hole _ _ _ _ CRHole _ st = LiftedStep (Is Hole) CRHole (StarStep st StarRefl) (\_ -> Refl)
-liftSingleStepOpen sig g (Fun q arg) e e' ws nc (CRFun rq) d st = case d of
-    TyApp df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
-        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Fun q' arg)) (CRFun rq') (liftWrapSteps (WFun arg) ss) (\h -> case eq h of Refl -> Refl)
-    TyAppR df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
-        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Fun q' arg)) (CRFun rq') (liftWrapSteps (WFun arg) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (CtxTApp q t) e e' ws nc (CRTApp rq) (TyTApp df _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CtxTApp q' t)) (CRTApp rq') (liftWrapSteps (WTApp t) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (CtxCoApp q co) e e' ws nc (CRCoApp rq) (TyCoApp df _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CtxCoApp q' co)) (CRCoApp rq') (liftWrapSteps (WCoApp co) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (CtxCoAppR q rco) e e' ws nc (CRCoAppR rq) (TyCoAppR df _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CtxCoAppR q' rco)) (CRCoAppR rq') (liftWrapSteps (WCoAppR rco) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (Cast q co) e e' ws nc (CRCast rq) d st = case d of
-    TyCast df _ _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
-        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Cast q' co)) (CRCast rq') (liftWrapSteps (WCast co) ss) eq
-    TyCastPrim df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
-        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Cast q' co)) (CRCast rq') (liftWrapSteps (WCast co) ss) eq
-liftSingleStepOpen sig g (CastR q rco) e e' ws nc (CRCastR rq) d st = case d of
-    TyCastR df _ _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
-        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CastR q' rco)) (CRCastR rq') (liftWrapSteps (WCastR rco) ss) eq
-    TyCastRPrim df _ -> case liftSingleStepOpen sig g q e e' ws nc rq df st of
-        LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CastR q' rco)) (CRCastR rq') (liftWrapSteps (WCastR rco) ss) eq
-liftSingleStepOpen sig g (Pack s w q) e e' ws nc (CRPack rq) (TyPack _ _ df) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Pack s w q')) (CRPack rq') (liftWrapSteps (WPack s w) ss) eq
-liftSingleStepOpen sig g (PrivateField s orig q) e e' ws nc (CRPrivateField rq) (TyPrivateField _ _ _ df _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (PrivateField s orig q')) (CRPrivateField rq') (liftWrapSteps (WPrivateField s orig) ss) eq
-liftSingleStepOpen sig g (ObservedField s q end) e e' ws nc (CRObservedField rq) (TyObservedField _ df _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (ObservedField s q' end)) (CRObservedField rq') (liftWrapSteps (WObservedField s end) ss) eq
-liftSingleStepOpen sig g (ObservedCase s orig q r arms) e e' ws nc (CRObservedCase rq) (TyObservedCase _ _ _ _ df _ _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (ObservedCase s orig q' r arms)) (CRObservedCase rq') (liftWrapSteps (WObservedCase s orig r arms) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (UnpackNested s q r arms) e e' ws nc (CRUnpackNested rq) (TyUnpackNested _ _ _ df _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (UnpackNested s q' r arms)) (CRUnpackNested rq') (liftWrapSteps (WUnpackNested s r arms) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (UnpackCase s q r arms) e e' ws nc (CRUnpackCase rq) (TyUnpackCase _ _ _ df _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (UnpackCase s q' r arms)) (CRUnpackCase rq') (liftWrapSteps (WUnpackCase s r arms) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (Match q r m u) e e' ws nc (CRMatch rq) (TyCaseMatch df _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Match q' r m u)) (CRMatch rq') (liftWrapSteps (WMatch r m u) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (CaseLit q r ks arms def) e e' ws nc (CRCaseLit rq) (TyCaseLit df _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (CaseLit q' r ks arms def)) (CRCaseLit rq') (liftWrapSteps (WCaseLit r ks arms def) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (Case q r arms) e e' ws nc (CRCase rq) (TyCase df _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> LiftedStep (Is (Case q' r arms)) (CRCase rq') (liftWrapSteps (WCase r arms) ss) (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (CaseR i q co r arms) e e' ws nc (CRCaseR rq) (TyCaseR df _ _ _ _ _ _) st = case liftSingleStepOpen sig g q e e' ws nc rq df st of
-    LiftedStep (Is q') rq' ss eq -> case liftCaseRSteps sig g i (fill q e) (fill q' e') co r arms ss of
-        CaseRSteps (Is co') css -> LiftedStep (Is (CaseR i q' co' r arms)) (CRCaseR rq') css (\h -> case eq h of Refl -> Refl)
-liftSingleStepOpen sig g (ConField d j ts _ xs kos fp q) e e' ws nc (CRConField fr rq) (TyCon ld lc _ ok) st =
-    case lookupVal sig ld of
-        Is (MkDecl _ cs) -> case lookupVal cs lc of
-            Is (MkCon slots) -> case fieldTyping sig slots fp (fill q e) fr ok of
-                FieldTyped dq -> case stripFieldPrefixOpen sig g d j ts slots xs kos fp (fill q e) ws nc fr ok of
-                    BarePrefix (Is fp') fb' preSteps eqPre -> case liftSingleStepOpen sig g q e e' ws nc rq dq st of
-                        LiftedStep (Is q') rq' subSteps eqSub ->
-                            let focusSteps = liftBareSteps d j ts (slotOrder slots) xs kos fp' fb' subSteps
-                             in LiftedStep
-                                    (Is (ConField d j ts (slotOrder slots) xs kos fp' q'))
-                                    (CRConField (bareToReady fb') rq')
-                                    (starTrans preSteps focusSteps)
-                                    (\h -> case eqPre (eraseCtx q h) of Refl -> case eqSub h of Refl -> Refl)
+liftSingleStepOpen sig g q e e' ws nc rq d eqNotCast st = case ctxCastView q of
+    CtxNotCast eqCtx -> case liftNonCastSingle sig g q e e' ws nc rq d eqCtx eqNotCast st of
+        LiftedNonCast (Is q') rq' ncs eq -> LiftedStep (Is q') rq' (ncsToSteps ncs) eq
+    CtxNomCast q0 co -> case rq of CRCast rq0 -> fuseCast sig g q0 co e e' ws nc rq0 d eqNotCast st
+    CtxRepCast q0 rco -> case rq of CRCastR rq0 -> fuseCastR sig g q0 rco e e' ws nc rq0 d eqNotCast st
 
 -- | Result of lifting 'StepsTo' through 'SCaseRScrut', updating the nominal scrutinee coercion.
 data CaseRSteps sig g i a b co r arms where
     CaseRSteps ::
         Is co' ->
-        StepsTo sig g (ECaseR i a co r arms) (ECaseR i b co' r arms) ->
+        NonCastSteps sig g (ECaseR i a co r arms) (ECaseR i b co' r arms) ->
         CaseRSteps sig g i a b co r arms
 
 liftCaseRSteps ::
     foreach (sig :: Sig) (g :: List Entry) (i :: Ty) (a :: Expr) (b :: Expr) (co :: Co) (r :: Ty) (arms :: List Expr) ->
     StepsTo sig g a b ->
     CaseRSteps sig g i a b co r arms
-liftCaseRSteps _ _ _ _ _ co _ _ StarRefl = CaseRSteps (Is co) StarRefl
+liftCaseRSteps _ _ _ _ _ co _ _ StarRefl = CaseRSteps (Is co) NCSRefl
 liftCaseRSteps sig g i a b co r arms (StarStep st rest) = case stepTarget sig g a st of
     Is mid -> case liftCaseRSteps sig g i mid b (CoTrans co (CoStep a mid)) r arms rest of
-        CaseRSteps (Is co') more -> CaseRSteps (Is co') (StarStep (SCaseRScrut st) more)
+        CaseRSteps (Is co') more -> CaseRSteps (Is co') (NCSStep Refl (SCaseRScrut st) more)
 
 -- | Lift 'StepsTo' inside the focus of a bare 'FieldPath' via 'SConField'.
 liftBareSteps ::
     foreach (d :: Nat) (j :: Nat) (ts :: List Ty) (ord :: List SlotTag) (xs :: List Ty) (kos :: List RArg) (fp :: FieldPath) ->
     FieldBare ord fp ->
     StepsTo sig g a b ->
-    StepsTo sig g (ECon d j ts ord xs kos (fillField fp a)) (ECon d j ts ord xs kos (fillField fp b))
-liftBareSteps _ _ _ _ _ _ _ _ StarRefl = StarRefl
+    NonCastSteps sig g (ECon d j ts ord xs kos (fillField fp a)) (ECon d j ts ord xs kos (fillField fp b))
+liftBareSteps _ _ _ _ _ _ _ _ StarRefl = NCSRefl
 liftBareSteps d j ts ord xs kos fp fb (StarStep st rest) =
-    StarStep (SConField (bareFieldStep fb st)) (liftBareSteps d j ts ord xs kos fp fb rest)
+    NCSStep Refl (SConField (bareFieldStep fb st)) (liftBareSteps d j ts ord xs kos fp fb rest)
 
--- | Lift an entire 'StepsTo' trace through any 'Context' in a coercion-free context.
+-- | Lift an entire non-cast 'NonCastSteps' trace through any 'Context' in a coercion-free context.
 liftStepsOpen ::
     foreach (sig :: Sig) (g :: List Entry) (q :: Context) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
     NoCoer g ->
     CtxReady q ->
     HasType sig g (fill q e) r ->
-    StepsTo sig g e e' ->
+    NonCastSteps sig g e e' ->
     LiftedStep sig g q e e'
-liftStepsOpen _ _ q _ _ _ _ rq _ StarRefl = LiftedStep (Is q) rq StarRefl (\_ -> Refl)
-liftStepsOpen sig g q e e' ws nc rq d (StarStep st rest) = case stepTarget sig g e st of
-    Is mid -> case liftSingleStepOpen sig g q e mid ws nc rq d st of
+liftStepsOpen _ _ q _ _ _ _ rq _ NCSRefl = LiftedStep (Is q) rq StarRefl (\_ -> Refl)
+liftStepsOpen sig g q e e' ws nc rq d (NCSStep eqNotCast st rest) = case stepTarget sig g e st of
+    Is mid -> case liftSingleStepOpen sig g q e mid ws nc rq d eqNotCast st of
         LiftedStep (Is q1) rq1 ss1 eq1 ->
             let d1 = preserveStepsOpen sig g (fill q e) (fill q1 mid) ws d ss1
              in case liftStepsOpen sig g q1 mid e' ws nc rq1 d1 rest of
                     LiftedStep (Is q2) rq2 ss2 eq2 ->
                         LiftedStep (Is q2) rq2 (starTrans ss1 ss2) (\h -> case eq1 h of Refl -> eq2 h)
 
--- | Lift an entire 'StepsTo' trace through any closed 'Context'.
+-- | Lift an entire non-cast 'NonCastSteps' trace through any closed 'Context'.
 liftSteps ::
     foreach (sig :: Sig) (q :: Context) (e :: Expr) (e' :: Expr) ->
     WfSig sig ->
     CtxReady q ->
     HasType sig [] (fill q e) r ->
-    StepsTo sig [] e e' ->
+    NonCastSteps sig [] e e' ->
     LiftedStep sig [] q e e'
 liftSteps sig q e e' ws = liftStepsOpen sig [] q e e' ws NCNil
 
@@ -1363,14 +1516,14 @@ advanceSteps sig p c n q ws cur (StarStep st rest) = case stepTarget sig [] c st
                 OptZero -> AdvancedFocusSteps cur2 rs
                 OptOne r1 -> AdvancedFocusSteps cur2 (StarStep r1 rs)
 
--- | Lift @StepsTo sig g p t@ into @StepsTo sig g (EObservedField schema p t) (EObservedField schema t t)@.
+-- | Lift @StepsTo sig g p t@ into @NonCastSteps sig g (EObservedField schema p t) (EObservedField schema t t)@.
 observedSteps ::
     foreach (sig :: Sig) (g :: List Entry) (schema :: Ty) (p :: Expr) (t :: Expr) ->
     StepsTo sig g p t ->
-    StepsTo sig g (EObservedField schema p t) (EObservedField schema t t)
-observedSteps _ _ _ _ _ StarRefl = StarRefl
+    NonCastSteps sig g (EObservedField schema p t) (EObservedField schema t t)
+observedSteps _ _ _ _ _ StarRefl = NCSRefl
 observedSteps sig g schema p t (StarStep st rest) = case stepTarget sig g p st of
-    Is mid -> StarStep (SObservedFieldScrut st) (observedSteps sig g schema mid t rest)
+    Is mid -> NCSStep Refl (SObservedFieldScrut st) (observedSteps sig g schema mid t rest)
 
 -- | Extract the authenticated witness and kind from a closed 'PackedWitness'.
 data CheckedWitness sig k w where

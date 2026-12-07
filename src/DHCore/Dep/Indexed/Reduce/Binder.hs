@@ -11,7 +11,7 @@ import DHCore.Dep.Indexed.Reflect (UnitAt (..), forgetUnreflect, unitAt, unrefle
 import DHCore.Dep.Sig (Sig, typeRetKindDec)
 import DHCore.Dep.Step (Step (..))
 import qualified DHCore.Dep.Syntax as R
-import DHCore.Dep.Typing (Entry)
+import DHCore.Dep.Typing (Entry, isCastNot)
 import Data.Fin.Dependent (Fin (..), finToNat (..))
 import Data.Kind (Type)
 import Data.Nat.Dependent (Nat (..))
@@ -93,12 +93,20 @@ reduceBinder (EUnpack (TExists f k b) p _ body) = do
 reduceBinder (EPack schema witness e) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (EPack schema witness target) (SPackCong st))
-reduceBinder (ECast e co) = do
-    Reduced target st <- reduceBinder e
-    pure (Reduced (ECast target co) (SCastCong st))
-reduceBinder (ECastR e co) = do
-    Reduced target st <- reduceBinder e
-    pure (Reduced (ECastR target co) (SCastRCong st))
+reduceBinder (ECast e co) = case e of
+    ECast inner c1 -> Just (Reduced (ECast inner (CoTrans c1 co)) SCastTrans)
+    ECastR inner r1 -> Just (Reduced (ECastR inner (RCoTrans r1 (RCoSub co))) SCastNomR)
+    _ -> do
+        eq <- isCastNot (forgetE e)
+        Reduced target st <- reduceBinder e
+        pure (Reduced (ECast target co) (SCastCong eq st))
+reduceBinder (ECastR e co) = case e of
+    ECast inner c1 -> Just (Reduced (ECastR inner (RCoTrans (RCoSub c1) co)) SCastRNom)
+    ECastR inner r1 -> Just (Reduced (ECastR inner (RCoTrans r1 co)) SCastRTrans)
+    _ -> do
+        eq <- isCastNot (forgetE e)
+        Reduced target st <- reduceBinder e
+        pure (Reduced (ECastR target co) (SCastRCong eq st))
 reduceBinder (ECase e ty arms) = do
     Reduced target st <- reduceBinder e
     pure (Reduced (ECase target ty arms) (SCaseScrut st))
