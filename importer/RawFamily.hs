@@ -28,7 +28,7 @@ main = do
     [libdir, source, out] <- getArgs
     (cm, env) <- runGhc (Just libdir) $ do
         df <- getSessionDynFlags
-        let config = foldl gopt_unset (foldl gopt_set (updOptLevel 0 df{ghcLink = NoLink, objectDir = Just out, hiDir = Just out}) [Opt_DoCoreLinting, Opt_ExposeAllUnfoldings, Opt_PrintExplicitCoercions, Opt_NoTypeableBinds]) [Opt_ZapCoercions, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
+        let config = foldl gopt_unset (foldl gopt_set (updOptLevel 0 df{ghcLink = NoLink, objectDir = Just out, hiDir = Just out}) [Opt_DoCoreLinting, Opt_ExposeAllUnfoldings, Opt_PrintExplicitCoercions, Opt_NoTypeableBinds]) [Opt_ZapCoercions, Opt_EraseTotalProofs, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
         _ <- setSessionDynFlags config
         cm <- compileToCoreSimplified source
         hsc <- getSession

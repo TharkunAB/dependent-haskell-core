@@ -32,7 +32,8 @@ main = do
             df <- getSessionDynFlags
             let dir = out ++ show level
                 expose name = ExposePackage name (PackageArg name) (ModRenaming True [])
-                flags = foldl gopt_unset (foldl gopt_set (updOptLevel level df{objectDir = Just dir, hiDir = Just dir, ghcLink = NoLink, packageEnv = Just "-", packageFlags = map expose ["base", "ghc-experimental", "ghc-internal"] ++ packageFlags df}) ([Opt_NoTypeableBinds, Opt_DoCoreLinting] ++ [Opt_ExposeAllUnfoldings | level == 0])) [Opt_ZapCoercions, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
+                -- Disable coercion zapping and proof erasure so Core contains no UnivCo.
+                flags = foldl gopt_unset (foldl gopt_set (updOptLevel level df{objectDir = Just dir, hiDir = Just dir, ghcLink = NoLink, packageEnv = Just "-", packageFlags = map expose ["base", "ghc-experimental", "ghc-internal"] ++ packageFlags df}) ([Opt_NoTypeableBinds, Opt_DoCoreLinting] ++ [Opt_ExposeAllUnfoldings | level == 0])) [Opt_ZapCoercions, Opt_EraseTotalProofs, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
             _ <- setSessionDynFlags flags
             cm <- compileToCoreSimplified file
             pure (targetPlatform df, cm_binds cm)

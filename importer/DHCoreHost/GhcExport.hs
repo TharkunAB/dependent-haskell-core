@@ -86,7 +86,9 @@ compileToDependentCore incDirs libdir out opt file = do
                         )
                         ([Opt_NoTypeableBinds, Opt_DoCoreLinting, Opt_WriteTotality] ++ opt0Extra)
                     )
-                    [Opt_ZapCoercions, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
+                    -- Disable coercion zapping and proof erasure: the zero-trust kernel
+                    -- rejects all UnivCo coercions, including erase-total-proof coercions.
+                    [Opt_ZapCoercions, Opt_EraseTotalProofs, Opt_IgnoreInterfacePragmas, Opt_OmitInterfacePragmas]
         _ <- setSessionDynFlags dflags'
         cm <- compileToCoreSimplified file
         hscEnv <- getSession

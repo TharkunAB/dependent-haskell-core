@@ -29,7 +29,7 @@ import DHCore.Typing (Sig)
 import Data.Decision (Dec (..))
 import Data.Nat.Dependent (Nat, natToInt)
 import GHC (CoreModule (..), compileToCoreSimplified, getSessionDynFlags, runGhc, setSessionDynFlags)
-import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), gopt_set)
+import GHC.Driver.DynFlags (DynFlags (..), GeneralFlag (..), GhcLink (..), gopt_set, gopt_unset)
 import GHC.Driver.Session (updOptLevel)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
@@ -60,9 +60,14 @@ main = do
         dflags <- getSessionDynFlags
         let dflags' =
                 foldl
-                    gopt_set
-                    (updOptLevel opt dflags{packageEnv = Just "-", ghcLink = NoLink, objectDir = Just out, hiDir = Just out, importPaths = [takeDirectory file]})
-                    [Opt_NoTypeableBinds, Opt_DoCoreLinting]
+                    gopt_unset
+                    ( foldl
+                        gopt_set
+                        (updOptLevel opt dflags{packageEnv = Just "-", ghcLink = NoLink, objectDir = Just out, hiDir = Just out, importPaths = [takeDirectory file]})
+                        [Opt_NoTypeableBinds, Opt_DoCoreLinting]
+                    )
+                    -- Disable coercion zapping and proof erasure so Core contains no UnivCo.
+                    [Opt_ZapCoercions, Opt_EraseTotalProofs]
         _ <- setSessionDynFlags dflags'
         compileToCoreSimplified file
     imp <- case importBinds (cm_binds cm) of
